@@ -1,460 +1,460 @@
-# Xác định biện pháp giảm thiểu
+# Identifying Mitigation Measures
 
-## 1. Mục tiêu bài học và vị trí trong DPIA/PIA
+## 1. Lesson Objectives and Role in DPIA/PIA
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển **rủi ro quyền riêng tư đã nhận diện** thành các biện pháp giảm thiểu cụ thể, có người chịu trách nhiệm và tiêu chí chứng minh hiệu quả.
-- Phân biệt rủi ro ban đầu, rủi ro còn lại, nguyên nhân, đường tác động và hậu quả đối với **quyền, tự do và lợi ích của cá nhân**.
-- Ưu tiên những thay đổi ở **mục đích và thiết kế xử lý dữ liệu** trước khi chỉ thêm công cụ bảo mật.
-- Xác định bộ kiểm soát phù hợp cho từng giai đoạn: thu thập, sử dụng, truy cập, chia sẻ, lưu giữ, xóa và đáp ứng quyền của chủ thể dữ liệu.
-- Đánh giá một biện pháp có thực sự giảm khả năng xảy ra, giảm mức độ nghiêm trọng hay chỉ tạo cảm giác an toàn.
-- Lập kế hoạch triển khai, đo lường hiệu quả, đánh giá rủi ro còn lại và quyết định có thể triển khai, cần sửa thiết kế hoặc phải chuyển cấp xem xét.
-- Tổ chức vòng rà soát lại khi mục đích, công nghệ, nhóm người dùng, dữ liệu hoặc bên xử lý thay đổi.
+- Translate **identified privacy risks** into concrete mitigation measures with accountable owners and verification criteria.
+- Distinguish initial risk, residual risk, root cause, impact pathway, and consequences for **individuals' rights, freedoms, and interests**.
+- Prioritize changes in **processing purpose and data design** before merely adding security tools.
+- Select appropriate controls for each stage: collection, use, access, sharing, retention, deletion, and fulfilling data subject rights.
+- Evaluate whether a safeguard genuinely lowers likelihood, reduces severity, or merely creates an illusion of safety.
+- Build an implementation plan, measure effectiveness, assess residual risk, and decide whether to deploy, redesign, or escalate for review.
+- Organize re-review cycles when purposes, technology, user groups, data, or processors change.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, mục tiêu là bảo vệ quyền riêng tư xuyên toàn bộ vòng đời dữ liệu cá nhân: **xác định mục đích**, **giảm thu thập**, **thông báo minh bạch**, **quyền của chủ thể dữ liệu**, **Privacy by Design**, **chia sẻ**, **lưu giữ**, **xóa** và **đánh giá tác động quyền riêng tư**. Ở chương **DPIA và PIA**, việc xác định biện pháp giảm thiểu là bước biến phân tích thành những thay đổi có thể thực hiện và kiểm chứng.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the goal is protecting privacy across the entire personal data lifecycle: **purpose specification**, **collection minimization**, **transparent notice**, **data subject rights**, **Privacy by Design**, **sharing**, **retention**, **deletion**, and **privacy impact assessment**. In the **DPIA and PIA** chapter, identifying mitigation measures is the step that turns analysis into actionable, verifiable changes.
 
-**DPIA** (*Data Protection Impact Assessment*) và **PIA** (*Privacy Impact Assessment*) là các cách tiếp cận đánh giá tác động của hoạt động xử lý dữ liệu đến quyền riêng tư. Phạm vi, tên gọi, trường hợp bắt buộc và thủ tục theo pháp luật có thể khác nhau tùy quốc gia và hoạt động. Bài này tập trung vào **phương pháp kỹ thuật và quản trị**, không đặt ra một biểu mẫu hay ngưỡng pháp lý áp dụng chung.
+**DPIA** (*Data Protection Impact Assessment*) and **PIA** (*Privacy Impact Assessment*) are structured approaches to evaluate how data processing activities affect privacy. Scope, naming, mandatory triggers, and statutory procedures vary by country and activity. This lesson focuses on **technical and governance methodology**, without setting a single universal form or legal threshold.
 
-> **Nguyên tắc trọng tâm:** một DPIA/PIA chỉ nêu “rủi ro cao” mà không chỉ ra **sửa gì, ai sửa, kiểm tra bằng cách nào và còn rủi ro nào** thì chưa giúp sản phẩm an toàn hơn.
+> **Core principle:** a DPIA/PIA that merely states "high risk" without specifying **what to fix, who fixes it, how to test it, and what risks remain** has not yet made the product safer.
 
-## 2. Biện pháp giảm thiểu là gì?
+## 2. What Is a Mitigation Measure?
 
-**Biện pháp giảm thiểu rủi ro quyền riêng tư** là một thay đổi về thiết kế, công nghệ, tổ chức hoặc quy trình làm giảm khả năng xảy ra hay hậu quả bất lợi của một hoạt động xử lý dữ liệu cá nhân. Nó cần gắn với một **rủi ro cụ thể** và có bằng chứng khả thi để đánh giá.
+A **privacy risk mitigation measure** is a change in design, technology, organization, or process that lowers the likelihood or adverse consequence of a personal data processing activity. It must tie to a **specific risk** and have feasible evidence for evaluation.
 
-Ví dụ một ứng dụng muốn đo hiệu quả trang tìm kiếm:
+For example, an app wants to measure search page effectiveness:
 
-- Rủi ro: lịch sử tìm kiếm thô có thể tiết lộ tình trạng sức khỏe, mối quan tâm cá nhân hoặc một danh tính có thể liên kết.
-- Giảm thiểu ngay tại mục đích: chỉ đếm lượt tìm và nhóm số kết quả.
-- Giảm thiểu ở thu thập: loại bỏ query_text, full URL và ID người dùng không cần thiết khỏi schema analytics.
-- Giảm thiểu ở vận hành: collector từ chối property ngoài allowlist; kiểm tra network payload; giới hạn thời hạn raw event.
-- Rủi ro còn lại: vẫn có thể suy luận từ nhóm quá nhỏ, thời điểm sự kiện hoặc metadata mạng. Cần đánh giá và điều chỉnh tiếp.
+- Risk: raw search history can reveal health conditions, personal interests, or a linkable identity.
+- Mitigation at purpose: count searches and bucket result counts only.
+- Mitigation at collection: drop `query_text`, full URL, and unnecessary user IDs from analytics schemas.
+- Mitigation in operations: collector rejects properties outside an allowlist; inspect network payloads; limit raw event retention.
+- Residual risk: inference may still be possible from very small cohorts, event timestamps, or network metadata. Assess and adjust further.
 
-Một dòng ghi **“mã hóa dữ liệu”** không đủ nếu rủi ro là **thu thập quá nhiều dữ liệu**, **theo dõi sai mục đích**, **thiếu quyền lựa chọn**, **suy luận thiếu công bằng** hoặc **không thể xóa dữ liệu đã gửi cho đối tác**.
+A single line stating **"encrypt data"** is insufficient when the risk is **over-collection**, **off-purpose tracking**, **lack of choice**, **unfair inference**, or **inability to delete data sent to partners**.
 
-### 2.1. Bốn hướng xử lý rủi ro
+### 2.1. Four Risk Treatment Directions
 
-| Hướng | Ý nghĩa | Ví dụ |
+| Direction | Meaning | Example |
 | --- | --- | --- |
-| **Tránh rủi ro** | Bỏ mục đích, dữ liệu hoặc hoạt động có nguy cơ không cần thiết. | Không thu âm thanh liên tục để đo số lượt mở bài học. |
-| **Giảm rủi ro** | Thay đổi cách xử lý để hạn chế khả năng xảy ra hoặc mức độ tác hại. | Chỉ thu nhóm thời lượng, kiểm soát truy cập theo nhiệm vụ. |
-| **Phân bổ trách nhiệm/điều kiện với bên liên quan** | Dùng hợp đồng, kiểm soát vendor, phân vai ứng phó; giúp quản lý một phần rủi ro. | Ràng buộc nhà cung cấp không sử dụng dữ liệu cho mục đích khác và có cơ chế xóa. |
-| **Chấp nhận rủi ro còn lại** | Có người có thẩm quyền chấp nhận phần rủi ro vẫn còn sau khi đã xem xét. | Chấp nhận một phần sai số nhỏ trong số liệu tổng hợp sau khi kiểm tra. |
+| **Avoid risk** | Drop an unnecessary risky purpose, data item, or activity. | Do not record continuous audio to count lesson opens. |
+| **Reduce risk** | Modify processing to limit likelihood or harm severity. | Collect duration buckets only, restrict access by task. |
+| **Allocate duties/conditions with stakeholders** | Use contracts, vendor controls, response roles; helps manage part of the risk. | Bind vendors not to reuse data for other purposes and provide deletion mechanisms. |
+| **Accept residual risk** | Authorized party accepts remaining risk after evaluation. | Accept minor statistical margin in aggregated metrics after testing. |
 
-**Không thể chuyển giao toàn bộ trách nhiệm bảo vệ dữ liệu chỉ bằng hợp đồng.** Và **không được dùng “chấp nhận rủi ro” để hợp thức hóa hoạt động xử lý không đáp ứng các điều kiện bắt buộc theo pháp luật hoặc chính sách áp dụng**. Khi không có điều kiện xử lý hợp lệ hoặc tác động không thể giảm đến mức chấp nhận được, cần thay đổi hoặc dừng hoạt động.
+**Data protection accountability cannot be transferred completely via contract alone.** And **"risk acceptance" must never be used to legitimize processing that fails mandatory conditions under applicable law or policy.** When valid processing conditions are absent or impacts cannot be lowered to an acceptable level, change or halt the activity.
 
-## 3. Bắt đầu từ tác hại đối với con người
+## 3. Starting from Harm to People
 
-Trong đánh giá an ninh, tổ chức thường hỏi “hệ thống có mất dữ liệu, tiền hoặc uy tín không?”. DPIA/PIA cần thêm câu hỏi **“người có dữ liệu bị xử lý có thể chịu hậu quả gì?”**.
+In security assessments, organizations often ask "could the system lose data, money, or reputation?" A DPIA/PIA must add the question **"what consequences could the person whose data is processed suffer?"**.
 
-| Rủi ro kỹ thuật/quy trình | Hậu quả quyền riêng tư có thể xảy ra |
+| Technical/Process Risk | Potential Privacy Consequence |
 | --- | --- |
-| API đọc chéo tenant | Một người lạ xem hồ sơ, mối quan hệ hoặc thông tin liên hệ của cá nhân. |
-| Lộ dữ liệu sức khỏe | Kỳ thị, khó xử, phân biệt đối xử, mất niềm tin hoặc nguy cơ bị nhắm mục tiêu. |
-| Định danh thiết bị kéo dài qua nhiều dịch vụ | Theo dõi hành vi và xây dựng hồ sơ ngoài mong đợi của người dùng. |
-| Mô hình suy luận sai | Người dùng bị phân loại hoặc đối xử bất lợi dựa trên thông tin không chính xác. |
-| Không xóa được dữ liệu tại đối tác | Dữ liệu tiếp tục tồn tại và được sử dụng sau khi mục đích kết thúc. |
-| Thiếu lựa chọn thay thế cho sinh trắc học | Người không thể hoặc không muốn dùng sinh trắc bị cản trở tiếp cận dịch vụ. |
-| Xử lý dữ liệu trẻ em thiếu giới hạn | Hồ sơ nhạy cảm có thể theo trẻ trong nhiều năm và ảnh hưởng quyền tự quyết. |
-| Tiết lộ danh tính người nhận hỗ trợ | Gây mất an toàn, xâm phạm đời sống riêng hoặc các mối quan hệ nhạy cảm. |
+| Cross-tenant API read | A stranger views an individual's profile, relationships, or contact details. |
+| Health data exposure | Stigma, embarrassment, discrimination, loss of trust, or risk of targeting. |
+| Persistent cross-service device ID | Behavioral tracking and profiling beyond user expectations. |
+| Flawed inference model | Users misclassified or treated adversely based on inaccurate info. |
+| Unable to delete data at partner | Data persists and continues to be used after the purpose ends. |
+| Lack of alternative to biometrics | People unable or unwilling to use biometrics are blocked from accessing service. |
+| Unbounded processing of children's data | Sensitive records follow children for years and impair autonomy. |
+| Exposure of aid recipients' identities | Causes safety threats, intrusion into private life, or exposure of sensitive ties. |
 
-Một biện pháp bảo mật có thể làm giảm nguy cơ rò rỉ nhưng không giải quyết **tính công bằng**, **khả năng tự quyết**, **minh bạch**, **khả năng tiếp cận** hoặc **tính tương xứng**. Vì vậy cần mô tả từng rủi ro bằng tác hại đối với con người.
+A security measure can lower breach risk without addressing **fairness**, **autonomy**, **transparency**, **accessibility**, or **proportionality**. Therefore, each risk must be framed by harm to people.
 
-### 3.1. Công thức phát biểu rủi ro
+### 3.1. Risk Statement Formula
 
-Sử dụng khuôn mẫu:
+Use the template:
 
-> Khi **[nguyên nhân/điều kiện]**, **[đường xử lý hoặc sự kiện]** có thể dẫn đến **[dữ liệu/nhóm người bị ảnh hưởng]**, gây **[hậu quả thực tế đối với cá nhân]**.
+> When **[cause/condition]**, **[processing path or event]** can affect **[affected data/group]**, causing **[real-world consequence for individuals]**.
 
-Ví dụ:
+Example:
 
-> Khi ứng dụng gửi URL đầy đủ cho hệ thống analytics bên thứ ba, query parameter có thể chứa chủ đề sức khỏe hoặc mã truy cập. Điều này có thể khiến người nhận ngoài mục đích ban đầu suy ra tình trạng sức khỏe hoặc truy cập tài khoản của người dùng.
+> When the app sends full URLs to a third-party analytics system, query parameters may contain health topics or access tokens. This can allow recipients outside the original purpose to infer health status or access user accounts.
 
-Cách viết “Nguy cơ lộ dữ liệu” quá chung: người thiết kế khó biết cần loại trường nào, chặn đường truyền nào và đo thành công bằng gì.
+Writing "Risk of data breach" is too vague: designers struggle to tell which field to strip, which path to block, and how to measure success.
 
-## 4. Quy trình chuyển rủi ro thành biện pháp giảm thiểu
+## 4. Workflow for Turning Risks into Mitigation Measures
 
 ~~~mermaid
 flowchart TD
-    A["Mục đích và bản đồ luồng dữ liệu"] --> B["Mô tả rủi ro đối với cá nhân"]
-    B --> C["Đánh giá mức rủi ro ban đầu"]
-    C --> D{"Có thể loại bỏ nhu cầu xử lý?"}
-    D -->|"Có"| E["Bỏ trường / bỏ luồng / đổi thiết kế"]
-    D -->|"Không"| F["Chọn biện pháp kỹ thuật và tổ chức"]
-    E --> G["Phân chủ sở hữu, tiêu chí kiểm chứng, thời hạn"]
+    A["Purpose and data flow map"] --> B["Describe risks to individuals"]
+    B --> C["Assess initial risk level"]
+    C --> D{"Can processing need be eliminated?"}
+    D -->|"Yes"| E["Drop field / remove flow / redesign"]
+    D -->|"No"| F["Select technical and organizational measures"]
+    E --> G["Assign owner, verification criteria, deadline"]
     F --> G
-    G --> H["Triển khai và thử nghiệm"]
-    H --> I["Đánh giá rủi ro còn lại"]
-    I --> J{"Đạt điều kiện và mức chấp nhận?"}
-    J -->|"Chưa"| K["Thiết kế lại / chuyển cấp / tạm dừng"]
+    G --> H["Implement and test"]
+    H --> I["Assess residual risk"]
+    I --> J{"Conditions and acceptance level met?"}
+    J -->|"No"| K["Redesign / escalate / pause"]
     K --> D
-    J -->|"Có"| L["Phê duyệt có căn cứ và giám sát tiếp"]
+    J -->|"Yes"| L["Reasoned approval and ongoing monitoring"]
 ~~~
 
-Mỗi biện pháp nên đi từ **nguồn rủi ro** đến **thay đổi thiết kế** và cuối cùng là **bằng chứng kiểm chứng**. Đừng đánh giá rủi ro còn lại thấp hơn chỉ vì “đã có kế hoạch làm”: cần phân biệt **đã triển khai**, **đã thử nghiệm**, **đang chờ**, và **chỉ là đề xuất**.
+Every measure should trace from **risk source** to **design change** and finally **verification evidence**. Do not rate residual risk lower merely because "a plan exists": separate **implemented**, **tested**, **pending**, and **proposed only**.
 
-### 4.1. Mẫu liên kết rủi ro và biện pháp
+### 4.1. Risk-to-Measure Linking Template
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| Risk ID | Rủi ro này được quản lý bằng mã nào? |
-| Data flow/asset | Dữ liệu đi từ đâu đến đâu, qua dịch vụ và bên nhận nào? |
-| Nhóm chủ thể dữ liệu | Ai bị ảnh hưởng, có trẻ em/nhóm dễ bị tổn thương không? |
-| Tác hại | Nếu tình huống xảy ra, hậu quả đối với họ là gì? |
-| Nguyên nhân | Quyền quá rộng, schema mở, retention vô hạn, mục đích mơ hồ...? |
-| Rủi ro ban đầu | Mức nghiêm trọng và khả năng xảy ra trước biện pháp mới. |
-| Phương án giảm thiểu | Thay đổi cần thực hiện và vì sao có tác dụng. |
-| Owner | Ai triển khai, ai xác nhận hiệu lực, ai chấp nhận rủi ro còn lại? |
-| Bằng chứng | Test, cấu hình, log audit, tài liệu quyết định, kết quả vendor review. |
-| Rủi ro còn lại | Còn điều gì có thể xảy ra sau biện pháp đã được chứng minh? |
-| Trạng thái | Đề xuất/đang triển khai/đã xác minh/cần sửa/đã đóng. |
+| Risk ID | Under which ID is this risk tracked? |
+| Data flow/asset | Where does data travel from and to, through which services and recipients? |
+| Data subject group | Who is affected; are children/vulnerable groups involved? |
+| Harm | If the scenario occurs, what is the consequence to them? |
+| Cause | Overly broad permissions, open schema, indefinite retention, vague purpose...? |
+| Initial risk | Severity and likelihood prior to new measures. |
+| Mitigation option | Changes required and why they work. |
+| Owner | Who implements, who verifies effectiveness, who accepts residual risk? |
+| Evidence | Tests, configs, audit logs, decision docs, vendor review results. |
+| Residual risk | What can still happen after proven safeguards? |
+| Status | Proposed / in progress / verified / needs fix / closed. |
 
-## 5. Nhận diện nguyên nhân gốc để chọn đúng biện pháp
+## 5. Identifying Root Causes to Choose the Right Measures
 
-Đôi khi cùng một triệu chứng xuất phát từ các nguyên nhân khác nhau.
+Sometimes the same symptom stems from different root causes.
 
-| Triệu chứng | Nguyên nhân có thể | Biện pháp tương ứng |
+| Symptom | Possible Root Cause | Corresponding Measure |
 | --- | --- | --- |
-| Đối tác nhận hồ sơ quá đầy đủ | Producer phát toàn bộ entity nội bộ | Projection và schema theo mục đích; chỉ gửi field cần thiết. |
-| Người dùng thấy dữ liệu tenant khác | Thiếu kiểm tra quyền ở cấp đối tượng | Kiểm tra actor–action–resource–tenant phía server; negative tests. |
-| Yêu cầu xóa không hoàn tất | Không kiểm kê cache, queue, backup và bên nhận | Data inventory, workflow xóa, đối soát và chứng cứ hoàn tất. |
-| Hệ thống có dữ liệu tìm kiếm nhạy cảm | SDK tự lấy full URL hoặc query | Route template, tắt auto-capture, collector allowlist. |
-| Người dùng không hiểu việc theo dõi | Thông báo mơ hồ, lựa chọn không có hiệu lực | Mô tả theo mục đích, thiết kế lựa chọn thực thi được, test trạng thái. |
-| Trẻ bị nhận diện sai | Mô hình đối sánh không phù hợp bối cảnh | Đánh giá chất lượng theo nhóm, quy trình xác minh lại, lựa chọn thay thế. |
-| Phát hiện dữ liệu bị truy cập quá muộn | Thiếu audit ở đường truy cập nhạy cảm | Thêm event nghiệp vụ, kiểm log coverage, cảnh báo truy cập bất thường. |
+| Partner receives overly full profile | Producer emits entire internal entity | Purpose-scoped projection and schema; send only needed fields. |
+| User sees another tenant's data | Missing object-level authorization | Server-side actor–action–resource–tenant checks; negative tests. |
+| Deletion request incomplete | Uninventoried caches, queues, backups, and recipients | Data inventory, deletion workflow, reconciliation, and completion evidence. |
+| System holds sensitive search data | SDK auto-captures full URL or query | Route templates, disable auto-capture, collector allowlist. |
+| Users do not understand tracking | Vague notice, ineffective choices | Purpose-based descriptions, enforceable choice controls, state tests. |
+| Children misidentified | Matching model unsuited to context | Group-level quality evaluation, re-verification workflow, alternative choice. |
+| Unauthorized access detected too late | Missing audit on sensitive access paths | Add business events, check log coverage, alert on anomalous access. |
 
-Ví dụ nếu một dữ liệu không cần được thu thập nhưng đang nằm trong hệ thống, **mã hóa tốt hơn** không giải quyết nguyên nhân chính. **Loại dữ liệu khỏi luồng thu thập** và xử lý bản sao cũ thường giảm nhiều rủi ro cùng lúc.
+For instance, if unneeded data is sitting in the system, **better encryption** does not fix the root cause. **Removing data from the collection flow** and purging legacy copies often reduces multiple risks at once.
 
-## 6. Ưu tiên giảm thiểu ngay từ thiết kế
+## 6. Prioritize Mitigating Right at Design
 
-Nên chọn giải pháp ở những tầng làm giảm rủi ro về bản chất, trước khi chỉ tìm cách kiểm soát hậu quả.
+Choose solutions at layers that reduce risk inherently, before looking solely at mitigating aftermath.
 
-### 6.1. Thứ tự câu hỏi
+### 6.1. Order of Questions
 
-1. **Có cần hoạt động xử lý này không?** Có đạt mục tiêu khi không xử lý dữ liệu cá nhân hoặc không dùng dữ liệu nhạy cảm?
-2. **Có thể giảm phạm vi không?** Giảm trường, số đối tượng, thời gian, độ chính xác, tần suất, người nhận hoặc vùng địa lý?
-3. **Có thể xử lý tại nguồn hoặc trên thiết bị không?** Có cần truyền dữ liệu gốc tới server hoặc đối tác?
-4. **Có thể chỉ dùng thống kê hoặc kết quả tối thiểu không?** Thay vì nhận toàn bộ raw dữ liệu?
-5. **Có thể tách các mục đích hoặc người nhận không?** Ngăn dữ liệu cho hỗ trợ bị dùng cho quảng cáo hoặc phân tích khác.
-6. **Làm sao kiểm soát truy cập, chia sẻ, lưu giữ và xóa?**
-7. **Làm sao chứng minh biện pháp hoạt động?** Test tự động, kiểm tra payload, kiểm toán, báo cáo và diễn tập.
+1. **Is this processing activity needed?** Can the goal be met without personal data or sensitive data?
+2. **Can scope be reduced?** Reduce fields, subject count, duration, precision, frequency, recipients, or geography?
+3. **Can it run at source or on-device?** Must raw data travel to servers or partners?
+4. **Can statistics or minimal results suffice?** Instead of receiving full raw data?
+5. **Can purposes or recipients be separated?** Prevent support data from serving ads or unrelated analytics.
+6. **How are access, sharing, retention, and deletion controlled?**
+7. **How is effectiveness proven?** Automated tests, payload checks, audits, reports, and drills.
 
-### 6.2. So sánh ba lựa chọn
+### 6.2. Comparing Three Options
 
-Một ứng dụng muốn biết người dùng hoàn thành bài tập vận động:
+An app wants to know whether users completed a physical exercise:
 
-| Thiết kế | Dữ liệu | Đánh giá sơ bộ |
+| Design | Data | Preliminary Assessment |
 | --- | --- | --- |
-| A. Ghi hình, giữ video liên tục và dùng nhận dạng khuôn mặt | Video, đặc trưng sinh trắc, lịch sử hoạt động | Rất nhiều dữ liệu, phạm vi tác động cao; cần chứng minh sự cần thiết. |
-| B. Xử lý video tức thời tại thiết bị, chỉ gửi cờ hoàn thành | Dữ liệu tạm cục bộ, cờ hoàn thành | Có thể giảm lượng dữ liệu gửi lên server; vẫn đánh giá quyền camera và rủi ro thiết bị. |
-| C. Người dùng bấm xác nhận hoàn thành | Trạng thái hoàn thành | Ít xâm lấn, nhưng độ chính xác phù hợp hay không tùy câu hỏi nghiệp vụ. |
+| A. Record video, retain continuous footage, and run facial recognition | Video, biometric templates, activity history | Huge data volume, high impact scope; must prove necessity. |
+| B. Process video ephemerally on-device, send completion flag only | Transient local data, completion flag | Can reduce data sent to server; still assess camera permissions and device risks. |
+| C. User taps confirm completion | Completion status | Minimal intrusion; whether accuracy suffices depends on the business question. |
 
-Nếu phương án C đủ cho mục tiêu, chọn C có thể hiệu quả hơn hàng loạt kiểm soát bảo vệ dữ liệu video của A. Nếu cần đo chất lượng vận động cho mục đích chuyên môn, phương án B có thể phù hợp nhưng phải đánh giá chất lượng thuật toán, khả năng sử dụng và điều kiện xử lý.
+If Option C satisfies the goal, picking C can be more effective than layering controls over Option A's video store. If movement quality must be measured for specialized needs, Option B may fit yet requires evaluating algorithm quality, usability, and processing conditions.
 
-## 7. Nhóm biện pháp về mục đích và sự cần thiết
+## 7. Measures for Purpose and Necessity
 
-Một DPIA/PIA cần chỉ ra biện pháp giải quyết rủi ro **xử lý dữ liệu ngoài mục đích hoặc không tương xứng**.
+A DPIA/PIA must specify measures addressing risks of **off-purpose or disproportionate data processing**.
 
-| Rủi ro | Biện pháp | Bằng chứng kiểm chứng |
+| Risk | Measure | Verification Evidence |
 | --- | --- | --- |
-| Mục đích chung chung | Viết purpose statement rõ đầu ra, phạm vi dữ liệu, người dùng và giới hạn xử lý. | Tài liệu product/privacy đã được xem xét; mapping yêu cầu–trường dữ liệu. |
-| Dùng lại dữ liệu cho mục đích mới | Purpose review, tách service/đích nhận, không tự backfill dữ liệu lịch sử. | Data-flow diff, policy, danh sách destination và kết quả test. |
-| Thu quá nhiều dữ liệu | Loại field hoặc chuyển sang kết quả tổng hợp; dùng allowlist schema. | Payload thực tế, schema diff, test field không được phép. |
-| Thu liên tục khi chỉ cần theo sự kiện | Chuyển sang thu tại thời điểm cần, giới hạn tần suất và thời lượng. | Cấu hình cảm biến/SDK, kiểm lưu lượng và dữ liệu lưu. |
-| Suy luận dữ liệu nhạy cảm ngoài dự kiến | Giới hạn feature đầu vào, loại mô hình hoặc ràng buộc mục đích. | Model review, danh mục feature và kiểm thử đầu ra. |
-| Dữ liệu phụ bị đưa vào telemetry | Cấu hình SDK, tắt auto-capture, rút gọn URL và error. | Kiểm network traffic, schema event, test có dữ liệu giả. |
+| Vague purpose | Write purpose statement specifying outputs, data scope, users, and processing bounds. | Reviewed product/privacy docs; requirement-to-field mapping. |
+| Reusing data for new purpose | Purpose review, separate services/destinations, no automatic historical backfill. | Data-flow diff, policy, destination list, and test results. |
+| Over-collection | Drop fields or switch to aggregated outputs; enforce schema allowlists. | Actual payloads, schema diff, tests rejecting disallowed fields. |
+| Continuous capture when event-based suffices | Switch to on-demand capture, cap frequency and duration. | Sensor/SDK configs, traffic and stored-data checks. |
+| Unintended sensitive inference | Restrict input features, model types, or purpose bindings. | Model review, feature inventory, and output tests. |
+| Auxiliary data leaking into telemetry | Configure SDK, disable auto-capture, strip URLs and errors. | Network traffic inspection, event schemas, synthetic-data tests. |
 
-**Mục đích xử lý phải được mô tả và thực thi ở mức phù hợp.** Một purpose code trong log không có giá trị nhiều nếu service vẫn cho phép client gọi endpoint trả dữ liệu ngoài phạm vi đó.
+**Purposes must be described and enforced at the proper level.** A purpose code in a log means little if the service still lets clients call endpoints returning out-of-scope data.
 
-## 8. Nhóm biện pháp về minh bạch và quyền tự quyết
+## 8. Measures for Transparency and Autonomy
 
-Các rủi ro như **người dùng không biết dữ liệu được xử lý thế nào**, **không có lựa chọn thực tế** hoặc **đã từ chối nhưng hệ thống vẫn thu** thường không được giải quyết bằng mã hóa.
+Risks such as **users not knowing how data is processed**, **lacking practical choice**, or **opting out yet the system still collects** are usually not solved by encryption.
 
-### 8.1. Các biện pháp có thể áp dụng
+### 8.1. Applicable Measures
 
-- Viết thông báo theo **mục đích và bối cảnh**, dễ hiểu, phù hợp với nhóm người dùng; giải thích nguồn, trường dữ liệu, bên nhận, thời hạn và quyền.
-- Đưa thông báo tới **điểm người dùng đưa ra quyết định**, không chỉ đặt trong một tài liệu khó tìm.
-- Thiết kế cơ chế đồng ý, từ chối, thay đổi hoặc rút lại lựa chọn **khi quy định và cơ sở xử lý áp dụng yêu cầu**, đồng thời kiểm tra trạng thái đó ở những điểm xử lý thực tế.
-- Không kích hoạt SDK hoặc luồng chia sẻ thuộc mục đích cần điều kiện bổ sung trước khi điều kiện được xác nhận.
-- Cung cấp **phương án ít xâm lấn** cho chức năng khi phù hợp, ví dụ mã truy cập thay sinh trắc học.
-- Có quy trình xác minh danh tính và đáp ứng các quyền liên quan của chủ thể dữ liệu, không tiết lộ thông tin người khác.
-- Thử toàn bộ luồng UI → API → queue → vendor khi lựa chọn thay đổi, kể cả sự kiện đã đưa vào hàng đợi.
+- Write notices by **purpose and context**, clear and suited to the user group; explain sources, fields, recipients, retention, and rights.
+- Surface notices at **the point where users make decisions**, not buried solely in hard-to-find documents.
+- Design consent, refusal, change, or withdrawal mechanisms **where applicable regulations and processing bases require them**, and check that state at actual processing points.
+- Do not initialize SDKs or sharing flows requiring extra conditions before those conditions are confirmed.
+- Provide **less intrusive alternatives** where appropriate, e.g., access codes instead of biometrics.
+- Maintain identity verification and workflows fulfilling data subject rights without exposing others' information.
+- Test the full UI → API → queue → vendor path when choices change, including events already queued.
 
-### 8.2. Kiểm thử cơ chế lựa chọn
+### 8.2. Testing Choice Mechanisms
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Chưa có trạng thái cho mục đích yêu cầu đồng ý | Không phát sinh tracking hoặc thao tác xử lý thuộc mục đích chưa được phép. |
-| Người dùng từ chối | Không gửi event, không tạo ID theo dõi ngoài phạm vi được phép. |
-| Người dùng cho phép | Chỉ kích hoạt đúng mục đích và các trường đã khai báo. |
-| Thu hồi sau khi SDK đã chạy | Dừng xử lý tiếp theo, xử lý queue/identifier và dữ liệu trước đó theo nghĩa vụ áp dụng. |
-| Đổi thiết bị hoặc đăng nhập tài khoản khác | Không tự gán sai lựa chọn giữa người dùng hoặc phiên. |
-| Trẻ em/đại diện hợp pháp | Điều kiện đại diện và quyền theo tuổi/bối cảnh phải được xác minh theo quy định áp dụng. |
+| No state yet for consent-dependent purpose | Zero tracking or processing actions occur for unpermitted purposes. |
+| User declines | No events emitted, no tracking IDs generated beyond permitted scope. |
+| User permits | Activates only the declared purpose and fields. |
+| Revoked after SDK already ran | Halts further processing, handles pending queues/IDs and prior data per applicable duties. |
+| Device switch or another account login | Does not misapply choices across users or sessions. |
+| Children / legal representatives | Representation conditions and age/context rules verified under applicable regulations. |
 
-Không giả định **mọi hoạt động xử lý đều phải dựa trên đồng ý**, hay đồng ý luôn đủ cho mọi mục đích. Cần xác định cơ sở và điều kiện xử lý theo pháp luật, loại dữ liệu và bối cảnh cụ thể.
+Do not assume **every processing activity must rely on consent**, or that consent suffices for every purpose. Processing bases and conditions must follow applicable law, data categories, and specific context.
 
-## 9. Nhóm biện pháp về phân quyền và bảo mật dữ liệu
+## 9. Measures for Access Control and Data Security
 
-Khi rủi ro phát sinh do **truy cập không có thẩm quyền, rò rỉ, sửa sai hoặc mất dữ liệu**, biện pháp bảo mật là phần thiết yếu của DPIA/PIA.
+When risks stem from **unauthorized access, leakage, corruption, or data loss**, security measures are an essential DPIA/PIA component.
 
-| Kiểm soát | Rủi ro giảm được | Điều cần lưu ý |
+| Control | Risk Reduced | Caveats to Note |
 | --- | --- | --- |
-| Xác thực mạnh và danh tính workload | Tài khoản/ứng dụng giả mạo | Xác thực không tự xác minh mục đích hoặc quyền trên bản ghi. |
-| RBAC/ABAC và quyền cấp tài nguyên | Truy cập sai vai trò, tenant, người dùng | Kiểm ở service sở hữu dữ liệu, không chỉ ở giao diện. |
-| Phân tách môi trường và tenant | Một sự cố ảnh hưởng nhiều dữ liệu | Kiểm cả backup, analytics, export và job nền. |
-| API projection và field-level authorization | Trả quá nhiều thông tin trong response | Không serialize nguyên entity database. |
-| Mã hóa khi truyền và lưu | Nghe lén hoặc lấy cắp vật liệu lưu trữ | Kẻ có quyền giải mã vẫn có thể đọc được plaintext. |
-| Quản lý khóa KMS/HSM | Lộ hoặc sử dụng sai vật liệu khóa | Giới hạn quyền decrypt, có quy trình xoay và thu hồi. |
-| Rate limit và giới hạn export | Trích xuất hàng loạt dễ dàng | Không thay kiểm tra quyền theo tài nguyên. |
-| Audit log truy cập | Khó phát hiện/điều tra lạm dụng | Log chỉ metadata tối thiểu, bảo vệ và có retention. |
-| Secure SDLC, kiểm thử và quản lý bản vá | Lỗi lập trình và cấu hình kéo dài | Có người phụ trách, test bao phủ rủi ro cụ thể. |
+| Strong authentication and workload identity | Impersonated accounts/apps | Authentication alone verifies neither purpose nor record ownership. |
+| RBAC/ABAC and resource-level authorization | Wrong role, tenant, or user access | Enforce at the data-owning service, not just the UI. |
+| Environment and tenant isolation | Single incident affecting broad data | Check backups, analytics, exports, and background jobs too. |
+| API projection and field-level authorization | Returning excess info in responses | Never serialize entire database entities. |
+| Encryption in transit and at rest | Eavesdropping or stolen storage media | Authorized decryptors can still read plaintext. |
+| KMS/HSM key management | Compromised or misused key material | Restrict decrypt rights; establish rotation and revocation workflows. |
+| Rate limits and export limits | Easy bulk extraction | Does not replace per-resource authorization checks. |
+| Access audit logs | Hard to detect/investigate abuse | Log minimal metadata only, protect, and set retention. |
+| Secure SDLC, testing, and patch management | Long-lived code and config flaws | Assign owners; tests must cover concrete risks. |
 
-### 9.1. Tránh “bảo mật hóa” mọi vấn đề quyền riêng tư
+### 9.1. Avoiding "Securitizing" Every Privacy Issue
 
-Cần phân biệt:
+Distinguish:
 
-- **Bảo mật:** một nhân viên không có quyền đọc bệnh án đã bị hệ thống chặn.
-- **Giới hạn mục đích:** ngay cả nhân viên có quyền, họ chỉ dùng dữ liệu cho nhiệm vụ được phép.
-- **Giảm dữ liệu:** màn hình hỗ trợ không cần toàn bộ bệnh án.
-- **Minh bạch:** người dùng được thông tin phù hợp về hoạt động xử lý.
-- **Quyền:** người dùng có thể thực hiện những yêu cầu hợp lệ đối với dữ liệu của mình.
+- **Security:** an unauthorized employee is blocked from reading medical charts.
+- **Purpose limitation:** even authorized staff use data only for permitted tasks.
+- **Data minimization:** support screens do not need entire medical histories.
+- **Transparency:** users are properly informed of processing activities.
+- **Rights:** users can exercise valid requests over their data.
 
-Một hệ thống có mật mã mạnh nhưng thu quá nhiều dữ liệu, giữ vô hạn và chia sẻ sai mục đích vẫn có thể mang rủi ro quyền riêng tư đáng kể.
+A system with strong cryptography that collects excessively, stores indefinitely, and shares off-purpose can still pose substantial privacy risks.
 
-## 10. Nhóm biện pháp trong lưu giữ, xóa và đáp ứng quyền
+## 10. Measures in Retention, Deletion, and Rights Fulfillment
 
-### 10.1. Phân biệt thời hạn theo dữ liệu và mục đích
+### 10.1. Differentiating Duration by Data and Purpose
 
-| Vấn đề | Biện pháp cần xác định | Bằng chứng |
+| Issue | Measure to Define | Evidence |
 | --- | --- | --- |
-| Raw dữ liệu lưu vô thời hạn | Retention theo mục đích và thời điểm kết thúc xử lý, TTL phù hợp. | Chính sách retention, job xóa và kiểm tra mẫu. |
-| Bản sao ở nhiều hệ thống | Data inventory, lineage và bản đồ hệ thống nhận. | Danh sách nguồn–đích, kết quả đối soát. |
-| Backup giữ dữ liệu sau khi xóa | Lịch lưu/loại bỏ bản sao, kiểm soát restore và quy trình xử lý sau khôi phục. | Kiểm thử restore và xử lý trạng thái xóa. |
-| Dữ liệu phát lại từ queue | Giới hạn retention/replay, xét lại điều kiện trước khi xử lý. | Test replay sau yêu cầu xóa hoặc thay đổi quyền. |
-| Không xác định được dữ liệu của một người | Thiết kế ID ánh xạ có kiểm soát và workflow xử lý yêu cầu. | End-to-end rights test, audit tiến độ. |
-| Đối tác không xóa được | Thỏa thuận và cơ chế kỹ thuật/API xóa hoặc xác nhận xử lý. | Kết quả thử nghiệm với vendor và chứng cứ hoàn tất. |
-| Audit log tự lưu nhiều PII | Chỉ giữ metadata cần thiết, quyền hạn chế và retention riêng. | Schema log, truy vấn kiểm tra và cấu hình. |
+| Raw data retained indefinitely | Purpose-based retention and end-of-processing triggers, proper TTLs. | Retention policy, deletion jobs, and sample audits. |
+| Copies across multiple systems | Data inventory, lineage, and recipient map. | Source–destination inventory, reconciliation results. |
+| Backups retaining deleted data | Copy retention/purge schedules, restore controls, and post-recovery workflows. | Restore tests and deletion-state handling. |
+| Replay from queues | Limit retention/replay, re-check conditions before processing. | Replay tests after deletion requests or permission changes. |
+| Unable to locate an individual's data | Controlled ID mapping design and request-handling workflow. | End-to-end rights tests, progress audits. |
+| Partner unable to delete | Agreements and technical/API deletion or processing confirmations. | Vendor test results and completion evidence. |
+| Audit logs capturing excessive PII | Retain minimal metadata only, restricted access, separate retention. | Log schemas, inspection queries, and configs. |
 
-### 10.2. Crypto-erasure có phù hợp không?
+### 10.2. Is Crypto-Erasure Suitable?
 
-**Xóa bằng mật mã (cryptographic erasure)** có thể làm dữ liệu mã hóa không còn giải mã được khi khóa phù hợp bị hủy. Tuy nhiên, nó chỉ là một biện pháp hiệu quả trong phạm vi đã thiết kế:
+**Cryptographic erasure** can render encrypted data undecryptable when the proper key is destroyed. However, it is only effective within its designed bounds:
 
-- Dữ liệu cần xóa phải được bảo vệ bởi khóa có phạm vi thích hợp; khóa dùng chung nhiều người có thể không cho phép xóa chọn lọc.
-- Không còn plaintext có thể dùng ở bản xuất, log, cache, vendor hoặc bản sao khác.
-- Khả năng khôi phục khóa qua backup và các phiên bản cũ được xử lý đúng chính sách.
-- Không gây mất dữ liệu cần giữ theo nghĩa vụ hợp lệ.
+- Data to be erased must be protected by appropriately scoped keys; shared multi-user keys may preclude selective erasure.
+- No usable plaintext remains in exports, logs, caches, vendors, or other copies.
+- Key recovery via backups and older versions is handled per policy.
+- Does not destroy data required to be kept under valid obligations.
 
-Không đánh dấu yêu cầu xóa hoàn tất chỉ vì đã xóa một khóa trong KMS mà chưa đối soát bản sao và hậu quả ở các hệ thống liên quan.
+Never mark a deletion request complete solely because a KMS key was deleted without reconciling copies and downstream effects across related systems.
 
-## 11. Nhóm biện pháp khi chia sẻ và dùng bên thứ ba
+## 11. Measures for Sharing and Third Parties
 
-Một dịch vụ có thể kiểm soát cơ sở dữ liệu nội bộ tốt nhưng vẫn gặp rủi ro khi dữ liệu được gửi đến nhà cung cấp analytics, cloud, bảo hiểm, trung gian thanh toán hoặc đối tác xử lý hồ sơ.
+A service may control internal databases well yet still face risks when sending data to analytics, cloud, insurance, payment intermediaries, or record-processing partners.
 
-### 11.1. Cách chọn biện pháp
+### 11.1. Selecting Measures
 
-1. **Xem lại nhu cầu chia sẻ:** đối tác thật sự cần thông tin cá nhân nào? Có thể dùng chỉ số tổng hợp không?
-2. **Giảm field ở nguồn:** API/webhook/SDK chỉ gửi schema được duyệt; không truyền toàn bộ hồ sơ rồi yêu cầu vendor tự bỏ trường dư.
-3. **Xác định vai trò và trách nhiệm:** ai quyết định mục đích, ai xử lý theo chỉ dẫn, ai tiếp nhận yêu cầu quyền và sự cố.
-4. **Kiểm soát người nhận tiếp theo:** subprocessor, destination phụ, việc chuyển dữ liệu qua khu vực pháp lý khác và mục đích sử dụng tiếp.
-5. **Đặt điều kiện hợp đồng và kiểm tra thực tế:** quyền truy cập, bảo mật, thời hạn, xóa/trả dữ liệu, kiểm toán và thông báo sự cố.
-6. **Hạn chế quyền vận hành:** credential riêng, scope tối thiểu, hạn mức, thu hồi quyền và giám sát export.
-7. **Chuẩn bị cách dừng chia sẻ:** tắt destination, thu hồi link, xử lý queue, xác nhận các bản đã nhận.
-8. **Đối soát quyền:** quy trình đáp ứng yêu cầu hợp lệ phải bao phủ cả bên nhận và bản sao có liên quan.
+1. **Re-examine sharing needs:** what personal info does the partner genuinely need? Can aggregated metrics suffice?
+2. **Minimize fields at source:** APIs/webhooks/SDKs send only approved schemas; do not pass full records expecting the vendor to drop extras.
+3. **Define roles and duties:** who determines purposes, who processes on instructions, who handles rights requests and incidents.
+4. **Control onward recipients:** subprocessors, secondary destinations, transfers across jurisdictions, and secondary uses.
+5. **Set contractual terms and verify reality:** access rights, security, duration, deletion/return of data, audits, and incident notification.
+6. **Limit operational access:** dedicated credentials, least scope, quotas, revocation, and export monitoring.
+7. **Prepare sharing cutoff:** disable destinations, revoke links, drain queues, confirm received copies.
+8. **Reconcile rights:** workflows fulfilling valid requests must cover relevant recipients and copies.
 
-**Một hợp đồng không thay thế bằng chứng kỹ thuật.** Ví dụ một điều khoản “chỉ giữ dữ liệu 30 ngày” nên được đối chiếu với cấu hình retention thực tế, bản sao, khả năng xóa và kết quả thử nghiệm.
+**A contract does not replace technical evidence.** For example, a clause stating "retain data for 30 days only" should be checked against actual retention configs, copies, deletion capabilities, and test results.
 
-### 11.2. Chia sẻ xuyên biên giới
+### 11.2. Cross-Border Sharing
 
-Nếu dữ liệu được xử lý tại khu vực pháp lý khác hoặc có truy cập từ quốc gia khác, nhóm phụ trách cần đánh giá yêu cầu về chuyển dữ liệu, vai trò của các bên và biện pháp bảo vệ theo quy định áp dụng. Không mặc định rằng mã hóa dữ liệu hoặc ký hợp đồng là đủ cho mọi hoạt động chuyển dữ liệu.
+If data is processed in another jurisdiction or accessed from another country, responsible teams must evaluate transfer rules, party roles, and safeguards under applicable regulations. Never assume data encryption or signing a contract suffices for every transfer.
 
-## 12. Nhóm biện pháp cho dữ liệu nhạy cảm và trẻ em
+## 12. Measures for Sensitive Data and Children
 
-Dữ liệu sức khỏe, sinh trắc học, dữ liệu trẻ em và các thông tin có thể gây hậu quả lớn cần đánh giá rủi ro với bối cảnh cụ thể, thay vì chỉ tăng một điểm hệ số.
+Health data, biometrics, children's data, and high-consequence info require contextual risk evaluation rather than merely bumping a multiplier score.
 
-| Tình huống | Biện pháp ưu tiên | Rủi ro còn phải xét |
+| Scenario | Priority Measures | Remaining Risks to Weigh |
 | --- | --- | --- |
-| Thu ảnh mặt trẻ để đăng nhập | Ưu tiên xác thực thiết bị/khoá bảo mật hoặc cách ít xâm lấn khi đáp ứng mục tiêu. | Quyền đại diện, khả năng thay thế, tính công bằng, truy cập thiết bị chia sẻ. |
-| Theo dõi sức khỏe liên tục | Chỉ số/thời điểm cần thiết; xử lý tại thiết bị nếu phù hợp; tách chức năng chăm sóc và phân tích. | Dữ liệu suy luận, lỗi cảm biến, hạn chế truy cập, lưu giữ. |
-| AI dự đoán tình trạng nhạy cảm | Giới hạn feature, thẩm định mục đích, chất lượng và hậu quả sai. | Sai lệch, khả năng giải thích, quyền xem xét lại quyết định. |
-| Chia sẻ hồ sơ trẻ với người chăm sóc | Kiểm tra tư cách đại diện, quyền từng hồ sơ và thay đổi theo thời gian. | Rủi ro tiết lộ cho người không có quyền, quan hệ gia đình nhạy cảm. |
-| Lưu template sinh trắc tập trung | Xem xét đối sánh tại thiết bị, tách template, giới hạn truy cập và hủy đăng ký. | Template vẫn có thể liên kết, lạm dụng lâu dài; khó thay đổi đặc điểm sinh học. |
-| Báo cáo sức khỏe theo nhóm nhỏ | Làm thô, gộp nhóm, suppression hoặc kỹ thuật phù hợp. | Tái nhận dạng từ đặc điểm hiếm và các nguồn khác. |
+| Capturing children's faces to log in | Prefer device/passkey authentication or less intrusive methods meeting the goal. | Representation authority, fallback options, fairness, shared-device access. |
+| Continuous health monitoring | Needed metrics/intervals only; on-device processing where suitable; separate care and analytics. | Inferred data, sensor errors, access bounds, retention. |
+| AI predicting sensitive conditions | Restrict features, validate purpose, quality, and error consequences. | Bias, explainability, right to decision review. |
+| Sharing child records with caregivers | Verify representation status, per-record rights, and changes over time. | Disclosure to unauthorized parties, sensitive family dynamics. |
+| Centralized biometric templates | Consider on-device matching, isolate templates, restrict access, and unenrollment. | Templates remain linkable, long-term misuse; biometrics are hard to change. |
+| Small-group health reporting | Coarsen, group, suppress, or apply suitable techniques. | Re-identification via rare traits and external sources. |
 
-**Lưu ý:** một bộ dữ liệu có thể được pseudonymize nhưng vẫn là dữ liệu cá nhân khi có khả năng liên kết trở lại. Kỹ thuật nhận dạng/ẩn danh phải được đánh giá theo bối cảnh và khả năng tấn công, không chỉ theo tên thuật toán.
+**Note:** a pseudonymized dataset remains personal data whenever linkability back to individuals persists. Identification/anonymization techniques must be evaluated against context and attack capabilities, not merely algorithm names.
 
-### 12.1. Tránh biện pháp tạo thiệt hại mới
+### 12.1. Avoiding Measures That Create New Harm
 
-Ví dụ yêu cầu tất cả trẻ em dùng nhận dạng khuôn mặt để hạn chế gian lận tài khoản có thể làm tăng rủi ro theo dõi, cản trở quyền tiếp cận dịch vụ hoặc phân biệt đối xử. Một biện pháp giảm rủi ro an ninh có thể tạo **rủi ro quyền riêng tư mới**, cần đưa vào cùng sổ rủi ro.
+For example, forcing all children to use facial recognition to curb account fraud may raise tracking risks, block service access, or cause discrimination. A measure reducing security risk can introduce **new privacy risks**, which must enter the same risk register.
 
-## 13. Kỹ thuật tăng cường quyền riêng tư (PETs) và giới hạn
+## 13. Privacy-Enhancing Technologies (PETs) and Their Limits
 
-Một số **privacy-enhancing technologies (PETs)** có thể hỗ trợ giảm xử lý dữ liệu cá nhân, nhưng hiệu quả phụ thuộc vào cấu hình và mục tiêu.
+Certain **privacy-enhancing technologies (PETs)** help reduce personal data processing, though effectiveness depends on configuration and goals.
 
-| Kỹ thuật | Phù hợp khi | Không nên hiểu nhầm |
+| Technique | Appropriate When | Do Not Misunderstand As |
 | --- | --- | --- |
-| **Pseudonymization/tokenization** | Cần tách định danh trực tiếp khỏi dữ liệu phân tích hoặc xử lý. | Không tự biến dữ liệu thành ẩn danh; bảng ánh xạ phải được bảo vệ. |
-| **Aggregation** | Chỉ cần số liệu theo nhóm hoặc theo thời gian. | Nhóm quá nhỏ vẫn có thể lộ cá nhân. |
-| **Generalization/bucketing** | Không cần giá trị chi tiết như vị trí chính xác hay timestamp mili giây. | Kết hợp nhiều thuộc tính vẫn có thể tái nhận dạng. |
-| **Differential privacy** | Công bố/tính toán thống kê có thể thiết kế bảo đảm quyền riêng tư định lượng. | Cần cơ chế, tham số và ngân sách riêng tư được đánh giá; không chỉ thêm nhiễu tùy ý. |
-| **Xử lý trên thiết bị** | Nguồn dữ liệu không cần rời thiết bị để đạt mục tiêu. | Thiết bị, đồng bộ, SDK và telemetry vẫn có rủi ro. |
-| **Mã hóa và quản lý khóa** | Cần bảo vệ dữ liệu khi truyền/lưu hoặc kiểm soát khả năng giải mã. | Người dùng/ứng dụng được phép giải mã vẫn có thể sử dụng sai mục đích. |
-| **Tách mục đích/tenant/khóa** | Giảm khả năng liên kết và phạm vi ảnh hưởng của một sự cố. | Cần kiểm cả cache, backup, export và đường truy cập phụ. |
-| **Secure computation phù hợp** | Một số bài toán cần tính toán trên dữ liệu với giới hạn tiếp cận. | Tính khả thi, threat model, hiệu năng và đầu ra vẫn cần đánh giá. |
+| **Pseudonymization/tokenization** | Need to separate direct identifiers from analytics or processing data. | Does not automatically anonymize data; mapping tables must be protected. |
+| **Aggregation** | Need counts by group or time window only. | Very small cohorts can still expose individuals. |
+| **Generalization/bucketing** | Exact values like precise location or millisecond timestamps are unneeded. | Combining multiple attributes can still re-identify. |
+| **Differential privacy** | Publishing/computing stats engineered with quantitative privacy guarantees. | Requires evaluated mechanisms, parameters, and privacy budgets; not arbitrary noise. |
+| **On-device processing** | Raw data need not leave the device to meet the goal. | Device, sync, SDKs, and telemetry still carry risks. |
+| **Encryption and key management** | Need transit/at-rest protection or decryption control. | Authorized decrypting users/apps can still misuse data. |
+| **Purpose/tenant/key isolation** | Reduce linkability and blast radius of an incident. | Must check caches, backups, exports, and side channels too. |
+| **Suitable secure computation** | Problems requiring computation on data with restricted exposure. | Feasibility, threat models, performance, and outputs still need assessment. |
 
-**Đừng chọn công nghệ trước khi xác định rủi ro.** Nếu nhu cầu chỉ là số lượt sử dụng tính năng, một bộ đếm tổng hợp có thể đơn giản và ít rủi ro hơn xây dựng hệ thống mã hóa để lưu từng chuỗi hành vi.
+**Do not pick technology before defining risk.** If you only need feature usage counts, an aggregated counter can be simpler and less risky than building an encrypted system storing every behavioral sequence.
 
-## 14. Chấm điểm rủi ro trước và sau giảm thiểu
+## 14. Scoring Risk Before and After Mitigation
 
-Tổ chức có thể dùng ma trận định tính hoặc bán định lượng để giúp ưu tiên. Mọi thang điểm trong phần này **chỉ là ví dụ đào tạo**, không phải công thức pháp lý hay ngưỡng DPIA bắt buộc.
+Organizations can use qualitative or semi-quantitative matrices to aid prioritization. All scales in this section **are training examples only**, not legal formulas or mandatory DPIA thresholds.
 
-### 14.1. Xác định hai chiều riêng
+### 14.1. Defining Two Separate Dimensions
 
-- **Mức độ nghiêm trọng (S):** nếu sự kiện xảy ra, tác hại tới quyền, tự do, lợi ích và an toàn của cá nhân lớn thế nào?
-- **Khả năng xảy ra (L):** dựa trên đường truy cập, phơi bày, khả năng khai thác, biện pháp hiện có và bằng chứng, sự kiện có khả năng xảy ra tới đâu?
+- **Severity (S):** if the event happens, how severe is the harm to individuals' rights, freedoms, interests, and safety?
+- **Likelihood (L):** given access paths, exposure, exploitability, existing controls, and evidence, how likely is the event?
 
-Có thể dùng thang 1–5:
+A 1–5 scale can be used:
 
-| Mức | S — nghiêm trọng (minh họa) | L — khả năng xảy ra (minh họa) |
+| Level | S — Severity (illustrative) | L — Likelihood (illustrative) |
 | --- | --- | --- |
-| 1 | Tác động hạn chế và có thể khắc phục dễ | Khó xảy ra với điều kiện được kiểm chứng |
-| 2 | Bất tiện hoặc xâm phạm nhẹ, có đường khắc phục | Ít xảy ra |
-| 3 | Ảnh hưởng đáng kể đến quyền riêng tư hoặc lựa chọn | Có khả năng trong một số điều kiện |
-| 4 | Tổn hại lớn, nhạy cảm, khó khắc phục | Khả năng cao với bối cảnh hiện tại |
-| 5 | Hậu quả rất nghiêm trọng, kéo dài hoặc khó đảo ngược | Có thể xảy ra thường xuyên/đang diễn ra |
+| 1 | Limited impact, easily remediated | Unlikely under verified conditions |
+| 2 | Minor inconvenience or intrusion, remediable | Seldom occurs |
+| 3 | Significant impact on privacy or choice | Possible under certain conditions |
+| 4 | Major harm, sensitive, hard to remediate | High likelihood in current context |
+| 5 | Very severe, lasting, or hard-to-reverse consequences | Likely to occur frequently / ongoing |
 
-Một cách thể hiện đơn giản là **điểm tham khảo S × L**, ví dụ S=4 và L=3 thì được 12. Nhưng **không nên giảm mọi quyết định về một tích số**: sự cố có mức độ nghiêm trọng 5, khả năng 1 vẫn có thể đòi hỏi chú ý đặc biệt. Cần xét loại dữ liệu, nhóm dễ bị tổn thương, số lượng chủ thể, khả năng phục hồi, mức bất định và các yêu cầu pháp lý độc lập.
+One simple representation is a **reference score S × L**, e.g., S=4 and L=3 gives 12. However, **never reduce all decisions to a single product**: a severity-5, likelihood-1 incident can still demand special attention. Weigh data categories, vulnerable groups, headcount, reversibility, uncertainty, and independent legal duties.
 
-### 14.2. Rủi ro ban đầu và rủi ro còn lại
+### 14.2. Initial Risk and Residual Risk
 
-**Rủi ro ban đầu (inherent risk)**: ước lượng cho hoạt động được đề xuất trước các biện pháp cụ thể đang đánh giá, theo phạm vi đánh giá đã thống nhất.
+**Inherent (initial) risk**: estimated for the proposed activity prior to the specific controls under review, within the agreed assessment scope.
 
-**Rủi ro còn lại (residual risk)**: rủi ro vẫn tồn tại sau các biện pháp **thực sự được áp dụng và chứng minh hiệu lực**. Nếu một biện pháp chưa triển khai, cần ghi mức dự kiến riêng; không dùng mức dự kiến để quyết định go-live.
+**Residual risk**: risk remaining after measures **genuinely implemented and proven effective**. If a measure is unimplemented, record a separate target rating; never use target ratings to approve go-live.
 
-| Risk ID | S/L ban đầu (ví dụ) | Biện pháp | S/L còn lại khi đã xác minh (ví dụ) |
+| Risk ID | Initial S/L (example) | Measures | Verified Residual S/L (example) |
 | --- | --- | --- | --- |
-| R01 — SDK lộ URL nhạy cảm | S=4, L=4 | Bỏ full URL, route template, collector allowlist và test payload | S=4, L=1 |
-| R02 — API truy cập chéo tenant | S=5, L=3 | Kiểm quyền tại service và truy vấn, negative tests, giám sát export | S=5, L=1 |
-| R03 — Lưu dữ liệu hành vi vô hạn | S=3, L=4 | Thay bằng tổng hợp và retention có kiểm chứng | S=2, L=2 |
-| R04 — Bản sao đối tác không xóa | S=4, L=3 | Giảm chia sẻ, workflow xóa, đối soát vendor và backup | S=4, L=2 |
+| R01 — SDK leaks sensitive URLs | S=4, L=4 | Strip full URLs, route templates, collector allowlist, and payload tests | S=4, L=1 |
+| R02 — Cross-tenant API access | S=5, L=3 | Auth checks at service and queries, negative tests, export monitoring | S=5, L=1 |
+| R03 — Indefinite behavioral storage | S=3, L=4 | Replace with aggregation and verified retention | S=2, L=2 |
+| R04 — Partner copies undeleted | S=4, L=3 | Reduce sharing, deletion workflow, vendor and backup reconciliation | S=4, L=2 |
 
-Các điểm chỉ minh họa phương pháp. Ví dụ R02 vẫn giữ S=5 vì nếu một lỗ hổng nghiêm trọng vượt qua kiểm soát, hậu quả tiềm năng có thể không đổi; biện pháp đã làm giảm xác suất. Ở R03, loại bỏ một phần dữ liệu thô có thể giảm cả khả năng và mức độ nghiêm trọng.
+Scores illustrate methodology only. For example, R02 keeps S=5 because if a severe flaw bypasses controls, potential impact remains unchanged; controls lowered probability. In R03, eliminating part of the raw data can lower both likelihood and severity.
 
-### 14.3. Ghi rõ giả định và độ tin cậy
+### 14.3. Recording Assumptions and Confidence
 
-Nên ghi:
+Record:
 
-- Dữ liệu nào và nhóm cá nhân nào được xét?
-- Đường tấn công hoặc lạm dụng nào được mô hình hóa?
-- Biện pháp hiện tại đã được thử hay chỉ được mô tả?
-- Đánh giá phụ thuộc vendor/SDK, cấu hình hay sự thay đổi hành vi người dùng?
-- Có khoảng trống log hoặc không rõ về bản sao bên nhận không?
-- Khi nào phải đánh giá lại?
+- Which data and individual groups were examined?
+- Which attack or misuse paths were modeled?
+- Were existing controls tested or merely described?
+- Does the assessment depend on vendor/SDK, configuration, or user behavior changes?
+- Are there logging gaps or unknowns about recipient copies?
+- When must it be re-assessed?
 
-**Không có bằng chứng đầy đủ** không đồng nghĩa “rủi ro thấp”. Trong trường hợp chưa đo được một biện pháp, cần thể hiện mức bất định và kế hoạch xác minh.
+**Lack of full evidence** does not equal "low risk." Whenever a control remains unmeasured, reflect uncertainty and a verification plan.
 
-## 15. Lựa chọn biện pháp theo hiệu quả, chi phí và rủi ro phụ
+## 15. Selecting Measures by Effectiveness, Cost, and Side Risks
 
-Một biện pháp tốt cần trả lời **rủi ro nào được giảm**, **giảm bằng cơ chế gì**, **có thể kiểm chứng không**, **có tạo rủi ro mới không**.
+A good safeguard answers **which risk is reduced**, **by what mechanism**, **whether it is verifiable**, and **whether it creates new risks**.
 
-### 15.1. Bảng đánh giá phương án
+### 15.1. Option Evaluation Table
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Questions |
 | --- | --- |
-| **Mức giảm rủi ro** | Giảm được nguyên nhân, khả năng xảy ra hay mức độ hậu quả? |
-| **Bao phủ** | Có áp dụng cho toàn bộ đường dữ liệu, service, tenant, bản sao và vendor không? |
-| **Tính khả thi** | Phù hợp kiến trúc, người dùng, chi phí, thời hạn và yêu cầu nghiệp vụ không? |
-| **Bằng chứng** | Có thể kiểm thử tự động, audit hoặc đối soát thực tế không? |
-| **Ảnh hưởng tới người dùng** | Có cản trở quyền, accessibility, quyền lựa chọn hoặc dịch vụ thiết yếu không? |
-| **Rủi ro phụ** | Có tạo thêm tracking, logging, sao chép, false positive hoặc yêu cầu thu dữ liệu mới không? |
-| **Tính bền vững** | Có người sở hữu, giám sát drift và quy trình cập nhật không? |
-| **Thời gian áp dụng** | Cần ngay trước go-live hay có thể triển khai sau nếu rủi ro cho phép? |
+| **Risk reduction** | Does it reduce root cause, likelihood, or consequence severity? |
+| **Coverage** | Does it span all data paths, services, tenants, copies, and vendors? |
+| **Feasibility** | Does it fit architecture, users, cost, timeline, and business needs? |
+| **Evidence** | Can it be automatically tested, audited, or practically reconciled? |
+| **User impact** | Does it hinder rights, accessibility, choice, or essential services? |
+| **Side risks** | Does it add tracking, logging, copying, false positives, or new data requirements? |
+| **Sustainability** | Is there an owner, drift monitoring, and update workflow? |
+| **Timing** | Needed before go-live or deferrable if risk permits? |
 
-Ví dụ thêm xác thực sinh trắc học để chống chiếm tài khoản có thể giảm rủi ro một loại truy cập, nhưng lại tạo thêm rủi ro thu giữ mẫu, sai lệch đối sánh và thiếu lựa chọn. Có thể cần một phương thức xác thực mạnh khác ít dữ liệu hơn.
+For example, adding biometric authentication against account takeover reduces one access risk, yet introduces risks of template capture, matching disparities, and lack of alternatives. A lower-data strong authentication method may be warranted.
 
-### 15.2. Phân lớp biện pháp
+### 15.2. Layering Measures
 
-Với rủi ro cao, thường cần nhiều lớp **bổ trợ**:
+For high risks, multiple **complementary layers** are usually needed:
 
-1. **Ngăn từ nguồn:** không thu/truyền dữ liệu không cần.
-2. **Giới hạn ở điểm thực thi:** kiểm purpose, resource, tenant và quyền tại server/collector.
-3. **Bảo vệ khi lưu/chia sẻ:** mã hóa, quyền tối thiểu, retention.
-4. **Phát hiện:** audit log, cảnh báo thay đổi schema, export bất thường.
-5. **Ứng phó/khôi phục:** thu hồi quyền, dừng destination, xử lý bản sao và hỗ trợ người dùng.
+1. **Prevent at source:** do not collect/transmit unneeded data.
+2. **Restrict at enforcement points:** check purpose, resource, tenant, and rights at server/collector.
+3. **Protect at rest/in sharing:** encryption, least privilege, retention.
+4. **Detect:** audit logs, schema drift alerts, anomalous export alerts.
+5. **Respond/recover:** revoke access, disable destinations, handle copies, and support users.
 
-Nhiều lớp không thay thế nhau, đặc biệt khi một lỗi cấu hình hoặc một quyền quá rộng có thể làm vô hiệu nhiều kiểm soát cùng lúc.
+Layers do not replace one another, especially when one misconfiguration or overly broad permission can bypass multiple controls simultaneously.
 
-## 16. Ví dụ xuyên suốt: DPIA cho ứng dụng theo dõi sức khỏe gia đình
+## 16. End-to-End Example: DPIA for a Family Health Tracking App
 
-### 16.1. Bối cảnh và luồng xử lý
+### 16.1. Context and Processing Flow
 
-Giả định một ứng dụng cho phép người chăm sóc theo dõi lịch hẹn, nhập chỉ số sức khỏe và nhận nhắc lịch cho thành viên trong gia đình, có thể gồm trẻ em. Ứng dụng dùng mobile SDK, API, hệ thống thông báo, database, analytics và một nhà cung cấp đám mây.
+Suppose an app lets caregivers track appointments, log health metrics, and receive reminders for family members, possibly including children. The app uses a mobile SDK, API, notification system, database, analytics, and a cloud vendor.
 
-Thiết kế ban đầu:
+Initial design:
 
-- Khi mở màn hình, SDK gửi **full URL/screen title, user ID và thông tin thiết bị** tới analytics.
-- API trả **hồ sơ gia đình đầy đủ**, dù màn hình chỉ cần trạng thái lịch hẹn.
-- Một quyền caregiver có thể xem **mọi hồ sơ trong tài khoản gia đình** mà không kiểm tra tư cách từng người.
-- Raw events và bản sao export chưa có thời hạn lưu giữ thống nhất.
-- Đối tác analytics có cơ chế truy vấn nhưng chưa kiểm chứng được việc xóa dữ liệu đã nhận.
+- On screen open, the SDK sends **full URL/screen title, user ID, and device info** to analytics.
+- The API returns **full family profiles**, even though the screen only needs appointment status.
+- Any caregiver role can view **all records in the family account** without checking per-person authority.
+- Raw events and CSV exports lack consistent retention limits.
+- The analytics partner supports queries yet deletion of received data remains unverified.
 
 ~~~mermaid
 flowchart LR
-    A["Người chăm sóc / người dùng"] --> B["Ứng dụng mobile"]
-    B --> C["API lịch hẹn và hồ sơ"]
-    C --> D[("Cơ sở dữ liệu sức khỏe")]
-    B --> E["SDK analytics"]
-    E --> F["Nhà cung cấp analytics"]
+    A["Caregiver / user"] --> B["Mobile app"]
+    B --> C["Appointments & profiles API"]
+    C --> D[("Health database")]
+    B --> E["Analytics SDK"]
+    E --> F["Analytics vendor"]
     C --> G["Notification service"]
     C --> H["Audit metadata"]
     D --> I["Backup"]
-    J["Quyền / yêu cầu xóa"] --> C
+    J["Rights / deletion requests"] --> C
     J --> F
 ~~~
 
-### 16.2. Viết risk register trước khi chọn giải pháp
+### 16.2. Writing the Risk Register Before Picking Solutions
 
-| Risk ID | Rủi ro đối với cá nhân | Nguyên nhân chính |
+| Risk ID | Risk to Individuals | Primary Cause |
 | --- | --- | --- |
-| R01 | Nhà cung cấp analytics có thể suy ra thông tin sức khỏe hoặc lịch hẹn của một người. | Tên màn hình, URL, định danh được gửi tự động. |
-| R02 | Một người chăm sóc xem nhầm thông tin nhạy cảm của người không thuộc quyền đại diện. | Phân quyền theo tài khoản gia đình quá rộng. |
-| R03 | Người dùng không thể kiểm soát việc theo dõi analytics. | SDK khởi tạo trước khi kiểm điều kiện mục đích. |
-| R04 | Dữ liệu tiếp tục tồn tại sau khi mục đích hết hoặc yêu cầu xóa hợp lệ. | Không có inventory, retention và propagation tới vendor/backup. |
-| R05 | Rò rỉ một tài khoản dịch vụ làm lộ dữ liệu lớn. | API trả toàn bộ entity và service account quyền rộng. |
-| R06 | Biện pháp xác thực mới gây cản trở tiếp cận cho một số người chăm sóc. | Thiết kế dự kiến bắt buộc sinh trắc học, thiếu phương án khác. |
+| R01 | Analytics vendor can infer a person's health details or appointments. | Screen names, URLs, and IDs sent automatically. |
+| R02 | One caregiver views sensitive info of someone outside their representation authority. | Overly broad family-account permissions. |
+| R03 | Users cannot control analytics tracking. | SDK initializes before checking purpose conditions. |
+| R04 | Data persists after purpose ends or valid deletion request. | Missing inventory, retention, and propagation to vendor/backups. |
+| R05 | Compromise of one service account exposes massive data. | API returns entire entities and service account holds broad rights. |
+| R06 | New auth measure blocks access for some caregivers. | Planned design forces biometrics without alternatives. |
 
-### 16.3. Biện pháp được lựa chọn
+### 16.3. Selected Measures
 
-| Risk ID | Biện pháp chính | Kiểm soát hỗ trợ | Bằng chứng chấp nhận |
+| Risk ID | Primary Measure | Supporting Controls | Acceptance Evidence |
 | --- | --- | --- | --- |
-| **R01** | Tắt auto-capture, chuyển sang event đã giảm dữ liệu. | Route template, collector allowlist, kiểm destination. | Test payload có giá trị sức khỏe và token giả, vendor không nhận trường nhạy cảm. |
-| **R02** | Server kiểm tư cách đại diện theo từng người và loại hồ sơ. | Resource-level authorization, thu hồi quyền và audit. | Test quyền người chăm sóc A/B, trạng thái hết hạn và cache. |
-| **R03** | Purpose gate trước khi khởi tạo/gửi SDK. | Test từ chối, thay đổi lựa chọn, queue pending. | Network capture chứng minh không có event không được phép. |
-| **R04** | Data inventory và retention theo loại dữ liệu/mục đích. | Xóa xuyên hệ thống, đối soát vendor và restore backup. | End-to-end deletion rehearsal có bằng chứng từng điểm xử lý. |
-| **R05** | API projection theo trường cần cho màn hình. | IAM tối thiểu, giới hạn export, tách quyền dịch vụ. | Response/log không chứa trường dư; thử đọc sai tenant. |
-| **R06** | Không bắt buộc thu mẫu sinh trắc; ưu tiên phương án ít dữ liệu. | Phương án đăng nhập thay thế, test accessibility. | Người dùng có thể truy cập dịch vụ hợp lệ mà không cung cấp ảnh/template. |
+| **R01** | Disable auto-capture, switch to data-reduced events. | Route templates, collector allowlist, inspect destinations. | Payload tests with dummy health values and tokens; vendor receives no sensitive fields. |
+| **R02** | Server verifies representation status per person and record type. | Resource-level authorization, revocation, and audits. | Caregiver A/B permission tests, expired status, and cache checks. |
+| **R03** | Purpose gate before SDK initialization/emission. | Test refusal, preference changes, pending queue. | Network capture proving zero unpermitted events. |
+| **R04** | Data inventory and retention by data category/purpose. | Cross-system deletion, vendor reconciliation, backup restore. | End-to-end deletion rehearsal with evidence per processing point. |
+| **R05** | API projection limited to fields needed by screen. | Least-privilege IAM, export limits, service permission isolation. | Responses/logs contain no extra fields; cross-tenant read tests. |
+| **R06** | Do not mandate biometric templates; prefer lower-data auth. | Alternative login methods, accessibility tests. | Users access valid services without supplying photos/templates. |
 
-### 16.4. Nhận diện rủi ro còn lại
+### 16.4. Identifying Residual Risk
 
-Sau khi triển khai và kiểm thử R01, có thể vẫn còn metadata mạng ở endpoint nhận request; do đó phải kiểm tra chính sách logging, địa chỉ IP và retention của nhà cung cấp. Với R02, quyền theo tư cách đại diện có thể thay đổi trong thực tế; hệ thống cần cập nhật và kiểm tra quyền theo thời gian. Với R04, một số backup có thời hạn cố định theo nghĩa vụ hoặc cơ chế kỹ thuật; cần cách xử lý hợp lệ khi restore.
+After implementing and testing R01, network metadata may still reach the request endpoint; verify logging policies, IP handling, and vendor retention. For R02, representation status can change in reality; the system must refresh and verify permissions over time. For R04, some backups carry fixed windows by legal obligation or technical mechanics; define valid handling on restore.
 
-Điểm quan trọng là **không xếp mọi dòng thành “LOW” sau khi viết một bảng biện pháp**. Những giới hạn chưa kiểm được cần chủ sở hữu, kế hoạch và người có thẩm quyền quyết định trước rollout.
+Crucially, **never mark every row "LOW" right after writing a safeguard table**. Unverified limits require owners, plans, and authorized decisions before rollout.
 
-## 17. Từ biện pháp đề xuất đến kế hoạch triển khai
+## 17. From Proposed Measures to Implementation Plan
 
-Một biện pháp không nên dừng ở cụm từ “cải thiện quyền truy cập” hoặc “đào tạo nhân viên”. Hãy ghi **hành động, phạm vi, owner, thời hạn, cách thử và tiêu chí hoàn tất**.
+A safeguard must not stop at "improve access control" or "train staff." Record **action, scope, owner, deadline, test method, and completion criteria**.
 
-### 17.1. Ví dụ bản ghi kế hoạch theo cấu trúc
+### 17.1. Structured Plan Record Example
 
 ~~~yaml
 risk_id: R02
 risk_statement: >
-  Người chăm sóc có thể xem hồ sơ sức khỏe ngoài phạm vi
-  được phép do API chỉ kiểm quyền ở mức tài khoản gia đình.
+  Caregivers can view health records outside authorized scope
+  because the API checks permissions only at the family-account level.
 mitigation_id: M02
 control_type: preventive
 action: >
-  Bổ sung kiểm tra quyền đại diện theo subject và resource
-  tại service, áp dụng cho read, search, export và cache.
+  Add server-side subject- and resource-level representation checks
+  in the service, applied across read, search, export, and cache.
 owner: identity-and-access-team
 reviewers:
   - privacy-team
@@ -462,9 +462,9 @@ reviewers:
 priority: must_complete_before_rollout
 status: in_progress
 acceptance_criteria:
-  - "Caregiver A không đọc được hồ sơ chỉ thuộc quyền caregiver B"
-  - "Quyền hết hạn/đã thu hồi không còn hiệu lực qua session hoặc cache"
-  - "Audit ghi quyết định cho phép/từ chối bằng metadata tối thiểu"
+  - "Caregiver A cannot read records belonging solely to caregiver B"
+  - "Expired/revoked rights no longer work via sessions or caches"
+  - "Audit records allow/deny decisions with minimal metadata"
 evidence:
   - "integration-test-report"
   - "api-policy-configuration"
@@ -472,43 +472,43 @@ evidence:
 residual_risk_review: pending
 ~~~
 
-Đây là **ví dụ biểu diễn kế hoạch**, không phải định dạng bắt buộc. Đường dẫn bằng chứng thực tế phải đủ bảo mật, có khả năng truy xuất cho người được phép và không chứa hồ sơ cá nhân nguyên văn nếu không cần.
+This is an **example plan representation**, not a mandatory format. Actual evidence links must be secured, traceable by authorized people, and omit verbatim personal records unless necessary.
 
-### 17.2. Phân vai thực tế
+### 17.2. Practical Role Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Chủ xử lý/chủ sản phẩm** | Xác định mục đích, tính cần thiết, quyết định thiết kế nghiệp vụ và nguồn lực. |
-| **Privacy/Legal/DPO tùy cấu trúc** | Đánh giá điều kiện xử lý, quyền, rủi ro tới cá nhân, việc cần tham vấn và thông báo. |
-| **Engineering/Architecture** | Thay đổi API, schema, pipeline, dữ liệu, test và khả năng xóa. |
-| **Security** | Đánh giá mối đe dọa, kiểm soát truy cập, mật mã, logging, ứng phó sự cố. |
-| **Data/Analytics/AI** | Giảm dữ liệu, độ hạt thống kê, data lineage, fairness/quality khi liên quan. |
-| **Vendor management/Procurement** | Kiểm soát hợp đồng, subprocessor, lưu giữ, bằng chứng xóa và giao tiếp sự cố. |
-| **Owner chấp nhận rủi ro** | Ra quyết định cuối theo thẩm quyền và mức rủi ro được ghi lại; không đẩy ngầm trách nhiệm cho người viết DPIA. |
+| **Controller / product owner** | Define purpose, necessity, business design decisions, and resources. |
+| **Privacy/Legal/DPO depending on structure** | Assess processing conditions, rights, individual risks, consultation and notice needs. |
+| **Engineering/Architecture** | Update APIs, schemas, pipelines, data, tests, and deletability. |
+| **Security** | Threat modeling, access controls, cryptography, logging, incident response. |
+| **Data/Analytics/AI** | Minimize data, statistical granularity, data lineage, fairness/quality where relevant. |
+| **Vendor management/Procurement** | Contractual controls, subprocessors, retention, deletion evidence, and incident comms. |
+| **Risk acceptance owner** | Make final decisions per authority and documented risk levels; do not implicitly push accountability onto DPIA writers. |
 
-Chính sách của tổ chức có thể quy định ai phải ký duyệt, và luật áp dụng có thể yêu cầu những bước xem xét riêng. Bài học không giả định một chức danh có thẩm quyền phê duyệt tất cả mọi dự án.
+Organizational policies specify who must sign off, and applicable laws may mandate separate reviews. The lesson does not assume one title holds approval authority for every project.
 
-## 18. Thiết kế tiêu chí chấp nhận có thể kiểm chứng
+## 18. Designing Verifiable Acceptance Criteria
 
-### 18.1. Viết điều kiện đạt thay vì lời hứa
+### 18.1. Write Passing Conditions Instead of Promises
 
-| Cam kết mơ hồ | Tiêu chí kiểm chứng cụ thể hơn |
+| Vague Commitment | Concrete Verification Criteria |
 | --- | --- |
-| “Sẽ không thu dữ liệu nhạy cảm” | API/SDK gửi theo allowlist; test với email, số điện thoại, token giả không xuất hiện trong payload. |
-| “Chỉ người có quyền mới truy cập” | Test đọc/search/export chéo tenant và quyền hết hạn đều bị từ chối ở server. |
-| “Dữ liệu được xóa khi hết hạn” | Job retention chạy định kỳ; đối soát bản chính, cache, queue và quy trình backup. |
-| “Vendor không dùng dữ liệu sai mục đích” | Mapping field được duyệt, cấu hình đích và quy trình kiểm tra/xóa đã được xác nhận. |
-| “Dữ liệu được ẩn danh” | Đánh giá nguy cơ tái nhận dạng theo nhóm, liên kết dữ liệu ngoài và quy trình công bố. |
-| “Đồng ý được tôn trọng” | Test từng trạng thái lựa chọn ở client, collector, job và destination. |
-| “Có giám sát” | Audit log bao phủ hành động truy cập rủi ro cao; cảnh báo có người xử lý và diễn tập. |
+| "Will not collect sensitive data" | API/SDK transmits via allowlist; tests with dummy emails, phones, tokens show none in payloads. |
+| "Only authorized users access" | Cross-tenant read/search/export and expired-permission tests denied on server. |
+| "Data deleted upon expiry" | Retention jobs run on schedule; reconcile primary store, cache, queue, and backup workflow. |
+| "Vendor will not misuse data" | Approved field mappings, destination configs, and audit/deletion procedures confirmed. |
+| "Data is anonymized" | Evaluated re-identification risks across groups, external data joins, and publication workflows. |
+| "Consent is respected" | Test every choice state across client, collector, jobs, and destinations. |
+| "Monitoring is in place" | Audit logs cover high-risk access actions; alerts have responders and drills. |
 
-### 18.2. Kiểm cả hiệu quả và tác dụng phụ
+### 18.2. Check Both Effectiveness and Side Effects
 
-Một biện pháp chặn truy cập dữ liệu có thể gây gián đoạn hoạt động hợp lệ; biện pháp masking có thể khiến nhân viên không đủ thông tin xử lý một yêu cầu chính đáng; biện pháp xác thực sinh trắc có thể loại trừ một nhóm người dùng. Test cần xét **khả năng hoạt động**, **khả năng tiếp cận**, **tính công bằng** và **nguy cơ phát sinh dữ liệu mới**, không chỉ xác nhận điều kiện bảo mật đã bật.
+A control blocking data access might disrupt legitimate workflows; masking might leave staff lacking info needed for valid requests; biometric auth might exclude user groups. Tests must cover **operability**, **accessibility**, **fairness**, and **risk of generating new data**, not merely confirm security switches are enabled.
 
-## 19. Kiểm chứng bằng code và kiểm thử ở pipeline
+## 19. Verification via Code and Pipeline Testing
 
-Đối với một event tracking, biện pháp giảm thiểu có thể được triển khai thành **schema allowlist** trước khi gửi và lặp lại tại collector.
+For event tracking, a mitigation measure can be implemented as a **schema allowlist** before sending and repeated at the collector.
 
 ~~~typescript
 type Event =
@@ -553,178 +553,177 @@ function makeSafeEvent(event: Event, state: PurposeState): object | null {
   return null;
 }
 
-// Không thêm họ tên, mã bệnh án, ghi chú khám, URL đầy đủ.
-// Collector cũng phải kiểm schema vì TypeScript không bảo vệ dữ liệu runtime.
+// Do not add full name, medical record ID, clinical notes, or full URLs.
+// The collector must also validate schema because TypeScript does not protect runtime data.
 ~~~
 
-**Giới hạn quan trọng:** ví dụ chỉ kiểm payload do wrapper tạo. SDK hoặc nhà cung cấp có thể tự động thêm IP, cookie ID, user agent hoặc các trường khác; cần kiểm lưu lượng thực tế, cấu hình thiết bị, collector, kho lưu trữ và đích nhận. Mã ví dụ không phải một hệ thống quản lý consent hay pháp lý hoàn chỉnh.
+**Important limitation:** the example validates only wrapper-created payloads. SDKs or vendors may automatically attach IPs, cookie IDs, user agents, or other fields; inspect actual network traffic, device settings, collectors, storage, and destinations. The sample code is not a complete consent or legal management system.
 
-### 19.1. Tập kiểm thử ưu tiên
+### 19.1. Priority Test Suite
 
-1. Gửi input chứa email, mã truy cập, dữ liệu sức khỏe giả; xác minh field đó không xuất hiện trong event.
-2. Thay đổi lựa chọn người dùng trước, trong và sau khi SDK khởi tạo; kiểm event pending.
-3. Truy cập hồ sơ cùng tenant/sai tenant, còn quyền/hết quyền, và kiểm cache.
-4. Xóa một hồ sơ thử nghiệm rồi rà database, read model, queue, analytics, backup và đích vendor trong phạm vi chính sách.
-5. Bật quyền nâng cao của một dịch vụ; xác minh service khác vẫn không thể export dữ liệu ngoài nhiệm vụ.
-6. Thay đổi schema/API/SDK và xác minh không có thuộc tính nhạy cảm tự xuất hiện.
-7. Kiểm quyền và audit của người truy vấn raw logs, export và dataset dùng cho AI.
-8. Giả lập mất kết nối hoặc lỗi xóa vendor; bảo đảm có retry, báo cáo trạng thái chưa hoàn tất và người chịu trách nhiệm.
+1. Send inputs containing dummy emails, access tokens, health data; verify none appear in events.
+2. Toggle user preferences before, during, and after SDK initialization; inspect pending events.
+3. Access records same-tenant/cross-tenant, active/expired permissions, and check caches.
+4. Delete a test record then inspect database, read models, queues, analytics, backups, and vendor destinations within policy scope.
+5. Elevate one service's permissions; verify other services still cannot export out-of-scope data.
+6. Alter schemas/APIs/SDKs and verify no sensitive attributes appear automatically.
+7. Check permissions and audits of users querying raw logs, exports, and AI datasets.
+8. Simulate disconnects or vendor deletion failures; ensure retries, incomplete-status reporting, and accountable owners exist.
 
-## 20. Đánh giá lại rủi ro còn lại và quyết định triển khai
+## 20. Re-Assessing Residual Risk and Deployment Decisions
 
-Sau khi thử nghiệm, ghi đánh giá lại từng rủi ro. Mục tiêu là có quyết định có căn cứ, minh bạch với các bên chịu trách nhiệm.
+After testing, record re-assessment for each risk. The goal is an evidenced, transparent decision across accountable parties.
 
-### 20.1. Các câu hỏi bắt buộc trước khi đóng rủi ro
+### 20.1. Mandatory Questions Before Closing a Risk
 
-- Biện pháp có **đã triển khai** trong môi trường thực tế hoặc môi trường kiểm chứng phù hợp chưa?
-- Có bằng chứng khách quan, tái lập được và đúng phiên bản cấu hình/code không?
-- Còn đường nào chưa được bao phủ: cache, job, export, vendor, SDK, dữ liệu lịch sử?
-- Có còn rủi ro với nhóm dễ bị tổn thương hoặc loại dữ liệu đặc biệt?
-- Có biện pháp nào tạo rủi ro mới cần ghi nhận trong sổ rủi ro?
-- Rủi ro có vượt mức chấp nhận của tổ chức hoặc đòi hỏi thủ tục pháp lý bổ sung không?
-- Người quyết định có đủ thẩm quyền, đã được cung cấp phần bất định và biện pháp còn mở không?
+- Has the safeguard been **deployed** in production or an appropriate verification environment?
+- Is there objective, reproducible evidence matching the exact code/config version?
+- Are any paths uncovered: caches, jobs, exports, vendors, SDKs, historical data?
+- Do risks remain for vulnerable groups or special data types?
+- Did any measure introduce new risks requiring entry in the risk register?
+- Does risk exceed organizational tolerance or trigger extra legal procedures?
+- Does the decision maker hold proper authority and receive uncertainty notes and open measures?
 
-### 20.2. Ba tình trạng quyết định minh họa
+### 20.2. Three Illustrative Decision States
 
-| Tình trạng | Cách hiểu |
+| State | Interpretation |
 | --- | --- |
-| **Sẵn sàng triển khai theo điều kiện đã phê duyệt** | Biện pháp trọng yếu có bằng chứng; rủi ro còn lại trong mức có thể chấp nhận theo quy trình. |
-| **Triển khai có giới hạn/tiếp tục đánh giá** | Chỉ thực hiện trong phạm vi kiểm soát thích hợp nếu chính sách và nghĩa vụ áp dụng cho phép; biện pháp còn mở có owner và hạn rõ. |
-| **Chưa được triển khai hoặc phải sửa thiết kế** | Còn rủi ro nghiêm trọng hoặc điều kiện xử lý chưa đáp ứng; cần bỏ luồng, bổ sung biện pháp hoặc chuyển cấp. |
+| **Ready to deploy under approved conditions** | Key controls evidenced; residual risk within acceptable bounds per workflow. |
+| **Limited rollout / ongoing assessment** | Operate only within controlled scope if policy and applicable obligations allow; open measures have clear owners and deadlines. |
+| **Not cleared for launch / requires redesign** | Severe risks remain or processing conditions unmet; must drop flow, add measures, or escalate. |
 
-Ở nơi pháp luật yêu cầu **tham vấn cơ quan giám sát trước khi tiến hành** trong một số trường hợp còn rủi ro cao sau giảm thiểu, tổ chức phải xác định và thực hiện nghĩa vụ đó theo quy định áp dụng. Không có một điểm số hay ngưỡng thống nhất toàn cầu để thay cho việc xem xét pháp lý.
+Where law requires **prior consultation with a supervisory authority** for certain high residual risks post-mitigation, organizations must identify and complete that duty under applicable regulations. No single global score or threshold substitutes for legal review.
 
-**Chấp nhận rủi ro phải là quyết định có ghi nhận**, gắn người phê duyệt, phạm vi, điều kiện, thời điểm, bằng chứng và thời hạn rà soát; không mặc định “im lặng là đồng ý”.
+**Risk acceptance must be a documented decision**, naming approver, scope, conditions, timestamp, evidence, and review deadline; never default to "silence means approval."
 
-## 21. Theo dõi hiệu lực sau khi triển khai
+## 21. Monitoring Effectiveness After Deployment
 
-Một biện pháp có thể hoạt động lúc kiểm thử nhưng mất hiệu lực khi SDK cập nhật, dữ liệu mới xuất hiện, policy đổi hoặc nhân sự thay đổi. DPIA/PIA nên xác định **tín hiệu theo dõi** và điều kiện đánh giá lại.
+A safeguard may pass testing yet lose effectiveness when SDKs update, new data arrives, policies shift, or staff change. DPIA/PIA should define **monitoring signals** and re-assessment conditions.
 
-| Chỉ số/tín hiệu | Ý nghĩa |
+| Metric/Signal | Meaning |
 | --- | --- |
-| Schema violation và property mới | Phát hiện dữ liệu vượt danh mục tracking được duyệt. |
-| Truy cập bị từ chối và export bất thường | Kiểm tra phân quyền và hành vi khai thác dữ liệu. |
-| Số lần lỗi xử lý yêu cầu xóa | Phát hiện bản sao không được xử lý hoặc kết nối vendor lỗi. |
-| Dataset quá hạn retention | Phát hiện dữ liệu giữ lâu hơn mục đích đã phê duyệt. |
-| Vendor/destination mới | Phát hiện thay đổi luồng chia sẻ chưa được đánh giá. |
-| Quyền truy cập đặc quyền, policy change | Phát hiện tăng phạm vi tiếp cận. |
-| Drift dữ liệu đầu vào/mô hình | Có thể thay đổi suy luận, sai lệch hoặc nhóm bị ảnh hưởng. |
-| Phàn nàn của người dùng và khiếu nại quyền riêng tư | Tín hiệu về tác hại thực tế chưa được dự báo. |
-| Thay đổi nhóm người dùng hoặc tăng quy mô | Rủi ro với trẻ em/nhóm dễ bị tổn thương và hậu quả có thể tăng. |
-| Sự cố, near-miss, kết quả diễn tập | Kiểm hiệu lực playbook và các giả định của DPIA. |
+| Schema violations and new properties | Detects data exceeding approved tracking inventory. |
+| Denied accesses and anomalous exports | Checks authorization and data harvesting behaviors. |
+| Deletion request failure counts | Spots unhandled copies or broken vendor links. |
+| Datasets past retention limits | Catches data held longer than approved purposes. |
+| New vendors/destinations | Flags unassessed sharing flow changes. |
+| Privileged access, policy changes | Flags expanding access reach. |
+| Input/model data drift | Can shift inferences, bias, or affected cohorts. |
+| User complaints and privacy grievances | Signals unforeseen real-world harm. |
+| User group changes or scale growth | Risks to children/vulnerable groups and impact severity may rise. |
+| Incidents, near-misses, drill results | Tests playbook effectiveness and DPIA assumptions. |
 
-Các tín hiệu này nên có **owner**, lịch xem xét và ngưỡng phản ứng có căn cứ. Không cần thu thêm dữ liệu cá nhân không cần thiết để chứng minh một biện pháp hiệu quả; có thể dùng chỉ số tổng hợp và audit metadata tối thiểu.
+These signals should have **owners**, review cadences, and reasoned response thresholds. Do not collect unneeded personal data just to prove a safeguard works; use aggregated metrics and minimal audit metadata.
 
-### 21.1. Trigger đánh giá lại
+### 21.1. Re-Assessment Triggers
 
-Cần xem lại biện pháp khi:
+Revisit measures when:
 
-- Thay đổi mục đích xử lý hoặc cơ sở/điều kiện xử lý áp dụng.
-- Thêm trường dữ liệu, dữ liệu nhạy cảm hoặc nhóm chủ thể như trẻ em.
-- Đổi kiến trúc, SDK, nhà cung cấp, quốc gia/vị trí xử lý, cách chia sẻ.
-- Thay đổi retention, quyền truy cập, thuật toán, mô hình AI hoặc cơ chế nhận dạng.
-- Có sự cố, lỗ hổng mới, khiếu nại hoặc bằng chứng kỹ thuật trái với giả định ban đầu.
-- Tăng đáng kể quy mô hoạt động hoặc thay đổi cách một kết quả được dùng để quyết định đối với cá nhân.
+- Processing purpose or applicable processing basis/conditions change.
+- Adding data fields, sensitive data, or subject groups like children.
+- Changing architecture, SDKs, vendors, processing countries/locations, or sharing methods.
+- Changing retention, access permissions, algorithms, AI models, or identification mechanics.
+- Incidents, new vulnerabilities, complaints, or technical evidence contradicting initial assumptions occur.
+- Significant scale growth or changes in how outputs drive decisions affecting individuals.
 
-**DPIA/PIA là hồ sơ sống.** Việc hoàn thành một biểu mẫu tại thời điểm phát hành không thay thế quá trình đánh giá khi hệ thống tiến hóa.
+**DPIA/PIA is a living dossier.** Completing a form at release does not replace ongoing assessment as systems evolve.
 
-## 22. Những lỗi thường gặp khi xác định biện pháp giảm thiểu
+## 22. Common Mistakes When Identifying Mitigation Measures
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ ghi “mã hóa”, “đào tạo nhân viên”, “tuân thủ chính sách” | Không biết rủi ro nào được giảm và bằng chứng nào đủ. | Nêu nguyên nhân, thay đổi cụ thể, owner và test. |
-| Đánh giá nguy cơ chỉ từ phía doanh nghiệp | Bỏ sót tổn hại cho cá nhân và quyền riêng tư. | Mô tả hậu quả tới người dùng, kể cả nhóm dễ bị tổn thương. |
-| Không hỏi có thật sự cần thu dữ liệu không | Phải bảo vệ một kho dữ liệu lẽ ra không cần tồn tại. | Bắt đầu bằng loại bỏ/giảm dữ liệu và mục đích. |
-| Coi pseudonymization là ẩn danh tuyệt đối | Đánh giá thấp khả năng liên kết/tái nhận dạng. | Kiểm bảng ánh xạ, metadata và dữ liệu kết hợp. |
-| Cho rằng hợp đồng với vendor đã chuyển hết trách nhiệm | Không phát hiện chia sẻ tiếp hoặc retention sai. | Data-flow review, quyền audit và đối soát kỹ thuật. |
-| Dùng bảng điểm để che giấu tình huống nghiêm trọng | Bỏ qua hậu quả lớn chỉ vì xác suất ước lượng thấp. | Xem xét riêng severity, uncertainty, hậu quả khó đảo ngược. |
-| Hạ rủi ro còn lại trước khi triển khai | Go-live dựa trên kiểm soát chỉ mới dự định. | Tách dự kiến và đã được chứng minh. |
-| Không kiểm dữ liệu lịch sử và bản sao | Xóa/thu hồi chỉ hiệu quả đối với dữ liệu mới. | Inventory, backfill review, tests trên kho và vendor. |
-| Giải pháp tăng giám sát người dùng | Thêm tracking hoặc giảm quyền tự quyết. | Đánh giá tác hại phụ và phương án ít dữ liệu. |
-| Chỉ giao trách nhiệm cho đội pháp chế | Kiểm soát không được đưa vào code và vận hành. | Giao owner kỹ thuật, tiêu chí nghiệm thu và kiểm thử. |
-| Không xác định ai chấp nhận rủi ro | Các biện pháp mở tồn đọng không ai xử lý. | Quy trình duyệt, thẩm quyền và thời hạn rõ ràng. |
-| Không rà soát khi mục đích hoặc SDK đổi | Kiểm soát mất hiệu lực sau phát hành. | Trigger đánh giá lại, giám sát, schema review và diễn tập. |
+| Writing only "encryption," "staff training," "follow policy" | Unclear which risk drops or what evidence suffices. | Specify root cause, concrete change, owner, and test. |
+| Assessing risk solely from business angle | Misses harm to individuals and privacy. | Describe consequences to users, including vulnerable groups. |
+| Failing to ask if data truly needs collecting | Forced to defend a datastore that need not exist. | Start by eliminating/minimizing data and purposes. |
+| Treating pseudonymization as absolute anonymization | Underestimates linkage/re-identification potential. | Inspect mapping tables, metadata, and joinable data. |
+| Assuming vendor contract shifts all responsibility | Misses onward sharing or improper retention. | Data-flow review, audit rights, and technical reconciliation. |
+| Using scoring tables to hide severe scenarios | Overlooks huge harms merely due to low estimated probability. | Weigh severity, uncertainty, and hard-to-reverse harms separately. |
+| Lowering residual risk before implementation | Go-live based on merely planned controls. | Separate planned from verified. |
+| Ignoring historical data and copies | Deletion/withdrawal works only on new data. | Inventory, backfill review, tests across stores and vendors. |
+| Solutions that increase user surveillance | Adds tracking or reduces autonomy. | Evaluate side harms and lower-data options. |
+| Assigning responsibility solely to legal | Controls never enter code or operations. | Assign technical owners, acceptance criteria, and tests. |
+| Not defining who accepts risk | Open measures linger unaddressed. | Clear approval workflow, authority, and deadlines. |
+| Failing to review when purpose or SDK changes | Controls degrade post-launch. | Re-assessment triggers, monitoring, schema reviews, and drills. |
 
-## 23. Quy trình workshop xác định biện pháp
+## 23. Workshop Workflow for Defining Measures
 
-Một buổi làm việc hiệu quả có thể tổ chức theo các bước dưới đây:
+An effective working session can follow these steps:
 
-1. **Chốt mục đích và phạm vi:** chức năng, người dùng, dữ liệu, luồng xử lý, các hệ thống/bên nhận.
-2. **Đọc các risk statements:** mỗi câu cần nói rõ nguyên nhân, đường tác động và hậu quả với cá nhân.
-3. **Đánh giá ban đầu:** mức nghiêm trọng, khả năng xảy ra, độ tin cậy của chứng cứ và những giả định.
-4. **Tìm phương án tránh/giảm tại nguồn:** loại bỏ trường, xử lý cục bộ, tách mục đích, giảm độ hạt.
-5. **Bổ sung kiểm soát kỹ thuật và tổ chức:** phân quyền, retention, thông báo, quyền, chia sẻ, audit và ứng phó.
-6. **Chọn phương án có thể kiểm chứng:** nêu hiệu lực dự kiến, rủi ro phụ, ảnh hưởng người dùng và chi phí.
-7. **Giao owner và tiêu chí chấp nhận:** ưu tiên trước rollout hay theo một kế hoạch được phép.
-8. **Kiểm thử và ghi bằng chứng:** xác nhận trong môi trường có ý nghĩa và từng đích nhận.
-9. **Đánh giá rủi ro còn lại:** nêu phần chưa giải quyết, độ bất định và yêu cầu chuyển cấp.
-10. **Quyết định có thẩm quyền và thiết lập monitoring:** phê duyệt, dừng/sửa hoặc thử phạm vi hạn chế nếu phù hợp.
+1. **Lock purpose and scope:** features, users, data, processing flows, systems/recipients.
+2. **Read risk statements:** each clearly states cause, impact path, and consequence for individuals.
+3. **Initial assessment:** severity, likelihood, evidence confidence, and assumptions.
+4. **Find source avoidance/reduction:** drop fields, process locally, separate purposes, reduce granularity.
+5. **Add technical and organizational controls:** authorization, retention, notice, rights, sharing, audit, and response.
+6. **Pick verifiable options:** state expected effectiveness, side risks, user impact, and cost.
+7. **Assign owners and acceptance criteria:** prioritize pre-rollout or per approved plan.
+8. **Test and log evidence:** verify in meaningful environments and per destination.
+9. **Assess residual risk:** state unresolved parts, uncertainty, and escalation needs.
+10. **Authorized decision and set monitoring:** approve, halt/revise, or run limited pilot if appropriate.
 
-Các nhóm nên tham gia gồm sản phẩm, kỹ thuật, bảo mật, dữ liệu/AI khi liên quan, quyền riêng tư/pháp chế, vận hành và bên sở hữu quy trình nghiệp vụ. Khi thích hợp, có thể lấy ý kiến của người dùng hoặc đại diện nhóm chịu tác động, nhất là khi cần hiểu tác hại mà nhóm phát triển có thể chưa hình dung.
+Participating teams should include product, engineering, security, data/AI where relevant, privacy/legal, operations, and business process owners. Where suitable, gather input from users or affected group representatives, especially to uncover harms developers may not foresee.
 
-## 24. Danh sách kiểm tra trước khi chốt DPIA/PIA
+## 24. Pre-Finalization DPIA/PIA Checklist
 
-- [ ] Mỗi rủi ro có mô tả nguyên nhân, đường xử lý, nhóm người bị ảnh hưởng và hậu quả đối với quyền riêng tư.
-- [ ] Mục đích và tính cần thiết của từng nhóm dữ liệu đã được xác định; đã cân nhắc phương án ít dữ liệu hơn.
-- [ ] Rủi ro ban đầu được đánh giá bằng phương pháp nhất quán và có ghi nhận giả định.
-- [ ] Biện pháp giải quyết nguyên nhân chính, không chỉ thêm công cụ bảo mật chung chung.
-- [ ] Đã đánh giá kiểm soát về minh bạch, điều kiện xử lý, lựa chọn và quyền của chủ thể dữ liệu khi áp dụng.
-- [ ] API, SDK, logs, analytics, microservices, vendor và các bản sao không nhận dữ liệu ngoài mục đích cần thiết.
-- [ ] Có biện pháp phù hợp về quyền truy cập, mật mã, quản lý khóa, audit và ứng phó sự cố.
-- [ ] Có retention theo mục đích, cơ chế xóa và đối soát qua queue, backup, export, vendor.
-- [ ] Đã xem xét trẻ em, dữ liệu sức khỏe/sinh trắc hoặc nhóm chịu rủi ro cao nếu có.
-- [ ] Đã đánh giá tác dụng phụ của biện pháp đối với khả năng tiếp cận, tự quyết và công bằng.
-- [ ] Mọi biện pháp có owner, mức ưu tiên, trạng thái và tiêu chí kiểm chứng rõ ràng.
-- [ ] Kiểm thử đã chứng minh hiệu lực đối với đường tấn công/xử lý thực tế.
-- [ ] Rủi ro còn lại được đánh giá dựa trên biện pháp đã xác minh, ghi rõ độ bất định.
-- [ ] Phần rủi ro chưa chấp nhận được có quyết định sửa thiết kế, dừng hoặc chuyển cấp phù hợp.
-- [ ] Có người có thẩm quyền xác nhận, lưu bằng chứng và lịch/trigger đánh giá lại.
-- [ ] Việc đánh giá không tự cho phép xử lý trái với điều kiện pháp lý và chính sách áp dụng.
+- [ ] Each risk describes cause, processing path, affected group, and privacy consequence.
+- [ ] Purpose and necessity of each data category established; lower-data options considered.
+- [ ] Initial risk assessed consistently with recorded assumptions.
+- [ ] Measures address root causes, not merely generic security tools.
+- [ ] Controls for transparency, processing conditions, choice, and subject rights assessed where applicable.
+- [ ] APIs, SDKs, logs, analytics, microservices, vendors, and copies receive no data beyond needed purpose.
+- [ ] Appropriate access control, cryptography, key management, audit, and incident response in place.
+- [ ] Purpose-based retention, deletion mechanisms, and reconciliation across queues, backups, exports, and vendors exist.
+- [ ] Children, health/biometric data, or high-risk groups examined if present.
+- [ ] Side effects of measures on accessibility, autonomy, and fairness evaluated.
+- [ ] Every measure has a clear owner, priority, status, and verification criteria.
+- [ ] Testing proved effectiveness against real attack/processing paths.
+- [ ] Residual risk evaluated based on verified measures, recording uncertainty.
+- [ ] Unacceptable remaining risks have decisions to redesign, halt, or escalate appropriately.
+- [ ] Authorized confirmation, stored evidence, and re-assessment schedule/triggers recorded.
+- [ ] Assessment does not authorize processing violating applicable legal conditions and policies.
 
-## 25. Câu hỏi tự kiểm tra và bài tập
+## 25. Self-Check Questions and Exercise
 
-**Câu hỏi 1.** Một hệ thống lưu ảnh khuôn mặt để đếm lượt đến cửa hàng. Nhóm phát triển đề xuất mã hóa ảnh và đặt mật khẩu mạnh cho nhân viên. Vì sao DPIA/PIA vẫn phải xem xét phương án không thu ảnh hoặc chỉ đếm tại thiết bị?
+**Question 1.** A system stores facial photos to count store visits. Developers propose encrypting photos and enforcing strong staff passwords. Why must DPIA/PIA still consider zero-photo or on-device counting options?
 
-*Gợi ý:* bản thân việc thu dữ liệu sinh trắc có cần thiết và tương xứng với mục đích đếm lượt hay không?
+*Hint:* is collecting biometric data itself necessary and proportionate to counting visits?
 
-**Câu hỏi 2.** Một risk register ghi “Rủi ro: lộ dữ liệu; biện pháp: tuân thủ bảo mật; residual risk: LOW”. Hãy viết lại thành một rủi ro cụ thể, ba biện pháp liên quan và cách kiểm chứng.
+**Question 2.** A risk register states "Risk: data leak; measure: security compliance; residual risk: LOW." Rewrite it into a concrete risk, three relevant measures, and verification methods.
 
-*Gợi ý:* nêu actor, đường truy cập, trường dữ liệu, tác hại và negative tests.
+*Hint:* specify actor, access path, data fields, harm, and negative tests.
 
-**Câu hỏi 3.** Nhóm sản phẩm đã tạo chức năng yêu cầu xóa nhưng data warehouse và nhà cung cấp analytics chưa hỗ trợ xử lý. Biện pháp “thêm nút xóa” có đủ không?
+**Question 3.** Product built a deletion request feature, yet the data warehouse and analytics vendor lack handling support. Is "adding a delete button" enough?
 
-*Gợi ý:* data lineage, queue, bản sao, retention, xác nhận từ bên nhận và trạng thái xử lý yêu cầu.
+*Hint:* data lineage, queues, copies, retention, recipient confirmation, and request-handling status.
 
-**Câu hỏi 4.** Tại sao rủi ro về sai lệch của thuật toán phân loại hồ sơ sức khỏe không được giải quyết chỉ bằng phân quyền và mã hóa?
+**Question 4.** Why is the risk of bias in a health-record classification algorithm not solved solely by access control and encryption?
 
-*Gợi ý:* kết quả có thể không chính xác hoặc gây đối xử bất lợi dù mọi truy cập đều hợp lệ.
+*Hint:* outcomes can be inaccurate or cause adverse treatment even when every access is authorized.
 
-**Câu hỏi 5.** Sau khi viết kế hoạch triển khai quyền truy cập theo tenant nhưng chưa có test, tổ chức có nên giảm điểm rủi ro còn lại không?
+**Question 5.** After drafting a plan to implement tenant-level access control without tests yet, should the organization lower the residual risk score?
 
-*Gợi ý:* phân biệt hiệu lực dự kiến, hiệu lực đã chứng minh và giới hạn của bằng chứng.
+*Hint:* distinguish expected effectiveness, proven effectiveness, and evidence limits.
 
-### Bài tập tình huống: xác định biện pháp giảm thiểu cho hệ thống giáo dục
+### Case Study Exercise: Defining Mitigations for an Education System
 
-Một nền tảng học trực tuyến thu tên, tuổi, trường học, lịch sử bài tập và lượt xem video. Nhóm sản phẩm đề xuất thêm **nhận dạng khuôn mặt** để điểm danh và gửi dữ liệu hành vi của học sinh cho bên thứ ba để phân tích mức độ tập trung. Dữ liệu được lưu không xác định thời hạn; quyền của phụ huynh/đại diện và học sinh chưa được mô hình hóa rõ.
+An online learning platform collects name, age, school, exercise history, and video views. The product team proposes adding **facial recognition** for attendance and sending student behavioral data to a third party to analyze concentration levels. Data is kept indefinitely; rights of parents/representatives and students are not clearly modeled.
 
-Hãy:
+Tasks:
 
-1. Viết ít nhất **sáu risk statements**, trong đó có rủi ro về mục đích, thu thập dư thừa, sinh trắc học, chia sẻ, quyền trẻ em và lưu giữ/xóa.
-2. Xác định nhóm chủ thể bị ảnh hưởng, dữ liệu, đường luồng và hậu quả thực tế.
-3. Đánh giá rủi ro ban đầu theo thang minh họa, ghi giả định và mức bất định.
-4. Đề xuất trước tiên các phương án **không cần sinh trắc học** hoặc **không truyền dữ liệu hành vi thô**.
-5. Chọn biện pháp kỹ thuật và tổ chức cho mỗi rủi ro: quyền theo hồ sơ, event schema, minh bạch, lựa chọn/đại diện, vendor, retention và xử lý quyền.
-6. Gắn mỗi biện pháp với **owner**, bằng chứng, kiểm thử và trạng thái trước rollout.
-7. Đánh giá tác dụng phụ như loại trừ học sinh không thể dùng nhận dạng khuôn mặt hoặc kết quả chấm điểm thiếu công bằng.
-8. Tính minh họa rủi ro còn lại của ít nhất ba rủi ro, giải thích vì sao severity và likelihood có thể thay đổi khác nhau.
-9. Xác định trường hợp cần dừng thiết kế, chuyển cấp hoặc xem xét nghĩa vụ DPIA/PIA theo quy định áp dụng.
-10. Đề xuất trigger đánh giá lại khi thêm vendor, đổi SDK, đổi mục đích hoặc học sinh thay đổi nhóm tuổi/quyền đại diện.
+1. Write at least **six risk statements**, covering purpose, over-collection, biometrics, sharing, children's rights, and retention/deletion.
+2. Identify affected subject groups, data, flow paths, and real-world consequences.
+3. Assess initial risk on an illustrative scale, recording assumptions and uncertainty.
+4. Propose first options **avoiding biometrics** or **avoiding transmitting raw behavioral data**.
+5. Select technical and organizational measures per risk: record-level auth, event schema, transparency, choice/representation, vendor, retention, and rights handling.
+6. Attach each measure to an **owner**, evidence, test, and pre-rollout status.
+7. Evaluate side effects such as excluding students unable to use facial recognition or unfair scoring outcomes.
+8. Compute illustrative residual risk for at least three risks, explaining why severity and likelihood may change differently.
+9. Identify cases requiring design halt, escalation, or DPIA/PIA duties under applicable regulations.
+10. Propose re-assessment triggers for adding vendors, changing SDKs, changing purposes, or students aging/changing representation rights.
 
-**Tiêu chí đánh giá bài tập:** mỗi rủi ro phải được nối trực tiếp với một hoặc nhiều biện pháp làm giảm nguyên nhân hoặc hậu quả; biện pháp có thể kiểm chứng; phạm vi quyền riêng tư bao phủ toàn bộ vòng đời và người chịu trách nhiệm nhận biết rủi ro còn lại.
+**Exercise grading criteria:** every risk must connect directly to one or more measures lowering cause or consequence; measures must be verifiable; privacy scope covers the full lifecycle; and accountable owners recognize residual risks.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Xác định biện pháp giảm thiểu** trong DPIA/PIA là hoạt động thiết kế và ra quyết định dựa trên hậu quả đối với con người. Thay vì chỉ ghi danh sách “mã hóa, phân quyền, đào tạo”, nhóm triển khai phải liên hệ rủi ro với **mục đích, lượng dữ liệu, điểm xử lý, người nhận, quyền, thời hạn lưu giữ và cách kiểm chứng**.
+**Identifying mitigation measures** in a DPIA/PIA is a design and decision-making activity anchored in human consequences. Rather than merely listing "encryption, authorization, training," implementation teams must tie risks to **purposes, data volume, processing points, recipients, rights, retention limits, and verification methods**.
 
-Một biện pháp đáng tin có **nguyên nhân cần xử lý, thay đổi cụ thể, chủ sở hữu, bằng chứng và đánh giá rủi ro còn lại**. Ưu tiên loại bỏ việc xử lý không cần thiết, giảm dữ liệu ngay từ nguồn, bảo vệ và giới hạn những gì thật sự phải xử lý, đồng thời giám sát khi hệ thống thay đổi. Đó là cách chuyển Privacy by Design từ nguyên tắc thành một kết quả có thể kiểm tra.
-
+A credible measure has a **root cause to fix, concrete change, accountable owner, evidence, and residual risk evaluation**. Prioritize eliminating unnecessary processing, minimizing data at the source, protecting and bounding what truly must be processed, and monitoring as systems change. That is how Privacy by Design moves from principle to testable reality.

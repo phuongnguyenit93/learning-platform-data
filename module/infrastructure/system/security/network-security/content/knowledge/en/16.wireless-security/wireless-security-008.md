@@ -1,353 +1,353 @@
-# Guest network: Thiết kế và bảo vệ mạng Wi-Fi dành cho khách
+# Guest network: Designing and securing guest Wi-Fi networks
 
-## 1. Guest network là gì?
+## 1. What is a guest network?
 
-**Guest network** là vùng mạng dành cho người dùng hoặc thiết bị **không thuộc phạm vi quản trị và tin cậy như thiết bị nội bộ**, chẳng hạn khách đến văn phòng, đối tác đến làm việc ngắn hạn hoặc người tham dự sự kiện. Trong bối cảnh **Wireless security**, guest network thường được cung cấp qua một hoặc nhiều **SSID Wi-Fi dành cho khách** và ưu tiên đáp ứng nhu cầu truy cập Internet có kiểm soát, thay vì cấp quyền trực tiếp vào mạng doanh nghiệp.
+A **guest network** is a network zone for users or devices **outside the governance and trust scope of internal assets**, such as office visitors, short-term partners, or event attendees. Within **Wireless security**, guest networks are typically delivered via one or more **guest Wi-Fi SSIDs** prioritized for controlled Internet access rather than direct entry onto the corporate network.
 
-Mục tiêu không chỉ là tạo một SSID có tên “Guest”. Một thiết kế hiệu quả cần phân biệt rõ **vùng truy cập của khách**, **các dịch vụ hạ tầng cần thiết để kết nối**, **mạng nội bộ phải bảo vệ** và **cách thực thi chính sách trên đường đi lưu lượng**.
+The goal is more than creating an SSID named “Guest.” An effective design clearly defines the **guest access zone**, **infrastructure services required for connectivity**, **internal networks that must be protected**, and **how policy is enforced along the traffic path**.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, guest network kết nối nhiều lớp kiến thức: phân đoạn mạng bằng VLAN/VRF, firewall và kiểm soát truy cập, bảo vệ DNS, xác thực kết nối, phát hiện xâm nhập IDS/IPS, an toàn mạng không dây và kiến trúc nhiều lớp tại văn phòng hoặc cloud. Mạng khách được thiết kế đúng giúp giới hạn tác động nếu thiết bị khách nhiễm mã độc hoặc bị kiểm soát, nhưng không thay thế bảo mật ứng dụng, bảo mật thiết bị và giám sát.
+In the **SECURITY_NETWORK_SECURITY** module, guest networking ties together multiple layers: VLAN/VRF segmentation, firewalls and access control, DNS protection, connection authentication, IDS/IPS intrusion detection, wireless security, and layered on-premises or cloud architecture. A well-designed guest network limits blast radius if a visitor's device carries malware or is compromised, though it does not replace application security, endpoint security, and monitoring.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích sự khác nhau giữa **SSID**, **VLAN/subnet**, **security zone** và **client isolation**.
-2. Xây dựng ma trận lưu lượng cho mạng khách theo nguyên tắc **Internet-only** hoặc chỉ cho đúng dịch vụ đã được phê duyệt.
-3. Lựa chọn phương án **Open, OWE/Enhanced Open, WPA2/WPA3-Personal, WPA-Enterprise và captive portal** theo mức tin cậy và khả năng thiết bị.
-4. Nhận diện giới hạn của captive portal, mật khẩu dùng chung, địa chỉ MAC ngẫu nhiên và các cách ngăn truy cập ngang giữa khách.
-5. Kiểm thử chính sách IPv4, IPv6, DNS, DHCP, roaming và truy cập giữa các client mà không làm gián đoạn hệ thống thật.
-6. Lập kế hoạch vận hành, giám sát, ứng phó sự cố và quản lý vòng đời thông tin truy cập khách.
+1. Explain the differences between **SSID**, **VLAN/subnet**, **security zone**, and **client isolation**.
+2. Build a guest-network traffic matrix following **Internet-only** principles or permitting only explicitly approved services.
+3. Choose **Open, OWE/Enhanced Open, WPA2/WPA3-Personal, WPA-Enterprise, and captive portal** options aligned with trust level and client capability.
+4. Recognize the limitations of captive portals, shared passwords, randomized MAC addresses, and methods for blocking guest-to-guest lateral access.
+5. Test IPv4, IPv6, DNS, DHCP, roaming, and peer-to-peer controls without disrupting production systems.
+6. Plan operations, monitoring, incident response, and guest-credential lifecycle management.
 
-## 2. Ranh giới tin cậy trong mạng Wi-Fi khách
+## 2. Trust boundaries in guest Wi-Fi networks
 
-### 2.1. SSID không tự tạo ra phân đoạn mạng
+### 2.1. An SSID does not automatically create network segmentation
 
-**SSID (Service Set Identifier)** là tên mạng Wi-Fi mà thiết bị có thể nhìn thấy và chọn kết nối. Một SSID có thể được ánh xạ tới VLAN, một mạng được tunnel về controller, hoặc chính sách truy cập được hệ thống WLAN triển khai theo các cơ chế khác. Nhưng **chỉ tạo thêm SSID không tự bảo đảm tách biệt L2/L3**: nếu khách vẫn được bridge vào cùng mạng nội bộ và có thể gửi gói tới máy doanh nghiệp, ranh giới bảo vệ chưa tồn tại.
+An **SSID (Service Set Identifier)** is the Wi-Fi network name devices see and choose to join. An SSID can map to a VLAN, a tunneled network back to a controller, or access policies enforced by the WLAN system through other means. Yet **simply creating another SSID does not guarantee L2/L3 separation**: if guests are still bridged onto the internal network and can send packets to corporate hosts, no real security boundary exists.
 
-| Khái niệm | Chức năng chính | Điều không nên nhầm |
+| Concept | Primary function | Do not confuse with |
 | --- | --- | --- |
-| **SSID** | Điểm nhận biết và tham gia mạng Wi-Fi | Không tự quyết định các đích IP được phép truy cập |
-| **VLAN** | Tách miền quảng bá L2 khi cấu hình đúng | Không tự thay thế firewall/ACL ở ranh giới L3 |
-| **Subnet** | Không gian địa chỉ IP của một mạng | Hai subnet vẫn có thể định tuyến tới nhau nếu không bị chặn |
-| **VRF** | Tách bảng định tuyến và ngữ cảnh chuyển tiếp | Cần thiết kế đường ra Internet và các điểm nối giữa VRF |
-| **Security zone** | Nhóm tài nguyên có chính sách truy cập chung | Cần gắn với điểm thực thi nhìn thấy lưu lượng |
-| **Firewall/ACL** | Quyết định cho phép hoặc chặn theo nguồn/đích/dịch vụ | Chỉ có tác dụng trên đường đi hoặc interface được áp dụng |
-| **Client isolation** | Hạn chế các client Wi-Fi trao đổi trực tiếp với nhau | Không mặc nhiên chặn mọi đường qua router, dây LAN hoặc AP khác |
-| **Captive portal** | Trang/quy trình chấp nhận điều khoản hoặc xác thực truy cập | Không tự mã hóa liên kết Wi-Fi hay thay xác thực ứng dụng |
+| **SSID** | Identifier to find and join a Wi-Fi network | Does not itself decide which IP destinations are reachable |
+| **VLAN** | Separates L2 broadcast domains when configured properly | Does not replace L3 boundary firewalls/ACLs |
+| **Subnet** | IP address space of a network | Two subnets can still route to each other unless blocked |
+| **VRF** | Separates routing tables and forwarding contexts | Requires designing Internet egress and any inter-VRF links |
+| **Security zone** | Resource group sharing an access policy | Must attach to an enforcement point that actually sees the traffic |
+| **Firewall/ACL** | Permits or denies by source/destination/service | Effective only along the applied path or interface |
+| **Client isolation** | Restricts direct Wi-Fi client-to-client exchanges | Does not inherently block paths via routers, wired LAN, or other APs |
+| **Captive portal** | Page/workflow for terms acceptance or access auth | Does not encrypt the Wi-Fi link or replace app authentication |
 
-### 2.2. Các nhóm cần được tách khỏi mạng khách
+### 2.2. Groups that must be separated from the guest network
 
-Một mạng khách điển hình **không cần** đường trực tiếp đến:
+A typical guest network **has no business needing** direct paths to:
 
-- Máy trạm, máy chủ ứng dụng và cơ sở dữ liệu thuộc mạng doanh nghiệp.
-- Địa chỉ quản trị của access point, WLAN controller, switch, router, hypervisor và thiết bị bảo mật.
-- Mạng lưu trữ, hệ thống backup, camera, thiết bị IoT/OT hoặc dịch vụ in nội bộ không được cấp phép.
-- Mạng VPN quản trị, subnet kết nối chi nhánh, các vùng production/development hay đường quản trị cloud riêng.
-- Những client khách khác nếu chính sách **guest-to-guest isolation** yêu cầu không cho trao đổi.
+- Corporate workstations, application servers, and databases.
+- Management addresses of access points, WLAN controllers, switches, routers, hypervisors, and security appliances.
+- Storage networks, backup infrastructure, cameras, IoT/OT hardware, or unapproved internal printing.
+- Admin VPN networks, branch interconnect subnets, production/development zones, or private cloud management paths.
+- Other guest clients when **guest-to-guest isolation** policy forbids peer communication.
 
-Các ngoại lệ như máy in công cộng, màn hình phòng họp hoặc cổng đăng ký sự kiện phải được **thiết kế thành dịch vụ riêng**, không mở toàn bộ mạng nội bộ chỉ để một chức năng hoạt động.
+Exceptions like public printers, meeting-room displays, or event check-in kiosks must be **architected as isolated shared services**, never by opening the entire corporate network just to make one feature work.
 
-### 2.3. Guest network không đồng nghĩa mạng an toàn tuyệt đối
+### 2.3. A guest network is not an invulnerable sandbox
 
-Thiết bị khách vẫn có thể sử dụng dịch vụ Internet độc hại, bị lừa đăng nhập vào website giả hoặc gửi lưu lượng quá mức. Mạng khách cũng có thể bị giả mạo bằng **evil twin/rogue access point**. Vì thế thiết kế hướng tới **hạn chế phạm vi tin cậy, bảo vệ hạ tầng và duy trì khả năng phục vụ**, không đưa ra lời hứa “không thể bị tấn công”.
+Visitor devices can still hit malicious Internet sites, fall for phishing logins, or generate excessive traffic. Guest networks can also be spoofed by **evil twins/rogue access points**. Design aims to **bound trust scope, safeguard infrastructure, and maintain availability**, never promising “unhackable.”
 
-## 3. Threat modeling cho guest network
+## 3. Threat modeling for guest networks
 
-Trước khi cấu hình, hãy xác định:
+Before configuring anything, identify:
 
-1. **Tài sản cần bảo vệ:** dữ liệu nội bộ, hệ thống quản trị, băng thông, DNS, Wi-Fi controller, trải nghiệm người dùng và thông tin cá nhân trong portal/log.
-2. **Đối tượng truy cập:** khách được mời, người ngoài trong vùng phủ sóng, nhân viên dùng nhầm SSID, thiết bị cá nhân hoặc thiết bị đã bị nhiễm mã độc.
-3. **Điểm vào:** sóng Wi-Fi, mật khẩu dùng chung, portal, API quản trị WLAN, DNS/DHCP, gateway, VPN và các dịch vụ được ngoại lệ.
-4. **Đường di chuyển:** từ guest WLAN đến client khác, gateway/management, subnet nội bộ, Internet, hoặc ngược vào qua các kết nối đã thiết lập.
-5. **Hậu quả:** truy cập trái phép, nghe lén/lừa đảo, đánh cắp thông tin, cạn địa chỉ DHCP, nghẽn airtime và tăng chi phí Internet.
+1. **Assets to protect:** internal data, management planes, bandwidth, DNS, Wi-Fi controllers, user experience, and personal data in portals/logs.
+2. **Access actors:** invited guests, outsiders within RF coverage, staff joining the wrong SSID, personal devices, or malware-infected endpoints.
+3. **Entry surfaces:** RF signals, shared passwords, portals, WLAN admin APIs, DNS/DHCP, gateways, VPNs, and exception services.
+4. **Lateral/traversal paths:** guest WLAN to peer clients, gateway/management, internal subnets, Internet, or inbound over established flows.
+5. **Consequences:** unauthorized access, eavesdropping/phishing, credential/data theft, DHCP exhaustion, airtime saturation, and inflated Internet bills.
 
-| Nguy cơ | Kịch bản | Lớp bảo vệ nên có |
+| Threat | Scenario | Recommended defense layers |
 | --- | --- | --- |
-| Truy cập ngang vào mạng doanh nghiệp | Laptop khách tìm kết nối đến máy chủ nội bộ | VLAN/VRF, deny rule và kiểm chứng route |
-| Guest-to-guest | Hai thiết bị khách kết nối hoặc dò dịch vụ của nhau | Client isolation, ACL L2/L3, kiểm thử qua nhiều AP |
-| Rogue AP/evil twin | Một AP giả dùng tên SSID giống mạng khách | Inventory AP, giám sát vô tuyến, nhận diện điểm truy cập hợp lệ và hướng dẫn người dùng |
-| Lộ mật khẩu khách dùng chung | Mật khẩu được chia sẻ ngoài phạm vi dự kiến | Vòng đời credential, voucher/PPSK nếu hỗ trợ, đổi định kỳ theo rủi ro |
-| Thiết bị khách không an toàn | Malware từ client cố quét hoặc khai thác các mạng khác | Segmentation, firewall, IDS/IPS hoặc flow monitoring ở vị trí thích hợp |
-| DHCP/DNS giả mạo | Client nhận gateway/DNS không đúng | DHCP snooping, bảo vệ RA/DHCPv6, giới hạn cổng tin cậy |
-| Quá tải Wi-Fi hoặc Internet | Nhiều thiết bị streaming hoặc nguồn gửi traffic bất thường | QoS, rate/concurrency limits, giám sát airtime/băng thông, upstream protection |
-| Lừa đảo qua captive portal | Trang portal giả thu thập thông tin đăng nhập | HTTPS, tên miền được quản trị, không yêu cầu credential nhạy cảm không cần thiết |
-| IPv6 bỏ sót | IPv4 bị chặn nội bộ nhưng IPv6 có đường tới mạng doanh nghiệp | Firewall/ACL IPv6, RA/DHCPv6 policy và kiểm thử dual-stack |
-| Lộ log truy cập | Portal và DHCP log giữ dữ liệu khách quá mức | Quyền tối thiểu, retention, audit và tối thiểu hóa dữ liệu |
+| Lateral entry to corporate network | Guest laptop attempts to connect to internal servers | VLAN/VRF, deny rules, and route verification |
+| Guest-to-guest | Two guest devices probe or connect to each other | Client isolation, L2/L3 ACLs, multi-AP testing |
+| Rogue AP/evil twin | Fake AP advertises a matching guest SSID | AP inventory, RF monitoring, clear official AP guidance, user awareness |
+| Shared guest password leaked | Password spreads outside intended audience | Credential lifecycle, vouchers/PPSK if supported, periodic rotation by risk |
+| Compromised guest endpoint | Client malware scans or attacks other networks | Segmentation, firewall, IDS/IPS, or flow monitoring at suitable points |
+| Spoofed DHCP/DNS | Client receives invalid gateway/DNS | DHCP snooping, RA/DHCPv6 guards, trusted-port limits |
+| Wi-Fi or WAN saturation | Heavy streaming or abusive traffic floods | QoS, rate/concurrency limits, airtime/bandwidth monitoring, upstream protection |
+| Captive portal phishing | Fake portal harvests credentials | HTTPS, managed domain, avoid requesting sensitive unneeded credentials |
+| IPv6 overlooked | Internal IPv4 blocked yet IPv6 reaches corporate | IPv6 firewall/ACLs, RA/DHCPv6 policies, dual-stack testing |
+| Access log exposure | Portal and DHCP logs hold excessive visitor data | Least privilege, retention, audit, and data minimization |
 
-**Nguyên tắc:** không phải mọi rủi ro đều có thể giảm bằng một firewall rule. Chặn L3 có thể bảo vệ máy chủ nhưng không ngăn được evil twin ở lớp vô tuyến; mã hóa Wi-Fi có thể bảo vệ liên kết vô tuyến nhưng không tự ngăn truy cập tới database nếu route/firewall quá rộng.
+**Principle:** not every risk is solved by one firewall rule. L3 blocking protects servers yet does not stop an evil twin over the air; Wi-Fi encryption protects the radio link yet does not stop database access if routing/firewalls are wide open.
 
-## 4. Kiến trúc tham chiếu Internet-only
+## 4. Internet-only reference architecture
 
-Một thiết kế phổ biến là **guest SSID → vùng guest riêng → firewall/gateway → Internet**, với các rule chỉ cho phép dịch vụ nền cần thiết và từ chối đường tới mạng nội bộ.
+A common pattern is **guest SSID → dedicated guest zone → firewall/gateway → Internet**, with rules allowing only necessary core services and denying internal paths.
 
 ~~~mermaid
 flowchart LR
-    G[Thiết bị khách] -->|SSID Guest| AP[Access point]
-    AP -->|VLAN guest hoặc tunnel| W[WLAN controller / switch]
-    W --> F[Firewall / gateway vùng GUEST]
-    F -->|Chính sách egress| I[Internet]
-    F -->|Chỉ luồng được duyệt| H[DNS / DHCP / Portal]
-    F -. Chặn .-> C[Mạng doanh nghiệp]
-    F -. Chặn .-> M[Mạng quản trị]
-    G -. Client isolation .-> G2[Khách khác]
+    G[Guest device] -->|Guest SSID| AP[Access point]
+    AP -->|Guest VLAN or tunnel| W[WLAN controller / switch]
+    W --> F[GUEST zone firewall / gateway]
+    F -->|Egress policy| I[Internet]
+    F -->|Approved flows only| H[DNS / DHCP / Portal]
+    F -. Block .-> C[Corporate network]
+    F -. Block .-> M[Management network]
+    G -. Client isolation .-> G2[Other guests]
 ~~~
 
-Sơ đồ minh họa **ranh giới logic**, không yêu cầu mọi triển khai phải có controller hoặc firewall riêng. Nếu AP làm local breakout, gateway có thể tại chi nhánh. Nếu guest traffic được tunnel về controller/cloud, điểm lọc có thể ở nơi kết thúc tunnel. Điều cần xác minh là **đường đi thực tế và đường về**.
+This diagram shows **logical boundaries** without requiring every deployment to own dedicated controllers or standalone firewalls. If APs perform local breakout, the gateway may sit at the branch. If guest traffic tunnels to a controller/cloud, filtering may sit at tunnel termination. Verify the **actual forward and return paths**.
 
-### 4.1. Vùng mẫu để thảo luận
+### 4.1. Sample zones for discussion
 
-| Vùng | Prefix minh họa | Chức năng |
+| Zone | Illustrative prefix | Function |
 | --- | --- | --- |
-| GUEST | 192.0.2.0/24 | Client Wi-Fi khách |
-| CORP | 198.51.100.0/24 | Tài nguyên doanh nghiệp |
-| MGMT | 203.0.113.0/24 | Quản trị AP, switch, controller, firewall |
-| WAN | Đường lên do ISP cấp | Truy cập Internet |
+| GUEST | 192.0.2.0/24 | Guest Wi-Fi clients |
+| CORP | 198.51.100.0/24 | Enterprise resources |
+| MGMT | 203.0.113.0/24 | AP, switch, controller, firewall management |
+| WAN | ISP-assigned uplink | Internet connectivity |
 
-Các prefix IPv4 này **chỉ dành cho tài liệu theo RFC 5737**; cần thay bằng mạng được cấp hợp lệ trong lab/triển khai thực tế. Với IPv6, prefix dùng cho ví dụ là **2001:db8::/32** theo RFC 3849, không phải prefix có thể định tuyến công cộng.
+These IPv4 prefixes are **documentation-only per RFC 5737**; substitute valid allocated ranges in labs or real deployments. For IPv6, example prefixes use **2001:db8::/32** per RFC 3849, which are non-routable publicly.
 
-**Lưu ý quan trọng:** khi nói “khách chỉ được đi Internet”, điều đó không có nghĩa phải chặn mọi địa chỉ private trước khi xem xét dịch vụ nền. DHCP, DNS resolver, captive portal hay NTP do tổ chức quản lý có thể nằm ở địa chỉ riêng. Hãy định nghĩa ngoại lệ cụ thể **trước** khi áp dụng deny cho những mạng nội bộ được bảo vệ và đường chuyển tiếp không mong muốn.
+**Important note:** “guests only go to the Internet” does not mean blindly blocking all private addresses before checking core services. Org-managed DHCP, DNS resolvers, captive portals, or NTP might sit on private IPs. Define specific exceptions **first** before applying denies to protected internal networks and unwanted transit paths.
 
-### 4.2. Ma trận lưu lượng khuyến nghị theo mục đích
+### 4.2. Purpose-based recommended traffic matrix
 
-| Nguồn | Đích | Dịch vụ | Quyết định mong muốn |
+| Source | Destination | Service | Desired decision |
 | --- | --- | --- | --- |
-| Client guest | DHCP/relay của vùng guest | DHCPv4 UDP 67/68 theo đường đi | **Allow** theo mô hình cấp IP |
-| Client guest | DNS resolver được duyệt | UDP/TCP 53 khi được dùng | **Allow** có giới hạn |
-| Client guest | Portal/cổng xác thực | HTTPS và các đích bootstrap cần thiết | **Allow** đúng phạm vi |
-| Client guest | Internet công cộng | Dịch vụ theo chính sách truy cập | **Allow** qua gateway/firewall |
-| Client guest | Mạng CORP | Mọi dịch vụ không có ngoại lệ | **Deny** |
-| Client guest | Vùng MGMT | SSH/HTTPS/SNMP/API quản trị và các cổng khác | **Deny** |
-| Client guest | Mạng backup/IoT/OT nội bộ | Mọi dịch vụ không được phê duyệt | **Deny** |
-| Client guest | Guest khác | L2/L3 peer traffic không được phép | **Deny** bằng kiểm soát phù hợp |
-| Internet bất kỳ | Client guest | Kết nối mới không được cho phép từ trước | **Deny** tại ingress theo chính sách |
-| Firewall/gateway | Client guest | Phản hồi thuộc phiên được phép | **Allow** theo stateful policy tương ứng |
+| Guest client | Guest-zone DHCP/relay | DHCPv4 UDP 67/68 along path | **Allow** per IP allocation model |
+| Guest client | Approved DNS resolver | UDP/TCP 53 as used | **Bounded Allow** |
+| Guest client | Portal/authentication gate | HTTPS and needed bootstrap targets | **Scoped Allow** |
+| Guest client | Public Internet | Services per acceptable-use policy | **Allow** via gateway/firewall |
+| Guest client | CORP network | Any non-excepted service | **Deny** |
+| Guest client | MGMT zone | Admin SSH/HTTPS/SNMP/APIs and other ports | **Deny** |
+| Guest client | Internal backup/IoT/OT networks | Any unapproved service | **Deny** |
+| Guest client | Other guests | Unapproved L2/L3 peer traffic | **Deny** via suitable control |
+| Any Internet | Guest client | Unsolicited inbound connections | **Deny** at ingress per policy |
+| Firewall/gateway | Guest client | Replies for permitted sessions | **Allow** per matching stateful policy |
 
-Đây là **ma trận ý định**, không phải một bộ rule có thể copy sang mọi sản phẩm. Trật tự và semantics rule, NAT, stateful inspection, multicast, IPv6, broadcast DHCP và luồng tới chính gateway phụ thuộc thiết bị/kiến trúc.
+This is an **intent matrix**, not a copy-paste ruleset for every vendor. Rule ordering, semantics, NAT, stateful inspection, multicast, IPv6, DHCP broadcasts, and traffic targeting the gateway itself vary by platform/architecture.
 
-### 4.3. Ranh giới quản trị và data plane
+### 4.3. Management and data-plane boundary
 
-Địa chỉ quản trị của AP/controller nên nằm trong **management VLAN/zone riêng** hoặc hệ thống điều khiển có truy cập hạn chế. Mặc dù AP phục vụ Wi-Fi khách, điều đó không có nghĩa client guest có quyền gọi HTTPS/SSH tới IP quản trị của AP.
+AP/controller management interfaces should reside in a **dedicated management VLAN/zone** or restricted control system. Even though an AP serves guest Wi-Fi, guest clients must never gain permission to hit HTTPS/SSH on the AP's management IP.
 
-Lưu lượng **control/management plane** như controller–AP, RADIUS, syslog, monitoring hoặc firmware update cần được tách khỏi **data plane** chở traffic của khách. Chặn toàn bộ traffic “đến AP” một cách thiếu hiểu biết có thể làm gián đoạn quản trị WLAN; nên định nghĩa chính xác nguồn và đích được phép ở từng lớp.
+**Control/management plane** traffic—such as controller–AP, RADIUS, syslog, monitoring, or firmware updates—must be separated from the **data plane** carrying visitor traffic. Blindly blocking all traffic “to the AP” can break WLAN management; explicitly define allowed sources and destinations at each layer.
 
-## 5. Phân đoạn và client isolation ở nhiều lớp
+## 5. Multi-layer segmentation and client isolation
 
-### 5.1. Tách SSID với VLAN/VRF hoặc policy tương đương
+### 5.1. Separating SSIDs with VLAN/VRF or equivalent policy
 
-Một số hệ thống gắn guest SSID vào VLAN dành riêng; một số dùng tunnel tập trung hoặc phân đoạn dựa trên chính sách. Trong cả hai trường hợp, cần:
+Some systems bind the guest SSID to a dedicated VLAN; others use central tunneling or policy-based segmentation. In both cases:
 
-- Kiểm tra **SSID-to-VLAN/zone mapping** trên mọi AP và site.
-- Xác định gateway, DHCP scope và DNS trả về đúng vùng guest.
-- Đảm bảo route đến CORP/MGMT được kiểm soát hoặc không được import giữa VRF.
-- Chặn truy cập nội bộ ở **điểm thực thi có nhìn thấy lưu lượng**.
-- Xác minh policy cho cả IPv4 và IPv6, và cho cả client trong cùng lẫn khác AP.
+- Verify **SSID-to-VLAN/zone mapping** across every AP and site.
+- Ensure gateways, DHCP scopes, and DNS return values match the guest zone.
+- Ensure routes to CORP/MGMT are blocked or not imported across VRFs.
+- Block internal access at an **enforcement point that actually sees the traffic**.
+- Verify policy for both IPv4 and IPv6, and for clients on both the same and different APs.
 
-**Một VLAN riêng không thay thế được firewall.** Nếu gateway L3 định tuyến từ GUEST đến CORP mà không có rule chặn, khách vẫn có thể truy cập. Ngược lại, nếu hai thiết bị guest cùng VLAN trao đổi ở lớp 2, firewall ở gateway L3 có thể **không thấy** kết nối đó.
+**A separate VLAN does not replace a firewall.** If an L3 gateway routes from GUEST to CORP without blocking rules, guests still get through. Conversely, if two guest devices on the same VLAN talk at Layer 2, an L3 gateway firewall **never sees** that connection.
 
 ### 5.2. Wireless client isolation
 
-**Client isolation** (còn gọi là AP isolation, peer isolation hoặc tính năng tương tự tùy hãng) nhằm chặn hoặc hạn chế trao đổi trực tiếp giữa các station khách trên Wi-Fi.
+**Client isolation** (also called AP isolation, peer isolation, or similar vendor terms) prevents or limits direct exchanges between guest Wi-Fi stations.
 
-Các câu hỏi cần kiểm tra:
+Questions to verify:
 
-1. Client cùng một AP có bị chặn giao tiếp unicast trực tiếp không?
-2. Client ở **hai AP khác nhau** nhưng cùng SSID/VLAN có bị chặn không?
-3. Client Wi-Fi có thể truy cập một thiết bị **cắm dây** vào cùng VLAN không?
-4. Có route giữa các guest subnet/site hoặc qua VPN cho phép đi vòng cơ chế cách ly không?
-5. Multicast/broadcast, mDNS, SSDP và discovery được xử lý như thế nào?
-6. IPv6 Neighbor Discovery và các dịch vụ cần thiết có tiếp tục hoạt động không?
+1. Are clients on the same AP blocked from direct unicast traffic?
+2. Are clients on **two different APs** sharing the same SSID/VLAN also blocked?
+3. Can a Wi-Fi client reach a **wired device** plugged into the same VLAN?
+4. Do routes across guest subnets/sites or VPNs bypass isolation?
+5. How are multicast/broadcast, mDNS, SSDP, and discovery handled?
+6. Do IPv6 Neighbor Discovery and essential services continue working?
 
-Không mặc định rằng nút “Enable client isolation” thực hiện cùng một chức năng ở mọi controller. Một số tính năng chỉ giới hạn station kết nối cùng AP, trong khi cross-AP hoặc wired peer cần thêm **private VLAN, ACL hoặc policy phân tán**.
+Never assume “Enable client isolation” does the exact same thing across every controller. Some features restrict only stations on the same AP, whereas cross-AP or wired peers require **private VLANs, ACLs, or distributed policies**.
 
-### 5.3. Chặn ngang nhưng vẫn giữ dịch vụ nền
+### 5.3. Blocking lateral traffic while preserving core services
 
-Ngay trong một guest VLAN, client vẫn cần **DHCP**, **ARP** đối với IPv4, **Neighbor Discovery/Router Advertisement** đối với IPv6 và các thông điệp phù hợp để hoạt động. Chặn toàn bộ broadcast/multicast hoặc ICMPv6 không phân biệt có thể phá kết nối.
+Even inside a guest VLAN, clients still need **DHCP**, **ARP** for IPv4, **Neighbor Discovery/Router Advertisements** for IPv6, and related protocol messages to function. Indiscriminately dropping all broadcasts/multicasts or ICMPv6 will break connectivity.
 
-Hãy thiết kế **isolation theo quan hệ đích**: ngăn guest peer-to-peer và bảo vệ management plane, nhưng vẫn cho các giao thức nền cần thiết giữa client với gateway/relay/resolver. Có thể áp dụng kiểm soát DHCP snooping, ARP inspection, RA Guard hoặc các cơ chế access-layer khác nếu nền tảng hỗ trợ và được thử nghiệm.
+Design **destination-aware isolation**: block guest peer-to-peer traffic and protect the management plane, while permitting required foundational protocols between clients and the gateway/relay/resolver. DHCP snooping, ARP inspection, RA Guard, or other access-layer controls can help where supported and tested.
 
-### 5.4. Ngoại lệ cho in ấn hoặc trình chiếu
+### 5.4. Exceptions for printing or screen casting
 
-Đôi khi khách cần in tại máy in công cộng hoặc trình chiếu lên một thiết bị trong phòng họp. Không nên tắt toàn bộ guest isolation để việc này hoạt động.
+Occasionally guests need a public printer or a conference-room display. Never turn off guest isolation globally just to make that work.
 
-Một kiến trúc có kiểm soát có thể dùng:
+A controlled architecture can use:
 
-- Máy in/thiết bị trình chiếu đặt ở vùng **SHARED-GUEST-SERVICE** riêng.
-- Chỉ cho guest đến đúng IP/dịch vụ/port và xác thực phù hợp.
-- mDNS/Bonjour gateway được quản trị nếu nhu cầu discovery yêu cầu, thay vì bridge mọi multicast giữa guest và CORP.
-- Hạn chế quyền truy cập của thiết bị shared về mạng nội bộ.
-- Logging, owner và thời hạn ngoại lệ.
+- Printers/displays placed in a dedicated **SHARED-GUEST-SERVICE** zone.
+- Guest access restricted to the exact IP/service/port with appropriate authentication.
+- Managed mDNS/Bonjour gateway if discovery is required, rather than bridging all multicast between guest and CORP.
+- Strict limits blocking the shared device from accessing the internal corporate network.
+- Logging, an assigned owner, and an exception expiration.
 
-Không suy ra “truy cập được máy in” nghĩa là khách cần truy cập toàn bộ subnet máy in hoặc cổng quản trị của thiết bị đó.
+Never infer “printer access needed” means guests get access to the whole printer subnet or the device's admin interface.
 
-## 6. Mã hóa Wi-Fi và xác thực dành cho khách
+## 6. Wi-Fi encryption and authentication for guests
 
-Khả năng mã hóa **liên kết vô tuyến** khác với việc cho phép truy cập mạng **qua captive portal** hay xác thực ở ứng dụng. Cần chọn giải pháp phù hợp loại khách và khả năng tương thích thiết bị.
+Encrypting the **wireless link** is separate from gating network access via a **captive portal** or application-layer auth. Pick an approach matching visitor types and device compatibility.
 
-| Phương án | Bảo vệ liên kết vô tuyến | Xác thực/truy cập | Ưu điểm | Rủi ro/giới hạn |
+| Option | Wireless link protection | Auth/access | Pros | Risks/limits |
 | --- | --- | --- | --- | --- |
-| **Open Wi-Fi** | Không có mã hóa truy cập Wi-Fi ở lớp liên kết | Có thể có portal | Đơn giản, nhiều thiết bị hỗ trợ | Traffic không được bảo vệ bởi mã hóa Wi-Fi; ứng dụng phải dùng TLS |
-| **OWE / Wi-Fi Enhanced Open** | Mã hóa theo liên kết với khóa riêng theo phiên, không cần mật khẩu dùng chung | Không tự xác thực người dùng hoặc AP | Bảo vệ tính riêng tư so với Open ở lớp vô tuyến | **Không xác thực danh tính AP**; vẫn cần chống evil twin bằng biện pháp khác |
-| **WPA2-Personal (AES/CCMP)** | Mã hóa và kiểm tra tính toàn vẹn ở lớp Wi-Fi khi thiết lập đúng | Mật khẩu chia sẻ | Tương thích nhiều thiết bị | Mật khẩu chung có thể bị phát tán; người biết PSK có lợi thế trong một số mô hình tấn công |
-| **WPA3-Personal (SAE)** | Cải tiến xác thực và thiết lập khóa so với WPA2-Personal | Mật khẩu/SAE | Phù hợp mạng khách có mật khẩu và client hỗ trợ | Mật khẩu dùng chung vẫn là bí mật phải quản lý; tương thích legacy cần kiểm tra |
-| **WPA-Enterprise (802.1X/EAP)** | Xác thực qua hệ thống danh tính và thiết lập khóa theo phiên | RADIUS/EAP, tài khoản/chứng chỉ tùy phương án | Có thể cấp quyền theo định danh | Vận hành và onboarding phức tạp hơn, cần PKI/trust đúng cách |
+| **Open Wi-Fi** | No link-layer Wi-Fi encryption | Optional portal | Simple, broad client compatibility | Traffic unprotected by Wi-Fi encryption; apps must use TLS |
+| **OWE / Wi-Fi Enhanced Open** | Per-link encryption with unique session keys, no shared password | Does not authenticate user or AP | Improves radio privacy over Open | **Does not authenticate AP identity**; still needs evil-twin mitigation |
+| **WPA2-Personal (AES/CCMP)** | Wi-Fi encryption and integrity when properly configured | Shared password | Wide device support | Shared password leaks easily; PSK holders have advantages in some threat models |
+| **WPA3-Personal (SAE)** | Improved auth and key setup vs. WPA2-Personal | Password/SAE | Fits password-protected guest Wi-Fi with modern clients | Shared password remains a managed secret; test legacy compatibility |
+| **WPA-Enterprise (802.1X/EAP)** | Identity-system auth and per-session keys | RADIUS/EAP, account/cert per design | Grants identity-tied permissions | Harder guest onboarding; requires proper PKI/trust |
 
-### 6.1. WPA3-Personal không tự giải quyết quản lý mật khẩu guest
+### 6.1. WPA3-Personal does not eliminate guest password management
 
-WPA3-Personal sử dụng cơ chế **Simultaneous Authentication of Equals (SAE)** để cải thiện trao đổi khóa so với WPA2-PSK. Tuy nhiên nếu nhiều khách dùng **cùng một mật khẩu**, việc chia sẻ mật khẩu ra bên ngoài vẫn có thể khiến những người không mong muốn tham gia mạng guest. Khi dùng mạng khách mật khẩu chung, cần **vòng đời phân phối/thu hồi**: thay mật khẩu khi cần, cấp theo sự kiện hoặc dùng **PPSK/DPSK/MPSK** nếu nhà cung cấp hỗ trợ mô hình mật khẩu riêng theo nhóm/thiết bị.
+WPA3-Personal uses **Simultaneous Authentication of Equals (SAE)** to improve key exchange over WPA2-PSK. Yet if many visitors share **one password**, external sharing can still let unintended users onto the guest network. When running shared-password guest Wi-Fi, maintain a **distribution/revocation lifecycle**: rotate passwords regularly, issue per-event, or use **PPSK/DPSK/MPSK** if your vendor supports per-group/device keys.
 
-Không khuyến nghị dùng WEP, WPA thế hệ cũ hoặc TKIP để tương thích thiết bị lỗi thời. Các client quá cũ cần được xử lý theo chính sách tương thích được phê duyệt, thay vì hạ bảo mật của toàn mạng.
+Avoid WEP, legacy WPA, or TKIP for old-device compatibility. Extremely outdated clients should follow a formal exception policy instead of weakening security across the whole network.
 
-### 6.2. OWE và giới hạn xác thực mạng
+### 6.2. OWE and network-authentication limits
 
-**Opportunistic Wireless Encryption (OWE)** giúp mã hóa dữ liệu qua liên kết vô tuyến mà không yêu cầu người dùng biết một mật khẩu chung. Nó cải thiện quyền riêng tư ở mạng không có xác thực người dùng. Nhưng OWE **không chứng minh tên SSID mà client thấy đang thuộc AP hợp pháp của doanh nghiệp**; kẻ xấu vẫn có thể dựng một mạng giả có tên giống và tìm cách lừa người dùng.
+**Opportunistic Wireless Encryption (OWE)** encrypts over-the-air data without asking users for a shared password, improving privacy on unauthenticated networks. Yet OWE **does not prove the visible SSID belongs to a legitimate enterprise AP**; attackers can still spin up lookalike networks to phish users.
 
-Do đó, với OWE/Open, người dùng vẫn cần kiểm tra các website qua HTTPS với chứng chỉ hợp lệ; doanh nghiệp cần có hướng dẫn nhận diện SSID chính thức và giám sát rogue/evil twin khi phù hợp. Không đồng nhất “đã có mã hóa OWE” với “đã xác thực được chủ sở hữu hotspot”.
+Thus, with OWE/Open, users still need HTTPS with valid certificates; enterprises should publish official SSID guidance and monitor for rogues/evil twins where appropriate. Do not equate “OWE encrypted” with “verified hotspot owner.”
 
 ### 6.3. Protected Management Frames (PMF)
 
-**Protected Management Frames (PMF, 802.11w)** bảo vệ một số frame quản lý Wi-Fi nhất định sau khi các bên thiết lập trạng thái bảo mật phù hợp. WPA3 có những yêu cầu PMF tương ứng; mức hỗ trợ và chính sách mixed/transition mode phụ thuộc thiết bị và profile triển khai.
+**Protected Management Frames (PMF, 802.11w)** protects specific Wi-Fi management frames once appropriate security state is established. WPA3 enforces matching PMF rules; support levels and mixed/transition policies depend on hardware and deployment profiles.
 
-PMF giúp giảm một số dạng giả mạo frame quản lý, nhưng không khiến Wi-Fi miễn nhiễm với nhiễu sóng, gây nghẽn RF hoặc mọi dạng tấn công vô tuyến. Không tự chọn cấu hình “optional/required” mà chưa kiểm thử thiết bị và tiêu chuẩn bảo mật đang áp dụng.
+PMF reduces certain management-frame spoofing, yet does not immunize Wi-Fi against jamming, RF congestion, or all radio attacks. Never flip “optional/required” blindly without testing client compatibility and checking applicable standards.
 
-## 7. Captive portal: Cho phép truy cập, không phải mã hóa Wi-Fi
+## 7. Captive portals: access admission, not Wi-Fi encryption
 
-**Captive portal** là một quy trình đưa người dùng tới trang thông báo hoặc xác thực trước khi cấp quyền mạng theo chính sách. Nó có thể yêu cầu chấp nhận điều khoản sử dụng, nhập voucher, đăng nhập với một danh tính được cấp quyền hoặc hoàn tất thủ tục đăng ký khách.
+A **captive portal** directs users to an onboarding or login page before granting network permissions per policy. It may require accepting terms of service, entering a voucher, signing in with an authorized identity, or completing visitor registration.
 
-Một portal có thể được triển khai tại WLAN controller, gateway, cloud WLAN service hay hệ thống quản lý truy cập. **Portal không tự mã hóa frame Wi-Fi**, không thay thế cấu hình WPA2/WPA3/OWE và không chứng minh thiết bị khách là an toàn.
+Portals can be hosted on a WLAN controller, gateway, cloud WLAN service, or dedicated NAC/access platform. **A portal does not encrypt Wi-Fi frames**, does not replace WPA2/WPA3/OWE, and does not prove a guest device is safe.
 
-### 7.1. Luồng truy cập minh họa
+### 7.1. Illustrative access flow
 
 ~~~mermaid
 flowchart TD
-    Join[Khách tham gia SSID] --> IP[Nhận địa chỉ / DNS theo vùng guest]
-    IP --> State{Đã được cho phép truy cập?}
-    State -->|Chưa| Portal[Captive portal / quy trình đăng ký]
-    Portal --> Verify{Điều kiện truy cập hợp lệ?}
-    Verify -->|Không| Restricted[Chỉ cho portal và dịch vụ bootstrap]
-    Verify -->|Có| Allowed[Cấp chính sách guest Internet-only]
-    State -->|Đã có phiên hợp lệ| Allowed
-    Allowed --> FW[Firewall: chặn CORP / MGMT, cho egress theo policy]
+    Join[Guest joins SSID] --> IP[Receives guest IP / DNS]
+    IP --> State{Already authorized?}
+    State -->|No| Portal[Captive portal / registration workflow]
+    Portal --> Verify{Access criteria valid?}
+    Verify -->|No| Restricted[Portal and bootstrap services only]
+    Verify -->|Yes| Allowed[Apply guest Internet-only policy]
+    State -->|Active valid session| Allowed
+    Allowed --> FW[Firewall: block CORP / MGMT, allow egress per policy]
 ~~~
 
-Luồng trên là **mô hình nghiệp vụ**, không quy định một cách chuyển hướng HTTP duy nhất. Một số hệ điều hành có **Captive Network Assistant**, một số mạng sử dụng cơ chế nhận diện portal hiện đại qua DHCP/IPv6 RA và API. Người dùng cũng có thể cần chủ động mở trang portal theo hướng dẫn đã được xác thực.
+This flow is a **business workflow**, not a mandate for a single HTTP redirection method. Some OSs run a **Captive Network Assistant**, while newer networks use structured portal discovery via DHCP/IPv6 RA and APIs. Users may also open the portal manually via published instructions.
 
-### 7.2. HTTPS và vấn đề chuyển hướng
+### 7.2. HTTPS and redirection challenges
 
-Một portal không thể tùy tiện thay nội dung của phiên **HTTPS tới website bất kỳ** mà vẫn giữ xác thực TLS đúng chuẩn. Nếu gateway cố thay thế website HTTPS bằng trang portal không khớp chứng chỉ, trình duyệt có thể cảnh báo bảo mật; **không được hướng dẫn khách bỏ qua cảnh báo chứng chỉ**.
+A portal cannot arbitrarily intercept **HTTPS sessions to arbitrary websites** while preserving valid TLS verification. If a gateway substitutes a portal page for an HTTPS site with a mismatched certificate, browsers throw security warnings; **never instruct guests to ignore certificate warnings**.
 
-Thiết kế nên:
+Design goals:
 
-1. Phục vụ portal qua **HTTPS với tên miền và chứng chỉ hợp lệ**.
-2. Sử dụng cơ chế captive portal discovery được client/nền tảng hỗ trợ, khi có.
-3. Cho phép đúng các dịch vụ bootstrap cần thiết như DNS, portal và các endpoint kiểm tra kết nối được duyệt.
-4. Không chặn/giả mạo TLS của website người dùng để ép hiển thị portal.
-5. Tránh yêu cầu mật khẩu email/công ty trong portal guest nếu không cần thiết.
+1. Serve the portal over **HTTPS with a valid domain and trusted certificate**.
+2. Use client/platform-supported captive portal discovery mechanisms where available.
+3. Permit exact bootstrap services such as DNS, the portal, and approved connectivity-check endpoints.
+4. Never intercept/spoof TLS on user-requested sites to force portal display.
+5. Avoid asking for personal email or corporate passwords in guest portals unnecessarily.
 
-Các tài liệu như **RFC 8908 (Captive Portal API)** và **RFC 8910 (DHCP/RA Captive Portal Identification)** mô tả cơ chế có cấu trúc. Khả năng hỗ trợ phụ thuộc client, gateway và sản phẩm; không mặc định mọi thiết bị đều dùng các cơ chế này.
+Specifications like **RFC 8908 (Captive Portal API)** and **RFC 8910 (DHCP/RA Captive Portal Identification)** define structured signaling. Support varies by client, gateway, and vendor; do not assume every device implements them.
 
-### 7.3. Walled garden và ngoại lệ tiền xác thực
+### 7.3. Walled garden and pre-authentication exceptions
 
-**Walled garden** là tập đích người dùng có thể truy cập **trước khi hoàn tất portal**. Một mạng có thể cần:
+A **walled garden** is the set of destinations reachable **before portal completion**. A network may need:
 
-- DHCP và DNS để client có cấu hình và phân giải portal.
-- HTTPS đến hostname của portal.
-- Endpoint xác thực đã được phê duyệt.
-- Các dịch vụ tối thiểu cần để client phát hiện tình trạng captive.
+- DHCP and DNS so clients get IPs and resolve the portal.
+- HTTPS to the portal's hostname.
+- Approved authentication endpoints.
+- Minimal connectivity-check endpoints required for captive detection.
 
-Mở walled garden quá rộng có thể tạo đường tránh portal. Mở quá hẹp có thể làm portal không hiển thị vì client không thể giải quyết DNS, tải đúng tài nguyên hoặc xác minh chứng chỉ. Cần kiểm thử với các hệ điều hành và đường mạng thực tế, đồng thời giới hạn ngoại lệ theo đích/chức năng rõ ràng.
+An overly broad walled garden creates portal bypasses. One that is too tight prevents the portal from loading because DNS fails, assets break, or cert validation (CRL/OCSP) hangs. Test across real OSs and paths, keeping exceptions scoped strictly by destination/function.
 
-### 7.4. Session portal, voucher và quyền truy cập
+### 7.4. Portal sessions, vouchers, and access rights
 
-| Phương án | Phù hợp khi | Điều cần quản lý |
+| Method | Best fit when | What to manage |
 | --- | --- | --- |
-| Chấp nhận điều khoản | Truy cập khách công cộng ít yêu cầu định danh | Truyền thông chính sách, giới hạn phiên, rate limit |
-| Voucher theo sự kiện | Khách tham dự sự kiện, truy cập có hạn | Hạn dùng, số thiết bị, quyền cấp và thu hồi voucher |
-| Tài khoản khách được bảo trợ | Đối tác cần phê duyệt từ nhân viên | Sponsor, thời hạn, nhật ký, quy trình thu hồi |
-| Mật khẩu SSID luân chuyển | Văn phòng nhỏ, client không hỗ trợ onboarding phức tạp | Phạm vi chia sẻ, lịch đổi mật khẩu, hỗ trợ client |
-| Định danh/khóa riêng theo khách | Nhu cầu thu hồi từng khách | Hỗ trợ hệ thống, vòng đời, bảo vệ secret và privacy |
+| Click-through terms | Public guest access with minimal identity needs | Policy communication, session limits, rate limits |
+| Event vouchers | Conference/event guests with bounded stay | Expiry, device limits, voucher issuance and revocation |
+| Sponsored guest accounts | Partners needing employee sign-off | Sponsor, expiration, audit logs, revocation workflow |
+| Rotating SSID password | Small offices where complex onboarding isn't feasible | Sharing scope, rotation schedule, client support |
+| Per-guest identity/key | Need to revoke individual visitors | System support, lifecycle, secret protection, and privacy |
 
-**MAC address không phải danh tính mạnh.** Client có thể dùng địa chỉ MAC ngẫu nhiên cho từng SSID, và địa chỉ MAC cũng có thể bị giả mạo. Việc ghi MAC trong portal chỉ là một tín hiệu vận hành, không đủ để chứng minh danh tính người dùng hay mức đáng tin cậy.
+**A MAC address is not a strong identity.** Clients randomize MACs per SSID, and MACs can be spoofed. Recording MACs in a portal is merely an operational signal, insufficient to prove user identity or trustworthiness.
 
-### 7.5. Bảo vệ hệ thống portal
+### 7.5. Protecting the portal system
 
-Portal có thể là một ứng dụng web và cần được bảo vệ như ứng dụng khác:
+A portal is a web application and requires standard app hardening:
 
-- TLS hợp lệ, không lưu credential ở URL hoặc log.
-- Chống session hijacking và quản lý thời hạn phiên.
-- Xác thực/ủy quyền chặt với tài khoản sponsor, admin và API cấp voucher.
-- Rate limiting, chống lạm dụng form và quan sát lỗi.
-- Không công khai hệ thống quản trị controller thông qua portal.
-- Kiểm soát tích hợp danh tính/SSO nếu được sử dụng.
-- Chỉ thu thập dữ liệu khách thực sự cần, công bố mục đích sử dụng và thời gian lưu.
+- Valid TLS; never log passwords, tokens, or credentials in URLs or logs.
+- Session-hijacking protections and strict session timeouts.
+- Strong authentication/authorization for sponsor, admin, and voucher-issuing APIs.
+- Rate limiting, anti-abuse form protections, and error monitoring.
+- Never expose controller admin interfaces through the guest portal.
+- Secure SSO/identity integrations where used.
+- Collect only strictly needed visitor data, disclosing purpose and retention.
 
-**Chấp nhận điều khoản sử dụng không tự là bước xác thực danh tính**, và một voucher hợp lệ không chứng minh thiết bị đã được kiểm tra bảo mật.
+**Accepting terms of use is not identity authentication**, and a valid voucher does not prove the client device passed security checks.
 
-## 8. DHCP, DNS và IPv6 trong mạng khách
+## 8. DHCP, DNS, and IPv6 on the guest network
 
-### 8.1. DHCPv4 và quản lý pool
+### 8.1. DHCPv4 and pool sizing
 
-Thiết bị khách cần nhận IP, subnet mask, gateway và DNS phù hợp với vùng GUEST. Nếu dùng DHCP relay tới server tập trung, hãy kiểm tra **relay, scope, phân đoạn VLAN, policy DHCP snooping** và đường cho phép UDP cần thiết.
+Guest devices need valid IPs, subnet masks, gateways, and DNS for the GUEST zone. If using DHCP relay to a central server, verify **relay, scopes, VLAN segmentation, DHCP snooping policy**, and required UDP path permissions.
 
-Ví dụ mô tả scope trong lab:
+Sample lab scope description:
 
 ~~~text
 Guest subnet:     192.0.2.0/24
 Gateway:          192.0.2.1
 Dynamic pool:     192.0.2.100 - 192.0.2.199
-DHCP server:      Gateway hoặc relay đã phê duyệt
-DNS service:      Resolver dành cho guest
-Policy:           Chỉ Internet và các ngoại lệ hạ tầng
+DHCP server:      Approved gateway or relay
+DNS service:      Guest-dedicated resolver
+Policy:           Internet-only plus infra exceptions
 ~~~
 
-Pool có **100 địa chỉ** từ .100 đến .199. Để chọn lease duration, cần xem số client đồng thời, mức luân chuyển thiết bị và thời gian gián đoạn DHCP có thể chấp nhận. Lease quá dài có thể làm hết địa chỉ trong sự kiện đông khách; lease quá ngắn gây renewal thường xuyên và tăng rủi ro khi relay/server mất liên lạc.
+This pool holds **100 addresses** (.100 to .199). Choose lease duration based on concurrent clients, turnover rate, and tolerable DHCP outage window. Overly long leases exhaust pools during busy events; overly short leases cause frequent renewals and amplify relay/server outages.
 
-Không suy ra “client có DHCPACK” là đã có Internet: captive portal, DNS, route, firewall hoặc upstream có thể vẫn chặn.
+Never infer “client got DHCPACK” means Internet works: captive portal, DNS, routes, firewalls, or upstream links may still block traffic.
 
-### 8.2. DNS dành cho khách
+### 8.2. DNS for guests
 
-DNS resolver dùng cho guest cần được xác định rõ:
+Define the guest DNS resolver explicitly:
 
-1. Client được phép truy vấn những resolver nào?
-2. Resolver có vô tình tiết lộ vùng DNS nội bộ hoặc tên máy nhạy cảm không?
-3. Chính sách DNS filtering/monitoring (nếu có) được áp dụng tại resolver hay gateway?
-4. Nếu dùng captive portal, client có phân giải được portal trước khi đăng nhập không?
-5. Nếu client dùng **DNS over HTTPS (DoH)** hoặc **DNS over TLS (DoT)**, hệ thống có thực sự kiểm soát/quan sát được như dự kiến không?
+1. Which resolvers are clients permitted to query?
+2. Could the resolver accidentally expose internal DNS zones or sensitive hostnames?
+3. Is DNS filtering/monitoring (if used) enforced at the resolver or gateway?
+4. When using a captive portal, can clients resolve the portal prior to login?
+5. If clients use **DNS over HTTPS (DoH)** or **DNS over TLS (DoT)**, does the architecture actually govern/observe them as assumed?
 
-**Chặn UDP/TCP 53 đến resolver không được duyệt không bảo đảm chặn mọi DNS mã hóa**: DoH dùng HTTPS và có thể không được phát hiện chỉ dựa trên port. Không đưa ra lời hứa lọc DNS tuyệt đối nếu kiến trúc không có cơ chế và quyền thực thi phù hợp.
+**Blocking UDP/TCP 53 to unapproved resolvers does not stop all encrypted DNS**: DoH runs over HTTPS and may evade port-based blocks. Avoid promising absolute DNS filtering unless the architecture has suitable inspection/enforcement capabilities and authority.
 
-Trong mạng doanh nghiệp, có thể chọn resolver riêng cho guest để tránh lộ internal split-horizon zone. Không cho rằng resolver chỉ phục vụ guest là an toàn nếu nó vẫn có thể trả lời các bản ghi nội bộ nhạy cảm.
+In enterprises, deploy a dedicated guest resolver or view to avoid leaking internal split-horizon zones. Never assume a guest-facing resolver is harmless if it still resolves sensitive internal records.
 
-### 8.3. Bảo vệ DHCP và ARP ở lớp truy cập
+### 8.3. Access-layer DHCP and ARP protection
 
-**Rogue DHCP server** có thể gửi gateway/DNS không hợp lệ, làm khách mất kết nối hoặc chuyển hướng traffic. **DHCP starvation** có thể khiến pool cạn nếu thiết bị gửi nhiều yêu cầu với những client identifier khác nhau.
+A **rogue DHCP server** can hand out invalid gateways/DNS, knocking visitors offline or hijacking routes. **DHCP starvation** can exhaust pools if a device floods requests using varying client identifiers.
 
-Các tính năng như **DHCP snooping**, giới hạn lưu lượng DHCP trên access port, **Dynamic ARP Inspection (DAI)** và **IP Source Guard** có thể hỗ trợ nếu nền tảng triển khai đúng. Phải cấu hình cổng trusted của AP/controller/relay phù hợp; một cấu hình snooping không đúng có thể chặn toàn bộ DHCP hợp lệ.
+Controls like **DHCP snooping**, access-port DHCP rate limits, **Dynamic ARP Inspection (DAI)**, and **IP Source Guard** can help when properly deployed. Ensure AP/controller/relay ports are configured as trusted; misconfigured snooping can block legitimate DHCP completely.
 
-Không nên giả định mọi AP hỗ trợ đầy đủ các tính năng của switch truy cập doanh nghiệp hoặc rằng DHCP snooping có hiệu lực với mọi luồng khi Wi-Fi được tunnel về controller.
+Do not assume every AP supports full enterprise-switch security features, or that switch-level DHCP snooping inspects Wi-Fi frames when traffic tunnels back to a controller.
 
-### 8.4. IPv6: Không bỏ quên một con đường truy cập
+### 8.4. IPv6: do not leave an unguarded access path
 
-Với **dual-stack**, khách có thể có IPv4 đồng thời với một hoặc nhiều IPv6 address. IPv6 có thể được cấu hình qua **Router Advertisement (RA), SLAAC** và/hoặc DHCPv6 theo thiết kế. Chính sách chỉ chặn CORP qua IPv4 **không đủ** nếu còn route IPv6 đến mạng nội bộ.
+With **dual-stack**, guests can hold both IPv4 and one or more IPv6 addresses assigned via **Router Advertisements (RA), SLAAC**, and/or DHCPv6. Blocking CORP only on IPv4 is **insufficient** if an IPv6 route still reaches internal networks.
 
-Cần kiểm tra:
+Check:
 
-- Guest có nhận đúng IPv6 prefix, default router và DNS không?
-- IPv6 firewall có chặn guest → CORP/MGMT và những peer không được phép không?
-- Có **rogue RA/DHCPv6** trên WLAN không và hạ tầng có Guard tương ứng không?
-- **ICMPv6 Neighbor Discovery và Path MTU Discovery** có được cho phép đúng chức năng không?
-- Hệ thống phát hành địa chỉ IPv6 công khai cho guest có áp dụng chính sách inbound/outbound như thiết kế không?
-- Mọi kiểm thử allow/deny đã được chạy trên cả IPv4 và IPv6 chưa?
+- Do guests receive the right IPv6 prefix, default router, and DNS?
+- Does the IPv6 firewall block guest → CORP/MGMT and forbidden peers?
+- Are there **rogue RAs/DHCPv6** on the WLAN, and does infrastructure enforce guards?
+- Are **ICMPv6 Neighbor Discovery and Path MTU Discovery** allowed appropriately?
+- Do globally routable guest IPv6 addresses enforce inbound/outbound policy as designed?
+- Were all allow/deny tests executed over both IPv4 and IPv6?
 
-**Không mặc định dùng NAT66 để thay thế firewall IPv6.** IPv6 có thể cung cấp địa chỉ global cho client, nhưng default deny ingress, giới hạn kết nối nội bộ và các rule egress vẫn cần được thiết kế. Nếu tổ chức **không hỗ trợ IPv6**, hãy quản trị nhất quán RA, route và cấu hình client, tránh giả định “không có IPv6 trong DHCPv4” nghĩa là IPv6 không hoạt động.
+**Do not rely on NAT66 as an IPv6 firewall substitute.** IPv6 commonly gives clients global addresses, so default-deny ingress, internal access limits, and egress rules remain essential. If the organization **does not support IPv6**, manage RAs, routes, and client configurations consistently—never assume “no IPv6 in DHCPv4” means IPv6 is inactive.
 
-### 8.5. Gateway và NAT
+### 8.5. Gateways and NAT
 
-Với IPv4, guest subnet có thể được chuyển qua **source NAT (SNAT/PAT)** tại gateway để truy cập Internet. Khi đó dịch vụ phía ngoài thường thấy IP công cộng của gateway, không phải IP private từng client. Điều này ảnh hưởng đến điều tra và rate limit theo nguồn.
+For IPv4, the guest subnet commonly passes through **source NAT (SNAT/PAT)** at the gateway to reach the Internet. External services then see the gateway's public IP rather than individual private client IPs—affecting forensics and source-based rate limits.
 
-NAT **không phải lớp phân đoạn đầy đủ**: phải có firewall policy chặn các đích nội bộ và kết nối mới từ WAN theo thiết kế. Nếu gateway dùng nhiều đường WAN, VPN hoặc route xuyên site, cần kiểm tra không có đường guest → internal bypass qua route khác.
+NAT **is not full segmentation**: firewall rules must block internal targets and unsolicited WAN inbound connections per design. Where gateways use multi-WAN, VPNs, or inter-site routes, verify no alternate route lets guests bypass into internal networks.
 
-## 9. Chính sách truy cập: Giới hạn theo đúng nhu cầu
+## 9. Access policy: least-privilege bounds
 
-### 9.1. Ví dụ chính sách theo ý định
+### 9.1. Intent-based policy example
 
 ~~~text
 ZONE GUEST:
@@ -368,243 +368,243 @@ Notes:
   * This is vendor-neutral policy intent, not executable configuration.
 ~~~
 
-**Không copy thứ tự dòng trên vào một firewall bất kỳ.** Một số nền tảng ưu tiên rule đầu tiên khớp, một số dùng zone policy hoặc ACL có semantics riêng; những gói đi tới chính gateway khác gói được forward qua gateway. Cần xây rule thực tế theo đường đi và kiểm tra tác động.
+**Do not blindly copy that line order into an arbitrary firewall.** Some platforms evaluate first-match rules, others use zone-based policies or ACLs with unique semantics; packets destined for the gateway itself behave differently from transit packets. Build real rules matching your forwarding path and verify behavior.
 
-### 9.2. Không mở mạng nội bộ chỉ để khách “có Internet”
+### 9.2. Never open internal networks just to get guests “online”
 
-Một thiết kế rủi ro là:
+A risky anti-pattern:
 
 ~~~text
 ALLOW GUEST -> ANY ANY
-DENY  GUEST -> CORP (ở sau rule cho phép toàn bộ)
+DENY  GUEST -> CORP (placed after the allow-all rule)
 ~~~
 
-Nếu firewall sử dụng **first-match**, rule ALLOW quá rộng có thể làm DENY phía dưới không bao giờ khớp. Cần xét cả các **network management interfaces**, dải private/routed của chi nhánh, địa chỉ service đặc biệt, IPv6 và đường VPN/hybrid chứ không chỉ một subnet CORP.
+On a **first-match** firewall, the broad ALLOW shadows the DENY underneath so it never fires. Account for **network management interfaces**, branch private/routed ranges, special service IPs, IPv6, and VPN/hybrid paths—not just a single CORP subnet.
 
-Ngoại lệ cần được quản lý theo **source, destination, protocol, owner, lý do và thời hạn**. Khi khách cần một hệ thống nội bộ, có thể cấp quyền qua dịch vụ trung gian/portal hoặc một profile mạng đối tác riêng thay vì mở trực tiếp guest zone.
+Manage exceptions by **source, destination, protocol, owner, reason, and expiry**. If a visitor genuinely needs an internal system, grant access via an intermediary portal/service or a dedicated partner profile instead of opening the entire guest zone.
 
-### 9.3. Client isolation và firewall là hai kiểm soát bổ sung
+### 9.3. Client isolation and firewalls are complementary controls
 
-Một firewall gateway có thể chặn GUEST → CORP nhưng **không thấy** guest A → guest B nếu chúng cùng subnet và trao đổi trực tiếp ở L2. Ngược lại, client isolation có thể ngăn A ↔ B nhưng **không tự chặn** guest → CORP qua gateway nếu routing được mở.
+A gateway firewall blocks GUEST → CORP, yet **never sees** guest A → guest B when they sit in the same subnet and speak directly at L2. Conversely, client isolation stops A ↔ B, yet **does not block** guest → CORP across a misconfigured gateway.
 
-Phải kiểm tra **cả hai đường**. Thậm chí khi các station cùng AP bị cô lập, khả năng đi vòng qua controller, AP khác, subnet khác hoặc thiết bị dây trong cùng VLAN vẫn cần được đánh giá.
+Test **both paths**. Even when same-AP stations are isolated, check bypasses via controllers, other APs, alternate subnets, or wired hosts in the same VLAN.
 
-### 9.4. Chính sách cho phép guest kết nối VPN cá nhân
+### 9.4. Policy for guests using personal/corporate VPNs
 
-Khách có thể cần dùng VPN hợp pháp của cơ quan họ để làm việc. Nếu mạng khách hạn chế giao thức/cổng, một số VPN có thể không kết nối hoặc tự chuyển chế độ. Quyết định cho phép hay từ chối VPN nên xuất phát từ **chính sách sử dụng mạng khách** và yêu cầu nghiệp vụ, không phải giả định rằng mọi VPN traffic là độc hại.
+Visitors may need their own employer's VPN to work. Restrictive guest ports/protocols may block or force fallback on some VPNs. Allowing or denying visitor VPNs should be a deliberate **acceptable-use and business policy choice**, not a blanket assumption that all VPN traffic is malicious.
 
-Chấp nhận VPN của khách không có nghĩa tổ chức quản lý được nội dung đã mã hóa trong tunnel. Kiểm soát vẫn cần tập trung vào **phân đoạn nguồn, giới hạn tài nguyên, truy cập nội bộ bị cấm và telemetry metadata phù hợp**.
+Permitting visitor VPNs does not mean the organization controls encrypted payloads inside their tunnels. Keep controls focused on **source segmentation, resource limits, blocking internal reachability, and metadata telemetry**.
 
-## 10. Duy trì hiệu năng, tính sẵn sàng và công bằng tài nguyên
+## 10. Maintaining performance, availability, and fairness
 
-Mạng khách không chỉ phải an toàn mà còn cần có **kết nối đủ ổn định** cho người dùng hợp lệ. Một chính sách quá chặt có thể cản trở công việc; chính sách quá lỏng có thể làm ảnh hưởng mạng doanh nghiệp thông qua băng thông, CPU gateway hoặc tài nguyên AP dùng chung.
+A guest network must be both secure and **reliably usable** for legitimate visitors. Overly harsh rules break work; overly lax policies let guests degrade corporate systems via shared bandwidth, gateway CPU, or AP airtime.
 
-### 10.1. Airtime và RF không đồng nghĩa băng thông WAN
+### 10.1. Airtime and RF are distinct from WAN bandwidth
 
-Wi-Fi dùng **tài nguyên vô tuyến chia sẻ**. Nhiều thiết bị trong vùng phủ sóng có thể tranh chấp airtime ngay cả khi guest và CORP đã được tách VLAN.
+Wi-Fi uses **shared radio resources**. Crowds of devices in coverage compete for airtime even when guest and CORP sit on separate VLANs.
 
-| Tài nguyên | Rủi ro | Hướng bảo vệ |
+| Resource | Risk | Protection approach |
 | --- | --- | --- |
-| **Airtime** | Client yếu hoặc quá đông khiến thời gian chiếm kênh tăng | Thiết kế mật độ AP, kênh, công suất, band steering/airtime fairness theo khả năng |
-| **WAN bandwidth** | Guest streaming/upload làm nghẽn đường lên của doanh nghiệp | Giới hạn băng thông/traffic shaping và ưu tiên ứng dụng quan trọng |
-| **DHCP pool** | Quá nhiều thiết bị mới, lease không được tái sử dụng | Pool sizing, lease duration và cảnh báo cấp phát |
-| **DNS resolver** | Quá nhiều truy vấn hoặc DNS lỗi | Resolver có năng lực, giới hạn lạm dụng, giám sát độ trễ |
-| **Controller/gateway** | Quá tải session, NAT, portal, TLS | Capacity planning, dự phòng, giới hạn kết nối và quan sát |
-| **Captive portal** | Sự cố portal khiến khách không hoàn tất đăng nhập | Health check, phương án xử lý downtime và hỗ trợ người dùng |
+| **Airtime** | Weak or excessive clients consume channel time | Plan AP density, channels, power, band steering/airtime fairness per capability |
+| **WAN bandwidth** | Guest streaming/uploads choke corporate uplinks | Bandwidth caps/traffic shaping and priority for critical apps |
+| **DHCP pool** | High device churn leaves leases unreleased | Pool sizing, lease duration, and utilization alerts |
+| **DNS resolver** | Query floods or resolver failures | Capable resolvers, abuse limits, latency monitoring |
+| **Controller/gateway** | Session, NAT, portal, or TLS overload | Capacity planning, redundancy, connection limits, observability |
+| **Captive portal** | Portal downtime locks out visitors | Health checks, downtime fallback plan, user support |
 
-Không có một ngưỡng **Mbps/client** phù hợp cho mọi tổ chức. Thiết lập phải dựa trên số client, nhu cầu hội họp/video, uplink, mức ưu tiên của mạng nội bộ và khả năng AP/controller. **Giảm băng thông Internet không tự giải quyết nghẽn airtime RF**, và ngược lại.
+No single **Mbps/client** cap suits every organization. Tune based on client counts, conferencing needs, uplink size, corporate priority, and AP/controller hardware. **Throttling Internet bandwidth does not fix RF airtime congestion**, and vice versa.
 
-### 10.2. Rate limit và quota
+### 10.2. Rate limits and quotas
 
-Có thể áp dụng giới hạn theo SSID, nhóm client, tài khoản/voucher hoặc toàn guest zone:
+Apply limits by SSID, client group, voucher/account, or overall guest zone:
 
-- **Băng thông tối đa hoặc shaping:** tránh một client chiếm đường uplink.
-- **Session/concurrent connection limits:** bảo vệ state table hoặc gateway khi cần.
-- **DNS/HTTP rate limits:** giảm một số dạng lạm dụng hoặc retry storm.
-- **Quota theo phiên/khách:** giới hạn thời gian hoặc dung lượng nếu chính sách yêu cầu.
-- **Ưu tiên lưu lượng:** giữ mức dịch vụ cho thoại/họp trực tuyến hoặc mạng doanh nghiệp theo thiết kế.
+- **Maximum bandwidth or shaping:** stops one client monopolizing the uplink.
+- **Session/concurrent connection limits:** protects state tables and gateways where needed.
+- **DNS/HTTP rate limits:** curbs abuse or retry storms.
+- **Per-session/guest quotas:** time or volume limits if required by policy.
+- **Traffic prioritization:** safeguards voice/video conferencing or corporate traffic per design.
 
-Không áp dụng rate limit theo **IP công cộng của một NAT gateway** khi ý định là giới hạn từng khách: làm vậy có thể gộp mọi người vào một bucket. Tương tự, chỉ dựa vào MAC không đủ nếu client randomize hoặc thay địa chỉ.
+Never enforce per-user rate limits on a **NAT gateway's public IP**: that lumps all visitors into one shared bucket. Likewise, MAC-only tracking fails when clients randomize or change addresses.
 
-### 10.3. Tăng số SSID không phải cách duy nhất tăng bảo mật
+### 10.3. Adding SSIDs is not the only way to improve security
 
-Nhiều SSID trên cùng radio có thể tăng overhead quản lý và phức tạp cấu hình. Một số nền tảng hỗ trợ gắn policy/VLAN theo nhóm người dùng hoặc profile thay vì tạo SSID riêng cho từng đối tác. Chọn phương án phải xét **tính tương thích, khả năng vận hành, phân vùng thực tế và tài nguyên RF**.
+Multiple SSIDs on the same radio increase management overhead and config complexity. Many platforms assign policies/VLANs by user group or profile rather than spinning up separate SSIDs per partner. Choose designs balancing **compatibility, operability, true segmentation, and RF airtime**.
 
-Vùng tần số 2,4 GHz, 5 GHz và 6 GHz có đặc tính phủ sóng/thiết bị tương thích khác nhau; tên băng tần **không tự quyết định** mức tin cậy của client. Các yêu cầu an toàn riêng của Wi-Fi 6E/7 hoặc WPA3 trong một số chế độ phải được kiểm tra theo thiết bị và chuẩn hỗ trợ.
+The 2.4 GHz, 5 GHz, and 6 GHz bands vary in range and device support; band names **do not define** client trust levels. Verify specific security mandates for Wi-Fi 6E/7 or WPA3 modes against device capabilities and standards.
 
-### 10.4. Roaming và chuyển AP
+### 10.4. Roaming and AP transitions
 
-Khi khách di chuyển giữa AP:
+When guests move between APs:
 
-1. SSID/security profile có nhất quán không?
-2. Client có giữ IP/lease và captive-portal session theo thiết kế không?
-3. Việc chuyển AP hoặc controller có làm mất client isolation hoặc gắn VLAN sai không?
-4. Nếu sang site/segment mới, portal có yêu cầu đăng nhập lại đúng chính sách không?
-5. Có điểm lộ traffic tạm thời trong chuyển đổi trạng thái auth/policy không?
+1. Are SSID/security profiles consistent?
+2. Do clients retain IPs/leases and captive-portal sessions as designed?
+3. Does switching APs or controllers drop client isolation or misassign VLANs?
+4. When moving to a new site/segment, does the portal re-prompt properly per policy?
+5. Are there transient exposure windows during auth/policy handoffs?
 
-**Roaming thành công về kết nối không chứng minh phân đoạn vẫn đúng.** Cần kiểm tra rule sau khi client chuyển AP và khi tái kết nối từ trạng thái sleep.
+**Successful connection roaming does not prove segmentation remained intact.** Re-test rules after AP transitions and wake-from-sleep reconnects.
 
-## 11. Triển khai guest network theo từng giai đoạn
+## 11. Phased guest network deployment
 
-### Bước 1 — Xác định chính sách sử dụng
+### Step 1 — Define acceptable-use policy
 
-Chốt ai được dùng mạng khách, mục đích, dịch vụ được phép (Internet, VPN của đối tác, in/trình chiếu công cộng), thời hạn tài khoản và yêu cầu pháp lý/quy định nội bộ về thông báo, lưu log, quyền riêng tư.
+Establish who may use guest Wi-Fi, approved purposes (Internet, partner VPNs, public printing/casting), session lifetimes, and legal/internal policies for notices, logging, and privacy.
 
-Đừng tự động cấp quyền CORP chỉ vì khách là đối tác thường xuyên. Nếu cần làm việc với hệ thống nội bộ, thiết kế **profile đối tác** hoặc cơ chế truy cập ứng dụng có xác thực và phân quyền riêng.
+Never grant CORP privileges automatically just because a visitor is a frequent partner. When internal access is needed, design a **partner profile** or authenticated, tightly scoped application-access mechanism.
 
-### Bước 2 — Kiểm kê và threat model
+### Step 2 — Inventory and threat model
 
-Ghi AP, switch, controller, router/firewall, DHCP/DNS, captive portal, RADIUS nếu dùng, đường WAN và các subnet IPv4/IPv6. Xác định ranh giới tin cậy, đường có thể bypass, client cùng AP/khác AP và những tài nguyên quản trị cần bảo vệ.
+Document APs, switches, controllers, routers/firewalls, DHCP/DNS, captive portal, RADIUS if used, WAN links, and IPv4/IPv6 subnets. Map trust boundaries, bypass paths, same-AP/cross-AP peers, and protected management assets.
 
-### Bước 3 — Xây vùng guest độc lập
+### Step 3 — Build an isolated guest zone
 
-Thiết lập SSID và mapping vào VLAN/VRF hoặc tunnel zone theo kiến trúc. Bảo đảm DHCP scope, default gateway và DNS chỉ tới dịch vụ dành cho guest; kiểm tra route giữa các vùng và chính sách client isolation.
+Configure the SSID and map to the guest VLAN/VRF or tunnel zone per architecture. Ensure DHCP scope, default gateway, and DNS reach guest-only services; verify inter-zone routing and client isolation.
 
-Nếu các AP chạy ở nhiều chi nhánh, quyết định giữa **local breakout** và **central tunnel**:
+For multi-branch APs, decide between **local breakout** and **central tunnel**:
 
-- **Local breakout:** lưu lượng khách ra Internet tại site; cần chính sách firewall/DNS/giám sát nhất quán trên từng site.
-- **Central tunnel:** lưu lượng đi qua controller/gateway trung tâm; thuận tiện tập trung chính sách nhưng ảnh hưởng độ trễ, dung lượng tunnel và phụ thuộc kết nối site–center.
+- **Local breakout:** guest traffic exits straight to the Internet at the site; requires consistent firewall/DNS/monitoring at every site.
+- **Central tunnel:** traffic tunnels back to a central controller/gateway; simplifies central policy yet impacts latency, tunnel capacity, and WAN dependency.
 
-Không mặc định một mô hình luôn tốt hơn: cần xét topology, tài nguyên, tính sẵn sàng và lưu lượng thực tế.
+Neither model is universally better: weigh topology, hardware resources, availability, and real traffic patterns.
 
-### Bước 4 — Chọn Wi-Fi security và onboarding
+### Step 4 — Choose Wi-Fi security and onboarding
 
-Lựa chọn Open/OWE/WPA2/WPA3/Enterprise theo chính sách và client được hỗ trợ; thiết lập PMF phù hợp, vô hiệu hóa cơ chế không an toàn hoặc không cần thiết, quản trị mật khẩu/voucher và portal HTTPS nếu sử dụng.
+Select Open/OWE/WPA2/WPA3/Enterprise per policy and supported clients; configure appropriate PMF, disable insecure or unnecessary legacy features, and secure password/voucher distribution plus portal HTTPS where used.
 
-Kiểm tra các hệ điều hành phổ biến trong phạm vi được phép. Nếu dùng một **transition mode** để hỗ trợ client cũ, hãy đánh giá tác động bảo mật và kế hoạch thay thế thiết bị không tương thích thay vì giữ cấu hình yếu vô thời hạn.
+Test major OSs within authorized scope. If using a **transition mode** for older clients, document its security impact and hardware-retirement plan instead of leaving weak modes open indefinitely.
 
-### Bước 5 — Thực thi policy L2, L3 và ứng dụng
+### Step 5 — Enforce L2, L3, and application policies
 
-Áp dụng các điều kiện:
+Apply:
 
-- Guest → CORP/MGMT/IoT/OT/STORAGE: deny mặc định trừ ngoại lệ rõ.
-- Guest → Internet: allow theo egress policy, chặn ingress ngoài ý muốn.
-- Guest ↔ Guest: cách ly theo yêu cầu; kiểm tra cả cross-AP và wired peer.
-- DHCP/DNS/RA/ND/portal: cho phép chính xác các luồng cần thiết.
-- IPv6: thực thi tương đương IPv4, không bỏ qua firewall/guard.
-- Quản trị WLAN: chỉ từ vùng quản trị/định danh được phê duyệt.
+- Guest → CORP/MGMT/IoT/OT/STORAGE: default deny except explicit exceptions.
+- Guest → Internet: allow per egress policy, block unsolicited ingress.
+- Guest ↔ Guest: isolate as required; test cross-AP and wired peers.
+- DHCP/DNS/RA/ND/portal: allow exact required flows.
+- IPv6: enforce on par with IPv4; never skip firewalls/guards.
+- WLAN administration: permitted only from approved admin zones/identities.
 
-### Bước 6 — Kiểm thử lab trước khi mở rộng
+### Step 6 — Lab testing before expansion
 
-Kiểm tra **allow và deny** từ hai thiết bị khách, nhiều AP, các hệ điều hành và cả IPv4/IPv6. Đối chiếu thông tin route, DHCP, DNS, portal và log firewall. Không dùng chỉ một phép ping làm bằng chứng cho toàn bộ chính sách.
+Run **allow and deny** checks across two guest test devices, multiple APs, various OSs, and both IPv4/IPv6. Verify routing, DHCP, DNS, portal flows, and firewall logs. Never treat a single ping as proof of the full policy.
 
-### Bước 7 — Theo dõi vận hành và lập rollback
+### Step 7 — Operational monitoring and rollback
 
-Bật giám sát cấp phát IP, khả năng tới DNS, tỷ lệ hoàn tất portal, số client, lỗi xác thực, băng thông/airtime, sự kiện chặn sai và trạng thái controller/AP. Có phương án phục hồi SSID, VLAN mapping, firewall/portal policy và nâng cấp phần mềm.
+Enable tracking for IP allocation, DNS reachability, portal completion rate, client counts, auth failures, bandwidth/airtime, false blocks, and controller/AP health. Prepare rollback procedures for SSIDs, VLAN mappings, firewall/portal rules, and software upgrades.
 
-### Bước 8 — Rà soát định kỳ
+### Step 8 — Periodic review
 
-Thu hồi voucher quá hạn, rà soát ngoại lệ cho máy in/portal, xác minh site mới dùng cùng chính sách, cập nhật danh sách AP hợp lệ và kiểm tra các rule không còn chủ sở hữu. Khi thay WAN, DNS, controller hoặc giải pháp bảo mật, phải chạy lại ma trận kiểm thử.
+Revoke expired vouchers, audit printer/portal exceptions, confirm new sites match standard policy, update valid AP lists, and prune ownerless rules. Re-run the test matrix whenever WAN, DNS, controllers, or security appliances change.
 
-## 12. Kiểm thử guest network trong phòng lab được phép
+## 12. Authorized lab testing of a guest network
 
-**Thiết lập đề xuất:** hai thiết bị khách A/B; một hoặc hai AP của lab; vùng guest và các endpoint kiểm thử đại diện cho CORP/MGMT (không có dữ liệu sản xuất); một gateway/firewall có log. Tất cả nguồn, đích và phép thử phải nằm trong phạm vi bạn được phép quản trị.
+**Recommended setup:** two test clients A/B; one or two lab APs; guest zone plus isolated endpoints representing CORP/MGMT (holding no production data); a logging gateway/firewall. All sources, targets, and tests must remain strictly within systems you are authorized to manage.
 
-### 12.1. Ma trận kiểm chứng
+### 12.1. Verification matrix
 
-| Trường hợp | Nguồn → đích | Kỳ vọng |
+| Case | Source → destination | Expected outcome |
 | --- | --- | --- |
-| Lấy IPv4 | Guest A → DHCP guest | Nhận IP đúng pool, gateway, DNS |
-| Phân giải Internet | Guest A → DNS guest | Phân giải tên công cộng hợp lệ |
-| Kết nối Internet | Guest A → endpoint công cộng được phép | Kết nối theo chính sách, TLS hợp lệ |
-| Portal trước đăng nhập | Guest A chưa auth → portal | Chỉ có những đích bootstrap cần thiết |
-| Portal sau đăng nhập | Guest A đã auth → Internet | Có quyền trong thời hạn/phiên được cấp |
-| Cách ly mạng nội bộ | Guest A → CORP lab | **Không được phép** |
-| Chặn quản trị | Guest A → MGMT lab | **Không được phép** |
-| Cùng AP | Guest A → Guest B trên cùng AP | Bị chặn nếu bật guest isolation |
-| Khác AP | Guest A → Guest B ở AP khác | Bị chặn nếu chính sách yêu cầu cách ly toàn guest |
-| Wired peer | Guest A → endpoint cắm dây cùng guest VLAN | Bị chặn nếu policy yêu cầu cách ly peer |
-| Roaming | Guest A chuyển AP | Vẫn giữ policy và đúng vùng |
-| IPv6 | Guest A → CORP/MGMT qua IPv6 | **Không được phép** |
-| DHCP/RA trái phép | Hệ thống kiểm thử được kiểm soát | Phát hiện/chặn theo cơ chế guard đã triển khai |
-| Quota/timeout | Voucher/hạn mức lab | Hết hạn và gia hạn đúng hành vi đã công bố |
+| Obtain IPv4 | Guest A → guest DHCP | Receives IP from right pool, gateway, DNS |
+| Internet resolution | Guest A → guest DNS | Resolves valid public names |
+| Internet connectivity | Guest A → approved public endpoint | Connects per policy with valid TLS |
+| Pre-login portal | Unauthenticated Guest A → portal | Only bootstrap destinations reachable |
+| Post-login portal | Authenticated Guest A → Internet | Access granted within allotted time/session |
+| Internal isolation | Guest A → CORP lab | **Denied** |
+| Admin blocked | Guest A → MGMT lab | **Denied** |
+| Same AP | Guest A → Guest B on same AP | Blocked if guest isolation enabled |
+| Cross AP | Guest A → Guest B on another AP | Blocked if policy requires full guest isolation |
+| Wired peer | Guest A → wired endpoint in same guest VLAN | Blocked if policy mandates peer isolation |
+| Roaming | Guest A switches AP | Retains policy and right zone |
+| IPv6 | Guest A → CORP/MGMT over IPv6 | **Denied** |
+| Rogue DHCP/RA | Controlled test generator | Detected/blocked by deployed guards |
+| Quota/timeout | Lab voucher/limit | Expires and renews per documented behavior |
 
-**Không cần thực hiện deauthentication flood, brute force, quét diện rộng hoặc dựng evil twin trên mạng người khác** để chứng minh một guest policy. Những kiểm thử RF/tấn công chuyên sâu cần lab cô lập, phê duyệt và kế hoạch riêng.
+**Never run deauthentication floods, brute force, broad scans, or evil twins against third-party networks** to verify a guest policy. Deep RF/offensive testing requires an isolated lab, formal approval, and a dedicated test plan.
 
-### 12.2. Kiểm tra cấu hình IP và route của client
+### 12.2. Inspecting client IP and route configuration
 
-Trên Windows (chỉ đọc):
+On Windows (read-only):
 
 ~~~powershell
-# Xem SSID/adaptor liên quan, DHCP, DNS, gateway.
+# View SSID/adapter info, DHCP, DNS, gateway.
 netsh wlan show interfaces
 ipconfig /all
 
-# Xem bảng định tuyến IPv4/IPv6.
+# View IPv4/IPv6 routing tables.
 route print
 
-# Tra DNS qua resolver đang được cấu hình.
+# Query DNS via configured resolver.
 nslookup example.com
 ~~~
 
-Trên Linux (chỉ đọc; một số lệnh phụ thuộc NetworkManager/systemd-resolved):
+On Linux (read-only; some commands depend on NetworkManager/systemd-resolved):
 
 ~~~bash
-# Xem tên mạng Wi-Fi đang kết nối (nếu dùng NetworkManager).
+# View currently connected Wi-Fi network name (if using NetworkManager).
 nmcli -t -f ACTIVE,SSID dev wifi
 
-# Xem IPv4, IPv6 và đường định tuyến.
+# View IPv4, IPv6, and routes.
 ip -4 addr show
 ip -4 route
 ip -6 addr show
 ip -6 route
 
-# Kiểm tra cấu hình resolver nếu có systemd-resolved.
+# Check resolver config if systemd-resolved is active.
 resolvectl status
 ~~~
 
-Các lệnh chỉ cho biết **cấu hình đang thấy tại client**; không chứng minh firewall đã áp dụng đúng. Để xác minh deny, cần **các endpoint lab được chỉ định** và quan sát log enforcement ở gateway, AP/controller hoặc host tương ứng.
+These commands show only the **local configuration seen by the client**; they do not prove the firewall enforced rules properly. Verifying denies requires **designated lab endpoints** and observing enforcement logs at the gateway, AP/controller, or target host.
 
-### 12.3. Kiểm tra luồng ứng dụng
+### 12.3. Checking application flows
 
 ~~~bash
-# Xác minh HTTPS tới trang kiểm thử công khai được phê duyệt.
+# Verify HTTPS to an approved public test page.
 curl -I --max-time 10 https://example.com/
 
-# Kiểm tra hostname của portal trong lab đã cấu hình DNS.
-# URL chỉ là ví dụ; phải có portal thật trong môi trường lab.
+# Test lab portal hostname with configured DNS.
+# URL is illustrative; must point to a real lab portal.
 curl -I --max-time 10 https://portal.lab.test/
 ~~~
 
-Nếu gặp lỗi TLS, **không thêm tùy chọn bỏ qua kiểm tra chứng chỉ** để làm phép thử “thành công”. Cần kiểm tra portal hostname, chứng chỉ và chuỗi tin cậy đúng theo thiết kế.
+If TLS errors occur, **never pass options that bypass certificate validation** just to make the test “pass.” Fix the portal hostname, certificate, and trust chain per design.
 
-Một lệnh kết nối bị timeout **chưa chắc** chứng minh firewall đã chặn: đích có thể offline hoặc route không tồn tại. Nên xác minh máy lab đích đang lắng nghe, có đường truy cập từ nguồn được phép và có **log deny** hoặc bằng chứng chính sách từ điểm thực thi. Ngược lại, một HTTP response thành công từ Internet không chứng minh guest không đi được vào CORP.
+A connection timeout **does not conclusively prove a firewall blocked it**: the target might be offline or missing a route. Confirm the lab target is listening, reachable from an allowed source, and generates a **deny log** or policy match at the enforcement point. Conversely, a working HTTP response from the Internet does not prove guests cannot reach CORP.
 
-### 12.4. Kiểm thử trước/sau captive portal
+### 12.4. Pre/post captive-portal testing
 
-Chỉ sử dụng **tài khoản/voucher thử nghiệm**:
+Use only **test accounts/vouchers**:
 
-1. Kết nối SSID với client chưa được cấp quyền portal.
-2. Ghi IP, DNS, default route, loại mã hóa Wi-Fi và trạng thái IPv6.
-3. Kiểm tra DNS/portal bootstrap hoạt động; một đích Internet không thuộc walled garden chưa được truy cập.
-4. Hoàn tất xác thực/chấp nhận điều khoản theo chính sách.
-5. Kiểm tra Internet được cấp nhưng CORP/MGMT vẫn bị deny.
-6. Thử logout/hết hạn voucher, roaming và kết nối lại để xác minh quyền được thu hồi đúng.
+1. Connect to the SSID with a client not yet authorized by the portal.
+2. Record IP, DNS, default route, Wi-Fi encryption type, and IPv6 state.
+3. Confirm DNS/portal bootstrap works; verify an Internet target outside the walled garden is still blocked.
+4. Complete authentication/terms acceptance per policy.
+5. Verify Internet works while CORP/MGMT remain denied.
+6. Test logout/voucher expiration, roaming, and reconnect to verify proper privilege revocation.
 
-**Trạng thái portal cho phép truy cập Internet không được làm mất chính sách phân đoạn.** Nếu hệ thống sau khi “đăng nhập” chuyển client vào VLAN nội bộ không mong muốn, đó là sai cấu hình nghiêm trọng dù người dùng thấy Internet hoạt động bình thường.
+**Portal state enabling Internet access must never weaken segmentation.** If “logging in” drops the client onto an unintended internal VLAN, that is a critical misconfiguration even though Internet works smoothly.
 
-## 13. Giám sát guest network và quyền riêng tư
+## 13. Guest network monitoring and privacy
 
-### 13.1. Số liệu kỹ thuật cần quan sát
+### 13.1. Technical metrics to watch
 
-| Dữ liệu | Mục đích | Điểm thận trọng |
+| Data | Purpose | Caution point |
 | --- | --- | --- |
-| Số client kết nối theo AP/SSID/site | Phát hiện quá tải và xu hướng nhu cầu | MAC có thể randomize, không suy ra số người tuyệt đối |
-| Authentication/association failures | Chẩn đoán không kết nối được Wi-Fi | Không quy mọi lỗi là tấn công |
-| DHCP pool và lease failures | Phát hiện cạn IP hoặc relay lỗi | Active lease chưa chắc bằng client đang online |
-| DNS success/latency | Kiểm tra trải nghiệm sau kết nối | DNS mã hóa có thể làm giảm khả năng quan sát |
-| Portal completion/expiry/errors | Tìm false blocking, lỗi voucher/SSO | Chỉ thu thập dữ liệu định danh cần thiết |
-| Guest → CORP/MGMT denies | Xác minh phân đoạn và tìm hành vi bất thường | Deny có thể do lỗi cấu hình/phần mềm, không tự là tấn công |
-| AP airtime, channel utilization, retry | Phân tích chất lượng RF | WAN tốt không chứng minh RF tốt |
-| Gateway CPU/session/throughput | Phát hiện nghẽn firewall/NAT | Cần so với baseline và sự kiện triển khai |
-| Rogue AP observations | Phát hiện AP có tên/tín hiệu bất thường | SSID trùng tên không tự chứng minh thiết bị độc hại |
-| Chính sách/credential changes | Audit vòng đời và drift | Bảo vệ log, hạn chế quyền sửa |
+| Connected clients per AP/SSID/site | Spot overloads and demand trends | MACs randomize; do not equate directly to unique humans |
+| Auth/association failures | Diagnose Wi-Fi join issues | Do not attribute every error to attacks |
+| DHCP pool and lease failures | Spot IP exhaustion or relay bugs | Active leases do not strictly equal currently online devices |
+| DNS success/latency | Check post-connect experience | Encrypted DNS can reduce visibility |
+| Portal completions/expiries/errors | Spot false blocking, voucher/SSO bugs | Collect only strictly needed identifying data |
+| Guest → CORP/MGMT denies | Verify segmentation and spot anomalies | Denies can stem from app discovery/old configs, not always attacks |
+| AP airtime, channel utilization, retries | Analyze RF health | Healthy WAN does not guarantee healthy RF |
+| Gateway CPU/sessions/throughput | Detect firewall/NAT bottlenecks | Compare against baselines and deployment events |
+| Rogue AP observations | Flag unusual AP names/signals | Matching SSIDs do not prove malice |
+| Policy/credential changes | Audit lifecycle and drift | Protect logs; restrict modification rights |
 
-### 13.2. Dùng log một cách có trách nhiệm
+### 13.2. Responsible log usage
 
-Không nên ghi lại **mật khẩu Wi-Fi, token portal, Authorization header hoặc nội dung nhạy cảm** vào nhật ký. Những bản ghi như địa chỉ MAC, IP, thời điểm kết nối, voucher hoặc tài khoản sponsor có thể liên quan tới cá nhân; cần giới hạn quyền truy cập, mục đích sử dụng, thời hạn lưu và chính sách bảo vệ dữ liệu.
+Never log **Wi-Fi passwords, portal tokens, Authorization headers, or sensitive payloads**. Fields like MAC addresses, IPs, connection timestamps, vouchers, or sponsor accounts can relate to individuals; restrict access, define purpose, bound retention, and enforce data-protection policies.
 
-Một bản ghi giả lập:
+Synthetic log sample:
 
 ~~~text
 timestamp=2026-11-28T11:00:00Z
@@ -616,163 +616,163 @@ protocol=tcp dst_port=443
 action=DENY policy=guest-to-management-deny
 ~~~
 
-Log này chứng minh **một lần kiểm soát** tại điểm thực thi. Nó **không tự khẳng định** client đang tấn công: có thể là ứng dụng dò tìm thiết bị, thiết lập cũ hoặc hoạt động thử đã được phép. Cần đối chiếu time, asset, rule, hành vi lặp lại và bối cảnh vận hành.
+This log proves **one enforcement block** at a control point. It **does not prove** the client is attacking: it could be a device-discovery app, stale bookmark, or authorized test. Correlate time, asset, rule, repetition, and operational context.
 
-### 13.3. Giám sát thiết bị Wi-Fi trái phép
+### 13.3. Monitoring unauthorized Wi-Fi devices
 
-Khi hệ thống WIDS/WIPS hoặc WLAN controller báo rogue AP/SSID:
+When WIDS/WIPS or the WLAN controller flags a rogue AP/SSID:
 
-- Phân biệt **AP của hàng xóm** với AP cắm trái phép vào LAN của tổ chức.
-- Đối chiếu BSSID, tín hiệu, vị trí, inventory, uplink switch nếu có.
-- Không tự động kết luận trùng SSID là hành vi ác ý.
-- Quy trình xử lý cần được phê duyệt; các biện pháp can thiệp RF có thể chịu hạn chế kỹ thuật/pháp lý.
-- Không triển khai phản ứng gây nhiễu/deauthentication hàng loạt ngoài phòng lab cô lập và phạm vi cho phép.
+- Distinguish **neighboring APs** from APs plugged improperly into your corporate LAN.
+- Check BSSIDs, signal, location, inventory, and switch uplinks if available.
+- Never jump from matching SSID names to malicious intent.
+- Any response must be approved; active RF countermeasures face technical and legal limits.
+- Never run jamming or mass deauthentication outside an isolated lab and authorized scope.
 
-## 14. Chẩn đoán sự cố guest network
+## 14. Guest network troubleshooting
 
 ~~~mermaid
 flowchart TD
-    A[Khách không dùng được Internet] --> B{Đã kết nối và có Wi-Fi security phù hợp?}
-    B -->|Không| C[Kiểm tra SSID, mật khẩu, OWE/WPA, PMF, RF]
-    B -->|Có| D{Client nhận IP, DNS, gateway đúng?}
-    D -->|Không| E[Kiểm tra VLAN mapping, DHCP, relay, snooping, RA]
-    D -->|Có| F{Portal/permission đã hoàn tất?}
-    F -->|Không| G[Kiểm tra portal HTTPS, walled garden, voucher, DNS]
-    F -->|Có| H{Route, firewall, NAT, WAN và DNS đúng?}
-    H -->|Không| I[Đối chiếu IPv4/IPv6, log deny, đường đi]
-    H -->|Có| J[Kiểm tra TLS, ứng dụng, băng thông và upstream]
+    A[Guest has no Internet] --> B{Connected with valid Wi-Fi security?}
+    B -->|No| C[Check SSID, password, OWE/WPA, PMF, RF]
+    B -->|Yes| D{Client got right IP, DNS, gateway?}
+    D -->|No| E[Check VLAN mapping, DHCP, relay, snooping, RA]
+    D -->|Yes| F{Portal/admission completed?}
+    F -->|No| G[Check portal HTTPS, walled garden, voucher, DNS]
+    F -->|Yes| H{Routes, firewall, NAT, WAN, and DNS right?}
+    H -->|No| I[Check IPv4/IPv6, deny logs, routing paths]
+    H -->|Yes| J[Check TLS, applications, bandwidth, and upstream]
 ~~~
 
-### 14.1. Thấy SSID nhưng không kết nối được
+### 14.1. SSID visible yet unable to connect
 
-**Nguyên nhân:** sai WPA2/WPA3 password, incompatibility với SAE/OWE/PMF, chính sách client limit, AP quá tải hoặc chất lượng RF kém. Đừng mở toàn mạng thành Open chỉ để tránh lỗi tương thích; hãy xác định client và profile bảo mật trước.
+**Causes:** wrong WPA2/WPA3 password, SAE/OWE/PMF incompatibility, client-count limits, overloaded AP, or poor RF. Never switch the whole network to Open just to dodge compatibility issues; identify the client and security profile first.
 
-### 14.2. Kết nối Wi-Fi được nhưng không có IPv4
+### 14.2. Wi-Fi connected yet no IPv4
 
-**Nguyên nhân:** guest SSID bị ánh xạ VLAN sai ở AP/switch, DHCP scope cạn, relay lỗi hoặc DHCP snooping chặn phản hồi hợp lệ. Kiểm tra lease obtained/expiry, DHCP server thực tế và log ở controller/gateway; không dùng lệnh làm mất IP của máy đang điều khiển từ xa nếu chưa có phương án khôi phục.
+**Causes:** guest SSID mapped to wrong VLAN on AP/switch, exhausted DHCP scope, broken relay, or DHCP snooping dropping valid replies. Check lease status/expiry, real DHCP server, and controller/gateway logs; avoid running commands that drop your own IP on a remotely managed host without recovery access.
 
-### 14.3. Có IP nhưng portal không hiện
+### 14.3. Has IP yet portal fails to load
 
-**Nguyên nhân:** DNS portal không phân giải được; walled garden chặn tài nguyên/certificate validation; client không hỗ trợ cách portal được phát hiện; portal bị lỗi; hoặc người dùng đang truy cập HTTPS mà gateway cố chuyển hướng không hợp lệ.
+**Causes:** portal DNS fails to resolve; walled garden blocks needed assets/certificate validation; client lacks portal discovery support; portal is down; or user visited HTTPS and the gateway attempted invalid redirection.
 
-**Cách xử lý:** kiểm tra hostname và chứng chỉ portal, trạng thái portal session, DNS/gateway và phương thức discovery được client hỗ trợ. Không hướng dẫn tắt kiểm tra TLS để đăng nhập.
+**Resolution:** verify portal hostname/certificate, portal session state, DNS/gateway, and client-supported discovery. Never tell users to disable TLS checks to log in.
 
-### 14.4. Portal xong nhưng Internet không hoạt động
+### 14.4. Portal completed yet Internet stays down
 
-**Nguyên nhân:** chính sách sau xác thực chưa có hiệu lực, NAT hoặc route WAN sai, DNS bị chặn, firewall rule thứ tự không đúng hoặc tài khoản bị áp quota. Kiểm tra khác nhau giữa IPv4 và IPv6, xác định liệu request tới origin có qua đúng firewall/WAF hay không.
+**Causes:** post-auth policy failed to apply, wrong NAT or WAN route, blocked DNS, misordered firewall rules, or quota exceeded. Compare IPv4 vs. IPv6 and trace whether origin requests traverse the expected firewall/WAF.
 
-### 14.5. Khách vẫn truy cập được thiết bị nội bộ
+### 14.5. Guests still reach internal devices
 
-Đây là **sự cố phân đoạn ưu tiên cao**. Kiểm tra guest-to-VLAN mapping, route/VRF leak, NAT, các policy allow quá rộng, ngoại lệ cũ, IPv6, split-tunnel/VPN và đường guest → internal qua thiết bị trung gian. Thực hiện thay đổi tại điểm có quyền quản trị và theo quy trình; không chỉ đổi tên SSID.
+This is a **high-priority segmentation incident**. Inspect guest-to-VLAN mappings, route/VRF leaks, NAT, overly broad allows, legacy exceptions, IPv6, split-tunnel/VPNs, and guest → internal paths through dual-homed intermediaries. Remediate at authorized enforcement points under change control—never just rename the SSID.
 
-### 14.6. Client guest thấy hoặc truy cập client khác
+### 14.6. Guests see or reach other guests
 
-Kiểm tra client isolation trên cùng AP, **cross-AP isolation**, L2 bridge tới switch, traffic multicast/discovery và các luồng đi vòng qua router hoặc thiết bị cắm dây. Phân biệt “thấy tên thiết bị” qua discovery với “truy cập được dịch vụ”: cả hai đều cần so với chính sách yêu cầu.
+Inspect same-AP client isolation, **cross-AP isolation**, L2 switch bridging, multicast/discovery traffic, and paths looping through routers or wired ports. Distinguish “seeing device names” via discovery from “connecting to services”: evaluate both against policy.
 
-### 14.7. Lúc đông khách mạng quá chậm
+### 14.7. Very slow during crowded events
 
-So sánh **airtime/channel utilization, retries, số client/AP, RSSI/SNR**, WAN throughput, gateway CPU/session, DNS latency và portal failures. Chỉ tăng tốc độ Internet khi nghẽn nằm ở WAN; nếu RF đã quá tải, cần điều chỉnh AP/channel/công suất và phân phối client phù hợp.
+Compare **airtime/channel utilization, retries, clients/AP, RSSI/SNR**, WAN throughput, gateway CPU/sessions, DNS latency, and portal errors. Upgrade Internet bandwidth only if WAN is the bottleneck; if RF is saturated, tune APs, channels, power, and client distribution.
 
-## 15. Bài tập tình huống thiết kế
+## 15. Design case study
 
-**Bối cảnh:** một văn phòng có hai tầng, một hệ thống WLAN controller, bốn AP và firewall ở gateway. Mạng nhân viên dùng vùng CORP, quản trị AP/controller ở MGMT. Khách tới họp cần Internet, họp video và đôi khi trình chiếu trên một thiết bị công cộng được quản lý. Tổ chức muốn hạn chế guest-to-guest, dùng một captive portal và hỗ trợ cả IPv4/IPv6.
+**Context:** a two-story office has one WLAN controller, four APs, and a gateway firewall. Staff use zone CORP; AP/controller admin sits in MGMT. Office visitors need Internet, video calls, and occasional casting to a managed lobby/meeting-room display. The organization wants guest-to-guest isolation, a captive portal, and dual-stack IPv4/IPv6.
 
-Kế hoạch ban đầu của một kỹ thuật viên:
+A technician's initial draft:
 
 ~~~text
 SSID: Office-Guest
-VLAN: 30, nhưng dùng chung gateway/router với CORP
+VLAN: 30, but shares gateway/router with CORP
 Firewall: ALLOW GUEST -> ANY
-Isolation: bật trên hai AP ở tầng 1, tắt ở tầng 2
-Portal: mở HTTP, yêu cầu nhập mật khẩu email cá nhân
-DNS: dùng resolver nội bộ của nhân viên
-IPv6: không có rule; chỉ chặn IPv4 CORP
-Device sharing: mở toàn bộ CORP để khách thấy màn hình họp
+Isolation: enabled on two floor-1 APs, disabled on floor 2
+Portal: open HTTP, asks for personal email password
+DNS: uses employees' internal resolver
+IPv6: no rules; only blocks CORP IPv4
+Device sharing: opens full CORP so guests can see meeting displays
 ~~~
 
-### 15.1. Đánh giá các vấn đề
+### 15.1. Issue assessment
 
-| Vấn đề | Rủi ro | Cách sửa ở mức thiết kế |
+| Flaw | Risk | Design fix |
 | --- | --- | --- |
-| Rule GUEST → ANY | Khách có thể đi vào CORP/MGMT và vùng khác | Ma trận allow/deny rõ ràng, chặn nội bộ trước egress Internet theo policy |
-| Isolation không đồng nhất giữa AP | Cùng một SSID nhưng quyền peer thay đổi theo vị trí | Chính sách cách ly toàn site, thử cross-AP và wired peer |
-| Portal dùng HTTP và yêu cầu mật khẩu email | Lộ thông tin nhạy cảm, dễ bị giả mạo | Portal HTTPS, xác thực/voucher phù hợp và tối thiểu dữ liệu |
-| DNS chung với CORP | Nguy cơ lộ tên miền nội bộ và chính sách chưa phù hợp | Resolver guest riêng/segmented, kiểm soát zone trả lời |
-| Không có IPv6 policy | Client có thể đi vào mạng IPv6 nội bộ | Firewall/RA/DHCPv6/ND policy tương ứng |
-| Mở CORP để trình chiếu | Cấp quyền quá rộng ngoài nhu cầu | Shared guest service/gateway chỉ cho đích và giao thức được duyệt |
-| Gateway dùng chung | Không nhất thiết sai nhưng dễ bị cấu hình route/policy quá rộng | Zone/interface/VRF rõ, chống bypass và kiểm tra đường đi |
+| GUEST → ANY rule | Guests can enter CORP/MGMT and other zones | Explicit allow/deny matrix blocking internal prior to Internet egress |
+| Inconsistent per-AP isolation | Same SSID gives different peer access by floor | Site-wide isolation policy; test cross-AP and wired peers |
+| HTTP portal asking for email password | Exposes sensitive data, easy to spoof | HTTPS portal, proper voucher/auth, data minimization |
+| Shared DNS with CORP | Risks leaking internal domains and wrong policy | Dedicated/segmented guest resolver, controlled response zones |
+| Missing IPv6 policy | Clients can enter internal IPv6 networks | Matching IPv6 firewall/RA/DHCPv6/ND policy |
+| Opening CORP for casting | Massively over-privileged access | Shared guest service/gateway allowing only approved target and protocol |
+| Shared gateway | Not inherently wrong, yet prone to overly wide routing/policies | Clear zones/interfaces/VRFs, anti-bypass checks, path audits |
 
-### 15.2. Ma trận chính sách sau chỉnh sửa
+### 15.2. Revised policy matrix
 
-| Luồng | Chính sách |
+| Flow | Policy |
 | --- | --- |
-| Guest → Internet | Allow theo egress policy, NAT IPv4 nếu dùng |
-| Guest → DHCP/DNS/portal guest | Allow đúng dịch vụ |
-| Guest → CORP/MGMT | Deny mọi kết nối không có ngoại lệ được phê duyệt |
-| Guest → client guest khác | Deny theo isolation policy L2/L3 |
-| Guest → màn hình phòng họp công cộng | Allow chính xác dịch vụ được duyệt qua vùng shared hoặc proxy phù hợp |
-| Guest → quản trị màn hình/AP | Deny |
-| Guest → CORP/MGMT qua IPv6 | Deny như IPv4 |
-| Internet → Guest không có phiên được phép | Deny inbound theo firewall policy |
+| Guest → Internet | Allow per egress policy, IPv4 NAT if used |
+| Guest → guest DHCP/DNS/portal | Allow exact services |
+| Guest → CORP/MGMT | Deny all connections lacking approved exceptions |
+| Guest → other guest clients | Deny per L2/L3 isolation policy |
+| Guest → public meeting-room display | Allow exact approved service via shared zone or appropriate proxy |
+| Guest → display/AP management | Deny |
+| Guest → CORP/MGMT over IPv6 | Deny matching IPv4 |
+| Internet → Guest without active permitted session | Deny inbound per firewall policy |
 
-### 15.3. Câu hỏi tự kiểm tra
+### 15.3. Self-check questions
 
-1. Tại sao một SSID tên “Guest” không đủ chứng minh người dùng bị cách ly khỏi CORP?
-2. VLAN riêng có giải quyết mọi đường guest-to-guest trong cùng VLAN không?
-3. Khi có AP isolation trên một AP, tại sao vẫn phải thử từ hai thiết bị ở hai AP khác nhau?
-4. OWE khác gì Open Wi-Fi và tại sao OWE không xác thực được danh tính hotspot?
-5. Captive portal được dùng với Open Wi-Fi có tự mã hóa traffic vô tuyến không?
-6. Vì sao phải xử lý HTTPS/certificate của portal đúng chuẩn thay vì yêu cầu bỏ qua cảnh báo trình duyệt?
-7. Nếu IPv4 rule chặn CORP nhưng IPv6 đang được cấp, điều gì cần kiểm chứng?
-8. Tại sao guest có thể cần DNS/DHCP trước khi được portal xác thực?
-9. Khi một khách dùng VPN doanh nghiệp của họ, tại sao guest firewall vẫn cần chặn đường vào mạng nội bộ?
-10. Nếu khách không mở được website, làm thế nào phân biệt lỗi DHCP, DNS, portal, WAN và firewall?
-11. Tại sao portal log chứa MAC và thời gian chưa đủ để khẳng định danh tính một người?
-12. Vì sao khi phòng họp đông người, WAN còn băng thông nhưng Wi-Fi vẫn chậm?
+1. Why does naming an SSID “Guest” not prove users are isolated from CORP?
+2. Does a separate VLAN block all guest-to-guest traffic inside that VLAN?
+3. Even with AP isolation enabled on one AP, why must you test two devices on two different APs?
+4. How does OWE differ from Open Wi-Fi, and why does OWE not authenticate hotspot ownership?
+5. Does a captive portal paired with Open Wi-Fi encrypt wireless radio traffic?
+6. Why must portal HTTPS/certificates follow standard TLS validation rather than instructing users to skip browser warnings?
+7. If IPv4 blocks CORP yet IPv6 addresses are handed out, what must be checked?
+8. Why might guests need DNS/DHCP before authenticating on the portal?
+9. When a guest runs their own corporate VPN, why must the guest firewall still block internal paths?
+10. If a guest cannot open websites, how do you distinguish DHCP, DNS, portal, WAN, and firewall issues?
+11. Why are portal logs holding MAC and timestamp insufficient to prove a person's identity?
+12. Why can a packed conference room feel sluggish over Wi-Fi even when WAN bandwidth remains free?
 
-**Gợi ý:** (1) Cần mapping tới vùng mạng và rule thật. (2) Không; cần L2/client isolation và bảo vệ wired peer. (3) Cross-AP có thể đi qua bridge/controller không cùng cơ chế. (4) OWE mã hóa liên kết mà không xác thực chủ AP. (5) Không. (6) TLS cần đúng tên miền và chứng chỉ, không MITM portal. (7) Đường IPv6/RA/DHCPv6 và firewall dual-stack. (8) Đây là dịch vụ bootstrap. (9) Tunnel cá nhân không cấp quyền vào CORP. (10) Kiểm tra từng lớp và log, không chỉ ping. (11) MAC có thể randomize hoặc giả mạo. (12) RF airtime và contention có thể nghẽn trước WAN.
+**Hints:** (1) Requires mapping to zones and active rules. (2) No; needs L2/client isolation and wired-peer protection. (3) Cross-AP may traverse bridges/controllers differently. (4) OWE encrypts the link without authenticating the AP owner. (5) No. (6) TLS needs valid domains and certificates, never portal MITM. (7) IPv6 paths/RA/DHCPv6 and dual-stack firewalling. (8) They are bootstrap services. (9) Personal tunnels do not authorize local CORP entry. (10) Inspect layer by layer and check logs, not just ping. (11) MACs can randomize or be spoofed. (12) RF airtime and contention can saturate before the WAN.
 
-## 16. Checklist nghiệm thu triển khai guest network
+## 16. Guest network acceptance checklist
 
-| Hạng mục | Câu hỏi nghiệm thu | Bằng chứng phù hợp |
+| Item | Acceptance question | Proper evidence |
 | --- | --- | --- |
-| Segmentation | Guest không có đường truy cập CORP/MGMT? | Kiểm thử deny và log từ đúng nguồn |
-| Mapping | Mọi AP/site gán SSID vào đúng vùng? | Cấu hình controller, DHCP scope và route |
-| Client isolation | Peer cùng AP, khác AP và wired peer được xử lý đúng? | Ma trận kiểm thử L2/L3 |
-| Wi-Fi security | OWE/WPA2/WPA3/PMF đúng client và policy? | Cấu hình profile, kiểm thử client |
-| Portal | HTTPS, voucher/session, walled garden hoạt động? | Kiểm thử trước/sau auth và expiry |
-| DHCP/DNS | Guest nhận đúng IP/gateway/DNS, không lộ internal DNS? | Client config, query, DHCP/DNS logs |
-| IPv6 | Không có đường bypass qua IPv6? | Kiểm thử route/deny IPv6, RA/ND |
-| Performance | Airtime, WAN, DNS, gateway có mức dự phòng? | Baseline và theo dõi peak |
-| Monitoring | Có log rule, DHCP, portal, sự kiện rogue AP? | Dashboard và cảnh báo có owner |
-| Privacy | Log/voucher tối thiểu, retention và quyền truy cập rõ? | Chính sách và audit thực tế |
-| Resilience | Mất AP/controller/portal/DNS xử lý thế nào? | Runbook và thử nghiệm phục hồi |
-| Change management | Có rollback và rà soát ngoại lệ? | Ticket, kết quả kiểm thử và lịch audit |
+| Segmentation | Do guests lack paths to CORP/MGMT? | Deny tests and logs from exact source |
+| Mapping | Do all APs/sites assign the SSID to the right zone? | Controller config, DHCP scopes, and routes |
+| Client isolation | Are same-AP, cross-AP, and wired peers handled properly? | L2/L3 test matrix |
+| Wi-Fi security | Do OWE/WPA2/WPA3/PMF match clients and policy? | Profile configs, client testing |
+| Portal | Do HTTPS, vouchers/sessions, and walled garden work? | Pre/post-auth and expiry tests |
+| DHCP/DNS | Do guests get valid IP/gateway/DNS without leaking internal DNS? | Client config, queries, DHCP/DNS logs |
+| IPv6 | Are IPv6 bypasses absent? | IPv6 route/deny tests, RA/ND checks |
+| Performance | Do airtime, WAN, DNS, and gateway have headroom? | Baselines and peak monitoring |
+| Monitoring | Are rule, DHCP, portal, and rogue AP logs active? | Dashboards and alerts with owners |
+| Privacy | Are logs/vouchers minimized with clear retention and access control? | Policy and actual audits |
+| Resilience | How are AP/controller/portal/DNS outages handled? | Runbooks and recovery drills |
+| Change management | Are rollback and exception reviews defined? | Tickets, test results, and audit schedule |
 
-**Nghiệm thu phải dựa trên hành vi quan sát được**, không chỉ ảnh chụp trạng thái “Enabled” của một tính năng. Đặc biệt cần kết hợp kiểm tra **đường được phép** (Internet, DNS, portal) và **đường bị cấm** (CORP, MGMT, guest peer).
+**Acceptance must rely on observed behavior**, not merely screenshots showing “Enabled.” Always test **permitted paths** (Internet, DNS, portal) alongside **prohibited paths** (CORP, MGMT, guest peers).
 
-## 17. Tổng kết
+## 17. Summary
 
-**Guest network** là vùng truy cập dành cho các thiết bị có mức tin cậy thấp hơn mạng doanh nghiệp. Muốn an toàn cần thiết kế nhất quán từ **Wi-Fi security**, **SSID-to-zone mapping**, **client isolation**, **firewall/ACL**, **DHCP/DNS/IPv6**, **captive portal** đến **khả năng giám sát và thu hồi quyền**.
+A **guest network** serves devices carrying lower trust than enterprise hardware. Staying secure requires consistent design across **Wi-Fi security**, **SSID-to-zone mapping**, **client isolation**, **firewalls/ACLs**, **DHCP/DNS/IPv6**, **captive portals**, and **monitoring plus revocation**.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- **Tên SSID không phải chính sách phân đoạn**; phải buộc lưu lượng đi qua đúng điểm kiểm soát.
-- **Client isolation** và **firewall L3/L4** bổ sung cho nhau, không thay thế nhau.
-- **Captive portal** không tự mã hóa liên kết vô tuyến; Open/OWE/WPA2/WPA3 có mô hình bảo vệ khác nhau.
-- **IPv6, DNS, DHCP, management plane và các dịch vụ shared** phải được xét trong threat model để tránh bypass hoặc chặn nhầm.
-- **Giới hạn băng thông, airtime, session và lease** cần bảo đảm trải nghiệm của khách mà không ảnh hưởng tài nguyên quan trọng.
-- Độ tin cậy của thiết kế phải được xác minh bằng **allow/deny tests, log, kiểm tra roaming và rà soát thay đổi định kỳ**.
+- **SSID names are not segmentation policies**; force traffic through true control points.
+- **Client isolation** and **L3/L4 firewalls** complement rather than replace each other.
+- **Captive portals** do not encrypt the radio link; Open/OWE/WPA2/WPA3 offer distinct protection models.
+- **IPv6, DNS, DHCP, the management plane, and shared services** belong in the threat model to avoid bypasses or accidental outages.
+- **Bandwidth, airtime, session, and lease limits** protect guest usability without starving critical resources.
+- Design reliability must be proven via **allow/deny tests, logs, roaming checks, and periodic change reviews**.
 
-Trong **SECURITY_NETWORK_SECURITY**, mạng khách thể hiện nguyên tắc phòng vệ nhiều lớp: tách vùng, cấp quyền tối thiểu, bảo vệ kết nối, giám sát bất thường và vận hành có khả năng phục hồi. Khi cần tiếp cận hệ thống nội bộ, hãy dùng kiến trúc truy cập được xác thực và giới hạn theo mục đích thay vì mở rộng quyền của toàn bộ guest zone.
+Within **SECURITY_NETWORK_SECURITY**, guest networking embodies defense in depth: separating zones, granting least privilege, protecting connections, monitoring anomalies, and operating resiliently. Whenever internal access is truly required, build an authenticated, purpose-bounded architecture rather than widening permissions for the entire guest zone.
 
-### Tài liệu tham khảo
+### References
 
-- **NIST SP 800-153 — Guidelines for Securing Wireless Local Area Networks (WLANs):** quản trị kiến trúc và an toàn WLAN.
-- **Wi-Fi Alliance — WPA3 và Wi-Fi CERTIFIED Enhanced Open:** đặc tính bảo mật WPA3 và OWE.
-- **IEEE 802.11 / 802.11w:** cơ chế truy cập Wi-Fi và bảo vệ management frames trong các profile phù hợp.
-- **RFC 8908 — Captive Portal API:** thông tin trạng thái captive portal theo API.
-- **RFC 8910 — Captive-Portal Identification in DHCP and Router Advertisements:** cơ chế giới thiệu thông tin portal tới client.
-- **RFC 2131 — Dynamic Host Configuration Protocol:** cấp phát DHCPv4 và vòng đời lease.
-- **RFC 4861 / RFC 4862 — IPv6 Neighbor Discovery / Stateless Address Autoconfiguration:** RA, ND và SLAAC.
-- **RFC 5737 / RFC 3849 — Documentation Address Prefixes:** dải IPv4/IPv6 dành cho tài liệu và lab.
+- **NIST SP 800-153 — Guidelines for Securing Wireless Local Area Networks (WLANs):** WLAN architecture and security governance.
+- **Wi-Fi Alliance — WPA3 and Wi-Fi CERTIFIED Enhanced Open:** WPA3 and OWE security characteristics.
+- **IEEE 802.11 / 802.11w:** Wi-Fi access mechanisms and management-frame protection in applicable profiles.
+- **RFC 8908 — Captive Portal API:** structured captive portal status API.
+- **RFC 8910 — Captive-Portal Identification in DHCP and Router Advertisements:** advertising portal details to clients.
+- **RFC 2131 — Dynamic Host Configuration Protocol:** DHCPv4 allocation and lease lifecycles.
+- **RFC 4861 / RFC 4862 — IPv6 Neighbor Discovery / Stateless Address Autoconfiguration:** RA, ND, and SLAAC.
+- **RFC 5737 / RFC 3849 — Documentation Address Prefixes:** IPv4/IPv6 ranges reserved for docs and labs.

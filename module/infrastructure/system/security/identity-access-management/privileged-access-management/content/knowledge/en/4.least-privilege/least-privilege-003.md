@@ -1,223 +1,223 @@
-# Tách quyền cấu hình và vận hành
+# Separating Configuration and Operational Permissions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Least privilege**, tách quyền cấu hình và vận hành là thiết kế các tập quyền để **thay đổi cách hệ thống hoạt động** và **thực hiện những tác vụ đã được cho phép trên hệ thống** không mặc nhiên nằm trong cùng một quyền quản trị tổng quát.
+In the **Least privilege** chapter, separating configuration and operational permissions means designing permission sets so that **changing how a system behaves** and **performing approved tasks on the system** do not by default reside in the same general administrative permission.
 
-Trong phạm vi **Privileged Access Management (PAM)**, việc phân tách này áp dụng cho tài khoản quản trị, dịch vụ và các thành phần hạ tầng nhạy cảm. Cần kiểm soát quyền thực tế, đường sử dụng, credential, thời gian cấp quyền và bằng chứng, thay vì chỉ tạo hai role có tên khác nhau.
+Within **Privileged Access Management (PAM)**, this separation applies to administrative accounts, service accounts, and sensitive infrastructure components. Actual permissions, usage paths, credentials, grant duration, and evidence must be controlled, rather than merely creating two differently named roles.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt quyền cấu hình và quyền vận hành theo khả năng thực tế.
-- Nhận diện những đường biến quyền vận hành thành quyền sửa cấu hình hoặc thực thi tùy ý.
-- Thiết kế role, luồng thay đổi và tác vụ tự động theo least privilege.
-- Kết hợp JIT/JEA, vault, luân chuyển credential và giám sát phiên.
-- Xác định bằng chứng để kiểm toán, điều tra và xử lý thay đổi ngoài quy trình.
+- Distinguish configuration permissions from operational permissions by actual capability.
+- Identify paths that turn operational permissions into configuration modification or arbitrary execution.
+- Design roles, change workflows, and automated tasks according to least privilege.
+- Combine JIT/JEA, vault, credential rotation, and session monitoring.
+- Define evidence for auditing, investigating, and handling out-of-process changes.
 
-## 1. Hai loại quyền khác nhau ở điểm nào?
+## 1. How Do the Two Permission Types Differ?
 
-### Quyền cấu hình
+### Configuration Permissions
 
-Quyền cấu hình cho phép thay đổi các quy tắc, tham số hoặc thành phần quyết định hành vi hệ thống.
+Configuration permissions allow altering rules, parameters, or components that determine system behavior.
 
-Ví dụ:
+Examples:
 
-- Sửa định nghĩa dịch vụ, chương trình được chạy hoặc tham số khởi động.
-- Thay chính sách IAM, ACL hoặc quan hệ tin cậy.
-- Sửa cấu hình mạng, nơi ghi log và chính sách sao lưu.
-- Thay cấu trúc triển khai, workflow hoặc mã quản trị.
-- Chọn bí mật, danh tính hoặc khóa mà một workload được sử dụng.
+- Editing service definitions, executables run, or startup parameters.
+- Changing IAM policies, ACLs, or trust relationships.
+- Modifying network settings, log destinations, and backup policies.
+- Altering deployment structures, workflows, or management code.
+- Choosing secrets, identities, or keys a workload can use.
 
-### Quyền vận hành
+### Operational Permissions
 
-Quyền vận hành cho phép thực hiện các tác vụ trong một khuôn khổ đã được xác định.
+Operational permissions allow executing tasks within an established framework.
 
-Ví dụ:
+Examples:
 
-- Xem trạng thái của dịch vụ được giao.
-- Khởi động lại một dịch vụ theo điều kiện cho phép.
-- Chạy một tác vụ bảo trì đã được kiểm soát.
-- Kích hoạt một job sao lưu với phạm vi xác định.
-- Theo dõi và xác nhận kết quả triển khai.
+- Viewing status of an assigned service.
+- Restarting a service under allowed conditions.
+- Running a controlled maintenance task.
+- Triggering a backup job with a defined scope.
+- Monitoring and confirming deployment results.
 
-Ranh giới này phụ thuộc kiến trúc và nhiệm vụ. Một nút “chạy lại job” có thể là thao tác vận hành hẹp nếu chỉ chạy định nghĩa cố định; cũng có thể tương đương quyền cấu hình nếu người gọi được thay chương trình, danh tính hoặc đích thực thi.
+This boundary depends on architecture and tasks. A "rerun job" button can be a narrow operational action if it only runs a fixed definition; it can also be equivalent to configuration permission if the caller can change the program, identity, or execution target.
 
-Vì vậy:
+Therefore:
 
-> Phân loại quyền theo những gì chủ thể có thể làm thay đổi, không chỉ theo tên nút, lệnh, API hoặc chức danh người sử dụng.
+> Classify permissions by what a subject can cause to change, not merely by button names, commands, APIs, or user titles.
 
-## 2. Vì sao cần phân tách?
+## 2. Why Separate Them?
 
-### 2.1. Giảm phạm vi tác động của tài khoản vận hành
+### 2.1. Reduce the Blast Radius of Operational Accounts
 
-Người trực vận hành có thể cần quan sát và xử lý một số sự cố thường xuyên, nhưng không nhất thiết cần sửa chính sách bảo mật hoặc thay mã chạy dưới quyền cao.
+On-call operators may need to observe and handle routine incidents without needing to modify security policies or change code running with high privilege.
 
-Nếu cùng một tài khoản có mọi khả năng, một sai sót hoặc một lần bị chiếm quyền có thể tác động cả trạng thái dịch vụ lẫn những cơ chế quyết định dịch vụ được phép làm gì.
+If the same account holds all capabilities, a mistake or compromise can affect both service state and the mechanisms governing what the service is permitted to do.
 
-### 2.2. Giữ thay đổi có thể được xem xét và truy vết
+### 2.2. Keep Changes Reviewable and Traceable
 
-Cấu hình thay đổi qua một luồng có phiên bản giúp đối chiếu ý định, quyết định chấp nhận và trạng thái thực tế.
+Changing configuration through a versioned flow helps reconcile intent, acceptance decisions, and actual state.
 
-Ngược lại, nếu mọi người có thể sửa trực tiếp production bằng cùng credential dùng cho vận hành, cấu hình thực tế có thể khác cấu hình đã được xem xét mà không có bằng chứng rõ ràng.
+Conversely, if everyone can edit production directly using the same credential used for operations, actual configuration may diverge from reviewed configuration without clear evidence.
 
-### 2.3. Hạn chế khả năng tự mở rộng quyền
+### 2.3. Limit Self-Expansion of Privileges
 
-Một người được phép vận hành công cụ nhưng cũng sửa được chính sách hoặc mã của công cụ đó có thể làm mất giới hạn ban đầu.
+Someone permitted to operate a tool who can also modify that tool's policy or code can defeat the initial boundaries.
 
-Ví dụ, giao diện cho phép “khởi động lại dịch vụ A” không còn là ranh giới hẹp nếu người dùng có thể sửa định nghĩa dịch vụ A để nó thực hiện bất kỳ chương trình nào.
+For example, an interface allowing "restart service A" is no longer a narrow boundary if the user can edit service A's definition to run any program.
 
-### 2.4. Hỗ trợ ứng phó và phục hồi
+### 2.4. Support Response and Recovery
 
-Khi biết cấu hình nào được chấp nhận và ai đã thực hiện thao tác nào, đội ứng phó có cơ sở để:
+Knowing which configuration was accepted and who performed which operation gives responders a basis to:
 
-- Phân biệt thay đổi dự kiến với thay đổi ngoài quy trình.
-- Khoanh vùng quyền và credential liên quan.
-- Chọn trạng thái khôi phục.
-- Xác nhận đã xử lý đường thay đổi trái phép.
+- Distinguish expected changes from out-of-process changes.
+- Isolate affected permissions and credentials.
+- Choose a recovery state.
+- Confirm unauthorized change paths have been addressed.
 
-Tách quyền không bảo đảm cấu hình được chấp nhận luôn đúng. Nội dung thay đổi vẫn cần được đánh giá tương xứng với mức tác động.
+Separating permissions does not guarantee accepted configurations are always correct. Change content still needs review commensurate with impact.
 
-## 3. Phân tách khả năng, không mặc định chia tổ chức thành hai đội
+## 3. Separate Capabilities, Not Necessarily Split into Two Teams by Default
 
-Một đội có thể vừa phát triển cấu hình vừa chịu trách nhiệm vận hành. Tách quyền không bắt buộc mọi công việc phải chuyển qua hai phòng ban độc lập.
+One team may both develop configurations and own operations. Separating permissions does not force every task through two independent departments.
 
-Cần phân biệt ba lớp:
+Distinguish three layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Phân tách tập quyền | Hệ thống cho phép những khả năng nào? | Role vận hành không được sửa định nghĩa dịch vụ |
-| Phân tách điều kiện sử dụng | Khi nào và trong ngữ cảnh nào được dùng quyền? | Quyền cấu hình chỉ được kích hoạt cho một thay đổi có thời hạn |
-| Phân tách trách nhiệm quyết định | Ai được đề xuất, chấp nhận và thực hiện? | Một số thay đổi nhạy cảm cần người khác xem xét theo chính sách |
+| Permission-set separation | Which capabilities does the system allow? | Operational role cannot edit service definition |
+| Usage-condition separation | When and in what context can permissions be used? | Configuration permission activated only for a time-bounded change |
+| Decision-accountability separation | Who proposes, accepts, and executes? | Sensitive changes require another reviewer per policy |
 
-Hai tài khoản của cùng một người có thể giúp tách ngữ cảnh, nhưng không tự tạo ra sự xem xét độc lập. Nếu chính sách yêu cầu người phê duyệt khác người đề xuất, việc đổi tài khoản không đáp ứng yêu cầu đó.
+Two accounts owned by the same person can separate context, but do not inherently create independent review. If policy requires an approver different from the proposer, switching accounts does not satisfy that requirement.
 
-Ngược lại, có hai đội khác nhau cũng chưa chắc tạo tách biệt thực tế nếu họ cùng dùng một tài khoản quản trị và có thể sửa mọi chính sách.
+Conversely, having two separate teams may still fail to create real separation if both share an admin account and can edit all policies.
 
-## 4. Lập bản đồ hành động trước khi thiết kế role
+## 4. Map Actions Before Designing Roles
 
-Không nên bắt đầu bằng hai role rất rộng có tên “Config Admin” và “Operator”. Trước hết cần liệt kê hành động, tài nguyên, tham số và hậu quả.
+Do not start with two very broad roles named "Config Admin" and "Operator." First list actions, resources, parameters, and consequences.
 
-| Hành động | Phân loại ban đầu | Điều cần làm rõ |
+| Action | Initial classification | What to clarify |
 | --- | --- | --- |
-| Xem trạng thái dịch vụ A | Vận hành | Kết quả có làm lộ bí mật hoặc dữ liệu nhạy cảm không? |
-| Khởi động lại dịch vụ A | Vận hành có tác động | Có sửa được chương trình, tham số hoặc danh tính thực thi không? |
-| Sửa biến môi trường dịch vụ | Cấu hình | Có thay credential, đích kết nối hoặc hành vi bảo mật không? |
-| Thay số bản sao dịch vụ | Thay đổi cấu hình hoặc vận hành theo thiết kế | Phạm vi, giới hạn và tác động chi phí, sẵn sàng là gì? |
-| Chạy job bảo trì cố định | Vận hành | Có chọn được đối tượng ngoài phạm vi hoặc truyền nội dung tùy ý không? |
-| Thay định nghĩa job | Cấu hình | Ai xem xét và danh tính nào sẽ thực thi định nghĩa mới? |
-| Phục hồi bản sao lưu | Thao tác nhạy cảm cần kiểm soát riêng | Có ghi đè dữ liệu hoặc tạo bản sao ở nơi ít được bảo vệ không? |
-| Sửa chính sách audit | Cấu hình bảo mật | Có làm mất khả năng quan sát hoặc sửa bằng chứng không? |
-| Cấp quyền cho người khác | Quản trị quyền | Có thể tự mở rộng phạm vi hoặc vượt tách biệt nhiệm vụ không? |
+| View service A status | Operational | Does output expose secrets or sensitive data? |
+| Restart service A | Impactful operational | Can program, parameters, or execution identity be altered? |
+| Edit service env vars | Configuration | Does it change credentials, targets, or security behavior? |
+| Change service replica count | Configuration or operational per design | What are scope, limits, cost, and availability impacts? |
+| Run fixed maintenance job | Operational | Can out-of-scope targets be chosen or arbitrary input passed? |
+| Change job definition | Configuration | Who reviews and which identity runs the new definition? |
+| Restore backup | Sensitive operation needing separate control | Does it overwrite data or create copies in less protected places? |
+| Edit audit policy | Security configuration | Can it blind observability or alter evidence? |
+| Grant permissions to others | Permission admin | Can it self-expand scope or bypass separation of duties? |
 
-Không phải mọi thao tác vận hành đều có rủi ro thấp. Kết thúc phiên, chuyển đổi dự phòng, phục hồi hoặc khởi động lại hàng loạt có thể tác động lớn tới nghiệp vụ.
+Not every operational task is low risk. Terminating sessions, failing over, restoring, or mass-restarting can heavily impact the business.
 
-Một số thao tác có thể được giới hạn bằng phạm vi và điều kiện thay vì bắt buộc quy trình giống mọi thay đổi cấu hình. Cách xử lý cần dựa trên khả năng và mức tác động thực tế.
+Some operations can be bounded by scope and conditions instead of requiring the same process as every configuration change. Handling must be based on actual capability and impact.
 
-## 5. Những đường làm mất ranh giới phân quyền
+## 5. Paths That Erode Authorization Boundaries
 
-### 5.1. Được vận hành nhưng cũng sửa được nội dung sẽ chạy
+### 5.1. Operating While Also Editing What Runs
 
-Một người có thể chỉ được phép khởi động dịch vụ, nhưng lại có quyền ghi vào:
+Someone might only be allowed to start a service, yet have write access to:
 
-- File chương trình hoặc script của dịch vụ.
-- File cấu hình quyết định chương trình và tham số.
-- Thư mục cho phép thay thế thành phần được dịch vụ sử dụng.
-- Artifact hoặc kho mã mà hệ thống sẽ lấy khi khởi động.
+- The service's program file or script.
+- Configuration files determining the program and arguments.
+- Directories allowing replacement of components loaded by the service.
+- Artifacts or repositories pulled at startup.
 
-Khi đó, thao tác khởi động có thể kích hoạt nội dung do chính người đó thay đổi. Cần kiểm tra quyền sửa ở toàn bộ đường dẫn liên quan, không chỉ quyền trên một file dễ nhìn thấy.
+Then, starting the service can trigger content modified by that very person. Check write permissions across the entire related path, not just one obvious file.
 
-### 5.2. Tham số vận hành quá linh hoạt
+### 5.2. Overly Flexible Operational Parameters
 
-Một API “chạy job” có thể nhận tên tài nguyên, đường dẫn, câu lệnh hoặc danh tính thực thi do người gọi cung cấp.
+A "run job" API may accept resource names, paths, commands, or execution identities supplied by the caller.
 
-Nếu không giới hạn đúng tham số, API có thể trở thành giao diện cấu hình hoặc thực thi tùy ý. Cần thiết kế tập hành động và tập giá trị được chấp nhận theo nhiệm vụ, không dựa vào một nhãn “bảo trì”.
+If parameters are not properly constrained, the API becomes a configuration or arbitrary-execution interface. Design accepted actions and value sets around the task, rather than relying on a "maintenance" label.
 
-### 5.3. Sửa được cơ chế kiểm soát
+### 5.3. Modifying Control Mechanisms
 
-Ranh giới suy yếu nếu người dùng có thể:
+Boundaries weaken if users can:
 
-- Tự sửa role hoặc thêm mình vào nhóm mạnh hơn.
-- Thay chính sách phê duyệt.
-- Sửa mã của công cụ quản trị có quyền cao.
-- Thay principal mà pipeline sử dụng.
-- Sửa điều kiện cấp credential từ vault.
-- Tắt audit hoặc chuyển log sang nơi họ toàn quyền kiểm soát.
+- Edit their own role or add themselves to stronger groups.
+- Alter approval policies.
+- Edit code of high-privilege admin tools.
+- Change the principal used by a pipeline.
+- Alter vault credential issuance conditions.
+- Disable auditing or redirect logs somewhere they fully control.
 
-Các khả năng này phải được kiểm kê như đường đặc quyền gián tiếp.
+These capabilities must be inventoried as indirect privilege paths.
 
-### 5.4. Có đường quản trị tổng quát đi ngoài luồng
+### 5.4. General Admin Paths Going Out-of-Band
 
-Một giao diện vận hành hẹp không đủ nếu cùng người dùng vẫn có credential để mở shell quản trị, gọi API rộng hoặc kết nối trực tiếp bằng tài khoản mạnh.
+A narrow operational UI is insufficient if the same user still holds credentials to open an admin shell, call broad APIs, or connect directly with a strong account.
 
-Cần kiểm soát các đường truy cập tương đương và quản lý ngoại lệ. Chỉ ẩn nút sửa cấu hình trên giao diện không phải cơ chế phân quyền đầy đủ.
+Equivalent access paths must be controlled and exceptions managed. Hiding configuration edit buttons in the UI is not a complete authorization mechanism.
 
-### 5.5. Bản sao cấu hình chứa bí mật
+### 5.5. Configuration Copies Containing Secrets
 
-Quyền đọc cấu hình có thể đồng thời cho phép đọc credential. Nếu credential đó có quyền sửa hệ thống, quyền “chỉ đọc” có thể mở một đường quản trị khác.
+Permission to read configuration may simultaneously grant reading credentials. If those credentials have system-modification rights, a "read-only" permission can open another admin path.
 
-Cần tách giá trị bí mật khỏi phần cấu hình không nhạy cảm khi phù hợp, giới hạn quyền lấy bí mật và đánh giá quyền của credential được tham chiếu.
+Separate secret values from non-sensitive configuration where appropriate, constrain secret retrieval, and evaluate permissions of referenced credentials.
 
-## 6. Một mô hình phân tách khả năng
+## 6. A Capability Separation Model
 
-Xét dịch vụ ứng dụng A trên production. Có thể thiết kế các vai trò theo ý định sau:
+Consider application service A in production. Roles can be designed with the following intent:
 
-| Vai trò | Khả năng dự kiến | Giới hạn cần thực thi |
+| Role | Intended capability | Limits to enforce |
 | --- | --- | --- |
-| Người đề xuất cấu hình | Soạn thay đổi ở nơi quản lý phiên bản | Không tự sửa trực tiếp production hoặc bỏ qua điều kiện chấp nhận |
-| Người xem xét phù hợp | Đánh giá thay đổi theo thẩm quyền | Không coi một thao tác phê duyệt là thay thế cho kiểm tra nội dung |
-| Danh tính áp dụng cấu hình | Đưa phiên bản được chấp nhận lên đúng tài nguyên | Không được lấy nội dung hoặc đích tùy ý từ người gọi không được tin cậy |
-| Người vận hành | Xem trạng thái, thực hiện tập tác vụ cho phép | Không sửa định nghĩa, chương trình, danh tính hoặc quyền |
-| Người quản lý bảo mật | Quản lý những chính sách được giao | Kiểm soát khả năng tự cấp quyền và ảnh hưởng audit |
-| Người xem bằng chứng | Đối chiếu yêu cầu, thay đổi và hành động | Giới hạn quyền đọc dữ liệu nhạy cảm và quyền sửa bằng chứng |
+| Configuration proposer | Author changes in version control | Cannot edit production directly or bypass acceptance |
+| Appropriate reviewer | Evaluate changes per authority | Do not treat a click-approve as a substitute for content review |
+| Configuration applier identity | Push accepted version to right resource | Cannot take arbitrary content or targets from untrusted callers |
+| Operator | View status, run allowed task set | Cannot modify definitions, programs, identities, or permissions |
+| Security manager | Manage assigned policies | Control self-granting and audit impact |
+| Evidence viewer | Reconcile requests, changes, and actions | Restrict reading sensitive data and modifying evidence |
 
-Đây là mô hình tham khảo, không phải yêu cầu mọi hệ thống phải có đúng sáu role.
+This is a reference model, not a requirement that every system have exactly six roles.
 
-Một người có thể được giao nhiều trách nhiệm nếu chính sách cho phép. Tuy nhiên, phải chỉ rõ khi nào cần kích hoạt từng quyền và trường hợp nào cần quyết định độc lập.
+One person may hold multiple responsibilities if policy allows. However, specify when each permission needs activation and which cases require independent decisions.
 
-### Danh tính áp dụng cấu hình cũng là danh tính đặc quyền
+### The Configuration-Applier Identity Is Also a Privileged Identity
 
-Tách người sửa cấu hình khỏi production thường dẫn đến việc pipeline hoặc dịch vụ tự động có quyền áp dụng thay đổi. Quyền không biến mất; nó được chuyển sang một chủ thể cần quản lý.
+Separating configuration authors from production usually leads to pipelines or automated services holding permissions to apply changes. Privileges do not disappear; they move to a subject that must be managed.
 
-Cần bảo vệ:
+Protect:
 
-- Mã và cấu hình của pipeline.
-- Nguồn artifact hoặc phiên bản được phép sử dụng.
-- Điều kiện được nhận credential.
-- Danh sách tài nguyên đích.
-- Khả năng sửa bước kiểm tra và phê duyệt.
-- Runtime thực thi và các bên có thể chạy mã trong đó.
+- Pipeline code and configuration.
+- Allowed artifact sources or versions.
+- Conditions for receiving credentials.
+- List of target resources.
+- Ability to modify check and approval steps.
+- Execution runtime and parties able to run code within it.
 
-Nếu người dùng sửa được pipeline để bỏ qua mọi kiểm soát, việc không cấp credential production trực tiếp cho họ chưa tạo ranh giới đầy đủ.
+If a user can edit the pipeline to bypass all checks, withholding direct production credentials from them does not create an adequate boundary.
 
-## 7. Ví dụ xuyên suốt: cấu hình và khởi động lại dịch vụ A
+## 7. End-to-End Example: Configuring and Restarting Service A
 
-### Thiết kế ban đầu
+### Initial Design
 
-Nhóm trực vận hành dùng một tài khoản quản trị chung để:
+The on-call operations group uses a shared admin account to:
 
-- Xem trạng thái.
-- Sửa cấu hình.
-- Thay script khởi động.
-- Khởi động lại dịch vụ.
-- Thay quyền truy cập và nơi ghi log.
+- View status.
+- Edit configuration.
+- Replace startup scripts.
+- Restart the service.
+- Change access permissions and log destinations.
 
-Thiết kế này khó giới hạn tác động của một lượt đăng nhập. Nhu cầu khởi động lại dịch vụ kéo theo quyền thay đổi cả cơ chế thực thi và bằng chứng.
+This design makes it difficult to bound the impact of a single login. The need to restart the service brings along permissions to change both execution mechanisms and evidence.
 
-### Thiết kế được thu hẹp
+### Narrowed Design
 
-Một hướng cải thiện:
+An improved direction:
 
-1. Mỗi người sử dụng danh tính cá nhân ở luồng yêu cầu.
-2. Role vận hành chỉ có các tác vụ được giao trên dịch vụ A.
-3. Cấu hình và script được quản lý theo phiên bản, với quyền sửa riêng.
-4. Danh tính tự động áp dụng phiên bản được chấp nhận vào production.
-5. Người vận hành không được sửa chương trình, file hoặc thư mục quyết định nội dung thực thi.
-6. Quyền tác động lớn hơn đi qua một yêu cầu riêng hoặc luồng khẩn cấp phù hợp.
-7. Audit liên kết người, tác vụ, phiên và phiên bản cấu hình đang sử dụng.
+1. Each person uses a personal identity in the request flow.
+2. The operational role only has assigned tasks on service A.
+3. Configuration and scripts are version-controlled with separate edit permissions.
+4. An automated identity applies accepted versions to production.
+5. Operators cannot edit programs, files, or directories determining execution content.
+6. Higher-impact permissions go through a separate request or appropriate emergency flow.
+7. Audits link person, task, session, and active configuration version.
 
-### Mô tả chính sách ở mức ý định
+### Intent-Level Policy Description
 
-Ví dụ sau **không phải cấu hình để nạp vào một sản phẩm cụ thể**:
+The following example **is not a configuration to load into a specific product**:
 
 ```yaml
 operation_access:
@@ -248,223 +248,223 @@ evidence:
     - action-result
 ```
 
-Các giá trị trong ví dụ chỉ diễn đạt yêu cầu. Khi triển khai, phải ánh xạ chúng thành quyền và điều kiện mà hệ thống thực sự hỗ trợ, rồi kiểm tra các đường sửa hoặc gọi trực tiếp.
+Values in the example only express requirements. On implementation, map them to permissions and conditions the system actually supports, then check direct edit or invocation paths.
 
-### Những điều vẫn cần kiểm soát
+### What Still Needs Control
 
-Dù không sửa được cấu hình, người vận hành vẫn có thể gây gián đoạn nếu khởi động lại quá nhiều lần hoặc chọn thời điểm không phù hợp.
+Even without editing configuration, an operator can still cause disruption by restarting too frequently or at inappropriate times.
 
-Có thể cần giới hạn tần suất, phạm vi, điều kiện vận hành hoặc quy trình cho thao tác hàng loạt. Phân tách quyền cấu hình không làm các hành động vận hành trở nên vô hại.
+Rate limits, scope, operational conditions, or procedures for bulk operations may be needed. Separating configuration permissions does not make operational actions harmless.
 
-## 8. Luồng thay đổi cấu hình có kiểm soát
+## 8. Controlled Configuration Change Flow
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```text
-Đề xuất thay đổi
+Propose change
        |
        v
-Kiểm tra phạm vi và nội dung
+Check scope and content
        |
        v
-Quyết định chấp nhận theo thẩm quyền
+Acceptance decision per authority
        |
        v
-Chọn đúng phiên bản / artifact
+Select exact version / artifact
        |
        v
-Danh tính được phép áp dụng vào đúng tài nguyên
+Authorized identity applies to exact resource
        |
        v
-Xác nhận trạng thái thực tế và kết quả vận hành
+Confirm actual state and operational outcome
        |
        v
-Giữ bằng chứng, xử lý sai lệch hoặc khôi phục
+Retain evidence, handle drift or roll back
 ```
 
-Cần bảo vệ sự liên tục giữa nội dung được xem xét và nội dung thực sự áp dụng. Nếu sau khi được chấp nhận vẫn có thể thay artifact hoặc đổi đích mà không kiểm tra lại, quyết định ban đầu có thể không còn bao phủ thao tác thực tế.
+Protect continuity between reviewed content and actually applied content. If after acceptance someone can still swap artifacts or change targets without re-checking, the initial decision may no longer cover the real operation.
 
-Chữ ký, mã băm hoặc định danh phiên bản có thể hỗ trợ xác định nội dung và nguồn theo cơ chế sử dụng. Chúng không tự chứng minh cấu hình đúng nghiệp vụ hay không gây sự cố.
+Signatures, hashes, or version identifiers can help verify content and origin depending on the mechanism used. They do not by themselves prove the configuration is functionally correct or outage-free.
 
-### Sai lệch giữa cấu hình mong muốn và thực tế
+### Drift Between Desired and Actual Configuration
 
-Thay đổi trực tiếp trong sự cố có thể tạo ra cấu hình thực tế khác bản đã quản lý.
+Direct changes during incidents can leave actual configuration different from the managed version.
 
-Cần:
+Actions needed:
 
-- Phát hiện sai lệch.
-- Xác định thay đổi có được phép hay không.
-- Ghi lý do và người thực hiện.
-- Đánh giá việc giữ, đưa vào cấu hình chính thức hoặc hoàn tác.
-- Tránh đồng bộ mù quáng làm mất một thay đổi khẩn cấp vẫn còn cần thiết.
+- Detect drift.
+- Determine whether the change was authorized.
+- Record reason and performer.
+- Evaluate whether to keep, formalize into configuration, or revert.
+- Avoid blind synchronization that wipes out an emergency change still needed.
 
-Quản lý sai lệch là một phần của kiểm soát vòng đời, không chỉ là tìm rồi ghi đè mọi khác biệt.
+Drift management is part of lifecycle control, not just finding and overwriting every difference.
 
-## 9. JIT/JEA và credential cho từng luồng
+## 9. JIT/JEA and Credentials per Flow
 
-### 9.1. JIT: cấp quyền khi có nhiệm vụ
+### 9.1. JIT: Granting Permissions per Task
 
-Quyền cấu hình có thể chỉ được kích hoạt trong một đợt thay đổi. Một số quyền vận hành cũng có thể cần cấp theo sự cố thay vì tồn tại thường trực.
+Configuration permissions can be activated only during a change window. Some operational permissions may also need incident-based granting rather than permanent existence.
 
-Yêu cầu cần nêu:
+Requests should state:
 
-- Người hoặc workload.
-- Tài nguyên và môi trường.
-- Hành động, nội dung hoặc phiên bản liên quan.
-- Lý do và thời hạn.
-- Điều kiện kết thúc và cách xử lý phiên.
+- Person or workload.
+- Resource and environment.
+- Action, content, or relevant version.
+- Reason and duration.
+- Termination conditions and session handling.
 
-Hết hạn ở hệ thống PAM không mặc nhiên đóng mọi phiên hoặc thu hồi mọi token đích. Cần hiểu hành vi của hệ thống thực thi.
+Expiration in the PAM system does not implicitly close all sessions or revoke all target tokens. Understand the target system's behavior.
 
-### 9.2. JEA: giới hạn tập hành động
+### 9.2. JEA: Limiting the Action Set
 
-JEA giúp chuyển yêu cầu chung “cần quyền quản trị” thành tác vụ đủ hẹp. Ví dụ, chỉ cho thao tác cố định trên dịch vụ A thay vì shell toàn quyền.
+JEA helps turn a generic "need admin" request into sufficiently narrow tasks. For example, allowing only fixed operations on service A instead of a full shell.
 
-Tuy nhiên, phải kiểm tra:
+However, verify:
 
-- Ai sửa được định nghĩa tác vụ?
-- Tham số có cho phép vượt phạm vi không?
-- Tác vụ chạy với danh tính nào?
-- Có thể sửa nội dung mà tác vụ sẽ nạp không?
-- Có đường sử dụng credential để bỏ qua giao diện tác vụ không?
+- Who can edit task definitions?
+- Do parameters allow escaping scope?
+- Under which identity does the task run?
+- Can content loaded by the task be modified?
+- Is there a path using credentials to bypass the task interface?
 
-JEA ở đây là nguyên tắc giới hạn quản trị; cơ chế triển khai phụ thuộc nền tảng.
+JEA here is the principle of constrained administration; implementation mechanisms depend on the platform.
 
-### 9.3. Vault và luân chuyển
+### 9.3. Vault and Rotation
 
-Credential cho vận hành, áp dụng cấu hình và quản trị bảo mật nên được quản lý theo những ranh giới phù hợp. Nếu mọi luồng vẫn dùng cùng một credential toàn quyền, phân tách trên giao diện có thể không được duy trì ở hệ thống đích.
+Credentials for operations, configuration application, and security management should be governed along appropriate boundaries. If every flow still uses the same all-powerful credential, UI separation may not hold at the target system.
 
-Vault hỗ trợ bảo vệ và phân phối bí mật, nhưng không tự thu hẹp quyền của credential. Cần quản lý:
+Vaults help protect and distribute secrets, but do not automatically narrow a credential's permissions. Manage:
 
-- Chủ sở hữu và mục đích.
-- Bên được lấy hoặc sử dụng credential.
-- Phạm vi quyền ở đích.
-- Bản sao và bên phụ thuộc.
-- Cách luân chuyển, thu hồi và kiểm tra kết quả.
+- Owner and purpose.
+- Parties permitted to retrieve or use the credential.
+- Permission scope at target.
+- Copies and dependents.
+- Rotation, revocation, and verification methods.
 
-Đổi credential vận hành không xử lý một đường sửa cấu hình trực tiếp vẫn còn mở. Ngược lại, xóa quyền sửa cấu hình không tự thu hồi credential quản trị đã bị sao chép.
+Changing operational credentials does not fix an open direct configuration-edit path. Conversely, removing config-edit permissions does not automatically revoke admin credentials that were already copied.
 
-## 10. Bằng chứng cho kiểm toán và ứng phó sự cố
+## 10. Evidence for Audit and Incident Response
 
-Cần phân biệt bằng chứng của **thay đổi cấu hình** và bằng chứng của **thao tác vận hành**, rồi liên kết chúng khi cần.
+Distinguish evidence of **configuration changes** from evidence of **operational actions**, then correlate them when needed.
 
-| Nhóm bằng chứng | Nội dung nên làm rõ |
+| Evidence group | What to clarify |
 | --- | --- |
-| Yêu cầu quyền | Chủ thể, mục đích, phạm vi, thời gian, quyết định |
-| Thay đổi cấu hình | Nội dung hoặc định danh phiên bản, người đề xuất, quyết định chấp nhận |
-| Áp dụng | Danh tính thực thi, tài nguyên đích, phiên bản thực tế, thời gian và kết quả |
-| Vận hành | Người hoặc workload, tác vụ, tham số an toàn, phiên và kết quả |
-| Quyền và credential | Quyền đã cấp, đường cấp credential, sự kiện đổi hoặc thu hồi |
-| Sai lệch và ngoại lệ | Thay đổi ngoài luồng, lý do, người chịu trách nhiệm, thời hạn xử lý |
-| Bảo vệ bằng chứng | Ai xem, sửa, xóa hoặc thay cấu hình thu thập log |
+| Permission request | Subject, purpose, scope, timing, decision |
+| Configuration change | Content or version identifier, proposer, acceptance decision |
+| Application | Execution identity, target resource, actual version, time, and result |
+| Operation | Human or workload, task, safe parameters, session, and result |
+| Permissions and credentials | Granted permissions, credential issuance path, change or revocation events |
+| Drift and exceptions | Out-of-band changes, reason, accountable person, remediation deadline |
+| Evidence protection | Who views, edits, deletes, or changes log collection config |
 
-Ví dụ, sau khi khởi động lại dịch vụ, có thể cần biết dịch vụ dùng phiên bản cấu hình nào. Chỉ biết “người A đã restart” chưa đủ nếu cấu hình đã bị sửa trước đó.
+For instance, after restarting a service, one may need to know which configuration version the service used. Knowing only "user A restarted" is insufficient if configuration was edited beforehand.
 
-Ngược lại, một thay đổi được chấp nhận chưa chứng minh nó đã được áp dụng đúng đích hoặc vận hành thành công.
+Conversely, an accepted change does not prove it was applied to the right target or operates successfully.
 
-### Không biến bằng chứng thành nơi lộ bí mật
+### Do Not Turn Evidence into a Secret Leak
 
-Cấu hình, dòng lệnh, biến môi trường và đầu ra tác vụ có thể chứa dữ liệu nhạy cảm. Cần chọn mức chi tiết phù hợp, che giấu khi khả thi và giới hạn người xem.
+Configurations, command lines, environment variables, and task outputs may contain sensitive data. Choose appropriate detail levels, mask where feasible, and restrict viewers.
 
-Không chủ động ghi mật khẩu, token hoặc khóa đầy đủ để hỗ trợ điều tra. Nên dùng định danh tham chiếu và dữ liệu đối chiếu an toàn.
+Do not deliberately log full passwords, tokens, or keys to aid investigations. Use reference identifiers and safe correlation data.
 
-Bản ghi phiên tương tác cũng không nhất thiết bao phủ API hoặc tác vụ tự động. Cần bổ sung audit phù hợp với từng đường thực thi.
+Interactive session recordings also do not necessarily cover APIs or automated tasks. Supplement with auditing suited to each execution path.
 
-## 11. Trường hợp khẩn cấp và đội quy mô nhỏ
+## 11. Emergency Cases and Small Teams
 
-### Thay đổi khẩn cấp
+### Emergency Changes
 
-Có sự cố cần thay cấu hình nhanh để khôi phục dịch vụ. Một luồng khẩn cấp có thể cho phép quyền mạnh hơn với điều kiện được xác định, thay vì mở quyền vô thời hạn.
+Incidents may require fast configuration changes to restore service. An emergency flow can allow stronger permissions under defined conditions, instead of leaving permissions open indefinitely.
 
-Cần làm rõ:
+Clarify:
 
-- Ai được kích hoạt và trong trường hợp nào.
-- Phạm vi, thời hạn và credential sử dụng.
-- Cảnh báo và bằng chứng.
-- Cách xử lý phiên và thu hồi sau sử dụng.
-- Việc xem xét và đưa cấu hình thực tế về trạng thái được quản lý.
+- Who can activate it and under what circumstances.
+- Scope, duration, and credentials used.
+- Alerts and evidence.
+- Session handling and post-use revocation.
+- Review and bringing actual configuration back under management.
 
-Quy trình khẩn cấp cần khả dụng khi thành phần chính gặp sự cố. Không nên phụ thuộc hoàn toàn vào đúng thành phần đang cần khôi phục mà không có phương án phù hợp.
+The emergency procedure must remain available when primary components fail. Do not depend entirely on the exact component needing recovery without a suitable fallback.
 
-### Đội ít người
+### Small Teams
 
-Một người có thể vừa soạn cấu hình vừa trực vận hành. Vẫn có thể giảm rủi ro bằng:
+One person may both author configurations and handle on-call operations. Risk can still be reduced via:
 
-- Role hẹp theo tác vụ.
-- Kích hoạt quyền cấu hình khi cần.
-- Quản lý phiên bản và bằng chứng.
-- Giới hạn đường áp dụng và phạm vi tài nguyên.
-- Xem xét độc lập cho thay đổi có mức tác động cần thiết.
-- Ghi nhận ngoại lệ có chủ sở hữu và thời hạn.
+- Task-narrow roles.
+- Activating configuration permissions only when needed.
+- Versioning and evidence.
+- Restricting apply paths and resource scope.
+- Independent review for changes of necessary impact level.
+- Documenting exceptions with owner and expiration.
 
-Nếu không thể đáp ứng mức tách biệt mong muốn, cần mô tả giới hạn và biện pháp bù đắp. Không nên gọi một bước tự phê duyệt bằng tài khoản khác là sự phê duyệt độc lập.
+If desired separation cannot be met, describe limitations and compensating controls. Do not call self-approval using another account an independent approval.
 
-## 12. Triển khai phân tách mà vẫn giữ khả năng vận hành
+## 12. Implementing Separation While Preserving Operability
 
-Một cách tiếp cận có thể gồm:
+An approach may include:
 
-1. **Kiểm kê hành động thực tế.** Xác định tác vụ thường xuyên, thay đổi cấu hình và thao tác có tác động lớn.
-2. **Tìm phụ thuộc và đường gián tiếp.** Bao gồm file, mã, workflow, principal và credential.
-3. **Thiết kế tập quyền theo nhiệm vụ.** Nêu rõ tài nguyên, tham số, thời gian và quyền cấp tiếp.
-4. **Thiết lập luồng cấu hình.** Bảo vệ nội dung, quyết định chấp nhận, danh tính áp dụng và đích.
-5. **Thiết lập luồng vận hành.** Cho phép tập tác vụ cần thiết mà không để sửa chính ranh giới kiểm soát.
-6. **Xác nhận các khả năng được phép và bị giới hạn.** Kiểm tra tác vụ hợp lệ vẫn làm được và đường cấu hình không mong muốn đã được xử lý.
-7. **Chuyển đổi credential và thu hồi quyền cũ.** Có kế hoạch cho các công cụ, dịch vụ và phiên còn phụ thuộc.
-8. **Theo dõi ngoại lệ, sai lệch và nhu cầu mới.** Cập nhật quyền qua quy trình thay vì mở rộng vĩnh viễn sau mỗi sự cố.
+1. **Inventory actual actions.** Identify routine tasks, configuration changes, and high-impact operations.
+2. **Find dependencies and indirect paths.** Include files, code, workflows, principals, and credentials.
+3. **Design task-based permission sets.** State resources, parameters, duration, and delegation rights.
+4. **Establish the configuration flow.** Protect content, acceptance decisions, applier identity, and targets.
+5. **Establish the operational flow.** Allow required tasks without enabling edits to the control boundaries themselves.
+6. **Confirm allowed and restricted capabilities.** Test that legitimate tasks work and unwanted config paths are addressed.
+7. **Transition credentials and revoke old permissions.** Plan for dependent tools, services, and active sessions.
+8. **Track exceptions, drift, and new needs.** Update permissions via process rather than permanently expanding them after each incident.
 
-Khi xác nhận thiết kế ở hệ thống thực tế, các tình huống hữu ích gồm:
+When validating the design on real systems, useful scenarios include:
 
-| Tình huống | Kết quả mong đợi theo thiết kế |
+| Scenario | Expected design outcome |
 | --- | --- |
-| Người vận hành xem trạng thái dịch vụ được giao | Thực hiện được trong phạm vi dữ liệu cho phép |
-| Người vận hành thực hiện tác vụ cố định | Thực hiện được khi đáp ứng điều kiện |
-| Người vận hành sửa định nghĩa hoặc danh tính thực thi | Bị giới hạn nếu nhiệm vụ không cho phép |
-| Người vận hành chọn tài nguyên ngoài phạm vi | Bị giới hạn |
-| Người dùng sửa pipeline để bỏ qua quyết định chấp nhận | Không có đường ngoài thẩm quyền |
-| Hết nhiệm vụ | Quyền, credential và phiên được xử lý theo chính sách |
-| Phát hiện thay đổi khẩn cấp | Có bằng chứng, chủ sở hữu và hướng xử lý sai lệch |
+| Operator views status of assigned service | Succeeds within allowed data scope |
+| Operator runs fixed task | Succeeds when conditions are met |
+| Operator edits definition or execution identity | Restricted if task does not allow it |
+| Operator selects out-of-scope resource | Restricted |
+| User edits pipeline to bypass acceptance decision | No unauthorized path exists |
+| Task completes | Permissions, credentials, and sessions handled per policy |
+| Emergency change detected | Has evidence, owner, and drift handling plan |
 
-Bảng này là hướng dẫn thực hành cho người học, không phải khẳng định mọi hệ thống đều có cùng cơ chế cưỡng chế.
+This table is a practice guide for learners, not an assertion that all systems share identical enforcement mechanisms.
 
-## 13. Tình huống tự đánh giá
+## 13. Self-Assessment Scenario
 
-Một đội tạo role “Operator” chỉ được gọi tác vụ khởi động lại dịch vụ A. Tuy nhiên:
+A team creates an "Operator" role only allowed to invoke the restart task for service A. However:
 
-- Người thuộc role sửa được script khởi động.
-- Tác vụ có tham số chọn đường dẫn script.
-- Pipeline áp dụng cấu hình dùng credential toàn quyền.
-- Cùng người đó sửa được pipeline và chính sách chấp nhận thay đổi.
-- Log chỉ ghi “restart thành công”, không có định danh cấu hình.
+- Members of the role can edit the startup script.
+- The task has a parameter selecting the script path.
+- The configuration-apply pipeline uses a full-privilege credential.
+- The same person can edit the pipeline and change-acceptance policy.
+- Logs only record "restart succeeded," without configuration identifier.
 
-### Phân tích
+### Analysis
 
-**Quyền sửa nội dung thực thi:** người dùng có thể thay đổi hành vi sẽ chạy dù API vận hành có tên hẹp.
+**Permission to edit executable content:** users can change what runs even though the operational API has a narrow name.
 
-**Tham số vượt phạm vi:** chọn đường dẫn tùy ý làm cho tác vụ không còn gắn với định nghĩa cố định.
+**Out-of-scope parameters:** choosing an arbitrary path means the task is no longer tied to a fixed definition.
 
-**Danh tính tự động quá rộng:** credential toàn quyền làm tăng hậu quả nếu pipeline bị sửa hoặc runtime bị chiếm.
+**Overly broad automated identity:** full-privilege credentials increase impact if the pipeline is modified or the runtime compromised.
 
-**Ranh giới quyết định không được bảo vệ:** người sửa nội dung cũng sửa được cơ chế yêu cầu chấp nhận.
+**Unprotected decision boundary:** someone editing content can also alter the mechanism requiring acceptance.
 
-**Bằng chứng thiếu ngữ cảnh:** không biết phiên bản nào đã chạy nên khó đối chiếu giữa ý định và thực tế.
+**Context-missing evidence:** not knowing which version ran makes reconciling intent with reality difficult.
 
-### Hướng cải thiện
+### Improvement Direction
 
-- Bảo vệ script, cấu hình và các vị trí có thể thay nội dung thực thi.
-- Giới hạn tác vụ vào định nghĩa và tập tham số cần thiết.
-- Thu hẹp quyền danh tính áp dụng theo tài nguyên và hành động.
-- Bảo vệ workflow, nguồn phiên bản và chính sách chấp nhận.
-- Kiểm soát đường quản trị trực tiếp và credential ngoài luồng.
-- Liên kết yêu cầu, chủ thể, phiên bản cấu hình, tác vụ và kết quả.
-- Có cách xử lý thay đổi khẩn cấp, thu hồi quyền và phục hồi.
+- Protect scripts, configs, and locations that can alter executable content.
+- Constrain the task to fixed definitions and required parameter sets.
+- Narrow the apply identity's permissions by resource and action.
+- Protect workflows, version sources, and acceptance policies.
+- Control direct admin paths and out-of-band credentials.
+- Correlate request, subject, config version, task, and result.
+- Have procedures for emergency changes, revocation, and recovery.
 
-Nếu thao tác vận hành thực sự cần sửa cấu hình, nên tạo một nhiệm vụ có phạm vi và điều kiện rõ ràng cho nhu cầu đó, thay vì âm thầm mở mọi quyền của role vận hành.
+If an operational task genuinely requires editing configuration, create a task with clear scope and conditions for that need, instead of quietly opening all permissions on the operational role.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- Quyền cấu hình thay đổi cách hệ thống hoạt động; quyền vận hành thực hiện những tác vụ trong khuôn khổ được xác định.
-- Phân loại theo khả năng thực tế. Một tác vụ có tham số hoặc nội dung thực thi sửa được có thể trở thành quyền cấu hình gián tiếp.
-- Tách role phải đi cùng kiểm soát file, workflow, principal, chính sách và đường truy cập trực tiếp.
-- Danh tính tự động áp dụng cấu hình là một danh tính đặc quyền cần least privilege, credential được quản lý và bằng chứng.
-- JIT giới hạn thời gian; JEA giới hạn hành động; vault và luân chuyển quản lý phương tiện truy cập.
-- Bằng chứng cần liên kết được **ai thay cấu hình gì, ai thực hiện tác vụ nào, trên phiên bản và tài nguyên nào, với quyền gì và kết quả ra sao**.
+- Configuration permissions alter how a system works; operational permissions execute tasks within a defined framework.
+- Classify by actual capability. A task with editable parameters or executable content can become an indirect configuration permission.
+- Role separation must accompany controls over files, workflows, principals, policies, and direct access paths.
+- An automated identity applying configuration is a privileged identity needing least privilege, managed credentials, and evidence.
+- JIT limits time; JEA limits actions; vault and rotation manage access media.
+- Evidence must correlate **who changed what config, who ran which task, on which version and resource, with what permissions, and with what outcome**.

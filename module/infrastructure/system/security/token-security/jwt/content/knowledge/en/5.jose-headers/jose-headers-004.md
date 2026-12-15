@@ -1,10 +1,10 @@
-# `kid` và định danh khóa trong tập khóa đã tin cậy
+# `kid` and Identifying Keys Within a Trusted Key Set
 
-## 1. Vai trò của `kid` trong JOSE và JWT
+## 1. Role of `kid` in JOSE and JWT
 
-JSON Web Token (JWT) được bảo vệ bằng các cơ chế JOSE như JSON Web Signature (JWS) hoặc JSON Web Encryption (JWE). Khi một issuer hoặc recipient quản lý nhiều khóa, bên xử lý cần biết khóa nào có liên quan đến một token cụ thể. Tham số **`kid` (Key ID)** trong JOSE Header hỗ trợ việc đó bằng cách cung cấp một định danh để tìm khóa tương ứng.
+A JSON Web Token (JWT) is protected by JOSE mechanisms such as JSON Web Signature (JWS) or JSON Web Encryption (JWE). When an issuer or recipient manages multiple keys, the processor needs to know which key corresponds to a specific token. The **`kid` (Key ID)** parameter in the JOSE Header assists with this by providing an identifier to look up the matching key.
 
-Ví dụ protected header của một JWS:
+Example of a JWS protected header:
 
 ```json
 {
@@ -14,29 +14,29 @@ Ví dụ protected header của một JWS:
 }
 ```
 
-Giá trị `kid` cho biết bên gửi muốn bên nhận tìm khóa ký có định danh `issuer-signing-2026-02`. Nó **không chứa khóa**, không chứng minh ai sở hữu khóa và không tự xác nhận chữ ký. Khóa thực tế phải được tìm trong một tập khóa mà bên xác minh đã tin cậy từ trước.
+The `kid` value indicates that the sender wants the recipient to look up the signing key identified as `issuer-signing-2026-02`. It **does not contain the key**, does not prove key ownership, and does not validate the signature on its own. The actual key must be retrieved from a key set already trusted by the verifier.
 
-Đối với JWE, `kid` thường giúp xác định khóa của recipient được dùng trong thao tác quản lý khóa hoặc giải mã. Ví dụ, bên gửi mã hóa cho khóa công khai của recipient; recipient dùng `kid` để tìm khóa riêng tương ứng trong kho khóa của mình.
+For JWE, `kid` typically helps identify the recipient key used in key management or decryption. For instance, the sender encrypts for the recipient's public key; the recipient uses `kid` to locate the corresponding private key in its keystore.
 
-Nguyên tắc xuyên suốt:
+Overarching principle:
 
-> `kid` là **gợi ý tra cứu khóa**. Chính sách tin cậy xác định tập khóa được phép; thao tác mật mã xác nhận token có thực sự được bảo vệ bằng khóa phù hợp hay không.
+> `kid` is a **key lookup hint**. Trust policy defines the allowed key set; the cryptographic operation confirms whether the token was actually protected with the proper key.
 
-Bài học này áp dụng cho bảo mật JOSE/JWT nói chung, không phụ thuộc ngôn ngữ lập trình, framework hay nền tảng triển khai.
+This lesson applies to JOSE/JWT security in general, independent of programming language, framework, or deployment platform.
 
-## 2. Định nghĩa và đặc tính của `kid`
+## 2. Definition and Properties of `kid`
 
-`kid` là một JOSE Header Parameter tùy chọn. RFC 7515 định nghĩa nó cho JWS và RFC 7516 định nghĩa nó cho JWE; RFC 7517 dùng cùng khái niệm trong JSON Web Key (JWK).
+`kid` is an optional JOSE Header Parameter. RFC 7515 defines it for JWS and RFC 7516 defines it for JWE; RFC 7517 uses the same concept in JSON Web Key (JWK).
 
-Các đặc tính quan trọng:
+Key properties:
 
-- Giá trị `kid` là một chuỗi (string).
-- Cấu trúc bên trong của chuỗi do ứng dụng hoặc hệ thống phát hành quy ước; tiêu chuẩn không bắt buộc phải là UUID, số thứ tự, tên file hay fingerprint.
-- Khi dùng theo JWK, giá trị được so sánh **phân biệt chữ hoa và chữ thường**.
-- `kid` thường được dùng để chọn khóa trong quá trình xoay vòng khóa (key rollover).
-- Nó chỉ cần có ý nghĩa trong phạm vi tập khóa và chính sách liên quan; không cần duy nhất trên toàn thế giới hoặc giữa mọi issuer.
+- The `kid` value is a string.
+- The internal format of the string is defined by application or issuer convention; the standard does not mandate UUIDs, sequence numbers, filenames, or fingerprints.
+- When used per JWK, values are compared **case-sensitively**.
+- `kid` is commonly used to select keys during key rotation (key rollover).
+- It only needs to be meaningful within the relevant key set and policy scope; it does not need to be globally unique or unique across all issuers.
 
-Ví dụ các giá trị hợp lệ về mặt hình thức:
+Examples of syntactically valid values:
 
 ```text
 key-2026-02
@@ -45,23 +45,23 @@ prod-recipient-rsa-01
 7f9c2e1a
 ```
 
-Các ví dụ chỉ minh họa hình thức chuỗi, không phải quy ước bắt buộc. Bên nhận không nên tự suy diễn thuật toán, môi trường, quyền hoặc nguồn phát hành chỉ từ cách đặt tên `kid`.
+These examples merely illustrate string shapes, not mandatory naming conventions. Recipients should never infer algorithm, environment, permissions, or issuer purely from `kid` naming patterns.
 
-### `kid` là tùy chọn
+### `kid` Is Optional
 
-Không phải mọi JWS/JWE đều bắt buộc phải có `kid`. Ví dụ:
+Not every JWS/JWE is required to carry `kid`. For example:
 
-- Một ứng dụng chỉ có đúng một khóa xác minh đã cấu hình cho issuer và mục đích đang xử lý có thể không cần `kid`.
-- Một giao thức có cơ chế xác định khóa khác có thể không dùng `kid`.
-- Một hệ thống có nhiều khóa hoạt động đồng thời thường nên yêu cầu `kid` để chọn khóa rõ ràng.
+- An application with exactly one configured verification key for the issuer and purpose being processed may not need `kid`.
+- A protocol with another key-identification mechanism may omit `kid`.
+- A system with multiple concurrently active keys should generally require `kid` for unambiguous key selection.
 
-Nếu thiếu `kid` trong khi có nhiều khóa ứng viên, không nên tùy tiện lấy khóa đầu tiên hoặc thử không giới hạn mọi khóa. Chính sách cần quy định rõ cách xử lý: chỉ chấp nhận khi có đúng một khóa phù hợp, hoặc cho phép thử một tập ứng viên nhỏ, xác định trước và có giới hạn. Nếu không xác định được khóa một cách an toàn, từ chối token.
+If `kid` is missing when multiple candidate keys exist, do not arbitrarily pick the first key or try every key without limit. Policy must specify how to handle it: accept only when a single matching key exists, or permit trying a small, predefined, bounded candidate set. If a key cannot be safely identified, reject the token.
 
-## 3. `kid` liên kết với JWK và JWKS như thế nào?
+## 3. How Does `kid` Relate to JWK and JWKS?
 
-**JSON Web Key (JWK)** là biểu diễn JSON của một khóa mật mã cùng một số metadata. **JSON Web Key Set (JWKS)** là một đối tượng JSON chứa danh sách JWK trong thuộc tính `keys`.
+A **JSON Web Key (JWK)** is a JSON representation of a cryptographic key along with metadata. A **JSON Web Key Set (JWKS)** is a JSON object containing a list of JWKs in the `keys` property.
 
-Ví dụ JWKS minh họa với một khóa công khai RSA dùng để xác minh chữ ký:
+Illustrative JWKS example with an RSA public key for signature verification:
 
 ```json
 {
@@ -78,57 +78,57 @@ Ví dụ JWKS minh họa với một khóa công khai RSA dùng để xác minh 
 }
 ```
 
-Các giá trị modulus trong ví dụ là placeholder, không phải một khóa có thể sử dụng.
+The modulus value in the example is a placeholder, not a usable key.
 
-Ý nghĩa các thuộc tính:
+Meaning of attributes:
 
-| Thuộc tính JWK | Vai trò |
+| JWK Attribute | Role |
 | --- | --- |
-| `kty` | Loại khóa, ví dụ `RSA`, `EC`, `OKP` hoặc `oct` |
-| `kid` | Định danh để đối chiếu khóa với header hoặc cấu hình |
-| `use` | Mục đích sử dụng tổng quát, ví dụ `sig` hoặc `enc` |
-| `key_ops` | Các thao tác khóa được phép, ví dụ `verify`, `decrypt` hoặc `unwrapKey` |
-| `alg` | Thuật toán mà khóa được dự định sử dụng, nếu thuộc tính này được cung cấp |
-| `n`, `e` | Thành phần khóa công khai RSA |
+| `kty` | Key type, e.g., `RSA`, `EC`, `OKP`, or `oct` |
+| `kid` | Identifier used to match the key with a header or configuration |
+| `use` | Intended general purpose, e.g., `sig` or `enc` |
+| `key_ops` | Permitted key operations, e.g., `verify`, `decrypt`, or `unwrapKey` |
+| `alg` | Algorithm the key is intended to be used with, if provided |
+| `n`, `e` | RSA public key components |
 
-Khi xác minh JWS, bên nhận có thể lấy `kid` trong JOSE Header rồi tìm JWK có cùng `kid` trong JWKS đã tin cậy. Sau đó, nó còn phải kiểm tra loại khóa, thuật toán, mục đích và các giới hạn khác trước khi xác minh chữ ký.
+When verifying a JWS, the recipient can take `kid` from the JOSE Header and search for a JWK with the same `kid` in a trusted JWKS. Afterward, it must also check key type, algorithm, purpose, and other constraints before verifying the signature.
 
-Không được kết luận rằng một JWK đáng tin chỉ vì nó có `kid` trùng với token. **Nguồn JWKS và quan hệ giữa JWKS với issuer** mới là nền tảng của sự tin cậy.
+Never conclude that a JWK is trusted simply because its `kid` matches the token. **The JWKS source and the binding between the JWKS and the issuer** form the foundation of trust.
 
-### Phạm vi duy nhất của `kid`
+### Uniqueness Scope of `kid`
 
-`kid` không phải định danh toàn cục. Hai issuer khác nhau có thể cùng phát hành khóa với `kid: "key-01"`. Điều đó không tạo ra xung đột nếu bộ xác minh tách riêng tập khóa theo issuer và mục đích.
+`kid` is not a global identifier. Two different issuers can both issue keys with `kid: "key-01"`. That causes no collision if the verifier isolates key sets per issuer and purpose.
 
-Trong một JWK Set, RFC 7517 khuyến nghị các khóa khác nhau sử dụng `kid` khác nhau. Nếu một ứng dụng cho phép nhiều khóa trùng `kid`, nó phải có quy tắc phân biệt rõ ràng bằng metadata và chính sách. Nếu vẫn còn nhiều ứng viên không thể phân biệt, cần từ chối thay vì tùy tiện chọn một khóa.
+Within a single JWK Set, RFC 7517 recommends that distinct keys use distinct `kid` values. If an application permits multiple keys sharing a `kid`, it must have unambiguous disambiguation rules using metadata and policy. If multiple indistinguishable candidates remain, reject rather than arbitrarily picking one key.
 
-Không dùng một bảng tra cứu toàn cục chỉ theo `kid` cho nhiều issuer, tenant, môi trường hoặc mục đích khác nhau. Khóa cần được định danh trong một ngữ cảnh tin cậy, chẳng hạn:
+Do not use a single global lookup table keyed solely by `kid` across multiple issuers, tenants, environments, or purposes. Keys must be scoped within a trust context, such as:
 
 ```text
 (issuer, token-purpose, key-id)
 ```
 
-Đây là mô hình khóa tra cứu khái niệm, không phải định dạng bắt buộc của JWK.
+This is a conceptual lookup key model, not a mandatory JWK format.
 
-## 4. Chọn khóa xác minh JWS an toàn
+## 4. Selecting a JWS Verification Key Safely
 
-Quy trình xác minh cần phân biệt hai việc:
+Verification must distinguish two steps:
 
-1. **Chọn ứng viên:** dùng header và ngữ cảnh yêu cầu để tìm khóa trong tập khóa tin cậy.
-2. **Xác minh mật mã:** dùng khóa ứng viên và thuật toán được phép để kiểm tra chữ ký.
+1. **Candidate selection:** using the header and request context to locate keys in the trusted key set.
+2. **Cryptographic verification:** using the candidate key and an allowed algorithm to verify the signature.
 
-Header do người gửi cung cấp nên trước khi xác minh, `kid` vẫn là dữ liệu chưa đáng tin cậy. Nó có thể được đọc để tra cứu, nhưng chỉ được dùng như một chỉ dẫn trong tập khóa đã cấu hình.
+Because the header is sender-supplied, `kid` remains untrusted input before verification. It may be read for lookup, but only as a pointer within the configured key set.
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. Chọn chính sách issuer và loại token dựa trên endpoint hoặc cấu hình tin cậy.
-2. Parse protected header theo quy tắc JSON nghiêm ngặt, giới hạn kích thước và từ chối tham số trùng lặp.
-3. Kiểm tra `alg` thuộc allowlist của chính sách.
-4. Đọc `kid` nếu có và tìm ứng viên **chỉ trong JWKS đã được gắn với issuer/ngữ cảnh đó**.
-5. Kiểm tra `kty`, `alg`, `use`, `key_ops`, đường cong/kích thước khóa và các ràng buộc phù hợp.
-6. Xác minh chữ ký bằng thuật toán được khóa theo chính sách.
-7. Sau khi chữ ký hợp lệ, kiểm tra `iss`, `aud`, thời hạn và các claim theo profile.
+1. Select the issuer policy and token type based on the endpoint or trust configuration.
+2. Parse the protected header with strict JSON rules, size limits, and rejection of duplicate parameters.
+3. Verify that `alg` is in the policy's allowlist.
+4. Read `kid` if present and search for candidates **only within the JWKS bound to that issuer/context**.
+5. Validate `kty`, `alg`, `use`, `key_ops`, curve/key size, and relevant constraints.
+6. Verify the signature using the policy-locked algorithm.
+7. Once the signature is valid, validate `iss`, `aud`, lifetime, and profile claims.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 function verifyJws(token, endpoint):
@@ -160,25 +160,25 @@ function verifyJws(token, endpoint):
     return claims
 ```
 
-Đây là mã giả mô tả chính sách. Một triển khai có thể xử lý trường hợp thiếu `kid` theo giao thức cụ thể, nhưng phải có giới hạn và quy tắc xác định khóa rõ ràng. Không để thư viện tự mở rộng tập thuật toán dựa trên header.
+This pseudocode expresses policy. An implementation may handle missing `kid` per a specific protocol, provided it enforces strict bounds and clear key-identification rules. Never let a library automatically expand the algorithm set based on the header.
 
-### Các điều kiện phải khớp ngoài `kid`
+### Conditions That Must Match Beyond `kid`
 
-| Điều kiện | Ví dụ kiểm tra |
+| Condition | Example Check |
 | --- | --- |
-| Nguồn khóa | JWK nằm trong tập khóa đã gắn với issuer tin cậy |
-| Thuật toán | Header `alg` nằm trong allowlist và khớp ràng buộc của JWK |
-| Loại khóa | `PS256` cần khóa RSA; `ES256` cần EC trên P-256; `EdDSA` cần khóa Edwards phù hợp |
-| Mục đích | JWS dùng khóa có `use: "sig"` nếu metadata này được cung cấp |
-| Thao tác | JWS xác minh cần `verify` nếu JWK khai báo `key_ops` |
-| Thuộc tính khóa | Kích thước, đường cong và thành phần khóa hợp lệ |
-| Ngữ cảnh | Issuer, audience, loại token và endpoint phù hợp |
+| Key source | The JWK resides in the key set bound to the trusted issuer |
+| Algorithm | Header `alg` is in the allowlist and matches the JWK's binding |
+| Key type | `PS256` requires an RSA key; `ES256` requires EC on P-256; `EdDSA` requires a matching Edwards key |
+| Purpose | JWS uses a key with `use: "sig"` if this metadata is provided |
+| Operation | JWS verification requires `verify` if the JWK declares `key_ops` |
+| Key properties | Valid size, curve, and key parameters |
+| Context | Matching issuer, audience, token type, and endpoint |
 
-`use`, `key_ops` và `alg` trong JWK là metadata cần đối chiếu khi có mặt; chúng không tự tạo ra niềm tin nếu JWK đến từ nguồn không đáng tin. Chính sách của bên xác minh vẫn là giới hạn cuối cùng.
+`use`, `key_ops`, and `alg` in a JWK are metadata to validate when present; they do not establish trust if the JWK comes from an untrusted source. The verifier's policy remains the ultimate boundary.
 
-## 5. Chọn khóa cho JWE
+## 5. Selecting Keys for JWE
 
-Trong JWE, `kid` thường xác định khóa recipient được dùng cho thuật toán quản lý khóa. Ví dụ:
+In JWE, `kid` typically identifies the recipient key used for the key management algorithm. Example:
 
 ```json
 {
@@ -188,116 +188,116 @@ Trong JWE, `kid` thường xác định khóa recipient được dùng cho thu�
 }
 ```
 
-Bên gửi có thể dùng khóa công khai của API để tạo JWE; API dùng `kid` để tìm khóa riêng tương ứng trong kho khóa được quản trị.
+The sender may use the API's public key to build the JWE; the API uses `kid` to find the corresponding private key in its governed keystore.
 
-Việc chọn khóa JWE cần kiểm tra:
+JWE key selection must check:
 
-- `alg` có được cho phép trong chính sách JWE hay không.
-- Khóa có đúng loại và tham số cho thuật toán quản lý khóa hay không.
-- Khóa có đúng mục đích `use: "enc"` nếu metadata này được khai báo hay không.
-- `key_ops` có cho phép thao tác thực tế, chẳng hạn `decrypt`, `unwrapKey`, `deriveKey` hoặc `deriveBits`, hay không.
-- Khóa riêng được chọn có thuộc recipient và môi trường dự kiến hay không.
-- `enc` có nằm trong allowlist thuật toán mã hóa nội dung hay không.
+- Whether `alg` is permitted by the JWE policy.
+- Whether the key has the right type and parameters for the key management algorithm.
+- Whether the key has `use: "enc"` if that metadata is declared.
+- Whether `key_ops` permits the actual operation, such as `decrypt`, `unwrapKey`, `deriveKey`, or `deriveBits`.
+- Whether the selected private key belongs to the intended recipient and environment.
+- Whether `enc` is in the content encryption algorithm allowlist.
 
-JWE JSON Serialization có thể biểu diễn nhiều recipient. Khi đó, thông tin `kid` có thể xuất hiện trong header dành cho recipient tương ứng. Bên nhận cần tuân theo cấu trúc và chính sách của serialization, chỉ chọn recipient/key được endpoint cho phép. Không thử mọi khóa riêng trong kho khóa hoặc mọi recipient không giới hạn.
+JWE JSON Serialization can represent multiple recipients. In that case, `kid` may appear in the per-recipient header. The recipient must follow the serialization structure and policy, selecting only recipients/keys allowed by the endpoint. Never try every private key in the keystore or unbounded recipients.
 
-**Giải mã JWE thành công không tự xác thực issuer.** Nếu ứng dụng cần xác minh ai đã phát hành nội dung, nó phải có cơ chế xác thực nguồn phát hành thích hợp, ví dụ JWS lồng bên trong JWE theo profile đã quy định.
+**Successful JWE decryption does not automatically authenticate the issuer.** If the application needs to verify who issued the content, it must apply an appropriate issuer authentication mechanism, such as an inner JWS inside the JWE per a defined profile.
 
-## 6. Ranh giới tin cậy: không để token tự chọn nguồn khóa
+## 6. Trust Boundaries: Never Let the Token Choose the Key Source
 
-Các tham số JOSE Header như `kid`, `jku`, `jwk`, `x5u` và `x5c` có thể xuất hiện trong token. Chúng có vai trò khác nhau, nhưng không được mặc nhiên xem là nguồn tin cậy.
+JOSE Header parameters such as `kid`, `jku`, `jwk`, `x5u`, and `x5c` can appear in a token. They serve different roles, yet none must be blindly treated as a source of trust.
 
-### Dùng JWKS từ nguồn đã cấu hình
+### Use JWKS from Configured Sources
 
-Một issuer thường công bố JWKS tại một URL. Bên xác minh chỉ nên lấy JWKS từ URL được xác định qua cấu hình quản trị hoặc metadata issuer đã được tin cậy và kiểm tra theo giao thức discovery phù hợp.
+An issuer often publishes a JWKS at a URL. A verifier should retrieve JWKS only from a URL defined via administrative configuration or trusted issuer metadata verified under proper discovery protocols.
 
-Không lấy URL `jku` hoặc `x5u` bất kỳ từ token rồi tải khóa/chứng chỉ từ đó. Nếu làm vậy, kẻ tấn công có thể:
+Never fetch an arbitrary `jku` or `x5u` URL from a token to load keys or certificates. Doing so allows an attacker to:
 
-- Trỏ bộ xác minh tới máy chủ do họ kiểm soát để cung cấp khóa của chính họ.
-- Lợi dụng truy vấn từ máy chủ xác minh tới địa chỉ nội bộ hoặc dịch vụ metadata, tạo nguy cơ SSRF.
-- Gây tiêu hao tài nguyên bằng cách khiến hệ thống tải URL mới cho mỗi token.
-- Lợi dụng chuyển hướng hoặc phản hồi mạng không được kiểm soát.
+- Point the verifier to an attacker-controlled server supplying the attacker's own keys.
+- Trigger requests from the verifying server to internal addresses or metadata services, creating SSRF exposure.
+- Exhaust resources by forcing the system to fetch a new URL per token.
+- Exploit uncontrolled HTTP redirects or network responses.
 
-Tương tự, JWK nhúng trong header (`jwk`) là dữ liệu do người gửi đưa ra. Không chấp nhận nó làm khóa xác minh issuer chỉ vì chữ ký được kiểm tra thành công bằng khóa đó. Với `x5c`, chuỗi chứng chỉ cần được xác minh theo trust store, chính sách chứng chỉ và ràng buộc issuer; sự hiện diện của chứng chỉ trong token không tự làm chứng chỉ đáng tin.
+Similarly, a JWK embedded in the header (`jwk`) is sender-supplied data. Never accept it as an issuer verification key simply because the signature checks out under that key. For `x5c`, the certificate chain must be validated against a trust store, certificate policy, and issuer bindings; the presence of a certificate in a token does not make it trusted.
 
-### `kid` không phải đường dẫn hay câu lệnh
+### `kid` Is Not a Path or Command
 
-Giá trị `kid` là dữ liệu đầu vào. Không ghép trực tiếp nó thành:
+The `kid` value is untrusted input. Never concatenate it directly into:
 
-- Đường dẫn file hoặc tên file để mở khóa.
-- Tên bảng, tên cột hoặc đoạn SQL.
-- URL hoặc hostname để truy cập mạng.
-- Lệnh hệ điều hành hay biểu thức truy vấn không được kiểm soát.
+- File paths or filenames to open key files.
+- Table names, column names, or SQL fragments.
+- URLs or hostnames for network requests.
+- OS shell commands or unparameterized query expressions.
 
-Hãy dùng phép so khớp chuỗi chính xác trong tập khóa đã nạp và tin cậy. Giới hạn độ dài đầu vào, xử lý log an toàn và tránh ghi toàn bộ token vào log. Vì cấu trúc `kid` không được tiêu chuẩn cố định, đừng tự áp đặt quy tắc phân tích tên có thể làm sai giao thức; hãy xác định giới hạn theo profile của hệ thống.
+Use exact string matching within the loaded, trusted key set. Bound input length, sanitize logging, and avoid logging entire tokens. Because `kid` structure is not fixed by the standard, do not impose naming-parse assumptions that break protocol compatibility; define limits according to your system's profile.
 
-## 7. Xử lý `kid` không tồn tại, trùng lặp hoặc thiếu
+## 7. Handling Missing, Duplicate, or Non-Existent `kid`
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling Approach |
 | --- | --- |
-| `kid` khớp đúng một khóa phù hợp | Tiếp tục kiểm tra thuật toán, loại khóa và xác minh mật mã |
-| `kid` không có trong tập khóa | Từ chối; nếu dùng JWKS từ xa, có thể làm mới nguồn đã cấu hình theo cơ chế có giới hạn |
-| `kid` khớp nhiều khóa | Dùng metadata/policy để phân biệt nếu đã quy định; nếu vẫn mơ hồ thì từ chối và xử lý lỗi cấu hình |
-| `kid` bị thiếu, chỉ có một khóa phù hợp | Có thể chọn khóa đó nếu profile cho phép thiếu `kid` |
-| `kid` bị thiếu, có nhiều khóa phù hợp | Từ chối, trừ khi giao thức cho phép thử một tập ứng viên nhỏ và giới hạn rõ ràng |
-| `kid` có kiểu dữ liệu sai hoặc quá dài | Từ chối theo quy tắc parse và giới hạn đầu vào |
-| `kid` hợp lệ nhưng thuật toán/loại khóa không khớp | Từ chối; không chuyển sang thuật toán hoặc loại khóa khác |
+| `kid` matches exactly one suitable key | Proceed to validate algorithm, key type, and cryptographic verification |
+| `kid` is absent from the key set | Reject; if using remote JWKS, optionally refresh the configured source under rate limits |
+| `kid` matches multiple keys | Use metadata/policy to disambiguate if specified; if still ambiguous, reject and treat as configuration error |
+| `kid` is missing, only one suitable key exists | May select that key if the profile permits missing `kid` |
+| `kid` is missing, multiple suitable keys exist | Reject, unless the protocol allows trying a small, explicitly bounded candidate set |
+| `kid` has the wrong data type or is too long | Reject per parsing rules and input limits |
+| `kid` is valid but algorithm/key type mismatches | Reject; do not fall back to another algorithm or key type |
 
-Không được “cứ thử hết khóa cho đến khi chữ ký đúng” mà không giới hạn. Cách làm đó có thể tạo chi phí CPU lớn, làm lộ khác biệt xử lý và che giấu lỗi cấu hình. Nếu một giao thức đặc thù cho phép thử nhiều khóa, tập ứng viên phải đến từ nguồn tin cậy, có kích thước tối đa và chỉ chứa khóa phù hợp với thuật toán đã khóa trước.
+Never "try every key until a signature matches" without limits. Doing so can incur high CPU cost, leak behavioral differences, and mask configuration errors. If a specialized protocol permits trying multiple keys, the candidate set must come from a trusted source, have a strict maximum size, and contain only keys matching the pre-locked algorithm.
 
-## 8. Xoay vòng khóa và vòng đời của `kid`
+## 8. Key Rotation and `kid` Lifecycle
 
-`kid` đặc biệt hữu ích khi một issuer thay khóa ký hoặc recipient thay khóa mã hóa. Một quy trình xoay khóa an toàn cần phối hợp giữa công bố khóa, thời điểm sử dụng, cache và thời hạn tồn tại của token.
+`kid` is especially useful when an issuer rotates signing keys or a recipient rotates encryption keys. A safe rotation procedure coordinates key publication, usage timing, caching, and token lifetimes.
 
-### Xoay khóa ký JWS
+### Rotating JWS Signing Keys
 
-Ví dụ issuer chuyển từ khóa cũ sang khóa mới:
+Example of an issuer transitioning from an old key to a new key:
 
 ```mermaid
 flowchart TD
-    A["Đang ký bằng key-old"] --> B["Công bố key-new trong JWKS"]
-    B --> C["Bên xác minh có thời gian tải/cache key-new"]
-    C --> D["Issuer bắt đầu ký bằng key-new"]
-    D --> E["Chấp nhận token mới bằng key-new"]
-    E --> F["Giữ key-old để xác minh token cũ còn hiệu lực"]
-    F --> G["Hết thời hạn token cũ và khoảng đệm vận hành"]
-    G --> H["Gỡ key-old khỏi JWKS"]
+    A["Signing with key-old"] --> B["Publish key-new in JWKS"]
+    B --> C["Verifiers have time to fetch/cache key-new"]
+    C --> D["Issuer begins signing with key-new"]
+    D --> E["Accept new tokens with key-new"]
+    E --> F["Retain key-old to verify still-valid old tokens"]
+    F --> G["Old token lifetime and operational buffer expire"]
+    G --> H["Remove key-old from JWKS"]
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. Công bố khóa công khai mới trước khi bắt đầu ký token bằng khóa đó, để bên xác minh có cơ hội cập nhật JWKS.
-2. Gắn `kid` mới cho khóa mới và không dùng lại `kid` cũ cho vật liệu khóa khác trong thời gian hai khóa có thể cùng tồn tại.
-3. Khi chuyển sang ký bằng khóa mới, tiếp tục công bố khóa công khai cũ để xác minh token được ký trước đó.
-4. Chỉ gỡ khóa cũ sau khi token được ký bằng nó đã hết thời hạn tối đa, cộng thêm clock skew và khoảng đệm cần thiết cho cache/độ trễ phân phối.
-5. Khi khóa bị lộ hoặc bị thu hồi khẩn cấp, áp dụng quy trình thu hồi và vô hiệu hóa tương ứng; không chờ lịch xoay khóa thông thường.
+1. Publish the new public key before signing tokens with it, giving verifiers time to update their JWKS.
+2. Assign a new `kid` to the new key and never reuse an old `kid` for different key material while both keys can coexist.
+3. After switching to signing with the new key, keep publishing the old public key to verify tokens signed earlier.
+4. Remove the old key only after tokens signed by it have reached their maximum lifetime, plus clock skew and any necessary cache/propagation buffer.
+5. In case of key compromise or emergency revocation, execute revocation and invalidation procedures immediately rather than waiting for the regular rotation schedule.
 
-### Xoay khóa mã hóa JWE
+### Rotating JWE Encryption Keys
 
-Với khóa recipient, trình tự thường là:
+For recipient keys, the typical sequence is:
 
-1. Recipient tạo cặp khóa mới và công bố khóa công khai mới cho bên gửi qua kênh tin cậy.
-2. Bên gửi bắt đầu mã hóa bằng khóa công khai mới và dùng `kid` tương ứng.
-3. Recipient giữ khóa riêng cũ trong thời gian cần giải mã các JWE đã phát hành trước đó.
-4. Sau khi ciphertext cũ hết thời gian sử dụng hoặc bị loại bỏ theo chính sách, recipient mới xóa khóa riêng cũ.
+1. The recipient generates a new key pair and publishes the new public key to senders over a trusted channel.
+2. Senders begin encrypting with the new public key and its corresponding `kid`.
+3. The recipient retains the old private key for as long as previously issued JWEs still need decryption.
+4. Once old ciphertexts expire or are retired by policy, the recipient deletes the old private key.
 
-Không áp dụng máy móc thời gian giữ khóa JWS cho JWE: một bên là xác minh token đã ký, bên kia là khả năng giải mã dữ liệu đã mã hóa. Vòng đời phụ thuộc vào thời hạn và yêu cầu lưu trữ của từng giao thức.
+Do not mechanically copy JWS key-retention windows to JWE: one is verifying signed tokens, while the other is retaining the ability to decrypt encrypted data. Lifetimes depend on each protocol's retention and expiration requirements.
 
-## 9. Cache JWKS và chống lạm dụng làm mới khóa
+## 9. JWKS Caching and Refresh Abuse Prevention
 
-Nếu bộ xác minh lấy JWKS từ xa, cache giúp giảm độ trễ và tải cho issuer. Nhưng cache cũng ảnh hưởng trực tiếp đến khả năng nhận diện khóa mới và thu hồi khóa cũ.
+If a verifier fetches JWKS remotely, caching reduces latency and issuer load. However, caching directly affects the ability to recognize new keys and drop revoked keys.
 
-Một thiết kế vận hành nên có:
+An operational design should include:
 
-- Cache theo **issuer và nguồn JWKS tin cậy**, không cache một khóa chỉ theo `kid` toàn cục.
-- Tuân thủ thời gian cache hợp lý, có chính sách làm mới và xử lý lỗi mạng.
-- Khi gặp `kid` chưa biết, chỉ làm mới JWKS từ URL đã cấu hình; không tải URL do token cung cấp.
-- Giới hạn tần suất refresh, gộp các yêu cầu đồng thời và có thể dùng negative cache ngắn cho `kid` không tồn tại để chống việc gửi liên tục các ID ngẫu nhiên.
-- Có giới hạn timeout, kích thước phản hồi, số khóa và chuyển hướng mạng.
-- Khi nguồn JWKS tạm thời lỗi, chỉ dùng cache cũ theo chính sách đã xác định; không tự nới lỏng thuật toán hoặc bỏ xác minh.
-- Có cách xử lý khi khóa bị thu hồi khẩn cấp, vì cache cũ có thể tiếp tục chứa khóa không còn được phép.
+- Caching keyed by **issuer and trusted JWKS source**, not globally by `kid` alone.
+- Reasonable cache TTLs, refresh policies, and network error handling.
+- When encountering an unknown `kid`, refreshing JWKS only from the configured URL; never fetching a token-supplied URL.
+- Rate limiting refreshes, coalescing concurrent requests, and optionally using a short negative cache for non-existent `kid` values to thwart repeated random-ID floods.
+- Enforcing timeouts, response size limits, key count limits, and network redirect limits.
+- When the JWKS source temporarily fails, falling back to stale cache only per explicit policy; never relax algorithms or skip verification.
+- A mechanism for emergency key revocation, since stale caches can otherwise continue holding disallowed keys.
 
-Ví dụ mã giả cho việc tìm khóa:
+Pseudocode example for key lookup:
 
 ```text
 function findTrustedKey(policy, kid):
@@ -314,62 +314,62 @@ function findTrustedKey(policy, kid):
     return candidates[0]
 ```
 
-Đây là mô hình khái niệm. Refresh phải có timeout, giới hạn tần suất và xử lý đồng thời phù hợp. Nếu sau khi cập nhật vẫn không tìm thấy khóa, token phải bị từ chối.
+This is a conceptual model. Refreshes require proper timeouts, rate limits, and concurrency handling. If no matching key is found after refreshing, the token must be rejected.
 
-## 10. Những lỗi bảo mật thường gặp
+## 10. Common Security Mistakes
 
-| Lỗi | Hậu quả có thể xảy ra | Cách phòng tránh |
+| Mistake | Potential Consequence | Prevention |
 | --- | --- | --- |
-| Tin `kid` là bằng chứng token do issuer phát hành | Chọn khóa sai hoặc bỏ qua xác minh nguồn | Chỉ tra cứu trong tập khóa gắn với issuer tin cậy, rồi xác minh chữ ký và claim |
-| Tra cứu `kid` trong kho khóa toàn cục | Trùng ID giữa issuer/tenant có thể dẫn tới chọn nhầm khóa | Phân vùng theo issuer, mục đích và môi trường |
-| Lấy `jku`/`x5u` từ token để tải khóa | SSRF hoặc thay thế nguồn khóa | Dùng URL JWKS/certificate đã cấu hình và kiểm soát |
-| Tin JWK nhúng trong `jwk` như khóa issuer | Kẻ gửi tự cung cấp khóa rồi tạo token giả | Chỉ chấp nhận khóa từ trust store/JWKS đã xác thực |
-| Bỏ qua `alg`, `kty`, `use`, `key_ops` | Algorithm confusion hoặc dùng sai mục đích khóa | Ràng buộc khóa với thuật toán và thao tác được phép |
-| Chọn khóa đầu tiên khi `kid` trùng | Kết quả phụ thuộc thứ tự JWKS, có thể chọn sai | Kiểm tra duy nhất hoặc từ chối khi mơ hồ |
-| Thử vô hạn tất cả khóa khi thiếu `kid` | Tiêu hao CPU và hành vi xác minh khó kiểm soát | Chỉ cho phép một khóa hoặc tập ứng viên nhỏ có giới hạn |
-| Làm mới JWKS với mọi `kid` ngẫu nhiên | Tấn công gây tải mạng/issuer | Rate limit, request coalescing và negative cache |
-| Tái sử dụng `kid` cho khóa mới trong lúc token cũ còn hiệu lực | Cache hoặc bên nhận có thể ánh xạ ID sang vật liệu khóa khác nhau | Dùng ID mới cho vật liệu khóa mới trong giai đoạn chồng lấn |
-| Xóa khóa cũ quá sớm | Token hợp lệ đã phát hành không thể xác minh/giải mã | Giữ khóa theo vòng đời token hoặc ciphertext và khoảng đệm |
-| Giữ khóa bị xâm phạm quá lâu vì cache | Token do kẻ tấn công ký có thể tiếp tục được chấp nhận | Quy trình thu hồi khẩn cấp và vô hiệu hóa cache có kiểm soát |
+| Treating `kid` as proof the token came from the issuer | Selecting the wrong key or skipping origin verification | Look up only in the key set bound to the trusted issuer, then verify signature and claims |
+| Looking up `kid` in a global keystore | ID collisions across issuers/tenants may select the wrong key | Partition by issuer, purpose, and environment |
+| Fetching keys from token `jku`/`x5u` | SSRF or key source substitution | Use configured, controlled JWKS/certificate URLs |
+| Trusting an embedded JWK in `jwk` as an issuer key | Sender supplies their own key and mints forged tokens | Accept keys only from verified trust stores/JWKS |
+| Ignoring `alg`, `kty`, `use`, `key_ops` | Algorithm confusion or key misuse | Bind keys to allowed algorithms and operations |
+| Picking the first key on duplicate `kid` | Outcome depends on JWKS ordering and may pick the wrong key | Require uniqueness or reject on ambiguity |
+| Unbounded trial of all keys when `kid` is missing | CPU exhaustion and unpredictable verification behavior | Allow only a single key or a small bounded candidate set |
+| Refreshing JWKS for every random `kid` | Network/issuer load amplification attacks | Rate limiting, request coalescing, and negative caching |
+| Reusing `kid` for new key material while old tokens remain valid | Caches or recipients map the same ID to different key material | Use fresh IDs for new key material during overlap windows |
+| Removing old keys too early | Legitimate issued tokens fail verification/decryption | Retain keys for the token/ciphertext lifetime plus buffer |
+| Keeping compromised keys too long due to caching | Attacker-signed tokens remain accepted | Emergency revocation and controlled cache invalidation |
 
-## 11. Bộ ca kiểm thử cho lựa chọn khóa
+## 11. Test Suite for Key Selection
 
-Giả sử endpoint nhận JWS từ một issuer đã cấu hình, chỉ cho phép `PS256` và có hai khóa công khai trong JWKS.
+Suppose an endpoint accepts JWS from a configured issuer, allows only `PS256`, and has two public keys in its JWKS.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| `kid` khớp đúng một khóa RSA phù hợp, chữ ký đúng, claim hợp lệ | **Chấp nhận** |
-| `kid` không tồn tại trong JWKS sau lần refresh được giới hạn | **Từ chối** |
-| `kid` khớp khóa của issuer khác nhưng cùng chuỗi ID | **Từ chối** vì tra cứu trong sai phạm vi |
-| `kid` khớp khóa EC trong khi token dùng `PS256` | **Từ chối** vì loại khóa không phù hợp |
-| `kid` đúng nhưng JWK khai báo `use: "enc"` | **Từ chối** cho thao tác xác minh chữ ký |
-| `kid` đúng nhưng `key_ops` không cho phép `verify` | **Từ chối** |
-| Hai JWK phù hợp cùng có một `kid`, không có quy tắc phân biệt | **Từ chối** vì mơ hồ |
-| Không có `kid`, chỉ một khóa được profile cho phép | Chỉ **chấp nhận** nếu profile cho phép thiếu `kid` và chữ ký hợp lệ |
-| Không có `kid`, nhiều khóa phù hợp | **Từ chối** nếu không có quy tắc thử ứng viên giới hạn |
-| Token chứa `jku` trỏ tới máy chủ do người gửi kiểm soát | Không tải URL; **từ chối** nếu không đáp ứng nguồn khóa tin cậy |
-| Token chứa JWK riêng trong header và chữ ký đúng bằng khóa đó nhưng khóa không được tin cậy | **Từ chối** |
-| `kid` rất dài hoặc có kiểu dữ liệu không phải chuỗi | **Từ chối** theo giới hạn parse |
-| JWKS được cập nhật, token dùng khóa mới đã công bố và chữ ký hợp lệ | **Chấp nhận** sau khi cache làm mới theo chính sách |
-| Token cũ còn hạn, khóa cũ vẫn được công bố trong giai đoạn rollover | **Chấp nhận** nếu mọi điều kiện xác minh khác hợp lệ |
+| `kid` matches exactly one suitable RSA key, valid signature, valid claims | **Accept** |
+| `kid` does not exist in JWKS after a rate-limited refresh | **Reject** |
+| `kid` matches another issuer's key with the same ID string | **Reject** (lookup out of scope) |
+| `kid` matches an EC key while token uses `PS256` | **Reject** (incompatible key type) |
+| `kid` matches, but JWK declares `use: "enc"` | **Reject** for signature verification |
+| `kid` matches, but `key_ops` does not permit `verify` | **Reject** |
+| Two matching JWKs share the same `kid` without disambiguation rules | **Reject** (ambiguous) |
+| Missing `kid`, only one key allowed by profile | **Accept** only if profile permits missing `kid` and signature is valid |
+| Missing `kid`, multiple suitable keys | **Reject** unless bounded candidate trial rules exist |
+| Token contains `jku` pointing to a sender-controlled server | Do not fetch URL; **reject** if trusted key source requirements fail |
+| Token embeds its own JWK in header with a valid signature under that untrusted key | **Reject** |
+| Very long `kid` or non-string type | **Reject** per parsing limits |
+| JWKS updated, token uses newly published key with valid signature | **Accept** after policy-compliant cache refresh |
+| Old token still valid, old key still published during rollover window | **Accept** if all other verification checks pass |
 
-Với JWE, bổ sung các ca kiểm thử cho khóa recipient: `kid` đúng nhưng `alg` sai, khóa riêng không thuộc recipient, thao tác khóa không cho phép giải mã, authentication tag sai và ciphertext cũ trong thời gian chuyển khóa.
+For JWE, add recipient-key test cases: matching `kid` with wrong `alg`, private key not belonging to the recipient, key operations disallowing decryption, invalid authentication tag, and old ciphertexts during key rollover.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `kid` là định danh/gợi ý chọn khóa trong JOSE Header; nó không phải khóa mật mã và không chứng minh nguồn phát hành.
-- `kid` là tùy chọn, có phạm vi theo tập khóa/ngữ cảnh và được so sánh phân biệt chữ hoa, chữ thường.
-- JWKS phải đến từ nguồn đã cấu hình và gắn với issuer tin cậy; không tải khóa từ URL do token tùy ý chỉ định.
-- Chọn khóa cần kiểm tra cả issuer, `alg`, `kty`, `use`, `key_ops`, thuộc tính khóa và mục đích token.
-- Khi không tìm được đúng một khóa phù hợp, từ chối hoặc chỉ áp dụng chiến lược thử ứng viên đã được giao thức quy định chặt chẽ.
-- Xoay vòng khóa cần có giai đoạn công bố trước, thời gian chồng lấn và thời điểm gỡ khóa cũ phù hợp với vòng đời token/ciphertext.
-- Cache JWKS cần có refresh giới hạn, xử lý `kid` lạ và cơ chế thu hồi khóa khẩn cấp.
+- `kid` is a key selection identifier/hint in the JOSE Header; it is not a cryptographic key and does not prove issuer identity.
+- `kid` is optional, scoped to a key set/context, and compared case-sensitively.
+- JWKS must come from configured sources bound to trusted issuers; never fetch keys from arbitrary token-specified URLs.
+- Key selection must check issuer, `alg`, `kty`, `use`, `key_ops`, key properties, and token purpose.
+- When unable to identify a unique matching key, reject or apply only a tightly protocol-defined bounded candidate strategy.
+- Key rotation requires advance publication, an overlap period, and retiring old keys in line with token/ciphertext lifetimes.
+- JWKS caching needs rate-limited refreshes, unknown-`kid` handling, and emergency key revocation mechanisms.
 
-### Tài liệu chuẩn tham khảo
+### Standards References
 
-- [RFC 7515 — JSON Web Signature (JWS), mục 4.1.4](https://www.rfc-editor.org/rfc/rfc7515): `kid` trong JWS Header.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): `kid` và lựa chọn khóa trong JWE.
-- [RFC 7517 — JSON Web Key (JWK), mục 4.5 và 5](https://www.rfc-editor.org/rfc/rfc7517): `kid`, metadata khóa và JWK Set.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JOSE và yêu cầu về khóa.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): fingerprint chuẩn hóa của JWK, có thể dùng làm định danh theo quy ước.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh theo issuer, thuật toán, khóa và ngữ cảnh tin cậy.
+- [RFC 7515 — JSON Web Signature (JWS), Section 4.1.4](https://www.rfc-editor.org/rfc/rfc7515): `kid` in JWS Header.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): `kid` and key selection in JWE.
+- [RFC 7517 — JSON Web Key (JWK), Sections 4.5 and 5](https://www.rfc-editor.org/rfc/rfc7517): `kid`, key metadata, and JWK Sets.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and key requirements.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): standardized JWK fingerprint, usable as a convention-based identifier.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verification by issuer, algorithm, key, and trust context.

@@ -1,36 +1,36 @@
-# Token sau khi tenant membership thay đổi
+# Tokens After Tenant Membership Changes
 
-## 1. Vấn đề: token còn hợp lệ về mật mã nhưng quyền đã thay đổi
+## 1. The Problem: Cryptographically Valid Token, Changed Permissions
 
-Trong hệ thống multi-tenant, một người dùng có thể là thành viên của nhiều tenant với vai trò khác nhau. Ví dụ, người dùng `user-42` là `ADMIN` ở `tenant-A`, là `VIEWER` ở `tenant-B`, và không có tư cách thành viên ở `tenant-C`. Access token được phát hành tại một thời điểm thường chứa hoặc đại diện cho ngữ cảnh tenant và quyền đã được cấp tại thời điểm đó.
+In a multi-tenant system, a user can belong to multiple tenants with different roles. For example, user `user-42` is an `ADMIN` in `tenant-A`, a `VIEWER` in `tenant-B`, and has no membership in `tenant-C`. An access token issued at a point in time typically contains or represents the tenant context and permissions granted at that moment.
 
-Sau khi token được phát hành, quản trị viên có thể xóa người dùng khỏi tenant, hạ vai trò, khóa membership, chuyển người dùng sang nhóm khác hoặc xóa tenant. Chữ ký JWT vẫn có thể hợp lệ, `exp` vẫn ở tương lai và `iss` vẫn đáng tin cậy. Tuy vậy, quyền truy cập đã thay đổi. Nếu Resource Server chỉ xác minh chữ ký và đọc các claim cũ, người dùng có thể tiếp tục truy cập bằng quyền đã bị thu hồi cho tới khi token hết hạn.
+After the token is issued, an administrator may remove the user from the tenant, downgrade their role, suspend their membership, move them to a different group, or delete the tenant. The JWT signature may remain valid, `exp` may still be in the future, and `iss` remains trusted. Yet access rights have changed. If the Resource Server only verifies the signature and reads old claims, the user can keep using revoked permissions until the token expires.
 
-Đây là vấn đề **stale authorization**: bằng chứng token chưa hết hạn nhưng dữ liệu cấp quyền mà token phản ánh đã lỗi thời. Bài học này tập trung vào cách giữ quyền truy cập nhất quán sau thay đổi membership trong bối cảnh token security: JWT và opaque token, access token và refresh token, phát hành, xác minh, thu hồi, lưu trữ và chống tái sử dụng token.
+This is the **stale authorization** problem: the token credential has not expired, yet the authorization data it reflects is outdated. This lesson focuses on keeping access permissions consistent after membership changes in the context of token security: JWTs and opaque tokens, access tokens and refresh tokens, issuance, verification, revocation, caching, and preventing token reuse.
 
-Mục tiêu thiết kế là bảo đảm mọi yêu cầu được đánh giá theo membership hiện hành hoặc theo một giới hạn trễ đã được chấp nhận rõ ràng. Việc phát hành token mới, refresh token hay exchange token đều phải áp dụng lại chính sách tenant đang có hiệu lực.
+The design goal is to ensure every request is evaluated against current membership or within an explicitly accepted latency bound. Issuing new tokens, refreshing tokens, or exchanging tokens must all re-evaluate current tenant policies.
 
-## 2. Phân biệt các loại thay đổi membership
+## 2. Distinguishing Types of Membership Changes
 
-Không phải mọi thay đổi đều có cùng mức độ rủi ro. Cần xác định sự kiện nào làm giảm quyền, sự kiện nào cấp thêm quyền và phạm vi token/session cần xử lý.
+Not every change carries the same risk level. Distinguish events that reduce permissions from events that grant additional permissions, as well as the scope of tokens/sessions affected.
 
-| Thay đổi | Rủi ro nếu token cũ tiếp tục được chấp nhận | Hành vi mong muốn |
+| Change | Risk if Old Token Continues to Be Accepted | Desired Behavior |
 | --- | --- | --- |
-| Xóa user khỏi tenant | User tiếp tục đọc hoặc ghi dữ liệu tenant sau khi bị loại | Từ chối mọi yêu cầu thuộc tenant đó ngay theo SLA thu hồi đã cam kết. |
-| Hạ vai trò `ADMIN` xuống `VIEWER` | Token cũ còn claim `ADMIN`, cho phép thao tác quản trị | Quyền quản trị bị vô hiệu; chỉ quyền đọc còn được phép nếu membership hiện tại cho phép. |
-| Khóa hoặc đình chỉ membership | Tài khoản bị khóa ở tenant nhưng token cũ vẫn hoạt động | Từ chối toàn bộ truy cập theo membership bị khóa. |
-| Chuyển nhóm hoặc thay đổi permission set | Claim role/group cũ không còn phản ánh chính sách | Tính quyền lại từ membership và policy hiện tại. |
-| Thêm user vào tenant | Token cũ chưa có membership mới | Không tự động cấp quyền mới dựa trên dữ liệu client gửi; phát hành token mới hoặc kiểm tra membership hiện tại theo thiết kế. |
-| Nâng vai trò | Token cũ có thể chưa chứa quyền mới | Không cần làm token cũ mạnh hơn; cấp quyền mới qua lần cấp token hoặc đánh giá policy có kiểm soát. |
-| Xóa hoặc đóng tenant | Token cũ vẫn trỏ tới tenant đã ngừng hoạt động | Từ chối yêu cầu và xử lý dữ liệu theo chính sách vòng đời tenant. |
+| User removed from tenant | User keeps reading or writing tenant data after removal | Reject all requests for that tenant promptly within the committed revocation SLA. |
+| Role downgraded from `ADMIN` to `VIEWER` | Old token still carries `ADMIN` claim, permitting admin actions | Admin privileges disabled; only read rights remain if current membership allows. |
+| Membership locked or suspended | Account locked in tenant while old token still works | Deny all access under the suspended membership. |
+| Group transfer or permission set change | Old role/group claims no longer reflect policy | Recompute permissions from current membership and policy. |
+| User added to tenant | Old token lacks the new membership | Never grant new permissions based on client-sent data; issue a new token or check live membership per design. |
+| Role upgraded | Old token may lack new permissions | No need to make old tokens stronger; grant new permissions via token re-issuance or controlled policy evaluation. |
+| Tenant deleted or closed | Old token still points to a defunct tenant | Reject requests and handle data per tenant lifecycle policy. |
 
-Các thay đổi thu hồi quyền như xóa membership, khóa membership và hạ vai trò thường cần lan truyền nhanh hơn thay đổi cấp quyền. Tuy nhiên, cả hai loại đều phải có quy tắc rõ ràng. Đặc biệt, hệ thống không được xem `tenant_id` xuất hiện trong request là bằng chứng rằng người dùng thuộc tenant đó.
+Permission-revoking changes such as membership removal, suspension, and role downgrades generally require faster propagation than permission grants. Still, both categories need clear rules. In particular, the system must never treat `tenant_id` appearing in a request as proof that the user belongs to that tenant.
 
-## 3. Vì sao kiểm tra chữ ký JWT chưa đủ?
+## 3. Why Verifying the JWT Signature Is Not Enough
 
-JWT có chữ ký giúp Resource Server kiểm tra token có được issuer đáng tin cậy phát hành và nội dung có bị sửa đổi hay không. Nó không chứng minh rằng dữ liệu membership bên ngoài token vẫn còn đúng ở thời điểm request.
+A signed JWT lets the Resource Server verify that the token was issued by a trusted issuer and was not tampered with. It does not prove that external membership data remains accurate at request time.
 
-Giả sử lúc 09:00 issuer phát hành JWT:
+Suppose at 09:00 the issuer mints a JWT:
 
 ```json
 {
@@ -46,21 +46,21 @@ Giả sử lúc 09:00 issuer phát hành JWT:
 }
 ```
 
-Lúc 09:10, quản trị viên hạ vai trò của `user-42` từ `ADMIN` xuống `VIEWER`. JWT trên vẫn có chữ ký hợp lệ và chỉ hết hạn lúc 10:00. Nếu API chỉ kiểm tra `roles` trong JWT, user vẫn có thể gọi `members.manage` trong gần 50 phút tiếp theo.
+At 09:10, an administrator downgrades `user-42` from `ADMIN` to `VIEWER`. The JWT above still has a valid signature and does not expire until 10:00. If the API checks only `roles` inside the JWT, the user can keep calling `members.manage` for nearly 50 more minutes.
 
-Các claim như `iat`, `exp`, `jti`, `tenant_id` và `roles` có vai trò khác nhau:
+Claims such as `iat`, `exp`, `jti`, `tenant_id`, and `roles` serve distinct roles:
 
-- `iat` cho biết thời điểm token được phát hành; nó không tự thông báo một membership đã thay đổi sau đó.
-- `exp` giới hạn tuổi thọ token; rút ngắn thời hạn làm giảm cửa sổ rủi ro nhưng không bảo đảm thu hồi tức thời.
-- `jti` định danh một token và có thể hỗ trợ denylist hoặc điều tra; bản thân claim này không phải trạng thái thu hồi.
-- `tenant_id` ràng buộc token với ngữ cảnh tenant theo quy ước issuer; nó không thay thế kiểm tra membership và quyền trên tài nguyên.
-- `roles`/`scope` là dữ liệu ủy quyền được chụp tại thời điểm phát hành; chúng có thể cũ đi khi membership hoặc policy thay đổi.
+- `iat` states when the token was issued; it does not signal subsequent membership changes.
+- `exp` bounds token lifetime; shortening it narrows the risk window but does not guarantee instant revocation.
+- `jti` identifies a token and can support denylists or investigations; the claim itself is not a revocation status.
+- `tenant_id` binds the token to a tenant context per issuer convention; it does not replace membership and resource permission checks.
+- `roles`/`scope` represent authorization data captured as a snapshot at issuance time; they become stale when membership or policy changes.
 
-Opaque access token cũng có thể trở nên lỗi thời nếu Resource Server cache kết quả introspection quá lâu. Khác biệt chủ yếu là opaque token thường cần hỏi Authorization Server hoặc một dịch vụ xác minh trạng thái để lấy thông tin token, trong khi JWT thường được xác minh cục bộ. Vì vậy, khả năng thu hồi phụ thuộc vào đường kiểm tra trạng thái và chính sách cache, không chỉ phụ thuộc định dạng token.
+Opaque access tokens can also become stale if Resource Servers cache introspection results for too long. The main difference is that opaque tokens normally query an Authorization Server or status service for token info, whereas JWTs are often verified locally. Thus, revocation responsiveness depends on the status-checking path and cache policy, not merely on the token format.
 
-## 4. Thiết kế token gắn với một tenant
+## 4. Designing Tokens Bound to One Tenant
 
-Một lựa chọn dễ kiểm soát là phát hành access token theo **một tenant context cụ thể**. Ví dụ, user có thể nhận một token cho `tenant-A` và một token khác cho `tenant-B`, mỗi token có audience và quyền phù hợp với API đích.
+An easily controlled option is issuing access tokens per **specific tenant context**. For instance, a user can receive one token for `tenant-A` and another for `tenant-B`, each with the audience and permissions appropriate for the target API.
 
 ```json
 {
@@ -77,59 +77,59 @@ Một lựa chọn dễ kiểm soát là phát hành access token theo **một t
 }
 ```
 
-Các claim `tenant_id`, `membership_id` và `membership_version` trong ví dụ là quy ước ứng dụng, không phải claim bắt buộc do OAuth 2.0 quy định. Issuer phải tạo chúng từ dữ liệu đã xác minh. Client không được tự sửa claim hoặc gửi một `membership_version` khác để yêu cầu quyền cao hơn.
+`tenant_id`, `membership_id`, and `membership_version` in this example are application conventions, not mandatory claims defined by OAuth 2.0. The issuer must populate them from verified data. Clients must never alter claims or submit a different `membership_version` to obtain higher privileges.
 
-Khi nhận request, API cần kiểm tra ít nhất:
+When receiving a request, the API must verify at least:
 
-1. Chữ ký hoặc trạng thái token, `iss`, `aud`, `exp`, `nbf` (nếu có) và loại token được phép.
-2. Tenant context của token khớp tenant mà endpoint/tài nguyên đang xử lý.
-3. Membership hiện tại vẫn tồn tại và đang hoạt động, hoặc phiên bản membership trong token vẫn là phiên bản hiện hành theo cơ chế kiểm tra đã chọn.
-4. Scope/role cho phép hành động đang gọi.
-5. Người dùng có quyền trên **đối tượng cụ thể** trong tenant đó, chẳng hạn đơn hàng thuộc tenant và nằm trong phạm vi người dùng được xem.
+1. Signature or token status, `iss`, `aud`, `exp`, `nbf` (if present), and permitted token type.
+2. Token tenant context matches the tenant handled by the endpoint/resource.
+3. Current membership still exists and is active, or the membership version in the token remains the current version per the chosen verification mechanism.
+4. Scope/role allows the invoked action.
+5. The user has permissions on the **specific object** within that tenant, e.g., an order belonging to the tenant and within the user's visible scope.
 
-Nếu một token chứa danh sách nhiều tenant, mỗi lần truy cập vẫn phải xác định tenant context rõ ràng và kiểm tra quyền cho tenant đang thao tác. Danh sách tenant trong claim không có nghĩa người dùng được phép truy cập mọi bản ghi của tất cả tenant đó. Token đơn tenant thường giúp giảm nhầm lẫn giữa context, scope và audience, đồng thời giới hạn tác động khi một token bị lộ.
+If a token carries a list of multiple tenants, each access must still establish an explicit tenant context and verify permissions for the active tenant. A tenant list in a claim does not mean the user may access every record across all listed tenants. Single-tenant tokens generally reduce confusion among context, scope, and audience while limiting exposure if a token is leaked.
 
-## 5. Các chiến lược xử lý token sau membership change
+## 5. Strategies for Handling Tokens After Membership Changes
 
-Không có một kỹ thuật duy nhất phù hợp mọi hệ thống. Có thể kết hợp các chiến lược dưới đây theo mức độ nhạy cảm của API, yêu cầu độ sẵn sàng và SLA thu hồi.
+No single technique fits every system. Combine the strategies below based on API sensitivity, availability requirements, and revocation SLA.
 
-### 5.1. Access token ngắn hạn
+### 5.1. Short-Lived Access Tokens
 
-Phát hành access token có thời hạn ngắn, ví dụ 5 phút, để giới hạn khoảng thời gian một JWT cũ có thể được chấp nhận nếu API chỉ xác minh cục bộ. Khi token hết hạn, client phải xin token mới; Authorization Server đọc membership hiện tại và chỉ cấp quyền còn hợp lệ.
+Issue access tokens with short lifetimes, such as 5 minutes, to bound how long an old JWT can be accepted if APIs verify locally. When the token expires, the client requests a new one; the Authorization Server reads current membership and issues only valid permissions.
 
-Ưu điểm là đơn giản, giảm phụ thuộc truy vấn trạng thái trên mỗi request và phù hợp với API có mức rủi ro vừa phải. Giới hạn là thay đổi membership vẫn có thể chưa có hiệu lực cho đến khi token cũ hết hạn. Thời hạn ngắn không thay thế quy trình thu hồi cho thao tác nhạy cảm như quản trị tenant, xuất dữ liệu hoặc thay đổi billing.
+The benefit is simplicity, fewer status queries per request, and suitability for moderate-risk APIs. The limitation is that membership changes may not take effect until the old token expires. Short lifetimes do not replace revocation workflows for sensitive actions like tenant administration, data exports, or billing changes.
 
-### 5.2. Opaque token và introspection
+### 5.2. Opaque Tokens and Introspection
 
-Với opaque token, Resource Server gọi introspection endpoint của Authorization Server (theo RFC 7662) hoặc một dịch vụ trạng thái tương đương. Kết quả có thể cho biết token còn active hay không và các thuộc tính cần cho authorization.
+With opaque tokens, the Resource Server calls the Authorization Server's introspection endpoint (per RFC 7662) or an equivalent status service. The response indicates whether the token is active along with attributes needed for authorization.
 
-Khi membership thay đổi, hệ thống có thể đánh dấu token/session liên quan không còn active. API sẽ từ chối token ở lần introspection tiếp theo. Cần đặt timeout và cache TTL phù hợp: cache 10 phút có nghĩa thay đổi có thể chậm được nhận biết tới gần 10 phút, tùy thời điểm cache và cơ chế invalidation.
+When membership changes, the system can mark associated tokens/sessions inactive. The API rejects the token on the next introspection call. Set timeouts and cache TTLs appropriately: a 10-minute cache means changes may take nearly 10 minutes to take effect, depending on cache timing and invalidation mechanisms.
 
-Không nên cache `active=true` lâu hơn SLA thu hồi. Với thao tác rủi ro cao, có thể kiểm tra trực tiếp hoặc dùng cache có cơ chế invalidation đáng tin cậy. Nếu introspection không truy cập được, quyết định fail-open hay fail-closed phải được quy định theo mức độ nhạy cảm; thao tác quản trị thường nên từ chối khi không thể xác minh trạng thái cần thiết.
+Never cache `active=true` longer than the revocation SLA. For high-risk actions, check live or use caches with reliable invalidation. If introspection is unreachable, fail-open vs. fail-closed behavior must be defined by sensitivity; administrative actions should typically deny when required status cannot be verified.
 
-### 5.3. Membership version / authorization version
+### 5.3. Membership Version / Authorization Version
 
-Mỗi quan hệ user-tenant có một số phiên bản tăng đơn điệu. Khi membership bị xóa, khóa, đổi vai trò hoặc permission set thay đổi, hệ thống tăng version. Token chứa version tại thời điểm cấp. Resource Server so sánh version trong token với version hiện tại của membership.
+Each user-tenant relationship has a monotonically increasing version number. When membership is removed, locked, has its role changed, or its permission set modified, the system increments the version. Tokens carry the version at issuance time. The Resource Server compares the token's version with the membership's current version.
 
 ```text
-Membership hiện tại trong DB:
+Current membership in DB:
   user_id = user-42
   tenant_id = tenant-A
   status = ACTIVE
   role = VIEWER
   version = 13
 
-Token được cấp trước thay đổi:
+Token issued prior to change:
   sub = user-42
   tenant_id = tenant-A
   role = ADMIN
   membership_version = 12
 
-So sánh: 12 != 13  -> token không còn phản ánh membership hiện tại.
-Kết quả: từ chối token cũ hoặc yêu cầu cấp token mới.
+Comparison: 12 != 13  -> token no longer reflects current membership.
+Result: deny old token or require a new token.
 ```
 
-Mã giả Java:
+Java pseudocode:
 
 ```java
 AuthorizationDecision authorize(Request request, VerifiedAccessToken token) {
@@ -152,47 +152,47 @@ AuthorizationDecision authorize(Request request, VerifiedAccessToken token) {
 }
 ```
 
-Đây là mã giả thể hiện ý tưởng, không phải API có sẵn của Spring Security. Trong triển khai thực tế cần xử lý membership không tồn tại, lỗi kho dữ liệu, cache, consistency và quyền trên tài nguyên. Nếu membership version đã đổi, hệ thống có thể yêu cầu client refresh hoặc thực hiện lại authorization flow; không được tự động chấp nhận claim cũ chỉ vì chữ ký token hợp lệ.
+This pseudocode illustrates the concept, not a built-in Spring Security API. Production implementations must handle missing memberships, data-store errors, caching, consistency, and resource permissions. If the membership version has changed, the system can ask the client to refresh or re-run the authorization flow; never accept stale claims merely because the token signature is valid.
 
-Version nên được quản lý theo đúng phạm vi. Một `membership_version` cho cặp `(user_id, tenant_id)` cho phép thu hồi quyền ở một tenant mà không buộc user đăng xuất khỏi tất cả tenant khác. Một `user_token_version` toàn cục có thể hữu ích khi khóa toàn bộ tài khoản hoặc thu hồi tất cả phiên, nhưng phạm vi ảnh hưởng rộng hơn.
+Versions should be scoped appropriately. A `membership_version` for `(user_id, tenant_id)` revokes permissions in one tenant without forcing the user out of all other tenants. A global `user_token_version` helps when locking an entire account or revoking all sessions, though its blast radius is broader.
 
-### 5.4. Denylist theo `jti` hoặc session
+### 5.4. Denylist by `jti` or Session
 
-Issuer có thể ghi nhận token/session cần thu hồi và Resource Server tra cứu denylist theo `jti`, session ID hoặc một định danh nội bộ. Cách này hữu ích khi cần thu hồi một số token cụ thể mà không thay đổi khóa ký.
+The issuer can record revoked tokens/sessions, and Resource Servers check a denylist by `jti`, session ID, or an internal identifier. This helps when revoking specific tokens without rotating signing keys.
 
-Phải giới hạn thời gian lưu mục denylist đến khi token tương ứng hết hạn, chống tăng trưởng vô hạn và bảo vệ kho denylist. Nếu API chỉ xác minh JWT cục bộ mà không tra denylist hoặc nhận sự kiện invalidation, việc ghi `jti` vào database không tự làm token bị vô hiệu.
+Bound the retention of denylist entries to the corresponding token's expiration to prevent unbounded growth and protect the denylist store. If an API only verifies JWTs locally without checking the denylist or receiving invalidation events, writing `jti` to a database does not invalidate the token by itself.
 
-### 5.5. Event-driven cache invalidation
+### 5.5. Event-Driven Cache Invalidation
 
-Khi transaction thay đổi membership được commit, hệ thống phát sự kiện như `TenantMembershipChanged` chứa định danh user, tenant, version mới và loại thay đổi. Resource Server, token service và cache authorization nhận sự kiện để xóa hoặc cập nhật dữ liệu đã cache.
+When a membership-change transaction commits, the system emits an event such as `TenantMembershipChanged` containing user ID, tenant ID, new version, and change type. Resource Servers, token services, and authorization caches consume the event to evict or update cached entries.
 
-Sự kiện nên được phát qua transactional outbox hoặc cơ chế tương đương để tránh trường hợp DB đã đổi nhưng sự kiện bị mất. Consumer phải idempotent, xử lý sự kiện trùng lặp và đến sai thứ tự bằng cách chỉ áp dụng version mới hơn. Cần có cơ chế retry, dead-letter, giám sát độ trễ và đối soát định kỳ.
+Events should be published via a transactional outbox or equivalent mechanism so DB updates are not committed without emitting the event. Consumers must be idempotent, handling duplicates and out-of-order delivery by applying only newer versions. Implement retries, dead-letter queues, latency monitoring, and periodic reconciliation.
 
-Event invalidation giúp giảm truy vấn đồng bộ trên mỗi request nhưng vẫn có một cửa sổ trễ khi sự kiện đang truyền. Với endpoint nhạy cảm, có thể kết hợp cache invalidation với kiểm tra version trực tiếp hoặc introspection.
+Event invalidation reduces synchronous per-request queries while leaving a small propagation window while events are in flight. For sensitive endpoints, combine cache invalidation with live version checks or introspection.
 
-## 6. Refresh token và token exchange phải đọc membership hiện tại
+## 6. Refresh Tokens and Token Exchange Must Read Current Membership
 
-Thu hồi access token không đủ nếu refresh token cũ vẫn có thể xin một access token mới chứa quyền đã bị gỡ. Tương tự, token exchange không được biến claims cũ thành token mới có thời hạn dài hơn mà không kiểm tra membership.
+Revoking access tokens is insufficient if old refresh tokens can still request new access tokens carrying removed permissions. Likewise, token exchange must never turn stale claims into a fresh, longer-lived token without checking membership.
 
-### Refresh token
+### Refresh Tokens
 
-Khi client gửi refresh token, Authorization Server cần:
+When a client presents a refresh token, the Authorization Server must:
 
-- Xác minh refresh token còn hiệu lực, thuộc đúng client/session và chưa bị thu hồi.
-- Kiểm tra trạng thái membership hiện tại của user trong tenant tương ứng.
-- Tính lại scope/role từ policy hiện hành, không copy nguyên quyền từ access token cũ.
-- Nếu membership bị xóa hoặc khóa, từ chối refresh và thu hồi refresh token hoặc token family liên quan theo thiết kế.
-- Nếu membership chỉ bị hạ quyền, phát hành access token mới với quyền đã giảm; không tiếp tục duy trì scope cũ.
+- Verify the refresh token is valid, belongs to the right client/session, and has not been revoked.
+- Check the user's current membership status in the corresponding tenant.
+- Recompute scopes/roles from current policy rather than copying permissions from the old access token.
+- If membership was deleted or suspended, reject the refresh and revoke the refresh token or associated token family per design.
+- If membership was downgraded, issue a new access token with the reduced permissions; never preserve old scopes.
 
-Refresh token rotation và phát hiện reuse giúp hạn chế việc sử dụng lại refresh token đã bị đánh cắp. Khi có sự kiện membership change, có thể thu hồi refresh token family của tenant bị ảnh hưởng hoặc toàn bộ session nếu chính sách yêu cầu. Không nên nhầm việc thu hồi refresh token với việc access token đã phát hành lập tức mất hiệu lực; hai loại token có vòng đời và cơ chế kiểm tra khác nhau.
+Refresh token rotation and reuse detection limit abuse of stolen refresh tokens. Upon a membership change event, you can revoke the affected tenant's refresh token family or the entire session if required by policy. Do not confuse revoking a refresh token with immediately invalidating previously issued access tokens; the two token types have distinct lifecycles and verification paths.
 
-### Token exchange
+### Token Exchange
 
-Nếu Service A đổi token nguồn lấy token cho API của tenant, STS phải kiểm tra membership hiện tại và quyền ủy quyền của actor tại thời điểm exchange. Token nguồn còn hợp lệ về chữ ký không có nghĩa quyền tenant trong token đó vẫn còn hiệu lực. Token đích phải có audience, tenant và scope cụ thể, cùng thời hạn phù hợp. Không cho phép client tự gửi `tenant_id`, role hoặc actor để ghi đè thông tin đã được xác minh.
+If Service A exchanges a source token for a token targeting a tenant API, the STS must check current membership and actor delegation rights at exchange time. A valid signature on the source token does not mean the tenant permissions inside it remain valid. The target token must carry specific audience, tenant, and scopes, along with an appropriate lifetime. Never let clients submit `tenant_id`, role, or actor parameters to override verified information.
 
-## 7. Luồng xử lý membership change
+## 7. Membership Change Handling Flow
 
-Ví dụ user bị hạ quyền trong `tenant-A`. Dữ liệu membership và version được cập nhật trong transaction; sau khi commit, sự kiện được phát để các thành phần liên quan thu hồi cache hoặc session. Những request tiếp theo bị chặn bởi version check, introspection hoặc cơ chế trạng thái tương đương.
+Suppose a user is downgraded in `tenant-A`. Membership data and version are updated in a transaction; after commit, an event is emitted so related components invalidate caches or sessions. Subsequent requests are blocked by version checks, introspection, or equivalent state mechanisms.
 
 ```mermaid
 sequenceDiagram
@@ -203,24 +203,24 @@ sequenceDiagram
     participant Cache as Authorization Cache
     participant RS as Resource Server
     participant User as Client / User
-    Admin->>API: Hạ ADMIN xuống VIEWER
-    API->>DB: Update role, status và tăng version
-    DB-->>API: Commit thành công
-    API->>Bus: TenantMembershipChanged(version mới)
+    Admin->>API: Downgrade ADMIN to VIEWER
+    API->>DB: Update role, status, and increment version
+    DB-->>API: Commit succeeded
+    API->>Bus: TenantMembershipChanged(new version)
     Bus-->>Cache: Invalidate membership/token state
-    User->>RS: Gọi API bằng access token version cũ
-    RS->>Cache: Đọc membership/version hiện tại
-    Cache-->>RS: Version mới hơn token
-    RS-->>User: 401/403 theo chính sách xác minh
+    User->>RS: Call API with old-version access token
+    RS->>Cache: Read current membership/version
+    Cache-->>RS: Version newer than token
+    RS-->>User: 401/403 per verification policy
 ```
 
-Sơ đồ minh họa một cách triển khai. Nếu cache chưa nhận event, version check trực tiếp hoặc introspection vẫn cần bảo đảm SLA đã cam kết. Mã HTTP cụ thể tùy hợp đồng API: `401 Unauthorized` thường phù hợp khi credential/token không còn được chấp nhận; `403 Forbidden` phù hợp khi token còn hợp lệ nhưng chủ thể không còn quyền thực hiện hành động. Không nên tiết lộ chi tiết nội bộ của membership trong thông báo lỗi.
+The diagram illustrates one implementation pattern. If the cache has not yet received the event, live version checks or introspection must still uphold the committed SLA. Specific HTTP status codes depend on the API contract: `401 Unauthorized` generally fits when credentials/tokens are no longer accepted; `403 Forbidden` fits when the token remains valid but the subject no longer holds permission for the action. Never expose internal membership details in error messages.
 
-## 8. Cô lập tenant ở Resource Server
+## 8. Isolating Tenants at the Resource Server
 
-Ngay cả khi token đã được kiểm tra trạng thái membership, API vẫn phải áp dụng tenant isolation tại tầng dữ liệu. Một lỗi phổ biến là kiểm tra user có membership ở `tenant-A` nhưng truy vấn bản ghi theo `order_id` mà quên thêm điều kiện tenant. Kẻ tấn công có thể thay ID để đọc dữ liệu tenant khác.
+Even after checking token membership status, the API must still enforce tenant isolation at the data layer. A common bug is checking that the user holds membership in `tenant-A`, then querying a record solely by `order_id` without a tenant filter. An attacker can swap IDs to read another tenant's data.
 
-Ví dụ truy vấn có tenant predicate:
+Example query with a tenant predicate:
 
 ```sql
 SELECT id, status, total
@@ -229,83 +229,83 @@ WHERE id = :order_id
   AND tenant_id = :verified_tenant_id;
 ```
 
-`verified_tenant_id` phải đến từ tenant context đã được xác minh và authorization policy, không lấy trực tiếp từ query parameter/body. Với hệ quản trị hỗ trợ Row-Level Security, có thể áp dụng thêm chính sách ở database như một lớp phòng thủ. Khóa ngoại, unique constraint và quan hệ dữ liệu cũng cần xem xét tenant ID để tránh liên kết nhầm bản ghi giữa các tenant.
+`verified_tenant_id` must come from a verified tenant context and authorization policy, never directly from query parameters or request bodies. In database engines supporting Row-Level Security, add database policies as a defense-in-depth layer. Foreign keys, unique constraints, and data relations should also include tenant IDs to prevent accidentally linking records across tenants.
 
-Khi kiểm tra quyền trên object, phải xác minh cả:
+When checking object permissions, verify all of:
 
-- Token được phát hành cho đúng API (`aud`) và đúng tenant context.
-- Membership hiện tại đang active và có quyền cho action.
-- Bản ghi thực sự thuộc tenant đó.
-- Điều kiện theo ownership, nhóm, trạng thái hoặc phân loại dữ liệu được đáp ứng.
+- The token was issued for the right API (`aud`) and right tenant context.
+- Current membership is active and grants permission for the action.
+- The record truly belongs to that tenant.
+- Ownership, group, state, or data classification conditions are satisfied.
 
-Không sử dụng `tenant_id` đơn lẻ như một role. Biết tenant nào đang được chọn không chứng minh người dùng có quyền trong tenant đó.
+Never use `tenant_id` alone as a role. Knowing which tenant is selected does not prove the user has permissions inside that tenant.
 
-## 9. Các tình huống lỗi và quyết định vận hành
+## 9. Failure Modes and Operational Decisions
 
-| Tình huống | Cách xử lý đề xuất |
+| Scenario | Recommended Handling |
 | --- | --- |
-| Membership bị xóa nhưng JWT chưa hết hạn | Từ chối qua version check, denylist, introspection hoặc cơ chế thu hồi đã cam kết. |
-| Cache chưa nhận sự kiện thay đổi | Đo độ trễ; với hành động nhạy cảm, xác minh nguồn trạng thái đáng tin trước khi cho phép. |
-| Membership store không truy cập được | Quyết định fail-closed cho thao tác nhạy cảm; không tự coi token cũ là còn quyền. |
-| Refresh token được dùng sau khi membership bị khóa | Từ chối refresh, thu hồi family/session theo policy và ghi nhận sự kiện bảo mật. |
-| User bị hạ role nhưng token cũ còn scope quản trị | So sánh version hoặc kiểm tra policy hiện tại; không dựa vào scope cũ. |
-| User đổi tenant đang hoạt động | Xác minh membership ở tenant mới và cấp token context mới; không sửa tenant claim phía client. |
-| Sự kiện invalidation bị lặp hoặc đến sai thứ tự | Consumer idempotent, dùng version đơn điệu và bỏ qua event cũ. |
-| Tenant bị đóng trong lúc request đang chạy | Kiểm tra trạng thái tenant tại ranh giới xử lý quan trọng; xác định rõ cách xử lý transaction đang thực thi. |
+| Membership removed while JWT unexpired | Deny via version check, denylist, introspection, or committed revocation mechanism. |
+| Cache has not received change event | Measure latency; for sensitive actions, check an authoritative state source before allowing. |
+| Membership store unreachable | Fail closed for sensitive operations; never assume old tokens remain authorized. |
+| Refresh token used after membership locked | Reject refresh, revoke family/session per policy, and log a security event. |
+| User role downgraded while old token retains admin scope | Compare versions or check current policy; never rely on old scopes. |
+| User switches active tenant | Verify membership in the new tenant and issue a new context token; never modify tenant claims client-side. |
+| Invalidation events duplicated or out of order | Idempotent consumers, monotonic versions, ignore older events. |
+| Tenant closed while request in flight | Check tenant status at critical processing boundaries; define behavior for active transactions. |
 
-Thiết kế cần xác định **revocation latency**: khoảng thời gian tối đa từ lúc membership change được commit đến lúc mọi API có liên quan từ chối token cũ. Ví dụ, SLA 30 giây phải được hỗ trợ bởi TTL cache, event delivery, retry và kiểm tra trạng thái phù hợp; không thể chỉ tuyên bố “JWT bị thu hồi ngay” nếu API không có đường kiểm tra trạng thái trực tuyến.
+Design must specify **revocation latency**: the maximum time from committing a membership change until every relevant API rejects old tokens. For example, a 30-second SLA must be backed by matching cache TTLs, event delivery, retries, and status checks; you cannot simply claim "JWTs are revoked immediately" if APIs lack a live status-check path.
 
-## 10. Kiểm thử sau tenant membership change
+## 10. Testing After Tenant Membership Changes
 
-Các bài kiểm thử nên xác minh hành động thực tế ở API, không chỉ so sánh nội dung claim.
+Tests should verify actual API behavior, not merely compare claim contents.
 
-| Kịch bản kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Result |
 | --- | --- |
-| Cấp token `ADMIN`, sau đó hạ membership xuống `VIEWER` | Token cũ không thể thực hiện thao tác quản trị sau SLA thu hồi. |
-| Xóa membership trong khi JWT vẫn còn hạn | Request tới tenant đó bị từ chối theo SLA. |
-| Khóa membership nhưng refresh token vẫn còn hạn | Refresh bị từ chối; không phát hành access token mới cho membership đã khóa. |
-| User có membership ở A nhưng gửi `tenant_id=B` trong body | Không truy cập được dữ liệu B nếu không có membership và quyền tương ứng. |
-| User có quyền ở A và B, nhưng chỉ membership A thay đổi | Token/session của A bị xử lý theo policy; B vẫn hoạt động nếu không bị ảnh hưởng. |
-| Sự kiện invalidation bị gửi hai lần | Cache và consumer không tạo trạng thái sai hoặc lùi version. |
-| Sự kiện version 12 đến sau version 13 | Không ghi đè trạng thái mới bằng version cũ. |
-| Introspection hoặc membership store timeout | Hành vi đúng với fail-open/fail-closed policy đã phê duyệt; không âm thầm bỏ qua kiểm tra. |
-| Token đúng tenant nhưng order thuộc tenant khác | Resource Server từ chối truy cập object. |
-| Tenant bị đóng hoặc user bị đình chỉ | Không thể tiếp tục dùng access token/refresh token để vượt qua trạng thái mới. |
+| Issue `ADMIN` token, then downgrade membership to `VIEWER` | Old token cannot perform admin actions after the revocation SLA. |
+| Remove membership while JWT is still unexpired | Requests to that tenant are denied within SLA. |
+| Lock membership while refresh token is unexpired | Refresh denied; no new access token issued for locked membership. |
+| User has membership in A, sends `tenant_id=B` in body | Cannot access B's data without matching membership and permissions. |
+| User has permissions in A and B, only A's membership changes | A's tokens/sessions handled per policy; B remains unaffected. |
+| Invalidation event delivered twice | Cache and consumer do not corrupt state or roll back versions. |
+| Event for version 12 arrives after version 13 | Newer state is not overwritten by older version. |
+| Introspection or membership store timeout | Matches approved fail-open/fail-closed policy; never silently skips checks. |
+| Token has right tenant, order belongs to another tenant | Resource Server denies object access. |
+| Tenant closed or user suspended | Cannot continue using access/refresh tokens to bypass the new state. |
 
-Kiểm thử tích hợp cần đo thời gian từ commit membership change đến khi request bị từ chối ở từng Resource Server. Nên kiểm tra cả cache nóng, cache lạnh, consumer bị dừng, event retry, sự kiện trùng lặp và tình huống kho trạng thái tạm thời mất kết nối.
+Integration tests should measure elapsed time from committing a membership change until requests are denied at each Resource Server. Test warm caches, cold caches, stopped consumers, event retries, duplicate events, and temporary loss of connectivity to the state store.
 
-## 11. Ghi log và giám sát
+## 11. Logging and Monitoring
 
-Ghi nhận các sự kiện có thể phục vụ kiểm toán và điều tra:
+Record events useful for auditing and investigations:
 
-- User/subject tham chiếu và tenant ID đã được xác minh.
-- Membership ID, version cũ/mới và loại thay đổi (removed, suspended, role_changed, permissions_changed).
-- Thời điểm commit, thời điểm phát event và thời điểm các consumer xác nhận invalidation.
-- Token/session family bị thu hồi theo định danh nội bộ; không ghi token thô.
-- Quyết định authorization, lý do từ chối ở mức mã lỗi an toàn và Resource Server đã xử lý.
+- Reference user/subject and verified tenant ID.
+- Membership ID, old/new versions, and change type (removed, suspended, role_changed, permissions_changed).
+- Commit timestamp, event emission timestamp, and consumer invalidation acknowledgments.
+- Revoked token/session families by internal identifier; never log raw tokens.
+- Authorization decisions, denial reasons as safe error codes, and handling Resource Server.
 
-Các chỉ số hữu ích gồm revocation latency p50/p95/p99, độ trễ consumer, số cache invalidation thất bại, số refresh bị từ chối do membership, số token stale bị phát hiện và số lần fallback sang kiểm tra trực tiếp. Cảnh báo khi độ trễ vượt SLA, event bị kẹt trong dead-letter queue hoặc một user liên tục thử truy cập tenant sau khi bị xóa membership.
+Useful metrics include p50/p95/p99 revocation latency, consumer lag, failed cache invalidations, refreshes denied due to membership, stale tokens detected, and fallbacks to live checks. Alert when latency exceeds SLA, events pile up in dead-letter queues, or a user repeatedly attempts to access a tenant after membership removal.
 
-Không ghi access token, refresh token, client secret, private key hoặc toàn bộ claims nhạy cảm vào log. Nếu cần tương quan request, dùng `jti` hoặc định danh đã được bảo vệ và giới hạn quyền truy cập log.
+Never log raw access tokens, refresh tokens, client secrets, private keys, or full sensitive claims. If request correlation is needed, use `jti` or protected identifiers and restrict access to logs.
 
-## 12. Checklist thiết kế
+## 12. Design Checklist
 
-- [ ] Token có tenant context rõ ràng; tenant được chọn không đến từ dữ liệu client chưa xác minh.
-- [ ] Issuer chỉ phát hành token dựa trên membership và policy đã kiểm tra.
-- [ ] Resource Server xác minh issuer, audience, thời hạn, loại token và chữ ký/trạng thái token.
-- [ ] Có chiến lược xử lý token stale sau remove, suspend, role downgrade và tenant closure.
-- [ ] Refresh token và token exchange luôn đánh giá lại membership hiện tại.
-- [ ] Cache TTL, event invalidation, retry và fail-open/fail-closed policy đáp ứng SLA thu hồi.
-- [ ] Quyền trên object và tenant predicate được kiểm tra tại Resource Server/data layer.
-- [ ] Có kiểm thử cho event trùng lặp, sai thứ tự, timeout, cache stale và nhiều tenant.
-- [ ] Log không chứa token hoặc bí mật; có chỉ số và cảnh báo revocation latency.
+- [ ] Tokens have an explicit tenant context; selected tenant never comes from unverified client inputs.
+- [ ] Issuer mints tokens strictly based on verified membership and policy.
+- [ ] Resource Server verifies issuer, audience, timestamps, token type, and signature/token status.
+- [ ] A strategy handles stale tokens after removal, suspension, role downgrade, and tenant closure.
+- [ ] Refresh tokens and token exchange always re-evaluate current membership.
+- [ ] Cache TTLs, event invalidation, retries, and fail-open/fail-closed policies meet the revocation SLA.
+- [ ] Object-level permissions and tenant predicates are enforced at the Resource Server/data layer.
+- [ ] Tests cover duplicate events, out-of-order events, timeouts, stale caches, and multiple tenants.
+- [ ] Logs contain no tokens or secrets; revocation latency metrics and alerts exist.
 
-**Điểm cốt lõi:** Membership là trạng thái ủy quyền có thể thay đổi sau khi token được phát hành. Token chỉ mang bằng chứng và ngữ cảnh tại thời điểm cấp; Resource Server phải có cách phát hiện trạng thái cũ theo SLA của hệ thống. Khi membership bị thu hồi hoặc thay đổi, mọi lần refresh, exchange và truy cập tài nguyên tiếp theo đều phải tuân theo chính sách tenant hiện hành.
+**Key takeaway:** Membership is authorization state that can change after a token is issued. A token only carries evidence and context from issuance time; Resource Servers must have a way to detect stale state within the system's SLA. When membership is revoked or modified, every subsequent refresh, exchange, and resource access must adhere to current tenant policy.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access token, refresh token và token endpoint. <https://www.rfc-editor.org/rfc/rfc6749>
-- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: endpoint thu hồi token và các lưu ý về lan truyền thu hồi. <https://www.rfc-editor.org/rfc/rfc7009>
-- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: cách Resource Server truy vấn trạng thái token. <https://www.rfc-editor.org/rfc/rfc7662>
-- IETF, **RFC 7519 — JSON Web Token (JWT)**: cấu trúc JWT và các registered claims như `iss`, `sub`, `aud`, `exp`, `iat`, `jti`. <https://www.rfc-editor.org/rfc/rfc7519>
-- IETF, **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: thực hành bảo mật hiện hành cho triển khai OAuth 2.0. <https://www.rfc-editor.org/rfc/rfc9700>
+- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: access tokens, refresh tokens, and the token endpoint. <https://www.rfc-editor.org/rfc/rfc6749>
+- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: token revocation endpoint and propagation considerations. <https://www.rfc-editor.org/rfc/rfc7009>
+- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: how Resource Servers query token status. <https://www.rfc-editor.org/rfc/rfc7662>
+- IETF, **RFC 7519 — JSON Web Token (JWT)**: JWT structure and registered claims such as `iss`, `sub`, `aud`, `exp`, `iat`, `jti`. <https://www.rfc-editor.org/rfc/rfc7519>
+- IETF, **RFC 9700 — Best Current Practice for OAuth 2.0 Security**: current security best practices for OAuth 2.0 deployments. <https://www.rfc-editor.org/rfc/rfc9700>

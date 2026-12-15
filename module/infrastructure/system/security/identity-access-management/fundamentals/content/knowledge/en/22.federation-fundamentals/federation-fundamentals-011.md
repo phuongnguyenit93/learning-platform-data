@@ -1,105 +1,105 @@
-# Attribute release
+# Attribute Release
 
-## 1. Không phải mọi thuộc tính đều nên đi cùng mỗi lần đăng nhập
+## 1. Not Every Attribute Should Travel with Every Sign-In
 
-Một công ty cho nhân viên đăng nhập vào cổng học tập của đối tác bằng tài khoản doanh nghiệp. Hệ thống danh tính của công ty có nhiều thông tin: tên, email, mã nhân viên, phòng ban, quản lý, nhóm nội bộ và trạng thái hợp đồng. Cổng học tập có thể chỉ cần nhận diện người học và biết họ có đủ điều kiện dùng dịch vụ hay không.
+A company lets employees sign in to a partner's learning portal using corporate accounts. The company's identity system holds extensive information: name, email, employee ID, department, manager, internal groups, and contract status. The learning portal may only need to identify the learner and know whether they are eligible to use the service.
 
-Nếu gửi toàn bộ hồ sơ và tất cả nhóm nội bộ mỗi lần đăng nhập, công ty đã chia sẻ nhiều hơn nhu cầu của ứng dụng. Thông tin dư thừa có thể bị lưu trong cơ sở dữ liệu, log hoặc hệ thống phân tích của đối tác, dù không phục vụ chức năng học tập.
+If the entire profile and all internal groups are sent on every sign-in, the company has shared more than the application needs. Excess information may be stored in the partner's database, logs, or analytics systems, even though it serves no learning function.
 
-**Attribute release** là việc lựa chọn và cho phép cung cấp các thuộc tính danh tính cho một bên nhận trong một ngữ cảnh federation xác định. Chính sách release trả lời những câu hỏi: gửi thuộc tính gì, về chủ thể nào, cho ứng dụng nào, với mục đích nào, theo điều kiện nào và từ nguồn dữ liệu nào.
+**Attribute release** is the selection and authorization of providing identity attributes to a receiving party within a defined federation context. A release policy answers: which attributes are sent, about which subject, to which application, for what purpose, under what conditions, and from which data source.
 
-Đây là một phần của quan hệ tin cậy giữa bên cung cấp danh tính và bên nhận. Nó không chỉ là đổi tên trường JSON hoặc thêm một mục vào assertion. Việc một hệ thống đang giữ một thuộc tính không có nghĩa mọi ứng dụng liên kết đều được nhận thuộc tính đó.
+This is part of the trust relationship between the identity provider and the receiving party. It is not merely renaming JSON fields or adding an entry to an assertion. Having an attribute stored in a system does not mean every federated application is permitted to receive that attribute.
 
-## 2. Ba hoạt động cần phân biệt
+## 2. Three Activities to Distinguish
 
-### 2.1. Thu thập và quản lý thuộc tính ở nguồn
+### 2.1. Collecting and Managing Attributes at the Source
 
-Tổ chức cần biết một thông tin được lấy từ đâu, ai có thể sửa, ý nghĩa là gì và được cập nhật khi nào. Ví dụ, tên hiển thị do người dùng tự sửa khác với trạng thái hợp đồng được hệ thống nhân sự quản lý.
+The organization must know where a piece of information comes from, who can modify it, what it means, and when it is updated. For example, a user-editable display name differs from contract status managed by the HR system.
 
-Thông tin có sẵn trong thư mục chỉ thể hiện khả năng lấy dữ liệu. Nó chưa quyết định được dữ liệu có được chia sẻ ra ngoài hay có đủ tin cậy để dùng vào phân quyền không.
+Information present in a directory only reflects data availability. It does not determine whether the data is permitted to be shared externally or trusted enough for authorization.
 
-### 2.2. Cho phép chia sẻ thuộc tính
+### 2.2. Authorizing Attribute Sharing
 
-Bên cung cấp danh tính áp dụng chính sách cho đúng ứng dụng và tenant. Có thể chỉ gửi một tập thuộc tính, biến đổi giá trị hoặc từ chối một phần yêu cầu không phù hợp.
+The identity provider applies policies for the exact application and tenant. It may send only a subset of attributes, transform values, or deny part of an inappropriate request.
 
-Một ứng dụng đối tác được tin để nhận diện nhân viên không mặc nhiên được nhận danh sách các nhóm quản trị của công ty. Cùng một người dùng có thể nhận được tập thuộc tính được chia sẻ khác nhau khi đăng nhập vào hai ứng dụng khác nhau.
+A partner application trusted to identify employees is not automatically permitted to receive the company's list of administrative groups. The same user may receive different sets of shared attributes when signing in to two different applications.
 
-### 2.3. Sử dụng thuộc tính ở bên nhận
+### 2.3. Consuming Attributes at the Receiving Party
 
-Bên nhận kiểm tra thông điệp, ánh xạ đúng chủ thể rồi sử dụng dữ liệu theo chính sách của mình. Nhận được một thuộc tính không đồng nghĩa được phép dùng nó cho mọi mục đích hoặc tự biến nó thành quyền có tác động cao.
+The receiving party verifies the message, maps the right subject, and then uses the data according to its own policies. Receiving an attribute does not mean being permitted to use it for every purpose or automatically turn it into high-impact privileges.
 
-| Hoạt động | Câu hỏi chính | Ví dụ |
+| Activity | Core Question | Example |
 |---|---|---|
-| Quản lý dữ liệu nguồn | Giá trị này đến từ đâu và có đúng không? | Trạng thái nhân viên được cập nhật từ nguồn có thẩm quyền |
-| Attribute release | Ứng dụng này được nhận phần thông tin nào? | Chỉ gửi định danh người học và điều kiện sử dụng cổng học tập |
-| Ánh xạ và phân quyền | Giá trị nhận được có ý nghĩa gì tại ứng dụng? | Cho phép chức năng học theo chính sách của cổng, không tự cấp quyền quản trị |
+| Source data management | Where does this value come from and is it accurate? | Employee status is updated from an authoritative source |
+| Attribute release | Which subset of information is this application permitted to receive? | Send only learner identifier and learning portal eligibility |
+| Mapping and authorization | What does the received value mean at the application? | Allow learning functions per portal policy; do not auto-grant admin rights |
 
-Ba hoạt động có thể nằm trong cùng một nền tảng nhưng vẫn cần trách nhiệm và kiểm soát riêng.
+The three activities may reside in the same platform yet still require separate accountability and controls.
 
-## 3. Xây dựng một hợp đồng thuộc tính
+## 3. Building an Attribute Contract
 
-Trước khi tích hợp, hai bên cần thống nhất đủ thông tin để tránh việc “có cùng tên trường nhưng hiểu khác nhau”. Một hợp đồng thuộc tính có thể mô tả:
+Before integrating, both parties must agree on enough details to avoid "same field name, different interpretation." An attribute contract may describe:
 
-- Tên thuộc tính và tên được truyền qua giao thức.
-- Ý nghĩa, kiểu dữ liệu, số lượng giá trị và phạm vi áp dụng.
-- Nguồn có thẩm quyền, bên được sửa và độ mới cần thiết.
-- Bên nhận được phép, tenant và mục đích sử dụng.
-- Thuộc tính bắt buộc hay tùy chọn đối với chức năng cụ thể.
-- Hành vi khi không có giá trị, bị từ chối chia sẻ hoặc dữ liệu không hợp lệ.
-- Chính sách lưu, cập nhật, chia sẻ tiếp và loại bỏ dữ liệu tại bên nhận.
+- Attribute name and the name transmitted over the protocol.
+- Semantics, data type, multiplicity, and scope of applicability.
+- Authoritative source, who may edit, and required freshness.
+- Permitted recipients, tenants, and usage purposes.
+- Whether the attribute is required or optional for specific functions.
+- Behavior when a value is missing, sharing is denied, or data is invalid.
+- Policies for storage, updates, onward sharing, and deletion at the receiving party.
 
-Ví dụ, `department` có thể là mã đơn vị hay tên hiển thị; `groups` có thể là toàn bộ membership hoặc chỉ là nhóm phục vụ ứng dụng đó. Một giá trị `active=true` có thể nói tài khoản nguồn chưa bị khóa, nhưng chưa chắc có nghĩa hợp đồng còn hiệu lực hoặc chủ thể được phép vào mọi tài nguyên.
+For example, `department` could be a unit code or a display name; `groups` could be all memberships or only groups serving that application. A value `active=true` may indicate the source account is not locked, yet does not necessarily mean the contract is active or the subject is permitted into all resources.
 
-Hợp đồng cần làm rõ các khác biệt này. Không nên để ứng dụng tự suy ra quyền từ một chuỗi có tên dễ hiểu nhưng ý nghĩa chưa được thỏa thuận.
+The contract must clarify these distinctions. Applications should not infer permissions from a friendly-sounding string whose semantics were never agreed upon.
 
-## 4. Chia sẻ tối thiểu theo từng bên nhận
+## 4. Minimal Sharing Per Receiving Party
 
-### 4.1. Dùng danh sách cho phép
+### 4.1. Using an Allowlist
 
-Một cách kiểm soát dễ hiểu là duy trì danh sách thuộc tính được phép chia sẻ cho từng quan hệ tích hợp. Thuộc tính mới được thêm ở nguồn không tự xuất hiện ở mọi ứng dụng.
+An easy-to-understand control is maintaining an allowlist of attributes permitted for sharing per integration relationship. New attributes added at the source do not automatically appear in every application.
 
-Danh sách cho phép nên gắn với định danh ứng dụng và tenant đã được xác minh, không chỉ với một tên hiển thị hoặc một tham số tùy ý do người gọi gửi lên. Yêu cầu rộng từ ứng dụng không tự mở rộng phạm vi được phép.
+The allowlist should bind to verified application and tenant identifiers, rather than just a display name or arbitrary parameter sent by the caller. A broad request from an application does not automatically expand the permitted scope.
 
-NIST SP 800-63C nhấn mạnh việc giới hạn dữ liệu trao đổi theo nhu cầu của hệ thống và thỏa thuận tin cậy. Khi áp dụng vào thiết kế, cần xác định cụ thể mục đích và tập thuộc tính cho từng bên nhận. [NIST SP 800-63C — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html).
+NIST SP 800-63C emphasizes limiting exchanged data according to system needs and trust agreements. When applying this to design, specifically define the purpose and attribute set for each receiving party. [NIST SP 800-63C — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html).
 
-### 4.2. Có thể gửi kết quả suy ra thay vì dữ liệu gốc
+### 4.2. Sending Derived Results Instead of Raw Data
 
-Nếu ứng dụng chỉ cần biết một người đủ điều kiện tham gia dịch vụ, nguồn có thể cung cấp một thuộc tính suy ra theo quy tắc đã thống nhất, thay vì gửi toàn bộ thông tin để ứng dụng tự tính.
+If an application only needs to know whether a person is eligible to participate in a service, the source can supply a derived attribute computed per agreed rules, rather than sending all underlying details for the application to compute itself.
 
-Ví dụ, cổng học tập nhận `trainingEligible=true` thay vì ngày bắt đầu hợp đồng, loại hợp đồng và danh sách đơn vị nội bộ. Tên này là thuộc tính minh họa do hai bên tự định nghĩa, không phải claim chuẩn dùng chung cho mọi giao thức.
+For example, the learning portal receives `trainingEligible=true` instead of contract start date, contract type, and internal unit list. This name is an illustrative attribute defined between the two parties, not a universal standard claim across all protocols.
 
-Thuộc tính suy ra vẫn cần nguồn, ý nghĩa và độ mới rõ ràng. Nó giảm lượng dữ liệu gốc được chia sẻ nhưng không tự trở thành một kết quả luôn đúng hoặc luôn được phép sử dụng.
+A derived attribute still requires clear provenance, semantics, and freshness. It reduces raw data shared, yet does not automatically become an always-accurate or always-authorized result.
 
-### 4.3. Định danh ổn định cũng là dữ liệu được chia sẻ
+### 4.3. Stable Identifiers Are Also Shared Data
 
-Một ứng dụng có thể cần định danh ổn định để nhận ra cùng một người qua nhiều phiên. Không vì vậy mà phải nhận mã nhân viên nội bộ hoặc một mã toàn cục dùng chung cho mọi đối tác.
+An application may need a stable identifier to recognize the same person across sessions. That does not mean it must receive an internal employee ID or a global ID shared across all partners.
 
-Có thể sử dụng cơ chế định danh theo phạm vi bên nhận nếu hệ thống và giao thức hỗ trợ, nhằm giảm khả năng đối chiếu cùng một người giữa các dịch vụ. Cách tạo và quản lý định danh phải theo cơ chế được thiết kế, không chỉ băm tùy tiện một giá trị dễ đoán.
+Recipient-scoped identifier mechanisms can be used if supported by systems and protocols, reducing the ability to correlate the same person across services. How identifiers are generated and managed must follow a designed mechanism, not merely ad-hoc hashing of a guessable value.
 
-Định danh có tính riêng theo phạm vi không tạo ra ẩn danh hoàn toàn. Nếu cùng lúc chia sẻ một email hoặc mã nội bộ giống nhau tới mọi dịch vụ, các bên vẫn có thể có tín hiệu để liên hệ dữ liệu của cùng chủ thể.
+Scoped identifiers do not create complete anonymity. If the exact same email or internal code is simultaneously shared with every service, parties still have signals to correlate data belonging to the same subject.
 
-## 5. Minh họa chính sách cho cổng học tập
+## 5. Illustrative Policy for a Learning Portal
 
-Giả sử cổng đối tác có mục đích đã thống nhất là nhận diện người học và cho phép sử dụng chương trình đào tạo dành cho nhân viên đủ điều kiện.
+Suppose the partner portal has an agreed purpose of identifying learners and granting access to training programs for eligible employees.
 
-| Thông tin ở nguồn | Quyết định chia sẻ minh họa | Lý do |
+| Information at Source | Illustrative Sharing Decision | Reason |
 |---|---|---|
-| Định danh chủ thể | Gửi định danh liên kết phù hợp với bên nhận | Nhận diện tài khoản đúng qua các phiên |
-| Tên hiển thị | Chỉ gửi nếu chức năng giao diện cần và chính sách cho phép | Hiển thị tên người học |
-| Email công việc | Chỉ gửi khi có mục đích liên lạc được chấp nhận | Không mặc định cần cho mọi chức năng học |
-| Mã nhân viên nội bộ | Không gửi trong hợp đồng ví dụ này | Không cần để cổng nhận diện người học |
-| Thông tin lương | Không gửi | Không phục vụ mục đích đã xác định |
-| Toàn bộ nhóm nội bộ | Không gửi | Dễ lộ cấu trúc và quyền không liên quan |
-| Điều kiện tham gia đào tạo | Gửi kết quả suy ra có ý nghĩa rõ ràng | Đủ cho ứng dụng đánh giá điều kiện dịch vụ |
+| Subject identifier | Send federated identifier scoped appropriately for recipient | Identify the right account across sessions |
+| Display name | Send only if UI features need it and policy permits | Display learner's name |
+| Work email | Send only when an accepted contact purpose exists | Not needed by default for all learning functions |
+| Internal employee ID | Do not send in this example contract | Not needed for the portal to identify learners |
+| Salary details | Do not send | Does not serve the defined purpose |
+| All internal groups | Do not send | Easily leaks unrelated structure and permissions |
+| Training eligibility | Send derived result with clear semantics | Sufficient for the application to evaluate service eligibility |
 
-Một mô hình chính sách khái niệm có thể viết như sau:
+A conceptual policy model can be written as follows:
 
 ```yaml
 policyId: training-partner-release-example
 recipient:
   client: training-partner-example
   tenant: tenant-A
-purpose: Nhận diện người học và kiểm tra điều kiện dùng dịch vụ
+purpose: Identify learners and check service eligibility
 businessAttributes:
   allow:
     - displayName
@@ -111,121 +111,121 @@ missingEligibility:
   action: DENY_PROTECTED_TRAINING_ACCESS
 ```
 
-Đây là mô hình diễn giải chính sách, không phải schema cấu hình của một sản phẩm. Các trường định danh và bảo vệ bắt buộc của giao thức được xử lý riêng; ví dụ không có nghĩa assertion hay token thực tế chỉ gồm các trường nghiệp vụ liệt kê ở đây.
+This is a model illustrating policy, not a product configuration schema. Mandatory protocol identification and protection fields are handled separately; the example does not imply real assertions or tokens contain only the business fields listed here.
 
-`denyByDefault` yêu cầu những thuộc tính nghiệp vụ ngoài danh sách không tự được gửi. Nó không thay thế việc xác minh người nhận, kiểm tra điều kiện nguồn hay bảo vệ thông điệp.
+`denyByDefault` requires that business attributes outside the list are not sent automatically. It does not replace verifying the recipient, checking source conditions, or protecting the message.
 
-Nếu sau đó cổng muốn nhận thêm email để gửi thông báo, hai bên phải xem xét mục đích, phạm vi và chính sách rồi cập nhật hợp đồng có kiểm soát. Việc ứng dụng thêm một tham số yêu cầu email không tự thay thế quyết định đó.
+If the portal later wants to receive email as well to send notifications, both parties must review purpose, scope, and policy, and then update the contract under control. The application adding a parameter requesting email does not override that decision.
 
-## 6. Attribute release trong SAML và OIDC
+## 6. Attribute Release in SAML and OIDC
 
 ### 6.1. SAML
 
-SAML có `AttributeStatement` để biểu diễn các thuộc tính và giá trị trong assertion. Cấu trúc giao thức cho biết cách truyền dữ liệu; chính sách tích hợp quyết định tập thuộc tính thực sự được cung cấp cho một SP. [OASIS SAML 2.0 Core — AttributeStatement](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+SAML has `AttributeStatement` to represent attributes and values in an assertion. The protocol structure specifies how data is conveyed; integration policy decides which attribute set is actually supplied to an SP. [OASIS SAML 2.0 Core — AttributeStatement](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Việc đổi tên thuộc tính từ thư mục sang tên bên nhận mong đợi là ánh xạ. Nó không tự trả lời ứng dụng có được nhận dữ liệu hay không. Tương tự, khai báo nhu cầu thuộc tính trong cấu hình tích hợp không phải giấy phép để lấy mọi giá trị từ nguồn.
+Renaming an attribute from the directory to the name expected by the receiving party is mapping. It does not answer whether the application is permitted to receive the data. Similarly, declaring attribute needs in integration configuration is not a license to pull every value from the source.
 
 ### 6.2. OpenID Connect
 
-OIDC cho phép yêu cầu các nhóm claim bằng scope như `profile`, `email`. Yêu cầu không bảo đảm mọi claim đều được trả về. Thuộc tính có thể được cung cấp qua UserInfo tùy luồng và yêu cầu; không mặc định mọi claim hồ sơ nằm trong ID Token. [OIDC — Requesting Claims using Scope Values](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims).
+OIDC allows requesting claim groups via scopes such as `profile` and `email`. Requesting does not guarantee all claims are returned. Attributes may be supplied via UserInfo depending on flow and requests; do not assume all profile claims live inside the ID Token. [OIDC — Requesting Claims using Scope Values](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims).
 
-Khi dùng UserInfo, RP phải kiểm tra `sub` trong kết quả khớp chính xác với `sub` của ID Token trước khi sử dụng các giá trị đó. Đây là kiểm tra gắn dữ liệu với đúng chủ thể, không thay thế các kiểm tra giao thức khác. [OIDC — Successful UserInfo Response](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse).
+When using UserInfo, the RP must verify that `sub` in the result exactly matches `sub` of the ID Token before using those values. This checks that the data binds to the right subject, and does not replace other protocol checks. [OIDC — Successful UserInfo Response](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse).
 
-Trong thiết kế ứng dụng, nên tách việc yêu cầu dữ liệu, nhận dữ liệu và sử dụng dữ liệu. Một scope được gửi đi không phải bằng chứng rằng ứng dụng đã nhận đủ thông tin, và một claim hiện diện không tự quyết định toàn bộ quyền cục bộ.
+In application design, separate requesting data, receiving data, and using data. A sent scope is not proof the application received complete information, and a present claim does not decide all local permissions on its own.
 
-## 7. Quy trình ra quyết định chia sẻ
+## 7. Sharing Decision Workflow
 
-Sơ đồ sau mô tả trách nhiệm về dữ liệu ở mức khái niệm. Nó không thay thế trình tự thông điệp của một giao thức cụ thể:
+The following diagram depicts data responsibilities at a conceptual level. It does not replace the message sequence of a specific protocol:
 
 ```mermaid
 flowchart TD
-    A[Xác định chủ thể, ứng dụng và tenant] --> B[Đọc chính sách chia sẻ phù hợp]
-    B --> C[Đánh giá nhu cầu và thuộc tính được phép]
-    C --> D[Đọc dữ liệu từ nguồn có thẩm quyền]
-    D --> E[Kiểm tra, lọc và biến đổi giá trị]
-    E --> F[Áp dụng quyết định chia sẻ của người dùng nếu quy trình yêu cầu]
-    F --> G[Tạo kết quả theo giao thức và đúng bên nhận]
-    G --> H[Bên nhận kiểm tra và ánh xạ dữ liệu]
-    H --> I[Áp dụng chính sách ứng dụng]
+    A[Identify subject, application, and tenant] --> B[Read appropriate sharing policy]
+    B --> C[Evaluate requested and permitted attributes]
+    C --> D[Read data from authoritative source]
+    D --> E[Validate, filter, and transform values]
+    E --> F[Apply user sharing decision if workflow requires]
+    F --> G[Generate result per protocol and right recipient]
+    G --> H[Recipient verifies and maps data]
+    H --> I[Apply application policy]
 ```
 
-Quy trình cần xử lý cả dữ liệu không có, chưa chắc chắn hoặc quá cũ. Không nên bỏ qua lỗi nguồn bằng cách gửi một giá trị có vẻ hợp lệ nhưng thực tế chỉ là mặc định do người tích hợp tự đặt.
+The workflow must also handle missing, uncertain, or stale data. Source errors should not be bypassed by sending a seemingly valid value that is actually just a default hardcoded by an integrator.
 
-Các quy tắc có thể được áp dụng vào thời điểm đăng nhập hoặc lúc ứng dụng gọi API thuộc tính theo cơ chế được cho phép. Mỗi đường cung cấp dữ liệu đều cần chính sách tương ứng; lọc assertion nhưng để một API trả toàn bộ hồ sơ vẫn có thể làm hỏng mục tiêu giới hạn chia sẻ.
+Rules may be enforced at sign-in time or when the application calls an attribute API via an allowed mechanism. Every data-delivery path needs a matching policy; filtering assertions while leaving an API returning full profiles can still defeat sharing minimization goals.
 
-## 8. Vai trò của thông báo và sự đồng ý
+## 8. Role of Notice and Consent
 
-Người dùng cần có cách hiểu thông tin nào được chia sẻ với bên nào trong mô hình áp dụng. Tùy thỏa thuận và quy trình, quyết định release có thể do tổ chức quản lý hoặc có bước người dùng quyết định tại thời điểm sử dụng.
+Users need a way to understand which information is shared with whom under the applied model. Depending on agreements and workflows, release decisions may be organization-managed or include a user decision step at usage time.
 
-Một màn hình đồng ý không nên được hiểu là cho phép ứng dụng yêu cầu mọi dữ liệu. Chính sách nguồn, phạm vi đã thỏa thuận và quyền của bên nhận vẫn giới hạn điều có thể chia sẻ. Ngược lại, không có màn hình hỏi lại mỗi lần không có nghĩa dữ liệu đang được gửi mà không có chính sách nào.
+A consent screen should not be treated as authorizing an application to request any data. Source policies, agreed scopes, and recipient entitlements still bound what can be shared. Conversely, not prompting every time does not mean data is sent without any policy.
 
-Cần phân biệt thuộc tính bắt buộc cho chức năng với thuộc tính tùy chọn. Nếu người dùng từ chối tên hiển thị tùy chọn, ứng dụng có thể dùng giao diện chung. Nếu thiếu thuộc tính cần để kiểm tra quyền vào một khu vực bảo vệ, ứng dụng phải xử lý theo chính sách cho chức năng đó, không tự coi người dùng đã thỏa điều kiện.
+Distinguish attributes mandatory for functionality from optional attributes. If a user declines an optional display name, the application can use a generic UI label. If an attribute needed to verify access to a protected area is missing, the application must handle it per policy for that function rather than assuming the user meets the condition.
 
-Khi hệ thống ghi nhớ quyết định chia sẻ, thay đổi mục đích hoặc tập thuộc tính cần được xử lý theo quy trình tương ứng. Một quyết định cũ cho tập dữ liệu nhỏ không nên tự biến thành chấp nhận một tập dữ liệu lớn hơn.
+When a system remembers sharing decisions, changes in purpose or attribute sets must go through corresponding workflows. An old decision for a small dataset must not automatically turn into acceptance of a larger dataset.
 
-## 9. Chất lượng dữ liệu và độ tin cậy của thuộc tính
+## 9. Data Quality and Attribute Trustworthiness
 
-### 9.1. Chữ ký hợp lệ không làm mọi giá trị thành dữ liệu có thẩm quyền
+### 9.1. A Valid Signature Does Not Make Every Value Authoritative
 
-Một thông điệp được bảo vệ đúng có thể cho biết nó đến từ nguồn đã được chấp nhận và không bị sửa theo cơ chế kiểm tra. Điều đó chưa đủ để xác nhận mọi thuộc tính đều được kiểm chứng theo cùng một mức.
+A properly protected message can indicate it came from an accepted source and was not altered under the verification mechanism. That is insufficient to confirm every attribute was verified to the same level.
 
-Ví dụ, nếu người dùng tự sửa trường hồ sơ mang tên `department`, ứng dụng không nên dùng trường đó làm căn cứ duy nhất để cấp quyền đọc dữ liệu của một bộ phận nhạy cảm. Cần biết nguồn nào quản lý thuộc tính, ai có thể sửa và nguồn được tin để phát biểu điều gì.
+For example, if users can self-edit a profile field named `department`, the application should not use that field as the sole basis to grant read access to a sensitive department's data. One must know which source manages an attribute, who can edit it, and what a source is trusted to assert.
 
-Đặc biệt, một thuộc tính từ đối tác mang giá trị `role=admin` không tự cấp quyền quản trị ở bên nhận. Việc ánh xạ phải có chính sách rõ ràng theo bên phát hành, tenant, ý nghĩa thuộc tính và phạm vi tài nguyên.
+In particular, a partner attribute carrying `role=admin` does not automatically grant admin privileges at the receiving party. Mapping requires clear policies by issuer, tenant, attribute semantics, and resource scope.
 
-### 9.2. Thiếu, rỗng và sai không phải một trạng thái
+### 9.2. Missing, Empty, and False Are Not the Same State
 
-Thuộc tính không được gửi có thể do không được yêu cầu, không được phép chia sẻ, nguồn không có dữ liệu hoặc lỗi xử lý. Nó không mặc nhiên tương đương giá trị `false` theo nghiệp vụ.
+An unsent attribute might be due to not being requested, not permitted to be shared, missing data at the source, or processing errors. It does not automatically equate to a business value of `false`.
 
-Ứng dụng cần phân biệt dữ liệu chưa biết với giá trị phủ định khi ra quyết định. Với một điều kiện bắt buộc, chưa đủ bằng chứng có thể dẫn tới từ chối thao tác hoặc yêu cầu bổ sung; không tự gán giá trị có lợi để người dùng đi tiếp.
+The application must distinguish unknown data from a negative value when making decisions. For a mandatory condition, insufficient evidence may result in denying the operation or requesting additional verification; do not assign a favorable value just to let the user proceed.
 
-Cũng cần thống nhất kiểu dữ liệu và số lượng giá trị. Chuỗi `"false"`, boolean `false`, danh sách rỗng và một trường bị bỏ qua không nên được xử lý bằng cùng một phép kiểm tra chuỗi tùy tiện.
+Data types and value multiplicity must also be aligned. The string `"false"`, boolean `false`, an empty list, and an omitted field should not be handled by the same ad-hoc string check.
 
-### 9.3. Thuộc tính có thể thay đổi sau khi được gửi
+### 9.3. Attributes Can Change After Being Sent
 
-Một giá trị đúng lúc đăng nhập có thể không còn đúng khi người dùng chuyển nhóm hoặc kết thúc hợp đồng. Bản sao ở ứng dụng không tự cập nhật chỉ vì nguồn đã thay đổi.
+A value accurate at sign-in time may no longer hold when a user switches groups or ends a contract. The application's copy does not automatically update merely because the source changed.
 
-Cần xác định thời hạn cache, cơ chế đồng bộ hoặc đánh giá lại phù hợp với rủi ro. Với thuộc tính tham gia phân quyền, độ trễ cập nhật có thể trở thành độ trễ thu hồi. Không nên coi một giá trị lưu từ lần đăng nhập đầu là căn cứ vĩnh viễn.
+Cache lifetimes, synchronization mechanisms, or re-evaluation schedules appropriate to risk must be defined. For attributes involved in authorization, update latency can become revocation latency. A value saved from the initial sign-in should not be treated as permanent grounds.
 
-## 10. Giới hạn chia sẻ phải bao phủ cả vòng đời dữ liệu
+## 10. Sharing Limits Must Cover the Entire Data Lifecycle
 
-### 10.1. Bảo vệ truyền và giới hạn bên nhận
+### 10.1. Protecting Transit and Limiting Recipients
 
-Thông điệp cần được bảo vệ và kiểm tra theo giao thức. Bên nhận phải xác minh nguồn, bên nhận dự kiến và ngữ cảnh trước khi dùng thuộc tính. Không dùng một phản hồi cho ứng dụng khác chỉ vì tên trường giống nhau.
+Messages must be protected and verified per protocol. The receiving party must verify source, intended recipient, and context before using attributes. Do not reuse a response for another application merely because field names match.
 
-Ký thông điệp và mã hóa nội dung giải quyết các mục tiêu khác nhau. Dữ liệu có chữ ký vẫn có thể bị người có quyền đọc thông điệp nhìn thấy. Cần xem xét các điểm dữ liệu đi qua, khả năng lộ qua trình duyệt, hệ thống trung gian và kênh truyền thực tế.
+Signing messages and encrypting contents address different goals. Signed data can still be viewed by anyone with access to read the message. Consider every point data traverses, potential exposure via browsers, intermediaries, and actual transport channels.
 
-### 10.2. Kiểm soát sau khi bên nhận có dữ liệu
+### 10.2. Controls After the Receiving Party Holds the Data
 
-Không thể thu hồi một bản sao đã được gửi chỉ bằng cách bỏ thuộc tính khỏi các thông điệp sau. Bên nhận cần chính sách cập nhật, lưu giữ và loại bỏ dữ liệu phù hợp với mục đích đã thống nhất.
+An already-sent copy cannot be recalled merely by omitting the attribute from subsequent messages. The receiving party needs update, retention, and deletion policies aligned with the agreed purpose.
 
-Một broker hoặc cổng liên kết có thể nhận dữ liệu từ nguồn rồi phát hành thông tin mới cho ứng dụng. Mỗi chặng cần biết bên nào phát biểu giá trị, đã biến đổi gì và bên nhận nào được phép dùng. Broker không nên tự mở rộng dữ liệu tới mọi ứng dụng phía sau chỉ vì đã nhận được nó ở phía trước.
+A broker or federation gateway may receive data from a source and then issue new information to applications. Each hop must know which party asserted the value, what transformations occurred, and which recipients are authorized to consume it. A broker should not automatically expand data to all downstream applications merely because it received it upstream.
 
-### 10.3. Nhật ký cũng là nơi có thể chia sẻ quá mức
+### 10.3. Logs Are Also a Place Where Oversharing Can Happen
 
-Không nên ghi toàn bộ assertion, ID Token, access token hoặc hồ sơ người dùng vào log để kiểm tra việc ánh xạ. Nhật ký có thể chỉ cần mã tương quan, ứng dụng nhận, phiên bản chính sách, tên thuộc tính được phép hoặc bị loại và mã lý do.
+Do not write full assertions, ID Tokens, access tokens, or user profiles into logs just to inspect mapping behavior. Logs may only need correlation IDs, receiving application, policy version, allowed or filtered attribute names, and reason codes.
 
-Ngay cả tên thuộc tính hoặc mã chủ thể cũng có thể nhạy cảm trong một số ngữ cảnh. Cần kiểm soát quyền xem log và chỉ giữ những thông tin cần thiết cho điều tra, vận hành và giải trình theo chính sách của hệ thống.
+Even attribute names or subject IDs can be sensitive in certain contexts. Access to logs must be controlled, retaining only information required for investigation, operations, and accountability per system policy.
 
-## 11. Những tình huống cần kiểm chứng trong tích hợp
+## 11. Scenarios to Verify in Integration
 
-| Tình huống | Hành vi mong muốn trong mô hình ví dụ |
+| Scenario | Desired Behavior in the Example Model |
 |---|---|
-| Cổng học tập yêu cầu thêm toàn bộ nhóm | Không tự gửi dữ liệu ngoài hợp đồng được cho phép |
-| Một thuộc tính mới được thêm vào thư mục | Không tự xuất hiện ở mọi ứng dụng |
-| Hai tenant dùng cùng tên ứng dụng | Chính sách được chọn bằng định danh và ngữ cảnh tenant đúng |
-| Nguồn không trả được điều kiện tham gia | Không tự cho rằng chủ thể đủ điều kiện vào chức năng bảo vệ |
-| Tên hiển thị tùy chọn bị từ chối | Chức năng không phụ thuộc tên xử lý theo chính sách đã định |
-| Nhóm hoặc trạng thái công việc thay đổi | Bản sao và quyết định phụ thuộc được cập nhật theo cơ chế đã thiết kế |
-| Đối tác gửi giá trị vai trò đặc quyền | Không được nâng quyền nếu thiếu ánh xạ và thẩm quyền nguồn phù hợp |
-| Dữ liệu UserInfo thuộc chủ thể khác | Không được dùng để điền hồ sơ của phiên hiện tại |
-| Một thuộc tính bị bỏ khỏi lần đăng nhập mới | Không mặc định dữ liệu cũ đã bị xóa ở mọi nơi |
-| Bật chế độ xử lý lỗi | Không làm lộ toàn bộ credential hoặc hồ sơ vào log |
+| Learning portal requests all groups in addition | Do not automatically send data beyond the permitted contract |
+| A new attribute is added to the directory | Does not automatically appear in every application |
+| Two tenants share the same application name | Policy is selected using exact identifiers and tenant context |
+| Source fails to return eligibility condition | Do not automatically assume the subject qualifies for protected functions |
+| Optional display name is declined | Features not depending on the name behave per defined policy |
+| Group or employment status changes | Dependent copies and decisions are updated per designed mechanisms |
+| Partner sends a privileged role value | Do not elevate permissions lacking matching mapping and source authority |
+| UserInfo data belongs to another subject | Must not be used to populate the current session's profile |
+| An attribute is dropped from a new sign-in | Do not assume old data has been deleted everywhere |
+| Error-handling mode is enabled | Do not leak full credentials or profiles into logs |
 
-Các kiểm tra nên bao gồm kết quả không được gửi, không chỉ kiểm tra những trường gửi thành công. Một tích hợp hoạt động được về mặt đăng nhập vẫn có thể chia sẻ thừa dữ liệu nếu chỉ nhìn vào việc người dùng có vào ứng dụng hay không.
+Tests should include what must not be sent, not only checking fields that send successfully. An integration that works for sign-in can still overshare data if one looks only at whether the user gets into the application.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Points to Remember
 
-Attribute release kiểm soát phần thông tin danh tính đi qua ranh giới tin cậy tới từng bên nhận. Thiết kế cần bắt đầu từ mục đích sử dụng, nguồn có thẩm quyền và tập dữ liệu tối thiểu, rồi mới ánh xạ thành trường theo giao thức.
+Attribute release controls the subset of identity information crossing trust boundaries to each receiving party. Design must start from usage purpose, authoritative sources, and minimal dataset, before mapping into protocol fields.
 
-Yêu cầu của ứng dụng, sự hiện diện của thuộc tính ở nguồn và một thông điệp có chữ ký hợp lệ là các yếu tố khác nhau. Bên cung cấp quyết định điều được chia sẻ; bên nhận kiểm tra đúng chủ thể, ngữ cảnh và chính sách sử dụng. Thuộc tính tham gia phân quyền còn cần được đánh giá về độ mới và vòng đời để quyền truy cập không tiếp tục dựa trên dữ liệu đã hết căn cứ.
+Application requests, attribute presence at the source, and a validly signed message are distinct factors. The provider decides what is shared; the receiving party verifies the exact subject, context, and usage policy. Attributes participating in authorization must also be evaluated for freshness and lifecycle so access permissions do not continue relying on outdated grounds.

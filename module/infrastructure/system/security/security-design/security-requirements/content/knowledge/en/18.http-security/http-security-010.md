@@ -1,25 +1,25 @@
-# CSRF protection
+# CSRF Protection
 
-## 1. Request có danh tính hợp lệ chưa chứng minh ý định hợp lệ
+## 1. A request with valid identity does not prove valid intent
 
-Một người dùng đã đăng nhập có thể mở thêm một trang không đáng tin trong cùng trình duyệt. Trang đó tìm cách khiến trình duyệt gửi request tới ứng dụng mà người dùng đang có phiên. Nếu credential được trình duyệt tự đính kèm và server không kiểm tra đủ ngữ cảnh, request có thể được thực hiện dưới danh tính nạn nhân dù người đó không chủ định thực hiện thao tác.
+A logged-in user may open an untrusted page in the same browser. That page attempts to make the browser send a request to the application where the user holds a session. If credentials are automatically attached by the browser and the server does not verify sufficient context, the request may be executed under the victim's identity even though that user did not intend to perform the action.
 
-**Cross-Site Request Forgery**, viết tắt là **CSRF**, khai thác sự khác biệt giữa hai điều:
+**Cross-Site Request Forgery**, abbreviated as **CSRF**, exploits the difference between two things:
 
-- Request mang bằng chứng xác thực mà server chấp nhận.
-- Request xuất phát từ một luồng tương tác được ứng dụng cho phép.
+- A request carrying authentication evidence accepted by the server.
+- A request originating from an interaction flow permitted by the application.
 
-Bảo vệ CSRF giúp phân biệt hai điều này tại ranh giới request. Nó không thay thế xác thực, phân quyền hay kiểm tra nghiệp vụ.
+CSRF protection helps distinguish these two at the request boundary. It does not replace authentication, authorization, or business validation.
 
-Trong module yêu cầu bảo mật, mục tiêu cần được diễn đạt cụ thể:
+In the security requirements module, the objective must be expressed concretely:
 
-> Những thao tác có thể được gọi bằng credential trình duyệt tự gửi phải có cơ chế kiểm tra chống giả mạo phù hợp. Request không đáp ứng chính sách phải bị từ chối trước khi tạo tác dụng nghiệp vụ.
+> Operations callable with browser-auto-sent credentials must have an appropriate anti-forgery verification mechanism. Requests failing to meet policy must be rejected before creating business side effects.
 
-Để nghiệm thu, cần biết endpoint nào thuộc phạm vi, cơ chế nào được chọn, client hợp lệ lấy và gửi bằng chứng ra sao, cùng hành vi khi bằng chứng thiếu hoặc không hợp lệ.
+For acceptance, you need to know which endpoints are in scope, which mechanism is chosen, how legitimate clients obtain and send evidence, and behavior when evidence is missing or invalid.
 
-## 2. Tình huống minh họa
+## 2. Illustrative scenario
 
-Giả sử `https://account.example.test` cho phép đổi email qua một form và dùng session cookie để xác thực. Trong điều kiện cookie và môi trường trình duyệt cho phép credential được gửi ở ngữ cảnh đang xét, một request bị gây ra từ nơi khác có thể có hình dạng:
+Suppose `https://account.example.test` allows changing email via a form and uses a session cookie for authentication. Under cookie and browser environment conditions allowing credentials to be sent in the evaluated context, a request triggered from elsewhere can take the shape:
 
 ```http
 POST /api/profile/email HTTP/1.1
@@ -31,62 +31,62 @@ Content-Type: application/x-www-form-urlencoded
 email=unwanted-recipient%40example.test
 ```
 
-Tên miền, email và credential trong ví dụ đều là dữ liệu minh họa. Không được hiểu rằng cookie luôn được gửi trong mọi request cross-site; điều đó còn phụ thuộc chính sách cookie và trình duyệt.
+Domains, emails, and credentials in the example are all illustrative data. Do not assume cookies are always sent on every cross-site request; that also depends on cookie policies and browsers.
 
-Điểm cần phân tích là: nếu server chỉ kiểm tra session cookie rồi thay email, nó chưa có bằng chứng rằng thao tác đến từ luồng đổi email hợp lệ.
+The point to analyze is: if the server only checks the session cookie and updates the email, it has no evidence that the operation came from a legitimate email-change flow.
 
-Trang gây ra request không nhất thiết phải đọc được response. Nếu email đã đổi, tác dụng mong muốn của bên giả mạo có thể đã xảy ra. Vì vậy, việc JavaScript ở trang khác không đọc được body không đủ chứng minh thao tác được bảo vệ.
+The page triggering the request does not necessarily need to read the response. If the email changed, the forger's desired side effect has already occurred. Therefore, JavaScript on another page being unable to read the body does not prove the operation is protected.
 
-Với thao tác nhạy cảm như đổi email, hệ thống còn có thể cần xác thực lại hoặc xác nhận qua một kênh riêng. Đó là yêu cầu bổ sung theo rủi ro, không phải lý do để bỏ kiểm soát CSRF của request.
+For sensitive operations like changing email, the system may also need re-authentication or confirmation through a separate channel. That is an additional risk-based requirement, not a reason to omit request CSRF controls.
 
-## 3. Xác định phạm vi theo cách credential được gửi
+## 3. Determining scope by how credentials are sent
 
-Không nên quyết định bật hay tắt CSRF chỉ từ các nhãn “REST”, “JSON”, “JWT” hoặc “stateless”. Câu hỏi trực tiếp hơn là trình duyệt có thể tự mang quyền của người dùng vào request do một ngữ cảnh khác gây ra hay không.
+Do not decide whether to enable or disable CSRF solely from labels like "REST", "JSON", "JWT", or "stateless". The more direct question is whether browsers can automatically attach user authority to requests triggered by another context.
 
-[Tài liệu tổng quan CSRF của Spring Security](https://docs.spring.io/spring-security/reference/features/exploits/csrf.html) giải thích rằng ứng dụng stateless dùng cookie xác thực vẫn có thể chịu CSRF; HTTP authentication do trình duyệt tự gửi cũng cần được xét. Tài liệu này còn lưu ý login CSRF: nạn nhân có thể bị đưa vào một phiên thuộc tài khoản khác, nên không chỉ các endpoint đã đăng nhập mới cần phân tích.
+[Spring Security's CSRF overview documentation](https://docs.spring.io/spring-security/reference/features/exploits/csrf.html) explains that stateless apps using authentication cookies can still suffer CSRF; browser-auto-sent HTTP authentication must also be considered. This document also notes login CSRF: a victim can be placed into a session belonging to another account, so not only authenticated endpoints require analysis.
 
-Một inventory cho dự án có thể như sau:
+An inventory for the project can look like:
 
-| Luồng hoặc endpoint | Cách mang bằng chứng | Câu hỏi cần trả lời |
+| Flow or endpoint | How evidence is carried | Question to answer |
 | --- | --- | --- |
-| Form web dùng session | Cookie theo chính sách trình duyệt | Kiểm tra CSRF của form nằm ở đâu? |
-| API dùng JWT trong cookie | Cookie vẫn được tự gửi theo ngữ cảnh | Chính sách chống request giả mạo là gì? |
-| API chỉ nhận bearer token do ứng dụng tự gắn vào header | Không dựa vào cookie tự gửi cho đường truy cập đó | Có cookie fallback hoặc đường xác thực khác không? |
-| Endpoint refresh | Có thể dựa vào refresh cookie | Ai có thể gây request làm mới và response được công khai thế nào? |
-| Đăng nhập và đăng xuất | Tạo, đổi hoặc hủy ngữ cảnh phiên | Làm sao tránh thao tác bị ép từ một nơi không được phép? |
-| Webhook từ server đối tác | Chữ ký hoặc credential của tích hợp | Có cơ chế xác thực riêng, thay vì dùng phiên trình duyệt không? |
-| Endpoint chỉ dành cho SDK | Credential theo hợp đồng SDK | Có thực sự tách khỏi các đường dùng cookie của trình duyệt không? |
+| Web form using session | Cookies per browser policy | Where does form CSRF checking sit? |
+| API using JWT in cookies | Cookies are still auto-sent by context | What is the anti-forgery request policy? |
+| API accepting only bearer tokens manually attached in headers by the app | Does not rely on auto-sent cookies for that access path | Is there a cookie fallback or another auth path? |
+| Refresh endpoint | May rely on refresh cookies | Who can trigger refresh requests and how is the response exposed? |
+| Login and logout | Creates, switches, or destroys session context | How to prevent operations forced from unauthorized origins? |
+| Webhook from partner server | Integration signature or credentials | Is there a separate auth mechanism instead of browser sessions? |
+| SDK-only endpoint | Credentials per SDK contract | Is it genuinely isolated from browser cookie-using paths? |
 
-Các hàng không phải kết luận miễn trừ tự động. Chúng là đầu vào để xác định threat model và chính sách cho từng đường gọi.
+Rows are not automatic exemption conclusions. They are inputs for defining the threat model and policy for each call path.
 
-### Trường hợp API chỉ dùng Authorization header
+### Case of APIs using Authorization headers only
 
-Nếu một endpoint thực sự chỉ chấp nhận access token mà client hợp lệ chủ động gắn vào Authorization header, không có credential tự gửi thay thế, mô hình CSRF truyền thống khác với một endpoint nhận session cookie.
+If an endpoint genuinely accepts only access tokens that legitimate clients actively attach to the `Authorization` header, with no fallback auto-sent credentials, the traditional CSRF model differs from an endpoint accepting session cookies.
 
-Tuy nhiên, quyết định giới hạn phạm vi bảo vệ phải được chứng minh bằng những đường xác thực thực tế. Không được tắt toàn bộ bảo vệ cho ứng dụng chỉ vì một nhóm endpoint có tính chất này, trong khi login, refresh hoặc API khác vẫn dựa vào cookie.
+However, the decision to scope out protection must be proven by actual authentication paths. Do not disable protection application-wide just because one endpoint group has this property while login, refresh, or other APIs still rely on cookies.
 
-## 4. Origin và site là hai ranh giới khác nhau
+## 4. Origin and site are two different boundaries
 
-Origin phân biệt scheme, host và port. Site dùng trong chính sách cookie là một ranh giới khác, có xét scheme và domain đăng ký được theo quy tắc trình duyệt.
+Origin distinguishes scheme, host, and port. Site used in cookie policies is a different boundary, evaluating scheme and registrable domain per browser rules.
 
-Ví dụ thiết kế:
+Design examples:
 
-| Hai địa chỉ | Quan hệ cần lưu ý |
+| Two addresses | Relationship to note |
 | --- | --- |
-| `https://account.example.test` và chính địa chỉ đó | Cùng origin |
-| `https://account.example.test` và `https://files.example.test` | Khác origin nhưng có thể cùng site |
-| `https://account.example.test` và `https://account.example.test:8443` | Port khác tạo origin khác |
-| `https://account.example.test` và `https://untrusted.other.test` | Khác site trong ví dụ |
+| `https://account.example.test` and itself | Same origin |
+| `https://account.example.test` and `https://files.example.test` | Different origin yet potentially same site |
+| `https://account.example.test` and `https://account.example.test:8443` | Different port creates different origin |
+| `https://account.example.test` and `https://untrusted.other.test` | Cross-site in the example |
 
-Nếu một subdomain chứa nội dung người dùng hoặc do bên thứ ba quản lý, không nên tự coi mọi nguồn cùng site là đáng tin tương đương ứng dụng tài khoản.
+If a subdomain hosts user content or is third-party managed, do not assume every same-site source is as trustworthy as the account application.
 
-Trong ma trận yêu cầu, cần có một hàng dành cho **nguồn khác origin nhưng cùng site**. Nếu chỉ thử với một domain hoàn toàn khác, đội có thể bỏ sót rủi ro từ một nhánh domain mà SameSite không phân biệt theo cách mong muốn.
+In the requirements matrix, include a row for **cross-origin yet same-site sources**. If tests only use a completely different domain, the team may miss risks from a domain branch that SameSite does not isolate as desired.
 
-## 5. HTTP method phải phản ánh đúng tác dụng
+## 5. HTTP methods must reflect true side effects
 
-Trước khi chọn token hoặc header, cần loại bỏ những đường thay đổi trạng thái được ngụy trang thành truy cập đọc.
+Before picking tokens or headers, eliminate state-changing paths disguised as read accesses.
 
-Ví dụ thiết kế không phù hợp:
+Design to avoid:
 
 ```text
 GET /api/profile/delete?confirm=true
@@ -94,50 +94,50 @@ GET /api/session/logout
 GET /api/preferences/enable-sharing
 ```
 
-Một mục tiêu của dự án nên là: GET, HEAD và OPTIONS không thực hiện các thay đổi nghiệp vụ nhạy cảm như xóa tài khoản, đổi email hoặc thay quyền. Các tác dụng kỹ thuật phục vụ vận hành cần được phân biệt với thao tác nghiệp vụ mà người dùng phải chủ định thực hiện.
+A project objective should be: GET, HEAD, and OPTIONS do not perform sensitive business state transitions such as deleting accounts, changing emails, or altering permissions. Operational technical effects must be separated from business operations users must perform intentionally.
 
-Không dùng tên endpoint hoặc việc có một tham số `confirm=true` làm bằng chứng ý định. Một trang khác có thể tạo URL chứa chính tham số đó.
+Do not use endpoint names or a `confirm=true` parameter as proof of intent. Another page can construct a URL containing that exact parameter.
 
-Nếu framework hỗ trợ method override, alias hoặc route cũ, chính sách phải xét method và thao tác hiệu lực. Không để một request được kiểm tra như thao tác đọc nhưng sau đó lại được chuyển thành thao tác ghi.
+If frameworks support method override, aliases, or legacy routes, policy must examine effective methods and actions. Do not let a request checked as a read operation later turn into a write operation.
 
-Đăng xuất cũng nên được mô hình hóa như một thay đổi phiên có chủ đích, với phương thức và kiểm soát phù hợp, thay vì một liên kết GET được dùng như ngoại lệ vĩnh viễn.
+Logout should also be modeled as an intentional session change with appropriate methods and controls, rather than a GET link kept as a permanent exception.
 
-## 6. Các cơ chế token và thuộc tính cần bảo vệ
+## 6. Token mechanisms and properties to protect
 
-Hai pattern thường gặp là synchronizer token và signed double-submit cookie. Pattern đầu kiểm tra giá trị gắn với ngữ cảnh phiên ở server; pattern sau cần ràng buộc có kiểm chứng với phiên, không chỉ so sánh hai chuỗi tùy ý. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) ưu tiên cơ chế framework đã có, cảnh báo cookie injection với double-submit đơn giản và yêu cầu không dùng cookie tự gửi làm bằng chứng duy nhất.
+Two common patterns are synchronizer tokens and signed double-submit cookies. The first checks a value bound to session state on the server; the second requires verifiable binding to the session, not merely comparing two arbitrary strings. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) prefers built-in framework mechanisms, warns of cookie injection against naive double-submit, and requires not using auto-sent cookies as the sole evidence.
 
-Trong một thiết kế dùng token, hợp đồng của dự án cần chỉ rõ:
+In a token-based design, the project contract must specify:
 
-- Token được tạo bằng cơ chế ngẫu nhiên hoặc mật mã phù hợp của thành phần được chọn.
-- Token được ràng buộc với ngữ cảnh nào và được server kiểm tra bằng cách nào.
-- Client nhận token từ đâu, sau điều kiện truy cập nào.
-- Client trình token ở header hay trường form nào.
-- Token cũ được xử lý ra sao khi phiên thay đổi.
-- Có giới hạn kích thước, định dạng và hành vi lỗi thế nào.
+- Token is generated by an appropriate random or cryptographic mechanism of the chosen component.
+- What context the token is bound to and how the server verifies it.
+- Where clients obtain tokens, and under which access conditions.
+- In which header or form field clients present tokens.
+- How old tokens are handled when sessions change.
+- Size limits, format, and failure behavior.
 
-### Synchronizer token trong thiết kế phiên
+### Synchronizer token in session design
 
-Một thiết kế minh họa có thể lưu giá trị kiểm chứng ở phiên server và đưa giá trị dành cho client vào trang hoặc response bootstrap. Client gửi lại qua một vị trí được công bố khi thực hiện thao tác ghi.
+An illustrative design can store the verification value in the server session and place the client value in the page or bootstrap response. The client returns it via a published location when performing write actions.
 
-Điều cần nghiệm thu không chỉ là hai giá trị giống nhau. Hệ thống phải xác định đúng phiên cần kiểm tra, không nhận token của một phiên khác và không để giá trị do bên gọi tự chọn trở thành giá trị được kỳ vọng.
+What needs acceptance is not just two matching values. The system must identify the exact session to check, reject tokens from another session, and prevent caller-chosen values from becoming the expected value.
 
-Quy tắc nhiều tab, nút Back và request đồng thời cần được định nghĩa. Nếu dự án chọn token dùng một lần, nó phải thiết kế hành vi khi nhiều thao tác hợp lệ tranh chấp token. Không nên thêm cơ chế dùng một lần chỉ vì cho rằng mọi token CSRF đều phải là token chống phát lại cho từng nghiệp vụ.
+Rules for multiple tabs, the Back button, and concurrent requests must be defined. If a project chooses single-use tokens, it must design behavior when multiple valid operations contend for a token. Do not add single-use mechanics simply assuming all CSRF tokens must be per-operation anti-replay tokens.
 
-### Signed double-submit trong thiết kế không lưu token phiên riêng
+### Signed double-submit in designs without separate session token storage
 
-Nếu chọn pattern có chữ ký, dự án cần dùng implementation được kiểm chứng thay vì tự ghép một hàm băm từ email hoặc user ID. Hợp đồng phải giải thích dữ liệu nào làm ràng buộc phiên, cách quản lý khóa và cách xác minh giá trị được trình trong request.
+If choosing a signed pattern, the project must use a verified implementation rather than rolling a custom hash of email or user ID. The contract must explain what data binds the session, how keys are managed, and how request-presented values are verified.
 
-Không đưa session ID bí mật dạng rõ vào token công khai. Thông tin cần thiết để client gửi request không nên mở thêm một đường làm lộ bằng chứng xác thực.
+Do not place plaintext secret session IDs inside public tokens. Information clients need to send requests should not open a new path exposing authentication evidence.
 
-Tên “double-submit” không đủ để kết luận an toàn. Bằng chứng kiểm chứng phải bao gồm trường hợp cookie không đúng nguồn, token của phiên khác và dữ liệu bị thay đổi.
+The name "double-submit" is insufficient to conclude safety. Verification evidence must include wrong-origin cookie cases, tokens from another session, and tampered data.
 
-### Token không phải credential xác thực người dùng
+### Tokens are not user authentication credentials
 
-Một request có token CSRF hợp lệ vẫn cần xác thực, phân quyền và kiểm tra dữ liệu. Token không cấp quyền xem tài nguyên, không xác nhận số tiền hoặc địa chỉ nhận là đúng và không chặn người dùng tự động hóa các thao tác mà họ vốn được phép gọi.
+A request with a valid CSRF token still requires authentication, authorization, and data validation. Tokens do not grant permission to view resources, verify amounts or recipients are correct, or stop users from automating actions they are already allowed to call.
 
-## 7. Phân phối và bảo vệ token
+## 7. Token distribution and protection
 
-Giả sử dự án chọn endpoint bootstrap cùng origin:
+Suppose the project chooses a same-origin bootstrap endpoint:
 
 ```http
 GET /api/csrf HTTP/1.1
@@ -145,7 +145,7 @@ Host: account.example.test
 Accept: application/json
 ```
 
-Một response minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -155,46 +155,46 @@ Cache-Control: no-store
 {"token":"<csrf-token-placeholder>"}
 ```
 
-Đây là một hợp đồng giả định cho ví dụ, không phải endpoint mặc định bắt buộc của mọi framework.
+This is a hypothetical contract for the example, not a mandatory default endpoint for every framework.
 
-Yêu cầu liên quan cần bao gồm:
+Related requirements must include:
 
-1. Giá trị trả về thuộc đúng ngữ cảnh client đang sử dụng.
-2. Response không bị cache dùng chung và phát lại sai người.
-3. Không cho origin không tin cậy đọc token bằng một cấu hình chia sẻ response quá rộng.
-4. Không đặt token trong query string, đường dẫn hoặc link có thể đi vào lịch sử và log ngoài dự kiến.
-5. Không ghi nguyên token hoặc session cookie vào log để chẩn đoán.
-6. Nếu nhúng token vào HTML, sử dụng cơ chế mã hóa đầu ra đúng ngữ cảnh.
+1. Returned values belong to the exact client context in use.
+2. Responses are not placed in shared caches and replayed to the wrong user.
+3. Untrusted origins cannot read tokens via overly broad response-sharing configurations.
+4. Do not place tokens in query strings, paths, or links that can enter browser history and unexpected logs.
+5. Do not log raw tokens or session cookies for diagnostics.
+6. If embedding tokens in HTML, use context-appropriate output encoding.
 
-Trong một mô hình cookie-to-header, cookie chứa giá trị mà JavaScript cần đọc có thể có chính sách khác cookie xác thực. Không được vì nhu cầu đọc token mà bỏ HttpOnly của session cookie.
+In a cookie-to-header model, a cookie holding a value JavaScript needs to read may have a different policy than the authentication cookie. Never drop `HttpOnly` on the session cookie just to read a token.
 
-Cũng không nên cài token như header mặc định cho mọi request mạng của trang. Chỉ gắn nó vào các URL và thao tác thuộc phạm vi tin cậy đã định. Một thư viện dùng chung gửi token cho dịch vụ bên ngoài có thể làm mất ranh giới bảo vệ mà thiết kế ban đầu giả định.
+Also avoid configuring the token as a default header for all network requests on the page. Attach it only to URLs and actions within the defined trust scope. A shared library sending the token to external services can break the protection boundaries assumed by the initial design.
 
-## 8. SameSite là một lớp chính sách cookie
+## 8. SameSite is a cookie policy layer
 
-Theo [MDN về Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie), SameSite điều khiển việc gửi cookie theo ngữ cảnh site: Strict chặt hơn, Lax có trường hợp điều hướng cấp cao với method an toàn, còn None cần Secure. Chính sách Lax được áp dụng mặc định ở một số trình duyệt có thể khác trường hợp khai báo tường minh. `HttpOnly` hạn chế JavaScript đọc cookie, không phải bằng chứng request có ý định hợp lệ; tiền tố `__Host-` có ràng buộc riêng về Secure, Path và Domain.
+Per [MDN on Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie), SameSite controls cookie transmission by site context: Strict is stricter, Lax has top-level navigation cases with safe methods, while None requires Secure. Default Lax applied by some browsers may differ from explicit declarations. `HttpOnly` restricts JavaScript from reading cookies, not serving as proof of valid request intent; the `__Host-` prefix carries specific constraints on Secure, Path, and Domain.
 
-Ví dụ cookie phiên của một thiết kế giả định:
+Example session cookie of a hypothetical design:
 
 ```http
 Set-Cookie: __Host-session=<session-placeholder>; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-Việc chọn Lax trong ví dụ phải được đánh giá cùng luồng đăng nhập, điều hướng và tích hợp thực tế. Không sao chép một giá trị mà chưa biết ứng dụng có nhúng cross-site hoặc luồng liên kết tài khoản hay không.
+Choosing Lax in the example must be evaluated alongside actual login, navigation, and integration flows. Do not copy a value without knowing whether the app embeds cross-site or links accounts.
 
-Đối với hệ thống minh họa, một yêu cầu bổ sung là không dùng SameSite làm lý do bỏ qua request từ subdomain khác mà tổ chức chưa xác nhận tin cậy. Same-site không có nghĩa mọi ứng dụng ở các origin liên quan đều có cùng mức bảo vệ.
+For the illustrative system, an additional requirement is not using SameSite as a reason to ignore requests from other subdomains the organization has not confirmed trustworthy. Same-site does not mean all apps across related origins share the same protection level.
 
-Một cookie chỉ được gửi tới host đích cũng không chứng minh trang khởi phát request thuộc host đó. Phạm vi nơi nhận cookie và nguồn gây ra request là hai câu hỏi khác nhau.
+A cookie merely being sent to the target host also does not prove the request-initiating page belongs to that host. Where cookies are received and where requests originate are two separate questions.
 
-Nếu ứng dụng cần credential trong một luồng cross-site hợp lệ, phải thiết kế đầy đủ kiểm soát request, chia sẻ response và khả năng tương thích client. Không nên giải quyết bằng một ngoại lệ rộng cho mọi origin hoặc mọi request thiếu token.
+If the application needs credentials in a legitimate cross-site flow, request controls, response sharing, and client compatibility must be fully designed. Do not solve it with a broad exception for all origins or all tokenless requests.
 
-## 9. Kiểm tra Origin và tín hiệu nguồn request
+## 9. Origin checks and request source signals
 
-Header Origin mang thông tin scheme, hostname và port của nguồn gây request; nó có thể vắng mặt hoặc có giá trị `null` trong những hoàn cảnh được mô tả tại [MDN về Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin). Vì vậy, chính sách phải định nghĩa cả các trường hợp này, thay vì mặc định chúng luôn đáng tin hoặc luôn tương đương cùng origin.
+The `Origin` header carries scheme, hostname, and port of the request initiator; it may be absent or carry `null` under conditions described in [MDN on Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin). Thus, policy must define these cases as well, instead of assuming they are always trusted or always equivalent to same-origin.
 
-Một chính sách của dự án có thể dùng allowlist origin chính xác cho những endpoint thay đổi trạng thái dành cho trình duyệt. Việc so sánh phải dựa trên thành phần URL đã được phân tích và chuẩn hóa theo implementation phù hợp, không dùng phép tìm chuỗi như “có chứa example.test”.
+A project policy can use an exact origin allowlist for browser-facing state-changing endpoints. Comparison must rely on parsed and normalized URL components via an appropriate implementation, not substring searches like "contains example.test".
 
-Ví dụ các nguồn cần được phân biệt:
+Example sources that must be distinguished:
 
 ```text
 https://account.example.test
@@ -204,61 +204,61 @@ https://files.example.test
 null
 ```
 
-Không nguồn nào trong danh sách tự được cho phép chỉ vì có một phần tên giống nguồn tin cậy.
+No source in this list should be permitted automatically simply for partially resembling a trusted source.
 
-Nếu dùng Referer làm fallback, chỉ lấy phần origin phù hợp cho quyết định và xét khả năng header bị lược bỏ theo chính sách riêng tư. Không ghi URL Referer đầy đủ một cách mặc định nếu nó có thể chứa dữ liệu nhạy cảm.
+If using `Referer` as a fallback, extract only the appropriate origin portion for decisions and account for headers stripped by privacy policies. Do not log full Referer URLs by default if they can contain sensitive data.
 
-### Xác định origin đích sau proxy
+### Determining target origin behind a proxy
 
-Một backend phía sau reverse proxy cần biết origin công khai nào là đích hợp lệ. Danh sách này nên đến từ cấu hình được kiểm soát hoặc cơ chế proxy tin cậy, không từ header mà client Internet có thể tự đặt.
+A backend behind a reverse proxy needs to know which public origins are valid targets. This list should come from controlled configuration or a trusted proxy mechanism, not from headers Internet clients can self-set.
 
-Hệ thống nhiều tenant có thể cần nhiều origin hợp lệ. Quy tắc ánh xạ phải gắn với tenant và chức năng, không biến thành việc chấp nhận mọi subdomain chỉ vì cùng hậu tố.
+Multi-tenant systems may need multiple valid origins. Mapping rules must bind to tenants and features, without turning into accepting any subdomain sharing a suffix.
 
-### Origin không phải chứng chỉ danh tính cho mọi client
+### Origin is not an identity credential for all clients
 
-Việc trình duyệt hạn chế JavaScript tự đặt một header không làm header đó thành credential cho client máy chủ. Một chương trình HTTP ngoài trình duyệt có thể tạo request riêng. Xác thực và phân quyền vẫn cần hoạt động độc lập.
+Browsers restricting JavaScript from setting a header does not turn that header into a credential for server clients. Non-browser HTTP programs can craft arbitrary requests. Authentication and authorization must still operate independently.
 
-## 10. Fetch Metadata và chính sách tương thích
+## 10. Fetch Metadata and compatibility policies
 
-[MDN về Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site) mô tả các giá trị `same-origin`, `same-site`, `cross-site` và `none`. Header cho server biết quan hệ giữa nguồn khởi phát và tài nguyên đích; nó không phải một danh tính người dùng. `none` có thể gắn với thao tác do người dùng khởi phát như nhập URL, không có nghĩa là một origin được cấp quyền.
+[MDN on Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site) describes values `same-origin`, `same-site`, `cross-site`, and `none`. The header tells the server the relationship between initiator and target resource; it is not a user identity. `none` can associate with user-initiated actions like typing a URL, not meaning an origin is granted permission.
 
-Trong một thiết kế có sử dụng Fetch Metadata, cần chốt:
+In a design using Fetch Metadata, finalize:
 
-- Endpoint và method nào áp dụng chính sách.
-- Hành vi với nguồn cross-site, cùng site nhưng không tin cậy và các điều hướng hợp lệ.
-- Tín hiệu bổ sung nào cần để phân biệt loại request.
-- Cách xử lý client không có header hoặc giá trị không được hiểu.
-- Cách đo tương thích trước khi bật chế độ chặn.
+- Which endpoints and methods apply the policy.
+- Behavior for cross-site, untrusted same-site, and legitimate navigation sources.
+- Additional signals needed to distinguish request types.
+- How to handle clients lacking the header or sending unrecognized values.
+- How compatibility is measured before enabling blocking mode.
 
-Không miễn mọi request thiếu Fetch Metadata chỉ để hỗ trợ một SDK. Nếu SDK có cơ chế xác thực khác, hãy định nghĩa đường gọi và chính sách riêng. Một sự vắng mặt trong request không tự chứng minh request đến từ SDK đó.
+Do not exempt every request missing Fetch Metadata just to support an SDK. If the SDK uses another authentication mechanism, define its separate call path and policy. Absence in a request does not prove the request came from that SDK.
 
-Cũng không nên cho phép toàn bộ `same-site` nếu cây subdomain có nội dung người dùng, môi trường preview hoặc ứng dụng do bên ngoài quản lý. Quyết định tin cậy phải phản ánh kiến trúc thật.
+Nor should you allow all `same-site` if the subdomain tree contains user content, preview environments, or externally managed apps. Trust decisions must reflect real architecture.
 
-## 11. CORS, Content-Type và custom header
+## 11. CORS, Content-Type, and custom headers
 
-[MDN về CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) phân biệt request cần preflight với những request có thể được gửi mà không có bước đó, chẳng hạn một số form submission. CORS còn kiểm soát khả năng script đọc response. Vì thế, một lỗi CORS ở client không tự chứng minh server chưa xử lý thao tác.
+[MDN on CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) distinguishes requests needing preflight from requests sent without that step, such as certain form submissions. CORS also controls script ability to read responses. Hence, a CORS error on the client does not prove the server did not process the operation.
 
-Trong một profile API giả định, dự án có thể yêu cầu:
+In a hypothetical API profile, the project may require:
 
 ```text
 POST /api/profile/email
-  Cookie xác thực hợp lệ
+  Valid authentication cookie
   Content-Type: application/json
-  X-CSRF-TOKEN: giá trị hợp lệ theo chính sách phiên
-  Nguồn request đáp ứng chính sách origin
+  X-CSRF-TOKEN: valid value per session policy
+  Request source satisfies origin policy
 ```
 
-Khi đã chọn profile này, server phải thực thi nó. Không chấp nhận âm thầm `text/plain` hoặc form body như một lối tương thích rồi bỏ qua những điều kiện đã công bố.
+Once this profile is chosen, the server must enforce it. Do not silently accept `text/plain` or form bodies as a compatibility path while bypassing declared conditions.
 
-Một kiến trúc cũng có thể chọn cơ chế custom header và origin policy phù hợp thay cho token ở một số đường API, nhưng đó phải là một thiết kế đầy đủ, có kiểm tra CORS và mọi nguồn được phép. Việc chỉ thêm một header vào client mà server không yêu cầu nó không tạo ra kiểm soát.
+An architecture may also choose an appropriate custom header and origin policy mechanism instead of tokens on some API paths, yet that must be a complete design checking CORS and all allowed sources. Simply adding a header on the client without the server requiring it creates no control.
 
-Nếu một origin không tin cậy được cho phép gửi request có credential và header nhạy cảm hoặc đọc response cấp token, những giả định của cơ chế bảo vệ có thể bị phá vỡ. Không giải quyết lỗi tích hợp bằng cách phản chiếu tùy ý Origin vào cấu hình cho phép.
+If an untrusted origin is permitted to send requests carrying credentials and sensitive headers or read token-issuing responses, the protection mechanism's assumptions can break. Do not solve integration errors by arbitrarily reflecting `Origin` into allowed configuration.
 
-OPTIONS phục vụ preflight không được thực hiện thao tác nghiệp vụ. Việc một preflight được chấp nhận không thay cho xác thực, kiểm tra CSRF và phân quyền ở request thực sự.
+Preflight `OPTIONS` must not execute business operations. A preflight being accepted does not replace authentication, CSRF checks, and authorization on the actual request.
 
-## 12. Ví dụ client cùng origin theo hợp đồng đã chọn
+## 12. Same-origin client example per chosen contract
 
-Ví dụ sau minh họa một client nhận token từ endpoint bootstrap giả định rồi đổi email. Nó không phải implementation mặc định của một framework và không thay các kiểm tra phía server.
+The following example illustrates a client obtaining a token from a hypothetical bootstrap endpoint and then changing email. It is not a framework's default implementation and does not replace server-side checks.
 
 ```javascript
 async function requestEmailChange(newEmail) {
@@ -271,12 +271,12 @@ async function requestEmailChange(newEmail) {
   });
 
   if (!bootstrap.ok) {
-    throw new Error("Không thể chuẩn bị yêu cầu an toàn.");
+    throw new Error("Unable to prepare secure request.");
   }
 
   const csrf = await bootstrap.json();
   if (typeof csrf.token !== "string" || csrf.token.length === 0) {
-    throw new Error("Phản hồi chuẩn bị không đúng hợp đồng.");
+    throw new Error("Preparation response violates contract.");
   }
 
   const response = await fetch("/api/profile/email", {
@@ -292,26 +292,26 @@ async function requestEmailChange(newEmail) {
   });
 
   if (!response.ok) {
-    throw new Error("Yêu cầu đổi email chưa được xác nhận thành công.");
+    throw new Error("Email change request not confirmed successful.");
   }
 
   return response;
 }
 ```
 
-Những quyết định cần nhận ra trong ví dụ:
+Decisions to recognize in the example:
 
-- URL là đường dẫn cùng origin được lập trình xác định, không lấy địa chỉ đích tùy ý từ query string.
-- Token chỉ được gắn vào request thuộc chức năng đã chọn.
-- Client không tự tạo token rồi coi đó là bằng chứng hợp lệ.
-- Không có cơ chế tự lặp vô hạn khi server từ chối.
-- Lỗi hoặc mất response không được dùng làm bằng chứng chắc chắn rằng thao tác chưa xảy ra.
+- The URL is a programmatically defined same-origin path, not an arbitrary target address taken from query strings.
+- The token is attached only to requests belonging to the selected feature.
+- The client does not fabricate a token and treat it as valid evidence.
+- There is no infinite retry loop when the server rejects.
+- Errors or lost responses must not be taken as certainty that the operation did not occur.
 
-Trong ứng dụng thực, giao diện còn cần xử lý lỗi theo mã công khai, trạng thái phiên và luồng xác nhận đổi email. Kiểm tra định dạng email và quyết định có được đổi hay không vẫn thuộc server.
+In a real application, the UI also needs to handle errors by public codes, session state, and email-change confirmation flows. Validating email format and deciding whether changes are permitted remain on the server.
 
-## 13. Pipeline phía server phải chặn trước tác dụng
+## 13. Server-side pipeline must block before side effects
 
-Mã giả thể hiện yêu cầu xử lý:
+Pseudocode illustrating handling requirements:
 
 ```text
 handleStateChangingBrowserRequest(request):
@@ -327,66 +327,66 @@ handleStateChangingBrowserRequest(request):
     executeBusinessOperation(request)
 ```
 
-Thứ tự filter thực tế có thể khác giữa các framework. Thuộc tính bắt buộc cần giữ là không tạo tác dụng nghiệp vụ được bảo vệ trước khi các điều kiện an toàn liên quan đã được đáp ứng.
+Actual filter order may vary across frameworks. The mandatory invariant to preserve is creating no protected business side effects before relevant security conditions have been satisfied.
 
-Một request thiếu token không được đổi email rồi mới trả 403. Tương tự, nó không được tạo job, gửi thông báo hoặc phát sự kiện nghiệp vụ trước khi bị từ chối.
+A request missing a token must not update the email and only then return 403. Similarly, it must not enqueue jobs, send notifications, or emit business events before being rejected.
 
-### Upload và multipart
+### Uploads and multipart
 
-Một endpoint upload có thể cần đọc metadata hoặc xử lý luồng request. Thiết kế cần xác định nơi kiểm tra token, giới hạn tài nguyên và thời điểm một file trở thành tài nguyên nghiệp vụ được chấp nhận.
+An upload endpoint may need to read metadata or process a request stream. Design must specify where token checks, resource limits, and the point a file becomes an accepted business resource occur.
 
-Không coi việc request cuối cùng trả lỗi là đủ nếu nội dung đã được công khai trong object storage hoặc một job xử lý đã chạy. Đối với multipart, cách trình token và thứ tự xử lý phải phù hợp với cơ chế framework đã chọn.
+Do not treat the final request returning an error as sufficient if content was already exposed in object storage or a processing job ran. For multipart, how tokens are presented and processing order must align with the chosen framework mechanism.
 
-### Phương thức, route và filter chain
+### Methods, routes, and filter chains
 
-Kiểm kê phải bao gồm route cũ, alias, method override và nhiều security filter chain nếu ứng dụng có sử dụng. Chính sách đúng ở một controller không chứng minh mọi đường tới cùng thao tác đều được bảo vệ.
+Inventory must cover legacy routes, aliases, method overrides, and multiple security filter chains if used by the application. Correct policy on one controller does not prove all paths to the same action are protected.
 
-## 14. Tích hợp framework thay vì bỏ kiểm soát vì lỗi 403
+## 14. Framework integration instead of dropping controls on 403 errors
 
-Với ứng dụng Servlet dùng Spring Security, tài liệu chính thức mô tả cơ chế bảo vệ cho unsafe methods, các thành phần lưu/đọc token và tích hợp SPA. Một điểm khai báo minh họa là:
+For Servlet applications using Spring Security, official documentation describes protection mechanisms for unsafe methods, token storage/reading components, and SPA integration. An illustrative declaration point is:
 
 ```java
 http.csrf(Customizer.withDefaults());
 ```
 
-Đây là một dòng trong cấu hình bảo mật, không phải cấu hình ứng dụng hoàn chỉnh. Chi tiết token repository, request handler và việc lấy token mới sau đăng nhập/đăng xuất phải theo phiên bản cùng kiểu client thực tế. Xem [Spring Security: CSRF cho Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
+This is one line in security configuration, not a complete application configuration. Details of token repositories, request handlers, and obtaining new tokens after login/logout must match the version and actual client types. See [Spring Security: CSRF for Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
 
-Khi một request hợp lệ nhận 403, quy trình chẩn đoán nên kiểm tra:
+When a valid request receives 403, the diagnostic procedure should check:
 
-1. Client có nhận token cho đúng ngữ cảnh phiên hay không.
-2. Tên header hoặc trường form có khớp cấu hình không.
-3. Cookie phiên có được gửi theo chính sách và origin đang dùng không.
-4. Token có bị cũ sau một thay đổi phiên không.
-5. Proxy có loại bỏ header hoặc làm sai origin công khai không.
-6. Có một filter chain hoặc route khác đang được áp dụng không.
+1. Whether the client received a token for the right session context.
+2. Whether the header name or form field matches configuration.
+3. Whether the session cookie is sent under the active policy and origin.
+4. Whether the token became stale after a session change.
+5. Whether a proxy stripped headers or skewed the public origin.
+6. Whether a different filter chain or route is being applied.
 
-Không dùng việc vô hiệu hóa toàn cục CSRF làm bước sửa lỗi đầu tiên cho một endpoint cookie-based. Nếu một đường gọi cần ngoại lệ, quyết định phải dựa vào threat model và có phạm vi cụ thể cùng cơ chế bảo vệ thay thế phù hợp.
+Do not use disabling CSRF globally as the first troubleshooting step for a cookie-based endpoint. If a call path needs an exception, the decision must rely on the threat model with a specific scope and appropriate alternative protections.
 
-## 15. Vòng đời phiên và các endpoint dễ bị bỏ sót
+## 15. Session lifecycle and easily missed endpoints
 
-### Đăng nhập
+### Login
 
-Một request đăng nhập thay đổi danh tính đang gắn với trình duyệt. Cần xác định cách bảo vệ luồng trước khi có phiên người dùng chính thức, cùng cách tạo ngữ cảnh xác thực mới mà không giữ một định danh phiên do bên khác định đoạt.
+A login request changes the identity bound to the browser. Define how to protect the flow before a formal user session exists, along with creating a new authentication context without retaining a session identifier dictated by another party.
 
-Nếu chọn cơ chế phiên trước đăng nhập, hợp đồng phải mô tả việc tạo, kết thúc hoặc thay thế ngữ cảnh đó khi đăng nhập thành công. Không nhầm việc có token trước đăng nhập với việc đã xác thực người dùng.
+If choosing a pre-login session mechanism, the contract must describe creating, terminating, or replacing that context upon successful login. Do not confuse holding a pre-login token with having authenticated the user.
 
-### Đăng xuất và làm mới credential
+### Logout and credential refresh
 
-Đăng xuất có thể hủy phiên, còn refresh có thể cấp credential mới. Cả hai cần được xét theo cơ chế request thực sự, không chỉ theo việc chúng nằm ngoài phần nghiệp vụ chính.
+Logout can destroy sessions, while refresh can issue new credentials. Both must be evaluated according to actual request mechanics, not simply because they sit outside core business features.
 
-Không nhận refresh cookie tự gửi rồi mặc định request được chủ thể mong muốn. Cũng không gửi token mới ra ngoài qua một cấu hình CORS quá rộng.
+Do not accept an auto-sent refresh cookie and assume the principal intended the request. Nor send new tokens out via an overly broad CORS configuration.
 
-### Phiên thay đổi, nhiều tab và timeout
+### Session changes, multiple tabs, and timeouts
 
-Thiết kế cần có hành vi rõ khi client đang giữ token cũ, người dùng đăng nhập lại hoặc một tab khác đã đăng xuất. Client có thể cần nhận token mới hoặc quay về luồng đăng nhập theo hợp đồng.
+Design needs clear behavior when clients hold stale tokens, users re-authenticate, or another tab logs out. Clients may need to fetch a new token or return to the login flow per contract.
 
-Không tự động bỏ kiểm tra vì token hết hiệu lực. Không tự retry một thao tác nhạy cảm sau khi đổi danh tính mà chưa xác định ý định và trạng thái nghiệp vụ tương ứng.
+Do not automatically skip checks because a token expired. Do not auto-retry a sensitive operation after an identity change without confirming corresponding intent and business state.
 
-Tùy cơ chế đã chọn, thời hạn và quy tắc invalidation có thể gắn với phiên thay vì một bộ đếm độc lập cho mỗi request. Điều cần nghiệm thu là hành vi thực sự của chính sách, không phải một giả định chung rằng mọi token đều có cùng vòng đời.
+Depending on the chosen mechanism, expiration and invalidation rules may bind to the session rather than an independent per-request counter. What requires acceptance is actual policy behavior, not a blanket assumption that all tokens share one lifecycle.
 
-## 16. Hành vi từ chối và quan sát an toàn
+## 16. Rejection behavior and safe observability
 
-Một response công khai cho kiểm tra CSRF thất bại có thể là:
+A public response for a failed CSRF check can be:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -395,155 +395,155 @@ Cache-Control: no-store
 
 {
   "code": "CSRF_CHECK_FAILED",
-  "message": "Không thể xác nhận tính hợp lệ của yêu cầu.",
+  "message": "Unable to verify request validity.",
   "requestId": "req-demo-csrf-01"
 }
 ```
 
-Đây là một profile lỗi minh họa của dự án. Nó không khẳng định mọi framework mặc định có cùng body hoặc mã máy.
+This is an illustrative project error profile. It does not claim all frameworks default to the same body or machine code.
 
-Yêu cầu xử lý lỗi cần bảo đảm:
+Error-handling requirements must ensure:
 
-- Không echo token đã nhận, token kỳ vọng, session ID hoặc body nhạy cảm.
-- Không thực hiện nghiệp vụ rồi mới báo lỗi.
-- Phân biệt lỗi phiên, lỗi nguồn request và lỗi cấu hình trong kênh chẩn đoán được phép.
-- Dùng reason code hữu hạn và định danh đối chiếu phù hợp.
-- Giới hạn độ dài header, token và dữ liệu được ghi nhận.
-- Có hướng dẫn client phục hồi mà không mở một đường bỏ qua kiểm tra.
+- Never echo received tokens, expected tokens, session IDs, or sensitive bodies.
+- Never execute business logic before reporting the error.
+- Distinguish session errors, request source errors, and configuration errors in authorized diagnostic channels.
+- Use finite reason codes and appropriate correlation identifiers.
+- Limit lengths of logged headers, tokens, and data.
+- Provide client recovery guidance without opening a check-bypass path.
 
-Tăng số lần lỗi có thể đến từ tấn công hoặc từ một rollout làm client gửi sai token. Quan sát cần hỗ trợ phân tích cả hai mà không biến log thành kho lưu credential.
+Spikes in failures can stem from attacks or a rollout causing clients to send stale tokens. Observability must support analyzing both without turning logs into credential stores.
 
-Các chỉ số như tỷ lệ từ chối theo route template, phiên bản client và lý do có kiểm soát có thể hữu ích. Không đưa nguyên token, URL có dữ liệu nhạy cảm hoặc định danh không giới hạn vào nhãn metric.
+Metrics such as rejection rate by route template, client version, and controlled reason can be useful. Do not put raw tokens, URLs with sensitive data, or unbounded identifiers into metric labels.
 
-## 17. Mẫu yêu cầu bảo mật có thể nghiệm thu
+## 17. Testable security requirement templates
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| CSRF-01 | Có danh mục endpoint thay đổi trạng thái và cách mỗi endpoint nhận credential | Đối chiếu route, method, login, logout, refresh, upload và đường cũ |
-| CSRF-02 | Mỗi endpoint trong phạm vi có cơ chế chống giả mạo được chọn và thực thi ở server | Request thiếu hoặc không đáp ứng bằng chứng bị từ chối trước tác dụng |
-| CSRF-03 | Token trong profile được ràng buộc với đúng ngữ cảnh và không thể do client tùy ý định đoạt | Kiểm tra token phiên khác, token bị thay đổi và giá trị tự chọn |
-| CSRF-04 | Phân phối token không lộ qua URL, log, cache dùng chung hoặc origin không tin cậy | Kiểm tra bootstrap, template, response cache và cấu hình chia sẻ dữ liệu |
-| CSRF-05 | Các method đọc không thực hiện thao tác nghiệp vụ nhạy cảm | Gọi GET, HEAD, OPTIONS và kiểm tra tác dụng tại hệ thống liên quan |
-| CSRF-06 | Origin và thông tin proxy được xử lý theo danh mục nguồn tin cậy | Kiểm tra nguồn gần giống, port khác, null, thiếu header và giả header chuyển tiếp |
-| CSRF-07 | SameSite được khai báo và đánh giá cùng mô hình subdomain, không thay thế ngầm các điều kiện khác | Thử luồng cùng origin, cùng site khác origin và cross-site theo tập client hỗ trợ |
-| CSRF-08 | Content-Type, custom header và CORS giữ đúng giả định của profile API | Thử form, text/plain, JSON, preflight và nguồn không được phép |
-| CSRF-09 | Thay đổi phiên có hành vi token và phục hồi client được công bố | Kiểm tra đăng nhập lại, đăng xuất, timeout và nhiều tab |
-| CSRF-10 | Mọi đường tới cùng thao tác chịu chính sách tương ứng | Kiểm tra alias, route cũ, method override và nhiều filter chain |
-| CSRF-11 | Lỗi kiểm tra không lộ credential và có khả năng chẩn đoán được kiểm soát | Đối chiếu response, log và reason code bằng dữ liệu kiểm thử |
-| CSRF-12 | Ngoại lệ có phạm vi cụ thể và không tạo cookie fallback không được bảo vệ | Kiểm tra trực tiếp từng cơ chế xác thực được chấp nhận của endpoint ngoại lệ |
+| CSRF-01 | Catalog exists for state-changing endpoints and how each receives credentials | Reconcile routes, methods, login, logout, refresh, uploads, and legacy paths |
+| CSRF-02 | Each in-scope endpoint has a chosen anti-forgery mechanism enforced on the server | Requests missing or failing evidence are rejected before side effects |
+| CSRF-03 | Tokens in profile bind to the right context and cannot be arbitrarily dictated by clients | Test other-session tokens, modified tokens, and self-chosen values |
+| CSRF-04 | Token distribution does not leak via URLs, logs, shared caches, or untrusted origins | Check bootstrap, templates, response caches, and data-sharing config |
+| CSRF-05 | Read methods do not perform sensitive business actions | Invoke GET, HEAD, OPTIONS and verify side effects in related systems |
+| CSRF-06 | Origin and proxy info are handled per trusted source catalog | Test lookalike sources, different ports, null, missing headers, and spoofed forward headers |
+| CSRF-07 | SameSite is declared and evaluated alongside subdomain model, not silently replacing other checks | Test same-origin, same-site cross-origin, and cross-site across supported clients |
+| CSRF-08 | Content-Type, custom headers, and CORS preserve API profile assumptions | Test form, text/plain, JSON, preflight, and unauthorized sources |
+| CSRF-09 | Session transitions have published token behavior and client recovery | Test re-login, logout, timeout, and multiple tabs |
+| CSRF-10 | Every path to the same operation obeys corresponding policy | Test aliases, legacy routes, method overrides, and multiple filter chains |
+| CSRF-11 | Check failures do not expose credentials and offer controlled diagnostics | Reconcile responses, logs, and reason codes using test data |
+| CSRF-12 | Exceptions have specific scope and create no unprotected cookie fallback | Directly test each accepted authentication mechanism on exception endpoints |
 
-Các yêu cầu là ví dụ cho một hệ thống web/API. Dự án phải điền cơ chế, tập client và endpoint cụ thể trước khi dùng làm tiêu chí nghiệm thu chính thức.
+Requirements are examples for a web/API system. Projects must fill in specific mechanisms, client sets, and endpoints before adopting them as formal acceptance criteria.
 
-## 18. Kịch bản chấp nhận minh họa
+## 18. Illustrative acceptance scenarios
 
-### 18.1. Request hợp lệ từ luồng ứng dụng
-
-```text
-Given:
-  Người dùng có ngữ cảnh phiên hợp lệ.
-  Client nhận token đúng cơ chế của endpoint.
-  Người dùng được phép thực hiện hành động với tài nguyên đích.
-
-When:
-  Client gửi request theo method, media type, nguồn và vị trí token đã công bố.
-
-Then:
-  Kiểm tra CSRF chấp nhận bằng chứng tương ứng.
-  Request tiếp tục qua các kiểm tra quyền và nghiệp vụ còn lại.
-  Token không thay thế quyết định phân quyền.
-```
-
-### 18.2. Request từ nơi không tin cậy mang cookie nhưng thiếu bằng chứng
+### 18.1. Valid request from application flow
 
 ```text
 Given:
-  Môi trường thử có thể tạo request từ một nguồn không tin cậy.
-  Trong điều kiện đang thử, cookie xác thực được trình duyệt gửi theo chính sách.
+  The user holds a valid session context.
+  The client obtains a token via the endpoint's exact mechanism.
+  The user is authorized to perform the action on the target resource.
 
 When:
-  Request thay đổi trạng thái không đáp ứng cơ chế chống giả mạo của endpoint.
+  The client sends the request per published method, media type, source, and token placement.
 
 Then:
-  Server từ chối trước khi ghi dữ liệu, phát sự kiện hoặc tạo job.
-  Không chỉ dựa vào việc trang khởi phát không đọc được response.
-  Response và log không chứa credential hoặc token kỳ vọng.
+  The CSRF check accepts the corresponding evidence.
+  The request proceeds through remaining permission and business checks.
+  The token does not replace authorization decisions.
 ```
 
-### 18.3. Token của phiên khác
+### 18.2. Request from untrusted source carrying cookies without evidence
 
 ```text
 Given:
-  Có hai phiên kiểm thử A và B.
-  Endpoint dùng profile token ràng buộc phiên.
+  The test environment can trigger requests from an untrusted source.
+  Under test conditions, authentication cookies are sent by the browser per policy.
 
 When:
-  Request mang credential của A nhưng trình token thuộc B.
+  A state-changing request fails the endpoint's anti-forgery mechanism.
 
 Then:
-  Bằng chứng không được chấp nhận cho A.
-  Không thực hiện thao tác được bảo vệ.
-  Hành vi không phụ thuộc việc token có định dạng trông hợp lệ hay không.
+  The server rejects before writing data, emitting events, or creating jobs.
+  Do not rely solely on the initiating page being unable to read the response.
+  Responses and logs contain no credentials or expected tokens.
 ```
 
-### 18.4. Origin cùng site nhưng ngoài phạm vi tin cậy
+### 18.3. Token from another session
 
 ```text
 Given:
-  files.example.test chứa nội dung không tin cậy.
-  account.example.test chỉ nhận thao tác tài khoản theo chính sách nguồn đã định.
+  Two test sessions A and B exist.
+  The endpoint uses a session-bound token profile.
 
 When:
-  Request khởi phát từ files.example.test tới thao tác được bảo vệ.
+  A request carries A's credentials yet presents a token belonging to B.
 
 Then:
-  Không tự cho phép chỉ vì quan hệ same-site.
-  Quyết định dựa trên toàn bộ cơ chế và chính sách của endpoint.
+  Evidence is not accepted for A.
+  Protected operation is not executed.
+  Behavior does not depend on whether the token looks syntactically valid.
 ```
 
-### 18.5. Client cũ sau thay đổi phiên
+### 18.4. Same-site origin outside trust scope
 
 ```text
 Given:
-  Client đang giữ token từ ngữ cảnh cũ.
-  Phiên đã thay đổi theo một sự kiện được chính sách quy định.
+  files.example.test hosts untrusted content.
+  account.example.test only accepts account operations per defined source policy.
 
 When:
-  Client gửi thao tác với bằng chứng không còn được chấp nhận.
+  A request originates from files.example.test toward a protected operation.
 
 Then:
-  Server từ chối theo hợp đồng.
-  Client đi vào luồng phục hồi được công bố.
-  Không có fallback tự bỏ kiểm tra hoặc lặp thao tác nhạy cảm vô hạn.
+  Not automatically allowed merely for being same-site.
+  Decision relies on the endpoint's full mechanism and policy.
 ```
 
-## 19. Ma trận kiểm chứng cần chuẩn bị
+### 18.5. Stale client after session change
 
-| Nhóm tình huống | Điều cần quan sát |
+```text
+Given:
+  The client holds a token from an old context.
+  The session changed due to a policy-defined event.
+
+When:
+  The client sends an operation with evidence no longer accepted.
+
+Then:
+  The server rejects per contract.
+  The client enters the published recovery flow.
+  No fallback automatically skips checks or infinitely loops sensitive operations.
+```
+
+## 19. Verification matrix to prepare
+
+| Scenario group | What to observe |
 | --- | --- |
-| Token hợp lệ, thiếu, rỗng, sai định dạng, bị sửa | Quyết định server và tác dụng thực tế |
-| Token của phiên khác hoặc ngữ cảnh cũ | Ràng buộc phiên và chính sách invalidation |
-| Same-origin, same-site khác origin, cross-site | Ranh giới tin cậy không bị giản lược sai |
-| Origin thiếu, null hoặc gần giống allowlist | Hành vi fallback có kiểm soát |
-| Fetch Metadata có, thiếu hoặc không phù hợp | Chính sách tương thích đúng tập client |
-| Form, multipart, text/plain, JSON | Không mở một lối biểu diễn bỏ qua điều kiện |
-| POST, PUT, PATCH, DELETE và method override | Toàn bộ thao tác hiệu lực thuộc phạm vi |
-| GET, HEAD, OPTIONS | Không có tác dụng nghiệp vụ nhạy cảm |
-| Login, logout, refresh và nhiều tab | Vòng đời token/phiên và phục hồi hợp lệ |
-| CORS từ nguồn không được phép | Phân biệt gửi request, preflight và đọc response |
-| Cache token hoặc thư viện gắn header toàn cục | Không phát token sai người hoặc sai đích |
-| Upload và thao tác tạo job | Không có tài nguyên hoặc công việc được chấp nhận trước kiểm tra |
-| Route cũ, alias và nhiều filter chain | Không còn đường thay thế với chính sách yếu hơn |
+| Valid, missing, empty, malformed, tampered tokens | Server decision and actual side effects |
+| Tokens from other sessions or stale contexts | Session binding and invalidation policy |
+| Same-origin, same-site cross-origin, cross-site | Trust boundaries not improperly oversimplified |
+| Missing, null, or allowlist-lookalike Origin | Controlled fallback behavior |
+| Present, missing, or mismatched Fetch Metadata | Compatibility policy matching exact client set |
+| Form, multipart, text/plain, JSON | No representation path bypassing conditions |
+| POST, PUT, PATCH, DELETE, and method override | All effective operations in scope |
+| GET, HEAD, OPTIONS | Zero sensitive business side effects |
+| Login, logout, refresh, and multiple tabs | Token/session lifecycle and valid recovery |
+| CORS from unauthorized sources | Distinguish sending request, preflight, and reading response |
+| Token caching or global header-attaching libraries | Never emit tokens to wrong users or wrong targets |
+| Uploads and job-creating actions | No resources or jobs accepted prior to checks |
+| Legacy routes, aliases, and multiple filter chains | No remaining alternate paths with weaker policies |
 
-Bằng chứng nên kết hợp HTTP thực tế với trạng thái dữ liệu, hàng đợi hoặc dịch vụ phụ liên quan. Một status 403 trên màn hình chưa đủ nếu một tác dụng đã diễn ra trước đó.
+Evidence should combine actual HTTP with storage, queue, or related downstream service states. A 403 status on screen is insufficient if a side effect occurred beforehand.
 
-Phép thử bằng HTTP client có thể kiểm tra logic server, nhưng không tự chứng minh hành vi gửi cookie, Origin, preflight hoặc SameSite của trình duyệt. Cần có môi trường trình duyệt và ngữ cảnh nguồn được xác định cho các thuộc tính ấy.
+HTTP client tests can verify server logic, yet do not prove browser cookie transmission, Origin, preflight, or SameSite behavior. A browser environment with defined source contexts is needed for those properties.
 
-## 20. Ranh giới của kết luận bảo mật
+## 20. Boundaries of security conclusions
 
-Bảo vệ CSRF không chứng minh ứng dụng đã chống XSS. Mã chạy được trong origin tin cậy có thể sử dụng các khả năng mà origin đó được cấp; vì vậy, bảo vệ nội dung và tránh đưa dữ liệu không tin cậy thành mã thực thi vẫn là yêu cầu riêng.
+CSRF protection does not prove the application is immune to XSS. Code able to run inside a trusted origin can exercise capabilities granted to that origin; hence, content protection and avoiding turning untrusted data into executable code remain separate requirements.
 
-Tương tự, một trang hợp lệ không nên lấy URL hoặc method tùy ý từ dữ liệu bên ngoài rồi tự gắn token để thực hiện request. Thiết kế client cần giới hạn những đích và thao tác mà nó có thể thực hiện, thay vì biến nó thành một công cụ chuyển tiếp request có quyền.
+Similarly, a legitimate page must not take arbitrary URLs or methods from external data and automatically attach tokens to issue requests. Client design must restrict targets and actions it can perform, rather than turning into a privileged request forwarder.
 
-Token CSRF cũng không phải biện pháp chống mọi replay nghiệp vụ, bot hoặc lạm dụng tài khoản đã bị chiếm quyền. Những mục tiêu đó cần cơ chế về giao dịch, giới hạn lưu lượng, xác thực và phát hiện lạm dụng tương ứng.
+CSRF tokens also do not stop all business replay, bots, or abuse of compromised accounts. Those goals require corresponding transaction, rate-limiting, authentication, and abuse-detection mechanisms.
 
-Thiết kế đạt mục tiêu khi các đường nhận credential tự gửi được nhận diện đầy đủ, request phải đáp ứng bằng chứng theo chính sách server và thất bại xảy ra trước tác dụng được bảo vệ. Các giả định về cookie, origin, CORS, phiên và client phải được kiểm chứng cùng nhau, thay vì được suy ra từ một tên công nghệ hoặc một thông báo lỗi của trình duyệt.
+The design meets its objective when paths receiving auto-sent credentials are fully identified, requests must satisfy server policy evidence, and failures occur before protected side effects. Assumptions about cookies, origins, CORS, sessions, and clients must be verified together, rather than inferred from a technology name or a browser error message.

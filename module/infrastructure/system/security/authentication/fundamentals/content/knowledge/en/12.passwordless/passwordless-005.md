@@ -1,283 +1,283 @@
-# Device-bound credential — Credential gắn với thiết bị
+# Device-bound credential — Credentials bound to a device
 
-Một người dùng có thể đăng nhập không cần nhập mật khẩu bằng cách dùng một khóa mật mã được giữ trong thiết bị hoặc authenticator. Máy chủ gửi một thử thách ngẫu nhiên; thiết bị ký thử thách bằng private key; máy chủ xác minh chữ ký bằng public key đã đăng ký. Nếu private key được tạo và giữ trong một thiết bị cụ thể, không thể xuất hoặc đồng bộ sang thiết bị khác theo thiết kế, ta có một **device-bound credential** — credential gắn với thiết bị.
+A user can sign in without entering a password by using a cryptographic key held inside a device or authenticator. The server sends a random challenge; the device signs the challenge with a private key; the server verifies the signature using the registered public key. If the private key is generated and kept on a specific device and cannot by design be exported or synced to another device, you have a **device-bound credential**.
 
-Ví dụ, nhân viên đăng ký passkey trên máy tính công ty có TPM hoặc Secure Enclave. Private key được bảo vệ trong phần cứng; khi đăng nhập, người dùng mở khóa authenticator bằng PIN hoặc sinh trắc học cục bộ. Máy chủ chỉ nhận assertion có chữ ký và xác minh bằng public key đã lưu. Nếu máy tính bị mất, quản trị viên có thể thu hồi credential của thiết bị đó và yêu cầu nhân viên đăng ký credential mới trên máy thay thế.
+For example, an employee registers a passkey on a corporate laptop equipped with a TPM or Secure Enclave. The private key is protected in hardware; at login, the user unlocks the authenticator with a PIN or local biometrics. The server receives only the signed assertion and verifies it against the stored public key. If the laptop is lost, an administrator can revoke that device's credential and require the employee to enroll a new credential on a replacement machine.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, device-bound credential là một cách triển khai xác thực không mật khẩu và tăng khả năng chống phishing. Nó liên quan trực tiếp đến passkey/WebAuthn, khóa phần cứng, chứng chỉ thiết bị, ranh giới tin cậy, xác thực workload, vòng đời credential, thu hồi và khôi phục tài khoản. Cần hiểu rõ credential chứng minh điều gì, thiết bị nào đang giữ khóa, và hệ thống có thể tin cậy đến mức nào về trạng thái thiết bị.
+Within the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, device-bound credentials are an implementation approach for passwordless authentication and stronger phishing resistance. They connect directly to passkeys/WebAuthn, hardware keys, device certificates, trust boundaries, workload identity, credential lifecycle, revocation, and account recovery. You must understand clearly what the credential proves, which device holds the key, and how far the system can trust the device's state.
 
-## 1. Device-bound credential là gì?
+## 1. What is a device-bound credential?
 
-**Credential** là dữ liệu hoặc khóa được dùng làm bằng chứng xác thực cho một subject. Với credential bất đối xứng, thiết bị giữ private key; máy chủ giữ public key và metadata liên kết credential với tài khoản hoặc workload. Trong mô hình device-bound, private key được tạo và bảo vệ trên một authenticator cụ thể, và thiết kế không cho phép xuất hoặc đồng bộ private key sang thiết bị khác.
+A **credential** is data or a key used as authentication proof for a subject. With asymmetric credentials, the device holds the private key while the server holds the public key and metadata linking the credential to an account or workload. In the device-bound model, the private key is generated and protected on a specific authenticator, and the design prevents exporting or syncing that private key to other devices.
 
-Thuật ngữ “device-bound” được dùng theo nhiều nghĩa trong sản phẩm. Có khi nó nói về khóa gắn với phần cứng của thiết bị; có khi nói về credential gắn với một authenticator vật lý như security key USB/NFC. Vì vậy cần nêu rõ credential bị ràng buộc với **máy chủ, thiết bị đầu cuối, phần cứng bảo mật hay authenticator** nào.
+The term "device-bound" is used in different senses across products. Sometimes it refers to a key tied to a device's hardware; other times it refers to a credential tied to a physical authenticator such as a USB/NFC security key. Therefore, specify clearly whether the credential is bound to a **host machine, endpoint device, hardware security module, or authenticator**.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Device-bound credential** | Credential được tạo và giữ trong một thiết bị/authenticator cụ thể, không có cơ chế đồng bộ private key sang thiết bị khác | Passkey không backup-eligible được giữ trong Secure Enclave hoặc TPM-backed authenticator |
-| **Synced / multi-device passkey** | Credential có thể được đồng bộ an toàn giữa các thiết bị trong hệ sinh thái nhà cung cấp | Passkey được đồng bộ qua tài khoản hệ điều hành hoặc password manager |
-| **Roaming authenticator** | Authenticator rời có thể dùng với nhiều máy chủ hoặc máy tính, nhưng private key vẫn nằm trong authenticator | Khóa bảo mật FIDO2 USB/NFC |
-| **Platform authenticator** | Authenticator tích hợp trong thiết bị hoặc hệ điều hành | Windows Hello, Secure Enclave, Android platform authenticator |
-| **Hardware-backed key** | Khóa được tạo/giữ trong phần cứng bảo mật như TPM, Secure Enclave hoặc phần cứng chuyên dụng | Private key không được xuất ra dạng plaintext theo mô hình bảo vệ của phần cứng |
-| **Device identity / device posture** | Thông tin về thiết bị, trạng thái quản lý hoặc tính toàn vẹn của thiết bị | Device certificate, trạng thái MDM, TPM attestation |
+| **Device-bound credential** | Credential generated and kept on a specific device/authenticator with no mechanism to sync the private key to other devices | Non-backup-eligible passkey stored in Secure Enclave or a TPM-backed authenticator |
+| **Synced / multi-device passkey** | Credential that can be securely synced across devices in a provider's ecosystem | Passkey synced via an OS account or password manager |
+| **Roaming authenticator** | External authenticator usable across multiple hosts or computers while the private key stays inside the authenticator | USB/NFC FIDO2 security key |
+| **Platform authenticator** | Authenticator built into the device or operating system | Windows Hello, Secure Enclave, Android platform authenticator |
+| **Hardware-backed key** | Key generated/held in secure hardware such as TPM, Secure Enclave, or dedicated security silicon | Private key is non-exportable in plaintext under the hardware protection model |
+| **Device identity / device posture** | Information about the device, management state, or integrity of the device | Device certificate, MDM compliance state, TPM attestation |
 
-Các khái niệm trên có thể giao nhau nhưng không đồng nghĩa. Một hardware security key là roaming authenticator: nó có thể được cắm vào nhiều máy tính, dù credential vẫn gắn với khóa vật lý đó. Ngược lại, passkey đồng bộ có thể xuất hiện trên nhiều thiết bị và không phải device-bound theo nghĩa nghiêm ngặt, dù khóa được mã hóa và bảo vệ trong hệ sinh thái đồng bộ.
+These concepts can overlap, yet they are not synonymous. A hardware security key is a roaming authenticator: it can be plugged into many computers even though the credential remains bound to that physical key. Conversely, a synced passkey can appear on multiple devices and is not strictly device-bound, even though the key is encrypted and protected inside the sync ecosystem.
 
-### Device-bound không tự động chứng minh điều gì?
+### What does device-bound NOT prove automatically?
 
-- Không tự chứng minh danh tính pháp lý hoặc tên thật của người đang cầm thiết bị.
-- Không chứng minh toàn bộ hệ điều hành, ứng dụng hoặc thiết bị không bị malware kiểm soát.
-- Không chứng minh người dùng đã được cấp quyền cho mọi thao tác sau khi đăng nhập.
-- Không đảm bảo thiết bị không bị đánh cắp, bị mở khóa trái phép hoặc bị sử dụng trong lúc phiên còn hoạt động.
-- Không bảo đảm mọi nền tảng triển khai đều có cùng mức chống trích xuất khóa; mức bảo vệ phụ thuộc phần cứng, firmware, cấu hình và chuỗi cung ứng.
+- It does not by itself prove legal identity or the real name of the person holding the device.
+- It does not prove the entire operating system, application, or device is free of malware.
+- It does not prove the user is authorized for every operation after sign-in.
+- It does not guarantee the device was not stolen, unlocked improperly, or used while a session remained active.
+- It does not guarantee every platform provides identical resistance to key extraction; protection strength depends on hardware, firmware, configuration, and supply chain.
 
-Do đó, device-bound credential là một **bằng chứng kiểm soát khóa** trong một mô hình tin cậy cụ thể. Muốn kết luận thêm về trạng thái thiết bị, cần cơ chế attestation hoặc quản lý thiết bị riêng.
+Thus, a device-bound credential is **proof of key control** within a defined trust model. Drawing further conclusions about device state requires separate attestation or device management mechanisms.
 
-## 2. Vì sao gắn credential với thiết bị?
+## 2. Why bind credentials to a device?
 
-Mật khẩu là bí mật có thể bị người dùng nhập vào trang giả, tái sử dụng ở nhiều dịch vụ hoặc bị lộ qua phishing và credential stuffing. Device-bound credential dùng khóa bất đối xứng: private key không được gửi đến máy chủ; mỗi lần xác thực, authenticator ký một challenge mới. Với WebAuthn triển khai đúng, assertion được ràng buộc với RP ID và origin, giúp ngăn một trang phishing ở domain khác dùng credential của RP thật.
+Passwords are secrets that users can type into spoofed sites, reuse across services, or expose via phishing and credential stuffing. Device-bound credentials use asymmetric cryptography: the private key never goes to the server; at each authentication, the authenticator signs a fresh challenge. With properly implemented WebAuthn, assertions bind to the RP ID and origin, preventing a phishing site on another domain from reusing the real RP's credential.
 
-Việc gắn khóa với thiết bị còn có một số lợi ích:
+Binding keys to a device brings several additional benefits:
 
-1. **Giảm khả năng sao chép credential:** private key được giữ trong phần cứng hoặc vùng bảo vệ, khó trích xuất hơn một secret lưu trong file.
-2. **Giảm phishing:** passkey/WebAuthn tạo bằng chứng gắn với RP/origin; người dùng không cần nhập mật khẩu hoặc OTP vào trang web.
-3. **Giảm replay:** chữ ký được tạo trên challenge mới, có hạn và được tiêu thụ một lần; assertion cũ không hợp lệ cho giao dịch mới.
-4. **Kiểm soát vòng đời theo thiết bị:** tổ chức có thể gắn credential với thiết bị được quản lý, thu hồi credential khi thiết bị mất hoặc ngừng được tin cậy.
-5. **Hỗ trợ xác thực mạnh:** phần cứng có thể yêu cầu PIN hoặc sinh trắc học cục bộ để cho phép sử dụng private key.
+1. **Reduced credential copyability:** the private key resides in hardware or a protected enclave, making extraction harder than copying a secret from a file.
+2. **Reduced phishing:** passkeys/WebAuthn produce proof bound to the RP/origin; users do not enter passwords or OTPs onto web pages.
+3. **Reduced replay:** signatures cover fresh, expiring, single-use challenges; old assertions fail on new transactions.
+4. **Device-scoped lifecycle control:** organizations can tie credentials to managed devices and revoke a credential when a device is lost or untrusted.
+5. **Strong authentication support:** hardware can enforce a PIN or local biometrics before allowing private-key usage.
 
-Đổi lại, người dùng có thể mất khả năng đăng nhập khi thiết bị hoặc authenticator hỏng/mất. Tổ chức cần chuẩn bị thiết bị thay thế, credential dự phòng hoặc recovery đủ mạnh. Nếu recovery yếu hơn đăng nhập chính, attacker có thể bỏ qua toàn bộ lợi ích của khóa gắn thiết bị.
+In trade, users can lose sign-in access if the device or authenticator breaks or goes missing. Organizations need replacement devices, backup credentials, or strong recovery. If recovery is weaker than primary login, attackers can bypass every benefit of device-bound keys.
 
-## 3. Các mô hình triển khai phổ biến
+## 3. Common implementation models
 
-### 3.1. Passkey/WebAuthn không đồng bộ
+### 3.1. Non-synced passkeys/WebAuthn
 
-Trong WebAuthn, trình duyệt/ứng dụng gọi authenticator để tạo credential cho một Relying Party (RP). Authenticator sinh cặp khóa; server nhận credential ID và public key để lưu. Khi xác thực, server phát challenge; authenticator ký dữ liệu chứa challenge và ngữ cảnh RP; server kiểm tra chữ ký cùng các ràng buộc giao thức.
+In WebAuthn, the browser/app calls the authenticator to create a credential for a Relying Party (RP). The authenticator generates a key pair; the server receives and stores the credential ID and public key. At authentication, the server issues a challenge; the authenticator signs data containing the challenge and RP context; the server verifies the signature and protocol bindings.
 
-Một passkey **device-bound** thường có các đặc điểm:
+A **device-bound** passkey typically exhibits these characteristics:
 
-- Private key được tạo và giữ trên một authenticator cụ thể.
-- Credential không được đánh dấu là đủ điều kiện backup/đồng bộ sang authenticator khác.
-- Khi thiết bị mất, người dùng cần dùng credential khác hoặc recovery để đăng ký một credential mới.
-- Việc gỡ credential ở server làm server ngừng chấp nhận credential ID đó; nó không nhất thiết xóa private key vật lý khỏi thiết bị.
+- The private key is generated and held on a specific authenticator.
+- The credential is not flagged as eligible for backup/syncing to other authenticators.
+- When the device is lost, the user needs another credential or recovery to enroll a new credential.
+- Removing the credential on the server makes the server stop accepting that credential ID; it does not necessarily erase the physical private key from the device.
 
-WebAuthn có các cờ trong authenticator data liên quan đến khả năng backup. Cờ **BE (Backup Eligibility)** cho biết credential có đủ điều kiện backup hay không; cờ **BS (Backup State)** cho biết trạng thái backup hiện tại theo thông tin authenticator cung cấp. Một credential device-bound thường có `BE=0`; credential đồng bộ thường có thể có `BE=1`. Server nên dùng các cờ này theo đặc tả và chính sách, không suy đoán từ nhãn sản phẩm hoặc user-agent. Cờ này không tự chứng minh thiết bị an toàn hay không bị xâm nhập.
+WebAuthn includes flags in authenticator data regarding backup capability. The **BE (Backup Eligibility)** flag indicates whether the credential is eligible for backup; the **BS (Backup State)** flag reports current backup status as asserted by the authenticator. A device-bound credential typically has `BE=0`; a synced credential typically has `BE=1`. Servers should evaluate these flags per specification and policy rather than guessing from product names or user agents. These flags do not by themselves prove the device is safe or uncompromised.
 
-### 3.2. Khóa bảo mật phần cứng (hardware security key)
+### 3.2. Hardware security keys
 
-Khóa bảo mật FIDO2/WebAuthn là authenticator rời, có thể kết nối qua USB, NFC hoặc BLE tùy thiết bị. Credential được lưu trong khóa; người dùng có thể cần chạm khóa hoặc nhập PIN để xác nhận. Khóa có thể dùng trên nhiều máy tính nhưng private key vẫn nằm trong thiết bị vật lý.
+A FIDO2/WebAuthn security key is an external authenticator connecting over USB, NFC, or BLE depending on the device. Credentials live inside the key; users may need to touch the key or enter a PIN to confirm. The key works across many computers while the private key stays inside the physical device.
 
-Mô hình này phù hợp cho nhân viên, quản trị viên hoặc người dùng cần credential độc lập với laptop. Cần quản lý mất khóa, hỏng khóa, nhiều khóa dự phòng và quy trình thu hồi. Nếu dùng một khóa cho nhiều tài khoản/RP, mỗi credential vẫn có phạm vi RP riêng theo giao thức; không nên coi việc sở hữu khóa vật lý là quyền truy cập tất cả dịch vụ.
+This model fits employees, administrators, or users needing credentials independent of a laptop. You must plan for lost keys, broken keys, multiple backup keys, and revocation workflows. Even when one key holds credentials for many accounts/RPs, each credential remains scoped to its RP per protocol; physical key possession must never imply blanket access across all services.
 
-### 3.3. Khóa phần cứng trong thiết bị: TPM, Secure Enclave và Android Keystore
+### 3.3. On-device hardware keys: TPM, Secure Enclave, and Android Keystore
 
-Thiết bị hiện đại có thể cung cấp vùng bảo vệ khóa:
+Modern devices can provide protected key storage:
 
-| Công nghệ | Vai trò thường gặp | Lưu ý |
+| Technology | Common role | Notes |
 | --- | --- | --- |
-| **TPM** | Tạo/giữ khóa và thực hiện thao tác mật mã trong phần cứng; có thể hỗ trợ đo lường/attestation | Mức đảm bảo phụ thuộc TPM, firmware, chính sách và cách hệ điều hành dùng nó |
-| **Secure Enclave** | Vùng bảo vệ khóa và xử lý thao tác mật mã trên thiết bị Apple tương thích | Không nên suy ra toàn bộ trạng thái hệ thống từ việc khóa được bảo vệ trong Secure Enclave |
-| **Android Keystore / StrongBox** | API quản lý khóa; tùy thiết bị có thể được hỗ trợ bởi TEE hoặc phần cứng bảo mật chuyên dụng | Cần kiểm tra security level và attestation theo chính sách, không giả định mọi thiết bị đều có StrongBox |
-| **Windows Hello / platform authenticator** | Dùng phương thức mở khóa cục bộ và authenticator tích hợp để tạo bằng chứng | Cần phân biệt xác thực cục bộ với quyết định xác thực từ server và mức quản lý thiết bị |
+| **TPM** | Generates/holds keys and performs cryptographic operations in hardware; may support measurement/attestation | Assurance depends on TPM version, firmware, policy, and OS usage |
+| **Secure Enclave** | Hardware-protected key region and crypto processor on compatible Apple devices | Do not infer full system integrity solely because a key lives in Secure Enclave |
+| **Android Keystore / StrongBox** | Key management API; depending on the device, backed by TEE or dedicated secure hardware | Verify security level and attestation per policy; never assume every device has StrongBox |
+| **Windows Hello / platform authenticator** | Uses local unlock methods and built-in authenticator to produce proof | Distinguish local unlock from server-side authentication decisions and device management posture |
 
-Khóa được tạo trong phần cứng có thể chống trích xuất tốt hơn khóa file, nhưng ứng dụng vẫn phải kiểm tra chữ ký, danh tính, thời hạn và trạng thái credential. Attestation, nếu có, là một bằng chứng bổ sung về authenticator hoặc môi trường tạo khóa, không phải lời bảo đảm tuyệt đối rằng thiết bị hiện không bị xâm nhập.
+Hardware-generated keys resist extraction better than file-based keys, yet applications must still verify signatures, identity, expiration, and credential status. Attestation, when available, is supplementary evidence about the authenticator or key-creation environment, not an absolute guarantee that the device is currently uncompromised.
 
-### 3.4. Chứng chỉ thiết bị và mTLS
+### 3.4. Device certificates and mTLS
 
-Trong môi trường doanh nghiệp hoặc service-to-service, thiết bị/workload có thể được cấp chứng chỉ X.509. Private key được giữ trong TPM, secure element hoặc kho khóa; khi kết nối mTLS, client chứng minh quyền sở hữu private key. Server kiểm tra chuỗi CA, thời hạn, mục đích sử dụng, Subject Alternative Name (SAN), trust domain và trạng thái thu hồi theo chính sách.
+In enterprise or service-to-service environments, devices or workloads can be issued X.509 certificates. Private keys reside in a TPM, secure element, or keystore; during an mTLS handshake, the client proves possession of the private key. The server verifies the CA chain, validity period, extended key usage, Subject Alternative Name (SAN), trust domain, and revocation status per policy.
 
-Chứng chỉ thiết bị có thể xác định một thiết bị được quản lý hoặc workload, nhưng không tự chứng minh người dùng đang thao tác là ai. Nếu request đại diện cho người dùng, ứng dụng vẫn cần xác thực user và áp dụng chính sách ủy quyền tương ứng. Cũng cần phân biệt **device certificate** (định danh thiết bị) với **user certificate** (định danh người dùng theo chính sách PKI).
+A device certificate can identify a managed device or workload, but it does not by itself prove who the human operator is. If a request acts on behalf of a user, the application must still authenticate the user and enforce corresponding authorization. Also distinguish a **device certificate** (device identity) from a **user certificate** (human identity under PKI policy).
 
-## 4. Luồng đăng ký và xác thực device-bound passkey
+## 4. Registration and authentication flows for device-bound passkeys
 
-### 4.1. Đăng ký credential
+### 4.1. Credential registration
 
-Trước khi đăng ký, hệ thống cần xác minh tài khoản và quyền thêm phương thức xác thực. Không cho phép một session chưa xác thực hoặc chỉ mới hoàn tất mật khẩu yếu tự ý thêm authenticator mới vào tài khoản nhạy cảm.
+Before registering, the system must verify the account and permission to add an authentication method. Never let an unauthenticated session or one backed only by a weak password freely attach new authenticators to a sensitive account.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
+    participant U as User
+    participant B as Browser
     participant S as Server / RP
-    participant A as Authenticator trên thiết bị
-    U->>B: Chọn đăng ký passkey
-    B->>S: Yêu cầu options đăng ký + phiên đã xác thực
-    S->>S: Xác minh subject, quyền, step-up và tạo challenge
+    participant A as On-device Authenticator
+    U->>B: Choose to register passkey
+    B->>S: Request registration options + authenticated session
+    S->>S: Verify subject, permissions, step-up, and create challenge
     S-->>B: Challenge + RP ID + user handle + options
-    B->>A: Tạo credential cho RP
-    A->>A: Sinh private/public key và bảo vệ private key
+    B->>A: Create credential for RP
+    A->>A: Generate key pair and protect private key
     A-->>B: Attestation / credential response
-    B->>S: Gửi response đăng ký
-    S->>S: Kiểm tra challenge, origin, RP ID, attestation theo policy
-    S->>S: Lưu credential ID, public key, subject và metadata
-    S-->>B: Đăng ký thành công
+    B->>S: Send registration response
+    S->>S: Verify challenge, origin, RP ID, attestation per policy
+    S->>S: Store credential ID, public key, subject, and metadata
+    S-->>B: Registration succeeded
 ```
 
-Các bước kiểm soát chính:
+Key control steps:
 
-1. Server tạo challenge ngẫu nhiên đủ mạnh, ngắn hạn và gắn với phiên, subject, RP ID cùng hành động `REGISTER_CREDENTIAL`.
-2. Trình duyệt gọi WebAuthn API; authenticator tạo credential và trả về credential ID, public key cùng dữ liệu attestation/authenticator.
-3. Server dùng thư viện WebAuthn được duy trì để kiểm tra challenge, origin, RP ID hash, cấu trúc client data/authenticator data và các thuộc tính được chính sách yêu cầu.
-4. Nếu yêu cầu attestation, server xác minh theo định dạng và trust policy được công bố. Nếu không yêu cầu, server vẫn phải xác minh các thuộc tính WebAuthn cốt lõi và lưu public key đúng subject.
-5. Server lưu bản ghi credential mới, trạng thái, thời điểm tạo, loại authenticator và các cờ liên quan; thông báo sự kiện thêm phương thức xác thực.
+1. The server generates a strong, short-lived random challenge bound to the session, subject, RP ID, and `REGISTER_CREDENTIAL` action.
+2. The browser calls the WebAuthn API; the authenticator creates the credential and returns the credential ID, public key, and attestation/authenticator data.
+3. The server uses a maintained WebAuthn library to verify challenge, origin, RP ID hash, client data/authenticator data structure, and policy-mandated attributes.
+4. If attestation is required, the server verifies it against published formats and trust policies. If not required, the server must still verify core WebAuthn properties and bind the public key to the right subject.
+5. The server stores the new credential record, status, creation time, authenticator type, and relevant flags, and sends a notification about the newly added authentication method.
 
-**Không lưu private key của passkey ở server.** Server lưu public key và dữ liệu cần để xác minh assertion. Cũng không dùng `userId` do client gửi để quyết định credential thuộc tài khoản nào; subject phải lấy từ phiên đã xác minh.
+**Never store passkey private keys on the server.** The server stores the public key and metadata needed to verify assertions. Also never use a client-supplied `userId` to decide which account owns the credential; the subject must come from the verified session.
 
-### 4.2. Xác thực bằng credential đã đăng ký
+### 4.2. Authenticating with a registered credential
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant S as Server / RP
     participant A as Authenticator
-    B->>S: Bắt đầu đăng nhập
-    S->>S: Tạo challenge một lần, lưu transaction
-    S-->>B: Challenge + RP ID + allowCredentials nếu có
-    B->>A: Yêu cầu assertion
-    A->>A: Xác nhận user presence/verification theo policy
-    A-->>B: Assertion có chữ ký
+    B->>S: Start sign-in
+    S->>S: Create single-use challenge, store transaction
+    S-->>B: Challenge + RP ID + allowCredentials if applicable
+    B->>A: Request assertion
+    A->>A: Confirm user presence/verification per policy
+    A-->>B: Signed assertion
     B->>S: Assertion + transaction ID
-    S->>S: Tra public key theo credential ID
-    S->>S: Kiểm tra challenge, chữ ký, origin, RP ID, flags
-    S->>S: Kiểm tra trạng thái credential/account
-    S-->>B: Thành công và cấp phiên mới nếu hợp lệ
+    S->>S: Look up public key by credential ID
+    S->>S: Verify challenge, signature, origin, RP ID, flags
+    S->>S: Check credential/account state
+    S-->>B: Success and issue fresh session if valid
 ```
 
-Server cần kiểm tra ít nhất:
+The server must verify at least:
 
-- Challenge khớp với giao dịch đang chờ, còn hạn và chưa được tiêu thụ.
-- `origin` nằm trong danh sách origin được phép; RP ID hash khớp RP ID dự kiến.
-- Chữ ký hợp lệ với public key đã đăng ký cho credential ID; thuật toán và key type phù hợp.
-- User Presence (UP) và User Verification (UV) đáp ứng chính sách. UV có thể là PIN, sinh trắc học hoặc phương thức cục bộ khác; server nhận cờ xác minh, không nhận dữ liệu sinh trắc học thô.
-- Credential đang `ACTIVE`, chưa bị thu hồi; account và tenant vẫn được phép đăng nhập.
-- Cờ BE/BS và thông tin authenticator được xử lý theo chính sách nếu ứng dụng cần phân biệt credential có thể đồng bộ với credential gắn thiết bị.
+- The challenge matches the pending transaction, is unexpired, and has not been consumed.
+- `origin` is in the allowed origin list; RP ID hash matches the expected RP ID.
+- The signature is valid under the registered public key for that credential ID, with an acceptable algorithm and key type.
+- User Presence (UP) and User Verification (UV) satisfy policy. UV may be a PIN, biometrics, or another local method; the server receives verification flags, never raw biometric data.
+- The credential is `ACTIVE` and unrevoked; both account and tenant remain permitted to sign in.
+- BE/BS flags and authenticator info are evaluated per policy if the application must distinguish syncable credentials from device-bound ones.
 
-Signature counter có thể cung cấp tín hiệu phát hiện credential bị sao chép trong một số authenticator, nhưng không phải cơ chế chống clone đáng tin cậy cho mọi trường hợp. Một số authenticator không cung cấp counter tăng đơn điệu; credential đồng bộ có thể dùng counter bằng 0 hoặc không có hành vi như thiết bị đơn lẻ. Không từ chối người dùng chỉ vì counter không tăng nếu loại authenticator không đảm bảo điều đó; hãy dùng counter như một tín hiệu theo đúng đặc tả và threat model.
+The signature counter can serve as a signal to detect cloned credentials on certain authenticators, but it is not a reliable anti-cloning mechanism across all cases. Some authenticators do not maintain a monotonically increasing counter; synced credentials may keep counter at 0 or behave differently from single devices. Do not reject legitimate users merely because a counter did not increment if the authenticator type does not guarantee monotonicity; treat the counter as a contextual signal per specification and threat model.
 
-## 5. Attestation: biết gì về authenticator?
+## 5. Attestation: what do you learn about the authenticator?
 
-**Attestation** trong WebAuthn có thể cung cấp bằng chứng về nguồn gốc hoặc loại authenticator tạo credential, tùy định dạng và chính sách. Attestation có thể giúp tổ chức chỉ chấp nhận các loại authenticator đã được phê duyệt, nhưng cần hiểu giới hạn:
+**Attestation** in WebAuthn can provide evidence of the provenance or model of the authenticator that generated a credential, depending on format and policy. Attestation can help organizations restrict enrollment to approved authenticators, subject to clear limits:
 
-- Attestation không tự xác minh danh tính pháp lý của người dùng.
-- Attestation không đảm bảo thiết bị không bị malware hoặc hệ điều hành đã bị chiếm quyền sau thời điểm đăng ký.
-- Attestation có thể có tác động riêng tư vì một số loại chứa định danh model hoặc thông tin có thể liên kết thiết bị.
-- Attestation không phải lúc nào cũng có hoặc phù hợp; nhiều dịch vụ người dùng phổ thông không cần thu thập attestation chi tiết.
-- Trust metadata, root certificate và chính sách chấp nhận phải được quản lý, cập nhật và đánh giá theo vòng đời nhà cung cấp.
+- Attestation does not by itself verify the user's legal identity.
+- Attestation does not guarantee the device is malware-free or that the OS was not compromised after registration.
+- Attestation can raise privacy concerns because certain types include model identifiers or data that can correlate devices.
+- Attestation is not always available or appropriate; many consumer services have no need to collect detailed attestation.
+- Trust metadata, root certificates, and acceptance policies must be managed, updated, and reviewed across vendor lifecycles.
 
-Với môi trường doanh nghiệp, có thể yêu cầu attestation hoặc device compliance khi cấp quyền truy cập dữ liệu nhạy cảm. Tuy nhiên cần tách rõ: **credential authentication** chứng minh quyền sử dụng khóa; **device attestation/posture** cung cấp thông tin về nguồn gốc hoặc trạng thái thiết bị; **authorization** quyết định có cho truy cập tài nguyên hay không.
+In enterprise settings, you may require attestation or device compliance when granting access to sensitive data. Still, keep concerns separate: **credential authentication** proves authority to use a key; **device attestation/posture** provides evidence about device provenance or state; **authorization** decides whether resource access is allowed.
 
-### TPM quote và trạng thái thiết bị
+### TPM quotes and device state
 
-Một TPM có thể cung cấp quote được ký bằng khóa attestation, bao gồm giá trị đo lường PCR theo chính sách. Verifier có thể đối chiếu các phép đo với baseline để đánh giá một số thuộc tính boot chain. Điều này khác với WebAuthn assertion: quote có mục tiêu attestation trạng thái nền tảng, còn assertion chứng minh quyền sử dụng credential cho RP. Không nên tự diễn giải một TPM quote là chứng minh toàn bộ ứng dụng an toàn; phạm vi đo lường, nguồn tham chiếu và thời điểm đo phải được xác định.
+A TPM can produce a quote signed by an attestation key containing PCR measurements per policy. A verifier can compare measurements against a baseline to assess certain boot-chain properties. This differs from a WebAuthn assertion: a quote attests platform state, whereas an assertion proves possession of an RP credential. Never interpret a TPM quote as proving the entire application is safe; measurement scope, reference values, and measurement timing must all be defined.
 
-## 6. Ranh giới tin cậy và mô hình đe dọa
+## 6. Trust boundaries and threat model
 
-Device-bound credential thay đổi loại bí mật cần bảo vệ, nhưng không loại bỏ mọi điểm tấn công.
+Device-bound credentials change which secret needs protection, but they do not eliminate all attack surfaces.
 
-| Ranh giới | Nguy cơ | Kiểm soát |
+| Boundary | Threat | Control |
 | --- | --- | --- |
-| Người dùng ↔ thiết bị | Người khác sử dụng thiết bị đã mở khóa; social engineering để đăng ký khóa mới | PIN/UV, khóa màn hình, xác thực lại trước enrollment, thông báo credential mới |
-| Ứng dụng ↔ authenticator | Gọi sai RP/origin, challenge bị replay, thư viện xác minh lỗi | WebAuthn library chuẩn, allowlist origin/RP ID, challenge một lần và kiểm tra flags |
-| Phần mềm ↔ secure hardware | Malware điều khiển API ký dù không trích xuất được khóa | Cập nhật OS, hardening, device posture/attestation khi cần, quyền tối thiểu |
-| Thiết bị ↔ server | Network interception, endpoint giả, TLS sai | TLS đúng hostname, xác minh chứng chỉ, mTLS cho kênh phù hợp |
-| Server ↔ kho credential | Thay public key hoặc ánh xạ credential sang subject khác | Kiểm soát database, audit thay đổi, transaction, phân tách quyền quản trị |
-| Credential ↔ account recovery | Attacker dùng recovery yếu để thêm credential của mình | Recovery tương xứng assurance, thông báo, cooldown/risk review và thu hồi |
-| Thiết bị ↔ hệ sinh thái đồng bộ | Credential có thể được backup/sync dù người dùng nghĩ là device-bound | Đọc cờ BE/BS và chính sách nền tảng; giải thích rõ cho người dùng |
-| Thiết bị ↔ quản trị doanh nghiệp | Thiết bị bị mất hoặc nhân viên rời tổ chức | Inventory, MDM/IdP lifecycle, thu hồi credential và certificate |
+| User <-> device | Someone else uses an unlocked device; social engineering to enroll a new key | PIN/UV, screen lock, re-authentication before enrollment, new-credential alerts |
+| App <-> authenticator | Wrong RP/origin check, challenge replay, buggy verifier library | Standard WebAuthn library, origin/RP ID allowlists, single-use challenges, and flag checks |
+| Software <-> secure hardware | Malware drives signing APIs even without extracting the key | OS patching, hardening, device posture/attestation where needed, least privilege |
+| Device <-> server | Network interception, spoofed endpoints, broken TLS | Strict hostname TLS, certificate validation, mTLS on appropriate channels |
+| Server <-> credential store | Public key tampering or credential remapped to another subject | Database access controls, change auditing, transactions, administrative privilege separation |
+| Credential <-> account recovery | Attacker exploits weak recovery to enroll their own credential | Assurance-matched recovery, alerts, cooldowns/risk reviews, and revocation |
+| Device <-> sync ecosystem | Credential gets backed up/synced even when assumed device-bound | Inspect BE/BS flags and platform policies; communicate clearly to users |
+| Device <-> enterprise admin | Device is lost or employee leaves organization | Inventory, MDM/IdP lifecycle, credential and certificate revocation |
 
-### Các tình huống tấn công cần xét
+### Attack scenarios to consider
 
-1. **Mất hoặc trộm thiết bị:** attacker cầm thiết bị nhưng không biết PIN hoặc không vượt được user verification. Nếu thiết bị đang mở khóa hoặc phiên đã tồn tại, rủi ro vẫn còn.
-2. **Malware điều khiển thiết bị:** malware có thể gọi API authenticator hoặc thao tác qua phiên người dùng, dù private key không xuất được.
-3. **Đăng ký credential trái phép:** attacker chiếm một session hiện có rồi thêm passkey của họ; credential mới hợp lệ nhưng gắn sai ý định chủ tài khoản.
-4. **Recovery bypass:** attacker không lấy được khóa gốc nhưng dùng email/điện thoại hoặc hỗ trợ khách hàng yếu để khôi phục tài khoản rồi đăng ký khóa mới.
-5. **Server-side mapping attack:** lỗi ánh xạ credential ID → subject cho phép assertion của tài khoản A tạo phiên cho B.
-6. **Attestation trust compromise:** trust anchor hoặc metadata bị quản lý sai, khiến server chấp nhận authenticator không nằm trong chính sách.
-7. **Device replacement/ownership transfer:** thiết bị được bán, cho mượn hoặc tái cấp phát nhưng credential và phiên cũ chưa được gỡ bỏ.
+1. **Lost or stolen device:** an attacker holds the device without knowing the PIN or passing user verification. If the device is unlocked or an active session persists, risk remains.
+2. **Malware controlling the device:** malware can invoke authenticator APIs or act inside the user's session even when the private key is non-exportable.
+3. **Unauthorized credential registration:** an attacker hijacks an existing session and adds their own passkey; the new credential is valid cryptographically yet violates owner intent.
+4. **Recovery bypass:** an attacker cannot steal the hardware key, so they exploit weak email/phone or customer support workflows to recover the account and register a new key.
+5. **Server-side mapping attack:** a bug mapping credential ID -> subject allows an assertion from account A to create a session for B.
+6. **Attestation trust compromise:** mismanaged trust anchors or metadata cause the server to accept unapproved authenticators.
+7. **Device replacement/ownership transfer:** a device is sold, loaned, or reassigned while old credentials and sessions remain active.
 
-## 7. So sánh device-bound và synced passkey
+## 7. Comparing device-bound and synced passkeys
 
-Không có lựa chọn tối ưu cho mọi người dùng. Device-bound giảm khả năng credential được sao chép hoặc đồng bộ, còn synced passkey giảm rủi ro khóa người dùng khỏi tài khoản khi mất một thiết bị.
+No single choice is optimal for every user. Device-bound limits credential copying or syncing, whereas synced passkeys reduce user lockout when a single device is lost.
 
-| Tiêu chí | Device-bound credential | Synced / multi-device passkey |
+| Criterion | Device-bound credential | Synced / multi-device passkey |
 | --- | --- | --- |
-| Private key | Giữ trên authenticator/thiết bị đã tạo theo thiết kế | Có thể được đồng bộ bảo vệ giữa các thiết bị của hệ sinh thái |
-| Khả năng dùng thiết bị khác | Thường cần credential khác hoặc đăng ký lại | Có thể sử dụng trên thiết bị đã đồng bộ hoặc qua quy trình cross-device |
-| Rủi ro mất thiết bị | Có thể mất phương thức đăng nhập nếu không có dự phòng | Có thể khôi phục từ hệ sinh thái đồng bộ; phụ thuộc bảo mật tài khoản đồng bộ |
-| Phạm vi kiểm soát doanh nghiệp | Dễ gắn với thiết bị cụ thể và chính sách thiết bị được quản lý | Phụ thuộc nền tảng đồng bộ, chính sách backup và quyền kiểm soát cá nhân/doanh nghiệp |
-| Khả năng chống phishing | WebAuthn vẫn ràng buộc RP/origin; device-bound không phải yếu tố duy nhất tạo khả năng này | WebAuthn cũng có khả năng chống phishing; sync không làm mất ràng buộc origin |
-| Vận hành | Cần inventory, dự phòng, thu hồi và quy trình thay thiết bị | Cần hiểu nhà cung cấp sync, bảo vệ tài khoản sync và trạng thái backup |
-| Phù hợp | Tài khoản đặc quyền, môi trường quản lý thiết bị chặt, yêu cầu khóa không di chuyển | Người dùng phổ thông cần khả năng sử dụng nhiều thiết bị và recovery thuận tiện |
+| Private key | Held on the creating authenticator/device by design | Can be securely synced across devices in an ecosystem |
+| Cross-device usability | Usually requires separate credentials or re-enrollment | Usable across synced devices or cross-device flows |
+| Device-loss risk | Can lose sign-in access if no backup exists | Recoverable via the sync ecosystem; depends on sync account security |
+| Enterprise control scope | Easier to bind to specific devices and managed-device policies | Depends on sync platform, backup policies, and personal/enterprise controls |
+| Phishing resistance | WebAuthn still binds RP/origin; device-bound is not the sole source of this | WebAuthn also resists phishing; syncing does not break origin binding |
+| Operations | Requires inventory, backups, revocation, and device-replacement workflows | Requires understanding sync provider, sync account protection, and backup status |
+| Best fit | Privileged accounts, tightly managed devices, non-exportable key mandates | General consumers needing multi-device convenience and smoother recovery |
 
-Device-bound không đồng nghĩa luôn an toàn hơn. Nếu tổ chức không có recovery đáng tin cậy, người dùng có thể bị khóa khỏi tài khoản hoặc nhân viên tìm cách né chính sách. Nếu synced passkey được bảo vệ bằng hệ sinh thái có xác thực mạnh và mã hóa phù hợp, nó có thể là lựa chọn tốt cho nhiều trường hợp. Hãy chọn theo threat model và khả năng vận hành.
+Device-bound is not automatically safer in every setting. Without reliable recovery, users get locked out or employees try to circumvent policy. When synced passkeys are protected by an ecosystem with strong authentication and proper encryption, they can be a solid choice for many scenarios. Choose according to your threat model and operational capacity.
 
-## 8. Vòng đời credential gắn với thiết bị
+## 8. Device-bound credential lifecycle
 
-### 8.1. Enrollment và phê duyệt
+### 8.1. Enrollment and approval
 
-- Xác minh account và yêu cầu đăng ký bằng phiên có assurance phù hợp; yêu cầu step-up trước khi thêm credential cho tài khoản nhạy cảm.
-- Ràng buộc challenge với subject, tenant, hành động và thời hạn; tiêu thụ challenge một lần.
-- Nếu yêu cầu thiết bị được quản lý, kiểm tra trạng thái MDM/attestation từ nguồn tin cậy và chính sách thiết bị; không nhận `isManaged=true` do client tự gửi.
-- Lưu public key, credential ID, authenticator metadata, thời điểm đăng ký, trạng thái và thông tin hiển thị thân thiện (ví dụ “Laptop công ty”) nhưng tránh thu thập dữ liệu quá mức.
-- Gửi thông báo cho chủ tài khoản và ghi audit để phát hiện enrollment không mong đợi.
+- Verify the account and require an appropriately assured session for registration; require step-up before adding credentials to sensitive accounts.
+- Bind challenges to subject, tenant, action, and expiration; consume challenges once.
+- If managed devices are required, check MDM/attestation state from trusted sources against device policy; never accept client-sent `isManaged=true`.
+- Store public key, credential ID, authenticator metadata, registration timestamp, status, and friendly label (e.g., "Work Laptop") while avoiding excessive data collection.
+- Notify the account owner and write audit logs to detect unexpected enrollments.
 
-### 8.2. Sử dụng và đánh giá thiết bị
+### 8.2. Usage and device evaluation
 
-Mỗi lần xác thực, server kiểm tra assertion và trạng thái credential. Với ứng dụng doanh nghiệp, có thể kết hợp thêm device posture (thiết bị còn được quản lý, đã mã hóa ổ đĩa, OS còn được hỗ trợ) trước khi cấp quyền. Posture nên có thời điểm, nguồn và thời hạn; trạng thái thiết bị cũ không được dùng vô hạn. Nếu kiểm tra posture thất bại, có thể yêu cầu remediation hoặc giới hạn quyền thay vì tự động xóa credential.
+At each authentication, the server verifies the assertion and credential state. In enterprise applications, you can also check device posture (still managed, disk encrypted, OS supported) before granting access. Posture checks must carry timestamp, source, and freshness TTL; stale device status must not persist indefinitely. When posture fails, request remediation or limit access rather than automatically deleting the credential.
 
-### 8.3. Mất thiết bị, thay thiết bị và thu hồi
+### 8.3. Device loss, replacement, and revocation
 
-Khi người dùng báo mất thiết bị:
+When a user reports a lost device:
 
-1. Xác minh người yêu cầu qua credential dự phòng hoặc recovery có assurance phù hợp.
-2. Xác định đúng credential ID và thiết bị bị mất; tránh thu hồi nhầm mọi credential của người dùng nếu không cần.
-3. Chuyển credential sang `REVOKED` ở server; không chấp nhận assertion mới từ credential đó.
-4. Thu hồi hoặc đánh giá các session/refresh token được tạo từ thiết bị, theo chính sách và mức rủi ro.
-5. Nếu có device certificate, thu hồi tại CA/verifier và cập nhật trạng thái tin cậy của thiết bị.
-6. Đăng ký credential mới trên thiết bị thay thế bằng luồng enrollment chuẩn; ghi nhận audit và thông báo.
+1. Verify the requester via a backup credential or appropriately assured recovery.
+2. Identify the exact lost credential ID and device; avoid needlessly revoking all of the user's credentials.
+3. Transition the credential to `REVOKED` server-side; reject any new assertions from it.
+4. Revoke or evaluate sessions/refresh tokens originated from that device per policy and risk.
+5. If a device certificate exists, revoke it at the CA/verifier and update device trust status.
+6. Enroll a new credential on the replacement device via standard enrollment; record audit logs and send notifications.
 
-Gỡ credential ở server là bước cắt quyền quan trọng. Không thể giả định server có thể xóa private key khỏi một thiết bị đang offline. Nếu thiết bị quay lại mạng, quản lý thiết bị có thể xóa dữ liệu từ xa theo chính sách, nhưng thao tác đó là lớp quản trị bổ sung và có thể không thành công.
+Removing the credential server-side is the critical cutoff step. Never assume the server can wipe the private key from an offline device. If the device reconnects, device management may remote-wipe data per policy, but that is a supplementary administrative control that may fail.
 
-### 8.4. Thu hồi đồng bộ với phiên và quyền
+### 8.4. Synchronizing revocation with sessions and permissions
 
-Một assertion hợp lệ có thể đã tạo ra session cookie hoặc access token trước khi thiết bị bị báo mất. Vì vậy cần xác định quan hệ giữa `credential_id`, session, refresh token và account:
+A valid assertion may already have minted a session cookie or access token before the device was reported lost. Therefore, track relationships among `credential_id`, sessions, refresh tokens, and accounts:
 
-- Lưu phương thức/credential đã dùng trong authentication event hoặc session metadata khi cần điều tra và thu hồi có chọn lọc.
-- Thu hồi các phiên phát sinh từ credential bị mất nếu chính sách yêu cầu; với rủi ro chiếm tài khoản, có thể thu hồi tất cả phiên.
-- Access token tự chứa có thể vẫn hợp lệ tới `exp` nếu API không kiểm tra trạng thái. Dùng TTL ngắn, introspection, trạng thái account/session hoặc cơ chế thu hồi phù hợp.
-- Khi tài khoản bị khóa/xóa, không chỉ thu hồi passkey mà còn phải xử lý các credential, token, session và liên kết đăng nhập khác.
+- Record the authentication method/credential used in authentication events or session metadata when needed for investigation and selective revocation.
+- Revoke sessions created from the lost credential if policy requires; when account compromise is suspected, revoke all sessions.
+- Self-contained access tokens may stay valid until `exp` if APIs do not check status. Use short TTLs, introspection, account/session state checks, or suitable revocation mechanisms.
+- When an account is locked or deleted, do not revoke only passkeys—also handle other credentials, tokens, sessions, and sign-in links.
 
-## 9. Recovery: không để đường dự phòng yếu hơn khóa chính
+## 9. Recovery: never let backups be weaker than primary keys
 
-Device-bound credential đánh đổi khả năng di chuyển để tăng kiểm soát khóa. Vì thế, **recovery là một phần của mô hình bảo mật**, không phải tiện ích thêm sau.
+Device-bound credentials trade portability for stronger key control. Consequently, **recovery is part of the security model**, not an afterthought.
 
-### Những lựa chọn recovery
+### Recovery options
 
-| Phương án | Lợi ích | Rủi ro / điều kiện |
+| Option | Benefit | Risks / prerequisites |
 | --- | --- | --- |
-| Credential dự phòng trên thiết bị thứ hai | Có phương thức khác khi thiết bị chính mất | Cần bảo vệ và kiểm kê thiết bị dự phòng; không để cùng một rủi ro làm mất cả hai |
-| Hardware security key dự phòng | Tách khỏi thiết bị chính và có thể lưu an toàn | Cần quản lý vật lý, PIN và thu hồi khi mất |
-| Recovery code | Có thể dùng khi mất authenticator | Mã phải đủ ngẫu nhiên, dùng một lần, lưu an toàn và không bị phishing |
-| IdP doanh nghiệp / help desk | Hỗ trợ quy trình có xác minh tổ chức | Cần xác minh danh tính, phân tách nhiệm vụ, audit, chống social engineering và phê duyệt phù hợp |
-| Synced passkey | Có thể phục hồi qua tài khoản hệ sinh thái | Bảo mật tài khoản sync trở thành một phần trust boundary; cần MFA và recovery của nhà cung cấp đủ mạnh |
+| Backup credential on a second device | Alternative method when primary device is lost | Must protect and inventory the backup device; avoid single failure mode losing both |
+| Backup hardware security key | Isolated from primary device and storable safely | Needs physical safekeeping, PIN, and revocation if lost |
+| Recovery codes | Works when authenticators are lost | Codes must have high entropy, be single-use, stored safely, and unphished |
+| Enterprise IdP / help desk | Supports organizationally verified workflows | Requires identity verification, separation of duties, audits, anti-social-engineering, and approvals |
+| Synced passkeys | Can recover via ecosystem account | Sync account security enters the trust boundary; needs strong provider MFA and recovery |
 
-Không nên cho phép khôi phục chỉ bằng email hoặc SMS nếu mức bảo đảm của tài khoản đòi hỏi chống phishing cao. Nếu quy trình recovery có thể bỏ qua device-bound credential bằng một cuộc gọi hỗ trợ dễ bị social engineering, attacker sẽ nhắm vào help desk thay vì phá khóa phần cứng.
+Never allow recovery via email or SMS alone if the account requires high phishing resistance. If a recovery workflow bypasses a device-bound credential via an easily social-engineered support call, attackers will target the help desk instead of breaking hardware keys.
 
-### Quy trình recovery gợi ý
+### Recommended recovery workflow
 
-1. Thu thập yêu cầu và xác định subject/account mục tiêu mà không tiết lộ thông tin quá mức.
-2. Xác minh người yêu cầu bằng credential dự phòng hoặc quy trình recovery đã được đánh giá rủi ro; áp dụng phê duyệt bổ sung cho tài khoản đặc quyền.
-3. Ghi nhận sự kiện, thời gian, người phê duyệt và bằng chứng đã kiểm tra; không lưu dữ liệu bí mật không cần thiết.
-4. Thu hồi credential thiết bị mất và các phiên có rủi ro; cân nhắc thời gian chờ, thông báo tới kênh đã xác minh trước đó.
-5. Enroll credential mới qua luồng chuẩn; yêu cầu người dùng xác nhận danh sách credential đang hoạt động.
-6. Theo dõi đăng nhập và thay đổi tài khoản sau recovery; cho phép báo cáo nếu người dùng không thực hiện thao tác.
+1. Intake the request and identify the target subject/account without over-disclosing information.
+2. Verify the requester via a backup credential or risk-assessed recovery workflow; require extra approvals for privileged accounts.
+3. Log the event, timestamp, approver, and verified evidence; avoid storing unnecessary secret data.
+4. Revoke the lost device's credential and risky sessions; consider cooldowns and notifications to previously verified channels.
+5. Enroll a new credential via standard flow; ask the user to review active credentials.
+6. Monitor post-recovery sign-ins and account changes; provide a reporting path if the user did not initiate the action.
 
-## 10. Pseudocode: xác minh assertion và ánh xạ đúng subject
+## 10. Pseudocode: verifying assertions and mapping the right subject
 
-Ví dụ sau minh họa thứ tự kiểm soát ở server. Đây là **pseudocode Java**, không thay thế thư viện WebAuthn hoặc giao thức xác thực đã được kiểm thử.
+The example below shows server-side verification ordering. This is **Java pseudocode** and does not replace a vetted WebAuthn library or authentication protocol implementation.
 
 ```java
 LoginResult finishPasskeyLogin(String transactionId, Assertion assertion) {
-    // Challenge phải được lưu phía server, ngắn hạn và dùng một lần.
+    // Challenge must be stored server-side, short-lived, and single-use.
     PendingLogin tx = pendingLogins.consumeOnce(transactionId);
     if (tx == null || tx.isExpired(clock.instant())) return DENY;
 
@@ -286,7 +286,7 @@ LoginResult finishPasskeyLogin(String transactionId, Assertion assertion) {
     );
     if (credential == null || credential.state() != ACTIVE) return DENY;
 
-    // Không nhận subject/tenant từ request body.
+    // Never accept subject/tenant from request body.
     if (!credential.tenantId().equals(tx.expectedTenantId())) return DENY;
     if (tx.expectedSubjectId() != null
             && !credential.subjectId().equals(tx.expectedSubjectId())) {
@@ -308,8 +308,8 @@ LoginResult finishPasskeyLogin(String transactionId, Assertion assertion) {
     );
     if (account == null) return DENY;
 
-    // Có thể đánh giá BE/BS, attestation metadata và device posture
-    // theo policy riêng; không biến chúng thành niềm tin tuyệt đối.
+    // Evaluate BE/BS, attestation metadata, and device posture
+    // per policy; never treat them as absolute trust.
     if (!policy.acceptsCredential(credential, verified, tx)) return DENY;
 
     Session session = sessions.createNew(
@@ -320,69 +320,69 @@ LoginResult finishPasskeyLogin(String transactionId, Assertion assertion) {
 }
 ```
 
-Các điểm cần bảo đảm trong triển khai:
+Implementation guarantees to enforce:
 
-- `consumeOnce` phải nguyên tử, tránh hai request cùng dùng một challenge để tạo nhiều phiên không mong muốn.
-- Thư viện WebAuthn cần kiểm tra client data, authenticator data, chữ ký, RP ID hash, origin và các flags theo chính sách.
-- Credential ID phải tra ra đúng bản ghi và đúng subject; không chỉ tìm theo email hoặc username.
-- Trạng thái account/credential phải được kiểm tra gần thời điểm tạo phiên để tránh race với thao tác thu hồi.
-- Session mới phải có ID mới, TTL và cơ chế thu hồi; không cấp phiên nếu lưu session thất bại.
-- Nếu có device posture, kết quả phải lấy từ nguồn đã xác thực và còn mới; không tin metadata do client tự khai.
+- `consumeOnce` must be atomic so two requests cannot reuse one challenge to mint multiple unintended sessions.
+- The WebAuthn library must validate client data, authenticator data, signature, RP ID hash, origin, and flags per policy.
+- Credential ID must resolve to the exact record and subject; never look up solely by email or username.
+- Account/credential state must be checked close to session issuance to avoid races with revocation.
+- New sessions need fresh IDs, TTLs, and revocation support; never issue a session if persisting session state fails.
+- If device posture is evaluated, results must come from an authenticated, fresh source; never trust client-asserted metadata.
 
-## 11. Lựa chọn chính sách theo mức rủi ro
+## 11. Selecting policies by risk level
 
-| Trường hợp | Hướng thiết kế gợi ý | Vì sao |
+| Scenario | Recommended design direction | Why |
 | --- | --- | --- |
-| Người dùng phổ thông | Passkey có thể đồng bộ hoặc platform authenticator; recovery thân thiện nhưng được bảo vệ | Giảm phishing và giảm nguy cơ mất tài khoản khi đổi thiết bị |
-| Tài khoản quản trị | Device-bound passkey hoặc hardware security key, credential dự phòng, step-up và recovery có phê duyệt | Hạn chế sao chép khóa và bảo vệ thao tác có tác động lớn |
-| Nhân viên dùng thiết bị doanh nghiệp | Device-bound credential kết hợp MDM/device posture và thu hồi theo vòng đời nhân sự | Có thể ràng buộc quyền truy cập với thiết bị được quản lý |
-| Workload/service | mTLS hoặc workload identity với khóa được bảo vệ, chứng chỉ/token ngắn hạn và audience giới hạn | Không cần mật khẩu tĩnh trong image hoặc biến môi trường lâu dài |
-| Thiết bị dùng chung/kiosk | Xác thực theo người dùng và phiên ngắn; tránh để credential cá nhân lưu lại ngoài kiểm soát | Giảm nguy cơ người dùng tiếp theo sử dụng phiên hoặc authenticator của người trước |
-| Môi trường có rủi ro mất thiết bị cao | Nhiều credential dự phòng, inventory, remote disable, quy trình help desk được kiểm soát | Giảm downtime mà không mở đường recovery yếu |
+| General consumer users | Syncable passkeys or platform authenticators; user-friendly yet protected recovery | Reduces phishing and lowers lockout risk across device upgrades |
+| Administrative accounts | Device-bound passkey or hardware security key, backup credential, step-up, and approved recovery | Limits key copying and protects high-impact operations |
+| Employees on corporate devices | Device-bound credentials combined with MDM/device posture and HR lifecycle revocation | Ties access to managed devices |
+| Workloads/services | mTLS or workload identity with protected keys, short-lived certs/tokens, and narrow audience | Avoids static passwords in images or long-lived environment variables |
+| Shared devices/kiosks | Per-user authentication and short sessions; avoid leaving personal credentials cached uncontrollably | Reduces risk of the next user reusing prior sessions or authenticators |
+| High device-loss environments | Multiple backup credentials, inventory, remote disablement, controlled help-desk workflows | Minimizes downtime without opening weak recovery paths |
 
-Không nên bắt buộc mọi người dùng dùng một loại thiết bị hoặc authenticator nếu sản phẩm không có khả năng hỗ trợ. Chính sách nên xác định assurance mục tiêu và các phương thức đạt được, đồng thời giải thích rõ thiết bị nào được chấp nhận và cách thay thế khi mất.
+Do not mandate a single device or authenticator type for every user if the product cannot support it. Policies should specify target assurance and qualifying methods while clearly explaining accepted devices and replacement steps upon loss.
 
-## 12. Kiểm thử bảo mật device-bound credential
+## 12. Security testing device-bound credentials
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Assertion được tạo cho origin khác | Server từ chối vì origin/RP ID không khớp |
-| Challenge cũ hoặc đã dùng | Server từ chối replay |
-| Credential đã `REVOKED` nhưng chữ ký vẫn hợp lệ | Server từ chối credential |
-| Client gửi `userId` khác với subject của credential | Không tạo phiên cho user ID do client gửi |
-| Credential không đạt yêu cầu UV | Từ chối nếu policy yêu cầu user verification |
-| Credential có `BE=1` trong policy chỉ chấp nhận device-bound `BE=0` | Từ chối hoặc yêu cầu phương thức khác theo policy; không suy diễn từ tên nền tảng |
-| Thiết bị bị mất và báo thu hồi | Credential bị từ chối; các session/token liên quan được xử lý theo policy |
-| User bị chiếm session rồi đăng ký passkey mới | Enrollment yêu cầu step-up; có audit/thông báo và khả năng xử lý sự kiện trái phép |
-| Attestation không có hoặc không thuộc trust policy | Áp dụng đúng chính sách: từ chối hoặc chấp nhận loại không attestation nếu mô hình cho phép |
-| Counter không tăng trên authenticator không hỗ trợ counter đơn điệu | Không kết luận clone chỉ từ counter; xử lý theo loại authenticator và tín hiệu khác |
-| Thiết bị bị bán/tái cấp phát | Credential và phiên cũ được thu hồi; dữ liệu thiết bị được reset theo quy trình |
-| Recovery qua help desk | Xác minh, phê duyệt và audit theo mức rủi ro; không chỉ dựa vào email dễ chiếm quyền |
-| Private key không xuất được nhưng malware điều khiển thiết bị | Kiểm thử cho thấy device binding không được xem là thay thế endpoint protection/posture |
-| Đăng nhập trên thiết bị khác | Chỉ thành công bằng credential riêng, synced passkey hoặc recovery được phép; không giả định khóa device-bound tự di chuyển |
+| Assertion created for a different origin | Server rejects due to origin/RP ID mismatch |
+| Stale or already-used challenge | Server rejects replay |
+| Credential is `REVOKED` yet signature is valid | Server rejects credential |
+| Client sends `userId` differing from credential subject | Never creates session for client-supplied user ID |
+| Credential lacks required UV | Rejected when policy mandates user verification |
+| Credential has `BE=1` under a device-bound-only (`BE=0`) policy | Rejected or another method required per policy; never infer from platform name |
+| Device lost and reported for revocation | Credential rejected; related sessions/tokens handled per policy |
+| Hijacked session attempts to register a new passkey | Enrollment requires step-up; generates audit/alert and enables remediation |
+| Attestation missing or outside trust policy | Enforces policy accurately: reject or allow unattested if permitted by model |
+| Counter fails to increment on non-monotonic authenticator | Never conclude cloning from counter alone; handle per authenticator type and other signals |
+| Device sold/reprovisioned | Old credentials and sessions revoked; device data wiped per procedure |
+| Recovery via help desk | Verification, approval, and auditing aligned with risk; never rely solely on easily hijacked email |
+| Private key non-exportable yet malware controls device | Testing demonstrates device binding does not replace endpoint protection/posture |
+| Sign-in on a different device | Succeeds only via separate credential, synced passkey, or permitted recovery; never assume device-bound keys roam automatically |
 
-### Tình huống thực hành
+### Practice scenario
 
-Một tổ chức yêu cầu tất cả quản trị viên dùng passkey. Nhóm bảo mật muốn passkey chỉ hoạt động trên laptop được quản lý, không đồng bộ sang thiết bị cá nhân. Khi laptop mất, nhân viên cần truy cập khẩn cấp để xử lý sự cố. Hiện tại help desk chỉ cần xác nhận email công ty là có thể xóa credential cũ và đăng ký khóa mới.
+An organization requires all administrators to use passkeys. The security team wants passkeys to work only on managed laptops and not sync to personal devices. When a laptop is lost, staff need emergency access to handle incidents. Currently, the help desk only needs confirmation from a corporate email to delete old credentials and enroll a new key.
 
-**Yêu cầu:** đề xuất mô hình credential và recovery đáp ứng cả bảo vệ tài khoản lẫn tính liên tục vận hành.
+**Task:** propose a credential and recovery model satisfying both account protection and operational continuity.
 
-**Hướng giải:**
+**Solution guide:**
 
-1. Dùng device-bound credential trên platform authenticator được chấp nhận hoặc hardware security key; kiểm tra thuộc tính credential theo WebAuthn, có thể yêu cầu attestation/device compliance nếu threat model cần.
-2. Cấp ít nhất một authenticator dự phòng được lưu giữ an toàn hoặc quy trình recovery có phê duyệt nhiều bên cho tài khoản đặc quyền.
-3. Khi mất laptop, thu hồi credential ID và session/token phát sinh từ thiết bị; vô hiệu device certificate/MDM identity nếu có.
-4. Help desk không được chỉ dựa vào email. Cần xác minh người yêu cầu bằng phương thức độc lập, kiểm tra quản lý nhân sự/thiết bị, phê duyệt và audit; áp dụng cooldown/thông báo nếu phù hợp.
-5. Thiết bị mới phải qua enrollment chuẩn, kiểm tra trạng thái quản lý, tạo credential mới và thông báo cho chủ tài khoản.
-6. Kiểm thử cả tình huống attacker chiếm email, session đang hoạt động, thiết bị offline và yêu cầu recovery khẩn cấp.
+1. Use device-bound credentials on approved platform authenticators or hardware security keys; inspect WebAuthn credential properties, and require attestation/device compliance if the threat model demands it.
+2. Issue at least one securely stored backup authenticator or a multi-party-approved recovery process for privileged accounts.
+3. On laptop loss, revoke the credential ID and sessions/tokens from that device; invalidate its device certificate/MDM identity if present.
+4. Help desk must not rely on email alone. Verify requesters via an independent method, check HR/device management records, enforce approval and auditing, and apply cooldowns/alerts where appropriate.
+5. New devices must undergo standard enrollment, compliance checks, fresh credential generation, and owner notification.
+6. Test attacker email compromise, active sessions, offline devices, and emergency recovery requests.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. **Device-bound credential khác synced passkey ở điểm nào?** Device-bound giữ private key trong authenticator/thiết bị cụ thể và không đồng bộ theo thiết kế; synced passkey có thể được sao lưu hoặc dùng trên nhiều thiết bị qua hệ sinh thái đồng bộ.
-2. **Hardware security key có thể dùng trên nhiều máy tính mà vẫn là authenticator gắn phần cứng không?** Có. Khóa có thể roaming giữa các máy tính, nhưng private key vẫn ở trong thiết bị vật lý.
-3. **Attestation chứng minh điều gì?** Nó có thể cung cấp bằng chứng về loại hoặc nguồn gốc authenticator theo trust policy; không tự chứng minh người dùng là ai hoặc thiết bị hiện không bị malware.
-4. **Vì sao cần kiểm tra origin và RP ID khi xác thực passkey?** Để ràng buộc assertion với đúng relying party, ngăn trang phishing ở origin khác sử dụng bằng chứng cho RP thật.
-5. **Thu hồi credential ở server có xóa private key khỏi thiết bị offline không?** Không. Server ngừng chấp nhận credential; xóa từ xa là cơ chế quản trị bổ sung và có thể không thực hiện được khi thiết bị offline.
-6. **Vì sao recovery phải có assurance tương xứng với đăng nhập chính?** Vì nếu recovery yếu, attacker có thể bỏ qua device-bound credential bằng cách chiếm kênh khôi phục hoặc lừa help desk.
+1. **How does a device-bound credential differ from a synced passkey?** Device-bound keeps the private key in a specific authenticator/device without syncing by design; synced passkeys can be backed up or used across devices via a sync ecosystem.
+2. **Can a hardware security key work across multiple computers while still being a hardware-bound authenticator?** Yes. The key can roam across computers while the private key stays inside the physical device.
+3. **What does attestation prove?** It can provide evidence of authenticator type or provenance under a trust policy; it does not by itself prove who the user is or that the device is currently malware-free.
+4. **Why must origin and RP ID be checked when authenticating passkeys?** To bind the assertion to the exact relying party, preventing a phishing site on another origin from using proof against the real RP.
+5. **Does revoking a credential on the server delete the private key from an offline device?** No. The server stops accepting the credential; remote wiping is a separate management mechanism and may fail while offline.
+6. **Why must recovery provide assurance commensurate with primary login?** Because if recovery is weak, attackers can bypass device-bound credentials by hijacking the recovery channel or social-engineering the help desk.
 
-**Ghi nhớ:** Device-bound credential giúp chứng minh quyền sử dụng một khóa được giữ trong authenticator/thiết bị cụ thể, giảm khả năng sao chép và hỗ trợ xác thực chống phishing khi dùng giao thức như WebAuthn đúng cách. Thiết kế an toàn vẫn cần **xác minh origin, bảo vệ thiết bị, quản lý enrollment, attestation có giới hạn, thu hồi session/token và recovery đủ mạnh**. Ràng buộc khóa với thiết bị là một phần của mô hình tin cậy, không phải lời bảo đảm rằng toàn bộ thiết bị hoặc người dùng luôn an toàn.
+**Key takeaway:** Device-bound credentials prove control over a key held inside a specific authenticator/device, reducing copyability and enabling phishing-resistant authentication when protocols like WebAuthn are used properly. Secure design still requires **origin verification, device protection, controlled enrollment, scoped attestation, session/token revocation, and strong recovery**. Binding a key to a device is one part of the trust model, not a guarantee that the whole device or user is always safe.

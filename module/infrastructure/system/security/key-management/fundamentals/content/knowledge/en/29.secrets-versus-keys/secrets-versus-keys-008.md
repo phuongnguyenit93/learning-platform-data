@@ -1,84 +1,84 @@
-# Secret manager
+# Secret Managers
 
-**Secret manager** là dịch vụ hoặc hệ thống chuyên quản lý vòng đời của các bí mật mà ứng dụng và con người cần dùng để xác thực hoặc truy cập tài nguyên. Bí mật có thể là mật khẩu cơ sở dữ liệu, API token, credential của service account, private key, certificate bundle, webhook signing secret hoặc thông tin bootstrap để kết nối tới hệ thống khác.
+A **secret manager** is a service or system dedicated to managing the lifecycle of secrets that applications and humans need to authenticate or access resources. Secrets can include database passwords, API tokens, service account credentials, private keys, certificate bundles, webhook signing secrets, or bootstrap credentials for connecting to other systems.
 
-Secret manager tập trung việc lưu giữ, cấp phát, kiểm soát truy cập, versioning, rotation, thu hồi và kiểm toán các bí mật. Ứng dụng lấy bí mật từ một nguồn được kiểm soát khi cần thay vì nhúng giá trị vào source code, file cấu hình hoặc container image. Điều này giảm số bản sao khó quản lý và giúp tổ chức thay đổi credential mà không phải sửa mã nguồn hay phát hành lại mọi ứng dụng.
+A secret manager centralizes storage, provisioning, access control, versioning, rotation, revocation, and auditing of secrets. Applications retrieve secrets from a controlled source when needed rather than embedding values into source code, configuration files, or container images. This reduces unmanaged copies and allows an organization to change credentials without modifying source code or re-releasing every application.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, secret manager cần được hiểu cùng KMS/HSM và quản lý khóa mật mã. Secret manager quản lý nhiều loại secret có thể dùng để xác thực; KMS quản lý key object và cung cấp thao tác mật mã; HSM bảo vệ vật liệu khóa trong một boundary chuyên dụng. Các dịch vụ có thể tích hợp với nhau nhưng giải quyết những trách nhiệm khác nhau.
+Within the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, secret managers must be understood alongside KMS/HSM and cryptographic key management. Secret managers handle diverse secrets used for authentication; KMS manages key objects and provides cryptographic operations; HSMs protect key material within a dedicated boundary. These services can integrate with one another while fulfilling distinct responsibilities.
 
-## 1. Secret manager giải quyết vấn đề gì?
+## 1. What Problems Does a Secret Manager Solve?
 
-Trong một hệ thống không có quản lý bí mật tập trung, credential thường xuất hiện ở nhiều nơi:
+In a system without centralized secret management, credentials often appear in many places:
 
-- Mật khẩu database nằm trong file `application.properties`.
-- API token được hardcode trong source code hoặc script triển khai.
-- Private key được sao chép vào container image.
-- Credential production được chia sẻ qua chat hoặc email.
-- Cùng một mật khẩu được dùng cho nhiều service và nhiều môi trường.
-- Khi nhân sự rời nhóm hoặc token bị lộ, không biết bản sao nào cần thay thế.
+- Database passwords sitting in `application.properties` files.
+- API tokens hardcoded in source code or deployment scripts.
+- Private keys copied into container images.
+- Production credentials shared via chat or email.
+- The same password reused across multiple services and environments.
+- When personnel leave a team or a token leaks, nobody knows which copies need replacement.
 
-Những cách làm này khiến việc kiểm soát và thu hồi rất khó. Một bí mật có thể tồn tại trong Git history, build artifact, log, backup, image registry, máy developer và nhiều bản triển khai. Xóa một file cấu hình hiện tại không loại bỏ các bản sao trước đó.
+These practices make control and revocation very difficult. A secret can persist in Git history, build artifacts, logs, backups, image registries, developer laptops, and multiple deployments. Deleting a current configuration file does not eliminate earlier copies.
 
-Secret manager tạo một điểm quản lý có kiểm soát để:
+A secret manager establishes a controlled management point to:
 
-1. Lưu secret được mã hóa khi nghỉ (at rest) và bảo vệ đường truyền khi cấp phát.
-2. Xác thực workload hoặc người dùng trước khi cho đọc secret.
-3. Cấp quyền theo secret, môi trường, ứng dụng và thao tác.
-4. Quản lý version, rotation, expiry và thu hồi.
-5. Ghi audit event để biết ai hoặc workload nào đã truy cập secret.
-6. Giảm việc truyền secret qua các kênh thủ công và cấu hình tĩnh.
-7. Hỗ trợ secret động có thời hạn, ví dụ database credential được tạo riêng cho một workload.
+1. Store secrets encrypted at rest and protect transport during provisioning.
+2. Authenticate workloads or users before allowing secret reads.
+3. Grant permissions per secret, environment, application, and operation.
+4. Manage versions, rotation, expiration, and revocation.
+5. Record audit events showing who or which workload accessed a secret.
+6. Reduce passing secrets through manual channels and static configs.
+7. Support time-limited dynamic secrets, such as database credentials generated exclusively for a workload.
 
-Secret manager không làm cho secret an toàn tuyệt đối. Nếu một workload được phép đọc secret bị chiếm quyền, attacker có thể lấy hoặc sử dụng secret đó. Vì vậy, phải kiểm soát cả danh tính workload, quyền truy cập, thời gian tồn tại của secret trong bộ nhớ và hành động mà credential cho phép.
+A secret manager does not make secrets invulnerable. If a workload authorized to read a secret is compromised, an attacker can retrieve or use that secret. Therefore, you must also control workload identities, access permissions, secret lifetime in memory, and the actions permitted by the credential.
 
-## 2. Secret, cryptographic key và KMS khác nhau thế nào?
+## 2. How Do Secrets, Cryptographic Keys, and KMS Differ?
 
-Secret là khái niệm rộng: bất kỳ dữ liệu bí mật nào mà hệ thống cần giữ kín. Cryptographic key là một loại secret có cấu trúc và mục đích mật mã cụ thể. KMS tập trung quản lý key object và có thể thực hiện phép toán mà không cần trả vật liệu khóa về ứng dụng.
+Secret is a broad concept: any confidential data a system needs to keep private. A cryptographic key is a type of secret with a specific cryptographic structure and purpose. A KMS focuses on managing key objects and can execute operations without returning key material to applications.
 
-| Đối tượng | Ví dụ | Cách quản lý thường phù hợp |
+| Object | Examples | Typically Appropriate Management Approach |
 |---|---|---|
-| Password | Mật khẩu database hoặc tài khoản dịch vụ | Secret manager; database nên hỗ trợ credential riêng và rotation |
-| API token | Token gọi dịch vụ bên ngoài | Secret manager với scope, expiry và quy trình revoke |
-| OAuth client secret | Bí mật xác thực ứng dụng với authorization server | Secret manager; kết hợp rotation và client authentication policy |
-| Webhook signing secret | Bí mật HMAC xác minh webhook | Secret manager; version overlap khi đổi secret |
-| Private key | Khóa riêng TLS, ký tài liệu hoặc ký workload | Ưu tiên KMS/HSM hoặc keystore phù hợp; secret manager có thể giữ file/bundle khi cần |
-| DEK/KEK | Khóa mã hóa dữ liệu hoặc khóa bảo vệ khóa | KMS/HSM và envelope encryption; hạn chế xuất raw key |
-| Certificate công khai | X.509 certificate | Có thể phân phối qua trust store/config; cần bảo đảm nguồn gốc và tính toàn vẹn |
+| Password | Database or service account password | Secret manager; database should support dedicated credentials and rotation |
+| API token | Token for calling external services | Secret manager with scopes, expiration, and revocation procedures |
+| OAuth client secret | Secret authenticating an application to an authorization server | Secret manager; combined with rotation and client authentication policies |
+| Webhook signing secret | HMAC secret for verifying webhooks | Secret manager; version overlap when changing secrets |
+| Private key | TLS, document signing, or workload signing private key | Prefer KMS/HSM or appropriate keystore; secret manager may hold files/bundles when needed |
+| DEK/KEK | Data encryption key or key encryption key | KMS/HSM and envelope encryption; restrict raw key export |
+| Public certificate | X.509 certificate | Can be distributed via trust stores/config; must ensure origin and integrity |
 
-| Hệ thống | Trách nhiệm chính | Ứng dụng thường nhận gì? |
+| System | Primary Responsibility | What Applications Typically Receive |
 |---|---|---|
-| Secret manager | Lưu, cấp phát, version, rotation và audit secret | Giá trị secret hoặc tham chiếu/lease |
-| KMS | Quản lý key object, policy và thao tác encrypt/decrypt/sign/wrap | Key ID, ciphertext, wrapped key hoặc kết quả phép toán |
-| HSM | Bảo vệ và sử dụng vật liệu khóa trong boundary phần cứng | Key handle và kết quả thao tác; khóa có thể không exportable |
+| Secret manager | Store, provision, version, rotate, and audit secrets | Secret values or references/leases |
+| KMS | Manage key objects, policies, and encrypt/decrypt/sign/wrap operations | Key IDs, ciphertexts, wrapped keys, or operation outputs |
+| HSM | Protect and use key material inside a hardware boundary | Key handles and operation outputs; keys may be non-exportable |
 
-Một kiến trúc có thể dùng secret manager để lưu database password và token; dùng KMS để mã hóa secret store hoặc wrap DEK; dùng HSM để bảo vệ key gốc của KMS hoặc khóa ký có giá trị cao. Cần xác định rõ nơi nào là nguồn sự thật cho từng loại bí mật để tránh tạo nhiều bản sao và quy trình rotation không đồng bộ.
+An architecture may use a secret manager to store database passwords and tokens, use a KMS to encrypt the secret store or wrap DEKs, and use an HSM to protect KMS root keys or high-value signing keys. Clearly define which system is the source of truth for each secret type to avoid duplicate copies and out-of-sync rotation workflows.
 
-## 3. Những loại secret thường gặp
+## 3. Common Types of Secrets
 
-Secret manager có thể quản lý nhiều nhóm dữ liệu:
+A secret manager can manage several categories of data:
 
-| Nhóm | Ví dụ | Đặc điểm cần lưu ý |
+| Category | Examples | Characteristics to Note |
 |---|---|---|
-| Credential truy cập dữ liệu | Database username/password, cache password | Nên tạo identity riêng cho từng service, giới hạn quyền và có rotation |
-| API credential | API key, bearer token, OAuth client secret | Thường có scope, audience, expiry và khả năng revoke tại hệ thống phát hành |
-| Credential hạ tầng | Cloud access key, SSH credential, deployment token | Ưu tiên workload identity hoặc short-lived credential để giảm secret tĩnh |
-| Bí mật ứng dụng | HMAC secret, encryption passphrase, license secret | Gắn với mục đích và version; không dùng lại giữa các môi trường |
-| TLS material | Private key, certificate chain, keystore password | Private key cần bảo vệ nghiêm ngặt; certificate công khai không cần giữ bí mật |
-| Bí mật bootstrap | Token đầu tiên để workload xác thực với secret manager | Có rủi ro cao vì quyền này mở đường đến các secret khác; cần thời hạn và scope nhỏ |
-| Secret động | Database user/password cấp theo lease | Có TTL, renewal và revoke; ứng dụng phải xử lý hết hạn |
+| Data access credentials | Database username/password, cache password | Should create separate identities per service, restrict privileges, and rotate |
+| API credentials | API keys, bearer tokens, OAuth client secrets | Usually carry scopes, audience, expiration, and revocation at the issuing system |
+| Infrastructure credentials | Cloud access keys, SSH credentials, deployment tokens | Prefer workload identities or short-lived credentials to reduce static secrets |
+| Application secrets | HMAC secrets, encryption passphrases, license secrets | Tied to purpose and version; never reuse across environments |
+| TLS material | Private keys, certificate chains, keystore passwords | Private keys need strict protection; public certificates do not need secrecy |
+| Bootstrap secrets | Initial tokens for a workload to authenticate to the secret manager | High risk because access unlocks other secrets; keep lifetime and scope small |
+| Dynamic secrets | Lease-issued database users/passwords | Have TTL, renewal, and revocation; applications must handle expiration |
 
-Không nên đưa mọi loại dữ liệu nhạy cảm vào một kho secret chỉ vì kho đó tiện dụng. Dữ liệu cá nhân, hồ sơ nghiệp vụ hoặc dữ liệu mã hóa lớn cần hệ thống lưu trữ và kiểm soát phù hợp. Secret manager dành cho những giá trị bí mật cần được cấp phát như credential hoặc key material, không phải một database tổng quát cho mọi dữ liệu nhạy cảm.
+Do not dump every kind of sensitive data into a secret store just because it is convenient. Personal data, business records, or large encrypted datasets require appropriate storage and control systems. A secret manager is meant for confidential values provisioned as credentials or key material, not a general-purpose database for all sensitive data.
 
-## 4. Kiến trúc cơ bản của secret manager
+## 4. Basic Architecture of a Secret Manager
 
-Một kiến trúc điển hình gồm workload, lớp xác thực, policy engine, kho lưu trữ được mã hóa, cơ chế audit và KMS/HSM bảo vệ khóa mã hóa kho.
+A typical architecture includes workloads, an authentication layer, a policy engine, encrypted storage, auditing mechanisms, and a KMS/HSM protecting storage encryption keys.
 
 ```mermaid
 flowchart TD
-    A[Workload / ứng dụng] --> I[Workload identity]
+    A[Workload / application] --> I[Workload identity]
     I --> G[API / Secret manager]
     G --> P[Policy engine]
-    P -->|Được phép| S[Secret storage đã mã hóa]
+    P -->|Allowed| S[Encrypted secret storage]
     S --> R[Secret response / lease]
     R --> A
     K[KMS / HSM] --> S
@@ -87,170 +87,170 @@ flowchart TD
     A -->|TLS| G
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Components carry distinct responsibilities:
 
-- **Workload identity:** xác định ứng dụng hoặc process đang yêu cầu secret, ví dụ cloud role, service account, certificate hoặc machine identity.
-- **API endpoint:** nhận yêu cầu qua kênh được xác thực và mã hóa.
-- **Authentication:** kiểm tra danh tính và tính hợp lệ của credential dùng để đăng nhập.
-- **Policy engine:** quyết định identity có được đọc secret path, version hoặc thao tác cụ thể không.
-- **Secret storage:** lưu secret, metadata, version và trạng thái; dữ liệu được bảo vệ khi nghỉ.
-- **KMS/HSM:** bảo vệ khóa dùng mã hóa storage hoặc thực hiện thao tác bảo vệ khóa theo kiến trúc.
-- **Audit pipeline:** ghi sự kiện truy cập, thay đổi policy, tạo version, rotation và revoke.
-- **Lease/rotation controller:** quản lý thời hạn của secret động hoặc quy trình thay thế secret tĩnh.
+- **Workload identity:** identifies the application or process requesting a secret, e.g., cloud role, service account, certificate, or machine identity.
+- **API endpoint:** receives requests over an authenticated and encrypted channel.
+- **Authentication:** verifies identity and validity of the credential used to log in.
+- **Policy engine:** decides whether an identity is allowed to read a specific secret path, version, or operation.
+- **Secret storage:** stores secrets, metadata, versions, and states; data is protected at rest.
+- **KMS/HSM:** protects keys used to encrypt storage or performs key protection operations depending on architecture.
+- **Audit pipeline:** records access events, policy changes, version creations, rotations, and revocations.
+- **Lease/rotation controller:** manages lifetimes of dynamic secrets or replacement workflows for static secrets.
 
-Secret manager nên được triển khai như một control plane có tính sẵn sàng cao. Khi dịch vụ không khả dụng, ứng dụng cần có hành vi đã định trước: từ chối khởi động, tiếp tục dùng secret đã cache trong thời hạn ngắn, hoặc chuyển sang một endpoint dự phòng đã được phê duyệt. Không nên tự tạo một secret mặc định để ứng dụng tiếp tục chạy.
+A secret manager should be deployed as a high-availability control plane. When the service is unavailable, applications must follow predefined behavior: refuse to start, continue using a cached secret within a short window, or fail over to an approved backup endpoint. Never invent a default fallback secret to keep an application running.
 
-## 5. Xác thực và cấp quyền truy cập
+## 5. Authentication and Access Authorization
 
-Secret manager phải xác định hai điều: **ai đang yêu cầu** và **được phép làm gì**. Xác thực thành công không đồng nghĩa được đọc mọi secret.
+A secret manager must determine two things: **who is requesting** and **what are they allowed to do**. Successful authentication does not imply permission to read every secret.
 
-### 5.1. Ưu tiên workload identity
+### 5.1. Prefer Workload Identity
 
-Workload identity giúp ứng dụng chứng minh danh tính mà không phải giữ một credential dài hạn để đăng nhập vào secret manager. Tùy nền tảng, có thể dùng:
+Workload identity lets applications prove who they are without holding a long-lived credential to log into the secret manager. Depending on the platform, you can use:
 
-- Cloud workload role hoặc managed identity.
-- Kubernetes service account token được ràng buộc với workload.
-- Certificate-based machine identity hoặc mTLS.
-- Identity federation từ hệ thống định danh doanh nghiệp.
-- Agent hoặc node identity được bootstrap và giới hạn quyền.
+- Cloud workload roles or managed identities.
+- Kubernetes service account tokens bound to the workload.
+- Certificate-based machine identities or mTLS.
+- Identity federation from an enterprise identity provider.
+- Bootstrapped and restricted agent or node identities.
 
-Nếu bắt buộc dùng token bootstrap, token cần có TTL ngắn, audience và scope rõ, chỉ đủ quyền lấy credential tiếp theo. Không dùng một token quản trị chung cho mọi pod hoặc mọi môi trường.
+If a bootstrap token is unavoidable, it needs a short TTL, clear audience and scope, and only enough permissions to fetch the next credential. Never share one admin token across all pods or environments.
 
-### 5.2. Least privilege và policy theo secret
+### 5.2. Least Privilege and Per-Secret Policies
 
-Policy nên giới hạn theo:
+Policies should restrict by:
 
-- Secret path hoặc resource ID.
-- Môi trường như development, staging và production.
-- Workload identity, namespace, service hoặc tenant.
-- Thao tác: read, create, update, delete, rotate hoặc administer.
-- Version được phép đọc, nếu nền tảng hỗ trợ.
-- Context như audience, region, resource tag hoặc thời gian.
+- Secret path or resource ID.
+- Environment such as development, staging, and production.
+- Workload identity, namespace, service, or tenant.
+- Operations: read, create, update, delete, rotate, or administer.
+- Permitted versions, if supported by the platform.
+- Context such as audience, region, resource tags, or time.
 
-Ví dụ, `billing-api` chỉ được đọc credential của database billing production; nó không cần quyền đọc secret của payroll, signing key hoặc credential của môi trường staging. Quyền đọc secret và quyền thay đổi policy nên được tách biệt.
+For instance, `billing-api` should only be allowed to read the production billing database credential; it does not need access to payroll secrets, signing keys, or staging credentials. Secret read permissions and policy modification permissions should be separated.
 
-### 5.3. Tách vai trò vận hành
+### 5.3. Separating Operational Roles
 
-| Vai trò | Trách nhiệm | Quyền cần giới hạn |
+| Role | Responsibility | Permissions to Restrict |
 |---|---|---|
-| Workload owner | Khai báo secret cần dùng và lý do | Không tự cấp quyền quản trị kho |
-| Secret administrator | Tạo path, metadata và policy theo quy trình | Không mặc nhiên được dùng credential nghiệp vụ |
-| Workload runtime | Đọc secret được cấp cho identity | Không tạo, xóa hoặc thay policy |
-| Security approver | Phê duyệt thay đổi nhạy cảm và ngoại lệ | Không tự phê duyệt thay đổi do chính mình thực hiện khi cần dual control |
-| Auditor | Kiểm tra audit và policy | Không đọc secret value nếu không có yêu cầu được phê duyệt |
-| Platform operator | Vận hành cluster, backup và HA | Quyền đọc secret value phải được hạn chế và kiểm soát |
+| Workload owner | Declares needed secrets and justification | Cannot grant themselves store admin rights |
+| Secret administrator | Creates paths, metadata, and policies per workflow | Does not inherently use business credentials |
+| Workload runtime | Reads secrets granted to its identity | Cannot create, delete, or alter policies |
+| Security approver | Approves sensitive changes and exceptions | Cannot self-approve own changes when dual control is required |
+| Auditor | Inspects audits and policies | Cannot read secret values without an approved request |
+| Platform operator | Operates clusters, backups, and HA | Read access to secret values must be restricted and controlled |
 
-Quyền quản trị hạ tầng có thể gián tiếp tạo đường truy cập secret. Vì vậy, cần bảo vệ cả quyền quản trị node, control plane, snapshot, backup, audit pipeline và KMS/HSM.
+Infrastructure admin privileges can indirectly create paths to secrets. Therefore, protect node admin permissions, control planes, snapshots, backups, audit pipelines, and KMS/HSMs as well.
 
-## 6. Cách cấp secret cho ứng dụng
+## 6. Methods for Delivering Secrets to Applications
 
-Có nhiều cách đưa secret từ secret manager đến workload. Cần chọn cách phù hợp với runtime và khả năng kiểm soát bản sao.
+There are several ways to deliver secrets from a secret manager to a workload. Choose based on runtime and copy-control capabilities.
 
-| Phương pháp | Cách hoạt động | Ưu điểm | Rủi ro/đánh đổi |
+| Method | How It Works | Advantages | Risks/Trade-offs |
 |---|---|---|---|
-| API trực tiếp | Ứng dụng gọi API và giữ secret trong bộ nhớ | Kiểm soát thời điểm lấy, dễ tích hợp rotation | Cần SDK, retry, cache và xử lý token/lease |
-| Agent sidecar | Agent xác thực và ghi secret vào file hoặc local endpoint | Tách logic lấy secret khỏi mã nghiệp vụ | Thêm thành phần vận hành; file vẫn cần bảo vệ |
-| CSI/secret volume | Nền tảng mount secret vào filesystem của workload | Ứng dụng có thể đọc như file, hỗ trợ cập nhật theo driver | Quyền mount, symlink, file permissions và refresh semantics |
-| Environment variable | Runtime inject secret vào môi trường process | Tích hợp đơn giản với ứng dụng cũ | Có thể lộ qua process inspection, crash dump, diagnostics hoặc child process |
-| Init container | Lấy secret trước khi container ứng dụng khởi động | Hữu ích khi ứng dụng cần file cấu hình lúc startup | Secret có thể nằm trong shared volume và không tự refresh |
+| Direct API | Application calls API and holds secret in memory | Controls fetch timing, integrates easily with rotation | Requires SDK, retries, caching, and token/lease handling |
+| Agent sidecar | Agent authenticates and writes secret to a file or local endpoint | Decouples secret-fetching logic from business code | Adds operational component; files still need protection |
+| CSI/secret volume | Platform mounts secret into workload filesystem | Application reads like a file; supports driver-based updates | Mount permissions, symlinks, file permissions, and refresh semantics |
+| Environment variable | Runtime injects secret into process environment | Simple integration with legacy apps | Can leak via process inspection, crash dumps, diagnostics, or child processes |
+| Init container | Fetches secret before application container starts | Useful when app needs config files at startup | Secrets can sit in shared volumes and do not auto-refresh |
 
-Không có phương pháp nào tự động loại bỏ mọi rủi ro. API trực tiếp thường cho phép kiểm soát vòng đời tốt hơn nếu ứng dụng xử lý đúng; file mount phù hợp khi ứng dụng chỉ hỗ trợ đọc file; environment variable nên được cân nhắc kỹ vì có thể lan sang tiến trình con và công cụ chẩn đoán.
+No method eliminates all risks automatically. Direct APIs often allow better lifecycle control if implemented carefully; file mounts fit apps that only read files; environment variables require careful consideration because they can propagate to child processes and diagnostics.
 
-### 6.1. Không log secret khi đọc
+### 6.1. Do Not Log Secrets on Read
 
-Ứng dụng chỉ nên đưa secret vào đúng đối tượng cần sử dụng. Không in response API, object cấu hình hoặc exception chứa giá trị bí mật. Khi cần chẩn đoán, log secret ID, version, thời điểm, kết quả và correlation ID; không log secret value, token hoặc mật khẩu.
+Applications should place secrets only into the exact objects that need them. Never print API responses, config objects, or exceptions containing secret values. When diagnostics are needed, log the secret ID, version, timestamp, outcome, and correlation ID; never log secret values, tokens, or passwords.
 
-### 6.2. Giới hạn bản sao trong bộ nhớ
+### 6.2. Limit Copies in Memory
 
-Giữ secret trong phạm vi ngắn nhất có thể. Tránh chuyển byte array thành `String` nếu cần chủ động xóa; không lưu secret vào static global cache vô thời hạn; hạn chế heap dump và core dump. Nếu API trả về immutable string, ứng dụng khó ghi đè nội dung; cần xem xét thiết kế client và cơ chế cấp phát phù hợp.
+Keep secrets within the shortest possible scope. Avoid converting byte arrays into `String` if active clearing is needed; do not store secrets in static global caches indefinitely; restrict heap dumps and core dumps. If an API returns immutable strings, the application cannot reliably overwrite their contents; evaluate client design and provisioning mechanisms accordingly.
 
-## 7. Vòng đời secret
+## 7. Secret Lifecycle
 
-Secret có vòng đời từ lúc yêu cầu đến khi thu hồi. Mỗi giai đoạn cần owner và bằng chứng tương ứng.
+A secret has a lifecycle from request to revocation. Each phase needs an owner and corresponding evidence.
 
-1. **Yêu cầu:** xác định secret phục vụ mục đích gì, workload nào cần, phạm vi quyền và thời hạn.
-2. **Tạo hoặc tiếp nhận:** sinh secret bằng CSPRNG hoặc nhận từ hệ thống phát hành đáng tin cậy; không dùng giá trị mặc định.
-3. **Lưu trữ:** ghi vào secret manager qua kênh được xác thực; bật mã hóa khi nghỉ và metadata owner/version.
-4. **Phê duyệt và policy:** gắn secret với identity và quyền tối thiểu.
-5. **Cấp phát:** workload xác thực rồi đọc đúng secret hoặc nhận lease.
-6. **Sử dụng:** giữ secret trong bộ nhớ hoặc file mount có kiểm soát; tránh log và sao chép ngoài ý muốn.
-7. **Rotation/renewal:** thay secret trước khi hết hạn hoặc khi có dấu hiệu rủi ro; phối hợp với hệ thống đích.
-8. **Thu hồi:** revoke token, disable credential hoặc xóa quyền truy cập khi không còn cần.
-9. **Hủy và lưu hồ sơ:** xử lý version cũ, backup, cache và log theo retention policy; lưu bằng chứng hoàn tất.
+1. **Request:** identify what purpose the secret serves, which workload needs it, permission scope, and expiration.
+2. **Generation or intake:** generate the secret using a CSPRNG or obtain it from a trusted issuing system; never use default values.
+3. **Storage:** write into the secret manager over an authenticated channel; enable encryption at rest and owner/version metadata.
+4. **Approval and policy:** bind the secret to an identity with least privilege.
+5. **Provisioning:** workload authenticates and reads the right secret or receives a lease.
+6. **Usage:** keep the secret in controlled memory or file mounts; avoid unintended logging and copying.
+7. **Rotation/renewal:** replace the secret before expiration or upon risk signals; coordinate with the target system.
+8. **Revocation:** revoke tokens, disable credentials, or remove access permissions when no longer needed.
+9. **Destruction and recordkeeping:** dispose of old versions, backups, caches, and logs per retention policy; retain completion evidence.
 
 ```mermaid
 flowchart TD
-    A[Request và xác định owner] --> B[Generate / issue secret]
-    B --> C[Store và version]
+    A[Request and identify owner] --> B[Generate / issue secret]
+    B --> C[Store and version]
     C --> D[Policy / approval]
     D --> E[Authenticate workload]
-    E --> F[Deliver secret hoặc lease]
-    F --> G[Use và monitor]
-    G --> H{Cần rotate hoặc revoke?}
-    H -->|Rotate| I[Issue version mới]
-    I --> J[Consumer chuyển sang version mới]
-    J --> K[Revoke version cũ]
-    H -->|Không còn cần| K
-    K --> L[Audit và close]
+    E --> F[Deliver secret or lease]
+    F --> G[Use and monitor]
+    G --> H{Rotate or revoke needed?}
+    H -->|Rotate| I[Issue new version]
+    I --> J[Consumers switch to new version]
+    J --> K[Revoke old version]
+    H -->|No longer needed| K
+    K --> L[Audit and close]
 ```
 
-Secret manager chỉ lưu version mới không có nghĩa hệ thống đích đã chuyển sang credential mới. Rotation phải đồng bộ hai phía: secret manager và database/API/đối tác chấp nhận credential. Cần có giai đoạn overlap nếu hệ thống hỗ trợ hai credential đồng thời.
+Merely storing a new version in a secret manager does not mean the target system has switched to the new credential. Rotation must synchronize both sides: the secret manager and the accepting database/API/partner. An overlap window is needed if the system supports two concurrent credentials.
 
-## 8. Rotation secret tĩnh
+## 8. Static Secret Rotation
 
-Secret tĩnh như database password hoặc API token có thể tồn tại lâu và thường phải thay theo lịch hoặc khi có sự cố. Một quy trình rotation an toàn cần phối hợp với hệ thống phát hành credential.
+Static secrets such as database passwords or API tokens can persist long-term and typically must be changed on schedule or during incidents. A safe rotation process must coordinate with the credential-issuing system.
 
-Ví dụ database hỗ trợ hai tài khoản ứng dụng:
+Example with a database supporting two application accounts:
 
-1. Tạo credential mới với quyền tương đương hoặc hẹp hơn credential hiện tại.
-2. Lưu credential mới thành version mới trong secret manager.
-3. Cấp quyền cho workload đọc version mới.
-4. Cập nhật một nhóm instance canary và xác nhận kết nối thành công.
-5. Chuyển toàn bộ workload sang credential mới.
-6. Theo dõi lỗi xác thực, connection pool và request đang chạy.
-7. Revoke credential cũ ở database.
-8. Đánh dấu version cũ không còn dùng, xử lý cache và lưu audit evidence.
+1. Create a new credential with equivalent or narrower permissions than the current credential.
+2. Store the new credential as a new version in the secret manager.
+3. Grant workloads permission to read the new version.
+4. Update a canary group of instances and confirm connections succeed.
+5. Switch all workloads to the new credential.
+6. Monitor authentication errors, connection pools, and active requests.
+7. Revoke the old credential in the database.
+8. Mark the old version as retired, clear caches, and save audit evidence.
 
-Nếu database chỉ cho phép một password cho một user, có thể cần user thứ hai hoặc một cơ chế chuyển đổi khác để tránh downtime. Không thay password trong secret manager trước khi biết ứng dụng và database sẽ đồng bộ như thế nào.
+If the database only allows one password per user, a second user or another cutover mechanism may be needed to avoid downtime. Never change a password in the secret manager before knowing how applications and the database will stay synchronized.
 
-### 8.1. Rotation API token
+### 8.1. API Token Rotation
 
-Với API token do bên thứ ba cấp, quy trình phải xem xét giới hạn số token hoạt động, thời gian overlap, rate limit, audience và quy trình revoke. Một token mới có thể được lưu thành version mới, nhưng token cũ vẫn có thể tiếp tục hoạt động cho đến khi nhà cung cấp revoke. Cần kiểm tra trực tiếp trạng thái ở hệ thống phát hành.
+For third-party API tokens, the workflow must account for active token limits, overlap windows, rate limits, audiences, and revocation procedures. A new token can be saved as a new version, yet the old token remains active until the provider revokes it. Verify status directly at the issuing system.
 
-### 8.2. Versioning và rollback
+### 8.2. Versioning and Rollback
 
-Mỗi version nên có metadata như `createdAt`, `createdBy`, owner, purpose, expiry, trạng thái và ticket tham chiếu. Rollback chỉ nên là khả năng tạm thời trong một cửa sổ đã định; nếu version cũ bị lộ hoặc bị thu hồi, không được khôi phục nó chỉ để xử lý lỗi triển khai.
+Each version should carry metadata such as `createdAt`, `createdBy`, owner, purpose, expiry, status, and reference ticket. Rollback should only be a temporary option within a defined window; if an old version was exposed or revoked, never restore it merely to fix a deployment error.
 
-Không xóa version cũ ngay khi tạo version mới. Giữ lại theo retention policy nếu cần điều tra hoặc xử lý workload chưa cập nhật, nhưng chặn việc sử dụng ngoài phạm vi được phê duyệt.
+Do not delete an old version immediately upon creating a new version. Retain it per retention policy if needed for investigation or un-updated workloads, while blocking usage outside approved scope.
 
-## 9. Dynamic secrets và lease
+## 9. Dynamic Secrets and Leases
 
-Dynamic secret là credential được tạo theo yêu cầu và thường có thời hạn ngắn, ví dụ một database user riêng cho mỗi workload hoặc một credential cloud có TTL. Khi lease hết hạn hoặc bị revoke, secret manager hoặc hệ thống tích hợp sẽ thu hồi credential tương ứng.
+A dynamic secret is a credential generated on demand and usually short-lived, such as a per-workload database user or a TTL-bounded cloud credential. When the lease expires or is revoked, the secret manager or integrated system revokes the corresponding credential.
 
-Dynamic secret giảm nhu cầu chia sẻ một password tĩnh lâu dài. Mỗi workload có thể có credential riêng, giúp truy vết và thu hồi chính xác hơn.
+Dynamic secrets reduce the need to share a long-lived static password. Each workload receives its own credential, enabling finer attribution and revocation.
 
-### 9.1. Lease lifecycle
+### 9.1. Lease Lifecycle
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Lease ID | Định danh lần cấp credential |
-| TTL | Thời gian credential được phép tồn tại |
-| Renewal | Gia hạn lease nếu policy và hệ thống đích cho phép |
-| Revoke | Thu hồi credential trước khi hết hạn |
-| Expiry | Thời điểm lease hết hạn; cần xác nhận hệ thống đích thực sự vô hiệu hóa credential |
-| Consumer | Workload chịu trách nhiệm dùng và dừng dùng credential đúng hạn |
+| Lease ID | Identifier for the credential issuance |
+| TTL | Duration the credential is permitted to exist |
+| Renewal | Extending the lease if allowed by policy and the target system |
+| Revoke | Revoking the credential prior to expiration |
+| Expiry | Expiration timestamp; verify the target system actually disables the credential |
+| Consumer | Workload responsible for using and stopping use of the credential on time |
 
-Ứng dụng phải xử lý trường hợp lease hết hạn khi connection pool vẫn còn kết nối. Cần đóng hoặc làm mới connection, lấy credential mới và retry có kiểm soát. Không nên giả định database tự ngắt mọi session ngay khi password hoặc user bị revoke.
+Applications must handle lease expiration while connection pools still hold open connections. Close or refresh connections, fetch new credentials, and retry under control. Never assume a database automatically drops all active sessions the moment a password or user is revoked.
 
-### 9.2. Khi nào dynamic secret không phù hợp?
+### 9.2. When Are Dynamic Secrets Unsuitable?
 
-Không phải hệ thống đích nào cũng hỗ trợ tạo user/token ngắn hạn. Một số giao thức hoặc nhà cung cấp chỉ cấp credential dài hạn. Khi đó, có thể dùng secret tĩnh với rotation định kỳ, scope hẹp, monitoring và quy trình revoke. Không giả lập dynamic secret bằng cách thay password thường xuyên nếu hệ thống không hỗ trợ chuyển đổi an toàn.
+Not every target system supports creating short-lived users or tokens. Some protocols or providers only issue long-lived credentials. In such cases, use static secrets with periodic rotation, narrow scopes, monitoring, and revocation workflows. Do not simulate dynamic secrets by frequently changing passwords if the system cannot switch cleanly.
 
-## 10. Secret manager và Java application
+## 10. Secret Managers and Java Applications
 
-Ứng dụng Java nên truy cập secret qua một abstraction để mã nghiệp vụ không phụ thuộc trực tiếp vào nhà cung cấp. Implementation cụ thể có thể dùng SDK của secret manager, workload identity hoặc agent local.
+Java applications should access secrets through an abstraction so business code does not depend directly on a specific vendor. Concrete implementations can use a secret manager SDK, workload identity, or a local agent.
 
-Ví dụ về một interface nội bộ:
+Example internal interface:
 
 ```java
 import java.time.Instant;
@@ -275,157 +275,157 @@ public interface SecretProvider {
 }
 ```
 
-Caller có thể giới hạn thời gian sử dụng secret bằng `try-with-resources`:
+Callers can bound secret usage lifetime with `try-with-resources`:
 
 ```java
 try (SecretProvider.SecretValue secret =
         secretProvider.read("prod/billing/db-password")) {
     dataSource.configurePassword(secret.value());
-    // Không log secret.value() hoặc toàn bộ SecretValue.
+    // Never log secret.value() or the entire SecretValue.
 }
 ```
 
-Đây là abstraction minh họa, không phải SDK của một nhà cung cấp cụ thể. Compact constructor clone mảng đầu vào để `SecretValue` sở hữu bản sao riêng; caller không nên tiếp tục dùng mảng đầu vào sau khi tạo đối tượng. `dataSource.configurePassword` là lời gọi minh họa cho API cấu hình của ứng dụng, không phải phương thức chuẩn của JDBC `DataSource`; implementation thực tế phải tránh giữ bản sao ngoài ý muốn và có cơ chế cập nhật connection pool khi secret đổi.
+This is an illustrative abstraction, not a specific vendor SDK. The compact constructor clones the input array so `SecretValue` owns its own copy; callers should stop using the original input array after construction. `dataSource.configurePassword` represents an illustrative application configuration API, not a standard JDBC `DataSource` method; real implementations must avoid unintended copies and support updating connection pools when secrets change.
 
-Trong Java, record yêu cầu Java 16 trở lên. Nếu dùng Java 8 hoặc 11, có thể triển khai một lớp `AutoCloseable` thông thường. Việc ghi đè mảng chỉ giảm thời gian tồn tại của bản sao do ứng dụng quản lý; provider, driver JDBC, JVM hoặc thư viện có thể đã tạo bản sao nội bộ.
+In Java, records require Java 16 or newer. On Java 8 or 11, implement a standard `AutoCloseable` class. Overwriting the array only shortens the lifetime of the application-managed copy; providers, JDBC drivers, the JVM, or libraries may have created internal copies.
 
-### 10.1. Cache secret
+### 10.1. Secret Caching
 
-Đọc secret manager cho mọi request có thể tăng latency và tải hệ thống. Cache có thể hữu ích nhưng cần quy định:
+Querying the secret manager on every request can increase latency and system load. Caching can help, but requires rules:
 
-- TTL ngắn theo mức độ nhạy cảm và thời hạn secret.
-- Cơ chế invalidate khi rotation hoặc revoke.
-- Không dùng stale secret vô thời hạn khi secret manager mất kết nối.
-- Giới hạn số bản sao và quyền truy cập cache.
-- Không chia sẻ cache giữa tenant hoặc môi trường nếu policy không cho phép.
-- Có metric về cache hit, refresh failure, secret age và version đang dùng.
+- Short TTL matching sensitivity and secret lifetime.
+- Invalidation mechanisms upon rotation or revocation.
+- Never use stale secrets indefinitely when the secret manager is unreachable.
+- Limit cache copies and access permissions.
+- Never share caches across tenants or environments unless permitted by policy.
+- Emit metrics for cache hits, refresh failures, secret age, and active versions.
 
-Cache làm tăng thời gian secret còn có thể được dùng sau khi thu hồi. Với credential bị compromise, cần có đường invalidation khẩn cấp hoặc khả năng restart/refresh workload để loại bỏ bản sao đang giữ.
+Caching extends the window during which a secret remains usable after revocation. For compromised credentials, provide an emergency invalidation path or the ability to restart/refresh workloads to purge held copies.
 
-## 11. Bootstrap và danh tính của secret manager
+## 11. Bootstrapping and Secret Manager Identity
 
-Một workload phải có cách xác thực ban đầu trước khi lấy secret đầu tiên. Đây là bài toán bootstrap: credential dùng để truy cập secret manager cũng cần được bảo vệ.
+A workload needs an initial way to authenticate before fetching its first secret. This is the bootstrap problem: the credential used to access the secret manager must also be protected.
 
-Các mô hình thường dùng:
+Common models:
 
-- **Workload identity:** nền tảng cấp identity ngắn hạn dựa trên node, pod, VM hoặc service account.
-- **Certificate bootstrap:** workload có certificate client được cấp và quản lý theo PKI.
-- **Identity federation:** secret manager tin một identity provider và xác minh token theo audience/issuer.
-- **Agent injection:** agent xác thực workload rồi cấp secret qua file hoặc local socket.
-- **Bootstrap token:** token giới hạn quyền và thời hạn, được cấp qua kênh quản trị hoặc hệ thống provisioning.
+- **Workload identity:** platform issues a short-lived identity based on node, pod, VM, or service account.
+- **Certificate bootstrap:** workload holds a client certificate issued and managed via PKI.
+- **Identity federation:** secret manager trusts an identity provider and validates tokens by audience/issuer.
+- **Agent injection:** an agent authenticates the workload and supplies secrets via files or local sockets.
+- **Bootstrap token:** a scope- and time-limited token issued through an admin channel or provisioning system.
 
-Không nhúng root token hoặc administrator credential vào image để mọi workload dùng chung. Root credential nên được giữ cho quy trình break-glass có phê duyệt, thời gian sử dụng ngắn, kiểm soát kép và audit đầy đủ.
+Never embed root tokens or admin credentials into images shared by all workloads. Root credentials should be reserved for approved break-glass procedures with short duration, dual control, and full auditing.
 
-Bootstrap identity cần được rotate/revoke độc lập với secret mà nó lấy. Khi workload bị xóa, identity và các lease/token liên quan phải được thu hồi để tránh credential mồ côi.
+Bootstrap identities must be rotated and revoked independently of the secrets they retrieve. When a workload is decommissioned, its identity and associated leases/tokens must be revoked to prevent orphaned credentials.
 
-## 12. Bảo vệ secret manager và dữ liệu lưu trữ
+## 12. Protecting the Secret Manager and Stored Data
 
-Secret manager là một mục tiêu có giá trị cao vì nó có thể mở đường tới nhiều hệ thống khác. Các lớp bảo vệ cần bao gồm:
+A secret manager is a high-value target because it unlocks access to many other systems. Defense layers must include:
 
-- **Mã hóa khi nghỉ:** mã hóa storage bằng khóa được quản lý phù hợp; bảo vệ key encryption key bằng KMS/HSM khi kiến trúc hỗ trợ.
-- **Mã hóa khi truyền:** yêu cầu TLS và xác minh certificate/hostname của endpoint; dùng mTLS khi cần xác thực hai chiều.
-- **Authentication:** workload identity, token ngắn hạn hoặc certificate; không dùng credential quản trị chung.
-- **Authorization:** policy theo path, identity, operation, namespace và môi trường.
-- **Network boundary:** giới hạn endpoint, private connectivity, egress và quyền truy cập control plane.
-- **Hardening:** cập nhật phiên bản, vá lỗ hổng, giới hạn plugin và quyền hệ điều hành.
-- **Audit:** gửi log ra kho riêng có kiểm soát quyền sửa/xóa.
-- **Backup:** mã hóa, phân tách quyền, lưu ngoài failure domain và diễn tập restore.
-- **Availability:** cluster, replication, health check, rate limit và kế hoạch DR.
+- **Encryption at rest:** encrypt storage with properly managed keys; protect key encryption keys with KMS/HSM when supported by architecture.
+- **Encryption in transit:** require TLS and verify endpoint certificates/hostnames; use mTLS when mutual authentication is needed.
+- **Authentication:** workload identity, short-lived tokens, or certificates; never shared admin credentials.
+- **Authorization:** policies scoped by path, identity, operation, namespace, and environment.
+- **Network boundary:** restrict endpoints, private connectivity, egress, and control-plane access.
+- **Hardening:** patch versions, fix vulnerabilities, restrict plugins, and lock down OS privileges.
+- **Auditing:** ship logs to a separate store with strict edit/delete controls.
+- **Backups:** encrypt, separate permissions, store outside the failure domain, and drill restores.
+- **Availability:** clustering, replication, health checks, rate limiting, and DR plans.
 
-Mã hóa storage chỉ bảo vệ dữ liệu khi nghỉ trong một số tình huống. Nếu attacker chiếm được quyền quản trị secret manager hoặc workload có quyền đọc, dịch vụ có thể giải mã secret theo chức năng hợp lệ. Do đó, policy, identity và audit quan trọng không kém mã hóa.
+Storage encryption alone only protects data at rest in certain scenarios. If an attacker compromises secret manager admin rights or a workload with read access, the service will decrypt secrets as part of legitimate function. Thus, policies, identity, and auditing are just as critical as encryption.
 
-## 13. Audit, monitoring và phát hiện lạm dụng
+## 13. Auditing, Monitoring, and Abuse Detection
 
-Audit log cần cho phép trả lời: identity nào đã truy cập secret nào, phiên bản nào, vào lúc nào, qua thao tác gì và kết quả ra sao.
+Audit logs must answer: which identity accessed which secret, which version, at what time, via which operation, and with what outcome.
 
-| Sự kiện | Metadata nên ghi | Không ghi |
+| Event | Metadata to Record | Do Not Record |
 |---|---|---|
-| Secret read | Identity, secret ID, version, timestamp, request ID, result | Secret value, password, token |
-| Secret create/update | Actor, secret ID, version mới, approval/ticket, timestamp | Nội dung secret |
-| Policy change | Actor, policy resource, diff đã lọc, approval, timestamp | Credential dùng để xác thực |
-| Rotation | Secret ID, version cũ/mới, trạng thái consumer, kết quả | Secret cũ và mới |
-| Lease create/renew/revoke | Lease ID, owner, TTL, target system, result | Credential động dạng rõ |
-| Authentication failure | Identity reference, source, reason category, timestamp | Token đầy đủ hoặc private key |
-| Admin action | Actor, action, scope, session/correlation ID | Root token hoặc session secret |
+| Secret read | Identity, secret ID, version, timestamp, request ID, outcome | Secret value, password, token |
+| Secret create/update | Actor, secret ID, new version, approval/ticket, timestamp | Secret content |
+| Policy change | Actor, policy resource, sanitized diff, approval, timestamp | Authentication credentials |
+| Rotation | Secret ID, old/new versions, consumer state, outcome | Old and new secrets |
+| Lease create/renew/revoke | Lease ID, owner, TTL, target system, outcome | Plaintext dynamic credentials |
+| Authentication failure | Identity reference, source, reason category, timestamp | Full tokens or private keys |
+| Admin action | Actor, action, scope, session/correlation ID | Root tokens or session secrets |
 
-Các tín hiệu cần giám sát:
+Signals to monitor:
 
-- Một workload đọc secret ngoài phạm vi hoặc ngoài giờ hoạt động bình thường.
-- Số lượng secret read tăng đột biến hoặc một identity liệt kê nhiều path.
-- Thay đổi policy, tạo token quản trị hoặc sử dụng break-glass bất thường.
-- Secret version mới được tạo nhưng consumer không chuyển đổi.
-- Lease hết hạn nhưng credential ở hệ thống đích vẫn còn hoạt động.
-- Audit log ngừng gửi, bị trễ hoặc có khoảng trống.
-- Nhiều lần authentication failure, truy cập từ network/source lạ hoặc thử path không được phép.
+- A workload reading secrets outside its normal scope or operating hours.
+- Spikes in secret read volume or an identity enumerating many paths.
+- Policy changes, admin token creations, or unusual break-glass usage.
+- New secret versions created without consumers migrating.
+- Expired leases where credentials remain active in the target system.
+- Audit log delivery stops, lags, or develops gaps.
+- Repeated authentication failures, access from unfamiliar networks/sources, or attempts against unauthorized paths.
 
-Audit log nên được chuyển tới hệ thống độc lập với secret manager, bảo vệ tính toàn vẹn và giới hạn quyền xóa. Không cho secret manager administrator toàn quyền sửa cả audit evidence mà không có kiểm soát bổ sung.
+Audit logs should ship to a system independent from the secret manager, protected for integrity, with deletion rights tightly restricted. Never grant secret manager administrators full permissions to alter audit evidence without additional controls.
 
-## 14. HA, backup và disaster recovery
+## 14. HA, Backup, and Disaster Recovery
 
-Nếu secret manager ngừng hoạt động, ứng dụng có thể không khởi động, không kết nối database hoặc không lấy được credential mới. Thiết kế cần xác định:
+If the secret manager goes down, applications may fail to start, fail to connect to databases, or fail to obtain new credentials. Designs must specify:
 
-- RTO/RPO cho secret metadata, version và policy.
-- Replication đồng bộ hay bất đồng bộ và consistency khi rotation.
-- Backup storage, metadata, audit và cấu hình; phần nào phải được backup cùng nhau.
-- Khóa bảo vệ backup và cách khôi phục KMS/HSM dependency.
-- Quyền break-glass khi identity provider hoặc secret manager không khả dụng.
-- Endpoint dự phòng và cách client xác minh endpoint đó.
-- Cách ứng dụng xử lý secret cache trong thời gian outage.
-- Quy trình failover/failback và kiểm tra consumer sau phục hồi.
+- RTO/RPO for secret metadata, versions, and policies.
+- Synchronous vs. asynchronous replication and consistency during rotation.
+- Backups of storage, metadata, audits, and configs; which pieces must be backed up together.
+- Keys protecting backups and how KMS/HSM dependencies are recovered.
+- Break-glass access when the identity provider or secret manager is unavailable.
+- Backup endpoints and how clients verify them.
+- How applications handle cached secrets during outages.
+- Failover/failback workflows and post-recovery consumer checks.
 
-Backup secret store mà không có khóa giải mã hoặc không có cách khôi phục identity/policy có thể không dùng được. Ngược lại, backup cả secret và khóa bảo vệ mà không phân tách quyền có thể tạo một bản sao có giá trị cao cho attacker. Phải diễn tập khôi phục trong môi trường cô lập và ghi nhận kết quả.
+Backing up a secret store without its decryption keys or without a way to recover identities/policies can render backups unusable. Conversely, backing up both secrets and protection keys without separating permissions creates a high-value target for attackers. Restore drills must run in an isolated environment with documented results.
 
-Không nên cho ứng dụng fallback sang secret hardcode khi secret manager không khả dụng. Hành vi an toàn hơn có thể là dùng secret đã cache trong TTL được phê duyệt, chuyển endpoint dự phòng hoặc fail closed tùy mục đích và mức độ quan trọng.
+Applications should never fall back to hardcoded secrets when the secret manager is unavailable. Safer behaviors include using cached secrets within an approved TTL, switching to an approved backup endpoint, or failing closed depending on purpose and criticality.
 
-## 15. Xử lý sự cố khi secret bị lộ
+## 15. Incident Response When a Secret Is Exposed
 
-Khi nghi ngờ secret bị lộ, cần xử lý cả nguồn phát hành, secret manager, consumer và hệ thống đích.
+When secret exposure is suspected, address the issuing source, secret manager, consumers, and target systems.
 
-1. **Xác định phạm vi:** secret ID, version, loại credential, owner, consumer, môi trường và thời gian phơi lộ.
-2. **Contain:** ngăn identity hoặc workload bị chiếm quyền tiếp tục đọc secret; hạn chế quyền truy cập và bảo toàn audit evidence.
-3. **Rotate hoặc revoke:** tạo credential mới hoặc vô hiệu hóa credential cũ tại hệ thống phát hành; không chỉ xóa giá trị trong secret manager.
-4. **Cập nhật consumer:** chuyển workload sang version mới, restart hoặc refresh cache/connection pool khi cần.
-5. **Kiểm tra sử dụng trái phép:** rà soát log secret manager, database, API provider, cloud IAM và KMS.
-6. **Xử lý bản sao:** tìm secret trong Git history, image, log, backup, file mount và dump; xử lý theo quy trình incident.
-7. **Thu hồi identity liên quan:** revoke token bootstrap, session, lease và workload credential bị ảnh hưởng.
-8. **Xác minh:** thử credential cũ bị từ chối, credential mới hoạt động đúng scope và không còn consumer dùng version cũ.
-9. **Lưu hồ sơ:** ghi thời điểm phát hiện, rotate, revoke, consumer update và effective rejection; lưu owner và ngoại lệ.
+1. **Determine scope:** secret ID, version, credential type, owner, consumers, environment, and exposure window.
+2. **Contain:** block compromised identities or workloads from continuing to read secrets; restrict access and preserve audit evidence.
+3. **Rotate or revoke:** create new credentials or disable old credentials at the issuing system; do not merely delete the value in the secret manager.
+4. **Update consumers:** transition workloads to the new version, restarting or refreshing caches/connection pools as needed.
+5. **Check for unauthorized usage:** review secret manager, database, API provider, cloud IAM, and KMS logs.
+6. **Clean up copies:** hunt for the secret in Git history, images, logs, backups, file mounts, and dumps; handle per incident procedures.
+7. **Revoke related identities:** revoke affected bootstrap tokens, sessions, leases, and workload credentials.
+8. **Verify:** test that the old credential is rejected, the new credential operates within proper scopes, and no consumers remain on the old version.
+9. **Document:** record time of detection, rotation, revocation, consumer updates, and effective rejection; note owners and exceptions.
 
-Xóa secret khỏi kho không tự thu hồi credential ở database hoặc API provider. Nếu attacker đã sao chép password, token hoặc private key, họ có thể tiếp tục dùng bản sao cho đến khi hệ thống đích vô hiệu hóa nó. Phải xác minh trạng thái tại nơi credential được chấp nhận.
+Deleting a secret from the store does not automatically revoke credentials in a database or API provider. If an attacker copied a password, token, or private key, they can keep using their copy until the target system invalidates it. Verify status directly where credentials are accepted.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Hardcode secret trong source code | Bí mật lan vào Git history, artifact và fork | Secret manager, secret scanning và rotation khi lộ |
-| Dùng root token cho mọi workload | Một workload bị chiếm quyền có thể truy cập toàn kho | Workload identity và policy least privilege |
-| Dùng chung secret giữa môi trường | Rò rỉ staging có thể ảnh hưởng production | Tách namespace, credential và policy |
-| Chỉ cập nhật secret manager mà không đổi hệ thống đích | Credential cũ vẫn hoạt động | Rotation hai phía và xác minh revoke |
-| Inject secret qua environment mà không đánh giá | Lộ qua process inspection, dump hoặc child process | Ưu tiên identity/API/file mount phù hợp và giảm exposure |
-| Cache secret vô thời hạn | Secret đã revoke vẫn được workload sử dụng | TTL, invalidation và refresh policy |
-| Không quản lý lease | Credential động tồn tại sau khi workload kết thúc | TTL, revoke hook và reconciliation |
-| Log toàn bộ response | Secret value xuất hiện trong log/observability | Metadata-only logging và redaction |
-| Backup không kèm kế hoạch phục hồi khóa | Không thể khôi phục secret store | Restore drill và bảo vệ dependency KMS/HSM |
-| Secret manager outage thì dùng secret mặc định | Tạo đường bypass control plane | Cache có TTL, failover được phê duyệt hoặc fail closed |
-| Không thu hồi bootstrap identity | Workload cũ vẫn lấy được secret | Deprovision identity, token và lease khi workload kết thúc |
+| Hardcoding secrets in source code | Secrets spread into Git history, artifacts, and forks | Secret manager, secret scanning, and rotation on exposure |
+| Using a root token for every workload | One compromised workload can access the entire store | Workload identities and least-privilege policies |
+| Sharing secrets across environments | A staging leak can impact production | Separate namespaces, credentials, and policies |
+| Updating only the secret manager without changing target systems | Old credentials remain active | Two-sided rotation and revocation verification |
+| Injecting secrets via environment variables without evaluation | Leaks via process inspection, dumps, or child processes | Prefer appropriate identity/API/file mounts and minimize exposure |
+| Caching secrets indefinitely | Revoked secrets continue to be used by workloads | TTLs, invalidation, and refresh policies |
+| Not managing leases | Dynamic credentials persist after workloads terminate | TTLs, revoke hooks, and reconciliation |
+| Logging full responses | Secret values appear in logs/observability | Metadata-only logging and redaction |
+| Backing up without a key recovery plan | Cannot restore the secret store | Restore drills and protection of KMS/HSM dependencies |
+| Using default secrets during secret manager outages | Creates a control-plane bypass | TTL-bounded caching, approved failover, or fail closed |
+| Not revoking bootstrap identities | Old workloads can still retrieve secrets | Deprovision identities, tokens, and leases when workloads terminate |
 
-## 17. Checklist triển khai secret manager
+## 17. Secret Manager Implementation Checklist
 
-Trước khi đưa secret manager vào production, hãy xác nhận:
+Before deploying a secret manager to production, confirm:
 
-- [ ] Đã phân loại secret và xác định owner, purpose, consumer và môi trường.
-- [ ] Đã xác định secret nào thuộc secret manager, key nào thuộc KMS/HSM.
-- [ ] Workload xác thực bằng identity riêng; không dùng root/admin token chung.
-- [ ] Policy giới hạn theo secret path, identity, operation và context.
-- [ ] Secret được mã hóa khi nghỉ và truyền qua TLS được xác minh.
-- [ ] Có versioning, expiry, rotation và quy trình revoke tại hệ thống đích.
-- [ ] Có cơ chế cấp phát phù hợp: API, agent, volume hoặc phương pháp khác.
-- [ ] Cache có TTL và cơ chế invalidation khi rotate/revoke.
-- [ ] Secret không xuất hiện trong source, image, log, exception hoặc telemetry.
-- [ ] Dynamic secret có lease owner, renewal, expiry và revoke handling.
-- [ ] Audit log được gửi tới kho độc lập và có cảnh báo hành vi bất thường.
-- [ ] Backup, HA và DR đã được diễn tập, bao gồm dependency KMS/HSM và identity.
-- [ ] Có quy trình break-glass được phê duyệt và kiểm toán.
-- [ ] Có runbook xử lý secret exposure và xác minh credential cũ bị từ chối.
+- [ ] Secrets are classified with defined owners, purposes, consumers, and environments.
+- [ ] Clear separation exists between secrets managed in the secret manager and keys managed in KMS/HSM.
+- [ ] Workloads authenticate with distinct identities; no shared root/admin tokens.
+- [ ] Policies restrict access by secret path, identity, operation, and context.
+- [ ] Secrets are encrypted at rest and transmitted over verified TLS.
+- [ ] Versioning, expiration, rotation, and target-system revocation procedures exist.
+- [ ] An appropriate delivery mechanism is chosen: API, agent, volume, or another method.
+- [ ] Caches enforce TTLs and invalidation on rotation/revocation.
+- [ ] Secrets never appear in source, images, logs, exceptions, or telemetry.
+- [ ] Dynamic secrets manage lease owners, renewal, expiration, and revocation.
+- [ ] Audit logs ship to an independent store with anomaly alerting.
+- [ ] Backups, HA, and DR have been drilled, including KMS/HSM and identity dependencies.
+- [ ] Break-glass procedures are approved and audited.
+- [ ] Runbooks exist for secret exposure and verifying old credential rejection.
 
-Secret manager giúp kiểm soát tập trung những bí mật mà ứng dụng cần dùng, nhưng hiệu quả phụ thuộc vào identity, policy, cách cấp phát, rotation hai phía và kiểm toán. Khi thiết kế đúng, workload chỉ nhận secret cần thiết trong thời gian cần thiết; KMS/HSM bảo vệ các khóa mật mã nền tảng; còn quy trình vận hành bảo đảm credential được thay thế và thu hồi thực sự tại hệ thống đích.
+A secret manager centralizes control over secrets that applications need to use, yet its effectiveness depends on identity, policy, delivery mechanisms, two-sided rotation, and auditing. When designed properly, workloads receive only the secrets they need for as long as they need them; KMS/HSM protect foundational cryptographic keys; and operational procedures ensure credentials are genuinely replaced and revoked at target systems.

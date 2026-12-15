@@ -1,125 +1,125 @@
-# Sandbox không tuyệt đối: Giới hạn của môi trường cô lập trước code injection
+# Sandboxes are not absolute: Limitations of isolated environments against code injection
 
-## 1. Vì sao “chạy trong sandbox” chưa đủ để an toàn?
+## 1. Why is "running in a sandbox" insufficient for safety?
 
-**Code injection** xảy ra khi dữ liệu không đáng tin cậy được đưa vào một **bộ diễn giải hoặc bộ thực thi mã** và được hiểu thành chương trình, biểu thức, câu lệnh hoặc hành vi có thẩm quyền cao hơn vai trò dữ liệu ban đầu. Những điểm nhận input nguy hiểm có thể là `eval`, `exec`, `Function`, trình thông dịch script, template engine, hệ thống plugin, notebook hoặc trình chạy mã do ứng dụng cung cấp.
+**Code injection** happens when untrusted data is passed into a **code interpreter or executor** and interpreted as a program, expression, statement, or behavior carrying higher authority than its original data role. Dangerous input-receiving points can be `eval`, `exec`, `Function`, script interpreters, template engines, plugin systems, notebooks, or application-provided code runners.
 
-Khi không thể tránh việc thực thi mã không đáng tin cậy, người ta thường dùng một **sandbox**: môi trường cố hạn chế năng lực của mã bằng những ranh giới về API, tiến trình, người dùng hệ điều hành, filesystem, mạng, thời gian và bộ nhớ. Sandbox giúp **giảm khả năng và tác động** của mã được chạy, nhưng **không phải chứng minh tuyệt đối rằng mã đó vô hại**.
+When executing untrusted code cannot be avoided, teams often employ a **sandbox**: an environment attempting to constrain code capabilities through boundaries around APIs, processes, OS users, filesystems, networks, time, and memory. Sandboxes help **reduce the capabilities and impact** of executed code, yet **are not an absolute proof that the code is harmless**.
 
-Ví dụ một ứng dụng chấm bài lập trình trực tuyến muốn chạy chương trình do học viên gửi. Nếu chương trình có thể:
+For example, an online programming judge wants to run student-submitted programs. If a program can:
 
-- Đọc file cấu hình hoặc secret của backend.
-- Kết nối tới dịch vụ nội bộ hoặc Internet.
-- Sửa tài liệu người khác trong cùng thư mục làm việc.
-- Dùng hết CPU, RAM, dung lượng đĩa hoặc số tiến trình.
-- Gọi API được host cấp nhưng API đó thao tác dữ liệu vượt quyền.
+- Read backend config files or secrets.
+- Connect to internal services or the Internet.
+- Modify other users' files in the same working directory.
+- Exhaust CPU, RAM, disk space, or process counts.
+- Call host-provided APIs that manipulate data across privilege boundaries.
 
-thì việc nói “chúng tôi đã chạy nó trong một sandbox” vẫn chưa trả lời được **sandbox thực sự chặn những thao tác nào, tại ranh giới nào, với quyền gì và dưới những giả định nào**.
+then claiming "we ran it inside a sandbox" fails to answer **which operations the sandbox actually blocks, at which boundaries, under which privileges, and under which assumptions**.
 
-**Mệnh đề trọng tâm:** *sandbox là một lớp phòng vệ có giới hạn, không phải lý do để chuyển dữ liệu không đáng tin cậy thành mã thực thi*. Ưu tiên không thực thi mã ngoài nếu nhu cầu nghiệp vụ có thể được đáp ứng bằng một cấu trúc dữ liệu, parser hoặc ngôn ngữ con có kiểm soát.
+**Core thesis:** *a sandbox is a bounded defensive layer, not a justification to turn untrusted data into executable code*. Prefer not executing external code if business needs can be satisfied with a data structure, parser, or controlled sub-language.
 
-Bài thuộc chương **Code injection**, trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module xem xét injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các phòng vệ liên quan có tham số hóa, output encoding, kiểm thử và kiểm soát theo ngữ cảnh. Ở đây, ta tập trung vào **tính hữu hạn của ranh giới sandbox** và thiết kế bảo mật khi phải xử lý mã hoặc biểu thức động.
+This lesson belongs to the **Code injection** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module examines injection where untrusted data is interpreted as commands, queries, or executable syntax, including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; related defenses include parameterization, output encoding, testing, and context-aware controls. Here, we focus on **the finiteness of sandbox boundaries** and secure design when dynamic code or expressions must be processed.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Phân biệt **code injection**, **sandbox escape**, **logic abuse** và **resource exhaustion**.
-2. Mô tả những ranh giới của sandbox ở các tầng ngôn ngữ, runtime, process, container, VM, browser và WebAssembly.
-3. Giải thích vì sao bỏ bớt global variables hay chạy container mặc định **không đồng nghĩa** với cách ly bảo mật hoàn chỉnh.
-4. Nhận diện quyền của host API, filesystem, network, credential, process identity và dữ liệu đầu vào/đầu ra.
-5. Chọn kiến trúc **không eval**, ngôn ngữ biểu thức hạn chế hoặc worker cô lập có chính sách deny-by-default.
-6. Xây threat model, bộ kiểm thử và tiêu chí vận hành cho chức năng thực thi mã không tin cậy.
+1. Distinguish **code injection**, **sandbox escape**, **logic abuse**, and **resource exhaustion**.
+2. Describe sandbox boundaries at language, runtime, process, container, VM, browser, and WebAssembly layers.
+3. Explain why removing some global variables or running default containers **does not equal** complete security isolation.
+4. Identify privileges of host APIs, filesystems, networks, credentials, process identities, and input/output data.
+5. Choose a **no-eval** architecture, restricted expression language, or isolated worker with deny-by-default policies.
+6. Build threat models, test suites, and operational criteria for untrusted-code execution features.
 
-## 2. Những thuật ngữ dễ bị gộp nhầm
+## 2. Terms commonly conflated
 
-| Khái niệm | Ý nghĩa | Câu hỏi cần hỏi |
+| Concept | Meaning | Question to ask |
 | --- | --- | --- |
-| **Code injection** | Dữ liệu bị bộ diễn giải coi thành cú pháp/mã ngoài dự kiến | Vì sao nguồn không tin cậy tới được một code sink? |
-| **Arbitrary code execution** | Một chủ thể có thể khiến hệ thống chạy mã do họ kiểm soát | Đây là tính năng có chủ đích hay lỗ hổng? |
-| **Sandbox** | Tập cơ chế giới hạn những khả năng mã được chạy có thể sử dụng | Giới hạn nào thực sự được cưỡng chế? |
-| **Sandbox escape** | Mã vượt ra ngoài ranh giới cô lập đã được thiết kế | Có lối thoát qua lỗi triển khai hay năng lực được cấp? |
-| **Capability abuse** | Mã dùng một API/quyền được sandbox cấp nhưng gây tác động không phù hợp | API được cấp có quyền quá rộng không? |
-| **Denial of service** | Mã dùng hết tài nguyên hoặc khiến dịch vụ không đáp ứng | Có quota/timeout/giới hạn đồng thời? |
-| **Authorization bypass** | Mã hay người gọi truy cập dữ liệu ngoài quyền | Quyền của người gọi được kiểm tra ở đâu? |
-| **Defense in depth** | Nhiều lớp bảo vệ độc lập hạn chế lỗi đơn lẻ | Nếu một lớp thất bại, điều gì vẫn chặn tác động? |
+| **Code injection** | Data is treated by an interpreter as unintended syntax/code | Why does an untrusted source reach a code sink? |
+| **Arbitrary code execution** | An actor can cause the system to run code they control | Is this an intentional feature or a vulnerability? |
+| **Sandbox** | Set of mechanisms limiting capabilities executable code can use | Which limits are genuinely enforced? |
+| **Sandbox escape** | Code breaks out of the designed isolation boundary | Is there an escape via implementation bugs or granted capabilities? |
+| **Capability abuse** | Code uses an API/privilege granted by the sandbox to cause inappropriate impact | Is the granted API overly privileged? |
+| **Denial of service** | Code exhausts resources or renders the service unresponsive | Are there quotas/timeouts/concurrency limits? |
+| **Authorization bypass** | Code or caller accesses unauthorized data | Where are caller permissions verified? |
+| **Defense in depth** | Multiple independent layers limiting single-point failures | If one layer fails, what still blocks impact? |
 
-**Sandbox escape không phải điều kiện cần để gây hại.** Mã có thể ở **bên trong sandbox** và vẫn đọc dữ liệu nhạy cảm nếu dữ liệu đó được mount vào, gọi API host có quyền cao, gửi request theo đường mạng được phép hoặc tiêu hao tài nguyên vượt hạn mức.
+**Sandbox escape is not a prerequisite for harm.** Code can remain **inside the sandbox** and still read sensitive data if that data is mounted in, call overly privileged host APIs, send requests over permitted network routes, or consume resources past limits.
 
-Tương tự, một sandbox có thể cách ly host rất tốt nhưng cho mã truy cập mọi bài nộp của người dùng trong cùng workspace. Đây là **lỗi phạm vi dữ liệu/authorization**, không nhất thiết là escape khỏi OS sandbox.
+Similarly, a sandbox may isolate the host very well yet let code access every user's submissions in the same workspace. That is a **data-scope/authorization flaw**, not necessarily an OS sandbox escape.
 
-## 3. Trust boundary: mã được tin ở đâu, dữ liệu được tin ở đâu?
+## 3. Trust boundary: where is code trusted, where is data trusted?
 
-Một luồng thường gặp:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    A["Người dùng / tài liệu / model output / plugin"] --> B["Backend nhận nội dung không tin cậy"]
-    B --> C{"Có thực sự cần thực thi mã?"}
-    C -->|"Không"| D["Schema + parser/DSL/AST được giới hạn"]
-    D --> E["Thực hiện nghiệp vụ bằng code server cố định"]
-    C -->|"Có"| F["Kiểm tra chính sách quyền + tạo job"]
-    F --> G["Runner cô lập với quyền/secret tối thiểu"]
-    G --> H["Runtime và mã chưa tin cậy"]
-    H --> I{"Kênh ra ngoài"}
+    A["User / document / model output / plugin"] --> B["Backend receives untrusted content"]
+    B --> C{"Is code execution truly required?"}
+    C -->|"No"| D["Schema + bounded parser/DSL/AST"]
+    D --> E["Execute business logic via fixed server code"]
+    C -->|"Yes"| F["Verify permission policy + create job"]
+    F --> G["Isolated runner with minimal privileges/secrets"]
+    G --> H["Runtime and untrusted code"]
+    H --> I{"Outbound channels"}
     I --> J["Filesystem/DB"]
     I --> K["Network/host API"]
     I --> L["CPU/RAM/process/output"]
-    G --> M["Giới hạn OS/VM/network/quota/giám sát"]
-    J --> N["Chỉ dữ liệu đã cấp quyền"]
+    G --> M["OS/VM/network/quota/monitoring limits"]
+    J --> N["Authorized data only"]
     K --> N
     L --> N
 ```
 
-Ở nhánh **không thực thi mã**, input chỉ cần được parse thành cấu trúc nghiệp vụ, còn server chọn thao tác thực tế. Ở nhánh **thực thi mã**, ta chủ động chấp nhận một chương trình không tin cậy và phải bảo vệ **toàn bộ kênh mà chương trình đó có thể tác động**.
+On the **no code execution** branch, input only needs to be parsed into business structures while the server chooses actual operations. On the **code execution** branch, we intentionally accept an untrusted program and must protect **every channel that program can influence**.
 
-Các câu hỏi tiên quyết:
+Prerequisite questions:
 
-- Ai cung cấp mã: user đã xác thực, người ngoài, nhà phát triển plugin, dữ liệu từ tài liệu, hay mô hình AI?
-- Ai có thể chỉnh mã sau khi xét duyệt: thư viện, gói phụ thuộc, file workspace hay image/container?
-- Mã cần **thực sự** những quyền gì: CPU, stdin, file tạm, thư viện chuẩn, Internet, dữ liệu đầu vào?
-- Lỗ hổng nào nằm trong **threat model**: xóa file, đọc secret, truy cập mạng nội bộ, chạy nền, lạm dụng host API, DoS?
-- Ai là chủ thể có quyền trên dữ liệu: user cuối, service account hay worker dùng chung?
-- Nếu sandbox bị vượt qua hoặc cấu hình sai, hệ thống còn những lớp ngăn chặn nào?
+- Who supplies the code: authenticated user, outsider, plugin developer, document data, or AI model?
+- Who can modify code after review: libraries, dependencies, workspace files, or images/containers?
+- Which privileges does the code **genuinely** need: CPU, stdin, temp files, standard library, Internet, input data?
+- Which threats are in the **threat model**: file deletion, reading secrets, internal network access, background persistence, host API abuse, DoS?
+- Who is the data principal: end user, service account, or shared worker?
+- If the sandbox is bypassed or misconfigured, what stopping layers remain?
 
-Không có câu trả lời “sandbox an toàn” mà không mô tả cụ thể threat model và khả năng của môi trường.
+There is no meaningful "safe sandbox" claim without specifying the exact threat model and environmental capabilities.
 
-## 4. Tầng 1: ngăn dữ liệu tới code sink
+## 4. Layer 1: preventing data from reaching code sinks
 
-Một ví dụ code injection trực tiếp trong Python:
+A direct code injection example in Python:
 
 ```python
-# KHÔNG AN TOÀN: expression lấy từ request.
+# UNSAFE: expression comes from request.
 result = eval(request_json["expression"])
 ```
 
-Ứng dụng có thể chỉ muốn người dùng tính `2 + 3`, nhưng `eval` được thiết kế để đánh giá **biểu thức Python**. Thao tác trên không phải phép tính số học có grammar hẹp: đầu vào đang có quyền chi phối **một bộ diễn giải mã**.
+The application might only want users to compute `2 + 3`, yet `eval` is built to evaluate **Python expressions**. That operation is not narrow-grammar arithmetic: input gains control over **a code interpreter**.
 
-Trong JavaScript:
+In JavaScript:
 
 ```javascript
-// KHÔNG AN TOÀN: input được biên dịch và thực thi như code.
+// UNSAFE: input is compiled and executed as code.
 const calculate = new Function("return " + userExpression);
 const result = calculate();
 ```
 
-Trong nhiều template engine hoặc công cụ tự động hóa, việc biên dịch một chuỗi do client gửi thành **template source hoặc script** có cùng vấn đề ranh giới.
+In many template engines or automation tools, compiling a client-sent string as **template source or script** shares the same boundary flaw.
 
-**Biện pháp mạnh nhất** là không cho đầu vào trở thành mã:
+The **strongest measure** is never letting input become code:
 
-1. Nếu cần phép tính, nhận **các toán hạng và phép toán** hoặc parse một grammar số học hạn chế.
-2. Nếu cần lọc dữ liệu, nhận JSON schema gồm field/operator/value và để server xây query.
-3. Nếu cần chọn workflow, dùng enum và ánh xạ tới hàm cố định.
-4. Nếu cần giao diện template, dùng template đã đăng ký và truyền dữ liệu qua variable binding.
-5. Nếu cần chạy công cụ, server chọn executable/argument list, không gọi shell với script từ user.
+1. If calculations are needed, accept **operands and operations** or parse a restricted arithmetic grammar.
+2. If data filtering is needed, accept a JSON schema of field/operator/value and let the server build queries.
+3. If workflow selection is needed, use enums mapped to fixed functions.
+4. If template UIs are needed, use registered templates and pass data via variable binding.
+5. If running tools is needed, the server picks executables/argument lists, never invoking shells with user scripts.
 
-**Một allowlist đặt phía trước `eval` chưa chắc đủ**, nếu allowlist chỉ kiểm tra “không có dấu chấm phẩy”, “không có từ khóa import” hoặc các blacklist ký tự. Một parser ngôn ngữ có nhiều cách viết biểu thức; cần giới hạn **chính ngôn ngữ được cho phép**, không chặn vài token phổ biến.
+**An allowlist placed in front of `eval` is unlikely to suffice** if it only checks "no semicolons," "no `import` keywords," or character blacklists. Language parsers offer many ways to write expressions; you must restrict the **permitted language itself**, not block a few common tokens.
 
-## 5. Ví dụ thay thế: ngôn ngữ biểu thức số học hẹp thay cho sandbox
+## 5. Alternative example: narrow arithmetic expression language instead of a sandbox
 
-Giả sử hệ thống chỉ cần cộng/trừ các số nguyên nhỏ. Ta có thể parse biểu thức bằng `ast.parse` nhưng **không gọi `eval` hoặc `exec`**, và chỉ đi qua các loại node do code chấp thuận.
+Suppose a system only needs to add/subtract small integers. We can parse expressions with `ast.parse` while **never calling `eval` or `exec`**, walking only code-approved node types.
 
-### 5.1. Python AST evaluator chỉ cho cộng/trừ số nguyên
+### 5.1. Python AST evaluator allowing only integer addition/subtraction
 
 ```python
 import ast
@@ -135,7 +135,7 @@ def evaluate_small_arithmetic(raw: object) -> int:
     if type(raw) is not str or not (1 <= len(raw) <= MAX_CHARS):
         raise ValueError("Invalid expression length")
 
-    # Hợp đồng ví dụ: chỉ số thập phân, dấu +/-, ngoặc và khoảng trắng.
+    # Example contract: decimal digits, +/- signs, parens, and whitespace only.
     if re.fullmatch(r"[0-9+\-() \t]+", raw) is None:
         raise ValueError("Unsupported character")
 
@@ -182,15 +182,15 @@ def evaluate_small_arithmetic(raw: object) -> int:
     return visit(parsed, 0)
 ```
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- Input phải là **string đúng kiểu**, ngắn và dùng ký tự trong grammar rất hẹp.
-- AST chỉ chấp nhận `Expression`, hằng số nguyên, phép cộng/trừ và toán tử dấu đơn. `Call`, `Attribute`, `Subscript`, `Name`, `Lambda`, comprehension... không có nhánh xử lý và bị từ chối.
-- Có trần cho chiều dài, số node, độ sâu và độ lớn kết quả.
-- **Không có chỗ nào đánh giá node bằng Python code interpreter**.
-- Ngay cả AST parsing cũng tiêu thụ tài nguyên, nên giới hạn input **trước** khi parse là có ý nghĩa.
+- Input must be a **properly typed string**, short, and using characters in a very narrow grammar.
+- AST accepts only `Expression`, integer constants, addition/subtraction, and unary signs. `Call`, `Attribute`, `Subscript`, `Name`, `Lambda`, comprehensions, etc. have no handler branch and are rejected.
+- Ceilings exist on length, node count, depth, and result magnitude.
+- **Nowhere are nodes evaluated by a Python code interpreter**.
+- Even AST parsing consumes resources, so bounding input **before** parsing is meaningful.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```python
 assert evaluate_small_arithmetic("2 + (3 - 1)") == 4
@@ -205,55 +205,55 @@ for invalid in ("open('/tmp/x')", "2 ** 10000", "x + 1"):
         raise AssertionError("Unexpectedly accepted invalid input")
 ```
 
-**Đây không phải “Python sandbox” cho phép chạy chương trình tùy ý.** Đây là một *interpreter cho ngôn ngữ con* với thao tác rất hạn chế. Nếu mở rộng sang hàm, lặp, truy cập object hay import, tính chất an toàn phải được đánh giá lại. Nếu cần số thập phân, chia, mũ hoặc công thức kinh doanh, phải định nghĩa riêng về overflow, precision, độ phức tạp và kiểu số.
+**This is not a "Python sandbox" permitting arbitrary programs.** It is a *sub-language interpreter* with very limited operations. If extended to functions, loops, object access, or imports, safety properties must be re-evaluated. If decimals, division, exponentiation, or business formulas are needed, overflow, precision, complexity, and numeric types must be designed specifically.
 
-### 5.2. Vì sao `ast.literal_eval` không tự giải quyết mọi vấn đề?
+### 5.2. Why doesn't `ast.literal_eval` solve everything?
 
-`ast.literal_eval` có thể hữu ích để parse một tập Python literal được hỗ trợ mà không đánh giá lời gọi hàm tùy ý. Nhưng nó **không phải parser chung cho công thức số học** và không có bảo đảm rằng input quá lớn hoặc quá sâu **không thể làm cạn tài nguyên**. Không nên quảng bá nó như một sandbox hoàn chỉnh cho dữ liệu không tin cậy.
+`ast.literal_eval` can be useful for parsing a supported subset of Python literals without evaluating arbitrary function calls. Yet it is **not a general parser for arithmetic formulas** and carries no guarantee that oversized or deeply nested inputs **cannot exhaust resources**. Never promote it as a complete sandbox for untrusted data.
 
-Tốt hơn: nếu API nhận JSON, dùng JSON parser có giới hạn kích thước/độ sâu và schema; nếu cần công thức, dùng một grammar chuyên biệt được kiểm tra tài nguyên và bảo đảm không có quyền I/O.
+Better: if the API receives JSON, use a size/depth-bounded JSON parser and schema; if formulas are needed, use a dedicated resource-checked grammar guaranteed to have zero I/O privileges.
 
-## 6. Tầng 2: “giới hạn global” hoặc “xóa builtins” không phải sandbox tin cậy
+## 6. Layer 2: "restricting globals" or "removing builtins" is not a reliable sandbox
 
-Một số ứng dụng cố chạy Python không tin cậy bằng cách chỉ định môi trường `globals` hạn chế:
+Some applications attempt to run untrusted Python by specifying a restricted `globals` environment:
 
 ```python
-# KHÔNG DÙNG để bảo vệ trước code tùy ý.
+# DO NOT USE to protect against arbitrary code.
 result = eval(untrusted_expression, {"__builtins__": {}}, {})
 ```
 
-Ý tưởng là “đã bỏ builtins nên không còn gọi được thao tác nguy hiểm”. Đây **không phải ranh giới an ninh đáng tin cậy** trước input cố ý đối kháng. Python runtime có hệ đối tượng phong phú, cơ chế introspection và nhiều tính năng mà một phép lọc dictionary không thể mô hình hóa đầy đủ. Ngoài ra, ngay cả biểu thức không có I/O vẫn có thể làm cạn CPU/RAM nếu không giới hạn.
+The idea is "builtins are gone so dangerous operations can no longer be called." This **is not a trustworthy security boundary** against intentionally adversarial input. The Python runtime has a rich object system, introspection mechanisms, and many features that dictionary filtering cannot fully model. Moreover, even an I/O-free expression can exhaust CPU/RAM if unbounded.
 
-Tương tự với JavaScript:
+Similarly in JavaScript:
 
 ```javascript
-// Không xem Node.js vm là cơ chế cô lập bảo mật cho code đối kháng.
+// Do not treat Node.js vm as a security isolation mechanism for adversarial code.
 import vm from "node:vm";
 
 const context = vm.createContext({ value: 3 });
 const result = vm.runInContext(userSuppliedCode, context);
 ```
 
-`node:vm` cho phép thực thi mã trong một context riêng, **không có cam kết biến nó thành security sandbox** đối với code không tin cậy. Đưa object/hàm của host vào context còn có thể trao thêm năng lực ngoài ý định, tùy thiết kế và các ranh giới của runtime.
+`node:vm` allows executing code in a separate context, **with no commitment that it serves as a security sandbox** for untrusted code. Placing host objects/functions into the context can also grant unintended capabilities, depending on design and runtime boundaries.
 
-**Quy tắc:** sandbox dựa hoàn toàn vào các phép sửa global/object của ngôn ngữ động thường rất dễ sai. Không dùng nó làm lớp bảo vệ duy nhất khi có nhiều tenant, dữ liệu nhạy cảm hoặc người dùng đối kháng.
+**Rule:** sandboxes relying solely on mutating globals/objects in dynamic languages are notoriously fragile. Never use them as the sole defensive layer where multiple tenants, sensitive data, or adversarial users exist.
 
-## 7. Tầng 3: tiến trình riêng không tự động cách ly quyền
+## 7. Layer 3: separate processes do not automatically isolate privileges
 
-Tạo process mới giúp tách không gian địa chỉ và quản lý thời gian chạy tốt hơn so với thực thi code ngay trong web server. Nhưng một tiến trình con có thể **thừa hưởng** những đặc quyền và tài nguyên nguy hiểm:
+Spawning a new process separates address space and manages execution duration better than running code inside the web server. Yet a child process can **inherit** dangerous privileges and resources:
 
-- UID/GID hoặc access token của dịch vụ cha.
-- Environment variables chứa khóa API và database credentials.
-- Quyền đọc/ghi các thư mục chia sẻ.
-- Network reachability tới database nội bộ, cloud metadata hoặc dịch vụ quản trị.
-- File descriptors, socket hoặc handle được kế thừa nếu cấu hình cho phép.
-- Current working directory có dữ liệu nhạy cảm.
-- Quyền tạo nhiều tiến trình con hoặc ghi quá nhiều dữ liệu.
+- UID/GID or access tokens of the parent service.
+- Environment variables holding API keys and database credentials.
+- Read/write access to shared directories.
+- Network reachability to internal databases, cloud metadata, or admin services.
+- Inherited file descriptors, sockets, or handles if configuration permits.
+- Current working directory containing sensitive data.
+- Ability to spawn many child processes or write excessive data.
 
-Ví dụ việc gọi:
+For example, calling:
 
 ```python
-# CHỈ minh họa tạo process, không phải biện pháp sandbox hoàn chỉnh.
+# Illustrates process creation ONLY, not a complete sandbox measure.
 subprocess.run(
     ["python3", "-I", "-S", script_path],
     shell=False,
@@ -261,69 +261,69 @@ subprocess.run(
 )
 ```
 
-không chứng minh rằng script an toàn. `-I` và `-S` thay đổi những khía cạnh khởi tạo của Python interpreter; chúng **không tự chặn filesystem, network, system calls hoặc quyền của account**. `shell=False` chặn một nhóm shell injection ở lời gọi process, nhưng script vẫn có thể thực hiện những thao tác mà interpreter và OS cho phép.
+does not prove the script is safe. `-I` and `-S` alter initialization aspects of the Python interpreter; they **do not automatically block filesystem, network, system calls, or account privileges**. `shell=False` blocks one class of shell injection at process invocation, yet the script can still perform anything the interpreter and OS allow.
 
-**Ranh giới process tốt hơn chạy trong cùng runtime**, nhưng chỉ có ý nghĩa bảo mật tương ứng với **các chính sách quyền do hệ điều hành thực sự cưỡng chế**.
+**A process boundary is better than running in the same runtime**, yet its security meaning is only as strong as the **privilege policies actually enforced by the operating system**.
 
-## 8. Tầng 4: container là lớp cô lập hữu ích, không phải hộp kín tuyệt đối
+## 8. Layer 4: containers are a useful isolation layer, not an airtight box
 
-Container thường dùng namespace, cgroup, mount và các cơ chế của hệ điều hành để đóng gói workload. Nó hữu ích để chạy job trong môi trường tái lập và hạn chế tài nguyên, nhưng nhiều môi trường container Linux **chia sẻ kernel của host**.
+Containers typically use namespaces, cgroups, mounts, and OS mechanisms to package workloads. They help run jobs in reproducible environments and limit resources, yet many Linux container environments **share the host kernel**.
 
-Một container có thể bị cấu hình quá rộng nếu:
+A container can be overly permissive if it:
 
-- Chạy với `--privileged` hoặc capabilities không cần thiết.
-- Mount `/var/run/docker.sock` hoặc control socket có quyền cao.
-- Mount thư mục chứa secret, source code, dữ liệu user khác hoặc filesystem host ở chế độ ghi.
-- Chạy dưới một UID/quyền không cần thiết, hoặc không dùng user namespace khi phù hợp.
-- Có egress network tới tài nguyên nội bộ/Internet không cần thiết.
-- Không giới hạn CPU, RAM, PID, disk và số job đồng thời.
-- Cho phép sửa nội dung image, executable, cấu hình runtime hoặc policy giám sát.
+- Runs with `--privileged` or unnecessary capabilities.
+- Mounts `/var/run/docker.sock` or a high-privilege control socket.
+- Mounts directories holding secrets, source code, other users' data, or the host filesystem writable.
+- Runs under an unnecessary UID/privilege, or omits user namespaces when appropriate.
+- Has unnecessary network egress to internal resources/Internet.
+- Lacks CPU, RAM, PID, disk, and concurrent-job limits.
+- Permits modifying image contents, executables, runtime configuration, or monitoring policies.
 
-**Container mặc định không phải lời hứa rằng untrusted code không thể chạm host.** Ngoài cấu hình, kernel/container runtime cũng có thể có lỗi; do đó cần quản lý patch, giảm bề mặt syscall, dùng cơ chế như seccomp và mandatory access control phù hợp (AppArmor/SELinux), và phân lớp cách ly cao hơn theo threat model.
+**Default containers are not a promise that untrusted code cannot touch the host.** Beyond configuration, kernels/container runtimes can also have bugs; hence patch management, reducing syscall surface, mechanisms like seccomp and appropriate mandatory access control (AppArmor/SELinux), and higher isolation layers per threat model are required.
 
-### 8.1. Tập chính sách cho một code runner
+### 8.1. Policy set for a code runner
 
-Ví dụ yêu cầu thiết kế ở mức chính sách:
+Policy-level design requirement examples:
 
-| Tài nguyên | Mặc định nên là gì? | Mở quyền khi nào? |
+| Resource | What should the default be? | When to open access? |
 | --- | --- | --- |
-| Filesystem host | Không mount | Chỉ mount dữ liệu đầu vào tối thiểu, ưu tiên read-only |
-| Workspace | Riêng cho từng job/tenant | Chỉ tài nguyên đã cấp quyền, dọn khi kết thúc |
-| Root filesystem | Read-only nếu workload cho phép | Có vùng tạm riêng được giới hạn |
-| OS privileges | Non-root, bỏ capability không cần | Chỉ cấp từng quyền có lý do rõ ràng |
-| Network | Deny egress và ingress theo mặc định | Chỉ mở đích/giao thức được phê duyệt qua policy cưỡng chế |
-| Secrets | Không inject vào job untrusted | Trường hợp hiếm cần một capability hẹp, không phải key gốc |
-| CPU/RAM/PID | Có quota | Theo ngân sách được phê duyệt |
-| Runtime | Image/policy được quản lý | Không cho mã user sửa policy hoặc runtime |
-| Logging/output | Giới hạn kích thước, loại bỏ secret | Chỉ gửi kết quả đã sanitize/kiểm tra quyền |
+| Host filesystem | Do not mount | Mount only minimal input data, preferably read-only |
+| Workspace | Dedicated per job/tenant | Only granted resources, wipe upon completion |
+| Root filesystem | Read-only if workload permits | Separate quota-limited scratch area |
+| OS privileges | Non-root, drop unneeded capabilities | Grant individual privileges only with clear justification |
+| Network | Deny egress and ingress by default | Open only approved destinations/protocols via enforced policy |
+| Secrets | Do not inject into untrusted jobs | Rare cases requiring a narrow capability, never root keys |
+| CPU/RAM/PID | Quota-enforced | Per approved budget |
+| Runtime | Managed image/policy | Do not let user code modify policy or runtime |
+| Logging/output | Size-limited, secrets stripped | Return only sanitized/permission-checked results |
 
-Trong thực tế, **lệnh Docker hoặc cấu hình Kubernetes đơn lẻ không tự bảo đảm tất cả các hàng trên**. Chẳng hạn network policy cần enforcement thực sự của CNI/firewall; quota lưu trữ và dung lượng log phải do hạ tầng kiểm soát; node/cluster có thể có đặc quyền và cấu hình riêng.
+In practice, **a single Docker command or Kubernetes config does not guarantee all rows above**. For instance, network policies need real CNI/firewall enforcement; storage and log quotas must be infrastructure-controlled; nodes/clusters may carry their own privileges and configurations.
 
-### 8.2. Cách ly cấp VM/microVM
+### 8.2. VM/microVM-level isolation
 
-Khi phải xử lý code đối kháng có nguy cơ cao, có thể cân nhắc **VM/microVM** hoặc công nghệ cách ly hệ thống mạnh hơn container thường, với kernel/ranh giới riêng theo kiến trúc. Chúng có thể tăng chi phí vượt qua ranh giới, nhưng **không làm an toàn mọi host API, mạng, secret hay sai sót phân quyền**. Hơn nữa, hypervisor, firmware và lớp quản trị vẫn có thể có lỗi hoặc cấu hình sai.
+When high-risk adversarial code must be processed, consider **VMs/microVMs** or stronger system isolation technologies with dedicated kernels/boundaries per architecture. They raise the cost of escaping boundaries, yet **do not secure overly broad host APIs, networks, secrets, or authorization flaws**. Furthermore, hypervisors, firmware, and control planes can still have bugs or misconfigurations.
 
-Định nghĩa mức bảo đảm cần dựa trên threat model và bằng chứng kiểm thử, không dựa trên nhãn “VM”, “container”, “rootless” hay “secure runtime” đơn lẻ.
+Assurance levels must rest on threat models and test evidence, not on standalone labels like "VM," "container," "rootless," or "secure runtime."
 
-## 9. Browser sandbox, iframe và Same-Origin Policy
+## 9. Browser sandboxes, iframes, and Same-Origin Policy
 
-Trình duyệt có các cơ chế cách ly giữa trang, origin và context script, nhưng chúng không tương đương với một môi trường cho chạy mọi HTML/JS tùy ý rồi tin rằng sẽ an toàn.
+Browsers provide isolation mechanisms across pages, origins, and script contexts, yet they are not equivalent to an environment allowing arbitrary HTML/JS to run safely by assumption.
 
-Ví dụ một trang muốn nhúng HTML chưa tin cậy:
+Example of a page embedding untrusted HTML:
 
 ```html
 <iframe sandbox src="https://untrusted.example/widget"></iframe>
 ```
 
-Thuộc tính `sandbox` có thể giảm một số quyền theo tập token được cấp. Tuy nhiên:
+The `sandbox` attribute can reduce certain privileges according to granted tokens. However:
 
-- Các token như `allow-scripts`, `allow-same-origin`, `allow-forms` và top-navigation có hệ quả riêng.
-- Sự kết hợp quyền không phù hợp có thể làm mất tác dụng cách ly mong đợi; đặc biệt cần cẩn thận với nội dung **cùng origin** và việc đồng thời cho script cùng same-origin.
-- Same-Origin Policy là một phần của mô hình trình duyệt; nó không phải authorization đối với API backend.
-- Cần xác minh `postMessage` với origin và schema cụ thể, không tin message từ mọi frame.
-- CSP và Trusted Types (nếu áp dụng) có thể hỗ trợ giảm rủi ro DOM XSS, nhưng không chứng minh iframe hay nguồn dữ liệu là đáng tin cậy.
+- Tokens like `allow-scripts`, `allow-same-origin`, `allow-forms`, and top-navigation each carry distinct consequences.
+- Inappropriate privilege combinations can defeat expected isolation; be especially careful with **same-origin** content and enabling scripts alongside `allow-same-origin`.
+- Same-Origin Policy is part of the browser model; it is not authorization for backend APIs.
+- Verify `postMessage` against exact origin and schema rather than trusting messages from any frame.
+- CSP and Trusted Types (where applicable) help mitigate DOM XSS, yet do not prove an iframe or data source is trustworthy.
 
-Ví dụ nhận message có kiểm tra nguồn:
+Example receiving messages with origin checks:
 
 ```javascript
 const allowedOrigin = "https://untrusted.example";
@@ -341,17 +341,17 @@ window.addEventListener("message", (event) => {
     return;
   }
 
-  // Kiểm tra thêm jobId thuộc phiên/người dùng nào trước khi cập nhật UI.
+  // Also verify which session/user jobId belongs to before updating UI.
 });
 ```
 
-Đoạn trên minh họa **kiểm tra origin và schema**; một ứng dụng thực tế còn cần xác thực quan hệ giữa window/source, frame hiện hành và session/job, nhất là khi nhiều iframe cùng origin. Không dùng thông điệp phía client làm chứng cứ ủy quyền cho thao tác nhạy cảm.
+The snippet illustrates **origin and schema checking**; a real app must also verify relationships between window/source, current frame, and session/job, especially when multiple iframes share an origin. Never use client-side messages as authorization evidence for sensitive operations.
 
-## 10. WebAssembly và các runtime nhúng: host functions là ranh giới quyết định
+## 10. WebAssembly and embedded runtimes: host functions are the decisive boundary
 
-WebAssembly (*Wasm*) cho phép thực thi module trong mô hình bộ nhớ và lệnh được giới hạn bởi runtime. Nó có thể là một nền tảng hữu ích để xây sandbox, nhưng **module có thể được cấp năng lực thông qua imports/host functions**.
+WebAssembly (*Wasm*) executes modules inside a memory and instruction model bounded by the runtime. It can be a useful foundation for building sandboxes, yet **modules can be granted capabilities through imports/host functions**.
 
-Nếu host cung cấp các hàm như:
+If the host provides functions like:
 
 ```text
 read_document(document_id)
@@ -360,37 +360,37 @@ write_report(report_id, bytes)
 get_secret(name)
 ```
 
-thì module chưa tin cậy có thể **gọi những hàm đó trong phạm vi mà host cho phép**, ngay cả khi nó không thoát khỏi bộ nhớ Wasm. Nếu host không kiểm tra tenant/ACL trên từng lời gọi, mã đối kháng có thể lợi dụng một capability hợp lệ để truy cập sai dữ liệu.
+then an untrusted module can **call those functions within whatever scope the host allows**, even without escaping Wasm memory. If the host does not check tenant/ACL on each call, adversarial code can abuse a valid capability to access unauthorized data.
 
-Bởi vậy:
-- Chỉ expose imports tối thiểu; ưu tiên API read-only cho dữ liệu không nhạy cảm.
-- Mỗi host call phải kiểm tra **subject, action, resource, context**.
-- Giới hạn memory, stack, thời gian và, khi runtime hỗ trợ, **fuel/epoch interruption** hoặc cơ chế tương đương.
-- Tắt các năng lực host không cần thiết: filesystem, clock, random, network, environment.
-- Khi dùng WASI, quyền preopened directories, file descriptors và network phải được xem xét rõ.
-- Không coi “Wasm memory-safe” là “toàn hệ thống không có lỗ hổng”. Host, runtime, import API, native extension và hạ tầng vẫn là attack surface.
+Therefore:
+- Expose minimal imports; prefer read-only APIs for non-sensitive data.
+- Every host call must check **subject, action, resource, context**.
+- Bound memory, stack, time, and—where runtime supports it—**fuel/epoch interruption** or equivalents.
+- Disable unnecessary host capabilities: filesystem, clock, random, network, environment.
+- When using WASI, preopened directory permissions, file descriptors, and networking must be explicitly scrutinized.
+- Never equate "Wasm memory-safe" with "whole system vulnerability-free." The host, runtime, import APIs, native extensions, and infrastructure remain attack surface.
 
-**Capability-based security** đặc biệt hữu ích ở đây: mã chỉ sở hữu *handle* hoặc giao diện hẹp để thực hiện thao tác cho phép, thay vì được trao secret hoặc quyền DB/OS rộng.
+**Capability-based security** is especially helpful here: code holds only a *handle* or narrow interface for permitted operations rather than being handed secrets or broad DB/OS privileges.
 
-## 11. Sandboxing template, expression và plugin không giống nhau
+## 11. Sandboxing templates, expressions, and plugins is not identical
 
-Một số hệ thống cung cấp “sandbox mode” cho template engine hoặc bộ đánh giá biểu thức. Sandbox có thể hạn chế truy cập thuộc tính, lời gọi hàm, filter, tag và object do host cung cấp. Nhưng những cấu hình này thường **có phạm vi bảo vệ cụ thể, không phải chứng chỉ chống mọi code injection**.
+Some systems offer a "sandbox mode" for template engines or expression evaluators. Sandboxes may restrict property access, function calls, filters, tags, and host-provided objects. Yet these configurations usually have **specific protective scopes, not a blanket certificate against all code injection**.
 
-Ví dụ:
-- **Template:** nếu người dùng chỉ được cung cấp dữ liệu, ứng dụng nên giữ template source cố định. Biên dịch template source do user nhập có thể là *server-side template injection* ngay cả khi engine có cơ chế sandbox.
-- **Expression engine:** một grammar hẹp cho phép toán và so sánh có thể an toàn hơn cho công thức nghiệp vụ so với chạy một ngôn ngữ script chung.
-- **Plugin:** plugin có thể là mã bên thứ ba “hợp lệ” nhưng vẫn chưa đáng tin; version, supply chain, imports, filesystem và egress cần được xem xét.
-- **Notebook/code runner:** cho phép người dùng chạy code là tính năng chủ đích, nhưng cần cách ly account, secret, network, lưu trữ và tài nguyên cho từng job.
-- **AI-generated code:** mã do một mô hình tạo từ dữ liệu hoặc prompt phải được xem như **mã không tin cậy** nếu chưa qua xác minh và policy; AI không tự cấp quyền cho code được sinh ra.
+Examples:
+- **Templates:** if users only supply data, the app should keep template source fixed. Compiling user-entered template source can be *server-side template injection* even if the engine has a sandbox mechanism.
+- **Expression engines:** a narrow grammar for arithmetic and comparisons can be safer for business formulas than running a general script language.
+- **Plugins:** plugins may be "valid" third-party code yet remain untrusted; versions, supply chain, imports, filesystems, and egress must be examined.
+- **Notebooks/code runners:** letting users run code is an intentional feature, yet requires isolating accounts, secrets, network, storage, and resources per job.
+- **AI-generated code:** code produced by a model from data or prompts must be treated as **untrusted code** unless verified and governed by policy; AI does not grant authority to generated code.
 
-Một sandbox “chỉ cho gọi các hàm tiện ích” vẫn có thể nguy hiểm nếu các hàm tiện ích đang có quyền đọc tài liệu nhạy cảm, query dữ liệu không scope, chạy command hoặc gửi HTTP tới đích bất kỳ.
+A sandbox "allowing only utility functions" can still be dangerous if those utilities have permissions to read sensitive documents, run unscoped queries, execute commands, or send HTTP requests to arbitrary destinations.
 
-## 12. Host API và object được cấp vào sandbox: quyền trao nhầm
+## 12. Host APIs and objects granted to a sandbox: misplaced privileges
 
-Trong các runtime nhúng, người phát triển có thể đưa object/hàm vào sandbox để code bên trong làm việc:
+In embedded runtimes, developers may pass objects/functions into the sandbox for inner code to work with:
 
 ```javascript
-// Pseudocode: minh họa nguy cơ capability quá rộng.
+// Pseudocode: illustrates overly broad capability risk.
 const sandboxApi = {
   loadReport: hostLoadReport,
   sendHttpRequest: hostHttpRequest,
@@ -400,67 +400,67 @@ const sandboxApi = {
 executeUntrustedCodeWithApi(code, sandboxApi);
 ```
 
-Nếu `hostLoadReport` cho phép truyền report ID bất kỳ và đọc bằng quyền service account, sandbox có thể trả báo cáo của người khác mà **không hề escape**. Nếu `sendHttpRequest` cho phép gọi URL tùy ý, dữ liệu có thể đi qua mạng. Nếu `saveFile` có thể ghi vào thư mục dùng chung, chương trình có thể ảnh hưởng đến job khác.
+If `hostLoadReport` allows passing any report ID and reads under service account privileges, the sandbox can return others' reports **without ever escaping**. If `sendHttpRequest` permits calling arbitrary URLs, data can leave over the network. If `saveFile` can write to a shared directory, programs can affect other jobs.
 
-Một API tốt hơn nên:
-1. Cấp **handle cho đúng tài nguyên** thay vì cho biết ID rồi truy vấn toàn bộ hệ thống.
-2. Bind quyền vào **principal và job hiện tại**, không vào quyền toàn cục của backend.
-3. Kiểm tra ACL/role/action trên **mỗi thao tác**, không tin tham số `userId` do sandbox truyền.
-4. Giới hạn kích thước input/output và tần suất gọi API.
-5. Cấm truy cập tài nguyên mà job không cần; tắt các hàm tổng quát như `runCommand` khi không có lý do.
-6. Thu hồi capability khi job kết thúc, quyền thay đổi hoặc timeout.
-7. Ghi audit có giới hạn và bảo vệ dữ liệu nhạy cảm.
+A better API should:
+1. Grant **handles to the exact resource** instead of accepting IDs and querying the whole system.
+2. Bind privileges to the **current principal and job**, not the backend's global authority.
+3. Check ACL/role/action on **every operation**, never trusting `userId` arguments passed by the sandbox.
+4. Limit input/output sizes and API call frequencies.
+5. Forbid access to resources the job does not need; disable generic functions like `runCommand` without strong justification.
+6. Revoke capabilities when the job ends, permissions change, or timeouts occur.
+7. Write bounded audit logs while protecting sensitive data.
 
-**Sandbox là một điểm thực thi, còn authorization là chính sách xuyên qua mọi điểm tác động.** Việc cách ly bộ nhớ không tự sửa một API được cấp quyền quá rộng.
+**A sandbox is an execution venue, whereas authorization is a policy enforced across every effect point.** Memory isolation does not fix an overly privileged API.
 
-## 13. Network: “mã không ra Internet” chưa đủ để chặn mọi đường đi
+## 13. Network: "no Internet access" is insufficient to block every path
 
-Network access có nhiều lớp:
+Network access has multiple layers:
 
-- Truy cập trực tiếp Internet qua HTTP/HTTPS.
-- Truy cập **dịch vụ nội bộ** trong VPC/cluster.
-- Truy cập database, cache, metadata endpoint hoặc message broker.
-- Truy cập proxy, DNS resolver và những dịch vụ egress được cấp sẵn.
-- Truy cập control plane hoặc API quản trị có network route.
-- Gửi dữ liệu qua một **host API** dù network từ sandbox bị chặn trực tiếp.
+- Direct Internet access via HTTP/HTTPS.
+- Access to **internal services** inside the VPC/cluster.
+- Access to databases, caches, metadata endpoints, or message brokers.
+- Access to proxies, DNS resolvers, and pre-provisioned egress services.
+- Access to control planes or admin APIs reachable over the network.
+- Sending data via a **host API** even when direct sandbox networking is blocked.
 
-Nếu code runner chỉ cần nhận input rồi xuất kết quả tính toán, nguyên tắc phù hợp là **không có network theo mặc định**. Nếu cần tải package hoặc gọi một dịch vụ ngoài, hãy cân nhắc tạo môi trường chuẩn bị riêng có kiểm soát; không mở egress tự do cho job untrusted.
+If a code runner only needs to receive input and output calculation results, the appropriate rule is **no networking by default**. If packages must be fetched or an external service called, consider building a separate controlled preparation environment; never open unrestricted egress to untrusted jobs.
 
-Với allowlist domain, phải đánh giá thêm DNS/IP/redirect, proxy, endpoint nội bộ và tính hiệu lực của chính sách mạng. Một kiểm tra chuỗi hostname trước khi gửi request **không chứng minh** lưu lượng thực tế không tới địa chỉ ngoài danh sách. Quyền network cần được **cưỡng chế ở lớp phù hợp**, không chỉ qua lời hứa của mã trong sandbox.
+With domain allowlists, additionally assess DNS/IP/redirects, proxies, internal endpoints, and actual network policy enforcement. Checking a hostname string before sending a request **does not prove** actual traffic never reaches unlisted addresses. Network rights must be **enforced at the appropriate layer**, not merely promised by sandboxed code.
 
-### Secret và outbound channel
+### Secrets and outbound channels
 
-Ngay cả khi network trực tiếp bị tắt, không được mount secret vào workspace rồi tin rằng “không thể gửi ra ngoài”. Kết quả stdout, artifact đầu ra, log, lỗi, dữ liệu gửi qua host API hoặc job result có thể trở thành **kênh tiết lộ thông tin**. Chính sách bảo vệ phải giới hạn cả **quyền đọc secret** lẫn **kênh xuất dữ liệu**.
+Even with direct networking disabled, never mount secrets into the workspace believing "it cannot send them out." Stdout results, output artifacts, logs, errors, data sent via host APIs, or job results can become **data exfiltration channels**. Protective policies must constrain both **secret read access** and **data output channels**.
 
-## 14. Filesystem, process identity và dữ liệu nhiều tenant
+## 14. Filesystem, process identity, and multi-tenant data
 
-Một sandbox có thể chia sẻ thư mục cache hoặc volume với job khác. Nếu quyền hệ điều hành quá rộng, người chạy code có thể:
+A sandbox might share cache directories or volumes with other jobs. If OS permissions are too broad, code runners can:
 
-- Đọc input/output của một tenant khác.
-- Sửa dependency, executable hoặc cấu hình mà job kế tiếp sử dụng.
-- Tạo symlink hoặc thay đổi file giữa lúc kiểm tra và lúc dùng.
-- Đọc file credential được mount hoặc thừa hưởng qua environment.
-- Để lại artifact có cấu trúc nguy hiểm cho tầng xử lý tiếp theo.
+- Read another tenant's input/output.
+- Modify dependencies, executables, or configs used by the next job.
+- Create symlinks or swap files between check time and use time.
+- Read mounted credential files or environment-inherited secrets.
+- Leave dangerously structured artifacts for downstream processing layers.
 
-Các lớp phòng vệ thích hợp:
+Appropriate defensive layers:
 
-- Workspace **riêng cho từng job**, không chia sẻ đường ghi tùy ý.
-- Read-only mount cho input khi có thể; output vào vùng riêng có quota.
-- Non-root và UID/GID phù hợp; không cho container/runner tự tăng quyền.
-- Chặn ghi vào executable, policy và thư mục hệ thống.
-- Quản lý symlink/path traversal/TOCTOU khi xử lý file do user tạo.
-- Dọn workspace, tiến trình và credential sau job; không tái sử dụng một trạng thái bị mã trước sửa nếu chưa reset.
-- Khi tải kết quả, kiểm tra lại **quyền của người nhận đối với artifact**, không chỉ quyền của job tạo artifact.
+- **Dedicated workspace per job**, without arbitrary shared write paths.
+- Read-only mounts for inputs where possible; outputs into dedicated quota-limited areas.
+- Non-root and appropriate UID/GID; never let containers/runners escalate privileges.
+- Block writes to executables, policies, and system directories.
+- Manage symlinks/path traversal/TOCTOU when handling user-created files.
+- Clean workspaces, processes, and credentials after jobs; never reuse state altered by prior code without resetting.
+- When downloading results, re-verify the **recipient's permission on the artifact**, not only the creator job's permission.
 
-**Tách tenant bằng tên thư mục hoặc một biến môi trường không phải ranh giới bảo mật** nếu process vẫn có thể truy cập đường dẫn khác theo quyền OS.
+**Separating tenants by directory names or an environment variable is not a security boundary** if processes can still access other paths under OS permissions.
 
-## 15. Resource exhaustion: sandbox an toàn về quyền vẫn có thể bị DoS
+## 15. Resource exhaustion: a permission-safe sandbox can still suffer DoS
 
-Mã không cần quyền network hay file để tiêu hao tài nguyên:
+Code needs neither network nor file permissions to exhaust resources:
 
 ```python
-# Ví dụ tính toán hữu hạn để minh họa ngân sách CPU;
-# không chạy những vòng lặp không giới hạn trong production.
+# Bounded computation example illustrating CPU budget;
+# never run unbounded loops in production.
 def bounded_work(items):
     total = 0
     for item in items[:1000]:
@@ -468,89 +468,89 @@ def bounded_work(items):
     return total
 ```
 
-Ngay cả phép tính hợp lệ cũng có thể trở nên tốn kém khi input lớn, độ sâu đệ quy cao, có thuật toán độ phức tạp xấu hoặc được chạy đồng thời quá nhiều job. Những giới hạn phải được **cưỡng chế ngoài mã không tin cậy**, không dựa vào việc code trong sandbox tự dừng.
+Even valid calculations can grow expensive on huge inputs, deep recursion, poor algorithmic complexity, or excessive concurrent jobs. Limits must be **enforced outside untrusted code**, without relying on sandboxed code stopping itself.
 
-### Các ngân sách cần định nghĩa
+### Budgets to define
 
-| Tài nguyên | Nguy cơ | Cách giới hạn |
+| Resource | Risk | How to bound |
 | --- | --- | --- |
-| CPU | Tác vụ kéo dài hoặc tính toán quá lớn | CPU quota, wall-clock deadline, queue budget |
-| RAM | Cấp phát vượt mức làm ảnh hưởng worker/node | Memory limit và cơ chế dừng |
-| PID/thread | Tạo nhiều process/thread | Giới hạn PID và concurrency |
-| Disk/tmp | Tạo file lớn hoặc rất nhiều file | Quota, giới hạn inode, cleanup |
-| Stdout/stderr | Flood log hoặc giữ buffer quá lớn | Giới hạn byte, stream có trần |
-| Network | Mở nhiều kết nối hoặc tải tài nguyên | Deny/egress quota/rate limit |
-| API/DB host | Gọi lặp API được cấp | Quota mỗi capability, circuit breaker |
-| Queue | Tạo vô hạn job con | Số job và chu kỳ thực thi tối đa |
-| Output artifact | Tệp kết quả quá lớn hoặc độc hại | Kích thước, kiểm tra định dạng và quyền tải |
+| CPU | Long-running tasks or excessive computation | CPU quotas, wall-clock deadlines, queue budgets |
+| RAM | Excessive allocation impacting workers/nodes | Memory limits and termination mechanisms |
+| PID/thread | Spawning many processes/threads | PID limits and concurrency caps |
+| Disk/tmp | Creating huge files or huge file counts | Quotas, inode limits, cleanup |
+| Stdout/stderr | Flooding logs or holding oversized buffers | Byte limits, capped streams |
+| Network | Opening many connections or fetching large resources | Deny/egress quotas/rate limits |
+| Host API/DB | Repeated calls to granted APIs | Per-capability quotas, circuit breakers |
+| Queue | Spawning infinite child jobs | Max job counts and execution cycles |
+| Output artifact | Oversized or malicious output files | Size caps, format validation, and download authorization |
 
-**Timeout của request HTTP không luôn dừng tác vụ thật.** Nếu backend trả `504` nhưng worker vẫn chạy, việc lạm dụng tài nguyên có thể tiếp tục. Phải xác minh tiến trình, process tree, container/VM và các job con được hủy hoặc thu hồi theo chính sách.
+**HTTP request timeouts do not always stop real tasks.** If the backend returns `504` while the worker keeps running, resource abuse can continue. Verify processes, process trees, containers/VMs, and child jobs are killed or reclaimed per policy.
 
-### Nhiều lớp giới hạn
+### Multi-layered limits
 
-Một thiết kế có thể kết hợp:
-- Validation giới hạn input trước khi đưa vào runner.
-- Cgroup/job object/quota ở OS.
-- Giới hạn fuel/memory của runtime nếu có.
-- Deadline ở orchestrator, cùng cơ chế kill chắc chắn.
-- Hạn mức số job theo user/tenant.
-- Autoscaling có trần và bảo vệ dịch vụ khác bằng resource isolation.
+A design may combine:
+- Validation bounding inputs before entering the runner.
+- Cgroups/job objects/OS quotas.
+- Runtime fuel/memory limits if supported.
+- Orchestrator deadlines with reliable kill mechanisms.
+- Per-user/tenant job quotas.
+- Capped autoscaling and protecting other services via resource isolation.
 
-Không coi một thiết lập `timeout=5` đơn lẻ là bằng chứng mọi CPU, RAM, disk và child process đã được giải phóng.
+Do not treat a single `timeout=5` setting as proof that all CPU, RAM, disk, and child processes are released.
 
-## 16. Một kiến trúc code runner thực tế theo phòng vệ nhiều lớp
+## 16. A practical multi-layered code runner architecture
 
-Một môi trường chấm bài hoặc tính toán mã được nộp có thể thiết kế thành các thành phần:
+A grading or submitted-code computation environment can be structured into components:
 
 ```mermaid
 flowchart TD
-    A["Client gửi source + ngôn ngữ + input"] --> B["API authenticate, validate, authorize"]
-    B --> C["Job spec schema có giới hạn"]
-    C --> D["Queue có quota theo principal"]
-    D --> E["Orchestrator tạo runner mới"]
-    E --> F["Runner non-root, FS riêng, không secret"]
-    E --> G["Policy: network deny, syscall/OS isolation, CPU/RAM/PID quota"]
+    A["Client sends source + language + input"] --> B["API authenticate, validate, authorize"]
+    B --> C["Bounded job spec schema"]
+    C --> D["Queue with per-principal quotas"]
+    D --> E["Orchestrator creates fresh runner"]
+    E --> F["Non-root runner, private FS, no secrets"]
+    E --> G["Policy: network deny, syscall/OS isolation, CPU/RAM/PID quotas"]
     F --> H["Compile / execute code"]
     G --> H
-    H --> I["Thu output có giới hạn"]
-    I --> J["Đánh giá trạng thái, làm sạch artifact"]
-    J --> K["Lưu kết quả với ACL theo job"]
-    K --> L["Client tải kết quả qua authorization"]
+    H --> I["Collect bounded output"]
+    I --> J["Evaluate status, sanitize artifacts"]
+    J --> K["Store results with per-job ACL"]
+    K --> L["Client downloads results via authorization"]
 ```
 
-### Phân chia trách nhiệm
+### Separation of responsibilities
 
-| Thành phần | Việc phải làm | Điều không được giả định |
+| Component | Must do | Must not assume |
 | --- | --- | --- |
-| API | Authenticate, kiểm tra quyền và schema job | Một token đúng nghĩa user có quyền chạy vô hạn |
-| Queue | Giới hạn số job, ưu tiên, retry, dedup | Retry không làm tăng chi phí |
-| Orchestrator | Tạo môi trường, gán tài nguyên, thu hồi | Runner tự luôn kết thúc đúng lúc |
-| Runtime | Thực thi mã theo ngôn ngữ/phiên bản cho phép | Runtime không bao giờ có lỗi |
-| OS isolation | Cưỡng chế filesystem/network/process/quota | Container mặc định chặn mọi host access |
-| Host API | Chỉ cấp thao tác tối thiểu có kiểm tra quyền | Module có quyền đọc dữ liệu tùy ý |
-| Result store | Lưu đầu ra có ACL/TTL | Kết quả do user tạo là an toàn để render |
-| Observability | Ghi trạng thái, độ trễ, giới hạn, sự cố | Log có thể chứa raw code/secret không hạn chế |
+| API | Authenticate, check permissions and job schema | A valid token means infinite execution rights |
+| Queue | Limit job counts, priorities, retries, dedup | Retries do not increase cost |
+| Orchestrator | Provision environments, assign resources, teardown | Runners always exit on time on their own |
+| Runtime | Execute code per permitted language/version | Runtimes never have bugs |
+| OS isolation | Enforce filesystem/network/process/quotas | Default containers block all host access |
+| Host API | Expose minimal permission-checked actions | Modules have right to read arbitrary data |
+| Result store | Store outputs with ACL/TTL | User-generated results are safe to render |
+| Observability | Record status, latency, limits, incidents | Logs can hold unbounded raw code/secrets |
 
-**Không nên cho web server trực tiếp chạy mã user trong cùng process, cùng account và cùng vùng secret.** Nên tách worker và thiết kế rõ khi nào một job được nhận, chạy, thu hồi và cấp quyền tải kết quả.
+**Never let the web server run user code directly in the same process, account, and secret space.** Separate workers and clearly define when jobs are accepted, run, reclaimed, and authorized for result download.
 
-### 16.1. Phân tách build/compile khỏi run
+### 16.1. Separating build/compile from run
 
-Một số ngôn ngữ cần biên dịch mã trước khi chạy. Giai đoạn build có thể tải dependency, chạy build script, gọi compiler/plugin và ghi tệp. **Build cũng là thực thi mã hoặc xử lý input không tin cậy**, không được coi là hoàn toàn an toàn chỉ vì “chưa chạy chương trình cuối”.
+Some languages require compiling code before running. Build stages can download dependencies, run build scripts, invoke compilers/plugins, and write files. **Building is also code execution or untrusted input processing**, and must not be assumed completely safe merely because "the final program hasn't run yet."
 
-Nếu cần dependencies:
-- Dùng bộ dependency được kiểm soát hoặc registry/proxy có chính sách rõ.
-- Không cấp token registry/secret cho build của user.
-- Không cho script cài đặt chạy trong môi trường có quyền cao.
-- Áp dụng quota và isolation cho cả build lẫn run.
-- Kiểm tra integrity/image provenance phù hợp, nhưng không coi package ký số là bằng chứng không gây hại.
+If dependencies are needed:
+- Use controlled dependency sets or registries/proxies with explicit policies.
+- Never grant registry tokens/secrets to user builds.
+- Never run install scripts in high-privilege environments.
+- Apply quotas and isolation to both build and run.
+- Check integrity/image provenance appropriately, without treating signed packages as proof against harm.
 
-### 16.2. Không chia sẻ runtime state giữa các job
+### 16.2. Do not share runtime state across jobs
 
-Tái sử dụng interpreter/context hoặc container giữa nhiều user có thể để lại global state, module cache, file tạm, process hoặc dữ liệu. Nếu phải tái sử dụng để tối ưu chi phí, cần chứng minh cơ chế **reset/recreation** đáp ứng threat model; khởi tạo mới cho mỗi job thường đơn giản hơn về ranh giới tin cậy.
+Reusing interpreters/contexts or containers across users can leave behind global state, module caches, temp files, processes, or data. If reuse is needed for cost optimization, prove the **reset/recreation** mechanism meets the threat model; fresh provisioning per job is usually simpler for trust boundaries.
 
-## 17. Một “sandbox API” có thể bị dùng sai mà không hề có escape
+## 17. A "sandbox API" can be misused without any escape
 
-Giả sử mã trong sandbox được cung cấp công cụ:
+Suppose sandboxed code is supplied tools:
 
 ```text
 tool: generate_report(report_id)
@@ -558,74 +558,74 @@ tool: read_database_row(table, id)
 tool: fetch_document(url)
 ```
 
-Nếu host không cưỡng chế quyền, mã có thể thử một `report_id` hoặc `id` ngoài tenant mà không cần phá isolation. Lỗi là **ủy quyền quá rộng cho capability**.
+If the host does not enforce permissions, code can try a `report_id` or `id` belonging to another tenant without breaking isolation. The bug is **over-privileged capability delegation**.
 
-**Cách thiết kế đúng hơn:**
-- Không expose `read_database_row(table,id)` tổng quát nếu job chỉ được xem một tập dữ liệu.
-- Cấp handle cho một file/dataset cụ thể, chỉ đọc và có giới hạn.
-- Đặt tenant, principal và action permission ở host policy, không tin chúng do sandbox khai.
-- Kiểm tra mỗi request bằng chính quyền hiện hành; cache kết quả phải được scope đúng.
-- Giới hạn số lời gọi, byte tải về và thời gian.
-- Thu hồi quyền sau job hoặc khi user bị thu hồi access.
+**Better design:**
+- Never expose generic `read_database_row(table,id)` if the job only needs one dataset.
+- Grant handles to specific files/datasets, read-only and bounded.
+- Enforce tenant, principal, and action permissions in host policy, never trusting claims from inside the sandbox.
+- Check each request against current permissions; cached results must be properly scoped.
+- Cap call counts, downloaded bytes, and durations.
+- Revoke privileges after the job or when user access is revoked.
 
-Đây là sự khác biệt giữa **sandbox giới hạn lệnh thực thi** và **authorization xác định tác động nào được phép**. Hai lớp phải có bằng chứng kiểm thử riêng.
+This is the distinction between a **sandbox restricting execution instructions** and **authorization determining which effects are permitted**. Both layers require independent test evidence.
 
-## 18. Các quan niệm sai thường gặp
+## 18. Common misconceptions
 
-**“Chạy trong Docker là sandbox an toàn tuyệt đối.”** Không. Cần xem cấu hình quyền, mount, namespace, kernel, network, secret, quota và lỗi triển khai.
+**"Running in Docker is an absolute security sandbox."** No. Inspect privilege config, mounts, namespaces, kernel, network, secrets, quotas, and implementation bugs.
 
-**“Bỏ `__builtins__` khiến Python `eval` an toàn.”** Không đủ để tin cậy trước code đối kháng; còn có bề mặt runtime và vấn đề tài nguyên. Đừng dùng cách đó làm security boundary.
+**"Removing `__builtins__` makes Python `eval` safe."** Insufficient for adversarial code; runtime surfaces and resource exhaustion remain. Never use that as a security boundary.
 
-**“Node `vm` tạo một context khác nên là security sandbox.”** Một execution context không phải bảo đảm cô lập bảo mật với code không tin cậy. Cần dùng ranh giới phù hợp và hạn chế host capabilities.
+**"Node `vm` creates a different context so it is a security sandbox."** An execution context is not a security isolation guarantee for untrusted code. Use proper boundaries and restrict host capabilities.
 
-**“Không cho network thì không còn rò rỉ dữ liệu.”** Không nếu mã vẫn đọc secret và gửi qua stdout, artifact, log hoặc host API.
+**"Disabling network means zero data leakage."** Not if code can still read secrets and send them through stdout, artifacts, logs, or host APIs.
 
-**“Mã Wasm không thể truy cập file nên mọi host function đều an toàn.”** Không. Khả năng được host cấp có thể truy cập dữ liệu vượt quyền hoặc gây DoS.
+**"Wasm code cannot access files so all host functions are safe."** No. Host-granted capabilities can still access unauthorized data or cause DoS.
 
-**“Timeout HTTP 5 giây sẽ tự tắt mọi code nguy hiểm.”** Không. Cần xác minh process/VM/job đã dừng và tài nguyên được thu hồi.
+**"A 5-second HTTP timeout automatically kills all dangerous code."** No. Verify processes/VMs/jobs actually stop and resources are reclaimed.
 
-**“Sandbox đủ mạnh nên không cần authorization.”** Sai. Người dùng phải có quyền với dữ liệu, hành động, tool và đầu ra; sandbox thường không hiểu chính sách nghiệp vụ.
+**"The sandbox is strong enough so authorization isn't needed."** Wrong. Users must hold rights to data, actions, tools, and outputs; sandboxes rarely understand business policies.
 
-**“Code được model AI tạo nên an toàn hơn code user.”** Không nên suy ra điều đó. Output từ mô hình là một nguồn mã cần kiểm tra và cô lập như những nguồn chưa tin cậy khác.
+**"AI-generated code is safer than user code."** Do not infer that. Model outputs are a code source needing verification and isolation like any other untrusted source.
 
-**“Một blacklist keyword đủ để bảo vệ `eval`.”** Không. Ngôn ngữ lập trình có nhiều cơ chế biểu diễn và tính toán; nên tránh code sink hoặc dùng một grammar nhỏ rõ ràng.
+**"A keyword blacklist suffices to protect `eval`."** No. Programming languages have many representation and evaluation mechanisms; eliminate code sinks or use a small explicit grammar.
 
-**“Thư viện sandbox đã được cập nhật nên không còn nguy cơ escape.”** Cập nhật làm giảm rủi ro đã biết, không chứng minh hết lỗi mới/cấu hình sai/quyền host quá rộng.
+**"The sandbox library is up to date so escape risks are gone."** Updates mitigate known bugs, not unknown flaws, misconfigurations, or overly broad host privileges.
 
-## 19. Kiểm thử bảo mật sandbox: đánh giá hành vi bị cấm
+## 19. Sandbox security testing: evaluating forbidden behaviors
 
-Không chỉ kiểm thử “chạy một chương trình hợp lệ ra kết quả đúng”. Cần kiểm thử **những khả năng phải bị chặn** và **khả năng khôi phục sau lỗi**.
+Do not test only "running a valid program yields the right output." Test **which capabilities must be blocked** and **recovery after failures**.
 
-### 19.1. Ma trận kiểm thử
+### 19.1. Test matrix
 
-| Tình huống | Thuộc tính cần chứng minh | Kỳ vọng |
+| Scenario | Property to prove | Expected |
 | --- | --- | --- |
-| Công thức `2+(3-1)` | Grammar hẹp | Tính đúng mà không chạy Python code |
-| Biểu thức có function call | No-eval parser | Bị từ chối trước đánh giá |
-| Biểu thức quá dài/sâu | Input/resource bound | Bị từ chối |
-| User chưa có quyền chạy code | Job authorization | Không tạo job |
-| Mã được yêu cầu đọc file secret | Filesystem isolation | Không đọc được |
-| Mã thử kết nối dịch vụ ngoài policy | Network isolation | Không kết nối được |
-| Mã yêu cầu host API đọc dữ liệu tenant khác | Capability authorization | Bị từ chối |
-| Mã tạo nhiều process/thread | PID quota | Bị giới hạn |
-| Mã sinh output rất lớn | Output limit | Cắt/hủy theo chính sách |
-| Mã chạy quá deadline | Process/VM lifecycle | Dừng và thu hồi tài nguyên |
-| Mã tạo file tạm rồi lỗi | Cleanup | Không để lại dữ liệu cho job khác |
-| Hai job khác tenant chạy đồng thời | Cross-tenant isolation | Không đọc/ghi dữ liệu lẫn nhau |
-| Worker có mount cấu hình nhạy cảm | Secret management | Mount không tồn tại hoặc không đọc được |
-| Job bị hủy giữa chừng | Cancellation | Không tiếp tục chạy ngầm |
-| Runner dùng image lỗi thời | Patch management | Bị chặn hoặc có quy trình cập nhật |
-| API nhận artifact HTML từ code | Output XSS | Kết quả không được render như script tùy ý |
-| Mã được build từ dependency bên ngoài | Supply-chain boundary | Build cũng bị cô lập |
-| Khôi phục job từ cache | Ownership/TTL | Cache không lộ dữ liệu khác tenant |
-| Host API thay đổi quyền trong lúc chạy | Authorization freshness | Kiểm tra theo chính sách hiện hành |
-| Nâng cấp sandbox runtime | Regression | Bộ test ranh giới chạy lại |
+| Formula `2+(3-1)` | Narrow grammar | Evaluates accurately without running Python code |
+| Expression with function call | No-eval parser | Rejected before evaluation |
+| Overly long/deep expression | Input/resource bounds | Rejected |
+| User lacks code-run rights | Job authorization | Job not created |
+| Code asked to read secret file | Filesystem isolation | Cannot read |
+| Code tries connecting outside policy | Network isolation | Connection refused/blocked |
+| Code asks host API for other tenant's data | Capability authorization | Rejected |
+| Code spawns many processes/threads | PID quota | Bounded/stopped per policy |
+| Code generates huge output | Output limit | Capped/aborted per policy |
+| Code runs past deadline | Process/VM lifecycle | Terminated and resources reclaimed |
+| Code creates temp files then errors | Cleanup | Leaves no data for other jobs |
+| Two different-tenant jobs run concurrently | Cross-tenant isolation | Cannot read/write each other's data |
+| Worker has sensitive config mounts | Secret management | Mounts absent or unreadable |
+| Job canceled mid-run | Cancellation | Does not keep running in background |
+| Runner uses outdated image | Patch management | Blocked or covered by update policy |
+| API receives HTML artifact from code | Output XSS | Output not rendered as arbitrary script |
+| Code built from external dependencies | Supply-chain boundary | Build is also isolated |
+| Restoring job from cache | Ownership/TTL | Cache does not expose other tenants' data |
+| Host API permissions change mid-run | Authorization freshness | Checked against current policy |
+| Sandbox runtime upgrade | Regression | Boundary test suite re-run |
 
-Các ca kiểm thử nên thực hiện trong **môi trường cô lập được phép**, dùng tài nguyên giả và mục tiêu kiểm tra rõ ràng. Không cần sử dụng chuỗi khai thác phá hoại hoặc làm gián đoạn hạ tầng thật để xác minh những hành vi bị cấm.
+Test cases should run in an **authorized isolated environment**, using dummy resources and clear test targets. Destructive exploit payloads or disrupting real infrastructure are unnecessary to prove forbidden behaviors are blocked.
 
-### 19.2. Unit test grammar thay cho `eval`
+### 19.2. Grammar unit test instead of `eval`
 
-Với hàm `evaluate_small_arithmetic` ở mục 5:
+For `evaluate_small_arithmetic` in section 5:
 
 ```python
 import pytest
@@ -660,119 +660,119 @@ def test_rejects_unsupported_expressions(expression):
         evaluate_small_arithmetic(expression)
 ```
 
-Các test này chứng minh hàm cố tình **không có khả năng chạy Python tùy ý**, chứ không đo sức mạnh của một OS sandbox. Với các chức năng thực thi code thực sự, cần integration test các quyền và giới hạn OS/network/host API riêng.
+These tests prove the function intentionally **cannot execute arbitrary Python**, rather than measuring the strength of an OS sandbox. For actual code-execution features, OS/network/host API permissions and limits need dedicated integration tests.
 
-### 19.3. Integration test runner
+### 19.3. Runner integration tests
 
-Khi có runner thật, cần chứng minh:
+With a real runner, prove:
 
-1. Job chạy bằng principal OS ít quyền, không có secret không cần thiết.
-2. Filesystem và working directory được tạo riêng, reset/cleanup đúng sau job.
-3. Network policy thực sự được cưỡng chế, không chỉ là một thuộc tính cấu hình.
-4. Host API từ chối request ngoài tenant/ACL ngay cả khi runner còn hoạt động.
-5. Output/log/artifact có trần byte, quota, TTL và ownership.
-6. Hết deadline sẽ dừng **thực sự** process group, container/VM và job con theo chính sách.
-7. Build/compile stage chịu cùng chính sách hoặc mạnh hơn run.
-8. Lỗi ở một job không làm ảnh hưởng worker hoặc dữ liệu của job khác.
-9. Image/runtime được cập nhật và quyền/surface được review khi nâng cấp.
-10. Telemetry đủ để điều tra sự cố nhưng không ghi raw secret hoặc code/data nhạy cảm vượt chính sách.
+1. Jobs run under a low-privilege OS principal with zero unneeded secrets.
+2. Filesystems and working directories are isolated per job and cleaned up properly afterward.
+3. Network policies are genuinely enforced, not merely configured attributes.
+4. Host APIs reject out-of-tenant/ACL requests even while the runner is active.
+5. Output/logs/artifacts enforce byte caps, quotas, TTLs, and ownership.
+6. Expiring deadlines **genuinely** stop process groups, containers/VMs, and child jobs per policy.
+7. Build/compile stages obey the same or stricter policies than run stages.
+8. Failures in one job do not affect the worker or other jobs' data.
+9. Images/runtimes are updated and privileges/surfaces reviewed on upgrades.
+10. Telemetry suffices for incident investigation without recording raw secrets or sensitive code/data beyond policy.
 
-Đánh giá phải gắn với cấu hình thật của runner và nền tảng triển khai. Test chạy dưới tài khoản quản trị hoặc local developer có thể không phản ánh đúng ranh giới production.
+Assessments must match the real runner configuration and deployment platform. Tests run under admin or local developer accounts may fail to reflect production boundaries.
 
-### 19.4. Review ngoại lệ quyền
+### 19.4. Reviewing privilege exceptions
 
-Nếu một job cần mở network hoặc mount file đặc biệt, đó là một **ngoại lệ** cần ghi lại:
-- Lý do nghiệp vụ và tác vụ cụ thể.
-- Tài nguyên được phép và thời hạn.
-- Chứng cứ rủi ro đã được đánh giá.
-- Chủ sở hữu chính sách và quy trình thu hồi.
-- Test được bổ sung cho capability đó.
-- Tác động tới cross-tenant isolation và quota.
+If a job needs network access or special file mounts, that is an **exception** requiring documentation of:
+- Business reason and specific task.
+- Permitted resources and duration.
+- Evaluated risk evidence.
+- Policy owner and revocation process.
+- Tests added for that capability.
+- Impact on cross-tenant isolation and quotas.
 
-Mục tiêu không phải “sandbox không bao giờ được phép làm gì”, mà là **mỗi quyền được cấp có chủ đích và được kiểm chứng**.
+The goal is not "sandboxes can never do anything," but that **every granted privilege is intentional and verified**.
 
-## 20. Phân biệt sandbox escape với những lỗi bảo mật khác
+## 20. Distinguishing sandbox escape from other security flaws
 
-Có thể quan sát cùng một hậu quả là “đọc được dữ liệu không mong muốn”, nhưng nguyên nhân khác nhau:
+The same symptom—"reading unintended data"—can stem from different root causes:
 
-| Hiện tượng | Nguyên nhân có thể | Cách sửa tương ứng |
+| Symptom | Possible cause | Corresponding fix |
 | --- | --- | --- |
-| Mã trong sandbox đọc secret được mount | Secret được đưa vào phạm vi runner | Không inject/mount secret, quyền FS tối thiểu |
-| Mã gọi API host đọc tenant khác | Thiếu authorization tại host API | Ràng buộc principal/ACL mỗi lời gọi |
-| Mã gửi dữ liệu qua endpoint đã được phép | Egress policy/host API quá rộng | Hạn chế đích, khả năng xuất dữ liệu |
-| Mã tạo quá nhiều file/process | Thiếu quota | Giới hạn OS, cleanup, số job |
-| Mã vượt kernel isolation | Lỗi kernel/runtime hoặc cấu hình | Patch, giảm surface, tăng lớp cô lập |
-| Parser biểu thức cho phép gọi function | Grammar quá rộng, code sink | Không eval; AST whitelist/DSL |
-| Artifact HTML chạy script trong trình duyệt | Output XSS | Encode/iframe sandbox/CSP và policy |
-| Job khác đọc được file chung | Cross-tenant FS isolation sai | Workspace riêng, quyền OS và ACL |
+| Code in sandbox reads mounted secret | Secret was placed within runner reach | Do not inject/mount secrets, minimal FS privileges |
+| Code calls host API to read other tenant | Missing authorization in host API | Bind principal/ACL on every call |
+| Code exfiltrates data via allowed endpoint | Overly broad egress policy/host API | Restrict destinations, data-export capabilities |
+| Code creates excessive files/processes | Missing quotas | OS limits, cleanup, job caps |
+| Code bypasses kernel isolation | Kernel/runtime flaw or misconfiguration | Patch, shrink surface, strengthen isolation layer |
+| Expression parser permits function calls | Overly broad grammar, code sink | Avoid eval; AST whitelist/DSL |
+| HTML artifact runs script in browser | Output XSS | Encode/iframe sandbox/CSP and policy |
+| Another job reads shared file | Broken cross-tenant FS isolation | Separate workspace, OS permissions, and ACLs |
 
-**Không sửa mọi vấn đề bằng cách tăng container isolation.** Một host API cho phép đọc dữ liệu ngoài quyền vẫn cần sửa chính sách authorization, cho dù runtime được chuyển từ container sang microVM.
+**Do not fix every problem by increasing container isolation.** A host API permitting out-of-privilege data reads still needs authorization fixes even if the runtime moves from containers to microVMs.
 
-## 21. Tình huống tổng hợp: hệ thống chấm bài lập trình
+## 21. Comprehensive scenario: programming assignment grader
 
-Một nền tảng học trực tuyến nhận:
-- `sourceCode`: mã do học viên nhập.
-- `language`: ngôn ngữ được chọn từ tập hỗ trợ.
-- `testCaseId`: bộ kiểm thử đã đăng ký.
-- `submissionId`: định danh bài nộp.
+An online learning platform receives:
+- `sourceCode`: student-submitted code.
+- `language`: language chosen from supported set.
+- `testCaseId`: registered test suite.
+- `submissionId`: submission identifier.
 
-Thiết kế dễ gặp rủi ro là backend chạy mã ngay trong cùng process hoặc trong một container dùng chung, với database credential và đường network tới hệ thống nội bộ, rồi cho học viên tải log/output tự do.
+A risky design runs code directly in the backend process or inside a shared container with database credentials and internal network routes, then lets students freely download logs/outputs.
 
-**Thiết kế phòng thủ nên phân vai:**
+**Defensive design separates responsibilities:**
 
-1. **API xác thực/authorization:** kiểm tra học viên có quyền nộp bài trong khóa học, giới hạn số lần và kích thước source.
-2. **Job schema:** nhận ngôn ngữ từ enum, test case từ dữ liệu server, không cho client tự chọn executable hoặc lệnh shell.
-3. **Orchestration:** tạo worker riêng cho job, không dùng credential của backend ở runtime không tin cậy.
-4. **Isolation:** hạn quyền OS, read-only base image, workspace/tệp đầu vào được cấp riêng; network deny theo mặc định.
-5. **Compile/run:** cả hai pha chịu quota/timeout, không cấp khả năng tải package hoặc chạy script cài đặt tùy ý nếu không cần.
-6. **Host APIs:** nếu có hàm truy cập testcase, chỉ cấp đúng test cases của job; không lộ đáp án bí mật qua API/volume.
-7. **Output:** giới hạn byte, che secret, kiểm tra nội dung khi render web; log và artifact có ACL.
-8. **Lifecycle:** cancel/retry có giới hạn, thu hồi process/worker, dọn workspace và thời hạn lưu.
-9. **Giám sát:** theo dõi CPU/RAM/PID, lỗi policy và nỗ lực truy cập tài nguyên ngoài quyền.
-10. **Security testing:** chạy test permission denial và cross-tenant, benchmark ngân sách tài nguyên, kiểm tra khi nâng cấp runtime.
+1. **API authentication/authorization:** verify student may submit to the course; limit submission counts and source sizes.
+2. **Job schema:** accept language from enum and test cases from server data; never let clients pick executables or shell commands.
+3. **Orchestration:** spin up dedicated workers per job; never share backend credentials in untrusted runtimes.
+4. **Isolation:** restrict OS privileges, read-only base image, dedicated workspace/input files; deny network by default.
+5. **Compile/run:** enforce quotas/timeouts on both phases; never grant arbitrary package fetching or install-script execution unless needed.
+6. **Host APIs:** if a function accesses testcases, grant only that job's test cases; never expose hidden answer keys via APIs/volumes.
+7. **Output:** cap bytes, mask secrets, inspect content before web rendering; logs and artifacts have ACLs.
+8. **Lifecycle:** bound cancel/retry, reclaim processes/workers, clean workspaces and retention windows.
+9. **Monitoring:** track CPU/RAM/PID, policy errors, and attempts to access out-of-bounds resources.
+10. **Security testing:** run permission-denial and cross-tenant tests, benchmark resource budgets, re-test on runtime upgrades.
 
-### Câu hỏi vận dụng
+### Applied questions
 
-- Nếu runner có network deny nhưng được cấp `fetch_document(url)` từ host API, điều gì còn phải kiểm tra?
-- Nếu `sourceCode` được chạy bằng `python -I -S`, tại sao đó không phải một sandbox hoàn chỉnh?
-- Khi có `limit=5s` ở HTTP gateway, vì sao worker vẫn có thể gây DoS?
-- Nếu một container có mount secret read-only, “read-only” có bảo đảm không thể đọc secret không?
-- Tại sao không nên dùng chung một interpreter giữa hai học viên không tin cậy?
-- Nếu chỉ cần đánh giá công thức cộng/trừ, giải pháp nào giảm bề mặt code injection mạnh hơn chạy Python trong VM?
-- Khi một plugin đã ký được phép gọi `read_database_row`, ai kiểm tra nó không truy cập dữ liệu tenant khác?
-- Kết quả tạo ra trong sandbox được chèn vào HTML, tại sao vẫn cần output encoding?
+- If a runner has network deny yet receives `fetch_document(url)` from a host API, what still must be checked?
+- If `sourceCode` runs via `python -I -S`, why is that not a complete sandbox?
+- With `limit=5s` at the HTTP gateway, why can the worker still suffer DoS?
+- If a container mounts a secret read-only, does "read-only" guarantee the secret cannot be read?
+- Why shouldn't two untrusted students share an interpreter?
+- If only evaluating addition/subtraction formulas, what solution shrinks the code-injection surface far better than running Python in a VM?
+- When a signed plugin is permitted to call `read_database_row`, who checks it does not read another tenant's data?
+- When sandbox-produced results are inserted into HTML, why is output encoding still required?
 
-**Gợi ý trả lời:** phân biệt *khả năng thực thi*, *quyền thao tác*, *nguồn dữ liệu*, *ngữ pháp tại sink*, *ngân sách tài nguyên* và *kênh đầu ra*. Một lớp sandbox không thể thay thế đồng thời tất cả các lớp đó.
+**Answer hints:** distinguish *execution capability*, *operation privileges*, *data origin*, *sink syntax*, *resource budgets*, and *output channels*. One sandbox layer cannot substitute for all of them simultaneously.
 
-## 22. Checklist code review và vận hành
+## 22. Code review and operations checklist
 
-Trước khi triển khai tính năng sử dụng sandbox, hãy kiểm tra:
+Before deploying a sandboxed feature, check:
 
-1. **Có thể tránh thực thi mã không tin cậy bằng DSL/schema/AST giới hạn không?**
-2. **Code sink chính xác là gì?** `eval`, `exec`, script engine, template source, shell, plugin, notebook?
-3. **Threat model ghi rõ điều gì phải bị chặn?** File, network, host API, cross-tenant, DoS, escape?
-4. **Mã do ai cung cấp, có thể bị sửa ở đâu?** User, dependency, agent, file, queue?
-5. **Sandbox là tầng nào?** Language runtime, process, container, VM, browser hay Wasm?
-6. **Có dựa vào một cơ chế không được thiết kế làm security boundary không?** Ví dụ `node:vm` hoặc `eval` với globals rỗng?
-7. **Principal OS, capability, filesystem và network đã tối thiểu chưa?**
-8. **Có secret, socket, image, config hoặc volume nhạy cảm nào được đưa vào runner không?**
-9. **Host API nào được expose?** Có kiểm tra principal/tenant/action/resource cho từng call không?
-10. **Có timeout/CPU/RAM/PID/disk/output/queue quotas được cưỡng chế từ ngoài không?**
-11. **Tác vụ kết thúc có thu hồi process tree, container/VM, file tạm và capability không?**
-12. **Các job/tenant có bị chia sẻ dữ liệu qua cache, workspace, log hoặc artifact không?**
-13. **Output có được bảo vệ ở HTML/SQL/template/shell/LLM sink tiếp theo không?**
-14. **Cấu hình runtime, kernel, dependency và sandbox policy có được cập nhật/audit không?**
-15. **Có test thực tế những thao tác bị cấm, không chỉ test chức năng hợp lệ không?**
-16. **Khi thêm ngoại lệ quyền, ai review và cấp phép, có thể thu hồi không?**
-17. **Có kiểm tra authorization lại khi tải artifact hoặc chạy job bất đồng bộ không?**
-18. **Lỗi hoặc sự cố isolation có trigger cảnh báo, dừng job và giới hạn tác động không?**
+1. **Can untrusted code execution be avoided via a restricted DSL/schema/AST?**
+2. **What is the exact code sink?** `eval`, `exec`, script engine, template source, shell, plugin, notebook?
+3. **Does the threat model specify what must be blocked?** Files, network, host APIs, cross-tenant access, DoS, escapes?
+4. **Who supplies the code and where can it be modified?** Users, dependencies, agents, files, queues?
+5. **Which layer is the sandbox?** Language runtime, process, container, VM, browser, or Wasm?
+6. **Does it rely on a mechanism never designed as a security boundary?** E.g., `node:vm` or `eval` with empty globals?
+7. **Are OS principal, capabilities, filesystem, and network minimized?**
+8. **Are any sensitive secrets, sockets, images, configs, or volumes exposed to the runner?**
+9. **Which host APIs are exposed?** Are principal/tenant/action/resource checked on every call?
+10. **Are timeout/CPU/RAM/PID/disk/output/queue quotas enforced externally?**
+11. **Upon task termination, are process trees, containers/VMs, temp files, and capabilities reclaimed?**
+12. **Can jobs/tenants share data across caches, workspaces, logs, or artifacts?**
+13. **Are outputs protected at downstream HTML/SQL/template/shell/LLM sinks?**
+14. **Are runtime configs, kernels, dependencies, and sandbox policies updated and audited?**
+15. **Are forbidden operations actively tested, not just valid functionality?**
+16. **When adding privilege exceptions, who reviews and approves, and can they be revoked?**
+17. **Is authorization re-checked when downloading artifacts or running asynchronous jobs?**
+18. **Do errors or isolation breaches trigger alerts, stop jobs, and contain impact?**
 
-Không một dấu hiệu riêng lẻ như “container”, “VM”, “sandbox mode”, “không có shell” hoặc “chỉ một expression” đủ để kết luận an toàn. Để có cơ sở, cần **các ranh giới được định nghĩa và test bằng hành vi thực tế**.
+No single signal like "container," "VM," "sandbox mode," "no shell," or "just an expression" suffices to conclude safety. Justification requires **defined boundaries tested by actual behavior**.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-**Sandbox không tuyệt đối** nghĩa là môi trường cô lập luôn tồn tại **giả định tin cậy, cấu hình, đặc quyền được cấp, bề mặt tích hợp và giới hạn tài nguyên**. Nó có thể giảm mức độ ảnh hưởng của code injection hoặc mã được thực thi có chủ đích, nhưng không tự làm mã trở nên lành tính và không thay thế việc kiểm soát những gì code được phép tác động.
+**Sandboxes are not absolute** means an isolation environment always carries **trust assumptions, configurations, granted privileges, integration surfaces, and resource limits**. It can reduce the impact of code injection or intentionally executed code, yet does not render code benign and does not replace controlling what code is allowed to affect.
 
-Thứ tự ưu tiên là: **tránh biến dữ liệu thành mã khi có thể; dùng grammar/AST/DSL có kiểm soát cho nhu cầu hẹp; nếu phải chạy mã ngoài, cô lập ở tầng phù hợp và áp dụng deny-by-default cho filesystem, network, secret, quyền OS, host API và tài nguyên**. Đừng quên authorization cấp người dùng/tài nguyên, vòng đời job và output encoding tại các sink tiếp theo.
+The priority order is: **avoid turning data into code where possible; use controlled grammars/ASTs/DSLs for narrow needs; if external code must run, isolate at the appropriate layer and apply deny-by-default across filesystems, networks, secrets, OS privileges, host APIs, and resources**. Never forget user/resource-level authorization, job lifecycles, and output encoding at downstream sinks.
 
-Khi review, hãy hỏi: **“Nếu đoạn mã trong sandbox cố tình làm điều tồi tệ nhất mà các API/quyền hiện tại cho phép, hệ thống còn ranh giới nào cưỡng chế việc ngăn nó — và bằng chứng kiểm thử ở đâu?”**
+When reviewing, ask: **"If the code inside the sandbox intentionally does the worst thing its current APIs and privileges allow, what boundary still enforces stopping it—and where is the test evidence?"**

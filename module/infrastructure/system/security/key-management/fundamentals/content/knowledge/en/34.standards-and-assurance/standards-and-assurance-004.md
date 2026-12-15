@@ -1,53 +1,53 @@
 # OWASP Key Management Cheat Sheet
 
-**OWASP Key Management Cheat Sheet** là hướng dẫn thực hành giúp đội ngũ phát triển và vận hành quản lý khóa mật mã an toàn trong ứng dụng. Nội dung tập trung vào toàn bộ vòng đời khóa: lựa chọn thuật toán, sinh khóa, lưu trữ, phân phối, sử dụng, xoay vòng, sao lưu, khôi phục, xử lý khi bị lộ và hủy khóa.
+The **OWASP Key Management Cheat Sheet** is a practical guide helping development and operations teams securely manage cryptographic keys in applications. It covers the full key lifecycle: algorithm selection, key generation, storage, distribution, usage, rotation, backup, recovery, compromise handling, and key destruction.
 
-Điểm cốt lõi là khóa cần được quản lý như một tài sản bảo mật có danh tính, chủ sở hữu, mục đích sử dụng, quyền truy cập và vòng đời rõ ràng. Một thuật toán mạnh không thể bù cho khóa được sinh yếu, lưu cùng dữ liệu đã mã hóa, phân phối qua kênh không an toàn hoặc không thể thu hồi khi bị xâm phạm.
+The core principle is that a key must be managed as a security asset with a distinct identity, owner, intended purpose, access permissions, and lifecycle. A strong algorithm cannot compensate for a weakly generated key, a key stored alongside encrypted data, distribution over an insecure channel, or an inability to revoke a compromised key.
 
-Cheat Sheet của OWASP là hướng dẫn kỹ thuật và vận hành cho người xây dựng ứng dụng. Nó không phải chứng nhận sản phẩm, không tự động chứng minh hệ thống tuân thủ một tiêu chuẩn pháp quy và cũng không thay thế đánh giá rủi ro, yêu cầu của tổ chức hoặc quy định ngành. Cần dùng hướng dẫn này cùng chính sách mật mã, tiêu chuẩn áp dụng và khả năng thực tế của KMS/HSM/provider.
+The OWASP Cheat Sheet provides technical and operational guidance for application builders. It is not a product certification, does not automatically prove compliance with a regulatory standard, and does not replace risk assessments, organizational requirements, or industry regulations. Use this guidance alongside cryptographic policies, applicable standards, and the actual capabilities of your KMS/HSM/provider.
 
-## 1. Mục tiêu và phạm vi của Key Management Cheat Sheet
+## 1. Objectives and Scope of the Key Management Cheat Sheet
 
-Mục tiêu của quản lý khóa là bảo vệ tính bí mật, toàn vẹn, xác thực và khả năng sẵn sàng của dữ liệu trong suốt vòng đời sử dụng khóa. Với mỗi khóa, tổ chức cần trả lời được:
+The goal of key management is to protect the confidentiality, integrity, authenticity, and availability of data throughout the key's usage lifecycle. For every key, an organization should be able to answer:
 
-- Khóa được dùng cho mục đích nào: mã hóa, giải mã, ký, xác minh, MAC hay thỏa thuận khóa?
-- Ai hoặc workload nào sở hữu và được phép sử dụng khóa?
-- Khóa được sinh ở đâu, bằng provider nào và theo tham số nào?
-- Vật liệu khóa được lưu ở đâu và có thể export hay không?
-- Dữ liệu, ciphertext, chữ ký hoặc DEK nào phụ thuộc vào khóa?
-- Khi nào cần rotate, revoke, disable hoặc destroy?
-- Làm thế nào để backup và khôi phục mà không tạo thêm bản sao không kiểm soát?
-- Bằng chứng nào chứng minh các thao tác quản trị khóa đã diễn ra đúng policy?
+- What purpose is the key used for: encryption, decryption, signing, verification, MAC, or key agreement?
+- Who or which workload owns and is permitted to use the key?
+- Where is the key generated, using which provider, and with what parameters?
+- Where is key material stored, and can it be exported?
+- Which data, ciphertexts, signatures, or DEKs depend on the key?
+- When must it be rotated, revoked, disabled, or destroyed?
+- How is it backed up and recovered without creating uncontrolled copies?
+- What evidence proves that key administration actions followed policy?
 
-Phạm vi quản lý không chỉ gồm private key hoặc symmetric key. Nó còn gồm key-encryption key (KEK), data-encryption key (DEK), khóa HMAC, khóa ký, khóa dẫn xuất, khóa phiên và metadata cần thiết để sử dụng chúng an toàn.
+Management scope extends beyond private or symmetric keys. It also encompasses key-encryption keys (KEKs), data-encryption keys (DEKs), HMAC keys, signing keys, derived keys, session keys, and the metadata required to use them safely.
 
-## 2. Xây dựng chính sách mật mã trước khi tạo khóa
+## 2. Establishing a Cryptographic Policy Before Generating Keys
 
-Trước khi gọi API sinh khóa, cần có chính sách quy định thuật toán và mục đích được phép. Chính sách cần xem xét:
+Before calling key-generation APIs, establish a policy governing permitted algorithms and purposes. Policy must consider:
 
-- Mô hình đe dọa và mức độ nhạy cảm của dữ liệu.
-- Thuật toán, key size, curve và chế độ hoạt động được chấp thuận.
-- Mục đích sử dụng (key usage) và các operation bị cấm.
-- Provider, KMS hoặc HSM được phép sử dụng.
-- Thời hạn hoạt động và điều kiện rotation.
-- Yêu cầu backup, recovery, audit và destruction.
-- Yêu cầu tương thích, pháp quy hoặc chứng nhận của môi trường.
+- Threat model and data sensitivity.
+- Approved algorithms, key sizes, curves, and modes of operation.
+- Intended key usage and prohibited operations.
+- Permitted providers, KMS, or HSMs.
+- Operational lifetime and rotation triggers.
+- Backup, recovery, audit, and destruction requirements.
+- Compatibility, regulatory, or environmental certification mandates.
 
-Mức chống chịu tính toán tối thiểu cần xét đến năng lực của đối thủ, thời gian dữ liệu phải được bảo vệ, nơi dữ liệu được lưu và khả năng bị lộ. Dữ liệu cần giữ bí mật nhiều năm có thể đòi hỏi lựa chọn khóa mạnh hơn dữ liệu có vòng đời ngắn. OWASP dẫn chiếu NIST SP 800-131A để đánh giá độ dài khóa phù hợp với thuật toán; khi chuyển sang Elliptic Curve, cần so sánh mức an toàn tương đương theo hướng dẫn như NIST SP 800-57.
+Minimum computational resistance must consider adversary capabilities, how long data must remain protected, where data is stored, and likelihood of exposure. Data requiring secrecy for many years may demand stronger key choices than short-lived data. OWASP references NIST SP 800-131A for evaluating algorithm key lengths; when migrating to Elliptic Curve cryptography, compare equivalent security strengths using guidance such as NIST SP 800-57.
 
-Không nên chọn thuật toán chỉ vì API có hỗ trợ hoặc ví dụ trên Internet đang dùng. Cần tránh thuật toán và chế độ đã lỗi thời hoặc không phù hợp với use case, chẳng hạn DES, 3DES cho thiết kế mới, RC4, ECB cho mã hóa dữ liệu thông thường hoặc RSA với kích thước khóa không đạt policy hiện hành.
+Do not select an algorithm simply because an API supports it or online examples use it. Avoid deprecated or unsuitable algorithms and modes for the use case, such as DES, 3DES for new designs, RC4, ECB for general data encryption, or RSA with key sizes failing current policy.
 
-Với mã hóa dữ liệu ứng dụng, ưu tiên authenticated encryption như AES-GCM hoặc một AEAD đã được tổ chức phê duyệt. Với chữ ký, chọn scheme có padding và tham số đúng giao thức. Với thỏa thuận khóa, dùng cơ chế phù hợp như ECDH/X25519 rồi đưa shared secret qua KDF; không dùng shared secret thô làm khóa ứng dụng.
+For application data encryption, prefer authenticated encryption such as AES-GCM or an organization-approved AEAD. For signatures, choose schemes with protocol-appropriate padding and parameters. For key agreement, use suitable mechanisms such as ECDH/X25519 and pass the shared secret through a KDF; never use a raw shared secret directly as an application key.
 
-Các giá trị như key size tối thiểu, thời hạn và thuật toán được phép cần được quản lý tập trung và rà soát định kỳ. OWASP đưa ra hướng dẫn thực hành; chính sách cuối cùng phải xét tiêu chuẩn và yêu cầu hiện hành của môi trường triển khai.
+Values such as minimum key sizes, lifetimes, and allowed algorithms should be centrally managed and periodically reviewed. OWASP offers practical guidance; final policy must reflect applicable standards and deployment environment requirements.
 
-## 3. Sinh khóa bằng nguồn ngẫu nhiên mật mã
+## 3. Generating Keys with a Cryptographic Random Source
 
-Khóa cần được tạo bằng cryptographically secure random number generator (CSPRNG) hoặc dịch vụ sinh khóa đáng tin cậy. Trong Java, dùng **SecureRandom**, **KeyGenerator**, **KeyPairGenerator** hoặc KMS/HSM. Không dùng **java.util.Random**, timestamp, UUID thông thường, bộ đếm hoặc chuỗi do người phát triển tự nghĩ làm vật liệu khóa.
+Keys must be generated using a cryptographically secure random number generator (CSPRNG) or a trusted key generation service. In Java, use **SecureRandom**, **KeyGenerator**, **KeyPairGenerator**, or a KMS/HSM. Never use **java.util.Random**, timestamps, standard UUIDs, counters, or developer-invented strings as key material.
 
-OWASP khuyến nghị tạo khóa bên trong cryptographic module đáp ứng yêu cầu FIPS 140-2 hoặc FIPS 140-3 phù hợp với môi trường; random bit generator tạo giá trị ngẫu nhiên cũng cần nằm trong module đó. Hardware cryptographic module được ưu tiên khi cần mức bảo vệ cao. Việc chọn module phải xét phiên bản chuẩn, phạm vi chứng nhận và yêu cầu áp dụng thực tế, không chỉ dựa vào nhãn sản phẩm.
+OWASP recommends generating keys inside a cryptographic module meeting FIPS 140-2 or FIPS 140-3 requirements suitable for the environment; the random bit generator producing random values should also reside inside that module. Hardware cryptographic modules are preferred when high protection is needed. Module selection must examine standard version, certification scope, and actual applicability requirements rather than relying solely on product labels.
 
-Ví dụ sinh khóa AES bằng JCA:
+Example of AES key generation using JCA:
 
 ~~~java
 import java.security.SecureRandom;
@@ -69,209 +69,209 @@ public final class KeyGeneration {
 }
 ~~~
 
-Độ dài 256 bit trong ví dụ chỉ phù hợp khi provider và policy môi trường cho phép. Nếu chính sách yêu cầu cấu hình khác, hãy truyền cấu hình từ policy đã được phê duyệt. Không tự seed SecureRandom bằng một giá trị cố định trong production; việc seed sai có thể làm giảm tính khó đoán của đầu ra.
+The 256-bit length in this example is appropriate only when permitted by the provider and environment policy. If policy mandates a different configuration, supply settings from approved policy. Never self-seed `SecureRandom` with a fixed value in production; improper seeding can reduce output unpredictability.
 
-Ví dụ dùng provider mặc định của JCA để minh họa API. Nếu môi trường yêu cầu FIPS, phải cấu hình provider và cryptographic module đã được phê duyệt, xác minh phạm vi validation và bảo đảm cả thao tác sinh khóa lẫn random bit generator nằm trong module phù hợp.
+This example uses the default JCA provider to illustrate the API. If the environment requires FIPS, configure an approved provider and cryptographic module, verify the validation scope, and ensure both key generation and the random bit generator operate inside the compliant module.
 
-Với khóa bất đối xứng, cần chỉ định thuật toán và tham số rõ ràng. Ví dụ RSA cần key size theo policy; EC cần named curve được chấp thuận. Với HSM/KMS, ưu tiên sinh khóa ngay trong ranh giới bảo vệ nếu khóa không cần export.
+For asymmetric keys, explicitly specify the algorithm and parameters. For instance, RSA requires a policy-compliant key size; EC requires an approved named curve. With an HSM/KMS, prefer generating keys directly within the protection boundary when keys do not need to be exported.
 
-Không nên tự viết thuật toán sinh khóa hoặc tự tạo entropy bằng cách ghép các giá trị môi trường. Hãy dùng API và provider được duy trì, có đánh giá bảo mật và được tổ chức phê duyệt.
+Never write custom key generation algorithms or synthesize entropy by concatenating environment values. Use maintained, security-reviewed, organization-approved APIs and providers.
 
-## 4. Lưu trữ khóa tách biệt với dữ liệu được bảo vệ
+## 4. Storing Keys Separately from Protected Data
 
-Một nguyên tắc quan trọng là không lưu khóa giải mã cùng nơi hoặc cùng quyền truy cập với ciphertext theo cách khiến một lần lộ dữ liệu đồng thời làm lộ khóa. Nếu kẻ tấn công lấy được cả dữ liệu mã hóa và khóa, mã hóa không còn tạo ra ranh giới bảo vệ.
+A core principle is never to store decryption keys in the same location or under the same access permissions as ciphertext such that a single data breach also exposes the key. If an attacker obtains both encrypted data and the key, encryption no longer provides a security boundary.
 
-Các lựa chọn lưu trữ thường gặp:
+Common storage options:
 
-| Cơ chế | Vai trò | Trường hợp phù hợp |
+| Mechanism | Role | Suitable Use Cases |
 |---|---|---|
-| KMS | Quản lý key resource, policy, version và thao tác mật mã qua API | Ứng dụng cloud hoặc hệ thống tích hợp dịch vụ quản lý khóa |
-| HSM | Bảo vệ vật liệu khóa trong phần cứng và thực hiện thao tác bên trong thiết bị | Khóa trọng yếu, signing key, yêu cầu non-exportable |
-| Java KeyStore | Lưu key entry và certificate theo provider | Ứng dụng Java hoặc triển khai tại chỗ |
-| Secret manager | Lưu và phân phối password, token, API credential và một số secret | Cấu hình ứng dụng và credential |
-| OS/platform keystore | Lưu khóa theo cơ chế bảo vệ của hệ điều hành hoặc nền tảng | Desktop, mobile hoặc workload được hỗ trợ |
+| KMS | Manage key resources, policies, versions, and cryptographic operations via API | Cloud applications or systems integrated with a key management service |
+| HSM | Protect key material in hardware and execute operations inside the device | Critical keys, signing keys, non-exportable requirements |
+| Java KeyStore | Store key entries and certificates by provider | Java applications or on-premises deployments |
+| Secret manager | Store and distribute passwords, tokens, API credentials, and certain secrets | Application configuration and credentials |
+| OS/platform keystore | Store keys using operating system or platform protection mechanisms | Desktop, mobile, or supported workloads |
 
-Không nên coi các lựa chọn trên thay thế hoàn toàn nhau. Secret manager phù hợp với nhiều loại credential; KMS cung cấp vòng đời và thao tác khóa; HSM bảo vệ vật liệu khóa bằng ranh giới phần cứng. Ứng dụng nên dùng key reference hoặc API của dịch vụ khi có thể, thay vì đọc raw key bytes.
+Do not treat these options as completely interchangeable. Secret managers suit various credentials; KMS provides key lifecycle and operations; HSM protects key material with a hardware boundary. Applications should use key references or service APIs whenever possible instead of reading raw key bytes.
 
-Tránh hardcode khóa trong source code, commit vào Git, đóng gói trong container image, ghi vào log hoặc lưu trong file cấu hình có quyền đọc rộng. Mã hóa file chứa khóa bằng một khóa khác chỉ có ý nghĩa khi khóa bảo vệ được lưu và kiểm soát độc lập.
+Avoid hardcoding keys in source code, committing them to Git, baking them into container images, writing them to logs, or storing them in broadly readable config files. Encrypting a key file with another key is meaningful only if the protecting key is stored and controlled independently.
 
-Không lưu key ở dạng plaintext trên persistent storage. Nếu bắt buộc phải export khóa sang thiết bị hoặc database offline, hãy wrap bằng KEK có thuật toán và độ mạnh tương đương hoặc cao hơn khóa được bảo vệ; đồng thời áp dụng integrity protection để phát hiện thay thế hoặc sửa đổi. Khi có thể, thực hiện truy cập và thao tác mật mã bên trong vault thay vì để application code đọc raw key.
+Never store plaintext keys on persistent storage. If a key must be exported to an offline device or database, wrap it with a KEK of equal or greater algorithm strength than the protected key, and apply integrity protection to detect substitution or tampering. Whenever possible, perform access and cryptographic operations inside the vault instead of letting application code read raw keys.
 
-Khi thiết lập hoặc nhận khóa qua một giao thức, có thể cần key confirmation để xác minh các bên thực sự có cùng khóa dự kiến. Việc kiểm tra tính toàn vẹn của key wrapping và mối liên hệ giữa key với metadata cũng giúp phát hiện khóa bị thay thế hoặc metadata bị sửa.
+When establishing or receiving keys over a protocol, key confirmation may be needed to verify both sides actually hold the expected key. Verifying key-wrapping integrity and the binding between key and metadata also helps detect swapped keys or tampered metadata.
 
-## 5. Envelope encryption: tách DEK và KEK
+## 5. Envelope Encryption: Separating DEKs and KEKs
 
-Envelope encryption giúp tách khóa mã hóa dữ liệu khỏi khóa dùng để bảo vệ khóa dữ liệu:
+Envelope encryption separates the data encryption key from the key used to protect it:
 
-1. Sinh một DEK ngẫu nhiên cho dữ liệu hoặc một phạm vi dữ liệu phù hợp.
-2. Dùng DEK mã hóa dữ liệu bằng AEAD.
-3. Dùng KEK trong KMS/HSM để wrap hoặc encrypt DEK.
-4. Lưu ciphertext, encrypted DEK và metadata cần thiết cùng nhau.
-5. Khi giải mã, yêu cầu KMS/HSM unwrap DEK rồi dùng DEK giải mã dữ liệu.
+1. Generate a random DEK for the data or an appropriate data scope.
+2. Encrypt the data with the DEK using AEAD.
+3. Use a KEK in KMS/HSM to wrap or encrypt the DEK.
+4. Store the ciphertext, encrypted DEK, and required metadata together.
+5. For decryption, ask KMS/HSM to unwrap the DEK and use it to decrypt the data.
 
-Cách này giúp ứng dụng không cần lưu một master key có quyền giải mã toàn bộ dữ liệu. KEK có thể được quản lý tập trung, giới hạn quyền theo workload và dùng để re-wrap DEK khi rotation.
+This approach avoids storing a master key inside the application with power to decrypt all data. KEKs can be centrally managed, permission-scoped per workload, and used to re-wrap DEKs during rotation.
 
-Encrypted DEK không phải raw key material, nhưng vẫn là dữ liệu nhạy cảm vì nó là đường dẫn tới khóa dữ liệu nếu KEK còn hoạt động. Metadata cần lưu key version ID của KEK, thuật toán, nonce/IV và AAD theo định dạng đã chuẩn hóa.
+An encrypted DEK is not raw key material, yet remains sensitive because it provides a path to the data key while the KEK is active. Metadata must record the KEK key version ID, algorithm, nonce/IV, and AAD in a standardized format.
 
-Không tái sử dụng DEK cho phạm vi rộng hơn thiết kế. Với AES-GCM, cần bảo đảm nonce không lặp lại dưới cùng một khóa. Nếu dùng một DEK cho nhiều bản ghi, phải có chiến lược nonce và giới hạn số lượng operation phù hợp.
+Never reuse a DEK beyond its designed scope. For AES-GCM, ensure nonces never repeat under the same key. If a single DEK covers multiple records, implement a nonce strategy and enforce appropriate operation limits.
 
-## 6. Phân phối khóa an toàn
+## 6. Secure Key Distribution
 
-Khóa và credential cần được chuyển tới consumer qua kênh đã xác thực và bảo vệ tính bí mật/toàn vẹn. Không gửi key material qua email, chat, ticket, log hoặc file chia sẻ không được kiểm soát.
+Keys and credentials must be delivered to consumers over authenticated channels protecting confidentiality and integrity. Never send key material over email, chat, tickets, logs, or uncontrolled shared files.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực cả bên gửi và bên nhận.
-- Dùng TLS và cơ chế xác thực endpoint đúng.
-- Cấp khóa hoặc credential theo danh tính workload, không dựa vào địa chỉ IP đơn lẻ.
-- Giới hạn consumer, môi trường và operation.
-- Ưu tiên credential ngắn hạn hoặc dynamic secret.
-- Tránh xuất raw key nếu KMS/HSM có thể thực hiện operation thay ứng dụng.
-- Ghi nhận việc cấp phát và truy cập mà không ghi giá trị bí mật.
+- Authenticate both sender and receiver.
+- Use TLS with proper endpoint authentication mechanisms.
+- Provision keys or credentials based on workload identity, not solely on IP address.
+- Restrict consumers, environments, and operations.
+- Prefer short-lived credentials or dynamic secrets.
+- Avoid exporting raw keys if the KMS/HSM can execute operations on the application's behalf.
+- Log provisioning and access without logging secret values.
 
-Khi phải chuyển key material giữa các miền tin cậy, cần dùng key wrapping hoặc giao thức trao đổi khóa được thiết kế cho mục đích đó. Không tự mã hóa khóa bằng một khóa tùy ý hoặc gửi nó trong cùng kênh với thông tin giải mã.
+When key material must cross trust boundaries, use key wrapping or a key-exchange protocol designed for that purpose. Never encrypt a key with an arbitrary key or send it over the same channel as decryption details.
 
-Khi cần chuyển khóa, dùng secure channel đã xác thực và bảo vệ tính toàn vẹn. Khóa sau khi phân phối phải được sử dụng trong cryptographic module phù hợp với yêu cầu bảo đảm của hệ thống. OWASP dẫn chiếu NIST SP 800-133 cho hướng dẫn bổ sung về sinh và quản lý vật liệu khóa.
+When keys must be transferred, use an authenticated, integrity-protected secure channel. Distributed keys must subsequently be used inside a cryptographic module matching the system's assurance requirements. OWASP references NIST SP 800-133 for additional guidance on generating and managing keying material.
 
-## 7. Kiểm soát truy cập và phân tách nhiệm vụ
+## 7. Access Control and Separation of Duties
 
-Quyền truy cập khóa cần theo nguyên tắc least privilege. Principal chỉ nên có đúng operation và key scope cần thiết:
+Key access permissions must follow the principle of least privilege. A principal should hold only the exact operations and key scope required:
 
-- Service cần mã hóa có thể chỉ cần Encrypt hoặc GenerateDataKey.
-- Service cần đọc dữ liệu có thể cần Decrypt trên một nhóm khóa cụ thể.
-- Signing service chỉ được ký bằng signing key được chỉ định.
-- Nhóm vận hành có thể quản lý metadata nhưng không mặc nhiên có quyền export key.
-- Quyền sửa key policy, grant, rotate và destroy cần được tách theo trách nhiệm.
+- A service encrypting data may need only `Encrypt` or `GenerateDataKey`.
+- A service reading data may need `Decrypt` on a specific set of keys.
+- A signing service may sign only with its designated signing key.
+- Operations teams may manage metadata without automatically holding key export rights.
+- Permissions to modify key policies, grants, rotate, and destroy must be separated by responsibility.
 
-Với thao tác nhạy cảm, áp dụng separation of duties, phê duyệt độc lập hoặc quorum theo chính sách. Không để một principal vừa tạo khóa, tự cấp quyền rộng, tự export và tự xóa audit.
+For sensitive actions, enforce separation of duties, independent approval, or quorum per policy. Never allow a single principal to create a key, grant itself broad permissions, export the key, and delete audit records.
 
-JIT access có thể cấp quyền đặc biệt trong thời gian ngắn khi có ticket hoặc incident. Grant cần ràng buộc principal, key ID, operation, thời hạn và lý do. Khi công việc kết thúc, thu hồi grant hoặc để nó hết hạn theo policy.
+JIT access can grant temporary elevated privileges for a ticket or incident. Grants must bind principal, key ID, operation, expiration, and justification. Once work finishes, revoke the grant or let it expire per policy.
 
-## 8. Sử dụng khóa đúng mục đích
+## 8. Using Keys Strictly for Their Intended Purpose
 
-Không dùng một khóa cho nhiều mục đích mật mã không liên quan nếu không có thiết kế và phân tích phù hợp. Tách khóa theo purpose giúp giới hạn tác động khi một khóa bị lộ hoặc policy bị cấu hình sai.
+Do not use a single key for unrelated cryptographic purposes without proper design and analysis. Separating keys by purpose limits blast radius when a key is exposed or a policy is misconfigured.
 
-Theo nguyên tắc được OWASP dẫn chiếu từ NIST, một khóa nhìn chung chỉ nên phục vụ một mục đích: mã hóa, xác thực, key wrapping, sinh số ngẫu nhiên hoặc chữ ký số. Tách purpose giúp policy dễ kiểm tra và ngăn một khóa bị dùng sai ngữ cảnh.
+Per principles referenced by OWASP from NIST, a key should generally serve a single purpose: encryption, authentication, key wrapping, random number generation, or digital signatures. Purpose separation simplifies policy auditing and prevents out-of-context misuse.
 
-Ví dụ:
+Examples:
 
-- AES key dùng mã hóa dữ liệu.
-- HMAC key dùng xác thực thông điệp.
-- Private key dùng ký số.
-- Public key dùng xác minh chữ ký hoặc mã hóa theo giao thức tương ứng.
-- Key agreement private key dùng thỏa thuận khóa.
-- KEK dùng wrap DEK, không dùng làm khóa dữ liệu trực tiếp.
+- AES key for data encryption.
+- HMAC key for message authentication.
+- Private key for digital signing.
+- Public key for signature verification or encryption per the respective protocol.
+- Key agreement private key for key agreement.
+- KEK for wrapping DEKs, not for encrypting data directly.
 
-Key usage và algorithm phải tương thích. Không dùng RSA signing key cho mục đích mã hóa tùy tiện; không dùng X25519 như khóa chữ ký; không dùng public key chưa xác minh danh tính để tin cậy một bên.
+Key usage and algorithm must be compatible. Never use an RSA signing key for arbitrary encryption; never use X25519 as a signing key; never trust a peer using an unverified public key.
 
-Với giao thức trao đổi khóa, ephemeral key có thể hỗ trợ Perfect Forward Secrecy (PFS): việc lộ khóa dài hạn về sau không tự động làm lộ các phiên trước đó nếu giao thức và quá trình xóa bí mật phiên được triển khai đúng. Cần dùng cơ chế key agreement được chuẩn hóa và không tái sử dụng ephemeral private key ngoài phạm vi giao thức cho phép.
+In key exchange protocols, ephemeral keys can provide Perfect Forward Secrecy (PFS): later compromise of long-term keys does not automatically compromise past sessions if the protocol and session-secret erasure are properly implemented. Use standardized key agreement mechanisms and never reuse ephemeral private keys outside protocol limits.
 
-Trong Java, tránh chuyển đổi raw key thành String, ghi getEncoded() ra log hoặc lưu trong exception. Với khóa HSM-backed, object Key có thể chỉ là handle và getEncoded() có thể trả null; đó là hành vi có thể đúng với non-exportable key.
+In Java, avoid converting raw keys into `String`, logging `getEncoded()`, or placing them into exceptions. For HSM-backed keys, the `Key` object may be only a handle and `getEncoded()` may return `null`; this can be expected behavior for non-exportable keys.
 
-## 9. Rotation và quản lý phiên bản
+## 9. Rotation and Version Management
 
-Rotation thay thế một phiên bản khóa bằng phiên bản mới theo lịch hoặc theo sự kiện. Cần có key version ID bất biến để ciphertext cũ luôn xác định được khóa cần dùng.
+Rotation replaces one key version with a new version on a schedule or upon an event. Immutable key version IDs are needed so older ciphertexts can always identify the right key.
 
-Một chiến lược thường dùng là **single-write, multi-read**:
+A common strategy is **single-write, multi-read**:
 
-- Mã hóa dữ liệu mới bằng version hiện hành.
-- Tiếp tục giải mã dữ liệu cũ bằng version cũ còn được phép.
-- Re-encrypt dữ liệu cũ hoặc re-wrap DEK theo kế hoạch.
-- Chỉ retire/destroy version cũ khi không còn dependency và đã kiểm tra backup.
+- Encrypt new data using the current version.
+- Continue decrypting old data using older permitted versions.
+- Re-encrypt old data or re-wrap DEKs according to plan.
+- Retire/destroy old versions only after no dependencies remain and backups are verified.
 
-Không nên thay alias rồi giả định toàn bộ dữ liệu đã được chuyển đổi. Alias có thể trỏ tới version mới trong khi ciphertext cũ vẫn phụ thuộc version trước. Metadata của ciphertext/envelope cần chứa version ID chính xác.
+Never merely repoint an alias and assume all data has migrated. An alias may point to the new version while older ciphertexts still depend on prior versions. Ciphertext/envelope metadata must record the exact version ID.
 
-Rotation có thể được kích hoạt bởi lịch, thay đổi chính sách, thay đổi nhân sự hoặc workload, nghi ngờ compromise, thay đổi thuật toán hoặc sự kiện vận hành. Khi khóa bị compromise, cần incident response khẩn cấp thay vì chờ lịch rotation thông thường.
+Rotation may be triggered by schedule, policy change, personnel or workload changes, suspected compromise, algorithm changes, or operational events. When a key is compromised, execute emergency incident response rather than waiting for routine rotation.
 
-Khoảng thời gian một khóa được phép sử dụng gọi là **cryptoperiod**. Thời hạn cần dựa trên thuật toán, độ mạnh khóa, môi trường, threat model, mức nhạy cảm và lượng dữ liệu được bảo vệ. Cần phân biệt thời gian khóa được dùng để tạo bảo vệ mới (originator usage) với thời gian còn được dùng để xử lý dữ liệu cũ (recipient usage). Không áp dụng một lịch cố định cho mọi loại khóa.
+The time span a key may be used is its **cryptoperiod**. Duration must consider algorithm, key strength, environment, threat model, data sensitivity, and protected data volume. Distinguish the period for creating new protection (originator usage) from the period for processing old data (recipient usage). Do not apply one fixed schedule to every key type.
 
-OWASP dẫn một số mốc tham khảo từ NIST SP 800-57: khóa mã hóa đối xứng dùng cho workload dung lượng thấp có thể có originator usage tối đa khoảng hai năm; hệ thống lưu lượng cao hoặc link encryption có thể cần giới hạn ở mức một ngày hoặc một tuần. Recipient usage thường được giới hạn không quá ba năm sau khi originator usage kết thúc. Private signing key thường có originator cryptoperiod khoảng một đến ba năm, trong khi public verification key có thể được giữ lâu hơn để xác minh dữ liệu đã ký lưu trữ. Static key-agreement pair có thể có thời hạn ngắn hơn; ephemeral pair thường chỉ dùng cho một giao dịch thỏa thuận khóa. Đây là ví dụ tham khảo, không phải lịch bắt buộc cho mọi hệ thống.
+OWASP cites reference benchmarks from NIST SP 800-57: symmetric encryption keys for low-volume workloads might have an originator usage period of up to roughly two years; high-volume or link encryption systems may require limits of a day or a week. Recipient usage is typically capped at no more than three years after originator usage ends. Private signing keys typically have an originator cryptoperiod of roughly one to three years, while public verification keys may be kept longer to verify archived signed data. Static key-agreement pairs may have shorter lifetimes; ephemeral pairs are typically used for a single key-agreement transaction. These are illustrative benchmarks, not mandatory schedules for all systems.
 
-Rotation cần tính cả lượng sử dụng, không chỉ thời gian. Ví dụ, với AES-GCM dùng random 96-bit IV, giới hạn số lần mã hóa trên cùng một khóa cần tuân theo NIST SP 800-38D; OWASP nêu mốc tham chiếu tối đa 2^32 encryption operations trên tất cả thiết bị dùng chung khóa để hạn chế rủi ro va chạm IV. Hệ thống lưu lượng cao có thể cần rotate sớm hơn theo usage counter.
+Rotation must factor in usage volume, not just elapsed time. For example, with AES-GCM using random 96-bit IVs, encryption counts under one key must follow NIST SP 800-38D; OWASP cites a reference limit of at most $2^{32}$ encryption operations across all devices sharing a key to limit IV collision risk. High-traffic systems may need to rotate earlier based on usage counters.
 
-Gia hạn certificate không nhất thiết thay cặp khóa bên dưới. Lịch certificate renewal và key replacement cần được quản lý riêng. Ưu tiên tự động hóa rotation qua KMS hoặc giao thức quản lý certificate phù hợp; nếu phải rotate thủ công, ghi timestamp, operator identity và change/authorization reference.
+Renewing a certificate does not necessarily replace the underlying key pair. Manage certificate renewal and key replacement schedules separately. Prefer automating rotation via KMS or appropriate certificate management protocols; if manual rotation is required, record timestamp, operator identity, and change/authorization reference.
 
-## 10. Backup và recovery
+## 10. Backup and Recovery
 
-Backup khóa cần được bảo vệ tương đương hoặc cao hơn khóa đang hoạt động. Nếu mất khóa giải mã, dữ liệu có thể không còn truy cập được; nếu backup bị lộ, kẻ tấn công có thể khôi phục vật liệu khóa.
+Key backups must be protected at a level equal to or higher than active keys. Losing a decryption key can render data inaccessible; exposing a backup allows attackers to recover key material.
 
-Cần xác định:
+Determine:
 
-- Khóa nào được phép backup và khóa nào phải non-exportable.
-- Backup nằm ở đâu, được mã hóa bằng cơ chế nào và ai có quyền restore.
-- Có cần kiểm soát kép hoặc quorum khi khôi phục không.
-- Backup có version và metadata đủ để khôi phục đúng key identity không.
-- Retention và destruction của backup diễn ra thế nào.
-- Có thể khôi phục dịch vụ trong RTO/RPO đã cam kết không.
+- Which keys may be backed up and which must remain non-exportable.
+- Where backups reside, how they are encrypted, and who is permitted to restore.
+- Whether dual control or quorum is required for recovery.
+- Whether backups contain sufficient version and metadata to restore the exact key identity.
+- How backup retention and destruction work.
+- Whether service can be restored within committed RTO/RPO.
 
-Không backup khóa bằng cách export raw bytes sang file tùy ý. Dùng chức năng backup/replication được provider hỗ trợ và giữ ranh giới bảo vệ. Việc backup cần được kiểm thử định kỳ bằng restore trong môi trường cô lập; một bản backup chưa từng restore thành công chưa chứng minh khả năng recovery.
+Never back up keys by exporting raw bytes to arbitrary files. Use provider-supported backup/replication features while preserving protective boundaries. Backups must be tested periodically via isolated restores; a backup never successfully restored has not proven recoverability.
 
-Không để restore backup cũ làm sống lại khóa đã bị revoke hoặc destroy. Control plane cần có tombstone hoặc trạng thái thu hồi đáng tin cậy để ngăn việc khôi phục metadata cũ làm key trở lại hoạt động ngoài policy.
+Never let restoring an old backup resurrect a revoked or destroyed key. The control plane needs tombstones or reliable revocation state to prevent restored older metadata from reactivating a key outside policy.
 
-**Escrow** là lưu giữ có kiểm soát một bản sao khóa để phục hồi hoặc điều tra. OWASP lưu ý không escrow khóa dùng cho chữ ký số; với khóa phục vụ mã hóa, tổ chức có thể cân nhắc nhu cầu escrow để khôi phục dữ liệu khi khóa bị mất hoặc hỏng. Nếu áp dụng, escrow cần được phê duyệt, giới hạn người truy cập, bảo vệ bằng cryptographic module phù hợp, ghi audit và kiểm thử restore. Escrow không phải lý do để tạo bản sao không kiểm soát.
+**Escrow** is controlled retention of a key copy for recovery or investigation. OWASP notes never to escrow digital signing keys; for encryption keys, organizations may weigh escrow needs for recovering data if a key is lost or corrupted. If used, escrow must be approved, access-restricted, protected by an appropriate cryptographic module, audited, and restore-tested. Escrow is not an excuse to create uncontrolled copies.
 
-Inventory backup/escrow nên xác định duy nhất từng khóa, người hoặc workload sử dụng, thời điểm sử dụng, dữ liệu được bảo vệ và các khóa khác được bọc bởi khóa đó. Quan hệ này giúp xác định phạm vi ảnh hưởng khi compromise và biết bản sao nào cần thu hồi hoặc hủy.
+Backup/escrow inventories should uniquely identify each key, the user or workload utilizing it, usage timestamps, protected data, and other keys wrapped by it. These relationships help scope impact during compromises and identify which copies require revocation or destruction.
 
-## 11. Xử lý khi khóa bị lộ hoặc nghi ngờ bị compromise
+## 11. Handling Exposed or Suspected Compromised Keys
 
-Khi có dấu hiệu key compromise, ưu tiên hạn chế khả năng sử dụng khóa và xác định phạm vi ảnh hưởng:
+Upon signs of key compromise, prioritize restricting key usage and scoping impact:
 
-1. Xác định key ID/version, loại khóa, owner và hệ thống phụ thuộc.
-2. Thu hồi grant, credential hoặc quyền truy cập đáng ngờ.
-3. Disable key nếu phù hợp với tình huống và policy.
-4. Phát hành key version mới bằng nguồn tin cậy.
-5. Chuyển writer và consumer sang khóa mới.
-6. Re-encrypt dữ liệu hoặc re-wrap DEK khi cần.
-7. Kiểm tra log sử dụng, chữ ký, ciphertext và dữ liệu có thể đã bị truy cập.
-8. Đánh giá backup, replica và bản sao raw key đã export.
-9. Thông báo và lưu bằng chứng theo quy trình incident response.
-10. Destroy vật liệu bị compromise khi đã xử lý dependency và yêu cầu pháp lý.
+1. Identify key ID/version, key type, owner, and dependent systems.
+2. Revoke suspicious grants, credentials, or access permissions.
+3. Disable the key if appropriate for the situation and policy.
+4. Issue a new key version from a trusted source.
+5. Switch writers and consumers to the new key.
+6. Re-encrypt data or re-wrap DEKs where needed.
+7. Inspect usage logs, signatures, ciphertexts, and potentially accessed data.
+8. Evaluate backups, replicas, and exported raw key copies.
+9. Notify and preserve evidence per incident response procedures.
+10. Destroy compromised material once dependencies and legal requirements are satisfied.
 
-Hành động phù hợp phụ thuộc loại khóa. Nếu private signing key bị lộ, có thể cần thu hồi certificate, thay key pair và đánh giá chữ ký trong khoảng thời gian rủi ro. Nếu KEK bị lộ, encrypted DEK có thể cần re-wrap bằng KEK mới; nếu DEK cũng bị lộ, dữ liệu có thể cần mã hóa lại bằng DEK mới.
+Appropriate actions depend on key type. If a private signing key is exposed, certificates may need revocation, key pairs replaced, and signatures during the risk window evaluated. If a KEK is exposed, encrypted DEKs may require re-wrapping under a new KEK; if a DEK is also exposed, data may need re-encryption with a new DEK.
 
-Kế hoạch compromise recovery cần được lập thành tài liệu và dễ truy cập khi sự cố xảy ra. Kế hoạch nên nêu người cần thông báo và người thực hiện recovery, phương pháp re-key, inventory khóa và nơi sử dụng, cách đào tạo nhân sự, quy trình kiểm tra trạng thái revoke, cách giám sát toàn bộ hoạt động re-keying và cách xác định dữ liệu hoặc chữ ký có thể bị ảnh hưởng. Tùy sự cố, có thể cần kiểm tra thiết bị, xác định chữ ký không còn đáng tin và phân phối keying material mới.
+The compromise recovery plan must be documented and readily accessible during an incident. It should state who to notify and who executes recovery, re-keying methods, key inventory and usage locations, staff training, revocation-status verification procedures, end-to-end monitoring of re-keying activities, and how to identify potentially affected data or signatures. Depending on the incident, inspecting devices, identifying untrusted signatures, and distributing new keying material may be required.
 
-Không chỉ xóa file hoặc secret khỏi kho rồi coi sự cố đã kết thúc. Nếu giá trị đã bị lộ, nó phải được xem là không còn đáng tin cậy và cần revoke/rotate tại hệ thống thực sự chấp nhận nó.
+Do not merely delete a file or secret from a store and consider the incident resolved. If a value has been exposed, it must be treated as untrusted and revoked/rotated across all systems that actually accept it.
 
-## 12. Destruction và crypto erasure
+## 12. Destruction and Crypto-Erasure
 
-Khi khóa không còn cần thiết, phải hủy theo policy và xác minh đúng semantics của provider. Cần phân biệt:
+When a key is no longer needed, destroy it per policy and verify exact provider semantics. Distinguish:
 
-- Disable: ngăn một số operation nhưng có thể bật lại.
-- Revoke access: thu hồi quyền của principal, vật liệu khóa vẫn tồn tại.
-- Delete alias/entry: xóa tham chiếu, không nhất thiết hủy vật liệu.
-- Schedule deletion: lên lịch hủy sau cửa sổ chờ.
-- Destroy/zeroize: hủy vật liệu khóa theo cam kết của KMS/HSM.
-- Crypto erasure: làm dữ liệu không thể giải mã bằng cách hủy mọi bản sao khóa cần thiết.
+- Disable: prevents certain operations, but can be re-enabled.
+- Revoke access: removes principal permissions; key material still exists.
+- Delete alias/entry: deletes a reference; does not necessarily destroy material.
+- Schedule deletion: schedules destruction after a waiting window.
+- Destroy/zeroize: destroys key material per KMS/HSM guarantees.
+- Crypto-erasure: renders data undecryptable by destroying all copies of required keys.
 
-Crypto erasure chỉ có ý nghĩa khi không còn bản sao khóa giải mã, bản export, DEK, backup hoặc plaintext ở hệ thống khác. Hủy KEK không đủ nếu DEK đã được lưu riêng ở nơi khác. Hủy private key không nhất thiết phải xóa public key dùng xác minh chữ ký cũ.
+Crypto-erasure is meaningful only if no decryption key copies, exports, DEKs, backups, or plaintext remain in other systems. Destroying a KEK is insufficient if DEKs are stored separately elsewhere. Destroying a private key does not require deleting the public key used to verify older signatures.
 
-Không dùng unit test hoặc một lỗi decrypt đơn lẻ làm bằng chứng đã zeroize mọi bản sao. Cần đối chiếu metadata, audit, replica, backup và bằng chứng provider; giới hạn của việc chứng minh xóa vật lý phải được ghi rõ.
+Do not use a unit test or single decryption failure as proof that all copies were zeroized. Reconcile metadata, audits, replicas, backups, and provider evidence; limitations of proving physical erasure must be documented.
 
-## 13. Audit và khả năng truy vết
+## 13. Auditing and Traceability
 
-Các thao tác quan trọng trong vòng đời khóa cần được audit: create, import, export, use, grant, rotate, disable, revoke, backup, restore và destroy.
+Critical lifecycle operations must be audited: create, import, export, use, grant, rotate, disable, revoke, backup, restore, and destroy.
 
-Một audit event nên có:
+An audit event should contain:
 
-- Actor hoặc workload identity.
-- Key ID và version.
-- Operation và mục đích.
-- Timestamp, request ID và correlation ID.
+- Actor or workload identity.
+- Key ID and version.
+- Operation and purpose.
+- Timestamp, request ID, and correlation ID.
 - Policy/approval context.
-- Kết quả thành công, từ chối hoặc lỗi.
-- Provider, KMS/HSM resource và môi trường.
-- Lý do hoặc change/incident reference.
+- Outcome: success, denial, or error.
+- Provider, KMS/HSM resource, and environment.
+- Reason or change/incident reference.
 
-Không ghi raw key, secret, token, plaintext hoặc dữ liệu nhạy cảm vào log. Audit log nên được gửi tới kho tập trung có quyền truy cập tách biệt, đồng bộ thời gian và cơ chế chống sửa đổi phù hợp.
+Never log raw keys, secrets, tokens, plaintext, or sensitive data. Audit logs should be shipped to a centralized store with segregated access, synchronized clocks, and suitable tamper-resistance mechanisms.
 
-Monitoring cần phát hiện truy cập ngoài baseline, nhiều lần AccessDenied, thao tác nhạy cảm ngoài giờ, thay đổi policy bất thường, rotation thất bại, key sắp hết hạn và lỗi backup/recovery. Cảnh báo cần gắn với key criticality và operation; không chỉ dựa vào số lượng event.
+Monitoring must detect out-of-baseline access, repeated `AccessDenied` events, off-hours sensitive operations, anomalous policy changes, failed rotations, expiring keys, and backup/recovery failures. Alerts should reflect key criticality and operation rather than raw event counts alone.
 
-Accountability cần bao phủ người và workload có quyền xem, sử dụng hoặc kiểm soát khóa, kể cả khi vật liệu khóa được giữ dưới dạng ciphertext. Tối thiểu, hệ thống phải biết ai có thể xem plaintext symmetric/private key; mục tiêu tốt hơn là truy vết mọi principal có quyền truy cập hoặc quản trị key. OWASP khuyến nghị rà soát định kỳ cả security plan/procedure lẫn hiệu lực của các cơ chế bảo vệ; hoạt động của người vận hành và người bảo trì cũng cần được xem xét để phát hiện hành vi bất thường.
+Accountability must cover humans and workloads authorized to view, use, or control keys, even when key material is held in ciphertext form. At minimum, the system must know who can view plaintext symmetric/private keys; a stronger goal is tracking every principal authorized to access or administer keys. OWASP recommends periodically reviewing both security plans/procedures and the effectiveness of protective controls; operator and maintainer activity should also be reviewed to spot anomalous behavior.
 
-## 14. Ví dụ Java: tạo và sử dụng khóa mà không xuất key material
+## 14. Java Example: Generating and Using Keys Without Exporting Key Material
 
-Ví dụ dưới đây minh họa tạo AES key và mã hóa bằng AES-GCM. Khóa được giữ trong đối tượng SecretKey; ứng dụng không gọi getEncoded() và không ghi vật liệu khóa ra log.
+The following example demonstrates generating an AES key and encrypting with AES-GCM. The key stays inside a `SecretKey` object; the application does not call `getEncoded()` and does not log key material.
 
 ~~~java
 import java.security.SecureRandom;
@@ -311,7 +311,7 @@ public final class SecureDataEncryption {
 
         byte[] ciphertextAndTag = cipher.doFinal(plaintext);
 
-        // Định dạng minh họa: nonce || ciphertext || authentication tag.
+        // Illustrative format: nonce || ciphertext || authentication tag.
         byte[] result = new byte[nonce.length + ciphertextAndTag.length];
         System.arraycopy(nonce, 0, result, 0, nonce.length);
         System.arraycopy(
@@ -324,113 +324,113 @@ public final class SecureDataEncryption {
 }
 ~~~
 
-Đây là ví dụ minh họa API JCA, không phải một hệ thống key management hoàn chỉnh. Trong ứng dụng thực tế:
+This illustrates JCA APIs, not a complete key management system. In a real application:
 
-- Khóa cần được lưu hoặc tham chiếu trong KeyStore/KMS/HSM theo policy.
-- Nonce phải duy nhất với cùng khóa; với lưu lượng lớn hoặc nhiều instance, cần chiến lược nonce có thể chứng minh không trùng.
-- AAD cần được tạo từ metadata có encoding ổn định, ví dụ record ID, tenant và format version.
-- Ciphertext cần lưu nonce, key version ID và metadata cần thiết để giải mã.
-- Nếu dùng KMS/HSM, ưu tiên envelope encryption và thao tác wrap/unwrap DEK qua dịch vụ.
-- Không trả raw key material cho caller chỉ để thuận tiện tích hợp.
+- Keys should be stored or referenced in a KeyStore/KMS/HSM per policy.
+- Nonces must be unique per key; at high volume or across multiple instances, use a provably non-repeating nonce strategy.
+- AAD should be built from stably encoded metadata such as record ID, tenant, and format version.
+- Ciphertext must store nonce, key version ID, and metadata required for decryption.
+- When using a KMS/HSM, prefer envelope encryption and wrap/unwrap DEK operations via the service.
+- Never return raw key material to callers merely for integration convenience.
 
-## 15. Bảo vệ khóa trong bộ nhớ
+## 15. Protecting Keys in Memory
 
-Khóa có thể bị lộ khi ở dạng plaintext trong RAM, kể cả khi khóa được lưu an toàn trong HSM hoặc KMS. Cần hiểu tiến trình giữ key material ở đâu, trong bao lâu và những thành phần nào có thể đọc vùng nhớ đó.
+Keys can be exposed while in plaintext in RAM, even if stored securely in an HSM or KMS. Understand where processes hold key material, for how long, and which components can read that memory region.
 
-- Giảm thời gian khóa tồn tại ở dạng plaintext trong bộ nhớ.
-- Hạn chế số bản sao và không chuyển key material qua nhiều lớp ứng dụng nếu không cần thiết.
-- Không đưa khóa vào String, log, exception, heap dump hoặc telemetry.
-- Giới hạn quyền đọc process memory, debug interface, crash dump và swap theo chính sách nền tảng.
-- Ưu tiên thực hiện thao tác trong KMS/HSM hoặc secure cryptographic module thay vì tải raw key vào ứng dụng.
-- Dùng API zeroization hoặc secure-memory của nền tảng khi có; hiểu rõ giới hạn của managed runtime.
+- Minimize the duration keys remain in plaintext in memory.
+- Limit copy counts and avoid passing key material unnecessarily through multiple application layers.
+- Never put keys in `String`s, logs, exceptions, heap dumps, or telemetry.
+- Restrict permissions to read process memory, debug interfaces, crash dumps, and swap per platform policy.
+- Prefer executing operations inside a KMS/HSM or secure cryptographic module rather than loading raw keys into the application.
+- Use platform zeroization or secure-memory APIs where available; understand the limitations of managed runtimes.
 
-Trong Java, việc ghi đè một mảng byte/char chỉ là biện pháp best-effort. Garbage collector có thể di chuyển object, thư viện có thể tạo bản sao nội bộ và String là bất biến. Không được tuyên bố đã xóa sạch mọi bản sao chỉ vì gọi Arrays.fill trên một buffer. Với khóa không cần export, nên giữ khóa dưới dạng handle do provider quản lý.
+In Java, overwriting a `byte`/`char` array is strictly best-effort. The garbage collector may relocate objects, libraries may make internal copies, and `String` is immutable. Never claim all copies have been erased simply because `Arrays.fill` was called on a buffer. For keys that do not require export, retain them as provider-managed handles.
 
-## 16. Trust store và chứng chỉ
+## 16. Trust Stores and Certificates
 
-Trust store chứa certificate, public key và thông tin tin cậy được ứng dụng dùng để xác thực đối tác hoặc chuỗi chứng chỉ. Trust store không phải nơi để công khai tin cậy mọi certificate được thêm vào. Việc chèn một root certificate không đáng tin có thể khiến ứng dụng chấp nhận endpoint hoặc danh tính giả mạo.
+A trust store holds certificates, public keys, and trust anchors used by an application to authenticate peers or certificate chains. A trust store is not a place to blindly trust every added certificate. Inserting an untrusted root certificate can cause the application to accept spoofed endpoints or identities.
 
-Cần có các kiểm soát:
+Required controls:
 
-- Giới hạn ai và ứng dụng nào được phép cập nhật trust store.
-- Bảo vệ tính toàn vẹn của certificate và object được lưu.
-- Không cho export key entry nếu chưa xác thực và ủy quyền.
-- Đặt policy nghiêm ngặt cho việc export key material giữa ứng dụng và thành phần mạng.
-- Dùng quy trình cập nhật trust store an toàn, có review, audit và khả năng rollback.
-- Phân biệt public certificate có thể phân phối với private key tương ứng phải được giữ bí mật.
+- Restrict which users and applications may update the trust store.
+- Protect the integrity of stored certificates and objects.
+- Prohibit exporting key entries without authentication and authorization.
+- Enforce strict policies on exporting key material between applications and network components.
+- Use a secure trust-store update process with review, auditing, and rollback capability.
+- Distinguish distributable public certificates from corresponding private keys that must stay secret.
 
-Kiểm thử trust store cần bao gồm certificate hợp lệ, certificate hết hạn, chain không tin cậy, root certificate bị thay thế và principal không có quyền cập nhật. Không chỉ kiểm tra rằng file trust store có thể mở được.
+Trust store testing should cover valid certificates, expired certificates, untrusted chains, substituted root certificates, and unauthorized update attempts. Do not test merely whether the trust store file opens.
 
-## 17. Chọn thư viện quản lý khóa và mật mã
+## 17. Selecting Key Management and Cryptographic Libraries
 
-Chỉ sử dụng thư viện mật mã có uy tín, được duy trì và cập nhật. Ưu tiên implementation đã được kiểm thử độc lập hoặc được đánh giá/validated theo yêu cầu của môi trường, chẳng hạn module đáp ứng FIPS khi chính sách hoặc quy định yêu cầu.
+Use only reputable, actively maintained, and updated cryptographic libraries. Prefer implementations that have been independently tested or evaluated/validated for environmental requirements, such as FIPS-compliant modules when required by policy or regulation.
 
-Khi chọn thư viện/provider, kiểm tra:
+When selecting a library/provider, examine:
 
-- Lịch sử bảo trì, quy trình phát hành bản vá và khả năng tương thích với JDK.
-- Thuật toán, tham số và key usage thực sự được hỗ trợ.
-- Cách quản lý key material, memory, exception và log.
-- Khả năng tích hợp với KeyStore, PKCS#11, KMS hoặc HSM.
-- Bằng chứng kiểm thử/validation và phạm vi chính xác của chứng nhận.
-- Khả năng xử lý lỗi, rotation, non-exportable key và audit.
+- Maintenance history, patching process, and JDK compatibility.
+- Algorithms, parameters, and key usages actually supported.
+- How key material, memory, exceptions, and logs are handled.
+- Integration capabilities with KeyStore, PKCS#11, KMS, or HSM.
+- Testing/validation evidence and exact certification scope.
+- Error handling, rotation, non-exportable keys, and auditing capabilities.
 
-Không coi việc thư viện có nhãn FIPS hoặc dùng provider có tên quen thuộc là bằng chứng mọi cấu hình ứng dụng đều tuân thủ. Cần xác định module nào được validated, phiên bản nào, chế độ vận hành nào và thao tác nào nằm trong phạm vi đó.
+Do not assume a library carrying a FIPS label or a familiar provider name proves every application configuration is compliant. Identify which module is validated, which version, which operating mode, and which operations fall within that scope.
 
-## 18. Checklist áp dụng OWASP Key Management Cheat Sheet
+## 18. OWASP Key Management Cheat Sheet Application Checklist
 
-Có thể dùng checklist sau khi thiết kế hoặc rà soát một hệ thống:
+Use the following checklist when designing or reviewing a system:
 
-| Nhóm | Câu hỏi kiểm tra |
+| Category | Verification Question |
 |---|---|
-| Policy | Thuật toán, key size, usage và provider có được phê duyệt không? |
-| Generation | Khóa được sinh bằng CSPRNG, KeyGenerator, KeyPairGenerator hoặc KMS/HSM tin cậy không? |
-| Storage | Key material có tách khỏi ciphertext và được bảo vệ bởi KMS/HSM/KeyStore phù hợp không? |
-| Distribution | Khóa/credential có được phân phối qua kênh xác thực và bảo vệ không? |
-| Access control | Quyền có theo least privilege, workload identity, JIT và separation of duties không? |
-| Usage | Khóa có được dùng đúng purpose, algorithm và protocol không? |
-| Rotation | Có version ID, write version, read compatibility và kế hoạch migration không? |
-| Backup | Backup có được bảo vệ, restore thử và kiểm soát quyền không? |
-| Compromise | Có playbook revoke, rotate, re-encrypt và điều tra không? |
-| Destruction | Có xử lý replica, backup, cache, export và dependency trước khi destroy không? |
-| Audit | Các thao tác vòng đời có audit và log không chứa key material không? |
-| Testing | Có unit, integration, negative, recovery và provider/HSM test không? |
+| Policy | Are algorithms, key sizes, usages, and providers approved? |
+| Generation | Are keys generated using CSPRNG, `KeyGenerator`, `KeyPairGenerator`, or a trusted KMS/HSM? |
+| Storage | Is key material separated from ciphertext and protected by an appropriate KMS/HSM/KeyStore? |
+| Distribution | Are keys/credentials distributed over authenticated and protected channels? |
+| Access control | Do permissions follow least privilege, workload identity, JIT, and separation of duties? |
+| Usage | Are keys used strictly for their intended purpose, algorithm, and protocol? |
+| Rotation | Are version IDs, write versions, read compatibility, and migration plans in place? |
+| Backup | Are backups protected, restore-tested, and access-controlled? |
+| Compromise | Does a playbook exist for revocation, rotation, re-encryption, and investigation? |
+| Destruction | Are replicas, backups, caches, exports, and dependencies handled prior to destruction? |
+| Audit | Are lifecycle operations audited and logs free of key material? |
+| Testing | Are unit, integration, negative, recovery, and provider/HSM tests in place? |
 
-Checklist không thay thế việc kiểm tra bằng chứng. Với mỗi câu trả lời “Có”, cần xác định artifact hoặc bằng chứng: policy, cấu hình KMS, test report, audit event, recovery exercise, change record hoặc attestation của provider.
+A checklist does not replace inspecting evidence. For every "Yes" answer, identify the supporting artifact or evidence: policy, KMS configuration, test report, audit event, recovery exercise, change record, or provider attestation.
 
-## 19. Các lỗi thường gặp khi áp dụng hướng dẫn
+## 19. Common Mistakes When Applying the Guidance
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ chọn thuật toán mạnh mà bỏ qua quản lý khóa | Khóa có thể bị lộ hoặc mất quyền kiểm soát | Quản lý toàn bộ lifecycle |
-| Hardcode key trong source hoặc image | Khóa lan vào Git, artifact và bản sao | Lấy key reference/secret lúc runtime |
-| Lưu key cạnh ciphertext | Một lần lộ dữ liệu có thể làm lộ luôn khóa | Tách quyền và nơi lưu khóa |
-| Dùng một key cho nhiều purpose | Tăng blast radius và khó rotation | Tách key theo usage |
-| Export raw key không cần thiết | Tạo thêm bản sao khó kiểm soát | Dùng KMS/HSM operation và non-exportable key |
-| Rotation chỉ đổi alias | Ciphertext cũ có thể không xác định đúng version | Lưu key version ID trong metadata |
-| Không kiểm thử backup restore | Có thể mất khả năng giải mã khi sự cố | Diễn tập recovery định kỳ |
-| Chỉ xóa alias để tuyên bố destruction | Key material vẫn còn tồn tại | Xác minh object state và provider evidence |
-| Không có incident playbook | Xử lý compromise chậm và thiếu nhất quán | Diễn tập revoke/rotate/re-encrypt |
-| Coi Cheat Sheet là chứng nhận tuân thủ | Đánh giá sai mức bảo đảm | Đối chiếu tiêu chuẩn và yêu cầu áp dụng riêng |
+| Choosing a strong algorithm while ignoring key management | Keys may be exposed or lose control | Manage the entire lifecycle |
+| Hardcoding keys in source or images | Keys spread into Git, artifacts, and copies | Fetch key references/secrets at runtime |
+| Storing keys next to ciphertext | A single data breach exposes the key | Separate permissions and key storage locations |
+| Using one key for multiple purposes | Increases blast radius and complicates rotation | Separate keys by usage |
+| Exporting raw keys unnecessarily | Creates hard-to-control copies | Use KMS/HSM operations and non-exportable keys |
+| Rotating only by changing an alias | Old ciphertexts may fail to identify the right version | Store key version ID in metadata |
+| Not testing backup restores | Risk losing decryptability during incidents | Conduct periodic recovery drills |
+| Declaring destruction merely by deleting an alias | Key material still exists | Verify object state and provider evidence |
+| Lacking an incident playbook | Slow and inconsistent compromise response | Rehearse revoke/rotate/re-encrypt workflows |
+| Treating the Cheat Sheet as compliance certification | Misjudges actual assurance level | Cross-reference specific applicable standards and requirements |
 
-## 20. Nguyên tắc triển khai an toàn
+## 20. Secure Implementation Principles
 
-- Xây dựng policy mật mã trước khi tạo khóa; quy định algorithm, parameters, key usage, provider và lifecycle.
-- Dùng CSPRNG hoặc KMS/HSM đáng tin cậy để sinh khóa; không tự tạo RNG.
-- Tách key material khỏi ciphertext, source code, image và log.
-- Ưu tiên KMS/HSM và envelope encryption khi kiến trúc phù hợp.
-- Cấp quyền tối thiểu theo principal, key, operation và môi trường.
-- Phân tách nhiệm vụ cho thao tác tạo, import, export, rotate, policy change và destroy.
-- Gắn key version ID vào ciphertext/envelope và duy trì khả năng đọc dữ liệu cũ trong giai đoạn chuyển đổi.
-- Bảo vệ backup, kiểm thử restore và kiểm kê mọi bản sao.
-- Có playbook xử lý compromise và xác minh phạm vi dữ liệu phụ thuộc.
-- Chỉ destroy sau khi xử lý dependency, backup, replica và retention.
-- Audit đầy đủ nhưng không ghi key material, token hoặc plaintext.
-- Kiểm thử provider, KMS/HSM, rotation, recovery, access denial và destruction trong môi trường cô lập.
-- Dùng OWASP Cheat Sheet như hướng dẫn thực hành; đối chiếu yêu cầu pháp quy, tiêu chuẩn và chính sách nội bộ trước khi tuyên bố assurance hoặc compliance.
+- Establish cryptographic policy before creating keys; specify algorithms, parameters, key usages, providers, and lifecycle.
+- Use a CSPRNG or trusted KMS/HSM to generate keys; never roll your own RNG.
+- Separate key material from ciphertexts, source code, images, and logs.
+- Prefer KMS/HSM and envelope encryption where architecturally suitable.
+- Grant least-privilege access by principal, key, operation, and environment.
+- Separate duties for creation, import, export, rotation, policy changes, and destruction.
+- Attach key version IDs to ciphertexts/envelopes and maintain readability of old data during transitions.
+- Protect backups, test restores, and inventory all copies.
+- Maintain a compromise handling playbook and verify dependent data scope.
+- Destroy only after resolving dependencies, backups, replicas, and retention.
+- Audit thoroughly without logging key material, tokens, or plaintext.
+- Test providers, KMS/HSM, rotation, recovery, access denials, and destruction in isolated environments.
+- Use the OWASP Cheat Sheet as practical guidance; cross-reference regulations, standards, and internal policies before claiming assurance or compliance.
 
-OWASP Key Management Cheat Sheet nhấn mạnh rằng bảo vệ dữ liệu phụ thuộc vào cách quản lý khóa trong toàn bộ vòng đời. Thuật toán phù hợp, nguồn sinh khóa tin cậy, nơi lưu trữ được bảo vệ, quyền truy cập tối thiểu, rotation có kiểm soát, backup/recovery và destruction có bằng chứng phải được thiết kế như một hệ thống thống nhất. Chỉ khi có policy, kiểm thử và audit tương ứng, tổ chức mới có thể đánh giá được mức bảo đảm thực tế của key management.
+The OWASP Key Management Cheat Sheet emphasizes that data protection depends on managing keys across their entire lifecycle. Suitable algorithms, trusted key generation, protected storage, least-privilege access, controlled rotation, backup/recovery, and evidenced destruction must be engineered as a unified system. Only with corresponding policies, testing, and auditing can an organization assess the actual assurance level of its key management.
 
-Tài liệu tham khảo:
+References:
 
 - [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
 - NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management.

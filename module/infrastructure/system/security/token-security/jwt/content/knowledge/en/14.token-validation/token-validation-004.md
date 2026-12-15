@@ -1,98 +1,98 @@
-# Chọn cấu hình xác minh từ ngữ cảnh tin cậy
+# Selecting Verification Configuration from Trusted Context
 
-## 1. Vì sao phải chọn chính sách trước khi xác minh JWT?
+## 1. Why Must Policy Be Selected Before Verifying a JWT?
 
-Một hệ thống có thể nhận JWT từ nhiều issuer, nhiều ứng dụng khách và nhiều luồng nghiệp vụ. Các token này có thể cùng dùng định dạng JWS Compact, nhưng khác nhau về thuật toán, nguồn khóa, audience, loại token, claims bắt buộc, thời hạn và yêu cầu thu hồi. Vì vậy, một bộ xác minh không thể áp dụng một cấu hình tùy ý cho mọi token.
+A system may receive JWTs from multiple issuers, multiple client applications, and multiple business flows. These tokens may share the JWS Compact format yet differ in algorithms, key sources, audiences, token types, required claims, lifetimes, and revocation requirements. Therefore, a verifier cannot apply an arbitrary configuration to every token.
 
-Trước khi đọc token, bên nhận phải xác định **yêu cầu hiện tại đang được xử lý trong ngữ cảnh nào**: endpoint nào nhận token, tài nguyên nào cần được bảo vệ, loại thông tin xác thực nào được chấp nhận, tenant nào đang được phục vụ và issuer nào được phép cấp token cho ngữ cảnh đó. Từ các thông tin đã được thiết lập bằng cấu hình hoặc xác thực độc lập, hệ thống chọn một **chính sách xác minh (validation policy)** cụ thể.
+Before reading the token, the recipient must determine **the context in which the current request is being processed**: which endpoint receives the token, which resource must be protected, which credential types are accepted, which tenant is being served, and which issuers are allowed to issue tokens for that context. From information established via configuration or independent authentication, the system selects a specific **validation policy**.
 
-Đây là một ranh giới bảo mật quan trọng:
+This is an essential security boundary:
 
-- Ngữ cảnh tin cậy quyết định tập chính sách có thể áp dụng.
-- Header và claims chưa xác minh chỉ là dữ liệu đầu vào để kiểm tra hoặc, trong trường hợp được thiết kế cẩn thận, gợi ý một lựa chọn bên trong tập chính sách đã cho phép.
-- Token chỉ trở thành dữ liệu đáng tin cậy sau khi vượt qua xác minh mật mã và toàn bộ điều kiện của chính sách đã chọn.
+- Trusted context determines the set of applicable policies.
+- Unverified headers and claims are merely input data to validate or, in carefully designed cases, hints to select within the already permitted policy set.
+- The token becomes trusted data only after passing cryptographic verification and every condition of the selected policy.
 
-Nếu để token tự chọn issuer, nguồn khóa, thuật toán hoặc audience, kẻ tấn công có thể điều khiển bộ xác minh sử dụng một cấu hình do chính họ cung cấp. Hậu quả có thể là chấp nhận token từ issuer không mong muốn, dùng nhầm khóa, nhầm loại token hoặc bỏ qua ranh giới giữa các dịch vụ.
+Allowing the token to choose its own issuer, key source, algorithm, or audience enables an attacker to steer the verifier toward a configuration they control. Consequences can include accepting tokens from unintended issuers, using the wrong key, confusing token types, or bypassing boundaries between services.
 
-Nội dung áp dụng cho bảo mật JWT nói chung, độc lập với ngôn ngữ lập trình, framework hoặc thư viện cụ thể.
+This content applies to JWT security in general, independent of specific programming languages, frameworks, or libraries.
 
-## 2. Phân biệt ngữ cảnh tin cậy và dữ liệu chưa xác minh
+## 2. Distinguishing Trusted Context from Unverified Data
 
-Không phải mọi thông tin có trong request đều đáng tin cậy. Một số dữ liệu được tạo bởi cấu hình máy chủ hoặc được xác thực qua một kênh độc lập; một số khác do người gửi tự kiểm soát.
+Not all information in a request is trustworthy. Some data comes from server configuration or is authenticated through an independent channel; other data is controlled by the sender.
 
-| Thông tin | Mức độ tin cậy trước khi xác minh JWT | Cách sử dụng |
+| Information | Trust level before JWT verification | Usage |
 | --- | --- | --- |
-| Định danh endpoint/API đã được router của máy chủ phân giải | Có thể tin cậy nếu cấu hình routing và proxy được bảo vệ | Chọn chính sách dành cho endpoint |
-| Audience/resource server được cấu hình cho API | Tin cậy | Xác định audience bắt buộc |
-| Bản ghi issuer được quản trị viên đăng ký và phê duyệt | Tin cậy trong phạm vi bản ghi đó | Chọn tập chính sách và nguồn khóa được phép |
-| Danh tính client được xác thực độc lập, ví dụ bằng mTLS hoặc cơ chế client authentication đã kiểm chứng | Tin cậy theo phạm vi cơ chế xác thực | Có thể giới hạn issuer/profile mà client được dùng |
-| Tenant được xác định từ một ngữ cảnh đã xác thực hoặc ánh xạ server-side | Tin cậy theo quy trình xác định tenant | Chọn chính sách tenant hoặc kiểm tra ràng buộc tenant |
-| Header HTTP do client gửi, như Host hoặc X-Tenant-ID, khi chưa được proxy kiểm soát | Chưa mặc nhiên tin cậy | Chỉ sử dụng sau khi có quy tắc xác thực/chuẩn hóa và ràng buộc hạ tầng |
-| Giá trị iss, aud, typ, kid, alg trong JWT chưa xác minh | Chưa tin cậy | Đối chiếu với policy; không dùng để tạo trust mới |
-| Claims sub, role, scope, tenant trong payload chưa xác minh | Chưa tin cậy | Không tạo danh tính hoặc quyền trước khi xác minh |
+| Endpoint/API identifier resolved by server router | Trustworthy if routing and proxy config are protected | Select the policy dedicated to the endpoint |
+| Audience/resource server configured for the API | Trusted | Determine required audience |
+| Issuer record registered and approved by administrators | Trusted within the scope of that record | Select allowed policy set and key source |
+| Client identity independently authenticated, e.g., via mTLS or vetted client authentication | Trusted within the scope of the auth mechanism | Can restrict which issuer/profile the client may use |
+| Tenant identified from an authenticated context or server-side mapping | Trusted per the tenant identification process | Select tenant policy or verify tenant binding |
+| Client-sent HTTP headers such as Host or X-Tenant-ID when not controlled by proxy | Not implicitly trusted | Use only after validation/normalization rules and infrastructure enforcement |
+| Unverified iss, aud, typ, kid, alg values inside JWT | Untrusted | Match against policy; never use to create new trust |
+| Unverified sub, role, scope, tenant claims in payload | Untrusted | Never establish identity or permissions prior to verification |
 
-Một thông tin có thể được dùng để **định tuyến** nhưng không được dùng để **cấp quyền**. Ví dụ, Host có thể giúp reverse proxy chọn virtual host nếu proxy được cấu hình đúng; nhưng ứng dụng không nên tin một giá trị Host tùy ý để tự tạo issuer hoặc JWKS URL.
+A piece of information may be used for **routing** but must not be used to **grant privileges**. For example, Host can help a reverse proxy pick a virtual host if the proxy is properly configured; however, the application must not trust an arbitrary Host value to synthesize an issuer or JWKS URL.
 
-Tương tự, một giá trị iss chưa xác minh đôi khi có thể dùng như gợi ý tìm một bản ghi issuer trong danh sách đã đăng ký. Nó không chứng minh issuer đó đáng tin cậy. Sau khi xác minh chữ ký, claim iss vẫn phải khớp chính xác với issuer trong chính sách đã chọn.
+Similarly, an unverified iss value may occasionally serve as a hint to locate an issuer record in a registered list. It does not prove that issuer is trusted. After signature verification, the iss claim must still match the issuer in the selected policy exactly.
 
-## 3. Các nguồn ngữ cảnh thường dùng để chọn policy
+## 3. Common Context Sources Used to Select Policy
 
-Một chính sách xác minh thường được chọn dựa trên sự kết hợp của các yếu tố sau:
+A validation policy is typically selected based on a combination of the following factors:
 
-| Nguồn ngữ cảnh | Câu hỏi cần trả lời | Ví dụ |
+| Context source | Question to answer | Example |
 | --- | --- | --- |
-| Endpoint hoặc API | Dịch vụ đang bảo vệ tài nguyên nào? | API hóa đơn, API hồ sơ, API quản trị |
-| Loại credential được endpoint chấp nhận | Access token, ID token hay một profile JWT chuyên biệt? | API chỉ nhận OAuth access token |
-| Resource/audience | Token phải được cấp cho tài nguyên nào? | https://api.example.org/invoices |
-| Tenant hoặc miền định danh | Yêu cầu thuộc không gian khách hàng nào? | Tenant A chỉ dùng issuer đã đăng ký cho tenant A |
-| Issuer được đăng ký | Những authorization server nào được phép phát hành token? | Issuer doanh nghiệp, issuer đối tác |
-| Client đã xác thực | Ứng dụng gọi API là client nào? | Ứng dụng nội bộ hoặc đối tác đã được cấp credential |
-| Kênh xác thực bổ sung | Có yêu cầu ràng buộc token với client, thiết bị hoặc kênh không? | mTLS, proof-of-possession theo profile |
-| Chính sách vận hành | Có quy tắc đặc biệt về khóa, thu hồi hoặc thời gian không? | Khóa khẩn cấp bị vô hiệu hóa |
+| Endpoint or API | Which resource is the service protecting? | Invoices API, profile API, admin API |
+| Credential type accepted by endpoint | Access token, ID token, or a specialized JWT profile? | API accepts only OAuth access tokens |
+| Resource/audience | Which resource must the token be issued for? | https://api.example.org/invoices |
+| Tenant or identity domain | Which customer space does the request belong to? | Tenant A uses only the issuer registered for tenant A |
+| Registered issuer | Which authorization servers are allowed to issue tokens? | Enterprise issuer, partner issuer |
+| Authenticated client | Which client application is calling the API? | Internal or partner app issued credentials |
+| Additional auth channel | Is token binding to client, device, or channel required? | mTLS, proof-of-possession per profile |
+| Operational policy | Are there special rules on keys, revocation, or time? | Emergency-disabled key |
 
-Không phải endpoint nào cũng cần tất cả các yếu tố trên. Cần chọn tập thông tin tối thiểu nhưng đủ để xác định duy nhất một policy. Nếu nhiều yếu tố xung đột hoặc không thể xác định policy rõ ràng, nên từ chối yêu cầu thay vì tự chọn cấu hình rộng hơn.
+Not every endpoint needs all of these factors. Choose the minimal set of information sufficient to uniquely identify a single policy. If multiple factors conflict or no unambiguous policy can be resolved, reject the request rather than falling back to a broader configuration.
 
-## 4. Mô hình phân giải chính sách theo thứ tự
+## 4. Sequential Policy Resolution Model
 
-Một luồng an toàn có thể được tổ chức như sau:
+A secure flow can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request và token chưa tin cậy"] --> B["Phân giải endpoint/resource từ routing đã kiểm soát"]
-    B --> C["Lấy tenant/client context đã xác thực nếu cần"]
-    C --> D["Tìm policy từ registry cấu hình tin cậy"]
-    D --> E{"Có policy phù hợp và duy nhất?"}
-    E -- "Không" --> X["Từ chối: không xác định được policy"]
-    E -- "Có" --> F["Parse header có giới hạn"]
-    F --> G{"Header phù hợp policy?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Chọn khóa trong nguồn đã gắn với issuer"]
-    H --> I["Xác minh chữ ký hoặc bảo vệ mật mã"]
-    I --> J{"Bằng chứng mật mã hợp lệ?"}
-    J -- "Không" --> X
-    J -- "Có" --> K["Kiểm tra iss, aud, thời gian, typ và claims"]
-    K --> L{"Claims khớp policy và ngữ cảnh?"}
-    L -- "Không" --> X
-    L -- "Có" --> M["Tạo ngữ cảnh token đã xác minh"]
-    M --> N["Đánh giá quyền trên hành động và tài nguyên"]
+    A["Receive request and untrusted token"] --> B["Resolve endpoint/resource from controlled routing"]
+    B --> C["Obtain authenticated tenant/client context if needed"]
+    C --> D["Look up policy from trusted config registry"]
+    D --> E{"Unique matching policy found?"}
+    E -- "No" --> X["Reject: policy cannot be resolved"]
+    E -- "Yes" --> F["Parse header within bounds"]
+    F --> G{"Header matches policy?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Select key from issuer-bound source"]
+    H --> I["Verify signature or cryptographic protection"]
+    I --> J{"Cryptographic proof valid?"}
+    J -- "No" --> X
+    J -- "Yes" --> K["Check iss, aud, time, typ, and claims"]
+    K --> L{"Claims match policy and context?"}
+    L -- "No" --> X
+    L -- "Yes" --> M["Build verified token context"]
+    M --> N["Evaluate permissions on action and resource"]
 ~~~
 
-Trình tự chi tiết có thể khác theo profile JOSE, nhưng nguyên tắc chọn policy vẫn giữ nguyên:
+The exact order may vary by JOSE profile, but the policy selection principle stays intact:
 
-1. Xác định endpoint và tài nguyên từ cấu hình routing của máy chủ.
-2. Xác định tenant hoặc client nếu quy trình xác thực độc lập cung cấp được ngữ cảnh đáng tin cậy.
-3. Tra cứu policy trong registry đã được quản trị, không dựng policy từ token.
-4. Nếu có nhiều issuer được phép, thu hẹp lựa chọn vào danh sách issuer gắn với endpoint/tenant/client.
-5. Parse header để đối chiếu thuật toán, loại token và chọn ứng viên khóa trong kho khóa đã được gắn với issuer.
-6. Xác minh chữ ký hoặc cơ chế bảo vệ mật mã.
-7. Kiểm tra lại issuer, audience, thời gian, loại token, tenant và các claims bắt buộc.
-8. Tạo ngữ cảnh danh tính đã xác minh, rồi mới đánh giá quyền truy cập.
+1. Determine the endpoint and resource from server routing configuration.
+2. Determine the tenant or client if independent authentication provides trustworthy context.
+3. Look up the policy in a managed registry—do not construct policies from the token.
+4. If multiple issuers are allowed, narrow the selection to issuers bound to the endpoint/tenant/client.
+5. Parse the header to match algorithms, token type, and select key candidates in the issuer-bound key store.
+6. Verify the signature or cryptographic protection mechanism.
+7. Re-verify issuer, audience, time, token type, tenant, and required claims.
+8. Construct the verified identity context before evaluating access permissions.
 
-## 5. Thiết kế registry chính sách xác minh
+## 5. Designing a Validation Policy Registry
 
-Một registry là tập cấu hình được quản trị, xác định endpoint nào chấp nhận loại token nào và tin cậy issuer/nguồn khóa nào. Registry có thể được lưu trong cấu hình triển khai, cơ sở dữ liệu quản trị hoặc hệ thống cấu hình trung tâm, miễn là có kiểm soát thay đổi và tính toàn vẹn.
+A registry is a managed set of configurations defining which endpoint accepts which token types and trusts which issuers/key sources. The registry may reside in deployment configuration, an administrative database, or a central configuration system, provided change control and integrity are enforced.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 validationPolicies:
@@ -123,182 +123,182 @@ validationPolicies:
     clockSkewSeconds: 30
 ~~~
 
-Các tên và giá trị trong ví dụ chỉ mô tả cấu trúc logic, không phải cú pháp tiêu chuẩn. Một policy đầy đủ có thể còn bao gồm:
+Names and values in this example only illustrate logical structure, not standard syntax. A complete policy may also include:
 
-- Loại serialization và profile JWT/JOSE được phép.
-- Issuer chính xác và danh sách issuer được phép cho endpoint.
-- Audience/resource identifier cần khớp.
-- Allowlist thuật toán và yêu cầu đối với metadata khóa.
-- JWKS URI hoặc kho khóa đã được đăng ký, kèm cache và rotation policy.
-- Claims bắt buộc, kiểu dữ liệu và quy tắc thời gian.
-- Yêu cầu tenant/client, scope hoặc token binding.
-- Quy tắc thu hồi, chống replay và thời hạn tối đa.
-- Mã policy, phiên bản cấu hình và trạng thái hiệu lực.
+- Permitted serialization types and JWT/JOSE profiles.
+- Exact issuer and list of issuers permitted for the endpoint.
+- Audience/resource identifier to match.
+- Algorithm allowlist and key metadata requirements.
+- Registered JWKS URI or key store, along with cache and rotation policies.
+- Required claims, data types, and time rules.
+- Tenant/client, scope, or token binding requirements.
+- Revocation, anti-replay, and maximum lifetime rules.
+- Policy ID, config version, and active status.
 
-Policy nên có định danh ổn định để log, kiểm toán và kiểm thử. Mỗi request cần phân giải ra một policy rõ ràng; không nên âm thầm kết hợp các phần cấu hình từ nhiều policy khác nhau nếu chưa có quy tắc hợp nhất được thiết kế và kiểm thử.
+Policies should have stable identifiers for logging, auditing, and testing. Each request should resolve to one clear policy; do not silently merge parts of multiple policies unless a tested merging rule has been explicitly designed.
 
-## 6. Chọn policy khi hệ thống có nhiều issuer
+## 6. Selecting Policy in Multi-Issuer Systems
 
-Một API có thể chấp nhận token từ nhiều issuer, chẳng hạn issuer nội bộ và issuer của một đối tác. Đây là trường hợp cần đặc biệt chú ý vì cùng một kid có thể xuất hiện trong nhiều JWKS, cùng một thuật toán có thể được nhiều issuer sử dụng và các issuer có thể cấp token cho những audience khác nhau.
+An API may accept tokens from multiple issuers, such as an internal issuer and a partner issuer. This case requires special care because the same kid may appear in multiple JWKS, the same algorithm may be used by multiple issuers, and issuers may mint tokens for different audiences.
 
-### 6.1. Endpoint chỉ chấp nhận một issuer
+### 6.1. Endpoint Accepts Only One Issuer
 
-Đây là trường hợp đơn giản nhất. Policy của endpoint đã chỉ định issuer và JWKS tương ứng. Bộ xác minh dùng đúng nguồn khóa đó, sau khi chữ ký hợp lệ thì so sánh claim iss với issuer đã cấu hình.
+This is the simplest case. The endpoint's policy already specifies the corresponding issuer and JWKS. The verifier uses that exact key source, and after the signature validates, compares the iss claim to the configured issuer.
 
-Giá trị iss trong token không được phép thay đổi nguồn khóa của endpoint. Nếu iss khác policy, token bị từ chối.
+The iss value in the token must not change the endpoint's key source. If iss differs from the policy, the token is rejected.
 
-### 6.2. Endpoint chấp nhận một tập issuer cố định
+### 6.2. Endpoint Accepts a Fixed Set of Issuers
 
-Nếu endpoint thực sự cần hỗ trợ nhiều issuer, hãy cấu hình một bảng ánh xạ:
+If an endpoint genuinely needs to support multiple issuers, configure a mapping table:
 
-| Endpoint | Issuer được phép | Nguồn khóa | Audience |
+| Endpoint | Allowed issuer | Key source | Audience |
 | --- | --- | --- | --- |
-| Partner API | https://auth.partner-a.example/ | JWKS của partner A đã đăng ký | https://api.example.org/partner |
-| Partner API | https://auth.partner-b.example/ | JWKS của partner B đã đăng ký | https://api.example.org/partner |
+| Partner API | https://auth.partner-a.example/ | Registered JWKS of partner A | https://api.example.org/partner |
+| Partner API | https://auth.partner-b.example/ | Registered JWKS of partner B | https://api.example.org/partner |
 
-Có hai chiến lược chính:
+There are two primary strategies:
 
-- **Thử từng policy trong tập rất nhỏ:** chỉ khi số issuer ít, tập khóa và chi phí được giới hạn, đồng thời không có hành vi rò rỉ thông tin qua khác biệt lỗi/thời gian. Sau khi một policy xác minh thành công, claim iss phải khớp chính xác policy đó.
-- **Dùng iss làm gợi ý tra cứu trong allowlist:** parse iss chưa xác minh, so khớp chính xác với khóa của registry, rồi chọn policy đã đăng ký. Không tìm thấy thì từ chối; tìm thấy vẫn phải xác minh chữ ký và kiểm tra lại iss sau xác minh.
+- **Try each policy in a very small set:** only when the issuer count, key set, and cost are bounded, and error/timing differences do not leak information. Once a policy verifies successfully, the iss claim must match that policy exactly.
+- **Use iss as a lookup hint in an allowlist:** parse unverified iss, match exactly against registry keys, and select the registered policy. If not found, reject; if found, still verify the signature and re-check iss post-verification.
 
-Không dùng iss để tải metadata hoặc JWKS của một issuer mới tùy ý. Không chuẩn hóa URL issuer theo suy đoán, ví dụ tự bỏ dấu slash cuối, đổi chữ hoa/thường hoặc bỏ cổng; so khớp phải theo định danh issuer đã được đăng ký và quy tắc của profile.
+Never use iss to fetch metadata or JWKS of an arbitrary new issuer. Never speculatively normalize issuer URLs—such as stripping trailing slashes, changing case, or removing ports; matching must follow the registered issuer identifier and profile rules.
 
-### 6.3. Tách biệt không gian khóa giữa issuer
+### 6.3. Isolating Key Spaces Between Issuers
 
-Không bao giờ tra kid trên một kho khóa toàn cục không gắn issuer. Hai issuer có thể cùng đặt kid là signing-key-1 nhưng dùng hai cặp khóa khác nhau. Cặp khóa phải được tìm trong đúng tập khóa của issuer được policy lựa chọn.
+Never look up kid in a global key store not scoped to an issuer. Two issuers could both set kid to signing-key-1 while using different key pairs. Key pairs must be looked up within the exact key set of the policy-selected issuer.
 
-Cache cũng phải được khóa theo issuer và nguồn JWKS, không chỉ theo kid. Nếu không, khóa của issuer A có thể bị dùng nhầm để kiểm tra token tự khai issuer B.
+Caches must also be keyed by issuer and JWKS source, not solely by kid. Otherwise, a key from issuer A could mistakenly be used to verify a token claiming issuer B.
 
-## 7. Tenant và client: chọn policy mà không tin dữ liệu do request tự khai
+## 7. Tenant and Client: Selecting Policy Without Trusting Self-Asserted Request Data
 
 ### 7.1. Tenant
 
-Trong hệ thống đa tenant, tenant có thể ảnh hưởng đến issuer, audience, khóa, chính sách thời gian hoặc quyền truy cập. Nhưng không phải mọi giá trị tenant trong request đều đáng tin cậy.
+In multi-tenant systems, the tenant may affect issuer, audience, keys, time policies, or access rights. However, not every tenant value in a request is trustworthy.
 
-Ví dụ, người gọi gửi header X-Tenant-ID: tenant-blue. Nếu ứng dụng dùng ngay giá trị đó để chọn issuer và JWKS, người gọi có thể thử chuyển sang tenant khác hoặc làm hệ thống tin một nguồn khóa không liên quan.
+For instance, a caller sends header X-Tenant-ID: tenant-blue. If the application immediately uses that value to select an issuer and JWKS, the caller could attempt switching to another tenant or trick the system into trusting an unrelated key source.
 
-Một quy trình an toàn cần:
+A safe workflow requires:
 
-1. Xác định tenant từ miền truy cập, client đã xác thực, phiên đã xác minh hoặc ánh xạ server-side được kiểm soát.
-2. Kiểm tra người gọi có được phép hoạt động trong tenant đó theo cơ chế độc lập.
-3. Tra cứu danh sách issuer và policy đã đăng ký cho tenant.
-4. Xác minh JWT bằng nguồn khóa của issuer tương ứng.
-5. Sau xác minh, kiểm tra claim tenant trong token có khớp tenant context hay không nếu profile yêu cầu.
-6. Khi truy cập tài nguyên, kiểm tra lại quyền và ranh giới dữ liệu tenant.
+1. Determine the tenant from the access domain, authenticated client, verified session, or controlled server-side mapping.
+2. Verify whether the caller is authorized to operate within that tenant via an independent mechanism.
+3. Look up the list of issuers and policies registered for the tenant.
+4. Verify the JWT using the corresponding issuer's key source.
+5. After verification, verify the tenant claim in the token matches the tenant context if required by the profile.
+6. When accessing resources, re-check permissions and tenant data boundaries.
 
-Nếu tenant chỉ được xác định từ một path hoặc header do client cung cấp, giá trị đó có thể giúp tìm tài nguyên cần yêu cầu nhưng chưa đủ để mở rộng vùng tin cậy. Cần một bước xác thực/ủy quyền ràng buộc nó với danh tính hoặc client.
+If the tenant is only identified from a client-supplied path or header, that value may help locate the requested resource but is insufficient to expand the trust boundary. An authentication/authorization step is needed to bind it to an identity or client.
 
 ### 7.2. Client
 
-Client có thể được xác thực bằng mTLS, private_key_jwt hoặc cơ chế khác. Khi client identity đã được xác minh độc lập, policy có thể giới hạn những issuer, token profile hoặc audience mà client được phép dùng.
+A client may be authenticated using mTLS, private_key_jwt, or another mechanism. Once client identity is independently verified, policy can restrict which issuers, token profiles, or audiences the client is allowed to use.
 
-Không lấy client_id từ payload chưa xác minh để kết luận client đang gọi API. Claim client_id chỉ có thể được dùng sau khi token được xác minh và vẫn cần đối chiếu với ngữ cảnh client độc lập nếu hợp đồng yêu cầu ràng buộc hai bên.
+Never take client_id from an unverified payload to conclude which client is calling the API. The client_id claim can only be used after the token is verified and still must be cross-checked against independent client context if the contract requires two-way binding.
 
-### 7.3. Không trộn tenant, issuer và subject
+### 7.3. Do Not Mix Up Tenant, Issuer, and Subject
 
-Ba khái niệm này có ý nghĩa khác nhau:
+These three concepts have distinct meanings:
 
-- **Issuer:** bên phát hành token và chịu trách nhiệm về chữ ký/claims theo hợp đồng.
-- **Subject:** chủ thể mà token nói tới trong phạm vi issuer.
-- **Tenant:** không gian khách hàng hoặc vùng dữ liệu của ứng dụng.
+- **Issuer:** the party that mints the token and takes responsibility for the signature/claims per contract.
+- **Subject:** the entity the token speaks about within the issuer's scope.
+- **Tenant:** the customer space or application data boundary.
 
-Một subject có thể trùng chuỗi giữa hai issuer nhưng không nhất thiết là cùng một danh tính. Khóa định danh nội bộ thường phải bao gồm issuer cùng subject, hoặc dùng ánh xạ danh tính đã được xác minh. Không dùng sub đơn lẻ làm khóa định danh toàn cục nếu có nhiều issuer.
+A subject string can collide across two issuers without representing the same identity. Internal identity keys must typically combine issuer with subject, or use a verified identity mapping. Never use sub alone as a global identifier when multiple issuers exist.
 
-## 8. Ngữ cảnh HTTP và reverse proxy
+## 8. HTTP Context and Reverse Proxies
 
-Nhiều triển khai dựa vào hostname, path hoặc header do proxy thêm để xác định endpoint. Các giá trị này chỉ đáng tin cậy khi toàn bộ chuỗi hạ tầng bảo đảm:
+Many deployments rely on hostname, path, or proxy-added headers to identify endpoints. These values are trustworthy only when the entire infrastructure chain guarantees:
 
-- Proxy biên loại bỏ hoặc ghi đè các header định tuyến do client tự gửi, thay vì nối thêm một cách mơ hồ.
-- Chỉ proxy được phép mới có thể kết nối trực tiếp đến dịch vụ phía sau, hoặc có cơ chế xác thực proxy.
-- Ứng dụng chỉ tin forwarded headers từ proxy đã được xác định; không tin X-Forwarded-Host, X-Forwarded-Proto hoặc X-Forwarded-For từ mọi nguồn.
-- Host/authority được kiểm tra với danh sách host được phục vụ; không tạo JWKS URI từ Host tùy ý.
-- Endpoint được ánh xạ sang một endpoint ID hoặc resource ID nội bộ đã cấu hình.
+- Edge proxies strip or overwrite client-sent routing headers instead of appending to them ambiguously.
+- Only authorized proxies can connect directly to backend services, or proxy authentication is enforced.
+- Applications trust forwarded headers only from identified proxies; never trust X-Forwarded-Host, X-Forwarded-Proto, or X-Forwarded-For from arbitrary sources.
+- Host/authority is checked against served hosts; never construct a JWKS URI from an arbitrary Host.
+- Endpoints map to a configured internal endpoint ID or resource ID.
 
-Nếu ứng dụng phục vụ nhiều hostname, cần có bảng ánh xạ hostname đã phê duyệt sang tenant/resource/policy. Hostname lạ, header mâu thuẫn hoặc thiếu ngữ cảnh bắt buộc phải bị từ chối.
+If an application serves multiple hostnames, maintain an approved mapping table from hostname to tenant/resource/policy. Unknown hostnames, conflicting headers, or missing mandatory context must be rejected.
 
-Không nên lấy URL hiện tại của request rồi ghép thêm đường dẫn /.well-known/openid-configuration hoặc /jwks để tự khám phá issuer. Discovery phải bắt đầu từ issuer đã được đăng ký và được kiểm tra theo một quy trình riêng.
+Do not take the current request URL and append /.well-known/openid-configuration or /jwks to auto-discover an issuer. Discovery must start from a registered issuer and undergo a separate vetting process.
 
-## 9. Discovery và đăng ký issuer có kiểm soát
+## 9. Controlled Discovery and Issuer Registration
 
-Trong một hệ sinh thái OAuth/OIDC, issuer có thể công bố metadata chứa endpoint JWKS. Discovery hữu ích khi onboard issuer mới hoặc quản lý endpoint khóa, nhưng cần tách nó khỏi luồng xác minh token thông thường.
+In an OAuth/OIDC ecosystem, an issuer may publish metadata containing a JWKS endpoint. Discovery is helpful when onboarding new issuers or managing key endpoints, but it should be separated from the normal token verification flow.
 
-Quy trình onboarding an toàn có thể gồm:
+A secure onboarding workflow may include:
 
-1. Quản trị viên hoặc quy trình provisioning xác định issuer dự kiến và lý do tin cậy issuer đó.
-2. Hệ thống lấy metadata từ địa chỉ issuer đã đăng ký, qua HTTPS và chính sách egress được kiểm soát.
-3. Kiểm tra trường issuer trong metadata khớp chính xác issuer dự kiến.
-4. Kiểm tra jwks_uri thuộc nguồn được phép, không chuyển hướng tới địa chỉ ngoài vùng tin cậy.
-5. Lấy JWKS, kiểm tra cấu trúc, loại khóa, metadata và giới hạn kích thước/số lượng khóa.
-6. Ghi nhận bản ghi issuer, nguồn khóa, thời hạn cache và người/quy trình phê duyệt.
-7. Chỉ sau khi đăng ký hoàn tất, policy runtime mới được phép sử dụng issuer đó.
+1. An administrator or provisioning workflow identifies the expected issuer and the rationale for trusting it.
+2. The system retrieves metadata from the registered issuer address over HTTPS with controlled egress policies.
+3. Verify that the issuer field in metadata exactly matches the expected issuer.
+4. Verify that jwks_uri belongs to an allowed source and does not redirect outside the trust boundary.
+5. Fetch the JWKS and validate its structure, key types, metadata, and key size/count limits.
+6. Record the issuer entry, key source, cache lifetime, and approver/workflow.
+7. Only after registration completes may the runtime policy use that issuer.
 
-Không để mỗi token mới có iss chưa biết kích hoạt một quy trình onboarding tự động. Nếu cần đăng ký issuer động, đó phải là một workflow quản trị có xác thực, phê duyệt, kiểm tra mạng và audit trail; không phải một hành vi phụ của request xác minh JWT.
+Do not let every new token with an unknown iss trigger an automatic onboarding flow. If dynamic issuer registration is needed, it must be an administrative workflow with authentication, approval, network checks, and an audit trail—not a side effect of a JWT verification request.
 
-## 10. Kiểm tra lại claims theo policy đã chọn
+## 10. Re-Checking Claims Against the Selected Policy
 
-Chọn đúng policy mới chỉ xác định bộ quy tắc cần áp dụng. Sau khi xác minh chữ ký hoặc bảo vệ mã hóa thành công, bên nhận phải kiểm tra claims trong token theo policy đó.
+Selecting the right policy only determines the rule set to apply. After signature or cryptographic protection verification succeeds, the recipient must validate the token's claims against that policy.
 
-| Claim/thuộc tính | Điều kiện kiểm tra theo policy |
+| Claim/attribute | Policy check condition |
 | --- | --- |
-| iss | Khớp chính xác issuer gắn với policy đã chọn |
-| aud | Chứa audience/resource server của endpoint; xử lý đúng dạng chuỗi hoặc mảng |
-| exp | Token chưa hết hạn theo quy tắc thời gian và leeway |
-| nbf | Token đã đến thời điểm được phép sử dụng |
-| iat | Hợp lý theo đồng hồ, tuổi tối đa và profile nếu có yêu cầu |
-| sub | Có mặt, đúng kiểu và ý nghĩa theo loại token/profile |
-| typ | Phù hợp loại token được endpoint chấp nhận; typ header và profile cần được xử lý theo hợp đồng |
-| tenant | Khớp tenant context đã được xác định độc lập nếu policy yêu cầu |
-| client_id/azp | Phù hợp client hoặc ứng dụng được phép theo profile |
-| scope/roles | Được diễn giải theo policy và vẫn phải qua bước authorization cho tài nguyên/hành động |
+| iss | Exactly matches the issuer bound to the selected policy |
+| aud | Contains the endpoint's audience/resource server; properly handle string or array form |
+| exp | Token has not expired per time rules and leeway |
+| nbf | Token has reached its allowed start time |
+| iat | Reasonable per clock, max age, and profile if required |
+| sub | Present, properly typed, and meaningful per token type/profile |
+| typ | Matches the token type accepted by the endpoint; typ header and profile handled per contract |
+| tenant | Matches independently identified tenant context if policy requires |
+| client_id/azp | Matches permitted client or application per profile |
+| scope/roles | Interpreted per policy and still subject to authorization for resource/action |
 
-Không phải mọi claim đều bắt buộc với mọi JWT. Policy/profile quyết định claim nào phải có và quy tắc kiểm tra tương ứng. Ví dụ, ID token, access token và JWT dùng trong một giao thức nội bộ có thể có yêu cầu claims khác nhau. Không áp dụng một bộ required claims duy nhất cho mọi loại JWT.
+Not every claim is mandatory for every JWT. The policy/profile dictates which claims must appear and how they are validated. For instance, ID tokens, access tokens, and JWTs used in an internal protocol can have different claim requirements. Never apply a single set of required claims to all JWT types.
 
-### 10.1. Audience là ranh giới giữa các resource server
+### 10.1. Audience Is the Boundary Between Resource Servers
 
-Một issuer có thể cấp token cho nhiều API. Việc API A và API B cùng tin issuer không có nghĩa token dành cho API A có thể được dùng ở API B.
+An issuer may issue tokens for multiple APIs. That API A and API B both trust the same issuer does not mean a token intended for API A can be used at API B.
 
-Ví dụ:
+For example:
 
-- Token có aud là https://api.example.org/profile chỉ dành cho API hồ sơ.
-- Endpoint hóa đơn yêu cầu https://api.example.org/invoices.
-- Chữ ký đúng và issuer đúng nhưng audience không khớp vẫn phải từ chối.
+- A token with aud https://api.example.org/profile is meant only for the profile API.
+- The invoices endpoint requires https://api.example.org/invoices.
+- Even with a valid signature and valid issuer, a mismatched audience must be rejected.
 
-Policy phải quy định audience chính xác cho từng resource server. Không chấp nhận mọi audience chỉ vì chúng cùng domain hoặc có chung tiền tố.
+Policy must specify the exact audience for each resource server. Do not accept any audience merely because it shares a domain or prefix.
 
-### 10.2. Token profile ngăn nhầm lẫn loại token
+### 10.2. Token Profiles Prevent Token Type Confusion
 
-Một hệ thống có thể sử dụng nhiều JWT cho các mục đích khác nhau:
+A system may use multiple JWTs for distinct purposes:
 
-- Access token để gọi resource server.
-- ID token để client nhận kết quả xác thực người dùng trong OpenID Connect.
-- JWT assertion để xác thực client hoặc trao đổi token.
-- Token nội bộ cho một luồng nghiệp vụ chuyên biệt.
+- Access tokens to call resource servers.
+- ID tokens for clients to receive user authentication results in OpenID Connect.
+- JWT assertions for client authentication or token exchange.
+- Internal tokens for specialized business flows.
 
-Không dùng một loại token thay cho loại khác chỉ vì chúng có cùng cấu trúc ba phần và chữ ký hợp lệ. Policy cần phân biệt serialization, typ/profile, audience, issuer và claims bắt buộc. Endpoint chỉ nhận access token không nên chấp nhận ID token dành cho client đăng nhập.
+Never substitute one token type for another simply because they share a three-part structure and valid signature. Policy must distinguish serialization, typ/profile, audience, issuer, and required claims. An endpoint accepting only access tokens must not accept an ID token meant for a login client.
 
-## 11. Fallback và xử lý khi không xác định được policy
+## 11. Fallbacks and Handling Unresolvable Policies
 
-Một số lỗi không thể giải quyết bằng cách thử cấu hình khác:
+Some errors cannot be resolved by trying another configuration:
 
-| Tình huống | Hành vi an toàn |
+| Scenario | Safe behavior |
 | --- | --- |
-| Không xác định được endpoint/resource | Từ chối vì thiếu ngữ cảnh |
-| Tenant context mâu thuẫn với route hoặc client đã xác thực | Từ chối và ghi nhận mã lỗi phù hợp |
-| Issuer không nằm trong danh sách policy được phép | Từ chối |
-| Có nhiều policy phù hợp nhưng không có quy tắc chọn duy nhất | Từ chối do mơ hồ |
-| Policy trỏ đến JWKS không khả dụng | Xử lý theo chính sách vận hành đã định nghĩa; không bỏ xác minh |
-| Không tìm thấy khóa phù hợp | Refresh giới hạn nếu được phép, sau đó từ chối |
-| Header yêu cầu thuật toán ngoài allowlist | Từ chối; không thử thuật toán khác |
-| Chữ ký đúng nhưng iss/aud/tenant/profile sai | Từ chối token |
-| Token hợp lệ nhưng thiếu quyền với tài nguyên | Từ chối ở bước authorization |
+| Endpoint/resource cannot be determined | Reject due to missing context |
+| Tenant context conflicts with route or authenticated client | Reject and log appropriate error code |
+| Issuer is not in the permitted policy list | Reject |
+| Multiple matching policies without a unique selection rule | Reject due to ambiguity |
+| Policy points to an unavailable JWKS | Handle per defined operational policy; never skip verification |
+| No matching key found | Bounded refresh if permitted, then reject |
+| Header requests an algorithm outside allowlist | Reject; do not try other algorithms |
+| Valid signature, but wrong iss/aud/tenant/profile | Reject token |
+| Valid token, but insufficient resource permissions | Deny at authorization step |
 
-Không nên có fallback kiểu “nếu policy A thất bại thì thử mọi issuer”, “nếu không có audience thì bỏ qua” hoặc “nếu JWKS lỗi thì tin payload”. Những fallback này biến lỗi cấu hình hoặc lỗi hạ tầng thành cơ hội vượt ranh giới tin cậy.
+Never implement fallbacks such as "if policy A fails, try every issuer," "if audience is missing, skip it," or "if JWKS fails, trust the payload." Such fallbacks turn configuration or infrastructure errors into trust-boundary bypasses.
 
-Khi có lỗi cấu hình policy, nên xử lý như lỗi vận hành và phát cảnh báo nội bộ; không chuyển sang policy rộng hơn chỉ để request tiếp tục chạy.
+When a policy configuration error occurs, handle it as an operational error and trigger internal alerts; do not switch to a broader policy just to keep requests flowing.
 
-## 12. Mã giả phân giải policy và xác minh token
+## 12. Pseudocode for Policy Resolution and Token Verification
 
-Đoạn mã giả sau mô tả một API có danh sách issuer được cấu hình sẵn:
+The following pseudocode illustrates an API with a preconfigured list of issuers:
 
 ~~~text
 function validateRequestToken(request):
@@ -359,68 +359,68 @@ function handleProtectedOperation(request):
     return executeOperation(request)
 ~~~
 
-Hàm resolveConfiguredEndpoint phải dựa trên routing đã được bảo vệ. Hàm resolveAuthenticatedTenantContext và resolveAuthenticatedClientContext chỉ trả về ngữ cảnh đã được xác minh độc lập; nếu tenant/client chưa được xác thực thì không được giả định chúng là tin cậy.
+The resolveConfiguredEndpoint function must rely on protected routing. resolveAuthenticatedTenantContext and resolveAuthenticatedClientContext must return only independently verified context; if tenant/client has not been authenticated, do not assume they are trusted.
 
-Hàm strictReadIssuerHintIfNeeded có thể đọc iss trước xác minh chỉ để tìm trong policySet đã giới hạn. Nó không được tạo policy mới, tạo URL hoặc tải khóa. Sau khi xác minh mật mã, claim iss phải được so khớp lại với policy.
+strictReadIssuerHintIfNeeded may read iss before verification solely to look up within the restricted policySet. It must not create new policies, synthesize URLs, or fetch keys. After cryptographic verification, the iss claim must be re-matched against the policy.
 
-## 13. Kiểm thử lựa chọn policy
+## 13. Testing Policy Selection
 
-Kiểm thử cần xác nhận không chỉ token hợp lệ hay không, mà còn **policy nào được chọn và vì sao**.
+Tests must confirm not only whether a token is valid or invalid, but also **which policy was selected and why**.
 
-| Nhóm | Ca kiểm thử |
+| Group | Test cases |
 | --- | --- |
-| Endpoint | API hóa đơn chọn đúng policy hóa đơn; route lạ không rơi về policy mặc định rộng |
-| Host/proxy | Host lạ, forwarded header do client giả mạo, proxy không được tin cậy, nhiều giá trị host mâu thuẫn |
-| Issuer | Issuer được đăng ký, issuer lạ, issuer sai chữ hoa/thường, issuer có slash khác biệt, issuer hint trỏ policy khác endpoint |
-| Multi-issuer | Hai issuer cùng kid, cùng alg nhưng khóa khác nhau; cache không dùng chéo giữa issuer |
-| Tenant | Tenant header giả, tenant không được client phép dùng, tenant claim khác tenant context đã xác thực |
-| Client | client_id trong token không khớp client đã xác thực; client không được dùng issuer/profile đó |
-| Audience | Token đúng chữ ký/issuer nhưng aud dành cho API khác; aud dạng chuỗi và mảng |
-| Token profile | ID token gửi tới endpoint access token; typ đúng nhưng chữ ký sai; claims thiếu theo profile |
-| Fallback | Không policy, nhiều policy cùng khớp, JWKS lỗi, kid không thấy, không được chuyển sang policy rộng hơn |
-| Discovery | Issuer chưa đăng ký, metadata issuer mismatch, jwks_uri redirect hoặc trỏ địa chỉ nội bộ |
-| Authorization | Token hợp lệ nhưng scope/role hoặc quyền trên tài nguyên không đủ |
+| Endpoint | Invoices API selects exact invoices policy; unknown route does not fall back to a broad default policy |
+| Host/proxy | Unknown host, client-forged forwarded headers, untrusted proxy, conflicting host values |
+| Issuer | Registered issuer, unknown issuer, wrong casing, differing trailing slash, issuer hint pointing to another endpoint's policy |
+| Multi-issuer | Two issuers with identical kid and alg but different keys; cache not shared across issuers |
+| Tenant | Forged tenant header, tenant disallowed for client, tenant claim differing from authenticated tenant context |
+| Client | Token client_id mismatching authenticated client; client disallowed from using that issuer/profile |
+| Audience | Valid signature/issuer but aud meant for another API; string and array aud forms |
+| Token profile | ID token sent to access-token endpoint; valid typ with invalid signature; missing profile claims |
+| Fallback | No policy, multiple matching policies, JWKS error, kid missing—must not switch to a broader policy |
+| Discovery | Unregistered issuer, metadata issuer mismatch, jwks_uri redirecting or pointing to internal address |
+| Authorization | Valid token, but insufficient scope/role or resource permissions |
 
-Nên kiểm thử cả cấu hình thay đổi: issuer bị vô hiệu hóa, endpoint đổi audience, tenant được chuyển sang issuer mới và policy được rollback. Các thay đổi cần có hiệu lực nhất quán trên những instance xác minh, đồng thời tránh cache policy cũ quá lâu.
+Configuration changes should also be tested: disabled issuer, changed endpoint audience, tenant migrated to a new issuer, and policy rollback. Changes must take effect consistently across verification instances while avoiding overly long stale policy caches.
 
-## 14. Vận hành, kiểm toán và thay đổi policy
+## 14. Operations, Auditing, and Policy Changes
 
-Chính sách xác minh là một phần của cấu hình bảo mật, do đó cần được quản lý như một tài sản quan trọng:
+The validation policy is part of the security configuration and must be managed as a critical asset:
 
-- Mỗi policy có ID, phiên bản, chủ sở hữu và phạm vi endpoint/tenant/client rõ ràng.
-- Thay đổi issuer, audience, thuật toán hoặc JWKS source phải được xem xét và kiểm thử như thay đổi bảo mật.
-- Lưu dấu vết ai hoặc quy trình nào đã đăng ký issuer, thay đổi nguồn khóa và vô hiệu hóa policy.
-- Khi thu hồi issuer hoặc khóa, có quy trình cập nhật cache và phân phối thay đổi tới mọi điểm xác minh.
-- Không ghi token hoặc claims nhạy cảm vào log; chỉ ghi policy ID, mã lỗi, endpoint ID và metadata vận hành cần thiết.
-- Theo dõi số request không có policy, issuer không được phép, tenant mismatch, audience mismatch và các lần fallback bị từ chối.
+- Each policy must have a clear ID, version, owner, and endpoint/tenant/client scope.
+- Changes to issuer, audience, algorithms, or JWKS source must be reviewed and tested as security changes.
+- Record who or which workflow registered an issuer, modified a key source, or disabled a policy.
+- When revoking an issuer or key, have a workflow to refresh caches and propagate changes to all verification points.
+- Do not log tokens or sensitive claims; log only policy ID, error codes, endpoint ID, and necessary operational metadata.
+- Monitor counts of requests lacking a policy, disallowed issuers, tenant mismatches, audience mismatches, and rejected fallback attempts.
 
-Nếu dùng cache cho policy hoặc issuer registry, cache key cần bao gồm đúng phạm vi như endpoint, tenant và phiên bản policy. Không chia sẻ một policy giữa hai tenant chỉ vì tên issuer hoặc kid giống nhau.
+If caching policies or the issuer registry, cache keys must include the exact scope such as endpoint, tenant, and policy version. Never share one policy between two tenants merely because the issuer name or kid is identical.
 
-## 15. Checklist triển khai
+## 15. Deployment Checklist
 
-Trước khi bật xác minh JWT trên một endpoint, hãy kiểm tra:
+Before enabling JWT verification on an endpoint, verify:
 
-1. [ ] Endpoint/resource được phân giải từ routing đã được bảo vệ và ánh xạ tới định danh nội bộ rõ ràng.
-2. [ ] Tenant và client context chỉ được dùng khi đã xác thực hoặc được ánh xạ server-side có kiểm soát.
-3. [ ] Policy được lấy từ registry tin cậy; không được tạo từ header hoặc claims chưa xác minh.
-4. [ ] Issuer được phép và nguồn khóa được gắn với đúng endpoint/tenant/client.
-5. [ ] Nếu dùng iss làm gợi ý, giá trị đó chỉ tra trong allowlist đã cấu hình và được kiểm tra lại sau xác minh.
-6. [ ] Audience được xác định cho resource server cụ thể; không chấp nhận token dành cho API khác.
-7. [ ] Token profile phân biệt access token, ID token và các JWT chuyên biệt.
-8. [ ] Allowlist thuật toán, metadata khóa, JWKS URI và chính sách cache được xác lập trước.
-9. [ ] Không có fallback rộng khi thiếu policy, issuer lạ, khóa không tìm thấy hoặc nguồn JWKS lỗi.
-10. [ ] Sau xác minh mật mã, iss, aud, thời gian, tenant/client binding và claims bắt buộc được kiểm tra.
-11. [ ] Authorization được thực hiện riêng theo hành động và tài nguyên.
-12. [ ] Policy có phiên bản, audit trail, quy trình rotation/disable và kiểm thử thay đổi.
+1. [ ] Endpoint/resource is resolved from protected routing and mapped to an explicit internal identifier.
+2. [ ] Tenant and client contexts are used only when authenticated or mapped server-side under control.
+3. [ ] Policy is loaded from a trusted registry; never constructed from unverified headers or claims.
+4. [ ] Permitted issuers and key sources are bound to the right endpoint/tenant/client.
+5. [ ] If iss is used as a hint, it only searches a configured allowlist and is re-checked after verification.
+6. [ ] Audience is specified for the concrete resource server; tokens meant for other APIs are rejected.
+7. [ ] Token profiles distinguish access tokens, ID tokens, and specialized JWTs.
+8. [ ] Algorithm allowlists, key metadata, JWKS URIs, and cache policies are established beforehand.
+9. [ ] No broad fallback exists for missing policy, unknown issuer, unfound key, or JWKS failure.
+10. [ ] After cryptographic verification, iss, aud, time, tenant/client binding, and required claims are checked.
+11. [ ] Authorization is performed separately by action and resource.
+12. [ ] Policies have versioning, audit trails, rotation/disable procedures, and change tests.
 
-## 16. Tài liệu tiêu chuẩn liên quan
+## 16. Relevant Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** issuer, audience và các registered claims của JWT.
-- **RFC 7515 — JSON Web Signature (JWS):** protected header và xác minh chữ ký.
-- **RFC 7517 — JSON Web Key (JWK):** cấu trúc khóa và JWK Set.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh issuer/audience, lựa chọn thuật toán và phòng nhầm lẫn giữa các loại JWT.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile dành riêng cho OAuth access token dạng JWT.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** metadata discovery và các endpoint của authorization server.
-- **OpenID Connect Discovery 1.0:** cơ chế discovery metadata của OpenID Provider; cần sử dụng cùng quy trình đăng ký issuer tin cậy.
+- **RFC 7519 — JSON Web Token (JWT):** issuer, audience, and registered JWT claims.
+- **RFC 7515 — JSON Web Signature (JWS):** protected header and signature verification.
+- **RFC 7517 — JSON Web Key (JWK):** key structure and JWK Set.
+- **RFC 8725 — JSON Web Token Best Current Practices:** issuer/audience validation, algorithm selection, and preventing cross-JWT confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile dedicated to JWT-formatted OAuth access tokens.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** metadata discovery and authorization server endpoints.
+- **OpenID Connect Discovery 1.0:** OpenID Provider metadata discovery mechanism; must be used alongside a trusted issuer registration process.
 
-**Nguyên tắc ghi nhớ:** Chọn policy từ ngữ cảnh máy chủ và danh sách tin cậy đã được quản trị. Header/claims chưa xác minh chỉ được dùng trong phạm vi hẹp để đối chiếu hoặc thu hẹp lựa chọn đã cho phép. Sau đó phải xác minh mật mã, issuer, audience, thời gian và token profile trước khi tạo danh tính; cuối cùng mới đánh giá quyền trên tài nguyên.
+**Core principle:** Select policy from server context and a managed trust list. Unverified headers/claims may only be used narrowly to match or narrow down already permitted options. Then verify cryptography, issuer, audience, time, and token profile before constructing an identity; finally, evaluate permissions on the resource.

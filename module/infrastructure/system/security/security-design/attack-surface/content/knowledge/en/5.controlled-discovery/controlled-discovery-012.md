@@ -1,459 +1,459 @@
-# Discovery trong phạm vi cho phép
+# Discovery within authorized scope
 
-Discovery là quá trình tìm và xác minh các tài sản, giao diện, dịch vụ, danh tính và quan hệ kết nối đang tạo nên bề mặt tấn công của một hệ thống. Trong hoạt động bảo mật, discovery giúp tổ chức biết những gì đang tồn tại, tài sản nào có thể tiếp cận, điểm vào nào đang hoạt động và thành phần nào chưa được ghi nhận trong inventory.
+Discovery is the process of finding and verifying the assets, interfaces, services, identities, and connection relationships that form a system's attack surface. In security operations, discovery helps organizations know what exists, which assets are reachable, which entry points are active, and which components are missing from the inventory.
 
-Discovery cần được thực hiện trong phạm vi đã được ủy quyền. Một tên miền thuộc tổ chức, một địa chỉ IP xuất hiện trong log hoặc một dịch vụ có thể truy cập từ Internet không tự động trở thành mục tiêu được phép quét. Phạm vi phải xác định rõ tài sản, môi trường, nguồn thực hiện, phương pháp, thời gian, giới hạn lưu lượng và hành động được phép. Khi phát hiện tài sản mới hoặc đích đến ngoài dự kiến, nhóm thực hiện cần xác minh quyền trước khi mở rộng hoạt động.
+Discovery must be performed within an authorized scope. An organization-owned domain, an IP address appearing in logs, or a service reachable from the Internet does not automatically become an authorized scan target. Scope must clearly define assets, environments, execution sources, methods, timing, traffic limits, and permitted actions. When discovering new assets or unexpected destinations, operators must verify authorization before expanding activities.
 
-Bài học này hướng dẫn cách lập kế hoạch và thực hiện discovery có kiểm soát để xây dựng inventory chính xác, giảm nguy cơ ảnh hưởng dịch vụ và tạo bằng chứng có thể truy vết. Nội dung bao gồm discovery thụ động và chủ động, nguồn dữ liệu, lựa chọn phương pháp, kiểm soát phạm vi, xác minh kết quả, xử lý phát hiện ngoài dự kiến và duy trì dữ liệu sau mỗi vòng rà soát.
+This lesson guides planning and executing controlled discovery to build an accurate inventory, reduce the risk of service impact, and produce traceable evidence. Topics include passive and active discovery, data sources, method selection, scope controls, result verification, handling unexpected findings, and maintaining data after each review cycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích discovery có kiểm soát và phân biệt discovery thụ động với discovery chủ động.
-- Chuyển văn bản ủy quyền thành danh sách mục tiêu, nguồn thực hiện, phương pháp và giới hạn cụ thể.
-- Chọn nguồn discovery phù hợp cho domain, mạng, cloud, API, danh tính, endpoint và chuỗi cung ứng.
-- Thiết lập allowlist, giới hạn tốc độ, cửa sổ thực hiện và điều kiện dừng.
-- Thu thập và xác minh kết quả mà không nhầm tài sản dùng chung, dữ liệu cũ hoặc false positive.
-- Ghi nhận bằng chứng, độ tin cậy, chủ sở hữu và trạng thái tài sản trong inventory.
-- Tích hợp discovery vào quy trình thay đổi và rà soát định kỳ.
+- Explain controlled discovery and distinguish passive discovery from active discovery.
+- Translate an authorization document into concrete target lists, execution sources, methods, and limits.
+- Select appropriate discovery sources for domains, networks, cloud, APIs, identities, endpoints, and supply chains.
+- Establish allowlists, rate limits, execution windows, and stop conditions.
+- Collect and verify results without mistaking shared assets, stale data, or false positives.
+- Record evidence, confidence, owners, and asset statuses in the inventory.
+- Integrate discovery into change workflows and periodic reviews.
 
-## 1. Discovery có kiểm soát là gì?
+## 1. What is controlled discovery?
 
-**Discovery có kiểm soát (controlled discovery)** là hoạt động tìm kiếm và xác minh tài sản theo mục tiêu, phạm vi, phương pháp và giới hạn đã được phê duyệt. Kết quả giúp tổ chức xây dựng bức tranh về bề mặt tấn công mà vẫn kiểm soát được tác động tới hệ thống và bên liên quan.
+**Controlled discovery** is the activity of searching for and verifying assets according to approved objectives, scope, methods, and limits. Results help organizations construct an accurate picture of the attack surface while controlling impact on systems and stakeholders.
 
-Một hoạt động discovery cần trả lời trước các câu hỏi:
+A discovery activity must answer these questions beforehand:
 
-- Mục tiêu cần tìm là gì: hostname, địa chỉ IP, dịch vụ, API, tài nguyên cloud, danh tính hay thành phần phần mềm?
-- Tài sản nào được phép khảo sát và tài sản nào bị loại trừ?
-- Nguồn nào được phép dùng để thực hiện discovery?
-- Có được gửi truy vấn trực tiếp tới tài sản hay chỉ dùng dữ liệu có sẵn?
-- Giao thức, cổng, endpoint và loại yêu cầu nào được phép?
-- Tần suất, số kết nối đồng thời và thời gian thực hiện được giới hạn ra sao?
-- Ai giám sát, nhận thông báo và quyết định dừng?
-- Bằng chứng nào được lưu và dữ liệu nào không được thu thập?
+- What targets need to be found: hostnames, IP addresses, services, APIs, cloud resources, identities, or software components?
+- Which assets are permitted for inspection and which are excluded?
+- Which sources are authorized for discovery?
+- Is sending direct queries to assets permitted, or only using existing data?
+- Which protocols, ports, endpoints, and request types are permitted?
+- How are frequency, concurrent connections, and execution duration capped?
+- Who monitors, receives notifications, and decides to stop?
+- What evidence is stored and what data must not be collected?
 
-Discovery có thể bao gồm hoạt động thụ động như đọc cloud inventory, DNS, CMDB và log; hoặc hoạt động chủ động như truy vấn DNS trong zone được duyệt, kiểm tra kết nối tới các IP được phê duyệt hay gửi yêu cầu HTTP giới hạn tới endpoint thuộc phạm vi. Việc chọn phương pháp phụ thuộc vào mục tiêu và mức tương tác được ủy quyền.
+Discovery may include passive activities such as reading cloud inventory, DNS, CMDB, and logs; or active activities such as querying DNS within approved zones, checking connectivity to approved IPs, or sending bounded HTTP requests to in-scope endpoints. Method selection depends on objectives and authorized interaction levels.
 
-Discovery không đồng nghĩa với khai thác lỗ hổng. Mục tiêu của nó là nhận diện và mô tả tài sản, dịch vụ cùng đường truy cập. Các hoạt động có thể thay đổi dữ liệu, vượt quyền, gây tải cao hoặc làm gián đoạn dịch vụ cần được xem là hoạt động riêng và phải có phê duyệt tương ứng.
+Discovery is not synonymous with vulnerability exploitation. Its goal is identifying and describing assets, services, and access paths. Activities that can modify data, escalate privileges, generate heavy load, or disrupt services must be treated as separate activities requiring corresponding approvals.
 
-## 2. Phân biệt discovery thụ động và chủ động
+## 2. Distinguishing passive and active discovery
 
-Hai nhóm phương pháp có đặc điểm và mức tác động khác nhau. Nhiều chương trình quản lý bề mặt tấn công kết hợp cả hai để tăng độ bao phủ.
+The two groups of methods have distinct characteristics and impact levels. Many attack surface management programs combine both to increase coverage.
 
-| Tiêu chí | Discovery thụ động | Discovery chủ động |
+| Criterion | Passive discovery | Active discovery |
 |---|---|---|
-| Cách thu thập | Phân tích dữ liệu đã tồn tại hoặc nguồn được cấp quyền truy cập | Gửi truy vấn hoặc yêu cầu tới mục tiêu trong phạm vi |
-| Ví dụ | Cloud inventory, DNS records, CMDB, flow logs, certificate inventory | DNS query, TCP connect check, HTTP request, API inventory call |
-| Tác động tới mục tiêu | Thường thấp vì không tạo lưu lượng kiểm tra mới tới tài sản | Có thể tạo log, kết nối và tải xử lý |
-| Ưu điểm | Ít ảnh hưởng, dễ chạy thường xuyên, có thể bao phủ lịch sử | Xác minh trạng thái hiện tại và khả năng tiếp cận |
-| Giới hạn | Dữ liệu có thể cũ, thiếu hoặc phụ thuộc phạm vi nguồn | Có thể bỏ sót tài sản không phản hồi và có nguy cơ ảnh hưởng dịch vụ |
-| Kiểm soát chính | Quyền truy cập dữ liệu, nguồn, thời điểm và chất lượng | Allowlist, rate limit, cửa sổ, loại yêu cầu, giám sát và điều kiện dừng |
+| Collection method | Analyzes existing data or authorized read sources | Sends queries or requests to in-scope targets |
+| Examples | Cloud inventory, DNS records, CMDB, flow logs, certificate inventory | DNS queries, TCP connect checks, HTTP requests, API inventory calls |
+| Target impact | Typically low as no new test traffic hits the asset | Can generate logs, connections, and processing load |
+| Strengths | Low impact, easy to run frequently, can cover history | Verifies current state and reachability |
+| Limitations | Data may be stale, incomplete, or source-bound | May miss unresponsive assets and carries service-impact risk |
+| Key controls | Data access permissions, provenance, timestamps, and quality | Allowlists, rate limits, windows, request types, monitoring, and stop conditions |
 
-### 2.1. Discovery thụ động
+### 2.1. Passive discovery
 
-Discovery thụ động sử dụng thông tin đã được thu thập bởi hệ thống quản trị hoặc vận hành. Ví dụ:
+Passive discovery uses information already collected by management or operational systems. Examples:
 
-- Danh sách tài nguyên từ cloud provider API có quyền đọc.
-- Bản ghi DNS nội bộ, IPAM và certificate inventory.
-- CMDB, service catalog và repository ownership.
-- Log từ firewall, load balancer, API gateway, EDR, SIEM và APM.
-- Manifest triển khai, cấu hình Infrastructure as Code và danh sách package.
-- Danh sách ứng dụng SaaS, hợp đồng và hồ sơ mua sắm.
+- Resource lists from read-only cloud provider APIs.
+- Internal DNS records, IPAM, and certificate inventory.
+- CMDB, service catalog, and repository ownership.
+- Logs from firewalls, load balancers, API gateways, EDR, SIEM, and APM.
+- Deployment manifests, Infrastructure as Code configs, and package lists.
+- SaaS application lists, contracts, and procurement records.
 
-Phương pháp này phù hợp để tạo danh sách ban đầu và phát hiện thay đổi theo thời gian. Tuy nhiên, mỗi nguồn chỉ phản ánh một phần hệ thống. Cloud inventory có thể không biết các hostname bên ngoài; DNS có thể giữ record cũ; log chỉ ghi nhận hoạt động trong cửa sổ lưu trữ. Vì vậy, hãy ghi rõ phạm vi và thời điểm của từng nguồn.
+This approach works well for building initial lists and detecting changes over time. However, each source reflects only part of the system. Cloud inventory may not know external hostnames; DNS may retain old records; logs record activity only within retention windows. Always note each source's scope and timestamps.
 
-### 2.2. Discovery chủ động
+### 2.2. Active discovery
 
-Discovery chủ động gửi yêu cầu có giới hạn tới tài sản đã được xác định trong scope. Ví dụ:
+Active discovery sends bounded requests to assets identified within scope. Examples:
 
-- Truy vấn DNS cho tên miền được phép.
-- Kiểm tra kết nối TCP tới danh sách IP và cổng được duyệt.
-- Thu thập banner hoặc metadata dịch vụ bằng phương pháp ít tác động.
-- Gửi HTTP HEAD hoặc GET tới endpoint kiểm tra đã xác định.
-- Gọi API quản trị cloud ở chế độ chỉ đọc để xác minh resource.
-- Lấy metadata từ endpoint health check hoặc service discovery được phê duyệt.
+- Querying DNS for authorized domains.
+- Checking TCP connectivity to an approved list of IPs and ports.
+- Collecting service banners or metadata via low-impact methods.
+- Sending HTTP HEAD or GET to defined health-check endpoints.
+- Calling read-only cloud management APIs to verify resources.
+- Fetching metadata from approved health-check or service-discovery endpoints.
 
-Discovery chủ động cần cấu hình mục tiêu chính xác. Không dùng wildcard rộng hoặc dải IP chưa được xác nhận nếu văn bản ủy quyền chỉ nêu một số tài sản cụ thể. Không tự động theo redirect tới hostname ngoài phạm vi. Không tăng tốc độ hoặc mở rộng danh sách cổng chỉ vì kết quả ban đầu ít.
+Active discovery requires precise target configuration. Do not use broad wildcards or unconfirmed IP ranges when authorization specifies concrete assets. Do not automatically follow redirects to out-of-scope hostnames. Do not increase speed or expand port lists simply because initial results are sparse.
 
-## 3. Chuyển scope thành kế hoạch discovery
+## 3. Translating scope into a discovery plan
 
-Trước khi chạy công cụ, chuyển tài liệu phạm vi được ủy quyền thành một kế hoạch vận hành có thể kiểm tra.
+Before running tools, translate the authorized scope document into an auditable operational plan.
 
-### 3.1. Xác định mục tiêu và câu hỏi cần trả lời
+### 3.1. Defining objectives and questions to answer
 
-Mỗi vòng discovery nên có mục tiêu cụ thể. Ví dụ:
+Each discovery cycle should have specific objectives. For example:
 
-- Xác định hostname đang hoạt động trong các domain đã phê duyệt.
-- Đối chiếu các IP trong subnet staging với inventory hiện tại.
-- Tìm tài nguyên cloud thiếu Owner tag trong các account được phép đọc.
-- Xác định API route đang được gateway công bố trong môi trường thử nghiệm.
-- Phát hiện service account không có ứng dụng bảo trợ trong một project.
-- Đối chiếu repository và pipeline với workload đang chạy.
+- Identify active hostnames within approved domains.
+- Reconcile IPs in the staging subnet against current inventory.
+- Find cloud resources missing Owner tags in read-authorized accounts.
+- Identify API routes published by the gateway in the test environment.
+- Detect service accounts lacking a sponsoring application in a project.
+- Reconcile repositories and pipelines against running workloads.
 
-Mục tiêu cụ thể giúp chọn nguồn dữ liệu, loại yêu cầu và tiêu chí hoàn tất. Tránh đặt mục tiêu chung như “quét toàn bộ hệ thống” nếu chưa có danh sách tài sản, phương pháp và giới hạn rõ ràng.
+Concrete objectives guide selection of data sources, request types, and completion criteria. Avoid vague goals like "scan the entire system" without a clear list of assets, methods, and limits.
 
-### 3.2. Xác định tập mục tiêu
+### 3.2. Defining the target set
 
-Mỗi mục tiêu nên được biểu diễn bằng định danh cụ thể và ngữ cảnh:
+Each target should be represented by concrete identifiers and context:
 
-- Domain hoặc hostname đầy đủ.
-- CIDR hoặc địa chỉ IP đã xác nhận.
-- Cloud account, subscription, project và region.
-- Resource ID hoặc loại tài nguyên.
-- API hostname, phiên bản, endpoint và phương thức.
-- Tenant, principal ID hoặc nhóm danh tính.
-- Repository, registry, pipeline hoặc artifact.
-- Môi trường và chủ sở hữu.
+- Domain or full hostname.
+- Confirmed CIDR or IP address.
+- Cloud account, subscription, project, and region.
+- Resource ID or resource type.
+- API hostname, version, endpoint, and method.
+- Tenant, principal ID, or identity group.
+- Repository, registry, pipeline, or artifact.
+- Environment and owner.
 
-Ghi riêng mục tiêu được phép, mục tiêu bị loại trừ và mục tiêu chưa xác minh. Tài sản chưa xác minh không được tự động đưa vào tập mục tiêu chủ động.
+Separately record permitted targets, excluded targets, and unverified targets. Unverified assets must not be automatically placed into active target sets.
 
-### 3.3. Xác định nguồn thực hiện
+### 3.3. Defining execution sources
 
-Nguồn thực hiện là máy, tài khoản hoặc hệ thống phát ra truy vấn. Ghi rõ:
+Execution sources are the hosts, accounts, or systems emitting queries. Specify:
 
-- Địa chỉ IP nguồn hoặc VPN.
-- Tài khoản cloud và role chỉ đọc.
-- Tài khoản thử nghiệm hoặc principal được cấp.
-- Công cụ, phiên bản và cấu hình sử dụng.
-- Người thực hiện và đầu mối giám sát.
-- Vị trí lưu log và kết quả.
+- Source IP address or VPN.
+- Cloud account and read-only role.
+- Provisioned test account or principal.
+- Tool, version, and configuration used.
+- Operator and monitoring contact.
+- Storage location for logs and results.
 
-Thông tin này giúp đội vận hành phân biệt lưu lượng discovery đã duyệt với hoạt động bất thường, đồng thời hỗ trợ tái hiện kết quả khi cần.
+This information helps operations teams distinguish approved discovery traffic from anomalous activity, while supporting reproducibility when needed.
 
-### 3.4. Xác định hành động và giới hạn
+### 3.4. Defining actions and limits
 
-Kế hoạch nên ghi loại yêu cầu, giao thức, cổng, đường dẫn, tần suất, số kết nối đồng thời, thời gian và kích thước phản hồi tối đa nếu phù hợp.
+The plan should record request types, protocols, ports, paths, frequency, concurrent connections, duration, and max response size where appropriate.
 
-Ví dụ, kế hoạch kiểm tra API có thể chỉ cho phép yêu cầu GET tới endpoint health và metadata đã được duyệt, với một kết nối đồng thời và tốc độ thấp. Kế hoạch kiểm tra mạng có thể chỉ cho phép TCP connect tới một danh sách cổng đã thống nhất, không thực hiện kiểm tra khai thác hay kiểm thử tải.
+For instance, an API inspection plan might allow only GET requests to approved health and metadata endpoints, with one concurrent connection and low rate. A network checking plan might allow only TCP connect to an agreed port list, without exploit checks or load testing.
 
-### 3.5. Xác định tiêu chí hoàn tất
+### 3.5. Defining completion criteria
 
-Một vòng discovery có thể kết thúc khi:
+A discovery cycle can conclude when:
 
-- Các nguồn được phê duyệt đã được thu thập trong cửa sổ thời gian xác định.
-- Mọi mục tiêu trong allowlist đã có kết quả hoặc trạng thái không phản hồi.
-- Phát hiện mới đã được chuẩn hóa và đối chiếu trùng lặp.
-- Tài sản chưa rõ có người nhận xác minh và thời hạn.
-- Kết quả, bằng chứng, giới hạn và ngoại lệ đã được lưu.
-- Không có hoạt động còn chạy ngoài cửa sổ được phép.
+- Approved sources have been collected within the defined time window.
+- Every target in the allowlist has a result or unresponsive status.
+- New findings have been normalized and deduplicated.
+- Unclear assets have a verification assignee and deadline.
+- Results, evidence, limits, and exceptions are saved.
+- No tasks remain running outside the permitted window.
 
-## 4. Kiểm soát phạm vi bằng allowlist và denylist
+## 4. Controlling scope with allowlists and denylists
 
-Allowlist xác định chính xác những mục tiêu mà công cụ được phép tiếp cận. Denylist ghi rõ các mục tiêu hoặc dải cần loại trừ để tránh tác động nhầm. Hai danh sách cần được quản lý cùng phiên bản scope và thời hạn hiệu lực.
+An allowlist specifies the exact targets tools are allowed to reach. A denylist specifies targets or ranges to exclude to avoid unintended impact. Both lists must be managed alongside scope versions and effective dates.
 
-| Danh sách | Nội dung | Ví dụ |
+| List | Content | Example |
 |---|---|---|
-| Allowlist | Mục tiêu được phép thực hiện discovery | Hai hostname staging và một subnet thử nghiệm cụ thể |
-| Denylist | Mục tiêu phải tránh | Production, IP của nhà cung cấp, subnet dùng chung |
-| Conditional list | Mục tiêu chỉ được khảo sát khi điều kiện được đáp ứng | API đối tác sau khi có xác nhận riêng |
-| Pending verification | Mục tiêu đang chờ xác minh quyền sở hữu hoặc định danh | Hostname mới được phát hiện từ log |
+| Allowlist | Targets permitted for discovery | Two staging hostnames and one specific test subnet |
+| Denylist | Targets that must be avoided | Production, provider IPs, shared subnets |
+| Conditional list | Targets inspected only when conditions are met | Partner APIs after separate confirmation |
+| Pending verification | Targets awaiting ownership or identifier verification | New hostname discovered from logs |
 
-Các quy tắc quan trọng:
+Key rules:
 
-- Khớp chính xác hostname, IP, account, resource ID hoặc endpoint khi có thể.
-- Không suy rộng quyền từ một hostname sang toàn bộ wildcard domain.
-- Không suy rộng từ một IP sang toàn bộ dải mạng.
-- Xử lý redirect, DNS alias, CNAME và dịch vụ CDN theo ranh giới đã duyệt.
-- Không tự động theo đuổi các liên kết tới hostname chưa nằm trong scope.
-- Kiểm tra lại allowlist trước mỗi lần chạy và khi scope thay đổi.
-- Đặt ngày hết hạn cho danh sách mục tiêu và xóa mục tiêu không còn được duyệt khỏi cấu hình.
+- Match exact hostnames, IPs, accounts, resource IDs, or endpoints whenever possible.
+- Do not extrapolate authorization from one hostname to an entire wildcard domain.
+- Do not extrapolate from one IP to an entire network range.
+- Handle redirects, DNS aliases, CNAMEs, and CDN services per approved boundaries.
+- Do not automatically follow links to hostnames not yet in scope.
+- Re-check the allowlist before every run and whenever scope changes.
+- Set expiration dates on target lists and remove unapproved targets from configs.
 
-Nếu công cụ không hỗ trợ denylist hoặc giới hạn chính xác, cần dùng cơ chế kiểm soát khác để bảo đảm nó không gửi yêu cầu tới mục tiêu bị loại trừ. Không nên dựa vào giả định rằng công cụ sẽ tự hiểu ranh giới nghiệp vụ.
+If a tool lacks support for denylists or exact limits, apply other control mechanisms to guarantee it does not send requests to excluded targets. Do not rely on assuming a tool inherently understands business boundaries.
 
-## 5. Discovery theo từng lớp tài sản
+## 5. Discovery by asset layer
 
-Mỗi lớp tài sản cần nguồn, phương pháp và trường dữ liệu riêng. Kết hợp các kết quả bằng định danh ổn định để tránh tạo nhiều bản ghi cho cùng một thành phần.
+Each asset layer needs distinct sources, methods, and data fields. Correlate results using stable identifiers to avoid creating multiple records for the same component.
 
-### 5.1. Domain, DNS và chứng thư
+### 5.1. Domains, DNS, and certificates
 
-Mục tiêu là xác định hostname thuộc phạm vi, trạng thái phân giải và dịch vụ đích.
+The goal is identifying in-scope hostnames, resolution status, and target services.
 
-Nguồn thụ động có thể gồm:
+Passive sources may include:
 
-- DNS zone và bản ghi từ hệ thống quản lý tên miền.
-- Certificate inventory và hệ thống quản lý chứng thư.
-- CMDB, service catalog và hồ sơ domain.
-- Log DNS, reverse proxy và load balancer.
+- DNS zones and records from domain management systems.
+- Certificate inventory and certificate management systems.
+- CMDB, service catalogs, and domain records.
+- DNS, reverse proxy, and load balancer logs.
 
-Hoạt động chủ động được phép có thể gồm truy vấn DNS tới resolver đã xác định cho hostname trong allowlist và kiểm tra metadata TLS ở endpoint đã được phê duyệt.
+Permitted active operations may include DNS queries to designated resolvers for allowlisted hostnames and TLS metadata checks on approved endpoints.
 
-Ghi lại FQDN, record type, giá trị đích, TTL, thời điểm truy vấn, chứng thư, issuer, thời hạn và nguồn xác minh. Một hostname phân giải tới CDN hoặc dịch vụ SaaS cần được ghi nhận quan hệ với nhà cung cấp; không coi địa chỉ đích dùng chung là tài sản máy chủ riêng của tổ chức.
+Record FQDN, record type, target value, TTL, query timestamp, certificate, issuer, expiration, and verification source. A hostname resolving to a CDN or SaaS service should record its provider relationship; do not treat shared target addresses as the organization's dedicated servers.
 
-### 5.2. Mạng, IP và dịch vụ
+### 5.2. Networks, IPs, and services
 
-Mục tiêu là xác định thiết bị, địa chỉ, cổng và dịch vụ đang hiện diện trong các subnet được duyệt.
+The goal is identifying devices, addresses, ports, and services present within approved subnets.
 
-Nguồn thụ động gồm IPAM, DHCP, cloud network inventory, firewall rules, flow logs, EDR và CMDB. Nguồn này có thể cho biết địa chỉ được cấp cho ai, lưu lượng đi đâu và thiết bị nào đã được quản lý.
+Passive sources include IPAM, DHCP, cloud network inventory, firewall rules, flow logs, EDR, and CMDB. These sources show who received addresses, where traffic flows, and which devices are already managed.
 
-Hoạt động chủ động có thể gồm kiểm tra kết nối TCP tới các IP và cổng đã được duyệt, hoặc truy vấn metadata dịch vụ ở mức giới hạn. Trước khi thực hiện, xác minh subnet, dải loại trừ, nguồn quét và cửa sổ bảo trì.
+Active operations may include TCP connect checks to approved IPs and ports, or bounded service metadata queries. Before executing, verify subnets, excluded ranges, scan sources, and maintenance windows.
 
-Ghi lại IP, hostname nếu có, giao thức, cổng, trạng thái kết nối, banner đã thu thập, thời điểm và nguồn. Kết quả port open chỉ cho biết có dịch vụ nhận kết nối tại thời điểm kiểm tra; nó không tự chứng minh dịch vụ dễ bị khai thác hoặc thuộc quyền sở hữu của tổ chức.
+Record IP, hostname if any, protocol, port, connection state, collected banner, timestamp, and source. An open port result shows only that a service accepted connections at check time; it does not by itself prove the service is exploitable or owned by the organization.
 
-### 5.3. Cloud và tài nguyên hạ tầng
+### 5.3. Cloud and infrastructure resources
 
-Ưu tiên API inventory ở chế độ chỉ đọc trong các account, project và region được duyệt. Thu thập:
+Prioritize read-only inventory APIs across approved accounts, projects, and regions. Collect:
 
-- Resource ID, loại tài nguyên và trạng thái.
-- Account, subscription, project và region.
-- Tag Owner, environment, application và cost center.
-- Public endpoint, network interface và security policy.
-- Role, principal và quan hệ truy cập.
-- Thời điểm tạo, sửa đổi và nguồn cấu hình nếu có.
+- Resource ID, resource type, and status.
+- Account, subscription, project, and region.
+- Owner, environment, application, and cost-center tags.
+- Public endpoints, network interfaces, and security policies.
+- Roles, principals, and access relationships.
+- Creation time, modification time, and config source if available.
 
-Đối chiếu kết quả với Infrastructure as Code và service catalog. Tài nguyên không có tag Owner cần được ghi nhận để xác minh; thiếu tag không đủ để kết luận tài sản trái phép.
+Reconcile results against Infrastructure as Code and the service catalog. Resources missing an Owner tag must be recorded for verification; a missing tag is insufficient to conclude an asset is unauthorized.
 
-### 5.4. Ứng dụng và API
+### 5.4. Applications and APIs
 
-Nguồn discovery có thể gồm API gateway, service mesh, ingress controller, OpenAPI document, repository, frontend route, log và APM.
+Discovery sources may include API gateways, service meshes, ingress controllers, OpenAPI documents, repositories, frontend routes, logs, and APMs.
 
-Ghi lại service name, hostname, API version, method, path, authentication mode, caller identity, dữ liệu được xử lý, environment và owner. Khi được phép gửi request, chỉ dùng phương thức và endpoint đã duyệt. Không tự thử thao tác ghi, xóa hoặc thay đổi trạng thái để xem API phản hồi ra sao nếu những hành động đó không được ghi trong scope.
+Record service name, hostname, API version, method, path, authentication mode, caller identity, processed data, environment, and owner. When sending requests is authorized, use only approved methods and endpoints. Do not test write, delete, or state-modifying actions to see how an API responds unless those actions are explicitly written in scope.
 
-### 5.5. Danh tính và quyền
+### 5.5. Identities and permissions
 
-Sử dụng dữ liệu từ IAM, identity provider, cloud role inventory, secret manager metadata và audit log. Có thể xác định:
+Use data from IAM, identity providers, cloud role inventories, secret manager metadata, and audit logs. Identify:
 
-- User, group, service account và workload identity.
-- Principal ID, role và quyền được gán.
-- Resource hoặc scope mà danh tính có thể truy cập.
-- Người bảo trợ, ứng dụng liên quan và thời điểm sử dụng.
-- Ngày tạo, thời hạn và trạng thái credential.
+- Users, groups, service accounts, and workload identities.
+- Principal IDs, roles, and assigned permissions.
+- Resources or scopes an identity can access.
+- Sponsors, related applications, and usage timestamps.
+- Creation dates, expirations, and credential statuses.
 
-Chỉ đọc metadata được cấp quyền. Không đưa giá trị token, mật khẩu, private key hoặc secret vào báo cáo. Nếu phát hiện credential không có Owner hoặc quyền quá rộng, ghi nhận định danh và chuyển tới nhóm IAM hoặc Asset Owner theo quy trình.
+Read only authorized metadata. Do not place token values, passwords, private keys, or secrets into reports. If unowned credentials or overly broad permissions are discovered, record identifiers and route to IAM or Asset Owners per procedure.
 
-### 5.6. Endpoint, thiết bị và workload
+### 5.6. Endpoints, devices, and workloads
 
-Kết hợp EDR, MDM, hệ thống quản lý máy chủ, Kubernetes inventory, hypervisor và cloud inventory. Đối chiếu hostname, device ID, agent status, OS, workload, namespace, image, owner và môi trường.
+Combine EDR, MDM, server management systems, Kubernetes inventories, hypervisors, and cloud inventories. Reconcile hostnames, device IDs, agent statuses, OSes, workloads, namespaces, images, owners, and environments.
 
-Một thiết bị không xuất hiện trong EDR có thể đang tắt, mất kết nối hoặc chưa được cài agent. Không kết luận thiết bị không tồn tại chỉ từ một nguồn. Ghi nhận phạm vi bao phủ của từng công cụ.
+A device absent from EDR may be powered off, disconnected, or lack an agent. Do not conclude non-existence from a single source. Document each tool's coverage scope.
 
-### 5.7. Repository và chuỗi cung ứng
+### 5.7. Repositories and supply chain
 
-Kết hợp source control, package registry, artifact registry, CI/CD và manifest triển khai để xác định:
+Combine source control, package registries, artifact registries, CI/CD, and deployment manifests to identify:
 
-- Repository và nhóm duy trì.
-- Branch, pipeline và runner đang hoạt động.
-- Artifact hoặc image đang được triển khai.
-- Dependency và nguồn tải.
-- Danh tính có quyền build, publish hoặc deploy.
-- Quan hệ tới dịch vụ production và staging.
+- Repositories and maintaining teams.
+- Active branches, pipelines, and runners.
+- Deployed artifacts or images.
+- Dependencies and download sources.
+- Identities authorized to build, publish, or deploy.
+- Relationships to production and staging services.
 
-Một repository cũ vẫn có thể cung cấp artifact cho hệ thống đang chạy. Cần truy vết từ workload về image, image về pipeline và pipeline về repository trước khi đánh dấu tài sản là không còn sử dụng.
+An old repository may still supply artifacts to running systems. Trace from workload to image, image to pipeline, and pipeline to repository before marking an asset unused.
 
-### 5.8. SaaS và nhà cung cấp
+### 5.8. SaaS and vendors
 
-Nguồn thụ động có thể gồm procurement, hợp đồng, SSO app catalog, OAuth consent inventory, log đăng nhập và danh sách vendor. Ghi lại nhà cung cấp, dịch vụ, đơn vị sử dụng, tài khoản quản trị, loại dữ liệu được chia sẻ, tích hợp và đầu mối nội bộ.
+Passive sources may include procurement, contracts, SSO app catalogs, OAuth consent inventories, sign-in logs, and vendor lists. Record vendor, service, business unit, admin accounts, shared data types, integrations, and internal contacts.
 
-Discovery đối với hạ tầng do nhà cung cấp vận hành phải tuân theo điều khoản và phê duyệt của bên sở hữu. Có thể rà soát cấu hình tích hợp phía tổ chức kiểm soát mà không thực hiện kiểm tra chủ động trên hạ tầng nhà cung cấp khi chưa có quyền riêng.
+Discovery targeting vendor-operated infrastructure must follow the owner's terms and approvals. You can review integration configs controlled by the organization without running active tests against vendor infrastructure lacking separate permission.
 
-## 6. Chọn công cụ và cấu hình discovery
+## 6. Selecting tools and configuring discovery
 
-Công cụ nên được chọn theo câu hỏi cần trả lời, dữ liệu được phép truy cập và mức tác động chấp nhận được.
+Tools should be chosen based on questions to answer, authorized data access, and acceptable impact levels.
 
-| Nhu cầu | Nhóm công cụ hoặc nguồn phù hợp | Kiểm soát cần chú ý |
+| Need | Suitable tools or sources | Controls to watch |
 |---|---|---|
-| Tài sản cloud | Cloud asset inventory, API quản trị chỉ đọc, CSPM | Account/region được duyệt, quyền chỉ đọc, giới hạn dữ liệu |
-| Domain và DNS | DNS inventory, certificate management, DNS query tools | Zone/hostname được duyệt, resolver, thời điểm |
-| IP và dịch vụ | IPAM, flow logs, network scanner được cấu hình giới hạn | Allowlist IP, cổng, rate, concurrency, cửa sổ |
-| API | API gateway inventory, service mesh, OpenAPI catalog | Hostname, version, method, endpoint và tài khoản |
-| Danh tính | IAM inventory, IdP reports, access review | Chỉ đọc metadata, không xuất secret |
-| Endpoint và workload | EDR, MDM, Kubernetes API, asset management | Phạm vi tenant/cluster, quyền đọc và dữ liệu cá nhân |
-| Repository và pipeline | Source control API, CI/CD inventory, registry | Repository và tổ chức được duyệt, không lộ secret |
-| SaaS | SSO, procurement, OAuth app inventory | Quyền truy cập dữ liệu và ranh giới nhà cung cấp |
+| Cloud assets | Cloud asset inventory, read-only management APIs, CSPM | Approved accounts/regions, read-only permissions, data limits |
+| Domains and DNS | DNS inventory, certificate management, DNS query tools | Approved zones/hostnames, resolvers, timestamps |
+| IPs and services | IPAM, flow logs, bounded network scanners | IP allowlist, ports, rate, concurrency, window |
+| APIs | API gateway inventory, service mesh, OpenAPI catalog | Hostname, version, method, endpoint, and account |
+| Identities | IAM inventory, IdP reports, access reviews | Read-only metadata, no secret export |
+| Endpoints and workloads | EDR, MDM, Kubernetes API, asset management | Tenant/cluster scope, read permissions, and personal data |
+| Repositories and pipelines | Source control API, CI/CD inventory, registries | Approved repos and orgs, no secret exposure |
+| SaaS | SSO, procurement, OAuth app inventory | Data access permissions and vendor boundaries |
 
-Trước khi chạy công cụ, kiểm tra:
+Before running a tool, verify:
 
-- Tài khoản và quyền được cấp có đúng mục tiêu không.
-- Danh sách mục tiêu có được tải từ nguồn có phiên bản không.
-- Có giới hạn thời gian, tốc độ và số kết nối đồng thời không.
-- Công cụ có tự theo redirect hoặc khám phá mục tiêu liên quan không.
-- Có cơ chế dừng ngay và lưu log khi phát hiện ngoài phạm vi không.
-- Kết quả có chứa dữ liệu nhạy cảm hoặc secret cần được lọc không.
-- Phiên bản công cụ và cấu hình có được ghi lại để tái lập không.
+- Provisioned accounts and permissions match targets.
+- Target lists are loaded from a versioned source.
+- Time, rate, and concurrent connection limits are set.
+- The tool does not automatically follow redirects or discover related targets.
+- Immediate stop and logging mechanisms exist for out-of-scope detection.
+- Results will be filtered for sensitive data or secrets.
+- Tool version and configuration are recorded for reproducibility.
 
-Không bật các tính năng khai thác, kiểm tra mật khẩu, brute force, fuzzing tải cao hoặc kiểm thử từ chối dịch vụ trong một hoạt động discovery cơ bản. Nếu một phương pháp có thể làm thay đổi trạng thái hệ thống hoặc tạo tải đáng kể, cần đánh giá và phê duyệt riêng.
+Do not enable exploitation, password testing, brute force, high-load fuzzing, or denial-of-service checks in basic discovery operations. If a method can alter system state or create significant load, evaluate and approve it separately.
 
-## 7. Kiểm soát lưu lượng và tác động
+## 7. Controlling traffic and impact
 
-Discovery chủ động có thể tạo log, cảnh báo, kết nối và tải. Cần giới hạn hoạt động để tránh làm ảnh hưởng dịch vụ hoặc gây nhầm lẫn với sự cố thật.
+Active discovery can generate logs, alerts, connections, and load. Bound activities to avoid impacting services or causing confusion with real incidents.
 
-### 7.1. Rate limit và concurrency
+### 7.1. Rate limits and concurrency
 
-Xác định tốc độ yêu cầu và số kết nối đồng thời theo khả năng hệ thống và yêu cầu của chủ sở hữu. Bắt đầu với mức thấp trong môi trường thử nghiệm hoặc cửa sổ đã duyệt. Không tự tăng tốc khi công cụ chạy chậm.
+Set request rates and concurrent connections based on system capacity and owner requirements. Start low in test environments or approved windows. Do not unilaterally speed up when tools run slowly.
 
-Các giới hạn cần ghi rõ:
+Limits to specify:
 
-- Yêu cầu mỗi giây hoặc mỗi phút.
-- Số kết nối đồng thời tối đa.
-- Timeout và số lần retry.
-- Tổng thời gian cho mỗi mục tiêu.
-- Giới hạn số lượng endpoint, cổng hoặc bản ghi.
-- Kích thước phản hồi và dung lượng lưu kết quả.
+- Requests per second or per minute.
+- Maximum concurrent connections.
+- Timeouts and retry counts.
+- Total duration per target.
+- Limits on endpoint, port, or record counts.
+- Maximum response size and result storage volume.
 
-Retry tự động có thể làm tăng tải khi dịch vụ đang lỗi. Cấu hình retry có giới hạn và dừng khi xuất hiện lỗi hoặc độ trễ vượt ngưỡng đã thống nhất.
+Automatic retries can amplify load when a service is degraded. Configure bounded retries and stop when errors or latency cross agreed thresholds.
 
-### 7.2. Cửa sổ thực hiện và phối hợp vận hành
+### 7.2. Execution windows and operational coordination
 
-Ghi ngày, giờ, múi giờ, nguồn thực hiện và người giám sát. Thông báo cho đội vận hành khi quy trình yêu cầu để họ nhận diện lưu lượng discovery và theo dõi sức khỏe dịch vụ.
+Record dates, times, timezones, execution sources, and monitors. Notify operations teams when required by process so they recognize discovery traffic and monitor service health.
 
-Nếu kiểm tra nhiều môi trường, tách từng cửa sổ và danh sách mục tiêu. Không dùng cấu hình staging cho production nếu chưa có phê duyệt riêng.
+When testing multiple environments, separate windows and target lists. Do not apply staging configurations to production without separate approval.
 
-### 7.3. Theo dõi sức khỏe dịch vụ
+### 7.3. Monitoring service health
 
-Trong thời gian thực hiện, theo dõi:
+During execution, monitor:
 
-- Tỷ lệ lỗi HTTP hoặc lỗi kết nối.
-- Độ trễ và thời gian phản hồi.
-- CPU, memory và network utilization nếu có quyền truy cập.
-- Số lượng kết nối và hàng đợi.
-- Cảnh báo từ SOC, WAF, IDS/IPS và hệ thống giám sát.
-- Phản hồi từ đầu mối vận hành.
+- HTTP or connection error rates.
+- Latency and response times.
+- CPU, memory, and network utilization if accessible.
+- Connection and queue counts.
+- Alerts from SOC, WAF, IDS/IPS, and monitoring systems.
+- Feedback from operational contacts.
 
-Nếu xuất hiện suy giảm dịch vụ, tăng đột biến lỗi hoặc cảnh báo ngoài dự kiến, dừng hoạt động liên quan và thông báo theo RoE.
+If service degradation, sudden error spikes, or unexpected alerts appear, stop the relevant activity and notify per RoE.
 
-### 7.4. Điều kiện dừng
+### 7.4. Stop conditions
 
-Các điều kiện dừng cần được xác định trước, ví dụ:
+Define stop conditions beforehand, such as:
 
-- Phát hiện request đi tới hostname, IP hoặc tài khoản ngoài allowlist.
-- DNS alias hoặc redirect dẫn tới tài sản chưa được phê duyệt.
-- Tốc độ lỗi, độ trễ hoặc tải vượt ngưỡng đã thống nhất.
-- Công cụ phát sinh hành động ghi hoặc thay đổi trạng thái ngoài kế hoạch.
-- Kết quả trả về chứa dữ liệu thật hoặc secret ngoài nhu cầu.
-- Hết cửa sổ discovery hoặc mất liên lạc với người giám sát.
-- Chủ sở hữu hoặc đội vận hành yêu cầu dừng.
+- Requests detected going to hostnames, IPs, or accounts outside the allowlist.
+- DNS aliases or redirects leading to unapproved assets.
+- Error rates, latency, or load exceeding agreed thresholds.
+- Tools performing unplanned write or state-changing actions.
+- Returned results containing live data or secrets beyond requirements.
+- Discovery window expiring or losing contact with the monitor.
+- Owner or operations team requesting a stop.
 
-Khi dừng, ngừng các tác vụ liên quan, lưu trạng thái và log tối thiểu, thông báo cho đầu mối và chỉ tiếp tục sau khi điều kiện được xử lý và quyền thực hiện được xác nhận lại.
+When stopping, halt related tasks, save minimal status and logs, notify contacts, and resume only after conditions are addressed and authorization is reconfirmed.
 
-## 8. Xác minh và chuẩn hóa kết quả
+## 8. Verifying and normalizing results
 
-Kết quả từ discovery thường có nhiễu. Một hostname có thể xuất hiện ở nhiều nguồn; một IP có thể được dùng chung; một dịch vụ có thể thay đổi địa chỉ; một tài nguyên cloud có thể có nhiều tên hiển thị.
+Discovery results are often noisy. A hostname may appear in multiple sources; an IP may be shared; a service may change addresses; a cloud resource may have multiple display names.
 
-### 8.1. Chuẩn hóa định danh
+### 8.1. Identifier normalization
 
-Ưu tiên định danh ổn định:
+Prefer stable identifiers:
 
-- Cloud resource: provider, account, region và resource ID.
-- Hostname: FQDN chuẩn hóa, DNS zone và thời điểm phân giải.
-- IP: địa chỉ, nguồn cấp phát và thời gian quan sát.
-- API: hostname, version, method, path và environment.
-- Identity: immutable principal ID, issuer và tenant.
-- Repository: tổ chức, repository ID và URL chuẩn.
-- Workload: cluster, namespace, workload ID và image digest.
+- Cloud resource: provider, account, region, and resource ID.
+- Hostname: normalized FQDN, DNS zone, and resolution timestamp.
+- IP: address, allocation source, and observation timestamp.
+- API: hostname, version, method, path, and environment.
+- Identity: immutable principal ID, issuer, and tenant.
+- Repository: organization, repository ID, and canonical URL.
+- Workload: cluster, namespace, workload ID, and image digest.
 
-Giữ lại giá trị gốc cùng giá trị chuẩn hóa để có thể truy ngược nguồn. Không gộp hai tài sản chỉ vì tên giống nhau.
+Keep raw values alongside normalized values to allow tracing back to sources. Do not merge two assets solely because their names look similar.
 
-### 8.2. Đối chiếu nguồn
+### 8.2. Cross-source reconciliation
 
-Kết hợp ít nhất hai nguồn phù hợp khi xác minh tài sản quan trọng. Ví dụ, đối chiếu cloud inventory với IaC; DNS với service catalog; API gateway với repository; IAM với workload manifest.
+Combine at least two appropriate sources when verifying critical assets. For example, reconcile cloud inventory against IaC; DNS against service catalog; API gateway against repository; IAM against workload manifests.
 
-Ghi rõ nguồn xác nhận, nguồn mâu thuẫn, thời điểm và phạm vi bao phủ. Nếu CMDB ghi một máy chủ đã retired nhưng EDR và cloud inventory cho thấy nó vẫn hoạt động, giữ trạng thái cần xác minh và chuyển cho Owner.
+Clearly document confirming sources, conflicting sources, timestamps, and coverage scope. If the CMDB marks a server retired while EDR and cloud inventory show it remains active, keep it in needs-verification status and route to the Owner.
 
-### 8.3. Xác định chủ sở hữu và trạng thái
+### 8.3. Determining owners and statuses
 
-Mỗi tài sản cần có Owner hoặc nhóm chịu trách nhiệm điều tra. Trạng thái có thể gồm:
+Every asset needs an Owner or team responsible for investigation. Statuses may include:
 
-- Confirmed: đã xác minh danh tính và quyền sở hữu.
-- Candidate: có chủ sở hữu dự kiến nhưng chưa xác nhận.
-- Unknown: chưa xác định được.
-- Orphaned: từng có Owner nhưng hiện không có đầu mối.
-- Third-party: do nhà cung cấp vận hành, có Owner nội bộ quản lý quan hệ.
-- Out of scope: đã xác định không thuộc phạm vi discovery này.
-- False positive: dấu hiệu không phải tài sản độc lập theo tiêu chí đã xác minh.
+- Confirmed: identity and ownership verified.
+- Candidate: prospective owner exists, not yet confirmed.
+- Unknown: not yet determined.
+- Orphaned: previously had an Owner, currently lacks a point of contact.
+- Third-party: vendor-operated, with an internal Owner managing the relationship.
+- Out of scope: determined outside this discovery scope.
+- False positive: indicator is not an independent asset per verified criteria.
 
-Trạng thái scope và trạng thái inventory nên được ghi riêng. Một tài sản có thể hợp lệ trong inventory nhưng nằm ngoài scope của hoạt động discovery hiện tại.
+Track scope status and inventory status separately. An asset may be valid in the inventory yet fall outside the scope of the current discovery activity.
 
-### 8.4. Ghi nhận độ tin cậy
+### 8.4. Recording confidence
 
-Đánh giá độ tin cậy dựa trên nguồn có thẩm quyền, tính mới, định danh cụ thể và sự nhất quán. Không xem nhiều dashboard dùng cùng một API là nhiều nguồn độc lập.
+Assess confidence based on authoritative source, freshness, specific identifiers, and consistency. Do not count multiple dashboards reading the same API as independent sources.
 
-Nếu bằng chứng mâu thuẫn, lưu cả hai kết quả và giao người điều tra tiếp. Tránh tự chọn kết quả thuận tiện để đóng phát hiện.
+If evidence conflicts, save both results and assign someone to investigate further. Avoid cherry-picking the convenient result to close a finding.
 
-## 9. Ghi nhận phát hiện và bằng chứng
+## 9. Recording findings and evidence
 
-Một bản ghi discovery cần đủ thông tin để tái hiện kết quả và giao việc cho đúng nhóm. Nên bao gồm:
+A discovery record needs enough detail to reproduce results and route tasks to the right team. It should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Discovery run ID | Mã duy nhất của lần chạy |
-| Scope version | Phiên bản phạm vi và thời hạn hiệu lực |
-| Target identifier | Hostname, IP, resource ID, API hoặc principal |
-| Asset type | Loại tài sản |
-| Source | Nguồn thụ động hoặc công cụ chủ động |
-| Method | Loại truy vấn hoặc phương pháp thu thập |
-| Timestamp | Thời điểm, múi giờ và thời gian hoàn tất |
-| Source identity | Máy, IP, tài khoản hoặc role thực hiện |
-| Environment | Production, staging, development hoặc sandbox |
-| Result | Dữ liệu quan sát được và trạng thái |
-| Evidence reference | Vị trí log hoặc artifact được kiểm soát |
-| Confidence | Độ tin cậy và lý do |
-| Owner | Asset Owner hoặc nhóm đang xác minh |
-| Scope status | In scope, out of scope, conditional hoặc unknown |
-| Next action | Register, verify, monitor, restrict hoặc escalate |
+| Discovery run ID | Unique run identifier |
+| Scope version | Scope version and effective timeframe |
+| Target identifier | Hostname, IP, resource ID, API, or principal |
+| Asset type | Asset type |
+| Source | Passive source or active tool |
+| Method | Query type or collection method |
+| Timestamp | Timestamp, timezone, and completion time |
+| Source identity | Executing host, IP, account, or role |
+| Environment | Production, staging, development, or sandbox |
+| Result | Observed data and status |
+| Evidence reference | Controlled location of logs or artifacts |
+| Confidence | Confidence level and rationale |
+| Owner | Asset Owner or verifying team |
+| Scope status | In scope, out of scope, conditional, or unknown |
+| Next action | Register, verify, monitor, restrict, or escalate |
 
-Bằng chứng nên tối thiểu và có thể truy vết. Lưu thời điểm, mục tiêu, loại yêu cầu, mã phản hồi và tham chiếu log khi đủ để chứng minh. Che hoặc loại bỏ token, cookie, password, private key, dữ liệu cá nhân và nội dung dữ liệu nghiệp vụ không cần thiết.
+Evidence should be minimal and traceable. Store timestamps, targets, request types, response codes, and log references when sufficient to prove facts. Mask or strip tokens, cookies, passwords, private keys, personal data, and unnecessary business data payloads.
 
-Không đưa toàn bộ response hoặc bản dump dữ liệu vào inventory nếu metadata là đủ. Quy định nơi lưu, quyền truy cập và thời hạn lưu bằng chứng theo chính sách của tổ chức.
+Do not place full responses or data dumps into the inventory when metadata suffices. Define storage locations, access permissions, and retention periods per organizational policy.
 
-## 10. Ví dụ: discovery có kiểm soát cho môi trường staging
+## 10. Example: controlled discovery for a staging environment
 
-Một nhóm bảo mật cần cập nhật inventory của một ứng dụng staging gồm hai hostname, một API gateway và một subnet thử nghiệm. Chủ sở hữu đã phê duyệt discovery trong một cửa sổ cụ thể, chỉ cho phép truy vấn DNS, kiểm tra TCP connect trên danh sách cổng đã thống nhất và gửi HTTP GET tới endpoint health.
+A security team needs to update the inventory of a staging application comprising two hostnames, an API gateway, and a test subnet. The owner approved discovery within a specific window, permitting only DNS queries, TCP connect checks on an agreed port list, and HTTP GET to the health endpoint.
 
-Kế hoạch có thể được ghi như sau:
+The plan can be documented as:
 
-| Thành phần | Giới hạn đã duyệt |
+| Component | Approved limits |
 |---|---|
-| Mục tiêu | Cập nhật hostname, dịch vụ và API health trong staging |
-| Domain | Hai hostname đầy đủ được ghi trong allowlist |
-| Mạng | Một subnet staging cụ thể, có danh sách IP loại trừ |
-| API | Một endpoint GET health đã xác minh |
-| Nguồn | VPN và IP máy discovery đã đăng ký |
-| Tài khoản | Role đọc metadata, không có quyền ghi |
-| Phương pháp | DNS query, TCP connect giới hạn và HTTP GET |
-| Tốc độ | Thấp, một kết nối đồng thời |
-| Thời gian | Cửa sổ đã ghi trong phê duyệt, theo múi giờ địa phương |
-| Ngoài phạm vi | Production, hạ tầng đối tác, kiểm thử tải và khai thác |
-| Điều kiện dừng | Redirect ngoài scope, lỗi dịch vụ tăng hoặc phát hiện dữ liệu thật |
+| Objective | Update hostnames, services, and API health in staging |
+| Domains | Two full hostnames listed in the allowlist |
+| Network | One specific staging subnet, with an excluded IP list |
+| API | One verified GET health endpoint |
+| Source | Registered discovery host VPN and IP |
+| Account | Metadata-reading role, no write permissions |
+| Methods | DNS queries, bounded TCP connect, and HTTP GET |
+| Rate | Low, one concurrent connection |
+| Timing | Window recorded in approval, local timezone |
+| Out of scope | Production, partner infrastructure, load testing, and exploitation |
+| Stop conditions | Out-of-scope redirect, rising service errors, or discovery of live data |
 
-Quy trình thực hiện:
+Execution workflow:
 
-1. Tải phiên bản allowlist và denylist đã được phê duyệt.
-2. Kiểm tra nguồn thực hiện, tài khoản, thời gian và cấu hình giới hạn.
-3. Thu thập DNS và cloud metadata thụ động trước để có danh sách đối chiếu.
-4. Chạy truy vấn chủ động theo từng nhóm mục tiêu đã duyệt.
-5. Theo dõi lỗi và sức khỏe dịch vụ trong suốt cửa sổ.
-6. Chuẩn hóa kết quả, loại trùng và đối chiếu service catalog.
-7. Gán các hostname hoặc dịch vụ mới cho Owner xác minh.
-8. Lưu run ID, cấu hình, log và ngoại lệ.
-9. Dừng công cụ, xác nhận không còn tác vụ chạy và cập nhật inventory.
+1. Load the approved version of allowlist and denylist.
+2. Verify execution source, account, timeframe, and limit settings.
+3. Collect passive DNS and cloud metadata first to build a reference list.
+4. Run active queries across approved target groups.
+5. Monitor errors and service health throughout the window.
+6. Normalize results, deduplicate, and reconcile against the service catalog.
+7. Assign new hostnames or services to Owners for verification.
+8. Save run ID, configuration, logs, and exceptions.
+9. Stop tools, confirm no lingering jobs remain, and update the inventory.
 
-Nếu hostname trả về redirect tới một miền do nhà cung cấp vận hành, nhóm không tiếp tục kiểm tra miền đó. Ghi nhận quan hệ redirect, lưu bằng chứng và hỏi chủ sở hữu liệu có cần phê duyệt riêng. Nếu endpoint health trả về nội dung chứa dữ liệu nhạy cảm ngoài dự kiến, dừng yêu cầu liên quan và báo đầu mối theo RoE.
+If a hostname returns a redirect to a vendor-operated domain, the team does not continue inspecting that domain. Record the redirect relationship, save evidence, and ask the owner whether separate approval is needed. If the health endpoint returns unexpected sensitive data, stop related requests and notify contacts per RoE.
 
-## 11. Mẫu kế hoạch discovery
+## 11. Discovery plan template
 
-Mẫu dưới đây giúp chuẩn hóa thông tin trước khi chạy. Các giá trị chỉ minh họa; kế hoạch thực tế phải khớp văn bản ủy quyền đang có hiệu lực.
+The template below standardizes details before execution. Values are illustrative only; actual plans must match the active authorization document.
 
-### 11.1. Bản mô tả
+### 11.1. Description
 
-| Trường | Nội dung cần điền |
+| Field | Content to fill |
 |---|---|
-| Run ID | Mã hoạt động |
-| Mục tiêu | Câu hỏi discovery cần trả lời |
-| Scope reference | Mã và phiên bản phê duyệt |
-| Owner phê duyệt | Người có thẩm quyền và đầu mối vận hành |
-| In-scope targets | Danh sách hostname, IP, account, resource hoặc endpoint |
-| Exclusions | Mục tiêu bị loại trừ |
-| Sources | Cloud, DNS, CMDB, IAM, log hoặc công cụ |
+| Run ID | Activity identifier |
+| Objective | Discovery question to answer |
+| Scope reference | Approval ID and version |
+| Approving owner | Authorized approver and operational contact |
+| In-scope targets | List of hostnames, IPs, accounts, resources, or endpoints |
+| Exclusions | Excluded targets |
+| Sources | Cloud, DNS, CMDB, IAM, logs, or tools |
 | Methods | Passive, DNS query, TCP connect, HTTP metadata... |
-| Source identity | IP, VPN, tài khoản và role |
-| Limits | Rate, concurrency, timeout, retry và kích thước dữ liệu |
-| Schedule | Ngày, giờ, múi giờ và thời hạn |
-| Stop conditions | Ngưỡng lỗi, redirect, ngoài scope và yêu cầu dừng |
-| Evidence | Log, metadata, tham chiếu và thời hạn lưu |
-| Owner assignment | Nhóm tiếp nhận tài sản mới |
-| Approval status | Người phê duyệt, thời điểm và trạng thái |
+| Source identity | IP, VPN, account, and role |
+| Limits | Rate, concurrency, timeout, retries, and data size |
+| Schedule | Date, time, timezone, and duration |
+| Stop conditions | Error thresholds, redirects, out-of-scope triggers, and stop requests |
+| Evidence | Logs, metadata, references, and retention period |
+| Owner assignment | Intake team for new assets |
+| Approval status | Approver, timestamp, and status |
 
-### 11.2. Bản ghi YAML minh họa
+### 11.2. Illustrative YAML record
 
 ~~~yaml
 discovery_run:
@@ -512,92 +512,92 @@ discovery_run:
     unresolved_findings: 0
 ~~~
 
-Ví dụ này không thay thế văn bản ủy quyền. Dải mạng, hostname, tài khoản, phương pháp và thời gian phải được thay bằng giá trị đã xác minh. Đặc biệt, không suy ra rằng một dải CIDR được phép chỉ vì một phần của nó xuất hiện trong tài liệu kiến trúc.
+This example does not replace an authorization document. Network ranges, hostnames, accounts, methods, and timing must be replaced with verified values. Specifically, do not infer that a CIDR range is authorized merely because part of it appears in architecture documentation.
 
-## 12. Duy trì inventory qua các vòng discovery
+## 12. Maintaining the inventory across discovery cycles
 
-Một lần discovery chỉ phản ánh trạng thái tại thời điểm thu thập. Cần duy trì lịch chạy phù hợp với mức thay đổi và mức quan trọng của từng tài sản.
+A single discovery run reflects state only at collection time. Maintain a cadence matched to each asset's rate of change and criticality.
 
-Có thể tổ chức theo nhịp:
+It can be organized by rhythm:
 
-- Khi tạo mới: cập nhật inventory từ pipeline, cloud API hoặc service catalog.
-- Khi thay đổi: chạy đối chiếu sau thay đổi domain, endpoint, role, network hoặc workload.
-- Theo lịch: rà soát định kỳ các lớp tài sản có tốc độ thay đổi cao.
-- Sau sự cố: kiểm tra lại phạm vi liên quan theo phê duyệt của hoạt động ứng phó.
-- Trước khi ngừng dịch vụ: discovery và đối chiếu phụ thuộc để tránh bỏ sót endpoint, danh tính hoặc bản sao dữ liệu.
+- On creation: update inventory from pipelines, cloud APIs, or service catalogs.
+- On change: run reconciliation after changes to domains, endpoints, roles, networks, or workloads.
+- Scheduled: periodically review high-churn asset layers.
+- Post-incident: re-inspect affected scope under response approvals.
+- Before service retirement: run discovery and dependency reconciliation to avoid missing endpoints, identities, or data copies.
 
-Nên lưu snapshot hoặc phiên bản inventory theo thời điểm. So sánh hai lần chạy để tìm:
+Store time-stamped snapshots or versions of the inventory. Compare two runs to find:
 
-- Tài sản mới xuất hiện.
-- Tài sản biến mất hoặc không còn phản hồi.
-- Endpoint hoặc cổng mới.
-- Thay đổi Owner, tag, role hoặc policy.
-- Thay đổi DNS, chứng thư và đích kết nối.
-- Repository, image hoặc pipeline mới được triển khai.
-- Tài sản chưa xác minh tồn tại quá thời hạn.
+- Newly appearing assets.
+- Disappearing or unresponsive assets.
+- New endpoints or ports.
+- Changes to Owners, tags, roles, or policies.
+- Changes to DNS, certificates, and connection targets.
+- Newly deployed repositories, images, or pipelines.
+- Unverified assets persisting past deadlines.
 
-Tài sản biến mất khỏi một nguồn không có nghĩa đã được decommission. Có thể công cụ ngừng thu thập, agent bị mất kết nối hoặc tài nguyên chuyển sang tài khoản khác. Chỉ cập nhật trạng thái retired khi có bằng chứng và xác nhận phù hợp.
+An asset disappearing from one source does not mean it was decommissioned. The collector may have stopped, an agent lost connectivity, or the resource moved to another account. Update status to retired only with supporting evidence and confirmation.
 
-## 13. Chỉ số đánh giá chất lượng discovery
+## 13. Metrics for evaluating discovery quality
 
-Các chỉ số cần phản ánh độ bao phủ, chất lượng dữ liệu và mức tuân thủ phạm vi, không chỉ số lượng tài sản phát hiện.
+Metrics must reflect coverage, data quality, and scope compliance, not merely the count of discovered assets.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Asset source coverage | Tỷ lệ nguồn tài sản quan trọng đã được kết nối và đồng bộ |
-| Scope compliance | Tỷ lệ request hoặc mục tiêu discovery khớp phạm vi đã duyệt |
-| Inventory reconciliation rate | Tỷ lệ kết quả đã được đối chiếu với inventory |
-| Owner assignment rate | Tỷ lệ tài sản mới có Owner hoặc nhóm tiếp nhận |
-| Unknown asset age | Thời gian tài sản chưa xác minh còn tồn tại |
-| Duplicate rate | Tỷ lệ bản ghi trùng lặp sau chuẩn hóa |
-| False-positive rate | Tỷ lệ dấu hiệu được xác minh là false positive |
-| Discovery freshness | Thời gian từ lần thu thập gần nhất tới hiện tại |
-| Service impact events | Số sự kiện ảnh hưởng dịch vụ trong discovery |
-| Evidence completeness | Tỷ lệ bản ghi có nguồn, thời điểm, phương pháp và bằng chứng |
+| Asset source coverage | Percentage of critical asset sources connected and synced |
+| Scope compliance | Percentage of discovery requests or targets matching approved scope |
+| Inventory reconciliation rate | Percentage of results reconciled with inventory |
+| Owner assignment rate | Percentage of new assets with an Owner or intake team |
+| Unknown asset age | Duration unverified assets remain unresolved |
+| Duplicate rate | Percentage of duplicate records remaining after normalization |
+| False-positive rate | Percentage of signals verified as false positives |
+| Discovery freshness | Time elapsed from last collection to present |
+| Service impact events | Count of service impact incidents during discovery |
+| Evidence completeness | Percentage of records containing source, timestamp, method, and evidence |
 
-Cần định nghĩa cách tính, mẫu số và cửa sổ thời gian. Ví dụ, Scope compliance có thể đo số request chủ động nằm trong allowlist chia cho tổng request chủ động; với discovery thụ động, đo phạm vi account, zone hoặc nguồn được truy cập so với danh sách đã duyệt.
+Define calculation formulas, denominators, and time windows. For example, Scope compliance can measure active requests within the allowlist divided by total active requests; for passive discovery, measure accounts, zones, or sources accessed versus approved lists.
 
-Nếu một vòng discovery không phát hiện tài sản mới, điều đó không tự chứng minh inventory đầy đủ. Hãy kiểm tra phạm vi nguồn, trạng thái collector, lỗi xác thực, độ mới dữ liệu và tỷ lệ tài sản được đối chiếu.
+If a discovery cycle finds no new assets, that does not automatically prove the inventory is complete. Check source coverage, collector health, authentication errors, data freshness, and reconciliation rates.
 
-## 14. Sai lầm thường gặp
+## 14. Common pitfalls
 
-**Chạy công cụ trước khi chuẩn hóa scope.** Một danh sách hostname hoặc CIDR không rõ chủ sở hữu có thể khiến truy vấn đi tới tài sản ngoài phạm vi. Chuyển phê duyệt thành allowlist cụ thể trước khi chạy.
+**Running tools before normalizing scope.** A list of hostnames or CIDRs without clear owners can send queries to out-of-scope assets. Convert approvals into explicit allowlists before running.
 
-**Dùng discovery chủ động cho mọi mục tiêu.** Nhiều câu hỏi có thể được trả lời bằng cloud inventory, DNS, CMDB hoặc log. Chọn phương pháp ít tác động đáp ứng được mục tiêu.
+**Using active discovery for every objective.** Many questions can be answered via cloud inventory, DNS, CMDB, or logs. Choose the lowest-impact method that meets the objective.
 
-**Quét quá rộng hoặc quá nhanh.** Tốc độ cao, nhiều kết nối đồng thời và retry không giới hạn có thể tạo tải hoặc cảnh báo. Thiết lập giới hạn và theo dõi sức khỏe dịch vụ.
+**Scanning too broadly or too fast.** High rates, high concurrency, and unbounded retries can create load or alerts. Set limits and monitor service health.
 
-**Tự động theo redirect và alias.** Một hostname trong scope có thể dẫn tới CDN hoặc nhà cung cấp. Ghi nhận quan hệ và xác minh quyền trước khi mở rộng.
+**Automatically following redirects and aliases.** An in-scope hostname may lead to a CDN or provider. Record relationships and verify authorization before expanding.
 
-**Nhầm kết quả kỹ thuật với quyền sở hữu.** IP phản hồi hoặc cổng mở không chứng minh tài sản thuộc tổ chức. Đối chiếu account, DNS, IPAM và chủ sở hữu.
+**Confusing technical results with ownership.** A responding IP or open port does not prove the organization owns the asset. Reconcile accounts, DNS, IPAM, and owners.
 
-**Lưu toàn bộ dữ liệu phản hồi.** Response có thể chứa token, cookie hoặc dữ liệu cá nhân. Chỉ lưu metadata và bằng chứng tối thiểu, che dữ liệu nhạy cảm.
+**Storing full response payloads.** Responses may contain tokens, cookies, or personal data. Store only metadata and minimal evidence, masking sensitive data.
 
-**Coi tài sản không phản hồi là đã ngừng.** Firewall, routing, thời điểm và giới hạn công cụ có thể làm kết quả không đầy đủ. Ghi trạng thái không xác định và xác minh bằng nguồn khác.
+**Treating unresponsive assets as retired.** Firewalls, routing, timing, and tool limits can make results incomplete. Record unknown status and verify via other sources.
 
-**Không lưu cấu hình và phiên bản công cụ.** Nếu không có run ID, scope version và cấu hình, nhóm khó tái hiện hoặc giải thích kết quả. Ghi lại thông tin thực thi cần thiết.
+**Omitting tool configurations and versions.** Without run ID, scope version, and configuration, teams struggle to reproduce or explain results. Record necessary execution metadata.
 
-**Không cập nhật inventory sau discovery.** Kết quả nằm trong báo cáo riêng sẽ nhanh chóng lỗi thời. Đưa tài sản, Owner, quan hệ và trạng thái vào nguồn inventory chính thức.
+**Failing to update inventory after discovery.** Results left in isolated reports quickly go stale. Feed assets, Owners, relationships, and statuses into official inventory systems.
 
-## 15. Quy trình vận hành có thể áp dụng
+## 15. Applicable operational workflow
 
-Một vòng discovery có kiểm soát có thể thực hiện theo trình tự:
+A controlled discovery cycle can follow this sequence:
 
-1. Xác định mục tiêu và câu hỏi cần trả lời.
-2. Đọc văn bản ủy quyền và xác nhận phạm vi, thời hạn, hành động được phép.
-3. Lập allowlist, denylist và danh sách mục tiêu cần xác minh.
-4. Chọn nguồn thụ động trước; chỉ bổ sung phương pháp chủ động khi cần và đã được duyệt.
-5. Xác định nguồn thực hiện, tài khoản, công cụ, phiên bản và cấu hình.
-6. Đặt rate limit, concurrency, timeout, retry, cửa sổ và điều kiện dừng.
-7. Thông báo và phối hợp với chủ sở hữu cùng đội vận hành theo RoE.
-8. Chạy discovery theo từng nhóm mục tiêu, theo dõi sức khỏe và lưu log.
-9. Chuẩn hóa, đối chiếu, loại trùng và đánh giá độ tin cậy.
-10. Gán Owner, trạng thái, mức ưu tiên và người xử lý cho tài sản mới.
-11. Xác minh ngoại lệ, dừng tác vụ và lưu bằng chứng kết thúc.
-12. Cập nhật inventory, báo cáo mức bao phủ và lên lịch rà soát tiếp theo.
+1. Define objectives and questions to answer.
+2. Read the authorization document and confirm scope, timeframe, and permitted actions.
+3. Build allowlists, denylists, and target verification lists.
+4. Select passive sources first; add active methods only when needed and approved.
+5. Identify execution sources, accounts, tools, versions, and configurations.
+6. Set rate limits, concurrency, timeouts, retries, windows, and stop conditions.
+7. Notify and coordinate with owners and operations teams per RoE.
+8. Run discovery in target batches, monitor health, and retain logs.
+9. Normalize, reconcile, deduplicate, and assess confidence.
+10. Assign Owners, statuses, priorities, and assignees for new assets.
+11. Verify exceptions, halt jobs, and store closure evidence.
+12. Update inventory, report coverage, and schedule the next review.
 
-Kết quả tối thiểu nên gồm kế hoạch discovery đã duyệt, phiên bản scope, danh sách mục tiêu, cấu hình công cụ, log thực thi, danh sách tài sản mới và thay đổi, các phát hiện chưa xác minh, Owner tiếp nhận và bằng chứng xác nhận. Các đầu ra này giúp tổ chức tái lập hoạt động, đánh giá mức bao phủ và theo dõi thay đổi của bề mặt tấn công.
+Minimum outputs should include the approved discovery plan, scope version, target list, tool configs, execution logs, lists of new and changed assets, unverified findings, intake Owners, and verification evidence. These outputs enable the organization to reproduce operations, assess coverage, and monitor attack surface changes.
 
-## Kết luận
+## Conclusion
 
-Discovery trong phạm vi cho phép giúp tổ chức nhận diện tài sản và điểm truy cập bằng một quy trình có mục tiêu, giới hạn và bằng chứng rõ ràng. Hãy bắt đầu từ văn bản ủy quyền, xác định chính xác mục tiêu và nguồn thực hiện, ưu tiên dữ liệu thụ động, giới hạn mọi truy vấn chủ động, theo dõi tác động và dừng khi vượt ranh giới. Sau khi thu thập, cần chuẩn hóa định danh, đối chiếu nhiều nguồn, gán Owner và cập nhật inventory. Khi discovery được gắn với quy trình thay đổi và rà soát định kỳ, tổ chức có thể phát hiện tài sản mới sớm hơn, giảm khoảng trống inventory và kiểm soát bề mặt tấn công một cách nhất quán.
+Discovery within authorized scope helps organizations identify assets and access points through a process with clear objectives, limits, and evidence. Start from the authorization document, precisely define targets and execution sources, prioritize passive data, bound all active queries, monitor impact, and stop when crossing boundaries. After collection, normalize identifiers, corroborate multiple sources, assign Owners, and update the inventory. When discovery is integrated with change management and periodic reviews, organizations can detect new assets earlier, close inventory gaps, and govern the attack surface consistently.

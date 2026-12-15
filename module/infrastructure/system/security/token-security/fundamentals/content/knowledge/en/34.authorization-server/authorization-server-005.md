@@ -1,94 +1,94 @@
-# Token endpoint trong OAuth 2.0 / OpenID Connect
+# Token Endpoint in OAuth 2.0 / OpenID Connect
 
-## 1. Token endpoint là gì và nằm ở đâu trong mô hình tin cậy?
+## 1. What Is the Token Endpoint and Where Does It Sit in the Trust Model?
 
-Trong OAuth 2.0, **token endpoint** là endpoint của **Authorization Server** mà client gửi yêu cầu để **nhận access token**, và khi được phép, nhận **refresh token**. Tùy grant type và hỗ trợ OpenID Connect (OIDC), phản hồi có thể chứa thêm **ID token**. Endpoint này là nơi Authorization Server kiểm tra quyền của client và tính hợp lệ của grant, quyết định scope, thời hạn, đối tượng nhận token, rồi phát hành credential để client truy cập Resource Server.
+In OAuth 2.0, the **token endpoint** is the **Authorization Server** endpoint to which a client sends requests to **obtain an access token**, and when permitted, a **refresh token**. Depending on the grant type and OpenID Connect (OIDC) support, the response may also contain an **ID token**. This endpoint is where the Authorization Server verifies the client's authority and the validity of the grant, determines scope, lifetime, and token recipient, and issues credentials for the client to access a Resource Server.
 
-Ví dụ URL trong một triển khai Spring Authorization Server:
+Example URL in a Spring Authorization Server deployment:
 
 ```text
 POST https://auth.example.com/oauth2/token
 ```
 
-Đường dẫn `/oauth2/token` là giá trị mặc định thường gặp của **Spring Authorization Server**, không phải đường dẫn bắt buộc của mọi nhà cung cấp OAuth/OIDC. Client phải đọc cấu hình của nhà cung cấp, chẳng hạn trường `token_endpoint` trong metadata, hoặc dùng endpoint được đăng ký rõ ràng.
+The `/oauth2/token` path is a common default in **Spring Authorization Server**, not a mandatory path across all OAuth/OIDC providers. Clients must read the provider's configuration, such as the `token_endpoint` field in metadata, or use an explicitly registered endpoint.
 
-Trong module **`SECURITY_TOKEN_SECURITY_FUNDAMENTALS`**, cần nhìn token endpoint qua toàn bộ vòng đời token: **cấp phát → kiểm tra claims/scope/audience → sử dụng ở Resource Server → hết hạn/làm mới → thu hồi hoặc vô hiệu hóa → phát hiện token bị đánh cắp/phát lại**. Token endpoint đảm nhiệm phần cấp phát và làm mới; nó liên kết với các thành phần khác để thực thi các quyết định bảo mật trong cả vòng đời.
+Within the **`SECURITY_TOKEN_SECURITY_FUNDAMENTALS`** module, the token endpoint should be viewed across the entire token lifecycle: **issuance → validating claims/scope/audience → use at the Resource Server → expiration/renewal → revocation or invalidation → detecting token theft/replay**. The token endpoint handles issuance and renewal; it connects with other components to enforce security decisions throughout the lifecycle.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Mô tả đúng vai trò của token endpoint so với authorization, introspection, revocation và Resource Server.
-2. Xây dựng và đọc request/response token theo `application/x-www-form-urlencoded` và JSON.
-3. Giải thích các grant type `authorization_code`, `client_credentials`, `refresh_token` và vai trò của PKCE.
-4. Phân biệt access token, refresh token, ID token, JWT và opaque token; hiểu scope, audience, issuer và claims.
-5. Cấu hình token endpoint cơ bản bằng Spring Authorization Server và chỉ ra các bước kiểm tra/giới hạn cần có.
-6. Phân tích lỗi, token replay, rò rỉ credential và những trường hợp không được cấp token.
+1. Accurately describe the role of the token endpoint compared to authorization, introspection, revocation, and the Resource Server.
+2. Construct and parse token requests/responses using `application/x-www-form-urlencoded` and JSON.
+3. Explain the `authorization_code`, `client_credentials`, and `refresh_token` grant types and the role of PKCE.
+4. Distinguish access tokens, refresh tokens, ID tokens, JWTs, and opaque tokens; understand scope, audience, issuer, and claims.
+5. Configure a basic token endpoint using Spring Authorization Server and identify the required checks and constraints.
+6. Analyze errors, token replay, credential leakage, and scenarios where tokens must not be issued.
 
-## 2. Authorization Server, client và Resource Server trao đổi với nhau như thế nào?
+## 2. How Do the Authorization Server, Client, and Resource Server Interact?
 
-Các vai trò cần phân biệt:
+Roles to distinguish:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **Resource Owner** | Chủ thể có quyền cho phép truy cập tài nguyên; thường là người dùng. | Người dùng cấp quyền cho ứng dụng đọc đơn hàng. |
-| **Client** | Ứng dụng xin quyền và sử dụng access token. | Ứng dụng web, ứng dụng di động, backend job. |
-| **Authorization Server** | Xác thực/chấp thuận grant, quản lý client, phát hành và kiểm soát token. | `https://auth.example.com`. |
-| **Resource Server** | Kiểm tra access token và áp dụng phân quyền để bảo vệ API. | `https://api.example.com`. |
+| **Resource Owner** | Entity with authority to grant access to resources; usually a user. | A user granting an application permission to read orders. |
+| **Client** | Application requesting authorization and using access tokens. | Web app, mobile app, backend job. |
+| **Authorization Server** | Authenticates/approves grants, manages clients, issues and controls tokens. | `https://auth.example.com`. |
+| **Resource Server** | Validates access tokens and enforces authorization to protect APIs. | `https://api.example.com`. |
 
-Các endpoint thường gặp:
+Common endpoints:
 
-| Endpoint | Nhiệm vụ | Khác biệt với token endpoint |
+| Endpoint | Purpose | Difference from the Token Endpoint |
 | --- | --- | --- |
-| `/oauth2/authorize` | Tạo authorization request, tương tác với người dùng và phát hành authorization code khi được phép. | Không phải nơi client trực tiếp đổi code lấy access token. |
-| `/oauth2/token` | Xử lý grant, xác thực client khi cần, phát hành access token/refresh token/ID token tương ứng. | Chủ đề trọng tâm của bài. |
-| `/oauth2/introspect` | Cho bên được phép kiểm tra trạng thái và thuộc tính của token. | Không phải endpoint làm mới token. |
-| `/oauth2/revoke` | Nhận yêu cầu thu hồi token theo chính sách. | Thu hồi khác với refresh. |
-| `/oauth2/jwks` | Công bố khóa công khai để bên xác minh JWT kiểm tra chữ ký. | Không phát hành token và không chứa khóa bí mật. |
-| OIDC Discovery / OAuth metadata | Công bố địa chỉ endpoint, phương thức client authentication, khả năng hỗ trợ, v.v. | Cho client tìm `token_endpoint` chính xác. |
+| `/oauth2/authorize` | Creates authorization requests, interacts with the user, and issues an authorization code when permitted. | Not where the client directly exchanges a code for an access token. |
+| `/oauth2/token` | Processes grants, authenticates the client when required, and issues corresponding access/refresh/ID tokens. | Central topic of this lesson. |
+| `/oauth2/introspect` | Allows authorized callers to check token status and attributes. | Not a token refresh endpoint. |
+| `/oauth2/revoke` | Receives requests to revoke tokens per policy. | Revocation is distinct from refreshing. |
+| `/oauth2/jwks` | Publishes public keys for JWT verifiers to check signatures. | Does not issue tokens and contains no private keys. |
+| OIDC Discovery / OAuth metadata | Publishes endpoint URLs, client authentication methods, supported capabilities, etc. | Enables clients to locate the exact `token_endpoint`. |
 
-Tên đường dẫn trong bảng minh họa một cấu hình thông dụng; không nên ghép đường dẫn bằng suy đoán khi tích hợp với nhà cung cấp khác.
+The paths in the table illustrate a common configuration; never guess paths by string concatenation when integrating with another provider.
 
-### Luồng Authorization Code + PKCE
+### Authorization Code + PKCE Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Trình duyệt
+    participant U as Browser
     participant C as OAuth/OIDC Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    U->>C: Bắt đầu đăng nhập
-    C->>C: Sinh code_verifier, code_challenge và state
-    C-->>U: Chuyển hướng đến authorization endpoint
+    U->>C: Start login
+    C->>C: Generate code_verifier, code_challenge, and state
+    C-->>U: Redirect to authorization endpoint
     U->>AS: /authorize + client_id + redirect_uri + code_challenge
-    AS->>AS: Xác thực user, xử lý đồng ý và grant
-    AS-->>U: Redirect đến client với code và state
+    AS->>AS: Authenticate user, handle consent and grant
+    AS-->>U: Redirect to client with code and state
     U->>C: /callback?code=...&state=...
-    C->>C: Kiểm tra state và lấy code_verifier tương ứng
+    C->>C: Verify state and retrieve corresponding code_verifier
     C->>AS: POST /token (code, redirect_uri, code_verifier)
-    AS->>AS: Xác thực client, code, redirect_uri và PKCE
-    AS-->>C: access_token, có thể refresh_token và id_token
+    AS->>AS: Verify client, code, redirect_uri, and PKCE
+    AS-->>C: access_token, possibly refresh_token and id_token
     C->>RS: Authorization: Bearer access_token
-    RS->>RS: Kiểm tra chữ ký/introspection, aud, scope, exp...
-    RS-->>C: Dữ liệu được cho phép
+    RS->>RS: Verify signature/introspection, aud, scope, exp...
+    RS-->>C: Authorized data
 ```
 
-**Điểm cần nhớ:** authorization code là credential tạm thời để đổi token, không phải access token. Người dùng không phải gửi username/password đến token endpoint trong luồng này. Token endpoint nhận **grant đã được cấp** và áp dụng điều kiện sử dụng grant đó.
+**Key takeaway:** an authorization code is a temporary credential for exchanging tokens, not an access token. The user does not send username/password to the token endpoint in this flow. The token endpoint receives an **issued grant** and enforces the conditions for using that grant.
 
-## 3. Hợp đồng HTTP của token endpoint
+## 3. HTTP Contract of the Token Endpoint
 
-### 3.1. Phương thức, Content-Type và HTTPS
+### 3.1. Method, Content-Type, and HTTPS
 
-Trong các grant type OAuth 2.0 thông dụng, client gọi token endpoint bằng **HTTP POST** qua **TLS (HTTPS)**. Tham số grant được truyền dưới dạng biểu mẫu:
+In common OAuth 2.0 grant types, the client calls the token endpoint via **HTTP POST** over **TLS (HTTPS)**. Grant parameters are sent in form format:
 
 ```http
 Content-Type: application/x-www-form-urlencoded
 ```
 
-Đừng gửi JSON như `{"grant_type":"authorization_code"}` nếu endpoint chỉ hỗ trợ biểu mẫu OAuth tiêu chuẩn; `Accept: application/json` không thay đổi định dạng body mà server mong đợi.
+Do not send JSON such as `{"grant_type":"authorization_code"}` if the endpoint only supports standard OAuth form encoding; `Accept: application/json` does not alter the request body format the server expects.
 
-Ví dụ request đổi authorization code của **confidential client**, có xác thực bằng HTTP Basic:
+Example request exchanging an authorization code from a **confidential client**, authenticated via HTTP Basic:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -103,9 +103,9 @@ redirect_uri=https%3A%2F%2Fclient.example.com%2Fcallback&
 code_verifier=DEMO_PKCE_VERIFIER
 ```
 
-Ví dụ được ngắt dòng để đọc. Trong request thật, body là chuỗi form được mã hóa hợp lệ; credential `Basic` chứa Base64 của cặp `client_id:client_secret` theo cách mã hóa của giao thức, **Base64 không phải mã hóa bảo mật**. HTTPS bảo vệ credential trên đường truyền. Không ghi giá trị `Authorization` và các trường token vào log.
+Line breaks are added for readability. In an actual request, the body is a properly form-encoded string; the `Basic` credential contains the Base64 encoding of `client_id:client_secret` per the protocol encoding rules—**Base64 is not security encryption**. HTTPS protects credentials in transit. Never log the `Authorization` header value or token fields.
 
-### 3.2. Phản hồi thành công
+### 3.2. Successful Response
 
 ```http
 HTTP/1.1 200 OK
@@ -122,56 +122,56 @@ Pragma: no-cache
 }
 ```
 
-Ý nghĩa của từng trường:
+Meaning of each field:
 
-| Trường | Ý nghĩa và lưu ý |
+| Field | Meaning and Notes |
 | --- | --- |
-| `access_token` | Credential client dùng để gọi Resource Server. Có thể là JWT hoặc opaque token. |
-| `token_type` | Cách sử dụng token; `Bearer` là kiểu thông dụng. Có bearer token có nghĩa ai nắm được chuỗi token có thể sử dụng nếu không có ràng buộc bổ sung. |
-| `expires_in` | Số giây hiệu lực access token tính từ thời điểm phản hồi theo chính sách server. |
-| `refresh_token` | Token có thể dùng để xin access token mới. **Không phải mọi grant/client đều được cấp** refresh token. |
-| `scope` | Tập scope thực tế được cấp (có thể khác tập yêu cầu). Tùy giao thức, response có thể lược `scope` khi giống scope đã yêu cầu. |
-| `id_token` | Có thể xuất hiện trong luồng OIDC phù hợp; là bằng chứng xác thực cho **OIDC client**, không thay access token gọi API. |
+| `access_token` | Credential used by the client to call the Resource Server. May be a JWT or opaque token. |
+| `token_type` | How to use the token; `Bearer` is common. A bearer token means anyone holding the token string can use it unless additional constraints apply. |
+| `expires_in` | Access token lifetime in seconds from the response timestamp per server policy. |
+| `refresh_token` | Token that may be used to request a new access token. **Not every grant/client is issued** a refresh token. |
+| `scope` | Actual granted scopes (may differ from requested scopes). Per protocol, the response may omit `scope` when identical to the requested scopes. |
+| `id_token` | May appear in an eligible OIDC flow; serves as authentication proof for the **OIDC client**, not a replacement for an API access token. |
 
-Phản hồi chứa credential phải có `Cache-Control: no-store` và `Pragma: no-cache` theo yêu cầu OAuth 2.0, tránh lưu cache phản hồi nhạy cảm. `access_token` không bắt buộc phải là JWT: client nên coi đây là chuỗi opaque để gửi đúng mục đích.
+Responses containing credentials must include `Cache-Control: no-store` and `Pragma: no-cache` per OAuth 2.0 requirements to prevent caching sensitive responses. `access_token` is not required to be a JWT: clients should treat it as an opaque string to be sent for its intended purpose.
 
-### 3.3. Xác thực client tại token endpoint
+### 3.3. Client Authentication at the Token Endpoint
 
-| Loại client | Khả năng giữ bí mật | Cách thường dùng tại token endpoint |
+| Client Type | Ability to Keep Secrets | Typical Approach at the Token Endpoint |
 | --- | --- | --- |
-| Backend/confidential client | Có thể giữ secret/private key ở môi trường server được bảo vệ. | `client_secret_basic`, `private_key_jwt` hoặc phương thức mạnh khác được server hỗ trợ. |
-| SPA chạy trong trình duyệt | Không thể giữ client secret khỏi người sử dụng/trình duyệt. | Public client với `client_id`, Authorization Code + PKCE; không đặt secret cứng trong JavaScript. |
-| Ứng dụng di động cài trên thiết bị người dùng | Không thể dựa vào embedded client secret như credential bí mật. | Public client + PKCE; áp dụng bảo vệ lưu trữ/redirect URI theo nền tảng. |
-| Machine-to-machine | Backend chạy tự động, có cơ chế quản lý secret/khóa. | Confidential client xác thực tại token endpoint, thường qua `client_credentials`. |
+| Backend/confidential client | Can store secrets/private keys in a protected server environment. | `client_secret_basic`, `private_key_jwt`, or another strong method supported by the server. |
+| SPA running in browser | Cannot keep a client secret hidden from the user/browser. | Public client with `client_id`, Authorization Code + PKCE; never hardcode secrets in JavaScript. |
+| Mobile app installed on user devices | Cannot rely on an embedded client secret as a confidential credential. | Public client + PKCE; apply platform-appropriate storage and redirect URI protections. |
+| Machine-to-machine | Automated backend with secret/key management mechanisms. | Confidential client authenticating at the token endpoint, typically via `client_credentials`. |
 
-**`client_id` chỉ là mã định danh**, không phải bằng chứng xác thực. Public client không có secret mạnh vẫn có thể tham gia Authorization Code Flow nhờ PKCE và các kiểm tra grant/redirect URI. Confidential client phải xác thực theo phương thức đã đăng ký; PKCE có thể được yêu cầu bổ sung.
+**`client_id` is merely an identifier**, not authentication proof. Public clients lacking strong secrets can still participate in the Authorization Code Flow using PKCE and grant/redirect URI checks. Confidential clients must authenticate using their registered method; PKCE may additionally be required.
 
-Không chấp nhận đồng thời nhiều phương thức xác thực client trong cùng một request khi giao thức/phương thức không cho phép, và không coi một `client_secret` được ghi trong app mobile là bí mật an toàn.
+Do not accept multiple simultaneous client authentication methods in the same request when not permitted by the protocol/method, and never treat a `client_secret` embedded in a mobile app as a confidential secret.
 
-## 4. Grant type `authorization_code` và PKCE
+## 4. The `authorization_code` Grant Type and PKCE
 
-### 4.1. Tại sao code cần ràng buộc?
+### 4.1. Why Does the Code Need Binding?
 
-Authorization Server phát một `code` cho một client và redirect URI sau khi xử lý authorization request. Code:
+The Authorization Server issues a `code` for a specific client and redirect URI after processing an authorization request. The code:
 
-- phải có thời hạn ngắn;
-- phải chỉ được đổi **một lần**;
-- phải gắn với đúng `client_id` và redirect URI đã được xác minh;
-- phải gắn với PKCE `code_challenge` từ authorization request khi sử dụng PKCE;
-- không được bị dùng để nhận scope ngoài grant đã cấp.
+- must have a short lifetime;
+- must be exchangeable **only once**;
+- must be bound to the exact `client_id` and verified redirect URI;
+- must be bound to the PKCE `code_challenge` from the authorization request when PKCE is used;
+- must not be used to obtain scopes outside the issued grant.
 
-PKCE giúp giảm rủi ro **authorization code bị chặn bắt**: dù kẻ tấn công có code, họ thiếu `code_verifier` ban đầu để đổi token. PKCE không loại bỏ nhu cầu xác thực confidential client, kiểm tra redirect URI, ngăn CSRF hoặc bảo vệ token đã cấp.
+PKCE reduces the risk of **authorization code interception**: even if an attacker obtains the code, they lack the original `code_verifier` to exchange it for tokens. PKCE does not eliminate the need for confidential client authentication, redirect URI validation, CSRF prevention, or protection of issued tokens.
 
-### 4.2. Tạo `code_verifier` và `code_challenge`
+### 4.2. Generating `code_verifier` and `code_challenge`
 
-Client tạo chuỗi `code_verifier` ngẫu nhiên đủ entropy, độ dài hợp lệ theo RFC 7636 (43–128 ký tự thuộc bảng ký tự cho phép). Với phương thức `S256`:
+The client generates a random `code_verifier` with sufficient entropy and a valid length per RFC 7636 (43–128 characters from the allowed character set). With the `S256` method:
 
 ```text
 code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
 code_challenge_method = S256
 ```
 
-Ví dụ Java tạo verifier và challenge:
+Java example generating verifier and challenge:
 
 ```java
 import java.security.MessageDigest;
@@ -198,11 +198,11 @@ public final class PkceUtil {
 }
 ```
 
-`newVerifier()` ở ví dụ sinh 32 byte ngẫu nhiên và mã Base64URL không padding thành 43 ký tự, đáp ứng độ dài tối thiểu. Client phải giữ `verifier` an toàn gắn với **một authorization request cụ thể**, không đưa verifier vào authorization URL.
+`newVerifier()` in the example generates 32 random bytes and encodes them with unpadded Base64URL into 43 characters, meeting the minimum length. The client must keep `verifier` securely bound to a **specific authorization request**, and never include the verifier in the authorization URL.
 
-### 4.3. Request ban đầu và request đổi code
+### 4.3. Initial Request and Code Exchange Request
 
-Client tạo authorization request (được URL-encode khi gửi):
+The client constructs an authorization request (URL-encoded when sent):
 
 ```text
 GET /oauth2/authorize?
@@ -215,14 +215,14 @@ GET /oauth2/authorize?
   code_challenge_method=S256
 ```
 
-Đối với OIDC, client có thể gửi `nonce` theo yêu cầu và đặc điểm luồng; nonce được kiểm tra khi xác minh ID token. Sau khi Authorization Server cho phép, client nhận:
+For OIDC, the client may send `nonce` according to flow requirements and characteristics; the nonce is verified when validating the ID token. After the Authorization Server approves, the client receives:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://client.example.com/callback?code=ONE_TIME_CODE&state=STATE_RANDOM
 ```
 
-Client phải **kiểm tra `state`** với giá trị gắn với phiên yêu cầu trước khi đổi code. Sau đó gọi:
+The client must **verify `state`** against the value bound to the request session before exchanging the code. Then it calls:
 
 ```bash
 curl -i -X POST "https://auth.example.com/oauth2/token" \
@@ -234,25 +234,25 @@ curl -i -X POST "https://auth.example.com/oauth2/token" \
   --data-urlencode "code_verifier=ORIGINAL_VERIFIER"
 ```
 
-Đoạn curl là ví dụ public client: nó **không** đưa client secret vào request. Trong hệ thống thật, `public-web-client` phải được đăng ký với phương thức `none` và PKCE. Với confidential client, thêm phương thức xác thực client đã đăng ký (chẳng hạn HTTP Basic); đừng tự bỏ xác thực vì có PKCE.
+The curl snippet illustrates a public client: it **does not** include a client secret in the request. In a real system, `public-web-client` must be registered with authentication method `none` and PKCE. For a confidential client, add the registered client authentication method (e.g., HTTP Basic); do not omit authentication simply because PKCE is used.
 
-### 4.4. Token endpoint kiểm tra những gì?
+### 4.4. What Does the Token Endpoint Check?
 
-1. `grant_type` có được Authorization Server và client hỗ trợ?
-2. Client nào đang gọi? Nếu là confidential client, thông tin xác thực client có hợp lệ, đúng phương thức đã đăng ký?
-3. Code có tồn tại, chưa hết hạn, **chưa dùng**, được phát hành cho đúng client?
-4. `redirect_uri` trong token request có đúng ràng buộc của authorization request? Nếu đã có ở authorization request, phải kiểm tra tính khớp theo quy tắc giao thức.
-5. `code_verifier` khi được yêu cầu có khớp `code_challenge` đã lưu, bao gồm `S256`?
-6. Grant có còn hợp lệ, người dùng đã chấp thuận scope, và token được phát hành trong phạm vi đã cấp?
-7. Trạng thái code có được đánh dấu đã dùng **một cách nguyên tử** để chặn request đồng thời đổi code hai lần?
+1. Is `grant_type` supported and allowed for the client?
+2. Which client is calling? If confidential, is the client authentication valid and using the registered method?
+3. Does the code exist, is it unexpired, **unused**, and issued to the exact client?
+4. Does `redirect_uri` in the token request match the binding of the authorization request? If present in the authorization request, exact matching per protocol rules must be verified.
+5. When required, does `code_verifier` match the stored `code_challenge`, including `S256`?
+6. Is the grant still valid, did the user approve the scopes, and are tokens issued within the granted scope?
+7. Is the code state marked as used **atomically** to prevent concurrent requests from exchanging the same code twice?
 
-Nếu bất kỳ điều kiện nào không đạt, không phát token. Lỗi điển hình cho code hết hạn, đã dùng lại hoặc sai verifier là `invalid_grant`.
+If any condition fails, issue no token. The typical error for an expired, reused, or invalid-verifier code is `invalid_grant`.
 
-> `state` và PKCE giải quyết hai việc khác nhau: `state` ràng buộc callback với yêu cầu do client khởi tạo (chống CSRF/mix-up trong thiết kế tương ứng); PKCE ràng buộc việc **đổi code** với client nắm verifier. Với OIDC, `nonce` ràng buộc ID token với ngữ cảnh yêu cầu. Không thể dùng một cơ chế để thay thế toàn bộ cơ chế khác.
+> `state` and PKCE solve two different problems: `state` binds the callback to the client-initiated request (preventing CSRF/mix-up in appropriate designs); PKCE binds the **code exchange** to the client holding the verifier. In OIDC, `nonce` binds the ID token to the request context. One mechanism cannot completely replace the others.
 
-## 5. Grant type `client_credentials`: dịch vụ gọi dịch vụ
+## 5. The `client_credentials` Grant Type: Service-to-Service Calls
 
-Với machine-to-machine, client đại diện cho **chính ứng dụng/dịch vụ**; không có người dùng đăng nhập hoặc nhấn đồng ý trong từng request. Authorization Server xác thực confidential client và cấp access token theo các scope được phép cho client đó.
+In machine-to-machine communication, the client represents **the application/service itself**; there is no user logging in or clicking consent on each request. The Authorization Server authenticates the confidential client and issues an access token with the scopes allowed for that client.
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -263,7 +263,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory.read
 ```
 
-Phản hồi thường:
+Typical response:
 
 ```json
 {
@@ -274,9 +274,9 @@ Phản hồi thường:
 }
 ```
 
-Theo OAuth 2.0, **refresh token thường không được cấp** trong `client_credentials`: khi hết hạn, service có thể xác thực lại client để nhận access token mới. Không nên giả định có `sub` là user hoặc cấp quyền người dùng cho token service. Resource Server cần phân biệt principal ứng dụng với principal người dùng nếu policy yêu cầu.
+Per OAuth 2.0, **refresh tokens are typically not issued** in `client_credentials`: upon expiration, the service can re-authenticate the client to obtain a new access token. Do not assume `sub` represents a human user or grant user-level permissions to a service token. The Resource Server must distinguish an application principal from a user principal if required by policy.
 
-Ví dụ curl thử nghiệm (dùng giá trị giả; không đặt secret thật trong tài liệu hoặc log):
+Test curl example (using placeholder values; never put real secrets in documentation or logs):
 
 ```bash
 curl -i "https://auth.example.com/oauth2/token" \
@@ -286,11 +286,11 @@ curl -i "https://auth.example.com/oauth2/token" \
   --data-urlencode "scope=inventory.read"
 ```
 
-Khi triển khai, hãy lấy secret từ secret manager hoặc cơ chế an toàn của môi trường chạy thay vì đưa vào command history.
+In real deployments, retrieve secrets from a secret manager or secure runtime mechanism rather than passing them in command history.
 
-## 6. Grant type `refresh_token`: làm mới mà không đăng nhập lại
+## 6. The `refresh_token` Grant Type: Renewing Without Re-authenticating
 
-Access token thường có thời hạn ngắn để giảm tác động khi bị đánh cắp. Refresh token là credential dùng tại **token endpoint** để xin access token mới mà không cần lặp lại toàn bộ luồng authorization.
+Access tokens typically have short lifetimes to limit impact if stolen. A refresh token is a credential used at the **token endpoint** to request a new access token without repeating the full authorization flow.
 
 ```mermaid
 sequenceDiagram
@@ -298,16 +298,16 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Resource Server
 
-    C->>RS: Gửi access token cũ
-    RS-->>C: 401 nếu token hết hạn
+    C->>RS: Send old access token
+    RS-->>C: 401 if token expired
     C->>AS: POST /token grant_type=refresh_token
-    Note over AS: Xác thực client nếu áp dụng, kiểm tra refresh token
-    AS-->>C: Access token mới, có thể refresh token mới
-    C->>RS: Gửi access token mới
-    RS-->>C: Trả dữ liệu nếu đủ quyền
+    Note over AS: Authenticate client if applicable, verify refresh token
+    AS-->>C: New access token, possibly new refresh token
+    C->>RS: Send new access token
+    RS-->>C: Return data if authorized
 ```
 
-Ví dụ request của confidential client:
+Example request from a confidential client:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -318,62 +318,62 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=REFRESH_TOKEN_SAMPLE&scope=orders.read
 ```
 
-Khi xử lý, token endpoint cần kiểm tra:
+During processing, the token endpoint must verify:
 
-- Refresh token có do server phát hành, hợp lệ, chưa hết hạn, chưa bị thu hồi?
-- Token có **gắn với đúng client** đang sử dụng nó không?
-- Client authentication có bắt buộc và được xác thực đúng không?
-- Scope xin cấp lại có là tập con của scope đã được phê duyệt? **Không được mở rộng quyền** chỉ bằng refresh.
-- Có chính sách thu hồi, rotation, phát hiện reuse/replay hoặc ràng buộc token theo sender hay không?
-- Chính sách phiên/người dùng/tenant có còn cho phép phát hành token mới không?
+- Was the refresh token issued by the server, is it valid, unexpired, and unrevoked?
+- Is the token **bound to the exact client** using it?
+- Is client authentication required and properly verified?
+- Are newly requested scopes a subset of the approved scopes? **Never expand permissions** during refresh alone.
+- Are there revocation, rotation, reuse/replay detection, or sender-constrained token policies?
+- Do session/user/tenant policies still permit issuing a new token?
 
-### Refresh-token rotation và replay
+### Refresh-Token Rotation and Replay
 
-Với **rotation**, mỗi lần refresh thành công, Authorization Server cấp refresh token mới và vô hiệu hóa refresh token trước đó. Nếu refresh token cũ được dùng lại, hệ thống có thể coi đó là tín hiệu credential đã bị sao chép và xử lý theo chính sách, chẳng hạn thu hồi cả token family hoặc yêu cầu đăng nhập lại.
+With **rotation**, upon each successful refresh, the Authorization Server issues a new refresh token and invalidates the previous one. If the old refresh token is presented again, the system can treat that as a signal that the credential was copied and act per policy, such as revoking the entire token family or requiring re-authentication.
 
 ```text
-Ban đầu: RT-1
-  └── refresh hợp lệ → AT-2 + RT-2; RT-1 hết hiệu lực
-        └── refresh hợp lệ → AT-3 + RT-3; RT-2 hết hiệu lực
+Initial: RT-1
+  └── valid refresh → AT-2 + RT-2; RT-1 invalidated
+        └── valid refresh → AT-3 + RT-3; RT-2 invalidated
 
-Kẻ tấn công phát lại RT-1 → reject; kích hoạt xử lý nghi vấn nếu có thiết kế reuse detection
+Attacker replays RT-1 → reject; trigger suspicious handling if reuse detection is designed
 ```
 
-**Lưu ý:** Bật chế độ không dùng lại refresh token **không tự bảo đảm** toàn bộ cơ chế phát hiện reuse và thu hồi token family; cần kiểm tra hành vi thực tế của implementation, lưu trữ trạng thái và race condition. Với public client, OAuth Security BCP yêu cầu refresh token phải được **sender-constrained hoặc dùng rotation** để phát hiện replay, nếu server cấp refresh token cho loại client đó.
+**Note:** Enabling non-reuse of refresh tokens **does not automatically guarantee** full reuse detection and token-family revocation; you must verify the actual behavior of the implementation, state storage, and race conditions. For public clients, the OAuth Security BCP requires refresh tokens to be **sender-constrained or use rotation** to detect replay, if the server issues refresh tokens to that client type.
 
-Refresh token không nên gửi đến Resource Server hoặc dùng thay access token. Cần bảo vệ lưu trữ ở client, hạn chế scope/thời hạn, chủ động thu hồi khi logout hoặc khi phát hiện rủi ro theo chính sách.
+Refresh tokens must not be sent to the Resource Server or used as access tokens. Protect storage on the client, restrict scope/lifetime, and proactively revoke upon logout or detected risk per policy.
 
-## 7. Một số grant và khả năng mở rộng khác
+## 7. Other Grants and Extension Capabilities
 
-Token endpoint có thể hỗ trợ các grant bổ sung nếu **Authorization Server và client đã đăng ký** tương ứng.
+The token endpoint can support additional grants if the **Authorization Server and client are registered** accordingly.
 
-| Grant / tính năng | Ý nghĩa | Lưu ý triển khai |
+| Grant / Feature | Meaning | Implementation Notes |
 | --- | --- | --- |
-| Device Authorization Grant (RFC 8628) | Thiết bị hạn chế giao diện dùng `device_code` để polling token endpoint sau khi người dùng xác nhận trên thiết bị khác. | Kiểm tra khoảng thời gian polling, `authorization_pending`, `slow_down` và expiry. |
-| Token Exchange (RFC 8693) | Đổi một subject token (và có thể actor token) lấy token phù hợp hơn với resource/audience mới. | Phải kiểm soát rõ quan hệ delegation, audience và actor; không mở rộng quyền vô điều kiện. |
-| JWT Bearer Authorization Grant (RFC 7523) | Dùng một JWT assertion làm grant trong các tích hợp phù hợp. | Không nhầm assertion grant với `private_key_jwt` dùng để xác thực client. |
-| Extension grant do ứng dụng định nghĩa | Hỗ trợ nghiệp vụ riêng khi có yêu cầu thật sự. | Cần validator, policy, client allowlist và kiểm thử bảo mật tương đương. |
+| Device Authorization Grant (RFC 8628) | Input-constrained devices use `device_code` to poll the token endpoint after the user approves on another device. | Enforce polling intervals, `authorization_pending`, `slow_down`, and expiry. |
+| Token Exchange (RFC 8693) | Exchanges a subject token (and optionally an actor token) for a token better suited to a new resource/audience. | Must explicitly control delegation, audience, and actor relationships; never expand privileges unconditionally. |
+| JWT Bearer Authorization Grant (RFC 7523) | Uses a JWT assertion as a grant in appropriate integrations. | Do not confuse the assertion grant with `private_key_jwt` used for client authentication. |
+| Application-defined extension grant | Supports custom business flows when genuinely needed. | Requires a validator, policy, client allowlist, and equivalent security testing. |
 
-**Resource Owner Password Credentials** và **Implicit Flow** là những thiết kế lịch sử có nguy cơ bảo mật đáng kể; OAuth 2.0 Security BCP khuyến nghị không dùng ROPC và tránh cấp access token qua implicit response. Với ứng dụng đăng nhập người dùng hiện đại, ưu tiên Authorization Code + PKCE.
+**Resource Owner Password Credentials** and **Implicit Flow** are legacy designs with significant security risks; the OAuth 2.0 Security BCP recommends not using ROPC and avoiding issuing access tokens via implicit responses. For modern user-login applications, prefer Authorization Code + PKCE.
 
-Không giả định mọi Spring Authorization Server đều hỗ trợ các grant mở rộng chỉ vì chúng có RFC. Phải kiểm tra phiên bản và cấu hình các provider tương ứng.
+Never assume every Spring Authorization Server deployment supports extension grants just because an RFC exists. Check the library version and corresponding provider configurations.
 
-## 8. Access token, refresh token và ID token được phát hành như thế nào?
+## 8. How Are Access Tokens, Refresh Tokens, and ID Tokens Issued?
 
-### 8.1. Phân biệt mục đích trước khi chọn định dạng
+### 8.1. Distinguish Purpose Before Choosing Format
 
-| Loại token | Bên sử dụng hợp lệ | Mục đích | Có nên dùng để gọi API nghiệp vụ? |
+| Token Type | Valid Consumer | Purpose | Should It Be Used to Call Business APIs? |
 | --- | --- | --- | --- |
-| **Access token** | Resource Server được chỉ định bởi audience/kiến trúc. | Ủy quyền truy cập tài nguyên với scope/quyền đã cấp. | **Có**, khi token được phát hành cho API đó. |
-| **Refresh token** | Token endpoint / Authorization Server. | Xin cấp access token mới theo grant còn hiệu lực. | **Không.** |
-| **ID token** (OIDC) | OIDC client (Relying Party). | Xác minh kết quả xác thực người dùng, các claims về phiên đăng nhập. | **Không mặc định**; không thay access token. |
-| **Authorization code** | Token endpoint khi client đổi code hợp lệ. | Chứng nhận grant tạm thời trong Authorization Code Flow. | **Không.** |
+| **Access token** | Resource Server specified by audience/architecture. | Authorizes resource access with granted scopes/permissions. | **Yes**, when the token was issued for that API. |
+| **Refresh token** | Token endpoint / Authorization Server. | Requests new access tokens under an active grant. | **No.** |
+| **ID token** (OIDC) | OIDC client (Relying Party). | Verifies user authentication outcome and login session claims. | **Not by default**; does not replace an access token. |
+| **Authorization code** | Token endpoint when the client exchanges a valid code. | Temporary proof of grant in the Authorization Code Flow. | **No.** |
 
-**JWT và opaque** là **định dạng/chiến lược biểu diễn và kiểm chứng**, không đồng nghĩa với loại access/refresh/ID token. Một access token có thể là JWT tự chứa hoặc một chuỗi opaque. Việc token trông có ba phần phân tách bằng dấu chấm không phải bằng chứng nó đã được tin cậy.
+**JWT and opaque** are **formats/representation and validation strategies**, not synonymous with access/refresh/ID token types. An access token can be a self-contained JWT or an opaque string. A token having three dot-separated parts is not proof that it is trusted.
 
-### 8.2. Ví dụ JWT access token
+### 8.2. Example JWT Access Token
 
-JWT access token do Authorization Server phát hành có thể có payload minh họa:
+A JWT access token issued by the Authorization Server may have an illustrative payload like:
 
 ```json
 {
@@ -388,70 +388,70 @@ JWT access token do Authorization Server phát hành có thể có payload minh 
 }
 ```
 
-| Claim | Vì sao quan trọng? |
+| Claim | Why Is It Important? |
 | --- | --- |
-| `iss` | Resource Server kiểm tra token được phát hành bởi issuer đáng tin cậy. |
-| `sub` | Chủ thể mà token đại diện; phải hiểu đây là user hay client/service theo grant. |
-| `aud` | Token dành cho Resource Server nào; ngăn dùng token của API A tại API B. |
-| `exp` / `nbf` / `iat` | Quản lý thời gian hiệu lực và điều kiện sử dụng token. |
-| `scope` hoặc `scp` | Quyền đã được cấp; ánh xạ thành authorities theo chính sách Resource Server. |
-| `client_id` | Client được cấp token; ý nghĩa và cách biểu diễn tùy profile/triển khai. |
-| `jti` | Định danh token, có thể phục vụ giám sát/truy vết/denylist theo thiết kế. |
+| `iss` | The Resource Server checks that the token was issued by a trusted issuer. |
+| `sub` | The subject the token represents; must be understood as a user or client/service per grant. |
+| `aud` | Target Resource Server(s) for the token; prevents using API A's token at API B. |
+| `exp` / `nbf` / `iat` | Manages validity window and token usage conditions. |
+| `scope` or `scp` | Granted permissions; mapped to authorities per Resource Server policy. |
+| `client_id` | Client to which the token was issued; meaning and representation depend on profile/implementation. |
+| `jti` | Token identifier, usable for monitoring/tracing/denylists by design. |
 
-Resource Server phải xác minh **chữ ký và thuật toán cho phép**, khóa tin cậy, `iss`, `aud`, thời gian, scope và quyền đối với đối tượng nghiệp vụ. Client không được tự thêm scope/audience vào payload rồi coi đó là quyền; mọi claim trong token chỉ có giá trị sau khi được Authorization Server phát hành và Resource Server kiểm chứng.
+The Resource Server must verify the **signature and allowed algorithm**, trusted keys, `iss`, `aud`, timestamps, scope, and permissions on the business object. Clients must not add scopes/audiences to a payload and treat them as rights; claims in a token only carry authority after being issued by the Authorization Server and verified by the Resource Server.
 
-JWT thường **không mã hóa** payload: Base64URL có thể giải mã để đọc claims. Tránh nhét password, refresh token, dữ liệu cá nhân không cần thiết hoặc secret vào JWT.
+JWTs typically **do not encrypt** the payload: Base64URL can be decoded to read claims. Avoid putting passwords, refresh tokens, unnecessary personal data, or secrets inside a JWT.
 
-### 8.3. Opaque token
+### 8.3. Opaque Tokens
 
-Opaque access token có thể là chuỗi ngẫu nhiên không thể tự giải nghĩa. Resource Server thường gọi introspection endpoint để biết token có `active=true` hay không, thông tin client/user, scope và thời hạn. Ưu điểm là Authorization Server có thể kiểm soát hiệu lực tập trung; đổi lại cần cân nhắc latency, availability và cache của introspection.
+An opaque access token can be a random string with no self-interpretable content. The Resource Server typically calls the introspection endpoint to check if `active=true`, along with client/user info, scope, and expiration. The advantage is centralized validity control by the Authorization Server; the trade-off involves latency, availability, and introspection caching.
 
-Không thể kết luận JWT là “không thu hồi được” hoặc opaque là “thu hồi tức thì” trong mọi hệ thống: JWT có thể có denylist/revocation hoặc thời hạn rất ngắn; opaque introspection có thể bị cache. **Mô hình phát hành, kiểm tra và thu hồi** mới quyết định mức độ bảo vệ thực tế.
+Do not conclude that JWTs are "irrevocable" or opaque tokens are "instantly revocable" in every system: JWTs can use denylists/revocation or very short lifetimes; opaque introspection can be cached. The **issuance, verification, and revocation model** determines actual protection.
 
-### 8.4. Scope, audience và resource indicators
+### 8.4. Scope, Audience, and Resource Indicators
 
-Một client được phép xin scope `orders.read` không có nghĩa token được dùng ở **mọi** Resource Server hiểu scope này. Token endpoint phải xác định đúng audience theo client, grant, chính sách và tài nguyên được xin truy cập.
+A client permitted to request `orders.read` does not mean the token can be used at **every** Resource Server that understands that scope. The token endpoint must set the exact audience according to the client, grant, policy, and requested target resource.
 
-Nếu sử dụng **Resource Indicators for OAuth 2.0** (RFC 8707), client có thể đưa `resource` vào authorization/token request theo giao thức hỗ trợ để thể hiện tài nguyên đích. Server phải xác thực và ràng buộc audience phù hợp; đây không phải tham số cho phép client tự chọn bất kỳ API nào.
+If using **Resource Indicators for OAuth 2.0** (RFC 8707), the client can include `resource` in the authorization/token request per supported protocol to indicate the target resource. The server must validate and bind the appropriate audience; this is not a parameter letting the client arbitrarily pick any API.
 
 ```text
-Client xin: scope=orders.read, resource=https://api.example.com/orders
-Server kiểm tra: client + grant + consent + policy
-Server phát hành: aud phù hợp với API orders, scope trong tập đã cấp
-Resource Server orders: kiểm tra aud + scope + quyền dữ liệu
+Client requests: scope=orders.read, resource=https://api.example.com/orders
+Server verifies: client + grant + consent + policy
+Server issues:   aud matching orders API, scope within granted set
+Orders Resource Server: verifies aud + scope + data permissions
 ```
 
-## 9. Các bước xử lý nội bộ của một token endpoint
+## 9. Internal Processing Pipeline of a Token Endpoint
 
-Một Authorization Server có thể mô hình hóa xử lý như sau:
+An Authorization Server can model processing as follows:
 
 ```mermaid
 flowchart TD
-    A["POST /oauth2/token"] --> B{"Request hợp lệ?<br/>form, grant_type"}
-    B -->|Không| Z["Trả OAuth error"]
-    B -->|Có| C["Nhận diện và xác thực client<br/>nếu yêu cầu"]
-    C --> D{"Client có quyền dùng grant?"}
-    D -->|Không| Z
-    D -->|Có| E["Xác minh grant:<br/>code + PKCE / credentials / refresh"]
-    E --> F{"Grant hợp lệ, chưa bị dùng lại?"}
-    F -->|Không| Z
-    F -->|Có| G["Áp policy, scope, audience,<br/>TTL, token binding"]
-    G --> H["Sinh token + claims + chữ ký<br/>hoặc chuỗi opaque"]
-    H --> I["Lưu authorization / rotation<br/>theo thiết kế"]
+    A["POST /oauth2/token"] --> B{"Valid request?<br/>form, grant_type"}
+    B -->|No| Z["Return OAuth error"]
+    B -->|Yes| C["Identify and authenticate client<br/>if required"]
+    C --> D{"Client allowed to use grant?"}
+    D -->|No| Z
+    D -->|Yes| E["Validate grant:<br/>code + PKCE / credentials / refresh"]
+    E --> F{"Grant valid, not reused?"}
+    F -->|No| Z
+    F -->|Yes| G["Apply policy, scope, audience,<br/>TTL, token binding"]
+    G --> H["Generate token + claims + signature<br/>or opaque string"]
+    H --> I["Save authorization / rotation<br/>per design"]
     I --> J["200 JSON + no-store"]
 ```
 
-**Bảo đảm tính nguyên tử:** các bước đánh dấu authorization code “đã dùng” và xoay vòng refresh token phải bảo vệ khỏi request đồng thời. Nếu hai request cùng đổi được một code hoặc cùng refresh từ một token cũ, đó là lỗi thiết kế trạng thái, dù các phép kiểm tra đơn lẻ đều đúng.
+**Ensuring atomicity:** marking an authorization code as "used" and rotating a refresh token must be protected against concurrent requests. If two requests can both exchange the same code or refresh from the same old token, that is a state-design bug, even if individual checks pass.
 
-Với OIDC, token endpoint có thể phát ID token khi grant phù hợp với `openid` scope. ID token cần có issuer, subject, audience của client, thời hạn, thời điểm xác thực và nonce nếu áp dụng; OIDC client phải **xác minh ID token** theo specification, không chỉ giải mã JSON.
+With OIDC, the token endpoint can issue an ID token when the grant matches the `openid` scope. The ID token needs issuer, subject, client audience, expiration, authentication time, and nonce if applicable; the OIDC client must **validate the ID token** per specification, not just decode JSON.
 
-## 10. Cấu hình Spring Authorization Server
+## 10. Configuring Spring Authorization Server
 
-Phần này minh họa **Spring Boot 3 + Spring Security 6 + Spring Authorization Server 1.x** ở ứng dụng Servlet. API cụ thể có thể thay đổi theo phiên bản; đây là các đoạn cấu hình học tập cần ghép với cấu hình đăng nhập người dùng, persistence, signing key và dependency thực tế.
+This section illustrates **Spring Boot 3 + Spring Security 6 + Spring Authorization Server 1.x** in a Servlet application. Specific APIs may vary by version; these are educational configuration snippets that must be paired with user login configuration, persistence, signing keys, and real dependencies.
 
-### 10.1. SecurityFilterChain cho Authorization Server
+### 10.1. SecurityFilterChain for the Authorization Server
 
-Spring Authorization Server cung cấp các filter và authentication provider cho những endpoint của nó. Thông thường, bạn không cần tự viết controller `POST /oauth2/token` để xử lý những grant chuẩn.
+Spring Authorization Server provides filters and authentication providers for its endpoints. Normally, you do not need to write a custom `POST /oauth2/token` controller to handle standard grants.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -486,11 +486,11 @@ public class AuthorizationServerSecurityConfig {
 }
 ```
 
-Điều này đăng ký hạ tầng OAuth 2.0 Authorization Server (và bật OIDC trong ví dụ) trên filter chain thích hợp. Để Authorization Code Flow có thể yêu cầu đăng nhập người dùng, ứng dụng cần cấu hình **filter chain đăng nhập** và hệ thống lưu người dùng/phiên tương ứng. Khi chưa có client registry, signing key và authorization service thích hợp, đoạn trên **chưa phải ứng dụng chạy hoàn chỉnh**.
+This registers the OAuth 2.0 Authorization Server infrastructure (and enables OIDC in the example) on the appropriate filter chain. For the Authorization Code Flow to prompt user login, the application must configure a **login filter chain** and corresponding user/session store. Without a client registry, signing keys, and an authorization service, the snippet above **is not a complete runnable application**.
 
-Trong production, cần cấu hình chính sách CSRF/cookie, redirect, session và login flow đúng ngữ cảnh, thay vì tắt CSRF trên toàn bộ ứng dụng chỉ vì token endpoint dùng POST.
+In production, configure CSRF/cookie policies, redirects, sessions, and login flows appropriately rather than disabling CSRF application-wide simply because the token endpoint uses POST.
 
-### 10.2. Đặt issuer và đường dẫn token endpoint
+### 10.2. Setting the Issuer and Token Endpoint Path
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -505,9 +505,9 @@ AuthorizationServerSettings authorizationServerSettings() {
 }
 ```
 
-`issuer` là danh tính của Authorization Server mà JWT và Resource Server cần đối chiếu. Trong hệ thống sau reverse proxy, phải đảm bảo issuer public được cấu hình **nhất quán** với URL mà client và API sử dụng. Không để issuer nội bộ vô tình xuất hiện thành issuer public khác nhau giữa các môi trường.
+`issuer` is the Authorization Server's identity that JWTs and Resource Servers must match. Behind a reverse proxy, ensure the public issuer is configured **consistently** with the URL used by clients and APIs. Never allow an internal issuer to accidentally appear as a different public issuer across environments.
 
-### 10.3. Đăng ký confidential client với Authorization Code + PKCE
+### 10.3. Registering a Confidential Client with Authorization Code + PKCE
 
 ```java
 import java.time.Duration;
@@ -554,20 +554,20 @@ RegisteredClientRepository registeredClientRepository(
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `client_secret_basic`: confidential client xác thực tại token endpoint bằng HTTP Basic; secret phải được quản lý an toàn, không cố định `DEMO_CHANGE_ME`.
-- `requireProofKey(true)`: yêu cầu PKCE khi dùng Authorization Code Flow.
-- `AUTHORIZATION_CODE` và `REFRESH_TOKEN`: client chỉ được dùng các grant đã đăng ký.
-- `scope("orders.read")`: định nghĩa phạm vi có thể xin cấp; server vẫn phải xét grant/policy.
-- `accessTokenTimeToLive` và `refreshTokenTimeToLive`: thời hạn theo mức rủi ro của hệ thống.
-- `reuseRefreshTokens(false)`: cấu hình phát refresh token mới khi thực hiện refresh theo chính sách và hỗ trợ của implementation; **không khẳng định tự động có token-family reuse detection**.
+- `client_secret_basic`: confidential client authenticates at the token endpoint using HTTP Basic; the secret must be managed securely, never hardcoded as `DEMO_CHANGE_ME`.
+- `requireProofKey(true)`: requires PKCE when using Authorization Code Flow.
+- `AUTHORIZATION_CODE` and `REFRESH_TOKEN`: the client may only use registered grants.
+- `scope("orders.read")`: defines requestable scopes; the server still enforces grant/policy.
+- `accessTokenTimeToLive` and `refreshTokenTimeToLive`: lifetimes aligned with system risk level.
+- `reuseRefreshTokens(false)`: configures issuing a new refresh token on refresh per policy and implementation support; **does not guarantee automatic token-family reuse detection**.
 
-`InMemoryRegisteredClientRepository` chỉ nên dùng để hiểu luồng hoặc thử nghiệm. Production cần lưu client và authorization/token state bền vững, quản lý secret bằng công cụ an toàn, cấu hình JWK/khóa ký, rotation và giám sát. Việc tạo `UUID` khi khởi động lại cũng không phù hợp cho cấu hình client cần ổn định lâu dài.
+`InMemoryRegisteredClientRepository` should only be used to understand flows or for testing. Production requires durable client and authorization/token state storage, secret management via secure tools, JWK/signing key configuration, rotation, and monitoring. Generating a new `UUID` on startup is also unsuitable for long-lived stable client configurations.
 
-### 10.4. Public client và PKCE
+### 10.4. Public Client and PKCE
 
-Với SPA/mobile không thể cất giữ secret, tạo `RegisteredClient` với:
+For SPAs/mobile apps unable to store a secret, create a `RegisteredClient` with:
 
 ```java
 RegisteredClient publicClient = RegisteredClient.withId(
@@ -583,11 +583,11 @@ RegisteredClient publicClient = RegisteredClient.withId(
         .build();
 ```
 
-`ClientAuthenticationMethod.NONE` nghĩa là public client **không dùng client secret**, không có nghĩa Authorization Server bỏ kiểm tra grant. Redirect URI phải được kiểm tra chính xác, PKCE phải được áp dụng, và phải xác định kiến trúc lưu token và bảo vệ callback phù hợp với nền tảng. Cấp refresh token cho public client là quyết định riêng cần xét phiên bản thư viện và quy tắc bảo vệ rotation/sender constraint; không mặc nhiên trông đợi refresh token chỉ vì đã đăng ký grant.
+`ClientAuthenticationMethod.NONE` means the public client **does not use a client secret**, not that the Authorization Server skips grant validation. Redirect URIs must be strictly checked, PKCE must be enforced, and platform-appropriate token storage and callback protection must be defined. Issuing refresh tokens to public clients is a separate decision requiring review of library version and rotation/sender-constraint rules; do not assume refresh tokens will be issued merely because the grant is registered.
 
-### 10.5. JWT tự chứa, opaque và cấu hình access token
+### 10.5. Self-Contained JWT, Opaque, and Access Token Configuration
 
-Spring Authorization Server cho phép lựa chọn định dạng access token theo RegisteredClient. Ví dụ:
+Spring Authorization Server allows selecting the access token format per RegisteredClient. Example:
 
 ```java
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
@@ -602,14 +602,14 @@ TokenSettings opaqueTokens = TokenSettings.builder()
         .build();
 ```
 
-- `SELF_CONTAINED` là định dạng tự chứa thường được hiện thực bằng JWT có chữ ký; cần signing key và decoder phù hợp.
-- `REFERENCE` dùng chuỗi token tham chiếu/opaque; Resource Server cần cơ chế kiểm tra phù hợp, thường qua introspection.
+- `SELF_CONTAINED` is a self-contained format typically implemented as a signed JWT; requires signing keys and an appropriate decoder.
+- `REFERENCE` uses a reference/opaque token string; the Resource Server needs an appropriate validation mechanism, typically via introspection.
 
-Đây là các **đối tượng TokenSettings minh họa**; chúng phải được gắn vào `RegisteredClient.tokenSettings(...)` tương ứng. Token endpoint vẫn trả `access_token` dưới dạng chuỗi JSON; Resource Server chọn cách kiểm tra dựa trên kiến trúc và thông tin tin cậy, không dựa vào nội dung chưa xác minh.
+These are **illustrative TokenSettings objects**; they must be attached to the corresponding `RegisteredClient.tokenSettings(...)`. The token endpoint still returns `access_token` as a JSON string; the Resource Server chooses how to validate based on architecture and trusted configuration, not unverified content.
 
-### 10.6. Gắn audience vào JWT access token
+### 10.6. Adding Audience to a JWT Access Token
 
-Với JWT access token, có thể dùng token customizer (chỉ áp dụng cho JWT encoding context) để đặt audience do server quyết định:
+For JWT access tokens, a token customizer (applied only to the JWT encoding context) can set a server-determined audience:
 
 ```java
 import java.util.List;
@@ -622,35 +622,35 @@ import org.springframework.security.oauth2.server.authorization.token.OAuth2Toke
 OAuth2TokenCustomizer<JwtEncodingContext> jwtTokenCustomizer() {
     return context -> {
         if (OAuth2TokenType.ACCESS_TOKEN.equals(context.getTokenType())) {
-            // Ví dụ: chỉ cấp audience đúng với policy đã duyệt.
+            // Example: only grant audience matching approved policy.
             context.getClaims().audience(List.of("orders-api"));
         }
     };
 }
 ```
 
-Trong ứng dụng có **nhiều Resource Server**, không nên hard-code `orders-api` cho mọi client/token. Phải dựa trên chính sách đã đăng ký và grant hợp lệ để chọn audience (và scope). Có thể cần kiểm tra resource indicator hoặc cấu hình riêng của client. Resource Server sau đó phải yêu cầu chính audience đã phát hành.
+In applications with **multiple Resource Servers**, do not hardcode `orders-api` for every client/token. Base audience (and scope) selection on registered policy and valid grants. You may need to check resource indicators or client-specific configuration. The Resource Server must then require the exact issued audience.
 
-**Không tùy ý ghi claims do request gửi lên** vào JWT mà không kiểm tra. Mọi `roles`, `tenant_id` hay `aud` phải được lấy từ nguồn đã xác minh và chính sách của Authorization Server.
+**Never arbitrarily write claims sent by the request** into the JWT without validation. Any `roles`, `tenant_id`, or `aud` must originate from verified sources and Authorization Server policy.
 
-### 10.7. Các thành phần quan trọng phía Spring Authorization Server
+### 10.7. Key Components on the Spring Authorization Server Side
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `RegisteredClientRepository` | Lưu cấu hình client: cách xác thực, grant, redirect URI, scope, token/client settings. |
-| `OAuth2AuthorizationService` | Lưu và truy xuất trạng thái authorization/code/token để kiểm tra grant, làm mới và thu hồi theo thiết kế. |
-| `OAuth2AuthorizationConsentService` | Quản lý consent khi có tương tác đồng ý của người dùng. |
-| `OAuth2TokenGenerator<?>` | Sinh token phù hợp; có thể kết hợp JWT generator và access/refresh token generator. |
-| `OAuth2TokenCustomizer<JwtEncodingContext>` | Tùy chỉnh claims JWT khi sinh token. |
-| `AuthorizationServerSettings` | Cấu hình issuer và endpoint public. |
-| `OAuth2ClientAuthenticationFilter` | Xử lý xác thực OAuth client tại các endpoint cần client authentication. |
-| `OAuth2TokenEndpointFilter` | Nhận token request và chuyển cho authentication provider phù hợp với grant. |
+| `RegisteredClientRepository` | Stores client configuration: authentication method, grants, redirect URIs, scopes, token/client settings. |
+| `OAuth2AuthorizationService` | Stores and retrieves authorization/code/token state to validate grants, refreshes, and revocation per design. |
+| `OAuth2AuthorizationConsentService` | Manages consent when interactive user approval is used. |
+| `OAuth2TokenGenerator<?>` | Generates appropriate tokens; can combine JWT generator and access/refresh token generators. |
+| `OAuth2TokenCustomizer<JwtEncodingContext>` | Customizes JWT claims during token generation. |
+| `AuthorizationServerSettings` | Configures issuer and public endpoints. |
+| `OAuth2ClientAuthenticationFilter` | Handles OAuth client authentication at endpoints requiring client authentication. |
+| `OAuth2TokenEndpointFilter` | Receives token requests and delegates to the grant-appropriate authentication provider. |
 
-Thường nên tùy biến ở các điểm mở rộng được thư viện hỗ trợ, chẳng hạn `tokenEndpoint(...)` với authentication converter/provider hoặc success/error handler cho yêu cầu đặc thù. Nếu viết grant mới, phải thiết kế riêng token request converter, `AuthenticationProvider`, kiểm tra client/grant và lưu authorization; không tự thêm một controller phát token mà bỏ qua các lớp này.
+Usually, customize at library-supported extension points such as `tokenEndpoint(...)` with authentication converters/providers or success/error handlers for specialized requirements. If writing a new grant, design a dedicated token request converter, `AuthenticationProvider`, client/grant validation, and authorization persistence; do not add a custom controller issuing tokens while bypassing these layers.
 
-## 11. Xử lý lỗi OAuth tại token endpoint
+## 11. OAuth Error Handling at the Token Endpoint
 
-OAuth 2.0 định nghĩa phản hồi lỗi JSON qua các mã `error`. Một số ví dụ:
+OAuth 2.0 defines JSON error responses using `error` codes. Examples:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -664,165 +664,165 @@ Pragma: no-cache
 }
 ```
 
-| `error` | Nguyên nhân phổ biến | Status thường gặp |
+| `error` | Common Cause | Typical Status |
 | --- | --- | --- |
-| `invalid_request` | Thiếu/trùng tham số không hợp lệ, body sai định dạng, request không đúng quy tắc. | 400 |
-| `invalid_client` | Client không nhận diện được hoặc xác thực client thất bại. | 401 nếu qua HTTP authentication thích hợp; có thể 400 tùy phương thức. |
-| `invalid_grant` | Code/refresh token hết hạn, thu hồi, đã dùng, sai client/redirect URI/PKCE. | 400 |
-| `unauthorized_client` | Client không được phép dùng grant type đang yêu cầu. | 400 |
-| `unsupported_grant_type` | Authorization Server không hỗ trợ grant được gửi. | 400 |
-| `invalid_scope` | Scope được yêu cầu sai, không hợp lệ, vượt quyền được cấp. | 400 |
+| `invalid_request` | Missing/duplicate invalid parameter, malformed body, request violates protocol rules. | 400 |
+| `invalid_client` | Unrecognized client or client authentication failed. | 401 when via appropriate HTTP authentication; possibly 400 depending on method. |
+| `invalid_grant` | Code/refresh token expired, revoked, already used, wrong client/redirect URI/PKCE. | 400 |
+| `unauthorized_client` | Client is not authorized to use the requested grant type. | 400 |
+| `unsupported_grant_type` | Authorization Server does not support the submitted grant. | 400 |
+| `invalid_scope` | Requested scope is malformed, invalid, or exceeds granted permissions. | 400 |
 
-Không nên trả chi tiết nội bộ cho người gọi, chẳng hạn “refresh token của user A tồn tại nhưng bị thu hồi lúc 10:03”, vì có thể giúp kẻ tấn công suy đoán credential. Mã lỗi chuẩn kết hợp correlation ID và telemetry phía server thường đủ để chẩn đoán.
+Do not return internal details to callers, such as "user A's refresh token exists but was revoked at 10:03", as this helps attackers infer credentials. Standard error codes paired with correlation IDs and server-side telemetry are usually sufficient for diagnostics.
 
-### Phân biệt lỗi ở Authorization Server và Resource Server
+### Distinguishing Errors at the Authorization Server and Resource Server
 
-| Vấn đề | Endpoint thường trả lỗi | Điểm cần kiểm tra |
+| Issue | Endpoint Typically Returning the Error | Points to Check |
 | --- | --- | --- |
-| Code đã dùng hai lần | Token endpoint: `invalid_grant` | One-time code, giao dịch/atomic update. |
-| Secret của confidential client sai | Token endpoint: `invalid_client` | Đăng ký client, credential, client authentication method. |
-| Grant `client_credentials` chưa đăng ký | Token endpoint: `unauthorized_client` | Grant type của RegisteredClient. |
-| Access token hết hạn khi gọi API | Resource Server: thường **401** | `exp`, introspection, decoder, clock skew. |
-| Access token hợp lệ nhưng thiếu scope | Resource Server: thường **403** | Authority mapping và endpoint policy. |
-| Token có audience của API khác | Resource Server: thường **401** | Token validation `aud`. |
+| Code used twice | Token endpoint: `invalid_grant` | One-time code, transaction/atomic update. |
+| Wrong confidential client secret | Token endpoint: `invalid_client` | Client registration, credential, client authentication method. |
+| Unregistered `client_credentials` grant | Token endpoint: `unauthorized_client` | Grant types on `RegisteredClient`. |
+| Expired access token on API call | Resource Server: typically **401** | `exp`, introspection, decoder, clock skew. |
+| Valid access token lacking scope | Resource Server: typically **403** | Authority mapping and endpoint policy. |
+| Token carrying another API's audience | Resource Server: typically **401** | Token validation `aud`. |
 
-**401/403 từ Resource Server không có nghĩa token endpoint phải tự động cấp lại quyền.** Client chỉ có thể refresh nếu có refresh token hợp lệ; các lỗi scope/authorization đòi hỏi điều chỉnh grant/consent hoặc chính sách, không thể giải quyết bằng cách lặp lại refresh vô hạn.
+**401/403 from a Resource Server does not mean the token endpoint must automatically re-issue permissions.** A client can only refresh if it holds a valid refresh token; scope/authorization errors require adjusting grants/consent or policy, and cannot be solved by infinite refresh retries.
 
-## 12. Bảo vệ token endpoint trước các rủi ro thực tế
+## 12. Protecting the Token Endpoint Against Real-World Risks
 
-### 12.1. Credential stuffing và brute force
+### 12.1. Credential Stuffing and Brute Force
 
-Kẻ tấn công có thể thử client secret, authorization code hoặc refresh token hàng loạt. Cần:
+Attackers may attempt bulk guessing of client secrets, authorization codes, or refresh tokens. Required controls:
 
-- Rate limiting, cảnh báo và giám sát theo client, IP và dấu hiệu bất thường phù hợp.
-- Secret mạnh, lưu ở secret manager; cân nhắc `private_key_jwt` hoặc mTLS theo yêu cầu rủi ro.
-- Authorization code ngắn hạn và chỉ dùng một lần; kiểm tra PKCE, client và redirect URI.
-- Error response không tiết lộ client/username/token tồn tại hay không.
+- Rate limiting, alerting, and monitoring per client, IP, and anomalous indicators as appropriate.
+- Strong secrets stored in a secret manager; consider `private_key_jwt` or mTLS based on risk requirements.
+- Short-lived, single-use authorization codes; enforce PKCE, client, and redirect URI checks.
+- Error responses that do not disclose whether a client/username/token exists.
 
-### 12.2. Token theft và replay
+### 12.2. Token Theft and Replay
 
-Bearer access token bị đánh cắp có thể bị phát lại trong thời hạn còn hiệu lực. Các lớp giảm rủi ro:
+Stolen bearer access tokens can be replayed while still valid. Defense layers:
 
-- Access token TTL ngắn, scope nhỏ, audience hẹp và chỉ phát hành khi có nhu cầu.
-- Refresh-token rotation hoặc sender-constrained refresh token theo yêu cầu đối với public client; xử lý reuse detection phù hợp.
-- Có thể triển khai **sender-constrained access token** bằng mTLS hoặc DPoP khi hệ sinh thái hỗ trợ; Resource Server phải thực thi ràng buộc `cnf`/proof tương ứng.
-- Hạn chế log token, URL query chứa credential, trình duyệt local storage thiếu kiểm soát, XSS và truyền token qua kênh không an toàn.
-- Cơ chế thu hồi khi phát hiện rủi ro; lưu ý JWT đã phát có thể còn được chấp nhận đến khi hết hạn nếu Resource Server chỉ kiểm tra offline.
+- Short access token TTL, narrow scope, narrow audience, and issue only when needed.
+- Refresh-token rotation or sender-constrained refresh tokens as required for public clients; implement appropriate reuse detection.
+- Consider **sender-constrained access tokens** via mTLS or DPoP when ecosystem-supported; the Resource Server must enforce the corresponding `cnf`/proof binding.
+- Prevent token logging, credentials in URL query strings, uncontrolled browser local storage, XSS, and insecure transmission channels.
+- Revocation mechanisms when risk is detected; note that already-issued JWTs may remain accepted until expiration if the Resource Server only checks offline.
 
-**DPoP** yêu cầu proof phù hợp ở các endpoint liên quan và kiểm soát replay (`jti`, `iat`, method/URL binding, v.v.) theo specification; việc thêm một claim vào JWT không tự động biến bearer token thành sender-constrained token.
+**DPoP** requires proper proofs at relevant endpoints and replay controls (`jti`, `iat`, method/URL binding, etc.) per specification; simply adding a claim to a JWT does not automatically make a bearer token sender-constrained.
 
-### 12.3. Authorization Code Flow trên trình duyệt
+### 12.3. Browser-Based Authorization Code Flow
 
-Authorization code xuất hiện trong callback URL có thể lọt vào browser history, server log, telemetry hoặc request `Referer`. Nên:
+Authorization codes appearing in callback URLs can leak into browser history, server logs, telemetry, or `Referer` headers. Recommended practices:
 
-- dùng `Referrer-Policy: no-referrer` tại callback nhạy cảm;
-- xử lý code, kiểm tra state/PKCE và chuyển sớm đến URL sạch;
-- tránh nhúng script/pixel bên thứ ba trên callback trước khi xử lý xong;
-- không để access token/refresh token trong query URL;
-- bảo vệ session/cookie và cấu hình redirect URI chính xác.
+- use `Referrer-Policy: no-referrer` on sensitive callbacks;
+- process the code, verify state/PKCE, and navigate early to a clean URL;
+- avoid embedding third-party scripts/pixels on the callback page before processing completes;
+- never put access tokens/refresh tokens in query URLs;
+- protect sessions/cookies and configure exact redirect URIs.
 
-`Referrer-Policy` chỉ hạn chế URL nguồn bị gửi qua `Referer`; nó không xóa dữ liệu đã ghi trong log, và không thay thế PKCE hay chống XSS.
+`Referrer-Policy` only restricts the source URL sent in `Referer`; it does not scrub data already written to logs, nor does it replace PKCE or XSS defenses.
 
-### 12.4. Quản lý khóa ký, issuer và audience
+### 12.4. Signing Key, Issuer, and Audience Management
 
-- Chỉ sử dụng thuật toán và khóa ký đã được duyệt; không chấp nhận thuật toán “none” hoặc lựa chọn khóa theo header JWT chưa được kiểm soát.
-- Có quy trình JWK rotation, `kid` và công bố public keys; không công bố private key.
-- Thiết lập issuer public ổn định, bao gồm đúng scheme/host/path; giữ metadata nhất quán.
-- Ràng buộc audience theo API đích; không phát “universal access token” cho mọi Resource Server chỉ vì scope giống nhau.
-- Resource Server phải tự kiểm tra chữ ký/claims hoặc introspection. Việc token endpoint trả 200 **không miễn** Resource Server khỏi kiểm tra token.
+- Only use approved signing algorithms and keys; never accept algorithm `none` or uncontrolled key selection from JWT headers.
+- Establish JWK rotation, `kid`, and public key publication procedures; never publish private keys.
+- Configure a stable public issuer, including exact scheme/host/path; keep metadata consistent.
+- Bind audience to the target API; do not issue a "universal access token" for all Resource Servers merely because scope names overlap.
+- Resource Servers must independently verify signatures/claims or introspection. A token endpoint 200 response **does not exempt** the Resource Server from validating the token.
 
-### 12.5. Lưu trữ và thu hồi
+### 12.5. Storage and Revocation
 
-Authorization Server cần lưu thông tin đủ để quản lý grant, code, refresh token, consent và truy vết audit; cân nhắc hash/token reference thay vì lưu raw secret/token khi phù hợp với thư viện và khả năng kiểm chứng. Cần có quy trình logout/revocation, vô hiệu hóa client và người dùng, chính sách retention và bảo vệ dữ liệu nhạy cảm.
+The Authorization Server needs to store sufficient information to manage grants, codes, refresh tokens, consent, and audit trails; consider hashes/token references instead of raw secrets/tokens where compatible with the library and verification requirements. Maintain logout/revocation workflows, client and user deactivation, retention policies, and protection of sensitive data.
 
-Trong hệ thống nhiều node, thao tác cấp/đổi/thu hồi token phải đồng bộ trạng thái cần thiết để không đổi cùng một code/refresh token nhiều lần. Nếu dùng cache cho introspection hoặc denylist, hãy xác định thời hạn stale chấp nhận được.
+In multi-node deployments, token issuance/exchange/revocation must synchronize necessary state so the same code/refresh token cannot be redeemed multiple times. When caching introspection or denylist results, define an acceptable staleness window.
 
-## 13. Quan sát, kiểm thử và xử lý sự cố
+## 13. Observability, Testing, and Troubleshooting
 
-### 13.1. Kiểm tra metadata trước
+### 13.1. Check Metadata First
 
-Trước khi tự viết request, kiểm tra metadata nhà cung cấp:
+Before crafting requests manually, inspect provider metadata:
 
 ```text
 https://auth.example.com/.well-known/openid-configuration
 ```
 
-Nếu Authorization Server hỗ trợ OIDC Discovery, JSON metadata thường chứa `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri` và các phương thức client authentication được hỗ trợ. Với OAuth metadata thuần, endpoint discovery có thể khác. Không suy đoán đường dẫn nếu provider đã công bố.
+If the Authorization Server supports OIDC Discovery, the JSON metadata typically includes `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, and supported client authentication methods. For pure OAuth metadata, the discovery endpoint may differ. Never guess paths when the provider publishes them.
 
-### 13.2. Các test case tối thiểu
+### 13.2. Minimum Test Cases
 
-| Test case | Request | Kết quả mong đợi |
+| Test Case | Request | Expected Outcome |
 | --- | --- | --- |
-| Authorization code hợp lệ | Code mới, đúng client/redirect/PKCE | 200, token được phát trong phạm vi đã cấp. |
-| Replay code | Đổi cùng code lần thứ hai | `invalid_grant`. |
-| Sai PKCE verifier | Code đúng, verifier sai | `invalid_grant`, không phát token. |
-| Sai redirect URI | Callback URI khác với giá trị đã ràng buộc | Từ chối grant. |
-| Client credential sai | Basic secret/key không hợp lệ | `invalid_client`. |
-| Grant không được đăng ký | Public client gọi `client_credentials` | `unauthorized_client`. |
-| Scope vượt quyền | Xin thêm scope không được phép | Từ chối hoặc chỉ cấp phạm vi được cho phép theo giao thức/policy; tuyệt đối không mở rộng quyền trái phép. |
-| Refresh token hết hạn | `grant_type=refresh_token` với token hết hạn | `invalid_grant`. |
-| Refresh token của client khác | Client B dùng refresh token cấp cho A | Từ chối grant. |
-| Replay refresh token đã rotate | Dùng lại refresh token cũ | Từ chối; xử lý reuse theo chính sách nếu hỗ trợ. |
-| Access token sai audience | Dùng token phát cho API A ở API B | Resource Server B từ chối. |
-| Token endpoint không dùng HTTPS | Thử cấu hình sai để truyền credential | Triển khai phải từ chối hoặc redirect đúng kiến trúc; không cho credential đi qua HTTP. |
+| Valid authorization code | Fresh code, matching client/redirect/PKCE | 200, tokens issued within granted scope. |
+| Code replay | Exchange the same code a second time | `invalid_grant`. |
+| Wrong PKCE verifier | Valid code, wrong verifier | `invalid_grant`, no token issued. |
+| Wrong redirect URI | Callback URI differs from bound value | Reject grant. |
+| Invalid client credential | Invalid Basic secret/key | `invalid_client`. |
+| Unregistered grant | Public client calls `client_credentials` | `unauthorized_client`. |
+| Excessive scope | Requests additional unpermitted scope | Reject or grant only policy-permitted scope per protocol/policy; never escalate privileges unlawfully. |
+| Expired refresh token | `grant_type=refresh_token` with expired token | `invalid_grant`. |
+| Another client's refresh token | Client B uses refresh token issued to A | Reject grant. |
+| Replay of rotated refresh token | Reuse old refresh token | Reject; handle reuse per policy if supported. |
+| Access token with wrong audience | Use token issued for API A at API B | Resource Server B rejects. |
+| Token endpoint without HTTPS | Attempt misconfiguration sending credentials over HTTP | Deployment must reject or redirect safely per architecture; never pass credentials over HTTP. |
 
-### 13.3. Khả năng quan sát
+### 13.3. Observability
 
-Một log/metric an toàn có thể ghi: request ID, client ID (nếu đã xác định), grant type, kết quả thành công/thất bại, nhóm lỗi OAuth, latency, issuer, loại token và policy áp dụng (không bao gồm token). **Không ghi** `client_secret`, `code`, `code_verifier`, `refresh_token`, `access_token` hay đầy đủ HTTP `Authorization`.
+Safe logs/metrics may record: request ID, client ID (once identified), grant type, success/failure outcome, OAuth error category, latency, issuer, token type, and applied policy (excluding tokens). **Never log** `client_secret`, `code`, `code_verifier`, `refresh_token`, `access_token`, or the full HTTP `Authorization` header.
 
-Đối với vấn đề “token vừa cấp đã bị API từ chối”, kiểm tra tuần tự: `issuer` và audience thực tế, algorithm/JWKS, time claims, scope, mapping authority, cấu hình introspection và clock skew. Hệ thống không nên tự hạ mức xác thực để “chữa” 401.
+For the issue "a newly issued token was rejected by the API", inspect in order: actual `issuer` and audience, algorithm/JWKS, time claims, scope, authority mapping, introspection configuration, and clock skew. The system must never lower authentication strictness to "fix" a 401.
 
-## 14. Tình huống vận dụng
+## 14. Applied Scenarios
 
-### Tình huống A — SPA có secret trong mã JavaScript
+### Scenario A — SPA With a Secret in JavaScript Code
 
-Nhóm frontend muốn gọi `/oauth2/token` bằng `client_secret_basic` nhưng đặt `client_secret` trong bundle JavaScript để giảm số thành phần backend.
+A frontend team wants to call `/oauth2/token` using `client_secret_basic` and places `client_secret` in the JavaScript bundle to reduce backend components.
 
-**Phân tích:** Bất kỳ người dùng nào tải ứng dụng cũng có thể trích xuất secret; nó không còn là credential bí mật. Thiết kế public client + Authorization Code + PKCE, hoặc sử dụng backend-for-frontend (BFF) để giữ token/secret ở server theo kiến trúc thích hợp.
+**Analysis:** Any user loading the application can extract the secret; it is no longer a confidential credential. Design it as a public client + Authorization Code + PKCE, or use a backend-for-frontend (BFF) to keep tokens/secrets on the server according to the appropriate architecture.
 
-### Tình huống B — Code hết hạn nhưng muốn “cấp tạm”
+### Scenario B — Expired Code, Requesting a "Temporary Grace"
 
-Client gửi lại authorization code đã hết hạn sau khi mạng gián đoạn. Có nên token endpoint cấp access token nếu `state` vẫn đúng?
+The client resends an expired authorization code after a network interruption. Should the token endpoint issue an access token if `state` is still valid?
 
-**Phân tích:** Không. `state` không phục hồi tính hợp lệ của code. Client phải khởi tạo luồng authorization mới khi cần, bảo vệ khả năng sử dụng lại code và tránh replay.
+**Analysis:** No. `state` does not restore a code's validity. The client must initiate a new authorization flow when needed, preserving single-use code semantics and preventing replay.
 
-### Tình huống C — Token cấp cho một API bị dùng ở API khác
+### Scenario C — Token Issued for One API Used at Another API
 
-Service thanh toán gửi access token có `aud=["payments-api"]` đến `orders-api`. Cả hai API tin cậy cùng issuer và token chứa `scope=read`.
+The payment service sends an access token with `aud=["payments-api"]` to `orders-api`. Both APIs trust the same issuer and the token contains `scope=read`.
 
-**Phân tích:** Resource Server orders phải từ chối vì audience không dành cho nó. Authorization Server cần cấp token có audience đúng cho orders khi client có quyền; token endpoint không được dựa vào scope “read” chung để cấp quyền xuyên API.
+**Analysis:** The orders Resource Server must reject because the audience is not intended for it. The Authorization Server must issue a token with the correct audience for orders when the client is authorized; the token endpoint must not rely on a generic "read" scope to grant cross-API access.
 
-### Tình huống D — Refresh token bị sao chép
+### Scenario D — Copied Refresh Token
 
-Client hợp lệ đổi RT-7 lấy AT-8 + RT-8, sau đó kẻ tấn công dùng lại RT-7.
+A legitimate client exchanges RT-7 for AT-8 + RT-8, and then an attacker reuses RT-7.
 
-**Phân tích:** Với rotation, RT-7 phải bị từ chối. Khi có reuse detection, server có thể đánh dấu nghi vấn và thu hồi token family, khóa phiên hoặc yêu cầu xác thực lại. Điều này cần trạng thái và chính sách rõ ràng; bản thân response JSON của token endpoint không tự giải quyết vấn đề.
+**Analysis:** With rotation, RT-7 must be rejected. With reuse detection, the server can flag suspicion and revoke the token family, lock the session, or require re-authentication. This requires explicit state and policy; the JSON response of the token endpoint alone does not solve the problem.
 
-### Tình huống E — Một client xin `client_credentials` nhưng nhận `id_token`
+### Scenario E — A Client Using `client_credentials` Requests an `id_token`
 
-Hệ thống dùng service account gọi token endpoint. Đội phát triển muốn lấy `id_token` để gọi API vì “ID token cũng là JWT”.
+A service account calls the token endpoint. The development team wants an `id_token` to call an API because "an ID token is also a JWT."
 
-**Phân tích:** `client_credentials` đại diện client, không phải phiên đăng nhập OIDC của người dùng. Resource Server phải nhận access token với audience/scope đúng; ID token là credential phục vụ OIDC client xác minh authentication, không phải bearer access token nghiệp vụ.
+**Analysis:** `client_credentials` represents the client, not a user's OIDC login session. The Resource Server must receive an access token with the proper audience/scope; an ID token is a credential for the OIDC client to verify authentication, not a business bearer access token.
 
-## 15. Tổng kết và checklist triển khai
+## 15. Summary and Deployment Checklist
 
-1. Token endpoint xử lý **grant**, xác thực client khi thích hợp, phát hành **access token** và có thể **refresh token/ID token** tùy grant/protocol.
-2. Request OAuth token thông dụng sử dụng **POST + `application/x-www-form-urlencoded` + HTTPS**; response chứa token là JSON và phải chống cache.
-3. Authorization Code Flow cần ràng buộc code với client, redirect URI, thời hạn, dùng một lần và **PKCE**; kiểm tra `state` ở client và OIDC `nonce` khi áp dụng.
-4. `client_credentials` dùng cho ứng dụng/dịch vụ, còn `refresh_token` làm mới quyền đã cấp, **không tự mở rộng scope**.
-5. Access token có thể là **JWT hoặc opaque**; hai định dạng có cách kiểm chứng/thu hồi khác nhau. Refresh token và ID token có mục đích khác access token.
-6. Authorization Server phải áp dụng **issuer, audience, scope, TTL, client policy, signing keys, rotation, revocation, replay protection** theo mô hình tin cậy.
-7. Resource Server vẫn phải kiểm tra token và phân quyền trên tài nguyên; **token endpoint cấp token thành công không bảo đảm client được phép gọi mọi API**.
-8. Kiểm thử token endpoint với code dùng lại, sai PKCE, issuer/client/grant không hợp lệ, refresh token bị thu hồi và audience/scope sai.
+1. The token endpoint processes **grants**, authenticates the client when appropriate, and issues **access tokens** and optionally **refresh tokens/ID tokens** depending on grant/protocol.
+2. Standard OAuth token requests use **POST + `application/x-www-form-urlencoded` + HTTPS**; responses containing tokens are JSON and must prevent caching.
+3. The Authorization Code Flow requires binding the code to client, redirect URI, expiration, single use, and **PKCE**; validate `state` on the client and OIDC `nonce` when applicable.
+4. `client_credentials` is for applications/services, while `refresh_token` renews already-granted access **without automatically expanding scopes**.
+5. Access tokens can be **JWT or opaque**; the two formats have different verification/revocation trade-offs. Refresh tokens and ID tokens serve different purposes than access tokens.
+6. The Authorization Server must enforce **issuer, audience, scope, TTL, client policy, signing keys, rotation, revocation, and replay protection** per the trust model.
+7. The Resource Server must still validate tokens and authorize resources; **a successful token issuance from the token endpoint does not guarantee the client is allowed to call every API**.
+8. Test the token endpoint with reused codes, invalid PKCE, invalid issuer/client/grant, revoked refresh tokens, and mismatched audience/scope.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html): token endpoint, grant types, client authentication, token response và lỗi.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636.html): `code_verifier`, `S256` và ràng buộc authorization code.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): tránh luồng yếu, bảo vệ refresh token, giới hạn các rủi ro OAuth.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC token response, ID token, nonce và xác minh.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): kiểm tra trạng thái token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): thu hồi token.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707.html): chỉ định resource đích trong token/grant.
-- [Spring Authorization Server — Protocol Endpoints](https://docs.spring.io/spring-authorization-server/reference/protocol-endpoints.html): cấu hình và mở rộng các endpoint trong Spring.
-- [Spring Authorization Server — Core Model / RegisteredClient](https://docs.spring.io/spring-authorization-server/reference/core-model-components.html): cấu hình client, token settings, authorization service.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html): token endpoint, grant types, client authentication, token response, and errors.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636.html): `code_verifier`, `S256`, and authorization code binding.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): avoiding weak flows, protecting refresh tokens, mitigating OAuth risks.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): OIDC token response, ID token, nonce, and verification.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): checking token state.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): revoking tokens.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707.html): specifying target resources in tokens/grants.
+- [Spring Authorization Server — Protocol Endpoints](https://docs.spring.io/spring-authorization-server/reference/protocol-endpoints.html): configuring and extending endpoints in Spring.
+- [Spring Authorization Server — Core Model / RegisteredClient](https://docs.spring.io/spring-authorization-server/reference/core-model-components.html): client configuration, token settings, and authorization service.

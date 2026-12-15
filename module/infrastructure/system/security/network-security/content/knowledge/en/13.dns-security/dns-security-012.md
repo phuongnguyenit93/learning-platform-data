@@ -1,49 +1,49 @@
-# TTL và failover trong DNS: Thiết kế chuyển hướng dịch vụ an toàn, có thể kiểm chứng
+# TTL and Failover in DNS: Designing Secure, Verifiable Service Redirection
 
-## 1. Bài toán: DNS ảnh hưởng thế nào đến khả năng phục hồi?
+## 1. The Problem: How Does DNS Affect Resilience?
 
-**Time to Live (TTL)** là khoảng thời gian, tính bằng **giây**, mà một bản ghi DNS được phép tồn tại trong cache theo chính sách TTL của dữ liệu và cách resolver xử lý. **DNS failover** là phương pháp thay đổi câu trả lời DNS khi một dịch vụ, địa chỉ hoặc khu vực triển khai gặp sự cố để các kết nối **mới** có thể tìm đến điểm phục vụ còn hoạt động.
+**Time to Live (TTL)** is the duration, in **seconds**, for which a DNS record may remain cached according to the record's TTL policy and resolver handling. **DNS failover** is the practice of changing DNS answers when a service, address, or deployment region fails so that **new** connections can reach a healthy serving point.
 
-Ví dụ: trang `shop.example.test` có máy chủ chính ở vùng A và một máy chủ dự phòng ở vùng B. DNS đang trả địa chỉ A, với TTL là 300 giây. Khi vùng A không hoạt động, hệ thống giám sát có thể đổi câu trả lời authoritative sang B. Tuy nhiên, nhiều recursive resolver và client **vẫn có thể dùng địa chỉ A đã cache** cho đến khi TTL liên quan hết hạn hoặc theo hành vi riêng của bộ nhớ đệm. Vì vậy, một lần cập nhật bản ghi thành công **không đồng nghĩa toàn bộ người dùng đã chuyển sang B**.
+Example: `shop.example.test` has a primary server in Region A and a standby server in Region B. DNS currently returns A's address with a TTL of 300 seconds. When Region A goes down, monitoring can switch the authoritative answer to B. However, many recursive resolvers and clients **may continue using cached address A** until the relevant TTL expires or according to their own cache rules. Thus, a single successful record update **does not mean every user has switched to B**.
 
-Trong chương **DNS security** thuộc module **SECURITY_NETWORK_SECURITY**, TTL và failover liên kết với kiến trúc mạng an toàn: bảo vệ DNS, firewall, VPN, IDS/IPS, phân đoạn mạng, giám sát luồng, xác thực kết nối và triển khai dịch vụ đa vùng/cloud. Thiết kế tốt phải đảm bảo **tính sẵn sàng (availability)** mà vẫn duy trì **tính toàn vẹn câu trả lời DNS, quyền thay đổi cấu hình và các biện pháp bảo vệ dữ liệu**.
+In the **DNS security** chapter of **SECURITY_NETWORK_SECURITY**, TTL and failover tie into secure network architecture: DNS protection, firewalls, VPNs, IDS/IPS, network segmentation, flow monitoring, connection authentication, and multi-region/cloud deployments. Good design must deliver **availability** while preserving **DNS answer integrity, configuration change permissions, and data protections**.
 
-**Mục tiêu sau bài học:**
+**Learning objectives:**
 
-1. Giải thích TTL của bản ghi, cache recursive/client, CNAME, negative caching và serve-stale.
-2. Phân biệt **DNS failover**, load balancing, anycast, local failover và việc thay đổi nameserver/delegation.
-3. Hiểu ảnh hưởng của TTL, health-check interval, detection time, policy switch và client behavior đến thời gian phục hồi.
-4. Thiết kế active–passive hoặc active–active có health check, hysteresis, failback và bảo vệ origin.
-5. Đọc câu trả lời từ authoritative và recursive resolver bằng `dig`; xây test matrix theo vùng và theo thời điểm.
-6. Lập runbook thay đổi DNS có kiểm soát, phân tích lỗi và đo mức đạt SLO/RTO.
+1. Explain record TTL, recursive/client caches, CNAMEs, negative caching, and serve-stale.
+2. Distinguish **DNS failover**, load balancing, anycast, local failover, and nameserver/delegation changes.
+3. Understand how TTL, health-check intervals, detection delays, policy switches, and client behavior shape recovery time.
+4. Design active–passive or active–active architectures with health checks, hysteresis, failback, and origin protection.
+5. Inspect authoritative and recursive answers using `dig`; build multi-region, time-based test matrices.
+6. Write controlled DNS change runbooks, diagnose failures, and measure SLO/RTO attainment.
 
-> **Phạm vi thực hành:** mọi tên miền `example.test`, IP `192.0.2.0/24`, `198.51.100.0/24` và `203.0.113.0/24` trong bài chỉ dùng cho tài liệu/lab giả định. Không chạy lệnh thay đổi zone công khai hoặc diễn tập ngắt dịch vụ ngoài hệ thống được phép quản trị.
+> **Practice scope:** all `example.test` domains and IPs in `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24` in this lesson are for documentation and hypothetical labs only. Never run commands to alter public zones or simulate service outages outside systems you are authorized to manage.
 
-## 2. Cơ chế DNS và nơi TTL được sử dụng
+## 2. DNS Mechanics and Where TTL Is Used
 
-### 2.1. Từ client đến authoritative nameserver
+### 2.1. From Client to Authoritative Nameserver
 
 ~~~mermaid
 flowchart LR
-    C["Ứng dụng / trình duyệt"] --> S["Stub resolver / OS cache"]
+    C["Application / browser"] --> S["Stub resolver / OS cache"]
     S --> R["Recursive resolver"]
     R --> A["Authoritative DNS"]
     A -->|"RRset + TTL"| R
-    R -->|"Câu trả lời, TTL còn lại"| S
-    S -->|"Địa chỉ đích"| C
-    C -. "TCP/TLS/QUIC session tới địa chỉ đã chọn" .-> O["Origin / Load balancer"]
+    R -->|"Answer, remaining TTL"| S
+    S -->|"Destination address"| C
+    C -. "TCP/TLS/QUIC session to selected address" .-> O["Origin / Load balancer"]
 ~~~
 
-Thực tế có thể có thêm tầng cache của trình duyệt, runtime, proxy, sidecar, container hoặc thiết bị mạng. **Authoritative nameserver** chứa dữ liệu DNS có thẩm quyền cho zone; **recursive resolver** truy vấn thay client và có thể cache kết quả; **stub resolver** hoặc phần mềm ứng dụng nhận kết quả để mở kết nối.
+In reality, extra caching layers may sit in browsers, runtimes, proxies, sidecars, containers, or network appliances. The **authoritative nameserver** holds authoritative zone data; the **recursive resolver** queries on behalf of clients and caches results; the **stub resolver** or application receives the result to open connections.
 
-**Điểm khác biệt quan trọng:** TTL gắn với dữ liệu DNS, không trực tiếp gắn với phiên TCP, TLS hoặc HTTP đã mở. Một ứng dụng đang dùng kết nối lâu dài tới IP A **không bắt buộc** tự ngắt phiên và chuyển sang IP B khi TTL bản ghi hết hạn.
+**Crucial distinction:** TTL belongs to DNS records, not directly to open TCP, TLS, or HTTP sessions. An application holding a long-lived connection to IP A **is not forced** to drop that session and switch to IP B when the record's TTL expires.
 
-### 2.2. TTL là thuộc tính của bản ghi DNS, không phải “đồng hồ toàn Internet”
+### 2.2. TTL Is a Property of DNS Records, Not an "Internet-Wide Clock"
 
-Một Resource Record (RR) có các thành phần như tên, loại, lớp, TTL và dữ liệu. Các RR cùng **tên, loại, lớp** tạo thành một **RRset**; những RR trong cùng RRset cần được xử lý với TTL nhất quán theo quy tắc giao thức.
+A Resource Record (RR) includes name, type, class, TTL, and rdata. RRs sharing **name, type, and class** form an **RRset**; RRs within the same RRset should carry consistent TTLs per protocol rules.
 
 ~~~dns
-; Dữ liệu zone minh họa, không phải zone thực tế.
+; Illustrative zone data, not a live zone.
 $ORIGIN example.test.
 $TTL 300
 shop         300  IN  A      192.0.2.20
@@ -51,138 +51,138 @@ api          120  IN  A      192.0.2.30
 app          300  IN  CNAME  shop.example.test.
 ~~~
 
-Trong ví dụ trên:
+In the example above:
 
-- `shop.example.test.` có TTL **300 giây** ở bản ghi A.
-- `api.example.test.` có TTL **120 giây**.
-- `app.example.test.` trỏ CNAME đến `shop.example.test.`, **mỗi RRset trong chuỗi có TTL riêng**.
-- `$TTL 300` thiết lập TTL mặc định trong cú pháp zone file cho RR không khai báo TTL riêng; nó **không phải** chỉ thị ép mọi resolver cache mọi dữ liệu của zone đúng 300 giây.
+- `shop.example.test.` has a **300-second** TTL on its A record.
+- `api.example.test.` has a **120-second** TTL.
+- `app.example.test.` aliases via CNAME to `shop.example.test.`; **each RRset in the chain carries its own TTL**.
+- `$TTL 300` sets the default zone-file TTL for RRs omitting an explicit TTL; it **is not** a directive forcing every resolver to cache every zone record for exactly 300 seconds.
 
-Khi recursive resolver trả một bản ghi lấy từ cache, TTL hiển thị thường là **thời gian còn lại**, giảm dần. Nếu resolver đã cache địa chỉ A ở thời điểm T0 với TTL 300 giây, nó thường có thể tiếp tục trả dữ liệu đó đến gần T0 + 300 giây mà không truy vấn lại authoritative. Các resolver khác bắt đầu cache ở thời điểm khác sẽ có hạn hết cache khác nhau.
+When a recursive resolver serves a cached record, the displayed TTL is normally the **remaining time**, counting down. If a resolver cached address A at time T0 with TTL 300 seconds, it can generally keep serving it until near T0 + 300 seconds without re-querying authoritative DNS. Other resolvers that cached it at different moments expire at different times.
 
-### 2.3. Những lớp cache tác động đến thời điểm đổi đích
+### 2.3. Caching Layers Affecting When Destinations Switch
 
-| Lớp | Ví dụ | Điều cần kiểm tra |
+| Layer | Examples | What to Check |
 |---|---|---|
-| **Authoritative server** | Nền tảng DNS được quản lý, primary/secondary authoritative | TTL và dữ liệu hiệu lực; trạng thái đồng bộ giữa các node |
-| **Recursive resolver** | Resolver doanh nghiệp, ISP, public DNS | TTL còn lại, cache policy, min/max TTL, serve-stale, refresh |
-| **OS/stub** | Hệ điều hành trên máy khách, VM, container | Cơ chế cache, thời điểm truy vấn lại, resolver được cấu hình |
-| **Application/runtime** | Trình duyệt, JVM, HTTP client, database driver, proxy | Application DNS cache, connection pool, keep-alive và retry |
-| **Service discovery/gateway** | Service mesh, DNS proxy, internal discovery | Cache riêng, cách tái phân giải, route và lựa chọn endpoint |
+| **Authoritative server** | Managed DNS platform, primary/secondary authoritatives | Effective TTL and data; sync state across nodes |
+| **Recursive resolver** | Corporate resolvers, ISPs, public DNS | Remaining TTL, cache policies, min/max TTL, serve-stale, prefetching |
+| **OS/stub** | Client, VM, or container OS | Caching behavior, re-query timing, configured resolvers |
+| **Application/runtime** | Browsers, JVM, HTTP clients, DB drivers, proxies | App DNS caches, connection pools, keep-alive, retries |
+| **Service discovery/gateway** | Service meshes, DNS proxies, internal discovery | Custom caches, re-resolution triggers, routing, endpoint selection |
 
-Các lớp cache có thể khiến hiệu quả thực khác tính toán lý tưởng theo TTL. Một số triển khai giới hạn TTL tối thiểu/tối đa, trả dữ liệu **serve-stale** khi authoritative không truy cập được, hoặc dùng chính sách cache riêng. Vì vậy, “TTL = 30 giây” **không phải bảo đảm tất cả client chuyển sang IP mới sau đúng 30 giây**.
+These layers can make real switchover behavior diverge from ideal TTL math. Some engines enforce min/max TTL bounds, return **serve-stale** answers when authoritatives are unreachable, or run custom cache policies. Hence "TTL = 30 seconds" **never guarantees all clients switch to the new IP after 30 seconds**.
 
-## 3. Positive caching, negative caching và serve-stale
+## 3. Positive Caching, Negative Caching, and Serve-Stale
 
-### 3.1. Positive caching
+### 3.1. Positive Caching
 
-Khi resolver nhận được câu trả lời như A, AAAA, CNAME hoặc MX hợp lệ, nó có thể cache RRset theo TTL. Đổi A của `shop.example.test` tại authoritative không chủ động xóa bản ghi cũ tại mọi resolver.
+When a resolver receives a valid answer such as A, AAAA, CNAME, or MX, it caches the RRset per TTL. Changing `shop.example.test`'s A record at authoritative DNS does not actively flush old entries on resolvers worldwide.
 
-**Ví dụ theo thời gian:**
+**Timeline example:**
 
 ~~~text
-T0      Recursive resolver R lấy A = 192.0.2.20, TTL 300.
-T+40    DNS authoritative được cập nhật sang 198.51.100.20.
-T+60    Client hỏi resolver R: R có thể trả 192.0.2.20 với TTL còn ~240.
-T+300   Cache cũ của R hết hạn theo mô hình lý tưởng.
-T+301   R truy vấn mới và có thể lấy 198.51.100.20.
+T0      Recursive resolver R fetches A = 192.0.2.20, TTL 300.
+T+40    Authoritative DNS updates to 198.51.100.20.
+T+60    Client queries R: R can still return 192.0.2.20 with TTL ~240.
+T+300   R's old cache expires under ideal model.
+T+301   R performs fresh query and can fetch 198.51.100.20.
 ~~~
 
-Đây là **mô phỏng đơn giản** không có serve-stale, prefetch, giới hạn TTL hay cache ứng dụng. Các recursive resolver khác sẽ hết cache ở thời điểm khác.
+This is a **simplified simulation** omitting serve-stale, prefetch, TTL caps, and app caches. Other recursive resolvers expire on staggered schedules.
 
-### 3.2. Negative caching: NXDOMAIN và NODATA
+### 3.2. Negative Caching: NXDOMAIN and NODATA
 
-DNS không chỉ cache câu trả lời **có dữ liệu**, mà còn có thể cache **không tồn tại tên (NXDOMAIN)** hoặc **không có RRset của loại được hỏi (NODATA)**. Theo RFC 2308, thời gian negative caching được tính dựa trên **giá trị nhỏ hơn giữa TTL của SOA trong thông tin trả về và trường SOA.MINIMUM**, trong ngữ cảnh câu trả lời âm tính hợp lệ; cần kiểm tra hành vi resolver thực tế.
+DNS caches not only **positive** records, but also **non-existent names (NXDOMAIN)** and **missing RR types (NODATA)**. Under RFC 2308, negative caching duration uses the **minimum of the returned SOA RR's TTL and the SOA.MINIMUM field** in valid negative answers; verify actual resolver behavior.
 
-Hệ quả: nếu tên `backup.example.test` **chưa tồn tại** rồi được tạo ngay trước failover, người dùng đã hỏi tên này trước đó có thể tiếp tục nhận **negative cache** trong một thời gian. Do đó, thiết kế failover nên **chuẩn bị sẵn hostname/record dự phòng** và xác minh khả năng phân giải trước khi có sự cố.
+Consequence: if `backup.example.test` **did not exist** and is created right at failover time, users who queried it earlier may keep receiving **negative cache** errors for a while. Failover designs should **pre-create standby hostnames/records** and verify resolution before incidents happen.
 
-**Phân biệt:** negative caching không phải TTL của bản ghi A. Không nên chỉ giảm TTL của A rồi mặc định việc tạo một tên mới sẽ có cùng thời gian hội tụ.
+**Distinction:** negative caching is not the A record's TTL. Never lower an A record's TTL and assume creating a brand-new hostname converges on that same timer.
 
-### 3.3. Serve-stale
+### 3.3. Serve-Stale
 
-Một số resolver hỗ trợ **serve-stale**: khi dữ liệu cache đã quá TTL và việc làm mới thất bại, resolver có thể tiếp tục trả bản ghi cũ để tăng khả năng phục hồi dịch vụ DNS, theo chính sách và giới hạn đã cấu hình. Cơ chế này được mô tả trong **RFC 8767**.
+Some resolvers support **serve-stale**: when cached data expires past TTL and refreshing fails, the resolver can keep serving the expired entry to preserve DNS availability within configured bounds. This mechanism is described in **RFC 8767**.
 
-Serve-stale có lợi khi authoritative nameserver bị lỗi nhưng bản ghi cũ vẫn đưa người dùng tới một điểm hoạt động. Ngược lại, nếu bản ghi cũ trỏ tới **dịch vụ đã hỏng**, việc tiếp tục phục vụ dữ liệu cũ có thể trì hoãn hiệu quả failover đối với nhóm client đó.
+Serve-stale helps when authoritative nameservers go down while the old backend IP still works. Conversely, if the old IP points to a **failed service**, serving stale data delays failover for those clients.
 
-> Cần đo hành vi resolver trong điều kiện vận hành thật; không suy ra thời gian hội tụ tuyệt đối chỉ từ TTL ở zone file.
+> Measure resolver behavior under live conditions; never deduce absolute convergence time solely from zone-file TTLs.
 
-### 3.4. CNAME, SVCB/HTTPS và chuỗi phụ thuộc
+### 3.4. CNAME, SVCB/HTTPS, and Dependency Chains
 
-Nếu `www.example.test` là CNAME trỏ đến `site.cdn.example.test`, client có thể phải lấy **CNAME RRset** và RRset địa chỉ của đích. Từng RRset có TTL riêng. Thay đổi CNAME không làm bản ghi A/AAAA của hostname đích hết cache; đổi bản ghi A ở đích cũng không ép CNAME được hỏi lại.
+If `www.example.test` is a CNAME to `site.cdn.example.test`, clients resolve both the **CNAME RRset** and the target's address RRset. Each RRset holds an independent TTL. Changing the CNAME does not invalidate cached A/AAAA records for the target; changing the target's A record does not force re-querying the CNAME.
 
-Với những mô hình dùng **HTTPS/SVCB** hoặc alias/provider-specific record, cần xem TTL và hành vi tổng hợp câu trả lời của nhà cung cấp. Không được giả định giá trị `TTL=60` ở cấu hình frontend là TTL thực cho mọi dữ liệu được trả.
+With **HTTPS/SVCB** records or vendor alias/flattening mechanisms, inspect exact TTLs and synthesized response behavior in vendor docs. Never assume `TTL=60` on a frontend record governs every answer in the chain.
 
-## 4. DNS failover là gì và điều gì nó không làm được?
+## 4. What Is DNS Failover and What Can It Not Do?
 
-### 4.1. Kịch bản active–passive
+### 4.1. Active–Passive Scenario
 
-Một hệ thống có:
+A system has:
 
-- **Primary:** vùng A, địa chỉ `192.0.2.20`.
-- **Standby:** vùng B, địa chỉ `198.51.100.20`.
-- **Authoritative DNS:** trả primary khi khỏe, đổi sang standby khi policy sức khỏe xác nhận primary không đáp ứng.
+- **Primary:** Region A, address `192.0.2.20`.
+- **Standby:** Region B, address `198.51.100.20`.
+- **Authoritative DNS:** returns primary when healthy, switches to standby once health policy confirms primary is unresponsive.
 
 ~~~mermaid
 flowchart TD
-    U["Client mới"] --> R["Recursive DNS"]
+    U["New client"] --> R["Recursive DNS"]
     R --> AD["Authoritative DNS / health-based answer"]
-    H["Health checks độc lập"] --> AD
+    H["Independent health checks"] --> AD
     AD -- "Primary healthy" --> A["Primary / 192.0.2.20"]
     AD -- "Primary unhealthy" --> B["Standby / 198.51.100.20"]
-    R -. "Có thể vẫn cache IP cũ" .-> A
+    R -. "May still cache old IP" .-> A
 ~~~
 
-**Failover DNS hướng người dùng mới tới đích mới thông qua phân giải tên**. Nó không:
+**DNS failover steers new connections to a new destination via name resolution.** It does not:
 
-- Chủ động cắt các TCP/TLS/QUIC connection đang mở đến IP cũ.
-- Ép mọi recursive resolver và client bỏ cache trước thời hạn.
-- Đảm bảo dữ liệu ứng dụng đã được replicate hoặc standby có đủ năng lực phục vụ.
-- Thay thế local load balancer, database HA, queue durability hay kiểm soát split-brain.
-- Tự sửa các vấn đề firewall, TLS certificate, route, DNSSEC hoặc quyền truy cập ở vùng dự phòng.
+- Actively close open TCP/TLS/QUIC connections hitting the old IP.
+- Force recursive resolvers and clients to drop caches early.
+- Guarantee application data replicated cleanly or standby has adequate capacity.
+- Replace local load balancers, database HA, queue durability, or split-brain safeguards.
+- Automatically fix firewalls, TLS certificates, routes, DNSSEC, or access permissions in the standby region.
 
-### 4.2. So sánh các phương pháp chuyển vùng
+### 4.2. Comparing Failover Mechanisms
 
-| Cơ chế | Cách chọn đích | Ưu điểm | Giới hạn cần nhớ |
+| Mechanism | Target Selection | Strengths | Key Limitations |
 |---|---|---|---|
-| **DNS active–passive** | DNS trả primary hoặc standby theo health/policy | Đơn giản ở mức hostname, dùng được đa vùng | Cache và hành vi client làm hội tụ không đồng nhất |
-| **DNS active–active** | DNS trả nhiều vùng, dùng weighted/latency/geolocation hoặc health policy | Phân phối tải, giảm lệ thuộc một vùng | Phải xử lý dữ liệu và health từng vùng; cache ảnh hưởng thay đổi trọng số |
-| **Load balancer với VIP ổn định** | VIP giữ nguyên, LB chọn backend còn khỏe | Failover backend có thể diễn ra mà client không đổi DNS | VIP/LB và kết nối hiện tại phải được thiết kế HA |
-| **Anycast/BGP steering** | Nhiều điểm quảng bá cùng địa chỉ; routing chọn đường | Có thể chuyển tuyến ở tầng mạng | Phụ thuộc định tuyến/nhà cung cấp; không thay thế health ứng dụng |
-| **Application/service discovery** | Client/gateway lựa chọn endpoint theo trạng thái | Có thể giảm phụ thuộc DNS TTL khi thiết kế phù hợp | Yêu cầu client và hệ thống discovery hỗ trợ, xử lý retry/state |
+| **DNS active–passive** | DNS returns primary or standby by health/policy | Simple at hostname level; works cross-region | Caches and client behavior make convergence uneven |
+| **DNS active–active** | DNS serves multiple regions via weighted/latency/geo or health policy | Distributes load, cuts single-region reliance | Must handle data sync and per-region health; caching skews weights |
+| **Load balancer with stable VIP** | VIP stays fixed; LB selects healthy backends | Backend failover occurs without clients changing DNS | VIP/LB and live connections must be HA-designed |
+| **Anycast/BGP steering** | Multiple sites advertise same IP; routing picks path | Network-layer steering | Dependent on routing/providers; does not replace app health checks |
+| **Application/service discovery** | Clients/gateways pick endpoints by live state | Reduces DNS TTL reliance when well-designed | Requires client/discovery support and retry/state handling |
 
-Không dùng “DNS failover” như tên gọi cho mọi loại high availability. Khi SLO yêu cầu phục hồi cực nhanh hoặc giữ kết nối đang hoạt động, chỉ đổi bản ghi DNS có thể không đáp ứng mục tiêu.
+Never use "DNS failover" as a catch-all label for high availability. When SLOs demand sub-second recovery or preserving active sockets, DNS changes alone cannot meet the target.
 
-### 4.3. Không nên dùng thay đổi NS/delegation cho failover ứng dụng thông thường
+### 4.3. Do Not Use NS/Delegation Changes for Routine App Failover
 
-Thay đổi **nameserver/delegation** không giống đổi bản ghi A/AAAA. NS RRset ở parent/child, glue khi cần, DS/DNSSEC và cache các dữ liệu này có TTL riêng. Việc chuyển nhà cung cấp authoritative DNS hoặc đổi delegation thường cần quy trình chuyển dịch riêng, không phải phương pháp thay IP origin tức thì khi có sự cố ứng dụng.
+Changing **nameservers/delegation** is not like editing A/AAAA records. Parent/child NS RRsets, glue, DS/DNSSEC, and their caches carry separate TTLs and workflows. Changing authoritative DNS providers or delegations requires dedicated migration procedures, not emergency app-outage switching.
 
-Đối với failover ứng dụng, ưu tiên cơ chế health-based answer tại tầng DNS authoritative đã sẵn sàng, hoặc một kiến trúc HA khác phù hợp, thay vì chờ thay đổi NS record trong sự cố.
+For application failover, rely on health-based answers at already-provisioned authoritative DNS or another suitable HA tier rather than altering NS records mid-incident.
 
-## 5. TTL tác động thế nào đến thời gian phục hồi?
+## 5. How Does TTL Affect Recovery Time?
 
-### 5.1. Phân rã thời gian chuyển đổi
+### 5.1. Breaking Down Switchover Time
 
-Một kịch bản failover có nhiều giai đoạn:
+A failover passes through several stages:
 
-1. **Sự cố bắt đầu:** primary không còn đáp ứng mục tiêu sức khỏe.
-2. **Phát hiện:** hệ thống health monitoring quan sát đủ lần lỗi.
-3. **Ra quyết định:** policy xác nhận cần chuyển, có thể có điều kiện chống dao động.
-4. **Cập nhật DNS authoritative:** câu trả lời mới có hiệu lực ở các authoritative node liên quan.
-5. **Hết hạn cache:** recursive resolver và các cache khác lấy câu trả lời mới theo hành vi của chúng.
-6. **Client tái kết nối:** ứng dụng hỏi lại DNS và mở phiên mới tới standby.
-7. **Standby phục vụ:** dịch vụ và các phụ thuộc ở vùng B sẵn sàng xử lý.
+1. **Failure starts:** primary stops meeting health targets.
+2. **Detection:** health monitoring observes enough consecutive failures.
+3. **Decision:** policy triggers switchover, subject to anti-flapping conditions.
+4. **Authoritative DNS update:** new answer takes effect across authoritative nodes.
+5. **Cache expiration:** recursive resolvers and downstream caches fetch the new answer per their lifecycles.
+6. **Client reconnection:** apps re-query DNS and open fresh connections to standby.
+7. **Standby serving:** Region B services and dependencies handle requests cleanly.
 
 ~~~mermaid
 flowchart LR
-    A["Primary lỗi"] --> B["Health check xác nhận"]
-    B --> C["Policy chuyển đích"]
-    C --> D["Authoritative trả IP standby"]
-    D --> E["Resolver/client lấy đáp án mới"]
-    E --> F["Client mở kết nối mới"]
-    F --> G["Standby phục vụ thành công"]
+    A["Primary fails"] --> B["Health check confirms"]
+    B --> C["Policy switches target"]
+    C --> D["Authoritative returns standby IP"]
+    D --> E["Resolvers/clients fetch new answer"]
+    E --> F["Clients open new connections"]
+    F --> G["Standby serves successfully"]
 ~~~
 
-Một mô hình ước lượng **để lập kế hoạch**:
+A planning estimation model:
 
 \[
 T_{\text{user recovery}} \approx
@@ -193,118 +193,118 @@ T_{\text{cache/client}} +
 T_{\text{application}}
 \]
 
-Trong đó **thành phần cache/client có phân bố theo nhiều nhóm người dùng, không phải một hằng số**; các giai đoạn cũng có thể chồng lấp. Công thức minh họa giúp phân tích nút thắt, **không tạo giới hạn trên chắc chắn** cho mọi client.
+Here **the cache/client component varies as a distribution across user groups rather than a single constant**, and stages can overlap. This formula helps locate bottlenecks; it **sets no guaranteed upper bound** for every client.
 
-### 5.2. Ví dụ TTL 300 giây so với 30 giây
+### 5.2. Example: 300-Second vs. 30-Second TTL
 
-Giả sử health checker cần **20 giây** để xác nhận lỗi; hệ thống authoritative cập nhật ngay khi nhận quyết định. Một recursive resolver vừa cache A tại thời điểm primary bắt đầu hỏng:
+Suppose health checkers take **20 seconds** to confirm failure and authoritative DNS updates immediately upon decision. A recursive resolver cached A right as the primary began failing:
 
-| Tình huống lý tưởng | TTL 300 giây | TTL 30 giây |
+| Idealized Scenario | 300-Second TTL | 30-Second TTL |
 |---|---:|---:|
-| Phát hiện và chuyển tại authoritative | 20 giây | 20 giây |
-| Cache của resolver vừa được làm mới trước lỗi | Có thể còn gần 300 giây | Có thể còn gần 30 giây |
-| Lúc resolver hỏi lại trong mô hình đơn giản | Khoảng 300 giây tính từ lần cache | Khoảng 30 giây tính từ lần cache |
-| Độ tin cậy của thời gian cho mọi client | **Không được bảo đảm** | **Không được bảo đảm** |
+| Detection and authoritative switch | 20 seconds | 20 seconds |
+| Resolver cache refreshed just before failure | Up to ~300 seconds left | Up to ~30 seconds left |
+| When resolver re-queries in simple model | ~300 seconds from cache fill | ~30 seconds from cache fill |
+| Timing guarantee across all clients | **Not guaranteed** | **Not guaranteed** |
 
-Không cộng **20 + 300** một cách máy móc trong ví dụ này vì cache đã bắt đầu đếm trước khi health check phát hiện sự cố; các giai đoạn diễn ra **song song**. Với resolver khác mới cache bản ghi cũ ở một thời điểm gần lúc chuyển authoritative, thời gian tính từ **khi sự cố xảy ra** có thể khác. Cần đo từ góc nhìn **nhiều recursive resolver và client**.
+Never mechanically add **20 + 300** here, because the cache countdown started before health checks detected the outage; stages run **in parallel**. Another resolver caching the old record right before authoritative switchover experiences different timing from **failure onset**. Measure from **multiple recursive resolvers and clients**.
 
-TTL thấp thường giúp resolver hỏi lại sớm hơn sau thay đổi, **nhưng không bảo đảm mọi ứng dụng tái phân giải**, nhất là khi có connection pool, cache runtime hoặc serve-stale.
+Lower TTLs generally prompt resolvers to refresh sooner after changes, **yet never guarantee every app re-resolves**, especially with connection pools, runtime caches, or serve-stale.
 
-### 5.3. TTL quá thấp có đánh đổi gì?
+### 5.3. Trade-Offs of Very Low TTLs
 
-| TTL thấp | TTL cao |
+| Low TTL | High TTL |
 |---|---|
-| Resolver có cơ hội cập nhật địa chỉ sớm hơn | Giảm tần suất hỏi authoritative khi cache có hiệu lực |
-| Tăng số lần cache miss/refresh tại recursive resolver | Ít truy vấn refresh hơn đối với dữ liệu ổn định |
-| Có thể tăng tải authoritative và phụ thuộc vào khả năng truy vấn DNS | Chậm chuyển địa chỉ hơn khi cần đổi đích |
-| Không thắng được cache ứng dụng, min TTL hoặc serve-stale | Có thể tăng thời gian client còn dùng địa chỉ cũ |
-| Phù hợp khi cần agility và hạ tầng DNS đã sizing đúng | Phù hợp hơn với dữ liệu ít thay đổi, nếu đáp ứng RTO |
+| Resolvers can pick up address changes sooner | Cuts authoritative query frequency while caches hold |
+| Raises cache misses/refreshes at recursive resolvers | Fewer refresh lookups for stable data |
+| Can increase authoritative load and DNS query dependency | Slower address transitions when targets move |
+| Still cannot override app caches, min TTLs, or serve-stale | Extends exposure to old addresses during incidents |
+| Fits high-agility needs when DNS infra is sized for load | Fits stable records when aligned with RTO |
 
-**Minh họa định lượng:** trong một mô hình rất đơn giản, một resolver có nhu cầu liên tục với cùng RRset có thể refresh khoảng **mỗi TTL giây**. TTL 30 giây có thể khiến nó hỏi lại khoảng **10 lần thường xuyên hơn** so với TTL 300 giây. Đây không phải quy luật cho tổng QPS toàn Internet vì số resolver, lưu lượng, prefetch, min/max TTL, negative caching và cơ chế cache khác nhau.
+**Quantitative illustration:** in a simplified model, a resolver seeing steady traffic for an RRset refreshes roughly **once every TTL seconds**. A 30-second TTL can generate roughly **10× as many refresh queries** as a 300-second TTL. This is not a rule for total global QPS because resolver counts, traffic patterns, prefetching, min/max TTLs, negative caching, and cache architectures vary.
 
-### 5.4. RTO và RPO không giống TTL
+### 5.4. RTO and RPO Are Not TTL
 
-- **RTO (Recovery Time Objective):** khoảng thời gian tối đa doanh nghiệp chấp nhận dịch vụ chưa khôi phục ở mức được xác định.
-- **RPO (Recovery Point Objective):** mức dữ liệu có thể mất, tính theo thời điểm khôi phục/độ trễ dữ liệu, tùy mô hình hệ thống.
-- **DNS TTL:** thuộc tính cache của câu trả lời DNS, **không phải chỉ tiêu khôi phục end-to-end**.
+- **RTO (Recovery Time Objective):** maximum acceptable outage duration before service recovers to target level.
+- **RPO (Recovery Point Objective):** acceptable data loss measured as time/lag to last consistent state, depending on architecture.
+- **DNS TTL:** a record caching parameter, **not an end-to-end recovery SLA**.
 
-TTL 60 giây không có nghĩa RTO chắc chắn là 60 giây. Và dù DNS đưa client sang vùng B, nếu database ở đó thiếu các giao dịch mới nhất, vấn đề **RPO** vẫn còn.
+A 60-second TTL does not mean RTO is guaranteed to be 60 seconds. And even if DNS shifts clients to Region B, if B's database lacks recent transactions, you still face an **RPO** failure.
 
-## 6. Thiết kế health check đúng cho DNS failover
+## 6. Designing Proper Health Checks for DNS Failover
 
-### 6.1. Kiểm tra điều gì?
+### 6.1. What Should Be Checked?
 
-Một health check chỉ ping ICMP hoặc mở TCP/443 có thể thấy máy còn kết nối được nhưng **ứng dụng đã hỏng**. Kiểm tra nên phản ánh chức năng phục vụ mà DNS đang hướng tới:
+Checking only ICMP ping or TCP/443 open can report a host reachable even when **the application is broken**. Checks should reflect the serving capability DNS points users toward:
 
-| Kiểu check | Phát hiện được | Giới hạn |
+| Check Type | What It Detects | Limitations |
 |---|---|---|
-| ICMP/ping | Khả năng phản hồi mạng ở mức đơn giản | ICMP có thể bị chặn; không kiểm tra ứng dụng |
-| TCP connect | Có listener và đường TCP đến đích | Không chứng minh HTTP/TLS/DB đang hoạt động |
-| TLS handshake | Có thể đàm phán TLS tại endpoint | Chưa xác nhận API nghiệp vụ và dữ liệu |
-| HTTP health endpoint | Ứng dụng trả mã/trạng thái được thiết kế | Có thể quá nông nếu không kiểm tra dependency |
-| Readiness có kiểm soát | Có thể xử lý các yêu cầu thiết yếu | Cần tránh health endpoint tự gây tải hoặc phụ thuộc vòng |
-| Synthetic transaction | Kiểm tra luồng người dùng tiêu biểu | Tốn chi phí, dễ gây sai lệch nếu chạy quá thường xuyên |
+| ICMP/ping | Basic network reachability | ICMP may be blocked; checks no app logic |
+| TCP connect | Listener and TCP path to target | Does not verify HTTP/TLS/DB health |
+| TLS handshake | TLS negotiation works at endpoint | Does not confirm business API or data health |
+| HTTP health endpoint | App returns expected status/payload | Can be too shallow if dependencies are skipped |
+| Controlled readiness | Able to handle essential dependencies | Avoid health endpoints causing load or circular failures |
+| Synthetic transaction | Tests representative user workflows | Expensive; can skew metrics if run too aggressively |
 
-Phải quyết định **healthy nghĩa là gì**: vùng B có được phép nhận người dùng khi API hoạt động nhưng database replication chưa bắt kịp? Nếu ứng dụng đọc/ghi dữ liệu, health check cần liên hệ với cơ chế an toàn dữ liệu và chính sách khôi phục của hệ thống.
+Define **what healthy means**: should Region B receive users if its API responds yet database replication lags? For read/write apps, health checks must align with data-safety and recovery rules.
 
-### 6.2. Đo từ nhiều vị trí độc lập
+### 6.2. Probing from Multiple Independent Vantages
 
-Một lần timeout từ một điểm giám sát có thể phản ánh sự cố **tuyến mạng của monitor**, không phải toàn bộ dịch vụ. Có thể kiểm tra từ nhiều vị trí mạng/vùng địa lý độc lập, dùng ngưỡng đồng thuận, loại trừ sự cố DNS resolver của chính monitor và ghi lại kết quả theo thời gian.
+A timeout from a single probe may reflect **the monitor's own network path**, not a global service outage. Probe from multiple independent networks/regions, require consensus thresholds, rule out the monitor's own DNS resolver failing, and track results over time.
 
-**Cẩn thận với lỗi chung:** nếu tất cả health probes đi qua cùng DNS, VPN, NAT, ISP hoặc một endpoint phụ thuộc, một lỗi ở điểm chung có thể khiến hệ thống hiểu nhầm nhiều vùng đều hỏng.
+**Beware common-mode failures:** if all health probes traverse the same DNS, VPN, NAT, ISP, or shared dependency, a single shared failure can make healthy regions look down simultaneously.
 
-### 6.3. Hysteresis và tránh failover/failback liên tục
+### 6.3. Hysteresis and Preventing Failover/Failback Flapping
 
-**Hysteresis** là cách yêu cầu một điều kiện kéo dài hoặc nhiều lần kiểm tra liên tiếp trước khi chuyển trạng thái:
+**Hysteresis** requires a condition to persist across consecutive checks before flipping state:
 
 ~~~text
-Ví dụ CHÍNH SÁCH GIẢ ĐỊNH:
-- Probe mỗi 10 giây.
-- Primary bị đánh giá unhealthy sau 3 lần thất bại liên tiếp.
-- Secondary chỉ được chọn khi health, dữ liệu và capacity đều đạt.
-- Chưa failback chỉ vì 1 probe primary thành công.
-- Cần nhiều probe khỏe liên tiếp và thời gian ổn định trước failback.
+HYPOTHETICAL POLICY EXAMPLE:
+- Probe every 10 seconds.
+- Primary marked unhealthy after 3 consecutive failures.
+- Switch to secondary only when secondary health, data, and capacity pass.
+- Do not fail back after 1 successful primary probe.
+- Require multiple consecutive healthy probes plus a stabilization cooldown before failback.
 
-Lưu ý: 3 x 10 giây không phải lúc nào cũng là đúng 30 giây phát hiện:
-thời điểm lỗi, request timeout, scheduler và cửa sổ probe ảnh hưởng.
+Note: 3 x 10 seconds is not always exactly 30 seconds detection:
+failure timing, request timeouts, scheduler jitter, and probe windows all affect it.
 ~~~
 
-Mức timeout, số lần lỗi và cooldown cần dựa trên SLO và số liệu thực, không lấy từ ví dụ làm cấu hình mặc định. **Failback** về primary thường cần thận trọng hơn failover để tránh traffic dao động giữa các vùng hoặc ghi dữ liệu vào hai nơi chưa đồng bộ.
+Choose timeouts, failure counts, and cooldowns from SLOs and real telemetry rather than copying example numbers verbatim. **Failback** to primary should usually be more conservative than initial failover to avoid oscillating traffic or writing split data across unsynced regions.
 
-## 7. Active–passive và active–active
+## 7. Active–Passive and Active–Active
 
-### 7.1. Active–passive
+### 7.1. Active–Passive
 
-Vùng A phục vụ chính; vùng B được duy trì ở trạng thái sẵn sàng. Khi A unhealthy, DNS chuyển sang B.
+Region A serves primary traffic; Region B stands ready. When A fails health checks, DNS shifts to B.
 
-**Ưu điểm:** mô hình điều hành dễ hiểu, có thể giảm các xung đột dữ liệu nếu chỉ một vùng cho phép ghi. **Thách thức:** standby phải được kiểm tra thường xuyên, đủ công suất và có dữ liệu/cấu hình cần thiết; nếu chỉ khởi chạy khi lỗi xảy ra, thời gian khởi tạo có thể vượt RTO.
+**Pros:** simpler operations and fewer write-conflict risks when only one region accepts writes. **Challenges:** standby must be tested regularly with sufficient capacity, data, and configs; cold-starting standby on failure often blows past RTO.
 
-Checklist standby gồm: chứng chỉ TLS, hostname/SNI, secrets, IAM, firewall/security group, DNS nội bộ, database, queue, outbound API, logging, autoscaling, quota, load balancer, backup và kiểm soát thay đổi. Standby **trả HTTP 200** chưa chắc đã có thể xử lý giao dịch thực.
+Standby checklist: TLS certs, hostnames/SNI, secrets, IAM, firewalls/security groups, internal DNS, databases, queues, outbound APIs, logging, autoscaling, quotas, load balancers, backups, and change control. Standby **returning HTTP 200** does not prove it can process live transactions.
 
-### 7.2. Active–active
+### 7.2. Active–Active
 
-Hai hoặc nhiều vùng đồng thời nhận một phần traffic thông qua weighted DNS, health-aware routing hoặc cơ chế toàn cục tương tự.
+Two or more regions serve traffic concurrently via weighted DNS, health-aware routing, or global steering.
 
-**Ưu điểm:** các vùng dự phòng đã xử lý traffic thực, dễ kiểm tra liên tục, có thể phân phối tải. **Thách thức:** đồng bộ dữ liệu, lưu lượng giữa vùng, session affinity, quyền ghi, chi phí duy trì capacity và chính sách điều hướng khi một vùng bị lỗi.
+**Pros:** standby regions already handle real traffic, stay continuously exercised, and share load. **Challenges:** data synchronization, cross-region traffic, session affinity, write authority, capacity cost, and overflow capacity when one region drops.
 
-Nếu A đang nhận 50% traffic và A hỏng, B phải có năng lực tiếp nhận thêm phần đó; không nên mặc định autoscaling tăng đủ nhanh. **DNS weighted routing không bảo đảm đúng tỷ lệ traffic người dùng** vì recursive caching, phân bố resolver và hành vi client.
+If A carries 50% of traffic and fails, B must absorb that extra 50% immediately; never assume autoscaling reacts fast enough. **Weighted DNS does not deliver exact traffic percentages** because recursive caching, resolver distribution, and client behavior skew real ratios.
 
-### 7.3. Failover từng vùng không thay thế failover từng dịch vụ
+### 7.3. Regional Failover Does Not Replace Per-Service Failover
 
-Một ứng dụng gồm frontend, API, cache, DB, IdP, queue, DNS và hệ thống log. DNS global chỉ thay địa chỉ web có thể để sót dependency vẫn trỏ về vùng A. Cần có **dependency map** và xác định vai trò của:
+An application spans frontend, API, caches, DBs, IdP, queues, DNS, and logging. Switching only public web DNS can leave dependencies pointing back at Region A. Maintain a **dependency map** clarifying roles for:
 
-- Failover DNS bên ngoài cho endpoint public.
-- Load balancer nội bộ cho backend trong một vùng.
-- Cơ chế cluster/replication của database.
-- DNS/service discovery nội bộ cho API giữa các workload.
-- Xử lý session, retry, idempotency và leader election ở tầng ứng dụng.
+- External DNS failover for public endpoints.
+- Internal load balancers for regional backends.
+- Database clustering/replication mechanisms.
+- Internal DNS/service discovery for service-to-service APIs.
+- Application-level session handling, retries, idempotency, and leader election.
 
-## 8. Ví dụ cấu hình và câu trả lời DNS
+## 8. Configuration and DNS Answer Examples
 
-### 8.1. Zone record trước sự cố
+### 8.1. Zone Records Before Incident
 
 ~~~dns
-; Zone giả định cho example.test.
+; Hypothetical zone for example.test.
 $ORIGIN example.test.
 $TTL 300
 shop   60 IN A     192.0.2.20
@@ -312,212 +312,212 @@ shop   60 IN AAAA  2001:db8:100::20
 api   120 IN A     192.0.2.30
 ~~~
 
-TTL của RRset A và AAAA có thể được thiết lập riêng, và **cả IPv4 lẫn IPv6** cần chính sách failover nếu dịch vụ dual-stack. Địa chỉ `2001:db8::/32` là dải IPv6 dành cho ví dụ tài liệu.
+A and AAAA RRsets can hold distinct TTLs, and **both IPv4 and IPv6** need coordinated failover policies on dual-stack services. `2001:db8::/32` is an IPv6 documentation prefix.
 
-### 8.2. Câu trả lời sau chuyển vùng
+### 8.2. Answers After Regional Switchover
 
 ~~~dns
-; Minh họa kết quả policy failover khi primary unhealthy.
+; Illustrative failover policy answer when primary is unhealthy.
 $ORIGIN example.test.
 shop   60 IN A     198.51.100.20
 shop   60 IN AAAA  2001:db8:200::20
 ~~~
 
-Hai đoạn zone trên chỉ minh họa **trạng thái dữ liệu được trả**, không phải một cơ chế health-aware DNS bằng bản ghi chuẩn. Việc quyết định **khi nào trả A hay B** phải do hệ thống điều phối/nhà cung cấp DNS được hỗ trợ hoặc quy trình thay đổi có kiểm soát thực hiện.
+These two snippets depict **returned record states**, not a native health-check mechanism inside static DNS records. Deciding **when to serve A vs. B** must be driven by a supported DNS routing/provider platform or controlled change workflow.
 
-### 8.3. Dùng CNAME thay vì thay A thì sao?
+### 8.3. What About Switching a CNAME Instead of an A Record?
 
 ~~~dns
 shop           60 IN CNAME active-region.example.test.
 active-region  60 IN A     192.0.2.20
 ~~~
 
-Nếu thay CNAME từ `active-region` sang `standby-region`, resolver có thể vẫn giữ **CNAME cũ** đến khi TTL của chính CNAME hết hạn. Nếu chỉ thay A của đích, TTL của RRset A chi phối thời điểm địa chỉ mới xuất hiện. Khi thiết kế chuỗi alias, cần kiểm tra **từng RRset** và không tạo chuỗi CNAME dài khó chẩn đoán.
+If you switch the CNAME from `active-region` to `standby-region`, resolvers may hold the **old CNAME** until the CNAME's own TTL expires. If you instead change the target's A record, that target A RRset's TTL governs when the new address appears. When designing alias chains, inspect **every RRset** and avoid deeply nested CNAME chains that complicate diagnostics.
 
-**Lưu ý tại zone apex:** CNAME thông thường không được đặt ở apex nếu cùng tên có các record bắt buộc như SOA/NS. Những tính năng **ALIAS/ANAME hoặc CNAME flattening** là triển khai của nhà cung cấp; kiểm tra tài liệu cụ thể về TTL và câu trả lời được tổng hợp.
+**Zone apex note:** standard CNAMEs cannot sit at the zone apex alongside mandatory SOA/NS records. Features like **ALIAS/ANAME or CNAME flattening** are vendor-specific implementations; inspect provider docs for exact TTL and synthesized-response semantics.
 
-## 9. Quan sát TTL và kiểm thử failover bằng dig
+## 9. Observing TTL and Testing Failover with dig
 
-Tất cả lệnh dưới đây giả định có DNS lab tại các địa chỉ **dành cho tài liệu**, đã được người học cấu hình và được phép thử. Nếu chưa có lab, hãy **đọc như ví dụ cú pháp**, không mong chờ các IP minh họa phản hồi trên Internet.
+All commands below assume a DNS lab at **documentation-range** addresses configured and authorized by you. Without such a lab, **read these purely as syntax examples** rather than expecting documentation IPs to respond on the Internet.
 
-### 9.1. Hỏi trực tiếp authoritative server
+### 9.1. Querying the Authoritative Server Directly
 
 ~~~bash
-# Lab authoritative DNS giả định tại 192.0.2.53.
-# +norecurse để không yêu cầu server thực hiện recursion.
+# Hypothetical authoritative lab DNS at 192.0.2.53.
+# +norecurse asks the server not to perform recursion.
 dig @192.0.2.53 shop.example.test A +norecurse +noall +answer
 dig @192.0.2.53 shop.example.test AAAA +norecurse +noall +answer
 
-# Xem header và flags, kiểm tra cờ AA khi có câu trả lời authoritative.
+# Inspect header and flags, checking AA flag on authoritative responses.
 dig @192.0.2.53 shop.example.test A +norecurse
 ~~~
 
-**Cần kiểm tra:** bản ghi A/AAAA, TTL được khai báo và cờ **AA (Authoritative Answer)** khi server trả lời có thẩm quyền. Trong hệ thống thật, kiểm tra **nhiều authoritative node** khi cần, nhất là sau thay đổi zone, để phát hiện bản ghi không đồng nhất.
+**Verify:** A/AAAA records, declared TTL, and the **AA (Authoritative Answer)** flag when answered authoritatively. In real environments, query **multiple authoritative nodes** after zone edits to catch out-of-sync servers.
 
-### 9.2. Hỏi recursive resolver và theo dõi TTL còn lại
+### 9.2. Querying a Recursive Resolver and Watching Remaining TTL
 
 ~~~bash
-# Resolver lab giả định tại 192.0.2.54.
+# Hypothetical lab resolver at 192.0.2.54.
 dig @192.0.2.54 shop.example.test A +noall +answer
 
-# Sau một khoảng thời gian ngắn, chạy lại để so sánh TTL còn lại.
+# Re-run shortly after to compare remaining TTL.
 dig @192.0.2.54 shop.example.test A +noall +answer
 
-# Nếu cần so sánh các resolver lab khác nhau:
+# Compare across different lab resolvers if needed:
 dig @192.0.2.55 shop.example.test A +noall +answer
 ~~~
 
-**Ví dụ đầu ra giả định:**
+**Hypothetical output:**
 
 ~~~text
 shop.example.test.    58 IN A 192.0.2.20
-# Ít lâu sau trên cùng resolver:
+# Shortly later on the same resolver:
 shop.example.test.    41 IN A 192.0.2.20
-# Sau khi cache hết hạn và authoritative đổi:
+# After cache expires and authoritative changed:
 shop.example.test.    60 IN A 198.51.100.20
 ~~~
 
-TTL thay đổi phụ thuộc cache miss/refresh, prefetch và chính sách resolver; **không phải** lúc nào cũng giảm đều trong các lần hỏi. Nếu muốn mô phỏng failover trong lab, đổi trạng thái health trong **bộ điều phối DNS được phép**, không dùng lệnh truy vấn để làm thay đổi record.
+TTL shifts reflect cache misses/refreshes, prefetching, and resolver policies; TTLs do **not** always count down smoothly across repeated checks. To simulate failover in a lab, toggle health state inside **your authorized DNS controller** rather than expecting query tools to alter records.
 
-### 9.3. Kiểm tra chuỗi alias và negative cache
+### 9.3. Checking Alias Chains and Negative Caches
 
 ~~~bash
-# Xem alias
+# View alias
 dig @192.0.2.54 app.example.test CNAME +noall +answer
 
-# Hỏi loại A để thấy các RRset liên quan theo resolver.
+# Query A to see related RRsets returned by resolver.
 dig @192.0.2.54 app.example.test A +noall +answer
 
-# Một hostname không tồn tại trong lab: xem RCODE và SOA ở authority.
+# Non-existent lab hostname: inspect RCODE and SOA in authority section.
 dig @192.0.2.54 missing.example.test A +noall +comments +authority
 ~~~
 
-Khi thấy **NXDOMAIN**, kiểm tra SOA trả kèm và chính sách negative caching. Đừng dùng việc giảm TTL của một RRset A để suy rằng cache của một câu trả lời NXDOMAIN đã được kiểm soát.
+When **NXDOMAIN** appears, inspect the accompanying SOA and negative caching policy. Never assume lowering an A record's TTL controls caching of an NXDOMAIN response.
 
-### 9.4. Kiểm tra khả năng phục vụ HTTPS ở vùng đích
+### 9.4. Verifying HTTPS Serving at the Standby Target
 
 ~~~bash
-# Chỉ một request đến địa chỉ dự phòng qua HTTPS; tên giữ nguyên
-# để kiểm tra SNI và chứng chỉ cho shop.example.test.
+# Single request to standby IP over HTTPS; hostname preserved
+# to verify SNI and certificate for shop.example.test.
 curl -I --connect-timeout 3 --max-time 10 \
   --resolve shop.example.test:443:198.51.100.20 \
   https://shop.example.test/health
 ~~~
 
-Lệnh này **bỏ qua DNS lookup thông thường cho lần kiểm tra đó**, giúp đánh giá riêng standby endpoint theo hostname. Nó **không chứng minh** recursive DNS đã chuyển và không nên thay thế các phép thử DNS từ client thực. Cần có HTTPS endpoint, chứng chỉ hợp lệ và môi trường lab được cấu hình đúng; không bỏ kiểm tra chứng chỉ để nhận định standby đã sẵn sàng an toàn.
+This command **skips normal DNS lookup for that single check**, isolating verification of the standby endpoint under its real hostname. It **does not prove** recursive DNS switched over and must never replace real client DNS tests. Require an active HTTPS endpoint, valid certificate, and proper lab setup; never skip certificate verification to declare standby ready.
 
-### 9.5. Đối chiếu recursive DNS với kết nối ứng dụng
+### 9.5. Reconciling Recursive DNS with Application Connections
 
-Nếu một máy hỏi DNS đã thấy B nhưng ứng dụng vẫn dùng A, hãy kiểm tra **cache của tiến trình, HTTP connection pool, proxy, địa chỉ đã resolve từ trước và cơ chế retry**. Một lệnh `dig` chạy riêng biệt không phản ánh chắc chắn resolver library và cache trong tiến trình ứng dụng.
+If a host's DNS lookup already sees B while the application keeps hitting A, inspect **in-process caches, HTTP connection pools, proxies, pre-resolved addresses, and retry logic**. A standalone `dig` command does not mirror the resolver library and caching inside a running application process.
 
-## 10. Thiết kế failover an toàn với DNSSEC
+## 10. Designing Safe Failover with DNSSEC
 
-**DNSSEC** dùng chữ ký số để giúp resolver có khả năng xác thực **nguồn gốc và tính toàn vẹn** dữ liệu DNS. Nó không mã hóa nội dung truy vấn và không tự phát hiện health của dịch vụ.
+**DNSSEC** uses digital signatures so resolvers can verify **origin authenticity and integrity** of DNS data. It does not encrypt queries and never monitors service health.
 
-Trong failover:
+During failover:
 
-- Nếu nhà cung cấp DNS tạo câu trả lời động, phải bảo đảm **các RRset được ký và phục vụ đúng cách** theo mô hình DNSSEC của họ.
-- TTL của bản ghi, **RRSIG validity**, DNSKEY, DS và trạng thái ký zone là các yếu tố khác nhau. Không được đồng nhất “TTL hết” với “chữ ký hết hiệu lực”.
-- Khi chuyển nhà cung cấp DNS hoặc thay khóa/DS, lỗi chain of trust có thể khiến resolver validating trả **SERVFAIL**, ngay cả khi A record đúng.
-- Phải kiểm tra **IPv4/IPv6, tất cả authoritative node và validating resolver** sau những thay đổi lớn.
-- Hạn chế thay đổi DNSSEC/delegation cùng lúc với chuyển vùng ứng dụng trong sự cố nếu chưa có quy trình và kịch bản diễn tập.
+- If your DNS provider synthesizes dynamic failover answers, ensure **returned RRsets remain properly signed and served** under their DNSSEC architecture.
+- Record TTLs, **RRSIG validity**, DNSKEY, DS, and zone signing state are separate concerns. Never equate "TTL expired" with "signature expired."
+- When changing DNS providers or rotating keys/DS, trust-chain breaks cause validating resolvers to return **SERVFAIL**, even when A records are right.
+- Test **IPv4/IPv6, all authoritative nodes, and validating resolvers** after major edits.
+- Avoid changing DNSSEC/delegation at the exact same moment as an emergency regional failover unless covered by tested runbooks.
 
-**Quan trọng:** DNSSEC ngăn một số hình thức giả mạo dữ liệu DNS ở tầng xác thực, nhưng **không bảo đảm hệ thống trả lời đúng đích khỏe**. Nếu tài khoản quản trị DNS bị chiếm và vùng được sửa thành record có chữ ký hợp lệ, DNSSEC có thể vẫn xác thực dữ liệu đã bị sửa trái phép. Cần IAM/MFA, kiểm soát thay đổi và giám sát cấu hình.
+**Important:** DNSSEC blocks certain data-forging attacks at the validation layer, yet **does not ensure answers point to a healthy destination**. If a DNS admin account is hijacked and the zone is validly re-signed with a bad IP, DNSSEC will validate the hijacked record. Pair with IAM/MFA, change controls, and config monitoring.
 
-## 11. Rủi ro bảo mật trong DNS failover
+## 11. Security Risks in DNS Failover
 
-### 11.1. Chiếm quyền thay đổi DNS
+### 11.1. Unauthorized Control Over DNS Changes
 
-Quyền thay đổi authoritative DNS, health policy và routing là quyền nhạy cảm: attacker hoặc cấu hình sai có thể chuyển traffic sang máy chủ không đáng tin, gây mất dịch vụ hoặc rò rỉ thông tin. Biện pháp cơ bản:
+Permissions to modify authoritative DNS, health policies, and routing are highly sensitive: attackers or misconfigurations can redirect traffic to untrusted hosts, causing outages or data exposure. Core controls:
 
-1. **MFA, tài khoản quản trị riêng, least privilege và phân quyền phê duyệt** cho thay đổi DNS.
-2. Quản lý **API token/secrets** bằng dịch vụ phù hợp, không nhúng trong script/repo/log.
-3. Bật **audit logs** và cảnh báo thay đổi record, TTL, routing policy, health checker hoặc nameserver.
-4. Dùng **Infrastructure as Code** và review nếu phù hợp, có diff rõ ràng và khả năng rollback.
-5. Xác thực **đích dự phòng** trước khi thêm vào policy: quyền sở hữu tài nguyên, TLS, firewall, mTLS/IAM và dữ liệu.
+1. **MFA, dedicated admin accounts, least privilege, and approval workflows** for DNS changes.
+2. Manage **API tokens/secrets** via a secret manager; never embed them in scripts, repos, or logs.
+3. Enable **audit logs** and alerts on edits to records, TTLs, routing policies, health checkers, or nameservers.
+4. Use **Infrastructure as Code** with peer review where suitable, clear diffs, and rollback support.
+5. Verify **standby targets** before adding them to policies: resource ownership, TLS, firewalls, mTLS/IAM, and data readiness.
 
-### 11.2. Sai cấu hình làm hỏng phạm vi người dùng
+### 11.2. Misconfigurations Breaking User Segments
 
-Tình huống thường gặp:
+Common failures:
 
-- Health checker thấy lỗi từ một mạng nhất định và **failover quá sớm** dù primary còn khỏe với nhiều người dùng.
-- Standby trả HTTP 200 từ `/health` nhưng database thực tế chưa sẵn sàng, gây lỗi giao dịch.
-- Chỉ chuyển **A** còn **AAAA** vẫn trỏ vùng lỗi; client ưu tiên IPv6 có thể tiếp tục thất bại.
-- Ghi CNAME sang hostname chưa tạo hoặc đang negative-cached.
-- Firewall/WAF/CDN ở vùng B không cho đúng hostname, certificate hoặc nguồn client.
-- Quy tắc DNS weighted/geo khiến một nhóm recursive resolver vẫn được gửi tới đích không còn khỏe.
-- Tự động failback gây **flapping**, phiên người dùng bị chia giữa hai vùng.
+- A health checker hits localized packet loss and **triggers premature failover** while primary remains healthy for most users.
+- Standby returns HTTP 200 on `/health` while its database is unready, failing live transactions.
+- **A** switches over while **AAAA** still points to the broken region; IPv6-preferring clients keep failing.
+- CNAME points to a standby hostname not yet created or still negatively cached.
+- Region B's firewall/WAF/CDN rejects the hostname, certificate, or client ranges.
+- Weighted/geo DNS keeps sending a subset of recursive resolvers to an unhealthy site.
+- Aggressive auto-failback triggers **flapping**, splitting user sessions across regions.
 
-### 11.3. DNS amplification và tính sẵn sàng của dịch vụ DNS
+### 11.3. DNS Amplification and DNS Service Availability
 
-Hệ thống authoritative hoặc recursive DNS cũng có thể bị DDoS riêng. TTL thấp có thể làm tăng tần suất hỏi authoritative trong một số mẫu tải, nên cần sizing, nhà cung cấp DNS có năng lực chống DDoS, authoritative đa điểm và bảo vệ resolver. **Không biến recursive DNS nội bộ thành open resolver** để phục vụ failover; giới hạn quyền recursion và giám sát truy vấn bất thường.
+Authoritative or recursive DNS systems themselves can face DDoS attacks. Low TTLs increase authoritative query frequency under certain traffic patterns, requiring proper capacity sizing, DDoS-resilient DNS providers, distributed authoritatives, and resolver hardening. **Never open internal recursive DNS as an open resolver** to support failover; restrict recursion and monitor query anomalies.
 
-### 11.4. Tính nhất quán của DNS nội bộ và DNS công khai
+### 11.4. Consistency Across Internal and Public DNS
 
-Với **split-horizon/split-view DNS**, cùng tên miền có thể trả đích khác nhau từ mạng LAN, VPN, cloud và Internet. Failover public DNS có thể không thay đổi câu trả lời ở private zone. Do đó, cần ma trận kiểm tra từng view và đường mạng, bảo vệ các đường quản trị/ứng dụng như một phần của mô hình phân đoạn mạng.
+With **split-horizon/split-view DNS**, one domain returns different targets across LAN, VPN, cloud, and Internet. Failing over public DNS may not update private zones. Include every view and network path in your test matrix, protecting management/app paths as part of network segmentation.
 
-## 12. Quy trình triển khai TTL và failover
+## 12. TTL and Failover Implementation Process
 
-### Bước 1 — Xác định chức năng và RTO/RPO
+### Step 1 — Define Scope and RTO/RPO
 
-Chốt ứng dụng được bảo vệ, nhóm người dùng cần ưu tiên, mức dữ liệu có thể mất và thời gian gián đoạn được chấp nhận. Kiểm tra liệu **DNS failover đơn thuần** có phù hợp với yêu cầu hay cần load balancer/VIP/anycast hoặc cơ chế HA tầng ứng dụng.
+Identify protected apps, priority user groups, acceptable data loss, and acceptable downtime. Evaluate whether **pure DNS failover** fits requirements or whether load balancers/VIPs/anycast or app-layer HA are needed.
 
-### Bước 2 — Lập sơ đồ phụ thuộc
+### Step 2 — Map Dependencies
 
-Vẽ đường client → resolver → authoritative → CDN/LB → origin → database/IdP/queue. Ghi vị trí TLS termination, NAT, phân đoạn mạng, DNS internal/public, IPv4/IPv6 và kết nối lâu dài. Xác định đường nào **không thay đổi** khi record DNS đổi.
+Trace client → resolver → authoritative → CDN/LB → origin → database/IdP/queues. Note TLS termination points, NAT, network segmentation, internal/public DNS, IPv4/IPv6, and long-lived connections. Flag every path that **does not shift** automatically when DNS changes.
 
-### Bước 3 — Chuẩn bị standby
+### Step 3 — Prepare Standby
 
-Đảm bảo standby có dữ liệu, secrets, chứng chỉ, quyền truy cập, firewall, endpoint và công suất thích hợp. Dùng direct-endpoint test (ví dụ `curl --resolve` trong lab) để kiểm chứng trước khi cho traffic thật chuyển sang. Chuẩn bị sẵn record/hostname cần thiết nhằm tránh negative cache.
+Verify standby data, secrets, certificates, access permissions, firewalls, endpoints, and capacity. Use direct-endpoint checks (like `curl --resolve` in a lab) before shifting live traffic. Pre-provision required hostnames/records to avoid negative caching.
 
-### Bước 4 — Chọn TTL bằng số liệu
+### Step 4 — Choose TTLs Using Data
 
-Đo QPS DNS, TTL hiện tại, khả năng authoritative, phân bố các loại recursive resolver, DNS cache của runtime và độ trễ ứng dụng. Chọn TTL theo **mục tiêu RTO và năng lực vận hành**, không dựa vào khẩu hiệu “càng thấp càng tốt”. Nếu dự kiến bảo trì, có thể giảm TTL **trước thay đổi đủ sớm so với TTL cũ** để các cache trước đó có cơ hội hết hạn; vẫn phải tính cache ngoài kiểm soát.
+Measure DNS QPS, current TTLs, authoritative headroom, resolver distribution, runtime DNS caches, and app latency. Pick TTLs based on **RTO targets and operational capacity**, not the slogan "as low as possible." Before planned maintenance, lower TTLs **early enough ahead of the old TTL** so prior caches expire; still account for non-compliant caches.
 
-### Bước 5 — Thiết kế health policy
+### Step 5 — Design Health Policies
 
-Chọn health endpoint phản ánh readiness, kiểm tra đa vị trí, ngưỡng liên tiếp, cooldown, điều kiện standby khỏe và quy trình failback. Giảm nguy cơ **single point of failure của hệ thống điều phối DNS** hoặc monitoring.
+Select readiness-aware health endpoints, multi-vantage probing, consecutive failure thresholds, cooldowns, standby-health checks, and failback gates. Eliminate **single points of failure in the DNS orchestration or monitoring plane**.
 
-### Bước 6 — Chạy diễn tập có phép
+### Step 6 — Run Authorized Drills
 
-Diễn tập trong lab hoặc vùng thử nghiệm với dữ liệu không nhạy cảm. Đo thời gian từ sự cố giả định, health detection, câu trả lời authoritative mới, các recursive resolver chuyển đổi đến tỷ lệ client thành công tại standby. Thử IPv4/IPv6, VPN/split DNS, TLS và caching của ứng dụng.
+Drill in a lab or isolated test environment with non-sensitive data. Measure end-to-end timings from simulated fault, health detection, authoritative switch, and recursive convergence through client success on standby. Test IPv4/IPv6, VPN/split DNS, TLS, and app caching.
 
-### Bước 7 — Triển khai từng phần và giám sát
+### Step 7 — Phased Rollout and Monitoring
 
-Nếu có khả năng, dùng canary/weighted traffic theo chính sách để xác minh standby nhận một phần traffic hợp lệ. Quan sát latency, error, database replication, capacity, DNS answer mix và phản hồi người dùng; có rollback.
+Where supported, use canary/weighted DNS shifts to verify standby handles a small share of live traffic cleanly. Watch latency, error rates, database replication, capacity, DNS answer distribution, and user feedback; keep rollback ready.
 
-### Bước 8 — Rà soát vòng đời
+### Step 8 — Lifecycle Reviews
 
-Mỗi khi thay IP, endpoint, CDN, DNS provider, certificate, health path, database hoặc network route, phải cập nhật sơ đồ và diễn tập lại. Kiểm soát thay đổi TTL/routing như một thành phần của **security change management** chứ không chỉ là thao tác “đổi IP trên DNS”.
+Whenever IPs, endpoints, CDNs, DNS providers, certificates, health paths, databases, or routes change, update diagrams and re-drill. Govern TTL/routing edits as **security change management**, not casual "IP edits in DNS."
 
-## 13. Ma trận kiểm thử
+## 13. Test Matrix
 
-| Test ID | Mục tiêu | Phương pháp | Điều kiện PASS |
+| Test ID | Objective | Method | PASS Criteria |
 |---|---|---|---|
-| **TTL-01** | Authoritative trả TTL đúng | Truy vấn trực tiếp các authoritative node | TTL và RRset đúng thiết kế trên các node |
-| **TTL-02** | Thấy thời gian còn lại trên recursive cache | Hỏi cùng resolver tại nhiều thời điểm | Diễn giải được TTL/caching, không giả định làm mới ngay |
-| **DNS-01** | Active–passive trả đích đúng | Đánh dấu primary healthy/unhealthy trong lab | Authoritative chọn đúng IP theo policy |
-| **DNS-02** | A/AAAA đồng nhất | Hỏi A và AAAA trước/sau switch | Không để một stack trỏ đích hỏng ngoài dự kiến |
-| **DNS-03** | CNAME/alias không giữ đích sai | Hỏi theo chuỗi và ghi TTL từng RRset | Các alias và đích được cập nhật phù hợp |
-| **DNS-04** | Không có lỗi negative cache bất ngờ | Kiểm tra hostname standby tồn tại trước diễn tập | Không bị NXDOMAIN/NODATA ngoài dự kiến |
-| **HEALTH-01** | Phát hiện lỗi đúng | Giả lập lỗi app trong lab | State đổi sau ngưỡng được duyệt, không dựa một probe |
-| **HEALTH-02** | Không failback quá sớm | Khôi phục health, đo cooldown | Trạng thái ổn định trước khi chuyển lại |
-| **APP-01** | Standby phục vụ HTTPS/API | Truy cập với đúng Host/SNI/TLS | TLS hợp lệ và giao dịch thử thành công |
-| **CACHE-01** | Resolver ở nhiều mạng hội tụ | So sánh public/corporate/VPN recursive resolvers | Ghi phân bố thời gian và tỷ lệ câu trả lời mới |
-| **SEC-01** | DNSSEC hợp lệ sau switch | Validating resolver và xem SERVFAIL/AD theo ngữ cảnh | Không sinh lỗi xác thực do thay đổi |
-| **SEC-02** | Chỉ người được phép đổi DNS | Review IAM, MFA, audit log, token scope | Đáp ứng quyền tối thiểu và truy vết thay đổi |
-| **FAIL-01** | Không có đường origin phụ mở sai | So sánh firewall/CDN/standby route | Chỉ cho traffic theo kiến trúc được duyệt |
-| **RECOV-01** | Phục hồi đạt SLO | Synthetic transaction từ nhiều client | Đo RTO thực tế theo nhóm, lỗi và thời gian |
+| **TTL-01** | Authoritative returns expected TTL | Query authoritative nodes directly | TTL and RRset match design across all nodes |
+| **TTL-02** | Observe remaining TTL in recursive cache | Query same resolver across timestamps | TTL countdown observed cleanly; no false instant-refresh assumption |
+| **DNS-01** | Active–passive picks right target | Toggle primary healthy/unhealthy in lab | Authoritative switches IP per policy |
+| **DNS-02** | A/AAAA consistency | Query A and AAAA pre/post switch | Neither address family stays pointed at broken region unintentionally |
+| **DNS-03** | CNAME/aliases do not retain wrong target | Trace full chain and record per-RRset TTL | Aliases and final targets update cleanly |
+| **DNS-04** | No surprise negative caching | Verify standby hostname exists before drill | No unexpected NXDOMAIN/NODATA |
+| **HEALTH-01** | Accurate failure detection | Simulate app fault in lab | State flips only after approved threshold, never single probe |
+| **HEALTH-02** | Prevent premature failback | Restore primary health, measure cooldown | State stabilizes before failing back |
+| **APP-01** | Standby serves HTTPS/API | Connect using real Host/SNI/TLS | Valid TLS and test transaction succeeds |
+| **CACHE-01** | Multi-network resolver convergence | Compare public/corporate/VPN recursive resolvers | Record convergence distribution and new-answer share |
+| **SEC-01** | Valid DNSSEC post-switch | Query validating resolvers, inspect SERVFAIL/AD in context | Zero validation failures caused by switch |
+| **SEC-02** | Least-privilege DNS edit access | Review IAM, MFA, audit logs, token scopes | Enforces least privilege and full audit trail |
+| **FAIL-01** | No unintended side origin paths | Audit firewall/CDN/standby routes | Traffic reaches standby only through approved architecture |
+| **RECOV-01** | Recovery meets SLO | Synthetic transactions from diverse clients | Measured real RTO across cohorts, error rates, and timestamps |
 
-### 13.1. Phân biệt PASS, FAIL và INCONCLUSIVE
+### 13.1. Distinguishing PASS, FAIL, and INCONCLUSIVE
 
-- **PASS:** kết quả trùng mục tiêu **và** có log/bằng chứng ở đúng lớp. Ví dụ DNS authoritative trả B sau health fail, client test từ resolver X lấy B và HTTPS với SNI đúng hoạt động.
-- **FAIL:** có bằng chứng trái kỳ vọng, như standby không được chọn dù health policy phải chuyển, hoặc IPv6 vẫn trỏ về primary hỏng.
-- **INCONCLUSIVE:** test chưa hợp lệ hoặc thiếu bằng chứng, như DNS lab không được cấu hình, health checker không chạy, resolver dùng cache ngoài kiểm soát hoặc dịch vụ thử đã tắt không rõ nguyên nhân.
+- **PASS:** outcome matches objective **and** logs/evidence confirm it at the right layer—e.g., authoritative flips to B after health failure, test clients via resolver X get B, and HTTPS with matching SNI succeeds.
+- **FAIL:** evidence contradicts expectations, such as standby failing to activate despite unmet health policy or IPv6 remaining pointed at the broken primary.
+- **INCONCLUSIVE:** invalid test or missing evidence—such as an unconfigured lab DNS, stopped health checker, uncontrolled resolver cache, or test endpoint down for unknown reasons.
 
-**Không coi một lần `dig` trả địa chỉ B là bằng chứng mọi người dùng đều đã khôi phục.** Phải đo trên nhiều network/resolver và ở tầng ứng dụng.
+**Never treat one `dig` returning address B as proof every user has recovered.** Measure across multiple networks/resolvers and at the application layer.
 
-### 13.2. Mẫu biên bản diễn tập
+### 13.2. Sample Drill Record
 
 ~~~yaml
 exercise_id: DNS-FAILOVER-LAB-01
@@ -542,193 +542,193 @@ evidence:
 outcome: pending-execution
 ~~~
 
-Mẫu trên **không khẳng định đã chạy phép thử**; thời gian và IP chỉ để minh họa cấu trúc lưu bằng chứng.
+This template **does not imply the test already ran**; timestamps and IPs illustrate the evidence structure.
 
-## 14. Playbook xử lý sự cố failover DNS
+## 14. DNS Failover Incident Playbook
 
-### Pha A — Phát hiện và phân loại
+### Phase A — Detection and Classification
 
-1. Nhận cảnh báo ứng dụng/health, ghi **thời điểm UTC**, hostname, loại bản ghi A/AAAA và nhóm người dùng bị ảnh hưởng.
-2. Xác minh lỗi nằm ở **ứng dụng/origin**, **kết nối mạng**, **TLS**, **resolver**, **authoritative DNS** hay **DNSSEC**.
-3. Kiểm tra dashboard health checker và log hệ thống; không kết luận failover chỉ từ một probe timeout.
+1. Receive application/health alerts; log **UTC timestamp**, hostname, A/AAAA record types, and affected user groups.
+2. Isolate whether the fault lies in **app/origin**, **network path**, **TLS**, **recursive resolver**, **authoritative DNS**, or **DNSSEC**.
+3. Check health-checker dashboards and logs; never trigger failover on a single probe timeout.
 
-### Pha B — Bảo vệ dữ liệu và xác nhận standby
+### Phase B — Protect Data and Verify Standby
 
-1. Kiểm tra standby readiness, quyền kết nối, capacity, TLS certificate và trạng thái database replication.
-2. Nếu có nguy cơ ghi hai vùng không nhất quán, phối hợp chủ dữ liệu và cơ chế leader/replication trước khi mở traffic.
-3. Xác minh đường từ CDN/LB đến standby không vi phạm segmentation, firewall hoặc kiểm soát nguồn.
+1. Verify standby readiness, connectivity permissions, capacity, TLS certs, and database replication state.
+2. If split-brain write conflicts threaten, align with data owners and leader/replication gates before opening traffic.
+3. Confirm CDN/LB-to-standby paths obey segmentation, firewalls, and source controls.
 
-### Pha C — Chuyển điều hướng DNS theo quy trình
+### Phase C — Execute Controlled DNS Redirect
 
-1. Kiểm tra policy health-based tự động đã chuyển hay chưa; nếu cần can thiệp thủ công, dùng tài khoản có quyền và change record phù hợp.
-2. Đối chiếu câu trả lời **từ authoritative**, không chỉ recursive resolver đang cache.
-3. Kiểm tra cả A/AAAA, alias và các DNS view (public/private/VPN).
-4. Không xóa cache của tất cả recursive resolver ngoài kiểm soát bằng cách suy đoán; thay vào đó đo sự hội tụ và chuẩn bị hỗ trợ client.
+1. Check whether automated health policy already switched; if manual action is needed, use authorized accounts and change tracking.
+2. Verify answers **from authoritative servers**, not solely caching recursive resolvers.
+3. Verify A/AAAA, aliases, and all DNS views (public/private/VPN).
+4. Avoid guessing-based flushes across uncontrolled external recursive caches; instead measure convergence and support affected clients.
 
-### Pha D — Giám sát người dùng và phục hồi
+### Phase D — Monitor Users and Recovery
 
-1. Từ nhiều vị trí mạng, kiểm tra resolver, HTTPS/API có SNI đúng, tỷ lệ thành công, p95/p99 và các giao dịch quan trọng.
-2. Theo dõi client vẫn kết nối primary do phiên cũ, cache hoặc retry; đánh giá có cần thêm biện pháp ở load balancer/gateway.
-3. Theo dõi capacity và error tại standby, database, queue, DNS authoritative và monitoring.
-4. Khi primary phục hồi, áp dụng **điều kiện failback** và xác nhận dữ liệu đồng bộ; tránh flapping.
+1. From diverse networks, monitor resolvers, HTTPS/API with proper SNI, success rates, p95/p99 latency, and core transactions.
+2. Watch clients sticking to primary via open sockets, caches, or retries; evaluate load-balancer/gateway connection draining if needed.
+3. Watch capacity and errors on standby, databases, queues, authoritative DNS, and monitoring.
+4. When primary recovers, enforce **failback gates** and confirm data sync to prevent flapping.
 
-### Pha E — Post-incident review
+### Phase E — Post-Incident Review
 
-Lưu timeline: **T_failure, T_detect, T_decision, T_authoritative_change, T_resolver_observed, T_client_success**. Phân biệt nguyên nhân chính và các yếu tố kéo dài thời gian phục hồi; ghi nhận thay đổi bảo mật, IAM/audit và cập nhật runbook.
+Capture the full timeline: **T_failure, T_detect, T_decision, T_authoritative_change, T_resolver_observed, T_client_success**. Separate root cause from factors extending recovery; document security changes, IAM/audits, and runbook updates.
 
-## 15. Chẩn đoán những lỗi thường gặp
+## 15. Diagnosing Common Failures
 
-| Triệu chứng | Giả thuyết | Hướng xác minh |
+| Symptom | Hypothesis | Verification |
 |---|---|---|
-| Authoritative đã trả B nhưng một số client vẫn tới A | Recursive/app cache, TTL cũ, serve-stale, kết nối lâu dài | Hỏi đúng resolver client, kiểm tra cache và session |
-| Một resolver trả A, resolver khác trả B | Cache được làm mới khác thời điểm hoặc policy theo vị trí | So sánh TTL còn lại, địa điểm, ECS nếu có và provider routing |
-| A đã chuyển nhưng trình duyệt vẫn lỗi | AAAA còn trỏ A hoặc client ưu tiên IPv6 | Hỏi cả A/AAAA, kiểm tra dual-stack |
-| `dig` thành công nhưng ứng dụng không chuyển | App DNS caching, pool kết nối, proxy resolve một lần | Kiểm tra runtime và connection reuse |
-| Hostname dự phòng mới trả NXDOMAIN | Negative cache, zone sai hoặc record chưa tạo | SOA/negative TTL và authoritative consistency |
-| DNS trả đúng B nhưng HTTPS lỗi chứng chỉ | SNI/Host/CA, certificate chưa được triển khai trên B | `curl --resolve` giữ hostname và xác thực TLS |
-| DNSSEC validating resolver trả SERVFAIL | DS/DNSKEY/RRSIG không khớp, chữ ký hết hạn | Kiểm tra chain of trust, audit thay đổi |
-| Failover liên tục qua lại | Health check thiếu hysteresis hoặc phụ thuộc bất ổn | Lịch sử probe, cooldown, readiness |
-| B trả health 200 nhưng API lỗi | Health quá nông, dependency/replication chưa sẵn sàng | Synthetic transaction và DB/queue telemetry |
-| Chỉ mạng VPN lỗi | Split DNS, route, ACL hoặc resolver nội bộ khác public | So sánh DNS view và đường ứng dụng |
-| Chuyển NS nhưng DNS chưa ổn định | NS/delegation/glue/DS có TTL và quy trình riêng | Kiểm tra parent/child authoritative và DNSSEC |
-| TTL đã giảm nhưng thời gian phục hồi vẫn lâu | Cache cũ, min TTL, app connection, serve-stale hoặc detection chậm | Timeline đa lớp thay vì chỉ TTL cấu hình |
+| Authoritative serves B yet some clients still hit A | Recursive/app cache, old TTL, serve-stale, persistent sockets | Query client's exact resolver; check caches and sockets |
+| One resolver returns A, another returns B | Staggered cache expiry or geo/location routing | Compare remaining TTL, vantage, ECS if used, provider routing |
+| A switched yet browsers still fail | AAAA still points to A or client prefers IPv6 | Query both A/AAAA; verify dual-stack |
+| `dig` succeeds yet app does not switch | App DNS cache, connection pools, proxy resolving once | Inspect runtime and connection reuse |
+| New standby hostname returns NXDOMAIN | Negative cache, wrong zone, or uncreated record | Check SOA/negative TTL and authoritative consistency |
+| DNS returns right B yet HTTPS cert fails | SNI/Host/CA issue or missing cert on B | `curl --resolve` keeping hostname and validating TLS |
+| DNSSEC validating resolvers return SERVFAIL | Mismatched DS/DNSKEY/RRSIG or expired signatures | Inspect chain of trust and change audits |
+| Failover oscillates back and forth | Health check lacks hysteresis or unstable dependency | Review probe history, cooldown, and readiness |
+| B returns health 200 yet API errors | Health check too shallow; DB/queue unready | Run synthetic transactions and check DB/queue telemetry |
+| Only VPN network fails | Split DNS, routing, ACL, or internal resolver differs from public | Compare DNS views and app network paths |
+| Changed NS yet DNS unstable | NS/delegation/glue/DS have separate TTLs and workflows | Inspect parent/child authoritatives and DNSSEC |
+| Lowered TTL yet recovery remains slow | Old caches, min TTL, app sockets, serve-stale, or slow detection | Trace multi-layer timeline instead of configured TTL alone |
 
-### 15.1. Cách phân tách sự cố bằng hai câu hỏi
+### 15.1. Splitting Incidents with Two Questions
 
-**Câu 1: DNS có trả đúng địa chỉ không?** Kiểm tra authoritative trước, rồi recursive resolver mà người dùng đang dùng. Nếu authoritative sai, xử lý policy/zone/health trước. Nếu authoritative đúng nhưng resolver khác, tập trung vào caching và DNS view.
+**Question 1: Does DNS return the right address?** Check authoritative first, then the user's recursive resolver. If authoritative is wrong, fix policy/zone/health first. If authoritative is right yet resolvers differ, focus on caching and DNS views.
 
-**Câu 2: Địa chỉ đúng có phục vụ tốt không?** Dùng phép thử HTTPS đúng hostname/certificate, so sánh trực tiếp B với truy cập qua DNS thông thường. Nếu DNS đúng mà ứng dụng lỗi, tập trung vào standby readiness, firewall, dependency và TLS; không chỉ tiếp tục giảm TTL.
+**Question 2: Does the right address serve cleanly?** Test HTTPS with proper hostname/certificate directly against B vs. via normal DNS. If DNS is right yet the app fails, focus on standby readiness, firewalls, dependencies, and TLS—never keep lowering TTL blindly.
 
-## 16. Case study: Website thương mại điện tử mất một vùng
+## 16. Case Study: E-Commerce Website Loses One Region
 
-### 16.1. Bối cảnh giả định
+### 16.1. Hypothetical Context
 
-Một website có:
+A website has:
 
-- `shop.example.test`, TTL A/AAAA đang đặt **300 giây**.
-- Vùng A (`192.0.2.20`) hoạt động chính; vùng B (`198.51.100.20`) đã chuẩn bị dự phòng.
-- Health check đo HTTPS readiness ở nhiều vị trí.
-- Database replicate từ A sang B; bộ phận dữ liệu phải xác nhận điều kiện an toàn trước khi cho B nhận ghi.
-- Một phần người dùng truy cập qua resolver của mạng doanh nghiệp và VPN có cache riêng.
+- `shop.example.test`, A/AAAA TTL set to **300 seconds**.
+- Region A (`192.0.2.20`) active primary; Region B (`198.51.100.20`) pre-provisioned standby.
+- Health checks probe HTTPS readiness from multiple regions.
+- Database replicates A → B; data owners must confirm safety before promoting B for writes.
+- Some users connect behind corporate/VPN resolvers with independent caches.
 
-Trong sự cố giả định, vùng A không phục vụ được API. Hệ thống health policy chuyển authoritative về vùng B sau khi đủ điều kiện.
+In this hypothetical outage, Region A's API stops serving. Health policy flips authoritative DNS to Region B once thresholds pass.
 
-### 16.2. Quan sát theo thời điểm minh họa
+### 16.2. Illustrative Timestamp Observations
 
-| Mốc (giả định) | Sự kiện | Ý nghĩa |
+| Timestamp (Hypothetical) | Event | Meaning |
 |---|---|---|
-| 10:00:00 UTC | Vùng A bắt đầu lỗi | Bắt đầu tính thời gian tác động |
-| 10:00:25 UTC | Health policy xác nhận lỗi | Độ trễ phát hiện 25 giây |
-| 10:00:28 UTC | Authoritative trả địa chỉ B | DNS control plane đã đổi |
-| 10:01:00 UTC | Một số resolver mới trả B | Nhóm client có thể khôi phục |
-| 10:03:40 UTC | Nhiều resolver khác mới lấy B | Cache từ trước giữ A lâu hơn |
-| 10:04:10 UTC | Một ứng dụng giữ connection cũ tới A | Tái phân giải chậm hơn trạng thái DNS |
+| 10:00:00 UTC | Region A begins failing | Impact clock starts |
+| 10:00:25 UTC | Health policy confirms failure | 25-second detection lag |
+| 10:00:28 UTC | Authoritative returns B's IP | DNS control plane switched |
+| 10:01:00 UTC | Some resolvers now return B | Early client cohort can recover |
+| 10:03:40 UTC | Many remaining resolvers fetch B | Earlier caches held A longer |
+| 10:04:10 UTC | One app holding open sockets to A | Re-resolution lags behind DNS state |
 
-**Không suy từ bảng rằng toàn bộ client phục hồi trước 10:04:10.** Đây là ví dụ có các nhóm client khác nhau; phải đo **tỷ lệ yêu cầu/giao dịch thành công theo thời gian** để xác nhận RTO thực tế. Một số resolver có thể còn trả dữ liệu cũ ngoài chuỗi mốc này do chính sách riêng.
+**Do not infer from this table that all clients recovered by 10:04:10.** Different cohorts behave differently; measure **live transaction success rates over time** to determine true RTO. Some resolvers may serve old data even beyond these milestones due to custom policies.
 
-### 16.3. Điều có thể cải thiện
+### 16.3. Improvements to Consider
 
-1. Đặt TTL cho RRset cần failover dựa trên RTO và khả năng authoritative, chẳng hạn thử **60 giây trong lab** rồi đo tác động lên resolver và ứng dụng.
-2. Kiểm chứng **client DNS cache/connection pool** và chính sách retry, không chỉ cấu hình DNS.
-3. Bảo đảm A và AAAA cùng được xử lý đúng, cùng với alias/HTTPS record nếu dùng.
-4. Giữ standby sẵn sàng và kiểm tra **database consistency, TLS, firewall, IdP, log, capacity**.
-5. Dùng health checks đa vị trí, hysteresis và failback có kiểm soát.
-6. Nếu SLO không chấp nhận thời gian chờ DNS cache, đánh giá **LB/VIP/anycast hoặc cơ chế service discovery/client failover** thích hợp.
-7. Ghi timeline theo từng lớp và diễn tập định kỳ, thay vì chỉ báo “DNS đã chuyển xong”.
+1. Set failover RRset TTLs based on RTO and authoritative capacity—for example, testing **60 seconds in a lab** and measuring resolver/app impact.
+2. Audit **client DNS caches, connection pools**, and retry logic, not just DNS configs.
+3. Handle both A and AAAA equally, plus alias/HTTPS records if used.
+4. Keep standby warm and check **database consistency, TLS, firewalls, IdP, logging, capacity**.
+5. Use multi-vantage health checks, hysteresis, and gated failback.
+6. If SLOs cannot tolerate DNS cache delays, evaluate **LB/VIP/anycast or service-discovery/client failover**.
+7. Record layered timelines and drill periodically rather than merely declaring "DNS updated."
 
-## 17. Các sai lầm phổ biến
+## 17. Common Mistakes
 
-| Ngộ nhận | Giải thích chính xác |
+| Misconception | Accurate Explanation |
 |---|---|
-| “TTL = 60 nghĩa là failover hoàn tất trong 60 giây.” | TTL là tín hiệu cache, chưa bao gồm detection, policy, app cache, connection và standby readiness. |
-| “Đổi A xong là mọi người dùng dùng IP mới.” | Resolver/client có thể giữ IP cũ đến khi làm mới. |
-| “Cứ đặt TTL bằng 0 là tốt nhất.” | Tăng chi phí làm mới, phụ thuộc DNS và cache policy; chưa giải quyết connection reuse. |
-| “Giảm TTL ngay lúc lỗi là có tác dụng tức thì.” | Resolver đã cache TTL cũ có thể chưa hỏi lại. |
-| “Ping thành công chứng minh standby sẵn sàng.” | Phải kiểm tra TLS, ứng dụng và phụ thuộc dữ liệu. |
-| “Đổi hostname dự phòng mới không cần chú ý negative cache.” | NXDOMAIN/NODATA cũng có thể được cache. |
-| “Chỉ cần sửa IPv4.” | IPv6/AAAA có thể giữ client tới địa chỉ hỏng. |
-| “CNAME chỉ có một TTL cho toàn bộ chuỗi.” | Mỗi RRset trên chuỗi có TTL của chính nó. |
-| “DNSSEC bảo đảm primary/standby khỏe.” | DNSSEC xác thực dữ liệu DNS, không xác minh sức khỏe ứng dụng. |
-| “Serve-stale luôn giúp failover nhanh hơn.” | Có thể tiếp tục trả địa chỉ cũ khi authoritative không thể làm mới. |
-| “Failback ngay khi có một health check thành công.” | Có thể gây flapping và lỗi trạng thái dữ liệu. |
-| “Weighted DNS cho chính xác 50/50 request.” | Resolver caching, phân bố client và DNS policy có thể làm sai khác tỷ lệ. |
-| “Đổi NS là phương án nhanh để đổi IP khi gặp sự cố.” | Delegation, glue, DS và cache có cơ chế/TTL riêng. |
-| “dig trả B là đủ xác nhận dịch vụ đã phục hồi.” | Cần kiểm tra HTTPS/API và người dùng ở nhiều mạng. |
+| "TTL = 60 means failover finishes in 60 seconds." | TTL is a caching hint; excludes detection, policy, app caches, sockets, and standby readiness. |
+| "Once A changes, all users hit the new IP." | Resolvers/clients can hold old IPs until refresh. |
+| "Just set TTL to 0—that's always best." | Spikes refresh load, DNS dependency, and collides with cache policies; still ignores connection reuse. |
+| "Lowering TTL during an outage works immediately." | Resolvers holding an older long TTL will not re-query early. |
+| "Ping succeeding proves standby is ready." | Must verify TLS, application behavior, and data dependencies. |
+| "Creating a brand-new standby hostname ignores negative caching." | NXDOMAIN/NODATA responses also cache. |
+| "Only IPv4 needs updating." | Stale IPv6/AAAA records keep dual-stack clients hitting the failed region. |
+| "A CNAME shares one TTL across the whole chain." | Each RRset in the chain carries its own TTL. |
+| "DNSSEC guarantees primary/standby are healthy." | DNSSEC authenticates DNS records, not application health. |
+| "Serve-stale always speeds up failover." | Can keep serving dead old IPs when authoritative refresh fails. |
+| "Fail back as soon as one health check passes." | Causes flapping and data consistency bugs. |
+| "Weighted DNS splits requests strictly 50/50." | Resolver caching, client skew, and resolver policies alter real traffic splits. |
+| "Changing NS is a quick way to swap IPs in an outage." | Delegation, glue, DS, and caches follow separate timers and mechanics. |
+| "`dig` returning B confirms the service recovered." | Verify HTTPS/API and real users across diverse networks. |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1 — TTL và cache
+### Exercise 1 — TTL and Caching
 
-Resolver R đã cache `shop.example.test A=192.0.2.20` với TTL 300 giây. Sau 40 giây, authoritative đổi thành `198.51.100.20`. Trong điều kiện cache lý tưởng và không có prefetch/serve-stale, sau 60 giây kể từ lúc cache ban đầu, R có thể trả địa chỉ nào?
+Resolver R cached `shop.example.test A=192.0.2.20` with a 300-second TTL. After 40 seconds, authoritative updates to `198.51.100.20`. Under ideal caching with no prefetch or serve-stale, 60 seconds after the initial cache fill, which IP can R return?
 
-**Đáp án gợi ý:** R vẫn có thể trả `192.0.2.20`, với TTL còn khoảng **240 giây**. TTL được tính từ lúc cache, không từ thời điểm cập nhật authoritative.
+**Suggested answer:** R can still return `192.0.2.20` with roughly **240 seconds** remaining TTL. TTL counts down from when the entry was cached, not when authoritative updated.
 
-### Bài 2 — TTL và RTO
+### Exercise 2 — TTL and RTO
 
-Đội vận hành đặt TTL 30 giây và tuyên bố RTO chắc chắn là 30 giây. Liệt kê ít nhất bốn lý do kết luận sai.
+Operations sets TTL to 30 seconds and promises RTO is guaranteed to be 30 seconds. List at least four reasons this claim is wrong.
 
-**Đáp án gợi ý:** health check phát hiện chậm; policy switch/authoritative consistency; recursive resolver/app cache và serve-stale; connection pool không tái phân giải; standby chưa sẵn sàng; lỗi TLS/firewall/database.
+**Suggested answer:** health-check detection delay; policy/authoritative propagation lag; recursive/app caching and serve-stale; connection pools not re-resolving; standby unreadiness; TLS/firewall/database failures.
 
-### Bài 3 — Negative caching
+### Exercise 3 — Negative Caching
 
-Khi sự cố bắt đầu, đội vận hành tạo `backup.example.test` lần đầu rồi chuyển CNAME sang tên này. Một nhóm client vẫn thấy NXDOMAIN. Vì sao?
+When an outage begins, ops creates `backup.example.test` for the first time and points a CNAME to it. One group of clients keeps seeing NXDOMAIN. Why?
 
-**Đáp án gợi ý:** resolver đã cache câu trả lời âm tính từ lúc hostname chưa tồn tại. TTL của CNAME hoặc A không tự kiểm soát negative cache; cần kiểm tra SOA và chính sách resolver.
+**Suggested answer:** resolvers negatively cached NXDOMAIN from before the hostname existed. CNAME or A TTLs do not override negative cache; inspect SOA and resolver policies.
 
-### Bài 4 — Chuyển IPv4 nhưng quên IPv6
+### Exercise 4 — Updating IPv4 While Forgetting IPv6
 
-Sau failover, A trỏ B nhưng AAAA vẫn trỏ vùng A đã hỏng. Người dùng có IPv6 có thể gặp vấn đề gì?
+After failover, A points to B while AAAA still points to broken Region A. What happens to IPv6 users?
 
-**Đáp án gợi ý:** họ vẫn có thể kết nối tới địa chỉ IPv6 cũ hoặc thử luồng thất bại trước khi fallback; phải có chính sách và test cho **cả A/AAAA**, không suy tất cả client ưu tiên IPv4.
+**Suggested answer:** they may still connect to the failed IPv6 address or suffer connection timeouts before falling back; enforce policies and tests for **both A and AAAA** without assuming clients prefer IPv4.
 
-### Bài 5 — Serve-stale
+### Exercise 5 — Serve-Stale
 
-Authoritative DNS tạm thời không truy cập được; một resolver bật serve-stale vẫn trả A cũ. Trường hợp nào có lợi và trường hợp nào bất lợi?
+Authoritative DNS becomes temporarily unreachable; a serve-stale resolver keeps serving the old A record. When is this helpful and when is it harmful?
 
-**Đáp án gợi ý:** có lợi nếu địa chỉ cũ vẫn khỏe và lỗi chỉ thuộc authoritative; bất lợi nếu đích cũ hỏng mà authoritative đã/đang cố chuyển đích, khiến client tiếp tục thử địa chỉ lỗi.
+**Suggested answer:** helpful when the old IP remains healthy and only authoritative DNS failed; harmful when the old target is down and authoritative was trying to steer clients elsewhere.
 
-### Bài 6 — Health checks
+### Exercise 6 — Health Checks
 
-Một health monitor duy nhất báo lỗi TCP/443 trong 10 giây nhưng nhiều người dùng vẫn vào web bình thường. Có nên failover ngay?
+A single health monitor reports TCP/443 errors for 10 seconds while users report the website works fine. Should you fail over immediately?
 
-**Đáp án gợi ý:** chưa đủ thông tin. Kiểm tra các điểm đo độc lập, health ứng dụng, tuyến mạng của monitor và hysteresis; dùng policy đã duyệt để tránh failover giả và flapping.
+**Suggested answer:** insufficient evidence. Check independent vantages, app health, monitor network paths, and hysteresis; follow approved policy to avoid false failovers and flapping.
 
-### Bài 7 — DNSSEC
+### Exercise 7 — DNSSEC
 
-Sau khi chuyển DNS provider, một số validating resolver trả SERVFAIL trong khi hỏi thẳng authoritative thấy A đúng. Cần kiểm tra những gì?
+After switching DNS providers, validating resolvers return SERVFAIL while querying authoritative directly shows the right A record. What must be checked?
 
-**Đáp án gợi ý:** DS tại parent, DNSKEY, RRSIG, trạng thái ký của zone, chuỗi tin cậy và thời gian hiệu lực chữ ký; không chỉ hạ TTL hoặc tắt xác thực tùy tiện.
+**Suggested answer:** parent DS, child DNSKEY, RRSIG, zone signing state, trust chain, and signature validity clocks—never blindly lower TTLs or disable validation.
 
-### Bài 8 — Đo thời gian phục hồi
+### Exercise 8 — Measuring Recovery Time
 
-Xây dựng kế hoạch diễn tập DNS failover cho API có RTO mục tiêu. Cần tối thiểu năm mốc thời gian và bốn nhóm bằng chứng nào?
+Design a DNS failover drill for an API with a target RTO. Name at least five timestamps and four evidence groups to collect.
 
-**Đáp án gợi ý:** T_failure, T_detect, T_policy_switch, T_authoritative_new, T_resolver_new, T_client_success; health logs, authoritative answers, recursive observations, app/TLS/transaction results, capacity và audit thay đổi DNS.
+**Suggested answer:** `T_failure`, `T_detect`, `T_policy_switch`, `T_authoritative_new`, `T_resolver_new`, `T_client_success`; health logs, authoritative answers, recursive time series, app/TLS/transaction outcomes, capacity metrics, and DNS change audits.
 
-## 19. Checklist triển khai và vận hành
+## 19. Implementation and Operations Checklist
 
-- Đã nêu rõ **RTO/RPO**, những nhóm người dùng và giao dịch cần bảo vệ.
-- Đã lập sơ đồ **client → cache → resolver → authoritative → LB/origin → dependency**.
-- Hiểu TTL của **RRset A, AAAA, CNAME/alias, negative cache, NS/delegation** khi có liên quan.
-- Biết resolver/runtime có **min/max TTL, prefetch, serve-stale, cache riêng và persistent connection** hay không.
-- Standby đã được kiểm tra **HTTPS/TLS, dữ liệu, IAM, firewall, DNS nội bộ, sức chứa và log**.
-- Health checker có **nhiều điểm đo, điều kiện readiness, ngưỡng lỗi, cooldown và failback** rõ ràng.
-- Cả **IPv4/IPv6** và public/private/VPN DNS views đều nằm trong ma trận kiểm thử.
-- Có **DNSSEC validation**, quyền thay đổi DNS tối thiểu, MFA, audit và cảnh báo.
-- Có phép thử **authoritative, recursive và client application**, ghi thời điểm UTC theo nhóm người dùng.
-- Đã kiểm chứng không có **đường bypass security controls** khi chuyển traffic tới standby.
-- Có **runbook ứng cứu, người chịu trách nhiệm, rollback và post-incident review**.
-- Không coi **TTL thấp** là lời hứa về thời gian khôi phục; đo **tỷ lệ giao dịch thành công và phân bố thời gian phục hồi thực tế**.
+- Explicitly define **RTO/RPO**, priority user cohorts, and protected transactions.
+- Map **client → cache → resolver → authoritative → LB/origin → dependencies**.
+- Understand TTLs for **A, AAAA, CNAME/aliases, negative caching, and NS/delegation** where applicable.
+- Know whether resolvers/runtimes use **min/max TTLs, prefetching, serve-stale, custom caches, or persistent sockets**.
+- Verify standby **HTTPS/TLS, data sync, IAM, firewalls, internal DNS, capacity, and logging**.
+- Configure health checkers with **multi-vantage probes, readiness depth, failure thresholds, cooldowns, and failback gates**.
+- Include both **IPv4/IPv6** and public/private/VPN DNS views in test matrices.
+- Enforce **DNSSEC validation**, least-privilege DNS edit rights, MFA, audits, and alerts.
+- Test **authoritative, recursive, and client app layers**, recording UTC timestamps per cohort.
+- Verify no **security-control bypass paths** open when traffic shifts to standby.
+- Maintain **incident runbooks, owners, rollbacks, and post-incident reviews**.
+- Never treat **low TTL** as a guaranteed recovery SLA; measure **transaction success rate and real recovery-time distributions**.
 
-**Kết luận:** TTL là một nút điều chỉnh quan trọng cho khả năng thay đổi câu trả lời DNS, nhưng **không phải công tắc chuyển tất cả người dùng tức thì**. DNS failover đáng tin cậy chỉ xuất hiện khi **sức khỏe dịch vụ được xác minh, vùng dự phòng thật sự sẵn sàng, các lớp cache và kết nối được hiểu đúng, các biện pháp bảo mật DNS vẫn nguyên vẹn, và hiệu quả được đo từ góc nhìn người dùng**.
+**Conclusion:** TTL is an important lever for how quickly DNS answers can change, yet **never an instant switch moving all users at once**. Reliable DNS failover happens only when **service health is verified, standby is genuinely ready, caches and connections are understood, DNS security controls stay intact, and recovery is measured from real users' perspectives**.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): kiến trúc DNS, phân giải và caching.
-- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): cấu trúc resource record và TTL.
-- [RFC 2181 — Clarifications to the DNS Specification](https://www.rfc-editor.org/rfc/rfc2181): quy tắc RRset và TTL.
-- [RFC 2308 — Negative Caching of DNS Queries](https://www.rfc-editor.org/rfc/rfc2308): negative caching với NXDOMAIN/NODATA.
-- [RFC 8767 — Serving Stale Data to Improve DNS Resiliency](https://www.rfc-editor.org/rfc/rfc8767): serve-stale và ảnh hưởng tới dữ liệu trong cache.
-- [RFC 4033 — DNS Security Introduction and Requirements](https://www.rfc-editor.org/rfc/rfc4033): mô hình xác thực của DNSSEC.
-- [RFC 4035 — Protocol Modifications for the DNS Security Extensions](https://www.rfc-editor.org/rfc/rfc4035): xác thực và xử lý dữ liệu DNSSEC.
-- [NIST SP 800-81-2 — Secure Domain Name System (DNS) Deployment Guide](https://csrc.nist.gov/pubs/sp/800/81/2/final): nguyên tắc triển khai và bảo vệ DNS.
+- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): DNS architecture, resolution, and caching.
+- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): resource record structure and TTL.
+- [RFC 2181 — Clarifications to the DNS Specification](https://www.rfc-editor.org/rfc/rfc2181): RRset and TTL rules.
+- [RFC 2308 — Negative Caching of DNS Queries](https://www.rfc-editor.org/rfc/rfc2308): negative caching for NXDOMAIN/NODATA.
+- [RFC 8767 — Serving Stale Data to Improve DNS Resiliency](https://www.rfc-editor.org/rfc/rfc8767): serve-stale and cached data behavior.
+- [RFC 4033 — DNS Security Introduction and Requirements](https://www.rfc-editor.org/rfc/rfc4033): DNSSEC authentication model.
+- [RFC 4035 — Protocol Modifications for the DNS Security Extensions](https://www.rfc-editor.org/rfc/rfc4035): DNSSEC validation and processing.
+- [NIST SP 800-81-2 — Secure Domain Name System (DNS) Deployment Guide](https://csrc.nist.gov/pubs/sp/800/81/2/final): principles for deploying and securing DNS.

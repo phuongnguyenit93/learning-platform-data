@@ -1,192 +1,192 @@
-# Pre-activation state — Trạng thái trước kích hoạt trong vòng đời khóa mật mã
+# Pre-activation state — The pre-activation state in the cryptographic key lifecycle
 
-## 1. Pre-activation state là gì?
+## 1. What is the pre-activation state?
 
-**Pre-activation state** (*trạng thái trước kích hoạt*) là giai đoạn một **khóa mật mã đã được tạo hoặc thiết lập và được quản lý như một tài sản**, nhưng **chưa được cho phép dùng để thực hiện các thao tác mật mã nghiệp vụ theo mục đích dự kiến**. Khóa có thể đã tồn tại trong KMS/HSM, đã có định danh, thuật toán, owner, chính sách và bản sao lưu được phê duyệt; song việc bảo vệ dữ liệu mới hoặc tạo chữ ký sản xuất bằng khóa đó phải **chưa được mở**.
+**Pre-activation state** is the stage in which a **cryptographic key has been generated or established and is managed as an asset**, but is **not yet authorized to perform operational cryptographic operations for its intended purpose**. The key may already exist in a KMS/HSM and already have an identifier, algorithm, owner, policy, and approved backup; however, protecting new data or creating production signatures with that key must **remain closed**.
 
-Ví dụ, doanh nghiệp chuẩn bị thay khóa ký hóa đơn `invoice-signing-v1` bằng `invoice-signing-v2`. Khóa `v2` được sinh sớm trong HSM, public key và chứng thư liên quan đã được phân phối cho bên xác minh, quyền sử dụng được rà soát, nhưng thời điểm chuyển đổi chính thức chưa tới. Trong giai đoạn đó, `v2` ở trạng thái **pre-activation** theo mô hình quản lý vòng đời, và không nên cho dịch vụ ký hóa đơn sản xuất gọi `Sign` bằng `v2`.
+For example, an enterprise prepares to replace the invoice signing key `invoice-signing-v1` with `invoice-signing-v2`. Key `v2` is generated early in the HSM, the associated public key and certificate are distributed to verifiers, and usage permissions are reviewed, but the official cutover time has not yet arrived. During that period, `v2` is in the **pre-activation** state under the lifecycle management model, and the production invoice signing service must not be allowed to call `Sign` with `v2`.
 
-Lợi ích của trạng thái này là **tách biệt việc chuẩn bị khóa khỏi quyền sử dụng khóa**. Nhờ vậy, đội ngũ có thời gian kiểm tra vật liệu, phân phối metadata, cấu hình IAM, diễn tập xử lý lỗi và nhận phê duyệt trước khi khóa tạo ra bất kỳ kết quả mật mã sản xuất nào.
+The benefit of this state is **separating key preparation from authorization to use the key**. As a result, teams have time to verify key material, distribute metadata, configure IAM, rehearse failure handling, and obtain approvals before the key produces any production cryptographic output.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, pre-activation là một điểm kiểm soát xuyên suốt các hoạt động **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy khóa**, kết nối mã hóa đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+Within the scope of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, pre-activation is a cross-cutting control point across **key generation, provisioning, storage, usage, rotation, revocation, and destruction**, connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-> **Nguyên tắc:** **Khóa đã được tạo không đồng nghĩa khóa đã được ủy quyền sử dụng.** Pre-activation chỉ an toàn khi có cơ chế ngăn *cryptographic use* chưa được phê duyệt ở nơi thực thi, chứ không chỉ ghi nhãn `PRE_ACTIVATION` trong database.
+> **Principle:** **A key being created does not mean the key is authorized for use.** Pre-activation is only secure when there is a mechanism preventing unauthorized *cryptographic use* at the enforcement point, rather than merely labeling `PRE_ACTIVATION` in a database.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-1. Phân biệt trạng thái **pre-activation** với key generation, provisioning, active, suspended và deactivated.
-2. Xây dựng **điều kiện kích hoạt** có owner, custodian, phê duyệt và bằng chứng kiểm toán.
-3. Thiết kế cơ chế **fail closed** để ứng dụng không vô tình dùng khóa mới.
-4. Lập kế hoạch **rotation/cutover** an toàn cho DEK, KEK, signing key và khóa xác thực.
-5. Hiểu khác biệt giữa trạng thái vòng đời **ở mức chính sách** với các trạng thái **thực tế của KMS/HSM**.
+1. Distinguish the **pre-activation** state from key generation, provisioning, active, suspended, and deactivated.
+2. Establish **activation conditions** with an owner, custodian, approvals, and audit evidence.
+3. Design **fail-closed** mechanisms so applications do not accidentally use a new key.
+4. Plan safe **rotation/cutover** for DEKs, KEKs, signing keys, and agreement keys.
+5. Understand the difference between **policy-level** lifecycle states and **actual KMS/HSM states**.
 
-## 2. Khái niệm trạng thái khóa và sơ đồ vòng đời
+## 2. Key state concepts and lifecycle diagram
 
-Trong mô hình quản lý khóa được sử dụng phổ biến trong các tài liệu như **NIST SP 800-57**, người ta phân biệt các trạng thái logic của key theo **khả năng và thẩm quyền sử dụng**. Việc đặt tên cụ thể có thể khác nhau giữa tiêu chuẩn, thư viện và sản phẩm; sơ đồ sau là **mô hình giáo dục**, không phải API chung cho mọi KMS.
+In the key management model commonly used in documents such as **NIST SP 800-57**, logical key states are distinguished by **capability and authorization for use**. Specific naming can vary across standards, libraries, and products; the following diagram is an **educational model**, not a universal API for every KMS.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PreActivation: Sinh hoặc thiết lập khóa
-    PreActivation --> Active: Đạt điều kiện và được phê duyệt
-    PreActivation --> Compromised: Nghi bị lộ hoặc sai nguồn gốc
-    PreActivation --> Destroyed: Hủy trước khi sử dụng
-    Active --> Suspended: Tạm chặn theo chính sách
-    Suspended --> Active: Khôi phục sau đánh giá
-    Active --> Deactivated: Ngừng dùng cho nghiệp vụ mới
-    Suspended --> Deactivated: Ngừng sử dụng chính thức
-    Active --> Compromised: Phát hiện hoặc nghi lộ khóa
-    Suspended --> Compromised: Phát hiện compromise
-    Deactivated --> Compromised: Phát hiện compromise lịch sử
-    Deactivated --> Destroyed: Hết phụ thuộc và retention
-    Compromised --> Destroyed: Xử lý hậu quả, hủy vật liệu
+    [*] --> PreActivation: Generate or establish key
+    PreActivation --> Active: Conditions met and approved
+    PreActivation --> Compromised: Suspected exposure or bad provenance
+    PreActivation --> Destroyed: Destroy before use
+    Active --> Suspended: Temporarily block per policy
+    Suspended --> Active: Restore after review
+    Active --> Deactivated: Stop using for new operations
+    Suspended --> Deactivated: Officially retire from use
+    Active --> Compromised: Key exposure detected or suspected
+    Suspended --> Compromised: Compromise confirmed/detected
+    Deactivated --> Compromised: Historical compromise detected
+    Deactivated --> Destroyed: No dependencies and retention ended
+    Compromised --> Destroyed: Remediate impact, destroy material
     Destroyed --> [*]
 ~~~
 
-### Ý nghĩa các trạng thái chính
+### Meaning of the main states
 
-| Trạng thái | Ý nghĩa quản trị | Thao tác mật mã nghiệp vụ điển hình |
+| State | Governance meaning | Typical operational cryptographic operations |
 | --- | --- | --- |
-| **Pre-activation** | Khóa đã được sinh/thiết lập nhưng chưa được ủy quyền dùng theo mục đích đã định | **Chưa cho phép** sử dụng sản xuất; kiểm thử/quản trị chỉ theo chính sách riêng |
-| **Active** | Khóa đã được phê duyệt và đang ở thời hạn sử dụng | Cho phép đúng những thao tác `Encrypt`, `Sign`, `GenerateMac`, `DeriveKey`… được quy định |
-| **Suspended** | Tạm ngưng sử dụng trong khi chờ xử lý hoặc đánh giá | Theo mặc định bảo thủ, chặn các thao tác nhạy cảm; ngoại lệ tùy chính sách |
-| **Deactivated** | Không còn được dùng cho bảo vệ/tạo dữ liệu mới | Có thể còn cho phép `Decrypt`, `Verify` hoặc truy xuất cũ theo chính sách |
-| **Compromised** | Khóa bị lộ hoặc được xem như không còn bảo đảm an toàn | Cần cách ly, hạn chế quyền, đánh giá tác động và thay khóa |
-| **Destroyed** | Vật liệu khóa đã bị tiêu hủy theo cơ chế được xác nhận | Không thể tiếp tục thực hiện phép toán dùng vật liệu đó |
+| **Pre-activation** | Key has been generated/established but is not yet authorized for its intended use | Production use **not yet permitted**; testing/administration only under a separate policy |
+| **Active** | Key is approved and within its usage period | Permits only the specified operations such as `Encrypt`, `Sign`, `GenerateMac`, `DeriveKey`, etc. |
+| **Suspended** | Temporarily paused while awaiting investigation or review | By conservative default, blocks sensitive operations; exceptions depend on policy |
+| **Deactivated** | No longer used to protect/create new data | May still permit `Decrypt`, `Verify`, or legacy retrieval according to policy |
+| **Compromised** | Key is exposed or considered no longer trustworthy | Requires isolation, permission restriction, impact assessment, and key replacement |
+| **Destroyed** | Key material has been destroyed via a verified mechanism | Can no longer perform operations using that material |
 
-**Active không có nghĩa “mọi operation đều được phép”**. Ví dụ, một khóa ký active chỉ nên được sử dụng để ký nội dung trong phạm vi nghiệp vụ của nó; nó không đương nhiên được phép giải mã, thỏa thuận khóa hoặc ký mọi yêu cầu đến API.
+**Active does not mean "every operation is permitted"**. For example, an active signing key should only be used to sign content within its business scope; it is not automatically permitted to decrypt, perform key agreement, or sign every incoming API request.
 
-**Deactivated không nhất thiết đồng nghĩa `Disabled` trên KMS**. Một khóa giải mã cũ có thể không còn dùng để mã hóa dữ liệu mới nhưng vẫn được mở cho thao tác giải mã được phép. Khi đó, KMS có thể vẫn báo tài nguyên `Enabled`; chính sách nghiệp vụ mới là nơi phân biệt *protect mới* và *unprotect cũ*.
+**Deactivated does not necessarily mean `Disabled` in a KMS**. An old decryption key may no longer be used to encrypt new data while remaining open for authorized decryption operations. In that case, the KMS may still report the resource as `Enabled`; business policy is what distinguishes *protecting new data* from *unprotecting old data*.
 
-### Pre-activation không phải khóa “chưa tồn tại”
+### Pre-activation is not a "non-existent" key
 
-Một bản ghi **planned** chưa sinh khóa thường chỉ là kế hoạch tài nguyên; một key có trạng thái **pre-activation** đã được định danh, có key material hoặc key handle theo kiến trúc. Việc **sinh khóa**, **đưa vào kho khóa** và **cho phép dùng khóa** là ba cột mốc có thể xảy ra ở những thời điểm khác nhau.
+A **planned** record where a key has not yet been generated is usually only a resource plan; a key in the **pre-activation** state already has an identifier and key material or a key handle according to the architecture. **Generating a key**, **placing it into a key store**, and **authorizing key usage** are three milestones that can occur at different times.
 
-## 3. Tại sao phải có giai đoạn trước kích hoạt?
+## 3. Why is a pre-activation phase necessary?
 
-### 3.1. Giảm rủi ro triển khai chưa sẵn sàng
+### 3.1. Reducing the risk of unready deployment
 
-Tạo một signing key trước ngày phát hành giúp đội vận hành có thời gian:
+Generating a signing key before the release date gives operations teams time to:
 
-- Đăng ký **key ID/version** và chủ sở hữu.
-- Cấp chứng thư đúng public key, thuật toán và key usage.
-- Phân phối **public verification key/chứng thư** đến bên nhận.
-- Kiểm thử việc người nhận hỗ trợ thuật toán và trust chain dự kiến.
-- Thiết lập policy để chỉ dịch vụ ký đã được phê duyệt được gọi `Sign`.
-- Thử kế hoạch chuyển đổi, sự cố và rollback mà không tạo chữ ký sản xuất bằng khóa mới quá sớm.
+- Register the **key ID/version** and owner.
+- Issue a certificate with the right public key, algorithm, and key usage.
+- Distribute the **public verification key/certificate** to relying parties.
+- Test that recipients support the intended algorithm and trust chain.
+- Configure policy so only approved signing services can call `Sign`.
+- Rehearse the cutover, incident, and rollback plans without producing production signatures with the new key too early.
 
-Nếu bật khóa ngay khi sinh mà các bên chưa nhận public key, dữ liệu mới ký có thể không được xác minh. Ngược lại, nếu public key được phân phối trước nhưng private key chưa được bảo vệ, giai đoạn chờ có thể trở thành cửa sổ tấn công.
+If a key is enabled immediately upon generation before parties receive the public key, newly signed data may fail verification. Conversely, if the public key is distributed early while the private key is not yet protected, the waiting period can become an attack window.
 
-### 3.2. Ngăn lẫn lộn môi trường và mục đích
+### 3.2. Preventing environment and purpose mix-ups
 
-Các khóa `dev`, `test`, `staging`, `production` phải có phạm vi riêng. Một key mới được tạo nhầm trong production không nên tự động được phép `Decrypt` hay `Sign`. Mô hình pre-activation yêu cầu **chứng minh rõ** rằng key đúng loại, môi trường, tenant, dữ liệu, thuật toán, lifecycle và bên sử dụng.
+Keys for `dev`, `test`, `staging`, and `production` must have separate scopes. A new key accidentally created in production should not automatically be allowed to `Decrypt` or `Sign`. The pre-activation model requires **explicit proof** that the key has the right type, environment, tenant, data scope, algorithm, lifecycle, and consumer.
 
-### 3.3. Tách nhiệm vụ trong vận hành khóa
+### 3.3. Separation of duties in key operations
 
-**Key owner** phê duyệt mục đích và thời điểm; **key custodian** bảo đảm khóa được tạo/lưu an toàn; **security reviewer** đánh giá cấu hình và rủi ro; **application/key user** chỉ thực hiện phép toán được cấp. Không nên để một principal tự tạo khóa, tự sửa policy, tự phê duyệt và tự kích hoạt để ký dữ liệu nhạy cảm.
+The **key owner** approves purpose and timing; the **key custodian** ensures the key is generated/stored securely; the **security reviewer** evaluates configuration and risk; and the **application/key user** only executes granted operations. A single principal should not create a key, edit policy, self-approve, and activate it to sign sensitive data.
 
-### 3.4. Hỗ trợ xoay khóa không gây gián đoạn
+### 3.4. Supporting zero-downtime key rotation
 
-Sự khác nhau giữa **chuẩn bị** và **kích hoạt** cho phép triển khai mô hình hai phiên bản:
+Separating **preparation** from **activation** enables a dual-version rollout model:
 
 ~~~text
-T0: v1 đang active; v2 mới được tạo và ở pre-activation
-T1: v2 đã có policy, metadata, tài liệu và đường xác minh sẵn sàng
-T2: phê duyệt và cutover: v2 active để bảo vệ dữ liệu mới
-T3: v1 dừng tạo dữ liệu/chữ ký mới, có thể còn dùng cho dữ liệu lịch sử
-T4: v1 được ngừng hoặc hủy sau khi hết phụ thuộc và retention
+T0: v1 is active; v2 is newly created and in pre-activation
+T1: v2 has policy, metadata, documentation, and verification path ready
+T2: approval and cutover: v2 becomes active to protect new data
+T3: v1 stops creating new data/signatures, may remain usable for historical data
+T4: v1 is retired or destroyed after dependencies and retention end
 ~~~
 
-Không được coi T2 là “chỉ thay một alias rồi xong” nếu có nhiều dịch vụ, KMS policy, kho chứng thư, bản sao lưu và khách hàng phụ thuộc.
+T2 must not be treated as "just swap an alias and call it done" when multiple services, KMS policies, certificate stores, backups, and clients depend on it.
 
-## 4. Pre-activation cho phép làm gì?
+## 4. What is permitted during pre-activation?
 
-Cần phân biệt **hoạt động quản trị/thẩm định** với **sử dụng khóa cho nhiệm vụ mật mã sản xuất**.
+It is necessary to distinguish **administrative/validation activities** from **using the key for production cryptographic tasks**.
 
-| Hoạt động | Có thể được phép trước kích hoạt? | Điều kiện |
+| Activity | Permitted before activation? | Conditions |
 | --- | --- | --- |
-| Sinh khóa và tạo key handle | **Có** | CSPRNG/DRBG phù hợp, đúng thuật toán và nguồn gốc |
-| Ghi key ID, owner, usage, key version | **Có** | Metadata đáng tin và không chứa key material bí mật |
-| Phân phối public key/chứng thư | **Có thể** | Kiểm tra danh tính, chứng thư, kênh phân phối; chưa tuyên bố cho ký mới |
-| Kiểm tra metadata, tham số, chứng thư | **Có** | Không mở quyền sử dụng sản xuất |
-| Kiểm tra chứng minh sở hữu khóa hoặc phép toán thử | **Có thể** | Chỉ qua quy trình kiểm thử được phê duyệt, cô lập khỏi dữ liệu nghiệp vụ |
-| Tạo backup hoặc cấu hình replication | **Có thể** | Theo key policy và cơ chế sao lưu được KMS/HSM hỗ trợ |
-| Chuẩn bị IAM và policy có điều kiện | **Có** | Quyền sản xuất phải tiếp tục bị chặn đến lúc kích hoạt |
-| Dùng để mã hóa dữ liệu production mới | **Không** | Chỉ khi đã active và được cấp quyền tương ứng |
-| Dùng để ký tài liệu production | **Không** | Chỉ khi đã active và workflow ký đã được chấp thuận |
-| Dùng như khóa thỏa thuận cho phiên production | **Không** | Chỉ sau khi giao thức/key usage cho phép |
-| Xuất private key/DEK ra file để debug | **Không nên** | Thường trái chính sách bảo vệ khóa; không phải điều kiện để kích hoạt |
+| Generate key and create key handle | **Yes** | Appropriate CSPRNG/DRBG, correct algorithm and provenance |
+| Record key ID, owner, usage, key version | **Yes** | Trustworthy metadata containing no secret key material |
+| Distribute public key/certificate | **Possible** | Verify identity, certificate, and distribution channel; do not announce for new signing yet |
+| Inspect metadata, parameters, certificate | **Yes** | Without opening production usage permissions |
+| Test proof of possession or trial operations | **Possible** | Only through an approved test workflow isolated from business data |
+| Create backup or configure replication | **Possible** | Per key policy and KMS/HSM-supported backup mechanisms |
+| Prepare IAM and conditional policies | **Yes** | Production permissions must remain blocked until activation |
+| Use to encrypt new production data | **No** | Only when active and granted corresponding permissions |
+| Use to sign production documents | **No** | Only when active and the signing workflow is approved |
+| Use as an agreement key for production sessions | **No** | Only after protocol/key usage permits it |
+| Export private key/DEK to a file for debugging | **Should not** | Usually violates key protection policy; not a prerequisite for activation |
 
-**Điểm tinh tế:** Một số thao tác kiểm thử mật mã hoặc **proof of possession** có thể được cho phép ở pre-activation, tùy tiêu chuẩn và quy trình. Vì thế, không phát biểu cứng rằng “trước kích hoạt mọi lệnh mật mã đều bất hợp pháp”. Điều phải được cấm là **sử dụng cho mục đích nghiệp vụ chưa được phê duyệt**; các thao tác kiểm tra đặc biệt phải được quy định và kiểm toán riêng.
+**Subtle point:** Certain cryptographic verification checks or **proof of possession** operations may be permitted during pre-activation, depending on standards and procedures. Therefore, do not state rigidly that "every cryptographic command is illegal before activation." What must be prohibited is **unapproved business/production use**; special verification operations must be governed and audited separately.
 
-### Key usage trước kích hoạt có thể bị ràng buộc theo từng operation
+### Key usage before activation can be constrained per operation
 
-Ví dụ đối với khóa ký, có thể cho `GetPublicKey` và kiểm tra chứng thư, nhưng phải chặn `Sign` từ ứng dụng production. Với KEK, có thể đọc metadata `DescribeKey` nhưng không mở `WrapKey` cho các DEK mới. Với DEK đã tạo, có thể kiểm tra thuật toán và quyền lưu trữ, nhưng chưa được dùng cho dữ liệu thật.
+For example, for a signing key, `GetPublicKey` and certificate inspection may be allowed, while `Sign` from production applications must be blocked. For a KEK, `DescribeKey` metadata reads may be allowed without opening `WrapKey` for new DEKs. For a generated DEK, algorithm and storage permissions may be verified, while prohibiting use on real data.
 
-Bất kỳ ngoại lệ kiểm thử nào cũng phải dùng **dữ liệu kiểm thử**, **danh tính kiểm thử**, phạm vi được phép và bằng chứng phê duyệt; không nên sử dụng ngoại lệ để thực hiện thao tác production trá hình.
+Any testing exception must use **test data**, **test identities**, an approved scope, and approval evidence; exceptions must not be used to perform disguised production operations.
 
-## 5. Các điều kiện cần đạt trước khi kích hoạt
+## 5. Prerequisites to meet before activation
 
-Một checklist sẵn sàng kích hoạt nên có ít nhất sáu nhóm điều kiện.
+An activation readiness checklist should include at least six groups of conditions.
 
-### 5.1. Tính hợp lệ của khóa và nguồn tạo
+### 5.1. Key validity and generation provenance
 
-- Key material được tạo từ **CSPRNG/DRBG** hoặc mô-đun mật mã được phê duyệt, không sinh từ timestamp, seed cố định hoặc nguồn ngẫu nhiên dễ đoán.
-- Thuật toán, kích thước khóa, curve, purpose và tham số khớp chính sách (ví dụ AES-256, ECDSA P-256, RSA-PSS, X25519 tùy trường hợp).
-- Nếu nhập khóa vào KMS/HSM, có bằng chứng **nguồn gốc vật liệu nhập**; đưa một khóa yếu vào HSM không biến nó thành khóa mạnh.
-- Không phát hiện sự cố compromise, trùng key material do clone, rò rỉ private key hoặc nguồn tạo không tin cậy.
+- Key material is generated by an approved **CSPRNG/DRBG** or cryptographic module, not from a timestamp, fixed seed, or predictable random source.
+- Algorithm, key size, curve, purpose, and parameters match policy (e.g., AES-256, ECDSA P-256, RSA-PSS, X25519 as applicable).
+- If importing a key into a KMS/HSM, there is evidence of **imported material provenance**; putting a weak key into an HSM does not make it strong.
+- No compromise incident, duplicate key material from cloning, private key leakage, or untrusted generation source has been detected.
 
-### 5.2. Định danh và metadata
+### 5.2. Identification and metadata
 
-- Key ID/version không mơ hồ, gắn đúng môi trường, tenant, owner và ứng dụng.
-- Có metadata về key usage, cryptoperiod, thuật toán, mức bảo vệ và phương án khôi phục.
-- Các giá trị alias, chứng thư và public key trỏ đúng **phiên bản khóa dự kiến**, không nhầm với phiên bản đang active.
+- Key ID/version is unambiguous and bound to the right environment, tenant, owner, and application.
+- Metadata exists for key usage, cryptoperiod, algorithm, protection level, and recovery plan.
+- Aliases, certificates, and public keys point to the **intended key version**, not confused with the currently active version.
 
-### 5.3. Quyền truy cập và phân tách nhiệm vụ
+### 5.3. Access permissions and separation of duties
 
-- IAM/key policy hạn chế `Encrypt`, `Decrypt`, `Sign`, `GenerateMac`, `DeriveKey`, `Wrap`, `Unwrap` theo nhu cầu thực tế.
-- Chỉ người/phần mềm được ủy quyền có thể đổi trạng thái, sửa policy hoặc thay alias.
-- Có người chịu trách nhiệm phê duyệt độc lập; những thao tác đặc biệt có thể cần **dual control**.
-- Audit về tạo khóa, cấu hình và phê duyệt đã hoạt động; log không chứa private key, DEK, KEK hoặc session secret.
+- IAM/key policies restrict `Encrypt`, `Decrypt`, `Sign`, `GenerateMac`, `DeriveKey`, `Wrap`, and `Unwrap` to actual operational need.
+- Only authorized humans/software can change state, modify policy, or update aliases.
+- An independent approver is accountable; sensitive operations may require **dual control**.
+- Auditing for key creation, configuration, and approval is active; logs do not contain private keys, DEKs, KEKs, or session secrets.
 
-### 5.4. Khả năng vận hành và tương thích
+### 5.4. Operability and compatibility
 
-- Đã thử các luồng cần thiết ở môi trường **tách biệt hoặc cơ chế thử nghiệm được cho phép**, không nhầm với việc dùng khóa pre-activation để phục vụ production.
-- Khách hàng/bên nhận đã biết public key/chứng thư mới nếu cần xác minh chữ ký.
-- Bộ phận vận hành đã có runbook cho kích hoạt thất bại, rollback, sự cố key version và liên hệ người chịu trách nhiệm.
+- Necessary flows have been tested in an **isolated environment or approved test mechanism**, without confusing pre-activation testing with serving production.
+- Clients/recipients have received the new public key/certificate if signature verification is required.
+- Operations teams have runbooks for failed activation, rollback, key version incidents, and owner contacts.
 
-### 5.5. Sao lưu và phục hồi
+### 5.5. Backup and recovery
 
-- Đã xác định việc mất khóa có làm mất khả năng giải mã dữ liệu hay không.
-- Với private key/KEK không xuất được, cơ chế replication, backup/DR thực tế của KMS/HSM đã được đánh giá.
-- Không tạo bản sao plaintext của key material chỉ để “dễ khôi phục”; nếu cần recovery, dùng cơ chế được phê duyệt và kiểm soát chặt.
+- It has been determined whether losing the key causes loss of data decryption capability.
+- For non-exportable private keys/KEKs, actual KMS/HSM replication and backup/DR mechanisms have been evaluated.
+- Do not create plaintext copies of key material just for "easy recovery"; if recovery is needed, use an approved and strictly controlled mechanism.
 
-### 5.6. Phê duyệt và thời điểm
+### 5.6. Approval and timing
 
-- Có **ngày/giờ kích hoạt** và múi giờ được chuẩn hóa, thường lưu thời gian UTC theo kiểu `Instant`.
-- Quy trình xác định rõ điều kiện **đạt/không đạt**. Thiếu bất kỳ điều kiện bắt buộc nào phải **fail closed**.
-- Đã quyết định ai có quyền trì hoãn, hủy kế hoạch, thực hiện rollback và cách thông báo cho các dịch vụ phụ thuộc.
+- An **activation date/time** and standardized timezone exist, typically stored in UTC using an `Instant` type.
+- The procedure clearly defines **pass/fail** criteria. Missing any mandatory condition must **fail closed**.
+- It is decided who has authority to delay, cancel the plan, execute rollback, and notify dependent services.
 
-## 6. Pre-activation và cryptoperiod
+## 6. Pre-activation and cryptoperiod
 
-**Cryptoperiod** là khoảng thời gian một khóa được cho phép sử dụng cho mục đích cụ thể theo chính sách mật mã. **Activation date** thường là một mốc quan trọng trong cryptoperiod nhưng không thay thế hoàn toàn khái niệm thời hạn sử dụng.
+**Cryptoperiod** is the time span during which a key is authorized for a specific purpose under cryptographic policy. The **activation date** is often a key milestone in the cryptoperiod, though it does not replace the full usage lifetime concept.
 
-Một khóa có thể có nhiều giới hạn:
+A key can have multiple time boundaries:
 
 ~~~text
 key_created_at:       2030-01-02T08:00:00Z
 activation_not_before:2030-01-10T00:00:00Z
 new_protection_until: 2030-04-10T00:00:00Z
-legacy_processing:    theo chính sách sau thời hạn bảo vệ mới
-destroy_after:        chỉ sau khi hết phụ thuộc và retention
+legacy_processing:    per policy after the new-protection period
+destroy_after:        only after dependencies and retention end
 ~~~
 
-Đây là **ví dụ lịch thời gian**, không phải chính sách thực tế. Key `v2` có thể đã được tạo từ ngày 2/1 nhưng **chưa được phép ký/mã hóa production** trước ngày 10/1.
+This is an **example schedule**, not an actual policy. Key `v2` may be created on January 2 yet **not permitted for production signing/encryption** before January 10.
 
-### 6.1. “Kích hoạt theo lịch” phải có kiểm soát trạng thái
+### 6.1. "Scheduled activation" must have state control
 
-Không nên chỉ kiểm tra `now >= activationNotBefore` và tự mở quyền. Cần cả:
+Do not simply check `now >= activationNotBefore` and automatically open permissions. Both are needed:
 
 ~~~text
 AllowedNewUse =
@@ -199,58 +199,58 @@ AllowedNewUse =
     AND keyIsNotCompromised
 ~~~
 
-Phép kiểm tra ở ứng dụng chỉ là **một lớp**. Quyền thực tế tại KMS/HSM, key policy và thành phần cung cấp khóa phải đồng bộ với trạng thái. Nếu metadata nói `PRE_ACTIVATION` nhưng một principal có thể gọi `Sign` trực tiếp qua KMS, mô hình kiểm soát **đã thất bại**.
+Application-level checks are only **one layer**. Actual permissions at the KMS/HSM, key policy, and key provisioning layer must stay synchronized with state. If metadata says `PRE_ACTIVATION` yet a principal can call `Sign` directly via the KMS, the control model **has failed**.
 
-### 6.2. Đồng hồ và múi giờ
+### 6.2. Clocks and timezones
 
-- Lưu mốc thời gian theo UTC và dùng `Instant`/timestamp có timezone rõ ràng; không dựa vào chuỗi giờ địa phương mơ hồ.
-- Có chính sách cho **độ lệch đồng hồ**, trạng thái nguồn thời gian và xử lý khi đồng hồ hệ thống sai. Tránh mỗi node tự quyết định activation theo đồng hồ khác nhau mà không phối hợp.
-- Thời điểm có hiệu lực nên được xác lập bởi **control plane đáng tin**, thay vì chỉ bởi đồng hồ của từng process ứng dụng.
-- Nếu thay đổi thời gian kích hoạt hoặc tạm dừng khẩn cấp, phải bảo đảm thay đổi **được áp dụng trước khi có thao tác mới**, không lệ thuộc cache chưa được vô hiệu hóa.
+- Store timestamps in UTC and use `Instant`/timestamps with explicit timezones; do not rely on ambiguous local time strings.
+- Have a policy for **clock skew**, time source health, and handling incorrect system clocks. Avoid each node independently deciding activation on different unsynchronized clocks.
+- Effective time should be established by a **trusted control plane**, rather than solely by each application process's local clock.
+- If changing activation time or performing an emergency pause, ensure the change **takes effect before new operations**, without depending on un-invalidated caches.
 
-**Không nhầm activation timestamp với timestamp của chữ ký số.** Thời điểm key được **ủy quyền ký** là chính sách quản trị. Một **trusted timestamp của TSA** cho chữ ký là bằng chứng mật mã về sự tồn tại của một hash/chữ ký trước hoặc tại mốc thời gian được chứng thực. Hai thông tin không thay thế nhau.
+**Do not confuse activation timestamps with digital signature timestamps.** The time a key is **authorized to sign** is a governance policy. A **trusted timestamp from a TSA** for a signature is cryptographic evidence of a hash/signature's existence at or before the attested time. The two pieces of information do not substitute for each other.
 
-## 7. Pre-activation theo từng loại khóa
+## 7. Pre-activation by key type
 
-### 7.1. Khóa đối xứng DEK: chuẩn bị trước khi mã hóa dữ liệu mới
+### 7.1. Symmetric DEKs: preparing before encrypting new data
 
-DEK dùng cho AES-GCM phải có key material đủ entropy, key ID/version, quyền mã hóa và quy tắc nonce. Trong pre-activation, hệ thống có thể tạo DEK mới, kiểm tra metadata và đường bảo vệ DEK. Nhưng **không nên bắt đầu dùng DEK mới để mã hóa record production** trước khi cutover chính thức.
+A DEK used for AES-GCM must have key material with sufficient entropy, a key ID/version, encryption permissions, and nonce rules. During pre-activation, the system may generate the new DEK and verify metadata and DEK protection paths. However, it **should not start using the new DEK to encrypt production records** before the official cutover.
 
-Khi kích hoạt, mọi instance cùng ghi dữ liệu mới cần xác định đúng phiên bản DEK. Dùng cùng một DEK trên nhiều node còn đòi quản lý **nonce AES-GCM không lặp dưới cùng khóa**. Kích hoạt đúng key nhưng cấp nonce sai vẫn có thể phá vỡ an toàn.
+Upon activation, all instances writing new data must identify the right DEK version. Using the same DEK across multiple nodes also requires managing **non-repeating AES-GCM nonces under the same key**. Activating the right key while allocating nonces incorrectly can still break security.
 
-**Không mặc nhiên cần sinh sẵn mọi DEK.** Nhiều hệ thống tạo DEK theo yêu cầu và kích hoạt gần như đồng thời trong workflow; pre-activation có thể rất ngắn và nằm trong một giao dịch kiểm soát. Khái niệm trạng thái vẫn hữu ích để xác định điều kiện cho phép sử dụng.
+**Pre-generating every DEK is not always necessary.** Many systems generate DEKs on demand and activate them almost immediately within a workflow; pre-activation can be very short and contained inside a controlled transaction. The state concept remains useful for defining conditions that permit usage.
 
-### 7.2. KEK và envelope encryption
+### 7.2. KEKs and envelope encryption
 
-KEK trong KMS/HSM có thể được tạo trước để chuẩn bị chuyển đổi bọc DEK. Trạng thái pre-activation cho phép kiểm tra quyền **Wrap/Unwrap** và khả năng truy cập theo chính sách, nhưng chưa nên dùng KEK đó làm **lớp bảo vệ chính thức của DEK mới** trước thời điểm được phê duyệt.
+A KEK in a KMS/HSM may be generated in advance to prepare for rotating DEK wrapping. The pre-activation state allows verifying **Wrap/Unwrap** permissions and policy access, while not yet using that KEK as the **official protection layer for new DEKs** before the approved time.
 
-Ví dụ, `kek-v2` được tạo và cấu hình trong KMS, nhưng hệ thống tiếp tục bọc DEK mới dưới `kek-v1` cho đến cutover. Sau khi `kek-v2` active, luồng mã hóa mới dùng `kek-v2` theo chính sách. Việc **rewrap các DEK cũ** là một quy trình riêng, thường cần giữ `kek-v1` cho `Unwrap` đến khi xác nhận không còn bản bọc phụ thuộc.
+For example, `kek-v2` is created and configured in the KMS, while the system continues wrapping new DEKs under `kek-v1` until cutover. After `kek-v2` becomes active, new encryption flows use `kek-v2` per policy. **Rewrapping old DEKs** is a separate process, often requiring `kek-v1` to be retained for `Unwrap` until confirming no dependent wrapped keys remain.
 
-**Chuyển KEK không giống chuyển DEK.** Chỉ đổi KEK có thể cho phép giữ nguyên ciphertext dữ liệu; đổi DEK thường kéo theo đánh giá mã hóa lại dữ liệu.
+**Switching KEKs is not the same as switching DEKs.** Changing only the KEK may allow data ciphertexts to remain untouched; changing the DEK typically entails evaluating data re-encryption.
 
-### 7.3. Khóa ký số
+### 7.3. Digital signing keys
 
-Signing key thường cần nhiều chuẩn bị nhất: sinh private key, bảo vệ không xuất được khi thích hợp, cấp chứng thư, phân phối public key, kiểm tra trust chain và key usage, cấu hình service identity, chính sách `Sign` và kế hoạch duy trì xác minh chữ ký cũ.
+Signing keys usually require the most preparation: generating the private key, protecting it as non-exportable when appropriate, issuing a certificate, distributing the public key, validating the trust chain and key usage, configuring service identity, `Sign` policy, and planning continued verification of old signatures.
 
-Ở pre-activation, cần đặc biệt chặn **ký production** bằng khóa mới trước khi public key/chứng thư của nó đã được bên xác minh chấp nhận. Nếu có thao tác proof of possession hoặc xác minh kỹ thuật trước kích hoạt, chúng phải được kiểm soát và không được phép tạo chữ ký nghiệp vụ ngoài dự kiến.
+During pre-activation, it is especially important to block **production signing** with the new key before its public key/certificate has been accepted by verifiers. If proof of possession or technical verification checks happen before activation, they must be controlled and must not produce unintended business signatures.
 
-**Thời điểm bắt đầu hiệu lực chứng thư (`NotBefore`)** và thời điểm được phép sử dụng private signing key theo quy trình **không phải một khái niệm**. Một chứng thư có thể đã hợp lệ về PKI nhưng tổ chức vẫn chưa phê duyệt key để ký sản xuất. Ngược lại, chính sách nội bộ không thể làm chứng thư đã hết hạn hoặc chưa hợp lệ trở thành chứng thư được bên nhận chấp nhận.
+**A certificate's validity start time (`NotBefore`)** and the time the private signing key is authorized for use by procedure **are not the same concept**. A certificate may already be valid in PKI while the organization has not yet approved the key for production signing. Conversely, internal policy cannot make an expired or not-yet-valid certificate accepted by recipients.
 
-### 7.4. Khóa thỏa thuận ECDH/X25519
+### 7.4. ECDH/X25519 key agreement keys
 
-Với **static agreement key**, pre-activation có thể là giai đoạn phân phối public key và kiểm tra peer trust trước khi cho phép `DeriveKey` cho phiên mới. Khi chuyển khóa, hai bên cần thống nhất group, định dạng, KDF, key version và chính sách chống MITM.
+For **static agreement keys**, pre-activation can be the phase for distributing the public key and verifying peer trust before allowing `DeriveKey` for new sessions. When rotating keys, both sides must agree on group, format, KDF, key version, and anti-MITM policy.
 
-Với **ephemeral ECDHE**, giai đoạn tiền kích hoạt có thể rất ngắn hoặc được quản lý **ngầm trong state machine của handshake**: private/public key tạm được sinh, peer key được xác thực theo giao thức rồi mới đưa shared secret vào lịch dẫn xuất traffic key cho phiên. Không nên buộc mỗi private ECDHE key ngắn hạn phải có một quy trình phê duyệt thủ công, nhưng vẫn phải bảo đảm **không sử dụng bí mật trước khi các kiểm tra giao thức cần thiết hoàn thành**.
+For **ephemeral ECDHE**, the pre-activation phase may be very brief or managed **implicitly inside the handshake state machine**: an ephemeral key pair is generated, the peer key is authenticated per protocol, and only then is the shared secret fed into the traffic key derivation schedule for the session. Each short-lived ECDHE private key should not require a manual approval workflow, yet the system must still ensure **the secret is not used before required protocol checks complete**.
 
-### 7.5. HMAC key và password-derived KEK
+### 7.5. HMAC keys and password-derived KEKs
 
-HMAC key mới chỉ nên bắt đầu tạo MAC production sau khi các bên xác minh đã nhận đúng key version và quyền tương ứng. Với password-derived KEK, việc “sinh trước” có thể không phù hợp vì KEK chỉ được dẫn xuất sau khi có mật khẩu/nguồn bí mật hợp lệ; pre-activation lúc này chủ yếu là **chuẩn bị thuật toán, salt/KDF parameters, định dạng wrapped DEK và đường recovery**.
+A new HMAC key should only begin generating production MACs after verifiers have received the right key version and corresponding permissions. For password-derived KEKs, "pre-generating" may not apply because the KEK is only derived once a valid password/secret input is provided; pre-activation here mainly means **preparing the algorithm, salt/KDF parameters, wrapped DEK format, and recovery path**.
 
-Không coi pre-activation là lý do để **lưu password, raw KEK hoặc private key ở dạng rõ** trong hệ thống cấu hình.
+Do not treat pre-activation as a reason to **store passwords, raw KEKs, or private keys in plaintext** inside configuration systems.
 
-## 8. Key inventory: những gì cần ghi trước khi kích hoạt
+## 8. Key inventory: what to record before activation
 
-Khóa chưa active vẫn là **tài sản nhạy cảm**, cần có bản ghi quản lý riêng. Một schema khái niệm:
+An inactive key is still a **sensitive asset** and needs its own management record. A conceptual schema:
 
 ~~~yaml
 keyId: "billing-signing-v2"
@@ -261,7 +261,7 @@ algorithm: "ECDSA_P256_SHA256"
 environment: "production"
 owner: "billing-security-owner"
 custodian: "platform-key-management"
-keyMaterialLocation: "HSM key handle (không chứa secret)"
+keyMaterialLocation: "HSM key handle (contains no secret)"
 createdAtUtc: "2030-01-02T08:00:00Z"
 activationNotBeforeUtc: "2030-01-10T00:00:00Z"
 newUseNotAfterUtc: "2030-04-10T00:00:00Z"
@@ -274,58 +274,58 @@ recoveryPolicyRef: "policy-version"
 auditCorrelationId: "request-id"
 ~~~
 
-Đây là **minh họa metadata**, **không phải file YAML cần ghi vào repo hoặc cấu hình được KMS nhận trực tiếp**. Các trường như `owner`, `approvalRef`, `policyRef` cần được đối chiếu với hệ thống cấp quyền thật. Không lưu raw private key, DEK, KEK, seed, password hoặc HMAC key trong inventory.
+This is **illustrative metadata**, **not a YAML file to commit to a repo or a config accepted directly by a KMS**. Fields such as `owner`, `approvalRef`, and `policyRef` must cross-reference the real authorization system. Never store raw private keys, DEKs, KEKs, seeds, passwords, or HMAC keys in inventory.
 
-### Quy tắc đối với metadata
+### Rules for metadata
 
-- `keyId` + `version` phải phân biệt rõ các bản khóa, không chỉ dựa vào alias có thể thay đổi.
-- `algorithm`, `purpose`, `environment` phải được kiểm tra với **key type** và định dạng vật liệu thực tế, không chỉ tin chuỗi metadata.
-- `lifecycleState` và `approvalRef` phải do **control plane đáng tin** cập nhật; một ứng dụng bất kỳ không được tự viết `ACTIVE`.
-- `activationNotBeforeUtc` là **điều kiện cần**, không phải điều kiện đủ.
-- Khi có thay đổi ngoài kế hoạch, cần lịch sử phiên bản, người phê duyệt, lý do, thời điểm và trạng thái cuối cùng.
+- `keyId` + `version` must clearly distinguish key versions, rather than relying solely on mutable aliases.
+- `algorithm`, `purpose`, and `environment` must be checked against the actual **key type** and material format, rather than blindly trusting metadata strings.
+- `lifecycleState` and `approvalRef` must be updated by a **trusted control plane**; an arbitrary application must not write `ACTIVE` itself.
+- `activationNotBeforeUtc` is a **necessary condition**, not a sufficient condition.
+- When unplanned changes occur, record version history, approver, reason, timestamp, and final state.
 
-## 9. KMS/HSM: trạng thái khái niệm và trạng thái sản phẩm không trùng nhau
+## 9. KMS/HSM: conceptual states and product states do not match
 
-Một vấn đề triển khai lớn là **NIST-style lifecycle state** và **resource state của nhà cung cấp KMS** không dùng cùng tập tên hoặc cùng ý nghĩa.
+A major implementation challenge is that **NIST-style lifecycle states** and **KMS provider resource states** do not share the same set of names or semantics.
 
-| Khái niệm | Mô hình vòng đời | Trong một KMS/HSM cụ thể có thể biểu diễn bằng |
+| Concept | Lifecycle model | How it may be represented in a specific KMS/HSM |
 | --- | --- | --- |
-| Khóa được tạo nhưng chưa dùng | **Pre-activation** | Tài nguyên đã tạo + policy chặn cryptographic operations; hoặc trạng thái pending/import theo sản phẩm |
-| Khóa được cho phép dùng | **Active** | Key enabled + IAM/key policy phù hợp + thời gian cutover + app routing |
-| Tạm dừng quyền | **Suspended** | Disable hoặc chặn principal/operation theo chính sách |
-| Ngừng bảo vệ dữ liệu mới | **Deactivated** | Ứng dụng ngừng chọn key version cũ; có thể còn quyền giải mã/xác minh |
-| Nghi bị lộ | **Compromised** | Incident state ngoài KMS + disable/revoke/grant cleanup/rotate |
-| Tiêu hủy | **Destroyed** | Deletion/destroy material, có thể trải qua giai đoạn pending deletion và quy tắc backup |
+| Key created but not yet used | **Pre-activation** | Created resource + policy blocking cryptographic operations; or product-specific pending/import state |
+| Key authorized for use | **Active** | Key enabled + appropriate IAM/key policy + cutover time + app routing |
+| Temporarily paused permissions | **Suspended** | Disable or block principals/operations per policy |
+| Stopped protecting new data | **Deactivated** | Applications stop selecting old key version; may retain decrypt/verify permissions |
+| Suspected exposure | **Compromised** | Incident state outside KMS + disable/revoke/grant cleanup/rotate |
+| Destruction | **Destroyed** | Material deletion/destruction, possibly going through pending deletion and backup rules |
 
-**Không phải KMS nào cũng có API `SetKeyState(PRE_ACTIVATION)`**. Hơn nữa, một số dịch vụ KMS tạo khóa mới ở trạng thái **có thể sử dụng ngay** nếu principal được cấp quyền. Nếu thiết kế yêu cầu pre-activation, đội ngũ cần tạo **lớp chặn thực tế** thông qua IAM/key policy, cơ chế disable, routing/alias và control plane theo điều kiện mà sản phẩm hỗ trợ.
+**Not every KMS has a `SetKeyState(PRE_ACTIVATION)` API**. Moreover, some KMS services create new keys in a state that is **immediately usable** if a principal is granted permission. If the design requires pre-activation, the team must build an **actual blocking layer** using IAM/key policies, disable controls, routing/aliases, and control-plane gates according to what the product supports.
 
-### Tránh “chỉ gắn cờ ở ứng dụng”
+### Avoid "application-only flagging"
 
-Mô hình lỗi:
+Failure mode:
 
 ~~~text
 App database: lifecycleState = PRE_ACTIVATION
-KMS API: service-role vẫn được kms:Sign trên key vừa tạo
-=> service-role hoặc attacker gọi KMS trực tiếp vẫn ký được.
+KMS API: service-role is still granted kms:Sign on the newly created key
+=> service-role or an attacker calling KMS directly can still sign.
 ~~~
 
-Cách khắc phục là **defense in depth**:
+The remediation is **defense in depth**:
 
-1. Chặn trước khi sử dụng trong **control plane/routing** của ứng dụng.
-2. Giới hạn quyền thực hiện phép toán **ở phía KMS/HSM hoặc provider** đến thời điểm được phép.
-3. Yêu cầu kiểm tra quyền/thời gian/trạng thái trong đường xử lý yêu cầu.
-4. Audit cả **đổi trạng thái**, **thay policy**, **đổi alias** lẫn **các phép toán mật mã thực tế**.
-5. Kiểm thử rằng principal ứng dụng **không thể** gọi `Sign`/`Encrypt`/`DeriveKey` trên khóa chưa active, kể cả khi bỏ qua lớp ứng dụng thông thường.
+1. Block pre-activation usage in the application's **control plane/routing**.
+2. Restrict operational permissions **at the KMS/HSM or provider side** until the authorized time.
+3. Require permission/time/state checks on the request-handling path.
+4. Audit **state changes**, **policy edits**, **alias changes**, and **actual cryptographic operations**.
+5. Test that application principals **cannot** call `Sign`/`Encrypt`/`DeriveKey` on an inactive key, even when bypassing the normal application layer.
 
-### Khi nào được dùng KMS `Disabled` để mô phỏng pre-activation?
+### When can KMS `Disabled` be used to simulate pre-activation?
 
-Đây **có thể** là một biện pháp nếu dịch vụ hỗ trợ việc enable/disable phù hợp và không cản trở các bước chuẩn bị hợp lệ. Tuy nhiên, `Disabled` có thể chặn **mọi** phép toán, kể cả một số bài kiểm thử hoặc giải mã hợp lệ. Thay đổi trạng thái phải được đánh giá tác động lên các quyền khác, không dùng như ánh xạ 1–1 tuyệt đối với pre-activation.
+This **can** be a measure if the service supports appropriate enable/disable semantics and does not block legitimate preparation steps. However, `Disabled` may block **all** operations, including certain tests or valid decryptions. State changes must be evaluated for their impact on other permissions rather than treated as an absolute 1-to-1 mapping with pre-activation.
 
-**Pending import, pending replication hay pending deletion** cũng có ngữ nghĩa riêng của từng nền tảng, không mặc định tương đương pre-activation.
+**Pending import, pending replication, or pending deletion** also carry platform-specific semantics and are not automatically equivalent to pre-activation.
 
-## 10. Ví dụ Java 11+: kiểm tra chính sách trước khi sử dụng khóa mới
+## 10. Java 11+ example: checking policy before using a new key
 
-Đoạn mã sau minh họa **policy gate ở tầng ứng dụng**: một khóa chỉ được phép dùng cho mục đích bảo vệ dữ liệu mới khi trạng thái logic là `ACTIVE`, thời gian nằm trong cửa sổ đã phê duyệt và operation đúng purpose. **Không có key material** trong ví dụ; tất cả là metadata. Do đó mã **không tạo hay thực thi khóa thật** và **không thể thay thế IAM của KMS/HSM**.
+The following code illustrates an **application-layer policy gate**: a key is only allowed for protecting new data when its logical state is `ACTIVE`, the current time is within the approved window, and the operation matches its purpose. **There is no key material** in this example; everything is metadata. Thus, the code **neither creates nor executes a real key** and **cannot replace KMS/HSM IAM**.
 
 ~~~java
 import java.time.Clock;
@@ -413,8 +413,8 @@ public final class PreActivationGateDemo {
             System.out.println("PRE_ACTIVATION: rejected");
         }
 
-        // Metadata ACTIVE chỉ được phát hành bởi control plane
-        // sau khi kiểm tra phê duyệt và áp dụng policy tại HSM/KMS.
+        // ACTIVE metadata is only issued by the control plane
+        // after verifying approvals and applying policies at the HSM/KMS.
         KeyMetadata activated = new KeyMetadata(
                 "billing-signing-v2",
                 LifecycleState.ACTIVE,
@@ -435,7 +435,7 @@ public final class PreActivationGateDemo {
 }
 ~~~
 
-### Kết quả dự kiến
+### Expected output
 
 ~~~text
 PRE_ACTIVATION: rejected
@@ -443,41 +443,41 @@ ACTIVE: allowed for SIGN
 ENCRYPT: rejected for signing key
 ~~~
 
-### Những gì ví dụ làm đúng
+### What the example gets right
 
-- Trạng thái và các thời điểm **đều được kiểm tra**, không chỉ nhìn alias.
-- Dùng `Instant` và `Clock` giúp kiểm thử mốc UTC một cách xác định.
-- Một signing key chỉ cho phép `SIGN`, không mở rộng mặc định cho `ENCRYPT`.
-- Khi pre-activation, yêu cầu sử dụng bị chặn theo **fail closed**.
+- State and timestamps are **both checked**, rather than looking only at an alias.
+- Using `Instant` and `Clock` makes UTC boundary checks deterministic to test.
+- A signing key only permits `SIGN`, not expanding by default to `ENCRYPT`.
+- During pre-activation, usage requests are blocked **fail closed**.
 
-### Những gì ví dụ chưa giải quyết
+### What the example does not solve yet
 
-**Đây chỉ là ví dụ policy logic.** Trong production cần thêm:
+**This is only a policy logic example.** Production additionally requires:
 
-1. **Xác thực danh tính** principal và kiểm tra quyền ở control plane/KMS/HSM.
-2. **Nguồn metadata đáng tin**, chống người gọi tự đưa `state=ACTIVE`.
-3. **Kích hoạt nguyên tử** có version/compare-and-swap, ngăn hai người hoặc hai job ghi trạng thái mâu thuẫn.
-4. **Đảm bảo thứ tự thao tác:** quyền KMS, routing alias và bản ghi active phải được chuyển bằng một quy trình chuyển trạng thái có kiểm soát; cập nhật thất bại phải được xử lý.
-5. **Khả năng thu hồi tức thời:** nếu phát hiện compromise, cache metadata của application không được tiếp tục cho phép sử dụng khóa cũ.
-6. **Kiểm soát TOCTOU:** giữa bước `requireAuthorizedForNewUse` và phép gọi `KMS Sign`, key có thể đã bị suspend. Phép toán tại KMS cũng phải bị ràng buộc bởi quyền/trạng thái hiện hành.
-7. **Audit và giám sát:** kiểm tra quyết định phê duyệt, kết quả kiểm tra, thao tác sử dụng thực tế và cảnh báo.
+1. **Principal identity authentication** and permission checks at the control plane/KMS/HSM.
+2. **A trusted metadata source**, preventing callers from supplying `state=ACTIVE` themselves.
+3. **Atomic activation** with versioning/compare-and-swap, preventing two actors or two jobs from writing conflicting states.
+4. **Operation ordering guarantees:** KMS permissions, routing aliases, and active records must transition via a controlled workflow; partial update failures must be handled.
+5. **Immediate revocation capability:** if compromise is detected, application metadata caches must not continue permitting use of the old key.
+6. **TOCTOU controls:** between `requireAuthorizedForNewUse` and the `KMS Sign` call, the key might have been suspended. The KMS operation itself must also be constrained by current permissions/state.
+7. **Audit and monitoring:** checking approval decisions, verification results, actual usage operations, and alerts.
 
-Không lấy `KeyMetadata activated` do caller khởi tạo như một bằng chứng đã phê duyệt trong production. Trong ví dụ, việc tạo object `ACTIVE` chỉ giúp minh họa logic kiểm tra hai trạng thái; quyền thay đổi trạng thái thật phải được giới hạn chặt.
+Do not treat a caller-instantiated `KeyMetadata activated` object as proof of approval in production. In the example, constructing an `ACTIVE` object only illustrates check logic across two states; real state-change authority must be tightly restricted.
 
-## 11. Kích hoạt và chuyển đổi phiên bản khóa: case study signing key
+## 11. Activating and switching key versions: signing key case study
 
-Giả sử hệ thống **billing-service** cần xoay từ `signing-v1` sang `signing-v2` mà vẫn cho khách hàng xác minh hóa đơn cũ.
+Suppose **billing-service** needs to rotate from `signing-v1` to `signing-v2` while still allowing customers to verify old invoices.
 
-### Các bước an toàn
+### Safe steps
 
-1. **Key owner** phê duyệt thuật toán, mục đích, cryptoperiod và mốc dự kiến chuyển đổi.
-2. **Key custodian** tạo `signing-v2` trong HSM, ưu tiên private key không xuất được theo chính sách. Key `v2` ở pre-activation, `Sign` production bị chặn.
-3. Nhận chứng thư/phân phối public key `v2` và kiểm tra khả năng xác minh của các client. Kiểm thử kỹ thuật được cô lập khỏi luồng hóa đơn production.
-4. Kiểm tra trust store, key usage, thuật toán, thời gian chứng thư, IAM, log và việc không có bên nào vô tình sử dụng `v2`.
-5. **Security reviewer** xác nhận preflight; quy trình phê duyệt độc lập cho phép thay trạng thái.
-6. Control plane đưa `v2` vào phạm vi được phép, chuyển luồng **ký mới** sang `v2` theo cơ chế có kiểm soát; mọi thay đổi có audit.
-7. Sau khi xác nhận phần lớn/tất cả luồng ký mới đã chuyển, ngừng cho `v1` ký mới và đưa `v1` về trạng thái nghỉ sử dụng thích hợp.
-8. Giữ public verification key, chứng thư và bằng chứng cần thiết của `v1` để xác minh **chữ ký lịch sử**. Chỉ hủy private key `v1` khi không còn phụ thuộc và đáp ứng yêu cầu lưu giữ.
+1. **Key owner** approves the algorithm, purpose, cryptoperiod, and planned cutover milestone.
+2. **Key custodian** creates `signing-v2` in the HSM, preferably with a non-exportable private key per policy. Key `v2` is in pre-activation, with production `Sign` blocked.
+3. Obtain the certificate/distribute public key `v2` and verify clients' ability to validate signatures. Technical tests are isolated from production invoice flows.
+4. Verify trust stores, key usage, algorithm, certificate validity times, IAM, logs, and that no party is accidentally using `v2`.
+5. **Security reviewer** confirms preflight; an independent approval workflow authorizes the state transition.
+6. The control plane brings `v2` into the permitted scope and shifts **new signing** traffic to `v2` via a controlled mechanism; every change is audited.
+7. After confirming most/all new signing flows have switched, stop allowing `v1` to sign new data and move `v1` to the appropriate retirement state.
+8. Retain `v1`'s public verification key, certificate, and necessary evidence to verify **historical signatures**. Only destroy private key `v1` when no dependencies remain and retention requirements are satisfied.
 
 ~~~mermaid
 sequenceDiagram
@@ -487,71 +487,71 @@ sequenceDiagram
     participant HSM as HSM/KMS
     participant App as Billing service
     participant Verifier as Verifier
-    Owner->>Custodian: Phê duyệt tạo signing-v2
-    Custodian->>HSM: Tạo key v2, chặn Sign production
+    Owner->>Custodian: Approve creation of signing-v2
+    Custodian->>HSM: Create key v2, block production Sign
     HSM-->>Control: Key ID v2, metadata, public key
-    Control->>Verifier: Phân phối public key/chứng thư v2
-    Verifier-->>Control: Xác nhận sẵn sàng xác minh
-    Owner->>Control: Phê duyệt activation theo chính sách
-    Control->>HSM: Áp dụng quyền/trạng thái kích hoạt v2
-    Control->>App: Cutover routing ký mới sang v2
-    App->>HSM: Sign với key v2 được cấp phép
+    Control->>Verifier: Distribute public key/certificate v2
+    Verifier-->>Control: Confirm verification readiness
+    Owner->>Control: Approve activation per policy
+    Control->>HSM: Apply v2 activation permissions/state
+    Control->>App: Cutover new-signing routing to v2
+    App->>HSM: Sign with authorized key v2
     HSM-->>App: Signature v2
-    Control->>HSM: Ngừng Sign mới bằng v1 theo chính sách
-    Note over Verifier: Vẫn xác minh được chữ ký v1 lịch sử
+    Control->>HSM: Stop new Sign with v1 per policy
+    Note over Verifier: Still able to verify historical v1 signatures
 ~~~
 
-Sơ đồ là kiến trúc minh họa; **thứ tự triển khai chính xác** phải phù hợp khả năng KMS, quyền, idempotency và phương án chuyển đổi nhiều dịch vụ. Đặc biệt, trong khoảng thời gian chuyển đổi, cần kiểm soát hành vi của các node còn dùng cache/alias cũ.
+The diagram is an illustrative architecture; the **exact implementation sequence** must match KMS capabilities, permissions, idempotency, and multi-service cutover plans. In particular, during the cutover window, behavior of nodes still holding stale caches/aliases must be controlled.
 
-### Kế hoạch rollback phải được chuẩn bị khi key còn pre-activation
+### Rollback plans must be prepared while the key is still in pre-activation
 
-Nếu `v2` chưa được sử dụng cho production, hủy kế hoạch tương đối đơn giản: giữ `v1` active, thu hồi các quyền chuẩn bị và lưu lý do. Nhưng nếu `v2` **đã phát hành chữ ký hoặc mã hóa dữ liệu thật**, rollback **không thể giả định dữ liệu mới chưa tồn tại**:
+If `v2` has not yet been used in production, canceling the plan is relatively straightforward: keep `v1` active, revoke preparation permissions, and record the reason. However, if `v2` **has already issued real signatures or encrypted real data**, rollback **cannot assume new data does not exist**:
 
-- Các hóa đơn đã ký bằng `v2` vẫn cần public key/chứng thư và bằng chứng xác minh hợp lệ.
-- Các bản mã dùng DEK/KEK `v2` phải tiếp tục giải mã được hoặc được di chuyển có kiểm chứng.
-- Không hủy `v2` chỉ vì ứng dụng đã chuyển lại routing sang `v1`.
+- Invoices already signed with `v2` still require the public key/certificate and valid verification evidence.
+- Ciphertexts using DEK/KEK `v2` must remain decryptable or be migrated with verification.
+- Do not destroy `v2` merely because applications routed back to `v1`.
 
-**Rollback routing** khác với **tiêu hủy key material**.
+**Routing rollback** is different from **destroying key material**.
 
-## 12. Case study: chuẩn bị KEK cho envelope encryption
+## 12. Case study: preparing a KEK for envelope encryption
 
-Một dịch vụ lưu hồ sơ người dùng đang dùng `KEK-v1` trong KMS để bọc DEK. Tổ chức cần tạo `KEK-v2` phục vụ kế hoạch xoay vòng.
+A service storing user records uses `KEK-v1` in KMS to wrap DEKs. The organization needs to create `KEK-v2` for a planned rotation.
 
-### Trong pre-activation
+### During pre-activation
 
-- Tạo `KEK-v2` bằng cơ chế KMS có hỗ trợ và bảo đảm nguồn ngẫu nhiên.
-- Lưu `keyId/version`, owner, mục đích **WRAP/UNWRAP**, thuật toán, policy và cryptoperiod.
-- Chuẩn bị quyền theo nhóm dịch vụ, nhưng **không cấp quyền production Wrap** cho `v2` trước khi approved.
-- Bảo đảm service/metadata store có thể ghi nhận **wrapped DEK kèm đúng key version**, tránh nhầm `v1`/`v2`.
-- Chuẩn bị kế hoạch **rewrap** DEK cũ và kiểm tra khả năng restore trước khi dừng hoặc xóa `v1`.
+- Create `KEK-v2` via a supported KMS mechanism ensuring proper randomness provenance.
+- Record `keyId/version`, owner, **WRAP/UNWRAP** purpose, algorithm, policy, and cryptoperiod.
+- Prepare permissions by service group, but **do not grant production Wrap permissions** to `v2` before approval.
+- Ensure the service/metadata store can record **wrapped DEKs alongside the exact key version**, avoiding `v1`/`v2` confusion.
+- Prepare a **rewrap** plan for old DEKs and test restore capability before stopping or deleting `v1`.
 
-### Khi active
+### When active
 
-- Cho phép bọc **DEK mới** dưới `KEK-v2` theo phạm vi đã phê duyệt.
-- Các bản bọc `v1` tiếp tục được giải bọc bằng `KEK-v1` nếu còn dữ liệu phụ thuộc.
-- Khi thực hiện rewrap, kiểm tra tính toàn vẹn và chỉ thay wrapped DEK/metadata sau khi có xác nhận thành công. Không nhầm rewrap với mã hóa lại dữ liệu.
-- Ghi audit về identity, key version, thao tác wrap/unwrap, thay trạng thái và sự cố, **không ghi raw DEK/KEK**.
+- Allow wrapping **new DEKs** under `KEK-v2` within the approved scope.
+- Existing `v1` wrapped keys continue to be unwrapped with `KEK-v1` while dependent data remains.
+- When rewrapping, verify integrity and update the wrapped DEK/metadata only after confirmed success. Do not confuse rewrapping with data re-encryption.
+- Audit identity, key version, wrap/unwrap operations, state changes, and incidents, **without logging raw DEKs/KEKs**.
 
-### Rủi ro nếu bỏ pre-activation gate
+### Risk of skipping the pre-activation gate
 
-Nếu `KEK-v2` vừa tạo đã có quyền sử dụng, một instance mới có thể bắt đầu bọc DEK bằng `v2` trước khi các instance cũ hỗ trợ giải bọc. Kết quả là **một phần dữ liệu ghi thành công nhưng không đọc được ở những service còn dùng cấu hình cũ**. Sự cố là kết quả của quản trị vòng đời và rollout, không nhất thiết do thuật toán AES hay KMS bị lỗi.
+If `KEK-v2` is usable immediately upon creation, a new instance could start wrapping DEKs with `v2` before older instances support unwrapping it. The result is that **some records are written successfully yet cannot be read by services still running older configurations**. This outage stems from lifecycle governance and rollout failure, not necessarily a flaw in AES or the KMS.
 
-## 13. Phân công trách nhiệm và kiểm toán
+## 13. Separation of responsibilities and auditing
 
-### Vai trò
+### Roles
 
-| Vai trò | Trách nhiệm trước kích hoạt | Không nên được phép mặc định |
+| Role | Responsibilities before activation | Should not be permitted by default |
 | --- | --- | --- |
-| **Key owner** | Phê duyệt mục đích, cryptoperiod, bên sử dụng, mốc kích hoạt và rủi ro | Tự sửa IAM để dùng khóa không qua quy trình |
-| **Key custodian** | Sinh/lưu khóa, cấu hình KMS/HSM, backup, policy và ghi bằng chứng | Sử dụng private key/DEK trái nhiệm vụ |
-| **Application owner** | Kiểm thử tương thích, chuẩn bị rollout, routing/key version | Tự đổi trạng thái logic thành ACTIVE |
-| **Security reviewer** | Rà soát thuật toán, key usage, phân quyền, thiết kế fail closed và DR | Tự tạo chứng cứ phê duyệt cho thay đổi của mình |
-| **Auditor** | Đối chiếu phê duyệt, thay đổi, kết quả kiểm tra và lịch sử trạng thái | Sửa audit hoặc truy cập key material |
-| **Incident responder** | Có quyền cách ly, suspend hoặc thu hồi theo quy trình khẩn cấp | Xóa vĩnh viễn key trước khi kiểm kê phụ thuộc |
+| **Key owner** | Approve purpose, cryptoperiod, consumers, activation milestone, and risk | Edit IAM directly to use the key bypassing workflow |
+| **Key custodian** | Generate/store key, configure KMS/HSM, backups, policy, and record evidence | Use private keys/DEKs outside assigned duties |
+| **Application owner** | Compatibility testing, rollout preparation, routing/key version handling | Self-change logical state to ACTIVE |
+| **Security reviewer** | Review algorithm, key usage, permissions, fail-closed design, and DR | Create approval evidence for their own changes |
+| **Auditor** | Cross-check approvals, changes, test results, and state history | Modify audit logs or access key material |
+| **Incident responder** | Authority to isolate, suspend, or revoke under emergency procedures | Permanently delete keys before dependency inventory |
 
-### Nhật ký tối thiểu
+### Minimum logging
 
-Một hệ thống giám sát nên ghi:
+A monitoring system should record:
 
 ~~~text
 eventType: KEY_ACTIVATION_APPROVED
@@ -567,89 +567,89 @@ result: SUCCESS
 correlationId: request-xxx
 ~~~
 
-Bản ghi ví dụ **không chứa bí mật**; ở hệ thống thật cần bảo vệ tính toàn vẹn log, nguồn identity và mốc thời gian. Tài liệu `approvedBy` không tự chứng minh có dual control nếu cả hai danh tính do cùng một người kiểm soát.
+This sample record **contains no secrets**; in a real system, log integrity, identity source, and timestamps must be protected. An `approvedBy` field alone does not prove dual control if both identities are controlled by the same person.
 
-Cần audit thêm **CREATE, IMPORT, GRANT, POLICY_CHANGE, ALIAS_CHANGE, ACTIVATE, SUSPEND, DEACTIVATE, DESTROY_SCHEDULED, DESTROY_COMPLETED** và các lần gọi phép toán mật mã thực tế trong mức chi tiết dịch vụ hỗ trợ.
+Additionally audit **CREATE, IMPORT, GRANT, POLICY_CHANGE, ALIAS_CHANGE, ACTIVATE, SUSPEND, DEACTIVATE, DESTROY_SCHEDULED, DESTROY_COMPLETED** and actual cryptographic calls at the level of detail supported by the service.
 
-### Chỉ số giám sát hữu ích
+### Useful monitoring metrics
 
-- Số khóa pre-activation **quá ngày dự kiến** nhưng chưa có quyết định tiếp theo.
-- Số yêu cầu sử dụng production bị chặn trên khóa chưa active.
-- Số key được active **thiếu approval evidence** hoặc sai giờ hiệu lực.
-- Số key còn active nhưng không có owner/custodian hiện hành.
-- Số lần sửa policy/alias gần mốc cutover và số phiên bản bị sử dụng ngoài dự kiến.
-- Số sự cố rollback hoặc bản mã/chữ ký được tạo bằng key version sai.
+- Number of pre-activation keys **past their planned date** without a follow-up decision.
+- Number of production usage requests blocked on keys not yet active.
+- Number of keys activated **missing approval evidence** or with invalid effective timestamps.
+- Number of active keys lacking a current owner/custodian.
+- Number of policy/alias edits near cutover milestones and unexpected version usage counts.
+- Number of rollback incidents or ciphertexts/signatures produced with the wrong key version.
 
-**Không coi metric “0 lần chặn” là bằng chứng chắc chắn rằng policy đúng**: cũng có thể chưa ai thực hiện kiểm thử chặn. Cần có **negative test** trực tiếp với principal và đường API cần bảo vệ.
+**Do not treat a metric of "0 blocks" as definitive proof that the policy works**: it may also mean nobody has run blocking tests. Direct **negative tests** against the protected principals and API paths are required.
 
-## 14. Xử lý trường hợp pre-activation thất bại
+## 14. Handling pre-activation failures
 
-Có những lý do một khóa chưa dùng vẫn phải bị loại bỏ hoặc điều tra.
+There are reasons an unused key still must be discarded or investigated.
 
-| Tình huống | Rủi ro | Hướng xử lý |
+| Scenario | Risk | Handling approach |
 | --- | --- | --- |
-| Sai thuật toán/độ dài/curve so với chính sách | Kết quả không tương thích hoặc không đạt mức an toàn | Không kích hoạt; tạo khóa mới đúng thông số |
-| Sinh khóa từ entropy/RNG không đáng tin | Vật liệu khóa có thể đoán được | Không dùng, đánh giá nguồn và tạo lại từ nguồn tin cậy |
-| Private key bị xuất ra ngoài quy trình | Khóa có thể đã lộ dù chưa ký production | Cô lập, điều tra, tạo thay thế; không chỉ đổi nhãn |
-| Public key/chứng thư phân phối nhầm | Bên nhận có thể tin nhầm key hoặc không xác minh được | Dừng cutover, điều chỉnh trust distribution và đối soát |
-| IAM vô tình cho phép `Sign` trước activation | Key có thể đã tạo chữ ký thật | Chặn quyền, điều tra log, xác định chữ ký/bản mã đã tạo |
-| Approval bị thiếu hoặc danh tính phê duyệt không phù hợp | Thay đổi không được ủy quyền | Fail closed, yêu cầu phê duyệt độc lập |
-| Không đồng bộ giữa node/region | Một số instance dùng v1, số khác dùng v2 không đúng kế hoạch | Tạm dừng rollout, khôi phục routing, giữ đủ key version để đọc dữ liệu |
-| Thời gian hệ thống bị sai | Kích hoạt quá sớm/muộn hoặc gây ngắt dịch vụ | Dùng control plane đáng tin, đánh giá UTC/clock skew |
-| Test dùng production key không đúng quy trình | Vật liệu/đầu ra test có thể lẫn vào dữ liệu thật | Phân tách môi trường/identity, điều tra và thay khóa nếu cần |
-| Khóa bị đặt vào lịch xóa | Có nguy cơ mất khả năng sử dụng/khôi phục | Tạm dừng cutover, đánh giá trạng thái dịch vụ, phục hồi theo cơ chế cho phép |
+| Wrong algorithm/length/curve vs. policy | Incompatible output or below security requirement | Do not activate; generate a new key with proper parameters |
+| Key generated from untrusted entropy/RNG | Key material may be predictable | Do not use; evaluate source and regenerate from a trusted source |
+| Private key exported outside procedure | Key may be exposed even without production signing | Isolate, investigate, generate replacement; do not just relabel |
+| Wrong public key/certificate distributed | Recipients may trust the wrong key or fail verification | Halt cutover, fix trust distribution, and reconcile |
+| IAM accidentally allowed `Sign` before activation | Key may have already produced real signatures | Block permission, inspect logs, identify generated signatures/ciphertexts |
+| Missing approval or inappropriate approver identity | Unauthorized change | Fail closed, require independent approval |
+| Desynchronization across nodes/regions | Some instances use v1, others use v2 off-plan | Pause rollout, restore routing, keep enough key versions to read data |
+| Incorrect system time | Premature/late activation or service disruption | Use a trusted control plane, assess UTC/clock skew |
+| Test used production key outside procedure | Test material/outputs may mix into real data | Separate environments/identities, investigate, and replace key if needed |
+| Key scheduled for deletion | Risk of losing usage/recovery capability | Pause cutover, assess service state, cancel/recover per supported mechanism |
 
-### Khi khóa chưa active nhưng bị nghi compromise
+### When an inactive key is suspected of compromise
 
-**Không thể khẳng định “chưa active nên chắc chắn vô hại”.** Dù chưa sử dụng cho production, public key có thể đã được đăng ký với đối tác, vật liệu đã được backup, quyền API đã được cấp sai hoặc một số thao tác test đã tạo dữ liệu nhạy cảm. Phải kiểm kê các bản sao và những nơi đã tin cậy key đó.
+**You cannot assert "it isn't active yet, so it's certainly harmless."** Even without production use, the public key may have been registered with partners, material may have been backed up, API permissions may have been misconfigured, or test actions may have touched sensitive data. Copies and places trusting that key must be inventoried.
 
-Hành động thường gồm **chặn dùng**, bảo toàn bằng chứng, xác định nguồn lộ, **tạo key material mới**, cập nhật public key/chứng thư/metadata, thông báo bên phụ thuộc và chỉ tiếp tục activation sau một vòng preflight mới.
+Actions typically include **blocking use**, preserving evidence, identifying the leak source, **generating new key material**, updating public keys/certificates/metadata, notifying dependent parties, and only proceeding with activation after a fresh preflight cycle.
 
-### Có được kích hoạt lại chính khóa đã bị đánh dấu Compromised?
+### Can a key already marked Compromised be reactivated?
 
-Thông thường **không nên** dùng lại vật liệu khóa mà tổ chức đã kết luận bị compromise. Thay alias, đổi password keystore hoặc chuyển nó vào HSM không xóa các bản sao đã bị lấy. Phải tạo khóa mới từ nguồn tin cậy và đánh giá ảnh hưởng lịch sử.
+Usually you **should not** reuse key material that the organization has concluded is compromised. Changing an alias, rotating a keystore password, or moving it into an HSM does not erase stolen copies. A new key must be generated from a trusted source and historical impact assessed.
 
-## 15. Những sai lầm phổ biến
+## 15. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách phòng ngừa |
+| Mistake | Why it is wrong | Prevention |
 | --- | --- | --- |
-| Gộp **CREATED** và **ACTIVE** thành một trạng thái | Cho phép sử dụng trước phê duyệt | Tách trạng thái logic và quyền thực thi |
-| Chỉ lưu cờ `pre_activation=true` trong DB | KMS API vẫn có thể chấp nhận `Sign`/`Encrypt` | Chặn tại provider/IAM và đường sử dụng thật |
-| Dùng giờ server cục bộ không có timezone | Các node kích hoạt khác thời điểm | UTC/Instant, control plane nhất quán |
-| Gắn alias `current` sang v2 trước khi verifier nhận key | Chữ ký mới không xác minh được | Preflight trust distribution và cutover có kiểm soát |
-| Bật KEK mới trước khi code cũ hỗ trợ version | Bản bọc mới không mở được ở một số dịch vụ | Triển khai tương thích trước rồi mới cutover |
-| Dùng pre-activation để cấp quyền `Sign` rộng cho test | Có thể lạm dụng thành signing oracle | Quyền test riêng, hạn chế dữ liệu và audit |
-| Coi KMS `Enabled` là được owner phê duyệt | Không xét mục đích, thời gian, policy | Lifecycle control plane độc lập |
-| Coi KMS `Disabled` luôn đồng nghĩa pre-activation | Có thể chặn cả khả năng kiểm thử hoặc đọc dữ liệu cần thiết | Ánh xạ trạng thái theo semantics của sản phẩm |
-| Bỏ qua backup/DR của private decrypt key | Mất khóa gây mất dữ liệu | Chính sách recovery, kiểm thử restore có kiểm soát |
-| Xóa key v1 ngay sau cutover | Mất khả năng decrypt/verify dữ liệu lịch sử | Inventory phụ thuộc, retirement theo key usage |
-| Chỉ kiểm tra đường thành công, không thử từ chối | Có thể vẫn dùng được pre-activation key | Negative tests với principal ứng dụng/KMS |
-| Cho cùng một admin tạo, phê duyệt và active | Thiếu phân tách nhiệm vụ | Dual control/phê duyệt độc lập khi cần |
-| Sửa state sau khi gọi phép toán sản xuất | Tạo bản mã/chữ ký bằng key chưa active | Fail closed trước mọi thao tác và provider gate |
-| Không giữ audit của thay đổi trạng thái | Khó điều tra ai cho phép sử dụng key | Log có xác thực, retention và review |
-| Xoay key nhưng không cập nhật token, chứng thư, alias | Khách hàng không giải mã/xác minh được | Kế hoạch rollout đầy đủ theo hệ phụ thuộc |
+| Merging **CREATED** and **ACTIVE** into one state | Permits usage before approval | Separate logical state from execution permissions |
+| Only storing `pre_activation=true` in a DB | KMS API can still accept `Sign`/`Encrypt` | Block at provider/IAM and actual execution paths |
+| Using local server time without timezone | Nodes activate at different moments | UTC/`Instant`, consistent control plane |
+| Pointing alias `current` to v2 before verifiers receive the key | New signatures cannot be verified | Preflight trust distribution and controlled cutover |
+| Enabling new KEK before old code supports the version | Newly wrapped keys cannot be opened by some services | Deploy compatible readers first, then cut over |
+| Using pre-activation to grant broad `Sign` rights for testing | Can be abused as a signing oracle | Dedicated test permissions, restricted data, and auditing |
+| Treating KMS `Enabled` as owner-approved | Ignores purpose, timing, and policy | Independent lifecycle control plane |
+| Treating KMS `Disabled` as always equivalent to pre-activation | May block testing or required data reads | Map states according to product semantics |
+| Skipping backup/DR for private decrypt keys | Key loss causes data loss | Recovery policy, controlled restore tests |
+| Deleting key v1 immediately after cutover | Loses ability to decrypt/verify historical data | Dependency inventory, retirement per key usage |
+| Testing only the happy path, not denial paths | Pre-activation key may still be usable | Negative tests with application/KMS principals |
+| Letting the same admin create, approve, and activate | Lacks separation of duties | Dual control/independent approval when required |
+| Updating state after calling production crypto operations | Creates ciphertexts/signatures with an inactive key | Fail closed before every operation and at provider gates |
+| Not keeping audit records of state changes | Hard to investigate who authorized key usage | Authenticated logs, retention, and review |
+| Rotating keys without updating tokens, certificates, aliases | Clients cannot decrypt/verify | Complete rollout plan covering dependent systems |
 
-## 16. Checklist cho đội phát triển và vận hành
+## 16. Checklist for development and operations teams
 
-Trước khi chuyển một khóa từ **PRE_ACTIVATION** sang **ACTIVE**, hãy kiểm tra:
+Before transitioning a key from **PRE_ACTIVATION** to **ACTIVE**, verify:
 
-1. **Key identity:** Key ID/version, owner, custodian, môi trường và mục đích đã được xác nhận?
-2. **Vật liệu khóa:** Được sinh/nhập đúng nguồn entropy, thuật toán, độ dài và curve; không có bằng chứng rò rỉ hoặc cấu hình sai?
-3. **Nơi lưu trữ:** Key nằm trong KMS/HSM/keystore phù hợp, có chính sách export/backup và kiểm soát truy cập?
-4. **Key usage:** Đã giới hạn rõ operation (`Encrypt`, `Sign`, `DeriveKey`, `Wrap`…) và bên được sử dụng? Có tách ký, giải mã, ECDH, HMAC theo chính sách?
-5. **Chặn trước kích hoạt:** Đã thử từ chối lời gọi production qua **API KMS/HSM thực tế**, không chỉ qua database cờ trạng thái?
-6. **Phê duyệt:** Có approval evidence, phân tách nhiệm vụ, người có quyền hoãn/hủy và cơ chế xử lý khẩn cấp?
-7. **Thời gian:** Activation window/cryptoperiod được lưu UTC và áp dụng nhất quán ở control plane?
-8. **Chứng thư/public key:** Với signing hoặc ECDH key, bên nhận đã được phân phối và xác minh đúng key/cert/curve chưa?
-9. **Khả năng tương thích:** Các client và service biết cách tìm key version mới, có fallback/rollback hợp lệ mà không dùng khóa chưa active?
-10. **KMS/HSM:** Semantics `Enabled`, `Disabled`, pending import/replication/deletion đã được hiểu và ánh xạ đúng?
-11. **Đối xứng và nonce:** Với DEK AES-GCM, quy tắc tạo nonce không lặp và giới hạn dùng khóa có được kiểm soát?
-12. **Envelope encryption:** Với KEK mới, luồng wrap/unwrap/rewrap, metadata bản bọc và bản mã cũ có được kiểm thử?
-13. **Dữ liệu/chữ ký cũ:** Khi v2 active và v1 ngừng dùng cho nghiệp vụ mới, còn đủ quyền để verify/decrypt lịch sử theo policy?
-14. **Kiểm toán:** Có log `CREATE`, `APPROVE`, `ACTIVATE`, `POLICY_CHANGE`, `USE`, `SUSPEND`, `DESTROY` mà không lộ secret?
-15. **Sự cố:** Nếu key bị nghi compromise ngay trong pre-activation, có runbook cô lập, thay key và thông báo đối tác?
-16. **Hậu kiểm:** Sau cutover, đã quan sát key version đang sử dụng, các lỗi từ chối, latency và tác động lên ứng dụng/bên nhận?
+1. **Key identity:** Are key ID/version, owner, custodian, environment, and purpose confirmed?
+2. **Key material:** Was it generated/imported with proper entropy source, algorithm, length, and curve; with no evidence of leakage or misconfiguration?
+3. **Storage location:** Does the key reside in an appropriate KMS/HSM/keystore with export/backup policies and access controls?
+4. **Key usage:** Are allowed operations (`Encrypt`, `Sign`, `DeriveKey`, `Wrap`…) and authorized consumers clearly restricted? Are signing, decryption, ECDH, and HMAC separated per policy?
+5. **Pre-activation blocking:** Have production calls been tested and rejected through the **actual KMS/HSM API**, not only via a database state flag?
+6. **Approvals:** Is there approval evidence, separation of duties, authority to postpone/cancel, and an emergency procedure?
+7. **Timing:** Are activation windows/cryptoperiods stored in UTC and enforced consistently by the control plane?
+8. **Certificate/public key:** For signing or ECDH keys, have recipients received and verified the right key/cert/curve?
+9. **Compatibility:** Do clients and services know how to look up the new key version, with valid fallback/rollback without using inactive keys?
+10. **KMS/HSM:** Are the semantics of `Enabled`, `Disabled`, pending import/replication/deletion understood and mapped accurately?
+11. **Symmetric keys and nonces:** For AES-GCM DEKs, are non-repeating nonce generation rules and key usage limits controlled?
+12. **Envelope encryption:** For new KEKs, have wrap/unwrap/rewrap flows, wrapped-key metadata, and old ciphertexts been tested?
+13. **Old data/signatures:** When v2 is active and v1 stops serving new business operations, do sufficient permissions remain to verify/decrypt history per policy?
+14. **Auditing:** Are `CREATE`, `APPROVE`, `ACTIVATE`, `POLICY_CHANGE`, `USE`, `SUSPEND`, and `DESTROY` logged without exposing secrets?
+15. **Incidents:** If the key is suspected compromised during pre-activation, is there a runbook to isolate, replace the key, and notify partners?
+16. **Post-check:** After cutover, have active key versions in use, denial errors, latency, and impact on applications/recipients been observed?
 
-### Ghi nhớ
+### Key takeaway
 
-**Pre-activation state** là trạng thái **khóa đã được tạo hoặc thiết lập nhưng chưa được phép dùng cho mục đích mật mã nghiệp vụ**. Nó tách **việc chuẩn bị khóa** khỏi **quyết định kích hoạt** để bảo đảm thuật toán, nguồn entropy, key usage, KMS/HSM policy, phân quyền, chứng thư, khả năng phục hồi, lịch rotation và audit đều sẵn sàng. Khi triển khai, **đừng nhầm lifecycle state logic với trạng thái resource của KMS**: khóa có thể đang `Enabled` nhưng vẫn phải bị chặn dùng trong production cho đến khi được phê duyệt, và ngược lại `Disabled` không phải biểu diễn chuẩn của mọi pre-activation. Kiểm soát quan trọng nhất là **fail closed ngay tại nơi thực thi phép toán**, kết hợp phê duyệt độc lập và kiểm tra thời gian/phiên bản. Từ đây, vòng đời khóa mới có thể tiếp tục an toàn sang **Active**, rồi **Suspended/Deactivated**, ứng cứu **Compromised** và cuối cùng **Destroyed** theo chính sách, mà không làm mất khả năng bảo vệ hoặc khôi phục dữ liệu cần giữ.
+**Pre-activation state** is the state where **a key has been generated or established but is not yet permitted for operational cryptographic use**. It separates **key preparation** from the **activation decision** to ensure algorithm, entropy provenance, key usage, KMS/HSM policies, permissions, certificates, recoverability, rotation schedules, and auditing are all ready. During implementation, **do not confuse logical lifecycle states with KMS resource states**: a key may be `Enabled` yet still must be blocked from production use until approved, and conversely `Disabled` is not the universal representation of every pre-activation. The most critical control is **failing closed directly at the operation execution point**, combined with independent approval and time/version checks. From here, the key lifecycle can proceed safely to **Active**, then **Suspended/Deactivated**, respond to **Compromised**, and finally reach **Destroyed** per policy, without losing the ability to protect or recover data that must be retained.

@@ -1,115 +1,115 @@
-# API key audit — Kiểm toán vòng đời và hoạt động sử dụng API key
+# API key audit — Auditing the API key lifecycle and usage activity
 
-> **Chương:** API key  
-> **Chủ đề:** API key audit  
-> **Phạm vi:** Security Authentication Fundamentals — quản lý, xác minh, theo dõi, thu hồi API key; liên kết danh tính máy/dịch vụ, kiểm soát quyền và phát hiện lạm dụng đăng nhập bằng credential dạng bearer.
+> **Chapter:** API key  
+> **Topic:** API key audit  
+> **Scope:** Security Authentication Fundamentals — managing, verifying, tracking, and revoking API keys; binding machine/service identities, enforcing permissions, and detecting login abuse with bearer credentials.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích API key đại diện cho chủ thể nào và phân biệt xác thực API key với phân quyền request.
-2. Thiết kế vòng đời API key gồm tạo, cấp phát, lưu giữ, sử dụng, luân chuyển, thu hồi và hết hạn.
-3. Xác định sự kiện cần ghi nhận khi cấp key, thay đổi quyền, xác minh key, sử dụng API và thu hồi.
-4. Thiết kế audit log có thể truy nguyên nhưng không làm lộ key hoặc dữ liệu nhạy cảm.
-5. Phát hiện các mẫu sử dụng bất thường như key bị chia sẻ, lộ lọt, dùng sai scope, credential stuffing hoặc truy cập sau khi revoke.
-6. Xây dựng quy trình điều tra, xoay vòng và thu hồi key mà vẫn duy trì khả năng vận hành của tích hợp hợp lệ.
+1. Explain which principal an API key represents and distinguish API key authentication from request authorization.
+2. Design an API key lifecycle covering creation, issuance, storage, usage, rotation, revocation, and expiration.
+3. Identify events to record during key issuance, permission changes, key verification, API usage, and revocation.
+4. Design traceable audit logs without leaking keys or sensitive data.
+5. Detect anomalous usage patterns such as shared keys, leaks, scope misuse, credential stuffing, or post-revocation access.
+6. Build workflows for investigation, rotation, and key revocation while maintaining operational continuity for legitimate integrations.
 
-## 1. API key là gì và vì sao cần audit?
+## 1. What is an API key and why audit it?
 
-**API key** là một credential được cấp cho client, ứng dụng hoặc workload để chứng minh quyền kiểm soát một giá trị bí mật khi gọi API. Máy chủ xác minh key và ánh xạ nó tới một principal, integration hoặc service account. Sau đó hệ thống áp dụng chính sách phân quyền tương ứng.
+An **API key** is a credential issued to a client, application, or workload to prove control of a secret value when calling an API. The server verifies the key and maps it to a principal, integration, or service account. The system then applies the corresponding authorization policy.
 
-API key thường được dùng trong:
+API keys are commonly used in:
 
-- Backend service gọi một API của nền tảng khác;
-- Script tự động hóa hoặc tác vụ định kỳ;
-- Tích hợp đối tác, webhook và hệ thống dữ liệu;
-- Công cụ quản trị hoặc ứng dụng nội bộ;
-- Một số API công khai cần định danh client và áp quota.
+- Backend services calling another platform's API;
+- Automation scripts or scheduled tasks;
+- Partner integrations, webhooks, and data systems;
+- Administrative tools or internal applications;
+- Certain public APIs needing client identification and quota enforcement.
 
-Phần lớn API key hoạt động như **bearer credential**: ai có được giá trị bí mật và gửi đúng cách có thể sử dụng key, trừ khi hệ thống bổ sung cơ chế ràng buộc khác. Vì vậy, key bị lộ có thể cho phép attacker mạo danh integration được cấp key.
+Most API keys operate as **bearer credentials**: anyone who obtains the secret value and sends it properly can use the key, unless the system adds other binding mechanisms. Consequently, a leaked key can allow an attacker to impersonate the integration to which the key was issued.
 
-**API key audit** là hoạt động ghi nhận và phân tích vòng đời cũng như cách sử dụng key để trả lời:
+**API key auditing** is the activity of recording and analyzing the lifecycle and usage of keys to answer:
 
-1. Ai hoặc hệ thống nào đã yêu cầu tạo key?
-2. Key thuộc principal, tenant, ứng dụng và môi trường nào?
-3. Key được cấp những quyền gì, thời hạn nào và ai phê duyệt?
-4. Khi nào key được sử dụng, từ đâu, gọi API nào và kết quả ra sao?
-5. Có dấu hiệu key bị chia sẻ, lộ lọt, dùng sai mục đích hoặc vượt quyền không?
-6. Key đã được rotate/revoke chưa; các hệ thống phụ thuộc đã ngừng chấp nhận key cũ chưa?
+1. Who or which system requested the key's creation?
+2. Which principal, tenant, application, and environment does the key belong to?
+3. Which permissions and lifetime were granted, and who approved them?
+4. When was the key used, from where, which APIs were called, and with what outcome?
+5. Are there signs of key sharing, leakage, misuse, or privilege escalation?
+6. Has the key been rotated/revoked; have dependent systems stopped accepting the old key?
 
-Audit tốt giúp điều tra sự cố, kiểm soát quyền tối thiểu, đáp ứng yêu cầu quản trị và phát hiện tích hợp không còn cần thiết. Nó không tự ngăn mọi cuộc tấn công; cần kết hợp xác minh, authorization, rate limit, quản lý secret và giám sát.
+Good auditing aids incident investigation, enforces least privilege, satisfies governance requirements, and surfaces integrations that are no longer needed. It does not stop every attack on its own; it must be combined with verification, authorization, rate limiting, secret management, and monitoring.
 
-## 2. API key xác thực điều gì?
+## 2. What does an API key authenticate?
 
-Khi một request chứa API key hợp lệ, máy chủ có thể kết luận rằng request trình bày credential đã được cấp cho một principal hoặc integration. Điều này **không tự chứng minh**:
+When a request contains a valid API key, the server can conclude the request presented a credential issued to a principal or integration. This **does not automatically prove**:
 
-- Người thật nào đang thao tác phía sau integration;
-- Máy gửi request là thiết bị được quản lý;
-- Request chỉ được dùng cho mục đích ban đầu;
-- Chủ thể có quyền trên mọi endpoint hoặc mọi tenant;
-- Key chưa bị sao chép sang một máy khác;
-- Request là hợp lệ về nghiệp vụ hoặc do người dùng cuối chấp thuận.
+- Which real human is operating behind the integration;
+- That the sending machine is a managed device;
+- That the request is used solely for its original purpose;
+- That the principal has permissions on every endpoint or every tenant;
+- That the key has not been copied to another machine;
+- That the request is valid business-wise or approved by the end user.
 
-### Phân biệt authentication và authorization
+### Distinguishing authentication and authorization
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Identification** | Request đang khai báo principal nào? | Key ID ánh xạ tới integration đồng bộ kho |
-| **Authentication** | Request có trình bày đúng credential của principal đó không? | Máy chủ xác minh secret của API key |
-| **Authorization** | Principal có quyền gọi endpoint và thao tác này không? | Chỉ được đọc đơn hàng của tenant được cấp |
-| **Accounting/audit** | Request đã làm gì, lúc nào và kết quả ra sao? | Ghi sự kiện đọc dữ liệu đơn hàng, status và request ID |
+| **Identification** | Which principal is the request claiming? | Key ID maps to inventory-sync integration |
+| **Authentication** | Does the request present the right credential for that principal? | Server verifies the API key's secret |
+| **Authorization** | Does the principal have permission to call this endpoint and operation? | Allowed only to read orders of the granted tenant |
+| **Accounting/audit** | What did the request do, when, and with what result? | Log order-data read event, status, and request ID |
 
-Một key hợp lệ nhưng gọi endpoint hoàn tiền ngoài scope phải bị từ chối. **Không dùng việc xác thực key thành công làm quyết định phân quyền duy nhất.**
+A valid key calling a refund endpoint outside its scope must be rejected. **Never use successful key authentication as the sole authorization decision.**
 
-### API key khác access token thế nào?
+### How do API keys differ from access tokens?
 
-| Thuộc tính | API key | OAuth access token |
+| Attribute | API key | OAuth access token |
 | --- | --- | --- |
-| Vai trò thường gặp | Định danh client/integration hoặc service | Cấp quyền truy cập resource server theo grant/scope |
-| Định dạng | Thường là chuỗi opaque có secret ngẫu nhiên | Có thể opaque hoặc JWT |
-| Vòng đời | Có thể dài hạn cho đến khi hết hạn/rotate/revoke | Thường ngắn hạn; có thể được cấp lại bằng refresh token |
-| Thu hồi | Thường tra cứu trạng thái key phía server | Tùy opaque introspection, JWT TTL, denylist hoặc cơ chế khác |
-| Danh tính người dùng cuối | Không tự mang danh tính end-user | Có thể đại diện user hoặc client tùy grant |
+| Common role | Identifies a client/integration or service | Grants access to a resource server per grant/scope |
+| Format | Typically an opaque string with a random secret | Can be opaque or JWT |
+| Lifecycle | Can be long-lived until expiration/rotation/revocation | Typically short-lived; can be reissued via refresh token |
+| Revocation | Typically server-side key status lookup | Depends on opaque introspection, JWT TTL, denylist, or other mechanisms |
+| End-user identity | Does not inherently carry end-user identity | Can represent user or client depending on grant |
 
-Không nên gọi mọi chuỗi trong header Authorization là API key. Phải hiểu credential được phát hành theo mô hình nào để audit đúng chủ thể và quyền.
+Do not call every string in an `Authorization` header an API key. Understand which model issued the credential to audit the right principal and permissions.
 
-## 3. Vòng đời API key cần kiểm toán
+## 3. API key lifecycle to audit
 
-Một key nên có trạng thái và chủ sở hữu rõ ràng. Ví dụ vòng đời:
+A key should have an explicit status and owner. Lifecycle example:
 
 `````````mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: Yêu cầu tạo key
-    REQUESTED --> PENDING_APPROVAL: Kiểm tra mục đích và quyền
-    PENDING_APPROVAL --> ACTIVE: Phê duyệt và phát hành
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    ACTIVE --> ROTATING: Bắt đầu thay key
-    ROTATING --> ACTIVE: Key mới hoạt động, key cũ còn grace period
-    ROTATING --> REVOKED: Thu hồi key cũ
-    ACTIVE --> EXPIRED: Hết hạn
-    ACTIVE --> REVOKED: Thu hồi khẩn cấp hoặc không còn cần
+    [*] --> REQUESTED: Request key creation
+    REQUESTED --> PENDING_APPROVAL: Review purpose and permissions
+    PENDING_APPROVAL --> ACTIVE: Approve and issue
+    PENDING_APPROVAL --> REJECTED: Reject
+    ACTIVE --> ROTATING: Begin key replacement
+    ROTATING --> ACTIVE: New key active, old key in grace period
+    ROTATING --> REVOKED: Revoke old key
+    ACTIVE --> EXPIRED: Expired
+    ACTIVE --> REVOKED: Emergency revocation or no longer needed
     EXPIRED --> [*]
     REVOKED --> [*]
     REJECTED --> [*]
 `````````
 
-Sơ đồ là mô hình minh họa; hệ thống có thể dùng các trạng thái khác. Cần định nghĩa chính xác trạng thái nào được xác minh và trạng thái nào không được chấp nhận.
+This diagram is an illustrative model; systems may use different states. Precisely define which states are verified and which must not be accepted.
 
-| Giai đoạn | Sự kiện cần audit | Câu hỏi kiểm soát |
+| Stage | Events to Audit | Control Questions |
 | --- | --- | --- |
-| Request | Người yêu cầu, principal, mục đích, owner, tenant | Có nhu cầu nghiệp vụ và chủ sở hữu chịu trách nhiệm không? |
-| Approval | Người duyệt, thời điểm, policy/version, lý do | Người duyệt có quyền? Có cần tách nhiệm vụ? |
-| Issuance | Key ID, prefix, scope, expiry, môi trường | Secret được hiển thị một lần và truyền an toàn chưa? |
-| Activation | Thời điểm key bắt đầu có hiệu lực | Key có được kích hoạt sau kiểm tra đúng không? |
-| Usage | Request, endpoint, principal, kết quả, nguồn | Có đúng scope và hành vi dự kiến không? |
-| Rotation | Key mới/cũ, overlap, owner, thời hạn | Các consumer đã chuyển sang key mới chưa? |
-| Revocation | Ai thu hồi, lý do, thời điểm, propagation | API nào còn chấp nhận key cũ? |
-| Expiration | Hết hạn, lần sử dụng cuối, owner | Có key cũ không còn dùng nhưng chưa thu hồi không? |
+| Request | Requester, principal, purpose, owner, tenant | Is there a business need and accountable owner? |
+| Approval | Approver, timestamp, policy/version, reason | Is the approver authorized? Is separation of duties needed? |
+| Issuance | Key ID, prefix, scope, expiry, environment | Was the secret displayed once and transmitted securely? |
+| Activation | Timestamp when key becomes effective | Was the key activated after proper checks? |
+| Usage | Request, endpoint, principal, outcome, source | Does it match expected scope and behavior? |
+| Rotation | New/old key IDs, overlap start/end, actor, reason | Have consumers switched to the new key? |
+| Revocation | Who revoked, reason, timestamp, propagation | Which APIs still accept the old key? |
+| Expiration | Expiration, last-used reference, owner | Are there stale unused keys not yet revoked? |
 
-### Mỗi key cần có chủ sở hữu
+### Every key needs an owner
 
-Không nên phát key mà không biết ai chịu trách nhiệm. Một record metadata có thể gồm:
+Do not issue keys without knowing who is accountable. A metadata record can include:
 
 `````````yaml
 api_key:
@@ -126,136 +126,136 @@ api_key:
   last_used_at: null
 `````````
 
-Đây là metadata minh họa, không phải định dạng chuẩn. **Không lưu giá trị secret thô trong record này.** Key ID là định danh công khai/không bí mật để tra cứu và audit; nó không phải credential.
+This is illustrative metadata, not a standard format. **Do not store raw secret values in this record.** Key ID is a public/non-secret identifier for lookup and auditing; it is not a credential.
 
-## 4. Phát hành và lưu API key an toàn
+## 4. Issuing and storing API keys safely
 
-### Sinh key
+### Key generation
 
-Key cần được tạo bằng **cryptographically secure random number generator (CSPRNG)** với entropy đủ lớn. Tránh dùng timestamp, số thứ tự, email, tenant ID hoặc chuỗi có thể đoán làm secret.
+Keys must be created using a **cryptographically secure random number generator (CSPRNG)** with sufficiently high entropy. Avoid timestamps, sequence numbers, emails, tenant IDs, or predictable strings as secrets.
 
-Một định dạng thực tế có thể tách:
+A practical format can separate:
 
-- **Prefix/key ID:** hỗ trợ tra cứu nhanh và nhận diện môi trường, không phải bí mật;
-- **Secret:** phần ngẫu nhiên có entropy cao, chỉ hiển thị cho người tạo tại thời điểm cấp;
+- **Prefix/key ID:** aids fast lookup and environment identification, not a secret;
+- **Secret:** high-entropy random portion, displayed to the creator only at issuance;
 - **Metadata:** owner, tenant, scope, expiry, status, creation/approval reference.
 
-Ví dụ định dạng minh họa:
+Illustrative format example:
 
 `````````
 ak_prod_<public-key-id>_<random-secret>
 `````````
 
-Không dùng đúng chuỗi ví dụ này làm key thực tế. Prefix giúp phân biệt môi trường hoặc loại key và có thể hỗ trợ tìm kiếm khi key bị lộ; không nên nhúng dữ liệu cá nhân hay quyền hạn nhạy cảm vào prefix.
+Do not use this exact example string as a real key. Prefixes help distinguish environments or key types and can aid searching when a key leaks; do not embed personal data or sensitive permissions in the prefix.
 
-### Lưu verifier thay vì lưu secret rõ
+### Store verifiers instead of plaintext secrets
 
-Thông thường server chỉ cần kiểm tra key được gửi có khớp với credential đã cấp. Có thể lưu:
+Normally the server only needs to check whether the submitted key matches an issued credential. It can store:
 
-- Key ID/prefix để tìm record;
-- Hash hoặc HMAC verifier của secret;
-- Metadata và trạng thái key;
-- Thông tin phiên bản thuật toán/pepper để hỗ trợ rotation.
+- Key ID/prefix to locate the record;
+- Hash or HMAC verifier of the secret;
+- Key metadata and status;
+- Algorithm/pepper version information to support rotation.
 
-API key được tạo với entropy cao khác mật khẩu người dùng. Hash mật mã phù hợp có thể dùng để lưu verifier; HMAC với pepper được giữ trong KMS/secret store là một lớp bảo vệ bổ sung khi database bị lộ. Lựa chọn cụ thể phụ thuộc định dạng, entropy và threat model.
+API keys generated with high entropy differ from user passwords. An appropriate cryptographic hash can be used to store verifiers; HMAC with a pepper kept in a KMS/secret store provides an additional protective layer if the database is breached. The specific choice depends on format, entropy, and threat model.
 
-**Không lưu key plaintext để tiện hiển thị lại.** Nếu người dùng mất secret, quy trình đúng thường là tạo key mới và thu hồi key cũ.
+**Never store plaintext keys just for the convenience of redisplaying them.** If a user loses the secret, the proper workflow is usually creating a new key and revoking the old key.
 
-### Truyền và sử dụng
+### Transmission and usage
 
-- Dùng HTTPS/TLS.
-- Gửi qua header được quy định rõ, chẳng hạn Authorization hoặc header API key chuyên biệt.
-- Không truyền secret trong query string, URL, browser history hoặc referrer.
-- Không đặt key trong source code, repository, image/container layer hoặc file cấu hình công khai.
-- Dùng secret manager, vault hoặc cơ chế cấp secret runtime phù hợp.
-- Hạn chế quyền đọc secret và tránh đưa key vào log, tracing, crash dump hay thông báo hỗ trợ.
+- Use HTTPS/TLS.
+- Send via a clearly specified header, such as `Authorization` or a dedicated API key header.
+- Never transmit secrets in query strings, URLs, browser history, or referrers.
+- Never place keys in source code, repositories, image/container layers, or public config files.
+- Use a secret manager, vault, or appropriate runtime secret injection mechanism.
+- Restrict secret read permissions and keep keys out of logs, tracing, crash dumps, or support messages.
 
-## 5. Audit log: cần ghi những gì?
+## 5. Audit logs: what needs to be recorded?
 
-Audit nên phân thành **sự kiện quản trị vòng đời** và **sự kiện sử dụng trong runtime**.
+Audits should be split into **lifecycle management events** and **runtime usage events**.
 
-### Sự kiện vòng đời
+### Lifecycle events
 
-| Event | Trường dữ liệu gợi ý |
+| Event | Suggested Data Fields |
 | --- | --- |
-| api_key.requested | Request ID, actor, owner, tenant, purpose, requested scopes |
-| api_key.approved | Approver, approval policy, reason code, timestamp |
-| api_key.issued | Key ID, prefix, owner, scopes, expiry, environment |
-| api_key.updated | Key ID, trường metadata thay đổi, before/after an toàn |
-| api_key.rotated | Old/new key ID, overlap start/end, actor, reason |
-| api_key.revoked | Key ID, actor, reason, timestamp, incident/change reference |
-| api_key.expired | Key ID, expiry, owner, last-used reference |
-| api_key.reenabled | Nếu hệ thống cho phép, actor, approval và lý do |
+| `api_key.requested` | Request ID, actor, owner, tenant, purpose, requested scopes |
+| `api_key.approved` | Approver, approval policy, reason code, timestamp |
+| `api_key.issued` | Key ID, prefix, owner, scopes, expiry, environment |
+| `api_key.updated` | Key ID, changed metadata fields, safe before/after |
+| `api_key.rotated` | Old/new key IDs, overlap start/end, actor, reason |
+| `api_key.revoked` | Key ID, actor, reason, timestamp, incident/change reference |
+| `api_key.expired` | Key ID, expiry, owner, last-used reference |
+| `api_key.reenabled` | If permitted by the system, actor, approval, and reason |
 
-### Sự kiện sử dụng
+### Usage events
 
-| Event/field | Mục đích |
+| Event/field | Purpose |
 | --- | --- |
-| event_id, occurred_at | Định danh sự kiện và thời điểm server ghi nhận |
-| request_id, trace_id | Nối log gateway, application và downstream |
-| key_id | Xác định key đã được sử dụng mà không lưu secret |
-| principal_id, owner_id, tenant_id | Biết key đại diện cho chủ thể và phạm vi nào |
-| auth_result, reason_code | Thành công, key không hợp lệ, revoked, expired hoặc bị rate limit |
-| method, route, operation | Endpoint và thao tác đã gọi |
-| http_status, latency_ms | Kết quả và đặc tính vận hành |
-| source_ip, user_agent | Tín hiệu điều tra; phải tuân thủ chính sách dữ liệu |
-| scope_decision | Scope nào được yêu cầu, cho phép hoặc từ chối |
-| environment, service_name | Phân biệt production/staging và dịch vụ tiếp nhận |
-| bytes_in, bytes_out | Hỗ trợ phát hiện bất thường lưu lượng khi phù hợp |
-| rate_limit_decision | Theo dõi abuse và throttling |
+| `event_id`, `occurred_at` | Event identifier and server-recorded timestamp |
+| `request_id`, `trace_id` | Link gateway, application, and downstream logs |
+| `key_id` | Identify which key was used without storing the secret |
+| `principal_id`, `owner_id`, `tenant_id` | Know which principal and scope the key represents |
+| `auth_result`, `reason_code` | Success, invalid key, revoked, expired, or rate-limited |
+| `method`, `route`, `operation` | Called endpoint and operation |
+| `http_status`, `latency_ms` | Outcome and operational characteristics |
+| `source_ip`, `user_agent` | Investigative signals; must comply with data policies |
+| `scope_decision` | Which scopes were requested, allowed, or denied |
+| `environment`, `service_name` | Distinguish production/staging and receiving service |
+| `bytes_in`, `bytes_out` | Assist traffic-anomaly detection when appropriate |
+| `rate_limit_decision` | Track abuse and throttling |
 
-### Những dữ liệu tuyệt đối không ghi vào audit thông thường
+### Data that must never be written to routine audit logs
 
-- Secret API key đầy đủ;
-- Authorization header nguyên vẹn;
-- Password, OTP, TOTP seed, private key hoặc refresh token;
-- Query/body có chứa secret hoặc dữ liệu cá nhân không cần thiết;
-- Giá trị credential được che một phần nhưng vẫn đủ để tái tạo secret.
+- Full API key secrets;
+- Raw `Authorization` headers;
+- Passwords, OTPs, TOTP seeds, private keys, or refresh tokens;
+- Queries/bodies containing secrets or unnecessary personal data;
+- Partially masked credential values that still allow reconstructing the secret.
 
-Nếu cần điều tra một key cụ thể, dùng **key ID** hoặc một fingerprint an toàn đã được thiết kế trước. Không ghi lại secret chỉ để tiện tìm kiếm.
+To investigate a specific key, use the **key ID** or a pre-designed safe fingerprint. Never log secrets simply for search convenience.
 
-## 6. Thiết kế audit log có thể tin cậy
+## 6. Designing trustworthy audit logs
 
-Audit log chỉ có ích khi dữ liệu đầy đủ, có nguồn tin và khó bị sửa/xóa trái phép.
+Audit logs are only useful when data is complete, from trusted sources, and hard to tamper with or delete without authorization.
 
-### Nguyên tắc
+### Principles
 
-1. **Server-side generation:** event về xác thực và quyết định quyền phải do gateway/verifier/resource server đáng tin phát ra, không lấy kết quả do client tự khai.
-2. **Append-oriented:** ưu tiên thêm sự kiện mới; không sửa âm thầm lịch sử khi owner, scope hoặc trạng thái thay đổi.
-3. **Integrity:** kiểm soát quyền ghi/xóa, lưu bản sao độc lập hoặc cơ chế chống sửa đổi phù hợp.
-4. **Time integrity:** đồng bộ thời gian, lưu timestamp phía server và xử lý độ trễ event.
-5. **Correlation:** nối các event qua request ID, trace ID, change ID và key ID.
-6. **Access control:** tách quyền đọc audit, quản trị key và xóa dữ liệu theo retention.
-7. **Retention:** giữ dữ liệu theo mục đích, yêu cầu pháp lý và chính sách; xóa/ẩn danh đúng thời hạn.
-8. **Data minimization:** chỉ ghi IP, user agent, payload metadata hoặc định danh người dùng khi thực sự cần và được phép.
+1. **Server-side generation:** authentication and authorization decision events must be emitted by trusted gateways/verifiers/resource servers, never taken from client-supplied claims.
+2. **Append-oriented:** prefer appending new events; never silently alter history when owners, scopes, or statuses change.
+3. **Integrity:** restrict write/delete permissions, keep independent copies, or apply appropriate tamper-resistance controls.
+4. **Time integrity:** synchronize clocks, record server-side timestamps, and handle event delays.
+5. **Correlation:** link events via request ID, trace ID, change ID, and key ID.
+6. **Access control:** separate permissions for reading audits, managing keys, and deleting data per retention.
+7. **Retention:** retain data per security, contractual, and legal policies; delete/anonymize on schedule.
+8. **Data minimization:** record IPs, user agents, payload metadata, or user identifiers only when genuinely needed and permitted.
 
-### Phân biệt audit trail với application log
+### Distinguishing audit trails from application logs
 
-| Application log | Audit trail |
+| Application Log | Audit Trail |
 | --- | --- |
-| Hỗ trợ debug và vận hành | Hỗ trợ truy nguyên hành động và trách nhiệm |
-| Có thể có mức chi tiết kỹ thuật cao | Có schema và sự kiện nghiệp vụ ổn định |
-| Thường có retention ngắn hơn | Có retention và kiểm soát toàn vẹn theo chính sách |
-| Có thể sampling ở một số môi trường | Không nên bỏ mất sự kiện bảo mật bắt buộc do sampling |
-| Có thể thay đổi format thường xuyên | Cần versioning schema và khả năng đối chiếu |
+| Supports debugging and operations | Supports action traceability and accountability |
+| May contain high technical detail | Has stable schema and business events |
+| Typically has shorter retention | Has policy-driven retention and integrity controls |
+| May be sampled in some environments | Must not drop mandatory security events due to sampling |
+| Format may change frequently | Needs schema versioning and reconciliation |
 
-Một hệ thống có thể gửi cùng sự kiện tới cả log vận hành và audit store, nhưng hai mục tiêu không giống nhau. Debug log không tự thay thế audit trail.
+A system can send the same event to both operational logs and an audit store, though their goals differ. Debug logs do not automatically replace audit trails.
 
-## 7. Kiểm soát authorization và scope của API key
+## 7. Controlling API key authorization and scope
 
-API key thường đại diện cho client/service account. Vì key có thể tồn tại lâu, **least privilege** rất quan trọng.
+API keys typically represent clients/service accounts. Because keys can be long-lived, **least privilege** is critical.
 
-Một key nên được giới hạn theo:
+A key should be restricted by:
 
-- **Principal/owner:** một integration hoặc service account riêng, tránh dùng key chung cho nhiều ứng dụng.
-- **Tenant:** chỉ dữ liệu của tổ chức được cấp.
-- **Environment:** tách production, staging và development.
-- **Scope/action:** chỉ các thao tác thực sự cần, ví dụ orders.read thay vì quyền quản trị toàn bộ.
-- **Resource:** giới hạn dự án, kho dữ liệu, nhóm endpoint hoặc tài nguyên cụ thể.
-- **Expiry:** thời hạn phù hợp với mục đích và chu kỳ vận hành.
-- **Rate/quota:** giới hạn request, burst, chi phí và mức tiêu thụ.
+- **Principal/owner:** one dedicated integration or service account; avoid sharing keys across multiple applications.
+- **Tenant:** only data of the granted organization.
+- **Environment:** separate production, staging, and development.
+- **Scope/action:** only genuinely needed operations, e.g., `orders.read` instead of full admin privileges.
+- **Resource:** restrict projects, data stores, endpoint groups, or specific resources.
+- **Expiry:** lifetime matching purpose and operational cycle.
+- **Rate/quota:** request, burst, cost, and consumption limits.
 
-### Mẫu authorization
+### Authorization pattern
 
 `````````
 authorizeApiRequest(keyRecord, request):
@@ -269,36 +269,36 @@ authorizeApiRequest(keyRecord, request):
     return ALLOW
 `````````
 
-Đây là pseudocode minh họa. Các giá trị tenantId, action và resource phải được xác định/kiểm tra ở phía server theo dữ liệu đáng tin; không tin client gửi tenant ID rồi tự coi đó là phạm vi được phép.
+This is illustrative pseudocode. `tenantId`, `action`, and `resource` must be determined/verified server-side against trusted data; never trust a client-sent tenant ID as the permitted scope.
 
-**Một key hợp lệ không đồng nghĩa request hợp lệ.** Ví dụ key của dịch vụ báo cáo có scope đọc đơn hàng; nếu gọi endpoint xóa đơn hàng, API phải từ chối và audit quyết định đó.
+**A valid key does not equal a valid request.** For instance, a reporting service key has scope to read orders; if it calls an order-deletion endpoint, the API must deny and audit that decision.
 
-### Key dùng chung làm mất khả năng quy trách nhiệm
+### Shared keys destroy accountability
 
-Nếu năm hệ thống dùng cùng một key, log chỉ cho biết key đó đã gọi API. Rất khó xác định ứng dụng nào bị lộ hoặc hệ thống nào tạo lưu lượng bất thường. Nên cấp **một key riêng cho mỗi integration/workload**, có owner và vòng đời riêng. Nếu API cần biết người dùng cuối đứng sau dịch vụ, hãy dùng cơ chế delegated identity hoặc token on-behalf-of phù hợp; đừng suy ra danh tính end-user từ API key của service.
+If five systems use the same key, logs only show that key called the API. Pinpointing which application leaked or generated anomalous traffic becomes difficult. Issue **a dedicated key per integration/workload**, with its own owner and lifecycle. If the API needs to know the end user behind the service, use delegated identity or an appropriate on-behalf-of token; never infer end-user identity from a service's API key.
 
-## 8. Phát hiện sử dụng API key bất thường
+## 8. Detecting anomalous API key usage
 
-Audit cần được phân tích theo baseline và bối cảnh. Một key có thể hợp lệ về mặt mật mã nhưng đang bị dùng sai.
+Audits must be analyzed against baselines and context. A key may be cryptographically valid yet misused.
 
-### Dấu hiệu đáng chú ý
+### Notable signals
 
-| Dấu hiệu | Ví dụ | Hành động điều tra |
+| Signal | Example | Investigative Action |
 | --- | --- | --- |
-| **Nguồn mới/bất thường** | Key vốn chỉ dùng từ hạ tầng cố định đột nhiên xuất hiện từ quốc gia hoặc ASN khác | Kiểm tra owner, deployment và khả năng key bị lộ |
-| **Thay đổi khung giờ** | Job chỉ chạy ban đêm bắt đầu gửi request liên tục ban ngày | Xác minh lịch triển khai hoặc automation trái phép |
-| **Tăng đột biến request** | Lưu lượng tăng gấp nhiều lần baseline | Xem xét loop lỗi, scraping hoặc abuse |
-| **Endpoint mới** | Key chỉ đọc dữ liệu bắt đầu gọi endpoint export/xóa | Kiểm tra scope, thay đổi ứng dụng và privilege escalation |
-| **Tăng tỷ lệ lỗi** | Nhiều lần thử key sai hoặc 401/403 | Credential stuffing, key cũ, cấu hình sai hoặc replay |
-| **Nhiều IP đồng thời** | Cùng key xuất hiện từ nhiều mạng không liên quan | Có thể bị chia sẻ hoặc lộ secret |
-| **Sử dụng sau revoke** | Request tiếp tục mang key đã thu hồi | Kiểm tra propagation, cache và consumer chưa rotate |
-| **Key không hoạt động lâu** | Key nhiều tháng không có request nhưng vẫn active | Xác nhận owner và thu hồi key dư thừa |
-| **Truy cập dữ liệu bất thường** | Response size lớn, export nhiều tenant | Kiểm tra data exfiltration và authorization |
-| **Tạo key hàng loạt** | Một actor tạo nhiều key hoặc scope rộng bất thường | Kiểm tra quyền admin, automation và approval |
+| **New/unusual source** | Key normally used from fixed infrastructure suddenly appears from another country or ASN | Check owner, deployment, and possible key leak |
+| **Time-window shift** | Nightly-only job starts sending continuous requests during the day | Verify deployment schedule or unauthorized automation |
+| **Request spike** | Traffic jumps several times above baseline | Check buggy loops, scraping, or abuse |
+| **New endpoints** | Read-only key begins calling export/delete endpoints | Check scopes, app changes, and privilege escalation |
+| **Error-rate surge** | Many invalid key attempts or 401/403 responses | Credential stuffing, stale key, misconfiguration, or replay |
+| **Concurrent disparate IPs** | Same key appears from multiple unrelated networks | Possible key sharing or secret leak |
+| **Post-revocation usage** | Requests continue carrying a revoked key | Check propagation, caches, and unrotated consumers |
+| **Long-inactive key** | Key with no requests for months yet still active | Confirm with owner and revoke redundant key |
+| **Unusual data access** | Large response sizes, cross-tenant exports | Check data exfiltration and authorization |
+| **Bulk key creation** | One actor creates many keys or unusually broad scopes | Check admin privileges, automation, and approvals |
 
-Không có dấu hiệu đơn lẻ nào chứng minh chắc chắn key bị xâm phạm. VPN, cloud deployment, failover hoặc thay đổi nhà cung cấp có thể tạo nguồn IP mới hợp lệ. Kết hợp nhiều tín hiệu, xác minh với owner và đối chiếu change record trước khi kết luận.
+No single signal proves a key is compromised. VPNs, cloud deployments, failovers, or provider changes can produce valid new source IPs. Combine multiple signals, verify with the owner, and cross-check change records before concluding.
 
-### Ví dụ rule phát hiện
+### Example detection rule
 
 `````````
 IF key.status == ACTIVE
@@ -307,57 +307,57 @@ AND request.rate > key.baseline_rate * 5
 THEN alert("API_KEY_USAGE_ANOMALY")
 `````````
 
-Rule này chỉ minh họa. Baseline, ngưỡng và danh sách nguồn cần phù hợp với workload; một ngưỡng cố định có thể tạo nhiều false positive hoặc bỏ lọt tấn công chậm.
+This rule is illustrative only. Baselines, thresholds, and approved source lists must fit the workload; fixed thresholds can cause many false positives or miss slow attacks.
 
-## 9. Rotation và revocation
+## 9. Rotation and revocation
 
-API key dài hạn làm tăng thời gian attacker có thể sử dụng credential sau khi bị lộ. **Rotation** thay key cũ bằng key mới; **revocation** ngừng chấp nhận key.
+Long-lived API keys widen the window an attacker can use a credential after leakage. **Rotation** replaces an old key with a new one; **revocation** stops accepting a key.
 
-### Rotation có overlap
+### Rotation with overlap
 
-Một quy trình rotation có thể:
+A rotation workflow can:
 
-1. Xác minh owner và quyền yêu cầu rotate.
-2. Sinh key mới, lưu verifier và phát secret một lần qua kênh an toàn.
-3. Cấp key mới với scope/tenant/environment tương đương hoặc hẹp hơn theo review.
-4. Cập nhật consumer sang key mới.
-5. Theo dõi request của cả key cũ và mới trong một grace period được giới hạn.
-6. Thu hồi key cũ đúng thời điểm; xác minh gateway/resource server đã ngừng chấp nhận.
-7. Audit kết quả và thông báo hoàn tất cho owner.
+1. Verify owner and permission to request rotation.
+2. Generate a new key, store verifier, and distribute the secret once over a secure channel.
+3. Issue the new key with equal or narrower scope/tenant/environment per review.
+4. Update consumers to the new key.
+5. Monitor requests from both old and new keys during a bounded grace period.
+6. Revoke the old key on schedule; verify gateways/resource servers stop accepting it.
+7. Audit the outcome and notify the owner of completion.
 
-Không để grace period vô thời hạn. Nếu key cũ bị nghi lộ, ưu tiên **revoke khẩn cấp** thay vì giữ overlap để tiện chuyển đổi.
+Never leave grace periods open-ended. If the old key is suspected of leaking, prioritize **emergency revocation** rather than keeping overlap for migration convenience.
 
-### Revoke khẩn cấp khi key bị lộ
+### Emergency revocation when a key leaks
 
-- Đánh dấu key revoked tại nguồn có thẩm quyền.
-- Phân phối trạng thái revoke tới gateway và resource API; xử lý cache/replica.
-- Chặn request mới, dừng job hoặc integration đang dùng key.
-- Xác định thời gian nghi bị lộ và truy vấn audit theo key ID.
-- Kiểm tra các thao tác đã thực hiện, dữ liệu đã đọc/xuất và downstream credentials có thể bị ảnh hưởng.
-- Cấp key mới sau khi xác minh owner, làm sạch môi trường và thu hẹp scope.
-- Lưu incident/change reference và theo dõi việc key cũ còn xuất hiện hay không.
+- Mark the key revoked at the authoritative source.
+- Propagate revocation status to gateways and resource APIs; handle caches/replicas.
+- Block new requests; stop jobs or integrations using the key.
+- Determine the suspected exposure window and query audits by key ID.
+- Audit executed operations, read/exported data, and downstream credentials that may be affected.
+- Issue a new key after verifying the owner, cleaning the environment, and narrowing scopes.
+- Record incident/change references and watch whether the old key still appears.
 
-### Độ trễ thu hồi
+### Revocation latency
 
-Nếu API gateway cache trạng thái key, một key đã revoke có thể còn được chấp nhận trong khoảng thời gian cache tồn tại. Cần đặt SLA rõ, ví dụ “request dùng key đã revoke phải bị từ chối trong tối đa X giây từ khi commit revoke”. X là yêu cầu kiến trúc theo rủi ro, không phải một giá trị chung cho mọi hệ thống.
+If an API gateway caches key status, a revoked key may still be accepted during the cache lifetime. Set a clear SLA, such as “requests using a revoked key must be rejected within at most X seconds of revocation commit.” X is a risk-driven architectural requirement, not a universal constant across all systems.
 
-Với endpoint nhạy cảm, có thể kiểm tra trạng thái key/credential tại nguồn đáng tin hoặc dùng cơ chế invalidation nhanh. Không chỉ dựa vào việc key đã biến mất khỏi UI quản trị.
+For sensitive endpoints, check key/credential status at a trusted source or use fast invalidation. Never rely solely on the key disappearing from the admin UI.
 
-## 10. Điều tra sự cố bằng audit trail
+## 10. Investigating incidents using audit trails
 
-Khi phát hiện key có dấu hiệu bị lộ, điều tra theo trình tự:
+When signs of a key leak emerge, investigate in sequence:
 
-1. **Xác định key:** tra cứu bằng key ID/prefix/fingerprint; không yêu cầu người dùng gửi secret qua chat hoặc ticket.
-2. **Xác định phạm vi:** owner, tenant, environment, scopes, endpoints và hệ thống phụ thuộc.
-3. **Xác định thời gian:** lần sử dụng hợp lệ cuối, thời điểm bất thường đầu tiên, thời điểm phát hiện và thời điểm revoke.
-4. **Tìm hoạt động đáng ngờ:** nguồn mới, burst, endpoint bất thường, lỗi xác thực, response size và hành động ghi/xóa.
-5. **Đối chiếu thay đổi:** deployment, rotation, ticket, approval và thay đổi network.
-6. **Chặn và bảo toàn bằng chứng:** revoke key, thu thập audit liên quan và bảo vệ tính toàn vẹn.
-7. **Đánh giá tác động:** dữ liệu bị đọc/xuất, thay đổi nghiệp vụ, token hoặc credential downstream có thể bị lộ.
-8. **Khôi phục:** cấp key mới với scope tối thiểu, cập nhật consumer và theo dõi hành vi.
-9. **Rút kinh nghiệm:** nguyên nhân gốc, thời gian phát hiện/thu hồi, lỗ hổng logging hoặc quyền quá rộng.
+1. **Identify the key:** look up by key ID/prefix/fingerprint; never ask users to send secrets via chat or tickets.
+2. **Determine scope:** owner, tenant, environment, scopes, endpoints, and dependent systems.
+3. **Determine timeline:** last legitimate use, first anomalous timestamp, detection time, and revocation time.
+4. **Find suspicious activity:** new sources, bursts, unusual endpoints, auth errors, response sizes, and write/delete actions.
+5. **Correlate changes:** deployments, rotations, tickets, approvals, and network changes.
+6. **Contain and preserve evidence:** revoke the key, collect relevant audits, and protect integrity.
+7. **Assess impact:** data read/exported, business modifications, and downstream tokens or credentials potentially exposed.
+8. **Recover:** issue a new key with least-privilege scope, update consumers, and monitor behavior.
+9. **Lessons learned:** root cause, detection/revocation time, logging gaps, or overly broad privileges.
 
-### Ví dụ truy vấn audit
+### Example audit query
 
 `````````sql
 SELECT
@@ -377,163 +377,163 @@ WHERE key_id = :key_id
 ORDER BY occurred_at;
 `````````
 
-Đây là SQL minh họa. Cần giới hạn quyền truy vấn, phân vùng dữ liệu theo thời gian, bảo vệ định danh và không đưa secret vào điều kiện truy vấn.
+This is illustrative SQL. Restrict query permissions, partition data by time, protect identifiers, and never put secrets in query predicates.
 
-### Không thể kết luận từ audit thiếu dữ liệu
+### Inability to conclude from incomplete audits
 
-Nếu gateway chỉ ghi 401/200 mà không ghi key ID, route hoặc request ID, điều tra có thể không xác định được request nào do key cụ thể tạo ra. Ngược lại, nếu ghi toàn bộ Authorization header, log trở thành kho credential thứ hai. Audit schema phải cân bằng **khả năng truy nguyên và bảo vệ secret**.
+If a gateway logs only 401/200 without logging key ID, route, or request ID, investigations may fail to identify which requests came from a specific key. Conversely, logging the entire `Authorization` header turns logs into a secondary credential store. Audit schemas must balance **traceability and secret protection**.
 
-## 11. Multi-tenant và attribution
+## 11. Multi-tenant and attribution
 
-Trong SaaS nhiều tenant, API key phải gắn với phạm vi tenant ở phía server. Những câu hỏi cần kiểm tra:
+In multi-tenant SaaS, API keys must bind to tenant scope server-side. Questions to check:
 
-- Key được tạo trong tenant nào?
-- Principal sở hữu key có được phép gọi resource của tenant khác không?
-- Tenant ID trong request có được so sánh với tenant gắn trong key không?
-- Key có thể được chia sẻ giữa các tenant hay chỉ dùng trong một integration?
-- Khi tenant đóng hoặc subscription hết hạn, key có bị disable/revoke không?
+- In which tenant was the key created?
+- Is the key-owning principal permitted to call resources of another tenant?
+- Is the tenant ID in the request compared against the tenant bound to the key?
+- Can the key be shared across tenants or only used within one integration?
+- When a tenant closes or a subscription expires, are keys disabled/revoked?
 
-Không để client tự thay tenant ID trong request để mở rộng phạm vi. Mọi quyết định phải dựa trên **key record và policy đã được xác minh**, sau đó kiểm tra resource thực tế.
+Never let clients alter tenant IDs in requests to expand scope. Every decision must rely on the **verified key record and policy**, followed by checking the actual resource.
 
-### Attribution cho người dùng cuối
+### End-user attribution
 
-API key của service account thường chỉ nhận diện service. Nếu service gọi API thay mặt nhiều nhân viên, audit có thể cần cả:
+A service account's API key usually identifies only the service. If a service calls APIs on behalf of multiple staff members, audits may need all of:
 
-- **Calling principal:** integration/service account được xác thực bằng key;
-- **Delegated subject:** người dùng cuối đã được xác thực theo một cơ chế riêng;
-- **Actor/action context:** hành động cụ thể và nguồn ủy quyền;
-- **Request/transaction reference:** liên kết với workflow nghiệp vụ.
+- **Calling principal:** integration/service account authenticated by the key;
+- **Delegated subject:** end user authenticated by a separate mechanism;
+- **Actor/action context:** specific action and authorization source;
+- **Request/transaction reference:** link to the business workflow.
 
-Không ghi một user ID do client tùy ý gửi rồi coi đó là danh tính đã xác thực. Nếu cần delegated identity, dùng token hoặc assertion có chữ ký và audience/scope đúng, được kiểm tra theo giao thức.
+Never record an arbitrary client-supplied user ID as an authenticated identity. When delegated identity is needed, use a signed token or assertion with the right audience/scope, verified per protocol.
 
-## 12. Chính sách retention và quyền riêng tư của audit
+## 12. Audit retention and privacy policies
 
-Audit có thể chứa IP, user agent, tenant, principal, endpoint và thông tin sử dụng dịch vụ. Đây có thể là dữ liệu nhạy cảm hoặc dữ liệu cá nhân tùy bối cảnh.
+Audits may contain IPs, user agents, tenants, principals, endpoints, and service usage information. Depending on context, this can be sensitive or personal data.
 
-Thiết kế cần:
+Designs must:
 
-- Xác định mục đích thu thập và trường dữ liệu tối thiểu;
-- Giới hạn người có quyền đọc audit và theo dõi việc truy cập audit;
-- Quy định retention theo yêu cầu bảo mật, hợp đồng và pháp luật áp dụng;
-- Ẩn danh/pseudonymize dữ liệu khi có thể mà vẫn giữ khả năng điều tra;
-- Bảo vệ log khi export sang SIEM, data lake hoặc nhà cung cấp bên ngoài;
-- Tránh lưu payload nghiệp vụ đầy đủ nếu metadata đủ để phát hiện bất thường;
-- Đảm bảo yêu cầu xóa dữ liệu không phá vỡ nghĩa vụ lưu giữ bắt buộc, và mọi ngoại lệ được phê duyệt.
+- Define collection purposes and minimal data fields;
+- Restrict who can read audits and track audit access;
+- Set retention per security, contractual, and legal requirements;
+- Anonymize/pseudonymize data where possible while preserving investigative capability;
+- Protect logs when exporting to SIEM, data lakes, or external providers;
+- Avoid storing full business payloads if metadata suffices to detect anomalies;
+- Ensure deletion requests do not violate mandatory retention obligations, with exceptions approved.
 
-Không nên giữ audit vô thời hạn “phòng khi cần”. Retention phải có căn cứ, kiểm soát và khả năng thực thi.
+Never keep audits indefinitely “just in case.” Retention must be justified, controlled, and enforceable.
 
-## 13. Tình huống thực tế: key của integration bị lộ
+## 13. Real-world scenario: integration key leaked
 
-Một dịch vụ đồng bộ kho hàng dùng API key production có scope orders.read và inventory.write. Key được cấu hình trong biến môi trường của một worker. Sau một lần triển khai, key xuất hiện trong log debug do ứng dụng in toàn bộ header khi request lỗi.
+An inventory sync service uses a production API key with `orders.read` and `inventory.write` scopes. The key is configured in a worker's environment variable. After a deployment, the key appears in debug logs because the application prints full headers on failed requests.
 
-Hai giờ sau, audit phát hiện cùng key được sử dụng từ một ASN lạ, gọi endpoint export dữ liệu đơn hàng với số lượng lớn và có tỷ lệ request tăng đột biến.
+Two hours later, audits detect the same key used from an unfamiliar ASN, calling the order-data export endpoint in high volumes with a sharp request-rate spike.
 
-### Phân tích
+### Analysis
 
-1. Key là bearer credential; người lấy được secret có thể mạo danh integration.
-2. Việc log Authorization header tạo thêm một bản sao secret ngoài secret manager.
-3. Scope orders.read cho phép đọc dữ liệu, nhưng nếu API export không giới hạn tenant/volume thì có thể bị lạm dụng để trích xuất hàng loạt.
-4. Audit theo key ID và request ID giúp liên kết hoạt động lạ mà không cần lưu secret.
-5. Nếu key status bị cache lâu, revoke tại database chưa chắc ngăn request ngay lập tức.
+1. The key is a bearer credential; whoever obtained the secret can impersonate the integration.
+2. Logging the `Authorization` header created an extra copy of the secret outside the secret manager.
+3. The `orders.read` scope allows reading data, yet if the export API lacks tenant/volume limits, it can be abused for bulk extraction.
+4. Auditing by key ID and request ID links anomalous activity without storing the secret.
+5. If key status is cached for a long time, database revocation may not block requests immediately.
 
-### Xử lý đề xuất
+### Recommended remediation
 
-1. Revoke key bị lộ và xác minh gateway/resource API đã chặn theo SLA.
-2. Dừng hoặc tạm giữ worker, xóa log có secret theo quy trình bảo toàn bằng chứng và kiểm soát truy cập.
-3. Tìm mọi request theo key ID trong cửa sổ nghi bị lộ; xác định dữ liệu đã xuất và thao tác ghi đã thực hiện.
-4. Kiểm tra secret có nằm trong log aggregation, backup, CI artifact hoặc ticket không.
-5. Tạo key mới với scope hẹp hơn; nếu integration chỉ cần đọc đơn hàng, bỏ inventory.write.
-6. Cập nhật secret qua secret manager, triển khai consumer và xác minh không còn request bằng key cũ.
-7. Bổ sung redaction cho Authorization header, kiểm thử log masking và cảnh báo ASN/volume bất thường.
+1. Revoke the leaked key and verify gateways/resource APIs block it within SLA.
+2. Stop or pause the worker; remove logs containing the secret per evidence-preservation and access-control procedures.
+3. Query all requests by key ID within the suspected exposure window; identify exported data and executed writes.
+4. Check whether the secret sits in log aggregation, backups, CI artifacts, or tickets.
+5. Create a new key with narrower scopes; if the integration only needs to read orders, drop `inventory.write`.
+6. Update the secret via secret manager, deploy consumers, and verify no requests remain using the old key.
+7. Add redaction for the `Authorization` header, test log masking, and alert on anomalous ASNs/volumes.
 
-### Bài học thiết kế
+### Design lessons
 
-- Secret phải được redaction tại gateway, application logger, APM và tracing.
-- Key riêng cho từng integration giúp khoanh vùng khi sự cố.
-- Scope và quota phải giới hạn blast radius.
-- Rotation phải được diễn tập; không chờ đến khi key bị lộ mới biết consumer nào sử dụng.
-- Audit cần đủ dữ liệu để điều tra nhưng tuyệt đối không lưu secret.
+- Secrets must be redacted at gateways, application loggers, APM, and tracing.
+- Separate keys per integration help isolate blast radius during incidents.
+- Scopes and quotas must limit blast radius.
+- Rotation must be rehearsed; never wait until a key leaks to learn which consumers use it.
+- Audits need enough data for investigation while strictly never storing secrets.
 
-## 14. Chỉ số vận hành và cảnh báo
+## 14. Operational metrics and alerts
 
-| Chỉ số | Định nghĩa gợi ý | Giá trị sử dụng |
+| Metric | Suggested Definition | Operational Value |
 | --- | --- | --- |
-| **Active key inventory** | Số key ACTIVE theo owner, tenant, environment và scope | Biết bề mặt credential đang tồn tại |
-| **Unowned key count** | Key active không có owner/đơn vị chịu trách nhiệm | Phát hiện credential mồ côi |
-| **Stale key count** | Key không sử dụng quá khoảng thời gian policy quy định | Tìm key dư thừa cần review/revoke |
-| **Key age distribution** | Tuổi key từ lúc phát hành tới hiện tại | Đánh giá chu kỳ rotation |
-| **Revocation propagation latency** | Thời gian từ commit revoke đến khi mọi điểm thực thi từ chối | Đo hiệu lực thu hồi |
-| **Post-revocation accepted requests** | Request được chấp nhận sau mốc revoke có hiệu lực | Phát hiện lỗi cache/propagation |
-| **Invalid key attempt rate** | Tần suất request trình bày key không hợp lệ | Phát hiện dò key hoặc cấu hình cũ |
-| **Usage anomaly count** | Số alert từ nguồn, volume, endpoint hoặc thời gian bất thường | Theo dõi dấu hiệu lộ/lạm dụng |
-| **Scope violation count** | Request bị từ chối do scope/tenant không phù hợp | Phát hiện integration gọi sai hoặc attacker thử vượt quyền |
-| **Rotation completion rate** | Số rotation hoàn tất trước hạn / số rotation được lên kế hoạch | Đo kỷ luật quản trị secret |
+| **Active key inventory** | Count of ACTIVE keys by owner, tenant, environment, and scope | Understand existing credential surface |
+| **Unowned key count** | Active keys missing an owner/accountable team | Detect orphaned credentials |
+| **Stale key count** | Keys unused beyond policy-defined thresholds | Find redundant keys for review/revocation |
+| **Key age distribution** | Age from issuance to present | Evaluate rotation cadence |
+| **Revocation propagation latency** | Time from revocation commit until all enforcement points reject | Measure revocation effectiveness |
+| **Post-revocation accepted requests** | Requests accepted after effective revocation timestamp | Detect cache/propagation failures |
+| **Invalid key attempt rate** | Rate of requests presenting invalid keys | Detect key probing or stale configs |
+| **Usage anomaly count** | Alerts from unusual source, volume, endpoint, or timing | Track signs of leakage/abuse |
+| **Scope violation count** | Requests denied due to scope/tenant mismatch | Detect misbehaving integrations or privilege probing |
+| **Rotation completion rate** | Rotations completed before deadline / planned rotations | Measure secret-governance discipline |
 
-Mẫu số cần được định nghĩa. Ví dụ “rotation completion rate 100%” không có ý nghĩa nếu danh sách key cần rotate chưa được kiểm kê. Cần đối soát inventory, owner và consumer thực tế.
+Denominators must be defined. For example, a “100% rotation completion rate” is meaningless if the list of keys needing rotation has not been inventoried. Reconcile against actual inventories, owners, and consumers.
 
-### Cảnh báo nên ưu tiên
+### High-priority alerts
 
-- Key revoked vẫn được chấp nhận;
-- Key production xuất hiện ở môi trường staging/development hoặc nguồn không nằm trong baseline;
-- Key có quyền quản trị được sử dụng từ workload mới;
-- Một key gọi endpoint nhạy cảm ngoài scope;
-- Key không có owner hoặc quá hạn nhưng vẫn active;
-- Nhiều lần tạo/rotate/revoke key từ một actor bất thường;
-- Key có volume/response size tăng đột biến;
-- Audit ingestion bị gián đoạn hoặc event quan trọng bị thiếu.
+- Revoked keys still being accepted;
+- Production keys appearing in staging/development environments or non-baseline sources;
+- Administrative keys used from new workloads;
+- A key calling sensitive endpoints outside its scope;
+- Keys missing owners or past expiration yet still active;
+- Multiple key creations/rotations/revocations from an unusual actor;
+- Sudden spikes in key volume/response size;
+- Disrupted audit ingestion or missing critical events.
 
-## 15. Bộ kiểm thử chấp nhận
+## 15. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | Test Method | Expected Result |
 | --- | --- | --- |
-| **Key hợp lệ** | Gọi endpoint trong scope | Request được xác thực, principal được ánh xạ đúng |
-| **Key sai** | Gửi secret ngẫu nhiên | Từ chối, không lộ thông tin key hợp lệ |
-| **Key hết hạn** | Gọi sau expiry | Từ chối |
-| **Key revoked** | Gọi sau revoke | Từ chối theo SLA |
-| **Sai tenant** | Key tenant A gọi resource tenant B | Từ chối ở server |
-| **Sai scope** | Key chỉ read gọi endpoint write/delete | Từ chối và audit scope violation |
-| **Sai environment** | Key staging gọi production | Từ chối nếu policy tách môi trường |
-| **Header leak** | Tạo request lỗi và kiểm tra app/gateway/APM log | Secret không xuất hiện |
-| **Query-string key** | Gửi key trong URL | Từ chối hoặc không hỗ trợ; URL/log không lưu secret |
-| **Concurrent revoke** | Gọi API đồng thời với lúc key bị revoke | Hành vi theo mốc hiệu lực/SLA đã định |
-| **Rotation overlap** | Chuyển consumer từ key cũ sang mới | Cả hai chỉ hoạt động trong cửa sổ đã phê duyệt; key cũ bị chặn sau đó |
-| **Unowned key** | Tạo record không có owner | Không cho activate hoặc cảnh báo theo policy |
-| **Key sharing** | Dùng một key từ nhiều integration không liên quan | Phát hiện anomaly/vi phạm chính sách nếu có |
-| **Rate abuse** | Tăng request vượt quota | Throttling và audit |
-| **Audit tampering** | Actor thử sửa/xóa lịch sử của mình | Bị ngăn hoặc có bản sao độc lập phát hiện |
-| **Audit outage** | Làm gián đoạn pipeline ghi audit | Có buffer/alert và hành vi theo chính sách; không âm thầm mất event |
-| **Credential rotation failure** | Consumer vẫn dùng key cũ sau hạn | Cảnh báo owner và từ chối key cũ |
+| **Valid key** | Call endpoint within scope | Request authenticated, principal mapped accurately |
+| **Wrong key** | Send random secret | Rejected without leaking valid key information |
+| **Expired key** | Call after expiration | Rejected |
+| **Revoked key** | Call after revocation | Rejected within SLA |
+| **Wrong tenant** | Tenant A key calls tenant B resource | Rejected on server |
+| **Wrong scope** | Read-only key calls write/delete endpoint | Rejected and scope violation audited |
+| **Wrong environment** | Staging key calls production | Rejected under environment-separation policy |
+| **Header leak** | Trigger failed request and inspect app/gateway/APM logs | Secret does not appear |
+| **Query-string key** | Send key in URL | Rejected or unsupported; URLs/logs store no secrets |
+| **Concurrent revoke** | Call API concurrently with key revocation | Behavior follows defined effective boundary/SLA |
+| **Rotation overlap** | Migrate consumer from old to new key | Both work only within approved window; old key blocked afterward |
+| **Unowned key** | Create record without an owner | Activation blocked or alerted per policy |
+| **Key sharing** | Use one key from multiple unrelated integrations | Anomaly/policy violation detected if configured |
+| **Rate abuse** | Increase requests past quota | Throttled and audited |
+| **Audit tampering** | Actor tries to alter/delete their own history | Prevented or detected by independent copy |
+| **Audit outage** | Disrupt audit ingestion pipeline | Buffering/alerting and policy-driven behavior; no silent event loss |
+| **Credential rotation failure** | Consumer still uses old key after deadline | Owner alerted and old key rejected |
 
-Kiểm thử phải thực hiện trong môi trường được phép với key thử nghiệm. Không dùng key production thật để thử brute force, leak hoặc chia sẻ.
+Testing must be performed in authorized environments with test keys. Never use real production keys to test brute force, leaks, or sharing.
 
-## 16. Checklist triển khai API key audit
+## 16. API key audit implementation checklist
 
-- **Identity:** Mỗi key gắn với principal/owner, tenant, integration và environment rõ ràng?
-- **Issuance:** Key có entropy cao, được tạo bằng CSPRNG, hiển thị secret một lần và có approval phù hợp?
-- **Storage:** Server lưu verifier an toàn, không lưu plaintext, secret manager bảo vệ consumer?
-- **Transport:** Key chỉ gửi qua HTTPS/header phù hợp; không xuất hiện trong URL, source code, log hoặc tracing?
-- **Authorization:** Scope, tenant, resource, expiry, quota và rate limit được kiểm tra ở server?
-- **Lifecycle:** Có request, approval, issue, activation, rotation, expiry và revoke với audit riêng?
-- **Audit events:** Có key ID, principal, request ID, route, kết quả, timestamp và reason code?
-- **Secret hygiene:** Authorization header, OTP, password, private key và token thô được redaction?
-- **Integrity:** Audit có quyền đọc/ghi tách biệt, bảo vệ sửa/xóa và retention rõ?
-- **Detection:** Có baseline theo key/owner, phát hiện nguồn mới, burst, endpoint lạ và post-revoke usage?
-- **Incident response:** Có thể tìm key theo ID, revoke nhanh, xác định consumer và điều tra hoạt động?
-- **Attribution:** Nếu cần danh tính end-user, có delegated identity được xác minh thay vì tin user ID từ client?
-- **Offboarding:** Khi owner/service/tenant không còn hoạt động, key có được thu hồi?
-- **Testing:** Đã kiểm thử sai key, sai scope, tenant isolation, rotation, revoke, concurrency và log redaction?
+- **Identity:** Is every key bound to a clear principal/owner, tenant, integration, and environment?
+- **Issuance:** Do keys have high entropy, CSPRNG generation, show-once secret display, and proper approvals?
+- **Storage:** Does the server store secure verifiers rather than plaintext, and do secret managers protect consumers?
+- **Transport:** Are keys sent only over HTTPS/appropriate headers, absent from URLs, source code, logs, or tracing?
+- **Authorization:** Are scope, tenant, resource, expiry, quota, and rate limits enforced server-side?
+- **Lifecycle:** Are request, approval, issuance, activation, rotation, expiry, and revocation separately audited?
+- **Audit events:** Do events include key ID, principal, request ID, route, outcome, timestamp, and reason code?
+- **Secret hygiene:** Are `Authorization` headers, OTPs, passwords, private keys, and raw tokens redacted?
+- **Integrity:** Do audits have separated read/write permissions, tamper protection, and clear retention?
+- **Detection:** Are baselines set per key/owner to detect new sources, bursts, unusual endpoints, and post-revocation usage?
+- **Incident response:** Can keys be found by ID, rapidly revoked, consumers identified, and activity investigated?
+- **Attribution:** When end-user identity is needed, is verified delegated identity used instead of trusting client-supplied user IDs?
+- **Offboarding:** When an owner/service/tenant ceases operation, are keys revoked?
+- **Testing:** Have wrong keys, wrong scopes, tenant isolation, rotation, revocation, concurrency, and log redaction been tested?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao API key hợp lệ không đồng nghĩa request được phép thực hiện?
-2. Tại sao không nên lưu secret API key dạng rõ để có thể hiển thị lại cho người dùng?
-3. Một API key dùng chung cho nhiều integration làm suy giảm khả năng audit và ứng phó sự cố như thế nào?
-4. Audit log cần những trường nào để điều tra một key bị lộ mà không lưu secret?
-5. Nếu key đã revoke nhưng một gateway còn cache trạng thái ACTIVE, rủi ro nào xuất hiện và cần đo chỉ số gì?
-6. Rotation có overlap khác revoke khẩn cấp như thế nào?
-7. Vì sao API key của service không tự chứng minh danh tính người dùng cuối?
-8. Khi nào cần dùng OAuth access token hoặc workload identity thay vì API key dài hạn?
+1. Why does a valid API key not mean a request is permitted to execute?
+2. Why shouldn't plaintext API key secrets be stored so they can be redisplayed to users?
+3. How does sharing one API key across multiple integrations weaken auditing and incident response?
+4. Which fields do audit logs need to investigate a leaked key without storing the secret?
+5. If a key is revoked yet a gateway still caches ACTIVE status, what risk arises and what metric should be measured?
+6. How does rotation with overlap differ from emergency revocation?
+7. Why does a service's API key not prove an end user's identity on its own?
+8. When should OAuth access tokens or workload identity be used instead of long-lived API keys?
 
-## Kết luận
+## Conclusion
 
-**API key audit phải bao quát cả vòng đời credential và từng lần sử dụng thực tế.** Một hệ thống có thể xác minh key đúng nhưng vẫn không an toàn nếu key không có owner, scope quá rộng, secret bị ghi vào log, không phát hiện hành vi bất thường hoặc revoke không lan tới mọi điểm thực thi. Thiết kế tốt dùng key ngẫu nhiên có entropy cao, lưu verifier thay vì secret rõ, gắn key với principal/tenant/environment, kiểm tra authorization riêng, ghi audit bằng key ID và request context, rồi giám sát rotation/revocation cùng độ trễ propagation. Audit cần đủ để truy nguyên và điều tra, đồng thời không biến log thành một kho credential mới.
+**API key auditing must cover both the credential lifecycle and every actual usage.** A system may verify keys accurately yet still remain insecure if keys lack owners, hold overly broad scopes, have secrets written to logs, lack anomaly detection, or fail to propagate revocations to all enforcement points. Good design uses high-entropy random keys, stores verifiers instead of plaintext secrets, binds keys to principal/tenant/environment, checks authorization separately, records audits via key ID and request context, and monitors rotation/revocation alongside propagation latency. Auditing must suffice for traceability and investigation without turning logs into a new credential store.

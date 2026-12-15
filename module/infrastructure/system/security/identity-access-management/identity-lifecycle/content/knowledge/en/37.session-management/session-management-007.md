@@ -1,87 +1,87 @@
-# Session revocation – thu hồi phiên trong quản lý vòng đời danh tính IAM
+# Session Revocation – Revoking Sessions in IAM Identity Lifecycle Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Định nghĩa **session revocation** và phân biệt **thu hồi phiên** với logout, timeout, khóa tài khoản, thu hồi access token, refresh token, cookie và credential.
-- Mô tả các lớp phiên trong **trình duyệt, ứng dụng, IdP/SSO, API, OAuth 2.0/OIDC, SAML, PAM, remote desktop, database và service-to-service**.
-- Phân tích các cơ chế **server-side session invalidation, OAuth token revocation (RFC 7009), token introspection (RFC 7662), JWT denylist/session version, refresh-token rotation, OIDC logout** và khả năng/giới hạn của từng cơ chế.
-- Thiết kế thu hồi **một phiên, toàn bộ phiên một identity, theo thiết bị, theo tenant, theo client, theo yếu tố rủi ro** và kiểm chứng hiệu lực ở từng tài nguyên.
-- Áp dụng quy trình thu hồi theo **Joiner–Mover–Leaver**, sự cố chiếm tài khoản, reset credential, security block, chấm dứt hợp đồng và thay đổi quyền đặc quyền.
-- Giải thích vì sao **IdP disabled, SCIM deactivation, JWT expired, RBAC role removed, logout** không phải lúc nào cũng đồng nghĩa tất cả đường truy cập đã bị chặn ngay.
-- Thiết kế **PDP/PEP, revocation events, race-condition guards, cache/propagation controls, audit, reconciliation và SLA** để giảm quyền truy cập tồn dư.
-- Áp dụng ví dụ **Java/Spring Security**, tình huống thực tế, checklist và bộ kiểm thử âm tính cho những trường hợp khó.
+- Define **session revocation** and distinguish **revoking a session** from logout, timeout, locking an account, revoking access tokens, refresh tokens, cookies, and credentials.
+- Describe session layers across **browsers, applications, IdP/SSO, APIs, OAuth 2.0/OIDC, SAML, PAM, remote desktop, databases, and service-to-service**.
+- Analyze mechanisms including **server-side session invalidation, OAuth token revocation (RFC 7009), token introspection (RFC 7662), JWT denylist/session versions, refresh-token rotation, and OIDC logout**, along with each mechanism's capabilities and limitations.
+- Design revocation scoped to **one session, all sessions of an identity, per device, per tenant, per client, or by risk factor**, and verify effectiveness at each resource.
+- Apply revocation workflows across **Joiner–Mover–Leaver**, account compromise incidents, credential resets, security blocks, contract terminations, and privileged access changes.
+- Explain why **IdP disabled, SCIM deactivation, JWT expired, RBAC role removed, or logout** do not always mean every access path is immediately blocked.
+- Design **PDPs/PEPs, revocation events, race-condition guards, cache/propagation controls, audits, reconciliation, and SLAs** to reduce residual access.
+- Apply **Java/Spring Security** examples, real-world scenarios, checklists, and negative test suites for difficult edge cases.
 
-## 1. Session revocation là gì?
+## 1. What Is Session Revocation?
 
-**Session revocation (thu hồi phiên)** là quá trình **làm mất hiệu lực quyền sử dụng một phiên hoặc trạng thái xác thực/ủy quyền đang tồn tại**, để các yêu cầu hoặc hành động tiếp theo không còn được chấp nhận trong phạm vi phải thu hồi.
+**Session revocation** is the process of **invalidating the ability to continue using an existing session or authentication/authorization state**, so subsequent requests or actions are no longer accepted within the scope that must be revoked.
 
-Một phiên thường được tạo sau khi một identity chứng minh thông tin xác thực; hệ thống có thể lưu session ở server, phát session cookie, cấp access token hoặc gắn trạng thái ở IdP, API hay hệ thống đích. Khi cần chấm dứt quyền trước thời hạn tự hết hạn, tổ chức phải có **cơ chế thu hồi phù hợp với từng lớp**.
+A session is typically created after an identity proves its credentials; the system may store the session server-side, issue a session cookie, mint access tokens, or maintain state at an IdP, API, or target system. When access must end before natural expiration, the organization needs **revocation mechanisms matched to each layer**.
 
-Ví dụ: một nhà thầu bị chấm dứt hợp đồng lúc 18:00. HRIS phát sự kiện **Leaver**, IdP disable account lúc 18:01, nhưng người đó vẫn có:
+For example, a contractor's agreement ends at 18:00. HRIS emits a **Leaver** event, and the IdP disables the account at 18:01, yet the person still holds:
 
-- Một phiên SaaS đã đăng nhập trước đó.
-- Access token API JWT còn hạn 10 phút.
-- Refresh token trên thiết bị di động.
-- Phiên VPN và SSH đến máy chủ.
-- Role ERP được cấp trực tiếp ngoài nhóm SSO.
+- An already logged-in SaaS session.
+- A JWT API access token with 10 minutes left.
+- A refresh token on a mobile device.
+- A VPN and SSH session to a server.
+- An ERP role granted directly outside SSO groups.
 
-**Disable IdP chỉ là một phần của offboarding.** Session revocation phải xét nơi có thể **tiếp tục thực thi quyền**, cùng khả năng làm mất hiệu lực các đường truy cập đó.
+**Disabling the IdP is only one part of offboarding.** Session revocation must account for every place that can **continue enforcing permissions**, along with the ability to invalidate those access paths.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, bài học thuộc chương **Session management** và liên kết quản trị theo **Joiner–Mover–Leaver** với **HRIS/identity proofing, IdP, SSO, OAuth/OIDC, SAML, SCIM, RBAC/ABAC, PAM, tài khoản dịch vụ, kiểm toán và đối soát quyền tồn dư**.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, this lesson belongs to the **Session management** chapter and links **Joiner–Mover–Leaver** governance with **HRIS/identity proofing, IdP, SSO, OAuth/OIDC, SAML, SCIM, RBAC/ABAC, PAM, service accounts, auditing, and residual access reconciliation**.
 
-### 1.1. Mục tiêu thực tế của thu hồi
+### 1.1. Practical Objectives of Revocation
 
-Thay vì chỉ đặt một cờ `revoked=true`, cần trả lời:
+Rather than simply flipping a `revoked=true` flag, answer:
 
-1. **Thu hồi điều gì?** Browser session, refresh token, API access token, IdP session, PAM session hay credential?
-2. **Của ai?** Human identity, service principal, device, account ở target hay delegated actor?
-3. **Ở đâu?** Issuer, relying party, resource server, SaaS, gateway, database, VPN, cloud console hay máy chủ?
-4. **Khi nào có hiệu lực?** Ngay lập tức, sau propagation, sau cache TTL hoặc khi token hết hạn?
-5. **Bằng chứng nào xác nhận?** State tại issuer, kết quả tại PEP và thử lại thao tác trên target?
-6. **Có còn đường khác?** Token đã phát, active TCP connection, refresh-token family, local role hoặc login trực tiếp?
+1. **What is revoked?** Browser session, refresh token, API access token, IdP session, PAM session, or credential?
+2. **Whose?** Human identity, service principal, device, target account, or delegated actor?
+3. **Where?** Issuer, relying party, resource server, SaaS, gateway, database, VPN, cloud console, or host?
+4. **When does it take effect?** Immediately, after propagation, after cache TTL, or at token expiration?
+5. **What evidence confirms it?** State at the issuer, outcome at the PEP, and re-attempting the operation on the target?
+6. **Are other paths open?** Issued tokens, active TCP connections, refresh-token families, local roles, or direct logins?
 
-**Thu hồi thành công là một khẳng định về hiệu lực truy cập theo phạm vi**, không chỉ là HTTP 200 từ một API điều khiển.
+**Successful revocation is an assertion about effective access within a scope**, not merely an HTTP 200 from a control API.
 
-## 2. Session, token, cookie, credential và entitlement khác nhau
+## 2. Sessions, Tokens, Cookies, Credentials, and Entitlements Differ
 
-| Khái niệm | Chức năng | Ví dụ | Thu hồi tương ứng |
+| Concept | Function | Example | Corresponding Revocation |
 | --- | --- | --- | --- |
-| **IdP session** | Ghi nhớ trạng thái đăng nhập tại nhà cung cấp danh tính | Trình duyệt đã SSO vào IdP | Hủy phiên IdP, phối hợp logout các ứng dụng |
-| **Application session** | Ghi nhớ đăng nhập ở ứng dụng | Session lưu Redis/DB | Xóa/vô hiệu session server, kiểm session middleware |
-| **Session cookie** | Mang session ID hoặc trạng thái bảo vệ | Cookie `HttpOnly`, `Secure` | Xóa ở trình duyệt và vô hiệu server state/khóa phù hợp |
-| **OAuth access token** | Cho phép gọi resource API theo audience/scope | JWT hoặc opaque token | Revocation/introspection/denylist/TTL tùy kiến trúc |
-| **OAuth refresh token** | Xin access token mới | Token được giữ trong ứng dụng | Revoke grant/family, kiểm rotation và replay |
-| **OIDC ID token** | Mang thông tin xác thực người dùng cho client | Claims từ OIDC issuer | Không dùng thay access token; xử lý session/logout riêng |
-| **Credential** | Bằng chứng đăng nhập/khóa | Password, passkey, client secret, private key | Rotate/revoke credential và kiểm các phiên đã phát |
-| **Entitlement** | Quyền có thể thực thi | `invoice.approve`, `cloud.admin` | Gỡ role/group/grant, kiểm PEP và cache |
-| **Transport connection** | Kết nối mạng hoặc remote session | SSH, RDP, VPN, WebSocket | Cắt kết nối/terminate process, kiểm credential |
-| **PAM/JIT activation** | Quyền đặc biệt có thời hạn | DB admin 30 phút | Revoke elevation và phiên đang chạy |
+| **IdP session** | Remembers login state at identity provider | Browser already SSO'd into IdP | Destroy IdP session; coordinate app logouts |
+| **Application session** | Remembers login in an app | Session stored in Redis/DB | Delete/invalidate server session; check session middleware |
+| **Session cookie** | Carries session ID or protected state | `HttpOnly`, `Secure` cookie | Clear in browser and invalidate server state/keys |
+| **OAuth access token** | Authorizes calling resource APIs per audience/scope | JWT or opaque token | Revocation/introspection/denylist/TTL per architecture |
+| **OAuth refresh token** | Obtains new access tokens | Token retained in app | Revoke grant/family; check rotation and replay |
+| **OIDC ID token** | Carries user authentication info for client | Claims from OIDC issuer | Do not use as access token; handle session/logout separately |
+| **Credential** | Login proof / key | Password, passkey, client secret, private key | Rotate/revoke credential and inspect issued sessions |
+| **Entitlement** | Actionable permission | `invoice.approve`, `cloud.admin` | Remove role/group/grant; check PEP and caches |
+| **Transport connection** | Network or remote session | SSH, RDP, VPN, WebSocket | Drop connection / terminate process; check credentials |
+| **PAM/JIT activation** | Time-bound elevated privilege | 30-minute DB admin | Revoke elevation and running sessions |
 
-### 2.1. Logout là một trường hợp của thu hồi, không phải mọi thu hồi
+### 2.1. Logout Is One Case of Revocation, Not All Revocation
 
-**Logout** thường do chính người dùng thực hiện để kết thúc một phiên. **Revocation** có thể xuất phát từ security, HRIS, IAM admin, policy hoặc sự kiện rủi ro mà người dùng không hề tương tác.
+**Logout** is typically initiated by the user to close one session. **Revocation** can originate from security, HRIS, IAM admins, policy, or risk events without any user interaction.
 
-Ví dụ khi user bấm Logout ở một ứng dụng OIDC:
+For instance, when a user clicks Logout in an OIDC application:
 
-- Cookie ứng dụng có thể bị xóa.
-- IdP session có thể vẫn còn.
-- Access token đã cấp cho API khác có thể vẫn hoạt động.
-- Thiết bị khác có thể còn phiên.
-- Một SSH session độc lập không bị ảnh hưởng.
+- The app cookie may be deleted.
+- The IdP session may remain alive.
+- Access tokens already issued for another API may still work.
+- Other devices may still hold sessions.
+- An independent SSH session stays unaffected.
 
-Vì vậy **“Đã logout” không đồng nghĩa “mọi phiên đã bị thu hồi”**.
+Thus **"Logged out" does not mean "all sessions revoked."**
 
-### 2.2. Token khác session
+### 2.2. Tokens Differ from Sessions
 
-Một JWT tự chứa có thể được resource server chấp nhận chỉ dựa trên chữ ký, issuer, audience, thời hạn và quyền. Nếu server **không hỏi trạng thái hiện hành**, việc issuer đặt session `REVOKED` không nhất thiết chặn JWT đó trước `exp`.
+A self-contained JWT can be accepted by a resource server based solely on signature, issuer, audience, lifetime, and claims. If the server **never checks current state**, the issuer marking the session `REVOKED` does not necessarily block that JWT before `exp`.
 
-Ngược lại, một session ID tham chiếu tới state server có thể bị vô hiệu nhanh hơn nếu mọi request đều kiểm source of truth; nhưng nhiều replica/cache hoặc đường bypass vẫn có thể tạo độ trễ.
+Conversely, a session ID pointing to server state can be invalidated faster if every request queries the source of truth; however, multiple replicas/caches or bypass paths can still introduce latency.
 
-## 3. Vì sao session revocation là bài toán nhiều lớp?
+## 3. Why Session Revocation Is a Multi-Layer Problem
 
-Một người dùng có thể đi qua:
+A user may traverse:
 
 ~~~mermaid
 flowchart LR
@@ -103,92 +103,92 @@ flowchart LR
     REV --> AUD["Audit / Reconciliation"]
 ~~~
 
-Đây là sơ đồ logic; không phải mỗi ứng dụng đều dùng tất cả các loại phiên. Có môi trường phát access token từ IdP trực tiếp cho frontend, có môi trường dùng **backend-for-frontend (BFF)** giữ token phía server, hoặc dùng opaque session ở API gateway.
+This is a logical diagram; not every app uses all of these session types. Some environments issue access tokens directly from the IdP to the frontend, others use a **backend-for-frontend (BFF)** keeping tokens server-side, or opaque sessions at an API gateway.
 
-### 3.1. Không có một nút toàn năng “revoke everything”
+### 3.1. There Is No Universal "Revoke Everything" Button
 
-Một API của IdP có thể thu hồi **refresh tokens của IdP** nhưng không trực tiếp đóng **SaaS local session**. SCIM có thể disable user trong SaaS mà không chấm dứt kết nối SSH. PAM có thể đóng shell nhưng không xóa một API key do user tạo trước đó.
+An IdP API may revoke **IdP refresh tokens** without directly closing a **SaaS local session**. SCIM may disable a user in SaaS without terminating an SSH connection. PAM may kill a shell without deleting an API key the user generated earlier.
 
-Thiết kế cần **ma trận loại phiên × hệ thống đích × cơ chế hỗ trợ × thời gian hiệu lực × cách xác minh**, không hứa thu hồi tức thì ở nơi nền tảng không hỗ trợ.
+Design requires a **matrix of session type × target system × supported mechanism × effective latency × verification method**, never promising instant revocation where platforms lack support.
 
-### 3.2. Trust boundary quan trọng
+### 3.2. Key Trust Boundaries
 
-- **Identity source:** HRIS và identity registry nêu tình trạng chủ thể.
-- **Authentication issuer:** IdP/Authorization Server nắm sessions, grants và tokens do mình phát.
-- **Relying party/client:** ứng dụng dùng kết quả SSO và có session riêng.
-- **Resource server/PEP:** API quyết định chấp nhận request tại thời điểm thực thi.
-- **Target authorization:** SaaS, database, cloud role hoặc local ACL.
+- **Identity source:** HRIS and identity registry define subject status.
+- **Authentication issuer:** IdP/Authorization Server owns sessions, grants, and tokens it issues.
+- **Relying party/client:** application consuming SSO results with its own session.
+- **Resource server/PEP:** API deciding whether to accept requests at execution time.
+- **Target authorization:** SaaS, database, cloud roles, or local ACLs.
 - **Runtime connections:** VPN, RDP, SSH, WebSocket, gRPC streams.
-- **Audit/reconciliation:** xác minh điều mong muốn so với quyền thực tế.
+- **Audit/reconciliation:** compares desired state against effective permissions.
 
-Thu hồi bền vững đòi hỏi kiểm **cả nguồn phát chứng thực và điểm thực thi**.
+Durable revocation requires checking **both authentication issuers and enforcement points**.
 
-## 4. Các kích hoạt thu hồi phiên
+## 4. Session Revocation Triggers
 
-| Sự kiện | Phạm vi nên cân nhắc | Yêu cầu bổ sung |
+| Event | Scope to Consider | Additional Requirements |
 | --- | --- | --- |
-| **User logout** | Phiên hiện tại | Xóa cookie, vô hiệu state; phối hợp IdP tùy ngữ cảnh |
-| **Sign out all devices** | Các session của cùng subject/client | Phân loại thiết bị, app, refresh families |
-| **Password reset** | Có thể cần đóng sessions cũ theo risk | Không tự suy ra mọi token/SSO bị revoke |
-| **Credential compromise** | Toàn bộ sessions và token liên quan | Containment, incident, credential rotation |
-| **MFA reset/recovery** | Các phiên có assurance cũ | Step-up/re-auth, rà recovery methods |
-| **Security block** | Các đường truy cập bị policy cấm | Chặn ở PEP/gateway và revoke token |
-| **Joiner canceled** | Account/phiên preboarding đã mở | Hủy pending grants, active sessions |
-| **Mover** | Phiên/quyền gắn role, group, tenant cũ | Recompute entitlements, deny permissions mới |
-| **Leaver** | Các phiên thuộc relationship kết thúc | IdP, SaaS, PAM, VPN, service delegation |
-| **Temporary elevation expiry** | Phiên PAM/JIT và role cao | Chặn tác vụ đặc quyền đang tiếp diễn |
-| **Device lost/compromised** | Phiên và token gắn device | Revoke credential, account/device binding |
-| **App/client retired** | Client sessions và grants | Remove client registration, refresh families |
-| **Owner-driven revoke** | Entitlement cụ thể hoặc resource | Role removal + session/claim refresh |
-| **Mass incident** | Nhóm người dùng/tenant hoặc key | Bulk revocation có guard và availability plan |
+| **User logout** | Current session | Clear cookie, invalidate state; coordinate IdP per context |
+| **Sign out all devices** | Sessions for same subject/client | Account for devices, apps, refresh families |
+| **Password reset** | May need to close old sessions per risk | Never assume all tokens/SSO auto-revoke |
+| **Credential compromise** | All related sessions and tokens | Containment, incident handling, credential rotation |
+| **MFA reset/recovery** | Sessions with prior assurance | Step-up/re-auth; review recovery methods |
+| **Security block** | Policy-forbidden access paths | Block at PEP/gateway and revoke tokens |
+| **Joiner canceled** | Preboarding accounts/sessions opened | Cancel pending grants and active sessions |
+| **Mover** | Sessions/rights tied to old role, group, tenant | Recompute entitlements; deny stale permissions |
+| **Leaver** | Sessions belonging to ended relationship | IdP, SaaS, PAM, VPN, service delegation |
+| **Temporary elevation expiry** | PAM/JIT sessions and elevated roles | Block ongoing privileged operations |
+| **Device lost/compromised** | Sessions and tokens bound to device | Revoke credentials and account/device bindings |
+| **App/client retired** | Client sessions and grants | Remove client registration and refresh families |
+| **Owner-driven revoke** | Specific entitlement or resource | Role removal + session/claim refresh |
+| **Mass incident** | Group of users/tenants or signing key | Guarded bulk revocation and availability plan |
 
-### 4.1. Quyền được thu hồi do Mover có thể khác toàn bộ phiên
+### 4.1. Mover Revocations Differ from Full-Session Termination
 
-Một người chuyển từ Sales sang Finance vẫn là nhân viên ACTIVE. Tổ chức có thể chỉ cần chặn quyền Sales và làm mới các phiên có claim cũ, **không nhất thiết hủy mọi phiên của mọi ứng dụng**.
+Someone transferring from Sales to Finance remains an ACTIVE employee. The organization may only need to block Sales permissions and refresh stale-claim sessions, **without necessarily killing every session in every application**.
 
-Ngược lại, khi có nghi vấn **session hijacking**, biện pháp phù hợp có thể là thu hồi rộng hơn, buộc reauthentication và kiểm recovery factors.
+Conversely, when **session hijacking** is suspected, broader revocation, forced reauthentication, and recovery-factor checks are appropriate.
 
-### 4.2. Phạm vi dựa trên rủi ro
+### 4.2. Risk-Based Scoping
 
-Phải chọn đúng **minimum effective scope**, tránh làm gián đoạn tất cả nhân viên do một sự cố của một thiết bị; nhưng cũng tránh scope quá hẹp làm attacker vẫn sử dụng được refresh token trên thiết bị khác.
+Select the right **minimum effective scope**, avoiding disrupting all employees for one compromised device while also avoiding scoping so narrowly that an attacker still uses a refresh token on another device.
 
-## 5. Mô hình dữ liệu phiên và danh tính
+## 5. Session and Identity Data Model
 
-Một session record đáng tin nên gắn với **identity ID bền vững**, nguồn cấp session và các ranh giới liên quan.
+A reliable session record should tie to a **persistent identity ID**, session issuer, and relevant boundaries.
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| **sessionId** | `sid-80f1` | Khóa định danh một phiên ở một issuer/application |
-| **issuerId** | `corporate-idp` | Nguồn chịu trách nhiệm |
-| **subjectIdentityId** | `person-1042` | Danh tính trong registry |
-| **subjectIssuerAndSub** | `iss + sub` | Liên kết danh tính federation không phụ thuộc email |
-| **relationshipId** | `employment-A-1042` | Cơ sở quyền theo JML |
-| **clientId** | `finance-portal` | Ứng dụng/khách hàng sử dụng |
-| **tenantId** | `tenant-a` | Phạm vi tenant |
-| **deviceRef** | `managed-laptop-77` | Ràng buộc thiết bị nếu có |
-| **authTime** | Timestamp | Lần authentication gốc |
-| **assuranceContext** | `acr/amr` hoặc profile | Có thể cần step-up |
-| **issuedAt/lastSeenAt** | Timestamp | Giám sát freshness |
-| **absoluteExpiry** | Timestamp | Giới hạn thời gian tuyệt đối |
-| **idleExpiry** | Timestamp | Giới hạn thời gian không hoạt động |
-| **revokedAt** | Timestamp hoặc null | Thời điểm phát quyết định thu hồi |
-| **revokeReason** | `LEAVER`, `SECURITY` | Nguyên nhân |
-| **revocationVersion** | Số tăng đơn điệu | Chống token/session cũ |
-| **policyRevision** | `session-policy-v6` | Kiểm tra quy tắc áp dụng |
+| **`sessionId`** | `sid-80f1` | Key identifying a session at an issuer/app |
+| **`issuerId`** | `corporate-idp` | Authoritative source |
+| **`subjectIdentityId`** | `person-1042` | Identity in registry |
+| **`subjectIssuerAndSub`** | `iss + sub` | Email-independent federation identity link |
+| **`relationshipId`** | `employment-A-1042` | Basis of access under JML |
+| **`clientId`** | `finance-portal` | Consuming app/client |
+| **`tenantId`** | `tenant-a` | Tenant scope |
+| **`deviceRef`** | `managed-laptop-77` | Device binding if applicable |
+| **`authTime`** | Timestamp | Original authentication time |
+| **`assuranceContext`** | `acr`/`amr` or profile | May require step-up |
+| **`issuedAt`/`lastSeenAt`** | Timestamp | Freshness monitoring |
+| **`absoluteExpiry`** | Timestamp | Absolute time cap |
+| **`idleExpiry`** | Timestamp | Inactivity time cap |
+| **`revokedAt`** | Timestamp or null | When revocation decision was issued |
+| **`revokeReason`** | `LEAVER`, `SECURITY` | Cause |
+| **`revocationVersion`** | Monotonically increasing number | Defeats stale tokens/sessions |
+| **`policyRevision`** | `session-policy-v6` | Checks applied policy |
 
-Các trường là **schema minh họa**, không phải một bộ claim tiêu chuẩn áp cho tất cả sản phẩm. `sessionId` ở application có thể khác IdP `sid`, và không nên coi hai giá trị này đồng nhất nếu không có mapping được xác minh.
+These fields are an **illustrative schema**, not a universal standard claim set across all products. An application's `sessionId` can differ from the IdP's `sid`, and the two must not be assumed identical without verified mapping.
 
-### 5.1. Session thuộc người hay thuộc relationship?
+### 5.1. Does a Session Belong to a Person or a Relationship?
 
-Một người có thể có nhiều quan hệ: nhân viên chính thức và hợp đồng tư vấn, hoặc quyền ở hai pháp nhân. Khi quan hệ A kết thúc, hệ thống nên biết phiên/quyền nào dựa trên A.
+A person can hold multiple relationships: full-time employee and consulting contractor, or access across two legal entities. When relationship A ends, the system should know which sessions/rights derive from A.
 
-Nếu session thiếu `relationshipId`, phải dùng **provenance của role/access grants** để đánh giá. Không tự xóa mọi quyền của quan hệ B mà không kiểm căn cứ.
+If sessions lack `relationshipId`, use **role/access-grant provenance** to evaluate. Never blindly delete valid rights of relationship B without checking basis.
 
-### 5.2. Session ID là bí mật hay không?
+### 5.2. Is `sessionId` a Secret?
 
-**Session ID được dùng làm bearer credential** thì phải được bảo vệ như bí mật: không log raw, không đưa vào URL hoặc telemetry. Audit có thể dùng **non-authenticating reference, hash phù hợp hoặc correlation ID riêng**; tránh khiến log trở thành nơi có thể chiếm phiên.
+When a **session ID serves as a bearer credential**, protect it as a secret: never log raw values or expose them in URLs or telemetry. Audits can use **non-authenticating references, suitable hashes, or separate correlation IDs** so logs never become a session-hijack vector.
 
-## 6. Vòng đời session và trạng thái thu hồi
+## 6. Session Lifecycle and Revocation States
 
 ~~~mermaid
 stateDiagram-v2
@@ -207,20 +207,20 @@ stateDiagram-v2
     VERIFIED_DENIED --> [*]
 ~~~
 
-Đây là state machine **giáo dục**. Trong một hệ stateless, không có session object tương ứng ở mỗi API; thay bằng grant state/`jti` denylist, epoch hoặc policy kiểm trạng thái hiện hành.
+This is an **educational** state machine. In a stateless system, there may be no matching session object per API; instead use grant state/`jti` denylists, epochs, or current-state policy checks.
 
-### 6.1. Những bất biến quan trọng
+### 6.1. Critical Invariants
 
-- `REVOKE_REQUESTED` **không đồng nghĩa** `VERIFIED_DENIED`.
-- Một `REVOKED` session không được hoạt động lại vì retry hoặc replication lag.
-- Reauthentication phải tạo **trạng thái mới**, không “gỡ” quyết định security block cũ khi policy vẫn DENY.
-- Event cũ không được ghi đè revocation mới hơn; cần version/effectiveAt.
-- Một session của tenant-a không bị nhầm với session cùng ID ở tenant-b.
-- Target **UNKNOWN** không được đánh dấu `SUCCESS` chỉ vì API revocation timeout.
-- User Leaver không được nhận phiên mới sau effective time qua một đường JIT khác.
-- Acknowledgment từ issuer khác với hiệu lực từ mọi resource server.
+- `REVOKE_REQUESTED` **does not equal** `VERIFIED_DENIED`.
+- A `REVOKED` session must never become active again due to retries or replication lag.
+- Reauthentication must create a **new state**, never "un-ban" an active security block while policy still Denies.
+- Old events must never overwrite newer revocations; enforce versioning/`effectiveAt`.
+- A `tenant-a` session must never collide with an identical ID in `tenant-b`.
+- An **UNKNOWN** target must never be marked `SUCCESS` just because a revocation API timed out.
+- A Leaver user must not receive a new session post-effective-time through another JIT path.
+- An acknowledgment from an issuer differs from enforcement at every resource server.
 
-### 6.2. Quyết định, gửi lệnh, áp dụng và xác minh
+### 6.2. Decision, Dispatch, Applied, and Verification
 
 ~~~text
 Decision:       revoke because LEAVER
@@ -231,13 +231,13 @@ Effective:      SaaS API still PERMIT
 Conclusion:     PARTIAL / RESIDUAL_ACCESS
 ~~~
 
-Không nên chỉ có một trường Boolean `success` cho toàn bộ quy trình nhiều hệ thống.
+Never collapse a multi-system workflow into a single boolean `success`.
 
-## 7. Server-side session invalidation
+## 7. Server-Side Session Invalidation
 
-Một ứng dụng giữ session state trên server (DB/Redis/session store) có thể chặn session bằng cách xóa hoặc đánh dấu record **không còn hợp lệ**.
+An application keeping session state on the server (DB/Redis/session store) can block a session by deleting or marking the record **invalid**.
 
-### 7.1. Luồng cơ bản
+### 7.1. Basic Flow
 
 ~~~text
 Browser -> App: Cookie sessionId = sid-80f1
@@ -252,32 +252,32 @@ Security revokes sid-80f1:
   App: respond 401/redirect to login as appropriate
 ~~~
 
-### 7.2. Xóa cookie và vô hiệu server state là hai việc
+### 7.2. Deleting Cookies and Invalidating Server State Are Two Steps
 
-Gửi `Set-Cookie` với thời hạn hết hiệu lực giúp browser xóa cookie nhưng **không vô hiệu hóa bản sao cookie bị đánh cắp** nếu server vẫn chấp nhận sessionId.
+Sending an expired `Set-Cookie` instructs the browser to drop the cookie, yet **does not invalidate stolen cookie copies** if the server still accepts `sessionId`.
 
-Ngược lại, vô hiệu hóa session ở server khiến cookie còn trên máy người dùng **không còn giá trị xác thực**. Trong thực tế nên làm cả hai đối với logout bình thường.
+Conversely, invalidating the server session renders any remaining cookie on the user's machine **useless for authentication**. In normal logout flows, perform both.
 
-### 7.3. Session store phân tán
+### 7.3. Distributed Session Stores
 
-Với ứng dụng nhiều replica:
+With multiple replicas:
 
-- Tất cả replica phải nhìn thấy **cùng trạng thái revocation**, hoặc cache có cơ chế invalidation.
-- Redis/DB replication lag có thể gây cửa sổ chấp nhận session cũ.
-- Không để một instance lưu state riêng rồi không nhận lệnh revoke từ instance khác.
-- Tránh lỗi **session fixation** khi đăng nhập lại hoặc nâng assurance: rotate session identifier theo policy.
-- Thiết lập TTL, idle timeout và absolute timeout nhất quán.
-- Khi session store unavailable, endpoint nhạy cảm không được tự tạo “authenticated session” từ cookie chưa xác minh.
+- Every replica must observe the **same revocation state**, or caches must invalidate promptly.
+- Redis/DB replication lag can leave a window accepting old sessions.
+- Never let one instance store isolated local state that misses revocations from another instance.
+- Prevent **session fixation** on re-login or assurance elevation: rotate session identifiers per policy.
+- Enforce TTLs, idle timeouts, and absolute timeouts consistently.
+- When the session store is unavailable, sensitive endpoints must never fabricate an "authenticated session" from unverified cookies.
 
-### 7.4. Xóa tại một node chưa phải thu hồi toàn hệ
+### 7.4. Deleting on One Node Is Not Cluster-Wide Revocation
 
-Một API `invalidate(sessionId)` gọi thành công ở server A nhưng request tiếp theo tới B vẫn được PERMIT là **revocation propagation failure**. Test phải gửi request qua nhiều instance, region hoặc gateway để phát hiện.
+`invalidate(sessionId)` succeeding on server A while a subsequent request to B still gets PERMIT is a **revocation propagation failure**. Tests must hit multiple instances, regions, or gateways to expose this.
 
-## 8. JWT access token: vì sao khó thu hồi tức thì?
+## 8. JWT Access Tokens: Why Immediate Revocation Is Hard
 
-**JWT access token** thường là token có chữ ký, chứa claims như `iss`, `aud`, `sub`, `iat`, `nbf`, `exp` và scopes. Một resource server có thể xác minh token **offline** mà không hỏi issuer ở mỗi request.
+A **JWT access token** is typically a signed token carrying claims such as `iss`, `aud`, `sub`, `iat`, `nbf`, `exp`, and scopes. A resource server can validate it **offline** without querying the issuer on every request.
 
-### 8.1. Ví dụ JWT payload minh họa
+### 8.1. Illustrative JWT Payload Example
 
 ~~~json
 {
@@ -293,45 +293,45 @@ Một API `invalidate(sessionId)` gọi thành công ở server A nhưng request
 }
 ~~~
 
-Đây là JSON minh họa **claims**, không phải token có chữ ký. Tên và sự hiện diện của `sid`, `jti`, `tenant` phụ thuộc issuer/token profile. Không tự giả định mọi JWT đều có các claim này.
+This JSON illustrates **claims**, not a signed token. The names and presence of `sid`, `jti`, and `tenant` depend on the issuer/token profile; never assume every JWT contains them.
 
-### 8.2. Kịch bản thu hồi không hiệu lực ngay
+### 8.2. Scenario Where Revocation Does Not Take Effect Immediately
 
 ~~~text
-09:00  JWT được phát, exp = 09:15
-09:02  Security khóa user và revoke refresh token
-09:03  Resource API chỉ verify JWT signature + exp
-09:04  API vẫn có thể PERMIT bằng JWT cũ
-09:15  JWT hết hạn và mới bị từ chối vì exp
+09:00  JWT issued, exp = 09:15
+09:02  Security locks user and revokes refresh token
+09:03  Resource API checks only JWT signature + exp
+09:04  API can still PERMIT using the old JWT
+09:15  JWT expires and is finally rejected for exp
 ~~~
 
-**Thu hồi refresh token ngăn việc lấy token mới**, nhưng không mặc nhiên khiến mọi access token JWT đã phát bị resource server từ chối tức thì.
+**Revoking a refresh token prevents obtaining new tokens**, yet does not automatically cause resource servers to reject already-issued JWT access tokens immediately.
 
-### 8.3. Các chiến lược giảm cửa sổ tồn dư
+### 8.3. Strategies to Shrink the Residual Window
 
-| Cơ chế | Lợi ích | Đánh đổi |
+| Mechanism | Benefit | Trade-off |
 | --- | --- | --- |
-| **Short-lived access token** | Giới hạn thời gian token bị lộ còn dùng được | Không bảo đảm thu hồi tức thì |
-| **`jti` denylist** | Chặn token cụ thể trước `exp` | Cần store/cache và propagation |
-| **Session/grant epoch** | Chặn toàn bộ token cũ của một session/identity | Cần online hoặc cache lookup tại PEP |
-| **Introspection/reference token** | Kiểm active status tập trung | Tăng phụ thuộc issuer và latency |
-| **Gateway/PDP current-state check** | Chặn khi lifecycle/role/security block đổi | Thêm availability/caching considerations |
-| **Key rotation emergency** | Có thể làm nhiều token ký bằng key cũ không hợp lệ | Blast radius lớn; không phải công cụ logout thông thường |
-| **Sender-constrained token** | Giảm replay token bị đánh cắp ở nơi khác | Không thay thu hồi khi process/key bị chiếm |
+| **Short-lived access token** | Caps how long a leaked token stays usable | Does not guarantee instant revocation |
+| **`jti` denylist** | Blocks specific tokens before `exp` | Requires store/cache and propagation |
+| **Session/grant epoch** | Blocks all older tokens of a session/identity | Requires online or cached lookup at PEP |
+| **Introspection/reference token** | Centralized active-status check | Increases issuer dependency and latency |
+| **Gateway/PDP current-state check** | Blocks when lifecycle/role/security block changes | Adds availability/caching considerations |
+| **Emergency key rotation** | Can invalidate many tokens signed by old key | Huge blast radius; not a routine logout tool |
+| **Sender-constrained token** | Curbs replaying stolen tokens elsewhere | Does not replace revocation if process/key is compromised |
 
-### 8.4. Lựa chọn theo yêu cầu bảo mật
+### 8.4. Choosing Based on Security Requirements
 
-API đọc dữ liệu công khai có thể chấp nhận TTL ngắn với mức rủi ro phù hợp. API quản trị tài chính hoặc cấp quyền IAM có thể cần **kiểm active session/grant/security block gần thời gian thực** hoặc token có khả năng introspect.
+Public-data read APIs may tolerate short TTLs aligned with risk. Financial admin or IAM privilege APIs may need **near-real-time active session/grant/security-block checks** or introspectable tokens.
 
-Thiết kế phải công bố **mức độ bảo đảm**: “thu hồi trong vài giây khi control plane hoạt động”, “tối đa bằng token TTL” hoặc “không bảo đảm đóng phiên đã tồn tại”. Không hứa điều nền tảng chưa kiểm chứng.
+Designs must state **exact guarantees**: "revoked within seconds while control plane is healthy," "bounded by token TTL," or "no guarantee of closing pre-existing sessions." Never promise guarantees the platform hasn't verified.
 
-## 9. Opaque access token và OAuth introspection
+## 9. Opaque Access Tokens and OAuth Introspection
 
-**Opaque token** thường là chuỗi không mang claims tự đọc được; resource server cần hỏi issuer hoặc service nội bộ đáng tin xem token còn hợp lệ hay không.
+An **opaque token** is typically a string without self-readable claims; resource servers must ask the issuer or a trusted internal service whether the token remains valid.
 
-**RFC 7662** mô tả giao diện **OAuth 2.0 Token Introspection** để tài nguyên được phép kiểm trạng thái/metadata của token.
+**RFC 7662** defines **OAuth 2.0 Token Introspection** so authorized resources can inspect token status and metadata.
 
-### 9.1. Mô hình
+### 9.1. Model
 
 ~~~text
 API receives opaque access token
@@ -341,7 +341,7 @@ API receives opaque access token
   -> PERMIT or DENY
 ~~~
 
-### 9.2. Ví dụ phản hồi minh họa
+### 9.2. Illustrative Response Example
 
 ~~~json
 {
@@ -354,19 +354,19 @@ API receives opaque access token
 }
 ~~~
 
-Các trường thực tế phụ thuộc authorization server và profile. **`active=true` vẫn chưa đủ để PERMIT** nếu token sai audience, không có scope, subject bị security block hoặc object thuộc tenant khác.
+Actual fields depend on the authorization server and profile. **`active=true` is still insufficient to PERMIT** if the token has the wrong audience, lacks scope, the subject is under security hold, or the target object belongs to another tenant.
 
-### 9.3. Cache introspection có thể làm chậm thu hồi
+### 9.3. Caching Introspection Slows Down Revocation
 
-Nếu API cache `active=true` trong 5 phút, issuer revoke token ngay nhưng resource vẫn có thể tin cache cũ trong cửa sổ đó. Cần giới hạn TTL theo rủi ro, phát invalidation events hoặc kiểm trạng thái tức thời cho hành động đặc biệt nhạy cảm.
+If an API caches `active=true` for 5 minutes, immediate issuer revocation still leaves a 5-minute stale window at the resource. Bound cache TTLs per risk, emit invalidation events, or query real-time state for highly sensitive actions.
 
-Khi introspection endpoint không thể truy cập, **không mặc định `active=true`**. Xử lý `INDETERMINATE` theo policy/fail-safe và có runbook nếu availability cực kỳ quan trọng.
+When the introspection endpoint is unreachable, **never default to `active=true`**. Handle `INDETERMINATE` per fail-safe policy with runbooks if availability is critical.
 
-## 10. OAuth 2.0 token revocation – RFC 7009
+## 10. OAuth 2.0 Token Revocation – RFC 7009
 
-**RFC 7009** định nghĩa cơ chế client gửi token đến **revocation endpoint** của authorization server để yêu cầu làm mất hiệu lực token. Cơ chế thường được dùng với **refresh token** và có thể áp với access token tùy nhà cung cấp.
+**RFC 7009** defines how a client submits a token to an authorization server's **revocation endpoint** to invalidate it. It is commonly used with **refresh tokens** and may apply to access tokens depending on the provider.
 
-### 10.1. Ví dụ request mang tính mô hình
+### 10.1. Model Request Example
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -376,39 +376,39 @@ Content-Type: application/x-www-form-urlencoded
 token=<token-value>&token_type_hint=refresh_token
 ~~~
 
-Trong hệ thực tế:
+In real systems:
 
-- Request phải đi qua **HTTPS**.
-- Client authentication/authorization với endpoint phải tuân theo cấu hình issuer.
-- Không log token thô, kể cả ví dụ đã thay bằng placeholder.
-- `token_type_hint` là **gợi ý**, không phải chứng cứ loại token; server tự quyết.
-- Response không nên được hiểu là bằng chứng mọi target đã ngừng PERMIT.
+- Requests must use **HTTPS**.
+- Client authentication/authorization with the endpoint must follow issuer configuration.
+- Never log raw tokens, even if replaced by placeholders in examples.
+- `token_type_hint` is a **hint**, not authoritative proof of token type; the server decides.
+- A response must not be read as proof every target has stopped Permitting.
 
-### 10.2. Ngữ nghĩa trả lời cần hiểu đúng
+### 10.2. Understanding Response Semantics
 
-Một endpoint revocation có thể trả **HTTP 200** cả khi token đã vô hiệu hoặc không tồn tại, nhằm tránh lộ thông tin token. Vì vậy client không nên dựa vào “200 nghĩa token vừa được tìm thấy và đã xóa”.
+A revocation endpoint may return **HTTP 200** even when the token was already invalid or never existed, to avoid leaking token status. Clients must not assume "200 means the token was found and just deleted."
 
-Việc revoke refresh token có thể kéo theo các access token cùng grant **nếu issuer hỗ trợ và thực hiện**; không mặc định mọi nhà cung cấp đều revoke cascade như nhau. Ngược lại revoke một access token không bắt buộc tự làm mất hiệu lực mọi refresh token liên quan.
+Revoking a refresh token may also revoke access tokens under the same grant **if supported and performed by the issuer**; never assume uniform cascading across all providers. Conversely, revoking one access token does not automatically invalidate associated refresh tokens.
 
-**Muốn thu hồi thực tế phải kiểm capability và hiệu lực ở resource server.**
+**For real revocation, verify provider capabilities and enforcement at resource servers.**
 
-### 10.3. Revocation không phải user logout toàn cục
+### 10.3. Revocation Is Not Global User Logout
 
-Một ứng dụng OAuth revoke token riêng của client không nhất thiết xóa:
+An OAuth app revoking its own client tokens does not automatically erase:
 
-- Phiên đăng nhập SSO ở IdP.
-- Cookie của một relying party khác.
-- Phiên PAM/RDP/SSH.
-- Credential service account độc lập.
-- Access token khác được phát cho client/thiết bị khác.
+- SSO login sessions at the IdP.
+- Cookies of another relying party.
+- PAM/RDP/SSH sessions.
+- Independent service account credentials.
+- Access tokens issued to other clients/devices.
 
-Cần định nghĩa scope của lệnh rõ ràng: **token, grant, token family, user session hay all sessions**.
+Define the command scope explicitly: **token, grant, token family, user session, or all sessions**.
 
-## 11. Refresh-token rotation, family và replay
+## 11. Refresh-Token Rotation, Families, and Replay
 
-**Refresh token** cho phép ứng dụng xin access token mới. Một số issuer dùng **refresh-token rotation**: mỗi lần đổi token, refresh token cũ bị thay bằng token mới; việc tái sử dụng token cũ có thể là tín hiệu bị đánh cắp.
+A **refresh token** lets an app request new access tokens. Some issuers implement **refresh-token rotation**: on every exchange, the old refresh token is replaced by a new one; reuse of an old token signals potential theft.
 
-### 11.1. Ví dụ token family
+### 11.1. Token Family Example
 
 ~~~text
 Client login:
@@ -423,41 +423,41 @@ Later:
   -> policy may revoke token family/grant and require reauth
 ~~~
 
-**Phản ứng khi phát hiện replay** tùy issuer và cấu hình: có nơi revoke family, có nơi thông báo rủi ro, có nơi cần cơ chế bổ sung. Phải kiểm hành vi thực tế.
+**Reaction on replay detection** depends on issuer and settings: some revoke the family, some raise risk signals, others require extra steps. Verify actual behavior.
 
-### 11.2. Hai luồng refresh đồng thời
+### 11.2. Two Concurrent Refresh Flows
 
-Một browser app có thể gửi hai refresh requests dùng cùng R1 do concurrency, khiến một yêu cầu bị coi là replay. Cần đồng bộ refresh phía client/BFF, sử dụng SDK phù hợp và xử lý lỗi reauthentication; không vô hiệu bảo vệ replay chỉ để tránh lỗi ngẫu nhiên.
+A browser app may fire two refresh requests with the same `R1` due to concurrency, causing one to look like replay. Synchronize refreshes on the client/BFF, use appropriate SDKs, and handle reauthentication errors; never disable replay protection just to hide concurrency bugs.
 
-### 11.3. Thu hồi một thiết bị hay toàn bộ gia đình token?
+### 11.3. Revoke One Device or the Whole Token Family?
 
-Nếu một điện thoại bị mất, nên revoke **refresh family/grant của thiết bị đó** nếu issuer phân biệt được. Với dấu hiệu credential compromise toàn account, có thể cần thu hồi tất cả grants/sessions và bắt buộc reauthentication.
+If a phone is lost, revoke **that device's refresh family/grant** if the issuer distinguishes devices. On signs of full-account credential compromise, revoke all grants/sessions and mandate reauthentication.
 
-Không nên đoán rằng `revoke(R2)` tự phủ cả `R1` hoặc mọi access token; phải xác minh hệ thống quản lý family/rotation và session mapping.
+Never guess that `revoke(R2)` automatically covers `R1` or all access tokens; verify how the system manages families/rotation and session mappings.
 
-### 11.4. Session trên mobile/desktop khác browser
+### 11.4. Mobile/Desktop Sessions Differ from Browsers
 
-Ứng dụng native có thể dùng refresh token trong OS-protected storage, không có browser cookie tương ứng. Xóa phiên web **không tự revoke token native**. Hệ thống cần inventory client/device/grant và endpoint phù hợp.
+Native apps may hold refresh tokens in OS-protected storage without browser cookies. Clearing web sessions **does not automatically revoke native tokens**. Systems need client/device/grant inventories and matching endpoints.
 
-## 12. OIDC logout: RP-initiated, front-channel, back-channel
+## 12. OIDC Logout: RP-Initiated, Front-Channel, Back-Channel
 
-**OpenID Connect (OIDC)** có những cơ chế logout để các **Relying Parties (RP)** và **OpenID Provider (OP)** phối hợp chấm dứt session. Mỗi phương thức có điều kiện triển khai và giới hạn riêng.
+**OpenID Connect (OIDC)** provides logout mechanisms enabling **Relying Parties (RPs)** and **OpenID Providers (OPs)** to coordinate ending sessions. Each method has specific deployment requirements and limits.
 
-### 12.1. RP-initiated logout
+### 12.1. RP-Initiated Logout
 
-Một RP có thể yêu cầu OP kết thúc phiên đăng nhập OIDC qua **end-session endpoint** nếu nhà cung cấp hỗ trợ. Điều này không bảo đảm mọi resource server đã thu hồi access token hoặc mọi ứng dụng đã xóa local session.
+An RP can ask the OP to end the OIDC login session via the **end-session endpoint** if supported. This does not guarantee resource servers revoked access tokens or other apps cleared local sessions.
 
-### 12.2. Front-channel logout
+### 12.2. Front-Channel Logout
 
-Logout có thể được truyền qua **trình duyệt** tới các RP; cơ chế này nhạy với cookie policies, chặn third-party cookies, tab không còn mở, network outage và hành vi browser.
+Logout can be signaled through the **browser** to RPs; this is sensitive to cookie policies, third-party cookie blocking, closed tabs, network drops, and browser behavior.
 
-### 12.3. Back-channel logout
+### 12.3. Back-Channel Logout
 
-OP có thể gửi **logout token** qua kênh server-to-server tới RP đã đăng ký để thông báo session/subject cần kết thúc. RP phải **xác minh issuer, audience, chữ ký, loại event, thời hạn, `sid`/`sub` theo profile** và làm mất hiệu lực **local RP session** có mapping tương ứng.
+The OP can send a server-to-server **logout token** to registered RPs notifying which session/subject must end. The RP must **validate issuer, audience, signature, event type, lifetime, and `sid`/`sub` per profile**, then invalidate matching **local RP sessions**.
 
-Không nhầm **OIDC back-channel logout token** với **OAuth access token**, và không dùng logout token như bằng chứng được phép gọi API nghiệp vụ.
+Never confuse an **OIDC back-channel logout token** with an **OAuth access token**, nor accept a logout token as authorization for business APIs.
 
-### 12.4. Sơ đồ minh họa
+### 12.4. Illustrative Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -479,85 +479,85 @@ sequenceDiagram
     API-->>RP2: DENY only if token/policy no longer valid
 ~~~
 
-### 12.5. Tại sao OIDC logout không đủ một mình?
+### 12.5. Why OIDC Logout Is Not Enough Alone
 
-- RP khác có thể không hỗ trợ logout profile.
-- Thông báo có thể thất bại hoặc xử lý trễ.
-- Session ở ứng dụng có thể không map được `sid`.
-- Resource API có thể tự xác minh JWT offline.
-- Native app có thể có refresh family riêng.
-- Session PAM/VPN ngoài OIDC không được kết nối.
+- Other RPs may not implement the logout profile.
+- Notifications may fail or arrive late.
+- App sessions may lack `sid` mapping.
+- Resource APIs may validate JWTs offline.
+- Native apps may maintain separate refresh families.
+- PAM/VPN sessions outside OIDC remain untouched.
 
-Nên kết hợp logout với **grant/token revocation, policy enforcement và reconciliation** khi cần chặn toàn bộ truy cập.
+Combine logout with **grant/token revocation, policy enforcement, and reconciliation** when full access cutoff is required.
 
-## 13. SAML SSO và Single Logout (SLO)
+## 13. SAML SSO and Single Logout (SLO)
 
-Trong **SAML**, người dùng đăng nhập qua IdP và Service Provider (SP) có thể tạo local session. **SAML Single Logout (SLO)** giúp phối hợp logout khi các bên hỗ trợ đúng cấu hình.
+In **SAML**, users sign in via an IdP and Service Providers (SPs) create local sessions. **SAML Single Logout (SLO)** helps coordinate logout when parties support proper configuration.
 
-### 13.1. Những giới hạn cần nhớ
+### 13.1. Limits to Keep in Mind
 
-- Một SP có thể không hỗ trợ SLO hoặc chỉ hỗ trợ một binding.
-- Việc thông báo có thể thất bại khi một SP offline.
-- Session ở SP có thể tiếp tục nếu SP không thực hiện logout.
-- Một số ứng dụng tạo API tokens, local accounts hoặc cookies độc lập.
-- SAML assertion từng phát **không phải một cơ chế điều khiển mọi session sau đăng nhập**.
+- An SP may not support SLO or may support only one binding.
+- Notifications fail if an SP is offline.
+- SP sessions may stay open if the SP fails to process logout.
+- Some apps mint independent API tokens, local accounts, or cookies.
+- A previously issued SAML assertion **is not a control handle over post-login sessions**.
 
-### 13.2. SessionIndex và liên kết danh tính
+### 13.2. `SessionIndex` and Identity Linking
 
-SAML có thể dùng thông tin phiên như **SessionIndex** trong ngữ cảnh SLO, nhưng cần ánh xạ đúng với SP local sessions và đối tượng được xác minh. Không dùng email làm khóa duy nhất nếu identity có thể đổi hoặc trùng giữa tenant.
+SAML may pass session handles like **`SessionIndex`** during SLO, requiring accurate mapping to SP local sessions and verified subjects. Never use email as the sole key if identities can change or collide across tenants.
 
-### 13.3. Cần thử từng SaaS
+### 13.3. Test Every SaaS Individually
 
-Không đánh dấu `SAML_SLO_SUPPORTED` chỉ vì IdP có nút logout. Cần kiểm ứng dụng đích thực sự đóng local session và chặn request tiếp theo trong từng tình huống: SP online, SP offline, stale cookies, nhiều browser, nhiều sessions.
+Do not mark `SAML_SLO_SUPPORTED` just because the IdP shows a logout button. Verify target apps genuinely destroy local sessions and reject further requests across scenarios: SP online, SP offline, stale cookies, multiple browsers, multiple sessions.
 
-## 14. Session revocation trong ứng dụng SaaS và SCIM
+## 14. Session Revocation in SaaS Applications and SCIM
 
-**SCIM (System for Cross-domain Identity Management)** có thể dùng để provision, cập nhật, disable user/group tại SaaS theo khả năng provider.
+**SCIM (System for Cross-domain Identity Management)** can provision, update, and disable users/groups in SaaS apps per provider capabilities.
 
-### 14.1. Disable account không tự chấm dứt session
+### 14.1. Disabling an Account Does Not Automatically End Sessions
 
-Một SaaS có thể hỗ trợ `active=false` cho user account, nhưng:
+A SaaS may support `active=false` on user accounts, yet:
 
-- Phiên browser đã phát có thể vẫn hoạt động đến khi SaaS kiểm lại trạng thái.
-- Local access/refresh tokens có thể có thời hạn riêng.
-- Mobile app session có thể được quản lý khác web.
-- API keys do user tạo có thể còn.
-- Bên SaaS có thể có độ trễ sync hoặc queue.
+- Already-issued browser sessions may stay alive until the SaaS rechecks status.
+- Local access/refresh tokens may carry independent lifetimes.
+- Mobile app sessions may be managed separately from web.
+- User-created API keys may persist.
+- The SaaS side may have sync or queue lag.
 
-Vì vậy cần bảng capability **SCIM disable + session termination API + revoke API keys + observed login tests**, không chỉ một thao tác provisioning.
+Maintain a capability table: **SCIM disable + session termination API + revoke API keys + observed login tests**, not a single provisioning call.
 
-### 14.2. Đọc lại trạng thái
+### 14.2. Reading Back State
 
-Sau khi gọi SCIM/API:
+After calling SCIM/APIs:
 
-1. Kiểm phản hồi và correlation ID.
-2. Đọc lại account status/group/roles ở target.
-3. Kiểm session termination API nếu có.
-4. Kiểm token/API key và đường login đã cấp.
-5. Thử hành động đã từng PERMIT ở target theo phương pháp kiểm soát an toàn.
-6. Đánh dấu **VERIFIED_DENIED** hoặc **PARTIAL/UNKNOWN** kèm owner.
+1. Check response and correlation ID.
+2. Read back account status/groups/roles at the target.
+3. Call session termination APIs if available.
+4. Check issued tokens/API keys and login paths.
+5. Attempt a previously Permitted action at the target using safe controlled tests.
+6. Mark **VERIFIED_DENIED** or **PARTIAL/UNKNOWN** with an owner.
 
-### 14.3. SaaS không có API terminate session
+### 14.3. SaaS Without a Session Termination API
 
-Khi target không hỗ trợ thu hồi phiên theo yêu cầu, phải có **risk acceptance, TTL/timeout cấu hình, conditional access/inbound controls, escalation với vendor, kế hoạch bù kiểm soát**. Không tuyên bố thu hồi tức thì chỉ vì admin UI đã disable account.
+When a target cannot revoke sessions on demand, document **risk acceptance, TTL/timeout settings, conditional access/inbound controls, vendor escalation, and compensating controls**. Never claim immediate revocation solely because an admin UI shows the account disabled.
 
-## 15. Session revocation và RBAC/ABAC/PBAC
+## 15. Session Revocation and RBAC/ABAC/PBAC
 
-Thu hồi một **entitlement** và thu hồi một **session** là hai việc liên quan nhưng không đồng nhất.
+Revoking an **entitlement** and revoking a **session** are related yet distinct actions.
 
-### 15.1. RBAC role claim stale
+### 15.1. Stale RBAC Role Claims
 
-Người dùng chuyển từ Sales sang Finance. IdP group đã gỡ `SalesAdmin`, nhưng JWT phát trước đó vẫn chứa group cũ. Nếu API chỉ kiểm `roles` từ JWT đến `exp`, quyền Sales có thể tồn dư.
+A user transfers from Sales to Finance. The IdP group removes `SalesAdmin`, yet an earlier JWT still carries the old group. If the API checks only JWT `roles` until `exp`, Sales access lingers.
 
-Giải pháp có thể gồm:
+Mitigations include:
 
-- Rút sessions/tokens liên quan.
-- Kiểm entitlement hiện hành ở PEP.
-- Dùng short-lived token hoặc phiên bản role/entitlement.
-- Gắn deny rule tới old resource/role ngay khi Mover effective.
-- Chờ propagation nhưng đánh dấu rủi ro tồn dư rõ.
+- Withdrawing affected sessions/tokens.
+- Checking current entitlements at the PEP.
+- Using short-lived tokens or role/entitlement versions.
+- Adding deny rules on old resources/roles immediately on Mover effective time.
+- Waiting out propagation while explicitly tracking residual risk.
 
-### 15.2. ABAC: kiểm bối cảnh hiện hành
+### 15.2. ABAC: Checking Current Context
 
 ~~~text
 PERMIT invoice.approve WHEN
@@ -572,74 +572,74 @@ PERMIT invoice.approve WHEN
 ELSE DENY
 ~~~
 
-Đây là mã giả. Các thuộc tính phải đến từ **nguồn đã xác minh**, không từ headers/JSON do caller tự khai.
+This is pseudocode. Attributes must come from **verified sources**, never from caller-supplied headers/JSON.
 
-### 15.3. PBAC và thay đổi policy
+### 15.3. PBAC and Policy Changes
 
-Policy có thể chuyển từ yêu cầu MFA thông thường sang step-up bắt buộc. Một session cũ có assurance thấp có thể cần **step-up/reauth**, không nhất thiết phải revoke toàn bộ session; nhưng nếu có dấu hiệu compromise có thể cần chấm dứt.
+Policy may shift from standard MFA to mandatory step-up. Older low-assurance sessions may need **step-up/reauth** rather than full revocation; however, signs of compromise may require termination.
 
-### 15.4. Session termination không xóa entitlement
+### 15.4. Session Termination Does Not Delete Entitlements
 
-Nếu user logout nhưng role `Admin` vẫn được cấp, lần đăng nhập sau vẫn có role đó. Để **chấm dứt quyền vĩnh viễn**, phải gỡ entitlement/role hoặc thay policy ngoài việc thu hồi session.
+If a user logs out while still holding the `Admin` role, their next login restores that role if eligible. To **remove privileges permanently**, revoke the entitlement/role or change policy in addition to revoking sessions.
 
-## 16. Thu hồi phiên trong Joiner lifecycle
+## 16. Session Revocation in the Joiner Lifecycle
 
-**Joiner** là sự kiện một người bắt đầu quan hệ làm việc. Account và preboarding session có thể tồn tại trước `effectiveAt`, nhưng quyền nhạy cảm không nên có hiệu lực trước thời điểm được phép.
+**Joiner** marks when a person starts an employment relationship. Accounts and preboarding sessions may exist prior to `effectiveAt`, yet sensitive access should not activate early.
 
-### 16.1. Joiner hợp lệ
+### 16.1. Valid Joiner
 
-1. HRIS xác nhận identity/relationship/effectiveAt.
-2. Identity proofing và IdP tạo credential/session theo scope onboarding.
-3. IGA xác định quyền preboarding khác quyền production.
-4. Khi bắt đầu làm việc, hệ cấp quyền production theo approval/eligibility.
-5. PEP kiểm session/entitlement hiện hành và policy thời điểm sử dụng.
+1. HRIS confirms identity/relationship/`effectiveAt`.
+2. Identity proofing and IdP establish credentials/sessions scoped to onboarding.
+3. IGA separates preboarding permissions from production permissions.
+4. At start time, the system grants production rights per approval/eligibility.
+5. PEP checks current session/entitlements and time-of-use policies.
 
-### 16.2. Joiner bị hủy
+### 16.2. Cancelled Joiner
 
-Nếu ứng viên không nhận việc:
+If the candidate declines or never joins:
 
-- Hủy pending grants và disable account tương ứng.
-- Thu hồi preboarding IdP/application sessions.
-- Revoke refresh grants/token issuance theo capability.
-- Chặn production JIT/provisioning task cũ.
-- Gỡ tài khoản SaaS đã tạo và kiểm local sessions.
-- Reconcile mọi đường truy cập, giữ audit theo retention.
+- Cancel pending grants and disable matching accounts.
+- Revoke preboarding IdP/application sessions.
+- Revoke refresh grants/token issuance per capability.
+- Block queued production JIT/provisioning tasks.
+- Remove provisioned SaaS accounts and check local sessions.
+- Reconcile all access paths; retain audits per retention rules.
 
-### 16.3. Rehire không tự khôi phục session cũ
+### 16.3. Rehire Never Restores Old Sessions
 
-Khi một người được tuyển lại, họ có thể có identityId liên kết với trước đây nhưng **relationship mới**. Không được tái sử dụng refresh grants, device sessions và quyền từng được cấp cho quan hệ cũ mà chưa kiểm policy hiện hành.
+Upon rehire, a person may keep a linked `identityId` yet holds a **new relationship**. Never reuse refresh grants, device sessions, or permissions granted to the old relationship without passing current policy.
 
-## 17. Thu hồi phiên trong Mover lifecycle
+## 17. Session Revocation in the Mover Lifecycle
 
-**Mover** thay đổi department, manager, job, project, pháp nhân hoặc trách nhiệm. Rủi ro chính là **privilege creep và stale sessions**.
+**Mover** changes department, manager, job, project, legal entity, or duties. Main risks are **privilege creep and stale sessions**.
 
-### 17.1. Ví dụ
+### 17.1. Example
 
 ~~~text
-09:00  User đang có JWT nhóm SalesAdmin, exp = 10:00
-09:15  HRIS ghi Mover sang Finance
-09:16  IGA gỡ SalesAdmin, cấp FinanceReader theo approval
-09:17  IdP group claim được cập nhật
-09:18  Sales API tiếp tục tin JWT SalesAdmin đã phát
+09:00  User holds JWT with group SalesAdmin, exp = 10:00
+09:15  HRIS records Mover to Finance
+09:16  IGA removes SalesAdmin, grants FinanceReader per approval
+09:17  IdP group claims updated
+09:18  Sales API still trusts previously issued SalesAdmin JWT
 ~~~
 
-Hệ thống cần chặn access cũ tại PEP hoặc revoke/expire session/token theo thời hạn bảo đảm đã định.
+The system must block stale access at the PEP or revoke/expire sessions/tokens within defined assurance SLAs.
 
-### 17.2. Thu hồi theo quyền thay vì logout mọi nơi
+### 17.2. Scoped Revocation by Privilege Rather Than Global Logout
 
-Một số use case chỉ cần **revoke sessions có quyền Sales đặc thù** và khiến người dùng lấy token mới cho Finance. Với quyền đặc biệt nguy hiểm, nên buộc reauthentication hoặc chặn ngay old entitlement.
+Some cases only need to **revoke sessions holding specialized Sales rights** and issue fresh tokens for Finance. For particularly dangerous privileges, force reauthentication or block old entitlements immediately.
 
-### 17.3. Manager đổi không đồng nghĩa mọi session phải đóng
+### 17.3. Manager Change Does Not Close Every Session
 
-Thay manager có thể ảnh hưởng approval/SoD chứ không trực tiếp ảnh hưởng login. Cần đánh giá **căn cứ quyền**, không suy rằng mọi Mover phải logout toàn doanh nghiệp.
+Changing managers may impact approval chains or SoD rather than basic login validity. Evaluate **basis of access**, rather than assuming every Mover must log out org-wide.
 
-### 17.4. Mover giữa tenant/pháp nhân
+### 17.4. Moving Across Tenants or Legal Entities
 
-Nếu một identity chuyển từ tenant-a sang tenant-b, token hoặc session được phát trong tenant-a không được dùng để thao tác ở tenant-b. Cần revoke old grants và kiểm isolation ở resource. Đừng tái dùng `sub` hoặc email làm bằng chứng liên thông hai tenant khi chưa có identity linking đáng tin.
+If an identity moves from `tenant-a` to `tenant-b`, tokens or sessions issued in `tenant-a` must not operate in `tenant-b`. Revoke old grants and enforce resource isolation. Never reuse `sub` or email to bridge two tenants without trusted identity linking.
 
-## 18. Thu hồi phiên trong Leaver lifecycle
+## 18. Session Revocation in the Leaver Lifecycle
 
-**Leaver** là tình huống điển hình cần **chặn nhiều đường truy cập cùng lúc**, không chỉ từ chối login mới.
+**Leaver** is the classic case requiring **closing multiple access paths simultaneously**, not merely denying new logins.
 
 ~~~mermaid
 flowchart TD
@@ -660,157 +660,157 @@ flowchart TD
     EX --> REC
 ~~~
 
-### 18.1. Trình tự ưu tiên
+### 18.1. Order of Priority
 
-Ở quyền nhạy cảm, cần ưu tiên **đường kiểm soát có thể chặn thực thi ngay**: security block tại PEP/gateway, revoke active sessions/grants, chấm dứt privileged connections. Các bước SCIM/account cleanup và verification diễn ra có kiểm soát; không nhất thiết chờ lần lượt nếu có thể chạy song song an toàn.
+For sensitive privileges, prioritize **controls that block execution immediately**: security blocks at PEP/gateways, revoking active sessions/grants, terminating privileged connections. SCIM/account cleanup and verification follow systematically; parallelize safely where possible.
 
-### 18.2. Leaver event đến trễ
+### 18.2. Late Leaver Events
 
-Nếu HRIS báo Leaver lúc 18:10 nhưng `effectiveAt=18:00`, hệ thống phải kiểm các sessions/grants và actions trong khoảng 18:00–18:10, ghi incident/exception nếu cần. Đồng hồ của các hệ phải có timezone và semantics rõ.
+If HRIS reports a Leaver at 18:10 with `effectiveAt=18:00`, audit sessions/grants and actions occurring between 18:00–18:10, opening incidents/exceptions if warranted. System clocks need explicit timezones and semantics.
 
-### 18.3. Thu hồi không dừng ở IDP
+### 18.3. Revocation Does Not Stop at the IdP
 
-- SaaS local session cần termination theo capability.
-- VPN/RDP/SSH có thể còn kết nối đang hoạt động.
-- Refresh token native app có thể còn hạn.
-- Cloud console/API keys, account local và delegated tokens có thể độc lập.
-- JIT elevation có thể còn thời hạn dù tài khoản nhân sự Leaver.
-- Robot/service identities từng dùng credential người cũ cần review riêng.
+- SaaS local sessions need capability-matched termination.
+- VPN/RDP/SSH may hold live open connections.
+- Native app refresh tokens may still be valid.
+- Cloud consoles/API keys, local accounts, and delegated tokens can be independent.
+- JIT elevations may still have TTL left even after employee Leaver.
+- Bots/service identities that previously used the departing person's credentials need separate review.
 
-### 18.4. Đa quan hệ
+### 18.4. Multiple Relationships
 
-Nếu một người nghỉ hợp đồng với tổ chức A nhưng vẫn là đối tác hợp lệ của tổ chức B, phải xác định **entitlement/session nào dựa trên relationship A**, chặn theo policy và không vô ý xóa quyền chính đáng của B. Tuy nhiên khi có security compromise toàn identity, phạm vi có thể phải mở rộng.
+If someone ends a contract with entity A while remaining a valid partner of entity B, identify **which entitlements/sessions derive from relationship A**, block per policy, and avoid mistakenly deleting legitimate rights of B. However, during an identity-wide security compromise, scope may need to expand.
 
-## 19. PAM/JIT, SSH, RDP, VPN và phiên đặc quyền
+## 19. PAM/JIT, SSH, RDP, VPN, and Privileged Sessions
 
-Phiên đặc quyền có thể cho phép sửa production, đọc secret hoặc thay chính sách IAM. Thu hồi ở tầng IdP **không nhất thiết cắt phiên đặc quyền đã hình thành**.
+Privileged sessions can alter production, read secrets, or rewrite IAM policies. Revoking at the IdP **does not necessarily sever already-established privileged sessions**.
 
-### 19.1. Các loại phiên cần quản lý
+### 19.1. Session Types Requiring Management
 
-| Loại | Nơi kiểm soát | Rủi ro khi chỉ thu hồi IdP |
+| Type | Control Point | Risk If Only IdP Is Revoked |
 | --- | --- | --- |
-| **PAM broker session** | Gateway/proxy/session manager | Phiên đã kết nối vẫn còn |
-| **JIT/PIM activation** | Hệ cấp quyền tạm | Elevation vẫn ACTIVE theo TTL riêng |
-| **SSH session** | Server/process và key/account | Shell đang mở vẫn chạy |
-| **RDP/remote desktop** | Remote host/session service | Kết nối chưa bị logoff |
-| **VPN session** | VPN gateway/network access controller | Tunnel vẫn cho truy cập mạng |
-| **Database session** | DB session manager | Transaction hoặc connection pool còn |
-| **Cloud console session** | Cloud IAM/session service | Console/token riêng có thể còn |
-| **Kubernetes admin context** | API token/certificate/RBAC | Client còn credential dù người dùng logout |
-| **Long-running job** | Scheduler/worker/host | Task đã khởi chạy có thể tiếp tục |
+| **PAM broker session** | Gateway/proxy/session manager | Connected session remains open |
+| **JIT/PIM activation** | Temporary privilege issuer | Elevation stays ACTIVE under its own TTL |
+| **SSH session** | Host/process and key/account | Open shell keeps running |
+| **RDP/remote desktop** | Remote host/session service | Connection not logged off |
+| **VPN session** | VPN gateway/NAC | Tunnel still passes network traffic |
+| **Database session** | DB session manager | Open transactions or connection pools remain |
+| **Cloud console session** | Cloud IAM/session service | Separate console/tokens may remain |
+| **Kubernetes admin context** | API tokens/certificates/RBAC | Client keeps credentials despite user logout |
+| **Long-running job** | Scheduler/worker/host | Already-launched task may continue |
 
-### 19.2. Tắt JIT không đồng nghĩa shell dừng
+### 19.2. Disabling JIT Does Not Kill Shells
 
-Ví dụ một DBA kích hoạt quyền production 30 phút và mở SSH/DB session. Sau 30 phút, JIT grant hết hạn nhưng **process đã tạo vẫn có thể tiếp tục** tùy nền tảng. Cần quyết định:
+For instance, a DBA activates production privileges for 30 minutes and opens an SSH/DB session. After 30 minutes, the JIT grant expires yet **already-spawned processes may continue** depending on platform. Decide to:
 
-- **Terminate** active connections khi grant hết hạn.
-- **Reauthorize** các hành động mới tại PEP.
-- **Revoke credential** và key/token cấp riêng cho phiên.
-- Kiểm **background jobs, scheduled tasks, forwarded ports/tunnels** do phiên tạo.
-- Ghi audit và xác minh không còn quyền hiệu lực.
+- **Terminate** active connections when grants expire.
+- **Reauthorize** new commands at the PEP.
+- **Revoke credentials** and session-specific keys/tokens.
+- Check **background jobs, scheduled tasks, forwarded ports/tunnels** spawned by the session.
+- Audit and verify no effective permissions remain.
 
-### 19.3. Session recording khác session termination
+### 19.3. Session Recording Differs from Session Termination
 
-PAM recording cung cấp bằng chứng, nhưng **không tự cắt kết nối**. Phải có cơ chế điều khiển phiên tại broker/target hoặc runbook khẩn cấp.
+PAM recording provides evidence, yet **does not cut connections automatically**. You need active session control at the broker/target or emergency runbooks.
 
-### 19.4. Khó khăn của lệnh đang chạy
+### 19.4. Challenge of In-Flight Mutating Commands
 
-Nếu một lệnh sửa dữ liệu đã commit trước thời điểm thu hồi, session revocation **không hoàn tác** thay đổi đó. Khi cần bảo đảm nghiệp vụ, phải thêm **authorization tại bước commit, transaction control, compensation và audit**, thay vì hứa thu hồi có thể đảo ngược quá khứ.
+If a data-modifying command committed before revocation, session revocation **does not roll back** that change. When business guarantees are required, add **commit-time authorization, transaction controls, compensation, and auditing**, rather than promising revocation rewinds history.
 
-## 20. WebSocket, gRPC streams và long-lived connections
+## 20. WebSockets, gRPC Streams, and Long-Lived Connections
 
-Nhiều ứng dụng chỉ kiểm access token **lúc bắt đầu kết nối**. Nếu quyền bị thu hồi sau đó, kết nối đang mở có thể tiếp tục truyền dữ liệu.
+Many apps check access tokens **only at connection setup**. If privileges are revoked later, open connections can keep streaming data.
 
-### 20.1. Ví dụ WebSocket
+### 20.1. WebSocket Example
 
 ~~~text
-10:00  User mở WebSocket bằng token hợp lệ.
-10:05  Security thu hồi session.
-10:06  Server vẫn giữ WebSocket, không recheck quyền.
-10:07  Kênh tiếp tục gửi dữ liệu nhạy cảm.
+10:00  User opens WebSocket with a valid token.
+10:05  Security revokes the session.
+10:06  Server keeps WebSocket open without rechecking permissions.
+10:07  Channel continues streaming sensitive data.
 ~~~
 
-### 20.2. Kiểm soát khả thi
+### 20.2. Feasible Controls
 
-- Gắn connection với **identityId, sessionId/grant, tenant, policy revision**.
-- Khi có revocation event, chủ động **đóng connection** tương ứng.
-- Với luồng nhạy cảm, kiểm lại authorization ở **message/action boundary**.
-- Giới hạn thời hạn tối đa và yêu cầu reauthentication/reconnect phù hợp.
-- Recheck quyền khi subscription/resource scope thay đổi.
-- Kiểm các connections trải qua **gateway, load balancer, region, replica**.
-- Không chỉ đóng UI nhưng để data stream tiếp tục phía sau.
+- Tag connections with **`identityId`, `sessionId`/grant, tenant, and `policyRevision`**.
+- On revocation events, proactively **close matching connections**.
+- For sensitive streams, recheck authorization at **message/action boundaries**.
+- Bound maximum duration and require appropriate reauthentication/reconnect.
+- Recheck permissions when subscription/resource scope changes.
+- Inspect connections traversing **gateways, load balancers, regions, and replicas**.
+- Never merely hide the UI while leaving the backend data stream open.
 
-### 20.3. gRPC streaming và message consumers
+### 20.3. gRPC Streaming and Message Consumers
 
-gRPC có thể có long-lived stream. Một connection đã xác thực peer bằng mTLS từ đầu không tự hết quyền khi trust/role thay đổi. Nên dùng cơ chế **stream cancellation, reauthorization checkpoint và credential rotation**, đặc biệt với privileged streams.
+gRPC supports long-lived streams. A peer authenticated by mTLS initially does not lose access when trust/roles change unless enforced. Use **stream cancellation, reauthorization checkpoints, and credential rotation**, especially on privileged streams.
 
-Đối với queue consumer, **message handler** có thể chạy sau khi quyền user/delegation đã bị thu hồi. Cần phân biệt job nhân danh người dùng và job chính thức của hệ thống, rồi kiểm current state tại thời điểm xử lý.
+For queue consumers, **message handlers** can run after a user's/delegation's rights were revoked. Distinguish user-delegated jobs from system jobs and verify current state at processing time.
 
-## 21. Service accounts, workload identities và robot sessions
+## 21. Service Accounts, Workload Identities, and Bot Sessions
 
-Không phải mọi session thuộc một nhân viên. **Service-to-service, service account, robot/RPA và CI/CD workload** có thể có OAuth grants, access tokens, certificates, cloud sessions hoặc kết nối database.
+Not every session belongs to a human employee. **Service-to-service, service accounts, RPA bots, and CI/CD workloads** can hold OAuth grants, access tokens, certificates, cloud sessions, or DB connections.
 
-### 21.1. Vòng đời non-human principal
+### 21.1. Non-Human Principal Lifecycle
 
-Một workload có thể:
+A workload may:
 
-1. Đăng ký principal với owner/purpose.
-2. Nhận credential qua cloud identity, mTLS, SPIFFE hoặc OAuth.
-3. Gọi API/target nhiều lần.
-4. Thay owner, scope, environment hoặc credential.
-5. Bị security block hoặc project retire.
-6. Revoke trust/client credential/role/token và kiểm phiên kết nối còn tồn dư.
+1. Register a principal with an owner/purpose.
+2. Receive credentials via cloud identity, mTLS, SPIFFE, or OAuth.
+3. Call APIs/targets repeatedly.
+4. Change owner, scope, environment, or credentials.
+5. Undergo a security block or project retirement.
+6. Revoke trust/client credentials/roles/tokens and check lingering connections.
 
-**Không chỉ xóa container hoặc dừng robot job rồi xem identity đã bị thu hồi.** Client registration, certificates, DB accounts, access tokens và cloud IAM grants có thể còn.
+**Deleting a container or stopping a bot job does not automatically revoke its identity.** Client registrations, certificates, DB accounts, access tokens, and cloud IAM grants can remain.
 
 ### 21.2. Owner Leaver
 
-Một người quản lý service account Leaver không có nghĩa dịch vụ production phải dừng ngay. Cần:
+A service account manager becoming a Leaver does not mean production services must halt immediately. Must:
 
-- Gỡ quyền người cũ trên IdP, PAM, vault, CI/CD và cloud IAM.
-- Chuyển ownership và alert contacts.
-- Rà secret người cũ từng biết hoặc mint.
-- Rotate/rekey theo rủi ro, không làm đứt dịch vụ không có kế hoạch.
-- Kiểm active OAuth grants, client certificates và long-running sessions.
-- Đối soát workload principal với resource owner approval hiện hành.
+- Remove the departing person's access across IdP, PAM, vaults, CI/CD, and cloud IAM.
+- Transfer ownership and alert contacts.
+- Audit secrets the former owner knew or minted.
+- Rotate/rekey based on risk without unscheduled service outages.
+- Check active OAuth grants, client certificates, and long-running sessions.
+- Reconcile workload principals against current resource-owner approvals.
 
-### 21.3. Attended robot và delegated user session
+### 21.3. Attended Bots vs. Delegated User Sessions
 
-Một attended robot dùng user context có thể mất quyền khi user Leaver hoặc session bị revoke. Một unattended robot dùng **identity độc lập** vẫn có thể tiếp tục nếu business purpose/owner hợp lệ; nhưng nó không được giữ **delegated refresh token của người đã nghỉ** để thực hiện hành động thay user.
+An attended bot using user context loses access when the user leaves or sessions are revoked. An unattended bot using an **independent identity** may keep running if its business purpose/owner remain valid, yet it must never retain a **departed person's delegated refresh token** to act as them.
 
-### 21.4. JWT client credentials cũng có cửa sổ tồn dư
+### 21.4. Client-Credentials JWTs Also Have Residual Windows
 
-Thu hồi client secret thường chặn việc phát **token mới**, nhưng access token đã phát cho service có thể vẫn được API chấp nhận đến khi `exp` hoặc có deny mechanism. Với quyền cao, cần **current-state enforcement** và bounded token lifetime.
+Revoking a client secret stops **new token issuance**, yet already-issued service access tokens can stay accepted until `exp` without deny mechanisms. For high privileges, apply **current-state enforcement** and bounded token lifetimes.
 
-## 22. Thu hồi session theo thiết bị và theo client
+## 22. Device-Scoped and Client-Scoped Session Revocation
 
-Người dùng có thể đăng nhập trên laptop, điện thoại và nhiều browser. Một nút “Sign out all devices” phải có phạm vi được định nghĩa rõ.
+Users log in across laptops, phones, and multiple browsers. A "Sign out all devices" button needs a clearly specified scope.
 
-### 22.1. Các mức thu hồi
+### 22.1. Revocation Scopes
 
-| Scope | Hành động mong muốn | Cảnh báo |
+| Scope | Desired Action | Caveat |
 | --- | --- | --- |
-| **Current session** | Kết thúc browser/app session hiện tại | Không tự thu hồi thiết bị khác |
-| **Device session** | Revoke grants/session gắn một thiết bị | Thiết bị chưa được liên kết đầy đủ |
-| **Client/application** | Revoke sessions/grants của một client | RP/SaaS local session có thể độc lập |
-| **User all sessions** | Invalidate tất cả sessions/grants quản lý được | Có hệ ngoài không hỗ trợ |
-| **Tenant-scoped** | Chặn sessions phát sinh từ tenant cụ thể | Không làm mất các relationship hợp lệ khác |
-| **Privilege-scoped** | Chặn elevation/role nhạy cảm | Các session read-only có thể tiếp tục nếu được phép |
-| **Security incident** | Revoke rộng, buộc reauth và credential review | Cần account recovery path an toàn |
+| **Current session** | Ends current browser/app session | Does not revoke other devices |
+| **Device session** | Revokes grants/sessions tied to one device | Device may not be fully bound |
+| **Client/application** | Revokes sessions/grants of one client | RP/SaaS local sessions may stay independent |
+| **User all sessions** | Invalidates all manageable sessions/grants | External systems may lack support |
+| **Tenant-scoped** | Blocks sessions from a specific tenant | Must preserve other valid relationships |
+| **Privilege-scoped** | Blocks elevated roles/activations | Read-only sessions may continue if allowed |
+| **Security incident** | Broad revocation, forced reauth, credential review | Needs safe account recovery path |
 
-### 22.2. Liên kết thiết bị phải đáng tin
+### 22.2. Device Binding Must Be Trustworthy
 
-Không dùng duy nhất `User-Agent`, IP hoặc tên thiết bị do client tự khai để xác định grant. Khi nền tảng hỗ trợ, dùng **device ID/registration, client ID, session ID và proof** có liên kết đáng tin; vẫn ghi rõ giới hạn attribution.
+Never rely solely on `User-Agent`, IP, or client-supplied device names to target grants. Where platforms support it, use **trusted device IDs/registrations, client IDs, session IDs, and proofs**, while noting attribution limits.
 
-### 22.3. “Đăng xuất tất cả” cần hiển thị trung thực
+### 22.3. "Sign Out Everywhere" Must Report Honestly
 
-Nếu một số ứng dụng SaaS không có API kết thúc phiên, sản phẩm không nên thông báo “đã đăng xuất khỏi mọi ứng dụng trên mọi thiết bị” chỉ vì IdP thu hồi grants. Nên thông báo **đã gửi yêu cầu, phần nào hoàn tất, phần nào đang xử lý/không hỗ trợ**.
+If some SaaS apps lack session-termination APIs, the UI must not claim "signed out of all apps on all devices" just because the IdP revoked grants. State clearly **what was requested, what succeeded, and what remains pending/unsupported**.
 
-## 23. Security events, CAEP/RISC và distributed revocation
+## 23. Security Events, CAEP/RISC, and Distributed Revocation
 
-Trong hệ phân tán, một thay đổi lifecycle cần lan tới nhiều **IdP, RP, resource server, gateway và SaaS**.
+In distributed environments, lifecycle updates must reach **IdPs, RPs, resource servers, gateways, and SaaS apps**.
 
-### 23.1. Event-driven approach
+### 23.1. Event-Driven Approach
 
 ~~~mermaid
 sequenceDiagram
@@ -836,29 +836,29 @@ sequenceDiagram
     I->>EV: Controlled retry / escalation if incomplete
 ~~~
 
-### 23.2. Sự kiện phải được xác thực
+### 23.2. Events Must Be Authenticated
 
-Một message dạng `revokeAll(person-1042)` có thể gây tác động lớn. Receiver phải xác minh:
+A message like `revokeAll(person-1042)` has high impact. Receivers must verify:
 
-- **Event source/issuer** và authorization của hệ phát.
-- **Event signature/authenticity** hoặc kênh bảo vệ phù hợp.
-- Subject mapping, tenant, relationship và intended scope.
-- Event ID, version, timestamp/effectiveAt.
+- **Event source/issuer** and sender authorization.
+- **Event signature/authenticity** or protected transport channel.
+- Subject mapping, tenant, relationship, and intended scope.
+- Event ID, version, timestamp/`effectiveAt`.
 - Replay/duplicate suppression.
-- Status mới nhất trước khi thay đổi.
-- Audit/correlation để truy hồi.
+- Latest state before mutating.
+- Audit/correlation for traceability.
 
-Không nhận event unsigned từ một queue công khai rồi revoke hoặc grant theo nội dung.
+Never consume unsigned events from public queues to revoke or grant access.
 
-### 23.3. CAEP và RISC
+### 23.3. CAEP and RISC
 
-Các họ **Continuous Access Evaluation Protocol (CAEP)** và **Risk and Incident Sharing and Coordination (RISC)** trong hệ sinh thái **Shared Signals Framework** cung cấp cách trao đổi tín hiệu về trạng thái truy cập/rủi ro giữa các hệ nếu triển khai hỗ trợ.
+The **Continuous Access Evaluation Protocol (CAEP)** and **Risk and Incident Sharing and Coordination (RISC)** specifications under the **Shared Signals Framework** enable exchanging access/risk signals where supported.
 
-**Chúng không tự biến mọi token thành revocable tức thì**. Receiver cần hiểu event, map identity/session, áp policy và kiểm hiệu lực. Phải xem vendor hỗ trợ tín hiệu nào và SLA ra sao; không giả định tất cả SaaS đều triển khai CAEP/RISC.
+**They do not magically make every token instantly revocable.** Receivers must understand events, map identities/sessions, apply policy, and enforce results. Verify which signals each vendor supports and their SLAs; never assume every SaaS implements CAEP/RISC.
 
-### 23.4. Idempotency và ordering
+### 23.4. Idempotency and Ordering
 
-Một event cũ có thể đến sau event mới:
+An older event may arrive after a newer one:
 
 ~~~text
 v11: User ACTIVE / session S1 created
@@ -869,13 +869,13 @@ Late delivery of v11 or v12 must not re-enable S1.
 New session S2 must be checked against current policy.
 ~~~
 
-Nên dùng **monotonic revocation epoch/state version** và kiểm transaction/state; không chỉ so timestamp theo đồng hồ không đồng bộ.
+Use **monotonic revocation epochs/state versions** and transactional/state guards rather than comparing unsynchronized timestamps alone.
 
-## 24. Thiết kế Revocation API có bằng chứng theo target
+## 24. Designing a Revocation API with Per-Target Evidence
 
-Một API điều phối thu hồi nên trả **tracking reference** và trạng thái từng hệ, không giả vờ gọi một endpoint là đã thu hồi mọi nơi.
+A revocation orchestration API should return a **tracking reference** and per-system status, rather than pretending one endpoint call cleared every system.
 
-### 24.1. Request contract minh họa
+### 24.1. Illustrative Request Contract
 
 ~~~json
 {
@@ -893,9 +893,9 @@ Một API điều phối thu hồi nên trả **tracking reference** và trạng
 }
 ~~~
 
-JSON chỉ là mẫu thiết kế. Không tin dữ liệu actor/scope do một caller không có thẩm quyền tự cung cấp. Các trường phải được kiểm tại server.
+This JSON is a design pattern only. Never trust actor/scope assertions from unauthorized callers; validate fields server-side.
 
-### 24.2. Response trạng thái minh họa
+### 24.2. Illustrative Status Response
 
 ~~~json
 {
@@ -922,33 +922,33 @@ JSON chỉ là mẫu thiết kế. Không tin dữ liệu actor/scope do một c
 }
 ~~~
 
-`accepted=true` chỉ xác nhận hệ nhận yêu cầu xử lý; **không đồng nghĩa toàn bộ target đã deny**. Tên trạng thái là mô hình minh họa, không phải API chuẩn của một sản phẩm.
+`accepted=true` confirms only intake of the command; **it never implies all targets now deny access**. Status names are illustrative, not a vendor API standard.
 
-### 24.3. State per target
+### 24.3. Per-Target States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **PENDING** | Chưa xử lý hoặc đang chờ |
-| **SENT** | Gửi yêu cầu, chưa có kết quả xác minh |
-| **APPLIED** | Target báo đã thay đổi local session/grant |
-| **VERIFIED_DENIED** | Có bằng chứng access bị chặn đúng scope |
-| **UNKNOWN** | Không đọc/kiểm được trạng thái |
-| **PARTIAL** | Chỉ một số phiên/đích đã xử lý |
-| **FAILED** | Xử lý thất bại cần remediation |
-| **NOT_SUPPORTED** | Target không hỗ trợ hành động cụ thể |
-| **EXCEPTION_ACCEPTED** | Rủi ro được chấp thuận bởi thẩm quyền, có hạn xử lý |
+| **PENDING** | Not yet processed or waiting |
+| **SENT** | Request dispatched; no verification result yet |
+| **APPLIED** | Target reports local session/grant updated |
+| **VERIFIED_DENIED** | Confirmed evidence that access is blocked in scope |
+| **UNKNOWN** | Unable to read/verify state |
+| **PARTIAL** | Only a subset of sessions/targets processed |
+| **FAILED** | Processing failed; needs remediation |
+| **NOT_SUPPORTED** | Target does not support the specific action |
+| **EXCEPTION_ACCEPTED** | Risk formally accepted by authority with due date |
 
-Không tự đổi **NOT_SUPPORTED** hoặc **UNKNOWN** thành **VERIFIED_DENIED** để hoàn thành SLA.
+Never relabel **NOT_SUPPORTED** or **UNKNOWN** as **VERIFIED_DENIED** just to meet SLA metrics.
 
-## 25. Java/Spring Security: hủy phiên server-side
+## 25. Java/Spring Security: Server-Side Session Invalidation
 
-Trong ứng dụng Java dùng `HttpSession`, logout thường cần **invalidate local session** và xóa security context/cookie phù hợp.
+In Java apps using `HttpSession`, logout typically **invalidates the local session** and clears security context and cookies.
 
-### 25.1. Ví dụ minh họa cho phiên hiện tại
+### 25.1. Illustrative Example for the Current Session
 
 ~~~java
-// Mẫu minh họa cho ứng dụng servlet stateful.
-// Chưa bao gồm đầy đủ CSRF, logout handler, OIDC hoặc distributed storage.
+// Illustrative sample for a stateful servlet application.
+// Omits full CSRF, logout handlers, OIDC, or distributed storage.
 @PostMapping("/session/logout")
 public ResponseEntity<Void> logout(
         HttpServletRequest request,
@@ -972,20 +972,20 @@ public ResponseEntity<Void> logout(
 }
 ~~~
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-- Spring Security có logout handlers/cấu hình riêng; trong hệ thực tế nên dùng **mechanism được framework hỗ trợ** thay vì tự xây lại.
-- Cookie xóa đúng nếu **name/path/domain** khớp cookie ban đầu; mẫu trên cố ý đơn giản.
-- Phải bảo vệ logout/mutation endpoint trước CSRF theo mô hình browser, và cấu hình `SameSite`, `Secure`, `HttpOnly` phù hợp.
-- Đoạn code **chỉ thu hồi session tại ứng dụng hiện tại**, không hủy JWT của API khác, OP session, mobile sessions hay cloud token.
-- Nếu ứng dụng stateless với JWT, `HttpSession.invalidate()` không phải cơ chế revoke access token.
+- Spring Security provides built-in logout handlers/configs; use **framework-supported mechanisms** in production rather than rolling your own.
+- Cookie deletion succeeds only when **name/path/domain** match the original cookie; the snippet above is intentionally minimal.
+- Protect logout/mutation endpoints against CSRF in browser apps, and configure `SameSite`, `Secure`, and `HttpOnly` properly.
+- This snippet **only revokes the current app's session**; it does not invalidate JWTs for other APIs, OP sessions, mobile sessions, or cloud tokens.
+- For stateless JWT apps, `HttpSession.invalidate()` does not revoke access tokens.
 
-### 25.2. Thu hồi tất cả sessions khi dùng Spring Session
+### 25.2. Revoking All Sessions with Spring Session
 
-Với ứng dụng phân tán có **Spring Session** và store chung, có thể dùng repository hỗ trợ tra session theo principal để xóa các sessions được tìm thấy.
+In distributed apps using **Spring Session** with a shared store, a principal-indexed repository can find and delete matching sessions.
 
 ~~~java
-// PSEUDOCODE: cấu trúc hướng dẫn; type tùy Spring Session version/store.
+// PSEUDOCODE: structural guide; types depend on Spring Session version/store.
 void revokeSessionsForPrincipal(
         String principalName,
         AuthorizedRevocationRequest request) {
@@ -1004,28 +1004,28 @@ void revokeSessionsForPrincipal(
 }
 ~~~
 
-Những điều cần kiểm:
+Checks required:
 
-- Repository thực sự có **principal index** và quản lý sessions đang hoạt động.
-- Dùng principal identity đã được liên kết bền vững; tránh username/email tái sử dụng.
-- Có thể xuất hiện session mới giữa lúc list và delete; phải có **session version/deny guard** để không bỏ sót khi security block.
-- Không gửi raw sessionId vào audit nếu nó là credential; dùng tham chiếu an toàn.
-- Những instance khác phải quan sát invalidation đúng thời hạn.
-- Thử cả request đã bắt đầu trước lệnh revoke và request sau revoke.
+- Confirm the repository maintains a **principal index** and tracks active sessions.
+- Index by stably linked principal identity rather than reusable usernames/emails.
+- New sessions can appear between listing and deletion; pair a **session version/deny guard** so security blocks leave no gaps.
+- Never write raw `sessionId` values to audits if they act as credentials; use safe references.
+- Other instances must observe invalidations promptly.
+- Test both in-flight requests started before revocation and new post-revoke requests.
 
-### 25.3. Logout endpoint khác admin revoke endpoint
+### 25.3. User Logout Endpoints vs. Admin Revocation Endpoints
 
-User tự logout cần quyền trên **session của chính mình**. Security admin có thể revoke phiên người khác theo policy. Không mở một API `DELETE /sessions/{id}` cho bất kỳ user đã đăng nhập nào mà không kiểm **subject, tenant, owner và role**.
+Users logging out act only on **their own sessions**. Security admins may revoke others' sessions per policy. Never expose `DELETE /sessions/{id}` to any authenticated user without checking **subject, tenant, owner, and role**.
 
-## 26. Java/Spring Security: kiểm JWT sau khi bị thu hồi
+## 26. Java/Spring Security: Rejecting Revoked JWTs
 
-Spring Security Resource Server có thể xác minh JWT signature/issuer/expiry; để hỗ trợ thu hồi sớm cần thêm cơ chế **revocation-aware** tại đúng trust boundary.
+Spring Security Resource Server validates JWT signatures/issuers/expiry; supporting early revocation requires adding a **revocation-aware** check at the right trust boundary.
 
-### 26.1. Validator minh họa
+### 26.1. Illustrative Validator
 
 ~~~java
-// PSEUDOCODE tích hợp với JwtDecoder; không phải app độc lập.
-// Cần cấu hình chữ ký/issuer/audience và các checks mặc định riêng.
+// PSEUDOCODE integrating with JwtDecoder; not a standalone app.
+// Standard signature/issuer/audience checks must be configured separately.
 final class RevocationAwareJwtValidator
         implements OAuth2TokenValidator<Jwt> {
 
@@ -1057,22 +1057,22 @@ final class RevocationAwareJwtValidator
 }
 ~~~
 
-Đoạn mã chỉ minh họa **một điểm hook**, cần thêm issuer/subject null handling, session epoch, `aud`, scope, tenant và fail-safe khi store không khả dụng. Cần kết hợp validator với **các kiểm tra JWT tiêu chuẩn**; không thay signature/expiry validation bằng lệnh `isTokenRevoked()`.
+This snippet illustrates only **one hook point**; production needs null-safe issuer/subject handling, session epochs, `aud`, scopes, tenants, and fail-safe handling when the store is down. Always pair this validator with **standard JWT validation**; never replace signature/expiry checks with `isTokenRevoked()`.
 
-### 26.2. Quy tắc thiết kế denylist
+### 26.2. Denylist Design Rules
 
-- Khóa lookup nên gồm **issuer, token ID hoặc session/grant ID**, và scope thích hợp; `jti` có thể không tồn tại.
-- Chỉ lưu **thông tin cần thiết** đến khi token chắc chắn hết hiệu lực theo expiration/leeway.
-- Nếu revoke cả user, dùng **revocation epoch/sessionVersion** để tránh liệt kê hàng triệu token.
-- Nếu dùng cache, cần cơ chế invalidation và bounded staleness.
-- Khi store unavailable, xử lý theo risk; không mặc định trạng thái **NOT_REVOKED**.
-- Với token sender-constrained, vẫn phải kiểm client proof/certificate binding theo profile.
+- Lookup keys should incorporate **issuer, token ID or session/grant ID**, and appropriate scope; `jti` may be absent.
+- Retain entries **only as long as needed** until tokens definitely expire including leeway.
+- For user-wide revocation, use a **revocation epoch/`sessionVersion`** instead of enumerating millions of tokens.
+- If cached, enforce invalidation and bounded staleness.
+- When the store is unavailable, respond per risk policy; never default to **`NOT_REVOKED`**.
+- For sender-constrained tokens, still validate client proof/certificate binding per profile.
 
-### 26.3. Đừng đọc token rồi tự trả 200
+### 26.3. Never Decode a Token and Blindly Return 200
 
-Một API chỉ `JwtDecoder.decode()` mà bỏ qua authorization cho `resource/action/tenant` vẫn có thể cấp quyền sai dù revocation hoạt động tốt. Phải kiểm **AuthN + active session/token + AuthZ**.
+An API calling `JwtDecoder.decode()` while skipping `resource/action/tenant` authorization can still grant improper access even if revocation works. Enforce **AuthN + active session/token + AuthZ**.
 
-## 27. Pseudocode coordinator: thu hồi nhiều hệ thống
+## 27. Coordinator Pseudocode: Multi-System Revocation
 
 ~~~text
 revokeAccess(authoritativeEvent):
@@ -1107,67 +1107,67 @@ revokeAccess(authoritativeEvent):
         or scoped exceptions are transparently recorded
 ~~~
 
-**Đây là mã giả kiến trúc.** Hành động nâng revocation epoch và tạo outbox cần transaction/consistency thích hợp. Đối với Leaver, hệ thống phải ngăn **cấp mới bởi task cũ**, không chỉ xử lý các phiên hiện có.
+**This is architectural pseudocode.** Raising the revocation epoch and writing to the outbox require proper transactional consistency. For Leavers, the system must prevent **new issuance by queued older tasks**, not merely clean existing sessions.
 
-### 27.1. Race condition phổ biến
+### 27.1. Common Race Condition
 
 ~~~text
-18:00:00  Security revoke sessions for user A
+18:00:00  Security revokes sessions for user A
 18:00:01  IGA queries existing sessions
 18:00:02  Old login task creates a new session
 18:00:03  IGA deletes only sessions from snapshot
 18:00:04  New session survives although A is blocked
 ~~~
 
-Cần **policy gate trên việc tạo phiên mới**, kiểm identity status/current revocation epoch và transaction ordering thích hợp. “Delete every session in current list” chưa đủ.
+Place a **policy gate on session creation**, checking identity status, current revocation epoch, and transaction ordering. "Delete every session in the current list" is insufficient.
 
-### 27.2. Idempotent retries
+### 27.2. Idempotent Retries
 
-Một outbox message có thể được giao ít nhất một lần và lặp. `revoke(session)` cần xử lý an toàn khi session đã không còn. Nhưng **idempotency không cho phép event cũ hạ thấp security state**. Dùng version và compare-and-set/monotonic guard khi thích hợp.
+Outbox messages may deliver at-least-once with duplicates. `revoke(session)` must handle already-deleted sessions safely. Yet **idempotency must never let stale events downgrade security state**. Use versions and compare-and-set/monotonic guards.
 
-### 27.3. Hai loại thành công khác nhau
+### 27.3. Two Distinct Forms of Success
 
-- **Control plane:** đã gửi lệnh revoke và issuer đánh dấu.
-- **Data plane:** PEP/target thực tế từ chối request/token/session.
+- **Control plane:** revocation command dispatched and marked at issuer.
+- **Data plane:** PEP/target actually rejects requests/tokens/sessions.
 
-Cần ghi cả hai, đặc biệt khi resource server dùng cache/JWT offline.
+Track both, especially where resource servers cache or validate JWTs offline.
 
-## 28. Reauthentication, step-up và session revocation
+## 28. Reauthentication, Step-Up, and Session Revocation
 
-Không phải mọi tình huống cần revoke toàn bộ session. Có trường hợp đủ dùng **step-up authentication** hoặc reauthentication với assurance cao hơn.
+Not every trigger demands killing the entire session. Sometimes **step-up authentication** or higher-assurance reauthentication suffices.
 
-### 28.1. Khi nào step-up hợp lý?
+### 28.1. When Does Step-Up Make Sense?
 
-- User chuyển sang thao tác rủi ro cao.
-- Phiên quá lâu kể từ lần MFA gần nhất.
-- Device posture hoặc network risk thay đổi, nhưng chưa có bằng chứng compromise.
-- Approval một giao dịch đặc quyền cần authentication freshness.
-- Policy mới đòi factor chống phishing cho một action.
+- User transitions to a high-risk operation.
+- Too much time passed since the last MFA event.
+- Device posture or network risk shifted without confirmed compromise.
+- Approving a privileged transaction needs authentication freshness.
+- New policy requires a phishing-resistant factor for a specific action.
 
-### 28.2. Khi nào revoke phù hợp hơn?
+### 28.2. When Is Revocation More Appropriate?
 
-- Session/cookie/token bị nghi đánh cắp.
-- Identity bị block hoặc Leaver.
-- Grant/role cũ không còn hợp lệ.
-- Recovery factor bị chiếm.
-- Device mất kiểm soát.
-- Sự kiện logout toàn bộ sessions có chủ đích.
+- Suspected theft of session/cookie/token.
+- Identity blocked or Leaver.
+- Underlying grant/role no longer valid.
+- Recovery factor compromised.
+- Device lost control.
+- Explicit logout-all-sessions event.
 
-### 28.3. Step-up không xóa session đã bị chiếm
+### 28.3. Step-Up Does Not Purge a Compromised Session
 
-Buộc MFA trên action đặc quyền có thể hạn chế rủi ro, nhưng một session bị đánh cắp có thể vẫn truy cập những endpoint **không yêu cầu step-up**. Nếu security incident nghiêm trọng, cần revoke session/token và xem xét credential recovery, không chỉ đòi user nhập thêm OTP.
+Forcing MFA on privileged actions curbs impact, yet a stolen session can keep hitting endpoints **that do not require step-up**. In serious security incidents, revoke sessions/tokens and run credential recovery—do not just ask for another OTP.
 
-### 28.4. Auth time, assurance và role freshness
+### 28.4. `auth_time`, Assurance, and Role Freshness
 
-Trong OIDC, có thể dùng `auth_time`, `acr`, `amr`, `max_age`/cơ chế tương ứng tùy provider để đánh giá freshness. **Một ID token chứa `auth_time` không tự thu hồi access token**. Từng PEP phải kiểm security state/assurance như policy yêu cầu.
+In OIDC, use `auth_time`, `acr`, `amr`, and `max_age` where supported by providers to judge freshness. **An ID token carrying `auth_time` does not automatically revoke access tokens.** Each PEP must enforce security state and assurance per policy.
 
-## 29. Caching, thời gian và propagation guarantees
+## 29. Caching, Timing, and Propagation Guarantees
 
-Một lý do lớn khiến thu hồi không tức thì là **cache** ở issuer, gateway, application, CDN, authorization engine, DB connection pool và các replica.
+A major reason revocation isn't instantaneous is **caching** across issuers, gateways, apps, CDNs, authorization engines, DB pools, and replicas.
 
-### 29.1. Cửa sổ tồn dư
+### 29.1. Residual Windows
 
-Một cách mô hình hóa:
+One way to model them:
 
 ~~~text
 Issued access token lifetime: 15 min
@@ -1176,34 +1176,34 @@ SCIM propagation delay:       variable
 SaaS session invalidation:    provider-dependent
 Active SSH session:           until terminated or disconnects
 
-Không thể suy ra "revoke complete in 2 min"
-chỉ từ một TTL trong các thành phần.
+Cannot infer "revoke complete in 2 min"
+from a single component's TTL.
 ~~~
 
-Nếu PEP chỉ kiểm token `exp`, rủi ro tồn dư có thể gần bằng **remaining token lifetime**. Nếu một SSH session không có session termination, thời gian tồn dư có thể **không bị chặn bởi token TTL**.
+If a PEP checks only token `exp`, residual exposure can approach the **remaining token lifetime**. If an SSH session lacks forced termination, exposure may **not be bounded by token TTL at all**.
 
-### 29.2. Bounded staleness
+### 29.2. Bounded Staleness
 
-Hệ thống nên xác định **mức độ trễ tối đa chấp nhận được** theo action risk, chứ không chỉ đặt TTL tùy ý:
+Define **maximum acceptable latency** by action risk rather than picking arbitrary TTLs:
 
-- Quyền thấp rủi ro có thể chấp nhận cache ngắn.
-- `role.grant`, `payment.approve`, export PII hoặc production admin có thể cần state check gần real-time.
-- PEP phải nhận invalidation event hoặc tra nguồn tin cậy cho hành động đặc biệt nhạy cảm.
-- Khi event channel lỗi, cần fallback polling/readback và exception reporting.
+- Low-risk reads may tolerate short caches.
+- `role.grant`, `payment.approve`, PII exports, or production admin may need near-real-time state checks.
+- PEPs must ingest invalidation events or query trusted sources for especially sensitive operations.
+- When event channels fail, use fallback polling/readback and exception reporting.
 
-### 29.3. Clock skew
+### 29.3. Clock Skew
 
-Các trường `exp`, `nbf`, `iat`, `auth_time`, `effectiveAt`, `revokedAt` cần timezone/đồng hồ đáng tin. Leeway kiểm token phải **nhỏ, có chủ đích**; không mở khoảng chấp nhận quá lớn để che clock drift nghiêm trọng.
+`exp`, `nbf`, `iat`, `auth_time`, `effectiveAt`, and `revokedAt` rely on trustworthy clocks/timezones. Token validation leeway must be **small and deliberate**; never widen leeway excessively to hide severe clock drift.
 
-### 29.4. Consistency không giống availability
+### 29.4. Consistency Differs from Availability
 
-Thêm online token introspection giảm thời gian chấp nhận token đã revoke, nhưng có thể làm resource server phụ thuộc issuer availability. Cần thiết kế fail-safe, capacity, timeout, circuit breaker và runbook outage thay vì chọn “fail open” một cách vô điều kiện.
+Adding online token introspection shrinks revoked-token acceptance windows while coupling resource servers to issuer availability. Design fail-safes, capacity, timeouts, circuit breakers, and outage runbooks rather than defaulting blindly to "fail open."
 
-## 30. Audit trail, privacy và incident evidence
+## 30. Audit Trails, Privacy, and Incident Evidence
 
-Một lần thu hồi cần đủ chứng cứ để xác định **nguyên nhân, phạm vi, người thực hiện, quyết định, từng target và thời điểm quyền thực tế bị chặn**.
+Every revocation needs enough evidence to determine **cause, scope, initiator, decisions, each target, and when access actually stopped**.
 
-### 30.1. Event minh họa
+### 30.1. Illustrative Event
 
 ~~~json
 {
@@ -1224,7 +1224,7 @@ Một lần thu hồi cần đủ chứng cứ để xác định **nguyên nhâ
 }
 ~~~
 
-### 30.2. Target outcome minh họa
+### 30.2. Illustrative Target Outcome
 
 ~~~json
 {
@@ -1242,98 +1242,98 @@ Một lần thu hồi cần đủ chứng cứ để xác định **nguyên nhâ
 }
 ~~~
 
-Dữ liệu là mẫu, không phải schema chuẩn. **Không tự đặt `VERIFIED_DENIED` khi chưa có phép đo hoặc bằng chứng được xác nhận**.
+These are sample payloads, not rigid standard schemas. **Never assign `VERIFIED_DENIED` without confirmed measurements or evidence.**
 
-### 30.3. Dữ liệu cần tránh trong log
+### 30.3. Data to Keep Out of Logs
 
-- Raw session cookie/session ID có thể dùng xác thực.
-- Access/refresh tokens, password, OTP, private key.
-- Full ID token hoặc signed assertions nếu có thể bị tái sử dụng hoặc gây lộ PII.
-- Dữ liệu nghiệp vụ/khách hàng không cần để chứng minh revocation.
-- Device fingerprint quá chi tiết không có căn cứ privacy.
+- Raw session cookies/session IDs usable for authentication.
+- Access/refresh tokens, passwords, OTPs, private keys.
+- Full ID tokens or signed assertions if replayable or exposing PII.
+- Business/customer payloads unnecessary to prove revocation.
+- Overly granular device fingerprints lacking privacy justification.
 
-Nên dùng **correlation IDs không có khả năng xác thực**, reference tới kho evidence và kiểm soát retention/quyền xem.
+Use **non-authenticating correlation IDs**, evidence-store references, and retention/access controls.
 
-### 30.4. Dữ liệu quan trọng cho điều tra
+### 30.4. Key Investigative Data
 
-Một câu hỏi điều tra: “Có request nào PERMIT sau Leaver effectiveAt không?”. Cần tương quan **HRIS event time, issuer revoke, PEP decision, API/target action outcome, clock skew, log ingestion delay và session identity**. Chỉ xem một dòng `user.disabled=true` không đủ.
+A typical audit question: "Were any requests PERMITTED after Leaver `effectiveAt`?" Correlate **HRIS event times, issuer revokes, PEP decisions, API/target action outcomes, clock skew, log ingestion delays, and session identities**. Reading a single `user.disabled=true` line is insufficient.
 
-## 31. Reconciliation và chứng minh quyền không còn hiệu lực
+## 31. Reconciliation and Proving Access Has Ended
 
-**Reconciliation** so **desired session/access state** từ IAM/JML với **observed session/token/role state**, đồng thời kiểm **effective authorization** nơi có thể.
+**Reconciliation** compares **desired session/access state** from IAM/JML against **observed session/token/role state**, while testing **effective authorization** where feasible.
 
-### 31.1. Ma trận đối soát
+### 31.1. Reconciliation Matrix
 
-| Desired state | Observed/effective state | Kết luận |
+| Desired State | Observed / Effective State | Conclusion |
 | --- | --- | --- |
-| Session S1 revoked | S1 bị PEP DENY | **MATCH / VERIFIED_DENIED** |
-| IdP session revoked | SaaS local session còn ACTIVE | **RESIDUAL_SESSION** |
-| Refresh grant revoked | Access JWT cũ vẫn PERMIT | **TOKEN_RESIDUAL** |
-| User Leaver | VPN tunnel vẫn kết nối | **NETWORK_SESSION_RESIDUAL** |
-| PAM elevation expired | SSH session vẫn có quyền admin | **PRIVILEGED_RESIDUAL** |
-| Mover gỡ SalesAdmin | Old token vẫn có quyền Sales | **ROLE_CLAIM_STALENESS** |
-| Device revoked | Một native client còn refresh family | **DEVICE_GRANT_GAP** |
-| User blocked | Login mới vẫn tạo được session | **SESSION_CREATION_BYPASS** |
-| SCIM disable acknowledged | SaaS API cho request tiếp theo | **TARGET_ENFORCEMENT_GAP** |
-| Target không trả state | Không biết còn quyền hay không | **UNKNOWN**, không tự ghi PASS |
-| Service decommissioned | Client credential vẫn mint token | **ORPHANED_GRANT** |
+| Session S1 revoked | S1 DENIED by PEP | **MATCH / VERIFIED_DENIED** |
+| IdP session revoked | SaaS local session still ACTIVE | **RESIDUAL_SESSION** |
+| Refresh grant revoked | Old access JWT still PERMITS | **TOKEN_RESIDUAL** |
+| User Leaver | VPN tunnel remains connected | **NETWORK_SESSION_RESIDUAL** |
+| PAM elevation expired | SSH session keeps admin rights | **PRIVILEGED_RESIDUAL** |
+| Mover removed `SalesAdmin` | Old token keeps Sales rights | **ROLE_CLAIM_STALENESS** |
+| Device revoked | Native client keeps refresh family | **DEVICE_GRANT_GAP** |
+| User blocked | New login still creates sessions | **SESSION_CREATION_BYPASS** |
+| SCIM disable acknowledged | SaaS API serves next request | **TARGET_ENFORCEMENT_GAP** |
+| Target returns no state | Unknown whether access remains | **UNKNOWN**; never auto-mark PASS |
+| Service decommissioned | Client credential still mints tokens | **ORPHANED_GRANT** |
 
-### 31.2. Nguồn cần đối chiếu
+### 31.2. Sources to Reconcile
 
-- **HRIS/Identity Registry:** relationship, lifecycle status, effectiveAt.
-- **IdP/Authorization Server:** OP sessions, client grants, token families, revocation/epoch.
-- **Application session stores:** cookie-backed sessions và local grants.
-- **SCIM/Target management API:** account/group/role/active state.
-- **API gateway/PDP/PEP:** quyết định chấp nhận token, quyền hiện hành.
+- **HRIS/Identity Registry:** relationships, lifecycle statuses, `effectiveAt`.
+- **IdP/Authorization Server:** OP sessions, client grants, token families, revocation/epochs.
+- **Application session stores:** cookie-backed sessions and local grants.
+- **SCIM/Target management APIs:** accounts, groups, roles, active flags.
+- **API gateways/PDPs/PEPs:** token acceptance decisions and current permissions.
 - **PAM/VPN/OS/DB:** active sessions, open connections, jobs/tunnels.
-- **Cloud IAM/workload registry:** role sessions, clients, keys và token issuance.
-- **SIEM/Audit:** correlation, target actions và exceptions.
+- **Cloud IAM/workload registries:** role sessions, clients, keys, and token issuance.
+- **SIEM/Audit:** correlation, target actions, and exceptions.
 
-### 31.3. “Phép thử thu hồi” phải an toàn
+### 31.3. "Revocation Tests" Must Be Safe
 
-Để xác minh một session đã bị chặn, nên dùng **kiểm tra không phá dữ liệu**, ví dụ call read-only API hoặc test endpoint phù hợp, với kiểm soát và quyền được cho phép. Không thực hiện một giao dịch nguy hiểm chỉ để chứng minh token cũ vẫn có hiệu lực.
+To verify a session is blocked, use **non-destructive checks**, such as calling an approved read-only API or test endpoint with proper permissions. Never run dangerous transactions just to prove an old token still works.
 
-Một phép thử 401/403 cần phân biệt **token invalid, API down, network error hoặc quyền tài nguyên bị từ chối vì lý do khác**. Bằng chứng phải đúng với khẳng định.
+A 401/403 test must distinguish **invalid token, API outage, network failure, or unrelated resource denial**. Evidence must match the claim.
 
-### 31.4. Hoàn tất khi nào?
+### 31.4. When Is It Complete?
 
-Một workflow có thể kết thúc với **VERIFIED_DENIED cho tất cả target bắt buộc**, hoặc trạng thái **PARTIAL** với exception có owner/SLA nếu nền tảng không cho phép xác minh toàn bộ. Không nên ghi `SUCCESS` nếu security team còn biết một phiên RDP đang mở.
+A workflow completes with **VERIFIED_DENIED across all mandatory targets**, or **PARTIAL** with owner/SLA-tracked exceptions where platforms prevent full verification. Never report `SUCCESS` while security knows an RDP session remains open.
 
-## 32. Incident response: token/session bị chiếm
+## 32. Incident Response: Compromised Tokens/Sessions
 
-### 32.1. Dấu hiệu
+### 32.1. Indicators
 
-- Token xuất hiện trong log, repository hoặc bên ngoài nơi được phép.
-- Session hoạt động ở vị trí/thiết bị lạ.
-- Refresh-token reuse phát hiện bởi issuer.
-- Đồng thời sử dụng một phiên ở các vùng không hợp lý.
-- API request bất thường với role nhạy cảm.
-- Người dùng báo thiết bị mất hoặc login không do mình thực hiện.
-- Session tiếp tục thực thi sau security block/Leaver.
-- Xảy ra nhiều token issuance mới dù đã revoke một grant.
+- Tokens appearing in logs, repositories, or unauthorized locations.
+- Session activity from unfamiliar locations/devices.
+- Refresh-token reuse detected by the issuer.
+- Concurrent use of one session from implausible regions.
+- Unusual API calls under sensitive roles.
+- User reporting a lost device or unrecognized login.
+- Sessions continuing to execute past security blocks/Leavers.
+- Fresh token issuances despite a revoked grant.
 
-### 32.2. Quy trình xử lý
+### 32.2. Response Procedure
 
-1. Xác định identity, issuer, client, target, tenant và token/session scope.
-2. Mở incident, lưu bằng chứng ở mức không lộ secret.
-3. Áp **deny/security block** tại PEP/gateway nơi cần và khả thi.
-4. Revoke sessions, refresh families và access tokens/grants theo threat model.
-5. Chấm dứt các phiên PAM/VPN/SSH hoặc privileged sessions liên quan.
-6. Rà MFA recovery methods, credential/password, device trust và delegated grants.
-7. Kiểm activity từ thời điểm nghi compromise: action, data access, role grants và persistence.
-8. Rotate/rekey credentials liên quan, bảo vệ token issuance mới.
-9. Reconcile mọi target, kiểm token cũ bị từ chối và không còn đường bypass.
-10. Khôi phục account/session hợp lệ theo policy và đóng incident sau review.
+1. Identify identity, issuer, client, target, tenant, and token/session scope.
+2. Open an incident; preserve evidence without leaking secrets.
+3. Apply **deny/security blocks** at PEPs/gateways wherever needed and feasible.
+4. Revoke sessions, refresh families, and access tokens/grants per threat model.
+5. Terminate related PAM/VPN/SSH or privileged sessions.
+6. Audit MFA recovery methods, credentials/passwords, device trust, and delegated grants.
+7. Review activity since suspected compromise: actions, data reads, role grants, persistence.
+8. Rotate/rekey affected credentials and protect new token issuance.
+9. Reconcile all targets; verify old tokens fail and no bypass paths remain.
+10. Restore valid accounts/sessions per policy and close incident after review.
 
-### 32.3. Không “re-enable” quá sớm
+### 32.3. Never "Re-enable" Too Early
 
-Sau khi revoke vì compromise, cho phép reauthentication với password cũ, MFA factor đã bị chiếm hoặc thiết bị chưa xử lý có thể khiến attacker tạo session mới ngay. Khôi phục phải gắn với **identity proofing/recovery và cập nhật trust** khi rủi ro yêu cầu.
+After revoking for compromise, allowing reauthentication with the old password, compromised MFA factor, or uncleaned device lets attackers open a new session right away. Recovery must follow **identity proofing/recovery and refreshed trust** per risk.
 
-## 33. Case study: Leaver trong hệ SSO + SaaS + API
+## 33. Case Study: Leaver in SSO + SaaS + API Ecosystem
 
-Một tổ chức dùng HRIS, IdP OIDC, portal có session cookie, ERP SaaS có SCIM và API gateway dùng JWT.
+An organization runs HRIS, OIDC IdP, a cookie-backed portal, SCIM-enabled ERP SaaS, and a JWT-protected API gateway.
 
-### 33.1. Trước Leaver
+### 33.1. Before Leaver
 
 ~~~text
 Identity: person-1042
@@ -1346,84 +1346,84 @@ Finance API JWT: exp in 20 minutes
 VPN: connected
 ~~~
 
-### 33.2. Leaver effective lúc 18:00
+### 33.2. Leaver Effective at 18:00
 
-1. HRIS phát event và IGA xác minh identity/relationship.
-2. IGA ghi revocation command versioned, nâng security/epoch guard nếu hệ hỗ trợ.
-3. IdP disable login mới và revoke sessions/grants theo capability.
-4. Portal xóa các local sessions của subject.
-5. SaaS connector disable user, yêu cầu terminate sessions bằng API riêng nếu có.
-6. Finance API gateway/PEP chặn JWT cũ thông qua current-state check/denylist.
-7. VPN disconnect và kiểm không còn tunnel.
-8. Audit ghi outcomes từng target; reconciliation thử các đường có rủi ro cao.
-9. Một ERP local session vẫn ACTIVE → `RESIDUAL_SESSION`, security mở exception và xử lý.
-10. Chỉ khi target từ chối quyền cần chặn hoặc có exception minh bạch mới kết thúc vận hành đúng quy trình.
+1. HRIS emits event; IGA verifies identity/relationship.
+2. IGA records a versioned revocation command and raises security/epoch guards where supported.
+3. IdP disables new logins and revokes sessions/grants per capability.
+4. Portal deletes local sessions for the subject.
+5. SaaS connector disables the user and calls separate session termination APIs if available.
+6. Finance API gateway/PEP blocks old JWTs via current-state check/denylist.
+7. VPN disconnects and confirms tunnel closure.
+8. Audits log per-target outcomes; reconciliation probes high-risk paths.
+9. One ERP local session remains ACTIVE → `RESIDUAL_SESSION`; security opens an exception and remediates.
+10. Operations close properly only once required targets deny access or transparent exceptions are tracked.
 
-### 33.3. Sai lầm phổ biến
+### 33.3. Common Pitfall
 
-Tổ chức báo “Offboarding hoàn tất” chỉ vì IdP disabled và SCIM trả 200, trong khi portal, VPN và ERP vẫn có phiên đang mở. Đây là **độ lệch giữa control-plane completion và effective access**.
+Organizations declare "Offboarding complete" simply because the IdP shows disabled and SCIM returned 200, while the portal, VPN, and ERP retain live sessions. That is the **gap between control-plane completion and effective access**.
 
-## 34. Case study: Mover và JWT role claim cũ
+## 34. Case Study: Mover and Stale JWT Role Claims
 
-**An** chuyển từ Sales sang Finance lúc 09:15. Access token JWT trước đó có role `SalesAdmin` và hết hạn lúc 10:00.
+**An** transfers from Sales to Finance at 09:15. An earlier JWT access token carries role `SalesAdmin` expiring at 10:00.
 
-### 34.1. Không có revocation-aware PEP
+### 34.1. Without a Revocation-Aware PEP
 
-API chỉ kiểm chữ ký và `exp`; từ 09:15–10:00 An có thể tiếp tục thực hiện `sales.discount.approve` dù role đã bị gỡ ở IAM.
+The API verifies only signature and `exp`; from 09:15–10:00 An can still execute `sales.discount.approve` even though IAM removed the role.
 
-### 34.2. Có revocation-aware PEP
+### 34.2. With a Revocation-Aware PEP
 
-IGA nâng `entitlementVersion` hoặc cập nhật deny policy; Sales API kiểm version/current entitlement tại thao tác nhạy cảm. Token cũ bị từ chối hoặc yêu cầu reauthentication.
+IGA bumps `entitlementVersion` or updates deny policy; the Sales API checks version/current entitlements on sensitive actions. The old token is rejected or forced to reauthenticate.
 
-### 34.3. Đánh đổi
+### 34.3. Trade-Off
 
-Kiểm dữ liệu hiện hành có chi phí network/cache/availability. Nếu tổ chức chấp nhận cửa sổ tối đa 5 phút, phải **đo thực tế và tài liệu hóa**; nếu hành động cấp quyền đặc quyền đòi chặn tức thời, không thể chỉ dùng JWT offline TTL 45 phút.
+Checking live state carries network/cache/availability costs. If the organization accepts up to a 5-minute window, **measure and document it**; if privileged actions require immediate cutoff, a 45-minute offline JWT TTL cannot be used alone.
 
-## 35. Ma trận kiểm thử session revocation
+## 35. Session Revocation Test Matrix
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test Case | Condition | Expected Result |
 | --- | --- | --- |
-| Logout current session | Cookie application hiện tại | Cookie/session bị vô hiệu; request tiếp theo bị từ chối |
-| Stolen cookie reused | Server session đã revoked | Không còn được chấp nhận |
-| Logout một thiết bị | Thiết bị khác có grant riêng | Chỉ phạm vi chính xác bị chặn |
-| Logout all devices | Nhiều clients/devices | Các sessions/grants trong scope được xử lý |
-| IdP logout | RP khác vẫn có local session | Phát hiện khoảng trống, không báo all revoked |
-| OIDC back-channel | Logout token hợp lệ | RP invalidates matching local session |
-| Forged logout token | Issuer/audience/signature sai | Reject, audit |
-| Front-channel bị browser chặn | RP không nhận logout | Phân loại PARTIAL |
-| SAML SLO target offline | SP session còn | Không tuyên bố SLO complete |
-| OAuth revocation 200 | Token không tồn tại | Không suy token từng active |
-| Refresh revoked | JWT cũ còn hạn | Resource deny theo cơ chế đã thiết kế hoặc ghi window |
-| Refresh token replay | R1 dùng lại sau rotation | Phát hiện/response theo policy |
-| Two refresh requests race | Cùng token bị gửi đồng thời | SDK/concurrency handling, không disable detection |
-| JWT wrong issuer | Ký bởi issuer khác | Reject |
-| JWT wrong audience | Token API-A dùng API-B | Reject |
-| JWT expired | `exp` quá hạn | Reject |
-| JWT `jti` denied | Token đã revoked | Reject tại PEP |
-| Revocation store unavailable | Không xác định trạng thái | Fail-safe theo risk |
-| Cached introspection `active=true` | Token vừa revoked | TTL/invalidation theo policy, đo staleness |
-| Leaver effectiveAt | Login task cũ xử lý muộn | Không tạo session mới |
-| Mover role change | Token role cũ vẫn còn | Không PERMIT action đã thu hồi |
-| Owner-driven revoke | Entitlement bị gỡ | Session/resource không còn action tương ứng |
-| SCIM disable success | SaaS local session còn | RESIDUAL_SESSION |
-| PAM JIT expiry | SSH session còn mở | Terminate/revalidate theo policy |
-| VPN revoke | Tunnel đã connected | Ngắt và verify |
-| WebSocket connection | Session revoked giữa stream | Close/revalidate message |
-| DB pooled connection | Credential revoked | Chặn use/reconnect theo target capability |
-| Service account retired | OAuth client token còn dùng | Detect/revoke/expire và kiểm API |
-| Robot uses old delegated user token | User Leaver | Không được thực hiện task trái quyền |
-| Revoke twice | Duplicate event | Idempotent, audit không lặp side effects |
-| Old event arrives late | Version cũ | Không hồi sinh session/permissions |
-| Cross-tenant same username | Relationship khác | Chỉ revoke scope hợp lệ hoặc mở rộng theo incident policy |
-| Bulk revoke wrong target | Client không có thẩm quyền | DENY |
-| Revoked token behind alternate gateway | Backend bypass main PEP | Chặn đồng nhất |
-| API unavailable during verification | Không chứng minh được deny | UNKNOWN, exception |
-| Key rotation | JWKS cache cũ | Bounded rollout và trust validation |
-| Session ID in logs | Log chứa cookie khả dụng | Test thất bại, redaction |
-| Retest after reauthentication | Security block vẫn còn | Không mở session mới |
-| Access denied due to network failure | Không kiểm chứng token | Không tự ghi VERIFIED_DENIED |
+| Logout current session | Current app cookie | Cookie/session invalidated; next request rejected |
+| Stolen cookie reused | Server session revoked | No longer accepted |
+| Logout one device | Other device holds separate grant | Only exact scope blocked |
+| Logout all devices | Multiple clients/devices | In-scope sessions/grants handled |
+| IdP logout | Another RP keeps local session | Gap detected; do not claim all revoked |
+| OIDC back-channel | Valid logout token | RP invalidates matching local session |
+| Forged logout token | Wrong issuer/audience/signature | Rejected and audited |
+| Front-channel blocked by browser | RP never receives logout | Classified PARTIAL |
+| SAML SLO target offline | SP session remains | Do not claim SLO complete |
+| OAuth revocation 200 | Token nonexistent | Do not infer token was ever active |
+| Refresh revoked | Unexpired old JWT | Resource denies per design or documents window |
+| Refresh token replay | `R1` reused after rotation | Detected/handled per policy |
+| Two refresh requests race | Same token sent concurrently | SDK/concurrency handled; detection not disabled |
+| JWT wrong issuer | Signed by another issuer | Rejected |
+| JWT wrong audience | API-A token sent to API-B | Rejected |
+| JWT expired | Past `exp` | Rejected |
+| JWT `jti` denied | Token already revoked | Rejected at PEP |
+| Revocation store unavailable | Cannot determine state | Risk-aligned fail-safe |
+| Cached introspection `active=true` | Token just revoked | Bounded TTL/invalidation; measure staleness |
+| Leaver `effectiveAt` | Old login task runs late | Does not create a new session |
+| Mover role change | Old-role token remains | Revoked action never PERMITTED |
+| Owner-driven revoke | Entitlement removed | Session/resource loses that action |
+| SCIM disable success | SaaS local session remains | `RESIDUAL_SESSION` |
+| PAM JIT expiry | SSH session stays open | Terminated/revalidated per policy |
+| VPN revoke | Tunnel connected | Disconnected and verified |
+| WebSocket connection | Session revoked mid-stream | Closed / per-message revalidated |
+| DB pooled connection | Credential revoked | Reuse/reconnect blocked per target capability |
+| Service account retired | OAuth client token still used | Detected/revoked/expired and API verified |
+| Bot uses old delegated user token | User Leaver | Out-of-policy tasks blocked |
+| Duplicate revoke | Duplicate event | Idempotent; no duplicate audit side effects |
+| Old event arrives late | Stale version | Does not resurrect session/permissions |
+| Cross-tenant same username | Different relationships | Revokes only valid scope or expands per incident policy |
+| Bulk revoke wrong target | Unauthorized caller | DENY |
+| Revoked token behind alternate gateway | Backend bypasses main PEP | Blocked uniformly |
+| API unreachable during verification | Cannot prove denial | `UNKNOWN`, exception |
+| Key rotation | Stale JWKS cache | Bounded rollout and trust validation |
+| Session ID in logs | Logs contain usable cookies | Test fails; redaction applied |
+| Retest after reauthentication | Security block still active | Cannot open a new session |
+| Access denied due to network error | Token wasn't verified | Never mark `VERIFIED_DENIED` |
 
-### 35.1. Test end-to-end
+### 35.1. End-to-End Test
 
 ~~~text
 Authoritative event / user logout
@@ -1436,136 +1436,136 @@ Authoritative event / user logout
   -> Evidence and residual exceptions recorded
 ~~~
 
-Một test chỉ nhận HTTP 200 từ endpoint revoke **không đủ**; cần kiểm quyền thực thi ở target và những cửa sổ chấp nhận token cũ.
+A test checking only HTTP 200 from the revoke endpoint **is insufficient**; verify execution at targets and measure stale-token acceptance windows.
 
-## 36. KPI và giám sát
+## 36. KPIs and Monitoring
 
-| KPI | Ý nghĩa | Lưu ý |
+| KPI | Meaning | Notes |
 | --- | --- | --- |
-| **Revocation request-to-apply latency** | Từ quyết định tới khi các target báo đã áp | Khác effective denial |
-| **Revocation-to-effective-denial latency** | Từ event tới request cũ bị từ chối | Chỉ số quan trọng theo risk |
-| **Residual sessions after Leaver** | Phiên còn sau effectiveAt | Phân loại theo IdP/SaaS/PAM |
-| **JWT stale-token acceptance** | Token đã revoke vẫn PERMIT | Đo theo token TTL/PEP |
-| **Refresh-family compromise response time** | Từ replay alert tới containment | Không chỉ revoke một token |
-| **SSO logout propagation coverage** | RP hỗ trợ và thực thi logout | Không coi SLO là toàn năng |
-| **SCIM deactivation effectiveness** | Disable + session/role outcome | Không chỉ đếm 200 |
-| **Session creation after block** | Login mới dù subject bị block | PEP/issuer guard |
-| **Long-lived privileged session count** | PAM/SSH/VPN chưa đóng sau revoke | Cần runtime termination |
-| **Revocation event delivery lag** | Độ trễ queue/cache/region | Theo failure domain |
-| **UNKNOWN / unsupported targets** | Không xác minh được | Có owner và SLA |
-| **Audit correlation completeness** | Có subject, target, decision, outcome | Không ghi secret |
-| **Revocation retry success** | Lỗi tạm được remediation | Đừng che persistent failure |
-| **Cross-tenant scope errors** | Thu hồi nhầm hoặc bỏ sót tenant | Kiểm identity mapping |
-| **Access-recertification triggered revokes** | Quyền bị rút sau review | Kiểm hiệu lực thực |
-| **False-positive global logout rate** | Phạm vi thu hồi quá rộng gây outage | Cần giảm tác động không cần |
+| **Revocation request-to-apply latency** | Decision until targets report applied | Differs from effective denial |
+| **Revocation-to-effective-denial latency** | Event until old requests are denied | Critical risk metric |
+| **Residual sessions after Leaver** | Sessions surviving `effectiveAt` | Segment by IdP/SaaS/PAM |
+| **JWT stale-token acceptance** | Revoked tokens still PERMITTED | Measure by token TTL/PEP |
+| **Refresh-family compromise response time** | From replay alert to containment | Not just revoking one token |
+| **SSO logout propagation coverage** | RPs supporting and executing logout | Never treat SLO as omnipotent |
+| **SCIM deactivation effectiveness** | Disable + session/role outcome | Don't count 200s alone |
+| **Session creation after block** | New logins despite blocked subject | PEP/issuer guard |
+| **Long-lived privileged session count** | PAM/SSH/VPN left open post-revoke | Needs runtime termination |
+| **Revocation event delivery lag** | Queue/cache/region delay | Track by failure domain |
+| **UNKNOWN / unsupported targets** | Unverifiable targets | Assign owner and SLA |
+| **Audit correlation completeness** | Subject, target, decision, outcome present | Zero raw secrets |
+| **Revocation retry success** | Transient failures remediated | Don't hide persistent failures |
+| **Cross-tenant scope errors** | Wrongly revoked or missed tenants | Check identity mapping |
+| **Access-recertification triggered revokes** | Rights stripped post-review | Verify effective removal |
+| **False-positive global logout rate** | Overly broad revokes causing outages | Reduce unnecessary disruption |
 
-Không có một SLA chung áp cho tất cả hệ. Tổ chức phải xác định **ngưỡng thời gian theo mức rủi ro, khả năng nền tảng và sự kiện JML**, rồi đo bằng evidence thực.
+No single SLA fits every system. Organizations must define **latency thresholds by risk tier, platform capability, and JML trigger**, then measure against real evidence.
 
-## 37. Checklist triển khai và vận hành
+## 37. Implementation and Operations Checklist
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Đã inventory IdP, RP, SaaS, PAM, VPN, API sessions? | Session/target matrix |
-| Phân biệt app cookie, IdP session, access và refresh tokens? | Architecture và token inventory |
-| Có xác định logout/revoke scope theo user/device/client/tenant? | API contracts |
-| Có identity linking bằng issuer+subject, relationship? | Identity registry |
-| Có kiểm authority của actor yêu cầu revoke? | Authorization tests |
-| Có bảo vệ endpoint revoke trước CSRF/caller spoof? | Backend PEP |
-| Có theo dõi session/credential trên nhiều browser/thiết bị? | Grant/session registry |
-| Có session store phân tán và invalidation nhất quán? | Multi-node tests |
-| Có TTL/idle/absolute timeout phù hợp? | Config và expiry tests |
-| JWT có cơ chế revoke sớm cho quyền nhạy cảm? | Denylist/epoch/current-state check |
-| API xác minh issuer, audience, signature, exp và scope? | JWT/introspection tests |
-| Có xác định behavior của RFC 7009 revocation ở issuer? | Provider capability tests |
-| Có xử lý refresh-token family/replay? | Rotation tests |
-| Có đo introspection caching staleness? | Test results và TTL policy |
-| OIDC RP/back-channel logout có được xác minh? | RP logout evidence |
-| SAML SP thực sự hỗ trợ SLO hay không? | SaaS capability matrix |
-| SCIM disable có kèm session termination khi cần? | Target readback |
-| Có xử lý PAM/JIT/SSH/RDP/VPN active sessions? | Runtime termination tests |
-| WebSocket/gRPC streams có bị cắt khi revoke? | Streaming tests |
-| Non-human principal có revoke trust/token/keys riêng? | Workload inventory |
-| Joiner canceled có hủy preboarding sessions? | JML integration tests |
-| Mover có chặn old role/tenant claims? | Resource-level authorization tests |
-| Leaver có chặn login task cũ tạo session mới? | Version/race tests |
-| Có event source validation và idempotency? | Message signing/version guard |
-| Có phân biệt SENT, APPLIED, VERIFIED_DENIED, UNKNOWN? | State machine/audit schema |
-| Có thu hồi theo risk mà không logout bừa mọi user? | Scoped policy |
-| Có phương án khi issuer/PDP/SCIM unavailable? | Fail-safe runbook |
-| Có kiểm session/cookie/token sau password/MFA reset? | Recovery tests |
-| Có bảo vệ raw tokens/session IDs khỏi log? | Privacy controls |
-| Có reconcile desired/observed/effective access? | Evidence dashboard |
-| Có kiểm session revocation xuyên multi-region? | Propagation tests |
-| Có SLA, owner và escalation cho residual access? | Incident/remediation tracking |
+| Have IdP, RP, SaaS, PAM, VPN, and API sessions been inventoried? | Session/target matrix |
+| Are app cookies, IdP sessions, access tokens, and refresh tokens distinguished? | Architecture and token inventory |
+| Is logout/revocation scope defined by user/device/client/tenant? | API contracts |
+| Is identity linking using issuer+subject and relationship? | Identity registry |
+| Is the authority of actors requesting revocation verified? | Authorization tests |
+| Are revocation endpoints protected against CSRF/caller spoofing? | Backend PEP |
+| Are sessions/credentials tracked across multiple browsers/devices? | Grant/session registry |
+| Are distributed session stores and invalidations consistent? | Multi-node tests |
+| Are TTL/idle/absolute timeouts appropriate? | Config and expiry tests |
+| Do JWTs have early revocation mechanisms for sensitive privileges? | Denylist/epoch/current-state checks |
+| Do APIs validate issuer, audience, signature, `exp`, and scope? | JWT/introspection tests |
+| Is issuer RFC 7009 revocation behavior verified? | Provider capability tests |
+| Are refresh-token families and replay handled? | Rotation tests |
+| Is introspection cache staleness measured? | Test results and TTL policy |
+| Are OIDC RP/back-channel logouts verified? | RP logout evidence |
+| Is actual SAML SP SLO support confirmed? | SaaS capability matrix |
+| Does SCIM disablement include session termination where needed? | Target readback |
+| Are PAM/JIT/SSH/RDP/VPN active sessions terminated/handled? | Runtime termination tests |
+| Are WebSocket/gRPC streams severed on revocation? | Streaming tests |
+| Do non-human principals have separate trust/token/key revocation? | Workload inventory |
+| Do cancelled Joiners purge preboarding sessions? | JML integration tests |
+| Do Movers block stale role/tenant claims? | Resource-level authorization tests |
+| Do Leavers block stale login tasks from creating new sessions? | Version/race tests |
+| Are event source validation and idempotency enforced? | Message signing/version guards |
+| Are SENT, APPLIED, VERIFIED_DENIED, and UNKNOWN distinguished? | State machine/audit schema |
+| Is revocation scoped by risk without logging everyone out blindly? | Scoped policy |
+| Are fallbacks defined when issuer/PDP/SCIM is unavailable? | Fail-safe runbooks |
+| Are sessions/cookies/tokens checked after password/MFA resets? | Recovery tests |
+| Are raw tokens/session IDs kept out of logs? | Privacy controls |
+| Is session revocation tested across multi-region setups? | Propagation tests |
+| Are SLAs, owners, and escalation defined for residual access? | Incident/remediation tracking |
+| Are desired/observed/effective access reconciled? | Evidence dashboard |
 
-## 38. Những nhầm lẫn thường gặp
+## 38. Common Misconceptions
 
-1. **“Logout đồng nghĩa thu hồi mọi phiên trên mọi thiết bị.”** Scope phụ thuộc ứng dụng và cơ chế hỗ trợ.
-2. **“Disable user tại IdP là mọi JWT API vô hiệu ngay.”** JWT có thể được kiểm offline đến `exp`.
-3. **“SCIM `active=false` là SaaS session bị terminate.”** Hai khả năng không đồng nhất.
-4. **“Xóa cookie ở browser đủ chặn bản sao cookie bị đánh cắp.”** Server phải vô hiệu session state.
-5. **“Revoke refresh token làm mọi access token cũ chết ngay.”** Phụ thuộc issuer và resource PEP.
-6. **“OAuth RFC 7009 trả 200 chứng minh mọi phiên đã đóng.”** Không có ngữ nghĩa đó.
-7. **“OIDC logout cũng là OAuth access-token revocation.”** Hai cơ chế khác nhau.
-8. **“SAML SLO bắt buộc hoạt động với mọi SP.”** Hỗ trợ vendor/cấu hình có thể khác.
-9. **“JWT signature đúng là quyền vẫn hợp lệ.”** Cần kiểm audience, revocation và current authorization.
-10. **“Access token ngắn hạn bảo đảm revoke tức thì.”** Token còn hạn có thể tiếp tục dùng.
-11. **“Thu hồi JIT grant sẽ tự tắt SSH/RDP session.”** Cần session termination/reauthorization.
-12. **“PAM recording tự chặn hành động.”** Recording là evidence, không phải PEP.
-13. **“Session bị revoke thì lệnh đã commit được hoàn tác.”** Phải có compensation nghiệp vụ riêng.
-14. **“User Mover phải logout tất cả ứng dụng.”** Phụ thuộc quyền và risk; có thể revoke có mục tiêu.
-15. **“Leaver chỉ cần đợi token TTL.”** Quyền nhạy cảm có thể cần chặn ngay.
-16. **“Refresh-token rotation không gặp race.”** Concurrency cần được quản lý.
-17. **“Cache `active=true` không ảnh hưởng tốc độ thu hồi.”** Có thể tạo staleness.
-18. **“Có CAEP/RISC là mọi SaaS đều revoke thời gian thực.”** Receiver phải hỗ trợ và thực thi.
-19. **“Một event được gửi là target đã nhận và áp dụng.”** Cần delivery/outcome/readback.
-20. **“Session ID chỉ là metadata nên có thể log raw.”** Thường là bearer credential nhạy cảm.
-21. **“Đóng browser là WebSocket/nghiệp vụ nền chắc đã dừng.”** Active streams/jobs có thể còn.
-22. **“Service principal không có human session nên không cần revoke.”** Có token, cert, grants và connections.
-23. **“`jti` denylist là đủ cho mọi token.”** Token có thể thiếu jti, có nhiều issuer và bypass caches.
-24. **“Khóa người dùng xong thì task queue cũ không thể tạo session.”** Cần gate theo current state.
-25. **“TARGET UNKNOWN có thể coi SUCCESS nếu không có lỗi.”** Không có bằng chứng thì chưa verified.
-26. **“Đổi signing key là cách tốt nhất logout một user.”** Tác động rộng và phức tạp.
-27. **“Bất kỳ 401 nào cũng chứng minh token đã revoke.”** Có thể do network/config/endpoint khác.
-28. **“Reauthentication tự xóa security incident.”** Recovery phải theo thẩm quyền và trust mới.
-29. **“Thu hồi entitlement giống thu hồi session.”** Mỗi lớp có trạng thái và hiệu lực riêng.
-30. **“Có dashboard 100% dispatched nghĩa mọi quyền đã hết.”** Cần kiểm effective access.
+1. **"Logout means revoking all sessions on every device."** Scope depends on the app and supported mechanisms.
+2. **"Disabling a user at the IdP instantly invalidates all API JWTs."** JWTs may be verified offline until `exp`.
+3. **"SCIM `active=false` terminates SaaS sessions."** The two capabilities are not identical.
+4. **"Deleting the browser cookie blocks stolen cookie copies."** The server must invalidate session state.
+5. **"Revoking a refresh token kills all old access tokens immediately."** Depends on issuer and resource PEP.
+6. **"OAuth RFC 7009 returning 200 proves all sessions closed."** It carries no such guarantee.
+7. **"OIDC logout is the same as OAuth access-token revocation."** They are distinct mechanisms.
+8. **"SAML SLO must work across every SP."** Vendor support and configurations vary.
+9. **"Valid JWT signature means permissions remain valid."** Check audience, revocation, and current authorization.
+10. **"Short-lived access tokens ensure instant revocation."** Unexpired tokens remain usable.
+11. **"Revoking a JIT grant auto-closes SSH/RDP sessions."** Separate termination/reauthorization is needed.
+12. **"PAM recording blocks actions automatically."** Recording is evidence, not a PEP.
+13. **"Session revocation rolls back already-committed commands."** Separate business compensation is required.
+14. **"A Mover user must log out of all apps."** Depends on permissions and risk; targeted revocation often suffices.
+15. **"Leavers can just wait out token TTLs."** Sensitive privileges may require immediate cutoff.
+16. **"Refresh-token rotation never hits races."** Concurrency must be managed.
+17. **"Caching `active=true` doesn't affect revocation speed."** It introduces staleness.
+18. **"With CAEP/RISC, every SaaS revokes in real time."** Receivers must support and enforce signals.
+19. **"An event sent means the target received and applied it."** Delivery/outcome/readback are required.
+20. **"Session IDs are just metadata so logging raw values is fine."** They are typically sensitive bearer credentials.
+21. **"Closing the browser kills WebSockets and background jobs."** Active streams/jobs can persist.
+22. **"Service principals lack human sessions so they need no revocation."** They have tokens, certs, grants, and connections.
+23. **"A `jti` denylist covers all tokens."** Tokens may lack `jti`, come from multiple issuers, or hit caches.
+24. **"Once a user is locked, queued old tasks can't create sessions."** Gate session creation on current state.
+25. **"TARGET UNKNOWN can count as SUCCESS if no error occurred."** Unverified is not verified.
+26. **"Rotating signing keys is the best way to log out one user."** Massive blast radius and complexity.
+27. **"Any 401 proves the token was revoked."** Could reflect network/config/different endpoint failures.
+28. **"Reauthentication clears a security incident automatically."** Recovery requires authorization and refreshed trust.
+29. **"Revoking an entitlement equals revoking a session."** Each layer has distinct state and lifetime.
+30. **"A dashboard showing 100% dispatched means all access is gone."** Verify effective access.
 
-## 39. Câu hỏi tự đánh giá
+## 39. Self-Assessment Questions
 
-1. Session revocation khác logout, session expiration và entitlement removal ở điểm nào?
-2. Vì sao một người có nhiều phiên ở IdP, RP, SaaS, VPN và PAM?
-3. Phân biệt cookie-backed session, JWT access token và refresh token.
-4. Vì sao xóa cookie không đủ chặn stolen session cookie?
-5. JWT ký hợp lệ có thể vẫn PERMIT sau IdP revoke trong trường hợp nào?
-6. Kể ít nhất ba chiến lược thu hồi JWT trước `exp` và đánh đổi.
-7. RFC 7009 và RFC 7662 phục vụ các mục tiêu khác nhau thế nào?
-8. Tại sao revocation endpoint có thể trả 200 khi token không tồn tại?
-9. Revoke refresh token có luôn làm access token hiện tại hết hiệu lực không?
-10. Refresh-token rotation phát hiện replay theo cách nào?
-11. RP-initiated logout, front-channel và back-channel OIDC khác gì?
-12. Vì sao logout token OIDC không phải access token?
-13. SAML SLO có hạn chế gì khi một SP offline?
-14. Vì sao SCIM disable user chưa chứng minh SaaS session đã bị chặn?
-15. Trong Mover, làm sao xử lý JWT vẫn mang role cũ?
-16. Trong Leaver, vì sao cần chặn login task cũ tạo session mới?
-17. Một employee có hai relationship: làm sao thu hồi đúng tenant/role?
-18. PAM JIT grant hết hạn nhưng SSH session còn mở: xử lý thế nào?
-19. WebSocket đã authenticate có cần kiểm revocation sau khi kết nối không?
-20. Vì sao stop service pod không tự revoke OAuth client credential?
-21. Thế nào là control-plane APPLIED và data-plane VERIFIED_DENIED?
-22. Làm sao thiết kế idempotency và versioning cho revocation event đến sai thứ tự?
-23. Khi introspection unavailable, “fail open” có những rủi ro nào?
-24. Trong Spring Security stateful, `HttpSession.invalidate()` xử lý những gì và không xử lý gì?
-25. Trong Spring Security JWT Resource Server, cần thêm gì để revoke JWT sớm?
-26. Audit event cần những trường nào để điều tra một request PERMIT sau Leaver?
-27. Phân biệt desired, observed và effective session state trong reconciliation.
-28. Nêu ba negative tests quan trọng cho SSO logout, token cache và PAM.
-29. Vì sao không được log raw session ID hoặc token?
-30. Những KPI nào phản ánh hiệu lực thu hồi hơn là số lệnh gửi đi?
+1. How does session revocation differ from logout, session expiration, and entitlement removal?
+2. Why does one person hold multiple sessions across IdP, RPs, SaaS, VPN, and PAM?
+3. Distinguish cookie-backed sessions, JWT access tokens, and refresh tokens.
+4. Why isn't deleting a cookie enough to stop a stolen session cookie?
+5. Under what circumstances can a validly signed JWT still PERMIT after IdP revocation?
+6. Name at least three strategies to revoke JWTs before `exp` and their trade-offs.
+7. How do RFC 7009 and RFC 7662 serve different objectives?
+8. Why can a revocation endpoint return 200 when the token does not exist?
+9. Does revoking a refresh token always invalidate existing access tokens immediately?
+10. How does refresh-token rotation detect replay?
+11. How do OIDC RP-initiated, front-channel, and back-channel logout differ?
+12. Why isn't an OIDC logout token an access token?
+13. What limitation does SAML SLO face when an SP is offline?
+14. Why doesn't SCIM user disablement prove SaaS sessions are blocked?
+15. During Mover, how do you handle JWTs still carrying old roles?
+16. During Leaver, why must old login tasks be blocked from creating new sessions?
+17. An employee holds two relationships: how do you revoke only the right tenant/roles?
+18. A PAM JIT grant expires while an SSH session stays open: how is that handled?
+19. Must an authenticated WebSocket check for revocation after connecting?
+20. Why doesn't stopping a service pod revoke its OAuth client credentials?
+21. What distinguishes control-plane `APPLIED` from data-plane `VERIFIED_DENIED`?
+22. How do you design idempotency and versioning for out-of-order revocation events?
+23. When introspection is unavailable, what risks come with "fail open"?
+24. In stateful Spring Security, what does `HttpSession.invalidate()` handle and what does it miss?
+25. In a Spring Security JWT Resource Server, what must be added to revoke JWTs early?
+26. Which audit fields are needed to investigate a PERMIT request after Leaver?
+27. Distinguish desired, observed, and effective session state in reconciliation.
+28. Give three key negative tests for SSO logout, token caches, and PAM.
+29. Why must raw session IDs or tokens never be logged?
+30. Which KPIs reflect real revocation effectiveness better than counts of dispatched commands?
 
-## 40. Ghi nhớ
+## 40. Key Takeaways
 
-**Session revocation** là quá trình **vô hiệu hóa khả năng tiếp tục sử dụng một phiên hoặc trạng thái truy cập đã được cấp**, theo **đúng identity, client, thiết bị, tenant, quan hệ làm việc, quyền và thời điểm**. Phải phân biệt **logout, hủy server session, revoke OAuth grants/refresh tokens, chặn JWT access token, OIDC/SAML logout, gỡ RBAC entitlements và terminate PAM/SSH/VPN/streaming connections**. Không cơ chế đơn lẻ nào mặc nhiên kiểm soát toàn bộ những đường truy cập này.
+**Session revocation** is the process of **invalidating the ability to continue using an issued session or access state**, scoped accurately to **identity, client, device, tenant, employment relationship, privilege, and time**. Distinguish **logout, server-session invalidation, OAuth grant/refresh-token revocation, blocking JWT access tokens, OIDC/SAML logout, removing RBAC entitlements, and terminating PAM/SSH/VPN/streaming connections**. No single mechanism governs every access path by default.
 
-Trong IAM **Joiner–Mover–Leaver**, **HRIS/identity registry** xác định căn cứ vòng đời, **IdP/SSO** kiểm login/grants, **SCIM/API** quản lý một phần account/role, **RBAC/ABAC/PBAC và PEP** quyết định thao tác có còn được phép, còn **PAM, event-driven revocation, audit và reconciliation** giúp chặn và kiểm chứng những quyền tồn dư. **Disable account không đồng nghĩa mọi session đã đóng; revoke refresh token không bảo đảm mọi JWT cũ ngừng hoạt động; gửi lệnh không chứng minh resource thực sự DENY.** Thiết kế đúng phải có **phạm vi và thẩm quyền rõ, chống race/replay, đồng bộ cache, xử lý phiên đang mở, giới hạn cửa sổ tồn dư, bằng chứng VERIFIED_DENIED và trách nhiệm xử lý mọi ngoại lệ**.
+Within IAM **Joiner–Mover–Leaver**, **HRIS/identity registries** establish lifecycle basis, **IdP/SSO** governs logins/grants, **SCIM/APIs** manage portions of accounts/roles, **RBAC/ABAC/PBAC and PEPs** decide whether operations remain permitted, and **PAM, event-driven revocation, auditing, and reconciliation** close and verify residual access. **Disabling an account does not mean all sessions closed; revoking refresh tokens does not guarantee old JWTs stopped working; dispatching a command does not prove resources DENY.** Sound design requires **clear scope and authority, race/replay defenses, cache synchronization, handling open connections, bounded residual windows, `VERIFIED_DENIED` evidence, and explicit accountability for every exception**.

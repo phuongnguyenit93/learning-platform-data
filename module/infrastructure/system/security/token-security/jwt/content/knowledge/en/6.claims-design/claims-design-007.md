@@ -1,10 +1,10 @@
-# Ngăn bên yêu cầu tự gán claims đặc quyền
+# Preventing Requesters from Self-Assigning Privileged Claims
 
-## 1. Vấn đề: token được ký vẫn có thể chứa quyền sai
+## 1. The Problem: A Signed Token Can Still Carry Wrong Privileges
 
-Một JSON Web Token (JWT) thường mang những khẳng định (*claims*) do bên phát hành (*issuer*) tạo ra. Chữ ký số giúp bên nhận phát hiện token bị sửa sau khi ký và xác minh token được tạo bằng khóa tương ứng. Tuy nhiên, chữ ký **không chứng minh nội dung claim là đúng về mặt nghiệp vụ**.
+A JSON Web Token (JWT) typically carries assertions (*claims*) created by an *issuer*. A digital signature enables the recipient to detect post-signing tampering and verify the token was created with the corresponding key. However, a signature **does not prove that claim contents are valid from a business standpoint**.
 
-Giả sử một client gửi yêu cầu cấp token với dữ liệu:
+Suppose a client sends a token-issuance request with the payload:
 
 ```json
 {
@@ -15,84 +15,84 @@ Giả sử một client gửi yêu cầu cấp token với dữ liệu:
 }
 ```
 
-Nếu dịch vụ phát hành token sao chép nguyên các trường từ request vào payload rồi ký, token sẽ có chữ ký hợp lệ nhưng chứa các quyền do chính bên yêu cầu tự khai báo. Kẻ tấn công không cần phá thuật toán ký; họ chỉ cần khiến issuer ký một khẳng định mà issuer không có thẩm quyền xác nhận.
+If the token issuance service copies request fields verbatim into the payload and signs it, the resulting token carries a valid signature while containing privileges declared by the requester itself. An attacker does not need to break the signing algorithm; they only need to get the issuer to sign an assertion the issuer has no authority to attest to.
 
-Đây là lỗi **ranh giới tin cậy** trong quá trình phát hành token. Bên yêu cầu có thể đề nghị một phạm vi truy cập hoặc chọn ngữ cảnh, nhưng không được tự quyết định vai trò, quyền, trạng thái xác minh hay đặc quyền mà issuer đưa vào token.
+This is a **trust boundary** failure during token issuance. The requester may suggest an access scope or select a context, but must never decide the roles, permissions, verification status, or privileges that the issuer embeds into the token.
 
-Nguyên tắc quan trọng:
+Key principle:
 
-> **Client có thể gửi yêu cầu; issuer phải tự xác định những claims nào được phép phát hành.**
+> **The client may send a request; the issuer must independently determine which claims are permitted to be issued.**
 
-## 2. Những claim nào cần được bảo vệ?
+## 2. Which Claims Need Protection?
 
-Không phải mọi claim đều có cùng mức rủi ro. Cần nhận diện các claim có thể làm thay đổi danh tính, phạm vi dữ liệu hoặc quyết định phân quyền:
+Not all claims carry the same risk. Identify claims capable of altering identity, data scope, or authorization decisions:
 
-| Nhóm | Ví dụ | Rủi ro nếu client tự gán |
+| Category | Examples | Risk If Client Self-Assigns |
 | --- | --- | --- |
-| Vai trò và đặc quyền | role, roles, is_admin, is_superuser | Tự nâng quyền quản trị |
-| Quyền thao tác | permissions, scope, entitlements | Gọi chức năng hoặc thao tác vượt quá quyền được cấp |
-| Phạm vi dữ liệu | tenant_id, organization_id, account_id | Truy cập chéo tenant/tổ chức/tài khoản |
-| Trạng thái tin cậy | email_verified, phone_verified, mfa, acr, amr | Bỏ qua bước xác minh hoặc mức xác thực bắt buộc |
-| Danh tính và nguồn | sub, iss, aud, client_id | Giả mạo chủ thể, issuer hoặc đối tượng nhận token |
-| Ủy quyền và đại diện | act, may_act, delegated_by hoặc claim tương đương theo profile | Giả mạo quan hệ đại diện hay quyền hành động thay người khác |
+| Roles and privileges | role, roles, is_admin, is_superuser | Self-elevation to administrative privileges |
+| Operation permissions | permissions, scope, entitlements | Calling functions or actions beyond granted permissions |
+| Data scope | tenant_id, organization_id, account_id | Cross-tenant / cross-organization / cross-account access |
+| Trust state | email_verified, phone_verified, mfa, acr, amr | Bypassing verification steps or required authentication assurance levels |
+| Identity and source | sub, iss, aud, client_id | Spoofing subject, issuer, or target audience |
+| Delegation and representation | act, may_act, delegated_by, or profile-equivalent claims | Spoofing representation relationships or authority to act on another's behalf |
 
-Tên claim cụ thể và ý nghĩa phụ thuộc giao thức/hồ sơ token. Không phải mọi tên trong bảng đều là registered claim của RFC 7519. Điểm chung là consumer có thể dùng chúng để đưa ra quyết định bảo mật, vì vậy nguồn phát hành và quy tắc tạo giá trị phải được kiểm soát.
+Exact claim names and semantics depend on the protocol/token profile. Not every name in the table is an RFC 7519 registered claim. What they share is that consumers may use them for security decisions, so issuing sources and value-generation rules must be strictly controlled.
 
-Một claim hiển thị như display_name thường ít nhạy cảm hơn, nhưng vẫn không nên được dùng làm định danh hoặc bằng chứng quyền. Một claim tùy biến có thể trở thành claim đặc quyền ngay khi API dùng nó trong quyết định truy cập.
+A display claim such as display_name is generally less sensitive, yet still should not be used as an identifier or proof of privilege. Any custom claim becomes a privileged claim the moment an API uses it in an access decision.
 
-## 3. Ranh giới tin cậy giữa request, issuer và resource server
+## 3. Trust Boundaries Across Request, Issuer, and Resource Server
 
-### 3.1. Bên yêu cầu chỉ cung cấp dữ liệu đầu vào
+### 3.1. The Requester Only Provides Input Data
 
-Các giá trị đến từ request, query parameter, header, cookie, form, client metadata hoặc user-editable profile đều phải được coi là dữ liệu do bên yêu cầu kiểm soát cho đến khi được xác minh độc lập.
+Values coming from request bodies, query parameters, headers, cookies, forms, client metadata, or user-editable profiles must all be treated as requester-controlled input until independently verified.
 
-Ví dụ:
+Examples:
 
-- role=admin trong request đăng ký không chứng minh người dùng là admin.
-- email_verified=true do client gửi không chứng minh email đã được xác minh.
-- tenant_id=tenant_99 trong header không chứng minh người dùng là thành viên tenant đó.
-- scope=orders:delete trong yêu cầu cấp token không chứng minh quyền xóa đã được cấp.
+- role=admin in a registration request does not prove the user is an admin.
+- email_verified=true sent by the client does not prove the email was verified.
+- tenant_id=tenant_99 in a header does not prove the user belongs to that tenant.
+- scope=orders:delete in a token request does not prove delete permission was granted.
 
-### 3.2. Issuer là nơi quyết định claim được phát hành
+### 3.2. The Issuer Decides Which Claims Are Issued
 
-Issuer phải xác thực chủ thể, kiểm tra grant/consent và chính sách cấp quyền, tra cứu dữ liệu có thẩm quyền, sau đó tự tạo Claims Set. Issuer chịu trách nhiệm về những khẳng định mình ký.
+The issuer must authenticate the subject, check grant/consent and issuance policy, query authoritative data, and then construct the Claims Set itself. The issuer is accountable for the assertions it signs.
 
-### 3.3. Resource server xác minh token và áp dụng chính sách
+### 3.3. The Resource Server Verifies the Token and Enforces Policy
 
-API nhận token chỉ tin claims sau khi xác minh đúng cơ chế mật mã, issuer, audience, thời gian, loại token và profile. Sau đó API vẫn phải kiểm tra quyền trên hành động và tài nguyên cụ thể.
+The API receiving the token trusts claims only after verifying cryptographic protection, issuer, audience, timestamps, token type, and profile. Afterward, the API must still check permissions on the specific action and resource.
 
 ```text
-Bên yêu cầu
+Requester
     |
-    | Gửi thông tin xác thực + yêu cầu quyền/ngữ cảnh
+    | Sends credentials + permission/context request
     v
 Authorization Server / Token Issuer
     |
-    +--> Xác thực chủ thể và client
-    +--> Kiểm tra grant, consent, membership, policy
-    +--> Tự chọn claims từ nguồn có thẩm quyền
-    +--> Ký token bằng khóa được kiểm soát
+    +--> Authenticate subject and client
+    +--> Check grant, consent, membership, policy
+    +--> Independently select claims from authoritative sources
+    +--> Sign token with controlled key
     |
     v
-JWT có claims do issuer quyết định
+JWT with issuer-determined claims
     |
     v
 Resource Server
     |
-    +--> Xác minh chữ ký, iss, aud, exp, loại token
-    +--> Kiểm tra claims và chính sách trên tài nguyên
+    +--> Verify signature, iss, aud, exp, token type
+    +--> Validate claims and resource-level policies
     |
     v
-Cho phép hoặc từ chối
+Allow or deny
 ```
 
-Không chuyển trách nhiệm quyết định quyền của issuer sang client. Cũng không coi việc issuer ký thành công là lý do để resource server bỏ qua kiểm tra audience, loại token hoặc quyền trên tài nguyên.
+Never shift the issuer's privilege-determination responsibility onto the client. Nor should successful signing by the issuer be treated as a reason for the resource server to skip audience, token type, or resource-level checks.
 
-## 4. Lỗi phổ biến: sao chép request vào Claims Set
+## 4. Common Bug: Copying Request Fields into the Claims Set
 
-### 4.1. Mass assignment khi phát hành token
+### 4.1. Mass Assignment During Token Issuance
 
-Một lỗi thiết kế nguy hiểm là dùng toàn bộ request body làm nguồn tạo payload:
+A dangerous design flaw is using the entire request body as the source for constructing the payload:
 
 ```json
 {
@@ -104,90 +104,90 @@ Một lỗi thiết kế nguy hiểm là dùng toàn bộ request body làm ngu�
 }
 ```
 
-Nếu issuer tự động đưa mọi thuộc tính vào token, client có thể thêm các trường không nằm trong giao diện chính thức hoặc lợi dụng thuộc tính bị bỏ sót trong allowlist. Đây là dạng **mass assignment**: dữ liệu đầu vào được gán hàng loạt vào đối tượng có thuộc tính nhạy cảm.
+If the issuer automatically copies all attributes into the token, a client can supply fields outside the official UI or exploit attributes omitted from an allowlist. This is a form of **mass assignment**: bulk-binding user input into an object containing sensitive properties.
 
-Không nên tạo Claims Set bằng cách merge trực tiếp:
+Do not construct a Claims Set via direct merging:
 
 ```text
 claims = trusted_claims + request_body
 ```
 
-hoặc:
+or:
 
 ```text
 claims.update(client_supplied_claims)
 ```
 
-vì các trường từ request có thể ghi đè sub, role, scope, tenant_id hoặc claim khác. Cách an toàn là tạo một đối tượng claims mới từ danh sách trường được phép, lấy từng giá trị từ nguồn phù hợp và không đưa nguyên request vào payload.
+because request fields can overwrite sub, role, scope, tenant_id, or other claims. The safe approach is to construct a fresh claims object from an allowlisted set of fields, sourcing each value from an appropriate authority and never passing the raw request into the payload.
 
-### 4.2. Chỉ chặn một vài tên nhạy cảm là chưa đủ
+### 4.2. Blocking Only a Few Sensitive Names Is Insufficient
 
-Một blacklist như “không nhận role và is_admin” có thể bỏ sót roles, permissions, privilege_level, access_level hoặc claim tùy biến mà API đang tin cậy.
+A denylist such as "reject role and is_admin" can miss roles, permissions, privilege_level, access_level, or custom claims trusted by an API.
 
-Ưu tiên **allowlist theo từng loại token**:
+Prefer a **per-token-type allowlist**:
 
-- Xác định trước claim nào được phép xuất hiện.
-- Với từng claim, chỉ rõ nguồn tạo giá trị và kiểu dữ liệu.
-- Claim nào client được phép đề nghị, claim nào chỉ issuer được tạo.
-- Từ chối hoặc bỏ qua trường không được hỗ trợ theo chính sách đã công bố.
-- Không để tên claim tùy ý từ request trở thành một phần của token.
+- Define upfront which claims are permitted to appear.
+- For each claim, specify the value source and data type.
+- Separate which claims the client may request from those only the issuer may generate.
+- Reject or ignore unsupported fields according to published policy.
+- Never allow arbitrary claim names from a request to become part of a token.
 
-Allowlist phải bao gồm cả các tên tùy biến và namespace claim mà hệ thống chấp nhận. Không dựa vào việc tên claim có vẻ lạ hay không để quyết định độ tin cậy.
+The allowlist must cover custom and namespaced claims accepted by the system. Never rely on whether a claim name looks unfamiliar to determine trustworthiness.
 
-## 5. Requested scope không phải granted scope
+## 5. Requested Scope Is Not Granted Scope
 
-### 5.1. Yêu cầu phạm vi chỉ là đề nghị
+### 5.1. A Scope Request Is Only a Proposal
 
-Trong OAuth 2.0, client có thể yêu cầu một tập scope khi xin access token. Scope được yêu cầu thể hiện **mong muốn của client**, không phải bằng chứng client có quyền nhận tất cả scope đó.
+In OAuth 2.0, a client may request a set of scopes when asking for an access token. The requested scope expresses the **client's desire**, not proof that the client is entitled to receive all of those scopes.
 
-Ví dụ client yêu cầu:
+For example, the client requests:
 
 ```text
 scope=orders:read orders:create orders:delete
 ```
 
-Authorization server phải kiểm tra client, chủ thể, loại grant, resource/audience, consent và chính sách. Kết quả có thể là:
+The authorization server must evaluate client, subject, grant type, resource/audience, consent, and policy. The outcome may be:
 
 ```text
 granted_scope = orders:read orders:create
 ```
 
-Token chỉ được chứa các scope thực sự được cấp. Không sao chép nguyên chuỗi scope do client yêu cầu thành claim scope trong access token.
+The token must contain only actually granted scopes. Never copy the client-requested scope string verbatim into the access token's scope claim.
 
-### 5.2. Cách xác định tập scope được cấp
+### 5.2. Determining the Granted Scope Set
 
-Một mô hình khái quát:
+A general model:
 
 ```text
 requested_scopes
        |
        v
-Kiểm tra client và loại grant
+Verify client and grant type
        |
        v
-Xác định quyền chủ thể và consent
+Determine subject permissions and consent
        |
        v
-Áp dụng policy theo resource/audience
+Apply policy per resource/audience
        |
        v
-granted_scopes = phần được phép theo tất cả điều kiện
+granted_scopes = subset allowed under all conditions
        |
        v
-Phát hành access token với granted_scopes
+Issue access token with granted_scopes
 ```
 
-Tập quyền được cấp phải bị giới hạn bởi chính sách của issuer. Nếu client yêu cầu scope không được phép, authorization server xử lý theo giao thức và chính sách tương ứng: từ chối yêu cầu hoặc cấp tập con được phép khi profile cho phép. Không có quy tắc rằng mọi scope client yêu cầu đều phải được cấp.
+The granted permission set must be bounded by the issuer's policy. If the client requests disallowed scopes, the authorization server handles it per protocol and policy: rejecting the request or issuing an allowed subset when permitted by the profile. There is no rule that every requested scope must be granted.
 
-### 5.3. Resource server vẫn kiểm tra scope
+### 5.3. Resource Server Still Validates Scope
 
-Resource server cần xác minh token được phát hành cho chính resource đó và scope có bao phủ hành động đang yêu cầu. Có scope=orders:read không đồng nghĩa được đọc mọi đơn hàng; quyền trên từng đơn hàng còn phụ thuộc tenant, chủ sở hữu, trạng thái và policy.
+The resource server must verify the token was issued for that resource and that the scope covers the requested action. Having scope=orders:read does not mean permission to read every order; access to an individual order still depends on tenant, owner, state, and policy.
 
-## 6. Không tin tenant hoặc tổ chức do client tự chọn
+## 6. Never Trust Client-Selected Tenant or Organization
 
-Một client có thể cần chọn tenant đang làm việc. Việc gửi tenant_id có thể hợp lệ như **một yêu cầu chọn ngữ cảnh**, nhưng issuer phải xác minh người dùng có quyền sử dụng tenant đó trước khi đưa tenant vào token.
+A client may need to pick a working tenant. Sending tenant_id can be valid as **a context-selection request**, yet the issuer must verify the user is entitled to use that tenant before embedding it in the token.
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -195,15 +195,15 @@ Ví dụ request:
 }
 ```
 
-Issuer cần kiểm tra:
+The issuer must verify:
 
-1. Chủ thể đã được xác thực và định danh từ phiên/grant đáng tin cậy.
-2. tenant_17 tồn tại và thuộc phạm vi mà issuer quản lý.
-3. Chủ thể hiện là thành viên hoặc được ủy quyền truy cập tenant đó.
-4. Client/audience được phép sử dụng ngữ cảnh tenant này.
-5. Các điều kiện bổ sung như trạng thái tenant, trạng thái tài khoản hoặc chính sách tổ chức.
+1. The subject is authenticated and identified from a trusted session/grant.
+2. tenant_17 exists and falls within the scope managed by the issuer.
+3. The subject is currently a member or authorized to access that tenant.
+4. The client/audience is permitted to use this tenant context.
+5. Additional conditions such as tenant status, account status, or organizational policies.
 
-Chỉ sau khi các kiểm tra đạt, issuer mới có thể phát hành claim:
+Only after these checks pass can the issuer emit the claim:
 
 ```json
 {
@@ -214,13 +214,13 @@ Chỉ sau khi các kiểm tra đạt, issuer mới có thể phát hành claim:
 }
 ```
 
-API vẫn phải đối chiếu tenant trong token với tenant của tài nguyên. Không tin tenant_id do client gửi lại trong URL hoặc header để thay thế ngữ cảnh đã xác minh. Nếu API hỗ trợ chuyển tenant, đó phải là một thao tác có kiểm soát và có thể yêu cầu cấp token/ngữ cảnh mới.
+The API must still match the token's tenant against the resource's tenant. Never trust a tenant_id sent back by the client in a URL or header to override verified context. If the API supports tenant switching, it must be a controlled operation and may require issuing a new token/context.
 
-## 7. Phân biệt profile người dùng với thuộc tính phân quyền
+## 7. Separating User Profiles from Authorization Attributes
 
-Nhiều hệ thống cho phép người dùng sửa tên hiển thị, ảnh đại diện, mô tả, ngôn ngữ hoặc một số metadata. Các trường này có thể hữu ích cho giao diện, nhưng không nên tự động trở thành nguồn cấp quyền.
+Many systems allow users to edit display names, avatars, descriptions, languages, or certain metadata. These fields may be useful for the UI, but should never automatically become a source of privileges.
 
-Ví dụ một hồ sơ có:
+For example, a profile contains:
 
 ```json
 {
@@ -233,61 +233,61 @@ Ví dụ một hồ sơ có:
 }
 ```
 
-Nếu người dùng tự chỉnh sửa job_title hoặc custom_metadata.role, API không được suy ra người đó có quyền quản trị. Thuộc tính phân quyền phải được lấy từ nguồn có thẩm quyền riêng, chẳng hạn hệ thống quản lý vai trò, quan hệ tổ chức hoặc policy service.
+If a user edits job_title or custom_metadata.role themselves, the API must not infer administrative privileges. Authorization attributes must come from a separate authoritative source, such as a role management system, organizational membership store, or policy service.
 
-Một số nguyên tắc:
+Key principles:
 
-- Tách dữ liệu người dùng tự khai báo khỏi dữ liệu do tổ chức quản trị.
-- Không tự động map mọi custom metadata vào JWT claims.
-- Không sử dụng tên hiển thị, email hoặc chức danh làm bằng chứng đặc quyền.
-- Claim xác minh như email_verified chỉ do quy trình xác minh có thẩm quyền phát hành.
-- Nếu một thuộc tính hồ sơ được dùng cho phân quyền, phải có quy trình quản trị, nguồn xác nhận, lịch sử thay đổi và kiểm tra quyền chỉnh sửa.
+- Separate user-declared data from organization-managed data.
+- Do not automatically map arbitrary custom metadata into JWT claims.
+- Do not use display names, emails, or job titles as proof of privilege.
+- Verification claims like email_verified must be issued only by an authoritative verification process.
+- If a profile attribute is used for authorization, it must have governance, an authoritative source, change history, and edit-permission controls.
 
-## 8. Tạo claims từ nguồn có thẩm quyền
+## 8. Building Claims from Authoritative Sources
 
-Issuer nên xây dựng Claims Set theo từng bước, thay vì nhận một payload hoàn chỉnh từ bên yêu cầu:
+The issuer should assemble the Claims Set step by step rather than accepting a ready-made payload from the requester:
 
-### Bước 1 — Xác thực client và chủ thể
+### Step 1 — Authenticate Client and Subject
 
-Xác định client nào đang yêu cầu token, grant nào được sử dụng và chủ thể nào đã được xác thực. Không nhận sub do client tùy ý gửi làm danh tính đã xác minh.
+Identify which client is requesting the token, which grant is used, and which subject has been authenticated. Never accept an arbitrary client-supplied sub as a verified identity.
 
-Trong luồng máy-gọi-máy, chủ thể có thể là client hoặc workload. Trong luồng có người dùng, subject cần được liên kết với kết quả xác thực người dùng và quy tắc ủy quyền. Không mặc định sub luôn là một con người.
+In machine-to-machine flows, the subject may be a client or workload. In user-involved flows, the subject must be tied to user authentication results and authorization rules. Never assume sub is always human.
 
-### Bước 2 — Xác định resource và audience
+### Step 2 — Determine Resource and Audience
 
-Token phải được phát hành cho resource server dự kiến. Audience lấy từ resource được đăng ký hoặc xác định theo quy tắc đáng tin cậy của authorization server; không để client tự ghi một chuỗi aud tùy ý rồi issuer ký mà không kiểm tra.
+Tokens must be issued for intended resource servers. Audience comes from registered resources or trusted authorization server rules; never allow a client to supply an arbitrary aud string and have the issuer sign it unchecked.
 
-### Bước 3 — Đánh giá quyền được yêu cầu
+### Step 3 — Evaluate Requested Permissions
 
-So sánh requested scopes với quyền của client, chủ thể, grant, consent và chính sách. Kết quả là tập quyền thực sự được cấp. Nếu không có căn cứ cấp một quyền, quyền đó không xuất hiện trong token.
+Compare requested scopes against client, subject, grant, consent, and policy permissions. The result is the actually granted permission set. If there is no basis to grant a permission, it does not appear in the token.
 
-### Bước 4 — Lấy thuộc tính từ nguồn có thẩm quyền
+### Step 4 — Retrieve Attributes from Authoritative Sources
 
-Ví dụ:
+Examples:
 
-| Claim dự kiến | Nguồn giá trị phù hợp |
+| Intended Claim | Appropriate Value Source |
 | --- | --- |
-| sub | Danh tính đã được xác thực/định danh trong issuer |
-| iss | Cấu hình issuer |
-| aud | Resource đã được xác định và cho phép |
-| exp, iat | Chính sách thời hạn và đồng hồ của issuer |
-| scope | Kết quả đánh giá quyền/grant/consent |
-| roles | Hệ thống quản lý vai trò có thẩm quyền |
-| tenant_id | Kết quả xác minh membership và ngữ cảnh tenant |
-| email_verified | Kết quả từ quy trình xác minh email |
-| acr, amr | Kết quả xác thực theo giao thức và mức bảo đảm thực tế |
+| sub | Authenticated/identified identity within issuer |
+| iss | Issuer configuration |
+| aud | Identified and permitted resource |
+| exp, iat | Issuer lifetime policy and clock |
+| scope | Outcome of permission/grant/consent evaluation |
+| roles | Authoritative role management system |
+| tenant_id | Result of membership and tenant-context verification |
+| email_verified | Result from email verification process |
+| acr, amr | Authentication result per protocol and actual assurance level |
 
-### Bước 5 — Tạo Claims Set theo allowlist
+### Step 5 — Construct Claims Set via Allowlist
 
-Chỉ thêm các claim đã được định nghĩa cho token profile. Kiểm tra kiểu, miền giá trị, kích thước và quan hệ giữa các claim. Không đưa các trường không biết hoặc trường đặc quyền do client gửi vào payload.
+Include only claims defined for the token profile. Validate types, value domains, sizes, and cross-claim relationships. Never put unknown fields or client-sent privileged fields into the payload.
 
-### Bước 6 — Ký bằng khóa thuộc issuer
+### Step 6 — Sign with an Issuer-Controlled Key
 
-Ký token bằng khóa riêng được quản lý an toàn. Khóa ký chỉ nên nằm trong ranh giới kiểm soát của issuer hoặc dịch vụ ký được ủy quyền. Không để client cung cấp khóa, thuật toán tùy ý hoặc tham số chọn khóa không được tin cậy.
+Sign the token using a securely managed private key. Signing keys should reside solely within the control boundary of the issuer or an authorized signing service. Never let clients supply keys, arbitrary algorithms, or untrusted key-selection parameters.
 
-## 9. Ví dụ luồng phát hành an toàn
+## 9. Example of a Safe Issuance Flow
 
-Một client đã xác thực gửi yêu cầu cấp token:
+An authenticated client sends a token request:
 
 ```json
 {
@@ -296,17 +296,17 @@ Một client đã xác thực gửi yêu cầu cấp token:
 }
 ```
 
-Issuer thực hiện:
+The issuer executes:
 
-1. Xác minh client và grant hiện tại.
-2. Lấy chủ thể từ ngữ cảnh xác thực đã được xác minh.
-3. Kiểm tra chủ thể có membership hợp lệ trong tenant_17.
-4. Kiểm tra client và chủ thể có thể nhận orders:read hay không.
-5. Kiểm tra orders:delete có được cấp cho grant/resource này không.
-6. Chọn tập scope được cấp, ví dụ chỉ orders:read.
-7. Tạo Claims Set từ dữ liệu đáng tin cậy.
+1. Verify the client and current grant.
+2. Obtain the subject from the verified authentication context.
+3. Verify the subject holds valid membership in tenant_17.
+4. Check whether client and subject may receive orders:read.
+5. Check whether orders:delete is granted for this grant/resource.
+6. Select granted scopes, e.g., only orders:read.
+7. Build the Claims Set from trusted data.
 
-Kết quả minh họa:
+Illustrative result:
 
 ```json
 {
@@ -320,110 +320,110 @@ Kết quả minh họa:
 }
 ```
 
-Client không thể ép issuer đưa orders:delete vào token chỉ bằng cách yêu cầu nó. Nếu membership bị thu hồi hoặc quyền thay đổi, issuer cần áp dụng chính sách cập nhật/thu hồi phù hợp; claims đã ký không tự thay đổi theo dữ liệu nguồn.
+The client cannot force the issuer to include orders:delete simply by requesting it. If membership is revoked or permissions change, the issuer must apply appropriate refresh/revocation policies; already-signed claims do not update automatically with source data.
 
-## 10. Token exchange và claims từ một token khác
+## 10. Token Exchange and Claims from Another Token
 
-Trong kiến trúc nhiều dịch vụ, một dịch vụ có thể nhận token rồi yêu cầu đổi sang token khác cho một audience hoặc mục đích mới. Không được sao chép mù quáng claims của token đầu vào sang token mới.
+In multi-service architectures, one service may receive a token and request exchanging it for another token with a new audience or purpose. Never blindly copy claims from the input token into the new token.
 
-Với token exchange hoặc delegation:
+For token exchange or delegation:
 
-- Xác minh token đầu vào theo issuer, audience, chữ ký, thời gian, loại token và profile được chấp nhận.
-- Xác định bên yêu cầu đổi token có quyền thực hiện hành động đó hay không.
-- Giới hạn audience và scope của token mới theo quyền đã được cấp và chính sách delegation.
-- Giữ rõ danh tính chủ thể và actor nếu giao thức/profile hỗ trợ; không gộp nhầm người dùng với dịch vụ đang hành động thay họ.
-- Chỉ chuyển tiếp những claims cần thiết và được phép phát hành cho token đích.
-- Không giữ lại claim đặc quyền của token đầu vào nếu token mới có mục đích hoặc audience khác.
+- Verify the input token against accepted issuer, audience, signature, timestamps, token type, and profile.
+- Determine whether the party requesting the exchange is authorized to perform that action.
+- Constrain the new token's audience and scope according to granted permissions and delegation policy.
+- Keep subject and actor identities distinct when supported by the protocol/profile; do not confuse the user with the service acting on their behalf.
+- Forward only claims that are necessary and authorized to be issued for the target token.
+- Do not retain privileged claims from the input token if the new token has a different purpose or audience.
 
-RFC 8693 định nghĩa OAuth 2.0 Token Exchange. Các quan hệ actor/subject và delegation cần được diễn giải theo đặc tả, không tự thiết kế bằng cách sao chép tùy ý role, scope hay tenant_id.
+RFC 8693 defines OAuth 2.0 Token Exchange. Actor/subject and delegation relationships must follow the specification, not ad-hoc designs that arbitrarily copy role, scope, or tenant_id.
 
-## 11. Kiểm tra ở resource server
+## 11. Checks at the Resource Server
 
-Issuer là nơi quyết định claim được phát hành, nhưng resource server vẫn cần xác minh độc lập:
+The issuer decides which claims are issued, yet the resource server must still verify independently:
 
-1. Chỉ chấp nhận thuật toán và loại token đã cấu hình; không tin lựa chọn thuật toán do header tự đề xuất.
-2. Chọn khóa từ nguồn tin cậy gắn với issuer đã cấu hình; không tải khóa từ URL tùy ý do token chỉ định.
-3. Xác minh chữ ký hoặc cơ chế bảo vệ tương ứng trước khi dùng claims.
-4. Kiểm tra iss, aud, thời hạn, loại token và các ràng buộc profile.
-5. Kiểm tra kiểu và ngữ nghĩa của claims đặc quyền.
-6. Áp dụng authorization trên endpoint và tài nguyên cụ thể.
+1. Accept only configured algorithms and token types; never trust algorithm choices proposed by the header.
+2. Select keys from a trusted source tied to the configured issuer; never fetch keys from arbitrary URLs specified inside the token.
+3. Verify the signature or corresponding protection mechanism before using claims.
+4. Validate iss, aud, expiration, token type, and profile constraints.
+5. Validate types and semantics of privileged claims.
+6. Enforce authorization on the specific endpoint and resource.
 
-Không dùng payload chỉ mới Base64URL decode làm dữ liệu đã xác thực. Không chấp nhận ID token hoặc token cho một API khác như access token chỉ vì chữ ký có vẻ hợp lệ. RFC 8725 khuyến nghị ràng buộc issuer/audience, kiểm tra thuật toán và phân biệt các loại JWT để tránh token confusion.
+Never treat a merely Base64URL-decoded payload as verified data. Never accept an ID token or a token meant for another API as an access token simply because the signature looks valid. RFC 8725 recommends binding issuer/audience, validating algorithms, and distinguishing JWT types to prevent token confusion.
 
-## 12. Các lớp phòng thủ khi phát hành claims
+## 12. Defense Layers During Claim Issuance
 
-| Lớp | Biện pháp | Mục tiêu |
+| Layer | Control | Goal |
 | --- | --- | --- |
-| Đầu vào | Schema/allowlist request, từ chối trường đặc quyền không được hỗ trợ | Không để client điều khiển trực tiếp Claims Set |
-| Danh tính | Xác thực client và subject từ nguồn tin cậy | Không giả mạo sub hoặc client |
-| Ủy quyền | Đánh giá grant, consent, role, membership và policy | Chỉ cấp quyền có căn cứ |
-| Tạo token | Claims allowlist theo profile, không mass assignment | Không đưa dữ liệu tùy ý vào payload |
-| Ký token | Quản lý khóa, thuật toán và quyền ký | Bảo vệ nguồn phát hành |
-| Tiêu thụ token | Xác minh issuer, audience, loại token, thời gian và chữ ký | Không tin token sai nguồn/sai mục đích |
-| Phân quyền | Kiểm tra quyền trên tài nguyên và trạng thái hiện hành khi cần | Ngăn truy cập vượt phạm vi |
-| Giám sát | Audit quyết định cấp quyền và thay đổi entitlement | Phát hiện cấp quyền bất thường |
+| Input | Request schema/allowlist, reject unsupported privileged fields | Prevent clients from directly controlling the Claims Set |
+| Identity | Authenticate client and subject from trusted sources | Prevent spoofing sub or client |
+| Authorization | Evaluate grant, consent, role, membership, and policy | Issue only justified permissions |
+| Token creation | Profile-based claims allowlist, no mass assignment | Keep arbitrary data out of payload |
+| Signing | Key, algorithm, and signing-permission management | Protect issuing authority |
+| Token consumption | Verify issuer, audience, token type, timestamps, and signature | Reject tokens from wrong sources or purposes |
+| Authorization | Check resource permissions and current state when needed | Prevent out-of-scope access |
+| Monitoring | Audit issuance decisions and entitlement changes | Detect anomalous privilege grants |
 
-### 12.1. Chính sách với trường client gửi thêm
+### 12.1. Policy for Extra Client-Sent Fields
 
-Có hai cách xử lý phổ biến:
+Two common approaches exist:
 
-- **Reject unknown/reserved fields:** từ chối yêu cầu nếu client gửi role, is_admin, permissions hoặc trường không được API cấp token hỗ trợ. Cách này làm lỗi dễ phát hiện.
-- **Ignore non-supported fields:** bỏ qua trường không được hỗ trợ, nhưng phải bảo đảm chúng không được merge vào token và không ảnh hưởng quyết định. Cần cân nhắc việc im lặng bỏ qua có che giấu lỗi client hay không.
+- **Reject unknown/reserved fields:** deny the request if the client sends role, is_admin, permissions, or fields unsupported by the token-issuance API. This makes errors easy to detect.
+- **Ignore non-supported fields:** drop unsupported fields while ensuring they are never merged into the token and do not influence decisions. Consider whether silent ignoring masks client bugs.
 
-Với API cấp token, từ chối rõ các trường đặc quyền do client tự gửi thường giúp phát hiện sớm hành vi bất thường. Dù chọn chính sách nào, issuer tuyệt đối không đưa các trường đó vào Claims Set nếu chưa tự xác minh nguồn và quyền phát hành.
+For token-issuance APIs, explicitly rejecting client-supplied privileged fields helps detect anomalous behavior early. Whichever policy is chosen, the issuer must never place those fields into the Claims Set without independently verifying the source and issuing authority.
 
-### 12.2. Không cho user tự sửa metadata dùng để phân quyền
+### 12.2. Do Not Let Users Edit Authorization Metadata
 
-Nếu hệ thống hỗ trợ custom attributes, hãy phân biệt:
+If the system supports custom attributes, separate:
 
-- User-editable attributes: tên hiển thị, ngôn ngữ, tùy chọn giao diện.
-- Admin-managed attributes: phòng ban, trạng thái nhân viên, phân loại tổ chức.
-- Authorization attributes: vai trò, quyền, entitlement, membership.
+- User-editable attributes: display name, language, UI preferences.
+- Admin-managed attributes: department, employee status, org classification.
+- Authorization attributes: roles, permissions, entitlements, memberships.
 
-Những nhóm này có quyền chỉnh sửa và nguồn sự thật khác nhau. Chỉ các quy trình quản trị được ủy quyền mới được thay đổi thuộc tính có ảnh hưởng tới phân quyền.
+These groups have different edit permissions and sources of truth. Only authorized administrative workflows may modify attributes that affect authorization.
 
-## 13. Kiểm thử chống tự gán claims đặc quyền
+## 13. Testing Against Self-Assigned Privileged Claims
 
-Nên có các ca kiểm thử cụ thể ở cả issuer và resource server:
+Include specific test cases on both issuer and resource server:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Client gửi role=admin trong request cấp token | Từ chối trường không hỗ trợ hoặc bỏ qua; không đưa vào token |
-| Client gửi is_admin=true | Không làm thay đổi quyền được cấp |
-| Client yêu cầu scope vượt quyền | Từ chối hoặc chỉ cấp tập con được phép theo profile |
-| Client gửi tenant_id mà chủ thể không thuộc tenant | Từ chối yêu cầu chọn tenant |
-| Client gửi sub của người khác | Issuer không dùng giá trị đó làm chủ thể đã xác thực |
-| User sửa custom metadata thành role=admin | Không thay đổi entitlement/role có thẩm quyền |
-| Token đầu vào chứa claim đặc quyền từ issuer không được tin | Từ chối token đầu vào hoặc không chấp nhận claim |
-| Token hợp lệ về chữ ký nhưng sai audience | Resource server từ chối |
-| Token có claim đặc quyền sai kiểu hoặc sai profile | Từ chối theo schema/profile |
-| Token có scope hợp lệ nhưng truy cập tài nguyên tenant khác | Từ chối theo authorization trên tài nguyên |
-| Client gửi trường lạ nhằm ghi đè claim issuer | Không có trường nào được ghi đè trong Claims Set |
+| Client sends role=admin in token request | Reject unsupported field or ignore; do not put in token |
+| Client sends is_admin=true | Does not alter granted permissions |
+| Client requests out-of-privilege scope | Reject or grant only allowed subset per profile |
+| Client sends tenant_id the subject does not belong to | Reject tenant-selection request |
+| Client sends another user's sub | Issuer does not use that value as the authenticated subject |
+| User edits custom metadata to role=admin | Does not alter authoritative entitlements/roles |
+| Input token contains privileged claim from untrusted issuer | Reject input token or ignore/reject claim |
+| Cryptographically valid token with wrong audience | Resource server rejects |
+| Token has privileged claim with wrong type or profile | Reject per schema/profile |
+| Token has valid scope but accesses another tenant's resource | Deny per resource authorization |
+| Client sends unusual fields attempting to overwrite issuer claims | No fields are overwritten in Claims Set |
 
-Kiểm thử nên xác minh cả payload thực tế của token được phát hành, không chỉ HTTP response. Một response báo thành công không chứng minh token không chứa claim đặc quyền ngoài dự kiến.
+Tests should verify the actual issued token payload, not just the HTTP response status. A success response alone does not prove the token contains no unexpected privileged claims.
 
-## 14. Audit và xử lý khi phát hiện cấp sai claim
+## 14. Auditing and Incident Response for Mis-Issued Claims
 
-Issuer nên ghi lại sự kiện phát hành token ở mức đủ để điều tra:
+The issuer should log token issuance events at a level sufficient for investigation:
 
-- Client, subject và issuer liên quan.
-- Audience/resource và loại grant.
-- Tập scope/entitlement thực sự được cấp.
-- Quyết định policy và phiên bản cấu hình áp dụng.
-- Mã tương quan, thời điểm và định danh token như jti nếu được sử dụng.
+- Involved client, subject, and issuer.
+- Audience/resource and grant type.
+- Actually granted scopes/entitlements.
+- Policy decision and active configuration version.
+- Correlation ID, timestamp, and token identifier such as jti if used.
 
-Không ghi toàn bộ token hoặc bí mật ký vào log. Khi phát hiện issuer đã ký claims đặc quyền sai:
+Never log complete tokens or signing secrets. When discovering that the issuer signed incorrect privileged claims:
 
-1. Ngăn phát hành token sai tiếp tục xảy ra bằng cách sửa quy tắc tạo claims hoặc thu hồi luồng cấp quyền.
-2. Xác định phạm vi token đã phát hành, issuer, audience, client, subject và thời gian ảnh hưởng.
-3. Thu hồi token/phiên hoặc vô hiệu hóa quyền theo cơ chế hệ thống hỗ trợ; chỉ chờ exp nếu rủi ro cho phép.
-4. Kiểm tra audit log để xác định yêu cầu nào đã được chấp nhận dựa trên claim sai.
-5. Khắc phục dữ liệu entitlement nguồn và kiểm thử lại các ranh giới tin cậy.
-6. Đánh giá việc xoay khóa nếu khóa ký bị lộ hoặc bị sử dụng trái phép; lỗi logic cấp claim không tự động có nghĩa khóa đã bị xâm phạm.
+1. Stop further mis-issued tokens by fixing claim-generation rules or disabling the issuance flow.
+2. Scope affected tokens, issuers, audiences, clients, subjects, and time window.
+3. Revoke tokens/sessions or disable privileges using supported mechanisms; wait for exp only if risk permits.
+4. Inspect audit logs to identify which requests were accepted based on the wrong claims.
+5. Remediate source entitlement data and re-test trust boundaries.
+6. Evaluate key rotation if signing keys were exposed or misused; a claim-generation logic bug does not automatically imply key compromise.
 
-## 15. Tình huống tự kiểm tra
+## 15. Self-Check Scenario
 
-Một người dùng bình thường đăng nhập thành công. Client gửi yêu cầu cấp access token:
+A regular user logs in successfully. The client sends an access token request:
 
 ```json
 {
@@ -434,30 +434,30 @@ Một người dùng bình thường đăng nhập thành công. Client gửi y�
 }
 ```
 
-Hệ thống xác thực cho biết người dùng chỉ là nhân viên đọc đơn hàng của tenant_17, không thuộc tenant_99 và không có quyền quản trị.
+The identity system shows the user is only an order-reading employee of tenant_17, does not belong to tenant_99, and has no administrative privileges.
 
-**Câu hỏi 1:** Issuer có được ký nguyên các trường client gửi vì request đã được xác thực không?
+**Question 1:** Can the issuer sign the client-sent fields verbatim because the request was authenticated?
 
-**Trả lời:** Không. Xác thực request chỉ xác nhận ai gửi yêu cầu; nó không chứng minh các khẳng định đặc quyền trong body là đúng. Issuer phải lấy subject, vai trò và membership từ nguồn có thẩm quyền.
+**Answer:** No. Request authentication only confirms who sent the request; it does not prove privileged assertions in the body are true. The issuer must obtain subject, roles, and membership from authoritative sources.
 
-**Câu hỏi 2:** Claims Set nên chứa gì?
+**Question 2:** What should the Claims Set contain?
 
-**Trả lời:** Issuer có thể phát hành sub của người dùng đã xác thực, aud của API hợp lệ, tenant_id=tenant_17 sau khi kiểm tra membership, và scope orders:read nếu grant/policy cho phép. Các trường role=admin, is_admin=true và tenant_99 do client gửi không được chấp nhận làm quyền hoặc ngữ cảnh đã xác minh.
+**Answer:** The issuer may emit the authenticated user's sub, the valid API's aud, tenant_id=tenant_17 after verifying membership, and scope orders:read if permitted by grant/policy. Client-sent role=admin, is_admin=true, and tenant_99 must not be accepted as verified permissions or context.
 
-**Câu hỏi 3:** Nếu token mới được ký đúng bằng khóa của issuer, resource server có thể tin is_admin=true không?
+**Question 3:** If the new token is properly signed with the issuer's key, can the resource server trust is_admin=true?
 
-**Trả lời:** Chỉ khi issuer có hợp đồng và quy trình có thẩm quyền để phát hành claim đó, và resource server đã xác minh đúng issuer, audience, token profile. Chữ ký tự nó không chứng minh issuer đã tạo claim từ nguồn đúng; trách nhiệm bảo đảm điều đó nằm ở quy trình phát hành.
+**Answer:** Only if the issuer has a contract and authoritative workflow to issue that claim, and the resource server has verified the right issuer, audience, and token profile. A signature alone does not prove the issuer built the claim from the right source; ensuring that is the responsibility of the issuance process.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Không để bên yêu cầu tự gán claims đặc quyền. Client có thể yêu cầu scope hoặc chọn tenant, nhưng issuer phải xác minh quyền và tự tạo giá trị claims từ danh tính, grant, consent, membership và policy có thẩm quyền. Dùng allowlist theo token profile, tránh mass assignment, tách metadata người dùng khỏi thuộc tính phân quyền và giới hạn claims được chuyển tiếp giữa các token.
+Never let requesters self-assign privileged claims. Clients may request scopes or select a tenant, but the issuer must verify permissions and independently construct claim values from authoritative identity, grant, consent, membership, and policy sources. Use a per-profile allowlist, avoid mass assignment, separate user metadata from authorization attributes, and restrict claims forwarded across tokens.
 
-Resource server phải xác minh đúng issuer, audience, loại token, chữ ký và thời hạn trước khi sử dụng claims; sau đó vẫn kiểm tra quyền trên tài nguyên cụ thể. **Token được ký đúng chỉ đáng tin khi quy trình phát hành cũng đáng tin.**
+The resource server must verify issuer, audience, token type, signature, and expiration before using claims, and still enforce resource-specific permissions afterward. **A properly signed token is trustworthy only when the issuance process is trustworthy as well.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và JWT Claims Set.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh thuật toán, issuer, audience và phân biệt loại token.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization request, scope và quyền quyết định của authorization server.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): trao đổi token và ngữ cảnh subject/actor.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): hồ sơ JWT access token trong OAuth 2.0.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and JWT Claims Set.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): practices for verifying algorithms, issuer, audience, and distinguishing token types.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization requests, scope, and authorization server authority.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): token exchange and subject/actor context.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile in OAuth 2.0.

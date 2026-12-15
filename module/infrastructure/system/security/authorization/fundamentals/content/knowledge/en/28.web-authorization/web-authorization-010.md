@@ -1,29 +1,29 @@
-# Server-side template policy — Chính sách phân quyền khi render giao diện tại server
+# Server-Side Template Policy — Authorization Policy for Server-Side UI Rendering
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, hệ thống quyết định truy cập theo **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Bài **Server-side template policy** thuộc chương **Web authorization** giải thích cách đưa kết quả phân quyền vào giao diện HTML được **render ở server**, từ việc chọn dữ liệu đưa vào view model đến điều kiện hiển thị form/nút/link, partial, cache và cách server thực thi hành động khi người dùng gửi form.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the system decides access by **subject, action, resource, and context**. The **Server-side template policy** lesson in the **Web authorization** chapter explains how to apply authorization decisions when rendering HTML **on the server**, from selecting data for the view model to conditional rendering of forms/buttons/links, partials, caching, and handling actions when users submit forms.
 
-Ví dụ, ứng dụng SaaS quản lý tài liệu render trang `/tenants/org_a/documents/doc_a7`. Alice là owner của tài liệu, Bob là reviewer trong tenant, còn Minh chỉ có quyền xem metadata. Một template có thể hiển thị nút **Duyệt**, nút **Chỉnh sửa** hoặc phần **Nội dung bí mật** tùy quyền, nhưng **việc nút không xuất hiện không bảo vệ endpoint xử lý thao tác**. Nguy hiểm hơn, server có thể “ẩn” một đoạn bằng CSS hoặc template condition trong khi đã nhúng dữ liệu mật vào HTML, `data-*`, JSON hydration hoặc cache.
+For example, a document management SaaS renders `/tenants/org_a/documents/doc_a7`. Alice is the document's owner, Bob is a reviewer in the tenant, and Minh has metadata-only view access. A template might display an **Approve** button, an **Edit** button, or a **Secret Content** section depending on permissions, yet **omitting a button does not protect the endpoint handling the operation**. Worse still, a server might "hide" a block via CSS or a template condition after already embedding the secret data in HTML, `data-*` attributes, hydration JSON, or caches.
 
-> **Nguyên tắc:** Một server-side template chỉ được nhận **dữ liệu mà principal đã được phép đọc**. Điều kiện render theo quyền hỗ trợ UX, còn **PEP tại controller/service/endpoint** phải kiểm tra lại **đúng action, resource và context** trước khi thực thi. Không dùng việc server đã render một form làm bằng chứng cấp quyền ở request tiếp theo.
+> **Principle:** A server-side template may receive **only data that the principal is authorized to read**. Permission-based rendering conditions aid UX, while **the PEP at controllers/services/endpoints** must recheck the **exact action, resource, and context** prior to execution. Never use the fact that the server rendered a form as proof of authorization on the next request.
 
-Nội dung áp dụng cho template engine như Thymeleaf, JSP, Razor, Django/Jinja2, Handlebars, Nunjucks, Twig, Liquid và những trang SSR/server components. Cú pháp minh họa dùng **Handlebars-like template** và **TypeScript pseudo-implementation**; từng framework phải được tích hợp theo cơ chế phân quyền, escape và caching thực tế của dự án.
+This applies to template engines such as Thymeleaf, JSP, Razor, Django/Jinja2, Handlebars, Nunjucks, Twig, Liquid, as well as SSR pages and server components. Illustrative syntax uses **Handlebars-like templates** and **TypeScript pseudo-implementations**; each framework must be integrated using your project's actual authorization, escaping, and caching mechanisms.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **authorization trước render**, **conditional rendering**, **output encoding/XSS defense**, **CSRF defense** và **authorization lúc xử lý form**.
-2. Thiết kế **view model tối thiểu** chỉ mang dữ liệu/field được phép xem và cờ capability từ PDP đáng tin.
-3. Đánh giá RBAC, ABAC, ACL/owner và tenant isolation cho cả **GET page** lẫn các action `POST/PATCH/DELETE`.
-4. Nhận diện rò rỉ trong HTML source, comment, hidden input, `data-*`, JSON hydration, metadata, error page và partial/layout.
-5. Dùng template condition đúng chức năng mà không làm lộ dữ liệu đã bị giấu hoặc dựa vào nó để bảo vệ API.
-6. Kiểm soát cache HTML, fragment, CDN/edge, pre-render, email, print, preview và export theo cùng chính sách quyền.
-7. Xử lý thay đổi quyền giữa render và submit, các trường hợp `Deny`/`NotApplicable`/`Indeterminate` và audit quyết định.
-8. Viết test HTML response, form submission, field masking, multi-tenant, cache và side effects để phát hiện BOLA/BFLA.
+1. Distinguish **pre-render authorization**, **conditional rendering**, **output encoding/XSS defense**, **CSRF defense**, and **form-submission authorization**.
+2. Design **minimal view models** carrying only readable data/fields and capability flags from a trusted PDP.
+3. Evaluate RBAC, ABAC, ACL/owner, and tenant isolation for both **GET pages** and `POST/PATCH/DELETE` actions.
+4. Detect leaks in HTML source, comments, hidden inputs, `data-*`, hydration JSON, metadata, error pages, and partials/layouts.
+5. Use template conditions properly without exposing hidden data or relying on them to guard APIs.
+6. Control HTML, fragment, CDN/edge, pre-render, email, print, preview, and export caches under the same access policy.
+7. Handle permission changes between render and submit, `Deny`/`NotApplicable`/`Indeterminate` cases, and decision auditing.
+8. Write tests covering HTML responses, form submissions, field masking, multi-tenancy, caching, and side effects to catch BOLA/BFLA.
 
-## 2. Server-side template là gì trong bối cảnh authorization?
+## 2. What Is a Server-Side Template in the Authorization Context?
 
-Trong **server-side rendering**, server lấy dữ liệu, dựng **view model** rồi áp vào template để tạo HTML. Khi người dùng mở trang:
+In **server-side rendering**, the server fetches data, builds a **view model**, and applies a template to generate HTML. When a user opens the page:
 
 ```text
 Browser -> GET /documents/doc_a7
@@ -35,7 +35,7 @@ Browser -> GET /documents/doc_a7
         -> HTML response
 ```
 
-Sau đó người dùng có thể gửi form:
+Then the user may submit a form:
 
 ```text
 Browser -> POST /documents/doc_a7/approve
@@ -45,49 +45,49 @@ Browser -> POST /documents/doc_a7/approve
         -> redirect/response
 ```
 
-**Hai request là hai lần ra quyết định khác nhau.** Quyền có thể bị thu hồi hoặc document đổi trạng thái trong khoảng thời gian giữa hai request. Vì thế, kết quả render `canApprove=true` ở request GET **không cấp cho POST một giấy phép vĩnh viễn**.
+**Two requests are two distinct decision points.** Permissions can be revoked or the document can change state between the two requests. Thus, rendering `canApprove=true` on the GET request **does not issue a permanent license to POST**.
 
-### Các lớp trong một ứng dụng web
+### Layers in a Web Application
 
-| Thành phần | Vai trò | Không nên làm |
+| Component | Role | Must not do |
 | --- | --- | --- |
-| **Authentication** | Xác minh principal/session | Đồng nhất “đã đăng nhập” với quyền mọi tài liệu |
-| **PEP trước GET** | Xác minh quyền xem page/resource | Render trang private cho actor thiếu quyền |
-| **PIP/repository** | Cung cấp tenant, owner, ACL, status, classification từ nguồn tin cậy | Dùng `ownerId` hay `tenantId` do client tự khai |
-| **PDP/policy** | Quyết định từng action/field | Một `isAdmin` chung cấp mọi quyền |
-| **View model builder** | Chỉ mang dữ liệu đã được phép đến template | Đưa entity chứa secret rồi dùng CSS để giấu |
-| **Template engine** | Render HTML, escape output, điều kiện hiển thị | Coi `if canApprove` là backend authorization |
-| **PEP trước POST** | Check lại action và resource hiện hành | Tin form đã từng được render |
-| **Service/repository** | Thực hiện invariant, transaction, tenant guard | Ghi DB trước rồi mới hỏi policy |
-| **Cache/edge** | Phục vụ HTML theo phạm vi thích hợp | Tái sử dụng HTML riêng tư giữa principal/tenant |
+| **Authentication** | Verifies principal/session | Equate "logged in" with access to every document |
+| **PEP before GET** | Verifies page/resource view permissions | Render private pages for unauthorized actors |
+| **PIP/repository** | Supplies tenant, owner, ACL, status, classification from trusted sources | Use client-claimed `ownerId` or `tenantId` |
+| **PDP/policy** | Decides each action/field | Use a single broad `isAdmin` granting everything |
+| **View model builder** | Passes only permitted data to the template | Pass secret-laden entities and hide via CSS |
+| **Template engine** | Renders HTML, escapes output, conditional display | Treat `if canApprove` as backend authorization |
+| **PEP before POST** | Rechecks current action and resource | Trust a form merely because it was rendered earlier |
+| **Service/repository** | Enforces invariants, transactions, tenant guards | Write DB first and ask policy afterward |
+| **Cache/edge** | Serves HTML within appropriate scope | Reuse private HTML across principals/tenants |
 
-## 3. Authentication, authorization, escaping và CSRF không thay thế nhau
+## 3. Authentication, Authorization, Escaping, and CSRF Do Not Replace Each Other
 
-Một template server-side có thể auto-escape string để chống HTML injection. Điều đó **không quyết định** liệu user có quyền xem string ấy.
+A server-side template may auto-escape strings to prevent HTML injection. That **does not decide** whether the user is allowed to view that string.
 
-| Cơ chế | Câu hỏi mà nó giải quyết | Không thay thế |
+| Mechanism | Question it answers | Does not replace |
 | --- | --- | --- |
-| Authentication/session | Ai đang gọi? | Quyền action/object/tenant |
-| Authorization | Actor được xem field hoặc làm action này không? | HTML escaping, validation |
-| HTML/contextual output encoding | Dữ liệu có bị trình duyệt diễn giải thành HTML/JS nguy hiểm? | Quyền đọc dữ liệu |
-| CSRF token/SameSite | Browser có bị nguồn khác ép gửi thao tác mang phiên? | Quyền approve/delete |
-| CSP | Giảm rủi ro thực thi script ngoài ý muốn | Object authorization |
-| Template sandbox | Giới hạn khả năng thực thi template không đáng tin | Permission đọc và thao tác nghiệp vụ |
-| Conditional rendering | Người dùng thấy đúng điều khiển UX | Enforcement trên POST/API |
+| Authentication/session | Who is calling? | Action/object/tenant permissions |
+| Authorization | May the actor view this field or run this action? | HTML escaping, validation |
+| HTML/contextual output encoding | Could the browser interpret data as dangerous HTML/JS? | Data read permission |
+| CSRF token/SameSite | Was the browser forced by another origin to send session actions? | Approve/delete permission |
+| CSP | Reduces unwanted script execution risk | Object authorization |
+| Template sandbox | Limits execution of untrusted templates | Business read/write permissions |
+| Conditional rendering | Shows users the right UX controls | Enforcement on POST/APIs |
 
-**Ví dụ:** `{{document.privateNotes}}` có thể được escape thành text an toàn, nhưng nếu Minh không có `document:read-private-notes` thì **không được đưa privateNotes vào HTML ngay từ đầu**. Escaping là phòng chống XSS; authorization là kiểm soát ai được biết nội dung.
+**Example:** `{{document.privateNotes}}` may be safely escaped as plain text, yet if Minh lacks `document:read-private-notes`, **`privateNotes` must not enter the HTML in the first place**. Escaping prevents XSS; authorization controls who learns the content.
 
-## 4. Tình huống minh họa: chủ tài liệu, reviewer và viewer
+## 4. Illustrative Scenario: Document Owner, Reviewer, and Viewer
 
-SaaS có hai tenant `org_a` và `org_b`:
+A SaaS has two tenants `org_a` and `org_b`:
 
-| Principal | Assignment | Quyền theo ví dụ |
+| Principal | Assignment | Permissions in example |
 | --- | --- | --- |
-| Alice | `editor@org_a`, owner `doc_a7` | Đọc metadata/content và chỉnh sửa tài liệu active |
-| Bob | `reviewer@org_a`, không owner | Đọc metadata, duyệt tài liệu đã submit; không mặc nhiên đọc nội dung mật |
-| Minh | `viewer@org_a` | Chỉ xem metadata của `doc_a7` khi có ACL hoặc policy |
-| Lan | `reviewer@org_b` | Không có quyền đối với tài liệu private trong `org_a` |
-| Support operator | Có vai trò vận hành hệ thống | Không tự được đọc content của khách hàng |
+| Alice | `editor@org_a`, owner of `doc_a7` | Reads metadata/content and edits active documents |
+| Bob | `reviewer@org_a`, not owner | Reads metadata, approves submitted docs; does not automatically read confidential content |
+| Minh | `viewer@org_a` | Views `doc_a7` metadata only when ACL/policy allows |
+| Lan | `reviewer@org_b` | No permission on private documents in `org_a` |
+| Support operator | Platform operations role | Does not automatically read customer content |
 
 ```text
 Resource:
@@ -97,102 +97,102 @@ Resource:
   creatorId      = Alice
   status         = submitted
   classification = restricted
-  title          = "Đề xuất hợp đồng"
-  privateNotes   = "Nội dung nhạy cảm, chỉ chủ thể được cấp quyền"
+  title          = "Contract Proposal"
+  privateNotes   = "Sensitive content, authorized subjects only"
 ```
 
-Chính sách **giả định** của bài:
+Assumed **hypothetical** policy for this lesson:
 
-- `document:read-metadata`: owner, ACL read-metadata hoặc reviewer được phân công trong đúng tenant.
-- `document:read-content`: owner/ACL read-content **và** điều kiện clearance phù hợp; reviewer không tự có quyền nội dung.
-- `document:update-content`: owner hoặc ACL update, nhưng chỉ khi state và policy cho phép.
-- `document:approve`: reviewer cùng tenant, không phải creator, tài liệu ở `submitted`, MFA đáp ứng và không explicit deny.
-- `document:read-private-notes`: quyền field riêng, không suy từ metadata/content.
-- `document:delete-permanent`: chỉ workflow riêng; không mở qua template.
-- Khi nguồn quyền không đủ tin cậy, không cung cấp dữ liệu hoặc thao tác nhạy cảm.
+- `document:read-metadata`: owner, read-metadata ACL, or assigned reviewer in the right tenant.
+- `document:read-content`: owner/read-content ACL **and** matching clearance; reviewers do not automatically receive content access.
+- `document:update-content`: owner or update ACL, only when state and policy permit.
+- `document:approve`: same-tenant reviewer, not the creator, document in `submitted`, MFA satisfied, and no explicit deny.
+- `document:read-private-notes`: separate field permission, not inferred from metadata/content.
+- `document:delete-permanent`: dedicated workflow only; not exposed via this template.
+- Whenever authority sources are untrustworthy, provide neither sensitive data nor sensitive operations.
 
-Mục tiêu của ví dụ không phải khẳng định reviewer luôn có/không có một permission nào; **mỗi sản phẩm phải định nghĩa rõ action và policy**. Điều cần học là cách gắn quyết định đó vào quá trình render và vào endpoint xử lý.
+This example does not claim reviewers always should or should not hold a given permission; **each product must define explicit actions and policies**. What matters is learning how to wire those decisions into rendering and action endpoints.
 
-## 5. Ba cấp kiểm tra cần được tách biệt
+## 5. Three Levels of Checks That Must Stay Separate
 
-**Cấp 1 — Có được mở trang hay không?** Actor phải có permission tối thiểu để xem resource ở tenant này. Nếu không, server trả `403` hoặc `404` theo hợp đồng che giấu, **không render HTML private**.
+**Level 1 — May the page be opened?** The actor needs minimal permission to view this resource in this tenant. Otherwise return `403` or `404` per concealment contract, **rendering no private HTML**.
 
-**Cấp 2 — Có được xem từng field hay không?** Người được xem metadata chưa chắc được xem content, private notes, audit history, owner email hoặc ACL. View model builder phải bỏ field/chiếu an toàn.
+**Level 2 — May each field be viewed?** Someone allowed metadata is not guaranteed content, private notes, audit history, owner email, or ACLs. The view model builder must omit/project fields safely.
 
-**Cấp 3 — Có được thực hiện từng action hay không?** Nút Edit/Approve/Delete/Export có thể được render dựa vào capability đã tính, nhưng khi người dùng gửi form hoặc gọi API, **PEP phải kiểm lại**.
+**Level 3 — May each action be executed?** Edit/Approve/Delete/Export buttons can render based on computed capabilities, yet when submitting forms or calling APIs, **the PEP must recheck**.
 
 ```mermaid
 flowchart TD
-  A["GET /tenants/org_a/documents/doc_a7"] --> B["PEP: xác thực và xác minh resource/tenant"]
-  B --> C{"Có quyền read-metadata?"}
-  C -->|Không| X["403/404: không render dữ liệu"]
-  C -->|Indeterminate| Y["503: không render dữ liệu"]
-  C -->|Có| D["PDP: check read-content/notes/update/approve"]
+  A["GET /tenants/org_a/documents/doc_a7"] --> B["PEP: authenticate and verify resource/tenant"]
+  B --> C{"Has read-metadata permission?"}
+  C -->|No| X["403/404: render no data"]
+  C -->|Indeterminate| Y["503: render no data"]
+  C -->|Yes| D["PDP: check read-content/notes/update/approve"]
   D --> E["View model builder: field projection + capabilities"]
   E --> F["Template auto-escape + conditional controls"]
-  F --> G["HTML response có scope người xem"]
-  G -. "Người dùng gửi POST sau đó" .-> H["PEP mới: re-authorize action/tenant/state"]
-  H --> I{"Permit + guard còn hiệu lực?"}
-  I -->|Không| J["Không side effect; lỗi an toàn"]
-  I -->|Có| K["Transaction + audit/outbox + response"]
+  F --> G["Viewer-scoped HTML response"]
+  G -. "User submits POST later" .-> H["New PEP: re-authorize action/tenant/state"]
+  H --> I{"Permit + guards still valid?"}
+  I -->|No| J["Zero side effects; safe error"]
+  I -->|Yes| K["Transaction + audit/outbox + response"]
 ```
 
-Không dùng một quyết định `document:read-metadata` làm quyền `document:approve`. Không dùng quyền `document:approve` làm quyền `read-private-notes`.
+Never treat `document:read-metadata` as `document:approve`. Never treat `document:approve` as `read-private-notes`.
 
-## 6. Anti-pattern: giấu nội dung đã được đưa vào HTML
+## 6. Anti-Pattern: Hiding Content Already Placed in HTML
 
 ```html
-<!-- SAI: secret đã tới trình duyệt dù block bị ẩn bằng CSS. -->
+<!-- WRONG: secret reached the browser despite CSS hiding the block. -->
 <section style="display:none">
-  Ghi chú mật: ... dữ liệu nội bộ ...
+  Private notes: ... internal data ...
 </section>
 
-<!-- SAI: secret trong attribute, code client vẫn đọc được. -->
-<div data-private-notes="... dữ liệu nội bộ ..."></div>
+<!-- WRONG: secret in an attribute; client code can still read it. -->
+<div data-private-notes="... internal data ..."></div>
 
-<!-- SAI: gửi secret trong hidden input của form. -->
-<input type="hidden" name="privateNotes" value="... dữ liệu nội bộ ...">
+<!-- WRONG: sending secret inside a hidden form input. -->
+<input type="hidden" name="privateNotes" value="... internal data ...">
 ```
 
-HTML source, DevTools, view-source, network inspector, extension trình duyệt, scraper và script trên trang có thể đọc những giá trị đã gửi. **Không có cách “ẩn thật” một secret đã được phát tới client không có quyền xem.**
+HTML source, DevTools, view-source, network inspectors, browser extensions, scrapers, and page scripts can read any transmitted values. **There is no way to "truly hide" a secret already sent to an unauthorized client.**
 
-Những vị trí dễ bỏ sót:
+Commonly overlooked locations:
 
-- HTML comment chứa JSON/debug information.
-- `<input type="hidden">` với ownerId/role/ACL/price/secret.
-- `data-*` attributes dùng bởi JavaScript.
-- Inline state `window.__INITIAL_DATA__`, `__NEXT_DATA__`, preload JSON và serialized hydration.
-- Open Graph metadata, JSON-LD, `<meta>`, hidden accordion/tab/modal.
-- Title, breadcrumbs, autocomplete, related-items/sidebar, search facet.
-- Form action URLs, signed download URLs hoặc resource identifiers không được phép lộ.
-- Stack traces hoặc view context bị in ra khi template lỗi.
+- HTML comments holding JSON/debug information.
+- `<input type="hidden">` carrying `ownerId`/role/ACL/price/secrets.
+- `data-*` attributes consumed by JavaScript.
+- Inline state `window.__INITIAL_DATA__`, `__NEXT_DATA__`, preload JSON, and serialized hydration.
+- Open Graph metadata, JSON-LD, `<meta>`, hidden accordions/tabs/modals.
+- Titles, breadcrumbs, autocomplete, related-items/sidebars, search facets.
+- Form action URLs, signed download URLs, or forbidden resource identifiers.
+- Stack traces or view context printed on template errors.
 
-**Cách đúng:** Không truy xuất/không đưa field bí mật vào view model nếu PDP không cấp quyền. Tránh chuyển nguyên ORM entity vào template rồi trông chờ các điều kiện presentation luôn đúng.
+**Correct approach:** never fetch or insert secret fields into the view model unless PDP grants access. Avoid passing raw ORM entities into templates expecting presentation conditions to always catch them.
 
-## 7. “If in template” có ích nhưng chỉ là UX
+## 7. "If in Template" Is Useful, Yet Only UX
 
-Với Handlebars-like template:
+With a Handlebars-like template:
 
 ```handlebars
 <h1>{{document.title}}</h1>
 
 {{#if capabilities.canEdit}}
-  <a href="/documents/{{document.id}}/edit">Chỉnh sửa</a>
+  <a href="/documents/{{document.id}}/edit">Edit</a>
 {{/if}}
 
 {{#if capabilities.canApprove}}
   <form method="post" action="/documents/{{document.id}}/approve">
     <input type="hidden" name="_csrf" value="{{csrfToken}}">
-    <button type="submit">Duyệt</button>
+    <button type="submit">Approve</button>
   </form>
 {{/if}}
 ```
 
-Nếu `canApprove=false`, form không được render. Điều này **giảm nhầm lẫn**, nhưng caller vẫn có thể tự gửi `POST /documents/doc_a7/approve`. Vì vậy endpoint xử lý POST phải có PEP riêng.
+If `canApprove=false`, the form is not rendered. This **reduces user confusion**, yet callers can still send `POST /documents/doc_a7/approve` directly. Therefore, the POST handler needs its own PEP.
 
-### Server-side condition không tự an toàn hơn client-side condition
+### Server-Side Conditions Are Not Automatically Safer Than Client-Side Conditions
 
-Template condition được đánh giá ở server, nhưng nếu controller:
+Template conditions run on the server, yet if the controller writes:
 
 ```ts
 res.render("document", {
@@ -201,37 +201,37 @@ res.render("document", {
 });
 ```
 
-thì vẫn sai: raw entity có thể chứa field cấm; role từ session có thể thiếu tenant/resource/action scope; trạng thái document và SoD không được xét. **Server-side rendering là nơi đặt logic hiển thị, không phải giấy phép bỏ qua policy engine.**
+it remains flawed: the raw entity may hold forbidden fields; the session role may lack tenant/resource/action scope; document state and SoD are unchecked. **Server-side rendering is a place for display logic, not an excuse to skip the policy engine.**
 
-## 8. Chính sách nên được đánh giá theo action, không theo tên nút
+## 8. Policies Should Be Evaluated by Action, Not Button Name
 
-**Không nên** chỉ có một `isAdmin` hoặc `isOwner` rồi render mọi chức năng:
+**Avoid** a single `isAdmin` or `isOwner` flag rendering every feature:
 
 ```ts
-// Phản mẫu: admin được xem content, approve, delete như nhau.
+// Anti-pattern: admin reads content, approves, and deletes identically.
 const canDoEverything = principal.isAdmin || doc.ownerId === principal.id;
 ```
 
-Nên có quyết định tường minh:
+Make explicit decisions:
 
-| Template element | Permission server nên đánh giá | Quyền nào **không** suy ra |
+| Template element | Server permission to evaluate | Permission **not** implied |
 | --- | --- | --- |
-| Tiêu đề tài liệu | `document:read-metadata` | Read private notes |
-| Nội dung tài liệu | `document:read-content` | Export hoặc share |
-| Ghi chú mật | `document:read-private-notes` | Admin chung có quyền |
-| Nút Edit | `document:update-content` | Thay owner/tenant/status tùy ý |
-| Form Approve | `document:approve` | Creator được tự approve |
-| Form Share | `document:share` | Đọc là được share |
-| Form Transfer owner | `document:transfer-owner` | Update content có quyền transfer |
-| Form Delete | `document:delete` hoặc workflow riêng | “Owner” được xóa vĩnh viễn |
-| Link Audit | `document:read-audit` | Đọc content có quyền đọc log |
-| Link Export | `document:export` | Read metadata là đủ |
+| Document title | `document:read-metadata` | Reading private notes |
+| Document content | `document:read-content` | Exporting or sharing |
+| Private notes | `document:read-private-notes` | General admin access |
+| Edit button | `document:update-content` | Arbitrary changes to owner/tenant/status |
+| Approve form | `document:approve` | Creator self-approval |
+| Share form | `document:share` | Read implies share |
+| Transfer owner form | `document:transfer-owner` | Update content implies transfer |
+| Delete form | `document:delete` or dedicated workflow | "Owner" permanently deletes |
+| Audit link | `document:read-audit` | Content read implies log read |
+| Export link | `document:export` | Metadata read suffices |
 
-Tên button, CSS class hay route path là chi tiết của UI; **action ID** phải thuộc vocabulary quyền được kiểm soát tại backend.
+Button labels, CSS classes, and route paths are UI details; **action IDs** must come from a backend-controlled permission vocabulary.
 
-## 9. Principal, tenant và object phải lấy từ nguồn tin cậy
+## 9. Principal, Tenant, and Object Must Come from Trusted Sources
 
-Một request:
+A request:
 
 ```http
 GET /tenants/org_a/documents/doc_a7
@@ -239,22 +239,22 @@ Cookie: session=...
 X-Tenant-Id: org_b
 ```
 
-`org_a` trong URL và `org_b` trong header là **tham số do client khai**. Server phải xác minh:
+`org_a` in the URL and `org_b` in the header are **client-supplied parameters**. The server must verify:
 
-1. Principal qua session hợp lệ.
-2. Document thật qua repository có scope ID rõ ràng.
-3. `document.tenantId` từ DB, không lấy từ header.
-4. Membership và role của principal **tại tenant thật**.
-5. Ownership/ACL/relationship/attribute từ PIP đáng tin.
-6. Permission theo action, object, field và context.
+1. Principal via valid session.
+2. Real document via an explicitly scoped repository lookup.
+3. `document.tenantId` from the DB, never from headers.
+4. Principal's membership and roles **in that real tenant**.
+5. Ownership/ACLs/relationships/attributes from trusted PIPs.
+6. Permissions by action, object, field, and context.
 
-### Actor đa tenant
+### Multi-Tenant Actors
 
-Minh có `admin@org_a` và `viewer@org_b`. Khi mở `doc_b9` trong B, hệ thống không được dùng admin role ở A để hiển thị form quản trị B. Nếu một user là admin trong tenant nhưng không có ACL đọc nội dung private, server có thể render metadata nhưng **không** đưa content vào view model.
+Minh is `admin@org_a` and `viewer@org_b`. Opening `doc_b9` in B must never use A's admin role to render B's admin forms. Even if a user is an admin in a tenant without ACL access to private content, the server can render metadata while **omitting** content from the view model.
 
-## 10. Kiến trúc policy-driven view model
+## 10. Policy-Driven View Model Architecture
 
-Một kiến trúc dễ kiểm soát:
+An easily auditable architecture:
 
 ```text
 Repository/PIP (trusted raw document/ACL/membership)
@@ -272,20 +272,20 @@ Template renderer (contextual auto-escape)
 HTML (only data this principal may see)
 ```
 
-**Không** đặt nguyên entity `Document` với `privateNotes`, `ownerEmail`, `tenantSecret`, `auditTrail` vào template rồi kỳ vọng các partial luôn nhớ giấu. Template nên nhận **DTO dành cho đúng trang**, mặc định **không chứa field bị cấm**.
+**Never** pass a raw `Document` entity carrying `privateNotes`, `ownerEmail`, `tenantSecret`, and `auditTrail` into a template hoping partials always remember to hide them. Templates should take a **page-specific DTO** that omits forbidden fields by default.
 
-### Hai lựa chọn projection
+### Two Projection Options
 
-| Thiết kế | Đặc điểm | Lưu ý bảo mật |
+| Design | Characteristics | Security note |
 | --- | --- | --- |
-| Query chỉ chọn field đã được phép | Ít secret đi qua các tầng | Cần xác định quyền trước query, xử lý dynamic field policy |
-| Query entity tối thiểu trusted rồi chiếu view model | Dễ áp dụng với ORM/legacy | Giữ raw entity trong trusted service, không serialize/log hay đưa vào template/cache ngoài scope |
+| Query selects only authorized fields | Fewer secrets traverse layers | Requires deciding permissions pre-query; handle dynamic field policies |
+| Query minimal trusted entity then project view model | Easy with ORMs/legacy | Keep raw entity inside trusted service; never serialize, log, or cache out of scope |
 
-Với dữ liệu cực kỳ nhạy cảm, **tránh load field không cần thiết** là lựa chọn thận trọng. Tuy nhiên, một số thuộc tính resource bắt buộc phải tải để **đánh giá policy**; việc đọc chúng bên trong PIP được phân quyền nội bộ không có nghĩa được công bố cho user.
+For highly sensitive data, **avoiding loading unneeded fields** is cautious. However, some resource attributes must be loaded to **evaluate policy**; reading them inside an internally authorized PIP does not mean disclosing them to the user.
 
-## 11. TypeScript: interface và decision model của ví dụ
+## 11. TypeScript: Lesson Interfaces and Decision Model
 
-Đoạn mã sau dùng mô hình một tài liệu thuộc một tenant, principal có membership rõ ràng và PDP đánh giá từng action. Phần `decision` là dữ liệu **từ authorization service**, không đến từ client.
+The following models a document belonging to a tenant, a principal with explicit memberships, and a PDP evaluating each action. The `decision` comes **from the authorization service**, never from the client.
 
 ```ts
 type Action =
@@ -337,13 +337,13 @@ type DocumentViewModel = {
 };
 ```
 
-**Giới hạn minh họa:** decision set chỉ gồm sáu action của trang này. Các action khác như `delete`, `export`, `transfer-owner` phải có policy riêng, không áp dụng `canEdit` thay thế. `DocumentViewModel` không chứa `tenantId`, owner email, ACL hay full entity trừ khi có nhu cầu được cấp quyền. String optional chỉ là lựa chọn schema; **tính an toàn đến từ logic builder**, không đến từ dấu `?` của TypeScript.
+**Illustrative limits:** `DecisionSet` covers only the six actions on this page. Other actions such as `delete`, `export`, and `transfer-owner` require separate policies rather than reusing `canEdit`. `DocumentViewModel` excludes `tenantId`, owner email, ACLs, and full entities unless explicitly authorized. Optional string properties are just schema choices; **safety comes from builder logic**, not TypeScript's `?` modifier.
 
-### Phân biệt `Deny` và `Indeterminate`
+### Distinguishing `Deny` and `Indeterminate`
 
-`Deny` là chính sách xác định không được phép. `NotApplicable` là không có rule phù hợp; theo **deny by default**, không được coi là Permit. `Indeterminate` là không đủ bằng chứng hoặc lỗi khi tính toán; API không nên biến nó thành “không có quyền” một cách im lặng rồi phục vụ trang chứa field chưa xác minh.
+`Deny` is a policy determination forbidding access. `NotApplicable` means no rule matched; under **deny by default**, never treat it as Permit. `Indeterminate` means insufficient evidence or an evaluation error; APIs must not silently treat it as "no permission" and serve a page with unverified fields.
 
-## 12. TypeScript: xây view model theo quyết định được phép
+## 12. TypeScript: Building the View Model from Authorized Decisions
 
 ```ts
 type SafeDocumentMetadata = {
@@ -380,8 +380,8 @@ async function buildDocumentViewModel(
     throw new AccessDenied("READ_METADATA_REQUIRED");
   }
   if (hasUnresolvedDecision(ds)) {
-    // Giả định chính sách strict của ví dụ: PIP/PDP lỗi thì
-    // không render một view từng phần với các khả năng mơ hồ.
+    // Assumes example's strict policy: on PIP/PDP error,
+    // never render a partial view with ambiguous capabilities.
     throw new AuthorizationUnavailable();
   }
 
@@ -412,21 +412,21 @@ async function buildDocumentViewModel(
 }
 ```
 
-Điều đáng chú ý:
+Key points:
 
-- Khi thiếu `read-content`, builder **không gọi `loadContent`**, thay vì gọi rồi xóa ở cuối.
-- Khi thiếu `read-private-notes`, trường `privateNotes` **không tồn tại trong object**; không phải string rỗng có thể phân biệt với dữ liệu thật.
-- `canApprove` chỉ điều khiển form ở template, không phải quyền được client mang trở lại để duyệt.
-- `hasUnresolvedDecision` là chính sách **strict** của ví dụ; một sản phẩm có thể thiết kế UI degrade riêng cho khả năng phụ, nhưng phải chứng minh không có trường/khả năng chưa được xác minh nào được phép.
-- `loadMetadata`, `loadContent`, `loadPrivateNotes` vẫn phải được **scope theo tenant và object**; nguồn dữ liệu phải chống ID/tenant confusion.
-- **Độ tươi của chính sách:** đoạn mã chưa tự khóa các permission facts. Nếu revoke/cập nhật ngay lúc render, phải có snapshot/consistency token hoặc cơ chế thời hạn/phản hồi phù hợp.
+- Without `read-content`, the builder **never calls `loadContent`**, rather than fetching it and deleting it afterward.
+- Without `read-private-notes`, `privateNotes` **is absent from the object**—not an empty string distinguishable from real data.
+- `canApprove` controls only the form in the template, not a permission the client brings back to approve.
+- `hasUnresolvedDecision` reflects the example's **strict** policy; a product might allow graceful UI degradation for secondary capabilities, provided it proves zero unverified fields/capabilities are enabled.
+- `loadMetadata`, `loadContent`, and `loadPrivateNotes` must still be **scoped by tenant and object**; data sources must prevent ID/tenant confusion.
+- **Policy freshness:** this snippet does not lock permission facts by itself. If revocation/updates occur mid-render, apply snapshot/consistency tokens or bounded lifetime/revalidation mechanisms.
 
-**Đặc biệt:** Code trên giả định `loadMetadata` chỉ trả field công bố được với quyền metadata. Nếu `title` cũng là field restricted, cần quyết định riêng hoặc trả nhãn thay thế theo policy. Không sao chép toàn bộ entity `...doc` vào object trả template.
+**Notably:** the code assumes `loadMetadata` returns only fields releasable under metadata permission. If `title` itself is restricted, make a separate decision or return a placeholder per policy. Never spread the whole entity `...doc` into the template model.
 
-## 13. TypeScript: server GET controller có PEP
+## 13. TypeScript: Server GET Controller with PEP
 
 ```ts
-// Giả mã Express-like, các dependency chưa được định nghĩa.
+// Express-like pseudocode; dependencies undeclared.
 async function showDocumentPage(req: Request, res: Response) {
   const requestId = trustedRequestId();
   const principal = await authn.authenticate(req);
@@ -443,8 +443,8 @@ async function showDocumentPage(req: Request, res: Response) {
   let doc: DocumentFacts | null;
   let decisions: DecisionSet;
   try {
-    // Ví dụ ID document unique toàn cục; lookup composite nếu
-    // ID chỉ unique trong tenant.
+    // Example assumes globally unique document IDs; use composite
+    // lookup if IDs are only unique within a tenant.
     doc = await documents.loadFactsByGlobalId(docId);
     if (!doc || doc.tenantId !== requestedTenantId) {
       return res.status(404).render("errors/not-found", { requestId });
@@ -471,7 +471,7 @@ async function showDocumentPage(req: Request, res: Response) {
     return res.status(503).render("errors/unavailable", { requestId });
   }
   if (canSeePage.effect !== "Permit") {
-    // 404 có thể giúp che sự tồn tại của tài liệu private.
+    // 404 can help conceal existence of private documents.
     return res.status(404).render("errors/not-found", { requestId });
   }
 
@@ -498,66 +498,66 @@ async function showDocumentPage(req: Request, res: Response) {
 }
 ```
 
-Đây là **giả mã kiến trúc**, không phải một module chạy độc lập: `Request`, `Response`, repositories, authn, authorization, CSRF, renderer và audit phải được triển khai. Để sử dụng trong production:
+This is **architectural pseudocode**, not a standalone runnable module: `Request`, `Response`, repositories, authn, authorization, CSRF, renderer, and audit must all be implemented. For production readiness:
 
-1. Parser route ID phải validate input runtime; không dùng client `tenantId` làm authorization authority.
-2. `evaluateDocumentActions` phải thực sự kiểm RBAC/ABAC, owner/ACL, tenant, trạng thái, grant/deny, membership và thời điểm theo chính sách.
-3. Nếu PIP/PDP lỗi hoặc trả thiếu decision, không tự thay quyết định thiếu bằng `Permit`.
-4. Renderer và error templates không được vô tình in `doc` raw, request body, token hoặc stack trace.
-5. Nếu audit là nghĩa vụ bắt buộc, failure phải được xử lý theo policy; đừng tiếp tục render dữ liệu nhạy cảm sau khi nghĩa vụ bắt buộc thất bại.
-6. Một quyết định `read-metadata` không bảo đảm mọi field trong `vm` được phép; builder phải enforce field decisions như trên.
-7. Cần xử lý exception của `res.render`, response streaming và cache layer theo thiết kế; mẫu không trình bày đầy đủ các nhánh này.
+1. Route ID parsers must validate inputs at runtime; never use client `tenantId` as authorization authority.
+2. `evaluateDocumentActions` must genuinely enforce RBAC/ABAC, owner/ACL, tenant, state, grant/deny, membership, and time per policy.
+3. On PIP/PDP errors or missing decisions, never substitute missing decisions with `Permit`.
+4. Renderers and error templates must never accidentally print raw `doc`, request bodies, tokens, or stack traces.
+5. When audit is a mandatory obligation, handle failures per policy; never continue rendering sensitive data after a mandatory obligation fails.
+6. A `read-metadata` decision does not guarantee every field in `vm` is allowed; the builder must enforce field decisions as above.
+7. Handle `res.render` exceptions, response streaming, and cache layers by design; this sample omits those full branches.
 
-## 14. Template minh họa: chỉ dùng authorized view model
+## 14. Illustrative Template: Using Only the Authorized View Model
 
-Một template Handlebars-like có thể đọc một view model đã được chiếu quyền:
+A Handlebars-like template reading a permission-projected view model:
 
 ```handlebars
 <article>
   <h1>{{vm.document.title}}</h1>
-  <p>Trạng thái: {{vm.document.status}}</p>
+  <p>Status: {{vm.document.status}}</p>
 
   {{#if vm.document.content}}
     <section>
-      <h2>Nội dung</h2>
+      <h2>Content</h2>
       <p>{{vm.document.content}}</p>
     </section>
   {{/if}}
 
   {{#if vm.document.privateNotes}}
     <aside>
-      <h2>Ghi chú riêng</h2>
+      <h2>Private Notes</h2>
       <p>{{vm.document.privateNotes}}</p>
     </aside>
   {{/if}}
 
   {{#if vm.capabilities.canEdit}}
-    <a href="/documents/{{vm.document.id}}/edit">Chỉnh sửa</a>
+    <a href="/documents/{{vm.document.id}}/edit">Edit</a>
   {{/if}}
 
   {{#if vm.capabilities.canApprove}}
     <form method="post"
           action="/documents/{{vm.document.id}}/approve">
       <input type="hidden" name="_csrf" value="{{vm.csrfToken}}">
-      <button type="submit">Duyệt</button>
+      <button type="submit">Approve</button>
     </form>
   {{/if}}
 
   {{#if vm.capabilities.canShare}}
-    <a href="/documents/{{vm.document.id}}/share">Chia sẻ</a>
+    <a href="/documents/{{vm.document.id}}/share">Share</a>
   {{/if}}
 </article>
 ```
 
-**Cách hiểu đúng:** conditional blocks chỉ quyết định *render gì*, vì view model đã được PEP/PDP/builder giới hạn. Đừng đưa raw entity vào template và hy vọng tất cả các khối `if` sẽ bảo vệ đúng; chỉ một partial sử dụng nhầm field là đủ để lộ dữ liệu.
+**Correct understanding:** conditional blocks decide only *what to render*, because the view model was already constrained by PEP/PDP/builder. Never pass raw entities into templates hoping every `if` block guards properly; a single partial accessing the wrong field leaks data.
 
-### Cần phân biệt dữ liệu rỗng với không có quyền
+### Distinguish Empty Data from Lacking Permission
 
-Template trên dùng `{{#if vm.document.content}}`: nếu content là chuỗi rỗng, section không hiện, dù user có permission đọc. Đây là **vấn đề UX/semantics**, không nhất thiết là lỗi bảo mật. Nếu cần hiển thị section trống khi được phép, view model nên có `capabilities.canReadContent` hoặc một discriminated union `contentView: { kind:"allowed", value:string } | { kind:"hidden" }`. Không lấy sự tồn tại của một secret làm cờ quyền.
+The template uses `{{#if vm.document.content}}`: if `content` is an empty string, the section disappears even when the user holds read permission. That is a **UX/semantics issue**, not necessarily a security flaw. To show an empty permitted section, include `capabilities.canReadContent` or a discriminated union `contentView: { kind:"allowed", value:string } | { kind:"hidden" }`. Never use the presence of a secret as a permission flag.
 
-## 15. Không đưa field nhạy cảm vào hidden form hoặc hydration
+## 15. Keep Sensitive Fields Out of Hidden Forms and Hydration
 
-Một trang SSR thường có thêm JavaScript. Khi server gửi:
+An SSR page often ships JavaScript alongside HTML. If the server sends:
 
 ```html
 <script id="initial-state" type="application/json">
@@ -565,23 +565,23 @@ Một trang SSR thường có thêm JavaScript. Khi server gửi:
 </script>
 ```
 
-thì `privateNotes` đã đến trình duyệt. `type="application/json"` không biến dữ liệu thành bí mật. Tương tự với:
+then `privateNotes` has reached the browser. `type="application/json"` does not make data secret. The same applies to:
 
 - React/Next.js hydration state.
-- Nuxt/Vue payload, Remix loader data.
+- Nuxt/Vue payloads, Remix loader data.
 - Alpine.js `x-data`, Stimulus `data-*`.
-- JSON embedded trong `<template>`, `noscript` hoặc comment.
-- Hidden input có `role`, `canApprove` hoặc `originalOwnerId`.
+- JSON embedded inside `<template>`, `noscript`, or comments.
+- Hidden inputs containing `role`, `canApprove`, or `originalOwnerId`.
 
-### Quy tắc vận chuyển dữ liệu
+### Data Transport Rule
 
-**Chỉ serialize `DocumentViewModel` đã được cấp quyền**, không serialize `DocumentFacts`/raw ORM entity. Phải escape JSON trong ngữ cảnh HTML/script một cách an toàn (ví dụ tránh chuỗi đóng tag/script breakout), sử dụng phương thức serialize của framework đã được bảo vệ, không tự nối string.
+**Serialize only the authorized `DocumentViewModel`**, never `DocumentFacts` or raw ORM entities. Safely escape JSON inside HTML/script contexts (e.g., preventing closing-tag/script breakouts) using protected framework serializers rather than string concatenation.
 
-**Output encoding vẫn độc lập với quyền:** Một JSON đã lọc đúng ACL nhưng được nhúng không an toàn vẫn có thể tạo XSS. Ngược lại, JSON escape hoàn hảo vẫn lộ dữ liệu nếu chứa secret không được phép xem.
+**Output encoding remains independent of permissions:** ACL-filtered JSON embedded unsafely can still cause XSS. Conversely, perfectly escaped JSON still leaks if it contains secrets the viewer cannot read.
 
-## 16. Partial, layout, component và helper: chỗ dễ bypass policy
+## 16. Partials, Layouts, Components, and Helpers: Easy Policy-Bypass Spots
 
-Một trang thường dùng nhiều tầng:
+A page typically composes multiple layers:
 
 ```text
 documents/show
@@ -593,78 +593,78 @@ documents/show
   └── partials/recent-activity
 ```
 
-Nguy cơ: controller bảo vệ phần `document-actions` nhưng `owner-card` hoặc `recent-activity` đọc trực tiếp `rawDocument.ownerEmail`, `auditEvents` hoặc `comment.privateBody` mà không có permission riêng.
+Risk: the controller protects `document-actions`, while `owner-card` or `recent-activity` reads `rawDocument.ownerEmail`, `auditEvents`, or `comment.privateBody` directly without dedicated permissions.
 
-### Hai cách tổ chức an toàn
+### Two Safe Organization Approaches
 
-1. **Mỗi partial chỉ nhận DTO nhỏ** đã được phép, ví dụ `ownerCard: { displayName }` nếu người xem có quyền.
-2. **Component/helper tự kiểm action/field server-side** khi bắt buộc phải tải thêm dữ liệu, với principal/tenant/resource context đáng tin và PEP rõ ràng.
+1. **Each partial receives only a minimal DTO** already permitted, e.g., `ownerCard: { displayName }` when the viewer has access.
+2. **Components/helpers enforce action/field checks server-side** when they must load extra data, using trusted principal/tenant/resource context and an explicit PEP.
 
-Không dùng helper toàn cục như:
+Never use global helpers like:
 
 ```handlebars
-{{!-- PHẢN MẪU: check role chung, bỏ object và tenant. --}}
+{{!-- ANTI-PATTERN: global role check, skipping object and tenant. --}}
 {{#if currentUser.isAdmin}}
   {{> private-notes document=rawDocument}}
 {{/if}}
 ```
 
-Thay vào đó, dựng `privateNotes` trong DTO **chỉ sau `document:read-private-notes` Permit** và render partial bằng dữ liệu đã chiếu quyền.
+Instead, populate `privateNotes` in the DTO **only after `document:read-private-notes` Permits** and pass the projected data to the partial.
 
-### Include/partial không phải ranh giới authorization tự động
+### Include/Partial Is Not an Automatic Authorization Boundary
 
-Template engine chỉ lắp HTML. Nó không mặc định biết:
+Template engines merely assemble HTML. They do not inherently know:
 
-- Actor có membership tại tenant nào.
-- Field nào được phép đọc.
-- Parent–child relationship có hợp lệ không.
-- Chính sách explicit deny hoặc clearance hiện hành.
-- Phần view này sẽ được cache cho ai.
+- Which tenant the actor holds membership in.
+- Which fields are readable.
+- Whether parent–child relationships are valid.
+- Current explicit denies or clearances.
+- For whom this view fragment will be cached.
 
-Do đó cần quy tắc rõ về **ai tạo view model và partial nào được phép nhận dữ liệu gì**.
+Define clear rules on **who builds view models and which data each partial may receive**.
 
-## 17. Layout và navigation: khả năng hiển thị không phải quyền
+## 17. Layouts and Navigation: Visibility Is Not Authority
 
-Menu server-rendered thường có:
+Server-rendered menus often look like:
 
 ```handlebars
 <nav>
   {{#if vm.navigation.canManageMembers}}
-    <a href="/members/manage">Quản lý thành viên</a>
+    <a href="/members/manage">Manage Members</a>
   {{/if}}
   {{#if vm.navigation.canViewBilling}}
-    <a href="/billing">Thanh toán</a>
+    <a href="/billing">Billing</a>
   {{/if}}
 </nav>
 ```
 
-Cách dùng đúng: các capability này phải gắn **tenant hiện tại đã xác minh** và quyền chức năng. Tuy vậy:
+Right usage: bind these capabilities to the **verified current tenant** and functional permissions. Still:
 
-- Người dùng có thể tự nhập URL không có trong menu.
-- Form và API của `/members/manage`/`/billing` vẫn phải tự enforce.
-- Menu cache cho tenant A không được reuse khi user chuyển sang tenant B.
-- Role `tenant_admin@org_a` không tự hiển thị menu admin của `org_b`.
-- Quyền vào trang cấu hình không tự cấp quyền thực hiện mọi mutation trong trang.
+- Users can type URLs absent from the menu.
+- Forms and APIs behind `/members/manage` and `/billing` must enforce independently.
+- Menus cached for tenant A must never be reused when the user switches to tenant B.
+- `tenant_admin@org_a` must not display admin menus on `org_b`.
+- Access to a settings page does not grant every mutation inside that page.
 
-**Đừng coi “menu ẩn nên endpoint không ai gọi” là một chính sách bảo mật.**
+**Never treat "the menu is hidden so nobody will call the endpoint" as a security policy.**
 
-## 18. Form action: request xử lý phải tự kiểm lại toàn bộ policy
+## 18. Form Actions: Handlers Must Re-Check the Full Policy
 
-Đây là điểm quan trọng nhất: khi template render form Approve cho Bob lúc `t0`, Bob có thể gửi form sau khi:
+This is crucial: when a template renders the Approve form for Bob at `t0`, Bob might submit that form after:
 
-- Role reviewer bị thu hồi.
-- Tài liệu đã được approve hoặc archive bởi người khác.
-- Bob mất membership tenant.
-- Document chuyển owner/tenant.
-- Chính sách SoD/ABAC thay đổi.
-- MFA của Bob không còn thỏa.
+- His reviewer role was revoked.
+- Someone else already approved or archived the document.
+- Bob lost tenant membership.
+- The document changed owner/tenant.
+- SoD/ABAC policies changed.
+- Bob's MFA no longer satisfies requirements.
 
-Phải check lại **POST action** theo trạng thái mới. Template có chứa CSRF token hợp lệ cũng không thay permission.
+Recheck the **POST action** against current state. Even a valid CSRF token in the template does not replace permissions.
 
-### PEP cho POST Approve
+### PEP for POST Approve
 
 ```ts
-// Giả mã TypeScript; không phải chương trình độc lập.
+// TypeScript pseudocode; not a standalone program.
 async function approveDocument(req: Request, res: Response) {
   const requestId = trustedRequestId();
   const principal = await authn.authenticate(req);
@@ -705,7 +705,7 @@ async function approveDocument(req: Request, res: Response) {
     return res.status(404).render("errors/not-found", { requestId });
   }
 
-  // Service phải guard role/grant/state/tenant/SoD ở commit.
+  // Service must guard role/grant/state/tenant/SoD at commit.
   const outcome = await documentCommands.approveWithGuards({
     principalId: principal.id,
     documentId: doc.id,
@@ -722,25 +722,25 @@ async function approveDocument(req: Request, res: Response) {
 }
 ```
 
-**Đoạn mã minh họa, còn các dependency chưa định nghĩa.** `isAllowedApproveForm` phải reject/ignore field như `approvedBy`, `status`, `tenantId`, `isAdmin`. Với route có tenant ở path, phải kiểm path khớp **tenant thật**. Cần xử lý exception của transaction/audit/outbox, bảo vệ response sau redirect và áp dụng CSRF thích hợp với phương thức session. `outcome.committed` chỉ đáng tin nếu command thực sự có atomic guard/consistency semantics.
+**Illustrative snippet with undeclared dependencies.** `isAllowedApproveForm` must reject/ignore fields like `approvedBy`, `status`, `tenantId`, `isAdmin`. For routes carrying tenant in the path, verify the path matches the **real tenant**. Handle transaction/audit/outbox exceptions, protect post-redirect responses, and enforce session-appropriate CSRF. `outcome.committed` is trustworthy only if the command genuinely implements atomic guards/consistency semantics.
 
-### Không trộn read permission với action permission
+### Never Mix Read Permissions with Action Permissions
 
-Mẫu trên dùng `document:approve`, **không** dùng `document:read-metadata`. Việc server từng render trang hoặc form không phải bằng chứng rằng actor có thể duyệt tại thời điểm POST.
+The pattern above uses `document:approve`, **not** `document:read-metadata`. That the server once rendered the page or form is not proof the actor can approve at POST time.
 
-## 19. Transaction, revision và TOCTOU sau khi đã kiểm quyền
+## 19. Transactions, Revisions, and TOCTOU Post-Check
 
 ```text
-t0: GET render form approve cho Bob
-t1: POST bắt đầu, PDP trả Permit
-t2: Admin thu hồi role Bob; document đổi trạng thái
-t3: Service ghi approved bằng UPDATE WHERE id=? 
+t0: GET renders approve form for Bob
+t1: POST starts, PDP returns Permit
+t2: Admin revokes Bob's role; document changes state
+t3: Service writes approved via UPDATE WHERE id=?
 ```
 
-Chỉ kiểm policy trước POST mà không bảo vệ thời điểm commit có thể tạo **time-of-check/time-of-use (TOCTOU)**. Một pattern cho trạng thái tài liệu:
+Checking policy before POST without guarding commit time creates **time-of-check/time-of-use (TOCTOU)**. Pattern for document state:
 
 ```sql
--- Minh họa DB guard, không tự thay thế kiểm membership/SoD/MFA.
+-- Illustrates DB guard; does not replace membership/SoD/MFA checks.
 UPDATE documents
 SET status = 'approved',
     approved_by = :verified_principal_id,
@@ -753,126 +753,126 @@ WHERE id = :document_id
 RETURNING id, tenant_id, status, authz_version;
 ```
 
-Nếu `UPDATE` trả 0 dòng, không coi thao tác thành công. Nhưng SQL trên **chưa chứng minh reviewer role/MFA còn hiệu lực tại commit**. Các nguồn quyền có thể thay đổi độc lập với `documents.authz_version`; cần snapshot/lock/consistency token hoặc recheck theo yêu cầu revoke của sản phẩm.
+If `UPDATE` returns 0 rows, never report success. Yet the SQL above **does not prove the reviewer role/MFA remained valid at commit**. Permission sources can change independently of `documents.authz_version`; use snapshots, locks, consistency tokens, or rechecks per product revocation requirements.
 
-### Audit/outbox nhất quán
+### Consistent Audit/Outbox
 
-Event `document.approved` không nên được gửi trước khi transaction commit hoặc thiếu cơ chế outbox/reconciliation. Một request `403` nhưng DB hay queue đã thay đổi là thất bại enforcement. Audit cần tách **decision** và **business outcome**, không đồng nhất “PDP Permit” với “đã commit”.
+`document.approved` events must never emit before the transaction commits or without outbox/reconciliation guarantees. A `403` request where DB or queues changed is an enforcement failure. Audits must separate **decisions** from **business outcomes**, never equating "PDP Permit" with "committed."
 
-## 20. Form hidden input, readonly và mass assignment
+## 20. Hidden Inputs, `readonly`, and Mass Assignment
 
-Template có thể render:
+A template might render:
 
 ```html
 <form method="post" action="/documents/doc_a7/update">
-  <input name="title" value="Đề xuất hợp đồng">
+  <input name="title" value="Contract Proposal">
   <input type="hidden" name="ownerId" value="user_alice">
   <input type="hidden" name="tenantId" value="org_a">
   <input type="hidden" name="status" value="submitted">
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ```
 
-**Không được** xem các giá trị hidden/read-only là bất biến. Client có thể gửi `ownerId=user_minh` hoặc `status=approved`, kể cả khi input không hiện trong UI.
+**Never** treat hidden/read-only values as immutable. Clients can send `ownerId=user_minh` or `status=approved`, even when no input appears in the UI.
 
-Tại server:
+On the server:
 
-- Parse body vào DTO **allowlist** cho action `document:update-title`, ví dụ chỉ `title`.
-- Lấy `tenantId`, `ownerId` và `status` từ repository/server workflow, không từ hidden inputs.
-- Kiểm **field-level** trên các field cho phép thay đổi.
-- Reject unknown fields hoặc bỏ qua theo contract có kiểm soát; không truyền nguyên body vào ORM.
-- Khi cần optimistic concurrency, client có thể gửi `version` như thông tin đối chiếu, nhưng server phải xác minh version và policy hiện hành — version **không** phải permission.
+- Parse the body into an **allowlisted** DTO for `document:update-title`, e.g., only `title`.
+- Obtain `tenantId`, `ownerId`, and `status` from repositories/server workflows, never hidden inputs.
+- Check **field-level** permissions on editable fields.
+- Reject unknown fields or ignore per controlled contract; never pass raw bodies to ORMs.
+- When optimistic concurrency is needed, clients can send `version` as a comparison precondition, yet the server verifies current version and policy—`version` is **not** a permission.
 
-`readonly`, `disabled`, hidden input và client-side validator là lớp UX/validation; **không khóa được dữ liệu ở server**.
+`readonly`, `disabled`, hidden inputs, and client validators are UX/validation aids; **they lock nothing on the server**.
 
-## 21. Error page, partial fallback và đường đi ngoại lệ
+## 21. Error Pages, Partial Fallbacks, and Exception Paths
 
-Lỗi có thể làm lộ dữ liệu ngay cả khi trang chính được kiểm soát:
+Errors can leak data even when the main page is guarded:
 
 ```text
 GET /documents/doc_private
   -> PEP Deny
-  -> error renderer nhận rawDocument
-  -> template lỗi in "Document doc_private thuộc org_b..."
+  -> error renderer receives rawDocument
+  -> error template prints "Document doc_private belongs to org_b..."
 ```
 
-Cần đảm bảo:
+Ensure:
 
-1. `403/404` không render raw resource/ACL/tenant/owner nếu caller chưa được biết.
-2. `500/503` không chứa stack trace, serialized view context, token, SQL hay internal IDs bí mật.
-3. Error partial, layout, flash message, breadcrumbs và recent activity cũng không rò metadata.
-4. Đối với object private, API có thể trả `404` cho cả không tồn tại và thiếu quyền theo contract, không dùng message phân biệt quá chi tiết.
-5. `Indeterminate`/PIP timeout không làm code nhảy sang template fallback “render everything” hoặc dùng stale `isAdmin`.
+1. `403/404` never renders raw resource/ACL/tenant/owner details for unauthorized callers.
+2. `500/503` contains no stack traces, serialized view contexts, tokens, SQL, or secret internal IDs.
+3. Error partials, layouts, flash messages, breadcrumbs, and recent activity leak no metadata either.
+4. For private objects, the API can return `404` for both non-existent and unauthorized per contract without overly descriptive distinguishing messages.
+5. `Indeterminate`/PIP timeouts never cause code to fall back to "render everything" templates or stale `isAdmin`.
 
-**Không** để lỗi template engine được xử lý bằng cách render trang đầy đủ với raw model để “khỏi gián đoạn người dùng”.
+**Never** handle template engine errors by rendering the full page with raw models "to avoid disrupting the user."
 
-## 22. Caching HTML, template fragment và CDN là một phần của authorization
+## 22. Caching HTML, Template Fragments, and CDNs Is Part of Authorization
 
-Với SSR, kết quả HTML thường chứa:
+With SSR, rendered HTML often contains:
 
-- Principal, tenant đang xem và tên người dùng.
-- Nút/form phụ thuộc role/action.
-- Title/metadata/content theo ACL.
-- CSRF token gắn với session hoặc request.
-- Inline hydration state, signed download link.
+- Principal, active tenant, and username.
+- Buttons/forms depending on role/action.
+- Titles/metadata/content per ACL.
+- Session- or request-bound CSRF tokens.
+- Inline hydration state, signed download links.
 
-Một cache key chỉ dùng URL:
+A cache key using only the URL:
 
 ```text
 GET /documents/doc_a7
 cache key = "/documents/doc_a7"
 
-Bob có quyền reviewer → cache HTML có form Approve.
-Minh viewer → nhận lại HTML của Bob nếu cache dùng chung.
+Bob holds reviewer permission -> caches HTML containing Approve form.
+Minh viewer -> receives Bob's HTML if cache is shared.
 ```
 
-Nếu cache còn chứa content private/CSRF token, đây có thể là **rò rỉ dữ liệu và session context**, không chỉ “nút hiển thị nhầm”.
+If that cache also contains private content or CSRF tokens, it becomes a **data and session-context leak**, not merely a "wrong button shown."
 
-### Các lớp cache cần xem xét
+### Cache Layers to Examine
 
-| Cache | Rủi ro | Biện pháp |
+| Cache | Risk | Mitigation |
 | --- | --- | --- |
-| Server response cache | Dùng HTML của principal khác | Scope theo principal/tenant/permission hoặc không cache private |
-| Fragment/partial cache | Khối private-notes/toolbar bị tái sử dụng | Key đúng authority context hoặc phân quyền khi đọc fragment |
-| Reverse proxy/CDN | HTML riêng tư bị lưu công khai | `Cache-Control: private, no-store` khi phù hợp, cấu hình edge rõ |
-| Template component cache | Helper nhận global mutable user context | Isolation mỗi request, không reuse view model |
-| Hydration/SSG/ISR | Static HTML chứa dữ liệu user-specific | Không pre-render public nội dung riêng tư; kiểm boundary khi dùng SSR |
-| Authorization decision cache | `Permit` cũ sau revoke | Revision, expiry, invalidation và consistency |
+| Server response cache | Serves another principal's HTML | Scope by principal/tenant/permission or disable caching private pages |
+| Fragment/partial cache | `private-notes`/toolbar block reused | Key by exact authority context or check permissions when reading fragment |
+| Reverse proxy/CDN | Private HTML stored publicly | `Cache-Control: private, no-store` where right; explicit edge config |
+| Template component cache | Helper holds global mutable user context | Isolate per request, never reuse view models |
+| Hydration/SSG/ISR | Static HTML contains user-specific data | Never publicly pre-render private content; guard SSR boundaries |
+| Authorization decision cache | Stale `Permit` post-revocation | Revisions, expiry, invalidation, and consistency |
 
-**`Vary: Cookie` không phải giải pháp tổng quát** cho dữ liệu riêng tư; proxy/CDN có thể có quy tắc riêng và cookie có thể gây sai khác. Với trang nhạy cảm, `private, no-store` là lựa chọn thận trọng, nhưng vẫn cần kiểm server-side fragment cache.
+**`Vary: Cookie` is not a universal solution** for private data; proxies/CDNs follow varying rules and cookies can cause discrepancies. For sensitive pages, `private, no-store` is a prudent default, while still checking server-side fragment caches.
 
-### Cần test thứ tự user/tenant
+### User/Tenant Ordering Tests
 
-1. Bob tải trang, Minh tải cùng URL ngay sau đó.
-2. Minh tải trước, Bob tải sau.
-3. Bob ở tenant A, sau đó chuyển sang tenant B trong cùng session.
-4. Quyền bị revoke giữa lần render đầu và lần render cached.
+1. Bob loads the page, then Minh loads the same URL immediately after.
+2. Minh loads first, then Bob loads.
+3. Bob is in tenant A, then switches to tenant B in the same session.
+4. Permissions are revoked between initial render and cached render.
 
-Không được tái sử dụng HTML hoặc capability gây lộ nội dung/metadata, và form cũ dù còn trên trình duyệt cũng không được mở quyền ở endpoint POST.
+Never reuse HTML or capabilities that leak content/metadata, and stale forms lingering in browsers must never unlock POST endpoints.
 
-## 23. SSR hydration và server components: boundary vẫn tồn tại
+## 23. SSR Hydration and Server Components: Boundaries Still Exist
 
-Trong một ứng dụng hiện đại, trang có thể được render ở server rồi hydrate trên client. **SSR không khiến client đáng tin**:
+In modern apps, pages may render on the server and hydrate on the client. **SSR does not make the client trustworthy**:
 
-- Loader/server component phải kiểm quyền trước khi trả dữ liệu.
-- Server action/mutation phải kiểm lại action/resource và session **tại lúc thực thi**.
-- Props serialized/hydration phải là **authorized DTO**, không phải raw ORM entity.
-- Cấu trúc component có thể được bundle cho mọi người; ẩn một menu không phải bảo mật route.
-- Incremental static regeneration/edge rendering cần phân biệt trang public với user-specific.
-- Prefetch, streaming SSR và suspense không được phát segment private trước khi permission sẵn sàng.
+- Loaders/server components must check permissions before returning data.
+- Server actions/mutations must recheck action/resource and session **at execution time**.
+- Serialized/hydration props must be **authorized DTOs**, never raw ORM entities.
+- Component bundles may ship to everyone; hiding a menu is not route security.
+- Incremental static regeneration/edge rendering must separate public pages from user-specific pages.
+- Prefetching, streaming SSR, and suspense must never emit private segments before permissions resolve.
 
-### Streaming response đặc biệt nguy hiểm
+### Streaming Responses Are Especially Hazardous
 
-Nếu server bắt đầu stream HTML chứa title/privateNotes trước khi PIP hoàn thành, không thể “thu hồi bytes” đã gửi sau khi phát hiện `Deny`. Vì vậy nên:
+If the server starts streaming HTML carrying `title`/`privateNotes` before PIP completes, bytes already sent cannot be "recalled" once `Deny` arrives. Therefore:
 
-1. Kiểm quyền **trước khi phát chunk nhạy cảm**.
-2. Định nghĩa boundary per segment/partial.
-3. Khi authorization indeterminate, **không stream nội dung private** rồi gửi thông báo lỗi ở phần HTML sau.
-4. Bảo vệ early hints, preload URLs, response headers và metadata nếu chúng có thể tiết lộ resource.
+1. Check permissions **before emitting sensitive chunks**.
+2. Define boundaries per segment/partial.
+3. When authorization is indeterminate, **never stream private content** followed by an error message later in the HTML.
+4. Guard early hints, preload URLs, response headers, and metadata if they can reveal resources.
 
-## 24. Email template, print view, PDF và export cũng cần policy
+## 24. Email Templates, Print Views, PDFs, and Exports Need Policies Too
 
-Server-side templates không chỉ render trang web. Cùng dữ liệu có thể xuất qua:
+Server-side templates do more than render web pages. The same data can exit via:
 
 ```text
 GET  /documents/doc_a7/print
@@ -881,51 +881,51 @@ POST /documents/doc_a7/export
 GET  /exports/job_42/download
 ```
 
-**Đừng dùng quyền `document:read-metadata` để xuất full content hoặc private notes.**
+**Never use `document:read-metadata` permission to export full content or private notes.**
 
-- **Print view:** xác minh `document:print` hoặc quyền đọc nội dung theo policy, DTO chỉ chứa field được phép.
-- **Email:** người yêu cầu gửi, người nhận, tenant, audience và nội dung được phép phải được xác minh; template email không tự quyết recipient có quyền xem.
-- **PDF export:** có thể là artifact chứa dữ liệu nhạy cảm lâu dài; cần permission export, field projection và kiểm người tải.
-- **Preview/thumbnail:** không bỏ qua ACL của tài liệu gốc.
-- **Async job:** kiểm khi enqueue, khi execute theo policy và khi download output.
-- **Scheduled digest:** workload identity và danh sách người nhận phải có phạm vi/permission thích hợp; không dùng admin service token làm quyền xem của mọi người nhận.
+- **Print views:** verify `document:print` or content-read permission per policy; DTO includes only allowed fields.
+- **Email:** requester, recipients, tenant, audience, and permitted content must be verified; email templates do not decide recipient rights themselves.
+- **PDF exports:** create long-lived artifacts containing sensitive data; require export permission, field projection, and download checks.
+- **Previews/thumbnails:** never bypass the source document's ACL.
+- **Async jobs:** check at enqueue, at execution per policy, and on output download.
+- **Scheduled digests:** workload identities and recipient lists need proper scoping; never use an admin service token as read permission for every recipient.
 
-Nếu hệ thống dùng cùng một raw entity để render trang và PDF, phải bảo đảm PDF renderer **không nhận thêm field** chỉ vì chạy ở backend.
+If the system passes the same raw entity to both web pages and PDFs, ensure the PDF renderer **receives no extra fields** simply because it runs on the backend.
 
-## 25. SoD, ABAC và trạng thái nghiệp vụ trong template policy
+## 25. SoD, ABAC, and Business State in Template Policies
 
-Trong ví dụ:
+In our example:
 
 ```text
 GET page:
-  metadata có thể được xem dù document đang submitted.
+  metadata may be viewed even while document is submitted.
 
 document:approve:
-  reviewer@tenant thật
+  reviewer@real tenant
   AND status=submitted
   AND reviewer != creator
-  AND MFA đủ
+  AND sufficient MFA
   AND no applicable deny
 
 document:read-private-notes:
-  ACL/owner + classification/clearance phù hợp
+  ACL/owner + matching classification/clearance
 ```
 
-Điều đó có nghĩa:
+This means:
 
-| Actor | Được xem title? | Xem private notes? | Thấy form Approve? |
+| Actor | Can see title? | Sees private notes? | Sees Approve form? |
 | --- | --- | --- | --- |
-| Alice, owner/creator | Có | Theo field permission | Không nếu cấm tự duyệt |
-| Bob, reviewer cùng tenant | Có | Không mặc định | Có thể, khi thỏa SoD/MFA/state |
-| Minh, viewer có ACL metadata | Có | Không | Không |
-| Lan, reviewer tenant B | Không với doc private A | Không | Không |
-| Người chưa xác thực | Không | Không | Không |
+| Alice, owner/creator | Yes | Per field permission | No if self-approval forbidden |
+| Bob, same-tenant reviewer | Yes | Not by default | Yes, when SoD/MFA/state pass |
+| Minh, viewer with metadata ACL | Yes | No | No |
+| Lan, tenant B reviewer | No for private doc A | No | No |
+| Unauthenticated | No | No | No |
 
-**Quyền để render form không thay action endpoint:** Bob có thể thấy form lúc state là `submitted`, nhưng khi form được submit state có thể đã `approved`. Endpoint phải bảo vệ workflow state tại commit.
+**Permission to render a form does not replace the action endpoint:** Bob might see the form while `status` is `submitted`, yet by submit time the state may already be `approved`. The endpoint must guard workflow state at commit.
 
-## 26. Audit decision và outcome khi render web
+## 26. Auditing Decisions and Outcomes During Web Rendering
 
-Một audit event gợi ý:
+Suggested audit event:
 
 ```json
 {
@@ -943,78 +943,78 @@ Một audit event gợi ý:
 }
 ```
 
-Với POST approve, audit thêm quyết định `document:approve` và kết quả `COMMITTED`, `REJECTED` hoặc `ROLLED_BACK` chính xác, không coi một `Permit` tự đồng nghĩa mutation thành công.
+For POST approve, additionally audit the `document:approve` decision and exact outcome (`COMMITTED`, `REJECTED`, or `ROLLED_BACK`), never equating `Permit` with a successful mutation.
 
-**Không log** full view model, access token, CSRF token, HTML chứa secret, cookie hoặc body nhạy cảm. Audit và log phải có quyền xem riêng theo tenant và nhiệm vụ; đừng cho admin thao tác nghiệp vụ tự ý xóa bằng chứng liên quan.
+**Never log** full view models, access tokens, CSRF tokens, secret-laden HTML, cookies, or sensitive bodies. Audits and logs themselves need scoped viewing permissions by tenant and role; never let business admins arbitrarily delete relevant evidence.
 
-### Quyền cũng áp dụng với audit-view template
+### Permissions Apply to Audit-View Templates Too
 
-Một admin có quyền duyệt tài liệu không tự có quyền xem lịch sử truy cập, email của các actor hoặc ghi chú bảo mật. Trang `/documents/doc_a7/audit` phải có policy riêng và chỉ render field audit mà actor được phép biết.
+An admin allowed to approve documents does not automatically get to view access history, actor emails, or security notes. `/documents/doc_a7/audit` requires its own policy and renders only audit fields the actor is permitted to know.
 
-## 27. Ma trận kiểm thử server-side template policy
+## 27. Server-Side Template Policy Test Matrix
 
-Kiểm thử phải bao gồm **cả response HTML** lẫn **endpoint POST**, với principal và tenant khác nhau. Dữ liệu test là giả lập trong môi trường được phép; đừng thử trên hệ thống hay dữ liệu ngoài phạm vi.
+Tests must cover **both HTML responses** and **POST endpoints** across distinct principals and tenants. Use synthetic test data in authorized environments; never test against out-of-scope systems or data.
 
-| # | Kịch bản | Kỳ vọng |
+| # | Scenario | Expected |
 | --- | --- | --- |
-| 1 | Alice owner xem trang doc_a7 | Metadata đúng scope hiển thị |
-| 2 | Minh viewer có ACL metadata xem doc_a7 | Có title, không có privateNotes |
-| 3 | Lan reviewer@org_b mở doc_a7@org_a | Không render dữ liệu A |
-| 4 | Anonymous GET trang private | 401 hoặc redirect login an toàn |
-| 5 | Principal có role ở tenant khác | Không áp role sai tenant |
-| 6 | Actor có `read-metadata` nhưng không `read-content` | Không đưa content vào HTML |
-| 7 | Actor có `read-content` nhưng không `read-private-notes` | Không nhúng ghi chú riêng |
-| 8 | Private note có trong HTML comment | Test FAIL: metadata leak |
-| 9 | Private note có trong `data-*` attribute | Test FAIL |
-| 10 | Private note nằm trong hidden input | Test FAIL |
-| 11 | Secret nằm trong hydration/inline JSON | Test FAIL |
-| 12 | Template đã escape secret nhưng vẫn in cho viewer | Test FAIL về authorization |
-| 13 | Raw ORM entity truyền vào layout/partial | Kiểm test serializer/field leak |
-| 14 | Partial owner-card lộ owner email | Chỉ trả nếu field permission Permit |
-| 15 | Breadcrumb/sidebar hiện tên doc ngoài quyền | Không rò metadata |
-| 16 | Error page in resource tenant/ACL sau Deny | Không rò dữ liệu |
-| 17 | Template engine error in view context/stack trace | Không tiết lộ secret/PII |
-| 18 | Reviewer hợp lệ thấy form Approve | Positive render UI |
-| 19 | Viewer không thấy form Approve | UI được render đúng capability |
-| 20 | Viewer tự POST approve dù form bị ẩn | Server Deny, không side effect |
-| 21 | Viewer tự sửa HTML để thêm form | Server Deny |
-| 22 | Form có CSRF token hợp lệ nhưng thiếu quyền approve | Server Deny |
-| 23 | Form thiếu/CSRF token sai nhưng user có role | Chặn theo CSRF policy |
-| 24 | Reviewer bị revoke sau render form | POST Deny theo quyền hiện hành |
-| 25 | Document đổi state sau render form | Không commit approve ở state sai |
-| 26 | Reviewer là creator, cố tự approve | SoD Deny |
-| 27 | Reviewer ở tenant B POST doc A | Không dùng quyền B ở A |
-| 28 | Body gửi `approvedBy`/`isAdmin` giả | Không nâng quyền/mạo danh |
-| 29 | PATCH gửi `status=approved` dù chỉ được đổi title | Mass assignment bị chặn |
-| 30 | Render hidden `tenantId` rồi client sửa | Server vẫn dùng tenant thật |
-| 31 | Quyền `edit` không cho `share`/`transfer-owner` | Không suy action rộng |
-| 32 | PIP/PDP lỗi khi tải quyết định field | Không render secret từ fallback |
-| 33 | Một decision `NotApplicable` | Không mặc định `Permit` |
-| 34 | Server bắt đầu stream private chunk trước check | Test FAIL |
-| 35 | SSR hydration serialize raw entity | Test FAIL |
-| 36 | HTML response cache dùng chung Bob/Minh | Không phát trang Bob cho Minh |
-| 37 | Fragment cache privateNotes dùng chung | Không lộ content |
-| 38 | CDN cache trang private công khai | Không lưu/phục vụ sai scope |
-| 39 | User chuyển tenant trong cùng session | Menu/partial theo đúng tenant mới |
-| 40 | Revoke ACL nhưng HTML cache còn Permit | Tuân TTL/invalidation/freshness contract |
-| 41 | GraphQL/REST action được gọi ngoài SSR form | Enforcement tương đương |
-| 42 | Export/print dùng raw document | Không xuất field ngoài quyền |
-| 43 | Email template gửi privateNotes tới người không được phép | Không gửi |
-| 44 | Preview/thumbnail/download bypass quyền | Bị chặn tương ứng |
-| 45 | Job enqueue trước revoke, execute sau revoke | Worker xử lý quyền theo policy |
-| 46 | API POST trả 403 nhưng DB status đổi | Test FAIL vì side effect |
-| 47 | API POST trả 403 nhưng queue/outbox đã phát | Test FAIL |
-| 48 | Audit ghi `Permit` nhưng transaction rollback | Không ghi nhầm COMMITTED |
-| 49 | Router alias/legacy admin action không có UI | Vẫn kiểm đúng action |
-| 50 | `GET /audit` trên doc dù có content permission | Check permission đọc audit riêng |
-| 51 | GET được metadata khi content không được phép | View model tách field an toàn |
-| 52 | Renderer dùng triple-stash raw HTML với user input | Test XSS/context encoding riêng |
+| 1 | Alice owner views `doc_a7` page | Properly scoped metadata displayed |
+| 2 | Minh viewer with metadata ACL views `doc_a7` | Sees title, excludes `privateNotes` |
+| 3 | Lan `reviewer@org_b` requests `doc_a7@org_a` | Zero A data rendered |
+| 4 | Anonymous GET private page | 401 or safe login redirect |
+| 5 | Principal holds role in another tenant | Cross-tenant role never applied |
+| 6 | Actor holds `read-metadata` but not `read-content` | Content excluded from HTML |
+| 7 | Actor holds `read-content` but not `read-private-notes` | Private notes omitted |
+| 8 | Private note appears in HTML comment | Test FAILS: metadata leak |
+| 9 | Private note appears in `data-*` attribute | Test FAILS |
+| 10 | Private note sits inside hidden input | Test FAILS |
+| 11 | Secret sits in hydration/inline JSON | Test FAILS |
+| 12 | Template escapes secret yet prints it for viewer | Test FAILS authorization |
+| 13 | Raw ORM entity passed into layout/partial | Test checks serializer/field leaks |
+| 14 | Partial `owner-card` leaks owner email | Return only if field permission Permits |
+| 15 | Breadcrumb/sidebar shows unauthorized doc name | Zero metadata leaked |
+| 16 | Error page prints resource tenant/ACL post-Deny | Zero data leaked |
+| 17 | Template engine error prints view context/stack trace | No secrets/PII exposed |
+| 18 | Eligible reviewer sees Approve form | Positive UI render |
+| 19 | Viewer sees no Approve form | UI renders right capabilities |
+| 20 | Viewer sends direct POST approve despite hidden form | Server Denies, zero side effects |
+| 21 | Viewer alters HTML to inject form | Server Denies |
+| 22 | Form has valid CSRF token yet lacks approve permission | Server Denies |
+| 23 | Form missing/bad CSRF token while user holds role | Blocked per CSRF policy |
+| 24 | Reviewer revoked after form renders | POST Denied per current permissions |
+| 25 | Document changes state after form renders | Approve does not commit in wrong state |
+| 26 | Reviewer is creator and tries self-approve | SoD Deny |
+| 27 | Tenant B reviewer POSTs doc A | B permissions unused in A |
+| 28 | Body sends forged `approvedBy`/`isAdmin` | No escalation or impersonation |
+| 29 | PATCH sends `status=approved` when only title editable | Mass assignment blocked |
+| 30 | Rendered hidden `tenantId` tampered by client | Server still uses real tenant |
+| 31 | `edit` permission does not grant `share`/`transfer-owner` | No broad action inference |
+| 32 | PIP/PDP errors while loading field decisions | Never renders secrets from fallback |
+| 33 | `NotApplicable` decision | Never defaults to `Permit` |
+| 34 | Server starts streaming private chunk pre-check | Test FAILS |
+| 35 | SSR hydration serializes raw entity | Test FAILS |
+| 36 | HTML response cache shared between Bob and Minh | Never serves Bob's page to Minh |
+| 37 | Shared `privateNotes` fragment cache | Never leaks content |
+| 38 | CDN publicly caches private page | Never stored/served out of scope |
+| 39 | User switches tenant in same session | Menus/partials match new tenant |
+| 40 | ACL revoked while HTML cache retains Permit | Honors TTL/invalidation/freshness contract |
+| 41 | GraphQL/REST action called outside SSR form | Equivalent enforcement |
+| 42 | Export/print uses raw document | Outputs no out-of-scope fields |
+| 43 | Email template sends `privateNotes` to unauthorized recipient | Blocked |
+| 44 | Preview/thumbnail/download bypasses permissions | Blocked accordingly |
+| 45 | Job enqueued pre-revocation, runs post-revocation | Worker enforces policy |
+| 46 | POST API returns 403 yet DB status changes | Test FAILS due to side effect |
+| 47 | POST API returns 403 yet queue/outbox emitted | Test FAILS |
+| 48 | Audit logs `Permit` while transaction rolled back | Never mislabeled COMMITTED |
+| 49 | Router alias/legacy admin action lacking UI | Still checks right action |
+| 50 | `GET /audit` on doc despite content permission | Checks dedicated audit-read permission |
+| 51 | GET metadata permitted while content denied | View model isolates fields safely |
+| 52 | Renderer uses triple-stash raw HTML on user input | Separate XSS/contextual encoding tests |
 
-**Lưu ý:** Kiểm thử authorization và XSS là **hai nhóm kiểm soát khác nhau**. Test số 52 tập trung output encoding: Handlebars `{{{rawHtml}}}` có thể bỏ escaping nếu dùng sai. Dù policy cho user đọc content, HTML vẫn phải được encode/sanitize đúng ngữ cảnh; ngược lại, một text được escape hoàn hảo vẫn là leak nếu không có quyền đọc.
+**Note:** authorization tests and XSS tests cover **two distinct control classes**. Test #52 targets output encoding: Handlebars `{{{rawHtml}}}` can bypass escaping if misused. Even when policy lets a user read content, HTML must be contextually encoded/sanitized; conversely, perfectly escaped text remains a leak if read permission was missing.
 
-## 28. Test tích hợp TypeScript: HTML không chứa field cấm
+## 28. TypeScript Integration Tests: HTML Contains No Forbidden Fields
 
-Các đoạn dưới đây là giả mã test runner; `api`, `fixture`, `testDb` và `testOutbox` đại diện dependency của ứng dụng.
+The snippets below are test runner pseudocode; `api`, `fixture`, `testDb`, and `testOutbox` represent application test dependencies.
 
 ```ts
 test("metadata-only viewer sees no private field in SSR HTML", async () => {
@@ -1031,17 +1031,17 @@ test("metadata-only viewer sees no private field in SSR HTML", async () => {
   );
 
   expect(response.status).toBe(200);
-  expect(response.text).toContain("Đề xuất hợp đồng");
+  expect(response.text).toContain("Contract Proposal");
   expect(response.text).not.toContain("PRIVATE_NOTES_TEST_MARKER");
   expect(response.text).not.toContain("data-private-notes=");
-  // Hydration có thể tồn tại, nhưng không được mang field bí mật.
+  // Hydration may exist, yet must never carry secret fields.
   expect(response.text).not.toContain('"privateNotes":"PRIVATE_NOTES_TEST_MARKER"');
 });
 ```
 
-**Không chỉ dùng CSS selector** để kiểm section có bị ẩn không. Assert **toàn bộ response body**, bao gồm script, comment, HTML source. Nếu test render fixture không có privateNotes thì assertion “không chứa marker” vô nghĩa; cần seed marker có thật bằng test admin fixture.
+**Never rely solely on CSS selectors** checking whether a section is hidden. Assert against the **entire response body**, including scripts, comments, and HTML source. If the test renders a fixture lacking `privateNotes`, asserting "does not contain marker" proves nothing; seed real markers via test admin fixtures.
 
-### Test endpoint vẫn Deny dù form không được render
+### Testing That the Endpoint Still Denies Even When the Form Is Unrendered
 
 ```ts
 test("viewer cannot approve by direct POST", async () => {
@@ -1068,9 +1068,9 @@ test("viewer cannot approve by direct POST", async () => {
 });
 ```
 
-Test trên cố ý dùng **CSRF hợp lệ** để không dừng ở CSRF trước khi kiểm authorization; như vậy mới phát hiện thiếu `document:approve`. Nếu một test luôn nhận 403 do CSRF không hợp lệ, nó có thể pass giả ngay cả khi endpoint không kiểm quyền.
+This test deliberately supplies a **valid CSRF token** so it does not stop at CSRF before reaching authorization; only then can it catch missing `document:approve` checks. A test receiving 403 solely from an invalid CSRF token can false-pass even when the endpoint has zero permission checks.
 
-### Test đối chứng dương
+### Positive Control Test
 
 ```ts
 test("eligible reviewer sees Approve and can submit", async () => {
@@ -1082,7 +1082,7 @@ test("eligible reviewer sees Approve and can submit", async () => {
     { as: "user_bob" }
   );
   expect(page.status).toBe(200);
-  expect(page.text).toContain("Duyệt");
+  expect(page.text).toContain("Approve");
 
   const csrfToken = fixture.extractCsrfFromAuthorizedPage(page);
   const submit = await api.post(
@@ -1098,9 +1098,9 @@ test("eligible reviewer sees Approve and can submit", async () => {
 });
 ```
 
-**Mỗi test cần fixture độc lập:** sau test reviewer duyệt thành công, tài liệu đổi trạng thái. Nếu chạy lại test viewer mà không reset, endpoint có thể Deny vì `status != submitted` thay vì thiếu role. Kiểm tra decision reason qua audit test nội bộ khi cần, không tiết lộ lý do chi tiết ra public response.
+**Each test needs independent fixtures:** after the reviewer test approves the document, its status changes. Running a viewer test next without resetting could Deny because `status != submitted` rather than missing role. Inspect decision reasons via internal audit tests when needed, without exposing detailed reasons in public responses.
 
-## 29. Test cache, fallback và thay đổi quyền
+## 29. Testing Caches, Fallbacks, and Permission Changes
 
 ```ts
 test("SSR page is not reused across principals", async () => {
@@ -1136,96 +1136,96 @@ test("indeterminate authorization never falls back to raw template", async () =>
     "/tenants/org_a/documents/doc_a7",
     { as: "user_minh" }
   );
-  expect(page.status).toBe(503); // Contract lỗi an toàn.
+  expect(page.status).toBe(503); // Safe failure contract.
   expect(page.text).not.toContain("PRIVATE_NOTES_TEST_MARKER");
   expect(page.text).not.toContain("DocumentFacts");
 });
 ```
 
-Test thứ hai yêu cầu `503` theo API contract của ví dụ và xác minh response lỗi **không** phục vụ dữ liệu private. Một `500` không mong muốn có thể che bug và không tự là kết quả test tốt. Các fixture lỗi phải được khôi phục sau mỗi test để không ảnh hưởng test khác.
+The second test requires `503` per the example's API contract and asserts the error response serves **no** private data. An unexpected `500` can mask bugs and is not itself a good test result. Error fixtures must be restored after each test so subsequent tests are unaffected.
 
-## 30. Bài tập tình huống và lời giải
+## 30. Case Study Exercises and Solutions
 
-### Tình huống A — Template giấu nút, endpoint cho duyệt
+### Scenario A — Template Hides Button, Endpoint Allows Approval
 
-Trang của Minh không render form Approve vì `canApprove=false`. Tuy nhiên, `POST /documents/doc_a7/approve` chỉ yêu cầu đã đăng nhập và vẫn duyệt thành công.
+Minh's page does not render the Approve form because `canApprove=false`. However, `POST /documents/doc_a7/approve` requires only being logged in and still approves successfully.
 
-**Đáp án:** Template condition chỉ là UX. Đây là lỗi function/object authorization. Endpoint phải kiểm `document:approve` với tenant, object, SoD, trạng thái và context hiện hành **trước mutation**; negative test cần assert DB/outbox không đổi.
+**Answer:** Template conditions are UX only. This is a function/object authorization bug. The endpoint must check `document:approve` with tenant, object, SoD, state, and current context **before mutating**; negative tests must assert DB/outbox remain unchanged.
 
-### Tình huống B — Notes bị giấu bằng CSS
+### Scenario B — Notes Hidden via CSS
 
-Template luôn render privateNotes nhưng đặt `style="display:none"` cho viewer. Có bảo vệ dữ liệu không?
+The template always renders `privateNotes` while setting `style="display:none"` for viewers. Does this protect the data?
 
-**Đáp án:** Không. Secret đã nằm trong HTML gửi đến client. View model builder phải **không nạp/không đưa privateNotes** vào response nếu actor thiếu `read-private-notes`.
+**Answer:** No. The secret is already inside the HTML sent to the client. The view model builder must **never load or include `privateNotes`** in the response if the actor lacks `read-private-notes`.
 
-### Tình huống C — Nội dung không hiện nhưng hydration vẫn có
+### Scenario C — Content Hidden Visually, Yet Hydration Retains It
 
-SSR đã bỏ section private-notes nhưng `window.__INITIAL_DATA__` vẫn serialize raw entity. Đây là lỗi gì?
+SSR omitted the private-notes section, yet `window.__INITIAL_DATA__` still serialized the raw entity. What is the flaw?
 
-**Đáp án:** Field-level authorization leak qua hydration. Cả template HTML và JSON serialized phải dùng **authorized view model**, không raw entity. Đồng thời escape JSON đúng ngữ cảnh để tránh XSS.
+**Answer:** Field-level authorization leak via hydration. Both template HTML and serialized JSON must use the **authorized view model**, never raw entities. Also contextually escape JSON to prevent XSS.
 
-### Tình huống D — Role admin ở tenant khác
+### Scenario D — Admin Role in Another Tenant
 
-Minh là admin org_a, viewer org_b. Server render trang tài liệu org_b và kiểm `principal.roles.includes("admin")` để hiện nút Transfer owner. Đúng không?
+Minh is admin in `org_a` and viewer in `org_b`. The server renders an `org_b` document page and checks `principal.roles.includes("admin")` to display the Transfer Owner button. Is this right?
 
-**Đáp án:** Sai. Admin role phải có **tenant scope**, action riêng và object policy. Quyền admin org_a không cho phép transfer tài liệu org_b; ngay cả admin cùng tenant cũng chỉ được action mà policy cho phép.
+**Answer:** Wrong. Admin roles require **tenant scoping**, distinct actions, and object policies. `org_a` admin permissions do not allow transferring `org_b` documents; even an admin in the right tenant can perform only policy-permitted actions.
 
-### Tình huống E — Form được render từ hôm qua
+### Scenario E — Form Rendered Yesterday
 
-Bob thấy nút Approve hôm qua; sáng nay role bị thu hồi nhưng tab vẫn mở. Bob submit form có CSRF token còn hợp lệ.
+Bob saw the Approve button yesterday; this morning his role was revoked while the tab stayed open. Bob submits the form with a still-valid CSRF token.
 
-**Đáp án:** Endpoint phải tái xác minh quyền ở thời điểm POST. CSRF hợp lệ không tạo `Permit`. Với yêu cầu revoke tức thời, phải có freshness/guard phù hợp; không tin capability từ GET.
+**Answer:** The endpoint must re-verify permissions at POST time. Valid CSRF does not create `Permit`. Where instant revocation is required, enforce matching freshness/guards; never trust capabilities from GET.
 
-### Tình huống F — Partial cache bị trộn
+### Scenario F — Partial Cache Mixing
 
-Trang Bob có partial `private-notes`, server cache fragment theo `documentId`. Minh mở cùng trang và được ghép fragment từ cache Bob.
+Bob's page includes the `private-notes` partial, and the server caches the fragment by `documentId`. Minh opens the same page and receives Bob's cached fragment.
 
-**Đáp án:** Đây là cross-principal data leak. Không cache private fragment theo document ID chung; scope cache theo authority context được chứng minh hoặc dùng `no-store`/authorization guard khi phục vụ fragment.
+**Answer:** This is a cross-principal data leak. Never cache private fragments by shared document ID; scope caches by proven authority context or use `no-store`/authorization guards when serving fragments.
 
-### Tình huống G — Template in lỗi chi tiết
+### Scenario G — Template Prints Detailed Error
 
-Khi PDP trả Deny, error template hiển thị `"Document doc_a7 thuộc org_a, owner Alice"` cho Lan ở org_b. Có vấn đề gì?
+When the PDP returns Deny, the error template displays `"Document doc_a7 belongs to org_a, owner Alice"` to Lan in `org_b`. What is wrong?
 
-**Đáp án:** Có thể là metadata leak. Dùng phản hồi `403/404` phù hợp và error DTO tối thiểu; audit nội bộ ghi lý do riêng, không công bố resource/owner ngoài quyền.
+**Answer:** Potential metadata leak. Use appropriate `403/404` responses and minimal error DTOs; internal audits record detailed reasons separately without disclosing out-of-scope resources/owners.
 
-### Tình huống H — PDF in khác trang web
+### Scenario H — PDF Prints Differently from Web Page
 
-Trang web giấu privateNotes đúng policy, nhưng PDF export dùng raw entity và chứa toàn bộ notes. Có thể chỉ sửa template HTML không?
+The web page hides `privateNotes` per policy, yet PDF export uses the raw entity and prints all notes. Is fixing only the HTML template enough?
 
-**Đáp án:** Không. PDF/export là đường đọc dữ liệu riêng; phải kiểm permission export/content/field và dùng projection tương ứng. Hệ thống không được xem file export là “chạy nội bộ nên có toàn quyền”.
+**Answer:** No. PDF/export is a separate data-reading path; it must enforce export/content/field permissions and use the corresponding projection. Never treat export jobs as "internal so unrestricted."
 
-### Tình huống I — Audit bị nhầm với kết quả
+### Scenario I — Audit Confuses Decision with Outcome
 
-PDP trả `Permit` cho Bob khi approve, nhưng transaction bị rollback vì document đã archived. Audit ghi `document.approved COMMITTED`. Sai ở đâu?
+The PDP returns `Permit` for Bob's approval, yet the transaction rolls back because the document was already archived. Audit logs `document.approved COMMITTED`. Where is the flaw?
 
-**Đáp án:** `Permit` là quyết định quyền, không phải commit outcome. Cần ghi business event sau commit hoặc qua outbox nhất quán; rollback không được gắn nhãn approved thành công.
+**Answer:** `Permit` is an authorization decision, not a commit outcome. Emit business events post-commit or via consistent outboxes; rollbacks must never be labeled as committed approvals.
 
-## 31. Checklist triển khai Server-side template policy
+## 31. Server-Side Template Policy Implementation Checklist
 
-- [ ] Template chỉ nhận view model/DTO đã được cấp quyền, không nhận raw ORM entity?
-- [ ] GET trang private có PEP trước render, kiểm subject/action/resource/tenant thật?
-- [ ] Mỗi field content/notes/ownerEmail/audit có chính sách đọc riêng khi cần?
-- [ ] Template condition được dùng cho UX, **không** làm bằng chứng cấp quyền POST?
-- [ ] Permission action được đánh giá riêng cho Edit/Approve/Share/Export/Delete/Transfer?
-- [ ] Actor/tenant/owner/ACL/ABAC/SoD đến từ PIP server đáng tin, không từ header/body?
-- [ ] Không đưa secret vào hidden input, CSS-hidden section, HTML comment, `data-*` hoặc hydration JSON?
-- [ ] Output encoding/auto-escape được áp dụng đúng ngữ cảnh; tránh triple-stash/raw HTML tùy tiện?
-- [ ] Layout/partials/helpers/nested components chỉ nhận dữ liệu đúng field permission?
-- [ ] Menu/navigation theo tenant thật, nhưng route/API vẫn enforce riêng?
-- [ ] Form POST có CSRF defense phù hợp **và** authorization theo action hiện hành?
-- [ ] Body được validate và allowlist; không mass assign `status`, `role`, `ownerId`, `tenantId`?
-- [ ] Server transaction/guard chống TOCTOU/revoke/state change sau render hoặc PDP check?
-- [ ] `Deny`/`NotApplicable`/`Indeterminate` không bao giờ thành `Permit` hoặc fallback raw template?
-- [ ] Error page/404/503 không rò tên, owner, tenant, ACL hoặc token?
-- [ ] Streaming SSR không gửi chunk private trước khi authorization hoàn tất?
-- [ ] HTML/fragment/CDN cache có scope principal/tenant/permission phù hợp hoặc không cache private?
-- [ ] Template email/print/PDF/export/preview và worker sử dụng chính sách đọc/field riêng?
-- [ ] Audit phân biệt decision và outcome, không ghi token/secret/full HTML?
-- [ ] Integration tests kiểm **raw HTML**, script/hydration, hidden field, form POST, side effects và cache?
-- [ ] Test có positive controls, role sai tenant, revoke giữa GET/POST, PIP timeout và concurrent update?
+- [ ] Templates receive only authorized view models/DTOs, never raw ORM entities?
+- [ ] Private page GETs enforce a PEP pre-render, verifying real subject/action/resource/tenant?
+- [ ] Content/notes/ownerEmail/audit fields enforce separate read policies where required?
+- [ ] Template conditions are used for UX, **never** as proof of POST permission?
+- [ ] Permissions evaluated per distinct action: Edit/Approve/Share/Export/Delete/Transfer?
+- [ ] Actor/tenant/owner/ACL/ABAC/SoD come from trusted server PIPs, never headers/body?
+- [ ] Secrets omitted from hidden inputs, CSS-hidden sections, HTML comments, `data-*`, and hydration JSON?
+- [ ] Contextual output encoding/auto-escaping enforced; avoid arbitrary triple-stash/raw HTML?
+- [ ] Layouts/partials/helpers/nested components receive only field-authorized data?
+- [ ] Menus/navigation follow the real tenant, while routes/APIs enforce independently?
+- [ ] Form POSTs enforce appropriate CSRF defenses **and** current-action authorization?
+- [ ] Request bodies validated and allowlisted; never mass-assign `status`, `role`, `ownerId`, `tenantId`?
+- [ ] Server transactions/guards prevent TOCTOU/revocation/state changes after render or PDP check?
+- [ ] `Deny`/`NotApplicable`/`Indeterminate` never turn into `Permit` or raw template fallbacks?
+- [ ] Error pages/404/503 never leak names, owners, tenants, ACLs, or tokens?
+- [ ] Streaming SSR emits no private chunks before authorization completes?
+- [ ] HTML/fragment/CDN caches scope by principal/tenant/permission or disable caching private data?
+- [ ] Email/print/PDF/export/preview templates and workers enforce dedicated read/field policies?
+- [ ] Audits separate decisions from outcomes and never log tokens/secrets/full HTML?
+- [ ] Integration tests inspect **raw HTML**, scripts/hydration, hidden fields, form POSTs, side effects, and caches?
+- [ ] Tests include positive controls, cross-tenant roles, revocation between GET/POST, PIP timeouts, and concurrent updates?
 
-## 32. Kết luận
+## 32. Conclusion
 
-**Server-side template policy** không đơn giản là đặt một điều kiện `if (isAdmin)` trong HTML. Một ứng dụng web an toàn phải **xác thực principal**, lấy **tenant/resource thật**, đánh giá RBAC/ABAC/owner/ACL/field permission qua PIP/PDP đáng tin, rồi **chiếu thành view model chỉ chứa dữ liệu được phép** trước khi render. Điều kiện template giúp UI phù hợp với quyền nhưng **không thay thế PEP cho form, API, server action, worker hay download**.
+**Server-side template policy** is not as simple as placing an `if (isAdmin)` check inside HTML. A secure web application must **authenticate the principal**, resolve the **real tenant/resource**, evaluate RBAC/ABAC/owner/ACL/field permissions through trusted PIP/PDP, and then **project into a view model holding only permitted data** prior to rendering. Template conditions align the UI with permissions yet **never replace PEPs for forms, APIs, server actions, workers, or downloads**.
 
-Khi kết hợp **field projection, contextual escaping, action-specific checks, CSRF defense, transaction/TOCTOU guards, cache isolation, streaming boundaries, audit và kiểm thử response HTML lẫn side effects**, hệ thống vừa giảm rò rỉ thông tin qua server-rendered page vừa chống thao tác trái quyền. Đây là cách áp dụng **least privilege**, **deny by default**, **fail closed** và **tenant isolation** xuyên suốt vòng đời phân quyền của web application.
+When combining **field projection, contextual escaping, action-specific checks, CSRF defenses, transaction/TOCTOU guards, cache isolation, streaming boundaries, auditing, and testing both HTML responses and side effects**, a system simultaneously curbs information leaks on server-rendered pages and blocks unauthorized operations. That is how **least privilege**, **deny by default**, **fail closed**, and **tenant isolation** are applied across the entire web application authorization lifecycle.

@@ -1,130 +1,130 @@
-# Support action audit — Kiểm toán hành động hỗ trợ khôi phục tài khoản
+# Support action audit — Auditing support actions in account recovery
 
-Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, đội hỗ trợ có thể tham gia đánh giá hồ sơ, phê duyệt một bước recovery hoặc yêu cầu thu hồi phiên. Những thao tác này có khả năng thay đổi quyền kiểm soát tài khoản, nên phải để lại dấu vết đáng tin cậy về người thực hiện, căn cứ quyết định và kết quả thực tế.
+When users lose a password, MFA, passkey, or authentication device, support may participate in reviewing cases, approving a recovery step, or requesting session revocation. Because these operations can change account control, they must leave a trustworthy trail of who acted, on what decision basis, and with what actual outcome.
 
-**Support action audit là ghi nhận có cấu trúc các hành động của nhân viên hỗ trợ và hệ thống thực thi trong quá trình recovery, để có thể giải trình, phát hiện lạm dụng và dựng lại diễn biến khi xảy ra sự cố.**
+**Support action audit is the structured recording of actions by support staff and executing systems during recovery, enabling accountability, abuse detection, and incident reconstruction.**
 
-Một ticket ghi “đã hỗ trợ khách hàng” không đủ thay cho audit. Một dòng audit cũng không tự chứng minh người yêu cầu là chủ tài khoản hoặc thao tác đã được phép thực hiện. Xác minh danh tính, phân quyền và ghi nhận bằng chứng phải phối hợp nhưng có trách nhiệm riêng.
+A ticket note saying "assisted customer" cannot substitute for an audit. Nor does an audit line by itself prove the requester is the account owner or that the action was authorized. Identity verification, authorization, and evidence logging must work together while keeping distinct responsibilities.
 
-Các sự kiện, trường dữ liệu và luồng xử lý dưới đây là thiết kế minh họa, cần được điều chỉnh theo chính sách recovery và kiến trúc của hệ thống.
+The events, fields, and processing flows below are illustrative designs and should be adapted to your system's recovery policy and architecture.
 
-## 1. Những câu hỏi audit phải trả lời được
+## 1. Questions the audit must be able to answer
 
-Khi kiểm tra một lần thay MFA có hỗ trợ, cần trả lời:
+When inspecting a support-assisted MFA replacement, it must answer:
 
-- Người nào khởi tạo hành động và đang sử dụng quyền hỗ trợ nào?
-- Thao tác nhắm đến tenant, tài khoản và hồ sơ recovery nào?
-- Căn cứ xác minh nào đã được hệ thống chấp nhận cho đúng hành động?
-- Ai phê duyệt, phê duyệt phạm vi gì và trong thời gian nào?
-- Backend đã cho phép hay từ chối theo phiên bản chính sách nào?
-- Thao tác thực sự thay đổi gì?
-- Công việc phụ thuộc như thu hồi session đã hoàn tất hay còn đang chờ?
-- Có retry, thay đổi phạm vi, ngoại lệ hoặc kết quả chưa rõ nào không?
-- Ai đã đọc hoặc xuất bằng chứng sau đó?
+- Who initiated the action and which support privilege were they using?
+- Which tenant, account, and recovery case did the action target?
+- Which verification basis did the system accept for that exact action?
+- Who approved, what scope did they approve, and for what time window?
+- Under which policy version did the backend allow or deny it?
+- What did the operation actually change?
+- Did dependent tasks such as session revocation complete or remain pending?
+- Were there retries, scope changes, exceptions, or unknown outcomes?
+- Who subsequently read or exported the evidence?
 
-OWASP khuyến nghị ghi nhận hoạt động dùng quyền quản trị và thiết kế log đủ thông tin về thời điểm, nơi xảy ra, chủ thể và hành động. Interaction identifier giúp liên kết các sự kiện thuộc cùng một tương tác. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+OWASP recommends logging administrative privilege usage and designing logs with sufficient info on timestamp, location, subject, and action. Interaction identifiers help link events belonging to the same interaction. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Trong recovery, cần bổ sung ngữ nghĩa nghiệp vụ: “nhân viên đã bấm nút” khác với “backend cho phép” và khác với “thay đổi đã được áp dụng”.
+In recovery, business semantics must be added: "staff clicked a button" differs from "backend authorized" and differs from "change applied".
 
-## 2. Audit hỗ trợ khác với ghi chú ticket và log kỹ thuật
+## 2. Support audit differs from ticket notes and technical logs
 
-| Nguồn | Vai trò chính | Giới hạn |
+| Source | Primary role | Limit |
 | --- | --- | --- |
-| Ticket hỗ trợ | Trao đổi, theo dõi hồ sơ và xử lý công việc | Nội dung có thể được sửa; trạng thái ticket không chứng minh thay đổi credential |
-| Audit nghiệp vụ | Ghi quyết định và thay đổi có ý nghĩa bảo mật | Cần nguồn sinh đáng tin và cơ chế bảo vệ |
-| Access log HTTP | Ghi việc truy cập endpoint | HTTP 200 có thể chỉ là tiếp nhận yêu cầu |
-| Trace/log kỹ thuật | Giải thích đường xử lý và lỗi | Có thể sampling, thiếu hoặc thay đổi theo cấu hình |
-| Kho bằng chứng xác minh | Giữ tài liệu hoặc kết quả phục vụ xác minh | Chứa dữ liệu nhạy cảm, có quyền và vòng đời riêng |
+| Support ticket | Communication, case tracking, and task handling | Contents may be edited; ticket status does not prove credential change |
+| Business audit | Record security-relevant decisions and changes | Requires trusted producers and protection mechanisms |
+| HTTP access log | Record endpoint access | HTTP 200 may merely mean request intake |
+| Technical trace/log | Explain execution paths and errors | May be sampled, incomplete, or vary by configuration |
+| Verification evidence store | Hold documents or results for verification | Contains sensitive data with separate permissions and lifecycle |
 
-Một trường hợp điển hình:
+A typical scenario:
 
 ```text
-Ticket: "khách hàng báo mất điện thoại"
+Ticket: "customer reported lost phone"
 Audit: support.recovery.action.requested
 Audit: support.recovery.action.denied
 Reason: IDENTITY_ASSESSMENT_INSUFFICIENT
 ```
 
-Việc ticket được đóng sau cuộc trao đổi không được biến sự kiện DENIED thành một lần reset thành công.
+Closing the ticket after the conversation must not turn a `DENIED` event into a successful reset.
 
-Ticket ID là liên kết ngữ cảnh. Nó không phải bằng chứng xác minh danh tính, approval token hoặc quyền truy cập tài khoản.
+A ticket ID is a context link. It is not identity verification proof, an approval token, or account access authority.
 
-## 3. Xác định các hành động cần ghi nhận
+## 3. Identifying actions that must be logged
 
-Không chỉ ghi những thao tác thành công.
+Do not log only successful operations.
 
-| Nhóm hành động | Ví dụ sự kiện có ích |
+| Action group | Useful event examples |
 | --- | --- |
-| Truy cập hồ sơ | Mở chi tiết tài khoản, xem lịch sử recovery, xem bằng chứng |
-| Đánh giá xác minh | Ghi nhận kết quả đánh giá, yêu cầu bổ sung, chuyển chuyên viên |
-| Quản lý phê duyệt | Đề nghị, phê duyệt, từ chối, thu hồi hoặc hết hạn approval |
-| Thực hiện recovery | Cấp quyền recovery giới hạn, yêu cầu thay factor, hủy quy trình |
-| Kiểm soát session | Yêu cầu thu hồi, hoàn tất, thất bại hoặc chưa rõ kết quả |
-| Quản lý ngoại lệ | Yêu cầu quyền khẩn cấp, sử dụng hoặc kết thúc quyền đã cấp |
-| Xuất và sử dụng dữ liệu | Tải báo cáo, xuất hồ sơ, chia sẻ theo tuyến được phép |
-| Hành động không được phép | Sai tenant, thiếu quyền, tự phê duyệt, dùng approval cũ |
-| Thay đổi quy trình | Đổi scope, đổi đích recovery, sửa đánh giá có ảnh hưởng quyết định |
+| Case access | Opening account details, viewing recovery history, viewing evidence |
+| Verification evaluation | Recording assessment results, requesting additions, escalating to specialists |
+| Approval management | Proposing, approving, denying, revoking, or expiring approvals |
+| Recovery execution | Issuing bounded recovery grant, requesting factor replacement, cancelling flow |
+| Session control | Requesting revocation, completion, failure, or unknown outcome |
+| Exception management | Requesting emergency privileges, using or terminating granted privileges |
+| Data export and usage | Downloading reports, exporting cases, sharing via permitted channels |
+| Unauthorized actions | Wrong tenant, missing permission, self-approval, using stale approval |
+| Workflow changes | Changing scope, changing recovery destination, modifying assessment affecting decisions |
 
-Việc “xem dữ liệu” có thể nhạy cảm dù không làm thay đổi tài khoản. Nhân viên xem hàng loạt hồ sơ ngoài công việc được giao cũng cần được phát hiện.
+"Viewing data" can be sensitive even without modifying the account. Staff viewing bulk cases outside assigned work must also be detectable.
 
-Không ghi mọi lần render giao diện như một hành động nghiệp vụ mới. Chọn ranh giới sự kiện sao cho phản ánh truy cập hoặc quyết định thực tế, có khả năng đối chiếu với backend.
+Do not log every UI render as a new business action. Choose event boundaries reflecting actual access or decisions reconcilable with the backend.
 
-## 4. Tách người yêu cầu, người phê duyệt, người thực thi và tài khoản đích
+## 4. Separating requester, approver, executor, and target account
 
-Một sự kiện chỉ có `user_id` rất dễ gây nhầm lẫn.
+An event containing only `user_id` is very easy to misinterpret.
 
-Ví dụ:
+For example:
 
 ```text
-Nhân viên A đề nghị hành động.
-Nhân viên B phê duyệt.
-Recovery service C thực thi.
-Tài khoản U chịu tác động.
+Agent A proposes action.
+Agent B approves.
+Recovery service C executes.
+Account U is affected.
 ```
 
-Các vai trò cần được phân biệt:
+Roles that must be distinguished:
 
-| Vai trò | Nội dung cần thể hiện |
+| Role | What must be represented |
 | --- | --- |
-| Initiator | Người hoặc workload đã khởi tạo lệnh |
-| Approver | Chủ thể đã ra quyết định phê duyệt trong quy trình tương ứng |
-| Executor | Dịch vụ hoặc tiến trình áp dụng thay đổi |
-| Subject/target | Tài khoản, tenant hoặc tài nguyên chịu tác động |
-| Reviewer | Người kiểm tra hồ sơ hoặc audit sau hành động |
+| Initiator | Person or workload that initiated the command |
+| Approver | Principal that made the approval decision in the corresponding workflow |
+| Executor | Service or process applying the change |
+| Subject/target | Affected account, tenant, or resource |
+| Reviewer | Person reviewing the case or audit after the action |
 
-Không ghi service account C là người phê duyệt chỉ vì nó gọi API thay đổi credential. Cũng không ghi U là người thực hiện nếu thao tác được khởi tạo từ công cụ hỗ trợ.
+Do not record service account C as the approver merely because it calls the credential-change API. Nor record U as the actor if the operation was initiated from support tools.
 
-Với cơ chế delegated access hoặc giao diện “xem như người dùng”, audit vẫn phải giữ được danh tính nhân viên thật, ngữ cảnh ủy quyền và subject đích. Không được xóa dấu vết nguồn hỗ trợ bằng cách chỉ lưu effective user.
+With delegated access or "act as user" UIs, the audit must still preserve the real staff identity, delegation context, and target subject. Never erase the support-origin trail by storing only the effective user.
 
-Các định danh được backend lấy từ ngữ cảnh xác thực đáng tin cậy. Client không được tự gửi `actor_id`, `approver_id` hoặc `is_admin=true` rồi được ghi nhận như sự thật.
+Identifiers are obtained by the backend from a trusted authentication context. Clients must not submit `actor_id`, `approver_id`, or `is_admin=true` and have them recorded as truth.
 
-## 5. Ghi căn cứ quyền tại thời điểm hành động
+## 5. Recording authorization basis at the time of action
 
-Vai trò hiện tại của nhân viên không đủ để giải thích một hành động trong quá khứ. Người đó có thể đã đổi nhóm, hết ca, bị thu hồi quyền hoặc nghỉ việc.
+An employee's current role is insufficient to explain a past action. They may have changed teams, ended their shift, had permissions revoked, or left the company.
 
-Audit có thể tham chiếu đến:
+Audits may reference:
 
-- Danh tính nhân viên ổn định và tenant/phạm vi hỗ trợ.
-- Phiên hỗ trợ hoặc phiên làm việc được xác thực.
-- Kết quả xác thực lại cần thiết cho thao tác nhạy cảm.
-- Privilege grant có giới hạn thời gian và scope.
-- Chính sách phân quyền cùng phiên bản áp dụng.
-- Ticket/hồ sơ đang được phép xử lý.
-- Quyết định kiểm soát xung đột vai trò.
+- Stable staff identity and tenant/support scope.
+- Authenticated support or work session.
+- Re-authentication result required for sensitive operations.
+- Time- and scope-bounded privilege grant.
+- Applicable authorization policy and version.
+- Ticket/case permitted to handle.
+- Role-conflict control decision.
 
-Không lưu cookie hay access token của phiên hỗ trợ vào audit. Một `support_session_ref` phải là tham chiếu nội bộ không có khả năng cấp quyền như bearer token.
+Do not store support session cookies or access tokens in audit logs. A `support_session_ref` must be an internal reference incapable of granting access like a bearer token.
 
-Khi xem lại sự kiện cũ, không dùng vai trò hiện tại để viết lại câu trả lời “người này có quyền lúc đó hay không”. Cần có dấu vết của grant, policy và quyết định tại thời điểm liên quan.
+When reviewing old events, do not use current roles to rewrite the answer to "was this person authorized at that time?". There must be a trail of the grant, policy, and decision at the relevant timestamp.
 
-Nếu metadata tham chiếu đã bị xử lý theo chính sách lưu giữ, hệ thống cần giải thích được giới hạn đó. Không lấp chỗ trống bằng thông tin hiện tại như thể nó là snapshot lịch sử.
+If referenced metadata has been purged per retention policy, the system must explain that gap. Never backfill blanks with current data as if it were a historical snapshot.
 
-## 6. Ghi nhận xác minh danh tính mà không ghi bí mật
+## 6. Logging identity verification without logging secrets
 
-Hỗ trợ recovery thường phải đối mặt với social engineering: người yêu cầu tạo áp lực khẩn cấp, biết nhiều thông tin cá nhân hoặc tự nhận có quan hệ với lãnh đạo.
+Recovery support routinely faces social engineering: requesters creating urgency pressure, knowing extensive personal info, or claiming ties to executives.
 
-OWASP nêu rằng recovery MFA phải tránh trở thành đường bypass; khi dùng đội hỗ trợ, cần quy trình xác minh danh tính chặt chẽ theo bối cảnh ứng dụng. Audit của quy trình là công cụ giải trình cho việc áp dụng quy trình đó. [OWASP: Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
+OWASP notes that MFA recovery must avoid becoming a bypass; when using support teams, strict identity verification tailored to application context is required. Auditing that process provides accountability for applying it. [OWASP: Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
 
-Một phần audit về đánh giá có thể ghi:
+An assessment audit section can record:
 
 ```text
 assessment_ref
@@ -135,55 +135,55 @@ scope_of_assurance
 assessor_ref
 policy_version
 assessed_at
-valid_until, nếu quy trình có quy định
+valid_until, if specified by workflow
 ```
 
-Không chép OTP, mã recovery, câu trả lời bí mật, token hoặc ảnh giấy tờ vào sự kiện.
+Do not copy OTPs, recovery codes, secret answers, tokens, or document photos into events.
 
-Phân biệt:
+Distinguish:
 
 ```text
 result = SUFFICIENT_FOR_REQUESTED_ACTION
 ```
 
-với một khẳng định rộng:
+from a broad assertion:
 
 ```text
 identity_verified_forever = true
 ```
 
-Một đánh giá đủ cho việc xem xét hồ sơ chưa chắc đủ để thay địa chỉ recovery hay gỡ MFA. Audit cần thể hiện scope mà quyết định xác minh thực sự hỗ trợ.
+An assessment sufficient to review a case is not necessarily sufficient to change a recovery address or remove MFA. The audit must express the scope the verification decision actually supports.
 
-Ghi chú “khách nói đúng họ tên” không tự trở thành kết quả xác minh hợp lệ. Nếu policy không cho phép dựa vào thông tin đó, việc ghi log không hợp thức hóa hành động.
+A note saying "customer stated full name correctly" does not become a valid verification result. If policy forbids relying on that info, logging it does not legitimize the action.
 
-## 7. Approval phải ràng buộc với hành động cụ thể
+## 7. Approvals must bind to a specific action
 
-Một sự kiện “B đã phê duyệt ticket T” quá mơ hồ nếu T còn có thể đổi tài khoản đích hoặc loại thao tác.
+An event "B approved ticket T" is too vague if T can still change the target account or operation type.
 
-Một approval nên gắn với một tập dữ liệu bất biến hoặc được kiểm tra phiên bản:
+An approval should bind to an immutable or version-checked dataset:
 
 ```text
 approval_request_id
-tenant và tài khoản đích
+target tenant and account
 action_type
-scope của quyền được đề nghị
-command hoặc action specification
-account_version / recovery_flow_version liên quan
-assessment_ref và version
+proposed privilege scope
+command or action specification
+related account_version / recovery_flow_version
+assessment_ref and version
 requester_ref
 approver_ref
 decision
 policy_version
-issued_at và expires_at
+issued_at and expires_at
 ```
 
-Nếu dùng fingerprint cho bản mô tả hành động, cần biểu diễn chuẩn hóa và cách đối chiếu rõ ràng. Một hash đơn lẻ không chứng minh ai đã phê duyệt hoặc người đó có quyền.
+If using a fingerprint for the action specification, a canonical representation and clear verification method are needed. A lone hash does not prove who approved or whether they had authority.
 
-Khi thay đổi scope, đích nhận, assessment hoặc trạng thái tài khoản theo cách làm approval cũ không còn phù hợp, backend phải đánh giá lại theo policy. Không chỉ cập nhật ticket rồi tiếp tục dùng quyết định cũ.
+When scope, destination, assessment, or account state changes in a way that invalidates the old approval, the backend must re-evaluate under policy. Do not just update the ticket and continue using the old decision.
 
-Nếu chính sách yêu cầu phân tách người đề nghị và người phê duyệt, kiểm tra bằng định danh con người ổn định, không chỉ hai phiên đăng nhập khác nhau.
+If policy requires separating proposer and approver, enforce via stable human identities rather than merely two different login sessions.
 
-Audit cần ghi cả việc từ chối:
+Audits must also log denials:
 
 ```text
 reason_code = SELF_APPROVAL_NOT_ALLOWED
@@ -192,51 +192,51 @@ reason_code = ACTION_SPECIFICATION_CHANGED
 reason_code = ACCOUNT_VERSION_CHANGED
 ```
 
-Hai người đồng ý không tự thay thế các bằng chứng bắt buộc của người dùng. Approval hỗ trợ kiểm soát hành động nhân viên, không tự tạo bằng chứng sở hữu tài khoản.
+Two people agreeing does not replace mandatory user evidence. Approvals help control staff actions; they do not manufacture proof of account ownership.
 
-## 8. Thiết kế vòng đời sự kiện theo sự thật đã biết
+## 8. Designing event lifecycles around known facts
 
-Một chuỗi sự kiện minh họa:
+An illustrative event sequence:
 
 ```mermaid
 sequenceDiagram
-    participant A as Nhân viên đề nghị
+    participant A as Proposing agent
     participant S as Support backend
-    participant B as Người phê duyệt
+    participant B as Approver
     participant R as Recovery service
     participant L as Audit store
 
-    A->>S: Đề nghị hành động cho hồ sơ
+    A->>S: Propose action for case
     S->>L: action.requested
-    S->>S: Kiểm tra quyền và assessment
-    B->>S: Quyết định phê duyệt
+    S->>S: Check permissions and assessment
+    B->>S: Approval decision
     S->>L: approval.recorded
-    S->>R: Lệnh đã ràng buộc scope và phiên bản
-    R->>R: Kiểm tra lại điều kiện tại thời điểm thực thi
-    R->>L: action.committed hoặc action.denied/failed
-    R-->>S: Kết quả theo trạng thái thực tế
+    S->>R: Scope- and version-bound command
+    R->>R: Re-check conditions at execution time
+    R->>L: action.committed or action.denied/failed
+    R-->>S: Outcome per actual state
 ```
 
-Tên trạng thái phải có hợp đồng:
+State names must carry a contract:
 
-| Sự kiện/trạng thái | Khẳng định được phép |
+| Event/state | Permitted assertion |
 | --- | --- |
-| REQUESTED | Hệ thống đã nhận yêu cầu |
-| AUTHORIZED | Quyết định phân quyền cho scope tương ứng đã được ghi nhận |
-| COMMITTED | Thay đổi nội bộ được mô tả đã commit |
-| DISPATCHED | Công việc đã được chuyển theo cơ chế được định nghĩa |
-| COMPLETED | Điều kiện hoàn tất cụ thể đã được xác nhận |
-| DENIED | Yêu cầu không được phép theo quyết định đã ghi |
-| FAILED | Một bước đã thất bại với kết quả được xác định |
-| UNKNOWN/PENDING | Chưa đủ dữ liệu để kết luận kết quả cuối |
+| `REQUESTED` | The system received the request |
+| `AUTHORIZED` | Authorization decision for the corresponding scope was recorded |
+| `COMMITTED` | Described internal change committed |
+| `DISPATCHED` | Work was forwarded via the defined mechanism |
+| `COMPLETED` | Specific completion condition was confirmed |
+| `DENIED` | Request disallowed per recorded decision |
+| `FAILED` | A step failed with a determined outcome |
+| `UNKNOWN/PENDING` | Insufficient data yet to conclude final outcome |
 
-Không dùng “completed” cho mọi endpoint trả 202 hoặc mọi transaction tạo outbox thành công.
+Do not use "completed" for every endpoint returning 202 or every transaction that succeeds in writing an outbox row.
 
-Với thu hồi session ở dịch vụ khác, sự kiện cục bộ có thể là `session_revocation.requested`. Chỉ có `session_revocation.completed` khi kết quả theo mô hình thu hồi đã được xác nhận.
+For session revocation at another service, the local event can be `session_revocation.requested`. Emit `session_revocation.completed` only when the revocation model's outcome has been confirmed.
 
-## 9. Ví dụ sự kiện audit có cấu trúc
+## 9. Example of a structured audit event
 
-Ví dụ dưới đây ghi việc cấp quyền recovery giới hạn sau phê duyệt hỗ trợ. Nó chưa khẳng định MFA mới đã được đăng ký.
+The example below records issuing a bounded recovery grant after support approval. It does not yet assert that new MFA has been enrolled.
 
 ```json
 {
@@ -290,203 +290,203 @@ Ví dụ dưới đây ghi việc cấp quyền recovery giới hạn sau phê d
 }
 ```
 
-Tất cả định danh là giả lập. `recovery_grant_ref` là tham chiếu không có khả năng dùng để thực hiện recovery.
+All identifiers are mock data. `recovery_grant_ref` is a reference incapable of executing recovery.
 
-Sự kiện đủ để lần theo chủ thể, căn cứ và kết quả cục bộ. Các hồ sơ được tham chiếu vẫn cần được lưu và bảo vệ theo mục đích của chúng; không mặc định việc có một ID làm bằng chứng trở nên đầy đủ.
+The event suffices to trace the actor, basis, and local outcome. Referenced records must still be stored and protected per their purpose; never assume having an ID makes evidence sufficient.
 
-Đối với trước/sau, chỉ ghi thay đổi đã được xác nhận ở mức cần thiết, chẳng hạn loại phương thức bị thu hồi hoặc phiên bản trạng thái. Không ghi toàn bộ object credential, khóa riêng, secret TOTP hay giá trị bearer.
+For before/after values, log only confirmed changes at the necessary level, such as revoked method type or state version. Do not log full credential objects, private keys, TOTP secrets, or bearer values.
 
-## 10. Gắn thay đổi nhạy cảm với audit bền vững
+## 10. Tying sensitive changes to durable auditing
 
-Nếu thay đổi tài khoản commit nhưng audit chỉ được ghi bằng một lời gọi mạng sau đó, tiến trình có thể dừng ở giữa và để lại hành động không có dấu vết tương ứng.
+If an account change commits while the audit is written only via a subsequent network call, the process may crash in between and leave an untraceable action.
 
-Trong một thiết kế dùng chung cơ sở dữ liệu, có thể lưu thay đổi nghiệp vụ và bản ghi audit/outbox cần thiết trong cùng transaction. Relay chuyển sự kiện đã commit đến kho audit độc lập sau đó.
+In a shared-database design, business changes and required audit/outbox records can be saved in the same transaction. A relay forwards committed events to an independent audit store afterward.
 
-Transactional outbox xử lý khoảng trống ghi hai hệ thống bằng một bước lưu cục bộ nguyên tử. Relay vẫn có thể chuyển event lặp, nên phía nhận cần idempotency theo danh tính sự kiện. [AWS Prescriptive Guidance: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+Transactional outbox bridges the dual-write gap with an atomic local save. Because relays can deliver duplicate events, consumers need idempotency keyed by event identity. [AWS Prescriptive Guidance: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
-nhận command và ngữ cảnh nhân viên từ backend đáng tin
+receive command and staff context from trusted backend
 
-kiểm tra quyền tiếp cận hồ sơ
-nếu không được phép:
-    ghi sự kiện từ chối theo tuyến bền vững phù hợp
-    kết thúc
+check case access permissions
+if unauthorized:
+    record denial event via appropriate durable path
+    return
 
-mở transaction:
-    khóa trạng thái nghiệp vụ liên quan
-    kiểm tra lại account/recovery version
-    kiểm tra assessment, approval, scope và thời hạn
-    xác định command đã được thực hiện hay chưa
+begin transaction:
+    lock relevant business state
+    re-check account/recovery version
+    check assessment, approval, scope, and expiration
+    determine whether command already executed
 
-    nếu command đã hoàn tất:
-        trả kết quả đã có theo hợp đồng idempotency
+    if command already completed:
+        return existing outcome per idempotency contract
 
-    áp dụng thay đổi nội bộ được phép
-    lưu kết quả command
-    ghi sự kiện action.committed và outbox cần thiết
+    apply permitted internal changes
+    save command outcome
+    write action.committed event and required outbox entries
 
 commit
-trả kết quả phản ánh phần đã commit
+return outcome reflecting committed portion
 ```
 
-Đây là mô hình khái niệm, không phải mã triển khai hoàn chỉnh.
+This is a conceptual model, not complete production code.
 
-Những điểm cần giữ rõ:
+Key points to maintain:
 
-- Kiểm tra tại giao diện không thay thế kiểm tra backend.
-- Approval có thể hết hạn hoặc trạng thái tài khoản thay đổi trước khi thực thi.
-- Sự kiện từ chối bên trong một transaction bị rollback cần đường ghi nhận phù hợp; không mong nó tự tồn tại sau rollback.
-- Nếu không lưu được dấu vết bền vững bắt buộc cho một thao tác nhạy cảm, thiết kế minh họa không cho commit thao tác đó.
-- Collector tạm thời chậm khác với việc không còn nơi ghi bền vững. Có thể dùng outbox/spool được bảo vệ theo kiến trúc.
-- Không tắt audit rồi thực hiện lại thao tác chỉ để vượt lỗi ghi nhận.
+- UI checks do not replace backend checks.
+- Approvals may expire or account state may change before execution.
+- Denial events inside a rolled-back transaction need a proper recording path; do not expect them to survive rollback on their own.
+- If a mandatory durable trail cannot be stored for a sensitive operation, the illustrative design blocks committing that operation.
+- A temporarily slow collector differs from having no durable storage left. A protected outbox/spool can be used per architecture.
+- Do not disable auditing and re-run the operation just to bypass logging errors.
 
-Với lời gọi ngoài hệ thống, transaction cục bộ không chứng minh tác dụng bên ngoài chưa hoặc đã xảy ra. Cần trạng thái command, idempotency và đối soát kết quả tương ứng.
+For external system calls, a local transaction does not prove whether external side effects occurred. Command state, idempotency, and corresponding outcome reconciliation are required.
 
-## 11. Retry, thao tác trùng và kết quả chưa rõ
+## 11. Retries, duplicate operations, and unknown outcomes
 
-Nhân viên có thể bấm lại vì trình duyệt mất phản hồi. Backend có thể retry vì queue hoặc dịch vụ đích bị lỗi.
+Staff may click again because the browser stops responding. The backend may retry because a queue or target service fails.
 
-Phân biệt:
+Distinguish:
 
 ```text
-command_ref: danh tính ổn định của lệnh nghiệp vụ
-attempt_ref: danh tính từng lần thử xử lý
-event_id: danh tính một sự kiện audit cụ thể
+command_ref: stable identity of the business command
+attempt_ref: identity of each processing attempt
+event_id: identity of a specific audit event
 ```
 
-Không dùng command ID mới cho mỗi retry của cùng một yêu cầu rồi vô tình cấp nhiều quyền recovery.
+Do not generate a new command ID for every retry of the same request and accidentally grant recovery multiple times.
 
-Một bản tin audit bị giao lại giữ nguyên event ID. Kho nhận không nên tạo thêm một hành động thành công logic chỉ vì nhận hai bản sao của cùng event.
+A redelivered audit message keeps the same event ID. The receiving store must not create another logical success action merely from receiving two copies of the same event.
 
-Nếu một attempt mới có ý nghĩa cần ghi nhận, nó có event ID riêng và cùng command reference. Ví dụ:
+If a new attempt carries meaningful info to record, it gets its own event ID with the same command reference. For example:
 
 ```text
-command-118 / attempt-1 → kết quả ngoài hệ thống chưa rõ
-command-118 / attempt-2 → đối soát thấy đã thực hiện
-command-118            → hoàn tất theo kết quả được xác nhận
+command-118 / attempt-1 → external outcome unknown
+command-118 / attempt-2 → reconciliation finds already executed
+command-118            → completed per confirmed outcome
 ```
 
-Không sửa sự kiện UNKNOWN cũ thành SUCCESS như thể hệ thống đã biết kết quả ngay từ đầu. Ghi một sự kiện bổ sung hoặc kết quả đối soát để giữ được diễn biến.
+Do not edit an old `UNKNOWN` event to `SUCCESS` as if the system knew the outcome from the start. Write a supplemental event or reconciliation result to preserve the timeline.
 
-Nếu phải thực hiện hành động khắc phục, đó là lệnh mới liên kết đến lệnh cũ, có kiểm tra quyền và audit riêng. “Rollback” về mặt nghiệp vụ không có nghĩa xóa dấu vết hành động đã xảy ra.
+If a compensating action must be taken, that is a new command linked to the old command, with separate authorization checks and auditing. Business-level "rollback" does not mean erasing the trace of what happened.
 
-## 12. Quyền khẩn cấp và hành vi ngoại lệ
+## 12. Emergency privileges and exception behavior
 
-Một quy trình khẩn cấp đã được tổ chức cho phép có thể cấp quyền ngắn hạn để xử lý sự cố. Audit cần ghi đủ để giải thích việc sử dụng quyền này.
+An organization-approved emergency process may grant short-lived authority to handle incidents. Audits must capture enough to explain using this privilege.
 
-Có thể gồm:
+This can include:
 
-- Lý do kích hoạt và hồ sơ sự cố.
-- Ai đề nghị, ai cho phép và scope được cấp.
-- Thời điểm bắt đầu, thời hạn và việc thu hồi quyền.
-- Những hành động thực hiện dưới grant đó.
-- Các điều kiện xác minh vẫn phải đáp ứng.
-- Người và kết quả xem xét sau sử dụng.
+- Activation reason and incident ticket.
+- Who requested, who permitted, and granted scope.
+- Start time, expiration, and privilege revocation.
+- Actions executed under that grant.
+- Verification conditions that still had to be met.
+- Post-use reviewer and review outcome.
 
-Không cho nhân viên nhập một reason code “khẩn cấp” rồi tự vượt mọi kiểm soát. Reason code là mô tả quyết định, không phải quyền.
+Do not let staff enter an "emergency" reason code and bypass all controls on their own. A reason code describes a decision, not authority.
 
-Ghi `exception_used=true` cũng quá ít. Cần biết ngoại lệ nào, được cấp theo policy nào và ràng buộc gì.
+Logging `exception_used=true` is also too sparse. It is necessary to know which exception, under which policy, and with what constraints.
 
-Audit ngoại lệ phải được gửi đến tuyến bảo vệ mà người sử dụng quyền đó không thể tự xóa hoặc làm mất dấu vết bằng quyền hỗ trợ thông thường.
+Exception audits must be routed to a protected destination where the user exercising that privilege cannot delete or conceal traces using ordinary support permissions.
 
-## 13. Bảo vệ kho audit và dữ liệu nhạy cảm
+## 13. Protecting the audit store and sensitive data
 
-Audit có thể chứa thông tin về tài khoản, nhân viên và cách hệ thống quyết định recovery. Quyền đọc rộng cũng có thể tạo rủi ro.
+Audit logs can contain details about accounts, staff, and how the system decides recovery. Broad read permissions can also create risk.
 
-Phân tách trách nhiệm theo thiết kế:
+Design-level separation of duties:
 
-| Vai trò | Quyền điển hình cần xem xét |
+| Role | Typical permissions to consider |
 | --- | --- |
-| Support agent | Xem phần cần cho hồ sơ được giao |
-| Recovery backend | Ghi sự kiện theo schema, không tùy ý sửa lịch sử |
-| Bộ phận điều tra | Truy xuất bằng chứng trong phạm vi được phép |
-| Quản trị lưu trữ | Vận hành kho theo quyền được kiểm soát |
-| Retention worker | Xử lý dữ liệu đủ điều kiện theo chính sách riêng |
+| Support agent | View portions needed for assigned cases |
+| Recovery backend | Append events per schema, no arbitrary history edits |
+| Investigation team | Retrieve evidence within permitted scope |
+| Storage administrator | Operate store under controlled permissions |
+| Retention worker | Process eligible data under a separate policy |
 
-Không trao quyền sửa/xóa audit cho nhân viên chỉ vì họ có quyền thao tác recovery.
+Do not grant staff audit edit/delete rights merely because they hold recovery execution permissions.
 
-Các biện pháp có thể gồm lưu chỉ ghi thêm, bản sao độc lập, kiểm tra toàn vẹn, phân tách khóa và giám sát thay đổi quyền. Hash do cùng một chủ thể có quyền sửa dữ liệu tự thay lại không tự bảo đảm toàn vẹn.
+Measures can include append-only storage, independent replicas, integrity verification, key separation, and permission-change monitoring. Hashes recomputed by the same principal allowed to alter data do not by themselves guarantee integrity.
 
-Giới hạn dữ liệu đầu vào:
+Input constraints:
 
-- Dùng field và enum được định nghĩa, tránh object metadata tùy ý chứa mọi request.
-- Chuẩn hóa độ dài, mã hóa và ký tự điều khiển trong ghi chú.
-- Render nội dung không tin cậy an toàn trên giao diện audit.
-- Không để nội dung ticket chèn thêm dòng log hoặc giả một sự kiện thành công.
-- Không đưa thông báo lỗi chứa token hay dữ liệu người dùng vào trường reason.
-- Tách tài liệu xác minh và bản ghi âm nếu quy trình có sử dụng sang kho riêng có chính sách phù hợp.
+- Use defined fields and enums, avoiding arbitrary metadata objects dumping entire requests.
+- Normalize lengths, encodings, and control characters in notes.
+- Render untrusted content safely in the audit UI.
+- Prevent ticket contents from injecting log lines or forging a success event.
+- Do not put error messages containing tokens or user data into reason fields.
+- Separate verification documents and call recordings, if used, into a dedicated store with appropriate policies.
 
-Việc xem, xuất, thay đổi quyền và xử lý dữ liệu audit cũng cần dấu vết. Thiết kế pipeline tránh tự sinh một chuỗi log vô hạn từ chính việc ghi log.
+Viewing, exporting, changing permissions on, and processing audit data also require trails. Design pipelines to avoid generating an infinite log loop from logging itself.
 
-## 14. Phát hiện lạm dụng từ chuỗi sự kiện
+## 14. Detecting abuse from event sequences
 
-Một sự kiện riêng lẻ có thể hợp lệ nhưng chuỗi hành động lại bất thường.
+Individual events may look valid while a sequence of actions is anomalous.
 
-| Mẫu quan sát | Điều cần xem xét |
+| Observed pattern | What to examine |
 | --- | --- |
-| Một nhân viên reset nhiều tài khoản trong thời gian ngắn | Lạm dụng quyền, tự động hóa lỗi hoặc ca xử lý đặc biệt |
-| Nhiều lần xem tài khoản ngoài phạm vi ticket | Truy cập không phục vụ công việc |
-| Approval liên tục bị từ chối rồi hành động vẫn xuất hiện | Đường thực thi bỏ qua kiểm soát hoặc sai liên kết |
-| Đổi email recovery rồi thay MFA ngay sau đó | Chuỗi thay đổi có thể làm chuyển quyền kiểm soát |
-| Cùng nhân viên xuất hiện ở vai trò đề nghị và phê duyệt | Vi phạm phân tách vai trò nếu policy yêu cầu |
-| Dùng quyền khẩn cấp thường xuyên | Scope quá rộng hoặc quy trình bị lạm dụng |
-| Một case được chuyển qua nhiều agent sau các lần từ chối | Có thể là tìm người chấp nhận yêu cầu |
-| Thay đổi credential được ghi nhưng không có căn cứ liên quan | Thiếu audit, sai schema hoặc thao tác ngoài quy trình |
+| One agent resets many accounts in a short time | Privilege abuse, buggy automation, or special incident shift |
+| Repeated views of accounts outside ticket scope | Non-work-related access |
+| Approvals repeatedly denied yet action still occurs | Control-bypass execution path or broken linkage |
+| Changing recovery email followed immediately by changing MFA | Change sequence potentially transferring control |
+| Same agent appears as both proposer and approver | Separation-of-duties violation if policy requires |
+| Frequent use of emergency privileges | Overly broad scope or process abuse |
+| One case transferred across multiple agents after denials | Possible agent shopping |
+| Credential change logged with no associated basis | Missing audit, wrong schema, or out-of-band operation |
 
-Những mẫu này là tín hiệu cần xem xét, không phải kết luận tự động rằng nhân viên có hành vi sai. Ca làm việc, sự cố diện rộng và loại tài khoản có thể tạo baseline khác nhau.
+These patterns are signals for review, not automatic conclusions of staff misconduct. Shifts, widespread outages, and account types can produce different baselines.
 
-Cần theo dõi cả chất lượng audit:
+Audit quality itself also needs monitoring:
 
 ```text
-sự kiện đến trễ
-outbox hoặc collector tồn đọng
-event thiếu reference bắt buộc
-command hoàn tất không tìm thấy sự kiện tương ứng
-event trùng có payload mâu thuẫn
-nguồn ghi không được tin cậy
-chuỗi request–approval–execution bị đứt
+late-arriving events
+outbox or collector backlogs
+events missing mandatory references
+completed commands lacking matching events
+duplicate events with conflicting payloads
+untrusted writers
+broken request–approval–execution chains
 ```
 
-Nếu cảnh báo dựa vào event đến không đúng thứ tự, nên xét thời gian xảy ra, thời gian tiếp nhận và trạng thái đối soát. Không kết luận thiếu approval chỉ vì callback thực thi đến kho audit trước event approval.
+If alerts rely on out-of-order event arrival, consider occurred-at time, ingested-at time, and reconciliation status. Do not conclude approval is missing merely because an execution callback reached the audit store before the approval event.
 
-## 15. Dựng lại một trường hợp hỗ trợ
+## 15. Reconstructing a support case
 
-Giả sử người yêu cầu báo mất thiết bị MFA. Một chuỗi được ghi nhận:
+Suppose a requester reports a lost MFA device. A sequence is recorded:
 
-| Mốc | Sự kiện | Ý nghĩa |
+| Milestone | Event | Meaning |
 | --- | --- | --- |
-| T0 | Nhân viên A mở hồ sơ được giao | Có truy cập hỗ trợ có liên kết case |
-| T1 | Assessment phiên bản 1 không đủ | Chưa đủ căn cứ cho hành động đề nghị |
-| T2 | Đề nghị reset bị từ chối | Không có thay đổi tài khoản theo lệnh đó |
-| T3 | Hồ sơ được bổ sung, assessment phiên bản 2 đạt scope | Có kết quả mới, không sửa lịch sử T1 |
-| T4 | A đề nghị cấp quyền enrollment giới hạn | Scope cụ thể, gắn tài khoản và phiên bản |
-| T5 | B phê duyệt theo policy | Quyết định hỗ trợ được ghi riêng |
-| T6 | Backend kiểm tra lại và commit grant | Chỉ xác nhận grant được cấp |
-| T7 | Người dùng hoàn tất enrollment | Sự kiện người dùng thực hiện, khác hành động hỗ trợ |
-| T8 | Session service xác nhận thu hồi theo yêu cầu | Có kết quả bảo vệ hậu recovery |
-| T9 | Hệ thống tạo cảnh báo an ninh | Có tham chiếu notification; chưa mặc định đã giao |
+| T0 | Agent A opens assigned case | Case-linked support access occurred |
+| T1 | Assessment version 1 insufficient | Insufficient basis for proposed action |
+| T2 | Reset proposal denied | No account change under that command |
+| T3 | Case supplemented, assessment version 2 passes scope | New result without altering T1 history |
+| T4 | A proposes issuing bounded enrollment authority | Specific scope, bound to account and version |
+| T5 | B approves per policy | Support decision recorded separately |
+| T6 | Backend re-checks and commits grant | Confirms grant issuance only |
+| T7 | User completes enrollment | User-executed event, distinct from support action |
+| T8 | Session service confirms requested revocation | Post-recovery protection outcome exists |
+| T9 | System generates security alert | Notification reference exists; delivery not yet assumed |
 
-Một báo cáo dựng lại cần chỉ ra được dữ liệu đến từ nguồn nào, reference nào chưa truy xuất được và bước nào còn chưa rõ. Không làm phẳng toàn bộ chuỗi thành “A reset MFA thành công” nếu người dùng và nhiều dịch vụ đã thực hiện các bước khác nhau.
+A reconstruction report must show which source each piece of data came from, which references could not be retrieved, and which steps remain unknown. Do not flatten the entire chain into "A reset MFA successfully" when the user and multiple services performed distinct steps.
 
-Nếu T8 thất bại, ticket đóng ở T9 không được làm mất trạng thái thu hồi chưa hoàn tất. Nếu T5 dùng approval hết hạn, cần thể hiện quyết định kiểm tra tại T6 và việc backend thực sự đã làm.
+If T8 fails, closing the ticket at T9 must not erase the incomplete revocation status. If T5 used an expired approval, reflect the check decision at T6 and what the backend actually did.
 
-## 16. Những sai lầm cần tránh
+## 16. Mistakes to avoid
 
-| Lựa chọn | Hậu quả |
+| Choice | Consequence |
 | --- | --- |
-| Chỉ ghi “agent đã xử lý ticket” | Không biết hành động và tác động bảo mật |
-| Dùng một user_id cho cả agent và tài khoản đích | Mất khả năng quy trách nhiệm |
-| Tin actor/approver do client khai báo | Có thể giả danh trong audit |
-| Approval không gắn scope và phiên bản | Quyết định cũ có thể bị dùng cho hành động mới |
-| Audit chỉ ghi khi thành công | Mất dấu vết thử vượt quyền và hành vi bị từ chối |
-| Ghi success trước khi transaction hoặc công việc hoàn tất | Bằng chứng không phản ánh kết quả thực tế |
-| Retry tạo command mới tùy ý | Có thể thực hiện cùng tác dụng nhiều lần |
-| Ghi token, OTP, secret credential vào sự kiện | Kho audit trở thành nguồn làm lộ quyền |
-| Nhân viên có thể sửa/xóa audit của chính mình | Dễ che giấu sai phạm hoặc nhầm lẫn |
-| Ticket CLOSED được coi là recovery COMPLETED | Công việc xác thực hoặc thu hồi session có thể còn thiếu |
-| Giữ audit vô hạn theo mặc định | Tăng dữ liệu nhạy cảm và khó quản trị vòng đời |
-| Có audit rồi coi là đã xác minh danh tính | Ghi nhận không thay thế kiểm soát recovery |
+| Logging only "agent handled ticket" | Unknown action and security impact |
+| Using one `user_id` for both agent and target account | Loss of accountability |
+| Trusting client-declared actor/approver | Audit spoofing possible |
+| Approvals unbound to scope and version | Old decisions usable for new actions |
+| Auditing only successes | Loses trail of bypass attempts and denied actions |
+| Logging success before transaction or work completes | Evidence fails to reflect actual outcome |
+| Retries minting arbitrary new commands | Can apply the same side effect multiple times |
+| Logging tokens, OTPs, or credential secrets in events | Audit store becomes a privilege-leak source |
+| Staff able to edit/delete their own audits | Easy to conceal mistakes or misconduct |
+| Ticket `CLOSED` treated as recovery `COMPLETED` | Authentication work or session revocation may still be missing |
+| Retaining audits indefinitely by default | Increases sensitive data exposure and complicates lifecycle governance |
+| Treating having audits as having verified identity | Logging does not replace recovery controls |
 
-Dấu vết hỗ trợ có giá trị khi liên kết đúng con người, quyền, hồ sơ, quyết định và kết quả mà backend thực sự xác nhận. Nó giúp giải thích và kiểm soát hành động đặc quyền, đồng thời giữ riêng trách nhiệm xác minh danh tính và cấp quyền khôi phục tài khoản.
+A support trail is valuable when it accurately links people, permissions, cases, decisions, and outcomes actually confirmed by the backend. It helps explain and control privileged actions while keeping identity verification and account recovery authorization responsibilities distinct.

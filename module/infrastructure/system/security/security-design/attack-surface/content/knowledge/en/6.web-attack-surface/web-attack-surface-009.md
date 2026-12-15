@@ -1,16 +1,16 @@
-# Rà soát HTTP request header
+# Reviewing HTTP request headers
 
-HTTP request header là một phần của bề mặt tấn công web vì nó mang thông tin về đích đến, danh tính, phiên, kiểu nội dung, nguồn yêu cầu, khả năng client và cách các lớp trung gian xử lý request. Header thường được tạo hoặc điều khiển một phần bởi client. Nếu reverse proxy, CDN, WAF, API gateway và ứng dụng diễn giải cùng một request khác nhau, hệ thống có thể định tuyến sai, xác thực sai, ghi log thiếu hoặc áp dụng cache không đúng.
+HTTP request headers are part of the web attack surface because they carry information about destination, identity, session, content type, request origin, client capabilities, and how intermediary layers handle a request. Headers are often constructed or partially controlled by the client. If a reverse proxy, CDN, WAF, API gateway, and application interpret the same request differently, the system may misroute, misauthenticate, log incompletely, or cache improperly.
 
-Rà soát request header giúp nhóm hiểu header nào được chấp nhận, header nào được tin cậy, lớp nào có quyền thêm hoặc thay đổi chúng, và ứng dụng sử dụng giá trị đó cho quyết định bảo mật nào. Những trường như Host, Forwarded, X-Forwarded-For, Authorization, Cookie, Origin, Content-Length và Transfer-Encoding có thể ảnh hưởng trực tiếp tới định tuyến, xác thực, phân quyền, xử lý nội dung hoặc ranh giới giữa các thành phần.
+Reviewing request headers helps teams understand which headers are accepted, which are trusted, which layers are authorized to add or alter them, and which security decisions the application bases on their values. Fields such as `Host`, `Forwarded`, `X-Forwarded-For`, `Authorization`, `Cookie`, `Origin`, `Content-Length`, and `Transfer-Encoding` can directly affect routing, authentication, authorization, content processing, or boundaries between components.
 
-Một header xuất hiện trong request không tự động là dữ liệu đáng tin. Kể cả header do proxy thêm cũng chỉ đáng tin khi proxy đó nằm trong chuỗi được xác nhận, loại bỏ giá trị do client tự gửi và ghi lại giá trị theo quy tắc rõ ràng. Bài học này hướng dẫn cách kiểm kê, phân loại, phân tích luồng xử lý, nhận diện rủi ro và gia cố việc xử lý HTTP request header trong phạm vi được phép.
+A header appearing in a request is not automatically trustworthy data. Even headers added by proxies are trustworthy only when the proxy lies within a verified chain, strips client-supplied values, and records values under explicit rules. This lesson explains how to inventory, classify, trace processing flows, identify risks, and harden HTTP request header handling within authorized scope.
 
-## 1. Request header trong bề mặt tấn công web
+## 1. Request headers in the web attack surface
 
-HTTP request gồm dòng yêu cầu hoặc các pseudo-header của HTTP/2 và HTTP/3, các header field, dòng trống và phần thân nếu có. Header truyền metadata để máy chủ và các thành phần trung gian hiểu request.
+An HTTP request consists of the request line or HTTP/2 and HTTP/3 pseudo-headers, header fields, a blank line, and an optional body. Headers convey metadata so servers and intermediaries can understand the request.
 
-Ví dụ request HTTP/1.1 minh họa:
+Illustrative HTTP/1.1 request example:
 
 ~~~http
 GET /account/profile HTTP/1.1
@@ -21,421 +21,421 @@ Authorization: Bearer <access-token>
 X-Request-ID: 8f3a2c1d
 ~~~
 
-Ví dụ trên chỉ minh họa cấu trúc; token là placeholder. Không đưa credential thật vào tài liệu, log hoặc ví dụ kiểm thử.
+This example only illustrates structure; the token is a placeholder. Never put real credentials in documentation, logs, or test examples.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Request header:** metadata do client hoặc thành phần trung gian gửi tới server.
-- **Response header:** metadata do server gửi lại client, ví dụ Content-Security-Policy, Strict-Transport-Security hoặc Set-Cookie.
-- **HTTP/2 và HTTP/3 pseudo-header:** các trường bắt đầu bằng dấu hai chấm như :method, :scheme, :authority và :path; chúng biểu diễn thông tin tương ứng của request trong giao thức nhị phân.
-- **Hop-by-hop header:** thông tin chỉ áp dụng cho một kết nối hoặc một chặng truyền; proxy phải xử lý theo quy tắc giao thức thay vì chuyển tiếp tùy tiện.
-- **End-to-end header:** thông tin được truyền xuyên qua các chặng theo ngữ nghĩa của HTTP, trừ khi có quy tắc cụ thể yêu cầu thay đổi.
+- **Request header:** metadata sent by a client or intermediary to the server.
+- **Response header:** metadata sent back by the server to the client, such as `Content-Security-Policy`, `Strict-Transport-Security`, or `Set-Cookie`.
+- **HTTP/2 and HTTP/3 pseudo-headers:** colon-prefixed fields such as `:method`, `:scheme`, `:authority`, and `:path`; they represent corresponding request metadata in binary protocols.
+- **Hop-by-hop headers:** metadata applying only to a single connection or transport hop; proxies must handle them per protocol rules rather than forwarding indiscriminately.
+- **End-to-end headers:** metadata transmitted across hops under HTTP semantics unless specific rules require modification.
 
-Request header là bề mặt đầu vào vì client có thể gửi giá trị do họ kiểm soát. Giá trị đó có thể được dùng cho quyết định quan trọng như chọn tenant, xác định IP nguồn, xây dựng URL, kiểm tra nguồn CORS, xác thực client, chọn backend hoặc tạo khóa cache.
+Request headers form an input surface because clients can supply values they control. Those values may drive critical decisions such as selecting a tenant, determining source IP, building URLs, checking CORS origin, authenticating clients, selecting backends, or computing cache keys.
 
-## 2. Mô hình luồng header qua các lớp web
+## 2. Modeling header flows across web layers
 
-Một request thường đi qua nhiều thành phần trước khi đến ứng dụng. Mỗi lớp có thể đọc, thêm, xóa, chuẩn hóa hoặc chuyển tiếp header.
+A request typically traverses multiple components before reaching the application. Each layer can read, add, strip, normalize, or forward headers.
 
 ~~~mermaid
 flowchart LR
-    C[Browser hoặc API client] --> E[CDN / WAF]
+    C[Browser or API client] --> E[CDN / WAF]
     E --> P[Reverse proxy / Load balancer]
     P --> G[API gateway]
     G --> A[Application]
-    A --> S[Service hoặc data store]
+    A --> S[Service or data store]
     E -->|Edge metadata| L[Central logging]
     P -->|Proxy metadata| L
     G -->|Gateway metadata| L
     A -->|Application event| L
 ~~~
 
-Cần xác định tại mỗi chặng:
+Determine at every hop:
 
-1. Header nào được nhận từ chặng trước?
-2. Header nào bị loại bỏ hoặc ghi đè?
-3. Header nào được thêm bởi thành phần đó?
-4. Header nào được chuyển tiếp nguyên trạng?
-5. Header nào được dùng để định tuyến hoặc ra quyết định bảo mật?
-6. Header nào được ghi log, che giá trị hoặc loại khỏi log?
-7. Khi có lỗi phân tích cú pháp, thành phần sẽ từ chối, chuẩn hóa hay cố gắng phục hồi?
+1. Which headers are received from the previous hop?
+2. Which headers are stripped or overwritten?
+3. Which headers are added by that component?
+4. Which headers are forwarded untouched?
+5. Which headers are used for routing or security decisions?
+6. Which headers are logged, masked, or excluded from logs?
+7. On parsing errors, does the component reject, normalize, or attempt recovery?
 
-Sự khác biệt giữa các lớp là nguồn gốc của nhiều vấn đề. Ví dụ, CDN có thể chọn backend theo Host, proxy tiếp theo có thể tạo lại Host, còn ứng dụng lại dùng X-Forwarded-Host để tạo liên kết đặt lại mật khẩu. Nếu các lớp không thống nhất nguồn dữ liệu có thẩm quyền, một giá trị do client gửi có thể ảnh hưởng đến quyết định nội bộ.
+Discrepancies between layers cause many defects. For instance, a CDN might select a backend using `Host`, the next proxy might rewrite `Host`, while the application uses `X-Forwarded-Host` to build password reset links. If layers disagree on the authoritative data source, client-supplied values can influence internal decisions.
 
-## 3. Kiểm kê các header quan trọng
+## 3. Inventorying critical headers
 
-Bắt đầu bằng việc lập danh mục header quan sát được ở từng điểm vào và từng lớp. Không chỉ ghi tên header; cần ghi nguồn, cách xử lý, consumer và quyết định mà nó ảnh hưởng.
+Start by cataloging headers observed at each entry point and layer. Do not record header names alone; record origin, handling rules, consumers, and the decisions they influence.
 
-| Nhóm | Header thường gặp | Vai trò |
+| Category | Common headers | Role |
 |---|---|---|
-| Định tuyến | Host, :authority | Chọn hostname hoặc virtual host |
-| Proxy và nguồn kết nối | Forwarded, X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto, X-Real-IP | Chuyển thông tin client và kết nối qua proxy |
-| Xác thực | Authorization, Cookie, Proxy-Authorization | Chuyển credential hoặc thông tin phiên |
-| Nội dung request | Content-Type, Content-Length, Content-Encoding | Mô tả định dạng và kích thước phần thân |
-| Đóng khung thông điệp | Transfer-Encoding, Trailer | Điều khiển cách truyền và kết thúc nội dung |
-| Nguồn trình duyệt | Origin, Referer, Sec-Fetch-Site, Sec-Fetch-Mode | Cung cấp ngữ cảnh nguồn và cách điều hướng |
-| Đàm phán nội dung | Accept, Accept-Language, Accept-Encoding | Thể hiện loại nội dung client chấp nhận |
-| Cache và điều kiện | Cache-Control, If-None-Match, If-Modified-Since, Range | Điều khiển cache, xác thực phiên bản và tải từng phần |
-| Client và tương quan | User-Agent, X-Request-ID, traceparent | Mô tả client và liên kết request |
-| Header tùy chỉnh | X-Tenant-ID, X-Internal-User, X-Role | Metadata do hệ thống hoặc client định nghĩa |
+| Routing | `Host`, `:authority` | Selects hostname or virtual host |
+| Proxy and connection source | `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP` | Passes client and connection metadata through proxies |
+| Authentication | `Authorization`, `Cookie`, `Proxy-Authorization` | Transports credentials or session information |
+| Request content | `Content-Type`, `Content-Length`, `Content-Encoding` | Describes body format and size |
+| Message framing | `Transfer-Encoding`, `Trailer` | Controls how payload framing and termination work |
+| Browser origin | `Origin`, `Referer`, `Sec-Fetch-Site`, `Sec-Fetch-Mode` | Provides origin and navigation context |
+| Content negotiation | `Accept`, `Accept-Language`, `Accept-Encoding` | Expresses content formats accepted by client |
+| Caching and conditionals | `Cache-Control`, `If-None-Match`, `If-Modified-Since`, `Range` | Controls caching, version validation, and partial retrieval |
+| Client and correlation | `User-Agent`, `X-Request-ID`, `traceparent` | Describes client and correlates requests |
+| Custom headers | `X-Tenant-ID`, `X-Internal-User`, `X-Role` | System- or client-defined metadata |
 
-Tên header không đủ để kết luận mức độ tin cậy. Một header tùy chỉnh có thể tác động tới quyền truy cập; một header chuẩn có thể chỉ phục vụ hiển thị. Phải xem mã nguồn, cấu hình gateway và cách ứng dụng sử dụng giá trị.
+Header names alone do not establish trust level. A custom header may affect access rights; a standard header may serve only display purposes. Inspect source code, gateway configs, and how the application consumes values.
 
-### 3.1. Sổ đăng ký header
+### 3.1. Header registry
 
-Với mỗi header quan trọng, ghi nhận:
+For each important header, record:
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
-| Tên và chuẩn | Tên header, quy tắc giao thức liên quan |
-| Nguồn | Client, CDN, proxy, gateway, service nội bộ |
-| Có thể bị client điều khiển? | Có, không hoặc chỉ một phần |
-| Thành phần ghi đè | Lớp có quyền tạo giá trị đáng tin cậy |
-| Consumer | Thành phần đọc hoặc sử dụng header |
-| Mục đích | Định tuyến, xác thực, phân quyền, cache, log hoặc nội dung |
-| Quy tắc xác thực | Allowlist, cú pháp, kích thước, số lần xuất hiện |
-| Quy tắc chuyển tiếp | Giữ, loại bỏ, chuẩn hóa hoặc tạo lại |
-| Dữ liệu nhạy cảm | Credential, định danh, IP hoặc dữ liệu cá nhân |
-| Bằng chứng | Cấu hình, mã nguồn, log đã che dữ liệu và người xác nhận |
+| Name and standard | Header name, relevant protocol rules |
+| Source | Client, CDN, proxy, gateway, internal service |
+| Client-controllable? | Yes, no, or partially |
+| Overwriting component | Layer authorized to set a trusted value |
+| Consumer | Component reading or using the header |
+| Purpose | Routing, authentication, authorization, cache, logging, or content |
+| Validation rules | Allowlist, syntax, size, occurrence count |
+| Forwarding rules | Keep, strip, normalize, or regenerate |
+| Sensitive data | Credentials, identifiers, IPs, or personal data |
+| Evidence | Configurations, source code, masked logs, and confirming owner |
 
-Sổ đăng ký cần được cập nhật khi thêm proxy, thay gateway, đổi framework, bật HTTP/2 hoặc thay đổi cơ chế xác thực.
+Update the registry when adding proxies, changing gateways, switching frameworks, enabling HTTP/2, or altering authentication mechanisms.
 
-## 4. Header định tuyến: Host và :authority
+## 4. Routing headers: Host and :authority
 
-Host trong HTTP/1.1 xác định hostname của request. Trong HTTP/2 và HTTP/3, :authority mang thông tin authority tương ứng. Các thành phần có thể dùng giá trị này để chọn virtual host, backend, tenant hoặc tạo URL tuyệt đối.
+`Host` in HTTP/1.1 identifies the request hostname. In HTTP/2 and HTTP/3, `:authority` carries equivalent authority metadata. Components may use this value to choose a virtual host, backend, tenant, or construct absolute URLs.
 
-Rủi ro phát sinh khi hệ thống chấp nhận hostname không nằm trong danh sách hợp lệ hoặc khi các lớp khác nhau dùng các nguồn authority khác nhau.
+Risk arises when systems accept hostnames outside a valid list or when layers rely on conflicting authority sources.
 
-Các câu hỏi cần kiểm tra:
+Questions to verify:
 
-- Có allowlist hostname cho từng ứng dụng không?
-- CDN, load balancer, gateway và ứng dụng có cùng quy tắc chọn host không?
-- Host lạ hoặc authority không hợp lệ có bị từ chối sớm không?
-- Ứng dụng có dùng Host để tạo liên kết reset mật khẩu, URL callback hoặc nội dung email không?
-- Có thể chọn tenant chỉ bằng cách thay Host không?
-- Host có được ghi log và giám sát khi không khớp cấu hình không?
+- Is there a hostname allowlist for each application?
+- Do the CDN, load balancer, gateway, and application share the same host selection rules?
+- Are unknown hosts or invalid authorities rejected early?
+- Does the application use `Host` to construct password reset links, callback URLs, or email content?
+- Can a tenant be selected merely by changing `Host`?
+- Are requests rejected for host configuration mismatches logged and monitored?
 
-**Host header injection** có thể xảy ra khi ứng dụng dùng Host do client gửi để tạo URL tuyệt đối, liên kết khôi phục tài khoản hoặc nội dung chuyển hướng mà không kiểm tra. Điều này có thể dẫn đến liên kết sai đích hoặc nội dung bị gắn với hostname không mong muốn.
+**Host header injection** can occur when an application uses a client-supplied `Host` to build absolute URLs, account recovery links, or redirect targets without validation. This can produce links pointing to unintended destinations or content tied to unexpected hostnames.
 
-Biện pháp kiểm soát:
+Controls:
 
-- Dùng danh sách hostname được cấu hình rõ ràng.
-- Chọn canonical host ở edge hoặc gateway và từ chối host không được hỗ trợ.
-- Không xây dựng URL bảo mật từ Host tùy ý; dùng cấu hình public base URL đã được phê duyệt.
-- Không dùng Host làm bằng chứng xác thực hoặc bằng chứng quyền truy cập.
-- Kiểm tra tính nhất quán giữa Host và :authority khi chuyển giao giữa giao thức.
-- Ghi nhận request bị từ chối do host không hợp lệ mà không lưu dữ liệu nhạy cảm.
+- Use an explicitly configured list of valid hostnames.
+- Select a canonical host at the edge or gateway and reject unsupported hosts.
+- Do not build security-critical URLs from arbitrary `Host` values; use an approved public base URL configuration.
+- Do not treat `Host` as authentication or authorization evidence.
+- Verify consistency between `Host` and `:authority` during protocol translation.
+- Log requests rejected for invalid hosts without storing sensitive data.
 
-## 5. Header proxy: Forwarded và X-Forwarded-*
+## 5. Proxy headers: Forwarded and X-Forwarded-*
 
-Khi ứng dụng đứng sau CDN hoặc reverse proxy, địa chỉ kết nối mà ứng dụng nhìn thấy thường là địa chỉ của proxy. Proxy có thể truyền thông tin về client ban đầu qua Forwarded hoặc các header X-Forwarded-*.
+When an application sits behind a CDN or reverse proxy, the connection address visible to the application is typically the proxy's address. Proxies may pass original client metadata via `Forwarded` or `X-Forwarded-*` headers.
 
-Các header thường gặp:
+Common headers:
 
-| Header | Thông tin thường được biểu diễn |
+| Header | Information commonly represented |
 |---|---|
-| Forwarded | for, by, host và proto theo cú pháp chuẩn |
-| X-Forwarded-For | Địa chỉ IP được cho là của client hoặc các proxy trước đó |
-| X-Forwarded-Host | Host ban đầu được proxy nhận |
-| X-Forwarded-Proto | Scheme ban đầu như http hoặc https |
-| X-Forwarded-Port | Port ban đầu |
-| X-Real-IP | Địa chỉ IP client theo quy ước của một số proxy |
+| `Forwarded` | `for`, `by`, `host`, and `proto` in standardized syntax |
+| `X-Forwarded-For` | Purported IP addresses of the client and prior proxies |
+| `X-Forwarded-Host` | Original host received by the proxy |
+| `X-Forwarded-Proto` | Original scheme such as `http` or `https` |
+| `X-Forwarded-Port` | Original port |
+| `X-Real-IP` | Client IP address per conventions of certain proxies |
 
-Các header này có thể bị client gửi trực tiếp nếu edge không loại bỏ hoặc ghi đè chúng. Nếu ứng dụng tin giá trị từ mọi nguồn, người dùng có thể giả mạo IP nguồn, scheme hoặc host trong các quyết định như allowlist, audit, rate limit hoặc tạo URL.
+Clients can send these headers directly if the edge does not strip or overwrite them. If an application trusts values from any source, callers can spoof source IP, scheme, or host in decisions such as allowlists, audits, rate limiting, or URL generation.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-1. Xác định chính xác các proxy được tin cậy và thứ tự các hop.
-2. Tại điểm biên tin cậy, xóa giá trị Forwarded và X-Forwarded-* do client cung cấp hoặc xử lý chúng theo cấu hình đã kiểm chứng.
-3. Proxy tin cậy tạo lại hoặc nối thêm thông tin theo một quy tắc nhất quán.
-4. Ứng dụng chỉ đọc forwarded metadata từ kết nối đến qua proxy đã được cấu hình tin cậy.
-5. Giới hạn số hop và xác thực cú pháp địa chỉ.
-6. Không dùng forwarded header làm yếu tố xác thực người dùng.
-7. Không cho phép client tự chọn X-Forwarded-Host để tạo URL bảo mật.
+1. Precisely identify trusted proxies and hop ordering.
+2. At the trusted edge, strip client-supplied `Forwarded` and `X-Forwarded-*` values or handle them under verified configuration.
+3. Trusted proxies regenerate or append metadata under consistent rules.
+4. The application reads forwarded metadata only from connections arriving via configured trusted proxies.
+5. Bound hop counts and validate address syntax.
+6. Never use forwarded headers as user authentication factors.
+7. Never allow clients to dictate `X-Forwarded-Host` for building security-sensitive URLs.
 
-Ví dụ về luồng tin cậy:
+Trust flow example:
 
 ~~~text
 Client
-  -> CDN: loại bỏ forwarded header không đáng tin
-  -> Reverse proxy: ghi nhận client IP theo cấu hình
-  -> Gateway: chỉ chấp nhận metadata từ proxy đã tin cậy
-  -> Application: dùng trusted client address cho mục đích đã xác định
+  -> CDN: strip untrusted client-supplied forwarding headers
+  -> Reverse proxy: record client IP per configuration
+  -> Gateway: accept metadata only from trusted proxies
+  -> Application: use trusted client address for defined purposes
 ~~~
 
-Không nên lấy phần tử đầu tiên hoặc cuối cùng của X-Forwarded-For một cách tùy tiện. Cách chọn địa chỉ phụ thuộc topology và danh sách proxy tin cậy. Nếu topology thay đổi, cần cập nhật cấu hình và kiểm thử lại.
+Do not arbitrarily take the first or last element of `X-Forwarded-For`. Address extraction depends on topology and the trusted proxy list. If topology changes, update configs and re-test.
 
-## 6. Header xác thực và phiên: Authorization, Cookie
+## 6. Authentication and session headers: Authorization, Cookie
 
-Authorization thường mang thông tin xác thực như Bearer token hoặc cơ chế xác thực khác. Cookie có thể mang session identifier, refresh token hoặc trạng thái ứng dụng. Đây là các header có độ nhạy cảm cao.
+`Authorization` typically carries credentials such as Bearer tokens or other authentication schemes. `Cookie` can carry session identifiers, refresh tokens, or application state. These are highly sensitive headers.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Credential bị ghi vào access log, trace, error report hoặc debug output.
-- Token bị chuyển tiếp tới upstream không cần thiết.
-- Proxy hoặc middleware xử lý nhiều Authorization header theo cách khác nhau.
-- Cookie không được giới hạn đúng domain, path hoặc thuộc tính bảo vệ.
-- Session token cũ vẫn còn hiệu lực sau khi người dùng đăng xuất hoặc đổi mật khẩu.
-- Cache lưu response cá nhân hóa dựa trên request có Cookie hoặc Authorization.
-- Header bị cắt ngắn do giới hạn kích thước và ứng dụng xử lý không nhất quán.
+- Credentials written into access logs, traces, error reports, or debug output.
+- Tokens forwarded to unnecessary upstream services.
+- Proxies or middleware handling multiple `Authorization` headers differently.
+- Cookies lacking proper domain, path, or protective attributes.
+- Old session tokens remaining valid after logout or password change.
+- Caches storing personalized responses from requests carrying `Cookie` or `Authorization`.
+- Truncated headers due to size limits causing inconsistent handling.
 
-Kiểm soát đề xuất:
+Recommended controls:
 
-- Chỉ chấp nhận cơ chế xác thực được ứng dụng hỗ trợ.
-- Từ chối request có nhiều Authorization header hoặc biểu diễn mơ hồ theo chính sách rõ ràng.
-- Không ghi giá trị Authorization hoặc Cookie vào log.
-- Giới hạn nơi credential được chuyển tiếp; xóa header trước khi gọi dịch vụ không cần nó.
-- Đặt thuộc tính Cookie phù hợp: Secure, HttpOnly, SameSite và phạm vi Domain/Path tối thiểu.
-- Xoay vòng hoặc thu hồi session khi có sự kiện bảo mật.
-- Không cache response nhạy cảm trừ khi chính sách cache đã được thiết kế và kiểm thử.
-- Dùng secret redaction tại gateway, ứng dụng, APM và hệ thống hỗ trợ.
+- Accept only authentication schemes supported by the application.
+- Reject requests with duplicate `Authorization` headers or ambiguous representations under clear policies.
+- Never log `Authorization` or `Cookie` values.
+- Restrict where credentials are forwarded; strip headers before calling services that do not need them.
+- Set appropriate Cookie attributes: `Secure`, `HttpOnly`, `SameSite`, and minimal `Domain`/`Path` scope.
+- Rotate or revoke sessions upon security events.
+- Do not cache sensitive responses unless cache policy is explicitly designed and tested.
+- Apply secret redaction across gateways, applications, APM, and support tooling.
 
-Nếu ứng dụng dùng nhiều lớp xác thực, cần mô tả thứ tự xử lý. Ví dụ, gateway xác thực token nhưng ứng dụng vẫn phải kiểm tra quyền nghiệp vụ đối với tài nguyên. Sự hiện diện của Authorization header không tự chứng minh người dùng có quyền thực hiện mọi hành động.
+If the application uses multi-layer authentication, document processing order. For example, the gateway validates the token while the application still enforces business-level resource permissions. Presence of an `Authorization` header does not prove permission for every action.
 
-## 7. Header về nguồn trình duyệt: Origin, Referer và Fetch Metadata
+## 7. Browser origin headers: Origin, Referer, and Fetch Metadata
 
-Origin cho biết origin của trang khởi tạo request trong các ngữ cảnh trình duyệt nhất định. Referer có thể chứa URL nguồn, tùy chính sách trình duyệt và referrer policy. Các header Sec-Fetch-* cung cấp ngữ cảnh về site, mode, destination và user activation.
+`Origin` indicates the origin of the page initiating a request in certain browser contexts. `Referer` may hold the source URL depending on browser policy and referrer policy. `Sec-Fetch-*` headers supply context about site, mode, destination, and user activation.
 
-Chúng hữu ích cho kiểm soát CSRF và chính sách truy cập từ trình duyệt, nhưng không phải bằng chứng danh tính mạnh. Client không phải trình duyệt có thể gửi header tùy ý.
+They are useful for CSRF defenses and browser access policies, yet they are not strong proof of identity. Non-browser clients can forge arbitrary header values.
 
-Cần xem xét:
+Check:
 
-- Origin có được so sánh với allowlist scheme, host và port không?
-- Ứng dụng có phân biệt origin null và origin bị thiếu không?
-- CORS có cho phép credential chỉ với các origin cụ thể không?
-- Có phản chiếu Origin vào Access-Control-Allow-Origin mà không kiểm tra không?
-- Referer có bị dùng làm yếu tố xác thực hoặc phân quyền không?
-- Sec-Fetch-Site có được dùng như một lớp tín hiệu bổ sung thay vì kiểm soát duy nhất không?
-- Request không phải trình duyệt có đường xác thực và chính sách riêng không?
+- Is `Origin` compared against an allowlist of scheme, host, and port?
+- Does the application distinguish `Origin: null` from a missing `Origin`?
+- Does CORS allow credentials only for specific origins?
+- Is `Origin` reflected into `Access-Control-Allow-Origin` without validation?
+- Is `Referer` mistakenly used as an authentication or authorization factor?
+- Is `Sec-Fetch-Site` used as an additional signal rather than the sole control?
+- Do non-browser requests have separate authentication paths and policies?
 
-CORS là cơ chế để trình duyệt kiểm soát việc JavaScript đọc response giữa các origin. Nó không thay thế xác thực, phân quyền hoặc bảo vệ CSRF. Không cho phép mọi origin có credential chỉ vì request có Origin header.
+CORS is a browser mechanism controlling whether JavaScript can read responses across origins. It does not replace authentication, authorization, or CSRF defense. Never allow arbitrary origins with credentials simply because an `Origin` header is present.
 
-Đối với thao tác thay đổi trạng thái dựa trên cookie, dùng token chống CSRF và kiểm tra origin theo chính sách phù hợp. Không dùng Referer đơn lẻ vì header có thể bị lược bỏ hoặc thay đổi theo môi trường.
+For cookie-based state-changing operations, use anti-CSRF tokens and origin checks per appropriate policy. Do not rely on `Referer` alone because the header may be omitted or altered by environments.
 
-## 8. Header mô tả nội dung và đóng khung request
+## 8. Content-description and request-framing headers
 
-Content-Type mô tả loại nội dung trong body; Content-Length cho biết độ dài body; Transfer-Encoding mô tả cách truyền nội dung trong một số phiên bản HTTP. Những trường này ảnh hưởng tới cách proxy và ứng dụng xác định ranh giới request.
+`Content-Type` describes body format; `Content-Length` indicates body length; `Transfer-Encoding` describes payload framing in certain HTTP versions. These fields govern how proxies and applications determine request boundaries.
 
-Nếu các thành phần diễn giải framing khác nhau, có thể xuất hiện request desynchronization hoặc HTTP request smuggling. Đây là nhóm rủi ro nghiêm trọng vì proxy và backend có thể không đồng ý request kết thúc ở đâu, khiến dữ liệu của các request bị hiểu lệch.
+If components interpret framing differently, request desynchronization or HTTP request smuggling can occur. This is a severe risk category because proxies and backends can disagree on where one request ends, causing request data to be misparsed.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Proxy và backend có dùng parser tương thích không?
-- Request có cả Content-Length và Transfer-Encoding trong tình huống không được hỗ trợ không?
-- Header đóng khung bị lặp hoặc có cú pháp bất thường được xử lý thế nào?
-- HTTP/2 hoặc HTTP/3 được chuyển đổi sang HTTP/1.1 ở lớp nào?
-- Proxy có tạo lại framing khi chuyển giao giao thức không?
-- Request malformed có bị từ chối nhất quán ở edge không?
-- Có giới hạn body size và timeout thống nhất không?
+- Do proxies and backends use compatible parsers?
+- Can requests contain both `Content-Length` and `Transfer-Encoding` in unsupported situations?
+- How are duplicate or malformed framing headers handled?
+- At which layer are HTTP/2 or HTTP/3 translated to HTTP/1.1?
+- Do proxies regenerate framing during protocol translation?
+- Are malformed requests consistently rejected at the edge?
+- Are body size limits and timeouts uniform?
 
-Biện pháp phòng thủ:
+Defensive measures:
 
-- Dùng phiên bản proxy, gateway và server đã được hỗ trợ và cập nhật.
-- Chuẩn hóa cách phân tích request tại điểm biên.
-- Từ chối request có framing mơ hồ hoặc không hợp lệ theo chuẩn.
-- Không để backend tự diễn giải lại một request mà edge đã hiểu theo cách khác.
-- Khi chuyển từ HTTP/2 hoặc HTTP/3 sang HTTP/1.1, dùng cơ chế chuyển đổi được kiểm thử.
-- Giới hạn kích thước header, body, số trường và thời gian đọc request.
-- Theo dõi lỗi parser và các request bị từ chối.
+- Run supported and patched versions of proxies, gateways, and servers.
+- Standardize request parsing at the edge.
+- Reject requests with ambiguous or non-standard framing.
+- Prevent backends from re-interpreting a request understood differently by the edge.
+- When translating from HTTP/2 or HTTP/3 to HTTP/1.1, use tested translation mechanisms.
+- Bound header size, body size, field counts, and request read timeouts.
+- Monitor parser errors and rejected requests.
 
-Không kiểm tra request smuggling bằng cách gửi chuỗi framing gây mất đồng bộ tới production nếu chưa có phạm vi và môi trường thử nghiệm chuyên biệt. Ưu tiên kiểm tra cấu hình, phiên bản, test harness và môi trường staging được kiểm soát.
+Do not test request smuggling by sending desynchronizing framing payloads to production without dedicated scope and test environments. Prioritize configuration review, version audits, test harnesses, and controlled staging environments.
 
-## 9. Header tùy chỉnh và quyết định bảo mật
+## 9. Custom headers and security decisions
 
-Ứng dụng thường định nghĩa header riêng như X-Tenant-ID, X-Internal-User, X-Role, X-Original-URL hoặc X-Request-Source. Những header này có thể thuận tiện cho tích hợp nhưng tạo rủi ro nếu client có thể tự đặt giá trị.
+Applications frequently define custom headers such as `X-Tenant-ID`, `X-Internal-User`, `X-Role`, `X-Original-URL`, or `X-Request-Source`. While convenient for integrations, they pose risk if clients can set them directly.
 
-Các nguyên tắc:
+Principles:
 
-- Không dùng header do client gửi để cấp role, xác định người dùng đã xác thực hoặc bỏ qua kiểm tra quyền.
-- Header nội bộ phải được tạo bởi thành phần có thẩm quyền và client không thể giả mạo qua edge.
-- Xóa hoặc ghi đè header nội bộ do client gửi trước khi chuyển vào mạng tin cậy.
-- Định nghĩa schema, kiểu dữ liệu, độ dài và giá trị cho phép.
-- Tránh đặt tên header khiến người vận hành nhầm với dữ liệu đã xác thực.
-- Gắn owner và mục đích cho từng header tùy chỉnh.
-- Xác minh các service downstream không tự tin vào header mà upstream chưa xác thực.
+- Never use client-supplied headers to grant roles, identify authenticated users, or bypass permission checks.
+- Internal headers must be generated by authoritative components and cannot be spoofed across the edge.
+- Strip or overwrite client-supplied internal headers before entering trusted networks.
+- Define schemas, data types, lengths, and permitted values.
+- Avoid header names that mislead operators into treating them as verified identity data.
+- Assign an owner and purpose to each custom header.
+- Verify downstream services do not trust headers unauthenticated by upstream layers.
 
-Ví dụ, X-Tenant-ID có thể được dùng để chọn tenant. Nếu ứng dụng nhận giá trị này trực tiếp từ client mà không đối chiếu với danh tính đã xác thực, người dùng có thể yêu cầu truy cập tenant khác. Tenant context nên được suy ra từ identity và quyền, sau đó được truyền giữa các service qua kênh tin cậy.
+For example, `X-Tenant-ID` may select a tenant. If the application accepts this value straight from the client without checking against the authenticated identity, callers could request access to other tenants. Tenant context should be derived from verified identity and permissions, then passed among services over trusted channels.
 
-## 10. Header cache và nguy cơ cache poisoning
+## 10. Cache headers and cache poisoning risk
 
-Cache có thể nằm ở CDN, reverse proxy, gateway hoặc ứng dụng. Cache key thường được tạo từ URL và một tập hợp header được chọn. Nếu cache bỏ qua header có ảnh hưởng tới response, người dùng có thể nhận nội dung được tạo cho ngữ cảnh khác.
+Caches may live at CDNs, reverse proxies, gateways, or applications. Cache keys are typically formed from the URL and a selected set of headers. If a cache omits a header that influences the response, users may receive content generated for another context.
 
-Các header liên quan:
+Relevant headers:
 
-- Cache-Control và Pragma.
-- Vary.
-- Accept-Encoding và Accept-Language.
-- Authorization và Cookie.
-- Conditional headers như If-None-Match.
-- Header tùy chỉnh dùng để chọn tenant, locale hoặc nội dung.
+- `Cache-Control` and `Pragma`.
+- `Vary`.
+- `Accept-Encoding` and `Accept-Language`.
+- `Authorization` and `Cookie`.
+- Conditional headers such as `If-None-Match`.
+- Custom headers used to select tenant, locale, or content.
 
-Rủi ro gồm:
+Risks include:
 
-- Cache key không bao gồm header làm thay đổi response.
-- Response cá nhân hóa bị lưu và trả cho người dùng khác.
-- Host hoặc forwarded header ảnh hưởng nội dung nhưng không được đưa vào cache key hoặc bị chuẩn hóa sai.
-- Cache xử lý query và header khác với backend.
-- Cache bỏ qua chỉ thị private hoặc no-store ở một lớp.
+- Cache keys omitting headers that alter responses.
+- Personalized responses stored and served to other users.
+- `Host` or forwarded headers affecting content without inclusion in cache keys or proper normalization.
+- Caches interpreting queries and headers differently than backends.
+- Caches ignoring `private` or `no-store` directives at one layer.
 
-Kiểm soát:
+Controls:
 
-- Xác định rõ response nào được phép cache.
-- Không cache response có dữ liệu cá nhân hoặc credential trừ khi có thiết kế riêng.
-- Cấu hình cache key phù hợp với mọi header thực sự ảnh hưởng response.
-- Dùng Vary có chủ đích và tránh tạo quá nhiều biến thể không cần thiết.
-- Chuẩn hóa Host và forwarded metadata trước khi cache.
-- Kiểm thử hành vi cache giữa các user, tenant và ngôn ngữ.
-- Kiểm tra quy tắc purge khi thay đổi nội dung hoặc cấu hình.
+- Explicitly define which responses are cacheable.
+- Do not cache responses containing personal data or credentials unless explicitly designed.
+- Configure cache keys to cover every header genuinely affecting responses.
+- Use `Vary` intentionally and avoid excessive unnecessary variants.
+- Normalize `Host` and forwarded metadata before caching.
+- Test cache behavior across users, tenants, and languages.
+- Verify purge rules when content or configurations change.
 
-Không suy luận cache poisoning chỉ từ việc response có Vary hoặc một header tùy chỉnh. Cần xác minh cache key, response và ngữ cảnh người nhận bằng môi trường được phép.
+Do not infer cache poisoning solely from a response containing `Vary` or a custom header. Verify cache keys, responses, and recipient contexts in an authorized environment.
 
-## 11. Header injection và xử lý ký tự
+## 11. Header injection and character handling
 
-Một số ứng dụng đưa giá trị header vào response header, log, email, URL hoặc nội dung HTML. Nếu giá trị chứa ký tự điều khiển không được xử lý, có thể phát sinh header injection, response splitting hoặc log injection.
+Some applications place header values into response headers, logs, emails, URLs, or HTML content. If values contain unhandled control characters, header injection, response splitting, or log injection can result.
 
-Các điểm rủi ro:
+Risk points:
 
-- Ứng dụng phản chiếu User-Agent, Referer hoặc X-Forwarded-Host vào response.
-- Giá trị header được ghép vào Location hoặc Content-Disposition.
-- Header tùy chỉnh được đưa vào log theo định dạng dòng.
-- Dữ liệu header được chuyển vào lệnh hoặc template mà không kiểm tra.
-- Framework và proxy có cách xử lý CR/LF hoặc control character khác nhau.
+- Applications reflecting `User-Agent`, `Referer`, or `X-Forwarded-Host` into responses.
+- Header values concatenated into `Location` or `Content-Disposition`.
+- Custom headers written into line-formatted logs.
+- Header data passed into commands or templates without checks.
+- Frameworks and proxies differing on CR/LF or control character handling.
 
-Biện pháp:
+Mitigations:
 
-- Dùng API header an toàn của framework thay vì ghép chuỗi thủ công.
-- Từ chối CR, LF và ký tự điều khiển không được phép trong giá trị header.
-- Áp dụng allowlist cho hostname, filename, MIME type và các giá trị được phản chiếu.
-- Mã hóa hoặc cấu trúc hóa dữ liệu khi ghi log.
-- Không đưa toàn bộ header thô vào response hoặc thông báo lỗi.
-- Kiểm tra lỗi validation ở cả gateway và ứng dụng.
+- Use safe framework header APIs rather than manual string concatenation.
+- Reject CR, LF, and disallowed control characters in header values.
+- Apply allowlists for hostnames, filenames, MIME types, and reflected values.
+- Encode or structure data when writing logs.
+- Never place raw headers into responses or error messages.
+- Verify validation errors across both gateway and application.
 
-Không cố gắng làm sạch một giá trị không hợp lệ bằng cách xóa tùy tiện ký tự rồi tiếp tục dùng nó cho quyết định bảo mật. Với dữ liệu có ý nghĩa cấu trúc, nên từ chối giá trị không hợp lệ và ghi nhận sự kiện.
+Do not attempt to sanitize invalid values by stripping characters arbitrarily and continuing to use them for security decisions. For structured values, reject invalid input and log the event.
 
-## 12. Header trùng lặp, thứ tự và chuẩn hóa
+## 12. Duplicate headers, ordering, and normalization
 
-Tên header không phân biệt chữ hoa và chữ thường theo HTTP. Một số header có thể xuất hiện nhiều lần; cách kết hợp phụ thuộc ngữ nghĩa của từng trường. Không thể áp dụng quy tắc nối bằng dấu phẩy cho mọi header.
+Header names are case-insensitive in HTTP. Some headers can appear multiple times; combining rules depend on each field's semantics. Comma-joining cannot be applied safely to every header.
 
-Ví dụ, Cookie, Set-Cookie, Authorization, Content-Length và các trường list-valued có quy tắc khác nhau. Set-Cookie là response header nhưng minh họa rõ vì sao không nên gộp tùy tiện các trường lặp. Đối với request, các parser khác nhau có thể xử lý header trùng lặp theo cách khác nhau.
+For example, `Cookie`, `Set-Cookie`, `Authorization`, `Content-Length`, and list-valued fields follow different rules. `Set-Cookie` is a response header, yet it clearly illustrates why duplicate fields must not be merged arbitrarily. For requests, different parsers can handle duplicate headers differently.
 
-Cần kiểm tra:
+Verify:
 
-- Header nào được phép lặp?
-- Header nào phải xuất hiện tối đa một lần?
-- Thứ tự header có được bảo toàn qua proxy không?
-- Framework có gộp giá trị lặp không?
-- Proxy và backend có cùng quy tắc không?
-- Header name có được chuẩn hóa về dạng nhất quán không?
-- HTTP/2 có từ chối header name viết hoa theo quy tắc giao thức không?
-- Header không hợp lệ có bị từ chối hay tự động sửa?
+- Which headers are permitted to repeat?
+- Which headers must appear at most once?
+- Is header ordering preserved across proxies?
+- Does the framework merge duplicate values?
+- Do proxies and backends share identical rules?
+- Are header names normalized consistently?
+- Does HTTP/2 reject uppercase header names per protocol rules?
+- Are invalid headers rejected or silently repaired?
 
-Thiết kế an toàn nên xác định chính sách rõ ràng cho từng header quan trọng. Với header có tác động bảo mật cao, từ chối trường hợp lặp hoặc mơ hồ nếu chuẩn và ứng dụng không định nghĩa cách xử lý an toàn. Không dựa vào giả định rằng mọi lớp đều chọn cùng một giá trị.
+Secure designs define explicit policies per critical header. For high-security headers, reject duplicates or ambiguity when standards and applications do not define safe handling. Never assume every layer selects the same value.
 
-## 13. Giới hạn kích thước và chống lạm dụng tài nguyên
+## 13. Size limits and resource abuse prevention
 
-Header có thể chứa nhiều trường, giá trị rất dài hoặc nhiều dữ liệu không cần thiết. Nếu không giới hạn, việc phân tích request có thể tiêu tốn bộ nhớ, CPU và thời gian kết nối.
+Headers can carry numerous fields, oversized values, or excessive junk data. Without limits, parsing requests can exhaust memory, CPU, and connection slots.
 
-Các giới hạn cần thống nhất:
+Uniform limits to establish:
 
-- Tổng kích thước header.
-- Kích thước tối đa của một header field.
-- Số lượng header field.
-- Kích thước request line hoặc pseudo-header.
-- Kích thước body.
-- Thời gian nhận header và body.
-- Số kết nối đồng thời và tốc độ request.
-- Số lần redirect hoặc hop proxy được phép.
+- Total header size.
+- Maximum size of a single header field.
+- Number of header fields.
+- Request line or pseudo-header size.
+- Body size.
+- Header and body read timeouts.
+- Concurrent connections and request rates.
+- Permitted redirect or proxy hop counts.
 
-Giới hạn phải tương thích với nhu cầu nghiệp vụ như cookie hợp lệ, token và metadata tracing. Nếu một lớp cho phép kích thước lớn hơn lớp sau, request có thể bị cắt hoặc bị từ chối ở vị trí khó dự đoán. Cấu hình cần được kiểm tra xuyên suốt CDN, load balancer, gateway và ứng dụng.
+Limits must accommodate legitimate business needs such as valid cookies, tokens, and tracing metadata. If one layer allows larger sizes than the next, requests may be truncated or rejected unpredictably. Verify configurations end-to-end across CDN, load balancer, gateway, and application.
 
-Theo dõi các tín hiệu như header quá dài, số trường bất thường, parser error, timeout và tỷ lệ request bị từ chối. Không ghi giá trị thô của header chứa credential hoặc dữ liệu cá nhân.
+Monitor signals such as oversized headers, abnormal field counts, parser errors, timeouts, and rejection rates. Never log raw values of headers containing credentials or personal data.
 
-## 14. HTTP/2, HTTP/3 và chuyển đổi giao thức
+## 14. HTTP/2, HTTP/3, and protocol translation
 
-HTTP/2 và HTTP/3 dùng framing nhị phân và pseudo-header để biểu diễn thông tin request. Các giao thức này có quy tắc riêng về thứ tự pseudo-header, header name, kết nối và chuyển đổi sang HTTP/1.1.
+HTTP/2 and HTTP/3 use binary framing and pseudo-headers to represent request metadata. These protocols enforce specific rules regarding pseudo-header ordering, header names, connections, and translation to HTTP/1.1.
 
-Khi kiến trúc có nhiều giao thức:
+In multi-protocol architectures:
 
-- Xác định giao thức client-to-edge và edge-to-backend.
-- Kiểm tra cách proxy chuyển đổi pseudo-header thành request line và Host.
-- Từ chối pseudo-header không hợp lệ hoặc thứ tự không được phép.
-- Đảm bảo header connection-specific không bị chuyển tiếp sai.
-- Kiểm tra cách xử lý Content-Length và framing sau chuyển đổi.
-- Cập nhật proxy và server theo khuyến nghị của nhà cung cấp.
-- Kiểm thử parser consistency bằng test suite trong môi trường được phép.
+- Identify client-to-edge and edge-to-backend protocols.
+- Verify how proxies translate pseudo-headers into the request line and `Host`.
+- Reject invalid pseudo-headers or disallowed ordering.
+- Ensure connection-specific headers are not improperly forwarded.
+- Check `Content-Length` and framing handling after translation.
+- Keep proxies and servers updated per vendor advisories.
+- Test parser consistency with a test suite in an approved environment.
 
-Một cấu hình hoạt động đúng với HTTP/1.1 chưa chắc có hành vi tương đương khi client dùng HTTP/2 hoặc HTTP/3. Cần kiểm tra từng đường giao thức thực tế và các điểm chuyển đổi.
+A configuration working properly for HTTP/1.1 does not guarantee equivalent behavior when clients use HTTP/2 or HTTP/3. Verify each active protocol path and translation point.
 
-## 15. Logging, quan sát và bảo vệ dữ liệu header
+## 15. Logging, observability, and header data protection
 
-Log header giúp điều tra định tuyến, lỗi và lạm dụng, nhưng log toàn bộ request header có thể làm lộ token, cookie, định danh cá nhân và thông tin nội bộ.
+Logging headers aids troubleshooting routing, errors, and abuse, yet logging all request headers can expose tokens, cookies, personal identifiers, and internal details.
 
-Nên thiết kế logging theo allowlist:
+Design logging via allowlists:
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling |
 |---|---|
-| Host đã chuẩn hóa | Ghi nếu cần cho định tuyến và điều tra |
-| User-Agent | Ghi có giới hạn, xem xét dữ liệu cá nhân và độ dài |
-| X-Request-ID / traceparent | Ghi để liên kết sự kiện, xác thực định dạng |
-| Forwarded metadata | Chỉ ghi giá trị đã xác định nguồn tin cậy và theo chính sách |
-| Authorization | Không ghi giá trị; có thể ghi loại cơ chế xác thực |
-| Cookie | Không ghi giá trị; chỉ ghi trạng thái cần thiết |
-| Referer | Che query hoặc loại bỏ nếu có nguy cơ chứa dữ liệu nhạy cảm |
-| Header tùy chỉnh | Chỉ ghi khi đã phân loại và có lý do |
-| Parser error | Ghi loại lỗi, vị trí xử lý và request ID |
+| Normalized `Host` | Log if needed for routing and investigation |
+| `User-Agent` | Log with bounds, considering personal data and length |
+| `X-Request-ID` / `traceparent` | Log for event correlation; validate format |
+| Forwarded metadata | Log only values verified from trusted sources per policy |
+| `Authorization` | Never log values; optionally log auth scheme type |
+| `Cookie` | Never log values; log only necessary state |
+| `Referer` | Mask query strings or strip if sensitive data may be present |
+| Custom headers | Log only when classified and justified |
+| Parser errors | Log error category, processing layer, and request ID |
 
-Các biện pháp bổ sung:
+Additional measures:
 
-- Dùng redaction tại mọi lớp thu thập log, trace và telemetry.
-- Kiểm soát quyền truy cập và thời gian lưu giữ log.
-- Tránh ghi raw header trong exception hoặc debug mode ở production.
-- Tạo correlation ID ở điểm tin cậy nếu client cung cấp giá trị không đáng tin.
-- Giữ metadata đủ để phân tích sự khác biệt giữa các lớp mà không lưu secret.
-- Cảnh báo khi có header lạ hoặc header nội bộ xuất hiện từ nguồn client.
+- Apply redaction at every log, trace, and telemetry collector.
+- Control log access permissions and retention periods.
+- Avoid dumping raw headers in exceptions or production debug modes.
+- Generate correlation IDs at trusted boundaries when clients supply untrusted values.
+- Retain sufficient metadata to analyze cross-layer discrepancies without storing secrets.
+- Alert when unexpected headers or internal headers arrive from client sources.
 
-## 16. Quy trình rà soát và kiểm thử header
+## 16. Header review and testing workflow
 
-Một cuộc rà soát có chất lượng cần kết hợp cấu hình, mã nguồn, tài liệu và kiểm thử có phạm vi.
+A thorough review combines configuration, source code, documentation, and scoped testing.
 
-### Bước 1: Lập phạm vi
+### Step 1: Define scope
 
-Ghi rõ domain, hostname, môi trường, giao thức, điểm vào, proxy và gateway được phép rà soát. Xác định loại request, tài khoản kiểm thử và giới hạn tốc độ. Không mở rộng sang hệ thống bên thứ ba chỉ vì nó xuất hiện trong header hoặc redirect.
+Specify approved domains, hostnames, environments, protocols, entry points, proxies, and gateways. Define request types, test accounts, and rate limits. Do not expand into third-party systems merely because they appear in headers or redirects.
 
-### Bước 2: Thu thập baseline
+### Step 2: Gather baseline
 
-Ghi lại request header được hỗ trợ theo tài liệu và cấu hình. Lấy mẫu từ log đã che dữ liệu hoặc request kiểm thử được phê duyệt. Phân loại header do client gửi và header do proxy tạo.
+Document supported request headers from documentation and configs. Collect samples from masked logs or approved test requests. Classify client-supplied headers versus proxy-generated headers.
 
-### Bước 3: Lần theo consumer
+### Step 3: Trace consumers
 
-Tìm nơi ứng dụng đọc Host, Forwarded, Authorization, Cookie, Origin, Content-Type và header tùy chỉnh. Xác định header nào ảnh hưởng định tuyến, tenant, xác thực, phân quyền, cache hoặc tạo response.
+Locate where the application reads `Host`, `Forwarded`, `Authorization`, `Cookie`, `Origin`, `Content-Type`, and custom headers. Determine which headers drive routing, tenant selection, authentication, authorization, caching, or response generation.
 
-### Bước 4: Đối chiếu các lớp
+### Step 4: Reconcile across layers
 
-So sánh cách CDN, WAF, reverse proxy, gateway và backend xử lý:
+Compare how CDN, WAF, reverse proxy, gateway, and backend handle:
 
-- Header thiếu hoặc không hợp lệ.
-- Header lặp.
-- Giá trị có chữ hoa/thường khác nhau.
-- Host hoặc forwarded metadata không nằm trong allowlist.
-- Request chuyển giữa HTTP/2, HTTP/3 và HTTP/1.1.
-- Header có kích thước vượt giới hạn.
-- Content-Length và Transfer-Encoding theo quy tắc framing.
+- Missing or invalid headers.
+- Duplicate headers.
+- Case variations in values.
+- `Host` or forwarded metadata outside allowlists.
+- Requests translated across HTTP/2, HTTP/3, and HTTP/1.1.
+- Headers exceeding size limits.
+- `Content-Length` and `Transfer-Encoding` per framing rules.
 
-### Bước 5: Kiểm thử an toàn
+### Step 5: Safe testing
 
-Trong môi trường được phép, dùng request vô hại để xác nhận chính sách: host hợp lệ được chấp nhận, host không hợp lệ bị từ chối, client không thể tự đặt trusted proxy metadata, credential không bị ghi log và header quá giới hạn được xử lý nhất quán.
+In approved environments, use benign requests to verify policy: valid hosts accepted, invalid hosts rejected, clients unable to spoof trusted proxy metadata, credentials absent from logs, and oversized headers handled consistently.
 
-Không thử làm mất đồng bộ request, vượt xác thực, truy cập tenant khác hoặc gây tải trên production nếu chưa có phê duyệt cụ thể. Với parser differential hoặc request smuggling, ưu tiên test harness và staging có cấu hình gần production.
+Do not attempt request desynchronization, auth bypass, cross-tenant access, or load generation on production without explicit approval. For parser differentials or request smuggling, prioritize test harnesses and staging configured close to production.
 
-### Bước 6: Ghi nhận và khắc phục
+### Step 6: Document and remediate
 
-Mỗi phát hiện cần có header liên quan, thành phần xử lý, nguồn dữ liệu, bằng chứng, tác động, owner và khuyến nghị. Phân biệt lỗi cấu hình, hành vi khác nhau giữa parser và vấn đề ứng dụng sử dụng header sai mục đích.
+Each finding must record affected headers, handling components, data sources, evidence, impact, owner, and recommendations. Distinguish misconfigurations, parser discrepancies, and application misuse of headers.
 
-## 17. Ví dụ: bảo vệ trusted proxy header
+## 17. Example: protecting trusted proxy headers
 
-Giả sử một ứng dụng đặt sau CDN và reverse proxy. Ứng dụng cần địa chỉ client để áp dụng rate limit và cần scheme gốc để tạo redirect HTTPS. Client có thể gửi X-Forwarded-For và X-Forwarded-Proto tùy ý nếu edge không xử lý.
+Suppose an application sits behind a CDN and reverse proxy. The application needs the client IP for rate limiting and the original scheme to build HTTPS redirects. Clients could send arbitrary `X-Forwarded-For` and `X-Forwarded-Proto` values if the edge does not handle them.
 
-Thiết kế an toàn:
+Safe design:
 
 ~~~mermaid
 flowchart TD
@@ -448,77 +448,76 @@ flowchart TD
     A --> L
 ~~~
 
-Các bước triển khai:
+Implementation steps:
 
-1. Edge chỉ nhận hostname hợp lệ và loại bỏ forwarded header do client tự cung cấp.
-2. Edge ghi nhận thông tin kết nối theo cấu hình và chuyển tiếp cho proxy tiếp theo.
-3. Reverse proxy chỉ tin nguồn kết nối nằm trong topology đã cấu hình.
-4. Gateway kiểm tra nguồn proxy, chuẩn hóa metadata và từ chối request có giá trị mơ hồ.
-5. Ứng dụng chỉ sử dụng trusted metadata từ gateway cho mục đích đã định nghĩa.
-6. Rate limit không dùng IP header do client gửi trực tiếp.
-7. URL bảo mật dùng canonical public base URL đã cấu hình, không lấy từ Host hoặc X-Forwarded-Host tùy ý.
-8. Log chỉ giữ metadata cần thiết và không ghi Authorization hoặc Cookie.
+1. The edge accepts only valid hostnames and strips client-supplied forwarding headers.
+2. The edge records connection metadata per config and forwards to the next proxy.
+3. The reverse proxy trusts connections only from configured topology sources.
+4. The gateway validates proxy source, normalizes metadata, and rejects ambiguous requests.
+5. The application uses trusted metadata from the gateway solely for defined purposes.
+6. Rate limiting never uses IP headers supplied directly by clients.
+7. Security-sensitive URLs use configured canonical public base URLs rather than arbitrary `Host` or `X-Forwarded-Host`.
+8. Logs retain only necessary metadata and never store `Authorization` or `Cookie`.
 
-Nếu một proxy mới được thêm vào, danh sách trusted hop và cách chọn client address phải được rà soát lại. Không mở rộng dải tin cậy theo kiểu cho phép mọi địa chỉ nội bộ.
+If a new proxy is introduced, review the trusted-hop list and client IP extraction logic. Never widen trust ranges to allow all internal addresses blindly.
 
-## 18. Checklist rà soát HTTP request header
+## 18. HTTP request header review checklist
 
-- [ ] Đã lập danh sách header tại CDN, WAF, proxy, gateway và ứng dụng.
-- [ ] Đã xác định nguồn, consumer và mục đích của từng header nhạy cảm.
-- [ ] Host và :authority được kiểm tra theo danh sách hostname hợp lệ.
-- [ ] Ứng dụng không dùng Host tùy ý để tạo URL bảo mật.
-- [ ] Forwarded và X-Forwarded-* chỉ được tin từ proxy đã xác định.
-- [ ] Edge loại bỏ hoặc ghi đè forwarded header do client tự gửi.
-- [ ] Authorization và Cookie không xuất hiện trong log hoặc trace.
-- [ ] Session cookie có thuộc tính và phạm vi phù hợp.
-- [ ] Origin và Fetch Metadata chỉ là tín hiệu bổ sung, không thay thế xác thực.
-- [ ] CORS không cho phép origin tùy ý cùng credential.
-- [ ] Content-Length và Transfer-Encoding được phân tích nhất quán.
-- [ ] Header trùng lặp hoặc mơ hồ được xử lý theo chính sách rõ ràng.
-- [ ] Header tùy chỉnh không thể cấp quyền hoặc chọn tenant chỉ dựa vào client input.
-- [ ] Giá trị header phản chiếu vào response được xác thực và mã hóa phù hợp.
-- [ ] Cache key bao gồm các header thực sự ảnh hưởng response.
-- [ ] Kích thước, số lượng header và timeout được giới hạn xuyên suốt các lớp.
-- [ ] HTTP/2 và HTTP/3 được kiểm tra tại điểm chuyển đổi giao thức.
-- [ ] Log có allowlist, redaction, owner và thời gian lưu giữ.
-- [ ] Kiểm thử có phạm vi, giới hạn và môi trường được phê duyệt.
-- [ ] Có quy trình cập nhật khi thay proxy, gateway, framework hoặc auth flow.
+- [ ] Headers are inventoried across CDN, WAF, proxy, gateway, and application.
+- [ ] Source, consumer, and purpose are identified for every sensitive header.
+- [ ] `Host` and `:authority` are validated against valid hostname lists.
+- [ ] The application does not use arbitrary `Host` values to construct security-sensitive URLs.
+- [ ] `Forwarded` and `X-Forwarded-*` are trusted only from designated proxies.
+- [ ] The edge strips or overwrites client-supplied forwarding headers.
+- [ ] `Authorization` and `Cookie` do not appear in logs or traces.
+- [ ] Session cookies have appropriate attributes and scope.
+- [ ] `Origin` and Fetch Metadata act only as supplementary signals, not authentication replacements.
+- [ ] CORS does not allow arbitrary origins with credentials.
+- [ ] `Content-Length` and `Transfer-Encoding` are parsed consistently.
+- [ ] Duplicate or ambiguous headers are handled under explicit policies.
+- [ ] Custom headers cannot grant roles or select tenants solely from client input.
+- [ ] Header values reflected into responses are validated and properly encoded.
+- [ ] Cache keys include headers that genuinely affect responses.
+- [ ] Header sizes, counts, and timeouts are bounded across all layers.
+- [ ] HTTP/2 and HTTP/3 are tested at protocol translation points.
+- [ ] Logs have allowlists, redaction, owners, and retention limits.
+- [ ] Testing stays within approved scope, limits, and environments.
+- [ ] An update process exists when changing proxies, gateways, frameworks, or auth flows.
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-**Tin mọi X-Forwarded-For.** Client có thể tự gửi header này. Chỉ dùng metadata được tạo hoặc xác thực bởi proxy trong chuỗi tin cậy.
+**Trusting all X-Forwarded-For values.** Clients can supply this header themselves. Use only metadata generated or verified by proxies in the trusted chain.
 
-**Dùng Host để tạo liên kết nhạy cảm.** Host có thể do client kiểm soát. Dùng canonical base URL đã cấu hình và allowlist hostname.
+**Using Host to build sensitive links.** `Host` can be controlled by clients. Use configured canonical base URLs and hostname allowlists.
 
-**Coi CORS là cơ chế xác thực.** CORS chủ yếu điều khiển việc trình duyệt đọc response. API vẫn cần xác thực, phân quyền và bảo vệ CSRF phù hợp.
+**Treating CORS as authentication.** CORS primarily governs browser response reading. APIs still require authentication, authorization, and appropriate CSRF defenses.
 
-**Gộp mọi header lặp bằng dấu phẩy.** Ngữ nghĩa từng header khác nhau. Định nghĩa chính sách riêng và từ chối trường hợp mơ hồ ở header nhạy cảm.
+**Joining all duplicate headers with commas.** Semantics vary per header. Define per-header policies and reject ambiguity on sensitive headers.
 
-**Chỉ kiểm tra tại edge.** Backend có thể được gọi qua đường nội bộ hoặc một proxy khác. Mỗi lớp cần kiểm tra nguồn tin cậy và chính sách xử lý.
+**Validating only at the edge.** Backends may be reachable internally or through another proxy. Each layer must verify trust sources and processing policies.
 
-**Ghi toàn bộ request header vào log.** Authorization và Cookie có thể làm lộ credential. Dùng allowlist và redaction ở mọi điểm thu thập.
+**Logging all request headers.** `Authorization` and `Cookie` can expose credentials. Use allowlists and redaction at every collection point.
 
-**Bỏ qua HTTP/2 và HTTP/3.** Chuyển đổi giao thức có thể làm thay đổi framing và cách biểu diễn header. Kiểm tra từng đường giao thức.
+**Ignoring HTTP/2 and HTTP/3.** Protocol translation can alter framing and header representation. Test every protocol path.
 
-**Dùng header tùy chỉnh như bằng chứng quyền.** X-Tenant-ID hoặc X-Role do client gửi không chứng minh người dùng có quyền. Suy ra quyền từ identity và policy đã xác minh.
+**Using custom headers as proof of privilege.** Client-supplied `X-Tenant-ID` or `X-Role` does not prove permission. Derive permissions from verified identity and policy.
 
-**Cho phép header quá lớn hoặc không giới hạn số trường.** Điều này làm tăng rủi ro tiêu thụ tài nguyên. Áp dụng giới hạn nhất quán và theo dõi parser error.
+**Allowing oversized headers or unlimited field counts.** This increases resource exhaustion risk. Enforce consistent limits and monitor parser errors.
 
-**Không kiểm tra cache theo ngữ cảnh người dùng.** Cache key thiếu header có thể làm lộ response giữa user hoặc tenant. Kiểm thử cache theo các ngữ cảnh khác nhau.
+**Skipping user-context cache tests.** Cache keys missing headers can leak responses across users or tenants. Test caching across differing contexts.
 
-## 20. Đầu ra cần có
+## 20. Required outputs
 
-Một lần rà soát request header nên tạo ra:
+A request header review should produce:
 
-1. **Sổ đăng ký header:** tên, nguồn, consumer, mục đích, mức tin cậy và quy tắc xử lý.
-2. **Sơ đồ luồng header:** cách header đi qua CDN, WAF, proxy, gateway và ứng dụng.
-3. **Ma trận tin cậy:** proxy nào được tin, header nào được tạo lại và cách xác minh nguồn.
-4. **Ma trận sử dụng bảo mật:** header ảnh hưởng tới định tuyến, xác thực, phân quyền, cache hoặc logging ra sao.
-5. **Kết quả kiểm tra parser:** xử lý header thiếu, lặp, sai cú pháp, quá lớn và chuyển đổi giao thức.
-6. **Đánh giá cache và dữ liệu:** header nào ảnh hưởng response, cache key và dữ liệu có thể bị ghi log.
-7. **Danh sách phát hiện:** bằng chứng, tác động, mức ưu tiên, owner và khuyến nghị.
-8. **Phạm vi kiểm thử:** hostname, môi trường, giao thức, giới hạn và hành động được phép.
-9. **Kế hoạch theo dõi:** thay đổi cấu hình, phiên bản proxy, framework và chính sách header.
+1. **Header registry:** name, source, consumers, purpose, trust level, and handling rules.
+2. **Header flow diagram:** how headers traverse CDN, WAF, proxy, gateway, and application.
+3. **Trust matrix:** which proxies are trusted, which headers are regenerated, and how sources are verified.
+4. **Security-usage matrix:** how headers affect routing, authentication, authorization, caching, or logging.
+5. **Parser test results:** handling of missing, duplicate, malformed, oversized headers, and protocol translation.
+6. **Cache and data assessment:** which headers influence responses, cache keys, and potentially logged data.
+7. **Findings list:** evidence, impact, priority, owner, and recommendations.
+8. **Test scope:** hostnames, environments, protocols, limits, and permitted actions.
+9. **Tracking plan:** configuration changes, proxy versions, frameworks, and header policies.
 
-Khi các đầu ra được duy trì, nhóm có thể biết header nào do client kiểm soát, header nào được tạo bởi hạ tầng tin cậy và thành phần nào đang dùng chúng cho quyết định bảo mật. Đây là cơ sở để giảm rủi ro giả mạo metadata, sai khác parser, lộ credential, cache sai ngữ cảnh và định tuyến không mong muốn trong bề mặt tấn công web.
-
+When these outputs are maintained, teams know which headers are client-controlled, which are produced by trusted infrastructure, and which components use them for security decisions. This forms the foundation for reducing metadata spoofing, parser discrepancies, credential exposure, contextless caching, and unintended routing in the web attack surface.

@@ -1,132 +1,132 @@
-# Tuning alert: Tinh chỉnh cảnh báo để phát hiện chính xác và có thể kiểm chứng
+# Alert Tuning: Refining Alerts for Accurate and Verifiable Detection
 
-Trong một hệ thống giám sát an ninh, bộ quy tắc có thể tạo hàng nghìn cảnh báo mỗi ngày nhưng chỉ một phần nhỏ cần hành động. Cảnh báo lặp lại, bối cảnh không đầy đủ và ngưỡng đặt không phù hợp dễ khiến đội giám sát quá tải. Ngược lại, việc giảm số lượng cảnh báo bằng cách loại trừ quá rộng có thể che mất hành vi tấn công thực sự. **Tuning alert** là quá trình điều chỉnh có kiểm soát logic phát hiện, dữ liệu đầu vào, cách gom nhóm, độ ưu tiên và cách chuyển giao cảnh báo để giữ được khả năng phát hiện nguy cơ quan trọng trong khi giảm nhiễu vận hành.
+In a security monitoring system, a rule set can generate thousands of alerts daily, yet only a small fraction require action. Repeated alerts, incomplete context, and poorly chosen thresholds easily overwhelm monitoring teams. Conversely, cutting alert volume through overly broad exclusions can hide genuine attack activity. **Alert tuning** is the controlled process of adjusting detection logic, input data, grouping, prioritization, and alert routing to preserve detection of critical threats while reducing operational noise.
 
-Trong chương **Detection engineering** thuộc module **SECURITY_SECURITY_ASSURANCE**, tuning alert phải được nhìn từ góc độ **security assurance**: một thay đổi chỉ được xem là có hiệu quả khi có tiêu chí và bằng chứng chứng minh rằng chất lượng phát hiện hoặc khả năng phản ứng được cải thiện, các tình huống tấn công cần phát hiện vẫn được bao phủ và rủi ro bỏ sót được nhận diện. Chỉ số "số alert giảm" tự nó không chứng minh hệ thống an toàn hơn.
+In the **Detection engineering** chapter of the **SECURITY_SECURITY_ASSURANCE** module, alert tuning must be viewed through a **security assurance** lens: a change is considered effective only with criteria and evidence proving that detection quality or response capability improved, target attack scenarios remain covered, and miss risks are identified. The metric "fewer alerts" does not by itself prove the system is safer.
 
-Sau bài học, người học có thể phân tích nguyên nhân cảnh báo nhiễu, lựa chọn chiến lược tuning phù hợp, kiểm thử tập tình huống đáng tin cậy, áp dụng thay đổi có version và rollback, đồng thời lưu lại bằng chứng để đánh giá hiệu quả kiểm soát phát hiện theo thời gian.
+After this lesson, learners can analyze root causes of noisy alerts, select appropriate tuning strategies, test reliable scenario suites, apply changes with versioning and rollbacks, and preserve evidence to assess detection control effectiveness over time.
 
-## 1. Alert tuning là gì và có ranh giới nào?
+## 1. What Is Alert Tuning and What Are Its Boundaries?
 
-**Detection** là logic phát hiện một mẫu hành vi đáng quan tâm từ telemetry. **Alert** là thông báo hoặc đối tượng công việc được sinh ra khi điều kiện phát hiện được thỏa mãn. Một quy tắc có thể sinh nhiều alert, hoặc nhiều sự kiện/quy tắc có thể được gom vào một alert hay một incident tùy cấu hình nền tảng.
+**Detection** is logic that identifies a behavioral pattern of interest from telemetry. An **alert** is a notification or work item generated when detection conditions are satisfied. A single rule can produce multiple alerts, or multiple events/rules can be grouped into one alert or incident depending on platform configuration.
 
-Cần phân biệt bốn hành động thường được gọi chung là "giảm nhiễu":
+Distinguish four actions often lumped together as "noise reduction":
 
-| Hành động | Thay đổi điều gì? | Ví dụ | Rủi ro cần kiểm soát |
+| Action | What Changes? | Example | Risk to Control |
 |---|---|---|---|
-| **Detection tuning** | Điều kiện chọn sự kiện, ngưỡng, bối cảnh, tương quan hoặc tập đối tượng giám sát. | Chỉ cảnh báo đăng nhập bất thường khi có tín hiệu rủi ro phù hợp. | Thay đổi có thể tạo false negative hoặc bỏ lọt biến thể tấn công. |
-| **Deduplication/grouping** | Số thông báo/case sinh ra từ những event có chung ngữ cảnh. | Gom 30 lần thất bại đăng nhập cùng chiến dịch thành một case. | Gom quá rộng làm mất danh tính tài khoản hoặc tách biệt nhiều cuộc tấn công. |
-| **Suppression/throttling** | Tần suất gửi lại alert sau khi đã phát hiện. | Trong một cửa sổ ngắn, cập nhật case đang mở thay vì gửi 100 thông báo giống nhau. | Không được che tín hiệu mới, severity tăng hoặc actor khác. |
-| **Severity/routing tuning** | Ưu tiên và người tiếp nhận; đôi khi không đổi logic phát hiện. | Cảnh báo thay đổi IAM trên production chuyển đến nhóm trực ca cloud. | Hạ severity sai có thể khiến sự cố không được xử lý đúng thời hạn. |
+| **Detection tuning** | Event selection predicates, thresholds, context, correlation, or monitored targets. | Alert on unusual logins only when aligned with risk signals. | Changes may introduce false negatives or miss attack variants. |
+| **Deduplication/grouping** | Number of notifications/cases generated from events sharing context. | Group 30 failed logins from the same campaign into one case. | Overly broad grouping obscures account identities or merges distinct attacks. |
+| **Suppression/throttling** | Frequency of re-sending alerts after initial detection. | Within a short window, update the open case instead of sending 100 identical notifications. | Must not hide new signals, rising severity, or new actors. |
+| **Severity/routing tuning** | Priority and assignee; sometimes without altering detection logic. | Route production IAM change alerts to the cloud on-call rotation. | Wrongly downgrading severity can delay incident handling past deadlines. |
 
-Tuning có thể tác động đến từng lớp trong chuỗi sau:
+Tuning can affect any layer along this chain:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu / telemetry"] --> B["Parser và chuẩn hóa"]
-    B --> C["Logic detection"]
-    C --> D["Tương quan, enrichment"]
+    A["Data sources / telemetry"] --> B["Parsers and normalization"]
+    B --> C["Detection logic"]
+    C --> D["Correlation, enrichment"]
     D --> E["Grouping / suppression"]
-    E --> F["Severity và routing"]
-    F --> G["Triage / điều tra / phản ứng"]
-    G --> H["Feedback và bằng chứng"]
+    E --> F["Severity and routing"]
+    F --> G["Triage / investigation / response"]
+    G --> H["Feedback and evidence"]
     H --> C
     H --> D
     H --> E
 ~~~
 
-Nếu log không được thu thập, parser làm mất trường quan trọng hoặc dữ liệu đến trễ, vấn đề có thể nằm ở **pipeline** chứ không phải ngưỡng của rule. Việc điều chỉnh rule để "không còn báo lỗi" trong trường hợp này có thể làm hệ thống mất khả năng phát hiện mà không ai nhận ra.
+If logs are not collected, parsers drop critical fields, or data arrives late, the issue may lie in the **pipeline** rather than rule thresholds. Adjusting a rule to "stop firing errors" in such cases can silently blind the system without anyone noticing.
 
-### Đầu ra mong đợi của hoạt động tuning
+### Expected Outputs of Tuning Activities
 
-Một kết quả tuning có thể được đánh giá phải chỉ rõ: quy tắc và phiên bản nào đã thay đổi; vấn đề nào cần giải quyết; nguồn dữ liệu và phạm vi được dùng; mẫu hành vi phải tiếp tục phát hiện; những tín hiệu hợp lệ cần được giảm nhiễu; kết quả kiểm thử trước/sau; người phê duyệt; kế hoạch giám sát sau triển khai; và cách hoàn nguyên nếu phát sinh tác động không mong muốn.
+An auditable tuning outcome must specify: which rule and version changed; which problem was addressed; data sources and scope used; behavioral patterns that must keep alerting; legitimate signals to quiet; before/after test results; approver; post-deployment monitoring plan; and rollback procedure if unintended impact occurs.
 
-## 2. Alert fatigue và cái giá của false negative
+## 2. Alert Fatigue and the Cost of False Negatives
 
-Khi quá nhiều cảnh báo kém chất lượng được gửi đến analyst, đội vận hành có thể trì hoãn triage, lặp thao tác điều tra, bỏ sót cảnh báo quan trọng hoặc hình thành thói quen đóng alert mà không kiểm tra. Nhưng giới hạn số cảnh báo bằng cách xóa các dấu hiệu nguy hiểm lại tạo **detection gap**.
+When too many low-quality alerts reach analysts, operations teams may delay triage, repeat investigative steps, miss critical alerts, or develop a habit of closing alerts without inspection. Yet capping alert volume by stripping out dangerous signs creates a **detection gap**.
 
-| Khái niệm | Ý nghĩa thực hành |
+| Concept | Practical Meaning |
 |---|---|
-| **True positive (TP)** | Quy tắc phát hiện đúng một tình huống mà tiêu chí đánh giá xác định là đáng phát hiện. |
-| **False positive (FP)** | Quy tắc cảnh báo trong tình huống thực tế không thuộc hành vi cần phát hiện theo định nghĩa đã duyệt. |
-| **False negative (FN)** | Một tình huống lẽ ra phải được phát hiện nhưng quy tắc không sinh tín hiệu mong đợi. |
-| **True negative (TN)** | Một tình huống không cần phát hiện và quy tắc không cảnh báo. |
-| **Benign positive** | Hoạt động hợp lệ có biểu hiện giống hành vi đáng ngờ; cần bối cảnh trước khi gọi là nhiễu. |
-| **Unknown / unverified** | Chưa có dữ liệu hoặc bằng chứng đủ để phân loại; không tự xem là FP. |
+| **True positive (TP)** | Rule accurately detects a situation defined by evaluation criteria as warranting detection. |
+| **False positive (FP)** | Rule alerts on a situation that does not actually belong to target behaviors per approved definition. |
+| **False negative (FN)** | A situation that should have been detected yet failed to produce the expected rule signal. |
+| **True negative (TN)** | A situation not requiring detection where the rule stays silent. |
+| **Benign positive** | Legitimate activity exhibiting suspicious-looking signs; needs context before being labeled noise. |
+| **Unknown / unverified** | Insufficient data or evidence to classify; do not automatically label FP. |
 
-Nhãn *TP/FP* phụ thuộc **mục tiêu cụ thể của rule**. Ví dụ, phát hiện "sử dụng quyền quản trị ngoài giờ" có thể đúng về mặt điều kiện kỹ thuật, nhưng hoạt động đó là bảo trì đã phê duyệt. Nếu rule được thiết kế để phát hiện **mọi** sử dụng quyền ngoài giờ, đó có thể là alert đúng cần rà soát với bối cảnh hợp lệ; nếu mục tiêu là hành vi **không được phép**, quy tắc cần bổ sung điều kiện xác định lịch bảo trì. Tài liệu rule phải nêu rõ ý nghĩa của nhãn.
+*TP/FP* labels depend on the **specific objective of the rule**. For example, detecting "after-hours admin privilege use" may be technically accurate even if the activity was approved maintenance. If the rule targets **all** after-hours privilege use, it is an accurate alert needing review with legitimate context; if the target is **unauthorized** activity, the rule needs conditions checking maintenance schedules. Rule documentation must state label semantics clearly.
 
-Đặc biệt, **không có alert không chứng minh không có tấn công**. FN khó quan sát trực tiếp, vì chúng không xuất hiện trong hàng đợi alert. Cần xây dựng tình huống thử, so sánh với sự cố được xác nhận, điều tra threat hunting hoặc phân tích dữ liệu gốc để ước lượng khoảng trống phát hiện.
+Crucially, **zero alerts do not prove zero attacks**. FNs are hard to observe directly because they never enter the alert queue. Build test scenarios, compare against confirmed incidents, run threat-hunting investigations, or analyze raw source data to estimate detection gaps.
 
-### Bài toán xác suất gốc (base rate)
+### The Base-Rate Problem
 
-Một hành vi hiếm có thể làm rule xuất hiện rất nhiều false positive dù các điều kiện kỹ thuật tương đối tốt. Giả sử trong một tập kiểm thử giả định có 10 hành vi cần phát hiện và 990 hành vi hợp lệ. Rule phát hiện đúng 9/10 hành vi nguy hiểm nhưng đánh dấu nhầm 5% sự kiện hợp lệ (xấp xỉ 50 trường hợp). Khi đó có khoảng 9 TP và 50 FP: phần lớn cảnh báo vẫn không phải tình huống cần phản ứng.
+Rare behaviors can make a rule appear flooded with false positives despite relatively sound technical conditions. Suppose a hypothetical test set has 10 target behaviors and 990 legitimate behaviors. The rule catches 9/10 dangerous behaviors yet misflags 5% of legitimate events (roughly 50 cases). That yields 9 TP and 50 FP: most alerts still do not require incident response.
 
-Bài học là cần **enrichment, bối cảnh, grouping và ưu tiên theo rủi ro**, đồng thời đánh giá mức độ bao phủ các hành vi nguy hiểm; không thể chỉ nhìn tỷ lệ phát hiện trên các ví dụ tấn công rồi dự đoán lượng công việc của SOC.
+The lesson is to apply **enrichment, context, grouping, and risk-based prioritization**, while evaluating coverage of dangerous behaviors; you cannot predict SOC workload from detection rates on attack samples alone.
 
-## 3. Bắt đầu bằng định nghĩa mục tiêu và phạm vi của rule
+## 3. Start by Defining Rule Objective and Scope
 
-Mỗi detection cần một **detection specification** đủ rõ:
+Every detection needs a clear **detection specification**:
 
-- **Mục tiêu:** loại hành vi/tình huống nào cần nhận biết; liên hệ với threat model, kỹ thuật tấn công hoặc mục tiêu kiểm soát bảo mật nào?
-- **Đối tượng:** môi trường production/development, ứng dụng, tenant, account, nhóm người dùng, tài sản và loại dữ liệu nào?
-- **Telemetry:** nguồn nào, event type nào, trường bắt buộc, tần suất cập nhật, độ trễ và các giới hạn?
-- **Điều kiện kích hoạt:** predicate, grouping key, khoảng thời gian, ngưỡng và thứ tự sự kiện.
-- **Giải thích hợp lệ:** kịch bản nghiệp vụ nào có thể tạo hành vi tương tự, cách xác nhận và điểm khác biệt?
-- **Đầu ra:** severity, entity, evidence cần đính kèm, owner, playbook và SLA phản ứng.
-- **Tiêu chí kiểm chứng:** positive/negative test cases và mức bảo đảm tối thiểu không thể đánh đổi.
+- **Objective:** which behavior/situation must be recognized; how does it connect to threat models, attack techniques, or security control objectives?
+- **Subjects:** production/development environments, apps, tenants, accounts, user groups, assets, and data classes?
+- **Telemetry:** which sources, event types, required fields, refresh frequency, latency, and limits?
+- **Trigger conditions:** predicates, grouping keys, time windows, thresholds, and event ordering.
+- **Legitimate explanations:** which business scenarios produce similar behavior, how to confirm them, and how they differ?
+- **Output:** severity, entities, attached evidence, owner, playbook, and response SLA.
+- **Verification criteria:** positive/negative test cases and non-negotiable minimum assurance levels.
 
-Một ví dụ: "Phát hiện chiến dịch thử mật khẩu đối với nhiều tài khoản trên dịch vụ đăng nhập của tổ chức" khác với "cảnh báo mọi đăng nhập thất bại". Nếu mục tiêu là password spraying, dữ liệu về **số tài khoản đích khác nhau**, nguồn, khoảng thời gian và kết quả xác thực sẽ hữu ích hơn chỉ đếm tổng số lỗi từ một người dùng.
+For example: "Detect password-spraying campaigns targeting multiple accounts on the corporate login service" differs from "alert on every failed login." If the goal is password spraying, data on **distinct target accounts**, sources, time windows, and authentication outcomes matters more than counting total errors from one user.
 
-Đồng thời phải xét các biến thể: một kẻ tấn công có thể phân tán hoạt động qua nhiều IP, thực hiện rất chậm hoặc giả dạng thiết bị đáng tin. Rule đếm theo IP là một nguồn tín hiệu, không thể bao phủ mọi hình thức tấn công. Ghi giới hạn đó vào detection specification.
+You must also examine variants: an attacker may distribute attempts across many IPs, run very slowly, or spoof trusted devices. An IP-based counting rule is one signal source, unable to cover every attack form. Record those limits in the detection specification.
 
-### Nguồn phát sinh "nhiễu" có thể ở các lớp khác nhau
+### "Noise" Can Originate at Different Layers
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| Alert tăng sau khi đổi parser | Trường event action hoặc outcome bị mapping sai. | So sánh schema gốc/chuẩn, phiên bản parser, tỷ lệ parse lỗi. |
-| Một đợt tấn công tạo hàng trăm alert giống nhau | Rule chạy theo từng event, thiếu grouping. | Gom theo incident/entity với cửa sổ phù hợp, giữ sự kiện gốc. |
-| IP của proxy tạo nhiều lỗi xác thực hợp lệ | Nhiều người dùng chia sẻ địa chỉ nguồn. | Bổ sung account/device/session, kiểm tra topology và bối cảnh. |
-| Cảnh báo trong lịch backup | Agent/service account thao tác như lịch tự động. | Xác định workload, change window, danh tính và các điều kiện hợp lệ. |
-| Cảnh báo thay đổi quyền quá rộng | Rule không phân biệt quyền nhạy cảm và thay đổi thường ngày. | Ưu tiên role đặc quyền, scope, actor và tài sản rủi ro cao. |
-| Không còn alert sau thay đổi pipeline | Connector mất quyền, log bị tắt hoặc rule không còn nhận event. | Kiểm tra health và synthetic detection, không mặc định đã cải thiện. |
+| Alerts spike after parser change | Event action or outcome field mapped wrongly. | Compare raw/normalized schemas, parser version, parse-error rate. |
+| One attack creates hundreds of identical alerts | Rule fires per event, lacking grouping. | Group by incident/entity over suitable window, retaining source events. |
+| Proxy IP triggers many legitimate auth failures | Many users share one egress address. | Add account/device/session fields; verify topology and context. |
+| Alerts during backup schedules | Agents/service accounts run on automated schedules. | Identify workload, change window, identity, and valid conditions. |
+| Overly broad privilege-change alerts | Rule fails to distinguish sensitive roles from routine changes. | Prioritize privileged roles, scope, actors, and high-risk assets. |
+| Zero alerts after pipeline change | Connector lost permissions, logs disabled, or rule stopped receiving events. | Check health and synthetic detections; do not assume improvement. |
 
-## 4. Đo chất lượng hiện tại trước khi sửa
+## 4. Measure Current Quality Before Editing
 
-Tuning cần một **baseline đo lường** trước thay đổi. Nên thu thập theo khoảng thời gian đủ đại diện cho chu kỳ nghiệp vụ: giờ cao điểm/thấp điểm, ngày làm việc/cuối tuần, lịch bảo trì, mùa vụ và các giai đoạn phát sinh biến động.
+Tuning requires a **measurement baseline** prior to changes. Collect over a window representative of business cycles: peak/off-peak hours, weekdays/weekends, maintenance schedules, seasonal peaks, and volatile periods.
 
-### Tập dữ liệu và dữ liệu gắn nhãn
+### Datasets and Labeled Data
 
-Nguồn thông tin gồm lịch sử alert, case/ticket điều tra, sự cố đã xác nhận, các kịch bản red/purple team được phép, kết quả threat hunting và log nguồn. Chọn mẫu có đại diện cho môi trường/rủi ro; không chỉ lấy những alert đã được analyst mở vì mẫu đó có thiên lệch.
+Sources include alert history, investigation cases/tickets, confirmed incidents, authorized red/purple-team scenarios, threat-hunting findings, and raw logs. Sample representatively across environments and risks; avoid sampling only alerts analysts happened to open, which introduces bias.
 
-Các trường hữu ích cho một bản ghi review:
+Useful fields for a review record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Rule ID/version, detection logic | Xác định chính xác logic tạo kết quả. |
-| Event IDs và source fields | Cho phép tái hiện và kiểm tra đúng dữ liệu đầu vào. |
-| Alert/case ID, timestamp, grouping key | Phân biệt số sự kiện, số alert và số incident. |
-| Tài sản, tài khoản, môi trường, criticality | Bối cảnh rủi ro và độ ưu tiên. |
-| Triage outcome, cách xác minh, người gắn nhãn | Phân biệt TP, FP, chưa rõ và nguồn nhãn. |
-| Severity, routing, thời gian phản ứng | Xem xét cả chất lượng phát hiện và tải vận hành. |
-| Parser/ingest status | Đánh giá liệu dữ liệu đầu vào có đủ để kết luận. |
-| Ngoại lệ, change/ticket ID | Truy vết sự kiện hợp lệ và các thay đổi có tác động. |
+| Rule ID/version, detection logic | Identifies the exact logic producing the outcome. |
+| Event IDs and source fields | Enables reproduction and verification of input data. |
+| Alert/case ID, timestamp, grouping key | Distinguishes event count, alert count, and incident count. |
+| Asset, account, environment, criticality | Risk context and priority level. |
+| Triage outcome, verification method, labeler | Separates TP, FP, unknown, and label provenance. |
+| Severity, routing, response time | Captures both detection quality and operational load. |
+| Parser/ingest status | Evaluates whether input data sufficed to conclude. |
+| Exceptions, change/ticket ID | Traces legitimate events and impactful changes. |
 
-Nếu kết quả triage chỉ ghi "closed" mà không lưu lý do, **không tự động coi mọi alert đóng là FP**. Có thể đó là TP được xử lý, duplicate, sự cố không đủ bằng chứng hoặc ticket chuyển sang hệ thống khác.
+If triage closes alerts merely as "closed" without a reason, **do not automatically count all closed alerts as FP**. They could be remediated TPs, duplicates, insufficient-evidence cases, or tickets transferred elsewhere.
 
-### Bộ chỉ số nền
+### Baseline Metrics
 
-- **Alert volume:** số alert/ngày hoặc theo ca, phân theo rule, severity, nguồn và chủ sở hữu.
-- **Actionable alert rate:** tỷ lệ cảnh báo được xác nhận cần hành động theo định nghĩa của tổ chức; cần chỉ ra số chưa xác minh.
-- **Duplicate rate:** tỷ lệ alert thuộc cùng một case có thể gom theo định nghĩa đã duyệt.
-- **Time to triage / investigate:** thời gian từ lúc phát hiện đến khi analyst bắt đầu/xác nhận và hoàn tất đánh giá.
-- **Coverage và freshness:** nguồn dữ liệu/rule có còn đủ phạm vi và còn mới không?
-- **Detection latency:** thời gian từ event xảy ra đến khi rule tạo alert có thể hành động.
-- **Risk-weighted miss rate:** khả năng bỏ sót các kịch bản quan trọng trong tập kiểm thử; không biến thành tỷ lệ FN cho toàn bộ thực tế nếu không có ground truth.
+- **Alert volume:** alerts/day or per shift, broken down by rule, severity, source, and owner.
+- **Actionable alert rate:** share of alerts confirmed to require action per organizational definition; report unverified counts too.
+- **Duplicate rate:** share of alerts belonging to the same case eligible for grouping per approved rules.
+- **Time to triage / investigate:** elapsed time from detection to analyst start/ack and disposition.
+- **Coverage and freshness:** do data sources/rules retain full scope and timeliness?
+- **Detection latency:** elapsed time from event occurrence to actionable alert creation.
+- **Risk-weighted miss rate:** likelihood of missing critical scenarios in test suites; do not equate with real-world FN rate without ground truth.
 
-### Precision và recall
+### Precision and Recall
 
-Khi có tập dữ liệu được gắn nhãn đáng tin cậy, có thể tính:
+With a reliably labeled dataset, compute:
 
 ```text
 Precision = TP / (TP + FP)
@@ -134,169 +134,169 @@ Recall    = TP / (TP + FN)
 FPR       = FP / (FP + TN)
 ```
 
-Trong đó precision phản ánh phần cảnh báo thực sự đúng theo mục tiêu detection; recall phản ánh tỷ lệ hành vi cần phát hiện được rule bắt trúng trong **tập đã gắn nhãn**. Với dữ liệu production, TN và đặc biệt FN thường không đầy đủ; do đó không được công bố recall toàn môi trường chỉ từ danh sách alert được sinh ra.
+Precision reflects the fraction of alerts matching the detection objective; recall reflects the fraction of target behaviors caught within the **labeled dataset**. In production data, TN and especially FN are rarely complete; therefore never publish environment-wide recall solely from generated alerts.
 
-Ví dụ tập đánh giá gồm 10 trường hợp tấn công giả lập hợp lệ và 200 trường hợp hoạt động bình thường đã xác minh:
+Example evaluation set of 10 valid simulated attacks and 200 verified normal activities:
 
-| Chỉ số | Trước tuning | Sau tuning |
+| Metric | Before Tuning | After Tuning |
 |---|---:|---:|
 | TP | 10 | 9 |
 | FP | 160 | 30 |
 | FN | 0 | 1 |
 | TN | 40 | 170 |
-| Precision | 10/170 ≈ 5,9% | 9/39 ≈ 23,1% |
-| Recall (trên tập kiểm thử) | 10/10 = 100% | 9/10 = 90% |
+| Precision | 10/170 ≈ 5.9% | 9/39 ≈ 23.1% |
+| Recall (on test set) | 10/10 = 100% | 9/10 = 90% |
 
-Ở ví dụ này, precision tăng nhưng **một kịch bản tấn công bị bỏ sót** sau tuning. Nếu kịch bản đó là hành vi nguy cơ cao phải phát hiện, thay đổi vẫn có thể **không được chấp nhận** dù alert giảm mạnh. Bộ số chỉ minh họa phép tính, không phải benchmark chuẩn ngành.
+In this example, precision rose yet **one attack scenario was missed** after tuning. If that scenario is a high-risk must-detect behavior, the change may still be **unacceptable** despite steep alert reduction. Numbers illustrate the math, not an industry benchmark.
 
-## 5. Các kỹ thuật tuning và điều kiện sử dụng
+## 5. Tuning Techniques and Usage Conditions
 
-### 5.1. Cải thiện chất lượng dữ liệu trước khi đổi rule
+### 5.1. Improve Data Quality Before Changing Rules
 
-Kiểm tra event name, nguồn, timestamp, timezone, ID tài khoản, IP, tài nguyên, error code và độ đầy đủ của telemetry. Đối với dữ liệu đến trễ, xác định liệu cửa sổ truy vấn dùng **event time** hay **ingest time**, có chấp nhận late arrivals, và checkpoint nào tránh bỏ qua event.
+Inspect event names, sources, timestamps, timezones, account IDs, IPs, resources, error codes, and telemetry completeness. For late-arriving data, verify whether query windows use **event time** or **ingest time**, whether late arrivals are accepted, and which checkpoints avoid skipping events.
 
-Ví dụ parser đổi nhãn "authentication_failure" thành "failure" khiến rule dùng nhãn cũ không còn phát hiện. Cách đúng là sửa mapping, kiểm thử lại pipeline và giữ regression test, thay vì xóa rule do "không còn tín hiệu".
+For example, if a parser renames `"authentication_failure"` to `"failure"`, rules matching the old label stop detecting. Fix the mapping, retest the pipeline, and maintain regression tests rather than deleting the rule due to "no more signals."
 
-### 5.2. Điều chỉnh threshold và time window
+### 5.2. Adjust Thresholds and Time Windows
 
-Rule có thể yêu cầu số lần xuất hiện hoặc số đối tượng khác nhau vượt ngưỡng trong một cửa sổ. Tăng ngưỡng thường giảm alert nhưng cũng có thể bỏ những hoạt động thấp và chậm (*low and slow*). Giảm cửa sổ thường làm tăng yêu cầu tốc độ sự kiện; mở cửa sổ có thể tăng phát hiện chuỗi chậm nhưng cũng tăng công việc và trộn các hành vi không liên quan.
+Rules can require occurrence counts or distinct target counts exceeding a threshold in a window. Raising thresholds reduces alerts yet risks missing *low-and-slow* activity. Shrinking windows demands faster event rates; widening windows catches slower chains yet increases state load and risks mixing unrelated activity.
 
-Ví dụ password spraying có thể xét **số tài khoản khác nhau** có lỗi từ cùng một nguồn trong 10 phút, thay vì chỉ đếm số lần sai mật khẩu. Tuy nhiên, một NAT dùng chung hoặc proxy tập trung tạo nhiều lượt truy cập hợp lệ vẫn có thể làm nhiễu. Cần kết hợp danh tính, thiết bị, tín hiệu rủi ro và tính khả thi của việc phân biệt nguồn, rồi kiểm tra biến thể tấn công phân tán.
+For example, password spraying can evaluate **distinct accounts** failing from the same source in 10 minutes, rather than counting raw password errors. Still, shared corporate NATs or centralized proxies generating legitimate traffic can cause noise. Combine identity, device, risk signals, and source-separation feasibility, then test distributed attack variants.
 
-Ngưỡng không nên được chọn chỉ vì "khi đặt 30 thì dashboard đẹp". Phải có **sweep trên tập lịch sử có nhãn**, kiểm thử kịch bản dương/âm, phân tích sai lệch và quyết định theo rủi ro.
+Thresholds must never be picked just because "30 makes the dashboard look nice." Perform **sweeps over labeled historical data**, test positive/negative scenarios, analyze errors, and decide by risk.
 
-### 5.3. Enrichment theo ngữ cảnh
+### 5.3. Contextual Enrichment
 
-Dùng metadata để phân biệt hành vi đáng lo và hoạt động bình thường:
+Use metadata to separate concerning behavior from routine operations:
 
-- **Tài sản:** production hay development, Internet-facing, mức dữ liệu, criticality.
-- **Danh tính:** account người dùng hay dịch vụ, đặc quyền, bộ phận, trạng thái quản lý.
-- **Thay đổi:** có change ticket đã duyệt, maintenance window, triển khai tự động hay không.
-- **Mạng và vị trí:** subnet nội bộ, VPN, proxy, NAT, khả năng bị giả mạo và thay đổi đường đi.
-- **Mức tin cậy của nguồn:** event do nguồn ký/kiểm chứng được, hay chỉ là giá trị user tự nhập.
-- **Lịch sử:** các lần xuất hiện trước, chuỗi hành vi liên quan, thay đổi quyền gần đây.
+- **Asset:** production vs. development, Internet-facing, data classification, criticality.
+- **Identity:** human vs. service account, privileges, department, management status.
+- **Change:** approved change ticket, maintenance window, automated deployment.
+- **Network and location:** internal subnet, VPN, proxy, NAT, spoofing risk, path shifts.
+- **Source trust:** signed/verified source events vs. user-supplied values.
+- **History:** prior occurrences, related behavioral chains, recent privilege changes.
 
-Enrichment phải có **độ mới và provenance**. Danh mục tài sản không cập nhật có thể khiến một server vừa chuyển sang production vẫn bị coi là development. Một change ticket có thể được tạo sau sự kiện; việc có ticket không tự chứng minh hoạt động đã được ủy quyền.
+Enrichment requires **freshness and provenance**. A stale asset inventory can leave a newly promoted production server tagged as development. A change ticket might be filed retroactively; having a ticket does not automatically prove pre-authorization.
 
-### 5.4. Correlation và detection theo chuỗi hành vi
+### 5.4. Correlation and Behavioral Sequence Detection
 
-Một event riêng lẻ có thể chưa đủ độ tin cậy. Rule có thể kết hợp các bước như: đăng nhập từ thiết bị mới → cấp quyền đặc biệt → truy cập dữ liệu nhạy cảm, trong một khoảng thời gian hợp lý và trên cùng principal hoặc resource.
+Single events may lack sufficient confidence. Rules can link steps such as: login from new device → special privilege assignment → sensitive data access, within a reasonable window on the same principal or resource.
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện quyền hoặc đăng nhập bất thường"] --> B{"Có nguồn và bối cảnh đủ tin cậy?"}
-    B -->|Không| C["Ghi nhận giới hạn dữ liệu / triage bổ sung"]
-    B -->|Có| D["Liên kết actor, resource, time window"]
-    D --> E{"Có chuỗi hành vi rủi ro?"}
-    E -->|Có| F["Tạo alert ưu tiên theo tài sản và tác động"]
-    E -->|Không| G["Để ở mức tín hiệu đơn lẻ theo chính sách"]
+    A["Unusual privilege or login event"] --> B{"Sources and context trustworthy enough?"}
+    B -->|No| C["Record data limits / additional triage"]
+    B -->|Yes| D["Link actor, resource, time window"]
+    D --> E{"Risky behavior sequence present?"}
+    E -->|Yes| F["Create priority alert by asset and impact"]
+    E -->|No| G["Retain as single signal per policy"]
 ~~~
 
-Khi correlation, không nối những sự kiện chỉ vì trùng IP nếu IP được nhiều người dùng chia sẻ. Cần xét actor, session, workload identity, resource, correlation ID và giới hạn của từng khóa nối. Giữ sự kiện gốc để điều tra.
+When correlating, never link events solely by matching IP if many users share that IP. Consider actor, session, workload identity, resource, correlation ID, and limits of each join key. Retain underlying events for investigation.
 
-### 5.5. Deduplication, grouping và suppression
+### 5.5. Deduplication, Grouping, and Suppression
 
-Nếu cùng một hành vi sinh hàng trăm event, grouping có thể giảm số case nhưng vẫn giữ thông tin nền. Chọn **group key** đủ hẹp như rule ID + tenant + principal + resource + time bucket. Nếu chỉ nhóm theo rule ID, hành vi trên nhiều tài khoản có thể bị dồn vào một case khó nhận biết phạm vi.
+If one behavior emits hundreds of events, grouping cuts case count while retaining underlying details. Pick a sufficiently narrow **group key** such as `rule ID + tenant + principal + resource + time bucket`. Grouping solely by rule ID collapses activity across multiple accounts into one opaque case.
 
-Suppression theo thời gian có thể hợp lý khi một alert đang mở và sự kiện mới chỉ là lặp lại. Tuy nhiên, thiết kế phải kiểm tra khi nào được **mở lại hoặc nâng mức**: actor mới, asset criticality tăng, chiến thuật thay đổi, số lượng mục tiêu tăng hoặc alert trước đã được đóng. Nên ghi lại sự kiện/đếm số lượng đã suppress thay vì xóa dấu vết.
+Time-bound suppression makes sense when a case is already open and new events merely repeat it. However, design rules for when to **reopen or escalate**: new actor, higher asset criticality, tactic shift, expanding target count, or prior case closed. Log suppressed events/counts rather than erasing traces.
 
-**Suppression không nên làm mất log gốc**. Nếu công cụ chỉ hỗ trợ loại bỏ event trước khi lưu, cần đánh giá tác động đến điều tra, compliance và detection khác trước khi sử dụng.
+**Suppression must not discard raw logs.** If a tool only supports dropping events prior to storage, assess impacts on forensics, compliance, and other detections before using it.
 
-### 5.6. Allowlist và exception có thời hạn
+### 5.6. Time-Bound Allowlists and Exceptions
 
-Allowlist theo IP, account, hostname hoặc ứng dụng có thể giảm nhiễu do thành phần đã biết. Nhưng một account hợp lệ có thể bị chiếm quyền, IP của đối tác có thể thay đổi, một khoảng mạng dùng chung có thể chứa nhiều mục tiêu. Vì vậy, ưu tiên **ngoại lệ cụ thể** dựa trên sự kết hợp của danh tính, hành động được phê duyệt, môi trường, tài nguyên, thời điểm và nguồn bằng chứng.
+Allowlisting by IP, account, hostname, or application reduces noise from known entities. Yet legitimate accounts can be compromised, partner IPs change, and shared network ranges host many targets. Prefer **specific exceptions** combining identity, approved action, environment, resource, timing, and evidence source.
 
-Mỗi exception cần:
+Every exception needs:
 
-- Rule và phạm vi tài nguyên/điều kiện chính xác.
-- Lý do nghiệp vụ, bằng chứng hoạt động hợp lệ và người đề nghị.
-- Người phê duyệt rủi ro, chủ sở hữu bảo trì, thời điểm bắt đầu/hết hạn.
-- Phạm vi tín hiệu vẫn được ghi/giám sát, các biện pháp bù trừ.
-- Điều kiện thu hồi sớm khi phát hiện hành vi khác thường hoặc nguồn thay đổi.
+- Exact rule and resource/condition scope.
+- Business rationale, evidence of legitimate activity, and requester.
+- Risk approver, maintenance owner, start/expiration timestamps.
+- Scope of signals still logged/monitored and compensating controls.
+- Early revocation conditions upon anomalous behavior or source changes.
 
-Không dùng một ngoại lệ "bỏ qua toàn bộ hành động của administrator" hoặc "tắt mọi log từ VPN" chỉ để giảm số alert. Những ngoại lệ này có thể loại bỏ chính vùng hoạt động cần giám sát nhất.
+Never create exceptions like "ignore all administrator actions" or "drop all VPN logs" merely to reduce alerts. Those strip visibility from the exact areas needing the closest monitoring.
 
-### 5.7. Tuning severity và routing
+### 5.7. Tuning Severity and Routing
 
-Có thể giữ điều kiện phát hiện nhưng đổi cách ưu tiên/phân công. Ví dụ, cùng kiểu thay đổi IAM có thể cần mức ưu tiên cao khi tác động quyền administrator production, trong khi thay đổi nhóm quyền không nhạy cảm tại môi trường thử nghiệm có mức thấp hơn.
+You can keep detection conditions intact while adjusting priority or assignment. For instance, the same IAM change type warrants high priority when touching production admin roles, versus lower priority for non-sensitive role edits in test environments.
 
-Severity phải phản ánh **tác động, độ tin cậy tín hiệu và khả năng hành động** theo chính sách của tổ chức; không được làm thấp mọi alert đang ồn. Routing cần có owner thực tế, giờ trực, fallback, tiêu chí escalation và cơ chế kiểm tra rằng alert tới đúng hàng đợi.
+Severity must reflect **impact, signal confidence, and actionability** per organizational policy—never downgrade every noisy alert. Routing needs real owners, on-call hours, fallbacks, escalation criteria, and verification that alerts reach the right queue.
 
-## 6. Quy trình tuning có thể tái lập
+## 6. Reproducible Tuning Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn rule có vấn đề và mô tả mục tiêu"] --> B["Thu thập baseline, triage và coverage"]
-    B --> C["Phân tích FP/FN, nguyên nhân gốc"]
-    C --> D["Đề xuất thay đổi + giả thuyết"]
+    A["Select problem rule and state objective"] --> B["Collect baseline, triage, and coverage"]
+    B --> C["Analyze FP/FN and root causes"]
+    C --> D["Propose change + hypothesis"]
     D --> E["Replay / test positive, negative, edge cases"]
-    E --> F{"Đạt điều kiện an toàn?"}
-    F -->|Không| D
-    F -->|Có| G["Review, version, phê duyệt"]
-    G --> H["Canary / shadow / triển khai có giám sát"]
-    H --> I{"KPI và safety check đạt?"}
-    I -->|Không| J["Rollback, điều tra, cập nhật test"]
+    E --> F{"Safety criteria met?"}
+    F -->|No| D
+    F -->|Yes| G["Review, version, approve"]
+    G --> H["Canary / shadow / monitored rollout"]
+    H --> I{"KPIs and safety checks pass?"}
+    I -->|No| J["Rollback, investigate, update tests"]
     J --> D
-    I -->|Có| K["Lưu evidence, theo dõi drift và review định kỳ"]
+    I -->|Yes| K["Store evidence, track drift, periodic review"]
     K --> B
 ~~~
 
-### Bước 1 — Chọn đúng vấn đề và ghi nhận tác động
+### Step 1 — Pick the Right Problem and Record Impact
 
-Dùng dữ liệu từ SOC, detection owner, incident responders, kết quả kiểm thử và báo cáo coverage để xác định rule cần tuning. Ví dụ rule "excessive authentication failures" tạo nhiều alert từ proxy doanh nghiệp trong giờ làm, gây chậm phản ứng với những tín hiệu khác. Ghi rõ lượng nhiễu, tần suất, tỷ lệ alert được xác minh, tài sản liên quan và rủi ro nếu bỏ sót.
+Use input from the SOC, detection owners, incident responders, test results, and coverage reports to identify rules needing tuning. For example, an "excessive authentication failures" rule fires heavily from a corporate proxy during work hours, slowing response to other signals. Record noise volume, frequency, verified alert rate, involved assets, and miss risk.
 
-### Bước 2 — Xác minh dữ liệu và nguyên nhân gốc
+### Step 2 — Verify Data and Root Cause
 
-Chọn mẫu đủ đại diện, điều tra từng nhóm alert và truy về sự kiện gốc. Kiểm tra parser, identity enrichment, lịch sử thay đổi, số tài khoản/tài nguyên bị ảnh hưởng, các sự kiện trùng, độ trễ, coverage và khả năng thiếu log. Đánh giá xem vấn đề phát sinh ở nguồn dữ liệu, logic, threshold, grouping hay routing.
+Take a representative sample, investigate each alert cluster, and trace back to source events. Inspect parsers, identity enrichment, change history, affected account/resource counts, duplicates, latency, coverage, and potential log gaps. Determine whether the issue originates in data sources, logic, thresholds, grouping, or routing.
 
-Không đổi threshold khi nguyên nhân là một nguồn log vừa bị cấu hình sai hoặc trường dữ liệu bị rỗng.
+Never change a threshold when the root cause is a misconfigured log source or null fields.
 
-### Bước 3 — Viết giả thuyết và tiêu chí chấp nhận
+### Step 3 — Formulate Hypothesis and Acceptance Criteria
 
-Ví dụ giả thuyết: "Nếu thêm điều kiện danh tính và chỉ gom các lỗi cùng principal trong một cửa sổ, số case lặp sẽ giảm nhưng các chuỗi đăng nhập đáng ngờ vào nhiều tài khoản vẫn được tạo case riêng."
+Example hypothesis: "Adding identity context and grouping failures per principal within a window cuts duplicate cases while still opening separate cases for suspicious multi-account login sequences."
 
-Tiêu chí cần có cả:
+Criteria must include:
 
-- **Mục tiêu hiệu quả:** giảm duplicate/case thao tác tay, cải thiện actionable rate hoặc độ trễ phản ứng.
-- **Giới hạn an toàn:** không bỏ bất kỳ tình huống critical đã xác nhận nào trong bộ kiểm thử; giữ đường phát hiện cho actor/tài nguyên mới.
-- **Điều kiện dữ liệu:** ingestion và parser coverage không giảm; các trường quan trọng có tỷ lệ đầy đủ theo ngưỡng đã duyệt.
-- **Tác động vận hành:** severity, route và số alert thực tế trong khả năng xử lý.
-- **Rollback:** ai quyết định, triển khai lại phiên bản nào, kiểm tra sau hoàn nguyên ra sao.
+- **Effectiveness target:** reduced manual duplicate/case work, improved actionable rate, or lower response latency.
+- **Safety bounds:** zero drops of confirmed critical scenarios in the test suite; preserve detection paths for new actors/resources.
+- **Data conditions:** ingestion and parser coverage do not drop; key fields meet approved completeness thresholds.
+- **Operational impact:** severity, routing, and alert volume fit handling capacity.
+- **Rollback:** who decides, which version restores, and how post-rollback checks run.
 
-### Bước 4 — Kiểm thử trước khi triển khai
+### Step 4 — Pre-Deployment Testing
 
-Chạy rule trước và sau tuning trên dữ liệu replay có quyền sử dụng hoặc dataset đã được làm sạch. Bộ thử nên gồm:
+Run before and after rule versions on authorized replay data or sanitized datasets. Tests should include:
 
-1. **True positives đại diện:** sự cố được xác nhận, kịch bản tấn công giả lập an toàn và biến thể đáng quan tâm.
-2. **Benign negatives:** tác vụ hợp lệ từng tạo nhiễu, nghiệp vụ trong giờ cao điểm, lịch bảo trì và hoạt động nền.
-3. **Boundary cases:** ngay dưới/trên ngưỡng, sự kiện sát ranh giới time window, các chuỗi đến trễ, bản ghi duplicate.
-4. **Adversarial variants trong phạm vi được duyệt:** phân tán IP, nhiều actor, thay đổi thiết bị, hoạt động chậm, tài khoản đặc quyền bị chiếm quyền.
-5. **Data-quality cases:** thiếu field, clock skew, parser version mới, nguồn bị ngắt, thay đổi inventory.
-6. **Routing/escalation:** alert được tạo và đi tới owner đúng, có nâng mức khi bối cảnh rủi ro tăng.
+1. **Representative true positives:** confirmed incidents, safe simulated attacks, and relevant variants.
+2. **Benign negatives:** previously noisy legitimate tasks, peak business operations, maintenance windows, background jobs.
+3. **Boundary cases:** just below/at/above threshold, time-window edges, late-arriving chains, duplicate records.
+4. **Authorized adversarial variants:** distributed IPs, multiple actors, device changes, slow pacing, compromised privileged accounts.
+5. **Data-quality cases:** missing fields, clock skew, new parser versions, source disconnects, inventory shifts.
+6. **Routing/escalation:** alerts created and delivered to the right owner, escalating when risk context rises.
 
-Cần giữ dữ liệu huấn luyện/tuning tách khỏi tập kiểm chứng độc lập khi có thể, để tránh chọn ngưỡng tối ưu chỉ cho tập lịch sử đã nhìn thấy. Với ít ground truth, ghi rõ mức tin cậy và dùng kết quả kiểm thử làm bằng chứng có giới hạn.
+Keep tuning/training data separate from independent validation sets where possible, avoiding overfitting thresholds to seen historical data. When ground truth is scarce, state confidence explicitly and treat test outcomes as bounded evidence.
 
-### Bước 5 — Review và phát hành
+### Step 5 — Review and Release
 
-Quy tắc detection nên được quản lý như code: có version, diff, peer review, changelog, kiểm tra cú pháp, test assertions, deployment log và rollback. Thay đổi có khả năng bỏ sự kiện quan trọng cần security owner đánh giá; ngoại lệ rủi ro phải được duyệt theo quy trình.
+Manage detection rules as code: versions, diffs, peer reviews, changelogs, syntax checks, test assertions, deployment logs, and rollbacks. Changes risking missed critical events require security-owner review; risk exceptions must follow formal approval.
 
-Có thể dùng chế độ **shadow** để chạy phiên bản mới song song mà chưa ảnh hưởng hàng đợi sản xuất; hoặc triển khai canary theo một nhóm tenant/tài sản có đủ đại diện. Nếu so sánh song song, phải kiểm tra cả hai rule nhận cùng nguồn và khoảng thời gian, nếu không số lượng alert không tương đương.
+Use **shadow mode** to run new versions in parallel without impacting production queues, or canary rollouts on a representative tenant/asset cohort. When comparing side-by-side, verify both rules receive identical sources and timeframes; otherwise alert counts are incomparable.
 
-### Bước 6 — Theo dõi sau tuning
+### Step 6 — Post-Tuning Monitoring
 
-Giám sát ít nhất alert volume, phân bố theo nguồn/actor/tài sản, severity, duplicate rate, parser/ingest health, alert routing và các trường hợp kiểm thử định kỳ. So sánh với baseline theo điều kiện tương đương, lưu các sự kiện điều chỉnh do thay đổi quy mô workload hoặc giai đoạn nghiệp vụ.
+Monitor at least alert volume, distributions by source/actor/asset, severity, duplicate rate, parser/ingest health, alert routing, and periodic test cases. Compare against baselines under equivalent conditions, noting adjustments for workload scaling or business cycles.
 
-Nếu alert giảm đột ngột cùng lúc log volume hoặc coverage giảm, coi đó là tín hiệu cần điều tra. Một thay đổi "thành công" trên dashboard có thể che đi mất kết nối nguồn.
+If alerts drop sharply alongside falling log volume or coverage, treat it as an investigation trigger. A "successful" dashboard improvement may be masking a disconnected source.
 
-## 7. Mẫu cấu hình minh họa và cách kiểm chứng
+## 7. Illustrative Configuration Template and Verification
 
-Giả sử mục tiêu là phát hiện dấu hiệu **password spraying** qua nhiều tài khoản. Mẫu cấu hình dưới đây là **pseudocode YAML** độc lập nhà cung cấp, không phải rule dùng trực tiếp trong một SIEM cụ thể:
+Suppose the goal is detecting **password spraying** across multiple accounts. The template below is vendor-neutral **YAML pseudocode**, not a directly deployable rule for a specific SIEM:
 
 ~~~yaml
 detection:
   id: DET-AUTH-SPRAY-EXAMPLE
   version: "2.0"
-  objective: "Phát hiện thất bại xác thực trên nhiều tài khoản"
+  objective: "Detect authentication failures across multiple accounts"
   owner: "Detection Engineering"
   data_sources:
     - "identity.authentication"
@@ -346,58 +346,58 @@ testing:
   coverage_gate: "log_source_and_parser_health_verified"
 ~~~
 
-Số 8 tài khoản, 25 lỗi, cửa sổ 10 phút và suppression 15 phút là **thông số giả định** cho bài học. Không coi chúng là ngưỡng phù hợp cho mọi tổ chức. Một cuộc tấn công low-and-slow hoặc phân tán IP có thể không kích hoạt mẫu này; cần cân nhắc thêm các detection bổ trợ với mô hình tương quan khác.
+The values 8 accounts, 25 failures, 10-minute window, and 15-minute suppression are **hypothetical parameters** for learning—never treat them as universal defaults. Low-and-slow or IP-distributed attacks can evade this pattern; consider complementary detections using other correlation models.
 
-### Bộ kiểm thử minh họa
+### Illustrative Test Suite
 
-| Tình huống | Kỳ vọng | Vì sao |
+| Scenario | Expected | Why |
 |---|---|---|
-| Một tài khoản nhập sai mật khẩu nhiều lần trong 10 phút | Không tạo case password spraying chỉ từ tình huống này. | Thiếu nhiều tài khoản mục tiêu; có thể thuộc rule brute force riêng. |
-| Cùng một IP gây thất bại với nhiều tài khoản trong cửa sổ | Tạo case khi đạt ngưỡng và ngữ cảnh phù hợp. | Phù hợp tín hiệu thử mật khẩu trên nhiều tài khoản. |
-| Có tài khoản administrator trong tập mục tiêu | Tạo/nâng mức ưu tiên theo chính sách. | Tác động tiềm tàng cao hơn. |
-| Các lỗi xuất phát từ NAT doanh nghiệp vào giờ cao điểm | Vẫn kiểm tra theo bối cảnh; có thể cần analyst xác minh. | IP chung không đủ để loại bỏ toàn bộ cảnh báo. |
-| Sự kiện đến trễ sau cửa sổ xử lý ban đầu | Không được bỏ qua âm thầm; xử lý theo chính sách watermark/replay. | Bảo toàn khả năng đánh giá chuỗi sự kiện. |
-| Một phần log IdP biến mất | Tạo cảnh báo chất lượng dữ liệu hoặc trạng thái chưa đủ bằng chứng. | Số alert thấp không có nghĩa nguồn xác thực đã an toàn. |
+| One account mistypes password many times in 10 minutes | No password-spraying case from this rule alone. | Lacks multiple target accounts; belongs to a separate brute-force rule. |
+| One IP causes failures across many accounts in window | Opens case once threshold and context match. | Matches multi-account password-guessing signal. |
+| Administrator account among targets | Creates/escalates priority per policy. | Higher potential impact. |
+| Failures originate from corporate NAT during peak hours | Still evaluated with context; may require analyst verification. | Shared IP alone does not justify dropping all alerts. |
+| Events arrive late past initial processing window | Not silently dropped; handled per watermark/replay policy. | Preserves sequence evaluation capability. |
+| Portion of IdP logs disappears | Fires data-quality alert or insufficient-evidence status. | Low alert count does not mean auth source is safe. |
 
-Ví dụ này cần được chuyển sang cú pháp phù hợp nếu triển khai, kèm kiểm thử theo đặc tính engine như cách tính distinct, xử lý event time, eviction và rate limiting.
+Translate this example into target syntax when implementing, testing engine-specific behaviors like distinct counting, event-time handling, eviction, and rate limiting.
 
-## 8. Điều chỉnh alert mà không làm mất khả năng điều tra
+## 8. Adjusting Alerts Without Losing Investigability
 
-Alert là sản phẩm của một pipeline. Khi giảm số lượng thông báo, tổ chức cần bảo đảm **dữ liệu gốc và context vẫn có thể truy xuất** theo chính sách.
+Alerts are pipeline outputs. When cutting notifications, organizations must ensure **raw data and context remain retrievable** per policy.
 
-| Hành động tuning | Cần giữ lại |
+| Tuning Action | Must Retain |
 |---|---|
-| Gom nhiều alert thành một case | Danh sách event ID, actor, resource, số lượng, thời gian bắt đầu/kết thúc, lý do grouping. |
-| Suppress thông báo lặp | Cấu hình suppression và số/event bị suppress, điều kiện phát hành lại, trạng thái case. |
-| Áp dụng exception | Bản ghi rule/condition, owner, lý do, phê duyệt, thời hạn và log đánh giá hiệu lực exception. |
-| Đổi ngưỡng | Phiên bản cũ/mới, dữ liệu chọn ngưỡng, tập thử, kịch bản bị ảnh hưởng và đánh giá rủi ro. |
-| Đổi severity/queue | Chính sách ưu tiên, đối tượng được gửi, lịch sử route và kết quả ACK/triage. |
+| Grouping alerts into one case | Event ID list, actors, resources, counts, start/end times, grouping rationale. |
+| Suppressing repeated notifications | Suppression config, suppressed event/count tally, re-emit conditions, case state. |
+| Applying exceptions | Rule/condition record, owner, rationale, approval, expiry, exception-effectiveness audit logs. |
+| Changing thresholds | Old/new versions, threshold-selection data, test suite, affected scenarios, risk review. |
+| Changing severity/queue | Priority policy, destination recipients, routing history, ACK/triage outcomes. |
 
-Nếu hệ thống loại event ở bước **ingest**, một rule khác cần cùng sự kiện có thể bị ảnh hưởng. Hạn chế việc bỏ log trước lưu trữ vì mục tiêu giảm alert; nếu bắt buộc theo yêu cầu lưu lượng/chi phí, thực hiện đánh giá bảo vệ dữ liệu và rủi ro điều tra độc lập.
+If events are dropped at **ingest**, other rules needing those events break. Avoid dropping logs before storage solely to cut alerts; if bandwidth/cost mandates filtering, run an independent data-protection and forensic-risk assessment.
 
-### Cảnh giác với suppression như cơ hội né tránh phát hiện
+### Guard Against Suppression as an Evasion Vector
 
-Một đối tượng tấn công có thể chủ động tạo nhiều sự kiện nhiễu để mở cửa sổ suppression, rồi thực hiện hành vi quan trọng. Vì vậy, cần xét điều kiện **entity mới**, **severity tăng**, **hành vi khác** hoặc **tập mục tiêu mở rộng** để có cơ chế tái cảnh báo phù hợp. Kiểm thử các ca này trong môi trường có phép, không mô tả suppression là "an toàn tuyệt đối".
+An attacker can deliberately generate noisy events to open a suppression window before executing a critical action. Check conditions like **new entities**, **rising severity**, **different behaviors**, or **expanding targets** to trigger re-alerting. Test these cases in authorized environments; never describe suppression as "completely safe."
 
-## 9. Cơ chế kiểm soát và bằng chứng assurance cho alert tuning
+## 9. Controls and Assurance Evidence for Alert Tuning
 
-Một chương trình tuning có thể đánh giá theo các security controls sau:
+A tuning program can be assessed against these security controls:
 
-| Control ID minh họa | Mục tiêu | Bằng chứng chấp nhận |
+| Illustrative Control ID | Objective | Acceptable Evidence |
 |---|---|---|
-| DET-TUNE-01 | Mọi rule trọng yếu có mục tiêu, owner và coverage rõ. | Detection specification, mapping với threat scenario, inventory nguồn/asset. |
-| DET-TUNE-02 | Thay đổi logic không làm mất tình huống cần phát hiện. | Test positive/negative/edge case trước-sau, phiên bản rule, kết quả review. |
-| DET-TUNE-03 | Ngoại lệ và suppression được quản lý có hạn. | Exception register, expiry, người phê duyệt, phạm vi, lịch sử sử dụng. |
-| DET-TUNE-04 | Chất lượng dữ liệu được giám sát độc lập với số alert. | Parser/ingest health, source coverage, test synthetic event, cảnh báo khi pipeline mất tín hiệu. |
-| DET-TUNE-05 | Alert được chuyển tới đúng người và được phản ứng. | Routing config, thử nghiệm alert, ACK/ticket, thời gian triage/escalation. |
-| DET-TUNE-06 | Hiệu quả tuning được đánh giá liên tục. | Baseline, kết quả trước-sau có ngữ cảnh, drift indicators, review định kỳ. |
-| DET-TUNE-07 | Quy tắc có thể truy xuất và rollback. | Commit/diff, phê duyệt, lịch sử deploy, phiên bản rollback, post-change test. |
+| DET-TUNE-01 | Every critical rule has clear objective, owner, and coverage. | Detection specification, threat-scenario mapping, source/asset inventory. |
+| DET-TUNE-02 | Logic edits do not drop must-detect scenarios. | Before/after positive/negative/edge tests, rule version, review results. |
+| DET-TUNE-03 | Exceptions and suppressions are time-bound and governed. | Exception register, expiry, approvers, scope, usage logs. |
+| DET-TUNE-04 | Data quality monitored independently of alert volume. | Parser/ingest health, source coverage, synthetic event tests, pipeline-loss alerts. |
+| DET-TUNE-05 | Alerts route to right owners and receive responses. | Routing config, alert delivery tests, ACK/tickets, triage/escalation times. |
+| DET-TUNE-06 | Tuning effectiveness is continuously evaluated. | Baselines, contextualized before/after results, drift indicators, periodic reviews. |
+| DET-TUNE-07 | Rules are traceable and rollback-capable. | Commits/diffs, approvals, deploy history, rollback versions, post-change tests. |
 
-Để kết luận **PASS**, phải có bằng chứng phù hợp từng mục tiêu, đúng phạm vi và còn đủ mới. Nếu mất quyền truy cập log, thiếu nhãn ground truth, không biết kịch bản tấn công đã bị ảnh hưởng hay chưa, kết quả nên là **INCONCLUSIVE** đối với kiểm soát chưa xác minh; không tự biến thành PASS vì số alert giảm.
+To conclude **PASS**, you need timely, scoped evidence matching each objective. If log access is lost, ground-truth labels are missing, or attack-scenario impact is unknown, report **INCONCLUSIVE** for unverified controls—never mark PASS simply because alerts decreased.
 
-Một exception được chấp nhận rủi ro có thể cho phép hoạt động tiếp tục trong thời gian nhất định, nhưng không biến lỗ hổng bao phủ thành trạng thái kỹ thuật đạt. Ghi riêng **control outcome**, **risk acceptance** và **remediation due date**.
+A risk-accepted exception may permit continued operation temporarily, yet does not turn a coverage gap into technical compliance. Record **control outcome**, **risk acceptance**, and **remediation due date** separately.
 
-### Mẫu change record và evidence
+### Change Record and Evidence Template
 
 ~~~yaml
 change:
@@ -408,7 +408,7 @@ change:
   owner: "Identity Detection Engineer"
   reviewer: "Security Assurance Reviewer"
   approved_at_utc: "2026-11-28T04:00:00Z"
-  reason: "Giảm case trùng, giữ tín hiệu rủi ro trên nhiều tài khoản"
+  reason: "Reduce duplicate cases while preserving multi-account risk signals"
 
 scope:
   environment: "production"
@@ -418,7 +418,7 @@ scope:
 
 evaluation:
   dataset_id: "safe-replay-cohort-example"
-  ground_truth_scope: "10 positive và 200 benign đã gắn nhãn"
+  ground_truth_scope: "10 labeled positive and 200 labeled benign"
   before:
     true_positive: 10
     false_positive: 160
@@ -429,11 +429,11 @@ evaluation:
     false_negative: 1
   critical_scenarios_preserved: false
   approval_gate: "FAIL"
-  reason: "Một kịch bản positive quan trọng bị bỏ sót"
+  reason: "One critical positive scenario was missed"
 
 decision:
   status: "REJECTED"
-  next_action: "Sửa điều kiện hoặc bổ sung detection bù trừ rồi retest"
+  next_action: "Revise conditions or add compensating detection and retest"
   production_deploy_permitted: false
 
 evidence:
@@ -442,91 +442,91 @@ evidence:
   - "evidence/detections/change-014/failed-scenario"
 ~~~
 
-Đây là dữ liệu **giả định để học cách đánh giá**, không phải kết quả thực tế hay schema áp dụng ngay. Dù precision của bộ thử tăng, control gate vẫn **FAIL** vì không giữ được một tình huống positive có giá trị bảo vệ. Quyết định đúng là điều chỉnh lại và kiểm thử, thay vì đưa rule lên production chỉ để giảm số cảnh báo.
+This is **hypothetical data for learning assessment**, not real results or an immediately deployable schema. Even though test precision increased, the control gate **FAILs** because a critical protective positive scenario was lost. The right decision is revising and retesting rather than pushing to production merely to cut alert counts.
 
-### Các trường tối thiểu của bằng chứng
+### Minimum Evidence Fields
 
-Một thay đổi tuning có thể truy vết nên gắn: rule ID và version, baseline/điều kiện trước-sau, nguồn và mốc thời gian dữ liệu, tập thử và phương pháp gắn nhãn, kết quả kiểm thử, giới hạn coverage, phân tích FP/FN, owner, người phê duyệt, thời điểm triển khai, trạng thái canary/shadow, kết quả theo dõi, phát hiện mới, phương án rollback và thời điểm tái đánh giá.
+A traceable tuning change should attach: rule ID and version, before/after baselines and conditions, data sources and timeframes, test suite and labeling method, test outcomes, coverage limits, FP/FN analysis, owner, approver, deployment time, canary/shadow status, monitoring results, new findings, rollback plan, and reassessment date.
 
-Nếu dữ liệu thử chứa log thật, cần lọc định danh và thông tin nhạy cảm theo chính sách. Báo cáo cho auditor nên liên kết tới bằng chứng trong kho có kiểm soát truy cập, không sao chép token, payload hoặc dữ liệu cá nhân vào tài liệu công khai.
+If test data contains real logs, sanitize identifiers and sensitive details per policy. Auditor reports should link to evidence in access-controlled repositories—never paste tokens, payloads, or personal data into public docs.
 
-## 10. Kiểm soát drift sau khi tuning
+## 10. Controlling Post-Tuning Drift
 
-Một rule đạt kết quả hôm nay có thể giảm hiệu quả khi hệ thống thay đổi. Các nguyên nhân gồm:
+A rule performing well today can degrade as the system changes. Causes include:
 
-- **Data drift:** nguồn tạo event mới, schema đổi, tên hành động khác, agent/người dùng thay đổi.
-- **Behavior drift:** người dùng chuyển giờ làm, thêm automation, triển khai SSO hoặc ứng dụng mới.
-- **Attack drift:** đối tượng tấn công thay nhịp độ, mục tiêu, đường truy cập hoặc nguồn khởi tạo.
-- **Asset drift:** tài khoản và tài sản mới chưa được enrichment, criticality cũ hoặc môi trường chuyển trạng thái.
-- **Policy drift:** exception tồn tại quá lâu, thay đổi routing, hệ thống ticket hoặc tiêu chí severity.
+- **Data drift:** new event emitters, schema changes, renamed actions, agent/user changes.
+- **Behavior drift:** shifted working hours, added automation, SSO rollout, new apps.
+- **Attack drift:** attackers change pacing, targets, access paths, or origins.
+- **Asset drift:** new accounts/assets unenriched, stale criticality, environment promotions.
+- **Policy drift:** long-lived exceptions, routing changes, ticketing shifts, severity criteria edits.
 
-Để phát hiện drift, theo dõi phân bố event/alert theo rule và entity, số trường thiếu, tỷ lệ parsing error, độ trễ dữ liệu, trạng thái nguồn, tỷ lệ duplicate, sự thay đổi tập tài sản và kết quả kiểm thử định kỳ.
+To spot drift, track event/alert distributions per rule and entity, missing fields, parse-error rates, data lag, source health, duplicate rates, asset inventory changes, and periodic test outcomes.
 
-Nếu tổ chức có khả năng, hãy phát sinh **synthetic benign/detection test events** được phép theo lịch để xác nhận đường đi từ nguồn đến alert và ticket. Test phải được cách ly khỏi dữ liệu thật và có phương án tránh gây phản ứng sự cố không cần thiết.
+Where feasible, emit authorized scheduled **synthetic benign/detection test events** to verify paths from source to alert and ticket. Tests must stay isolated from real data and avoid triggering unnecessary incident responses.
 
-### Đừng tối ưu một chỉ số đơn lẻ
+### Do Not Optimize a Single Metric
 
-Một rule có thể có precision cao nhưng gần như không bao phủ những cuộc tấn công quan trọng. Một rule khác phát hiện tốt nhưng quá nhiều alert chưa được xử lý. Cần đánh giá tập mục tiêu gồm **coverage, precision trên dữ liệu đã xác minh, khả năng phát hiện các tình huống trọng yếu, latency, độ ổn định và khối lượng công việc**. Phân tích trade-off theo rủi ro thay vì chọn threshold có ít alert nhất.
+One rule may achieve high precision while missing almost all major attacks. Another detects well yet creates an unmanageable alert backlog. Balance **coverage, precision on verified data, detection of critical scenarios, latency, stability, and workload**. Evaluate risk trade-offs instead of picking whichever threshold yields the fewest alerts.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Giảm alert là chỉ số thành công duy nhất. | Có thể giảm cả cảnh báo tấn công. | Đo kết quả trên tập positive/negative và yêu cầu giữ các tình huống quan trọng. |
-| Tăng threshold theo cảm tính. | Bỏ hành vi chậm hoặc tác động thấp về lưu lượng nhưng cao về rủi ro. | Thử nhiều ngưỡng với dữ liệu đại diện và edge cases. |
-| Allowlist toàn subnet hoặc account quản trị. | Khi bị chiếm quyền, hoạt động nguy hiểm không được cảnh báo. | Dùng exception hẹp, owner, expiry, kiểm soát bù trừ và kiểm tra định kỳ. |
-| Nhóm case chỉ theo rule ID. | Sự cố khác nhau bị dồn vào một case. | Nhóm theo tenant/actor/resource/time, giữ từng event gốc. |
-| Coi mọi alert đã đóng là false positive. | Nhãn sai làm méo đánh giá tuning. | Định nghĩa triage outcome; phân biệt TP, duplicate, benign, unknown. |
-| Chỉ dùng dữ liệu đã cảnh báo để đo recall. | Không nhìn thấy FN. | Tạo positive tests độc lập, xem sự cố/hunting và báo giới hạn ground truth. |
-| Không xét schema và ingestion health. | Giảm alert do mất dữ liệu bị hiểu nhầm là tốt. | Theo dõi source coverage, parser, event freshness và synthetic test. |
-| Đưa thay đổi thẳng lên production. | Khó đánh giá tác động và phục hồi. | Version, review, replay, canary/shadow, rollback. |
-| Hạ severity để hàng đợi ít việc. | Sự cố nghiêm trọng bị trì hoãn. | Ưu tiên theo ảnh hưởng, độ tin cậy, người trực và kiểm tra routing. |
-| Không kiểm tra tác động của suppression. | Có thể mất alert mới trong cửa sổ chặn. | Test escalation và reopen theo entity mới, mức rủi ro tăng hoặc biến thể khác. |
-| Không lưu phiên bản rule và dữ liệu kiểm thử. | Không thể giải thích thay đổi với auditor hoặc điều tra sự cố. | Lưu diff, control mapping, kết quả replay, phê duyệt và post-change review. |
+| Fewer alerts as sole success metric. | Can suppress real attack alerts too. | Measure across positive/negative sets and require preserving critical scenarios. |
+| Raising thresholds by guesswork. | Misses slow or low-volume, high-risk behavior. | Sweep multiple thresholds on representative data and edge cases. |
+| Allowlisting entire subnets or admin accounts. | Compromised entities operate unalerted. | Narrow exceptions, owners, expiry, compensating controls, periodic checks. |
+| Grouping cases solely by rule ID. | Separate incidents merge into one case. | Group by tenant/actor/resource/time, retaining each raw event. |
+| Treating every closed alert as false positive. | Corrupted labels skew tuning evaluation. | Define triage outcomes; separate TP, duplicate, benign, unknown. |
+| Measuring recall using only alerted data. | FNs remain invisible. | Create independent positive tests, review incidents/hunting, state ground-truth limits. |
+| Ignoring schema and ingestion health. | Alert drops from data loss mistaken for success. | Track source coverage, parsers, event freshness, and synthetic tests. |
+| Pushing changes straight to production. | Hard to assess impact and recover. | Versioning, reviews, replays, canary/shadow, rollbacks. |
+| Lowering severity to shrink queue work. | Critical incidents are delayed. | Prioritize by impact, confidence, on-call coverage, and verify routing. |
+| Not testing suppression side effects. | New alerts lost inside block windows. | Test escalation and reopening on new entities, rising risk, or variants. |
+| Not saving rule versions and test data. | Cannot explain changes to auditors or incident investigators. | Archive diffs, control mappings, replay results, approvals, and post-change reviews. |
 
-## 12. Tình huống thực hành: Tuning alert đăng nhập bất thường
+## 12. Practical Scenario: Tuning Unusual Login Alerts
 
-Một công ty có dịch vụ SSO phục vụ nhân viên và hệ thống bên thứ ba. Một rule cảnh báo khi có từ 15 lần đăng nhập thất bại trong 5 phút từ cùng địa chỉ IP. Trong hai tuần, rule sinh trung bình 500 alert/ngày. Phần lớn xảy ra trong giờ làm ở IP proxy chung; nhiều alert có cùng danh sách user và được đóng với ghi chú "routine". Trong cùng khoảng thời gian, nhóm giám sát xác nhận hai trường hợp thử tài khoản đáng ngờ: một trường hợp tác động nhiều username từ một IP, một trường hợp dùng nhiều IP với nhịp độ thấp.
+A company operates an SSO service for employees and third-party integrations. A rule alerts on 15 or more failed logins within 5 minutes from the same IP address. Over two weeks, the rule averages 500 alerts/day. Most occur during business hours from shared corporate proxy IPs; many repeat the same user lists and get closed with the note "routine." During the same period, monitoring confirms two suspicious credential-stuffing/spraying incidents: one targeting many usernames from a single IP, and another using multiple IPs at a slow pace.
 
-Nhóm phát triển đề xuất **tắt rule với toàn bộ IP proxy**, đồng thời tăng ngưỡng lên 100 lỗi/5 phút để giảm khoảng 90% số cảnh báo.
+Engineering proposes **disabling the rule for all proxy IPs** while raising the threshold to 100 failures/5 minutes to cut alerts by roughly 90%.
 
-### Câu hỏi
+### Questions
 
-1. Đề xuất có thể được phê duyệt dựa trên số lượng cảnh báo giảm không?
-2. Cần dữ liệu và kiểm thử nào trước khi thay đổi?
-3. Những điều kiện tuning nào có thể giảm nhiễu mà vẫn giữ khả năng phát hiện?
-4. Làm sao chứng minh hiệu quả và giới hạn của phiên bản mới?
+1. Can the proposal be approved based on the expected 90% alert drop?
+2. What data and tests are needed before changing anything?
+3. Which tuning conditions can cut noise while preserving detection?
+4. How do you prove effectiveness and limits of the new version?
 
-### Hướng giải quyết
+### Resolution Guide
 
-**Bước 1 — Xác minh nguyên nhân và nhãn.** Lấy mẫu alert qua cả giờ cao điểm và thấp điểm; kiểm tra số tài khoản khác nhau, client type, IdP outcome, NAT/proxy mapping, lỗi do ứng dụng retry, các ticket/sự cố đã xác nhận. Ghi rõ số trường hợp chưa đủ bằng chứng; không coi ghi chú "routine" là nhãn FP chắc chắn.
+**Step 1 — Verify root causes and labels.** Sample alerts across peak and off-peak hours; inspect distinct account counts, client types, IdP outcomes, NAT/proxy mappings, app-retry bugs, and confirmed tickets/incidents. Record insufficient-evidence counts; do not treat "routine" notes as confirmed FP labels.
 
-**Bước 2 — Kiểm tra pipeline và coverage.** Xác nhận log của tất cả tenant, parser, source IP và actor ID có mặt/đúng định dạng. Kiểm tra những khoảng trễ và trường hợp rule bỏ qua do log thiếu. Bảo đảm dữ liệu replay đại diện cho hai kịch bản đã xác nhận.
+**Step 2 — Check pipeline and coverage.** Confirm logs across all tenants, parsers, source IPs, and actor IDs exist in proper format. Check lag gaps and skipped events from missing logs. Ensure replay data represents both confirmed scenarios.
 
-**Bước 3 — Đề xuất giả thuyết ít rủi ro hơn.** Có thể tách tín hiệu brute force trên một user và password spraying trên nhiều tài khoản; bổ sung distinct-account count, enrichment principal/thiết bị, phân nhóm alert cùng chiến dịch, bối cảnh bảo trì hoặc service account được phê duyệt theo phạm vi hẹp. Chỉ áp dụng exception cho hành vi xác định được và có hạn; **không chặn toàn bộ proxy**.
+**Step 3 — Propose lower-risk hypotheses.** Separate single-user brute force from multi-account password spraying; add distinct-account counts, principal/device enrichment, campaign alert grouping, maintenance context, or narrowly scoped approved service accounts. Apply time-bound exceptions only to verified behaviors; **do not block out entire proxies**.
 
-**Bước 4 — Kiểm thử cả tình huống bị bỏ sót.** Replay hai trường hợp đã xác nhận, kịch bản benign NAT, một người dùng nhập sai nhiều lần, biến thể nhiều IP/nhịp chậm, sự kiện đến trễ và tài khoản đặc quyền. Nếu rule mới không phát hiện được trường hợp phân tán, cần một detection bổ trợ hoặc chấp nhận rủi ro có thẩm quyền, không tuyên bố đã bao phủ toàn bộ credential attack.
+**Step 4 — Test missed cases too.** Replay both confirmed incidents, benign NAT scenarios, single-user typos, slow multi-IP variants, late-arriving events, and privileged accounts. If the new rule misses distributed attacks, add a complementary detection or obtain authorized risk acceptance—never claim full coverage of all credential attacks.
 
-**Bước 5 — Triển khai canary và đo hiệu quả.** So sánh số incident hợp nhất, analyst effort, tỉ lệ hữu ích của alert đã triage, detection latency và kết quả test positives. Xác định xem số alert giảm do grouping, thay đổi logic hay thiếu dữ liệu; các nguyên nhân này có ý nghĩa rất khác nhau.
+**Step 5 — Canary deploy and measure effectiveness.** Compare consolidated incidents, analyst effort, useful rate among triaged alerts, detection latency, and positive test results. Confirm whether alert drops stem from grouping, logic edits, or missing data—each carries vastly different meaning.
 
-**Bước 6 — Lưu hồ sơ assurance.** Gắn rule version, diff, tập thử, nhãn và nguồn nhãn, FP/FN đã quan sát, các tình huống không được hỗ trợ, exception có hạn, người duyệt, triển khai, giám sát sau thay đổi, phát hiện tồn và rollback.
+**Step 6 — Save assurance records.** Attach rule version, diff, test suite, labels and provenance, observed FP/FN, unsupported scenarios, time-bound exceptions, approvers, deployment, post-change monitoring, open findings, and rollback plan.
 
-### Kết luận tình huống
+### Scenario Conclusion
 
-Chưa thể phê duyệt chỉ từ ước lượng giảm 90% alert, vì đề xuất có thể che hành vi trên IP proxy và các chiến dịch low-and-slow. Tuning đạt yêu cầu khi vừa giảm công việc không có giá trị, vừa có bằng chứng bảo toàn những khả năng phát hiện trọng yếu và công bố rõ những trường hợp vẫn chưa bao phủ.
+The proposal cannot be approved solely on an estimated 90% alert drop, because it risks blinding proxy-originating attacks and low-and-slow campaigns. Tuning meets requirements only when it cuts low-value work while proving critical detection capabilities remain intact and transparently disclosing uncovered scenarios.
 
-## 13. Checklist trước khi đóng một thay đổi tuning
+## 13. Checklist Before Closing a Tuning Change
 
-1. **Mục tiêu:** Detection specification có nêu rõ hành vi, tài sản, rủi ro và nguồn telemetry không?
-2. **Baseline:** Đã đo chất lượng trước thay đổi bằng dữ liệu đúng phạm vi, đủ chu kỳ nghiệp vụ và nhãn có kiểm chứng chưa?
-3. **Nguyên nhân:** Đã xác định nhiễu do rule, pipeline, duplicate, bối cảnh, routing hay thay đổi nghiệp vụ chưa?
-4. **Giải pháp:** Mỗi threshold, grouping, suppression hoặc exception có lý do kỹ thuật và giới hạn rõ không?
-5. **Độ bao phủ:** Các positive scenarios quan trọng, biến thể, edge cases và tình huống đến trễ còn phát hiện được không?
-6. **Dữ liệu:** Parser, event schema, asset inventory và source freshness có được kiểm tra riêng không?
-7. **Kiểm chứng:** Đã so sánh trước/sau trên tập thử có nhãn và ghi giới hạn của phép đo precision/recall chưa?
-8. **Triển khai:** Có version, peer review, phê duyệt, canary/shadow, rollback và người trực xử lý bất thường không?
-9. **Vận hành:** Alert đến đúng owner, severity phản ánh rủi ro và suppression không che tín hiệu mới không?
-10. **Bằng chứng:** Có rule diff, dataset/test reference, kết quả, thời điểm, phạm vi, quyết định rủi ro và kết quả post-change không?
-11. **Liên tục:** Có lịch review lại exception, đo drift và cập nhật test khi hạ tầng hoặc threat model thay đổi không?
+1. **Objective:** Does the detection specification clearly state behavior, assets, risks, and telemetry sources?
+2. **Baseline:** Was pre-change quality measured with properly scoped data, full business cycles, and verified labels?
+3. **Root cause:** Was noise traced to rule, pipeline, duplicates, context, routing, or business shifts?
+4. **Solution:** Does every threshold, grouping key, suppression, or exception have clear technical rationale and limits?
+5. **Coverage:** Are critical positive scenarios, variants, edge cases, and late-arriving scenarios still detected?
+6. **Data:** Were parsers, event schemas, asset inventories, and source freshness checked separately?
+7. **Verification:** Were before/after runs compared on labeled suites, with precision/recall measurement limits noted?
+8. **Deployment:** Are versioning, peer review, approval, canary/shadow, rollback, and on-call anomaly handling in place?
+9. **Operations:** Do alerts reach right owners, does severity match risk, and do suppressions avoid hiding new signals?
+10. **Evidence:** Are rule diffs, dataset/test refs, results, timestamps, scope, risk decisions, and post-change outcomes stored?
+11. **Continuity:** Are exception reviews, drift tracking, and test updates scheduled when infrastructure or threat models shift?
 
-**Tuning alert chỉ có giá trị security assurance khi chứng minh được sự cải thiện có điều kiện: giảm cảnh báo ít hữu ích, giữ nguyên hoặc nâng cao khả năng phát hiện những tình huống quan trọng và để lại bằng chứng đầy đủ cho việc kiểm tra, giải trình và khắc phục.**
+**Alert tuning delivers security assurance value only when it proves conditional improvement: cutting low-value alerts, preserving or enhancing detection of critical scenarios, and leaving complete evidence for inspection, accountability, and remediation.**

@@ -1,52 +1,52 @@
-# Provision permission: cấp quyền theo vòng đời authorization
+# Provision Permission: Granting Permissions in the Authorization Lifecycle
 
-Một nhân viên mới vào dự án P-17 cần đọc báo cáo trong hai ngày để hoàn thành việc bàn giao. Quản lý muốn cấp quyền `report.read` trên **P-17** cho người đó. Nếu thao tác cấp quyền chỉ đơn giản là cập nhật `role = "admin"`, nhân viên có thể đọc, sửa và xuất dữ liệu ở nhiều dự án khác, vượt xa nhu cầu ban đầu.
+A newly onboarded employee joining project P-17 needs to read reports for two days to complete a handover. Their manager wants to grant them `report.read` on **P-17**. If provisioning simply meant setting `role = "admin"`, the employee could read, edit, and export data across many other projects, far exceeding the original need.
 
-**Provision permission** là quá trình **tạo và kích hoạt một quyền được cấp** (*permission grant*) cho một chủ thể dựa trên yêu cầu và chính sách hợp lệ. Đây là một giai đoạn quan trọng trong *authorization lifecycle* (vòng đời phân quyền): yêu cầu, xem xét, cấp, sử dụng, rà soát, gia hạn và thu hồi quyền.
+**Provision permission** is the process of **creating and activating a permission grant** for a subject based on a valid request and policy. This is a critical stage in the *authorization lifecycle*: request, review, provision, use, review/recertify, renew, and revoke.
 
-Một hệ thống an toàn phải kiểm tra **ai được phép cấp quyền, cấp cho ai, action nào, trên resource nào, trong tenant nào, với điều kiện và thời hạn nào**. Việc cấp quyền tự nó là **một action nhạy cảm**, cần được phân quyền tại server và ghi dấu kiểm toán.
+A secure system must verify **who is allowed to grant permissions, to whom, which action, on which resource, in which tenant, under what conditions and duration**. Granting permissions is itself **a sensitive action** that must be authorized server-side and recorded in audit logs.
 
-## 1. Phân biệt cấp quyền và kiểm tra quyền
+## 1. Distinguishing Provisioning from Authorization Checks
 
-Authorization trả lời câu hỏi:
+Authorization answers the question:
 
 ```text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 ```
 
-Còn provisioning thay đổi **dữ liệu quyền** để những quyết định authorization trong tương lai có thể cho phép một action cụ thể.
+Provisioning, by contrast, mutates **permission data** so that future authorization decisions may permit a specific action.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Người gọi là ai? | Mai đã xác thực bằng phiên hợp lệ |
-| **Authorization khi sử dụng** | Mai có được xem R-17 không? | Kiểm tra `report.read` trên R-17 |
-| **Authorization khi cấp quyền** | Mai có được cấp quyền xem R-17 cho Lan không? | Kiểm tra `permission.grant` trên R-17, đúng tenant và giới hạn cấp |
-| **Provisioning** | Quyền nào được ghi nhận và kích hoạt? | Tạo grant `Lan → report.read → R-17` đến thời điểm hết hạn |
-| **Revocation** | Khi nào quyền phải ngừng có hiệu lực? | Thu hồi grant hoặc kết thúc membership |
-| **Audit** | Ai yêu cầu, duyệt, cấp, sử dụng, thu hồi? | Lưu sự kiện kèm actor, phạm vi, thời điểm và lý do |
+| **Authentication** | Who is the caller? | Mai is authenticated with a valid session |
+| **Authorization at use time** | Can Mai view R-17? | Check `report.read` on R-17 |
+| **Authorization at grant time** | Can Mai grant Lan read access to R-17? | Check `permission.grant` on R-17, matching tenant and grant limits |
+| **Provisioning** | What permission is recorded and activated? | Create grant `Lan → report.read → R-17` until expiration |
+| **Revocation** | When must the permission cease to take effect? | Revoke grant or end membership |
+| **Audit** | Who requested, approved, provisioned, used, and revoked? | Store events with actor, scope, timestamp, and reason |
 
-Người có quyền `report.read` **không mặc nhiên có quyền** `permission.grant` để cho người khác đọc. Tương tự, người được phép duyệt một yêu cầu cấp quyền (**`access_request.approve`**) chưa chắc được phép trực tiếp ghi grant (**`permission.provision`**) vào kho dữ liệu. Hai action này có thể được tách để thực thi phân tách trách nhiệm.
+Someone with `report.read` **does not automatically have `permission.grant`** to let others read. Similarly, someone permitted to approve an access request (**`access_request.approve`**) is not necessarily allowed to write grants directly (**`permission.provision`**) into the data store. These two actions can be separated to enforce separation of duties.
 
-Trong bài này, dùng `permission.grant` cho **quyết định cho phép actor cấp một grant**, còn `permission.provision` cho **thao tác ghi hoặc kích hoạt grant** trong hệ thống. Đây là quy ước ví dụ; tên action thực tế do sản phẩm thiết kế.
+In this lesson, `permission.grant` represents **the decision allowing an actor to issue a grant**, while `permission.provision` represents **the operation that writes or activates the grant** in the system. These are illustrative conventions; actual action names depend on the product design.
 
-## 2. Các thành phần của một permission grant
+## 2. Components of a Permission Grant
 
-Một grant cần đủ thông tin để tránh biến quyền có phạm vi nhỏ thành quyền toàn hệ thống.
+A grant must capture enough information to prevent turning a narrowly scoped permission into system-wide access.
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| **Grantee** | Chủ thể được nhận quyền | User Lan / service `pdf-worker` |
-| **Grantor / provisioning actor** | Người hoặc service thực hiện cấp quyền | Mai, quản trị viên phạm vi P-17 |
-| **Action(s)** | Những hoạt động được phép yêu cầu | `report.read` |
-| **Resource / scope** | Tài nguyên và phạm vi áp dụng | Báo cáo R-17 hoặc toàn dự án P-17 theo chính sách |
-| **Tenant** | Tổ chức mà grant có hiệu lực | `tenant-A` |
-| **Validity window** | Thời gian bắt đầu và kết thúc hiệu lực | Có hiệu lực ngay, hết hạn sau 48 giờ |
-| **Conditions** | Ràng buộc theo thuộc tính/ngữ cảnh | Chỉ đọc khi report không bị khóa truy cập |
-| **Approval evidence** | Bằng chứng phê duyệt, nếu cần | Phiếu AR-201, approver, phiên bản yêu cầu |
-| **Status / version** | Trạng thái grant và phiên bản nhất quán | `active`, `version=3` |
-| **Reason / provenance** | Vì sao cấp quyền, liên hệ yêu cầu nào | “Bàn giao báo cáo P-17” |
+| **Grantee** | Subject receiving the permission | User Lan / service `pdf-worker` |
+| **Grantor / provisioning actor** | Person or service performing the provisioning | Mai, P-17-scoped administrator |
+| **Action(s)** | Operations permitted to be requested | `report.read` |
+| **Resource / scope** | Target resource and applicable scope | Report R-17 or entire project P-17 per policy |
+| **Tenant** | Organization in which the grant is valid | `tenant-A` |
+| **Validity window** | Start and end time of effectiveness | Effective immediately, expires after 48 hours |
+| **Conditions** | Attribute/context constraints | Read only while the report is not access-locked |
+| **Approval evidence** | Proof of approval, if required | Ticket AR-201, approver, request revision |
+| **Status / version** | Grant state and consistency version | `active`, `version=3` |
+| **Reason / provenance** | Why it was granted, which request it links to | "P-17 report handover" |
 
-Ví dụ bản ghi minh họa:
+Illustrative record example:
 
 ```json
 {
@@ -67,13 +67,13 @@ Ví dụ bản ghi minh họa:
 }
 ```
 
-Dữ liệu trên minh họa cấu trúc, không phải định dạng bắt buộc. Ở hệ thống thật, phải xác định rõ loại quyền: RBAC membership, quyền trực tiếp theo đối tượng (ACL), role binding, hay quy tắc ABAC. Không nhất thiết mọi quyền đều được biểu diễn thành một bản ghi grant cùng schema.
+The data above illustrates structure, not a mandatory schema. In real systems, explicitly identify the permission type: RBAC membership, direct object-level permission (ACL), role binding, or ABAC rule. Not every permission needs to be represented as a single grant record with the same schema.
 
-**Quy tắc cơ bản:** chỉ cấp **đủ action**, **đúng resource**, **đúng tenant** và **đủ thời hạn**. Một grant không có resource scope, không có thời hạn trong trường hợp quyền tạm hoặc dùng wildcard không kiểm soát có thể tạo quyền rộng hơn yêu cầu.
+**Basic rule:** grant only **necessary actions**, **exact resource**, **exact tenant**, and **sufficient lifetime**. A grant lacking resource scope, lacking an expiration for temporary access, or using unchecked wildcards can create permissions far broader than intended.
 
-## 3. Vòng đời từ yêu cầu đến thu hồi
+## 3. Lifecycle from Request to Revocation
 
-Cấp quyền là một bước trong quy trình, không phải toàn bộ vòng đời.
+Provisioning is one step in a workflow, not the entire lifecycle.
 
 ```mermaid
 stateDiagram-v2
@@ -91,25 +91,25 @@ stateDiagram-v2
     revoked --> [*]
 ```
 
-Tùy ứng dụng, quyền có thể được cấp tự động theo chính sách khi onboard hoặc tạo thành viên. Điều đó vẫn là **một quyết định có điều kiện**, được thực thi và ghi nhận; không nhất thiết mọi grant đều phải chờ người duyệt thủ công.
+Depending on the application, permissions may be provisioned automatically by policy during onboarding or membership creation. That is still **a conditional decision**, enforced and recorded; not every grant has to wait for manual human approval.
 
-| Giai đoạn | Việc cần bảo đảm |
+| Stage | What Must Be Guaranteed |
 | --- | --- |
-| **Request** | Người yêu cầu khai rõ người nhận, action, scope, thời hạn, lý do |
-| **Validate** | Dữ liệu hợp lệ, target tồn tại, cùng tenant, action/resource cho phép cấp |
-| **Review / approve** | Người có thẩm quyền xem xét đúng nội dung và phiên bản yêu cầu |
-| **Provision** | Server kiểm tra quyền của actor cấp, tính hợp lệ approval và giới hạn quyền |
-| **Activate** | Ghi grant có trạng thái nhất quán; cập nhật cơ chế đánh giá quyền |
-| **Use** | Mọi request tiếp theo vẫn kiểm tra action/resource/context và trạng thái grant |
-| **Review / renew** | Xác minh quyền còn cần thiết, tránh tự động kéo dài vô hạn |
-| **Expire / revoke** | Ngăn cấp quyền tiếp tục có hiệu lực và xử lý cache, token, job đang chờ |
-| **Audit** | Truy vết trọn chuỗi request–approval–grant–use–revoke |
+| **Request** | Requester clearly specifies grantee, action, scope, duration, and justification |
+| **Validate** | Data is valid, target exists, same tenant, action/resource is grantable |
+| **Review / approve** | Authorized reviewer inspects the exact content and revision of the request |
+| **Provision** | Server verifies actor's grant authority, approval validity, and permission limits |
+| **Activate** | Persist grant with consistent state; update permission evaluation mechanisms |
+| **Use** | Every subsequent request still checks action/resource/context and grant state |
+| **Review / renew** | Verify permission is still needed, preventing indefinite automatic extension |
+| **Expire / revoke** | Prevent expired/revoked grants from taking effect and handle caches, tokens, and pending jobs |
+| **Audit** | Trace the complete request–approval–grant–use–revoke chain |
 
-Cần phân biệt **“đã duyệt”** và **“đã cấp thành công”**. Phiếu được duyệt nhưng ghi grant thất bại vẫn là **chưa có quyền hoạt động**; hệ thống không được hiển thị `active` chỉ vì một người đã nhấn “Approve”.
+Distinguish **"approved"** from **"provisioned successfully"**. A ticket that is approved whose grant write fails still means **no active permission exists**; the system must never display `active` merely because someone clicked "Approve".
 
-## 4. Ai được phép provision quyền?
+## 4. Who Is Allowed to Provision Permissions?
 
-Cấp quyền cũng là một hành động cần authorization:
+Granting permissions is itself an action requiring authorization:
 
 ```text
 authorize(
@@ -120,75 +120,75 @@ authorize(
 ) -> ALLOW | DENY
 ```
 
-Một chính sách cấp quyền thường kiểm tra đồng thời:
+A provisioning policy typically checks simultaneously:
 
-1. **Grantor:** Mai đã xác thực, tài khoản còn hoạt động và có quyền cấp quyền trong tenant A hay chưa?
-2. **Grantee:** Lan là chủ thể hợp lệ, còn membership/quan hệ cần thiết trong tenant A hay chưa?
-3. **Grantable action:** Mai được phép **cấp** `report.read`, hay chỉ được **tự thực hiện** `report.read`?
-4. **Resource scope:** Mai có thẩm quyền quản lý quyền trên R-17 hoặc P-17 không? Không dùng quyền của một resource để cấp quyền trên resource khác.
-5. **Tenant:** grant, resource và các membership liên quan phải cùng phạm vi tenant hợp lệ.
-6. **Approval / SoD:** action nhạy cảm có yêu cầu phê duyệt độc lập hoặc cấm tự duyệt không?
-7. **Constraints:** thời hạn, độ nhạy cảm, vai trò đích, hạn mức, chính sách chia sẻ và trạng thái tài nguyên có phù hợp không?
-8. **Version:** nội dung được cấp có còn khớp với nội dung đã duyệt, chưa bị thay đổi hoặc sử dụng trước đó không?
+1. **Grantor:** Is Mai authenticated, account active, and authorized to grant permissions in tenant A?
+2. **Grantee:** Is Lan a valid subject with the required active membership/relationship in tenant A?
+3. **Grantable action:** Is Mai allowed to **grant** `report.read`, or only to **perform** `report.read` herself?
+4. **Resource scope:** Does Mai have authority to manage permissions on R-17 or P-17? Never use authority on one resource to grant access to another.
+5. **Tenant:** The grant, resource, and related memberships must share a valid tenant scope.
+6. **Approval / SoD:** Does the sensitive action require independent approval or forbid self-approval?
+7. **Constraints:** Do lifetime, sensitivity, target role, quotas, sharing policies, and resource state conform?
+8. **Version:** Does the provisioned content still match the approved content, unmodified and not previously consumed?
 
-### Cấm mở rộng quyền ngoài thẩm quyền cấp
+### Forbidding Grant Escalation Outside Authority
 
-Một lỗi dễ gặp là dùng **“người đang có quyền được phép cấp lại quyền ấy”** làm chính sách chung. Ví dụ Mai có quyền xem hợp đồng C-20, nhưng điều đó không chứng minh Mai được mời người ngoài tenant xem C-20.
+A common mistake is adopting **"anyone who holds a permission can grant it to others"** as a general rule. For instance, Mai can view contract C-20, which does not prove Mai may invite people outside the tenant to view C-20.
 
-Cần phân biệt hai tập quyền:
+Distinguish two sets of rights:
 
-- **Executable rights:** actor được *tự thực hiện* action trên resource.
-- **Grantable rights:** actor được *cấp* action đó cho người khác trên resource, dưới các ràng buộc cụ thể.
+- **Executable rights:** actions the actor may *perform themselves* on the resource.
+- **Grantable rights:** actions the actor may *grant* to others on the resource, under specific constraints.
 
-Tùy nghiệp vụ, grantable rights có thể là tập con của executable rights hoặc được thiết kế riêng cho nhân sự quản trị. Dù theo mô hình nào, **quyền được cấp phải được policy xác định cụ thể**, không được suy ra từ việc actor biết ID resource, có tên vai trò “admin” hay đăng nhập thành công.
+Depending on business rules, grantable rights may be a subset of executable rights or designed specifically for administrative roles. Under either model, **grantable permissions must be explicitly defined by policy**, never inferred from knowing a resource ID, having a role named "admin", or successfully logging in.
 
-Một người quản trị tenant A không tự nhiên được cấp role cho tenant B. Một manager của dự án P-17 không mặc định có thẩm quyền tạo **global admin** hoặc cấp quyền `member.role.change` trên toàn tổ chức.
+An administrator of tenant A cannot naturally grant roles in tenant B. A manager of project P-17 does not implicitly have authority to create a **global admin** or grant `member.role.change` across the entire organization.
 
-### Quyền theo đối tượng, group và ABAC
+### Object-Level, Group, and ABAC Permissions
 
-RBAC là lựa chọn phù hợp cho quyền gắn với vai trò; object-level ACL và chính sách ABAC hữu ích khi phạm vi thay đổi theo dự án, chủ sở hữu hoặc mức phân loại.
+RBAC fits role-bound privileges well; object-level ACLs and ABAC policies help when scope varies by project, owner, or classification.
 
-| Nhu cầu | Mô hình cấp quyền thích hợp | Lưu ý |
+| Need | Suitable Provisioning Model | Note |
 | --- | --- | --- |
-| Nhân viên tham gia nhóm dự án | Gán membership với role trong **dự án đó** | Không tự gán role toàn tenant |
-| Chia sẻ một tài liệu | Grant `document.read` trên **ID tài liệu** | Không suy thành quyền toàn thư mục |
-| Chuyên viên kiểm toán cần quyền tạm | Grant có thời hạn và phạm vi audit cụ thể | Quyền hết hạn và được thu hồi rõ ràng |
-| Dịch vụ tạo PDF theo yêu cầu | Service/delegated grant có scope, audience và expiry | Không dùng tài khoản service toàn quyền thay người dùng |
-| Nhân viên tài chính xem dữ liệu nhạy cảm | Role + ABAC (tenant, clearance, trạng thái) | Được grant chưa chắc được ALLOW trong mọi ngữ cảnh |
+| Employee joins a project team | Assign membership with a role **in that project** | Do not grant a tenant-wide role |
+| Sharing a single document | Grant `document.read` on the **document ID** | Do not expand into folder-wide rights |
+| Auditor needs temporary access | Time-bounded grant with specific audit scope | Permission expires and is explicitly revoked |
+| Service generating PDFs on demand | Scoped service/delegated grant with audience and expiry | Never use an all-powerful service account on behalf of users |
+| Finance staff viewing sensitive data | Role + ABAC (tenant, clearance, state) | Holding a grant does not guarantee ALLOW in every context |
 
-**Không nên tạo grant cho mỗi lần kiểm tra nếu điều kiện chỉ mang tính ngữ cảnh.** Ví dụ tài liệu được phép đọc khi đang ở dự án của người dùng; relationship và policy có thể được kiểm tra động. Cấp quyền theo group giúp giảm số lượng grant, nhưng group membership cũng cần vòng đời, rà soát và thu hồi.
+**Do not create a grant for every check if the condition is purely contextual.** For example, documents readable when belonging to a user's project can have relationships and policies evaluated dynamically. Group-based provisioning reduces grant volume, but group memberships also require lifecycle management, review, and revocation.
 
-## 5. Separation of Duties và chống tự cấp quyền
+## 5. Separation of Duties and Preventing Self-Provisioning
 
-Những quyền đặc biệt như `permission.grant`, `member.role.change`, `policy.update` hoặc `audit_log.delete` có thể mở đường cho privilege escalation nếu một actor tự cấp toàn bộ khả năng kiểm soát.
+Privileges such as `permission.grant`, `member.role.change`, `policy.update`, or `audit_log.delete` can enable privilege escalation if a single actor can grant themselves full control.
 
-Các mô hình kiểm soát thường dùng:
+Common controls include:
 
-- **Maker–checker:** người đề nghị cấp quyền và người duyệt là hai người độc lập.
-- **Tách approve khỏi provision:** người duyệt không tự ghi grant; provisioning service chỉ ghi sau khi có bằng chứng approval đáng tin.
-- **Cấm tự cấp quyền nhạy cảm:** grantee không thể tự gửi yêu cầu rồi kích hoạt quyền cao cho mình.
-- **Giới hạn quyền được phép cấp:** kể cả tenant admin cũng không thể cấp quyền ngoài tenant hoặc role vượt trần được policy thiết lập.
-- **Review định kỳ:** quyền tồn tại lâu phải có người chịu trách nhiệm rà soát, tránh quyền tích lũy theo thời gian.
+- **Maker–checker:** the person requesting access and the approver are two independent people.
+- **Separating approve from provision:** the approver does not write the grant directly; the provisioning service writes only with trustworthy approval evidence.
+- **Forbidding self-granting sensitive permissions:** the grantee cannot submit a request and activate elevated access for themselves.
+- **Capping grantable privileges:** even a tenant admin cannot grant cross-tenant permissions or roles above policy ceilings.
+- **Periodic review:** long-lived grants must have an accountable reviewer to prevent privilege accumulation over time.
 
-Không nên chỉ kiểm tra `approverId !== requesterId` trong payload. **Danh tính phải được lấy từ phiên/token đã xác thực và bản ghi approval phía server**; một request client tự khai `approvedBy=security-admin` không có giá trị.
+Never rely solely on `approverId !== requesterId` in the request payload. **Identities must come from verified server sessions/tokens and server-side approval records**; a client request claiming `approvedBy=security-admin` is worthless.
 
-Đối với phân tách trách nhiệm, hãy phân biệt **các ID tài khoản** với **các con người thực tế** theo mô hình nghiệp vụ. Một người sở hữu hai tài khoản hoặc một service impersonate tài khoản quản lý không được mặc định tính là hai người phê duyệt độc lập.
+For separation of duties, distinguish **account IDs** from **real human actors** per the business model. One person holding two accounts or a service impersonating a manager account must not implicitly count as two independent approvers.
 
-### Khi quyền được cấp tự động
+### When Permissions Are Provisioned Automatically
 
-Provisioning tự động trong onboarding có thể dùng policy đã được ban hành trước: “thành viên của nhóm Support được gán quyền đọc ticket trong hàng chờ mình phụ trách”. Đây vẫn là quyền tối thiểu có phạm vi; khi user ra khỏi nhóm, quan hệ phải ngừng hiệu lực theo chính sách. Phải kiểm tra cơ chế cấp tự động không tạo vòng lặp kiểu “tự thêm mình vào nhóm có quyền cấp admin”.
+Automated onboarding provisioning can rely on pre-published policies: "members of the Support group are assigned ticket read permissions in their assigned queue." This remains a scoped least-privilege grant; when the user leaves the group, the relationship must cease per policy. Verify that automated provisioning cannot form a loop like "add oneself to a group that can grant admin".
 
-## 6. Ví dụ TypeScript: quyết định có được cấp grant hay không
+## 6. TypeScript Example: Deciding Whether to Issue a Grant
 
-Giả sử hệ thống chia sẻ tài liệu nhiều tenant. Một yêu cầu cấp quyền đã đi qua bước phê duyệt và đang chờ provision. Policy ví dụ yêu cầu:
+Suppose a multi-tenant document sharing system has an access request that has passed approval and is awaiting provisioning. The example policy requires:
 
-- Người cấp có membership tenant `active` và vai trò `tenant_admin`.
-- Người nhận đang là thành viên hợp lệ cùng tenant.
-- Actor có thẩm quyền **grant trên tài liệu này**, và từng action nằm trong tập `grantableActions` do server xác minh.
-- Không tự cấp cho mình; phê duyệt phải độc lập với người yêu cầu, người nhận và người provision.
-- Nội dung grant phải trùng **phiên bản đã duyệt**.
-- Quyền tạm chỉ có hiệu lực tối đa **24 giờ** (quy tắc minh họa, không phải chuẩn chung).
-- Không cho export tài liệu `restricted` qua policy cấp quyền thông thường.
+- The grantor has an `active` tenant membership with the `tenant_admin` role.
+- The grantee is an active member of the same tenant.
+- The actor has authority to **grant on this document**, and every requested action is in the server-verified `grantableActions` set.
+- No self-granting; approval must be independent of the requester, grantee, and provisioner.
+- Grant contents must match the **approved revision**.
+- Temporary grants are valid for at most **24 hours** (an illustrative rule, not a universal standard).
+- `restricted` documents may not be exported via standard permission grants.
 
 ```ts
 type Action = "document.read" | "document.update" | "document.export";
@@ -260,7 +260,7 @@ function authorizeProvision(input: {
   if (!grantee || !grantee.active) return deny("INVALID_GRANTEE");
   if (!document) return deny("DOCUMENT_NOT_FOUND");
 
-  // Tất cả quan hệ scope phải khớp tài nguyên thực ở backend.
+  // All scope relationships must match the real backend resource.
   if (request.tenantId !== document.tenantId ||
       actor.tenantId !== document.tenantId ||
       grantee.tenantId !== document.tenantId ||
@@ -282,7 +282,7 @@ function authorizeProvision(input: {
     return deny("APPROVAL_INVALID_OR_STALE");
   }
 
-  // Maker, checker và provisioner phải độc lập theo policy ví dụ.
+  // Maker, checker, and provisioner must be independent per example policy.
   const reviewer = approval.approvedByUserId;
   if (reviewer === request.requestedByUserId ||
       reviewer === actor.userId ||
@@ -326,53 +326,53 @@ function authorizeProvision(input: {
 }
 ```
 
-Đây là **minh họa về policy**, không phải mã đầy đủ để triển khai production. Các đối tượng `actor`, `grantee`, `document`, `approval` và `authority` đều phải được **server nạp và xác minh**, không nhận nguyên từ JSON client. Đặc biệt, `reviewerAuthorized` phải được tính bằng cách kiểm tra vai trò và phạm vi reviewer **tại thời điểm phê duyệt**, lưu cùng bằng chứng approval đáng tin; nếu client tự gửi `reviewerAuthorized: true` thì kiểm tra trở nên vô nghĩa.
+This is a **policy illustration, not complete production code**. The `actor`, `grantee`, `document`, `approval`, and `authority` objects must all be **loaded and verified by the server**, never accepted verbatim from client JSON. In particular, `reviewerAuthorized` must be computed by verifying the reviewer's role and scope **at approval time** and stored with trustworthy approval evidence; if the client can pass `reviewerAuthorized: true`, the check becomes meaningless.
 
-Policy trên cố ý yêu cầu SoD ba bên và giới hạn 24 giờ để minh họa cách siết quyền. Những hệ thống khác có thể cho phép tenant admin tự cấp một số quyền ít nhạy cảm hoặc dùng quy trình phê duyệt tự động, nhưng các ngoại lệ phải là **policy tường minh**, không phải bỏ qua kiểm tra.
+The policy above intentionally enforces three-party SoD and a 24-hour cap to illustrate tightening privileges. Other systems might allow a tenant admin to self-grant low-sensitivity permissions or use automated approval workflows, but exceptions must be **explicit policies**, never skipped checks.
 
-### Một vài kết quả
+### Sample Outcomes
 
-| Actor, target và request | Kết quả | Lý do |
+| Actor, Target, and Request | Outcome | Reason |
 | --- | --- | --- |
-| Mai (tenant admin A) cấp `document.read` trên D-10/A cho Lan/A, approval hợp lệ | **ALLOW** nếu các điều kiện còn lại đúng | Đúng quyền và phạm vi |
-| Mai cấp `document.export` trên D-10/A nhưng không có quyền grant export | **DENY** | Grantable action không cho phép |
-| Mai cấp `document.read` trên D-20/B | **DENY** | Không có quyền tenant B |
-| Mai tự cấp quyền cho mình | **DENY** | Vi phạm self-provision theo policy ví dụ |
-| Nội dung yêu cầu đổi từ `read` thành `export` sau khi duyệt | **DENY** nếu revision thay đổi | Approval không còn khớp bản cấp |
-| Grant có hạn dùng âm hoặc vượt 24 giờ | **DENY** | Không đúng giới hạn thời hạn |
-| Mai cấp export trên tài liệu `restricted` | **DENY** | Chính sách bảo vệ phân loại |
-| Không thể tải approval hoặc grantable scope | **Không thực thi** | Thiếu dữ liệu đáng tin để Allow |
+| Mai (tenant admin A) grants `document.read` on D-10/A to Lan/A, valid approval | **ALLOW** if remaining conditions hold | Valid permission and scope |
+| Mai grants `document.export` on D-10/A without export grant authority | **DENY** | Grantable action not allowed |
+| Mai grants `document.read` on D-20/B | **DENY** | No authority in tenant B |
+| Mai self-provisions a grant | **DENY** | Violates self-provision per example policy |
+| Request changes from `read` to `export` after approval | **DENY** if revision changes | Approval no longer matches provisioned version |
+| Grant has negative duration or exceeds 24 hours | **DENY** | Invalid lifetime constraint |
+| Mai grants export on a `restricted` document | **DENY** | Classification protection policy |
+| Unable to load approval or grantable scope | **Do not execute** | Lacks trusted data to Allow |
 
-Trong hệ thống thực, **đổi nội dung yêu cầu bắt buộc tăng revision hoặc lưu snapshot/hash nội dung được duyệt**. Nếu không, một người có thể sửa action/resource/expiry trong bản ghi mà vẫn giữ revision cũ. Chính sách ở trên dựa vào invariant đó và cần được bảo đảm tại tầng lưu trữ.
+In a real system, **modifying request content must increment revision or store a snapshot/hash of the approved content**. Otherwise someone could alter actions/resource/expiry in the record while keeping the old revision. The policy above relies on that invariant, which must be enforced at the storage layer.
 
-## 7. Từ quyết định ALLOW đến grant thật: transaction và trạng thái
+## 7. From ALLOW Decision to Real Grant: Transactions and State
 
-Hàm `authorizeProvision` chỉ là **Policy Decision Point (PDP)**. Một **Policy Enforcement Point (PEP)** tại backend phải kiểm tra quyết định **trước khi ghi grant**.
+The `authorizeProvision` function is only a **Policy Decision Point (PDP)**. A backend **Policy Enforcement Point (PEP)** must verify the decision **before writing the grant**.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu provision grant AR-201"] --> B["Xác thực provisioning actor"]
-    B --> C["Tải grant request, approval, grantee, resource từ server"]
-    C --> D{"Dữ liệu và trạng thái đầy đủ?"}
-    D -- "Không" --> X["Không thực thi: DENY / lỗi phù hợp"]
-    D -- "Có" --> E["Kiểm tra grant authority, tenant, action, SoD, expiry"]
+    A["Request to provision grant AR-201"] --> B["Authenticate provisioning actor"]
+    B --> C["Load grant request, approval, grantee, resource from server"]
+    C --> D{"Data and state complete?"}
+    D -- "No" --> X["Do not execute: DENY / appropriate error"]
+    D -- "Yes" --> E["Check grant authority, tenant, action, SoD, expiry"]
     E --> F{"ALLOW?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Transaction: kiểm tra revision và request.state"]
-    G --> H["Insert grant + đánh dấu provisioned + ghi audit/outbox"]
-    H --> I{"Commit thành công?"}
-    I -- "Không" --> Y["Rollback / retry an toàn"]
-    I -- "Có" --> J["Grant active theo hợp đồng; cập nhật đường đánh giá quyền"]
+    F -- "No" --> X
+    F -- "Yes" --> G["Transaction: verify revision and request.state"]
+    G --> H["Insert grant + mark provisioned + write audit/outbox"]
+    H --> I{"Commit succeeded?"}
+    I -- "No" --> Y["Rollback / safe retry"]
+    I -- "Yes" --> J["Grant active per contract; update evaluation path"]
 ```
 
-Một phiên bản triển khai minh họa:
+An illustrative implementation:
 
 ```ts
 async function provisionPermission(request: Request) {
-  const principal = await authenticate(request); // 401 nếu không hợp lệ
+  const principal = await authenticate(request); // 401 if invalid
 
   return db.transaction(async (tx) => {
-    // Khóa yêu cầu để tránh hai provisioner xử lý đồng thời.
+    // Lock request to prevent two provisioners from processing concurrently.
     const grantRequest = await tx.grantRequests.findForUpdate(
       request.params.grantRequestId,
     );
@@ -392,7 +392,7 @@ async function provisionPermission(request: Request) {
     });
     if (decision.effect !== "ALLOW") return forbidden();
 
-    // Một grant request đã duyệt chỉ được provision một lần.
+    // An approved grant request may only be provisioned once.
     const grant = await tx.grants.insertUnique({
       requestId: grantRequest.id,
       tenantId: grantRequest.tenantId,
@@ -410,7 +410,7 @@ async function provisionPermission(request: Request) {
       expectedRevision: grantRequest.revision,
     });
     if (!transitioned) {
-      throw new Error("STALE_GRANT_REQUEST"); // Rollback cả grant vừa insert.
+      throw new Error("STALE_GRANT_REQUEST"); // Roll back the inserted grant as well.
     }
 
     await tx.audit.insert({
@@ -432,139 +432,139 @@ async function provisionPermission(request: Request) {
 }
 ```
 
-Các hàm `findForUpdate`, `insertUnique`, `markProvisioned` và `loadTrustedProvisionContext` là **pseudocode**, không phải API ORM chuẩn. Trong production, cần:
+The functions `findForUpdate`, `insertUnique`, `markProvisioned`, and `loadTrustedProvisionContext` are **pseudocode**, not standard ORM APIs. In production, you must:
 
-- Đặt **unique constraint** trên nguồn cấp grant (chẳng hạn `requestId`), kiểm tra kết quả `markProvisioned` và rollback nếu trạng thái hoặc revision không khớp. Không trả thành công nếu thao tác cập nhật điều kiện không ảnh hưởng đúng bản ghi.
-- Bảo đảm quyền actor, membership grantee, approval và thẩm quyền grant **nhất quán trong transaction**; nếu có thể bị thu hồi đồng thời, cần khóa/version/kiểm tra lại phù hợp.
-- Lưu trạng thái grant, audit và outbox trong cùng transaction khi nghĩa vụ audit bắt buộc phải nguyên tử với quyền được cấp.
-- Với hệ thống bên ngoài cần đồng bộ quyền, dùng trạng thái `provisioning` hoặc cơ chế tương đương cho đến khi hoàn tất, không đánh dấu `active` trước khi quyền có hiệu lực đúng theo hợp đồng.
-- Thiết kế **idempotency**: retry sau timeout không tạo hai grant hoặc gửi hai tác vụ cấp quyền khác nhau.
+- Place a **unique constraint** on the grant source (such as `requestId`), verify the result of `markProvisioned`, and roll back if state or revision does not match. Never return success if the conditional update did not affect the exact record.
+- Ensure actor privileges, grantee membership, approval, and grant authority are **consistent within the transaction**; if concurrent revocation is possible, use appropriate locks/versions/rechecks.
+- Persist grant state, audit, and outbox in the same transaction when mandatory audit obligations must be atomic with the granted permission.
+- For external systems requiring permission sync, use a `provisioning` state or equivalent until complete, never marking `active` before permissions actually take effect per contract.
+- Design for **idempotency**: retrying after a timeout must not create duplicate grants or dispatch duplicate provisioning tasks.
 
-**Không được thực thi grant trước rồi mới kiểm tra authorization.** Cũng không được dùng một endpoint nhận `role`, `tenantId` hoặc `actions` tùy ý từ client rồi cập nhật trực tiếp membership.
+**Never execute the grant first and check authorization afterward.** Also never expose an endpoint accepting arbitrary `role`, `tenantId`, or `actions` from the client and directly updating memberships.
 
-### Nếu có nhiều kho quyền hoặc hệ thống ngoài
+### When Multiple Permission Stores or External Systems Exist
 
-Một số sản phẩm provision quyền vào dịch vụ danh tính, cloud IAM hoặc ứng dụng SaaS bên ngoài. Ghi một dòng local có `status=active` **chưa chắc đồng nghĩa quyền đã có hiệu lực ở hệ thống đích**.
+Some products provision permissions into external identity providers, cloud IAM, or SaaS apps. Writing a local row with `status=active` **does not necessarily mean the permission is active in the target system**.
 
-Hãy xác định các trạng thái như `approved` → `provisioning` → `active`, hoặc `failed` / `pending_retry`. Retry phải giữ đúng phiên bản chính sách và giới hạn quyền; không tự chuyển sang account có đặc quyền rộng hơn để “cứu” tác vụ. Nếu không chứng minh được kết quả, không báo sai rằng quyền đã được cấp.
+Define states such as `approved` → `provisioning` → `active`, or `failed` / `pending_retry`. Retries must preserve the exact policy version and permission bounds; never switch to a broader-privilege account to "rescue" a failed task. If the outcome cannot be proven, do not falsely report that the permission was granted.
 
-## 8. Quyền được cấp còn phải được kiểm tra khi sử dụng
+## 8. Provisioned Permissions Must Still Be Checked at Use Time
 
-Provisioning không thay thế việc đánh giá authorization cho mỗi yêu cầu. Sau khi có grant `Lan → document.read → D-10`, server vẫn phải kiểm tra:
+Provisioning does not replace per-request authorization evaluation. After creating the grant `Lan → document.read → D-10`, the server must still check:
 
-1. Lan đã xác thực và membership còn hợp lệ.
-2. Grant đang `active`, nằm trong khoảng hiệu lực và chưa bị thu hồi.
-3. Action yêu cầu thuộc tập `actions` được cấp.
-4. Document đang đọc **đúng D-10 trong tenant A**, không bị đổi tenant hoặc owner ngoài điều kiện policy.
-5. Các điều kiện ABAC như classification, trạng thái, mục đích sử dụng hoặc giới hạn session còn đáp ứng.
-6. Những nghĩa vụ bắt buộc (audit, masking, watermark) được hoàn thành trước khi phát dữ liệu nếu chính sách yêu cầu.
+1. Lan is authenticated and her membership remains valid.
+2. The grant is `active`, within its validity window, and not revoked.
+3. The requested action is in the granted `actions` set.
+4. The document being read is **specifically D-10 in tenant A**, without an out-of-policy tenant or owner change.
+5. ABAC conditions such as classification, state, purpose of use, or session restrictions still hold.
+6. Mandatory obligations (audit, masking, watermarking) complete before releasing data if required by policy.
 
-Ví dụ bộ lọc ở server:
+Example server-side filter:
 
 ```text
-subject = Lan, tenant A
-action  = document.read
+subject  = Lan, tenant A
+action   = document.read
 resource = D-10, tenant A
-grant   = active, document.read, D-10, chưa hết hạn
-=> ALLOW nếu toàn bộ điều kiện khác hợp lệ
+grant    = active, document.read, D-10, not expired
+=> ALLOW if all other conditions are valid
 
-subject = Lan, tenant A
-action  = document.export
+subject  = Lan, tenant A
+action   = document.export
 resource = D-10, tenant A
-grant   = active, chỉ document.read
+grant    = active, document.read only
 => DENY
 
-subject = Lan, tenant A
-action  = document.read
+subject  = Lan, tenant A
+action   = document.read
 resource = D-20, tenant A
-grant   = active, chỉ D-10
+grant    = active, D-10 only
 => DENY
 ```
 
-Cần phân biệt **quyền người nhận đang có** với **quyền có thể sử dụng trong một ngữ cảnh**. Một grant `document.read` không chứng minh người đó được export, share, thay classification hoặc truy cập tài nguyên tenant khác.
+Distinguish **permissions the grantee holds** from **permissions usable in a given context**. A `document.read` grant does not prove the user may export, share, change classification, or access resources in another tenant.
 
-Đối với danh sách, tìm kiếm và export hàng loạt, phải giới hạn tập dữ liệu ngay ở server; không dùng “chỉ ẩn nút” hoặc lọc phía frontend. Với batch, kiểm tra từng resource hoặc truy vấn có ràng buộc quyền tương đương.
+For lists, searches, and bulk exports, constrain the dataset directly on the server; never rely on "just hiding buttons" or frontend filtering. For batches, evaluate each resource or run a query with equivalent authorization constraints.
 
-## 9. Thời hạn, gia hạn và thu hồi quyền
+## 9. Expiration, Renewal, and Revocation
 
-**Least privilege theo thời gian** quan trọng không kém phạm vi tài nguyên. Một quyền được cấp để hỗ trợ trong một ngày không nên tồn tại vô hạn.
+**Time-bounded least privilege** is just as important as resource scoping. A permission granted for one day of support must not persist indefinitely.
 
-### Just-in-time và quyền tạm thời
+### Just-in-Time and Temporary Access
 
-Trong mô hình **just-in-time (JIT)**, quyền được cấp ngay trước tác vụ cần thiết và tự hết hạn theo thời gian ngắn đã định. Ví dụ, đội hỗ trợ nhận quyền xem báo cáo trong 30 phút với mã yêu cầu hỗ trợ.
+In a **just-in-time (JIT)** model, permissions are granted right before the needed task and expire automatically after a short fixed duration. For example, support receives report-viewing access for 30 minutes tied to a support ticket ID.
 
-Khi hết hạn, PEP phải **không tiếp tục chấp nhận** grant dù bản ghi chưa được xóa vật lý. Có thể có job dọn dữ liệu sau đó, nhưng quyết định authorization không được phụ thuộc hoàn toàn vào việc job dọn đã chạy hay chưa.
+Upon expiration, the PEP must **stop accepting** the grant even if the record has not been physically deleted. A cleanup job may run later, but authorization decisions must never depend on whether the cleanup job has run.
 
-### Thu hồi và vấn đề quyền cũ
+### Revocation and Stale Permission Issues
 
-Giả sử Lan bị thu hồi quyền lúc 09:05 nhưng một token hoặc cache vẫn cho phép đọc D-10 đến 10:00. Hệ thống cần xác định trước mức nhất quán cần đạt:
+Suppose Lan's permission is revoked at 09:05, yet a token or cache still allows reading D-10 until 10:00. The system must define its required consistency guarantees upfront:
 
-- **Thu hồi gần thời gian thực:** đánh giá quyền ở nguồn tin cậy, invalidating cache hoặc kiểm tra version/epoch của quyền.
-- **Token có thời hạn ngắn:** giảm cửa sổ tiếp tục sử dụng; có thể cần cơ chế thu hồi riêng cho quyền nhạy cảm.
-- **Tác vụ nền đang chờ:** kiểm tra lại grant tại thời điểm thực thi nếu chính sách yêu cầu; không dùng service account để vượt quyền cũ.
-- **Link download / file export:** xác định hiệu lực, giới hạn thời hạn và cách ngừng phát dữ liệu khi grant bị thu hồi.
+- **Near-real-time revocation:** evaluate permissions against the authoritative source, invalidate caches, or check permission version/epoch.
+- **Short-lived tokens:** reduce the continued-use window; dedicated revocation mechanisms may be needed for sensitive permissions.
+- **Pending background tasks:** re-verify grants at execution time if policy requires; never use service accounts to bypass stale user permissions.
+- **Download links / exported files:** define validity, expiration limits, and how to stop serving data when a grant is revoked.
 
-Không nên khẳng định rằng “đã đổi `status=revoked` là mọi hệ thống lập tức mất quyền” nếu dữ liệu quyền còn tồn tại trong cache, token hoặc hệ thống tích hợp.
+Never claim that "setting `status=revoked` immediately removes access everywhere" if permission data remains in caches, tokens, or integrated systems.
 
-### Gia hạn phải được xét lại
+### Renewals Must Be Re-Evaluated
 
-Gia hạn không nên tự động sửa `expiresAt` thành một mốc rất xa mà không kiểm tra. Với mỗi lần renew cần xác định chủ thể còn cần quyền không, resource/role/tenant có đổi không, approval cũ có còn bao phủ điều kiện mới không, và có phải tạo yêu cầu/phiên bản mới hay không.
+Renewal should not blindly push `expiresAt` far into the future without checks. For each renewal, verify whether the subject still needs the access, whether resource/role/tenant changed, whether the old approval still covers the new conditions, and whether a new request/revision is required.
 
-Tài khoản rời tổ chức, đổi nhóm hoặc dự án kết thúc là các sự kiện có thể kích hoạt **revoke** hoặc rà soát grant. Quyền tồn đọng là nguyên nhân phổ biến của các trường hợp truy cập ngoài nhu cầu thực tế.
+Offboarding, team transfers, or project completion are events that should trigger **revoke** or grant review. Lingering permissions are a common cause of access beyond actual need.
 
-## 10. Những lỗi bảo mật khi provision permission
+## 10. Security Pitfalls When Provisioning Permissions
 
-| Sai sót | Rủi ro | Phòng ngừa |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Coi `permission.grant` tương đương quyền `document.read` | Người có quyền đọc tự chia sẻ cho người khác | Kiểm tra thẩm quyền cấp riêng |
-| Cho phép sửa `role` hoặc `actions` tùy ý | User tự cấp `admin`, `export`, `policy.update` | Allowlist action/role và kiểm soát cấp quyền |
-| Tin `tenantId` trong request | Tenant A cấp quyền trên resource B | Đối chiếu membership, resource và tenant từ server |
-| Chỉ kiểm tra role grantor | Admin được cấp trên mọi project/tenant | Kiểm tra đúng đối tượng, phạm vi và policy ABAC |
-| Approval không ràng buộc revision | Duyệt read nhưng cấp export | Snapshot/revision/digest được xác minh |
-| Self-provision hoặc self-approval | Một người tự mở quyền nhạy cảm | Maker–checker và SoD theo danh tính thật |
-| Grant không có thời hạn khi công việc tạm | Quyền tích lũy và tồn tại sau nhu cầu | TTL/JIT và review định kỳ |
-| Retry tạo nhiều grant | Quyền trùng, khó thu hồi và kiểm toán | Idempotency, unique constraint, transaction |
-| Đánh dấu `active` trước khi hệ thống đích xác nhận | UI báo đã cấp nhưng quyền chưa nhất quán | Trạng thái provisioning và reconciliation |
-| Quyền thu hồi nhưng cache còn Permit cũ | Tiếp tục đọc dữ liệu trái policy | Cơ chế hiệu lực và invalidation/epoch phù hợp |
-| Provisioning chạy dưới service account toàn quyền | Worker bỏ qua kiểm tra grantor/approval | PEP ở worker, hạn chế service authority |
-| Grant thiếu audit | Không biết ai cấp hoặc do yêu cầu nào | Audit kèm request, approval, actor và phiên bản |
-| Bulk grant chỉ kiểm tra phần tử đầu | Cấp cả quyền ngoài phạm vi | Kiểm tra từng grant và transaction |
-| Lỗi tải policy thì cứ cấp để không gián đoạn | Fail-open, quyền được mở khi hệ thống lỗi | Fail closed, retry có giới hạn và báo lỗi |
+| Treating `permission.grant` as equivalent to `document.read` | Readers share documents with others on their own | Check dedicated grant authority |
+| Allowing arbitrary edits to `role` or `actions` | Users self-grant `admin`, `export`, `policy.update` | Action/role allowlist and provisioning controls |
+| Trusting `tenantId` in request | Tenant A grants permissions on B's resources | Cross-check membership, resource, and tenant on server |
+| Checking only grantor's role | Admins grant across every project/tenant | Check exact object, scope, and ABAC policy |
+| Approval not bound to revision | Approved for read, provisioned for export | Verified snapshot/revision/digest |
+| Self-provision or self-approval | One person opens sensitive permissions for themselves | Maker–checker and SoD on real identities |
+| Grants lacking expiration for temporary work | Permissions accumulate and outlive need | TTL/JIT and periodic review |
+| Retries creating duplicate grants | Duplicate permissions, hard to revoke and audit | Idempotency, unique constraints, transactions |
+| Marking `active` before target system confirms | UI reports granted while permissions are inconsistent | Provisioning state and reconciliation |
+| Grant revoked yet cache retains old Permit | Continued unauthorized data reading | Appropriate validity and invalidation/epoch mechanisms |
+| Provisioning running under global-admin service account | Worker skips grantor/approval checks | PEP in worker, restrict service authority |
+| Grants lacking audit logs | Unknown who granted or for which request | Audit with request, approval, actor, and version |
+| Bulk grant checking only the first element | Grants out-of-scope permissions | Check every grant and use transactions |
+| Granting anyway on policy load failure to avoid downtime | Fail-open, permissions granted when system errors | Fail closed, bounded retry, return error |
 
-### Không để lỗi thành Permit
+### Never Turn Errors into Permit
 
-Khi không đọc được approval, grantable scope, membership hoặc classification của resource, server **không thể chứng minh ALLOW**. Hệ thống nên từ chối thực thi và phản hồi lỗi phù hợp nếu là sự cố hạ tầng, thay vì tự gán role mặc định hay suy rằng mọi tenant admin có quyền cấp mọi thứ.
+When approvals, grantable scopes, memberships, or resource classifications cannot be loaded, the server **cannot prove ALLOW**. The system must refuse execution and return an appropriate error if it is an infrastructure failure, rather than assigning a default role or assuming every tenant admin can grant anything.
 
-Nguyên tắc **deny by default** áp dụng cả lúc cấp quyền và lúc sử dụng. Khi loại action mới được thêm vào mà chưa có chính sách cấp, không được tự động chấp nhận chỉ vì nó đã có route hoặc type TypeScript hợp lệ.
+The **deny by default** principle applies at both grant time and use time. When a new action type is added without a provisioning policy yet, never accept it automatically just because a route or valid TypeScript type exists.
 
-## 11. Kiểm thử và kiểm toán provisioning
+## 11. Testing and Auditing Provisioning
 
-Nên kiểm thử qua **API thực và dữ liệu quyền lưu trữ**, không chỉ hàm `authorizeProvision`. Khi kỳ vọng DENY, kiểm tra không tạo grant mới, không cập nhật membership/role, không phát sự kiện provisioning ngoài quyền.
+Test through **real APIs and persisted permission data**, not just the `authorizeProvision` function. When expecting DENY, verify no new grant is created, no membership/role is updated, and no unauthorized provisioning events are emitted.
 
-| Ca | Dữ kiện | Kỳ vọng |
+| Case | Setup | Expectation |
 | --- | --- | --- |
-| 1 | Tenant admin A có thẩm quyền grant `read` trên D-10/A, request và approval đúng | **ALLOW** và tạo đúng grant |
-| 2 | User thường yêu cầu cấp `read` cho người khác | **DENY** nếu không có quyền grant |
-| 3 | Tenant admin A cấp grant cho tài liệu D-20 thuộc B | **DENY** |
-| 4 | Người cấp tự thêm mình làm grantee | **DENY** theo policy SoD |
-| 5 | Approval do người yêu cầu tự duyệt | **DENY** |
-| 6 | Request được sửa từ `read` sang `export` sau duyệt | **DENY** nếu revision/snapshot lệch |
-| 7 | Grant có action không nằm trong tập `grantableActions` | **DENY** |
-| 8 | Grant dài quá thời hạn tối đa cho phép | **DENY** |
-| 9 | Export tài liệu `restricted` theo luồng bị cấm | **DENY** |
-| 10 | Membership grantee đã bị vô hiệu hóa | **DENY** |
-| 11 | DB/PDP/approval service không khả dụng | **Không provision**, lỗi vận hành phù hợp |
-| 12 | Hai request provision cùng AR-201 đồng thời | **Một grant hợp lệ**, không tạo trùng |
-| 13 | Retry sau khi commit nhưng client mất phản hồi | **Không tạo thêm grant hoặc outbox trùng** |
-| 14 | Mark request provisioned thất bại trong transaction | **Rollback grant**, không báo thành công |
-| 15 | Grant đã `revoked` hoặc hết hạn | **Không được sử dụng** |
-| 16 | Membership của target bị thu hồi giữa kiểm tra và commit | **Không tạo quyền trái chính sách nhất quán** |
-| 17 | Provision vào hệ thống ngoài thất bại | **Không báo active sai**; retry/reconcile |
-| 18 | Một request cấp hàng loạt chứa grant sang tenant khác | **Không cấp phần tử trái quyền** |
+| 1 | Tenant admin A has authority to grant `read` on D-10/A, valid request and approval | **ALLOW** and creates the exact grant |
+| 2 | Regular user requests to grant `read` to someone else | **DENY** if lacking grant authority |
+| 3 | Tenant admin A grants access to document D-20 belonging to B | **DENY** |
+| 4 | Grantor adds themselves as grantee | **DENY** per SoD policy |
+| 5 | Approval self-approved by requester | **DENY** |
+| 6 | Request modified from `read` to `export` after approval | **DENY** if revision/snapshot mismatches |
+| 7 | Grant contains an action not in `grantableActions` | **DENY** |
+| 8 | Grant exceeds maximum allowed duration | **DENY** |
+| 9 | Exporting `restricted` document via forbidden flow | **DENY** |
+| 10 | Grantee membership is disabled | **DENY** |
+| 11 | DB/PDP/approval service unavailable | **Do not provision**, appropriate operational error |
+| 12 | Two concurrent provision requests for the same AR-201 | **One valid grant**, no duplicates |
+| 13 | Retry after commit when client lost response | **No extra grant or duplicate outbox** |
+| 14 | Marking request provisioned fails inside transaction | **Rollback grant**, do not report success |
+| 15 | Grant is `revoked` or expired | **Cannot be used** |
+| 16 | Target's membership revoked between check and commit | **Do not create permission violating consistency policy** |
+| 17 | Provisioning to external system fails | **Do not falsely mark active**; retry/reconcile |
+| 18 | Bulk grant request contains a grant to another tenant | **Do not provision unauthorized items** |
 
-### Audit event
+### Audit Event
 
-Nhật ký tạo grant có thể ghi metadata:
+Grant creation logs can record metadata such as:
 
 ```json
 {
@@ -584,31 +584,31 @@ Nhật ký tạo grant có thể ghi metadata:
 }
 ```
 
-Cần ghi nhận cả nỗ lực bị từ chối và sự cố đánh giá khi phù hợp; tránh ghi access token, mật khẩu, khóa bí mật hoặc nội dung tài liệu không cần thiết. Audit log cũng cần được bảo vệ bằng chính sách quyền riêng. Theo dõi các tín hiệu như liên tiếp tự cấp quyền, yêu cầu grant vượt tenant, quyền export tăng đột biến hoặc lượng grant chưa hết hạn nhưng không còn người phụ trách.
+Record denied attempts and evaluation failures where appropriate; avoid logging access tokens, passwords, secret keys, or unnecessary document contents. Audit logs must also be protected by their own access policies. Monitor signals such as repeated self-provisioning attempts, cross-tenant grant requests, spikes in export grants, or unexpired grants with no accountable owner.
 
-## 12. Tình huống thực hành
+## 12. Practice Scenario
 
-Một nền tảng quản lý hợp đồng có hai tenant A và B. Lan là editor của dự án P-10 thuộc tenant A. Mai là tenant admin A, có quyền cấp `contract.read` trên các hợp đồng thuộc P-10 nhưng không được cấp `contract.export`. Bình là người duyệt độc lập của tenant A.
+A contract management platform has two tenants A and B. Lan is an editor on project P-10 in tenant A. Mai is tenant admin for A, authorized to grant `contract.read` on contracts in P-10 but not authorized to grant `contract.export`. Binh is an independent approver in tenant A.
 
-Lan yêu cầu được đọc hợp đồng C-21 của P-10 trong 2 ngày. Bình duyệt yêu cầu AR-7, và Mai provision grant.
+Lan requests read access to contract C-21 of P-10 for 2 days. Binh approves request AR-7, and Mai provisions the grant.
 
-**Hãy dự đoán kết quả:**
+**Predict the outcomes:**
 
-| Tình huống | Kết quả |
+| Scenario | Outcome |
 | --- | --- |
-| Mai cấp `contract.read` trên C-21/A cho Lan, approval hợp lệ | **ALLOW** nếu mọi điều kiện bổ sung hợp lệ |
-| Mai cấp `contract.export` cho Lan trên C-21/A | **DENY**, vì vượt phạm vi quyền grant |
-| Mai cấp `contract.read` trên C-30 thuộc tenant B | **DENY**, vì khác tenant |
-| Lan đổi AR-7 từ `read` sang `export` sau khi Bình duyệt | **Không được provision** trên bản yêu cầu đã thay đổi |
-| Lan tự gọi API provision grant cho mình | **DENY** theo chính sách cấp quyền |
-| Mai cấp read trên C-21 nhưng hệ thống ghi grant thất bại | **Chưa cấp quyền**; phải xử lý lỗi và retry an toàn |
-| Grant của Lan hết hạn sau 2 ngày | **Không còn ALLOW** dựa trên grant ấy |
-| Lan đổi sang dự án khác và không còn quyền tại P-10 | **Phải đánh giá lại/thu hồi** theo chính sách membership của dự án |
+| Mai grants `contract.read` on C-21/A to Lan, valid approval | **ALLOW** if all additional conditions hold |
+| Mai grants `contract.export` to Lan on C-21/A | **DENY**, because it exceeds grant authority scope |
+| Mai grants `contract.read` on C-30 belonging to tenant B | **DENY**, because of cross-tenant mismatch |
+| Lan changes AR-7 from `read` to `export` after Binh approved | **Must not provision** on the modified request |
+| Lan calls the provision API for herself | **DENY** per provisioning policy |
+| Mai grants read on C-21, but persisting the grant fails | **Not provisioned**; handle error and retry safely |
+| Lan's grant expires after 2 days | **No longer ALLOW** based on that grant |
+| Lan transfers to another project and loses P-10 access | **Must re-evaluate/revoke** per project membership policy |
 
-**Câu hỏi mở:** Nếu Mai cần cấp quyền xem C-21 cho một chuyên gia hỗ trợ bên ngoài tenant A trong 30 phút, có nên chỉ thêm tài khoản đó vào role `tenant_admin` hay không?
+**Open question:** If Mai needs to grant view access on C-21 to an external support specialist outside tenant A for 30 minutes, should she simply add that account to the `tenant_admin` role?
 
-**Gợi ý:** Thiết kế cơ chế chia sẻ bên ngoài hoặc guest có **quy trình phê duyệt, danh tính được xác minh, resource và action giới hạn, expiry ngắn, audit và cơ chế thu hồi**. Không dùng role admin để thay thế một grant đọc có thời hạn; chính sách cross-tenant cần được thiết kế riêng và không tự suy ra từ quyền ở tenant A.
+**Hint:** Design an external sharing or guest mechanism with **an approval workflow, verified identity, restricted resource and action, short expiry, audit, and revocation**. Never use an admin role as a substitute for a time-limited read grant; cross-tenant policies must be designed explicitly and never inferred from permissions in tenant A.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Provision permission** là bước cấp và kích hoạt quyền có kiểm soát trong vòng đời authorization. Cần kiểm tra **thẩm quyền của người cấp**, **người nhận**, **action**, **resource**, **tenant**, **approval**, **phân tách trách nhiệm**, **thời hạn** và **phiên bản nội dung**. Grant đã được tạo không có nghĩa mọi yêu cầu tương lai đều được Permit: server vẫn phải thực thi authorization tại lúc sử dụng, quản lý hiệu lực và thu hồi, đồng bộ cache hoặc hệ thống đích, và ghi dấu kiểm toán. Cấp ít quyền nhất, đúng phạm vi và đúng thời gian giúp giảm rủi ro tự nâng quyền, vượt tenant và quyền tồn đọng.
+**Provision permission** is the controlled step of granting and activating permissions in the authorization lifecycle. Verify **grantor authority**, **grantee**, **action**, **resource**, **tenant**, **approval**, **separation of duties**, **duration**, and **content revision**. Creating a grant does not mean every future request will receive Permit: the server must still enforce authorization at use time, manage validity and revocation, synchronize caches or target systems, and maintain audit trails. Granting least privilege, in the right scope and for the right duration, reduces the risks of self-escalation, cross-tenant access, and lingering entitlements.

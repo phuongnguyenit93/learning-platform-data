@@ -1,60 +1,60 @@
-# Metrics về tải, độ trễ, lỗi và phụ thuộc
+# Metrics for Load, Latency, Errors, and Dependencies
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một dashboard chỉ có CPU và số pod chưa trả lời được người dùng có đăng nhập đúng và đủ nhanh không. Keycloak có thể còn chạy nhưng request chờ database lâu, một IdP ngoài trả lỗi hoặc refresh token tăng đột biến. Ngược lại, login lỗi tăng chưa chắc là server hỏng: có thể người dùng nhập sai hoặc một client gửi yêu cầu không hợp lệ.
+A dashboard showing only CPU and pod counts cannot answer whether users are logging in accurately and fast enough. Keycloak may still be running while requests wait long on the database, an external IdP returns errors, or token refreshes spike sharply. Conversely, rising login errors do not necessarily mean the server is broken: users may be typing wrong passwords or a client may be sending invalid requests.
 
-Muốn quan sát nền tảng danh tính, cần nối bốn nhóm tín hiệu: **tải đang đến**, **thời gian xử lý**, **kết quả/lỗi** và **tình trạng phụ thuộc**. Metrics giúp thấy mức độ và xu hướng; logs, events, traces và phép thử từ bên ngoài giúp giải thích nguyên nhân.
+To observe an identity platform, connect four signal groups: **incoming load**, **processing time**, **outcomes/errors**, and **dependency health**. Metrics reveal magnitude and trends; logs, events, traces, and external probes explain root causes.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Chọn phép đo tải, độ trễ và lỗi đúng phạm vi.
-- Đọc counter, gauge và histogram mà không nhầm tổng tích lũy với tốc độ.
-- Viết các truy vấn PromQL minh họa cho HTTP và user-event metrics.
-- Phân biệt độ trễ tại Keycloak với thời gian hoàn tất một luồng đăng nhập.
-- Đối chiếu database, cache, proxy, LDAP và IdP ngoài trước khi chỉnh tài nguyên.
-- Thiết kế dashboard/cảnh báo có xử lý thiếu dữ liệu và giới hạn cardinality.
+- Choose load, latency, and error measurements with the right scope.
+- Read counters, gauges, and histograms without confusing cumulative totals with rates.
+- Write illustrative PromQL queries for HTTP and user-event metrics.
+- Distinguish latency inside Keycloak from end-to-end completion time of a login flow.
+- Cross-check database, cache, proxy, LDAP, and external IdPs before tuning resources.
+- Design dashboards/alerts that handle missing data and control cardinality.
 
-Nội dung thuộc chương **Quan sát và sự kiện**, áp dụng cho Keycloak làm nền tảng danh tính tập trung với OIDC/SAML, người dùng, role/group, MFA, federation và nhiều tenant. Nội dung tập trung vào tín hiệu dịch vụ và hạ tầng chung, độc lập ngôn ngữ/framework ứng dụng.
+This content belongs to the **Observability and Events** chapter, applying to Keycloak as a centralized identity platform with OIDC/SAML, users, roles/groups, MFA, federation, and multiple tenants. It focuses on shared service and infrastructure signals, independent of application languages/frameworks.
 
-## 1. Bắt đầu bằng câu hỏi vận hành
+## 1. Start with Operational Questions
 
-### 1.1. Bốn nhóm tín hiệu
+### 1.1. Four Signal Groups
 
-| Nhóm | Câu hỏi | Ví dụ cần quan sát |
+| Group | Question | Examples to observe |
 |---|---|---|
-| Tải | Hệ thống đang nhận và giữ bao nhiêu việc? | Request/giây, request đang xử lý, login/refresh theo thời gian |
-| Độ trễ | Việc đó mất bao lâu, nhóm chậm nhất ra sao? | Mean, percentile, tỷ lệ dưới ngưỡng, thời gian luồng thử |
-| Lỗi | Điều gì không hoàn tất như kỳ vọng? | HTTP status, lỗi giao thức/xác thực, timeout, lỗi dependency |
-| Phụ thuộc và bão hòa | Tài nguyên hoặc hệ thống nào đang giới hạn xử lý? | DB pool chờ, query chậm, cache miss, kết nối IdP/LDAP, CPU/I/O |
+| Load | How much work is the system receiving and holding? | Requests/sec, active requests, logins/refreshes over time |
+| Latency | How long does work take, and what does the slowest tail look like? | Mean, percentiles, ratio below threshold, synthetic flow duration |
+| Errors | What is not completing as expected? | HTTP statuses, protocol/auth errors, timeouts, dependency errors |
+| Dependencies & saturation | Which resource or system is limiting processing? | DB pool waits, slow queries, cache misses, IdP/LDAP connections, CPU/I/O |
 
-Một tín hiệu đơn lẻ hiếm khi đủ. Request/giây tăng có thể là tăng trưởng bình thường, retry do lỗi hoặc traffic ngoài ý định. Độ trễ tăng có thể bắt nguồn từ database hoặc IdP dù CPU Keycloak chưa cao.
+A single signal is rarely enough. Rising requests/sec could be normal growth, failure retries, or unintended traffic. Rising latency could stem from the database or IdP even while Keycloak CPU remains low.
 
-### 1.2. Định nghĩa phạm vi trước khi đặt ngưỡng
+### 1.2. Define Scope Before Setting Thresholds
 
-Với mỗi chỉ số, ghi:
+For each indicator, record:
 
 ```text
-Đang đo hoạt động hoặc request nào?
-Đo tại Keycloak, proxy, client hay phụ thuộc?
-Đơn vị là gì?
-Bao gồm realm/client/node nào?
-Cửa sổ thời gian và chu kỳ thu thập?
-Loại request nào được tính hoặc loại trừ?
-Nếu không có traffic hoặc thiếu dữ liệu thì hiển thị thế nào?
+Which activity or request is being measured?
+Measured at Keycloak, proxy, client, or dependency?
+What is the unit?
+Which realms/clients/nodes are included?
+What are the time window and collection interval?
+Which request types are counted or excluded?
+If there is no traffic or data is missing, how is it displayed?
 ```
 
-Đừng gọi một đường “latency” nếu không biết đó là thời gian HTTP server xử lý hay toàn bộ lần đăng nhập gồm redirect, nhập thông tin và MFA.
+Do not label a line “latency” unless you know whether it measures HTTP server processing time or an entire login including redirects, user input, and MFA.
 
-## 2. Bật và thu thập metrics đúng cách
+## 2. Enabling and Collecting Metrics Properly
 
-### 2.1. Endpoint và cấu hình
+### 2.1. Endpoints and Configuration
 
-Keycloak cung cấp `/metrics` theo định dạng Prometheus/OpenMetrics. `metrics-enabled` là lựa chọn build cần áp dụng đúng giai đoạn của bộ triển khai; xem [Gaining insights with metrics](https://www.keycloak.org/observability/configuration-metrics).
+Keycloak exposes `/metrics` in Prometheus/OpenMetrics format. `metrics-enabled` is a build option that must be applied at the proper deployment phase; see [Gaining insights with metrics](https://www.keycloak.org/observability/configuration-metrics).
 
-Với management interface trong tài liệu được đối chiếu, cổng mặc định là `9000`; scheme, path và cổng có thể được cấu hình hoặc kế thừa. Xác minh endpoint thực tế của môi trường thay vì mặc định luôn là HTTP tại cổng ứng dụng. Xem [Configuring the Management Interface](https://www.keycloak.org/server/management-interface).
+For the management interface in the referenced documentation, the default port is `9000`; scheme, path, and port may be configured or inherited. Verify the actual environment endpoint rather than assuming it is always HTTP on the application port. See [Configuring the Management Interface](https://www.keycloak.org/server/management-interface).
 
-Ví dụ các giá trị cấu hình có chủ ý, không phải lệnh triển khai dùng chung:
+Illustrative configuration values, not universal deployment commands:
 
 ```properties
 metrics-enabled=true
@@ -62,65 +62,65 @@ http-metrics-histograms-enabled=true
 http-metrics-slos=100,250,500,1000
 ```
 
-Các bucket ví dụ trên dùng đơn vị milliseconds theo option cấu hình. Metric duration ở ví dụ PromQL phía dưới dùng seconds, nên phải chuyển đơn vị khi chọn `le`.
+The example buckets above use milliseconds per the configuration option. The duration metric in the PromQL examples below uses seconds, so units must be converted when selecting `le`.
 
-Đây là giá trị để diễn giải cơ chế, không phải ngưỡng khuyến nghị cho mọi dịch vụ. Chọn bucket từ mục tiêu và phân bố độ trễ thực tế, đồng thời áp dụng đúng build/runtime options của release đang dùng.
+These values illustrate the mechanism, not recommended thresholds for every service. Select buckets from actual latency targets and distributions, and apply the proper build/runtime options for your release.
 
-### 2.2. Thu thập mọi instance cần quan sát
+### 2.2. Scrape Every Instance That Needs Observation
 
-Counter thường thuộc từng instance. Nếu chỉ scrape một địa chỉ qua load balancer có thể luân phiên node, bạn không có chuỗi ổn định của từng node hoặc toàn cluster.
+Counters typically belong to each instance. Scraping only a single address through a load balancer that rotates across nodes prevents obtaining stable series per node or for the whole cluster.
 
-Collector cần nhận diện các target và giữ nhãn môi trường/cluster/instance phù hợp. Sau đó mới tổng hợp ở truy vấn. Nếu có nhiều bản sao hệ thống thu thập cùng dữ liệu, kho trung tâm còn cần cơ chế tránh tính đôi.
+Collectors must identify targets and retain appropriate environment/cluster/instance labels. Aggregate only at query time. If redundant collector replicas gather the same data, the central store also needs deduplication.
 
-Một cluster có ba node mà dashboard chỉ thấy hai có thể trông ít tải hơn đúng lúc node còn lại đang gặp sự cố.
+A three-node cluster where the dashboard sees only two nodes can look lightly loaded right when the missing node is failing.
 
-### 2.3. Bảo vệ đường quản trị
+### 2.3. Protect the Management Path
 
-Metrics có thể lộ tên realm/client, topology và mẫu hoạt động. Chỉ cho collector/người được phép truy cập qua đường mạng và cơ chế bảo vệ thích hợp.
+Metrics can reveal realm/client names, topology, and activity patterns. Allow only authorized collectors/users access via appropriate network paths and security controls.
 
-Không mở management endpoint ra Internet chỉ để công cụ giám sát dễ kết nối. Bật metrics cũng không tự cung cấp một cơ chế phân quyền theo tenant cho người đọc toàn bộ endpoint.
+Do not expose the management endpoint to the Internet merely for monitoring tool convenience. Enabling metrics also does not automatically provide per-tenant authorization for readers of the whole endpoint.
 
-## 3. Hiểu loại metric và cửa sổ thời gian
+## 3. Understanding Metric Types and Time Windows
 
-### 3.1. Counter, gauge và histogram
+### 3.1. Counter, Gauge, and Histogram
 
-| Loại | Ý nghĩa | Cách đọc phù hợp |
+| Type | Meaning | Proper interpretation |
 |---|---|---|
-| Counter | Tổng tích lũy của sự kiện/quan sát | Tính tốc độ hoặc mức tăng trong cửa sổ; xét reset |
-| Gauge | Giá trị tại thời điểm đo | Xem mức hiện tại, xu hướng, max/avg theo mục tiêu |
-| Histogram | Phân bố quan sát theo bucket | Tính percentile hoặc tỷ lệ dưới ngưỡng từ phân bố |
+| Counter | Cumulative total of events/observations | Compute rate or increase over a window; account for resets |
+| Gauge | Value at the time of measurement | Inspect current level, trend, max/avg per objective |
+| Histogram | Distribution of observations across buckets | Compute percentiles or ratios below thresholds from the distribution |
 
-Counter giảm sau restart không có nghĩa traffic âm. Gauge đang bằng không cũng có thể chỉ là không có việc tại thời điểm scrape, không mô tả mọi đỉnh ngắn giữa hai lần thu thập.
+A counter dropping after a restart does not mean negative traffic. A gauge reading zero may simply mean no work was in flight at scrape time, not describing short spikes between scrapes.
 
-Với counter trong Prometheus, dùng `rate()` trước rồi mới tổng hợp để xử lý reset theo từng chuỗi. Xem [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate).
+For counters in Prometheus, apply `rate()` first and then aggregate so resets are handled per series. See [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate).
 
-### 3.2. Cửa sổ ngắn và dài trả lời khác nhau
+### 3.2. Short and Long Windows Answer Different Questions
 
-Cửa sổ ngắn giúp nhận biết biến động nhanh nhưng nhiễu hơn khi ít traffic. Cửa sổ dài ổn định hơn nhưng có thể làm mờ một sự cố ngắn.
+Short windows detect rapid fluctuations faster but are noisier under low traffic. Long windows are smoother but can obscure brief incidents.
 
-Chu kỳ scrape và cửa sổ tính phải đủ mẫu cho phép tính. Không mặc định `5m` trong ví dụ là lựa chọn tối ưu; cần xét lưu lượng, độ trễ phát hiện mong muốn và khả năng collector.
+Scrape intervals and evaluation windows must contain enough samples for the calculation. Do not assume `5m` in examples is optimal; account for traffic volume, desired detection latency, and collector capability.
 
-Tổng số request từ lúc process chạy không nên đặt cạnh tốc độ request/giây như hai đường có cùng đơn vị.
+Total requests since process startup should not be plotted next to requests/sec as if both shared the same unit.
 
-### 3.3. Thiếu dữ liệu khác với giá trị không
+### 3.3. Missing Data Differs from Zero
 
-Không có series có thể do chưa bật metric, chưa xuất hiện nhãn, target không được scrape hoặc pipeline hỏng. Nó không tự nghĩa là không có lỗi hay không có tải.
+An absent series may result from an unenabled metric, an unseen label, an unscraped target, or a broken pipeline. It does not automatically mean zero errors or zero load.
 
-Dashboard và cảnh báo phải phân biệt ít nhất:
+Dashboards and alerts must distinguish at least:
 
-- Có dữ liệu và không có hoạt động trong phạm vi.
-- Có dữ liệu và hoạt động đang bình thường/bất thường.
-- Không đủ dữ liệu để kết luận.
+- Data present and zero activity in scope.
+- Data present and activity normal/abnormal.
+- Insufficient data to conclude.
 
-Không thêm giá trị không vào mọi truy vấn trống chỉ để panel luôn xanh.
+Do not append zero to every empty query just to keep panels green.
 
-## 4. Tải HTTP và tải danh tính
+## 4. HTTP Load and Identity Load
 
-### 4.1. Request/giây từ HTTP counter
+### 4.1. Requests/Sec from HTTP Counters
 
-Tài liệu [HTTP metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-http) mô tả `http_server_requests_seconds_count`, `http_server_requests_seconds_sum` và các nhãn như method, outcome, status, uri. Có thể dùng count để tính tốc độ request.
+The [HTTP metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-http) documentation describes `http_server_requests_seconds_count`, `http_server_requests_seconds_sum`, and labels such as method, outcome, status, and uri. Counts can be used to compute request rates.
 
-Trong các ví dụ sau, `job="keycloak"` là nhãn do hệ thống thu thập gán trong giả định minh họa. Cần thêm bộ lọc môi trường/cluster của bạn và xác minh tên metric/nhãn từ endpoint thật trước khi dùng.
+In the following examples, `job="keycloak"` is a collector-assigned label assumed for illustration. Add your own environment/cluster filters and verify actual metric/label names from a live endpoint before use.
 
 ```promql
 sum by (uri, method) (
@@ -128,32 +128,32 @@ sum by (uri, method) (
 )
 ```
 
-Kết quả là request/giây theo route và method trong phạm vi đã chọn. Nhãn `uri` có thể là route đã chuẩn hóa, không phải URL đầy đủ hoặc tên realm cụ thể. Không tự lọc theo một nhãn realm/client mà metric HTTP không cung cấp.
+The result is requests/sec by route and method within the selected scope. The `uri` label may be a normalized route rather than a full URL or specific realm name. Do not filter by a realm/client label that the HTTP metric does not provide.
 
-Tách các nhóm request quan trọng: đường xác thực, token/refresh, quản trị và các nhóm khác phù hợp. Nếu gộp tài nguyên tĩnh hoặc request phụ, một thay đổi giao diện có thể làm RPS tăng mà không có thêm lần đăng nhập.
+Separate critical request groups: authentication paths, token/refresh, admin, and other relevant groups. Mixing static assets or auxiliary requests can cause a UI change to raise RPS without adding logins.
 
-### 4.2. Request đang xử lý
+### 4.2. Active Requests
 
-Metric `http_server_active_requests` biểu diễn request đang hoạt động theo nguồn cung cấp. Xem nó theo từng instance và toàn cluster.
+The `http_server_active_requests` metric represents active in-flight requests per provider. Inspect it both per instance and cluster-wide.
 
-Hai tình huống có ý nghĩa khác nhau:
+Two contrasting patterns:
 
-| RPS | Active requests | Khả năng cần điều tra |
+| RPS | Active requests | Investigation possibilities |
 |---|---|---|
-| Tăng | Tăng tương ứng, latency ổn | Tải tăng nhưng còn đáp ứng được |
-| Gần ổn định | Tăng liên tục, latency tăng | Công việc chậm lại hoặc đang tích tụ |
-| Giảm | Vẫn cao | Request bị giữ lâu, dependency hoặc hàng chờ có vấn đề |
-| Giảm | Giảm | Có thể ít traffic, lỗi trước Keycloak hoặc mất thu thập |
+| Rising | Rising proportionally, stable latency | Load is growing while still keeping up |
+| Roughly steady | Rising steadily, rising latency | Work is slowing down or queuing up |
+| Falling | Still high | Requests are held long; dependency or queue issues |
+| Falling | Falling | Possibly low traffic, upstream failure before Keycloak, or lost collection |
 
-Đây là dấu hiệu để chọn hướng điều tra, không phải chẩn đoán chắc chắn.
+These are clues for choosing investigation direction, not definitive diagnoses.
 
-### 4.3. Login, refresh và các hoạt động danh tính
+### 4.3. Login, Refresh, and Identity Activities
 
-HTTP RPS không bằng login/giây. Một phiên có nhiều request và có thể refresh nhiều lần mà không có lần đăng nhập tương tác mới.
+HTTP RPS does not equal logins/sec. One session involves multiple requests and may refresh many times without a new interactive login.
 
-User-event metrics cung cấp counter theo instance và cần bật riêng qua cấu hình tương ứng. Restart làm counter instance bắt đầu lại; muốn nhìn toàn cluster phải thu mọi instance và tổng hợp đúng. Xem [Monitoring user activities with event metrics](https://www.keycloak.org/observability/event-metrics).
+User-event metrics provide per-instance counters and must be enabled separately via corresponding configuration. Restarts reset instance counters; cluster-wide visibility requires scraping every instance and aggregating properly. See [Monitoring user activities with event metrics](https://www.keycloak.org/observability/event-metrics).
 
-Ví dụ tốc độ các loại hoạt động:
+Example activity rates by type:
 
 ```promql
 sum by (realm, event, error) (
@@ -161,13 +161,13 @@ sum by (realm, event, error) (
 )
 ```
 
-Đừng dùng metric tổng hợp này thay audit từng sự kiện. Nó giúp thấy tần suất, không cung cấp đầy đủ lịch sử actor/target hay dữ liệu một lần xử lý cụ thể.
+Do not use this aggregated metric in place of per-event audits. It shows frequencies, not complete actor/target histories or details of a single execution.
 
-## 5. Độ trễ: mean, đuôi phân bố và ngưỡng
+## 5. Latency: Mean, Distribution Tails, and Thresholds
 
-### 5.1. Mean chỉ là một góc nhìn
+### 5.1. Mean Is Only One View
 
-Độ trễ trung bình theo route, tính bằng seconds:
+Mean latency by route, in seconds:
 
 ```promql
 sum by (uri) (
@@ -179,17 +179,17 @@ sum by (uri) (
 )
 ```
 
-Cách này tính trung bình có trọng số theo số request. Không lấy trung bình các mean của node mà bỏ qua node xử lý bao nhiêu request.
+This calculates a request-weighted average. Do not average per-node means while ignoring how many requests each node handled.
 
-Nếu không có request trong cửa sổ, phép chia không có ý nghĩa như một kết quả latency bình thường. Hiển thị trạng thái không có quan sát thay vì diễn giải thành phản hồi tức thời.
+If there are zero requests in the window, division is meaningless as a normal latency reading. Display a no-observations state rather than interpreting it as instant response.
 
-Ví dụ 990 request mất 50 ms và 10 request mất 5 giây có mean khoảng 99,5 ms. Mean dưới 100 ms vẫn che một nhóm người dùng chờ rất lâu.
+For example, 990 requests taking 50 ms and 10 requests taking 5 seconds yield a mean of about 99.5 ms. A mean under 100 ms still hides a group of users waiting very long.
 
-### 5.2. Percentile cần phân bố và phép tổng hợp đúng
+### 5.2. Percentiles Require Distributions and Correct Aggregation
 
-Để dùng classic histogram, phải có các bucket duration được xuất và scrape. Có thể bật histogram HTTP và chọn bucket phù hợp theo tài liệu release.
+To use classic histograms, duration buckets must be exported and scraped. Enable HTTP histograms and choose appropriate buckets per release documentation.
 
-Ví dụ p95 theo route:
+Example p95 by route:
 
 ```promql
 histogram_quantile(
@@ -200,13 +200,13 @@ histogram_quantile(
 )
 ```
 
-Truy vấn giữ `le` khi cộng bucket, sau đó tính percentile. Không lấy trung bình p95 của các node để gọi là p95 toàn cluster. Phép ước lượng phụ thuộc bucket và số quan sát; xem [Prometheus: Histograms and summaries](https://prometheus.io/docs/practices/histograms/).
+The query preserves `le` when summing buckets, then computes the percentile. Do not average per-node p95s and call the result cluster-wide p95. Estimates depend on buckets and sample counts; see [Prometheus: Histograms and summaries](https://prometheus.io/docs/practices/histograms/).
 
-Đối với classic histogram, chỉ gộp các phân bố có cấu trúc bucket tương thích. Khi rollout thay bucket hoặc thay cách instrumentation, phải kiểm tra lại phép tổng hợp trước/sau.
+For classic histograms, aggregate only distributions with compatible bucket schemas. When rolling out changes to buckets or instrumentation, re-verify before/after aggregations.
 
-### 5.3. Tỷ lệ dưới một ngưỡng có thể trực tiếp hơn
+### 5.3. Ratio Below a Threshold Can Be More Direct
 
-Nếu mục tiêu quan sát là request dưới 250 ms, cần bucket đúng ranh giới 0,25 giây trong series seconds. Ví dụ tỷ lệ request không quá ngưỡng này:
+If the observability target is requests under 250 ms, an exact 0.25-second boundary bucket must exist in the seconds series. Example ratio of requests not exceeding this threshold:
 
 ```promql
 sum by (uri) (
@@ -218,23 +218,23 @@ sum by (uri) (
 )
 ```
 
-Truy vấn giả định bucket `le="0.25"` thật sự tồn tại và các target có cấu hình phù hợp. Nếu bucket không có, không thể tự tạo lại phân bố quá khứ bằng cách đổi câu query.
+The query assumes bucket `le="0.25"` actually exists and targets are configured accordingly. If the bucket is absent, you cannot reconstruct past distributions simply by changing the query.
 
-Đây là tỷ lệ latency của các request được chọn, chưa phải tỷ lệ thành công chung. Một lỗi trả rất nhanh có thể làm latency đẹp hơn trong khi người dùng thất bại. Mục tiêu kết hợp thành công và nhanh cần định nghĩa tập request hợp lệ rồi áp dụng bộ lọc kết quả nhất quán.
+This is a latency ratio of selected requests, not an overall success rate. Fast-failing errors can make latency look better while users fail. Combined fast-and-successful targets must define the valid request set and apply consistent outcome filters.
 
-### 5.4. Độ trễ HTTP không bằng toàn luồng đăng nhập
+### 5.4. HTTP Latency Does Not Equal Whole Login Flow
 
-Luồng đăng nhập có thể gồm browser, proxy, Keycloak, IdP ngoài, LDAP, MFA và ứng dụng. Server metrics chỉ đo phần được instrumentation của nó.
+A login flow can span browser, proxy, Keycloak, external IdP, LDAP, MFA, and application. Server metrics measure only their instrumented slice.
 
-Một người dùng mất 30 giây nhập mã MFA không phải 30 giây Keycloak xử lý HTTP. Ngược lại, sự cố DNS hoặc proxy có thể làm người dùng chờ mà request chưa có mặt trong metric Keycloak.
+A user taking 30 seconds to enter an MFA code is not 30 seconds of Keycloak HTTP processing. Conversely, DNS or proxy trouble can stall users without requests ever appearing in Keycloak metrics.
 
-Cần thêm phép thử từ bên ngoài cho luồng đại diện và kết hợp traces/events/logs khi điều tra. Không cộng p95 của các thành phần để tạo “p95 toàn luồng”; percentile không có tính cộng theo cách đó.
+Add external probes for representative flows and combine traces/events/logs when investigating. Do not add component p95s together to create an “end-to-end p95”; percentiles are not additive that way.
 
-## 6. Lỗi HTTP, lỗi giao thức và lỗi xác thực
+## 6. HTTP Errors, Protocol Errors, and Authentication Errors
 
-### 6.1. HTTP status cần đọc trong ngữ cảnh
+### 6.1. HTTP Status Must Be Read in Context
 
-Phân bố tốc độ theo status:
+Rate distribution by status:
 
 ```promql
 sum by (uri, status) (
@@ -242,15 +242,15 @@ sum by (uri, status) (
 )
 ```
 
-Theo dõi nhóm 5xx có thể giúp phát hiện lỗi server, nhưng nó không bao phủ mọi lần người dùng thất bại. Một luồng có thể trả trang HTML, redirect hoặc phản hồi giao thức khác mà ý nghĩa nghiệp vụ là từ chối xác thực.
+Watching 5xx helps detect server errors, but it does not cover every user failure. A flow can return an HTML page, redirect, or another protocol response whose business meaning is authentication rejection.
 
-Cũng không gọi mọi 4xx là downtime. Request sai, quyền thiếu hoặc token không hợp lệ có thể bị từ chối đúng. Cần phân biệt từ chối mong đợi với lỗi của luồng hợp lệ.
+Nor should every 4xx be called downtime. Malformed requests, missing permissions, or invalid tokens may be legitimately rejected. Distinguish expected rejections from failures of valid flows.
 
-### 6.2. User-event metrics dùng nhãn kết quả riêng
+### 6.2. User-Event Metrics Use Separate Outcome Labels
 
-Trong metric `keycloak_user_events_total`, các ví dụ chính thức dùng `event="login"` cho cả login thành công/lỗi; nhãn `error` rỗng khi không lỗi và có mã khi lỗi. Không mặc định nhãn event phải là `LOGIN_ERROR` giống tên trong audit event. Xem [Self-provided metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-keycloak).
+In the `keycloak_user_events_total` metric, official examples use `event="login"` for both login success and failure; the `error` label is empty on success and carries a code on failure. Do not assume the event label must be `LOGIN_ERROR` like the audit event name. See [Self-provided metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-keycloak).
 
-Ví dụ xem tốc độ login có lỗi theo realm/mã lỗi:
+Example viewing errored login rate by realm/error code:
 
 ```promql
 sum by (realm, error) (
@@ -258,180 +258,180 @@ sum by (realm, error) (
 )
 ```
 
-Đặt nó cạnh tổng login quan sát được, lưu lượng client và thay đổi cấu hình. Một số lỗi credential là hành vi bình thường; tăng đột ngột theo phạm vi cụ thể mới là dấu hiệu cần phân tích.
+Place it alongside total observed logins, client traffic, and configuration changes. Some credential errors are normal behavior; sudden spikes within a specific scope warrant analysis.
 
-Nếu chưa có series cho một mã lỗi, query có thể không trả dữ liệu. Chỉ diễn giải thành không có lỗi sau khi biết metric/tập nhãn đang được thu thập đúng và nguồn khỏe.
+If no series exists yet for an error code, the query may return no data. Interpret it as zero errors only after confirming the metric/label set is collected properly and the source is healthy.
 
-### 6.3. Tỷ lệ lỗi phải có mẫu số đã định nghĩa
+### 6.3. Error Ratios Must Have Defined Denominators
 
-Cần xác định rõ:
+Clearly define:
 
 ```text
-Tỷ lệ HTTP 5xx = request 5xx / request HTTP thuộc phạm vi
-Tỷ lệ login lỗi = event login có error / mọi event login thuộc phạm vi
-Tỷ lệ luồng thử thất bại = lần thử không đạt / tổng lần thử hợp lệ
+HTTP 5xx ratio = 5xx requests / HTTP requests in scope
+Login error ratio = login events with error / all login events in scope
+Synthetic flow failure ratio = failed runs / total eligible runs
 ```
 
-Ba tỷ lệ này không thay thế nhau. Cửa sổ không có request/lần thử không tự là 100% thành công. Mất một loại series cũng không được tự biến thành mẫu số nhỏ hơn để kết quả tốt hơn.
+These three ratios do not substitute for one another. A window with zero requests/attempts is not automatically 100% success. Losing one series must not shrink the denominator to make results look better.
 
-Với alert, thường cần xét cả tỷ lệ, số lượng/tốc độ và thời gian kéo dài phù hợp. Một lỗi trong một request khác với 10.000 lỗi trong 10.000 request, dù cùng tỷ lệ 100%.
+For alerts, usually evaluate ratio, volume/rate, and appropriate sustained duration together. One failure out of one request differs from 10,000 failures out of 10,000 requests, despite both being 100%.
 
-## 7. Phụ thuộc: tìm nơi công việc bị chậm hoặc tắc
+## 7. Dependencies: Finding Where Work Slows or Stalls
 
-### 7.1. Bản đồ đường xử lý
+### 7.1. Processing Path Map
 
 ```mermaid
 flowchart LR
-    U[Client hoặc browser] --> P[Proxy và load balancer]
+    U[Client or browser] --> P[Proxy and load balancer]
     P --> K[Keycloak]
     K --> D[Database]
-    K --> C[Cache và các node]
-    K --> L[LDAP hoặc nguồn người dùng]
-    K --> I[IdP ngoài]
-    K --> M[SMTP hoặc dịch vụ liên quan]
+    K --> C[Cache and nodes]
+    K --> L[LDAP or user source]
+    K --> I[External IdP]
+    K --> M[SMTP or related services]
 ```
 
-Không phải mọi request đi qua tất cả các nhánh. Một token refresh và một broker login có dependency profile khác nhau; đó là lý do cần tách nhóm luồng trước khi kết luận.
+Not every request traverses all branches. A token refresh and a broker login have different dependency profiles; that is why flows must be separated before drawing conclusions.
 
-### 7.2. Database connection pool
+### 7.2. Database Connection Pool
 
-Keycloak công bố các metric pool như sau; xem [Database Metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-database):
+Keycloak exposes pool metrics as follows; see [Database Metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting-database):
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `agroal_active_count` | Kết nối đang được sử dụng trong transaction |
-| `agroal_available_count` | Kết nối nhàn rỗi trong pool |
-| `agroal_awaiting_count` | Công việc/luồng đang chờ lấy kết nối |
+| `agroal_active_count` | Connections currently in use inside transactions |
+| `agroal_available_count` | Idle connections in pool |
+| `agroal_awaiting_count` | Work/threads waiting to acquire a connection |
 
-Quan sát theo instance/datasource phù hợp. Pool chờ nhiều là dấu hiệu bão hòa hoặc thời gian giữ kết nối tăng, chưa chỉ rõ nguyên nhân.
+Observe by appropriate instance/datasource. High pool wait counts indicate saturation or rising connection hold times, without yet pinpointing the cause.
 
-Đối chiếu thêm ở database: query latency, lock/wait, CPU, I/O, số kết nối, failover và giới hạn dịch vụ. Nếu database đã quá tải, tăng pool hoặc tăng số node Keycloak có thể tăng thêm cạnh tranh.
+Cross-check on the database side: query latency, locks/waits, CPU, I/O, connection count, failovers, and service limits. If the database is already overloaded, enlarging the pool or adding Keycloak nodes can worsen contention.
 
-Tài liệu Keycloak cũng cảnh báo tăng pool không phải luôn là lựa chọn tốt nhất. Cần biết tại sao kết nối bị giữ lâu trước khi chỉnh số lượng.
+Keycloak documentation also warns that increasing the pool is not always the best choice. Understand why connections are held long before adjusting pool size.
 
-### 7.3. Cache và liên lạc cluster
+### 7.3. Cache and Cluster Communication
 
-Cache có thể làm thay đổi tải xuống database. Khi thấy miss hoặc eviction tăng, cần xét loại cache, phạm vi metric, khởi động lại và workload.
+Caches can change downstream database load. When seeing rising misses or evictions, inspect cache type, metric scope, restarts, and workload.
 
-Không diễn giải hit ratio cao là toàn hệ thống khỏe: một cache khác hoặc đường không đi qua cache vẫn có thể chậm. Hit ratio thấp sau restart cũng khác với thấp kéo dài khi cache đã hoạt động ổn định.
+Do not interpret a high hit ratio as the whole system being healthy: another cache or an uncached path may still be slow. Low hit ratio right after a restart also differs from persistently low ratios in steady state.
 
-Với topology nhiều node/site, quan sát kết nối, độ trễ và trạng thái thành viên từ đúng nguồn được triển khai. Đừng bịa một tên metric cache chung cho mọi release/provider; lấy tên và ngữ nghĩa từ endpoint/tài liệu tương ứng.
+For multi-node/multi-site topologies, monitor connectivity, latency, and membership state from the exact deployed source. Do not invent a generic cache metric name across releases/providers; take names and semantics from the corresponding endpoint/documentation.
 
-### 7.4. LDAP, IdP ngoài và SMTP
+### 7.4. LDAP, External IdPs, and SMTP
 
-Không mặc định Keycloak luôn có sẵn một metric latency riêng cho mọi phụ thuộc ngoài. Khi thiếu, kết hợp metric phía dịch vụ đích, proxy outbound, traces/logs hoặc phép thử được thiết kế phù hợp.
+Do not assume Keycloak always has a dedicated latency metric built in for every external dependency. When lacking, combine target-side metrics, outbound proxies, traces/logs, or well-designed probes.
 
-| Phụ thuộc | Tín hiệu hữu ích | Điều cần tránh kết luận vội |
+| Dependency | Useful signals | Premature conclusions to avoid |
 |---|---|---|
-| LDAP | Kết nối/bind/search latency, lỗi, tải nguồn, network | Login lỗi tăng không tự chứng minh password sai |
-| IdP ngoài | Độ trễ/phản hồi endpoint, lỗi broker, TLS/DNS và trạng thái nhà cung cấp | Keycloak HTTP ổn không bảo đảm toàn broker flow ổn |
-| SMTP | Kết nối/gửi lỗi, queue và kết quả dịch vụ mail | Request gửi được không đồng nghĩa email đã tới inbox |
-| DNS/TLS | Lỗi phân giải/bắt tay, hạn chứng thư và đường tin cậy | CPU thấp không loại trừ lỗi kết nối |
+| LDAP | Connection/bind/search latency, errors, source load, network | Rising login errors do not prove wrong passwords |
+| External IdP | Endpoint latency/responses, broker errors, TLS/DNS, provider status | Healthy Keycloak HTTP does not guarantee broker flows are healthy |
+| SMTP | Connect/send errors, queues, mail service outcomes | Successful send request does not guarantee email reached inbox |
+| DNS/TLS | Resolution/handshake failures, cert expiry, trust paths | Low CPU does not rule out connection failures |
 
-Phép thử dependency phải dùng tài khoản/dữ liệu phù hợp và giới hạn tác động. Không tạo hàng loạt email hoặc khóa tài khoản thật chỉ để đo lỗi.
+Dependency tests must use appropriate accounts/data and limit impact. Do not send mass emails or lock real accounts just to measure failures.
 
-### 7.5. Tài nguyên nền
+### 7.5. Underlying Resources
 
-Kết hợp CPU, memory, container/host limits, throttling, restart, network và storage từ nguồn hạ tầng. Các tín hiệu này giải thích năng lực và sự ổn định của process, nhưng vẫn cần đặt cạnh ảnh hưởng dịch vụ.
+Combine CPU, memory, container/host limits, throttling, restarts, network, and storage from infrastructure sources. These signals explain process capacity and stability, yet still must sit alongside service impact.
 
-CPU trung bình thấp có thể che một node nóng hoặc một nhóm request chờ I/O. Tổng hợp toàn cluster cần có đường drill-down từng node để phát hiện mất cân bằng phân phối.
+Low average CPU can hide one hot node or a group of requests waiting on I/O. Cluster-wide aggregates need per-node drill-down to detect distribution imbalances.
 
-## 8. Nhãn và cardinality là một phần của thiết kế
+## 8. Labels and Cardinality Are Part of Design
 
-### 8.1. Mỗi tổ hợp nhãn là một chuỗi
+### 8.1. Each Label Combination Is a Time Series
 
-Nếu có nhiều realm, client, event, error, instance và bucket, số chuỗi có thể tăng nhanh. Histogram còn nhân số chuỗi theo các bucket được xuất.
+With many realms, clients, events, errors, instances, and buckets, series counts can grow rapidly. Histograms further multiply series counts by exported buckets.
 
-Chọn nhãn từ câu hỏi thật sự cần trả lời. Tài liệu event metrics cho biết các chiều client/IdP có thể tăng tải thu thập; không mặc định bật mọi chiều cho một triển khai lớn.
+Select labels from questions you genuinely need answered. Event metrics documentation notes that client/IdP dimensions can raise collection load; do not enable every dimension by default on a large deployment.
 
-Không dùng user ID, session ID, token, email, IP hoặc URL có tham số tự do làm nhãn metric. Chúng tạo cardinality cao và còn làm dữ liệu nhạy cảm lan sang kho quan sát.
+Do not use user ID, session ID, token, email, IP, or URLs with unconstrained parameters as metric labels. They create high cardinality and spread sensitive data into the metrics store.
 
-### 8.2. Giữ chi tiết ở nguồn phù hợp
+### 8.2. Keep Details in the Right Source
 
-Metrics dùng để phát hiện và định vị phạm vi; audit events/logs/traces được bảo vệ dùng để điều tra chi tiết. Không cần một chuỗi riêng cho từng người dùng để biết login errors đang tăng ở realm nào.
+Metrics detect and localize scope; protected audit events/logs/traces investigate details. You do not need a separate time series per user to see which realm has rising login errors.
 
-Nếu muốn drill-down tới client, xác minh nhãn đó thực sự được bật và chi phí phù hợp. Không tạo bộ lọc dashboard theo nhãn không tồn tại rồi coi panel trống là không có hoạt động.
+If drilling down to clients, verify that label is genuinely enabled and its cost is acceptable. Do not build dashboard filters on nonexistent labels and treat empty panels as zero activity.
 
-### 8.3. Theo dõi thay đổi instrumentation
+### 8.3. Track Instrumentation Changes
 
-Sau nâng cấp, tên metric, nhãn, bucket hoặc tập event có thể khác. Kiểm tra dashboard/recording rules/alerts với output thật của đích trước khi dựa vào so sánh lịch sử.
+After upgrades, metric names, labels, buckets, or event sets may differ. Verify dashboards/recording rules/alerts against actual endpoint output before relying on historical comparisons.
 
-Một đồ thị giảm về không ngay sau deploy có thể do query cũ không còn khớp. Đặt annotation/revision và theo dõi chất lượng thu thập để phân biệt cải thiện dịch vụ với mất tín hiệu.
+A graph dropping to zero right after deploy may happen because an old query no longer matches. Add deployment/revision annotations and monitor collection quality to distinguish service improvements from lost signals.
 
-## 9. Dashboard và cảnh báo có thể hành động
+## 9. Actionable Dashboards and Alerts
 
-### 9.1. Bố cục theo câu hỏi
+### 9.1. Layout by Question
 
-Một dashboard khởi đầu có thể gồm:
+A starter dashboard can include:
 
-| Vùng | Tín hiệu |
+| Section | Signals |
 |---|---|
-| Phạm vi và chất lượng dữ liệu | Môi trường/cluster, target đang được thu, độ mới mẫu |
-| Ảnh hưởng dịch vụ | Luồng thử đại diện, error ratio và latency của request hợp lệ |
-| Tải | HTTP RPS, active requests, login/refresh rate |
-| Phân bố độ trễ | Mean, p95/p99 phù hợp, tỷ lệ dưới ngưỡng theo route |
-| Phụ thuộc | DB pool/DB engine, cache, LDAP/IdP và network liên quan |
-| Tài nguyên và thay đổi | CPU/memory/limits/restart, deploy/configuration markers |
+| Scope and data quality | Environment/cluster, scraped targets, sample freshness |
+| Service impact | Representative synthetic flows, error ratios, and latency of valid requests |
+| Load | HTTP RPS, active requests, login/refresh rates |
+| Latency distribution | Mean, appropriate p95/p99, ratio below threshold by route |
+| Dependencies | DB pool/engine, cache, LDAP/IdP, and related network |
+| Resources and changes | CPU/memory/limits/restarts, deploy/configuration markers |
 
-Luôn có liên kết từ tín hiệu ảnh hưởng xuống nhóm route, node, realm hoặc client mà dữ liệu thật sự cho phép.
+Always provide links from impact signals down to routes, nodes, realms, or clients where actual data permits.
 
-### 9.2. Phân biệt cảnh báo ảnh hưởng và cảnh báo nguyên nhân
+### 9.2. Distinguish Symptom Alerts from Cause Alerts
 
-Cảnh báo “luồng đăng nhập hợp lệ thất bại” mô tả ảnh hưởng. Cảnh báo “DB pool có công việc chờ kéo dài” mô tả một dấu hiệu nguyên nhân/năng lực. Ghép cả hai giúp ưu tiên và điều tra.
+An alert “valid login flow failing” describes user impact. An alert “DB pool has sustained waiting work” describes a cause/capacity symptom. Pairing both aids prioritization and investigation.
 
-Không dùng một ngưỡng CPU chung làm đại diện duy nhất cho khả dụng. Đồng thời, không chờ CPU lên cao khi thời gian chờ dependency đã khiến dịch vụ lỗi.
+Do not use a single generic CPU threshold as the sole proxy for availability. Equally, do not wait for CPU to spike when dependency waits are already breaking the service.
 
-Cảnh báo cần người nhận, khoảng thời gian, điều kiện mất dữ liệu và runbook có thể thực hiện. Ngưỡng trong ví dụ phải được thay bằng mục tiêu/baseline của tổ chức; không có một p95 chung đúng cho mọi đường login, token và quản trị.
+Alerts need recipients, evaluation windows, missing-data handling, and executable runbooks. Example thresholds must be replaced by organizational targets/baselines; no single p95 suits every login, token, and admin route.
 
-### 9.3. Tránh phản ứng làm nặng phụ thuộc
+### 9.3. Avoid Reactions That Overload Dependencies
 
-Khi latency tăng, việc tăng replica hoặc pool theo phản xạ có thể tăng tải database/IdP và khiến lỗi lan rộng. Trước khi đổi cấu hình, kiểm tra saturation và giới hạn của hệ thống đích.
+When latency rises, reflexively adding replicas or enlarging pools can increase load on the database/IdP and widen failures. Before changing configuration, check saturation and target system limits.
 
-Giảm timeout không tự làm dependency nhanh hơn; tăng timeout cũng có thể giữ nhiều request hơn. Điều chỉnh cần gắn với thiết kế retry, giới hạn đồng thời và bằng chứng tải.
+Lowering timeouts does not make dependencies faster; raising timeouts can hold more requests in flight. Adjustments must align with retry design, concurrency limits, and load evidence.
 
-## 10. Ví dụ đọc chuỗi tín hiệu
+## 10. Examples of Reading Signal Chains
 
-### 10.1. RPS gần ổn định, latency và DB wait tăng
+### 10.1. Steady RPS, Rising Latency and DB Waits
 
-Giả sử RPS không thay đổi nhiều, active requests tăng, p95 token endpoint tăng và `agroal_awaiting_count` tăng trên nhiều node. CPU Keycloak chưa cao.
+Suppose RPS changes little, active requests climb, token endpoint p95 rises, and `agroal_awaiting_count` rises across multiple nodes. Keycloak CPU stays moderate.
 
-Hướng phân tích:
+Analysis steps:
 
-1. Kiểm tra đủ target và cùng cửa sổ thời gian.
-2. Đối chiếu query latency/lock/I/O phía database và thay đổi gần đó.
-3. Kiểm tra cache/workload để biết số lần truy cập DB trên mỗi request có đổi không.
-4. Dùng log/trace phù hợp xác nhận đường chờ, tránh chỉ nhìn tương quan.
-5. Chọn cách xử lý theo nguyên nhân; chưa có căn cứ tăng pool/replica.
+1. Verify all targets are present and windows align.
+2. Cross-check database query latency/locks/I/O and recent changes.
+3. Check caches/workloads to see if DB accesses per request changed.
+4. Use logs/traces as appropriate to confirm the wait path rather than relying on correlation alone.
+5. Act on the root cause; there is not yet justification to enlarge pools/replicas.
 
-Nếu database có lock kéo dài, tăng thêm kết nối có thể chỉ tạo thêm công việc chờ.
+If the database has prolonged locks, adding more connections may only pile up more waiting work.
 
-### 10.2. HTTP ổn nhưng người dùng broker login chậm
+### 10.2. Healthy Overall HTTP While Broker Logins Are Slow
 
-HTTP mean tổng thể và 5xx ổn, nhưng luồng thử qua một IdP chậm hơn rõ rệt. Có thể các request nhanh khác chiếm phần lớn traffic và che nhóm bị ảnh hưởng.
+Overall HTTP mean and 5xx look fine, yet synthetic flows through one IdP are noticeably slower. Fast non-broker requests may dominate total traffic and mask the affected group.
 
-Tách flow/client/phụ thuộc theo khả năng quan sát. Kiểm tra redirect/network, endpoint IdP và event broker. Không kết luận toàn bộ trải nghiệm tốt chỉ vì một mean gộp vẫn đẹp.
+Split by flow/client/dependency where observability allows. Check redirects/network, IdP endpoints, and broker events. Do not conclude overall user experience is healthy just because an aggregate mean looks good.
 
-### 10.3. Login errors tăng sau đổi cấu hình
+### 10.3. Login Errors Rise After a Configuration Change
 
-Nếu user-event metrics tăng mã lỗi trong một realm ngay sau deploy, trong khi DB và hạ tầng ổn, đối chiếu admin events/revision cấu hình và nhóm client liên quan.
+If user-event metrics show error codes climbing in one realm immediately after deployment while DB and infrastructure remain healthy, check admin events/config revisions and affected client groups.
 
-Có thể là cấu hình tích hợp sai hoặc kiểm tra giao thức mới từ chối request không hợp lệ. Cần sửa luồng đúng nguyên tắc; không tắt bảo vệ hoặc cấp quyền rộng chỉ để đường lỗi về không.
+It may be a misconfigured integration or a new protocol check rejecting invalid requests. Fix the flow properly; do not disable protections or widen permissions just to drive the error line back to zero.
 
-## 11. Bài thực hành
+## 11. Practice Lab
 
-Trong môi trường thử có workload được phép, tạo một dashboard nhỏ và ghi lại giả định của từng panel.
+In a test environment with permitted workload, build a small dashboard and document each panel's assumptions.
 
-**Các việc cần làm:**
+**Tasks:**
 
-1. Xác minh release, endpoint, các target và metric/nhãn thật sự tồn tại.
-2. Thu HTTP count/sum và active requests; bật histogram với bucket phù hợp bài thử.
-3. Tính RPS, mean và percentile từ các truy vấn đã giới hạn đúng môi trường.
-4. Bật user-event metrics nếu release/phạm vi hỗ trợ; quan sát login thành công và lỗi từ tài khoản thử.
-5. Quan sát DB pool cùng metric phía database được cấp quyền.
-6. Tạo một thay đổi tải nhỏ và một tình huống dependency chậm được kiểm soát.
-7. Phân biệt tăng tải với tăng thời gian giữ công việc.
-8. Thử mất scrape để xác nhận dashboard không hiển thị nhầm thành dịch vụ khỏe.
+1. Verify the release, endpoints, targets, and which metrics/labels actually exist.
+2. Collect HTTP count/sum and active requests; enable histograms with buckets suited to the test.
+3. Compute RPS, mean, and percentiles from properly environment-scoped queries.
+4. Enable user-event metrics if supported by the release/scope; observe login successes and errors from a test account.
+5. Observe the DB pool alongside permitted database-side metrics.
+6. Generate a small load shift and a controlled slow-dependency scenario.
+7. Distinguish higher load from longer request hold times.
+8. Simulate a lost scrape to confirm the dashboard does not falsely show the service as healthy.
 
-**Kết quả cần ghi:** đơn vị, phạm vi, cửa sổ, nhãn, nguồn dữ liệu, kết quả đo và những điều chưa thể kết luận. Không đưa token, credential hoặc dữ liệu cá nhân không cần thiết vào báo cáo.
+**Results to record:** units, scope, windows, labels, data sources, measured values, and what cannot yet be concluded. Do not include tokens, credentials, or unnecessary personal data in reports.
 
-Một bộ metrics hữu ích phải nối được tải với thời gian xử lý và kết quả, rồi dẫn tới phụ thuộc hoặc tài nguyên cần điều tra. Giá trị của dashboard nằm ở quyết định vận hành mà nó hỗ trợ: phát hiện đúng ảnh hưởng, thu hẹp phạm vi có bằng chứng và kiểm chứng rằng thay đổi đã cải thiện dịch vụ danh tính.
+A useful metrics suite connects load to processing time and outcomes, then points toward the dependency or resource needing investigation. A dashboard's value lies in the operational decisions it supports: accurately detecting impact, narrowing scope with evidence, and verifying that a change improved the identity service.

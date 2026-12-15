@@ -1,142 +1,142 @@
-# Post-incident privilege review: rà soát quyền đặc biệt sau sự cố
+# Post-Incident Privilege Review: Reviewing Privileged Access After an Incident
 
-## 1. Mục tiêu và vị trí trong ứng phó sự cố
+## 1. Objective and Role in Incident Response
 
-Post-incident privilege review là hoạt động rà soát các quyền đặc biệt sau sự cố để xác định quyền nào đã bị lợi dụng, quyền nào vẫn còn tồn tại và quyền nào cần thay đổi trước khi chấp nhận trạng thái vận hành mới. Trong bối cảnh Privileged Access Management (PAM), đối tượng rà soát không chỉ là tài khoản quản trị. Phạm vi còn bao gồm service account, nhóm quản trị, role, quyền ủy nhiệm, credential trong vault, khóa SSH, token, chính sách truy cập và các đường đi cho phép trở thành người quản trị.
+A post-incident privilege review evaluates privileged access after an incident to determine which privileges were abused, which remain active, and which must change before accepting a new operational state. Within Privileged Access Management (PAM), review targets extend beyond human admin accounts. Scope also covers service accounts, admin groups, roles, delegated rights, vault credentials, SSH keys, tokens, access policies, and paths that allow becoming an administrator.
 
-Kết quả cần đạt là một tập kết luận có bằng chứng:
+The required output is an evidence-backed set of conclusions:
 
-- Ai hoặc workload nào còn khả năng thực hiện hành động đặc quyền?
-- Khả năng đó đến từ đâu, đi qua những hệ thống nào và có bị giới hạn đúng không?
-- Những quyền được tạo tạm trong sự cố đã được thu hồi hoặc chuyển thành quyền chính thức có kiểm soát chưa?
-- Biện pháp khắc phục có thực sự chặn đường truy cập cũ hay mới chỉ thay đổi cấu hình trên giấy?
-- Rủi ro nào còn tồn tại, ai chấp nhận và đến khi nào phải xử lý?
+- Who or which workload still holds the ability to perform privileged actions?
+- Where does that ability originate, which systems does it traverse, and is it properly bounded?
+- Have temporary privileges created during the incident been revoked or transitioned into controlled permanent access?
+- Did remediation measures actually block old access paths or merely change paper configurations?
+- Which residual risks remain, who accepts them, and by when must they be resolved?
 
-Rà soát sau sự cố không thay thế containment khẩn cấp. Nếu phát hiện một đường truy cập của đối tượng tấn công còn hoạt động, cần chuyển ngay phát hiện đó về luồng ứng phó sự cố để xử lý theo thẩm quyền. Không đợi hoàn thành báo cáo cuối cùng mới thu hồi một token đang bị lạm dụng.
+Post-incident review does not replace urgent containment. If an active attacker access path is discovered, immediately route that finding back into the incident response track under proper authority. Never wait for a final report to revoke an actively abused token.
 
-Hoạt động này cũng không đồng nghĩa với một cuộc họp tổng kết kinh nghiệm. Tổng kết kinh nghiệm tìm nguyên nhân và cải tiến quy trình; privilege review kiểm chứng một tập quyền và khả năng truy cập cụ thể. Hai hoạt động hỗ trợ nhau nhưng cần sản phẩm bàn giao riêng.
+Nor is this activity synonymous with a lessons-learned retrospective. Retrospectives identify root causes and process improvements; a privilege review verifies a concrete set of privileges and access capabilities. The two activities support each other but require separate deliverables.
 
-## 2. Rà soát quyền được cấp và khả năng thực hiện quyền
+## 2. Reviewing Granted Privileges vs. Ability to Exercise Privileges
 
-Một sai sót phổ biến là chỉ xuất danh sách thành viên nhóm quản trị rồi đánh dấu đã hoàn thành. Danh sách đó mới mô tả một phần cấu hình quyền, chưa chứng minh khả năng truy cập còn hiệu lực.
+A common mistake is exporting an admin group membership list and marking the task complete. That list reflects only part of privilege configuration and does not prove whether access capability remains effective.
 
-### 2.1. Quyền được cấp
+### 2.1. Granted Privileges
 
-Quyền được cấp có thể xuất hiện dưới nhiều dạng:
+Granted privileges may take many forms:
 
-- Thành viên trực tiếp hoặc gián tiếp của nhóm quản trị.
-- Role được gán tại tài khoản, dự án, subscription, tenant hoặc tài nguyên.
-- Quyền sử dụng một credential trong vault.
-- Quyền phê duyệt hoặc tự kích hoạt một role JIT.
-- Quyền sửa policy, workflow, pipeline hoặc cấu hình cấp quyền.
-- Quyền impersonation, assume role hoặc ủy nhiệm sang một danh tính khác.
+- Direct or indirect membership in administrative groups.
+- Roles assigned at account, project, subscription, tenant, or resource levels.
+- Permission to use a vault credential.
+- Permission to approve or self-activate a JIT role.
+- Permission to edit policies, workflows, pipelines, or provisioning configs.
+- Impersonation, role assumption, or delegation rights to another identity.
 
-### 2.2. Khả năng thực hiện quyền
+### 2.2. Ability to Exercise Privileges
 
-Khả năng thực hiện quyền phụ thuộc cả trạng thái chạy và chuỗi tin cậy:
+Actual ability depends on both runtime state and trust chains:
 
-- Một phiên quản trị đã được mở trước thời điểm thu hồi role.
-- Access token hoặc credential tạm thời còn hiệu lực.
-- Mật khẩu hoặc khóa đã được sao chép ra ngoài vault.
-- Quyền kế thừa qua nhóm lồng nhau hoặc role cha.
-- Một máy trung gian có agent, scheduler hoặc tác vụ chạy với quyền cao.
-- Một workload có thể đọc secret của danh tính mạnh hơn.
-- Một tài khoản không có role quản trị trực tiếp nhưng có thể sửa pipeline triển khai lên production.
+- An administrative session opened before role revocation.
+- Still-valid access tokens or temporary credentials.
+- Passwords or keys copied outside the vault.
+- Inherited privileges through nested groups or parent roles.
+- An intermediate host running agents, schedulers, or tasks with high privileges.
+- A workload able to read secrets belonging to a stronger identity.
+- An account lacking direct admin roles that can modify production deployment pipelines.
 
-Vì vậy, mỗi kết luận cần tách hai câu hỏi: “quyền được cấp đã thay đổi chưa?” và “khả năng thực hiện hành động cũ đã chấm dứt chưa?”. Hai câu hỏi này phải có bằng chứng riêng nếu cơ chế của hệ thống yêu cầu.
+Therefore, every finding must separate two questions: "have granted privileges changed?" and "has the ability to perform old actions ceased?" These two questions require separate evidence if system mechanics demand it.
 
-Ví dụ: xóa một tài khoản khỏi nhóm quản trị là bằng chứng thay đổi membership. Điều đó không tự chứng minh mọi phiên và mọi token được phát hành trước đó đã mất hiệu lực. Nhóm xử lý phải kiểm tra cơ chế cụ thể của từng hệ thống, thời gian sống của token và trạng thái phiên tại nơi nhận truy cập.
+For example, removing an account from an admin group is evidence of changed membership. It does not automatically prove previously issued sessions and tokens are invalidated. Reviewers must check specific system mechanisms, token lifetimes, and session states at receiving targets.
 
-## 3. Xác định phạm vi từ sự cố, không chỉ từ hệ thống PAM
+## 3. Scope Driven by the Incident, Not Only by the PAM System
 
-Phạm vi review nên bắt đầu từ các danh tính, tài sản và đường truy cập liên quan đến sự cố, sau đó mở rộng theo quan hệ tin cậy có bằng chứng.
+Review scope should start from identities, assets, and access paths tied to the incident, then expand along evidenced trust relationships.
 
-Có thể chia phạm vi thành ba lớp:
+Scope can be divided into three layers:
 
-| Lớp | Nội dung rà soát | Câu hỏi trọng tâm |
+| Layer | Review Content | Key Question |
 | --- | --- | --- |
-| Trực tiếp | Danh tính bị chiếm, credential bị lộ, hệ thống bị truy cập | Đường truy cập nào đã được sử dụng hoặc có dấu hiệu bị sử dụng? |
-| Liên đới | Role có thể assume, secret có thể đọc, máy quản trị có thể tiếp cận | Từ điểm bị chiếm có thể mở rộng đến đâu? |
-| Phục hồi | Quyền cấp thêm cho ứng cứu, tài khoản tạm, ngoại lệ chính sách | Sau khi xử lý sự cố, quyền tạm nào vẫn còn? |
+| Direct | Compromised identities, exposed credentials, accessed systems | Which access paths were used or show signs of use? |
+| Collateral | Assumable roles, readable secrets, reachable admin hosts | How far could access expand from the compromised point? |
+| Recovery | Extra privileges granted for response, temporary accounts, policy exceptions | Post-incident, which temporary privileges remain? |
 
-Một sự cố liên quan đến service account triển khai có thể yêu cầu rà soát cả pipeline CI/CD, kho secret, artifact registry, cơ chế ký và quyền trên hệ thống đích. Chỉ kiểm tra danh sách tài khoản trong PAM sẽ bỏ sót các đường truy cập nằm ngoài gateway hoặc vault.
+An incident involving a deployment service account may require reviewing CI/CD pipelines, secret stores, artifact registries, signing mechanisms, and target-system privileges. Checking only account lists inside PAM misses access paths outside gateways or vaults.
 
-Phạm vi cần ghi rõ:
+Scope should explicitly document:
 
-1. Mã sự cố và mục tiêu review.
-2. Danh tính người dùng, workload và nhóm có liên quan.
-3. Hệ thống cấp quyền và hệ thống thực thi quyền.
-4. Tài sản, môi trường và ranh giới tin cậy.
-5. Khoảng thời gian rà soát và múi giờ sử dụng.
-6. Nguồn dữ liệu đã có, nguồn còn thiếu và mức độ tin cậy.
-7. Phần ngoài phạm vi, lý do và người chấp nhận giới hạn đó.
+1. Incident ID and review objective.
+2. Relevant user identities, workloads, and groups.
+3. Privilege-issuing systems and privilege-enforcing systems.
+4. Assets, environments, and trust boundaries.
+5. Review time window and timezone used.
+6. Available data sources, missing sources, and confidence levels.
+7. Out-of-scope items, rationale, and who accepted those boundaries.
 
-Phạm vi có thể thay đổi khi phát hiện thêm đường truy cập. Mọi lần mở rộng cần cập nhật danh sách tài sản và người phụ trách để không có phần việc bị bỏ lại giữa các đội.
+Scope may evolve as additional access paths are uncovered. Every expansion must update asset lists and owners so tasks do not fall between teams.
 
-## 4. Bảo toàn bằng chứng và dựng mốc thời gian
+## 4. Preserving Evidence and Establishing Timeline Milestones
 
-Review cần dữ liệu đủ để so sánh trạng thái trước, trong và sau sự cố. Trước khi xóa tài khoản tạm hoặc thay đổi policy, lưu lại bằng chứng phù hợp với quy trình ứng phó sự cố của tổ chức. Nếu rủi ro đang diễn ra đòi hỏi hành động ngay, việc bảo vệ hệ thống được thực hiện theo quyết định của người chỉ huy sự cố; ghi lại hành động, thời điểm và tác động đến bằng chứng.
+Reviews require enough data to compare pre-incident, during-incident, and post-incident states. Before deleting temporary accounts or modifying policies, preserve evidence per organizational incident response workflows. If active risk demands immediate action, system protection proceeds under the incident commander's decision; record actions, timestamps, and impact on evidence.
 
-### 4.1. Những dữ liệu cần thu thập
+### 4.1. Data to Collect
 
-- Danh sách role, membership, policy và quyền ủy nhiệm.
-- Audit log của hệ thống danh tính, PAM, vault và tài nguyên đích.
-- Lịch sử checkout secret, rotation và thay đổi ACL của vault.
-- Lịch sử cấp, kích hoạt, hết hạn và thu hồi JIT/JEA.
-- Metadata phiên quản trị và bản ghi phiên nếu có.
-- Lịch sử đăng ký khóa, chứng thư, API key và phương thức xác thực.
-- Thay đổi cấu hình pipeline, agent, scheduler và tài khoản chạy dịch vụ.
-- Ticket phê duyệt, quyết định khẩn cấp và các ngoại lệ trong thời gian ứng cứu.
+- Lists of roles, memberships, policies, and delegated rights.
+- Audit logs from identity systems, PAM, vault, and target resources.
+- History of secret checkouts, rotations, and vault ACL changes.
+- History of JIT/JEA grants, activations, expirations, and revocations.
+- Administrative session metadata and recordings if available.
+- Registration history of keys, certificates, API keys, and authentication methods.
+- Configuration changes to pipelines, agents, schedulers, and service accounts.
+- Approval tickets, emergency decisions, and exceptions during response.
 
-Không đưa giá trị secret, private key hoặc token còn hiệu lực vào bảng review. Dùng mã định danh, fingerprint phù hợp, phiên bản credential và đường dẫn đến bằng chứng đã được kiểm soát truy cập.
+Do not put raw secrets, private keys, or still-valid tokens into review tables. Use IDs, appropriate fingerprints, credential versions, and paths to access-controlled evidence.
 
-### 4.2. Dòng thời gian tối thiểu
+### 4.2. Minimum Timeline
 
-Một dòng thời gian hữu ích có thể gồm:
+A useful timeline may include:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| T0 | Trạng thái gần nhất được xác nhận là đáng tin cậy |
-| T1 | Dấu hiệu xâm nhập sớm nhất đã biết |
-| T2 | Thời điểm phát hiện và bắt đầu ứng phó |
-| T3 | Các thay đổi containment, thu hồi hoặc cấp quyền khẩn cấp |
-| T4 | Phục hồi dịch vụ và xác minh trạng thái quyền |
-| T5 | Đóng review hoặc bàn giao rủi ro tồn dư |
+| T0 | Most recent state confirmed trustworthy |
+| T1 | Earliest known sign of compromise |
+| T2 | Time of detection and response start |
+| T3 | Containment, revocation, or emergency privilege changes |
+| T4 | Service restoration and privilege state verification |
+| T5 | Review closure or residual risk handoff |
 
-T1 là “sớm nhất đã biết”, không mặc định là thời điểm xâm nhập thật sự bắt đầu. Nếu log chỉ được lưu trong một khoảng ngắn, cần ghi rõ giới hạn quan sát.
+T1 is "earliest known," not necessarily when intrusion truly began. If logs are retained only briefly, explicitly document that visibility limit.
 
-Chuẩn hóa thời gian khi đối chiếu log. Lưu cả thời điểm sự kiện, thời điểm thu thập và nguồn phát sinh. Sai lệch đồng hồ hoặc độ trễ ghi log có thể làm thứ tự sự kiện trông khác thực tế.
+Normalize timestamps when reconciling logs. Keep event time, collection time, and originating source. Clock skew or logging delays can make event order appear different from reality.
 
-### 4.3. Chọn baseline có thể tin cậy
+### 4.3. Selecting a Trustworthy Baseline
 
-Không mặc định cấu hình ngay trước lúc phát hiện là baseline an toàn. Đối tượng tấn công có thể đã thêm role hoặc khóa từ trước đó.
+Never assume the configuration immediately prior to detection is a safe baseline. The attacker may have added roles or keys earlier.
 
-Ưu tiên đối chiếu nhiều nguồn: cấu hình được phê duyệt, lịch sử thay đổi, snapshot đủ sớm, khai báo hạ tầng và xác nhận của chủ hệ thống. Một baseline được lưu trong cùng môi trường đã bị chiếm cần được đánh giá lại tính toàn vẹn. Nếu chưa chứng minh được baseline đáng tin cậy, báo cáo phải thể hiện sự không chắc chắn này.
+Prioritize cross-checking multiple sources: approved configurations, change history, sufficiently early snapshots, infrastructure-as-code definitions, and system owner confirmations. A baseline stored within the same compromised environment requires integrity re-evaluation. If a trustworthy baseline cannot yet be proven, the report must reflect that uncertainty.
 
-## 5. Lập sổ rà soát quyền
+## 5. Building the Privilege Review Register
 
-Sổ rà soát là nơi liên kết từng quyền hoặc đường truy cập với quyết định xử lý và bằng chứng xác minh. Một dòng không nhất thiết tương ứng một tài khoản; có thể là một quan hệ “principal → role → tài nguyên” hoặc một đường truy cập có nhiều bước.
+The review register links each privilege or access path to handling decisions and verification evidence. One row need not equal one account; it may represent a "principal → role → resource" relationship or a multi-step access path.
 
-Các trường nên có:
+Recommended fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Principal ID và loại danh tính | Tránh nhầm tài khoản trùng tên hoặc tài khoản được tạo lại |
-| Owner nghiệp vụ và owner kỹ thuật | Xác định người giải thích nhu cầu và người thực hiện thay đổi |
-| Tài nguyên, môi trường, phạm vi quyền | Biết quyền áp dụng ở đâu và rộng đến mức nào |
-| Nguồn cấp quyền | Role trực tiếp, nhóm, kế thừa, vault, ủy nhiệm hoặc cơ chế khác |
-| Quyền hiệu lực và đường nâng quyền | Mô tả khả năng thực tế, không chỉ nhãn role |
-| Nhu cầu hợp lệ | Công việc cụ thể cần quyền này |
-| Liên hệ với sự cố | Bị sử dụng, có thể bị tiếp cận, hoặc được cấp khi ứng cứu |
-| Credential và phiên liên quan | Dùng định danh, phiên bản, thời điểm hết hạn; không lưu secret |
-| Quyết định | Giữ, giảm, thu hồi, thay thế hoặc điều tra thêm |
-| Hành động, người thực hiện, hạn xử lý | Chuyển kết luận thành công việc có trách nhiệm |
-| Bằng chứng trước và sau | Cho phép kiểm tra lại độc lập |
-| Trạng thái và rủi ro tồn dư | Phân biệt đã đổi cấu hình với đã xác minh hoàn tất |
+| Principal ID and identity type | Avoid confusing colliding names or recreated accounts |
+| Business owner and technical owner | Identify who explains business need and who implements changes |
+| Resource, environment, privilege scope | Know where privileges apply and how broad they are |
+| Grant source | Direct role, group, inheritance, vault, delegation, or other mechanism |
+| Effective privileges and escalation paths | Describe actual capability, not merely role labels |
+| Legitimate business need | Specific work requiring this privilege |
+| Incident relation | Used, potentially reachable, or granted during response |
+| Related credentials and sessions | Use IDs, versions, expiration times; never store secrets |
+| Decision | Keep, reduce, revoke, replace, or investigate further |
+| Action, owner, deadline | Turn conclusions into accountable tasks |
+| Before and after evidence | Enable independent re-verification |
+| Status and residual risk | Distinguish configuration changed from verification complete |
 
-Nếu thiếu owner, không tự kết luận quyền đó không còn được sử dụng. Đây là một phát hiện về quản trị cần xử lý. Việc thu hồi có thể vẫn cần thiết vì rủi ro, nhưng phải đánh giá phụ thuộc và chuẩn bị phương án giữ dịch vụ hoạt động.
+If an owner is missing, do not automatically conclude the privilege is unused. That is a governance finding needing remediation. Revocation may still be needed due to risk, yet dependencies must be assessed and service-continuity plans prepared.
 
-Một trạng thái hợp lý cho từng dòng là:
+A sensible per-row lifecycle is:
 
 ```text
 DISCOVERED
@@ -147,349 +147,348 @@ DISCOVERED
   -> CLOSED
 ```
 
-Có thể có nhánh `RISK_ACCEPTED_UNTIL` cho ngoại lệ được phê duyệt có thời hạn. Không dùng nhánh này để biến thiếu bằng chứng thành đã xác minh.
+A `RISK_ACCEPTED_UNTIL` branch may represent time-bound approved exceptions. Never use this branch to turn missing evidence into "verified."
 
-## 6. Phân tích các đường truy cập đặc quyền
+## 6. Analyzing Privileged Access Paths
 
-### 6.1. Tài khoản con người
+### 6.1. Human Accounts
 
-Đối với quản trị viên, nhân sự ứng cứu, nhà cung cấp và tài khoản hỗ trợ, cần kiểm tra:
+For administrators, responders, vendors, and support accounts, check:
 
-- Tài khoản sử dụng cho công việc thường ngày có bị trộn với tài khoản quản trị không?
-- Quyền thường trực có cần thiết hay có thể chuyển sang JIT?
-- Điều kiện phê duyệt có còn hiệu lực sau sự cố không?
-- Người yêu cầu có thể tự phê duyệt hoặc sửa chính sách để tự cấp quyền không?
-- Có nhóm lồng nhau hoặc role kế thừa làm quyền rộng hơn dự kiến không?
-- Quyền truy cập qua bastion, gateway, VPN và truy cập trực tiếp có được đánh giá đủ không?
+- Are daily-work accounts mixed with administrative accounts?
+- Are standing privileges necessary, or can they move to JIT?
+- Do approval conditions remain valid after the incident?
+- Can requesters self-approve or edit policies to grant themselves rights?
+- Do nested groups or inherited roles grant broader privileges than expected?
+- Have bastion, gateway, VPN, and direct access paths all been adequately assessed?
 
-Cần rà soát cả quyền sửa cơ chế kiểm soát: quản trị PAM, quản trị vault, quản trị hệ thống danh tính và quyền sửa audit policy. Một tài khoản có thể không quản trị trực tiếp máy chủ nhưng có khả năng cấp cho chính nó quyền đó.
+Also review permissions to alter controls: PAM administration, vault administration, identity system administration, and audit policy modification. An account might not administer servers directly yet possess the ability to grant itself those privileges.
 
-### 6.2. Danh tính máy và workload
+### 6.2. Machine and Workload Identities
 
-Service account thường có thời gian sống dài, nhiều consumer và ít dấu hiệu tương tác của con người. Review cần xác định:
+Service accounts often have long lifetimes, many consumers, and few human-interactive indicators. The review must determine:
 
-- Workload nào đang sử dụng danh tính và ai quản lý từng consumer?
-- Credential được lấy từ vault, biến môi trường, file cấu hình hay nguồn khác?
-- Danh tính có thể đăng nhập tương tác ngoài mục đích thiết kế không?
-- Quyền có dùng chung giữa development, staging và production không?
-- Có khả năng tạo credential mới, sửa trust policy hoặc impersonate danh tính mạnh hơn không?
-- Cơ chế cấp credential ngắn hạn có được cấu hình đúng audience, phạm vi và điều kiện tin cậy không?
+- Which workloads use the identity and who manages each consumer?
+- Are credentials retrieved from vaults, environment variables, config files, or elsewhere?
+- Can the identity log in interactively beyond design intent?
+- Are privileges shared across development, staging, and production?
+- Can it mint new credentials, alter trust policies, or impersonate stronger identities?
+- Are short-lived credential issuers configured with proper audiences, scopes, and trust conditions?
 
-Một credential được rotation thành công không có nghĩa mọi bản sao đã trở nên vô dụng. Cần xác nhận credential cũ bị hệ thống đích từ chối và các đường cấp credential mới đã được kiểm soát.
+A successfully rotated credential does not mean all copies became useless. Confirm the old credential is rejected by target systems and new credential issuance paths are controlled.
 
-### 6.3. Quyền thông qua cấu hình và chuỗi triển khai
+### 6.3. Privileges via Configuration and Deployment Chains
 
-Kiểm tra những quyền gián tiếp như:
+Inspect indirect paths such as:
 
 ```text
-Tài khoản phát triển
-  -> sửa pipeline
-  -> pipeline đọc secret triển khai
-  -> assume role production
-  -> thay đổi dịch vụ production
+Developer account
+  -> modify pipeline
+  -> pipeline reads deployment secret
+  -> assume production role
+  -> modify production service
 ```
 
-Nếu review chỉ kiểm tra role của tài khoản phát triển ở production, có thể kết luận sai rằng tài khoản không có đặc quyền. Trong chuỗi này, quyền sửa pipeline là mắt xích cần được phân tích cùng kiểm soát phê duyệt, branch protection, danh tính runner và quyền truy cập secret.
+If a review only inspects the developer account's roles in production, it may wrongly conclude the account lacks privileges. In this chain, pipeline edit rights are the link requiring analysis alongside approval controls, branch protection, runner identities, and secret access rights.
 
-Không cần chứng minh mọi chuỗi lý thuyết đều đã bị khai thác mới ghi nhận rủi ro. Tuy nhiên, phải phân biệt “đã quan sát”, “được xác nhận có thể thực hiện” và “giả thuyết cần kiểm tra”.
+It is unnecessary to prove every theoretical chain was exploited before logging risk. However, distinguish "observed," "confirmed exploitable," and "hypothesis needing verification."
 
-## 7. Rà soát credential, phiên và cơ chế duy trì truy cập
+## 7. Reviewing Credentials, Sessions, and Persistence Mechanisms
 
-Ba lớp này cần được theo dõi riêng vì cách vô hiệu hóa có thể khác nhau.
+Track these three layers separately because invalidation methods differ.
 
-| Lớp | Ví dụ | Bằng chứng cần hướng tới |
+| Layer | Examples | Evidence to Seek |
 | --- | --- | --- |
-| Credential hoặc khóa dài hạn | Mật khẩu, SSH key, API key, client secret | Credential cũ bị từ chối; consumer hợp lệ dùng bản mới |
-| Credential hoặc phiên đã phát hành | Access token, refresh token, phiên web, phiên SSH | Đã thu hồi hoặc chấm dứt theo cơ chế hệ thống; thời gian hiệu lực còn lại được xử lý |
-| Cơ chế cấp lại hoặc duy trì | Trust policy, khóa bổ sung, scheduled task, quyền tạo token | Nguồn cấp lại trái phép và đường duy trì đã bị loại bỏ hoặc giới hạn |
+| Long-lived credentials or keys | Passwords, SSH keys, API keys, client secrets | Old credential rejected; legitimate consumers use new version |
+| Issued credentials or sessions | Access tokens, refresh tokens, web sessions, SSH sessions | Revoked or terminated per system mechanism; remaining validity handled |
+| Re-issuance or persistence mechanisms | Trust policies, extra keys, scheduled tasks, token-creation rights | Unauthorized re-issuance sources and persistence paths removed or restricted |
 
-### 7.1. Trình tự xử lý cần phản ánh phụ thuộc
+### 7.1. Handling Order Must Reflect Dependencies
 
-Với một service account có nhiều consumer, có thể cần:
+For a service account with multiple consumers, it may be necessary to:
 
-1. Xác định danh sách consumer và mức độ quan trọng.
-2. Chặn khả năng tạo thêm credential trái phép hoặc cấp lại quyền.
-3. Cấp credential mới bằng kênh đáng tin cậy.
-4. Chuyển consumer hợp lệ sang credential mới.
-5. Vô hiệu hóa credential cũ theo kế hoạch containment.
-6. Xử lý phiên và token còn hiệu lực bằng cơ chế phù hợp.
-7. Xác minh truy cập hợp lệ và xác minh đường cũ bị từ chối.
+1. Identify the consumer list and criticality.
+2. Block unauthorized creation of extra credentials or privilege re-grants.
+3. Issue a new credential via a trusted channel.
+4. Migrate legitimate consumers to the new credential.
+5. Invalidate the old credential per containment plan.
+6. Handle still-valid sessions and tokens with appropriate mechanisms.
+7. Verify legitimate access and confirm old paths are rejected.
 
-Đây là khung ra quyết định, không phải thứ tự cố định áp dụng cho mọi tình huống. Nếu credential đang bị lạm dụng, người chỉ huy có thể quyết định vô hiệu hóa ngay trước khi chuyển đủ consumer. Quyết định phải ghi rõ tác động và phương án duy trì hoặc khôi phục dịch vụ.
+This is a decision framework, not a rigid order for every case. If a credential is actively abused, the commander may choose immediate invalidation before migrating all consumers. Decisions must record impact and plans to maintain or restore service.
 
-### 7.2. Không tái đưa bí mật bị lộ vào hệ thống
+### 7.2. Never Reintroduce Exposed Secrets
 
-Phương án rollback không được đơn giản là bật lại credential đã bị lộ. Nếu cần khôi phục dịch vụ, dùng cơ chế dự phòng đáng tin cậy, credential mới hoặc một đường truy cập khẩn cấp được kiểm soát.
+Rollback plans must never simply re-enable an exposed credential. If service restoration is required, use trusted backups, a new credential, or a controlled emergency path.
 
-Báo cáo cũng cần ghi rõ các bản sao secret trong pipeline, lịch sử cấu hình, cache hoặc máy quản trị đã được đánh giá thế nào. Việc xóa một bản sao không chứng minh chưa từng có bản sao khác; tính an toàn chủ yếu đến từ vô hiệu hóa credential và kiểm soát nguồn cấp lại.
+Reports must also record how secret copies in pipelines, config histories, caches, or admin workstations were evaluated. Deleting one copy does not prove others never existed; safety primarily stems from invalidating the credential and controlling re-issuance sources.
 
-## 8. Thu hồi quyền khẩn cấp và ngoại lệ trong thời gian ứng cứu
+## 8. Revoking Emergency Privileges and Response Exceptions
 
-Trong ứng phó sự cố, tổ chức có thể cấp thêm quyền cho đội điều tra, mở quyền truy cập log hoặc nới hạn chế để khôi phục dịch vụ. Những thay đổi này phải nằm trong review dù không do đối tượng tấn công tạo ra.
+During incident response, organizations may grant extra rights to investigators, open log access, or relax restrictions to restore services. These changes must be included in the review even though not created by the attacker.
 
-Mỗi quyền khẩn cấp cần trả lời:
+Each emergency privilege must answer:
 
-- Được cấp cho ai, khi nào và bởi ai?
-- Gắn với nhiệm vụ ứng cứu nào?
-- Có thời hạn, điều kiện kết thúc và người thu hồi không?
-- Quyền có được sử dụng đúng mục đích không?
-- Sau khi hết nhu cầu, đã thu hồi và xác minh chưa?
+- To whom was it granted, when, and by whom?
+- Which response task was it tied to?
+- Did it have an expiration, termination criteria, and a revoker?
+- Was it used within its intended purpose?
+- Once no longer needed, was it revoked and verified?
 
-Đối với tài khoản break-glass, cần kiểm tra lịch sử sử dụng, những người đã tiếp cận credential, tình trạng phiên còn mở và việc phục hồi kiểm soát thông thường. Nếu credential đã được tiết lộ trong quá trình sử dụng, xử lý thay thế theo chính sách phù hợp; không chỉ cất lại cùng giá trị vào vault.
+For break-glass accounts, review usage history, who accessed credentials, open session status, and restoration of standard custody controls. If the credential was exposed during use, replace it per policy rather than merely storing the same value back into the vault.
 
-JIT không tự bảo đảm một quyền đã hết hiệu lực đúng như mong đợi. Cần xác minh cả việc role activation kết thúc, quyền tại hệ thống đích được cập nhật và tác động đến phiên hoặc token đã phát hành. JEA cần được rà soát theo tập hành động thực tế được phép thực hiện, bao gồm các hành động có thể dẫn đến chạy lệnh hoặc sửa cấu hình ngoài phạm vi mong muốn.
+JIT does not self-guarantee a privilege expired as expected. Verify role activation ended, target-system permissions updated, and impacts on issued sessions or tokens were handled. JEA must be reviewed by actual permitted action sets, including actions capable of running commands or changing configs beyond intended bounds.
 
-Nếu một quyền tạm vẫn cần cho vận hành lâu dài, phải đi qua quy trình thiết kế và phê duyệt quyền chính thức. Không gia hạn vô hạn một ticket khẩn cấp.
+If a temporary privilege remains necessary for long-term operations, it must go through formal privilege design and approval workflows. Never endlessly extend an emergency ticket.
 
-## 9. Quyết định giữ, giảm hoặc thu hồi quyền
+## 9. Deciding to Keep, Reduce, or Revoke Privileges
 
-Quyết định phải gắn với nhu cầu công việc và rủi ro, không chỉ dựa trên việc “chưa thấy dùng sai”.
+Decisions must tie to business need and risk, not merely "no misuse observed yet."
 
-Các câu hỏi đánh giá gồm:
+Evaluation questions include:
 
-1. Quyền này phục vụ thao tác cụ thể nào?
-2. Có thể giới hạn vào tài nguyên, môi trường hoặc tập hành động nhỏ hơn không?
-3. Có thể cấp theo thời gian và phê duyệt thay cho thường trực không?
-4. Người hoặc workload có cần biết giá trị secret không, hay có thể đi qua cơ chế broker?
-5. Có thể tách quyền yêu cầu, phê duyệt, thực thi và quản trị kiểm soát không?
-6. Biện pháp giám sát nào phát hiện việc sử dụng ngoài mục đích?
+1. Which specific operation does this privilege serve?
+2. Can it be scoped to fewer resources, environments, or actions?
+3. Can it be granted with time bounds and approvals instead of standing access?
+4. Does the user or workload need the raw secret value, or can a broker mediate access?
+5. Can request, approval, execution, and control-administration duties be separated?
+6. Which monitoring controls detect out-of-purpose usage?
 
-Ví dụ về quyết định:
+Example decisions:
 
-| Phát hiện | Quyết định phù hợp với bối cảnh |
+| Finding | Contextually Appropriate Decision |
 | --- | --- |
-| Nhóm hỗ trợ có quyền quản trị production thường trực nhưng chỉ dùng khi xử lý ticket | Chuyển sang role giới hạn, kích hoạt có thời hạn và phê duyệt |
-| Service account dùng chung cho nhiều môi trường | Tách danh tính và phạm vi quyền theo môi trường, chuyển consumer theo kế hoạch |
-| Tài khoản có thể tự sửa chính sách JIT rồi kích hoạt role | Tách quyền quản trị policy khỏi quyền yêu cầu và phê duyệt |
-| Khóa không có owner, không rõ consumer, có khả năng tiếp cận tài sản quan trọng | Điều tra phụ thuộc, áp dụng kiểm soát tạm thời và lên kế hoạch vô hiệu hóa có xác minh |
-| Quyền khẩn cấp đã hết nhu cầu | Thu hồi, chấm dứt khả năng truy cập còn lại và lưu bằng chứng |
+| Support team holds standing production admin rights used only on tickets | Move to narrowed role with time-bound activation and approval |
+| Service account shared across environments | Separate identities and privilege scopes per environment, migrate consumers per plan |
+| Account can edit JIT policy and then activate the role | Separate policy admin rights from request and approval rights |
+| Ownerless key with unknown consumers able to reach critical assets | Investigate dependencies, apply interim controls, plan verified invalidation |
+| Emergency privilege no longer needed | Revoke, terminate residual access capability, and store evidence |
 
-Ưu tiên xử lý dựa trên khả năng bị lợi dụng, tác động đến tài sản, phạm vi ảnh hưởng và mức độ kiểm soát hiện có. Một quyền có thể sửa trust policy hoặc tạo credential cho danh tính mạnh hơn thường cần được đánh giá khẩn hơn một quyền đọc log đã giới hạn tốt.
+Prioritize remediation by exploitability, asset impact, blast radius, and existing control strength. A privilege able to edit trust policies or mint credentials for stronger identities generally warrants more urgent review than a well-scoped log-read privilege.
 
-Thiếu log làm tăng độ không chắc chắn; không phải bằng chứng quyền an toàn. Có thể cần kiểm soát bù hoặc phạm vi review rộng hơn.
+Missing logs increase uncertainty; they are not proof a privilege is safe. Compensating controls or broader review scope may be needed.
 
-## 10. Xác minh bằng cả kiểm tra được phép và kiểm tra bị từ chối
+## 10. Verifying with Both Permitted and Denied Checks
 
-Sau khi thực hiện thay đổi, cần kiểm tra trạng thái cấu hình lẫn hành vi có thể quan sát.
+After implementing changes, verify both configuration state and observable behavior.
 
-### 10.1. Kiểm tra dương tính
+### 10.1. Positive Checks
 
-Kiểm tra dương tính chứng minh công việc hợp lệ vẫn thực hiện được:
+Positive checks prove legitimate work still functions:
 
-- Workload lấy credential mới qua đường được phê duyệt.
-- Quản trị viên kích hoạt role đúng phạm vi và đúng thời gian.
-- Dịch vụ hoàn thành thao tác nghiệp vụ cần thiết.
-- Log và bằng chứng phiên vẫn được thu thập.
+- Workloads obtain new credentials via approved paths.
+- Administrators activate roles with proper scope and duration.
+- Services complete required business operations.
+- Logs and session evidence continue being collected.
 
-### 10.2. Kiểm tra âm tính
+### 10.2. Negative Checks
 
-Kiểm tra âm tính chứng minh đường bị thu hồi không còn cho phép truy cập:
+Negative checks prove revoked paths no longer permit access:
 
-- Danh tính không còn thực hiện được thao tác nằm ngoài phạm vi mới.
-- Credential cũ bị từ chối qua phép thử đã được cho phép.
-- Một đường truy cập trực tiếp không được phê duyệt bị chặn.
-- Quyền hết hạn không tiếp tục cho phép tạo phiên mới.
-- Tài khoản không thể tự cấp lại quyền đã bị thu hồi.
+- Identities can no longer execute actions outside the new scope.
+- Old credentials fail under authorized test checks.
+- Unapproved direct access paths are blocked.
+- Expired privileges cannot continue spawning new sessions.
+- Accounts cannot self-regrant revoked privileges.
 
-Phép thử âm tính phải được kiểm soát: xác định hệ thống đích, phương thức thử, thời điểm và người phê duyệt. Không thử credential bị lộ trên hệ thống ngoài phạm vi, không kích hoạt cơ chế khóa tài khoản ngoài dự kiến và không tái hiện hành vi phá hoại. Khi không thể kiểm tra trực tiếp, ghi rõ bằng chứng thay thế và giới hạn kết luận.
+Negative checks must be controlled: specify target systems, test methods, timing, and approvers. Never test exposed credentials on out-of-scope systems, trigger unintended account lockouts, or replay destructive behavior. When direct testing is impossible, document substitute evidence and conclusion limits.
 
-### 10.3. Một ma trận xác minh mẫu
+### 10.3. Sample Verification Matrix
 
-| Thay đổi | Kiểm tra cấu hình | Kiểm tra hành vi | Điều kiện chưa được đóng |
+| Change | Configuration Check | Behavioral Check | Unclosed Condition |
 | --- | --- | --- | --- |
-| Thu hồi role quản trị | Role assignment đã mất tại đúng scope | Hành động quản trị cũ bị từ chối theo phép thử được duyệt | Token hoặc phiên cũ chưa được đánh giá |
-| Rotation secret triển khai | Phiên bản mới được kích hoạt, bản cũ bị vô hiệu | Consumer mới chạy được; credential cũ bị từ chối | Chưa xác định đủ consumer |
-| Chuyển sang JIT | Policy, người phê duyệt và TTL đúng | Kích hoạt hợp lệ thành công, yêu cầu sai bị chặn | Có đường tự phê duyệt hoặc truy cập ngoài gateway |
-| Thu hồi quyền ứng cứu | Assignment và ngoại lệ đã được gỡ | Không còn khả năng sử dụng đường tạm | Thiếu log hoặc còn phiên chưa xử lý |
+| Revoke admin role | Role assignment removed at exact scope | Old admin action denied under approved test | Old tokens or sessions not yet evaluated |
+| Rotate deployment secret | New version active, old disabled | New consumer works; old credential rejected | Not all consumers identified |
+| Migrate to JIT | Policy, approvers, and TTL accurate | Valid activation succeeds, invalid requests blocked | Self-approval or non-gateway path exists |
+| Revoke rescue rights | Assignments and exceptions removed | Temporary path no longer usable | Missing logs or unhandled sessions |
 
-Một ảnh chụp màn hình “rotation successful” hoặc một ticket đã đóng chỉ là một phần bằng chứng. Kết luận hoàn tất phải dựa trên hiệu lực ở hệ thống đích và trạng thái sử dụng thực tế trong phạm vi kiểm tra.
+A "rotation successful" screenshot or closed ticket is only partial evidence. Final completion must rely on enforcement at target systems and actual usage state within test scope.
 
-Nếu cần thời gian để quyền lan truyền hoặc token hết hạn, ghi thời điểm dự kiến có hiệu lực, kiểm soát trong thời gian chờ và phép kiểm tra lại. Không coi thời gian chờ là đã hoàn thành.
+If time is required for privilege propagation or token expiration, record expected effective time, interim controls, and re-test timing. Never treat waiting periods as completion.
 
-## 11. Tình huống thực hành: tài khoản triển khai bị chiếm
+## 11. Practice Scenario: Compromised Deployment Account
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Một doanh nghiệp phát hiện tài khoản `svc-deploy-prod` được dùng để tạo thay đổi ngoài lịch triển khai. Tài khoản có quyền cập nhật dịch vụ production, được pipeline lấy secret từ vault. Trong quá trình ứng cứu, đội vận hành cấp role quản trị tạm cho hai kỹ sư để phục hồi dịch vụ.
+An organization discovers account `svc-deploy-prod` was used to make changes outside deployment windows. The account has privileges to update production services, with pipelines fetching secrets from a vault. During response, operations granted temporary admin roles to two engineers to restore services.
 
-Containment ban đầu đã khóa đường lấy secret cũ và khôi phục workload. Tuy nhiên, trước khi đóng sự cố, nhóm cần biết còn đường truy cập nào chưa được xử lý.
+Initial containment blocked the old secret retrieval path and restored workloads. However, before closing the incident, the team must know which remaining access paths remain unhandled.
 
-### 11.2. Những phát hiện trong review
+### 11.2. Findings During Review
 
-- Policy cũ cho phép tài khoản triển khai sửa cấu hình có ảnh hưởng đến quyền của workload.
-- Một bản secret được sao chép vào cấu hình của một runner dự phòng.
-- Có credential tạm được phát hành trước thời điểm containment; hiệu lực chưa được đánh giá đầy đủ.
-- Một trong hai role ứng cứu không có thời hạn tự hết hiệu lực.
-- Log checkout tại vault có sẵn, nhưng một số hành động tại hệ thống đích chưa được liên kết với mã phiên PAM.
+- Legacy policy allowed the deployment account to alter configurations affecting workload privileges.
+- A secret copy was pasted into a standby runner's configuration.
+- Temporary credentials were issued prior to containment; remaining validity was not fully assessed.
+- One of two emergency roles lacked automatic expiration.
+- Vault checkout logs exist, yet some target-system actions were not linked to PAM session IDs.
 
-Không gộp tất cả thành phát hiện “đã rotation secret”. Mỗi phát hiện cần một dòng riêng vì cách xử lý và điều kiện xác minh khác nhau.
+Do not lump everything into a single "rotated secret" finding. Each finding needs its own row because remediation and verification criteria differ.
 
-### 11.3. Kế hoạch xử lý
+### 11.3. Remediation Plan
 
-| Phát hiện | Hành động | Bằng chứng đóng |
+| Finding | Action | Closure Evidence |
 | --- | --- | --- |
-| Quyền sửa cấu hình quá rộng | Tách quyền triển khai khỏi quyền thay đổi cơ chế cấp quyền | Policy mới, kiểm tra thao tác được phép và bị từ chối |
-| Runner dự phòng giữ secret | Chuyển sang nhận credential qua kênh kiểm soát; vô hiệu credential cũ | Consumer được kiểm kê, credential cũ không còn được chấp nhận |
-| Credential tạm còn hiệu lực | Đánh giá cơ chế thu hồi, chặn nguồn cấp lại và xử lý hiệu lực còn lại | Trạng thái thu hồi hoặc hết hiệu lực đã được xác minh |
-| Role ứng cứu không hết hạn | Thu hồi role sau khi hết nhu cầu, xử lý phiên liên quan | Assignment bị gỡ, khả năng truy cập tạm đã kết thúc |
-| Thiếu liên kết log | Bổ sung correlation và kiểm tra bằng một phiên được kiểm soát | Có thể đối chiếu principal, phiên, hành động và tài nguyên |
+| Overly broad config edit rights | Separate deployment privileges from privilege-issuing controls | New policy, positive and negative action tests |
+| Standby runner holding secret | Switch to controlled credential retrieval; invalidate old credential | Consumer inventoried, old credential rejected |
+| Valid temporary credentials | Evaluate revocation, block re-issuance, handle remaining lifetime | Verified revocation or expiration state |
+| Non-expiring rescue role | Revoke role once no longer needed, handle related sessions | Assignment removed, temporary access ended |
+| Missing log linkage | Add correlation and verify via controlled session | Can reconcile principal, session, action, and resource |
 
-### 11.4. Kết luận đúng mức
+### 11.4. Properly Scoped Conclusion
 
-Nếu một credential tạm chưa thể bị thu hồi trực tiếp và vẫn còn hiệu lực, review chưa thể kết luận mọi khả năng truy cập cũ đã chấm dứt. Nhóm cần nêu rõ thời gian hiệu lực còn lại, biện pháp hạn chế tại tài nguyên, giám sát bổ sung và người chịu trách nhiệm kiểm tra lại.
+If a temporary credential cannot be directly revoked and remains valid, the review cannot conclude all old access capability has ceased. The team must state remaining validity, resource-level restrictions, extra monitoring, and who owns re-verification.
 
-Nếu dịch vụ đã hoạt động nhưng kiểm tra credential cũ chưa hoàn tất, trạng thái phù hợp là “đã phục hồi dịch vụ, xác minh quyền còn mở”. Hai kết quả này không nên dùng thay cho nhau.
+If services are running while old credential checks remain incomplete, the accurate status is "services restored, privilege verification open." These two statuses must never be used interchangeably.
 
-## 12. Phân công trách nhiệm và kiểm tra chéo
+## 12. Assigning Responsibilities and Cross-Checking
 
-Một mô hình trách nhiệm rõ ràng giúp tránh tình trạng ai cũng nghĩ đội khác đã thu hồi quyền.
+A clear accountability model avoids situations where every team assumes another team revoked the privilege.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| Người chỉ huy hoặc điều phối sự cố | Chốt phạm vi, ưu tiên, quyết định khẩn cấp và điều kiện bàn giao |
-| Đội IAM/PAM | Phân tích nguồn cấp quyền, role, vault, JIT/JEA và phiên được quản lý |
-| Chủ hệ thống hoặc workload | Xác nhận nhu cầu hợp lệ, consumer và tác động vận hành |
-| Đội điều tra/giám sát | Cung cấp timeline, hành vi quan sát được và khoảng trống bằng chứng |
-| Người thực hiện thay đổi | Ghi nhận thay đổi, thời điểm và kết quả kỹ thuật |
-| Người kiểm tra độc lập phù hợp | Đối chiếu bằng chứng và kết luận xác minh |
-| Người có thẩm quyền chấp nhận rủi ro | Phê duyệt ngoại lệ, thời hạn và điều kiện kiểm soát |
+| Incident commander or coordinator | Finalize scope, priorities, emergency decisions, and handoff gates |
+| IAM/PAM team | Analyze grant sources, roles, vaults, JIT/JEA, and managed sessions |
+| System or workload owner | Confirm legitimate need, consumers, and operational impact |
+| Investigation/monitoring team | Provide timelines, observed behavior, and evidence gaps |
+| Change implementer | Record changes, timestamps, and technical outcomes |
+| Appropriate independent verifier | Cross-check evidence and verification conclusions |
+| Risk acceptance authority | Approve exceptions, deadlines, and control conditions |
 
-Với thay đổi rủi ro cao, nên có người khác kiểm tra thay vì để người cấp quyền tự xác nhận mọi kết quả. Cách tổ chức cụ thể phụ thuộc quy mô doanh nghiệp, nhưng vẫn phải phân biệt trách nhiệm thực hiện và trách nhiệm chấp nhận rủi ro.
+For high-risk changes, have a different person verify rather than letting the privilege granter self-certify all outcomes. Specific organization depends on company size, yet execution responsibility must remain distinct from risk acceptance responsibility.
 
-Một người có thể đảm nhiệm nhiều vai trò trong đội nhỏ; báo cáo cần minh bạch điều đó và nêu cách kiểm tra chéo thực tế.
+One person may fill multiple roles in small teams; reports must stay transparent about that and describe actual cross-checks performed.
 
-## 13. Theo dõi rủi ro tồn dư và tiêu chí đóng review
+## 13. Tracking Residual Risk and Criteria to Close Review
 
-Không phải mọi phát hiện đều sửa xong ngay sau sự cố. Một service account dùng chung có thể cần thời gian để tách consumer, hoặc một hệ thống cũ chưa hỗ trợ cơ chế thu hồi mong muốn. Điều quan trọng là không che giấu phần việc này dưới nhãn “đã hoàn tất”.
+Not every finding gets fixed immediately after an incident. A shared service account may take time to decouple consumers, or a legacy system may not support desired revocation mechanisms. What matters is not hiding such work under a "completed" label.
 
-Ngoại lệ cần tối thiểu:
+Exceptions require at minimum:
 
-- Rủi ro cụ thể và tài sản bị ảnh hưởng.
-- Lý do chưa xử lý triệt để.
-- Biện pháp kiểm soát tạm thời và bằng chứng nó hoạt động.
-- Người sở hữu hành động và người chấp nhận rủi ro.
-- Ngày hết hạn, mốc kiểm tra lại và điều kiện mở lại sự cố.
-- Kế hoạch loại bỏ ngoại lệ.
+- Specific risk and affected assets.
+- Reason full remediation is deferred.
+- Interim controls and evidence they function.
+- Action owner and risk acceptor.
+- Expiration date, re-review milestone, and incident reopening triggers.
+- Plan to retire the exception.
 
-Review có thể được đóng theo quy trình tổ chức khi phạm vi đã được đối chiếu, các phát hiện được xử lý hoặc được bàn giao với phê duyệt thích hợp, và bằng chứng đủ hỗ trợ kết luận. Việc đóng review không có nghĩa mọi rủi ro tồn dư đã biến mất; báo cáo phải làm rõ trạng thái cuối cùng.
+A review can close per organizational process once scope is reconciled, findings are resolved or handed off with proper approvals, and evidence supports conclusions. Closing the review does not mean all residual risk vanished; reports must clarify final state.
 
-Các điều kiện nên được kiểm tra trước khi đóng:
+Conditions to check before closing:
 
-1. Các danh tính và đường truy cập trong phạm vi đã được kiểm kê.
-2. Baseline và giới hạn quan sát đã được ghi nhận.
-3. Quyền không còn hợp lệ đã được xử lý, có xác minh tương ứng.
-4. Credential, phiên và khả năng cấp lại đã được đánh giá riêng.
-5. Quyền ứng cứu và ngoại lệ tạm đã được thu hồi hoặc chuyển sang quản lý chính thức.
-6. Công việc hợp lệ vẫn hoạt động ở phạm vi quyền mới.
-7. Khoảng trống còn lại có owner, thời hạn và quyết định chấp nhận phù hợp.
-8. Bằng chứng được lưu đúng nơi và có thể truy xuất theo quyền được cấp.
+1. In-scope identities and access paths have been inventoried.
+2. Baseline and visibility limits are documented.
+3. Invalid privileges were handled with corresponding verification.
+4. Credentials, sessions, and re-issuance capabilities were evaluated separately.
+5. Rescue rights and temporary exceptions were revoked or moved into formal management.
+6. Legitimate work continues operating under the new privilege scope.
+7. Remaining gaps have owners, deadlines, and proper risk acceptance.
+8. Evidence is stored properly and retrievable under authorized permissions.
 
-Một phát hiện mới về khả năng truy cập đang bị lợi dụng cần được chuyển về ứng phó sự cố ngay, kể cả review trước đó đã đóng.
+Any new discovery of actively abused access capability must immediately escalate back to incident response, even if a prior review closed.
 
-## 14. Mẫu biên bản review tối giản
+## 14. Minimal Review Record Template
 
-Mẫu dưới đây là cấu trúc ghi nhận, không phải dữ liệu để nhập trực tiếp vào bất kỳ công cụ PAM nào:
+The template below is a recording structure, not data for direct import into any PAM tool:
 
 ```text
-Mã sự cố:
-Mục tiêu review:
-Khoảng thời gian và múi giờ:
-Danh tính/tài sản trong phạm vi:
-Phần ngoài phạm vi và người chấp nhận:
+Incident ID:
+Review objective:
+Timeframe and timezone:
+In-scope identities/assets:
+Out-of-scope items and approver:
 
-Baseline được sử dụng:
-Nguồn bằng chứng:
-Giới hạn quan sát:
+Baseline used:
+Evidence sources:
+Visibility limits:
 
-Phát hiện:
-- Mã phát hiện:
-- Principal ID / loại danh tính:
-- Tài nguyên / môi trường:
-- Nguồn cấp quyền / đường truy cập:
-- Khả năng thực tế đã xác nhận:
-- Quan hệ với sự cố:
-- Quyết định và lý do:
-- Owner / hạn xử lý:
-- Thay đổi đã thực hiện:
-- Bằng chứng trước và sau:
-- Kiểm tra được phép:
-- Kiểm tra bị từ chối:
-- Credential / phiên / nguồn cấp lại còn tồn tại:
-- Rủi ro tồn dư và phê duyệt:
-- Trạng thái xác minh:
+Findings:
+- Finding ID:
+- Principal ID / identity type:
+- Resource / environment:
+- Grant source / access path:
+- Confirmed actual capability:
+- Relation to incident:
+- Decision and rationale:
+- Owner / deadline:
+- Implemented changes:
+- Before and after evidence:
+- Permitted checks:
+- Denied checks:
+- Remaining credentials / sessions / re-issuance sources:
+- Residual risk and approval:
+- Verification state:
 
-Kết luận review:
-Công việc được bàn giao:
-Ngày kiểm tra lại:
-Người kiểm tra và người phê duyệt:
+Review conclusion:
+Handed-off tasks:
+Re-review date:
+Verifier and approver:
 ```
 
-Không dán giá trị secret, token, dữ liệu phiên nhạy cảm hoặc toàn bộ log chưa được lọc vào biên bản. Tham chiếu bằng mã bằng chứng và cấp quyền truy cập theo nhu cầu công việc.
+Do not paste secret values, tokens, sensitive session data, or unfiltered full logs into the record. Reference by evidence IDs and grant access on a need-to-know basis.
 
-## 15. Đo hiệu quả và tránh kết luận sai từ số liệu
+## 15. Measuring Effectiveness and Avoiding Misleading Metrics
 
-Số tài khoản bị khóa không phản ánh đầy đủ chất lượng review. Một tài khoản bị khóa nhưng còn đường cấp lại credential có thể vẫn là rủi ro lớn.
+Count of locked accounts does not adequately reflect review quality. A locked account that retains a credential re-issuance path may still pose severe risk.
 
-Những chỉ số hữu ích hơn gồm:
+More useful metrics include:
 
-- Tỷ lệ danh tính và đường truy cập trong phạm vi đã được rà soát.
-- Tỷ lệ phát hiện có owner, quyết định và bằng chứng xác minh.
-- Thời gian từ phát hiện quyền không hợp lệ đến khi khả năng sử dụng thực tế bị chặn.
-- Số quyền khẩn cấp quá hạn hoặc thiếu bằng chứng thu hồi.
-- Số ngoại lệ tồn dư quá hạn.
-- Tỷ lệ phép kiểm tra bị từ chối đạt kết quả mong đợi.
-- Tỷ lệ phát hiện lặp lại trong những sự cố hoặc kỳ review tiếp theo.
+- Percentage of in-scope identities and access paths reviewed.
+- Percentage of findings with owners, decisions, and verification evidence.
+- Time from detecting invalid privileges to blocking actual usability.
+- Number of overdue emergency privileges or those lacking revocation evidence.
+- Number of overdue residual exceptions.
+- Percentage of denied checks yielding expected outcomes.
+- Rate of repeat findings in subsequent incidents or review cycles.
 
-Mỗi tỷ lệ cần có mẫu số rõ ràng và thời điểm đo. “100% đã review” chỉ có ý nghĩa nếu phạm vi đủ tin cậy; nếu còn tài sản chưa được kiểm kê, phải công khai giới hạn đó.
+Every ratio needs an explicit denominator and measurement timestamp. "100% reviewed" is meaningful only if scope is reliable; if uninventoried assets remain, publicly state that limitation.
 
-Có thể theo dõi thời gian xử lý theo mức rủi ro để tránh ưu tiên nhiều quyền nhỏ chỉ nhằm làm đẹp số lượng hoàn thành. Chỉ số hỗ trợ quyết định, không thay thế việc đọc bằng chứng của các đường truy cập có tác động cao.
+Remediation times can be tracked by risk tier to avoid prioritizing trivial low-risk permissions merely to inflate completion counts. Metrics aid decisions; they do not replace reading evidence for high-impact access paths.
 
-## 16. Những sai sót thường gặp
+## 16. Common Mistakes
 
-| Sai sót | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ rà soát tài khoản con người | Bỏ sót service account, pipeline và danh tính workload | Kiểm kê cả danh tính máy và quan hệ tin cậy |
-| Chỉ kiểm tra membership trực tiếp | Không thấy quyền qua nhóm lồng nhau hoặc role kế thừa | Phân tích quyền hiệu lực và đường nâng quyền |
-| Coi rotation là kết thúc sự cố | Token, phiên hoặc nguồn cấp lại vẫn có thể hoạt động | Theo dõi credential, phiên và cơ chế cấp lại riêng |
-| Dùng cấu hình gần thời điểm phát hiện làm baseline | Giữ lại quyền đối tượng tấn công đã thêm | Đối chiếu lịch sử và nguồn đáng tin cậy |
-| Thu hồi hàng loạt mà không kiểm kê consumer | Gián đoạn dịch vụ, dẫn đến bật lại quyền quá rộng | Lập phụ thuộc và phương án phục hồi có kiểm soát |
-| Dùng lại credential đã bị lộ để rollback | Tái mở đường truy cập cho đối tượng tấn công | Dùng credential mới hoặc đường dự phòng đáng tin cậy |
-| Đóng ticket thay cho xác minh | Không chứng minh hiệu lực tại hệ thống đích | Yêu cầu bằng chứng cấu hình và hành vi |
-| Bỏ quên quyền ứng cứu | Quyền tạm trở thành đặc quyền thường trực | Gắn thời hạn và review toàn bộ thay đổi khẩn cấp |
-| Thiếu log nhưng vẫn kết luận không bị dùng | Biến khoảng trống bằng chứng thành khẳng định sai | Ghi độ không chắc chắn và áp dụng kiểm soát phù hợp |
-| Ghi secret vào báo cáo | Tạo thêm nơi rò rỉ | Chỉ tham chiếu định danh và kho bằng chứng kiểm soát |
+| Reviewing only human accounts | Misses service accounts, pipelines, and workload identities | Inventory machine identities and trust relationships too |
+| Checking only direct memberships | Misses nested groups or inherited roles | Analyze effective privileges and escalation paths |
+| Treating rotation as incident closure | Tokens, sessions, or re-issuance sources may stay active | Track credentials, sessions, and re-issuance mechanisms separately |
+| Using near-detection config as baseline | Retains privileges added by attacker | Reconcile history and trustworthy sources |
+| Bulk revoking without consumer inventory | Service outages leading to overly broad re-enablement | Map dependencies and controlled recovery plans |
+| Reusing exposed credentials to roll back | Reopens access path for attacker | Use new credentials or trusted fallback paths |
+| Closing tickets instead of verifying | Fails to prove effectiveness on targets | Require configuration and behavioral evidence |
+| Forgetting response privileges | Temporary rights become standing privileges | Enforce deadlines and review all emergency changes |
+| Missing logs yet concluding unused | Turns evidence gaps into false assertions | Document uncertainty and apply suitable controls |
+| Writing secrets into reports | Creates extra leak locations | Reference IDs and controlled evidence repositories only |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Tình huống 1: quyền đã bị thu hồi nhưng phiên còn mở
+### Scenario 1: Privilege Revoked Yet Session Remains Open
 
-Một quản trị viên bị xóa khỏi nhóm quản trị sau sự cố. Hệ thống IAM cho thấy membership đã cập nhật, nhưng chưa có bằng chứng về phiên trên máy chủ đích.
+An administrator is removed from an admin group post-incident. IAM shows updated membership, yet no evidence exists on target-server sessions.
 
-Hãy xác định thông tin còn thiếu, cơ chế cần kiểm tra và bằng chứng nào cho phép kết luận đường truy cập cũ đã chấm dứt. Trọng tâm là tách thay đổi quyền được cấp khỏi trạng thái phiên; không mặc định một thay đổi membership đã xử lý tất cả.
+Identify missing information, mechanisms to check, and evidence permitting the conclusion that old access ceased. Focus on separating granted privilege changes from session state; never assume a membership update handled everything.
 
-### Tình huống 2: service account không có owner
+### Scenario 2: Ownerless Service Account
 
-Một khóa của service account xuất hiện trong phạm vi bị ảnh hưởng. Không ai nhận quản lý, nhưng log cho thấy có hoạt động định kỳ phục vụ nghiệp vụ.
+A service account key appears in affected scope. Nobody claims ownership, yet logs show periodic business-serving activity.
 
-Hãy đề xuất cách kiểm kê consumer, đánh giá rủi ro trong thời gian điều tra và thay thế credential mà vẫn kiểm soát tác động vận hành. Chỉ rõ ai phải quyết định nếu cần thu hồi khẩn cấp.
+Propose how to inventory consumers, assess risk during investigation, and replace the credential while controlling operational impact. Specify who must decide if emergency revocation becomes necessary.
 
-### Tình huống 3: role khẩn cấp được gia hạn nhiều lần
+### Scenario 3: Emergency Role Repeatedly Extended
 
-Một role cấp cho đội ứng cứu được gia hạn liên tiếp vì nhóm vận hành thấy thuận tiện khi sử dụng.
+A role granted to responders was repeatedly extended because operations found it convenient to use.
 
-Hãy phân biệt nhu cầu ứng cứu với nhu cầu vận hành lâu dài. Xác định điều kiện để thu hồi hoặc thiết kế role chính thức theo least privilege, JIT/JEA, phân tách phê duyệt và lưu bằng chứng.
+Distinguish emergency needs from long-term operational needs. Define criteria to revoke or design a formal role following least privilege, JIT/JEA, approval separation, and evidence retention.
 
-### Tình huống 4: baseline có thể đã bị sửa
+### Scenario 4: Baseline May Have Been Altered
 
-Snapshot cấu hình gần nhất có một trust policy rộng hơn tài liệu phê duyệt. Không đủ log để xác định ai đã sửa.
+The latest config snapshot shows a trust policy broader than approval docs. Logs are insufficient to determine who edited it.
 
-Hãy nêu nguồn đối chiếu bổ sung, cách ghi nhận độ không chắc chắn và quyết định nào cần người có thẩm quyền phê duyệt. Không chọn snapshot làm chuẩn chỉ vì nó là bản mới nhất.
+Identify supplemental corroboration sources, how to record uncertainty, and what decision requires an authorized approver. Never pick a snapshot as baseline merely because it is the newest.
 
-## 18. Kiến thức cần ghi nhớ
+## 18. Key Takeaways
 
-Post-incident privilege review kết nối điều tra sự cố với quản trị quyền dài hạn. Công việc chỉ có giá trị khi xác định được khả năng truy cập thực tế, chuyển phát hiện thành thay đổi có owner và kiểm chứng hiệu lực ở nơi quyền được thực thi.
+Post-incident privilege review bridges incident investigation with long-term privilege governance. Work holds value only when actual access capabilities are identified, findings convert into owned changes, and effectiveness is verified where privileges execute.
 
-Với mỗi đường truy cập đặc quyền, hãy theo dõi đủ bốn yếu tố: nhu cầu hợp lệ, nguồn cấp quyền, credential hoặc phiên còn hiệu lực và bằng chứng xác minh. Rà soát cả quyền do đối tượng tấn công tạo ra lẫn quyền được cấp để ứng cứu.
+For every privileged access path, track four elements: legitimate need, grant source, active credentials or sessions, and verification evidence. Review both attacker-created privileges and response-granted privileges.
 
-Một kết luận tốt nói rõ điều gì đã được chứng minh, điều gì còn chưa biết và ai chịu trách nhiệm xử lý phần còn lại. Đó là cơ sở để thu hẹp đặc quyền, cải thiện JIT/JEA, kiểm soát vault và rotation, tăng khả năng giám sát phiên và tránh lặp lại cùng một đường xâm nhập.
-
+A strong conclusion states what is proven, what remains unknown, and who owns remaining work. That lays the groundwork to narrow privileges, improve JIT/JEA, control vaults and rotation, strengthen session monitoring, and avoid repeating the same intrusion path.

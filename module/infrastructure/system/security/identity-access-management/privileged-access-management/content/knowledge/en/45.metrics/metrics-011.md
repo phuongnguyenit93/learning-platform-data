@@ -1,108 +1,108 @@
-# PAM availability: đo khả dụng của dịch vụ truy cập đặc quyền
+# PAM availability: measuring availability of privileged access services
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-PAM availability là mức độ dịch vụ quản lý truy cập đặc quyền sẵn sàng phục vụ những nhu cầu truy cập hợp lệ trong phạm vi đã cam kết. Một máy chủ PAM vẫn chạy chưa đủ chứng minh người quản trị có thể mở phiên, ứng dụng lấy được credential, hoặc quyền JIT được cấp và thu hồi đúng hạn.
+PAM availability is the degree to which Privileged Access Management services stand ready to serve legitimate access needs within committed scope. A running PAM server does not by itself prove administrators can open sessions, applications can retrieve credentials, or JIT privileges are granted and revoked on time.
 
-Trong chương Metrics, chỉ số này giúp trả lời câu hỏi vận hành: **người hoặc workload có thực hiện được luồng truy cập đặc quyền được phép, trong thời gian chấp nhận được và với các kiểm soát bắt buộc hay không?** Câu trả lời phải gắn với phạm vi dịch vụ, dữ liệu đo và cửa sổ thời gian cụ thể.
+In the Metrics chapter, this metric helps answer an operational question: **can authorized users or workloads complete permitted privileged access flows within acceptable time and with mandatory controls active?** Answers must tie to specific service boundaries, measurement data, and time windows.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định ranh giới dịch vụ PAM và các hành trình cần đo.
-- Xây dựng chỉ số khả dụng theo yêu cầu và theo thời gian.
-- Phân loại thành công, thất bại, từ chối hợp lệ và khoảng thiếu dữ liệu.
-- Tính SLI, SLO, ngân sách lỗi và mức tiêu thụ ngân sách.
-- Đọc dashboard mà không nhầm sức khỏe thành phần với trải nghiệm truy cập.
-- Đề xuất hành động vận hành từ bằng chứng đo lường, đồng thời giữ least privilege, JIT/JEA, vault, luân chuyển credential và giám sát phiên.
+- Define PAM service boundaries and journeys requiring measurement.
+- Build request-based and time-based availability metrics.
+- Classify successes, failures, valid denials, and data gaps.
+- Calculate SLI, SLO, error budgets, and budget burn rates.
+- Read dashboards without mistaking component health for access experience.
+- Propose operational actions from measurement evidence while preserving least privilege, JIT/JEA, vaulting, credential rotation, and session monitoring.
 
-Các ngưỡng, số liệu và tình huống trong bài là ví dụ để học cách đo. Chúng không phải mục tiêu mặc định cho mọi tổ chức hoặc mọi sản phẩm PAM.
+Thresholds, numbers, and scenarios in this lesson are examples for learning how to measure. They are not default targets for every organization or every PAM product.
 
-## 2. Định nghĩa điều cần khả dụng
+## 2. Defining what must be available
 
-### 2.1. Dịch vụ PAM gồm nhiều hành trình khác nhau
+### 2.1. PAM services consist of distinct journeys
 
-Một tổ chức có thể dùng PAM để phục vụ cả tài khoản quản trị con người, tài khoản dịch vụ và truy cập hạ tầng nhạy cảm. Những nhu cầu này có thể đi qua các thành phần và có cam kết thời gian khác nhau.
+An organization may use PAM to serve human administrators, service accounts, and sensitive infrastructure access. These needs traverse different components and carry different latency commitments.
 
-| Hành trình | Điểm bắt đầu để đo | Điều kiện hoàn tất điển hình |
+| Journey | Measurement start point | Typical completion criteria |
 |---|---|---|
-| Mở phiên quản trị tương tác | Yêu cầu hợp lệ đã đáp ứng điều kiện tiên quyết của hành trình | Phiên đến đúng target sẵn sàng trong hạn, các kiểm soát bắt buộc đã hoạt động |
-| Lấy credential cho workload | Workload gửi yêu cầu hợp lệ bằng danh tính được phép | Nhận được credential đúng phạm vi, còn hiệu lực, trong hạn |
-| Cấp quyền JIT | Yêu cầu đủ điều kiện cấp quyền tự động hoặc đã được phê duyệt | Quyền có hiệu lực trên đúng tài nguyên, đúng phạm vi, trong hạn |
-| Thu hồi quyền khi hết hạn | Đến thời điểm phải thu hồi theo chính sách | Quyền thực tế bị loại bỏ trong hạn thu hồi đã định |
-| Duy trì phiên đang chạy | Phiên đã được thiết lập thành công | Phiên duy trì được chức năng đã cam kết trong khoảng quan sát |
-| Truy xuất bằng chứng kiểm toán | Người có quyền yêu cầu dữ liệu trong thời hạn lưu trữ | Truy xuất đúng bằng chứng được phép trong hạn |
+| Opening interactive admin session | Valid request satisfying journey prerequisites | Session reaches ready target within deadline with mandatory controls active |
+| Retrieving workload credentials | Workload submits valid request using authorized identity | Receives properly scoped, valid credential within deadline |
+| Granting JIT privileges | Request eligible for auto-grant or already approved | Privilege takes effect on right resource, right scope, within deadline |
+| Revoking privileges on expiry | Policy-mandated revocation timestamp reached | Privilege actually removed within defined revocation deadline |
+| Maintaining active sessions | Session established successfully | Session maintains committed functionality across observation window |
+| Retrieving audit evidence | Authorized requester queries data within retention window | Retrieves right authorized evidence within deadline |
 
-Không nên gom tất cả thành một con số duy nhất rồi dùng con số đó để bảo đảm mọi hành trình. Khả dụng cấp phiên mới, khả dụng của phiên đang chạy và khả dụng của việc lấy credential có thể khác nhau trong cùng một sự cố.
+Do not lump everything into one single number and use it to assure every journey. Availability for issuing new sessions, sustaining active sessions, and retrieving credentials can diverge during the same incident.
 
-Ví dụ, broker không nhận được phiên mới nhưng các phiên cũ vẫn hoạt động. Với nhóm quản trị đang làm việc, sự cố có vẻ nhỏ; với nhóm cần xử lý khẩn cấp một target khác, dịch vụ đang không đáp ứng nhu cầu.
+For example, a broker stops accepting new sessions while existing sessions keep running. To teams already working inside sessions, the incident seems minor; to teams needing urgent access to another target, the service is failing to meet demand.
 
-### 2.2. Thành công phải giữ đầy đủ điều kiện bảo vệ
+### 2.2. Success must preserve all protective conditions
 
-Một lần truy cập không trở thành “thành công” chỉ vì người dùng đến được máy đích bằng bất kỳ cách nào.
+An access does not count as "successful" merely because a user reached the target machine by any means.
 
-Nếu chính sách yêu cầu phê duyệt, MFA, ghi phiên hoặc giới hạn lệnh, hành trình chỉ tốt khi những điều kiện đó được đáp ứng tại thời điểm cần thiết. Một đường truy cập bỏ qua kiểm soát để làm dashboard xanh không thể được tính là thành công của hành trình PAM chuẩn.
+If policy requires approval, MFA, session recording, or command restrictions, a journey is good only when those conditions are satisfied when needed. An access path bypassing controls to keep a dashboard green cannot be counted as a standard PAM journey success.
 
-Cũng cần phân biệt hai chiều đánh giá:
+Also separate two evaluation dimensions:
 
-- **Khả dụng:** dịch vụ có phục vụ đúng nhu cầu hợp lệ trong hạn hay không.
-- **Đúng đắn của kiểm soát:** dịch vụ có chỉ cho phép đúng quyền, đúng điều kiện và đúng thời hạn hay không.
+- **Availability:** whether the service fulfills valid demand within deadline.
+- **Control correctness:** whether the service permits only the right privileges, conditions, and duration.
 
-Một quyết định từ chối đúng đối với tài khoản không đủ quyền là kết quả kiểm soát đúng. Một tài khoản đủ quyền bị chặn vì policy engine bị lỗi là một thất bại phục vụ. Hai trường hợp có thể cùng trả về trạng thái “denied” trên giao diện nhưng phải có nguyên nhân phân loại khác nhau.
+A correct denial against an unauthorized account is a proper control outcome. An authorized account blocked by a broken policy engine is a service failure. Both cases might display "denied" on the UI, yet must carry different classification causes.
 
-Việc PAM đóng truy cập khi không thể xác minh điều kiện bảo vệ có thể là hành vi bảo vệ đúng. Nếu nhu cầu hợp lệ không được phục vụ, tác động khả dụng vẫn phải được ghi nhận; không vì hệ thống bảo vệ đúng mà xóa khoảng gián đoạn khỏi số liệu.
+PAM failing closed when protective conditions cannot be verified may be the right security behavior. If legitimate demand goes unserved, availability impact must still be recorded; do not erase the outage from metrics simply because the system failed safely.
 
-## 3. Chọn ranh giới đo trước khi chọn công thức
+## 3. Choosing measurement boundaries before selecting formulas
 
-### 3.1. Khả dụng đầu cuối và khả dụng nội bộ
+### 3.1. End-to-end availability vs. internal availability
 
-Đo đầu cuối nhìn từ phía người dùng hoặc workload. Nó có thể bao gồm DNS, mạng, nhà cung cấp danh tính, MFA, phê duyệt, broker, vault và kết nối đến target, tùy hợp đồng đo.
+End-to-end measurement views from the user or workload side. It may include DNS, network, identity provider, MFA, approvals, broker, vault, and target connectivity depending on the measurement contract.
 
-Đo nội bộ chỉ nhìn phần trách nhiệm kỹ thuật của nền tảng PAM, chẳng hạn API của vault hoặc dịch vụ thiết lập phiên sau khi đã xác thực.
+Internal measurement examines only the PAM platform's technical responsibility, such as vault APIs or session establishment services post-authentication.
 
-Cả hai đều có ích, nhưng trả lời hai câu hỏi khác nhau:
+Both are useful, answering two different questions:
 
-- SLI đầu cuối cho biết người sử dụng có nhận được dịch vụ hay không.
-- SLI nội bộ giúp khoanh vùng thành phần và trách nhiệm khắc phục.
+- End-to-end SLIs show whether consumers receive the service.
+- Internal SLIs help isolate failing components and remediation ownership.
 
-Nếu IdP ngừng hoạt động và người quản trị không thể đăng nhập, SLI đầu cuối có thể ghi nhận thất bại theo phạm vi đã công bố. Một health check nội bộ của vault vẫn có thể xanh. Không được dùng kết quả xanh đó để kết luận trải nghiệm truy cập vẫn khả dụng.
+If the IdP goes down and administrators cannot sign in, end-to-end SLIs can record failures per published scope. An internal vault health check may stay green. Do not use that green check to conclude access experience remains available.
 
-### 3.2. Thời gian chờ nghiệp vụ cần được định nghĩa riêng
+### 3.2. Business wait times must be defined separately
 
-Một yêu cầu chờ người phê duyệt không nhất thiết phản ánh lỗi nền tảng. Có thể tách:
+A request waiting on a human approver does not necessarily reflect a platform failure. Separate:
 
-1. Thời gian từ gửi yêu cầu đến khi được phê duyệt.
-2. Thời gian từ khi đã đủ điều kiện đến khi quyền hoặc phiên sẵn sàng.
-3. Tổng thời gian người dùng chờ đầu cuối.
+1. Time from request submission to approval.
+2. Time from eligibility satisfaction to ready privilege or session.
+3. Total end-to-end user wait time.
 
-Nếu mục tiêu là đo tốc độ cấp quyền tự động sau phê duyệt, đồng hồ của SLI đó bắt đầu khi phê duyệt hợp lệ đã có. Thời gian chờ phê duyệt vẫn được đo và hiển thị như một phần trải nghiệm, không bị âm thầm biến mất.
+If the goal is measuring automated provisioning speed after approval, that SLI's clock starts once valid approval exists. Approval wait time is still measured and displayed as part of the user experience, rather than silently disappearing.
 
-Không thể lấy “thời gian xử lý sau phê duyệt” để quảng bá thành “toàn bộ thời gian truy cập” nếu hai phép đo có điểm bắt đầu khác nhau.
+Do not promote "post-approval processing time" as "total access time" when the two measurements start from different points.
 
-### 3.3. Phạm vi dịch vụ theo lịch
+### 3.3. Scheduled service coverage
 
-Một dịch vụ cam kết 24/7 khác với dịch vụ chỉ cam kết trong khung giờ hỗ trợ. Trước khi đo, cần ghi rõ lịch, múi giờ, ngày áp dụng và đối tượng được phục vụ.
+A 24/7 committed service differs from one committed only during support hours. Before measuring, document schedule, time zone, applicable days, and served population.
 
-Đối với tài khoản vận hành hệ thống sản xuất hoặc workload chạy liên tục, lịch đo quá hẹp có thể che khuất gián đoạn ngoài giờ nhưng vẫn gây tác động thật. Việc chọn lịch phải phù hợp nhu cầu sử dụng, không chỉ làm tỷ lệ đẹp hơn.
+For accounts operating production systems or continuously running workloads, an overly narrow measurement schedule can hide off-hours outages that still cause real impact. Schedules must match actual usage demand, not merely polish percentages.
 
-## 4. Thiết lập hợp đồng đo lường
+## 4. Establishing a measurement contract
 
-Một chỉ số có thể được kiểm chứng cần nhiều thông tin hơn một tên metric và một ngưỡng phần trăm.
+An auditable metric requires more than a metric name and a percentage threshold.
 
-| Thuộc tính | Nội dung cần chốt |
+| Attribute | Content to lock down |
 |---|---|
-| Tên hành trình | Ví dụ: thiết lập phiên SSH có ghi phiên đến nhóm target sản xuất |
-| Nhóm đối tượng | Người quản trị, workload, khu vực, lớp quan trọng của target |
-| Ranh giới | Bắt đầu ở đâu, kết thúc ở đâu, dependency nào nằm trong phép đo |
-| Nhu cầu hợp lệ | Cách xác định yêu cầu đủ điều kiện theo chính sách |
-| Điều kiện tốt | Kết quả đúng, kiểm soát đủ, hoàn tất trước deadline |
-| Đơn vị đo | Một logical request, một phiên, một cơ hội thu hồi, hoặc một khoảng thời gian |
-| Cửa sổ | Tháng lịch, cửa sổ trượt hoặc khoảng theo hợp đồng |
-| Trường hợp loại trừ | Danh sách cố định, có lý do, được công bố trước |
-| Dữ liệu thiếu | Cách phát hiện, cách báo cáo, điều kiện chưa thể kết luận |
-| Nguồn bằng chứng | Client, gateway, audit, probe và hệ thống đích có liên quan |
-| Chủ sở hữu | Người chịu trách nhiệm định nghĩa, vận hành và duyệt thay đổi |
+| Journey name | Example: establishing recorded SSH sessions to production target group |
+| Target population | Administrators, workloads, regions, target criticality tier |
+| Boundary | Where it starts, where it ends, which dependencies lie inside measurement |
+| Valid demand | How eligible requests are identified under policy |
+| Good criteria | Right outcome, sufficient controls, completed before deadline |
+| Unit of measure | One logical request, one session, one revocation opportunity, or one time interval |
+| Window | Calendar month, rolling window, or contractual interval |
+| Exclusions | Fixed list, with justification, published upfront |
+| Missing data | How detected, how reported, criteria for inconclusive status |
+| Evidence sources | Relevant clients, gateways, audits, probes, and target systems |
+| Owners | Who maintains the definition, operates it, and approves changes |
 
-Ví dụ hợp đồng thu gọn cho một hành trình:
+Example compact contract for one journey:
 
 ~~~yaml
 measurement:
@@ -121,276 +121,276 @@ measurement:
   missing_final_outcome: unresolved_until_reconciled
 ~~~
 
-Đây là mô hình minh họa cho thiết kế phép đo, không phải cấu hình của một sản phẩm cụ thể. Thuộc tính `population` phải đủ chính xác để người khác có thể tái tạo cùng tập dữ liệu.
+This is an illustrative measurement-design model, not a specific product's configuration. The `population` attribute must be precise enough for others to reproduce the exact same dataset.
 
-Khi thay đổi deadline, nhóm target hoặc cách xác định yêu cầu hợp lệ, cần tạo phiên bản định nghĩa mới và ghi thời điểm áp dụng. Nếu không, biến động của tỷ lệ có thể chỉ do thay cách đếm.
+When changing deadlines, target groups, or valid-request rules, create a new definition version and record its effective timestamp. Otherwise, percentage shifts might stem merely from changing counting rules.
 
-## 5. Tính khả dụng theo yêu cầu
+## 5. Calculating request-based availability
 
-### 5.1. SLI cơ bản
+### 5.1. Basic SLI
 
-Với một tập yêu cầu đã xác định và đã có kết quả cuối:
+Given a defined request set with final outcomes:
 
 ~~~text
-N = số logical request hợp lệ nằm trong cửa sổ đo
-G = số logical request đáp ứng đầy đủ tiêu chí tốt
+N = valid logical requests within the measurement window
+G = logical requests meeting all good criteria
 
 Availability_request = G / N × 100%
 ~~~
 
-Trong đó:
+Where:
 
-- “Logical request” là một nhu cầu nghiệp vụ duy nhất, có định danh để gắn các lần thử lại.
-- Yêu cầu tốt phải thành công trong deadline của chính hành trình đó.
-- Một yêu cầu trả về kết quả đúng nhưng quá deadline không thuộc G.
-- Mẫu số phải phản ánh nhu cầu hợp lệ, không chỉ những yêu cầu đã đến được backend.
+- "Logical request" is a single business need with an identifier linking retries.
+- Good requests must succeed within that specific journey's deadline.
+- A request returning the right outcome past deadline does not belong in `G`.
+- The denominator must reflect valid demand, not merely requests that reached the backend.
 
-Nếu người dùng không kết nối được gateway, backend có thể không có bản ghi nào. Chỉ đếm các log thành công ở backend sẽ tạo mẫu số sai và bỏ mất chính thời gian dịch vụ ngừng phục vụ.
+If users cannot reach the gateway, the backend may record nothing. Counting only backend success logs creates a wrong denominator and misses the very period when service was down.
 
-### 5.2. Phân loại kết quả
+### 5.2. Classifying outcomes
 
-| Kết quả quan sát | Xử lý đối với SLI phục vụ yêu cầu hợp lệ |
+| Observed outcome | Handling for valid-demand serving SLI |
 |---|---|
-| Đúng credential hoặc phiên đúng target, đủ kiểm soát, trong hạn | Good |
-| Lỗi dịch vụ, timeout hoặc kết nối thất bại trong phạm vi đo | Bad |
-| Thành công sau deadline | Bad đối với SLI có deadline |
-| Người không có quyền bị từ chối đúng | Theo dõi riêng về quyết định chính sách; không trộn vào nhu cầu được phép phục vụ |
-| Người có quyền bị từ chối do lỗi triển khai chính sách | Bad |
-| Workload gửi thông tin đầu vào không hợp lệ | Phân loại lỗi đầu vào theo hợp đồng, có số lượng riêng |
-| Người dùng chủ động hủy trước khi dịch vụ có lỗi | Xử lý theo quy tắc hủy đã chốt; không tự động coi mọi hủy là loại trừ |
-| Chưa có bằng chứng về kết quả cuối | Unresolved hoặc unknown, cần đối soát |
+| Right credential or session to right target, full controls, on time | Good |
+| Service error, timeout, or connection failure within scope | Bad |
+| Succeeded past deadline | Bad for deadline-bound SLIs |
+| Unauthorized user properly denied | Track separately under policy decisions; do not mix into authorized demand |
+| Authorized user blocked by policy deployment defect | Bad |
+| Workload sent invalid input | Classify input errors per contract with separate counts |
+| User canceled proactively before service errored | Handle per agreed cancellation rules; do not auto-exclude all cancels |
+| Missing final outcome evidence | Unresolved or unknown, requires reconciliation |
 
-Cần tránh phân loại vòng tròn: “yêu cầu nào PAM cho phép mới là yêu cầu hợp lệ”. Nếu một bản triển khai policy vô tình chặn toàn bộ quản trị viên, định nghĩa đó có thể loại mọi thất bại ra khỏi mẫu số.
+Avoid circular classification: "only requests allowed by PAM are valid requests." If a policy deployment accidentally locks out all administrators, that definition would exclude every failure from the denominator.
 
-Tính hợp lệ cần dựa vào điều kiện nghiệp vụ, danh tính, tài nguyên và chính sách đã được phê duyệt. Khi có tranh chấp hoặc chưa đủ bằng chứng, giữ trạng thái chưa xác định và điều tra; không ép thành một lượt từ chối đúng.
+Validity must rest on business need, identity, resource, and approved policy. When disputed or lacking evidence, hold as undetermined and investigate; do not force into a proper denial.
 
-### 5.3. Retry không được thay đổi đơn vị đếm
+### 5.3. Retries must not alter the counting unit
 
-Giả sử workload cần lấy một credential. Lần thử đầu timeout, lần hai gặp lỗi, lần ba thành công.
+Suppose a workload needs a credential. First try times out, second fails with error, third succeeds.
 
-- Nếu deadline cho logical request là 5 giây và lần ba hoàn tất trong 4 giây, nhu cầu này có thể được tính tốt theo định nghĩa đó.
-- Nếu lần ba hoàn tất sau 8 giây, nó là nhu cầu hoàn tất quá hạn.
-- Hai lỗi đầu vẫn là tín hiệu vận hành quan trọng và nên có chỉ số theo attempt riêng.
+- If the logical request deadline is 5 seconds and the third try finishes in 4 seconds, this demand can count as good under that definition.
+- If the third try finishes after 8 seconds, it is a late-completed demand.
+- The first two failures remain important operational signals and should have a separate attempt-level metric.
 
-Không được vừa tính ba attempt trong mẫu số của một giai đoạn, vừa tính một logical request ở giai đoạn khác. Cũng không được reset đồng hồ mỗi lần retry để biến một trải nghiệm chờ dài thành nhiều lần thử “nhanh”.
+Do not count three attempts in the denominator during one period and one logical request in another. Also do not reset the clock on every retry to turn one long wait into multiple "fast" tries.
 
-Một `request_id` hoặc `journey_id` ổn định giúp nhóm các attempt, kiểm tra deadline từ thời điểm bắt đầu ban đầu và tránh đếm trùng sự kiện.
+A stable `request_id` or `journey_id` groups attempts, measures deadline from original start time, and prevents duplicate counting.
 
-### 5.4. Ví dụ có số liệu
+### 5.4. Numerical example
 
-Trong một cửa sổ đo, hành trình lấy credential có 20.000 logical request hợp lệ. Các nhóm kết quả sau không chồng lấn:
+In a measurement window, credential retrieval has 20,000 valid logical requests. Disjoint outcome groups:
 
-| Kết quả | Số lượng |
+| Outcome | Count |
 |---|---:|
-| Đúng phạm vi, đủ điều kiện, trong hạn | 19.970 |
-| Lỗi dịch vụ được xác nhận | 10 |
-| Trả kết quả đúng nhưng quá deadline | 12 |
-| Timeout được phía gọi xác nhận là thất bại | 8 |
-| Tổng | 20.000 |
+| In scope, eligible, within deadline | 19,970 |
+| Confirmed service error | 10 |
+| Correct result returned past deadline | 12 |
+| Caller-confirmed timeout failure | 8 |
+| Total | 20,000 |
 
 ~~~text
-Availability = 19.970 / 20.000 × 100% = 99,85%
+Availability = 19,970 / 20,000 × 100% = 99.85%
 Bad requests = 30
 ~~~
 
-Nếu mục tiêu là 99,9% cho cùng mẫu số, số yêu cầu xấu cho phép là:
+If the target is 99.9% for the same denominator, allowed bad requests are:
 
 ~~~text
-Allowed_bad = 20.000 × (1 − 0,999) = 20
-Consumed_bad = 30
-Remaining_budget = 20 − 30 = −10
+Allowed_bad        = 20,000 × (1 − 0.999) = 20
+Consumed_bad       = 30
+Remaining_budget   = 20 − 30 = −10
 Budget_consumption = 30 / 20 = 150%
 ~~~
 
-Tỷ lệ 99,85% nghe có vẻ cao nhưng vẫn chưa đạt SLO 99,9%. Đọc dashboard cần so với mục tiêu và mức tiêu thụ ngân sách, không chỉ nhìn số chữ số 9.
+99.85% sounds high yet misses the 99.9% SLO. Reading dashboards requires comparing against targets and budget burn, not merely admiring the number of nines.
 
-## 6. Tính khả dụng theo thời gian
+## 6. Calculating time-based availability
 
-### 6.1. Công thức và điều kiện “khoảng thời gian xấu”
+### 6.1. Formula and "bad interval" criteria
 
-Với phép đo theo thời gian:
+For time-based measurement:
 
 ~~~text
-T = tổng thời gian nằm trong phạm vi cam kết
-D = tổng thời gian dịch vụ không đáp ứng tiêu chí khả dụng
+T = total time within committed coverage schedule
+D = total time service failed availability criteria
 
 Availability_time = (T − D) / T × 100%
 ~~~
 
-Điều quan trọng nhất là cách xác định D. Ví dụ, tổ chức có thể coi một khoảng là xấu khi một hành trình quan trọng không thực hiện được từ vị trí quan sát đại diện, hoặc khi tỷ lệ thành công của khoảng đó xuống dưới ngưỡng đã chốt.
+What matters most is defining `D`. For example, an organization may consider an interval bad when a critical journey cannot execute from representative vantage points, or when the interval's success rate drops below an agreed threshold.
 
-Phải quy định trước:
+Specify upfront:
 
-- Độ dài khoảng quan sát và tần suất probe.
-- Số bằng chứng cần có để xác nhận gián đoạn.
-- Điều kiện bắt đầu và kết thúc khoảng xấu.
-- Cách xử lý probe mất dữ liệu hoặc vị trí quan sát bị lỗi.
-- Cách ghi nhận sự cố chỉ ảnh hưởng một phần người dùng hay target.
+- Observation interval length and probe frequency.
+- Evidence threshold needed to confirm an outage.
+- Start and end conditions of a bad interval.
+- How missing probes or faulty vantage points are handled.
+- How partial incidents affecting a subset of users or targets are recorded.
 
-Probe mỗi phút không chứng minh hệ thống tốt trong mọi giây giữa hai lần kiểm tra. Độ phân giải của phép đo phải xuất hiện trong phần diễn giải độ chính xác.
+Probing once per minute does not prove the system worked during every second between checks. Measurement resolution must appear when stating precision limits.
 
-### 6.2. Không cộng trùng các khoảng gián đoạn
+### 6.2. Do not double-count overlapping outage intervals
 
-Trong một tháng giả định dài 30 ngày, dịch vụ được đo 24/7:
+In a hypothetical 30-day month, the service is measured 24/7:
 
 ~~~text
-T = 30 × 24 × 60 = 43.200 phút
+T = 30 × 24 × 60 = 43,200 minutes
 ~~~
 
-Có ba khoảng lỗi thành phần ảnh hưởng cùng hành trình:
+Three component failure intervals affect the same journey:
 
-| Khoảng | Thời gian | Độ dài |
+| Interval | Time | Duration |
 |---|---|---:|
-| Broker lỗi | 09:00–09:07 | 7 phút |
-| Kết nối vault lỗi | 09:03–09:15 | 12 phút |
-| Một gián đoạn khác | 17:10–17:16 | 6 phút |
+| Broker error | 09:00–09:07 | 7 minutes |
+| Vault connectivity error | 09:03–09:15 | 12 minutes |
+| Another outage | 17:10–17:16 | 6 minutes |
 
-Hai khoảng đầu chồng nhau 4 phút. Tổng gián đoạn của hành trình là hợp các khoảng, không phải tổng thời gian mọi component báo lỗi:
-
-~~~text
-D = (7 + 12 − 4) + 6 = 21 phút
-Availability_time = (43.200 − 21) / 43.200 × 100%
-                  ≈ 99,95139%
-~~~
-
-Nếu SLO thời gian là 99,95%, ngân sách tương ứng trong ví dụ là:
+The first two intervals overlap by 4 minutes. Total journey outage is the union of intervals, not the sum of every component reporting error:
 
 ~~~text
-Allowed_downtime = 43.200 × 0,0005 = 21,6 phút
-Remaining_budget = 21,6 − 21 = 0,6 phút
+D = (7 + 12 − 4) + 6 = 21 minutes
+Availability_time = (43,200 − 21) / 43,200 × 100%
+                  ≈ 99.95139%
 ~~~
 
-Phần ngân sách còn lại chỉ là 36 giây trong mô hình tính toán này. Nếu công cụ đo chỉ có độ phân giải theo phút, cần nêu giới hạn đó và không trình bày 36 giây như mức chính xác đã quan sát được.
+If the time-based SLO is 99.95%, the corresponding budget in this example is:
 
-Cũng không được làm tròn sớm tỷ lệ để che việc gần hết ngân sách. Giữ số liệu gốc cho tính toán, chỉ làm tròn khi hiển thị.
+~~~text
+Allowed_downtime = 43,200 × 0.0005 = 21.6 minutes
+Remaining_budget = 21.6 − 21 = 0.6 minutes
+~~~
 
-### 6.3. Hai loại khả dụng có thể dẫn đến kết luận khác nhau
+Remaining budget is only 36 seconds in this calculation model. If tooling only has one-minute resolution, note that limitation rather than presenting 36 seconds as directly observed precision.
 
-Gián đoạn 5 phút trong giờ cao điểm có thể ảnh hưởng hàng nghìn yêu cầu. Gián đoạn 5 phút khi ít người dùng có thể ảnh hưởng rất ít yêu cầu. Hai trường hợp giống nhau trong SLI theo thời gian, nhưng khác nhau trong SLI theo yêu cầu.
+Also do not round percentages prematurely to mask nearly exhausted budgets. Keep raw precision for math, rounding only for display.
 
-Ngược lại, nếu không có lưu lượng trong một giờ, SLI theo yêu cầu không có mẫu số để kết luận. Không được tự gán 100% chỉ vì không có lỗi được ghi nhận. Probe hoặc phép đo theo thời gian có thể cung cấp góc nhìn bổ sung.
+### 6.3. Two availability types can lead to different conclusions
 
-Chỉ số theo thời gian và theo yêu cầu nên được hiển thị cùng định nghĩa riêng. Không đổi trực tiếp một tỷ lệ theo yêu cầu thành số phút downtime nếu chưa có mô hình dữ liệu chứng minh mối liên hệ đó.
+A 5-minute outage during peak hours may impact thousands of requests. A 5-minute outage when few users are active may impact very few requests. Both look identical in time-based SLIs, yet differ in request-based SLIs.
 
-## 7. Dữ liệu thiếu và nhu cầu không đến được PAM
+Conversely, if zero traffic arrives during an hour, request-based SLIs have no denominator to conclude. Never assign 100% merely because zero errors were logged. Probes or time-based measurements provide complementary visibility.
 
-### 7.1. Mất log không có nghĩa là không có lỗi
+Time-based and request-based metrics should appear together with their own definitions. Do not directly convert a request percentage into downtime minutes without a data model proving that relationship.
 
-Trong sự cố, chính hệ thống tạo log có thể ngừng hoạt động. Nếu dashboard chỉ lấy dữ liệu từ thành phần đang lỗi, khoảng nghiêm trọng nhất có thể xuất hiện như “không có traffic”.
+## 7. Missing data and demand that never reaches PAM
 
-Nên kết hợp các góc nhìn phù hợp:
+### 7.1. Lost logs do not mean zero errors
 
-- Sự kiện ở phía gọi hoặc điểm tiếp nhận độc lập.
-- Kết quả từ gateway hoặc broker.
-- Audit của vault và policy engine.
-- Probe từ vị trí đại diện cho nhóm sử dụng.
-- Bằng chứng trên target cho các hành trình cần xác nhận quyền thực tế.
+During an outage, the very system producing logs may stop running. If dashboards pull data solely from the failing component, the worst period can appear as "no traffic."
 
-Không nguồn nào tự động là sự thật duy nhất cho mọi trường hợp. Khi chúng mâu thuẫn, cần đối soát bằng định danh hành trình và mốc thời gian.
+Combine appropriate vantage points:
 
-### 7.2. Phân biệt unknown với bad đã xác nhận
+- Events on the caller side or an independent ingress point.
+- Outcomes from gateways or brokers.
+- Vault and policy engine audits.
+- Probes from vantage points representing user groups.
+- Target-side evidence for journeys requiring confirmation of effective privileges.
 
-Nếu phía gọi xác nhận timeout, đó có thể là thất bại đã biết của hành trình, dù log server chưa về. Nếu chỉ thiếu bản ghi hoàn tất và chưa biết kết quả thực tế, trạng thái thích hợp là unresolved.
+No single source is automatically the sole truth for every case. When they conflict, reconcile using journey identifiers and timestamps.
 
-Ví dụ có 1.000 nhu cầu hợp lệ đã biết ở điểm tiếp nhận:
+### 7.2. Distinguishing unknown from confirmed bad
+
+If the caller confirms a timeout, that may be a known journey failure even if server logs never arrive. If completion records are simply missing and the real outcome is unknown, the proper status is `unresolved`.
+
+For example, suppose 1,000 valid requests are known at ingress:
 
 ~~~text
 Good_confirmed = 970
-Bad_confirmed = 10
-Unresolved = 20
+Bad_confirmed  = 10
+Unresolved     = 20
 ~~~
 
-Nếu cả 1.000 nhu cầu đều đã được kiểm kê đầy đủ, giới hạn có thể trình bày là:
+If all 1,000 requests were completely inventoried, bounds can be presented as:
 
 ~~~text
-Lower_bound = 970 / 1.000 = 97%
-Upper_bound = (970 + 20) / 1.000 = 99%
-Outcome_completeness = (970 + 10) / 1.000 = 98%
+Lower_bound          = 970 / 1,000 = 97%
+Upper_bound          = (970 + 20) / 1,000 = 99%
+Outcome_completeness = (970 + 10) / 1,000 = 98%
 ~~~
 
-Khoảng 97%–99% thể hiện điều chưa biết, không phải khoảng tin cậy thống kê. Nó chỉ đúng dưới giả định tổng số 1.000 nhu cầu đã đầy đủ. Nếu còn nhu cầu thất bại trước điểm tiếp nhận mà chưa được đếm, chưa thể dùng khoảng đó để kết luận khả dụng đầu cuối.
+The 97%–99% range reflects unknowns, not a statistical confidence interval. It holds only under the assumption that the 1,000 total count is complete. If requests failing before ingress went uncounted, that range cannot yet establish end-to-end availability.
 
-Một tổ chức có thể định nghĩa trước rằng kết quả chưa xác nhận sau hạn đối soát sẽ được tính xấu theo cách bảo thủ. Quy tắc đó phải cố định, công khai và có cơ chế hiệu chỉnh khi nhận được bằng chứng mới. Không áp dụng chọn lọc chỉ trong tháng tỷ lệ thấp.
+An organization may predefine that outcomes unconfirmed past a reconciliation deadline conservatively count as bad. That rule must be fixed, transparent, and support revision if new evidence arrives—never applied selectively only during low-rate months.
 
-### 7.3. Thời điểm dữ liệu đến khác thời điểm sự kiện
+### 7.3. Data arrival time differs from event time
 
-Cửa sổ đo thường cần gắn với thời điểm sự kiện hoặc thời điểm bắt đầu logical request theo hợp đồng. Log đến trễ không nên bị đẩy sang tháng sau chỉ để tháng hiện tại đạt mục tiêu.
+Measurement windows usually bind to event time or logical request start time per contract. Late-arriving logs should not be pushed into next month merely to help this month meet its target.
 
-Với yêu cầu sát cuối cửa sổ, cần chờ đủ deadline và khoảng đối soát đã định trước khi chốt báo cáo. Báo cáo tạm thời phải có nhãn “provisional”, thời điểm cập nhật và tỷ lệ kết quả chưa xác định.
+For requests near window end, wait for deadlines and defined reconciliation buffers before finalizing reports. Provisional reports must carry a "provisional" label, update timestamp, and rate of undetermined outcomes.
 
-## 8. Tách các lớp khả dụng đặc thù của PAM
+## 8. Separating PAM-specific availability layers
 
-### 8.1. Cấp truy cập mới và duy trì truy cập hiện có
+### 8.1. New access issuance vs. sustaining existing access
 
-Một phiên đã mở có thể vẫn chạy khi cổng cấp phiên mới bị lỗi. Tương tự, một workload có thể tiếp tục dùng credential hoặc lease còn hiệu lực trong thời gian dịch vụ phát credential gặp sự cố.
+Already-open sessions may keep running when the new-session portal fails. Similarly, a workload can keep using a still-valid credential or lease while credential issuance experiences an outage.
 
-Cần đo riêng ít nhất những khía cạnh liên quan đến thiết kế thực tế:
+Measure separately at least the facets matching actual design:
 
-| Lớp quan sát | Câu hỏi cần trả lời |
+| Observation layer | Question to answer |
 |---|---|
-| New access | Có mở được phiên, lấy credential mới hoặc cấp quyền mới không? |
-| Existing session | Các phiên đã mở có tiếp tục hoạt động đúng cam kết không? |
-| Lease renewal | Workload có gia hạn được lease trước khi hết hạn không? |
-| Revocation | Quyền hoặc credential phải thu hồi có bị thu hồi đúng hạn không? |
-| Required evidence | Bằng chứng bắt buộc có được tạo và truy xuất theo cam kết không? |
+| New access | Can sessions open, new credentials be fetched, or new privileges be granted? |
+| Existing sessions | Do already-open sessions keep operating as committed? |
+| Lease renewal | Can workloads renew leases before expiration? |
+| Revocation | Are privileges or credentials due for revocation actually revoked on time? |
+| Required evidence | Is mandatory evidence captured and retrievable as committed? |
 
-Credential còn dùng được trong ứng dụng không chứng minh vault đang cấp phát tốt. Phiên còn chạy không chứng minh hệ thống đang thu hồi quyền đúng hạn. Các trạng thái này cần được đặt cạnh nhau để người trực vận hành nhìn thấy rủi ro tích lũy.
+An application still working with an existing credential does not prove the vault is issuing properly. Active sessions still running do not prove the system revokes privileges on time. Display these states side by side so on-call operators see accumulating risk.
 
-### 8.2. Rotation và availability có quan hệ nhưng không đồng nhất
+### 8.2. Rotation and availability are related but not identical
 
-Luân chuyển credential có thể hoàn tất trên vault nhưng chưa đồng bộ đúng với ứng dụng hoặc target. Nếu kiểm tra chỉ dừng ở trạng thái job “completed”, dashboard có thể xanh trong khi ứng dụng không xác thực được.
+Credential rotation can finish in the vault yet fail to sync properly with applications or targets. If checks stop at job status "completed," dashboards stay green while applications fail authentication.
 
-Đối với đường sử dụng liên quan, cần xem kết quả phục vụ sau rotation:
+For affected usage paths, examine post-rotation serving outcomes:
 
-- Credential được cấp có còn được target chấp nhận không?
-- Ứng dụng có lấy và sử dụng được phiên bản đúng không?
-- Một lỗi đồng bộ có làm mất khả năng truy cập trong khoảng nào không?
-- Có phát sinh việc dùng credential cũ ngoài chính sách hay không?
+- Is the issued credential still accepted by the target?
+- Can applications retrieve and use the right version?
+- Did a sync error interrupt access during any interval?
+- Did out-of-policy use of old credentials occur?
 
-Chỉ số job rotation thành công vẫn cần thiết, nhưng là chỉ số quá trình. Availability của hành trình thể hiện kết quả người dùng hoặc workload thực sự nhận được.
+Successful rotation job metrics remain necessary, as process metrics. Journey availability reflects the actual outcome received by users or workloads.
 
-### 8.3. Khả dụng của đường break-glass
+### 8.3. Availability of break-glass paths
 
-Đường truy cập khẩn cấp cần được kiểm tra và đo theo quy trình riêng đã được phê duyệt. Nó không tự động biến một thất bại trên đường chuẩn thành thành công.
+Emergency access paths must be tested and measured under their own approved procedures. They do not automatically turn a standard-path failure into success.
 
-Ví dụ, trong 15 phút broker chính bị lỗi, hai quản trị viên sử dụng được đường khẩn cấp. Có thể báo cáo:
+For example, during a 15-minute primary broker outage, two admins successfully use the emergency path. Report:
 
-- Hành trình chuẩn bị gián đoạn 15 phút.
-- Cơ chế khẩn cấp đã phục vụ hai nhu cầu theo quy trình.
-- Có bằng chứng truy cập, giới hạn phạm vi và việc xử lý sau sử dụng.
-- Tác động vận hành được giảm nhờ phương án khẩn cấp.
+- The standard journey suffered a 15-minute disruption.
+- The emergency mechanism served two needs per procedure.
+- Access evidence, scope limits, and post-use cleanup occurred.
+- Operational impact was mitigated via emergency procedures.
 
-Không được xóa 15 phút khỏi SLI đường chuẩn chỉ vì có phương án dự phòng ngoài hành trình đó. Nếu một thiết kế dự phòng nằm ngay trong ranh giới dịch vụ chuẩn và vẫn đáp ứng toàn bộ tiêu chí tốt, kết quả đầu cuối có thể tiếp tục được tính tốt; ranh giới đó phải có từ trước sự cố.
+Do not erase those 15 minutes from the standard path's SLI merely because an out-of-band backup existed. If a failover design sits inside the standard service boundary and still satisfies every good criterion, end-to-end results can remain good; that boundary must be established prior to the incident.
 
-## 9. Thiết kế nguồn đo và kiểm tra tổng hợp
+## 9. Designing measurement sources and synthetic checks
 
-### 9.1. Probe cần đi đủ xa để có ý nghĩa
+### 9.1. Probes must go far enough to be meaningful
 
-Một probe kiểm tra cổng TCP hoặc trang đăng nhập chỉ chứng minh một phần rất nhỏ của hệ thống. Nó không chứng minh đường đến target, tính hợp lệ của credential hoặc trạng thái của kiểm soát phiên.
+A probe checking only a TCP port or login page proves a tiny slice of the system. It does not prove target reachability, credential validity, or session-control status.
 
-Nên có nhiều mức probe với nhãn rõ ràng:
+Maintain layered probes with clear labels:
 
-1. Kiểm tra thành phần, như API còn phản hồi.
-2. Kiểm tra hành trình trong môi trường hoặc tài nguyên kiểm thử chuyên dụng.
-3. Đối chiếu với kết quả truy cập thật đã được tổng hợp và bảo vệ dữ liệu.
+1. Component checks, e.g., API responsiveness.
+2. Journey checks inside dedicated test environments or test resources.
+3. Reconciliation against aggregated, privacy-protected real access outcomes.
 
-Một probe hành trình PAM có thể đi qua xác thực bằng danh tính kiểm thử, kiểm tra quyền được cấp cho target kiểm thử, mở phiên với thao tác vô hại, xác nhận dấu hiệu sẵn sàng, rồi kết thúc và dọn tài nguyên phát sinh.
+A PAM journey probe can authenticate with a test identity, check granted rights on a test target, open a session running a harmless check, verify readiness signals, and close and clean up created resources.
 
-Quyền của probe phải tối thiểu, giới hạn trong tài nguyên kiểm thử đã cho phép. Không cho probe quyền quản trị rộng trên production chỉ để đo khả dụng, cũng không chạy lệnh gây thay đổi dữ liệu nghiệp vụ như một health check.
+Probe permissions must be minimal and restricted to authorized test assets. Never grant broad production admin rights to a probe just to measure availability, and never run business-data-mutating commands as health checks.
 
-### 9.2. Đại diện cho vị trí sử dụng
+### 9.2. Representing user vantage points
 
-Probe đặt cùng mạng với vault có thể xanh trong khi người quản trị ở khu vực khác không đến được broker. Khi dịch vụ phục vụ nhiều khu vực hoặc nhiều kênh truy cập, cần có vị trí quan sát tương ứng.
+A probe sitting on the same network as the vault may stay green while admins in another region cannot reach the broker. When serving multiple regions or access channels, place corresponding vantage points.
 
-Không nhất thiết cần probe cho từng cá nhân. Cần lựa chọn các đường có ý nghĩa: khu vực mạng, miền danh tính, loại target, lớp quan trọng của dịch vụ và kiểu hành trình.
+You do not need a probe per individual. Pick meaningful paths: network zones, identity domains, target types, service criticality tiers, and journey types.
 
-Kết quả probe phải tách khỏi lưu lượng thật. Nếu một probe chạy liên tục tạo ra hàng chục nghìn lượt tốt, việc trộn vào mẫu số có thể che hàng trăm lần thất bại của người dùng.
+Probe outcomes must remain separate from real traffic. If a continuous probe generates tens of thousands of good checks, mixing them into the denominator can drown out hundreds of real user failures.
 
-### 9.3. Bảo vệ dữ liệu đo
+### 9.3. Protecting measurement data
 
-Thông tin phục vụ đo lường nên đủ để tái tạo kết quả, nhưng không được biến telemetry thành nơi rò rỉ quyền đặc biệt.
+Telemetry should suffice to reproduce results without turning into a leak of special privileges.
 
-Có thể lưu các trường như:
+Store fields such as:
 
 ~~~text
 journey_id
@@ -407,224 +407,223 @@ required_controls_ok
 definition_version
 ~~~
 
-Không đưa mật khẩu, private key, token, toàn bộ credential hoặc nội dung nhạy cảm của phiên vào nhãn metric hay log đo availability. Với định danh người dùng và target, cân nhắc dùng định danh thay thế và phân quyền truy cập theo nhu cầu điều tra.
+Never put passwords, private keys, tokens, full credentials, or sensitive session contents into metric labels or availability logs. For user and target IDs, consider surrogate identifiers and investigation-need-based access controls.
 
-`journey_id` nên xuất hiện trong log hoặc kho sự kiện phục vụ đối soát. Không nên dùng mỗi định danh duy nhất đó làm nhãn time series vì số tổ hợp có thể tăng rất nhanh. Dashboard thường tổng hợp theo các chiều có giới hạn như hành trình, khu vực và lớp target.
+`journey_id` should appear in logs or event stores for reconciliation. Do not put each unique ID into time-series metric labels because cardinality explodes rapidly. Dashboards typically aggregate over bounded dimensions like journey, region, and target class.
 
-## 10. SLO, ngân sách lỗi và cảnh báo
+## 10. SLOs, error budgets, and alerting
 
-### 10.1. Chọn mục tiêu theo nhu cầu phục vụ
+### 10.1. Setting targets by serving impact
 
-SLO là mục tiêu nội bộ gắn với SLI đã định nghĩa. Một cam kết hợp đồng với khách hàng có thể có phạm vi, cửa sổ và ngoại lệ khác. Không dùng chung tên rồi coi chúng là tương đương.
+An SLO is an internal target tied to a defined SLI. An external customer SLA may carry different scope, windows, and exclusions. Do not share one name and treat them as identical.
 
-Mục tiêu nên xuất phát từ tác động nếu truy cập không thực hiện được: vận hành hệ thống quan trọng, ứng phó sự cố, ứng dụng phụ thuộc credential hoặc công việc quản trị thông thường.
+Targets should derive from failure impact: critical system operations, incident response, credential-dependent applications, or routine administrative tasks.
 
-Ví dụ hai mục tiêu riêng:
+Example of two separate targets:
 
-| Hành trình minh họa | Điều kiện tốt | SLO minh họa |
+| Illustrative journey | Good criteria | Illustrative SLO |
 |---|---|---|
-| Mở phiên quản trị sản xuất | Đủ kiểm soát, phiên sẵn sàng trong 10 giây sau khi đủ điều kiện | 99,9% logical request |
-| Lấy credential cho workload quan trọng | Đúng phạm vi, còn hiệu lực, hoàn tất trong 2 giây | 99,95% logical request |
+| Open production admin session | Controls active, session ready within 10 seconds post-eligibility | 99.9% logical requests |
+| Fetch credential for critical workload | Right scope, valid, completed within 2 seconds | 99.95% logical requests |
 
-Hai tỷ lệ trên không nên được lấy trung bình để thành một SLO PAM chung. Nếu cần một chỉ số quản trị tổng hợp, phải mô tả trọng số, phạm vi và vẫn giữ kết quả từng hành trình bên cạnh.
+Do not average these two percentages into one generic PAM SLO. If an aggregate executive metric is needed, document weights and scope while keeping per-journey figures beside it.
 
-### 10.2. Mức đốt ngân sách lỗi
+### 10.2. Error budget burn rate
 
-Với cùng định nghĩa theo yêu cầu:
+Under the same request-based definition:
 
 ~~~text
-Allowed_error_fraction = 1 − SLO_fraction
+Allowed_error_fraction  = 1 − SLO_fraction
 Observed_error_fraction = Bad / Eligible_requests
-Burn_rate = Observed_error_fraction / Allowed_error_fraction
+Burn_rate               = Observed_error_fraction / Allowed_error_fraction
 ~~~
 
-Nếu SLO là 99,9%, phần lỗi cho phép là 0,1%. Trong một khoảng có lỗi 1%:
+If the SLO is 99.9%, the allowed error fraction is 0.1%. In an interval experiencing 1% errors:
 
 ~~~text
-Burn_rate = 1% / 0,1% = 10
+Burn_rate = 1% / 0.1% = 10
 ~~~
 
-Điều đó có nghĩa là tỷ lệ lỗi của khoảng này cao gấp 10 lần mức phân bổ đều của mục tiêu. Nó không tự chứng minh toàn bộ ngân sách tháng sẽ hết sau một thời gian cố định, vì lưu lượng và tỷ lệ lỗi trong tương lai có thể thay đổi.
+This means the interval's error rate is 10 times the target's uniform budget pace. It does not prove the entire monthly budget will exhaust in a fixed time, because future traffic and error rates can shift.
 
-Nên xem đồng thời khoảng ngắn để nhận ra sự cố đang tăng nhanh và khoảng dài để tránh phản ứng quá mức với một mẫu nhỏ. Với hành trình ít lượt sử dụng, một tỷ lệ lớn có thể chỉ đến từ vài yêu cầu; cần hiển thị số lượng, tác động và bằng chứng probe.
+Watch both short windows to catch fast-rising outages and long windows to avoid overreacting to tiny samples. For low-volume journeys, a large percentage can stem from just a few requests; display counts, impact, and probe evidence.
 
-Một thất bại ở target cực kỳ quan trọng vẫn có thể cần xử lý ngay dù số lượng thấp. Đừng để điều kiện tối thiểu về cỡ mẫu khiến cảnh báo bỏ qua tình huống đó.
+A failure on an ultra-critical target may still require immediate attention despite low volume. Do not let minimum sample-size thresholds suppress alerts in those situations.
 
-### 10.3. Cảnh báo khả dụng khác cảnh báo tài nguyên
+### 10.3. Availability alerts differ from resource alerts
 
-CPU cao, hàng đợi dài, lỗi replication hoặc dung lượng gần đầy là tín hiệu dự báo và khoanh vùng. Cảnh báo availability nên dựa vào nhu cầu phục vụ bị ảnh hưởng hoặc dấu hiệu đủ mạnh cho thấy hành trình không đáp ứng được.
+High CPU, long queues, replication errors, or near-full disks are predictive and diagnostic signals. Availability alerts should trigger on impacted serving demand or strong evidence that a journey is failing commitments.
 
-Một cảnh báo có ích cần chỉ ra:
+A useful alert indicates:
 
-- Hành trình, khu vực và lớp target bị ảnh hưởng.
-- Số lượt tốt/xấu, deadline và cửa sổ tính.
-- Mức tiêu thụ ngân sách và mức độ đầy đủ dữ liệu.
-- Link hoặc định danh bằng chứng để người trực đối soát.
-- Runbook xử lý và chủ sở hữu chịu trách nhiệm.
+- Affected journey, region, and target class.
+- Good/bad counts, deadline, and calculation window.
+- Budget consumption and data completeness.
+- Links or evidence IDs for on-call verification.
+- Remediation runbook and accountable owner.
 
-Không cần đợi báo cáo tháng để phản ứng với mất khả năng truy cập đang diễn ra. Báo cáo dài hạn và cảnh báo sự cố phục vụ hai mục đích khác nhau.
+Do not wait for monthly reports to react to active access outages. Long-term reporting and incident alerting serve different goals.
 
-## 11. Các cách tổng hợp dễ làm sai kết luận
+## 11. Aggregation patterns that mislead conclusions
 
-### 11.1. Lưu lượng lớn che lớp dịch vụ quan trọng
+### 11.1. High volume masking critical services
 
-Giả sử hai nhóm trong một cửa sổ có dữ liệu:
+Suppose two groups in one window show:
 
-| Nhóm | Yêu cầu tốt | Yêu cầu hợp lệ | Availability |
+| Group | Good requests | Valid requests | Availability |
 |---|---:|---:|---:|
-| Môi trường phát triển | 99.900 | 100.000 | 99,9% |
-| Target sản xuất quan trọng | 900 | 1.000 | 90% |
+| Development environment | 99,900 | 100,000 | 99.9% |
+| Critical production targets | 900 | 1,000 | 90% |
 
-Tỷ lệ tổng theo số yêu cầu là:
+The overall request-weighted rate is:
 
 ~~~text
-(99.900 + 900) / (100.000 + 1.000) × 100%
-≈ 99,802%
+(99,900 + 900) / (100,000 + 1,000) × 100%
+≈ 99.802%
 ~~~
 
-Con số tổng cao hơn nhiều so với 90% của nhóm sản xuất quan trọng. Phải giữ phân đoạn theo mức quan trọng, thay vì chỉ hiển thị tổng module.
+The aggregate sits far above the 90% experienced by critical production targets. Always retain segmentation by criticality rather than showing only module totals.
 
-Ngược lại, trung bình số học của hai tỷ lệ là 94,95%, cũng không phải tỷ lệ tổng theo yêu cầu. Mỗi phép tổng hợp có ý nghĩa khác nhau; cần nói rõ đang dùng cách nào.
+Conversely, the arithmetic mean of both percentages is 94.95%, which also is not the request-based overall rate. Each aggregation carries a different meaning; state which method is used.
 
-### 11.2. Bảo trì theo kế hoạch
+### 11.2. Planned maintenance
 
-Một đợt bảo trì có kế hoạch vẫn có thể gây ảnh hưởng thật. Nếu hợp đồng SLO cho phép loại trừ một số cửa sổ bảo trì, cần công bố và giữ bằng chứng về phạm vi đó.
+Planned maintenance can still cause real disruption. If an SLO contract permits excluding certain maintenance windows, publish and preserve evidence of that scope.
 
-Cách báo cáo minh bạch là hiển thị cả:
+Transparent reporting shows all three:
 
-- Khả dụng theo trải nghiệm trên toàn thời gian quan sát.
-- Khả dụng theo định nghĩa SLO sau các loại trừ được phê duyệt.
-- Số phút và số nhu cầu bị ảnh hưởng bởi các loại trừ.
+- Experienced availability across total observation time.
+- SLO-defined availability after approved exclusions.
+- Minutes and requests impacted by exclusions.
 
-Không thêm ngoại lệ sau khi sự cố xảy ra để sửa kết quả. Cũng không đổi tên một sự cố ngoài kế hoạch thành “bảo trì” khi đã biết tác động.
+Do not add exclusions retroactively after an incident happens to fix scores. Also do not rename an unplanned outage as "maintenance" after impact is known.
 
-### 11.3. Tính sẵn sàng của node và của dịch vụ
+### 11.3. Node availability vs. service availability
 
-Hai node đều báo healthy nhưng kết nối đến target bị lỗi thì hành trình vẫn có thể không khả dụng. Một node hỏng nhưng failover hoạt động đúng và người dùng vẫn đạt deadline thì dịch vụ đầu cuối có thể vẫn tốt.
+Two nodes can report healthy while target connectivity fails, leaving the journey unavailable. One node can fail while failover works seamlessly and users stay within deadline, keeping end-to-end service healthy.
 
-Bởi vậy, availability của node là dữ liệu chẩn đoán; nó không thay thế availability của hành trình. Công thức nhân tỷ lệ khả dụng của các thành phần cũng không đủ để thay cho đo thực tế, nhất là khi có lỗi chung về mạng, danh tính, cấu hình hoặc nguồn điện.
+Therefore, node availability is diagnostic data; it does not replace journey availability. Multiplying component availability percentages is also insufficient to replace real measurement, especially under shared failures in networking, identity, configuration, or power.
 
-### 11.4. RTO không phải tỷ lệ availability
+### 11.4. RTO is not an availability rate
 
-RTO diễn đạt mục tiêu thời gian khôi phục trong một tình huống được xác định. Availability diễn đạt tỷ lệ phục vụ trong cửa sổ đo.
+RTO expresses a recovery time objective in a defined scenario. Availability expresses the serving ratio within a measurement window.
 
-Một đội có thể khôi phục đúng RTO sau một sự cố nhưng vẫn không đạt SLO tháng do có quá nhiều sự cố. Ngược lại, tỷ lệ tháng có thể cao trong khi một nhu cầu khẩn cấp duy nhất bị gián đoạn quá lâu. Hai thông tin nên cùng tồn tại để phản ánh cả độ thường xuyên và độ dài tác động.
+A team can recover within RTO after every incident yet still miss monthly SLOs due to too many incidents. Conversely, the monthly percentage can stay high while one urgent need stays down too long. Both metrics belong together to capture frequency and impact duration.
 
-## 12. Dashboard tối thiểu có thể dùng để ra quyết định
+## 12. Minimum dashboard usable for decisions
 
-Một dashboard PAM availability hữu ích nên cho người xem hiểu nhanh dịch vụ nào đang bị ảnh hưởng, mức độ ảnh hưởng và độ chắc chắn của dữ liệu.
+A useful PAM availability dashboard lets viewers quickly see which service is affected, severity, and data certainty.
 
-| Khu vực hiển thị | Nội dung chính |
+| Display panel | Primary content |
 |---|---|
-| Kết quả đầu cuối | SLI, SLO, số good/bad/eligible của từng hành trình |
-| Tác động theo phân đoạn | Khu vực, lớp target, nhóm người dùng/workload quan trọng |
-| Ngân sách lỗi | Cho phép, đã dùng, còn lại và burn rate theo cửa sổ |
-| Duy trì và thu hồi | Phiên đang chạy, cấp mới, gia hạn, thu hồi quyền |
-| Chất lượng dữ liệu | Unknown, completeness, nguồn mất dữ liệu, thời điểm cập nhật |
-| Chẩn đoán thành phần | IdP/MFA, broker, vault, policy, mạng và target có liên quan |
-| Dấu mốc vận hành | Deploy, rotation, failover, bảo trì và incident |
-| Định nghĩa | Phiên bản SLI, deadline, lịch phục vụ và ngoại lệ |
+| End-to-end outcomes | SLI, SLO, good/bad/eligible counts per journey |
+| Segmented impact | Regions, target tiers, critical user/workload groups |
+| Error budget | Allowed, consumed, remaining, and burn rate by window |
+| Retention and revocation | Active sessions, new grants, renewals, privilege revocations |
+| Data quality | Unknown, completeness, missing sources, last updated time |
+| Component diagnostics | Relevant IdP/MFA, broker, vault, policy, network, and targets |
+| Operational markers | Deploys, rotations, failovers, maintenance, and incidents |
+| Definitions | SLI version, deadlines, service schedules, and exceptions |
 
-Đường biểu diễn nên giữ số lượng bên cạnh phần trăm. Giá trị “99,9% với 10 yêu cầu” và “99,9% với một triệu yêu cầu” có mức thông tin rất khác nhau.
+Trend lines should carry raw counts beside percentages. "99.9% across 10 requests" and "99.9% across one million requests" convey very different information.
 
-Khi dữ liệu chưa đủ để kết luận, dashboard cần hiển thị trạng thái đó thay vì tô xanh mặc định. Các báo cáo đã chốt nên giữ phiên bản dữ liệu hoặc dấu vết hiệu chỉnh để người kiểm toán có thể lần lại.
+When data is insufficient to conclude, dashboards must show that status rather than defaulting green. Finalized reports should keep data versions or revision trails so auditors can trace back.
 
-## 13. Tình huống vận hành: broker lỗi sau thay đổi cấu hình
+## 13. Operational scenario: broker fails after configuration change
 
-Một nhóm triển khai thay đổi cấu hình broker. Sau đó:
+A team deploys a broker configuration change. Afterward:
 
-- Trang đăng nhập vẫn mở bình thường.
-- API vault vẫn trả lời health check.
-- Phiên đã mở tiếp tục hoạt động.
-- Nhiều yêu cầu mở phiên mới đến một nhóm target bị timeout.
-- Phần lớn request ở môi trường phát triển vẫn thành công.
+- The login page still opens normally.
+- Vault APIs still pass health checks.
+- Already-open sessions keep working.
+- Many new session-open requests to one target group time out.
+- Most requests in development still succeed.
 
-Nếu dashboard chỉ nhìn health check của vault và lưu lượng tổng, sự cố có thể bị đánh giá thấp. Cách đọc theo hành trình sẽ cho thấy cấp truy cập mới vào nhóm target bị ảnh hưởng đã giảm, trong khi duy trì phiên chưa giảm tương ứng.
+If dashboards inspect only vault health checks and aggregate traffic, the incident can be underestimated. A journey-based view reveals new-access issuance to the affected target group dropped while session maintenance did not drop correspondingly.
 
-### 13.1. Thu thập bằng chứng theo tác động
+### 13.1. Collecting impact evidence
 
-Đội vận hành kiểm tra:
+Operations inspects:
 
-1. Các logical request hợp lệ bắt đầu trong khoảng ảnh hưởng.
-2. Kết quả cuối và deadline từ phía gọi, không chỉ log broker.
-3. Mức ảnh hưởng theo nhóm target và khu vực.
-4. Thời điểm thay đổi cấu hình so với thời điểm bắt đầu lỗi.
-5. Trạng thái ghi phiên và các kiểm soát bắt buộc khi thử khôi phục.
-6. Các yêu cầu chưa xác định kết quả để đối soát sau khi log về đủ.
+1. Valid logical requests starting during the impact window.
+2. Final outcomes and deadlines from the caller side, not only broker logs.
+3. Impact across target groups and regions.
+4. Timing of configuration change versus error onset.
+5. Session recording status and mandatory controls during recovery attempts.
+6. Undetermined requests queued for reconciliation once logs finish arriving.
 
-Cấu hình thay đổi gần thời điểm lỗi là giả thuyết nguyên nhân, chưa phải bằng chứng kết luận. Cần đối chiếu thêm phạm vi tác động và kết quả xác minh của đội vận hành.
+A configuration change near error onset is a root-cause hypothesis, not conclusive proof. Correlate against impact scope and operations verification outcomes.
 
-### 13.2. Đánh giá khôi phục theo chính hành trình bị lỗi
+### 13.2. Verifying recovery along the exact failing journey
 
-Sau khi áp dụng phương án khôi phục được phép, không chỉ kiểm tra broker “up”. Cần xác nhận:
+After applying an authorized recovery plan, do not merely check that the broker is "up." Confirm:
 
-- Mở phiên mới đến đúng lớp target đã bị ảnh hưởng.
-- Thời gian thiết lập nằm trong deadline.
-- Phê duyệt, quyền, giới hạn phiên và bằng chứng bắt buộc vẫn đúng.
-- Lưu lượng thật và probe đại diện cùng cho thấy dịch vụ phục hồi.
-- Các nhu cầu tồn đọng được xử lý mà không cấp quyền thừa hoặc tạo phiên trùng.
+- New sessions open to the exact affected target tier.
+- Setup time falls inside deadline.
+- Approvals, entitlements, session limits, and mandatory evidence remain accurate.
+- Real traffic and representative probes both confirm service recovery.
+- Queued demands are handled without granting excess privileges or creating duplicate sessions.
 
-Việc kết thúc incident và việc hoàn tất đối soát số liệu có thể khác thời điểm. Dịch vụ đã phục hồi không có nghĩa toàn bộ request trong thời gian lỗi đã có kết quả đầy đủ.
+Closing an incident and finishing metric reconciliation can happen at different times. Service recovery does not mean every request during the outage already has complete outcome data.
 
-### 13.3. Chuyển kết quả đo thành cải tiến
+### 13.3. Turning measurement into improvements
 
-Nếu lỗi chủ yếu xuất hiện sau deploy, đội có thể cải thiện kiểm tra trước thay đổi và điều kiện rollback. Nếu lỗi tập trung vào một đường mạng, ưu tiên cải thiện đường đó. Nếu credential cấp đúng nhưng ứng dụng sử dụng thất bại sau rotation, cần xem lại chuỗi đồng bộ và bằng chứng sử dụng.
+If errors occur mainly post-deploy, strengthen pre-change checks and rollback gates. If errors concentrate along one network path, prioritize hardening that path. If credentials issue cleanly yet applications fail post-rotation, inspect sync chains and usage evidence.
 
-Mục tiêu là giảm nhu cầu bị ảnh hưởng và thời gian gián đoạn, đồng thời duy trì các kiểm soát đặc quyền. Tăng uptime bằng cách cấp quyền lâu dài, bỏ MFA hoặc nới phạm vi tài khoản không phải kết quả đạt yêu cầu của bài toán PAM.
+The goal is minimizing impacted demand and outage duration while preserving privileged controls. Raising uptime by issuing long-lived rights, disabling MFA, or widening account scopes fails PAM objectives.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài tập 1: tính SLI theo deadline
+### Exercise 1: Calculating deadline-based SLI
 
-Một hành trình mở phiên có 5.000 logical request hợp lệ:
+A session-open journey has 5,000 valid logical requests:
 
-- 4.975 hoàn tất đúng điều kiện trong deadline.
-- 10 thất bại do lỗi dịch vụ.
-- 15 hoàn tất đúng target nhưng quá deadline.
-- Có thêm 200 lượt bị từ chối đúng vì không có quyền; chúng được theo dõi trong tập quyết định chính sách riêng.
+- 4,975 complete properly within deadline.
+- 10 fail due to service errors.
+- 15 reach the right target but past deadline.
+- 200 additional requests were properly denied for lacking entitlement; tracked in a separate policy-decision set.
 
-Hãy tính SLI availability, số lượt xấu, ngân sách cho phép nếu SLO là 99,5%, và xác định mục tiêu có đạt hay không.
+Calculate availability SLI, bad count, allowed budget if SLO is 99.5%, and determine whether the target was met.
 
-Gợi ý đối chiếu:
+Reference solution:
 
 ~~~text
-Availability = 4.975 / 5.000 × 100% = 99,5%
-Bad = 10 + 15 = 25
-Allowed_bad = 5.000 × 0,005 = 25
+Availability     = 4,975 / 5,000 × 100% = 99.5%
+Bad              = 10 + 15 = 25
+Allowed_bad      = 5,000 × 0.005 = 25
 Remaining_budget = 0
 ~~~
 
-Mục tiêu vừa đạt trong cửa sổ này nhưng không còn ngân sách. Việc thêm 200 lượt từ chối đúng vào mẫu số phục vụ sẽ làm thay đổi ý nghĩa chỉ số.
+The target was barely met in this window with zero budget remaining. Mixing the 200 proper denials into the serving denominator would distort the metric's meaning.
 
-### Bài tập 2: xác định giới hạn của dữ liệu
+### Exercise 2: Identifying data limits
 
-Trong một giờ, vault không phát sinh log và dashboard ghi “0 lỗi, 0 request”. Probe từ khu vực quản trị báo không kết nối được gateway.
+For one hour, the vault emits zero logs and the dashboard shows "0 errors, 0 requests." A probe from the admin region reports inability to reach the gateway.
 
-Hãy giải thích vì sao chưa thể kết luận availability là 100%. Cần bổ sung nguồn nào để kiểm kê nhu cầu thực và xác nhận khoảng gián đoạn?
+Explain why 100% availability cannot be concluded. Which additional sources are needed to inventory actual demand and confirm the outage interval?
 
-Hướng trả lời: số request bằng 0 làm SLI theo yêu cầu không xác định cho nguồn đó. Mất log có thể là triệu chứng của sự cố; probe cung cấp bằng chứng về đường truy cập nhưng không tự đếm được toàn bộ nhu cầu thật. Cần đối chiếu phía gọi, điểm tiếp nhận, dữ liệu mạng phù hợp và các nguồn độc lập theo ranh giới đã chốt.
+Guidance: zero requests makes request-based SLI undetermined for that source. Missing logs can be a symptom of the outage; probes prove path failure without counting total real demand. Reconcile caller side, ingress points, relevant network telemetry, and independent sources per locked boundary.
 
-### Bài tập 3: tách các hành trình
+### Exercise 3: Separating journeys
 
-Vault ngừng cấp credential mới trong 12 phút. Các workload đang giữ credential còn hiệu lực tiếp tục chạy, nhưng một số lần gia hạn thất bại.
+The vault stops issuing new credentials for 12 minutes. Workloads holding valid credentials keep running, though some lease renewals fail.
 
-Hãy đề xuất ít nhất ba chỉ số riêng để tránh kết luận “ứng dụng vẫn chạy nên PAM khả dụng”.
+Propose at least three separate metrics to avoid concluding "apps still run so PAM is available."
 
-Một thiết kế phù hợp sẽ tách cấp credential mới, gia hạn lease và khả năng tiếp tục dùng quyền hiện có. Nếu đến hạn thu hồi trong cùng khoảng, cần theo dõi thêm kết quả thu hồi thay vì mặc định hệ thống đã làm được.
+A sound design separates new credential issuance, lease renewals, and continued usability of active privileges. If revocations fall due in the same window, also track revocation outcomes rather than assuming the system succeeded.
 
-### Bài tập 4: phát hiện thay đổi định nghĩa
+### Exercise 4: Spotting definition shifts
 
-Tháng trước SLI đo từ khi người dùng gửi yêu cầu. Tháng này nó đo từ khi đã được phê duyệt, nhưng dashboard giữ nguyên tên và kết luận thời gian truy cập được cải thiện mạnh.
+Last month's SLI measured from user request submission. This month it measures from post-approval, yet the dashboard keeps the same name and claims access latency improved dramatically.
 
-Hãy chỉ ra vấn đề và cách sửa báo cáo.
+Identify the problem and how to fix reporting.
 
-Hướng trả lời: hai tháng đang đo hai ranh giới khác nhau. Cần công bố phiên bản định nghĩa, tách thời gian chờ phê duyệt khỏi thời gian cấp quyền, rồi chỉ so sánh những tập dữ liệu có cùng ý nghĩa hoặc tính lại bằng dữ liệu đủ điều kiện.
+Guidance: the two months measure different boundaries. Publish definition versions, separate approval wait time from provisioning time, and compare only datasets sharing identical semantics or recompute with eligible data.
 
-## 15. Các điểm cần nhớ khi sử dụng chỉ số
+## 15. Key points to remember when using the metric
 
-PAM availability phải gắn với một hành trình, một tập nhu cầu và một tiêu chí tốt rõ ràng. Tỷ lệ chỉ có giá trị khi mẫu số phản ánh đúng nhu cầu hợp lệ và các thất bại không biến mất vì thiếu log, retry hoặc thay đổi định nghĩa.
+PAM availability must bind to a specific journey, demand set, and clear success criteria. Percentages hold value only when denominators reflect true valid demand and failures do not disappear due to lost logs, retries, or shifting definitions.
 
-Khi đánh giá dịch vụ, hãy đọc kết quả đầu cuối cùng phân đoạn quan trọng, ngân sách lỗi và mức đầy đủ dữ liệu. Sức khỏe của vault, broker hay từng node giúp giải thích kết quả nhưng không thay thế bằng chứng phục vụ.
+When evaluating service health, read end-to-end outcomes alongside critical segments, error budgets, and data completeness. Health of the vault, broker, or individual nodes helps explain results, but does not replace serving evidence.
 
-Một dịch vụ PAM khả dụng cần giúp đúng người hoặc workload thực hiện đúng việc trong hạn, với các kiểm soát đặc quyền đã cam kết. Đo lường tốt tạo ra cơ sở để cải thiện khả năng phục vụ mà vẫn giữ được giới hạn quyền, thời hạn truy cập và bằng chứng cần thiết.
-
+An available PAM service enables the right human or workload to finish the right job on time with committed privileged controls intact. Good measurement provides the foundation for improving reliability while keeping privilege boundaries, access durations, and required evidence intact.

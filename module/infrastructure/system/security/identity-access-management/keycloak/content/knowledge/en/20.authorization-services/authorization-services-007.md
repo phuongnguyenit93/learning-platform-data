@@ -1,67 +1,67 @@
-# Evaluate để kiểm tra chính sách theo danh tính, ngữ cảnh
+# Using Evaluate to Test Policies by Identity and Context
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một policy nhìn đúng trên giao diện chưa chắc cho ra quyết định đúng với mọi người dùng, client và tài nguyên. Có thể role bị lọc khỏi token, nhóm con nằm ngoài phạm vi, điều kiện ngữ cảnh không được đọc hoặc nhiều policy bị ghép theo OR trong khi nghiệp vụ cần AND.
+A policy that looks right in the UI does not necessarily produce the right decision for every user, client, and resource. Roles might be filtered out of the token, subgroups might fall outside scope, context conditions might go unread, or multiple policies might be combined with OR when the business needs AND.
 
-Chức năng Evaluate của Keycloak Authorization Services giúp mô phỏng yêu cầu cấp quyền, quan sát kết quả và tìm điều kiện dẫn đến cho phép hoặc từ chối. Đây là công cụ kiểm tra mô hình chính sách trong quá trình thiết kế và thay đổi cấu hình; kiểm chứng tích hợp tại API vẫn là một bước riêng.
+The Evaluate feature of Keycloak Authorization Services lets you simulate a permission request, observe the outcome, and trace the conditions leading to a permit or deny. It is a tool for checking the policy model during design and configuration changes; verifying integration at the API remains a separate step.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuẩn bị ca đánh giá với danh tính, client, tài nguyên, scope và ngữ cảnh rõ ràng.
-- Chạy Evaluate với một ca được phép và các ca chỉ khác một điều kiện.
-- Đọc kết quả theo resource, scope, permission và policy liên quan.
-- Phân biệt thuộc tính của danh tính với thuộc tính ngữ cảnh.
-- Điều tra khi Evaluate và lời gọi API thật cho kết quả khác nhau.
+- Prepare an evaluation case with clear identity, client, resource, scope, and context.
+- Run Evaluate with one permitted case and counterfactual cases differing by a single condition.
+- Read results across the related resource, scope, permission, and policies.
+- Distinguish identity attributes from contextual attributes.
+- Investigate when Evaluate and live API calls produce different results.
 
-Các ví dụ áp dụng cho nền tảng Keycloak quản lý danh tính tập trung và phân quyền đa tenant, không phụ thuộc ngôn ngữ hay framework.
+The examples apply to a Keycloak platform managing centralized identity and multi-tenant authorization, independent of language or framework.
 
-## 1. Evaluate kiểm tra câu hỏi nào?
+## 1. What Question Does Evaluate Check?
 
-Câu hỏi cần đánh giá là:
+The question to evaluate is:
 
 ```text
-Với danh tính S, client C và ngữ cảnh X,
-các policy hiện tại có cho phép hành động A trên tài nguyên R không?
+Given identity S, client C, and context X,
+do the current policies permit action A on resource R?
 ```
 
-Ví dụ:
+Example:
 
 ```text
-S = người dùng Minh
+S = user Minh
 C = finance-portal
-X = các thuộc tính được policy sử dụng
+X = attributes used by policies
 A = export
-R = báo cáo tài chính tenant A
+R = tenant A financial report
 ```
 
-Một kết quả cho phép chỉ có ý nghĩa với đầu vào và cấu hình đã được đánh giá. Không thể suy ra rằng Minh được xuất mọi tài nguyên, được dùng mọi client hoặc vẫn có quyền sau khi nhóm và role thay đổi.
+A permit result is only meaningful for the evaluated inputs and configuration. You cannot infer that Minh is allowed to export every resource, use every client, or retain access after groups and roles change.
 
-Theo [tài liệu Policy Evaluation Tool của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-evaluation-tool-overview.adoc), tab Evaluate khi chỉnh resource server hỗ trợ ba nhóm đầu vào:
+According to [Keycloak's Policy Evaluation Tool documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-evaluation-tool-overview.adoc), the Evaluate tab when editing a resource server supports three input groups:
 
-| Nhóm đầu vào | Vai trò |
+| Input group | Role |
 |---|---|
-| Identity Information | Chọn thông tin danh tính đang yêu cầu quyền |
-| Contextual Information | Bổ sung thuộc tính vào ngữ cảnh đánh giá |
-| Permissions | Chọn resource và scope cần yêu cầu |
+| Identity Information | Select the identity information requesting permission |
+| Contextual Information | Add attributes to the evaluation context |
+| Permissions | Select the resource and scope to request |
 
-Các nhãn chi tiết và cách trình bày kết quả có thể khác giữa các phiên bản. Cần dùng giao diện của resource server đang kiểm tra, không chỉ nhìn một màn hình quản trị người dùng có tên tương tự.
+Detailed labels and result layouts may vary across versions. Always use the UI of the exact resource server being tested rather than looking at a similarly named user administration screen.
 
-## 2. Chuẩn bị mô hình và kết quả mong đợi trước khi bấm Evaluate
+## 2. Preparing the Model and Expected Outcomes Before Clicking Evaluate
 
-Giả sử resource server `report-api` có:
+Suppose the `report-api` resource server has:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative value |
 |---|---|
 | Resource | `tenant-a-financial-report` |
-| Resource đối chứng | `tenant-b-financial-report` |
-| Scope đọc | `view` |
-| Scope xuất | `export` |
-| Role cần để xuất | Client role `report-exporter` của `report-api` |
-| Group được phép | `/tenants/tenant-a/finance` |
-| Client được phép | `finance-portal` |
+| Control resource | `tenant-b-financial-report` |
+| Read scope | `view` |
+| Export scope | `export` |
+| Role required to export | Client role `report-exporter` of `report-api` |
+| Permitted group | `/tenants/tenant-a/finance` |
+| Permitted client | `finance-portal` |
 
-Yêu cầu cho nhánh xuất thông thường:
+Requirement for the regular export branch:
 
 ```text
 ExportTenantA = HasExporterRole
@@ -69,225 +69,225 @@ ExportTenantA = HasExporterRole
                 AND UsesApprovedClient
 ```
 
-Giả định permission xuất báo cáo tenant A đã liên kết đúng các policy này, và API bảo vệ đúng tài nguyên. Ví dụ này mô tả mô hình cần chuẩn bị; các tên trên không phải cấu hình mặc định của Keycloak.
+Assume the tenant A report-export permission properly links these policies, and the API protects the corresponding resource. This example describes the model to prepare; the names above are not Keycloak defaults.
 
-Chuẩn bị các danh tính thử nghiệm có chủ đích:
+Prepare purposeful test identities:
 
-| Người dùng thử nghiệm | Role xuất | Membership | Mục đích |
+| Test user | Export role | Membership | Purpose |
 |---|---|---|---|
-| Minh | Có | Finance tenant A | Ca cơ sở có thể được phép |
-| Lan | Không | Finance tenant A | Cô lập điều kiện thiếu role |
-| Bình | Có | Finance tenant B | Cô lập ranh giới tổ chức |
-| An | Có | Nhóm con của Finance tenant A | Kiểm tra phạm vi nhóm con |
+| Minh | Yes | Finance tenant A | Baseline case expected to be permitted |
+| Lan | No | Finance tenant A | Isolate missing-role condition |
+| Binh | Yes | Finance tenant B | Isolate organizational boundary |
+| An | Yes | Subgroup of Finance tenant A | Test subgroup scope |
 
-Không dùng tài khoản quản trị có nhiều quyền làm danh tính duy nhất. Một tài khoản đặc quyền có thể được cấp quyền qua nhánh khác, che khuất lỗi trong nhánh đang định kiểm tra.
+Do not use a heavily privileged admin account as the sole test identity. A privileged account may be granted access through another branch, masking bugs in the branch you intend to test.
 
-Trước mỗi ca, ghi kết quả mong đợi bằng ngôn ngữ nghiệp vụ. Nếu chỉ nhìn kết quả công cụ rồi gọi kết quả đó là “đúng”, quá trình kiểm tra không còn khả năng phát hiện policy viết sai.
+Before each case, write down the expected outcome in business terms. If you simply look at the tool's output and call whatever it shows "correct", testing loses its ability to catch miswritten policies.
 
-## 3. Thiết lập danh tính: user, client và role không thể thay thế nhau
+## 3. Setting Up Identity: User, Client, and Role Cannot Substitute for One Another
 
-### 3.1. Chọn đúng user
+### 3.1. Choosing the Right User
 
-Danh tính cần đánh giá là người dùng đang yêu cầu quyền, không mặc định là người quản trị đăng nhập Admin Console.
+The identity to evaluate is the user requesting access, not by default the administrator logged into the Admin Console.
 
-Đối chiếu realm, định danh tài khoản và các membership liên quan. Tên hiển thị giống nhau có thể khiến chọn nhầm người dùng thử nghiệm. Nếu dùng người dùng từ nguồn liên kết, cũng cần biết membership và role phục vụ policy được lấy từ đâu.
+Check the realm, account identifier, and relevant memberships. Identical display names can lead to picking the wrong test user. When using users from federated sources, you also need to know where policy-relevant memberships and roles are sourced from.
 
-Nếu phiên bản có ô thêm hoặc chọn role trong phần mô phỏng, hãy ghi rõ role nào do công cụ cung cấp cho ca thử, role nào đến từ cấu hình tài khoản. Việc chọn một giả định trong Evaluate không phải bằng chứng rằng token của người dùng thật sẽ mang đúng giả định đó.
+If your version provides a field to add or select roles during simulation, explicitly note which roles the tool injected for the test case and which come from the account configuration. Selecting an assumption in Evaluate is not proof that a real user's token will carry that exact assumption.
 
-### 3.2. Chọn đúng client trong ngữ cảnh đánh giá
+### 3.2. Choosing the Right Client in the Evaluation Context
 
-Client là một đầu vào quan trọng nếu có Client policy hoặc role thuộc miền client. Resource server sở hữu chính sách và ứng dụng yêu cầu quyền có thể là hai đối tượng khác nhau.
+The client is a critical input if Client policies or client-scoped roles exist. The resource server holding the policies and the application requesting permission can be two different objects.
 
-Trong ví dụ:
+In the example:
 
 ```text
-Resource server chứa cấu hình: report-api
-Ứng dụng đang yêu cầu quyền: finance-portal
+Resource server holding configuration: report-api
+Application requesting permission: finance-portal
 ```
 
-Không mặc định chọn `report-api` ở mọi ô Client chỉ vì đang mở cấu hình của nó. Hãy đối chiếu ý nghĩa trường trên phiên bản đang chạy và luồng thật mà bạn muốn mô phỏng.
+Do not default to picking `report-api` in every Client field just because you have its configuration open. Check the field's meaning in the running version and the real flow you want to simulate.
 
-Với luồng có backend trung gian, token exchange hoặc service account, cần xác định principal và client mà cơ chế đánh giá thực sự thấy. Token của máy không tự trở thành danh tính người dùng chỉ vì ca Evaluate chọn một user có quyền.
+For flows involving an intermediate backend, token exchange, or service account, determine which principal and client the evaluation mechanism actually sees. A machine token does not become a user identity just because an Evaluate test case picked a permitted user.
 
-### 3.3. Biết policy lấy role từ đâu
+### 3.3. Knowing Where Policies Source Roles From
 
-Role policy có thể kiểm tra role từ token hoặc từ nguồn role của người dùng khi bật `Fetch Roles`; realm role và client role cũng là hai miền khác nhau. Cấu hình này được mô tả trong [tài liệu Role policy](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-role-policy.adoc).
+A Role policy can inspect roles from the token or from the user's role assignments when `Fetch Roles` is enabled; realm roles and client roles are also separate domains. This configuration is described in the [Role policy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-role-policy.adoc).
 
-Do đó, khi ca mô phỏng cho phép nhưng API thật bị từ chối, một giả thuyết cần kiểm tra là token thật không mang role mà Evaluate đang sử dụng. Hãy kiểm tra role scope mappings và mapper trước khi đổi policy thành rộng hơn.
+Therefore, when a simulation permits but the live API denies, one hypothesis to check is that the real token does not carry the role Evaluate used. Inspect role scope mappings and mappers before widening the policy.
 
-Ngược lại, nếu đã bật Fetch Roles theo thiết kế, việc chỉ nhìn token có thể chưa giải thích đầy đủ quyết định. Hồ sơ kiểm chứng cần ghi cả nguồn quyền mà policy sử dụng.
+Conversely, if Fetch Roles is intentionally enabled by design, looking only at the token may not fully explain decisions. Verification records must note the permission source used by the policy.
 
-## 4. Thiết lập resource và scope: kiểm tra đúng hành động trên đúng đối tượng
+## 4. Setting Up Resource and Scope: Checking the Right Action on the Right Object
 
-Trong phần Permissions, bắt đầu bằng một resource và một scope cụ thể:
+Under Permissions, start with one specific resource and one specific scope:
 
 ```text
 Resource = tenant-a-financial-report
 Scope = export
 ```
 
-Sau khi thêm yêu cầu quyền đó, kiểm tra lại danh sách trước khi đánh giá. Chọn `view` rồi kết luận về `export` là một lỗi phương pháp, vì hai scope có thể liên kết các permission khác nhau.
+After adding that permission request, review the list before evaluating. Picking `view` and drawing conclusions about `export` is a methodological error, since the two scopes can be linked to different permissions.
 
-Một số resource có thể biểu diễn loại tài nguyên, trong khi resource khác biểu diễn một instance. Cần biết mô hình đang dùng. Policy cho loại “báo cáo” không tự chứng minh rằng dữ liệu của từng tenant đã được lọc đúng tại API.
+Some resources may represent a resource type, while others represent an instance. Know which model is in use. A policy for the "report" type does not by itself prove that per-tenant data is properly filtered in the API.
 
-Tài liệu Keycloak mô tả rằng thêm yêu cầu mà không chỉ định Resources hoặc Scopes có thể mô phỏng toàn bộ tài nguyên và scope được bảo vệ. Vì vậy, để trống không nên được hiểu là “không yêu cầu quyền nào”. Với ca chẩn đoán đầu tiên, chọn rõ đối tượng giúp kết quả dễ giải thích hơn.
+Keycloak documentation notes that adding a request without specifying Resources or Scopes can simulate all protected resources and scopes. Thus, leaving them blank should not be interpreted as "requiring no permissions". For an initial diagnostic case, explicitly selecting the target makes the outcome much easier to explain.
 
-Khi đã hiểu một cặp resource/scope, có thể mở rộng sang:
+Once you understand one resource/scope pair, expand to:
 
-- Cùng resource nhưng scope khác.
-- Cùng scope nhưng resource thuộc tenant khác.
-- Nhiều resource hoặc scope trong một lần đánh giá.
+- Same resource with a different scope.
+- Same scope with a resource belonging to a different tenant.
+- Multiple resources or scopes in a single evaluation.
 
-Với đánh giá nhiều quyền, phải đọc kết quả của từng quyền. Một kết quả dương ở một scope không chứng minh tất cả quyền trong danh sách đều được cấp.
+When evaluating multiple permissions, read the result for each permission individually. A positive result on one scope does not prove all permissions in the list were granted.
 
-## 5. Thiết lập ngữ cảnh: thêm dữ liệu chưa có nghĩa policy sẽ sử dụng dữ liệu đó
+## 5. Setting Up Context: Adding Data Does Not Mean a Policy Will Use It
 
-Contextual Information cho phép bổ sung thuộc tính ngữ cảnh cho ca mô phỏng. Nhưng một thuộc tính chỉ ảnh hưởng kết quả nếu policy đang đọc đúng khóa, đúng nguồn và đúng kiểu dữ liệu.
+Contextual Information lets you supply context attributes for a simulation case. However, an attribute affects the result only if a policy reads the exact key, source, and data type.
 
-Ví dụ một hệ thống đã có policy kiểm tra mạng tin cậy với hợp đồng:
+For example, suppose a system has a policy checking trusted network zones with the contract:
 
 ```text
-Policy NetworkAllowed đọc thuộc tính ngữ cảnh request.network_zone.
-Giá trị corp được chấp nhận.
-Giá trị khác hoặc thiếu thuộc tính bị từ chối.
+Policy NetworkAllowed reads context attribute request.network_zone.
+Value corp is accepted.
+Other values or missing attribute are denied.
 ```
 
-Đây là policy minh họa của ứng dụng, không phải khẳng định rằng Keycloak mặc định có khóa hoặc provider tên `NetworkAllowed`. Trước khi chạy ca thử, phải có cơ chế policy hỗ trợ việc đọc và đánh giá thuộc tính đó.
+This is an illustrative application policy, not a claim that Keycloak has a built-in key or provider named `NetworkAllowed`. Before running the test case, a policy mechanism supporting reading and evaluating that attribute must be in place.
 
-Các ca ngữ cảnh có thể là:
+Context cases could be:
 
-| Ca | Khóa | Giá trị | Kỳ vọng của NetworkAllowed |
+| Case | Key | Value | Expectation of NetworkAllowed |
 |---|---|---|---|
-| C1 | `request.network_zone` | `corp` | Điều kiện mạng đạt |
-| C2 | `request.network_zone` | `external` | Điều kiện mạng không đạt |
-| C3 | Không cung cấp | Không có | Từ chối theo hợp đồng |
-| C4 | `request.networkZone` | `corp` | Không được nhầm với khóa đúng |
+| C1 | `request.network_zone` | `corp` | Network condition passes |
+| C2 | `request.network_zone` | `external` | Network condition fails |
+| C3 | Not provided | None | Denied per contract |
+| C4 | `request.networkZone` | `corp` | Must not be confused with the exact key |
 
-Nếu C1 và C2 có cùng kết quả, chưa thể kết luận Keycloak bỏ qua ngữ cảnh. Cần kiểm tra policy có chạy không, có đọc đúng nguồn không và có nhánh khác cấp quyền không.
+If C1 and C2 yield the same outcome, you cannot yet conclude Keycloak ignores context. Check whether the policy ran, whether it read the right source, and whether another branch granted access.
 
-### 5.1. Phân biệt ba nơi chứa thuộc tính
+### 5.1. Distinguishing Three Places That Hold Attributes
 
-| Nơi chứa | Ví dụ | Điểm cần kiểm tra |
+| Location | Example | Point to check |
 |---|---|---|
-| Danh tính | Role, claim `department` trong access token | Nguồn claim, mapper, chủ thể và client scope |
-| Resource | Tenant, chủ sở hữu hoặc mức bảo mật của resource đã đăng ký | Giá trị resource và cách đồng bộ với dữ liệu thật |
-| Ngữ cảnh | Thuộc tính môi trường hoặc thông tin đánh giá bổ sung | Nguồn tạo, độ tin cậy và policy nào đọc |
+| Identity | Roles, `department` claim in access token | Claim source, mapper, subject, and client scopes |
+| Resource | Tenant, owner, or sensitivity level of registered resource | Resource values and sync mechanism with live data |
+| Context | Environmental attributes or supplementary evaluation info | Creation source, trustworthiness, and which policy reads it |
 
-Đưa `department=finance` vào ngữ cảnh không tự tạo claim danh tính `department`. Đưa `tenant_id=tenant-a` vào mô phỏng không tự chuyển tài nguyên tenant B thành tài nguyên tenant A.
+Putting `department=finance` into context does not create an identity claim `department`. Putting `tenant_id=tenant-a` into simulation does not turn a tenant B resource into a tenant A resource.
 
-Tài liệu về evaluation context liệt kê một số thuộc tính môi trường như `kc.client.network.ip_address`, `kc.client.id` và `kc.realm.name`, đồng thời phân biệt identity được tạo từ token với execution context. Xem [tài liệu evaluation context](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-evaluation-api.adoc).
+Evaluation context documentation lists several built-in environment attributes such as `kc.client.network.ip_address`, `kc.client.id`, and `kc.realm.name`, and distinguishes identities built from tokens from execution context. See the [evaluation context documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-evaluation-api.adoc).
 
-Không mặc định mọi provider đều dùng mọi thuộc tính trong bảng tài liệu hoặc cho phép ghi đè mọi giá trị. Đặc biệt, nhập một chuỗi “thời gian” tùy chọn không phải cách bảo đảm mọi Time policy được mô phỏng ở thời điểm đó; cần kiểm tra provider và phiên bản hỗ trợ cách kiểm thử nào.
+Do not assume every provider uses every attribute listed in documentation or allows overriding every value. In particular, entering an arbitrary "time" string is not guaranteed to simulate every Time policy at that timestamp; check what testing options the provider and version support.
 
-### 5.2. Ngữ cảnh mô phỏng không chứng minh độ tin cậy lúc chạy thật
+### 5.2. Simulated Context Does Not Prove Runtime Trustworthiness
 
-Trong Evaluate, người quản trị chủ động nhập giá trị giả định. Trong production, cần trả lời ai được phép tạo giá trị đó.
+In Evaluate, an administrator actively enters hypothetical values. In production, you must answer who is allowed to produce those values.
 
-Với `request.network_zone=corp`, nếu frontend có thể tự gửi `corp` mà API tin ngay, chính sách có thể cho phép theo dữ liệu giả mạo. Tích hợp thật cần một nguồn đã kiểm chứng, chẳng hạn thành phần mạng được tin cậy xác định vùng mạng theo thiết kế.
+With `request.network_zone=corp`, if the frontend can send `corp` on its own and the API immediately trusts it, the policy can permit based on forged data. Real integration needs a verified source, such as a trusted network component determining network zones by design.
 
-Tương tự, địa chỉ IP qua reverse proxy phụ thuộc cách xử lý proxy headers và danh sách proxy tin cậy. Không thể suy từ một ca mô phỏng địa chỉ nội bộ rằng đường truyền thực tế chống giả mạo địa chỉ đã đúng.
+Similarly, IP addresses behind a reverse proxy depend on proxy header handling and trusted proxy lists. You cannot infer from simulating an internal IP address that the live path already prevents address spoofing.
 
-## 6. Chạy một ca cơ sở và đọc từ quyết định cuối xuống điều kiện
+## 6. Running a Baseline Case and Reading from Final Decision Down to Conditions
 
-Quy trình khái niệm trên Admin Console:
+Conceptual workflow in the Admin Console:
 
-1. Chọn đúng realm và client đóng vai resource server.
-2. Mở phần Authorization, sau đó chọn Evaluate.
-3. Thiết lập danh tính và client theo ca thử đã định nghĩa.
-4. Thêm thuộc tính ngữ cảnh nếu policy cần.
-5. Thêm đúng resource và scope vào yêu cầu quyền.
-6. Kiểm tra lại đầu vào và bấm Evaluate.
-7. Mở chi tiết kết quả theo khả năng giao diện của phiên bản đang dùng.
+1. Select the right realm and client acting as the resource server.
+2. Open Authorization, then select Evaluate.
+3. Configure the identity and client according to the defined test case.
+4. Add context attributes if required by policies.
+5. Add the exact resource and scope to the permission request.
+6. Double-check inputs and click Evaluate.
+7. Expand result details as supported by the UI of the running version.
 
-Với ca cơ sở Minh–finance-portal–tenant A–export, kỳ vọng là cho phép nếu các điều kiện và nguồn dữ liệu đúng với giả định.
+For the baseline case Minh–finance-portal–tenant A–export, the expectation is permit if conditions and data sources match assumptions.
 
-Đọc kết quả theo thứ tự:
+Read the result in order:
 
-- Quyền cuối cùng cho cặp resource/scope đang quan tâm là gì?
-- Permission nào được áp dụng cho quyền đó?
-- Policy thành phần nào cho phép, policy nào từ chối?
-- Logic phủ định và decision strategy kết hợp chúng ra sao?
-- Có permission khác cùng cấp quyền mà trước đó chưa được tính đến không?
+- What is the final permission verdict for the resource/scope pair of interest?
+- Which permissions applied to that request?
+- Which component policies permitted and which denied?
+- How did negative logic and decision strategies combine them?
+- Did any other permission simultaneously grant access that was previously overlooked?
 
-Các nhãn như `PERMIT`, `DENY`, `GRANT` hoặc cách trình bày cây chi tiết có thể khác theo giao diện và loại kết quả. Quan trọng là phân biệt kết quả của một policy thành phần với quyền cuối cùng được cấp.
+Labels such as `PERMIT`, `DENY`, `GRANT`, or detailed tree displays may vary by UI and output mode. The essential part is distinguishing a component policy's result from the final granted permission.
 
-Nếu giao diện có hiển thị token hoặc tập quyền phát sinh, chỉ dùng như bằng chứng cho ca mô phỏng. Không đưa token đó vào báo cáo công khai hoặc coi nó là token của phiên đăng nhập thật của người dùng.
+If the UI displays a generated token or permission set, use it only as evidence for the simulation case. Do not put that token into public reports or treat it as a real user login session token.
 
-## 7. Đổi một yếu tố mỗi lần để xác định nguyên nhân
+## 7. Varying One Factor at a Time to Pinpoint Root Causes
 
-Sau ca cơ sở, chạy các ca đối chứng:
+After the baseline case, run counterfactual cases:
 
-| Mã | Thay đổi so với ca cơ sở | Kỳ vọng |
+| Code | Change from baseline | Expectation |
 |---|---|---|
-| E01 | Không thay đổi | Cho phép |
-| E02 | Đổi sang Lan thiếu role xuất | Từ chối |
-| E03 | Đổi sang Bình chỉ thuộc Finance tenant B | Từ chối |
-| E04 | Dùng client ngoài danh sách được duyệt | Từ chối |
-| E05 | Yêu cầu resource của tenant B | Không được suy quyền từ ca tenant A |
-| E06 | Đổi scope từ export sang view | Theo chính sách view đã định nghĩa riêng |
-| E07 | Dùng thành viên nhóm con Finance tenant A | Theo chủ ý của Extend to Children |
+| E01 | No change | Permit |
+| E02 | Switch to Lan lacking export role | Deny |
+| E03 | Switch to Binh in Finance tenant B only | Deny |
+| E04 | Use a client not on the approved list | Deny |
+| E05 | Request tenant B's resource | Must not infer permission from tenant A case |
+| E06 | Switch scope from export to view | Per separately defined view policy |
+| E07 | Use Finance tenant A subgroup member | Per intent of Extend to Children |
 
-Nếu bổ sung policy NetworkAllowed vào nhánh AND, thêm ca ngữ cảnh corp, external và thiếu khóa. Chỉ đưa các ca này vào kỳ vọng khi policy đọc ngữ cảnh đã được triển khai và liên kết với permission.
+If adding the `NetworkAllowed` policy to the AND branch, add context cases for `corp`, `external`, and missing key. Include these cases in expectations only after the context-reading policy is implemented and linked to the permission.
 
-Group policy có thể dựa trên group membership hoặc Groups Claim theo cấu hình và phiên bản; phạm vi nhóm con phụ thuộc `Extend to Children`. Đây là các yếu tố cần ghi trong ca E07, theo [tài liệu Group policy](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-group-policy.adoc).
+A Group policy can rely on group membership or `Groups Claim` depending on configuration and version; subgroup reach depends on `Extend to Children`. These factors should be recorded in case E07, per the [Group policy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-group-policy.adoc).
 
-Không sửa cả user, resource, client và ngữ cảnh trong cùng một bước rồi kết luận một role nào đó là nguyên nhân. Khi nhiều yếu tố thay đổi, kết quả khác đi không cho biết điều kiện nào đã gây ra khác biệt.
+Do not change user, resource, client, and context in the same step and then blame a specific role for the difference. When multiple factors change, a different outcome cannot tell you which condition caused the change.
 
-## 8. Dùng Evaluate để phát hiện lỗi AND/OR và nhánh cấp quyền ngoài dự kiến
+## 8. Using Evaluate to Spot AND/OR Mistakes and Unexpected Grant Branches
 
-Giả sử E02, E03 và E04 đều được phép dù mỗi ca thiếu một điều kiện bắt buộc. Một giả thuyết là policy aggregate đang dùng cách kết hợp OR.
+Suppose E02, E03, and E04 are all permitted even though each lacks a mandatory condition. One hypothesis is that the aggregate policy is using OR combination.
 
-Với aggregated policy, `Unanimous` cần mọi policy thành phần cho kết quả dương; `Affirmative` cần ít nhất một kết quả dương; `Consensus` so số lượng kết quả dương và âm. Xem [tài liệu decision strategy](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-aggregated-policy.adoc).
+For aggregated policies, `Unanimous` requires all component policies to be positive; `Affirmative` requires at least one positive; `Consensus` compares positive against negative counts. See the [decision strategy documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/authorization_services/topics/policy-aggregated-policy.adoc).
 
-Sơ đồ chẩn đoán:
+Diagnostic flowchart:
 
 ```mermaid
 flowchart TD
-    S[Ca thử cho phép ngoài kỳ vọng] --> I{Đầu vào đúng ca cần kiểm tra?}
-    I -->|Không| F[Sửa đầu vào và chạy lại]
-    I -->|Có| P{Permission dự kiến có áp dụng?}
-    P -->|Không| M[Kiểm tra resource, scope và liên kết permission]
-    P -->|Có| C[Đọc kết quả từng policy thành phần]
-    C --> A[Kiểm tra AND, OR và Logic phủ định]
-    A --> O[Kiểm tra permission hoặc nhánh khác đang cấp quyền]
-    O --> R[Sửa mô hình có chủ đích và chạy lại toàn bộ ca liên quan]
+    S[Test case permits unexpectedly] --> I{Inputs match intended test case?}
+    I -->|No| F[Fix inputs and re-run]
+    I -->|Yes| P{Did expected permission apply?}
+    P -->|No| M[Check resource, scope, and permission links]
+    P -->|Yes| C[Inspect each component policy outcome]
+    C --> A[Check AND, OR, and Negative logic]
+    A --> O[Check other permissions or branches granting access]
+    O --> R[Fix model intentionally and re-run all related cases]
 ```
 
-Một policy từ chối không bảo đảm quyền cuối cùng bị từ chối nếu mô hình có nhánh khác cho phép. Ngược lại, một policy thành phần cho phép không đủ để kết luận quyền cuối cùng được cấp.
+One denying policy does not guarantee the final permission is denied if the model has another permitting branch. Conversely, one permitting component policy is not enough to conclude final permission is granted.
 
-Không sửa lỗi bằng cách thử ngẫu nhiên `Positive`, `Negative` hoặc đổi chiến lược đến khi một màn hình hiện màu mong muốn. Trước tiên hãy viết biểu thức nghiệp vụ, sau đó đối chiếu cấu hình và kiểm chứng từng trường hợp.
+Do not debug by randomly toggling `Positive`, `Negative`, or changing strategies until a screen turns the desired color. First write out the business expression, then compare the configuration and verify each case.
 
-## 9. Khi Evaluate khác với API thật
+## 9. When Evaluate Differs from the Live API
 
-Evaluate thành công chứng minh một quyết định với đầu vào mô phỏng. Lời gọi thật còn đi qua xác thực token, truyền ngữ cảnh, yêu cầu quyền, cache và điểm thực thi tại API.
+A successful Evaluate run proves a decision for simulated inputs. A live call also traverses token validation, context propagation, permission requests, caching, and the API enforcement point.
 
-| Hiện tượng | Những giả thuyết cần kiểm tra |
+| Symptom | Hypotheses to investigate |
 |---|---|
-| Evaluate cho phép, API từ chối | Token sai audience, hết hạn, thiếu role/claim, khác client, thiếu scope hoặc khác ngữ cảnh |
-| Evaluate từ chối, API vẫn trả dữ liệu | API chưa thực thi quyền, endpoint bị bỏ sót, nhánh fallback hoặc cache đang mở quyền |
-| Cùng user nhưng hai client có kết quả khác | Role scope mappings, mapper, Client policy hoặc luồng truyền danh tính khác nhau |
-| Chuyển nhóm nhưng API chưa đổi quyết định | Token/claim cũ, nguồn membership, cache hoặc quyền đã được cấp trước đó |
-| Cùng ca nhưng kết quả khác giữa môi trường | Khác realm, resource ID, policy, dữ liệu nhóm/role, thời gian hoặc cấu hình provider |
+| Evaluate permits, API denies | Wrong token audience, expired, missing role/claim, different client, missing scope, or different context |
+| Evaluate denies, API still returns data | API not enforcing permissions, missed endpoint, fallback branch, or cache keeping access open |
+| Same user, two clients get different results | Different role scope mappings, mappers, Client policies, or identity propagation flows |
+| Group changed, API decision unchanged | Stale token/claims, membership source, cache, or previously granted permissions |
+| Same case differs across environments | Different realm, resource ID, policy, group/role data, time, or provider configuration |
 
-Cách đối chiếu hữu ích:
+A useful comparison checklist:
 
-1. Ghi issuer, subject, client và audience của token thật sau khi xác minh.
-2. Ghi resource ID và scope mà tích hợp thực tế yêu cầu.
-3. So sánh claim danh tính, resource attributes và context mà policy sử dụng.
-4. So sánh phiên bản cấu hình và thời điểm đánh giá.
-5. Theo dõi kết quả tại API: quyền được dùng cho đúng resource/action hay chỉ kiểm tra “có token”.
+1. Record issuer, subject, client, and audience of the real token after verification.
+2. Record the resource ID and scope the actual integration requests.
+3. Compare identity claims, resource attributes, and context used by policies.
+4. Compare configuration versions and evaluation timestamps.
+5. Trace the outcome at the API: were permissions checked for the exact resource/action or just "has token"?
 
-Một RPT hoặc quyết định đã cache có thể mang quyền được đánh giá trước khi cấu hình thay đổi. Vì vậy, phải ghi nhận thời điểm cấp quyền và thời gian tái sử dụng. Không gọi một ca thất bại là “Keycloak không cập nhật” khi chưa phân biệt quyết định mới với quyền đang được dùng lại.
+An RPT or cached decision can carry permissions evaluated before a configuration change. Therefore, record issuance time and reuse duration. Never label a failed check "Keycloak did not update" without distinguishing a fresh decision from a reused permission.
 
-Các mã HTTP cũng không tương đương trực tiếp với một policy duy nhất. `401` có thể xuất phát từ xác thực token; `403` có thể từ chính sách ở gateway hoặc API; lỗi nghiệp vụ có thể xuất hiện sau khi authorization đã cho phép. Cần mã tương quan và log đủ để xác định tầng đưa ra quyết định.
+HTTP status codes do not map one-to-one to a single policy either. `401` can originate from token authentication; `403` can come from gateway or API policies; business errors can occur after authorization has permitted. Correlation IDs and sufficient logs are needed to pinpoint which layer made the decision.
 
-## 10. Lưu ca kiểm chứng để thay đổi policy có thể được rà soát
+## 10. Saving Verification Cases So Policy Changes Can Be Reviewed
 
-Một hồ sơ ca kiểm chứng nên có đầu vào, kỳ vọng, kết quả và lý do. Ví dụ dưới đây là định dạng tài liệu minh họa, không phải schema cấu hình hoặc request REST của Keycloak:
+A verification record should capture inputs, expectations, results, and rationale. The example below is an illustrative documentation format, not a Keycloak configuration schema or REST request:
 
 ```yaml
 caseId: report-export-E03
-purpose: Không mở quyền xuất tenant A cho thành viên tenant B
+purpose: Do not grant tenant A export permission to tenant B members
 realm: workforce-test
 resourceServer: report-api
 identity:
@@ -298,15 +298,15 @@ requestedPermission:
   scope: export
 context: {}
 expectedDecision: DENY
-expectedReason: Không thuộc nhóm Finance tenant A
+expectedReason: Does not belong to tenant A Finance group
 policyRevision: report-export-v3
-actualDecision: CHUA_CHAY
+actualDecision: NOT_RUN
 ```
 
-Trong thực tế, thêm thời điểm, phiên bản Keycloak, nguồn dữ liệu và liên kết cấu hình được rà soát. Không lưu secret hay bearer token đầy đủ trong bộ ca.
+In practice, add timestamp, Keycloak version, data sources, and links to reviewed configuration. Never store secrets or full bearer tokens in test suites.
 
-Khi một policy được tái sử dụng cho nhiều permission, cần chạy lại ca ở những permission bị ảnh hưởng. Không chỉ chạy ca vừa sửa. Các ca biên như thiếu thuộc tính, nhóm con, sai client, resource khác tenant và thời điểm sát cửa sổ đóng thường có giá trị hơn việc lặp lại nhiều ca được phép tương tự nhau.
+When a policy is reused across multiple permissions, re-run cases on all affected permissions—not just the case you edited. Boundary cases such as missing attributes, subgroups, wrong clients, cross-tenant resources, and timestamps near closing windows are generally more valuable than repeating many similar permitted cases.
 
-Có thể phát triển các ca này thành kiểm thử tự động tại tầng tích hợp phù hợp sau khi đã hiểu chính xác đầu vào và giao thức của phiên bản triển khai. Mục tiêu là giữ được ý nghĩa nghiệp vụ trong các lần thay đổi, không chỉ chứng minh công cụ trả về một phản hồi thành công.
+You can turn these cases into automated tests at the appropriate integration layer once you accurately understand the inputs and protocol of your deployed version. The goal is preserving business semantics across changes, not merely proving the tool returns a successful response.
 
-Evaluate được sử dụng hiệu quả khi mỗi kết quả đều gắn với một giả thuyết rõ ràng: danh tính nào, ngữ cảnh nào, quyền nào và vì sao phải cho phép hoặc từ chối. Từ đó, công cụ giúp giải thích mô hình chính sách; kiểm chứng tại API xác nhận mô hình đó thực sự bảo vệ dữ liệu trong luồng chạy thật.
+Evaluate is effective when every run is tied to a clear hypothesis: which identity, which context, which permission, and why it must permit or deny. From there, the tool explains the policy model; verification at the API confirms that model actually protects data on live traffic.

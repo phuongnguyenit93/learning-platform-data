@@ -1,197 +1,197 @@
-# Liên kết framework với kiểm soát kỹ thuật
+# Linking Frameworks to Technical Controls
 
-## 1. Từ cam kết quyền riêng tư đến hành vi hệ thống
+## 1. From Privacy Commitments to System Behavior
 
-Một tổ chức tuyên bố áp dụng nguyên tắc giảm thiểu dữ liệu, giới hạn mục đích, bảo mật và lưu giữ có thời hạn. Nhưng API vẫn trả toàn bộ hồ sơ người dùng, log ghi nguyên request, bản sao lưu không có thời hạn rõ ràng và tài khoản dịch vụ có quyền đọc mọi tenant. Khi đó, tổ chức có chính sách nhưng hệ thống chưa thực hiện đúng cam kết.
+An organization proclaims adherence to data minimization, purpose limitation, security, and time-bounded retention. Yet its APIs still return complete user profiles, logs record raw requests, backups lack clear expiry, and service accounts hold read access across every tenant. In that state, the organization has policies on paper while systems fail to uphold its commitments.
 
-**Liên kết framework với kiểm soát kỹ thuật** là quá trình chuyển mục tiêu, nguyên tắc và yêu cầu trong framework thành biện pháp quản trị, quy trình và cấu hình kỹ thuật cụ thể; sau đó gắn từng biện pháp với người chịu trách nhiệm, bằng chứng và phương pháp kiểm tra.
+**Linking frameworks to technical controls** is the process of translating framework goals, principles, and requirements into concrete governance measures, processes, and technical configurations; then binding each measure to an accountable owner, evidence, and verification method.
 
-Ví dụ:
+Examples:
 
-- Data minimization trở thành response DTO chỉ chứa trường cần thiết.
-- Least privilege trở thành quyền IAM giới hạn theo service, tenant, action và resource.
-- Retention limitation trở thành TTL, lifecycle policy và quy trình xóa có bằng chứng.
-- Transparency trở thành inventory dữ liệu, thông báo đúng mục đích và cơ chế thực hiện lựa chọn của người dùng.
-- Accountability trở thành control owner, quyết định được ghi nhận, test result và audit trail.
+- Data minimization becomes response DTOs containing only necessary fields.
+- Least privilege becomes IAM permissions scoped by service, tenant, action, and resource.
+- Retention limitation becomes TTLs, lifecycle policies, and deletion workflows with evidence.
+- Transparency becomes data inventories, purpose-accurate notices, and mechanisms executing user choices.
+- Accountability becomes control owners, recorded decisions, test results, and audit trails.
 
-Trong module SECURITY_DATA_PROTECTION_PRIVACY, chủ đề này kết nối framework và tiêu chuẩn với toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể và đánh giá tác động quyền riêng tư.
+In the SECURITY_DATA_PROTECTION_PRIVACY module, this topic connects frameworks and standards to the entire personal data lifecycle: purpose specification, collection minimization, transparent notice, Privacy by Design, sharing governance, retention, data deletion, subject rights, and privacy impact assessments.
 
-**Một control chỉ có giá trị khi nó giải quyết một yêu cầu hoặc rủi ro xác định, được triển khai đúng phạm vi và có thể chứng minh đang hoạt động.** Việc ghi tên một tiêu chuẩn vào hồ sơ không tự tạo ra bằng chứng rằng hệ thống đáp ứng tiêu chuẩn đó.
+**A control has value only when it addresses an identified requirement or risk, is deployed across the right scope, and can be proven to work.** Writing a standard's name into documentation does not create evidence that systems satisfy that standard.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt framework, standard, requirement, control, implementation và evidence.
-2. Xây dựng mapping từ nguyên tắc/quy định tới rủi ro, kiểm soát và thành phần kỹ thuật.
-3. Chuyển mục tiêu quyền riêng tư thành yêu cầu có thể test cho API, database, cloud, mobile, logging và pipeline.
-4. Xác định control owner, shared responsibility, phạm vi áp dụng và ngoại lệ.
-5. Thiết kế bằng chứng để audit có thể truy ngược từ yêu cầu đến cấu hình và kết quả kiểm tra.
-6. Quản lý khoảng trống, rủi ro còn lại và thay đổi control trong suốt vòng đời hệ thống.
+1. Distinguish framework, standard, requirement, control, implementation, and evidence.
+2. Build mappings from principles/regulations to risks, controls, and technical components.
+3. Translate privacy objectives into testable requirements for APIs, databases, cloud, mobile, logging, and pipelines.
+4. Identify control owners, shared responsibility, applicability scope, and exceptions.
+5. Design evidence so audits can trace backward from requirements to configurations and verification results.
+6. Manage gaps, residual risks, and control changes throughout the system lifecycle.
 
-## 2. Phân biệt framework, standard, requirement và control
+## 2. Distinguishing Framework, Standard, Requirement, and Control
 
-Các thuật ngữ này liên quan nhưng không thể thay thế lẫn nhau.
+These concepts relate to one another yet are not interchangeable.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Framework | Tổ chức nên quản trị và cấu trúc hoạt động thế nào? | Khung quản trị rủi ro quyền riêng tư |
-| Standard | Những yêu cầu/tiêu chí nào được định nghĩa để đánh giá? | Tiêu chuẩn hệ thống quản lý an toàn thông tin |
-| Principle | Nguyên tắc nền tảng cần tôn trọng là gì? | Data minimization, purpose limitation |
-| Requirement | Điều kiện cụ thể tổ chức cần đáp ứng là gì? | Chỉ người có quyền mới được truy cập hồ sơ |
-| Control | Biện pháp nào ngăn ngừa, phát hiện hoặc khắc phục rủi ro? | Authorization theo owner và tenant |
-| Implementation | Control được thực hiện ở hệ thống/quy trình nào? | Policy ở API và database |
-| Evidence | Bằng chứng nào cho thấy control tồn tại và hoạt động? | Policy config, test report, audit log |
-| Assessment | Cách nào xác minh control và tìm khoảng trống? | Kiểm thử truy cập chéo tenant |
-| Assurance | Cách nào tạo sự tin cậy có căn cứ? | Đánh giá độc lập trong phạm vi xác định |
+| Framework | How should the organization govern and structure activities? | Privacy risk governance framework |
+| Standard | Which requirements/criteria are defined for assessment? | Information security management system standard |
+| Principle | What foundational principle must be respected? | Data minimization, purpose limitation |
+| Requirement | What specific condition must the organization satisfy? | Only authorized individuals may access records |
+| Control | What measure prevents, detects, or remediates risk? | Owner- and tenant-scoped authorization |
+| Implementation | Which system/process implements the control? | Policies at API and database layers |
+| Evidence | What proof shows the control exists and works? | Policy configs, test reports, audit logs |
+| Assessment | How is the control verified and how are gaps found? | Cross-tenant access testing |
+| Assurance | How is justified confidence established? | Independent evaluation within defined scope |
 
-Ví dụ, “bảo vệ dữ liệu cá nhân” là mục tiêu rộng. “Chỉ xử lý địa chỉ giao hàng để thực hiện đơn được giao” là yêu cầu về mục đích và phạm vi. “API kiểm tra quan hệ phân công ở server trước khi trả địa chỉ” là control. “Bộ kiểm thử xác nhận courier A không truy cập đơn của courier B” là bằng chứng kiểm chứng.
+For example, “protect personal data” is a broad goal. “Process delivery addresses solely to fulfill assigned orders” is a purpose and scope requirement. “API checks server-side assignment relationship before returning the address” is a control. “Test suite confirming Courier A cannot access Courier B's orders” is verification evidence.
 
-Một requirement có thể cần nhiều control. Mục tiêu giới hạn truy cập có thể đòi hỏi xác thực, phân quyền, tách tenant, giới hạn trường, mã hóa, audit, thu hồi quyền và kiểm thử hồi quy. Ngược lại, một control có thể hỗ trợ nhiều framework. Khi mapping, hãy ghi rõ mối quan hệ hỗ trợ; không nhân bản cấu hình chỉ vì control xuất hiện ở nhiều tài liệu.
+One requirement may demand multiple controls. Limiting access may require authentication, authorization, tenant isolation, field restrictions, encryption, auditing, privilege revocation, and regression testing. Conversely, one control can support multiple frameworks. When mapping, state the supporting relationship clearly; do not duplicate configurations merely because a control appears in multiple documents.
 
-## 3. Một số framework và tiêu chuẩn thường gặp
+## 3. Common Frameworks and Standards
 
-Tổ chức có thể kết hợp nhiều framework tùy lĩnh vực, quy mô và nghĩa vụ. Chúng có mục tiêu và cấu trúc khác nhau.
+Organizations can combine multiple frameworks depending on sector, scale, and obligations. They differ in aims and structures.
 
-| Framework/standard | Phạm vi khái quát | Cách dùng khi thiết kế kiểm soát quyền riêng tư |
+| Framework/Standard | Overview Scope | Use in Designing Privacy Controls |
 | --- | --- | --- |
-| ISO/IEC 27001 | Hệ thống quản lý an toàn thông tin (ISMS) | Quản trị rủi ro, vai trò, chính sách, vận hành và cải tiến |
-| ISO/IEC 27002 | Hướng dẫn các kiểm soát an toàn thông tin | Tham khảo biện pháp truy cập, tài sản, vận hành, nhà cung cấp và logging |
-| ISO/IEC 27701 | Hệ thống quản lý thông tin quyền riêng tư (PIMS) | Tổ chức trách nhiệm và kiểm soát liên quan dữ liệu cá nhân theo phạm vi áp dụng |
-| ISO/IEC 29100 | Khung quyền riêng tư và nguyên tắc | Chuyển nguyên tắc quyền riêng tư thành yêu cầu thiết kế |
-| ISO/IEC 29134 | Hướng dẫn đánh giá tác động quyền riêng tư | Hỗ trợ phương pháp thực hiện PIA |
-| NIST Privacy Framework | Khung quản trị rủi ro quyền riêng tư | Nhận diện và quản lý rủi ro phát sinh từ xử lý dữ liệu |
-| NIST Cybersecurity Framework (CSF) | Khung quản trị rủi ro an ninh mạng | Liên kết governance, identify, protect, detect, respond và recover |
-| NIST SP 800-53 | Danh mục kiểm soát bảo mật và quyền riêng tư | Chọn, điều chỉnh và đánh giá control theo bối cảnh hệ thống |
-| Pháp luật bảo vệ dữ liệu | Nghĩa vụ pháp lý áp dụng cho hoạt động cụ thể | Xác định mục đích, quyền, thông báo, chuyển dữ liệu và lưu giữ |
+| ISO/IEC 27001 | Information Security Management System (ISMS) | Govern risks, roles, policies, operations, and improvement |
+| ISO/IEC 27002 | Guidance on information security controls | Reference measures for access, assets, operations, vendors, and logging |
+| ISO/IEC 27701 | Privacy Information Management System (PIMS) | Organize accountability and personal data controls per applicable scope |
+| ISO/IEC 29100 | Privacy framework and principles | Translate privacy principles into design requirements |
+| ISO/IEC 29134 | Guidelines for privacy impact assessment | Support PIA execution methodology |
+| NIST Privacy Framework | Privacy risk governance framework | Identify and manage risks arising from data processing |
+| NIST Cybersecurity Framework (CSF) | Cybersecurity risk governance framework | Connect govern, identify, protect, detect, respond, and recover |
+| NIST SP 800-53 | Catalog of security and privacy controls | Select, tailor, and assess controls by system context |
+| Data protection laws | Legal obligations applicable to specific activities | Determine purposes, rights, notices, transfers, and retention |
 
-Bảng trên chỉ là định hướng khái quát, không thay thế việc đọc phiên bản chính thức và phạm vi áp dụng. Khi lập hồ sơ tuân thủ cần ghi chính xác **phiên bản, phạm vi, nguồn và thời điểm đánh giá**.
+This table is high-level guidance and does not replace reading official editions and applicability scope. When building compliance records, specify exact **version, scope, source, and assessment date**.
 
-### Không đồng nhất framework với luật
+### Do Not Confuse Frameworks with Law
 
-Framework có thể là công cụ tự nguyện, yêu cầu hợp đồng, tiêu chuẩn chứng nhận hoặc phương pháp quản trị. Nghĩa vụ pháp luật đến từ văn bản có hiệu lực và hoạt động thuộc phạm vi điều chỉnh. Một tổ chức áp dụng framework tốt không tự động đáp ứng mọi luật ở mọi quốc gia.
+A framework may be a voluntary tool, contractual requirement, certification standard, or governance methodology. Legal obligations stem from enforceable statutes and regulated activities. An organization applying a framework well does not automatically satisfy every law in every country.
 
-Chứng chỉ ISO hay báo cáo đánh giá không thay thế việc xác định căn cứ xử lý, thông báo, quyền chủ thể, điều kiện chuyển dữ liệu hoặc các nghĩa vụ pháp lý khác. Ngược lại, đáp ứng một yêu cầu pháp lý không tự chứng minh hệ thống quản trị đã đầy đủ theo một tiêu chuẩn cụ thể.
+ISO certificates or assessment reports do not replace determining lawful bases, notices, subject rights, data transfer conditions, or other legal obligations. Conversely, meeting one statutory requirement does not automatically prove a governance system is complete under a given standard.
 
-## 4. Chuỗi truy vết từ mục tiêu đến bằng chứng
+## 4. Traceability Chain from Objectives to Evidence
 
-Một cách làm hiệu quả là duy trì chuỗi truy vết:
+An effective practice is maintaining a traceability chain:
 
 ~~~mermaid
 flowchart TD
-    A[Framework / tiêu chuẩn / luật áp dụng] --> B[Nguyên tắc và requirement]
-    B --> C[Hoạt động xử lý và kịch bản rủi ro]
+    A[Framework / standard / applicable law] --> B[Principles and requirements]
+    B --> C[Processing activities and risk scenarios]
     C --> D[Control objective]
-    D --> E[Control cụ thể]
-    E --> F[Thành phần kỹ thuật và quy trình triển khai]
-    F --> G[Bằng chứng cấu hình và vận hành]
-    G --> H[Kiểm thử / assessment]
-    H --> I[Kết quả, gap và residual risk]
-    I --> J[Owner, remediation và review]
+    D --> E[Specific control]
+    E --> F[Technical components and implementing processes]
+    F --> G[Configuration and operational evidence]
+    G --> H[Testing / assessment]
+    H --> I[Results, gaps, and residual risk]
+    I --> J[Owner, remediation, and review]
     J --> E
 ~~~
 
-Chuỗi này giúp người đánh giá trả lời: Vì sao control tồn tại? Nó giải quyết yêu cầu hoặc rủi ro nào? Thành phần nào thực thi? Ai chịu trách nhiệm? Bằng chứng nào phản ánh trạng thái hiện tại? Cách test nào chứng minh control hoạt động? Nếu test fail thì ai xử lý? Khi hệ thống hoặc mục đích thay đổi, mapping nào phải được review?
+This chain helps assessors answer: Why does the control exist? Which requirement or risk does it address? Which component enforces it? Who is accountable? What evidence reflects current state? Which test proves the control works? If a test fails, who fixes it? When systems or purposes change, which mappings must be reviewed?
 
-### Ví dụ traceability một yêu cầu
+### Traceability Example for One Requirement
 
-| Mắt xích | Nội dung ví dụ |
+| Link | Example Content |
 | --- | --- |
-| Nguyên tắc | Data minimization |
-| Requirement | Chỉ tiết lộ trường cần thiết cho mục đích giao hàng |
-| Kịch bản rủi ro | Courier xem thêm email, dữ liệu tài chính hoặc lịch sử khách không liên quan |
-| Control objective | Giới hạn dữ liệu trả cho người giao đúng đơn đang phân công |
-| Control | Kiểm tra assignment + tenant + DTO allowlist |
-| Implementation | API kiểm tra courier/tenant/order; response serializer chỉ trả trường cần thiết |
-| Evidence | Policy config, API schema, test output và audit metadata |
-| Test | Courier A đọc đơn được giao; truy cập đơn B bị từ chối; response không có trường ngoài allowlist |
+| Principle | Data minimization |
+| Requirement | Disclose only fields necessary for delivery fulfillment |
+| Risk scenario | Courier views extra email, financial data, or unrelated customer history |
+| Control objective | Restrict data returned to couriers strictly to assigned active orders |
+| Control | Assignment check + tenant check + DTO allowlist |
+| Implementation | API checks courier/tenant/order; response serializer returns only needed fields |
+| Evidence | Policy configs, API schemas, test outputs, and audit metadata |
+| Test | Courier A reads assigned order; accessing Order B is denied; response contains no out-of-allowlist fields |
 | Owner | API service owner |
-| Review trigger | Đổi mô hình phân công, thêm trường, thay endpoint hoặc SDK |
+| Review trigger | Changing assignment model, adding fields, changing endpoints or SDKs |
 
-Một control có thể đạt ở API chính nhưng thất bại ở export, GraphQL, cache hoặc báo cáo. Phạm vi triển khai phải bao gồm toàn bộ bề mặt thực tế có thể trả dữ liệu.
+A control may pass on the primary API yet fail in exports, GraphQL, caches, or reports. Implementation scope must span the entire actual surface capable of returning data.
 
-## 5. Bắt đầu bằng nguyên tắc và yêu cầu xử lý dữ liệu
+## 5. Starting with Principles and Data Processing Requirements
 
-Trước khi chọn công nghệ, mô tả hoạt động xử lý theo các câu hỏi:
+Before picking technologies, describe the processing activity with these questions:
 
-1. Mục đích cụ thể là gì?
-2. Nhóm chủ thể nào bị ảnh hưởng?
-3. Loại và trường dữ liệu nào được thu thập hoặc tạo ra?
-4. Dữ liệu đi qua hệ thống, nhóm, đối tác và địa điểm nào?
-5. Ai quyết định mục đích và ai xử lý thay mặt?
-6. Người dùng được thông báo và có lựa chọn/quyền gì?
-7. Dữ liệu được giữ bao lâu và xóa ra sao?
-8. Rủi ro nào có thể tác động đến cá nhân?
-9. Yêu cầu pháp lý, hợp đồng và framework nào liên quan?
-10. Kiểm soát nào cần thiết, và bằng chứng nào có thể chứng minh?
+1. What is the specific purpose?
+2. Which subject groups are affected?
+3. Which data types and fields are collected or generated?
+4. Through which systems, teams, partners, and locations does data travel?
+5. Who decides purposes and who processes on behalf?
+6. What notices and choices/rights do users have?
+7. How long is data kept and how is it deleted?
+8. What risks can impact individuals?
+9. Which legal, contractual, and framework requirements apply?
+10. Which controls are needed, and what evidence can prove them?
 
-### Không bắt đầu từ danh sách công nghệ
+### Do Not Start from a Technology Checklist
 
-Một bảng có “AES-256, TLS, MFA, SIEM” nhưng không nói dữ liệu gì, ai truy cập và nhằm mục đích nào thường chưa đủ để đánh giá quyền riêng tư. Công nghệ là cách thực hiện control; nó phải xuất phát từ yêu cầu và rủi ro.
+A list saying “AES-256, TLS, MFA, SIEM” without stating what data, who accesses it, and for what purpose is rarely enough to evaluate privacy. Technology is how a control is implemented; it must flow from requirements and risks.
 
-Ví dụ, mục tiêu “không chia sẻ địa chỉ cho analytics” có thể cần loại trường địa chỉ khỏi schema, chặn request ở client và backend, allowlist sự kiện, kiểm tra payload đến vendor, kiểm tra log/trace và queue, đồng thời kiểm thử định kỳ khi SDK nâng phiên bản. Chỉ mã hóa payload không đáp ứng mục tiêu nếu vendor vẫn giải mã được địa chỉ.
+For instance, the goal “do not share addresses with analytics” may require stripping address fields from schemas, blocking requests at client and backend, allowlisting events, checking payloads reaching vendors, checking logs/traces and queues, and re-testing periodically when SDKs upgrade. Merely encrypting payloads fails the goal if the vendor can still decrypt the address.
 
-## 6. Mapping nguyên tắc quyền riêng tư sang kiểm soát kỹ thuật
+## 6. Mapping Privacy Principles to Technical Controls
 
-Bảng sau là điểm khởi đầu; control cụ thể cần điều chỉnh theo loại dữ liệu, hệ thống, rủi ro và luật áp dụng.
+The table below is a starting point; specific controls must be tailored to data types, systems, risks, and applicable laws.
 
-| Nguyên tắc/mục tiêu | Control objective | Control kỹ thuật hoặc quy trình | Bằng chứng |
+| Principle/Objective | Control Objective | Technical or Procedural Control | Evidence |
 | --- | --- | --- | --- |
-| Purpose limitation | Chỉ xử lý cho mục đích được duyệt | Purpose registry, scope API, kiểm soát event destination | Mục đích đã duyệt, schema, network test |
-| Data minimization | Chỉ thu và trả trường cần thiết | DTO allowlist, schema validation, aggregation | API contract, response diff, payload test |
-| Transparency | Cá nhân nhận thông tin rõ và phù hợp | Privacy notice versioning, consent/preference state khi áp dụng | Bản notice, lịch sử phiên bản, test |
-| Lawfulness | Có căn cứ xử lý phù hợp | Processing activity register, approval gate, legal review | Hồ sơ xử lý và quyết định |
-| Accuracy | Dữ liệu chính xác, cập nhật phù hợp | Validation, source of truth, correction workflow | Test cập nhật, audit sửa |
-| Storage limitation | Giữ dữ liệu theo thời hạn/tiêu chí | TTL, lifecycle policy, deletion job | Cấu hình retention, deletion test |
-| Confidentiality | Chỉ người có quyền được đọc | IAM, RBAC/ABAC, tenant isolation, encryption | Policy, IAM review, access test |
-| Integrity | Ngăn sửa đổi trái phép hoặc sai | Authorization write, transaction controls, integrity checks | Test update, audit log |
-| Availability/resilience | Dữ liệu cần thiết có thể phục hồi | Backup/restore, DR, access recovery | Restore test, recovery record |
-| Data subject rights | Xử lý yêu cầu theo quyền áp dụng | Request workflow, lineage map, delete propagation | Case log, evidence of completion |
-| Sharing governance | Bên nhận chỉ nhận đúng dữ liệu và mục đích | Vendor allowlist, API scope, DPA, subprocessor review | Contract, vendor inventory, payload test |
-| Accountability | Quyết định và kiểm soát có thể truy vết | Control owner, risk register, evidence collection | RACI, control register, audit report |
+| Purpose limitation | Process only for approved purposes | Purpose registry, API scopes, event destination checks | Approved purposes, schemas, network tests |
+| Data minimization | Collect and return only needed fields | DTO allowlists, schema validation, aggregation | API contracts, response diffs, payload tests |
+| Transparency | Individuals receive clear, appropriate info | Privacy notice versioning, consent/preference state where applicable | Notice copies, version history, tests |
+| Lawfulness | Appropriate processing basis exists | Processing activity register, approval gates, legal review | Processing records and decisions |
+| Accuracy | Data is accurate and appropriately updated | Validation, source of truth, correction workflows | Update tests, edit audits |
+| Storage limitation | Retain data per period/criteria | TTL, lifecycle policies, deletion jobs | Retention configs, deletion tests |
+| Confidentiality | Only authorized parties can read | IAM, RBAC/ABAC, tenant isolation, encryption | Policies, IAM reviews, access tests |
+| Integrity | Prevent unauthorized or erroneous alteration | Write authorization, transaction controls, integrity checks | Update tests, audit logs |
+| Availability/resilience | Needed data can be recovered | Backup/restore, DR, access recovery | Restore tests, recovery records |
+| Data subject rights | Handle requests per applicable rights | Request workflows, lineage maps, delete propagation | Case logs, completion evidence |
+| Sharing governance | Recipients receive only right data and purpose | Vendor allowlists, API scopes, DPAs, subprocessor reviews | Contracts, vendor inventories, payload tests |
+| Accountability | Decisions and controls are traceable | Control owners, risk registers, evidence collection | RACI, control registers, audit reports |
 
-### Một mục tiêu có thể cần nhiều lớp
+### One Objective May Require Multiple Layers
 
-Đối với data minimization, cần xem từ client, API, database, event stream, log, export đến vendor. Một lớp bị lỗi không nên làm toàn bộ dữ liệu lộ ra ngoài. Kiểm soát theo chiều sâu giảm tác động nhưng phải tránh tạo nhiều bản sao hoặc điểm xử lý không cần thiết.
+For data minimization, examine client, API, database, event streams, logs, exports, and vendors. A failure in one layer should not expose all data externally. Defense in depth reduces impact while avoiding unnecessary copies or processing points.
 
-## 7. Chuyển mục tiêu thành control objective có thể đo
+## 7. Translating Goals into Measurable Control Objectives
 
-Control objective tốt mô tả **kết quả cần đạt**, đủ độc lập với sản phẩm/công nghệ để có thể đánh giá khi kiến trúc thay đổi.
+Good control objectives state **the outcome to achieve**, independent enough from a specific product/vendor to remain assessable when architecture evolves.
 
-Mô tả yếu:
-- “Dùng API an toàn.”
-- “Mã hóa dữ liệu.”
-- “Có phân quyền.”
-- “Tuân thủ privacy.”
+Weak descriptions:
+- “Use secure APIs.”
+- “Encrypt data.”
+- “Have authorization.”
+- “Comply with privacy.”
 
-Mô tả tốt hơn:
-- “Mỗi request đọc đơn hàng phải kiểm tra danh tính, tenant và quan hệ sở hữu/phân công ở server trước khi trả dữ liệu.”
-- “API analytics chỉ trả event schema đã được phê duyệt và không truyền định danh trực tiếp hoặc trường ngoài mục đích.”
-- “Dữ liệu hết thời hạn lưu không còn truy cập qua hệ thống vận hành; backup được quản lý theo chính sách và không làm sống lại dữ liệu đã xóa.”
-- “Yêu cầu xóa đã xác minh được truy xuất đến các kho, index, nhà cung cấp và bản sao thuộc phạm vi kiểm soát.”
+Better descriptions:
+- “Every order-read request must verify identity, tenant, and server-side ownership/assignment before returning data.”
+- “Analytics APIs emit only approved event schemas and never pass direct identifiers or out-of-purpose fields.”
+- “Data past its retention period is no longer accessible through operational systems; backups are managed per policy and do not resurrect deleted data.”
+- “Verified deletion requests trace across in-scope stores, indices, providers, and copies.”
 
-### Chỉ số hỗ trợ đánh giá
+### Supporting Assessment Metrics
 
-Có thể theo dõi tỷ lệ endpoint có kiểm thử owner/tenant/field, số tài khoản đặc quyền không có owner, tỷ lệ dataset có retention rule, tỷ lệ yêu cầu xóa có chứng cứ, số vendor có subprocessor inventory cập nhật hoặc thời gian khắc phục control failure.
+Track percentage of endpoints with owner/tenant/field tests, count of ownerless privileged accounts, percentage of datasets with retention rules, percentage of deletion requests with evidence, number of vendors with current subprocessor inventories, or time to remediate control failures.
 
-Chỉ số phải giúp đánh giá hiệu quả, không khuyến khích chạy theo số lượng. “100% kiểm thử pass” không có ý nghĩa nếu test không bao phủ các đường dữ liệu hoặc expected result sai.
+Metrics must evaluate effectiveness rather than incentivize raw counts. “100% tests passing” means nothing if tests omit data paths or use flawed expected results.
 
-## 8. Mapping sang kiến trúc API và microservices
+## 8. Mapping to API and Microservices Architecture
 
-API là ranh giới quan trọng giữa mục đích xử lý, quyền truy cập và lượng dữ liệu được tiết lộ.
+APIs are critical boundaries among processing purposes, access rights, and disclosed data volume.
 
-### Ví dụ yêu cầu và implementation
+### Example Requirement and Implementation
 
-Yêu cầu: nhân viên giao hàng chỉ được xem thông tin cần cho đơn đang được phân công.
+Requirement: couriers may view only information needed for actively assigned orders.
 
 Control:
-1. Xác thực danh tính nhân viên.
-2. Lấy tenant và user ID từ identity đã xác minh.
-3. Tìm assignment còn hiệu lực ở server.
-4. Kiểm tra đơn thuộc đúng tenant.
-5. Kiểm tra action giao hàng được phép.
-6. Trả DTO allowlist.
-7. Audit metadata tối thiểu cho truy cập trường nhạy cảm.
+1. Authenticate courier identity.
+2. Derive tenant and user ID from verified identity.
+3. Look up active assignment server-side.
+4. Verify order belongs to the right tenant.
+5. Verify delivery action is permitted.
+6. Return allowlisted DTO.
+7. Audit minimal metadata for sensitive field access.
 
 ~~~text
 read_delivery_contact(identity, order_id):
@@ -220,477 +220,477 @@ read_delivery_contact(identity, order_id):
     return response
 ~~~
 
-Đây là mã giả. Điều kiện và trường thực tế phải do product/data owner phê duyệt; không lấy ID hoặc role tự khai trong body làm bằng chứng quyền.
+This is pseudocode. Actual conditions and fields must be approved by product/data owners; never treat client-supplied IDs or roles in request bodies as proof of authorization.
 
-### Nhiều microservices
+### Across Multiple Microservices
 
-| Thành phần | Control objective | Ví dụ kiểm soát |
+| Component | Control Objective | Control Example |
 | --- | --- | --- |
-| API Gateway | Xác thực và áp dụng policy đầu vào | Token validation, route scope, rate limit |
-| Order service | Không truy cập chéo owner/tenant | Object-level authorization |
-| Customer service | Không trả trường vượt mục đích | Field-level DTO |
-| Analytics service | Không nhận hồ sơ nguyên bản không cần | Event allowlist, aggregate data |
-| Message broker | Chỉ consumer hợp lệ nhận event | Topic ACL, service identity |
-| Search service | Kết quả tuân thủ quyền nguồn | Tenant-aware query, document ACL |
-| Export service | Chỉ tạo file trong phạm vi phê duyệt | Job authorization, expiry, audit |
-| Cache | Không phục vụ response cũ cho sai người | Cache key theo scope, TTL, invalidation |
+| API Gateway | Authenticate and enforce ingress policies | Token validation, route scopes, rate limits |
+| Order service | No cross-owner/tenant access | Object-level authorization |
+| Customer service | No returning fields beyond purpose | Field-level DTOs |
+| Analytics service | No receiving unnecessary raw records | Event allowlists, aggregated data |
+| Message broker | Only valid consumers receive events | Topic ACLs, service identities |
+| Search service | Results honor source permissions | Tenant-aware queries, document ACLs |
+| Export service | Create files strictly within approved scope | Job authorization, expiry, audits |
+| Cache | Never serve stale responses to wrong users | Scoped cache keys, TTL, invalidation |
 
-Đừng mapping một requirement chỉ vào gateway nếu dữ liệu còn có đường trực tiếp tới service nội bộ, queue, cache hoặc export. Cần vẽ data flow và xác định điểm thực thi thực tế.
+Do not map a requirement solely to the gateway if data has direct internal service paths, queues, caches, or exports. Draw the data flow and identify real enforcement points.
 
-## 9. Mapping sang IAM, database và cloud storage
+## 9. Mapping to IAM, Databases, and Cloud Storage
 
-### IAM và service account
+### IAM and Service Accounts
 
-Mục tiêu least privilege có thể được chuyển thành:
-- Service account riêng theo workload/mục đích.
-- Scope quyền chỉ trên bucket, table, topic hoặc API cần thiết.
-- Quyền tạm thời/JIT cho thao tác nhạy cảm.
-- MFA và phê duyệt cho người dùng đặc quyền khi phù hợp.
-- Thu hồi quyền khi nhân sự, vendor hoặc workload kết thúc.
-- Review quyền định kỳ và cảnh báo quyền tồn tại lâu không có owner.
+Least privilege translates into:
+- Dedicated service accounts per workload/purpose.
+- Permission scopes restricted to needed buckets, tables, topics, or APIs.
+- Temporary/JIT access for sensitive operations.
+- MFA and approvals for privileged users where appropriate.
+- Revoking access when personnel, vendors, or workloads conclude.
+- Periodic access reviews and alerts on long-lived ownerless privileges.
 
-Bằng chứng gồm policy export, danh sách principal/role, kết quả access review, log cấp/thu hồi và test negative authorization.
+Evidence includes policy exports, principal/role lists, access review results, provisioning/revocation logs, and negative authorization tests.
 
-### Database
+### Databases
 
-Control có thể gồm:
-- Tài khoản ứng dụng không dùng quyền owner/superuser.
-- Row-level security hoặc cơ chế tương đương để tách tenant.
-- View/projection chỉ chứa trường cần thiết.
-- Tách schema/role truy cập dữ liệu nhạy cảm.
-- Migration không tự mở quyền mới.
-- Test RLS với đúng role và connection context thực tế.
+Controls may include:
+- Application accounts never using owner/superuser privileges.
+- Row-level security or equivalent mechanisms isolating tenants.
+- Views/projections containing only needed fields.
+- Segregated schemas/roles for sensitive data access.
+- Migrations not silently opening new permissions.
+- Testing RLS under actual roles and connection pooling contexts.
 
-Bằng chứng gồm schema/policy version, quyền DB, test cross-tenant, query review và kiểm tra session pooling.
+Evidence includes schema/policy versions, DB grants, cross-tenant tests, query reviews, and session pooling checks.
 
-### Object storage
+### Object Storage
 
-Control có thể gồm bucket private theo mặc định, block public access, signed URL có thời hạn và scope object cụ thể, không dùng path đoán được làm cơ chế phân quyền, lifecycle/retention và kiểm tra access log/replication/backup.
+Controls may include private buckets by default, blocking public access, time-limited and object-scoped signed URLs, never relying on guessable paths for authorization, lifecycle/retention rules, and checking access logs/replication/backups.
 
-Bằng chứng gồm bucket policy, access configuration, signed URL tests, lifecycle rules và restore/delete tests.
+Evidence includes bucket policies, access configurations, signed URL tests, lifecycle rules, and restore/delete tests.
 
-## 10. Mapping yêu cầu lưu giữ và xóa dữ liệu
+## 10. Mapping Retention and Deletion Requirements
 
-“Có chính sách retention” chưa đủ nếu hệ thống không thực thi thời hạn.
+“Having a retention policy” is insufficient if systems fail to enforce time limits.
 
-| Yêu cầu | Control kỹ thuật | Bằng chứng |
+| Requirement | Technical Control | Evidence |
 | --- | --- | --- |
-| Xác định thời hạn theo mục đích | Data retention registry | Owner, purpose, duration/criteria |
-| Tự dọn dữ liệu hết hạn | TTL, lifecycle job, scheduled deletion | Cấu hình và kết quả job |
-| Ngăn truy cập sau khi hết hạn | Access policy kiểm tra expiry | Negative test, audit |
-| Xóa trên các hệ thống phụ | Deletion orchestration, propagation map | Case ID, downstream acknowledgements |
-| Quản lý backup | Backup retention, access controls, restore rules | Backup policy và restore test |
-| Ngăn dữ liệu cũ hồi sinh | Tombstone, deletion ledger hoặc resync guard | Test restore và sync |
-| Giữ ngoại lệ hợp lệ | Legal hold có scope và owner | Hold record, review date, access audit |
+| Define retention by purpose | Data retention registry | Owner, purpose, duration/criteria |
+| Auto-clean expired data | TTL, lifecycle jobs, scheduled deletion | Configs and job results |
+| Block access after expiry | Expiry-checking access policies | Negative tests, audits |
+| Delete across secondary systems | Deletion orchestration, propagation map | Case IDs, downstream acknowledgments |
+| Manage backups | Backup retention, access controls, restore rules | Backup policies and restore tests |
+| Prevent old data resurrection | Tombstones, deletion ledgers, or resync guards | Restore and sync tests |
+| Retain valid exceptions | Scoped, owned legal holds | Hold records, review dates, access audits |
 
-### Quy trình xóa mẫu
+### Sample Deletion Workflow
 
 ~~~mermaid
 sequenceDiagram
-    actor P as Chủ thể dữ liệu
+    actor P as Data Subject
     participant R as Rights Request Service
     participant M as Data Map / Lineage
     participant D as Primary DB
     participant S as Search / Cache / Export
     participant V as Vendor
     participant E as Evidence Store
-    P->>R: Yêu cầu xóa
-    R->>R: Xác minh và xác định nghĩa vụ/phạm vi
-    R->>M: Tìm hệ thống và bên nhận liên quan
-    M-->>R: Data locations và dependencies
-    R->>D: Xóa/giới hạn theo quyết định
-    R->>S: Propagate tới index/cache/export
-    R->>V: Gửi yêu cầu theo hợp đồng
-    V-->>R: Trạng thái và bằng chứng
-    R->>E: Ghi quyết định, ngoại lệ và kết quả
-    R-->>P: Phản hồi trong phạm vi áp dụng
+    P->>R: Deletion request
+    R->>R: Verify and determine obligations/scope
+    R->>M: Locate related systems and recipients
+    M-->>R: Data locations and dependencies
+    R->>D: Delete/restrict per decision
+    R->>S: Propagate to index/cache/export
+    R->>V: Send contractual request
+    V-->>R: Status and evidence
+    R->>E: Log decision, exceptions, and results
+    R-->>P: Respond within applicable scope
 ~~~
 
-Sơ đồ minh họa luồng logic. Backup bất biến hoặc bản sao do bên nhận độc lập quản lý có thể có ngoại lệ/thời gian xử lý riêng theo pháp luật và hợp đồng. Không ghi “đã xóa hoàn toàn” nếu chỉ xóa record trong DB chính.
+This diagram illustrates logical flow. Immutable backups or copies governed independently by recipients may carry separate exceptions/timelines under law and contracts. Never log “fully deleted” if only the primary DB record was removed.
 
-## 11. Mapping mục đích, minh bạch và lựa chọn của chủ thể
+## 11. Mapping Purpose, Transparency, and Subject Choices
 
-Mục đích là một phần của kiến trúc dữ liệu, không chỉ là văn bản ở trang privacy notice.
+Purpose is part of data architecture, not just text on a privacy notice page.
 
-Một ứng dụng có thể có ba mục đích: cung cấp chức năng chính, phân tích mức sử dụng và marketing/advertising. Không nên gộp tất cả event vào một luồng rồi chỉ thêm một trường consent chung. Cần xác định mục đích và cơ sở xử lý phù hợp cho từng hoạt động, cùng điều kiện kích hoạt theo luật.
+An app may have three purposes: core service delivery, usage analytics, and marketing/advertising. Do not lump all events into one pipeline with a single generic consent flag. Identify distinct purposes and appropriate processing bases for each activity, along with statutory activation conditions.
 
-| Thành phần | Control objective | Bằng chứng |
+| Component | Control Objective | Evidence |
 | --- | --- | --- |
-| Privacy notice | Mô tả đúng dữ liệu, mục đích và bên nhận | Bản notice, review, ngày hiệu lực |
-| Preference/consent service | Lưu lựa chọn theo mục đích và thời điểm | Schema, audit, test thay đổi lựa chọn |
-| Client SDK | Chỉ khởi chạy tracking trong điều kiện được phép | Network tests trước/sau lựa chọn |
-| Backend event gateway | Kiểm tra purpose và allowlist | Policy config, rejected-event logs |
-| Vendor integration | Không gửi cho bên nhận ngoài phạm vi | Vendor registry, DPA, payload tests |
-| Rights workflow | Cho phép thực hiện quyền phù hợp | Test case, case log, downstream confirmation |
+| Privacy notice | Accurately describes data, purposes, and recipients | Notice copies, reviews, effective dates |
+| Preference/consent service | Stores choices by purpose and timestamp | Schemas, audits, choice-change tests |
+| Client SDK | Fires tracking only when permitted | Network tests before/after choice |
+| Backend event gateway | Checks purpose and allowlists | Policy configs, rejected-event logs |
+| Vendor integration | Blocks sending to out-of-scope recipients | Vendor registry, DPAs, payload tests |
+| Rights workflow | Enables exercising applicable rights | Test cases, case logs, downstream confirmations |
 
-Nếu người dùng thay đổi lựa chọn, hệ thống có thể cần cập nhật preference source of truth, dừng event mới ở client/backend, hủy job/queue chưa gửi khi phù hợp, đồng bộ lựa chọn tới vendor và xử lý dữ liệu đã thu thập theo căn cứ/nghĩa vụ. Giao diện đổi công tắc mà SDK tiếp tục gửi dữ liệu không đạt mục tiêu kiểm soát. Kiểm thử phải quan sát network và phía nhận, không chỉ trạng thái nút.
+When users change choices, systems may need to update the preference source of truth, halt new client/backend events, cancel unsent jobs/queues where appropriate, sync choices to vendors, and handle previously collected data per bases/obligations. Toggling a UI switch while SDKs continue emitting data fails the control objective. Tests must observe network traffic and receiving endpoints, not just button states.
 
-## 12. Mapping logging, monitoring và audit
+## 12. Mapping Logging, Monitoring, and Auditing
 
-Logging hỗ trợ phát hiện truy cập bất thường và điều tra sự cố, nhưng log cũng có thể tạo ra bản sao dữ liệu cá nhân mới.
+Logging aids anomaly detection and incident investigation, yet logs can create new personal data copies.
 
-### Control objectives
+### Control Objectives
 
-- Ghi đủ metadata để truy vết hành động quan trọng.
-- Không ghi token, mật khẩu, nội dung bí mật hoặc PII không cần.
-- Giới hạn ai được xem, tìm kiếm, export và sửa log.
-- Retention có mục đích và thời hạn.
-- Phát hiện hành vi truy cập bất thường.
-- Bảo toàn tính toàn vẹn và đồng bộ thời gian phù hợp.
+- Record sufficient metadata to trace critical actions.
+- Do not log tokens, passwords, secret contents, or unnecessary PII.
+- Restrict who can view, search, export, and alter logs.
+- Enforce purposeful, time-bounded retention.
+- Detect anomalous access behavior.
+- Preserve integrity and proper time synchronization.
 
-| Rủi ro | Control | Evidence/test |
+| Risk | Control | Evidence/Test |
 | --- | --- | --- |
-| Request body chứa PII đi vào log | Redaction/allowlist ở logger hoặc gateway | Test marker giả và tìm ở các sink |
-| Nhân viên không có quyền xem log khách hàng | RBAC/ABAC, field masking, JIT | Role negative tests |
-| Log bị sửa/xóa để che hành vi | Append-only hoặc kiểm soát integrity | Audit configuration và integrity test |
-| Log giữ quá lâu | TTL/lifecycle | Retention config và expiry test |
-| Trace gửi sang vendor chưa được duyệt | Export allowlist và vendor policy | Network/config review |
-| Audit log tạo hồ sơ nhân viên quá rộng | Field minimization, access limits, retention | Purpose review và access audit |
+| Request bodies containing PII enter logs | Redaction/allowlists at logger or gateway | Synthetic marker tests across all sinks |
+| Unauthorized staff read customer logs | RBAC/ABAC, field masking, JIT | Role negative tests |
+| Logs altered/deleted to hide activity | Append-only storage or integrity controls | Audit configs and integrity tests |
+| Logs kept too long | TTL/lifecycle | Retention configs and expiry tests |
+| Traces sent to unapproved vendors | Export allowlists and vendor policies | Network/config reviews |
+| Audit logs build overly broad staff profiles | Field minimization, access limits, retention | Purpose reviews and access audits |
 
-Một control log phải xem cả APM, crash reporting, mobile analytics, message broker, support tooling và bản export. Không chỉ kiểm tra file log của ứng dụng.
+Log controls must inspect APM, crash reporting, mobile analytics, message brokers, support tooling, and exports—not merely application log files.
 
-## 13. Mapping nhà cung cấp và chia sẻ dữ liệu
+## 13. Mapping Vendors and Data Sharing
 
-Framework có thể yêu cầu quản trị bên thứ ba hoặc chuỗi cung ứng. Để chuyển thành kỹ thuật:
-1. Vendor phải có registry và owner.
-2. Mỗi tích hợp có mục đích, dữ liệu, vai trò, nơi xử lý và bên nhận.
-3. API key/service account có scope nhỏ nhất.
-4. Schema/payload chỉ chứa trường đã phê duyệt.
-5. Subprocessor và thay đổi của họ được theo dõi.
-6. Retention, deletion và incident workflow có thể kiểm chứng.
-7. Khi kết thúc hợp tác, tắt luồng và thu hồi quyền.
+Frameworks may require third-party or supply-chain governance. To operationalize technically:
+1. Vendors must have a registry entry and owner.
+2. Each integration specifies purpose, data, roles, processing locations, and recipients.
+3. API keys/service accounts hold minimal scopes.
+4. Schemas/payloads contain only approved fields.
+5. Subprocessors and their changes are tracked.
+6. Retention, deletion, and incident workflows are verifiable.
+7. Upon offboarding, disable flows and revoke access.
 
 ~~~mermaid
 flowchart TD
-    A[Data owner phê duyệt mục đích] --> B[Vendor registry và DPA]
+    A[Data owner approves purpose] --> B[Vendor registry and DPA]
     B --> C[Integration allowlist]
-    C --> D[Field filtering và authorization]
+    C --> D[Field filtering and authorization]
     D --> E[Vendor endpoint]
     E --> F[Vendor/subprocessor controls]
-    F --> G[Monitoring và evidence]
-    G --> H[Review, revoke hoặc offboard]
-    H --> I[Thu hồi credential và xác minh xóa]
+    F --> G[Monitoring and evidence]
+    G --> H[Review, revoke, or offboard]
+    H --> I[Revoke credentials and verify deletion]
 ~~~
 
-Bằng chứng không chỉ là DPA. Cần có test payload thực, danh mục endpoint, token scope, log chia sẻ và xác nhận xóa/thu hồi khi phù hợp.
+Evidence is not just a signed DPA. Collect real payload tests, endpoint inventories, token scopes, sharing logs, and deletion/revocation confirmations where appropriate.
 
-## 14. Mapping PIA/DPIA và quản trị rủi ro
+## 14. Mapping PIA/DPIA and Risk Management
 
-PIA/DPIA xem xét tác động đến quyền và lợi ích của cá nhân. Control register nên liên kết trực tiếp với risk register của hoạt động xử lý.
+PIAs/DPIAs examine impacts on individual rights and interests. The control register should link directly to the processing activity's risk register.
 
-| Nội dung đánh giá | Câu hỏi | Control/evidence |
+| Assessment Area | Question | Control/Evidence |
 | --- | --- | --- |
-| Mục đích | Mục đích có rõ và cần thiết không? | Purpose registry, approval |
-| Giảm thiểu | Có thu/tiết lộ quá mức không? | Data inventory, schema, payload test |
-| Người nhận | Ai nhận và dùng dữ liệu? | Data flow, vendor register, contracts |
-| Truy cập | Ai được đọc/sửa/export? | IAM, authorization tests |
-| Lưu giữ | Bao lâu và vì sao? | Retention schedule, TTL, deletion evidence |
-| Quyền chủ thể | Có thực hiện được quyền không? | Request workflow, propagation test |
-| Rủi ro con người | Có theo dõi, suy luận hoặc gây hại không? | Risk scenario, safeguards, impact evaluation |
-| Rủi ro còn lại | Sau kiểm soát vẫn còn vấn đề gì? | Residual risk, approver, conditions |
+| Purpose | Is the purpose clear and necessary? | Purpose registry, approvals |
+| Minimization | Is collection/disclosure excessive? | Data inventory, schemas, payload tests |
+| Recipients | Who receives and uses the data? | Data flows, vendor register, contracts |
+| Access | Who can read/edit/export? | IAM, authorization tests |
+| Retention | How long and why? | Retention schedule, TTL, deletion evidence |
+| Subject rights | Can rights be exercised? | Request workflows, propagation tests |
+| Human risks | Is there tracking, inference, or harm? | Risk scenarios, safeguards, impact evaluation |
+| Residual risk | What remains after controls? | Residual risk, approver, conditions |
 
-Một DPIA có thể xác định hệ thống định vị nhân viên chỉ nên thu dữ liệu trong ca làm việc. Control khi đó có thể gồm trạng thái ca, permission gate, dừng lấy vị trí khi kết thúc ca, kiểm tra dữ liệu không tiếp tục gửi và retention sau khi hoàn thành nhiệm vụ.
+A DPIA may determine an employee location system should collect location only during work shifts. Resulting controls might include shift state, permission gates, stopping location capture at shift end, checking data stops transmitting, and post-task retention.
 
-PIA/DPIA và control mapping không thay thế nhau:
-- DPIA giúp xác định tác động/rủi ro và quyết định.
-- Control mapping biến quyết định thành kiểm soát có thể thực hiện.
-- Assessment/test chứng minh kiểm soát.
-- Monitoring phát hiện kiểm soát không còn phù hợp.
+PIA/DPIA and control mapping do not replace each other:
+- DPIA identifies impacts/risks and decisions.
+- Control mapping turns decisions into actionable controls.
+- Assessments/tests prove controls work.
+- Monitoring detects when controls cease fitting.
 
-## 15. Thiết kế ma trận mapping có chất lượng
+## 15. Designing a Quality Mapping Matrix
 
-Một ma trận hữu ích phải đủ thông tin để nhóm khác triển khai, test và audit.
+A useful matrix holds enough detail for other teams to implement, test, and audit.
 
-| Trường | Mô tả |
+| Field | Description |
 | --- | --- |
-| Framework/source | Tên, phiên bản, điều khoản/nhóm kiểm soát hoặc nguyên tắc |
-| Requirement ID | Mã duy nhất do tổ chức quản lý |
-| Requirement statement | Nội dung yêu cầu được diễn giải chính xác |
-| Processing activity | Hoạt động xử lý, nhóm dữ liệu và mục đích |
-| Risk ID | Kịch bản rủi ro đến cá nhân hoặc tổ chức |
-| Control objective | Kết quả kiểm soát cần đạt |
-| Control ID/name | Mã và tên kiểm soát nội bộ |
-| Implementation locations | API, database, SDK, cloud, quy trình hoặc vendor |
-| Control owner | Người/nhóm chịu trách nhiệm |
-| Evidence | Config, log, contract, test, approval |
-| Test method | Cách kiểm tra thiết kế và hiệu quả vận hành |
-| Frequency/trigger | Tần suất hoặc sự kiện review |
+| Framework/source | Name, version, article/control group, or principle |
+| Requirement ID | Unique organization-managed identifier |
+| Requirement statement | Accurately interpreted requirement text |
+| Processing activity | Processing activity, data categories, and purpose |
+| Risk ID | Risk scenario for individuals or organization |
+| Control objective | Desired control outcome |
+| Control ID/name | Internal control identifier and name |
+| Implementation locations | API, database, SDK, cloud, process, or vendor |
+| Control owner | Accountable individual/group |
+| Evidence | Configs, logs, contracts, tests, approvals |
+| Test method | How design and operating effectiveness are tested |
+| Frequency/trigger | Review cadence or event triggers |
 | Status | Planned, implemented, verified, ineffective, not applicable |
-| Gap/risk | Vấn đề còn tồn tại và mức ảnh hưởng |
-| Remediation | Hành động, owner và due date |
-| Approval | Người có thẩm quyền quyết định rủi ro còn lại |
+| Gap/risk | Remaining issues and impact level |
+| Remediation | Action, owner, and due date |
+| Approval | Authorized decision-maker for residual risk |
 
-### Mẫu mapping rút gọn
+### Condensed Mapping Template
 
-| Requirement | Risk | Control | Implementation | Test/evidence | Owner |
+| Requirement | Risk | Control | Implementation | Test/Evidence | Owner |
 | --- | --- | --- | --- | --- | --- |
-| Chỉ courier được giao mới đọc địa chỉ đơn | Đọc chéo đơn và tiết lộ vị trí khách | Check assignment + tenant + field allowlist | Delivery API và Order DB | Test courier A/B, response schema diff | Delivery API owner |
-| Không gửi email sang analytics | Vendor nhận định danh ngoài mục đích | Event schema allowlist + PII filter | Mobile SDK + gateway | Network capture với email marker | Analytics platform owner |
-| Xóa theo thời hạn đã duyệt | Dữ liệu cũ vẫn truy cập | TTL + deletion propagation | DB, search, object store, vendor | Expiry test, delete request trace | Data lifecycle owner |
-| Chỉ dùng dataset AI đã được xem xét | Nguồn không rõ đưa vào training | Rights gate và dataset manifest | ML platform | Training gate negative test | ML data owner |
+| Only assigned couriers read order address | Cross-order reads exposing customer location | Assignment + tenant + field allowlist check | Delivery API and Order DB | Courier A/B tests, response schema diff | Delivery API owner |
+| Do not send emails to analytics | Vendor receives unneeded identifiers | Event schema allowlist + PII filter | Mobile SDK + gateway | Network capture with marker email | Analytics platform owner |
+| Delete per approved retention | Stale data stays accessible | TTL + deletion propagation | DB, search, object store, vendor | Expiry tests, delete request traces | Data lifecycle owner |
+| Train AI only on reviewed datasets | Unvetted sources enter training | Rights gate and dataset manifest | ML platform | Training gate negative tests | ML data owner |
 
-Ma trận nên hỗ trợ nhiều-nhiều: một requirement có nhiều control, và một control hỗ trợ nhiều requirement. Tránh copy nguyên văn tiêu chuẩn sang nhiều hàng mà không chỉ ra cách áp dụng vào hệ thống.
+Matrices should support many-to-many links: one requirement can have multiple controls, and one control can support multiple requirements. Avoid copying standard text verbatim across rows without stating how it applies to systems.
 
-## 16. Tailoring: lựa chọn control theo rủi ro và phạm vi
+## 16. Tailoring: Selecting Controls by Risk and Scope
 
-Không phải mọi control trong catalog đều cần áp dụng giống nhau cho mọi hệ thống. Việc lựa chọn dựa trên:
-- Loại dữ liệu và mức nhạy cảm.
-- Nhóm chủ thể và tác động có thể có.
-- Mục đích, quy mô và thời gian xử lý.
-- Kiến trúc và ranh giới tin cậy.
-- Nghĩa vụ pháp luật, hợp đồng và ngành.
-- Mức độ rủi ro còn lại và khả năng triển khai.
+Not every catalog control needs uniform application across every system. Selection depends on:
+- Data types and sensitivity.
+- Subject groups and potential impacts.
+- Purpose, scale, and processing duration.
+- Architecture and trust boundaries.
+- Legal, contractual, and sector obligations.
+- Residual risk tolerance and implementation feasibility.
 
-### Trạng thái control
+### Control Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Planned | Đã quyết định nhưng chưa triển khai |
-| Implemented | Đã triển khai theo mô tả |
-| Verified | Có bằng chứng kiểm tra đạt trong phạm vi và thời gian nêu |
-| Partially effective | Chỉ đáp ứng một phần hoặc còn ngoại lệ |
-| Ineffective | Kiểm soát không đạt mục tiêu |
-| Not applicable | Không áp dụng, có lý do và người phê duyệt |
-| Compensating control | Dùng biện pháp khác để đạt mục tiêu tương đương, có phân tích |
+| Planned | Decided upon but not yet implemented |
+| Implemented | Deployed as described |
+| Verified | Passing inspection evidence within stated scope and timeframe |
+| Partially effective | Only partially satisfied or gaps/exceptions remain |
+| Ineffective | Control fails to meet objective |
+| Not applicable | Does not apply, with rationale and approver |
+| Compensating control | Alternative measure achieving equivalent objective, with analysis |
 
-Không đánh dấu verified chỉ vì có file cấu hình. Cấu hình có thể không được áp dụng, bị override, không chạy ở production hoặc không bao phủ đường phụ. Cần có kiểm thử/đánh giá phù hợp.
+Do not mark verified simply because a config file exists. Configs may be unapplied, overridden, inactive in production, or bypassable via secondary paths. Appropriate testing/assessment is required.
 
-### Not applicable không phải cách xóa gap
+### Not Applicable Does Not Erase a Gap
 
-Một control không áp dụng phải có lý do theo kiến trúc/phạm vi, bằng chứng, người phê duyệt và trigger đánh giá lại nếu kiến trúc thay đổi. Nếu control là nghĩa vụ pháp lý cụ thể, không thể bỏ qua chỉ bằng cách ghi N/A trong ma trận nội bộ.
+A non-applicable control requires architectural/scoping rationale, evidence, an approver, and a re-assessment trigger if architecture changes. If a control reflects a mandatory legal obligation, it cannot be dismissed simply by marking N/A in an internal matrix.
 
-## 17. Shared responsibility: ai thực thi phần nào?
+## 17. Shared Responsibility: Who Executes Which Part?
 
-Trong cloud, SaaS và hệ thống nhiều đội, một control có thể chia trách nhiệm giữa vendor và tổ chức.
+In cloud, SaaS, and multi-team systems, one control may split responsibility between vendor and organization.
 
-| Control | Nhà cung cấp cloud | Tổ chức sử dụng |
+| Control | Cloud Provider | Using Organization |
 | --- | --- | --- |
-| Bảo vệ trung tâm dữ liệu | Vận hành lớp vật lý theo phạm vi dịch vụ | Chọn dịch vụ phù hợp và đánh giá bằng chứng |
-| IAM workload | Cung cấp cơ chế IAM | Cấp role, scope và review quyền |
-| Mã hóa storage | Cung cấp tùy chọn mã hóa | Bật/configure, quản lý key và xác minh |
-| Phân quyền dữ liệu ứng dụng | Cung cấp nền tảng | Thiết kế owner/tenant/field authorization |
-| Retention và xóa | Cung cấp lifecycle/capability theo dịch vụ | Cấu hình, xác định thời hạn và kiểm thử |
-| Log/audit | Cung cấp nguồn log | Bật nguồn, định tuyến, giới hạn quyền và retention |
-| Incident response | Điều tra phần dịch vụ thuộc vendor | Điều tra workload, thông báo và phối hợp theo nghĩa vụ |
+| Data center protection | Operates physical layer per service scope | Selects appropriate services and reviews evidence |
+| Workload IAM | Provides IAM mechanisms | Grants roles, scopes, and reviews permissions |
+| Storage encryption | Provides encryption options | Enables/configures, manages keys, and verifies |
+| App data authorization | Provides platform | Designs owner/tenant/field authorization |
+| Retention and deletion | Provides service lifecycle capabilities | Configures, sets durations, and tests |
+| Logging/auditing | Supplies log sources | Enables sources, routes, restricts access and retention |
+| Incident response | Investigates vendor-side service components | Investigates workload, notifies, and coordinates per obligations |
 
-Không nên ghi “cloud provider chịu trách nhiệm bảo mật” như một dòng hoàn tất. Mỗi dịch vụ có ranh giới shared responsibility riêng, và cấu hình khách hàng có thể quyết định dữ liệu có công khai hoặc được cấp quyền rộng hay không.
+Do not write “cloud provider handles security” as a completed line item. Every service carries a specific shared responsibility boundary, and customer configurations often determine whether data becomes public or overly accessible.
 
-### Ma trận RACI
+### RACI Matrix
 
-Một mapping có thể gắn:
-- **Responsible:** người thực hiện control.
-- **Accountable:** người chịu trách nhiệm cuối cùng về kết quả.
-- **Consulted:** nhóm cần tham vấn, ví dụ Privacy, Legal, Security.
-- **Informed:** bên cần được thông báo.
+A mapping can assign:
+- **Responsible:** party executing the control.
+- **Accountable:** single owner ultimately answerable for outcome.
+- **Consulted:** groups consulted, e.g., Privacy, Legal, Security.
+- **Informed:** parties kept updated.
 
-Không nên để một control có nhiều người accountable mơ hồ hoặc không có ai chịu trách nhiệm.
+Avoid assigning vague multiple Accountable owners to one control or leaving nobody accountable.
 
-## 18. Evidence: thiết kế bằng chứng ngay từ đầu
+## 18. Evidence: Designing Evidence from the Start
 
-Audit thường khó khi tổ chức chỉ bắt đầu tìm bằng chứng vào ngày đánh giá. Cần xác định evidence source, owner, format, thời điểm thu và cách bảo vệ cùng lúc thiết kế control.
+Audits become painful when teams start hunting for evidence on assessment day. Define evidence sources, owners, formats, collection timing, and protection alongside control design.
 
-| Loại evidence | Ví dụ | Điều cần kiểm tra |
+| Evidence Type | Examples | What to Inspect |
 | --- | --- | --- |
-| Policy/design | Chính sách, sơ đồ, threat model, data flow | Có đúng phiên bản và phản ánh triển khai thực tế không? |
-| Configuration | IAM policy, bucket rule, TTL, API schema | Có ở đúng environment và được bật không? |
-| Operation record | Access review, deletion job, incident log | Có đầy đủ, đúng thời gian và owner không? |
-| Test result | Unit/integration/security/privacy test | Test có độc lập, đúng fixture và bao phủ lỗi không? |
-| Contract | DPA, subprocessor list, retention terms | Scope có đúng dịch vụ/dữ liệu/phiên bản không? |
-| Approval | DPIA, exception, risk acceptance | Có thẩm quyền, lý do và thời hạn không? |
-| Monitoring | Alert, metric, dashboard, issue tracking | Có xử lý khi control không đạt không? |
-| Independent assurance | Báo cáo đánh giá/chứng nhận | Phạm vi, kỳ đánh giá và ngoại lệ là gì? |
+| Policy/design | Policies, diagrams, threat models, data flows | Is version current and does it reflect reality? |
+| Configuration | IAM policies, bucket rules, TTL, API schemas | Is it enabled in the right environment? |
+| Operation records | Access reviews, deletion jobs, incident logs | Are they complete, timely, and owned? |
+| Test results | Unit/integration/security/privacy tests | Are tests independent, properly fixtured, and covering failures? |
+| Contracts | DPAs, subprocessor lists, retention terms | Does scope match exact services/data/versions? |
+| Approvals | DPIAs, exceptions, risk acceptances | Are authority, rationale, and expiry present? |
+| Monitoring | Alerts, metrics, dashboards, issue tracking | Are control failures actually remediated? |
+| Independent assurance | Assessment/certification reports | What are scope, assessment period, and exceptions? |
 
-### Metadata cho một evidence item
+### Metadata for an Evidence Item
 
-Mỗi evidence có thể gắn Evidence ID, Control ID, hệ thống/môi trường và phiên bản, người thu thập và ngày giờ, nguồn gốc/phương pháp thu, hash khi phù hợp, nhãn dữ liệu và quyền truy cập, retention và giới hạn của bằng chứng.
+Each evidence item can carry Evidence ID, Control ID, system/environment and version, collector and timestamp, collection source/method, hash where appropriate, data classification and access permissions, retention, and evidence limitations.
 
-Bằng chứng audit có thể chứa PII, IP, user ID hoặc cấu hình bí mật. Cần giới hạn người xem và không đưa payload khách hàng thật vào kho chứng cứ rộng.
+Audit evidence may contain PII, IPs, user IDs, or sensitive configs. Restrict viewers and avoid placing live customer payloads into broad evidence repositories.
 
-### Ví dụ: chứng minh không lộ email qua analytics
+### Example: Proving No Email Leaks via Analytics
 
-1. Requirement: analytics không nhận email trực tiếp.
-2. Control: event schema allowlist và redaction.
-3. Implementation: mobile event builder và backend event gateway.
-4. Test: dùng email marker giả, thực hiện sự kiện ở mọi đường gửi.
-5. Evidence: network capture đã khử dữ liệu, test report, schema diff và cấu hình.
-6. Monitoring: cảnh báo khi schema có trường ngoài allowlist hoặc payload vi phạm.
+1. Requirement: analytics never receives direct emails.
+2. Control: event schema allowlist and redaction.
+3. Implementation: mobile event builder and backend event gateway.
+4. Test: inject synthetic marker emails and trigger events along every emission path.
+5. Evidence: sanitized network captures, test reports, schema diffs, and configs.
+6. Monitoring: alerts when schemas contain out-of-allowlist fields or payload violations.
 7. Owner: Analytics platform team.
 
-Ảnh chụp cấu hình allowlist không đủ nếu SDK thứ ba còn tự động gửi metadata hoặc một job backend bỏ qua gateway.
+Screenshots of allowlist configs are insufficient if a third-party SDK auto-captures metadata or a backend job bypasses the gateway.
 
-## 19. Kiểm thử hiệu quả kiểm soát
+## 19. Testing Control Effectiveness
 
-Đánh giá có hai góc:
+Assessment has two angles:
 
-- **Design effectiveness:** kiểm soát được thiết kế có đủ để xử lý yêu cầu/rủi ro không?
-- **Operating effectiveness:** kiểm soát có đang vận hành như thiết kế trong thực tế không?
+- **Design effectiveness:** is the control designed adequately to address the requirement/risk?
+- **Operating effectiveness:** is the control actually operating as designed in practice?
 
-| Test | Thiết kế cần đạt | Bằng chứng vận hành |
+| Test | Design Criterion | Operating Evidence |
 | --- | --- | --- |
-| User A đọc dữ liệu A | Allow đúng trường | API response và audit |
-| User A đọc dữ liệu B | Deny | Test negative, không side effect |
-| Role support đọc field nhạy cảm | Deny hoặc mask theo policy | Schema/response test |
-| Quyền hết hạn | Deny trong giới hạn đã định | Expiry/revocation test |
-| Tải file tenant khác | Deny | Storage/signature test |
-| Truy cập qua cache | Không rò dữ liệu chéo scope | Cache isolation test |
+| User A reads User A's data | Allow only permitted fields | API responses and audits |
+| User A reads User B's data | Deny | Negative test, zero side effects |
+| Support role reads sensitive field | Deny or mask per policy | Schema/response tests |
+| Expired permission | Deny within defined bounds | Expiry/revocation tests |
+| Download another tenant's file | Deny | Storage/signature tests |
+| Access via cache | No cross-scope data leakage | Cache isolation tests |
 
-### Tách expected result khỏi implementation
+### Decouple Expected Results from Implementation
 
-Test không nên gọi chính policy engine đang kiểm tra để tự sinh expected result. Khi policy sai, test có thể lặp lại cùng sai lầm và vẫn pass. Expected result cần đến từ requirement được phê duyệt, policy spec độc lập hoặc test case do control owner review.
+Tests should not call the very policy engine under test to compute expected results. If the policy is wrong, tests will repeat the same bug and still pass. Expected results should originate from approved requirements, independent policy specs, or test cases reviewed by control owners.
 
-### Continuous control monitoring
+### Continuous Control Monitoring
 
-Với control thay đổi thường xuyên, có thể kiểm tra tự động IAM drift/quyền public, dataset schema mới hoặc trường nhạy cảm ngoài allowlist, job dùng dataset chưa duyệt, TTL bị thiếu/thay đổi, service account vượt scope, quyền chưa review, vendor/subprocessor thay đổi và deletion queue tồn đọng.
+For fast-changing controls, automate checks for IAM drift/public permissions, new dataset schemas or out-of-allowlist sensitive fields, jobs reading unapproved datasets, missing/altered TTLs, over-scoped service accounts, overdue privilege reviews, vendor/subprocessor changes, and deletion queue backlogs.
 
-Monitoring không thay thế assessment định kỳ; alert chỉ có giá trị khi có owner và quy trình xử lý.
+Monitoring does not replace periodic assessments; alerts matter only when owners and remediation workflows act on them.
 
-## 20. Quản lý gap, exception và residual risk
+## 20. Managing Gaps, Exceptions, and Residual Risk
 
-Một gap là khoảng cách giữa yêu cầu/control objective và trạng thái thực tế. Gap cần được mô tả theo rủi ro và tác động, không chỉ ghi “chưa làm”.
+A gap is the discrepancy between a requirement/control objective and actual state. Describe gaps in terms of risk and impact, not simply “not done”.
 
-| ID | Yêu cầu | Tình trạng | Rủi ro | Hành động | Owner |
+| ID | Requirement | Status | Risk | Action | Owner |
 | --- | --- | --- | --- | --- | --- |
-| G-01 | Response chỉ trả trường cần cho mục đích | API cũ còn trả email | Người nhận có thể dùng dữ liệu ngoài phạm vi | DTO allowlist và regression tests | API owner |
-| G-02 | Retention có thời hạn | Bucket export chưa có lifecycle | Bản xuất tồn tại quá lâu | Cấu hình TTL và kiểm thử | Data platform |
-| G-03 | Quyền vendor có scope nhỏ nhất | Token có quyền đọc toàn bộ tenant | Rủi ro truy cập hàng loạt | Rotate key, thu hẹp scope, audit | Vendor owner |
-| G-04 | Xóa lan truyền đến index | Search index chưa map record lineage | Dữ liệu đã xóa còn tìm thấy | Xây deletion propagation | Search owner |
+| G-01 | Responses return only needed fields | Legacy API still returns email | Recipients may use out-of-scope data | DTO allowlist and regression tests | API owner |
+| G-02 | Time-bounded retention | Export bucket lacks lifecycle | Exports persist too long | Configure TTL and test | Data platform |
+| G-03 | Least-scoped vendor permissions | Token reads all tenants | Bulk exposure risk | Rotate key, narrow scope, audit | Vendor owner |
+| G-04 | Deletion propagates to indices | Search index lacks record lineage | Deleted data remains searchable | Build deletion propagation | Search owner |
 
-### Xếp mức ưu tiên
+### Prioritization
 
-Đánh giá mức nhạy cảm và số lượng dữ liệu, khả năng khai thác, tác động tới quyền/lợi ích cá nhân, khả năng phát hiện và thu hồi, nghĩa vụ pháp lý/hợp đồng, thời gian và phạm vi còn phơi bày.
+Assess data sensitivity and volume, exploitability, impact on individual rights/interests, detectability and revocability, legal/contractual obligations, and exposure duration/scope.
 
-### Exception và risk acceptance
+### Exceptions and Risk Acceptance
 
-Nếu cần ngoại lệ, phải ghi control nào được ngoại lệ, vì sao chưa đáp ứng, dữ liệu/cá nhân nào bị ảnh hưởng, biện pháp bù đắp, người có thẩm quyền, ngày hết hạn/trigger và điều kiện để đóng.
+If an exception is needed, document which control is excepted, why compliance is not currently possible, affected data/individuals, compensating controls, authorized approver, expiration date/trigger, and closure conditions.
 
-**Ngoại lệ nội bộ không thể làm hợp pháp hoạt động trái quy định bắt buộc.** Nếu yêu cầu pháp luật không cho phép ngoại lệ, phải thay đổi thiết kế/hoạt động hoặc không triển khai.
+**Internal exceptions cannot legalize activities violating mandatory laws.** Where law permits no exception, change design/operations or do not deploy.
 
-Residual risk chỉ được đánh giá thấp hơn sau khi biện pháp liên quan đã triển khai và có bằng chứng phù hợp. Một mục tiêu nằm trong backlog không làm thay đổi trạng thái rủi ro hiện tại.
+Residual risk may be rated lower only after corresponding safeguards are deployed and verified with appropriate evidence. An item sitting in a backlog does not lower current risk.
 
-## 21. Quản lý mapping theo thay đổi kiến trúc và vòng đời hệ thống
+## 21. Managing Mappings Across Architecture and System Lifecycle Changes
 
-Mapping không phải tài liệu viết một lần rồi đóng. Khi thay đổi trường dữ liệu, mục đích, vendor, model, API hoặc cách lưu, có thể phát sinh control gap.
+Mappings are not write-once documents. Changing data fields, purposes, vendors, models, APIs, or storage can introduce control gaps.
 
-### Các trigger cần review
+### Review Triggers
 
-- Thêm nhóm dữ liệu hoặc trường nhạy cảm.
-- Thay đổi mục đích hoặc căn cứ xử lý.
-- Thêm SDK, vendor, subprocessor, API hoặc cloud region.
-- Thay database, event bus, search engine hoặc cache.
-- Bổ sung chức năng export, AI, profiling hoặc quyết định tự động.
-- Thay retention, backup, deletion hoặc data subject rights workflow.
-- Sự cố, khiếu nại, test fail hoặc audit finding.
-- Thay phiên bản framework/standard hoặc luật áp dụng.
-- Tái cấu trúc microservices hoặc chuyển hệ thống.
+- Adding data categories or sensitive fields.
+- Changing purposes or processing bases.
+- Adding SDKs, vendors, subprocessors, APIs, or cloud regions.
+- Changing databases, event buses, search engines, or caches.
+- Adding export, AI, profiling, or automated decision features.
+- Altering retention, backup, deletion, or data subject rights workflows.
+- Incidents, complaints, failed tests, or audit findings.
+- Updates to framework/standard editions or applicable laws.
+- Microservices refactoring or system migrations.
 
-### Kiểm soát phiên bản
+### Version Control
 
-Nên quản lý version của requirement/control catalog, policy và configuration, data flow và data inventory, dataset/API/event schema, test suite và expected results, evidence/audit result, risk register/exception, privacy notice và lựa chọn khi áp dụng.
+Version-control requirement/control catalogs, policies and configs, data flows and inventories, dataset/API/event schemas, test suites and expected results, evidence/audit outcomes, risk registers/exceptions, and privacy notices and choices where applicable.
 
-Khi mapping thay đổi, cần biết control nào bị ảnh hưởng và bằng chứng nào đã lỗi thời. Ví dụ DTO thêm trường email có thể làm mất hiệu lực test response schema, DPIA assumptions, vendor payload review và mapping với thông báo quyền riêng tư.
+When mappings change, identify which controls are impacted and which evidence is stale. For instance, adding an email field to a DTO can invalidate response schema tests, DPIA assumptions, vendor payload reviews, and privacy notice mappings.
 
-## 22. Case study: liên kết framework với kiểm soát cho ứng dụng giao hàng
+## 22. Case Study: Linking Frameworks to Controls for a Delivery App
 
-### Bối cảnh
+### Context
 
-Ứng dụng có khách hàng, nhân viên giao hàng, đội hỗ trợ và nhà cung cấp analytics. Dữ liệu gồm tên, địa chỉ, liên hệ, trạng thái đơn, vị trí nhân viên và sự kiện sử dụng.
+An app serves customers, couriers, support teams, and an analytics provider. Data includes names, addresses, contacts, order status, courier location, and usage events.
 
-Tổ chức muốn chứng minh hệ thống đã triển khai các mục tiêu: chỉ dùng dữ liệu cho mục đích đã xác định; giảm trường và người được truy cập; ngăn đọc chéo khách hàng/tenant; giữ dữ liệu theo thời hạn; xử lý yêu cầu xóa; chia sẻ cho vendor theo phạm vi được phê duyệt.
+The organization wants to prove systems enforce: using data solely for specified purposes; minimizing fields and authorized viewers; preventing cross-customer/tenant reads; retaining data per limits; fulfilling deletion requests; sharing with vendors strictly within approved scope.
 
-### Bảng mapping rút gọn
+### Condensed Mapping Table
 
-| Mục tiêu | Rủi ro | Control | Thành phần | Test |
+| Goal | Risk | Control | Component | Test |
 | --- | --- | --- | --- | --- |
-| Courier chỉ xem đơn đang giao | Lộ địa chỉ người khác | Assignment + tenant authorization | Delivery API | Đổi order ID và courier identity |
-| Analytics không nhận thông tin liên hệ | Vendor nhận PII không cần | Event allowlist | Mobile SDK + gateway | Network payload test |
-| Vị trí chỉ thu khi đang giao | Theo dõi ngoài giờ | Purpose/shift state gate | Mobile location service | Kết thúc ca, kiểm tra network/storage |
-| Dữ liệu hết hạn được xóa | Tồn tại quá lâu | TTL + deletion propagation | DB/search/storage | Expiry và delete test |
-| Hỗ trợ xem đúng ticket | Truy cập quá rộng | Ticket relationship policy | Support service | Ticket assigned/unassigned tests |
-| Vendor chỉ nhận dữ liệu đã duyệt | Chia sẻ thứ cấp | DPA + token scope + field filter | Integration service | Credential và payload tests |
+| Couriers view only active deliveries | Exposing others' addresses | Assignment + tenant authorization | Delivery API | Swap order ID and courier identity |
+| Analytics receives no contact info | Vendor gets unneeded PII | Event allowlist | Mobile SDK + gateway | Network payload test |
+| Location captured only during shifts | Off-shift tracking | Purpose/shift state gate | Mobile location service | End shift, inspect network/storage |
+| Expired data is deleted | Excess persistence | TTL + deletion propagation | DB/search/storage | Expiry and delete tests |
+| Support views only assigned tickets | Overly broad access | Ticket relationship policy | Support service | Assigned/unassigned ticket tests |
+| Vendors receive only approved data | Secondary sharing | DPA + token scope + field filter | Integration service | Credential and payload tests |
 
-### Quy trình triển khai
+### Implementation Workflow
 
-1. Xác định processing activities và bản đồ dữ liệu.
-2. Gắn nguyên tắc/framework requirement vào từng hoạt động.
-3. Ghi risk scenario cho từng đường dữ liệu.
-4. Chọn control objective và owner.
-5. Chuyển thành API policy, schema, IAM, TTL, logging và vendor conditions.
-6. Xây test positive/negative bằng fixture giả.
-7. Lưu bằng chứng có phân quyền.
-8. Đánh giá gap và residual risk; chỉ phê duyệt khi đáp ứng điều kiện.
-9. Theo dõi thay đổi và đánh giá lại khi có trigger.
+1. Identify processing activities and data maps.
+2. Attach principles/framework requirements to each activity.
+3. Document risk scenarios per data path.
+4. Select control objectives and owners.
+5. Translate into API policies, schemas, IAM, TTL, logging, and vendor terms.
+6. Build positive/negative tests with synthetic fixtures.
+7. Store evidence under access controls.
+8. Assess gaps and residual risk; approve only when criteria are met.
+9. Monitor changes and re-assess upon triggers.
 
-Một control có thể được hỗ trợ bởi nhiều lớp; không nên gộp tất cả thành nhãn chung “privacy compliant”. Người đánh giá phải truy ngược từng kết quả về yêu cầu và bằng chứng.
+One control can be backed by multiple layers; avoid collapsing everything under a generic “privacy compliant” label. Assessors must trace each outcome back to requirements and evidence.
 
-## 23. Anti-pattern khi mapping framework
+## 23. Anti-Patterns When Mapping Frameworks
 
-| Anti-pattern | Vì sao không hiệu quả | Cách cải thiện |
+| Anti-Pattern | Why Ineffective | How to Improve |
 | --- | --- | --- |
-| Copy nguyên catalog control vào checklist | Không gắn với hoạt động/rủi ro thực tế | Tailor theo scope, mục đích và hệ thống |
-| Một control được đánh dấu cho mọi yêu cầu | Không chứng minh control giải quyết đúng mục tiêu | Ghi rationale và phạm vi hỗ trợ |
-| Chỉ có policy, không có cấu hình/test | Không chứng minh hoạt động trong production | Thu evidence vận hành |
-| Có chứng chỉ nên bỏ review | Scope chứng chỉ có thể không trùng dịch vụ/luồng | So scope và customer responsibilities |
-| Gắn control chỉ với gateway | Bỏ sót DB, queue, export và storage | Mapping end-to-end theo data flow |
-| Đánh dấu verified từ một ảnh chụp | Ảnh có thể lỗi thời/không đúng môi trường | Version, timestamp, test và owner |
-| Đánh giá pass dựa trên happy path | Bỏ qua deny, expiry và thay đổi quyền | Negative, boundary, regression tests |
-| Risk score thấp vì chưa có incident | Thiếu sự cố không chứng minh không có rủi ro | Xét khả năng và hậu quả |
-| N/A không có căn cứ | Che lấp khoảng trống | Ghi lý do, scope, approver và trigger |
-| Evidence chứa PII không kiểm soát | Audit tạo thêm kho dữ liệu nhạy cảm | Minimize, mask, restrict và retention |
-| Mỗi framework có một bộ control trùng lặp | Tăng gánh nặng và mâu thuẫn | Dùng control catalog chung với cross-reference |
-| Không cập nhật khi vendor/schema đổi | Mapping không còn phản ánh thực tế | Change triggers và versioned mapping |
+| Copying entire control catalogs into checklists | Detached from real activities/risks | Tailor by scope, purpose, and system |
+| Checking one control for every requirement | Fails to prove the control fits each objective | Record rationale and support scope |
+| Policies only, no configs/tests | Does not prove production operation | Collect operational evidence |
+| Skipping reviews due to certifications | Certification scope may miss services/flows | Check scope and customer responsibilities |
+| Attaching controls only at the gateway | Misses DBs, queues, exports, and storage | Map end-to-end across data flows |
+| Marking verified from one screenshot | Screenshots go stale or show wrong env | Version, timestamp, tests, and owners |
+| Passing based only on happy paths | Ignores deny, expiry, and role changes | Negative, boundary, regression tests |
+| Rating risk low because no incident occurred | Absence of incidents is not absence of risk | Weigh likelihood and consequences |
+| Unjustified N/A entries | Hides gaps | Document rationale, scope, approver, and triggers |
+| Uncontrolled PII inside evidence | Audits create new sensitive data stores | Minimize, mask, restrict, and set retention |
+| Separate duplicate controls per framework | Adds burden and contradictions | Use shared control catalog with cross-references |
+| Not updating when vendors/schemas change | Mapping diverges from reality | Change triggers and versioned mappings |
 
-## 24. Checklist xây dựng ma trận framework-to-control
+## 24. Checklist for Building a Framework-to-Control Matrix
 
-### Phạm vi và yêu cầu
+### Scope and Requirements
 
-- [ ] Xác định framework/standard/law, phiên bản và phạm vi áp dụng.
-- [ ] Xác định processing activities, mục đích, loại dữ liệu và chủ thể.
-- [ ] Diễn giải requirement đúng nội dung, không suy đoán từ tiêu đề control.
-- [ ] Gắn requirement với rủi ro cụ thể đối với cá nhân.
-- [ ] Xác định mức áp dụng và lý do tailoring/N/A.
+- [ ] Identified framework/standard/law, edition, and applicability scope.
+- [ ] Identified processing activities, purposes, data types, and subjects.
+- [ ] Interpreted requirements accurately rather than guessing from control titles.
+- [ ] Linked requirements to specific risks to individuals.
+- [ ] Defined applicability levels and tailoring/N/A rationales.
 
-### Thiết kế control
+### Control Design
 
-- [ ] Có control objective rõ và có thể đánh giá.
-- [ ] Control có owner/accountability và implementation location.
-- [ ] Xác định control preventive, detective hoặc corrective khi phù hợp.
-- [ ] Mapping bao phủ API, database, storage, queue, log, vendor, backup và export nếu liên quan.
-- [ ] Xem shared responsibility và các bên xử lý phụ.
-- [ ] Có liên kết tới quyền chủ thể, retention và deletion workflow.
+- [ ] Clear, assessable control objectives exist.
+- [ ] Controls have owners/accountability and implementation locations.
+- [ ] Preventive, detective, or corrective controls identified where appropriate.
+- [ ] Mappings cover APIs, databases, storage, queues, logs, vendors, backups, and exports if relevant.
+- [ ] Shared responsibility and subprocessors examined.
+- [ ] Linked to subject rights, retention, and deletion workflows.
 
-### Bằng chứng và kiểm thử
+### Evidence and Testing
 
-- [ ] Evidence source, owner, version, timestamp và access control rõ.
-- [ ] Có test design effectiveness và operating effectiveness.
-- [ ] Test bao gồm allow/deny, boundary, expiry, revocation và thay đổi.
-- [ ] Expected result độc lập với implementation.
-- [ ] Evidence được giảm dữ liệu và lưu theo retention phù hợp.
-- [ ] Monitoring có ngưỡng, owner và quy trình xử lý alert.
+- [ ] Evidence sources, owners, versions, timestamps, and access controls defined.
+- [ ] Tests cover both design effectiveness and operating effectiveness.
+- [ ] Tests include allow/deny, boundary, expiry, revocation, and change cases.
+- [ ] Expected results are independent of implementation.
+- [ ] Evidence is minimized and stored under appropriate retention.
+- [ ] Monitoring has thresholds, owners, and alert handling workflows.
 
-### Quản trị và cải tiến
+### Governance and Improvement
 
-- [ ] Gap/risk register có hành động, owner và hạn.
-- [ ] Residual risk chỉ thay đổi sau khi kiểm chứng biện pháp.
-- [ ] Ngoại lệ có thẩm quyền, phạm vi và ngày hết hạn.
-- [ ] Có trigger review khi data flow, mục đích, vendor, API hoặc framework thay đổi.
-- [ ] Mapping được quản lý version và truy ngược tới control/evidence.
-- [ ] Không dùng chứng chỉ hoặc self-assessment thay cho bằng chứng của hệ thống thực tế.
+- [ ] Gap/risk register includes actions, owners, and deadlines.
+- [ ] Residual risk changes only after safeguards are verified.
+- [ ] Exceptions have authority, scope, and expiry dates.
+- [ ] Review triggers exist when data flows, purposes, vendors, APIs, or frameworks change.
+- [ ] Mappings are version-controlled and traceable to controls/evidence.
+- [ ] Certificates or self-assessments are not substituted for real system evidence.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Framework, standard, requirement, control và evidence khác nhau thế nào?
-2. Vì sao một chứng chỉ ISO không tự chứng minh mọi hoạt động xử lý dữ liệu cá nhân đã phù hợp?
-3. Khi yêu cầu giảm thiểu dữ liệu áp dụng cho API, cần test gì ngoài response trên UI?
-4. Vì sao mapping từ privacy principle chỉ tới API gateway có thể bỏ sót rủi ro trong microservices?
-5. Thế nào là control ở trạng thái planned, implemented và verified?
-6. Một control có thể hỗ trợ nhiều requirement không? Cần ghi gì để tránh tuyên bố quá mức?
-7. Tại sao bằng chứng audit cũng cần minimization, phân quyền và retention?
-8. Khi thêm vendor hoặc trường mới vào event schema, mapping và evidence nào cần review?
-9. Khi nào N/A hợp lý, và vì sao N/A không thể xóa nghĩa vụ pháp lý?
-10. Một gap có remediation ticket nhưng chưa triển khai có làm giảm residual risk không?
+1. How do framework, standard, requirement, control, and evidence differ?
+2. Why does an ISO certificate not automatically prove all personal data processing is appropriate?
+3. When applying data minimization to an API, what must be tested beyond UI rendering?
+4. Why can mapping privacy principles only to an API gateway miss risks across microservices?
+5. What distinguishes controls in planned, implemented, and verified states?
+6. Can one control support multiple requirements? What must be recorded to avoid overclaiming?
+7. Why does audit evidence itself require minimization, access control, and retention?
+8. When adding a vendor or new event schema field, which mappings and evidence need review?
+9. When is N/A valid, and why can N/A not eliminate a legal obligation?
+10. Does a gap with an open remediation ticket that has not yet been deployed lower residual risk?
 
-## 25. Kết luận
+## 25. Conclusion
 
-**Liên kết framework với kiểm soát kỹ thuật** là quá trình đưa yêu cầu và nguyên tắc vào thiết kế, cấu hình, vận hành và kiểm thử của hệ thống. Chuỗi liên kết cần đi từ framework hoặc nghĩa vụ áp dụng tới requirement, hoạt động xử lý, kịch bản rủi ro, control objective, implementation, owner, evidence và test result.
+**Linking frameworks to technical controls** embeds requirements and principles into system design, configuration, operation, and testing. The traceability chain must run from applicable frameworks or obligations through requirements, processing activities, risk scenarios, control objectives, implementations, owners, evidence, and test results.
 
-Cách làm hiệu quả bắt đầu từ dữ liệu và mục đích thực tế, sau đó chọn control phù hợp cho API, IAM, database, storage, logging, retention, deletion, vendor và pipeline. Các control cần có phạm vi rõ, được kiểm chứng, có người chịu trách nhiệm và được xem xét lại khi hệ thống thay đổi. **Framework cung cấp cấu trúc quản trị; kiểm soát kỹ thuật thực hiện các mục tiêu; bằng chứng và kiểm thử cho thấy chúng có hoạt động hay không.** Khi kết nối được ba phần này với Privacy by Design, giảm thu thập, minh bạch, quyền chủ thể và đánh giá tác động, tổ chức có thể biến cam kết quyền riêng tư thành hành vi hệ thống có thể quan sát và audit.
+An effective approach starts with actual data and purposes, then selects fitting controls across APIs, IAM, databases, storage, logging, retention, deletion, vendors, and pipelines. Controls need clear scope, verification, accountable owners, and re-review as systems evolve. **Frameworks provide governance structure; technical controls enforce objectives; evidence and testing demonstrate whether they work.** Connecting these three elements with Privacy by Design, collection minimization, transparency, subject rights, and impact assessments turns privacy commitments into observable, auditable system behavior.

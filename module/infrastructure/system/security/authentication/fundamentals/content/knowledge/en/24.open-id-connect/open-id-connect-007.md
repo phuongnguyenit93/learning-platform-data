@@ -1,63 +1,63 @@
-# Discovery (Khám phá cấu hình OpenID Provider)
+# Discovery (OpenID Provider Configuration Discovery)
 
-> **Chương:** OpenID Connect  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** OpenID Connect  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Learners know how to model trust boundaries, defend against phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Hiểu cách OIDC client khám phá metadata của OpenID Provider (OP), tìm endpoint và khóa công khai để tích hợp đúng giao thức; thiết lập nguồn tin cậy, kiểm tra issuer, cache metadata/JWKS và xử lý xoay khóa, lỗi mạng, multi-tenant cùng các rủi ro SSRF.
+> **Focus:** Understanding how an OIDC client discovers an OpenID Provider's (OP) metadata, locates endpoints and public keys for protocol-compliant integration; establishing trust anchors, validating issuers, caching metadata/JWKS, and handling key rotation, network failures, multi-tenancy, and SSRF risks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích OpenID Provider Discovery giải quyết vấn đề gì trong tích hợp OpenID Connect.
-2. Phân biệt discovery metadata với authorization request, token response, UserInfo, dynamic client registration và OAuth authorization-server metadata.
-3. Nhận diện các trường quan trọng như issuer, authorization endpoint, token endpoint, JWKS URI, response types, subject types và thuật toán ký ID token.
-4. Mô tả cách OIDC client lấy discovery document và khóa công khai từ JWKS endpoint.
-5. Thiết lập trust anchor cho issuer, kiểm tra issuer chính xác và tránh tin metadata từ nguồn không được phép.
-6. Thiết kế cache, refresh metadata/JWKS, xử lý unknown kid và xoay khóa ký mà không tạo khoảng thời gian chấp nhận khóa không tin cậy.
-7. Phòng chống SSRF, open redirect, issuer confusion, key confusion và các lỗi cấu hình trong môi trường nhiều tenant.
-8. Viết kịch bản kiểm thử discovery, endpoint, chữ ký, issuer, audience, key rotation và sự cố khả dụng.
+1. Explain what problem OpenID Provider Discovery solves in OpenID Connect integration.
+2. Distinguish discovery metadata from authorization requests, token responses, UserInfo, dynamic client registration, and OAuth authorization-server metadata.
+3. Identify key fields such as `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, `response_types_supported`, `subject_types_supported`, and ID token signing algorithms.
+4. Describe how an OIDC client retrieves the discovery document and public keys from the JWKS endpoint.
+5. Establish a trust anchor for the issuer, verify the issuer exactly, and avoid trusting metadata from unauthorized sources.
+6. Design metadata/JWKS caching and refresh, handle unknown `kid` values, and support signing key rotation without creating windows that accept untrusted keys.
+7. Defend against SSRF, open redirects, issuer confusion, key confusion, and configuration flaws in multi-tenant environments.
+8. Write test scenarios for discovery, endpoints, signatures, issuers, audiences, key rotation, and availability failures.
 
-## 1. Discovery trong OpenID Connect là gì?
+## 1. What Is Discovery in OpenID Connect?
 
-**OpenID Provider Discovery** là cơ chế để một OIDC client tìm metadata cấu hình của một OpenID Provider (OP), bao gồm các endpoint, khả năng giao thức và địa chỉ bộ khóa công khai mà client cần để giao tiếp và xác minh kết quả xác thực.
+**OpenID Provider Discovery** is a mechanism allowing an OIDC client to retrieve configuration metadata of an OpenID Provider (OP), including the endpoints, protocol capabilities, and public key set address the client needs to communicate and verify authentication results.
 
-Thay vì tự đoán URL của authorization endpoint, token endpoint hoặc JWKS endpoint, client lấy một tài liệu metadata từ một địa chỉ well-known được xây dựng từ **issuer identifier**. Tài liệu này mô tả cách OP hoạt động và những tính năng mà OP hỗ trợ.
+Rather than guessing URLs for the authorization endpoint, token endpoint, or JWKS endpoint, the client fetches a metadata document from a well-known location constructed from the **issuer identifier**. This document describes how the OP operates and which features it supports.
 
-Ví dụ, một tổ chức dùng OP tại issuer:
+For example, an organization operates an OP at issuer:
 
 ~~~text
 https://login.example.edu
 ~~~
 
-OIDC client có thể truy vấn discovery document tại:
+An OIDC client can query the discovery document at:
 
 ~~~text
 https://login.example.edu/.well-known/openid-configuration
 ~~~
 
-Nếu issuer có path, well-known path được gắn theo quy tắc của OIDC Discovery vào issuer đó. Ví dụ issuer https://login.example.edu/tenant-a có discovery URI dạng https://login.example.edu/tenant-a/.well-known/openid-configuration.
+If the issuer includes a path, the well-known path is appended according to OIDC Discovery rules onto that issuer. For instance, the issuer `https://login.example.edu/tenant-a` has a discovery URI of `https://login.example.edu/tenant-a/.well-known/openid-configuration`.
 
-Discovery giúp client tích hợp theo metadata được công bố, giảm cấu hình endpoint thủ công và hỗ trợ thay đổi khóa hoặc endpoint có kiểm soát. Tuy nhiên, metadata chỉ có giá trị khi client đã xác định đúng issuer và tin cậy nguồn cung cấp.
+Discovery enables clients to integrate against published metadata, reduces manual endpoint configuration, and supports controlled key or endpoint changes. However, metadata is valuable only when the client has identified the right issuer and trusts the source providing it.
 
-**Discovery không phải là xác thực người dùng.** Tải được metadata không có nghĩa người dùng đã đăng nhập, tài khoản tồn tại hoặc client đã được phép sử dụng OP. Discovery cũng không tự đăng ký client và không cấp access token.
+**Discovery is not user authentication.** Fetching metadata does not mean a user has signed in, an account exists, or a client is authorized to use the OP. Nor does discovery register a client or issue access tokens.
 
-## 2. Discovery nằm ở đâu trong kiến trúc OIDC?
+## 2. Where Does Discovery Sit in OIDC Architecture?
 
-Các thành phần liên quan:
+Related components:
 
-| Thành phần | Vai trò trong discovery |
+| Component | Role in Discovery |
 | --- | --- |
-| **OIDC Client / Relying Party (RP)** | Biết issuer cần tích hợp, lấy metadata và dùng endpoint/khóa theo chính sách. |
-| **OpenID Provider (OP)** | Công bố metadata và JWKS, vận hành authorization/token/UserInfo endpoints. |
-| **Discovery document** | Tài liệu JSON mô tả issuer, endpoint và khả năng giao thức. |
-| **JWKS endpoint** | Cung cấp tập public key mà client có thể dùng để xác minh chữ ký token. |
-| **Browser** | Tham gia redirect trong authorization flow; không phải nguồn tin cậy cho metadata hoặc kết quả xác minh. |
-| **Configuration/trust store** | Nguồn xác định issuer nào được phép dùng, tenant nào gắn với issuer nào và policy nào áp dụng. |
+| **OIDC Client / Relying Party (RP)** | Knows the target issuer, fetches metadata, and uses endpoints/keys per policy. |
+| **OpenID Provider (OP)** | Publishes metadata and JWKS, and operates authorization/token/UserInfo endpoints. |
+| **Discovery document** | JSON document describing the issuer, endpoints, and protocol capabilities. |
+| **JWKS endpoint** | Provides the public key set clients can use to verify token signatures. |
+| **Browser** | Participates in redirects during the authorization flow; not a trust source for metadata or verification results. |
+| **Configuration/trust store** | Authoritative source specifying which issuers are allowed, which tenant maps to which issuer, and which policies apply. |
 
 ~~~mermaid
 flowchart TD
-    C["OIDC Client / RP"] --> T["Trust configuration\nIssuer được phép"]
+    C["OIDC Client / RP"] --> T["Trust configuration\nAllowed issuers"]
     T --> D["GET issuer/.well-known/\nopenid-configuration"]
     D --> M["Discovery metadata"]
     M --> A["Authorization endpoint"]
@@ -68,25 +68,25 @@ flowchart TD
     C --> A
     C --> E
     C --> U
-    K --> V["Xác minh chữ ký ID token"]
-    V --> I["Kiểm tra issuer, audience,\nnonce, thời hạn và policy"]
+    K --> V["Verify ID token signature"]
+    V --> I["Check issuer, audience,\nnonce, expiration, and policy"]
 ~~~
 
-Discovery thường được thực hiện khi khởi tạo cấu hình provider hoặc khi metadata cần được làm mới. Client không nên tải discovery document và JWKS không kiểm soát trong mỗi request API; cần cache và refresh theo chính sách.
+Discovery is typically performed when initializing a provider configuration or when metadata needs refreshing. Clients should not fetch the discovery document and JWKS uncontrollably on every API request; cache and refresh according to policy.
 
-### Discovery và authentication flow là hai giai đoạn khác nhau
+### Discovery and the Authentication Flow Are Separate Stages
 
-1. **Discovery/configuration:** client tìm hiểu OP hỗ trợ endpoint và khả năng nào.
-2. **Authorization/authentication:** client tạo authorization request, browser chuyển tới OP, người dùng xác thực và client nhận kết quả.
-3. **Token validation:** client xác minh ID token theo issuer, khóa, audience, nonce và các điều kiện OIDC.
+1. **Discovery/configuration:** the client learns which endpoints and capabilities the OP supports.
+2. **Authorization/authentication:** the client builds an authorization request, the browser navigates to the OP, the user authenticates, and the client receives the result.
+3. **Token validation:** the client validates the ID token for issuer, keys, audience, `nonce`, and OIDC conditions.
 
-Không được bỏ qua bước xác minh ID token chỉ vì endpoint và khóa được tìm thấy qua discovery.
+Never skip ID token verification simply because endpoints and keys were obtained through discovery.
 
-## 3. Discovery URI và issuer identifier
+## 3. Discovery URI and Issuer Identifier
 
-Issuer là định danh của OP và là một phần cốt lõi của trust relationship.
+The issuer is the identifier of the OP and a core part of the trust relationship.
 
-Ví dụ:
+Example:
 
 ~~~text
 Issuer:
@@ -96,7 +96,7 @@ Discovery URI:
 https://id.example.org/.well-known/openid-configuration
 ~~~
 
-Với issuer có path:
+For an issuer with a path:
 
 ~~~text
 Issuer:
@@ -106,31 +106,31 @@ Discovery URI:
 https://id.example.org/realms/learning/.well-known/openid-configuration
 ~~~
 
-### Các nguyên tắc quan trọng
+### Key Principles
 
-- Dùng HTTPS trong triển khai production.
-- Issuer phải đến từ cấu hình đáng tin cậy, tenant registry hoặc quy trình discovery được tổ chức phê duyệt.
-- Không lấy một URL tùy ý từ query parameter hoặc request body rồi để server gọi URL đó.
-- Không tự ý bỏ path, đổi scheme, bỏ port hoặc chuẩn hóa issuer theo cách làm hai issuer khác nhau trở thành một.
-- So sánh giá trị issuer trong metadata và claim iss của ID token theo yêu cầu chính xác của OIDC; không chỉ so sánh hostname.
-- Không suy ra issuer chỉ từ email domain nếu tổ chức chưa định nghĩa cơ chế xác định provider đáng tin cậy.
+- Use HTTPS in production deployments.
+- The issuer must come from trusted configuration, a tenant registry, or an organization-approved discovery process.
+- Never take an arbitrary URL from a query parameter or request body and have the server fetch it.
+- Never arbitrarily strip paths, alter schemes, drop ports, or normalize issuers in ways that collapse two distinct issuers into one.
+- Compare the `issuer` value in metadata and the `iss` claim of the ID token per OIDC exact-matching rules; never compare hostnames alone.
+- Never infer an issuer solely from an email domain unless the organization has defined a trustworthy provider-resolution mechanism.
 
-Ví dụ, hai issuer sau là hai định danh khác nhau:
+For example, the following two issuers are distinct identifiers:
 
 ~~~text
 https://id.example.org/tenant-a
 https://id.example.org/tenant-b
 ~~~
 
-Dù cùng hostname, chúng có thể đại diện cho hai tenant và hai vùng danh tính độc lập.
+Despite sharing the same hostname, they may represent two independent tenants and identity domains.
 
-### Issuer không phải endpoint
+### An Issuer Is Not an Endpoint
 
-Issuer identifier xác định OP. Authorization endpoint, token endpoint và JWKS URI là các URL dịch vụ được metadata công bố. Client phải giữ cả hai khái niệm riêng: issuer dùng để xác định nguồn phát hành; endpoint dùng để thực hiện giao thức.
+The issuer identifier identifies the OP. The authorization endpoint, token endpoint, and JWKS URI are service URLs published by metadata. The client must keep both concepts separate: the issuer identifies the issuing authority; endpoints execute the protocol.
 
-## 4. Discovery document chứa những gì?
+## 4. What Does a Discovery Document Contain?
 
-Discovery document là JSON metadata. Ví dụ rút gọn:
+A discovery document is JSON metadata. Abbreviated example:
 
 ~~~json
 {
@@ -163,52 +163,52 @@ Discovery document là JSON metadata. Ví dụ rút gọn:
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải metadata bắt buộc phải giống hệt ở mọi OP. Một số trường là bắt buộc theo OIDC Discovery; một số trường là tùy chọn hoặc phụ thuộc khả năng provider. Client cần đọc đặc tả và profile mà mình triển khai thay vì giả định mọi trường luôn có mặt.
+This is an illustrative example, not metadata guaranteed to look identical across every OP. Some fields are required by OIDC Discovery; others are optional or depend on provider capabilities. Clients must read the specification and profile they implement instead of assuming every field is always present.
 
-### Các trường thường gặp
+### Common Fields
 
-| Trường | Ý nghĩa | Cách client sử dụng |
+| Field | Meaning | How the Client Uses It |
 | --- | --- | --- |
-| **issuer** | Định danh OP. | So khớp với issuer đã cấu hình và claim iss trong ID token. |
-| **authorization_endpoint** | Endpoint bắt đầu authorization flow. | Dùng để tạo URL chuyển browser tới OP. |
-| **token_endpoint** | Endpoint đổi authorization code hoặc grant thành token. | Gọi từ backend/client phù hợp, với PKCE và client authentication theo loại client. |
-| **userinfo_endpoint** | Endpoint lấy claims về người dùng bằng access token. | Chỉ gọi khi cần và xác minh response theo OIDC. |
-| **jwks_uri** | URL công bố JSON Web Key Set. | Lấy public key để xác minh chữ ký ID token. |
-| **response_types_supported** | Response type OP hỗ trợ. | Chọn flow phù hợp; ưu tiên Authorization Code Flow theo thực hành hiện đại. |
-| **subject_types_supported** | Các kiểu subject identifier. | Hiểu định danh public hoặc pairwise mà RP nhận được. |
-| **id_token_signing_alg_values_supported** | Thuật toán ký ID token được công bố. | Chọn thuật toán nằm trong policy cho phép. |
-| **scopes_supported** | Scope OP hỗ trợ nếu được công bố. | Chọn scope cần thiết; openid là scope cốt lõi của OIDC. |
-| **token_endpoint_auth_methods_supported** | Phương thức xác thực client tại token endpoint. | Cấu hình đúng loại client và phương thức đã đăng ký. |
-| **end_session_endpoint** | Endpoint logout của OP nếu được hỗ trợ. | Dùng theo RP-initiated logout profile và policy. |
+| **issuer** | OP identifier. | Match against configured issuer and `iss` claim in ID token. |
+| **authorization_endpoint** | Endpoint starting the authorization flow. | Used to build the URL redirecting the browser to the OP. |
+| **token_endpoint** | Endpoint exchanging authorization codes or grants for tokens. | Called from the backend/appropriate client with PKCE and client authentication per client type. |
+| **userinfo_endpoint** | Endpoint returning user claims via access token. | Called only when needed and verified per OIDC. |
+| **jwks_uri** | URL publishing the JSON Web Key Set. | Fetch public keys to verify ID token signatures. |
+| **response_types_supported** | Response types supported by the OP. | Select appropriate flow; prefer Authorization Code Flow per modern practice. |
+| **subject_types_supported** | Subject identifier types. | Understand whether the RP receives `public` or `pairwise` identifiers. |
+| **id_token_signing_alg_values_supported** | Published ID token signing algorithms. | Choose algorithms permitted by policy. |
+| **scopes_supported** | Scopes supported by the OP if published. | Select needed scopes; `openid` is the core OIDC scope. |
+| **token_endpoint_auth_methods_supported** | Client authentication methods at the token endpoint. | Configure the right client type and registered authentication method. |
+| **end_session_endpoint** | OP logout endpoint if supported. | Use per RP-initiated logout profile and policy. |
 
-### Metadata là mô tả khả năng, không phải lệnh phải bật mọi tính năng
+### Metadata Describes Capabilities, Not Commands to Enable Everything
 
-Nếu metadata công bố nhiều response type hoặc thuật toán, client vẫn chỉ nên sử dụng phần giao nhau giữa khả năng provider và policy bảo mật của ứng dụng. Không tự động chọn thuật toán yếu hơn chỉ vì OP công bố nó.
+If metadata publishes multiple response types or algorithms, the client should still use only the intersection of provider capabilities and the application's security policy. Never automatically adopt a weaker algorithm merely because the OP advertises it.
 
-## 5. Phân biệt OIDC Discovery với các cơ chế metadata khác
+## 5. Distinguishing OIDC Discovery from Other Metadata Mechanisms
 
-Các cơ chế liên quan có tên gần giống nhau nhưng phục vụ đối tượng khác nhau.
+Related mechanisms have similar names yet serve different consumers.
 
-| Cơ chế | Mô tả | Dùng cho |
+| Mechanism | Description | Used For |
 | --- | --- | --- |
-| **OpenID Provider Configuration** | Metadata OIDC tại well-known URI. | OIDC RP khám phá OP và khả năng xác thực. |
-| **OAuth 2.0 Authorization Server Metadata** | Metadata theo RFC 8414 cho authorization server. | OAuth client/resource ecosystem khám phá endpoint và khả năng AS. |
-| **OAuth Protected Resource Metadata** | Metadata theo RFC 9728 mô tả protected resource. | Client/resource ecosystem khám phá cách tương tác với resource server. |
-| **JWKS** | Tập khóa JSON, thường tại URI được metadata tham chiếu. | Xác minh chữ ký hoặc sử dụng khóa theo giao thức. |
-| **Dynamic Client Registration** | Giao thức đăng ký client tại OP nếu được hỗ trợ. | Tạo/cập nhật client registration; không phải discovery. |
-| **UserInfo** | Endpoint trả claims về subject đã xác thực khi có access token hợp lệ. | Lấy thông tin người dùng; không phải metadata. |
+| **OpenID Provider Configuration** | OIDC metadata at a well-known URI. | OIDC RPs discovering an OP and authentication capabilities. |
+| **OAuth 2.0 Authorization Server Metadata** | RFC 8414 metadata for an authorization server. | OAuth client/resource ecosystems discovering AS endpoints and capabilities. |
+| **OAuth Protected Resource Metadata** | RFC 9728 metadata describing a protected resource. | Client/resource ecosystems discovering how to interact with a resource server. |
+| **JWKS** | JSON key set, typically at a URI referenced by metadata. | Verifying signatures or using keys per protocol. |
+| **Dynamic Client Registration** | Protocol for registering clients at an OP if supported. | Creating/updating client registrations; not discovery. |
+| **UserInfo** | Endpoint returning claims about an authenticated subject given a valid access token. | Retrieving user info; not metadata. |
 
-OIDC Discovery và OAuth Authorization Server Metadata có nhiều trường tương tự nhưng URI well-known và ngữ nghĩa tiêu chuẩn không hoàn toàn giống nhau. Một client cần biết mình đang triển khai giao thức nào và dùng đúng discovery convention.
+OIDC Discovery and OAuth Authorization Server Metadata share many similar fields, though their well-known URIs and standard semantics are not completely identical. A client must know which protocol it is implementing and follow the corresponding discovery convention.
 
-### Discovery không phải dynamic registration
+### Discovery Is Not Dynamic Registration
 
-Discovery cho biết provider có endpoint và tính năng gì. Dynamic Client Registration, nếu được bật, là quy trình tạo client registration. Biết registration endpoint không có nghĩa bất kỳ ai cũng được phép đăng ký client; OP có thể yêu cầu access token, software statement, phê duyệt hoặc chính sách khác.
+Discovery tells you which endpoints and features a provider supports. Dynamic Client Registration, if enabled, is a workflow for creating client registrations. Knowing the registration endpoint does not mean anyone is permitted to register a client; the OP may require an access token, software statement, approval, or other policies.
 
-## 6. JWKS: khám phá khóa công khai để xác minh token
+## 6. JWKS: Discovering Public Keys for Token Verification
 
-Discovery document thường công bố jwks_uri. Client dùng URI đó để lấy **JSON Web Key Set (JWKS)** — một tập các public key được biểu diễn theo JSON Web Key format.
+Discovery documents typically publish `jwks_uri`. The client uses that URI to retrieve the **JSON Web Key Set (JWKS)** — a collection of public keys represented in JSON Web Key format.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~json
 {
@@ -225,31 +225,31 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Các trường thường gặp:
+Common fields:
 
-- **kty:** loại khóa, ví dụ RSA hoặc EC.
-- **use:** mục đích sử dụng, thường là sig cho ký.
-- **kid:** key identifier để chọn khóa phù hợp.
-- **alg:** thuật toán gắn với khóa nếu được công bố.
-- **n, e:** tham số public key của RSA.
-- **crv, x, y:** tham số public key của một số đường cong elliptic.
+- **kty:** key type, such as `RSA` or `EC`.
+- **use:** intended usage, commonly `sig` for signing.
+- **kid:** key identifier for selecting the matching key.
+- **alg:** algorithm associated with the key, if published.
+- **n, e:** RSA public key parameters.
+- **crv, x, y:** public key parameters for certain elliptic curves.
 
-JWKS dùng để xác minh chữ ký, không phải nơi lấy private signing key. Client không được yêu cầu hoặc lưu private key của OP.
+JWKS is for signature verification, not for fetching private signing keys. Clients must never request or store an OP's private keys.
 
-### Chọn khóa đúng
+### Selecting the Right Key
 
-Khi xác minh ID token:
+When verifying an ID token:
 
-1. Đọc header đã parse nhưng chưa tin cậy của JWT để lấy kid và thuật toán được khai báo.
-2. Chỉ chấp nhận thuật toán nằm trong allowlist của client và profile.
-3. Tìm key trong JWKS đã lấy từ jwks_uri tin cậy.
-4. Kiểm tra loại khóa, mục đích sử dụng và thuật toán tương thích.
-5. Xác minh chữ ký.
-6. Kiểm tra issuer, audience, thời hạn, nonce và các claim OIDC khác.
+1. Read the parsed—but not yet trusted—JWT header to obtain `kid` and the declared algorithm.
+2. Accept only algorithms on the client and profile allowlist.
+3. Locate the key in the JWKS retrieved from the trusted `jwks_uri`.
+4. Verify key type, intended use, and algorithm compatibility.
+5. Verify the signature.
+6. Verify issuer, audience, expiration, `nonce`, and other OIDC claims.
 
-kid chỉ là gợi ý chọn khóa, không tự chứng minh khóa đáng tin. Không lấy URL jku hoặc x5u tùy ý từ JWT header để tải khóa. Nguồn khóa phải gắn với issuer đã tin cậy và metadata được xác minh.
+`kid` is merely a key-selection hint, not proof that a key is trustworthy. Never fetch arbitrary `jku` or `x5u` URLs from a JWT header to load keys. Key sources must bind to a trusted issuer and verified metadata.
 
-## 7. Luồng discovery và xác minh ID token
+## 7. Discovery and ID Token Verification Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -258,310 +258,310 @@ sequenceDiagram
     participant OP as OpenID Provider
     participant JWKS as JWKS endpoint
     participant Browser
-    RP->>RP: Chọn issuer từ trust configuration
+    RP->>RP: Select issuer from trust configuration
     RP->>OP: GET /.well-known/openid-configuration
     OP-->>RP: Discovery metadata JSON
-    RP->>RP: Kiểm tra issuer và endpoint policy
-    RP->>JWKS: GET jwks_uri từ metadata
+    RP->>RP: Validate issuer and endpoint policy
+    RP->>JWKS: GET jwks_uri from metadata
     JWKS-->>RP: JWKS public keys
-    RP->>RP: Cache metadata và key theo issuer
-    RP->>Browser: Redirect tới authorization_endpoint
+    RP->>RP: Cache metadata and keys by issuer
+    RP->>Browser: Redirect to authorization_endpoint
     Browser->>OP: Authorization request + state + nonce + PKCE
-    OP-->>Browser: Redirect callback với code và state
+    OP-->>Browser: Redirect callback with code and state
     Browser->>RP: Callback
-    RP->>OP: Token request với code và PKCE verifier
+    RP->>OP: Token request with code and PKCE verifier
     OP-->>RP: ID token
-    RP->>RP: Chọn key theo kid và xác minh chữ ký
-    RP->>RP: Kiểm tra iss, aud, exp, nonce và policy
-    RP->>RP: Tạo local session mới
+    RP->>RP: Select key by kid and verify signature
+    RP->>RP: Check iss, aud, exp, nonce, and policy
+    RP->>RP: Create fresh local session
 ~~~
 
-Thực tế client có thể lấy JWKS lần đầu khi cần xác minh token, thay vì ngay lập tức lúc tải discovery. Điều quan trọng là JWKS phải đến từ URI được lấy qua metadata của issuer đã tin cậy, và cache/refresh có chính sách rõ.
+In practice, the client may fetch the JWKS for the first time when verifying a token rather than immediately upon loading discovery. What matters is that the JWKS comes from the URI obtained through a trusted issuer's metadata, with explicit cache/refresh policies.
 
-### Discovery không thay thế các kiểm tra OIDC
+### Discovery Does Not Replace OIDC Checks
 
-Ngay cả khi chữ ký ID token hợp lệ với một khóa từ JWKS, RP vẫn phải kiểm tra:
+Even when an ID token's signature is valid under a key from the JWKS, the RP must still verify:
 
-- iss khớp chính xác issuer đã cấu hình.
-- aud chứa client ID của RP; xử lý azp khi profile yêu cầu.
-- exp còn hiệu lực và iat hợp lý.
-- nonce khớp giá trị RP đã lưu cho transaction.
-- auth_time, acr, amr nếu chính sách xác thực yêu cầu.
-- Các quy tắc về sub, c_hash, at_hash hoặc claim khác nếu flow/profile áp dụng.
+- `iss` matches the configured issuer exactly.
+- `aud` contains the RP's client ID; handle `azp` when required by profile.
+- `exp` is still valid and `iat` is reasonable.
+- `nonce` matches the value stored by the RP for the transaction.
+- `auth_time`, `acr`, `amr` if authentication policy requires them.
+- Rules for `sub`, `c_hash`, `at_hash`, or other claims if applicable to the flow/profile.
 
-Discovery chỉ giúp tìm thông tin cần thiết để giao tiếp và xác minh; quyết định chấp nhận đăng nhập vẫn dựa trên toàn bộ validation.
+Discovery only supplies the configuration needed to communicate and verify; the decision to accept a login still rests on full validation.
 
-## 8. Thiết lập trust anchor và kiểm tra issuer
+## 8. Establishing a Trust Anchor and Validating the Issuer
 
-Một lỗi nguy hiểm là coi discovery document là đáng tin chỉ vì server trả về JSON hợp lệ. Attacker có thể dựng một endpoint discovery giả, công bố khóa do họ kiểm soát và phát ID token giả.
+A dangerous mistake is treating a discovery document as trustworthy simply because a server returns valid JSON. An attacker can stand up a rogue discovery endpoint, publish keys they control, and issue forged ID tokens.
 
-### Trust anchor là gì?
+### What Is a Trust Anchor?
 
-Trust anchor là cơ sở tin cậy ban đầu để client quyết định issuer nào được phép dùng. Có thể là:
+A trust anchor is the initial basis of trust by which a client decides which issuers are permitted. It can be:
 
-- Issuer được cấu hình tĩnh bởi tổ chức.
-- Danh mục tenant/provider đã được quản trị viên phê duyệt.
-- Domain federation được xác minh qua quy trình tin cậy.
-- Một cơ chế discovery danh tính có xác thực rõ ràng và policy allowlist.
+- An issuer statically configured by the organization.
+- A catalog of tenants/providers approved by administrators.
+- Domain federation verified through a trust process.
+- An identity discovery mechanism with explicit verification and a policy allowlist.
 
-Không để người dùng chưa xác thực tự nhập một URL issuer bất kỳ rồi backend tự fetch metadata và tin kết quả.
+Never let an unauthenticated user supply an arbitrary issuer URL that the backend automatically fetches and trusts.
 
-### Các kiểm tra cần thực hiện
+### Required Checks
 
-- Discovery URL dùng HTTPS và TLS certificate được xác minh.
-- issuer trong metadata khớp chính xác issuer được yêu cầu.
-- ID token claim iss khớp issuer đã thiết lập trust.
-- Endpoint URL hợp lệ theo policy và dùng TLS trong production.
-- Redirect khi fetch metadata/JWKS được giới hạn và kiểm tra.
-- Metadata được parse với giới hạn kích thước, thời gian và cấu trúc.
-- Không tin trường endpoint hoặc khóa chỉ vì nó xuất hiện trong một response không được xác thực.
+- Discovery URL uses HTTPS and the TLS certificate is verified.
+- `issuer` in metadata matches the requested issuer exactly.
+- ID token `iss` claim matches the trusted issuer.
+- Endpoint URLs comply with policy and use TLS in production.
+- Redirects when fetching metadata/JWKS are restricted and validated.
+- Metadata is parsed with size, timeout, and structural limits.
+- Never trust endpoint or key fields simply because they appeared in an unauthenticated response.
 
-Một issuer khác nhau dù chỉ ở path vẫn có thể đại diện cho tenant khác. Không bỏ path hoặc dùng so sánh hostname-only để xác minh issuer.
+Two issuers differing even only in path can represent different tenants. Never strip paths or use hostname-only comparisons to validate an issuer.
 
-## 9. SSRF và discovery động
+## 9. SSRF and Dynamic Discovery
 
-Nếu backend cho phép người dùng hoặc tenant khai báo issuer URL, server sẽ thực hiện HTTP request tới URL đó để lấy discovery metadata và JWKS. Đây là bề mặt có thể bị lạm dụng thành **Server-Side Request Forgery (SSRF)**.
+If the backend allows users or tenants to supply an issuer URL, the server makes HTTP requests to that URL to fetch discovery metadata and JWKS. This surface can be abused for **Server-Side Request Forgery (SSRF)**.
 
-Attacker có thể thử khiến server truy cập:
+An attacker may try to make the server reach:
 
-- Loopback hoặc địa chỉ private trong mạng nội bộ.
-- Cloud metadata endpoint.
-- Dịch vụ quản trị chỉ mở trong mạng nội bộ.
-- Host nội bộ thông qua DNS hoặc redirect.
-- Địa chỉ IPv6 hoặc biểu diễn IP bất thường.
-- Endpoint khác sau khi DNS record thay đổi.
+- Loopback or private internal network addresses.
+- Cloud metadata endpoints.
+- Admin services exposed only internally.
+- Internal hosts via DNS or redirects.
+- IPv6 addresses or unusual IP representations.
+- Different endpoints after a DNS record changes.
 
-### Kiểm soát SSRF
+### SSRF Controls
 
-1. Ưu tiên issuer nằm trong allowlist hoặc tenant registry được quản trị.
-2. Chỉ cho phép scheme HTTPS trong môi trường production.
-3. Áp egress policy để backend chỉ truy cập mạng/provider được phép.
-4. Chặn loopback, private, link-local, multicast và địa chỉ dành riêng theo policy; kiểm tra cả IPv4, IPv6 và hostname sau DNS resolution.
-5. Giới hạn redirect hoặc tắt redirect; nếu cho phép, kiểm tra lại đích sau mỗi lần chuyển hướng.
-6. Đặt timeout kết nối/đọc, giới hạn kích thước response và số lần retry.
-7. Không gửi cookie, bearer token, client secret hoặc header nội bộ khi fetch metadata/JWKS.
-8. Chống DNS rebinding bằng kiểm soát egress ở lớp kết nối/proxy, không chỉ kiểm tra hostname một lần.
-9. Ghi audit issuer được thêm, ai phê duyệt và thời điểm metadata thay đổi.
+1. Prefer issuers on an allowlist or in a governed tenant registry.
+2. Permit only the HTTPS scheme in production environments.
+3. Enforce egress policies so the backend reaches only permitted networks/providers.
+4. Block loopback, private, link-local, multicast, and reserved addresses per policy; check IPv4, IPv6, and resolved hostnames after DNS resolution.
+5. Limit or disable redirects; if enabled, re-validate the destination after each hop.
+6. Set connection/read timeouts, response size limits, and retry limits.
+7. Never send cookies, bearer tokens, client secrets, or internal headers when fetching metadata/JWKS.
+8. Mitigate DNS rebinding via egress controls at the connection/proxy layer rather than checking the hostname only once.
+9. Audit added issuers, who approved them, and when metadata changed.
 
-Nếu sản phẩm cần hỗ trợ nhiều OP bên ngoài, hãy thiết kế quy trình onboard provider rõ ràng và tách việc xác minh issuer khỏi request đăng nhập thông thường. Không dùng URL do browser gửi để trực tiếp tạo một trust relationship mới.
+If a product must support many external OPs, design an explicit provider onboarding workflow and separate issuer verification from normal login requests. Never use a browser-supplied URL to establish a new trust relationship directly.
 
-## 10. Cache metadata và JWKS
+## 10. Caching Metadata and JWKS
 
-Tải discovery document và JWKS ở mỗi lần đăng nhập hoặc mỗi request sẽ làm tăng độ trễ, tạo dependency mạng và khiến OP có thể bị gọi quá nhiều. Cache là cần thiết nhưng phải có chính sách.
+Fetching discovery documents and JWKS on every login or request increases latency, introduces network dependencies, and can overload the OP. Caching is necessary, but requires policy.
 
-### Cache theo issuer
+### Caching Per Issuer
 
-- Cache metadata theo issuer đã xác minh, không dùng một cache key chung cho mọi tenant.
-- Cache JWKS theo JWKS URI gắn với issuer.
-- Tôn trọng HTTP cache headers như Cache-Control, ETag và Last-Modified nếu thư viện hỗ trợ.
-- Có TTL tối đa nội bộ để giới hạn thời gian giữ metadata cũ.
-- Làm mới có kiểm soát khi hết hạn hoặc khi gặp key chưa biết.
-- Gộp các lần refresh đồng thời để tránh một đợt token có kid mới gây nhiều request giống nhau.
-- Không để metadata do một tenant cung cấp ghi đè cache của tenant khác.
+- Cache metadata per verified issuer; never share a single cache key across tenants.
+- Cache JWKS per `jwks_uri` bound to the issuer.
+- Respect HTTP caching headers such as `Cache-Control`, `ETag`, and `Last-Modified` if supported by the library.
+- Enforce an internal maximum TTL to bound how long stale metadata is retained.
+- Refresh in a controlled manner upon expiration or when encountering an unknown key.
+- Coalesce concurrent refreshes so a wave of tokens with a new `kid` does not trigger a storm of identical requests.
+- Never let metadata provided by one tenant overwrite another tenant's cache.
 
-### Khi OP tạm thời không khả dụng
+### When the OP Is Temporarily Unavailable
 
-Client có thể tiếp tục dùng metadata/JWKS đã cache trong một khoảng stale-if-error được policy cho phép, nếu dữ liệu vẫn được xem là tin cậy và chưa có tín hiệu compromise. Tuy nhiên:
+Clients may continue using cached metadata/JWKS within a policy-allowed stale-if-error window if the data is still considered trustworthy and there is no compromise signal. However:
 
-- Không tự động chấp nhận một key mới không xác minh được.
-- Không kéo dài cache vô thời hạn.
-- Không fail-open nếu metadata hoặc chữ ký không thể được kiểm tra.
-- Có ngưỡng thời gian và mức rủi ro khác nhau cho login thông thường và thao tác nhạy cảm.
-- Theo dõi lỗi fetch, cache age và tình trạng refresh.
+- Never automatically accept an unverified new key.
+- Never extend cache lifetimes indefinitely.
+- Never fail open if metadata or signatures cannot be checked.
+- Apply different time thresholds and risk tolerances for routine logins versus sensitive actions.
+- Monitor fetch failures, cache age, and refresh status.
 
-Cache cải thiện khả năng chịu lỗi, nhưng metadata cũ có thể không phản ánh endpoint hoặc khóa vừa bị thu hồi. Cần cân bằng availability và khả năng thu hồi trust.
+Caching improves fault tolerance, yet stale metadata may not reflect recently revoked endpoints or keys. Balance availability against the ability to revoke trust.
 
-## 11. Xoay vòng signing key và xử lý kid chưa biết
+## 11. Signing Key Rotation and Handling Unknown `kid`
 
-OP có thể xoay signing key theo lịch hoặc khi có sự cố. Discovery document thường giữ nguyên jwks_uri, trong khi nội dung JWKS thay đổi theo thời gian.
+An OP may rotate signing keys on a schedule or during an incident. The discovery document generally keeps the same `jwks_uri`, while JWKS contents evolve over time.
 
-### Quy trình xoay khóa an toàn
+### Safe Key Rotation Flow
 
-1. OP tạo khóa ký mới và công bố public key mới trong JWKS.
-2. OP duy trì khóa cũ trong JWKS trong khoảng chuyển tiếp phù hợp.
-3. OP bắt đầu ký token mới bằng khóa mới, với kid tương ứng.
-4. RP nhận token có kid mới, refresh JWKS theo cơ chế có kiểm soát.
-5. RP xác minh token bằng public key mới sau khi kiểm tra key type, use, alg và chữ ký.
-6. Sau khi token cũ hết hạn và thời gian clock skew/rollover đã qua, OP có thể loại khóa cũ khỏi JWKS.
-7. RP tiếp tục cache/refresh theo policy.
+1. The OP generates a new signing key and publishes its public key in the JWKS.
+2. The OP keeps the old key in the JWKS for an appropriate overlap window.
+3. The OP begins signing new tokens with the new key and its corresponding `kid`.
+4. Upon seeing a token with the new `kid`, the RP refreshes the JWKS in a controlled manner.
+5. The RP verifies the token with the new public key after validating key type, `use`, `alg`, and signature.
+6. Once old tokens have expired and clock-skew/rollover buffers have passed, the OP may remove the old key from the JWKS.
+7. The RP continues caching/refreshing per policy.
 
-### Khi gặp unknown kid
+### When Encountering an Unknown `kid`
 
-- Không đoán khóa từ một issuer khác.
-- Refresh JWKS một lần theo cơ chế coalescing/cooldown.
-- Tìm lại kid trong JWKS mới.
-- Nếu vẫn không có khóa phù hợp, từ chối token.
-- Không tắt xác minh chữ ký và không chấp nhận token chỉ vì OP đang lỗi.
-- Giới hạn tần suất refresh để attacker không thể gửi hàng nghìn JWT với kid ngẫu nhiên và buộc client gọi JWKS liên tục.
+- Never guess a key from another issuer.
+- Refresh the JWKS once with coalescing/cooldown controls.
+- Search for the `kid` again in the updated JWKS.
+- If no suitable key exists, reject the token.
+- Never disable signature verification and never accept the token simply because the OP is failing.
+- Rate-limit refreshes so an attacker cannot send thousands of JWTs with random `kid` values to force continuous JWKS calls.
 
-Không dùng kid như đường dẫn file, tên bảng hoặc biểu thức truy vấn không được kiểm soát. Xử lý kid như một giá trị dữ liệu không tin cậy.
+Never treat `kid` as a file path, table name, or unsanitized query expression. Handle `kid` as untrusted data.
 
-## 12. Multi-tenant và nhiều issuer
+## 12. Multi-Tenancy and Multiple Issuers
 
-Một ứng dụng SaaS có thể hỗ trợ nhiều tổ chức, mỗi tổ chức có OP/issuer riêng. Khi đó discovery và xác minh phải được gắn với tenant.
+A SaaS application may support multiple organizations, each with its own OP/issuer. Discovery and verification must then be scoped to the tenant.
 
 ~~~mermaid
 flowchart TD
-    R["Login request"] --> L["Xác định tenant theo cấu hình đáng tin"]
-    L --> I{"Issuer có được tenant cho phép?"}
-    I -->|"Không"| D["Từ chối hoặc yêu cầu onboarding"]
-    I -->|"Có"| C["Lấy discovery theo issuer"]
-    C --> M["Cache metadata/JWKS theo issuer"]
-    M --> V["Xác minh ID token"]
-    V --> Q{"iss khớp issuer của tenant?"}
-    Q -->|"Không"| X["Từ chối"]
-    Q -->|"Có"| S["Ánh xạ identity bằng issuer + sub"]
-    S --> A["Tạo session trong đúng tenant"]
+    R["Login request"] --> L["Identify tenant from trusted config"]
+    L --> I{"Is issuer allowed for tenant?"}
+    I -->|"No"| D["Reject or require onboarding"]
+    I -->|"Yes"| C["Fetch discovery by issuer"]
+    C --> M["Cache metadata/JWKS by issuer"]
+    M --> V["Verify ID token"]
+    V --> Q{"Does iss match tenant issuer?"}
+    Q -->|"No"| X["Reject"]
+    Q -->|"Yes"| S["Map identity via issuer + sub"]
+    S --> A["Create session inside correct tenant"]
 ~~~
 
-### Quy tắc multi-tenant
+### Multi-Tenant Rules
 
-- Xác định tenant từ domain/route hoặc cấu hình đã kiểm chứng; không chỉ tin tenant ID trong form.
-- Mỗi tenant có danh sách issuer được phép và client registration phù hợp.
-- Cache metadata và JWKS theo issuer/tenant.
-- Identity key nên dùng cặp issuer + subject; không chỉ dùng sub hoặc email.
-- Không chấp nhận ID token của tenant A trong transaction tenant B.
-- Kiểm tra audience đúng client ID của RP trong tenant tương ứng.
-- Tách scope, role mapping, callback và policy logout theo tenant.
-- Khi tenant bị gỡ hoặc issuer thay đổi, có quy trình thu hồi trust và local session.
+- Determine the tenant from verified domain/route or configuration; never trust a tenant ID from a form alone.
+- Each tenant has an allowed issuer list and corresponding client registrations.
+- Cache metadata and JWKS per issuer/tenant.
+- Identity keys should use the `issuer + subject` pair; never just `sub` or email.
+- Never accept tenant A's ID token within tenant B's transaction.
+- Verify audience matches the RP's client ID for that tenant.
+- Isolate scopes, role mappings, callbacks, and logout policies per tenant.
+- Have a process to revoke trust and local sessions when a tenant is removed or an issuer changes.
 
-Cùng một giá trị sub có thể xuất hiện ở nhiều issuer mà không đại diện cùng một danh tính. Cũng có thể cùng email xuất hiện ở hai tenant; điều đó không đủ để tự động gộp tài khoản.
+The same `sub` value can appear under multiple issuers without representing the same identity. Similarly, the same email can appear in two tenants; that alone is insufficient to auto-merge accounts.
 
-## 13. Những lỗi bảo mật thường gặp
+## 13. Common Security Mistakes
 
-| Lỗi | Tác động | Biện pháp |
+| Mistake | Impact | Mitigation |
 | --- | --- | --- |
-| Tin issuer do request chưa xác thực cung cấp | Attacker chọn OP giả và phát token giả. | Trust anchor, allowlist và onboarding provider. |
-| Chỉ so sánh hostname của issuer | Tenant/path khác nhau bị coi là cùng issuer. | So khớp issuer chính xác theo OIDC. |
-| Tải JWKS từ URL trong JWT header | SSRF hoặc attacker điều khiển khóa xác minh. | Dùng jwks_uri từ metadata tin cậy; bỏ qua URL tùy ý trong token. |
-| Chấp nhận mọi thuật toán metadata công bố | Thuật toán yếu hoặc không tương thích policy được bật. | Allowlist thuật toán và key type. |
-| Cache JWKS không giới hạn | Khóa cũ hoặc đã bị thu hồi tiếp tục được dùng. | TTL, refresh, stale policy và incident procedure. |
-| Không hỗ trợ key rotation | Token ký bằng khóa mới bị từ chối. | Refresh unknown kid có giới hạn và overlap khóa. |
-| Refresh JWKS cho mọi unknown kid | DoS/traffic amplification tới OP. | Cooldown, request coalescing và rate limit. |
-| Tin endpoint từ metadata bất kỳ | SSRF hoặc gửi request tới host độc hại. | Trust issuer, egress controls, HTTPS và endpoint validation. |
-| Redirect không kiểm tra khi fetch metadata | Request bị chuyển tới địa chỉ nội bộ hoặc host không tin cậy. | Tắt/giới hạn redirect và xác minh lại đích. |
-| Dùng chung cache giữa các issuer | Key/metadata tenant này bị áp sang tenant khác. | Cache namespace theo issuer chính xác. |
-| Coi discovery là xác thực | Client tạo phiên dù chưa xác minh ID token. | Thực hiện đầy đủ OIDC authentication và token validation. |
-| Dùng metadata để tự động đăng ký client | Tạo client không được phê duyệt. | Tách discovery khỏi dynamic client registration. |
+| Trusting an issuer from an unverified request | Attacker chooses a rogue OP and issues forged tokens. | Trust anchor, allowlist, and provider onboarding. |
+| Comparing only issuer hostnames | Distinct tenants/paths get treated as the same issuer. | Exact issuer match per OIDC. |
+| Fetching JWKS from URL in JWT header | SSRF or attacker-controlled verification keys. | Use `jwks_uri` from trusted metadata; ignore arbitrary URLs in tokens. |
+| Accepting any algorithm advertised in metadata | Weak or policy-incompatible algorithms enabled. | Allowlist of algorithms and key types. |
+| Unbounded JWKS caching | Old or revoked keys continue being accepted. | TTL, refresh, stale policy, and incident procedure. |
+| No key rotation support | Tokens signed with new keys are rejected. | Bounded unknown-`kid` refresh and key overlap. |
+| Refreshing JWKS for every unknown `kid` | DoS / traffic amplification against the OP. | Cooldown, request coalescing, and rate limiting. |
+| Trusting endpoints from arbitrary metadata | SSRF or sending requests to malicious hosts. | Trusted issuers, egress controls, HTTPS, and endpoint validation. |
+| Unchecked redirects when fetching metadata | Requests redirected to internal addresses or untrusted hosts. | Disable/limit redirects and re-validate destinations. |
+| Sharing caches across issuers | One tenant's keys/metadata applied to another tenant. | Namespace caches by exact issuer. |
+| Treating discovery as authentication | Client creates sessions without verifying ID tokens. | Perform full OIDC authentication and token validation. |
+| Using metadata to auto-register clients | Unapproved client registrations created. | Separate discovery from dynamic client registration. |
 
-## 14. Ví dụ triển khai cho nền tảng học tập
+## 14. Implementation Example for a Learning Platform
 
-Giả sử Learning Platform cho phép các trường đại học đăng nhập bằng IdP riêng. Mỗi trường có issuer đã được quản trị viên xác minh và gắn với một tenant.
+Suppose Learning Platform allows universities to sign in using their own IdPs. Each university has an administrator-verified issuer bound to a tenant.
 
-### 14.1 Onboard một issuer
+### 14.1 Onboarding an Issuer
 
-1. Quản trị viên tenant cung cấp issuer identifier qua quy trình onboarding.
-2. Hệ thống kiểm tra issuer thuộc danh sách domain/provider được phép và xác minh quyền quản trị.
-3. Backend lấy discovery document qua HTTPS với timeout, response-size limit và egress policy.
-4. Backend kiểm tra issuer trong document khớp chính xác issuer đã yêu cầu.
-5. Backend kiểm tra endpoint, thuật toán, response type và các khả năng tối thiểu mà ứng dụng cần.
-6. Hệ thống lưu metadata đã kiểm chứng cùng thời điểm, version, cache policy và người phê duyệt.
-7. Hệ thống lấy JWKS khi cần, kiểm tra key phù hợp và cache theo issuer.
-8. RP đăng ký client/callback theo quy trình quản trị của OP; discovery không tự tạo client registration.
+1. The tenant administrator supplies an issuer identifier via an onboarding workflow.
+2. The system verifies the issuer belongs to allowed domains/providers and verifies administrative authority.
+3. The backend fetches the discovery document over HTTPS with timeouts, response-size limits, and egress policies.
+4. The backend checks that `issuer` in the document matches the requested issuer exactly.
+5. The backend verifies endpoints, algorithms, response types, and minimum capabilities required by the application.
+6. The system stores the verified metadata with timestamp, version, cache policy, and approver.
+7. The system fetches JWKS as needed, verifies suitable keys, and caches them per issuer.
+8. The RP registers client/callbacks through the OP's administrative workflow; discovery does not automatically create client registrations.
 
-### 14.2 Người học đăng nhập
+### 14.2 Learner Login
 
-1. Người học chọn trường hoặc truy cập tenant đã được xác định.
-2. Ứng dụng lấy issuer từ tenant registry.
-3. RP dùng metadata đã cache hoặc refresh theo policy để tìm authorization endpoint.
-4. RP tạo state, nonce và PKCE verifier, rồi chuyển browser tới OP.
-5. OP xác thực người học và trả authorization code.
-6. RP đổi code tại token endpoint được discovery công bố.
-7. RP lấy kid từ ID token, chọn public key từ JWKS cache; nếu unknown kid, refresh có giới hạn.
-8. RP xác minh chữ ký, issuer, audience, nonce, thời hạn và các claim theo OIDC.
-9. RP ánh xạ danh tính bằng issuer + subject và kiểm tra tài khoản thuộc đúng tenant.
-10. RP xoay session ID và tạo local session với quyền do Learning Platform quyết định.
+1. The learner chooses a university or accesses an identified tenant.
+2. The application retrieves the issuer from the tenant registry.
+3. The RP uses cached metadata or refreshes per policy to find the authorization endpoint.
+4. The RP creates `state`, `nonce`, and a PKCE verifier, then redirects the browser to the OP.
+5. The OP authenticates the learner and returns an authorization code.
+6. The RP exchanges the code at the token endpoint published by discovery.
+7. The RP extracts `kid` from the ID token and selects the public key from the JWKS cache; on unknown `kid`, performs a bounded refresh.
+8. The RP verifies signature, issuer, audience, `nonce`, expiration, and claims per OIDC.
+9. The RP maps the identity via `issuer + subject` and confirms the account belongs to the right tenant.
+10. The RP rotates the session ID and creates a local session with permissions governed by Learning Platform.
 
-### 14.3 Khi OP thay khóa
+### 14.3 When the OP Rotates Keys
 
-Nếu OP công bố khóa mới, RP refresh JWKS theo policy và xác minh token bằng khóa mới sau khi kiểm tra. Nếu OP bị nghi lộ signing key, quản trị viên có thể phải tạm dừng issuer, thu hồi trust, kết thúc local session liên quan và điều tra token đã phát hành. Cache không được giữ khóa bị compromise vô thời hạn chỉ để duy trì đăng nhập.
+If the OP publishes a new key, the RP refreshes the JWKS per policy and verifies tokens with the new key after validation. If a signing key is suspected compromised, administrators may need to suspend the issuer, revoke trust, terminate affected local sessions, and investigate issued tokens. Caching must never preserve a compromised key indefinitely simply to keep logins working.
 
-## 15. Kiểm thử discovery và JWKS
+## 15. Testing Discovery and JWKS
 
-| Kịch bản | Hành vi kiểm tra | Kết quả mong đợi |
+| Scenario | Test Action | Expected Result |
 | --- | --- | --- |
-| Discovery document hợp lệ | Tải metadata từ issuer được cấu hình. | Parse thành công và issuer khớp chính xác. |
-| Metadata có issuer khác | Thay trường issuer trong response. | Client từ chối metadata. |
-| Discovery qua HTTP | Cấu hình issuer production dùng HTTP. | Từ chối theo policy HTTPS. |
-| Thiếu trường cần thiết | Bỏ metadata bắt buộc theo profile đang dùng. | Client từ chối hoặc đánh dấu provider không tương thích. |
-| Endpoint không hợp lệ | Metadata trỏ token/JWKS tới scheme hoặc host bị policy cấm. | Không sử dụng endpoint; ghi lỗi cấu hình. |
-| Redirect tới mạng nội bộ | Metadata URL redirect tới loopback/private address. | Fetcher chặn đích và không truy cập mạng nội bộ. |
-| Response quá lớn hoặc treo | Trả metadata vượt giới hạn hoặc không hoàn tất. | Timeout/size limit; không làm cạn tài nguyên. |
-| JWKS hợp lệ | Cung cấp key tương thích với thuật toán allowlist. | Xác minh token thành công nếu các claim khác hợp lệ. |
-| Unknown kid | Token dùng kid mới chưa có trong cache. | Refresh JWKS có giới hạn; xác minh nếu key mới hợp lệ. |
-| Unknown kid không tồn tại | Refresh xong vẫn không có key. | Từ chối token. |
-| JWKS có key không phù hợp | Key type/use/alg không tương thích. | Không chọn key đó. |
-| Key rotation | OP công bố key mới, ký token mới. | RP cập nhật cache và xác minh theo quy trình. |
-| Cache của hai tenant | Hai issuer có kid giống nhau nhưng public key khác. | Không dùng nhầm key giữa tenant. |
-| DNS rebinding/SSRF | Host đổi sang địa chỉ private sau kiểm tra ban đầu. | Egress control ngăn truy cập đích nội bộ. |
-| OP outage | Discovery/JWKS endpoint tạm thời không khả dụng. | Áp stale policy có giới hạn; không chấp nhận key chưa xác minh. |
-| Token sai issuer | ID token ký đúng bằng key nhưng iss không khớp tenant. | RP từ chối. |
-| Token sai audience | ID token không dành cho client hiện tại. | RP từ chối. |
-| Discovery endpoint bị thay đổi | Metadata mới thay authorization/token/JWKS endpoint. | Áp policy refresh, audit và phê duyệt nếu thay đổi vượt trust policy. |
+| Valid discovery document | Fetch metadata from configured issuer. | Parses successfully and issuer matches exactly. |
+| Metadata with different issuer | Alter `issuer` field in response. | Client rejects metadata. |
+| Discovery over HTTP | Configure production issuer with HTTP. | Rejected under HTTPS policy. |
+| Missing required fields | Omit mandatory metadata per active profile. | Client rejects or marks provider incompatible. |
+| Invalid endpoints | Metadata points token/JWKS to policy-forbidden scheme or host. | Endpoints not used; configuration error logged. |
+| Redirect to internal network | Metadata URL redirects to loopback/private address. | Fetcher blocks destination and never reaches internal network. |
+| Oversized or hanging response | Return oversized metadata or stall connection. | Timeout/size limit triggers; resources not exhausted. |
+| Valid JWKS | Provide key compatible with allowlisted algorithm. | Token verifies if other claims are valid. |
+| Unknown `kid` | Token uses new `kid` absent from cache. | Bounded JWKS refresh; verifies if new key is valid. |
+| Nonexistent unknown `kid` | Still absent after refresh. | Token rejected. |
+| Incompatible key in JWKS | Key type/`use`/`alg` incompatible. | Key not selected. |
+| Key rotation | OP publishes new key and signs new tokens. | RP updates cache and verifies per workflow. |
+| Two-tenant caching | Two issuers share identical `kid` with different public keys. | Never mix keys between tenants. |
+| DNS rebinding/SSRF | Host resolves to private IP after initial check. | Egress control blocks internal destination access. |
+| OP outage | Discovery/JWKS endpoint temporarily unreachable. | Bounded stale policy applied; unverified keys never accepted. |
+| Wrong issuer token | ID token validly signed but `iss` mismatches tenant. | RP rejects. |
+| Wrong audience token | ID token not intended for current client. | RP rejects. |
+| Modified discovery endpoints | New metadata changes authorization/token/JWKS endpoints. | Apply refresh policy, audit, and require approval if change exceeds trust policy. |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Issuer đến từ trust configuration hoặc quy trình onboarding được kiểm soát.
-- [ ] Discovery URI được xây dựng đúng từ issuer identifier theo OIDC Discovery.
-- [ ] Production chỉ dùng HTTPS và xác minh TLS.
-- [ ] Metadata issuer khớp chính xác issuer được yêu cầu.
-- [ ] Các endpoint được kiểm tra theo policy; không tải URL tùy ý từ request hoặc token header.
-- [ ] Metadata và JWKS được cache theo issuer/tenant.
-- [ ] Có TTL, refresh, cooldown, request coalescing và stale-if-error policy.
-- [ ] Unknown kid chỉ kích hoạt refresh có giới hạn; không bỏ qua xác minh chữ ký.
-- [ ] Thuật toán và key type nằm trong allowlist; kiểm tra use/alg/kid phù hợp.
-- [ ] Có quy trình key rollover, key compromise và thu hồi trust.
-- [ ] Có SSRF protection, egress control, redirect policy, timeout và response-size limit.
-- [ ] Multi-tenant dùng issuer + subject, audience và cache riêng.
-- [ ] Discovery được phân biệt với dynamic client registration, UserInfo và OAuth metadata.
-- [ ] Sau discovery vẫn xác minh ID token đầy đủ: chữ ký, iss, aud, exp, nonce và policy.
-- [ ] Có monitoring cho metadata age, JWKS refresh, unknown kid, lỗi TLS và provider outage.
-- [ ] Có test cho metadata sai, endpoint độc hại, key rotation, issuer mismatch và outage.
+- [ ] Issuer originates from trust configuration or a controlled onboarding workflow.
+- [ ] Discovery URI is constructed properly from the issuer identifier per OIDC Discovery.
+- [ ] Production enforces HTTPS and TLS verification.
+- [ ] Metadata `issuer` matches the requested issuer exactly.
+- [ ] Endpoints are validated against policy; arbitrary URLs from requests or token headers are never fetched.
+- [ ] Metadata and JWKS are cached per issuer/tenant.
+- [ ] TTL, refresh, cooldown, request coalescing, and stale-if-error policies are configured.
+- [ ] Unknown `kid` triggers only a bounded refresh; signature verification is never bypassed.
+- [ ] Algorithms and key types are allowlisted; `use`/`alg`/`kid` compatibility is checked.
+- [ ] Key rollover, key compromise, and trust revocation procedures exist.
+- [ ] SSRF protection, egress controls, redirect policies, timeouts, and response-size limits are in place.
+- [ ] Multi-tenancy isolates `issuer + subject`, audiences, and caches.
+- [ ] Discovery is kept distinct from dynamic client registration, UserInfo, and OAuth metadata.
+- [ ] After discovery, full ID token verification is still performed: signature, `iss`, `aud`, `exp`, `nonce`, and policy.
+- [ ] Monitoring tracks metadata age, JWKS refreshes, unknown `kid`, TLS errors, and provider outages.
+- [ ] Tests cover malformed metadata, malicious endpoints, key rotation, issuer mismatch, and outages.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**Câu 1.** OIDC Discovery giải quyết vấn đề gì?
+**Q1.** What problem does OIDC Discovery solve?
 
-**Đáp án:** Nó cho RP biết metadata của OP như issuer, authorization endpoint, token endpoint, JWKS URI và khả năng giao thức để client tích hợp theo cấu hình được công bố.
+**Answer:** It provides an RP with OP metadata—such as issuer, authorization endpoint, token endpoint, JWKS URI, and protocol capabilities—so the client can integrate according to published configuration.
 
-**Câu 2.** Tải được discovery document có nghĩa người dùng đã đăng nhập không?
+**Q2.** Does successfully fetching a discovery document mean the user is logged in?
 
-**Đáp án:** Không. Discovery chỉ là khám phá cấu hình provider. Người dùng vẫn phải đi qua authorization/authentication flow và RP phải xác minh ID token.
+**Answer:** No. Discovery only discovers provider configuration. The user must still go through the authorization/authentication flow and the RP must verify the ID token.
 
-**Câu 3.** Vì sao issuer trong metadata và claim iss cần khớp chính xác?
+**Q3.** Why must `issuer` in metadata and the `iss` claim match exactly?
 
-**Đáp án:** Issuer là định danh nguồn phát hành. So khớp hostname-only hoặc bỏ path có thể làm token từ tenant/provider khác được chấp nhận nhầm.
+**Answer:** The issuer identifies the issuing authority. Hostname-only matching or stripping paths can cause tokens from another tenant/provider to be mistakenly accepted.
 
-**Câu 4.** JWKS được dùng để làm gì?
+**Q4.** What is JWKS used for?
 
-**Đáp án:** JWKS công bố các JSON Web Key, thường là public key, để RP chọn khóa và xác minh chữ ký ID token theo issuer đã tin cậy.
+**Answer:** JWKS publishes JSON Web Keys, typically public keys, so an RP can select keys and verify ID token signatures for a trusted issuer.
 
-**Câu 5.** Nếu JWT header chứa jku trỏ tới URL của attacker, RP có nên tải khóa từ đó không?
+**Q5.** If a JWT header contains `jku` pointing to an attacker's URL, should the RP fetch keys from it?
 
-**Đáp án:** Không. RP phải dùng JWKS URI lấy từ discovery metadata của issuer được cấu hình tin cậy, không lấy nguồn khóa tùy ý từ token chưa xác minh.
+**Answer:** No. The RP must use the JWKS URI obtained from the discovery metadata of a trusted configured issuer, never an arbitrary key source from an unverified token.
 
-**Câu 6.** Vì sao không nên refresh JWKS liên tục mỗi khi gặp kid lạ?
+**Q6.** Why shouldn't JWKS be refreshed continuously on every unknown `kid`?
 
-**Đáp án:** Attacker có thể gửi nhiều token với kid ngẫu nhiên để gây traffic và DoS. Chỉ refresh có giới hạn, coalesce request và từ chối nếu key vẫn không tồn tại.
+**Answer:** An attacker can send many tokens with random `kid` values to cause traffic amplification and DoS. Perform only bounded refreshes, coalesce requests, and reject if the key still does not exist.
 
-**Câu 7.** Discovery và dynamic client registration khác nhau thế nào?
+**Q7.** How do discovery and dynamic client registration differ?
 
-**Đáp án:** Discovery đọc metadata để biết provider hỗ trợ endpoint/tính năng nào. Dynamic client registration tạo hoặc cập nhật client registration và cần authorization riêng.
+**Answer:** Discovery reads metadata to learn which endpoints/features a provider supports. Dynamic client registration creates or updates a client registration and requires separate authorization.
 
-**Câu 8.** Rủi ro SSRF xuất hiện ở đâu trong discovery?
+**Q8.** Where does SSRF risk appear in discovery?
 
-**Đáp án:** Backend có thể fetch issuer URL do người dùng cung cấp. Attacker có thể khiến server truy cập loopback, mạng private hoặc cloud metadata endpoint; cần allowlist, egress controls, DNS/redirect validation và giới hạn request.
+**Answer:** The backend might fetch a user-supplied issuer URL. An attacker could cause the server to access loopback, private networks, or cloud metadata endpoints; allowlists, egress controls, DNS/redirect validation, and request limits are required.
 
-**Câu 9.** Khi OP xoay signing key, RP nên xử lý thế nào?
+**Q9.** When an OP rotates signing keys, how should the RP handle it?
 
-**Đáp án:** OP công bố public key mới và có khoảng overlap phù hợp. RP refresh JWKS có giới hạn khi cần, chọn key theo kid và kiểm tra key/algorithm; không tắt chữ ký khi key chưa được tìm thấy.
+**Answer:** The OP publishes the new public key with an appropriate overlap window. The RP performs a bounded JWKS refresh when needed, selects keys by `kid`, and checks key/algorithm compatibility; never disable signature checks when a key is not found.
 
-**Câu 10.** Trong hệ multi-tenant, có thể cache JWKS chỉ theo kid không?
+**Q10.** In a multi-tenant system, can JWKS be cached by `kid` alone?
 
-**Đáp án:** Không. Kid có thể trùng giữa các issuer. Cache và identity phải gắn với issuer/tenant; account identity thường dựa trên cặp issuer + subject.
+**Answer:** No. `kid` values can collide across issuers. Caches and identities must be scoped to the issuer/tenant; account identity is normally based on the `issuer + subject` pair.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Discovery** giúp OIDC client tìm metadata của OpenID Provider và địa chỉ JWKS để biết cách khởi tạo flow, gọi endpoint và xác minh chữ ký. Nguồn tin cậy bắt đầu từ issuer đã được cấu hình hoặc onboarding; client phải so khớp issuer chính xác, kiểm tra endpoint và chỉ dùng public key lấy từ JWKS URI gắn với issuer đó.
+**Discovery** helps an OIDC client locate an OpenID Provider's metadata and JWKS address so it knows how to initiate flows, call endpoints, and verify signatures. Trust begins with a configured or onboarded issuer; the client must match the issuer exactly, validate endpoints, and use only public keys retrieved from the JWKS URI bound to that issuer.
 
-Metadata/JWKS cần được cache theo issuer, refresh có giới hạn, hỗ trợ key rotation và xử lý outage theo policy. Không tin URL tùy ý từ request hoặc JWT header, không để discovery trở thành SSRF, không dùng chung cache giữa tenant và không nhầm discovery với xác thực hay dynamic registration. **Discovery cung cấp cấu hình để thiết lập trust; RP vẫn phải xác minh đầy đủ từng ID token và quyết định quyền truy cập theo chính sách của ứng dụng.**
+Metadata/JWKS must be cached per issuer, refreshed in a bounded way, support key rotation, and handle outages per policy. Never trust arbitrary URLs from requests or JWT headers, never let discovery become an SSRF vector, never share caches across tenants, and never confuse discovery with authentication or dynamic registration. **Discovery supplies configuration to establish trust; the RP must still verify every ID token completely and enforce access decisions according to application policy.**

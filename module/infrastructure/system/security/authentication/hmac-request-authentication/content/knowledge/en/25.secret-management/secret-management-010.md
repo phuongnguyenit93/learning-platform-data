@@ -1,85 +1,85 @@
-# Audit secret access trong hệ thống xác thực HTTP request bằng HMAC
+# Auditing Secret Access in HMAC HTTP Request Authentication Systems
 
-> **Chương:** Secret management  
-> **Đề bài:** Audit secret access  
-> **Phạm vi module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — Thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request bảo vệ phương thức, URI, header hoặc body; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+> **Chapter:** Secret management  
+> **Topic:** Audit secret access  
+> **Module scope:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — Designing HTTP request authentication using HMAC with a shared secret and a canonical request protecting method, URI, headers, or body; signature verification, replay protection via timestamp/nonce, key rotation management, proxy/gateway testing, and distinguishing authentication from authorization.
 
-## 1. Audit secret access là gì và vì sao cần thiết?
+## 1. What Is Auditing Secret Access and Why Is It Needed?
 
-Trong HMAC request authentication, **shared secret** là giá trị bí mật mà client gửi request và server xác minh đều có thể sử dụng để tạo tag HMAC. Nếu một kẻ tấn công lấy được secret, họ có thể **tạo request mới** với timestamp và nonce mới, tính HMAC đúng rồi gửi như một client có credential hợp lệ. Vì thế hệ thống cần biết **ai có thể lấy secret, ai đã lấy, từ phiên bản nào, qua đường nào, vào lúc nào và kết quả ra sao**.
+In HMAC request authentication, the **shared secret** is the confidential value that both the requesting client and verifying server can use to compute HMAC tags. If an attacker obtains the secret, they can **craft new requests** with fresh timestamps and nonces, compute valid HMACs, and submit requests as a legitimate credential holder. Therefore, the system must know **who can retrieve secrets, who retrieved them, which version, via which path, when, and with what outcome**.
 
-**Audit secret access** là việc ghi dấu vết bảo mật về những hành động truy cập, quản lý hoặc sử dụng secret, chẳng hạn:
+**Auditing secret access** means recording a security trail of actions that access, manage, or use secrets, such as:
 
-- Workload gọi Secret Manager để lấy **plaintext shared secret**.
-- Workload gọi KMS `Decrypt`/`Unwrap` để lấy bí mật từ encrypted blob.
-- Ứng dụng đọc **key metadata** (owner/state/secret version) nhưng chưa đọc plaintext.
-- Verifier dùng secret **đã cache** trong RAM để tính HMAC.
-- IAM/KMS từ chối một lệnh đọc secret do thiếu quyền.
-- Operator chạy break-glass, automation rotate hoặc revoke key.
-- Credential material bị export/backup/restore hoặc secret version bị destroy.
-- Audit sink gặp lỗi, queue bị chậm hoặc log được chuyển tới kho forensic lâu dài.
+- A workload calling Secret Manager to read a **plaintext shared secret**.
+- A workload calling KMS `Decrypt`/`Unwrap` to extract key material from an encrypted blob.
+- An application reading **key metadata** (owner/state/secret version) without reading plaintext.
+- A verifier using a secret **already cached** in RAM to compute an HMAC.
+- IAM/KMS denying a secret read due to missing permissions.
+- Operators executing break-glass access, or automation rotating/revoking keys.
+- Credential material being exported/backed up/restored, or a secret version being destroyed.
+- Audit sinks failing, queues lagging, or logs shipping to long-term forensic storage.
 
-Audit cần trả lời: **ai là actor**, **target/version nào**, **operation và purpose gì**, **decision/outcome**, **server time và correlation**, **sự kiện xuất phát từ platform hay application** và **dữ liệu có được lưu bền vững/tamper-evident không**.
+Audits must answer: **who is the actor**, **which target/version**, **what operation and purpose**, **what decision/outcome**, **server time and correlation**, **whether the event originated from platform or application**, and **whether records are stored durably and tamper-evidently**.
 
-**Audit không thay thế IAM hoặc kiểm tra HMAC.** Một log `SECRET_READ_ALLOWED` chỉ mô tả một thao tác đã được cho phép; nó không chứng minh request HTTP cụ thể đã MAC match. Một request HMAC đúng không chứng minh ai là người trực tiếp gọi Secret Manager.
+**Auditing does not replace IAM or HMAC checks.** A `SECRET_READ_ALLOWED` log only states an operation was permitted; it does not prove a specific HTTP request matched its MAC. Conversely, a valid HMAC request does not prove who directly called Secret Manager.
 
-### 1.1. Ví dụ hai identity rất khác nhau
+### 1.1. Example of Two Very Different Identities
 
 ~~~text
 Client merchant-17
-  -> gửi signed POST /v1/orders?mode=commit
+  -> sends signed POST /v1/orders?mode=commit
      Authorization: HMAC-SHA256 client_id="merchant-17",
                     key_id="k-2026-11", signature="..."
      X-Timestamp: 1795824000
      X-Nonce: b75sZVQmhTBcfnX-bNbGqw
   -> API Gateway
-  -> HMAC Verifier chạy với identity svc-hmac-verifier-prod
+  -> HMAC Verifier running with identity svc-hmac-verifier-prod
         |
-        +-- Lookup key record theo audience/client/key ID
+        +-- Lookup key record by audience/client/key ID
         +-- Secret Manager GetSecretValue (cache miss)
         |     actorPrincipal=svc-hmac-verifier-prod
         |     targetSecretVersion=secret-record-17/v7
         +-- Compute HMAC-SHA256
         +-- Check signed timestamp, atomic nonce reserve
         +-- Authenticated principal=merchant-17
-  -> Authorization: merchant-17 được phép action/resource?
+  -> Authorization: is merchant-17 permitted action/resource?
 ~~~
 
-Sự kiện **Secret Manager access** có actor là **workload `svc-hmac-verifier-prod`**, không phải tự động là `merchant-17`. Merchant chỉ là **HMAC client** được khai báo trong request trước khi MAC khớp, còn `verifiedClientId=merchant-17` chỉ được thiết lập sau xác thực. Một request sai MAC vẫn có thể khiến verifier **đọc candidate secret để thử MAC**; Secret Manager access event lúc đó vẫn là sự kiện thật của workload.
+The **Secret Manager access** event has actor **workload `svc-hmac-verifier-prod`**, never automatically `merchant-17`. The merchant is only an **HMAC client** claimed in the request prior to MAC matching, while `verifiedClientId=merchant-17` is established only after authentication. Even a request with a bad MAC can cause the verifier to **read the candidate secret to test the MAC**; the Secret Manager access event is still a genuine workload event.
 
-Ngược lại, nhiều request HMAC có thể sử dụng cùng secret **đã cache** mà không có API call Secret Manager mới; log platform không đếm mọi lần secret được dùng trong process.
+Conversely, many HMAC requests can reuse the same **cached** secret without triggering new Secret Manager API calls; platform logs do not count every in-process secret usage.
 
-### 1.2. Các lớp dấu vết khác nhau
+### 1.2. Distinct Audit Layers
 
-| Lớp | Câu hỏi | Điều không thể kết luận chỉ từ lớp đó |
+| Layer | Question | What cannot be concluded from this layer alone |
 |---|---|---|
-| **Secret access audit** | Workload/human nào đọc, unwrap, quản lý secret? | Bao nhiêu signed HTTP requests hợp lệ |
-| **HMAC authentication audit** | Message nào có MAC/freshness/nonce pass? | Ai đã gọi Secret Manager hay được quyền business |
-| **Authorization audit** | Principal nào được phép action/resource/tenant nào? | Giao dịch thực sự commit chưa |
-| **Business ledger** | Side effect nào được ghi bền vững? | Có ai đọc secret ở background hay không |
-| **Metrics/telemetry** | Latency, cache hit, lỗi/rate của Secret Manager? | Toàn bộ chứng cứ audit chống chỉnh sửa |
-| **Key lifecycle audit** | Ai rotate/revoke/grant secret access? | Mọi bản secret trong RAM đã bị xóa chưa |
+| **Secret access audit** | Which workload/human read, unwrapped, or managed secrets? | How many valid signed HTTP requests succeeded |
+| **HMAC authentication audit** | Which messages passed MAC/freshness/nonce? | Who called Secret Manager or holds business permissions |
+| **Authorization audit** | Which principal was permitted which action/resource/tenant? | Whether the business transaction actually committed |
+| **Business ledger** | Which side effects were durably recorded? | Whether anyone read secrets in the background |
+| **Metrics/telemetry** | Latency, cache hits, Secret Manager error/rate counts? | Complete tamper-evident audit evidence |
+| **Key lifecycle audit** | Who rotated/revoked/granted secret access? | Whether all secret copies in RAM were erased |
 
-HMAC là cơ chế MAC dùng **shared secret**: cả sender và verifier/key custodian đều có khả năng tính tag. **Không gọi audit HMAC là non-repudiation tuyệt đối** như chữ ký số bất đối xứng.
+HMAC is a MAC mechanism using a **shared secret**: both sender and verifier/key custodian can compute tags. **Never describe HMAC audits as absolute non-repudiation** like asymmetric digital signatures.
 
-### 1.3. Mục tiêu học tập
+### 1.3. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại **plaintext read**, metadata lookup, KMS decrypt, cache hit và key management.
-2. Phân biệt **secret-access actor** (workload/human) với **HMAC client principal**.
-3. Thiết kế schema audit có provenance, actor, secret record/version, purpose, stage, outcome và trusted correlation.
-4. Áp IAM least privilege, audience/tenant isolation, separation of duties và break-glass controls.
-5. Ghi nhận cache use/secret lease mà không nhầm với Secret Manager API calls.
-6. Theo dõi rotation/revocation và xử lý stale cache, policy version, KMS failures.
-7. Tránh log plaintext, raw Authorization, full HMAC tags, secret-derived material và PII.
-8. Triển khai Java 17 HMAC demo với secret access audit, cache, key policy, timestamp/nonce và tests.
-9. Test audit sink outage, multi-node, gateway rewrite, key compromise, revoked-key traffic.
-10. Nêu được giới hạn của log integrity, attribution và các trường hợp cần reconciliation.
+1. Classify **plaintext reads**, metadata lookups, KMS decrypts, cache hits, and key management operations.
+2. Distinguish the **secret-access actor** (workload/human) from the **HMAC client principal**.
+3. Design audit schemas with provenance, actor, secret record/version, purpose, stage, outcome, and trusted correlation.
+4. Enforce IAM least privilege, audience/tenant isolation, separation of duties, and break-glass controls.
+5. Record cache usage / secret leases without misrepresenting them as Secret Manager API calls.
+6. Track rotation/revocation and handle stale caches, policy versions, and KMS failures.
+7. Avoid logging plaintext, raw `Authorization`, full HMAC tags, secret-derived material, and PII.
+8. Implement a Java 17 HMAC demo featuring secret access audits, caching, key policies, timestamps/nonces, and tests.
+9. Test audit sink outages, multi-node setups, gateway rewrites, key compromise, and revoked-key traffic.
+10. Articulate log-integrity limits, attribution boundaries, and when reconciliation is required.
 
-## 2. Secret inventory: phân biệt metadata, material và phiên bản
+## 2. Secret Inventory: Distinguishing Metadata, Material, and Versions
 
-### 2.1. Key record minh họa
+### 2.1. Illustrative Key Record
 
 ~~~text
 Trusted HMAC key metadata:
@@ -89,37 +89,37 @@ Trusted HMAC key metadata:
   immutableRecordId    = key-record-017
   secretVersionId      = v7
   keyState             = ACTIVE
-  verifyUntilEpochSec  = server-managed deadline (nếu cần)
+  verifyUntilEpochSec  = server-managed deadline (if needed)
   allowedPurpose       = HMAC_VERIFY
   secretLocator        = opaque provider reference
 
 Sensitive material:
-  hmacSharedSecret     = 32 random bytes (KHÔNG ghi audit)
+  hmacSharedSecret     = 32 random bytes (NEVER put in audit)
 ~~~
 
-`publicKeyId` ở đây chỉ là **key identifier trong giao thức HMAC**, không phải khóa công khai theo mật mã bất đối xứng. Secret material là bytes làm key cho `javax.crypto.Mac`.
+`publicKeyId` here is merely the **key identifier in the HMAC protocol**, not an asymmetric public key. Secret material is the bytes passed as the key to `javax.crypto.Mac`.
 
-**KMS wrapping key** có thể là key dùng encrypt/decrypt một encrypted HMAC-secret blob; nó **khác với HMAC shared secret**. Audit phải tách `kmsWrappingKeyId`, `hmacCredentialKeyId` và `secretVersionId`. Dồn cả ba vào một field `keyId` sẽ làm sai điều tra khi các loại khóa được rotate độc lập.
+A **KMS wrapping key** may encrypt/decrypt an encrypted HMAC-secret blob; it is **distinct from the HMAC shared secret**. Audits must separate `kmsWrappingKeyId`, `hmacCredentialKeyId`, and `secretVersionId`. Collapsing all three into a single `keyId` field corrupts investigations when keys rotate independently.
 
-### 2.2. Từng loại access có nghĩa khác nhau
+### 2.2. Each Access Type Carries Distinct Meaning
 
-| Operation | Có plaintext trả về không? | Dấu vết nên có |
+| Operation | Is plaintext returned? | Expected audit trail |
 |---|---|---|
-| Lookup key metadata | Không nhất thiết | Lookup outcome, audience, key state |
-| Read key version/state | Không | Metadata-access event nếu cần |
-| `GetSecretValue` | **Có** | Material read + actor, resource version, outcome |
-| KMS `Decrypt` / `Unwrap` | **Có thể** | KMS operation, wrapping key, context, actor |
-| Cache hit trong process | Trả secret đã giữ trong RAM | **Application CACHE_USE**; không giả đó là platform read |
-| HMAC `Mac.init`/`doFinal` | Sử dụng key trong process | Request authentication outcome; không log key |
-| Rotate/revoke/version change | Thay chính sách hoặc material | Management actor, target, prior/new state |
-| Secret access denied | Không | Actor, target, policy decision, reason category |
-| Break-glass access | Có thể | MFA/approval/ticket, alert, emergency scope |
-| Export/backup/restore | Có thể | High-risk operation, protected backup, actor |
-| Delete/destroy version | Không trả plaintext nhưng có hậu quả lớn | Destructive control-plane event |
+| Lookup key metadata | Not necessarily | Lookup outcome, audience, key state |
+| Read key version/state | No | Metadata-access event if required |
+| `GetSecretValue` | **Yes** | Material read + actor, resource version, outcome |
+| KMS `Decrypt` / `Unwrap` | **Possibly** | KMS operation, wrapping key, context, actor |
+| In-process cache hit | Returns secret already in RAM | **Application `CACHE_USE`**; never pretend it's a new platform read |
+| HMAC `Mac.init`/`doFinal` | Uses key in-process | Request authentication outcome; never log key |
+| Rotate/revoke/version change | Alters policy or material | Management actor, target, prior/new state |
+| Secret access denied | No | Actor, target, policy decision, reason category |
+| Break-glass access | Possibly | MFA/approval/ticket, alert, emergency scope |
+| Export/backup/restore | Possibly | High-risk operation, protected backup, actor |
+| Delete/destroy version | Returns no plaintext yet high impact | Destructive control-plane event |
 
-**Không dùng số lượng Secret Manager reads như số request xác thực.** Một process có thể dùng cache cho hàng nghìn MAC computations; một warm-up fetch có thể diễn ra khi chưa có request nào.
+**Never equate Secret Manager read counts with authenticated request counts.** One process can use a cache for thousands of MAC computations; a warm-up fetch may happen with zero incoming requests.
 
-### 2.3. Các đường có thể chạm plaintext
+### 2.3. Paths That Can Touch Plaintext
 
 ~~~text
 Production verifier -> Secret Manager / KMS
@@ -132,34 +132,34 @@ Debug tooling -> SHOULD NOT dump bytes
 Logs and crash dumps -> SHOULD NOT expose process memory secrets
 ~~~
 
-Phải inventory cả **đường trực tiếp** và **đường phụ**: environment variables, mounted files, container secrets, JVM heap dumps, debugging, APM/exception capture, build/CI logs và backups. Bật provider audit không ngăn plaintext đã bị sao chép ra khỏi provider.
+Inventory both **direct paths** and **side paths**: environment variables, mounted files, container secrets, JVM heap dumps, debuggers, APM/exception capture, build/CI logs, and backups. Enabling provider audits does not prevent plaintext already copied out of the provider from leaking.
 
-### 2.4. Namespace và ownership
+### 2.4. Namespace and Ownership
 
-| Metadata | Quy tắc |
+| Metadata | Rule |
 |---|---|
-| `audience` | Giá trị service-controlled, không lấy từ HTTP `Host` tự khai |
-| `clientId` | Key owner trong trusted store |
-| `keyId` | Selector từ signed request; lookup phải xác nhận owner |
-| `immutableRecordId` | Opaque ID, không reuse khi đổi secret |
-| `versionId` | Bắt buộc nhận biết key material version trong audit |
-| `environment` / `region` | Prod/staging không cùng quyền đọc |
-| `accessPolicyVersion` | Có thể giải thích vì sao access allowed/denied |
-| `allowedPurpose` | `HMAC_VERIFY`/`ROTATE`/`PROVISION` có quyền riêng |
-| `verifyUntil` / `revokedAt` | Server-owned time, không lấy từ timestamp client |
-| `retentionPolicyId` | Phục vụ forensic/tuân thủ, độc lập với nonce TTL |
+| `audience` | Service-controlled value, never taken from self-asserted HTTP `Host` |
+| `clientId` | Key owner in trusted store |
+| `keyId` | Selector from signed request; lookup must verify owner |
+| `immutableRecordId` | Opaque ID, never reused when changing secrets |
+| `versionId` | Mandatory to identify exact key material version in audits |
+| `environment` / `region` | Prod/staging never share read permissions |
+| `accessPolicyVersion` | Explains why access was allowed or denied |
+| `allowedPurpose` | `HMAC_VERIFY`/`ROTATE`/`PROVISION` have distinct permissions |
+| `verifyUntil` / `revokedAt` | Server-owned time, never taken from client timestamps |
+| `retentionPolicyId` | Serves forensics/compliance, independent of nonce TTL |
 
-## 3. Ai có quyền đọc secret?
+## 3. Who Has Permission to Read Secrets?
 
-### 3.1. Workload IAM principal khác HTTP client ID
+### 3.1. Workload IAM Principal Differs from HTTP Client ID
 
-Request bên ngoài có thể khai:
+An external request may declare:
 
 ~~~http
 Authorization: HMAC-SHA256 client_id="merchant-17", key_id="k-2026-11", signature="..."
 ~~~
 
-Secret Manager API call lại có:
+Meanwhile the Secret Manager API call records:
 
 ~~~text
 actorId=svc-hmac-verifier-prod
@@ -168,21 +168,21 @@ target=secret-record-017/v7
 iamDecision=ALLOW
 ~~~
 
-Nếu audit ghi `merchant-17 accessed secret-record-017` từ event provider thì có thể **sai actor**. Merchant thường không có quyền gọi Secret Manager của server. Có thể ghi `associatedRequestClientClaim=merchant-17` nếu cần điều tra nhưng đánh dấu **UNVERIFIED** trước MAC và tuyệt đối không đổi actor ở provider event.
+If an audit says `merchant-17 accessed secret-record-017` from the provider event, that identifies **the wrong actor**. Merchants normally lack permission to call the server's Secret Manager. You may record `associatedRequestClientClaim=merchant-17` for correlation, marked **UNVERIFIED** before MAC matching, and never alter the actor of the provider event.
 
-Các actor thường gặp:
+Typical actors:
 
-- `WORKLOAD`: verifier đang chạy với workload identity cụ thể.
+- `WORKLOAD`: verifier running under a specific workload identity.
 - `AUTOMATION`: rotation controller, provisioning service.
-- `HUMAN`: operator có SSO/MFA, truy cập qua path đã phê duyệt.
-- `BREAK_GLASS`: human/service dùng quyền khẩn cấp trong thời hạn giới hạn.
-- `DELEGATED`: actor on-behalf-of chỉ khi delegation/trust chain được chứng minh.
+- `HUMAN`: operator with SSO/MFA accessing via approved paths.
+- `BREAK_GLASS`: human/service using time-limited emergency privileges.
+- `DELEGATED`: on-behalf-of actor only when the delegation/trust chain is verified.
 
-Không tin `X-Forwarded-For`, `User-Agent` hoặc `X-Verified-Client` do Internet client gửi để xác định người gọi Secret Manager.
+Never trust `X-Forwarded-For`, `User-Agent`, or `X-Verified-Client` sent by Internet clients to determine who called Secret Manager.
 
-### 3.2. Least privilege và separation of duties
+### 3.2. Least Privilege and Separation of Duties
 
-Một chính sách hợp lý cho verifier production:
+A reasonable policy for a production verifier:
 
 ~~~text
 Actor: svc-hmac-verifier-prod
@@ -201,44 +201,44 @@ Deny:
   read staging secrets without authorized role
 ~~~
 
-Chính sách thật có thể dùng IAM resource conditions, workload identity, KMS encryption context, mTLS/service identity và policy engine. **Không chỉ tin một header `purpose=HMAC_VERIFY` do client gửi**: purpose phải đến từ server-controlled code path và quyền của workload.
+Real policies use IAM resource conditions, workload identity, KMS encryption context, mTLS/service identity, and policy engines. **Never trust a client-sent `purpose=HMAC_VERIFY` header**: purpose must originate from server-controlled code paths and workload permissions.
 
-Tách trách nhiệm: verifier được fetch secret để verify, rotation service quản lý version, audit viewer chỉ đọc event, audit writer không tự sửa lịch sử, người phê duyệt break-glass có thể khác người thực hiện.
+Separate duties: the verifier fetches secrets only to verify, the rotation service manages versions, audit viewers only read events, audit writers cannot alter history, and break-glass approvers are distinct from executors.
 
-### 3.3. Ba threat scenarios
+### 3.3. Three Threat Scenarios
 
-**Attacker khai key ID của victim.** Kẻ tấn công gửi `client_id=victim` và MAC giả. Verifier có thể thật sự gọi Secret Manager lấy candidate secret để tính MAC; event **material read actor=verifier workload** là đúng, còn `claimedClientId=victim` ở request audit vẫn unverified. Không gán read cho victim.
+**Attacker claims victim's key ID.** An attacker sends `client_id=victim` with a forged MAC. The verifier may actually call Secret Manager to fetch the candidate secret to compute the MAC; the **material read event with actor=verifier workload** is accurate, while `claimedClientId=victim` in request audit remains unverified. Never attribute the read to the victim.
 
-**Compromised workload identity.** Một token service bị lộ được dùng để đọc secret từ pod/host/region bất thường. Platform audit cần actor, source, operation, version, status, policy; kết hợp workload attestation, rate limiting và alert. Không có request correlation không tự chứng minh bị tấn công: background warm-up, key rotation hoặc maintenance có thể hợp lệ.
+**Compromised workload identity.** A stolen service token reads secrets from an unusual pod/host/region. Platform audits need actor, source, operation, version, status, and policy; pair with workload attestation, rate limiting, and alerts. Missing request correlation does not by itself prove an attack: background warm-ups, key rotations, or maintenance may be legitimate.
 
-**Debug hoặc log leak.** App serialize `byte[]`/`SecretKeySpec` hoặc header `Authorization` vào traces/logs. Access ban đầu có thể hợp IAM nhưng secret vẫn rò rỉ. Cần redaction, lint/review, secrets scanner và phản ứng sự cố; không chỉ dựa vào audit của Secret Manager.
+**Debug or log leak.** The app serializes `byte[]`/`SecretKeySpec` or `Authorization` headers into traces/logs. Initial Secret Manager access obeyed IAM, yet the secret leaked anyway. Require redaction, linting/reviews, secret scanning, and incident response; never rely solely on Secret Manager audits.
 
-## 4. Event taxonomy và thiết kế schema audit
+## 4. Event Taxonomy and Audit Schema Design
 
-### 4.1. Phân biệt events theo operation và provenance
+### 4.1. Distinguishing Events by Operation and Provenance
 
-| Event type | Nguồn phát | Ý nghĩa |
+| Event type | Emitter | Meaning |
 |---|---|---|
-| `SECRET_MATERIAL_READ_ALLOWED` | Provider/adapter | Plaintext được trả theo policy |
-| `SECRET_MATERIAL_READ_DENIED` | Provider/adapter | Request đọc bị từ chối |
-| `SECRET_MATERIAL_READ_ERROR` | Provider/adapter | Provider lỗi/timeout |
-| `SECRET_UNWRAP_ALLOWED` | KMS/adapter | Key unwrap/decrypt thành công |
-| `SECRET_CACHE_HIT` | Ứng dụng | Material dùng từ cache, **không phải provider read mới** |
-| `SECRET_CACHE_MISS` | Ứng dụng | Cache chưa có; chưa chắc fetch success |
-| `SECRET_CACHE_EVICTED` | Ứng dụng | Entry bị loại do TTL/rotation |
-| `SECRET_VERSION_REFRESHED` | Ứng dụng | Cache nạp đúng version mới |
-| `SECRET_ACCESS_POLICY_DENIED` | IAM/policy | Actor/resource/action không được phép |
-| `SECRET_ACCESS_GRANT_CHANGED` | Management | Quyền đọc bị cấp/thu hồi |
-| `KEY_ROTATION_STARTED/COMPLETED` | Management | Thay material/version và rollout |
-| `KEY_REVOKED` | Management | Không còn cho verify credential |
-| `BREAK_GLASS_SECRET_ACCESS` | Guarded control plane | Truy cập khẩn cấp với ticket/MFA |
-| `HMAC_MAC_VERIFIED` | Verifier | MAC đúng, chưa chắc freshness/nonce |
-| `HMAC_AUTHENTICATED` | Verifier | MAC, timestamp và nonce đều pass |
-| `HMAC_AUTHZ_DENIED` | Authorization | Authenticated nhưng không có quyền resource |
+| `SECRET_MATERIAL_READ_ALLOWED` | Provider/adapter | Plaintext returned per policy |
+| `SECRET_MATERIAL_READ_DENIED` | Provider/adapter | Read request denied |
+| `SECRET_MATERIAL_READ_ERROR` | Provider/adapter | Provider error/timeout |
+| `SECRET_UNWRAP_ALLOWED` | KMS/adapter | Key unwrap/decrypt succeeded |
+| `SECRET_CACHE_HIT` | Application | Material served from cache, **not a new provider read** |
+| `SECRET_CACHE_MISS` | Application | Not in cache; fetch not yet guaranteed to succeed |
+| `SECRET_CACHE_EVICTED` | Application | Entry evicted due to TTL/rotation |
+| `SECRET_VERSION_REFRESHED` | Application | Cache loaded exact new version |
+| `SECRET_ACCESS_POLICY_DENIED` | IAM/policy | Actor/resource/action disallowed |
+| `SECRET_ACCESS_GRANT_CHANGED` | Management | Read access granted/revoked |
+| `KEY_ROTATION_STARTED/COMPLETED` | Management | Material/version replacement and rollout |
+| `KEY_REVOKED` | Management | Credential no longer accepted for verification |
+| `BREAK_GLASS_SECRET_ACCESS` | Guarded control plane | Emergency access with ticket/MFA |
+| `HMAC_MAC_VERIFIED` | Verifier | MAC valid; freshness/nonce not yet implied |
+| `HMAC_AUTHENTICATED` | Verifier | MAC, timestamp, and nonce all passed |
+| `HMAC_AUTHZ_DENIED` | Authorization | Authenticated, yet lacks resource permission |
 
-**Không sử dụng chung một nhãn `SECRET_ACCESSED`** cho read, cache hit, metadata lookup và HMAC verification: những thứ đó phục vụ điều tra khác nhau.
+**Never lump everything under one label `SECRET_ACCESSED`** for reads, cache hits, metadata lookups, and HMAC verification: each serves different investigative questions.
 
-### 4.2. Hai ví dụ JSON với provenance khác nhau
+### 4.2. Two JSON Examples with Different Provenance
 
 Platform-origin secret read:
 
@@ -282,31 +282,31 @@ Application-origin cache event:
 }
 ~~~
 
-Các giá trị này là **minh họa**, không tự nhận tương thích một API provider nào. `provenance=APPLICATION` không được đặt thành `SECRET_MANAGER_PLATFORM` chỉ để làm event “đáng tin hơn”. Event phải có nguồn xuất xứ chính xác và chính sách integrity tương ứng.
+These values are **illustrative**, making no claim of compatibility with a specific provider API. `provenance=APPLICATION` must never be set to `SECRET_MANAGER_PLATFORM` to make events appear “more trustworthy.” Events must carry accurate provenance and matching integrity controls.
 
-### 4.3. Từng field lấy từ nguồn nào?
+### 4.3. Where Each Field Originates
 
-| Field | Nguồn | Giới hạn tin cậy |
+| Field | Source | Trust boundary |
 |---|---|---|
-| `eventId` | Provider hoặc server sinh | Dedup exporter retries |
-| `occurredAt` | UTC wall-clock tại emitter | Không dùng client signed timestamp làm event time |
-| `ingestedAt` | Audit sink | Đo lag, không thay occurredAt |
-| `provenance` | Source connector/config đáng tin | `PLATFORM` khác `APPLICATION` |
-| `actorId` / `actorType` | IAM identity của caller | Không lấy HMAC client ID làm Secret Manager actor |
-| `operation` / `outcome` | Provider response hoặc code path | Phân biệt read/cache/verify/denied/error |
-| `targetSecretRecordId` / `versionId` | Trusted secret inventory | Không chứa plaintext secret |
-| `targetAudience` | Server config/key metadata | Không tin raw `Host`/`X-Audience` |
-| `claimedClientId` / `claimedKeyId` | HTTP request, nếu cần | **UNVERIFIED** trước HMAC |
-| `verifiedClientId` | Verifier sau full authn | Không thay actor của provider read |
-| `requestCorrelationId` | Trusted gateway/edge | Có thể null khi background read |
-| `policyDecisionId` | IAM/access policy | Cho biết rule/version |
-| `cacheOutcome` | Application cache | Không mặc định provider có event |
-| `errorCategory` | Sanitized code | Không serialize exception chứa secret |
-| `durationNanos` | Monotonic timer | Không phải epoch timestamp |
+| `eventId` | Generated by provider or server | Deduplicate exporter retries |
+| `occurredAt` | UTC wall-clock at emitter | Never use client-signed timestamp as event time |
+| `ingestedAt` | Audit sink | Measures lag, never replaces `occurredAt` |
+| `provenance` | Trusted source connector/config | `PLATFORM` differs from `APPLICATION` |
+| `actorId` / `actorType` | Caller's IAM identity | Never take HMAC client ID as Secret Manager actor |
+| `operation` / `outcome` | Provider response or code path | Separates read/cache/verify/denied/error |
+| `targetSecretRecordId` / `versionId` | Trusted secret inventory | Contains no plaintext secret |
+| `targetAudience` | Server config/key metadata | Never trust raw `Host`/`X-Audience` |
+| `claimedClientId` / `claimedKeyId` | HTTP request, if needed | **UNVERIFIED** prior to HMAC |
+| `verifiedClientId` | Verifier post full authn | Never replaces actor of provider read |
+| `requestCorrelationId` | Trusted gateway/edge | May be null on background reads |
+| `policyDecisionId` | IAM/access policy | Identifies rule/version |
+| `cacheOutcome` | Application cache | Never assume provider emits an event |
+| `errorCategory` | Sanitized code | Never serialize exceptions containing secrets |
+| `durationNanos` | Monotonic timer | Not an epoch timestamp |
 
-Giới hạn event fields theo **mục tiêu điều tra**, không dump toàn bộ request. Raw body hash có thể tiết lộ thông tin từ domain nhỏ dù không chứa plaintext; không tự coi SHA-256 của PII là ẩn danh.
+Constrain event fields to **investigative needs**, never dumping full requests. Even raw body hashes can leak information over small domains despite containing no plaintext; never assume SHA-256 of PII is anonymous.
 
-### 4.4. Một request có thể có ba actor/outcomes
+### 4.4. One Request Can Produce Three Actors/Outcomes
 
 ~~~text
 Event 1: SECRET_MATERIAL_READ_ALLOWED
@@ -322,14 +322,14 @@ Event 2: HMAC_AUTHENTICATED
   requestCorrelation=edge-req-123
 
 Event 3: AUTHORIZATION_DENIED
-  principal        = merchant-17 (đã xác thực)
-  resourceOwner    = merchant-42 (đọc từ trusted DB)
+  principal        = merchant-17 (authenticated)
+  resourceOwner    = merchant-42 (read from trusted DB)
   requestCorrelation=edge-req-123
 ~~~
 
-`SECRET_MATERIAL_READ_ALLOWED` không chứng minh event 2 sẽ pass; `HMAC_AUTHENTICATED` không tự cấp quyền ở event 3.
+`SECRET_MATERIAL_READ_ALLOWED` does not guarantee Event 2 passes; `HMAC_AUTHENTICATED` does not grant permission in Event 3.
 
-## 5. Pipeline truy cập secret, HMAC và nonce
+## 5. Secret Access, HMAC, and Nonce Pipeline
 
 ~~~mermaid
 sequenceDiagram
@@ -343,12 +343,12 @@ sequenceDiagram
     participant B as Authorization
     C->>G: Method/target/headers/body + HMAC
     G->>G: Reject malformed/duplicate fields, edgeRequestId
-    G->>V: Signed fields và trusted correlation
+    G->>V: Signed fields and trusted correlation
     V->>M: Lookup audience/client/keyId
     M-->>V: Key record/state/version
     V->>S: Authorized material read or cache lookup
     S-->>V: Secret material when allowed
-    S->>L: Platform material-read event (nếu fetch)
+    S->>L: Platform material-read event (if fetched)
     V->>L: App secret-use/cache event
     V->>V: Compute HMAC-SHA256, verify tag
     V->>V: Timestamp freshness
@@ -359,24 +359,24 @@ sequenceDiagram
     B->>L: Resource authorization event
 ~~~
 
-### 5.1. Canonical signing contract tham khảo
+### 5.1. Reference Canonical Signing Contract
 
-Trong bài, một hợp đồng minh họa `hmac-secret-audit-v1` có **10 dòng**:
+In this lesson, an illustrative contract `hmac-secret-audit-v1` has **10 lines**:
 
-| Dòng | Thành phần ký | Quy tắc |
+| Line | Signed component | Rule |
 |---|---|---|
 | 1 | Version | `hmac-secret-audit-v1` |
 | 2 | Audience | `orders-api-production` |
 | 3 | Method | `POST` |
 | 4 | Raw target | `/v1/orders?mode=commit` |
-| 5 | Content-Type | `application/json` canonical |
-| 6 | Client ID | Claimed selector, được bind với key record |
-| 7 | Key ID | Chọn trusted secret record |
-| 8 | Timestamp | Unix epoch **seconds** ASCII canonical |
-| 9 | Nonce | 16-byte CSPRNG/Base64URL no-pad |
-| 10 | Body digest | SHA-256 raw body bytes, lowercase hex |
+| 5 | Content-Type | Canonical `application/json` |
+| 6 | Client ID | Claimed selector, bound to key record |
+| 7 | Key ID | Selects trusted secret record |
+| 8 | Timestamp | Canonical ASCII Unix epoch **seconds** |
+| 9 | Nonce | 16-byte CSPRNG / unpadded Base64URL |
+| 10 | Body digest | SHA-256 of raw body bytes, lowercase hex |
 
-Nối bằng **LF (`\n`)**, không thêm LF cuối, mã hóa UTF-8. HMAC-SHA-256 có tag **32 byte**; encode Base64URL không padding dài 43 ký tự. Không ký nguyên raw `Authorization` chứa chính signature vì gây tự tham chiếu. Không dùng `Host` hoặc raw client-provided `X-Audience` để lựa chọn secret trái policy.
+Joined by **LF (`\n`)**, no trailing LF, UTF-8 encoded. HMAC-SHA-256 produces a **32-byte** tag; unpadded Base64URL encodes to 43 characters. Never sign the raw `Authorization` header carrying the signature itself due to self-reference. Never use `Host` or raw client-supplied `X-Audience` to pick secrets outside policy.
 
 ~~~text
 hmac-secret-audit-v1
@@ -391,49 +391,48 @@ b75sZVQmhTBcfnX-bNbGqw
 <sha256-hex-of-raw-request-body>
 ~~~
 
-Dòng cuối là placeholder. Timestamp mẫu minh họa cú pháp, không mặc nhiên còn mới tại thời điểm chạy. Hợp đồng này **khác** RFC 9421 HTTP Message Signatures.
+The last line is a placeholder. The sample timestamp illustrates syntax and is not automatically fresh at runtime. This contract **differs from** RFC 9421 HTTP Message Signatures.
 
-### 5.2. Policy key và thứ tự an toàn
+### 5.2. Key Policy and Safe Ordering
 
-Một pipeline an toàn:
+A secure pipeline:
 
-1. HTTP adapter reject duplicate signed headers, giới hạn size và giữ raw target/body theo contract.
-2. Lookup candidate record `(audience, claimedClientId, claimedKeyId)` trong trusted key store.
-3. Kiểm key state theo server clock: `ACTIVE`/`VERIFY_ONLY` còn hạn, `REVOKED` reject.
-4. Nếu cần secret, kiểm IAM workload và lấy **đúng version** từ Secret Manager/KMS hoặc cache còn hợp lệ.
-5. Phát/sở hữu audit về **material read/use** với actor workload và đúng provenance.
-6. Dựng canonical bytes, tính HMAC và so full tag bằng `MessageDigest.isEqual`.
-7. Kiểm timestamp trong cửa sổ và reserve nonce **nguyên tử sau MAC đúng**, phạm vi `(audience, authenticatedClientId, nonce)`.
-8. Chỉ sau khi authn pass mới tạo principal rồi thực hiện **authorization theo action/resource/tenant**.
-9. Ghi terminal authentication outcome và authorization event; không trộn secret access với business commit.
+1. HTTP adapter rejects duplicate signed headers, enforces size limits, and preserves raw target/body per contract.
+2. Looks up candidate record `(audience, claimedClientId, claimedKeyId)` in the trusted key store.
+3. Checks key state against server clock: `ACTIVE`/`VERIFY_ONLY` within validity, `REVOKED` rejected.
+4. If the secret is needed, checks workload IAM and fetches the **exact version** from Secret Manager/KMS or valid cache.
+5. Emits/ensures audit of **material read/use** with workload actor and accurate provenance.
+6. Builds canonical bytes, computes HMAC, and compares full tags with `MessageDigest.isEqual`.
+7. Checks timestamp within window and reserves nonce **atomically after MAC matches**, scoped by `(audience, authenticatedClientId, nonce)`.
+8. Only after authn passes does it establish the principal and run **authorization by action/resource/tenant**.
+9. Records terminal authentication outcome and authorization event; never mixes secret access with business commits.
 
-Một hệ thống có thể kiểm timestamp format/freshness sớm để giảm chi phí truy cập secret, nhưng phải giữ semantics: **đọc secret không phải MAC đúng**, **lookup hit không phải material read**, và **MAC đúng không phải authorization**.
+A system may pre-check timestamp format/freshness early to save secret-fetch cost, while keeping semantics intact: **reading a secret is not a valid MAC**, **a lookup hit is not a material read**, and **a valid MAC is not authorization**.
 
-### 5.3. Nonce TTL và secret cache TTL là hai thứ khác nhau
+### 5.3. Nonce TTL and Secret Cache TTL Are Two Different Things
 
-Giả sử timestamp được accept khi `now - 300 <= t <= now + 300`. Với cùng signed timestamp `t`, tổng acceptance interval từ `t - 300` đến `t + 300` là **600 giây**. Nonce TTL phải bao phủ toàn interval cùng margin nếu store giữ nonce tính từ lần reserve đầu tiên; ví dụ `660 seconds`. Redis `SET key 1 NX EX 660` là **atomic insert + expiry**, không tương đương `PX 660` (660 milliseconds); `PX 660000` mới tương đương 660 giây.
+Suppose timestamps are accepted when `now - 300 <= t <= now + 300`. For a given signed timestamp `t`, the total acceptance interval from `t - 300` to `t + 300` spans **600 seconds**. Nonce TTL must cover the entire interval plus margin if stored from earliest claim; e.g., `660 seconds`. Redis `SET key 1 NX EX 660` performs **atomic insert + expiry**, unlike `PX 660` (660 milliseconds); `PX 660000` equals 660 seconds.
 
-**Cache TTL secret** phục vụ performance/rotation: nó không thể lấy trực tiếp từ nonce TTL. Secret `REVOKED` phải bị từ chối theo key-status policy dù còn cached plaintext; cần invalidation/revalidation, version pinning và eventual consistency được đánh giá.
+**Secret cache TTL** serves performance/rotation and cannot be copied from nonce TTL. A `REVOKED` secret must be rejected per key-status policy even if cached plaintext remains; enforce invalidation/revalidation, version pinning, and evaluated eventual consistency.
 
-### 5.4. Failure policies
+### 5.4. Failure Policies
 
-| Failure | Điều không được làm | Hướng xử lý |
+| Failure | What must never be done | Remediation |
 |---|---|---|
-| Secret Manager IAM DENIED | Dùng default/fallback secret | Fail closed, ghi denied event |
-| KMS decrypt ERROR | Thử bất kỳ secret nào khác | Fail closed, sanitized error |
-| Secret cache stale sau revoke | Chấp nhận key cũ vì bytes còn | Kiểm trusted state/invalidate cache |
-| Nonce store unavailable | Bỏ kiểm replay | Fail closed nếu nonce bắt buộc |
-| Mandatory audit sink down | Báo “đã audit” dù log chỉ ở RAM | Fail closed hoặc durable outbox theo policy |
-| Audit queue lag | Im lặng drop events | Alert/backpressure/retry/dedup |
-| Key metadata lookup miss | Thử mọi secrets | Reject, không cross-tenant scan |
-| Client sends key ID giả | Gán read event cho client giả | Giữ claimed vs verified và actor workload |
+| Secret Manager IAM DENIED | Use default/fallback secret | Fail closed, log denied event |
+| KMS decrypt ERROR | Try any other secret | Fail closed, sanitized error |
+| Stale secret cache after revoke | Accept old key because bytes exist | Check trusted state / invalidate cache |
+| Nonce store unavailable | Skip replay check | Fail closed if nonce is mandatory |
+| Mandatory audit sink down | Report “audited” when only in RAM | Fail closed or durable outbox per policy |
+| Audit queue lag | Silently drop events | Alert/backpressure/retry/dedup |
+| Key metadata lookup miss | Try all secrets | Reject; no cross-tenant scanning |
+| Client sends fake key ID | Attribute read event to fake client | Keep claimed vs. verified and workload actor distinct |
 
+## 6. Caches, Leases, and Interpreting Secret Access Audits
 
-## 6. Cache, leases và ý nghĩa của secret access audit
+### 6.1. One Material Read Can Serve Thousands of HMAC Requests
 
-### 6.1. Một material read có thể phục vụ hàng nghìn HMAC requests
-
-Giả sử verifier xử lý 1.000 HTTP attempts trong một phút, nạp secret version một lần rồi cache trong process:
+Suppose the verifier processes 1,000 HTTP attempts in one minute, loading the secret version once and caching it in-process:
 
 ~~~text
 Secret Manager platform:
@@ -447,11 +446,11 @@ Verifier application:
   MAC_MISMATCH / STALE / REPLAY = 10
 ~~~
 
-Không kết luận chỉ một HTTP request được ký vì chỉ thấy **một** `GetSecretValue`. Ngược lại, cache warm-up có thể đọc secret mà **chưa có request nào**. Cần đối chiếu các counters với loại event/nguồn tương ứng.
+Never conclude only one HTTP request was signed because you see only **one** `GetSecretValue`. Conversely, cache warm-ups may read secrets with **zero requests**. Reconcile counters alongside each event's type and provenance.
 
-### 6.2. Cache key phải chứa immutable secret version
+### 6.2. Cache Keys Must Include Immutable Secret Version
 
-Một cache key hợp lý:
+A sound cache key:
 
 ~~~text
 CacheKey(
@@ -462,13 +461,13 @@ CacheKey(
 )
 ~~~
 
-Nếu chỉ cache theo `keyId`, hai tenants có thể dùng cùng text `key-1` và vô tình truy cập sai secret. Nếu cache theo mutable alias “latest” mà không pin immutable version, quá trình rotation có thể khiến verifier A và B ký/verify các bytes khác nhau dưới cùng key ID.
+Caching solely by `keyId` lets two tenants sharing the string `key-1` accidentally read the wrong secret. Caching by a mutable alias “latest” without pinning the immutable version can cause verifiers A and B to verify different bytes under the same key ID during rotation.
 
-**Hợp đồng của bài:** HMAC selector gắn với **trusted key metadata**, metadata chọn **secret version chính xác**, và cache không được cho `REVOKED` key verify chỉ vì material còn trong RAM.
+**Lesson contract:** HMAC selector binds to **trusted key metadata**, metadata picks the **exact secret version**, and caches must never let a `REVOKED` key verify just because material stays in RAM.
 
-### 6.3. Memory handling không phải magic erase
+### 6.3. Memory Handling Is Not a Magic Eraser
 
-Trong Java, có thể sử dụng `byte[]` cho secret và thử xóa bản copy do ứng dụng trực tiếp sở hữu sau dùng:
+In Java, you can hold secrets in `byte[]` and attempt to wipe app-owned copies after use:
 
 ~~~java
 byte[] secretCopy = acquireSecretForOneVerification();
@@ -481,42 +480,42 @@ try {
 }
 ~~~
 
-Nhưng `SecretKeySpec` và crypto provider có thể tạo internal copies; Java GC, JIT, heap/core dump có thể giữ bản sao. **Không tuyên bố `Arrays.fill` bảo đảm xóa sạch mọi bit secret khỏi RAM**. Hạn chế thời gian giữ material, tránh `String` immutable, bảo vệ process memory/heap dump, thu hẹp quyền attach debugger và dùng HSM/KMS MAC operations trực tiếp nếu kiến trúc và key policy cho phép.
+Yet `SecretKeySpec` and crypto providers can make internal copies; Java GC, JIT, and heap/core dumps can retain copies. **Never claim `Arrays.fill` guarantees erasing every secret bit from RAM.** Minimize retention time, avoid immutable `String`s, protect process memory/heap dumps, restrict debugger attachment, and use HSM/KMS MAC operations directly if architecture and key policies allow.
 
-Nếu HMAC secret chỉ tồn tại trong HSM và provider thực hiện MAC operation từ một opaque key handle, phía ứng dụng có thể không bao giờ nhận plaintext; audit lúc đó nên ghi **`MAC/Verify operation by key handle`** thay vì `SECRET_MATERIAL_READ_ALLOWED`. Đây là kiến trúc khác và phải xác minh provider hỗ trợ primitive, performance, quota và usage policy.
+If the HMAC secret lives solely in an HSM and the provider executes MACs via an opaque key handle, the application never receives plaintext; audits should then emit **`MAC/Verify operation by key handle`** rather than `SECRET_MATERIAL_READ_ALLOWED`. That is a distinct architecture requiring verification of provider primitives, performance, quotas, and usage policies.
 
-### 6.4. Cache invalidation trong key rotation
+### 6.4. Cache Invalidation During Key Rotation
 
-Giai đoạn rotation có thể có:
+During rotation you might have:
 
 ~~~text
 k-old / secret-version=v6 / VERIFY_ONLY until D
 k-new / secret-version=v7 / ACTIVE
 
 At D:
-  k-old -> REVOKED hoặc VERIFY_ONLY hết hạn
+  k-old -> REVOKED or VERIFY_ONLY expired
   invalidate cached v6
   all verifiers must enforce new policy
 ~~~
 
-Vì `X-Timestamp` do client ký, request có timestamp “trước D” **không thể** vượt qua revocation hiện tại. Server dùng trusted clock và key state. Một version vẫn còn material trong cache **không có nghĩa** có quyền sử dụng nó để xác thực.
+Because `X-Timestamp` is signed by the client, a request timestamped “before D” **cannot** bypass current revocation. The server relies on trusted clocks and key state. Cached material still existing in RAM **does not grant** authority to verify with it.
 
-Cách giảm rủi ro stale key:
-- Key state revalidation hoặc versioned policy snapshots với TTL hữu hạn và emergency invalidation.
-- Push invalidate/revoke tới workers nếu hạ tầng hỗ trợ, cùng bounded propagation SLA.
-- Không fallback secret-version v6 khi v7 fetch timeout.
-- Audit cache refresh/invalidation với actor/version/outcome riêng.
-- Test multi-AZ/region trong cutover và failover.
+Ways to reduce stale-key risk:
+- Key-state revalidation or versioned policy snapshots with bounded TTLs and emergency invalidation.
+- Push invalidation/revocation to workers where infrastructure supports it, with a bounded propagation SLO.
+- Never fall back to secret-version v6 when fetching v7 times out.
+- Audit cache refreshes/invalidations with distinct actor/version/outcome.
+- Test multi-AZ/region cutover and failover.
 
-### 6.5. Kích thước log và quyền xem cache events
+### 6.5. Log Volume and Access Rights for Cache Events
 
-Ghi `SECRET_CACHE_HIT` cho **mọi HMAC attempt** có thể tạo số lượng log rất lớn. Nếu yêu cầu kiểm chứng mọi lần sử dụng secret, cần pipeline audit chịu tải và semantics rõ. Nếu chính sách chỉ yêu cầu audit **material retrieval và admin actions** còn cache-use được thể hiện bằng metrics/aggregates, phải nói thẳng rằng dữ liệu đó **không phải forensic per-use trail đầy đủ**.
+Logging `SECRET_CACHE_HIT` on **every HMAC attempt** can create massive log volumes. If policy requires auditing every secret use, provision a high-throughput audit pipeline with clear semantics. If policy audits only **material retrievals and admin actions** while expressing cache uses via metrics/aggregates, explicitly document that those aggregates **are not a complete per-use forensic trail**.
 
-**Sampling metrics không tương đương sampling mandatory audit.** Quyết định số lượng và mức chi tiết events dựa trên threat model, regulatory policy, chi phí và khả năng truy vết, không tùy tiện bỏ event khi load cao.
+**Sampling metrics is not sampling mandatory audits.** Determine event volume and granularity from your threat model, compliance mandates, cost, and traceability — never silently drop audit events under high load.
 
-## 7. Audit sink, tamper resistance và privacy
+## 7. Audit Sinks, Tamper Resistance, and Privacy
 
-### 7.1. Những dữ liệu tuyệt đối tránh ghi
+### 7.1. Data to Strictly Avoid Logging
 
 ~~~text
 DO NOT LOG:
@@ -532,57 +531,57 @@ DO NOT LOG:
   stack trace carrying sensitive request material
 ~~~
 
-Ngay cả một `sha256(secret)` được đưa vào log có thể trở thành fingerprint bí mật lâu dài và tạo correlation không mong muốn. Dùng **opaque immutable record/version ID**. Nếu cần liên kết nhiều events mà không để lộ tenant/key ID trong SIEM, dùng pseudonym/keyed digest với secret logging key **riêng**, theo chính sách truy cập và retention.
+Even `sha256(secret)` in logs becomes a long-lived secret fingerprint enabling unintended correlation. Use **opaque immutable record/version IDs**. When cross-event linking is needed without exposing tenant/key IDs in SIEM, use pseudonyms/keyed digests under a **separate** logging secret key governed by access and retention policies.
 
-### 7.2. Ngăn log injection
+### 7.2. Preventing Log Injection
 
-Key ID, client ID, `X-Request-Id`, User-Agent và `traceparent` đến từ HTTP có thể được client điều khiển trước khi verify. Không bao giờ ghép raw inputs thành dòng log như:
+Key ID, client ID, `X-Request-Id`, `User-Agent`, and `traceparent` come from HTTP and can be attacker-controlled prior to verification. Never concatenate raw inputs into log lines like:
 
 ~~~text
 logger.info("keyId=" + rawHeader + " result=" + result)
 ~~~
 
-Phòng vệ:
-1. HTTP parser reject CR/LF/NUL/obs-fold sai và duplicate signed headers.
-2. Validate selector grammar, ví dụ `[A-Za-z0-9_-]{1,64}`, giới hạn size trước key lookup.
-3. Dùng structured serializer có escaping, không tự nối values vào JSON.
-4. Đánh dấu `claimedKeyId` là **UNVERIFIED**; chỉ dùng key record trusted để gán verified identity sau MAC đúng.
-5. Rate limit malformed requests, không tạo metric labels từ raw attacker-chosen values.
-6. Trong dashboards, phân biệt `claims seen` với `verified key usage`.
+Defenses:
+1. HTTP parser rejects CR/LF/NUL/invalid obs-fold and duplicate signed headers.
+2. Validate selector grammar, e.g., `[A-Za-z0-9_-]{1,64}`, enforcing size limits before key lookup.
+3. Use structured serializers with escaping; never manually concatenate JSON values.
+4. Label `claimedKeyId` as **UNVERIFIED**; assign verified identity only from trusted key records after MAC matches.
+5. Rate-limit malformed requests and never build metric labels from raw attacker-chosen values.
+6. In dashboards, distinguish `claims seen` from `verified key usage`.
 
-### 7.3. Platform-origin và application-origin không thể đánh đồng
+### 7.3. Platform-Origin and Application-Origin Must Not Be Equated
 
-**Platform audit event** có thể xác nhận một IAM identity gọi API `GetSecretValue`/`Decrypt` và provider trả outcome gì. Nó mạnh ở provenance của **API boundary**, nhưng không quan sát mọi access từ application cache.
+**Platform audit events** confirm which IAM identity called `GetSecretValue`/`Decrypt` and what the provider returned. They have strong provenance at the **API boundary**, yet miss accesses served from application cache.
 
-**Application audit event** có thể biết request correlation, cache hit, HMAC verify và principal sau authn. Nó bổ sung business context, nhưng nếu process bị xâm nhập thì logs do process phát có thể bị giả/xóa trước khi tới sink.
+**Application audit events** supply request correlation, cache hits, HMAC verification, and post-authn principals. They add business context, yet if a process is compromised its emitted logs may be forged or suppressed before reaching the sink.
 
-Khi forensic, nên correlate:
-- Provider Secret Manager/KMS API call events và IAM grant changes.
-- Cache refresh/use events từ app.
-- HMAC authentication/anti-replay terminal events.
+During forensics, correlate:
+- Provider Secret Manager/KMS API call events and IAM grant changes.
+- App cache refresh/use events.
+- Terminal HMAC authentication/anti-replay events.
 - Key lifecycle/revocation management events.
-- Authorization actions trên resource và business ledger.
+- Resource authorization actions and business ledgers.
 
-Không suy rằng **không có lộ secret** chỉ vì provider không ghi read mới: một bản copy đã lộ hoặc material cached vẫn có thể bị sử dụng.
+Never assume **no secret leaked** simply because the provider logged no fresh reads: previously leaked copies or cached material may still be in use.
 
-### 7.4. Integrity, availability và retention
+### 7.4. Integrity, Availability, and Retention
 
-Một pipeline audit đáng tin cần:
-- Append-only/immutable storage hoặc WORM khi required.
-- Tách quyền write, view, delete và policy change; operator không tự xóa dấu vết truy cập mình.
-- TLS/mTLS/identity của emitter và authenticated ingestion.
-- Unique `eventId`/ingestion dedup, event timestamp và ingestion timestamp.
-- Durable queue/outbox/retry/backoff/dead-letter và alert khi audit sink lag/down.
-- Encryption at rest, access review, retention và legal hold.
-- Có thể hash-chain hoặc ký audit batches bằng signing key quản lý độc lập khi cần tamper evidence.
-- Dashboard so expected access count vs observed provider/app events trong khả năng observability.
-- Kiểm thử mất log trong failover, backpressure, restart và multi-region.
+A reliable audit pipeline needs:
+- Append-only/immutable or WORM storage where required.
+- Separated write, read, delete, and policy-edit permissions; operators cannot erase their own access trails.
+- TLS/mTLS/emitter identity and authenticated ingestion.
+- Unique `eventId` / ingestion deduplication, event timestamp, and ingestion timestamp.
+- Durable queues/outbox/retry/backoff/dead-letter handling and alerts when audit sinks lag or go down.
+- Encryption at rest, access reviews, retention, and legal holds.
+- Optional hash-chaining or batch signing using an independently managed key when tamper evidence is required.
+- Dashboards comparing expected access counts vs. observed provider/app events within observability tolerances.
+- Tests for log loss during failover, backpressure, restarts, and multi-region events.
 
-**Chính sách fail closed phụ thuộc yêu cầu an toàn:** Nếu luật/policy yêu cầu audit durable **trước khi tiết lộ plaintext**, không trả secret khi sink unavailable. Nếu tổ chức phê duyệt queue bất đồng bộ, phải dùng **durable queue/outbox** và minh chứng event sẽ được giao lại; không gọi `System.out.println` là durable security audit.
+**Fail-closed policy depends on security requirements:** if regulations/policies require durable auditing **before releasing plaintext**, never return secrets when the sink is unavailable. If asynchronous queuing is approved, use a **durable queue/outbox** guaranteeing eventual delivery; never call `System.out.println` a durable security audit.
 
-### 7.5. Audit key rotation khác audit request authentication
+### 7.5. Auditing Key Rotation Differs from Auditing Request Authentication
 
-Một management-plane event có actor khác target:
+A management-plane event has a distinct actor and target:
 
 ~~~json
 {
@@ -600,15 +599,15 @@ Một management-plane event có actor khác target:
 }
 ~~~
 
-`actorId=rotation-controller` mới là người thực hiện management action; `targetKeyId=k-old` là object bị thay đổi. Không ghi như “key tự revoke”. Giữ immutable version metadata/tombstones cho forensic dù plaintext đã bị destroy theo policy.
+`actorId=rotation-controller` performs the management action; `targetKeyId=k-old` is the modified object. Never log as if “the key revoked itself.” Retain immutable version metadata/tombstones for forensics even after plaintext is destroyed per policy.
 
-## 8. Đưa Secret Manager/KMS audit vào luồng điều tra
+## 8. Integrating Secret Manager/KMS Audits Into Investigations
 
-### 8.1. Chuỗi sự kiện điển hình
+### 8.1. Typical Event Chain
 
 ~~~mermaid
 flowchart TD
-    A["Ingress có signed HMAC request"] --> B["Đọc metadata key state"]
+    A["Ingress receives signed HMAC request"] --> B["Read metadata key state"]
     B --> C{"Secret cache hit?"}
     C -->|No| D["Secret Manager material fetch"]
     C -->|Yes| E["Application CACHE_HIT audit/telemetry"]
@@ -625,57 +624,56 @@ flowchart TD
     M -->|Yes| O["Business operation / idempotency"]
 ~~~
 
-### 8.2. Correlation IDs đúng vai trò
+### 8.2. Correlation IDs in Their Proper Roles
 
-| Identifier | Nguồn | Mục đích |
+| Identifier | Source | Purpose |
 |---|---|---|
-| `edgeRequestId` | Trusted ingress | Correlate HTTP attempt qua gateway/verifier |
-| `providerRequestId` | KMS/Secret Manager | Correlate provider API operation |
+| `edgeRequestId` | Trusted ingress | Correlates HTTP attempt across gateway/verifier |
+| `providerRequestId` | KMS/Secret Manager | Correlates provider API operation |
 | `auditEventId` | Emitter/sink | Idempotent ingestion |
-| `actorWorkloadId` | IAM identity | Ai gọi provider |
-| `claimedClientId` | HTTP sender | Chỉ unverified đến khi MAC đúng |
-| `verifiedClientId` | HMAC verifier | Principal của signed request |
-| `secretRecordId/versionId` | Secret inventory | Đúng material/version |
-| `hmacKeyId` | Credential selector | Không là secret material |
-| `kmsWrappingKeyId` | Provider crypto key | Không nhầm HMAC selector |
-| `traceId` | Tracing subsystem | Có trust context, có thể đến từ client |
-| `idempotencyKey` | Client logical operation | Không thay nonce; tránh ghi raw nếu nhạy cảm |
+| `actorWorkloadId` | IAM identity | Who called the provider |
+| `claimedClientId` | HTTP sender | Unverified until MAC matches |
+| `verifiedClientId` | HMAC verifier | Principal of signed request |
+| `secretRecordId/versionId` | Secret inventory | Exact material/version |
+| `hmacKeyId` | Credential selector | Not secret material |
+| `kmsWrappingKeyId` | Provider crypto key | Not confused with HMAC selector |
+| `traceId` | Tracing subsystem | Context-dependent; may originate from client |
+| `idempotencyKey` | Client logical operation | Never replaces nonce; avoid raw logging if sensitive |
 
-Nếu gateway tự thay `X-Request-Id` đã nằm trong canonical HMAC, MAC sẽ fail. Dùng **server edgeRequestId riêng**, giữ nguyên signed client request ID và chuyển correlation nội bộ qua kênh tin cậy. `X-Verified-Client` do client Internet gửi phải bị strip.
+If a gateway mutates an `X-Request-Id` covered by canonical HMAC, MAC fails. Use a **dedicated server `edgeRequestId`**, keep signed client request IDs intact, and pass internal correlation over trusted channels. Strip Internet-supplied `X-Verified-Client`.
 
-### 8.3. Một số nhận định sai từ số liệu
+### 8.3. Common Misinterpretations of Telemetry
 
-| Quan sát | Suy luận sai | Suy luận đúng hơn |
+| Observation | Wrong inference | Better inference |
 |---|---|---|
-| 1 platform read, 5.000 HMAC successes | Log thiếu 4.999 lần read | Có thể 4.999 cache uses; phải kiểm app policy |
-| 50 platform reads, 0 HMAC successes | 50 requests đã authenticated | Có thể warm-up, failed MAC, rotation hoặc abuse |
-| Secret read bởi `svc-verifier`, claimed client merchant A | Merchant A tự gọi Secret Manager | Actor là verifier; claim A chưa được verify |
-| Không có provider read sau revoke | Không còn ai biết secret cũ | RAM caches/copies có thể còn |
-| App ghi `SECRET_CACHE_HIT` | Provider đã trả plaintext ở attempt này | Cache use khác platform material read |
-| Key state REVOKED nhưng MAC tag đúng | Nên accept vì secret chính xác | Key policy **deny** |
-| Một HTTP request được authenticated | Business được commit | Cần authorization/ledger/idempotency |
-| KMS logs có `Decrypt` success | Shared secret không thể bị lộ | Plaintext có thể đã đến workload; cần least privilege và memory controls |
+| 1 platform read, 5,000 HMAC successes | 4,999 read logs missing | Likely 4,999 cache hits; check app policy |
+| 50 platform reads, 0 HMAC successes | 50 requests authenticated | May be warm-ups, failed MACs, rotation, or probing |
+| Secret read by `svc-verifier`, claimed client merchant A | Merchant A called Secret Manager directly | Actor is verifier; claim A is unverified |
+| Zero provider reads after revocation | Nobody holds old secret | RAM caches/copies may still exist |
+| App logged `SECRET_CACHE_HIT` | Provider returned plaintext on this attempt | Cache use is not a platform material read |
+| Key state REVOKED yet MAC tag matches | Accept since secret is right | Key policy **denies** |
+| HTTP request authenticated | Business action committed | Still needs authorization/ledger/idempotency |
+| KMS logs show `Decrypt` success | Shared secret cannot leak | Plaintext may have reached workload; need least privilege and memory controls |
 
+## 9. Java 17 Demo: Secret Access Auditing, Caching, and HMAC Verifier
 
-## 9. Java 17: demo secret access audit, cache và HMAC verifier
+The example below illustrates **an end-to-end flow in one JVM**. It uses Java 17/JCA, `SecureRandom`, `Clock.fixed`, `ConcurrentHashMap`, `Mac`, and `MessageDigest.isEqual`, requiring **no Spring or external libraries outside the JDK**.
 
-Ví dụ dưới đây minh họa **một luồng end-to-end trong một JVM**. Nó dùng Java 17/JCA, `SecureRandom`, `Clock.fixed`, `ConcurrentHashMap`, `Mac` và `MessageDigest.isEqual`; **không cần Spring hoặc thư viện ngoài JDK**.
+Structure:
 
-Cấu trúc:
+- `MockSecretProvider` simulates Secret Manager. It checks **workload actor** and emits `MOCK_PROVIDER/SECRET_MATERIAL_READ_ALLOWED` or `READ_DENIED` **before returning plaintext** per mandatory audit policy.
+- `SecretCache` caches secrets by immutable `SecretRef(recordId,versionId)` and emits **application-origin CACHE_MISS/CACHE_HIT**; never pretends cache hits are provider reads.
+- `SecretLease` holds a short-lived copy closed via `try-with-resources` with **best-effort zeroization**.
+- Key metadata stays separate from material, looking up `(audience,clientId,keyId)` and checking `ACTIVE/VERIFY_ONLY/REVOKED`.
+- Custom parser for `Authorization: HMAC-SHA256 client_id="...", key_id="...", signature="..."`, strict unpadded Base64URL tags **43 chars / 32 bytes**.
+- 10-line canonical request, full HMAC-SHA256, ±300s timestamp, nonce scoped by **authenticated client**, and atomic nonce store.
+- Terminal authentication audit separates **`claimedKeyId`** and **`verifiedKeyId`**; verified ID appears only after MAC passes, including when nonce replay rejects.
+- `AuditSink` includes an unavailable toggle to simulate **fail closed** when mandatory auditing fails.
+- Tests cover provider read vs. cache hit, forged MAC, revoked key, stale timestamp, replay, cross-client nonces, 8 concurrent requests, and separate authorization.
 
-- `MockSecretProvider` giả lập Secret Manager. Nó kiểm **workload actor**, phát `MOCK_PROVIDER/SECRET_MATERIAL_READ_ALLOWED` hoặc `READ_DENIED` **trước khi trả plaintext** theo chính sách audit bắt buộc.
-- `SecretCache` lưu secret theo immutable `SecretRef(recordId,versionId)` và phát **application-origin CACHE_MISS/CACHE_HIT**; không giả cache hit là provider read.
-- `SecretLease` giữ một bản copy ngắn hạn, đóng bằng `try-with-resources` và **best-effort zeroization**.
-- Key metadata tách khỏi material, lookup `(audience,clientId,keyId)`, kiểm `ACTIVE/VERIFY_ONLY/REVOKED`.
-- Parser custom `Authorization: HMAC-SHA256 client_id="...", key_id="...", signature="..."`, strict tag Base64URL no-pad **43 chars/32 bytes**.
-- Canonical request 10 dòng, full HMAC-SHA256, timestamp ±300 giây, nonce scope theo **authenticated client** và atomic nonce store.
-- Audit terminal authentication event có **claimedKeyId** và **verifiedKeyId** riêng; verified ID chỉ xuất hiện sau MAC đúng, kể cả trường hợp nonce replay bị từ chối.
-- `AuditSink` có trạng thái unavailable để mô phỏng **fail closed** khi audit bắt buộc không khả dụng.
-- Tests cho provider read vs cache hit, forged MAC, revoked key, stale timestamp, replay, cross-client nonce, 8 requests đồng thời và authorization riêng.
+**Exact scope:** `MOCK_PROVIDER` is a **simulated Java provider**, not real AWS/GCP/Azure logs. Both app audits and mock provider audits go into one `InMemoryAuditSink` for inspection. Production requires real workload identity, provider audit logs, and durable sinks.
 
-**Phạm vi chính xác:** `MOCK_PROVIDER` là **provider giả trong Java demo**, không phải nhật ký thực do AWS/GCP/Azure phát. Application audit và mock provider audit đều nằm trong một `InMemoryAuditSink` cho mục đích quan sát. Production phải tích hợp identity, provider audit logs và durable sink thực sự.
-
-### 9.1. Mã Java hoàn chỉnh: `SecretAccessAuditDemo.java`
+### 9.1. Complete Java Code: `SecretAccessAuditDemo.java`
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -748,7 +746,7 @@ public final class SecretAccessAuditDemo {
     public record Credential(
             String clientId, String keyId, String signature) {}
 
-    // Audit chỉ chứa metadata, tuyệt đối KHÔNG chứa secret/tag/body.
+    // Audit holds metadata only, NEVER secret/tag/body.
     public record AuditEvent(
             String eventId, Instant at, String eventType,
             String provenance, String actorId,
@@ -768,7 +766,7 @@ public final class SecretAccessAuditDemo {
         void append(AuditEvent event);
     }
 
-    // DEMO, không durable/immutable; kiểm fail-closed bằng toggle.
+    // DEMO, not durable/immutable; tests fail-closed via toggle.
     public static final class InMemoryAuditSink
             implements AuditSink {
         private final ConcurrentLinkedQueue<AuditEvent> events =
@@ -858,7 +856,7 @@ public final class SecretAccessAuditDemo {
         }
     }
 
-    // Chỉ bản copy sử dụng cho một phép HMAC; zeroize best-effort.
+    // Holds copy for a single HMAC operation only; best-effort zeroize.
     public static final class SecretLease implements AutoCloseable {
         private final byte[] material;
         private boolean closed;
@@ -898,8 +896,8 @@ public final class SecretAccessAuditDemo {
                 new HashMap<>();
         private boolean closed;
 
-        // Synchronized để demo nhất quán trong MỘT JVM.
-        // Không có distributed cache, KMS IAM hay global invalidation.
+        // Synchronized for consistent demo within ONE JVM.
+        // No distributed cache, KMS IAM, or global invalidation.
         public synchronized SecretLease acquire(
                 SecretRef ref, long nowSeconds,
                 String actor, String edge,
@@ -915,8 +913,8 @@ public final class SecretAccessAuditDemo {
                 return new SecretLease(cached.material.clone());
             }
 
-            // Không để expired bytes trong cache. Audit eviction
-            // phải được thiết kế độc lập trong production.
+            // Do not keep expired bytes in cache. Eviction auditing
+            // must be designed separately in production.
             if (cached != null) {
                 entries.remove(ref);
                 Arrays.fill(cached.material, (byte) 0);
@@ -1102,7 +1100,7 @@ public final class SecretAccessAuditDemo {
         return engine.doFinal(bytes);
     }
 
-    // Test-only signing: sender cũng biết secret, không đưa vào audit.
+    // Test-only signing: sender knows secret too; never put in audit.
     public static String sign(
             Request r, KeyRef key, byte[] senderSecret)
             throws GeneralSecurityException {
@@ -1142,7 +1140,7 @@ public final class SecretAccessAuditDemo {
                     edge, claimed, macVerified,
                     outcome.name(), clock, rng));
         } catch (AuditUnavailable auditError) {
-            // Không khẳng định đã ghi audit hoặc authenticated.
+            // Do not assert event was audited or authenticated.
             return new AuthResult(
                     Outcome.AUDIT_UNAVAILABLE, null, null, edge);
         }
@@ -1227,7 +1225,7 @@ public final class SecretAccessAuditDemo {
                     edge, sink, clock, rng);
         }
 
-        // Chỉ từ đây metadata có thể được gọi MAC-verified.
+        // Only from here can metadata be considered MAC-verified.
         NonceScope scope = new NonceScope(
                 key.ref().audience(), key.ref().clientId(),
                 r.nonce());
@@ -1245,7 +1243,7 @@ public final class SecretAccessAuditDemo {
                 claim, key, edge, sink, clock, rng);
     }
 
-    // Business authorization độc lập, owner lấy từ trusted database.
+    // Independent business authorization; owner read from trusted database.
     public static boolean authorize(
             AuthResult authn, String ownerFromDb,
             AuditSink sink, Clock clock, SecureRandom rng) {
@@ -1386,7 +1384,7 @@ public final class SecretAccessAuditDemo {
             require("k-old".equals(r1.verifiedKeyId()),
                     "Verified key ID is trusted metadata");
 
-            // MAC replay đúng toán học, nonce đã dùng.
+            // Mathematically valid MAC replay, nonce already used.
             AuthResult replay = authenticate(first,
                     List.of(oldHeader), keys, provider, cache,
                     nonces, sink, clock, rng);
@@ -1395,21 +1393,21 @@ public final class SecretAccessAuditDemo {
             require(replay.verifiedClientId() == null,
                     "Replay does not create authenticated principal");
 
-            // Key mới cùng client không reset nonce scope.
+            // New key for same client does not reset nonce scope.
             require(authenticate(first,
                     List.of(sign(first, current, newSecret)),
                     keys, provider, cache, nonces, sink, clock, rng)
                     .outcome() == Outcome.REPLAY_NONCE,
                     "Cross-key same-client replay rejected");
 
-            // Client khác với own secret được dùng cùng nonce.
+            // Another client with own secret may reuse the same nonce.
             require(authenticate(first,
                     List.of(sign(first, other, otherSecret)),
                     keys, provider, cache, nonces, sink, clock, rng)
                     .outcome() == Outcome.AUTHENTICATED,
                     "Per-client nonce isolation");
 
-            // Sai MAC không reserve nonce.
+            // Bad MAC must not reserve nonce.
             Request protectedRequest = request(now, id(rng), body);
             String good = sign(
                     protectedRequest, current, newSecret);
@@ -1434,7 +1432,7 @@ public final class SecretAccessAuditDemo {
                     == Outcome.AUTHENTICATED,
                     "Forged request did not poison nonce");
 
-            // Key REVOKED phải fail dù plaintext vẫn cached.
+            // REVOKED key must fail even while plaintext stays cached.
             keys.put(old, new KeyMetadata(
                     old, oldVersion, KeyState.REVOKED, 0));
             Request staleKey = request(now, id(rng), body);
@@ -1452,7 +1450,7 @@ public final class SecretAccessAuditDemo {
                     == Outcome.TIMESTAMP_OUT_OF_WINDOW,
                     "Stale timestamp rejected");
 
-            // Truy cập provider bởi actor không được phép.
+            // Provider access by unauthorized actor.
             boolean denied = false;
             try {
                 byte[] unused = provider.read(
@@ -1464,7 +1462,7 @@ public final class SecretAccessAuditDemo {
             }
             require(denied, "Unauthorized workload cannot read");
 
-            // Sink unavailable phải ngăn material use/authentication.
+            // Unavailable sink must block material use/authentication.
             Request noAudit = request(now, id(rng), body);
             String noAuditHeader = sign(
                     noAudit, current, newSecret);
@@ -1481,7 +1479,7 @@ public final class SecretAccessAuditDemo {
                     .outcome() == Outcome.AUTHENTICATED,
                     "No nonce reserved when access audit failed");
 
-            // Business authorization riêng với authentication.
+            // Business authorization separate from authentication.
             require(!authorize(r1, "merchant-42",
                     sink, clock, rng), "Other tenant denied");
             require(authorize(r1, "merchant-17",
@@ -1536,194 +1534,193 @@ public final class SecretAccessAuditDemo {
 }
 ~~~
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compiling and Running
 
-Lưu mã vào `SecretAccessAuditDemo.java`, sử dụng JDK 17 hoặc mới hơn:
+Save the code as `SecretAccessAuditDemo.java`, using JDK 17 or newer:
 
 ~~~bash
 javac SecretAccessAuditDemo.java
 java SecretAccessAuditDemo
 ~~~
 
-Kết quả **kỳ vọng** của demo:
+**Expected** output of the demo:
 
 ~~~text
 PASS HMAC secret access audit tests
 ~~~
 
-Mã chưa được chạy trong bước soạn Markdown này. Biên dịch/kiểm thử thực tế và vòng QA chuyên môn thuộc bước kiểm tra tiếp theo của pipeline.
+The code was not executed during Markdown authoring. Actual compilation/execution and specialist QA verification belong to the next pipeline verification step.
 
-### 9.3. Ý nghĩa security của chương trình
+### 9.3. Security Meaning of the Program
 
-| Test | Kỳ vọng |
+| Test | Expected |
 |---|---|
-| Known-answer HMAC-SHA-256 RFC 4231 | JCA tính đúng tag thuật toán cơ sở |
-| Key `VERIFY_ONLY` chưa hết deadline | Secret được fetch đúng version và MAC có thể pass |
-| Request phát lại nguyên văn | MAC đúng, nonce store reject |
-| Key ID mới của cùng client dùng lại nonce | Replay reject vì scope không chứa keyId |
-| Client khác dùng nonce giống nhau | Hợp lệ theo per-client namespace khi MAC riêng đúng |
-| MAC sai với nonce mới | Reject, không chiếm nonce |
-| Request thật sau MAC giả | Có thể pass, không bị poisoning |
-| Key `REVOKED` nhưng secret còn cached | Reject từ metadata/policy trước khi dùng plaintext |
-| Timestamp cũ 301 giây | Reject dù client biết shared secret |
-| Actor không được phép gọi provider mock | Denied event, không trả bytes |
-| Mandatory audit sink down | Request không được authenticated |
-| Audit sink restored, cùng nonce chưa reserve | Request có thể được xử lý nếu còn freshness |
-| Provider read và cache hit | **Hai event types có provenance khác** |
-| Authorization resource khác tenant | Authn có thể pass, authz deny |
-| Tám attempts cùng nonce đồng thời | **Một** authn success trong một JVM |
-| Audit data model | Không chứa raw secret, raw tag, raw body theo schema demo |
+| Known-answer HMAC-SHA-256 RFC 4231 | JCA computes exact primitive algorithm tag |
+| `VERIFY_ONLY` key before deadline | Exact secret version fetched and MAC can pass |
+| Verbatim replayed request | Valid MAC, rejected by nonce store |
+| Same client's new Key ID reuses nonce | Replay rejected since scope excludes `keyId` |
+| Different client uses identical nonce | Valid under per-client namespace with own valid MAC |
+| Bad MAC with fresh nonce | Rejected without claiming nonce |
+| Real request after forged MAC | Passes without nonce poisoning |
+| `REVOKED` key with cached secret | Rejected via metadata/policy before using plaintext |
+| 301-second stale timestamp | Rejected even when client knows shared secret |
+| Unauthorized actor calls mock provider | Denied event, zero bytes returned |
+| Mandatory audit sink down | Request never authenticated |
+| Audit sink restored, unreserved nonce | Request processes if still fresh |
+| Provider read vs. cache hit | **Two distinct event types with distinct provenance** |
+| Cross-tenant resource authorization | Authn passes, authz denies |
+| Eight concurrent attempts with same nonce | **One** authn success in a single JVM |
+| Audit data model | Contains no raw secret, raw tag, or raw body per demo schema |
 
-### 9.4. Điều code không tự chứng minh
+### 9.4. What the Code Does Not Prove on Its Own
 
-- **Provider giả**, không phải AWS Secrets Manager, GCP Secret Manager, Azure Key Vault hoặc KMS audit thật. Production phải xem docs/permissions/provider log delivery thực tế.
-- `InMemoryAuditSink` **không durable**, không WORM, không có integrity proofs; boolean `available` chỉ mô phỏng fail closed.
-- `SecretCache` chỉ được synchronized trong **một JVM**, không có background eviction hoặc cross-process invalidation. Provider mock cũng giữ secret bytes trong RAM.
-- `SecretLease.close` best-effort wipe bản copy; JCA, GC và process memory có thể có copies không thể bảo đảm xóa sạch.
-- `NonceStore` trong JVM không bảo đảm atomicity giữa nhiều verifier nodes/regions; cần shared consistent store với TTL thật.
-- Key metadata tạo sẵn trong RAM, chưa có IAM permission evaluation, key-store consistency/versioning, mTLS hoặc real key rotation cutover.
-- Hợp đồng canonical request demo hạn chế method/raw target/content-type/body; HTTP adapter thật phải reject duplicate signed fields và bảo toàn raw bytes qua proxy.
-- Code dùng `Clock.fixed` phục vụ deterministic tests; production cần clock đồng bộ và server-side timestamps đáng tin.
-- Audit model không phải business ledger; transaction durability/idempotency phải được thiết kế riêng.
-- Test so sign/verify cùng helper có thể cùng lỗi canonicalization. Cần golden fixtures cross-language và end-to-end test với gateway thực.
-- Việc kiểm `events.toString()` không chứa chuỗi secret chỉ là **sanity check**, không chứng minh hệ thống logging production không rò rỉ.
+- **Simulated provider**, not real AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, or KMS audit trails. Production requires reviewing actual provider docs, permissions, and log delivery.
+- `InMemoryAuditSink` is **not durable**, not WORM, and lacks integrity proofs; boolean `available` merely simulates fail-closed behavior.
+- `SecretCache` is synchronized within **one JVM only**, with no background eviction or cross-process invalidation. The mock provider also holds secret bytes in RAM.
+- `SecretLease.close` performs best-effort wiping of its own copy; JCA, GC, and process memory may retain unguaranteed copies.
+- In-JVM `NonceStore` provides no atomicity across multiple verifier nodes/regions; require a shared consistent store with real TTLs.
+- Key metadata lives pre-populated in RAM, without IAM evaluation, key-store consistency/versioning, mTLS, or live key rotation cutover.
+- Demo canonical request contract constrains method/raw target/content-type/body; real HTTP adapters must reject duplicate signed fields and preserve raw bytes through proxies.
+- The code uses `Clock.fixed` for deterministic tests; production needs synchronized clocks and trusted server-side timestamps.
+- The audit model is not a business ledger; transaction durability/idempotency must be designed separately.
+- Tests sharing sign/verify helpers can share canonicalization bugs. Use cross-language golden fixtures and end-to-end tests against real gateways.
+- Checking `events.toString()` omits secret strings is only a **sanity check**, not proof that production logging pipelines never leak.
 
+## 10. Secret Access Audit Test Matrix
 
-## 10. Ma trận kiểm thử secret access audit
+### 10.1. Separating Material Reads, Cache Access, and HMAC Outcomes
 
-### 10.1. Tách material read, cache access và HMAC outcomes
-
-| Case | Nguồn material | Authentication result | Audit bắt buộc phân biệt |
+| Case | Material source | Authentication result | Audit distinctions required |
 |---|---|---|---|
-| A1 — Cold cache, key ACTIVE, MAC đúng | Secret Manager read | `AUTHENTICATED` nếu nonce mới | `SECRET_MATERIAL_READ_ALLOWED` (provider) + `CACHE_MISS` (app) + `HMAC_AUTHENTICATED` (app) |
-| A2 — Warm cache, key ACTIVE, MAC đúng | Cache hit | `AUTHENTICATED` nếu nonce mới | **Không bịa provider read mới**; `CACHE_HIT` và authn event |
-| A3 — Cold cache, MAC sai | Provider read candidate secret có thể xảy ra | `MAC_MISMATCH` | Actor của read là verifier workload; client claim vẫn unverified |
-| A4 — Warm cache, MAC sai | Cache hit | `MAC_MISMATCH` | App cache-use khác HMAC authenticated |
-| A5 — Key không tồn tại | Không có valid version | `KEY_NOT_FOUND` | Không log material read thành công |
-| A6 — Key REVOKED còn trong cache | Không nên dùng cached bytes để verify | `KEY_REVOKED` | Key state terminal event, không nhận MAC chỉ vì có material |
-| A7 — Key VERIFY_ONLY còn hạn | Provider/cache theo version cũ | Có thể authenticated | Log đúng version/role, giúp migration |
-| A8 — Key VERIFY_ONLY quá deadline | Không fetch chỉ để thử | `KEY_EXPIRED` | Version/state từ trusted metadata |
-| A9 — Timestamp quá cũ | Có thể reject trước fetch | `TIMESTAMP_OUT_OF_WINDOW` | Không đếm authenticated |
-| A10 — Nonce đã dùng, MAC đúng | Provider read hoặc cache hit | `REPLAY_NONCE` | Có thể đã dùng secret, **không phải authn success** |
-| A11 — Store nonce unavailable | Có thể MAC đúng | Reject/fail closed | `NONCE_STORE_UNAVAILABLE`, không làm business |
-| A12 — Secret Manager access denied | Không nhận plaintext | Reject | Provider `READ_DENIED` với workload actor, không chứa secret |
-| A13 — Secret Manager timeout | Không nhận plaintext | Reject | Provider/app `READ_ERROR` sanitized |
-| A14 — Mandatory audit sink down | Không được trả result thành công | Fail closed | Có trạng thái không thể audit; không nói event đã persist |
-| A15 — Cache expired, version vẫn active | Provider fetch lại | Theo kết quả MAC/nonce | `CACHE_MISS` + provider read mới |
-| A16 — Key rotation sang v8 | Provider fetch v8 nếu cold | Theo key state/secret mới | `targetVersionId=v8`, không đồng nhất alias |
-| A17 — Key bị revoke sau khi cached | Material còn ở RAM một thời gian | Reject | Revocation policy thắng cache hit |
-| A18 — Client B dùng cùng nonce như A | Secret B/version B | Có thể authenticated theo scope riêng | Phân biệt authenticated client/audience |
-| A19 — Authenticated A gọi resource B | Không đổi secret access decision | `AUTHORIZATION_DENIED` | Authn success nhưng authz deny |
-| A20 — Side effect chưa rõ do timeout | Không thể suy chỉ từ HMAC | Cần reconciliation | Audit authentication khác ledger/idempotency |
+| A1 — Cold cache, ACTIVE key, valid MAC | Secret Manager read | `AUTHENTICATED` if fresh nonce | `SECRET_MATERIAL_READ_ALLOWED` (provider) + `CACHE_MISS` (app) + `HMAC_AUTHENTICATED` (app) |
+| A2 — Warm cache, ACTIVE key, valid MAC | Cache hit | `AUTHENTICATED` if fresh nonce | **Never fabricate a new provider read**; `CACHE_HIT` and authn event |
+| A3 — Cold cache, bad MAC | Provider read of candidate secret may occur | `MAC_MISMATCH` | Read actor is verifier workload; client claim stays unverified |
+| A4 — Warm cache, bad MAC | Cache hit | `MAC_MISMATCH` | App cache-use differs from HMAC authenticated |
+| A5 — Nonexistent key | No valid version | `KEY_NOT_FOUND` | Log no successful material read |
+| A6 — REVOKED key still in cache | Must not use cached bytes to verify | `KEY_REVOKED` | Terminal key-state event; never accept MAC just because material is cached |
+| A7 — VERIFY_ONLY key within deadline | Provider/cache for old version | May authenticate | Log exact version/role to aid migration |
+| A8 — VERIFY_ONLY key past deadline | Do not fetch merely to try | `KEY_EXPIRED` | Version/state from trusted metadata |
+| A9 — Timestamp too old | May reject before fetch | `TIMESTAMP_OUT_OF_WINDOW` | Never count as authenticated |
+| A10 — Nonce already used, valid MAC | Provider read or cache hit | `REPLAY_NONCE` | Secret may have been used, **not an authn success** |
+| A11 — Nonce store unavailable | MAC may be valid | Reject / fail closed | `NONCE_STORE_UNAVAILABLE`; zero business execution |
+| A12 — Secret Manager access denied | No plaintext received | Reject | Provider `READ_DENIED` with workload actor, zero secrets |
+| A13 — Secret Manager timeout | No plaintext received | Reject | Sanitized provider/app `READ_ERROR` |
+| A14 — Mandatory audit sink down | Must not return success | Fail closed | Un-auditable status; never claim event persisted |
+| A15 — Cache expired, version still active | Provider re-fetches | Per MAC/nonce outcome | `CACHE_MISS` + new provider read |
+| A16 — Key rotation to v8 | Provider fetches v8 if cold | Per new key state/secret | `targetVersionId=v8`; never conflate with mutable alias |
+| A17 — Key revoked after caching | Material lingers in RAM temporarily | Reject | Revocation policy overrides cache hit |
+| A18 — Client B uses same nonce as A | Secret B/version B | May authenticate within own scope | Distinguish authenticated client/audience |
+| A19 — Authenticated A calls B's resource | Leaves secret access decision unchanged | `AUTHORIZATION_DENIED` | Authn success yet authz deny |
+| A20 — Ambiguous side effect from timeout | Cannot infer from HMAC alone | Requires reconciliation | Authentication audit differs from ledger/idempotency |
 
-Mỗi case cần **expected events độc lập**, không chỉ kiểm “log không null”. Đặc biệt, A3 không nên bị diễn giải thành “client có MAC sai đã **đọc secret**”: actor provider read vẫn là **server workload**, không phải principal tự khai.
+Each case needs **independent expected events**, not just checking “logs are non-null.” Specifically, A3 must never be misread as “the client with a bad MAC **read the secret**”: the provider read actor remains the **server workload**, not the self-claimed principal.
 
-### 10.2. Key ID và version isolation
+### 10.2. Key ID and Version Isolation
 
-Một số property tests:
+Property tests:
 
-- Với cùng text `keyId=k1` nhưng hai tenants A và B, metadata lookup phải trả **đúng audience/client/version**, không lấy nhầm secret.
-- Với cùng client và hai keys trong rotation, MAC tính bằng secret v6 không tự khớp v7.
-- Audit material read `secretRecordId/v6` khác `secretRecordId/v7`; không chỉ ghi mutable alias `latest`.
-- Nếu revoked version v6 còn trong cache, không dùng nó để accept request mới.
-- Nếu request tự đổi `key_id` sau khi ký, expected MAC phải fail hoặc lookup reject.
-- Nếu một workload không có IAM permission tới production version v7, read denied **không trả secret bytes**.
-- Key selection không được thử lần lượt toàn bộ secret store, tránh cross-tenant confusion, timing oracle và amplification DoS.
-- Đăng ký key mới phải có **lifecycle event và immutable version metadata**, không reuse record ID để xóa dấu vết.
+- With identical string `keyId=k1` across tenants A and B, metadata lookup must return the **exact audience/client/version**, never fetching the wrong secret.
+- For one client with two keys during rotation, a MAC computed with secret v6 never verifies against v7.
+- Material read audit `secretRecordId/v6` differs from `secretRecordId/v7`; never log only mutable alias `latest`.
+- While revoked version v6 lingers in cache, never use it to accept new requests.
+- If a request mutates `key_id` after signing, expected MAC fails or lookup rejects.
+- When a workload lacks IAM permission for production version v7, `READ_DENIED` **returns zero secret bytes**.
+- Key selection must never iterate sequentially across the secret store, avoiding cross-tenant confusion, timing oracles, and amplification DoS.
+- Registering a new key emits **lifecycle events and immutable version metadata**, never reusing record IDs to erase history.
 
-### 10.3. Negative tests cho HTTP/gateway
+### 10.3. Negative Tests for HTTP/Gateways
 
-| Input/thay đổi | Rủi ro | Expected |
+| Input / mutation | Risk | Expected |
 |---|---|---|
-| Hai `Authorization` fields | Gateway/backend chọn first/last | Reject multiplicity trước secret lookup |
-| Duplicate `X-Nonce` / `X-Timestamp` | Hai tầng parse khác nhau | Reject |
-| Client header `X-Verified-Client: merchant-admin` | Giả principal | Strip ở ingress, không tin để lấy secret |
-| `X-Key-Id` chứa CR/LF | Log injection/request smuggling | Reject HTTP parsing |
-| Gateway decode/reorder query trước verify | Canonical bytes đổi | MAC fail hoặc verify tại boundary đúng |
-| Proxy reserialize JSON body | SHA-256 raw bytes đổi | MAC fail theo contract |
-| CDN cache response trước authn | Bypass verified principal | Không dùng public cache sai chính sách |
-| Gateway auto-retry POST với cùng nonce | Replay bị phát hiện | Retry phải ký timestamp/nonce mới, giữ idempotency key cho same intent |
-| Gateway rewrite signed request ID | HMAC fail | Dùng server edgeRequestId riêng |
-| HTTP/1.1↔HTTP/2 mapping | `:method`/`:path` khác origin-form | Cross-protocol golden fixtures |
-| Proxy log raw Authorization | Lộ credential/tag | Redact trước logging |
-| Gateway và backend key-state cache khác nhau | Revoked vẫn được verify ở node cũ | Policy/version consistency, invalidation/fail-safe |
+| Two `Authorization` fields | Gateway/backend picks first vs. last | Reject multiplicity before secret lookup |
+| Duplicate `X-Nonce` / `X-Timestamp` | Two layers parse differently | Reject |
+| Client header `X-Verified-Client: merchant-admin` | Spoofs principal | Strip at ingress; never trust for secret lookup |
+| `X-Key-Id` contains CR/LF | Log injection / request smuggling | Reject at HTTP parsing |
+| Gateway decodes/reorders query before verification | Canonical bytes change | MAC fails or verify at exact boundary |
+| Proxy reserializes JSON body | SHA-256 of raw bytes changes | MAC fails per contract |
+| CDN caches response pre-authn | Bypasses verified principal | Disable improper public caching |
+| Gateway auto-retries POST with same nonce | Replay triggered | Retries must re-sign fresh timestamp/nonce, keeping idempotency key for same intent |
+| Gateway rewrites signed request ID | HMAC fails | Use dedicated server `edgeRequestId` |
+| HTTP/1.1↔HTTP/2 mapping | `:method`/`:path` differ from origin-form | Cross-protocol golden fixtures |
+| Proxy logs raw `Authorization` | Leaks credentials/tags | Redact before logging |
+| Gateway and backend key-state caches diverge | Revoked key still verifies on stale node | Policy/version consistency, invalidation/fail-safe |
 
-**Integration tests** nên đi qua chính tuyến gần production: SDK → TLS/WAF → gateway → verifier → metadata/secret stores → nonce store → authorization. So sánh **raw method/target/headers/body** và các event IDs giữa từng tầng bằng **test data không nhạy cảm**.
+**Integration tests** should traverse a production-like path: SDK → TLS/WAF → gateway → verifier → metadata/secret stores → nonce store → authorization. Compare **raw method/target/headers/body** and event IDs across every tier using **non-sensitive test data**.
 
-### 10.4. Load, concurrency, multi-AZ và failover
+### 10.4. Load, Concurrency, Multi-AZ, and Failover
 
-1. Gửi 100 HTTP attempts với cùng key vào cache trống. Trong một JVM synchronized demo, chỉ một fetch cần thiết; trong production nhiều nodes có thể có **một fetch trên mỗi node**, tùy chính sách. Audit phải phản ánh **sự kiện thật**, không hứa count cố định toàn cluster nếu chưa có single-flight phân tán.
-2. Gửi 100 attempts với các nonce mới: số `HMAC_AUTHENTICATED` có thể cao hơn số provider reads; metric phải ghi đúng nguồn.
-3. Gửi 100 attempts **cùng nonce** qua nhiều verifiers, yêu cầu **tối đa một** vượt qua atomic nonce reservation trên toàn cluster.
-4. Revoke key trong khi nhiều nodes có cache. Theo propagation SLA, mọi node phải áp key-state policy an toàn; test stale caches và race.
-5. Chặn network tới Secret Manager: cache hit có thể tiếp tục **chỉ nếu key policy và cache lease vẫn hợp lệ**; cache miss phải fail closed, không dùng fallback secret.
-6. Chặn audit sink: nếu audit mandatory thì không release material mới và không trả authenticated success; nếu durable queue được cho phép phải có bằng chứng event đã persist trong queue.
-7. Chặn KMS decrypt: ứng dụng không log ciphertext/plaintext/error chứa material, không chọn secret khác “cho chạy được”.
-8. Cho audit exporter retry cùng `eventId`: sink không double-count.
-9. Cho clock drift: `occurredAt` vẫn là server time được ghi theo source, `X-Timestamp` chỉ là signed claim.
-10. Test key alias trỏ sang immutable version mới, không mix material version của old/new trong cache key.
-11. Test provider/access log không còn được truyền tới SIEM vì regional outage: alert, queue lag, replay/dedup khi phục hồi.
-12. Test concurrent key rotation và request verification: việc đổi metadata state phải có ranh giới áp dụng nhất quán.
+1. Send 100 HTTP attempts for the same key into an empty cache. In a single-JVM synchronized demo, only one fetch occurs; in production across multiple nodes, **one fetch per node** may happen per policy. Audits must reflect **actual events**, never promising a cluster-wide count of 1 without distributed single-flighting.
+2. Send 100 attempts with fresh nonces: `HMAC_AUTHENTICATED` counts exceed provider reads; metrics must track exact sources.
+3. Send 100 attempts with **the same nonce** across multiple verifiers; require **at most one** to succeed via cluster-wide atomic nonce reservation.
+4. Revoke a key while multiple nodes hold caches. Within the propagation SLA, all nodes must enforce key-state policy; test stale caches and races.
+5. Sever network to Secret Manager: cache hits may proceed **only while key policy and cache lease remain valid**; cache misses must fail closed, never using fallback secrets.
+6. Block the audit sink: if auditing is mandatory, release no new material and return no authenticated success; if durable queuing is permitted, verify events actually persisted in the queue.
+7. Break KMS decrypt: app logs no ciphertext/plaintext/errors containing material, and never picks another secret “to keep working.”
+8. Have the audit exporter retry the same `eventId`: sink must not double-count.
+9. Inject clock drift: `occurredAt` stays server time recorded at source, while `X-Timestamp` remains a signed claim.
+10. Point a key alias to a new immutable version without mixing old and new material versions in the cache key.
+11. Cut provider/access log delivery to SIEM during a regional outage: verify alerts, queue lag, and replay/dedup on recovery.
+12. Run concurrent key rotation and request verification: metadata state updates must apply at a consistent boundary.
 
-### 10.5. Audit sink failure: không đánh tráo nghĩa
+### 10.5. Audit Sink Failures: Never Muddy the Semantics
 
-Một lỗi dễ mắc:
+A common bug:
 
 ~~~text
 service:
   result = secretManager.getSecretValue()
-  log("READ_ALLOWED")  // logging fails, nhưng service vẫn trả bytes
+  log("READ_ALLOWED")  // logging fails, yet service still returns bytes
   return result
 ~~~
 
-Nếu policy bắt buộc audit durable trước khi release plaintext, kiểu trên **vi phạm policy**. Có thể sử dụng provider audit origin đã được quản lý và/hoặc một service có transactional/durable intent logging. Ví dụ Java trong bài chỉ minh họa audit callback **trước khi return copy**; nó **không bảo đảm atomic transaction giữa external Secret Manager và audit sink thực tế**. Một success event được ghi trước return chỉ chứng minh provider/adapter đã quyết định trả material, không tự bảo đảm consumer đã sử dụng nó.
+If policy mandates durable auditing before releasing plaintext, that pattern **violates policy**. Use managed provider audit logs and/or a service with transactional/durable intent logging. The Java example here only illustrates an audit callback **before returning a copy**; it **does not provide an atomic transaction across an external Secret Manager and a real audit sink**. Logging a success event before return proves only that the provider/adapter decided to release material, not that the consumer actually used it.
 
-Khi cần chứng minh, định nghĩa rõ:
-- `ACCESS_REQUESTED`: một attempt đã bắt đầu, có thể chưa có plaintext.
-- `ACCESS_ALLOWED`: policy cho phép.
-- `MATERIAL_DELIVERED`: material được trả từ provider boundary theo ngữ nghĩa provider hỗ trợ.
-- `MATERIAL_USED`: ứng dụng cho phép phép MAC/decrypt bắt đầu; không có nghĩa MAC match.
-- `AUTHENTICATED`: request đã qua full verifier/freshness/nonce.
-- `BUSINESS_COMMITTED`: phải dựa vào transaction/ledger, không suy từ access event.
+When proof matters, define stages cleanly:
+- `ACCESS_REQUESTED`: an attempt started, possibly without plaintext yet.
+- `ACCESS_ALLOWED`: policy permitted it.
+- `MATERIAL_DELIVERED`: material left the provider boundary per provider semantics.
+- `MATERIAL_USED`: application initiated MAC/decrypt; does not imply MAC match.
+- `AUTHENTICATED`: request passed full verifier/freshness/nonce checks.
+- `BUSINESS_COMMITTED`: established only from transaction/ledger, never inferred from access events.
 
-Không dùng một `success=true` cho mọi stage.
+Never reuse a single `success=true` across all stages.
 
-## 11. Playbook điều tra truy cập secret bất thường
+## 11. Playbook for Investigating Anomalous Secret Access
 
-### 11.1. Tín hiệu cần xem xét
+### 11.1. Signals to Watch
 
-| Dấu hiệu | Giả thuyết khả dĩ | Cách xác minh |
+| Signal | Possible hypothesis | How to verify |
 |---|---|---|
-| Actor mới đọc nhiều production secrets | Compromised IAM / permission quá rộng | IAM identity, source, policy, change approvals |
-| `GetSecretValue` tăng đột biến | Cache flush, autoscaling, tấn công lookup hoặc leak | Deployment changes, cache miss rates, request outcomes |
-| Material reads ngoài giờ vận hành | Break-glass, scheduled job hoặc abuse | Ticket/approval, SSO, workload identity |
-| Reads của secret `REVOKED` | Stale config, unauthorized access, test/rollback | Key lifecycle event, client/cache state |
-| App có cache hits nhưng không provider events | Có thể hợp lệ | Kiểm cache load history, lease, version |
-| Provider read ALLOWED nhưng HMAC liên tục fail | Candidate key lookup do traffic giả, mismatch SDK | Correlation, signed canonical contract, rate limits |
-| Authenticated với key cũ sau deadline | Key-store state stale | Region/node/version, revocation propagation |
-| Audit queue lag/dropped events | Mất khả năng forensic | Exporter health, durable buffer, alerts |
-| SIEM có raw secret/tag/body | Logging leak | Truy vết sources, hạn chế access, rotate credential |
-| Key ID scanning từ Internet | Enumeration/DoS | Claimed vs verified, throttle, uniform external errors |
+| New actor reads many production secrets | Compromised IAM / overly broad permissions | IAM identity, source, policy, change approvals |
+| Sudden spike in `GetSecretValue` | Cache flush, autoscaling, lookup attack, or leak | Deployment events, cache miss rates, request outcomes |
+| Material reads outside operating hours | Break-glass, scheduled job, or abuse | Ticket/approval, SSO, workload identity |
+| Reads of `REVOKED` secrets | Stale config, unauthorized access, testing/rollback | Key lifecycle events, client/cache state |
+| App shows cache hits without provider events | Potentially normal | Check cache load history, leases, versions |
+| Provider reads ALLOWED while HMACs keep failing | Candidate key lookups from forged traffic or SDK mismatch | Correlation, signed canonical contract, rate limits |
+| Authentications with old key after deadline | Stale key-store state | Region/node/version, revocation propagation |
+| Audit queue lag / dropped events | Loss of forensic visibility | Exporter health, durable buffer, alerts |
+| Raw secret/tag/body spotted in SIEM | Logging leak | Trace sources, lock down access, rotate credential |
+| Key ID scanning from Internet | Enumeration/DoS | Claimed vs. verified, throttling, uniform external errors |
 
-### 11.2. Quy trình xử lý nghi ngờ lộ shared secret
+### 11.2. Response Workflow for Suspected Shared Secret Exposure
 
-Một playbook thực tế (tùy chính sách tổ chức):
+A practical playbook (adapted to org policy):
 
-1. **Phát hiện và phân loại:** xác định event types, provider actor/source, secret record/version, khả năng plaintext đã bị trả, SIEM/audit retention.
-2. **Giữ chứng cứ:** bảo toàn platform logs, access-policy changes, key lifecycle metadata, app events và event IDs trong storage có integrity/access controls.
-3. **Khoanh vùng:** xác định audience/client/key versions bị tác động và các workloads có quyền đọc; không tự công bố raw secret trong ticket.
-4. **Thu hẹp quyền:** thu hồi IAM permissions không cần, vô hiệu hóa compromised workload identity/service tokens, áp quotas nếu phù hợp.
-5. **Rotate/revoke:** phát secret mới theo quy trình an toàn, cắt hiệu lực secret cũ và đồng bộ key-store state/cache invalidation.
-6. **Kiểm request forgery:** đối chiếu authenticated events, key IDs, timestamp skew, nonce outcomes, authorization/ledger; secret lộ có thể cho attacker tạo request mới với nonce mới.
-7. **Khắc phục nguồn lộ:** app logs, environment variables, debug endpoints, heap dumps, CI/CD, backup policy, KMS policy.
-8. **Xác thực phục hồi:** negative tests với revoked key, provider DENIED từ actor trái quyền, multi-node cutover, audit sink deliveries.
-9. **Hậu kiểm:** cập nhật threat model, IAM least privilege, alert thresholds, incident playbook và client communications theo policy.
+1. **Detect and triage:** identify event types, provider actor/source, secret record/version, whether plaintext may have been returned, and SIEM/audit retention.
+2. **Preserve evidence:** secure platform logs, access-policy edits, key lifecycle metadata, app events, and event IDs in integrity- and access-protected storage.
+3. **Contain:** identify affected audiences/clients/key versions and workloads with read access; never paste raw secrets into tickets.
+4. **Restrict permissions:** revoke unnecessary IAM grants, disable compromised workload identities/service tokens, apply quotas where appropriate.
+5. **Rotate/revoke:** issue new secrets via secure workflows, cut off old secrets, and synchronize key-store state / cache invalidation.
+6. **Check for forged requests:** correlate authenticated events, key IDs, timestamp skew, nonce outcomes, and authorization/ledgers; leaked secrets let attackers craft new requests with new nonces.
+7. **Remediate leak source:** app logs, environment variables, debug endpoints, heap dumps, CI/CD, backup policies, KMS policies.
+8. **Verify recovery:** negative tests with revoked keys, provider `DENIED` for unauthorized actors, multi-node cutover, and audit sink delivery.
+9. **Postmortem:** update threat model, IAM least privilege, alert thresholds, incident playbook, and client communications per policy.
 
-**Nonce anti-replay không cứu được compromised secret**: attacker có thể ký HMAC mới với timestamp/nonce mới. Cần revoke key và authorization/rate limits, không chỉ chặn nonce đã thấy.
+**Nonce anti-replay cannot save a compromised secret**: attackers can sign fresh HMACs with fresh timestamps/nonces. Require key revocation and authorization/rate limits, not merely blocking seen nonces.
 
-### 11.3. Break-glass audit phải mạnh hơn read thông thường
+### 11.3. Break-Glass Audits Must Be Stronger Than Normal Reads
 
-Nếu operator cần truy cập khẩn cấp:
+When an operator needs emergency access:
 
 ~~~text
 actorType             = HUMAN
@@ -1740,153 +1737,146 @@ outcome               = ALLOWED / DENIED / ERROR
 notified              = security responders
 ~~~
 
-Phải xác minh permission trước khi trả plaintext; hạn chế scope/time, có alert gần real-time, hậu kiểm và revoke elevation sau sự cố. Không chỉ ghi `actor=admin` — đó có thể là một role dùng chung không đủ trách nhiệm cá nhân.
+Verify authorization before releasing plaintext; bound scope and duration, trigger near-real-time alerts, audit afterwards, and revoke elevation post-incident. Never log merely `actor=admin` — shared roles lack individual accountability.
 
-### 11.4. Bản đồ các loại bằng chứng
+### 11.4. Evidence Map
 
-| Nguồn | Độ tin cậy/câu hỏi | Giới hạn |
+| Source | Trustworthiness / question answered | Limitation |
 |---|---|---|
-| Provider IAM/KMS logs | Authenticated workload nào gọi provider API? | Không thấy mọi cache use |
-| Application cache events | Bản version nào được process sử dụng? | App bị compromise có thể giả/xóa |
-| HMAC authentication events | Request nào MAC/freshness/nonce pass? | Shared secret không có non-repudiation |
-| Key lifecycle events | Key state/policy thay đổi khi nào, ai làm? | Không chứng minh mọi RAM copy bị xóa |
-| Authorization events | Ai có quyền action/resource? | Không chứng minh business commit |
-| Business ledger/outbox | Transaction nào thật sự commit? | Không thay security provenance |
-| Change approvals/CI deploy | Sự kiện có trùng change window? | Cần kiểm approval authenticity |
-| Audit integrity proofs | Event histories có bị thay/xóa? | Phụ thuộc cách bảo vệ log signing key |
+| Provider IAM/KMS logs | Which authenticated workload called the provider API? | Misses in-app cache uses |
+| Application cache events | Which version did the process use? | Compromised app can forge/drop logs |
+| HMAC authentication events | Which requests passed MAC/freshness/nonce? | Shared secrets lack non-repudiation |
+| Key lifecycle events | When did key state/policy change, and by whom? | Cannot prove all RAM copies were erased |
+| Authorization events | Who had action/resource permission? | Does not prove business commit |
+| Business ledger/outbox | Which transactions actually committed? | Does not replace security provenance |
+| Change approvals/CI deploys | Did events coincide with a change window? | Must verify approval authenticity |
+| Audit integrity proofs | Were event histories altered or deleted? | Depends on how log-signing keys are protected |
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Gán HTTP `client_id` làm actor của Secret Manager read:** actor thật là workload/API caller đã IAM-authenticated.
-2. **Dùng provider-read count làm HTTP request count:** cache có thể phục vụ nhiều MAC verifications.
-3. **Gắn `provenance=PLATFORM` cho event app tự phát:** tạo cảm giác tin cậy giả.
-4. **Không phân biệt material read và metadata lookup:** sai mức nhạy cảm.
-5. **Dùng một field `keyId` cho HMAC key, KMS wrapping key và secret version:** forensic nhập nhằng.
-6. **Không ghi immutable version:** không xác định được secret nào đã được trả.
-7. **Log secret/expected MAC/raw Authorization để debug:** tự tạo đường rò rỉ.
-8. **Đưa token IAM/Secret Manager credentials vào application audit:** credential disclosure.
-9. **Cho verifier quyền list/export/delete tất cả secrets:** vi phạm least privilege.
-10. **Tin header `purpose` từ request là quyền đọc secret:** client có thể tự khai.
-11. **Thấy `GetSecretValue ALLOWED` rồi kết luận client đã authenticated:** MAC có thể sai.
-12. **Thấy `MAC_VERIFIED` rồi bỏ timestamp/nonce:** replay vẫn có tag đúng.
-13. **Chấp nhận `REVOKED` vì cache còn material:** bypass key policy.
-14. **Cho cache TTL dài vô hạn không invalidation:** lạm dụng credential bị thu hồi.
-15. **Fallback secret cũ khi KMS timeout:** có thể dùng key đã revoke hoặc sai tenant.
-16. **Dùng `X-Verified-Client` do client tự đặt:** giả principal và sai audit.
-17. **Không ký client/key ID vào canonical bytes:** attacker đổi selector ngoài message.
-18. **Chỉ log HTTP 401 mà không có reason/stage:** khó phân biệt IAM denied, wrong MAC và stale timestamp.
-19. **Dùng `claimedKeyId` làm metric label không giới hạn:** attacker gây cardinality explosion.
-20. **Logger nối raw header không escape:** log injection và parser confusion.
-21. **Không kiểm audit sink outage:** giả định một event đã persist dù chỉ ở RAM.
-22. **Bỏ audit do log volume cao mà không policy:** tạo blind spot bắt buộc.
-23. **Coi `Arrays.fill` là xóa sạch mọi bản copy trong JVM:** không thể bảo đảm.
-24. **Tin HMAC mang non-repudiation tuyệt đối:** server/client có cùng secret.
-25. **Tin authn pass đồng nghĩa authz pass:** resource ownership/action vẫn phải kiểm.
-26. **Nhầm nonce TTL với secret lease TTL:** mục tiêu và threat window khác nhau.
-27. **Không audit break-glass và IAM grant changes:** thiếu context cho high-risk material reads.
-28. **Không giữ tombstones key version:** forensic không giải thích được log sau rotate/delete.
+1. **Attributing Secret Manager reads to HTTP `client_id`:** the true actor is the IAM-authenticated workload/API caller.
+2. **Using provider-read counts as HTTP request counts:** caches serve many MAC verifications per fetch.
+3. **Tagging app-emitted events with `provenance=PLATFORM`:** fabricates false trust.
+4. **Not distinguishing material reads from metadata lookups:** obscures sensitivity levels.
+5. **Using one `keyId` field for HMAC keys, KMS wrapping keys, and secret versions:** creates forensic ambiguity.
+6. **Omitting immutable versions:** cannot tell which exact secret bytes were returned.
+7. **Logging secrets/expected MACs/raw `Authorization` for debugging:** creates self-inflicted leaks.
+8. **Putting IAM tokens or Secret Manager credentials in app audits:** credential disclosure.
+9. **Giving verifiers list/export/delete access across all secrets:** violates least privilege.
+10. **Trusting request `purpose` headers to authorize secret reads:** clients can self-assert them.
+11. **Seeing `GetSecretValue ALLOWED` and assuming the client authenticated:** MAC may still mismatch.
+12. **Seeing `MAC_VERIFIED` and skipping timestamps/nonces:** replays still have valid tags.
+13. **Accepting `REVOKED` keys because cache still holds material:** bypasses key policy.
+14. **Setting unbounded cache TTLs with no invalidation:** prolongs abuse of revoked credentials.
+15. **Falling back to old secrets on KMS timeouts:** risks using revoked keys or wrong tenants.
+16. **Trusting client-supplied `X-Verified-Client`:** spoofs principals and corrupts audits.
+17. **Omitting client/key ID from canonical bytes:** lets attackers swap selectors outside the signed message.
+18. **Logging only HTTP 401 with no reason/stage:** obscures IAM denied vs. bad MAC vs. stale timestamp.
+19. **Using `claimedKeyId` as an unbounded metric label:** lets attackers trigger cardinality explosions.
+20. **Concatenating raw headers in loggers without escaping:** enables log injection and parser confusion.
+21. **Not testing audit sink outages:** assumes events persisted when only in RAM.
+22. **Dropping audits silently under high log volume without policy:** creates guaranteed blind spots.
+23. **Treating `Arrays.fill` as total erasure across the JVM:** impossible to guarantee.
+24. **Claiming HMAC provides absolute non-repudiation:** both server and client hold the shared secret.
+25. **Assuming authn pass equals authz pass:** resource ownership and actions still require checks.
+26. **Confusing nonce TTL with secret lease TTL:** different goals and threat windows.
+27. **Not auditing break-glass usage or IAM grant edits:** leaves high-risk material reads unexplained.
+28. **Not retaining key version tombstones:** forensics cannot interpret logs after rotation/deletion.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-**Bài 1 — Actor vs client.** Request khai `client_id=merchant-a`, verifier `svc-verifier-prod` dùng quyền IAM đọc secret từ provider rồi MAC sai. Ai là actor của `SECRET_MATERIAL_READ_ALLOWED`? Trong request audit, `verifiedClientId` được set hay vẫn null?
+**Exercise 1 — Actor vs. client.** A request declares `client_id=merchant-a`; verifier `svc-verifier-prod` reads the secret from the provider via IAM and the MAC fails. Who is the actor of `SECRET_MATERIAL_READ_ALLOWED`? In the request audit, is `verifiedClientId` populated or null?
 
-**Bài 2 — Cache.** Một verifier xử lý 10.000 requests nhưng chỉ đọc Secret Manager 5 lần. Đây có chắc là thiếu 9.995 audit records không? Phân biệt yêu cầu per-material-read với per-secret-use.
+**Exercise 2 — Cache.** A verifier handles 10,000 requests yet calls Secret Manager only 5 times. Are 9,995 audit records necessarily missing? Distinguish per-material-read from per-secret-use requirements.
 
-**Bài 3 — KMS.** Secret được mã hóa bằng wrapping key K1; HMAC client có credential key ID C1 và secret version V1. Hãy thiết kế event có các field tách ba ID, tránh nhầm các rotations.
+**Exercise 3 — KMS.** A secret is encrypted by wrapping key K1; the HMAC client has credential key ID C1 and secret version V1. Design an event separating all three IDs so independent rotations never confuse investigations.
 
-**Bài 4 — Metadata.** Server chỉ lookup key record state và secret locator nhưng chưa decrypt. Có được ghi `SECRET_MATERIAL_READ_ALLOWED` không? Nên ghi gì?
+**Exercise 4 — Metadata.** The server only looks up key record state and secret locator without decrypting. May it emit `SECRET_MATERIAL_READ_ALLOWED`? What should it log instead?
 
-**Bài 5 — IAM.** Thiết kế policy cho `svc-hmac-verifier-prod` chỉ đọc HMAC secrets của audience production; nó có nên được grant quyền `RotateSecret` hoặc `DeleteSecret` không?
+**Exercise 5 — IAM.** Design a policy for `svc-hmac-verifier-prod` reading only HMAC secrets of the production audience; should it receive `RotateSecret` or `DeleteSecret`?
 
-**Bài 6 — Denied.** Một workload không có quyền gọi Secret Manager `GetSecretValue`. Event nào xuất hiện? Làm sao chứng minh không có plaintext trả về ở ranh giới được kiểm soát?
+**Exercise 6 — Denied.** An unauthorized workload calls Secret Manager `GetSecretValue`. Which event fires? How do you verify zero plaintext crossed the controlled boundary?
 
-**Bài 7 — Audit sink.** Nếu audit bắt buộc durable trước khi release material và sink down, có thể tiếp tục trả secret từ cache không? Policy cần xác định gì cho mỗi use và mỗi read?
+**Exercise 7 — Audit sink.** If policy mandates durable auditing before releasing material and the sink is down, can cached secrets still be returned? What must the policy define for per-use vs. per-read?
 
-**Bài 8 — Rotation.** Client A có key old VERIFY_ONLY và key new ACTIVE. Một request dùng old đến sau deadline, secret vẫn trong cache. Kết quả authn phải thế nào?
+**Exercise 8 — Rotation.** Client A has `VERIFY_ONLY` key old and `ACTIVE` key new. A request using old arrives past deadline while its secret stays cached. What must the authn outcome be?
 
-**Bài 9 — Replay.** MAC đúng và cache hit, nhưng nonce đã dùng. `SECRET_CACHE_HIT` có thể đúng trong khi `HMAC_AUTHENTICATED` là false không? Vì sao?
+**Exercise 9 — Replay.** MAC matches and cache hits, yet the nonce was already used. Can `SECRET_CACHE_HIT` be true while `HMAC_AUTHENTICATED` is false? Why?
 
-**Bài 10 — Canonical request.** Thêm key ID, audience và method/raw URI vào hợp đồng ký. Tại sao không đưa raw `Authorization` chứa signature vào canonical bytes?
+**Exercise 10 — Canonical request.** Add key ID, audience, and method/raw URI to the signing contract. Why exclude raw `Authorization` containing the signature from canonical bytes?
 
-**Bài 11 — Gateway.** Proxy rewrite raw query hoặc JSON body. HMAC và cache/provider audit có thể cho những kết quả khác nhau thế nào?
+**Exercise 11 — Gateway.** A proxy rewrites raw queries or JSON bodies. How do HMAC audits vs. cache/provider audits diverge?
 
-**Bài 12 — Incident.** Một operator break-glass đọc secret trong production. Liệt kê actor, target version, MFA, approval, duration, reason, outcome và alert cần có.
+**Exercise 12 — Incident.** A break-glass operator reads a secret in production. List the required actor, target version, MFA, approval, duration, reason, outcome, and alerts.
 
-**Bài 13 — Privacy.** Một developer ghi `SHA-256(raw secret)` vào mọi event. Hash đó có thể là metadata nhạy cảm như thế nào? Có thể dùng identifier nào ít rủi ro hơn?
+**Exercise 13 — Privacy.** A developer logs `SHA-256(raw secret)` in every event. How is that hash still sensitive metadata? What lower-risk identifier should be used?
 
-**Bài 14 — Multi-region.** Một region đã revoke key, region khác còn cached metadata ACTIVE. Làm sao bảo đảm các requests không được accept trái policy? Cần audit version nào?
+**Exercise 14 — Multi-region.** One region revoked a key while another holds cached `ACTIVE` metadata. How do you prevent out-of-policy acceptances? Which version audits are needed?
 
-**Bài 15 — HSM.** Nếu HMAC được tính hoàn toàn trong HSM qua opaque handle, ứng dụng không nhìn thấy plaintext. Event taxonomy cần thay `SECRET_MATERIAL_READ_ALLOWED` thành những operation types nào?
+**Exercise 15 — HSM.** If HMACs run completely inside an HSM via opaque handles so the app never sees plaintext, which operation types replace `SECRET_MATERIAL_READ_ALLOWED` in the event taxonomy?
 
-**Bài 16 — Audit integrity.** Một exporter retry gửi cùng event hai lần và sink lưu cả hai. Hãy đề xuất eventId/dedup, append-only integrity và alert cho missing event.
+**Exercise 16 — Audit integrity.** An exporter retries sending the same event twice and the sink stores both. Propose `eventId`/deduplication, append-only integrity, and missing-event alerts.
 
-**Bài 17 — Java.** Mở rộng demo với `SecretCache.invalidate` ghi một event `SECRET_CACHE_EVICTED` an toàn. Nếu audit sink down khi invalidate, có nên tiếp tục wipe cache? Hãy giải thích fail-safe behavior.
+**Exercise 17 — Java.** Extend the demo with `SecretCache.invalidate` emitting a safe `SECRET_CACHE_EVICTED` event. If the audit sink is down during invalidation, should the cache still wipe the entry? Explain fail-safe behavior.
 
-**Bài 18 — Attribution.** Một HMAC tag match với key v7. Có chứng minh merchant là người duy nhất tạo request không, khi server cũng giữ shared secret? Cần bổ sung kiểm soát chứng cứ nào?
+**Exercise 18 — Attribution.** An HMAC tag matches key v7. Does that prove the merchant alone could have created the request when the server also holds the shared secret? What extra evidence controls are needed?
 
-**Bài 19 — Idempotency.** Client retry một payment bằng nonce/timestamp/HMAC mới, giữ idempotency key cũ. Authentication audit sẽ có bao nhiêu attempts và business ledger có thể có bao nhiêu commits?
+**Exercise 19 — Idempotency.** A client retries a payment with a fresh nonce/timestamp/HMAC while keeping the old idempotency key. How many authentication audit attempts appear vs. how many commits in the business ledger?
 
-**Bài 20 — Threat model.** Một credential read được phép từ service account nhưng nguồn truy cập là một pod lạ. Hãy mô tả cách dùng provider audit, workload attestation, deployment logs, IAM policy và alerts để điều tra.
+**Exercise 20 — Threat model.** A credential read was permitted for a service account, yet came from an unknown pod. Describe how to investigate using provider audits, workload attestation, deployment logs, IAM policies, and alerts.
 
-## 14. Checklist triển khai production
+## 14. Production Deployment Checklist
 
-| Nhóm | Điều phải xác nhận |
+| Area | Must verify |
 |---|---|
-| **Inventory** | Mỗi secret có opaque immutable record/version ID, audience/client owner và chính sách purpose |
-| **Identity** | Audit actor của provider là workload/human IAM principal, không là raw HMAC client claim |
-| **IAM** | Least privilege, tenant/environment isolation, workload identity, tách quyền rotate/delete |
-| **Material access** | `GetSecretValue`/`Decrypt` có đúng provenance, outcome, version, actor và policy |
-| **Cache** | Cache hit khác platform read, key gồm immutable version, TTL/revoke invalidation rõ |
-| **Memory** | Không tạo `String` secret, zeroize best-effort, bảo vệ heap dumps/debug |
-| **Secret transport** | Kênh TLS/mTLS, không phơi plaintext trong error/log/metrics |
-| **Signing contract** | Method, raw URI/query, content type, client/key ID, timestamp, nonce, raw body hash đã ký |
-| **MAC** | HMAC-SHA-256 tag đầy đủ 32 byte, strict Base64URL, `MessageDigest.isEqual` |
-| **Key state** | `ACTIVE/VERIFY_ONLY/REVOKED` theo server-managed time và trusted store |
-| **Replay** | Timestamp seconds, nonce CSPRNG, atomic per-authenticated-client store, TTL phủ full window |
-| **Authn/authz** | Principal chỉ sau MAC/freshness/nonce; quyền resource được kiểm riêng |
-| **Event schema** | Version, eventId, occurredAt/ingestedAt, actor, provenance, operation/outcome, target/version |
-| **Correlation** | Edge request ID, provider request ID, app trace ID có nguồn/trust rõ |
-| **Sensitive fields** | Không log secret, tag, raw Authorization, body hoặc token |
-| **Logging security** | Structured serialization, escape, limits, privacy controls và rate limiting |
-| **Durability** | Append-only/immutable khi required, durable queue/outbox, retries/dedup, lag alerts |
-| **Break-glass** | MFA, approval, time-bound elevation, notification, post-incident review |
-| **Key lifecycle** | Created/rotated/revoked/destroyed, actor khác target, immutable version/tombstone |
-| **Gateway** | Signed fields bảo toàn, duplicate headers reject, no trusted client-supplied principal headers |
-| **Multi-node** | Clock consistency, key-state propagation, shared nonce atomicity, audit events từ mọi region |
-| **Testing** | Wrong MAC, stale, replay, denied secret read, sink fail, cache hit/miss, rotation/revoke |
-| **Governance** | Audit retention, access reviews, privacy, incident response, controlled export |
+| **Inventory** | Every secret has an opaque immutable record/version ID, audience/client owner, and purpose policy |
+| **Identity** | Provider audit actors are workload/human IAM principals, never raw HMAC client claims |
+| **IAM** | Least privilege, tenant/environment isolation, workload identity, separated rotate/delete permissions |
+| **Material access** | `GetSecretValue`/`Decrypt` record exact provenance, outcome, version, actor, and policy |
+| **Cache** | Cache hits distinct from platform reads, keys include immutable versions, explicit TTL/revoke invalidation |
+| **Memory** | No `String` secrets, best-effort zeroization, protected heap dumps/debugging |
+| **Secret transport** | TLS/mTLS channels, zero plaintext in errors/logs/metrics |
+| **Signing contract** | Method, raw URI/query, content type, client/key ID, timestamp, nonce, raw body hash all signed |
+| **MAC** | Full 32-byte HMAC-SHA-256 tag, strict Base64URL, `MessageDigest.isEqual` |
+| **Key state** | `ACTIVE/VERIFY_ONLY/REVOKED` enforced via server-managed time and trusted store |
+| **Replay** | Epoch-second timestamps, CSPRNG nonces, atomic per-authenticated-client store, TTL covering full window |
+| **Authn/authz** | Principal established only after MAC/freshness/nonce; resource permissions checked separately |
+| **Event schema** | Version, `eventId`, `occurredAt`/`ingestedAt`, actor, provenance, operation/outcome, target/version |
+| **Correlation** | Edge request ID, provider request ID, app trace ID with explicit source/trust |
+| **Sensitive fields** | Never log secrets, tags, raw `Authorization`, bodies, or tokens |
+| **Logging security** | Structured serialization, escaping, bounds, privacy controls, and rate limiting |
+| **Durability** | Append-only/immutable when required, durable queues/outboxes, retries/dedup, lag alerts |
+| **Break-glass** | MFA, approvals, time-bound elevation, notifications, post-incident review |
+| **Key lifecycle** | Created/rotated/revoked/destroyed, actor distinct from target, immutable versions/tombstones |
+| **Gateway** | Signed fields preserved, duplicate headers rejected, no trusted client-supplied principal headers |
+| **Multi-node** | Clock consistency, key-state propagation, shared nonce atomicity, audit events across all regions |
+| **Testing** | Wrong MAC, stale, replay, denied secret reads, sink failures, cache hits/misses, rotation/revocation |
+| **Governance** | Audit retention, access reviews, privacy, incident response, controlled exports |
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Audit secret access** không phải việc thêm một dòng `logger.info("key read")`. Nó cần trả lời **actor thực sự nào** truy cập **secret record/version nào**, **thao tác plaintext/metadata/cache hay management nào**, **kết quả gì**, với **nguồn chứng cứ** và **mức bảo vệ log** ra sao.
+**Auditing secret access** is not merely adding `logger.info("key read")`. It must answer **which true actor** accessed **which secret record/version**, via **which operation (plaintext/metadata/cache/management)**, with **what outcome**, under **which provenance**, and protected at **what log security level**.
 
-Trong HMAC request authentication, **workload đọc secret** và **HMAC client gửi request** là hai principal khác nhau. Provider `GetSecretValue` event không chứng minh một client được xác thực; `CACHE_HIT` trong ứng dụng không phải provider read; MAC khớp không tự làm timestamp/nonce hợp lệ; và authentication thành công không cấp quyền trên mọi tài nguyên. Đặc biệt, secret vẫn có thể nằm trong RAM sau revoke hoặc từng bị lộ trước đó, vì vậy audit phải đi cùng IAM, key rotation, cache invalidation, least privilege, incident response và authorization.
+In HMAC request authentication, **the workload reading the secret** and **the HMAC client sending the request** are two different principals. A provider `GetSecretValue` event does not prove a client authenticated; an application `CACHE_HIT` is not a provider read; a matching MAC does not validate timestamps/nonces; and successful authentication grants no blanket permissions across resources. Crucially, secrets can still linger in RAM after revocation or have leaked earlier, so auditing must work alongside IAM, key rotation, cache invalidation, least privilege, incident response, and authorization.
 
-Một triển khai có thể điều tra được sẽ có **event taxonomy rõ**, **actor/provenance/immutable secret version**, **no-secret logging**, **durable tamper-resistant audit**, **atomic anti-replay** và các kiểm thử lỗi multi-node/gateway. HMAC dùng shared secret giúp xác thực request, nhưng **không tự mang non-repudiation** và cũng không thay business idempotency hoặc ledger.
+An investigable implementation combines a **clear event taxonomy**, **actor/provenance/immutable secret versions**, **no-secret logging**, **durable tamper-resistant audits**, **atomic anti-replay**, and multi-node/gateway failure tests. HMAC with shared secrets authenticates requests, yet **does not inherently deliver non-repudiation** and never replaces business idempotency or ledgers.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): MAC dựa trên shared secret.
-- [RFC 4231 — HMAC-SHA-256 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): giá trị kiểm chứng HMAC nguyên thủy.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, authorization và semantics.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing và header parsing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers và gateway conversions.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn tham khảo, **khác** custom contract `hmac-secret-audit-v1`.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): MACs based on shared secrets.
+- [RFC 4231 — HMAC-SHA-256 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): reference values for verifying base HMAC primitives.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, authorization, and semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing and header parsing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers and gateway translations.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): reference standard, **distinct from** custom contract `hmac-secret-audit-v1`.
 - [RFC 4648 — Base-N Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64URL/padding/canonical encoding.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): xây dựng và vận hành log security.
-- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): chính sách và vòng đời khóa.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): nội dung cần ghi/tránh ghi, log injection, log protection.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): kiểm soát truy cập, quản lý và bảo vệ secret.
-- [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): `HmacSHA256` của JCA.
-- [Java SE 17 — MessageDigest](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 và `isEqual`.
-- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): nonce và event identifiers.
-- [Java SE 17 — Clock](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): UTC/fixed clock cho tests.
-- [Java SE 17 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `compute` nguyên tử trong một JVM.
-- [Redis — SET command](https://redis.io/docs/latest/commands/set/): `NX`, `EX` và `PX` cho atomic nonce store.
-
-
-
-
-
-
-
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): building and operating log security.
+- [NIST SP 800-57 Part 1 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key policies and lifecycle.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): what to log/avoid, log injection, log protection.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): access control, management, and secret protection.
+- [Java SE 17 — javax.crypto.Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): JCA `HmacSHA256`.
+- [Java SE 17 — MessageDigest](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 and `isEqual`.
+- [Java SE 17 — SecureRandom](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html): nonces and event identifiers.
+- [Java SE 17 — Clock](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): UTC/fixed clocks for testing.
+- [Java SE 17 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic `compute` within a JVM.
+- [Redis — SET command](https://redis.io/docs/latest/commands/set/): `NX`, `EX`, and `PX` for atomic nonce stores.

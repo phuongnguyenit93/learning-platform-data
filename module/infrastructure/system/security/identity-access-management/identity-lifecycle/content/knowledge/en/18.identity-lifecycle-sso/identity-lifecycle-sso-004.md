@@ -1,161 +1,161 @@
-# SSO giữa ứng dụng trong vòng đời danh tính IAM
+# Cross-Application SSO in the IAM Identity Lifecycle
 
-## 1. SSO giữa ứng dụng là gì?
+## 1. What Is Cross-Application SSO?
 
-**Single Sign-On (SSO) giữa ứng dụng** là khả năng một người dùng **đăng nhập vào nhiều ứng dụng dựa trên cùng một quan hệ tin cậy với hệ thống xác thực tập trung**, mà không phải nhập lại thông tin xác thực ở mỗi ứng dụng trong những điều kiện phiên và chính sách cho phép.
+**Cross-application Single Sign-On (SSO)** is the capability for a user to **log in to multiple applications based on the same trust relationship with a centralized authentication system**, without having to re-enter credentials at each application under permitted session and policy conditions.
 
-Ví dụ: một nhân viên mở **ứng dụng A** để quản lý công việc, sau đó nhấp liên kết sang **ứng dụng B** để xem báo cáo. Nếu cả hai ứng dụng đều tin cậy cùng một **Identity Provider (IdP)** và phiên xác thực tại IdP còn hợp lệ, B có thể hoàn thành giao thức đăng nhập qua IdP mà không yêu cầu nhân viên nhập lại mật khẩu hoặc MFA. B vẫn phải **tự xác minh kết quả xác thực** và thiết lập phiên ứng dụng B.
+For example: an employee opens **Application A** to manage tasks, then clicks a link to **Application B** to view reports. If both applications trust the same **Identity Provider (IdP)** and the authentication session at the IdP remains valid, B can complete the login protocol through the IdP without prompting the employee to re-enter a password or MFA. B must still **independently verify the authentication result** and establish B's application session.
 
-Điều này khác xa mô hình “ứng dụng A gửi mật khẩu cho ứng dụng B”. **SSO tốt không yêu cầu hai ứng dụng chia sẻ mật khẩu người dùng**, không cho ứng dụng A tự cấp quyền vào B và không biến mọi phiên ứng dụng thành một phiên duy nhất.
+This is far different from a model where "Application A sends the password to Application B". **Proper SSO does not require two applications to share user passwords**, does not allow Application A to unilaterally grant permissions into B, and does not turn all application sessions into a single session.
 
-Trong quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, SSO kết nối trải nghiệm đăng nhập với các nhiệm vụ IAM:
+In **Joiner–Mover–Leaver (JML)** identity lifecycle management, SSO connects the login experience with IAM responsibilities:
 
-- **Joiner:** xác minh danh tính, tạo tài khoản IdP, đăng ký MFA, cấp quyền vào những ứng dụng được duyệt.
-- **Mover:** cập nhật thuộc tính và role, thu hồi quyền ứng dụng cũ, kiểm soát claim hoặc phiên còn mang thông tin cũ.
-- **Leaver:** chặn đăng nhập mới, thu hồi tài khoản/quyền, xử lý phiên và token vẫn còn hiệu lực tại từng ứng dụng.
-- **Kiểm toán:** truy vết hành trình xác thực qua IdP và kết quả thực thi quyền tại mỗi ứng dụng để phát hiện **quyền truy cập tồn dư**.
+- **Joiner:** verify identity, create IdP account, enroll MFA, grant permissions to approved applications.
+- **Mover:** update attributes and roles, revoke old application permissions, control claims or sessions still carrying stale info.
+- **Leaver:** block new logins, revoke accounts/permissions, handle sessions and tokens still active at each application.
+- **Auditing:** trace the authentication journey through the IdP and permission enforcement outcomes at each application to detect **residual access**.
 
-### 1.1. Điều kiện để SSO hoạt động
+### 1.1. Prerequisites for SSO to operate
 
-SSO giữa ứng dụng thường cần:
+Cross-application SSO typically requires:
 
-1. Các ứng dụng có **cấu hình tin cậy với IdP**, trực tiếp hoặc qua federation broker.
-2. IdP đã xác thực người dùng bằng phương thức phù hợp, có thể yêu cầu MFA.
-3. Trình duyệt/client có thể thực hiện **luồng chuyển hướng hoặc trao đổi giao thức** theo thiết kế.
-4. Mỗi ứng dụng xác minh thông điệp hoặc token **được phát hành cho chính mình**.
-5. Danh tính được liên kết chính xác, tài khoản và quan hệ nghiệp vụ còn hợp lệ.
-6. Tài nguyên cần truy cập nằm trong **phạm vi quyền mà ứng dụng đã cho phép**.
+1. Applications have a **trust configuration with the IdP**, directly or via a federation broker.
+2. The IdP has authenticated the user with an appropriate method, potentially requiring MFA.
+3. The browser/client can execute the **redirect flow or protocol exchange** as designed.
+4. Each application verifies messages or tokens **issued specifically for itself**.
+5. Identity is accurately linked, and accounts and business relationships remain valid.
+6. The target resource lies within the **permission scope authorized by the application**.
 
-Vì vậy, **đăng nhập được qua SSO không đồng nghĩa có mọi quyền trong ứng dụng**.
+Therefore, **logging in via SSO does not automatically mean holding every permission in the application**.
 
-## 2. Phân biệt SSO, authentication, federation, provisioning và authorization
+## 2. Distinguishing SSO, Authentication, Federation, Provisioning, and Authorization
 
-Những khái niệm liên quan nhưng không thể thay thế lẫn nhau:
+Related concepts that cannot substitute for one another:
 
-| Khái niệm | Giải quyết câu hỏi gì? | Ví dụ |
+| Concept | Question resolved | Example |
 |---|---|---|
-| **Identity proofing** | Người yêu cầu là ai và có đủ căn cứ để liên kết đúng danh tính không? | Xác minh nhân viên mới trước khi tạo tài khoản |
-| **Authentication (AuthN)** | Người đăng nhập có chứng minh được quyền kiểm soát authenticator không? | Mật khẩu + MFA hoặc passkey |
-| **SSO** | Làm sao dùng kết quả xác thực đáng tin để truy cập nhiều ứng dụng thuận tiện? | A và B đăng nhập qua cùng IdP |
-| **Federation** | Làm sao các miền quản trị tin và trao đổi kết quả xác thực với nhau? | Ứng dụng đối tác tin IdP của doanh nghiệp |
-| **Provisioning** | Làm sao tạo, cập nhật hoặc khóa tài khoản/nhóm ở hệ thống đích? | SCIM đồng bộ nhân viên đến SaaS |
-| **Authorization (AuthZ)** | Danh tính được phép làm gì trong ứng dụng? | Chỉ xem báo cáo dự án đã phân công |
-| **Account reconciliation** | Trạng thái tài khoản/quyền thực tế có khớp chính sách không? | Phát hiện tài khoản Leaver vẫn active ở SaaS |
+| **Identity proofing** | Who is the requester, and is there sufficient basis to link the right identity? | Verifying a new employee before creating an account |
+| **Authentication (AuthN)** | Has the user logging in proven control over an authenticator? | Password + MFA or passkey |
+| **SSO** | How can trusted authentication results be reused to access multiple applications conveniently? | A and B log in via the same IdP |
+| **Federation** | How do administrative domains trust and exchange authentication results with one another? | Partner app trusts corporate IdP |
+| **Provisioning** | How are accounts/groups created, updated, or locked at target systems? | SCIM syncs employees to SaaS |
+| **Authorization (AuthZ)** | What is the identity permitted to do inside the application? | View only assigned project reports |
+| **Account reconciliation** | Does actual account/permission state match policy? | Detecting a Leaver account still active in SaaS |
 
-**OIDC** là một lớp xác thực danh tính xây trên OAuth 2.0; **SAML 2.0** là một cơ chế federation thường dùng trong doanh nghiệp. **OAuth 2.0** chủ yếu là khuôn khổ cấp quyền truy cập được ủy quyền, **không phải mặc nhiên là một giao thức đăng nhập thay cho OIDC**.
+**OIDC** is an identity authentication layer built on OAuth 2.0; **SAML 2.0** is a federation mechanism commonly used in enterprises. **OAuth 2.0** is primarily a framework for granting delegated access rights, **not inherently a login protocol replacing OIDC**.
 
-### 2.1. SSO không có nghĩa “một token dùng cho mọi ứng dụng”
+### 2.1. SSO does not mean "one token for every application"
 
-Một ID token phát hành cho **ứng dụng A** không nên bị A chuyển thẳng sang B để B xem đó là bằng chứng đăng nhập hợp lệ. Token có **issuer, audience, thời hạn, chữ ký và mục đích** cụ thể. Trong SSO dựa trên trình duyệt, **B tự khởi tạo giao dịch đăng nhập với IdP** để nhận kết quả được phát hành riêng cho B.
+An ID token issued for **Application A** must not be forwarded directly by A to B for B to treat as valid login proof. A token has specific **issuer, audience, lifetime, signature, and purpose**. In browser-based SSO, **B initiates its own login transaction with the IdP** to receive a result issued specifically for B.
 
-Tương tự, một access token dành cho API X **không tự nhiên được phép** gọi API Y. Mỗi bên nhận cần kiểm tra audience, scope và các điều kiện ủy quyền phù hợp.
+Similarly, an access token intended for API X **is not automatically permitted** to call API Y. Each recipient must check audience, scope, and appropriate authorization conditions.
 
-## 3. Kiến trúc SSO giữa hai ứng dụng
+## 3. Architecture of SSO Between Two Applications
 
-Giả sử người dùng dùng **Ứng dụng A — Cổng công việc** và **Ứng dụng B — Hệ thống báo cáo**, với một IdP tập trung.
+Suppose a user uses **Application A — Work Hub** and **Application B — Reporting System**, with a centralized IdP.
 
 ```mermaid
 flowchart TD
-    U["Người dùng / Browser"] --> A["Ứng dụng A: Công việc"]
-    U --> B["Ứng dụng B: Báo cáo"]
-    A <-->|"OIDC hoặc SAML riêng cho A"| I["IdP: xác thực + MFA + session chung"]
-    B <-->|"OIDC hoặc SAML riêng cho B"| I
-    H["HRIS / Hợp đồng"] -->|"JML, trạng thái quan hệ"| IAM["IAM / IGA"]
-    IAM -->|"Tài khoản, thuộc tính, role"| I
+    U["User / Browser"] --> A["Application A: Work"]
+    U --> B["Application B: Reports"]
+    A <-->|"OIDC or SAML specific to A"| I["IdP: authentication + MFA + shared session"]
+    B <-->|"OIDC or SAML specific to B"| I
+    H["HRIS / Contracts"] -->|"JML, relationship state"| IAM["IAM / IGA"]
+    IAM -->|"Accounts, attributes, roles"| I
     IAM -->|"SCIM / API provisioning"| A
     IAM -->|"SCIM / API provisioning"| B
-    IAM -->|"RBAC/ABAC, phê duyệt"| P["Policy / Access Governance"]
-    A -->|"Phiên và quyền riêng"| PA["Tài nguyên của A"]
-    B -->|"Phiên và quyền riêng"| PB["Tài nguyên của B"]
+    IAM -->|"RBAC/ABAC, approvals"| P["Policy / Access Governance"]
+    A -->|"Separate session and permissions"| PA["Resources of A"]
+    B -->|"Separate session and permissions"| PB["Resources of B"]
     I --> L["Audit / Security Monitoring"]
     A --> L
     B --> L
 ```
 
-Có **ba lớp trạng thái quan trọng**:
+There are **three critical state layers**:
 
-| Lớp | Ai quản lý? | Ví dụ trạng thái |
+| Layer | Who manages it? | State example |
 |---|---|---|
-| **Phiên tại IdP** | IdP | Người dùng đã xác thực, thời điểm và phương thức MFA |
-| **Phiên ứng dụng A** | Ứng dụng A | Cookie/session riêng, role và quyền của A |
-| **Phiên ứng dụng B** | Ứng dụng B | Cookie/session riêng, role và quyền của B |
+| **IdP session** | IdP | User authenticated, timestamp, and MFA method |
+| **Application A session** | Application A | Separate cookie/session, A's roles and permissions |
+| **Application B session** | Application B | Separate cookie/session, B's roles and permissions |
 
-IdP có thể cho trải nghiệm SSO khi B chuyển trình duyệt tới IdP. Tuy nhiên, **phiên A và B không tự động là cùng một cookie**. Chúng có thể khác miền, thời hạn, chính sách bảo mật và cơ chế logout.
+The IdP can provide an SSO experience when B redirects the browser to the IdP. However, **A's and B's sessions are not automatically the same cookie**. They can differ in domain, lifetime, security policies, and logout mechanisms.
 
-### 3.1. Mối quan hệ tin cậy
+### 3.1. Trust relationships
 
-Mỗi ứng dụng cần cấu hình IdP theo giao thức:
+Each application must configure the IdP per protocol:
 
-- **OIDC:** issuer, client ID, redirect URI, public keys/JWKS, flow, scope và chính sách token.
-- **SAML:** entity ID, metadata, endpoint, certificate/signing policy, audience, Recipient/Destination và các yêu cầu đối chiếu.
-- **Đồng bộ tài khoản:** mapping subject ID và account ID ở ứng dụng.
-- **Phân quyền:** role, group, ABAC và phê duyệt riêng cho tài nguyên đích.
+- **OIDC:** issuer, client ID, redirect URI, public keys/JWKS, flow, scopes, and token policies.
+- **SAML:** entity ID, metadata, endpoints, certificate/signing policy, audience, Recipient/Destination, and matching requirements.
+- **Account synchronization:** mapping subject ID and application account ID.
+- **Authorization:** roles, groups, ABAC, and approvals specific to target resources.
 
-**Việc cả A và B cùng hiển thị nút “Login with Company” chưa chứng minh cấu hình đủ an toàn**; từng ứng dụng phải xác thực đúng IdP và thông điệp dành cho mình.
+**Both A and B displaying a "Login with Company" button does not prove secure configuration**; each application must validate the right IdP and messages intended for itself.
 
-## 4. Người dùng chuyển từ ứng dụng A sang B như thế nào?
+## 4. How Does a User Move from Application A to B?
 
-Giả sử nhân viên đã đăng nhập A và có phiên IdP còn hiệu lực.
+Suppose the employee is already logged in to A and holds an active IdP session.
 
-1. Người dùng nhấp liên kết `https://reports.example.org` từ A hoặc mở B trực tiếp.
-2. B kiểm tra **phiên riêng của B**. Nếu chưa có, B bắt đầu một giao dịch đăng nhập với IdP.
-3. Browser chuyển hướng đến IdP với yêu cầu chứa thông tin client và ngữ cảnh giao dịch.
-4. IdP kiểm tra **phiên IdP** và chính sách của B; nếu đã đáp ứng, có thể không yêu cầu nhập lại thông tin xác thực.
-5. IdP trả về kết quả giao thức dành cho **B**, chẳng hạn authorization code của OIDC hoặc SAML response.
-6. B kiểm tra đầy đủ bằng chứng và ràng buộc giao dịch, liên kết với đúng tài khoản ứng dụng.
-7. B đánh giá trạng thái tài khoản và **quyền truy cập B**, tạo phiên riêng của B nếu được phép.
-8. Người dùng vào B mà không phải thực hiện lại những bước đăng nhập không cần thiết.
+1. User clicks `https://reports.example.org` from A or opens B directly.
+2. B checks **B's own session**. If absent, B initiates a login transaction with the IdP.
+3. Browser redirects to the IdP with a request containing client info and transaction context.
+4. IdP checks the **IdP session** and B's policy; if satisfied, it may not require re-entering credentials.
+5. IdP returns a protocol result intended for **B**, such as an OIDC authorization code or SAML response.
+6. B thoroughly validates the evidence and transaction binding, linking to the right application account.
+7. B evaluates account state and **access permissions for B**, creating B's own session if permitted.
+8. User enters B without repeating unnecessary login steps.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant A as Ứng dụng A
-    participant B as Ứng dụng B
+    actor U as User
+    participant A as Application A
+    participant B as Application B
     participant I as IdP
-    participant D as IAM / Quyền ứng dụng
-    U->>A: Đã đăng nhập A và mở liên kết B
-    A-->>U: Điều hướng đến B
+    participant D as IAM / App Permissions
+    U->>A: Already logged into A and opens link to B
+    A-->>U: Navigate to B
     U->>B: GET /reports
-    B->>B: Chưa có session B
-    B-->>U: Redirect đến IdP cho client B
-    U->>I: Authorization / SSO request cho B
-    I->>I: Kiểm tra phiên IdP, MFA và policy B
-    alt Cần xác thực bổ sung
-        I-->>U: Yêu cầu MFA / reauthentication
-        U->>I: Hoàn tất thử thách
+    B->>B: No session B yet
+    B-->>U: Redirect to IdP for client B
+    U->>I: Authorization / SSO request for B
+    I->>I: Check IdP session, MFA, and B policy
+    alt Supplemental auth needed
+        I-->>U: Require MFA / reauthentication
+        U->>I: Complete challenge
     end
-    I-->>U: Redirect kết quả dành riêng cho B
-    U->>B: Gửi code hoặc SAML response theo giao thức
-    B->>I: OIDC code exchange nếu dùng OIDC
-    I-->>B: Token dành cho B
-    B->>B: Xác minh issuer, audience, nonce/state hoặc SAML conditions
-    B->>D: Kiểm tra account/role/entitlement B
-    D-->>B: Cho phép theo chính sách
-    B-->>U: Thiết lập session B và hiển thị báo cáo
+    I-->>U: Redirect result specific to B
+    U->>B: Send code or SAML response per protocol
+    B->>I: OIDC code exchange if using OIDC
+    I-->>B: Tokens intended for B
+    B->>B: Verify issuer, audience, nonce/state or SAML conditions
+    B->>D: Check B account/role/entitlements
+    D-->>B: Allow per policy
+    B-->>U: Establish session B and display report
 ```
 
-Điểm cần nhớ: **A không truyền mật khẩu hoặc session cookie của mình cho B**. A chỉ có thể đưa người dùng đến B. Việc B tạo session phải dựa trên **giao thức đăng nhập độc lập và kiểm tra quyền**.
+Key takeaway: **A does not pass its password or session cookie to B**. A can only navigate the user to B. B creating a session must rest on an **independent login protocol and permission check**.
 
-## 5. OIDC Authorization Code Flow trong SSO giữa ứng dụng
+## 5. OIDC Authorization Code Flow in Cross-Application SSO
 
-**OpenID Connect (OIDC)** thường được sử dụng cho các ứng dụng web và hệ thống hiện đại. Với luồng Authorization Code, ứng dụng B (OIDC Relying Party/client) chuyển trình duyệt đến Authorization Server/OpenID Provider, nhận **authorization code** rồi đổi code thành token qua kênh phù hợp.
+**OpenID Connect (OIDC)** is widely used for web applications and modern systems. With Authorization Code flow, Application B (OIDC Relying Party/client) redirects the browser to the Authorization Server/OpenID Provider, receives an **authorization code**, and exchanges the code for tokens over an appropriate channel.
 
-### 5.1. Các bước cốt lõi
+### 5.1. Core steps
 
-1. B tạo giao dịch OIDC với `state` khó đoán để ràng buộc phản hồi vào đúng phiên.
-2. B sử dụng `nonce` khi cần cho quy trình xác thực OIDC để liên kết ID token với giao dịch; bảo đảm xác minh đúng theo flow và policy.
-3. Với client dùng PKCE, B tạo `code_verifier`, gửi `code_challenge` và chỉ dùng verifier ở bước đổi code.
-4. Browser được chuyển tới authorization endpoint của **IdP đã tin cậy**.
-5. Nếu phiên IdP đã đủ mức xác thực, người dùng không cần nhập mật khẩu; nếu chưa đủ, IdP yêu cầu bước bổ sung.
-6. IdP chuyển **authorization code** về redirect URI đã đăng ký của B.
-7. B đổi code qua token endpoint, theo kiểu xác thực client và PKCE thích hợp.
-8. B **xác minh ID token** rồi quyết định có tạo session ứng dụng hay không.
-9. B áp dụng authorization cho tài nguyên bên trong B.
+1. B creates an OIDC transaction with an unpredictable `state` to bind the response to the right session.
+2. B uses `nonce` when required for the OIDC auth flow to bind the ID token to the transaction; ensure verification per flow and policy.
+3. For clients using PKCE, B creates a `code_verifier`, sends `code_challenge`, and uses the verifier only during code exchange.
+4. Browser is redirected to the authorization endpoint of the **trusted IdP**.
+5. If the IdP session meets the authentication level, the user need not enter a password; if insufficient, the IdP prompts for supplemental steps.
+6. IdP sends the **authorization code** to B's registered redirect URI.
+7. B exchanges the code at the token endpoint using appropriate client authentication and PKCE.
+8. B **verifies the ID token** before deciding whether to create an application session.
+9. B enforces authorization for resources inside B.
 
-### 5.2. Ví dụ thông điệp ở mức khái niệm
+### 5.2. Conceptual message example
 
-Ví dụ URL được viết thành từng dòng để minh họa các tham số; **không dùng các chuỗi giá trị giả này trong sản xuất**.
+The example URL is formatted across lines to illustrate parameters; **do not use these placeholder values in production**.
 
 ```text
 GET https://idp.example.org/authorize?
@@ -169,567 +169,567 @@ GET https://idp.example.org/authorize?
     code_challenge_method=S256
 ```
 
-Ở bước đổi code, B sử dụng `code_verifier` cùng các tham số mà provider yêu cầu. **Authorization code ngắn hạn không phải access token và không được dùng trực tiếp để gọi API nghiệp vụ.**
+At the code exchange step, B uses `code_verifier` along with parameters required by the provider. **The short-lived authorization code is not an access token and must not be used directly to call business APIs.**
 
-### 5.3. Những thông tin B phải kiểm tra
+### 5.3. What B must verify
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 |---|---|
-| `issuer (iss)` | Token đến từ đúng IdP được cấu hình |
-| `audience (aud)` | ID token được phát hành cho client B, không phải client A |
-| Chữ ký và thuật toán được chấp thuận | Ngăn token giả và lỗi xác minh thuật toán |
-| `exp`, `iat` và điều kiện thời gian | Không dùng token hết hạn hoặc bất thường |
-| `nonce` nếu được sử dụng | Ràng buộc ID token với giao dịch đăng nhập |
-| `state` | Chống trộn giao dịch/CSRF trong authorization response |
-| `redirect_uri` và PKCE | Ngăn nhận code sai client/redirect hoặc bị chiếm |
-| Subject liên kết với issuer | Tránh ghép nhầm tài khoản của người khác |
-| `acr`, `amr`, `auth_time` khi chính sách cần | Đánh giá MFA hoặc mức xác thực đã đạt, có còn mới không |
+| `issuer (iss)` | Token comes from the exact configured IdP |
+| `audience (aud)` | ID token was issued for client B, not client A |
+| Signature and approved algorithms | Prevent forged tokens and algorithm verification flaws |
+| `exp`, `iat`, and time conditions | Reject expired or anomalous tokens |
+| `nonce` if used | Binds ID token to login transaction |
+| `state` | Prevents transaction mix-up/CSRF in authorization response |
+| `redirect_uri` and PKCE | Prevents accepting codes for wrong client/redirect or interception |
+| Subject bound to issuer | Avoids misbinding to another person's account |
+| `acr`, `amr`, `auth_time` when policy requires | Evaluates MFA or achieved assurance level and freshness |
 
-Các kiểm tra trên là **nhóm kiểm soát đại diện**, không thay thế hướng dẫn triển khai OIDC và cấu hình provider cụ thể. Kiểm tra ở app B phải dùng thư viện giao thức đã được kiểm chứng, không tự viết các bước xác minh chữ ký/token sơ sài.
+These checks are a **representative set of controls**, not a replacement for OIDC implementation guides and provider-specific configuration. Verification in app B must use vetted protocol libraries rather than writing superficial signature/token checks by hand.
 
-### 5.4. ID token và access token dùng khác nhau
+### 5.4. ID tokens and access tokens serve different uses
 
-**ID token** diễn đạt sự kiện xác thực cho OIDC client và không nên bị xem như bearer token chung cho API. **Access token** dành cho tài nguyên/API được cấp quyền theo scope và audience riêng. Sự phân biệt này đặc biệt quan trọng khi B gọi API hoặc khi A muốn nhúng nội dung từ B.
+An **ID token** expresses an authentication event for the OIDC client and should not be treated as a generic bearer token for APIs. An **access token** is for resources/APIs granted access under specific scopes and audiences. This distinction is especially critical when B calls APIs or when A embeds content from B.
 
-## 6. SAML 2.0 khi các ứng dụng dùng chung IdP
+## 6. SAML 2.0 When Applications Share an IdP
 
-Nhiều ứng dụng doanh nghiệp sử dụng **SAML 2.0**, trong đó ứng dụng là **Service Provider (SP)** và IdP đưa ra **SAML assertion** về kết quả xác thực.
+Many enterprise applications use **SAML 2.0**, where the application is a **Service Provider (SP)** and the IdP issues a **SAML assertion** carrying the authentication outcome.
 
 ### 6.1. SP-initiated SSO
 
-Một luồng phổ biến:
+A common flow:
 
-1. Người dùng truy cập **ứng dụng B**, chưa có phiên.
-2. B tạo `AuthnRequest` và chuyển trình duyệt đến IdP.
-3. IdP nhận diện B và kiểm tra phiên xác thực hiện tại.
-4. Nếu cần, IdP yêu cầu đăng nhập hoặc MFA; nếu không, tận dụng phiên hiện có.
-5. IdP trả `SAML Response` có assertion theo binding được cấu hình.
-6. B kiểm tra chữ ký, issuer, audience, recipient, thời gian và ràng buộc phản hồi với request.
-7. B ánh xạ subject và đánh giá quyền, rồi tạo session riêng.
+1. User accesses **Application B** without a session.
+2. B creates an `AuthnRequest` and redirects the browser to the IdP.
+3. IdP identifies B and checks the current authentication session.
+4. If needed, IdP prompts for login or MFA; otherwise, it leverages the existing session.
+5. IdP returns a `SAML Response` containing an assertion per configured binding.
+6. B checks signature, issuer, audience, recipient, timestamps, and response-to-request binding.
+7. B maps the subject and evaluates permissions, then creates its own session.
 
-### 6.2. Những điều phải xác minh với SAML
+### 6.2. What must be verified with SAML
 
-- **Chữ ký** bằng certificate/trust metadata đúng; không chấp nhận assertion giả hoặc response không đúng chính sách ký.
-- **Issuer** và **AudienceRestriction** dành cho SP B.
-- **Recipient/Destination** và endpoint nhận phản hồi.
-- **InResponseTo** đối với luồng SP-initiated, có chống replay và xử lý request ID.
-- **NotBefore/NotOnOrAfter** và giới hạn phiên thích hợp.
-- **SubjectConfirmation** đúng loại và điều kiện.
-- **NameID hoặc thuộc tính định danh** theo hợp đồng mapping, không hợp nhất tài khoản dựa vào email tùy ý.
-- Chống **XML signature wrapping** và các lỗi parser, dùng thư viện SAML đáng tin.
+- **Signature** using the right certificate/trust metadata; reject forged assertions or responses violating signing policy.
+- **Issuer** and **AudienceRestriction** targeting SP B.
+- **Recipient/Destination** and response-receiving endpoint.
+- **InResponseTo** for SP-initiated flows, with anti-replay and request ID handling.
+- **NotBefore/NotOnOrAfter** and appropriate session constraints.
+- **SubjectConfirmation** of the proper type and conditions.
+- **NameID or identity attributes** per mapping contract; do not merge accounts based on arbitrary email.
+- Defenses against **XML signature wrapping** and parser flaws using a trusted SAML library.
 
-**SAML assertion dành cho B không được dùng trực tiếp làm chứng cứ đăng nhập vào A.** Mỗi SP có ranh giới tin cậy, audience và phiên riêng, dù cùng IdP.
+**A SAML assertion intended for B must not be used directly as login evidence into A.** Each SP has its own trust boundary, audience, and session, even with the same IdP.
 
 ### 6.3. IdP-initiated SSO
 
-Người dùng cũng có thể chọn ô ứng dụng B từ **portal của IdP**. Một số hệ thống dùng IdP-initiated SAML, nơi B không có `AuthnRequest` ban đầu để đối chiếu. Luồng này cần đánh giá kỹ khả năng ràng buộc giao dịch và chống unsolicited response, hoặc ưu tiên SP-initiated khi chính sách yêu cầu.
+Users can also select Application B's tile from the **IdP portal**. Some systems use IdP-initiated SAML, where B lacks a prior `AuthnRequest` to correlate against. This flow requires careful evaluation of transaction binding and unsolicited-response defenses, or preferring SP-initiated when policy mandates.
 
-Không mặc định mọi ứng dụng hoặc IdP hỗ trợ cùng một mức đảm bảo ở cả hai chế độ.
+Do not assume every application or IdP supports the same level of assurance in both modes.
 
-## 7. Phiên đăng nhập: IdP session khác application session
+## 7. Login Sessions: IdP Session Differs from Application Session
 
-Một trải nghiệm SSO dễ khiến người dùng nghĩ “đã đăng nhập một lần thì mọi nơi đã đăng nhập”. Về kỹ thuật, có thể tồn tại nhiều phiên:
+An SSO experience easily leads users to think "logged in once means logged in everywhere". Technically, multiple sessions may exist:
 
-| Phiên / trạng thái | Thuộc bên nào? | Tác động thường gặp |
+| Session / state | Belongs to whom? | Common impact |
 |---|---|---|
-| **IdP browser session** | IdP | Có thể cho phép B đăng nhập không nhập lại credential |
-| **Application A session** | A | Cho phép truy cập A theo policy A |
-| **Application B session** | B | Cho phép truy cập B theo policy B |
-| **OIDC refresh token** | Authorization server/client được cấp | Có thể cấp access token mới theo policy |
-| **OIDC access token** | API/resource server theo audience | Cho phép gọi API nếu còn hợp lệ và đủ quyền |
-| **SAML assertion** | Được phát hành cho SP cụ thể | Bằng chứng thiết lập phiên, không phải cookie chung |
-| **Local API key / PAT** | Ứng dụng cụ thể | Có thể hoạt động độc lập với phiên IdP |
+| **IdP browser session** | IdP | May allow B to log in without re-entering credentials |
+| **Application A session** | A | Permits accessing A per A's policy |
+| **Application B session** | B | Permits accessing B per B's policy |
+| **OIDC refresh token** | Authorization server/issued client | Can mint new access tokens per policy |
+| **OIDC access token** | Resource server/API per audience | Permits calling API if still valid and authorized |
+| **SAML assertion** | Issued for a specific SP | Proof to establish a session, not a shared cookie |
+| **Local API key / PAT** | Specific application | Can operate independently of IdP sessions |
 
-**Không nên chia sẻ một cookie phiên trên nhiều ứng dụng khác miền** để thay cho giao thức SSO. Cookie có scope và bảo mật riêng; dùng cookie chung sai cách có thể tạo rủi ro chiếm phiên hoặc khó cô lập khi một ứng dụng bị xâm nhập.
+**Do not share a single session cookie across multiple apps on different domains** as a substitute for SSO protocols. Cookies have dedicated scopes and security properties; misusing shared cookies can introduce session hijacking risks or hinder isolation when one app is compromised.
 
-### 7.1. Vì sao B có thể vẫn hỏi đăng nhập lại?
+### 7.1. Why might B still ask to log in again?
 
-Các trường hợp hợp lý gồm:
+Legitimate reasons include:
 
-- Phiên IdP đã hết hạn hoặc bị thu hồi.
-- B yêu cầu **authentication freshness** cao hơn.
-- B cần MFA mạnh hơn A theo rủi ro tài nguyên.
-- User đã đổi tài khoản, tenant hoặc môi trường browser.
-- Chính sách `prompt=login`, `max_age` hoặc ngữ cảnh xác thực yêu cầu thao tác mới.
-- Browser chặn một cơ chế kiểm tra phiên ngầm mà ứng dụng dựa vào.
-- B chưa được cấp quyền hoặc tài khoản B chưa được provision.
+- The IdP session expired or was revoked.
+- B requires higher **authentication freshness**.
+- B requires stronger MFA than A based on resource risk.
+- User switched accounts, tenants, or browser profiles.
+- Policy `prompt=login`, `max_age`, or authentication context requires fresh action.
+- Browser blocked a silent session-check mechanism relied upon by the app.
+- B lacks authorization or B's account has not been provisioned.
 
-Đăng nhập lại **không tự động chứng minh SSO bị lỗi**; có thể là kết quả đúng của chính sách.
+Re-login **does not automatically prove SSO is broken**; it can be the intended outcome of policy.
 
-### 7.2. Third-party cookie và silent authentication
+### 7.2. Third-party cookies and silent authentication
 
-Một số giải pháp cũ cố kiểm tra IdP session trong iframe hoặc dùng cookie bên thứ ba để **silent authentication**. Trình duyệt hiện đại có chính sách hạn chế cookie/iframe theo ngữ cảnh, vì vậy cách này không phải bảo đảm bền vững.
+Some older solutions attempted to check the IdP session inside an iframe or use third-party cookies for **silent authentication**. Modern browsers restrict cookies/iframes by context, so this is not a durable guarantee.
 
-**Top-level redirect** qua IdP vẫn là mô hình phổ biến cho tương tác đăng nhập. Ứng dụng phải thiết kế xử lý lỗi kiểm tra phiên, timeout và các chính sách browser thay vì coi thất bại trong iframe là bằng chứng người dùng chưa từng đăng nhập.
+**Top-level redirects** through the IdP remain the prevalent model for login interactions. Applications must handle session-check failures, timeouts, and browser policies rather than treating iframe failures as proof the user never logged in.
 
-## 8. MFA và step-up khi đi từ A sang B
+## 8. MFA and Step-Up When Moving from A to B
 
-SSO giúp tái sử dụng **kết quả xác thực được IdP tin cậy** trong giới hạn policy, nhưng **mức xác thực mà B yêu cầu có thể cao hơn A**.
+SSO allows reusing an **IdP-trusted authentication result** within policy limits, yet **the authentication level B requires can exceed A's**.
 
-Ví dụ:
+For example:
 
-- A là cổng tin tức nội bộ, cho phép phiên thông thường.
-- B là ứng dụng tài chính, yêu cầu MFA phishing-resistant và xác thực gần đây.
-- Dù IdP session còn hợp lệ, B có thể đề nghị IdP **step-up authentication** trước khi tạo phiên B hoặc cho thực hiện giao dịch nhạy cảm.
+- A is an internal news portal allowing standard sessions.
+- B is a finance application requiring phishing-resistant MFA and recent authentication.
+- Even if the IdP session remains valid, B can request **step-up authentication** from the IdP before creating B's session or permitting sensitive transactions.
 
-### 8.1. Không suy luận “đã có MFA” chỉ từ một cờ
+### 8.1. Do not infer "MFA happened" from a single flag
 
-Một hệ thống có thể cung cấp ngữ cảnh xác thực theo OIDC/SAML, ví dụ `acr`, `amr`, `auth_time` hoặc Authentication Context. B phải xác minh:
+A system can provide authentication context via OIDC/SAML, such as `acr`, `amr`, `auth_time`, or Authentication Context. B must verify:
 
-1. Thông tin ngữ cảnh đến từ IdP được tin cậy.
-2. Mức xác thực đáp ứng **policy của B**, không chỉ một nhãn bất kỳ.
-3. Xác thực đủ **mới** cho giao dịch cần bảo vệ.
-4. Phương thức đã dùng thực sự phù hợp, ví dụ phishing-resistant nếu cần.
+1. The context information comes from a trusted IdP.
+2. The authentication level meets **B's policy**, not just an arbitrary label.
+3. Authentication is sufficiently **fresh** for the protected transaction.
+4. The method used is actually appropriate, e.g., phishing-resistant if required.
 
-**MFA enrollment** (đã đăng ký thiết bị) khác với việc **MFA authentication** thực sự được dùng trong phiên này. Một tài khoản có passkey trong hồ sơ không chứng minh lần đăng nhập hiện tại đã dùng passkey.
+**MFA enrollment** (having registered a device) differs from **MFA authentication** actually used in this session. An account having a passkey on file does not prove the current login used the passkey.
 
-### 8.2. Reauthentication và quyền quản trị
+### 8.2. Reauthentication and administrative privileges
 
-Đối với hệ thống quản trị hoặc phê duyệt thanh toán, B có thể yêu cầu xác thực lại, dùng PAM, session ngắn hơn hoặc phê duyệt nghiệp vụ. **MFA mạnh không thay thế phân quyền** và không cho phép người dùng vào B nếu role chưa được chấp thuận.
+For administrative systems or payment approvals, B can require reauthentication, PAM, shorter sessions, or business approvals. **Strong MFA does not replace authorization** and does not allow a user into B if the role has not been approved.
 
-## 9. Danh tính qua nhiều ứng dụng: liên kết theo khóa nào?
+## 9. Cross-Application Identity: Which Key to Link By?
 
-Ứng dụng A và B có thể dùng cùng một tên hiển thị hoặc email, nhưng **email không phải khóa danh tính bất biến**. Người dùng có thể đổi email, trùng bí danh, có nhiều hợp đồng hoặc nhiều tài khoản ở các tenant khác nhau.
+Applications A and B may share the same display name or email, yet **email is not an immutable identity key**. Users can change emails, collide on aliases, hold multiple contracts, or hold multiple accounts across tenants.
 
-### 9.1. Mô hình liên kết danh tính
+### 9.1. Identity linking model
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
-| Lớp | Giá trị giả định | Dùng để làm gì? |
+| Layer | Assumed value | What is it used for? |
 |---|---|---|
-| HRIS | `worker_id = W-5210` | Khóa nhân sự trong nguồn có thẩm quyền |
-| IAM | `identity_id = I-5210` | Liên kết một người với các quan hệ nghiệp vụ |
-| OIDC | `(iss, sub) = (https://idp.example.org, a91f...)` | Khóa chủ thể trong phạm vi issuer |
-| App A | `local_account_id = A-873` | Tài khoản nội bộ A |
-| App B | `local_account_id = B-226` | Tài khoản nội bộ B |
+| HRIS | `worker_id = W-5210` | Workforce key in authoritative source |
+| IAM | `identity_id = I-5210` | Binds one person to business relationships |
+| OIDC | `(iss, sub) = (https://idp.example.org, a91f...)` | Subject key scoped to issuer |
+| App A | `local_account_id = A-873` | Internal account in A |
+| App B | `local_account_id = B-226` | Internal account in B |
 
-**Cặp `(issuer, subject)`** thường là nền tảng nhận diện đáng tin của OIDC, không chỉ `sub` đứng riêng nếu ứng dụng tin nhiều issuer. Với SAML, cần chính sách xử lý NameID/thuộc tính và issuer tương ứng.
+The **`(issuer, subject)` pair** is typically the reliable foundation in OIDC, not `sub` alone if the app trusts multiple issuers. For SAML, policies for handling NameID/attributes and the corresponding issuer are required.
 
-### 9.2. Account linking phải có kiểm soát
+### 9.2. Account linking must be controlled
 
-Khi một người đổi email hoặc được chuyển giữa IdP, không được tự ghép vào tài khoản B chỉ vì địa chỉ email vừa trùng với bản ghi sẵn có. Cần xác minh:
+When someone changes email or migrates between IdPs, do not automatically merge into B's account merely because the email address matches an existing record. Verify:
 
-- Danh tính từ issuer tin cậy có đúng là người được cấp local account không?
-- Có dấu vết provisioning/SCIM hoặc liên kết admin hợp lệ không?
-- App B đã có một tài khoản thuộc một chủ thể khác dùng email tương tự chưa?
-- Có thay đổi tenant hoặc pháp nhân làm thay đổi quyền hay không?
+- Does the identity from the trusted issuer match the person granted the local account?
+- Is there valid provisioning/SCIM evidence or admin linkage?
+- Does App B already hold an account belonging to a different subject using a similar email?
+- Did a tenant or legal-entity change alter permissions?
 
-**Account takeover có thể xảy ra ở bước linking**, ngay cả khi giao thức OIDC/SAML xác minh chữ ký chính xác.
+**Account takeover can happen during linking**, even when OIDC/SAML signature validation passes cleanly.
 
-## 10. SSO không đồng nghĩa có tài khoản hoặc quyền ở B
+## 10. SSO Does Not Equate to Having an Account or Permissions in B
 
-Tại thời điểm người dùng truy cập B, có ít nhất ba câu hỏi độc lập:
+At the moment a user accesses B, there are at least three independent questions:
 
-1. IdP có xác thực được người dùng với mức đáp ứng policy không?
-2. **Tài khoản B** có tồn tại hoặc có được tạo theo cơ chế được phép không?
-3. **Quyền B** có được phê duyệt cho người dùng này hay không?
+1. Did the IdP authenticate the user at a level meeting policy?
+2. Does **Account B** exist, or may it be created under an authorized mechanism?
+3. Are **B's permissions** approved for this user?
 
-### 10.1. Provisioning trước bằng SCIM/API
+### 10.1. Pre-provisioning via SCIM/API
 
-IAM/IGA có thể provision user, group và thuộc tính đến B **trước lần đăng nhập đầu tiên**:
+IAM/IGA can provision users, groups, and attributes to B **before the first login**:
 
-- Joiner tạo tài khoản B với trạng thái và ngày hiệu lực thích hợp.
-- Mover cập nhật role/nhóm và thu hồi quyền cũ.
-- Leaver disable/deprovision tài khoản B, độc lập với việc IdP còn session hay không.
-- Reconciliation đọc lại account/role thực tế để phát hiện sai lệch.
+- Joiner creates Account B with appropriate status and effective date.
+- Mover updates roles/groups and revokes old permissions.
+- Leaver disables/deprovisions Account B, regardless of whether the IdP still holds a session.
+- Reconciliation reads back actual accounts/roles to detect drift.
 
-SCIM chỉ hỗ trợ những thao tác mà ứng dụng B thực sự triển khai; một số role local có thể nằm ngoài SCIM.
+SCIM only supports operations that Application B actually implements; some local roles may sit outside SCIM.
 
 ### 10.2. Just-in-Time (JIT) provisioning
 
-Ứng dụng B cũng có thể tạo local account **khi người dùng SSO lần đầu**. JIT provisioning cần kiểm soát:
+Application B can also create a local account **on the user's first SSO**. JIT provisioning requires controls:
 
-- Chỉ chấp nhận issuer/tenant được tin cậy.
-- Liên kết đúng subject, không tự chiếm account bằng email trùng.
-- Xác định người dùng có quan hệ và quyền đăng nhập B hợp lệ.
-- Không tự gán role admin hay quyền rộng chỉ vì đăng nhập thành công.
-- Bảo đảm có cơ chế vô hiệu hóa tài khoản B khi Leaver, kể cả không đăng nhập lại.
+- Accept only trusted issuers/tenants.
+- Link to the exact subject; never hijack accounts via matching emails.
+- Verify the user holds a valid relationship and eligibility to log in to B.
+- Never auto-assign admin roles or broad privileges merely upon successful login.
+- Ensure a mechanism exists to disable Account B on Leaver, even without logging in again.
 
-**JIT chỉ tạo tài khoản đúng lúc, không phải Just-in-Time privileged access.** Hai thuật ngữ cùng chữ viết tắt nhưng giải quyết các vấn đề khác nhau.
+**JIT creates accounts just in time, not Just-in-Time privileged access.** Both terms share an acronym yet solve different problems.
 
-### 10.3. Quyền theo RBAC/ABAC
+### 10.3. Permissions via RBAC/ABAC
 
-A và B có thể đánh giá quyền khác nhau dựa trên:
+A and B can evaluate permissions differently based on:
 
-- **RBAC:** vai trò/nhóm được phê duyệt.
-- **ABAC:** phòng ban, dự án, tenant, phân loại dữ liệu, thời gian hoặc tình trạng quan hệ công việc.
-- **IGA:** phê duyệt, Separation of Duties (SoD), hạn sử dụng ngoại lệ.
-- **Deny và policy cục bộ:** hạn chế truy cập trong từng ứng dụng.
+- **RBAC:** approved roles/groups.
+- **ABAC:** department, project, tenant, data classification, time, or employment relationship status.
+- **IGA:** approvals, Separation of Duties (SoD), exception expirations.
+- **Denies and local policies:** per-application access restrictions.
 
-Ví dụ, người dùng có quyền **xem danh mục dự án ở A** không tự động có quyền **xuất dữ liệu khách hàng từ B**.
+For example, a user permitted to **view project catalogs in A** does not automatically hold permission to **export customer data from B**.
 
-## 11. OIDC/SAML claims và dữ liệu quyền không nên dùng tùy tiện
+## 11. OIDC/SAML Claims and Permission Data Must Not Be Used Arbitrarily
 
-IdP có thể gửi một số thuộc tính danh tính qua token hoặc assertion, nhưng **không phải mọi thuộc tính đều đáng tin cho mọi quyết định quyền**.
+The IdP can send certain identity attributes via tokens or assertions, yet **not every attribute is trustworthy for every permission decision**.
 
-### 11.1. Những rủi ro thường gặp
+### 11.1. Common risks
 
-| Thiết kế sai | Hậu quả |
+| Flawed design | Consequence |
 |---|---|
-| Dùng `email` làm duy nhất khóa account linking | Gộp nhầm người hoặc chiếm tài khoản |
-| Tin trường `role=admin` từ client chưa xác thực | Cấp quyền sai |
-| B dùng ID token có `aud` dành cho A | Chấp nhận token ngoài phạm vi |
-| Gán quyền từ nhóm IdP mà không xác nhận source/tenant | Vượt ranh giới tin cậy |
-| Sử dụng group claim cũ từ token đã phát hành lâu | Quyền Mover/Leaver không phản ánh hiện tại |
-| Đưa quá nhiều PII hoặc nhóm vào assertion/token | Tăng rò rỉ thông tin, kích thước token |
-| Mapping group name theo chuỗi hiển thị dễ trùng | Nhầm role hoặc tenant |
-| Tin `amr=mfa` mà không hiểu chính sách IdP | Không đáp ứng yêu cầu MFA cụ thể của B |
+| Using `email` as sole account-linking key | Mismerging people or account takeover |
+| Trusting `role=admin` from an unverified client | Erroneous privilege grant |
+| B accepting an ID token whose `aud` is for A | Accepting out-of-scope token |
+| Granting permissions from IdP groups without confirming source/tenant | Trust boundary crossing |
+| Using stale group claims from long-lived tokens | Mover/Leaver permissions fail to reflect current reality |
+| Stuffing excessive PII or groups into assertions/tokens | Increases data leakage and token bloat |
+| Mapping group names by collision-prone display strings | Wrong role or tenant |
+| Trusting `amr=mfa` without understanding IdP policy | Fails B's specific MFA requirements |
 
-### 11.2. Phương án đáng tin hơn
+### 11.2. More reliable approaches
 
-- Dùng khóa định danh ổn định và kiểm tra **issuer/audience**.
-- Giảm claims xuống mức cần thiết; không phát hành dữ liệu HR nhạy cảm nếu không cần.
-- Dùng **mapping theo group/role ID và policy version** thay vì tên tự khai báo.
-- Với quyền nhạy cảm, ứng dụng nên kiểm tra thông tin còn hiệu lực tại điểm quyết định nếu kiến trúc hỗ trợ.
-- Kiểm tra hiệu lực của hợp đồng, assignment, phê duyệt và SoD.
-- Dùng TTL phù hợp, cơ chế thu hồi phiên/token và reconciliation để giảm quyền tồn dư.
+- Use stable identifier keys and check **issuer/audience**.
+- Minimize claims to what is necessary; do not emit sensitive HR data unnecessarily.
+- Use **mappings by group/role ID and policy version** instead of self-declared names.
+- For sensitive permissions, applications should check current validity at decision time if architecture permits.
+- Check contract, assignment, approval, and SoD validity.
+- Use appropriate TTLs, session/token revocation, and reconciliation to reduce residual access.
 
-## 12. Các kiểu kết nối SSO giữa ứng dụng
+## 12. Cross-Application SSO Connection Patterns
 
-Có nhiều cách người dùng di chuyển giữa A và B:
+There are several ways users move between A and B:
 
-| Kiểu | Cách hoạt động | Lưu ý |
+| Pattern | How it works | Notes |
 |---|---|---|
-| **Mở B trực tiếp** | B redirect đến IdP, tận dụng phiên IdP | Cách cơ bản và rõ ràng |
-| **Link từ A sang B** | A điều hướng đến URL B; B tự làm SSO | Không gửi token của A cho B |
-| **IdP application portal** | Chọn ứng dụng từ danh sách IdP | Kiểm tra mô hình SP-initiated/IdP-initiated |
-| **Deep link tới tài nguyên B** | B lưu đích hợp lệ rồi hoàn thành SSO | Chống open redirect và tampering `returnUrl` |
-| **Ứng dụng B nhúng trong A** | iframe/embedded app với session và cookie riêng | Browser policy, CSP/frame-ancestors, clickjacking, third-party cookies |
-| **Mobile app A mở B** | Mỗi app dùng luồng OIDC phù hợp và phiên IdP/browser chung khi có | Không dùng WebView tùy tiện hoặc chia sẻ token lộ giữa apps |
-| **Cross-organization federation** | B tin IdP đối tác/broker theo thỏa thuận | Cần sponsor, tenant boundary, account mapping và giới hạn quyền |
+| **Opening B directly** | B redirects to IdP, leveraging IdP session | Fundamental and explicit approach |
+| **Link from A to B** | A navigates to B's URL; B runs its own SSO | Never send A's tokens to B |
+| **IdP application portal** | Select app from IdP list | Verify SP-initiated/IdP-initiated model |
+| **Deep link to resource in B** | B saves valid target then completes SSO | Prevent open redirect and `returnUrl` tampering |
+| **B embedded inside A** | iframe/embedded app with separate session and cookies | Browser policies, CSP/frame-ancestors, clickjacking, third-party cookies |
+| **Mobile app A opens B** | Each app uses appropriate OIDC flow and shared IdP/browser session when present | Avoid arbitrary WebViews or leaking shared tokens between apps |
+| **Cross-organization federation** | B trusts partner/broker IdP per agreement | Requires sponsor, tenant boundary, account mapping, and permission limits |
 
-### 12.1. Deep link phải giữ đúng ý định và an toàn
+### 12.1. Deep links must preserve intent safely
 
-Khi B yêu cầu người dùng đăng nhập trước khi mở `/reports/project-7`, ứng dụng có thể lưu đường dẫn mong muốn trong trạng thái giao dịch phía server. Sau khi nhận kết quả SSO hợp lệ, B chỉ điều hướng đến **đích nội bộ được kiểm soát và có quyền truy cập**.
+When B requires login before opening `/reports/project-7`, the app can store the intended path in server-side transaction state. Upon receiving a valid SSO result, B redirects only to a **controlled internal target to which the user has access**.
 
-**Không cho bất kỳ `returnUrl` tùy ý trỏ đến miền ngoài** nếu chưa có cơ chế kiểm tra chặt, vì có thể biến luồng SSO thành open redirect hoặc rò rỉ mã/tokens.
+**Never allow an arbitrary `returnUrl` pointing to external domains** without strict validation, as it can turn the SSO flow into an open redirect or leak codes/tokens.
 
-### 12.2. SSO và đăng nhập giữa các ứng dụng di động
+### 12.2. SSO and login across mobile apps
 
-Ứng dụng native thường dùng **system browser/authorization agent** theo mô hình phù hợp để tận dụng phiên IdP được bảo vệ. Dùng embedded WebView cho luồng đăng nhập có thể không đáp ứng khuyến nghị bảo mật của nền tảng/giao thức và khiến ứng dụng host quan sát credential.
+Native apps typically use the **system browser/authorization agent** per appropriate patterns to leverage protected IdP sessions. Using an embedded WebView for login flows may fail platform/protocol security guidance and expose credentials to the host app.
 
-Mỗi app vẫn cần client ID, redirect URI và cơ chế PKCE/token storage riêng, tránh “chuyển access token A sang B” để tạo SSO tắt.
+Each app still needs its own client ID, redirect URI, and PKCE/token storage, avoiding "passing A's access token to B" as a shortcut SSO.
 
-## 13. App A gọi API của B có phải SSO không?
+## 13. Is App A Calling B's API Considered SSO?
 
-Không nên trộn **đăng nhập SSO cho người dùng** với **ủy quyền gọi API giữa ứng dụng**.
+Do not mix **user SSO login** with **delegated app-to-app API authorization**.
 
-Giả sử A muốn gọi API của B để lấy dữ liệu thay người dùng. Đây là tình huống **OAuth 2.0 delegated authorization**, không chỉ là chuyển hướng SSO qua browser.
+Suppose A wants to call B's API to fetch data on behalf of the user. This is an **OAuth 2.0 delegated authorization** scenario, not merely a browser SSO redirect.
 
-- Access token phải được cấp cho **đúng API/resource audience**, scope và người dùng/ứng dụng được ủy quyền.
-- Backend A không nên chuyển ID token hoặc access token dành cho A sang B nếu B không phải audience.
-- Nếu kiến trúc cần delegation, có thể sử dụng **token exchange hoặc on-behalf-of flow** khi authorization server và các API hỗ trợ, với chính sách và kiểm soát tin cậy rõ ràng.
-- API B phải kiểm tra token, quyền và tài nguyên mục tiêu; không chỉ tin rằng A đã đăng nhập người dùng.
-- Đối với tác vụ máy–máy không có người dùng, dùng **workload identity/client credentials hoặc cơ chế phù hợp**, không mượn phiên MFA của một cá nhân.
+- Access tokens must be issued for the **exact API/resource audience**, scope, and authorized user/application.
+- Backend A should not forward an ID token or access token intended for A to B if B is not the audience.
+- If the architecture requires delegation, **token exchange or on-behalf-of flows** may be used when supported by the authorization server and APIs, with explicit trust policies and controls.
+- API B must validate tokens, permissions, and target resources; never merely trust that A logged the user in.
+- For non-human background tasks, use **workload identity/client credentials or appropriate mechanisms**, never borrowing an individual's MFA session.
 
-### 13.1. So sánh nhanh
+### 13.1. Quick comparison
 
-| Tình huống | Đúng mô hình |
+| Scenario | Right model |
 |---|---|
-| Người dùng từ A mở giao diện B | B tự thực hiện OIDC/SAML login qua IdP |
-| A gọi API B thay người dùng | Delegated OAuth/token exchange phù hợp, nếu được hỗ trợ |
-| Worker nền gọi B không có người dùng | Workload identity và quyền máy–máy |
-| B cần kiểm tra người dùng có role Finance | Authorization ở B/Policy Engine, không suy từ UI A |
-| Người dùng nghỉ việc nhưng A còn refresh token | Thu hồi credential/token và kiểm tra quyền tại API |
+| User moves from A to open B's UI | B performs its own OIDC/SAML login via IdP |
+| A calls B's API on behalf of user | Appropriate delegated OAuth/token exchange, if supported |
+| Background worker calls B without a user | Workload identity and machine-to-machine permissions |
+| B needs to verify user holds Finance role | Authorization at B/Policy Engine, not inferred from A's UI |
+| User departs while A still holds a refresh token | Revoke credentials/tokens and check permissions at API |
 
-## 14. SSO giữa ứng dụng trong Joiner lifecycle
+## 14. Cross-Application SSO in the Joiner Lifecycle
 
-Trong **Joiner**, việc có một IdP chung giúp người mới đăng nhập thuận tiện, nhưng tài khoản và entitlement của từng ứng dụng vẫn phải được chuẩn bị.
+In **Joiner**, sharing an IdP makes logging in convenient for new hires, yet accounts and entitlements for each application still need preparation.
 
-Ví dụ quy trình:
+Example workflow:
 
-1. HRIS xác nhận hợp đồng và ngày bắt đầu của nhân viên `W-5210`.
-2. IAM kiểm tra nguồn có thẩm quyền, ánh xạ identity ID và **identity proofing** theo policy.
-3. IdP tạo tài khoản; người mới đăng ký MFA/passkey qua luồng bootstrap an toàn.
-4. IGA/RBAC/ABAC tính quyền vào A và B, xác định phê duyệt cần thiết.
-5. SCIM/API provision những tài khoản và nhóm cần có; hoặc cấu hình JIT của B với điều kiện chặt.
-6. Tới thời điểm có hiệu lực, người dùng đăng nhập A tại IdP.
-7. Khi mở B, B sử dụng phiên IdP còn hợp lệ để hoàn thành **luồng SSO riêng của B**.
-8. B xác minh phiên/token và role theo quyền đã duyệt, rồi cho phép tài nguyên phù hợp.
-9. IAM đối soát account/entitlement tại A và B, không chỉ kiểm tra login A đã thành công.
+1. HRIS confirms contract and start date of employee `W-5210`.
+2. IAM checks authoritative source, maps identity ID, and performs **identity proofing** per policy.
+3. IdP creates account; new hire enrolls MFA/passkey via secure bootstrap flow.
+4. IGA/RBAC/ABAC computes permissions for A and B and identifies required approvals.
+5. SCIM/API provisions necessary accounts and groups; or configure B's JIT with strict gating.
+6. At effective time, the user logs into A via IdP.
+7. When opening B, B leverages the valid IdP session to complete **B's own SSO flow**.
+8. B verifies session/token and roles per approved permissions, then permits appropriate resources.
+9. IAM reconciles accounts/entitlements at A and B, not just checking that login to A succeeded.
 
-**Có phiên IdP không có nghĩa B phải tạo tài khoản cho mọi nhân viên.** Nếu B chỉ dành cho nhân viên tài chính thì một nhân viên phòng khác phải bị từ chối hợp lệ, ngay cả khi đăng nhập IdP thành công.
+**Having an IdP session does not mean B must create an account for every employee.** If B is solely for finance staff, an employee from another department must be legitimately denied, even when IdP login succeeds.
 
-## 15. SSO giữa ứng dụng trong Mover lifecycle
+## 15. Cross-Application SSO in the Mover Lifecycle
 
-Khi nhân viên chuyển phòng, IdP vẫn có thể cho SSO mượt mà giữa A và B, nhưng **vai trò và quyền tại mỗi ứng dụng phải thay đổi**.
+When an employee transfers departments, the IdP can still provide smooth SSO between A and B, yet **roles and permissions at each application must change**.
 
-Giả sử `W-5210` chuyển từ Sales sang Finance:
+Suppose `W-5210` moves from Sales to Finance:
 
-| Thành phần | Trước Mover | Sau Mover |
+| Component | Before Mover | After Mover |
 |---|---|---|
-| Danh tính IdP | Vẫn là một identity | Duy trì identity, cập nhật thuộc tính |
-| Ứng dụng A | Role Sales | Gỡ quyền Sales không còn cần |
-| Ứng dụng B | Chưa có role Finance | Cấp role Finance được duyệt |
-| IdP session | Có thể vẫn hợp lệ | Kiểm tra policy/session nếu thay đổi nhạy cảm |
-| Token/claim cũ | Có thể chứa `department=SALES` | Xử lý refresh, TTL hoặc tái xác thực theo rủi ro |
-| Role direct trong ứng dụng | Có thể giữ quyền cũ | Đọc lại và thu hồi nếu không còn căn cứ |
+| IdP identity | Same identity | Maintain identity, update attributes |
+| Application A | Sales role | Remove unneeded Sales permissions |
+| Application B | No Finance role yet | Grant approved Finance role |
+| IdP session | May still be valid | Check policy/session if sensitive change |
+| Old token/claims | May contain `department=SALES` | Handle refresh, TTL, or re-auth per risk |
+| Direct role in app | May retain old permissions | Read back and revoke if no longer justified |
 
-Một thay đổi trong HRIS có thể dẫn đến:
+An HRIS change can trigger:
 
-- **Mover theo RBAC:** gỡ nhóm cũ, thêm nhóm mới, kiểm tra SoD.
-- **Mover theo ABAC:** đổi thuộc tính phòng ban/dự án và cập nhật chính sách tài nguyên.
-- **Step-up:** yêu cầu xác thực mạnh hơn khi vai trò mới nhạy cảm.
-- **Session reevaluation:** bảo đảm người dùng không tiếp tục giữ quyền qua token hoặc session cache cũ.
+- **RBAC Mover:** remove old groups, add new groups, check SoD.
+- **ABAC Mover:** update department/project attributes and refresh resource policies.
+- **Step-up:** require stronger authentication if the new role is sensitive.
+- **Session reevaluation:** ensure the user does not retain permissions via stale tokens or session caches.
 
-**SSO không tự thu hồi quyền do app lưu nội bộ.** Nếu B vẫn có role `sales-exporter` gán trực tiếp, việc đổi `department` ở IdP có thể chưa làm quyền đó biến mất.
+**SSO does not automatically revoke permissions stored internally by apps.** If B still has a directly assigned `sales-exporter` role, updating `department` at the IdP may not remove that permission.
 
-## 16. SSO giữa ứng dụng trong Leaver lifecycle
+## 16. Cross-Application SSO in the Leaver Lifecycle
 
-**Leaver** là trường hợp SSO mang rủi ro quyền tồn dư rõ rệt nhất. Một người có thể bị khóa tài khoản IdP nhưng vẫn có **session B đang hoạt động**, access token đã phát hành hoặc tài khoản local chưa bị disable.
+**Leaver** is where SSO carries the sharpest residual access risk. Someone may have their IdP account locked while still holding an **active session in B**, issued access tokens, or an un-disabled local account.
 
-### 16.1. Những thao tác cần phối hợp
+### 16.1. Actions to coordinate
 
-1. Nhận sự kiện Leaver có thẩm quyền, kiểm tra identity/account mapping và thời điểm hiệu lực.
-2. Khóa hoặc disable tài khoản tại IdP để ngăn xác thực mới.
-3. Thu hồi IdP session và refresh token theo khả năng hệ thống.
-4. Gửi logout/revocation tới A/B khi có hỗ trợ và được cấu hình đúng.
-5. Deprovision hoặc disable account tại từng ứng dụng qua SCIM/API/connector.
-6. Gỡ group membership, quyền trực tiếp và role còn gắn với công việc cũ.
-7. Thu hồi credential độc lập như PAT, API key, SSH key, quyền PAM nếu có.
-8. Đối soát **quyền có hiệu lực thực tế** tại ứng dụng và các API liên quan.
-9. Ghi những đường truy cập chưa thu hồi được, cảnh báo và xử lý theo SLA.
+1. Receive authoritative Leaver event, verify identity/account mapping and effective time.
+2. Lock or disable the account at the IdP to prevent new authentications.
+3. Revoke IdP sessions and refresh tokens per system capabilities.
+4. Send logout/revocation to A/B when supported and properly configured.
+5. Deprovision or disable accounts at each application via SCIM/API/connector.
+6. Remove group memberships, direct grants, and roles tied to the former job.
+7. Revoke independent credentials such as PATs, API keys, SSH keys, and PAM privileges if present.
+8. Reconcile **actual effective permissions** at applications and related APIs.
+9. Record unrevoked access paths, alert, and remediate per SLA.
 
-### 16.2. Logout ở một nơi có làm mọi nơi logout không?
+### 16.2. Does logging out in one place log out everywhere?
 
-**Không mặc nhiên.** Cần phân biệt:
+**Not automatically.** Distinguish:
 
-| Hành động | Tác động thường gặp | Điều chưa tự chứng minh |
+| Action | Typical impact | What is not automatically proven |
 |---|---|---|
-| Người dùng logout A | Kết thúc phiên A | B và IdP đã logout |
-| Logout tại IdP | Kết thúc một phần trạng thái phiên IdP | Mọi session ứng dụng đều bị hủy |
-| OIDC Front-Channel Logout | Có thể thông báo qua browser cho các RP được hỗ trợ | Tất cả RP nhận và hoàn tất khi browser bị hạn chế |
-| OIDC Back-Channel Logout | IdP có thể gửi thông điệp server-to-server đến RP tích hợp | RP không hỗ trợ hoặc token/API độc lập đã mất hiệu lực |
-| SAML Single Logout | Có thể phối hợp logout giữa SP/IdP theo cấu hình | Mọi SP chắc chắn đã nhận và xử lý |
-| Disable user tại B | Ngăn truy cập theo ngữ nghĩa ứng dụng B | Mọi access token đã phát hành bị thu hồi ngay |
+| User logs out of A | Ends A's session | That B and IdP logged out |
+| Logout at IdP | Ends part of IdP session state | That all app sessions are destroyed |
+| OIDC Front-Channel Logout | Can notify supported RPs via browser | That all RPs received and completed under browser restrictions |
+| OIDC Back-Channel Logout | IdP can send server-to-server message to integrated RPs | That unsupported RPs or independent tokens/APIs are invalidated |
+| SAML Single Logout | Can coordinate logout between SP/IdP per config | That every SP definitely received and processed it |
+| Disable user in B | Blocks access per B's semantics | That all issued access tokens are instantly revoked |
 
-Các cơ chế logout **phụ thuộc khả năng của provider, ứng dụng và phiên/token**. Không được khẳng định rằng “logout một lần” đồng nghĩa “không còn mọi đường truy cập”.
+Logout mechanisms **depend on provider, application, and session/token capabilities**. Never assert that "logging out once" equals "no remaining access paths".
 
-### 16.3. Thu hồi quyền ngay cả khi token còn sống
+### 16.3. Revoking permissions even while tokens are alive
 
-Một hệ thống sử dụng **JWT tự xác minh ngoại tuyến** có thể tiếp tục chấp nhận token tới khi hết hạn nếu không có cơ chế kiểm tra hiệu lực bổ sung. Do đó:
+A system using **offline self-verifying JWTs** can continue accepting tokens until expiry without supplemental validity checks. Therefore:
 
-- Thiết kế TTL phù hợp rủi ro.
-- Cân nhắc introspection, kiểm tra trạng thái tài khoản/quyền tại API hoặc revocation theo khả năng kiến trúc.
-- Kiểm soát refresh token và session.
-- Đặt SLA/biện pháp bù với quyền nhạy cảm.
-- Đọc lại trạng thái từng đích để không bỏ sót hệ thống legacy.
+- Design risk-appropriate TTLs.
+- Consider introspection, account/permission status checks at APIs, or revocation per architectural capability.
+- Control refresh tokens and sessions.
+- Set SLAs/compensating controls for sensitive permissions.
+- Read back state per target so legacy systems are not missed.
 
-## 17. Kết nối liên tổ chức và nhiều IdP
+## 17. Cross-Organization Connections and Multiple IdPs
 
-SSO giữa ứng dụng còn xuất hiện khi A thuộc doanh nghiệp, B thuộc đối tác hoặc hai ứng dụng tin những IdP khác nhau thông qua **identity federation broker**.
+Cross-application SSO also arises when A belongs to the enterprise, B belongs to a partner, or two apps trust different IdPs via an **identity federation broker**.
 
-### 17.1. Các ranh giới tin cậy
+### 17.1. Trust boundaries
 
-- **Home IdP:** xác thực người dùng thuộc một tổ chức.
-- **Broker/Hub:** liên kết các IdP hoặc biến đổi assertion/token theo cấu hình.
-- **Ứng dụng B:** chỉ chấp nhận issuer, audience và điều kiện chính sách đã được thỏa thuận.
-- **Sponsor/contract:** quyết định người dùng ngoài tổ chức có quan hệ truy cập hợp lệ hay không.
-- **IGA:** quản lý phê duyệt và thu hồi quyền tài nguyên trong tổ chức nhận truy cập.
+- **Home IdP:** authenticates users belonging to an organization.
+- **Broker/Hub:** bridges IdPs or transforms assertions/tokens per configuration.
+- **Application B:** accepts only agreed issuers, audiences, and policy conditions.
+- **Sponsor/contract:** determines whether external users hold a valid access relationship.
+- **IGA:** manages approvals and permission revocation within the resource-hosting organization.
 
-Một IdP đối tác xác thực đúng một tài khoản **không cho ứng dụng B quyền tin rằng tài khoản đó là nhân viên chính thức**, hoặc cho phép mọi role bên đối tác tự động trở thành role nội bộ.
+A partner IdP accurately authenticating an account **does not give Application B grounds to treat that account as a full-time employee**, nor allow partner roles to automatically become internal roles.
 
-### 17.2. Account linking qua broker
+### 17.2. Account linking through a broker
 
-Khi có nhiều issuer, hệ thống nên giữ **nguồn danh tính, subject ổn định, tenant và quan hệ liên kết**. Không gộp hai subject chỉ vì tên/email giống nhau. Nếu broker thay đổi `sub` hoặc định dạng NameID, việc chuyển đổi phải được kiểm soát để không chiếm tài khoản local.
+When multiple issuers exist, systems should retain **identity source, stable subject, tenant, and linkage relationship**. Never merge two subjects simply for matching names/emails. If a broker alters `sub` or NameID formats, the transition must be controlled to prevent local account takeover.
 
-### 17.3. Leaver đối tác
+### 17.3. Partner Leaver
 
-Khi hợp đồng nhà thầu hết hạn, B cần **thu hồi local account/role/guest membership** ngay cả khi Home IdP của đối tác vẫn xác thực được người đó. Chấm dứt quan hệ nghiệp vụ là sự kiện thuộc nguồn hợp đồng/sponsor; không nên chờ đối tác xóa danh tính của họ.
+When a contractor's agreement expires, B must **revoke local accounts/roles/guest memberships** even if the partner's Home IdP still authenticates that person. Business relationship termination originates from the contract/sponsor source; do not wait for the partner to delete their identity.
 
-## 18. Bảo mật thiết kế SSO giữa ứng dụng
+## 18. Security of Cross-Application SSO Design
 
-Một hệ thống SSO nối nhiều ứng dụng có thể tạo **điểm tập trung rủi ro**: IdP bị xâm nhập, client đăng ký sai, redirect mở hoặc mapping nhầm có thể ảnh hưởng diện rộng.
+An SSO system linking many applications can create a **risk concentration point**: a compromised IdP, misregistered client, open redirect, or erroneous mapping can have wide blast radius.
 
-### 18.1. Kiểm soát phía IdP
+### 18.1. IdP-side controls
 
-- Yêu cầu MFA/phishing-resistant authentication theo loại tài nguyên và rủi ro.
-- Quản lý client/SP registration, redirect/ACS URL và trust metadata.
-- Bảo vệ khóa ký, quản lý rotation và việc công bố JWKS/metadata.
-- Giới hạn session lifetime và authentication freshness theo chính sách.
-- Chặn tài khoản Leaver, phát tín hiệu/session revocation khi được hỗ trợ.
-- Ghi audit login, client, phương thức MFA, kết quả và bất thường.
+- Require MFA/phishing-resistant authentication per resource type and risk.
+- Govern client/SP registration, redirect/ACS URLs, and trust metadata.
+- Protect signing keys, manage rotation, and publish JWKS/metadata safely.
+- Bound session lifetimes and authentication freshness per policy.
+- Block Leaver accounts and emit session revocation signals when supported.
+- Audit logins, clients, MFA methods, outcomes, and anomalies.
 
-### 18.2. Kiểm soát phía ứng dụng
+### 18.2. Application-side controls
 
-- Dùng thư viện OIDC/SAML đã được kiểm tra; không tự ghép token hoặc bỏ signature validation.
-- Kiểm tra chính xác **issuer, audience, chữ ký, thời gian và giao dịch**.
-- Chỉ chấp nhận redirect URI và endpoint được đăng ký, chống open redirect.
-- Sử dụng `state`/`nonce`/PKCE và phương pháp CSRF tương ứng.
-- Kiểm soát local session, cookie `Secure`, `HttpOnly`, `SameSite` phù hợp, chống session fixation.
-- Áp dụng **authorization tại B**; không suy từ việc người dùng đã vào A.
-- Quản lý token theo audience, scope và thời hạn; tránh gửi token vào URL, log hoặc browser storage không an toàn.
-- Kiểm tra app account status, SSO claim mapping và stale entitlement.
-- Có quy trình logout, thu hồi quyền và trạng thái khi IdP không còn truy cập được.
+- Use vetted OIDC/SAML libraries; never hand-roll tokens or skip signature validation.
+- Verify exact **issuer, audience, signature, timestamps, and transaction**.
+- Accept only registered redirect URIs and endpoints; prevent open redirects.
+- Use `state`/`nonce`/PKCE and corresponding CSRF defenses.
+- Control local sessions, appropriate `Secure`, `HttpOnly`, `SameSite` cookies, and prevent session fixation.
+- Enforce **authorization at B**; never infer from the user having entered A.
+- Manage tokens by audience, scope, and expiry; avoid leaking tokens in URLs, logs, or insecure browser storage.
+- Check app account status, SSO claim mapping, and stale entitlements.
+- Maintain procedures for logout, permission revocation, and behavior when the IdP is unreachable.
 
-### 18.3. Phishing, mix-up và token substitution
+### 18.3. Phishing, mix-up, and token substitution
 
-Khi ứng dụng tin nhiều issuer hoặc sử dụng nhiều authorization server, phải có cơ chế chống **authorization server mix-up** và đảm bảo authorization response được gắn đúng nhà cung cấp đã chọn. Tương tự, không chấp nhận token có audience của app khác hoặc thuật toán không nằm trong danh sách tin cậy.
+When an app trusts multiple issuers or uses multiple authorization servers, include defenses against **authorization server mix-up** and ensure authorization responses match the exact selected provider. Similarly, reject tokens with another app's audience or untrusted algorithms.
 
-Không cho người dùng chuyển tới trang IdP giả dựa trên tham số `idp_url` tự do; danh sách issuer/metadata phải được quản trị có thẩm quyền.
+Do not redirect users to fake IdP pages based on free-form `idp_url` parameters; issuer/metadata lists must be authoritatively governed.
 
-### 18.4. Privacy và data minimization
+### 18.4. Privacy and data minimization
 
-SSO qua nhiều ứng dụng **không có nghĩa tất cả ứng dụng cần toàn bộ dữ liệu nhân sự**. Claims nên giới hạn đến các thuộc tính cần cho định danh và chính sách. Không truyền thông tin nhạy cảm chỉ để tiện debug hoặc tạo hồ sơ local.
+Cross-application SSO **does not mean every application needs full HR records**. Claims should be restricted to attributes required for identification and policy. Never transmit sensitive data merely for debugging convenience or populating local profiles.
 
-## 19. Ví dụ thực tế: đi từ ứng dụng công việc sang báo cáo
+## 19. Practical Example: Moving from Work App to Reports
 
-Giả sử công ty có:
+Suppose a company has:
 
-- **WorkHub (A):** cổng công việc nội bộ.
-- **ReportCenter (B):** hệ thống báo cáo có dữ liệu nhạy cảm.
-- **Corporate IdP:** hỗ trợ OIDC và MFA.
-- **HRIS/IGA:** nguồn trạng thái nhân sự, role và phê duyệt.
+- **WorkHub (A):** internal work portal.
+- **ReportCenter (B):** reporting system with sensitive data.
+- **Corporate IdP:** supports OIDC and MFA.
+- **HRIS/IGA:** source of workforce state, roles, and approvals.
 
-Nhân viên **Mai**, có mã `W-5210`, thuộc phòng Phân tích dữ liệu, được quyền truy cập A và chỉ xem báo cáo tổng hợp trong B.
+Employee **Mai**, ID `W-5210`, in Data Analytics, is authorized to access A and only view summary reports in B.
 
-### 19.1. Bước 1 — Đăng nhập vào A
+### 19.1. Step 1 — Logging in to A
 
-Mai đăng nhập A qua Corporate IdP bằng passkey theo chính sách. A nhận ID token có audience là client A, xác minh rồi tạo session A.
+Mai logs in to A via Corporate IdP using a passkey per policy. A receives an ID token with audience set to client A, verifies it, and creates session A.
 
-### 19.2. Bước 2 — Từ A mở B
+### 19.2. Step 2 — Opening B from A
 
-Mai nhấp `Xem báo cáo`. A điều hướng browser đến ReportCenter. B không có session nên thực hiện OIDC Authorization Code Flow **với client ID của B**.
+Mai clicks `View reports`. A navigates the browser to ReportCenter. B lacks a session, so it executes OIDC Authorization Code Flow **with B's client ID**.
 
-IdP thấy phiên đăng nhập của Mai còn hợp lệ. Vì mức xác thực của phiên đáp ứng chính sách đọc báo cáo tổng hợp, IdP trả code cho B mà không yêu cầu Mai nhập lại bí mật.
+The IdP sees Mai's login session is still valid. Because the session's authentication level satisfies the summary-report policy, the IdP returns a code for B without prompting Mai to re-enter secrets.
 
-### 19.3. Bước 3 — B xác minh và phân quyền
+### 19.3. Step 3 — B verifies and authorizes
 
-B đổi code, xác minh issuer/audience/nonce, liên kết subject với local account `B-226` và kiểm tra:
+B exchanges the code, verifies issuer/audience/nonce, links the subject to local account `B-226`, and checks:
 
-- Tài khoản B chưa bị disable.
-- Quan hệ công việc còn hiệu lực.
-- Quyền `report_summary_reader` đã được duyệt.
-- Phạm vi ABAC chỉ cho phép báo cáo theo dự án.
-- Không có yêu cầu step-up mới ở thời điểm truy cập.
+- Account B is not disabled.
+- Employment relationship remains active.
+- Permission `report_summary_reader` is approved.
+- ABAC scope restricts reports by project.
+- No new step-up requirement applies at access time.
 
-B tạo session của B và cho Mai đọc đúng báo cáo được phép.
+B creates B's session and allows Mai to read only permitted reports.
 
-### 19.4. Bước 4 — Mai chuyển phòng
+### 19.4. Step 4 — Mai transfers departments
 
-Khi HRIS ghi nhận Mover, IAM điều chỉnh role tại A/B. Một claim phòng ban cũ có thể còn trong session/token đã phát hành; hệ thống cần kiểm soát TTL, cập nhật role nội bộ và xác minh quyền hiệu lực. Việc Mai vẫn đăng nhập SSO thành công **không cho phép giữ các báo cáo của phòng cũ**.
+When HRIS records Mover, IAM adjusts roles at A/B. An old department claim may linger in an already-issued session/token; the system must bound TTLs, update internal roles, and verify effective permissions. Mai continuing to log in via SSO **does not permit retaining the old department's reports**.
 
-### 19.5. Bước 5 — Mai nghỉ việc
+### 19.5. Step 5 — Mai departs
 
-HRIS phát Leaver. IdP disable tài khoản và xử lý phiên; IAM thu hồi quyền tại A/B. Nếu B vẫn có session riêng hoặc access token chưa hết hạn, workflow phải thực thi cơ chế vô hiệu hóa phù hợp và đối soát kết quả, không đánh dấu Leaver hoàn tất chỉ từ việc IdP disable thành công.
+HRIS emits Leaver. IdP disables the account and handles sessions; IAM revokes permissions at A/B. If B still holds a separate session or non-expired access token, the workflow must execute appropriate invalidation mechanisms and reconcile results, never marking Leaver complete solely from IdP disablement succeeding.
 
-## 20. Khắc phục lỗi thường gặp khi chuyển ứng dụng
+## 20. Troubleshooting Common Cross-App Transition Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng điều tra |
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| Đã đăng nhập A nhưng B vẫn hỏi mật khẩu | IdP session hết hạn, MFA policy B mạnh hơn, browser context khác | Kiểm tra phiên IdP và yêu cầu xác thực của B |
-| B báo “invalid audience” | Token/assertion được phát hành cho client/SP khác | Kiểm tra cấu hình audience/client ID, không tắt validation |
-| B báo “invalid issuer” | Tin sai IdP hoặc metadata/tenant không khớp | Kiểm tra issuer và trust configuration |
-| OIDC `state mismatch` | Mất session giao dịch, CSRF, callback không tương ứng | Kiểm tra state/session storage và callback, không bỏ qua state |
-| SAML response hết hạn | Đồng hồ lệch, response đến trễ hoặc replay | Kiểm tra thời gian, policy và đồng bộ đồng hồ |
-| B xác thực được nhưng “user not found” | Thiếu SCIM provisioning hoặc JIT/linking chưa hợp lệ | Đối soát account ID và nguồn định danh |
-| B xác thực được nhưng “access denied” | Không có role/approval hoặc SoD chặn | Kiểm tra RBAC/ABAC và chính sách B, không tự cấp role |
-| Logout A nhưng B vẫn vào được | Session B hoạt động độc lập | Kiểm tra SLO/front/back channel và session revocation |
-| HR đổi phòng nhưng quyền B chưa đổi | Đồng bộ chậm, token cũ hoặc role local | Kiểm tra SCIM, cache, token TTL và reconciliation |
-| Leaver vẫn có API access | PAT/access token hoặc local account chưa thu hồi | Kiểm tra các credential và đích liên quan |
-| SSO hoạt động ở tab mới nhưng không trong iframe | Chính sách cookie/iframe của browser | Thiết kế lại UX bằng top-level redirect |
-| Sai người sau khi đổi email | Linking dựa vào email thay vì subject ổn định | Dừng, điều tra account linking và kiểm tra trùng identity |
+| Logged into A yet B asks for password | IdP session expired, B's MFA policy stricter, different browser context | Check IdP session and B's authentication requirements |
+| B reports "invalid audience" | Token/assertion issued for another client/SP | Check audience/client ID config; never disable validation |
+| B reports "invalid issuer" | Trusting wrong IdP or metadata/tenant mismatch | Check issuer and trust configuration |
+| OIDC `state mismatch` | Lost transaction session, CSRF, mismatched callback | Check state/session storage and callback; never skip state |
+| SAML response expired | Clock skew, delayed response, or replay | Check timestamps, policy, and clock synchronization |
+| B authenticates yet reports "user not found" | Missing SCIM provisioning or invalid JIT/linking | Reconcile account ID and identity source |
+| B authenticates yet reports "access denied" | Lacks role/approval or blocked by SoD | Check RBAC/ABAC and B's policies; never self-grant role |
+| Logged out of A yet B remains accessible | B's session operates independently | Check SLO/front/back channel and session revocation |
+| HR changed department yet B permissions unchanged | Sync delay, old token, or local role | Check SCIM, caches, token TTL, and reconciliation |
+| Leaver still has API access | PAT/access token or local account not revoked | Inspect relevant credentials and targets |
+| SSO works in new tab but fails inside iframe | Browser cookie/iframe policy | Redesign UX with top-level redirect |
+| Wrong person after email change | Linking relied on email rather than stable subject | Halt, investigate account linking, check duplicate identities |
 
-**Không xử lý các lỗi `issuer`, `audience`, `state` hay chữ ký bằng cách tắt kiểm tra bảo mật**. Những lỗi này thường báo hiệu cấu hình hoặc ranh giới tin cậy không đúng.
+**Never fix `issuer`, `audience`, `state`, or signature errors by turning off security checks**. Such errors usually signal misconfiguration or broken trust boundaries.
 
-## 21. Audit, quan sát và các chỉ số
+## 21. Auditing, Observability, and Metrics
 
-Cần quan sát **cả IdP lẫn ứng dụng**, vì IdP có thể báo đăng nhập thành công nhưng B từ chối quyền hoặc ngược lại B có session cũ sau khi IdP đã khóa.
+Observe **both the IdP and applications**, because the IdP can report login success while B denies permissions, or conversely B may hold an old session after the IdP locked the user.
 
-### 21.1. Trường audit gợi ý
+### 21.1. Suggested audit fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `correlation_id` / `login_transaction_id` | Liên kết yêu cầu giữa Browser, IdP và B |
-| `identity_id` / `target_account_id` | Xác định đúng danh tính và tài khoản |
-| `issuer`, `client_id` / `sp_entity_id` | Xác định bên phát hành và bên nhận |
-| `protocol` | OIDC hay SAML và biến thể flow được dùng |
-| `auth_time`, `acr`, `amr` | Đánh giá thời điểm/mức xác thực khi cần |
-| `result` / `failure_reason` | Thành công, từ chối, lỗi cấu hình hoặc phiên hết hạn |
-| `local_session_id_ref` | Truy vết phiên app mà không ghi session secret |
-| `entitlement_policy_version` | Vì sao B cho hoặc từ chối truy cập |
-| `source_event_id` / `source_version` | Liên hệ Joiner, Mover, Leaver |
-| `revocation_status` / `verified_at` | Biết đã xử lý logout/thu hồi đến đâu |
+| `correlation_id` / `login_transaction_id` | Links requests across Browser, IdP, and B |
+| `identity_id` / `target_account_id` | Identifies exact identity and account |
+| `issuer`, `client_id` / `sp_entity_id` | Identifies issuer and recipient |
+| `protocol` | OIDC or SAML and flow variant used |
+| `auth_time`, `acr`, `amr` | Evaluates authentication timing/level when needed |
+| `result` / `failure_reason` | Success, denial, config error, or expired session |
+| `local_session_id_ref` | Traces app session without logging session secret |
+| `entitlement_policy_version` | Why B allowed or denied access |
+| `source_event_id` / `source_version` | Connects Joiner, Mover, Leaver |
+| `revocation_status` / `verified_at` | Tracks progress of logout/revocation handling |
 
-Chỉ ghi ID và metadata tối thiểu; **không ghi authorization code, access token, ID token đầy đủ, session cookie, private key hoặc SAML assertion chứa dữ liệu nhạy cảm** vào log.
+Log only minimal IDs and metadata; **never log authorization codes, access tokens, full ID tokens, session cookies, private keys, or SAML assertions containing sensitive data**.
 
-### 21.2. Chỉ số vận hành
+### 21.2. Operational metrics
 
-- **Cross-app SSO success rate:** tỷ lệ B hoàn thành đăng nhập qua IdP với điều kiện hợp lệ.
-- **Unexpected reauthentication rate:** tỷ lệ người dùng bị hỏi lại bất ngờ, phân biệt step-up hợp lệ.
-- **Time to access B:** thời gian từ điều hướng sang B đến khi thiết lập phiên hợp lệ.
-- **Provisioning mismatch rate:** tỷ lệ người dùng xác thực thành công nhưng thiếu account/role B.
-- **Account-linking anomaly count:** các liên kết subject/app account mâu thuẫn.
-- **SSO logout propagation coverage:** ứng dụng nhận và xác minh được yêu cầu logout phù hợp.
-- **Leaver residual session age:** thời gian session/credential còn hiệu lực sau sự kiện chấm dứt.
-- **Role drift rate:** mức sai lệch giữa quyền thực tế và quyền được phép trong A/B.
-- **MFA step-up outcome:** mức hoàn thành và lý do yêu cầu xác thực lại.
-- **Certificate/JWKS rotation incidents:** sự cố do khóa/certificate tin cậy hết hạn hoặc đổi không đúng quy trình.
+- **Cross-app SSO success rate:** percentage of times B completes IdP login under valid conditions.
+- **Unexpected reauthentication rate:** rate of unexpected user prompts, separated from legitimate step-up.
+- **Time to access B:** time from navigating to B until establishing a valid session.
+- **Provisioning mismatch rate:** rate of users authenticating successfully yet lacking B account/role.
+- **Account-linking anomaly count:** conflicting subject/app account bindings.
+- **SSO logout propagation coverage:** applications receiving and verifying appropriate logout requests.
+- **Leaver residual session age:** duration sessions/credentials remain valid past termination event.
+- **Role drift rate:** discrepancy between actual and permitted permissions in A/B.
+- **MFA step-up outcome:** completion rate and reasons for reauthentication challenges.
+- **Certificate/JWKS rotation incidents:** incidents caused by expired trust keys/certificates or improper rotation.
 
-KPI nên đo **khả năng truy cập hợp lệ và mức giảm quyền tồn dư**, không chỉ tỷ lệ người dùng vào được B mà bỏ qua các lần cấp quyền sai.
+KPIs should measure **valid access capability and reduction of residual access**, not just the rate at which users get into B while ignoring erroneous grants.
 
-## 22. Các tình huống kiểm thử quan trọng
+## 22. Essential Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Người dùng đã đăng nhập A, IdP session còn hợp lệ | B hoàn thành luồng riêng và có thể không hỏi lại credential |
-| Chưa đăng nhập A nhưng vào B trực tiếp | B vẫn đăng nhập qua IdP theo policy |
-| IdP session hết hạn | B yêu cầu xác thực lại |
-| B cần MFA mạnh hơn A | IdP thực hiện step-up trước khi cho B truy cập nhạy cảm |
-| Token OIDC có `aud` là A được gửi cho B | B từ chối |
-| OIDC `iss` không khớp provider tin cậy | B từ chối |
-| Callback thiếu/sai `state` hoặc `nonce` khi yêu cầu | B từ chối và không tạo session |
-| Authorization code dùng lại | Không cho tạo phiên mới từ code đã sử dụng |
-| Redirect URI không nằm trong danh sách đăng ký | IdP từ chối yêu cầu |
-| SAML Response sai chữ ký hoặc audience | B từ chối |
-| SAML unsolicited response khi policy không cho | B từ chối theo quy trình |
-| Người dùng có cùng email từ hai IdP khác nhau | Không tự gộp hai subject |
-| B chưa được provision và JIT không được phép | Từ chối có kiểm soát; không tạo tài khoản tùy tiện |
-| B có role nhưng SoD chặn thao tác | Không cấp quyền bị cấm dù SSO thành công |
-| Người dùng đổi phòng khi session B còn sống | Quyền được cập nhật/thu hồi theo policy và cơ chế session |
-| Người dùng đã Leaver nhưng token API còn sống | Kiểm tra và áp dụng biện pháp thu hồi/giới hạn thực tế |
-| Logout A | Không mặc định B logout; kiểm tra thiết kế SLO |
-| Logout IdP và B hỗ trợ back-channel | B xử lý thông báo và xác minh trạng thái phiên phù hợp |
-| Browser chặn third-party cookie | Top-level redirect hoạt động hoặc có UX fallback hợp lệ |
-| Ứng dụng A nhúng B qua iframe | Kiểm tra CSP, cookie và ranh giới session |
-| A backend gọi API B bằng ID token | B từ chối token sai mục đích |
-| Nhà thầu SSO từ IdP đối tác, hợp đồng hết hạn | B thu hồi local quyền dù đối tác còn xác thực |
-| Key ký IdP được rotation hợp lệ | B cập nhật trust/JWKS và tiếp tục xác minh an toàn |
-| Log giao thức chứa token hoặc cookie thô | Phát hiện và loại bỏ dữ liệu nhạy cảm |
+| User logged into A, IdP session valid | B completes its own flow and may avoid re-prompting credentials |
+| Not logged into A yet, enters B directly | B still logs in via IdP per policy |
+| IdP session expired | B requires reauthentication |
+| B requires stronger MFA than A | IdP performs step-up before granting B sensitive access |
+| OIDC token with `aud` for A sent to B | B rejects |
+| OIDC `iss` does not match trusted provider | B rejects |
+| Callback missing/wrong `state` or `nonce` when required | B rejects and creates no session |
+| Authorization code reused | Prevents creating new session from spent code |
+| Redirect URI outside registered list | IdP rejects request |
+| SAML Response wrong signature or audience | B rejects |
+| SAML unsolicited response when policy forbids | B rejects per procedure |
+| Users sharing same email from two different IdPs | Never auto-merge the two subjects |
+| B not provisioned and JIT disallowed | Controlled denial; no arbitrary account creation |
+| B holds role yet SoD blocks action | Forbidden privilege not granted despite SSO success |
+| User changes departments while B session alive | Permissions updated/revoked per policy and session mechanism |
+| User Leaver while API tokens remain alive | Verify and enforce practical revocation/bounds |
+| Logout A | Does not assume B logged out; verify SLO design |
+| Logout IdP while B supports back-channel | B processes notification and verifies appropriate session state |
+| Browser blocks third-party cookies | Top-level redirect works or valid fallback UX exists |
+| App A embeds B via iframe | Verify CSP, cookies, and session boundaries |
+| A backend calls B API with ID token | B rejects wrong-purpose token |
+| Contractor SSO from partner IdP, contract expired | B revokes local permissions despite partner still authenticating |
+| IdP signing key rotated validly | B updates trust/JWKS and continues verifying safely |
+| Protocol logs containing raw tokens or cookies | Detect and strip sensitive data |
 
-## 23. Những hiểu lầm cần tránh
+## 23. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “SSO nghĩa là ứng dụng dùng chung một mật khẩu” | Mỗi app tin kết quả xác thực từ IdP; không cần chia sẻ mật khẩu |
-| “Đăng nhập A thì B phải cho truy cập” | B cần phiên hợp lệ, account/role và policy riêng |
-| “ID token A cũng đăng nhập được vào B” | Token phải dành cho đúng audience, issuer và giao dịch |
-| “Có SSO là không cần SCIM” | SSO là xác thực; provisioning/quyền cần cơ chế khác |
-| “MFA ở A thì B không bao giờ hỏi lại” | B có thể yêu cầu step-up hoặc freshness cao hơn |
-| “Logout A là logout mọi ứng dụng” | Các session ứng dụng có thể độc lập |
-| “IdP disable thì token và cookie B tự hết ngay” | Cần cơ chế revocation, TTL và kiểm soát ở B |
-| “Email trùng là cùng một người” | Phải liên kết bằng subject và nguồn được kiểm chứng |
-| “JWT có chữ ký đúng là đủ” | Còn issuer, audience, thời gian, mục đích và quyền |
-| “Group claim do IdP cấp thì lúc nào cũng mới” | Claim có thể được phát hành trước Mover/Leaver |
-| “JIT tạo user đồng nghĩa cấp được mọi role” | JIT phải theo chính sách, role cần phê duyệt |
-| “OIDC là OAuth 2.0 tùy ý” | OIDC có ngữ nghĩa và kiểm tra danh tính riêng |
-| “SSO giữa ứng dụng giống A gọi API B” | Đăng nhập browser và API delegation có cơ chế khác nhau |
+| "SSO means apps share one password" | Each app trusts authentication results from IdP; no password sharing needed |
+| "Logged into A means B must grant access" | B needs its own valid session, account/role, and policy |
+| "A's ID token also logs into B" | Tokens must match exact audience, issuer, and transaction |
+| "With SSO, SCIM is unnecessary" | SSO is authentication; provisioning/permissions need separate mechanisms |
+| "MFA at A means B never asks again" | B may require step-up or higher freshness |
+| "Logging out of A logs out all apps" | App sessions can be independent |
+| "Disabling IdP kills B's tokens and cookies immediately" | Revocation mechanisms, TTL, and checks at B are needed |
+| "Matching email means the same person" | Must link via verified subject and source |
+| "A JWT with valid signature suffices" | Still need issuer, audience, time, purpose, and permissions |
+| "IdP-issued group claims are always fresh" | Claims may have been issued before Mover/Leaver |
+| "JIT user creation equals granting all roles" | JIT follows policy; roles require approval |
+| "OIDC is arbitrary OAuth 2.0" | OIDC defines distinct identity semantics and checks |
+| "Cross-app SSO is like A calling B's API" | Browser login and API delegation use different mechanisms |
 
-## 24. Nguyên tắc triển khai cần ghi nhớ
+## 24. Implementation Principles to Remember
 
-**SSO giữa ứng dụng giúp người dùng di chuyển thuận tiện giữa nhiều hệ thống nhờ cùng một nguồn xác thực đáng tin, trong khi vẫn duy trì ranh giới bảo mật và quyền riêng của từng ứng dụng.** Những nguyên tắc cốt lõi:
+**Cross-application SSO lets users move conveniently across multiple systems via a single trusted authentication source, while preserving each application's own security boundary and permissions.** Core principles:
 
-1. **Xác định đúng vai trò:** IdP xác thực, ứng dụng tạo phiên riêng, IAM/IGA điều phối danh tính và quyền.
-2. **Dùng giao thức chuẩn phù hợp:** OIDC Authorization Code + PKCE hoặc SAML 2.0 theo năng lực ứng dụng, tránh truyền mật khẩu/token tùy tiện.
-3. **Kiểm tra trust boundary ở từng app:** issuer, audience, signature, state/nonce/PKCE hoặc SAML conditions, chống replay và account linking sai.
-4. **Không dùng email làm khóa duy nhất:** liên kết chủ thể bằng ID ổn định và issuer phù hợp.
-5. **Không đồng nhất SSO với authorization:** B kiểm tra RBAC/ABAC, SoD, phê duyệt và trạng thái tài khoản của chính B.
-6. **Phối hợp với provisioning:** SCIM/API hoặc JIT có kiểm soát giúp tạo và thu hồi account, nhưng phải đối soát trạng thái thực tế.
-7. **Cho phép MFA step-up:** ứng dụng nhạy cảm có thể yêu cầu xác thực mới hoặc mạnh hơn phiên IdP đang có.
-8. **Hiểu nhiều lớp session:** IdP session, cookie A/B, access/refresh token và credential độc lập không có vòng đời đồng nhất.
-9. **Thiết kế Leaver end-to-end:** disable IdP, thu hồi quyền tại app và xử lý session/token; không hứa logout mọi nơi khi chưa xác minh.
-10. **Hỗ trợ nhiều tổ chức an toàn:** issuer/tenant rõ, sponsor hợp lệ, quyền khách có hạn, account linking được kiểm soát.
-11. **Lưu audit không chứa bí mật:** truy vết đăng nhập, quyền và sự kiện JML qua correlation ID, theo dõi drift và thất bại.
-12. **Kiểm tra liên tục:** kiểm thử token sai audience, session cũ, Mover/Leaver, browser cookie policy và ứng dụng thiếu provisioning.
+1. **Assign roles accurately:** IdP authenticates, applications create separate sessions, IAM/IGA orchestrates identities and permissions.
+2. **Use appropriate standard protocols:** OIDC Authorization Code + PKCE or SAML 2.0 per app capability, avoiding arbitrary password/token forwarding.
+3. **Verify trust boundaries at each app:** issuer, audience, signature, state/nonce/PKCE or SAML conditions, anti-replay, and safe account linking.
+4. **Never use email as sole key:** link subjects using stable IDs and appropriate issuers.
+5. **Do not equate SSO with authorization:** B checks B's own RBAC/ABAC, SoD, approvals, and account status.
+6. **Coordinate with provisioning:** controlled SCIM/API or JIT creates and revokes accounts, yet actual state must be reconciled.
+7. **Support MFA step-up:** sensitive applications can require fresher or stronger authentication than the current IdP session.
+8. **Understand multiple session layers:** IdP sessions, A/B cookies, access/refresh tokens, and independent credentials do not share one uniform lifecycle.
+9. **Design Leaver end-to-end:** disable IdP, revoke permissions at apps, and handle sessions/tokens; never promise universal logout without verification.
+10. **Support multi-org safely:** clear issuers/tenants, valid sponsors, time-limited guest rights, controlled account linking.
+11. **Audit without secrets:** trace logins, permissions, and JML events via correlation IDs; monitor drift and failures.
+12. **Test continuously:** test wrong-audience tokens, old sessions, Mover/Leaver, browser cookie policies, and un-provisioned apps.
 
-**Kết luận:** SSO giữa ứng dụng không phải “một tài khoản được quyền vào mọi thứ”, mà là **cách tái sử dụng một sự kiện xác thực đáng tin** để mỗi ứng dụng quyết định đăng nhập và quyền của mình. Khi được kết hợp với **identity proofing, IdP, MFA, SCIM, RBAC/ABAC, đối soát và JML**, SSO vừa giảm ma sát đăng nhập vừa hỗ trợ ngăn **quyền truy cập tồn dư** khi nhân sự thay đổi hoặc rời tổ chức.
+**Conclusion:** Cross-application SSO is not "one account permitted everywhere", rather a **way to reuse a trusted authentication event** so each application decides its own login and permissions. When combined with **identity proofing, IdP, MFA, SCIM, RBAC/ABAC, reconciliation, and JML**, SSO reduces login friction while helping prevent **residual access** when personnel change roles or leave the organization.

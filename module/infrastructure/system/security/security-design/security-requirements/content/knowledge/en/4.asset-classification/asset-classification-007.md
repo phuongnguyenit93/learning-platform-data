@@ -1,292 +1,292 @@
-# Tài sản log và audit
+# Log and Audit Assets
 
-## 1. Vì sao log và audit là tài sản cần bảo vệ?
+## 1. Why Are Logs and Audits Assets Needing Protection?
 
-Log giúp giải thích hệ thống đã quan sát hoặc thực hiện điều gì. Dấu vết kiểm toán giúp truy lại các hành động quan trọng: ai thay đổi quyền, ai xuất dữ liệu, quyết định nào được áp dụng và kết quả ra sao.
+Logs help explain what the system observed or performed. Audit trails help trace critical actions: who changed permissions, who exported data, which decisions were applied, and what outcomes occurred.
 
-Những thông tin này hỗ trợ vận hành, phát hiện sự cố, điều tra và đối soát. Đồng thời, chúng có thể chứa mã người dùng, quan hệ tổ chức, tên tài nguyên, thông tin hạ tầng hoặc dữ liệu nhạy cảm bị ghi nhầm. Khi bị sửa, xóa hoặc ngừng thu thập, chúng có thể khiến nhóm hiểu sai sự cố hoặc mất căn cứ truy vết.
+This information supports operations, incident detection, investigation, and reconciliation. At the same time, it may contain user IDs, organization relationships, resource names, infrastructure details, or sensitive data logged by mistake. When altered, deleted, or stopped from collection, they can cause teams to misread incidents or lose traceability grounds.
 
-Vì vậy, **tài sản log và audit** bao gồm cả bản ghi sự kiện lẫn các thành phần và cấu hình quyết định cách sự kiện được tạo, truyền, lưu, truy vấn, giữ và phục hồi.
+Therefore, **log and audit assets** encompass both event records and the components and configurations determining how events are generated, transmitted, stored, queried, retained, and restored.
 
-Ví dụ:
+Examples:
 
-- Sự kiện đăng nhập, truy cập dữ liệu và thay đổi đặc quyền.
-- Bản ghi chờ chuyển tiếp, hàng đợi và bộ thu sự kiện.
-- Kho lưu gốc, chỉ mục tìm kiếm và kho lưu trữ dài hạn.
-- Chính sách lọc dữ liệu, phân quyền, lưu giữ và xóa.
-- Báo cáo, cảnh báo và tệp xuất phục vụ điều tra.
+- Sign-in, data access, and privilege-change events.
+- Records awaiting forwarding, queues, and event collectors.
+- Primary raw stores, search indexes, and long-term archives.
+- Policies for data filtering, access control, retention, and deletion.
+- Reports, alerts, and investigation exports.
 
-Phân loại đúng giúp chuyển nhu cầu “có log” thành yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng.
+Proper classification turns "have logs" into concrete, measurable, and verifiable security requirements.
 
-Sau bài học này, người học có thể kiểm kê tài sản log và audit, đánh giá tác động theo bí mật, toàn vẹn, sẵn sàng và liên kết chúng với yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi.
+After this lesson, learners can inventory log and audit assets, assess impact across confidentiality, integrity, and availability, and link them to requirements for authentication, authorization, data, logging, and recovery.
 
-## 2. Phân biệt log, audit trail và hoạt động audit
+## 2. Distinguishing Log, Audit Trail, and Audit Activity
 
-### 2.1. Log là bản ghi về sự kiện hoặc hoạt động
+### 2.1. Logs Are Records of Events or Activities
 
-Log có thể phục vụ nhiều mục đích:
+Logs can serve multiple purposes:
 
-- Chẩn đoán lỗi và hiệu năng.
-- Theo dõi vận hành.
-- Phát hiện hành vi bất thường.
-- Truy vết thay đổi và truy cập.
-- Đối soát trạng thái giữa các thành phần.
+- Error and performance diagnosis.
+- Operational monitoring.
+- Detecting anomalous behavior.
+- Tracing changes and access.
+- State reconciliation across components.
 
-Một dòng thông báo “xử lý thành công” thiếu chủ thể, tài nguyên và mã liên kết có thể hữu ích ở mức chẩn đoán nhưng chưa đủ cho mục đích kiểm toán.
+A log line saying "processing succeeded" lacking subject, resource, and correlation ID may be useful for diagnostics yet insufficient for auditing.
 
-### 2.2. Audit trail là dấu vết phục vụ truy vết
+### 2.2. Audit Trail Is a Traceability Record
 
-**Audit trail**, hay **dấu vết kiểm toán**, là tập bản ghi được thiết kế để tái dựng các hành động hoặc thay đổi thuộc phạm vi đã xác định.
+An **audit trail** is a set of records designed to reconstruct actions or changes within a defined scope.
 
-Một dấu vết có ích cần giải thích được những câu hỏi như:
+A useful trail should answer questions such as:
 
-- Chủ thể nào thực hiện hoặc yêu cầu hành động?
-- Đối tượng và tổ chức nào bị tác động?
-- Hành động là yêu cầu, quyết định cho phép, thay đổi đã commit hay kết quả xử lý?
-- Khi nào và ở thành phần nào sự kiện được tạo?
-- Kết quả có liên kết được với yêu cầu ban đầu không?
+- Which subject performed or requested the action?
+- Which target object and organization were affected?
+- Was the action a request, an authorization decision, a committed change, or a processing outcome?
+- When and in which component was the event created?
+- Can the outcome be linked back to the initial request?
 
-Audit trail có thể được xây dựng từ log có cấu trúc, bản ghi giao dịch và các nguồn khác. Tên tệp hoặc nơi lưu không tự làm một bản ghi trở thành bằng chứng đủ chất lượng.
+Audit trails can be built from structured logs, transaction records, and other sources. A filename or storage location does not automatically make a record sufficient-quality evidence.
 
-### 2.3. Hoạt động audit sử dụng và đánh giá bằng chứng
+### 2.3. Audit Activity Uses and Evaluates Evidence
 
-Hoạt động audit, tức kiểm toán hoặc đánh giá theo một phạm vi, sử dụng bằng chứng để xem chính sách, quy trình hoặc kiểm soát có được thực hiện hay không.
+Audit activity—inspecting or evaluating within a scope—uses evidence to examine whether policies, procedures, or controls are operating.
 
-Bản ghi audit là đầu vào cho hoạt động đó. Một tập log tự ghi “thành công” không tự chứng minh mọi kiểm soát đã đúng.
+Audit records serve as inputs to that activity. A set of logs self-reporting "success" does not prove all controls worked properly.
 
-Ví dụ, sự kiện “cho phép xuất dữ liệu” xác nhận một quyết định được ghi lại. Nó chưa tự chứng minh rằng tệp đã tạo đúng dữ liệu hoặc người nhận thực sự đã đọc toàn bộ tệp.
+For example, an "export permitted" event confirms a decision was recorded. It does not prove the file generated accurate data or that the recipient actually read the entire file.
 
-### 2.4. Các nhóm có thể giao nhau
+### 2.4. Categories Can Overlap
 
-| Nhóm bản ghi | Mục đích chính | Ví dụ | Điểm cần chú ý |
+| Record Category | Primary Purpose | Example | Points Requiring Attention |
 |---|---|---|---|
-| Log vận hành | Theo dõi tình trạng xử lý | Kết nối kho dữ liệu thất bại | Có thể lộ tên hệ thống hoặc chi tiết nội bộ |
-| Log chẩn đoán | Tìm nguyên nhân lỗi | Mã lỗi, thời gian thực hiện, ngữ cảnh xử lý | Dễ ghi thừa dữ liệu đầu vào hoặc bí mật |
-| Log bảo mật | Phát hiện và phân tích hành vi | Đăng nhập bị từ chối, truy cập bất thường | Cần nguồn, thời gian và bối cảnh đáng tin cậy |
-| Dấu vết kiểm toán | Truy lại hành động quan trọng | Cấp quyền, xuất dữ liệu, thay cấu hình | Cần tính đầy đủ, liên kết và bảo vệ khỏi sửa trái phép |
+| Operational logs | Track processing health | Data store connection failed | May expose system names or internal details |
+| Diagnostic logs | Find root cause of errors | Error code, execution duration, processing context | Easily logs excessive input data or secrets |
+| Security logs | Detect and analyze behavior | Denied sign-in, anomalous access | Needs trustworthy source, timestamp, and context |
+| Audit trail | Trace critical actions | Permission grant, data export, config change | Needs completeness, linkage, and protection against unauthorized edits |
 
-Một sự kiện có thể phục vụ nhiều nhóm. Chính sách bảo vệ phải dựa trên nội dung, tác động và mục đích sử dụng thực tế.
+One event may serve multiple categories. Protection policies must reflect actual content, impact, and intended use.
 
-## 3. Kiểm kê toàn bộ chuỗi tạo và sử dụng sự kiện
+## 3. Inventorying the Entire Event Creation and Usage Chain
 
-### 3.1. Những tài sản thường bị bỏ sót
+### 3.1. Assets Commonly Missed
 
-| Tài sản | Nội dung hoặc chức năng | Rủi ro tiêu biểu |
+| Asset | Content or Function | Typical Risks |
 |---|---|---|
-| Bản ghi tại nguồn | Sự kiện do API, tác vụ hoặc công cụ quản trị tạo | Ghi thiếu, sai ngữ nghĩa hoặc chứa bí mật |
-| Bộ đệm hoặc bản ghi chờ chuyển tiếp | Giữ sự kiện khi chưa gửi được | Hết dung lượng, mất khi tiến trình dừng hoặc bị đọc trái phép |
-| Kênh truyền và bộ thu | Tiếp nhận, xác minh nguồn và chuẩn hóa | Giả nguồn, sửa nội dung, gửi trùng hoặc làm quá tải |
-| Kho lưu gốc | Lưu bản ghi theo chính sách | Sửa, xóa hoặc cấp quyền quá rộng |
-| Chỉ mục tìm kiếm | Cho phép tìm và phân tích | Tập trung dữ liệu nhiều tổ chức; khôi phục thiếu phân quyền |
-| Kho lưu trữ dài hạn | Giữ dữ liệu ít truy cập | Khó phục hồi, không hết hạn hoặc thiếu khóa cần thiết |
-| Cấu hình pipeline | Lọc trường, định tuyến, lưu giữ và quyền | Thay đổi cấu hình để ngừng ghi hoặc gửi dữ liệu ra ngoài |
-| Báo cáo và cảnh báo | Dữ liệu tổng hợp hoặc kết quả phân tích | Lộ thông tin qua kênh thông báo và công cụ cộng tác |
-| Tệp xuất điều tra | Bản sao sự kiện phục vụ một vụ việc | Mất kiểm soát quyền, thời hạn giữ và nơi chia sẻ |
-| Bằng chứng kiểm chứng | Mốc đối chiếu, kết quả kiểm tra, cấu hình đã xác nhận | Bị thay cùng dữ liệu mà không phát hiện được |
+| Records at source | Events emitted by APIs, jobs, or admin tools | Missing writes, wrong semantics, or containing secrets |
+| Buffers or pending-forward records | Hold events when not yet sent | Running out of capacity, lost on process crash, or unauthorized read |
+| Transport channels and collectors | Receive, verify origin, and normalize | Source spoofing, content tampering, duplicate sends, or overloading |
+| Raw store | Persist records per policy | Unauthorized edits, deletions, or overly broad permissions |
+| Search index | Enables searching and analysis | Concentrates multi-org data; restoration lacks access controls |
+| Long-term archive | Retains infrequently accessed data | Hard to restore, fails to expire, or lacks needed keys |
+| Pipeline configuration | Field filtering, routing, retention, and permissions | Config changes to halt logging or exfiltrate data |
+| Reports and alerts | Aggregated data or analysis results | Data exposure via notification channels and collaboration tools |
+| Investigation exports | Event copies serving a case | Loss of permission control, retention, and sharing locations |
+| Verification evidence | Reference checkpoints, test outputs, confirmed configs | Altered alongside data undetected |
 
-Không nên chỉ kiểm kê thư mục chứa log. Nếu bản ghi được sao chép sang một kho phân tích hoặc tệp tải xuống, bản sao đó vẫn cần được phân loại và quản lý.
+Do not inventory only the directory holding logs. If records are copied into an analytics store or downloaded files, those copies still need classification and management.
 
-### 3.2. Phân chia trách nhiệm
+### 3.2. Dividing Responsibilities
 
-Cần phân biệt:
+Distinguish:
 
-- **Chủ sở hữu mục đích và dữ liệu:** xác định sự kiện nào cần giữ, nội dung nào được phép và tác động nghiệp vụ.
-- **Nhóm tạo sự kiện:** bảo đảm ngữ nghĩa và trường dữ liệu tại nguồn.
-- **Nhóm quản lý pipeline:** duy trì thu thập, quyền và cấu hình.
-- **Nhóm sử dụng:** vận hành, điều tra hoặc đánh giá theo phạm vi được cấp.
-- **Người quyết định lưu giữ đặc biệt:** phê duyệt việc giữ dữ liệu cho một mục đích hoặc vụ việc cụ thể theo chính sách.
+- **Purpose and data owner:** defines which events must be kept, permitted content, and business impact.
+- **Event-producing team:** ensures semantics and fields at the source.
+- **Pipeline management team:** maintains collection, permissions, and configurations.
+- **Consuming teams:** operate, investigate, or evaluate within granted scope.
+- **Special-retention decision-maker:** approves retaining data for a specific purpose or case per policy.
 
-Một nhóm có thể kiêm nhiều vai trò. Trách nhiệm vẫn cần rõ đối với từng tài sản và giao diện.
+One team can hold multiple roles. Accountability must still stay clear for each asset and interface.
 
-## 4. Phân loại theo bí mật, toàn vẹn và sẵn sàng
+## 4. Classifying by Confidentiality, Integrity, and Availability
 
-### 4.1. Bí mật: log có thể là kho dữ liệu nhạy cảm tập trung
+### 4.1. Confidentiality: Logs Can Be Concentrated Sensitive Data Stores
 
-Sự kiện có thể chứa danh tính, tổ chức, địa chỉ liên lạc, mã tài nguyên, lỗi nội bộ hoặc thông tin về hành vi người dùng. Tổng hợp nhiều bản ghi có thể làm tăng khả năng suy ra hoạt động của cá nhân hoặc tổ chức.
+Events can contain identities, organizations, contact details, resource IDs, internal errors, or user behavior info. Aggregating many records can increase the ability to infer individual or organizational activity.
 
-Token phiên, mật khẩu, mã khôi phục và khóa riêng không nên trở thành dữ liệu log thông thường. Việc chúng bị ghi nhầm tạo thêm một nơi có thể sử dụng quyền truy cập.
+Session tokens, passwords, recovery codes, and private keys should not become routine log data. Logging them by mistake creates another place where access privileges can be exploited.
 
-Mã nội bộ thay cho tên thật có thể giảm dữ liệu trực tiếp. Nếu mã vẫn liên kết được tới người dùng, không nên tự coi tập log là hoàn toàn vô danh.
+Internal IDs instead of real names can reduce direct personal data. If IDs remain linkable to users, do not treat the log set as completely anonymous.
 
-### 4.2. Toàn vẹn: nội dung và ngữ nghĩa đều quan trọng
+### 4.2. Integrity: Both Content and Semantics Matter
 
-Tính toàn vẹn gồm:
+Integrity encompasses:
 
-- Không bị sửa hoặc xóa trái phép.
-- Nguồn tạo và đối tượng được ghi đúng.
-- Trạng thái “thành công” có nghĩa rõ ràng.
-- Không mất trường cần thiết khi chuyển đổi.
-- Không làm bản ghi trùng bị hiểu là nhiều hành động khác nhau.
-- Có căn cứ nhận diện khoảng thiếu hoặc sai lệch.
+- No unauthorized edits or deletions.
+- Source and target recorded accurately.
+- "Success" status has clear meaning.
+- Required fields are not lost during transformations.
+- Duplicate records are not misinterpreted as multiple distinct actions.
+- Basis exists to detect missing gaps or discrepancies.
 
-Một sự kiện được truyền nguyên vẹn vẫn có thể sai ngay tại nguồn. Xác thực bên gửi không tự chứng minh mọi điều bên gửi khai báo đều đúng.
+An event transmitted intact can still be wrong at the source. Authenticating the sender does not prove everything the sender asserts is true.
 
-### 4.3. Sẵn sàng: cần dùng được khi điều tra và phục hồi
+### 4.3. Availability: Must Be Usable During Investigation and Recovery
 
-Một kho log có dữ liệu nhưng không thể tìm, đọc hoặc giải mã trong lúc sự cố có thể không đáp ứng mục đích.
+A log store containing data that cannot be searched, read, or decrypted during an incident may fail its purpose.
 
-Yêu cầu cần xét:
+Requirements to examine:
 
-- Khả năng tiếp nhận khi tải tăng.
-- Dung lượng lưu đệm và hành vi khi gần đầy.
-- Độ trễ chuyển tiếp, tìm kiếm và cảnh báo.
-- Khả năng phục hồi chỉ mục, dữ liệu gốc và cấu hình quyền.
-- Phụ thuộc vào khóa, tài khoản và công cụ truy vấn.
+- Ingestion capacity under load spikes.
+- Buffer capacity and behavior when nearly full.
+- Forwarding, search, and alerting latency.
+- Recoverability of indexes, raw data, and permission configurations.
+- Dependencies on keys, accounts, and query tools.
 
-### 4.4. Ma trận minh họa
+### 4.4. Illustrative Matrix
 
-| Tập tài sản | Bí mật | Toàn vẹn | Sẵn sàng | Căn cứ phân loại |
+| Asset Set | Confidentiality | Integrity | Availability | Classification Basis |
 |---|---|---|---|---|
-| Log kỹ thuật không chứa nội dung người dùng | Theo chi tiết thực tế | Theo mục đích vận hành | Theo mức phụ thuộc | Tên hệ thống và thông tin lỗi vẫn có thể nhạy cảm |
-| Sự kiện xác thực và truy cập bị từ chối | Cao tùy nội dung | Cao | Cao cho phát hiện | Gắn với danh tính và điều tra truy cập |
-| Lịch sử thay đổi đặc quyền | Cao tùy bối cảnh | Rất cao | Cao | Cần truy lại ai đã mở hoặc thu hồi quyền |
-| Chỉ mục tổng hợp nhiều tổ chức | Cao | Cao | Cao | Tăng phạm vi dữ liệu trong một nơi truy vấn |
-| Tệp xuất điều tra | Theo dữ liệu được xuất | Cao | Theo vụ việc | Dễ tạo bản sao ngoài quy trình thông thường |
-| Cấu hình lọc và lưu giữ | Có thể không cần giữ kín toàn bộ | Rất cao | Cao | Sửa cấu hình có thể làm mất sự kiện hoặc mở rộng thu thập |
+| Technical logs without user content | Per actual details | Per operational purpose | Per dependency level | System names and error details can still be sensitive |
+| Auth and access-denied events | High depending on content | High | High for detection | Tied to identity and access investigation |
+| Privilege-change history | High depending on context | Very high | High | Needed to trace who opened or revoked permissions |
+| Multi-org aggregated index | High | High | High | Expands data scope within a single query location |
+| Investigation exports | Per exported data | High | Per case | Easily creates copies outside normal workflows |
+| Filtering and retention config | May not need full secrecy | Very high | High | Editing config can drop events or expand collection |
 
-Các mức trên là ví dụ về cách lập luận. Mỗi tổ chức cần định nghĩa mức tác động và chính sách tương ứng.
+Levels above exemplify reasoning. Each organization must define impact levels and corresponding policies.
 
-## 5. Xác định chất lượng bằng chứng cần có
+## 5. Defining Required Evidence Quality
 
-### 5.1. Tính đầy đủ phải có mẫu số
+### 5.1. Completeness Must Have a Denominator
 
-Yêu cầu “ghi mọi sự kiện quan trọng” cần được thay bằng danh sách có phạm vi, chẳng hạn:
+A requirement to "log all important events" must be replaced with a scoped list, such as:
 
-- Tạo, sửa và thu hồi quyền quản trị.
-- Khởi tạo và hoàn tất công việc xuất dữ liệu.
-- Bắt đầu cung cấp tệp và truy cập bị từ chối.
-- Thay đổi cấu hình nguồn danh tính hoặc logging.
-- Thực hiện phục hồi dữ liệu.
+- Creating, editing, and revoking administrative permissions.
+- Starting and completing data export jobs.
+- Initiating file delivery and denied access attempts.
+- Changing identity-source or logging configurations.
+- Performing data recovery.
 
-Nếu báo cáo tỷ lệ bao phủ, mẫu số phải là các hành động và đường thực thi đã xác định. Chỉ đếm những sự kiện đang có sẽ không phát hiện được một đường quản trị bị bỏ sót.
+If reporting coverage ratios, the denominator must be the defined actions and execution paths. Counting only existing events will miss an omitted administrative path.
 
-Không có log về hành động không đủ để kết luận hành động chưa xảy ra. Cần xét khả năng nguồn không ghi, kênh bị gián đoạn hoặc dữ liệu đã hết thời hạn giữ.
+Having no log of an action is insufficient to conclude the action never occurred. Consider whether the source failed to log, the channel broke, or data exceeded its retention period.
 
-### 5.2. Nguồn và định danh sự kiện
+### 5.2. Event Origin and Identifiers
 
-Mỗi sự kiện cần nguồn được xác định theo cơ chế phù hợp. Tên nguồn tự khai trong nội dung không nên là căn cứ duy nhất để tin rằng sự kiện đến từ thành phần đó.
+Each event needs an authenticated origin via an appropriate mechanism. A self-declared source name inside the payload should not be the sole reason to trust the event came from that component.
 
-Mã sự kiện cần có phạm vi duy nhất rõ ràng, ví dụ kết hợp nguồn và mã sự kiện. Đây là căn cứ nhận diện chuyển tiếp lặp, không tự chứng minh dữ liệu đúng.
+Event IDs need clear uniqueness scopes, such as combining source and event ID. This provides a basis for detecting duplicate forwarding, not proof the data itself is valid.
 
-Nếu sử dụng số thứ tự để tìm khoảng thiếu, cần xử lý các trường hợp khởi động lại, đổi nguồn và phân vùng. Một khoảng nhảy có thể cần điều tra; nó chưa tự giải thích nguyên nhân.
+When using sequence numbers to detect gaps, handle restarts, source switches, and partitioning. A gap may warrant investigation; it does not explain its own cause.
 
-### 5.3. Thời gian và thứ tự
+### 5.3. Time and Ordering
 
-Nên phân biệt:
+Distinguish:
 
-- Thời điểm nguồn ghi nhận sự kiện.
-- Thời điểm bộ thu nhận sự kiện.
-- Thời điểm dữ liệu có thể tìm kiếm hoặc tạo cảnh báo.
+- When the source recorded the event.
+- When the collector received the event.
+- When the data became searchable or triggered alerts.
 
-Độ lệch đồng hồ và thời gian truyền có thể khiến thứ tự hiển thị khác thứ tự nghiệp vụ. Mã liên kết, phiên bản dữ liệu và quan hệ giữa các bước có thể cần thiết để tái dựng chuỗi.
+Clock skew and transmission time can make display order differ from business order. Correlation IDs, data versions, and inter-step links may be needed to reconstruct sequences.
 
-Sắp xếp toàn bộ sự kiện theo một dấu thời gian không tự tạo ra thứ tự tuyệt đối chính xác cho mọi thành phần phân tán.
+Sorting all events by a single timestamp does not establish absolute ordering across all distributed components.
 
-### 5.4. Ngữ nghĩa kết quả
+### 5.4. Outcome Semantics
 
-Cần phân biệt rõ:
+Clearly distinguish:
 
 ```text
-Yêu cầu đã nhận
-    != đã được cấp quyền
-    != công việc đã chạy
-    != thay đổi đã commit
-    != tệp đã được tạo
-    != người nhận đã đọc toàn bộ nội dung
+Request received
+    != permission granted
+    != job ran
+    != change committed
+    != file created
+    != recipient read all content
 ```
 
-Ví dụ, sự kiện “bắt đầu tải” ghi nhận việc hệ thống bắt đầu cung cấp nội dung theo chính sách. Một sự kiện “gửi hoàn tất” theo góc nhìn máy chủ cũng không tự chứng minh người dùng đã đọc hoặc hiểu nội dung.
+For example, a "download started" event records that the system began serving content per policy. A "send completed" event from the server's perspective also does not prove the user read or understood the content.
 
-## 6. Quy trình phân loại tài sản log và audit
+## 6. Log and Audit Asset Classification Process
 
-### Bước 1: Xác định mục đích và người sử dụng
+### Step 1: Identify Purpose and Users
 
-Với mỗi tập dữ liệu, nêu mục đích vận hành, phát hiện, điều tra hoặc đối soát. Ghi ai cần sử dụng và mức chi tiết cần thiết.
+For each dataset, state operational, detection, investigative, or reconciliation purposes. Record who needs access and required granularity.
 
-Không thu thập thêm nội dung chỉ vì “có thể cần sau này” mà chưa xác định tác động và trách nhiệm.
+Do not collect extra content merely because it "might be needed later" without determining impact and accountability.
 
-### Bước 2: Liệt kê nguồn, đường truyền và bản sao
+### Step 2: List Sources, Channels, and Copies
 
-Đi theo luồng từ nguồn đến truy vấn, cảnh báo, lưu trữ và xuất dữ liệu. Đánh dấu nơi thay đổi chủ sở hữu, quyền truy cập, môi trường hoặc giả định tin cậy.
+Trace flows from origin to querying, alerting, archiving, and exporting. Mark where owners, access permissions, environments, or trust assumptions change.
 
-### Bước 3: Kiểm tra nội dung thực tế theo từng luồng
+### Step 3: Inspect Actual Content per Flow
 
-Xem các trường, thông báo lỗi và dữ liệu bổ sung trong trường hợp thành công lẫn thất bại. Một cấu hình bình thường có thể không ghi dữ liệu nhạy cảm nhưng chế độ chẩn đoán lại ghi toàn bộ yêu cầu.
+Examine fields, error messages, and supplementary data across both success and failure cases. Normal configs might omit sensitive data while diagnostic modes log entire requests.
 
-Khi áp dụng quy trình này vào sản phẩm, nên dùng dữ liệu thử phù hợp để tránh đưa bí mật thật vào hoạt động kiểm chứng.
+When applying this process to products, use appropriate test data to avoid introducing real secrets into verification activities.
 
-### Bước 4: Đánh giá tác động và chất lượng cần có
+### Step 4: Assess Impact and Required Quality
 
-Xác định hậu quả khi dữ liệu bị lộ, sửa, mất, chậm hoặc không thể liên kết. Ghi các yêu cầu về nguồn, trường bắt buộc, độ trễ và phạm vi hành động.
+Determine consequences when data is disclosed, altered, lost, delayed, or uncorrelatable. Record requirements for origin, required fields, latency, and action scope.
 
-### Bước 5: Giao trách nhiệm và xác định chính sách
+### Step 5: Assign Accountability and Define Policies
 
-Nêu chủ sở hữu, người quản lý kỹ thuật, quyền sử dụng, thời hạn giữ, cách xóa, điều kiện lưu giữ đặc biệt và mục tiêu phục hồi.
+State owners, technical custodians, usage permissions, retention, deletion methods, special holds, and recovery targets.
 
-### Bước 6: Liên kết với rủi ro và yêu cầu
+### Step 6: Link to Risks and Requirements
 
-Mỗi rủi ro quan trọng cần yêu cầu, nơi thực thi và bằng chứng. Ví dụ, nguy cơ lộ token liên quan cả nguồn tạo log, bộ thu, quyền kho và quy trình xử lý khi phát hiện dữ liệu bị ghi nhầm.
+Each key risk needs requirements, enforcement points, and evidence. For instance, token-leak risk involves log producers, collectors, store permissions, and remediation workflows when data is logged by mistake.
 
-### Bước 7: Đặt điều kiện xem xét lại
+### Step 7: Set Review Conditions
 
-Rà soát khi thêm trường, nguồn, công cụ, tổ chức, bên nhận, chế độ chẩn đoán hoặc thời hạn giữ. Thay đổi cấu trúc sự kiện cũng có thể làm hỏng phát hiện và truy vết dù ứng dụng vẫn chạy bình thường.
+Review when adding fields, sources, tools, organizations, recipients, diagnostic modes, or retention periods. Event-schema changes can also break detection and traceability even while the app runs normally.
 
-## 7. Ví dụ: chuỗi audit của dịch vụ báo cáo nhiều tổ chức
+## 7. Example: Audit Chain of a Multi-Organization Reporting Service
 
-### 7.1. Phạm vi
+### 7.1. Scope
 
-Một dịch vụ cho phép người dùng xem, xuất báo cáo và quản trị quyền trong tổ chức. API và tác vụ nền tạo sự kiện. Kho phân tích phục vụ vận hành, còn một số sự kiện được xuất để điều tra theo thẩm quyền.
+A service lets users view, export reports, and manage organization permissions. APIs and background jobs generate events. Analytics stores serve operations, while some events are exported for authorized investigations.
 
 ```mermaid
 flowchart LR
-    subgraph APP["Miền ứng dụng"]
-        A["API và thao tác quản trị"]
-        W["Tác vụ xuất báo cáo"]
-        O["Bản ghi sự kiện bền vững tại nguồn"]
+    subgraph APP["Application domain"]
+        A["APIs and admin operations"]
+        W["Report export jobs"]
+        O["Durable event records at source"]
         A --> O
         W --> O
     end
 
-    subgraph LOG["Miền quản lý log và audit"]
-        C["Bộ thu xác minh nguồn và kiểm tra cấu trúc"]
-        R[("Kho lưu gốc")]
-        I[("Chỉ mục tìm kiếm")]
-        H[("Kho lưu trữ theo chính sách")]
-        Q["Giao diện truy vấn có phân quyền"]
+    subgraph LOG["Log and audit domain"]
+        C["Collector verifying source and validating schema"]
+        R[("Raw store")]
+        I[("Search index")]
+        H[("Policy-compliant archive")]
+        Q["Permission-controlled query UI"]
         C --> R
         R --> I
         R --> H
         I --> Q
     end
 
-    O -->|"Chuyển tiếp có theo dõi"| C
-    Q --> U["Người sử dụng được cấp quyền"]
-    Q -->|"Xuất theo thẩm quyền"| E["Tệp điều tra có phạm vi và thời hạn"]
-    P["Giám sát tình trạng pipeline"] --> O
+    O -->|"Monitored forwarding"| C
+    Q --> U["Authorized users"]
+    Q -->|"Authorized export"| E["Scoped and time-bound investigation file"]
+    P["Pipeline health monitoring"] --> O
     P --> C
     P --> R
     P --> I
 ```
 
-Nguồn cần giảm dữ liệu nhạy cảm trước khi ghi hoặc truyền. Bộ thu có thể kiểm tra thêm để phòng sai sót, nhưng lọc ở trung tâm không loại bỏ được rủi ro dữ liệu đã xuất hiện trong bộ đệm hoặc kênh trước đó.
+Sources must minimize sensitive data before recording or transmitting. Collectors can run extra checks to guard against errors, yet central filtering does not eliminate the risk that data already appeared in upstream buffers or channels.
 
-Các miền trong hình cần có quyền và trách nhiệm thực tế. Một ô riêng trên sơ đồ chưa tự tạo ra cách ly.
+Domains in the diagram require real permissions and responsibilities. A separate box on a diagram does not create isolation by itself.
 
-### 7.2. Danh mục tài sản rút gọn
+### 7.2. Concise Asset Inventory
 
-| Mã tài sản | Nội dung | Chủ sở hữu điển hình | Điều cần bảo vệ |
+| Asset ID | Content | Typical Owner | What Needs Protection |
 |---|---|---|---|
-| LOG-AUD-01 | Sự kiện cấp và thu hồi quyền | Chủ sở hữu chính sách quyền | Chủ thể, tổ chức, kết quả và lịch sử |
-| LOG-PIPE-01 | Bản ghi chờ và kênh chuyển tiếp | Nhóm ứng dụng và vận hành | Độ bền, nguồn gửi, giới hạn và dữ liệu nhạy cảm |
-| LOG-RAW-01 | Kho sự kiện gốc | Nhóm vận hành kiểm toán | Quyền ghi, sửa, xóa và khả năng phục hồi |
-| LOG-IDX-01 | Chỉ mục tìm kiếm | Nhóm vận hành phân tích | Phân quyền truy vấn và tính nhất quán với dữ liệu gốc |
-| LOG-ARCH-01 | Kho lưu trữ dài hạn | Chủ sở hữu dữ liệu và vận hành | Thời hạn, khả năng đọc và quyền khôi phục |
-| LOG-XPT-01 | Tệp xuất cho vụ việc | Người chịu trách nhiệm điều tra | Phạm vi, người nhận và thời điểm hết hạn |
-| LOG-POL-01 | Cấu hình lọc, quyền và lưu giữ | Nhóm quản lý pipeline | Thay đổi có thẩm quyền và dấu vết cấu hình |
+| LOG-AUD-01 | Permission grant and revocation events | Permission policy owner | Actor, organization, outcome, and history |
+| LOG-PIPE-01 | Pending records and forwarding channels | Application and operations teams | Durability, sender origin, limits, and sensitive data |
+| LOG-RAW-01 | Raw event store | Audit operations team | Write, edit, delete permissions, and recoverability |
+| LOG-IDX-01 | Search index | Analytics operations team | Query authorization and consistency with raw data |
+| LOG-ARCH-01 | Long-term archive | Data owner and operations | Retention, readability, and restore permissions |
+| LOG-XPT-01 | Case export files | Investigation lead | Scope, recipients, and expiration time |
+| LOG-POL-01 | Filtering, permission, and retention config | Pipeline management team | Authorized changes and config trail |
 
-## 8. Thiết kế bản ghi có cấu trúc và đúng ngữ nghĩa
+## 8. Designing Structured and Semantically Accurate Records
 
-Ví dụ dưới đây là một sự kiện thay đổi quyền sau khi giao dịch đã commit. Mọi giá trị là dữ liệu minh họa:
+The example below shows a permission-change event after transaction commit. All values are illustrative data:
 
 ```json
 {
@@ -308,263 +308,263 @@ Ví dụ dưới đây là một sự kiện thay đổi quyền sau khi giao d�
 }
 ```
 
-Các trường phải có nguồn và ý nghĩa rõ:
+Fields must have clear sources and meanings:
 
-- Chủ thể và tổ chức được xác lập từ ngữ cảnh đáng tin cậy.
-- `received_at` được bộ thu thiết lập theo chính sách, không chỉ chấp nhận giá trị tự khai.
-- `outcome` mô tả đúng mốc nghiệp vụ.
-- `correlation_id` giúp liên kết, không được dùng như bằng chứng xác thực.
-- Phiên bản cấu trúc giúp quản lý thay đổi và kiểm tra khả năng đọc.
-- Nội dung phải đủ cho mục đích điều tra nhưng không chứa token hoặc dữ liệu báo cáo.
+- Actor and organization are established from trusted context.
+- `received_at` is set by the collector per policy rather than trusting self-declared values.
+- `outcome` accurately describes the business milestone.
+- `correlation_id` aids linking and must not serve as authentication proof.
+- Schema versioning helps manage changes and check readability.
+- Content must suffice for investigation without containing tokens or report data.
 
-Ghi JSON có cấu trúc giúp tách trường và nội dung. Vẫn cần kiểm tra kiểu, độ dài, ký tự và cách hiển thị. Một giá trị có xuống dòng hoặc ký tự điều khiển phải được xử lý như dữ liệu, không tạo ra sự kiện giả trong hệ thống xem log.
+Structured JSON logging helps separate fields from values. Still validate types, lengths, characters, and rendering. Values containing newlines or control characters must be handled as data rather than forging entries in log viewers.
 
-Giới hạn trường và kích thước sự kiện còn giúp giảm nguy cơ làm đầy kho hoặc tăng chi phí bất thường bằng đầu vào do người dùng kiểm soát.
+Limiting fields and event sizes also reduces risks of filling storage or causing abnormal costs via user-controlled input.
 
-## 9. Chuyển phân loại thành yêu cầu có thể kiểm chứng
+## 9. Translating Classification into Verifiable Requirements
 
-### 9.1. Bao phủ hành động và liên kết giao dịch
+### 9.1. Action Coverage and Transaction Linkage
 
-**LOG-COVER-01:** Các hành động được liệt kê trong chính sách audit phải tạo sự kiện đúng ngữ nghĩa và trường bắt buộc. Đối với thay đổi quyền trong ví dụ, giao dịch thành công phải có bản ghi sự kiện bền vững liên kết với thay đổi đó.
+**LOG-COVER-01:** Actions listed in the audit policy must emit events with accurate semantics and required fields. For permission changes in the example, a successful transaction must have a durable event record linked to that change.
 
-Một lựa chọn là ghi sự kiện chờ chuyển tiếp trong cùng giao dịch dữ liệu. Chỉ áp dụng bảo đảm nguyên tử trong phạm vi mà thiết kế lưu trữ thực sự hỗ trợ.
+One option is writing pending-forward events within the same data transaction. Rely on atomicity guarantees only to the extent the storage design actually supports them.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Mỗi đường thay đổi quyền thuộc phạm vi có sự kiện tương ứng.
-- Không ghi kết quả đã commit khi giao dịch bị hủy.
-- Lỗi tiến trình sau commit không làm mất bản ghi chờ theo kịch bản chịu lỗi đã chọn.
-- Chuyển tiếp lặp không bị hiểu thành nhiều thay đổi quyền khác nhau.
+- Every in-scope permission-change path has a corresponding event.
+- Committed outcomes are not logged when transactions roll back.
+- Process crashes after commit do not lose pending records under the chosen fault-tolerance scenario.
+- Duplicate forwarding is not interpreted as multiple distinct permission changes.
 
-**Bằng chứng:** danh sách hành động, kiểm thử lỗi giao dịch và đối chiếu sự kiện.
+**Evidence:** action list, transaction-failure tests, and event reconciliation.
 
-### 9.2. Giảm dữ liệu và bảo vệ bí mật
+### 9.2. Data Minimization and Secret Protection
 
-**LOG-DATA-01:** Nguồn chỉ ghi các trường được phép cho từng loại sự kiện. Mật khẩu, token, mã khôi phục, khóa riêng và nội dung báo cáo không thuộc danh sách được ghi của ví dụ.
+**LOG-DATA-01:** Sources record only fields permitted for each event type. Passwords, tokens, recovery codes, private keys, and report contents are excluded from the example's allowed list.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Dữ liệu thử chứa bí mật không xuất hiện trong log thành công, lỗi hoặc chế độ chẩn đoán thuộc phạm vi.
-- Không gửi toàn bộ nội dung yêu cầu chỉ để phục vụ truy vết.
-- Trường ngoài cấu trúc và giá trị quá giới hạn được xử lý theo chính sách.
-- Các kênh cảnh báo và tệp xuất cũng tuân theo giới hạn dữ liệu.
+- Test data containing secrets does not appear in in-scope success, error, or diagnostic-mode logs.
+- Full request bodies are not forwarded merely for traceability.
+- Out-of-schema fields and over-limit values are handled per policy.
+- Alert channels and exports also obey data limits.
 
-**Bằng chứng:** cấu trúc sự kiện, kiểm tra dữ liệu đầu ra và cấu hình nguồn.
+**Evidence:** event schemas, output data inspections, and source configurations.
 
-### 9.3. Xác thực nguồn và hạn chế sửa lịch sử
+### 9.3. Source Authentication and History Modification Limits
 
-**LOG-INTEGRITY-01:** Bộ thu chỉ chấp nhận nguồn theo cơ chế xác minh đã chọn. Quyền ghi mới, sửa, xóa và quản trị lịch sử phải được phân chia theo chính sách.
+**LOG-INTEGRITY-01:** Collectors accept only sources authenticated under the chosen verification mechanism. Permissions to append, edit, delete, and administer history must be separated per policy.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Danh tính không được cấp quyền không gửi được sự kiện với vai trò nguồn hợp lệ.
-- Tài khoản chỉ có quyền ghi mới không tự có quyền sửa hoặc xóa lịch sử.
-- Thay đổi chính sách hoặc quyền kho tạo dấu vết và được giám sát theo yêu cầu.
-- Nếu thiết kế có cơ chế phát hiện sửa đổi, kiểm thử phải xác nhận cả dữ liệu và căn cứ kiểm chứng được bảo vệ.
+- Unauthorized identities cannot submit events as valid sources.
+- Append-only accounts do not automatically hold permissions to edit or delete history.
+- Policy or store permission changes leave a trail and are monitored per requirements.
+- If the design includes tamper-detection mechanisms, tests confirm both data and verification anchors are protected.
 
-**Bằng chứng:** quyền thực tế, kiểm thử nguồn giả, thao tác sửa trái phép và cơ chế phát hiện.
+**Evidence:** effective permissions, spoofed-source tests, unauthorized edit attempts, and tamper-detection checks.
 
-Một giá trị băm lưu cùng dữ liệu không đủ bảo đảm độc lập nếu cùng người sửa được cả hai. Chuỗi băm hoặc chữ ký cũng cần căn cứ tin cậy, quản lý khóa và phạm vi bao phủ rõ ràng. Chúng không tự chứng minh nguồn đã mô tả sự thật nghiệp vụ.
+A hash stored alongside the data does not provide independent assurance if the same party can alter both. Hash chains or signatures also need clear trust anchors, key management, and coverage scope. They do not prove the source stated business truth.
 
-### 9.4. Phân quyền truy vấn và xuất dữ liệu
+### 9.4. Authorizing Queries and Data Exports
 
-**LOG-ACCESS-01:** Quyền đọc log phải được giới hạn theo vai trò, tổ chức, loại dữ liệu và mục đích được phê duyệt. Quyền vận hành ứng dụng không tự đồng nghĩa quyền đọc mọi sự kiện.
+**LOG-ACCESS-01:** Log read permissions must be restricted by role, organization, data type, and approved purpose. Application operational permissions do not automatically grant permission to read all events.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Người chỉ được xem dữ liệu A không truy vấn hoặc xuất được dữ liệu B.
-- Kiểm soát được thực thi ở phía phục vụ truy vấn và đường xuất.
-- Người điều tra có quyền liên tổ chức chỉ sử dụng trong phạm vi được cấp.
-- Tệp xuất có người chịu trách nhiệm, người nhận, nơi lưu và thời hạn.
-- Thao tác truy vấn hoặc xuất nhạy cảm được ghi theo chính sách kiểm toán.
+- Users permitted to view only A's data cannot query or export B's data.
+- Controls are enforced server-side on query and export paths.
+- Investigators with cross-organization privileges act only within granted scope.
+- Export files have an accountable owner, recipients, storage location, and expiration.
+- Sensitive query or export operations are logged per audit policy.
 
-**Bằng chứng:** ma trận quyền và kiểm thử cả giao diện lẫn API truy vấn, xuất.
+**Evidence:** permission matrix and tests across both query and export UIs and APIs.
 
-Dấu vết truy cập log cần được thiết kế để không tạo vòng ghi vô hạn hoặc sao chép toàn bộ nội dung truy vấn nhạy cảm vào một kho khác.
+Log access trails must be designed to avoid infinite logging loops or copying full sensitive query results into another store.
 
-### 9.5. Độ trễ và hành vi khi pipeline lỗi
+### 9.5. Latency and Pipeline Failure Behavior
 
-**LOG-DELIVERY-01:** Với tải và điều kiện đã xác định, các sự kiện audit của ví dụ phải có thể tìm kiếm trong vòng 60 giây từ lúc nguồn ghi nhận. Pipeline gián đoạn phải được phát hiện trong vòng 2 phút theo tín hiệu kiểm tra đã thiết kế.
+**LOG-DELIVERY-01:** Under defined load and conditions, example audit events must become searchable within 60 seconds of source recording. Pipeline outages must be detected within 2 minutes via designed health signals.
 
-Dung lượng lưu đệm, số lần thử lại, xử lý trùng và hành vi khi không thể lưu phải được đặc tả.
+Buffer capacity, retry counts, deduplication, and behavior when unable to store must be specified.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Đo được thời gian tại nguồn, bộ thu và khi tìm kiếm.
-- Kết quả báo cáo cả sự kiện chậm, thiếu hoặc bị từ chối, không chỉ các sự kiện thành công.
-- Khi kênh gián đoạn trong phạm vi thiết kế, bản ghi bền vững được chuyển tiếp sau phục hồi.
-- Khi không thể lưu sự kiện bắt buộc cho thay đổi quyền, thao tác đó không commit theo chính sách của ví dụ.
-- Log chẩn đoán có chính sách riêng về giảm mức thu thập hoặc lấy mẫu; không âm thầm áp dụng cho audit bắt buộc.
+- Measure timestamps at source, collector, and search availability.
+- Reports capture delayed, missing, or rejected events, not just successful ones.
+- When channels break within design bounds, durable records forward after recovery.
+- When mandatory events for permission changes cannot be persisted, those changes do not commit per the example policy.
+- Diagnostic logs have separate policies for throttling or sampling; never silently apply them to mandatory audits.
 
-**Bằng chứng:** đo độ trễ, diễn tập gián đoạn, dung lượng và các bộ đếm sai lệch.
+**Evidence:** latency measurements, outage drills, capacity figures, and discrepancy counters.
 
-Các con số là lựa chọn minh họa. Kịch bản thực tế cần chốt tải, kích thước sự kiện, dung lượng và cách tạo tín hiệu phát hiện.
+Figures are illustrative choices. Real scenarios must lock down load, event sizes, capacity, and how detection signals are generated.
 
-### 9.6. Lưu giữ và xóa theo mục đích
+### 9.6. Purpose-Based Retention and Deletion
 
-**LOG-RETENTION-01:** Mỗi tập log, kho lưu và bản xuất phải có thời hạn cùng cách thực thi. Chính sách của ví dụ cho phép tìm kiếm trong 30 ngày và giữ bản lưu tối đa 180 ngày, đều tính từ mốc tiếp nhận đầu tiên do hệ thống tin cậy ghi nhận.
+**LOG-RETENTION-01:** Every log set, archive, and export must have a lifetime and enforcement method. The example policy allows searching for 30 days and retaining archives up to 180 days, both measured from first receipt recorded by a trusted system.
 
-Hai khoảng trên không cộng thành 210 ngày. Việc lập lại chỉ mục hoặc sao chép không tự gia hạn vòng đời.
+Those two windows do not add up to 210 days. Re-indexing or copying does not automatically extend lifecycle limits.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Bản ghi hết hạn không còn được phục vụ trong kho thuộc phạm vi xóa.
-- Tệp xuất tuân theo thời hạn riêng đã phê duyệt.
-- Giữ dữ liệu cho điều tra cần quyết định có phạm vi, người chịu trách nhiệm và điều kiện kết thúc.
-- Bản sao lưu có chính sách hết hạn và quy trình xử lý dữ liệu khi phục hồi phù hợp.
-- Xóa dữ liệu không làm mất bằng chứng đang cần giữ ngoài chính sách đã thống nhất.
+- Expired records are no longer served in stores within deletion scope.
+- Export files obey dedicated approved lifetimes.
+- Legal or investigative holds require decisions with scope, owner, and termination conditions.
+- Backups have expiration policies and appropriate data-handling procedures upon restoration.
+- Data deletion does not destroy evidence still required to be retained outside agreed policies.
 
-**Bằng chứng:** cấu hình, kiểm thử mốc thời gian và hồ sơ lưu giữ đặc biệt.
+**Evidence:** configurations, time-boundary tests, and special-hold records.
 
-Thời hạn 30 và 180 ngày không phải yêu cầu chung hay mặc định pháp lý. Sản phẩm phải chọn theo mục đích và các nghĩa vụ thực sự áp dụng.
+The 30- and 180-day periods are not universal requirements or legal defaults. Products must select values based on purpose and actual applicable obligations.
 
-### 9.7. Phục hồi dữ liệu và quyền truy cập
+### 9.7. Data and Access-Permission Recovery
 
-**LOG-RECOVER-01:** Quy trình phục hồi phải khôi phục được dữ liệu cần thiết và kiểm soát truy cập, đồng thời xác nhận mức đầy đủ của bằng chứng trước khi phục vụ truy vấn.
+**LOG-RECOVER-01:** Recovery procedures must restore needed data and access controls while confirming evidence completeness before serving queries.
 
-Ví dụ chọn kịch bản mất chỉ mục trong khi kho lưu gốc không bị ảnh hưởng. Mục tiêu là khôi phục tìm kiếm trong 2 giờ với tập thử 1 triệu sự kiện, mỗi sự kiện không quá 4 KiB, và không mất sự kiện mà bộ thu đã xác nhận lưu bền vững trong kho gốc.
+The example selects an index-loss scenario while the raw store remains intact. The target is restoring search within 2 hours for a test set of 1 million events, each at most 4 KiB, with zero loss of events confirmed durably stored by the collector in the raw store.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Đối chiếu được sự kiện trong chỉ mục phục hồi với dữ liệu gốc.
-- Sự kiện chuyển tiếp hoặc lập chỉ mục lại không gây diễn giải trùng.
-- Người dùng không có quyền không đọc được dữ liệu trong môi trường phục hồi.
-- Cấu trúc, trường và phạm vi tổ chức còn đúng.
-- Khoảng dữ liệu chưa xác nhận hoặc lỗi phục hồi được báo cáo rõ.
+- Events in the restored index reconcile against raw data.
+- Re-forwarding or re-indexing does not cause duplicate interpretation.
+- Unauthorized users cannot read data in the recovery environment.
+- Schemas, fields, and organization scopes remain accurate.
+- Unverified data gaps or recovery errors are clearly reported.
 
-**Bằng chứng:** báo cáo diễn tập, số lượng và định danh đối chiếu, kiểm thử truy vấn và quyền.
+**Evidence:** drill reports, reconciled counts and IDs, and query/permission tests.
 
-Mục tiêu không mất dữ liệu trong kịch bản kho gốc còn nguyên không tự áp dụng cho kịch bản cả kho gốc bị phá hoại. Các kịch bản mất dữ liệu cần mục tiêu điểm phục hồi và cách đối soát riêng.
+A zero-data-loss target when the raw store is intact does not automatically apply when the raw store itself is corrupted. Data-loss scenarios need dedicated recovery point objectives and reconciliation methods.
 
-## 10. Xử lý sự kiện thành công, thất bại và chuyển tiếp
+## 10. Handling Success, Failure, and Forwarding Events
 
-### 10.1. Không đánh đổi tính đúng đắn của giao dịch
+### 10.1. Do Not Trade Off Transaction Correctness
 
-Với thay đổi quyền, thiết kế có thể ghi dữ liệu quyền và bản ghi audit chờ chuyển tiếp trong một giao dịch cục bộ:
+For permission changes, a design can write permission data and pending-forward audit records within one local transaction:
 
 ```text
-Bắt đầu giao dịch:
-    xác minh chủ thể và quyền thực hiện
-    kiểm tra điều kiện thay đổi
-    cập nhật dữ liệu quyền
-    ghi sự kiện bền vững liên kết với thay đổi
+Begin transaction:
+    verify subject and execution permissions
+    check change conditions
+    update permission data
+    write durable event linked to change
 Commit
 
-Sau commit:
-    chuyển tiếp sự kiện
-    nhận diện trùng theo nguồn và mã sự kiện
-    theo dõi lỗi và tồn đọng
+After commit:
+    forward event
+    deduplicate by source and event ID
+    track errors and backlog
 ```
 
-Nếu ghi sự kiện sau commit mà không có cơ chế bền vững phù hợp, lỗi giữa hai bước có thể tạo thay đổi không có dấu vết.
+If writing events post-commit without an appropriate durability mechanism, crashes between the two steps can create untraceable changes.
 
-Không nên giữ giao dịch mở chỉ để chờ một hệ thống log ngoài phản hồi mà chưa đánh giá tác động. Thiết kế phải làm rõ tính nhất quán, giới hạn và hành vi khi lỗi.
+Do not hold transactions open merely waiting for an external log system response without assessing impact. Design must clarify consistency, bounds, and failure behavior.
 
-### 10.2. Sự kiện bị từ chối có ngữ nghĩa riêng
+### 10.2. Denied Events Have Distinct Semantics
 
-Một yêu cầu trái quyền không có thay đổi nghiệp vụ để commit. Sự kiện từ chối cần đi theo đường ghi đã thiết kế và không nên giả định rằng mọi trường danh tính do người gửi khai đều đã được xác thực.
+An unauthorized request has no business change to commit. Denial events must follow designed logging paths and should not assume all caller-submitted identity fields were authenticated.
 
-Có thể phân biệt chủ thể đã xác minh với định danh tự khai trong các trường có nghĩa riêng. Không ghi nguyên bí mật đầu vào để giải thích vì sao đăng nhập thất bại.
+Verified principals can be distinguished from self-asserted identifiers in dedicated fields. Never log raw input secrets to explain why a login failed.
 
-### 10.3. Giới hạn để tránh làm cạn nguồn lực
+### 10.3. Limits to Prevent Resource Exhaustion
 
-Đầu vào do người dùng kiểm soát có thể tạo lượng lớn sự kiện. Cần có giới hạn trường, kích thước, dung lượng và tốc độ phù hợp.
+User-controlled inputs can generate high event volumes. Enforce appropriate limits on fields, sizes, storage capacity, and rates.
 
-Một số sự kiện chẩn đoán có thể được lấy mẫu theo chính sách. Với audit bắt buộc, nếu dùng tổng hợp hoặc giới hạn cần đánh giá xem có còn đáp ứng mục đích truy vết không.
+Some diagnostic events may be sampled per policy. For mandatory audits, if aggregation or rate limiting is used, evaluate whether traceability goals are still met.
 
-Nếu một thao tác phải dừng vì không lưu được audit, nhóm cũng cần bảo vệ năng lực ghi và cách ly nguồn tải để hạn chế việc kẻ tấn công cố tình làm mất khả năng phục vụ.
+If an operation must halt when audits cannot be stored, teams also need to protect write capacity and isolate load sources to limit attackers deliberately causing denial of service.
 
-## 11. Kiểm chứng bằng ma trận tình huống
+## 11. Verification via Scenario Matrix
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Thay đổi quyền thành công | Có sự kiện đúng chủ thể, tổ chức, tài nguyên và mốc commit |
-| Giao dịch thay đổi quyền bị hủy | Không có sự kiện làm người đọc hiểu rằng thay đổi đã commit |
-| Lỗi tiến trình sau commit | Bản ghi chờ còn tồn tại theo bảo đảm của kịch bản |
-| Kênh chuyển tiếp ngừng hoạt động | Có tín hiệu, tồn đọng được kiểm soát và không mất bản ghi ngoài giới hạn |
-| Chuyển tiếp cùng sự kiện nhiều lần | Không làm tăng sai số lần thao tác nghiệp vụ |
-| Gửi nguồn không được cấp quyền | Không được chấp nhận như nguồn hợp lệ |
-| Đầu vào có xuống dòng hoặc ký tự điều khiển | Không tạo bản ghi giả hoặc gây hiển thị sai |
-| Dữ liệu thử chứa token và mật khẩu | Không xuất hiện trong những kênh bị cấm |
-| Người của A tìm hoặc xuất dữ liệu B | Không nhận được dữ liệu ngoài quyền |
-| Tài khoản ghi mới thử sửa hoặc xóa | Bị giới hạn theo chính sách |
-| Đổi cấu hình lọc hoặc lưu giữ | Đúng thẩm quyền, có dấu vết và tác động được nhận diện |
-| Dữ liệu hoặc tệp xuất hết hạn | Được xử lý theo chính sách giữ, xóa và ngoại lệ |
-| Phục hồi chỉ mục | Dữ liệu, cấu trúc, quyền và mục tiêu thời gian được xác nhận |
+| Permission change succeeds | Event exists with right actor, organization, resource, and commit point |
+| Permission-change transaction rolls back | No event misleads readers into thinking the change committed |
+| Process crash after commit | Pending record survives per scenario guarantee |
+| Forwarding channel outage | Signals fire, backlog is bounded, and no records lost beyond limits |
+| Forwarding same event multiple times | Does not artificially inflate business-action counts |
+| Submission from unauthorized source | Rejected as invalid source |
+| Input containing newlines or control chars | Does not forge records or distort display |
+| Test data containing tokens and passwords | Absent from prohibited channels |
+| User from A searches or exports B's data | Receives no out-of-scope data |
+| Append-only account attempts edit or deletion | Restricted per policy |
+| Changing filter or retention config | Proper authority, audit trail, and impact identified |
+| Data or export files expire | Handled per retention, deletion, and exception policies |
+| Index recovery | Data, schema, permissions, and time targets confirmed |
 
-Cần kiểm tra cả đường được phép. Phân quyền quá chặt khiến người điều tra không dùng được dữ liệu cần thiết cũng có thể làm tài sản không đáp ứng mục đích.
+Positive paths must also be tested. Overly tight access preventing investigators from using needed data can also cause the asset to fail its purpose.
 
-Bằng chứng phải gắn với phiên bản mã, cấu trúc sự kiện, cấu hình pipeline và môi trường. Một báo cáo cũ có thể không còn phù hợp khi thêm nguồn hoặc đổi công cụ tìm kiếm.
+Evidence must tie to code version, event schema, pipeline configuration, and environment. An old report may become invalid when sources are added or search tools change.
 
-## 12. Hồ sơ quản lý và vòng đời
+## 12. Management Profile and Lifecycle
 
-### 12.1. Mẫu hồ sơ tài sản
+### 12.1. Asset Profile Template
 
 ```text
-Mã và loại tài sản:
-Nguồn tạo và mục đích:
-Loại sự kiện và hành động được bao phủ:
-Trường dữ liệu, trường bị cấm và phiên bản cấu trúc:
-Chủ sở hữu dữ liệu:
-Nhóm tạo, thu thập, vận hành và sử dụng:
-Mức tác động bí mật, toàn vẹn, sẵn sàng:
-Nguồn, kênh, kho gốc, chỉ mục, bản sao và tệp xuất:
-Quyền đọc, ghi, sửa, xóa và quản trị:
-Độ trễ, dung lượng, cảnh báo và hành vi khi lỗi:
-Thời hạn giữ, xóa và lưu giữ đặc biệt:
-Phục hồi, khóa và các phụ thuộc:
-Rủi ro, yêu cầu, bằng chứng và ngày xác nhận:
-Điều kiện xem xét lại hoặc kết thúc:
+Asset ID and type:
+Origin and purpose:
+Event types and covered actions:
+Data fields, prohibited fields, and schema version:
+Data owner:
+Producer, collector, operations, and consumer teams:
+Confidentiality, integrity, availability impact levels:
+Sources, channels, raw store, index, copies, and exports:
+Read, write, edit, delete, and admin permissions:
+Latency, capacity, alerting, and failure behavior:
+Retention, deletion, and special holds:
+Recovery, keys, and dependencies:
+Risks, requirements, evidence, and confirmation date:
+Review or retirement triggers:
 ```
 
-### 12.2. Từ tạo đến kết thúc
+### 12.2. From Creation to Retirement
 
-Khi bổ sung chức năng, xác định sự kiện và cách phân loại ngay trong thiết kế. Khi triển khai, kiểm tra nội dung và ngữ nghĩa. Khi phát hành, xác nhận cấu hình quyền, lọc, cảnh báo và lưu giữ thực tế.
+When adding features, determine events and classification during design. During implementation, check content and semantics. At release, verify actual permission, filtering, alerting, and retention configurations.
 
-Trong vận hành, theo dõi nguồn im lặng, lỗi chuyển tiếp, độ trễ, dung lượng và thay đổi quyền. Giám sát một nguồn chỉ bằng số sự kiện nhận được có thể không phát hiện nguồn ngừng ghi; có thể cần tín hiệu tình trạng hoặc đối chiếu với hoạt động thuộc phạm vi.
+In operations, monitor silent sources, forwarding errors, latency, capacity, and permission changes. Monitoring a source solely by received event count may miss a source that stopped logging; health heartbeats or reconciliation against in-scope activity may be needed.
 
-Khi ngừng dịch vụ, quyết định dữ liệu nào cần tiếp tục giữ, ai chịu trách nhiệm, cách thu hồi quyền gửi và cách duy trì khả năng đọc trong thời hạn còn lại.
+When retiring a service, decide which data must still be kept, who is accountable, how to revoke submission rights, and how to maintain readability for the remaining retention period.
 
-### 12.3. Các thay đổi cần xem xét lại
+### 12.3. Changes Requiring Re-Evaluation
 
-- Thêm trường hoặc bật chế độ chẩn đoán.
-- Gửi dữ liệu tới công cụ ngoài hoặc kênh cảnh báo mới.
-- Gộp nhiều tổ chức vào cùng chỉ mục.
-- Thay cấu trúc, nguồn hoặc định danh sự kiện.
-- Đổi thời hạn giữ, quyền xuất hoặc cách lưu trữ.
-- Di chuyển kho, khóa hoặc môi trường phục hồi.
-- Thay cách thực hiện giao dịch và chuyển tiếp sự kiện.
+- Adding fields or enabling diagnostic modes.
+- Sending data to external tools or new alert channels.
+- Combining multiple organizations into one index.
+- Changing event schemas, origins, or identifiers.
+- Altering retention, export permissions, or storage methods.
+- Migrating stores, keys, or recovery environments.
+- Changing how transactions and event forwarding are implemented.
 
-Mỗi thay đổi có thể ảnh hưởng cả bí mật, chất lượng bằng chứng và khả năng truy vấn. Hồ sơ và yêu cầu cần được cập nhật cùng thiết kế.
+Every change can affect confidentiality, evidence quality, and queryability. Profiles and requirements must be updated alongside the design.
 
-## 13. Những sai lệch thường gặp
+## 13. Common Mistakes
 
-| Sai lệch | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Coi log là dữ liệu phụ | Quyền và bản sao không được quản lý | Kiểm kê cả nội dung, pipeline và cấu hình |
-| Ghi mọi dữ liệu để dễ điều tra | Tập trung bí mật và dữ liệu không cần thiết | Chọn trường theo mục đích, giảm dữ liệu tại nguồn |
-| Coi mọi log là audit trail | Thiếu chủ thể, đối tượng hoặc ngữ nghĩa | Đặc tả sự kiện kiểm toán và phạm vi bao phủ |
-| Ghi thành công trước khi commit | Điều tra hiểu sai trạng thái | Liên kết sự kiện với mốc nghiệp vụ thực tế |
-| Tin tên nguồn tự khai | Có thể giả sự kiện từ thành phần khác | Xác minh nguồn và giới hạn quyền gửi |
-| Cho rằng JSON tự ngăn mọi giả mạo | Dữ liệu hiển thị hoặc cấu trúc vẫn có thể bị lạm dụng | Kiểm tra kiểu, độ dài, cách ghi và cách hiển thị |
-| Dùng cùng quyền để ghi và xóa toàn bộ lịch sử | Một danh tính có thể che giấu hành động | Phân chia quyền và bảo vệ căn cứ kiểm chứng |
-| Cấp quyền log theo quyền vận hành ứng dụng | Người vận hành đọc dữ liệu vượt nhu cầu | Cấp quyền theo vai trò, mục đích và phạm vi |
-| Giữ tệp điều tra vô thời hạn | Tạo bản sao không còn được kiểm soát | Quản lý người nhận, nơi lưu và hết hạn |
-| Chỉ sao lưu mà không phục hồi thử | Không biết dữ liệu có đọc và tra cứu được không | Diễn tập cả dữ liệu, cấu trúc, quyền và phụ thuộc |
+| Treating logs as secondary data | Permissions and copies go unmanaged | Inventory content, pipeline, and configuration |
+| Logging all data to ease troubleshooting | Concentrates secrets and unnecessary data | Select fields by purpose, minimize data at source |
+| Treating every log as an audit trail | Missing actors, targets, or semantics | Specify audit events and coverage scope |
+| Logging success prior to commit | Investigations misread state | Bind events to actual business milestones |
+| Trusting self-declared source names | Events can be spoofed from other components | Authenticate sources and restrict submission rights |
+| Assuming JSON prevents all spoofing | Display or structure can still be abused | Validate types, lengths, serialization, and rendering |
+| Using same permission to write and delete all history | One identity can hide actions | Separate permissions and protect verification anchors |
+| Granting log access based on app ops rights | Operators read data beyond need | Grant permissions by role, purpose, and scope |
+| Keeping investigation files indefinitely | Creates uncontrolled copies | Manage recipients, storage, and expiration |
+| Backing up without test restores | Unknown whether data is readable and searchable | Drill data, schemas, permissions, and dependencies |
 
-## 14. Bài tập áp dụng
+## 14. Applied Exercise
 
-Một nền tảng cho phép nhân viên tải tài liệu, quản trị viên đổi quyền và bộ phận hỗ trợ xuất sự kiện để điều tra. API, tác vụ nền và công cụ quản trị đều tạo log; một dịch vụ ngoài cung cấp kho tìm kiếm.
+A platform allows staff to download documents, administrators to change permissions, and support teams to export events for investigation. APIs, background jobs, and admin tools all generate logs; an external service provides the search store.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Liệt kê ít nhất bảy tài sản trong chuỗi log và audit, gồm bản sao và cấu hình.
-2. Phân biệt log chẩn đoán với dấu vết cần để truy lại thay đổi quyền.
-3. Chọn trường bắt buộc và trường bị cấm cho sự kiện tải tài liệu, từ chối truy cập và đổi quyền.
-4. Phân loại từng tập theo bí mật, toàn vẹn, sẵn sàng; giải thích tác động khi tổng hợp nhiều tổ chức.
-5. Viết yêu cầu về nguồn gửi, phân quyền truy vấn, chống sửa, lưu giữ và phục hồi.
-6. Chọn tiêu chí cho giao dịch bị hủy, kênh chuyển tiếp lỗi và sự kiện gửi lặp.
-7. Mô tả cách quản lý tệp xuất điều tra, gồm phạm vi, người nhận và thời hạn.
-8. Nêu bằng chứng cần có và một thay đổi khiến phải kiểm chứng lại.
+1. List at least seven assets in the log and audit chain, including copies and configurations.
+2. Distinguish diagnostic logs from trails needed to trace permission changes.
+3. Select required and prohibited fields for document-download, access-denied, and permission-change events.
+4. Classify each set across confidentiality, integrity, and availability; explain the impact of aggregating multiple organizations.
+5. Write requirements for senders, query authorization, tamper resistance, retention, and recovery.
+6. Choose criteria for rolled-back transactions, failed forwarding channels, and duplicate events.
+7. Describe how to manage investigation exports, including scope, recipients, and expiration.
+8. Identify required evidence and one change that triggers re-verification.
 
-Hồ sơ cần giúp người đọc xác định dữ liệu nào đang được giữ, nó chứng minh được điều gì, ai được sử dụng, khi nào hết hạn và cách biết rằng nguồn hoặc chuỗi lưu trữ đã bị gián đoạn hay sai lệch.
+Profiles should help readers identify what data is kept, what it proves, who may use it, when it expires, and how to know whether sources or storage chains were disrupted or tampered with.

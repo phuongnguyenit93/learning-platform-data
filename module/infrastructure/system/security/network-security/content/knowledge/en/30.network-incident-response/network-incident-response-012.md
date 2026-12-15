@@ -1,117 +1,117 @@
-# Post-incident review và action item trong ứng phó sự cố mạng
+# Post-Incident Review and Action Items in Network Incident Response
 
-## 1. Tổng quan: xử lý xong sự cố chưa phải là kết thúc
+## 1. Overview: Resolving the Incident Is Not the Finish Line
 
-Một nhóm vận hành có thể khôi phục VPN, sửa rule firewall hoặc chặn một nguồn tấn công trong vài phút. Tuy nhiên, nếu chỉ ghi “dịch vụ đã hoạt động” rồi đóng ticket, tổ chức sẽ không biết vì sao cảnh báo bị bỏ lỡ, quy trình phối hợp nào thất bại, cách khắc phục có tạo rủi ro mới hay không và điều gì phải thay đổi để sự cố không lặp lại.
+An operations team can restore a VPN, fix a firewall rule, or block an attack source within minutes. However, simply writing "service restored" and closing the ticket leaves the organization blind to why alerts were missed, which coordination workflows failed, whether the fix introduced new risks, and what must change so the incident does not recur.
 
-**Post-incident review (PIR)** là hoạt động đánh giá có cấu trúc **sau khi một sự cố đã được kiểm soát**, dựa trên bằng chứng và trải nghiệm của các bên tham gia. PIR giúp chuyển những gì đã học thành quyết định cải tiến có thể kiểm chứng. **Action item** là một đầu việc cụ thể phát sinh từ PIR, có người chịu trách nhiệm, thời hạn, tiêu chí hoàn thành và phương pháp xác minh hiệu quả.
+A **post-incident review (PIR)** is a structured evaluation conducted **after an incident is under control**, grounded in evidence and the experiences of participants. A PIR turns lessons learned into verifiable improvement decisions. An **action item** is a concrete piece of work arising from the PIR, with an owner, due date, completion criteria, and a method to verify effectiveness.
 
-Trong module **SECURITY_NETWORK_SECURITY**, PIR áp dụng cho các sự cố liên quan phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây, hạ tầng cloud, phát hiện xâm nhập và phân tích lưu lượng. Cùng một quy trình có thể dùng cho mất kết nối, sai cấu hình gây gián đoạn, lưu lượng tấn công, DNS hijacking, đường truyền bất thường hoặc vi phạm chính sách truy cập.
+In the **SECURITY_NETWORK_SECURITY** module, PIR applies to incidents involving network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, cloud infrastructure, intrusion detection, and traffic analysis. The same process works for outages, outage-causing misconfigurations, attack traffic, DNS hijacking, anomalous links, or access-policy violations.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mục tiêu, thời điểm và đầu ra của một PIR.
-- Chuẩn bị bằng chứng, dựng timeline và phân biệt sự kiện đã xác minh với giả thuyết.
-- Phân tích nguyên nhân trực tiếp, nguyên nhân góp phần và điểm yếu hệ thống.
-- Tổ chức buổi review tập trung vào học hỏi, trách nhiệm hệ thống và quyết định cải tiến.
-- Viết action item rõ ràng, có owner, hạn chót, mức ưu tiên, bằng chứng kiểm thử và tiêu chí đóng.
-- Đánh giá hiệu quả thay đổi bằng dữ liệu: phạm vi ảnh hưởng, phát hiện, khắc phục, tái diễn và tác động phụ.
-- Xử lý các yêu cầu bảo vệ dữ liệu, pháp lý và tính toàn vẹn của chứng cứ trong suốt quá trình review.
+- Explain the purpose, timing, and outputs of a PIR.
+- Prepare evidence, construct a timeline, and distinguish verified facts from hypotheses.
+- Analyze direct causes, contributing causes, and systemic weaknesses.
+- Facilitate a review focused on learning, systemic accountability, and improvement decisions.
+- Write clear action items with an owner, deadline, priority, verification evidence, and closure criteria.
+- Measure the effectiveness of changes with data: impact scope, detection, remediation, recurrence, and side effects.
+- Handle data-protection, legal, and evidence-integrity requirements throughout the review.
 
-> **Phân biệt:** *Incident response* nhằm giảm thiểu tác động và khôi phục an toàn; *post-incident review* nhằm hiểu sự cố, tìm lỗ hổng trong cơ chế phòng vệ và cải thiện hệ thống. PIR không thay thế điều tra pháp chứng, đánh giá pháp lý hay quy trình kỷ luật khi những quy trình đó được yêu cầu.
+> **Distinction:** *Incident response* aims to minimize impact and recover safely; *post-incident review* aims to understand the incident, find gaps in defenses, and improve the system. A PIR does not replace forensic investigation, legal review, or disciplinary processes when those are required.
 
-## 2. Khi nào nên tổ chức PIR?
+## 2. When Should a PIR Be Held?
 
-Không phải mọi cảnh báo đều cần họp dài. Nên có **ngưỡng kích hoạt** theo mức độ nghiêm trọng, tác động và khả năng học được điều quan trọng.
+Not every alert requires a lengthy meeting. Establish **trigger thresholds** based on severity, impact, and opportunity for significant learning.
 
-| Tình huống | Gợi ý mức review | Lý do |
+| Situation | Suggested Review Level | Rationale |
 |---|---|---|
-| Sự cố an ninh xác nhận có ảnh hưởng dữ liệu, quyền truy cập hoặc tính toàn vẹn | PIR đầy đủ, phối hợp đội an ninh và chủ dữ liệu | Phạm vi hệ quả, điểm yếu kiểm soát và yêu cầu thông báo |
-| Mất kết nối dịch vụ trọng yếu, vượt error budget hoặc SLO đã xác định | PIR đầy đủ | Cải thiện kiến trúc, khả năng phát hiện và phục hồi |
-| Thay đổi firewall/IDS/IPS khiến traffic hợp lệ bị chặn diện rộng | PIR đầy đủ hoặc rút gọn tùy tác động | Kiểm soát thay đổi, kiểm thử, rollback, giám sát |
-| Sự cố DNS, VPN hoặc cloud routing gây gián đoạn cục bộ | PIR rút gọn hoặc đầy đủ tùy phạm vi | Bài học về phụ thuộc và phân tách trách nhiệm |
-| Cảnh báo nhiễu, near miss hoặc sự cố được ngăn chặn trước khi ảnh hưởng người dùng | Review ngắn, ghi các phát hiện hữu ích | Sửa lỗ hổng trước khi gây tác động thật |
-| Lỗi đã biết, tác động thấp và không phát hiện điều mới | Cập nhật sự cố và xu hướng | Giảm họp lặp lại; vẫn theo dõi số lần tái diễn |
+| Confirmed security incident affecting data, access rights, or integrity | Full PIR, coordinated with security and data owners | Scope of consequences, control gaps, and notification obligations |
+| Critical service outage exceeding defined error budget or SLO | Full PIR | Improve architecture, detection, and recovery |
+| Firewall/IDS/IPS change blocking legitimate traffic broadly | Full or lightweight PIR depending on impact | Change control, testing, rollback, monitoring |
+| DNS, VPN, or cloud routing incident causing localized disruption | Lightweight or full PIR depending on scope | Lessons on dependencies and separation of duties |
+| Alert noise, near miss, or attack prevented before user impact | Short review capturing useful findings | Fix weaknesses before real impact occurs |
+| Known issue, low impact, nothing new discovered | Update incident and trend tracking | Avoid repetitive meetings while still tracking recurrence count |
 
-Chính sách nội bộ quyết định ngưỡng bắt buộc. Một phương án thực tế là mở PIR khi sự cố có **mức nghiêm trọng cao**, **tác động kinh doanh đáng kể**, **đòi hỏi phối hợp nhiều nhóm**, **có khả năng tái diễn** hoặc **phát hiện một lỗ hổng quan trọng**; dùng template nhẹ hơn cho những vụ việc còn lại.
+Internal policy sets mandatory thresholds. A practical approach is to trigger a PIR when an incident has **high severity**, **significant business impact**, **cross-team coordination**, **recurrence likelihood**, or **uncovered an important gap**; use a lighter template for remaining cases.
 
-**Thời điểm tổ chức:** khi đã kiểm soát nguy cơ tức thời và có đủ dữ kiện ban đầu, nhưng trước khi ký ức người tham gia bị phai mờ. Có thể tổ chức phiên tổng kết sớm và cập nhật báo cáo sau nếu còn chờ kết quả pháp chứng, nhà cung cấp hoặc phân tích bổ sung. Việc thiếu bằng chứng phải được ghi **chưa xác minh**, không lấp khoảng trống bằng suy đoán.
+**Timing:** hold it once immediate danger is controlled and initial facts are gathered, before participants' memories fade. An early debrief can be held with the report updated later if awaiting forensics, vendor findings, or additional analysis. Missing evidence must be marked **unverified**—never fill gaps with guesswork.
 
-### 2.1. Điều kiện tối thiểu trước khi mở buổi review
+### 2.1. Minimum Prerequisites Before Convening the Review
 
-- Sự cố có **incident ID**, phân loại và người điều phối rõ ràng.
-- Biết trạng thái hiện tại: đã khôi phục, đang theo dõi hay vẫn còn rủi ro.
-- Đã thu thập bản ghi cần thiết trước khi hết thời gian lưu: firewall, DNS, VPN, proxy, NetFlow/IPFIX, IDS/IPS, cloud audit, SIEM, PCAP theo phạm vi cho phép.
-- Có timeline tạm thời và các câu hỏi cần giải quyết.
-- Các bên liên quan có cơ hội cung cấp thông tin về quyết định, hành động và tác động.
-- Đã áp dụng quyền truy cập phù hợp đối với bằng chứng chứa dữ liệu nhạy cảm.
+- The incident has a clear **incident ID**, classification, and facilitator.
+- Current status is known: recovered, under monitoring, or risk still active.
+- Required records have been collected before retention expiry: firewall, DNS, VPN, proxy, NetFlow/IPFIX, IDS/IPS, cloud audit, SIEM, and scoped PCAPs.
+- A preliminary timeline and open questions are ready.
+- Involved stakeholders have the opportunity to contribute context on decisions, actions, and impact.
+- Appropriate access controls are applied to evidence containing sensitive data.
 
-Không trì hoãn khôi phục chỉ để bắt đủ bằng chứng cho PIR; ưu tiên an toàn, kiểm soát và giảm tác động của sự cố. Khi phải thay đổi hiện trường, ghi lại mốc thời gian và lý do.
+Do not delay recovery solely to capture perfect evidence for a PIR; prioritize safety, containment, and impact reduction. Whenever changing live state, record the timestamp and rationale.
 
-## 3. Đầu ra cần có của một PIR hữu ích
+## 3. Required Outputs of a Useful PIR
 
-Một báo cáo PIR nên đủ ngắn để người quản lý hiểu rủi ro nhưng đủ cụ thể để kỹ sư tái kiểm chứng. Các đầu ra tối thiểu:
+A PIR report should be concise enough for management to grasp the risk while specific enough for engineers to re-verify. Minimum outputs:
 
-1. **Tóm tắt điều hành:** chuyện gì xảy ra, ai bị ảnh hưởng, trạng thái cuối cùng, mức độ chắc chắn của kết luận.
-2. **Phạm vi tác động:** tính bảo mật, toàn vẹn, sẵn sàng; dịch vụ, người dùng, khu vực, thời lượng và dữ liệu liên quan.
-3. **Timeline UTC:** các mốc diễn biến, cách phát hiện, điều phối, cô lập, khôi phục, theo dõi; nguồn bằng chứng.
-4. **Phân tích nguyên nhân:** sự kiện kích hoạt, cơ chế lỗi, điều kiện góp phần, kiểm soát nào không hoạt động như kỳ vọng.
-5. **Đánh giá ứng phó:** điều gì giúp xử lý nhanh, điều gì làm chậm, quyết định nào dựa trên thông tin thiếu.
-6. **Danh sách action item:** owner, mức ưu tiên, deadline, tiêu chí hoàn thành, xác minh độc lập và trạng thái.
-7. **Rủi ro tồn đọng và phần chưa biết:** giả thuyết chưa được xác minh, phụ thuộc bên ngoài, lý do chấp nhận rủi ro nếu có.
-8. **Theo dõi sau PIR:** người kiểm tra tiến độ, thời điểm đo lại và điều kiện đóng PIR.
+1. **Executive summary:** what happened, who was affected, final state, confidence level of conclusions.
+2. **Impact scope:** confidentiality, integrity, availability; affected services, users, regions, duration, and involved data.
+3. **UTC timeline:** milestones of progression, detection, coordination, containment, recovery, monitoring; evidence sources.
+4. **Root/contributing analysis:** triggering event, direct failure mechanism, contributing conditions, controls that did not perform as expected.
+5. **Response evaluation:** what sped up resolution, what slowed it down, which decisions were made with incomplete information.
+6. **Action item list:** owner, priority, deadline, completion criteria, independent verification, and status.
+7. **Residual risk and unknowns:** unverified hypotheses, external dependencies, risk-acceptance rationale if any.
+8. **Post-PIR follow-up:** progress reviewer, re-measurement date, and PIR closure criteria.
 
-Một PIR “đã tổ chức họp” nhưng chưa có đầu việc được giao và cách kiểm tra kết quả thường chỉ là ghi chép, chưa hoàn tất vòng học hỏi.
+A PIR that merely "held a meeting" without assigned work items and verification methods is just note-taking and leaves the learning loop incomplete.
 
-## 4. Thu thập và bảo vệ chứng cứ
+## 4. Collecting and Protecting Evidence
 
-Sự cố mạng có thể phân tán dấu vết ở nhiều tầng và hệ thống. Những gì không được ghi nhận đúng lúc có thể biến mất do log rotation, retention ngắn, auto-scaling, thiết bị reboot hoặc cache DNS hết TTL.
+Network incidents can scatter traces across many layers and systems. Anything not captured promptly may vanish due to log rotation, short retention, auto-scaling, device reboots, or DNS cache TTL expiration.
 
-### 4.1. Bằng chứng theo thành phần
+### 4.1. Evidence by Component
 
-| Thành phần | Bằng chứng hữu ích | Câu hỏi điển hình |
+| Component | Useful Evidence | Typical Questions |
 |---|---|---|
-| Firewall, ACL, security group | Config diff, rule version, policy hit/drop, change record | Rule nào chặn/cho phép lưu lượng? Ai duyệt, triển khai và rollback? |
-| Router, switch, SD-WAN | Routing events, BGP/OSPF changes, interface errors, queue drops | Đường đi thay đổi khi nào? Mất kết nối xảy ra ở hop nào? |
-| VPN/ZTNA, IAM | Auth success/failure, policy decisions, tunnel health, session logs | Ai mất quyền truy cập, lỗi chứng thực hay transport? |
-| DNS | Query/response logs, SERVFAIL/NXDOMAIN, TTL, resolver health | Có phân giải sai, quá tải resolver hay DNS poisoning? |
-| IDS/IPS/NDR/SIEM | Alert, signature ID, rule deployment, blocked sessions, triage notes | Cảnh báo có đúng không, có false positive hoặc miss detection? |
-| Reverse proxy, LB, WAF | Request IDs, status, upstream latency, backend health, WAF decisions | Lỗi từ client, proxy, backend hay chính sách WAF? |
-| PCAP/flow telemetry | Timestamp, 5-tuple, RTT, retransmission, RST, NetFlow/IPFIX | Packet nào quan sát được, ở sensor nào, có mất gói? |
-| Cloud/kubernetes | Audit trail, route table, network policy, workload event, control-plane logs | Có thay đổi tài nguyên, policy hoặc vùng hoạt động? |
-| Host/application | Kernel/network counters, app traces, error logs, resource metrics | Backend có nhận request, đọc socket và phản hồi không? |
-| Quy trình và giao tiếp | Incident channel, ticket, approval, quyết định, handover | Hành động nào diễn ra dựa trên thông tin nào? |
+| Firewall, ACL, security group | Config diff, rule version, policy hit/drop, change record | Which rule blocked/allowed traffic? Who approved, deployed, and rolled back? |
+| Router, switch, SD-WAN | Routing events, BGP/OSPF changes, interface errors, queue drops | When did the path change? Which hop dropped connectivity? |
+| VPN/ZTNA, IAM | Auth success/failure, policy decisions, tunnel health, session logs | Who lost access—authentication failure or transport failure? |
+| DNS | Query/response logs, SERVFAIL/NXDOMAIN, TTL, resolver health | Was there misresolution, resolver overload, or DNS poisoning? |
+| IDS/IPS/NDR/SIEM | Alerts, signature IDs, rule deployment, blocked sessions, triage notes | Were alerts accurate—any false positives or missed detections? |
+| Reverse proxy, LB, WAF | Request IDs, status codes, upstream latency, backend health, WAF decisions | Did the fault come from client, proxy, backend, or WAF policy? |
+| PCAP/flow telemetry | Timestamps, 5-tuple, RTT, retransmissions, RSTs, NetFlow/IPFIX | Which packets were observed, on which sensor, was there packet loss? |
+| Cloud/Kubernetes | Audit trail, route tables, network policies, workload events, control-plane logs | Were resources, policies, or active regions modified? |
+| Host/application | Kernel/network counters, app traces, error logs, resource metrics | Did the backend receive requests, read sockets, and respond? |
+| Process and communication | Incident channel, tickets, approvals, decisions, handover | Which actions occurred based on what information? |
 
-**Ghi mức tin cậy của từng nguồn:** đồng hồ đồng bộ chưa; sensor đặt trước hay sau NAT; PCAP có thiếu packet không; log đã bị sampling hay redact không; cấu hình trích xuất tại thời điểm sự cố có được lưu không.
+**Record confidence per source:** whether clocks were synced; whether sensors sit before or after NAT; whether PCAP dropped packets; whether logs were sampled or redacted; whether configuration snapshots from the incident window were preserved.
 
-### 4.2. Bảo toàn và quyền truy cập
+### 4.2. Preservation and Access Control
 
-- Liên kết chứng cứ với **incident ID**, nguồn, thời điểm thu thập, người thu, mức phân loại, phạm vi, định danh lưu trữ và checksum khi thích hợp.
-- Dùng kho bảo vệ, mã hóa khi truyền và lưu, IAM ít quyền nhất và nhật ký truy cập. Tránh dán nguyên PCAP, credential, cookie, bearer token, dữ liệu khách hàng hay thông tin máy chủ nhạy cảm vào biên bản họp hoặc ticket công khai.
-- Nếu cần chain of custody, lưu hash của file gốc, thời gian, công cụ, người bàn giao và lịch sử truy cập/chuyển giao. Hash giúp kiểm tra toàn vẹn so với giá trị đã tin cậy, không tự chứng minh nguồn gốc.
-- Giữ **bản gốc** được kiểm soát; dùng **bản trích xuất đã giảm dữ liệu** để thảo luận. Thời hạn lưu, legal hold và yêu cầu xóa phải theo chính sách áp dụng; PIR không mặc nhiên cho phép giữ chứng cứ vô thời hạn.
-- Phân biệt bản báo cáo rộng rãi với phụ lục hạn chế. Nếu vụ việc có điều tra hoặc nghĩa vụ thông báo đang xử lý, phối hợp nhóm phụ trách trước khi phổ biến thông tin.
+- Link evidence to the **incident ID**, source, collection time, collector, classification level, scope, storage identifier, and checksum where appropriate.
+- Use a protected repository with encryption in transit and at rest, least-privilege IAM, and access logging. Avoid pasting raw PCAPs, credentials, cookies, bearer tokens, customer data, or sensitive server details into meeting notes or public tickets.
+- If chain of custody is required, record hashes of original files, timestamps, tools, custodians, and transfer/access history. A hash verifies integrity against a trusted reference value; it does not by itself prove origin.
+- Keep **originals** strictly controlled; use **data-minimized extracts** for discussion. Retention periods, legal holds, and deletion rules must follow policy; a PIR does not automatically authorize indefinite evidence retention.
+- Separate widely shared reports from restricted appendices. If an active investigation or notification obligation is underway, coordinate with the responsible teams before broad distribution.
 
-Các cuộc thảo luận nên ghi được **hành vi hệ thống** mà không để lộ bí mật hoặc dữ liệu cá nhân không cần thiết. Có thể dùng mã tham chiếu tới chứng cứ gốc trong kho, thay vì chép nội dung nhạy cảm vào báo cáo.
+Discussions should capture **system behavior** without exposing secrets or unnecessary personal data. Reference original evidence IDs in the repository instead of copying sensitive content into reports.
 
-## 5. Dựng timeline dựa trên bằng chứng
+## 5. Building an Evidence-Based Timeline
 
-Timeline giúp biến lời kể “mạng bắt đầu lỗi vào khoảng chiều” thành chuỗi sự kiện có thể kiểm tra.
+A timeline turns vague accounts like "the network started failing in the afternoon" into a verifiable sequence of events.
 
-### 5.1. Các mốc nên tách riêng
+### 5.1. Milestones to Separate Clearly
 
-| Ký hiệu | Ý nghĩa | Ví dụ cách xác định |
+| Symbol | Meaning | Example Determination |
 |---|---|---|
-| `T_start` | Thời điểm dấu hiệu/tác động đầu tiên đã xác nhận | Synthetic probe lỗi hoặc request đầu tiên bị drop |
-| `T_detect` | Thời điểm hệ thống hoặc người vận hành phát hiện | Alert được tạo hoặc ticket của người dùng đầu tiên |
-| `T_ack` | Thời điểm có người nhận điều phối | Incident commander nhận case |
-| `T_contain` | Thời điểm ngăn lan rộng hoặc giới hạn tác động | Cô lập segment, rollback rule, chặn IOC được xác minh |
-| `T_recover` | Thời điểm dịch vụ/kiểm soát được khôi phục theo tiêu chí | Health check và traffic kiểm thử đạt tiêu chí |
-| `T_close` | Thời điểm kết thúc xử lý khẩn cấp theo quy trình | Đóng phase ứng cứu, tiếp tục theo dõi hậu sự cố |
+| `T_start` | Earliest confirmed symptom/impact timestamp | Synthetic probe failed or first request dropped |
+| `T_detect` | When the system or operator detected it | Alert generated or first user ticket opened |
+| `T_ack` | When someone took coordination ownership | Incident commander accepted the case |
+| `T_contain` | When spread was halted or impact bounded | Segment isolated, rule rolled back, verified IOC blocked |
+| `T_recover` | When service/controls met recovery criteria | Health checks and test traffic passed criteria |
+| `T_close` | When emergency response formally ended | Response phase closed; post-incident monitoring continues |
 
-**Không coi các mốc trên là tương đương.** Cô lập một máy có thể làm giảm rủi ro trước khi dịch vụ khôi phục; khôi phục dịch vụ có thể xảy ra trước khi xác định nguyên nhân. `T_start` thường chỉ là “thời điểm sớm nhất có bằng chứng”, không nhất thiết là thời điểm nguyên nhân ban đầu xuất hiện.
+**Do not treat these milestones as interchangeable.** Isolating a machine may reduce risk before the service recovers; service recovery may happen before root cause is identified. `T_start` usually marks "earliest timestamp with evidence," not necessarily when the initial cause arose.
 
-Các metric có thể tính từ những định nghĩa đã thống nhất:
+Metrics computable from agreed definitions:
 
 ~~~text
 Time to detect          = T_detect  - T_start
@@ -121,219 +121,219 @@ Time to recover         = T_recover - T_start
 Post-recovery follow-up = T_close   - T_recover
 ~~~
 
-Không cộng trừ tùy tiện khi timestamp từ các nguồn chưa đồng bộ. Cần thống nhất độ chính xác, timezone (ưu tiên UTC), đoạn dữ liệu bị thiếu và quy tắc xử lý sự cố có nhiều đợt ảnh hưởng. Nếu đo MTTD/MTTR cho nhiều vụ việc, phải nêu rõ MTTR đang là **mean time to recover**, **mean time to resolve** hay định nghĩa khác.
+Do not subtract timestamps blindly when sources are unsynchronized. Align precision, timezone (prefer UTC), missing data intervals, and rules for multi-wave incidents. When reporting MTTD/MTTR across multiple incidents, state explicitly whether MTTR means **mean time to recover**, **mean time to resolve**, or another definition.
 
-### 5.2. Ví dụ timeline
+### 5.2. Example Timeline
 
-Tình huống giả định: sau thay đổi policy IDS/IPS, traffic API hợp lệ từ vùng VPN bị drop. Toàn bộ thời điểm dưới đây là **dữ liệu minh họa**, không phải sự cố thật.
+Hypothetical scenario: after an IDS/IPS policy change, legitimate API traffic from the VPN zone was dropped. All timestamps below are **illustrative data**, not a real incident.
 
-| UTC | Sự kiện | Bằng chứng | Trạng thái kết luận |
+| UTC | Event | Evidence | Conclusion Status |
 |---|---|---|---|
-| 09:00 | Rule IDS/IPS mới được áp dụng cho VPN ingress | Change ticket và policy version | Xác nhận |
-| 09:03 | Lượt gọi API đầu tiên từ dải VPN có session bị drop | Policy hit/drop log | Xác nhận |
-| 09:07 | Synthetic test VPN cảnh báo tăng lỗi | Monitoring alert | Xác nhận |
-| 09:10 | On-call nhận incident, phân loại mức độ | On-call ack/ticket | Xác nhận |
-| 09:16 | Nhóm so sánh policy trước/sau triển khai | Config diff | Xác nhận |
-| 09:21 | Quyết định rollback thay đổi với người có thẩm quyền | Incident channel/change log | Xác nhận |
-| 09:24 | Rollback hoàn tất; log drop theo rule mới dừng | Config audit và IDS/IPS metrics | Xác nhận |
-| 09:28 | Synthetic test, tỷ lệ lỗi và lưu lượng người dùng trở lại baseline | Dashboard và test từ VPN | Xác nhận |
-| 10:00 | Kết thúc giai đoạn ứng cứu, mở PIR | Incident record | Xác nhận |
+| 09:00 | New IDS/IPS rule applied to VPN ingress | Change ticket and policy version | Confirmed |
+| 09:03 | First API calls from VPN range had sessions dropped | Policy hit/drop logs | Confirmed |
+| 09:07 | VPN synthetic test alerted on rising errors | Monitoring alert | Confirmed |
+| 09:10 | On-call acknowledged incident and triaged severity | On-call ack/ticket | Confirmed |
+| 09:16 | Team diffed pre/post-deployment policies | Config diff | Confirmed |
+| 09:21 | Decision made with authorized approver to roll back change | Incident channel/change log | Confirmed |
+| 09:24 | Rollback completed; drops matching new rule stopped | Config audit and IDS/IPS metrics | Confirmed |
+| 09:28 | Synthetic tests, error rates, and user traffic returned to baseline | Dashboard and VPN tests | Confirmed |
+| 10:00 | Response phase ended; PIR opened | Incident record | Confirmed |
 
-Với định nghĩa trên: phát hiện mất 4 phút từ lần drop đầu tiên (09:03→09:07), nhận xử lý sau 3 phút (09:07→09:10), containment tại 09:24 sau 21 phút, recovery tại 09:28 sau 25 phút. **Những con số này chỉ hợp lệ theo mốc được nêu**, không thể suy ra thời lượng tác động của từng người dùng.
+By the definitions above: detection took 4 minutes from first drop (09:03→09:07), acknowledgment took 3 minutes (09:07→09:10), containment at 09:24 after 21 minutes, and recovery at 09:28 after 25 minutes. **These numbers hold only for the stated timestamps** and cannot be extrapolated to individual user impact duration.
 
 ~~~mermaid
 flowchart LR
-    A["09:00 Đổi policy"] --> B["09:03 Drop API"]
+    A["09:00 Policy change"] --> B["09:03 API drops"]
     B --> C["09:07 Alert"]
     C --> D["09:10 On-call ACK"]
-    D --> E["09:21 Duyệt rollback"]
+    D --> E["09:21 Rollback approved"]
     E --> F["09:24 Rollback"]
-    F --> G["09:28 Kiểm tra phục hồi"]
-    G --> H["PIR và action items"]
+    F --> G["09:28 Recovery verified"]
+    G --> H["PIR and action items"]
 ~~~
 
-Ghi rõ “điều gì được xác minh” khác với “điều gì chỉ được suy đoán”. Ví dụ nếu thiếu PCAP phía client, không được tuyên bố mọi request của người dùng đều bị drop; có thể chỉ xác nhận các session được ghi trong log.
+Explicitly distinguish "what is verified" from "what is inferred." For example, without client-side PCAP, one cannot claim every user request was dropped—only the sessions recorded in logs can be confirmed.
 
-## 6. Phân tích nguyên nhân: nhiều lớp thay vì một cá nhân
+## 6. Cause Analysis: Multiple Layers Instead of One Individual
 
-Một PIR tốt phân biệt ít nhất bốn lớp:
+A good PIR separates at least four layers:
 
-1. **Triệu chứng/tác động:** người dùng VPN nhận timeout đến API.
-2. **Cơ chế lỗi trực tiếp:** IDS/IPS drop session theo signature/rule cụ thể.
-3. **Sự kiện kích hoạt:** triển khai policy mới tại 09:00.
-4. **Điều kiện hệ thống góp phần:** phạm vi rule quá rộng, thiếu test với traffic VPN hợp lệ, rollout đồng loạt và cảnh báo chưa phân tách theo nhóm người dùng.
+1. **Symptom/impact:** VPN users received timeouts reaching the API.
+2. **Direct failure mechanism:** IDS/IPS dropped sessions matching a specific signature/rule.
+3. **Triggering event:** deploying the new policy at 09:00.
+4. **Contributing systemic conditions:** overly broad rule scope, lack of testing with legitimate VPN traffic, all-at-once rollout, and alerts not segmented by user group.
 
-Chỉ ghi “kỹ sư cấu hình sai” không giải thích tại sao một thay đổi như vậy có thể vượt qua quá trình kiểm tra, hay hệ thống cần phát hiện/giới hạn hậu quả thế nào. Cách tiếp cận **blameless** tập trung vào thông tin, công cụ, quy trình và điều kiện làm việc tại thời điểm người tham gia đưa ra quyết định. Nó không có nghĩa là bỏ qua nghĩa vụ bảo mật hoặc trách nhiệm đã được quy định.
+Simply writing "engineer misconfigured rule" does not explain why such a change passed validation or why the system failed to detect and limit the blast radius. A **blameless** approach examines the information, tools, processes, and working conditions present when participants made decisions. It does not mean ignoring security obligations or defined accountability.
 
-### 6.1. Dùng Five Whys có kiểm chứng
+### 6.1. Evidence-Backed Five Whys
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Câu hỏi | Câu trả lời dựa trên dữ liệu |
+| Question | Evidence-Based Answer |
 |---|---|
-| Vì sao người dùng VPN không gọi được API? | IPS drop các phiên theo rule X, thấy trong policy hit logs |
-| Vì sao rule X drop traffic hợp lệ? | Điều kiện match bao phủ mẫu request bình thường, tái hiện được ở môi trường kiểm thử |
-| Vì sao điều kiện match được triển khai rộng? | Rollout áp dụng trực tiếp cho toàn bộ VPN ingress, không có canary |
-| Vì sao thiếu canary? | Pipeline policy không hỗ trợ nhóm áp dụng thử hoặc bước kiểm tra này chưa được đặt bắt buộc |
-| Vì sao không phát hiện trước ảnh hưởng người dùng? | Regression suite thiếu kịch bản từ VPN và alert chỉ tổng hợp theo API, không phân tách nguồn VPN |
+| Why couldn't VPN users call the API? | IPS dropped sessions under rule X, observed in policy hit logs |
+| Why did rule X drop legitimate traffic? | Match condition covered normal request patterns, reproduced in test environment |
+| Why was that match condition deployed broadly? | Rollout applied directly across all VPN ingress without canarying |
+| Why was there no canary? | Policy pipeline lacked canary-group support or mandatory validation gate |
+| Why wasn't user impact caught beforehand? | Regression suite lacked VPN scenarios and alerts aggregated by API without splitting VPN source |
 
-**Five Whys không phải máy tìm “một root cause tuyệt đối”.** Có thể có nhiều chuỗi nguyên nhân song song: policy sai, rollout không an toàn, monitoring thiếu chiều dữ liệu, rollback chậm, training chưa đầy đủ. Nếu một câu trả lời không có bằng chứng, gắn `hypothesis` và tạo nhiệm vụ xác minh.
+**Five Whys is not a machine for finding "one absolute root cause."** Multiple parallel causal chains can exist: faulty policy, unsafe rollout, lacking monitoring dimensions, slow rollback, insufficient training. If an answer lacks evidence, tag it `hypothesis` and create a verification task.
 
-### 6.2. Phân tích theo cây sự kiện và lớp phòng thủ
+### 6.2. Event-Tree and Defense-Layer Analysis
 
 ~~~mermaid
 flowchart TD
-    U["Tác động: API timeout qua VPN"]
-    U --> M["IPS drop phiên hợp lệ"]
-    M --> R["Signature/policy match quá rộng"]
-    M --> L["Rollout không phân đợt"]
-    U --> D["Phát hiện chậm"]
-    D --> T["Chưa có synthetic test từ VPN trước triển khai"]
-    D --> O["Dashboard không tách chiều VPN"]
-    U --> C["Phục hồi kéo dài"]
-    C --> P["Rollback cần phê duyệt thủ công nhiều bước"]
+    U["Impact: API timeouts over VPN"]
+    U --> M["IPS drops legitimate sessions"]
+    M --> R["Overly broad signature/policy match"]
+    M --> L["Unphased rollout"]
+    U --> D["Slow detection"]
+    D --> T["No pre-deploy synthetic test from VPN"]
+    D --> O["Dashboard lacks VPN dimension"]
+    U --> C["Prolonged recovery"]
+    C --> P["Rollback requires multi-step manual approvals"]
 ~~~
 
-Các câu hỏi cần xét riêng cho sự cố **an ninh**:
+Questions specific to **security** incidents:
 
-- Lớp phòng vệ nào đáng ra phải ngăn sự cố hoặc giảm tác động? Ví dụ segmentation, MFA, DNS filtering, IDS/IPS, egress control, cloud security group.
-- Điểm phát hiện nào đáng ra phải thấy sớm hơn? Log/alert nào bị bỏ sót do retention, query, threshold hay thiếu owner?
-- Nếu đã phát hiện, điều gì ngăn containment? Thiếu quyền, playbook chưa rõ, phụ thuộc nhà cung cấp hay thông tin asset chưa đầy đủ?
-- Trong recovery, có tái mở đường cho attacker hoặc bỏ qua kiểm soát quan trọng không? Có cần phương án thay thế tạm thời, thời hạn và owner theo dõi không?
-- Có bằng chứng về truy cập trái phép/dữ liệu bị ảnh hưởng không? Nếu chưa có, phải ghi “chưa xác minh”, không đồng nhất thiếu alert với “không xảy ra xâm nhập”.
+- Which defense layers should have prevented or limited the incident? E.g., segmentation, MFA, DNS filtering, IDS/IPS, egress control, cloud security groups.
+- Which detection points should have fired sooner? Which logs/alerts were missed due to retention, queries, thresholds, or missing ownership?
+- Once detected, what hindered containment? Missing permissions, unclear playbooks, vendor dependencies, or incomplete asset inventory?
+- During recovery, were attacker paths reopened or critical controls bypassed? Are temporary workarounds documented with deadlines and tracking owners?
+- Is there evidence of unauthorized access or impacted data? If not, record "unverified"—never equate absence of alerts with "no intrusion occurred."
 
-### 6.3. Đánh giá ranh giới trách nhiệm
+### 6.3. Evaluating Boundaries of Responsibility
 
-Thành phần tạo ra thông báo lỗi không nhất thiết là nơi phát sinh nguyên nhân. Ví dụ `504` từ reverse proxy có thể do app chờ DB, mất gói giữa proxy và backend, pool connection cạn hoặc DNS của upstream. PIR cần đối chiếu PCAP, server logs, proxy timings, firewall decisions và traces để phân biệt.
+The component throwing an error message is not always where the fault originated. For example, a `504` from a reverse proxy could stem from an app waiting on a database, packet loss between proxy and backend, connection pool exhaustion, or upstream DNS. The PIR must correlate PCAPs, server logs, proxy timings, firewall decisions, and traces to distinguish them.
 
-Tương tự, một bản vá cấu hình mạng có thể khôi phục connectivity nhưng bỏ lại rủi ro kiểm soát. Chỉ tuyên bố “đã sửa” khi **chức năng** và **yêu cầu an ninh liên quan** đều được kiểm chứng.
+Similarly, a network configuration patch may restore connectivity while leaving a control gap behind. Declare "fixed" only when both **functionality** and **relevant security requirements** are verified.
 
-## 7. Đánh giá chất lượng quá trình ứng cứu
+## 7. Evaluating Response Quality
 
-Đừng giới hạn PIR ở nguyên nhân kỹ thuật. Diễn tiến sự cố còn phụ thuộc quan sát, thông tin và quyết định của nhóm vận hành.
+Do not limit a PIR to technical causes. How an incident unfolds also depends on observability, information, and operational decisions.
 
-| Giai đoạn | Câu hỏi review | Cơ hội cải tiến |
+| Phase | Review Questions | Improvement Opportunities |
 |---|---|---|
-| Chuẩn bị | Có sơ đồ đường đi, inventory, owner, backup config, playbook và test? | Chuẩn hóa inventory, diễn tập, baseline |
-| Phát hiện | Người trực nhận alert có thể hành động? Có false positive/false negative? | Giảm nhiễu, điều chỉnh rule, tăng phân loại |
-| Triage | Có nhận diện đúng phạm vi, mức độ và bảo vệ chứng cứ? | Checklist triage, correlating logs, severity guide |
-| Điều phối | Ai là incident commander? Có giao nhiệm vụ và cập nhật stakeholder? | Phân vai, escalation, kênh liên lạc dự phòng |
-| Containment | Đã giới hạn hậu quả mà không phá hủy chứng cứ hay làm gián đoạn ngoài ý muốn? | Phương án chặn an toàn, runbook, phê duyệt rút gọn |
-| Eradication | Đã loại nguyên nhân/xâm nhập còn tồn tại, revoke credential khi phù hợp? | Kiểm tra persistence, rules, IOC, hygiene |
-| Recovery | Có tiêu chí kiểm tra lại cả connectivity, an ninh và nghiệp vụ? | Synthetic test, canary, rollback và rollback verification |
-| Hậu sự cố | Bằng chứng có đủ? Action item có owner/đo hiệu quả? | Đo MTTD/MTTR, lịch rà soát, tracking tập trung |
+| Preparation | Were path diagrams, inventory, owners, config backups, playbooks, and tests ready? | Standardize inventory, drills, baselines |
+| Detection | Could on-call act on alerts? Were there false positives or false negatives? | Reduce noise, tune rules, improve triage |
+| Triage | Were scope, severity, and evidence preservation handled correctly? | Triage checklists, log correlation, severity guide |
+| Coordination | Who was incident commander? Were tasks delegated and stakeholders updated? | Role clarity, escalation, fallback comms |
+| Containment | Was impact bounded without destroying evidence or causing unintended outages? | Safe blocking methods, runbooks, streamlined approvals |
+| Eradication | Were persistent causes/compromises removed and credentials revoked appropriately? | Persistence checks, rules, IOCs, hygiene |
+| Recovery | Were there verification criteria for connectivity, security, and business logic? | Synthetic tests, canary, rollback and rollback verification |
+| Post-incident | Was evidence sufficient? Do action items have owners and impact metrics? | Track MTTD/MTTR, review cadence, centralized tracking |
 
-Ghi cả **điều đã hoạt động tốt**: dashboard giúp khoanh vùng nhanh, on-call có quyền truy cập đúng mức, đội app và network phối hợp qua một incident commander, hoặc canary đã hạn chế blast radius. Những điểm tốt nên được duy trì và nhân rộng nếu có bằng chứng.
+Also record **what went well**: dashboards that sped up scoping, on-call having right-sized permissions, app and network teams coordinating through one incident commander, or canarying that limited blast radius. Good practices should be preserved and scaled when supported by evidence.
 
-Khi có vấn đề giao tiếp, mô tả hành vi quan sát được và điều kiện góp phần, ví dụ “trong 12 phút đầu không có owner xác nhận việc kiểm tra VPN ingress” thay cho phán xét cá nhân. Mục tiêu là cải thiện thời gian và độ chính xác của quyết định.
+When communication issues occur, describe observable behavior and contributing conditions—for example, "during the first 12 minutes no owner confirmed checking VPN ingress"—rather than personal judgment. The goal is to improve decision speed and accuracy.
 
-## 8. Viết action item có thể thực hiện và kiểm chứng
+## 8. Writing Actionable and Verifiable Action Items
 
-“Cần cải thiện giám sát” không phải một action item tốt. Một action item cần là thay đổi có thể được giao việc, review và kiểm chứng theo điều kiện kết thúc.
+"Improve monitoring" is not a good action item. An action item must be a concrete change that can be assigned, reviewed, and verified against completion conditions.
 
-### 8.1. Mẫu action item
+### 8.1. Action Item Template
 
-| Trường | Nội dung yêu cầu |
+| Field | Required Content |
 |---|---|
-| ID và liên kết | `AI-INC-042-01`, liên kết incident/PIR và bằng chứng |
-| Vấn đề và bằng chứng | Cơ chế lỗi hoặc lỗ hổng đã quan sát; log/trace/config cụ thể |
-| Kết quả mong muốn | Điều gì cần thay đổi để ngăn, phát hiện hoặc giảm tác động |
-| Biện pháp cụ thể | Đổi policy, bổ sung kiểm thử, cảnh báo, runbook, kiểm soát phân quyền... |
-| Owner | **Một** người chịu trách nhiệm theo dõi đến đóng; có thể có contributor |
-| Ưu tiên | Theo rủi ro, tác động, xác suất tái diễn và tốc độ triển khai |
-| Due date | Ngày cam kết; nếu phụ thuộc, ghi dependency và mốc review |
-| Acceptance criteria | Điều kiện có thể kiểm tra độc lập trước khi đánh dấu Done |
-| Validation/rollout | Test, môi trường, giám sát trước/sau, phương án rollback |
-| Trạng thái và bằng chứng đóng | Open/In progress/Blocked/Done/Verified/Risk accepted; liên kết kết quả |
+| ID and links | `AI-INC-042-01`, linked to incident/PIR and evidence |
+| Problem and evidence | Observed failure mode or vulnerability; specific logs/traces/configs |
+| Desired outcome | What must change to prevent, detect, or reduce impact |
+| Concrete measure | Policy change, added tests, alerts, runbook, access controls, etc. |
+| Owner | **One** person accountable through closure; contributors may assist |
+| Priority | Based on risk, impact, recurrence likelihood, and implementation speed |
+| Due date | Committed date; if blocked/dependent, record dependencies and review milestones |
+| Acceptance criteria | Independently verifiable conditions before marking Done |
+| Validation / rollout | Tests, environment, pre/post monitoring, rollback plan |
+| Status and closure evidence | Open/In progress/Blocked/Done/Verified/Risk accepted; link to results |
 
-**Một owner chịu trách nhiệm** không có nghĩa người đó tự thực hiện mọi phần. Với thay đổi liên nhóm, giao người phối hợp và quyết định ưu tiên; phân rã thành các action item nhỏ, có phụ thuộc rõ ràng.
+Having **one accountable owner** does not mean one person builds everything alone. For cross-team changes, assign a coordinator with priority authority; split into smaller action items with explicit dependencies.
 
-### 8.2. Từ lời hứa mơ hồ đến hành động có thể đóng
+### 8.2. From Vague Promises to Closable Actions
 
-| Mơ hồ | Action item tốt hơn |
+| Vague | Better Action Item |
 |---|---|
-| “Sửa rule IPS” | “Thu hẹp rule X để không match request API hợp lệ từ VPN theo mẫu traffic đã xác nhận; thêm test replay; triển khai canary; đối chiếu policy hits trước/sau” |
-| “Thêm giám sát” | “Thêm synthetic API probe từ VPN A/B mỗi 1 phút; cảnh báo sau N lần lỗi liên tục; kiểm tra cảnh báo và escalation đến on-call” |
-| “Có rollback nhanh” | “Tạo playbook rollback IDS/IPS theo version trong 5 phút khi trigger đạt ngưỡng; diễn tập với on-call, ghi audit và kiểm tra traffic sau rollback” |
-| “Cập nhật tài liệu” | “Viết sơ đồ request path client VPN→firewall→IPS→LB→app và bảng owner; xác minh tính đúng với đại diện network/app; gắn vào runbook incident” |
-| “Không tái diễn nữa” | “Thêm policy test gate bắt buộc trước triển khai; ghi tỷ lệ test pass và phát hiện regression trong ba đợt rollout tiếp theo” |
+| "Fix IPS rule" | "Narrow rule X so it does not match legitimate API requests from VPN per confirmed traffic samples; add replay test; deploy canary; compare pre/post policy hits" |
+| "Add monitoring" | "Add synthetic API probes from VPN A/B every 1 minute; alert after N consecutive failures; verify alerting and escalation to on-call" |
+| "Enable fast rollback" | "Create versioned IDS/IPS rollback playbook executable within 5 minutes when triggers cross threshold; drill with on-call, capture audit logs, and test post-rollback traffic" |
+| "Update documentation" | "Diagram client VPN→firewall→IPS→LB→app request path and owner table; verify accuracy with network/app representatives; link in incident runbook" |
+| "Prevent recurrence" | "Add mandatory pre-deploy policy test gate; track test pass rate and regression catches across the next three rollout cycles" |
 
-**Acceptance criteria** tập trung vào kết quả xác thực, không chỉ “PR merged” hay “document published”. Ví dụ một cảnh báo chỉ thực sự hoàn thành khi phát tín hiệu đúng trên dữ liệu thử, đi tới người trực và tạo phản hồi trong điều kiện được định nghĩa.
+**Acceptance criteria** focus on verified outcomes, not merely "PR merged" or "document published." For example, an alert is only complete when it fires accurately on test data, reaches the on-call responder, and produces the expected action under defined conditions.
 
-### 8.3. Ví dụ action backlog sau sự cố IPS
+### 8.3. Example Action Backlog After the IPS Incident
 
-Các owner và deadline dưới đây là dữ liệu ví dụ; không gán cho nhân sự thực.
+The owners and deadlines below are illustrative examples; do not assign to real personnel.
 
-| ID | Action item | Owner vai trò | Ưu tiên ví dụ | Done khi |
+| ID | Action Item | Owner Role | Example Priority | Done When |
 |---|---|---|---|---|
-| AI-01 | Thu hẹp rule IPS X, thêm regression test cho VPN→API | Network Security | P0 | Replay traffic hợp lệ pass; mẫu tấn công thử nghiệm vẫn bị chặn; canary thành công |
-| AI-02 | Triển khai canary policy 5% trước mở rộng | Network Platform | P1 | Quy trình chạy được, rollout dừng khi metrics vượt ngưỡng, rollback xác nhận |
-| AI-03 | Thêm synthetic monitor từ VPN và alert theo khu vực | SRE/Monitoring | P1 | Test gây lỗi có kiểm soát tạo alert đúng on-call, khôi phục không báo giả |
-| AI-04 | Rút ngắn quy trình rollback đã được phê duyệt | Incident Management | P1 | Diễn tập có log/audit và người trực thực hiện trong mục tiêu được thống nhất |
-| AI-05 | Rà soát policy exceptions tạm thời sau rollback | Security Governance | P2 | Không còn ngoại lệ quá hạn hoặc đã có risk owner/phê duyệt hợp lệ |
-| AI-06 | Bổ sung sơ đồ lưu lượng và runbook kiểm tra hai đầu | Network + App | P2 | Runbook được dùng thành công trong diễn tập và được hai nhóm duyệt |
+| AI-01 | Narrow IPS rule X, add regression tests for VPN→API | Network Security | P0 | Valid traffic replay passes; attack test samples still blocked; canary succeeds |
+| AI-02 | Implement 5% canary policy rollout before expansion | Network Platform | P1 | Process runs end-to-end, rollout halts when metrics exceed threshold, rollback verified |
+| AI-03 | Add synthetic monitor from VPN with regional alerting | SRE/Monitoring | P1 | Controlled fault injection pages correct on-call; recovery clears without false alerts |
+| AI-04 | Streamline pre-approved rollback procedure | Incident Management | P1 | Drill generates audit logs and on-call executes within agreed time target |
+| AI-05 | Review temporary policy exceptions after rollback | Security Governance | P2 | No overdue exceptions remain or valid risk owner/approval documented |
+| AI-06 | Add traffic path diagram and two-sided check runbook | Network + App | P2 | Runbook used successfully in drill and signed off by both teams |
 
-*P0/P1/P2 chỉ là ví dụ phân cấp nội bộ*, phải tuân theo hệ thống ưu tiên thực tế của tổ chức. Action “P0” ở một tổ chức có thể yêu cầu xử lý tức thời; nếu không có thang chuẩn, định nghĩa thang trước khi gán mức.
+*P0/P1/P2 are internal tier examples only*; follow the organization's actual priority system. A "P0" action in one organization may demand immediate work; if no standard scale exists, define the scale before assigning tiers.
 
-## 9. Ưu tiên theo rủi ro và khả năng giảm tác động
+## 9. Prioritizing by Risk and Impact Reduction
 
-Không nên ưu tiên chỉ theo mức độ nổi bật trong cuộc họp. Đánh giá theo:
+Do not prioritize solely by how prominent an issue felt in the meeting. Evaluate based on:
 
-- **Mức độ tác động nếu tái diễn:** số người dùng, dịch vụ trọng yếu, phạm vi dữ liệu, quyền truy cập và tính sẵn sàng.
-- **Khả năng tái diễn/phơi nhiễm:** cấu hình tương tự đã tồn tại ở đâu, có bao nhiêu route/segment dùng cùng policy, kiểm soát hiện có hiệu quả không.
-- **Khả năng phát hiện trước khi gây hại:** alert, canary, logs, dự phòng và khả năng cô lập.
-- **Hiệu quả giảm rủi ro:** action ngăn nguyên nhân, giảm blast radius, phát hiện sớm hay chỉ làm xử lý nhanh hơn.
-- **Chi phí, phụ thuộc và rủi ro triển khai:** rollback, điều kiện kiểm thử, vận hành và độ tin cậy của biện pháp mới.
+- **Impact if it recurs:** user count, critical services, data scope, access privileges, and availability.
+- **Likelihood of recurrence / exposure:** where similar configs exist, how many routes/segments share the policy, and whether current controls are effective.
+- **Detectability before harm:** alerts, canaries, logs, redundancy, and containment capability.
+- **Risk-reduction leverage:** whether the action prevents the cause, reduces blast radius, speeds detection, or only speeds response.
+- **Cost, dependencies, and implementation risk:** rollback, test requirements, operational burden, and reliability of the new control.
 
-Có thể dùng ma trận **impact × likelihood** theo chuẩn tổ chức. Điểm số dùng để hỗ trợ thảo luận, **không thay thế đánh giá an ninh**: một lỗ hổng xác thực có tác động nghiêm trọng dù chưa có thống kê tái diễn.
+An organizational **impact × likelihood** matrix may be used. Scores guide discussion—they **do not replace security judgment**: an authentication flaw carries critical weight even without prior recurrence statistics.
 
-### 9.1. Nhóm action theo lớp phòng vệ
+### 9.1. Grouping Actions by Defense Layer
 
-Để tránh PIR chỉ dừng ở vá lỗi hiện tại, tạo hành động ở các cấp:
+To avoid PIRs stopping at surface patches, generate actions across layers:
 
-| Lớp | Mục tiêu | Ví dụ |
+| Layer | Goal | Examples |
 |---|---|---|
-| Prevent | Giảm xác suất phát sinh | CI policy tests, review firewall diff, kiểm soát quyền thay đổi |
-| Limit blast radius | Giới hạn phạm vi ảnh hưởng | Segmentation, canary, rate limit, rollout theo vùng |
-| Detect | Phát hiện sớm đúng đối tượng | Synthetic probe từ VPN, cảnh báo drop rate theo policy |
-| Respond | Giảm thời gian cô lập và phục hồi | Playbook, quyền khẩn cấp có audit, rollback diễn tập |
-| Learn | Cải thiện khả năng phân tích lần sau | Chuẩn hóa log, đồng bộ timestamp, mapping NAT và request IDs |
+| Prevent | Reduce probability of occurrence | CI policy tests, firewall diff reviews, change-permission controls |
+| Limit blast radius | Contain potential impact scope | Segmentation, canary, rate limits, regional rollout |
+| Detect | Catch the right issue early | Synthetic probes from VPN, per-policy drop-rate alerts |
+| Respond | Reduce containment and recovery time | Playbooks, audited break-glass access, drilled rollbacks |
+| Learn | Improve future analysis capability | Log standardization, timestamp sync, NAT and request-ID mapping |
 
-Một PIR không nhất thiết phải tạo hành động trong tất cả nhóm. Nhưng nếu chỉ có hành động “tăng timeout” hoặc “restart thiết bị”, nên kiểm tra có đang bỏ qua điểm yếu về prevention/detection hay không.
+A single PIR does not have to produce actions in every category. However, if all actions are just "increase timeout" or "restart device," check whether prevention and detection gaps are being overlooked.
 
-## 10. Quản lý vòng đời của action item
+## 10. Managing the Action Item Lifecycle
 
 ~~~mermaid
 flowchart LR
-    A["Phát hiện từ PIR"] --> B["Viết action có tiêu chí đo"]
-    B --> C["Ưu tiên, gán owner và hạn"]
-    C --> D["Thực hiện, review thay đổi"]
-    D --> E["Test và rollout an toàn"]
-    E --> F{"Đạt acceptance criteria?"}
-    F -->|"Chưa"| G["Bổ sung/sửa và kiểm tra lại"]
+    A["PIR finding"] --> B["Write action with measurable criteria"]
+    B --> C["Prioritize, assign owner and due date"]
+    C --> D["Implement, review change"]
+    D --> E["Test and safe rollout"]
+    E --> F{"Meets acceptance criteria?"}
+    F -->|"No"| G["Refine/fix and re-test"]
     G --> D
-    F -->|"Đạt"| H["Verified và ghi bằng chứng"]
-    H --> I["Theo dõi hiệu quả, xu hướng tái diễn"]
+    F -->|"Yes"| H["Verified and evidence recorded"]
+    H --> I["Monitor effectiveness and recurrence trends"]
 ~~~
 
-Quy trình cần rõ nghĩa các trạng thái:
+Workflow states must have clear meanings:
 
-- **Open:** có đủ thông tin, owner và tiêu chí; chưa bắt đầu.
-- **In progress:** đang triển khai theo kế hoạch, có cập nhật tiến độ.
-- **Blocked:** chưa thể thực hiện vì phụ thuộc/phê duyệt/thiếu dữ liệu; nêu người gỡ vướng và ngày xem lại.
-- **Done:** người thực hiện xác nhận đã triển khai.
-- **Verified/Closed:** reviewer kiểm tra acceptance criteria, kết quả test và bằng chứng hiệu quả theo yêu cầu.
-- **Risk accepted / Won't do:** quyết định có thẩm quyền về việc không triển khai, kèm phân tích rủi ro, thời hạn đánh giá lại; không dùng để âm thầm bỏ qua việc quá hạn.
+- **Open:** complete details, owner, and criteria; work not yet started.
+- **In progress:** actively being implemented per plan, with progress updates.
+- **Blocked:** unable to proceed due to dependency/approval/missing data; record unblocker and review date.
+- **Done:** implementer confirms deployment/completion.
+- **Verified/Closed:** reviewer checks acceptance criteria, test results, and required effectiveness evidence.
+- **Risk accepted / Won't do:** authorized decision not to implement, accompanied by risk analysis and re-evaluation date; never used to quietly discard overdue items.
 
-Tùy công cụ có thể có các trạng thái khác, nhưng **“Done” và “Verified” không nên bị đánh đồng** trong hạng mục ảnh hưởng an ninh hoặc tính sẵn sàng.
+Exact tool states may vary, but **"Done" and "Verified" must not be conflated** for items affecting security or availability.
 
-### 10.1. Ví dụ biểu diễn một action item bằng YAML
+### 10.1. Example Action Item Representation in YAML
 
 ~~~yaml
 id: AI-INC-042-01
 incident_id: INC-042
-title: "Thêm regression test cho policy IPS trên luồng VPN đến API"
-problem: "Policy X chặn request hợp lệ được ghi nhận trong phiên điều tra"
+title: "Add IPS policy regression tests for VPN-to-API traffic flow"
+problem: "Policy X blocked legitimate requests observed during the investigation"
 owner_role: "network-security"
 reviewer_role: "sre-security-review"
 priority: P1
@@ -341,11 +341,11 @@ created_at_utc: "2026-11-28T10:00:00Z"
 due_at_utc: "2026-12-05T10:00:00Z"
 status: in_progress
 dependencies:
-  - "Bộ mẫu lưu lượng đã làm sạch và được phê duyệt cho kiểm thử"
+  - "Sanitized and approved traffic sample set for testing"
 acceptance_criteria:
-  - "Traffic hợp lệ từ VPN qua policy mới không bị drop"
-  - "Mẫu phát hiện giả lập vẫn kích hoạt kiểm soát dự kiến"
-  - "Test được chạy bắt buộc trước khi deploy policy"
+  - "Legitimate VPN traffic passes through new policy without drops"
+  - "Simulated detection samples still trigger expected controls"
+  - "Tests run mandatorily before policy deployment"
 validation:
   environment: "staging-and-limited-canary"
   evidence_ref: "evidence/INC-042/AI-01"
@@ -353,229 +353,229 @@ validation:
 monitoring:
   metric: "ips_policy_drop_rate_for_allowlisted_vpn_test"
   review_window: "3 deployment cycles"
-fallback: "Rollback policy về version đã xác nhận"
+fallback: "Roll back policy to verified version"
 ~~~
 
-Đây là **mẫu minh họa**, không phải file cấu hình có thể chạy trực tiếp. Địa chỉ chứng cứ và thông tin nhạy cảm cần được truy cập qua kho an toàn; không nhúng credential, file PCAP gốc hoặc tên người dùng vào bản action công khai.
+This is an **illustrative example**, not a directly executable configuration file. Evidence locations and sensitive details must be accessed through a secure repository; never embed credentials, raw PCAP files, or usernames in public action items.
 
-### 10.2. Quy trình xử lý action item quá hạn
+### 10.2. Handling Overdue Action Items
 
-1. Owner cập nhật tiến độ, bằng chứng và blocker trước ngày đến hạn.
-2. Người điều phối PIR rà soát các mục P0/P1 theo chu kỳ đã thống nhất; thông báo sớm khi deadline có nguy cơ trễ.
-3. Nếu thay đổi scope hoặc hạn, cần ghi **lý do**, rủi ro còn tồn đọng và người phê duyệt, không âm thầm sửa lịch sử.
-4. Nếu phải hoãn, có thể yêu cầu **biện pháp tạm**: giám sát tăng cường, canary, hạn chế rollout, access review hoặc phương án rollback.
-5. Nếu action đã triển khai nhưng không đạt tiêu chí, mở lại hoặc tạo issue sửa lỗi có liên kết, không đóng PIR chỉ vì đã merge code.
+1. Owners update progress, evidence, and blockers prior to the due date.
+2. The PIR facilitator reviews P0/P1 items on an agreed cadence and flags deadlines at risk early.
+3. Any scope or due-date change must record the **reason**, residual risk, and approver—never silently rewrite history.
+4. When deferral is necessary, require **interim mitigations**: heightened monitoring, canarying, rollout restrictions, access reviews, or rollback readiness.
+5. If an action was deployed but failed criteria, reopen it or open a linked remediation issue—do not close the PIR item simply because code merged.
 
-Action item có phụ thuộc nên được theo dõi bằng thứ tự rõ ràng. Ví dụ “triển khai test gate” phụ thuộc có bộ traffic mẫu được rà soát; có thể tách việc tạo dataset an toàn thành action riêng.
+Dependent action items should be tracked in clear order. For example, "implement test gate" depends on having a reviewed traffic sample set; creating the safe dataset can be split into its own action item.
 
-## 11. Đo hiệu quả: action item có thật sự giảm rủi ro?
+## 11. Measuring Effectiveness: Did the Action Item Actually Reduce Risk?
 
-Khi action ở trạng thái Verified, cần có kế hoạch xác minh **hiệu quả thực tế**, không chỉ kiểm tra công việc đã hoàn tất.
+Once an action reaches Verified status, plan to verify **real-world effectiveness**, not just task completion.
 
-| Mục tiêu | Chỉ số ví dụ | Cách diễn giải |
+| Objective | Example Metrics | Interpretation |
 |---|---|---|
-| Phát hiện sớm | `time_to_detect`, tỷ lệ alert có action, alert precision | So cùng loại sự cố/vùng; giảm thời gian mà không tăng nhiễu quá mức |
-| Khoanh vùng nhanh | `time_to_contain`, số segment/user bị ảnh hưởng | Cần xem mức độ nghiêm trọng và blast radius khác nhau |
-| Phục hồi an toàn | `time_to_recover`, rollback success, SLO burn rate | Thời gian phục hồi không được đánh đổi bằng bỏ kiểm soát an ninh |
-| Ngăn tái diễn | Regression test pass, policy diff violations, sự cố cùng cơ chế | Không tái diễn trong vài tuần chưa chứng minh rủi ro đã bằng 0 |
-| Nâng chất lượng review | Tỷ lệ action có owner/criteria, % được Verified đúng hạn | Cần xem **chất lượng** test/việc đóng, tránh chạy theo tỷ lệ |
-| Bảo vệ dữ liệu | Tỷ lệ evidence đúng retention/ACL, audit truy cập | Đừng lưu nhiều dữ liệu hơn chỉ để nâng khả năng debug |
+| Early detection | `time_to_detect`, actionable alert ratio, alert precision | Compare same incident type/zone; reduce time without excessive noise |
+| Fast containment | `time_to_contain`, affected segments/users | Account for differing severity and blast radius |
+| Safe recovery | `time_to_recover`, rollback success, SLO burn rate | Faster recovery must not trade away security controls |
+| Prevent recurrence | Regression test pass rate, policy diff violations, same-mechanism incidents | Zero recurrences over a few weeks does not prove zero risk |
+| Improve review quality | % actions with owner/criteria, % Verified on time | Inspect test/closure **quality**, avoid gaming percentages |
+| Data protection | % evidence meeting retention/ACL, access audits | Do not retain excess data solely to boost debugging |
 
-Ví dụ: sau khi thêm canary và regression test, **ba đợt triển khai** tiếp theo đều chạy bài test VPN→API, không phát sinh drop bất thường ở canary, alert được kích hoạt trong diễn tập, và rollback đạt điều kiện về thời gian. Đây là bằng chứng tích cực về hiệu quả của action, nhưng vẫn cần theo dõi dài hơn và đánh giá coverage của bài test.
+Example: after adding canarying and regression testing, **three consecutive rollouts** ran the VPN→API test suite, canary showed zero anomalous drops, alerts fired during drills, and rollback met time targets. This is positive evidence of action effectiveness, though longer observation and test coverage reviews remain necessary.
 
-Tránh dùng một con số trung bình để kết luận toàn hệ thống đã tốt. Có thể kiểm tra theo site, ISP, VPN concentrator, policy version, thiết bị và nhóm user; một subset nhỏ vẫn có thể chịu ảnh hưởng nặng.
+Avoid relying on a single system-wide average to declare health. Break metrics down by site, ISP, VPN concentrator, policy version, device, and user cohort; a small subset may still suffer severe impact.
 
-### 11.1. Leading và lagging indicators
+### 11.1. Leading and Lagging Indicators
 
-- **Leading indicators:** tỷ lệ change được kiểm thử, canary coverage, phát hiện config drift, số action P1 quá hạn, chất lượng playbook, độ đầy đủ log.
-- **Lagging indicators:** số sự cố tái diễn, thời gian gián đoạn, dữ liệu bị ảnh hưởng, số ca phải rollback khẩn cấp, MTTD/MTTR của các sự cố đã xảy ra.
+- **Leading indicators:** % of tested changes, canary coverage, config drift detections, overdue P1 actions, playbook quality, log completeness.
+- **Lagging indicators:** recurring incident count, downtime duration, impacted data, emergency rollback count, MTTD/MTTR of occurred incidents.
 
-Cần cả hai. Số sự cố giảm có thể do ít thay đổi hoặc ít ghi nhận hơn; số cảnh báo tăng có thể vì phát hiện tốt hơn hoặc vì rule gây nhiễu. Dùng thêm bối cảnh để hiểu xu hướng.
+Both are needed. Fewer recorded incidents may reflect fewer changes or under-reporting; more alerts may mean better detection or noisier rules. Use broader context to interpret trends.
 
-## 12. Tổ chức buổi PIR hiệu quả
+## 12. Facilitating an Effective PIR Meeting
 
-Một buổi review nên có facilitator, incident commander/người điều phối, đại diện network/security, app/SRE và chủ dịch vụ. Privacy/legal/forensics tham gia khi vụ việc có dữ liệu nhạy cảm, tấn công hoặc nghĩa vụ báo cáo. Chỉ mời những vai trò có đóng góp hoặc quyết định cần thiết; không biến buổi họp thành phiên đánh giá cá nhân.
+A review meeting should include a facilitator, incident commander/coordinator, network/security representatives, app/SRE, and service owners. Privacy/legal/forensics join when sensitive data, attacks, or reporting duties are involved. Invite only roles needed to contribute or decide; do not turn the meeting into individual performance evaluation.
 
-Gợi ý agenda khoảng 60 phút cho sự cố có mức tác động vừa; điều chỉnh theo độ phức tạp:
+Suggested 60-minute agenda for a moderate-impact incident; adjust for complexity:
 
-| Thời lượng ví dụ | Hoạt động | Đầu ra |
+| Example Duration | Activity | Output |
 |---|---|---|
-| 5 phút | Mục tiêu, quy tắc thảo luận và phạm vi | Đồng thuận về cách dùng bằng chứng |
-| 10 phút | Tóm tắt tác động, dịch vụ và khách hàng | Impact statement được xác minh |
-| 15 phút | Duyệt timeline và các điểm chưa rõ | Timeline và câu hỏi cần tiếp tục điều tra |
-| 15 phút | Phân tích cơ chế, điều kiện góp phần, lớp bảo vệ | Danh sách nhận định kèm mức tin cậy |
-| 10 phút | Đề xuất và ưu tiên action items | Owner, deadline, acceptance criteria |
-| 5 phút | Kiểm tra risk owner, người theo dõi và lịch review | Quyết định và trách nhiệm sau họp |
+| 5 min | Goals, ground rules, and scope | Agreement on evidence usage |
+| 10 min | Impact summary across services and customers | Verified impact statement |
+| 15 min | Timeline walkthrough and open uncertainties | Timeline and follow-up investigation questions |
+| 15 min | Mechanism, contributing conditions, defense-layer analysis | Findings list with confidence levels |
+| 10 min | Propose and prioritize action items | Owners, deadlines, acceptance criteria |
+| 5 min | Check risk owners, trackers, and review schedule | Post-meeting decisions and accountability |
 
-**Facilitator** nên hỏi:
+The **facilitator** should ask:
 
-- Trước sự cố, chúng ta kỳ vọng hệ thống và cảnh báo hoạt động thế nào?
-- Thực tế đã diễn ra gì, chứng cứ nào xác nhận?
-- Ở thời điểm quyết định, mỗi người **biết gì**, **chưa biết gì**, **có quyền/công cụ nào**?
-- Kiểm soát nào thất bại? Kiểm soát nào đã giảm tác động?
-- Nếu sự cố tương tự diễn ra đêm nay, điều gì sẽ khiến phát hiện và containment nhanh hơn?
-- Đầu việc nào làm giảm rủi ro lớn nhất và có thể được xác minh khi hoàn thành?
+- Before the incident, how did we expect the system and alerts to behave?
+- What actually happened, and which evidence confirms it?
+- At decision points, what did participants **know**, **not know**, and **have access/tools for**?
+- Which controls failed? Which controls limited the impact?
+- If a similar incident occurred tonight, what would make detection and containment faster?
+- Which action items yield the greatest risk reduction and can be verified upon completion?
 
-Tránh câu hỏi dẫn dắt “Ai gây ra?” hoặc “Tại sao không đơn giản làm X?”, vốn bỏ qua những gì nhóm thực sự quan sát được trong thời điểm áp lực.
+Avoid leading questions like "Who caused it?" or "Why didn't you just do X?", which ignore what responders actually saw under pressure.
 
-## 13. Case study: PIR sau lỗi rule IPS ảnh hưởng VPN
+## 13. Case Study: PIR After an IPS Rule Fault Affecting VPN
 
-### 13.1. Bối cảnh và dữ liệu ban đầu
+### 13.1. Context and Initial Data
 
-Một tổ chức phân tách mạng người dùng qua VPN, IDS/IPS, firewall và load balancer đến API nội bộ. Sau một lần cập nhật IPS signature, người dùng VPN gặp timeout; phần lớn người dùng ngoài VPN vẫn truy cập bình thường.
+An organization segments user networks through VPN, IDS/IPS, firewalls, and load balancers to internal APIs. Following an IPS signature update, VPN users hit timeouts while most non-VPN users retained normal access.
 
-**Giả định có bằng chứng:**
+**Assumed available evidence:**
 
-- Config audit xác nhận version policy mới được áp dụng lúc 09:00 UTC.
-- IPS logs ghi tăng phiên bị drop, cùng rule X và nguồn thuộc một số dải VPN.
-- Số lỗi ở synthetic probe VPN tăng từ 09:07; synthetic ngoài VPN ổn định.
-- Rollback hoàn tất 09:24; dashboard và kiểm thử xác nhận phục hồi 09:28.
-- Không có chứng cứ trong phạm vi điều tra cho thấy dữ liệu bị truy cập trái phép. Điều này **không đồng nghĩa** khẳng định không có rủi ro ở các vùng chưa thu thập dữ liệu.
+- Config audit confirmed a new policy version was applied at 09:00 UTC.
+- IPS logs showed rising dropped sessions matching rule X from certain VPN address ranges.
+- Errors on VPN synthetic probes rose starting at 09:07; non-VPN synthetics remained stable.
+- Rollback completed at 09:24; dashboards and tests confirmed recovery at 09:28.
+- Within the investigation scope, no evidence showed unauthorized data access. This does **not equate** to asserting zero risk in unmonitored areas.
 
-### 13.2. Phân tích nhân quả
+### 13.2. Causal Analysis
 
-**Trigger:** thay đổi policy tại 09:00.
+**Trigger:** policy change at 09:00.
 
-**Cơ chế trực tiếp:** IPS chặn luồng API hợp lệ do điều kiện match của rule X rộng hơn dự kiến, được xác nhận bằng policy hit logs và kiểm thử traffic được phép.
+**Direct mechanism:** IPS blocked legitimate API flows because rule X's match condition was broader than intended, confirmed via policy hit logs and allowed-traffic testing.
 
-**Điều kiện góp phần:** không có canary cho VPN ingress; regression test chưa bao phủ hành vi request của nhóm VPN; alert tổng hợp khó thấy lỗi theo nhóm truy cập; rollback đòi hỏi nhiều bước phê duyệt.
+**Contributing conditions:** no canary for VPN ingress; regression tests did not cover VPN group request behavior; aggregated alerts masked per-access-group errors; rollback required multi-step approvals.
 
-**Điều giúp xử lý:** có lưu lịch sử policy version và audit trail, nên so sánh được cấu hình; đội ứng cứu có synthetic test cho VPN để xác minh phục hồi.
+**What helped:** preserved policy version history and audit trail enabled configuration comparison; responders had VPN synthetic tests to verify recovery.
 
-**Các điểm cần điều tra thêm:** vì sao bộ mẫu test ban đầu không phản ánh traffic thật, tỷ lệ người dùng VPN bị ảnh hưởng, có policy tương tự ở các segment khác không, hoặc có quy trình change khác đã có kiểm soát tốt hơn để áp dụng.
+**Items requiring further investigation:** why initial test samples failed to represent real traffic, share of affected VPN users, whether similar policies exist on other segments, or whether another change process already has stronger controls worth adopting.
 
-### 13.3. Hành động và xác minh
+### 13.3. Actions and Verification
 
-Các action AI-01 đến AI-06 ở mục 8 là backlog ví dụ cho case này. Sau khi thực hiện:
+Actions AI-01 through AI-06 in Section 8 serve as the example backlog for this case. After implementation:
 
-1. Chạy regression test với mẫu request hợp lệ và mẫu bị chặn theo thiết kế; gắn kết quả với policy version.
-2. Deploy canary trên phạm vi giới hạn, kiểm tra drop rate, synthetic probe, alert latency và tác động tới user hợp lệ.
-3. Mở rộng theo đợt chỉ khi tiêu chí được đáp ứng; rollback nếu chạm điều kiện đã thống nhất.
-4. Diễn tập incident mới từ phát hiện → xác định policy → phê duyệt rollback → phục hồi; xem log có đầy đủ không.
-5. Ghi owner và bằng chứng kiểm tra từng action; đánh giá lại sau một số rollout tiếp theo.
+1. Run regression tests with valid request samples and designed-to-block attack samples; tie results to policy version.
+2. Deploy canary on a limited scope; check drop rate, synthetic probes, alert latency, and impact on legitimate users.
+3. Expand in rings only as criteria are met; roll back if agreed triggers fire.
+4. Drill a new incident from detection → policy identification → rollback approval → recovery; verify log completeness.
+5. Record owners and verification evidence per action; re-evaluate across several subsequent rollouts.
 
-**Điểm học được:** Một “root cause” dạng “rule match sai” là chưa đủ nếu pipeline vẫn cho phép deploy phạm vi rộng mà không có kiểm thử, canary hoặc khả năng phát hiện nhanh. Cải tiến cần kết hợp policy correctness, rollout safety, observability và incident response.
+**Key takeaway:** A "root cause" stating "wrong rule match" is insufficient if the pipeline still permits broad deployment without tests, canarying, or rapid detection. Improvement must combine policy correctness, rollout safety, observability, and incident response.
 
-## 14. Mẫu báo cáo PIR có thể điền
+## 14. Fillable PIR Report Template
 
 ~~~markdown
 # PIR — <incident_id> — <short_title>
 
 ## A. Metadata
 - Incident ID:
-- Severity và phạm vi:
-- Trạng thái: recovered / monitoring / open
+- Severity and scope:
+- Status: recovered / monitoring / open
 - Incident commander:
 - PIR facilitator:
-- Thời điểm review (UTC):
-- Phân loại báo cáo và nhóm được phép xem:
+- Review date/time (UTC):
+- Report classification and authorized audience:
 
-## B. Tóm tắt và impact
-- Triệu chứng và hành vi hệ thống quan sát được:
-- Dịch vụ, phân đoạn/vùng/nhóm user bị ảnh hưởng:
-- Ảnh hưởng confidentiality/integrity/availability:
-- Thời lượng, độ tin cậy số đo và phạm vi chưa xác minh:
-- Cách khôi phục và tiêu chí đã đạt:
+## B. Summary and Impact
+- Observed symptoms and system behavior:
+- Affected services, segments/zones/user groups:
+- Confidentiality/integrity/availability impact:
+- Duration, metric confidence, and unverified scope:
+- Recovery method and criteria met:
 
 ## C. Timeline
-| UTC | Sự kiện | Nguồn bằng chứng | Xác nhận/giả thuyết |
+| UTC | Event | Evidence source | Confirmed/hypothesis |
 |---|---|---|---|
 | ... | ... | ... | ... |
 
-## D. Phân tích
+## D. Analysis
 - Trigger:
-- Cơ chế trực tiếp:
-- Điều kiện góp phần:
-- Kiểm soát phát hiện/containment/recovery:
-- Điều hoạt động tốt:
-- Điều cần làm rõ, giới hạn của bằng chứng:
-- Rủi ro còn tồn đọng:
+- Direct mechanism:
+- Contributing conditions:
+- Detection/containment/recovery controls:
+- What worked well:
+- Items needing clarification, evidence limitations:
+- Residual risks:
 
-## E. Action backlog
+## E. Action Backlog
 | ID | Action | Owner | Priority | Due | Acceptance criteria | Evidence | Status |
 |---|---|---|---|---|---|---|---|
 | ... | ... | ... | ... | ... | ... | ... | ... |
 
 ## F. Follow-up
-- Người theo dõi backlog:
-- Ngày review hành động và hiệu quả:
-- Người phê duyệt risk acceptance (nếu có):
-- Phụ lục chứng cứ có kiểm soát truy cập:
+- Backlog tracker owner:
+- Action and effectiveness review date:
+- Risk acceptance approver (if applicable):
+- Access-controlled evidence appendix:
 ~~~
 
-Mẫu này dùng cho nội dung đã được rà soát để chia sẻ theo phân loại. Nếu incident chứa IOC nhạy cảm, khóa, PII hay file PCAP đầy đủ, chỉ gắn đường dẫn tham chiếu từ kho chứng cứ phù hợp; thông tin mật giữ trong phụ lục có quyền hạn chế.
+This template is for content reviewed for distribution according to classification. If the incident contains sensitive IOCs, keys, PII, or full PCAP files, include only reference pointers to the appropriate evidence repository; keep confidential details in a restricted-access appendix.
 
-## 15. Các lỗi thường gặp khi làm PIR
+## 15. Common Pitfalls When Conducting a PIR
 
-1. **Chỉ tổng kết “đã khôi phục”.** Không có giả thuyết nguyên nhân, bài học hoặc cách giảm tái diễn.
-2. **Kết luận do thiếu người cẩn thận.** Bỏ qua thiếu test, thiếu quyền, áp lực thời gian, công cụ khó dùng và blast radius.
-3. **Đặt “root cause” trước khi có chứng cứ.** Sau đó chỉ chọn log ủng hộ nhận định; cần ghi mức tin cậy và dữ liệu phản biện.
-4. **Đổ lỗi hệ thống mạng từ một HTTP status hoặc RST.** Thành phần quan sát được lỗi không nhất thiết phát sinh nguyên nhân.
-5. **Dùng timeline không nhất quán.** Log server, cloud và chat khác timezone, NTP lệch, sự kiện tương đối không được ghi rõ.
-6. **Đưa dữ liệu nhạy cảm vào tài liệu quá rộng quyền.** PIR phục vụ học hỏi, không cấp phép nhân bản PCAP hay token.
-7. **Tạo action “cải thiện giám sát”.** Không có owner, acceptance criteria và ngày kiểm tra, khó đóng hoặc đo hiệu quả.
-8. **Đóng khi PR đã merge.** Thay đổi có thể chưa triển khai, chưa được thử tại đúng đường traffic hoặc tạo false positive.
-9. **Không ghi rủi ro tồn đọng.** Tạm tắt IPS hoặc mở firewall để khôi phục nhưng không có owner/lịch thu hẹp policy.
-10. **Không theo dõi action sau họp.** Backlog lỗi thời khiến cùng sự cố lặp lại và nhóm mất niềm tin vào PIR.
-11. **Chạy theo MTTR thấp bằng mọi giá.** Giảm thời gian xử lý nhưng bỏ qua containment, an ninh hoặc độ bền phục hồi.
-12. **Xóa chứng cứ quá sớm hoặc giữ vô thời hạn.** Cần retention, legal hold và quyền truy cập theo chính sách đã xác định.
+1. **Stopping at "recovered."** No causal hypotheses, lessons, or ways to reduce recurrence.
+2. **Concluding it was caused by carelessness.** Ignores missing tests, missing permissions, time pressure, awkward tools, and blast radius.
+3. **Declaring a "root cause" before gathering evidence.** Leads to cherry-picking supporting logs; always record confidence and counter-evidence.
+4. **Blaming the network from one HTTP status or RST.** The component reporting the error is not necessarily where the fault occurred.
+5. **Using inconsistent timelines.** Server, cloud, and chat logs in different timezones, NTP drift, or unanchored relative timestamps.
+6. **Putting sensitive data into overly accessible documents.** PIRs exist for learning, not duplicating PCAPs or tokens.
+7. **Creating "improve monitoring" actions.** Without owners, acceptance criteria, and check dates, they cannot be closed or measured.
+8. **Closing on PR merge.** Changes may not be deployed yet, tested on real traffic paths, or free of false positives.
+9. **Omitting residual risks.** Disabling IPS or opening firewalls to recover without an owner/schedule to re-tighten policy.
+10. **Failing to track post-meeting actions.** Stale backlogs cause repeated incidents and erode trust in PIRs.
+11. **Chasing low MTTR at any cost.** Cutting resolution time while sacrificing containment, security, or recovery durability.
+12. **Deleting evidence too soon or keeping it indefinitely.** Retention, legal holds, and access controls must follow defined policy.
 
-## 16. Checklist thực hiện từ đầu đến cuối
+## 16. End-to-End Execution Checklist
 
-### Trước buổi review
+### Before the Review
 
-- [ ] Đã quyết định mức PIR tương xứng với severity, tác động và khả năng học hỏi.
-- [ ] Đã ghi incident ID, owner, trạng thái ứng cứu, người điều phối PIR.
-- [ ] Đã xác định nguồn log/metric/PCAP cần thiết và tính chính xác timestamp UTC.
-- [ ] Đã bảo vệ chứng cứ, phân loại thông tin, giữ bản gốc và kiểm soát chia sẻ.
-- [ ] Đã dựng timeline sơ bộ, tách fact, hypothesis và phần chưa biết.
-- [ ] Đã mời đúng các vai trò tham gia và chuẩn bị impact statement.
+- [ ] PIR level chosen commensurate with severity, impact, and learning value.
+- [ ] Incident ID, owner, response status, and PIR facilitator recorded.
+- [ ] Required log/metric/PCAP sources identified and UTC timestamp accuracy verified.
+- [ ] Evidence protected, classified, originals preserved, and sharing controlled.
+- [ ] Preliminary timeline drafted, separating facts, hypotheses, and unknowns.
+- [ ] Appropriate roles invited and impact statement prepared.
 
-### Trong buổi review
+### During the Review
 
-- [ ] Đã thống nhất phạm vi tác động và cách xác định thời điểm phát hiện/khôi phục.
-- [ ] Đã kiểm tra evidence cho các mốc quan trọng và ghi các khoảng trống.
-- [ ] Đã phân biệt trigger, cơ chế trực tiếp, điều kiện hệ thống và lỗi kiểm soát.
-- [ ] Đã ghi điều hoạt động tốt, điểm yếu trong detection, triage, containment, recovery.
-- [ ] Đã tạo action item có owner, mức ưu tiên, due date, acceptance criteria và test.
-- [ ] Đã quyết định owner cho các rủi ro tồn đọng và câu hỏi chưa xác minh.
+- [ ] Impact scope and detection/recovery determination criteria agreed.
+- [ ] Evidence verified for key milestones and gaps noted.
+- [ ] Trigger, direct mechanism, systemic conditions, and control failures distinguished.
+- [ ] Strengths and gaps in detection, triage, containment, and recovery recorded.
+- [ ] Action items created with owner, priority, due date, acceptance criteria, and tests.
+- [ ] Owners assigned for residual risks and unverified questions.
 
-### Sau buổi review
+### After the Review
 
-- [ ] Đã công bố bản PIR theo phân loại; giới hạn phụ lục nhạy cảm.
-- [ ] Đã đưa action vào hệ thống theo dõi và liên kết tới incident.
-- [ ] Đã review blockers và thay đổi deadline có ghi lý do/phê duyệt.
-- [ ] Đã kiểm tra triển khai, hiệu quả, tác động phụ và phương án rollback.
-- [ ] Đã có người xác nhận trạng thái Verified và bằng chứng đóng.
-- [ ] Đã có ngày xem lại chỉ số, lessons learned và khả năng tái diễn.
-- [ ] Đã tuân thủ lịch lưu/xóa chứng cứ và yêu cầu legal hold (nếu có).
+- [ ] PIR report published per classification; sensitive appendices restricted.
+- [ ] Actions entered into tracking system and linked to the incident.
+- [ ] Blockers reviewed and deadline changes documented with rationale/approval.
+- [ ] Deployment, effectiveness, side effects, and rollback plan verified.
+- [ ] Reviewer confirmed Verified status and closure evidence.
+- [ ] Dates scheduled to review metrics, lessons learned, and recurrence risk.
+- [ ] Evidence retention/deletion schedule and legal hold requirements (if any) followed.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Knowledge Check Questions
 
-**1. Sau khi khôi phục dịch vụ, đội vận hành ghi “nguyên nhân do cấu hình sai”, không có action item. PIR thiếu gì?**
+**1. After recovering a service, operations writes "cause: misconfiguration" with no action items. What is the PIR missing?**
 
-Thiếu phân tích điều kiện cho phép sai cấu hình đến production, các kiểm soát đã thất bại, owner, deadline, acceptance criteria và cách kiểm tra giảm khả năng tái diễn.
+It lacks analysis of conditions that allowed the misconfiguration to reach production, failed controls, owners, deadlines, acceptance criteria, and verification of reduced recurrence likelihood.
 
-**2. Tại sao một action “tạo cảnh báo DNS” chưa đủ tốt?**
+**2. Why is an action item like "create DNS alert" insufficient?**
 
-Nó chưa mô tả tiêu chí phát hiện, ngưỡng, phạm vi resolver, nơi gửi cảnh báo, ai nhận, false positive và cách test end-to-end. Cần biết tín hiệu nào chứng minh cảnh báo thực sự hữu ích.
+It lacks detection criteria, thresholds, resolver scope, alert destination, recipient, false-positive handling, and end-to-end testing. You must define what signal proves the alert is actually useful.
 
-**3. Trong timeline, thời điểm có alert là 09:07 nhưng request đầu tiên lỗi 09:03. Có thể gọi 09:07 là sự cố bắt đầu không?**
+**3. In a timeline, an alert fired at 09:07 while the first failed request happened at 09:03. Can 09:07 be called the incident start?**
 
-Không. Theo bằng chứng hiện có, 09:03 là mốc tác động sớm nhất được xác nhận; 09:07 là mốc phát hiện. Phải ghi rõ cách đo và khả năng có tác động trước 09:03 chưa được quan sát.
+No. Based on available evidence, 09:03 is the earliest confirmed impact timestamp; 09:07 is detection. Document measurement rules and the possibility of unobserved impact before 09:03.
 
-**4. Nếu action đã triển khai và PR merged nhưng chưa có test chứng minh canary/rollback hoạt động, nên đóng Verified chưa?**
+**4. If an action has been deployed and its PR merged, but no test proves canary/rollback works, should it be closed as Verified?**
 
-Chưa. Cần đáp ứng acceptance criteria, xác nhận triển khai đúng môi trường và ghi bằng chứng kiểm thử, trừ khi có quyết định chấp nhận rủi ro rõ ràng theo quy trình.
+No. Acceptance criteria must be met, target-environment deployment confirmed, and test evidence recorded, unless a formal risk acceptance decision is documented per policy.
 
-**5. Nếu điều tra không thấy IOC trong log, có thể khẳng định không bị xâm nhập không?**
+**5. If investigation finds no IOCs in logs, can you assert no compromise occurred?**
 
-Không. Kết luận phải giới hạn theo phạm vi, thời gian lưu và chất lượng nguồn đã kiểm tra. Có thể ghi “chưa tìm thấy bằng chứng trong dữ liệu hiện có” và xác định bước điều tra bổ sung nếu rủi ro đáng kể.
+No. Conclusions must be bounded by the scope, retention, and quality of inspected sources. State "no evidence found in currently available data" and define additional investigation steps if risk is significant.
 
-**6. Vì sao buổi PIR nên có đại diện Network, Security và Application khi API timeout sau thay đổi IPS?**
+**6. Why should a PIR include Network, Security, and Application representatives when APIs time out after an IPS change?**
 
-Để đối chiếu hành vi tại client/VPN/IPS/LB/app, xác định thành phần gây drop và tác động tới nghiệp vụ, đồng thời tạo action đúng owner: policy, kiểm thử, monitoring, rollback và xác minh phục hồi.
+To correlate behavior across client/VPN/IPS/LB/app, pinpoint which component dropped traffic and business impact, and assign accurate action owners across policy, testing, monitoring, rollback, and recovery verification.
 
 ---
 
-**Ghi nhớ:** PIR có giá trị khi nối liền **bằng chứng → diễn biến → cơ chế và điều kiện góp phần → action item có trách nhiệm → kiểm tra hiệu quả**. Mục đích không phải chứng minh ai đã sai, mà là làm cho kiến trúc mạng, vận hành an ninh và quy trình ứng cứu ngày càng ít có cơ hội lặp lại cùng một kiểu sự cố.
+**Takeaway:** A PIR delivers value when it connects **evidence → timeline → mechanism and contributing conditions → accountable action items → effectiveness verification**. The goal is not proving who was wrong, but making network architecture, security operations, and response processes progressively less likely to repeat the same class of failure.

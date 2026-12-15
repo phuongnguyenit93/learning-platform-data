@@ -1,120 +1,120 @@
-# Enrollment notification — Thông báo khi ghi danh hoặc thay đổi phương thức xác thực
+# Enrollment notification — Notifying when authentication methods are enrolled or modified
 
-**Enrollment notification** là thông báo gửi tới người dùng khi một phương thức xác thực hoặc thông tin bảo mật được thêm, kích hoạt, thay thế, gỡ bỏ hay thay đổi trên tài khoản. Ví dụ: ghi danh passkey mới, thêm security key, bật ứng dụng TOTP, đăng ký số điện thoại nhận mã, thay đổi email khôi phục hoặc tắt MFA.
+**Enrollment notification** is a notice sent to a user when an authentication method or security detail is added, activated, replaced, removed, or changed on an account. Examples: enrolling a new passkey, adding a security key, enabling a TOTP app, registering a phone number for codes, changing a recovery email, or disabling MFA.
 
-Thông báo này giúp chủ tài khoản nhận biết thay đổi có thể ảnh hưởng tới quyền truy cập. Nếu attacker đã chiếm một phiên đang hoạt động và thêm authenticator của họ, thông báo gửi tới kênh liên lạc đã xác minh trước đó có thể giúp người dùng phát hiện và phản ứng sớm. Tuy nhiên, **notification không phải là bằng chứng xác thực và không thay thế bước xác minh khi ghi danh**. Email hoặc SMS báo “đã thêm passkey” không chứng minh người nhận là chủ tài khoản; việc bấm vào một nút trong thông báo cũng không tự động chứng minh thay đổi là hợp lệ.
+This notification helps the account owner recognize changes that could affect access. If an attacker has hijacked an active session and added their own authenticator, a notification sent to a previously verified contact channel can help the user detect and respond early. However, **a notification is not authentication proof and does not replace verification during enrollment**. An email or SMS stating "passkey added" does not prove the recipient is the account owner; clicking a button inside a notification likewise does not automatically prove the change is legitimate.
 
-Trong module SECURITY_AUTHENTICATION_FUNDAMENTALS, enrollment là một phần của vòng đời credential: xác minh người dùng trước khi thêm phương thức, liên kết credential với đúng tài khoản, thông báo thay đổi, quản lý thu hồi và hỗ trợ recovery. Bài này tập trung vào thiết kế thông báo an toàn, đáng tin, dễ hiểu và có khả năng hỗ trợ phản ứng khi xuất hiện thay đổi trái phép.
+In the SECURITY_AUTHENTICATION_FUNDAMENTALS module, enrollment is part of the credential lifecycle: verifying the user before adding a method, binding the credential to the right account, notifying changes, managing revocation, and supporting recovery. This lesson focuses on designing secure, trustworthy, understandable notifications capable of supporting incident response when unauthorized changes appear.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích mục đích của enrollment notification và phân biệt nó với OTP, verification challenge, approval prompt và transaction confirmation.
-2. Xác định những sự kiện cần thông báo khi thêm, thay thế, xóa hoặc thay đổi authenticator và kênh recovery.
-3. Chọn kênh thông báo dựa trên tính độc lập, độ tin cậy và trạng thái đã xác minh.
-4. Thiết kế nội dung thông báo hữu ích mà không tiết lộ secret, token hoặc dữ liệu cá nhân không cần thiết.
-5. Ràng buộc notification với đúng account, credential, enrollment transaction và thời điểm hoàn tất.
-6. Xây dựng quy trình phản ứng khi người dùng không nhận ra thay đổi.
-7. Chống notification bombing, phishing, spoofing, suppression, account enumeration và lạm dụng liên kết trong thông báo.
-8. Thiết kế delivery, retry, idempotency, audit và giám sát nhà cung cấp email/SMS/push.
-9. Viết bộ kiểm thử cho cả luồng thành công, thất bại, pending, duplicate event và báo cáo thay đổi trái phép.
+1. Explain the purpose of enrollment notifications and distinguish them from OTPs, verification challenges, approval prompts, and transaction confirmations.
+2. Identify events requiring notification when adding, replacing, removing, or modifying authenticators and recovery channels.
+3. Select notification channels based on independence, reliability, and verified status.
+4. Design informative notification content without exposing secrets, tokens, or unnecessary personal data.
+5. Bind notifications to the right account, credential, enrollment transaction, and completion time.
+6. Build a response workflow when a user does not recognize a change.
+7. Defend against notification bombing, phishing, spoofing, suppression, account enumeration, and link abuse in notifications.
+8. Design delivery, retries, idempotency, auditing, and monitoring of email/SMS/push providers.
+9. Write test suites covering success, failure, pending, duplicate events, and unauthorized-change reports.
 
-## 2. Enrollment notification giải quyết vấn đề gì?
+## 2. What problem does enrollment notification solve?
 
-Khi một phương thức xác thực mới được ghi danh, phương thức đó có thể tiếp tục được sử dụng để đăng nhập hoặc phê duyệt hành động. Nếu người thực hiện không phải chủ tài khoản, attacker có thể tạo một đường truy cập bền vững ngay cả khi nạn nhân đổi mật khẩu sau đó.
+When a new authentication method is enrolled, it can subsequently be used to sign in or approve actions. If the actor was not the account owner, the attacker can establish persistent access even if the victim changes their password later.
 
-Ví dụ:
-1. Attacker lấy được một phiên đăng nhập đang hoạt động.
-2. Attacker thêm passkey hoặc ứng dụng TOTP do họ kiểm soát.
-3. Hệ thống lưu credential mới.
-4. Attacker dùng credential đó trong những lần đăng nhập sau.
-5. Chủ tài khoản không biết có phương thức mới nên không thu hồi kịp thời.
+Example:
+1. An attacker obtains an active login session.
+2. The attacker adds a passkey or TOTP app they control.
+3. The system stores the new credential.
+4. The attacker uses that credential on future logins.
+5. The account owner is unaware of the new method and fails to revoke it in time.
 
-Thông báo gửi tới một kênh đã được xác minh trước đó có thể làm lộ thay đổi bất thường. Người dùng có thể nhận ra họ không khởi tạo sự kiện và báo cáo sự cố. Đây là một lớp phát hiện sau hành động; nó không thay thế reauthentication, step-up authentication, kiểm tra risk hoặc xác minh WebAuthn/TOTP trong chính enrollment flow.
+A notification sent to a previously verified channel can expose unusual changes. The user can recognize they did not initiate the event and report an incident. This is a post-action detection layer; it does not replace re-authentication, step-up authentication, risk checks, or WebAuthn/TOTP verification within the enrollment flow itself.
 
-### 2.1. Thông báo không phải là xác minh
+### 2.1. Notification is not verification
 
-Cần phân biệt bốn loại tương tác:
+Four types of interactions must be distinguished:
 
-| Loại | Mục đích | Ví dụ | Có tự chứng minh danh tính không? |
+| Type | Purpose | Example | Proves identity on its own? |
 | --- | --- | --- | --- |
-| **Verification challenge** | Chứng minh người dùng kiểm soát kênh hoặc authenticator đang ghi danh | Nhập mã xác minh email/điện thoại; hoàn tất challenge passkey | Chỉ chứng minh điều kiện cụ thể của challenge, trong phạm vi và thời điểm của nó. |
-| **Approval prompt** | Yêu cầu người dùng xác nhận một giao dịch hoặc yêu cầu đang chờ | Push prompt hiển thị “Bạn có đang thêm security key không?” | Chỉ có giá trị khi prompt được ràng buộc với transaction, xác thực đúng thiết bị và chống fatigue/phishing. |
-| **Enrollment notification** | Thông báo một sự kiện đã bắt đầu hoặc hoàn tất | “Một passkey mới đã được thêm vào tài khoản” | Không. Đây là tín hiệu thông tin và phát hiện. |
-| **Security incident alert** | Cảnh báo hoạt động có nguy cơ và hướng dẫn phản ứng | “Có yêu cầu thêm MFA mà bạn không nhận ra” | Không. Cảnh báo giúp khởi động quy trình xử lý sự cố. |
+| **Verification challenge** | Proves the user controls the channel or authenticator being enrolled | Entering an email/phone verification code; completing a passkey challenge | Proves only the specific challenge condition, within its scope and moment in time. |
+| **Approval prompt** | Asks the user to confirm a pending transaction or request | Push prompt displaying "Are you adding a security key?" | Valid only when the prompt binds to the transaction, authenticates the right device, and prevents fatigue/phishing. |
+| **Enrollment notification** | Informs that an event started or completed | "A new passkey was added to your account" | No. This is an informational and detection signal. |
+| **Security incident alert** | Warns of risky activity and guides response | "There is an MFA addition request you may not recognize" | No. The alert helps initiate incident handling. |
 
-Không dùng email notification như một yếu tố MFA chỉ vì người dùng có thể bấm nút. Không coi việc người dùng không phản hồi thông báo là đồng ý. Im lặng có thể do email bị chậm, spam, mất mạng hoặc người dùng không còn truy cập kênh.
+Never use an email notification as an MFA factor merely because a user can click a button. Never treat a user's lack of response to a notification as consent. Silence may stem from delayed email, spam filtering, lost connectivity, or loss of access to the channel.
 
-## 3. Những sự kiện nào cần thông báo?
+## 3. Which events require notification?
 
-Không phải mọi thay đổi cấu hình đều có mức rủi ro giống nhau. Hãy xác định sự kiện theo khả năng làm thay đổi đường đăng nhập, recovery hoặc quyền kiểm soát tài khoản.
+Not every configuration change carries the same risk. Categorize events by their potential to alter login paths, recovery, or account control.
 
-| Sự kiện | Mức độ quan trọng thường gặp | Nội dung cần thông báo |
+| Event | Typical severity | Content to notify |
 | --- | --- | --- |
-| Thêm passkey | Cao | Passkey mới được thêm, thời điểm, tên thiết bị do người dùng đặt nếu có, cách báo cáo nếu không nhận ra. |
-| Thêm security key | Cao | Khóa bảo mật mới được ghi danh; mô tả nhận biết phù hợp nhưng không tiết lộ secret. |
-| Bật ứng dụng TOTP | Cao | Ứng dụng xác thực đã được kích hoạt; không gửi seed/QR hoặc mã dự phòng trong thông báo. |
-| Bật SMS/email OTP | Trung bình đến cao tùy policy | Kênh mới đã được xác minh và dùng cho mục đích gì; che một phần địa chỉ/số điện thoại. |
-| Thay đổi số điện thoại/email recovery | Cao | Kênh cũ và kênh mới nhận thông tin phù hợp; cảnh báo nếu người dùng không yêu cầu. |
-| Xóa authenticator | Cao | Credential nào đã bị gỡ và các phương thức còn lại có thể bị ảnh hưởng thế nào. |
-| Tắt MFA hoặc giảm yêu cầu xác thực | Rất cao | MFA đã bị tắt/giảm, thời điểm và hướng xử lý khẩn cấp nếu không phải người dùng. |
-| Tạo/regenerate recovery code | Cao | Bộ mã mới đã được tạo; bộ cũ có thể đã mất hiệu lực. Không gửi mã thực tế. |
-| Thực hiện account recovery | Cao | Recovery bắt đầu/hoàn tất, credential hoặc phiên nào bị thay đổi. |
-| Thay đổi mật khẩu hoặc credential chính | Cao | Thay đổi đã hoàn tất và hướng xử lý nếu không nhận ra. |
-| Hủy một enrollment đang chờ | Tùy rủi ro | Chỉ cần thông báo nếu có nguy cơ hoặc hành động quan trọng bị hủy. |
-| Đổi tên thiết bị hiển thị | Thấp đến trung bình | Có thể hiển thị trong security activity; không nhất thiết gửi cảnh báo tức thời cho mọi thay đổi nhỏ. |
+| Add passkey | High | New passkey added, timestamp, user-assigned device name if available, how to report if unrecognized. |
+| Add security key | High | New security key enrolled; suitable identifying description without exposing secrets. |
+| Enable TOTP app | High | Authenticator app activated; never send seed/QR or backup codes in the notification. |
+| Enable SMS/email OTP | Medium to high per policy | New channel verified and its intended use; partially mask the address/phone number. |
+| Change recovery phone/email | High | Old and new channels receive appropriate info; alert if not requested by the user. |
+| Remove authenticator | High | Which credential was removed and how remaining methods may be affected. |
+| Disable MFA or weaken authentication requirements | Very high | MFA disabled/weakened, timestamp, and emergency instructions if not the user. |
+| Create/regenerate recovery codes | High | New code set generated; old set may be invalidated. Never send actual codes. |
+| Perform account recovery | High | Recovery started/completed, which credentials or sessions changed. |
+| Change password or primary credential | High | Change completed and response steps if unrecognized. |
+| Cancel a pending enrollment | Risk-dependent | Notify only if there is risk or an important action was cancelled. |
+| Rename display device | Low to medium | Can appear in security activity; immediate alert not necessarily needed for every minor edit. |
 
-Chính sách cần xác định rõ sự kiện nào gửi email, SMS, push hoặc chỉ hiển thị trong security center. Tránh gửi quá nhiều thông báo ít giá trị vì người dùng sẽ quen bỏ qua cảnh báo quan trọng.
+Policy must clearly specify which events trigger email, SMS, push, or appear only in the security center. Avoid sending excessive low-value notifications because users will grow accustomed to ignoring critical alerts.
 
-### 3.1. Thông báo khi bắt đầu và khi hoàn tất
+### 3.1. Notifying on start and on completion
 
-Với thay đổi có rủi ro cao, có thể phát hai sự kiện:
-- **Enrollment started:** một yêu cầu thêm hoặc thay đổi authenticator đang chờ. Thông báo này giúp phát hiện yêu cầu bất thường sớm, nhưng phải tránh làm lộ account enumeration hoặc tạo notification bombing.
-- **Enrollment completed:** credential đã được xác minh, liên kết và lưu thành công. Đây là thời điểm thông báo xác nhận thay đổi thực sự có hiệu lực.
+For high-risk changes, two events can be emitted:
+- **Enrollment started:** a request to add or modify an authenticator is pending. This notification helps detect unusual requests early, but must avoid leaking account enumeration or enabling notification bombing.
+- **Enrollment completed:** the credential was verified, bound, and saved successfully. This is when the notification confirms the change actually took effect.
 
-Không gửi thông báo “đã thêm passkey thành công” trước khi server xác minh registration response và commit credential. Nếu cần thông báo pending, nội dung phải nói rõ trạng thái đang chờ.
+Never send a "passkey added successfully" notification before the server verifies the registration response and commits the credential. If a pending notification is needed, its wording must clearly indicate pending status.
 
-## 4. Chọn kênh thông báo đáng tin cậy
+## 4. Choosing reliable notification channels
 
-Kênh thông báo nên được chọn dựa trên mức độ độc lập với sự kiện vừa xảy ra. Nếu attacker đang thêm email của họ làm kênh recovery, gửi cảnh báo duy nhất tới email mới sẽ không giúp chủ tài khoản phát hiện.
+Notification channels should be chosen based on independence from the event that just occurred. If an attacker is adding their email as a recovery channel, alerting only the new email will not help the account owner detect it.
 
-Ưu tiên thông báo tới:
-1. Kênh đã xác minh và tồn tại trước khi thay đổi bắt đầu.
-2. Thiết bị/phiên đáng tin cậy đã đăng nhập từ trước, nếu có cơ chế notification an toàn.
-3. Kênh bổ sung được người dùng thiết lập trước và có kiểm soát truy cập độc lập.
-4. Security center hiển thị sự kiện sau khi người dùng đăng nhập lại an toàn.
+Prioritize notifying:
+1. A channel verified and existing before the change began.
+2. A previously logged-in trusted device/session, if a secure notification mechanism exists.
+3. A secondary channel pre-configured by the user with independent access control.
+4. The security center displaying events after the user securely re-authenticates.
 
-Không dựa duy nhất vào kênh vừa được thêm hoặc vừa thay đổi để cảnh báo chính thay đổi đó.
+Never rely solely on the newly added or newly modified channel to warn about that exact change.
 
-### 4.1. So sánh các kênh
+### 4.1. Comparing channels
 
-| Kênh | Ưu điểm | Rủi ro và giới hạn |
+| Channel | Advantages | Risks and limitations |
 | --- | --- | --- |
-| **Email đã xác minh trước** | Có thể chứa thông tin chi tiết, dễ lưu và tra cứu | Hộp thư có thể bị chiếm; link có thể bị phishing; email delivery có thể trễ. |
-| **SMS** | Phổ biến, hữu ích khi người dùng không có app | SIM swap, chuyển tiếp SMS, số tái cấp và SS7/nhà mạng; không coi là kênh độc lập mạnh. |
-| **Push tới thiết bị đã đăng ký** | Nhanh, có thể hiển thị thông tin ngắn và mở security center | Thiết bị có thể bị mất/chia sẻ; push fatigue; nội dung trên màn hình khóa có thể bị người khác nhìn thấy. |
-| **In-app security center** | Có lịch sử sự kiện và trạng thái tập trung | Người dùng phải đăng nhập; attacker có phiên cũng có thể xem hoặc xóa nếu quyền kiểm soát yếu. |
-| **Thông báo quản trị tổ chức** | Hữu ích với tài khoản doanh nghiệp/trường học | Quản trị viên có thể không phải chủ thể cá nhân; cần phân quyền và audit. |
+| **Previously verified email** | Can contain detailed info, easy to save and look up | Mailbox can be compromised; links can be phished; email delivery can lag. |
+| **SMS** | Widely available, useful when users lack an app | SIM swap, SMS forwarding, recycled numbers, and SS7/carrier issues; not a strong independent channel. |
+| **Push to registered device** | Fast, can display brief info and open security center | Device can be lost/shared; push fatigue; lock-screen content may be seen by others. |
+| **In-app security center** | Centralized event history and state | User must sign in; an attacker with a session might also view or clear it if controls are weak. |
+| **Organizational admin notice** | Useful for enterprise/school accounts | Administrators may not be the individual subject; requires authorization and audit. |
 
-Một kênh chỉ có giá trị nếu tài khoản/kênh đó đã được xác minh và bảo vệ phù hợp. Email hoặc số điện thoại được khai báo nhưng chưa xác minh không nên nhận thông báo nhạy cảm như thể đó là kênh đáng tin.
+A channel has value only if that account/channel is properly verified and protected. Self-declared but unverified emails or phone numbers must not receive sensitive notifications as if they were trusted channels.
 
-### 4.2. Thay đổi kênh liên lạc
+### 4.2. Changing contact channels
 
-Khi email hoặc số điện thoại thay đổi:
-- Xác minh kênh mới trước khi dùng cho đăng nhập/recovery.
-- Gửi thông báo tới kênh cũ đã xác minh.
-- Có thể gửi thông báo xác nhận tới kênh mới, nhưng không coi kênh mới là kênh độc lập để xác nhận chính thay đổi đó.
-- Với tài khoản rủi ro cao, áp dụng thời gian chờ, step-up hoặc phê duyệt bổ sung trước khi thay đổi có hiệu lực.
-- Không cho phép một request thay đổi email vừa thay địa chỉ nhận cảnh báo, vừa xóa mọi kênh cũ trong cùng một thao tác không được bảo vệ.
+When an email or phone number changes:
+- Verify the new channel before using it for login/recovery.
+- Send a notification to the previously verified old channel.
+- A confirmation notice may be sent to the new channel, but never treat the new channel as independent proof confirming that change.
+- For high-risk accounts, enforce a waiting period, step-up, or additional approval before the change takes effect.
+- Do not allow a single email-change request to simultaneously switch the alert destination and delete all old channels in one unprotected operation.
 
-Nếu người dùng đã mất quyền truy cập kênh cũ, cần đi qua recovery policy riêng. Không bỏ qua xác minh chỉ vì người dùng không thể nhận notification ở địa chỉ cũ.
+If the user has lost access to the old channel, route through a separate recovery policy. Never skip verification merely because the user cannot receive notifications at the old address.
 
-## 5. Ràng buộc thông báo với enrollment transaction
+## 5. Binding notifications to enrollment transactions
 
-Thông báo phải phản ánh một sự kiện có thật trên đúng tài khoản. Backend cần lưu transaction và sự kiện có định danh, không xây dựng nội dung chỉ từ dữ liệu client gửi lên.
+Notifications must reflect a genuine event on the right account. The backend must store identifiable transactions and events rather than constructing content solely from client-submitted data.
 
-Một enrollment transaction có thể lưu:
+An enrollment transaction may store:
 
 ~~~text
 EnrollmentTransaction:
@@ -132,7 +132,7 @@ EnrollmentTransaction:
   risk_context
 ~~~
 
-Một notification event có thể lưu:
+A notification event may store:
 
 ~~~text
 EnrollmentNotificationEvent:
@@ -147,203 +147,203 @@ EnrollmentNotificationEvent:
   deduplication_key
 ~~~
 
-Đây là mô hình logic, không phải schema bắt buộc. Các trường nhạy cảm cần được tối thiểu hóa, mã hóa và giới hạn truy cập.
+This is a logical model, not a mandatory schema. Sensitive fields must be minimized, encrypted, and access-restricted.
 
-### 5.1. Những ràng buộc cần kiểm tra
+### 5.1. Bindings to verify
 
-- Transaction thuộc đúng account ID lấy từ server-side session.
-- Credential type và action nằm trong danh sách được phép.
-- WebAuthn/TOTP/OTP verification đã đạt yêu cầu trước khi đánh dấu completed.
-- Credential reference là record đã được lưu thành công và có trạng thái active.
-- Transaction chưa hết hạn, chưa bị hủy và chưa được tiêu thụ.
-- Notification event được tạo từ sự kiện commit, không từ một thông báo client tự gửi.
-- Event ID và deduplication key ngăn gửi lặp khi worker retry.
-- Delivery target được lấy từ danh sách kênh đã xác minh ở thời điểm thích hợp, không tin địa chỉ tự khai trong payload.
+- Transaction belongs to the right account ID taken from the server-side session.
+- Credential type and action are on the permitted list.
+- WebAuthn/TOTP/OTP verification passed requirements before marking `completed`.
+- Credential reference points to a successfully saved record in `active` state.
+- Transaction is unexpired, uncancelled, and unconsumed.
+- Notification event is generated from the commit event, not from a client-submitted notification call.
+- Event ID and deduplication key prevent duplicate sends when workers retry.
+- Delivery targets come from verified channels at the appropriate point in time, never trusting addresses self-declared in a payload.
 
-### 5.2. Thời điểm phát notification
+### 5.2. Timing of notification emission
 
-Một thứ tự an toàn thường là:
-1. Xác thực người dùng và áp step-up nếu policy yêu cầu.
-2. Tạo enrollment transaction và challenge.
-3. Người dùng hoàn tất ceremony của authenticator.
-4. Server xác minh response, kiểm tra account binding và policy.
-5. Commit credential mới cùng trạng thái enrollment.
-6. Ghi notification event trong cùng transaction hoặc qua transactional outbox.
-7. Worker gửi thông báo tới kênh đã xác minh.
-8. Cập nhật delivery status và audit.
+A safe ordering is typically:
+1. Authenticate the user and apply step-up if policy requires.
+2. Create the enrollment transaction and challenge.
+3. User completes the authenticator ceremony.
+4. Server verifies response, checks account binding, and checks policy.
+5. Commit the new credential along with enrollment state.
+6. Write the notification event in the same transaction or via a transactional outbox.
+7. Worker delivers the notification to verified channels.
+8. Update delivery status and audit.
 
-Transactional outbox giúp tránh trường hợp credential đã được thêm nhưng event notification bị mất do ứng dụng crash giữa hai thao tác. Worker có thể retry việc gửi, nhưng phải dùng idempotency/deduplication để tránh tạo nhiều cảnh báo giống nhau.
+A transactional outbox prevents scenarios where the credential was added yet the notification event is lost due to an application crash between the two operations. Workers may retry delivery, but must use idempotency/deduplication to avoid generating duplicate alerts.
 
-## 6. Nội dung thông báo cần có gì?
+## 6. What should notification content include?
 
-Một thông báo tốt giúp người dùng trả lời nhanh:
-- Điều gì vừa xảy ra?
-- Khi nào xảy ra?
-- Tài khoản hoặc dịch vụ nào bị ảnh hưởng?
-- Thiết bị/phương thức nào được thêm hoặc thay đổi?
-- Người dùng nên làm gì nếu không nhận ra sự kiện?
+A good notification helps the user quickly answer:
+- What just happened?
+- When did it happen?
+- Which account or service was affected?
+- Which device/method was added or changed?
+- What should the user do if they do not recognize the event?
 
-Ví dụ nội dung:
+Example content:
 
 ~~~text
-Tiêu đề: Một passkey mới đã được thêm vào tài khoản StudyHub
+Subject: A new passkey was added to your StudyHub account
 
-Một passkey vừa được thêm vào tài khoản của bạn.
-Thời gian: 22/11/2026, 14:32 (múi giờ tài khoản)
-Phương thức: Passkey
-Tên thiết bị: Laptop cá nhân
-Phiên/thiết bị: Thông tin nhận biết rút gọn nếu có
+A passkey was just added to your account.
+Time: 22/11/2026, 14:32 (account time zone)
+Method: Passkey
+Device name: Personal Laptop
+Session/device: Abbreviated identifying info if available
 
-Nếu chính bạn thực hiện thao tác này, bạn không cần làm gì thêm.
-Nếu bạn không nhận ra thay đổi:
-- Mở StudyHub bằng ứng dụng hoặc địa chỉ đã lưu.
-- Vào Security settings để xem và thu hồi credential lạ.
-- Thu hồi phiên đáng ngờ và làm theo hướng dẫn bảo vệ tài khoản.
+If you performed this action, no further action is needed.
+If you do not recognize this change:
+- Open StudyHub via the app or a bookmarked address.
+- Go to Security settings to review and revoke unrecognized credentials.
+- Revoke suspicious sessions and follow account protection guidance.
 
-StudyHub sẽ không bao giờ yêu cầu bạn gửi mật khẩu, OTP, recovery code hoặc private key qua email.
+StudyHub will never ask you to send your password, OTP, recovery code, or private key via email.
 ~~~
 
-Nội dung thực tế phải dùng thời gian và múi giờ rõ ràng, tên dịch vụ nhất quán và thông tin thiết bị đã được xác minh ở mức phù hợp. Không khẳng định vị trí địa lý chính xác nếu chỉ có IP hoặc dữ liệu không đáng tin.
+Actual content must use clear timestamps and time zones, consistent service naming, and suitably verified device information. Never assert exact geographic locations based solely on IP or unreliable data.
 
-### 6.1. Không đưa bí mật vào thông báo
+### 6.1. Never include secrets in notifications
 
-Không gửi:
-- OTP hoặc mã xác minh.
-- TOTP seed, QR enrollment secret hoặc private key.
-- Recovery code hoặc refresh/access token.
-- Session ID, cookie hoặc authorization code.
-- Toàn bộ số giấy tờ, ngày sinh hoặc dữ liệu cá nhân không cần thiết.
-- Link chứa token dài hạn có thể đăng nhập trực tiếp mà không có kiểm soát bổ sung.
+Never send:
+- OTPs or verification codes.
+- TOTP seeds, QR enrollment secrets, or private keys.
+- Recovery codes or refresh/access tokens.
+- Session IDs, cookies, or authorization codes.
+- Full ID numbers, dates of birth, or unnecessary personal data.
+- Links containing long-lived tokens capable of direct login without extra controls.
 
-Có thể che một phần email/số điện thoại, ví dụ `m***@example.com` hoặc `••• ••• 4821`. Chỉ hiển thị tên thiết bị do người dùng đặt nếu đã lọc độ dài/ký tự và tránh phản chiếu nội dung không an toàn.
+Partially mask emails/phone numbers, e.g., `m***@example.com` or `••• ••• 4821`. Display user-assigned device names only after length/character filtering to avoid reflecting unsafe content.
 
-### 6.2. Nêu rõ trạng thái và hành động
+### 6.2. Clearly state status and action
 
-Dùng từ ngữ phân biệt:
-- “Yêu cầu đang chờ” khi chưa hoàn tất.
-- “Đã thêm thành công” khi credential đã được xác minh và lưu.
-- “Đã bị từ chối” khi server từ chối.
-- “Đã thu hồi” khi trạng thái server đã thay đổi.
+Use distinguishing wording:
+- "Pending request" when not yet completed.
+- "Successfully added" when the credential is verified and saved.
+- "Rejected" when the server denies it.
+- "Revoked" when server state has changed.
 
-Không dùng thông báo mơ hồ như “Tài khoản của bạn có hoạt động mới” cho mọi loại sự kiện. Nhưng cũng không tiết lộ chi tiết kỹ thuật giúp attacker dò policy hoặc nhận diện credential bí mật.
+Avoid vague notices like "Your account has new activity" for every event type. At the same time, do not reveal technical details that help attackers probe policies or identify secret credentials.
 
-## 7. Liên kết trong notification và chống phishing
+## 7. Links in notifications and phishing defense
 
-Thông báo có thể chứa đường dẫn tới security center hoặc quy trình báo cáo. Link trong email/SMS là bề mặt phishing phổ biến; attacker có thể gửi thông báo giả giống hệt dịch vụ để lấy mật khẩu, OTP hoặc dụ người dùng cài phần mềm.
+Notifications may include links to the security center or a reporting workflow. Links in emails/SMS are a common phishing surface; attackers can send spoofed notifications mimicking the service to steal passwords, OTPs, or trick users into installing software.
 
-Nguyên tắc:
-- Dùng domain cố định, dễ nhận diện và nhất quán với sản phẩm.
-- Không tạo URL từ `Host`, `return_to`, `redirect` hoặc dữ liệu người dùng chưa được xác minh.
-- Không dùng shortener hoặc domain bên thứ ba khó nhận biết cho link nhạy cảm.
-- Không yêu cầu người dùng nhập mật khẩu/OTP trực tiếp vào trang mở từ một cảnh báo bất ngờ.
-- Khuyến khích mở ứng dụng hoặc tự nhập địa chỉ đã biết để xem security center.
-- Nếu link có token hành động, token phải ngẫu nhiên, mục đích hẹp, gắn account/event, hết hạn ngắn và chỉ dùng một lần.
-- Không thực hiện thay đổi trạng thái chỉ bằng HTTP GET; thao tác xác nhận/báo cáo phải dùng request thay đổi trạng thái có CSRF protection và kiểm tra quyền.
-- Không để link báo cáo chuyển hướng tới URL do client cung cấp.
+Principles:
+- Use a fixed, easily recognizable domain consistent with the product.
+- Never build URLs from `Host`, `return_to`, `redirect`, or unverified user input.
+- Avoid URL shorteners or unfamiliar third-party domains for sensitive links.
+- Never ask users to enter passwords/OTPs directly into a page opened from an unexpected alert.
+- Encourage opening the app or typing a known address directly to view the security center.
+- If a link carries an action token, the token must be random, narrowly scoped, bound to account/event, short-lived, and single-use.
+- Never alter state via plain HTTP GET; confirming/reporting actions must use state-changing requests with CSRF protection and authorization checks.
+- Never let a reporting link redirect to a client-supplied URL.
 
-### 7.1. Link “Không phải tôi” cần làm gì?
+### 7.1. What should a "Not me" link do?
 
-Nút “Không phải tôi” nên mở quy trình báo cáo sự cố được bảo vệ. Có thể yêu cầu người dùng:
-1. Xác nhận họ không nhận ra sự kiện.
-2. Xác thực lại qua phương thức còn tin cậy hoặc bắt đầu account recovery.
-3. Xem credential/phiên đang hoạt động.
-4. Thu hồi credential hoặc session đáng ngờ sau khi xác minh phù hợp.
-5. Đổi credential chính và kiểm tra các thay đổi liên quan nếu có dấu hiệu takeover.
+A "Not me" button should open a protected incident-reporting workflow. It may instruct the user to:
+1. Confirm they do not recognize the event.
+2. Re-authenticate via a still-trusted method or initiate account recovery.
+3. Inspect active credentials/sessions.
+4. Revoke suspicious credentials or sessions after appropriate verification.
+5. Change primary credentials and inspect related changes if there are signs of takeover.
 
-Không nên để một lần bấm link trong email lập tức xóa tất cả authenticator hoặc khóa tài khoản vĩnh viễn. Attacker có thể lợi dụng notification giả hoặc gửi hàng loạt yêu cầu để gây denial of service cho nạn nhân.
+Do not let a single click on an email link immediately delete all authenticators or permanently lock the account. Attackers could abuse spoofed notifications or trigger bursts of requests to cause denial of service against victims.
 
-### 7.2. Không dùng notification làm approval ngầm
+### 7.2. Never use notifications as implicit approvals
 
-Nếu sản phẩm cần push approval, hãy thiết kế nó như một authentication/transaction approval flow riêng:
-- Hiển thị rõ hành động, thiết bị và ngữ cảnh.
-- Ràng buộc challenge với transaction.
-- Chống push fatigue bằng rate limit và giới hạn số prompt.
-- Không cho phép approve bằng một nút chung chung không có transaction binding.
-- Với hành động nhạy cảm, yêu cầu xác minh cục bộ hoặc step-up theo policy.
+If a product requires push approval, design it as a dedicated authentication/transaction approval flow:
+- Clearly display action, device, and context.
+- Bind the challenge to the transaction.
+- Defend against push fatigue via rate limits and prompt caps.
+- Disallow approving via a generic button without transaction binding.
+- For sensitive actions, require local verification or step-up per policy.
 
-Một email báo thay đổi không thể thay thế một approval prompt được thiết kế và xác minh đúng.
+An email notifying of a change cannot replace a properly designed and verified approval prompt.
 
-## 8. Quy trình phản ứng khi người dùng không nhận ra enrollment
+## 8. Response workflow when the user does not recognize an enrollment
 
-Thông báo chỉ hữu ích nếu người dùng biết phải làm gì. Hãy cung cấp một đường phản ứng rõ, dễ tìm và không yêu cầu họ tiết lộ secret.
+Notifications are useful only if users know what to do. Provide a clear, easy-to-find response path that never asks them to disclose secrets.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhận thông báo enrollment"] --> B{"Có nhận ra thay đổi?"}
-    B -->|Có| C["Không cần hành động; xem security activity nếu muốn"]
-    B -->|Không| D["Mở ứng dụng/địa chỉ đã biết"]
-    D --> E["Xác thực lại qua phương thức còn tin cậy"]
-    E --> F["Xem credential, session và thay đổi gần đây"]
-    F --> G["Xác định credential/phiên đáng ngờ"]
-    G --> H["Thu hồi credential và session theo policy"]
-    H --> I["Đổi credential chính hoặc recovery nếu cần"]
-    I --> J["Kiểm tra email/điện thoại, liên kết IdP và quyền"]
-    J --> K["Ghi nhận incident và thông báo kết quả"]
+    A["User receives enrollment notification"] --> B{"Recognize the change?"}
+    B -->|Yes| C["No action needed; review security activity if desired"]
+    B -->|No| D["Open app / known address"]
+    D --> E["Re-authenticate via still-trusted method"]
+    E --> F["Inspect credentials, sessions, and recent changes"]
+    F --> G["Identify suspicious credentials/sessions"]
+    G --> H["Revoke credentials and sessions per policy"]
+    H --> I["Change primary credential or recovery if needed"]
+    I --> J["Check email/phone, IdP links, and privileges"]
+    J --> K["Record incident and notify outcome"]
 ~~~
 
-Các hành động có thể gồm:
-- Thu hồi passkey/security key/TOTP vừa được thêm nếu người dùng đã xác minh và credential được định danh đúng.
-- Thu hồi refresh token family và phiên đăng nhập có dấu hiệu bị chiếm.
-- Kiểm tra email, số điện thoại, recovery code và tài khoản IdP đã liên kết.
-- Đổi mật khẩu hoặc thực hiện lại recovery nếu credential chính có thể đã lộ.
-- Kiểm tra hành động nhạy cảm sau thời điểm enrollment.
-- Chuyển support/security team nếu người dùng không còn phương thức tin cậy.
+Actions may include:
+- Revoking a newly added passkey/security key/TOTP once the user is verified and the credential is accurately identified.
+- Revoking refresh token families and login sessions showing signs of compromise.
+- Inspecting email, phone number, recovery codes, and linked IdP accounts.
+- Changing passwords or re-running recovery if primary credentials may be exposed.
+- Reviewing sensitive actions performed after the enrollment timestamp.
+- Escalating to support/security teams if the user has no remaining trusted methods.
 
-Không thu hồi mọi credential của tài khoản theo mặc định nếu chỉ một credential bị nghi ngờ và các phương thức còn lại vẫn an toàn. Nhưng với takeover nghiêm trọng, có thể cần revoke toàn bộ session/token và yêu cầu recovery tăng cường.
+Do not revoke every credential on the account by default if only one credential is suspect and remaining methods are still safe. However, for severe takeovers, revoking all sessions/tokens and requiring enhanced recovery may be necessary.
 
-## 9. Thông báo cho từng loại enrollment
+## 9. Notifications by enrollment type
 
-### 9.1. Passkey và security key
+### 9.1. Passkeys and security keys
 
-Thông báo nên nói credential mới đã được thêm, thời gian và tên thiết bị/nhãn do người dùng đặt nếu có. Không gửi public key, credential ID đầy đủ hoặc attestation data nếu người dùng không cần. Với passkey đồng bộ, không tuyên bố rằng một thiết bị cụ thể là nơi duy nhất giữ credential nếu thực tế credential có thể đồng bộ.
+Notifications should state that a new credential was added, the timestamp, and the user-assigned device name/label if present. Do not send public keys, full credential IDs, or attestation data unless the user needs them. For synced passkeys, do not claim a single specific device exclusively holds the credential if the credential can actually sync.
 
-Nếu người dùng thêm passkey từ thiết bị mới, có thể hiển thị browser/platform ở mức nhận biết. Metadata thiết bị có thể không chính xác; hãy diễn đạt là “thiết bị được ghi nhận” thay vì khẳng định tuyệt đối.
+If the user adds a passkey from a new device, browser/platform can be displayed at an informational level. Device metadata may be inaccurate; phrase it as "recorded device" rather than making absolute assertions.
 
-### 9.2. TOTP authenticator
+### 9.2. TOTP authenticators
 
-Khi ứng dụng TOTP được kích hoạt:
-- Chỉ gửi thông báo sau khi người dùng chứng minh mã TOTP đầu tiên hợp lệ và server đã lưu secret an toàn.
-- Không gửi QR code, seed hoặc mã TOTP trong email/push.
-- Nêu cách thu hồi hoặc thêm thiết bị dự phòng.
-- Nếu người dùng tạo lại seed, thông báo rằng cấu hình cũ có thể không còn hoạt động.
+When a TOTP app is activated:
+- Send the notification only after the user proves the first TOTP code is valid and the server securely saves the secret.
+- Never send QR codes, seeds, or TOTP codes in emails/pushes.
+- Explain how to revoke or add a backup device.
+- If the user regenerates the seed, notify that old configurations may stop working.
 
-### 9.3. Email/SMS factor và recovery channel
+### 9.3. Email/SMS factors and recovery channels
 
-Thông báo kênh mới đã được xác minh và che một phần địa chỉ/số. Nếu thay đổi kênh, cảnh báo tới kênh cũ trước đó và kênh đã đăng ký độc lập. Đừng gửi OTP hoặc link đăng nhập tự động trong thông báo xác nhận.
+Notify that the new channel was verified and partially mask the address/number. When changing channels, alert the prior old channel and independently registered channels. Never send OTPs or automatic login links inside confirmation notifications.
 
-### 9.4. Xóa MFA hoặc credential
+### 9.4. Removing MFA or credentials
 
-Đây là sự kiện có rủi ro cao vì có thể làm yếu khả năng bảo vệ tài khoản. Thông báo nên nêu rõ phương thức nào bị xóa/tắt, thời gian, trạng thái MFA còn lại và cách báo cáo. Nếu thao tác làm tài khoản không còn yếu tố dự phòng, có thể yêu cầu xác nhận hoặc enrollment phương thức thay thế trước khi cho phép xóa theo policy.
+This is a high-risk event because it can weaken account protection. Notifications should clearly specify which method was removed/disabled, timestamp, remaining MFA status, and how to report. If the action leaves the account without backup factors, policy may require confirmation or enrolling a replacement method before allowing removal.
 
-## 10. Chống lạm dụng notification
+## 10. Defending against notification abuse
 
-Notification có thể bị attacker sử dụng như một công cụ tấn công:
-- Gửi hàng trăm cảnh báo để người dùng mệt mỏi và bỏ qua.
-- Tạo enrollment giả hoặc transaction liên tục để gây hoang mang.
-- Dùng email giả mạo thông báo thật để lấy credential.
-- Chiếm email rồi xóa/đổi kênh notification để che hoạt động.
-- Tạo nhiều yêu cầu “Không phải tôi” để khóa tài khoản nạn nhân.
-- Khai thác khác biệt thông báo để dò account tồn tại.
+Notifications can be weaponized by attackers:
+- Sending hundreds of alerts to fatigue users into ignoring them.
+- Continuously creating bogus enrollments or transactions to cause confusion.
+- Using spoofed emails imitating real notices to phish credentials.
+- Compromising email and then deleting/altering notification channels to hide activity.
+- Triggering many "Not me" requests to lock out a victim's account.
+- Exploiting notification differences to enumerate account existence.
 
-Kiểm soát:
-1. Rate limit theo account, transaction, IP/risk signal và loại sự kiện.
-2. Gộp các event lặp trong cửa sổ hợp lý nhưng không che mất sự kiện bảo mật quan trọng.
-3. Dùng event ID và idempotency để worker retry không gửi vô hạn.
-4. Phản hồi công khai đồng nhất khi account không tồn tại/không đủ điều kiện để giảm enumeration.
-5. Không cho request chưa xác minh tự tạo notification tới địa chỉ bất kỳ.
-6. Giới hạn số lần gửi lại và cung cấp security center để xem lịch sử.
-7. Giám sát burst, bounce, complaint, delivery failure và thay đổi đích nhận bất thường.
-8. Bảo vệ endpoint unsubscribe/preferences; không cho attacker tắt cảnh báo trọng yếu chỉ bằng một link GET.
-9. Duy trì kênh phản ứng độc lập khi email chính bị chiếm.
-10. Có playbook cho notification provider outage và sự cố queue.
+Controls:
+1. Rate-limit by account, transaction, IP/risk signal, and event type.
+2. Coalesce repeated events within a reasonable window without obscuring critical security events.
+3. Use event IDs and idempotency so worker retries never send indefinitely.
+4. Keep public responses uniform when an account does not exist/is ineligible to reduce enumeration.
+5. Prevent unauthenticated requests from arbitrarily triggering notifications to any address.
+6. Cap resend counts and provide a security center to view history.
+7. Monitor bursts, bounces, complaints, delivery failures, and unusual recipient changes.
+8. Protect unsubscribe/preferences endpoints; never let an attacker disable critical alerts via a simple GET link.
+9. Maintain an independent response channel when primary email is compromised.
+10. Maintain playbooks for notification provider outages and queue incidents.
 
-Không tắt tất cả thông báo bảo mật chỉ để giảm spam. Có thể cho người dùng chọn ngôn ngữ, kênh phụ hoặc thông báo ít quan trọng, nhưng các cảnh báo quan trọng cần policy riêng và không thể bị vô hiệu hóa tùy tiện nếu sản phẩm cần chúng để bảo vệ tài khoản.
+Never turn off all security notifications merely to reduce spam. Users can customize language, secondary channels, or low-severity notices, while critical alerts need dedicated policies and cannot be arbitrarily disabled when the product relies on them for account protection.
 
-## 11. Delivery architecture và độ tin cậy
+## 11. Delivery architecture and reliability
 
-Notification là một phần của hệ thống phân tán. Credential store, event queue, worker và nhà cung cấp email/SMS/push có thể lỗi độc lập.
+Notifications are part of a distributed system. Credential stores, event queues, workers, and email/SMS/push providers can fail independently.
 
-Một kiến trúc khái niệm:
+A conceptual architecture:
 
 ~~~mermaid
 flowchart LR
@@ -352,149 +352,149 @@ flowchart LR
     O --> Q["Notification queue"]
     Q --> W["Delivery worker"]
     W --> P["Email / SMS / Push provider"]
-    P --> U["Kênh người dùng"]
+    P --> U["User channel"]
     W --> L[("Delivery status + audit")]
     U --> S["Security center"]
     S --> DB
 ~~~
 
-### 11.1. Các nguyên tắc vận hành
+### 11.1. Operational principles
 
-- Tạo notification event sau khi trạng thái enrollment đã được commit.
-- Dùng transactional outbox hoặc cơ chế bảo đảm event không bị mất giữa database và queue.
-- Worker retry lỗi tạm thời với backoff/jitter và giới hạn số lần.
-- Dùng event ID/deduplication key để tránh gửi trùng khi queue giao lại message.
-- Lưu delivery status: queued, sent-to-provider, delivered (nếu provider xác nhận), bounced, failed hoặc unknown.
-- Phân biệt “đã gửi tới provider” với “người dùng đã nhận/đọc”.
-- Không chặn việc lưu credential chỉ vì provider email tạm lỗi, trừ khi policy explicitly yêu cầu notification delivery như một điều kiện. Nếu không, ghi nhận pending alert và retry/hiển thị security center.
-- Nếu notification là một kiểm soát bắt buộc cho hành động rủi ro cao, thiết kế trạng thái pending/hold rõ ràng và có timeout; không giả vờ rằng email đã được nhận.
-- Bảo vệ provider API key, webhook signing secret và queue payload.
-- Hạn chế dữ liệu nhạy cảm trong queue; dùng reference ID thay vì ảnh giấy tờ, secret hoặc token.
+- Generate notification events after enrollment state has committed.
+- Use a transactional outbox or equivalent mechanism ensuring events are not lost between the database and queue.
+- Workers retry transient errors with backoff/jitter and attempt caps.
+- Use event IDs/deduplication keys to prevent duplicate sends when queues redeliver messages.
+- Store delivery status: `queued`, `sent-to-provider`, `delivered` (if provider confirms), `bounced`, `failed`, or `unknown`.
+- Distinguish "sent to provider" from "received/read by user".
+- Do not block saving a credential merely due to a temporary email provider error, unless policy explicitly mandates notification delivery as a precondition. Otherwise, log a pending alert and retry/display in the security center.
+- If notification is a mandatory control for a high-risk action, design explicit pending/hold states with timeouts; never pretend an email was received.
+- Protect provider API keys, webhook signing secrets, and queue payloads.
+- Minimize sensitive data in queues; use reference IDs instead of document images, secrets, or tokens.
 
-### 11.2. Webhook và xác nhận delivery
+### 11.2. Webhooks and delivery confirmation
 
-Nếu provider gửi webhook trạng thái:
-- Xác minh chữ ký webhook hoặc phương thức xác thực được provider hỗ trợ.
-- Kiểm tra timestamp/nonce hoặc cơ chế chống replay nếu có.
-- Ràng buộc event với message ID đã gửi.
-- Chỉ cập nhật trạng thái delivery, không cho webhook thay đổi trạng thái credential.
-- Chấp nhận webhook duplicate một cách idempotent.
-- Không tin nội dung webhook chưa được xác thực.
+If a provider sends status webhooks:
+- Verify webhook signatures or provider-supported authentication methods.
+- Check timestamps/nonces or anti-replay mechanisms if provided.
+- Bind the event to the sent message ID.
+- Update only delivery status; never allow webhooks to mutate credential state.
+- Handle duplicate webhooks idempotently.
+- Never trust unauthenticated webhook payloads.
 
-Delivery receipt không chứng minh người dùng đã đọc hoặc hiểu thông báo. Read receipt cũng không phải bằng chứng rằng chủ tài khoản là người đọc.
+A delivery receipt does not prove the user read or understood the notification. A read receipt likewise is not proof that the account owner was the reader.
 
-## 12. Quyền riêng tư và nội dung tối thiểu
+## 12. Privacy and minimal content
 
-Notification thường đi qua nhà cung cấp bên ngoài và có thể xuất hiện trên màn hình khóa hoặc thiết bị dùng chung. Vì vậy nội dung nên tối thiểu nhưng vẫn đủ để người dùng nhận diện sự kiện.
+Notifications often traverse external providers and can appear on lock screens or shared devices. Content should therefore be minimal yet sufficient for the user to recognize the event.
 
-Không nên đưa vào notification:
-- Họ tên đầy đủ, số giấy tờ, ngày sinh hoặc địa chỉ nếu không cần.
-- Credential secret, TOTP seed, recovery code hoặc token.
-- Chi tiết IP đầy đủ, tọa độ chính xác hoặc dữ liệu thiết bị quá sâu.
-- Dữ liệu sinh trắc, ảnh selfie hoặc ảnh giấy tờ.
-- Tên thiết bị do người dùng đặt mà chưa được lọc; tên có thể chứa HTML, URL hoặc dữ liệu nhạy cảm.
+Avoid including in notifications:
+- Full names, ID numbers, dates of birth, or addresses unless required.
+- Credential secrets, TOTP seeds, recovery codes, or tokens.
+- Full IP details, exact coordinates, or overly deep device data.
+- Biometric data, selfies, or document images.
+- Unfiltered user-assigned device names; names could contain HTML, URLs, or sensitive data.
 
-Có thể hiển thị:
-- Tên dịch vụ và loại sự kiện.
-- Thời điểm theo múi giờ tài khoản hoặc ghi rõ UTC.
-- Loại authenticator và nhãn thiết bị rút gọn.
-- Kênh được che một phần.
-- Hướng dẫn mở security center từ ứng dụng/địa chỉ đã biết.
+Acceptable to display:
+- Service name and event type.
+- Timestamp in the account's time zone or explicitly labeled UTC.
+- Authenticator type and abbreviated device label.
+- Partially masked channel.
+- Instructions to open the security center from the app/known address.
 
-Cần hỗ trợ ngôn ngữ, khả năng tiếp cận và thông báo rõ ràng cho người dùng có thiết bị hỗ trợ hạn chế. Không dùng màu sắc hoặc từ ngữ gây hoảng sợ quá mức; cảnh báo phải cụ thể, có hành động và không đổ lỗi người dùng.
+Support localization, accessibility, and clear notices for users with assistive devices. Avoid alarmist colors or wording; alerts must be specific, actionable, and non-blaming.
 
-## 13. Bài thực hành: thiết kế enrollment notification cho StudyHub
+## 13. Practice exercise: designing enrollment notifications for StudyHub
 
-**Bối cảnh:** StudyHub hỗ trợ đăng nhập bằng mật khẩu, TOTP và passkey. Người dùng có thể thêm nhiều passkey, đổi email recovery và tạo recovery code. Tài khoản giảng viên có quyền sửa điểm; tài khoản quản trị có thể cấp role. Ứng dụng có email đã xác minh, push tới thiết bị tin cậy và security center.
+**Context:** StudyHub supports login via password, TOTP, and passkeys. Users can add multiple passkeys, change recovery emails, and generate recovery codes. Instructor accounts can edit grades; administrator accounts can assign roles. The application has verified emails, pushes to trusted devices, and a security center.
 
-### 13.1. Xây dựng ma trận sự kiện
+### 13.1. Building an event matrix
 
-Với mỗi sự kiện, hãy xác định:
-- Khi nào event được tạo: started, verified, completed hay revoked.
-- Kênh nào nhận notification và vì sao kênh đó độc lập.
-- Trường dữ liệu nào được hiển thị và trường nào phải che.
-- Người dùng làm gì nếu không nhận ra sự kiện.
-- Có cần thời gian chờ, step-up hoặc phê duyệt hai người không.
-- Retry, deduplication và audit được xử lý thế nào.
+For each event, determine:
+- When the event is emitted: started, verified, completed, or revoked.
+- Which channels receive the notification and why those channels are independent.
+- Which data fields are displayed and which must be masked.
+- What the user does if they do not recognize the event.
+- Whether waiting periods, step-up, or dual approval are needed.
+- How retries, deduplication, and auditing are handled.
 
-Ví dụ ma trận ban đầu:
+Example initial matrix:
 
-| Sự kiện | Kênh chính | Nội dung | Phản ứng nếu không nhận ra |
+| Event | Primary channel | Content | Action if unrecognized |
 | --- | --- | --- | --- |
-| Thêm passkey | Email đã xác minh trước + security center | Thời gian, nhãn thiết bị, phương thức | Xem credential và thu hồi sau xác minh. |
-| Bật TOTP | Email đã xác minh trước | TOTP đã kích hoạt; không chứa seed/QR | Thu hồi authenticator, kiểm tra session. |
-| Đổi email recovery | Email cũ và thông báo tới email mới sau xác minh | Địa chỉ cũ/mới được che, thời gian có hiệu lực | Bắt đầu recovery/incident, giữ kênh cũ nếu policy yêu cầu. |
-| Tắt MFA | Email + push thiết bị tin cậy nếu có | MFA đã tắt và mức bảo vệ còn lại | Step-up, revoke session đáng ngờ, liên hệ hỗ trợ. |
-| Tạo recovery code mới | Email + security center | Bộ mã mới đã tạo; bộ cũ có thể bị vô hiệu | Kiểm tra tài khoản và tạo lại sau xác minh. |
+| Add passkey | Previously verified email + security center | Timestamp, device label, method | Inspect credentials and revoke after verification. |
+| Enable TOTP | Previously verified email | TOTP activated; no seed/QR | Revoke authenticator, inspect sessions. |
+| Change recovery email | Old email and notice to new email after verification | Masked old/new addresses, effective time | Initiate recovery/incident, retain old channel if policy requires. |
+| Disable MFA | Email + trusted-device push if available | MFA disabled and remaining protection level | Step-up, revoke suspicious sessions, contact support. |
+| Generate new recovery codes | Email + security center | New code set created; old set may be invalidated | Inspect account and regenerate after verification. |
 
-### 13.2. Bộ ca kiểm thử chấp nhận
+### 13.2. Acceptance test suite
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Passkey registration hợp lệ và được commit | Gửi notification completed tới kênh đã xác minh trước; không gửi private key/secret. |
-| WebAuthn registration thất bại | Không gửi thông báo “đã thêm thành công”. |
-| Enrollment đang pending | Nếu policy gửi alert, nội dung ghi rõ đang chờ; không mô tả như đã hoàn tất. |
-| Credential bị thu hồi | Gửi thông báo thu hồi sau khi server commit trạng thái. |
-| Kênh mới chưa xác minh | Không dùng nó làm kênh tin cậy duy nhất cho cảnh báo thay đổi kênh. |
-| Email recovery thay đổi | Kênh cũ được thông báo theo policy; kênh mới chỉ được dùng sau xác minh. |
-| Notification worker retry cùng event | Không tạo nhiều message trùng ngoài policy; event ID/deduplication hoạt động. |
-| Provider timeout | Trạng thái delivery là pending/unknown; retry có giới hạn và không báo người dùng rằng đã nhận. |
-| Provider webhook giả hoặc replay | Không cập nhật trạng thái credential; webhook bị từ chối hoặc xử lý idempotent sau xác minh. |
-| Attacker tạo hàng loạt enrollment request | Rate limit/abuse controls giới hạn notification bombing và không làm lộ account existence. |
-| Link trong email bị sửa domain/redirect | Người dùng không bị chuyển tới domain không được phép; endpoint không nhận redirect tùy ý. |
-| Người dùng bấm “Không phải tôi” | Mở quy trình báo cáo có xác minh; không tự động xóa mọi credential bằng GET. |
-| Attacker đã chiếm email chính | Hệ thống có kênh độc lập/security center và quy trình recovery phù hợp; không giả định email là an toàn. |
-| Tên thiết bị chứa HTML hoặc URL | Nội dung được encode/normalize; không thực thi script hoặc tạo link tùy ý. |
-| Notification gửi tới sai account/tenant | Test thất bại; account binding và delivery target được lấy server-side. |
-| Người dùng tắt marketing notification | Cảnh báo bảo mật trọng yếu vẫn theo policy riêng. |
-| Notification provider bị outage | Credential state vẫn nhất quán; event được lưu, retry và hiển thị trong security center. |
-| Tài khoản admin thêm authenticator | Áp step-up/phê duyệt theo policy và audit actor/approver. |
-| Người dùng không nhận ra thiết bị nhưng session vẫn active | Quy trình hỗ trợ thu hồi credential/session đáng ngờ và rà soát thay đổi liên quan. |
+| Valid passkey registration committed | Send completed notification to previously verified channel; no private key/secret sent. |
+| WebAuthn registration fails | Do not send "added successfully" notification. |
+| Enrollment is pending | If policy sends an alert, wording explicitly notes pending status; never describe as completed. |
+| Credential revoked | Send revocation notification after server commits state. |
+| Unverified new channel | Never use it as the sole trusted channel for channel-change alerts. |
+| Recovery email changed | Old channel notified per policy; new channel used only after verification. |
+| Notification worker retries same event | Does not produce duplicate messages outside policy; event ID/deduplication works. |
+| Provider timeout | Delivery status is pending/unknown; bounded retries without telling the user it was received. |
+| Forged or replayed provider webhook | Does not update credential state; webhook rejected or handled idempotently after verification. |
+| Attacker creates bulk enrollment requests | Rate limits/abuse controls curb notification bombing without leaking account existence. |
+| Link in email has altered domain/redirect | User is not redirected to unauthorized domain; endpoint rejects arbitrary redirects. |
+| User clicks "Not me" | Opens authenticated reporting flow; never auto-deletes all credentials via GET. |
+| Attacker hijacked primary email | System has independent channels/security center and proper recovery workflow; does not assume email is safe. |
+| Device name contains HTML or URL | Content encoded/normalized; no script execution or arbitrary link creation. |
+| Notification sent to wrong account/tenant | Test fails; account binding and delivery targets derived server-side. |
+| User disables marketing notifications | Critical security alerts still follow dedicated policy. |
+| Notification provider outage | Credential state stays consistent; event saved, retried, and visible in security center. |
+| Admin account adds authenticator | Enforce step-up/approval per policy and audit actor/approver. |
+| User does not recognize device while session remains active | Workflow supports revoking suspicious credentials/sessions and reviewing related changes. |
 
-### 13.3. Câu hỏi tự đánh giá
+### 13.3. Self-assessment questions
 
-1. Enrollment notification khác OTP và approval prompt ở mục đích nào?
-2. Vì sao không nên gửi cảnh báo duy nhất tới email vừa được thêm?
-3. Tại sao notification “đã thêm passkey” chỉ được gửi sau khi registration đã được xác minh và commit?
-4. HttpOnly, passkey hoặc MFA có làm email notification trở thành bằng chứng xác thực không?
-5. Vì sao link “Không phải tôi” không nên trực tiếp xóa mọi credential bằng GET?
-6. Transaction ID, event ID và deduplication key giúp bảo vệ điều gì?
-7. Làm sao xử lý notification khi provider timeout hoặc webhook bị replay?
-8. Những trường dữ liệu nào không bao giờ được đưa vào email/push?
-9. Làm sao giảm notification bombing mà không làm mất cảnh báo quan trọng?
-10. Người dùng cần làm gì khi nhận thông báo enrollment mà họ không nhận ra?
+1. How does enrollment notification differ from OTPs and approval prompts in purpose?
+2. Why shouldn't alerts be sent exclusively to the newly added email?
+3. Why must "passkey added" notifications be sent only after registration is verified and committed?
+4. Do `HttpOnly`, passkeys, or MFA make email notifications authentication proof?
+5. Why shouldn't a "Not me" link directly delete all credentials via GET?
+6. What do transaction IDs, event IDs, and deduplication keys protect against?
+7. How should notifications be handled when a provider times out or a webhook is replayed?
+8. Which data fields must never be included in emails/pushes?
+9. How can notification bombing be reduced without losing critical alerts?
+10. What must a user do upon receiving an enrollment notification they do not recognize?
 
-**Tiêu chí hoàn thành:** Người học có thể thiết kế ma trận event/channel, giải thích vì sao notification không thay thế enrollment verification, ràng buộc event với trạng thái credential đã commit, xây dựng đường phản ứng an toàn và viết test cho duplicate delivery, phishing, channel takeover, notification bombing và provider outage.
+**Completion criteria:** Learners can design an event/channel matrix, explain why notifications do not replace enrollment verification, bind events to committed credential states, build a safe response path, and write tests for duplicate delivery, phishing, channel takeover, notification bombing, and provider outages.
 
-## 14. Vận hành, chỉ số và cải tiến
+## 14. Operations, metrics, and continuous improvement
 
-Các chỉ số nên theo dõi:
-- Số enrollment event theo loại authenticator và mức rủi ro.
-- Tỷ lệ notification queued, sent, delivered, bounced, failed và unknown.
-- Độ trễ từ lúc credential commit tới lúc event được tạo và gửi.
-- Tỷ lệ event duplicate, retry và queue backlog.
-- Số lần người dùng báo “không phải tôi” theo loại sự kiện.
-- Tỷ lệ sự cố được xác nhận là enrollment trái phép.
-- Tỷ lệ false alarm và thời gian xử lý support/security.
-- Số request enrollment bị rate limit hoặc đánh dấu abuse.
-- Tỷ lệ người dùng có kênh notification dự phòng đã xác minh.
-- Tỷ lệ cảnh báo bị complaint/spam hoặc delivery provider từ chối.
+Metrics to track:
+- Count of enrollment events by authenticator type and risk level.
+- Ratio of notifications queued, sent, delivered, bounced, failed, and unknown.
+- Latency from credential commit to event creation and dispatch.
+- Duplicate, retry, and queue backlog rates.
+- Count of "Not me" user reports by event type.
+- Percentage of incidents confirmed as unauthorized enrollments.
+- False alarm rate and support/security resolution time.
+- Count of enrollment requests rate-limited or flagged for abuse.
+- Percentage of users with a verified backup notification channel.
+- Rate of alerts marked as spam/complaints or rejected by delivery providers.
 
-Không dùng số lần bấm link làm chỉ số duy nhất cho mức độ an toàn. Người dùng có thể không mở email nhưng vẫn nhận ra sự kiện qua security center; hoặc attacker có thể bấm link từ hộp thư bị chiếm. Cần đánh giá outcome: sự cố được phát hiện, credential lạ bị thu hồi, session bị bảo vệ và thời gian phản ứng.
+Do not rely on link-click counts as the sole safety metric. Users may skip opening emails yet notice events in the security center; or attackers may click links from a compromised mailbox. Evaluate outcomes: incidents detected, unauthorized credentials revoked, sessions protected, and response time.
 
-Mỗi notification event nên có correlation ID, account ID nội bộ, transaction ID, event type, timestamp, policy version và delivery result cần thiết. Không log secret, token, mã OTP, ảnh giấy tờ hoặc toàn bộ địa chỉ liên lạc nếu không cần. Giới hạn quyền xem log và đặt retention phù hợp.
+Each notification event should include correlation ID, internal account ID, transaction ID, event type, timestamp, policy version, and necessary delivery result. Never log secrets, tokens, OTP codes, document images, or full contact addresses unnecessarily. Restrict log access and set appropriate retention.
 
-Khi thay đổi nội dung, nhà cung cấp hoặc policy, cần kiểm tra lại domain link, template, encoding, localization, webhook signature, retry và kênh fallback. Với tài khoản có quyền cao, có thể yêu cầu phê duyệt bổ sung hoặc thông báo tới nhóm quản trị theo chính sách tổ chức.
+When changing content, providers, or policies, re-test link domains, templates, encoding, localization, webhook signatures, retries, and fallback channels. For high-privilege accounts, organizational policy may require additional approval or alerting to administrative groups.
 
-## 15. Tài liệu nên đọc tiếp
+## 15. Further reading
 
-- **NIST SP 800-63B — Authentication and Authenticator Management**: vòng đời authenticator, binding, notification và các yêu cầu liên quan; kiểm tra phiên bản hiện hành.
-- **NIST SP 800-63A — Identity Proofing and Enrollment**: proofing/enrollment và liên kết bằng chứng với tài khoản.
-- **W3C WebAuthn**: registration ceremony, credential và xác minh phản hồi ở RP.
-- **FIDO Alliance — Passkeys**: mô hình passkey, đồng bộ, thiết bị và trải nghiệm enrollment.
-- **OWASP Authentication Cheat Sheet**: xác thực, thay đổi credential, recovery và thông báo.
-- **OWASP Forgot Password Cheat Sheet**: bảo vệ các luồng khôi phục và liên kết nhạy cảm.
-- **OWASP Logging Cheat Sheet**: audit sự kiện mà không ghi secret hoặc dữ liệu nhạy cảm không cần thiết.
-- **OWASP ASVS**: chuyển yêu cầu enrollment, session và notification thành tiêu chí kiểm thử.
+- **NIST SP 800-63B — Authentication and Authenticator Management**: authenticator lifecycle, binding, notifications, and related requirements; verify current revisions.
+- **NIST SP 800-63A — Identity Proofing and Enrollment**: proofing/enrollment and binding evidence to accounts.
+- **W3C WebAuthn**: registration ceremony, credentials, and RP response verification.
+- **FIDO Alliance — Passkeys**: passkey model, syncing, devices, and enrollment UX.
+- **OWASP Authentication Cheat Sheet**: authentication, credential changes, recovery, and notifications.
+- **OWASP Forgot Password Cheat Sheet**: protecting recovery flows and sensitive links.
+- **OWASP Logging Cheat Sheet**: auditing events without logging secrets or unnecessary sensitive data.
+- **OWASP ASVS**: translating enrollment, session, and notification requirements into test criteria.
 
-Khi triển khai thật, hãy xác định loại tài khoản, mức rủi ro, kênh đã xác minh, khả năng provider, yêu cầu pháp lý và cách hỗ trợ người dùng. **Một enrollment notification có giá trị khi nó phản ánh đúng thay đổi đã được server xác nhận, tới được kênh phù hợp, không tiết lộ bí mật và giúp chủ tài khoản hành động an toàn nếu thay đổi không phải do họ thực hiện.**
+In production deployments, determine account types, risk levels, verified channels, provider capabilities, regulatory requirements, and user support workflows. **An enrollment notification is valuable when it accurately reflects a server-verified change, reaches an appropriate channel, exposes no secrets, and enables the account owner to act safely if they did not perform the change.**

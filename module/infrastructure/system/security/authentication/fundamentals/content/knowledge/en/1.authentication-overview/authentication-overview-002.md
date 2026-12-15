@@ -1,231 +1,231 @@
-# Vì sao cần xác thực
+# Why Authentication Is Needed
 
-> **Chương:** Bức tranh tổng thể  
-> **Phạm vi:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu cách xác minh danh tính bằng credential, mật khẩu, MFA, passkey, chứng chỉ; cách duy trì kết quả xác thực bằng token và phiên; cách liên kết danh tính, khôi phục tài khoản và bảo vệ luồng đăng nhập trước phishing, replay, lạm dụng.
+> **Chapter:** The Big Picture  
+> **Scope:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring how identity is verified with credentials, passwords, MFA, passkeys, and certificates; how authentication results are maintained using tokens and sessions; how identity linking, account recovery, and login flows are protected against phishing, replay, and abuse.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao một hệ thống cần xác thực ngay cả khi đã có tên tài khoản, địa chỉ email hoặc giao diện đăng nhập.
-2. Phân biệt **định danh**, **xác thực**, **phân quyền** và **thiết lập danh tính ban đầu**; nhận ra mỗi bước giải quyết một câu hỏi khác nhau.
-3. Mô tả ranh giới tin cậy từ thiết bị người dùng đến máy chủ, nhà cung cấp danh tính và API.
-4. Nêu những rủi ro như mạo danh, credential stuffing, phishing, replay, chiếm phiên và lạm dụng quy trình khôi phục.
-5. Giải thích vì sao phải lựa chọn mức bảo đảm xác thực phù hợp với độ nhạy của hành động, đồng thời bảo vệ phiên sau khi đăng nhập.
+1. Explain why a system needs authentication even when it already has account names, email addresses, or a login interface.
+2. Distinguish between **identification**, **authentication**, **authorization**, and **initial identity verification (identity proofing)**; recognize that each step answers a different question.
+3. Describe trust boundaries from the user's device to servers, identity providers, and APIs.
+4. Identify risks such as impersonation, credential stuffing, phishing, replay, session hijacking, and recovery flow abuse.
+5. Explain why authentication assurance must match the sensitivity of the action, while also protecting sessions after login.
 
-## 1. Vấn đề gốc: lời tự nhận không phải bằng chứng
+## 1. The Root Problem: A Self-Claim Is Not Proof
 
-Giả sử một ứng dụng ngân hàng nhận yêu cầu: “Tôi là chủ tài khoản A; hãy cho tôi xem số dư”. Nếu hệ thống chỉ dựa vào tên đăng nhập hoặc mã khách hàng do bên gửi cung cấp thì bất kỳ ai biết các thông tin đó đều có thể tự nhận mình là A.
+Suppose a banking app receives a request: "I am the owner of account A; let me see the balance." If the system relies solely on a username or customer ID supplied by the sender, anyone who knows those details can claim to be A.
 
-Trên Internet, nhiều thông tin nhận diện rất dễ biết hoặc sao chép: email có thể xuất hiện công khai; tên tài khoản có thể đoán được; mã người dùng có thể nằm trong đường dẫn hoặc dữ liệu trả về; địa chỉ IP có thể đổi hoặc được chia sẻ. **Biết một định danh không đồng nghĩa có quyền đại diện cho định danh đó.**
+On the Internet, many identifying details are easy to learn or copy: emails may appear publicly; usernames can be guessed; user IDs can appear in URLs or response payloads; IP addresses can change or be shared. **Knowing an identifier does not mean having the right to represent that identifier.**
 
-**Xác thực (authentication)** là quá trình kiểm tra bằng chứng rằng chủ thể đang giao tiếp có quyền sử dụng danh tính mà họ khai báo, với mức độ tin cậy phù hợp. Chủ thể có thể là người dùng, thiết bị, ứng dụng, dịch vụ hoặc máy chủ. Bằng chứng có thể là quyền kiểm soát một mật khẩu, khóa mật mã, thiết bị đã đăng ký hoặc các yếu tố xác thực khác.
+**Authentication** is the process of checking evidence that the communicating subject has the right to use the identity they claim, at an appropriate level of assurance. The subject can be a user, device, application, service, or server. Evidence can be control over a password, cryptographic key, registered device, or other authentication factors.
 
-Nếu bỏ xác thực, hệ thống khó trả lời các câu hỏi thiết yếu:
+Without authentication, a system struggles to answer essential questions:
 
-- Ai đang yêu cầu truy cập thông tin cá nhân, tài sản hoặc tài nguyên nội bộ?
-- Người gửi có thực sự kiểm soát yếu tố đã đăng ký với tài khoản đó không?
-- Hành động nhạy cảm này có cần kiểm tra bổ sung trước khi thực hiện không?
-- Yêu cầu tiếp theo có còn thuộc cùng một phiên đã được xác thực không?
-- Khi mất credential, làm sao khôi phục quyền truy cập mà không trao tài khoản cho kẻ mạo danh?
+- Who is requesting access to personal information, assets, or internal resources?
+- Does the sender actually control the factor registered to that account?
+- Does this sensitive action require additional verification before proceeding?
+- Does a follow-up request still belong to the same authenticated session?
+- When credentials are lost, how can access be recovered without handing the account to an impersonator?
 
-Xác thực tạo một điểm bắt đầu có căn cứ cho các quyết định bảo mật phía sau. Nó không tự chứng minh người dùng trung thực, không bảo đảm thiết bị sạch mã độc và không thay thế kiểm tra quyền ở từng tài nguyên.
+Authentication provides a substantiated starting point for downstream security decisions. It does not by itself prove the user is honest, does not guarantee the device is free of malware, and does not replace per-resource permission checks.
 
-## 2. Bốn khái niệm dễ nhầm lẫn
+## 2. Four Easily Confused Concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| **Định danh (identification)** | Chủ thể **khai mình là ai**? | Nhập tên tài khoản hoặc chọn tài khoản tổ chức. |
-| **Thiết lập/kiểm chứng danh tính ban đầu (identity proofing)** | Có căn cứ nào để gắn một con người/tổ chức thật với hồ sơ được cấp không? | Đối chiếu giấy tờ và thông tin phù hợp khi mở tài khoản theo yêu cầu nghiệp vụ. |
-| **Xác thực (authentication)** | Người đang tương tác **có kiểm soát bằng chứng đã gắn với danh tính đó** không? | Xác minh mật khẩu, phản hồi thử thách bằng passkey, chứng minh sở hữu khóa trong chứng chỉ. |
-| **Phân quyền (authorization)** | Chủ thể đã được xác thực **được phép làm gì**? | Nhân viên chỉ xem hồ sơ thuộc nhóm mình; người dùng không thể chuyển tiền từ tài khoản người khác. |
+| **Identification** | Who does the subject **claim to be**? | Entering a username or selecting an organization account. |
+| **Identity proofing** | What basis exists to tie a real person/organization to the issued record? | Verifying ID documents and relevant details when opening an account per business rules. |
+| **Authentication** | Does the interacting party **control evidence bound to that identity**? | Verifying a password, responding to a challenge with a passkey, proving possession of a certificate's key. |
+| **Authorization** | What is the authenticated subject **allowed to do**? | Staff only view records belonging to their group; users cannot transfer money from someone else's account. |
 
-Ví dụ, đăng nhập thành công vào hệ thống công ty chứng tỏ yêu cầu đã thỏa phương thức xác thực của tài khoản; điều đó không mặc nhiên cho phép đọc bảng lương hoặc quản trị máy chủ. Phân quyền vẫn phải được thực hiện ở phía hệ thống đáng tin cậy, trên từng thao tác.
+For example, logging into a company system successfully proves the request satisfied the account's authentication method; it does not automatically grant permission to read payroll or administer servers. Authorization must still be enforced on the trusted side of the system, on every operation.
 
-Cũng cần phân biệt **xác thực tài khoản** với **nhận diện con người ngoài đời**. Một tài khoản tự đăng ký bằng email chưa chắc đại diện cho một danh tính pháp lý đã được kiểm chứng. Ngược lại, một dịch vụ máy tính có thể được xác thực rất mạnh bằng chứng chỉ mà không gắn với một con người cụ thể nào.
+You must also distinguish **account authentication** from **real-world human identity verification**. A self-registered email account does not necessarily represent a verified legal identity. Conversely, a software service can be strongly authenticated using a certificate without being tied to any specific human being.
 
-## 3. Điều gì xảy ra nếu thiếu hoặc làm xác thực yếu?
+## 3. What Happens When Authentication Is Missing or Weak?
 
-Hãy theo dõi ba tình huống:
+Consider three scenarios:
 
-**Tình huống A — Xem dữ liệu riêng tư.** Một ứng dụng hồ sơ học tập cho phép truy cập đường dẫn chứa mã học viên. Nếu máy chủ tin mã trong URL và không xác minh người đang yêu cầu, ai biết hoặc đoán được mã cũng có thể xem hồ sơ. Ngay cả khi người dùng đã đăng nhập, máy chủ còn phải kiểm tra họ có quyền xem **hồ sơ cụ thể** đó hay không.
+**Scenario A — Viewing private data.** A student records app allows access via a URL containing a student ID. If the server trusts the ID in the URL and does not verify who is making the request, anyone who knows or guesses the ID can view the record. Even when the user is logged in, the server must still check whether they are allowed to view **that specific record**.
 
-**Tình huống B — Chuyển tiền.** Người dùng đã đăng nhập nhưng kẻ tấn công chiếm được cookie phiên. Nếu máy chủ xem cookie như bằng chứng duy nhất cho mọi hành động, kẻ tấn công có thể tiếp tục phiên. Đối với việc thêm người thụ hưởng hoặc chuyển khoản rủi ro cao, hệ thống có thể yêu cầu **xác thực lại hoặc xác thực tăng cường (step-up authentication)**, cùng kiểm tra giao dịch và dấu hiệu bất thường.
+**Scenario B — Transferring money.** A user is logged in, but an attacker steals their session cookie. If the server treats the cookie as the sole proof for every action, the attacker can continue the session. For adding a beneficiary or making a high-risk transfer, the system can require **re-authentication or step-up authentication**, along with transaction checks and anomaly detection.
 
-**Tình huống C — Dịch vụ gọi dịch vụ.** Một API xử lý thanh toán nhận dữ liệu từ “dịch vụ đơn hàng”. Nếu chỉ tin tên dịch vụ trong HTTP header do bên gửi tự đặt, bất kỳ client nào tới được API đều có thể mạo danh. API cần kiểm chứng danh tính dịch vụ bằng cơ chế như token có phạm vi phù hợp hoặc mTLS, sau đó áp chính sách quyền của chính dịch vụ đó.
+**Scenario C — Service-to-service calls.** A payment-processing API receives data from the "order service." If it merely trusts a service name in a self-asserted HTTP header from the caller, any client that can reach the API can impersonate it. The API needs to verify the service's identity via mechanisms like appropriately scoped tokens or mTLS, and then enforce that service's own permission policy.
 
-Trong cả ba tình huống, mục đích là xác lập một quan hệ tin cậy **dựa trên bằng chứng có thể kiểm chứng**, thay vì trên dữ liệu bên gọi tự khai.
+In all three scenarios, the goal is to establish trust **based on verifiable evidence**, rather than self-claimed caller data.
 
-### Những hậu quả thường gặp
+### Common Consequences
 
-| Điểm yếu | Hậu quả có thể xảy ra | Bài học thiết kế |
+| Weakness | Potential Consequence | Design Lesson |
 | --- | --- | --- |
-| Chỉ dựa vào email, mã tài khoản hoặc user ID | Mạo danh, lộ dữ liệu | Định danh không phải bằng chứng xác thực. |
-| Mật khẩu yếu hoặc tái sử dụng | Đoán mật khẩu, credential stuffing từ dữ liệu rò rỉ | Bảo vệ mật khẩu, giới hạn thử sai, phát hiện hành vi bất thường và bổ sung yếu tố mạnh. |
-| Người dùng nhập bí mật vào trang giả | Phishing và chiếm tài khoản | Ưu tiên phương thức chống phishing như passkey/FIDO2 cho trường hợp phù hợp. |
-| Chấp nhận lại bằng chứng cũ | Replay, sử dụng trái phép yêu cầu đã ghi lại | Dùng thử thách mới, hạn sử dụng, ràng buộc ngữ cảnh và cơ chế chống lặp phù hợp. |
-| Token hoặc cookie phiên bị lộ | Kẻ khác sử dụng phiên hợp lệ | Bảo vệ, giới hạn thời gian/phạm vi, giám sát và thu hồi phiên khi cần. |
-| Khôi phục tài khoản dễ hơn đăng nhập | Vượt qua MFA bằng kênh khôi phục | Thiết kế khôi phục như một luồng bảo mật riêng có kiểm soát. |
+| Relying only on email, account code, or user ID | Impersonation, data exposure | An identifier is not authentication evidence. |
+| Weak or reused passwords | Password guessing, credential stuffing from leaked data | Protect passwords, rate-limit guesses, detect anomalous behavior, and add strong factors. |
+| Users entering secrets into fake sites | Phishing and account takeover | Prefer phishing-resistant methods like passkeys/FIDO2 where appropriate. |
+| Accepting old evidence again | Replay, unauthorized reuse of captured requests | Use fresh challenges, expiration, context binding, and appropriate anti-replay mechanisms. |
+| Exposed tokens or session cookies | Others use a valid session | Protect, limit lifetime/scope, monitor, and revoke sessions when needed. |
+| Account recovery easier than login | Bypassing MFA via the recovery channel | Design recovery as a separate, controlled security flow. |
 
-**Lưu ý:** thêm màn hình đăng nhập chưa đủ để chặn các lỗi trên. Độ an toàn phụ thuộc vào cách tạo, xác minh, lưu trữ, truyền và thu hồi bằng chứng xác thực xuyên suốt vòng đời tài khoản.
+**Note:** Adding a login screen is not enough to prevent the issues above. Security depends on how authentication evidence is created, verified, stored, transmitted, and revoked across the entire account lifecycle.
 
-## 4. Hệ thống thực sự xác minh điều gì?
+## 4. What Does the System Actually Verify?
 
-Một mô hình đơn giản gồm năm bước:
+A simple five-step model:
 
-1. **Khai danh tính:** client yêu cầu đăng nhập một tài khoản hoặc chuyển đến nhà cung cấp danh tính.
-2. **Trình bằng chứng:** client cung cấp mật khẩu, phản hồi một thử thách mật mã, mã xác thực hoặc bằng chứng thích hợp.
-3. **Kiểm chứng ở thành phần tin cậy:** máy chủ xác minh bằng chứng, chính sách, trạng thái tài khoản và các điều kiện liên quan.
-4. **Thiết lập ngữ cảnh đã xác thực:** máy chủ tạo phiên hoặc phát hành token với thông tin chủ thể, thời điểm, mức xác thực và phạm vi sử dụng thích hợp.
-5. **Kiểm soát truy cập tiếp theo:** mỗi yêu cầu phải có phiên/token hợp lệ; hệ thống tiếp tục kiểm tra quyền và có thể yêu cầu xác thực tăng cường.
+1. **Claim identity:** the client requests to log into an account or redirects to an identity provider.
+2. **Present evidence:** the client supplies a password, responds to a cryptographic challenge, provides a verification code, or submits appropriate evidence.
+3. **Verify on a trusted component:** the server validates the evidence, policy, account status, and related conditions.
+4. **Establish authenticated context:** the server creates a session or issues a token with appropriate subject info, timestamp, authentication level, and usage scope.
+5. **Control subsequent access:** every request must carry a valid session/token; the system continues checking permissions and may require step-up authentication.
 
 ```mermaid
 flowchart LR
-    A["Người dùng / thiết bị / dịch vụ"] -->|"Khai danh tính và trình bằng chứng"| B["Bộ phận xác thực"]
-    B -->|"Kiểm tra credential, thử thách, chính sách"| C{"Bằng chứng hợp lệ?"}
-    C -->|"Không"| D["Từ chối / xử lý an toàn"]
-    C -->|"Có"| E["Thiết lập phiên hoặc token"]
-    E --> F["API / tài nguyên"]
-    F --> G{"Được phép thực hiện?"}
-    G -->|"Có"| H["Thực hiện thao tác"]
-    G -->|"Không"| I["Từ chối truy cập"]
+    A["User / device / service"] -->|"Claim identity and present evidence"| B["Authentication component"]
+    B -->|"Check credentials, challenge, policy"| C{"Valid evidence?"}
+    C -->|"No"| D["Deny / handle safely"]
+    C -->|"Yes"| E["Establish session or token"]
+    E --> F["API / resource"]
+    F --> G{"Permitted to perform?"}
+    G -->|"Yes"| H["Execute operation"]
+    G -->|"No"| I["Deny access"]
 ```
 
-**Ranh giới tin cậy** là nơi dữ liệu đi từ thành phần ít tin cậy sang thành phần có quyền đưa ra quyết định. Trình duyệt, ứng dụng di động và các request đi qua mạng có thể bị sửa hoặc giả mạo; máy chủ không nên tin chỉ vì client gửi cờ **isAuthenticated = true** hoặc một **userId**. API phải tự kiểm tra bằng chứng được chấp nhận theo thiết kế, dù giao diện đã ẩn nút truy cập.
+**A trust boundary** is where data crosses from a less-trusted component to a component authorized to make decisions. Browsers, mobile apps, and requests crossing the network can be modified or forged; the server must not trust a client just because it sends **isAuthenticated = true** or a **userId**. The API must independently verify accepted evidence by design, even if the UI already hid the access button.
 
-Ví dụ logic ở phía server, ở dạng mô tả:
+Descriptive server-side logic example:
 
 ```text
-request -> đọc bằng chứng phiên/token
-        -> xác minh tính hợp lệ, thời hạn, nguồn cấp và ngữ cảnh dùng
-        -> xác định chủ thể đã xác thực
-        -> kiểm tra quyền trên đối tượng và hành động cụ thể
-        -> cho phép hoặc từ chối; ghi nhận sự kiện cần thiết
+request -> read session/token evidence
+        -> verify validity, expiration, issuer, and usage context
+        -> determine authenticated subject
+        -> check permissions on the specific object and action
+        -> allow or deny; log required events
 ```
 
-Điểm mấu chốt: **xác thực trả lời “ai/đối tượng nào đang hiện diện theo bằng chứng đã kiểm tra”; phân quyền trả lời “được làm gì”**. Cả hai phải được thực thi tại ranh giới tin cậy phù hợp.
+Key takeaway: **authentication answers "who/which entity is present according to verified evidence"; authorization answers "what are they allowed to do"**. Both must be enforced at the appropriate trust boundaries.
 
-## 5. Vì sao cần nhiều loại credential?
+## 5. Why Are Multiple Credential Types Needed?
 
-Một loại bằng chứng không phù hợp với mọi chủ thể và mọi mức rủi ro.
+One type of evidence does not fit every subject and every risk level.
 
-| Phương thức | Cơ sở xác thực | Lợi ích | Giới hạn cần nhớ |
+| Method | Basis of Verification | Benefits | Limitations to Remember |
 | --- | --- | --- | --- |
-| **Mật khẩu** | Bí mật mà người dùng biết | Phổ biến, dễ triển khai | Có thể bị lộ, tái sử dụng, đoán hoặc nhập vào trang phishing. |
-| **OTP qua ứng dụng / TOTP** | Quyền truy cập thiết bị hoặc bí mật tạo mã | Thêm một yếu tố ngoài mật khẩu | Mã vẫn có thể bị đánh cắp theo thời gian thực qua phishing; cần hạn chế thử sai. |
-| **OTP qua SMS** | Quyền nhận tin nhắn qua số điện thoại | Tiện trong một số tình huống | Có nguy cơ SIM swap, chiếm số, chuyển tiếp hoặc phishing; không phải lựa chọn chống phishing mạnh. |
-| **Thông báo phê duyệt MFA** | Thiết bị/app đã đăng ký | Thuận tiện với người dùng | Có thể bị lạm dụng bằng nhiều yêu cầu liên tiếp; nên có xác nhận ngữ cảnh hoặc đối chiếu số. |
-| **Passkey / FIDO2** | Khóa riêng được bảo vệ, ký thử thách gắn với dịch vụ hợp lệ | Chống phishing tốt nhờ ràng buộc với tên miền/nguồn gọi và mật mã khóa công khai | Cần tính đến đăng ký, đồng bộ hoặc mất thiết bị, khôi phục và bảo vệ tài khoản nền tảng. |
-| **Chứng chỉ số / mTLS** | Chứng minh sở hữu khóa riêng tương ứng chứng chỉ | Hữu ích cho thiết bị, máy chủ và giao tiếp dịch vụ với dịch vụ | Phải quản lý cấp phát, tin cậy CA, thời hạn, khóa riêng và thu hồi/xoay vòng. |
+| **Password** | Secret known by the user | Ubiquitous, easy to deploy | Can be leaked, reused, guessed, or entered on phishing sites. |
+| **App-based OTP / TOTP** | Access to a device or code-generating secret | Adds a factor beyond a password | Codes can still be stolen in real time via phishing; must rate-limit guesses. |
+| **SMS OTP** | Ability to receive messages on a phone number | Convenient in some cases | Risks of SIM swap, number takeover, forwarding, or phishing; not a strong anti-phishing choice. |
+| **MFA approval notifications** | Registered device/app | Convenient for users | Can be abused via repeated prompts; should include context confirmation or number matching. |
+| **Passkey / FIDO2** | Protected private key signing a challenge bound to the legitimate service | Strong phishing resistance via domain/origin binding and public-key cryptography | Must plan for enrollment, syncing or device loss, recovery, and platform account protection. |
+| **Digital certificate / mTLS** | Proving possession of the private key matching a certificate | Useful for devices, servers, and service-to-service communication | Must manage issuance, CA trust, expiration, private keys, and revocation/rotation. |
 
-Các nhóm yếu tố thường được gọi là **thứ biết** (mật khẩu), **thứ sở hữu** (thiết bị/khóa) và **đặc điểm vốn có** (sinh trắc học). **MFA** yêu cầu ít nhất hai yếu tố xác thực độc lập theo thiết kế; nhập mật khẩu rồi nhập thêm PIN cùng thuộc nhóm “thứ biết” không tự động trở thành MFA. Với passkey, sinh trắc học hoặc PIN thường được dùng **cục bộ để mở khóa credential**; máy chủ nhận bằng chứng mật mã thay vì ảnh vân tay hay khuôn mặt.
+Factor categories are commonly called **something you know** (passwords), **something you have** (devices/keys), and **something you are** (biometrics). **MFA** requires at least two independent authentication factors by design; entering a password followed by a PIN from the same "something you know" category does not automatically become MFA. With passkeys, biometrics or a PIN are typically used **locally to unlock the credential**; the server receives cryptographic proof rather than fingerprint or facial images.
 
-Phương thức mạnh hơn về xác thực không tự bảo đảm tất cả hành động an toàn. Ví dụ, một phiên được lập bằng passkey vẫn có thể bị lợi dụng nếu ứng dụng có lỗ hổng XSS hoặc máy của người dùng bị kiểm soát. Kiểm tra quyền, bảo vệ phiên và theo dõi rủi ro vẫn cần thiết.
+A stronger authentication method does not automatically make all actions safe. For example, a session established via passkey can still be abused if the application has an XSS vulnerability or the user's machine is compromised. Permission checks, session protection, and risk monitoring remain essential.
 
-### Mật khẩu cần được xử lý như một bí mật
+### Passwords Must Be Treated as Secrets
 
-Khi hỗ trợ đăng nhập bằng mật khẩu, hệ thống cần truyền qua kết nối an toàn, không ghi mật khẩu rõ vào log, và lưu **giá trị băm chuyên dụng cho mật khẩu kèm salt riêng** bằng thuật toán phù hợp như Argon2id. Không nên lưu mật khẩu rõ hoặc dùng hàm băm nhanh thông thường như SHA-256 đơn lẻ để thay cho thuật toán băm mật khẩu. Khi xác minh, máy chủ so khớp một cách an toàn và kiểm soát số lần thử.
+When supporting password login, the system must transmit over secure connections, avoid logging plaintext passwords, and store **a dedicated password hash with a unique salt** using an appropriate algorithm such as Argon2id. Do not store plaintext passwords or use ordinary fast hash functions like bare SHA-256 in place of password-hashing algorithms. During verification, the server compares safely and limits attempt rates.
 
-### Vì sao thử thách mới giúp chống replay?
+### Why Do Fresh Challenges Prevent Replay?
 
-Với cơ chế thử thách–phản hồi, máy chủ tạo giá trị ngẫu nhiên mới và yêu cầu client chứng minh quyền sở hữu khóa bằng phản hồi có ràng buộc với thử thách và ngữ cảnh. Kẻ nghe lén một phản hồi cũ không thể mặc nhiên sử dụng nó cho thử thách mới. Hệ thống vẫn phải xác minh tính mới, nguồn nhận, thời hạn và các ràng buộc cần thiết; chỉ “có chữ ký” chưa đủ nếu chữ ký có thể phát lại trong ngữ cảnh không đúng.
+With a challenge-response mechanism, the server generates a new random value and requires the client to prove key possession through a response bound to the challenge and context. An eavesdropper capturing an old response cannot simply reuse it for a new challenge. The system must still verify freshness, origin, expiration, and required bindings; simply "having a signature" is not enough if the signature can be replayed in the wrong context.
 
-## 6. Vì sao đăng nhập xong vẫn phải quan tâm token và phiên?
+## 6. Why Care About Tokens and Sessions After Login?
 
-Người dùng không thể nhập mật khẩu hoặc thực hiện passkey cho từng lần tải ảnh, xem đơn hàng hay gọi API. Sau một lần xác thực thành công, hệ thống thường duy trì trạng thái bằng **phiên (session)** hoặc **token**.
+Users cannot enter a password or use a passkey for every image load, order view, or API call. After a successful authentication, systems typically maintain state using a **session** or **token**.
 
-- **Phiên phía máy chủ:** client giữ một session ID khó đoán; máy chủ ánh xạ ID đó tới ngữ cảnh phiên và có thể chấm dứt phiên ở phía server.
-- **Access token:** client trình một bằng chứng cho API; API kiểm tra cách xác minh được quy định, đối tượng nhận (**audience**), bên phát hành (**issuer**), hạn sử dụng, phạm vi/quyền và các ràng buộc áp dụng. Token dạng JWT không tự an toàn chỉ vì đọc được các claim; chữ ký và toàn bộ điều kiện chấp nhận phải được kiểm tra.
-- **Refresh token:** khi được dùng, nó có thể xin access token mới mà không buộc đăng nhập lại liên tục. Vì có giá trị lâu hơn, phải được lưu và xoay vòng/thu hồi theo chính sách phù hợp.
+- **Server-side session:** the client holds an unpredictable session ID; the server maps that ID to the session context and can terminate the session server-side.
+- **Access token:** the client presents proof to an API; the API checks the specified verification method, **audience**, **issuer**, expiration, scopes/permissions, and applicable bindings. A JWT is not inherently safe simply because its claims can be read; the signature and all acceptance conditions must be verified.
+- **Refresh token:** when used, it can obtain new access tokens without forcing constant re-logins. Because it lives longer, it must be stored, rotated, and revoked according to an appropriate policy.
 
-Token và cookie phiên cần được coi như **thông tin có thể trao quyền truy cập**. Nếu một kẻ khác lấy được bearer token còn hiệu lực, họ có thể dùng nó như chủ thể hợp lệ trong phạm vi token cho phép. MFA ở thời điểm đăng nhập không tự ngăn việc sử dụng một phiên đã bị đánh cắp.
+Tokens and session cookies must be treated as **information that can grant access**. If someone else obtains a valid bearer token, they can use it as the legitimate subject within the scope the token allows. MFA at login time does not automatically stop the use of a stolen session.
 
-Với ứng dụng web, cookie phiên nên được cấu hình theo nhu cầu bảo mật như **Secure**, **HttpOnly**, **SameSite**, phạm vi domain/path thích hợp; đồng thời xử lý CSRF nếu ứng dụng dựa vào cookie và bảo vệ chống XSS. Cờ HttpOnly giúp JavaScript không đọc trực tiếp cookie nhưng không làm XSS trở nên vô hại. Hệ thống cũng cần thời hạn hết phiên, đăng xuất, xoay session ID sau các mốc phù hợp, vô hiệu hóa sau sự kiện nhạy cảm và khả năng kiểm tra phiên đang hoạt động khi cần.
+For web applications, session cookies should be configured according to security needs such as **Secure**, **HttpOnly**, **SameSite**, and appropriate domain/path scope; simultaneously handle CSRF if the app relies on cookies and defend against XSS. The HttpOnly flag prevents JavaScript from directly reading the cookie, but it does not render XSS harmless. The system also needs session expiration, logout, session ID rotation after appropriate milestones, invalidation after sensitive events, and the ability to inspect active sessions when needed.
 
-Một phiên hợp lệ chứng minh rằng **một quá trình xác thực đã diễn ra và phiên chưa bị từ chối theo chính sách hiện tại**; nó không bảo đảm người đang sử dụng thiết bị lúc này vẫn là người ban đầu. Bởi vậy, các hành động như đổi mật khẩu, thay thiết bị MFA, xuất dữ liệu nhạy cảm hoặc chuyển tiền có thể cần xác thực lại.
+A valid session proves that **an authentication event took place and the session has not been denied under current policy**; it does not guarantee that the person currently using the device is still the original person. Therefore, actions like changing a password, replacing an MFA device, exporting sensitive data, or transferring funds may require re-authentication.
 
-## 7. Vì sao liên kết danh tính và đăng nhập một lần vẫn phải được kiểm chứng?
+## 7. Why Must Identity Linking and Single Sign-On Still Be Verified?
 
-Nhiều tổ chức sử dụng một **nhà cung cấp danh tính (Identity Provider, IdP)** để cho phép đăng nhập một lần (SSO) vào nhiều ứng dụng. Ứng dụng dựa vào kết quả xác thực được IdP cung cấp, thay vì tự quản lý mật khẩu cho mọi người dùng.
+Many organizations use an **Identity Provider (IdP)** to enable single sign-on (SSO) across multiple applications. Applications rely on authentication results provided by the IdP instead of managing passwords for every user themselves.
 
-Lợi ích là quản trị danh tính tập trung, giảm số mật khẩu phải nhớ và có thể thống nhất chính sách MFA. Đổi lại, việc tin tưởng IdP là một ranh giới quan trọng: ứng dụng cần kiểm chứng đúng nguồn phát hành, đối tượng nhận, thời hạn, nonce/state hoặc các ràng buộc tương ứng với luồng được dùng, rồi ánh xạ danh tính ngoài vào tài khoản nội bộ theo quy tắc rõ ràng.
+The benefits are centralized identity governance, fewer passwords to remember, and consistent MFA policies. In return, trusting an IdP is a critical boundary: the application must verify the proper issuer, audience, expiration, nonce/state, or bindings corresponding to the flow used, and then map the external identity to an internal account under clear rules.
 
-Với **OpenID Connect (OIDC)**, ID token dùng để truyền thông tin về sự kiện xác thực tới ứng dụng nhận đúng đối tượng; **OAuth 2.0 access token** chủ yếu dùng để cấp quyền truy cập API. Không nên dùng một access token được phát cho API khác làm bằng chứng đăng nhập tùy tiện. Việc thấy cùng một địa chỉ email trong hai hệ thống cũng chưa đủ để tự động gộp hai tài khoản: email có thể đổi, bị tái cấp hoặc chưa được xác minh theo cách mà ứng dụng yêu cầu.
+With **OpenID Connect (OIDC)**, the ID token conveys information about the authentication event and user to the intended client application; an **OAuth 2.0 access token** is primarily used to grant API access. You should not arbitrarily treat an access token issued for another API as login evidence. Seeing the same email address in two systems is also insufficient to automatically merge two accounts: emails can change, be reassigned, or lack verification in the manner the application requires.
 
-Điều này giải thích vì sao xác thực không chỉ nằm ở màn hình login. Mỗi lần liên kết tài khoản, cấp token mới hoặc trao quyền giữa dịch vụ đều là một quyết định về **nguồn bằng chứng và phạm vi được tin cậy**.
+This explains why authentication does not live solely on the login screen. Every account link, new token issuance, or inter-service delegation is a decision about **evidence sources and trusted scope**.
 
-## 8. Vì sao khôi phục tài khoản là một phần của xác thực?
+## 8. Why Is Account Recovery Part of Authentication?
 
-Người dùng có thể quên mật khẩu, mất điện thoại, thay thiết bị hoặc mất khóa dùng cho passkey. Nếu không có khôi phục, tài khoản hợp lệ có thể bị khóa vĩnh viễn. Nhưng nếu khôi phục quá dễ, kẻ tấn công sẽ chọn “quên mật khẩu” để bỏ qua mọi bảo vệ của luồng đăng nhập chính.
+Users can forget passwords, lose phones, switch devices, or lose passkey hardware. Without recovery, legitimate accounts could be locked out permanently. Yet if recovery is too easy, attackers will pick "forgot password" to bypass every protection on the main login flow.
 
-Một quy trình khôi phục an toàn cần cân bằng khả năng lấy lại quyền truy cập với việc chống mạo danh. Tùy mức rủi ro, hệ thống có thể sử dụng mã hoặc liên kết **dùng một lần, thời hạn ngắn**, kênh liên lạc đã xác minh, nhiều tín hiệu độc lập, độ trễ hoặc quy trình xét duyệt cho tài khoản đặc quyền. Thông báo cho chủ tài khoản khi credential hoặc MFA thay đổi, giới hạn thử sai và vô hiệu hóa các phiên/credential không còn tin cậy đều giúp giảm hậu quả.
+A secure recovery process must balance restoring access against preventing impersonation. Depending on risk, the system can use **single-use, short-lived** codes or links, verified contact channels, multiple independent signals, delays, or review workflows for privileged accounts. Notifying the account owner when credentials or MFA change, rate-limiting guesses, and invalidating untrusted sessions/credentials all help reduce impact.
 
-Không nên mặc định câu hỏi bảo mật như “tên thú cưng đầu tiên” là yếu tố mạnh vì nhiều câu trả lời có thể đoán, tìm thấy hoặc bị lộ. Cũng không nên coi việc kiểm soát một email khôi phục là bằng chứng đủ cho mọi cấp tài khoản trong mọi hoàn cảnh. **Mức bảo vệ của quy trình khôi phục cần tương xứng với hậu quả khi tài khoản bị chiếm.**
+Security questions like "name of your first pet" should not be assumed to be strong factors, since many answers can be guessed, found, or leaked. Controlling a recovery email should also not be treated as sufficient proof for every account tier in every circumstance. **The protection level of the recovery process must match the impact of an account compromise.**
 
-## 9. Thiết kế xác thực từ mức rủi ro và ranh giới tin cậy
+## 9. Designing Authentication from Risk Level and Trust Boundaries
 
-Không phải mọi trang hoặc API đều cần người dùng đăng nhập. Chẳng hạn trang giới thiệu sản phẩm được công khai có thể cho phép xem vô danh. Nhưng API chứa hồ sơ cá nhân, quản trị hạ tầng hoặc điều khiển thanh toán cần nhận diện chủ thể và kiểm soát quyền thích hợp. Các endpoint công khai vẫn có thể cần kiểm soát lạm dụng; CAPTCHA, giới hạn tốc độ hay chống bot **không phải là bằng chứng danh tính của một người dùng cụ thể**.
+Not every page or API requires user login. For example, a public product overview page can allow anonymous viewing. However, APIs holding personal profiles, infrastructure administration, or payment controls require subject identification and proper access control. Public endpoints may still need abuse controls; CAPTCHAs, rate limiting, or bot protection **are not identity proof of a specific user**.
 
-Khi lựa chọn cách xác thực, cần trả lời:
+When choosing an authentication approach, answer:
 
-1. **Tài sản nào cần bảo vệ?** Hồ sơ cá nhân, tiền, quyền quản trị, bí mật API hay dữ liệu công khai?
-2. **Chủ thể là ai?** Người dùng, máy chủ, ứng dụng, thiết bị hay tác vụ tự động?
-3. **Ai có thể giả mạo và bằng cách nào?** Lộ mật khẩu, phishing, giả request, chiếm thiết bị, đánh cắp token, lạm dụng khôi phục?
-4. **Bằng chứng được kiểm tra ở đâu?** Máy chủ, IdP hay API nào là điểm đưa ra quyết định? Dữ liệu từ browser/mobile nào phải xem là không đáng tin?
-5. **Mức bảo đảm nào cần tại từng thao tác?** Đọc tin tức khác với đổi mật khẩu, thêm người thụ hưởng hoặc cấp quyền quản trị.
-6. **Sau khi xác thực thì sao?** Phiên được bảo vệ, giới hạn, giám sát, thu hồi và xác thực lại như thế nào?
+1. **What assets need protection?** Personal profiles, funds, admin privileges, API secrets, or public data?
+2. **Who is the subject?** Human user, server, application, device, or automated job?
+3. **Who might impersonate and how?** Leaked passwords, phishing, forged requests, compromised devices, stolen tokens, recovery abuse?
+4. **Where is evidence verified?** Which server, IdP, or API is the decision point? What data from browsers/mobile apps must be treated as untrusted?
+5. **What level of assurance is required per operation?** Reading news differs from changing a password, adding a beneficiary, or granting admin roles.
+6. **What happens after authentication?** How are sessions protected, bounded, monitored, revoked, and re-authenticated?
 
-Bảng tham khảo cho quyết định ban đầu:
+Reference table for initial decisions:
 
-| Trường hợp | Nhu cầu điển hình | Điểm cần chú ý |
+| Case | Typical Need | Key Considerations |
 | --- | --- | --- |
-| Đọc nội dung công khai | Có thể không yêu cầu đăng nhập | Vẫn chống lạm dụng tài nguyên khi cần. |
-| Xem hồ sơ cá nhân | Xác thực người dùng và kiểm tra quyền trên hồ sơ | Chống lộ dữ liệu do IDOR, bảo vệ cookie/token phiên. |
-| Đổi email, mật khẩu, MFA | Xác thực lại hoặc step-up tùy rủi ro | Bảo vệ kênh khôi phục, thông báo thay đổi, xử lý phiên cũ. |
-| Chuyển tiền hoặc phê duyệt nhạy cảm | Bảo đảm cao hơn, kiểm tra ngữ cảnh và rủi ro giao dịch | Chống phishing, chiếm phiên, gian lận giao dịch. |
-| API nội bộ giữa dịch vụ | Xác thực dịch vụ bằng credential phù hợp | Quản lý khóa/chứng chỉ/token, đúng audience và quyền tối thiểu. |
+| Reading public content | May not require login | Still prevent resource abuse when needed. |
+| Viewing personal profile | Authenticate user and check profile permissions | Prevent data exposure via IDOR; protect session cookies/tokens. |
+| Changing email, password, MFA | Re-authentication or step-up depending on risk | Protect recovery channels, notify of changes, handle old sessions. |
+| Transferring funds or sensitive approvals | Higher assurance, context and transaction risk checks | Prevent phishing, session hijacking, transaction fraud. |
+| Internal service-to-service API | Authenticate service with suitable credentials | Manage keys/certificates/tokens, enforce correct audience and least privilege. |
 
-**Xác thực liên tục theo ngữ cảnh** không nhất thiết có nghĩa là liên tục hỏi mật khẩu. Hệ thống có thể đánh giá tuổi phiên, thiết bị, độ nhạy thao tác và dấu hiệu bất thường để quyết định khi nào cần thử thách thêm. Cần tránh chặn nhầm người dùng hợp lệ và bảo đảm có đường khôi phục an toàn.
+**Contextual continuous authentication** does not necessarily mean constantly prompting for a password. The system can evaluate session age, device, operation sensitivity, and anomaly signals to decide when an additional challenge is needed. Avoid blocking legitimate users unnecessarily and ensure a safe recovery path exists.
 
-## 10. Ví dụ xuyên suốt: từ đăng nhập đến giao dịch
+## 10. End-to-End Example: From Login to Transaction
 
-Xét một ứng dụng quản lý tài khoản có chức năng xem thông tin, đổi thiết bị MFA và thực hiện một giao dịch nhạy cảm:
+Consider an account management application with features to view details, change an MFA device, and perform a sensitive transaction:
 
-1. **Đăng ký:** hệ thống tạo tài khoản, thiết lập phương thức xác thực và xác minh kênh liên hệ cần thiết. Việc đăng ký bằng email không tự chứng minh danh tính pháp lý.
-2. **Đăng nhập:** người dùng trình passkey hoặc mật khẩu kèm yếu tố thứ hai theo chính sách. Máy chủ/IdP xác minh bằng chứng và chính sách trước khi tạo phiên.
-3. **Đọc hồ sơ:** mỗi request dùng phiên/token hợp lệ; API vẫn kiểm tra chủ thể có quyền xem đúng hồ sơ được yêu cầu.
-4. **Đổi phương thức MFA:** hệ thống yêu cầu kiểm tra bổ sung theo độ nhạy, thông báo thay đổi, áp dụng giới hạn thích hợp và ghi nhận sự kiện bảo mật.
-5. **Thực hiện giao dịch nhạy cảm:** hệ thống có thể step-up, kiểm tra dấu hiệu bất thường và xác nhận các chi tiết giao dịch khi cần; đăng nhập thành công từ vài giờ trước không mặc nhiên đủ.
-6. **Mất thiết bị:** người dùng đi qua quy trình khôi phục được kiểm soát. Credential và phiên không còn tin cậy được thu hồi/điều chỉnh theo chính sách.
+1. **Registration:** the system creates an account, sets up an authentication method, and verifies required contact channels. Registering with an email does not by itself prove legal identity.
+2. **Login:** the user presents a passkey or password plus a second factor per policy. The server/IdP verifies the evidence and policy before creating a session.
+3. **Reading profile:** each request uses a valid session/token; the API still checks that the subject has permission to view the exact profile requested.
+4. **Changing MFA method:** the system requires additional verification commensurate with sensitivity, notifies of the change, applies appropriate limits, and logs the security event.
+5. **Executing a sensitive transaction:** the system may step up, check for anomaly signals, and confirm transaction details as needed; a successful login from hours earlier is not automatically enough.
+6. **Lost device:** the user goes through a controlled recovery process. Untrusted credentials and sessions are revoked/adjusted per policy.
 
-Qua ví dụ này, có thể thấy xác thực không phải một nút “Đăng nhập”. Đó là **chuỗi quyết định tin cậy** trong suốt vòng đời danh tính: đăng ký, đăng nhập, duy trì phiên, nâng mức bảo đảm, liên kết dịch vụ, thay credential và khôi phục.
+Through this example, authentication is clearly not just a "Log In" button. It is a **chain of trust decisions** across the identity lifecycle: enrollment, login, session maintenance, assurance step-up, service linking, credential rotation, and recovery.
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Self-Check Questions
 
-**Câu 1.** Một request gửi **userId = 42** và ứng dụng cho phép xem hồ sơ của người dùng 42. Có thể kết luận request đã xác thực không?
+**Question 1.** A request sends **userId = 42** and the app allows viewing user 42's profile. Can we conclude the request is authenticated?
 
-**Đáp án:** Không. userId là lời khai hoặc dữ liệu định danh. API cần xác minh bằng chứng phiên/token hoặc cơ chế được chấp nhận, sau đó kiểm tra quyền xem hồ sơ 42.
+**Answer:** No. userId is a claim or identifier data. The API must verify session/token evidence or an accepted mechanism, then check permission to view profile 42.
 
-**Câu 2.** Sau khi đăng nhập bằng mật khẩu và MFA, người dùng bị lộ bearer access token còn hiệu lực. MFA đã bảo đảm API an toàn chưa?
+**Question 2.** After logging in with a password and MFA, a user's valid bearer access token is leaked. Does MFA keep the API secure?
 
-**Đáp án:** Chưa. Ai nắm bearer token có thể trình token trong phạm vi được phép nếu hệ thống không có ràng buộc bổ sung. Cần bảo vệ token, giới hạn hiệu lực/phạm vi và có cơ chế phát hiện, thu hồi phù hợp.
+**Answer:** No. Whoever holds a bearer token can present it within its permitted scope if the system lacks additional bindings. Tokens must be protected, scoped/time-bounded, and backed by detection and revocation mechanisms.
 
-**Câu 3.** Tại sao yêu cầu nhập mật khẩu và thêm một PIN không tự động là MFA?
+**Question 3.** Why does requiring a password plus an additional PIN not automatically qualify as MFA?
 
-**Đáp án:** Cả hai đều thuộc loại thông tin người dùng biết. MFA đòi hỏi các yếu tố thuộc nhóm độc lập theo thiết kế.
+**Answer:** Both belong to the category of something the user knows. MFA requires factors from independent categories by design.
 
-**Câu 4.** Passkey chống phishing nhờ đặc tính gì?
+**Question 4.** What property makes passkeys phishing-resistant?
 
-**Đáp án:** Cơ chế khóa công khai và phản hồi thử thách có ràng buộc với dịch vụ/nguồn gọi hợp lệ giúp khóa không hoạt động như một mật khẩu có thể nhập lại trên website giả. Vẫn cần bảo vệ thiết bị, phiên và khôi phục.
+**Answer:** Public-key cryptography and challenge-response bound to the legitimate service/origin prevent the key from acting like a password that can be re-entered on a fake website. Devices, sessions, and recovery still need protection.
 
-**Câu 5.** Nếu ứng dụng dùng SSO, có thể bỏ kiểm tra quyền trong API không?
+**Question 5.** If an app uses SSO, can permission checks inside the API be skipped?
 
-**Đáp án:** Không. SSO cung cấp thông tin xác thực theo quan hệ tin cậy với IdP; mỗi API vẫn phải kiểm tra bằng chứng dành cho mình và quyền đối với hành động/tài nguyên.
+**Answer:** No. SSO supplies authentication information based on a trust relationship with the IdP; each API must still verify evidence intended for itself and permissions for the action/resource.
 
-**Câu 6.** Tại sao luồng “quên mật khẩu” có thể làm suy yếu cả hệ thống MFA?
+**Question 6.** Why can a "forgot password" flow undermine an entire MFA setup?
 
-**Đáp án:** Nếu kẻ tấn công có thể thay credential hoặc gỡ yếu tố MFA thông qua một kênh khôi phục yếu, họ có thể chiếm tài khoản mà không cần vượt qua luồng đăng nhập được bảo vệ tốt.
+**Answer:** If an attacker can replace credentials or remove MFA factors through a weak recovery channel, they can take over the account without bypassing the well-protected login flow.
 
-## Ghi nhớ
+## Key Takeaways
 
-Xác thực cần thiết vì **mạng và client không thể tự chứng minh người gửi là người họ khai báo**. Một hệ thống an toàn phải kiểm tra bằng chứng phù hợp, xác lập ranh giới tin cậy, duy trì và bảo vệ kết quả xác thực qua phiên/token, kiểm tra quyền trên từng tài nguyên, đồng thời bảo vệ luồng đăng nhập, liên kết danh tính và khôi phục tài khoản. Phương thức cụ thể cần dựa trên chủ thể, tài sản, mối đe dọa và hậu quả của việc mạo danh.
+Authentication is necessary because **networks and clients cannot prove on their own that the sender is who they claim to be**. A secure system must verify appropriate evidence, establish trust boundaries, maintain and protect authentication results via sessions/tokens, check permissions on every resource, and secure login, identity linking, and account recovery flows. Specific methods should match the subject, assets, threats, and consequences of impersonation.

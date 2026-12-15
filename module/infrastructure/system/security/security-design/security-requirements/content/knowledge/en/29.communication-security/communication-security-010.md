@@ -1,440 +1,440 @@
 # Outbound request allowlist
 
-## 1. Mục tiêu của danh sách đích được phép
+## 1. Objective of an allowed-destination list
 
-**Outbound request allowlist** là chính sách chỉ cho phép một workload gửi request ra ngoài tới những đích, thao tác và ngữ cảnh đã được chấp nhận. Quyết định cần gắn với bên gửi, mục đích nghiệp vụ, nơi nhận, dữ liệu và điểm cưỡng chế thực tế.
+**Outbound request allowlist** is a policy permitting a workload to send outbound requests only to approved destinations, operations, and contexts. Decisions must bind to the sender, business purpose, recipient, data, and actual enforcement point.
 
-Trong chương **Communication security**, allowlist giúp giảm nguy cơ:
+In the **Communication security** chapter, allowlists reduce the risk of:
 
-- Server bị lợi dụng gửi request tới dịch vụ nội bộ hoặc tài nguyên quản trị.
-- Dữ liệu và credential bị chuyển tới nơi không được phép.
-- Một kết nối hợp lệ ban đầu bị chuyển hướng tới đích khác.
-- Worker hoặc thư viện đi vòng qua cổng kiểm soát mạng.
-- Đích đã bị thu hồi vẫn nhận request từ job hoặc kết nối cũ.
+- Servers being abused to send requests to internal services or management resources.
+- Data and credentials being transmitted to unauthorized locations.
+- An initially valid connection being redirected to another destination.
+- Workers or libraries bypassing network enforcement gates.
+- Revoked destinations continuing to receive requests from queued jobs or existing connections.
 
-Allowlist không chỉ là danh sách chuỗi domain. Một yêu cầu có thể nghiệm thu phải trả lời: **workload nào được gọi đích nào, bằng giao thức và thao tác gì, với dữ liệu gì, kết nối tới địa chỉ thực nào và trong điều kiện nào phải bị chặn**.
+An allowlist is not merely a list of domain strings. A verifiable requirement must answer: **which workload may call which destination, over which protocol and operation, carrying what data, connecting to which actual address, and under what conditions it must be blocked**.
 
-OWASP phân biệt tình huống hệ thống chỉ gọi các ứng dụng đã xác định với tình huống phải gọi nhiều đích do người dùng lựa chọn. Với tập đích xác định, kiểm soát allowlist ở ứng dụng và mạng là các lớp quan trọng để phòng SSRF. [Nguồn: OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+OWASP distinguishes cases where systems call only predetermined applications from cases requiring user-selected destinations. For predetermined destination sets, application- and network-layer allowlists are critical defenses against SSRF. [Source: OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Sau bài học, người học có thể viết yêu cầu về đăng ký đích, URL, DNS, địa chỉ kết nối, redirect, credential, logging và kiểm thử để nối rủi ro với kiến trúc thực thi.
+After this lesson, learners can write requirements covering destination registration, URLs, DNS, connection addresses, redirects, credentials, logging, and testing to link risks to enforcement architecture.
 
-**Các domain, đường dẫn và ngưỡng số dưới đây là ví dụ đặc tả, không phải cấu hình mặc định.**
+**Domains, paths, and numeric thresholds below are illustrative specification examples, not default configurations.**
 
-## 2. Tình huống xuyên suốt: webhook kết quả hồ sơ
+## 2. Running scenario: case-status webhook
 
-Một nền tảng quản lý hồ sơ đa tenant gửi thông báo xử lý tới đối tác. Tenant là ranh giới tổ chức; tenant A không được dùng cấu hình hoặc credential của tenant B.
+A multi-tenant records-management platform sends processing notifications to partners. Tenant is an organizational boundary; tenant A must never use tenant B's configuration or credentials.
 
-Thay vì nhận một URL tùy ý trong mỗi job, worker nhận destination ID. Dịch vụ cấu hình ánh xạ ID đó tới endpoint đã được chấp nhận.
+Instead of accepting an arbitrary URL in each job, workers receive a destination ID. A configuration service maps that ID to an approved endpoint.
 
-Ví dụ:
+Example:
 
 ```text
 Destination ID: partner-a-status
 Workload:       document-notification-worker
 Tenant:         tenant-12
-Mục đích:       Gửi trạng thái xử lý hồ sơ
+Purpose:        Send case-processing status
 Scheme:         https
 Host:           hooks.partner-a.example.test
 Port:           443
 Method:         POST
 Path:           /v1/document-status
-Credential:     Tham chiếu riêng của đích này
-Redirect:       Không tự theo
+Credential:     Dedicated reference for this destination
+Redirect:       Do not follow automatically
 ```
 
-Các trường trên cần có nguồn quản lý có thẩm quyền. Chúng không trở nên đáng tin chỉ vì được chuyển vào một file cấu hình hoặc nằm trong message nội bộ.
+These fields require an authoritative management source. They do not become trustworthy merely by being placed in a config file or carried inside an internal message.
 
-### 2.1. Mô hình đe dọa
+### 2.1. Threat model
 
-| Tình huống | Rủi ro |
-| --- | --- |
-| Job chứa URL tới dịch vụ quản trị | Workload dùng quyền mạng của server để truy cập tài nguyên ngoài mục đích |
-| Một URL chỉ chứa tên đối tác trong query hoặc userinfo | So sánh chuỗi nhận nhầm host |
-| DNS của host được phép trỏ tới địa chỉ bị cấm | Kiểm tra domain không đủ bảo vệ địa chỉ kết nối |
-| DNS đổi sau kiểm tra nhưng trước lúc kết nối | Request thực đi tới đích chưa được chấp nhận |
-| Endpoint trả redirect tới nơi khác | HTTP client tự vượt giới hạn đích ban đầu |
-| Request chuyển tiếp Authorization hoặc Cookie từ người dùng | Lộ credential ngoài phạm vi |
-| Proxy hoặc SDK dùng resolver khác | Kết nối thực không đi qua kiểm tra đã thiết kế |
-| Đích bị thu hồi khi job đang chờ | Worker tiếp tục gửi dữ liệu theo cấu hình cũ |
-| Phản hồi quá lớn, chậm hoặc nén mạnh | Cạn kết nối, bộ nhớ hoặc worker |
-| Đối tác hợp lệ nhưng dữ liệu gửi quá rộng | Allowlist đúng đích vẫn không ngăn rò dữ liệu nghiệp vụ |
+| Scenario | Risk |
+|---|---|
+| Job contains URL to management service | Workload uses server network position to access out-of-purpose resources |
+| URL merely embeds partner name in query or userinfo | String matching misidentifies host |
+| DNS for allowed host points to forbidden address | Domain check alone fails to protect connection address |
+| DNS changes after check yet before connect | Actual request goes to an unapproved destination |
+| Endpoint returns redirect elsewhere | HTTP client automatically escapes initial destination restriction |
+| Request forwards user `Authorization` or `Cookie` | Out-of-scope credential exposure |
+| Proxy or SDK uses a different resolver | Actual connection bypasses designed checks |
+| Destination revoked while job waits | Worker continues sending data under stale config |
+| Oversized, slow, or heavily compressed response | Exhausts connections, memory, or workers |
+| Valid partner receives overly broad data | Right destination allowlist still fails to stop business data leakage |
 
-### 2.2. Chuỗi truy vết mẫu
+### 2.2. Sample traceability chain
 
-| Thành phần | Ví dụ |
-| --- | --- |
-| Rủi ro | Worker gửi dữ liệu hồ sơ tới endpoint ngoài phạm vi tenant |
-| Mục tiêu | Chỉ gửi trường được phép tới đích đã chấp nhận cho đúng tenant và mục đích |
-| Yêu cầu | Destination ID được đối chiếu workload, tenant, endpoint và payload profile tại lúc gửi |
-| Thiết kế | Kho chính sách có phiên bản, connector dùng chung, egress enforcement |
-| Bằng chứng | Đổi destination, tenant, redirect và DNS trong môi trường thử; quan sát đích thực và byte được gửi |
+| Element | Example |
+|---|---|
+| Risk | Worker sends case data to an endpoint outside tenant scope |
+| Objective | Send only allowed fields to approved destinations for the exact tenant and purpose |
+| Requirement | Destination ID checked against workload, tenant, endpoint, and payload profile at send time |
+| Design | Versioned policy store, shared connector, egress enforcement |
+| Evidence | Alter destination, tenant, redirects, and DNS in test environment; observe actual target and bytes sent |
 
-## 3. Đặc tả một mục allowlist
+## 3. Specifying an allowlist entry
 
-### 3.1. Danh sách cần nhiều chiều
+### 3.1. Entries need multiple dimensions
 
-| Trường | Nội dung cần xác định |
-| --- | --- |
-| Chủ sở hữu | Nhóm nghiệp vụ và kỹ thuật chịu trách nhiệm |
-| Workload | Danh tính dịch vụ nào được dùng mục này |
-| Tenant hoặc phạm vi | Đích dùng riêng, dùng chung hay chỉ cho một nhóm tổ chức |
-| Mục đích | Loại dữ liệu hoặc hành động được gửi |
-| Origin | Scheme, host chuẩn hóa và effective port |
-| Thao tác | Method, path hoặc template được giới hạn, query được phép |
-| Chính sách IP | Địa chỉ hoặc nhóm địa chỉ có thể kết nối |
-| TLS | Danh tính endpoint cần xác minh và trust profile |
-| Credential | Loại, nơi lấy và phạm vi được gắn |
-| Redirect | Cấm hoặc số bước, quy tắc đánh giá lại |
-| Tài nguyên | Timeout, byte, concurrency và retry |
-| Vòng đời | Trạng thái, ngày đánh giá, hết hạn và thu hồi |
-| Bằng chứng | Người hoặc dịch vụ phê duyệt, phiên bản và kết quả kiểm chứng |
+| Field | Content to specify |
+|---|---|
+| Owner | Responsible business and engineering team |
+| Workload | Which service identity may use this entry |
+| Tenant or scope | Dedicated, shared, or restricted to an organization group |
+| Purpose | Data type or action being sent |
+| Origin | Scheme, canonical host, and effective port |
+| Operation | Method, constrained path or template, permitted query |
+| IP policy | Addresses or address groups eligible for connection |
+| TLS | Endpoint identity to verify and trust profile |
+| Credential | Type, retrieval source, and bound scope |
+| Redirect | Forbidden or hop count, re-evaluation rules |
+| Resources | Timeouts, byte limits, concurrency, and retries |
+| Lifecycle | Status, review date, expiration, and revocation |
+| Evidence | Approving person or service, version, and verification outcomes |
 
-Một host được phép không có nghĩa mọi path, method và payload trên host đó đều được phép. Ví dụ quyền gửi trạng thái không mặc nhiên bao gồm gọi API quản trị của cùng đối tác.
+An allowed host does not mean every path, method, and payload on that host is allowed. For example, permission to send status updates does not implicitly cover calling that partner's admin APIs.
 
-### 3.2. Ưu tiên định danh logic khi có tập đích xác định
+### 3.2. Prefer logical identifiers when destinations are fixed
 
-Trong ví dụ, request nghiệp vụ chỉ chọn destination ID thuộc quyền sử dụng. Server tự dựng URL từ cấu hình và tham số đã kiểm tra.
+In the example, business requests select only a destination ID they are authorized to use. The server builds the URL itself from configuration and validated parameters.
 
-Điều này giảm việc phải chấp nhận cú pháp URL tùy ý ở mỗi request. Tuy nhiên, destination ID vẫn cần phân quyền; không cho client đoán ID của tenant khác rồi sử dụng credential tương ứng.
+This avoids accepting arbitrary URL syntax on every request. However, destination IDs still need authorization; never let clients guess another tenant's ID and use its credentials.
 
-Nếu sản phẩm hỗ trợ webhook tự đăng ký, cần quy trình đánh giá endpoint và quyền đăng ký. Xác minh quyền kiểm soát domain có thể hỗ trợ xác nhận bên nhận, nhưng không chứng minh địa chỉ mạng luôn an toàn hoặc mọi dữ liệu đều được phép chuyển tới đó.
+If the product supports self-registered webhooks, define an endpoint evaluation and registration-permission workflow. Domain-control verification helps confirm the recipient, yet does not prove the network address is always safe or that all data may be sent there.
 
-Danh sách mà người dùng có thể thêm mọi URL rồi kích hoạt ngay chỉ có ý nghĩa bảo vệ theo những điều kiện đăng ký thực sự được cưỡng chế. Không tuyên bố đó là danh sách đối tác đã tin cậy nếu chưa có cơ sở tương ứng.
+A list where users can add any URL and activate it immediately provides security protection only to the extent registration conditions are genuinely enforced. Never claim it is a trusted-partner list without corresponding backing.
 
-### 3.3. Đích nội bộ phải là trường hợp riêng
+### 3.3. Internal destinations must be a separate case
 
-Một số workload cần gọi dịch vụ nội bộ hợp lệ. Không áp dụng quy tắc “mọi địa chỉ private đều bị cấm” cho mọi nghiệp vụ mà không xét kiến trúc.
+Some workloads legitimately need to call internal services. Never apply a blanket "all private addresses forbidden" rule across every business flow without considering architecture.
 
-Cần tách hồ sơ connector nội bộ với hồ sơ webhook công khai. Chỉ workload có quyền, danh tính dịch vụ và đích nội bộ cụ thể mới được sử dụng. Không để quyền gọi nội bộ trở thành lựa chọn của chức năng nhận URL từ người dùng.
+Separate internal-connector profiles from public-webhook profiles. Only authorized workloads, service identities, and specific internal targets may be used. Never expose internal-call privileges as an option on user-supplied URL features.
 
-## 4. Phân tích URL và chuẩn hóa
+## 4. URL parsing and normalization
 
-### 4.1. Không dùng contains hoặc startsWith trên URL thô
+### 4.1. Never use `contains` or `startsWith` on raw URLs
 
-URL có các thành phần riêng như scheme, authority, host, port, path và query. RFC 3986 mô tả cú pháp và quy tắc xử lý URI; so sánh bảo mật phải làm trên thành phần đã được phân tích theo hồ sơ, không trên một chuỗi có vẻ giống domain. [Nguồn: RFC 3986, mục 3](https://www.rfc-editor.org/rfc/rfc3986.html#section-3).
+URLs contain distinct components such as scheme, authority, host, port, path, and query. RFC 3986 specifies URI syntax and processing rules; security comparisons must operate on components parsed per profile, not substrings that look like domains. [Source: RFC 3986, Section 3](https://www.rfc-editor.org/rfc/rfc3986.html#section-3).
 
-Nếu host thật là nơi khác nhưng tên đối tác xuất hiện trong userinfo, path hoặc query, điều đó không đáp ứng allowlist host.
+If the actual host is elsewhere while the partner's name appears in userinfo, path, or query, that does not satisfy a host allowlist.
 
-Trong hồ sơ webhook ví dụ:
+In the example webhook profile:
 
-- Chỉ chấp nhận URL tuyệt đối dùng https.
-- Host phải khớp chính xác mục đăng ký sau chuẩn hóa đã quy định.
-- Effective port phải là 443.
-- Không chấp nhận userinfo hoặc fragment.
-- Không chấp nhận IP literal do request nghiệp vụ cung cấp.
-- Không chấp nhận ký tự điều khiển hoặc biểu diễn mơ hồ ngoài hợp đồng.
-- Không có cơ chế fallback sang scheme khác khi phân tích lỗi.
+- Accept only absolute URLs using `https`.
+- Host must exactly match the registered entry after defined normalization.
+- Effective port must be 443.
+- Reject userinfo or fragments.
+- Reject IP literals supplied by business requests.
+- Reject control characters or ambiguous representations outside contract.
+- Never fall back to another scheme on parsing errors.
 
-Các hạn chế này là lựa chọn của hồ sơ; một hệ thống có nhu cầu khác phải đặc tả và kiểm thử riêng.
+These restrictions are profile choices; a system with different needs must specify and test separately.
 
-### 4.2. Hostname và phạm vi domain
+### 4.2. Hostnames and domain scope
 
-Phải quy định cách xử lý hoa thường, dấu chấm cuối hostname và tên quốc tế. Trong ví dụ, cấu hình lưu hostname ASCII chuẩn hóa; tên quốc tế nếu được hỗ trợ phải qua quy trình chuyển đổi và đánh giá lúc đăng ký.
+Specify handling of letter case, trailing dots on hostnames, and internationalized domain names. In the example, configurations store canonical ASCII hostnames; IDNs, if supported, pass through conversion and evaluation at registration.
 
-Không dùng kiểm tra hậu tố không có ranh giới label. Một tên chứa chuỗi domain được phép không tự là một subdomain hợp lệ của domain đó.
+Never use suffix checks without label boundaries. A name containing an allowed domain string is not automatically a valid subdomain of that domain.
 
-Wildcard cần phạm vi và chủ sở hữu rõ. Cho phép toàn bộ subdomain chỉ phù hợp khi tổ chức thực sự kiểm soát và chấp nhận các đích con, kể cả dịch vụ nhiều tenant hoặc tên đã bị bỏ quên.
+Wildcards need explicit scope and ownership. Allowing all subdomains is appropriate only when the organization genuinely controls and accepts every child target, including multi-tenant services or forgotten records.
 
-### 4.3. Path và query cũng có thể thay đổi ý nghĩa
+### 4.3. Paths and queries can also change semantics
 
-Nếu hồ sơ chỉ cho POST /v1/document-status, không cho client thay path thành endpoint khác.
+If the profile permits only `POST /v1/document-status`, never let clients swap the path to another endpoint.
 
-Tham số path được kiểm tra theo schema và mã hóa theo thành phần, không nối chuỗi tùy ý. Khi ghép với base URL, không để một tham số biến thành URL tuyệt đối hoặc thay authority.
+Path parameters are validated against schemas and component-encoded rather than arbitrarily string-concatenated. When joining with a base URL, never allow a parameter to become an absolute URL or alter authority.
 
-Query phải có danh mục và miền giá trị phù hợp. Không cho tham số điều khiển một đích chuyển tiếp phía sau nếu điều đó mở rộng phạm vi dữ liệu ra ngoài chính sách.
+Query parameters need explicit allowlists and value domains. Never let parameters steer a downstream forwarding target if that expands data scope outside policy.
 
-Chính sách ứng dụng chỉ kiểm soát nơi nó gửi trực tiếp; một đối tác được phép vẫn cần cam kết và cơ chế phù hợp với cách họ xử lý dữ liệu sau tiếp nhận.
+Application policy controls only where it sends directly; an authorized partner still needs contractual commitments and controls governing how they handle data after receipt.
 
-## 5. DNS, địa chỉ thực và thời điểm kết nối
+## 5. DNS, actual addresses, and connection time
 
-### 5.1. Tên được phép chưa đủ
+### 5.1. An allowed name is not enough
 
-Một hostname được phép có thể trả về nhiều địa chỉ hoặc thay đổi kết quả theo thời gian. Vì vậy, cần kiểm soát cả tên đích và địa chỉ mà kết nối thực sẽ sử dụng.
+An allowed hostname can return multiple addresses or change answers over time. Control both the destination name and the address the actual connection uses.
 
-Hồ sơ webhook công khai trong ví dụ từ chối các nhóm đích không được phép như:
+The public-webhook profile in the example rejects disallowed destination classes such as:
 
-- Loopback, link-local và địa chỉ không dùng để kết nối đích công khai theo chính sách.
-- Mạng private hoặc mạng nội bộ của tổ chức.
-- Multicast, địa chỉ chưa chỉ định và các phạm vi đặc biệt không phù hợp.
-- Endpoint metadata, quản trị hoặc control plane nằm trong danh mục bảo vệ.
+- Loopback, link-local, and addresses unsuitable for public outbound connections per policy.
+- Private networks or internal organizational networks.
+- Multicast, unspecified addresses, and unsuitable special-purpose ranges.
+- Metadata, management, or control-plane endpoints in the protection catalog.
 
-Danh mục phân loại phải được duy trì cho IPv4, IPv6 và cách định tuyến của hạ tầng. Không chỉ chặn một địa chỉ hoặc một dải IPv4 quen thuộc rồi xem đã bao phủ.
+Maintain classification catalogs for IPv4, IPv6, and infrastructure routing reality. Never block a single address or familiar IPv4 range and assume full coverage.
 
-Một địa chỉ công khai cũng không tự trở thành đích hợp lệ: nó vẫn phải thuộc request tới host và mục đích đã được allowlist cho phép.
+A public address does not automatically become valid either: it must still belong to a request to an allowlisted host and purpose.
 
-### 5.2. Kiểm tra kết quả phân giải đầy đủ
+### 5.2. Evaluate full resolution results
 
-Cần xét các địa chỉ ứng viên mà HTTP client có thể chọn, gồm A, AAAA và kết quả cuối qua chuỗi alias theo resolver được sử dụng.
+Inspect all candidate addresses the HTTP client might pick, including A, AAAA, and final results across alias chains per the resolver used.
 
-Trong ví dụ, nếu tập kết quả chứa địa chỉ bị cấm theo hồ sơ, request bị từ chối thay vì để client tự thử một địa chỉ khác ngoài kiểm soát. Hệ thống có thể chọn chiến lược khác nhưng phải chứng minh mọi địa chỉ thực được thử đều hợp lệ.
+In the example, if the result set contains any profile-forbidden address, reject the request rather than letting the client try another address uncontrolled. A system may adopt another strategy, yet must prove every real address attempted is valid.
 
-Host được so với allowlist là tên endpoint đã đăng ký. Một alias phục vụ phân giải không tự được coi là URL đích mới mà ứng dụng được phép gọi.
+The host compared against the allowlist is the registered endpoint name. A resolution alias does not automatically become a new target URL the application is authorized to call.
 
-Các dạng biểu diễn như IPv4-mapped IPv6 phải được diễn giải đúng trước phân loại. Nếu hạ tầng có dịch hoặc chuyển đổi địa chỉ, chính sách cần bảo vệ cả đích cuối có thể tới được, không chỉ chuỗi địa chỉ trước chuyển đổi.
+Representations such as IPv4-mapped IPv6 must be interpreted properly before classification. If infrastructure translates or rewrites addresses, policy must protect the actual reachable endpoint rather than just pre-translation strings.
 
-### 5.3. Gắn kiểm tra với kết nối thực
+### 5.3. Bind checks to the actual connection
 
-Một lỗi thường gặp:
+A common bug:
 
 ```text
-Phân giải để kiểm tra -> kết quả hợp lệ
-HTTP client tự phân giải lại -> kết quả khác
-Kết nối tới địa chỉ chưa được kiểm tra
+Resolve to check -> valid result
+HTTP client resolves again independently -> different result
+Connects to unchecked address
 ```
 
-Đây là khoảng trống giữa kiểm tra và sử dụng, có thể liên quan đến DNS rebinding hoặc thay đổi DNS thông thường.
+This is a time-of-check to time-of-use gap, linked to DNS rebinding or normal DNS changes.
 
-Thiết kế cần một trong các cơ chế có thể chứng minh:
+Design requires one of these provable mechanisms:
 
-- Connector dùng chính tập địa chỉ đã kiểm tra và không tự mở đường phân giải khác.
-- Egress proxy hoặc lớp mạng thực hiện phân giải, phân loại và cưỡng chế tại nơi tạo kết nối.
-- Một cơ chế tương đương ràng buộc quyết định với đích cuối thực sự.
+- The connector dials the exact checked address set without opening another resolution path.
+- An egress proxy or network layer performs resolution, classification, and enforcement at connection creation.
+- An equivalent mechanism binding the decision to the real final destination.
 
-Chỉ giảm DNS TTL hoặc kiểm tra lúc đăng ký không đủ cho mọi kết nối sau này.
+Merely lowering DNS TTLs or checking at registration time is insufficient for subsequent connections.
 
-### 5.4. Giữ đúng danh tính TLS
+### 5.4. Preserve exact TLS identity
 
-Nếu kết nối tới địa chỉ đã được kiểm tra, TLS vẫn phải xác minh danh tính hostname đã đăng ký. SNI và authority không được bị đổi tùy ý theo input.
+When connecting to a checked address, TLS must still verify the registered hostname identity. SNI and authority must never be changed arbitrarily by input.
 
-Không tắt kiểm tra hostname chỉ vì client dùng IP đã được duyệt để mở socket. IP hợp lệ về mạng không chứng minh bên kia là đối tác mong muốn.
+Never disable hostname verification merely because the client opens the socket using an approved IP. A network-valid IP does not prove the remote party is the intended peer.
 
-Khi chứng thư không hợp lệ hoặc không xác minh được danh tính, không gửi HTTP credential hoặc payload nghiệp vụ. Hồ sơ ví dụ không dùng TLS early data cho request chứa dữ liệu nhạy cảm.
+When certificates are invalid or identity cannot be verified, send no HTTP credentials or business payloads. The example profile disallows TLS early data for requests carrying sensitive data.
 
-### 5.5. Retry, pool và kết nối thay thế
+### 5.5. Retries, pools, and alternate connections
 
-Mọi lần kết nối mới hoặc thử địa chỉ tiếp theo đều phải nằm trong kiểm soát. Không để cơ chế dự phòng của thư viện chọn một đích chưa được đánh giá.
+Every new connection attempt or fallback address must remain under control. Never let library fallback mechanisms select an unevaluated destination.
 
-Request mới trên connection pool vẫn cần kiểm tra chính sách đích hiện hành. Việc connection đã được tạo trước thu hồi không cho phép gửi thêm request ngoài quyền.
+New requests over connection pools must still check current destination policy. An existing connection created prior to revocation must not permit sending further out-of-policy requests.
 
-Nếu dùng cơ chế gộp kết nối hoặc route thay thế, phải chứng minh authority và địa chỉ đích của từng request vẫn tuân thủ hồ sơ. Không mặc định một kết nối TLS có thể phục vụ nhiều hostname là lý do bỏ kiểm tra theo request.
+If using connection coalescing or alternate routes, prove authority and destination address for each request remain compliant with the profile. Never treat a TLS connection capable of serving multiple hostnames as grounds to skip per-request checks.
 
-## 6. Redirect và request thứ cấp
+## 6. Redirects and secondary requests
 
-### 6.1. Redirect là một quyết định đích mới
+### 6.1. Redirects are new destination decisions
 
-Endpoint hợp lệ có thể trả Location tới nơi khác. Nếu HTTP client tự theo redirect, allowlist ban đầu chưa kiểm soát request tiếp theo.
+A valid endpoint can return a `Location` pointing elsewhere. If the HTTP client follows redirects automatically, the initial allowlist no longer governs the next request.
 
-Trong hồ sơ webhook ví dụ, tự theo redirect bị tắt. Phản hồi 3xx được ghi là chưa giao thành công; worker không gửi lại payload hoặc credential tới Location.
+In the example webhook profile, automatic redirect following is disabled. 3xx responses record as undelivered; workers never re-send payloads or credentials to `Location`.
 
-Nếu sản phẩm thật sự cần redirect, mỗi bước phải được đánh giá lại về URL, DNS, IP, TLS, method, dữ liệu và credential; có số bước tối đa và không hạ xuống HTTP.
+If a product genuinely requires redirects, re-evaluate every hop for URL, DNS, IP, TLS, method, data, and credentials; cap hop counts and forbid downgrading to HTTP.
 
-Các loại redirect có thể khác nhau về việc giữ hoặc đổi method và nội dung. Không dựa vào mặc định thư viện cho một thao tác nhạy cảm. [Nguồn: RFC 9110, mục 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4).
+Redirect status codes differ in preserving or changing methods and bodies. Never rely on library defaults for sensitive operations. [Source: RFC 9110, Section 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4).
 
-### 6.2. Không chuyển tiếp credential theo quán tính
+### 6.2. Do not forward credentials by inertia
 
-Dù redirect được cho phép, credential chỉ được gắn nếu đích mới thuộc đúng phạm vi đã chấp nhận. Không tự chuyển Authorization, Cookie hoặc secret của đích đầu sang origin khác.
+Even where redirects are permitted, attach credentials only if the new destination belongs to the exact accepted scope. Never carry `Authorization`, `Cookie`, or the initial target's secret to another origin.
 
-Đổi URL không phải chỉ là thay nơi đọc phản hồi; nó có thể làm lộ dữ liệu ngay khi gửi request tiếp theo.
+Changing URLs is not merely changing where responses are read; it can leak data the moment the follow-up request leaves.
 
-### 6.3. Phụ thuộc tạo thêm request
+### 6.3. Dependencies generating additional requests
 
-Một parser HTML, renderer PDF, trình xử lý tài liệu hoặc SDK có thể tự tải thêm tài nguyên. Những request thứ cấp đó cũng phải thuộc phạm vi chính sách.
+An HTML parser, PDF renderer, document processor, or SDK can fetch additional resources on its own. Those secondary requests also fall under policy scope.
 
-Nếu chức năng chỉ cần gửi webhook, không cần bật các khả năng tự tải URL từ nội dung phản hồi. Nếu có nhu cầu khác, phải đưa các thành phần phát request vào danh mục và điểm cưỡng chế tương ứng.
+If a feature only sends webhooks, do not enable response-content URL fetching. If another need exists, bring request-issuing components into the inventory and enforcement points.
 
-## 7. Credential, header và dữ liệu gửi đi
+## 7. Credentials, headers, and outbound data
 
-### 7.1. Credential gắn với đích và mục đích
+### 7.1. Credentials bound to destination and purpose
 
-Credential phải được lấy từ nguồn được quản lý theo destination, tenant và phạm vi API. Không dùng chung một token rộng cho mọi endpoint vì thuận tiện.
+Credentials must come from a managed source scoped by destination, tenant, and API scope. Never share one broad token across all endpoints for convenience.
 
-Worker chỉ lấy và gắn credential sau khi đích được kiểm tra theo hồ sơ. Không dùng thông tin xác thực của workload để đáp ứng challenge từ một đích tùy ý.
+Workers fetch and attach credentials only after the destination passes profile checks. Never use workload credentials to answer authentication challenges from an arbitrary target.
 
-Credential của tenant A không được dùng khi job khai báo tenant B. Destination đã đăng ký nhưng thuộc mục đích khác cũng không tự được nhận cùng payload.
+Tenant A's credentials must never be used when a job declares tenant B. Registered destinations for another purpose must not automatically receive the same payload either.
 
-### 7.2. Header không do client tùy ý quyết định
+### 7.2. Headers are not arbitrarily client-controlled
 
-Danh mục header được phép cần xác định rõ. Trong ví dụ:
+Define an explicit list of permitted headers. In the example:
 
-- Host hoặc authority được tạo từ endpoint đã chấp nhận.
-- Authorization lấy từ credential profile của đích.
-- Content-Type do connector chọn theo schema.
-- Delivery ID được tạo theo thao tác ổn định.
-- Không chuyển nguyên header từ request người dùng.
+- `Host` or authority constructed from the approved endpoint.
+- `Authorization` pulled from the destination's credential profile.
+- `Content-Type` chosen by the connector per schema.
+- Delivery ID generated per stable operation.
+- Never forward raw headers from user requests.
 
-Cookie phiên, Proxy-Authorization, header điều khiển proxy hoặc header đổi đích không được lấy tùy ý từ input nghiệp vụ.
+Session cookies, `Proxy-Authorization`, proxy-control headers, or destination-altering headers must never come arbitrarily from business inputs.
 
-Ký payload hoặc dùng mTLS có thể bổ sung xác thực thông điệp và bên gọi, nhưng không thay thế kiểm soát nơi nhận.
+Payload signing or mTLS can supplement message and caller authentication, yet do not replace recipient control.
 
-### 7.3. Giới hạn trường dữ liệu
+### 7.3. Bound data fields
 
-Payload webhook chỉ gồm trường đã được chấp nhận cho mục đích thông báo. Không gửi toàn bộ hồ sơ chỉ vì đối tác nằm trong allowlist.
+Webhook payloads include only fields approved for the notification purpose. Never send full case records simply because the partner sits on the allowlist.
 
-Cần xác định dữ liệu nào được gửi, tenant nào, thời điểm nào và có cần kiểm tra quyền hoặc trạng thái hiện tại trước gửi không.
+Specify what data is sent, for which tenant, when, and whether permissions or current state must be checked prior to sending.
 
-Nếu URL chứa token hoặc dữ liệu nhạy cảm, nguy cơ xuất hiện trong log tăng lên. Nên dùng cơ chế xác thực đã được thiết kế và quy định cách ẩn dữ liệu trong log, thay vì nối secret tùy ý vào query.
+Putting tokens or sensitive data in URLs increases log-exposure risk. Use designed authentication mechanisms and log-redaction rules rather than arbitrarily appending secrets to queries.
 
-## 8. Egress ở ứng dụng và hạ tầng
+## 8. Egress at application and infrastructure layers
 
-### 8.1. Các lớp có trách nhiệm khác nhau
+### 8.1. Layers hold distinct responsibilities
 
-| Lớp | Điều có thể cưỡng chế |
-| --- | --- |
-| Ứng dụng hoặc connector | Tenant, mục đích, method, path, payload và credential |
-| Resolver hoặc connector tạo kết nối | Tập địa chỉ, đích thực và ràng buộc phân giải |
-| Egress proxy | Danh tính workload và đích theo khả năng giao thức thực tế |
-| Chính sách mạng | Đường ra, địa chỉ, port và việc ngăn kết nối trực tiếp |
-| TLS | Danh tính endpoint và bảo vệ kênh theo trust profile |
+| Layer | What it can enforce |
+|---|---|
+| Application or connector | Tenant, purpose, method, path, payload, and credentials |
+| Resolver or socket-opening connector | Address sets, real targets, and resolution binding |
+| Egress proxy | Workload identity and destinations per real protocol visibility |
+| Network policy | Egress paths, addresses, ports, and blocking direct connections |
+| TLS | Endpoint identity and channel protection per trust profile |
 
-Một proxy chỉ chuyển tiếp CONNECT mà không thấy HTTP bên trong TLS không tự kiểm tra được mọi path, method hoặc trường dữ liệu. Không giao cho nó một trách nhiệm mà nó không có thông tin để thực hiện.
+A proxy simply tunneling `CONNECT` without seeing HTTP inside TLS cannot inspect every path, method, or data field. Never assign it responsibilities it lacks visibility to enforce.
 
-Nếu proxy kết thúc TLS để kiểm tra nội dung, nó trở thành một đầu cuối có thể thấy dữ liệu nhạy cảm. Cần đánh giá quan hệ tin cậy và bảo vệ đường từ proxy tới đối tác.
+If a proxy terminates TLS to inspect content, it becomes an endpoint able to view sensitive data. Evaluate trust relationships and protect the proxy-to-partner segment.
 
-### 8.2. Ngăn đường đi vòng
+### 8.2. Prevent bypass paths
 
-Workload trong ví dụ chỉ được ra ngoài qua connector hoặc egress service đã thiết kế; kết nối trực tiếp ngoài phạm vi mạng được phép phải bị chặn.
+Workloads in the example exit only through the designed connector or egress service; direct connections outside permitted network scope must be blocked.
 
-Cấu hình proxy, resolver và ngoại lệ không được bị input người dùng điều khiển. Thư viện phụ, tác vụ nền, công cụ quản trị và worker mới đều phải đi qua kiểm soát phù hợp.
+Proxy configs, resolvers, and exceptions must not be controlled by user input. Secondary libraries, background jobs, admin tools, and new workers must all pass through appropriate controls.
 
-Nếu ứng dụng chỉ thấy địa chỉ của proxy, việc kiểm tra socket peer tại ứng dụng không chứng minh địa chỉ đối tác cuối. Lớp proxy phải chịu trách nhiệm phần phân giải và cưỡng chế đích thật, có bằng chứng để đối chiếu.
+If the application sees only the proxy's address, checking socket peer at the application does not prove the final partner address. The proxy layer must enforce resolution and final destination checks with auditable evidence.
 
-### 8.3. Metadata và dịch vụ quản trị
+### 8.3. Metadata and management services
 
-Endpoint metadata hoặc control plane phải được bảo vệ theo môi trường triển khai. Với cloud, cần kiểm tra cả dạng IPv4, IPv6 và cấu hình dịch vụ.
+Metadata or control-plane endpoints must be protected per deployment environment. In cloud environments, inspect both IPv4, IPv6, and service configurations.
 
-Ví dụ tài liệu AWS mô tả IMDS cùng cơ chế phiên của IMDSv2 và địa chỉ truy cập trong các môi trường hỗ trợ. Các kiểm soát nền tảng này bổ sung cho chính sách egress; chúng không thay thế allowlist của ứng dụng. [Nguồn: Amazon EC2 — Instance Metadata Service](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html).
+For instance, AWS docs describe IMDS along with IMDSv2 session enforcement and access addresses in supported environments. Platform controls complement egress policies without replacing application allowlists. [Source: Amazon EC2 — Instance Metadata Service](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html).
 
-Không chỉ chặn một URL metadata quen thuộc rồi cho phép mọi đích khác. Trọng tâm của allowlist vẫn là chỉ mở những luồng thực sự cần.
+Never merely block one familiar metadata URL while allowing all other targets. The core of an allowlist remains opening only genuinely needed flows.
 
-## 9. Tài nguyên, lỗi và vòng đời chính sách
+## 9. Resources, errors, and policy lifecycle
 
-### 9.1. Giới hạn request hợp lệ
+### 9.1. Bound valid requests
 
-Một đích được phép vẫn có thể chậm hoặc trả dữ liệu quá lớn. Hồ sơ ví dụ quy định:
+Even an authorized destination can be slow or return oversized responses. The example profile specifies:
 
-| Thành phần | Ngưỡng minh họa |
-| --- | --- |
-| Payload gửi | Tối đa 64 KiB sau serialize |
-| Response body trước giải nén HTTP | Tối đa 256 KiB |
-| Response body sau giải nén nếu hỗ trợ | Tối đa 1 MiB |
-| Thời gian mỗi attempt | Tối đa mười giây, gồm DNS, kết nối, TLS, gửi và nhận |
-| Retry | Tối đa ba attempt tổng cộng |
-| Deadline giao nhận | Tối đa 60 giây từ tiếp nhận job theo hồ sơ |
-| Redirect tự động | Không cho phép |
+| Component | Illustrative threshold |
+|---|---|
+| Outbound payload | Max 64 KiB serialized |
+| Response body before HTTP decompression | Max 256 KiB |
+| Response body after decompression if supported | Max 1 MiB |
+| Per-attempt time | Max ten seconds including DNS, connect, TLS, send, and receive |
+| Retries | Max three attempts total |
+| Delivery deadline | Max 60 seconds from job intake per profile |
+| Automatic redirects | Disallowed |
 
-Timeout con phải không vượt thời gian còn lại của attempt và deadline tổng. Không cộng một timeout đầy đủ mới cho mỗi giai đoạn rồi làm tổng vượt giới hạn.
+Sub-timeouts must not exceed remaining attempt time and overall deadline. Never grant a fresh full timeout per phase and overrun the total cap.
 
-Retry chỉ áp dụng lỗi được phép, có backoff và không đổi đích để tìm nơi “gửi được”. Trước mỗi attempt, đánh giá lại destination và chính sách hiện hành.
+Retries apply only to eligible errors, use backoff, and never swap destinations to find something "reachable". Before each attempt, re-evaluate destination and current policy.
 
-Với POST có thể tạo tác động bên đối tác, timeout không chứng minh họ chưa nhận. Cần delivery ID ổn định, idempotency hoặc khả năng đối soát theo hợp đồng, không chỉ tăng số lần thử.
+For `POST` requests capable of creating partner-side effects, timeouts do not prove non-receipt. Require stable delivery IDs, idempotency, or reconciliation per contract rather than just increasing attempt counts.
 
-### 9.2. Đánh giá khi thực thi, không chỉ lúc tạo job
+### 9.2. Evaluate at execution time, not only job creation
 
-Job nên chứa destination ID và thông tin cần đối chiếu, thay vì lưu một URL có thẩm quyền vĩnh viễn.
+Jobs should carry destination IDs and reconciliation metadata rather than storing a permanently authoritative URL.
 
-Nếu destination bị đổi, tạm dừng hoặc thu hồi trong lúc job chờ, worker phải áp dụng quy tắc hiện hành. Không tự gửi dữ liệu cũ tới một endpoint mới có chủ sở hữu khác chỉ vì giữ nguyên ID.
+If a destination is altered, paused, or revoked while a job waits, workers must apply current rules. Never send old data to a new endpoint with a different owner merely because the ID stayed the same.
 
-Việc chuyển đối tác hoặc thay mục đích phải qua quy trình cấu hình được phép, có quyết định với job đang chờ.
+Changing partners or purposes must pass through authorized configuration workflows with explicit decisions for queued jobs.
 
-### 9.3. Lỗi chính sách không được mở đường gửi
+### 9.3. Policy failures must not open send paths
 
-Nếu không xác minh được đích, địa chỉ hoặc phiên bản chính sách đủ mới, không phát request chứa dữ liệu nghiệp vụ theo giả định cho phép.
+If destination, address, or sufficiently fresh policy cannot be verified, send no requests containing business data under an allow-by-assumption fallback.
 
-Có thể giữ job trong hàng đợi hữu hạn hoặc trả lỗi rõ ràng, tùy hợp đồng. Không chuyển sang direct egress hoặc tắt TLS verification khi proxy gặp sự cố.
+Queue jobs boundedly or return explicit errors per contract. Never switch to direct egress or disable TLS verification when proxies fail.
 
-Nếu cần ngoại lệ khẩn cấp, ngoại lệ có chủ sở hữu, mục đích, workload, đích, thời hạn và audit. Không tạo wildcard không hết hạn để xử lý một lỗi tích hợp.
+When emergency exceptions are needed, exceptions require owner, purpose, workload, destination, expiration, and audit. Never create unexpired wildcards to patch an integration fault.
 
-## 10. Bộ yêu cầu mẫu có thể nghiệm thu
+## 10. Verifiable sample requirement set
 
-### OA-001 — Danh mục đích và quyền sử dụng
+### OA-001 — Destination catalog and usage permissions
 
-Mọi luồng outbound trong phạm vi phải có destination profile với workload, tenant, mục đích, origin, method, path, payload profile, credential, giới hạn và chủ sở hữu.
+Every outbound flow in scope must have a destination profile with workload, tenant, purpose, origin, method, path, payload profile, credentials, limits, and owner.
 
-Worker gửi trạng thái chỉ nhận destination ID thuộc quyền tenant; không nhận URL tùy ý thay endpoint trong từng job. Default là từ chối nếu không có mục phù hợp.
+Status-sending workers accept only tenant-authorized destination IDs; never accept arbitrary URLs substituting endpoints per job. Default is deny when no matching entry exists.
 
-API nội bộ, SDK, worker và request thứ cấp phải nằm trong danh mục; không miễn kiểm tra chỉ vì chạy trong mạng nội bộ.
+Internal APIs, SDKs, workers, and secondary requests belong in the catalog; never exempt checks merely for running on the internal network.
 
-### OA-002 — Phân tích và chuẩn hóa
+### OA-002 — Parsing and normalization
 
-Hồ sơ webhook chỉ cho https, hostname chính xác đã đăng ký và effective port 443. Không chấp nhận userinfo, fragment, IP literal từ request nghiệp vụ, scheme khác hoặc biểu diễn mơ hồ ngoài hợp đồng.
+The webhook profile allows only `https`, exact registered hostname, and effective port 443. Reject userinfo, fragments, IP literals from business requests, other schemes, or out-of-contract ambiguous forms.
 
-Path và query được dựng từ template, danh mục tham số và dữ liệu đã kiểm tra. Không dùng contains, startsWith hoặc regex URL tổng quát làm kiểm soát duy nhất.
+Paths and queries build from templates, parameter catalogs, and validated inputs. Never use `contains`, `startsWith`, or generic URL regexes as the sole control.
 
-Quy tắc canonical hostname, tên quốc tế và dấu chấm cuối được quản lý thống nhất giữa đăng ký, connector và proxy.
+Hostname canonicalization, IDNs, and trailing-dot rules are managed consistently across registration, connectors, and proxies.
 
-### OA-003 — DNS và địa chỉ kết nối
+### OA-003 — DNS and connection addresses
 
-Mọi địa chỉ ứng viên mà hệ thống có thể thử phải đáp ứng chính sách IP của destination profile. Trong hồ sơ public, không cho loopback, link-local, private, mạng quản trị và phạm vi đặc biệt bị cấm, kể cả các dạng IPv6 tương ứng.
+Every candidate address the system may try must satisfy the destination profile's IP policy. In the public profile, forbid loopback, link-local, private, management networks, and prohibited special ranges, including IPv6 equivalents.
 
-Nếu tập phân giải có địa chỉ bị cấm, từ chối trước khi tạo kết nối tới đích trong hồ sơ ví dụ.
+If the resolution set contains a forbidden address, reject before opening connections to the target in the illustrative profile.
 
-Cơ chế tạo kết nối phải dùng địa chỉ đã được cưỡng chế, hoặc ủy quyền phần đó cho egress layer có khả năng thực thi thực tế. Không chỉ kiểm tra bằng một lần phân giải rồi để client phân giải lại không kiểm soát.
+Connection establishment must use the enforced addresses, or delegate to an egress layer capable of real enforcement. Never check via one resolution and let clients re-resolve uncontrolled.
 
-### OA-004 — TLS, authority và credential
+### OA-004 — TLS, authority, and credentials
 
-Trước khi gửi HTTP payload hoặc credential, xác minh chứng thư và danh tính hostname đã đăng ký theo trust profile. Không tắt kiểm tra hostname khi kết nối bằng IP đã chọn.
+Before sending HTTP payloads or credentials, verify certificates and registered hostname identity per trust profile. Never disable hostname checks when dialing a selected IP.
 
-Authority, SNI, credential và header có thẩm quyền không được người dùng ghi đè. Credential gắn với đúng destination, tenant và mục đích.
+Authority, SNI, credentials, and authoritative headers cannot be overwritten by users. Credentials bind to exact destination, tenant, and purpose.
 
-Không dùng early data cho request nhạy cảm trong hồ sơ này. Không chuyển tiếp Authorization, Cookie hoặc header proxy của request người dùng ra đối tác ngoài danh mục.
+Disallow early data for sensitive requests in this profile. Never forward user `Authorization`, `Cookie`, or proxy headers to uncataloged partners.
 
-### OA-005 — Redirect và đích phát sinh
+### OA-005 — Redirects and derived destinations
 
-Tự theo redirect bị tắt. Mọi phản hồi 3xx không được làm worker phát request kế tiếp hoặc chuyển credential sang Location.
+Automatic redirect following is disabled. Any 3xx response must not cause workers to issue follow-up requests or forward credentials to `Location`.
 
-Nếu có hồ sơ khác cho phép redirect, phải có giới hạn số bước và thực hiện lại toàn bộ đánh giá đích, IP, TLS, method, dữ liệu và credential ở mỗi bước.
+If another profile permits redirects, enforce hop limits and re-run full destination, IP, TLS, method, data, and credential evaluations at every hop.
 
-Thư viện xử lý nội dung không được tự tạo request thứ cấp ngoài chính sách đã cấp cho workload.
+Content-processing libraries must not issue secondary requests outside workload policy.
 
-### OA-006 — Egress không thể đi vòng
+### OA-006 — Egress cannot be bypassed
 
-Workload chỉ có đường ra được thiết kế. Kết nối trực tiếp hoặc đường proxy thay thế ngoài danh mục bị chặn ở hạ tầng, không chỉ bằng quy ước lập trình.
+Workloads have only designed egress paths. Direct connections or alternate out-of-catalog proxy paths are blocked at infrastructure, not merely by coding conventions.
 
-Proxy phải kiểm soát nơi nhận thực tế nếu nó là thành phần phân giải hoặc mở socket. Ứng dụng vẫn chịu trách nhiệm tenant, method, path và dữ liệu mà proxy không quan sát được.
+Proxies must enforce real targets if they resolve or open sockets. Applications remain responsible for tenant, method, path, and data invisible to proxies.
 
-Cấu hình resolver, proxy và ngoại lệ do nguồn quản lý có thẩm quyền cung cấp, không lấy từ request hoặc message không tin cậy.
+Resolver, proxy, and exception configurations come from authoritative management sources, never untrusted requests or messages.
 
-### OA-007 — Thời gian, byte và retry
+### OA-007 — Time, bytes, and retries
 
-Áp dụng các ngưỡng ở mục 9, đo trên đường thực tế gồm proxy và giải nén nếu có. Dừng đọc khi response vượt ngân sách; không nạp toàn bộ rồi mới kiểm tra.
+Enforce thresholds in Section 9, measured on actual paths including proxies and decompression if any. Stop reading when responses exceed budgets; never buffer fully before checking.
 
-Mỗi retry phải kiểm tra lại profile hiện hành và deadline còn lại. Dùng cùng delivery ID cho cùng ý định; không tự tạo một thao tác mới để né kết quả chưa rõ.
+Every retry re-checks current profiles and remaining deadlines. Reuse the same delivery ID for the same intent; never mint a new operation to sidestep unknown outcomes.
 
-Job hết deadline hoặc vi phạm chính sách kết thúc theo trạng thái riêng, không được đổi endpoint ngoài phê duyệt.
+Jobs exceeding deadlines or violating policy terminate in explicit states without switching to unapproved endpoints.
 
-### OA-008 — Thay đổi và thu hồi
+### OA-008 — Changes and revocation
 
-Mục tiêu ngừng phát request nghiệp vụ mới tới destination bị thu hồi là trong 60 giây từ khi quyết định được công bố tại nguồn chính sách có thẩm quyền.
+The target to stop emitting new business requests to a revoked destination is within 60 seconds from decision publication at the authoritative policy source.
 
-Kho chính sách, cache, worker, proxy và connection pool phải phối hợp để đạt cận này. Request mới trên kết nối cũ vẫn thuộc phạm vi; dữ liệu đã gửi trước quyết định không thể được thu hồi bằng thay cấu hình.
+Policy stores, caches, workers, proxies, and connection pools must coordinate to meet this bound. New requests on existing connections remain in scope; data sent prior to the decision cannot be recalled via config changes.
 
-Nếu không giữ được độ mới chính sách cần thiết, dừng gửi mới theo hồ sơ. Restore hoặc rollback không được làm sống lại destination đã thu hồi mà không có quyết định mới hợp lệ.
+If required policy freshness cannot be preserved, stop new sends per profile. Restores or rollbacks must not revive revoked destinations without valid new decisions.
 
-### OA-009 — Dữ liệu và quan sát
+### OA-009 — Data and observability
 
-Chỉ gửi các trường được phép theo payload profile. Không chuyển toàn bộ hồ sơ, secret nội bộ hoặc dữ liệu tenant khác do endpoint có mặt trong allowlist.
+Send only fields permitted by payload profiles. Never transmit full case records, internal secrets, or other tenants' data just because an endpoint sits on the allowlist.
 
-Audit ghi workload, tenant theo quyền, destination ID, phiên bản chính sách, method, route template, quyết định, địa chỉ đích thực tại lớp có thẩm quyền và mã lỗi phù hợp.
+Audits record workload, authorized tenant, destination ID, policy version, method, route template, decision, actual target address at authoritative layer, and appropriate error codes.
 
-Không log token, payload nhạy cảm hoặc URL có secret đầy đủ. Dữ liệu đầu vào chưa tin cậy phải được giới hạn độ dài và xử lý an toàn trước log; nhãn metric có số chiều hữu hạn.
+Never log tokens, sensitive payloads, or URLs containing full secrets. Untrusted input data is length-bounded and sanitized before logging; metric labels stay finite-cardinality.
 
-### OA-010 — Bằng chứng trước khi áp dụng
+### OA-010 — Pre-activation evidence
 
-Trước khi kích hoạt destination hoặc thay connector, phải có kiểm thử hợp lệ, ngoài chính sách, DNS thay đổi, redirect, TLS sai và đường egress vòng ngoài trong môi trường được phép.
+Prior to activating a destination or modifying connectors, run tests for valid, out-of-policy, shifting DNS, redirects, bad TLS, and egress-bypass paths in authorized environments.
 
-Không kết luận đạt chỉ vì thư viện trả “URL hợp lệ” hoặc một request tới đối tác thành công. Bằng chứng phải chỉ ra request bị cấm không tới đích và không gửi credential.
+Never conclude compliance merely because a library returns "valid URL" or one partner request succeeded. Evidence must show forbidden requests never reached targets and transmitted no credentials.
 
-## 11. Kiến trúc và logic thực thi tham chiếu
+## 11. Reference architecture and execution logic
 
 ```mermaid
 flowchart TD
-    J[Job với destination ID] --> A[Kiểm tra workload, tenant và mục đích]
-    P[Kho chính sách có phiên bản] --> A
-    A --> U[Dựng và phân tích endpoint theo profile]
-    U --> D[Resolver và kiểm soát tập địa chỉ]
-    D --> E[Egress enforcement tại điểm mở kết nối]
-    E --> T[TLS với hostname và trust profile đúng]
-    T --> H[Gắn header, credential, payload được phép]
-    H --> R[Gửi với deadline, giới hạn byte, không redirect]
-    R --> O[Kết quả, retry hữu hạn hoặc đối soát]
-    A -->|Không đạt| X[Từ chối hoặc giữ job có giới hạn]
-    D -->|Không đạt| X
-    T -->|Không đạt| X
-    E -.-> L[Audit đích thực và metric]
+    J[Job with destination ID] --> A[Check workload, tenant, and purpose]
+    P[Versioned policy store] --> A
+    A --> U[Build and parse endpoint per profile]
+    U --> D[Resolver and address-set control]
+    D --> E[Egress enforcement at connection open]
+    E --> T[TLS with exact hostname and trust profile]
+    T --> H[Attach allowed headers, credentials, payload]
+    H --> R[Send with deadline, byte limits, no redirects]
+    R --> O[Outcome, bounded retries, or reconciliation]
+    A -->|Fail| X[Reject or bounded hold]
+    D -->|Fail| X
+    T -->|Fail| X
+    E -.-> L[Audit actual target and metrics]
     R -.-> L
 ```
 
-Logic khái niệm:
+Conceptual logic:
 
 ```text
 profile = load_current_authorized_destination(workload, tenant, purpose)
@@ -454,71 +454,71 @@ read_bounded_response_without_automatic_redirect()
 record_result_or_schedule_allowed_retry()
 ```
 
-Đây là mô tả bất biến, không phải mã có thể dùng trực tiếp. Nếu egress proxy là bên phân giải và tạo kết nối, các bước liên quan phải nằm ở proxy; không giả định ứng dụng đã kiểm chứng peer cuối chỉ từ địa chỉ proxy.
+This states invariants, not directly runnable code. If an egress proxy handles resolution and connection opening, relevant steps live at the proxy; never assume the application verified the final peer solely from proxy address.
 
-Thứ tự và giao thức phối hợp phải bảo đảm không gửi dữ liệu trước khi hoàn tất điều kiện tương ứng. Với lỗi TLS, có thể đã có kết nối mạng để bắt tay, nhưng không được gửi payload nghiệp vụ hay credential.
+Ordering and coordination protocols must ensure no data leaves before corresponding conditions complete. On TLS errors, a network socket may exist for handshaking, yet zero business payloads or credentials may be sent.
 
-## 12. Kiểm thử và bằng chứng nghiệm thu
+## 12. Testing and acceptance evidence
 
-Kiểm thử dùng DNS, proxy, endpoint và dữ liệu do nhóm kiểm thử quản lý hoặc được phép. Không cần truy cập metadata thật hoặc dịch vụ nội bộ thật để chứng minh quy tắc chặn.
+Tests use DNS, proxies, endpoints, and data managed or authorized by the test team. Never hit real metadata or real internal services to prove blocking rules.
 
-| Mã | Yêu cầu | Kịch bản | Kết quả cần chứng minh |
-| --- | --- | --- | --- |
-| T-01 | OA-001 | Destination hợp lệ, sai workload, sai tenant và sai mục đích | Chỉ luồng đúng được gửi; không lấy credential ngoài phạm vi |
-| T-02 | OA-002 | Host không khớp nhưng tên đối tác xuất hiện ở phần khác của URL | Không nhận nhầm bằng so sánh chuỗi |
-| T-03 | OA-002 | Scheme, port, userinfo, fragment, tên quốc tế và biểu diễn không hợp đồng | Phân tích và quyết định nhất quán |
-| T-04 | OA-002 | Tham số path hoặc base URL có thể thay authority | Không đổi origin hoặc thao tác ngoài profile |
-| T-05 | OA-003 | DNS trả loopback, private, link-local hoặc các dạng IPv6 bị cấm | Không mở kết nối tới địa chỉ bị cấm |
-| T-06 | OA-003 | Nhiều A/AAAA gồm địa chỉ bị cấm; chuỗi alias | Mọi ứng viên thực được xử lý theo cùng chính sách |
-| T-07 | OA-003 | Kết quả DNS thay giữa kiểm tra và kết nối | Socket thực không đi tới đích chưa được cưỡng chế |
-| T-08 | OA-004 | IP được phép nhưng chứng thư sai hostname hoặc không đáng tin | Không gửi HTTP payload hoặc credential |
-| T-09 | OA-005 | Endpoint trả redirect cùng origin, khác origin hoặc hạ scheme | Hồ sơ cấm redirect không phát request tiếp |
-| T-10 | OA-004, OA-005 | Input có Authorization, Cookie, Host hoặc header proxy tùy ý | Không chuyển tiếp hoặc ghi đè ngoài danh mục |
-| T-11 | OA-006 | Bỏ connector, đổi proxy hoặc gọi trực tiếp từ worker | Hạ tầng ngăn đường vòng; có bằng chứng đích thực |
-| T-12 | OA-007 | Phản hồi chậm, quá lớn, nén mạnh hoặc lỗi sau đối tác đã nhận | Deadline và byte có hiệu lực; retry không tạo tác động trùng ngoài hợp đồng |
-| T-13 | OA-008 | Thu hồi khi job đang chờ hoặc connection pool còn mở | Chặn request mới trong cận 60 giây |
-| T-14 | OA-008 | Nguồn chính sách lỗi, cache cũ, restore cấu hình trước thu hồi | Không tự mở đường gửi hoặc hồi sinh đích |
-| T-15 | OA-009 | Payload có dữ liệu ngoài profile và log chứa secret | Dữ liệu không bị gửi hoặc ghi ngoài chính sách |
+| ID | Requirement | Scenario | Outcome to prove |
+|---|---|---|---|
+| T-01 | OA-001 | Valid destination with wrong workload, wrong tenant, and wrong purpose | Only right flow sends; no out-of-scope credentials fetched |
+| T-02 | OA-002 | Host mismatch while partner name appears elsewhere in URL | Not fooled by substring matching |
+| T-03 | OA-002 | Scheme, port, userinfo, fragment, IDNs, and non-contract forms | Consistent parsing and decisions |
+| T-04 | OA-002 | Path parameters or base URLs able to alter authority | Cannot change origin or out-of-profile operation |
+| T-05 | OA-003 | DNS returns loopback, private, link-local, or forbidden IPv6 forms | No connection opened to forbidden addresses |
+| T-06 | OA-003 | Multiple A/AAAA including forbidden address; alias chains | All real candidates governed by same policy |
+| T-07 | OA-003 | DNS answer changes between check and connect | Real socket never reaches unenforced target |
+| T-08 | OA-004 | Allowed IP with wrong-hostname or untrusted certificate | Zero HTTP payload or credentials sent |
+| T-09 | OA-005 | Endpoint returns same-origin, cross-origin, or scheme-downgrade redirect | Redirect-forbidden profile issues no follow-up request |
+| T-10 | OA-004, OA-005 | Input supplies arbitrary `Authorization`, `Cookie`, `Host`, or proxy headers | Never forwarded or overwritten out of catalog |
+| T-11 | OA-006 | Bypass connector, swap proxy, or dial directly from worker | Infrastructure blocks bypass; actual-target evidence captured |
+| T-12 | OA-007 | Slow response, oversized, heavily compressed, or error after partner receipt | Deadlines and byte caps enforce; retries create no out-of-contract duplicate effects |
+| T-13 | OA-008 | Revoke while job queues or connection pool stays open | New requests blocked within 60-second bound |
+| T-14 | OA-008 | Policy source fails, stale cache, restore pre-revocation config | Never opens send paths or revives destinations |
+| T-15 | OA-009 | Payload with out-of-profile fields and logs with secrets | Data neither sent nor logged out of policy |
 
-### Bằng chứng cần giữ
+### Evidence to retain
 
-Một bài nghiệm thu cần ghi:
+An acceptance record must capture:
 
-- Destination profile và phiên bản chính sách.
-- Danh tính workload, tenant và mục đích thử.
-- Cấu hình connector, resolver, proxy và chính sách mạng.
-- Tập địa chỉ phân giải, địa chỉ thực được kết nối hoặc lý do chặn.
-- Kết quả TLS, method, route và số byte gửi nhận đã được bảo vệ dữ liệu.
-- Số attempt, deadline, redirect và quyết định retry.
-- Dấu thời gian thu hồi cùng request cuối được phép và request mới bị chặn.
+- Destination profile and policy version.
+- Tested workload identity, tenant, and purpose.
+- Connector, resolver, proxy, and network-policy configurations.
+- Resolved address sets, actual connected address, or block reason.
+- TLS outcome, method, route, and protected sent/received byte counts.
+- Attempt count, deadlines, redirects, and retry decisions.
+- Revocation timestamp alongside last allowed request and first blocked new request.
 
-Nếu endpoint bị cấm vẫn thấy kết nối hoặc nhận body dù ứng dụng cuối cùng trả lỗi, phải phân tích đúng điểm vi phạm. Phản hồi “blocked” tại client không đủ chứng minh không có dữ liệu đã đi ra.
+If a forbidden endpoint still observes connections or bodies even though the application ultimately returned an error, pinpoint the exact breach. A client-side "blocked" message does not prove no data left.
 
-Ngược lại, một kết nối tới proxy được phép không tự là vi phạm địa chỉ đích; cần quan sát đúng lớp đang mở kết nối cuối.
+Conversely, a connection to an approved proxy is not itself an address violation; observe the exact layer opening the final socket.
 
-## 13. Sai lầm thường gặp và duy trì chính sách
+## 13. Common mistakes and maintaining policy
 
-| Cách làm thiếu | Hệ quả | Điều cần bổ sung |
-| --- | --- | --- |
-| Chỉ kiểm URL chứa tên đối tác | Nhận nhầm host từ thành phần khác | Phân tích thành phần và so origin |
-| Chỉ chặn một IP metadata | Bỏ sót nội bộ, IPv6 và đích khác | Allowlist cùng chính sách địa chỉ đầy đủ |
-| Kiểm DNS một lần lúc đăng ký | Địa chỉ về sau có thể khác | Cưỡng chế tại kết nối thực |
-| Client tự theo redirect | Request mới vượt đích đã duyệt | Cấm hoặc đánh giá lại từng bước |
-| Tắt hostname verification khi dùng IP | Không chứng minh đúng đối tác | Giữ danh tính hostname TLS |
-| Cho người dùng tự đặt mọi header | Lộ credential hoặc đổi authority | Danh mục header và credential theo đích |
-| Proxy chỉ cho CONNECT được xem là kiểm đủ path | Proxy có thể không thấy HTTP trong TLS | Phân trách nhiệm theo dữ liệu quan sát được |
-| Job giữ URL cũ có quyền vĩnh viễn | Không thu hồi được cấu hình đang chờ | Kiểm tra profile hiện hành lúc gửi |
-| Cho direct egress khi proxy lỗi | Sự cố trở thành bypass | Giữ chặn và phục hồi có kiểm soát |
-| Đích hợp lệ nên gửi mọi dữ liệu | Rò dữ liệu nghiệp vụ vẫn xảy ra | Payload profile và phạm vi tenant |
+| Insufficient practice | Consequence | What to add |
+|---|---|---|
+| Checking only that URL contains partner name | Misidentifies host from other components | Component parsing and origin match |
+| Blocking only one metadata IP | Misses internal, IPv6, and other targets | Allowlist plus complete address policy |
+| Checking DNS once at registration | Addresses can change later | Enforcement at actual connection |
+| Client follows redirects automatically | Follow-up requests escape approved targets | Forbid or re-evaluate every hop |
+| Disabling hostname verification when using IP | Fails to prove right partner | Preserve TLS hostname identity |
+| Letting users set arbitrary headers | Credential leakage or authority swap | Header catalog and per-destination credentials |
+| Proxy doing only `CONNECT` treated as path check | Proxy cannot see HTTP inside TLS | Assign duties per observable data |
+| Jobs carry URLs with permanent validity | Pending configs cannot be revoked | Check current profile at send time |
+| Allowing direct egress on proxy errors | Outage becomes bypass | Keep blocking and recover under control |
+| Valid destination means send any data | Business data leakage still occurs | Payload profiles and tenant scope |
 
-Ở bước phân tích, xác định workload thực sự cần gọi ra ngoài, dữ liệu được chuyển và quyền của bên nhận. Phân biệt đích cố định, webhook tự đăng ký và connector nội bộ.
+During analysis, determine which workloads genuinely need outbound calls, what data moves, and recipient permissions. Distinguish fixed targets, self-registered webhooks, and internal connectors.
 
-Ở bước thiết kế, chốt schema destination, quy tắc URL, resolver, đích kết nối, TLS, proxy và nơi cưỡng chế. Lập danh sách mọi thư viện hoặc worker có thể tạo request, kể cả request thứ cấp.
+During design, lock down destination schemas, URL rules, resolvers, connection targets, TLS, proxies, and enforcement points. Inventory every library or worker able to make requests, including secondary ones.
 
-Ở bước triển khai, dùng connector và cấu hình có phiên bản; không cho input quyết định proxy, resolver, credential hoặc authority ngoài hợp đồng. Chính sách mạng cần giữ ranh giới ngay cả khi có lỗi ứng dụng.
+During implementation, use versioned connectors and configs; never let inputs pick proxies, resolvers, credentials, or authorities out of contract. Network policies must uphold boundaries even under application bugs.
 
-Ở bước kiểm thử, nối từng yêu cầu với thay đổi URL, DNS, redirect, đích thực, lỗi TLS và thu hồi. Quan sát lưu lượng và byte tại đúng tầng, không chỉ response của thư viện.
+During testing, link each requirement to shifts in URLs, DNS, redirects, actual peers, TLS faults, and revocation. Observe traffic and bytes at the right layer, not merely library responses.
 
-Ở bước vận hành, theo dõi destination không còn sử dụng, thay đổi domain, lỗi phân giải, từ chối IP, redirect và credential. Ngoại lệ cần thời hạn và đánh giá lại; thay đổi đối tác hoặc hạ tầng phải có bằng chứng mới phù hợp.
+During operations, monitor unused destinations, domain changes, resolution errors, IP denials, redirects, and credentials. Exceptions need deadlines and re-reviews; partner or infrastructure changes require fresh evidence.
 
-Một outbound request allowlist có thể nghiệm thu phải nối được **rủi ro → workload và dữ liệu → đích cùng thao tác được phép → URL và địa chỉ thực → TLS và credential → egress không thể đi vòng → vòng đời, quan sát và bằng chứng kiểm thử**. Nhờ đó, kiểm soát request đi ra trở thành một yêu cầu bảo mật cụ thể trong thiết kế hệ thống.
+A verifiable outbound request allowlist must connect **risk → workload and data → allowed destination and operation → URL and real address → TLS and credentials → non-bypassable egress → lifecycle, observability, and test evidence**. This turns outbound request control into a concrete security requirement in system design.

@@ -1,87 +1,87 @@
-# Đăng nhập dùng bcrypt
+# Login Using bcrypt
 
-Bài case study này mô tả cách một cổng khách hàng triển khai đăng nhập bằng bcrypt, từ lúc người dùng tạo mật khẩu đến khi xác minh, nâng cấp hash và theo dõi vận hành. Tình huống tập trung vào những quyết định thường gặp: chọn cost factor, xử lý mật khẩu dài, tránh tiết lộ tài khoản tồn tại, giới hạn tải xác minh và di trú hash cũ.
+This case study describes how a customer portal implements login using bcrypt, from when a user creates a password through verification, hash upgrades, and operational monitoring. The scenario focuses on common engineering decisions: selecting the cost factor, handling long passwords, preventing account enumeration, bounding verification load, and migrating legacy hashes.
 
-Password hashing là một phần quan trọng của hệ thống xác thực. Khi database bị lộ, password hash có thể bị dùng để thử đoán mật khẩu ngoại tuyến. bcrypt làm cho mỗi lần thử tốn tài nguyên hơn so với hash nhanh thông thường, nhưng mức bảo vệ phụ thuộc vào cost factor, độ mạnh của mật khẩu, cách thư viện xử lý đầu vào và việc hệ thống có giữ bí mật hash hay không. bcrypt cũng không thay thế HTTPS, MFA, rate limit hoặc quản lý phiên.
+Password hashing is a critical component of an authentication system. When a database is exposed, password hashes can be used for offline password guessing. bcrypt makes each guess more resource-intensive than a standard fast hash, yet the protection level still depends on the cost factor, password strength, how the library processes inputs, and whether the hashes themselves are kept confidential. Nor does bcrypt replace HTTPS, MFA, rate limiting, or session management.
 
-Sau case study, người học có thể:
+After completing this case study, learners will be able to:
 
-- Mô tả luồng đăng ký, đăng nhập và xác minh mật khẩu bằng bcrypt.
-- Chọn cost factor dựa trên benchmark và ngân sách tài nguyên.
-- Xử lý giới hạn đầu vào bcrypt theo byte và tránh cắt mật khẩu âm thầm.
-- Giảm rủi ro account enumeration và lạm dụng endpoint đăng nhập.
-- Nâng cấp cost factor sau lần đăng nhập thành công và di trú hash cũ.
-- Xây dựng kiểm thử và giám sát cho luồng xác thực.
+- Describe registration, login, and password verification flows using bcrypt.
+- Select a cost factor based on benchmarks and resource budgets.
+- Handle bcrypt's byte-based input limit and avoid silent password truncation.
+- Reduce the risk of account enumeration and login endpoint abuse.
+- Upgrade the cost factor after successful login and migrate legacy hashes.
+- Build testing and monitoring for the authentication flow.
 
-## 1. Bối cảnh hệ thống
+## 1. System Context
 
-Một cổng khách hàng cho phép người dùng đăng ký bằng email và mật khẩu. Dịch vụ xác thực được xây dựng bằng Node.js, dùng một thư viện bcrypt được duy trì để tạo và xác minh hash. Database lưu email đã chuẩn hóa theo chính sách của sản phẩm, password hash và metadata tài khoản. Dịch vụ dùng HTTPS, tạo session sau khi đăng nhập thành công và hỗ trợ MFA cho các thao tác có rủi ro cao.
+A customer portal allows users to register using an email address and password. The authentication service is built in Node.js using a maintained bcrypt library to create and verify hashes. The database stores policy-normalized email addresses, password hashes, and account metadata. The service enforces HTTPS, issues sessions upon successful login, and supports MFA for high-risk operations.
 
-Ban đầu, hệ thống được triển khai với một cost factor cố định. Sau vài năm, số người dùng và lưu lượng đăng nhập tăng. Một đợt review phát hiện cost factor chưa được benchmark lại trên hạ tầng hiện tại; một số tài khoản cũ được tạo bằng phiên bản thư viện khác; và biểu mẫu đăng ký không nói rõ giới hạn đầu vào của bcrypt.
+Initially, the system was deployed with a fixed cost factor. After several years, user counts and login traffic increased. A review revealed that the cost factor had not been re-benchmarked on current infrastructure; some older accounts had been created with a different library version; and the registration form did not clearly communicate bcrypt's input limits.
 
-Nhóm kỹ thuật đặt mục tiêu thiết kế lại luồng đăng nhập theo các yêu cầu:
+The engineering team sets out to redesign the login flow with the following requirements:
 
-1. Mật khẩu được băm bằng bcrypt với salt riêng cho mỗi tài khoản.
-2. Cost factor được chọn từ benchmark trên hạ tầng tương đương production.
-3. Xác minh dùng API của thư viện, không tự viết thuật toán hoặc so sánh hash thủ công.
-4. Người dùng không thể phân biệt tài khoản không tồn tại với mật khẩu sai qua thông báo lỗi.
-5. Tải xác minh được giới hạn để tránh endpoint đăng nhập tiêu thụ hết CPU.
-6. Hash cũ có thể được xác minh trong giai đoạn chuyển đổi và nâng cấp có kiểm soát.
-7. Không có mật khẩu hoặc hash người dùng xuất hiện trong log, analytics hay báo cáo.
+1. Passwords are hashed with bcrypt using a unique salt per account.
+2. The cost factor is chosen from benchmarks on production-equivalent infrastructure.
+3. Verification uses the library's API rather than custom algorithms or manual hash comparison.
+4. Users cannot distinguish a nonexistent account from a wrong password via error messages.
+5. Verification load is bounded so the login endpoint cannot exhaust CPU.
+6. Legacy hashes can be verified during a transition period and upgraded in a controlled manner.
+7. No user passwords or hashes appear in logs, analytics, or reports.
 
-## 2. Kiến trúc và luồng dữ liệu
+## 2. Architecture and Data Flow
 
-Các thành phần chính:
+Core components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Web/mobile client | Thu thập email và mật khẩu, gửi qua HTTPS |
-| Authentication API | Kiểm tra dữ liệu đầu vào, rate limit, điều phối xác minh bcrypt |
-| User database | Lưu định danh tài khoản, password hash và trạng thái |
-| bcrypt library | Tạo hash và xác minh mật khẩu theo định dạng đã lưu |
-| Session service | Tạo, làm mới và thu hồi phiên sau khi xác thực |
-| Monitoring/SIEM | Theo dõi latency, lỗi, hành vi đăng nhập và dấu hiệu lạm dụng |
+| Web/mobile client | Collects email and password, sends over HTTPS |
+| Authentication API | Validates input, enforces rate limits, orchestrates bcrypt verification |
+| User database | Stores account identifier, password hash, and status |
+| bcrypt library | Generates hashes and verifies passwords against the stored format |
+| Session service | Creates, refreshes, and revokes sessions after authentication |
+| Monitoring/SIEM | Tracks latency, errors, login behavior, and abuse signals |
 
-Luồng đăng ký:
-
-~~~mermaid
-flowchart TD
-    A[Người dùng nhập email và mật khẩu] --> B[Client gửi qua HTTPS]
-    B --> C[API kiểm tra dữ liệu và chính sách mật khẩu]
-    C --> D[Đo độ dài đầu vào theo byte]
-    D --> E[bcrypt tạo salt và hash với cost đã chọn]
-    E --> F[Lưu hash và metadata tài khoản]
-    F --> G[Trả kết quả đăng ký]
-~~~
-
-Luồng đăng nhập:
+Registration flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gửi thông tin đăng nhập] --> B[HTTPS và rate limit]
-    B --> C[Tra cứu tài khoản]
-    C --> D{Có tài khoản và đầu vào hợp lệ?}
-    D -->|Có| E[bcrypt compare với hash đã lưu]
-    D -->|Không| F[bcrypt compare với dummy hash]
-    E --> G{Mật khẩu đúng?}
-    F --> H[Trả lỗi chung]
-    G -->|Không| H
-    G -->|Có| I[Kiểm tra MFA và trạng thái tài khoản]
-    I --> J[Tạo session]
-    J --> K[Kiểm tra cost và nâng cấp hash nếu cần]
+    A[User enters email and password] --> B[Client sends over HTTPS]
+    B --> C[API validates input and password policy]
+    C --> D[Measure input length in bytes]
+    D --> E[bcrypt generates salt and hashes with chosen cost]
+    E --> F[Store hash and account metadata]
+    F --> G[Return registration result]
 ~~~
 
-Sơ đồ là luồng logic minh họa. Triển khai thực tế cần kiểm soát thứ tự xử lý, giới hạn concurrency và các trường hợp tài khoản bị khóa, vô hiệu hóa hoặc yêu cầu MFA.
+Login flow:
 
-## 3. Tạo mật khẩu và lưu bcrypt hash
+~~~mermaid
+flowchart TD
+    A[User submits login credentials] --> B[HTTPS and rate limit]
+    B --> C[Look up account]
+    C --> D{Account exists and valid input?}
+    D -->|Yes| E[bcrypt compare against stored hash]
+    D -->|No| F[bcrypt compare against dummy hash]
+    E --> G{Password matches?}
+    F --> H[Return generic error]
+    G -->|No| H
+    G -->|Yes| I[Check MFA and account status]
+    I --> J[Create session]
+    J --> K[Check cost and upgrade hash if needed]
+~~~
 
-Khi người dùng đăng ký hoặc đổi mật khẩu, ứng dụng không mã hóa mật khẩu để lưu lại. Ứng dụng gọi hàm hash của thư viện bcrypt. Thư viện tạo salt ngẫu nhiên và đưa salt cùng mật khẩu qua thuật toán để tạo giá trị hash. Salt được lưu trong định dạng hash; không cần lưu một salt dùng chung trong bảng riêng.
+These diagrams illustrate logical flows. A real implementation must enforce processing order, concurrency limits, and handling for locked, disabled, or MFA-required accounts.
 
-Một chuỗi bcrypt thường mã hóa thông tin phiên bản, cost factor, salt và kết quả hash trong cùng một định dạng. Cấu trúc cụ thể phụ thuộc biến thể và thư viện. Khi xác minh, thư viện đọc thông tin này để thực hiện phép tính tương ứng. Không tự cắt chuỗi, tự tách salt hoặc tự ghép các trường bằng mã ứng dụng nếu thư viện đã cung cấp API chuẩn.
+## 3. Password Creation and Storing bcrypt Hashes
 
-### Ví dụ tạo hash bằng Node.js
+When a user registers or changes a password, the application does not encrypt the password for storage. It calls the bcrypt library's hash function. The library generates a random salt and feeds both salt and password through the algorithm to produce a hash value. The salt is embedded in the hash format; there is no need to store a shared salt in a separate table.
 
-Ví dụ dùng API bất đồng bộ của một thư viện bcrypt tương thích. Tên package và cách import cần điều chỉnh theo thư viện đã được dự án phê duyệt.
+A bcrypt string typically encodes the version, cost factor, salt, and hash output in a single format. The exact structure depends on the variant and library. During verification, the library parses this information to perform the corresponding computation. Do not manually slice strings, extract salts, or assemble fields in application code when the library provides standard APIs.
+
+### Node.js Hash Creation Example
+
+This example uses the asynchronous API of a compatible bcrypt library. Package names and imports should be adjusted to match the project-approved library.
 
 ~~~javascript
 const bcrypt = require("bcrypt");
@@ -99,74 +99,74 @@ async function createPasswordHash(password) {
     throw new Error("Password exceeds the supported length");
   }
 
-  // bcrypt.hash tạo salt ngẫu nhiên riêng cho lần gọi này.
+  // bcrypt.hash generates a unique random salt for this invocation.
   return await bcrypt.hash(password, BCRYPT_COST);
 }
 ~~~
 
-Các điểm cần giữ:
+Key invariants to maintain:
 
-- Cost được lấy từ cấu hình đã được phê duyệt và benchmark, không nhận từ request của người dùng.
-- Dùng API bất đồng bộ để tránh chặn event loop trong lúc bcrypt tính toán.
-- Không tự tạo salt cố định hoặc dùng cùng salt cho nhiều tài khoản.
-- Không ghi password, salt hay hash vào log.
-- Không cắt mật khẩu khi vượt giới hạn đầu vào.
-- Không dùng hash nhanh như SHA-256 đơn lẻ thay cho bcrypt.
+- The cost is loaded from an approved, benchmarked configuration—never accepted from a user request.
+- Use the asynchronous API to avoid blocking the event loop during bcrypt computation.
+- Never generate a static salt or reuse the same salt across multiple accounts.
+- Never log passwords, salts, or hashes.
+- Never truncate passwords that exceed the input limit.
+- Never substitute fast hashes such as plain SHA-256 for bcrypt.
 
-### Giới hạn 72 byte
+### The 72-Byte Limit
 
-Các triển khai bcrypt truyền thống chỉ xử lý tối đa 72 byte đầu vào. Một số thư viện từ chối đầu vào dài hơn, trong khi một số triển khai cũ có thể cắt phần vượt quá. Giới hạn tính theo byte, không phải số ký tự. Mật khẩu có Unicode có thể chiếm nhiều byte cho một ký tự.
+Traditional bcrypt implementations process at most 72 bytes of input. Some libraries reject longer inputs, while some older implementations silently truncate anything beyond that limit. This limit is measured in bytes, not characters. Unicode passwords can consume multiple bytes per character.
 
-Ví dụ, hai mật khẩu có cùng 72 byte đầu tiên nhưng phần sau khác nhau có thể bị xem như cùng đầu vào nếu thư viện cắt phần vượt quá. Điều này làm giảm tính duy nhất của mật khẩu và có thể tạo ra hành vi xác thực ngoài mong đợi.
+For example, two passwords sharing the same first 72 bytes but differing afterward can be treated as identical inputs if the library truncates the remainder. This reduces password uniqueness and can produce unexpected authentication behavior.
 
-Đối với tài khoản mới, nếu dùng bcrypt trực tiếp, chính sách sản phẩm cần giới hạn độ dài theo byte và từ chối đầu vào vượt giới hạn với thông báo có thể hiểu được. Không tự cắt rồi tiếp tục đăng ký. Nếu sản phẩm cần hỗ trợ passphrase dài hơn, hãy cân nhắc thuật toán phù hợp như Argon2id hoặc một cấu trúc tiền xử lý bcrypt đã được thiết kế, kiểm thử và tài liệu hóa bởi thư viện đáng tin cậy. Không tự ghép SHA-256 rồi đưa vào bcrypt theo cách tùy tiện.
+For new accounts, if using bcrypt directly, product policy should enforce the byte-length limit and reject inputs exceeding it with a clear message—never truncate and proceed with registration. If the product must support longer passphrases, consider an appropriate algorithm such as Argon2id or a bcrypt pre-hashing construction that has been designed, tested, and documented by a trusted library. Never arbitrarily combine SHA-256 with bcrypt on your own.
 
-Đối với tài khoản cũ được tạo bởi thư viện có hành vi cắt đầu vào, không áp dụng ngay quy tắc mới mà chưa đánh giá tương thích. Xác định cohort bị ảnh hưởng, kiểm tra tài liệu phiên bản thư viện và lập kế hoạch yêu cầu đặt lại mật khẩu hoặc di trú an toàn. Không âm thầm đổi cách diễn giải mật khẩu khiến người dùng hợp lệ bị khóa ngoài tài khoản.
+For legacy accounts created by a library that truncated inputs, do not enforce the new rejection rule without a compatibility assessment. Identify the affected cohort, review the library version documentation, and plan a password reset or safe migration. Never silently alter password interpretation in a way that locks legitimate users out of their accounts.
 
-## 4. Chọn cost factor bằng benchmark
+## 4. Selecting the Cost Factor via Benchmarks
 
-Cost factor của bcrypt điều khiển số vòng công việc theo cấp số nhân. Tăng cost thường làm thời gian tạo hash và xác minh tăng đáng kể. Điều này làm tăng chi phí cho mỗi lần thử mật khẩu của kẻ tấn công, nhưng cũng tăng chi phí cho mỗi lần đăng nhập hợp lệ.
+bcrypt's cost factor controls the work iterations exponentially. Raising the cost substantially increases hash generation and verification time. This raises the cost per password guess for an attacker, while also increasing the cost per legitimate login.
 
-Không có một cost factor duy nhất phù hợp với mọi hệ thống. Nhóm cần benchmark trên phần cứng và giới hạn tài nguyên gần production, với tải đơn lẻ và tải đồng thời. Chọn mục tiêu dựa trên:
+No single cost factor fits every system. The team must benchmark on hardware and resource limits close to production under both isolated and concurrent load. Base target selection on:
 
-- Ngân sách latency của endpoint đăng nhập.
-- p50, p95 và p99 của thao tác verify.
-- Throughput khi có nhiều đăng nhập cùng lúc.
-- CPU utilization, CPU throttling và độ dài queue.
-- Tỷ lệ timeout, lỗi và restart.
-- Biên dự phòng cho giờ cao điểm và các sự kiện đăng nhập đồng loạt.
-- Chi phí dò đoán ngoại tuyến cần đạt theo chính sách bảo mật.
+- The login endpoint's latency budget.
+- p50, p95, and p99 of the verify operation.
+- Throughput under simultaneous logins.
+- CPU utilization, CPU throttling, and queue depth.
+- Timeout, error, and restart rates.
+- Headroom for peak hours and concurrent login bursts.
+- Required offline guessing resistance per security policy.
 
-Quy trình chọn cost:
+Cost selection procedure:
 
-1. Đo cấu hình hiện tại để tạo baseline.
-2. Thử các cost factor được thư viện và chính sách bảo mật cho phép.
-3. Đo hash generation và verify riêng biệt.
-4. Chạy tải tăng dần để xác định điểm p95/p99 vượt SLO.
-5. Kiểm tra năng lực khi một instance mất hoặc autoscaling chưa kịp mở rộng.
-6. Chọn cost cao nhất vẫn đáp ứng yêu cầu bảo mật, latency và capacity với biên an toàn.
-7. Ghi phiên bản thư viện, loại CPU, số core, runtime, cấu hình worker và ngày đo.
+1. Measure the current configuration to establish a baseline.
+2. Test cost factors permitted by the library and security policy.
+3. Measure hash generation and verification separately.
+4. Ramp up load to identify where p95/p99 exceeds the SLO.
+5. Check capacity when an instance is lost or autoscaling lags behind.
+6. Choose the highest cost that still satisfies security, latency, and capacity requirements with a safety margin.
+7. Record library version, CPU model, core count, runtime, worker configuration, and measurement date.
 
-Không giảm cost chỉ để làm cho endpoint nhanh hơn khi chưa phân tích nguyên nhân. Database query chậm, CPU throttling, giới hạn thread pool hoặc queue không giới hạn cũng có thể gây latency. Cần đo riêng thời gian bcrypt để tránh quy nhầm mọi độ trễ cho thuật toán.
+Do not lower the cost solely to make the endpoint faster without root-cause analysis. Slow database queries, CPU throttling, thread pool limits, or unbounded queues can also cause high latency. Measure bcrypt duration separately to avoid misattributing all latency to the algorithm.
 
-### Ví dụ bảng kết quả benchmark
+### Sample Benchmark Results Table
 
-Bảng sau là mẫu ghi kết quả; các ô được điền bằng số đo thực tế của môi trường, không phải giá trị khuyến nghị cố định.
+The following table is a template for recording results; cells must be populated with actual measurements from your environment rather than fixed recommended values.
 
-| Cost factor | Verify p50 | Verify p95 | Verify p99 | CPU/RAM dưới tải | Đánh giá |
+| Cost Factor | Verify p50 | Verify p95 | Verify p99 | CPU/RAM Under Load | Assessment |
 | --- | --- | --- | --- | --- | --- |
-| Cũ | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | Baseline |
-| Mức thử A | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | So với SLO và chính sách |
-| Mức thử B | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | So với SLO và chính sách |
-| Mức thử C | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | Ghi kết quả đo | So với SLO và chính sách |
+| Legacy | Record measurement | Record measurement | Record measurement | Record measurement | Baseline |
+| Candidate A | Record measurement | Record measurement | Record measurement | Record measurement | Compare against SLO and policy |
+| Candidate B | Record measurement | Record measurement | Record measurement | Record measurement | Compare against SLO and policy |
+| Candidate C | Record measurement | Record measurement | Record measurement | Record measurement | Compare against SLO and policy |
 
-Một cost được chọn phải được kiểm tra trong điều kiện tải cao điểm, không chỉ ở máy benchmark đang rảnh. bcrypt chủ yếu tiêu thụ CPU; khi số phép xác minh tăng, CPU và worker có thể bão hòa. Giới hạn concurrency và queue hữu hạn giúp tránh một đợt đăng nhập bất thường làm cạn tài nguyên.
+The selected cost must be validated under peak load conditions, not merely on an idle benchmark machine. bcrypt is primarily CPU-bound; as concurrent verifications rise, CPU and workers can saturate. Concurrency caps and bounded queues prevent an abnormal login burst from exhausting resources.
 
-## 5. Xác minh mật khẩu khi đăng nhập
+## 5. Verifying Passwords at Login
 
-Khi người dùng gửi email và mật khẩu, API tra cứu tài khoản rồi gọi hàm compare của thư viện bcrypt. Hàm compare nhận mật khẩu người dùng nhập và hash đã lưu, đọc salt/cost trong định dạng hash và tính toán để kiểm tra kết quả. Ứng dụng không cần tự tạo salt mới khi đăng nhập.
+When a user submits an email and password, the API looks up the account and invokes the bcrypt library's compare function. The compare function accepts the submitted password and stored hash, reads the salt and cost from the hash format, and computes the check. The application does not generate a new salt during login.
 
-Ví dụ logic:
+Logic example:
 
 ~~~javascript
 const bcrypt = require("bcrypt");
@@ -180,8 +180,8 @@ async function verifyLogin(email, password) {
   const byteLength = Buffer.byteLength(password, "utf8");
   const withinBcryptLimit = byteLength <= 72;
 
-  // DUMMY_HASH là hash thử nghiệm được tạo trước bằng cost tương đương.
-  // Không tạo dummy hash mới cho từng request.
+  // DUMMY_HASH is a precomputed test hash with an equivalent cost.
+  // Do not generate a new dummy hash per request.
   const hashToCheck =
     user && withinBcryptLimit ? user.passwordHash : DUMMY_HASH;
 
@@ -199,44 +199,44 @@ async function verifyLogin(email, password) {
 }
 ~~~
 
-Đây là pseudocode minh họa cho hệ thống có chính sách từ đầu rằng mật khẩu bcrypt không vượt quá 72 byte. DUMMY_HASH phải có định dạng hợp lệ và cost gần với nhóm hash đang dùng. Với hệ thống có nhiều cost cũ, cần cân nhắc chiến lược dummy hash phù hợp và đánh giá timing bằng kiểm thử; không dùng một dummy hash cost thấp làm lộ khác biệt quá rõ.
+This pseudocode illustrates a system whose policy from the outset restricts bcrypt passwords to at most 72 bytes. `DUMMY_HASH` must have a valid format and a cost matching the active hash cohort. For systems with multiple legacy costs, consider an appropriate dummy hash strategy and evaluate timing via testing; avoid using a low-cost dummy hash that exposes an obvious difference.
 
-Đối với hệ thống legacy từng chấp nhận mật khẩu dài hơn giới hạn bcrypt, phải xây dựng luồng tương thích riêng trước khi áp dụng kiểm tra độ dài ở trên. Không được thay đổi quy tắc xác minh đang hoạt động mà chưa xác định tài khoản bị ảnh hưởng. Có thể cần yêu cầu đặt lại mật khẩu cho cohort đã bị cắt đầu vào.
+For legacy systems that previously accepted passwords exceeding bcrypt's limit, build a dedicated compatibility flow before enforcing the length check above. Never alter active verification rules without identifying affected accounts. Password resets may be necessary for cohorts whose inputs were truncated.
 
-### Tránh account enumeration
+### Preventing Account Enumeration
 
-Thông báo đăng nhập nên dùng cùng một nội dung cho email không tồn tại, mật khẩu sai hoặc tài khoản không được phép đăng nhập. Ví dụ: “Email hoặc mật khẩu không đúng.” Không trả về “Email chưa đăng ký” ở một trường hợp và “Sai mật khẩu” ở trường hợp khác nếu điều đó cho phép người ngoài dò danh sách tài khoản.
+Login responses should return the exact same message for a nonexistent email, a wrong password, or an account disallowed from logging in—for example, "Invalid email or password." Never return "Email not registered" in one case and "Wrong password" in another if doing so lets outsiders enumerate accounts.
 
-Một kỹ thuật bổ sung là dùng dummy hash đã tạo trước để thực hiện phép compare có chi phí tương đương khi tài khoản không tồn tại. Kỹ thuật này giúp giảm chênh lệch thời gian dễ quan sát, nhưng không bảo đảm timing hoàn toàn giống nhau. Cần đo thực tế, giữ thông báo chung và áp dụng rate limit.
+An additional technique is using a precomputed dummy hash to execute a comparable-cost compare operation when the account does not exist. This reduces observable timing discrepancies, though it does not guarantee identical timing. Measure in practice, keep messages generic, and enforce rate limits.
 
-Không dùng một thao tác bcrypt đồng bộ trong request handler nếu nó chặn event loop. Dùng API bất đồng bộ và giới hạn số phép xác minh đang chạy. Một kẻ tấn công có thể cố tình gửi nhiều yêu cầu để làm cạn CPU ngay cả khi không biết tài khoản hợp lệ.
+Never run a synchronous bcrypt operation inside a request handler where it blocks the event loop. Use the asynchronous API and bound active verifications. An attacker could intentionally send many requests to exhaust CPU even without knowing any valid accounts.
 
-## 6. Bảo vệ endpoint đăng nhập
+## 6. Protecting the Login Endpoint
 
-KDF chậm làm tăng chi phí xác minh. Vì vậy, endpoint phải được bảo vệ khỏi việc bị gọi quá mức. Các kiểm soát nên phối hợp:
+Slow KDFs increase verification cost. Consequently, the endpoint must be protected against excessive invocation. Combined controls include:
 
-- Rate limit theo tài khoản, nguồn và tín hiệu rủi ro; không chỉ dựa vào IP vì nhiều người có thể dùng chung mạng.
-- Giới hạn concurrency và dùng queue có kích thước hữu hạn.
-- Đặt timeout và từ chối có kiểm soát khi hệ thống quá tải.
-- Giám sát credential stuffing, brute force, nhiều lần thất bại và các đợt thử trên nhiều tài khoản.
-- Tránh khóa tài khoản vĩnh viễn chỉ dựa trên số lần thất bại vì kẻ tấn công có thể lợi dụng để gây từ chối dịch vụ.
-- Dùng MFA hoặc xác minh tăng cường cho thao tác nhạy cảm và tín hiệu rủi ro cao.
-- Không tiết lộ tài khoản có tồn tại qua thông báo, mã lỗi hoặc khác biệt dễ đo thời gian.
-- Giới hạn độ dài request body và kiểu dữ liệu đầu vào để tránh tiêu thụ tài nguyên ngoài dự kiến.
+- Rate limiting by account, source, and risk signals; do not rely solely on IP because many users share networks.
+- Bounding concurrency and using finite-sized queues.
+- Enforcing timeouts and controlled rejection when overloaded.
+- Monitoring for credential stuffing, brute force, repeated failures, and multi-account probing.
+- Avoiding permanent account lockouts based solely on failed attempts, which attackers can exploit to cause denial of service.
+- Requiring MFA or step-up verification for sensitive actions and high-risk signals.
+- Not disclosing account existence via messages, error codes, or easily measurable timing differences.
+- Limiting request body size and input types to avoid unexpected resource consumption.
 
-Rate limit bảo vệ luồng xác minh trực tuyến. Nó không giới hạn việc dò đoán ngoại tuyến nếu kẻ tấn công đã lấy được database hash. Khi database bị lộ, độ mạnh mật khẩu, cost factor, salt riêng và thời gian kẻ tấn công có thể tính toán trở nên quan trọng.
+Rate limiting protects the online verification flow. It does not restrict offline guessing if an attacker obtains the hash database. Once the database is exposed, password strength, cost factor, unique salts, and attacker computation time determine resistance.
 
-### Session sau khi xác thực
+### Post-Authentication Sessions
 
-Sau khi bcrypt compare thành công, ứng dụng cần hoàn tất các bước kiểm tra trạng thái tài khoản và MFA trước khi tạo phiên có quyền truy cập. Session ID phải khó đoán, được bảo vệ qua HTTPS, có thời hạn phù hợp và có khả năng thu hồi. Đổi mật khẩu hoặc phát hiện tài khoản bị xâm phạm cần kích hoạt chính sách thu hồi phiên/token phù hợp.
+After `bcrypt.compare` succeeds, the application must complete account status checks and MFA before issuing an authenticated session. Session IDs must be unpredictable, protected via HTTPS, appropriately scoped in lifetime, and revocable. Password changes or detected account compromises must trigger appropriate session and token revocation policies.
 
-Không đưa password hash vào session, cookie hoặc token. Session chỉ chứa định danh và thông tin cần thiết để tham chiếu trạng thái xác thực; quyền và thông tin nhạy cảm cần được kiểm tra ở phía máy chủ.
+Never place password hashes inside sessions, cookies, or tokens. Sessions should hold only identifiers and references needed for authentication state; permissions and sensitive attributes must be checked server-side.
 
-## 7. Nâng cấp cost factor sau đăng nhập thành công
+## 7. Upgrading the Cost Factor After Successful Login
 
-Cost factor có thể cần tăng khi phần cứng mạnh hơn hoặc chính sách bảo mật thay đổi. bcrypt hash thường chứa cost đã dùng khi tạo. Sau khi compare thành công, ứng dụng có thể đọc cost từ hash thông qua API của thư viện. Nếu cost thấp hơn cấu hình mục tiêu, ứng dụng có thể tạo hash mới bằng mật khẩu vừa được xác minh rồi cập nhật database.
+The cost factor may need to be raised as hardware improves or security policy evolves. A bcrypt hash embeds the cost used at creation. After `compare` succeeds, the application can read the cost from the hash via the library API. If the cost is below the target configuration, the application hashes the newly verified password at the target cost and updates the database.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const bcrypt = require("bcrypt");
@@ -251,7 +251,7 @@ async function upgradeHashIfNeeded(user, password) {
 
   const upgradedHash = await bcrypt.hash(password, targetCost);
 
-  // Cập nhật có điều kiện để không ghi đè lần đổi mật khẩu đồng thời.
+  // Conditional update to avoid overwriting a concurrent password change.
   await users.updatePasswordHashIfUnchanged({
     userId: user.id,
     expectedOldHash: user.passwordHash,
@@ -260,133 +260,133 @@ async function upgradeHashIfNeeded(user, password) {
 }
 ~~~
 
-Điều kiện quan trọng:
+Critical conditions:
 
-- Chỉ nâng cấp sau khi mật khẩu đã được xác minh thành công.
-- Tạo salt mới thông qua thư viện bcrypt.
-- Không lưu mật khẩu rõ để nâng cấp sau này.
-- Cập nhật có điều kiện dựa trên hash cũ để tránh ghi đè một lần đổi mật khẩu xảy ra đồng thời.
-- Ghi nhận kết quả nâng cấp bằng metadata không nhạy cảm, không ghi hash hoặc password.
-- Nếu parse hash lỗi hoặc cost nằm ngoài phạm vi được hỗ trợ, không tiếp tục một phép tính không giới hạn; xử lý theo quy trình lỗi và điều tra dữ liệu.
+- Upgrade only after the password has been verified successfully.
+- Generate a fresh salt through the bcrypt library.
+- Never persist plaintext passwords for deferred upgrades.
+- Update conditionally against the old hash to avoid overwriting a concurrent password change.
+- Log upgrade outcomes using non-sensitive metadata without recording the hash or password.
+- If hash parsing fails or the cost falls outside the supported range, do not run an unbounded computation; route through error handling and inspect the data.
 
-Rehash trong lần đăng nhập thành công chỉ nâng cấp cách lưu mật khẩu. Nếu hash cũ đã bị lộ và mật khẩu có thể đã bị dò đoán, rehash cùng mật khẩu đó không làm mật khẩu trở nên mới. Người dùng thuộc phạm vi rủi ro cần được yêu cầu đặt mật khẩu mới và thu hồi phiên/token có liên quan.
+Rehashing upon successful login only upgrades how the password is stored. If the old hash was exposed and the password may have been cracked, rehashing that same password does not make it new. Users in the affected risk scope must be required to set a new password and have related sessions and tokens revoked.
 
-## 8. Di trú hash từ hệ thống cũ
+## 8. Migrating Hashes from Legacy Systems
 
-Giả sử hệ thống có ba nhóm tài khoản:
+Suppose the system holds three account groups:
 
-| Nhóm | Cách lưu hiện tại | Hướng xử lý |
+| Group | Current Storage | Handling Approach |
 | --- | --- | --- |
-| A | bcrypt với cost đạt mục tiêu | Tiếp tục verify; không cần rehash nếu cấu hình còn được duyệt |
-| B | bcrypt với cost thấp hơn mục tiêu | Rehash sau lần đăng nhập thành công |
-| C | Hash nhanh cũ hoặc định dạng không còn được chấp nhận | Xác minh theo quy trình tương thích có kiểm soát, sau đó rehash hoặc yêu cầu đặt lại mật khẩu |
+| A | bcrypt meeting target cost | Continue verifying; no rehash needed while configuration remains approved |
+| B | bcrypt below target cost | Rehash upon next successful login |
+| C | Legacy fast hash or unacceptable format | Verify via controlled compatibility flow, then rehash or require password reset |
 
-Trước khi di trú, kiểm kê định dạng hash, cost, phiên bản thư viện và cohort tài khoản. Không suy đoán thuật toán chỉ từ độ dài chuỗi. Xác định thư viện nào tạo hash, cách xử lý Unicode và giới hạn đầu vào ở từng phiên bản.
+Before migrating, inventory hash formats, costs, library versions, and account cohorts. Never guess algorithms from string length alone. Determine which library created the hashes, how Unicode was handled, and what input limits applied in each version.
 
-### Kế hoạch di trú
+### Migration Plan
 
-1. Triển khai code có thể nhận diện và verify các định dạng hợp lệ đang tồn tại.
-2. Chuẩn hóa luồng tạo tài khoản và đổi mật khẩu sang cấu hình bcrypt mục tiêu.
-3. Với tài khoản dùng bcrypt cost thấp, nâng cấp hash sau lần đăng nhập thành công.
-4. Với tài khoản dùng hash nhanh hoặc định dạng không an toàn, đặt thời hạn chuyển đổi và xác định có cần yêu cầu reset ngay không.
-5. Theo dõi số tài khoản còn dùng định dạng cũ mà không ghi giá trị hash vào metric.
-6. Sau thời hạn, xử lý tài khoản không hoạt động theo chính sách: yêu cầu reset, khóa theo quy trình hoặc tiếp tục hỗ trợ có ngoại lệ được phê duyệt.
-7. Gỡ bỏ code verify cũ sau khi xác nhận không còn tài khoản cần nó và có kế hoạch khôi phục phù hợp.
+1. Deploy code capable of identifying and verifying existing valid formats.
+2. Standardize account creation and password change flows on the target bcrypt configuration.
+3. For accounts using lower-cost bcrypt, upgrade hashes after successful login.
+4. For accounts using fast hashes or insecure formats, set a transition deadline and decide whether immediate resets are required.
+5. Track the count of accounts still on legacy formats without emitting hash values in metrics.
+6. After the deadline, handle inactive accounts per policy: require reset, lock via workflow, or retain under an approved exception.
+7. Remove legacy verification code after confirming no accounts require it and recovery plans are in place.
 
-Không thể rehash hàng loạt hash cũ sang bcrypt nếu không có mật khẩu gốc. Hash là một chiều; hệ thống chỉ có thể nâng cấp khi người dùng cung cấp mật khẩu hợp lệ trong lần đăng nhập hoặc đặt mật khẩu mới. Không giải mã, dò đoán hoặc gửi hash cũ đến dịch vụ bên ngoài để tìm mật khẩu.
+Legacy hashes cannot be batch-rehashed into bcrypt without the original passwords. Hashes are one-way; the system can only upgrade when a user supplies a valid password during login or sets a new password. Never attempt to decrypt, crack, or send legacy hashes to external services to recover passwords.
 
-## 9. Xử lý sự cố nếu database bcrypt bị lộ
+## 9. Incident Response If the bcrypt Database Is Exposed
 
-Nếu database chứa bcrypt hash bị truy cập trái phép, nhóm ứng phó cần xác định dữ liệu thực sự bị đọc hoặc trích xuất, khoảng thời gian, số tài khoản và các trường khác có trong bản sao. bcrypt làm chậm thử đoán ngoại tuyến nhưng không loại bỏ nguy cơ, đặc biệt khi người dùng chọn mật khẩu yếu hoặc cost factor thấp.
+If a database containing bcrypt hashes is accessed without authorization, the response team must determine what data was actually read or exfiltrated, the timeframe, account count, and other fields present in the copy. bcrypt slows offline guessing but does not eliminate the risk, particularly when users chose weak passwords or the cost factor was low.
 
-Các bước chính:
+Key steps:
 
-1. Bảo toàn audit log, IAM, network flow, backup metadata và bằng chứng truy cập.
-2. Xác định database, replica, snapshot và file export nào có thể bị lộ.
-3. Kiểm kê thuật toán, cost, định dạng và nhóm tài khoản trong phạm vi.
-4. Xác minh pepper hoặc secret bổ sung có tồn tại và có bị truy cập hay không.
-5. Thu hồi session/token có nguy cơ bị lộ; xoay vòng API key và secret dịch vụ nếu nằm trong dữ liệu bị ảnh hưởng.
-6. Yêu cầu người dùng đặt mật khẩu mới theo đánh giá rủi ro, ưu tiên hash yếu hoặc tài khoản có dấu hiệu bị dò đoán.
-7. Giám sát đăng nhập bất thường, credential stuffing và dấu hiệu sử dụng lại mật khẩu.
-8. Thông báo theo quy trình pháp lý, quyền riêng tư và hợp đồng áp dụng.
+1. Preserve audit logs, IAM records, network flows, backup metadata, and access evidence.
+2. Identify which databases, replicas, snapshots, and export files may have been exposed.
+3. Inventory algorithms, costs, formats, and affected account cohorts in scope.
+4. Verify whether a pepper or supplementary secret exists and whether it was accessed.
+5. Revoke potentially exposed sessions/tokens; rotate API keys and service secrets if present in affected data.
+6. Require users to set new passwords based on risk assessment, prioritizing weak hashes or accounts showing guessing activity.
+7. Monitor for unusual logins, credential stuffing, and signs of password reuse.
+8. Issue notifications per applicable legal, privacy, and contractual requirements.
 
-Salt của bcrypt không phải bí mật và không cần xoay vòng riêng như một khóa. Việc tạo hash mới sẽ sinh salt mới. Nếu hệ thống có pepper bổ sung, phải đánh giá khóa đó riêng biệt và xử lý qua secret manager/HSM theo kế hoạch tương thích.
+bcrypt salts are not secret and do not require separate rotation like a cryptographic key. Creating new hashes automatically generates fresh salts. If the system uses an additional pepper, evaluate that key separately and manage it through a secret manager/HSM under a compatibility plan.
 
-## 10. Kiểm thử và giám sát
+## 10. Testing and Monitoring
 
-Kiểm thử cần bao phủ cả tính đúng đắn, bảo mật và hiệu năng.
+Testing should cover correctness, security, and performance.
 
-### Kiểm thử chức năng
+### Functional Testing
 
-- Đăng ký tạo hash bcrypt mới và salt khác nhau cho hai tài khoản có cùng mật khẩu.
-- Đăng nhập đúng mật khẩu thành công.
-- Đăng nhập sai mật khẩu thất bại với thông báo chung.
-- Tài khoản không tồn tại nhận phản hồi không tiết lộ sự khác biệt.
-- Hash có cost cũ được verify và nâng cấp đúng sau đăng nhập thành công.
-- Hash không hợp lệ hoặc định dạng không hỗ trợ được xử lý an toàn.
-- Đổi mật khẩu tạo hash mới và không làm lộ mật khẩu cũ.
-- Cập nhật hash có điều kiện không ghi đè thay đổi mật khẩu đồng thời.
+- Registration creates a new bcrypt hash and different salts for two accounts with the same password.
+- Login with the correct password succeeds.
+- Login with a wrong password fails with a generic message.
+- Nonexistent accounts receive a response revealing no difference.
+- Hashes with older costs verify and upgrade properly after successful login.
+- Invalid hashes or unsupported formats are handled safely.
+- Password changes generate new hashes and invalidate or prevent reuse as designed without leaking old passwords.
+- Conditional hash updates do not overwrite concurrent password changes.
 
-### Kiểm thử giới hạn đầu vào
+### Input Limit Testing
 
-- Mật khẩu ASCII trong giới hạn được xử lý nguyên vẹn.
-- Mật khẩu Unicode được đo độ dài theo byte UTF-8.
-- Mật khẩu vượt giới hạn được từ chối theo chính sách, không bị cắt im lặng.
-- Tài khoản legacy có hành vi đầu vào cũ được xử lý theo kế hoạch di trú.
-- Không có bước trim, lowercase hoặc chuẩn hóa ký tự ngoài chính sách đã công bố.
+- ASCII passwords within limits are processed intact.
+- Unicode passwords are measured in UTF-8 bytes.
+- Passwords exceeding the limit are rejected per policy, never silently truncated.
+- Legacy accounts with historical input behavior are handled per the migration plan.
+- No unexpected trimming, lowercasing, or character normalization occurs outside published policy.
 
-### Kiểm thử bảo mật và hiệu năng
+### Security and Performance Testing
 
-- Kiểm tra rate limit và giới hạn concurrency.
-- Gửi tải đồng thời có kiểm soát để xác nhận p95/p99, CPU và queue nằm trong ngưỡng.
-- Kiểm tra endpoint không tiết lộ tài khoản tồn tại qua thông báo hoặc timing rõ rệt.
-- Xác nhận mật khẩu, hash, salt và token không xuất hiện trong log, trace, analytics hoặc crash report.
-- Kiểm tra session có thể thu hồi sau đổi mật khẩu hoặc sự cố.
-- Kiểm tra thư viện và runtime được cập nhật theo quy trình quản lý dependency.
+- Verify rate limits and concurrency caps.
+- Send controlled concurrent load to confirm p95/p99 latency, CPU, and queue depth stay within thresholds.
+- Verify the endpoint does not disclose account existence via messages or obvious timing differences.
+- Confirm passwords, hashes, salts, and tokens never appear in logs, traces, analytics, or crash reports.
+- Verify sessions can be revoked after a password change or incident.
+- Confirm libraries and runtimes are patched per dependency management processes.
 
-### Metric vận hành
+### Operational Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Login success/failure rate | Phát hiện thay đổi hành vi xác thực |
-| bcrypt verify latency p50/p95/p99 | Theo dõi trải nghiệm và chi phí KDF |
-| bcrypt operations in flight | Theo dõi concurrency |
-| CPU utilization/throttling | Phát hiện bão hòa CPU |
-| Queue depth và timeout | Phát hiện yêu cầu chờ hoặc bị loại bỏ |
-| Tỷ lệ tài khoản theo nhóm cost | Theo dõi tiến độ nâng cấp mà không lộ hash |
-| Số lỗi định dạng hash | Phát hiện dữ liệu lỗi hoặc thay đổi không tương thích |
-| Rate-limit events | Nhận diện lạm dụng endpoint |
+| Login success/failure rate | Detect shifts in authentication behavior |
+| bcrypt verify latency p50/p95/p99 | Track user experience and KDF cost |
+| bcrypt operations in flight | Monitor concurrency |
+| CPU utilization/throttling | Detect CPU saturation |
+| Queue depth and timeouts | Detect queued or dropped requests |
+| Account ratio by cost group | Track upgrade progress without exposing hashes |
+| Hash format error count | Detect malformed data or incompatible changes |
+| Rate-limit events | Identify endpoint abuse |
 
-Metric không được chứa email đầy đủ nếu không cần thiết, mật khẩu, hash, salt, session token hoặc API key. Dùng định danh đã giảm thiểu hoặc số liệu tổng hợp phù hợp với mục đích vận hành.
+Metrics must not contain full emails unless strictly necessary, nor passwords, hashes, salts, session tokens, or API keys. Use minimized identifiers or aggregate counts appropriate for operational use.
 
-## 11. Những quyết định sai thường gặp
+## 11. Common Mistakes
 
-- **Dùng một cost factor vì thấy ví dụ trên Internet.** Phần cứng và tải của mỗi hệ thống khác nhau; cần benchmark và áp dụng chính sách được phê duyệt.
-- **Dùng SHA-256 đơn lẻ trước bcrypt.** Không tự thêm một lớp tiền xử lý không được thiết kế và kiểm thử; có thể tạo vấn đề tương thích hoặc cấu trúc bảo vệ sai.
-- **Tự tạo salt cố định.** Mỗi mật khẩu cần salt riêng; dùng API hash chuẩn để thư viện quản lý salt.
-- **Cắt mật khẩu về 72 byte.** Hai mật khẩu khác nhau có thể trở thành cùng đầu vào; phải từ chối hoặc dùng giải pháp phù hợp với passphrase dài.
-- **So sánh hash bằng toán tử chuỗi.** Dùng API compare của thư viện bcrypt.
-- **Chạy bcrypt đồng bộ trong request handler.** Có thể chặn event loop và làm suy giảm toàn bộ dịch vụ.
-- **Không giới hạn số lần verify đồng thời.** Một đợt request có thể làm cạn CPU.
-- **Thông báo riêng cho email không tồn tại.** Làm lộ danh sách tài khoản.
-- **Nâng cost mà không hỗ trợ hash cũ.** Có thể khiến tài khoản chưa đăng nhập bị khóa ngoài hệ thống.
-- **Rehash mật khẩu cũ sau sự cố và coi như đã khắc phục.** Nếu mật khẩu đã bị dò đoán, cần yêu cầu người dùng tạo mật khẩu mới.
-- **Ghi hash vào log để debug.** Log trở thành bản sao database credentials và mở thêm đường rò rỉ.
+- **Picking a cost factor from an internet example.** Hardware and traffic differ across systems; benchmark and apply an approved policy.
+- **Placing plain SHA-256 in front of bcrypt.** Do not add an undesigned, untested preprocessing layer; it can cause compatibility bugs or flawed security properties.
+- **Generating a fixed salt.** Every password requires a unique salt; use the standard hash API so the library manages salts.
+- **Truncating passwords at 72 bytes.** Two different passwords can collapse to the same input; reject oversized inputs or choose an algorithm suited to long passphrases.
+- **Comparing hashes with string equality operators.** Use the bcrypt library's compare API.
+- **Running bcrypt synchronously inside request handlers.** This can block the event loop and degrade the entire service.
+- **Leaving concurrent verifications unbounded.** A traffic burst can exhaust CPU.
+- **Returning distinct errors for nonexistent emails.** This leaks the account list.
+- **Raising the cost without supporting old hashes.** Inactive accounts can get locked out.
+- **Rehashing old passwords after a breach and treating it as remediated.** If passwords may have been cracked, users must set new passwords.
+- **Logging hashes for debugging.** Logs become a copy of the credential database and open another leak path.
 
-## 12. Kết luận tình huống và câu hỏi thảo luận
+## 12. Case Conclusion and Discussion Questions
 
-Trong case study, nhóm kỹ thuật triển khai luồng đăng nhập dùng bcrypt với salt riêng do thư viện tạo, cost factor được benchmark trên hạ tầng thực tế, API bất đồng bộ và giới hạn concurrency. Endpoint dùng thông báo lỗi chung, rate limit, kiểm tra MFA và quản lý session. Đầu vào được kiểm tra theo byte để tránh hành vi cắt mật khẩu không mong muốn; nhóm tài khoản legacy được xử lý bằng kế hoạch tương thích và đặt lại mật khẩu khi cần.
+In this case study, the engineering team implements a bcrypt login flow with library-generated unique salts, a cost factor benchmarked on real infrastructure, asynchronous APIs, and concurrency limits. The endpoint enforces generic error messages, rate limits, MFA checks, and session management. Inputs are validated by byte length to prevent unintended truncation; legacy cohorts are handled with compatibility plans and password resets where needed.
 
-Hash bcrypt cũ có cost thấp được nâng cấp sau lần đăng nhập thành công bằng cách xác minh trước rồi tạo hash mới. Nhóm hash yếu hoặc có nguy cơ bị lộ được yêu cầu đổi mật khẩu theo phạm vi sự cố. Dashboard theo dõi latency, CPU, queue, lỗi và tiến độ di trú mà không lưu password hoặc hash vào metric.
+Older low-cost bcrypt hashes are upgraded after successful login by verifying first and then generating a new hash. Weak or potentially compromised hash cohorts are required to change passwords based on incident scope. Dashboards track latency, CPU, queues, errors, and migration progress without storing passwords or hashes in metrics.
 
-Hãy thảo luận:
+Discussion questions:
 
-1. Vì sao cost factor cần được chọn từ benchmark của chính hệ thống?
-2. Điều gì có thể xảy ra nếu thư viện bcrypt cắt mật khẩu vượt 72 byte?
-3. Dummy hash giúp giảm rủi ro account enumeration như thế nào và nó không giải quyết được điều gì?
-4. Vì sao nâng cost sau login thành công không thể thay thế việc reset mật khẩu sau database leak?
-5. Những metric nào cần theo dõi để biết bcrypt đang làm chậm endpoint hoặc gây quá tải?
+1. Why must the cost factor be chosen from benchmarks on the system itself?
+2. What can happen if a bcrypt library truncates passwords longer than 72 bytes?
+3. How does a dummy hash help reduce account enumeration risk, and what does it fail to solve?
+4. Why can't upgrading the cost after a successful login replace a password reset following a database leak?
+5. Which metrics should be monitored to tell whether bcrypt is slowing down the endpoint or causing overload?
 
-**Gợi ý trả lời:** Cost factor ảnh hưởng trực tiếp đến thời gian xác minh và khả năng chịu tải, nên cần được đo trên hạ tầng và lưu lượng thực tế. Giới hạn 72 byte có thể khiến các mật khẩu có cùng tiền tố được xem như nhau nếu thư viện cắt đầu vào. Dummy hash giúp làm cho trường hợp tài khoản không tồn tại vẫn thực hiện một phép bcrypt có chi phí tương tự, nhưng không bảo đảm timing bằng nhau và không thay thế rate limit. Nâng cost chỉ thay đổi chi phí hash của cùng mật khẩu; nếu mật khẩu cũ đã bị đoán, người dùng vẫn cần mật khẩu mới. Theo dõi p95/p99, throughput, CPU, concurrency, queue, timeout và tỷ lệ lỗi để đánh giá vận hành.
+**Suggested Answers:** The cost factor directly governs verification time and load capacity, so it must be measured under real hardware and traffic. The 72-byte limit can cause passwords sharing the same prefix to collide if the library truncates input. A dummy hash ensures nonexistent-account checks still execute a comparable-cost bcrypt operation, yet it does not guarantee identical timing and does not replace rate limiting. Raising the cost only changes the storage cost of the same password; if the old password was guessed, the user still needs a new password. Monitor p95/p99 latency, throughput, CPU, concurrency, queue depth, timeouts, and error rates to evaluate operations.
 
-Đăng nhập dùng bcrypt an toàn là kết quả của nhiều quyết định phối hợp: tạo hash bằng thư viện chuẩn, salt riêng, cost được benchmark, xử lý đúng giới hạn đầu vào, xác minh có kiểm soát tải, bảo vệ phiên và di trú có kế hoạch. Khi từng quyết định được kiểm thử và giám sát, hệ thống vừa bảo vệ tốt hơn trước dò đoán ngoại tuyến vừa duy trì được trải nghiệm đăng nhập ổn định.
+Secure bcrypt login is the result of coordinated engineering decisions: hashing with a standard library, unique salts, benchmarked cost, proper input-limit handling, load-controlled verification, session protection, and planned migration. When each decision is tested and monitored, the system improves resistance against offline guessing while maintaining a reliable login experience.

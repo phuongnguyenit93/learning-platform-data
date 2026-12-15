@@ -1,152 +1,152 @@
-# Cấp thiết bị trong Joiner lifecycle: bàn giao đúng người và kiểm soát truy cập an toàn
+# Device Provisioning in the Joiner Lifecycle: Handing Over to the Right Person and Securing Access
 
-Trong mô hình **Joiner–Mover–Leaver (JML)** của quản lý danh tính và truy cập (*Identity and Access Management* — **IAM**), **cấp thiết bị** là bước chuẩn bị máy tính, điện thoại hoặc thiết bị công việc cho người mới gia nhập tổ chức. Đó không chỉ là giao một chiếc laptop: thiết bị cần được gắn với đúng nhân sự, có cấu hình bảo mật phù hợp, được ghi nhận trong hệ thống tài sản và có thể sử dụng để truy cập những ứng dụng mà người đó thực sự được cấp quyền.
+In the **Joiner–Mover–Leaver (JML)** model of *Identity and Access Management* (**IAM**), **device provisioning** is the step of preparing laptops, phones, or work devices for newcomers joining the organization. It is more than shipping a laptop: the device must bind to the right worker, carry an appropriate security configuration, be recorded in the asset system, and be usable to access only the applications that person is genuinely authorized to use.
 
-Bài học thuộc chương **Joiner lifecycle** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Nội dung nối dữ liệu nhân sự đã xác minh, danh tính trong Identity Provider (IdP), đăng nhập SSO, chính sách thiết bị và quyền RBAC/ABAC với quy trình bàn giao và vận hành tài sản. Cách thiết kế tốt phải giúp nhân viên làm việc đúng ngày bắt đầu, đồng thời giảm rủi ro máy chưa được quản lý, tài khoản dùng chung, token bị lưu trên thiết bị thất lạc và quyền truy cập tồn dư khi chuyển vai trò hoặc nghỉ việc.
+This lesson belongs to the **Joiner lifecycle** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. It connects verified HR data, identities in the Identity Provider (IdP), SSO login, device policies, and RBAC/ABAC permissions with asset handover and operations. Good design enables employees to work on their start date while reducing risks from unmanaged machines, shared accounts, tokens stored on lost devices, and residual access upon role changes or offboarding.
 
-Sau khi học, bạn có thể xác định điều kiện để cấp thiết bị cho Joiner, phân biệt cấp **tài sản** với cấp **quyền truy cập**, mô tả quy trình đăng ký thiết bị vào hệ thống quản lý, thiết kế bằng chứng bàn giao, xử lý các ngoại lệ và kiểm thử trạng thái bảo mật trước lần đăng nhập đầu tiên.
+After this lesson, you will be able to identify prerequisites for provisioning devices to Joiners, distinguish granting **assets** from granting **access permissions**, describe device enrollment workflows in management systems, design handover evidence, handle exceptions, and verify security posture before first login.
 
-## 1. Cấp thiết bị nằm ở đâu trong vòng đời Joiner?
+## 1. Where Does Device Provisioning Fit in the Joiner Lifecycle?
 
-Một người mới thường cần đồng thời: danh tính hợp lệ, tài khoản, quyền truy cập và môi trường làm việc. Các phần này có liên quan nhưng mang trạng thái riêng.
+A newcomer typically needs simultaneously: a valid identity, accounts, access permissions, and a work environment. These parts are interrelated yet carry independent states.
 
-| Đối tượng | Hành động chính | Điều kiện hoàn tất cần chứng minh |
-| --- | --- | --- |
-| **Hồ sơ nhân sự** | Xác nhận tư cách nhân sự, ngày bắt đầu, đơn vị và người quản lý | Bản ghi đến từ nguồn có thẩm quyền, được đối chiếu đúng người |
-| **Danh tính IAM / IdP** | Tạo hoặc chuẩn bị user và cơ chế xác thực | User ID ổn định, trạng thái phù hợp với thời điểm hiệu lực |
-| **Quyền ứng dụng** | Ánh xạ vai trò công việc thành nhóm/entitlement theo RBAC/ABAC | Quyền tối thiểu được phê duyệt và có hiệu lực đúng lúc |
-| **Thiết bị vật lý** | Chọn, cấu hình, vận chuyển và bàn giao | Tài sản được gán cho đúng người, có bằng chứng tiếp nhận |
-| **Thiết bị được quản lý** | Enroll vào MDM/UEM, áp chính sách và kiểm tra tuân thủ | Có định danh thiết bị, cấu hình bắt buộc và trạng thái có thể kiểm chứng |
-| **Phiên truy cập thực tế** | Đăng nhập IdP/SSO và mở ứng dụng từ thiết bị | Danh tính, quyền, ngữ cảnh và điều kiện thiết bị đều đáp ứng chính sách |
+| Object | Primary Action | Completion Condition to Prove |
+|---|---|---|
+| **HR record** | Confirm worker status, start date, unit, and manager | Record comes from authoritative source, matched to the right person |
+| **IAM / IdP identity** | Create or stage user and authentication mechanism | Stable User ID, status aligned with effective time |
+| **Application access** | Map job role to groups/entitlements via RBAC/ABAC | Least-privilege permissions approved and effective on time |
+| **Physical device** | Select, configure, ship, and hand over | Asset assigned to right person, with receipt evidence |
+| **Managed device** | Enroll into MDM/UEM, apply policies, and check compliance | Verifiable device identifier, mandatory config, and posture status |
+| **Actual access session** | Log in to IdP/SSO and open apps from device | Identity, permissions, context, and device posture all satisfy policy |
 
-**Bàn giao laptop thành công không tự chứng minh truy cập đã an toàn.** Nhân viên có thể đã nhận máy nhưng thiết bị chưa đăng ký vào nền tảng quản lý; ngược lại máy đã chuẩn bị xong trong kho vẫn chưa thuộc về người đó. Hệ thống IAM nên theo dõi được cả hai trạng thái để tránh việc nhân viên bị chặn nhầm trong ngày đầu hoặc được đăng nhập từ máy chưa đạt yêu cầu.
+**Successful laptop handover does not prove access is secure.** An employee may have received the machine while the device is not yet enrolled in the management platform; conversely, a machine staged in inventory does not yet belong to that person. IAM should track both states to avoid wrongly blocking newcomers on day one or allowing logins from non-compliant machines.
 
-## 2. Các bên tham gia và trách nhiệm
+## 2. Stakeholders and Responsibilities
 
-Tùy quy mô tổ chức, một người có thể kiêm nhiều vai trò. Điều quan trọng là phân định **ai xác nhận dữ liệu**, **ai quản lý tài sản**, **ai cấp quyền** và **ai chịu trách nhiệm khi sai lệch**.
+Depending on organizational size, one person may wear multiple hats. What matters is clarifying **who confirms data**, **who manages assets**, **who grants access**, and **who is accountable on discrepancies**.
 
-| Bên liên quan | Trách nhiệm trong cấp thiết bị | Dữ liệu hoặc bằng chứng cung cấp |
-| --- | --- | --- |
-| **HR / hệ thống HRIS** | Thông báo Joiner đã được duyệt, ngày bắt đầu, loại nhân sự và thay đổi lịch | `sourcePersonId`, `employmentStatus`, `effectiveAt`, đơn vị |
-| **Người quản lý / bộ phận tiếp nhận** | Xác nhận nhu cầu công việc, loại thiết bị và phần mềm cần dùng | Yêu cầu theo vai trò, phê duyệt ngoại lệ |
-| **IT Service Desk / quản lý tài sản (ITAM)** | Cấp, chuẩn bị, giao và ghi nhận tình trạng tài sản | Mã tài sản, số sê-ri, phiếu bàn giao, trạng thái vận chuyển |
-| **Đội quản lý endpoint (MDM/UEM/EDR)** | Cấu hình thiết bị, mã hóa, cập nhật, phát hiện rủi ro và chính sách tuân thủ | Enrollment ID, thời điểm kiểm tra, trạng thái compliance |
-| **IAM / IdP** | Liên kết user, kiểm soát xác thực, cấp quyền, điều kiện truy cập | Identity ID, nhóm/role, quyết định cho phép hoặc từ chối |
-| **Người dùng** | Xác minh khi nhận, bảo vệ thiết bị và đăng ký phương thức xác thực được duyệt | Biên bản tiếp nhận, xác nhận hoàn thành bước thiết lập |
-| **An ninh thông tin** | Đặt chính sách thiết bị, xử lý trường hợp nguy cơ cao và ngoại lệ | Chính sách, kiểm soát rủi ro, kết quả xử lý sự cố |
+| Stakeholder | Responsibility in Device Provisioning | Data or Evidence Provided |
+|---|---|---|
+| **HR / HRIS** | Notifies approved Joiner, start date, worker type, and schedule changes | `sourcePersonId`, `employmentStatus`, `effectiveAt`, unit |
+| **Manager / receiving team** | Confirms job needs, device type, and required software | Role-based requests, exception approvals |
+| **IT Service Desk / IT Asset Management (ITAM)** | Procures, stages, delivers, and records asset status | Asset tag, serial number, handover ticket, shipping status |
+| **Endpoint management team (MDM/UEM/EDR)** | Configures device, encryption, patches, threat detection, and compliance policy | Enrollment ID, check timestamp, compliance status |
+| **IAM / IdP** | Links user, controls authentication, grants permissions, conditional access | Identity ID, groups/roles, allow or deny decisions |
+| **User** | Verifies on receipt, safeguards device, and enrolls approved auth methods | Receipt acknowledgement, completion of setup steps |
+| **Information Security** | Sets device policies, handles high-risk cases and exceptions | Policies, risk controls, incident outcomes |
 
-**Điểm kiểm soát:** Service Desk không nên tự cấp vai trò quản trị chỉ vì đang cài máy, và người quản lý tài sản không được xem chữ ký bàn giao là sự phê duyệt truy cập dữ liệu nhạy cảm. Quyền ứng dụng phải được quyết định bởi chính sách và người có thẩm quyền tương ứng.
+**Control point:** Service Desk should not self-grant admin roles merely because they are imaging the machine, and asset managers must not treat a handover signature as approval to access sensitive data. Application permissions must be decided by policy and authorized owners.
 
-## 3. Điều kiện đầu vào trước khi cấp thiết bị
+## 3. Input Prerequisites Before Device Provisioning
 
-Một đơn hàng thiết bị có thể bắt đầu trước ngày nhận việc để bảo đảm sẵn sàng, nhưng phải kiểm tra ít nhất bốn nhóm dữ liệu:
+A device order may start before the start date to ensure readiness, yet must validate at least four data groups:
 
-1. **Danh tính và tư cách:** có định danh nhân sự ổn định, nguồn đáng tin cậy, trạng thái Joiner được duyệt và ngày bắt đầu hợp lệ. Không ghép người chỉ bằng họ tên hoặc email có thể tái sử dụng.
-2. **Nhu cầu nghiệp vụ:** vai trò, địa điểm làm việc, yêu cầu phần cứng, phần mềm và yêu cầu tiếp cận dành cho người dùng. Không mặc định thiết bị cấu hình đặc quyền cao cho mọi người.
-3. **Thông tin giao nhận:** địa điểm hoặc phương thức bàn giao, người nhận hợp lệ, ngày cần có thiết bị và đầu mối hỗ trợ. Thông tin địa chỉ cá nhân phải được xử lý theo quy định bảo vệ dữ liệu.
-4. **Khả năng quản lý kỹ thuật:** thiết bị thuộc danh mục được phép, đủ điều kiện enroll, có chính sách mã hóa, cập nhật và quản trị tập trung phù hợp.
+1. **Identity and status:** stable worker identifier, trustworthy source, approved Joiner status, and valid start date. Never match people merely by full name or reusable email.
+2. **Business need:** role, work location, hardware/software needs, and user accessibility requirements. Never default to high-privilege device configs for everyone.
+3. **Delivery info:** handover location or method, eligible recipient, target date, and support contact. Personal address data must be handled under data protection rules.
+4. **Technical manageability:** device belongs to an approved catalog, is eligible for enrollment, and supports centralized encryption, patching, and management policies.
 
-Nếu HR trì hoãn ngày bắt đầu, lịch giao máy có thể thay đổi theo tình huống nhưng **việc kích hoạt đăng nhập và quyền truy cập** vẫn phải gắn với thời điểm có hiệu lực đã xác nhận. Không nên dùng việc đã vận chuyển thiết bị làm tín hiệu tự động mở quyền ứng dụng.
+If HR delays the start date, shipping schedules may adjust situationally, while **activating login and access permissions** must remain tied to the confirmed effective timestamp. Never treat device shipment as an automatic signal to open application permissions.
 
-### Định danh người và định danh thiết bị phải tách biệt
+### Person Identifiers and Device Identifiers Must Be Separate
 
-| Thành phần | Ví dụ minh họa | Dùng để làm gì? |
-| --- | --- | --- |
-| `identityId` | `id-9d47` | Liên kết người dùng xuyên các hệ thống IAM |
-| `hrPersonId` | `EMP-005184` | Đối chiếu với nguồn HR có thẩm quyền |
-| `assetId` | `LAP-02417` | Quản lý vòng đời tài sản trong ITAM |
-| `serialNumber` | `SERIAL-EXAMPLE-842` | Nhận diện phần cứng; kiểm tra với hệ thống đăng ký thiết bị |
-| `deviceId` | `device-4a12` | Định danh thiết bị trong MDM/UEM/IdP, tùy nền tảng |
-| `assignmentId` | `assign-01209` | Liên kết người nhận, tài sản và lần bàn giao cụ thể |
+| Component | Illustrative Example | What Is It Used For? |
+|---|---|---|
+| `identityId` | `id-9d47` | Links user across IAM systems |
+| `hrPersonId` | `EMP-005184` | Reconciles against authoritative HR source |
+| `assetId` | `LAP-02417` | Manages asset lifecycle in ITAM |
+| `serialNumber` | `SERIAL-EXAMPLE-842` | Identifies hardware; verified against device registration systems |
+| `deviceId` | `device-4a12` | Device identifier in MDM/UEM/IdP, depending on platform |
+| `assignmentId` | `assign-01209` | Links recipient, asset, and specific handover instance |
 
-Một thiết bị có thể được chuyển từ nhân viên này sang nhân viên khác sau khi thu hồi và làm sạch theo chính sách. Do đó, **thiết bị và người sử dụng không phải cùng một danh tính**; quan hệ giữa chúng có thời điểm bắt đầu, kết thúc và lịch sử. ID thiết bị của MDM cũng không nhất thiết trùng số sê-ri hoặc mã tài sản nội bộ.
+A device may transfer from one employee to another after retrieval and sanitization per policy. Hence **the device and the user do not share one identity**; their relationship has a start time, end time, and history. An MDM device ID also does not necessarily match the serial number or internal asset code.
 
-## 4. Quy trình cấp thiết bị từ chuẩn bị đến truy cập
+## 4. Device Provisioning Flow from Preparation to Access
 
 ```mermaid
 flowchart TD
-    A[HR xác nhận Joiner và ngày hiệu lực] --> B[Kiểm tra danh tính, vai trò, nhu cầu]
-    B --> C[ITAM đặt chỗ thiết bị phù hợp]
-    C --> D[Chuẩn bị OS, cập nhật và cấu hình bảo mật]
-    D --> E[Enroll MDM/UEM và kiểm tra compliance]
-    E --> F{Đạt chính sách thiết bị?}
-    F -- Không --> G[Khắc phục hoặc chuyển xử lý ngoại lệ]
+    A[HR confirms Joiner and effective date] --> B[Check identity, role, needs]
+    B --> C[ITAM reserves suitable device]
+    C --> D[Prepare OS, patches, and security config]
+    D --> E[Enroll MDM/UEM and check compliance]
+    E --> F{Meets device policy?}
+    F -- No --> G[Remediate or route to exception]
     G --> E
-    F -- Có --> H[Bàn giao và xác minh đúng người nhận]
-    H --> I[Ghi nhận assetId ↔ identityId và bằng chứng]
-    I --> J[User thiết lập xác thực và đăng nhập đúng thời điểm]
-    J --> K{Danh tính, quyền và thiết bị hợp lệ?}
-    K -- Có --> L[Cho phép ứng dụng theo chính sách]
-    K -- Không --> M[Từ chối / hướng dẫn khắc phục]
-    L --> N[Đối soát và giám sát sau cấp]
+    F -- Yes --> H[Hand over and verify right recipient]
+    H --> I[Record assetId ↔ identityId and evidence]
+    I --> J[User sets up auth and logs in on time]
+    J --> K{Identity, permissions, and device valid?}
+    K -- Yes --> L[Allow apps per policy]
+    K -- No --> M[Deny / guide remediation]
+    L --> N[Reconcile and monitor post-provisioning]
 ```
 
-Đây là luồng tham khảo. Bước enroll có thể diễn ra trước hoặc sau bàn giao tùy phương thức triển khai: thiết bị có thể được chuẩn bị sẵn trong kho, hoặc tự enroll khi người dùng khởi động và xác thực lần đầu. Nhưng khi chính sách yêu cầu **thiết bị được quản lý trước khi truy cập dữ liệu**, hệ thống phải thực thi điều kiện đó tại đúng điểm cấp token, phiên hoặc API liên quan; chỉ ghi chú trên phiếu bàn giao là chưa đủ.
+This is a reference flow. Enrollment may happen before or after handover depending on deployment model: devices can be pre-staged in inventory, or self-enroll when the user boots up and authenticates for the first time. However, when policy requires **a managed device before data access**, the system must enforce that condition at the exact token, session, or API enforcement point; a note on a handover form is insufficient.
 
-### 4.1. Chuẩn bị (*pre-provisioning*)
+### 4.1. Preparation (*Pre-Provisioning*)
 
-IT chọn thiết bị được phê duyệt, kiểm tra tình trạng và quyền sở hữu, cài hệ điều hành/hình ảnh chuẩn, bản vá, cấu hình mã hóa, bảo vệ endpoint và công cụ quản lý. Có thể dùng cơ chế đăng ký tự động của nền tảng khi phù hợp. Trước khi giao, cần xác định rõ thiết bị đang là hàng tồn, đã đặt chỗ hay đã được gán cho nhân viên; tránh hai Joiner cùng nhận một `assetId` do xử lý song song.
+IT selects an approved device, checks condition and ownership, installs the standard OS/image, patches, encryption config, endpoint protection, and management tools. Automated platform enrollment mechanisms may be used where appropriate. Before delivery, verify clearly whether the device is in stock, reserved, or assigned; prevent two Joiners from receiving the same `assetId` due to parallel processing.
 
-Việc chuẩn bị có thể gồm cài ứng dụng chung, tạo hồ sơ thiết bị và kiểm tra kết nối quản lý. **Không nên đăng nhập thay nhân viên bằng mật khẩu của họ**, lưu mật khẩu mặc định hoặc để token của kỹ thuật viên tồn tại trong hồ sơ của người nhận. Nếu phải dùng tài khoản triển khai kỹ thuật, cần tách khỏi tài khoản người dùng và xử lý sạch dấu vết/truy cập theo chính sách.
+Preparation may include installing common apps, creating device profiles, and checking management connectivity. **Do not log in on behalf of employees using their passwords**, store default passwords, or leave technician tokens inside the recipient's profile. If a technical deployment account must be used, separate it from user accounts and clean up traces/access per policy.
 
-### 4.2. Enroll thiết bị và áp cấu hình bảo mật
+### 4.2. Device Enrollment and Security Configuration
 
-**Mobile Device Management (MDM)** hoặc **Unified Endpoint Management (UEM)** giúp áp chính sách và thu thập trạng thái thiết bị. **Endpoint Detection and Response (EDR)** bổ sung phát hiện và ứng phó nguy cơ trên endpoint. Các công cụ này có mục đích khác nhau, không thể thay thế trực tiếp cho IdP hoặc quyền ứng dụng.
+**Mobile Device Management (MDM)** or **Unified Endpoint Management (UEM)** enforces policies and collects device posture. **Endpoint Detection and Response (EDR)** adds endpoint threat detection and response. These tools serve distinct purposes and cannot directly substitute for an IdP or application authorization.
 
-Một bộ điều kiện thường được cân nhắc gồm:
+A common set of conditions considered includes:
 
-- Thiết bị đăng ký và thuộc phạm vi quản lý được chấp nhận, có người hoặc nhóm chịu trách nhiệm.
-- Hệ điều hành và bản vá đáp ứng mức tối thiểu theo chính sách; không có trạng thái bị chặn đã xác định.
-- Mã hóa lưu trữ, khóa màn hình và cơ chế bảo vệ thông tin xác thực được bật khi thiết bị hỗ trợ.
-- Công cụ bảo vệ endpoint hoặc tín hiệu sức khỏe thiết bị đang hoạt động theo yêu cầu.
-- Không tồn tại cấu hình cấp đặc quyền cục bộ rộng không cần thiết cho người dùng thông thường.
-- Kết quả compliance có **thời điểm kiểm tra**; không tin mãi một trạng thái từng đạt chuẩn từ nhiều tháng trước.
+- Device is enrolled and under an accepted management scope, with an accountable person or team.
+- OS and patches meet policy minimums; no known blocked status exists.
+- Disk encryption, screen lock, and credential protection mechanisms are enabled where supported.
+- Endpoint protection tools or device health signals are active as required.
+- No unnecessary broad local admin privileges exist for regular users.
+- Compliance results carry an **evaluation timestamp**; never trust a months-old compliant state indefinitely.
 
-Chính sách phải phù hợp với loại thiết bị. Laptop quản lý tập trung, điện thoại dùng cho công việc, máy kiosk dùng chung và thiết bị cá nhân (*Bring Your Own Device* — BYOD) có thể áp dụng những cơ chế khác nhau. Với BYOD, tổ chức cần cân bằng quyền riêng tư cá nhân, khả năng quản lý ứng dụng và bảo vệ dữ liệu; không mặc định có quyền kiểm soát hoặc xóa toàn bộ dữ liệu cá nhân.
+Policies must fit the device type. Centrally managed laptops, work phones, shared kiosks, and personal devices (*Bring Your Own Device* — BYOD) may apply different controls. For BYOD, organizations must balance personal privacy, app manageability, and data protection; never assume authority to control or wipe all personal data.
 
-### 4.3. Bàn giao và xác nhận người nhận
+### 4.3. Handover and Recipient Verification
 
-Đối với nhân viên tại văn phòng, có thể kiểm tra danh tính trực tiếp theo quy trình. Với nhân viên làm việc từ xa, có thể dùng vận chuyển có bằng chứng nhận hàng cộng với một bước xác minh người nhận qua kênh đã được phê duyệt. Chỉ thấy gói hàng “đã giao” tại địa chỉ **không đủ** chứng minh chính nhân viên đã cầm thiết bị.
+For on-site employees, identity can be verified in person per procedure. For remote workers, use tracked delivery with proof of receipt plus an approved-channel recipient verification step. Seeing a package marked "delivered" at an address is **not enough** to prove the employee themselves holds the device.
 
-Biên bản bàn giao nên có mã lần giao, `assetId`, thiết bị, người nhận gắn bằng ID ổn định, thời gian, tình trạng, các phụ kiện liên quan và người hoặc hệ thống xác nhận. Hạn chế đưa dữ liệu cá nhân quá mức vào phiếu công khai. Nếu thiết bị không tới tay đúng người, báo lỗi và xử lý theo quy trình thay vì đánh dấu cấp xong để kịp KPI.
+Handover records should include assignment ID, `assetId`, device, recipient tied via stable ID, timestamp, condition, accessories, and confirming person or system. Limit excessive personal data on public forms. If a device fails to reach the right person, report the error and handle via workflow rather than marking complete to meet KPIs.
 
-### 4.4. Đăng nhập lần đầu và sử dụng ứng dụng
+### 4.4. First Login and Application Usage
 
-Sau khi xác minh được người nhận và chính sách cho phép, người dùng tự thiết lập phương thức xác thực, chẳng hạn MFA/passkey theo nền tảng, đăng nhập và nhận đúng quyền đã cấp. Tại thời điểm truy cập ứng dụng, cần phân biệt ba kiểm tra:
+After verifying the recipient and when policy permits, the user sets up authentication methods such as platform MFA/passkeys, logs in, and receives granted permissions. At application access time, distinguish three checks:
 
-1. **Ai đang đăng nhập?** IdP xác thực danh tính người dùng; thiết bị đã đăng ký không tự chứng minh ai đang cầm máy.
-2. **Người đó được làm gì?** RBAC/ABAC, trạng thái JML và chính sách của ứng dụng quyết định tài nguyên/hành động được phép.
-3. **Thiết bị có được chấp nhận không?** Chính sách truy cập có điều kiện có thể xét trạng thái quản lý/compliance cùng các tín hiệu rủi ro.
+1. **Who is logging in?** The IdP authenticates user identity; an enrolled device alone does not prove who is holding the keyboard.
+2. **What is that person allowed to do?** RBAC/ABAC, JML state, and app policies govern permitted resources/actions.
+3. **Is the device acceptable?** Conditional access policies can inspect management/compliance state alongside risk signals.
 
-Việc đăng nhập SSO thành công không đồng nghĩa mọi ứng dụng đã được SCIM cấp tài khoản và quyền. Cần kiểm tra riêng kết quả provisioning khi quy trình phụ thuộc nó.
+Successful SSO login does not mean SCIM has provisioned accounts and permissions across all applications. Check provisioning results separately whenever the workflow depends on them.
 
-## 5. Liên kết thiết bị với IAM, SSO, SCIM và phân quyền
+## 5. Linking Devices to IAM, SSO, SCIM, and Authorization
 
 ```mermaid
 sequenceDiagram
     participant HR as HRIS
     participant IT as ITAM / MDM
-    participant User as Nhân viên
+    participant User as Employee
     participant IdP as IdP / IAM
-    participant App as Ứng dụng
-    HR->>IdP: Joiner hợp lệ và thời điểm hiệu lực
-    HR->>IT: Nhu cầu thiết bị theo chính sách
-    IT->>IT: Chuẩn bị, enroll, kiểm tra compliance
-    IT-->>User: Bàn giao thiết bị được gắn tài sản
-    User->>IdP: Đăng nhập từ thiết bị và hoàn tất MFA
-    IdP->>IdP: Kiểm tra danh tính, quyền và tín hiệu thiết bị
-    IdP-->>User: Cấp hoặc từ chối phiên/token theo chính sách
-    User->>App: Yêu cầu tài nguyên
-    App->>App: Kiểm tra quyền ứng dụng và ngữ cảnh
-    App-->>User: Cho phép hoặc từ chối đúng phạm vi
+    participant App as Application
+    HR->>IdP: Valid Joiner and effective time
+    HR->>IT: Device need per policy
+    IT->>IT: Stage, enroll, check compliance
+    IT-->>User: Hand over asset-linked device
+    User->>IdP: Log in from device and complete MFA
+    IdP->>IdP: Check identity, permissions, and device signals
+    IdP-->>User: Issue or deny session/token per policy
+    User->>App: Request resource
+    App->>App: Check app permissions and context
+    App-->>User: Allow or deny within scope
 ```
 
-**IdP** quản lý danh tính và xác thực, **SSO** giúp người dùng đăng nhập qua một nguồn tin cậy, còn **SCIM/API** có thể cấp tài khoản hoặc nhóm tại ứng dụng đích. Hệ thống quản lý endpoint cung cấp **tín hiệu thiết bị**, nhưng không thay thế việc xác thực danh tính hay quyết định quyền ở ứng dụng. **RBAC** xác định vai trò và quyền theo công việc; **ABAC** có thể xét trạng thái người dùng, tài nguyên, thiết bị, thời điểm hoặc môi trường.
+The **IdP** manages identity and authentication, **SSO** lets users log in via one trusted source, and **SCIM/API** can provision accounts or groups at target applications. Endpoint management supplies **device signals**, without replacing identity authentication or app-level authorization. **RBAC** defines job roles and permissions; **ABAC** can inspect user state, resource, device, time, or environment.
 
-Ví dụ chính sách minh họa (không phải cú pháp một IdP cụ thể):
+Illustrative policy example (not specific IdP syntax):
 
 ```text
-Cho phép truy cập ứng dụng tài chính khi:
+Allow finance application access when:
     subject.active == true
     AND subject.hasRole("finance.viewer")
     AND authentication.meetsRequiredAssurance == true
@@ -154,34 +154,34 @@ Cho phép truy cập ứng dụng tài chính khi:
     AND device.complianceStatus == "compliant"
     AND resource.organizationId IN subject.allowedOrganizations
 
-Nếu không đáp ứng: từ chối hoặc yêu cầu bước khắc phục được chính sách cho phép.
+If unmet: deny or require a policy-approved remediation step.
 ```
 
-Các thuộc tính thiết bị phải đến từ nguồn đáng tin cậy, được liên kết với phiên/thiết bị đang yêu cầu truy cập và có thời gian hiệu lực phù hợp. Không tin vào một header HTTP tự khai báo `deviceCompliant: true`, hay thông tin dễ giả mạo như tên máy. Ứng dụng/API cần thực thi kiểm tra quyền ở đúng điểm truy cập; ẩn nút giao diện không đủ bảo vệ dữ liệu.
+Device attributes must originate from a trusted source, be bound to the requesting session/device, and carry valid freshness. Never trust a self-asserted HTTP header `deviceCompliant: true` or easily spoofed info like hostname. Apps/APIs must enforce checks at the access point; hiding UI buttons does not protect data.
 
-### “Thiết bị đạt chuẩn” không có nghĩa “được cấp mọi quyền”
+### "Compliant Device" Does Not Mean "Granted All Permissions"
 
-Một nhân viên mới dùng laptop đạt chuẩn vẫn có thể chưa được phép đọc hồ sơ khách hàng hoặc quản trị sản xuất. Ngược lại, nhân viên có quyền `finance.viewer` nhưng dùng thiết bị ngoài chính sách có thể bị chặn truy cập tài nguyên nhạy cảm. Quyền hợp lệ là kết quả tổng hợp của **danh tính + vai trò/thuộc tính + tài nguyên/hành động + ngữ cảnh thiết bị**.
+A newcomer using a compliant laptop may still be barred from reading customer records or administering production. Conversely, an employee holding `finance.viewer` using an out-of-policy device may be blocked from sensitive resources. Valid access is the composite result of **identity + role/attributes + resource/action + device context**.
 
-## 6. Quản lý trạng thái cấp thiết bị và tính nhất quán
+## 6. Managing Device Provisioning State and Consistency
 
-Thay vì một cờ `deviceIssued=true`, nên theo dõi các trạng thái vận hành có ý nghĩa, chẳng hạn:
+Instead of a single `deviceIssued=true` flag, track meaningful operational states, such as:
 
-| Trạng thái minh họa | Ý nghĩa | Có đồng nghĩa được truy cập ứng dụng không? |
-| --- | --- | --- |
-| `REQUESTED` | Có yêu cầu thiết bị cho Joiner | Không |
-| `RESERVED` | Thiết bị đã được đặt chỗ đúng người | Không |
-| `PREPARED` | Thiết bị đã cấu hình theo chính sách chuẩn bị | Chưa chắc; còn điều kiện identity/compliance |
-| `ENROLLED` | Có liên kết thiết bị với MDM/UEM | Chưa chắc; chưa xác nhận đạt chuẩn hoặc nhận máy |
-| `READY_FOR_HANDOFF` | Thiết bị đủ điều kiện kỹ thuật để bàn giao | Không |
-| `DELIVERED` | Có bằng chứng giao nhận | Không |
-| `ACKNOWLEDGED` | Người nhận xác minh việc bàn giao | Không mặc nhiên |
-| `ACTIVE_ASSIGNED` | Tài sản được gán cho người dùng đang làm việc | Chỉ khi chính sách IAM và ứng dụng đều cho phép |
-| `EXCEPTION` | Có lỗi hoặc ngoại lệ cần xử lý | Tùy chính sách, thường phải hạn chế truy cập liên quan |
+| Illustrative State | Meaning | Does It Mean App Access Is Allowed? |
+|---|---|---|
+| `REQUESTED` | Device request exists for Joiner | No |
+| `RESERVED` | Device reserved for right person | No |
+| `PREPARED` | Device configured per staging policy | Not necessarily; identity/compliance still apply |
+| `ENROLLED` | Device linked to MDM/UEM | Not necessarily; compliance or receipt unconfirmed |
+| `READY_FOR_HANDOFF` | Device technically ready for handover | No |
+| `DELIVERED` | Delivery proof exists | No |
+| `ACKNOWLEDGED` | Recipient verified handover | Not by default |
+| `ACTIVE_ASSIGNED` | Asset assigned to working user | Only if IAM and app policies also allow |
+| `EXCEPTION` | Error or exception needs handling | Per policy, typically restrict related access |
 
-Đây là ví dụ thiết kế trạng thái, không phải bộ trạng thái chuẩn của mọi ITAM/MDM. Trong hệ thống thật, trạng thái giao nhận, compliance và quyền ứng dụng nên được quản lý thành **những nguồn sự thật riêng** rồi đối soát; không phải tất cả đều biến đổi theo một đường thẳng. Một máy đã nhận có thể trở thành `noncompliant` khi hết hạn cập nhật, trong khi quan hệ tài sản với nhân viên vẫn không đổi.
+This is a state design example, not a mandatory ITAM/MDM state set. In production systems, delivery status, compliance, and app access should be managed as **separate sources of truth** and reconciled; not everything transitions along a single linear path. A received laptop can turn `noncompliant` when patch deadlines expire while the employee–asset assignment stays unchanged.
 
-Ví dụ dữ liệu bàn giao tối thiểu để liên kết (chỉ minh họa):
+Example minimal handover linkage data (illustrative only):
 
 ```yaml
 assignmentId: assign-01209
@@ -197,115 +197,115 @@ compliance:
   evaluatedAt: "2026-12-01T02:02:00Z"
 ```
 
-Thực tế cần thêm nguồn, phiên bản và các kiểm tra thích hợp. **Không dùng trường `assignedBy` tự khai báo trong request công khai làm bằng chứng người giao có thẩm quyền**. Hệ thống phải lấy danh tính người thực hiện từ phiên đã xác thực và tạo audit riêng.
+Production needs source, version, and proper checks. **Never use a self-declared `assignedBy` field in a public request as proof of authorized issuer**. The system must extract the actor identity from an authenticated session and generate an independent audit.
 
-### Phòng tránh cấp trùng và xử lý lỗi từng phần
+### Preventing Duplicate Assignment and Handling Partial Failures
 
-Hai yêu cầu Joiner có thể đồng thời chọn một laptop còn trong kho. ITAM cần cơ chế giữ chỗ **nguyên tử theo `assetId`**, kiểm tra rằng một tài sản chỉ có một người nhận đang hoạt động tại một thời điểm, và xử lý retry idempotent bằng `assignmentId` hoặc mã yêu cầu ổn định.
+Two Joiner requests might concurrently pick the same in-stock laptop. ITAM needs **atomic reservation by `assetId`**, enforcing at most one active recipient per asset at a time, and idempotent retry handling via `assignmentId` or stable request keys.
 
-Nếu MDM enroll thành công nhưng giao nhận thất bại, **không đánh dấu bàn giao hoàn tất**. Nếu ITAM đã bàn giao nhưng MDM chưa xác nhận tuân thủ, cần theo dõi lỗi và hướng dẫn khắc phục. Không giả định một giao dịch cơ sở dữ liệu sẽ đồng thời khóa được mọi thay đổi ở HRIS, IdP, ITAM, MDM và ứng dụng SaaS; cần trạng thái trung gian, đối soát và bù trừ có kiểm soát.
+If MDM enrollment succeeds yet delivery fails, **do not mark handover complete**. If ITAM delivered yet MDM has not confirmed compliance, track the error and guide remediation. Never assume a single database transaction can lock changes across HRIS, IdP, ITAM, MDM, and SaaS apps simultaneously; intermediate states, reconciliation, and controlled compensation are required.
 
-## 7. Xử lý ngoại lệ khi cấp thiết bị
+## 7. Handling Exceptions in Device Provisioning
 
-| Trường hợp | Rủi ro chính | Cách xử lý theo chính sách |
-| --- | --- | --- |
-| Joiner bị hoãn ngày nhận việc | Quyền và tài sản được kích hoạt quá sớm | Cập nhật lịch onboarding, giữ quyền đăng nhập theo `effectiveAt` mới; xử lý thiết bị đã giao theo quy trình |
-| Thiết bị chậm vận chuyển | Người dùng không thể làm việc đúng ngày | Bố trí thiết bị dự phòng đã quản lý, phương án truy cập thay thế được duyệt hoặc đổi lịch công việc |
-| Giao nhầm người / mất trong vận chuyển | Lộ thiết bị, thông tin xác thực và dữ liệu | Ghi nhận sự cố, vô hiệu hóa/khóa theo khả năng, đánh giá rủi ro phiên và tổ chức bàn giao lại |
-| Không enroll được MDM | Không áp dụng được chính sách thiết bị | Khắc phục kỹ thuật; chỉ cho truy cập theo ngoại lệ được đánh giá và giới hạn |
-| Thiết bị không đạt compliance | Nguy cơ từ bản vá, mã hóa hoặc bảo vệ endpoint | Chặn tài nguyên theo policy, hướng dẫn khắc phục và kiểm tra lại |
-| Thiết bị BYOD | Khó bảo đảm trạng thái thiết bị và quyền riêng tư người dùng | Áp chính sách BYOD riêng; quản lý ứng dụng/dữ liệu công việc theo khả năng và sự đồng ý cần thiết |
-| Nhân viên cần công cụ trợ năng hoặc phần cứng chuyên dụng | Gián đoạn công việc hoặc quy trình không tiếp cận được | Xác định nhu cầu sớm, bố trí thiết bị/phương thức xác thực phù hợp và bảo vệ dữ liệu cá nhân |
-| Người dùng chưa đăng ký MFA tại thời điểm nhận máy | Chưa đủ điều kiện truy cập dịch vụ yêu cầu xác thực mạnh | Cho thực hiện quy trình đăng ký/khôi phục an toàn; không tắt MFA đại trà |
+| Case | Primary Risk | Policy Handling |
+|---|---|---|
+| Joiner start date postponed | Permissions and assets activated too early | Update onboarding schedule, hold login per new `effectiveAt`; handle delivered device per workflow |
+| Delayed device shipping | User cannot work on start date | Arrange managed loaner device, approved alternate access, or adjust work schedule |
+| Delivered to wrong person / lost in transit | Device, credential, and data exposure | Log incident, disable/lock where capable, assess session risk, and re-ship |
+| Cannot enroll MDM | Cannot enforce device policy | Technical remediation; grant access only under assessed, bounded exception |
+| Device non-compliant | Risk from missing patches, encryption, or endpoint protection | Block resources per policy, guide remediation, and re-check |
+| BYOD device | Hard to assure device posture and user privacy | Apply separate BYOD policy; manage work apps/data per capability and required consent |
+| Employee needs accessibility tools or specialized hardware | Work disruption or inaccessible process | Identify needs early, supply suitable device/auth method, and protect personal data |
+| User lacks MFA at device receipt | Ineligible for services requiring strong auth | Route through secure enrollment/recovery flow; never disable MFA broadly |
 
-Khi có ngoại lệ, tối thiểu cần **lý do, người phê duyệt, tài nguyên và thời hạn áp dụng, biện pháp thay thế, nhật ký và cơ chế hết hạn**. Không hợp thức hóa một ngoại lệ tạm bằng quyền truy cập lâu dài hoặc bằng cách tắt kiểm soát trên toàn bộ tổ chức.
+When exceptions occur, require at minimum **rationale, approver, scoped resources and duration, compensating controls, audit log, and expiration mechanism**. Never normalize a temporary exception into permanent access or disable controls organization-wide.
 
-### Tình huống mất thiết bị ngày đầu
+### Day-One Lost Device Scenario
 
-Nếu laptop của Joiner mất trước khi người đó đăng nhập lần đầu, đội IT cần xác minh tài sản đã được giao đến đâu, đánh dấu sự cố, áp dụng khóa hoặc xóa từ xa khi nền tảng hỗ trợ và thích hợp, đánh giá xem dữ liệu hoặc token nào đã tồn tại, rồi cấp máy thay thế. Thao tác xóa từ xa không phải lúc nào cũng được thực thi ngay nếu máy không kết nối mạng; vì vậy, mã hóa lưu trữ và không đặt bí mật trước khi bàn giao là lớp bảo vệ quan trọng.
+If a Joiner's laptop goes missing before first login, IT must verify where the asset was delivered, flag an incident, issue remote lock or wipe where supported and appropriate, assess whether any data or tokens existed, and provision a replacement. Remote wipe does not always execute immediately if offline; hence disk encryption and withholding secrets prior to handover are vital defenses.
 
-## 8. Sau Joiner: Mover, Leaver và tái sử dụng thiết bị
+## 8. Post-Joiner: Mover, Leaver, and Device Reuse
 
-Cấp thiết bị nằm ở Joiner nhưng tạo ra một mối liên kết phải được quản lý trong toàn bộ vòng đời.
+Device provisioning happens in Joiner, yet creates a binding managed across the entire lifecycle.
 
-**Mover — đổi vai trò hoặc địa điểm:** người dùng có thể giữ nguyên laptop nhưng cần thay cấu hình, ứng dụng và quyền theo vị trí mới. Nếu chuyển sang công việc có yêu cầu bảo mật cao, cần kiểm tra lại thiết bị có đạt điều kiện hay phải cấp máy khác. Việc giữ nguyên tài sản **không đồng nghĩa giữ nguyên quyền ứng dụng**. Nếu có chuyển tài sản cho người khác, cần chấm dứt quan hệ cấp phát cũ, làm sạch dữ liệu/hồ sơ phù hợp và tạo một assignment mới.
+**Mover — role or location change:** the user may keep the same laptop while needing updated configurations, apps, and permissions for the new role. If moving to higher-security duties, re-check whether the device meets requirements or requires replacement. Keeping the same asset **does not mean keeping old application permissions**. If transferring the asset to someone else, end the old assignment, sanitize data/profiles appropriately, and create a new assignment.
 
-**Leaver — nghỉ việc:** HR và IAM xác định thời điểm chặn truy cập theo chính sách; ITAM tổ chức thu hồi máy, phụ kiện, thẻ hoặc các tài sản liên quan. IdP vô hiệu hóa khả năng đăng nhập phù hợp, các phiên/token và quyền SaaS được xử lý theo khả năng hệ thống, đồng thời công cụ endpoint có thể khóa, làm sạch hoặc xóa dữ liệu công việc theo quy trình. **Chưa lấy lại được máy không phải lý do trì hoãn chặn truy cập của người đã rời tổ chức.**
+**Leaver — departure:** HR and IAM determine when access is blocked per policy; ITAM orchestrates collecting laptops, accessories, badges, or related assets. The IdP disables login appropriately, SaaS sessions/tokens and permissions are handled per system capability, and endpoint tools can lock, sanitize, or wipe work data per workflow. **Not having retrieved the physical laptop yet is no reason to delay blocking a departed user's access.**
 
-**Tái sử dụng hoặc thanh lý:** trước khi cấp máy cho người tiếp theo, cần thực hiện quy trình xóa dữ liệu phù hợp, gỡ hồ sơ người dùng cũ, thu hồi đăng ký hoặc điều chỉnh sở hữu trong MDM/UEM và ITAM, kiểm tra thiết bị sẵn sàng rồi mới tái cấp. Lịch sử bàn giao cần được lưu phục vụ kiểm toán; không để quyền hoặc thông tin xác thực cũ tiếp tục có tác dụng trên máy mới cấp.
+**Reuse or disposal:** before assigning a laptop to the next person, perform proper data sanitization, remove old user profiles, unenroll or update ownership in MDM/UEM and ITAM, verify device readiness, and only then reassign. Handover history must be retained for audit; never allow old permissions or credentials to remain effective on a reissued machine.
 
-**Tài khoản dịch vụ / workload identity:** công cụ quản lý endpoint, triển khai phần mềm hoặc tự động hóa có thể dùng danh tính máy để gọi API. Các tài khoản này có vòng đời và chủ sở hữu riêng, cần quyền tối thiểu, credential an toàn và kiểm tra khi người quản trị đổi vai trò hoặc nghỉ việc. Không nên nhúng API key đặc quyền cố định vào image máy rồi phát cho mọi Joiner.
+**Service accounts / workload identities:** endpoint management, software deployment, or automation tools may use machine identities to call APIs. These accounts have their own lifecycle and owners, requiring least privilege, secure credentials, and reviews when administrators change roles or leave. Never bake static privileged API keys into device images distributed to every Joiner.
 
-## 9. Kiểm toán và đo hiệu quả quy trình
+## 9. Auditing and Measuring Process Effectiveness
 
-Để biết cấp thiết bị có thực sự sẵn sàng và an toàn, cần đo cả **tiến độ bàn giao** lẫn **khả năng truy cập hợp lệ**:
+To know whether device provisioning is truly ready and secure, measure both **delivery progress** and **valid access readiness**:
 
-| Chỉ số | Cách đo minh họa | Vấn đề giúp phát hiện |
-| --- | --- | --- |
-| Tỷ lệ có thiết bị trước ngày bắt đầu | Số Joiner đã được xác nhận bàn giao đúng hạn / tổng Joiner cần cấp máy | Tắc nghẽn mua sắm, chuẩn bị hoặc vận chuyển |
-| Thời gian chuẩn bị | `preparedAt - requestApprovedAt` | Độ trễ kỹ thuật trước bàn giao |
-| Thời gian hoàn thành enrollment | Từ lúc bắt đầu enroll đến khi có trạng thái được xác minh | Lỗi cấu hình MDM/UEM hoặc kết nối |
-| Tỷ lệ compliance tại ngày đầu | Số máy Joiner đạt chính sách / tổng máy cần đánh giá | Máy thiếu bản vá, mã hóa, bảo vệ endpoint |
-| Tỷ lệ đăng nhập và làm việc thành công | Joiner hoàn tất đăng nhập và sử dụng đúng ứng dụng được cấp / tổng trong phạm vi | Sự lệch giữa cấp máy, IdP và quyền ứng dụng |
-| Số ngoại lệ quá hạn | Ngoại lệ chưa khắc phục sau thời hạn phê duyệt | Truy cập tạm biến thành không kiểm soát |
-| Sai lệch ITAM–MDM–IAM | Quan hệ người–máy hoặc trạng thái quản lý không khớp giữa các hệ thống | Thiết bị mồ côi, gán nhầm hoặc không được quản lý |
+| Metric | Illustrative Measurement | Problem Revealed |
+|---|---|---|
+| Pre-start-date device readiness rate | Joiners with confirmed handover on time / total needing devices | Procurement, staging, or shipping bottlenecks |
+| Staging time | `preparedAt - requestApprovedAt` | Technical latency before handover |
+| Enrollment completion time | From enrollment start to verified state | MDM/UEM config or connectivity errors |
+| Day-one compliance rate | Joiner devices passing policy / total evaluated | Machines missing patches, encryption, endpoint protection |
+| Login and work success rate | Joiners completing login and using right apps / total in scope | Mismatch between device, IdP, and app permissions |
+| Overdue exceptions | Unremediated exceptions past approved expiry | Temporary access becoming uncontrolled |
+| ITAM–MDM–IAM drift | User–device relations or management status mismatching across systems | Orphan, misassigned, or unmanaged devices |
 
-Không nên đánh dấu KPI “cấp máy thành công” chỉ vì yêu cầu đã chuyển sang `DELIVERED`. Thời điểm bàn giao, xác nhận người nhận, trạng thái compliance và kiểm thử lần đăng nhập đầu phải được ghi nhận phù hợp. Các mục tiêu SLA là chính sách riêng của tổ chức, cần thiết kế theo rủi ro, địa điểm và năng lực cung ứng.
+Do not mark a "device provisioned" KPI simply because the request reached `DELIVERED`. Delivery time, recipient acknowledgement, compliance posture, and first-login verification must all be appropriately captured. SLA targets are internal policies shaped by risk, geography, and supply capacity.
 
-### Dấu vết kiểm toán nên có
+### Audit Trail to Retain
 
-Đối với mỗi assignment, lưu ID Joiner, ID thiết bị và tài sản, yêu cầu/phê duyệt, thời điểm chuẩn bị, trạng thái MDM, người xác nhận giao/nhận, thay đổi liên quan, chính sách áp dụng, kết quả và đầu mối xử lý lỗi. Bảo vệ nhật ký và thông tin giao nhận; tránh ghi mật khẩu, khóa, access token hoặc dữ liệu cá nhân không cần thiết.
+For each assignment, store Joiner ID, device and asset IDs, requests/approvals, preparation timestamp, MDM status, delivery/receipt confirmers, related changes, applied policy, outcomes, and error owner. Protect logs and delivery info; avoid logging passwords, keys, access tokens, or unnecessary personal data.
 
-## 10. Ví dụ xuyên suốt: nhân viên mới làm việc từ xa
+## 10. End-to-End Example: New Remote Employee
 
-Giả sử một nhân viên phân tích dữ liệu bắt đầu làm việc vào **09:00 ngày 01/12** và làm việc từ xa. Công ty dự kiến cấp laptop quản lý tập trung.
+Suppose a data analyst starts at **09:00 on 01/12** working remotely. The company plans to issue a centrally managed laptop.
 
-| Thời điểm | Thao tác | Trạng thái mong đợi |
-| --- | --- | --- |
-| 26/11 | HR xác nhận Joiner, ngày bắt đầu và nhu cầu thiết bị | IAM nhận đúng ID nhân sự; ITAM tạo yêu cầu có người chịu trách nhiệm |
-| 27/11 | ITAM đặt chỗ laptop và chuẩn bị hệ điều hành | `assetId` duy nhất, cấu hình chuẩn, chưa kích hoạt quyền ứng dụng quá sớm |
-| 28/11 | Đăng ký thiết bị và gửi cho nhân viên | Có liên kết với MDM/UEM; vận chuyển được theo dõi |
-| 30/11 | Người nhận xác minh bàn giao, kiểm tra máy và hướng dẫn MFA | Biên bản tiếp nhận; không nhờ nhân viên gửi mật khẩu hoặc mã MFA cho IT |
-| 01/12 lúc 09:00 | Tài khoản và quyền cơ sở có hiệu lực theo HR/IAM | IdP xác thực người dùng, chính sách thiết bị được kiểm tra, ứng dụng cấp đúng quyền |
-| Sau ngày đầu | ITAM/IAM đối soát tình trạng và hỗ trợ lỗi | Không còn thiếu tài khoản, máy không đạt chuẩn hoặc quyền ngoài nhu cầu |
+| Time | Action | Expected State |
+|---|---|---|
+| 26/11 | HR confirms Joiner, start date, and device need | IAM receives right worker ID; ITAM creates owned request |
+| 27/11 | ITAM reserves laptop and prepares OS | Unique `assetId`, standard config, app access not opened prematurely |
+| 28/11 | Enroll device and ship to employee | Linked in MDM/UEM; shipment tracked |
+| 30/11 | Recipient verifies handover, checks machine, gets MFA guide | Receipt record; IT never asks employee for passwords or MFA codes |
+| 01/12 at 09:00 | Account and baseline access take effect per HR/IAM | IdP authenticates user, device policy checked, apps grant right permissions |
+| Post-day-one | ITAM/IAM reconcile status and resolve errors | No missing accounts, non-compliant devices, or excess access remain |
 
-Hai sự cố có thể xảy ra:
+Two incidents that may occur:
 
-**Sự cố A — thiết bị đã giao nhưng `noncompliant`:** người dùng đăng nhập SSO vào một ứng dụng nhạy cảm nhưng chính sách thiết bị chặn truy cập. IT kiểm tra nguyên nhân (ví dụ, thiếu bản vá hoặc enrollment chưa hoàn tất), hướng dẫn khắc phục và kiểm tra lại. Không nên tắt kiểm tra thiết bị cho toàn bộ nhân viên chỉ để một Joiner có thể đăng nhập.
+**Incident A — device delivered but `noncompliant`:** the user logs in via SSO to a sensitive app, yet device policy blocks access. IT inspects the cause (e.g., missing patch or incomplete enrollment), guides remediation, and re-checks. Never disable device checks for all staff just so one Joiner can log in.
 
-**Sự cố B — HR hoãn ngày bắt đầu sang 03/12:** laptop đã đến tay người nhận không chứng minh quyền công việc bắt đầu từ 01/12. IAM cập nhật `effectiveAt` của việc kích hoạt theo dữ liệu có thẩm quyền, giữ quyền hạn chế cho đến mốc mới và ghi lịch sử thay đổi. ITAM có thể tiếp tục theo dõi thiết bị đã giao; hai trạng thái được quản lý độc lập.
+**Incident B — HR delays start date to 03/12:** the laptop already being in the recipient's hands does not prove work access begins on 01/12. IAM updates activation `effectiveAt` per authoritative data, keeps access restricted until the new milestone, and logs change history. ITAM continues tracking the delivered device; the two states are managed independently.
 
-Ví dụ này cho thấy **chuẩn bị sớm giúp tăng tính sẵn sàng**, còn **kích hoạt quyền đúng thời điểm và thực thi điều kiện thiết bị** giúp giữ ranh giới bảo mật.
+This example shows **early preparation increases readiness**, while **timely activation and device posture enforcement** preserve security boundaries.
 
-## 11. Checklist và câu hỏi tự kiểm tra
+## 11. Checklist and Self-Check Questions
 
-Checklist trước khi chốt một Joiner đã được cấp thiết bị:
+Checklist before closing device provisioning for a Joiner:
 
-1. Hồ sơ HR có nguồn đáng tin, identity ID ổn định, ngày hiệu lực và người quản lý phù hợp chưa?
-2. Thiết bị có `assetId`, `deviceId` và assignment rõ ràng, không bị cấp đồng thời cho hai người không?
-3. Máy có được cấu hình, mã hóa, cập nhật và enroll theo chính sách không? Trạng thái compliance có còn mới không?
-4. Người nhận có được xác minh và có bằng chứng bàn giao, kể cả khi làm việc từ xa không?
-5. Quyền đăng nhập và ứng dụng có được kích hoạt theo điều kiện nghiệp vụ, độc lập với thời gian vận chuyển không?
-6. Lần đăng nhập đầu có xác thực đúng người và kiểm tra quyền trên ứng dụng không? Thiết bị đạt chuẩn có bị hiểu nhầm thành được quyền mọi tài nguyên không?
-7. Có đường xử lý máy chậm giao, không tuân thủ, thất lạc, BYOD và trường hợp cần hỗ trợ đặc biệt không?
-8. Có thể đối soát ITAM, MDM, IdP và trạng thái ứng dụng, đồng thời thu hồi máy/quyền khi Mover hoặc Leaver không?
+1. Does the HR record have a trusted source, stable identity ID, effective date, and appropriate manager?
+2. Does the device have a clear `assetId`, `deviceId`, and assignment without concurrent double-allocation?
+3. Is the machine configured, encrypted, patched, and enrolled per policy? Is compliance status fresh?
+4. Was the recipient verified with handover proof, including for remote workers?
+5. Are login and app permissions activated per business conditions, independent of shipping timing?
+6. Does first login authenticate the right person and check app permissions? Is a compliant device never mistaken for access to all resources?
+7. Are workflows ready for delayed shipping, non-compliance, loss, BYOD, and accessibility needs?
+8. Can ITAM, MDM, IdP, and app state be reconciled, and can the device/access be retrieved upon Mover or Leaver?
 
-**Câu hỏi 1.** Một nhân viên đã nhận laptop và biên bản ký nhận hợp lệ. Có thể coi họ đã được xác thực vào IdP không?
+**Question 1.** An employee received a laptop with a valid signed receipt. Can they be considered authenticated to the IdP?
 
-**Trả lời:** Không. Bàn giao chứng minh trạng thái tài sản theo quy trình, còn IdP cần xác thực danh tính ở thời điểm đăng nhập. Quyền ứng dụng cũng phải được kiểm tra riêng.
+**Answer:** No. Handover proves asset status per workflow, whereas the IdP must authenticate identity at login time. App permissions must also be checked separately.
 
-**Câu hỏi 2.** Laptop đã đạt trạng thái MDM `compliant` nhưng Joiner chưa đến ngày bắt đầu. Có nên tự mở quyền dữ liệu nội bộ?
+**Question 2.** A laptop reached MDM `compliant` status, yet the Joiner has not reached their start date. Should internal data permissions open automatically?
 
-**Trả lời:** Không. Compliance chỉ phản ánh điều kiện thiết bị; quyền còn phụ thuộc tư cách, thời điểm hiệu lực, chính sách và phê duyệt.
+**Answer:** No. Compliance reflects only device posture; access also depends on status, effective time, policies, and approvals.
 
-**Câu hỏi 3.** Khi nhân viên nghỉ việc nhưng chưa trả laptop, tổ chức có cần chờ thu máy mới khóa tài khoản?
+**Question 3.** When an employee resigns without yet returning the laptop, must the organization wait to retrieve the device before locking the account?
 
-**Trả lời:** Không. Chặn truy cập ở IdP và các hệ thống liên quan theo chính sách là bước cần thực hiện đúng thời điểm; thu hồi tài sản và xử lý dữ liệu trên thiết bị là luồng song song cần theo dõi.
+**Answer:** No. Blocking access in the IdP and related systems per policy must execute on time; retrieving assets and sanitizing device data run as a tracked parallel flow.
 
-**Câu hỏi 4.** Có thể dùng số sê-ri laptop như khóa duy nhất đại diện cho nhân viên trong IAM không?
+**Question 4.** Can a laptop serial number serve as the unique key representing an employee in IAM?
 
-**Trả lời:** Không. Thiết bị có thể đổi chủ hoặc bị thay thế. Phải dùng ID người ổn định và lưu quan hệ cấp thiết bị có thời hạn.
+**Answer:** No. Devices can change owners or be replaced. A stable person ID must be used, storing time-bound device assignments.
 
-## Kết luận
+## Conclusion
 
-**Cấp thiết bị** trong Joiner lifecycle là quy trình kết hợp quản lý tài sản, xác minh người nhận, chuẩn hóa endpoint và kiểm soát truy cập theo danh tính. HR xác nhận người và ngày bắt đầu; ITAM quản lý tài sản và bàn giao; MDM/UEM/EDR cung cấp trạng thái kỹ thuật; IdP, SSO, SCIM và RBAC/ABAC quản lý xác thực và quyền trên ứng dụng. Khi các hệ thống được liên kết bằng định danh ổn định, trạng thái có bằng chứng và quy trình đối soát, người mới có thể bắt đầu công việc đúng hạn trong khi thiết bị, phiên và quyền truy cập vẫn được quản trị an toàn suốt Joiner–Mover–Leaver.
+**Device provisioning** in the Joiner lifecycle combines asset management, recipient verification, endpoint standardization, and identity-based access control. HR confirms the person and start date; ITAM manages assets and handover; MDM/UEM/EDR supplies technical posture; IdP, SSO, SCIM, and RBAC/ABAC govern authentication and application permissions. When systems connect through stable identifiers, evidenced states, and reconciliation workflows, newcomers start work on time while devices, sessions, and access remain securely governed throughout Joiner–Mover–Leaver.

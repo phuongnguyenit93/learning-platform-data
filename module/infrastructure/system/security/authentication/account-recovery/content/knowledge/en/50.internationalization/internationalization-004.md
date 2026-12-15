@@ -1,67 +1,67 @@
-# Localized phone formatting trong luồng khôi phục tài khoản
+# Localized phone formatting in account recovery flows
 
-## 1. Mục tiêu: dễ nhận ra số điện thoại và giữ đúng đích khôi phục
+## 1. Goal: keep phone numbers recognizable while preserving the recovery destination
 
-Trong luồng khôi phục tài khoản, số điện thoại có thể xuất hiện ở bước nhập định danh, chọn kênh nhận mã, xác nhận thông tin liên hệ hoặc xử lý tình huống mất thiết bị MFA. Người dùng thường nhớ số theo cách viết quen thuộc tại nơi cấp số, trong khi hệ thống gửi mã cần một đích nhất quán.
+In an account recovery flow, phone numbers may appear when entering an identifier, selecting a code delivery channel, confirming contact details, or handling a lost MFA device. Users usually remember numbers in the formatting conventions of the issuing region, whereas the delivery system needs a consistent destination.
 
-**Localized phone formatting** là cách tiếp nhận và trình bày số điện thoại phù hợp với ngữ cảnh vùng đánh số, đồng thời bản địa hóa nhãn, hướng dẫn và thông báo. Mục tiêu là giúp người dùng hiểu mình đang sử dụng số nào mà không làm thay đổi số đích.
+**Localized phone formatting** is the practice of accepting and presenting phone numbers according to their numbering-region context while localizing labels, instructions, and messages. The goal is to help users understand which number they are using without altering the destination number.
 
-Ví dụ, người dùng đang đọc giao diện tiếng Việt nhưng số khôi phục được cấp tại Hoa Kỳ. Chuyển ngôn ngữ giao diện sang tiếng Việt không cho phép ứng dụng thêm `+84`, đổi nhóm chữ số theo số Việt Nam hoặc diễn giải lại số đã lưu.
+For example, a user may be viewing a Vietnamese interface while their recovery number was issued in the United States. Switching the UI language to Vietnamese does not allow the application to prepend `+84`, regroup digits like a Vietnamese number, or reinterpret the stored number.
 
-Trong bài này, cần tách ba vấn đề: **nhập số**, **chuẩn hóa để xử lý** và **định dạng để hiển thị**. Quyết định số nào đủ điều kiện khôi phục tài khoản là một ràng buộc an toàn riêng của phía máy chủ.
+In this article, three concerns must be separated: **number input**, **normalization for processing**, and **formatting for display**. Deciding which numbers are eligible for account recovery is a separate server-side security constraint.
 
-## 2. Locale, vùng đánh số và mã gọi không phải cùng một dữ liệu
+## 2. Locale, numbering region, and calling code are not the same data
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Locale giao diện | Chọn ngôn ngữ và cách viết thông điệp | `vi-VN`, `en-US` |
-| Vùng dùng để phân tích số nội địa | Cung cấp ngữ cảnh khi số chưa có mã gọi quốc tế | `VN`, `US`, `GB` |
-| Mã gọi quốc tế | Thành phần đầu của số quốc tế | `+84`, `+1`, `+44` |
-| Quốc gia đang cư trú hoặc địa chỉ IP | Ngữ cảnh môi trường của người dùng | Người dùng đi du lịch ở nước khác |
-| Định danh liên hệ đã xác minh | Chọn bản ghi liên hệ được phép dùng trong giao dịch | Một ID nội bộ do server quản lý |
+| UI locale | Selects language and message phrasing | `vi-VN`, `en-US` |
+| Region for parsing national numbers | Provides context when a number lacks an international calling code | `VN`, `US`, `GB` |
+| International calling code | Leading component of an international number | `+84`, `+1`, `+44` |
+| Country of residence or IP address | User's environmental context | User traveling abroad |
+| Verified contact identifier | Selects the contact record permitted in the transaction | Server-managed internal ID |
 
-Không suy ra vùng của số điện thoại chỉ từ ngôn ngữ hoặc địa chỉ IP. Một người có thể dùng số nước ngoài, đi du lịch hoặc sử dụng giao diện bằng ngôn ngữ khác nơi cấp số. Một mã gọi cũng có thể được nhiều vùng dùng chung, như `+1`.
+Do not infer a phone number's region solely from language or IP address. A person may use a foreign number, travel abroad, or use an interface in a language different from where the number was issued. A single calling code can also be shared by multiple regions, such as `+1`.
 
-Tên vùng trong bộ chọn nên được dịch, còn giá trị kỹ thuật giữ ổn định. Chẳng hạn, nhãn có thể là “Hoa Kỳ (+1)” nhưng giá trị gửi về là `US`; không dùng chuỗi nhãn đã dịch làm khóa nghiệp vụ.
+Region names in a selector should be translated, while technical values stay stable. For instance, the label might be "United States (+1)" while the submitted value is `US`; never use translated label strings as business keys.
 
-Định dạng số cần dựa trên kế hoạch đánh số liên quan, thay vì áp dụng mẫu nhóm số của ngôn ngữ đang xem. Đây cũng là sự phân biệt được nêu trong [FAQ của libphonenumber](https://github.com/google/libphonenumber/blob/master/FAQ.md).
+Number formatting must follow the relevant numbering plan rather than applying the digit grouping of the UI language being viewed. This distinction is also noted in the [libphonenumber FAQ](https://github.com/google/libphonenumber/blob/master/FAQ.md).
 
-## 3. Tách số chuẩn, số hiển thị và số đã che
+## 3. Separate canonical, displayed, and masked numbers
 
-Một mô hình hữu ích có ba dạng biểu diễn:
+A useful model uses three representations:
 
-| Dạng | Mục đích | Ví dụ |
+| Form | Purpose | Example |
 | --- | --- | --- |
-| Số chuẩn phục vụ xử lý | So sánh và chuyển cho thành phần gửi tin theo hợp đồng của hệ thống | `+12025550123` |
-| Số hiển thị đầy đủ | Giúp người dùng đọc và kiểm tra khi được phép xem | `+1 202-555-0123` hoặc `(202) 555-0123` |
-| Gợi ý đã che | Giúp chọn liên hệ mà hạn chế tiết lộ | `+1 ••• ••• 0123` |
+| Canonical number for processing | Comparison and passing to messaging components per system contract | `+12025550123` |
+| Full displayed number | Helps users read and verify when permitted to view | `+1 202-555-0123` or `(202) 555-0123` |
+| Masked hint | Helps select a contact while limiting disclosure | `+1 ••• ••• 0123` |
 
-Số ví dụ dùng phần `555-0123`, thuộc dải `555-0100` đến `555-0199` được NANPA giữ cho số hư cấu, không hoạt động. Đây là dữ liệu minh họa, không phải đích gửi OTP. Xem [NANPA — 555 Line Numbers](https://www.nanpa.com/numbering/555-line-numbers).
+The example uses `555-0123`, which falls within the `555-0100` to `555-0199` range reserved by NANPA for fictional, non-working numbers. This is illustrative data, not an OTP destination. See [NANPA — 555 Line Numbers](https://www.nanpa.com/numbering/555-line-numbers).
 
-Với số quốc tế E.164 cho vùng địa lý, độ dài tối đa là 15 chữ số, gồm mã quốc gia. Dấu `+` trong chuỗi ứng dụng không được tính là một chữ số. Xem [ITU-T E.164, bản 02/2026](https://www.itu.int/rec/T-REC-E.164-202602-I).
+For E.164 international numbers in geographic numbering plans, the maximum length is 15 digits including the country code. The `+` sign in application strings is not counted as a digit. See [ITU-T E.164, 02/2026 edition](https://www.itu.int/rec/T-REC-E.164-202602-I).
 
-Trong phạm vi số điện thoại khôi phục thông thường của bài này, có thể chọn hợp đồng lưu trữ là dấu `+` theo sau bởi chữ số ASCII, không chứa dấu cách hay dấu phân nhóm. Đây là **chuỗi**, không phải một đại lượng để cộng trừ hoặc lưu bằng kiểu số nguyên.
+Within the scope of standard recovery phone numbers in this article, a storage contract can use `+` followed by ASCII digits without spaces or grouping punctuation. This is a **string**, not a numeric quantity to add, subtract, or store in an integer column.
 
-Chuỗi hiển thị là dữ liệu dẫn xuất. Không dùng nó làm khóa so sánh, đích gửi mã hoặc đầu vào để ghi đè ngược số chuẩn. Dấu ngoặc, dấu cách và dấu gạch nối phục vụ việc đọc; chúng không tạo ra một liên hệ mới.
+Display strings are derived data. Never use them as comparison keys, code delivery destinations, or inputs to overwrite the canonical number. Parentheses, spaces, and hyphens aid readability; they do not create a new contact.
 
-## 4. Thiết kế trường nhập không ép một mẫu số toàn cầu
+## 4. Designing input fields without forcing one global pattern
 
-Nếu cho phép nhập số chưa có mã gọi quốc tế, cần một bộ chọn vùng rõ ràng. Nếu người dùng nhập số bắt đầu bằng `+`, ứng dụng phải hiểu đó là dạng quốc tế và không ghép thêm mã gọi từ bộ chọn.
+If entering a number without an international calling code is permitted, provide an explicit region selector. If the user enters a number starting with `+`, the application must treat it as international and not prepend a calling code from the selector.
 
 ```html
 <form method="post" action="/account-recovery/phone">
-  <label for="phone-region">Vùng của số điện thoại</label>
+  <label for="phone-region">Phone number region</label>
   <select id="phone-region" name="phoneRegion">
-    <option value="">Chọn vùng nếu nhập số nội địa</option>
-    <option value="VN">Việt Nam (+84)</option>
-    <option value="US">Hoa Kỳ (+1)</option>
-    <option value="GB">Vương quốc Anh (+44)</option>
+    <option value="">Select region if entering a national number</option>
+    <option value="VN">Vietnam (+84)</option>
+    <option value="US">United States (+1)</option>
+    <option value="GB">United Kingdom (+44)</option>
   </select>
 
-  <label for="recovery-phone">Số điện thoại khôi phục</label>
+  <label for="recovery-phone">Recovery phone number</label>
   <p id="recovery-phone-hint">
-    Chọn vùng của số hoặc nhập đầy đủ số với dấu + và mã gọi quốc tế.
-    Bạn có thể dán số có khoảng trắng, dấu ngoặc hoặc dấu gạch nối.
+    Select the number's region or enter the full number with + and international calling code.
+    You may paste numbers with spaces, parentheses, or hyphens.
   </p>
   <input
     id="recovery-phone"
@@ -74,79 +74,79 @@ Nếu cho phép nhập số chưa có mã gọi quốc tế, cần một bộ ch
     required
   >
 
-  <button type="submit">Tiếp tục</button>
+  <button type="submit">Continue</button>
 </form>
 ```
 
-`type="tel"` hỗ trợ nhập số điện thoại và có thể cung cấp bàn phím phù hợp trên thiết bị di động; nó không tự xác nhận mọi quy tắc số điện thoại quốc tế. Xem [MDN — input type tel](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/input/tel).
+`type="tel"` supports phone number entry and can bring up an appropriate keyboard on mobile devices; it does not automatically validate international phone rules. See [MDN — input type tel](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/input/tel).
 
-`autocomplete="tel"` gợi ý tự điền số đầy đủ. Nếu thiết kế tách phần mã gọi và phần số nội địa, cần chọn token autocomplete phù hợp với đúng thành phần; `tel-national` không có cùng nghĩa với `tel`. Xem [MDN — autocomplete](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/autocomplete).
+`autocomplete="tel"` hints autofill for a full phone number. If a design separates the calling code and national number fields, select autocomplete tokens matching each component; `tel-national` does not have the same meaning as `tel`. See [MDN — autocomplete](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/autocomplete).
 
-Giới hạn `256` ở ví dụ là ngân sách chiều dài cho chuỗi nhập có định dạng, không phải độ dài số theo E.164. Server vẫn phải tự giới hạn đầu vào. Không đặt `maxlength="15"` cho chuỗi thô rồi vô tình chặn dấu `+`, khoảng trắng hoặc dấu ngoặc hợp lệ về mặt trình bày.
+The `256` limit in the example is a length budget for formatted input strings, not the E.164 digit length. The server must still enforce its own input limits. Never set `maxlength="15"` on raw input and accidentally block valid `+` signs, spaces, or parentheses used for formatting.
 
-Ba lựa chọn vùng trong HTML chỉ minh họa cấu trúc. Danh sách thực tế phải thể hiện các vùng sản phẩm hỗ trợ, có thể tìm kiếm và có tên bằng văn bản; một lá cờ đơn lẻ không đủ để giải thích mã gọi hoặc phạm vi hỗ trợ.
+The three region options in the HTML only illustrate structure. Real lists must reflect product-supported regions, be searchable, and include text names; a standalone flag icon is insufficient to explain calling codes or support scope.
 
-## 5. Phân tích số cần ngữ cảnh, không chỉ xóa ký tự
+## 5. Parsing requires context, not just stripping characters
 
-Hai tình huống đầu vào phải được phân biệt:
+Two input cases must be distinguished:
 
-1. **Có dấu `+` và mã gọi quốc tế:** phân tích như số quốc tế. Bộ chọn vùng không được âm thầm thay thế phần mã gọi đã nhập.
-2. **Không có mã gọi quốc tế:** sử dụng vùng người dùng đã chọn. Nếu thiếu ngữ cảnh cần thiết, yêu cầu bổ sung thay vì đoán từ locale.
+1. **With `+` and international calling code:** parse as an international number. The region selector must not silently replace the entered calling code.
+2. **Without international calling code:** use the user-selected region. If necessary context is missing, prompt for it instead of guessing from locale.
 
-Không dùng công thức chung “bỏ mọi số 0 đầu rồi thêm mã gọi”. Một số 0 có thể có ý nghĩa trong chính số quốc tế, như trường hợp Italy. Cũng không đổi mọi tiền tố `00` thành `+`, vì cách quay số quốc tế phụ thuộc vùng. Xem [FAQ về parsing của libphonenumber](https://github.com/google/libphonenumber/blob/master/FAQ.md).
+Do not use a blanket rule like "strip all leading zeros then prepend the calling code". A leading zero can be significant in international numbers themselves, as in Italy. Also do not convert every `00` prefix to `+`, because international dialing prefixes depend on region. See the [libphonenumber FAQ on parsing](https://github.com/google/libphonenumber/blob/master/FAQ.md).
 
-Tương tự, không chỉ xóa mọi ký tự không phải chữ số. Thao tác đó làm mất dấu `+`, có thể nhập nhằng mã gọi với phần số nội địa và có thể ghép cả số máy lẻ vào đích gửi tin.
+Likewise, do not simply strip all non-digit characters. Doing so removes the `+` sign, can create ambiguity between calling codes and national digits, and can concatenate extension digits onto the delivery destination.
 
-Ứng dụng nên xác định chính sách ký tự đầu vào trước khi gọi parser:
+Applications should define an input character policy before invoking the parser:
 
-- Khoảng trắng và dấu phân nhóm được chấp nhận là phần trình bày.
-- Nếu hỗ trợ chữ số thập phân của hệ chữ khác, ánh xạ từng chữ số sang giá trị ASCII tương ứng theo chính sách rõ ràng.
-- Ký tự điều khiển, nhiều số trong cùng ô, nội dung mô tả tự do và ký hiệu máy lẻ cần được xử lý riêng hoặc từ chối có giải thích.
-- Không âm thầm bỏ một ký tự chưa hiểu để tạo ra một số khác trông có vẻ hợp lệ.
+- Whitespace and grouping punctuation are accepted as formatting.
+- If decimal digits from other scripts are supported, map each digit to its corresponding ASCII value under an explicit policy.
+- Control characters, multiple numbers in one field, free-form prose, and extension markers must be handled separately or rejected with explanation.
+- Never silently drop an unrecognized character to turn it into another number that happens to look valid.
 
-Ví dụ, `٢٠٢٥٥٥٠١٢٣` là một cách viết cùng chuỗi giá trị chữ số với `2025550123`; nó vẫn cần ngữ cảnh vùng khi chưa có mã gọi. Việc hỗ trợ hệ chữ không cho phép tự suy ra vùng từ loại chữ số.
+For example, `٢٠٢٥٥٥٠١٢٣` is another way of writing the same digit sequence as `2025550123`; it still requires region context when no calling code is present. Supporting another script does not justify inferring region from digit script.
 
-Một parser có thể có hành vi khá dung thứ với văn bản để phục vụ nhiều ứng dụng khác nhau. Trường nhập đích khôi phục cần hợp đồng hẹp hơn: người dùng nhập một số điện thoại, không phải một câu chứa số điện thoại.
+A parser may behave permissively with text to serve diverse applications. A recovery destination input field needs a narrower contract: the user is entering a single phone number, not a sentence containing a phone number.
 
-## 6. Luồng xử lý từ đầu vào đến liên hệ được phép dùng
+## 6. Processing pipeline from input to authorized contact
 
-Một luồng xử lý rõ ràng có thể được mô tả như sau:
+A clear processing flow can be described as follows:
 
 ```text
-Chuỗi nhập + vùng được chọn khi cần
+Input string + selected region when needed
     ↓
-Giới hạn chiều dài, xử lý ký tự theo chính sách
+Enforce length limit, apply character policy
     ↓
-Phân tích theo metadata đánh số
+Parse using numbering metadata
     ↓
-Kiểm tra cấu trúc số và loại đầu vào được hỗ trợ
+Validate structure and supported input type
     ↓
-Tạo số chuẩn dùng trong hệ thống
+Produce canonical number used by the system
     ↓
-Đối chiếu liên hệ đã xác minh trong ngữ cảnh khôi phục
+Match verified contact within recovery context
     ↓
-Áp dụng điều kiện khôi phục và giới hạn gửi mã
+Apply recovery conditions and send rate limits
     ↓
-Gửi tới liên hệ được server cho phép
+Send to server-authorized contact
 ```
 
-Cần phân biệt các câu hỏi ở mỗi tầng:
+Questions at each layer must be kept distinct:
 
-| Câu hỏi | Điều có thể kết luận |
+| Question | What can be concluded |
 | --- | --- |
-| Chuỗi có thể phân tích được không? | Parser tìm được cấu trúc theo đầu vào và ngữ cảnh |
-| Số có độ dài hoặc mẫu phù hợp metadata không? | Có mức độ phù hợp với kế hoạch đánh số được biết |
-| Kênh SMS có được sản phẩm hỗ trợ không? | Chính sách và hạ tầng cho phép thử kênh tương ứng |
-| Số có thuộc liên hệ khôi phục đủ điều kiện không? | Cần đối chiếu trạng thái tài khoản và liên hệ phía server |
-| Người đang thao tác có đáp ứng yêu cầu khôi phục không? | Cần bằng chứng xác minh và quyết định rủi ro của giao dịch |
+| Can the string be parsed? | The parser found structure given input and context |
+| Does the number match metadata length or pattern? | It aligns to some degree with known numbering plans |
+| Does the product support the SMS channel? | Policy and infrastructure allow attempting that channel |
+| Does the number belong to an eligible recovery contact? | Requires checking server-side account and contact state |
+| Does the actor meet recovery requirements? | Requires verification evidence and transaction risk decision |
 
-Một số được thư viện đánh giá hợp lệ không chứng minh rằng nó đang được cấp cho người dùng cụ thể hoặc có thể nhận tin ngay lúc này. [libphonenumber FAQ](https://github.com/google/libphonenumber/blob/master/FAQ.md) nêu rõ giới hạn này.
+A number evaluated as valid by a library does not prove it is currently assigned to a specific user or able to receive messages right now. The [libphonenumber FAQ](https://github.com/google/libphonenumber/blob/master/FAQ.md) explicitly notes this limitation.
 
-Phân loại số, khả năng chuyển phát và việc kiểm soát số là các thông tin khác nhau. Không cấp quyền đổi mật khẩu, thay MFA hoặc đăng ký passkey chỉ vì số đã được chuẩn hóa thành công.
+Number classification, deliverability, and number control are distinct pieces of information. Never grant permission to change a password, replace MFA, or register a passkey merely because a number normalized successfully.
 
-## 7. Ví dụ Java: chỉ tạo bản hiển thị từ số chuẩn đã có
+## 7. Java example: formatting only from an existing canonical number
 
-Đoạn mã sau nhận **số chuẩn đã được lưu theo hợp đồng của hệ thống**, rồi tạo cách trình bày. Nó minh họa tầng formatting; việc tiếp nhận đầu vào tùy ý và xác định quyền khôi phục nằm ở các tầng trước.
+The following snippet accepts a **canonical number already stored under the system contract** and generates display formatting. It illustrates the formatting layer; accepting arbitrary input and determining recovery permissions belong in earlier layers.
 
 ```java
 import com.google.i18n.phonenumbers.NumberParseException;
@@ -185,37 +185,37 @@ public final class RecoveryPhoneDisplay {
 }
 ```
 
-Các chế độ `NATIONAL`, `INTERNATIONAL` và `E164` phục vụ những cách biểu diễn khác nhau trong [ví dụ chính thức của libphonenumber](https://github.com/google/libphonenumber#quick-examples).
+The `NATIONAL`, `INTERNATIONAL`, and `E164` modes serve different representations in [libphonenumber's official examples](https://github.com/google/libphonenumber#quick-examples).
 
-Biểu thức chính quy trong mã chỉ bảo vệ hình dạng của hợp đồng chuỗi chuẩn. Nó không thay thế metadata đánh số hoặc xác minh quyền kiểm soát số. `ZZ` biểu thị ngữ cảnh vùng không xác định; chuỗi đã có `+` và mã gọi nên không cần suy vùng từ ngôn ngữ giao diện.
+The regular expression in the code only guards the canonical string contract's shape. It does not replace numbering metadata or verify control over the number. `ZZ` denotes an unknown region context; the string already includes `+` and the calling code, so there is no need to infer a region from the UI language.
 
-Việc chọn `NATIONAL` phải là một quyết định trình bày có ngữ cảnh rõ ràng. Nếu người dùng có thể nhầm vùng, ưu tiên hiển thị cả mã gọi hoặc tên vùng. Không chọn định dạng nội địa chỉ vì locale hiện tại có một hậu tố vùng giống hoặc khác số đã lưu.
+Choosing `NATIONAL` must be an explicit, context-aware presentation decision. If users might confuse regions, prefer showing the calling code or region name. Do not choose national formatting solely because the current locale shares or differs in region suffix with the stored number.
 
-Nếu formatting thất bại với một bản ghi cũ, không tự sửa số chuẩn hay đánh dấu liên hệ chưa xác minh. Hệ thống cần một cách hiển thị dự phòng phù hợp quyền xem và một đường xử lý dữ liệu riêng. Không ghi số đầy đủ hoặc nội dung exception chứa đầu vào vào log công khai.
+If formatting fails on a legacy record, do not silently modify the canonical number or mark the contact unverified. The system needs a fallback display consistent with viewing permissions and a separate data remediation path. Never log full numbers or exception messages containing raw input into public logs.
 
-## 8. Định dạng trong lúc nhập và sau khi nhập
+## 8. Formatting during and after input
 
-Định dạng trong lúc gõ có thể giúp người dùng đọc các nhóm số, nhưng cũng có thể làm con trỏ nhảy, xóa nhầm ký tự hoặc phá thao tác dán. Trong luồng khôi phục, sự ổn định của thao tác nhập thường quan trọng hơn việc mọi phím gõ đều tạo ra chuỗi đẹp ngay lập tức.
+As-you-type formatting can help users read digit groups, but it can also jump the cursor, delete the wrong characters, or break pasting. In recovery flows, input stability is often more important than making every keystroke immediately produce a pretty string.
 
-Có thể giữ nguyên bản người dùng đang sửa, rồi hiển thị một bản xem trước sau khi số đã có đủ ngữ cảnh. Nếu dùng formatter trong lúc nhập, cần bảo toàn vị trí con trỏ, thao tác chọn vùng, xóa, dán và quá trình nhập của bộ gõ.
+The input can preserve what the user is editing and display a preview once sufficient context exists. If an as-you-type formatter is used, preserve cursor position, selection ranges, deletion, pasting, and IME composition.
 
-Không chặn phím theo cách chỉ cho điền từ trái sang phải. Người dùng phải sửa được một chữ số ở giữa chuỗi. Không tự gửi yêu cầu nhận OTP khi parser vừa nhận ra một số có vẻ hoàn chỉnh.
+Do not block keystrokes to allow only left-to-right entry. Users must be able to edit a digit in the middle of the string. Do not automatically trigger an OTP request the moment the parser detects what looks like a complete number.
 
-Khi đổi vùng trong bộ chọn, nếu đầu vào là số nội địa thì cách hiểu có thể thay đổi. Giao diện cần cho thấy kết quả và yêu cầu thao tác xác nhận phù hợp trước khi tiếp tục. Nếu đầu vào là số quốc tế có `+`, không âm thầm viết lại mã gọi để khớp bộ chọn.
+When the user changes the region in the selector, if the input is a national number, its interpretation may change. The UI must show the result and require explicit confirmation before continuing. If the input is an international number with `+`, do not silently rewrite the calling code to match the selector.
 
-Khi chỉ đổi ngôn ngữ giao diện, giữ nguyên giá trị số chuẩn và liên hệ đang được chọn. Nhãn “Số điện thoại” có thể đổi sang “Phone number”; đích nhận mã không được đổi theo.
+When changing only the UI language, preserve the canonical number value and currently selected contact. The label "Số điện thoại" may change to "Phone number"; the code delivery destination must not change with it.
 
-## 9. Số đã che, khả năng truy cập và văn bản phải sang trái
+## 9. Masked numbers, accessibility, and right-to-left text
 
-Ở bước chọn kênh khôi phục, người dùng có thể chỉ cần thấy gợi ý như “Số điện thoại kết thúc bằng 0123”. Số lượng chữ số được lộ và việc hiển thị mã gọi phải theo chính sách tiết lộ thông tin của bước đó.
+At the recovery channel selection step, users may only need a hint such as "Phone number ending in 0123". How many digits are revealed and whether the calling code is shown must follow that step's information disclosure policy.
 
-Masking cần thực hiện từ dữ liệu có cấu trúc hoặc số chuẩn, rồi tạo riêng gợi ý hiển thị. Không dùng công thức “giữ bốn ký tự cuối chuỗi đã format”, vì dấu cách, máy lẻ hoặc dấu phân nhóm có thể làm sai kết quả.
+Masking must be performed from structured data or the canonical number to build a separate display hint. Never use a rule like "keep the last four characters of the formatted string", because spaces, extensions, or grouping symbols can skew the result.
 
-Nếu hai liên hệ có cùng các chữ số cuối, phải dùng ID liên hệ ổn định để phân biệt. Không coi gợi ý đã che là định danh duy nhất hoặc bằng chứng đủ để gửi mã.
+If two contacts share the same trailing digits, use a stable contact ID to distinguish them. Never treat a masked hint as a unique identifier or sufficient authorization to send codes.
 
-Không giấu số đầy đủ chỉ bằng CSS rồi để nó trong `aria-label`, thuộc tính `data-*`, tooltip hoặc mã HTML được trả cho người chưa có quyền xem. Nhãn truy cập cũng phải tuân thủ cùng mức che thông tin.
+Do not hide the full number only with CSS while leaving it inside `aria-label`, `data-*` attributes, tooltips, or HTML sent to someone without permission to view it. Accessibility labels must follow the exact same masking rules.
 
-Với giao diện dùng hướng viết phải sang trái, có thể cô lập gợi ý số theo hướng trái sang phải:
+For interfaces using right-to-left writing direction, masked number hints can be isolated as left-to-right:
 
 ```html
 <p dir="rtl">
@@ -224,54 +224,54 @@ Với giao diện dùng hướng viết phải sang trái, có thể cô lập g
 </p>
 ```
 
-`bdi` giúp nội dung bên trong được xử lý tách biệt với văn bản xung quanh theo thuật toán hai chiều. Xem [MDN — bdi](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/bdi).
+`bdi` ensures the enclosed content is processed separately from surrounding text under the bidirectional algorithm. See [MDN — bdi](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/bdi).
 
-Nếu trình đọc màn hình cần một mô tả dễ hiểu hơn chuỗi ký hiệu che, có thể cung cấp câu đã dịch như “Số điện thoại kết thúc bằng 0123”. Phần mô tả đó không được chứa số đầy đủ. Với một số đầy đủ mà người dùng được phép sao chép, thao tác sao chép nên dùng dữ liệu số được xác định rõ, tránh mang theo ký tự định hướng vô hình từ lớp trình bày.
+If screen readers need a clearer description than masked symbols, provide a translated sentence such as "Phone number ending in 0123". That description must not contain the full number. For a full number the user is permitted to copy, the copy action should use well-defined number data and avoid carrying invisible directional characters from the presentation layer.
 
-## 10. Ràng buộc an toàn khi dùng số cho khôi phục
+## 10. Security constraints when using phone numbers for recovery
 
-**Định dạng không được đổi người nhận.** Sau khi server chọn liên hệ khôi phục đủ điều kiện, thao tác gửi lại mã phải bám vào liên hệ và giao dịch đó. Không tin một trường ẩn phía client chứa số mới chỉ vì giao diện đang hiển thị số đã che giống nhau.
+**Formatting must never change the recipient.** Once the server selects an eligible recovery contact, resending codes must stay bound to that contact and transaction. Never trust a client-side hidden field carrying a new number just because the UI displays similar masked numbers.
 
-Một thiết kế an toàn nên giữ các ràng buộc sau:
+A safe design should enforce the following constraints:
 
-- So sánh bằng số chuẩn ở nơi cần đối chiếu, không so sánh bằng chuỗi hiển thị hoặc vài chữ số cuối.
-- Gắn thử thách với giao dịch khôi phục và liên hệ được phép dùng; việc đổi liên hệ cần đi qua nhánh chính sách tương ứng.
-- Chuẩn hóa nhất quán trước khi áp dụng hạn mức theo đích, để khác biệt dấu cách hay dấu ngoặc không tạo ra nhiều khóa độc lập.
-- Bổ sung hạn mức theo tài khoản, giao dịch và tín hiệu lạm dụng phù hợp; một khóa theo số điện thoại không bao phủ mọi tình huống.
-- Không để thông báo, dữ liệu trả về hoặc gợi ý masking tiết lộ liên hệ đã đăng ký ở bước mà người yêu cầu chưa được phép biết.
-- Xử lý thay số, mất SIM hoặc không còn kiểm soát số như một tình huống khôi phục cần đánh giá riêng, thay vì chỉ sửa formatter.
+- Compare using canonical numbers wherever matching is required, never display strings or trailing digits.
+- Bind challenges to the recovery transaction and authorized contact; switching contacts must go through the corresponding policy branch.
+- Normalize consistently before applying per-destination rate limits so differences in spaces or parentheses do not create separate buckets.
+- Add rate limits by account, transaction, and appropriate abuse signals; a phone-number key alone does not cover every scenario.
+- Prevent messages, API payloads, or masked hints from disclosing registered contacts at steps where the requester is not yet permitted to know them.
+- Treat number changes, lost SIMs, or loss of number control as recovery scenarios requiring dedicated evaluation rather than merely tweaking a formatter.
 
-Ngay cả khi một người nhận được OTP, quyền khôi phục vẫn phải xét theo chính sách của hệ thống. Một số điện thoại có thể được chuyển chủ hoặc thay đổi tình trạng sử dụng theo thời gian; không coi nó là định danh danh tính bất biến.
+Even when someone receives an OTP, recovery authorization must still follow system policy. A phone number can be reassigned to a new owner or change status over time; never treat it as an immutable identity identifier.
 
-Máy lẻ, số ngắn và các đích ngoài phạm vi SMS thông thường cần hợp đồng riêng nếu sản phẩm muốn hỗ trợ. Không tự ghép chúng vào số chuẩn rồi giả định rằng nhà cung cấp gửi tin sẽ hiểu giống giao diện.
+Extensions, short codes, and destinations outside standard SMS scope require separate contracts if the product wishes to support them. Never concatenate them into canonical numbers and assume messaging providers will interpret them the same way as the UI.
 
-## 11. Những lỗi thiết kế dễ gặp
+## 11. Common design mistakes
 
-| Lỗi | Hệ quả trong luồng khôi phục | Cách thiết kế phù hợp hơn |
+| Mistake | Consequence in recovery flow | Better design approach |
 | --- | --- | --- |
-| Dùng locale để thêm mã gọi | Gửi tới số khác khi người dùng đổi ngôn ngữ | Dùng số chuẩn đã có hoặc vùng nhập được chọn rõ ràng |
-| Ép mọi số thành đúng 10 chữ số | Từ chối người dùng ngoài mẫu nội địa được giả định | Phân tích theo kế hoạch đánh số và phạm vi hỗ trợ |
-| Lưu số bằng kiểu số nguyên | Mất dấu `+` và ý nghĩa biểu diễn | Lưu chuỗi chuẩn theo hợp đồng rõ ràng |
-| Tự bỏ mọi số 0 đầu | Có thể đổi ý nghĩa số | Để parser có metadata xử lý đúng ngữ cảnh |
-| Dùng chuỗi đã che làm đích gửi | Không xác định được chính xác liên hệ | Server chọn bản ghi liên hệ đủ điều kiện |
-| Tin số đã normalize do client gửi | Client có thể thay đích | Server tự kiểm tra và ràng buộc với giao dịch |
-| Cắt chuỗi thô ở mốc 15 ký tự | Làm mất chữ số vì có dấu phân nhóm | Tách giới hạn đầu vào và giới hạn số chuẩn |
-| Hiển thị lỗi “số này không thuộc tài khoản” quá sớm | Có thể hỗ trợ dò liên hệ tài khoản | Dùng thông điệp phù hợp quyền tiết lộ của bước |
+| Using locale to prepend calling codes | Sends to a different number when user changes language | Use existing canonical number or explicitly chosen input region |
+| Forcing every number to exactly 10 digits | Rejects users outside assumed domestic patterns | Parse using numbering plans and supported scope |
+| Storing numbers as integers | Loses `+` sign and representation semantics | Store canonical strings per clear contract |
+| Stripping all leading zeros blindly | Can alter number meaning | Let metadata-backed parser handle region context |
+| Using masked string as delivery destination | Fails to uniquely identify contact | Server selects eligible contact record |
+| Trusting client-normalized numbers | Client can swap destination | Server validates and binds to transaction |
+| Truncating raw input at 15 characters | Drops digits due to grouping characters | Separate input length limits from canonical number limits |
+| Showing "this number does not belong to the account" too early | Can aid account contact enumeration | Use messages aligned with step disclosure rules |
 
-Thông báo lỗi về cú pháp có thể hướng dẫn trực tiếp: “Chọn vùng của số hoặc nhập mã gọi quốc tế bắt đầu bằng +”. Thông báo liên quan đến sự tồn tại của tài khoản hay liên hệ cần tuân thủ chính sách chống dò tài khoản; không gộp hai loại lỗi thành một quy tắc tiết lộ duy nhất cho mọi bước.
+Syntax error messages can guide directly: "Select the number's region or enter an international calling code starting with +". Messages concerning account or contact existence must obey anti-enumeration policy; never merge both error categories into one disclosure rule across all steps.
 
-Khi metadata thư viện thay đổi, đó là thay đổi cách diễn giải hoặc trình bày dữ liệu, không phải bằng chứng người dùng đã xác minh lại số. Tránh tự động xóa liên hệ, đổi quyền khôi phục hoặc sửa hàng loạt số đã lưu chỉ từ một kết quả formatting khác trước.
+When library metadata updates, that is a change in how data is interpreted or displayed, not proof that the user re-verified the number. Avoid automatically deleting contacts, changing recovery permissions, or bulk-altering stored numbers solely from a changed formatting outcome.
 
-## 12. Tình huống vận dụng
+## 12. Applied scenario
 
-Một người dùng nói tiếng Việt có số khôi phục tại Hoa Kỳ và vừa mất thiết bị chứa ứng dụng MFA. Họ mở giao diện tiếng Việt, chọn phương án nhận mã qua số đã đăng ký rồi đổi giao diện sang tiếng Anh để làm theo hướng dẫn của bộ phận hỗ trợ.
+A Vietnamese-speaking user has a US recovery phone number and just lost the device holding their MFA app. They open the Vietnamese interface, choose to receive a code on their registered number, and then switch the interface to English to follow support instructions.
 
-Trong thiết kế phù hợp:
+In a sound design:
 
-1. Tên phương thức và hướng dẫn thay đổi theo ngôn ngữ, còn ID liên hệ và số chuẩn giữ nguyên.
-2. Giao diện dùng gợi ý đã che đủ để nhận ra liên hệ theo mức thông tin được phép lộ.
-3. Việc hiển thị quốc tế hay nội địa chỉ thay cách đọc, không tạo lại đích gửi từ locale mới.
-4. Nút gửi lại sử dụng giao dịch và liên hệ do server đã ràng buộc, không đọc ngược số từ chuỗi đã che.
-5. Nếu người dùng không còn kiểm soát số, họ chuyển sang phương án khôi phục khác theo chính sách; formatter không cho phép thay số để nhận mã ngay.
+1. Method names and instructions change with language, while the contact ID and canonical number remain unchanged.
+2. The UI displays a masked hint sufficient to recognize the contact within allowed disclosure limits.
+3. International or national formatting changes only readability and does not regenerate the delivery destination from the new locale.
+4. The resend button uses the server-bound transaction and contact rather than reading back from the masked string.
+5. If the user no longer controls the number, they switch to another policy-allowed recovery method; the formatter does not let them swap numbers to get a code immediately.
 
-Khi thiết kế localized phone formatting, hãy xác định rõ **ngữ cảnh dùng để hiểu số nhập, số chuẩn dùng để xử lý và thông tin được phép trình bày ở từng bước**. Giữ ba phần này nhất quán giúp bản địa hóa trải nghiệm mà vẫn bảo toàn đích khôi phục tài khoản.
+When designing localized phone formatting, clearly define **the context used to interpret input, the canonical number used for processing, and the information permitted to be shown at each step**. Keeping these three parts consistent localizes the experience while safeguarding the account recovery destination.

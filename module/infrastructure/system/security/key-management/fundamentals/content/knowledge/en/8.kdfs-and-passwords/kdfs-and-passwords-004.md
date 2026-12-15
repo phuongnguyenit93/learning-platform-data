@@ -1,240 +1,240 @@
-# scrypt (Hàm dẫn xuất khóa dựa trên mật khẩu có chi phí bộ nhớ)
+# scrypt (Memory-Hard Password-Based Key Derivation Function)
 
-## 1. scrypt là gì?
+## 1. What is scrypt?
 
-**scrypt** là một **hàm dẫn xuất khóa từ mật khẩu** (*password-based key derivation function – password KDF*) được thiết kế để làm cho việc thử đoán mật khẩu hàng loạt trở nên tốn **thời gian tính toán và bộ nhớ**. Đầu vào phổ biến của scrypt là mật khẩu, **salt**, các tham số chi phí **N, r, p** và độ dài đầu ra; kết quả là một chuỗi byte được dẫn xuất.
+**scrypt** is a **password-based key derivation function (password KDF)** designed to make large-scale password guessing expensive in both **computation time and memory**. Common inputs to scrypt are a password, a **salt**, cost parameters **N, r, p**, and output length; the result is a derived byte sequence.
 
-Hai ứng dụng quan trọng:
+Two important applications:
 
-1. **Lưu bộ kiểm tra mật khẩu (password verifier):** hệ thống lưu kết quả scrypt cùng salt và các tham số, rồi tính lại khi người dùng đăng nhập. Không lưu mật khẩu rõ.
-2. **Dẫn xuất khóa từ passphrase:** hệ thống có thể dùng scrypt để tạo bí mật dùng bảo vệ một khóa dữ liệu khác, ví dụ **password-derived KEK** bọc **DEK** trong envelope encryption.
+1. **Storing a password verifier:** the system stores the scrypt output along with the salt and parameters, then recomputes it when the user logs in. Plaintext passwords are never stored.
+2. **Deriving a key from a passphrase:** the system can use scrypt to produce a secret that protects another data key—for example, a **password-derived KEK** wrapping a **DEK** in envelope encryption.
 
 ~~~text
-Mật khẩu / passphrase
+Password / passphrase
           |
-          |    salt (công khai), N, r, p
+          |    salt (public), N, r, p
           v
         scrypt
           |
           v
    Derived key bytes (dkLen)
           |
-          +--> Password verifier để đối chiếu khi đăng nhập
+          +--> Password verifier for login verification
           |
-          +--> Bí mật đầu vào cho cơ chế bảo vệ khóa dữ liệu
-               (cần thiết kế giao thức, thuật toán và metadata phù hợp)
+          +--> Input secret for a data-key protection mechanism
+               (requires proper protocol, algorithm, and metadata design)
 ~~~
 
-**scrypt không tự mã hóa dữ liệu, không tạo chữ ký số và không xác thực nguồn gốc một thông điệp.** Nó tạo ra vật liệu khóa hoặc giá trị dùng kiểm tra mật khẩu. Muốn mã hóa nội dung cần thuật toán như AES-GCM với khóa được quản lý đúng; muốn ký số cần private signing key của thuật toán như ECDSA hoặc Ed25519.
+**scrypt does not encrypt data, produce digital signatures, or authenticate message origin.** It generates keying material or password verification values. Encrypting content requires an algorithm such as AES-GCM with properly managed keys; signing requires a private signing key for an algorithm such as ECDSA or Ed25519.
 
-Trong chương **KDF và mật khẩu** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, scrypt giúp hiểu cách bảo vệ khóa được dẫn xuất từ bí mật có entropy thấp và kết nối vấn đề này với **vòng đời khóa, KMS/HSM, envelope encryption, phân quyền và kiểm toán**.
+In the **KDFs and Passwords** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, scrypt illustrates how to protect keys derived from low-entropy secrets and connects this to **key lifecycle, KMS/HSM, envelope encryption, authorization, and auditing**.
 
-## 2. Vì sao mật khẩu không thể dùng trực tiếp làm khóa AES?
+## 2. Why can't a password be used directly as an AES key?
 
-Mật khẩu do con người chọn thường chứa **ít entropy thực tế** hơn một khóa ngẫu nhiên 128/256 bit. Độ dài ký tự không tự nói lên tính khó đoán: một chuỗi dài nhưng có mẫu phổ biến vẫn có thể bị đoán bằng từ điển hoặc quy tắc sinh ứng viên.
+Human-chosen passwords usually have far **less real entropy** than a random 128- or 256-bit key. Character length alone does not guarantee unpredictability: a long string following common patterns can still be guessed using dictionaries or candidate-generation rules.
 
-Nếu dùng trực tiếp cách làm sau:
+If you directly do:
 
 ~~~text
 AES_key = SHA256(password)
 ~~~
 
-thì SHA-256 chạy rất nhanh. Kẻ tấn công lấy được bản mã hoặc verifier có thể thử nhiều mật khẩu ứng viên một cách hiệu quả. Dù SHA-256 tạo 256 bit đầu ra, phép băm **không thể tự bổ sung entropy mà mật khẩu ban đầu không có**.
+SHA-256 runs very quickly. An attacker who obtains the ciphertext or verifier can test huge numbers of candidate passwords efficiently. Although SHA-256 produces 256 output bits, hashing **cannot add entropy that the original password never possessed**.
 
-Một password KDF như scrypt giải quyết vấn đề khác: mỗi lần thử một ứng viên cần tiêu tốn tài nguyên đáng kể. Nó **không biến mật khẩu yếu thành bí mật có entropy bằng khóa được sinh bằng CSPRNG**, nhưng tăng chi phí cho kẻ tấn công có dữ liệu để thử đoán ngoại tuyến.
+A password KDF like scrypt solves a different problem: each candidate guess must consume substantial resources. It **does not turn a weak password into a secret with CSPRNG-grade entropy**, but it raises the cost for an attacker attempting offline guessing against stolen data.
 
-| Đầu vào | Mục đích | Công cụ tiêu biểu |
+| Input | Purpose | Typical tool |
 |---|---|---|
-| Mật khẩu người dùng, entropy thường thấp | Lưu mật khẩu an toàn trước tấn công offline | Argon2id, scrypt hoặc PBKDF2 trong bối cảnh phù hợp |
-| Passphrase cần tạo khóa để bảo vệ tệp | Kéo giãn mật khẩu thành vật liệu khóa với chi phí chống đoán | scrypt/Argon2id và một giao thức mã hóa được thiết kế rõ ràng |
-| Bí mật mật mã đã có entropy cao | Dẫn xuất nhiều khóa phục vụ các mục đích độc lập | HKDF với ngữ cảnh phân tách |
-| Hạt giống ngẫu nhiên cần khóa AES | Sinh hoặc dẫn xuất khóa từ nguồn ngẫu nhiên được tin cậy | CSPRNG/KMS/HSM/KDF chuẩn theo giao thức |
+| User password, usually low entropy | Store passwords safely against offline attack | Argon2id, scrypt, or PBKDF2 in suitable contexts |
+| Passphrase needing a key to protect files | Stretch password into keying material with anti-guessing cost | scrypt/Argon2id and a clearly designed encryption protocol |
+| High-entropy cryptographic secret | Derive multiple keys for independent purposes | HKDF with context separation |
+| Random seed needing an AES key | Generate or derive keys from a trusted random source | CSPRNG/KMS/HSM/standard protocol KDF |
 
-**Không dùng HKDF thay cho password hashing** khi đầu vào là mật khẩu yếu; HKDF được thiết kế chủ yếu để xử lý vật liệu khóa thích hợp, không nhằm làm mỗi lần đoán mật khẩu tốn bộ nhớ như scrypt.
+**Do not substitute HKDF for password hashing** when the input is a weak password; HKDF is primarily intended to process suitable keying material, not to make each password guess memory-intensive like scrypt.
 
-## 3. Memory-hard là gì?
+## 3. What is memory-hardness?
 
-Một thuật toán được mô tả là **memory-hard** khi việc tính toán hiệu quả cần một lượng bộ nhớ đáng kể; cố tiết kiệm bộ nhớ thường phải đổi lấy thêm công việc tính toán. scrypt khai thác đặc điểm này để làm tăng chi phí thực hiện nhiều phép đoán mật khẩu song song trên phần cứng chuyên dụng.
+An algorithm is described as **memory-hard** when efficient computation requires a substantial amount of memory, and trying to save memory inevitably incurs a steep increase in computational work under its design. scrypt leverages this property to raise the cost of running many parallel password guesses on specialized hardware.
 
 ~~~mermaid
 flowchart TD
-    A["Kẻ tấn công có salt + verifier"] --> B["Tạo các ứng viên mật khẩu"]
-    B --> C["Mỗi ứng viên phải chạy scrypt"]
-    C --> D["Tiêu tốn CPU và bộ nhớ theo N, r, p"]
-    D --> E{"Kết quả khớp verifier?"}
-    E -->|Không| B
-    E -->|Có| F["Tìm được một ứng viên khớp"]
+    A["Attacker has salt + verifier"] --> B["Generate candidate passwords"]
+    B --> C["Each candidate must run scrypt"]
+    C --> D["Consumes CPU and memory per N, r, p"]
+    D --> E{"Output matches verifier?"}
+    E -->|No| B
+    E -->|Yes| F["Found a matching candidate"]
 ~~~
 
-Điểm khác so với một phép SHA-256 đơn lẻ:
+How this differs from a single SHA-256 hash:
 
-- **Chi phí CPU:** phép thử mật khẩu mất nhiều thao tác hơn.
-- **Chi phí bộ nhớ:** nhiều phép thử đồng thời cần thêm bộ nhớ, tạo áp lực cho GPU/ASIC và cả máy chủ hợp pháp.
-- **Chi phí cấu hình được:** người triển khai điều chỉnh tham số trong giới hạn của thuật toán và hạ tầng.
+- **CPU cost:** testing a password requires many more operations.
+- **Memory cost:** concurrent guesses require additional memory, placing pressure on GPUs/ASICs as well as legitimate servers.
+- **Tunable cost:** deployers adjust parameters within algorithm and infrastructure constraints.
 
-Memory-hard **không đồng nghĩa bất khả xâm phạm**. Nếu người dùng chọn mật khẩu cực kỳ phổ biến, kẻ tấn công vẫn có thể thử thành công; nếu cấu hình quá yếu, chi phí thử đoán thấp; nếu cấu hình quá cao, chính dịch vụ có thể cạn CPU/RAM khi có nhiều yêu cầu đăng nhập.
+Memory-hard **does not mean unbreakable**. If a user picks an extremely common password, attackers can still guess it; if configured too weakly, guessing cost is low; if configured too high, the service itself can exhaust CPU/RAM under concurrent login load.
 
-## 4. Đầu vào và đầu ra của scrypt
+## 4. Inputs and outputs of scrypt
 
-scrypt thường được biểu diễn bằng ký hiệu:
+scrypt is commonly written as:
 
 \[
 \operatorname{scrypt}(P,S,N,r,p,\mathrm{dkLen}) \longrightarrow DK
 \]
 
-| Thành phần | Ý nghĩa | Có bí mật không? |
+| Component | Meaning | Secret? |
 |---|---|---|
-| **P** | Password/passphrase được quy đổi thành byte theo quy tắc thống nhất | **Có** |
-| **S (salt)** | Giá trị ngẫu nhiên, thông thường duy nhất theo mỗi bản ghi | **Không** |
-| **N** | Cost parameter, chi phối số bước/chi phí bộ nhớ, là lũy thừa của 2 hợp lệ | Không |
-| **r** | Block-size parameter | Không |
-| **p** | Parallelization parameter; góp phần điều chỉnh công việc | Không |
-| **dkLen** | Độ dài khóa đầu ra tính bằng byte | Không |
-| **DK** | Derived key bytes, hoặc giá trị verifier lưu lại tùy mục đích | Cần bảo vệ theo vai trò cụ thể |
+| **P** | Password/passphrase converted to bytes consistently | **Yes** |
+| **S (salt)** | Random value, typically unique per record | **No** |
+| **N** | Cost parameter controlling steps/memory cost, a valid power of 2 | No |
+| **r** | Block-size parameter | No |
+| **p** | Parallelization parameter; contributes to total work tuning | No |
+| **dkLen** | Output key length in bytes | No |
+| **DK** | Derived key bytes, or stored verifier depending on purpose | Protect according to its specific role |
 
-**Salt khác mật khẩu**: salt được tạo bằng nguồn ngẫu nhiên phù hợp, lưu cùng tham số và đầu ra. Salt không thay thế cho mật khẩu bí mật và cũng không nhất thiết phải đưa vào KMS.
+**Salt is different from a password**: salt is created with an appropriate random source and stored alongside parameters and output. Salt does not substitute for a secret password and generally does not belong in KMS.
 
-**N, r, p không phải bí mật.** Chúng phải được lưu để biết cách tính lại scrypt cho dữ liệu cũ. Với password verifier, thường lưu cùng bản ghi một định dạng mô tả thuật toán, phiên bản, tham số, salt và derived bytes.
+**N, r, p are not secret.** They must be stored so scrypt can be recomputed for historical data. For password verifiers, records typically store a format describing the algorithm, version, parameters, salt, and derived bytes.
 
-Ví dụ metadata khái niệm:
+Conceptual metadata example:
 
 ~~~yaml
-# Ví dụ mô tả, không phải format chuẩn dùng chung của mọi thư viện.
+# Illustrative example, not a universal format across libraries.
 algorithm: scrypt
 profileVersion: 1
 N: 32768
 r: 8
 p: 1
 dkLen: 32
-saltBase64: "<salt ngau nhien, da ma hoa Base64>"
-derivedBase64: "<ket qua scrypt, da ma hoa Base64>"
+saltBase64: "<random salt, Base64-encoded>"
+derivedBase64: "<scrypt output, Base64-encoded>"
 ~~~
 
-Không lưu plaintext password. **Không dùng một chuỗi secret đặt trong file cấu hình làm salt chung cho toàn bộ người dùng.** Salt nên khác nhau cho các bản ghi mật khẩu mới, kể cả khi hai người dùng chọn cùng mật khẩu.
+Never store plaintext passwords. **Never use a secret string in a config file as a shared salt for all users.** Salts should differ across new password records, even when two users choose the same password.
 
-## 5. Vai trò của N, r, p và dkLen
+## 5. Roles of N, r, p, and dkLen
 
-Ba tham số chính cần hiểu đúng vì chúng quyết định chi phí vận hành:
+Three main parameters must be understood accurately because they drive operational cost:
 
-| Tham số | Tác động khái quát | Lưu ý thiết kế |
+| Parameter | General effect | Design notes |
 |---|---|---|
-| **N** | Tăng chi phí CPU/bộ nhớ của phép trộn | Phải thuộc miền giá trị hợp lệ, thường là lũy thừa 2 lớn hơn 1 |
-| **r** | Điều chỉnh kích cỡ khối và lượng bộ nhớ | Kết hợp với N tác động mạnh đến RAM mỗi phép tính |
-| **p** | Điều chỉnh số nhánh công việc, thường tăng tổng công việc gần tỉ lệ p | Tăng p không đồng nghĩa mọi thư viện bắt buộc cấp p lần RAM theo công thức đơn giản |
-| **dkLen** | Chọn chiều dài byte kết quả | Chiều dài đầu ra không làm tăng entropy mật khẩu |
+| **N** | Increases CPU/memory cost of mixing | Must be in valid domain, typically a power of 2 greater than 1 |
+| **r** | Controls block size and memory footprint | Combined with N, strongly affects RAM per computation |
+| **p** | Controls parallel work branches, typically scaling total work roughly proportionally to p | Increasing p does not automatically imply every library allocates p times RAM by a simple formula |
+| **dkLen** | Selects output byte length | Output length does not increase password entropy |
 
-Với triển khai scrypt thường gặp, **bộ nhớ trọng tâm** cho pha trộn khoảng:
+In typical scrypt implementations, the **core memory** for the mixing phase is roughly:
 
 \[
-M_{\mathrm{ROMix}} \approx 128 \times N \times r\ \text{byte}.
+M_{\mathrm{ROMix}} \approx 128 \times N \times r\ \text{bytes}.
 \]
 
-Đây là **ước lượng** cho phần bộ nhớ chính của một công việc ROMix, không phải đo chính xác peak RSS của mọi thư viện. Các mảng trung gian, cấu trúc runtime, giá trị p và số lời gọi song song có thể làm mức sử dụng thực tế cao hơn.
+This is an **estimate** of the primary memory used by a single ROMix computation, not an exact peak RSS measurement across every library. Intermediate buffers, runtime structures, `p` values, and concurrent calls can increase actual consumption.
 
-Một số ví dụ khi **r = 8, p = 1**:
+Examples when **r = 8, p = 1**:
 
-| N | Bộ nhớ ROMix xấp xỉ | Cách hiểu |
+| N | Approx. ROMix memory | Interpretation |
 |---|---:|---|
-| 2¹⁴ = 16.384 | 16 MiB | Minh họa mức tài nguyên nhỏ hơn |
-| 2¹⁵ = 32.768 | 32 MiB | Cấu hình minh họa trong mã Java bên dưới |
-| 2¹⁷ = 131.072 | 128 MiB | Bộ nhớ tăng gấp 4 lần so với N = 2¹⁵ |
+| 2¹⁴ = 16,384 | 16 MiB | Illustrates a smaller resource footprint |
+| 2¹⁵ = 32,768 | 32 MiB | Illustrative config used in the Java code below |
+| 2¹⁷ = 131,072 | 128 MiB | Memory increases 4x compared to N = 2¹⁵ |
 
-Công việc tính toán thường tăng theo bậc gần **N × r × p** trong phạm vi các cấu hình và cách triển khai thông thường. Nếu tăng N gấp đôi thì phần bộ nhớ ROMix và phần công việc tương ứng cũng tăng đáng kể; nhưng không thể suy trực tiếp **độ trễ chính xác** nếu chưa đo trên hạ tầng thật.
+Computational work generally scales roughly as **N × r × p** across common configurations and implementations. Doubling N substantially raises ROMix memory and corresponding work; however, you cannot predict **exact latency** without measuring on real infrastructure.
 
-**Không có một bộ N/r/p tối ưu cho mọi hệ thống.** Hãy chọn theo mục đích (đăng nhập hay giải mã tệp), khả năng CPU/RAM, số lần gọi đồng thời, yêu cầu an toàn và chính sách được phê duyệt. Ví dụ 32 MiB trong tài liệu này dùng để hiểu cơ chế, **không phải khuyến nghị mặc định cho mọi ứng dụng sản xuất**.
+**There is no single optimal N/r/p for every system.** Choose based on purpose (login vs. file decryption), CPU/RAM capacity, concurrency, security needs, and approved policy. The 32 MiB example here aids conceptual understanding and is **not a default recommendation for all production apps**.
 
-### 5.1. Chi phí nhiều đăng nhập đồng thời
+### 5.1. Cost of many concurrent logins
 
-Nếu một phép scrypt dùng khoảng 32 MiB RAM ROMix, **100 phép kiểm tra chạy thực sự đồng thời** có thể đòi hỏi khoảng **3,1 GiB chỉ cho phần bộ nhớ chính**, chưa tính JVM, request buffers và phần mềm khác. Cần giới hạn concurrency hoặc cấp tài nguyên phù hợp để tránh làm dịch vụ tự cạn RAM.
+If one scrypt computation uses ~32 MiB of ROMix RAM, **100 truly concurrent verifications** can require roughly **3.1 GiB just for the core working memory**, excluding JVM overhead, request buffers, and other software. You must bound concurrency or provision adequate resources to prevent the service from exhausting RAM.
 
-Ngược lại, giảm tham số quá mức để tăng thông lượng khiến kẻ tấn công có cơ sở dữ liệu verifier thực hiện nhiều phép thử offline rẻ hơn. Đây là đánh đổi phải được đo đạc và quyết định rõ ràng.
+Conversely, lowering parameters excessively for throughput makes offline guessing cheaper for an attacker who obtains the verifier database. This trade-off must be measured and decided explicitly.
 
-## 6. scrypt hoạt động bên trong ra sao?
+## 6. How does scrypt work internally?
 
-Ở mức thuật toán, scrypt được chuẩn hóa trong **RFC 7914**. Trong cấu trúc điển hình, nó kết hợp **PBKDF2-HMAC-SHA-256** với pha **ROMix**, trong đó **BlockMix** sử dụng **Salsa20/8**.
+At the algorithm level, scrypt is standardized in **RFC 7914**. In its typical construction, it combines **PBKDF2-HMAC-SHA-256** with a **ROMix** phase, where **BlockMix** uses **Salsa20/8**.
 
 ~~~mermaid
 flowchart TD
-    P["Password bytes P"] --> K1["PBKDF2-HMAC-SHA256 ban đầu"]
+    P["Password bytes P"] --> K1["Initial PBKDF2-HMAC-SHA256"]
     S["Salt S"] --> K1
-    K1 --> B["Tạo các khối B"]
+    K1 --> B["Generate blocks B"]
     B --> R["ROMix / BlockMix(Salsa20/8)"]
-    R --> K2["PBKDF2-HMAC-SHA256 cuối"]
+    R --> K2["Final PBKDF2-HMAC-SHA256"]
     P --> K2
-    K2 --> DK["DK: derived bytes có chiều dài dkLen"]
+    K2 --> DK["DK: derived bytes of length dkLen"]
 ~~~
 
-Mục tiêu của pha ROMix là buộc thuật toán thực hiện một chuỗi thao tác dựa vào bộ nhớ tương đối lớn. Vì vậy, **scrypt không thể mô tả đúng bằng cách lặp SHA-256 N lần**.
+The ROMix phase forces the algorithm through a sequence of operations over a relatively large memory block. Therefore, **scrypt cannot be accurately described as simply iterating SHA-256 N times**.
 
-Điều cần nhớ:
+Key points to remember:
 
-- Không cần tự cài đặt Salsa20/8, PBKDF2 hoặc ROMix để sử dụng scrypt; chọn **thư viện mật mã được kiểm chứng**.
-- Thuật toán được xác định bởi **cả bộ tham số**. Cùng mật khẩu và salt nhưng N/r/p/dkLen khác nhau thường cho kết quả khác.
-- Chuỗi byte đầu vào của mật khẩu rất quan trọng. Hai hình thức Unicode được hiển thị giống nhau nhưng mã hóa khác có thể cho DK khác.
-- Dùng **UTF-8 và chính sách chuẩn hóa** rõ ràng giữa đăng ký, đăng nhập và khôi phục. Không tự ý đổi chính sách chuẩn hóa sau khi đã lưu verifier mà không có kế hoạch tương thích.
+- You do not need to implement Salsa20/8, PBKDF2, or ROMix yourself to use scrypt; select a **vetted cryptographic library**.
+- The algorithm is defined by the **entire parameter set**. Same password and salt with different N/r/p/dkLen normally yield different results.
+- The exact input byte sequence of the password matters. Two visually identical Unicode forms encoded differently produce different DKs.
+- Enforce a clear **UTF-8 and normalization policy** across registration, login, and recovery. Never arbitrarily change normalization rules after storing verifiers without a compatibility plan.
 
-## 7. Salt, pepper và nonce: ba khái niệm khác nhau
+## 7. Salt, pepper, and nonce: three distinct concepts
 
-| Thuật ngữ | Dùng ở đâu | Có giữ bí mật? | Quy tắc chính |
+| Term | Where used | Kept secret? | Core rule |
 |---|---|---|---|
-| **Salt của scrypt** | Bảo vệ password verifier/khóa dẫn xuất | Không | Ngẫu nhiên, thường duy nhất cho từng bản ghi mật khẩu |
-| **Pepper** | Bí mật bổ sung do server quản lý trong một số kiến trúc lưu mật khẩu | Có | Lưu ngoài DB verifier, ví dụ secret store/KMS/HSM, quản lý quyền và rotation |
-| **Nonce/IV của AES-GCM** | Chọn phép mã hóa AEAD cho từng message dưới DEK | Không nhất thiết | **Không tái sử dụng với cùng khóa AES-GCM** |
-| **Nonce k của ECDSA** | Tham số bí mật riêng cho lần ký | **Có** | Không lộ hoặc tái sử dụng sai cách giữa các thông điệp |
+| **scrypt salt** | Protecting password verifiers / derived keys | No | Random, typically unique per password record |
+| **Pepper** | Additional server-managed secret in some password-storage architectures | Yes | Stored outside verifier DB (e.g., secret store/KMS/HSM), governed by access control and rotation |
+| **AES-GCM nonce/IV** | Differentiating per-message AEAD encryption under a DEK | Not necessarily | **Never reuse with the same AES-GCM key** |
+| **ECDSA nonce k** | Secret per-signature parameter | **Yes** | Never leak or reuse improperly across messages |
 
-### 7.1. Salt giải quyết vấn đề gì?
+### 7.1. What problem does salt solve?
 
-Giả sử hai tài khoản cùng chọn một mật khẩu. Nếu không có salt, chúng có thể tạo cùng verifier; kẻ tấn công có thể tận dụng phép tính băm/derivation đã làm cho nhiều tài khoản.
+Suppose two accounts pick the same password. Without salt, they could yield the same verifier; attackers can reuse hashing/derivation work across multiple accounts.
 
-Với **salt ngẫu nhiên độc lập**, hai lần tính scrypt thường cho hai DK khác nhau. Salt cũng làm giảm khả năng dùng bảng kết quả tính sẵn để tấn công nhiều cơ sở dữ liệu.
+With **independent random salts**, two scrypt computations normally produce two different DKs. Salt also defeats precomputed lookup tables across multiple databases.
 
-**Salt không có nhiệm vụ làm tăng độ khó bí mật của mật khẩu bằng cách giấu giá trị salt**. Salt được lưu cùng kết quả và có thể công khai. Kẻ tấn công vẫn có thể thử mật khẩu cho từng bản ghi; điểm bảo vệ là phép thử phải trả chi phí scrypt với salt đó.
+**Salt is not meant to make passwords harder to guess by hiding the salt value.** Salt is stored alongside the output and can be public. An attacker can still guess passwords per record; the protection comes from having to pay scrypt's cost for each guess against that salt.
 
-Thông thường nên sinh salt bằng **CSPRNG**, ví dụ 16 byte (128 bit) cho một bản ghi mới. Cần đánh giá chính sách và định dạng của thư viện cụ thể nếu chúng có yêu cầu khác.
+Typically, generate salts with a **CSPRNG**, e.g., 16 bytes (128 bits) for each new record. Check your specific library's policy and format requirements if they differ.
 
-### 7.2. Pepper có bắt buộc không?
+### 7.2. Is pepper mandatory?
 
-**Pepper** là một bí mật bổ sung được giữ riêng với cơ sở dữ liệu password verifier nhằm bổ sung một lớp kiểm soát. Nó **không thay thế scrypt, salt ngẫu nhiên hoặc mật khẩu mạnh**. Dùng pepper đòi hỏi thiết kế chính xác: ví dụ một bước HMAC được xác định rõ trước/sau password hashing theo chính sách, bảo vệ khóa pepper trong KMS/HSM và có kế hoạch xoay vòng.
+**Pepper** is an optional additional secret kept separate from the password verifier database to add a layer of control. It **does not replace scrypt, random salts, or strong passwords**. Using pepper requires careful design: e.g., a well-defined pre- or post-hashing HMAC step per policy, protecting the pepper key in KMS/HSM, and having a rotation plan.
 
-Nếu mất pepper nhưng không thể tính lại verifier, hệ thống có thể phải yêu cầu người dùng đổi mật khẩu hoặc thực hiện migration phức tạp. Không tự đưa một chuỗi "pepper" vào công thức tùy tiện mà không đánh giá giao thức.
+If pepper is lost and verifiers cannot be recomputed, the system may have to require users to reset passwords or run a complex migration. Never casually splice a "pepper" string into a formula without evaluating the protocol.
 
-## 8. Lưu mật khẩu đăng nhập bằng scrypt
+## 8. Storing login passwords with scrypt
 
-Quy trình điển hình khi **đăng ký**:
+Typical **registration** flow:
 
-1. Nhận mật khẩu qua kênh truyền bảo mật và xử lý theo chính sách encoding.
-2. Sinh **salt mới độc lập** bằng CSPRNG cho mật khẩu đó.
-3. Chọn một **profile N/r/p/dkLen** đã được benchmark và cho phép.
-4. Chạy scrypt để tạo verifier.
-5. Lưu **algorithm/version, N, r, p, salt và verifier**. Không lưu plaintext password.
+1. Receive password over a secure channel and process per encoding policy.
+2. Generate a **fresh independent salt** via CSPRNG for that password.
+3. Choose a benchmarked and approved **N/r/p/dkLen profile**.
+4. Run scrypt to generate the verifier.
+5. Store **algorithm/version, N, r, p, salt, and verifier**. Never store plaintext passwords.
 
-Quy trình **đăng nhập**:
+**Login** flow:
 
-1. Đọc profile và salt của tài khoản.
-2. Kiểm tra profile thuộc **danh sách cấu hình được phép**, không chấp nhận N/r/p tùy ý không giới hạn từ dữ liệu bị sửa.
-3. Chạy scrypt trên mật khẩu người dùng nhập với salt và tham số đã lưu.
-4. So sánh kết quả với verifier đã lưu bằng API so sánh phù hợp, tránh rò rỉ timing không cần thiết.
-5. Thực hiện kiểm tra tài khoản, **rate limiting, kiểm soát đăng nhập bất thường và MFA nếu áp dụng**.
-6. Nếu verifier đang dùng profile cũ, cân nhắc **rehash với tham số mới và salt mới sau khi đăng nhập thành công** theo kế hoạch nâng cấp.
+1. Read the account's stored profile and salt.
+2. Verify that the profile is in the **allowed configuration list**, never accepting arbitrary unbounded N/r/p from tampered records.
+3. Run scrypt on the submitted password with the stored salt and parameters.
+4. Compare against the stored verifier using an appropriate comparison API to avoid unnecessary timing leaks.
+5. Execute account checks, **rate limiting, anomaly detection, and MFA if applicable**.
+6. If the verifier uses an older profile, consider **rehashing with new parameters and a fresh salt after successful login** per upgrade policy.
 
 ~~~mermaid
 flowchart LR
-    P["Password nhập"] --> S["scrypt với salt + profile đã lưu"]
-    DB["Verifier + salt + N/r/p/version trong DB"] --> S
-    S --> V["So sánh derived bytes"]
-    V --> D{"Khớp?"}
-    D -->|Không| X["Từ chối, ghi log an toàn"]
-    D -->|Có| A["Kiểm tra tài khoản và policy"]
-    A --> R["Đăng nhập / rehash nếu cần"]
+    P["Submitted password"] --> S["scrypt with stored salt + profile"]
+    DB["Verifier + salt + N/r/p/version in DB"] --> S
+    S --> V["Compare derived bytes"]
+    V --> D{"Match?"}
+    D -->|No| X["Reject, log safely"]
+    D -->|Yes| A["Check account and policy"]
+    A --> R["Sign in / rehash if needed"]
 ~~~
 
-**Lưu ý bảo mật:** Không nên coi password verification thành công là đủ để bỏ qua **khóa tài khoản, kiểm soát phiên, MFA, phòng chống credential stuffing, giám sát và audit**. scrypt chủ yếu nâng chi phí của **tấn công offline khi dữ liệu verifier bị lấy**, không tự bảo vệ trước hàng triệu yêu cầu login trực tiếp.
+**Security note:** Do not treat successful password verification as reason to skip **account lockout, session controls, MFA, credential-stuffing defenses, monitoring, or auditing**. scrypt primarily raises the cost of **offline attacks when verifier data is stolen**, and does not by itself stop millions of live login requests.
 
-## 9. Java: dùng scrypt với Bouncy Castle
+## 9. Java: using scrypt with Bouncy Castle
 
-**Java Standard Edition không bảo đảm có thuật toán scrypt như một dịch vụ JCA bắt buộc.** Muốn dùng scrypt trong Java, cần thư viện/provider thích hợp. Ví dụ dưới đây dùng **Bouncy Castle** với lớp **org.bouncycastle.crypto.generators.SCrypt**. Thêm dependency **org.bouncycastle:bcprov-jdk18on** bằng phiên bản được dự án kiểm tra và phê duyệt trước khi chạy.
+**Java Standard Edition does not guarantee scrypt as a mandatory built-in JCA service.** Using scrypt in Java requires an appropriate library or provider. The example below uses **Bouncy Castle** via `org.bouncycastle.crypto.generators.SCrypt`. Add the `org.bouncycastle:bcprov-jdk18on` dependency at a project-vetted and approved version before running.
 
-**Ví dụ Java 17+** sau minh họa tạo verifier và kiểm tra mật khẩu với một profile cố định:
+The following **Java 17+ example** demonstrates creating verifiers and checking passwords against a fixed profile:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -247,7 +247,7 @@ import org.bouncycastle.crypto.generators.SCrypt;
 public final class ScryptPasswordExample {
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    // Giá trị minh họa; cần benchmark và chọn profile phù hợp.
+    // Illustrative values; benchmark and select an appropriate profile.
     private static final int N = 1 << 15;  // 32768
     private static final int R = 8;
     private static final int P = 1;
@@ -277,8 +277,8 @@ public final class ScryptPasswordExample {
 
     public static boolean verify(
             byte[] passwordUtf8, StoredVerifier stored) {
-        // Ví dụ chỉ hỗ trợ một profile. Không nhận tham số tùy ý
-        // từ bản ghi không đáng tin để tránh DoS CPU/RAM.
+        // Example supports only one profile. Do not accept arbitrary
+        // parameters from untrusted records to prevent CPU/RAM DoS.
         if (stored.n() != N || stored.r() != R || stored.p() != P) {
             throw new IllegalArgumentException("Unsupported scrypt profile");
         }
@@ -327,304 +327,304 @@ public final class ScryptPasswordExample {
 }
 ~~~
 
-### 9.1. Phân tích ví dụ
+### 9.1. Analysis of the example
 
-- **SCrypt.generate** nhận **password bytes, salt, N, r, p, dkLen** và trả derived bytes. Đây là API của Bouncy Castle, không phải method chuẩn sẵn có trong **MessageDigest**.
-- Định dạng **StoredVerifier** chỉ là mô hình lưu dữ liệu minh họa. Dự án thật cần format/serializer có phiên bản, kiểm tra schema và giới hạn kích thước.
-- **Salt được sinh bằng SecureRandom** và lưu dưới dạng Base64. Base64 là phép **mã hóa biểu diễn**, không phải mã hóa giữ bí mật.
-- **MessageDigest.isEqual** dùng để so sánh derived bytes; cần kiểm tra độ dài và chính sách algorithm trước đó.
-- **Ví dụ chỉ hỗ trợ một profile cố định** nhằm tránh việc nhận một record có N rất lớn từ đầu vào không tin cậy. Triển khai production cần **profile registry có phiên bản**, giới hạn tài nguyên và con đường nâng cấp verifier cũ.
-- Mã dùng **byte[] passwordUtf8** để làm rõ đầu vào mật mã là byte. Tầng thu nhận mật khẩu cần xử lý Unicode, thời gian tồn tại dữ liệu nhạy cảm và sự khác biệt giữa char[]/byte[] một cách nhất quán.
-- **Arrays.fill** chỉ giảm thời gian tồn tại của những mảng do ứng dụng quản lý; không bảo đảm xóa mọi bản sao bí mật trong JVM/nhà cung cấp.
-- Đoạn **main** dùng mật khẩu giả phục vụ demo; tuyệt đối không nhúng mật khẩu thật vào mã nguồn.
+- **`SCrypt.generate`** takes **password bytes, salt, N, r, p, dkLen** and returns derived bytes. This is a Bouncy Castle API, not a standard built-in `MessageDigest` method.
+- **`StoredVerifier`** is purely an illustrative data model. Production systems require versioned formats/serializers, schema validation, and size bounds.
+- **Salt is generated with `SecureRandom`** and stored in Base64. Base64 is **representation encoding**, not secrecy encryption.
+- **`MessageDigest.isEqual`** compares derived bytes; validate lengths and algorithm policy beforehand.
+- **The example supports only one fixed profile** to avoid accepting a record with an enormous `N` from untrusted inputs. Production deployments need a **versioned profile registry**, resource bounds, and an upgrade path for older verifiers.
+- The code uses **`byte[] passwordUtf8`** to emphasize that cryptographic inputs are bytes. The password ingestion layer must handle Unicode, sensitive-data lifetime, and `char[]`/`byte[]` conversions consistently.
+- **`Arrays.fill`** only reduces the lifetime of arrays managed by the application; it does not guarantee erasing every copy inside the JVM/provider.
+- **`main`** uses dummy demo passwords; never embed real passwords in source code.
 
-### 9.2. Chọn profile và kiểm soát đầu vào
+### 9.2. Profile selection and input controls
 
-Trước khi đưa vào production, nên:
+Before moving to production, you should:
 
-1. Benchmark thời gian scrypt trên hạ tầng thật, bao gồm **p95/p99 khi nhiều login đồng thời**.
-2. Xác định giới hạn CPU/RAM cho endpoint login và quy tắc rate limiting.
-3. Lưu profile version trong DB; giới hạn các tham số mà hệ thống thực sự hỗ trợ.
-4. Thiết kế migration khi tăng chi phí; không tự thay tham số của verifier cũ rồi mong phép kiểm tra vẫn khớp.
-5. Áp dụng logging an toàn: **không log password, derived bytes hay bí mật pepper**.
-6. Kiểm thử cả mật khẩu Unicode, byte encoding, mật khẩu rất dài, dữ liệu lưu sai định dạng và yêu cầu đồng thời.
+1. Benchmark scrypt runtime on real infrastructure, including **p95/p99 under concurrent logins**.
+2. Define CPU/RAM caps for login endpoints and rate-limiting rules.
+3. Persist the profile version in the DB; restrict parameters to those the system explicitly supports.
+4. Design migration when increasing cost; never alter stored parameters on an existing verifier and expect verification to still match.
+5. Enforce safe logging: **never log passwords, derived bytes, or pepper secrets**.
+6. Test Unicode passwords, byte encodings, very long passwords, malformed stored records, and concurrent requests.
 
-**Cảnh báo:** Đối với mật khẩu người dùng, **Argon2id** là lựa chọn hiện đại rất đáng cân nhắc khi có thư viện được đánh giá và chính sách cho phép. **scrypt** vẫn là phương án memory-hard phù hợp trong nhiều hệ thống; **PBKDF2** có thể cần thiết ở môi trường có yêu cầu tương thích/tuân thủ riêng. Chọn theo threat model và tiêu chuẩn hệ thống, không theo tên thuật toán đơn lẻ.
+**Warning:** For user passwords, **Argon2id** is a compelling modern option where vetted libraries and policies permit. **scrypt** remains a sound memory-hard alternative in many ecosystems; **PBKDF2** may be required where specific compatibility or compliance rules apply. Choose based on threat model and standards, not algorithm name alone.
 
-## 10. Dẫn xuất khóa để mã hóa tệp bằng passphrase
+## 10. Deriving keys for passphrase-based file encryption
 
-scrypt cũng có thể được dùng khi một người cần mở tệp mã hóa bằng **passphrase**. Thiết kế nên tách rõ:
+scrypt can also be used when someone needs to unlock an encrypted file with a **passphrase**. The design should clearly separate:
 
-- **Passphrase:** bí mật do con người ghi nhớ, entropy hạn chế.
-- **Salt + tham số scrypt:** metadata công khai, giúp dẫn xuất password-derived key.
-- **Password-derived KEK:** khóa bí mật dùng để bảo vệ **DEK**.
-- **DEK:** khóa ngẫu nhiên sinh bằng CSPRNG để mã hóa dữ liệu bằng AES-GCM.
-- **Nonce AES-GCM:** giá trị không được tái sử dụng cho cùng khóa khi mã hóa; không phải salt scrypt.
+- **Passphrase:** human-memorized secret with limited entropy.
+- **Salt + scrypt parameters:** public metadata used to derive the password-derived key.
+- **Password-derived KEK:** secret key used to protect the **DEK**.
+- **DEK:** random CSPRNG-generated key that encrypts data with AES-GCM.
+- **AES-GCM nonce:** value that must never be reused under the same key when encrypting; distinct from the scrypt salt.
 
 ~~~mermaid
 flowchart TD
     P["Passphrase"] --> KDF["scrypt(salt, N, r, p)"]
-    S["Salt & profile công khai"] --> KDF
-    KDF --> KEK["KEK dẫn xuất từ passphrase"]
-    C["CSPRNG"] --> DEK["DEK ngẫu nhiên"]
-    DEK --> ENC["AES-GCM mã hóa file"]
-    F["File plaintext"] --> ENC
+    S["Public salt & profile"] --> KDF
+    KDF --> KEK["Passphrase-derived KEK"]
+    C["CSPRNG"] --> DEK["Random DEK"]
+    DEK --> ENC["AES-GCM encrypts file"]
+    F["Plaintext file"] --> ENC
     ENC --> CT["Ciphertext + nonce + tag"]
-    KEK --> WR["AEAD/key wrap theo thiết kế"]
+    KEK --> WR["AEAD/key wrap per design"]
     DEK --> WR
     WR --> ED["Encrypted DEK"]
-    CT --> STORE["Lưu metadata + ciphertext"]
+    CT --> STORE["Store metadata + ciphertext"]
     ED --> STORE
     S --> STORE
 ~~~
 
-**Luồng tạo tệp:**
+**File creation flow:**
 
-1. Sinh **DEK ngẫu nhiên** để mã hóa nội dung bằng thuật toán AEAD được hỗ trợ.
-2. Sinh **salt ngẫu nhiên** cho lần dẫn xuất từ passphrase.
-3. Chạy scrypt với profile đã kiểm soát để tạo **KEK** hoặc keying material cần thiết cho bước bảo vệ DEK.
-4. Dùng KEK với một cơ chế **wrap/AEAD đúng chuẩn** để bảo vệ DEK. Nếu dùng AEAD, phải xử lý nonce, tag và AAD đúng; không tự mã hóa bằng XOR hoặc phép nối chuỗi.
-5. Lưu ciphertext, encrypted DEK, salt, N/r/p/dkLen, định dạng, phiên bản thuật toán, nonce và AAD metadata theo schema được xác thực.
+1. Generate a **random DEK** to encrypt content using a supported AEAD cipher.
+2. Generate a **random salt** for the passphrase derivation.
+3. Run scrypt with a controlled profile to derive the **KEK** or keying material required to protect the DEK.
+4. Use the KEK with a **standard wrapping/AEAD** mechanism to protect the DEK. If using AEAD, handle nonces, tags, and AAD properly; never encrypt via XOR or string concatenation.
+5. Store ciphertext, encrypted DEK, salt, N/r/p/dkLen, format, algorithm version, nonce, and AAD metadata according to a validated schema.
 
-**Luồng mở tệp:** nhận passphrase, lấy salt/profile từ metadata đã được kiểm tra giới hạn, dẫn xuất lại KEK, thử unwrap DEK và giải mã file. Nếu passphrase sai hoặc metadata/bản mã bị sửa, phép xác thực của cơ chế bảo vệ DEK/dữ liệu phải thất bại; không tiếp tục xuất plaintext chưa xác thực.
+**File open flow:** receive passphrase, extract salt/profile from bounded metadata, re-derive KEK, attempt to unwrap the DEK, and decrypt the file. If the passphrase is wrong or metadata/ciphertext was tampered with, authentication of the DEK/data protection layer must fail; never output unauthenticated plaintext.
 
-### 10.1. Tại sao nên dùng DEK ngẫu nhiên thay vì mã hóa toàn file trực tiếp bằng một khóa từ mật khẩu?
+### 10.1. Why use a random DEK rather than encrypting the entire file directly with a password-derived key?
 
-Có hai lý do vận hành quan trọng:
+There are two key operational reasons:
 
-- **Đổi mật khẩu:** nếu DEK vẫn an toàn và cơ chế cho phép, có thể unwrap DEK bằng KEK từ passphrase cũ rồi **rewrap bằng KEK từ passphrase mới**, không nhất thiết mã hóa lại toàn bộ file. Phải cấp **salt mới**, profile phù hợp và xử lý metadata đúng.
-- **Phân quyền/rotation:** nhiều file hoặc nhiều đối tượng có thể dùng các DEK độc lập; lộ một DEK có phạm vi ảnh hưởng nhỏ hơn dùng một password-derived key chung cho toàn bộ dữ liệu.
+- **Changing passwords:** if the DEK remains secure and the mechanism supports it, you can unwrap the DEK with the old passphrase's KEK and **rewrap it with the new passphrase's KEK**, without necessarily re-encrypting the entire file. You must still supply a **fresh salt**, appropriate profile, and handle metadata properly.
+- **Access control/rotation:** different files or objects can use independent DEKs; compromising one DEK has a smaller blast radius than sharing one password-derived key across all data.
 
-Tuy nhiên, **nếu DEK đã lộ**, chỉ rewrap không làm DEK cũ an toàn trở lại; có thể phải tạo DEK mới và mã hóa lại dữ liệu. Nếu passphrase bị đoán và kẻ tấn công đã sao chép encrypted DEK/ciphertext, đổi passphrase sau đó cũng **không xóa được bản sao đã bị đọc hoặc giải mã**.
+However, **if the DEK was compromised**, merely rewrapping does not make the old DEK safe again; you may need a new DEK and data re-encryption. If a passphrase was guessed and an attacker already copied the encrypted DEK and ciphertext, changing the passphrase afterward **does not erase already-stolen or decrypted copies**.
 
-### 10.2. Mất passphrase thì sao?
+### 10.2. What if the passphrase is forgotten?
 
-Nếu **chỉ** có passphrase mới suy ra được KEK để giải bọc DEK, việc mất passphrase có thể làm dữ liệu **không thể phục hồi**. Một hệ thống production cần quyết định trước có cho phép:
+If the passphrase is the **only** way to derive the KEK that unwraps the DEK, losing the passphrase can make the data **unrecoverable**. A production system must decide upfront whether to allow:
 
-- Mã hóa thêm bản sao DEK dưới một **recovery key** độc lập.
-- Phục hồi qua tổ chức với **KMS/HSM** và quy trình xác thực/ủy quyền nhiều bước.
-- Khôi phục từ backup được mã hóa và quản lý khóa riêng.
+- Encrypting an extra copy of the DEK under an independent **recovery key**.
+- Organizational recovery via **KMS/HSM** with multi-step authentication/approval workflows.
+- Restoring from separately encrypted backups with independent key management.
 
-Mỗi đường phục hồi cũng mở ra một ranh giới tin cậy mới: ai được sử dụng recovery key, audit ra sao và cách thu hồi khi có sự cố.
+Every recovery path also introduces a new trust boundary: who may use the recovery key, how it is audited, and how it is revoked during an incident.
 
-## 11. scrypt với KMS/HSM và envelope encryption
+## 11. scrypt with KMS/HSM and envelope encryption
 
-**KMS (Key Management Service/System)** quản lý vòng đời và quyền sử dụng khóa; **HSM (Hardware Security Module)** bảo vệ vật liệu khóa và hỗ trợ phép toán mật mã trong miền phần cứng chuyên dụng. scrypt là thuật toán tính toán từ passphrase; không phải mọi KMS/HSM đều cung cấp API scrypt trực tiếp.
+**KMS (Key Management Service/System)** manages key lifecycles and usage permissions; an **HSM (Hardware Security Module)** protects key material and performs cryptographic operations inside a dedicated hardware boundary. scrypt computes from a passphrase; not every KMS/HSM exposes a direct scrypt API.
 
-Một kiến trúc có thể phân vai:
+An architecture can divide responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **Ứng dụng** | Thu nhận mật khẩu an toàn, chọn profile được phép, thực hiện scrypt qua thư viện hoặc API phù hợp |
-| **Database verifier** | Lưu salt, N/r/p, algorithm/version và kết quả password hashing |
-| **KMS/HSM** | Bảo vệ pepper/recovery key/KEK cấp cao hoặc thực hiện wrap/sign/decrypt theo API được hỗ trợ |
-| **DEK** | Mã hóa dữ liệu bằng AES-GCM hay AEAD thích hợp |
-| **KEK** | Bọc DEK; có thể được dẫn xuất từ passphrase hoặc quản lý trong KMS tùy mô hình |
-| **Audit/IAM** | Giới hạn ai được sử dụng khóa, phát hiện đăng nhập bất thường và theo dõi rotation/recovery |
+| **Application** | Securely ingest passwords, enforce allowed profiles, run scrypt via approved library or API |
+| **Verifier database** | Store salt, N/r/p, algorithm/version, and password hashing output |
+| **KMS/HSM** | Protect pepper / recovery keys / top-level KEKs or run wrap/sign/decrypt via supported APIs |
+| **DEK** | Encrypt data with AES-GCM or suitable AEAD |
+| **KEK** | Wrap DEKs; may be passphrase-derived or managed in KMS depending on model |
+| **Audit/IAM** | Restrict key usage, detect abnormal logins, and track rotation/recovery |
 
-**Ví dụ:** hệ thống doanh nghiệp quản lý tài liệu có thể dùng **KMS KEK** để bảo vệ DEK và **scrypt** để lưu verifier mật khẩu tài khoản. Hai cơ chế này có nhiệm vụ riêng. Không bắt buộc mọi DEK phải được dẫn xuất từ mật khẩu người dùng.
+**Example:** an enterprise document management system may use a **KMS KEK** to protect DEKs and **scrypt** to store account password verifiers. The two mechanisms have distinct roles. Not every DEK needs to be derived from a user password.
 
-Nếu hệ thống có **passphrase-derived KEK**, phải hiểu rằng kẻ tấn công lấy được encrypted DEK có thể thực hiện **offline password guessing** nếu có đủ metadata và ciphertext để kiểm tra ứng viên. scrypt làm mỗi phép đoán đắt hơn nhưng không thay thế mật khẩu đủ mạnh, cơ chế phục hồi và chính sách quản lý quyền.
+If the system uses a **passphrase-derived KEK**, note that an attacker obtaining the encrypted DEK can perform **offline password guessing** if they have enough metadata and ciphertext to test candidates. scrypt makes each guess costlier, yet does not replace strong passwords, recovery mechanisms, and access policies.
 
-### 11.1. Khi nào không nên dùng scrypt?
+### 11.1. When should scrypt NOT be used?
 
-Không nên dùng scrypt để thay thế những công cụ được thiết kế cho nhiệm vụ khác:
+Do not use scrypt as a substitute for tools built for other jobs:
 
-- **Sinh DEK ngẫu nhiên:** dùng CSPRNG/KMS/HSM thay vì lấy password KDF làm máy phát số ngẫu nhiên tổng quát.
-- **Dẫn xuất nhiều khóa từ secret có entropy cao:** HKDF và domain separation thường thích hợp hơn.
-- **Mã hóa dữ liệu:** dùng AES-GCM hoặc AEAD phù hợp; scrypt chỉ tạo keying material.
-- **Ký số:** dùng ECDSA/Ed25519/RSA-PSS với private signing key.
-- **Xác thực MAC:** dùng HMAC hoặc API MAC thích hợp.
-- **Bảo vệ mật khẩu khỏi credential stuffing trực tuyến:** cần rate limiting/MFA/giám sát; scrypt không xử lý trọn bài toán này.
+- **Generating random DEKs:** use a CSPRNG/KMS/HSM rather than treating a password KDF as a general-purpose random generator.
+- **Deriving multiple keys from high-entropy secrets:** HKDF and domain separation are usually more appropriate.
+- **Encrypting data:** use AES-GCM or an appropriate AEAD cipher; scrypt only outputs keying material.
+- **Digital signatures:** use ECDSA/Ed25519/RSA-PSS with a private signing key.
+- **MAC authentication:** use HMAC or an appropriate MAC API.
+- **Protecting passwords from online credential stuffing:** requires rate limiting, MFA, and monitoring; scrypt does not solve this alone.
 
-## 12. Vòng đời của thông tin scrypt và khóa dẫn xuất
+## 12. Lifecycle of scrypt records and derived keys
 
-Trong quản lý khóa, cần tách **vòng đời password verifier** và **vòng đời password-derived encryption key**:
+In key management, separate the **password verifier lifecycle** from the **password-derived encryption key lifecycle**:
 
 ~~~mermaid
 flowchart LR
-    A["Chọn mật khẩu/nhận passphrase"] --> B["Sinh salt và profile"]
-    B --> C["scrypt dẫn xuất bytes"]
-    C --> D{"Mục đích?"}
-    D -->|Verifier| E["Lưu verifier + metadata"]
-    D -->|Bảo vệ DEK| F["Wrap DEK bằng derived KEK"]
-    E --> G["Kiểm tra mật khẩu & giám sát"]
-    F --> H["Giải bọc DEK có kiểm soát"]
-    G --> I["Nâng cấp profile / thay mật khẩu"]
+    A["Choose password / receive passphrase"] --> B["Generate salt and profile"]
+    B --> C["scrypt derives bytes"]
+    C --> D{"Purpose?"}
+    D -->|Verifier| E["Store verifier + metadata"]
+    D -->|Protect DEK| F["Wrap DEK with derived KEK"]
+    E --> G["Verify password & monitor"]
+    F --> H["Controlled DEK unwrapping"]
+    G --> I["Upgrade profile / change password"]
     H --> I
-    I --> J["Thu hồi credential/rewrap hoặc migrate"]
+    I --> J["Revoke credentials / rewrap or migrate"]
 ~~~
 
-| Sự kiện | Với password verifier | Với password-derived KEK |
+| Event | For password verifiers | For password-derived KEKs |
 |---|---|---|
-| **Tạo** | Sinh salt và tính scrypt; lưu các tham số | Dẫn xuất KEK và wrap DEK có ngữ cảnh |
-| **Sử dụng** | Tính lại rồi so sánh kết quả | Unwrap DEK rồi giải mã dữ liệu được phép |
-| **Nâng tham số** | Rehash khi có mật khẩu đúng, thay salt/profile mới | Cần rewrap DEK tương ứng bằng KEK mới nếu thay profile dẫn xuất |
-| **Đổi mật khẩu** | Tạo verifier mới với salt mới | Cần có DEK/KEK cũ hợp lệ để rewrap, hoặc cơ chế phục hồi |
-| **Thu hồi credential** | Ngừng cho login và làm mất hiệu lực session phù hợp | Thu hồi quyền unwrap, thay KEK/DEK theo phạm vi sự cố |
-| **Hủy** | Xóa dữ liệu verifier theo chính sách lưu giữ | Xóa dữ liệu/khóa có kiểm soát; tránh mất bản mã hợp lệ |
+| **Creation** | Generate salt and run scrypt; store parameters | Derive KEK and wrap DEK with context |
+| **Usage** | Recompute and compare output | Unwrap DEK then decrypt authorized data |
+| **Parameter upgrade** | Rehash when valid password is supplied, using new salt/profile | Must rewrap corresponding DEKs under new KEK when changing derivation profile |
+| **Password change** | Create new verifier with fresh salt | Requires valid old DEK/KEK to rewrap, or a recovery mechanism |
+| **Credential revocation** | Block login and invalidate active sessions | Revoke unwrap access, rotate KEK/DEK per incident scope |
+| **Destruction** | Delete verifier data per retention policy | Controlled key/data deletion; avoid bricking valid ciphertexts |
 
-**Chỉ đổi N/r/p đã lưu mà không tính lại giá trị dẫn xuất là sai.** Cùng một password và salt nhưng profile khác dẫn đến DK khác; việc thay các tham số đòi hỏi quá trình migration có đủ bí mật đầu vào.
+**Simply updating stored N/r/p without recomputing the derived output is wrong.** The same password and salt under a different profile yields a different DK; changing parameters requires a migration process with access to the input secret.
 
-### 12.1. Không có "rotation" định kỳ giống nhau cho mọi trường hợp
+### 12.1. There is no identical periodic "rotation" across all cases
 
-Với **verifier đăng nhập**, không nên ép người dùng đổi mật khẩu theo một lịch tùy tiện nếu không có lý do rủi ro hoặc chính sách đặc thù; ưu tiên mật khẩu đủ mạnh, phát hiện lộ lọt, MFA và nâng work factor khi phù hợp.
+For **login verifiers**, do not force users to change passwords on an arbitrary schedule without a specific risk or policy reason; prioritize strong passwords, breach detection, MFA, and increasing work factors when appropriate.
 
-Với **DEK/KEK**, lịch rotation phụ thuộc cryptoperiod, mục đích bảo vệ dữ liệu, giới hạn thuật toán và khả năng chuyển đổi. Với **pepper**, phải có cơ chế đổi khóa và xác định hệ quả đối với verifier cũ.
+For **DEKs/KEKs**, rotation schedules depend on cryptoperiod, data protection purpose, algorithm bounds, and migration feasibility. For **peppers**, you need a rotation mechanism and a clear plan for legacy verifiers.
 
-Nếu passphrase bị lộ, không thể chỉ đổi salt rồi tuyên bố bản mã trước đó đã an toàn: kẻ tấn công có thể đã sở hữu mật khẩu, encrypted DEK và ciphertext. Cần xác định những khóa và dữ liệu bị ảnh hưởng rồi triển khai phương án bảo vệ mới.
+If a passphrase is compromised, simply swapping the salt does not render prior ciphertexts safe again: an attacker may already possess the password, encrypted DEK, and ciphertext. Identify affected keys and data, then deploy fresh protection.
 
-## 13. Rủi ro vận hành và cách phòng tránh
+## 13. Operational risks and how to avoid them
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Lưu **SHA256(password)** thay vì password KDF | Tấn công từ điển offline rẻ | Dùng Argon2id/scrypt/PBKDF2 phù hợp, với salt và work factor |
-| Dùng **một salt cố định** cho mọi tài khoản | Các tài khoản cùng mật khẩu cho cùng verifier; hỗ trợ tấn công hàng loạt | Sinh salt CSPRNG mới cho mỗi bản ghi |
-| Giấu salt và bỏ qua bảo vệ mật khẩu | Coi sai salt là bí mật | Giữ secret ở password/pepper, quản lý đúng thuật toán |
-| N/r/p quá thấp | Kẻ tấn công thử ứng viên nhanh | Benchmark và chọn profile phù hợp với hệ thống |
-| N/r/p quá cao ở endpoint công khai | Cạn RAM/CPU khi login đồng thời | Rate limit, concurrency cap, bounded profiles, capacity planning |
-| Cho phép client gửi N/r/p tùy ý | Resource exhaustion và denial of service | Đọc profile có xác thực từ cấu hình/DB, áp giới hạn nghiêm ngặt |
-| Không lưu salt/params/algorithm version | Không thể xác minh hoặc migrate verifier | Lưu metadata đủ, cấu trúc có phiên bản |
-| So sánh verifier bằng phép so sánh chuỗi tùy tiện | Có thể rò thời gian hoặc lỗi encoding | So sánh bytes theo API phù hợp, kiểm tra độ dài |
-| Lưu password trong log, exception hoặc tracing | Lộ trực tiếp credential | Không log bí mật; che/redact và giới hạn quyền log |
-| Ghi mật khẩu vào String lâu dài trong Java | Khó kiểm soát thời gian tồn tại bản sao bộ nhớ | Chọn API/đường xử lý byte hoặc char[] thích hợp và giảm bản sao |
-| Dùng derived key từ cùng password cho mọi mục đích không tách biệt | Gia tăng liên kết và nguy cơ lạm dụng chéo | Dùng phân tách mục đích theo giao thức, KDF/HKDF phù hợp |
-| Đổi tham số mà không rehash/rewrap | Không xác minh được mật khẩu hoặc mất quyền đọc dữ liệu | Quy trình migration có phiên bản và kiểm thử |
-| Đánh đồng salt scrypt với nonce AES-GCM | Tái sử dụng nonce dẫn đến phá AEAD | Quản lý nonce riêng cho từng khóa/ lần mã hóa |
-| Coi scrypt tự ngăn tấn công online | Credential stuffing và brute force trực tuyến vẫn có thể xảy ra | MFA, rate limit, chống abuse, audit |
-| Hủy passphrase-derived key khi chưa xử lý DEK | Dữ liệu mã hóa có thể không phục hồi | Kiểm kê bản mã, backup và recovery trước khi hủy |
+| Storing **`SHA256(password)`** instead of a password KDF | Cheap offline dictionary attacks | Use Argon2id/scrypt/PBKDF2 appropriately with salt and work factor |
+| Using **one fixed salt** for all accounts | Accounts with the same password yield identical verifiers; aids bulk attacks | Generate a new CSPRNG salt per record |
+| Hiding salt while neglecting password strength | Treating salt as the secret | Keep secrecy in password/pepper; manage algorithm properly |
+| Setting N/r/p too low | Attackers test candidates rapidly | Benchmark and select an appropriate system profile |
+| Setting N/r/p too high on public endpoints | RAM/CPU exhaustion during concurrent logins | Rate limits, concurrency caps, bounded profiles, capacity planning |
+| Allowing clients to send arbitrary N/r/p | Resource exhaustion and denial of service | Read validated profiles from config/DB, enforce strict bounds |
+| Omitting salt/params/algorithm version | Impossible to verify or migrate verifiers | Store full metadata in a versioned structure |
+| Comparing verifiers with ad-hoc string comparison | Potential timing leaks or encoding bugs | Compare bytes with an appropriate API, checking length |
+| Logging passwords in logs, exceptions, or traces | Direct credential leakage | Never log secrets; redact and restrict log access |
+| Holding passwords in long-lived Java Strings | Hard to control memory copy retention | Choose appropriate byte/char[] flows and minimize copies |
+| Reusing a password-derived key across unrelated purposes | Increases coupling and cross-use risk | Use protocol purpose separation, KDF/HKDF properly |
+| Changing parameters without rehashing/rewrapping | Fails password verification or loses data access | Versioned, tested migration flows |
+| Confusing scrypt salt with AES-GCM nonce | Nonce reuse breaks AEAD | Manage nonces separately per key/encryption |
+| Assuming scrypt alone blocks online attacks | Credential stuffing and online brute force still occur | MFA, rate limits, anti-abuse, auditing |
+| Destroying passphrase-derived keys before handling DEKs | Encrypted data may become unrecoverable | Inventory ciphertexts, backups, and recovery before destruction |
 
-## 14. Tình huống thiết kế: dịch vụ lưu hồ sơ được bảo vệ bằng mật khẩu
+## 14. Design scenario: password-protected record storage service
 
-Một dịch vụ cung cấp kho hồ sơ cho mỗi khách hàng. Dữ liệu nhạy cảm được mã hóa bằng **AES-GCM**, còn người dùng đăng nhập bằng mật khẩu.
+A service provides a document vault for each customer. Sensitive data is encrypted with **AES-GCM**, and users log in with a password.
 
-**Thiết kế ban đầu có ba vấn đề:**
+**The initial design had three flaws:**
 
-1. Hệ thống lấy **SHA256(password)** làm AES key dùng cho mọi hồ sơ của tài khoản.
-2. Mọi tài khoản dùng cùng salt bằng chuỗi cố định, gây lặp giá trị verifier khi mật khẩu giống nhau.
-3. Khi người dùng đổi mật khẩu, hệ thống chỉ sửa trường hash ở bảng user và không có cách giải mã dữ liệu cũ.
+1. The system took **`SHA256(password)`** as the AES key for all records in the account.
+2. All accounts shared a fixed constant salt, causing identical verifier values for identical passwords.
+3. When a user changed their password, the system only updated the hash column in the user table and lost the ability to decrypt older data.
 
-**Thiết kế cải tiến:**
+**Improved design:**
 
-1. Dùng **scrypt hoặc password hashing được chọn** cho verifier đăng nhập, với salt ngẫu nhiên và profile được lưu riêng theo tài khoản.
-2. Sinh **DEK độc lập bằng CSPRNG** để mã hóa dữ liệu theo phạm vi phù hợp. Nếu dùng envelope encryption, bảo vệ DEK bằng **KEK trong KMS** hoặc mô hình password-derived KEK được đánh giá kỹ.
-3. Nếu password chỉ dùng để đăng nhập, **KMS-backed KEK** có thể tách việc thay password khỏi thao tác đọc/ghi DEK. Ứng dụng chỉ được gọi KMS khi IAM và quyền nghiệp vụ cho phép.
-4. Nếu passphrase thực sự dùng để bảo vệ DEK, phải có cơ chế **unwrap bằng bí mật cũ rồi rewrap bằng bí mật mới**; thiết kế recovery và kiểm toán trước khi phát hành.
-5. Dữ liệu AES-GCM phải được lưu cùng **nonce duy nhất theo DEK, authentication tag, key version và metadata AAD**.
-6. Thao tác đổi mật khẩu, reset credential, revoke session, unwrap DEK và khôi phục dữ liệu phải được phân quyền và ghi audit đúng mức; không đưa password hoặc key material dạng rõ vào log.
+1. Use **scrypt or a chosen password hashing algorithm** for the login verifier, with a per-account random salt and stored profile.
+2. Generate **independent DEKs via CSPRNG** to encrypt data at the appropriate granularity. With envelope encryption, protect DEKs using a **KEK in KMS** or a thoroughly evaluated password-derived KEK model.
+3. If the password is solely for login, a **KMS-backed KEK** decouples password changes from reading/writing DEKs. The application only invokes KMS when IAM and business permissions permit.
+4. If the passphrase genuinely protects the DEK, implement **unwrap with old secret then rewrap with new secret**; design recovery and auditing before release.
+5. Store AES-GCM payloads with **unique nonce per DEK, authentication tag, key version, and AAD metadata**.
+6. Authorize and audit password changes, credential resets, session revocations, DEK unwraps, and data recovery appropriately; never write plaintext passwords or key material to logs.
 
 ~~~text
-Đăng nhập:
- password -> scrypt + salt -> so sánh verifier -> xác thực tài khoản
+Login:
+ password -> scrypt + salt -> compare verifier -> account authentication
                                              |
                                              v
                                  IAM/authorization/session
                                              |
                                              v
-                                   KMS quyền unwrap DEK
+                                  KMS permission to unwrap DEK
 
-Bảo vệ dữ liệu:
+Data protection:
  CSPRNG -> DEK -> AES-GCM -> ciphertext + nonce + tag
               |
-              +-> KEK trong KMS -> encrypted DEK
+              +-> KEK in KMS -> encrypted DEK
 ~~~
 
-**Điểm cần phân biệt:** Bảo vệ password verifier bằng scrypt là một mục tiêu; kiểm soát ai được KMS giải bọc DEK là mục tiêu khác. Khi thiết kế đúng, việc mật khẩu bị lộ không mặc nhiên tiết lộ DEK chỉ từ dữ liệu DB, nhưng tài khoản bị chiếm vẫn có thể bị lạm dụng quyền truy cập ứng dụng. Phải có xác thực nhiều yếu tố và phân quyền theo ngữ cảnh phù hợp.
+**Distinction to keep clear:** Protecting password verifiers with scrypt is one objective; controlling who can ask KMS to unwrap DEKs is another. When designed correctly, a leaked password does not automatically expose DEKs from DB data alone, yet a compromised account can still abuse application-level access. Multi-factor authentication and context-aware authorization remain essential.
 
-## 15. Kiểm thử và kiểm toán
+## 15. Testing and auditing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Mật khẩu đúng, salt/profile và verifier không đổi | Verify thành công |
-| Mật khẩu sai | Verify thất bại |
-| Cùng mật khẩu, hai salt mới độc lập | Verifier thường khác nhau |
-| Đổi một tham số N/r/p | Derived bytes không thể xem là tương đương với profile cũ |
-| Dữ liệu verifier có N bất thường | Bị từ chối trước khi cấp phát lượng RAM nguy hiểm |
-| Base64/salt/derived bytes sai định dạng | Lỗi được xử lý an toàn, không rò bí mật |
-| Nhiều login đồng thời vượt giới hạn | Bị throttle hoặc xếp hàng; không làm cạn toàn bộ RAM |
-| Password chứa Unicode và ký tự đặc biệt | Encoding nhất quán giữa đăng ký và đăng nhập |
-| Đổi password và tạo verifier mới | Dùng salt mới, profile hiện hành, hủy credential cũ theo chính sách |
-| Nâng tham số sau login thành công | Verifier mới vẫn xác minh đúng, dữ liệu cũ không mất |
-| Passphrase-derived KEK thay đổi | DEK được rewrap đúng; dữ liệu giải mã và xác thực AEAD thành công |
-| Thu hồi tài khoản hoặc quyền KMS | Yêu cầu login/unwrap không còn được phép bị từ chối |
-| Sai AES-GCM nonce/tag/AAD | Không chấp nhận dữ liệu chưa xác thực |
-| Password, pepper hoặc derived key xuất hiện trong log | Kiểm thử thất bại; phải loại bỏ nguồn rò rỉ |
+| Correct password, unchanged salt/profile and verifier | Verification succeeds |
+| Wrong password | Verification fails |
+| Same password, two independent fresh salts | Verifiers normally differ |
+| Changing one of N/r/p | Derived bytes must not match the old profile |
+| Verifier record with abnormal N | Rejected before allocating dangerous amounts of RAM |
+| Malformed Base64/salt/derived bytes | Error handled safely without leaking secrets |
+| Concurrent logins exceeding limit | Throttled or queued; does not exhaust all RAM |
+| Passwords with Unicode and special characters | Consistent encoding between registration and login |
+| Password change generating new verifier | Uses fresh salt, current profile, invalidates old credentials per policy |
+| Upgrading parameters after successful login | New verifier validates properly, old data remains intact |
+| Passphrase-derived KEK rotated | DEK rewrapped properly; data decrypts and passes AEAD verification |
+| Account or KMS permissions revoked | Unauthorized login/unwrap requests are rejected |
+| Wrong AES-GCM nonce/tag/AAD | Unauthenticated data is rejected |
+| Password, pepper, or derived key appears in logs | Test fails; leak source must be eliminated |
 
-Một phép kiểm thử có 1000 salt không trùng **không chứng minh không bao giờ va chạm**; mục tiêu là kiểm tra RNG và code dùng salt đúng. Chọn tham số scrypt vẫn cần đánh giá chi phí trên phần cứng thật và threat model.
+A test generating 1,000 non-colliding salts **does not prove collisions are impossible**; its goal is verifying RNG usage and salt handling. Choosing scrypt parameters still requires cost evaluation on real hardware and against the threat model.
 
-**Audit hợp lý** gồm: tài khoản/dịch vụ thực hiện hành động, thời điểm, kết quả đăng nhập/đổi mật khẩu, phiên bản profile, key reference liên quan, quyền gọi KMS và kết quả. Không ghi password, pepper, derived KEK, plaintext nhạy cảm hoặc access token còn hiệu lực.
+**Sensible audit records** include: acting account/service, timestamp, login/password-change outcome, profile version, referenced key, KMS call authorization, and outcome. Never record passwords, peppers, derived KEKs, sensitive plaintext, or active access tokens.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1. scrypt có phải thuật toán mã hóa dữ liệu không?**
+**Question 1. Is scrypt a data encryption algorithm?**
 
-**Trả lời:** Không. scrypt là password-based KDF. Nó tạo derived bytes; muốn mã hóa phải dùng thuật toán mã hóa như AES-GCM với khóa và nonce phù hợp.
+**Answer:** No. scrypt is a password-based KDF. It outputs derived bytes; encrypting data requires an encryption algorithm such as AES-GCM with appropriate key and nonce.
 
-**Câu 2. Mục đích của memory-hardness là gì?**
+**Question 2. What is the goal of memory-hardness?**
 
-**Trả lời:** Làm việc thử nhiều mật khẩu ứng viên tốn tài nguyên bộ nhớ cùng với CPU, đặc biệt trong tấn công offline có nhiều phép thử song song.
+**Answer:** To make testing many candidate passwords costly in memory as well as CPU, particularly against offline attacks running many trials in parallel.
 
-**Câu 3. Salt scrypt có cần giữ bí mật không?**
+**Question 3. Does scrypt salt need to be kept secret?**
 
-**Trả lời:** Không. Salt thường được lưu công khai cùng verifier. Nên sinh ngẫu nhiên và dùng salt mới cho mỗi bản ghi/mật khẩu mới.
+**Answer:** No. Salt is normally stored publicly with the verifier. Generate it randomly and use a fresh salt for every new record/password.
 
-**Câu 4. Chỉ dùng SHA-256 một lần cho password có đủ không?**
+**Question 4. Is a single SHA-256 hash sufficient for passwords?**
 
-**Trả lời:** Không. SHA-256 quá nhanh đối với mật khẩu có entropy thấp; cần password hashing/KDF được thiết kế cho việc chống thử đoán.
+**Answer:** No. SHA-256 is far too fast for low-entropy passwords; use password hashing/KDFs built to resist guessing.
 
-**Câu 5. Vì sao N, r, p phải được lưu cùng verifier?**
+**Question 5. Why must N, r, p be stored alongside the verifier?**
 
-**Trả lời:** Kết quả scrypt phụ thuộc các tham số đó. Khi kiểm tra lại phải dùng đúng profile đã tạo giá trị, trừ khi thực hiện migration có chủ đích.
+**Answer:** scrypt's output depends on those parameters. Verification must reuse the exact profile that created the value, unless performing a deliberate migration.
 
-**Câu 6. Tăng N lên gấp đôi có luôn làm ứng dụng an toàn hơn không?**
+**Question 6. Does doubling N always make an application safer?**
 
-**Trả lời:** Không đơn giản. Tăng N nâng chi phí thử đoán nhưng cũng tăng CPU/RAM cho dịch vụ thật và có thể gây DoS nếu không giới hạn concurrency. Cần benchmark và thiết kế toàn hệ thống.
+**Answer:** Not simply. Raising N increases guessing cost but also increases CPU/RAM demand for legitimate traffic and can cause DoS if concurrency is unbounded. Benchmark and design holistically.
 
-**Câu 7. scrypt và HKDF có thể hoán đổi nhau không?**
+**Question 7. Are scrypt and HKDF interchangeable?**
 
-**Trả lời:** Không. scrypt tạo chi phí để chống đoán bí mật do người chọn; HKDF dẫn xuất khóa theo ngữ cảnh từ vật liệu khóa phù hợp, không thay thế password hashing.
+**Answer:** No. scrypt imposes cost to deter guessing of human-chosen secrets; HKDF derives context-bound keys from suitable keying material and does not replace password hashing.
 
-**Câu 8. Khi dùng scrypt để bảo vệ một DEK, có cần AES-GCM nữa không?**
+**Question 8. When using scrypt to protect a DEK, is AES-GCM still needed?**
 
-**Trả lời:** Có nếu cần mã hóa dữ liệu. scrypt chỉ dẫn xuất KEK/keying material; DEK có thể mã hóa dữ liệu bằng AEAD và được bọc bằng cơ chế phù hợp.
+**Answer:** Yes, if data needs encryption. scrypt only derives the KEK/keying material; the DEK encrypts data via AEAD and is wrapped with an appropriate mechanism.
 
-**Câu 9. Đổi passphrase có bắt buộc mã hóa lại toàn bộ file không?**
+**Question 9. Does changing a passphrase force re-encrypting the entire file?**
 
-**Trả lời:** Không nhất thiết nếu thiết kế dùng DEK ngẫu nhiên và chỉ rewrap DEK bằng KEK mới. Nếu DEK đã bị lộ, thường phải đánh giá thay DEK và mã hóa lại.
+**Answer:** Not necessarily, if the design uses a random DEK and simply rewraps the DEK with the new KEK. If the DEK itself was compromised, you generally need to rotate the DEK and re-encrypt.
 
-**Câu 10. Pepper có giống salt không?**
+**Question 10. Is pepper the same as salt?**
 
-**Trả lời:** Không. Salt được lưu cùng verifier, không cần bí mật; pepper là secret bổ sung cần bảo vệ ngoài DB, với vòng đời và rotation riêng.
+**Answer:** No. Salt is stored alongside the verifier and need not be secret; pepper is an additional secret protected outside the DB with its own lifecycle and rotation.
 
-**Câu 11. Java MessageDigest có cung cấp scrypt trong mọi bản JDK không?**
+**Question 11. Does Java's `MessageDigest` provide scrypt in every JDK?**
 
-**Trả lời:** Không. Cần thư viện/provider hỗ trợ, ví dụ Bouncy Castle; MessageDigest.getInstance("SHA-256") không thay thế scrypt.
+**Answer:** No. A supporting library/provider such as Bouncy Castle is required; `MessageDigest.getInstance("SHA-256")` does not replace scrypt.
 
-**Câu 12. Nếu database password verifier đã bị đánh cắp, scrypt có bảo đảm kẻ tấn công không đoán được password?**
+**Question 12. If the password verifier database is stolen, does scrypt guarantee attackers cannot guess passwords?**
 
-**Trả lời:** Không. scrypt làm tăng chi phí mỗi lần đoán; mật khẩu yếu vẫn có thể bị đoán, nên cần mật khẩu đủ mạnh và các kiểm soát khác.
+**Answer:** No. scrypt increases the cost of each guess; weak passwords can still be guessed, so strong passwords and other controls remain necessary.
 
-**Câu 13. Nonce của AES-GCM và salt của scrypt khác nhau ở đâu?**
+**Question 13. How do an AES-GCM nonce and an scrypt salt differ?**
 
-**Trả lời:** Salt tham gia password KDF và nên riêng cho mỗi bản ghi; nonce AES-GCM tham gia mã hóa và bắt buộc không trùng dưới cùng khóa mã hóa. Không thể dùng hai cơ chế tùy tiện thay nhau.
+**Answer:** Salt feeds the password KDF and should be unique per record; an AES-GCM nonce feeds encryption and must never repeat under the same encryption key. The two cannot be swapped arbitrarily.
 
-**Câu 14. Khi nâng tham số scrypt, có thể chỉ sửa N trong DB không?**
+**Question 14. When raising scrypt parameters, can you just update `N` in the DB?**
 
-**Trả lời:** Không. Phải tính lại derived bytes với cấu hình mới từ mật khẩu đúng, đồng thời giữ khả năng xử lý verifier cũ trong giai đoạn chuyển đổi.
+**Answer:** No. You must recompute derived bytes under the new configuration from the valid password, while supporting verification of legacy verifiers during migration.
 
-## 17. Checklist thiết kế và ghi nhớ
+## 17. Design checklist and takeaways
 
-Trước khi dùng scrypt trong hệ thống thực tế, hãy trả lời:
+Before using scrypt in a real system, verify:
 
-- **Mục đích:** scrypt dùng để lưu password verifier, bảo vệ DEK hay mục đích khác? Có lẫn với mã hóa hoặc chữ ký số không?
-- **Input:** có xử lý nhất quán UTF-8/Unicode và xóa giảm thiểu bản sao mật khẩu trong bộ nhớ không?
-- **Salt:** có sinh salt mới bằng CSPRNG cho mỗi bản ghi/ lần thay mật khẩu và lưu salt không?
-- **Tham số:** N/r/p/dkLen đã được benchmark trên hạ tầng thật và có giới hạn chống DoS chưa?
-- **Metadata:** có lưu algorithm/version, salt, profile và định dạng đủ để verify/migrate không?
-- **Library:** dùng thư viện/provider được đánh giá, không tự viết ROMix hay kết hợp SHA-256 sai cách chứ?
-- **Online defense:** có rate limiting, MFA, bảo vệ phiên, giám sát credential stuffing và audit không?
-- **Key lifecycle:** nếu scrypt dẫn xuất KEK, khi đổi password hoặc thu hồi có thể rewrap DEK, bảo vệ backup và phục hồi dữ liệu không?
-- **KMS/HSM:** có tách quyền sử dụng key, vị trí lưu pepper/recovery key và chính sách audit không?
-- **Incident response:** nếu verifier, password, pepper hoặc DEK bị lộ, hệ thống biết phạm vi và phương án chuyển đổi không?
+- **Purpose:** Is scrypt storing password verifiers, protecting DEKs, or serving another role? Is it conflated with encryption or digital signatures?
+- **Input:** Are UTF-8/Unicode handled consistently and password copies minimized/cleared in memory?
+- **Salt:** Is a fresh CSPRNG salt generated per record/password change and persisted?
+- **Parameters:** Have N/r/p/dkLen been benchmarked on real infrastructure with DoS caps?
+- **Metadata:** Are algorithm/version, salt, profile, and format saved sufficiently for verification and migration?
+- **Library:** Are you using a vetted library/provider rather than hand-rolling ROMix or misusing SHA-256?
+- **Online defense:** Are rate limiting, MFA, session protection, credential-stuffing monitoring, and auditing in place?
+- **Key lifecycle:** If scrypt derives a KEK, can DEKs be rewrapped on password change/revocation, backups protected, and data recovered?
+- **KMS/HSM:** Are key usage permissions, pepper/recovery key storage, and audit policies separated?
+- **Incident response:** If verifiers, passwords, peppers, or DEKs leak, does the system know the blast radius and rotation/migration plan?
 
-**Ghi nhớ:** **scrypt là password-based KDF có chi phí bộ nhớ**, giúp tăng giá của mỗi lần đoán mật khẩu ngoại tuyến bằng tham số **N, r, p** và salt phù hợp. Nó **không tự tạo thêm entropy cho một mật khẩu yếu**, không thay cơ chế xác thực online, không mã hóa dữ liệu và không thay chữ ký số. Khi kết hợp đúng với **CSPRNG, KMS/HSM, DEK/KEK, envelope encryption, phân quyền, kiểm toán và vòng đời khóa**, scrypt là một thành phần hữu ích trong hệ thống bảo vệ khóa an toàn.
+**Takeaway:** **scrypt is a memory-hard password-based KDF**, raising the price of each offline password guess via **N, r, p** and a proper salt. It **does not add entropy to a weak password**, replace online authentication controls, encrypt data, or replace digital signatures. When properly paired with **CSPRNGs, KMS/HSM, DEK/KEK, envelope encryption, authorization, auditing, and key lifecycle management**, scrypt is a valuable component of a secure key protection system.

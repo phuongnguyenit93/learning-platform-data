@@ -1,52 +1,52 @@
-# Localized recovery emails: bản địa hóa email khôi phục tài khoản
+# Localized recovery emails: localizing account recovery emails
 
-Email khôi phục tài khoản phải giúp người nhận hiểu vì sao họ nhận thư, thao tác nào được đề nghị và khi nào liên kết không còn dùng được. Nếu người dùng không hiểu ngôn ngữ của email, họ có thể bỏ qua yêu cầu hợp lệ, bấm nhầm liên kết hoặc cung cấp mã bí mật cho một người tự nhận là nhân viên hỗ trợ.
+Account recovery emails must help recipients understand why they received the message, what action is being requested, and when the link is no longer usable. If users do not understand the language of the email, they may ignore a valid request, click the wrong link, or share a secret code with someone claiming to be support staff.
 
-Trong SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, **localized recovery emails** là các email khôi phục được điều chỉnh theo ngôn ngữ và quy ước trình bày phù hợp với người nhận. Nội dung có thể liên quan đến đặt lại mật khẩu, khôi phục MFA, hoặc bắt đầu một quy trình được phép khi mất passkey hay thiết bị xác thực.
+In SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, **localized recovery emails** are recovery emails tailored to the language and formatting conventions appropriate for the recipient. Their content may relate to password resets, MFA recovery, or starting an authorized workflow when a passkey or authentication device is lost.
 
-Bản địa hóa cần làm rõ hướng dẫn, đồng thời giữ nguyên chính sách bảo mật. Một email tiếng Việt và một email tiếng Anh cho cùng loại sự kiện phải mô tả cùng một hành động, cùng giới hạn hiệu lực và cùng cách xử lý khi người nhận không yêu cầu khôi phục.
+Localization must clarify instructions while preserving the security policy. A Vietnamese email and an English email for the same event type must describe the same action, the same validity limits, and the same handling steps when the recipient did not request recovery.
 
-## 1. Email bản địa hóa gồm những phần nào?
+## 1. What parts make up a localized email?
 
-Bản địa hóa không chỉ là dịch dòng tiêu đề. Người nhận có thể đọc thư qua danh sách email, thông báo trên điện thoại, bản HTML, bản văn bản thuần hoặc trình đọc màn hình.
+Localization is more than translating the subject line. Recipients may read the message in an email list, mobile notifications, an HTML version, a plain-text version, or a screen reader.
 
-| Thành phần | Điều cần thể hiện |
+| Component | What must be conveyed |
 | --- | --- |
-| Tên người gửi và tiêu đề | Nhận diện dịch vụ, mô tả đúng sự kiện, không chứa bí mật |
-| Phần xem trước | Tóm tắt phù hợp, không để lộ token hoặc dữ liệu tài khoản không cần thiết |
-| Nội dung chính | Vì sao nhận thư và hành động nào đang được đề nghị |
-| Nút hoặc liên kết | Tên hành động rõ nghĩa, dẫn đến địa chỉ do hệ thống kiểm soát |
-| Thời hạn | Giải thích đúng giới hạn sử dụng, tránh nhập nhằng múi giờ |
-| Hướng dẫn khi không yêu cầu | Không dùng liên kết; truy cập ứng dụng theo cách quen thuộc để xem trợ giúp |
-| Thông tin hỗ trợ | Kênh được cấu hình chính thức, không yêu cầu gửi mật khẩu hoặc mã |
-| Bản văn bản thuần | Có cùng hướng dẫn và cùng đích khôi phục như bản HTML |
+| Sender name and subject | Identifies the service, accurately describes the event, contains no secrets |
+| Preview text | Appropriate summary without exposing tokens or unnecessary account data |
+| Main body | Why the message was received and what action is being requested |
+| Button or link | Clear action label pointing to a system-controlled address |
+| Expiration | Accurately explains usage limits and avoids time zone ambiguity |
+| Unrequested action guidance | Do not use the link; access the application through familiar channels for help |
+| Support information | Officially configured channel; never asks for passwords or codes |
+| Plain-text version | Contains the same instructions and recovery destination as the HTML version |
 
-Một email “Xác nhận địa chỉ email”, một email “Đặt lại mật khẩu” và một email “Khôi phục phương thức xác thực” không nên dùng chung câu chữ chỉ vì cùng có một nút. Chúng thể hiện những hành động và rủi ro khác nhau.
+A "Confirm email address" email, a "Reset password" email, and a "Recover authentication method" email should not share identical wording just because each has a single button. They represent different actions and different risks.
 
-Đặc biệt, không diễn đạt một liên kết bắt đầu xác minh thành “Nhấn để mở khóa toàn bộ tài khoản” nếu hệ thống còn yêu cầu các bằng chứng khác.
+In particular, do not phrase a link that begins verification as "Click to unlock your entire account" if the system still requires additional evidence.
 
-## 2. Chọn ngôn ngữ từ nguồn có kiểm soát
+## 2. Selecting the language from controlled sources
 
-### 2.1. Phân biệt sở thích của chủ tài khoản và gợi ý của người gửi yêu cầu
+### 2.1. Distinguish account owner preference from requester hint
 
-Một yêu cầu khôi phục thường được gửi trước khi người yêu cầu đăng nhập. Vì vậy, ngôn ngữ trong request chưa chắc là ngôn ngữ chủ tài khoản muốn nhận email.
+A recovery request is usually submitted before the requester signs in. Therefore, the language in the request may not be the language in which the account owner wants to receive emails.
 
-Ví dụ, tài khoản lưu ngôn ngữ tiếng Việt nhưng một người khác gửi yêu cầu với ngôn ngữ tiếng Anh. Nếu hệ thống lập tức ghi tiếng Anh vào hồ sơ, một yêu cầu chưa xác minh đã thay đổi tùy chọn của chủ tài khoản.
+For example, an account stores Vietnamese as its language, but someone else submits a request in English. If the system immediately writes English to the profile, an unverified request has modified the account owner's preference.
 
-Có thể áp dụng chính sách như sau:
+A policy like the following can be applied:
 
-1. Ưu tiên ngôn ngữ thông báo đã lưu và được xác nhận trong hồ sơ.
-2. Nếu chưa có, dùng gợi ý của luồng hiện tại khi sản phẩm cho phép.
-3. Nếu gợi ý không hợp lệ hoặc không được hỗ trợ, dùng ngôn ngữ mặc định của dịch vụ.
-4. Không lưu thay đổi ngôn ngữ vào hồ sơ chỉ từ thao tác khôi phục chưa xác minh.
+1. Prioritize the saved and confirmed notification language in the profile.
+2. If unavailable, use the current flow's hint when permitted by the product.
+3. If the hint is invalid or unsupported, use the service's default language.
+4. Do not persist language changes to the profile solely from an unverified recovery operation.
 
-Đây là một chính sách ví dụ. Một sản phẩm có thể cho người dùng chủ động chọn ngôn ngữ thư trong luồng, nhưng lựa chọn đó cần được giới hạn vào mục đích trình bày. Nó không cấp quyền thay đổi địa chỉ nhận, phương thức xác minh hay chính sách rủi ro.
+This is an example policy. A product may allow users to actively choose the email language within the flow, but that choice must be restricted to presentation purposes. It does not grant permission to change the recipient address, verification methods, or risk policy.
 
-Không suy ngôn ngữ chắc chắn từ địa chỉ IP, tên người dùng, quốc tịch hoặc đuôi miền email. Những tín hiệu này không đủ để xác định người nhận đọc được ngôn ngữ nào.
+Do not definitively infer language from IP address, username, nationality, or email domain suffix. These signals are insufficient to determine which language the recipient can read.
 
-### 2.2. Danh sách ngôn ngữ được hỗ trợ
+### 2.2. List of supported languages
 
-Ứng dụng nên ánh xạ đầu vào sang một danh sách hữu hạn, chẳng hạn:
+The application should map input to a finite list, for example:
 
 ```json
 {
@@ -59,17 +59,17 @@ Không suy ngôn ngữ chắc chắn từ địa chỉ IP, tên người dùng, 
 }
 ```
 
-Cấu hình này chỉ minh họa quyết định của một sản phẩm; nó không phải bảng fallback chuẩn cho mọi hệ thống. Đặc biệt, không tự động gộp các hệ chữ khác nhau chỉ vì chúng có chung phần ngôn ngữ.
+This configuration only illustrates a single product's decision; it is not a universal fallback table for all systems. In particular, do not automatically merge different scripts simply because they share the same language subtag.
 
-Dùng mã ngôn ngữ nhất quán để chọn catalog và đặt thuộc tính HTML. [W3C hướng dẫn khai báo ngôn ngữ HTML](https://www.w3.org/International/questions/qa-html-language-declarations.en) giải thích cách sử dụng thuộc tính `lang`, đồng thời phân biệt ngôn ngữ với hướng viết.
+Use consistent language codes to select catalogs and set HTML attributes. [W3C guidance on HTML language declarations](https://www.w3.org/International/questions/qa-html-language-declarations.en) explains how to use the `lang` attribute while distinguishing language from text direction.
 
-Không ghép trực tiếp giá trị locale từ request vào đường dẫn tệp, tên template hoặc tên lớp. Cần tra qua ánh xạ được kiểm soát; chuỗi như `../../template` không bao giờ trở thành địa chỉ tải mẫu.
+Do not directly concatenate a locale value from a request into file paths, template names, or class names. It must be looked up through a controlled mapping; a string like `../../template` must never become a template loading path.
 
-## 3. Fallback phải giữ email hoàn chỉnh
+## 3. Fallbacks must keep the email complete
 
-Một email nửa tiếng Việt, nửa tiếng Anh có thể làm người dùng khó nhận ra hành động quan trọng. Nguy hiểm hơn là fallback từng chuỗi khiến tiêu đề nói “đặt lại mật khẩu”, còn nội dung hướng dẫn khôi phục MFA.
+An email that is half Vietnamese and half English can make it difficult for users to recognize the critical action. Even more dangerous is per-string fallback causing the subject to say "password reset" while the body gives MFA recovery instructions.
 
-Với email khôi phục, có thể coi bộ sau là một đơn vị phiên bản:
+For recovery emails, the following bundle can be treated as a single versioned unit:
 
 ```text
 eventType
@@ -82,41 +82,41 @@ html
 requiredVariables
 ```
 
-Nếu một bản dịch thiếu thành phần bắt buộc, chọn một bộ fallback hoàn chỉnh cho cùng loại sự kiện và cùng ngữ nghĩa bảo mật. Không gửi placeholder chưa thay, nội dung trống hoặc bản dịch đã cũ so với hành động thực tế.
+If a translation lacks a required component, select a complete fallback bundle for the same event type and security semantics. Do not send unsubstituted placeholders, empty content, or outdated translations that no longer match the actual action.
 
-Ví dụ:
+For example:
 
-| Tình trạng | Quyết định |
+| Condition | Decision |
 | --- | --- |
-| Có bộ tiếng Việt hoàn chỉnh | Gửi toàn bộ thư bằng tiếng Việt |
-| Chỉ thiếu phần xem trước tiếng Việt | Dùng bộ fallback hoàn chỉnh theo chính sách đã chọn |
-| Thiếu nội dung tiếng Việt cho khôi phục MFA | Không lấy nhầm mẫu đặt lại mật khẩu tiếng Việt |
-| Không có bộ nào tương thích với sự kiện | Không gửi thư sai nghĩa; xử lý lỗi vận hành và giữ phản hồi công khai phù hợp |
-| Tên locale đầu vào không được hỗ trợ | Chọn fallback trước khi render |
+| Complete Vietnamese bundle exists | Send the entire email in Vietnamese |
+| Only the Vietnamese preview text is missing | Use a complete fallback bundle according to the chosen policy |
+| Vietnamese content for MFA recovery is missing | Do not mistakenly substitute the Vietnamese password reset template |
+| No bundle is compatible with the event | Do not send a semantically wrong email; handle the operational error and keep the public response appropriate |
+| Input locale name is unsupported | Select fallback before rendering |
 
-Ngôn ngữ mặc định cũng là một phần của trải nghiệm cần được thiết kế. Nếu email dùng ngôn ngữ fallback, có thể cung cấp lựa chọn ngôn ngữ trên trang khôi phục mà không bắt người dùng đăng nhập trước.
+The default language is also part of the experience that must be designed. If an email uses a fallback language, a language selector can be provided on the recovery page without requiring the user to sign in first.
 
-Đổi ngôn ngữ hiển thị trên trang không được tạo quyền mới, kéo dài thời hạn hoặc tự làm token cũ hợp lệ trở lại.
+Changing the display language on the page must not grant new permissions, extend the expiration time, or automatically make an old token valid again.
 
-## 4. Tách nội dung dịch khỏi dữ liệu bảo mật
+## 4. Separating translated content from security data
 
-### 4.1. Những giá trị không được dịch
+### 4.1. Values that must not be translated
 
-Các thành phần sau cần giữ nguyên giá trị kỹ thuật:
+The following components must preserve their technical values:
 
-- Token, mã dùng một lần và định danh giao dịch.
-- Địa chỉ email nhận thư đã được xác định theo chính sách tài khoản.
-- Đích khôi phục được cấu hình trên máy chủ.
-- Thời điểm hết hạn và trạng thái token.
-- Loại hành động mà token cho phép.
+- Tokens, one-time codes, and transaction identifiers.
+- Recipient email address determined according to account policy.
+- Server-configured recovery destination.
+- Expiration timestamp and token status.
+- Action type authorized by the token.
 
-Có thể dịch câu “Liên kết chỉ dùng một lần”, nhưng không biến token sang chữ số địa phương, đổi chữ hoa thành chữ thường, thêm khoảng trắng hoặc chuẩn hóa Unicode tùy tiện.
+A sentence like "This link can be used once" may be translated, but never convert a token into localized digits, change character casing, add spaces, or apply arbitrary Unicode normalization.
 
-Nếu mã có ký tự dễ nhầm, cách thiết kế mã cần được giải quyết ở cơ chế phát hành. Bản dịch không tự thay ký tự để làm mã “dễ đọc hơn”.
+If a code contains visually confusing characters, code design should be addressed in the issuance mechanism. Translations must not alter characters to make a code "easier to read".
 
-### 4.2. Một ngữ cảnh chung cho các định dạng
+### 4.2. A shared context across formats
 
-Ứng dụng có thể tạo một ngữ cảnh bất biến cho lần gửi:
+The application can build an immutable context for each send:
 
 ```text
 RecoveryMailContext
@@ -131,44 +131,44 @@ RecoveryMailContext
   officialSupportUrl
 ```
 
-Bản HTML và bản văn bản thuần cùng dùng ngữ cảnh này. Không tạo token mới riêng cho mỗi định dạng, không tính thời hạn bằng hai công thức và không để người dịch tự sửa host.
+Both the HTML version and the plain-text version use this same context. Do not generate separate new tokens per format, calculate expiration using two different formulas, or let translators modify the host.
 
-Theo [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), liên kết khôi phục cần dùng HTTPS và được dựng từ miền tin cậy, tránh dựa vào Host header chưa được xác minh. Token cần có độ ngẫu nhiên phù hợp, giới hạn hiệu lực và bị vô hiệu hóa sau khi dùng. Bản địa hóa giữ nguyên các thuộc tính này.
+According to the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), recovery links should use HTTPS and be constructed from a trusted domain, avoiding reliance on unverified Host headers. Tokens need sufficient randomness, limited lifetime, and invalidation after use. Localization preserves all of these properties.
 
-Một URL minh họa có thể có dạng:
+An illustrative URL might look like:
 
 ```text
 https://accounts.example.com/recovery/continue?token=<opaque-token>&lang=vi
 ```
 
-Đây là cấu trúc minh họa, không phải liên kết sử dụng thực tế. Nếu `lang` có thể chỉnh sửa, máy chủ chỉ dùng nó làm gợi ý hiển thị đã được kiểm tra. Quyền của token vẫn được xác định độc lập.
+This is an illustrative structure, not a real-world link. If `lang` is editable, the server uses it only as a validated display hint. Token permissions remain independently determined.
 
-Không cho catalog bản dịch chứa một miền đích tùy ý. Một bản dịch có câu chữ chính xác vẫn có thể dẫn người dùng đến trang đánh cắp token nếu địa chỉ liên kết bị thay đổi.
+Do not allow translation catalogs to contain arbitrary destination domains. A translation with accurate wording can still lead users to a token-stealing page if the link address is altered.
 
-### 4.3. Escape theo đúng ngữ cảnh
+### 4.3. Context-appropriate escaping
 
-Thông điệp dịch và dữ liệu động không nên được nối thành HTML tùy ý.
+Translated messages and dynamic data should not be concatenated into arbitrary HTML.
 
-- Dữ liệu đưa vào nội dung HTML cần được escape dưới dạng văn bản.
-- Giá trị thuộc tính HTML cần được xử lý theo ngữ cảnh thuộc tính.
-- Tham số URL cần được dựng bằng công cụ xử lý URL, sau đó URL hoàn chỉnh mới được đưa vào template.
-- Tiêu đề thư cần đi qua thư viện email xử lý header; không nối giá trị không tin cậy chứa xuống dòng.
+- Data inserted into HTML body content must be escaped as text.
+- HTML attribute values must be handled according to attribute context.
+- URL parameters must be constructed using a URL builder, and only then should the complete URL be placed into the template.
+- Email headers must pass through an email library that handles headers properly; do not concatenate untrusted values containing line breaks.
 
-Escape HTML không kiểm tra một URL có thuộc miền được phép hay không. Kiểm tra đích và escape là hai bước riêng.
+HTML escaping does not verify whether a URL belongs to an allowed domain. Destination validation and escaping are two separate steps.
 
-## 5. Viết câu chữ nhất quán giữa các ngôn ngữ
+## 5. Writing consistent wording across languages
 
-### 5.1. Dịch theo thông điệp hoàn chỉnh
+### 5.1. Translate complete messages
 
-Tránh ghép các mảnh như:
+Avoid concatenating fragments such as:
 
 ```text
-"Liên kết" + "sẽ hết hạn sau" + minutes + "phút"
+"Link" + "will expire in" + minutes + "minutes"
 ```
 
-Thứ tự từ, số nhiều và cách đặt đơn vị có thể khác nhau giữa các ngôn ngữ. Catalog nên chứa thông điệp hoàn chỉnh với biến có tên rõ nghĩa.
+Word order, pluralization, and unit placement can differ across languages. Catalogs should contain complete messages with clearly named variables.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -189,126 +189,125 @@ Ví dụ minh họa:
 }
 ```
 
-Catalog này chỉ thể hiện câu chữ. Nó không phải template engine và không tự bảo đảm việc thay biến, escape hay tạo URL an toàn.
+This catalog only represents wording. It is not a template engine and does not automatically guarantee safe variable substitution, escaping, or URL construction.
 
-Trong email khôi phục MFA, cần thay cả loại sự kiện và thông điệp tương ứng. Không chỉ thay chữ “mật khẩu” trong một câu rồi coi đó là quy trình tương đương.
+In MFA recovery emails, both the event type and the corresponding message must be updated. Do not simply replace the word "password" in a sentence and treat it as an equivalent workflow.
 
-### 5.2. Thời hạn và múi giờ
+### 5.2. Expiration and time zones
 
-Ngôn ngữ không xác định múi giờ. Người đọc tiếng Việt có thể đang ở một quốc gia khác; một locale như `en` cũng không chỉ ra nơi họ đang sống.
+Language does not determine time zone. A Vietnamese reader may be in another country; a locale such as `en` also does not indicate where they live.
 
-Nếu hiển thị thời điểm tuyệt đối:
+If displaying an absolute timestamp:
 
-- Lấy giá trị từ `expiresAt` mà máy chủ đang thực thi.
-- Chọn múi giờ từ nguồn được sản phẩm chấp nhận, hoặc hiển thị UTC rõ ràng.
-- Viết ngày tháng và nhãn múi giờ đủ dễ hiểu.
-- Tránh dạng ngày chỉ có số dễ bị đọc theo hai thứ tự khác nhau.
+- Take the value from `expiresAt` enforced by the server.
+- Select the time zone from a product-approved source, or display UTC explicitly.
+- Write dates and time zone labels clearly enough to understand.
+- Avoid numeric-only date formats that can be read in two different orders.
 
-Ví dụ “Hết hiệu lực lúc 09:30 ngày 24 tháng 11 năm 2026 (UTC)” rõ hơn “Hết hạn 11/24 lúc 9:30”.
+For example, "Expires at 09:30 on November 24, 2026 (UTC)" is clearer than "Expires 11/24 at 9:30".
 
-Nếu dùng câu tương đối như “còn khoảng 15 phút”, cần xác định đó là thời lượng tính từ lúc phát hành hay từ lúc dựng thư. Thời gian nằm trong hàng đợi và vận chuyển email có thể làm câu này không còn đúng khi người nhận mở thư.
+If using a relative phrase such as "in about 15 minutes", specify whether that duration is measured from issuance time or email rendering time. Time spent in email queues and transit can make this statement inaccurate by the time the recipient opens the message.
 
-Một lựa chọn là ghi thời điểm hết hiệu lực kèm múi giờ. Dù hiển thị theo cách nào, máy chủ vẫn quyết định token có còn hợp lệ tại lúc sử dụng hay không. Không tự kéo dài hạn vì thư gửi chậm.
+One option is to state the expiration timestamp with its time zone. Regardless of how it is displayed, the server still decides whether the token is valid at the moment of use. Do not automatically extend the lifetime due to email delivery delays.
 
-### 5.3. Khi người nhận không yêu cầu
+### 5.3. When the recipient did not make the request
 
-Hướng dẫn nên ngắn, bình tĩnh và có hành động phù hợp:
+Guidance should be short, calm, and actionable:
 
-> Nếu bạn không gửi yêu cầu này, đừng sử dụng liên kết. Bạn có thể mở ứng dụng theo cách quen thuộc để xem hoạt động tài khoản và hướng dẫn bảo mật.
+> If you did not submit this request, do not use the link. You can open the application in your usual way to review account activity and security guidance.
 
-Không khẳng định mọi yêu cầu không mong đợi đều là tài khoản đã bị chiếm đoạt. Cũng không hứa rằng “chỉ cần bỏ qua là chắc chắn an toàn” cho mọi loại khôi phục.
+Do not claim that every unexpected request means the account has been compromised. Also do not promise that "simply ignoring it is guaranteed to be safe" for every recovery type.
 
-Nếu quy trình còn có trạng thái chờ thay đổi phương thức xác thực, email cần mô tả chính xác trạng thái đó và cách phản hồi được sản phẩm cung cấp. Bản dịch không được tự thêm nút “hủy” mà hệ thống chưa hỗ trợ.
+If the workflow includes a pending state for changing an authentication method, the email must accurately describe that state and the response mechanism provided by the product. Translations must not invent a "cancel" button that the system does not yet support.
 
-## 6. HTML và văn bản thuần phải tương đương
+## 6. HTML and plain text must be equivalent
 
-Một email HTML đẹp không bảo đảm người dùng sẽ đọc được. Ứng dụng email có thể chặn hình ảnh, thay cách trình bày hoặc chỉ hiển thị văn bản.
+A visually appealing HTML email does not guarantee the user will be able to read it. Email clients may block images, alter layouts, or render text only.
 
-Có thể dùng `multipart/alternative` với bản văn bản thuần và bản HTML chứa cùng thông tin thiết yếu. [RFC 2046, mục 5.1.4](https://www.rfc-editor.org/rfc/rfc2046.html#section-5.1.4) mô tả các phần này là những cách biểu diễn thay thế của cùng dữ liệu; thông thường định dạng đơn giản đứng trước, định dạng phong phú hơn đứng sau.
+`multipart/alternative` can be used with a plain-text part and an HTML part containing the same essential information. [RFC 2046, Section 5.1.4](https://www.rfc-editor.org/rfc/rfc2046.html#section-5.1.4) describes these parts as alternative representations of the same data; typically the simpler format comes first and the richer format follows.
 
-Cần để thư viện email tạo MIME, charset UTF-8, boundary và mã hóa header phù hợp. Không tự ghép thư hoàn chỉnh bằng các dòng chuỗi lấy từ request.
+Let the email library generate MIME structure, UTF-8 charset, boundaries, and appropriate header encoding. Do not manually assemble full messages from raw string lines taken from requests.
 
-### Mẫu nội dung văn bản thuần
+### Plain-text template
 
 ```text
-Đặt lại mật khẩu
+Reset your password
 
-Chúng tôi đã nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn.
+We received a request to reset your account password.
 
-Để tiếp tục, mở liên kết:
+To continue, open this link:
 {recoveryUrl}
 
-Liên kết chỉ dùng một lần.
-Hết hiệu lực: {expiresAtDisplay}
+This link can be used once.
+Expires: {expiresAtDisplay}
 
-Nếu bạn không gửi yêu cầu này, đừng sử dụng liên kết.
-Mở ứng dụng theo cách quen thuộc để xem hướng dẫn bảo mật.
+If you did not submit this request, do not use the link.
+Open the application in your usual way to review security guidance.
 
-Chúng tôi không yêu cầu bạn gửi mật khẩu hoặc mã xác thực qua email.
+We will never ask you to send your password or verification codes by email.
 ```
 
-### Mẫu HTML tương ứng
+### Corresponding HTML template
 
 ```html
 <!doctype html>
-<html lang="vi" dir="ltr">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8">
-  <title>Đặt lại mật khẩu</title>
+  <title>Reset your password</title>
 </head>
 <body>
-  <h1>Đặt lại mật khẩu</h1>
+  <h1>Reset your password</h1>
   <p>
-    Chúng tôi đã nhận được yêu cầu đặt lại mật khẩu
-    cho tài khoản của bạn.
+    We received a request to reset your account password.
   </p>
   <p>
     <a href="{{ recoveryUrl }}">
-      Tiếp tục đặt lại mật khẩu
+      Continue password reset
     </a>
   </p>
-  <p>Liên kết chỉ dùng một lần.</p>
-  <p>Hết hiệu lực: {{ expiresAtDisplay }}</p>
+  <p>This link can be used once.</p>
+  <p>Expires: {{ expiresAtDisplay }}</p>
   <p>
-    Nếu bạn không gửi yêu cầu này, đừng sử dụng liên kết.
-    Mở ứng dụng theo cách quen thuộc để xem hướng dẫn bảo mật.
+    If you did not submit this request, do not use the link.
+    Open the application in your usual way to review security guidance.
   </p>
   <p>
-    Chúng tôi không yêu cầu bạn gửi mật khẩu
-    hoặc mã xác thực qua email.
+    We will never ask you to send your password
+    or verification codes by email.
   </p>
 </body>
 </html>
 ```
 
-Các dấu `{{ ... }}` chỉ minh họa vị trí thay biến; template thực tế cần engine escape đúng ngữ cảnh. Không gửi nguyên dấu placeholder cho người nhận.
+The `{{ ... }}` markers only illustrate variable substitution sites; real templates require an engine with context-aware escaping. Never send raw placeholder markers to recipients.
 
-Nút HTML và URL trong bản văn bản thuần phải dẫn đến cùng giao dịch. Không để bản văn bản thuần trỏ về trang đăng nhập chung trong khi HTML có đường dẫn khôi phục cụ thể.
+The HTML button and the URL in the plain-text version must point to the exact same transaction. Never let the plain-text version point to a generic sign-in page while the HTML version contains the specific recovery path.
 
-Token có thể cần nằm trong liên kết được gửi cho người nhận theo thiết kế của hệ thống. Tuy nhiên, không đưa nó vào tiêu đề, phần xem trước, tên ảnh hoặc tham số theo dõi. URL chứa token cũng không nên được ghi nguyên vào log.
+A token may need to appear in the link sent to the recipient by system design. However, do not place it in the subject, preview text, image filenames, or tracking parameters. URLs containing tokens should also not be logged in raw form.
 
-## 7. Hướng viết, khả năng đọc và nhận diện dịch vụ
+## 7. Text direction, readability, and service recognition
 
-Với ngôn ngữ viết từ phải sang trái, cần xác định hướng viết phù hợp thay vì chỉ thay câu chữ. `lang` mô tả ngôn ngữ; `dir` mô tả hướng viết.
+For right-to-left languages, appropriate text direction must be specified rather than just replacing wording. `lang` describes language; `dir` describes writing direction.
 
-Trong một khối nội dung từ phải sang trái, mã dùng một lần, URL hoặc tên miền vẫn cần được trình bày để không bị đảo thứ tự về mặt thị giác. Có thể đặt nội dung kỹ thuật trong vùng có hướng phù hợp, nhưng không thay đổi giá trị gốc.
+Within a right-to-left content block, one-time codes, URLs, or domain names still need to be presented so they are not visually reversed. Technical content can be placed inside elements with appropriate directionality, without altering the underlying value.
 
-Ứng dụng email có mức hỗ trợ HTML và CSS khác nhau. Vì vậy, thông tin quan trọng cần giữ được ý nghĩa khi bố cục đơn giản hóa:
+Email clients vary in their HTML and CSS support. Therefore, critical information must retain its meaning when layouts simplify:
 
-- Dùng văn bản thật cho hướng dẫn và tên hành động.
-- Không đặt toàn bộ hướng dẫn trong ảnh.
-- Giữ đoạn văn ngắn và liên kết có tên dễ hiểu.
-- Không phụ thuộc vào màu sắc để phân biệt liên kết hết hạn hay còn hiệu lực.
-- Tránh chữ viết tắt nội bộ mà người nhận không hiểu.
-- Giữ tên thương hiệu và địa chỉ gửi nhất quán theo cấu hình chính thức.
+- Use real text for instructions and action labels.
+- Do not put all instructions inside images.
+- Keep paragraphs short and link labels descriptive.
+- Do not rely on color alone to distinguish expired from valid links.
+- Avoid internal abbreviations that recipients will not understand.
+- Keep brand names and sender addresses consistent with official configuration.
 
-Không yêu cầu người dùng tin thư chỉ vì email có logo hoặc viết đúng ngôn ngữ. Những đặc điểm đó cũng có thể bị giả mạo. Hướng dẫn nên giúp họ nhận ra hành động cụ thể và biết cách truy cập dịch vụ độc lập khi có nghi ngờ.
+Do not instruct users to trust a message merely because it displays a logo or is written in the right language. Those characteristics can also be spoofed. Guidance should help them recognize the specific action and know how to access the service independently when in doubt.
 
-Nếu cá nhân hóa bằng tên hiển thị, coi tên là dữ liệu không tin cậy và chỉ đưa vào vị trí văn bản phù hợp. Lời chào trung tính thường đủ cho email khôi phục, đồng thời giảm thông tin tài khoản xuất hiện trên màn hình khóa.
+If personalizing with a display name, treat the name as untrusted data and insert it only in an appropriate text context. A neutral greeting is usually sufficient for recovery emails and reduces account information exposed on lock screens.
 
-## 8. Luồng tạo email trên máy chủ
+## 8. Server-side email generation flow
 
-Mã giả sau minh họa sự phân chia trách nhiệm. Nó không phải triển khai phát token hay gửi email hoàn chỉnh.
+The following pseudocode illustrates the separation of responsibilities. It is not a complete implementation of token issuance or email delivery.
 
 ```text
 handleRecoveryRequest(input):
@@ -360,37 +359,37 @@ handleRecoveryRequest(input):
     return publicResult
 ```
 
-`allowedRecoveryEvent` ở đây là giá trị đã được máy chủ cho phép, không phải một chuỗi tùy ý từ request. Tương tự, địa chỉ nhận lấy theo chính sách tài khoản, không lấy từ một trường “gửi đến email khác” chưa được xác minh.
+Here, `allowedRecoveryEvent` is a server-authorized value, not an arbitrary string from the request. Similarly, the recipient address is taken from account policy, not from an unverified "send to another email" field.
 
-Nhánh không có tài khoản không được trở thành một phản hồi nhanh có thể phân biệt dễ dàng với nhánh có tài khoản. Mã giả chưa triển khai điều phối thời gian, hàng đợi, chống lạm dụng hoặc xử lý lỗi; ứng dụng cần có cơ chế riêng cho các phần đó.
+The non-existent account branch must not become a fast response that is easily distinguishable from the existing-account branch. This pseudocode does not implement timing equalization, queuing, abuse prevention, or error handling; applications need dedicated mechanisms for those parts.
 
-Trong thiết kế có hàng đợi, giữ phiên bản template và locale của lần gửi để retry không tự chuyển sang một loại thư khác. Thời hạn token không tự bắt đầu lại mỗi lần worker gửi email retry.
+In queued designs, persist the template version and locale of the send so retries do not silently switch to a different message type. Token expiration must not reset each time an email worker retries delivery.
 
-Không cần ghi token thô vào sự kiện quan sát. Có thể ghi mã giao dịch nội bộ, loại sự kiện, locale thực tế, phiên bản mẫu và kết quả gửi. Nếu hàng đợi bắt buộc mang dữ liệu chứa token, cần bảo vệ quyền truy cập, thời gian lưu và cơ chế che dữ liệu phù hợp với độ nhạy cảm đó.
+There is no need to log raw tokens in observability events. Internal transaction IDs, event types, actual locale, template version, and delivery outcome can be recorded instead. If a queue must carry token-bearing payloads, protect access controls, retention periods, and data masking appropriate to that sensitivity.
 
-## 9. Những sai lệch dễ gặp
+## 9. Common pitfalls
 
-| Sai lệch | Hệ quả | Quyết định thiết kế |
+| Pitfall | Consequence | Design decision |
 | --- | --- | --- |
-| Lấy locale từ request rồi lưu ngay vào hồ sơ | Yêu cầu chưa xác minh thay đổi tùy chọn tài khoản | Chỉ dùng làm gợi ý trình bày theo chính sách |
-| Fallback từng câu rời rạc | Trộn ngôn ngữ hoặc sai loại hành động | Chọn bộ thư hoàn chỉnh, tương thích sự kiện |
-| Dịch cả mã hoặc token | Mã không còn khớp giá trị máy chủ | Chỉ dịch phần giải thích |
-| Dựng miền từ Host header hoặc nội dung dịch | Liên kết có thể bị chuyển sang miền khác | Dùng origin tin cậy trên máy chủ |
-| HTML và văn bản thuần có thời hạn khác nhau | Người nhận nhận hướng dẫn mâu thuẫn | Dùng chung ngữ cảnh và thời điểm hết hạn |
-| Gửi lại thư làm phát hành token tùy tiện | Nhiều token hoặc thời hạn ngoài chính sách | Tách retry vận chuyển khỏi yêu cầu khôi phục mới |
-| Chỉ có nút trong ảnh | Mất hành động khi ảnh bị chặn | Có liên kết bằng văn bản |
-| Gắn theo dõi vào mọi liên kết | Token đi qua thêm hệ thống trung gian | Hạn chế theo dõi và viết lại liên kết nhạy cảm |
+| Taking locale from request and immediately saving to profile | Unverified request alters account preference | Use only as a presentation hint per policy |
+| Per-sentence fallback | Mixed languages or wrong action type | Select a complete, event-compatible bundle |
+| Translating codes or tokens | Codes no longer match server values | Translate only explanatory text |
+| Building domain from Host header or translated strings | Links can be redirected to another domain | Use server-side trusted origin |
+| HTML and plain text show different expirations | Recipient receives conflicting instructions | Share a single context and expiration timestamp |
+| Resending email arbitrarily issues new tokens | Multiple tokens or out-of-policy lifetimes | Separate delivery retries from new recovery requests |
+| Action button inside an image only | Action lost when images are blocked | Include text-based links |
+| Attaching tracking to every link | Tokens pass through extra intermediaries | Restrict tracking and rewriting on sensitive links |
 
-Phần mềm quét email có thể mở liên kết trước người dùng. Không nên để việc tải liên kết bằng GET tự hoàn tất thay đổi mật khẩu hoặc thay phương thức xác thực. Trang tiếp theo cần thực hiện hành động theo thiết kế giao dịch và điều kiện xác minh của hệ thống.
+Email security scanners may open links before the user does. Loading a link via GET should not automatically complete a password change or authentication method modification. The destination page must perform the action according to transaction design and the system's verification conditions.
 
-## 10. Tình huống áp dụng
+## 10. Applied scenario
 
-Một tài khoản đã chọn tiếng Việt nhận yêu cầu đặt lại mật khẩu từ trình duyệt đang dùng tiếng Anh. Theo chính sách ưu tiên sở thích đã lưu, hệ thống gửi bộ email tiếng Việt cho địa chỉ khôi phục đã đăng ký.
+An account that selected Vietnamese receives a password reset request from a browser set to English. Under the policy prioritizing saved preferences, the system sends the Vietnamese email bundle to the registered recovery address.
 
-Email nêu rõ đây là yêu cầu đặt lại mật khẩu, có một liên kết duy nhất cho giao dịch và thời điểm hết hiệu lực có nhãn múi giờ. Nếu bản dịch tiếng Việt của phiên bản mới chưa hoàn chỉnh, hệ thống dùng bộ fallback cho đúng sự kiện thay vì trộn chuỗi.
+The email clearly states this is a password reset request, includes a single link for the transaction, and shows an expiration timestamp with a time zone label. If the Vietnamese translation for the new version is incomplete, the system uses a fallback bundle for the exact same event instead of mixing strings.
 
-Người nhận có thể đổi ngôn ngữ trên trang khôi phục nếu cần. Thay đổi đó chỉ ảnh hưởng giao diện; token vẫn có cùng mục đích, cùng tài khoản, cùng thời hạn và cùng điều kiện sử dụng.
+The recipient can change the language on the recovery page if needed. That change affects only the interface; the token retains the same purpose, account, expiration, and usage conditions.
 
-Nếu người nhận không gửi yêu cầu, email không thúc ép cung cấp bí mật cho nhân viên. Nó hướng dẫn không dùng liên kết và truy cập ứng dụng theo cách quen thuộc để xem trợ giúp.
+If the recipient did not submit the request, the email does not pressure them to share secrets with staff. It instructs them not to use the link and to access the application through familiar channels for help.
 
-Email khôi phục được bản địa hóa tốt giúp người dùng hiểu chính xác hành động đang diễn ra, trong khi dữ liệu xác minh và quyền của giao dịch vẫn được máy chủ kiểm soát nhất quán.
+Well-localized recovery emails help users understand the exact action taking place, while verification data and transaction permissions remain consistently controlled by the server.

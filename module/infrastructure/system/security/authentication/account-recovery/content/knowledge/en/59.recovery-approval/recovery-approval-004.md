@@ -1,67 +1,67 @@
-# Approval separation of duties: phân tách nhiệm vụ khi phê duyệt khôi phục tài khoản
+# Approval separation of duties: separating duties when approving account recovery
 
-## 1. Tại sao recovery cần phân tách nhiệm vụ?
+## 1. Why does recovery need separation of duties?
 
-Một quy trình khôi phục tài khoản có thể cho phép người yêu cầu đăng ký lại MFA, thay passkey hoặc lấy lại quyền truy cập sau khi mất thiết bị xác thực. Nếu một nhân viên có thể tự tạo hồ sơ, tự xác nhận bằng chứng, tự phê duyệt và tự cấp quyền recovery, toàn bộ kết quả phụ thuộc vào quyết định của một người. Một sai sót, một phiên quản trị bị chiếm hoặc một hành vi nội gián có thể trở thành đường chiếm tài khoản.
+An account recovery workflow can allow a requester to re-enroll MFA, replace a passkey, or regain access after losing an authentication device. If a single staff member can create a case, confirm evidence, approve it, and issue recovery capability on their own, the entire outcome depends on one person's decision. One mistake, one compromised admin session, or one insider act can become an account takeover vector.
 
-**Separation of duties**, viết tắt SoD, là việc phân chia các trách nhiệm có xung đột để một chủ thể không thể tự mình hoàn thành chuỗi hành động nhạy cảm. Trong phê duyệt recovery, cách phổ biến là người lập yêu cầu không được tự phê duyệt. Với mức rủi ro cao hơn, chính sách có thể yêu cầu nhiều người độc lập cùng chấp thuận hoặc tách thêm người thực thi.
+**Separation of duties**, abbreviated SoD, is the division of conflicting responsibilities so that a single principal cannot unilaterally complete a sensitive chain of actions. In recovery approval, the common rule is that the requester/creator cannot self-approve. At higher risk levels, policy may require multiple independent people to concur or separate the executor as well.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, SoD phục vụ việc khôi phục an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nó phải đi cùng xác minh danh tính, đánh giá rủi ro, token dùng một lần, chống lạm dụng và quản lý phiên. Hai người cùng bấm “Approve” không biến bằng chứng danh tính yếu thành bằng chứng mạnh.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, SoD serves secure recovery when users lose passwords, MFA, passkeys, or authentication devices. It must operate alongside identity verification, risk evaluation, one-time tokens, anti-abuse controls, and session management. Two people clicking "Approve" does not turn weak identity evidence into strong evidence.
 
-Mục tiêu của bài là thiết kế một quyết định phê duyệt mà hệ thống có thể giải thích và cưỡng chế: ai được tham gia, những người nào phải độc lập, họ đã duyệt chính xác điều gì, quyết định còn hiệu lực hay không và ai được phép kích hoạt recovery sau đó.
+The goal of this topic is to design an approval decision that the system can explain and enforce: who may participate, which people must be independent, what exactly they approved, whether the decision remains valid, and who may activate recovery afterward.
 
-## 2. Tách trách nhiệm trước khi đặt tên role
+## 2. Separate responsibilities before naming roles
 
-Các role chỉ hữu ích khi chúng biểu diễn những trách nhiệm rõ ràng. Bắt đầu bằng các hành động nghiệp vụ, sau đó mới ánh xạ chúng sang quyền ứng dụng.
+Roles are useful only when they represent clear responsibilities. Start with business actions, and only then map them to application permissions.
 
-| Trách nhiệm | Công việc | Điều cần phân tách |
-| --- | --- | --- |
-| Người đề xuất | Mở hồ sơ và đề nghị phạm vi recovery | Không tự trở thành người duyệt độc lập cho hồ sơ đó |
-| Người xác minh | Đánh giá bằng chứng theo phương thức được chấp nhận | Không được tự tạo bằng chứng giả rồi coi quyết định của mình là kiểm tra độc lập |
-| Người phê duyệt | Chấp thuận hoặc từ chối một đề xuất cụ thể | Phải đáp ứng điều kiện độc lập và quyền trên tài khoản đích |
-| Người hoặc dịch vụ thực thi | Kích hoạt quyền recovery đã được duyệt | Không tự đổi phạm vi hoặc tự tạo phê duyệt còn thiếu |
-| Người kiểm toán | Kiểm tra lịch sử và dấu hiệu lạm dụng | Quyền xem lịch sử không tự bao gồm quyền cấp recovery |
+| Responsibility | Task | What must be separated |
+|---|---|---|
+| Proposer | Opens case and proposes recovery scope | Cannot become an independent approver for that case |
+| Verifier | Evaluates evidence via accepted methods | Cannot fabricate evidence and treat their own decision as an independent check |
+| Approver | Approves or rejects a specific proposal | Must satisfy independence and authority checks on the target account |
+| Executing actor or service | Activates the approved recovery capability | Cannot alter scope or supply missing approvals on its own |
+| Auditor | Inspects history and signs of abuse | Read access to history does not include capability issuance |
 
-Không nhất thiết mọi hệ thống phải dùng năm người cho năm trách nhiệm. Một chính sách có thể cho phép người đề xuất cũng thu thập bằng chứng, nhưng bắt buộc người phê duyệt khác người đề xuất. Tài khoản đặc quyền có thể cần thêm một người duyệt từ bộ phận an ninh. Các tổ hợp được phép cần xuất hiện trong chính sách, không để từng nhân viên tự hiểu.
+Not every system needs five distinct people for five responsibilities. A policy may allow the proposer to also collect evidence while requiring a different person as approver. Privileged accounts may require an additional approver from security. Permitted combinations must appear in policy rather than being left to each employee's interpretation.
 
-Tách dịch vụ kỹ thuật cũng không tự tạo SoD. Nếu một nhân viên kiểm soát cả API lập hồ sơ và API phê duyệt, hai microservice riêng vẫn có thể cho người đó tự duyệt. Ngược lại, một ứng dụng duy nhất có thể cưỡng chế SoD nếu nó có mô hình định danh, chính sách và kiểm soát trạng thái đúng.
+Splitting technical services also does not automatically create SoD. If one employee controls both the case-creation API and the approval API, two separate microservices still let them self-approve. Conversely, a single application can enforce SoD if it has the right identity model, policy, and state controls.
 
-## 3. Độc lập phải được tính theo chủ thể thực, không theo số tài khoản
+## 3. Independence must be counted by real principal, not by account count
 
-Một người có thể có tài khoản hỗ trợ thông thường, tài khoản quản trị và tài khoản break-glass. Đếm ba username đó thành ba người phê duyệt sẽ phá vỡ mục tiêu phân tách nhiệm vụ.
+One person may own a regular support account, an admin account, and a break-glass account. Counting those three usernames as three approvers defeats separation of duties.
 
-Hệ thống nên có cách phân giải về một **định danh chủ thể chuẩn hóa** khi chính sách yêu cầu độc lập theo con người. Các tài khoản thao tác liên quan tới cùng một người phải được nhận diện là cùng chủ thể cho việc kiểm tra xung đột và tính quorum.
+The system should resolve to a **canonical principal identifier** whenever policy requires human-person independence. Operational accounts associated with the same human must be recognized as the same principal for conflict checks and quorum counting.
 
-Những trường hợp cần xử lý rõ:
+Cases that must be handled explicitly:
 
-- Hai tài khoản quản trị thuộc cùng một nhân viên.
-- Một tài khoản được ủy quyền hành động thay người khác.
-- Một service account thực hiện lệnh theo yêu cầu của nhân viên.
-- Tài khoản đích thuộc chính người đang đề xuất hoặc phê duyệt recovery.
-- Người dùng đồng thời là quản trị viên của tenant chứa tài khoản cần khôi phục.
+- Two admin accounts belonging to the same employee.
+- One account delegated to act on behalf of another person.
+- A service account executing commands at an employee's request.
+- The target account belonging to the person proposing or approving recovery.
+- A user who is simultaneously an administrator of the tenant containing the account to be recovered.
 
-Danh tính người thực hiện và người được đại diện đều có thể liên quan tới kiểm tra xung đột. Không để một người vượt qua quy tắc “không tự duyệt” bằng cách đổi sang tài khoản phụ hoặc dùng chức năng impersonation.
+Both the acting identity and the represented identity may be relevant to conflict checks. Never let someone bypass "no self-approval" by switching to a secondary account or using impersonation.
 
-Tùy chính sách, độc lập còn có thể yêu cầu khác nhóm công việc hoặc khác tuyến quản lý. Điều kiện “hai người khác nhau” và “hai người từ hai bộ phận độc lập” là hai điều kiện khác nhau. Nếu cần điều kiện thứ hai, hệ thống phải dùng dữ liệu nhóm có thẩm quyền, không dựa vào nhãn phòng ban mà người duyệt tự nhập.
+Depending on policy, independence may also require different work groups or reporting lines. "Two different people" and "two people from two independent departments" are distinct requirements. If the second condition is required, the system must use authoritative group data rather than self-entered department labels.
 
-Việc phân tách nhiệm vụ làm giảm rủi ro một người thao túng toàn bộ luồng; nó không loại bỏ thông đồng. Kiểm toán độc lập, giới hạn quyền, giám sát bất thường và chất lượng bằng chứng vẫn cần thiết.
+Separation of duties reduces the risk of one person manipulating the entire flow; it does not eliminate collusion. Independent auditing, privilege limits, anomaly monitoring, and evidence quality remain necessary.
 
-## 4. Chính sách phê duyệt phải gắn với rủi ro và tài nguyên
+## 4. Approval policies must bind to risk and resources
 
-Không có một số lượng người duyệt phù hợp cho mọi loại recovery. Chính sách nên được máy chủ lựa chọn từ loại tài khoản, hành động yêu cầu, phạm vi tenant và mức rủi ro hiện tại.
+No single approver count fits every recovery type. Policy should be selected server-side based on account type, requested action, tenant scope, and current risk level.
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Trường hợp | Điều kiện phê duyệt minh họa | Ràng buộc bổ sung |
-| --- | --- | --- |
-| Người dùng thường mất một factor | Một người duyệt khác người đề xuất | Bằng chứng hợp lệ và chỉ thay factor đã chỉ định |
-| Quản trị viên tenant mất toàn bộ factor | Hai người duyệt độc lập theo nhóm được chỉ định | Không người duyệt nào là người thụ hưởng; áp dụng hạn chế sau recovery |
-| Tài khoản đang có dấu hiệu bị chiếm | Chuyển đánh giá an ninh trước khi cấp quyền | Không kích hoạt chỉ vì đã đủ số chữ ký |
-| Nhân viên hỗ trợ tự cần recovery | Chuyển sang người xử lý và người duyệt khác | Tài khoản hỗ trợ phụ không được coi là người độc lập |
+| Scenario | Illustrative approval requirement | Additional constraints |
+|---|---|---|
+| Regular user lost one factor | One approver other than the proposer | Valid evidence; replace only the specified factor |
+| Tenant admin lost all factors | Two independent approvers from designated groups | Neither approver is the beneficiary; apply post-recovery restrictions |
+| Account showing signs of compromise | Route to security review before granting capability | Do not activate merely because signature count is met |
+| Support agent needs recovery themselves | Route to a different handler and approver | Secondary support account does not count as an independent person |
 
-Các con số trong bảng là ví dụ thiết kế, không phải yêu cầu tuân thủ áp dụng cho mọi tổ chức. Điều quan trọng là chính sách được công bố, có phiên bản và được thực thi nhất quán.
+Numbers in the table are design examples, not compliance requirements applicable to every organization. What matters is that policy is published, versioned, and consistently enforced.
 
-Một cấu hình khái niệm có thể biểu diễn:
+A conceptual configuration might look like:
 
 ```yaml
 policyId: privileged-account-factor-recovery
@@ -75,34 +75,34 @@ approvalMustMatchCaseVersion: true
 freshAdminAuthenticationRequired: true
 ```
 
-Cấu hình này vẫn cần định nghĩa ai thuộc nhóm đủ quyền, cách xác minh chủ thể, thời hạn phê duyệt, điều kiện bằng chứng và hành động thực thi. Một file cấu hình có đủ cờ không tự tạo ra kiểm soát nếu API hoặc dịch vụ nền bỏ qua chúng.
+This configuration still requires defining who belongs to authorized groups, how principals are resolved, approval expiration, evidence rules, and execution behavior. A config file full of flags creates no control if APIs or background services ignore them.
 
-Không cho người gửi request tự chọn `requiredDistinctApprovers=1`, tự khai báo mức rủi ro thấp hoặc thay danh sách người duyệt bằng những người không đủ quyền. Các tham số quyết định phải được máy chủ tính hoặc kiểm tra từ chính sách có thẩm quyền.
+Do not allow the requester to pass `requiredDistinctApprovers=1`, self-declare low risk, or swap the approver list with unauthorized users. Decision parameters must be computed or validated by the server from authoritative policy.
 
-## 5. RBAC cho phép hành động, SoD quyết định có được làm trên hồ sơ này
+## 5. RBAC permits the action; SoD decides whether it is allowed on this case
 
-Một nhân viên có role `RECOVERY_APPROVER` chưa chắc được duyệt mọi recovery case. Cần kiểm tra cả quyền hành động lẫn điều kiện trên tài nguyên cụ thể.
+An employee holding the `RECOVERY_APPROVER` role cannot necessarily approve every recovery case. Both action permission and resource-specific conditions must be checked.
 
-Ví dụ, Lan là người phê duyệt của tenant A. Lan có thể duyệt một hồ sơ thuộc tenant A nếu không có xung đột. Lan không được duyệt hồ sơ tenant B, hồ sơ do chính Lan lập nếu chính sách cấm, hoặc recovery cho tài khoản cá nhân của Lan.
+For example, Lan is an approver for tenant A. Lan may approve a case in tenant A if no conflict exists. Lan must not approve a tenant B case, a case Lan created if policy forbids it, or recovery for Lan's own personal account.
 
-Các điều kiện máy chủ cần đánh giá có thể gồm:
+Server-side conditions to evaluate can include:
 
-1. Người duyệt có quyền hiện hành đối với tenant, nhóm tài khoản và loại hành động không?
-2. Người duyệt đã xác thực quản trị đủ mạnh, còn mới và hoàn thành step-up theo yêu cầu chưa?
-3. Người duyệt có trùng người đề xuất, người thụ hưởng hoặc chủ thể trong chuỗi ủy quyền bị cấm không?
-4. Hồ sơ có đang ở trạng thái cho phép duyệt và chưa hết hạn không?
-5. Phạm vi hiển thị cho người duyệt có khớp phạm vi quyết định được lưu không?
-6. Quyết định có đáp ứng yêu cầu về người độc lập và nhóm độc lập không?
+1. Does the approver hold current authority for the tenant, account tier, and action type?
+2. Has the approver completed sufficiently strong, fresh admin authentication and required step-up?
+3. Does the approver match the proposer, beneficiary, or a principal in a prohibited delegation chain?
+4. Is the case still in an approvable state and unexpired?
+5. Does the scope displayed to the approver match the scope of the stored decision?
+6. Does the decision satisfy distinct-person and distinct-group requirements?
 
-Ẩn nút “Approve” trên giao diện chỉ giúp trải nghiệm sử dụng. Cùng một kiểm tra quyền phải tồn tại tại API và các đường thực thi khác như tác vụ nền hoặc công cụ quản trị. Client không được gửi một giá trị `isIndependent=true` rồi khiến máy chủ tin đó là kết quả kiểm tra SoD.
+Hiding the "Approve" button in the UI only helps user experience. The exact same authorization checks must exist in the API and other execution paths such as background jobs or admin tools. Clients must not send `isIndependent=true` and have the server trust it as an SoD check result.
 
-Quyền xem bằng chứng cũng cần theo phạm vi. Người duyệt phải có đủ thông tin để đánh giá, nhưng không mặc nhiên được tải mọi giấy tờ cá nhân trong hệ thống. Có thể trình bày kết quả xác minh và tham chiếu bằng chứng theo quyền của từng vai trò.
+Evidence viewing permissions also need scoping. Approvers must have enough information to evaluate, without automatically being allowed to download every identity document in the system. Verification outcomes and evidence references can be presented according to role permissions.
 
-## 6. Người duyệt phải chấp thuận một quyết định cụ thể
+## 6. Approvers must approve a specific decision
 
-Phê duyệt “hồ sơ số 42” mà không khóa nội dung là nguy hiểm. Người đề xuất có thể thay factor, kênh giao token hoặc tài khoản đích sau khi đã có chữ ký.
+Approving "case #42" without locking down its content is dangerous. The proposer could alter the target factor, token delivery channel, or target account after signatures have been collected.
 
-Một quyết định nên ràng buộc với ít nhất các thành phần liên quan:
+A decision should bind at least the relevant components:
 
 ```text
 tenantId + accountId + recoveryAction + targetFactorReferences
@@ -111,46 +111,46 @@ caseVersion + evidenceVersion + policyVersion
 maximumRecoveryExpiry + postRecoveryRestrictions
 ```
 
-Có thể dùng snapshot bất biến hoặc digest của nội dung chuẩn hóa để nhận diện phạm vi đã duyệt. Digest giúp kiểm tra nội dung có đổi, không thay thế việc xác thực người duyệt và bảo vệ bản ghi phê duyệt.
+An immutable snapshot or a digest of canonicalized content can be used to identify the approved scope. A digest helps detect content changes; it does not replace authenticating the approver or protecting the approval record.
 
-Người duyệt cần nhìn thấy ý nghĩa nghiệp vụ: thay factor nào, cấp capability gì, kênh nào sẽ nhận quyền recovery và còn hạn chế gì sau khi hoàn tất. Một hộp thoại chỉ ghi “Approve recovery?” không cung cấp đủ ngữ cảnh cho quyết định có trách nhiệm.
+Approvers must see the business meaning: which factor is being replaced, what capability is granted, which channel receives the recovery capability, and what restrictions follow completion. A dialog merely reading "Approve recovery?" does not give enough context for an accountable decision.
 
-Nếu thay nội dung có ảnh hưởng tới quyết định, hồ sơ phải tăng phiên bản và thu thập lại các phê duyệt cần thiết. Những thay đổi thuần trình bày có thể không cần duyệt lại nếu chính sách phân biệt rõ, nhưng không được tự xếp thay tài khoản hoặc thay kênh nhận token vào nhóm “sửa ghi chú”.
+If content affecting the decision changes, the case must increment its version and re-collect required approvals. Purely cosmetic changes may not require re-approval if policy clearly distinguishes them, but changing the account or token delivery channel must never be classified as "editing notes."
 
-Phê duyệt cũng có thời hạn. Bằng chứng từng hợp lệ không có nghĩa luôn còn hợp lệ. Khi kích hoạt, máy chủ cần kiểm tra lại rủi ro, trạng thái tài khoản, hiệu lực phê duyệt và các điều kiện đã có thể thay đổi.
+Approvals also expire. Evidence that was once valid does not remain valid forever. At activation time, the server must re-check risk, account state, approval validity, and conditions that could have changed.
 
-## 7. Quorum: đủ người chưa chắc đủ điều kiện
+## 7. Quorum: enough people does not guarantee enough eligibility
 
-Quorum là điều kiện số lượng cần đạt để một đề xuất có thể đi tiếp. Đối với recovery, đếm số bản ghi `APPROVED` là chưa đủ.
+Quorum is the quantitative threshold required before a proposal can proceed. For recovery, counting `APPROVED` rows is insufficient.
 
-Một cách tính khái niệm:
+A conceptual calculation:
 
 ```text
-validApprovals = các phê duyệt của đúng hồ sơ và phiên bản,
-                 khớp phạm vi và chính sách,
-                 còn hạn và chưa thu hồi,
-                 do chủ thể đủ quyền hiện hành thực hiện,
-                 đáp ứng điều kiện độc lập
+validApprovals = approvals for the exact case and version,
+                 matching scope and policy,
+                 unexpired and unrevoked,
+                 performed by a currently authorized principal,
+                 satisfying independence constraints
 
-quorum = số chủ thể chuẩn hóa khác nhau trong validApprovals
+quorum = number of distinct canonical principals in validApprovals
 
-eligible = quorum đạt ngưỡng
-           AND đủ nhóm độc lập theo chính sách
-           AND bằng chứng còn hợp lệ
-           AND không có điều kiện chặn
+eligible = quorum meets threshold
+           AND required independent groups met per policy
+           AND evidence remains valid
+           AND no blocking condition exists
 ```
 
-Một người bấm lại nhiều lần không tạo thêm phiếu. Hai tài khoản của cùng người cũng không tạo hai phiếu độc lập. Nếu chính sách cần một người từ bộ phận an ninh, ba người chỉ thuộc bộ phận hỗ trợ vẫn có thể không đạt điều kiện.
+One person clicking repeatedly does not create extra votes. Two accounts belonging to the same person do not create two independent votes either. If policy requires someone from security, three people solely from support still fail eligibility.
 
-Cần định nghĩa ý nghĩa của từ chối. Trong một chính sách, bất kỳ quyết định từ chối hợp lệ nào có thể đóng hồ sơ và yêu cầu mở lại bằng đánh giá mới. Trong chính sách khác, từ chối đưa hồ sơ về trạng thái cần bổ sung. Không tự biến một phiếu từ chối thành phiếu trắng rồi tiếp tục xin chữ ký cho đến khi đủ người đồng ý.
+Define what rejection means. Under one policy, any valid rejection closes the case and requires reopening with a new evaluation. Under another policy, rejection returns the case to needing additional information. Never silently turn a rejection vote into an abstention and keep soliciting signatures until enough approvals arrive.
 
-Việc thay người duyệt được chỉ định, rút phiếu hoặc mất quyền cần cập nhật điều kiện quorum theo chính sách hiện hành. Lịch sử chữ ký vẫn được giữ lại; không xóa bản ghi cũ để làm như quyết định chưa từng tồn tại.
+Changing assigned reviewers, withdrawing votes, or losing permissions must update quorum eligibility under current policy. Signature history must be retained; never delete old records as though the decision never existed.
 
-## 8. Ví dụ Java: kiểm tra các phê duyệt độc lập
+## 8. Java example: checking independent approvals
 
-Đoạn mã sau minh họa việc lọc phê duyệt và đếm chủ thể chuẩn hóa. Đây là cổng quyết định thuần, chưa thực hiện cập nhật trạng thái hoặc cấp token. Các trường như `currentlyAuthorized`, `canonicalPersonId` và `independenceGroup` phải được phía máy chủ xác minh từ nguồn có thẩm quyền, không được lấy nguyên từ request của người duyệt.
+The following code illustrates filtering approvals and counting canonical principals. It is a pure decision gate and does not update state or issue tokens. Fields such as `currentlyAuthorized`, `canonicalPersonId`, and `independenceGroup` must be verified server-side from authoritative sources, never taken directly from the approver's request.
 
-Để tập trung vào SoD, ví dụ giả định mọi ID bắt buộc đã được kiểm tra không rỗng, `scopeDigest` bao phủ các trường nhạy cảm đã nêu và mỗi người có một nhóm độc lập được chính sách xác định. Hệ thống có quan hệ nhóm phức tạp cần bộ đánh giá chính sách phù hợp hơn.
+To focus on SoD, the example assumes all required IDs have been checked for non-nullness, `scopeDigest` covers the sensitive fields noted earlier, and each person belongs to a policy-defined independence group. Systems with complex group relationships require a richer policy evaluator.
 
 ```java
 import java.time.Instant;
@@ -248,19 +248,19 @@ public final class RecoveryApprovalGate {
 }
 ```
 
-`excludedPersonIds` phải bao gồm người đề xuất, người thụ hưởng và các chủ thể xung đột mà chính sách quy định. Nếu người thực thi cũng phải độc lập với người duyệt, danh sách khi kiểm tra để thực thi cần tính cả người thực thi. Bước ghi nhận từng phê duyệt phải áp dụng cùng điều kiện để từ chối ngay hành động không hợp lệ, thay vì chỉ âm thầm không đếm phiếu ở cuối luồng.
+`excludedPersonIds` must include the proposer, beneficiary, and conflicting principals defined by policy. If the executor must also be independent of approvers, the list checked at execution time must include the executor too. Recording each individual approval must apply the same rules to reject invalid actions immediately, rather than merely ignoring votes silently at the end of the flow.
 
-Danh sách truyền vào chỉ chứa các quyết định chấp thuận đang được xét; một quyết định từ chối có quyền chặn phải được phản ánh trong trạng thái hồ sơ trước khi gọi hàm. Trong ví dụ, `blocked=true` làm cổng quyết định đóng lại.
+The input list contains only approval decisions under evaluation; a blocking rejection must already be reflected in the case state before calling this function. In the example, `blocked=true` closes the decision gate.
 
-Giá trị `eligible=true` chỉ có nghĩa snapshot hiện tại đạt điều kiện tính toán. Nó không phải credential để mở khóa tài khoản và không bảo đảm trạng thái vẫn đúng sau khi một giao dịch khác thay đổi hồ sơ.
+Returning `eligible=true` only means the current snapshot meets evaluation criteria. It is not a credential to unlock the account and does not guarantee state remains valid after another transaction alters the case.
 
-## 9. Kiểm soát đồng thời khi ghi phiếu và kích hoạt recovery
+## 9. Concurrency control when recording votes and activating recovery
 
-Phân tách nhiệm vụ có thể bị phá vỡ bởi cạnh tranh dữ liệu dù từng màn hình đều kiểm tra đúng. Ví dụ, người duyệt đang xác nhận phiên bản 8 trong khi người đề xuất đổi kênh bàn giao token và tạo phiên bản 9. Nếu API chỉ lưu `approved=true` vào hồ sơ hiện tại, chữ ký cho phiên bản cũ có thể bị áp dụng sang nội dung mới.
+Separation of duties can be broken by race conditions even if every screen checks rules properly. For example, an approver is confirming version 8 while the proposer changes the token delivery channel and creates version 9. If the API simply writes `approved=true` onto the current case, a signature for the old version can be applied to the new content.
 
-Khi ghi nhận phê duyệt, máy chủ cần đọc và kiểm tra một snapshot nhất quán, rồi chỉ ghi nếu phiên bản và phạm vi vẫn khớp. Có thể dùng khóa phù hợp hoặc optimistic concurrency với điều kiện phiên bản.
+When recording an approval, the server must read and validate a consistent snapshot, and write only if version and scope still match. Appropriate locking or optimistic concurrency with version predicates can be used.
 
-Một ràng buộc dữ liệu minh họa:
+An illustrative data constraint:
 
 ```sql
 CREATE UNIQUE INDEX uq_case_approver_version
@@ -272,118 +272,118 @@ ON recovery_approval (
 );
 ```
 
-Ràng buộc này hỗ trợ ngăn một người được đếm nhiều lần cho cùng phiên bản. Nó không tự kiểm tra người đó có quyền, có xung đột, còn làm việc hay đã hoàn thành step-up. Nếu thiết kế lưu sự kiện phê duyệt theo dạng append-only, cần mô hình tương đương cho quyết định hiện hành và giữ các sự kiện thay đổi trong lịch sử.
+This constraint helps prevent one person from being counted multiple times for the same version. It does not check whether the person holds authority, has conflicts, is still active, or completed step-up authentication. If the design stores approval events in an append-only log, an equivalent model is needed for active decisions while retaining change events in history.
 
-Trước khi kích hoạt recovery:
+Before activating recovery:
 
 ```text
 BEGIN TRANSACTION
-  khóa hoặc xác minh phiên bản case và trạng thái recovery của tài khoản
-  xác nhận case chưa bị từ chối, thu hồi hoặc hết hạn
-  đọc phạm vi, phê duyệt, bằng chứng và chính sách có hiệu lực
-  kiểm tra lại quyền và điều kiện độc lập
-  tính quorum cho đúng snapshot
-  chuyển APPROVED -> ACTIVATING đúng một lần
-  tạo capability recovery hạn chế
-  ghi audit và outbox trong cùng giao dịch
+  lock or verify case version and account recovery state
+  confirm case is not rejected, revoked, or expired
+  read active scope, approvals, evidence, and policy
+  re-verify permissions and independence conditions
+  compute quorum on the exact snapshot
+  transition APPROVED -> ACTIVATING exactly once
+  issue restricted recovery capability
+  write audit and outbox within the same transaction
 COMMIT
 ```
 
-Kiểm tra phiên bản chỉ trên case chưa đủ nếu bảng phê duyệt hoặc trạng thái tài khoản có thể thay đổi độc lập. Cần bảo vệ tập dữ liệu liên quan để một lần rút phiếu hoặc thu hồi hồ sơ không bị bỏ qua trong lúc kích hoạt.
+Checking version solely on the case is insufficient if approval tables or account states can change independently. Protect the related dataset so that a vote withdrawal or case revocation cannot be missed during activation.
 
-Trong hệ thống có dịch vụ danh tính hoặc rủi ro bên ngoài, một transaction local không thể khóa mọi nguồn. Thiết kế cần định nghĩa cách kiểm tra hiệu lực, dấu phiên bản hoặc tín hiệu thu hồi và cách từ chối khi không có đủ thông tin. Không dùng cache quyền cũ vô hạn chỉ để giảm độ trễ.
+In systems with external identity or risk services, a local transaction cannot lock every source. The design must define how validity, version markers, or revocation signals are checked and how to deny when information is insufficient. Never cache old permissions indefinitely merely to reduce latency.
 
-Điểm kích hoạt là ranh giới cần xác định rõ: nếu thu hồi xảy ra trước khi kích hoạt hợp lệ thì phải chặn; nếu xảy ra sau, hệ thống cần thu hồi capability đã cấp và xử lý những thay đổi đã có thể xảy ra. Không chỉ đổi nhãn case về `REVOKED` trong khi token vẫn sử dụng được.
+The activation point is a boundary that must be clearly defined: if revocation happens before valid activation, block it; if it happens after, the system must revoke the issued capability and address changes that may already have occurred. Never merely change the case label to `REVOKED` while leaving the token usable.
 
-## 10. Phê duyệt không phải thực thi, thực thi không phải đăng nhập đầy đủ
+## 10. Approval is not execution; execution is not full login
 
-Nên tách ít nhất ba kết quả:
+At least three outcomes should be separated:
 
 ```mermaid
 flowchart LR
-    A[Hồ sơ đủ bằng chứng] --> B[Đủ phê duyệt độc lập]
-    B --> C[Kiểm tra lại và kích hoạt]
-    C --> D[Phiên recovery hạn chế]
-    D --> E[Đăng ký và kiểm chứng factor mới]
-    E --> F[Hoàn tất cùng kiểm soát phiên]
+    A[Case has sufficient evidence] --> B[Sufficient independent approvals]
+    B --> C[Re-verify and activate]
+    C --> D[Restricted recovery session]
+    D --> E[Enroll and verify new factor]
+    E --> F[Complete with session controls]
 ```
 
-Một hồ sơ đã được phê duyệt chỉ cho phép hệ thống cân nhắc kích hoạt trong phạm vi đã duyệt. Dịch vụ thực thi không được tự thay `REPLACE_FACTOR` thành “xóa mọi factor”, đổi kênh nhận token hoặc tăng thời hạn.
+An approved case only allows the system to consider activation within the approved scope. The execution service must not turn `REPLACE_FACTOR` into "delete all factors," switch token delivery channels, or extend expiration.
 
-Khi cấp capability recovery, máy chủ cần ràng buộc nó với hồ sơ và phiên bản, giới hạn mục đích, đặt thời hạn và kiểm soát dùng một lần. Token không nên được hiển thị cho người phê duyệt hoặc lưu trong ticket hỗ trợ. Quyền duyệt không cần đi kèm quyền sử dụng capability thay người dùng.
+When issuing a recovery capability, the server must bind it to the case and version, restrict its purpose, set an expiration, and enforce one-time use. Tokens should not be displayed to approvers or stored in support tickets. Approval permission must not include permission to consume the capability on the user's behalf.
 
-Phiên recovery chỉ được thực hiện những thao tác cần thiết như đăng ký factor thay thế và xem trạng thái recovery. Nó không mặc nhiên có quyền đọc dữ liệu riêng tư, tạo API key, thay quản trị viên hoặc thực hiện giao dịch nhạy cảm.
+The recovery session should only perform necessary operations such as enrolling a replacement factor and checking recovery status. It does not implicitly hold permissions to read private data, create API keys, change administrators, or execute sensitive transactions.
 
-Khi hoàn tất, hệ thống còn phải xem xét factor cũ, recovery code và các phiên hoặc token thuộc diện thu hồi. Phê duyệt tốt không bù được việc để kẻ tấn công tiếp tục sử dụng một refresh token còn sống. Các hạn chế sau recovery phải được thực thi bằng chính sách phiên và quyền, không chỉ bằng nội dung thông báo cho người dùng.
+Upon completion, the system must also handle old factors, recovery codes, and sessions or tokens subject to revocation. Good approval does not compensate for leaving an attacker able to keep using a live refresh token. Post-recovery restrictions must be enforced via session and authorization policies, not merely via user notifications.
 
-## 11. Mất quyền, ủy quyền và các ngoại lệ vận hành
+## 11. Loss of authority, delegation, and operational exceptions
 
-### Người duyệt mất quyền trước khi thực thi
+### Approver loses authority before execution
 
-Một phê duyệt từng được tạo hợp lệ vẫn là sự kiện lịch sử hợp lệ. Tuy nhiên, việc nó còn được tính cho phép thực thi hay không phải theo chính sách hiện tại. Chính sách bảo thủ có thể yêu cầu mọi người duyệt vẫn đủ quyền tại thời điểm kích hoạt; ví dụ Java áp dụng lựa chọn đó.
+A validly created approval remains a valid historical event. However, whether it still counts toward permitting execution depends on current policy. A conservative policy may require every approver to still hold authority at activation time; the Java example applies that choice.
 
-Nếu tổ chức muốn giữ hiệu lực của một số phê duyệt sau thay đổi nhân sự, điều này phải được định nghĩa rõ, kèm điều kiện về thu hồi do sự cố. Không để hành vi phụ thuộc ngẫu nhiên vào thời gian sống của cache role.
+If an organization wishes to preserve validity of certain approvals across staffing changes, this must be explicitly specified along with rules for incident-driven revocation. Never let behavior depend accidentally on role-cache TTL.
 
-### Người duyệt được ủy quyền
+### Delegated approvers
 
-Ủy quyền cần có phạm vi, thời hạn và chủ thể rõ ràng. Không tự coi người đại diện là một người độc lập bổ sung nếu cùng một người vẫn kiểm soát cả hai quyết định. Audit phải giữ cả người thực hiện và người mà họ đại diện.
+Delegations need explicit scope, expiration, and principals. Never treat a delegate as an additional independent person if the same person still controls both decisions. Auditing must preserve both the acting actor and the principal they represented.
 
-### Không đủ người duyệt đang trực
+### Not enough approvers on shift
 
-Không đủ quorum là một tình huống vận hành cần điều phối, không phải lý do âm thầm giảm ngưỡng. Hệ thống có thể chuyển tới nhóm thay thế đã được chính sách cho phép hoặc đưa yêu cầu vào hàng chờ. Tài khoản khẩn cấp cần quy trình break-glass được thiết kế trước với giới hạn quyền, thời hạn và ghi nhận độc lập thích hợp.
+Insufficient quorum is an operational condition requiring coordination, not a reason to silently lower thresholds. The system can route to a policy-permitted backup group or queue the request. Emergency access requires a pre-designed break-glass workflow with privilege limits, expiration, and proper independent logging.
 
-Hậu kiểm bổ sung hữu ích cho đường khẩn cấp, nhưng hậu kiểm không biến một thao tác tự duyệt thành tuân thủ chính sách SoD thông thường. Ngoại lệ phải được ghi nhận đúng tên và đúng thẩm quyền.
+Post-hoc auditing is useful for emergency paths, but post-hoc review does not turn a self-approval into normal SoD compliance. Exceptions must be recorded under their proper name and authority.
 
-### Dịch vụ tự động tham gia quyết định
+### Automated services participating in decisions
 
-Một hệ thống rủi ro có thể cung cấp điều kiện chặn hoặc đề xuất. Nếu chính sách yêu cầu hai người phê duyệt, hai service account hoặc hai lần chạy cùng một bộ đánh giá không được tính thành hai người. Với chính sách cho phép phê duyệt tự động, loại chủ thể và trách nhiệm của quyết định cần được mô hình hóa riêng.
+A risk system may provide blocking conditions or recommendations. If policy requires two human approvers, two service accounts or two runs of the same evaluator must not count as two people. Where policy allows automated approval, the principal type and accountability for the decision must be modeled separately.
 
-## 12. Audit: chứng minh được tính độc lập và phạm vi
+## 12. Auditing: proving independence and scope
 
-Chỉ lưu `approvedBy` cuối cùng sẽ mất thông tin về đề xuất ban đầu, những phiếu đã rút, phạm vi từng phiên bản và các lần từ chối. Audit nên giữ chuỗi sự kiện để tái dựng quyết định.
+Storing only the final `approvedBy` loses information about the initial proposal, withdrawn votes, per-version scope, and rejections. Auditing should preserve the event chain to reconstruct decisions.
 
-Những trường hữu ích gồm:
+Useful fields include:
 
-- Case, tài khoản đích, tenant, hành động và factor được yêu cầu.
-- Phiên bản hồ sơ, bằng chứng, chính sách và tham chiếu snapshot phạm vi.
-- Tài khoản thao tác, chủ thể chuẩn hóa, người được đại diện nếu có.
-- Vai trò hoặc nhóm độc lập được dùng để đánh giá quyền tại thời điểm quyết định.
-- Kết quả chấp thuận, từ chối, rút phiếu hoặc hết hạn cùng mã lý do.
-- Kết quả kiểm tra SoD, thời gian và tham chiếu ngữ cảnh xác thực quản trị.
-- Actor thực thi, capability được tạo theo tham chiếu và kết quả thu hồi liên quan.
+- Case, target account, tenant, action, and requested factor.
+- Case version, evidence version, policy version, and scope snapshot reference.
+- Operating account, canonical principal, and represented principal if any.
+- Role or independence group used to evaluate authority at decision time.
+- Outcome—approval, rejection, withdrawal, or expiration—with reason codes.
+- SoD check results, timestamps, and admin authentication context references.
+- Executing actor, issued capability reference, and related revocation results.
 
-Không ghi bí mật token, secret MFA, mật khẩu, mã dự phòng hoặc toàn bộ giấy tờ cá nhân vào log. Tham chiếu bằng chứng cần đủ cho điều tra nhưng chỉ người có quyền mới truy cập được dữ liệu gốc.
+Do not write token secrets, MFA secrets, passwords, backup codes, or full identity documents into logs. Evidence references should suffice for investigation while allowing only authorized personnel to access raw source data.
 
-Các sự kiện nghiệp vụ và audit cần được ghi bền vững theo cách tránh “recovery đã kích hoạt nhưng không có lịch sử phê duyệt”. Việc gửi log hoặc thông báo sang hệ thống khác có thể dùng outbox và xử lý idempotent; tính nhất quán ở nơi ra quyết định vẫn phải được bảo vệ.
+Business and audit events must be persisted reliably to avoid "recovery activated without approval history." Forwarding logs or notifications to other systems can use an outbox and idempotent consumers; consistency at the decision point must still be protected.
 
-Giám sát có thể phát hiện một cặp nhân viên liên tục duyệt cho nhau, thời gian duyệt ngắn bất thường, nhiều recovery cho tài khoản đặc quyền hoặc một người dùng nhiều tài khoản để tham gia cùng hồ sơ. Đây là tín hiệu điều tra cần đặt trong ngữ cảnh, không phải kết luận tự động rằng mọi trường hợp đều có thông đồng.
+Monitoring can spot pairs of employees repeatedly approving each other, abnormally short review times, multiple recoveries for privileged accounts, or one person using multiple accounts on the same case. These are investigative signals to interpret in context, not automatic conclusions of collusion in every case.
 
-## 13. Ví dụ xuyên suốt: khôi phục cho quản trị viên tenant
+## 13. End-to-end example: recovering a tenant administrator
 
-Hùng là quản trị viên tenant A và mất các thiết bị xác thực. Nhân viên hỗ trợ Mai mở hồ sơ đề xuất đăng ký lại một factor, sau khi thu thập bằng chứng theo chính sách. Vì tài khoản có quyền quản trị, chính sách yêu cầu hai người duyệt độc lập, trong đó có đại diện an ninh, và không cho người đề xuất hoặc người thụ hưởng làm người duyệt.
+Hung is a tenant A administrator who lost his authentication devices. Support agent Mai opens a case proposing factor re-enrollment after collecting evidence per policy. Because the account holds administrative privileges, policy requires two independent approvers including a security representative, and forbids the proposer or beneficiary from acting as an approver.
 
-Lan thuộc nhóm hỗ trợ có thẩm quyền và Phúc thuộc nhóm an ninh xem cùng một snapshot của hồ sơ. Mỗi người hoàn thành xác thực quản trị cần thiết rồi đưa ra quyết định. Hệ thống lưu định danh chủ thể chuẩn hóa, nhóm độc lập, phiên bản phạm vi và thời hạn cho từng phê duyệt.
+Lan from an authorized support group and Phuc from the security team inspect the exact same case snapshot. Each completes required admin authentication and submits a decision. The system stores the canonical principal ID, independence group, scope version, and expiration for each approval.
 
-Nếu Mai đăng nhập bằng một tài khoản quản trị khác và thử phê duyệt, yêu cầu bị chặn vì vẫn là cùng chủ thể đã đề xuất. Nếu Lan gửi hai lần, hệ thống chỉ tính một người. Nếu một người ở tenant B thử phê duyệt bằng cách thay `caseId`, kiểm tra quyền trên tài nguyên từ chối hành động đó.
+If Mai signs in with another admin account and tries to approve, the request is blocked because it resolves to the same principal who proposed it. If Lan submits twice, the system counts only one person. If someone in tenant B tries to approve by changing `caseId`, resource-level authorization rejects the action.
 
-Sau hai phê duyệt, Mai phát hiện kênh bàn giao quyền recovery ghi sai và sửa hồ sơ. Hệ thống tạo phiên bản mới; các chữ ký cho phiên bản cũ không được dùng cho phạm vi mới. Lan và Phúc cần xem lại thay đổi và quyết định cho đúng snapshot.
+After two approvals, Mai discovers the recovery delivery channel was entered incorrectly and edits the case. The system creates a new version; signatures for the old version cannot be used for the new scope. Lan and Phuc must review the change and decide on the new snapshot.
 
-Khi đủ điều kiện lần nữa, dịch vụ kiểm tra lại quyền, bằng chứng, rủi ro và quorum trước khi tạo capability một lần. Hùng chỉ có phiên recovery hạn chế để đăng ký và kiểm chứng factor mới. Hoàn tất còn bao gồm xử lý factor cũ, các phiên thuộc diện thu hồi và hạn chế sau recovery theo chính sách.
+Once eligible again, the service re-checks permissions, evidence, risk, and quorum before issuing the capability once. Hung receives only a restricted recovery session to enroll and verify a new factor. Completion also handles old factors, revocable sessions, and post-recovery restrictions per policy.
 
-Nếu Phúc rút phê duyệt trước thời điểm kích hoạt, quorum không còn đủ và luồng phải dừng ở trạng thái cần phê duyệt. Nếu việc thu hồi diễn ra sau khi capability đã được cấp, hệ thống phải vô hiệu hóa capability còn sống và xử lý tác động liên quan; chỉ sửa số lượng chữ ký trên màn hình là chưa đủ.
+If Phuc withdraws approval before activation time, quorum is no longer met and the flow must stop in a state awaiting approval. If revocation occurs after capability issuance, the system must invalidate the live capability and handle resulting effects; simply updating the signature count on screen is insufficient.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Vì sao không đáp ứng mục tiêu SoD | Cách thiết kế phù hợp |
-| --- | --- | --- |
-| Kiểm tra tên tài khoản khác nhau | Một người có thể có nhiều tài khoản | Dùng chủ thể chuẩn hóa và quan hệ ủy quyền |
-| Chỉ ẩn nút tự duyệt | Có thể gọi API hoặc công cụ khác | Cưỡng chế chính sách ở máy chủ trên mọi đường ghi |
-| Đếm mọi bản ghi `APPROVED` | Bao gồm phiếu trùng, hết hạn hoặc sai phiên bản | Lọc điều kiện hợp lệ rồi đếm người độc lập |
-| Duyệt theo `caseId` nhưng nội dung được sửa tự do | Chữ ký cũ có thể cấp quyền cho yêu cầu mới | Ràng buộc phạm vi, phiên bản và duyệt lại khi cần |
-| Role duyệt áp dụng toàn hệ thống | Người có quyền ở tenant này ảnh hưởng tenant khác | Kiểm tra quyền theo tài nguyên và tenant |
-| Đủ quorum thì bỏ qua rủi ro | Người duyệt không thay thế kiểm soát danh tính | Giữ bằng chứng và cổng rủi ro là điều kiện độc lập |
-| Thu hồi phê duyệt nhưng giữ token | Quyền recovery vẫn có thể được sử dụng | Liên kết hiệu lực capability với trạng thái thu hồi |
-| Dùng service account làm phiếu người thứ hai | Cùng nguồn kiểm soát nhưng được đếm nhiều lần | Phân biệt người, dịch vụ và yêu cầu của chính sách |
-| Cho phép hỗ trợ giảm ngưỡng khi bận | Ngoại lệ trở thành đường bỏ qua thường xuyên | Có hàng chờ và đường khẩn cấp được định nghĩa trước |
+| Mistake | Why it fails SoD objectives | Proper design |
+|---|---|---|
+| Comparing only account usernames | One person can hold multiple accounts | Resolve canonical principals and delegation relationships |
+| Only hiding the self-approve button | APIs or other tools can still be called | Enforce policy server-side on all write paths |
+| Counting all `APPROVED` records | Includes duplicates, expired votes, or wrong versions | Filter valid conditions first, then count distinct humans |
+| Approving by `caseId` while content is mutable | Old signatures can authorize new requests | Bind scope and version; require re-approval when needed |
+| System-wide approver roles | Authorized in one tenant affects another | Check permissions per resource and tenant |
+| Skipping risk once quorum is met | Approvers do not replace identity controls | Keep evidence and risk gates as independent checks |
+| Revoking approval while keeping tokens alive | Recovery capability can still be used | Bind capability validity to revocation state |
+| Using a service account as second vote | Same control source counted twice | Distinguish humans, services, and policy rules |
+| Letting support lower thresholds when busy | Exceptions become routine bypass paths | Use queues and predefined emergency procedures |
 
-Phân tách nhiệm vụ chỉ có ý nghĩa khi hệ thống thực sự chặn được chuỗi thao tác do một chủ thể kiểm soát, đồng thời giữ đúng phạm vi mà những người độc lập đã đánh giá. Chất lượng của quy trình nằm ở mối liên kết giữa định danh, quyền trên tài nguyên, bằng chứng, phiên bản hồ sơ, quyết định còn hiệu lực và bước thực thi có kiểm soát.
+Separation of duties is meaningful only when the system actually blocks chains of actions controlled by a single principal while preserving the exact scope evaluated by independent people. Workflow quality rests on linking identity, resource permissions, evidence, case versions, still-valid decisions, and controlled execution.

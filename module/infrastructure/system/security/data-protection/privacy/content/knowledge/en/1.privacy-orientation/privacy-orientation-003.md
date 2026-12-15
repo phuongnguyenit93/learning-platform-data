@@ -1,408 +1,408 @@
-# Các câu hỏi cốt lõi của một chương trình privacy
+# Core Questions of a Privacy Program
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Một chương trình **bảo vệ quyền riêng tư (privacy program)** là tập hợp các quyết định, quy trình, trách nhiệm và biện pháp kiểm soát nhằm bảo đảm dữ liệu cá nhân được xử lý có mục đích, minh bạch và có thể giải trình trong suốt vòng đời. Chương trình không kết thúc khi tổ chức công bố chính sách quyền riêng tư: nó phải hiện diện từ lúc đề xuất tính năng, thiết kế biểu mẫu, kết nối nhà cung cấp đến khi dữ liệu hết thời hạn sử dụng và được xóa.
+A **privacy program** is a set of decisions, processes, responsibilities, and controls ensuring that personal data is processed purposefully, transparently, and accountably throughout its lifecycle. The program does not end when an organization publishes a privacy policy: it must be present from feature proposals, form design, and vendor onboarding until data reaches the end of its utility and is deleted.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đặt đúng câu hỏi trước khi thu thập hoặc sử dụng dữ liệu cá nhân.
-- Xác định thông tin, người chịu trách nhiệm và bằng chứng cần có để trả lời từng câu hỏi.
-- Phân biệt mục đích xử lý, cơ sở pháp lý, sự đồng ý và các biện pháp an toàn thông tin.
-- Xem xét toàn bộ vòng đời dữ liệu: thu thập → sử dụng → chia sẻ → lưu giữ → xóa.
-- Nhận diện tình huống cần áp dụng **Privacy by Design**, đánh giá tác động quyền riêng tư (Privacy Impact Assessment, PIA; hoặc Data Protection Impact Assessment, DPIA trong những khuôn khổ quy định cụ thể) và cơ chế xử lý yêu cầu của chủ thể dữ liệu.
+- Ask the right questions before collecting or using personal data.
+- Identify the information, accountable owner, and evidence required to answer each question.
+- Distinguish processing purposes, legal bases, consent, and information security controls.
+- Examine the full data lifecycle: collection → use → sharing → retention → deletion.
+- Recognize scenarios requiring **Privacy by Design**, privacy impact assessments (Privacy Impact Assessment, PIA; or Data Protection Impact Assessment, DPIA in specific regulatory frameworks), and mechanisms to handle data subject requests.
 
-**Câu hỏi trung tâm:** Nếu một cá nhân hỏi “Tại sao tổ chức giữ thông tin của tôi, ai có thể dùng nó và làm sao tôi kiểm soát được?”, tổ chức có thể đưa ra câu trả lời chính xác, nhất quán với hệ thống thực tế và chứng minh được câu trả lời ấy hay không?
+**Central question:** If an individual asks "Why does the organization keep my information, who can use it, and how can I control it?", can the organization provide an accurate answer consistent with actual systems and substantiate that answer with evidence?
 
-Các thuật ngữ “chủ thể dữ liệu”, “bên quyết định mục đích/phương tiện xử lý” và “bên xử lý theo chỉ dẫn” có thể được đặt tên, định nghĩa khác nhau theo từng pháp luật. Bài học đưa ra khung thực hành chung; thời hạn phản hồi, căn cứ xử lý, ngoại lệ về quyền, chuyển dữ liệu ra nước ngoài và nghĩa vụ thông báo sự cố cần được đối chiếu với quy định thực sự áp dụng cho tổ chức.
+Terms such as "data subject," "party deciding purposes/means of processing," and "party processing on instruction" may be named and defined differently across laws. This lesson provides a general practical framework; response timelines, processing bases, rights exceptions, cross-border transfers, and breach notification duties must be verified against regulations that actually apply to the organization.
 
-## 2. Bản đồ 12 câu hỏi cốt lõi
+## 2. Map of the 12 Core Questions
 
-Các câu hỏi có quan hệ với nhau: thay đổi mục đích sử dụng có thể làm thay đổi cơ sở pháp lý, thông báo cho cá nhân, quyền lựa chọn, thỏa thuận với bên nhận và thời gian lưu giữ.
+These questions are interconnected: changing the purpose of use can alter the legal basis, individual notice, choice controls, recipient agreements, and retention period.
 
-| # | Câu hỏi tổ chức phải trả lời được | Đầu ra hoặc bằng chứng điển hình |
+| # | Question the organization must be able to answer | Typical output or evidence |
 | --- | --- | --- |
-| 1 | **Vì sao** cần xử lý dữ liệu, vì lợi ích và mục đích cụ thể nào? | Danh mục mục đích và quyết định phê duyệt |
-| 2 | **Căn cứ nào** cho phép mỗi hoạt động xử lý? | Đánh giá cơ sở pháp lý, bản ghi về lựa chọn/đồng ý khi áp dụng |
-| 3 | **Dữ liệu của ai, loại gì, từ đâu** đang được xử lý? | Data inventory, data dictionary và sơ đồ luồng dữ liệu |
-| 4 | **Thu thập bao nhiêu là đủ** để đạt mục đích? | Biện minh từng trường dữ liệu, mặc định thu thập tối thiểu |
-| 5 | **Cá nhân biết gì và kiểm soát gì** về hoạt động xử lý? | Thông báo rõ ràng, giao diện lựa chọn và bản ghi thay đổi |
-| 6 | **Ai được truy cập và bảo vệ dữ liệu thế nào** ngay từ thiết kế? | Phân quyền, kiểm soát mặc định, kiểm thử và nhật ký |
-| 7 | **Dữ liệu được chia sẻ cho ai, ở đâu, theo vai trò nào**? | Danh sách bên nhận, hợp đồng, đánh giá nhà cung cấp/chuyển dữ liệu |
-| 8 | **Bao giờ dữ liệu không còn cần thiết và xóa ra sao**? | Lịch lưu giữ, quy trình xóa và xác nhận xóa |
-| 9 | **Chủ thể dữ liệu thực hiện quyền bằng cách nào**? | Quy trình tiếp nhận, xác thực, xử lý, phản hồi và lưu vết |
-| 10 | **Rủi ro đối với cá nhân là gì và có chấp nhận được không**? | PIA/DPIA, biện pháp giảm thiểu, phê duyệt rủi ro còn lại |
-| 11 | **Nếu xảy ra sự cố, ai làm gì và khi nào**? | Kế hoạch ứng phó, hồ sơ sự cố, quyết định thông báo |
-| 12 | **Ai chịu trách nhiệm và làm sao biết chương trình hoạt động**? | Phân vai, quy trình thay đổi, kiểm tra, chỉ số, hồ sơ giải trình |
+| 1 | **Why** is data processed, for what specific benefit and purpose? | Purpose catalog and approval decisions |
+| 2 | **What basis** authorizes each processing activity? | Legal basis assessment, choice/consent records where applicable |
+| 3 | **Whose data, what type, from where** is being processed? | Data inventory, data dictionary, and data-flow diagrams |
+| 4 | **How much collection is enough** to achieve the purpose? | Field-by-field justification, minimal collection defaults |
+| 5 | **What do individuals know and control** about processing? | Clear notices, preference UI, and change logs |
+| 6 | **Who has access and how is data protected** by design? | Access controls, default restrictions, tests, and logs |
+| 7 | **To whom, where, and in what role** is data shared? | Recipient register, contracts, vendor/transfer assessments |
+| 8 | **When is data no longer needed and how is it deleted**? | Retention schedule, deletion workflow, and deletion confirmation |
+| 9 | **How do data subjects exercise their rights**? | Intake, verification, execution, response, and audit trail workflow |
+| 10 | **What are the risks to individuals and are they acceptable**? | PIA/DPIA, mitigations, residual risk approvals |
+| 11 | **If an incident occurs, who does what and when**? | Response plan, incident records, notification decisions |
+| 12 | **Who is accountable and how do we know the program works**? | Role assignments, change reviews, audits, metrics, accountability records |
 
-Bốn trục xuyên suốt là **mục đích**, **quyền của cá nhân**, **kiểm soát trong vòng đời dữ liệu** và **bằng chứng trách nhiệm**. Một câu trả lời chỉ xuất hiện trên giấy nhưng không được thực thi trong sản phẩm hoặc quy trình vận hành vẫn là khoảng trống privacy.
+Four cross-cutting pillars are **purpose**, **individual rights**, **controls across the data lifecycle**, and **evidence of accountability**. An answer that exists only on paper but is not enforced in product or operational workflows remains a privacy gap.
 
-## 3. Câu hỏi 1: Chúng ta xử lý dữ liệu để làm gì?
+## 3. Question 1: Why Are We Processing Data?
 
-**Mục đích phải cụ thể, xác định trước và có thể giải thích.** “Nâng cao trải nghiệm” là một tuyên bố quá rộng nếu không chỉ rõ hoạt động nào cần dữ liệu nào. Thay vào đó, phân tách thành những mục đích kiểm chứng được:
+**Purposes must be specific, predefined, and explainable.** "Improving the experience" is too broad a statement without specifying which activity needs which data. Instead, split into verifiable purposes:
 
-- Tạo tài khoản và xác thực người học.
-- Lưu tiến độ để người học tiếp tục bài đang học.
-- Đưa ra gợi ý bài tiếp theo dựa trên tiến độ học, nếu tính năng này được triển khai.
-- Gửi thông báo về giao dịch hoặc sự kiện quan trọng của tài khoản.
-- Gửi nội dung tiếp thị, nếu có cơ sở và lựa chọn phù hợp.
-- Phân tích số liệu sử dụng ở mức cần thiết để sửa lỗi hoặc cải thiện tính năng.
+- Create accounts and authenticate learners.
+- Save progress so learners can resume an ongoing lesson.
+- Recommend next lessons based on learning progress, if that feature is implemented.
+- Send transactional or critical account notifications.
+- Send marketing content, if supported by an appropriate basis and choice.
+- Analyze usage metrics at the necessary level to fix bugs or improve features.
 
-Mỗi mục đích cần trả lời **ai được hưởng lợi**, **cần dữ liệu gì**, **xử lý nào thực sự diễn ra**, **kết quả mong đợi là gì** và **điều kiện kết thúc**. Nếu hai hoạt động sử dụng cùng một trường dữ liệu nhưng nhằm mục đích khác nhau, cần đánh giá riêng. Việc người dùng cung cấp email để đăng nhập không tự động cho phép dùng email đó để tiếp thị hoặc bán cho đối tác.
+Each purpose must answer **who benefits**, **what data is needed**, **what processing actually occurs**, **what outcome is expected**, and **end conditions**. If two activities use the same data field for different purposes, evaluate them separately. Providing an email to log in does not automatically permit using that email for marketing or selling to partners.
 
-Một mẫu mô tả mục đích hữu ích:
+A useful purpose statement template:
 
-> “Để người học xem lại tiến độ trên nhiều thiết bị, hệ thống lưu định danh tài khoản, mã bài học và trạng thái hoàn thành; chỉ dịch vụ học tập và người được phân quyền mới có thể sử dụng dữ liệu này; dữ liệu được giữ theo chính sách lưu giữ đã công bố.”
+> "To allow learners to view progress across devices, the system stores account identifier, lesson ID, and completion status; only the learning service and authorized personnel can use this data; data is kept according to the published retention policy."
 
-**Dấu hiệu cần xem lại:** mục đích quá mơ hồ, trường dữ liệu không gắn với nhu cầu xác định, hoặc có kế hoạch “thu thập trước, tìm cách dùng sau”.
+**Review triggers:** overly vague purposes, fields untied to a defined need, or plans to "collect first, figure out uses later."
 
-## 4. Câu hỏi 2: Cơ sở nào cho phép hoạt động xử lý?
+## 4. Question 2: What Basis Permits the Processing Activity?
 
-Một mục đích có ích chưa đủ để kết luận việc xử lý được phép. Người phụ trách phải xác định **cơ sở pháp lý phù hợp với từng hoạt động và pháp luật áp dụng**, điều kiện đi kèm và bằng chứng đáp ứng điều kiện đó.
+A useful purpose alone is insufficient to conclude processing is permitted. Accountable owners must identify the **legal basis appropriate to each activity and applicable law**, accompanying conditions, and evidence meeting those conditions.
 
-Tùy khuôn khổ pháp lý, căn cứ có thể liên quan đến sự đồng ý hợp lệ, thực hiện hợp đồng, nghĩa vụ pháp lý, lợi ích hợp pháp hoặc căn cứ khác. **Không có một danh sách căn cứ nào mặc nhiên áp dụng giống hệt cho mọi quốc gia**; cũng không nên lấy “đồng ý” làm mặc định cho mọi hoạt động.
+Depending on the legal framework, bases may relate to valid consent, contract performance, legal obligation, legitimate interest, or other grounds. **No single list of bases automatically applies identically across all jurisdictions**; nor should "consent" be defaulted to for every activity.
 
-Nếu sự đồng ý là điều kiện cần thiết, hãy xác minh:
+If consent is the required condition, verify:
 
-1. Cá nhân được cung cấp thông tin đủ rõ để lựa chọn.
-2. Lựa chọn là tự nguyện, cụ thể theo mục đích và có thể chứng minh.
-3. Hệ thống ghi nhận lựa chọn (mục đích, thời điểm, phiên bản thông báo, cách thu nhận).
-4. Việc thay đổi hoặc rút lại đồng ý được thực thi ở các hệ thống liên quan theo yêu cầu pháp luật.
-5. Dữ liệu không tiếp tục được dùng cho mục đích phụ thuộc vào sự đồng ý sau khi cơ sở đó không còn.
+1. Individuals receive sufficiently clear information to make a choice.
+2. The choice is voluntary, specific per purpose, and demonstrable.
+3. The system records the choice (purpose, timestamp, notice version, collection method).
+4. Changing or withdrawing consent is enforced across relevant systems as legally required.
+5. Data is no longer used for the consent-dependent purpose once that basis ends.
 
-Ví dụ, cần đánh giá riêng: dữ liệu tối thiểu phục vụ đăng nhập; dữ liệu phục vụ đề xuất bài học; dữ liệu gửi quảng cáo. Người dùng từ chối đề xuất cá nhân hóa không đồng nghĩa tổ chức phải vô hiệu hóa một tính năng đăng nhập vốn có mục đích và cơ sở xử lý khác.
+For example, evaluate separately: minimal data for login; data for lesson recommendations; data for sending ads. A user declining personalized recommendations does not mean the organization must disable login, which relies on a different purpose and processing basis.
 
-**Câu hỏi kiểm tra:** Nếu bị hỏi tại sao được phép xử lý từng loại dữ liệu, tổ chức có thể nêu đúng hoạt động, căn cứ và hồ sơ chứng minh không?
+**Verification question:** If asked why processing each data category is permitted, can the organization state the exact activity, basis, and supporting record?
 
-## 5. Câu hỏi 3: Dữ liệu nào, của ai, từ đâu và đi tới đâu?
+## 5. Question 3: What Data, Whose, From Where, and Where Does It Go?
 
-Không thể bảo vệ dữ liệu mà tổ chức chưa biết mình có. Bước đầu là lập **bản đồ hoạt động xử lý** và **danh mục dữ liệu (data inventory)**, bao quát cả bản sao, tệp xuất, kho phân tích, nhật ký và nhà cung cấp.
+You cannot protect data the organization does not know it holds. The first step is building a **map of processing activities** and a **data inventory**, covering replicas, export files, analytics warehouses, logs, and vendors.
 
-Dữ liệu cá nhân không chỉ là họ tên hay số điện thoại. Một mã người học, địa chỉ IP, định danh thiết bị, lịch sử hoạt động hoặc tập thuộc tính kết hợp cũng có thể xác định một cá nhân trực tiếp hay gián tiếp, tùy ngữ cảnh. **Bút danh hóa (pseudonymization)** làm giảm khả năng liên kết khi được kiểm soát tốt nhưng không mặc nhiên biến dữ liệu thành vô danh. **Ẩn danh hóa (anonymization)** đòi hỏi đánh giá khả năng tái nhận dạng trên thực tế.
+Personal data is not only full names or phone numbers. A learner ID, IP address, device identifier, activity history, or combined attribute set can also identify an individual directly or indirectly depending on context. **Pseudonymization** reduces linkability when well controlled, yet does not automatically render data anonymous. **Anonymization** requires assessing practical re-identification likelihood.
 
-Với mỗi tập dữ liệu, ghi nhận tối thiểu:
+For each dataset, record at minimum:
 
-| Trường trong inventory | Câu hỏi đi kèm | Ví dụ ở nền tảng học trực tuyến |
+| Inventory field | Accompanying question | Online learning platform example |
 | --- | --- | --- |
-| Chủ thể dữ liệu | Dữ liệu liên quan đến ai? | Người học có tài khoản |
-| Loại dữ liệu | Định danh, liên hệ, hành vi hay nhạy cảm? | Email, mã tài khoản, tiến độ |
-| Nguồn dữ liệu | Cung cấp trực tiếp hay được suy ra/nhận từ bên thứ ba? | Form đăng ký, sự kiện hoàn thành bài |
-| Mục đích/căn cứ | Tại sao có và được xử lý theo căn cứ nào? | Duy trì tài khoản, hiển thị tiến độ |
-| Hệ thống lưu trữ | Bản chính và bản sao ở đâu? | CSDL sản phẩm, bản sao dự phòng |
-| Người/bên nhận | Ai truy cập hoặc tiếp nhận? | Dịch vụ ứng dụng, hạ tầng được thuê |
-| Khu vực xử lý | Dữ liệu được lưu/nhận ở quốc gia nào? | Theo cấu hình lưu trữ thực tế |
-| Thời hạn | Khi nào xem xét xóa và bằng cách nào? | Theo lịch lưu giữ đã phê duyệt |
-| Đầu mối chịu trách nhiệm | Ai cập nhật thông tin khi thay đổi? | Chủ sản phẩm cùng đầu mối privacy |
+| Data subjects | Who does the data relate to? | Learners with accounts |
+| Data categories | Identifiers, contact, behavioral, or sensitive? | Email, account ID, progress |
+| Data source | Provided directly or inferred/received from third parties? | Registration form, lesson completion events |
+| Purpose/basis | Why does it exist and on what basis is it processed? | Maintain account, display progress |
+| Storage systems | Where do primary copies and backups live? | Product database, backup copies |
+| Recipients/accessors | Who accesses or receives it? | Application service, leased infrastructure |
+| Processing region | In which country is data stored/received? | Per actual storage configuration |
+| Retention period | When is deletion reviewed and how? | Per approved retention schedule |
+| Accountable owner | Who updates info when changes occur? | Product owner with privacy contact |
 
-Một sơ đồ luồng dữ liệu tối giản:
+A minimal data-flow diagram:
 
 ~~~mermaid
 flowchart LR
-    A[Người học] -->|Đăng ký và sử dụng| B[Ứng dụng học tập]
-    B --> C[(Kho tài khoản)]
-    B --> D[(Kho tiến độ)]
-    B -->|Sự kiện cần thiết| E[Phân tích sản phẩm]
-    C --> F[Quy trình thực hiện quyền]
+    A[Learner] -->|Register and use| B[Learning app]
+    B --> C[(Account store)]
+    B --> D[(Progress store)]
+    B -->|Necessary events| E[Product analytics]
+    C --> F[Rights fulfillment workflow]
     D --> F
     E --> F
-    C --> G[Quy trình lưu giữ và xóa]
+    C --> G[Retention and deletion workflow]
     D --> G
     E --> G
 ~~~
 
-Sơ đồ cần được bổ sung theo triển khai thực tế: API bên ngoài, dịch vụ email, bộ nhớ đệm, kho log, sao lưu, báo cáo và luồng chuyển dữ liệu xuyên biên giới nếu có. Một hệ thống bị bỏ sót thường là lý do yêu cầu xóa hoặc hạn chế truy cập không được thực thi đầy đủ.
+The diagram must be expanded per real deployment: external APIs, email services, caches, log stores, backups, reports, and cross-border transfer flows if any. An overlooked system is often why deletion or access-restriction requests fail to execute completely.
 
-## 6. Câu hỏi 4: Chúng ta thực sự cần thu thập bao nhiêu?
+## 6. Question 4: How Much Do We Actually Need to Collect?
 
-**Giảm thiểu dữ liệu (data minimization)** yêu cầu mỗi dữ liệu thu thập, sử dụng và giữ lại phải phù hợp với mục đích. Câu hỏi không chỉ là “có dùng không?”, mà còn là “có thể đạt cùng kết quả với ít dữ liệu hơn không?”.
+**Data minimization** requires that all data collected, used, and retained is relevant and proportionate to the purpose. The question is not just "is it used?", but also "can the same outcome be achieved with less data?"
 
-Ví dụ đối với một tính năng ghi nhớ tiến độ học:
+Example for a learning progress tracking feature:
 
-| Đề xuất dữ liệu | Có cần cho mục đích ghi nhớ tiến độ? | Quyết định minh họa |
+| Proposed data | Needed to track learning progress? | Illustrative decision |
 | --- | --- | --- |
-| Mã tài khoản | Cần liên kết tiến độ với người học | Sử dụng |
-| Mã bài học và trạng thái hoàn thành | Cần phục hồi trạng thái học | Sử dụng |
-| Ngày sinh đầy đủ | Không phục vụ trực tiếp tính năng này | Không thu thập cho mục đích này |
-| Vị trí GPS liên tục | Không phục vụ trực tiếp tính năng này | Không thu thập |
-| Toàn bộ thao tác bàn phím | Không cần để biết đã hoàn thành bài | Không thu thập |
+| Account ID | Needed to link progress to learner | Use |
+| Lesson ID and completion status | Needed to restore learning state | Use |
+| Full date of birth | Does not directly serve this feature | Do not collect for this purpose |
+| Continuous GPS location | Does not directly serve this feature | Do not collect |
+| All keystroke events | Not needed to know a lesson was completed | Do not collect |
 
-Các cách giảm thiểu phổ biến gồm: thu thập đúng thời điểm cần dùng; dùng khoảng tuổi thay vì ngày sinh đầy đủ nếu chỉ cần phân nhóm phù hợp; tổng hợp số liệu thay vì lưu sự kiện gắn định danh; giới hạn số trường trong log; cắt ngắn dữ liệu; đặt thời hạn sống (TTL) cho dữ liệu tạm; và thiết kế chức năng mặc định với phạm vi dữ liệu ít nhất.
+Common minimization techniques include: collecting just-in-time when needed; using age bands instead of full date of birth when only grouping is required; aggregating metrics instead of storing identifier-linked events; limiting log fields; truncating data; setting Time-To-Live (TTL) on temporary data; and designing features with minimal default data scope.
 
-**Thử nghiệm phản biện:** Nếu bỏ một trường dữ liệu, tính năng nào thực sự không còn hoạt động? Cần chứng minh bằng yêu cầu nghiệp vụ cụ thể, thay vì suy đoán.
+**Counterfactual test:** If a data field is removed, which feature genuinely stops working? Justify with concrete business requirements rather than speculation.
 
-## 7. Câu hỏi 5: Cá nhân được thông báo và lựa chọn như thế nào?
+## 7. Question 5: How Are Individuals Informed and Given Choices?
 
-Minh bạch có nghĩa là cá nhân hiểu các yếu tố quan trọng **trước hoặc tại thời điểm phù hợp của việc thu thập/xử lý**, chứ không phải chỉ có thể tìm thấy một chính sách dài ở cuối trang.
+Transparency means individuals understand essential factors **before or at the appropriate time of collection/processing**, rather than only in a long policy buried in the footer.
 
-Một thông báo quyền riêng tư có thể cần trình bày, tùy bối cảnh pháp lý:
+A privacy notice may need to present, depending on legal context:
 
-- Tổ chức hoặc bên chịu trách nhiệm; mục đích và loại dữ liệu được xử lý.
-- Cơ sở hoặc điều kiện xử lý tương ứng.
-- Nhóm bên nhận, việc chia sẻ hoặc chuyển dữ liệu khi có.
-- Thời gian lưu giữ hoặc tiêu chí xác định thời gian.
-- Các quyền có thể thực hiện, cách gửi yêu cầu và đầu mối liên hệ.
-- Hậu quả thực tế nếu không cung cấp thông tin tùy chọn.
-- Cách thay đổi lựa chọn, phản đối hoặc rút lại sự đồng ý nếu áp dụng.
+- The organization or responsible party; purposes and categories of processed data.
+- Corresponding processing bases or conditions.
+- Categories of recipients, sharing, or transfers where applicable.
+- Retention period or criteria used to determine duration.
+- Exercisable rights, how to submit requests, and contact points.
+- Practical consequences of not providing optional information.
+- How to change preferences, object, or withdraw consent where applicable.
 
-Áp dụng thông báo theo ngữ cảnh (*just-in-time notice*): khi người dùng bật gợi ý học tập cá nhân hóa, màn hình giải thích cụ thể dữ liệu tiến độ nào được dùng và cách tắt. Với một trường tùy chọn, diễn đạt rõ là “tùy chọn” và giải thích tác động khi bỏ qua. Tránh thiết kế giao diện gây nhầm lẫn hoặc khiến lựa chọn từ chối khó thực hiện một cách không hợp lý.
+Apply contextual notices (*just-in-time notice*): when a user turns on personalized learning recommendations, the screen explains specifically which progress data is used and how to turn it off. For an optional field, label it clearly as "optional" and explain the effect of skipping it. Avoid misleading UI designs or making refusal unreasonably harder than acceptance.
 
-**Ví dụ cải thiện cách viết:**
+**Example copy improvement:**
 
-- Mơ hồ: “Chúng tôi thu thập thông tin để nâng cao chất lượng dịch vụ.”
-- Cụ thể: “Khi bạn bật gợi ý học tập, chúng tôi dùng các bài đã hoàn thành và chủ đề bạn quan tâm để đề xuất bài tiếp theo. Bạn có thể tắt gợi ý trong cài đặt.”
+- Vague: "We collect information to improve service quality."
+- Specific: "When you turn on learning recommendations, we use your completed lessons and selected topics to suggest the next lesson. You can turn recommendations off anytime in settings."
 
-Lời giải thích chỉ đáng tin khi cài đặt tương ứng thật sự thay đổi luồng xử lý dữ liệu ở phía hệ thống.
+Explanations are only credible when corresponding settings genuinely alter data processing flows on the backend.
 
-## 8. Câu hỏi 6: Privacy by Design và Privacy by Default đã nằm trong sản phẩm chưa?
+## 8. Question 6: Are Privacy by Design and Privacy by Default Built In?
 
-**Privacy by Design** là đưa yêu cầu quyền riêng tư vào quá trình xác định nhu cầu, kiến trúc, xây dựng, thử nghiệm, phát hành và vận hành. **Privacy by Default** là cấu hình ban đầu chỉ xử lý dữ liệu cần thiết cho mục đích được phép, phù hợp với quy định áp dụng và kỳ vọng đã thông báo.
+**Privacy by Design** embeds privacy requirements into needs definition, architecture, implementation, testing, release, and operations. **Privacy by Default** means initial configurations process only data necessary for permitted purposes, aligned with applicable rules and disclosed expectations.
 
-Từng giai đoạn có câu hỏi cụ thể:
+Each stage has concrete questions:
 
-| Giai đoạn | Câu hỏi thiết kế | Cách thực hiện gợi ý |
+| Stage | Design question | Suggested implementation |
 | --- | --- | --- |
-| Ý tưởng | Tính năng có cần dữ liệu cá nhân không? | Xem giải pháp không định danh hoặc tổng hợp |
-| Đặc tả | Mục đích nào và tập trường tối thiểu nào? | Viết yêu cầu dữ liệu cạnh yêu cầu sản phẩm |
-| Thiết kế | Có thể tách dữ liệu định danh với nội dung xử lý? | Phân tách bảng, bút danh hóa có kiểm soát |
-| Phát triển | Quyền truy cập và thời hạn được cưỡng chế ở đâu? | Phân quyền theo vai trò/mục đích, TTL và luồng xóa |
-| Kiểm thử | Người dùng tắt lựa chọn thì xử lý có dừng? | Kiểm thử luồng đồng ý và luồng thu hồi |
-| Vận hành | Ai thấy bất thường, ai cập nhật khi đổi mục đích? | Audit log, giám sát và quy trình đánh giá thay đổi |
+| Ideation | Does the feature need personal data? | Explore non-identifying or aggregated solutions |
+| Specification | Which purposes and minimal field set? | Write data requirements alongside product requirements |
+| Design | Can identifiers be separated from processing content? | Table separation, controlled pseudonymization |
+| Development | Where are access rights and retention enforced? | Role/purpose-based authorization, TTL, and deletion flows |
+| Testing | If the user toggles off a choice, does processing stop? | Test consent and revocation flows |
+| Operations | Who sees anomalies, who updates when purposes change? | Audit logs, monitoring, and change review workflows |
 
-Các biện pháp kỹ thuật liên quan gồm mã hóa phù hợp khi truyền/lưu trữ, phân quyền tối thiểu, xác thực mạnh cho người quản trị, tách môi trường phát triển và dữ liệu thật, hạn chế log chứa thông tin nhạy cảm, quản lý khóa, theo dõi truy cập và chính sách sao lưu. Chúng góp phần giảm rủi ro nhưng **bảo mật tốt không thay thế mục đích hợp lệ, minh bạch hay quyền của cá nhân**.
+Related technical controls include appropriate encryption in transit/at rest, least-privilege access, strong admin authentication, separating dev environments from production data, curbing sensitive info in logs, key management, access monitoring, and backup policies. These reduce risk, yet **strong security does not replace valid purpose, transparency, or individual rights**.
 
-Ví dụ: hệ thống mã hóa toàn bộ dữ liệu vị trí vẫn có vấn đề privacy nếu thu thập vị trí liên tục trong khi ứng dụng học tập không cần vị trí đó.
+Example: a system encrypting all location data still has a privacy problem if it tracks location continuously when the learning app does not need location.
 
-## 9. Câu hỏi 7: Chúng ta chia sẻ dữ liệu cho ai và có kiểm soát được không?
+## 9. Question 7: Who Do We Share Data With and Do We Control It?
 
-Trước khi tích hợp một đối tác, SDK hoặc dịch vụ đám mây, cần xác định:
+Before integrating a partner, SDK, or cloud service, determine:
 
-1. **Vai trò:** tổ chức và bên nhận tự quyết định mục đích, hay bên nhận chỉ xử lý theo chỉ dẫn? Phân loại thực tế phụ thuộc hoạt động xử lý, không chỉ vào tên ghi trong hợp đồng.
-2. **Phạm vi:** bên nhận cần những trường gì, cho mục đích nào, trong bao lâu?
-3. **Kênh xử lý:** dữ liệu được truyền, lưu, truy cập từ địa điểm nào? Có nhà thầu phụ không?
-4. **Cam kết và kiểm soát:** hợp đồng, giới hạn mục đích, bảo mật, phân quyền, xóa/trả dữ liệu, hỗ trợ xử lý yêu cầu và sự cố, đánh giá nhà thầu phụ.
-5. **Chuyển dữ liệu xuyên biên giới:** có phát sinh nghĩa vụ thông báo, đánh giá, biện pháp bảo vệ hoặc thủ tục riêng theo luật áp dụng không?
+1. **Roles:** do the organization and recipient independently decide purposes, or does the recipient process strictly on instruction? Actual classification depends on real processing activities, not just labels in a contract.
+2. **Scope:** which fields does the recipient need, for what purpose, and for how long?
+3. **Processing channels:** from which locations is data transmitted, stored, and accessed? Are sub-processors involved?
+4. **Commitments and controls:** contracts, purpose limits, security, access control, data deletion/return, rights and incident support, sub-processor vetting.
+5. **Cross-border transfers:** do notification, assessment, safeguard, or special procedural duties arise under applicable law?
 
-Ví dụ, tích hợp công cụ phân tích sự kiện có thể tự động gửi mã người dùng, địa chỉ IP, thông tin thiết bị và lịch sử nhấp chuột ra ngoài ứng dụng. Do đó cần kiểm tra **payload thực tế**, cấu hình SDK, thời hạn lưu, mục đích của nhà cung cấp và lựa chọn của người dùng. Không nên chỉ dựa vào tên trường trong tài liệu tiếp thị của nhà cung cấp.
+For example, integrating an event analytics tool may automatically send user IDs, IP addresses, device metadata, and click histories outside the app. Therefore, inspect **actual payloads**, SDK configurations, retention windows, vendor purposes, and user choices. Do not rely solely on field names in vendor marketing brochures.
 
-Một phiếu đánh giá nhà cung cấp nên liên kết được tới **hợp đồng hiện hành**, **danh sách luồng dữ liệu**, **nhà thầu phụ**, **biện pháp bảo vệ** và **người phụ trách giám sát**. Khi ngừng hợp tác, cần theo dõi việc hoàn trả/xóa dữ liệu và những ngoại lệ lưu giữ có căn cứ.
+A vendor assessment record should link to the **active contract**, **data-flow list**, **sub-processors**, **safeguards**, and **monitoring owner**. Upon offboarding, track data return/deletion and justified retention exceptions.
 
-## 10. Câu hỏi 8: Giữ dữ liệu trong bao lâu, xóa thế nào và chứng minh ra sao?
+## 10. Question 8: How Long Do We Keep Data, How Do We Delete It, and How Do We Prove It?
 
-Chương trình privacy cần có **lịch lưu giữ theo loại dữ liệu và mục đích**. “Lưu vô thời hạn để phòng khi cần” không phải một lý do phù hợp. Mặt khác, không phải mọi yêu cầu xóa đều đồng nghĩa xóa ngay mọi bản ghi: cần kiểm tra nghĩa vụ lưu giữ bắt buộc, tranh chấp hợp pháp hoặc ngoại lệ khác theo pháp luật áp dụng và thông báo minh bạch về kết quả.
+A privacy program needs a **retention schedule by data category and purpose**. "Keep indefinitely in case needed" is not a valid justification. Conversely, not every deletion request equates to immediately erasing every record: verify mandatory retention duties, legal disputes, or other statutory exceptions and communicate outcomes transparently.
 
-Một quy trình lưu giữ/xóa có thể gồm:
+A retention/deletion workflow can include:
 
-1. Xác định thời điểm bắt đầu tính thời hạn: tạo bản ghi, hoàn tất giao dịch, đóng tài khoản hoặc sự kiện khác.
-2. Chỉ định thời hạn hoặc tiêu chí quyết định theo mục đích và nghĩa vụ pháp lý đã rà soát.
-3. Xác định nơi chứa dữ liệu: cơ sở chính, bản sao, cache, chỉ mục tìm kiếm, log, báo cáo, đối tác và bản sao lưu.
-4. Áp dụng xóa, vô danh hóa có đánh giá, hoặc hạn chế xử lý khi phù hợp.
-5. Ghi nhận thời điểm thực hiện, hệ thống đã xử lý, ngoại lệ và kiểm tra kết quả.
-6. Kiểm tra định kỳ để phát hiện kho dữ liệu “mồ côi” hay bản sao ngoài chính sách.
+1. Define the retention start trigger: record creation, transaction completion, account closure, or other event.
+2. Specify duration or decision criteria per reviewed purposes and legal obligations.
+3. Map storage locations: primary database, replicas, caches, search indexes, logs, reports, partners, and backups.
+4. Apply deletion, assessed anonymization, or restricted processing where appropriate.
+5. Record execution timestamps, processed systems, exceptions, and result verification.
+6. Audit periodically to detect "orphan" stores or out-of-policy copies.
 
-**Phân biệt ba hành động:**
+**Distinguish three actions:**
 
-- *Ngừng sử dụng:* dữ liệu vẫn có thể tồn tại; một mục đích xử lý được tắt.
-- *Ẩn khỏi giao diện:* người dùng không còn nhìn thấy, nhưng dữ liệu có thể còn trong hệ thống.
-- *Xóa dữ liệu:* loại bỏ khỏi hệ thống đang xử lý theo quy trình được xác định; cần giải quyết cách quản lý bản sao và sao lưu.
+- *Stop using:* data may still exist; one processing purpose is turned off.
+- *Hide from UI:* the user no longer sees it, yet data may remain in the system.
+- *Delete data:* remove from active processing systems via a defined workflow; must address replica and backup handling.
 
-Với sao lưu bất biến hoặc có chu kỳ hết hạn, cần xác định giới hạn khôi phục, thời điểm tự động loại bỏ và cơ chế ngăn dữ liệu đã xóa bị tái đưa vào xử lý ngoài ý muốn khi khôi phục. Không được hứa “xóa khỏi mọi bản sao ngay lập tức” nếu kiến trúc chưa chứng minh làm được.
+For immutable backups or fixed-cycle expiration, define restore limits, automatic purge timing, and mechanisms preventing deleted data from being inadvertently reintroduced into active processing upon restore. Never promise "deleted from all copies immediately" unless architecture proves it possible.
 
-## 11. Câu hỏi 9: Một cá nhân thực hiện quyền của mình ra sao?
+## 11. Question 9: How Does an Individual Exercise Their Rights?
 
-Tùy pháp luật áp dụng và hoàn cảnh xử lý, cá nhân có thể có quyền được thông tin, truy cập, nhận bản sao, chỉnh sửa, xóa, hạn chế xử lý, phản đối, rút lại sự đồng ý hoặc các quyền khác. Các quyền **không phải lúc nào cũng tuyệt đối hoặc có cùng thời hạn giải quyết**.
+Depending on applicable law and processing context, individuals may have rights to be informed, access, receive copies, rectify, erase, restrict processing, object, withdraw consent, or other rights. Rights **are not always absolute or subject to identical resolution timelines**.
 
-Một quy trình thực thi quyền thường đi qua các bước:
+A rights execution workflow typically follows these steps:
 
 ~~~mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu] --> B[Phân loại quyền và phạm vi]
-    B --> C[Xác minh danh tính tương xứng]
-    C --> D[Tra cứu hệ thống và bên nhận liên quan]
-    D --> E{Có ngoại lệ hoặc xung đột nghĩa vụ?}
-    E -->|Không| F[Thực hiện yêu cầu]
-    E -->|Có| G[Đánh giá và ghi căn cứ]
-    G --> H[Thực hiện phần được phép hoặc giải thích giới hạn]
-    F --> I[Phản hồi và lưu bằng chứng]
+    A[Receive request] --> B[Classify right and scope]
+    B --> C[Proportionate identity verification]
+    C --> D[Look up relevant systems and recipients]
+    D --> E{Exceptions or conflicting obligations?}
+    E -->|No| F[Execute request]
+    E -->|Yes| G[Assess and document basis]
+    G --> H[Execute permitted portion or explain limits]
+    F --> I[Respond and log evidence]
     H --> I
 ~~~
 
-**Xác minh tương xứng** có nghĩa chỉ yêu cầu thông tin vừa đủ để tránh tiết lộ dữ liệu cho người không có quyền; không mặc định đòi ảnh giấy tờ tùy thân cho mọi trường hợp. Yêu cầu có thể đến từ nhiều kênh; nên có một nơi quản lý trạng thái, người phụ trách và thời hạn theo luật áp dụng.
+**Proportionate verification** means requesting only enough information to prevent disclosing data to unauthorized persons; do not demand ID card photos by default for every case. Requests may arrive through multiple channels; maintain a centralized tracker for status, owner, and legally applicable deadlines.
 
-Ví dụ, khi người học yêu cầu xóa tài khoản, nhóm xử lý cần kiểm tra: dữ liệu tài khoản, tiến độ, log định danh, dịch vụ gửi email, nền tảng phân tích, các nghĩa vụ lưu giữ hợp pháp và cơ chế thông báo cho bên nhận liên quan. Nếu chỉ xóa hàng dữ liệu trong bảng tài khoản mà bỏ qua bản sao ở kho phân tích thì quy trình chưa bao quát vòng đời.
+For example, when a learner requests account deletion, the handling team must check: account data, progress, identifying logs, email services, analytics platforms, statutory retention duties, and notification mechanisms to relevant recipients. Deleting only the row in the accounts table while ignoring analytics copies fails to cover the lifecycle.
 
-Mỗi yêu cầu nên để lại dấu vết tối thiểu về **ngày tiếp nhận, phạm vi, bước xác minh, hệ thống đã xử lý, ngoại lệ, phản hồi và thời điểm hoàn tất**, đồng thời tránh lưu quá nhiều nội dung nhạy cảm trong hồ sơ hỗ trợ.
+Each request should leave a minimal audit trail recording **date received, scope, verification steps, systems processed, exceptions, response, and completion timestamp**, while avoiding storing excessive sensitive content in support tickets.
 
-## 12. Câu hỏi 10: Rủi ro đối với cá nhân là gì và khi nào cần đánh giá tác động?
+## 12. Question 10: What Are the Risks to Individuals and When Is an Impact Assessment Needed?
 
-Đánh giá privacy phải nhìn từ góc độ **tác động lên người có dữ liệu**, bên cạnh tổn thất của tổ chức. Rủi ro có thể là tiết lộ tình trạng cá nhân, phân biệt đối xử, theo dõi quá mức, quyết định sai dựa trên dữ liệu, mất quyền kiểm soát, tổn hại danh tiếng hoặc khó thực hiện quyền.
+Privacy assessments must view risk from the **impact on the data subject**, alongside organizational loss. Risks include exposure of personal status, discrimination, excessive surveillance, erroneous data-driven decisions, loss of control, reputational harm, or difficulty exercising rights.
 
-Một đánh giá tác động (PIA/DPIA) thường xem xét:
+An impact assessment (PIA/DPIA) typically examines:
 
-- Hoạt động xử lý dự kiến, mục đích, căn cứ, dữ liệu, công nghệ và luồng dữ liệu.
-- Sự cần thiết và tính tương xứng giữa dữ liệu với mục đích.
-- Đối tượng bị ảnh hưởng, đặc biệt khi liên quan đến trẻ em hoặc người dễ bị tổn thương.
-- Rủi ro, khả năng xảy ra, mức độ ảnh hưởng và biện pháp đã có.
-- Biện pháp bổ sung, người chịu trách nhiệm, rủi ro còn lại và quyết định cho triển khai.
+- Planned processing activities, purposes, bases, data, technologies, and data flows.
+- Necessity and proportionality between data and purpose.
+- Affected individuals, especially children or vulnerable groups.
+- Risks, likelihood, impact severity, and existing controls.
+- Additional mitigations, accountable owners, residual risk, and go-live approval.
 
-Ví dụ về sổ rủi ro ở tính năng gợi ý bài học:
+Example risk register for a lesson recommendation feature:
 
-| Tình huống | Tác động lên cá nhân | Biện pháp giảm thiểu minh họa |
+| Scenario | Impact on individual | Illustrative mitigation |
 | --- | --- | --- |
-| Thu thập quá nhiều sự kiện tương tác | Người học bị theo dõi vượt mục đích đã hiểu | Giảm trường sự kiện, hạn chế thời gian lưu |
-| Nhân viên xem tiến độ ngoài nhiệm vụ | Tiết lộ kết quả học tập | Phân quyền theo vai trò, nhật ký truy cập |
-| Gợi ý tự động suy luận đặc điểm nhạy cảm | Suy đoán sai hoặc làm lộ thông tin cá nhân | Giới hạn biến đầu vào, thử nghiệm tác động, tùy chọn tắt |
-| SDK chia sẻ dữ liệu ngoài dự kiến | Mất khả năng kiểm soát dữ liệu và bên nhận | Kiểm tra payload, giới hạn SDK, rà soát hợp đồng |
+| Collecting excessive interaction events | Learners tracked beyond understood purpose | Reduce event fields, limit retention duration |
+| Staff viewing progress outside job duties | Exposure of learning outcomes | Role-based access controls, access logs |
+| Recommendations inferring sensitive traits | Wrong assumptions or exposure of personal info | Restrict input variables, impact testing, opt-out toggle |
+| SDK sharing data unexpectedly | Loss of control over data and recipients | Inspect payloads, restrict SDK, review contracts |
 
-Có thể chấm **mức ảnh hưởng** và **khả năng xảy ra** theo thang nội bộ để ưu tiên rủi ro, nhưng một con số không thay thế mô tả tác động thực tế. Ngưỡng phải làm PIA/DPIA và bước phê duyệt phụ thuộc quy định và chính sách tổ chức. Hoạt động như giám sát có hệ thống, xử lý quy mô lớn, dữ liệu nhạy cảm, hồ sơ hóa hoặc quyết định tự động tác động đáng kể là tín hiệu cần rà soát sớm.
+Internal scales can score **impact severity** and **likelihood** to prioritize risks, yet a number cannot replace describing real-world impact. Thresholds requiring a PIA/DPIA and approval gates depend on regulations and organizational policy. Activities such as systematic monitoring, large-scale processing, sensitive data, profiling, or automated decisions with significant impact signal the need for early review.
 
-**Nguyên tắc vận hành:** Đánh giá trước khi triển khai hoặc thay đổi đáng kể; không đợi đến lúc có sự cố mới lập hồ sơ. Nếu rủi ro còn lại chưa được xử lý/được phép chấp nhận theo quy trình áp dụng, phải đưa quyết định lên cấp có thẩm quyền thay vì tự bỏ qua.
+**Operational principle:** Assess before deployment or major change; do not wait for an incident to document. If residual risk remains unaddressed or unapproved under applicable procedures, escalate to authorized leadership rather than ignoring it.
 
-## 13. Câu hỏi 11: Điều gì xảy ra khi dữ liệu bị xử lý sai hoặc có sự cố?
+## 13. Question 11: What Happens When Data Is Mishandled or an Incident Occurs?
 
-Một chương trình privacy cần phối hợp với an toàn thông tin, pháp chế, vận hành, hỗ trợ khách hàng và chủ hệ thống. Sự cố không chỉ là tin tặc xâm nhập: gửi email nhầm người nhận, cấu hình chia sẻ công khai, lưu dữ liệu lâu hơn cam kết, dùng sai mục đích hoặc tiếp tục theo dõi sau khi cá nhân đã rút lại lựa chọn đều có thể gây vấn đề privacy.
+A privacy program must coordinate with information security, legal, operations, customer support, and system owners. Incidents are not just external hacks: emailing wrong recipients, misconfiguring public sharing, keeping data past commitments, misusing purposes, or continuing tracking after opt-out can all create privacy issues.
 
-Luồng xử lý sự cố điển hình:
+Typical incident handling flow:
 
-1. **Phát hiện và cô lập:** hạn chế ngay việc truy cập, chia sẻ hoặc sử dụng sai; giữ bằng chứng cần thiết.
-2. **Xác định phạm vi:** dữ liệu nào, người nào, hệ thống và nhà cung cấp nào, từ khi nào.
-3. **Đánh giá ảnh hưởng:** mức độ nhạy cảm, khả năng bị lạm dụng, rủi ro cho cá nhân và khả năng khắc phục.
-4. **Ra quyết định thông báo:** xác định nghĩa vụ thông báo cơ quan có thẩm quyền, cá nhân hoặc bên liên quan; **thời hạn phải đối chiếu luật áp dụng**, không tự áp một con số chung.
-5. **Khôi phục và ngăn tái diễn:** sửa cấu hình/quy trình, kiểm tra tác động phụ, theo dõi hiệu quả.
-6. **Lưu hồ sơ:** dòng thời gian, quyết định, người phê duyệt, biện pháp, chứng cứ và bài học cải tiến.
+1. **Detect and contain:** immediately halt unauthorized access, sharing, or misuse; preserve necessary evidence.
+2. **Scope:** which data, which individuals, which systems and vendors, and since when.
+3. **Assess impact:** sensitivity, likelihood of misuse, risk to individuals, and remediability.
+4. **Notification decision:** determine duties to notify authorities, individuals, or relevant parties; **timelines must be verified against applicable law**, never applying a generic one-size number.
+5. **Recover and prevent recurrence:** fix configs/workflows, check side effects, monitor effectiveness.
+6. **Document:** timeline, decisions, approvers, actions, evidence, and improvement lessons.
 
-Ví dụ, nếu một báo cáo có danh sách email người học vô tình được đặt ở đường dẫn công khai, việc tắt liên kết là cần thiết nhưng chưa đủ. Cần xác định ai có thể đã truy cập, thời gian lộ, dữ liệu có bị tải về không, mức độ tác động và nghĩa vụ cần thực hiện.
+For instance, if a report listing learner emails is accidentally left at a public URL, disabling the link is necessary but insufficient. You must determine who may have accessed it, exposure duration, whether data was downloaded, impact severity, and required obligations.
 
-## 14. Câu hỏi 12: Ai chịu trách nhiệm, đo lường thế nào và giải trình bằng gì?
+## 14. Question 12: Who Is Accountable, How Is It Measured, and What Evidence Proves It?
 
-Privacy không thể chỉ giao cho một người “duyệt chính sách”. Cần có trách nhiệm ở nơi đưa ra quyết định và nơi thực thi:
+Privacy cannot be delegated solely to one person "approving policies." Accountability is needed where decisions are made and where they are executed:
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibility |
 | --- | --- |
-| Chủ sản phẩm/chủ nghiệp vụ | Xác định mục đích, lý do cần dữ liệu và yêu cầu thay đổi |
-| Kỹ thuật/kiến trúc | Hiện thực kiểm soát, phân quyền, luồng xóa, khả năng kiểm chứng |
-| Privacy/pháp chế | Tư vấn nghĩa vụ áp dụng, đánh giá tác động, cơ chế quyền và thông báo |
-| An toàn thông tin | Đảm bảo các kiểm soát bảo mật và phối hợp ứng phó sự cố |
-| Quản lý nhà cung cấp/mua sắm | Theo dõi hợp đồng, bên nhận và điều kiện xử lý |
-| Hỗ trợ/vận hành | Tiếp nhận yêu cầu, chuyển xử lý, phản hồi đúng quy trình |
-| Chủ quản dữ liệu | Duy trì inventory, lưu giữ và chất lượng thông tin về dữ liệu |
+| Product/business owner | Define purpose, rationale for data need, and change requirements |
+| Engineering/architecture | Implement controls, permissions, deletion flows, and verifiability |
+| Privacy/legal | Advise on applicable obligations, impact assessments, rights mechanisms, and notices |
+| Information security | Ensure security controls and coordinate incident response |
+| Vendor/procurement management | Track contracts, recipients, and processing conditions |
+| Support/operations | Receive requests, route processing, and respond per workflow |
+| Data steward | Maintain inventory, retention, and data metadata quality |
 
-Một chương trình hoạt động được cần có **đầu mối quyết định**, **tiêu chí đưa vấn đề lên cấp cao hơn** và **bằng chứng**. Ví dụ, “đã đào tạo” không thay thế chứng cứ những ai có quyền truy cập; “đã có chính sách xóa” không thay thế nhật ký cho thấy lệnh xóa đã chạy thành công.
+An operational program needs **decision owners**, **escalation criteria**, and **evidence**. For example, "completed training" does not replace evidence of who holds access; "having a deletion policy" does not replace logs showing deletion jobs succeeded.
 
-Có thể theo dõi một số chỉ số:
+Useful metrics to track:
 
-| Chỉ số | Cách hiểu đúng |
+| Metric | Proper interpretation |
 | --- | --- |
-| Tỷ lệ hoạt động xử lý có owner, mục đích và cơ sở được ghi | Độ bao phủ inventory; phải kiểm tra tính cập nhật |
-| Tỷ lệ thay đổi rủi ro cao được đánh giá trước phát hành | Mức độ privacy có mặt trong quy trình triển khai |
-| Tỷ lệ yêu cầu của chủ thể dữ liệu giải quyết trong hạn áp dụng | Hiệu quả thực thi quyền, cần kiểm tra chất lượng phản hồi |
-| Tỷ lệ công việc xóa theo lịch thành công | Hiệu lực của kiểm soát lưu giữ và xóa |
-| Số phát hiện truy cập sai quyền được khắc phục | Khả năng phát hiện và xử lý vấn đề |
-| Tỷ lệ nhà cung cấp đã được rà soát theo mức rủi ro | Mức độ bao phủ kiểm soát chia sẻ dữ liệu |
+| % of processing activities with documented owner, purpose, and basis | Inventory coverage; must verify currency |
+| % of high-risk changes reviewed pre-release | Extent to which privacy is embedded in delivery workflows |
+| % of data subject requests resolved within applicable deadlines | Rights execution effectiveness; requires response quality checks |
+| % of scheduled deletion jobs succeeding | Effectiveness of retention and deletion controls |
+| Number of unauthorized access findings remediated | Detection and remediation capability |
+| % of vendors reviewed according to risk tier | Coverage of data-sharing controls |
 
-Đặt chỉ số trong bối cảnh: số vụ việc được báo cáo tăng có thể phản ánh kênh phát hiện tốt hơn; số yêu cầu quyền giảm không mặc nhiên chứng tỏ người dùng được bảo vệ tốt hơn. Cần kết hợp chỉ số với kiểm tra mẫu hồ sơ và thử nghiệm thực tế.
+Contextualize metrics: increased incident reports may reflect better detection channels; fewer rights requests do not automatically mean users are better protected. Combine metrics with record sampling and practical testing.
 
-## 15. Ví dụ xuyên suốt: triển khai tính năng “Gợi ý bài học tiếp theo”
+## 15. End-to-End Example: Implementing a "Recommend Next Lesson" Feature
 
-**Bối cảnh giả định:** Nền tảng học trực tuyến muốn đề xuất nội dung theo tiến độ của từng người học. Nhóm sản phẩm dự kiến lưu mã tài khoản, bài đã hoàn thành, thời điểm học và lịch sử tương tác; một thư viện phân tích bên thứ ba có thể nhận sự kiện.
+**Hypothetical scenario:** An online learning platform wants to suggest content based on each learner's progress. The product team plans to store account ID, completed lessons, study timestamps, and interaction history; a third-party analytics library may receive events.
 
-Hãy đi qua 12 câu hỏi trước khi viết mã:
+Walk through the 12 questions before writing code:
 
-| Câu hỏi | Câu trả lời cần chứng minh trong dự án |
+| Question | Answer to substantiate in the project |
 | --- | --- |
-| 1. Mục đích | Gợi ý bài tiếp theo; không tự mở rộng sang quảng cáo |
-| 2. Cơ sở xử lý | Xác định căn cứ phù hợp cho việc cá nhân hóa theo luật áp dụng; chuẩn bị cơ chế lựa chọn nếu cần |
-| 3. Dữ liệu và luồng | Liệt kê sự kiện, định danh, nguồn, kho lưu và SDK nhận dữ liệu |
-| 4. Tối thiểu hóa | Ưu tiên bài đã hoàn thành và chủ đề; bỏ vị trí, ngày sinh nếu không cần |
-| 5. Minh bạch | Giải thích lúc bật tính năng, nội dung dữ liệu sử dụng và cách điều chỉnh |
-| 6. Thiết kế bảo vệ | Mặc định phù hợp, giới hạn truy cập, kiểm soát dòng sự kiện và thử chức năng tắt |
-| 7. Bên nhận | Kiểm tra SDK có nhận mã người dùng/IP và có gửi tới bên thứ tư không |
-| 8. Lưu giữ | Định thời hạn cho sự kiện thô và dữ liệu gợi ý; có lịch xóa |
-| 9. Thực thi quyền | Truy xuất, sửa/xóa dữ liệu ở kho sản phẩm, phân tích và bên nhận liên quan |
-| 10. Rủi ro | Đánh giá theo dõi quá mức, suy luận nhạy cảm và khả năng lộ tiến độ |
-| 11. Sự cố | Có đầu mối xử lý nếu sự kiện bị gửi nhầm hoặc chia sẻ sai |
-| 12. Giải trình | Ghi nhận người duyệt, quyết định, kiểm thử, hợp đồng và số liệu vận hành |
+| 1. Purpose | Recommend next lessons; do not silently expand to advertising |
+| 2. Processing basis | Determine appropriate basis for personalization under applicable law; prepare choice controls if needed |
+| 3. Data and flows | List events, identifiers, sources, stores, and SDKs receiving data |
+| 4. Minimization | Prioritize completed lessons and topics; omit location and date of birth if unneeded |
+| 5. Transparency | Explain upon enabling the feature what data is used and how to adjust |
+| 6. Protective design | Appropriate defaults, access restrictions, event stream control, and testing opt-out |
+| 7. Recipients | Check whether SDK receives user ID/IP and forwards to fourth parties |
+| 8. Retention | Set duration for raw events and recommendation profiles; establish deletion schedule |
+| 9. Rights execution | Export, update/delete data across product store, analytics, and relevant recipients |
+| 10. Risks | Assess over-tracking, sensitive inferences, and progress exposure |
+| 11. Incidents | Designate owner if events are misrouted or improperly shared |
+| 12. Accountability | Record approvers, decisions, tests, contracts, and operational metrics |
 
-Ví dụ về quyết định thiết kế trước và sau khi đặt câu hỏi privacy:
+Examples of design decisions before and after asking privacy questions:
 
-| Ban đầu | Sau khi xem xét privacy |
+| Initial approach | After privacy review |
 | --- | --- |
-| Ghi lại mọi hành vi để “sẽ phân tích sau” | Chỉ thu những sự kiện phục vụ thuật toán đã xác định |
-| Tự động gửi toàn bộ sự kiện cho SDK | Lọc payload, cấu hình quyền và đối chiếu bên nhận |
-| Không có thời hạn giữ log | Định thời hạn theo mục đích và tự động hóa xóa |
-| Tắt gợi ý chỉ ẩn giao diện | Tắt cả quy trình xử lý dựa trên lựa chọn đó nếu luật và căn cứ yêu cầu |
-| Không biết ai trả lời yêu cầu xóa | Có owner, hệ thống tra cứu và kết quả thực thi được ghi nhận |
+| Log all behavior to "analyze later" | Collect only events serving the defined algorithm |
+| Auto-send all events to SDK | Filter payload, configure permissions, and audit recipients |
+| No log retention limit | Define retention by purpose and automate deletion |
+| Turning off recommendations only hides UI | Halt underlying processing tied to that choice where law and basis require |
+| Unclear who answers deletion requests | Assign owner, discovery path, and logged execution outcome |
 
-Không có một thiết kế “đúng cho mọi tình huống”. Điểm cốt lõi là **mỗi lựa chọn được gắn với mục đích, cơ sở, rủi ro, khả năng thực thi và bằng chứng**.
+There is no single design "right for every situation." The core point is **every choice is anchored to purpose, basis, risk, enforceability, and evidence**.
 
-## 16. Đưa 12 câu hỏi vào quy trình làm việc
+## 16. Integrating the 12 Questions into Workflows
 
-Một chương trình privacy có thể kết nối với các điểm quyết định đang tồn tại, thay vì tạo một chuỗi phê duyệt tách biệt khỏi phát triển sản phẩm:
+A privacy program can plug into existing decision gates instead of creating a parallel approval chain disconnected from product delivery:
 
 ~~~mermaid
 flowchart TD
-    A[Ý tưởng hoặc thay đổi xử lý dữ liệu] --> B[Khảo sát mục đích, căn cứ, inventory]
-    B --> C[Giảm thiểu dữ liệu và vẽ luồng]
-    C --> D{Có rủi ro cao hoặc thay đổi đáng kể?}
-    D -->|Có| E[PIA/DPIA và xử lý rủi ro]
-    D -->|Không| F[Thiết kế kiểm soát và thông báo]
+    A[Idea or data processing change] --> B[Review purpose, basis, inventory]
+    B --> C[Minimize data and map flows]
+    C --> D{High risk or significant change?}
+    D -->|Yes| E[PIA/DPIA and risk treatment]
+    D -->|No| F[Design controls and notices]
     E --> F
-    F --> G[Kiểm thử quyền, truy cập, chia sẻ, xóa]
-    G --> H{Đáp ứng điều kiện phát hành?}
-    H -->|Chưa| F
-    H -->|Đạt| I[Triển khai và lưu hồ sơ]
-    I --> J[Giám sát, yêu cầu quyền, lưu giữ, sự cố]
-    J --> K{Thay đổi mục đích, dữ liệu hoặc nhà cung cấp?}
-    K -->|Có| B
-    K -->|Không| J
+    F --> G[Test rights, access, sharing, deletion]
+    G --> H{Release criteria met?}
+    H -->|Not yet| F
+    H -->|Met| I[Deploy and archive records]
+    I --> J[Monitor, handle rights, retention, incidents]
+    J --> K{Purpose, data, or vendor changed?}
+    K -->|Yes| B
+    K -->|No| J
 ~~~
 
-Với một thay đổi nhỏ, biểu mẫu sàng lọc có thể ngắn; với xử lý quy mô lớn, dữ liệu nhạy cảm hoặc tác động cao, cần thẩm định sâu hơn. Dù quy mô nào, ít nhất phải trả lời được: **mục đích gì, dữ liệu gì, ai nhận, thời hạn bao lâu, ai chịu trách nhiệm và xử lý yêu cầu của cá nhân như thế nào**.
+For a minor change, screening forms can be brief; for large-scale processing, sensitive data, or high impact, deeper evaluation is required. Regardless of scale, at minimum be able to answer: **what purpose, what data, who receives it, how long kept, who is accountable, and how individual requests are handled**.
 
-### Bộ câu hỏi dùng khi duyệt một tính năng mới
+### Feature Review Questionnaire
 
-Nhóm sản phẩm, kỹ thuật và privacy có thể cùng điền một phiếu ngắn:
+Product, engineering, and privacy teams can jointly complete a short sheet:
 
 ~~~text
-Tên tính năng và owner:
-Đối tượng có dữ liệu:
-Mục đích xử lý (tách từng mục đích):
-Căn cứ/điều kiện xử lý đã được rà soát:
-Dữ liệu và nguồn dữ liệu thực sự cần:
-Dữ liệu bỏ được hoặc thay bằng dữ liệu tổng hợp:
-Hệ thống lưu, log, sao lưu và bên nhận:
-Thông báo/lựa chọn tương ứng với từng mục đích:
-Quyền truy cập, cơ chế quyền, lưu giữ và xóa:
-Rủi ro cho cá nhân, biện pháp giảm thiểu, nhu cầu PIA/DPIA:
-Người phê duyệt, hồ sơ và ngày rà soát lại:
+Feature name and owner:
+Data subjects involved:
+Processing purposes (separated per purpose):
+Reviewed processing basis/conditions:
+Data and data sources genuinely needed:
+Data that can be omitted or replaced with aggregated stats:
+Storage systems, logs, backups, and recipients:
+Notices/choices corresponding to each purpose:
+Access controls, rights mechanisms, retention, and deletion:
+Risks to individuals, mitigations, PIA/DPIA need:
+Approver, records, and next review date:
 ~~~
 
-Phiếu này là đầu vào cho thiết kế và kiểm tra triển khai; nó không thay thế đánh giá pháp lý hay đánh giá tác động bắt buộc.
+This sheet is an input to design and rollout verification; it does not replace legal reviews or mandatory impact assessments.
 
-## 17. Các nhầm lẫn thường gặp
+## 17. Common Misunderstandings
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misunderstanding | Accurate understanding |
 | --- | --- |
-| “Dữ liệu đã được mã hóa nên privacy ổn.” | Mã hóa giảm nguy cơ lộ dữ liệu; vẫn cần mục đích, căn cứ và quyền của cá nhân. |
-| “Đã có chính sách quyền riêng tư thì có thể thu mọi thứ.” | Chính sách phải khớp hoạt động thực tế; thu thập còn phải cần thiết và có căn cứ. |
-| “Người dùng đăng ký nghĩa là đồng ý mọi cách sử dụng.” | Cần đánh giá riêng từng mục đích và yêu cầu về sự đồng ý, nếu áp dụng. |
-| “Đổi tên thành mã ngẫu nhiên là dữ liệu vô danh.” | Nếu có thể liên kết lại với cá nhân, dữ liệu vẫn có thể là dữ liệu cá nhân. |
-| “Xóa trên màn hình là đã xóa toàn bộ.” | Cần xét CSDL, log, cache, báo cáo, sao lưu và bên nhận. |
-| “Nhà cung cấp chịu trách nhiệm nên chúng ta hết trách nhiệm.” | Trách nhiệm phụ thuộc vai trò và luật; tổ chức cần quản lý bên nhận trong phạm vi nghĩa vụ của mình. |
-| “PIA/DPIA là mẫu giấy làm sau khi sản phẩm chạy.” | Đánh giá tác động hữu ích nhất trước khi quyết định thiết kế và khi có thay đổi đáng kể. |
-| “Người dùng yêu cầu xóa là phải xóa mọi dữ liệu tức thì.” | Phạm vi, thời hạn và ngoại lệ phải được xét theo pháp luật; cần giải thích và xử lý phù hợp. |
+| "Data is encrypted so privacy is fine." | Encryption reduces breach risk; purposes, bases, and individual rights are still required. |
+| "We have a privacy policy so we can collect anything." | Policy must match actual operations; collection must still be necessary and grounded. |
+| "User registration means consent to all uses." | Evaluate each purpose and consent requirements separately where applicable. |
+| "Replacing names with random codes makes data anonymous." | If linkable back to individuals, data may still be personal data. |
+| "Deleting from UI deletes everything." | Account for DBs, logs, caches, reports, backups, and recipients. |
+| "Vendor is responsible so we are off the hook." | Accountability depends on roles and law; organizations must govern recipients within their obligations. |
+| "PIA/DPIA is paperwork filled out after launch." | Impact assessments are most valuable before design lock-in and upon major changes. |
+| "User requests deletion so all data must go instantly." | Scope, timelines, and exceptions must follow law; explain and process appropriately. |
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-**Tình huống A.** Nhóm sản phẩm thêm trường “ngày sinh” vào biểu mẫu đăng ký chỉ vì “sau này có thể phân tích”. Hãy trả lời: mục đích nào cần ngày sinh, có phương án ít dữ liệu hơn, có căn cứ phù hợp và thời hạn lưu là gì? Nếu chưa có câu trả lời, chưa nên thu trường này.
+**Scenario A.** A product team adds a "date of birth" field to the registration form just because "we might analyze it later." Answer: what purpose needs date of birth, are there lower-data alternatives, what is the appropriate basis, and what is the retention period? Without answers, do not collect the field yet.
 
-**Tình huống B.** Một SDK phân tích mới tiếp nhận cả IP và mã người dùng dù tài liệu tích hợp chỉ nói “số lượt mở bài”. Nhóm cần làm gì? Kiểm tra payload thực tế; cập nhật inventory, đánh giá bên nhận, mục đích, căn cứ, thông báo, lưu giữ và kiểm soát trước khi triển khai.
+**Scenario B.** A new analytics SDK captures both IP addresses and user IDs even though integration docs only mention "lesson open counts." What should the team do? Inspect actual payloads; update the inventory, assess the recipient, purpose, basis, notice, retention, and controls before rollout.
 
-**Tình huống C.** Người học rút lựa chọn tham gia gợi ý cá nhân hóa. Điều gì cần xác minh? Xem việc xử lý còn tiếp diễn ở ứng dụng, hàng đợi, kho phân tích hay nhà cung cấp không; kiểm tra cơ chế và căn cứ cho việc giữ/xóa dữ liệu đã tạo; lưu bằng chứng đã thực thi và phản hồi.
+**Scenario C.** A learner opts out of personalized recommendations. What needs verification? Check whether processing continues in the app, queues, analytics store, or vendor; verify mechanisms and grounds for retaining/deleting generated data; log execution evidence and respond.
 
-**Tình huống D.** Bộ phận vận hành nói đã hoàn tất xóa tài khoản nhưng còn bản ghi định danh trong dashboard. Bài học chính là gì? Yêu cầu xóa cần bám vào bản đồ toàn bộ dòng dữ liệu; một trạng thái “đã xóa” chỉ đáng tin khi kiểm tra hệ thống liên quan và ngoại lệ phù hợp.
+**Scenario D.** Operations reports account deletion complete, yet an identifying record remains in a dashboard. What is the key takeaway? Deletion requests must follow the full data-flow map; a "deleted" status is credible only after checking dependent systems and valid exceptions.
 
-Trước khi chuyển sang bài tiếp theo, thử viết một đoạn giải thích cho người dùng về một tính năng bạn biết, trong đó nêu được **vì sao thu thập, thu thập gì, chia sẻ cho ai, giữ bao lâu và cách thực hiện quyền**. Nếu chưa thể viết rõ ràng, đó là tín hiệu cần làm rõ thiết kế hoặc quy trình xử lý.
+Before moving to the next lesson, try writing a short user-facing explanation for a feature you know, stating **why it is collected, what is collected, who it is shared with, how long it is kept, and how to exercise rights**. If you cannot write it clearly yet, that signals a need to clarify the design or processing workflow.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Một chương trình privacy tốt trả lời 12 câu hỏi bằng **quyết định cụ thể, kiểm soát có thể thực thi và bằng chứng có thể kiểm tra**. Đặt câu hỏi ngay từ đầu giúp hạn chế thu thập thừa, ngăn sử dụng sai mục đích, thực hiện quyền của cá nhân hiệu quả hơn và giảm chi phí sửa chữa ở giai đoạn vận hành.
+A strong privacy program answers the 12 questions with **concrete decisions, enforceable controls, and auditable evidence**. Asking questions upfront curtails over-collection, prevents purpose misuse, makes individual rights work reliably, and lowers remediation costs in production.

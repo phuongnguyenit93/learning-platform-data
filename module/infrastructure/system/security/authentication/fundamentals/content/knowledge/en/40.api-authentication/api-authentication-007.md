@@ -1,134 +1,134 @@
-# Error response — Thiết kế phản hồi lỗi xác thực API an toàn và nhất quán
+# Error response — Designing safe and consistent API authentication error responses
 
-> **Chương:** Authentication trong API  
-> **Chủ đề:** Error response  
-> **Phạm vi:** Security Authentication Fundamentals — thiết kế HTTP error response cho API có xác thực và phân quyền, dùng đúng status code và authentication challenge, biểu diễn lỗi nhất quán, hỗ trợ retry có kiểm soát và tránh tiết lộ thông tin nhạy cảm.
+> **Chapter:** API Authentication  
+> **Topic:** Error response  
+> **Scope:** Security Authentication Fundamentals — designing HTTP error responses for authenticated and authorized APIs, using appropriate status codes and authentication challenges, structuring consistent error bodies, supporting controlled retries, and preventing sensitive information disclosure.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi request, authentication, authorization, throttling và lỗi phụ thuộc hệ thống.
-2. Chọn HTTP status code phù hợp cho các trường hợp thiếu credential, credential không hợp lệ, thiếu scope và vượt rate limit.
-3. Dùng WWW-Authenticate và Bearer challenge theo ngữ nghĩa HTTP/OAuth.
-4. Phân biệt lỗi tại OAuth token endpoint với lỗi truy cập resource API.
-5. Thiết kế response body nhất quán, có thể máy đọc được, ví dụ theo Problem Details.
-6. Tránh rò rỉ token, account existence, policy nội bộ, key material, stack trace và thông tin hạ tầng.
-7. Hướng dẫn client xử lý retry, refresh token, step-up, reauthentication và backoff đúng cách.
-8. Liên kết error response với audit, correlation ID, metrics và incident response.
-9. Kiểm thử status code, header, response body, CORS, timing và các trường hợp rò rỉ thông tin.
+1. Distinguish request errors, authentication errors, authorization errors, throttling, and system dependency failures.
+2. Select appropriate HTTP status codes for missing credentials, invalid credentials, missing scopes, and rate-limit breaches.
+3. Use `WWW-Authenticate` and Bearer challenges according to HTTP/OAuth semantics.
+4. Distinguish OAuth token endpoint errors from resource API access errors.
+5. Design consistent, machine-readable response bodies, such as Problem Details.
+6. Prevent leakage of tokens, account existence, internal policies, key material, stack traces, and infrastructure details.
+7. Guide clients on properly handling retries, token refreshes, step-up, reauthentication, and backoff.
+8. Connect error responses with audits, correlation IDs, metrics, and incident response.
+9. Test status codes, headers, response bodies, CORS, timing, and information disclosure cases.
 
-## 1. Error response trong API authentication là gì?
+## 1. What is an error response in API authentication?
 
-Error response là phản hồi cho biết một API request không thể được xử lý như yêu cầu. Với API có xác thực, lỗi có thể xuất hiện ở nhiều giai đoạn: request không hợp lệ, không có credential, credential không được chấp nhận, principal không có quyền, request vượt giới hạn hoặc hệ thống phụ thuộc không khả dụng.
+An error response indicates that an API request could not be processed as requested. In authenticated APIs, errors can occur across multiple stages: invalid request syntax, missing credentials, rejected credentials, insufficient permissions, rate limits exceeded, or unavailable dependencies.
 
-Một error response tốt cần trả lời đúng mức những câu hỏi sau:
+A well-designed error response answers these questions appropriately:
 
-- Client cần thay đổi request, xác thực lại, xin thêm quyền hay chờ rồi thử lại?
-- Request bị từ chối vì credential thiếu, không hợp lệ hay không đủ quyền?
-- Có thể retry an toàn không?
-- Nếu retry, client cần chờ bao lâu?
-- Có mã lỗi ổn định nào để client hoặc support tra cứu?
+- Should the client fix the request, reauthenticate, request broader permissions, or wait and retry?
+- Was the request rejected due to missing credentials, invalid credentials, or insufficient privileges?
+- Can the request be safely retried?
+- If retrying, how long should the client wait?
+- Is there a stable error code for the client or support team to look up?
 
-Response đồng thời là một ranh giới bảo mật. Nó được gửi tới caller, có thể là ứng dụng hợp lệ, browser, SDK, proxy hoặc attacker. Vì vậy, response phải cung cấp đủ thông tin để client hành động nhưng không tiết lộ bí mật hoặc trạng thái nội bộ không cần thiết.
+Responses are also a security boundary. They are delivered to callers—legitimate apps, browsers, SDKs, proxies, or attackers. Therefore, responses must provide enough guidance for clients to act without exposing secrets or unnecessary internal state.
 
-### Những thành phần của một error response
+### Components of an error response
 
 - HTTP status code;
-- Header có ý nghĩa giao thức như WWW-Authenticate, Retry-After hoặc Content-Type;
-- Response body với error code/type và mô tả an toàn;
-- Correlation/request ID để tra cứu log;
-- Cache policy phù hợp;
-- CORS header nếu request đi từ browser origin được phép.
+- Protocol-meaningful headers such as `WWW-Authenticate`, `Retry-After`, or `Content-Type`;
+- Response body with error code/type and safe description;
+- Correlation/request ID for log lookup;
+- Appropriate cache policy;
+- CORS headers if the request originates from an allowed browser origin.
 
-Không nên dùng một HTTP 200 cho mọi kết quả rồi đặt success=false trong JSON. Status code là một phần của giao thức HTTP; proxy, browser, SDK, monitoring và client retry logic dựa vào nó.
+Never return HTTP 200 for every outcome with `success=false` inside JSON. Status codes are part of the HTTP protocol; proxies, browsers, SDKs, monitoring, and client retry logic rely on them.
 
-## 2. Phân biệt các lớp lỗi
+## 2. Distinguishing error classes
 
-API nên phân loại lỗi theo giai đoạn để trả đúng status và hướng xử lý.
+APIs should classify errors by processing stage to return accurate status codes and guidance.
 
-| Lớp | Ví dụ | Hành vi phù hợp |
+| Class | Example | Appropriate behavior |
 | --- | --- | --- |
-| Request syntax/validation | JSON sai, thiếu field bắt buộc | 400 hoặc 422 theo quy ước API |
-| Authentication missing | Không có credential cần thiết | 401 và challenge phù hợp |
-| Authentication invalid | Token hết hạn, chữ ký sai, issuer/audience không hợp lệ | 401 và challenge/error code phù hợp |
-| Authorization denied | Token hợp lệ nhưng thiếu scope/role | 403 hoặc 404 theo chính sách che giấu resource |
-| Rate limit | Caller vượt giới hạn | 429 và Retry-After khi xác định được |
-| Dependency unavailable | Identity provider, introspection hoặc key service tạm lỗi | 503 hoặc lỗi gateway phù hợp |
-| Internal failure | Lỗi không dự kiến trong API | 500 với body chung, không lộ chi tiết |
+| Request syntax/validation | Malformed JSON, missing required field | 400 or 422 per API convention |
+| Authentication missing | Required credential absent | 401 and appropriate challenge |
+| Authentication invalid | Expired token, bad signature, invalid issuer/audience | 401 and appropriate challenge/error code |
+| Authorization denied | Valid token missing scope/role | 403 or 404 per resource-concealment policy |
+| Rate limit | Caller exceeds quota | 429 and `Retry-After` when determinable |
+| Dependency unavailable | Identity provider, introspection, or key service temporarily failing | 503 or appropriate gateway error |
+| Internal failure | Unexpected API error | 500 with generic body, no details leaked |
 
-Không biến mọi lỗi thành 401. Nếu token hợp lệ nhưng người dùng không có quyền, trả 401 có thể khiến client refresh token lặp vô ích và che khuất lỗi authorization.
+Never collapse every error into 401. If a token is valid but the user lacks permission, returning 401 can trigger fruitless client token-refresh loops and obscure authorization errors.
 
-## 3. HTTP status code cho lỗi authentication và authorization
+## 3. HTTP status codes for authentication and authorization errors
 
 ### 400 Bad Request
 
-Dùng khi request không hợp lệ về cú pháp hoặc cấu trúc, ví dụ thiếu tham số bắt buộc, JSON không parse được hoặc tham số giao thức sai định dạng.
+Used when a request is syntactically or structurally invalid, such as missing required parameters, unparseable JSON, or malformed protocol parameters.
 
-Trong OAuth, token endpoint thường dùng 400 cho nhiều lỗi protocol như invalid_request, invalid_grant hoặc unsupported_grant_type. Cần theo đúng đặc tả endpoint, không suy ra rằng mọi lỗi credential đều phải là 401.
+In OAuth, the token endpoint commonly returns 400 for protocol errors like `invalid_request`, `invalid_grant`, or `unsupported_grant_type`. Follow the endpoint's specification rather than assuming all credential errors must be 401.
 
 ### 401 Unauthorized
 
-401 có nghĩa request chưa có credential xác thực hợp lệ cho tài nguyên. Ví dụ:
+401 indicates the request lacks valid authentication credentials for the resource. Examples:
 
-- Không gửi Authorization header trong khi endpoint yêu cầu xác thực;
-- Bearer token không hợp lệ hoặc hết hạn;
-- Chữ ký token sai;
-- Token có issuer/audience không được chấp nhận;
-- Token đã bị thu hồi và verifier có thể xác định điều đó.
+- `Authorization` header omitted on an endpoint requiring authentication;
+- Invalid or expired bearer token;
+- Invalid token signature;
+- Unacceptable token issuer/audience;
+- Revoked token detected by the verifier.
 
-Theo HTTP semantics, server tạo response 401 cần gửi WWW-Authenticate challenge cho ít nhất một authentication scheme áp dụng. Header này giúp client biết phương thức xác thực được yêu cầu.
+Per HTTP semantics, a server generating a 401 response should send a `WWW-Authenticate` challenge for at least one applicable authentication scheme. This header tells the client which authentication mechanism is required.
 
 ### 403 Forbidden
 
-403 phù hợp khi server hiểu request và danh tính/credential đã được xác thực nhưng caller không có quyền thực hiện hành động. Ví dụ:
+403 applies when the server understood the request and authenticated the identity/credential, yet the caller lacks permission for the action. Examples:
 
-- Token hợp lệ nhưng thiếu scope;
-- Principal không có role cần thiết;
-- Policy từ chối thao tác trên resource;
-- Account đã xác thực nhưng không được phép dùng API này.
+- Valid token missing required scope;
+- Principal missing required role;
+- Policy denies the operation on the resource;
+- Authenticated account not permitted to use this API.
 
-Không nên trả chi tiết policy, role nội bộ hoặc tên resource nhạy cảm nếu caller không được phép biết.
+Avoid disclosing internal policies, internal role names, or sensitive resource names the caller is not authorized to know.
 
 ### 404 Not Found
 
-API có thể trả 404 thay cho 403 khi cần che giấu sự tồn tại của resource. Ví dụ, người dùng không được phép biết một hồ sơ riêng tư có tồn tại hay không.
+An API may return 404 instead of 403 when hiding the existence of a resource. For example, a user not permitted to know whether a private record exists.
 
-Đây là lựa chọn theo threat model và consistency của API, không phải cách thay thế 403 cho mọi lỗi quyền. Cùng một loại truy vấn nên có hành vi nhất quán để tránh side channel qua status, body hoặc timing.
+This is a threat-model and API-consistency decision, not a blanket replacement for 403 on all permission errors. Identical query classes should behave consistently to prevent side channels via status, body, or timing.
 
 ### 407 Proxy Authentication Required
 
-407 dành cho proxy yêu cầu client xác thực với proxy. Nó không thay thế 401 của origin server. Proxy dùng header Proxy-Authenticate và client có thể gửi Proxy-Authorization theo cơ chế tương ứng.
+407 applies when a proxy requires the client to authenticate to the proxy. It does not replace origin-server 401 responses. Proxies emit `Proxy-Authenticate`, and clients supply `Proxy-Authorization` accordingly.
 
 ### 429 Too Many Requests
 
-429 cho biết caller đã gửi quá nhiều request trong khoảng thời gian nhất định. Có thể kèm Retry-After để hướng dẫn thời điểm thử lại. Rate limit có thể dựa trên client, principal, tenant, IP, route hoặc quota.
+429 signals the caller sent too many requests within a window. It may include `Retry-After` to guide when to retry. Rate limits may key on client, principal, tenant, IP, route, or quota.
 
-Không dùng 429 để biểu diễn token không hợp lệ hoặc thiếu quyền. Cần phân biệt abuse throttling với policy denial.
+Never use 429 to represent invalid tokens or missing permissions. Keep abuse throttling distinct from policy denials.
 
-### 500 và 503
+### 500 and 503
 
-- **500 Internal Server Error:** lỗi nội bộ không dự kiến; response công khai không nên chứa exception hoặc stack trace.
-- **503 Service Unavailable:** dịch vụ tạm thời không thể xử lý, ví dụ dependency thiết yếu đang outage hoặc hệ thống đang maintenance. Có thể kèm Retry-After nếu thời gian dự kiến có ý nghĩa.
+- **500 Internal Server Error:** unexpected internal fault; public responses must never expose exceptions or stack traces.
+- **503 Service Unavailable:** service temporarily unable to process requests, such as an essential dependency outage or maintenance. May include `Retry-After` if an estimate is meaningful.
 
-Nếu token introspection service tạm unavailable, không được tự động coi token là hợp lệ. Policy fail-open/fail-closed phải được quyết định theo mức rủi ro của resource; response cần phản ánh service availability thay vì giả vờ rằng credential sai.
+If the token introspection service is temporarily unavailable, never treat the token as valid by default. Fail-open/fail-closed policies must reflect resource risk; responses should reflect service availability rather than pretending the credentials are wrong.
 
-### Bảng chọn nhanh
+### Quick selection table
 
-| Tình huống | Status thường dùng | Header/hành vi |
+| Scenario | Common status | Header/behavior |
 | --- | --- | --- |
-| Thiếu bearer token | 401 | WWW-Authenticate: Bearer |
-| Bearer token không hợp lệ | 401 | Bearer challenge, error=invalid_token khi phù hợp |
-| Token hợp lệ nhưng thiếu scope | 403 | Bearer challenge có thể nêu insufficient_scope |
-| Request sai cú pháp | 400 | Body mô tả lỗi request an toàn |
-| Body đúng cú pháp nhưng vi phạm validation | 422 theo API convention | Problem Details hoặc validation errors |
-| Vượt rate limit | 429 | Retry-After nếu có thể |
-| Identity dependency tạm outage | 503 | Retry-After khi xác định được |
-| Lỗi không dự kiến | 500 | Mã lỗi chung và correlation ID |
+| Missing bearer token | 401 | `WWW-Authenticate: Bearer` |
+| Invalid bearer token | 401 | Bearer challenge, `error="invalid_token"` when appropriate |
+| Valid token missing scope | 403 | Bearer challenge may specify `insufficient_scope` |
+| Malformed request syntax | 400 | Safe request error description body |
+| Valid syntax failing domain validation | 422 per API convention | Problem Details or validation errors |
+| Rate limit exceeded | 429 | `Retry-After` where feasible |
+| Identity dependency temporary outage | 503 | `Retry-After` when determinable |
+| Unexpected failure | 500 | Generic error code and correlation ID |
 
-## 4. WWW-Authenticate và authentication challenge
+## 4. WWW-Authenticate and authentication challenges
 
-WWW-Authenticate là header HTTP cho biết authentication scheme mà resource server chấp nhận hoặc yêu cầu. Với bearer token, challenge thường có dạng:
+`WWW-Authenticate` is an HTTP header indicating which authentication scheme the resource server accepts or requires. For bearer tokens, a challenge typically looks like:
 
 `````````http
 HTTP/1.1 401 Unauthorized
@@ -142,17 +142,17 @@ Content-Type: application/json
 }
 `````````
 
-Realm giúp phân vùng không gian bảo vệ. Không đưa thông tin bí mật hoặc tên hệ thống nội bộ vào realm.
+`realm` partitions the protection space. Never embed secrets or internal system names inside `realm`.
 
 ### Bearer error parameters
 
-RFC 6750 định nghĩa các error value quan trọng cho bearer token:
+RFC 6750 defines key error values for bearer tokens:
 
-- **invalid_request:** request thiếu tham số, chứa nhiều phương thức truyền token hoặc sai định dạng theo profile;
-- **invalid_token:** access token hết hạn, bị thu hồi, sai chữ ký hoặc không hợp lệ;
-- **insufficient_scope:** token không có quyền cần thiết.
+- **`invalid_request`:** request missing a parameter, contains multiple token methods, or violates profile syntax;
+- **`invalid_token`:** access token expired, revoked, invalid signature, or otherwise invalid;
+- **`insufficient_scope`:** token lacks required privileges.
 
-Ví dụ token không hợp lệ:
+Invalid token example:
 
 `````````http
 HTTP/1.1 401 Unauthorized
@@ -160,7 +160,7 @@ WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 Cache-Control: no-store
 `````````
 
-Ví dụ thiếu scope:
+Insufficient scope example:
 
 `````````http
 HTTP/1.1 403 Forbidden
@@ -169,32 +169,32 @@ WWW-Authenticate: Bearer realm="orders-api",
 Cache-Control: no-store
 `````````
 
-Chỉ nêu scope cần thiết nếu việc tiết lộ tên scope không làm lộ cấu trúc quyền nhạy cảm. Không đưa token value, chữ ký, claim riêng tư hoặc lý do xác minh nội bộ vào challenge.
+Include required scope names only if disclosing them does not leak sensitive privilege structures. Never place token values, signatures, private claims, or internal verification logic inside challenges.
 
-### Khi không có credential
+### When no credential is present
 
-Nếu endpoint yêu cầu bearer authentication nhưng request không gửi token, server có thể trả 401 với WWW-Authenticate: Bearer mà không cần error=invalid_token. Không khẳng định token invalid khi client chưa gửi token.
+If an endpoint requires bearer authentication and the request includes no token, the server can return 401 with `WWW-Authenticate: Bearer` without `error="invalid_token"`. Do not assert a token is invalid when the client sent none.
 
-## 5. Lỗi tại OAuth token endpoint và resource API
+## 5. OAuth token endpoint vs. resource API errors
 
-OAuth có các endpoint và vai trò khác nhau. Cần phân biệt lỗi khi client xin token với lỗi khi gọi API bằng access token.
+OAuth defines distinct endpoints and roles. Distinguish errors when a client requests a token from errors when calling an API with an access token.
 
 ### Token endpoint
 
-Client gửi grant request tới authorization server. Một số error code tiêu biểu:
+Clients submit grant requests to the authorization server. Typical error codes:
 
-| Error | Ý nghĩa |
+| Error | Meaning |
 | --- | --- |
-| invalid_request | Request thiếu tham số, chứa giá trị không hợp lệ hoặc lặp tham số |
-| invalid_client | Client authentication thất bại |
-| invalid_grant | Authorization grant hoặc refresh token không hợp lệ, hết hạn, bị thu hồi hoặc không khớp client |
-| unauthorized_client | Client không được phép dùng grant type này |
-| unsupported_grant_type | Grant type không được authorization server hỗ trợ |
-| invalid_scope | Scope được yêu cầu không hợp lệ hoặc vượt quyền được cấp |
+| `invalid_request` | Request missing parameters, contains invalid values, or duplicates parameters |
+| `invalid_client` | Client authentication failed |
+| `invalid_grant` | Authorization grant or refresh token is invalid, expired, revoked, or mismatched to client |
+| `unauthorized_client` | Client not permitted to use this grant type |
+| `unsupported_grant_type` | Grant type unsupported by authorization server |
+| `invalid_scope` | Requested scope invalid or exceeds granted permissions |
 
-OAuth token endpoint thường trả JSON với HTTP 400 cho lỗi request/grant và có quy tắc riêng cho client authentication, tùy phương thức xác thực client và đặc tả áp dụng. Không trả thông tin giúp attacker dò client secret hoặc xác định chính xác tài khoản người dùng.
+OAuth token endpoints typically return JSON with HTTP 400 for request/grant errors and apply specific rules for client authentication depending on the authentication method and specification. Never return hints helping attackers probe client secrets or pinpoint user accounts.
 
-Ví dụ minh họa:
+Illustrative example:
 
 `````````http
 HTTP/1.1 400 Bad Request
@@ -208,41 +208,41 @@ Pragma: no-cache
 }
 `````````
 
-Không trả lại authorization code, refresh token hoặc client secret trong error_description.
+Never echo authorization codes, refresh tokens, or client secrets in `error_description`.
 
 ### Resource API
 
-Resource server nhận access token và quyết định có cho phép truy cập resource hay không. Nó có thể trả:
+The resource server receives an access token and decides whether to allow resource access. It may return:
 
-- 401 khi token thiếu hoặc không hợp lệ;
-- 403 khi token hợp lệ nhưng không đủ scope/quyền;
-- 429 khi vượt rate limit;
-- 503 khi dependency cần thiết không khả dụng.
+- 401 when the token is missing or invalid;
+- 403 when the token is valid but lacks scope/permissions;
+- 429 when rate limits are exceeded;
+- 503 when a required dependency is unavailable.
 
-Không dùng error code của token endpoint như invalid_grant cho lỗi truy cập resource API nếu semantics không phù hợp.
+Never reuse token-endpoint error codes like `invalid_grant` for resource API access errors when semantics do not match.
 
-## 6. Thiết kế response body nhất quán
+## 6. Designing consistent response bodies
 
-Response body nên có cấu trúc ổn định để SDK và ứng dụng xử lý tự động. Không nên phụ thuộc vào việc parse câu tiếng Việt/Anh tự do.
+Response bodies should follow a stable structure so SDKs and applications can handle them programmatically. Never rely on parsing free-form English or localized sentences.
 
-### Các trường gợi ý
+### Suggested fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| type | URI định danh loại lỗi, nếu dùng Problem Details |
-| title | Tiêu đề ngắn, ổn định theo loại lỗi |
-| status | HTTP status code |
-| detail | Mô tả an toàn cho người tích hợp |
-| instance | URI/reference cho occurrence cụ thể, nếu phù hợp |
-| code | Mã lỗi ổn định của API |
-| request_id | ID để support/operations tra cứu |
-| errors | Chi tiết validation theo field, chỉ khi an toàn |
+| `type` | URI identifying the error type, when using Problem Details |
+| `title` | Short, stable summary for the error type |
+| `status` | HTTP status code |
+| `detail` | Safe explanation for integrators |
+| `instance` | URI/reference for the specific occurrence, if applicable |
+| `code` | Stable API error code |
+| `request_id` | ID for support/operations lookup |
+| `errors` | Per-field validation details, only when safe |
 
 ### Problem Details
 
-RFC 9457 định nghĩa Problem Details cho HTTP APIs với media type application/problem+json. Các thành phần chuẩn gồm type, title, status, detail và instance; API có thể thêm extension member như code hoặc request_id.
+RFC 9457 defines Problem Details for HTTP APIs using media type `application/problem+json`. Standard members are `type`, `title`, `status`, `detail`, and `instance`; APIs may add extension members such as `code` or `request_id`.
 
-Ví dụ:
+Example:
 
 `````````http
 HTTP/1.1 403 Forbidden
@@ -260,99 +260,99 @@ Cache-Control: no-store
 }
 `````````
 
-URI trong type có thể là tài liệu mô tả lỗi. Không bắt buộc type phải trỏ tới một trang có nội dung chi tiết, nhưng nó nên ổn định và có ngữ nghĩa nhất quán.
+The URI in `type` can reference error documentation. It need not resolve to an elaborate web page, though it should remain stable with consistent semantics.
 
-### Một response schema không cần làm mọi lỗi giống hệt nhau
+### One schema need not make every error identical
 
-Validation error có thể cần danh sách field; authentication error thường không cần chi tiết về credential; dependency failure có thể cần retry guidance. Điều quan trọng là các trường lõi, mã lỗi và semantics ổn định.
+Validation errors may list affected fields; authentication errors typically omit credential details; dependency failures may include retry guidance. What matters is keeping core fields, error codes, and semantics consistent.
 
-## 7. Không tiết lộ thông tin nhạy cảm trong error response
+## 7. Preventing sensitive information disclosure in error responses
 
-Error response là dữ liệu có thể bị caller lưu lại, chụp màn hình, gửi qua support ticket hoặc ghi vào telemetry. Chỉ trả thông tin cần thiết cho client hành động.
+Error responses may be logged by callers, screenshotted, pasted into support tickets, or captured in telemetry. Return only what the client needs to act.
 
-### Không bao giờ trả
+### Never return
 
-- Password, password hash hoặc password candidate;
-- Access token, refresh token, ID token hoặc authorization code;
-- Session cookie, CSRF token hoặc API key;
-- Private key, client secret, signing key hoặc TOTP seed;
-- Raw authorization header;
-- Stack trace, exception message nội bộ hoặc đường dẫn filesystem;
-- SQL query, tên bảng nội bộ hoặc connection string;
-- JWKS/private key location, secret manager path hoặc internal hostname;
-- Toàn bộ claims của token khi không cần;
-- Nội dung assertion SAML hoặc raw authenticator response.
+- Passwords, password hashes, or password candidates;
+- Access tokens, refresh tokens, ID tokens, or authorization codes;
+- Session cookies, CSRF tokens, or API keys;
+- Private keys, client secrets, signing keys, or TOTP seeds;
+- Raw `Authorization` headers;
+- Stack traces, internal exception messages, or filesystem paths;
+- SQL queries, internal table names, or connection strings;
+- JWKS/private key locations, secret manager paths, or internal hostnames;
+- Full token claims unnecessarily;
+- SAML assertion contents or raw authenticator responses.
 
-### Tránh account enumeration
+### Preventing account enumeration
 
-Nếu login API hoặc API tra cứu account có thể bị dùng để dò user, tránh phân biệt công khai giữa account không tồn tại, account bị disable, password sai, account bị khóa do policy và recovery factor chưa đăng ký.
+Where login or account lookup APIs could be used to probe users, avoid publicly distinguishing nonexistent accounts, disabled accounts, wrong passwords, policy-locked accounts, and unenrolled recovery factors.
 
-Có thể dùng response chung ở public boundary, trong khi audit nội bộ giữ reason code chính xác. Cần kiểm tra cả status, body, header, redirect, response size và timing; chỉ đổi message nhưng để status khác nhau vẫn có thể rò rỉ.
+Return a generic response at the public boundary while retaining precise reason codes in internal audit logs. Check status, body, headers, redirects, response sizes, and timing; changing only the message while differing in status codes still leaks state.
 
-### Không lộ policy nội bộ
+### Never expose internal policies
 
-Không trả risk score, ngưỡng lockout, số lần thử còn lại, danh sách device đã biết hoặc rule phát hiện fraud cho caller chưa được tin cậy. Những dữ liệu này có thể giúp attacker điều chỉnh chiến thuật.
+Never return risk scores, lockout thresholds, remaining attempt counts, known device lists, or fraud detection rules to untrusted callers. Such data helps attackers tune their evasion tactics.
 
-### Timing và side channel
+### Timing and side channels
 
-Không nhất thiết mọi lỗi phải có thời gian xử lý giống hệt nhau, nhưng cần tránh khác biệt lớn và ổn định làm lộ account existence hoặc credential state. Dùng cùng quy trình kiểm tra, response envelope và giới hạn timing khi threat model yêu cầu.
+Every error need not take identical execution time, yet avoid large, consistent timing differences that reveal account existence or credential state. Use uniform verification flows, response envelopes, and timing mitigations where required by the threat model.
 
-## 8. Error code ổn định và localization
+## 8. Stable error codes and localization
 
-Client nên dựa vào machine-readable code, không parse message tự do.
+Clients should rely on machine-readable codes, not free-form message parsing.
 
-| Code | Ý nghĩa |
+| Code | Meaning |
 | --- | --- |
-| AUTHENTICATION_REQUIRED | Cần credential |
-| INVALID_ACCESS_TOKEN | Access token không hợp lệ |
-| TOKEN_EXPIRED | Token hết hạn, nếu policy cho phép phân biệt |
-| INSUFFICIENT_SCOPE | Token thiếu scope |
-| ACCESS_DENIED | Policy từ chối truy cập |
-| RESOURCE_NOT_FOUND | Resource không tồn tại hoặc được che giấu |
-| RATE_LIMITED | Vượt rate limit |
-| AUTH_DEPENDENCY_UNAVAILABLE | Dependency xác thực tạm unavailable |
-| REQUEST_INVALID | Request sai cấu trúc |
-| INTERNAL_ERROR | Lỗi nội bộ không dự kiến |
+| `AUTHENTICATION_REQUIRED` | Credential required |
+| `INVALID_ACCESS_TOKEN` | Access token is invalid |
+| `TOKEN_EXPIRED` | Token expired, if policy permits distinguishing |
+| `INSUFFICIENT_SCOPE` | Token lacks required scope |
+| `ACCESS_DENIED` | Policy denied access |
+| `RESOURCE_NOT_FOUND` | Resource does not exist or is concealed |
+| `RATE_LIMITED` | Rate limit exceeded |
+| `AUTH_DEPENDENCY_UNAVAILABLE` | Authentication dependency temporarily unavailable |
+| `REQUEST_INVALID` | Malformed request structure |
+| `INTERNAL_ERROR` | Unexpected internal error |
 
-Không tạo code mới cho mọi biến thể kỹ thuật. Giữ code ổn định qua phiên bản; thêm chi tiết an toàn vào extension field hoặc audit reason.
+Do not mint a new code for every minor technical variant. Keep codes stable across versions; place safe details in extension fields or internal audit reasons.
 
 ### Message localization
 
-Message có thể được dịch theo Accept-Language hoặc locale của client. Tuy nhiên:
+Messages may be localized via `Accept-Language` or client locale. However:
 
-- Code không được dịch;
-- Status/header không phụ thuộc ngôn ngữ;
-- Không dùng message làm protocol contract;
-- Không đưa nội dung nhạy cảm vào bản dịch;
-- Fallback language cần được xác định.
+- Codes must never be translated;
+- Statuses/headers must not vary by language;
+- Messages must never serve as protocol contracts;
+- Sensitive content must never enter translations;
+- A default fallback language must be defined.
 
-## 9. Retry, refresh token và reauthentication
+## 9. Retries, token refreshes, and reauthentication
 
-Không phải lỗi nào cũng nên retry. Retry sai cách có thể gây token refresh storm, tăng tải identity provider hoặc tạo vòng lặp vô hạn.
+Not every error should be retried. Improper retries cause token refresh storms, overload identity providers, or trigger infinite loops.
 
-| Response | Hành động client gợi ý |
+| Response | Suggested client action |
 | --- | --- |
-| 400 request invalid | Sửa request; không retry nguyên trạng |
-| 401 token invalid/expired | Thực hiện refresh/re-authentication theo policy một lần; tránh loop |
-| 403 insufficient scope | Xin scope/consent hoặc hiển thị quyền thiếu; refresh token đơn thuần không tự cấp quyền |
-| 404 resource hidden/not found | Không retry vô hạn; xử lý như resource không khả dụng |
-| 429 rate limited | Tôn trọng Retry-After và exponential backoff có jitter |
-| 500 | Retry có giới hạn chỉ khi thao tác an toàn/idempotent |
-| 503 dependency unavailable | Backoff, circuit breaker và retry theo policy |
+| 400 request invalid | Fix request; do not retry verbatim |
+| 401 token invalid/expired | Perform a single policy-compliant refresh/reauthentication; prevent loops |
+| 403 insufficient scope | Request required scope/consent or surface missing permission; refreshing the same token will not add permissions |
+| 404 resource hidden/not found | Do not retry indefinitely; treat as unavailable resource |
+| 429 rate limited | Honor `Retry-After` and exponential backoff with jitter |
+| 500 | Bounded retries only when operation is safe/idempotent |
+| 503 dependency unavailable | Backoff, circuit breaker, and policy-governed retry |
 
-### Khi gặp 401
+### On receiving 401
 
-Client có thể thử refresh access token nếu refresh token hợp lệ và được phép dùng, lỗi có thể giải quyết bằng refresh, refresh chưa thất bại trước đó trong cùng request flow và không có dấu hiệu refresh token bị revoke hoặc reuse.
+A client may attempt to refresh an access token only if a valid refresh token is available and permitted, the failure is refresh-resolvable, no refresh has already failed in the same request flow, and there is no sign of refresh token revocation or reuse.
 
-Nếu refresh thất bại với invalid_grant, client nên xóa trạng thái credential cục bộ phù hợp và yêu cầu người dùng đăng nhập lại. Không gửi refresh token tới resource API để thử lại.
+If refresh fails with `invalid_grant`, the client should clear local credential state appropriately and prompt the user to sign in again. Never send a refresh token to a resource API to retry.
 
-### Khi gặp 403
+### On receiving 403
 
-Không tự động refresh lặp. Nếu token hợp lệ nhưng thiếu scope, client cần yêu cầu quyền/consent phù hợp hoặc thông báo người dùng. Server vẫn phải thực hiện authorization ở mỗi request.
+Never enter automatic refresh loops. If a valid token lacks scope, the client must request appropriate permissions/consent or notify the user. The server must still enforce authorization on every request.
 
-## 10. Retry-After và rate limit headers
+## 10. Retry-After and rate limit headers
 
-429 có thể đi kèm Retry-After:
+429 may include `Retry-After`:
 
 `````````http
 HTTP/1.1 429 Too Many Requests
@@ -369,54 +369,54 @@ Content-Type: application/problem+json
 }
 `````````
 
-Retry-After có thể biểu diễn số giây hoặc HTTP date theo HTTP semantics. Client cần xử lý cả hai dạng nếu API hỗ trợ.
+`Retry-After` may express delay seconds or an HTTP date per HTTP semantics. Clients should handle both formats if supported by the API.
 
 ### Rate limit headers
 
-API có thể cung cấp các header quota như limit, remaining và reset theo convention đã công bố. Không có một bộ header rate limit duy nhất được mọi API sử dụng giống nhau; tài liệu API cần xác định tên, đơn vị và semantics.
+APIs may emit quota headers such as limit, remaining, and reset per published conventions. No single set of rate limit headers is universal across all APIs; API documentation should specify exact names, units, and semantics.
 
 ### Backoff
 
-Client nên ưu tiên Retry-After khi có, dùng exponential backoff với jitter khi không có hướng dẫn cụ thể, đặt maximum retry và deadline, không retry request không idempotent nếu không có idempotency key, và dừng retry khi nhận lỗi authentication/authorization không thể tự khắc phục.
+Clients should prioritize `Retry-After` when present, fall back to exponential backoff with jitter when unspecified, set maximum retries and deadlines, avoid retrying non-idempotent requests without an idempotency key, and stop retrying upon unrecoverable authentication/authorization errors.
 
-## 11. CORS và browser client
+## 11. CORS and browser clients
 
-Browser có thể không cho JavaScript đọc response nếu CORS header không hợp lệ, ngay cả khi server đã trả error body đúng. Vì vậy, API cần áp dụng CORS policy nhất quán cho cả success và error response.
+Browsers may block JavaScript from reading responses if CORS headers are missing or invalid, even when the server returns a well-formed error body. Therefore, APIs must apply CORS policies consistently to both success and error responses.
 
-### Kiểm soát
+### Controls
 
-- Chỉ cho phép origin được phê duyệt;
-- Không dùng wildcard origin cùng credentials;
-- Thêm CORS header cần thiết trên các nhánh 401, 403, 429, 500 và 503;
-- Xử lý OPTIONS preflight đúng;
-- Không phản chiếu Origin tùy tiện;
-- Không cho CORS trở thành cơ chế xác thực hoặc authorization.
+- Permit only approved origins;
+- Never combine wildcard origin with credentials;
+- Include required CORS headers on 401, 403, 429, 500, and 503 branches;
+- Handle `OPTIONS` preflight requests properly;
+- Never reflect arbitrary `Origin` headers;
+- Never treat CORS as an authentication or authorization mechanism.
 
-CORS là chính sách browser kiểm soát việc script đọc response; nó không ngăn mọi client ngoài browser gọi API. Server vẫn phải xác thực và phân quyền từng request.
+CORS is a browser policy regulating script response access; it does not block non-browser clients from calling the API. The server must still authenticate and authorize every request.
 
-## 12. Cache và error response
+## 12. Caching and error responses
 
-Error response có thể chứa trạng thái xác thực hoặc thông tin cá nhân. Không để intermediary cache phản hồi nhạy cảm theo cách làm lộ dữ liệu giữa người dùng.
+Error responses may contain authentication state or personal details. Never allow intermediaries to cache sensitive responses in ways that leak data across users.
 
-### Gợi ý
+### Recommendations
 
-- Dùng Cache-Control: no-store cho response chứa token/authentication detail hoặc dữ liệu nhạy cảm;
-- Cân nhắc private/no-cache tùy semantics và threat model;
-- Không cache 401/403 theo key thiếu Authorization context;
-- Đảm bảo CDN/gateway không bỏ qua Vary hoặc cache key cần thiết;
-- Không để proxy cache error của một user rồi trả cho user khác.
+- Use `Cache-Control: no-store` for responses containing token/authentication details or sensitive data;
+- Consider `private`/`no-cache` based on semantics and threat model;
+- Never cache 401/403 under keys lacking `Authorization` context;
+- Ensure CDNs/gateways respect `Vary` and required cache keys;
+- Never let a proxy cache one user's error and serve it to another user.
 
-Cache policy cần được xác định theo loại response và kiến trúc. Không cache một error response có thể phụ thuộc principal nếu cache không phân biệt principal đúng cách.
+Cache policies must fit the response type and architecture. Never cache principal-dependent error responses unless the cache isolates principals properly.
 
-## 13. Correlation ID, audit và observability
+## 13. Correlation IDs, auditing, and observability
 
-Error response cần giúp support và security team tìm được sự kiện phía server mà không phải tiết lộ chi tiết nội bộ.
+Error responses should help support and security teams locate server-side events without exposing internal details.
 
 ### Correlation/request ID
 
-Server nên tạo request ID khó va chạm và ghi nó trong response. Nếu nhận correlation ID từ client, cần xác thực định dạng, giới hạn độ dài và tránh tin nó như định danh duy nhất; server có thể tạo ID riêng rồi liên kết với trace context.
+The server should generate collision-resistant request IDs and return them in responses. If accepting a client-supplied correlation ID, validate its format, bound its length, and avoid trusting it as unique; the server can mint its own ID and link it to trace context.
 
-Ví dụ:
+Example:
 
 `````````http
 HTTP/1.1 401 Unauthorized
@@ -425,30 +425,30 @@ X-Request-ID: req-5c21d8
 Cache-Control: no-store
 `````````
 
-### Audit event
+### Audit events
 
-Nên ghi event name và timestamp, request/correlation ID, service/route/method, subject/client reference nếu xác định được, authentication method và token validation outcome, authorization decision và policy version, reason code nội bộ, rate-limit decision, dependency status và response status.
+Record event name and timestamp, request/correlation ID, service/route/method, subject/client reference if determined, authentication method and token validation outcome, authorization decision and policy version, internal reason code, rate-limit decision, dependency status, and response status.
 
-Không ghi Authorization header, raw token, cookie, password, secret hoặc private key. Log reason code có thể chi tiết hơn response công khai, nhưng vẫn cần data minimization và access control.
+Never log `Authorization` headers, raw tokens, cookies, passwords, secrets, or private keys. Logged reason codes can be more detailed than public responses, while still observing data minimization and access controls.
 
 ### Metrics
 
-- 401 rate theo route/client/method;
-- 403 rate theo scope/resource class;
-- 429 rate và retry behavior;
-- 5xx rate liên quan identity dependency;
+- 401 rate by route/client/method;
+- 403 rate by scope/resource class;
+- 429 rate and retry behavior;
+- 5xx rate tied to identity dependencies;
 - Token refresh failure rate;
 - Error code distribution;
 - CORS preflight/error rate;
-- Response latency theo error class;
-- Tỷ lệ error response thiếu WWW-Authenticate khi status 401;
-- Tỷ lệ response thiếu request ID hoặc sai content type.
+- Response latency by error class;
+- Share of 401 responses missing `WWW-Authenticate`;
+- Share of responses missing request IDs or having mismatched content types.
 
-Alert trên biến động bất thường, không chỉ trên tổng số lỗi. Một spike 401 có thể do token issuer outage, key rotation sai, clock drift hoặc tấn công credential; cần correlation với deployment và identity provider.
+Alert on anomalous changes rather than raw totals alone. A 401 spike could signal a token issuer outage, bad key rotation, clock drift, or credential attack; correlate against deployments and identity providers.
 
-## 14. Ví dụ end-to-end
+## 14. End-to-end examples
 
-### Thiếu token
+### Missing token
 
 `````````http
 HTTP/1.1 401 Unauthorized
@@ -467,7 +467,7 @@ X-Request-ID: req-101
 }
 `````````
 
-### Token không hợp lệ
+### Invalid token
 
 `````````http
 HTTP/1.1 401 Unauthorized
@@ -486,7 +486,7 @@ X-Request-ID: req-102
 }
 `````````
 
-### Thiếu scope
+### Insufficient scope
 
 `````````http
 HTTP/1.1 403 Forbidden
@@ -542,99 +542,99 @@ X-Request-ID: req-105
 }
 `````````
 
-Response 503 không được khẳng định token hợp lệ hoặc không hợp lệ khi verifier chưa thể đưa ra quyết định. Client cần backoff theo Retry-After và không tự bỏ qua authentication.
+A 503 response must neither assert the token is valid nor claim it is invalid when the verifier cannot decide. Clients should back off per `Retry-After` and never bypass authentication.
 
-## 15. Threat model: lỗi response có thể bị khai thác
+## 15. Threat model: how error responses can be exploited
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How it happens | Control |
 | --- | --- | --- |
-| Account enumeration | Status/body/timing tiết lộ account tồn tại | Response công khai nhất quán, reason code nội bộ |
-| Token leakage | Error body echo token hoặc header | Redaction, không phản chiếu credential |
-| Stack trace disclosure | Trả exception/SQL/internal path | Generic public detail, request ID |
-| Authorization confusion | Trả 401 cho thiếu scope | Dùng 403 hoặc 404 theo policy |
-| Refresh storm | Client refresh liên tục với mọi 401 | Error code ổn định, client refresh một lần có kiểm soát |
-| Retry storm | Client bỏ qua Retry-After | Backoff, jitter, retry budget |
-| Cache poisoning/leak | Proxy cache response theo key thiếu principal | no-store/private và cache key đúng |
-| CORS inconsistency | Error response thiếu CORS header | CORS middleware áp dụng cho mọi response |
-| Policy disclosure | Nêu risk score/lockout threshold | Không trả policy nội bộ |
-| Timing side channel | Nhánh account tồn tại chạy khác rõ rệt | Chuẩn hóa flow và đo timing |
-| Dependency fail-open | Introspection outage bị coi là token hợp lệ | Fail policy theo risk, trả 503 phù hợp |
-| Header injection | Dữ liệu user được phản chiếu vào header | Validate/encode header values |
-| Content-type confusion | Body JSON nhưng header sai | Content-Type chuẩn, schema validation |
-| Error amplification | Error detail lớn hoặc request ID bị lợi dụng | Giới hạn kích thước, rate limit và sanitization |
+| Account enumeration | Status/body/timing discloses account existence | Consistent public responses, internal reason codes |
+| Token leakage | Error body echoes token or headers | Redaction, never reflect credentials |
+| Stack trace disclosure | Returning exceptions/SQL/internal paths | Generic public details, request IDs |
+| Authorization confusion | Returning 401 for missing scope | Use 403 or 404 per policy |
+| Refresh storm | Client refreshes repeatedly on every 401 | Stable error codes, single controlled client refresh |
+| Retry storm | Clients ignore `Retry-After` | Backoff, jitter, retry budgets |
+| Cache poisoning/leak | Proxy caches response lacking principal key | `no-store`/`private` and proper cache keys |
+| CORS inconsistency | Error responses omit CORS headers | Apply CORS middleware to all responses |
+| Policy disclosure | Revealing risk scores/lockout thresholds | Omit internal policies |
+| Timing side channel | Existing account branch behaves noticeably differently | Uniform flows and timing measurement |
+| Dependency fail-open | Introspection outage treated as valid token | Risk-based fail policy, return 503 appropriately |
+| Header injection | User input reflected into response headers | Validate/encode header values |
+| Content-type confusion | JSON body with mismatched header | Standard `Content-Type`, schema validation |
+| Error amplification | Huge error details or abused request IDs | Size limits, rate limits, sanitization |
 
-## 16. Bộ kiểm thử chấp nhận
+## 16. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to test | Expected outcome |
 | --- | --- | --- |
-| Missing credential | Gọi protected endpoint không có token | 401 và WWW-Authenticate |
-| Invalid bearer token | Gửi token sai chữ ký | 401, không tạo session/quyền |
-| Expired token | Gửi token hết hạn | 401 theo token profile |
-| Revoked token | Gửi token đã revoke | Bị từ chối nếu verifier có trạng thái revoke |
-| Wrong issuer | Gửi token từ issuer không tin cậy | 401, không lộ trust configuration |
-| Wrong audience | Gửi token dành cho API khác | 401 |
-| Insufficient scope | Token hợp lệ nhưng thiếu scope | 403 hoặc 404 theo resource concealment policy |
-| Missing role | Principal thiếu role | Authorization denial, không refresh loop |
-| Malformed request | JSON sai cú pháp | 400 |
-| Validation failure | Field hợp lệ về cú pháp nhưng vi phạm rule | 422 theo API contract |
-| Token endpoint invalid_grant | Dùng grant/refresh token không hợp lệ | OAuth error response phù hợp |
-| Invalid client | Client authentication sai | Token endpoint xử lý theo OAuth profile |
-| Rate limit | Vượt quota | 429 và Retry-After khi có |
-| Dependency outage | Introspection/JWKS service không khả dụng | 503 hoặc policy response đã định; không fail-open ngoài ý muốn |
-| Internal exception | Gây lỗi không dự kiến | 500 generic, có request ID |
-| WWW-Authenticate | Kiểm tra mọi response 401 | Có challenge phù hợp |
-| Bearer insufficient_scope | Gọi API thiếu scope | Challenge dùng error đúng semantics |
-| Problem Details | Kiểm tra Content-Type và schema | application/problem+json và field hợp lệ |
-| No secret echo | Gửi token marker trong request lỗi | Marker không xuất hiện trong response/log |
-| No stack trace | Gây exception | Không lộ stack trace, path hoặc SQL |
-| Account enumeration | So sánh account tồn tại/không tồn tại | Không có khác biệt công khai dễ khai thác |
-| Cache policy | Kiểm tra response auth-sensitive | Cache-Control phù hợp, không lộ giữa user |
-| Retry-After seconds | Trả 429 với số giây | Client chờ đúng khoảng thời gian |
-| Retry-After date | Trả HTTP date | Client xử lý đúng định dạng |
-| Retry storm | Mô phỏng nhiều client nhận 503/429 | Backoff và jitter giới hạn tải |
-| CORS error response | Browser gọi và đọc 401/403/429 | Header CORS áp dụng đúng origin |
-| OPTIONS preflight | Gửi preflight | Policy và allow headers/methods đúng |
-| Correlation ID | Gửi request lỗi | Có request ID để tra cứu |
-| Client-supplied ID | Gửi ID bất thường/quá dài | Server validate hoặc thay ID an toàn |
-| Header injection | Đưa CR/LF vào input được phản chiếu | Bị loại bỏ/encode, không tạo header mới |
-| Content type | So sánh body và Content-Type | Luôn nhất quán |
-| 404 concealment | Truy vấn resource không được phép biết | Hành vi nhất quán, không lộ existence |
-| Refresh behavior | Nhận 401 rồi refresh thất bại | Dừng loop và yêu cầu đăng nhập lại |
-| 403 refresh loop | Token hợp lệ nhưng thiếu scope | Client không refresh vô hạn |
+| Missing credential | Call protected endpoint without token | 401 and `WWW-Authenticate` |
+| Invalid bearer token | Send token with bad signature | 401, no session/permission created |
+| Expired token | Send expired token | 401 per token profile |
+| Revoked token | Send revoked token | Rejected if verifier tracks revocation state |
+| Wrong issuer | Send token from untrusted issuer | 401, trust config not exposed |
+| Wrong audience | Send token issued for another API | 401 |
+| Insufficient scope | Valid token missing scope | 403 or 404 per resource-concealment policy |
+| Missing role | Principal lacks role | Authorization denial, no refresh loop |
+| Malformed request | Invalid JSON syntax | 400 |
+| Validation failure | Syntactically valid field violating rule | 422 per API contract |
+| Token endpoint `invalid_grant` | Supply invalid grant/refresh token | Appropriate OAuth error response |
+| Invalid client | Wrong client authentication | Token endpoint handles per OAuth profile |
+| Rate limit | Exceed quota | 429 and `Retry-After` when available |
+| Dependency outage | Make introspection/JWKS service unavailable | 503 or defined policy response; no accidental fail-open |
+| Internal exception | Trigger unexpected fault | Generic 500 with request ID |
+| `WWW-Authenticate` | Inspect every 401 response | Appropriate challenge present |
+| Bearer `insufficient_scope` | Call API missing scope | Challenge uses semantically correct error |
+| Problem Details | Verify `Content-Type` and schema | `application/problem+json` and valid fields |
+| No secret echo | Include token marker in failing request | Marker absent from responses/logs |
+| No stack trace | Trigger exception | No stack trace, path, or SQL leaked |
+| Account enumeration | Compare existing vs. nonexistent accounts | No exploitable public differences |
+| Cache policy | Inspect auth-sensitive responses | Proper `Cache-Control`, no cross-user leakage |
+| `Retry-After` seconds | Return 429 with seconds | Client waits the specified interval |
+| `Retry-After` date | Return HTTP date | Client parses format properly |
+| Retry storm | Simulate many clients receiving 503/429 | Backoff and jitter bound load |
+| CORS error response | Browser calls and reads 401/403/429 | CORS headers applied for allowed origin |
+| `OPTIONS` preflight | Send preflight | Correct policy and allowed headers/methods |
+| Correlation ID | Send failing request | Request ID present for lookup |
+| Client-supplied ID | Send malformed/oversized ID | Server validates or replaces with safe ID |
+| Header injection | Inject CR/LF into reflected input | Stripped/encoded; no new headers injected |
+| Content type | Compare body and `Content-Type` | Always consistent |
+| 404 concealment | Query unauthorized resource | Consistent behavior without leaking existence |
+| Refresh behavior | Receive 401 then fail refresh | Stops loop and prompts re-login |
+| 403 refresh loop | Valid token missing scope | Client does not refresh infinitely |
 
-Kiểm thử ở API gateway, resource server, authorization middleware, OAuth client/SDK và browser client. Cần kiểm tra cả status, headers, body, timing, caching và log; chỉ assert JSON message là chưa đủ.
+Test across the API gateway, resource server, authorization middleware, OAuth client/SDK, and browser client. Verify status codes, headers, bodies, timing, caching, and logs; asserting only on JSON messages is insufficient.
 
-## 17. Checklist thiết kế Error response
+## 17. Error response design checklist
 
-- **Status semantics:** 400/401/403/404/407/429/500/503 được dùng đúng mục đích?
-- **401 challenge:** Mọi response 401 có WWW-Authenticate phù hợp?
-- **Bearer errors:** invalid_request, invalid_token và insufficient_scope dùng đúng ngữ nghĩa?
-- **OAuth endpoints:** Token endpoint errors theo OAuth protocol và không nhầm với resource API?
-- **Response schema:** Có code ổn định, body máy đọc được và Problem Details khi phù hợp?
-- **Disclosure:** Không có token, secret, stack trace, SQL, internal host hoặc policy nội bộ?
-- **Enumeration:** Không tiết lộ account/resource existence qua status, body, header hoặc timing?
-- **Retry:** Client phân biệt refresh, step-up, sửa request, backoff và dừng retry?
-- **Rate limit:** 429 có Retry-After khi xác định được?
-- **Dependency failure:** Không fail-open ngoài policy khi identity dependency unavailable?
-- **CORS:** Error response và preflight có header nhất quán?
-- **Cache:** Authentication error nhạy cảm không bị cache sai giữa principal?
-- **Observability:** Có request ID, reason code nội bộ và metrics?
-- **Logging:** Không ghi raw Authorization, cookie, password, token hoặc private key?
-- **Testing:** Đã kiểm tra headers, schema, timing, retry, CORS, cache và redaction?
+- **Status semantics:** Are 400/401/403/404/407/429/500/503 used accurately?
+- **401 challenges:** Does every 401 include an appropriate `WWW-Authenticate` header?
+- **Bearer errors:** Are `invalid_request`, `invalid_token`, and `insufficient_scope` used with proper semantics?
+- **OAuth endpoints:** Do token endpoint errors follow the OAuth protocol without confusion with resource APIs?
+- **Response schema:** Are codes stable, bodies machine-readable, and Problem Details used where appropriate?
+- **Disclosure:** Are responses free of tokens, secrets, stack traces, SQL, internal hosts, and internal policies?
+- **Enumeration:** Are account/resource existence leaks prevented across status, body, headers, and timing?
+- **Retries:** Do clients distinguish refresh, step-up, request fixes, backoff, and stopping retries?
+- **Rate limits:** Does 429 include `Retry-After` when determinable?
+- **Dependency failures:** Are identity dependency outages prevented from failing open outside policy?
+- **CORS:** Do error responses and preflight responses include consistent headers?
+- **Caching:** Are sensitive authentication errors prevented from caching across principals?
+- **Observability:** Are request IDs, internal reason codes, and metrics emitted?
+- **Logging:** Are raw `Authorization` headers, cookies, passwords, tokens, and private keys omitted?
+- **Testing:** Have headers, schemas, timing, retries, CORS, caching, and redaction been verified?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Khi nào nên trả 401 và khi nào nên trả 403?
-2. Vì sao 401 cần WWW-Authenticate?
-3. Bearer error invalid_token khác insufficient_scope thế nào?
-4. Token endpoint OAuth khác resource API ở loại lỗi nào?
-5. Problem Details giúp client xử lý lỗi ra sao?
-6. Vì sao không nên trả chi tiết account bị khóa cho caller chưa xác thực?
-7. Khi gặp 403 thiếu scope, vì sao refresh token không tự giải quyết vấn đề?
-8. Retry-After giúp ngăn retry storm thế nào?
-9. Vì sao CORS header cần có trên cả error response?
-10. Làm thế nào để correlation ID hỗ trợ điều tra mà không làm lộ secret?
+1. When should an API return 401 vs. 403?
+2. Why does 401 require `WWW-Authenticate`?
+3. How does Bearer error `invalid_token` differ from `insufficient_scope`?
+4. How do OAuth token endpoint errors differ from resource API errors?
+5. How does Problem Details help clients process errors?
+6. Why should locked-account details not be returned to unauthenticated callers?
+7. On receiving 403 for missing scope, why will refreshing the token not solve the issue automatically?
+8. How does `Retry-After` prevent retry storms?
+9. Why must CORS headers appear on error responses as well?
+10. How can correlation IDs support investigations without leaking secrets?
 
-## Kết luận
+## Conclusion
 
-**Error response là một phần của giao thức bảo mật API: status, header và body phải phản ánh đúng lý do từ chối, hướng xử lý của client và giới hạn thông tin được tiết lộ.** Dùng 401 cho credential thiếu/không hợp lệ cùng WWW-Authenticate, 403 cho principal đã xác thực nhưng thiếu quyền, 429 cho throttling và 503 cho dependency tạm unavailable; áp dụng 404 khi policy cần che giấu resource một cách nhất quán. OAuth token endpoint có error semantics riêng, còn Problem Details giúp chuẩn hóa body máy đọc được. Response cần tránh echo secret, stack trace, account state và policy nội bộ; đồng thời hỗ trợ Retry-After, CORS, cache policy, correlation ID và audit. Client phải refresh, retry hoặc yêu cầu quyền theo đúng loại lỗi để không tạo vòng lặp và không làm tăng tải hệ thống.
+**Error responses are part of the API security protocol: status codes, headers, and bodies must accurately reflect rejection reasons, client next steps, and information disclosure limits.** Use 401 with `WWW-Authenticate` for missing/invalid credentials, 403 for authenticated principals lacking permissions, 429 for throttling, and 503 for temporarily unavailable dependencies; apply 404 consistently when policy hides resource existence. OAuth token endpoints follow distinct error semantics, while Problem Details standardizes machine-readable bodies. Responses must never echo secrets, stack traces, account states, or internal policies, while supporting `Retry-After`, CORS, cache policies, correlation IDs, and auditing. Clients must refresh, retry, or request permissions according to error class to avoid loops and excessive load.

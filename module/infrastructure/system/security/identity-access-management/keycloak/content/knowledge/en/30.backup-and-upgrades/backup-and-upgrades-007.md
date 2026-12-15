@@ -1,383 +1,383 @@
-# Kiểm thử client, flow, mapper, federation và theme
+# Testing Clients, Flows, Mappers, Federation, and Themes
 
-Sau khi phục hồi hoặc nâng cấp Keycloak, một lần đăng nhập thành công chưa đủ chứng minh nền tảng danh tính hoạt động đúng. Client có thể nhận token nhưng thiếu quyền; một flow có thể vô tình bỏ qua MFA; mapper có thể đưa thuộc tính nhạy cảm vào sai loại token; nguồn người dùng ngoài có thể hoạt động với tài khoản đã lưu tạm nhưng thất bại với người dùng mới; theme có thể che mất thao tác khôi phục tài khoản.
+After restoring or upgrading Keycloak, a single successful login does not prove the identity platform works properly. A client might receive a token lacking permissions; a flow might silently bypass MFA; a mapper might leak sensitive attributes into the wrong token type; an external user store might work for cached accounts while failing for new users; a theme might hide account recovery actions.
 
-Bộ kiểm thử hồi quy cần kiểm tra năm thành phần cùng quan hệ giữa chúng:
+Regression testing must verify five components and the relationships between them:
 
 ```text
-Client đưa người dùng vào flow
-→ flow xác thực hoặc liên kết danh tính
-→ federation cung cấp dữ liệu người dùng nếu có
-→ mapper tạo dữ liệu cho ứng dụng
-→ theme thể hiện những bước người dùng phải thực hiện
+Client sends user into a flow
+→ flow authenticates or brokers identity
+→ federation supplies user data if configured
+→ mapper shapes data for the application
+→ theme renders the steps the user must complete
 ```
 
-Đây là mô hình khái niệm; thứ tự tương tác thực tế phụ thuộc vào luồng đang dùng. Mục tiêu là xác nhận cả **trải nghiệm sử dụng được** và **quyết định bảo mật đúng**, với mọi ứng dụng kết nối bất kể ngôn ngữ hay framework.
+This is a conceptual model; exact interaction order depends on the active flow. The goal is confirming both **usability** and **correct security decisions** for all connected applications regardless of language or framework.
 
-## 1. Xác định điều gì phải giữ nguyên
+## 1. Define What Must Stay Unchanged
 
-Trước khi viết ca kiểm thử, mô tả hợp đồng hiện tại bằng hành vi có thể quan sát. Ví dụ:
+Before writing test cases, describe the current contract via observable behavior. Example:
 
-> Client `customer-web` cho người dùng đã xác minh email đăng nhập bằng authorization code với PKCE. Người dùng thuộc nhóm vận hành phải hoàn thành MFA. API chỉ nhận access token dành cho mình và chỉ cho phép thao tác quản trị khi có quyền phù hợp.
+> Client `customer-web` lets email-verified users log in via authorization code with PKCE. Operations users must complete MFA. APIs accept only access tokens intended for them and permit admin actions only with appropriate permissions.
 
-Hợp đồng này liên quan đến nhiều thành phần. Một bản xuất cấu hình cho thấy các thành phần còn tồn tại, nhưng không chứng minh chúng phối hợp đúng.
+This contract spans multiple components. A config export shows components exist, yet does not prove they cooperate properly.
 
-Phân biệt ba loại thay đổi:
+Distinguish three change categories:
 
-- **Phải giữ hành vi**: ví dụ người dùng không có role vẫn bị từ chối thao tác quản trị.
-- **Chủ động đổi hành vi**: ví dụ chuyển một nhóm người dùng sang MFA bắt buộc; kỳ vọng kiểm thử phải được cập nhật theo quyết định đã duyệt.
-- **Chưa xác định**: phải điều tra trước khi kết luận kết quả mới là đúng.
+- **Behavior must stay intact:** e.g., users lacking a role are still denied admin operations.
+- **Behavior intentionally changed:** e.g., enforcing MFA for a user group; test expectations must update per approved decision.
+- **Undetermined:** must be investigated before concluding the new result is right.
 
-Không sửa kỳ vọng kiểm thử chỉ vì phiên bản mới trả về kết quả khác. Trước tiên phải biết đó là thay đổi được hỗ trợ, thay đổi bảo mật có chủ đích hay lỗi cấu hình.
+Never edit test expectations merely because a new version returns a different result. First verify whether it is a supported change, an intentional security enhancement, or a misconfiguration.
 
-## 2. Chuẩn bị môi trường và dữ liệu kiểm thử
+## 2. Prepare Environment and Test Data
 
-### 2.1. Dùng một bộ triển khai có thể truy nguyên
+### 2.1. Use a Traceable Deployment Bundle
 
-Ghi lại phiên bản Keycloak, phiên bản cơ sở dữ liệu, các tính năng được bật, cấu hình triển khai, realm/client, theme và phần mở rộng liên quan. Khi kiểm thử sau phục hồi, bổ sung tham chiếu bản sao và điểm dữ liệu được phục hồi.
+Record Keycloak version, database version, enabled features, deployment config, realms/clients, themes, and relevant extensions. When testing post-restore, add the backup reference and recovered data point.
 
-Mỗi báo cáo phải trả lời được: “Kết quả này thuộc về chính xác bộ triển khai nào?”. Tên môi trường như `staging` không đủ vì nội dung môi trường có thể thay đổi trong lúc chạy.
+Every report must answer: "Which exact deployment bundle produced this result?" Environment labels like `staging` are insufficient because contents can drift between runs.
 
-Các phiên bản Keycloak khác nhau có thể thay đổi giao diện quản trị, cấu hình flow, mapper, cơ chế phiên hoặc khả năng federation. Tên trường và thao tác cụ thể cần được xác nhận với phiên bản đang sử dụng; kế hoạch kiểm thử nên bám vào hành vi và bằng chứng.
+Different Keycloak versions may alter the admin console, flow config, mappers, session handling, or federation capabilities. Exact field names and steps must be confirmed for the running version; test plans should anchor on behavior and evidence.
 
-### 2.2. Cô lập tác động ra bên ngoài
+### 2.2. Isolate External Side Effects
 
-Khi phục hồi dữ liệu thật vào môi trường diễn tập, phải kiểm soát đường ra trước khi khởi động:
+When restoring real data into a drill environment, lock down outbound paths before startup:
 
-- Không gửi email, SMS hoặc webhook tới người dùng thật.
-- Không để tác vụ đồng bộ ghi thay đổi vào thư mục người dùng production ngoài kế hoạch.
-- Không đưa client thử nghiệm vào đường lưu lượng của ứng dụng thật.
-- Giới hạn người được truy cập dữ liệu, token và thông tin cá nhân phục hồi.
-- Cấu hình IdP, LDAP và điểm nhận thông báo thử nghiệm khi cần.
+- Do not send emails, SMS, or webhooks to real users.
+- Prevent sync jobs from writing changes back to production user directories unexpectedly.
+- Keep test clients out of live application traffic paths.
+- Restrict who can access restored data, tokens, and personal info.
+- Configure test IdPs, LDAPs, and notification sinks where needed.
 
-Một môi trường cô lập vẫn phải đại diện đủ cho hostname, TLS, proxy, cookie và các phụ thuộc được kiểm tra. Nếu thay đổi chúng để phục vụ thử nghiệm, ghi rõ giới hạn của kết quả.
+An isolated environment must still represent hostnames, TLS, proxies, cookies, and tested dependencies adequately. If altering them for testing, note those result limitations clearly.
 
-### 2.3. Tạo tập người dùng đại diện
+### 2.3. Build a Representative User Set
 
-| Fixture | Đặc điểm | Rủi ro cần kiểm tra |
+| Fixture | Characteristics | Risks to Test |
 |---|---|---|
-| Người dùng thường | Đã kích hoạt, dữ liệu tối thiểu | Đăng nhập cơ bản và quyền tối thiểu |
-| Người dùng bị vô hiệu hóa | Có thông tin xác thực đúng nhưng tài khoản bị khóa | Không được đăng nhập chỉ vì mật khẩu đúng |
-| Người dùng chưa xác minh email | Có email nhưng chưa hoàn tất xác minh | Hành động bắt buộc và luồng liên quan |
-| Người dùng có MFA | Có phương thức MFA theo chính sách | Yêu cầu yếu tố thứ hai và xử lý lỗi |
-| Người dùng chưa đăng ký MFA | Thuộc nhóm bắt buộc MFA | Bắt buộc đăng ký đúng cách, không có đường bỏ qua |
-| Người dùng nhiều group/role | Có quyền trực tiếp và quyền kế thừa đại diện | Mapper và quyền hiệu lực |
-| Người dùng không có quyền | Đăng nhập được nhưng không có role cần thiết | Từ chối ở ứng dụng/API |
-| Người dùng federation | Đến từ LDAP hoặc nguồn ngoài đang dùng | Tra cứu, đồng bộ và trạng thái tài khoản |
-| Người dùng qua IdP ngoài | Đã liên kết hoặc đăng nhập lần đầu | Luồng broker và liên kết tài khoản |
-| Hai người dùng khác tenant | Có tên hoặc email tương tự nếu chính sách cho phép | Không nhầm danh tính và quyền qua tenant |
+| Regular user | Enabled, minimal profile data | Baseline login and least privilege |
+| Disabled user | Valid credentials, account locked | Must not log in solely on correct password |
+| Unverified-email user | Has email, verification incomplete | Required actions and related flows |
+| MFA-enrolled user | Has policy-compliant MFA factor | Second-factor prompt and error handling |
+| Unenrolled MFA user | In a group requiring MFA | Proper forced enrollment with no bypass |
+| Multi-group/role user | Direct and inherited representative permissions | Mappers and effective permissions |
+| Unprivileged user | Can log in, lacks target role | Rejection at application/API |
+| Federated user | From active LDAP or external user store | Lookup, sync, and account status |
+| External IdP user | Linked or first-time login | Broker flow and account linking |
+| Cross-tenant pair | Similar names/emails if policy allows | No identity or permission bleed across tenants |
 
-Không dùng tài khoản quản trị cho mọi bài kiểm tra. Không dùng một tài khoản chung cho nhiều ca chạy song song có sửa mật khẩu, MFA hoặc trạng thái phiên; các ca có thể làm nhiễu nhau.
+Do not use an admin account for every test. Do not share one account across parallel cases that alter passwords, MFA, or session states; tests will interfere with one another.
 
-Thông tin xác thực thử nghiệm phải được cấp qua kho bí mật hoặc cơ chế phù hợp. Biên bản chỉ ghi định danh fixture và kết quả, không ghi mật khẩu, mã MFA, token hay liên kết khôi phục còn hiệu lực.
+Test credentials must come from a secret store or proper provisioning mechanism. Reports should record only fixture IDs and outcomes—never passwords, MFA codes, tokens, or active recovery links.
 
-## 3. Kiểm thử client: hợp đồng giữa ứng dụng và Keycloak
+## 3. Testing Clients: The Contract Between Apps and Keycloak
 
-Client xác định cách ứng dụng tương tác với nền tảng danh tính. Cần kiểm tra cả cấu hình lẫn hành vi từ phía ứng dụng thực tế.
+Clients define how applications interact with the identity platform. Check both configuration and actual behavior from the application side.
 
-### 3.1. Lập danh mục theo kiểu sử dụng
+### 3.1. Group by Usage Pattern
 
-Nhóm các client theo đặc điểm thay vì chọn ngẫu nhiên:
+Categorize clients by traits rather than picking randomly:
 
-- Ứng dụng trình duyệt hoặc thiết bị dùng authorization code và PKCE.
-- Ứng dụng có khả năng xác thực client bằng phương thức đã đăng ký.
-- Dịch vụ tự động dùng luồng cấp token được tổ chức cho phép.
-- Service provider SAML.
-- Client có yêu cầu đặc biệt về scope, audience, đăng xuất hoặc phiên dài hạn.
+- Browser or native apps using authorization code and PKCE.
+- Applications authenticating via registered client authentication methods.
+- Automated services using organization-approved token grant flows.
+- SAML service providers.
+- Clients with special scope, audience, logout, or long-lived session requirements.
 
-Không cần thử một luồng mà hệ thống không sử dụng. Các luồng cũ hoặc có rủi ro cao đang tồn tại cần được kiểm tra theo kế hoạch chuyển đổi; không bật thêm chúng chỉ để dễ tự động hóa kiểm thử.
+Do not test flows the system does not use. Legacy or high-risk flows still active must be tested per transition plan; never enable them merely to simplify test automation.
 
-### 3.2. Ma trận client tối thiểu
+### 3.2. Minimum Client Matrix
 
-| Ca | Thao tác | Kỳ vọng |
+| Case | Action | Expected Outcome |
 |---|---|---|
-| C01 | Đăng nhập bằng client và redirect URI hợp lệ | Trả kết quả đến đúng ứng dụng, không rò code/token sang nơi khác |
-| C02 | Dùng redirect URI không được phép | Yêu cầu bị từ chối an toàn |
-| C03 | Đổi code với thông tin PKCE đúng | Thành công theo chính sách client |
-| C04 | Đổi code với verifier sai, code hết hạn hoặc đã dùng | Bị từ chối |
-| C05 | Xác thực client bằng secret/khóa/phương thức đúng | Chỉ client hợp lệ nhận kết quả được phép |
-| C06 | Dùng thông tin xác thực client sai hoặc phương thức không được đăng ký | Bị từ chối, không tự hạ yêu cầu xác thực |
-| C07 | Yêu cầu scope được phép và scope ngoài chính sách | Scope và quyền thực tế tuân theo cấu hình |
-| C08 | Refresh và đăng xuất theo luồng ứng dụng đang dùng | Trạng thái phiên/token theo đúng hợp đồng |
-| C09 | Ứng dụng/API nhận token sai issuer, audience hoặc chữ ký | Bên nhận từ chối theo chính sách |
-| C10 | Chạy qua hostname, proxy và TLS thực tế | Discovery, callback và cookie hoạt động đúng |
+| C01 | Log in with valid client and redirect URI | Returns result to right app; no code/token leakage elsewhere |
+| C02 | Supply disallowed redirect URI | Request safely rejected |
+| C03 | Exchange code with valid PKCE verifier | Succeeds per client policy |
+| C04 | Exchange code with wrong verifier, expired, or reused code | Rejected |
+| C05 | Authenticate client with valid secret/key/method | Only legitimate client receives allowed result |
+| C06 | Supply wrong client credentials or unregistered auth method | Rejected; no silent downgrade of auth requirements |
+| C07 | Request allowed scopes and out-of-policy scopes | Granted scopes and permissions obey configuration |
+| C08 | Refresh and logout per app's active flow | Session/token states match contract |
+| C09 | App/API receives wrong issuer, audience, or signature | Consumer rejects per policy |
+| C10 | Run over live hostname, proxy, and TLS | Discovery, callbacks, and cookies work properly |
 
-Các kiểm tra phía ứng dụng là bắt buộc khi quyết định cho phép truy cập nằm ở ứng dụng. Keycloak phát hành một token đúng chưa chứng minh rằng API kiểm tra token đúng.
+Application-side tests are mandatory whenever access decisions happen inside the application. Keycloak issuing a valid token does not prove the API validates it properly.
 
-### 3.3. Với client SAML
+### 3.3. For SAML Clients
 
-Kiểm tra cả phía Keycloak và service provider:
+Check both Keycloak and service provider sides:
 
-- Đăng nhập qua các hướng khởi tạo đang được hỗ trợ và sử dụng.
-- Entity ID, ACS URL, binding và audience đúng với hợp đồng.
-- NameID và thuộc tính được ánh xạ đúng người dùng.
-- Chữ ký, chứng chỉ, mã hóa nếu dùng và giới hạn thời gian được xác minh.
-- Assertion hoặc response có ràng buộc sai bị từ chối theo thiết kế.
-- Đăng xuất liên kết nếu là chức năng được cam kết.
+- Login across supported and used initiation directions.
+- Entity ID, ACS URL, bindings, and audience match contract.
+- NameID and attributes map to the right user.
+- Signatures, certificates, encryption if used, and time bounds validate.
+- Assertions or responses with invalid constraints are rejected by design.
+- Federated logout if committed.
 
-Nếu metadata hoặc chứng chỉ thay đổi, xác nhận service provider đã nhận thay đổi. Không kết luận từ việc trang metadata trên Keycloak hiển thị đúng.
+If metadata or certificates change, confirm the service provider ingested the update. Never conclude solely from Keycloak's metadata endpoint looking right.
 
-## 4. Kiểm thử flow: quyết định xác thực có còn đúng không?
+## 4. Testing Flows: Are Auth Decisions Still Sound?
 
-Authentication flow mô tả các bước và điều kiện của quá trình xác thực. Trong một môi trường có flow tùy chỉnh, việc “mọi execution còn tồn tại” không đủ: thứ tự, yêu cầu và điều kiện phối hợp mới quyết định có thể đi qua đường nào.
+Authentication flows define steps and conditions of authentication. In environments with custom flows, "every execution exists" is insufficient: order, requirement levels, and conditional branches govern what paths can execute.
 
-### 4.1. Kiểm tra cấu trúc trước khi chạy
+### 4.1. Inspect Structure Before Running
 
-Ghi lại flow đang gắn với từng chức năng và client đại diện:
+Document flows bound to each function and representative client:
 
-- Đăng nhập trình duyệt và các override riêng cho client nếu có.
-- Đăng ký, đặt lại thông tin xác thực và hành động bắt buộc.
-- Đăng nhập lần đầu qua IdP ngoài và luồng sau liên kết nếu có.
-- Các nhánh có điều kiện, ví dụ theo trạng thái MFA hoặc yêu cầu tăng mức xác thực.
+- Browser login and any per-client overrides.
+- Registration, credential reset, and required actions.
+- First broker login and post-link flows if any.
+- Conditional branches, such as MFA status or step-up auth triggers.
 
-Đối chiếu cấu trúc theo ý nghĩa. Đặc biệt chú ý các execution bắt buộc, thay thế, có điều kiện hoặc bị tắt theo khả năng của phiên bản. Một thay đổi nhỏ ở nhánh cha có thể làm cả nhánh MFA không còn được thực thi.
+Compare structure semantically. Pay close attention to required, alternative, conditional, or disabled executions per version capabilities. A small change in a parent subflow can silently skip an entire MFA branch.
 
-### 4.2. Dùng bảng quyết định cho MFA
+### 4.2. Use Decision Tables for MFA
 
-Ví dụ về bảng kỳ vọng do tổ chức định nghĩa:
+Example organization-defined expectation table:
 
-| Người dùng | Tình huống | Kết quả mong đợi |
+| User | Scenario | Expected Result |
 |---|---|---|
-| Có MFA | Đăng nhập bình thường | Yêu cầu và xác minh yếu tố theo chính sách |
-| Thuộc nhóm bắt buộc nhưng chưa có MFA | Đăng nhập lần đầu | Đi vào đăng ký MFA trước khi hoàn tất phần truy cập yêu cầu MFA |
-| Có MFA | Mã sai hoặc thao tác bị hủy | Không được cấp quyền như đã hoàn thành MFA |
-| Có MFA | Truy cập chức năng yêu cầu tăng mức xác thực | Đánh giá lại điều kiện và thực hiện bước cần thiết |
-| Không có MFA, không thuộc nhóm bắt buộc | Luồng thông thường | Hành vi đúng với chính sách đã thống nhất |
+| Has MFA | Normal login | Prompts for and verifies factor per policy |
+| Mandatory group, lacks MFA | First login | Enters MFA enrollment before completing MFA-protected access |
+| Has MFA | Wrong code or canceled prompt | Denied access requiring MFA completion |
+| Has MFA | Accessing step-up protected action | Re-evaluates condition and executes required step |
+| No MFA, non-mandatory group | Standard flow | Behaves per agreed policy |
 
-Nếu ứng dụng dựa vào mức xác thực, kiểm tra cả phía Keycloak và điều kiện mà ứng dụng thực thi. Việc hiển thị một trang MFA không chứng minh token hoặc phiên mang đúng ngữ cảnh xác thực cần thiết.
+If apps enforce authentication levels, test both Keycloak and app-side enforcement. Displaying an MFA screen does not prove tokens or sessions carry the required auth context.
 
-Với phương thức phụ thuộc trình duyệt, thiết bị hoặc khóa bảo mật, chạy trên tập trình duyệt và thiết bị đại diện. Tự động hóa không thay thế hoàn toàn kiểm tra có người thực hiện đối với những tương tác phụ thuộc thiết bị thật.
+For browser-, device-, or security-key-dependent methods, run across representative browsers and devices. Automation cannot fully substitute for human checks on hardware-bound interactions.
 
-### 4.3. Kiểm tra nhánh lỗi và khôi phục
+### 4.3. Test Error and Recovery Branches
 
-Các tình huống quan trọng gồm:
+Key scenarios include:
 
-- Sai mật khẩu, sai MFA và tài khoản bị vô hiệu hóa.
-- Hết hạn trang, hết hạn phiên hoặc dùng lại liên kết hành động.
-- Quay lại trang trước, tải lại trang, mở nhiều tab hoặc hủy rồi thử lại.
-- Đặt lại mật khẩu và hoàn thành các hành động bắt buộc.
-- Người dùng có phiên sẵn nhưng truy cập client có yêu cầu khác.
-- Người dùng liên kết ngoài khi IdP lỗi hoặc trả về dữ liệu không đáp ứng chính sách.
+- Wrong password, wrong MFA, and disabled account.
+- Page timeout, session expiry, or reused action links.
+- Browser back button, page reload, multi-tab login, or cancel-and-retry.
+- Password reset and completing required actions.
+- User with an existing session accessing a client with stricter requirements.
+- Federated user when external IdP fails or returns non-compliant data.
 
-Kiểm tra cơ chế chống thử sai trong môi trường được kiểm soát, với fixture riêng và giới hạn rõ ràng. Tránh thử hàng loạt vào tài khoản thật gây khóa tài khoản hoặc ảnh hưởng giám sát production.
+Test brute-force protections in a controlled environment with dedicated fixtures and clear bounds. Never hammer real accounts and cause lockouts or pollute production alerts.
 
-Một lỗi luồng không nên để người dùng mắc kẹt trong vòng lặp vô hạn hoặc vô tình đi sang đường ít bảo vệ hơn. Thông báo phải giúp người dùng tiếp tục an toàn mà không tiết lộ quá mức về sự tồn tại hoặc trạng thái tài khoản.
+A flow error should never trap users in infinite loops or silently fall back to weaker paths. Messages should guide safe recovery without over-disclosing account existence or status.
 
-## 5. Kiểm thử mapper: dữ liệu đúng nơi, đúng kiểu và đúng quyền
+## 5. Testing Mappers: Right Data, Right Place, Right Permissions
 
-Mapper biến dữ liệu danh tính thành claims, thuộc tính hoặc các dữ liệu giao thức. Có nhiều loại mapper ở các lớp khác nhau; trước khi kiểm tra, xác định mapper đang tác động vào token, SAML assertion, dữ liệu IdP ngoài hay nguồn federation.
+Mappers turn identity data into claims, attributes, or protocol payloads. Mappers exist across multiple layers; before testing, identify whether a mapper targets tokens, SAML assertions, external IdP broker data, or federation stores.
 
-### 5.1. Lập hợp đồng đầu ra
+### 5.1. Define an Output Contract
 
-Với mỗi mapper quan trọng, ghi rõ:
+For each critical mapper, document:
 
-- Nguồn dữ liệu: thuộc tính người dùng, role, group hoặc dữ liệu bên ngoài.
-- Điều kiện áp dụng: client, scope, nhóm người dùng hoặc cấu hình liên quan.
-- Đầu ra đích: access token, ID token, UserInfo, SAML attribute hoặc dữ liệu người dùng.
-- Tên, kiểu và dạng giá trị: chuỗi, số, boolean, danh sách hoặc cấu trúc theo thiết kế.
-- Hành vi khi nguồn rỗng, thiếu, nhiều giá trị hoặc không hợp lệ.
-- Mức nhạy cảm và lý do cần phát hành dữ liệu đó.
+- Source data: user attribute, role, group, or external source.
+- Applicability: client, scope, user group, or related config.
+- Target output: access token, ID token, UserInfo, SAML attribute, or user record.
+- Name, type, and shape: string, number, boolean, array, or designed structure.
+- Behavior when source is empty, missing, multi-valued, or invalid.
+- Sensitivity level and justification for issuing that field.
 
-Không mặc định một claim phải xuất hiện trong mọi đầu ra. Dữ liệu cần cho API có thể không cần xuất hiện trong ID token; thông tin hồ sơ cần cho ứng dụng này có thể không nên phát hành cho ứng dụng khác.
+Never assume a claim must appear in every output. Data needed by an API may not belong in an ID token; profile fields needed by one app should not automatically be issued to another.
 
-### 5.2. Ma trận kiểm thử mapper
+### 5.2. Mapper Test Matrix
 
-| Ca | Dữ liệu đầu vào | Điều cần xác nhận |
+| Case | Input Data | What to Confirm |
 |---|---|---|
-| M01 | Giá trị đơn hợp lệ | Tên và kiểu dữ liệu đúng |
-| M02 | Nhiều giá trị | Không mất giá trị hoặc đổi kiểu ngoài dự kiến |
-| M03 | Thiếu hoặc rỗng | Bỏ trường, phát hành rỗng hoặc từ chối theo hợp đồng |
-| M04 | Ký tự Unicode và ký tự đặc biệt | Dữ liệu được mã hóa đúng, không trở thành nội dung thực thi |
-| M05 | Người dùng có role/group trực tiếp và kế thừa | Quyền hiệu lực đúng theo thiết kế |
-| M06 | Client không được cấp scope tương ứng | Không nhận dữ liệu hoặc quyền ngoài chính sách |
-| M07 | Hai tenant có thuộc tính giống nhau | Không phát hành nhầm dữ liệu tenant |
-| M08 | Dữ liệu dài hoặc nhiều group | Không vượt các giới hạn thực tế của token, proxy và ứng dụng |
+| M01 | Valid single value | Field name and data type match |
+| M02 | Multi-valued | No dropped values or unexpected type coercion |
+| M03 | Missing or empty | Omitted, emitted empty, or rejected per contract |
+| M04 | Unicode and special characters | Properly encoded; never interpreted as executable content |
+| M05 | Direct and inherited roles/groups | Effective permissions match design |
+| M06 | Client lacks corresponding scope | Does not receive out-of-policy data or permissions |
+| M07 | Two tenants sharing attribute names | No cross-tenant data leakage |
+| M08 | Long values or many groups | Stays within real token, proxy, and app size limits |
 
-Kiểm tra cả **có gì** và **không được có gì**. Một token có đúng role nhưng đồng thời lộ thuộc tính nội bộ nhạy cảm vẫn là kết quả thất bại.
+Test both **what must be present** and **what must be absent**. A token carrying accurate roles while leaking sensitive internal attributes is still a failure.
 
-### 5.3. So sánh token và assertion theo ngữ nghĩa
+### 5.3. Compare Tokens and Assertions Semantically
 
-Không so sánh nguyên chuỗi token trước và sau. Thời gian, định danh, chữ ký và thứ tự trường có thể thay đổi hợp lệ.
+Do not compare raw before/after token strings. Timestamps, IDs, signatures, and field ordering validly differ.
 
-Quy trình phù hợp:
+Recommended procedure:
 
-1. Xác minh chữ ký và nguồn tin cậy bằng cơ chế kiểm thử được kiểm soát.
-2. Đọc payload hoặc assertion trong môi trường an toàn.
-3. Chuẩn hóa các trường động theo quy tắc đã định.
-4. So sánh tên, kiểu, giá trị quan trọng và điều kiện vắng mặt.
-5. Chạy một thao tác tại ứng dụng/API dùng chính dữ liệu đó để ra quyết định.
+1. Verify signature and trust source using controlled test tooling.
+2. Read payload or assertion in a secure environment.
+3. Normalize dynamic fields per defined rules.
+4. Compare field names, types, critical values, and required omissions.
+5. Execute an operation at the app/API that actually relies on those fields for access decisions.
 
-Không bỏ qua toàn bộ một vùng quyền chỉ vì nó có thể thay đổi thứ tự. Với một tập role, có thể so sánh theo tập hợp nhưng vẫn phải kiểm tra role thừa và thiếu.
+Do not skip an entire permission block simply because order may vary. Compare role sets semantically while still checking for extra or missing roles.
 
-### 5.4. Kiểm tra nơi sử dụng claims
+### 5.4. Verify Where Claims Are Consumed
 
-Ví dụ, mapper phát hành `department` đúng kiểu chuỗi nhưng ứng dụng coi mọi giá trị khác rỗng là quyền quản trị. Khi đó, kiểm tra mapper có thể đạt trong khi hệ thống vẫn sai.
+Suppose a mapper emits `department` cleanly as a string, yet the app treats any non-empty value as admin privilege. Mapper unit checks pass while the system remains broken.
 
-Với claims ảnh hưởng đến quyền, cần có ca đầu cuối:
+For permission-bearing claims, run end-to-end cases:
 
 ```text
-Người dùng không có quyền quản trị
-→ đăng nhập thành công
-→ token không có quyền quản trị ngoài dự kiến
-→ API quản trị từ chối
+Unprivileged user
+→ logs in successfully
+→ token contains no unintended admin permissions
+→ admin API denies request
 ```
 
-Ca tương ứng với người có quyền phải thành công. Cặp ca này phát hiện cả cấp thiếu quyền và cấp thừa quyền.
+The matching privileged case must succeed. That pair detects both under-provisioning and over-privileging.
 
-## 6. Kiểm thử federation: dữ liệu ngoài có còn được diễn giải đúng?
+## 6. Testing Federation: Is External Data Still Interpreted Correctly?
 
-### 6.1. Phân biệt hai kiểu kết nối
+### 6.1. Distinguish Two Integration Patterns
 
-**User federation** thường nói đến việc Keycloak kết nối nguồn người dùng ngoài như LDAP, với cách tra cứu, nhập hoặc đồng bộ tùy cấu hình. **Identity brokering** là việc Keycloak chuyển xác thực đến một IdP khác qua giao thức như OIDC hoặc SAML rồi xử lý danh tính trả về.
+**User federation** typically refers to Keycloak connecting to an external user directory like LDAP, with lookup, import, or sync per config. **Identity brokering** delegates authentication to an external IdP over OIDC or SAML and processes the returned identity.
 
-Hai kiểu này có thể cùng tồn tại nhưng không có cùng bộ kiểm tra. Đăng nhập thành công qua IdP không chứng minh đồng bộ LDAP đúng, và ngược lại.
+Both can coexist yet require distinct tests. Successful external IdP login does not prove LDAP sync works, and vice versa.
 
-### 6.2. Với nguồn người dùng như LDAP
+### 6.2. For User Stores Like LDAP
 
-Kiểm tra theo cách triển khai thực sự đang dùng:
+Test matching your actual deployment model:
 
-| Nhóm | Ca kiểm thử đại diện |
+| Group | Representative Test Cases |
 |---|---|
-| Kết nối | TLS, chứng chỉ, tài khoản kết nối, timeout và lỗi kết nối |
-| Tìm người dùng | Tên đăng nhập, phân biệt hoa/thường theo chính sách, thuộc tính tìm kiếm |
-| Người dùng mới | Người chưa từng đăng nhập hoặc chưa được nhập vào Keycloak |
-| Người dùng đã có | Tài khoản đã được nhập hoặc có dữ liệu lưu tạm theo cấu hình |
-| Trạng thái | Tài khoản bị khóa, vô hiệu hóa hoặc xóa ở nguồn ngoài |
-| Thuộc tính | Email, họ tên, định danh ổn định và thuộc tính tùy chỉnh |
-| Group/role | Ánh xạ thành viên, nhóm lồng nhau nếu được dùng và cách xử lý thay đổi |
-| Đồng bộ | Đồng bộ ban đầu, thay đổi sau đó và báo cáo lỗi |
-| Ghi dữ liệu | Chỉ kiểm tra nếu chế độ cấu hình cho phép và trên nguồn thử nghiệm |
-| Mất nguồn | Hành vi đăng nhập và quản trị khi nguồn ngoài không khả dụng |
+| Connectivity | TLS, certificates, bind account, timeouts, connection failures |
+| User lookup | Username, policy case-sensitivity, search attributes |
+| New users | Users never logged in or not yet imported to Keycloak |
+| Existing users | Imported accounts or cached data per config |
+| Status | Locked, disabled, or deleted accounts at the source |
+| Attributes | Email, full name, immutable ID, and custom attributes |
+| Groups/roles | Membership mapping, nested groups if used, handling updates |
+| Sync | Initial sync, incremental updates, error reporting |
+| Write-back | Test only if enabled and strictly against test directories |
+| Source outage | Login and admin behavior when external store is unreachable |
 
-Cache hoặc dữ liệu đã nhập có thể che một lỗi kết nối: người dùng cũ đăng nhập được trong khi người dùng mới không được tìm thấy. Vì vậy, luôn có cả fixture cũ và mới.
+Caches or imported records can mask connectivity failures: existing users log in while new users cannot be found. Always include both old and new user fixtures.
 
-Hành vi khi nguồn ngoài mất khả dụng phải được xác định theo cấu hình và chính sách đang áp dụng. Không giả định mọi tài khoản tiếp tục đăng nhập được hoặc mọi tài khoản bị chặn như nhau.
+Behavior during source unavailability must match active config and policy. Never assume every account keeps working or every account gets blocked identically.
 
-### 6.3. Với IdP OIDC/SAML bên ngoài
+### 6.3. For External OIDC/SAML IdPs
 
-Kiểm tra ít nhất:
+Test at minimum:
 
-- Người dùng đã liên kết đăng nhập lại đúng tài khoản.
-- Người dùng mới đi qua đúng luồng đăng nhập lần đầu.
-- Hủy đăng nhập hoặc IdP trả lỗi được xử lý an toàn.
-- Thuộc tính thiếu hoặc thay đổi được ánh xạ theo hợp đồng.
-- Email hoặc tên trùng với tài khoản hiện có không gây tự động liên kết ngoài chính sách.
-- Yêu cầu mức xác thực hoặc MFA từ IdP được xử lý đúng nếu tổ chức sử dụng chúng.
-- Logout và trạng thái phiên giữa hai bên phù hợp với chức năng đã cam kết.
+- Previously linked user logs back into the right account.
+- New user completes the expected first broker login flow.
+- Canceled login or IdP error response is handled safely.
+- Missing or altered attributes map per contract.
+- Matching email or username with an existing account does not trigger unauthorized auto-linking.
+- MFA or auth-level claims from the IdP are handled properly if relied upon.
+- Logout and session state across both sides match committed features.
 
-Một email giống nhau không tự nó chứng minh hai danh tính là cùng một người. Các ca kiểm tra liên kết tài khoản phải dựa trên chính sách xác minh quyền sở hữu và mức tin cậy đã định.
+Identical emails alone do not prove two identities belong to the same person. Account-linking tests must enforce ownership verification and defined trust policies.
 
-### 6.4. Đừng chỉ kiểm tra ngay sau khi đồng bộ
+### 6.4. Do Not Test Only Immediately After Sync
 
-Một số lỗi chỉ xuất hiện sau lần đồng bộ tiếp theo, khi token refresh, khi dữ liệu lưu tạm hết hạn hoặc khi người dùng đổi thuộc tính ở nguồn ngoài. Cần có ca kiểm thử theo chuỗi trạng thái, ví dụ:
+Some bugs surface only on the next sync, on token refresh, when cached entries expire, or when attributes change upstream. Run state-transition sequences, e.g.:
 
 ```text
-Người dùng đăng nhập lần đầu
-→ nguồn ngoài đổi group
-→ chạy cơ chế cập nhật theo cấu hình
-→ đăng nhập hoặc lấy token mới theo kế hoạch
-→ xác nhận quyền được cấp/thu hồi đúng
+User logs in initially
+→ external store changes group membership
+→ scheduled/triggered update runs per config
+→ user logs in or fetches fresh token per plan
+→ verify permissions are granted/revoked accurately
 ```
 
-Nếu một access token cũ còn hiệu lực, ứng dụng có thể tiếp tục nhìn thấy quyền cũ theo thiết kế. Cần phân biệt thời gian cập nhật dữ liệu người dùng, thời điểm phát hành token mới và thời điểm API ngừng chấp nhận token cũ.
+If an old access token remains valid, applications may still see old permissions by design. Distinguish user-record update time, fresh token issuance time, and when APIs stop accepting old tokens.
 
-## 7. Kiểm thử theme: giao diện là một phần của luồng bảo mật
+## 7. Testing Themes: UI Is Part of the Security Flow
 
-Theme không chỉ là màu sắc và logo. Một giao diện có thể hiển thị đẹp nhưng làm mất trường cần thiết, dùng endpoint cũ hoặc khiến người dùng không thể hoàn tất MFA và khôi phục tài khoản.
+Themes are more than colors and logos. A theme can look clean yet drop a required form field, submit to an outdated endpoint, or prevent users from completing MFA and account recovery.
 
-### 7.1. Kiểm tra mọi trang quan trọng
+### 7.1. Check Every Critical Page
 
-Tập trang cần kiểm tra phụ thuộc vào tính năng đang dùng, thường bao gồm:
+Pages to check depend on active features and typically include:
 
-- Đăng nhập và chọn nhà cung cấp danh tính.
-- Đăng ký và xác minh email nếu được bật.
-- Nhập hoặc đăng ký phương thức MFA.
-- Đổi và đặt lại mật khẩu.
-- Các hành động bắt buộc của người dùng.
-- Đồng ý cấp quyền nếu được sử dụng.
-- Trang lỗi, hết hạn, hủy thao tác và đăng xuất.
-- Email giao dịch và liên kết hành động liên quan.
+- Login and identity provider selection.
+- Registration and email verification if enabled.
+- MFA challenge and enrollment.
+- Password change and reset.
+- User required actions.
+- Consent prompts if used.
+- Error, session-expired, cancel, and logout pages.
+- Transactional emails and action links.
 
-Trang chỉ xuất hiện trong nhánh lỗi thường ít được xem trước nâng cấp. Tuy nhiên, chính nó quyết định người dùng có thể tự khôi phục khi gặp sự cố hay phải nhờ hỗ trợ.
+Error-branch pages are often overlooked before upgrades. Yet they determine whether users self-recover or flood support.
 
-### 7.2. Kiểm tra chức năng, khả năng tiếp cận và thiết bị
+### 7.2. Functional, Accessibility, and Device Checks
 
-| Góc kiểm tra | Điều cần xác nhận |
+| Angle | What to Confirm |
 |---|---|
-| Form | Trường bắt buộc, tên trường, dữ liệu ẩn và điểm gửi form phù hợp với phiên bản |
-| Điều hướng | Nút tiếp tục, quay lại, hủy, chọn phương thức khác và liên kết hỗ trợ hoạt động |
-| Bàn phím | Thứ tự focus, gửi form và thao tác không cần chuột |
-| Nhãn và lỗi | Nhãn gắn với trường, lỗi dễ hiểu, không chỉ dựa vào màu |
-| Trình đọc màn hình | Nội dung và trạng thái quan trọng có thể nhận biết |
-| Di động | Không che nút, không tràn trang hoặc làm mất trường nhập |
-| Ngôn ngữ | Tiếng Việt, dấu, chuỗi dài và ngôn ngữ dự phòng hiển thị đúng |
-| Trình quản lý mật khẩu | Trường thông tin xác thực có thể được dùng theo chính sách |
-| Trình duyệt/thiết bị | Cookie, chuyển hướng và phương thức xác thực thiết bị hoạt động |
+| Forms | Required fields, field names, hidden inputs, and form action match target release |
+| Navigation | Continue, back, cancel, try-another-method, and support links work |
+| Keyboard | Focus order, form submission, and mouse-free operation |
+| Labels and errors | Labels bound to fields; clear errors not relying solely on color |
+| Screen readers | Meaningful content and dynamic states are announced |
+| Mobile | No obscured buttons, horizontal overflow, or clipped inputs |
+| Localization | Vietnamese text, diacritics, long strings, and fallback locales render cleanly |
+| Password managers | Credential fields work per policy |
+| Browsers/devices | Cookies, redirects, and device authenticators function |
 
-So sánh ảnh chụp giúp phát hiện bố cục lệch, nhưng không phát hiện một form gửi sai hoặc một nút không nhận focus. Kết hợp kiểm tra hình ảnh, thao tác trình duyệt và kiểm tra chức năng.
+Screenshot diffs catch layout shifts yet miss broken form submissions or unfocusable buttons. Combine visual checks, browser interactions, and functional tests.
 
-### 7.3. Kiểm tra bảo mật của theme
+### 7.3. Theme Security Checks
 
-Các điểm cần chú ý:
+Watch for:
 
-- Dữ liệu hiển thị từ người dùng hoặc IdP được xử lý phù hợp, không chèn thành mã thực thi.
-- Theme không đưa mật khẩu, token, mã MFA hoặc liên kết bí mật vào log, URL ngoài hay dịch vụ phân tích không được phép.
-- Script, stylesheet và tài nguyên ngoài phù hợp với chính sách nội dung và độ tin cậy của tổ chức.
-- Biểu mẫu giữ các cơ chế bảo vệ do nền tảng cung cấp theo đúng phiên bản.
-- Thông báo lỗi không tiết lộ thông tin nhạy cảm vượt chính sách.
+- Displayed data from users or IdPs is properly escaped and never executes as code.
+- Themes do not leak passwords, tokens, MFA codes, or secret links to logs, external URLs, or unauthorized analytics.
+- Scripts, stylesheets, and external resources comply with content security policy and trust rules.
+- Forms preserve platform-provided protections matching the target version.
+- Error messages do not leak sensitive info beyond policy.
 
-Không nới chính sách nội dung hoặc loại bỏ cơ chế bảo vệ form chỉ để theme cũ chạy lại. Sửa theme theo hợp đồng được hỗ trợ và kiểm tra lại các trang bị ảnh hưởng.
+Never relax content security policies or strip form protections just to keep an old theme working. Update the theme per supported contracts and retest affected pages.
 
-Khi kiểm tra email, dùng nơi nhận thử nghiệm. Xác nhận liên kết có hostname đúng, còn hạn theo chính sách và chỉ dùng được trong điều kiện được thiết kế; không đưa liên kết còn hiệu lực vào báo cáo chia sẻ rộng.
+When testing emails, use test sinks. Confirm action links carry the right hostname, obey policy expiration, and work only under intended conditions; never paste live action links into broadly shared reports.
 
-## 8. Kết hợp năm thành phần bằng các kịch bản đầu cuối
+## 8. Combining All Five Components in End-to-End Scenarios
 
-Kiểm thử riêng từng thành phần giúp tìm nguyên nhân, nhưng không thay thế kiểm thử liên thông. Một bộ kịch bản đầu cuối tiêu biểu:
+Testing components individually isolates causes, but cannot replace end-to-end tests. Typical end-to-end suite:
 
-### Kịch bản A: người dùng nội bộ có MFA
-
-```text
-Ứng dụng OIDC khởi tạo đăng nhập
-→ theme hiển thị đúng màn hình
-→ federation tìm đúng người dùng
-→ flow yêu cầu MFA theo chính sách
-→ mapper phát hành quyền và thuộc tính được phép
-→ ứng dụng/API chấp nhận thao tác đúng quyền
-→ thao tác ngoài quyền bị từ chối
-```
-
-### Kịch bản B: người dùng mới qua IdP ngoài
+### Scenario A: Workforce User with MFA
 
 ```text
-Client đưa người dùng sang IdP
-→ IdP trả danh tính
-→ flow lần đầu xử lý tạo/liên kết tài khoản đúng chính sách
-→ mapper áp dụng thuộc tính cần thiết
-→ theme hiển thị hành động bổ sung nếu có
-→ người dùng vào đúng tenant và đúng quyền
+OIDC app initiates login
+→ theme renders proper screens
+→ federation resolves the right user
+→ flow enforces MFA per policy
+→ mapper issues permitted roles and attributes
+→ app/API accepts permitted operation
+→ out-of-scope operation is denied
 ```
 
-Phải có một ca biến thể với email trùng hoặc thiếu thuộc tính để chứng minh không liên kết hoặc cấp quyền sai.
-
-### Kịch bản C: quyền vừa bị thu hồi
+### Scenario B: New User via External IdP
 
 ```text
-Người dùng có quyền ở trạng thái ban đầu
-→ nguồn quản lý thu hồi quyền
-→ cơ chế cập nhật dữ liệu diễn ra theo cấu hình
-→ token hoặc phiên mới phản ánh thay đổi theo chính sách
-→ tài nguyên được bảo vệ từ chối thao tác
+Client redirects user to IdP
+→ IdP returns identity
+→ first broker login creates/links account per policy
+→ mapper applies required attributes
+→ theme renders any additional required actions
+→ user lands in the right tenant with right permissions
 ```
 
-Ghi riêng hành vi của token cũ còn hạn. Nếu yêu cầu thu hồi khẩn cấp, phải kiểm tra cơ chế thực thi yêu cầu đó tại cả Keycloak và ứng dụng.
+Include a variant with a duplicate email or missing attribute to prove no unauthorized linking or privilege grant occurs.
 
-### Kịch bản D: phục hồi dữ liệu hoặc nâng cấp
+### Scenario C: Recently Revoked Permission
 
-Tạo một tập fixture ở trạng thái trước chuyển đổi, thực hiện đúng quy trình dự kiến, rồi chạy lại các kịch bản trên. Bổ sung người dùng tạo mới sau chuyển đổi để phát hiện trường hợp dữ liệu cũ đọc được nhưng ghi mới bị lỗi.
+```text
+User initially holds permission
+→ authoritative source revokes permission
+→ data update propagates per configuration
+→ new token or session reflects change per policy
+→ protected resource denies operation
+```
 
-## 9. Cấu trúc một ca kiểm thử có thể lặp lại
+Document separately how still-valid old tokens behave. If near-instant revocation is required, test that enforcement across both Keycloak and applications.
 
-Một ca kiểm thử tốt cần có tiền điều kiện, thao tác và kết quả đủ rõ để người khác chạy lại. Mẫu sau là mô tả quản lý kiểm thử tự định nghĩa, không phải cấu hình Keycloak:
+### Scenario D: Data Recovery or Upgrade
+
+Seed fixtures in pre-transition state, execute the exact planned procedure, then rerun the scenarios above. Add users created post-transition to catch cases where legacy records read fine yet new writes fail.
+
+## 9. Structure of a Repeatable Test Case
+
+A good test case defines preconditions, actions, and expected outcomes clearly enough for anyone to rerun. The template below is custom test-management metadata, not a Keycloak config:
 
 ```yaml
 test_case:
@@ -409,79 +409,79 @@ test_case:
     - reset-fixture-state-if-needed
 ```
 
-Mẫu thực tế cần bổ sung chính xác thao tác, mã lỗi hoặc điều kiện quan sát phù hợp với hệ thống. Không dùng một mô tả mơ hồ như “MFA hoạt động” làm kết quả mong đợi duy nhất.
+Real cases should specify exact actions, error codes, or observable assertions suited to the system. Never use a vague outcome like "MFA works" as the sole expectation.
 
-## 10. Tổ chức tự động hóa và kiểm tra thủ công
+## 10. Balancing Automation and Manual Checks
 
-### 10.1. Tự động hóa phần ổn định và có giá trị
+### 10.1. Automate Stable, High-Value Checks
 
-Phù hợp để tự động hóa:
+Good candidates for automation:
 
-- Kiểm tra discovery và các endpoint đang dùng.
-- Các luồng token của fixture được thiết kế cho kiểm thử.
-- Hợp đồng claims và quyết định cho phép/từ chối của API.
-- Trình duyệt đi qua các trang, trường và nhánh lỗi ổn định.
-- Diff cấu hình đã che bí mật và so sánh ảnh ở mức hợp lý.
-- Dọn trạng thái fixture để lần chạy sau có tiền điều kiện rõ ràng.
+- Discovery and active endpoint checks.
+- Token flows using dedicated test fixtures.
+- Claim contracts and API allow/deny decisions.
+- Browser navigation across stable pages, fields, and error branches.
+- Secret-redacted config diffs and sensible visual checks.
+- Fixture teardown so subsequent runs start from clean preconditions.
 
-Không dùng cơ chế bỏ qua MFA trong môi trường thử nghiệm làm bằng chứng MFA hoạt động. Nếu cần tài khoản chuyên biệt để kiểm tra phần khác, ghi rõ phần MFA bị loại khỏi ca đó và có ca riêng xác minh MFA thật.
+Never enable an MFA bypass in test environments as proof MFA works. If specialized accounts are needed to test unrelated features, explicitly note MFA was excluded from those cases and maintain separate cases verifying real MFA.
 
-### 10.2. Giữ phần cần người quan sát
+### 10.2. Keep Human Observation Where Needed
 
-Kiểm tra thủ công vẫn cần cho các tương tác thiết bị, khả năng tiếp cận, ngôn ngữ và những nhánh không thể mô phỏng đủ sát. Chọn phạm vi thủ công theo rủi ro, đồng thời ghi bằng chứng có thể truy nguyên.
+Manual testing remains essential for hardware interactions, accessibility, localization, and flows hard to simulate faithfully. Scope manual checks by risk and log traceable evidence.
 
-Thử nghiệm khả năng chịu tải là một hoạt động khác với kiểm tra hồi quy chức năng. Có thể kết hợp ở mức phù hợp, nhưng một bài kiểm tra nhiều yêu cầu HTTP thành công không thay cho việc xác minh quyền và luồng người dùng.
+Load testing differs from functional regression testing. They can complement each other, yet thousands of successful HTTP requests do not verify authorization or user flow accuracy.
 
-### 10.3. Tránh bài kiểm tra làm nhiễu kết quả
+### 10.3. Avoid Flaky, Interfering Tests
 
-Các nguyên nhân nhiễu thường gặp:
+Common causes of test interference:
 
-- Dùng lại cookie hoặc phiên từ lần chạy trước.
-- Nhiều ca thay đổi cùng một người dùng hoặc client.
-- Chờ bằng thời lượng cố định trong khi tác vụ đồng bộ có độ trễ biến động.
-- Dùng dữ liệu thay đổi ngoài quyền kiểm soát của bộ kiểm thử.
-- Bỏ qua lỗi chỉ vì chúng xuất hiện không đều.
+- Reusing cookies or sessions from prior runs.
+- Multiple cases mutating the same user or client concurrently.
+- Fixed sleep durations when async sync tasks have variable latency.
+- Relying on mutable data outside the test suite's control.
+- Ignoring intermittent failures.
 
-Nên đợi một điều kiện quan sát được với thời hạn rõ ràng, tạo fixture riêng khi cần và ghi trạng thái ban đầu. Khi cần kiểm tra cache hoặc phiên sẵn có, cố ý chuẩn bị trạng thái đó thay vì vô tình kế thừa nó.
+Wait on observable conditions with explicit timeouts, isolate fixtures per test, and log initial state. When testing caches or pre-existing sessions, seed that state intentionally rather than inheriting it accidentally.
 
-## 11. Tiêu chí mở dịch vụ và cách xử lý kết quả không đạt
+## 11. Go-Live Criteria and Handling Failures
 
-Các ca bắt buộc phải được chọn trước khi chạy dựa trên mức quan trọng của client, tenant và luồng danh tính. Ví dụ về điều kiện chặn mở dịch vụ:
+Select mandatory gating cases beforehand based on client, tenant, and flow criticality. Examples of go-live blockers:
 
-- Có đường bỏ qua MFA hoặc liên kết tài khoản ngoài chính sách.
-- Có cấp thừa quyền, lộ dữ liệu nhạy cảm hoặc sai ranh giới tenant.
-- Một client quan trọng không đăng nhập, refresh hoặc xác minh token được.
-- Người dùng nguồn ngoài không thể truy cập theo phạm vi đã cam kết.
-- Theme làm một luồng bắt buộc không thể hoàn tất.
-- Không xác định được nguyên nhân của sai lệch bảo mật.
+- An MFA bypass or out-of-policy account-linking path exists.
+- Over-privileging, sensitive data exposure, or tenant boundary leakage occurs.
+- A critical client cannot log in, refresh, or verify tokens.
+- External-store users lack access within committed scope.
+- A theme prevents completing a mandatory flow.
+- Root cause of a security discrepancy remains unexplained.
 
-Một lỗi hiển thị nhỏ có thể được chấp nhận theo quy trình của tổ chức nếu không ảnh hưởng chức năng, khả năng tiếp cận hoặc bảo mật. Quyết định phải có người chịu trách nhiệm và thời hạn sửa. Không hạ tiêu chí sau khi chạy chỉ để báo cáo thành công.
+A minor cosmetic flaw may be accepted per organizational process if it does not impair function, accessibility, or security. Any waiver needs an owner and fix deadline. Never lower pass criteria after running tests just to report success.
 
-Với mỗi ca không đạt, phân loại:
+For each failed case, classify root cause:
 
-| Nhóm nguyên nhân | Ví dụ | Hướng xử lý |
+| Cause Category | Example | Action |
 |---|---|---|
-| Cấu hình | Client scope hoặc flow binding sai | Sửa cấu hình đã duyệt và chạy lại phạm vi liên quan |
-| Thay đổi được hỗ trợ | Hành vi mới chặt hơn làm client cũ bị từ chối | Cập nhật client hoặc kế hoạch chuyển tiếp an toàn |
-| Dữ liệu | Thuộc tính hoặc liên kết bị thiếu sau phục hồi | Điều tra tính đầy đủ và quy trình chuyển đổi/phục hồi |
-| Phụ thuộc ngoài | LDAP, IdP, SMTP hoặc DNS lỗi | Xác minh kết nối và hợp đồng với phụ thuộc |
-| Theme/phần mở rộng | Form hoặc giao diện không tương thích | Sửa artifact, kiểm tra lại luồng chức năng và bảo mật |
-| Bộ kiểm thử | Fixture bị nhiễu hoặc kỳ vọng không đúng | Sửa dựa trên bằng chứng; giữ nguyên yêu cầu nghiệp vụ |
+| Configuration | Wrong client scope or flow binding | Apply approved config fix and rerun impacted scope |
+| Supported behavioral change | Stricter check rejects legacy client | Update client or plan a safe transition |
+| Data | Missing attributes or links post-restore | Investigate completeness and migration/restore process |
+| External dependency | LDAP, IdP, SMTP, or DNS error | Verify connectivity and dependency contracts |
+| Theme/extension | Incompatible form or UI | Fix artifact; retest functional and security flows |
+| Test suite | Fixture interference or wrong expectation | Fix based on evidence; preserve business requirements |
 
-Sau một sửa đổi, chạy lại ca lỗi và các ca chịu tác động của cùng thay đổi. Khi đổi mapper quyền hoặc cấu trúc flow, phạm vi hồi quy thường rộng hơn một màn hình bị lỗi.
+After a fix, rerun the failed case and anything else sharing that change. Changing a permission mapper or flow structure usually impacts a much wider area than one failing screen.
 
-## 12. Báo cáo có ích cho quyết định vận hành
+## 12. Actionable Reporting for Operational Decisions
 
-Báo cáo nên nêu rõ:
+Reports should state clearly:
 
-- Bộ phiên bản, cấu hình và dữ liệu đã kiểm tra.
-- Danh sách client, flow, mapper, nguồn federation, theme và tenant trong phạm vi.
-- Các ca bắt buộc đạt, không đạt hoặc chưa chạy, cùng lý do.
-- Thay đổi hành vi có chủ đích và bằng chứng chấp thuận.
-- Những phần được giả lập hoặc không đại diện production.
-- Sai lệch còn lại, tác động, người xử lý và hạn hoàn thành.
-- Kết luận có đáp ứng điều kiện mở dịch vụ đã định hay không.
+- Tested versions, configuration, and dataset.
+- Clients, flows, mappers, federation sources, themes, and tenants in scope.
+- Mandatory cases passed, failed, or skipped with reasons.
+- Intentional behavior changes with approval evidence.
+- Mocked elements or non-production-representative gaps.
+- Remaining discrepancies, impact, owners, and due dates.
+- Clear determination on whether go-live criteria are satisfied.
 
-Bằng chứng có thể gồm thời điểm chạy, tham chiếu log đã che dữ liệu, tóm tắt claims, ảnh giao diện đã xử lý thông tin cá nhân và kết quả gọi API. Chỉ lưu dữ liệu cần thiết, kiểm soát quyền truy cập và không phát tán bí mật trong hệ thống quản lý lỗi.
+Evidence can include timestamps, redacted log references, claim summaries, PII-redacted screenshots, and API responses. Store only needed data, enforce access controls, and avoid leaking secrets into issue trackers.
 
-Một bộ kiểm thử đáng tin cậy phải phát hiện cả hai phía của sai lệch: người hợp lệ không thể dùng dịch vụ và người không có quyền lại truy cập được. Khi client, flow, mapper, federation và theme được kiểm tra riêng rồi kết nối trong các kịch bản đầu cuối, đội vận hành có cơ sở cụ thể để quyết định một bản phục hồi hoặc nâng cấp đã sẵn sàng phục vụ.
+A trustworthy test suite catches failures in both directions: legitimate users blocked from service and unauthorized users slipping past controls. When clients, flows, mappers, federation, and themes are verified individually and then linked in end-to-end scenarios, operations gains solid grounds to declare a restored or upgraded system ready for traffic.

@@ -1,108 +1,108 @@
-# Schema lưu password hash: thiết kế database để xác minh và nâng cấp mật khẩu an toàn
+# Password Hash Storage Schema: Designing a Database for Secure Password Verification and Upgrades
 
-## 1. Vì sao schema lưu mật khẩu là một quyết định bảo mật?
+## 1. Why Is the Password Storage Schema a Security Decision?
 
-Một nền tảng học tập triển khai Argon2id cho tài khoản mới nhưng vẫn có người dùng cũ với bcrypt, scrypt và PBKDF2. Nếu database chỉ có cột `password_hash VARCHAR(60)`, việc ghi chuỗi Argon2id dài hơn có thể thất bại hoặc bị cắt. Nếu cột chỉ lưu digest mà thiếu salt, cost hoặc thuật toán, ứng dụng không biết xác minh những bản ghi lịch sử. Nếu lúc nâng cost một tác vụ rehash ghi đè mật khẩu vừa được reset, người dùng có thể bị khóa hoặc mật khẩu cũ bất ngờ hợp lệ trở lại.
+A learning platform deploys Argon2id for new accounts while still having legacy users with bcrypt, scrypt, and PBKDF2. If the database only has a `password_hash VARCHAR(60)` column, writing a longer Argon2id string may fail or get truncated. If the column only stores the digest without salt, cost, or algorithm, the application cannot know how to verify historical records. If, during a cost upgrade, a rehash job overwrites a password that was just reset, the user may be locked out or the old password may unexpectedly become valid again.
 
-Đây là các lỗi **thiết kế schema và vòng đời dữ liệu**, không thể sửa chỉ bằng chọn thư viện mật mã mạnh. Một database phù hợp phải:
+These are **schema design and data lifecycle** bugs that cannot be fixed simply by choosing a strong cryptographic library. A proper database must:
 
-1. Lưu **password verifier một chiều**, không lưu mật khẩu rõ hoặc bí mật có thể giải mã để “gửi lại mật khẩu”.
-2. Lưu hoặc suy ra từ định dạng chuẩn **thuật toán, phiên bản, salt, work factor và kết quả** đủ để verify về sau.
-3. Tách **metadata mật mã** khỏi **trạng thái tài khoản, xác thực nhiều yếu tố, token khôi phục và session**.
-4. Hỗ trợ **hash mới với salt/cost mới**, **verify hash lịch sử**, **rehash-on-login** và đổi/reset mật khẩu.
-5. Có **ràng buộc dữ liệu, phân quyền, audit, backup và cập nhật nguyên tử** để chống sửa hoặc đọc dữ liệu trái phép.
-6. Cho phép thay đổi schema, thư viện và thuật toán mà không gây downtime hoặc mất khả năng đăng nhập.
+1. Store a **one-way password verifier**, not plaintext passwords or decryptable secrets used to "resend the password."
+2. Store or derive from a standard format the **algorithm, version, salt, work factor, and output** sufficient for future verification.
+3. Separate **cryptographic metadata** from **account state, multi-factor authentication, recovery tokens, and sessions**.
+4. Support **new hashes with fresh salts/costs**, **verification of historical hashes**, **rehash-on-login**, and password change/reset.
+5. Enforce **data constraints, access control, auditing, backups, and atomic updates** to prevent unauthorized modification or reading.
+6. Allow changes to schemas, libraries, and algorithms without causing downtime or breaking login capability.
 
-Bài **“Schema lưu password hash”** thuộc chương **Database**, mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Nội dung gắn với mục tiêu của mô-đun: lưu và xác minh mật khẩu trước tấn công dò đoán **ngoại tuyến**, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id/bcrypt/scrypt/PBKDF2, sử dụng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập.
+The article **"Password Hash Storage Schema"** belongs to the **Database** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. Its content aligns with the module's goals: storing and verifying passwords against **offline** guessing attacks, distinguishing password hashing from standard encryption, comparing Argon2id/bcrypt/scrypt/PBKDF2, using salts, tuning costs, upgrading hashes, and protecting login flows.
 
-**Thông điệp cốt lõi:** **schema không cần biết mật khẩu gốc; nó cần giữ đúng verifier và đủ ngữ cảnh để hệ thống xác minh, chuyển đổi và thu hồi credential một cách an toàn.**
+**Core message:** **the schema does not need to know the original password; it needs to preserve the exact verifier and sufficient context for the system to verify, migrate, and revoke credentials safely.**
 
-## 2. Threat model: khi database bị đọc trộm hoặc bị sửa
+## 2. Threat Model: When the Database Is Read or Modified Without Authorization
 
-| Tình huống | Điều kẻ tấn công có | Yêu cầu đặt ra cho schema và kiến trúc |
+| Scenario | What the Attacker Obtains | Requirements Placed on Schema and Architecture |
 | --- | --- | --- |
-| **Dump database chỉ đọc** | Verifier, salt, cost, metadata và có thể dữ liệu tài khoản | Dùng KDF chuyên dụng, salt độc lập, work factor phù hợp; tránh password rõ |
-| **Lộ backup/replica** | Bản sao password verifiers có thể tồn tại lâu | Phân quyền, mã hóa backup, thời hạn giữ và hủy dữ liệu |
-| **Lộ log truy vấn/ORM** | Có thể có verifier hoặc giá trị input nếu log sai | Không log password, token, pepper; hạn chế xuất verifier |
-| **SQL injection chỉ đọc** | Có thể trích xuất bảng credential | Query tham số hóa, phân quyền DB tối thiểu, không trao quyền `SELECT` bừa bãi |
-| **Kẻ tấn công ghi DB** | Có thể đổi hash, profile, cờ reset, trạng thái account | Kiểm soát quyền ghi, audit, tách trách nhiệm và phát hiện toàn vẹn bất thường |
-| **Chiếm ứng dụng auth** | Có thể thấy password lúc request và truy vấn database | Bảo vệ runtime, secret handling, logging, KMS và phân quyền; schema không tự ngăn RCE |
-| **Lộ pepper/KMS key** | Bổ sung khả năng kiểm tra verifier nếu có bản dump | Giữ pepper ngoài database, quản lý quyền truy cập/rotation và ứng phó sự cố |
-| **Thử mật khẩu trực tuyến** | Gửi nhiều request login, có thể gây cạn RAM KDF | Rate limit, MFA và giới hạn số tác vụ KDF; không phải chức năng riêng của schema |
+| **Read-only database dump** | Verifier, salt, cost, metadata, and possibly account data | Use a dedicated KDF, per-hash salt, appropriate work factor; avoid plaintext passwords |
+| **Backup/replica exposure** | Copies of password verifiers that may persist long-term | Access control, backup encryption, retention periods, and data destruction |
+| **Query/ORM log exposure** | Possibly verifiers or input values if logged improperly | Do not log passwords, tokens, or pepper; restrict verifier output |
+| **Read-only SQL injection** | Ability to extract the credential table | Parameterized queries, least-privilege DB roles, no indiscriminate `SELECT` grants |
+| **Attacker with DB write access** | Can alter hashes, profiles, reset flags, and account states | Write access controls, auditing, separation of duties, and integrity anomaly detection |
+| **Auth application compromise** | Can observe passwords during requests and query the database | Runtime hardening, secret handling, logging, KMS, and authorization; the schema alone does not prevent RCE |
+| **Pepper/KMS key exposure** | Adds ability to test verifiers if a dump is obtained | Keep pepper outside the database; manage access/rotation and incident response |
+| **Online password guessing** | Sends many login requests, potentially exhausting KDF RAM | Rate limiting, MFA, and KDF concurrency limits; not a standalone function of the schema |
 
-**Salt không phải bí mật.** Salt riêng thường nằm ngay trong chuỗi password hash cùng các tham số. Kẻ có database có thể thấy nó; lợi ích salt là loại bỏ một số tối ưu dùng chung giữa các hash, không phải che giấu thuật toán.
+**Salt is not a secret.** A per-hash salt usually sits right inside the password hash string alongside its parameters. Anyone with the database can see it; the benefit of a salt is eliminating certain cross-hash shared optimizations, not hiding the algorithm.
 
-**Hash không phải encryption.** Mã hóa ổ đĩa/database-at-rest và TLS bảo vệ các kênh/bề mặt khác; chúng **không thay** password hashing có work factor. Nếu một bản dump verifier bị lộ, kẻ tấn công có thể thử mật khẩu ứng viên trên phần cứng riêng, không chịu rate limit API.
+**Hashing is not encryption.** Disk/database-at-rest encryption and TLS protect other channels and surfaces; they **do not replace** password hashing with a work factor. If a verifier dump is exposed, an attacker can test candidate passwords on their own hardware, free from API rate limits.
 
-## 3. Dữ liệu tối thiểu của một password verifier
+## 3. Minimum Data of a Password Verifier
 
-Thông tin cần để xác minh một password hash gồm:
+The information needed to verify a password hash includes:
 
-| Thuộc tính | Vai trò | Có phải bí mật? |
+| Attribute | Role | Is It a Secret? |
 | --- | --- | --- |
-| **Algorithm / variant** | Phân biệt Argon2id, bcrypt, scrypt, PBKDF2-HMAC-SHA256… | Không |
-| **Format / algorithm version** | Giải mã đúng cấu trúc legacy và variant được hỗ trợ | Không |
-| **Salt** | Giá trị ngẫu nhiên riêng mỗi hash, dùng lại khi verify | Không |
-| **Work factor** | Argon2id `m,t,p`; bcrypt cost; scrypt `N,r,p`; PBKDF2 iterations | Không |
-| **Digest / verifier output** | Kết quả dẫn xuất để xác minh ứng viên | Không phải password rõ, nhưng **nhạy cảm** |
-| **Input policy version** | Quy tắc Unicode/UTF-8/legacy preprocessing | Không, nhưng quan trọng để xác minh đúng |
-| **Pepper key ID**, nếu dùng | Chọn đúng phiên bản secret ngoài DB | Key ID không phải pepper; phải kiểm soát |
-| **Credential state/version** | Phát hiện thay/reset hoặc thu hồi trong lúc request đang xử lý | Không phải bí mật, nhưng cần bảo vệ tính toàn vẹn |
+| **Algorithm / variant** | Distinguishes Argon2id, bcrypt, scrypt, PBKDF2-HMAC-SHA256… | No |
+| **Format / algorithm version** | Correctly decodes legacy structures and supported variants | No |
+| **Salt** | Per-hash unique random value, reused during verification | No |
+| **Work factor** | Argon2id `m,t,p`; bcrypt cost; scrypt `N,r,p`; PBKDF2 iterations | No |
+| **Digest / verifier output** | Derived result for verifying candidates | Not a plaintext password, but **sensitive** |
+| **Input policy version** | Unicode/UTF-8/legacy preprocessing rules | No, but critical for accurate verification |
+| **Pepper key ID**, if used | Selects the right off-DB secret version | Key ID is not the pepper; must be controlled |
+| **Credential state/version** | Detects changes/resets or revocations while a request is in flight | Not a secret, but requires integrity protection |
 
-Một số format như **PHC string của Argon2id** hoặc chuỗi bcrypt đã chứa thuật toán, cost, salt và digest. **Không cần lặp từng trường** `argon2_memory`, `argon2_salt`, `argon2_hash` nếu parser chính thức của thư viện đọc được tất cả từ một chuỗi chuẩn. Nhưng ứng dụng vẫn có thể cần metadata **riêng về chính sách đầu vào, trạng thái tài khoản và version phục vụ concurrency**.
+Some formats like **Argon2id PHC strings** or bcrypt strings already contain the algorithm, cost, salt, and digest. **There is no need to duplicate individual fields** such as `argon2_memory`, `argon2_salt`, `argon2_hash` if the library's official parser reads everything from one standard string. However, the application may still need separate metadata **for input policies, account state, and versions for concurrency control**.
 
-### 3.1. Hai lựa chọn lưu trữ
+### 3.1. Two Storage Options
 
-**Lựa chọn A — verifier tự mô tả:** một cột `verifier` chứa PHC Argon2id hoặc bcrypt MCF, cộng với `scheme_id`/`input_policy_version` do server quản lý. Phù hợp khi thư viện xuất chuỗi định dạng được hỗ trợ lâu dài.
+**Option A — self-describing verifier:** a single `verifier` column holding an Argon2id PHC or bcrypt MCF string, plus server-managed `scheme_id`/`input_policy_version`. Suitable when the library outputs a long-term supported formatted string.
 
-**Lựa chọn B — metadata tách trường:** dùng khi PBKDF2/scrypt hoặc hệ thống legacy **không có chuỗi tự mô tả chuẩn được lựa chọn**. Lưu `algorithm`, `format_version`, `salt`, `iterations/N/r/p`, `digest` và input policy. Cần parser/adapter tương ứng và constraint chặt.
+**Option B — split metadata columns:** used when PBKDF2/scrypt or legacy systems **do not have a chosen standard self-describing string**. Store `algorithm`, `format_version`, `salt`, `iterations/N/r/p`, `digest`, and input policy. Requires a corresponding parser/adapter and strict constraints.
 
-Không có một chuỗi `$scrypt$...` hoặc PBKDF2 nào được mọi thư viện hiểu giống nhau. Nếu tự thiết kế **envelope serialize**, đó là định dạng dữ liệu có version, không phải lý do tự viết thuật toán KDF.
+There is no single `$scrypt$...` or PBKDF2 string understood identically by every library. If you design a custom **serialized envelope**, it is a versioned data format, not a reason to write your own KDF algorithm.
 
-## 4. Chuỗi Argon2id và bcrypt: dữ liệu nằm trong format như thế nào?
+## 4. Argon2id and Bcrypt Strings: How Is Data Laid Out in the Format?
 
 ### 4.1. Argon2id PHC
 
-Một chuỗi minh họa về **cấu trúc**, không phải hash thực:
+An illustrative string showing **structure**, not an actual hash:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<digest-base64>
 ```
 
-Trong đó `m` thường là bộ nhớ tính bằng KiB, `t` là số passes, `p` là parallelism. Salt và digest được mã hóa theo định dạng PHC. Thư viện có thể lưu tham số khác tùy phiên bản; ứng dụng nên dùng parser/`verify()` chính thức thay vì tự tách bằng `split("$")` rồi triển khai thuật toán.
+Here `m` is typically memory in KiB, `t` is the number of passes, and `p` is parallelism. The salt and digest are encoded according to the PHC format. Libraries may store other parameters depending on version; applications should use the official parser/`verify()` instead of manually splitting with `split("$")` and reimplementing the algorithm.
 
-Khi tạo hash mới bằng `PasswordHasher.hash()`, thư viện thường tự sinh salt CSPRNG và gói cost vào verifier. Khi đăng nhập, `PasswordHasher.verify(stored_hash, candidate)` dùng **salt/cost lịch sử từ chuỗi đã lưu**, không tự tạo salt mới.
+When creating a new hash with `PasswordHasher.hash()`, the library typically generates a CSPRNG salt automatically and packs the cost into the verifier. At login, `PasswordHasher.verify(stored_hash, candidate)` uses the **historical salt/cost from the stored string**, without generating a new salt.
 
 ### 4.2. Bcrypt MCF
 
-Một dạng cấu trúc minh họa:
+An illustrative structural form:
 
 ```text
 $2b$12$<bcrypt-salt-and-digest-encoded>
 ```
 
-Prefix như `$2a$`, `$2b$`, `$2y$` phản ánh variant/lịch sử thư viện; cost là tham số logarithmic. Nhiều định dạng bcrypt dài **60 ký tự ASCII**. **Không dùng `VARCHAR(60)` làm kích thước chuẩn cho mọi thuật toán**: Argon2id/PBKDF2 hoặc các envelope khác có thể dài hơn.
+Prefixes like `$2a$`, `$2b$`, `$2y$` reflect the variant/library history; cost is a logarithmic parameter. Many bcrypt formats are **60 ASCII characters** long. **Do not use `VARCHAR(60)` as the standard size for all algorithms**: Argon2id/PBKDF2 or other envelopes can be longer.
 
-Lưu ý **giới hạn 72 byte** của nhiều triển khai bcrypt: 72 byte **không phải 72 ký tự Unicode**; một số phiên bản cũ cắt đầu vào trong khi bản mới có thể từ chối. Schema không sửa được vấn đề này; phải có `input_policy_version` và verifier legacy phù hợp.
+Note the **72-byte limit** of many bcrypt implementations: 72 bytes **is not 72 Unicode characters**; some older versions truncate input while newer ones may reject it. The schema cannot fix this issue; an appropriate `input_policy_version` and legacy verifier are required.
 
-### 4.3. Đừng xác định thuật toán chỉ từ độ dài
+### 4.3. Do Not Identify an Algorithm by Length Alone
 
-32 ký tự hex có thể là MD5 nhưng cũng có thể là ID hoặc token. 64 ký tự hex có thể là digest SHA-256 trực tiếp hoặc dữ liệu khác. **Không được nhận diện “hash cũ” rồi tự thử nhiều công thức MD5/SHA-1/SHA-256** khi thiếu nguồn gốc đáng tin. Với bản ghi không xác định, yêu cầu reset/recovery có xác minh hoặc điều tra lịch sử hệ thống.
+32 hex characters might be MD5, or it might be an ID or token. 64 hex characters might be a direct SHA-256 digest or other data. **Do not guess a "legacy hash" and try multiple MD5/SHA-1/SHA-256 formulas** when lacking a trusted source. For unidentified records, require verified reset/recovery or investigate system history.
 
-## 5. Thiết kế schema PostgreSQL cơ sở: một credential mật khẩu hiện hành
+## 5. Baseline PostgreSQL Schema Design: One Active Password Credential
 
-Ví dụ sau dùng **PostgreSQL** và một số giả định rõ ràng:
+The following example uses **PostgreSQL** and makes explicit assumptions:
 
-- Mỗi tài khoản có tối đa **một password credential đang hoạt động**. MFA/passkey và session lưu ở bảng khác.
-- Mọi verifier được biểu diễn bằng **một chuỗi có cấu trúc mà registry của ứng dụng hiểu**. Với PBKDF2/scrypt legacy có thể dùng adapter mã hóa format có version hoặc bảng metadata riêng.
-- `scheme_id` là tên profile của **server**, không được client tự gửi.
-- Password hash chưa chắc là dữ liệu công khai; chỉ code xác thực có quyền đọc.
+- Each account has at most **one active password credential**. MFA/passkeys and sessions are stored in other tables.
+- Every verifier is represented by **a structured string understood by the application's registry**. Legacy PBKDF2/scrypt can use an adapter encoding a versioned format or a separate metadata table.
+- `scheme_id` is a **server** profile name, never supplied by the client.
+- Password hashes are not public data; only authentication code has read permission.
 
-### 5.1. DDL minh họa
+### 5.1. Illustrative DDL
 
 ```sql
--- PostgreSQL: schema giáo dục, không áp trực tiếp vào production
--- mà không cân nhắc migrations/permissions/workload.
+-- PostgreSQL: educational schema, do not apply directly to production
+-- without considering migrations/permissions/workload.
 
 CREATE TABLE accounts (
     account_id UUID PRIMARY KEY,
@@ -114,17 +114,17 @@ CREATE TABLE password_credentials (
     account_id UUID PRIMARY KEY
         REFERENCES accounts(account_id) ON DELETE CASCADE,
 
-    -- Chuỗi verifier tự mô tả hoặc format nội bộ có version.
-    -- COLLATE "C" tránh so/chuẩn hóa locale vô tình ở cột này;
-    -- KHÔNG dùng so sánh SQL thay cho KDF.verify().
+    -- Self-describing verifier string or versioned internal format.
+    -- COLLATE "C" prevents accidental locale comparison/normalization on this column;
+    -- DO NOT use SQL comparison instead of KDF.verify().
     verifier TEXT COLLATE "C" NOT NULL,
     scheme_id TEXT NOT NULL,
     input_policy_version TEXT NOT NULL,
-    pepper_key_id TEXT NULL, -- Chỉ key ID, tuyệt đối không có pepper.
+    pepper_key_id TEXT NULL, -- Key ID only, absolutely no pepper.
 
-    -- Tăng khi người dùng đổi/reset bí mật hoặc credential bị thay.
+    -- Incremented when the user changes/resets the secret or the credential is replaced.
     password_secret_version BIGINT NOT NULL DEFAULT 1,
-    -- Tăng khi record verifier thay đổi, kể cả rehash cùng password.
+    -- Incremented when the verifier record changes, including rehash with the same password.
     hash_revision BIGINT NOT NULL DEFAULT 1,
 
     password_changed_at TIMESTAMPTZ NOT NULL,
@@ -146,38 +146,38 @@ CREATE TABLE password_credentials (
 );
 ```
 
-Các giới hạn **32–1024 byte** và **80 ký tự** chỉ minh họa **trần kỹ thuật**; phải đo định dạng thật và legacy trước khi quyết định. Constraint thời gian `hash_updated_at >= password_changed_at` là một giả định đơn giản phù hợp nếu timestamp được ghi nhất quán trong cùng hệ thống; **dữ liệu import hoặc clock lệch có thể cần migration/kiểm tra trước** thay vì áp một cách máy móc.
+The limits of **32–1024 bytes** and **80 characters** only illustrate **technical ceilings**; real and legacy formats must be measured before deciding. The timestamp constraint `hash_updated_at >= password_changed_at` is a simple assumption suitable if timestamps are recorded consistently within the same system; **imported data or clock skew may require prior migration/checking** rather than mechanical enforcement.
 
-Nếu ứng dụng hỗ trợ người dùng chỉ có SSO/passkey, có thể không có hàng trong `password_credentials`. **Không tự sinh mật khẩu mặc định** chỉ để lấp bảng. Quan hệ 1–1 ở đây không yêu cầu mọi tài khoản bắt buộc có mật khẩu.
+If the application supports SSO/passkey-only users, there may be no row in `password_credentials`. **Do not auto-generate a default password** just to populate the table. A 1–1 relationship here does not mandate that every account must have a password.
 
-### 5.2. Vì sao dùng `TEXT` thay vì cột chiều dài cố định?
+### 5.2. Why Use `TEXT` Instead of Fixed-Length Columns?
 
-| Kiểu cột | Ưu/nhược điểm với password verifier |
+| Column Type | Pros/Cons for Password Verifiers |
 | --- | --- |
-| `CHAR(60)` | Có padding và giả định cố định không phù hợp khi chuyển Argon2id/PBKDF2 |
-| `VARCHAR(60)` | Tương thích một số bcrypt nhưng không đủ cho PHC hoặc envelope khác |
-| `VARCHAR(255)` | Có thể phù hợp một số định dạng, nhưng dễ phải thay schema khi thêm metadata |
-| `TEXT` + constraint kích thước được kiểm tra | Linh hoạt, có thể đặt trần kỹ thuật và version format; phù hợp ví dụ |
-| `BYTEA` | Hữu ích khi lưu output dạng binary với metadata riêng; cần đảm bảo parser/type rõ |
+| `CHAR(60)` | Has padding and fixed-length assumptions unsuitable when moving to Argon2id/PBKDF2 |
+| `VARCHAR(60)` | Compatible with some bcrypt strings but insufficient for PHC or other envelopes |
+| `VARCHAR(255)` | May fit some formats, but easily requires schema changes when adding metadata |
+| `TEXT` + checked size constraint | Flexible, allows technical ceilings and format versioning; suitable for the example |
+| `BYTEA` | Useful when storing binary output with separate metadata; requires clear parser/type handling |
 
-Trong PostgreSQL, `TEXT` không tự có giới hạn dài tùy ý; vì vậy dùng **validation ứng dụng và constraint tương xứng** để ngăn dữ liệu bất thường. Không chọn trần 1024 nếu định dạng thật trong hệ thống hợp lệ dài hơn.
+In PostgreSQL, `TEXT` has no arbitrary length limit of its own; therefore use **application validation and corresponding constraints** to block abnormal data. Do not choose a 1024 ceiling if valid real formats in the system are longer.
 
-### 5.3. Collation của verifier và định danh khác nhau
+### 5.3. Collations for Verifiers and Identifiers Differ
 
-Verifier cần giữ **đúng byte/chuỗi serialization**. Không được dùng database collation case-insensitive hoặc gọi `LOWER(verifier)`. Các ký tự Base64 phân biệt hoa/thường; đổi một ký tự có thể làm hỏng hash.
+Verifiers must preserve **exact byte/string serialization**. Do not use a case-insensitive database collation or call `LOWER(verifier)`. Base64 characters are case-sensitive; changing one character can corrupt the hash.
 
-Ngược lại, `login_identifier` có thể có quy tắc chuẩn hóa và unique key riêng (email/username); **không dùng chính quy tắc normalization của định danh để biến đổi password**. Không cho khóa chính của credential là email có thể thay đổi: liên kết bằng `account_id` ổn định giúp quá trình đổi email không phải di chuyển hash.
+Conversely, `login_identifier` may have its own normalization rules and unique key (email/username); **do not apply identifier normalization rules to transform passwords**. Do not make a mutable email the primary key of credentials: linking via a stable `account_id` ensures email changes do not require moving hashes.
 
-## 6. Với PBKDF2 hoặc scrypt: khi nào lưu metadata riêng?
+## 6. With PBKDF2 or scrypt: When Should Separate Metadata Be Stored?
 
-Nếu một hệ thống tự gọi API `hashlib.pbkdf2_hmac` hoặc `hashlib.scrypt`, thư viện có thể trả về **bytes digest**, không kèm một chuỗi định dạng chung. Khi ấy một schema với metadata riêng sẽ dễ kiểm toán.
+If a system directly calls `hashlib.pbkdf2_hmac` or `hashlib.scrypt` APIs, the library may return **digest bytes** without an accompanying common formatted string. In that case, a schema with separate metadata is easier to audit.
 
-### 6.1. Bảng minh họa dành cho legacy tách trường
+### 6.1. Illustrative Table for Split Legacy Fields
 
 ```sql
--- Dùng khi legacy thật sự có thông số KDF tách rời.
--- Không cần tạo bảng này nếu định dạng tự mô tả hiện tại
--- đã đủ và có parser chính thức được duyệt.
+-- Use when legacy records genuinely have separated KDF parameters.
+-- No need to create this table if the current self-describing format
+-- is sufficient and has an approved official parser.
 CREATE TABLE legacy_password_verifiers (
     account_id UUID PRIMARY KEY
         REFERENCES accounts(account_id) ON DELETE CASCADE,
@@ -208,44 +208,44 @@ CREATE TABLE legacy_password_verifiers (
 );
 ```
 
-Đây là **mô hình chuyển đổi**, không phải yêu cầu tạo hai bảng chứa đồng thời hai verifier hoạt động của cùng tài khoản. Nếu ứng dụng có cả bảng legacy và bảng hiện hành, phải **quy định rõ nguồn dữ liệu xác thực duy nhất, trạng thái chuyển đổi và thứ tự đọc** để không vô tình chấp nhận mật khẩu cũ sau khi đã migrate.
+This is a **migration model**, not a requirement to create two tables holding two simultaneous active verifiers for the same account. If an application has both a legacy table and a current table, it must **explicitly define a single source of authentication truth, migration state, and read order** so it does not accidentally accept an old password after migration.
 
-**Constraint `iterations > 0` không đủ bảo vệ DoS.** Ứng dụng vẫn phải có **allowlist các profile lịch sử được phép** và trần CPU/RAM trước khi thực hiện KDF. Với scrypt, tham số `N` còn phải thỏa các ràng buộc thuật toán (ví dụ dạng lũy thừa hai) và memory cap; CHECK SQL đơn giản chỉ ngăn dữ liệu quá vô lý.
+**A `iterations > 0` constraint is not enough to prevent DoS.** The application must still maintain an **allowlist of permitted historical profiles** and CPU/RAM caps before running the KDF. For scrypt, parameter `N` must also satisfy algorithmic constraints (e.g., power of two) and a memory cap; a simple SQL CHECK only prevents absurdly invalid data.
 
-### 6.2. Không “tự chế password hashing”
+### 6.2. Do Not "Roll Your Own Password Hashing"
 
-Thiết kế envelope hoặc bảng metadata chỉ quyết định **cách lưu và đọc verifier**, không phải việc tự phát minh công thức như `SHA256(salt || password)` hoặc `SHA256(SHA256(password))`. Mật khẩu do con người chọn có entropy không đều, nên hash nhanh thông thường không phù hợp chống dò đoán ngoại tuyến.
+Designing an envelope or metadata table only decides **how to store and read a verifier**, not inventing formulas like `SHA256(salt || password)` or `SHA256(SHA256(password))`. Human-chosen passwords have uneven entropy, so ordinary fast hashes are unsuitable against offline guessing.
 
-Nếu cần chọn KDF mới, cân nhắc Argon2id khi phù hợp; scrypt, bcrypt và PBKDF2 theo môi trường, lịch sử và yêu cầu tuân thủ. Dùng **thư viện được bảo trì**, salt độc lập, work factor được benchmark, không dựa vào “thuật toán nào cho digest dài hơn”.
+If choosing a new KDF, consider Argon2id when appropriate; scrypt, bcrypt, and PBKDF2 depending on environment, history, and compliance requirements. Use a **maintained library**, per-hash salt, and benchmarked work factor, rather than basing the choice on "which algorithm produces a longer digest."
 
-## 7. Phiên bản hóa format, thuật toán, input policy và pepper
+## 7. Versioning Formats, Algorithms, Input Policies, and Pepper
 
-Một bản ghi có thể mang:
+A record might carry:
 
 ```text
-account_id             = UUID nội bộ
-scheme_id              = argon2id_phc_v19
-verifier               = $argon2id$v=19$m=...$...
-input_policy_version   = nfc_utf8_v1
-pepper_key_id          = NULL  (nếu không dùng pepper)
+account_id              = internal UUID
+scheme_id               = argon2id_phc_v19
+verifier                = $argon2id$v=19$m=...$...
+input_policy_version    = nfc_utf8_v1
+pepper_key_id           = NULL  (if pepper is not used)
 password_secret_version = 3
-hash_revision          = 8
-password_changed_at    = thời điểm chọn secret hiện tại
-hash_updated_at        = thời điểm rehash gần nhất
+hash_revision           = 8
+password_changed_at     = timestamp when current secret was chosen
+hash_updated_at         = timestamp of most recent rehash
 ```
 
-**`scheme_id` và prefix/format bên trong verifier phải nhất quán.** Nếu `scheme_id=argon2id_phc_v19` nhưng payload có `$2b$`, đó là dữ liệu mâu thuẫn; không thử fallback ngẫu nhiên. Parser/adapter được chọn theo registry của server và phải kiểm tra shape, version, chi phí và giới hạn input trước khi verify.
+**`scheme_id` and the prefix/format inside the verifier must be consistent.** If `scheme_id=argon2id_phc_v19` yet the payload starts with `$2b$`, that is conflicting data; do not try random fallbacks. The parser/adapter is chosen from the server's registry and must validate shape, version, cost, and input limits before verification.
 
-### 7.1. Phân biệt hai loại version
+### 7.1. Distinguishing Two Types of Versions
 
-- **`password_secret_version`:** thể hiện thời điểm bí mật dùng để chứng minh danh tính được **đổi, reset hoặc thu hồi**; dùng khi quyết định session hiện tại còn có hiệu lực không.
-- **`hash_revision`:** thể hiện lần thay đổi **bản ghi verifier**, kể cả khi chỉ rehash cùng mật khẩu để tăng cost; dùng cho CAS và đồng bộ dữ liệu.
+- **`password_secret_version`:** indicates when the secret used to prove identity was **changed, reset, or revoked**; used when deciding whether current sessions remain valid.
+- **`hash_revision`:** indicates when the **verifier record** changed, including simply rehashing the same password to raise cost; used for CAS and data synchronization.
 
-Nếu gộp cả hai thành một trường, mỗi lần bảo trì rehash có thể làm **vô hiệu phiên không cần thiết** hoặc khiến logic stale-auth phức tạp. Nếu dùng một trường duy nhất, phải tài liệu hóa chính sách và kiểm tra rõ ảnh hưởng đến phiên; hai trường giúp mô hình sắc nét hơn.
+If both are merged into one field, every maintenance rehash could **unnecessarily invalidate sessions** or complicate stale-auth logic. If using a single field, the policy must be documented and its session impact explicitly tested; two fields make the model sharper.
 
-### 7.2. Input policy không được thay âm thầm
+### 7.2. Input Policies Must Not Change Silently
 
-Giữa Unicode raw UTF-8 và NFC có khác biệt:
+There is a difference between raw UTF-8 Unicode and NFC:
 
 ```python
 import unicodedata
@@ -258,33 +258,33 @@ assert a.encode("utf-8") != b.encode("utf-8")
 assert unicodedata.normalize("NFC", a) == unicodedata.normalize("NFC", b)
 ```
 
-Nếu một legacy hash được tạo từ input raw, việc bật NFC cho tất cả tài khoản có thể làm **thay đổi tập mật khẩu được chấp nhận**. Lưu `input_policy_version` và chỉ đổi nó theo kế hoạch đã đánh giá. Không tự `trim()`, `lower()` hay xóa dấu password như với email.
+If a legacy hash was created from raw input, turning on NFC for all accounts can **change the set of accepted passwords**. Store `input_policy_version` and change it only according to an evaluated plan. Never automatically `trim()`, `lower()`, or strip accents from passwords as done with emails.
 
-### 7.3. Pepper key ID không phải pepper secret
+### 7.3. Pepper Key ID Is Not the Pepper Secret
 
-Nếu có pepper, **giá trị secret phải nằm ngoài database password hashes**, ví dụ KMS/HSM/secret manager, không lưu trong `pepper_key_id` hay một cột `pepper_value`. Key ID chỉ giúp chọn phiên bản đã được phép. Khi KMS lỗi, không được bỏ pepper hoặc rơi về verify bằng công thức yếu.
+If pepper is used, **the secret value must reside outside the password hash database**, such as in a KMS/HSM/secret manager—never stored in `pepper_key_id` or a `pepper_value` column. The key ID only helps select an authorized version. When KMS fails, do not drop the pepper or fall back to verifying with a weak formula.
 
-## 8. Tạo mật khẩu mới: đường ghi database cần bảo đảm điều gì?
+## 8. Creating a New Password: What Must the Database Write Path Guarantee?
 
-Một luồng đăng ký hoặc đổi/reset mật khẩu hợp lệ thường:
+A valid registration or password change/reset flow typically:
 
-1. Xác thực quyền thực hiện thao tác và trạng thái account, MFA/step-up hoặc recovery token theo bối cảnh.
-2. Nhận **mật khẩu mới** qua TLS, kiểm tra kích thước, chính sách độ dài, blocklist mật khẩu yếu/đã lộ và quy tắc Unicode được công bố.
-3. Chọn **profile đích đã duyệt** (ví dụ Argon2id với `m,t,p` được benchmark), không để client tự chọn cost.
-4. Gọi thư viện hash để sinh **salt CSPRNG mới** và verifier mới.
-5. Ghi verifier + metadata + các version/time liên quan **nguyên tử**, xử lý xung đột và session.
-6. Không ghi mật khẩu, OTP, recovery token hay pepper vào log/queue/job.
+1. Verifies authorization to perform the action and account state, MFA/step-up, or recovery token depending on context.
+2. Receives the **new password** over TLS, checking size, length policy, weak/breached password blocklist, and published Unicode rules.
+3. Selects an **approved target profile** (e.g., Argon2id with benchmarked `m,t,p`), never letting the client choose cost.
+4. Calls the hashing library to generate a **fresh CSPRNG salt** and new verifier.
+5. Writes verifier + metadata + related versions/timestamps **atomically**, handling conflicts and sessions.
+6. Never writes passwords, OTPs, recovery tokens, or pepper into logs/queues/jobs.
 
-### 8.1. Ví dụ Python dùng `argon2-cffi`
+### 8.1. Python Example Using `argon2-cffi`
 
 ```python
 from argon2 import PasswordHasher
 
-# Profile ví dụ, KHÔNG là tham số chung cho mọi môi trường.
-# Cần benchmark CPU/RAM/latency/concurrency và đánh giá security policy.
+# Example profile, NOT universal parameters for all environments.
+# Must benchmark CPU/RAM/latency/concurrency and evaluate security policy.
 PASSWORD_HASHER = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB: khoảng 64 MiB cho mỗi lần hash.
+    memory_cost=65536,  # KiB: roughly 64 MiB per hash operation.
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -295,8 +295,8 @@ CURRENT_INPUT_POLICY = "nfc_utf8_v1"
 
 
 def prepare_new_password(password: str) -> bytes:
-    # Validation/password blocklist/trần input đã chạy trước.
-    # Áp cùng quy tắc UTF-8/NFC khi tạo và verify verifier này.
+    # Validation/password blocklist/input bounds already ran earlier.
+    # Apply the exact same UTF-8/NFC rule when creating and verifying this verifier.
     import unicodedata
     normalized = unicodedata.normalize("NFC", password)
     return normalized.encode("utf-8", "strict")
@@ -305,60 +305,60 @@ def prepare_new_password(password: str) -> bytes:
 def make_password_verifier(new_password: str) -> dict[str, str]:
     prepared = prepare_new_password(new_password)
     return {
-        "verifier": PASSWORD_HASHER.hash(prepared),  # Salt mới mỗi lần.
+        "verifier": PASSWORD_HASHER.hash(prepared),  # Fresh salt every time.
         "scheme_id": CURRENT_SCHEME,
         "input_policy_version": CURRENT_INPUT_POLICY,
     }
 ```
 
-Ví dụ trên **chưa chứng minh người dùng có quyền tạo/đổi mật khẩu**, cũng chưa kiểm tra độ mạnh đầy đủ. Phải dùng password policy cụ thể và **không đưa secret vào database bằng cách lưu thêm cột `password_plaintext`** để hỗ trợ migration.
+The example above **does not prove the user is authorized to create/change a password**, nor does it perform full strength checks. A concrete password policy must be enforced, and **secrets must never be put in the database by adding a `password_plaintext` column** to aid migration.
 
-### 8.2. Không cần cột `salt` riêng với PHC chuẩn
+### 8.2. No Need for a Separate `salt` Column with Standard PHC
 
-`PasswordHasher.hash()` tự sinh salt và đưa nó vào chuỗi PHC. Việc thêm một cột `salt` sao chép từ verifier thường **không cần thiết**, thậm chí gây lệch dữ liệu nếu hai bản sao không cùng thay đổi.
+`PasswordHasher.hash()` automatically generates a salt and embeds it into the PHC string. Adding a duplicated `salt` column copied from the verifier is usually **unnecessary** and can even cause data drift if both copies are not updated together.
 
-Nếu dùng KDF API không tự mô tả (PBKDF2/scrypt raw), **cần** lưu salt/cost riêng hoặc gói trong envelope có version; đó là trường hợp khác. Quyết định lưu một nơi hay nhiều nơi phải có **nguồn dữ liệu duy nhất** và parser nhất quán.
+If using a non-self-describing KDF API (raw PBKDF2/scrypt), it **is necessary** to store salt/cost separately or pack them into a versioned envelope; that is a different case. Whether stored in one place or several, there must be a **single source of truth** and a consistent parser.
 
-## 9. Xác minh mật khẩu: schema giúp chọn đúng verifier lịch sử
+## 9. Verifying a Password: How the Schema Helps Select the Right Historical Verifier
 
-Luồng đăng nhập nên đọc đúng **record credential của account**, sau đó chọn adapter theo metadata đáng tin cậy.
+The login flow should read the exact **credential record for the account**, then select an adapter based on trusted metadata.
 
 ```mermaid
 flowchart TD
-    A["POST /login + password qua TLS"] --> B["Rate limit, kiểm tra kích thước, KDF budget"]
-    B --> C["Tra cứu account_id và password_credentials"]
-    C --> D{"scheme/input policy hợp lệ?"}
-    D -->|Không| E["Lỗi chung; recovery/điều tra theo policy"]
-    D -->|Có| F["Verify bằng format, salt, cost và input policy lịch sử"]
-    F --> G{"Khớp password?"}
-    G -->|Không| H["Lỗi xác thực chung; không cấp session"]
-    G -->|Có| I["Đánh giá must_reset, compromise, MFA và account state"]
-    I --> J{"Có cần rehash và đủ ngân sách?"}
-    J -->|Có| K["Hash lại với profile đích, salt mới"]
-    K --> L["CAS update, không ghi đè reset/change"]
-    J -->|Không| M["Xác minh version còn hiệu lực"]
+    A["POST /login + password over TLS"] --> B["Rate limit, size check, KDF budget"]
+    B --> C["Lookup account_id and password_credentials"]
+    C --> D{"scheme/input policy valid?"}
+    D -->|No| E["Generic error; recovery/investigation per policy"]
+    D -->|Yes| F["Verify using historical format, salt, cost, and input policy"]
+    F --> G{"Password match?"}
+    G -->|No| H["Generic auth error; do not issue session"]
+    G -->|Yes| I["Evaluate must_reset, compromise, MFA, and account state"]
+    I --> J{"Rehash needed and within budget?"}
+    J -->|Yes| K["Rehash with target profile, fresh salt"]
+    K --> L["CAS update, do not overwrite reset/change"]
+    J -->|No| M["Verify secret version is still valid"]
     L --> M
-    M --> N["Chỉ tạo session sau khi hoàn tất chính sách xác thực"]
+    M --> N["Create session only after completing auth policy"]
 ```
 
-### 9.1. Vì sao không viết `WHERE password_hash = :candidate`?
+### 9.1. Why Not Write `WHERE password_hash = :candidate`?
 
-Candidate là **mật khẩu rõ** do người dùng nhập; password verifier không phải mật khẩu để so trực tiếp trong SQL. Không gửi candidate vào câu lệnh truy vấn hoặc nhờ database tính `MD5(candidate)`.
+Candidate is the **plaintext password** entered by the user; a password verifier is not a password to compare directly in SQL. Do not pass the candidate into a SQL query or ask the database to compute `MD5(candidate)`.
 
-**Sai:**
+**Wrong:**
 
 ```sql
--- PHẢN VÍ DỤ, không dùng:
+-- ANTI-PATTERN, do not use:
 SELECT account_id
 FROM accounts
 WHERE login_identifier = :login
   AND password_hash = MD5(:candidate_password);
 ```
 
-**Đúng về ranh giới:**
+**Correct boundary:**
 
 ```sql
--- Query lấy metadata bằng account_id/định danh, không đưa password vào SQL.
+-- Query fetches metadata by account_id/identifier without putting password into SQL.
 SELECT account_id, verifier, scheme_id, input_policy_version,
        pepper_key_id, password_secret_version, hash_revision,
        must_reset_password
@@ -366,37 +366,37 @@ FROM password_credentials
 WHERE account_id = :account_id;
 ```
 
-Password ứng viên chỉ đi vào **thư viện KDF verify** ở dịch vụ xác thực. Chú ý query phải dùng parameter binding thật của driver/ORM, không nối chuỗi SQL từ input.
+The candidate password only enters the **KDF verify library** in the authentication service. Note that queries must use true driver/ORM parameter binding, never string concatenation from input.
 
-### 9.2. Lỗi phản hồi và account enumeration
+### 9.2. Error Responses and Account Enumeration
 
-Nếu account chưa tồn tại trả lỗi nhanh trong khi account tồn tại chạy Argon2id, thời gian phản hồi có thể khác nhau. Với những hệ thống cần giảm rò thông tin này, có thể cân nhắc **dummy verify với hash hợp lệ được chuẩn bị sẵn**, nhưng nó tiêu CPU/RAM thật. Rate limit và KDF concurrency phải đặt **trước** cả nhánh dummy verify.
+If a non-existent account returns an error quickly while an existing account runs Argon2id, response times may differ. For systems needing to reduce this information leak, a **dummy verify with a prepared valid hash** can be considered, though it consumes real CPU/RAM. Rate limiting and KDF concurrency must be placed **before** even the dummy verify branch.
 
-Không trả ra ngoài thông tin `scheme_id=legacy_bcrypt`, `must_reset_password=true` hoặc số lần sai mật khẩu cho request chưa xác thực. Chi tiết lỗi phục vụ vận hành nên nằm trong audit nội bộ có kiểm soát.
+Do not expose details like `scheme_id=legacy_bcrypt`, `must_reset_password=true`, or failed password attempt counts to unauthenticated requests. Operational error details should remain in controlled internal audits.
 
-## 10. Rehash-on-login: cần transaction và hai loại version
+## 10. Rehash-on-Login: Needs Transactions and Two Version Types
 
-Rehash là việc dùng **mật khẩu vừa verify đúng** để tạo hash mới với salt/cost mới. Nó không có nghĩa người dùng đã đổi mật khẩu, vì secret họ nhớ vẫn như cũ.
+Rehashing means using a **just-verified password** to create a new hash with a fresh salt/cost. It does not mean the user changed their password, because the secret they remember remains the same.
 
-### 10.1. Race nguy hiểm
+### 10.1. Dangerous Race Condition
 
 ```text
-T1: Request A đọc verifier cũ và verify password cũ thành công.
-T2: Request A bắt đầu rehash Argon2id.
-T3: Request B reset password; ghi verifier mới, tăng secret version.
-T4: Request A rehash xong và ghi verifier của password cũ.
+T1: Request A reads old verifier and verifies old password successfully.
+T2: Request A begins Argon2id rehash.
+T3: Request B resets password; writes new verifier, increments secret version.
+T4: Request A finishes rehash and writes verifier for the old password.
 
-Nếu UPDATE chỉ theo account_id:
-    Password cũ lại có thể được chấp nhận sau reset.
+If UPDATE only filters by account_id:
+    The old password can become accepted again after reset.
 ```
 
-Đây là lý do **`account_id` là khóa chính chưa đủ cho câu lệnh ghi rehash**. Cần compare-and-swap (CAS) theo dữ liệu và revision đã đọc.
+This is why **`account_id` as primary key is not enough for a rehash write statement**. Compare-and-swap (CAS) against the read data and revision is required.
 
-### 10.2. SQL cập nhật có điều kiện
+### 10.2. Conditional Update SQL
 
 ```sql
--- Chỉ sau khi verify thành công trên record đã đọc.
--- :new_verifier phải có salt CSPRNG mới và target profile được duyệt.
+-- Only after successful verification on the read record.
+-- :new_verifier must have a fresh CSPRNG salt and an approved target profile.
 
 UPDATE password_credentials
 SET verifier = :new_verifier,
@@ -414,28 +414,28 @@ WHERE account_id = :account_id
 RETURNING hash_revision;
 ```
 
-Nếu **không trả về hàng nào**, đã có thay đổi hoặc record không còn đủ điều kiện; bỏ kết quả rehash, không retry bằng `UPDATE account_id` trống điều kiện. Với pepper, các trường verifier/profile/key ID phải cập nhật **cùng một câu lệnh/transaction**.
+If **no rows are returned**, a change occurred or the record is no longer eligible; discard the rehash result, and do not retry with an unconditional `UPDATE account_id`. With pepper, the verifier/profile/key ID fields must be updated **in the same statement/transaction**.
 
-**Không tự thay `input_policy_version`** khi chỉ tăng cost nếu điều đó làm thay đổi cách hiểu mật khẩu. Chỉ chuyển normalization sau khi đã đánh giá compatibility. Cũng không sửa `password_changed_at` hoặc xóa trạng thái compromise/forced reset trong luồng rehash.
+**Do not automatically change `input_policy_version`** when only increasing cost if doing so alters how passwords are interpreted. Only switch normalization after evaluating compatibility. Also never modify `password_changed_at` or clear compromise/forced reset states in the rehash flow.
 
-### 10.3. CAS xong chưa đủ để cấp session
+### 10.3. CAS Alone Is Not Enough to Issue a Session
 
-Ngay cả khi CAS thất bại đúng cách, **request A đã verify password cũ trước khi request B reset**. Nếu A vẫn cấp session đầy đủ mà không kiểm tra lại `password_secret_version`, nó có thể dùng bằng chứng xác thực đã lỗi thời.
+Even when CAS fails properly, **request A verified the old password before request B's reset**. If A still issues a full session without rechecking `password_secret_version`, it may act on stale authentication proof.
 
-Trước khi hoàn tất đăng nhập, kiểm tra version bí mật đã đọc còn hiệu lực, trạng thái account và MFA; nếu secret đã đổi/reset, yêu cầu xác thực lại theo policy. Việc kiểm tra và phát hành phiên cũng cần thiết kế chống race, chẳng hạn gắn phiên với secret version và từ chối phiên có version cũ khi truy cập các thao tác nhạy cảm.
+Before completing login, check that the observed secret version is still active, along with account status and MFA; if the secret was changed/reset, require re-authentication per policy. Session checking and issuance must also be designed against races, such as binding sessions to the secret version and rejecting older-version sessions on sensitive actions.
 
-## 11. Đổi/reset mật khẩu phải là giao dịch riêng, không phải rehash
+## 11. Password Change/Reset Must Be Its Own Transaction, Not a Rehash
 
-Khác với rehash, **password change/reset thật** tạo secret mới và cần:
+Unlike rehash, a **real password change/reset** creates a new secret and requires:
 
-- Xác minh quyền đổi qua password hiện tại + step-up, hoặc token reset có entropy cao, đúng mục đích, hạn ngắn và dùng một lần.
-- Tạo verifier mới với **salt mới** và profile hiện hành.
-- Cập nhật `password_secret_version`, `hash_revision`, `password_changed_at` và `hash_updated_at`.
-- Xử lý trạng thái forced reset/compromise **chỉ sau khi đã xác minh** quy trình theo chính sách.
-- Thu hồi hoặc vô hiệu hóa session/refresh token/risk grant thích hợp.
-- Ghi audit và thông báo qua kênh phù hợp, không chứa password mới.
+- Verifying permission to change via current password + step-up, or a high-entropy, purpose-bound, short-lived, single-use reset token.
+- Generating a new verifier with a **fresh salt** and current profile.
+- Updating `password_secret_version`, `hash_revision`, `password_changed_at`, and `hash_updated_at`.
+- Handling forced reset/compromise states **only after verifying** the flow per policy.
+- Revoking or invalidating appropriate sessions/refresh tokens/risk grants.
+- Recording audits and sending notifications through appropriate channels, without containing the new password.
 
-Ví dụ SQL **được thực hiện trong transaction sau khi quyền đổi được xác minh**:
+Example SQL **executed inside a transaction after change authorization is verified**:
 
 ```sql
 BEGIN;
@@ -454,36 +454,36 @@ WHERE account_id = :account_id
   AND password_secret_version = :expected_secret_version
 RETURNING password_secret_version;
 
--- Nếu không có hàng: ROLLBACK, xử lý xung đột.
--- Các tác động liên quan session và reset-token consumption cần
--- atomic hoặc phối hợp qua outbox/transaction đáng tin.
+-- If no row returned: ROLLBACK, handle conflict.
+-- Side effects for sessions and reset-token consumption must be
+-- atomic or coordinated via a reliable outbox/transaction.
 
 COMMIT;
 ```
 
-**Điều kiện `expected_secret_version` không thay thế xác minh token/reauthentication**. Token reset đã dùng/hết hạn, yêu cầu thiếu MFA hoặc account không có quyền phải bị từ chối **trước khi cập nhật**. Đối với token một lần, việc đánh dấu đã dùng và đổi mật khẩu nên diễn ra trong một transaction hoặc cơ chế tương đương ngăn replay.
+**The `expected_secret_version` condition does not replace token/reauthentication verification.** Used/expired reset tokens, requests missing MFA, or unauthorized accounts must be rejected **before updating**. For single-use tokens, marking as used and changing the password should happen within the same transaction or an equivalent mechanism preventing replay.
 
-### 11.1. Outbox thay vì “đã đổi password nhưng quên revoke session”
+### 11.1. Outbox Instead of "Changed Password but Forgot to Revoke Sessions"
 
-Nếu hệ thống có nhiều dịch vụ xử lý session/notifications, cập nhật password và phát event riêng lẻ có thể xảy ra tình huống: commit DB thành công, message bus lỗi, các phiên cũ vẫn tồn tại. Một **transactional outbox** giúp ghi sự kiện cùng transaction, worker gửi ra sau. Tuy nhiên **không nên chỉ dựa vào xử lý bất đồng bộ** để chặn ngay phiên đã bị thu hồi; có thể cần kiểm tra `password_secret_version` trong authorization/session middleware.
+If a system has multiple services handling sessions/notifications, updating the password and emitting events separately can lead to a situation where the DB commit succeeds, the message bus fails, and old sessions remain active. A **transactional outbox** writes the event in the same transaction for a worker to dispatch later. However, **do not rely solely on asynchronous processing** to immediately block revoked sessions; checking `password_secret_version` in authorization/session middleware may be necessary.
 
-## 12. MFA, passkey, reset token và session không nằm chung cột password hash
+## 12. MFA, Passkeys, Reset Tokens, and Sessions Do Not Share the Password Hash Column
 
-Một schema sạch tách những **đối tượng có vòng đời và nghĩa bảo mật khác nhau**.
+A clean schema separates **objects with different lifecycles and security semantics**.
 
-| Đối tượng | Nơi lưu gợi ý | Lưu ý |
+| Object | Suggested Storage | Notes |
 | --- | --- | --- |
-| Password credential | `password_credentials` | Verifier một chiều, salt/cost/format, trạng thái/version |
-| Passkey/WebAuthn | `webauthn_credentials` | Public key, credential ID, counter/flags/metadata; không lưu private key của người dùng |
-| TOTP authenticator | `mfa_authenticators` với secret được mã hóa bảo vệ | TOTP seed là bí mật **cần sử dụng để tính mã**, khác password hash |
-| Recovery codes | `recovery_codes` | Digest/HMAC của code entropy cao, một lần, theo account |
-| Reset tokens | `password_reset_tokens` | Chỉ lưu digest của token đủ entropy, expiry và used/revoked |
-| Session/refresh tokens | `sessions` hoặc token store | Token bí mật, TTL, revoke/version/session policy |
-| Audit events | `auth_events` | Lý do/trạng thái không chứa password, OTP, pepper, token |
+| Password credential | `password_credentials` | One-way verifier, salt/cost/format, state/version |
+| Passkey/WebAuthn | `webauthn_credentials` | Public key, credential ID, counter/flags/metadata; do not store user private key |
+| TOTP authenticator | `mfa_authenticators` with encrypted protected secret | TOTP seed is a secret **needed to compute codes**, unlike a password hash |
+| Recovery codes | `recovery_codes` | Digest/HMAC of high-entropy, single-use codes per account |
+| Reset tokens | `password_reset_tokens` | Store only digest of sufficient-entropy token, expiry, and used/revoked |
+| Session/refresh tokens | `sessions` or token store | Secret token, TTL, revoke/version/session policy |
+| Audit events | `auth_events` | Reason/status without passwords, OTPs, pepper, or tokens |
 
-TOTP seed không thể được xác minh theo cùng mô hình password hash khi hệ thống cần tạo/kiểm tra mã TOTP; nó thường cần được bảo vệ bằng mã hóa/secret-management phù hợp. Ngược lại, **password của người dùng không nên được lưu dưới dạng mã hóa có thể giải mã**.
+A TOTP seed cannot be verified under the same model as a password hash when the system must generate/check TOTP codes; it typically requires proper encryption/secret management. Conversely, **user passwords should never be stored in a decryptable encrypted form**.
 
-### 12.1. Bảng reset token minh họa
+### 12.1. Illustrative Reset Token Table
 
 ```sql
 CREATE TABLE password_reset_tokens (
@@ -501,166 +501,166 @@ CREATE TABLE password_reset_tokens (
 );
 ```
 
-Ví dụ này giả định reset token được tạo từ **CSPRNG với entropy cao**, server chỉ lưu **SHA-256 digest** của token và kiểm tra one-time/expiry. Không được suy ra rằng **SHA-256 trực tiếp là đủ để lưu mật khẩu do con người đặt**: password thường có entropy thấp hơn nhiều. Việc sử dụng token cũng phải ràng buộc `account_id` và `purpose`, được tiêu thụ nguyên tử trong luồng reset.
+This example assumes reset tokens are generated from a **high-entropy CSPRNG**, the server stores only the **SHA-256 digest** of the token, and checks single-use/expiry. Do not infer from this that **direct SHA-256 is sufficient for storing human-chosen passwords**: passwords typically have far lower entropy. Token usage must also bind `account_id` and `purpose`, and be consumed atomically in the reset flow.
 
-### 12.2. Tách version auth khỏi session lifetime
+### 12.2. Separating Auth Version from Session Lifetime
 
-Cookie có thể được refresh mà không có xác thực mới. Đừng xem thời điểm refresh phiên là `password_changed_at` hoặc `auth_time`. Khi password đổi, một session đang hoạt động phải được xử lý theo chính sách; session lưu secret/version giúp middleware nhận biết phiên được tạo trước lần đổi mật khẩu.
+Cookies can be refreshed without fresh authentication. Do not treat session refresh time as `password_changed_at` or `auth_time`. When a password changes, active sessions must be handled per policy; storing the secret/version in the session helps middleware detect sessions created before the password change.
 
-## 13. Truy vấn, index và khả năng mở rộng
+## 13. Queries, Indexes, and Scalability
 
-Không tối ưu bảng password hash như bảng analytics thông thường. Phần lớn request cần:
+Do not optimize the password hash table like an ordinary analytics table. Most requests need:
 
-1. Tra cứu `accounts` theo định danh đã chuẩn hóa (có index/unique đúng chính sách).
-2. Tra cứu một `password_credentials` theo `account_id` qua **primary key**.
-3. Verify ở **dịch vụ ứng dụng**, không phải làm phép KDF trong SQL.
-4. Khi cần, CAS update một bản ghi credential.
+1. Looking up `accounts` by normalized identifier (properly indexed/unique per policy).
+2. Looking up a `password_credentials` row by `account_id` via **primary key**.
+3. Verifying in the **application service**, not running KDF operations in SQL.
+4. When needed, CAS-updating a single credential record.
 
-Không tạo index trên toàn bộ `verifier` chỉ để “tăng tốc tìm mật khẩu”. Không có truy vấn nghiệp vụ hợp lệ “tìm mọi người cùng password hash”: salt ngẫu nhiên khiến hai người có cùng password thường có verifier khác nhau.
+Do not create an index over the entire `verifier` just to "speed up password lookup." There is no valid business query to "find everyone with the same password hash": random salts ensure two users with the same password normally have different verifiers.
 
-### 13.1. Inventory theo thuật toán
+### 13.1. Inventory by Algorithm
 
-Để lên kế hoạch migration, có thể cần thống kê:
+To plan migrations, statistics may be needed:
 
 ```sql
--- Chạy bằng vai trò vận hành được phân quyền,
--- chỉ trả về số lượng tổng hợp, không trả verifier.
+-- Run by an authorized operational role,
+-- returns aggregate counts only, never verifiers.
 SELECT scheme_id, input_policy_version, COUNT(*) AS credential_count
 FROM password_credentials
 GROUP BY scheme_id, input_policy_version
 ORDER BY credential_count DESC;
 ```
 
-Những metadata này vẫn cần kiểm soát công bố vì có thể phản ánh trạng thái bảo mật của hệ thống. Với nhóm nhỏ có khả năng tiết lộ tài khoản, áp chính sách giới hạn/suppression phù hợp.
+Such metadata still requires disclosure controls because it can reflect the system's security posture. For small groups that could reveal individual accounts, apply appropriate thresholds/suppression policies.
 
-### 13.2. Có nên lưu thuật toán thành enum?
+### 13.2. Should Algorithms Be Stored as an Enum?
 
-`ENUM` hoặc `CHECK scheme_id IN (...)` giúp tránh giá trị sai, nhưng mỗi thuật toán/profile mới đòi schema migration. Với hệ thống chuyển đổi nhiều phiên bản, một **registry do ứng dụng kiểm soát** và constraint dữ liệu tối thiểu có thể linh hoạt hơn. Nếu dùng enum/checklist ở DB, phải triển khai **schema tương thích trước khi code mới ghi giá trị mới**. Không chọn giải pháp dựa trên “càng nhiều cột constraint càng an toàn” mà bỏ qua khả năng vận hành.
+An `ENUM` or `CHECK scheme_id IN (...)` helps prevent invalid values, but every new algorithm/profile requires a schema migration. For systems transitioning across many versions, an **application-controlled registry** and minimal data constraints can be more flexible. If using a DB enum/checklist, a **compatible schema must be deployed before new code writes new values**. Do not pick a solution based on "more column constraints equals safer" while ignoring operability.
 
-### 13.3. Không phân vùng hoặc lưu lịch sử password verifier bừa bãi
+### 13.3. Do Not Partition or Indiscriminately Store Password Verifier History
 
-Một bảng `password_hash_history` chứa tất cả verifier cũ giúp kẻ lấy dump có **nhiều mục tiêu dò đoán hơn**. Nếu chính sách buộc ngăn tái sử dụng mật khẩu, cần phân tích cách lưu bằng chứng phù hợp, retention, phạm vi hash và rủi ro riêng; không mặc định giữ mọi verifier cũ vô hạn.
+A `password_hash_history` table containing every old verifier gives anyone who obtains a dump **even more guessing targets**. If policy requires preventing password reuse, evaluate appropriate evidence storage, retention, hash scope, and associated risks; do not retain all old verifiers indefinitely by default.
 
-**Không xóa lịch sử audit bắt buộc chỉ để giảm rủi ro**, nhưng audit nên lưu **sự kiện/metadata tối thiểu** chứ không phải password hoặc toàn verifier khi không có lý do rõ.
+**Do not delete mandatory audit history just to reduce risk**, though audits should store **minimal events/metadata** rather than passwords or full verifiers without a clear justification.
 
-## 14. Phân quyền database, bảo vệ backup và logging
+## 14. Database Permissions, Backup Protection, and Logging
 
-### 14.1. Nguyên tắc quyền tối thiểu
+### 14.1. Principle of Least Privilege
 
-| Actor | Quyền cần thiết điển hình | Quyền cần tránh |
+| Actor | Typical Required Permissions | Permissions to Avoid |
 | --- | --- | --- |
-| Auth service | Đọc/ghi verifier theo phạm vi account đã được xác thực ở service; CAS | `DROP TABLE`, superuser hoặc đọc hàng loạt không kiểm soát |
-| API không liên quan tới auth | Có thể chỉ cần `account_id`/profile không nhạy cảm | Đọc toàn bộ `verifier`/pepper key ID |
-| Analytics | Tổng hợp đã cho phép | Dump mọi hash ra data lake hoặc log |
-| Support | Trạng thái hỗ trợ và audit đã giới hạn | Xem password, hash đầy đủ, reset token |
-| DBA/backup | Quyền vận hành cần thiết, audit và cơ chế truy cập có kiểm soát | Dùng backup chưa mã hóa/chia sẻ qua ticket |
-| Migration job | Quyền có thời hạn, theo kế hoạch, kiểm tra version | Bypass authorization/recovery hoặc truy xuất password rõ |
+| Auth service | Read/write verifiers scoped to service-verified accounts; CAS | `DROP TABLE`, superuser, or uncontrolled bulk reads |
+| Non-auth API | Likely only `account_id`/non-sensitive profile | Reading full `verifier`/pepper key ID |
+| Analytics | Approved aggregations | Dumping all hashes into a data lake or logs |
+| Support | Limited support status and audit views | Viewing passwords, full hashes, reset tokens |
+| DBA/backup | Necessary operational permissions, audited and controlled access | Using unencrypted backups/sharing via tickets |
+| Migration job | Time-bound, planned permissions, version checks | Bypassing authorization/recovery or exporting plaintext passwords |
 
-Tách credential trong bảng riêng giúp **cấp quyền cột/bảng hợp lý** và hạn chế ORM `SELECT *` vô tình đưa hash sang API hồ sơ người dùng. Trong hệ thống lớn, có thể dùng service sở hữu credential, tách network, KMS và audit.
+Isolating credentials into a separate table allows **sensible table/column permissions** and prevents ORM `SELECT *` from accidentally leaking hashes into user profile APIs. In larger systems, credentials can sit behind an owning service with network segmentation, KMS, and auditing.
 
-### 14.2. Backup và replica là bản sao nhạy cảm
+### 14.2. Backups and Replicas Are Sensitive Copies
 
-Một database dump cũ vẫn chứa hash với cost lịch sử kể cả sau khi production đã nâng cấp. Cần:
+An old database dump still contains hashes at historical costs even after production has upgraded. You must:
 
-- Mã hóa backup, kiểm soát người được tải/khôi phục, ghi audit và giới hạn retention.
-- Có chính sách với backup production đem sang staging: **không copy password hashes của người dùng thật** khi có thể dùng dữ liệu synthetic.
-- Bảo vệ replica, snapshot, disaster recovery, export và công cụ BI.
-- Kiểm thử restore có kiểm soát; phương án dừng quyền và xóa bản backup theo chính sách.
-- Phân tích khả năng phải reset mật khẩu nếu có bằng chứng bản backup hash yếu bị lộ.
+- Encrypt backups, control who can download/restore them, log audits, and limit retention.
+- Enforce policies on bringing production backups to staging: **do not copy real users' password hashes** when synthetic data can be used.
+- Protect replicas, snapshots, disaster recovery, exports, and BI tools.
+- Run controlled restore drills; maintain procedures to revoke access and delete backups per policy.
+- Assess whether passwords must be reset if there is evidence a backup with weak hashes was exposed.
 
-### 14.3. Đừng ghi verifier hoặc password vào log
+### 14.3. Never Log Verifiers or Passwords
 
-Không ghi request body chứa mật khẩu, `repr()` object credential, SQL bind values có verifier, exception chứa input, pepper, TOTP seed, token reset hay session cookie. Khi debug lỗi verifier, log **event ID, scheme/profile ID, loại lỗi, app version, thời gian và rule ID tối thiểu**; không đưa secret vào logging/tracing/metrics.
+Do not log request bodies containing passwords, credential object `repr()`, SQL bind values with verifiers, exceptions containing inputs, pepper, TOTP seeds, reset tokens, or session cookies. When debugging verifier errors, log **event ID, scheme/profile ID, error category, app version, timestamp, and minimal rule ID**; keep secrets out of logging/tracing/metrics.
 
-## 15. Chuyển đổi schema trong môi trường đang chạy
+## 15. Schema Migration in a Live Environment
 
-Một hệ thống cũ có thể chỉ có `accounts.password_hash`. Chuyển sang `password_credentials` nên tránh lỗi mất dữ liệu hoặc ép người dùng reset hàng loạt.
+A legacy system might only have `accounts.password_hash`. Moving to `password_credentials` should avoid data loss or forcing mass password resets.
 
-### 15.1. Trình tự expand–migrate–contract
+### 15.1. Expand–Migrate–Contract Sequence
 
-1. **Inventory:** thống kê thuật toán/format cũ từ nguồn đáng tin, kiểm tra salt/cost/input policy; không đoán 32/40/64 hex là thuật toán cụ thể.
-2. **Expand:** thêm bảng/cột mới, constraint và code đọc có fallback legacy **theo metadata đã được xác nhận**, không xóa cột cũ ngay.
-3. **Backfill metadata:** di chuyển verifier **nguyên vẹn**, gắn profile ID đã có căn cứ; record unknown cần theo dõi riêng.
-4. **Dual-read có kiểm soát:** trong giai đoạn chuyển tiếp, xác định nguồn chân lý và ưu tiên. **Không cho phép hai hash khác nhau cùng có hiệu lực** ngoài chính sách đã tài liệu hóa.
-5. **Reader trước writer:** mọi node phải verify format mới trước khi bật tạo hash Argon2id/rehash.
-6. **Feature flag migration:** bật dần ghi ở schema mới, dùng CAS, giám sát và khả năng rollback.
-7. **Contract:** chỉ xóa cột/bảng legacy khi không còn tài khoản phụ thuộc hoặc đã có đường reset/recovery đã được xác minh.
+1. **Inventory:** tally legacy algorithms/formats from trusted sources, check salts/costs/input policies; do not guess 32/40/64 hex strings as specific algorithms.
+2. **Expand:** add new tables/columns, constraints, and read code with legacy fallback **based on verified metadata**, without dropping old columns immediately.
+3. **Backfill metadata:** move verifiers **intact**, tagging justified profile IDs; unknown records need separate tracking.
+4. **Controlled dual-read:** during transition, define the source of truth and precedence. **Do not allow two different hashes to be simultaneously valid** outside documented policy.
+5. **Reader before writer:** every node must verify the new format before enabling Argon2id hash creation/rehashing.
+6. **Feature-flagged migration:** gradually enable writes on the new schema, using CAS, monitoring, and rollback readiness.
+7. **Contract:** drop legacy columns/tables only when no accounts depend on them or verified reset/recovery paths exist.
 
-### 15.2. Đừng gán cost mới vào hash cũ
+### 15.2. Never Assign a New Cost to an Old Hash
 
-Nếu một digest PBKDF2 được tạo với 200.000 iterations, ghi lại `iterations=600000` mà **không tính lại** sẽ làm verify sai. Cũng không thể thêm `m=65536` vào một bcrypt hash rồi gọi đó là Argon2id.
+If a PBKDF2 digest was created with 200,000 iterations, rewriting `iterations=600000` **without recomputing** breaks verification. Nor can you prepend `m=65536` to a bcrypt hash and call it Argon2id.
 
-Để rehash, phải **verify mật khẩu ứng viên thật với salt/cost cũ**, tạo hash mới với salt/cost mới và CAS. Nếu chỉ có verifier cũ mà không có password, không thể chuyển đổi mật mã sang Argon2id; cần rehash-on-login hoặc reset đã xác minh.
+To rehash, you must **verify a real candidate password against the old salt/cost**, generate a new hash with a new salt/cost, and CAS update. With only the old verifier and no password, you cannot cryptographically convert it to Argon2id; use rehash-on-login or verified reset.
 
-### 15.3. Rollback code phải đọc được dữ liệu mới
+### 15.3. Rollback Code Must Read New Data
 
-Nếu node mới đã tạo Argon2id hash mà bản rollback chỉ biết bcrypt, quay code về bản cũ có thể khiến người dùng vừa đăng ký/rehash không đăng nhập được. Schema mới có thể tương thích nhưng **định dạng verifier đã ghi không tương thích**.
+If new nodes already created Argon2id hashes while the rollback build only understands bcrypt, rolling back code can prevent recently registered/rehashed users from logging in. The new schema might be compatible while **written verifier formats are incompatible**.
 
-Chuẩn bị ma trận **old-reader/new-reader × old-hash/new-hash** trước rollout. Có thể giữ writer cũ đến khi mọi reader hỗ trợ format mới, sau đó bật writer bằng feature flag. Không hạ hash về thuật toán yếu chỉ để rollback nhanh.
+Prepare an **old-reader/new-reader × old-hash/new-hash** matrix before rollout. Keep the old writer until all readers support the new format, then enable the writer via feature flag. Do not downgrade hashes to weak algorithms just for a quick rollback.
 
-## 16. Các lỗi schema phổ biến
+## 16. Common Schema Mistakes
 
-| Anti-pattern | Vì sao nguy hiểm? | Thay thế |
+| Anti-pattern | Why It Is Dangerous | Alternative |
 | --- | --- | --- |
-| `password VARCHAR(255)` lưu plaintext | Database bị lộ là lộ mật khẩu | Password KDF với salt/cost |
-| `encrypted_password` giải mã được để gửi lại | Lộ khóa dẫn đến lộ hàng loạt password | Verifier một chiều; reset an toàn |
-| `SHA256(password)` trong SQL | Hash quá nhanh, dễ dò đoán offline | Argon2id/scrypt/bcrypt/PBKDF2 đúng cấu hình |
-| Salt toàn dịch vụ hoặc cố định | Mất lợi ích salt riêng mỗi hash | Salt CSPRNG mới cho mỗi verifier |
-| `VARCHAR(60)` dành cho tất cả hash | Không đủ cho Argon2id/format khác | `TEXT` với validation thích hợp |
-| Lưu hash theo collation case-insensitive | Có thể thay/so chuỗi verifier sai | Bảo toàn byte/serialization; verify bằng thư viện |
-| Không lưu cost/format | Không biết verify legacy | PHC/MCF hoặc metadata có version |
-| Ghi pepper cạnh hash | Dump DB lấy cả verifier và secret bảo vệ | Pepper trong KMS/HSM riêng |
-| Một cột `is_mfa_verified` vĩnh viễn trên user | Trộn trạng thái phiên/MFA với credential | MFA event/session/step-up policy có hạn |
-| Lưu reset token rõ | DB leak có thể dùng token chưa hết hạn | Digest của token entropy cao, TTL, một lần |
-| `SELECT *` trả hash trong API profile | Lộ verifier không cần thiết | Bảng/role riêng, DTO rõ trường |
-| Cập nhật hash chỉ theo `account_id` | Rehash có thể ghi đè password mới | CAS theo version/revision/hash cũ |
-| Rehash sửa `password_changed_at` | Gây sai expiration/audit | Phân biệt `hash_updated_at` |
-| Cùng lúc chấp nhận password hash ở bảng cũ và mới tùy tiện | Có thể giữ password đã thu hồi còn hợp lệ | Một nguồn chân lý; migration có state |
-| Xóa cột legacy trước khi mọi account migrate | Lockout người dùng | Reader-first/writer-later, recovery |
-| Tăng cost bằng cách sửa số trong hash | Verifier không còn khớp | Rehash từ password đã verify |
-| Chỉ dựa `CHECK` DB để chống KDF DoS | Cost cao vẫn có thể được parse/executed | Allowlist profile + KDF quota trước verify |
+| `password VARCHAR(255)` storing plaintext | DB leak directly exposes passwords | Password KDF with salt/cost |
+| Decryptable `encrypted_password` to resend | Key exposure exposes passwords en masse | One-way verifier; secure reset |
+| `SHA256(password)` in SQL | Too fast, trivial offline guessing | Properly configured Argon2id/scrypt/bcrypt/PBKDF2 |
+| Service-wide or fixed salt | Loses per-hash salt benefits | Fresh CSPRNG salt per verifier |
+| `VARCHAR(60)` for all hashes | Insufficient for Argon2id/other formats | `TEXT` with appropriate validation |
+| Storing hashes with case-insensitive collation | Can alter/compare verifier strings wrongly | Preserve bytes/serialization; verify via library |
+| Omitting cost/format | Cannot verify legacy hashes | Versioned PHC/MCF or metadata |
+| Writing pepper next to hash | DB dump leaks both verifier and protective secret | Pepper in separate KMS/HSM |
+| Permanent `is_mfa_verified` column on user | Mixes session/MFA state with credential | Time-bound MFA event/session/step-up policy |
+| Storing plaintext reset tokens | DB leak allows using unexpired tokens | High-entropy token digest, TTL, single-use |
+| `SELECT *` returning hash in profile API | Unnecessary verifier exposure | Separate table/role, explicit DTO fields |
+| Updating hash solely by `account_id` | Rehash can overwrite new password | CAS by version/revision/old hash |
+| Rehash modifying `password_changed_at` | Corrupts expiration/audit history | Distinguish `hash_updated_at` |
+| Indiscriminately accepting hashes in both old and new tables | Can keep revoked passwords valid | Single source of truth; stateful migration |
+| Dropping legacy column before all accounts migrate | Locks out users | Reader-first/writer-later, recovery |
+| Raising cost by editing the number in the hash | Verifier no longer matches | Rehash from verified password |
+| Relying solely on DB `CHECK` against KDF DoS | High costs can still be parsed/executed | Profile allowlist + KDF quota before verify |
 
-## 17. Bộ kiểm thử cho schema password hash
+## 17. Test Suite for Password Hash Schemas
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| DB-01 | Tạo tài khoản/password mới | Không lưu plaintext; verifier Argon2id có salt/cost phù hợp |
-| DB-02 | Hai tài khoản dùng cùng password | Hash thường khác nhau do salt độc lập |
-| DB-03 | Verify mật khẩu đúng | Sử dụng salt/cost lịch sử, không sinh salt mới ở verify |
-| DB-04 | Verify mật khẩu sai | Không cấp session/không rehash |
-| DB-05 | Hash dài hơn 60 ký tự | Schema chứa trọn, không cắt |
-| DB-06 | PHC/bcrypt format legacy | Đọc đúng format và profile được duyệt |
-| DB-07 | PBKDF2 iterations hoặc scrypt `N/r/p` cũ | Adapter verify theo metadata lịch sử |
-| DB-08 | Metadata algorithm mâu thuẫn payload | Từ chối an toàn, không fallback yếu |
-| DB-09 | Hash malformed hoặc quá dài | Validation thất bại, không gây DoS KDF |
-| DB-10 | Argon2id cost bất thường cực lớn | Không gọi KDF trước khi kiểm tra profile/trần |
-| DB-11 | Bcrypt password Unicode vượt 72 byte | Theo chính sách/phiên bản legacy, không cắt ngầm cho hash mới |
-| DB-12 | Password với NFC/decomposed/dấu cách | Theo `input_policy_version` đúng |
-| DB-13 | Pepper version có KMS hoạt động | Chọn key đúng từ metadata, không lưu secret trong DB |
-| DB-14 | KMS không khả dụng | Không bypass pepper hoặc cấp login |
-| DB-15 | Rehash thành công | `hash_revision` tăng, `password_changed_at` giữ nguyên |
-| DB-16 | Rehash chạy đồng thời password reset | CAS không ghi đè hash mới |
-| DB-17 | Password reset hoàn tất trước khi session được cấp | Session không dựa trên secret version đã cũ |
-| DB-18 | Password change hợp lệ | Tăng secret version và hash revision; thu hồi session phù hợp |
-| DB-19 | Token reset được dùng hai lần đồng thời | Tối đa một lần được chấp nhận |
-| DB-20 | Reset token hết hạn/khác purpose | Không đổi password |
-| DB-21 | Tài khoản SSO/passkey-only | Không cần hàng password credential giả |
-| DB-22 | Mất MFA và reset password | Không tự gỡ MFA, recovery riêng |
-| DB-23 | API hồ sơ người dùng | Không trả password hash/pepper metadata không cần |
-| DB-24 | Support/analytics role | Không đọc hàng loạt verifier khi không có quyền |
-| DB-25 | Query log và exception | Không ghi password, OTP, verifier, pepper, token |
-| DB-26 | Backup/restore | Mã hóa/kiểm soát quyền và vẫn verify được legacy hash theo policy |
-| DB-27 | Migration dual-read | Không chấp nhận đồng thời password cũ đã thu hồi |
-| DB-28 | Reader cũ nhận hash mới trong rolling deploy | Reader đã tương thích hoặc writer mới còn tắt |
-| DB-29 | Rollback sau rehash | Bản rollback vẫn đọc được format đã ghi |
-| DB-30 | Truy vấn inventory | Chỉ trả thống kê, không xuất verifier cá nhân |
-| DB-31 | Bot gửi nhiều request login | Rate limit và giới hạn KDF concurrency có hiệu lực |
-| DB-32 | Tài khoản không tồn tại | Phản hồi không tiết lộ trạng thái qua body/status/timing rõ rệt |
-| DB-33 | Hai lệnh tạo/đổi mật khẩu đồng thời | Version/transaction giữ một secret hợp lệ duy nhất |
-| DB-34 | Schema CHECK không phù hợp dữ liệu import cũ | Migration phát hiện, không bỏ dữ liệu hoặc cắt hash âm thầm |
-| DB-35 | Password weak đã bị lộ nhưng được rehash | Không coi rehash là xử lý compromise; forced change/recovery theo policy |
+| DB-01 | Create new account/password | No plaintext stored; Argon2id verifier has proper salt/cost |
+| DB-02 | Two accounts with same password | Hashes normally differ due to independent salts |
+| DB-03 | Verify correct password | Uses historical salt/cost; does not generate new salt on verify |
+| DB-04 | Verify wrong password | No session issued / no rehash |
+| DB-05 | Hash longer than 60 characters | Schema stores intact, no truncation |
+| DB-06 | Legacy PHC/bcrypt format | Reads approved format and profile accurately |
+| DB-07 | Old PBKDF2 iterations or scrypt `N/r/p` | Adapter verifies per historical metadata |
+| DB-08 | Algorithm metadata contradicts payload | Safely rejects, no weak fallback |
+| DB-09 | Malformed or oversized hash | Validation fails without causing KDF DoS |
+| DB-10 | Abnormally huge Argon2id cost | Does not invoke KDF before checking profile/ceiling |
+| DB-11 | Bcrypt Unicode password over 72 bytes | Follows legacy policy/version, no silent truncation for new hashes |
+| DB-12 | Password with NFC/decomposed/whitespace | Follows exact `input_policy_version` |
+| DB-13 | Pepper version with active KMS | Selects right key from metadata, no secret stored in DB |
+| DB-14 | KMS unavailable | Does not bypass pepper or grant login |
+| DB-15 | Successful rehash | `hash_revision` increments, `password_changed_at` unchanged |
+| DB-16 | Rehash concurrent with password reset | CAS does not overwrite new hash |
+| DB-17 | Password reset completes before session issued | Session not based on stale secret version |
+| DB-18 | Valid password change | Increments secret version and hash revision; revokes appropriate sessions |
+| DB-19 | Reset token used twice concurrently | At most one accepted |
+| DB-20 | Expired or wrong-purpose reset token | Password not changed |
+| DB-21 | SSO/passkey-only account | No dummy password credential row needed |
+| DB-22 | Lost MFA and password reset | Does not automatically remove MFA; separate recovery |
+| DB-23 | User profile API | Does not return unnecessary password hash/pepper metadata |
+| DB-24 | Support/analytics role | Cannot bulk-read verifiers without authorization |
+| DB-25 | Query logs and exceptions | Do not log passwords, OTPs, verifiers, pepper, or tokens |
+| DB-26 | Backup/restore | Encrypted/access-controlled and still verifies legacy hashes per policy |
+| DB-27 | Migration dual-read | Does not simultaneously accept revoked old passwords |
+| DB-28 | Old reader receives new hash during rolling deploy | Reader already compatible or new writer still off |
+| DB-29 | Rollback after rehash | Rollback build still reads written format |
+| DB-30 | Inventory query | Returns aggregates only, does not export individual verifiers |
+| DB-31 | Bot sends many login requests | Rate limiting and KDF concurrency limits enforced |
+| DB-32 | Non-existent account | Response does not reveal status via obvious body/status/timing |
+| DB-33 | Two concurrent create/change password commands | Versioning/transaction preserves a single valid secret |
+| DB-34 | Schema CHECK mismatches old imported data | Migration detects it, does not drop data or silently truncate hashes |
+| DB-35 | Weak breached password gets rehashed | Do not treat rehash as compromise remediation; forced change/recovery per policy |
 
-### 17.1. Test round-trip Argon2id và salt
+### 17.1. Argon2id and Salt Round-Trip Test
 
 ```python
 def test_schema_verifier_roundtrip():
@@ -676,9 +676,9 @@ def test_schema_verifier_roundtrip():
     assert PASSWORD_HASHER.verify(second["verifier"], prepared)
 ```
 
-Test trên kiểm tra **đúng hàm KDF minh họa**, chưa chứng minh DDL, transaction và phân quyền hoạt động. Bộ tích hợp cần chạy với DB giả lập/staging, user role hạn chế, các phiên bản ứng dụng khác nhau và fixtures **mật khẩu tổng hợp** được tạo từ những thư viện lịch sử.
+This test validates the **illustrative KDF function itself**, without proving DDL, transactions, and access controls work. Integration suites must run against a staging/simulated DB, restricted user roles, multiple application versions, and **synthetic password** fixtures created from historical libraries.
 
-### 17.2. Test CAS và stale authentication
+### 17.2. CAS and Stale Authentication Test
 
 ```text
 Given:
@@ -686,27 +686,27 @@ Given:
   password_secret_version = 7
   hash_revision = 20
 
-Request X đọc record revision 20, verify password CŨ.
-Request Y reset password, tăng secret_version = 8,
-  revision = 21, lưu verifier MỚI.
-Request X gửi CAS với version 7, revision 20.
+Request X reads record revision 20, verifies OLD password.
+Request Y resets password, increments secret_version = 8,
+  revision = 21, stores NEW verifier.
+Request X sends CAS with version 7, revision 20.
 
 Expected:
-  CAS của X cập nhật 0 hàng.
-  Password mới vẫn hợp lệ, password cũ không được khôi phục.
-  Request X không được cấp session từ bằng chứng version 7.
+  X's CAS updates 0 rows.
+  New password remains valid, old password is not restored.
+  Request X must not receive a session from version 7 proof.
 ```
 
-### 17.3. Kiểm tra nguyên tắc phân quyền
+### 17.3. Testing Access Control Principles
 
-Thực hiện thử nghiệm bằng **role riêng trên dữ liệu synthetic**, xác nhận role hỗ trợ/analytics không thể `SELECT verifier`, trong khi auth service chỉ được quyền cần thiết; thử tình huống sao lưu/khôi phục và kiểm tra log không chứa giá trị nhạy cảm. Không dùng password/hash người dùng thật trong file fixture hoặc CI log.
+Execute tests using **dedicated roles on synthetic data**, confirming support/analytics roles cannot `SELECT verifier`, while the auth service only holds necessary privileges; test backup/restore scenarios and verify logs contain no sensitive values. Never put real user passwords/hashes in fixture files or CI logs.
 
-## 18. Case study: cột VARCHAR(60) và rehash làm hỏng tài khoản
+## 18. Case Study: `VARCHAR(60)` Column and Rehash Breaking Accounts
 
-Một dịch vụ cũ có schema:
+A legacy service has this schema:
 
 ```sql
--- PHẢN VÍ DỤ:
+-- ANTI-PATTERN:
 CREATE TABLE users (
     id UUID PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
@@ -715,10 +715,10 @@ CREATE TABLE users (
 );
 ```
 
-Đội phát triển muốn nâng từ bcrypt sang Argon2id bằng đoạn mã:
+The development team wants to upgrade from bcrypt to Argon2id with this snippet:
 
 ```python
-# PHẢN VÍ DỤ — không dùng trong sản phẩm.
+# ANTI-PATTERN — do not use in production.
 if bcrypt_verify(account.password_hash, candidate_password):
     new_hash = argon2_hasher.hash(candidate_password)
     save_user_password_hash(account.id, new_hash)
@@ -726,73 +726,73 @@ if bcrypt_verify(account.password_hash, candidate_password):
     return create_full_session(account)
 ```
 
-Hệ thống gặp bốn vấn đề:
+The system suffers from four issues:
 
-1. **Schema chỉ chứa tối đa 60 ký tự**, không đủ lưu đầy đủ nhiều chuỗi Argon2id; DB có thể từ chối ghi hoặc một lớp phía ứng dụng gây cắt/hỏng dữ liệu.
-2. **Không có thuật toán/input policy/version**, vì vậy không thể phân biệt verifier mới và cũ đáng tin nếu chỉ đoán bằng độ dài.
-3. **Không CAS:** request rehash có thể ghi đè mật khẩu mới do reset đồng thời.
-4. **Ghi `password_changed_at` khi rehash** làm sai lịch sử người dùng chọn mật khẩu; còn `create_full_session` có thể bỏ qua MFA và trạng thái tài khoản.
+1. **The schema holds at most 60 characters**, insufficient to store many full Argon2id strings; the DB may reject writes or an application layer may truncate/corrupt data.
+2. **No algorithm/input policy/version**, making it impossible to reliably distinguish new and old verifiers by guessing length alone.
+3. **No CAS:** a rehash request can overwrite a new password from a concurrent reset.
+4. **Updating `password_changed_at` on rehash** corrupts the user's password selection history; furthermore, `create_full_session` may bypass MFA and account state checks.
 
-### 18.1. Phương án sửa có thứ tự
+### 18.1. Ordered Remediation Plan
 
-**Bước A — Expand schema:** thêm bảng `password_credentials` với `verifier TEXT`, profile/input policy, secret version và hash revision; kiểm thử migration và đọc tương thích từ cột bcrypt cũ.
+**Step A — Expand schema:** add the `password_credentials` table with `verifier TEXT`, profile/input policy, secret version, and hash revision; test migration and compatible reads from the old bcrypt column.
 
-**Bước B — Reader trước writer:** triển khai code xác minh bcrypt legacy và Argon2id profile mới bằng registry đã kiểm soát; chưa bật ghi Argon2id nếu node cũ vẫn không đọc được.
+**Step B — Reader before writer:** deploy code verifying legacy bcrypt and the new Argon2id profile through a controlled registry; do not enable Argon2id writes while old nodes still cannot read it.
 
-**Bước C — Rehash an toàn:** sau bcrypt verify đúng và account policy phù hợp, dùng Argon2id hash với salt mới, CAS theo version và giữ nguyên `password_changed_at`.
+**Step C — Safe rehash:** after successful bcrypt verification and appropriate account policy checks, hash with Argon2id using a fresh salt, CAS by version, and preserve `password_changed_at`.
 
-**Bước D — Chặn stale session:** nếu password secret version thay trong lúc verify, kết quả đăng nhập cũ không được dùng để tạo phiên. MFA/step-up vẫn bắt buộc.
+**Step D — Block stale sessions:** if the password secret version changed during verification, the stale login result must not create a session. MFA/step-up remains mandatory.
 
-**Bước E — Vận hành:** đo lỗi login, cost, CPU/RAM, rehash conflicts và số account legacy; đảm bảo backup/rollback có thể đọc format đã ghi; sau cùng mới loại cột cũ.
+**Step E — Operations:** monitor login errors, cost, CPU/RAM, rehash conflicts, and legacy account counts; ensure backups/rollbacks can read written formats; finally remove the old column.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Vì sao một verifier bcrypt dài 60 ký tự không cho phép dùng `VARCHAR(60)` cho tất cả thuật toán?
-2. Tại sao `scheme_id` phải nhất quán với prefix của hash và không được client tự chọn?
-3. Vì sao salt không cần lưu bí mật, còn pepper không nên nằm trong database?
-4. Khác biệt giữa `password_secret_version` và `hash_revision` là gì?
-5. CAS ngăn việc rehash ghi đè password reset nhưng vì sao vẫn cần kiểm tra lại version trước khi cấp session?
-6. Rehash cùng mật khẩu có nên cập nhật `password_changed_at` không?
-7. Nếu hệ thống có PBKDF2/scrypt legacy, dữ liệu nào cần giữ để verify đúng?
-8. Vì sao không lưu reset token rõ và không dùng SHA-256 nhanh trực tiếp để lưu password?
-9. Một bản backup cũ có thể tiếp tục gây rủi ro nào dù production đã nâng Argon2id?
-10. Khi rolling deployment, tại sao cần “reader trước, writer sau”?
+1. Why does a 60-character bcrypt verifier not justify using `VARCHAR(60)` for all algorithms?
+2. Why must `scheme_id` match the hash prefix and never be client-selected?
+3. Why does salt not need secret storage, whereas pepper should not live in the database?
+4. What is the difference between `password_secret_version` and `hash_revision`?
+5. CAS prevents rehash from overwriting a password reset, so why is it still necessary to recheck the version before issuing a session?
+6. Should rehashing the same password update `password_changed_at`?
+7. If a system has legacy PBKDF2/scrypt, what data must be retained for accurate verification?
+8. Why should reset tokens not be stored in plaintext, and why should fast SHA-256 not be used directly to store passwords?
+9. What risk can an old backup continue to pose even after production has upgraded to Argon2id?
+10. During a rolling deployment, why is "reader first, writer later" necessary?
 
-## 19. Checklist triển khai và tổng kết
+## 19. Implementation Checklist and Summary
 
-- [ ] Database **không lưu password rõ hoặc mã hóa có thể giải mã** để phục vụ đăng nhập thông thường.
-- [ ] Password verifier sử dụng Argon2id/scrypt/bcrypt/PBKDF2 theo profile được duyệt, với salt CSPRNG riêng và work factor được benchmark.
-- [ ] Schema lưu đủ format/algorithm, salt, cost, output hoặc chuỗi tự mô tả; không gán cost mới vào verifier cũ.
-- [ ] Cột hash không bị giới hạn tùy tiện ở 60 ký tự, không dùng collation làm thay đổi chuỗi.
-- [ ] Có `input_policy_version` để xử lý Unicode/UTF-8 và legacy một cách nhất quán.
-- [ ] Pepper secret nằm ngoài DB; DB chỉ giữ key ID/version khi cần.
-- [ ] Phân biệt `password_changed_at` và `hash_updated_at`.
-- [ ] Phân biệt secret version (đổi/reset) và record revision (rehash/CAS).
-- [ ] Không để client chọn verifier, cost, normalization hoặc thay cờ forced reset.
-- [ ] Rehash chỉ từ password **đã verify**, salt mới, target profile được duyệt và cập nhật CAS.
-- [ ] Đổi/reset password xử lý transaction, token một lần, credential version và session theo policy.
-- [ ] MFA, WebAuthn, recovery token và session có schema/vòng đời riêng, không gộp thành cờ chung thiếu thời hạn.
-- [ ] Query login bằng account ID, thực hiện KDF verify trong auth service, không so plaintext hay MD5 trong SQL.
-- [ ] Có rate limiting, kiểm soát chi phí KDF và thông báo lỗi tránh account enumeration.
-- [ ] Phân quyền auth service/analytics/support theo nguyên tắc tối thiểu; không log verifier hoặc secret.
-- [ ] Backup/replica/snapshot được mã hóa, hạn chế truy cập và có retention.
-- [ ] Migration theo expand–migrate–contract; reader trước writer; có rollback đọc được format đã ghi.
-- [ ] Có fixture tổng hợp, test PBKDF2/scrypt/bcrypt/Argon2id legacy, Unicode, CAS và lỗi hệ thống.
-- [ ] Thống kê migration từ metadata tổng hợp, không xuất hash/mật khẩu cá nhân.
-- [ ] Khi có bằng chứng mật khẩu đã lộ, thực hiện đổi/reset và xử lý phiên; **rehash cùng secret không đủ**.
+- [ ] Database **does not store plaintext passwords or decryptable encryption** for ordinary login.
+- [ ] Password verifiers use Argon2id/scrypt/bcrypt/PBKDF2 per approved profile, with unique CSPRNG salts and benchmarked work factors.
+- [ ] Schema stores full format/algorithm, salt, cost, output, or self-describing string; never assigns a new cost to an old verifier.
+- [ ] Hash column is not arbitrarily capped at 60 characters and does not use a collation that alters strings.
+- [ ] `input_policy_version` is present to handle Unicode/UTF-8 and legacy records consistently.
+- [ ] Pepper secrets remain outside the DB; the DB holds only key IDs/versions when needed.
+- [ ] `password_changed_at` is distinguished from `hash_updated_at`.
+- [ ] Secret version (change/reset) is distinguished from record revision (rehash/CAS).
+- [ ] Clients cannot choose verifier, cost, normalization, or alter forced-reset flags.
+- [ ] Rehash runs only from a **verified** password, with fresh salt, approved target profile, and CAS update.
+- [ ] Password change/reset uses transactions, single-use tokens, credential versions, and session handling per policy.
+- [ ] MFA, WebAuthn, recovery tokens, and sessions have separate schemas/lifecycles, not merged into timeless flags.
+- [ ] Login queries by account ID and runs KDF verification in the auth service, never comparing plaintext or MD5 in SQL.
+- [ ] Rate limiting, KDF cost controls, and anti-enumeration error messages are enforced.
+- [ ] Least-privilege roles separate auth service, analytics, and support; no verifiers or secrets are logged.
+- [ ] Backups/replicas/snapshots are encrypted, access-restricted, and governed by retention.
+- [ ] Migrations follow expand–migrate–contract; reader before writer; rollbacks can read written formats.
+- [ ] Synthetic fixtures and tests cover legacy PBKDF2/scrypt/bcrypt/Argon2id, Unicode, CAS, and system failures.
+- [ ] Migration stats come from aggregate metadata without exporting individual hashes/passwords.
+- [ ] Upon evidence of password exposure, execute change/reset and session handling; **rehashing the same secret is insufficient**.
 
-**Điểm cần nhớ:** một **schema lưu password hash tốt** lưu verifier một chiều và đủ metadata để xác minh hash lịch sử mà không cần biết mật khẩu gốc; tách secret/version/revision để hỗ trợ **rehash và password reset không tranh chấp**; giữ MFA, session và token khôi phục ở những bảng có đúng vòng đời; bảo vệ dữ liệu bằng quyền tối thiểu, backup/log an toàn và migration có kiểm thử. Schema chỉ là nền tảng: hiệu quả chống dò đoán ngoại tuyến vẫn phụ thuộc **password policy, Argon2id/scrypt/bcrypt/PBKDF2, salt độc lập và work factor**, trong khi chống tấn công trực tuyến cần rate limiting, MFA và quản lý phiên.
+**Key takeaway:** a solid **password hash storage schema** stores a one-way verifier and enough metadata to verify historical hashes without knowing the original password; separates secret/version/revision to support **contention-free rehashes and password resets**; keeps MFA, sessions, and recovery tokens in tables matching their lifecycles; and protects data through least privilege, safe backups/logging, and tested migrations. The schema is only the foundation: offline guessing defense still depends on **password policy, Argon2id/scrypt/bcrypt/PBKDF2, per-hash salts, and work factors**, while online defense requires rate limiting, MFA, and session management.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — thuật toán, salt, work factor, pepper và nâng cấp hash.
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — verify mật khẩu, error messages, MFA và rate limiting.
-- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — token reset, one-time semantics và quy trình recovery.
-- OWASP, [Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html) — phân quyền, bảo vệ truy cập dữ liệu và quản lý thông tin nhạy cảm.
-- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — quản lý pepper/KMS/HSM và secret lifecycle.
-- PostgreSQL, [Data Types](https://www.postgresql.org/docs/current/datatype.html), [Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) và [Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) — kiểu cột, ràng buộc và cập nhật đồng thời.
-- Python, [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — hash, verify, salt/cost và rehash.
-- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2id, tham số và mô hình chi phí.
-- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt và metadata `N,r,p`.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — algorithms, salts, work factors, pepper, and hash upgrades.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — password verification, error messages, MFA, and rate limiting.
+- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset tokens, single-use semantics, and recovery flows.
+- OWASP, [Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html) — access control, data access protection, and sensitive information management.
+- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — pepper/KMS/HSM management and secret lifecycles.
+- PostgreSQL, [Data Types](https://www.postgresql.org/docs/current/datatype.html), [Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html), and [Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) — column types, constraints, and concurrent updates.
+- Python, [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — hash, verify, salt/cost, and rehash.
+- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2id, parameters, and cost model.
+- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914.html) — scrypt and `N,r,p` metadata.
 - RFC 8018, [PKCS #5: Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018.html) — PBKDF2.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — yêu cầu memorized secrets và xác thực theo phiên bản áp dụng.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secret requirements and authentication per applicable version.

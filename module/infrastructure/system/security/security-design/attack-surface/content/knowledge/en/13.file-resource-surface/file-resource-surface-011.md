@@ -1,60 +1,60 @@
 # File parser dependency
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao thư viện phân tích tệp và dependency của chúng tạo thành một phần quan trọng của attack surface.
-- Kiểm kê parser trực tiếp, parser bắc cầu và các công cụ chuyển đổi được gọi trong luồng xử lý tệp.
-- Nhận diện rủi ro từ memory corruption, parser confusion, archive traversal, decompression bomb, XXE, SSRF và denial of service.
-- Thiết kế pipeline nhận tệp với allowlist định dạng, xác minh nội dung, sandbox và giới hạn tài nguyên.
-- Quản lý phiên bản, lockfile, SBOM, provenance và advisory của dependency.
-- Ưu tiên cập nhật thư viện theo khả năng tiếp xúc, mức độ khai thác và quyền runtime.
-- Kiểm thử parser bằng dữ liệu biên, corpus, fuzzing và regression test trong phạm vi an toàn.
-- Theo dõi dấu hiệu bất thường và ứng phó khi parser hoặc dependency bị khai thác.
+- Explain why file parsing libraries and their dependencies form a critical part of the attack surface.
+- Inventory direct parsers, transitive parsers, and conversion tools invoked in file-processing flows.
+- Recognize risks from memory corruption, parser confusion, archive traversal, decompression bombs, XXE, SSRF, and denial of service.
+- Design file intake pipelines with format allowlists, content verification, sandboxing, and resource limits.
+- Manage dependency versions, lockfiles, SBOMs, provenance, and advisories.
+- Prioritize library updates based on exposure, exploitability, and runtime privileges.
+- Test parsers using boundary inputs, corpora, fuzzing, and regression tests within safe scope.
+- Monitor anomaly signals and respond when parsers or dependencies are exploited.
 
-## 1. File parser dependency là gì?
+## 1. What is a file parser dependency?
 
-Ứng dụng thường phải đọc, kiểm tra, trích xuất, hiển thị hoặc chuyển đổi tệp. Để thực hiện công việc đó, ứng dụng sử dụng parser và thư viện hỗ trợ: image decoder, PDF reader, archive extractor, Office document parser, media codec, XML/JSON/YAML parser, font renderer, OCR engine hoặc công cụ chuyển đổi định dạng.
+Applications frequently need to read, inspect, extract, render, or convert files. To do so, they rely on parsers and supporting libraries: image decoders, PDF readers, archive extractors, Office document parsers, media codecs, XML/JSON/YAML parsers, font renderers, OCR engines, or format conversion tools.
 
-**File parser dependency** là các thư viện, package, runtime component và chương trình bên ngoài mà ứng dụng dựa vào để phân tích hoặc xử lý nội dung tệp. Chúng có thể được gọi trực tiếp trong code hoặc được kéo vào thông qua framework và dependency khác.
+**File parser dependencies** are the libraries, packages, runtime components, and external programs an application depends on to parse or process file contents. They may be invoked directly in code or pulled in through frameworks and other dependencies.
 
-Một file upload có thể đi qua nhiều parser nối tiếp. Ví dụ, ứng dụng nhận một file ZIP, giải nén bằng thư viện archive, đọc CSV bằng parser bảng tính, rồi chuyển dữ liệu thành PDF bằng renderer. Mỗi bước có thể có lỗ hổng, cấu hình riêng, quyền truy cập và giới hạn tài nguyên khác nhau.
+A single uploaded file can pass through multiple sequential parsers. For example, an application receives a ZIP file, extracts it with an archive library, reads a CSV with a spreadsheet parser, and converts the data to PDF with a renderer. Each step can introduce distinct vulnerabilities, configurations, permissions, and resource limits.
 
-Parser thường xử lý dữ liệu có cấu trúc phức tạp do người gửi kiểm soát. Một lỗi trong parser có thể dẫn tới crash, đọc/ghi ngoài vùng nhớ, thực thi mã trong process, truy cập tệp ngoài phạm vi hoặc cạn tài nguyên. Dependency bắc cầu cũng có thể mang lỗ hổng dù ứng dụng không gọi trực tiếp API của thư viện đó.
+Parsers typically process complex structured data controlled by the sender. A bug in a parser can lead to crashes, out-of-bounds reads/writes, code execution inside the process, out-of-scope file access, or resource exhaustion. Transitive dependencies can also introduce vulnerabilities even if the application never calls that library's API directly.
 
-### 1.1. Vì sao parser là attack surface?
+### 1.1. Why are parsers an attack surface?
 
-Parser có thể phải xử lý:
+Parsers often have to process:
 
-- Header, metadata, bảng chỉ mục và cấu trúc lồng nhau.
-- Kích thước, offset, length và con trỏ trong định dạng nhị phân.
-- Compression, decompression và archive entry.
-- Font, ảnh nhúng, script, macro hoặc object liên kết.
-- XML entity, external reference và URL.
-- Container, codec, profile màu và cấu trúc media.
-- Các phiên bản định dạng cũ hoặc phần mở rộng không chuẩn.
+- Headers, metadata, index tables, and nested structures.
+- Sizes, offsets, lengths, and pointers in binary formats.
+- Compression, decompression, and archive entries.
+- Fonts, embedded images, scripts, macros, or linked objects.
+- XML entities, external references, and URLs.
+- Containers, codecs, color profiles, and media structures.
+- Legacy format versions or non-standard extensions.
 
-Tệp độc hại có thể được tạo có chủ đích để kích hoạt nhánh xử lý ít được kiểm thử. Tệp hợp lệ cũng có thể gây quá tải nếu kích thước hoặc độ phức tạp vượt giới hạn vận hành.
+Malicious files can be intentionally crafted to trigger poorly tested branches. Valid files can also cause overload if size or complexity exceeds operational limits.
 
-### 1.2. Parser dependency không chỉ là package trong source code
+### 1.2. Parser dependencies are more than manifest packages
 
-Inventory cần bao gồm:
+The inventory must include:
 
-- Thư viện được khai báo trực tiếp trong manifest.
-- Dependency bắc cầu do framework hoặc package khác kéo vào.
-- Native library được gọi qua binding hoặc FFI.
-- Executable ngoài như converter, OCR, antivirus hoặc media tool.
-- Parser tích hợp trong browser engine, office suite hoặc runtime.
-- Container base image, OS package và shared library.
-- Plugin, codec, extension và module được nạp động.
-- Dịch vụ xử lý tệp bên ngoài được gọi qua API.
+- Libraries declared directly in manifests.
+- Transitive dependencies pulled in by frameworks or other packages.
+- Native libraries invoked via bindings or FFI.
+- External executables such as converters, OCR, antivirus, or media tools.
+- Parsers embedded inside browser engines, office suites, or runtimes.
+- Container base images, OS packages, and shared libraries.
+- Dynamically loaded plugins, codecs, extensions, and modules.
+- External file-processing services called via APIs.
 
-Một dependency có thể không xuất hiện trong manifest ứng dụng nhưng vẫn tồn tại trong container hoặc máy chủ thông qua package hệ điều hành.
+A dependency might not appear in the application manifest yet still exist inside the container or host through OS packages.
 
-## 2. Luồng xử lý tệp và trust boundary
+## 2. File processing flows and trust boundaries
 
-Một luồng phổ biến:
+A common flow:
 
 ~~~text
 Client / Partner
@@ -81,128 +81,128 @@ Accepted storage
 Preview / Download / Business workflow
 ~~~
 
-Ở mỗi bước, xác định dữ liệu đến từ đâu, parser nào xử lý, dependency nào được sử dụng, process chạy với quyền gì và dữ liệu đi tiếp tới đâu.
+At each step, identify where data comes from, which parser handles it, which dependencies are used, what privileges the process runs under, and where data goes next.
 
-### 2.1. Các ranh giới quan trọng
+### 2.1. Critical boundaries
 
-1. Từ browser hoặc đối tác vào upload endpoint.
-2. Từ request vào vùng lưu trữ tạm.
-3. Từ file identification sang parser cụ thể.
-4. Từ parser chính sang parser phụ hoặc converter.
-5. Từ worker sang filesystem, network, database hoặc object storage.
-6. Từ quarantine sang vùng tệp đã được chấp nhận.
-7. Từ vùng lưu trữ sang preview, download hoặc hệ thống khác.
+1. From browser or partner into the upload endpoint.
+2. From the request into temporary storage.
+3. From file identification to a specific parser.
+4. From primary parser to secondary parsers or converters.
+5. From workers to filesystems, networks, databases, or object storage.
+6. From quarantine to the accepted file zone.
+7. From storage to previews, downloads, or other systems.
 
-Không coi file đã qua upload authentication là file đáng tin. Không coi scanner trả về clean là bằng chứng parser không có lỗ hổng. Malware scanning và parser hardening giải quyết các vấn đề khác nhau.
+Do not treat files that passed upload authentication as trustworthy. Do not treat a `clean` scanner verdict as proof the parser has no vulnerabilities. Malware scanning and parser hardening solve different problems.
 
-### 2.2. Actor và nguồn tệp
+### 2.2. Actors and file sources
 
-| Nguồn | Ví dụ | Rủi ro cần xem xét |
+| Source | Examples | Risks to Consider |
 |---|---|---|
-| Người dùng | Ảnh đại diện, PDF, tài liệu | Nội dung chủ động, cấu trúc lỗi, file quá lớn |
-| Đối tác | Báo cáo, dữ liệu trao đổi | Định dạng khác phiên bản, nguồn bị xâm nhập |
-| Nhân viên | Tài liệu nội bộ, import | Tài khoản bị chiếm, thao tác nhầm |
-| Hệ thống tự động | Email attachment, job import | Nguồn không đồng nhất, retry và xử lý hàng loạt |
-| Kho lưu trữ | Backup, object storage, shared folder | File cũ, dependency cũ, quyền ghi rộng |
-| Dịch vụ bên ngoài | OCR, conversion API | Trust, data residency và xử lý lỗi của nhà cung cấp |
+| Users | Avatars, PDFs, documents | Active content, malformed structures, oversized files |
+| Partners | Reports, data exchanges | Differing format versions, compromised sources |
+| Staff | Internal documents, imports | Compromised accounts, accidental errors |
+| Automated systems | Email attachments, import jobs | Heterogeneous sources, retries, and batch processing |
+| Repositories | Backups, object storage, shared folders | Legacy files, outdated dependencies, broad write rights |
+| External services | OCR, conversion APIs | Provider trust, data residency, and error handling |
 
-### 2.3. Tài sản cần bảo vệ
+### 2.3. Assets to protect
 
-- Dữ liệu gốc và dữ liệu đã trích xuất.
-- Host, container, worker và filesystem.
-- Credential, token, private key và service account.
-- Object storage, database, queue và cache.
-- Tính sẵn sàng của parser service và các hệ thống phụ thuộc.
-- Tính toàn vẹn của file, metadata và kết quả phân tích.
-- Dependency manifest, lockfile, artifact và build pipeline.
-- Log, SBOM, advisory và bằng chứng phục vụ điều tra.
+- Original data and extracted data.
+- Hosts, containers, workers, and filesystems.
+- Credentials, tokens, private keys, and service accounts.
+- Object storage, databases, queues, and caches.
+- Availability of parser services and dependent systems.
+- Integrity of files, metadata, and analysis results.
+- Dependency manifests, lockfiles, artifacts, and build pipelines.
+- Logs, SBOMs, advisories, and investigative evidence.
 
-## 3. Kiểm kê parser dependency
+## 3. Inventorying parser dependencies
 
-Không thể quản lý rủi ro nếu không biết parser nào thực sự chạy trong production.
+You cannot manage risk without knowing which parsers actually run in production.
 
-### 3.1. Inventory theo chức năng
+### 3.1. Inventory by function
 
-Lập danh sách theo từng loại công việc:
+List by task category:
 
-| Chức năng | Ví dụ dependency | Thông tin cần ghi |
+| Function | Example Dependency | Details to Record |
 |---|---|---|
-| Image decoding | Image library, native codec | Format hỗ trợ, version, native dependency |
-| PDF parsing/rendering | PDF parser hoặc renderer | JavaScript/action handling, embedded files, font parser |
-| Archive extraction | ZIP/TAR/GZIP library | Path handling, symlink, entry count, decompressed size |
-| Office documents | OOXML/ODF parser | Macro, embedded object, external relationship |
-| XML parsing | XML parser và schema engine | DTD/entity, external resource, limits |
-| Media processing | FFmpeg hoặc codec | Codec, demuxer, protocol, build options |
-| OCR | OCR engine và language data | Image decoder, model/data version, resource use |
-| Font rendering | Font parser/rasterizer | Font format, memory safety, sandbox |
-| Conversion | CLI converter hoặc service | Executable, arguments, plugins, filesystem/network access |
+| Image decoding | Image library, native codec | Supported formats, version, native dependencies |
+| PDF parsing/rendering | PDF parser or renderer | JavaScript/action handling, embedded files, font parsers |
+| Archive extraction | ZIP/TAR/GZIP library | Path handling, symlinks, entry count, decompressed size |
+| Office documents | OOXML/ODF parser | Macros, embedded objects, external relationships |
+| XML parsing | XML parser and schema engine | DTD/entities, external resources, limits |
+| Media processing | FFmpeg or codecs | Codecs, demuxers, protocols, build options |
+| OCR | OCR engine and language data | Image decoders, model/data version, resource usage |
+| Font rendering | Font parser/rasterizer | Font formats, memory safety, sandboxing |
+| Conversion | CLI converter or service | Executables, arguments, plugins, filesystem/network access |
 
-Bảng chỉ là ví dụ. Inventory thực tế cần ghi package và phiên bản chính xác, không chỉ tên chức năng.
+The table is illustrative. Real inventories must record exact packages and versions, not just function names.
 
-### 3.2. Dependency trực tiếp và bắc cầu
+### 3.2. Direct and transitive dependencies
 
-- **Direct dependency:** được ứng dụng khai báo hoặc gọi trực tiếp.
-- **Transitive dependency:** được một dependency khác kéo vào.
-- **Native/system dependency:** package hệ điều hành hoặc shared library được runtime nạp.
-- **Optional dependency:** chỉ được dùng khi bật một tính năng hoặc format.
-- **Dynamic dependency:** plugin, codec hoặc module được nạp lúc chạy.
+- **Direct dependency:** explicitly declared or invoked by the application.
+- **Transitive dependency:** pulled in by another dependency.
+- **Native/system dependency:** OS package or shared library loaded by the runtime.
+- **Optional dependency:** used only when a specific feature or format is enabled.
+- **Dynamic dependency:** plugins, codecs, or modules loaded at runtime.
 
-Một lỗ hổng trong dependency bắc cầu vẫn có thể ảnh hưởng ứng dụng nếu code path dễ bị kích hoạt. Ngược lại, một package có trong image nhưng không được nạp hoặc không nằm trên đường xử lý cần được đánh giá theo khả năng tiếp xúc thực tế.
+A vulnerability in a transitive dependency can still impact the application if the code path is reachable. Conversely, a package present in the image yet never loaded or outside processing paths should be evaluated by actual reachability.
 
-### 3.3. Inventory tối thiểu
+### 3.3. Minimum inventory fields
 
-Với mỗi parser dependency, ghi:
+For each parser dependency, record:
 
-- Tên package và ecosystem.
-- Phiên bản đang chạy.
-- Direct/transitive/native/dynamic.
-- Loại file và endpoint có thể kích hoạt.
-- Service, container hoặc worker sử dụng.
-- Owner kỹ thuật và repository.
-- Nguồn package và artifact provenance.
-- Advisory/CVE liên quan.
-- Cấu hình parser và giới hạn.
-- Quyền filesystem, network và secret.
-- Phiên bản đã sửa hoặc phương án giảm thiểu.
+- Package name and ecosystem.
+- Running version.
+- Direct/transitive/native/dynamic classification.
+- File types and endpoints capable of triggering it.
+- Services, containers, or workers using it.
+- Technical owner and repository.
+- Package source and artifact provenance.
+- Relevant advisories/CVEs.
+- Parser configuration and limits.
+- Filesystem, network, and secret privileges.
+- Patched version or mitigation plan.
 
-### 3.4. Xác định code path có thể tiếp cận
+### 3.4. Identifying reachable code paths
 
-Không chỉ dựa vào việc package xuất hiện trong SBOM. Xác định:
+Do not rely solely on whether a package appears in an SBOM. Determine:
 
-- Parser có được import hoặc nạp trong production không?
-- Endpoint nào gọi parser?
-- Người dùng nào có thể gửi file tới endpoint?
-- Có feature flag hoặc tenant setting quyết định parser không?
-- Có parser phụ được gọi trong quá trình conversion không?
-- Dependency có thể được kích hoạt bởi file type khác tên hoặc nested object không?
+- Is the parser imported or loaded in production?
+- Which endpoints invoke the parser?
+- Which users can submit files to those endpoints?
+- Do feature flags or tenant settings control parser selection?
+- Are secondary parsers invoked during conversion?
+- Can dependencies be triggered by disguised file types or nested objects?
 
-Thông tin reachability giúp ưu tiên xử lý, nhưng không nên dùng như lý do bỏ qua một dependency nghiêm trọng nếu đường gọi chưa được chứng minh đầy đủ.
+Reachability information aids prioritization, yet should not justify ignoring a critical dependency unless non-reachability is thoroughly proven.
 
-## 4. Nhóm lỗ hổng thường gặp ở parser
+## 4. Common parser vulnerability classes
 
-| Nhóm | Nguyên nhân | Tác động có thể có |
+| Class | Cause | Potential Impact |
 |---|---|---|
-| Memory corruption | Sai length, offset, bounds hoặc lifetime | Crash, memory disclosure, code execution |
-| Integer overflow | Kích thước hoặc phép tính offset vượt giới hạn | Cấp phát sai, đọc/ghi ngoài phạm vi |
-| Use-after-free | Object bị giải phóng nhưng vẫn được truy cập | Crash hoặc thực thi mã tùy điều kiện |
-| Buffer overflow | Ghi dữ liệu vượt vùng nhớ | Crash hoặc code execution |
-| Parser confusion | Cấu trúc mơ hồ hoặc xử lý không nhất quán | Bypass kiểm tra, diễn giải sai |
-| Path traversal | Archive entry chứa đường dẫn ngoài thư mục đích | Ghi đè hoặc tạo file ngoài phạm vi |
-| Decompression bomb | Tỷ lệ nén hoặc số entry bất thường | Cạn CPU, memory và disk |
-| XXE / external reference | Parser truy cập entity hoặc tài nguyên ngoài | Đọc file hoặc SSRF |
-| SSRF qua converter | Parser/renderer tải URL trong tài liệu | Truy cập dịch vụ nội bộ |
-| Logic flaw | Trạng thái, quyền hoặc metadata được diễn giải sai | Bypass policy hoặc lộ dữ liệu |
-| Denial of service | Đệ quy sâu, nhiều object hoặc xử lý tốn kém | Dịch vụ mất khả dụng |
+| Memory corruption | Incorrect length, offset, bounds, or lifetime | Crash, memory disclosure, code execution |
+| Integer overflow | Sizes or offset calculations wrapping limits | Misallocation, out-of-bounds read/write |
+| Use-after-free | Accessing freed objects | Crash or conditional code execution |
+| Buffer overflow | Writing past buffer boundaries | Crash or code execution |
+| Parser confusion | Ambiguous structures or inconsistent handling | Bypassing checks, misinterpretation |
+| Path traversal | Archive entries carrying paths outside target dir | Overwriting or creating files out of scope |
+| Decompression bomb | Abnormal compression ratio or entry count | CPU, memory, and disk exhaustion |
+| XXE / external reference | Parser fetching external entities or resources | File read or SSRF |
+| SSRF via converter | Parser/renderer fetching URLs inside documents | Internal service access |
+| Logic flaw | Misinterpreted states, permissions, or metadata | Policy bypass or data exposure |
+| Denial of service | Deep recursion, excessive objects, or expensive processing | Service unavailability |
 
-Không phải mọi lỗi parser đều dẫn tới RCE. Tác động phụ thuộc loại lỗi, process privilege, sandbox, build flags, runtime và đường khai thác. Cần đánh giá bằng advisory và điều kiện triển khai cụ thể.
+Not every parser bug leads to RCE. Impact depends on bug class, process privileges, sandboxing, build flags, runtime, and exploitation path. Assess using advisories and specific deployment conditions.
 
-## 5. Parser chain và định dạng phức hợp
+## 5. Parser chains and composite formats
 
-Một tệp có thể kích hoạt nhiều parser. Ví dụ, một file Office có ảnh nhúng, font, XML, ZIP container và external relationship. Một PDF có thể chứa font, ảnh, embedded file và action. Một video có container, codec, subtitle và metadata.
+A single file can trigger multiple parsers. For instance, an Office file holds embedded images, fonts, XML, a ZIP container, and external relationships. A PDF can hold fonts, images, embedded files, and actions. A video holds containers, codecs, subtitles, and metadata.
 
-### 5.1. Nested parser
+### 5.1. Nested parsers
 
-Lập sơ đồ parser chain:
+Diagram the parser chain:
 
 ~~~text
 Uploaded document
@@ -225,420 +225,419 @@ Document renderer
 PDF / preview output
 ~~~
 
-Mỗi parser phụ cần inventory, version, owner và resource limit. Một dependency được gọi gián tiếp vẫn nằm trong attack surface.
+Every secondary parser requires its own inventory entry, version, owner, and resource limits. Indirectly invoked dependencies still belong to the attack surface.
 
-### 5.2. Parser khác nhau có thể hiểu file khác nhau
+### 5.2. Different parsers can interpret files differently
 
-File extension, MIME type và file signature không luôn thống nhất. Một file có thể chứa nhiều định dạng hoặc có cấu trúc bất thường khiến các parser diễn giải khác nhau.
+File extensions, MIME types, and file signatures do not always agree. A file can contain multiple formats or anomalous structures interpreted differently across parsers.
 
-- Không chọn parser chỉ dựa vào extension do client gửi.
-- Xác định format bằng thư viện nhận diện đáng tin và kiểm tra cấu trúc.
-- Từ chối hoặc đưa vào review khi tín hiệu format mâu thuẫn.
-- Không để gateway và backend chọn parser khác nhau.
-- Giới hạn parser fallback; không thử hàng loạt parser cho tới khi một parser chấp nhận.
+- Never select a parser solely from the client-sent extension.
+- Identify formats via reliable detection libraries and structural validation.
+- Reject or route conflicting format signals for review.
+- Prevent gateways and backends from selecting different parsers.
+- Limit parser fallbacks; never iterate through numerous parsers until one accepts the input.
 
-### 5.3. File polyglot
+### 5.3. Polyglot files
 
-Polyglot file có thể được diễn giải như nhiều định dạng tùy parser hoặc ngữ cảnh. Việc một parser nhận dạng được định dạng không chứng minh file vô hại.
+Polyglot files can be interpreted as multiple formats depending on parser or context. One parser recognizing a format does not prove the file is harmless.
 
-Nếu nghiệp vụ không cần file đa định dạng, từ chối các trường hợp không rõ ràng. Nếu cần, xác định parser chính, cách xử lý dữ liệu dư và quy tắc phục vụ file.
+If business logic does not need multi-format files, reject ambiguous inputs. If needed, define the primary parser, handling of trailing/extra data, and file-serving rules.
 
-## 6. Archive extraction và path handling
+## 6. Archive extraction and path handling
 
-Archive parser thường có quyền ghi nhiều file ra filesystem. Sai sót trong xử lý đường dẫn có thể làm file được ghi ra ngoài thư mục đích.
+Archive parsers typically hold privileges to write multiple files to the filesystem. Flawed path handling can write files outside the target directory.
 
-### 6.1. Path traversal trong archive
+### 6.1. Path traversal in archives
 
-Archive entry có thể chứa path tuyệt đối, thành phần `..`, separator khác nền tảng hoặc symlink. Không nối trực tiếp tên entry vào destination path.
+Archive entries can carry absolute paths, `..` segments, cross-platform separators, or symlinks. Never concatenate entry names directly onto destination paths.
 
-Kiểm soát:
+Controls:
 
-- Giải nén vào thư mục tạm riêng, không nằm trong web root.
-- Chuẩn hóa đường dẫn theo nền tảng đích.
-- Kiểm tra canonical destination vẫn nằm dưới extraction root.
-- Từ chối absolute path, traversal segment và đường dẫn không hợp lệ.
-- Xử lý symlink/hardlink theo policy; thường từ chối nếu không cần.
-- Không ghi đè file hệ thống hoặc file đã tồn tại ngoài policy.
-- Chỉ publish kết quả sau khi hoàn tất xác minh.
+- Extract into a dedicated temporary directory outside the web root.
+- Normalize paths for the target platform.
+- Verify canonical destinations remain beneath the extraction root.
+- Reject absolute paths, traversal segments, and invalid paths.
+- Handle symlinks/hard links per policy; normally reject if unneeded.
+- Prevent overwriting system files or existing files outside policy.
+- Publish results only after validation completes.
 
-### 6.2. Giới hạn archive
+### 6.2. Archive limits
 
-Giới hạn:
+Bound:
 
-- Tổng số entry.
-- Kích thước từng entry.
-- Tổng kích thước sau giải nén.
-- Tỷ lệ nén.
-- Độ sâu archive lồng nhau.
-- Độ dài tên và path.
-- Số lượng symlink và loại entry.
-- Thời gian giải nén và dung lượng disk.
+- Total entry count.
+- Per-entry size.
+- Total decompressed size.
+- Compression ratio.
+- Nested archive depth.
+- Name and path lengths.
+- Symlink count and entry types.
+- Extraction time and disk capacity.
 
-Không chỉ kiểm tra compressed size. Một archive nhỏ có thể mở rộng thành dữ liệu rất lớn.
+Do not check only compressed size. A tiny archive can expand into vast data.
 
-### 6.3. Xử lý lỗi giữa chừng
+### 6.3. Handling mid-stream failures
 
-Nếu extraction thất bại, dọn dẹp thư mục tạm theo cách an toàn và giữ log cần thiết. Không để file một phần xuất hiện trong vùng accepted hoặc bị phục vụ như kết quả hợp lệ.
+If extraction fails, clean up the temporary directory safely and retain required logs. Never leave partial files in accepted zones or serve them as valid outputs.
 
-## 7. XML, PDF, Office và media parser
+## 7. XML, PDF, Office, and media parsers
 
-### 7.1. XML parser
+### 7.1. XML parsers
 
-Nếu không cần DTD hoặc external entity, tắt chúng. Hạn chế parser truy cập filesystem và network; giới hạn kích thước, số node, độ sâu và entity expansion. Schema validation không thay thế xác minh nguồn và authorization.
+If DTDs or external entities are unneeded, disable them. Restrict parser access to filesystems and networks; cap size, node count, depth, and entity expansion. Schema validation does not replace source verification and authorization.
 
-### 7.2. PDF parser và renderer
+### 7.2. PDF parsers and renderers
 
-PDF có thể chứa JavaScript, action, embedded file, link, form, font và ảnh. Tùy chức năng, xác định có cần hỗ trợ các tính năng này không.
+PDFs can carry JavaScript, actions, embedded files, links, forms, fonts, and images. Depending on functionality, decide whether to support these features.
 
-- Chỉ bật tính năng cần thiết.
-- Cập nhật parser và renderer.
-- Render trong sandbox với filesystem và network hạn chế.
-- Giới hạn page count, object count, font, image dimensions và thời gian.
-- Không mở PDF không tin cậy trực tiếp trên máy phân tích có quyền cao.
-- Kiểm tra link và embedded file trước khi cung cấp preview hoặc download.
+- Enable only required features.
+- Keep parsers and renderers updated.
+- Render inside sandboxes with restricted filesystem and network access.
+- Cap page count, object count, fonts, image dimensions, and duration.
+- Never open untrusted PDFs directly on privileged analyst machines.
+- Inspect links and embedded files before offering previews or downloads.
 
-### 7.3. Office document parser
+### 7.3. Office document parsers
 
-Định dạng Office hiện đại thường là container ZIP chứa XML và các tài nguyên liên quan. Kiểm soát cả archive parser lẫn XML parser và thành phần xử lý embedded object.
+Modern Office formats are typically ZIP containers holding XML and related resources. Control the archive parser, XML parser, and components handling embedded objects alike.
 
-- Xác định chính sách macro và active content.
-- Hạn chế external relationship và remote template.
-- Kiểm tra embedded object theo nhu cầu.
-- Giới hạn số sheet, slide, object và kích thước.
-- Dùng converter cập nhật trong môi trường cách ly.
+- Define policies for macros and active content.
+- Restrict external relationships and remote templates.
+- Inspect embedded objects as needed.
+- Cap sheet, slide, object, and size limits.
+- Run updated converters inside isolated environments.
 
-### 7.4. Image và font parser
+### 7.4. Image and font parsers
 
-Image decoder và font rasterizer thường xử lý cấu trúc nhị phân phức tạp. Giới hạn width, height, pixel count, frame count, metadata và memory. Với font không tin cậy, render trong process cách ly và tránh nạp font trực tiếp vào tiến trình có quyền cao.
+Image decoders and font rasterizers process complex binary structures. Limit width, height, pixel count, frame count, metadata, and memory. For untrusted fonts, render inside isolated processes and avoid loading fonts directly into high-privilege processes.
 
-### 7.5. Media parser và codec
+### 7.5. Media parsers and codecs
 
-Media tool có thể hỗ trợ nhiều demuxer, codec và protocol. Chỉ bật format cần thiết, cập nhật build, tắt protocol không cần, giới hạn duration, resolution, frame rate, stream count và output size. Không cho media metadata quyết định URL hoặc file path mà process truy cập.
+Media tools may support numerous demuxers, codecs, and protocols. Enable only required formats, update builds, disable unneeded protocols, and limit duration, resolution, frame rate, stream count, and output size. Never let media metadata dictate URLs or file paths accessed by the process.
 
-## 8. Cách ly parser và quyền runtime
+## 8. Parser isolation and runtime privileges
 
-Parser nên được xem như một thành phần có thể bị khai thác khi xử lý dữ liệu không tin cậy.
+Treat parsers as components that may be compromised when processing untrusted data.
 
 ### 8.1. Least privilege
 
-Process parser chỉ nên có:
+Parser processes should have only:
 
-- Quyền đọc file đầu vào trong vùng quarantine.
-- Quyền ghi vào thư mục output tạm riêng.
-- Quyền truy cập storage hoặc queue cần thiết.
-- Không có quyền quản trị host.
-- Không đọc secret, credential hoặc file cấu hình không cần.
-- Không truy cập socket hoặc metadata endpoint không cần thiết.
+- Read access to input files in the quarantine zone.
+- Write access to a dedicated temporary output directory.
+- Required access to storage or queues.
+- No host administrative privileges.
+- No read access to unneeded secrets, credentials, or configs.
+- No access to unneeded sockets or metadata endpoints.
 
-Dùng service account riêng cho parser worker và tách quyền giữa upload service, scanner, converter và publisher.
+Use dedicated service accounts for parser workers and separate permissions across upload services, scanners, converters, and publishers.
 
-### 8.2. Sandbox/container
+### 8.2. Sandboxes/containers
 
-Cân nhắc process/container/VM riêng tùy mức rủi ro. Cấu hình:
+Consider dedicated processes/containers/VMs depending on risk. Configure:
 
-- Filesystem read-only ngoài workspace tạm.
-- Không chạy privileged container.
-- Drop capabilities không cần.
-- Seccomp/AppArmor/SELinux hoặc cơ chế tương đương khi nền tảng hỗ trợ.
-- Network egress mặc định bị chặn.
-- CPU, memory, process count và disk quota.
-- Timeout và cơ chế kill worker.
-- Không mount Docker socket, host path hoặc secret không cần.
+- Read-only filesystems outside temporary workspaces.
+- Non-privileged containers.
+- Dropping unnecessary capabilities.
+- Seccomp/AppArmor/SELinux or equivalents where supported.
+- Network egress blocked by default.
+- CPU, memory, process count, and disk quotas.
+- Timeouts and worker kill mechanisms.
+- No mounting of Docker sockets, host paths, or unneeded secrets.
 
-Container giúp giảm blast radius nhưng không phải ranh giới tuyệt đối. Kernel, runtime và cấu hình host vẫn cần được bảo vệ.
+Containers reduce blast radius but are not absolute boundaries. Kernels, runtimes, and host configs still require protection.
 
-### 8.3. Egress restriction
+### 8.3. Egress restrictions
 
-Parser và converter thường không cần truy cập Internet. Chặn network mặc định; nếu cần tải resource, chỉ cho phép proxy/host cụ thể. Điều này giúp giảm SSRF và ngăn parser bị khai thác gọi ra ngoài.
+Parsers and converters rarely need Internet access. Block networking by default; if resources must be fetched, allow only specific proxies/hosts. This mitigates SSRF and prevents compromised parsers from calling out.
 
-### 8.4. Không thực thi tệp để phân tích
+### 8.4. Do not execute files to analyze them
 
-Tránh mở tệp không tin cậy bằng ứng dụng desktop hoặc chạy macro/script để “xem nội dung”. Dùng parser headless, sandbox hoặc dịch vụ phân tích đã được phê duyệt. Analyst cần xem preview đã render trong môi trường cô lập.
+Avoid opening untrusted files with desktop apps or running macros/scripts to "inspect content." Use headless parsers, sandboxes, or approved analysis services. Analysts should inspect rendered previews inside isolated environments.
 
-## 9. Dependency supply chain và provenance
+## 9. Dependency supply chain and provenance
 
-Rủi ro không chỉ nằm trong parser code. Package có thể bị thay thế, artifact bị giả mạo hoặc dependency bị kéo từ nguồn không đáng tin.
+Risk is not confined to parser code. Packages can be substituted, artifacts tampered with, or dependencies pulled from untrusted sources.
 
-### 9.1. Nguồn package
+### 9.1. Package sources
 
-- Dùng registry/repository được tổ chức phê duyệt.
-- Hạn chế package source không xác định.
-- Kiểm soát namespace và tên package để giảm dependency confusion.
-- Không tải binary parser tùy tiện trong lúc build hoặc runtime.
-- Xác minh chữ ký hoặc checksum khi hệ sinh thái cung cấp.
-- Ghi nhận nguồn, version và thời điểm lấy artifact.
+- Use organization-approved registries/repositories.
+- Restrict unknown package sources.
+- Control namespaces and package names to mitigate dependency confusion.
+- Never download arbitrary parser binaries during build or runtime.
+- Verify signatures or checksums where supported by ecosystems.
+- Record source, version, and retrieval timestamp of artifacts.
 
-### 9.2. Lockfile và version pinning
+### 9.2. Lockfiles and version pinning
 
-Lockfile giúp tái lập dependency tree và giảm thay đổi ngoài dự kiến. Pinning không có nghĩa giữ phiên bản lỗi thời vô thời hạn.
+Lockfiles enable reproducible dependency trees and curb unexpected drift. Pinning does not mean keeping outdated versions indefinitely.
 
-- Commit lockfile theo quy ước dự án.
-- Review diff khi dependency tree thay đổi.
-- Kiểm tra cả transitive dependency.
-- Dùng version range có chủ đích.
-- Có quy trình update và rollback.
-- Tránh dùng tag mutable hoặc artifact không xác định trong production.
+- Commit lockfiles per project convention.
+- Review diffs whenever dependency trees change.
+- Audit transitive dependencies as well.
+- Use intentional version ranges.
+- Maintain update and rollback workflows.
+- Avoid mutable tags or unidentified artifacts in production.
 
 ### 9.3. SBOM
 
-Software Bill of Materials (SBOM) liệt kê thành phần phần mềm và dependency trong artifact hoặc hệ thống. SBOM giúp xác định parser nào bị ảnh hưởng khi có advisory mới.
+A Software Bill of Materials (SBOM) lists software components and dependencies inside an artifact or system. SBOMs help identify affected parsers when new advisories emerge.
 
-SBOM nên được tạo cho build/deployment cần quản lý và gắn với artifact version. Kiểm tra độ bao phủ của native library, OS package và binary ngoài; SBOM thiếu thành phần không thể chứng minh hệ thống không bị ảnh hưởng.
+Generate SBOMs for managed builds/deployments and bind them to artifact versions. Verify coverage of native libraries, OS packages, and external binaries; an incomplete SBOM cannot prove a system is unaffected.
 
-### 9.4. Provenance và build integrity
+### 9.4. Provenance and build integrity
 
-Ghi nhận artifact được build từ source, pipeline và dependency nào. Bảo vệ CI/CD, runner, signing key và artifact repository. Với parser binary hoặc native library, xác minh nguồn build và chữ ký theo quy trình của tổ chức.
+Record which source, pipeline, and dependencies produced each artifact. Protect CI/CD systems, runners, signing keys, and artifact repositories. For parser binaries or native libraries, verify build provenance and signatures per organizational policy.
 
-Không dùng checksum tải từ cùng một nguồn chưa được xác minh như bằng chứng độc lập về tính toàn vẹn.
+Never treat checksums downloaded from the same unverified source as independent proof of integrity.
 
-## 10. Vulnerability management cho parser dependency
+## 10. Vulnerability management for parser dependencies
 
-Khi xuất hiện CVE hoặc advisory, cần xác định phiên bản, điều kiện khai thác và mức độ tiếp xúc của hệ thống.
+When CVEs or advisories emerge, determine affected versions, exploitation conditions, and system exposure.
 
-### 10.1. Nguồn thông tin
+### 10.1. Information sources
 
-Theo dõi:
+Monitor:
 
-- Security advisory của nhà cung cấp.
-- CVE và cơ sở dữ liệu lỗ hổng phù hợp.
-- Package ecosystem advisory.
-- OS/vendor bulletin.
-- Container image scan và dependency scanner.
-- Thông báo end-of-life và unsupported version.
-- Release note của parser và converter.
+- Vendor security advisories.
+- CVEs and relevant vulnerability databases.
+- Package ecosystem advisories.
+- OS/vendor bulletins.
+- Container image scans and dependency scanners.
+- End-of-life and unsupported version notices.
+- Parser and converter release notes.
 
-Không chỉ dựa vào điểm CVSS. Cần xem exploitability, file format được nhận, endpoint exposure, parser reachability và quyền runtime.
+Do not rely solely on CVSS scores. Consider exploitability, accepted file formats, endpoint exposure, parser reachability, and runtime privileges.
 
-### 10.2. Ưu tiên xử lý
+### 10.2. Remediation prioritization
 
-Đánh giá theo:
+Assess based on:
 
-1. Có phiên bản bị ảnh hưởng trong production không?
-2. Parser có được nạp và có đường gọi thực tế không?
-3. Người dùng hoặc đối tác có thể cung cấp file kích hoạt không?
-4. Lỗ hổng có public exploit hoặc dấu hiệu khai thác thực tế không?
-5. Tác động có thể xảy ra với quyền của process là gì?
-6. Có sandbox, egress restriction và resource limits không?
-7. Có bản vá hoặc mitigation được nhà cung cấp xác nhận không?
+1. Is an affected version running in production?
+2. Is the parser loaded with an active call path?
+3. Can external users or partners supply triggering files?
+4. Is there a public exploit or evidence of active exploitation?
+5. What impact can occur given the process's privileges?
+6. Are sandboxing, egress restrictions, and resource limits in place?
+7. Is a vendor-confirmed patch or mitigation available?
 
-Một parser công khai nhận file trực tiếp và có RCE cần ưu tiên cao hơn thư viện không được nạp trong môi trường production, nhưng vẫn cần xác minh đầy đủ.
+An externally exposed parser accepting files directly with an RCE flaw takes higher priority than an unloaded library in production, yet full verification remains necessary.
 
-### 10.3. Reachability không phải miễn trừ tự động
+### 10.3. Reachability is not an automatic exemption
 
-Dependency scanner có thể báo lỗ hổng nhưng không biết code path có được gọi hay không. Reachability analysis hỗ trợ ưu tiên, nhưng kết luận “không reachable” cần bằng chứng về build, runtime, plugin và tính năng bật. Dynamic loading hoặc parser phụ có thể làm phân tích tĩnh thiếu sót.
+Dependency scanners flag vulnerabilities without knowing whether code paths are invoked. Reachability analysis helps prioritize, yet claiming "not reachable" requires proof across builds, runtimes, plugins, and enabled features. Dynamic loading or secondary parsers can render static reachability incomplete.
 
-### 10.4. Mitigation khi chưa thể vá ngay
+### 10.4. Mitigations when immediate patching is unavailable
 
-- Tắt format hoặc feature bị ảnh hưởng.
-- Từ chối loại file có thể kích hoạt lỗi.
-- Chuyển xử lý sang sandbox cô lập hơn.
-- Giảm quyền filesystem và network.
-- Thêm giới hạn resource.
-- Chặn endpoint hoặc nguồn file rủi ro.
-- Theo dõi advisory và lên lịch cập nhật khẩn.
+- Disable affected formats or features.
+- Reject file types capable of triggering the flaw.
+- Move processing into tighter sandboxes.
+- Reduce filesystem and network permissions.
+- Add resource caps.
+- Block risky endpoints or file sources.
+- Track advisories and schedule emergency updates.
 
-Mitigation phải có owner, thời hạn và tiêu chí gỡ bỏ. Không coi workaround tạm thời là thay thế lâu dài cho bản vá.
+Mitigations must have an owner, expiration, and removal criteria. Never treat temporary workarounds as permanent substitutes for patches.
 
-## 11. Patch, upgrade và tương thích
+## 11. Patching, upgrades, and compatibility
 
-### 11.1. Quy trình cập nhật
+### 11.1. Update workflow
 
-1. Xác định parser, version và dependency tree bị ảnh hưởng.
-2. Đọc advisory/release note và phiên bản đã sửa.
-3. Kiểm tra breaking change, native ABI và runtime compatibility.
-4. Cập nhật dependency và lockfile trong branch được review.
-5. Chạy unit, integration, parser regression và security tests.
-6. Build artifact mới và tạo SBOM.
-7. Deploy theo rollout có kiểm soát.
-8. Theo dõi crash, parse failure, latency và output correctness.
-9. Xác minh phiên bản cũ đã được loại khỏi production hoặc có exception được phê duyệt.
+1. Identify affected parsers, versions, and dependency trees.
+2. Read advisories/release notes and fixed versions.
+3. Check breaking changes, native ABIs, and runtime compatibility.
+4. Update dependencies and lockfiles in a reviewed branch.
+5. Run unit, integration, parser regression, and security tests.
+6. Build new artifacts and generate SBOMs.
+7. Deploy via controlled rollout.
+8. Monitor crashes, parse failures, latency, and output correctness.
+9. Verify older versions are retired from production or covered by approved exceptions.
 
-### 11.2. Không chỉ cập nhật package trực tiếp
+### 11.2. Do not update only direct packages
 
-Một parser có thể phụ thuộc vào native library hoặc OS package. Nâng cấp wrapper package nhưng giữ binary cũ có thể không loại bỏ lỗ hổng.
+A parser may depend on native libraries or OS packages. Upgrading a wrapper package while retaining an old binary may leave the vulnerability intact.
 
-Kiểm tra dependency tree, container image, shared library, system package và executable được gọi ở runtime.
+Inspect the full dependency tree, container image, shared libraries, system packages, and runtime-invoked executables.
 
 ### 11.3. End-of-life
 
-Parser không còn được hỗ trợ sẽ không nhận bản vá bảo mật. Lập kế hoạch thay thế hoặc cô lập; ghi rõ owner, ngày kết thúc hỗ trợ và biện pháp giảm thiểu. Không tiếp tục dùng phiên bản EOL chỉ vì hiện tại không thấy advisory.
+Unsupported parsers no longer receive security patches. Plan replacements or isolation; record owner, end-of-support date, and mitigations. Never keep running EOL versions merely because no advisory is currently visible.
 
-## 12. Kiểm thử parser và dependency
+## 12. Testing parsers and dependencies
 
-### 12.1. Unit và regression tests
+### 12.1. Unit and regression tests
 
-Tạo bộ kiểm thử cho:
+Maintain test suites for:
 
-- File hợp lệ theo từng format được hỗ trợ.
-- File lỗi header hoặc cấu trúc.
-- Metadata thiếu, trùng hoặc mâu thuẫn.
-- Kích thước và độ sâu ở biên.
-- Archive có path bất thường.
-- Parser timeout hoặc out-of-memory handling.
-- File polyglot hoặc format mismatch.
-- Error path và cleanup.
-- Phiên bản dependency mới so với output mong đợi.
+- Valid files across every supported format.
+- Files with malformed headers or structures.
+- Missing, duplicate, or conflicting metadata.
+- Boundary sizes and depths.
+- Archives with abnormal paths.
+- Parser timeout or out-of-memory handling.
+- Polyglot files or format mismatches.
+- Error paths and cleanup.
+- New dependency versions against expected outputs.
 
-Regression corpus cần được lưu an toàn, có nguồn gốc rõ và không chứa dữ liệu khách hàng không được phép.
+Store regression corpora securely with clear provenance and zero unauthorized customer data.
 
 ### 12.2. Fuzz testing
 
-Fuzzing có thể tìm lỗi parser bằng cách tạo biến thể input và quan sát crash, hang hoặc hành vi bất thường.
+Fuzzing uncovers parser flaws by mutating inputs and watching for crashes, hangs, or abnormal behavior.
 
-- Fuzz trong môi trường cô lập.
-- Dùng corpus phù hợp với định dạng.
-- Đặt CPU, memory và thời gian giới hạn.
-- Thu thập crash artifact và stack trace trong môi trường kiểm soát.
-- Loại bỏ dữ liệu nhạy cảm khỏi corpus.
-- Chuyển crash tái hiện được thành regression test.
-- Không fuzz dịch vụ bên thứ ba hoặc production ngoài phạm vi phê duyệt.
+- Fuzz inside isolated environments.
+- Use format-appropriate seed corpora.
+- Enforce CPU, memory, and time caps.
+- Collect crash artifacts and stack traces in controlled environments.
+- Scrub sensitive data from corpora.
+- Convert reproducible crashes into regression tests.
+- Never fuzz third-party services or production outside approved scope.
 
 ### 12.3. Differential testing
 
-Nếu nhiều parser xử lý cùng format, so sánh kết quả để phát hiện parser differential. Khác biệt có thể là hành vi hợp lệ theo chuẩn, nhưng cũng có thể tạo bypass nếu một lớp kiểm tra file và lớp khác sử dụng nó.
+When multiple parsers handle the same format, compare outputs to uncover parser differentials. Differences may be spec-compliant yet create bypasses if one layer checks the file and another consumes it.
 
 ### 12.4. Dependency testing
 
-Kiểm tra:
+Verify:
 
-- Phiên bản thực tế được nạp.
-- Native library được liên kết.
-- Cấu hình compile/build flags.
-- Plugin và codec bật.
-- Sandbox và quyền runtime.
-- Advisory đã được khắc phục.
-- SBOM tương ứng với artifact đang deploy.
+- Actual runtime-loaded versions.
+- Linked native libraries.
+- Compile/build flags.
+- Enabled plugins and codecs.
+- Sandbox and runtime permissions.
+- Remediated advisories.
+- SBOM accuracy against deployed artifacts.
 
-## 13. Logging, monitoring và incident response
+## 13. Logging, monitoring, and incident response
 
-### 13.1. Sự kiện cần ghi
+### 13.1. Events to log
 
-- File ID và hash/checksum.
-- Format nhận diện và parser được chọn.
-- Parser/dependency version và worker image.
-- Thời điểm bắt đầu/kết thúc và kết quả xử lý.
-- Kích thước, số page/entry/frame ở mức cần thiết.
-- Resource usage, timeout và parser error code.
-- Nguồn upload, principal, tenant và correlation ID.
-- Scanner verdict và trạng thái quarantine/accepted.
-- Dependency advisory, patch và rollout status.
+- File ID and hash/checksum.
+- Detected format and selected parser.
+- Parser/dependency version and worker image.
+- Start/end timestamps and processing outcome.
+- Size, page/entry/frame count at an appropriate level.
+- Resource usage, timeouts, and parser error codes.
+- Upload source, principal, tenant, and correlation ID.
+- Scanner verdict and quarantine/accepted state.
+- Dependency advisories, patches, and rollout status.
 
-Không ghi toàn bộ nội dung file hoặc dữ liệu nhạy cảm vào log. Hash file có thể hỗ trợ tương quan nhưng cần cân nhắc khả năng suy đoán nội dung với tệp phổ biến.
+Never log full file contents or sensitive data. File hashes support correlation, though consider guessability for common files.
 
-### 13.2. Dấu hiệu cần cảnh báo
+### 13.2. Alert indicators
 
-- Parser crash hoặc restart tăng đột biến.
-- CPU, memory hoặc disk tăng bất thường khi xử lý một format.
-- File cùng hash được gửi nhiều lần với biến thể khác.
-- Nhiều file bị từ chối bởi parser hoặc scanner.
-- Parser cố mở file path hoặc kết nối mạng ngoài policy.
-- Dependency version trong production khác SBOM đã phê duyệt.
-- Package hoặc binary mới xuất hiện ngoài quy trình.
-- Advisory nghiêm trọng ảnh hưởng parser đang exposed.
-- Queue backlog hoặc dead-letter tăng mạnh sau một loại file.
+- Sudden spikes in parser crashes or restarts.
+- Unusual CPU, memory, or disk spikes when handling a format.
+- Files sharing a hash submitted repeatedly with minor variations.
+- High volumes of files rejected by parsers or scanners.
+- Parsers attempting out-of-policy file path opens or network connections.
+- Production dependency versions diverging from approved SBOMs.
+- New packages or binaries appearing out of process.
+- Critical advisories affecting exposed parsers.
+- Sharp queue backlog or dead-letter growth tied to a file type.
 
-### 13.3. Ứng phó sự cố parser
+### 13.3. Parser incident response
 
-1. Xác định parser, version, endpoint, format và worker bị ảnh hưởng.
-2. Cách ly file hoặc job nghi vấn; giữ hash, log và metadata.
-3. Dừng hoặc giới hạn parser/feature bị ảnh hưởng nếu cần.
-4. Kiểm tra process, filesystem, network, credential và secret có thể bị truy cập.
-5. Xác định file nào đã được xử lý bởi phiên bản dễ bị tổn thương.
-6. Thu hồi credential nếu có dấu hiệu truy cập trái phép.
-7. Vá dependency hoặc áp dụng mitigation do nhà cung cấp xác nhận.
-8. Rebuild image, tạo SBOM mới và deploy bản đã xác minh.
-9. Kiểm tra dữ liệu output, file được ghi và khả năng lây lan sang service khác.
-10. Xác minh parser cũ không còn được sử dụng và cập nhật inventory.
+1. Identify affected parsers, versions, endpoints, formats, and workers.
+2. Quarantine suspect files or jobs; preserve hashes, logs, and metadata.
+3. Pause or restrict affected parsers/features if required.
+4. Audit accessible processes, filesystems, networks, credentials, and secrets.
+5. Identify all files processed by the vulnerable version.
+6. Revoke credentials if unauthorized access is indicated.
+7. Patch dependencies or deploy vendor-confirmed mitigations.
+8. Rebuild images, generate fresh SBOMs, and deploy verified builds.
+9. Inspect output data, written files, and potential lateral spread to other services.
+10. Verify old parsers are retired and update the inventory.
 
-Nếu có dấu hiệu memory corruption dẫn tới code execution, xử lý worker như workload có thể đã bị xâm nhập, không chỉ là lỗi file.
+If memory corruption leading to code execution is suspected, treat the worker as a potentially compromised workload rather than merely a bad file error.
 
-## 14. Ví dụ: xử lý PDF và ảnh tải lên
+## 14. Example: processing uploaded PDFs and images
 
-Một nền tảng nhận PDF và ảnh từ người dùng để tạo preview. Pipeline dùng file identification, antivirus, PDF renderer và image decoder.
+A platform accepts PDFs and images from users to build previews. The pipeline uses file identification, antivirus, a PDF renderer, and an image decoder.
 
 ### 14.1. Inventory
 
-| Thành phần | Vai trò | Kiểm soát |
+| Component | Role | Controls |
 |---|---|---|
-| Upload API | Nhận file | Authentication, quota và giới hạn body |
-| File identifier | Nhận diện format | Không tin extension/MIME từ client |
-| Antivirus | Quét nội dung | Signature update và trạng thái lỗi riêng |
-| PDF parser/renderer | Tạo preview | Version, sandbox, page/time limit |
-| Image decoder | Resize/convert ảnh | Pixel/frame limit, memory và timeout |
-| Object storage | Lưu file gốc và preview | Private bucket, quyền tách biệt |
-| Preview service | Trả nội dung đã xử lý | Authorization và safe content headers |
+| Upload API | Receives files | Authentication, quotas, and body limits |
+| File identifier | Detects format | Ignores client extension/MIME claims |
+| Antivirus | Scans content | Signature updates and distinct error states |
+| PDF parser/renderer | Generates previews | Version tracking, sandbox, page/time caps |
+| Image decoder | Resizes/converts images | Pixel/frame caps, memory, and timeouts |
+| Object storage | Stores originals and previews | Private buckets, separated permissions |
+| Preview service | Serves processed content | Authorization and safe content headers |
 
-### 14.2. Luồng xử lý
+### 14.2. Processing flow
 
-1. API xác thực user và kiểm tra quyền upload.
-2. File được lưu vào quarantine với ID do server tạo.
-3. File identifier xác định format và từ chối file mâu thuẫn.
-4. Scanner xử lý theo policy; error/timeout không được coi là clean.
-5. PDF hoặc image worker chạy trong container riêng, không có egress và không có secret.
-6. Worker áp dụng giới hạn page, pixel, memory, CPU, thời gian và output.
-7. Output được kiểm tra, gắn với file gốc và chuyển sang accepted storage.
-8. Preview API kiểm tra quyền trước khi trả nội dung.
-9. Log ghi parser version, file hash, verdict và kết quả.
+1. API authenticates user and checks upload permissions.
+2. File is saved to quarantine under a server-generated ID.
+3. File identifier determines format and rejects conflicting files.
+4. Scanner runs per policy; errors/timeouts are not treated as clean.
+5. PDF or image workers run in isolated containers with no egress and no secrets.
+6. Workers enforce page, pixel, memory, CPU, time, and output limits.
+7. Outputs are validated, linked to originals, and moved to accepted storage.
+8. Preview API enforces permissions before returning content.
+9. Logs record parser version, file hash, verdict, and outcome.
 
-### 14.3. Khi có advisory nghiêm trọng
+### 14.3. Handling a critical advisory
 
-Nếu PDF renderer có lỗ hổng ảnh hưởng phiên bản đang chạy:
+If the PDF renderer suffers a vulnerability affecting the running version:
 
-- Xác định worker image và file nào đã đi qua renderer.
-- Tạm tắt PDF preview hoặc chỉ nhận format khác nếu cần.
-- Áp dụng sandbox/egress mitigation đã được xác nhận.
-- Cập nhật renderer cùng native dependencies.
-- Rebuild container và tạo SBOM mới.
-- Chạy regression corpus và triển khai có kiểm soát.
-- Xác minh worker cũ đã bị loại khỏi production.
+- Identify affected worker images and files routed through the renderer.
+- Temporarily disable PDF previews or accept only other formats if needed.
+- Apply validated sandbox/egress mitigations.
+- Update the renderer alongside native dependencies.
+- Rebuild containers and generate fresh SBOMs.
+- Run regression corpora and deploy with controlled rollouts.
+- Verify legacy workers are drained from production.
 
-### 14.4. Kết quả mong đợi
+### 14.4. Expected outcome
 
-Tệp chưa được xác minh không thể truy cập từ vùng accepted. Parser không có quyền quản trị hoặc secret không cần thiết. Lỗ hổng dependency có thể được truy ngược tới endpoint, file format, worker image và phiên bản cụ thể.
+Unverified files cannot be accessed from the accepted zone. Parsers lack administrative privileges or unnecessary secrets. Dependency vulnerabilities trace directly back to endpoints, file formats, worker images, and exact running versions.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-- **Chỉ kiểm tra dependency trực tiếp:** bỏ sót native và transitive dependency.
-- **Tin extension hoặc MIME type:** chọn sai parser hoặc bỏ qua file format thực tế.
-- **Coi antivirus thay thế parser hardening:** scanner không loại bỏ lỗi memory safety hoặc parser logic.
-- **Chỉ cập nhật wrapper package:** native library hoặc OS package dễ tổn thương vẫn tồn tại.
-- **Dùng lockfile nhưng không cập nhật:** tái lập một dependency tree đã lỗi thời.
-- **Không có SBOM:** khó xác định hệ thống nào bị ảnh hưởng khi có advisory.
-- **Chỉ nhìn CVSS:** bỏ qua parser có exposed path hoặc exploit đang được sử dụng.
-- **Tin file nội bộ:** dữ liệu trong queue, cache hoặc storage vẫn có thể bắt nguồn từ user.
-- **Chạy parser với quyền cao:** lỗi parser có thể truy cập secret và tài nguyên rộng.
-- **Cho parser truy cập Internet:** tăng nguy cơ SSRF và data exfiltration.
-- **Không giới hạn decompression:** archive nhỏ có thể gây cạn disk hoặc memory.
-- **Không inventory parser phụ:** PDF/Office/media có thể kích hoạt nhiều dependency.
-- **Không kiểm thử sau nâng cấp:** thay đổi parser có thể làm sai output hoặc tạo regression.
-- **Retry vô hạn file lỗi:** một file có thể gây queue backlog và chi phí tăng.
-- **Không theo dõi phiên bản runtime:** manifest không phản ánh binary thực sự được nạp.
+- **Checking only direct dependencies:** misses native and transitive dependencies.
+- **Trusting extensions or MIME types:** selects the wrong parser or ignores actual format.
+- **Treating antivirus as parser hardening:** scanners do not fix memory safety or parser logic bugs.
+- **Updating only wrapper packages:** vulnerable native libraries or OS packages persist.
+- **Using lockfiles without updating:** reproduces an outdated dependency tree.
+- **Lacking SBOMs:** slows impact analysis when advisories drop.
+- **Looking only at CVSS:** misses parsers with exposed paths or active exploits.
+- **Trusting internal files:** data in queues, caches, or storage may still originate from users.
+- **Running parsers with high privileges:** parser bugs reach secrets and broad resources.
+- **Giving parsers Internet access:** increases SSRF and data exfiltration risk.
+- **Leaving decompression unbounded:** small archives exhaust disk or memory.
+- **Omitting secondary parsers from inventory:** PDFs/Office/media can invoke multiple dependencies.
+- **Skipping post-upgrade tests:** parser updates can alter outputs or introduce regressions.
+- **Infinitely retrying failing files:** a single file causes queue backlogs and rising costs.
+- **Ignoring runtime versions:** manifests may diverge from binaries actually loaded.
 
-## 16. Checklist rà soát File parser dependency
+## 16. File parser dependency review checklist
 
-- [ ] Tất cả parser, converter, codec và native library được kiểm kê.
-- [ ] Direct, transitive, OS, dynamic và optional dependency được ghi nhận.
-- [ ] Mỗi dependency có owner, version, source và service sử dụng.
-- [ ] Endpoint và file format có thể kích hoạt parser được xác định.
-- [ ] Parser chain và dependency phụ được lập sơ đồ.
-- [ ] File type được xác minh bằng nội dung; không chỉ tin extension/MIME.
-- [ ] Format không cần thiết bị từ chối.
-- [ ] Archive path, symlink, entry count và decompressed size được giới hạn.
-- [ ] XML external entity và remote resource được tắt hoặc kiểm soát.
-- [ ] PDF, Office, image, font và media feature được giới hạn theo nhu cầu.
-- [ ] Parser chạy với identity riêng và least privilege.
-- [ ] Sandbox/container có filesystem, network và resource restriction phù hợp.
-- [ ] Secret và credential không được mount vào parser nếu không cần.
-- [ ] Lockfile và package source được quản lý; artifact có provenance.
-- [ ] SBOM bao gồm parser và native/system dependency quan trọng.
-- [ ] Advisory được theo dõi và ưu tiên theo exposure, reachability và impact.
-- [ ] Có quy trình patch, upgrade, rollback và xử lý EOL.
-- [ ] Regression test và fuzzing chạy trong môi trường cô lập.
-- [ ] Log ghi parser version, file hash, verdict và kết quả mà không lưu nội dung nhạy cảm.
-- [ ] Có alert cho crash, resource spike, egress bất thường và dependency drift.
-- [ ] Có quy trình cách ly file, worker và ứng phó khi parser bị khai thác.
+- [ ] All parsers, converters, codecs, and native libraries inventoried.
+- [ ] Direct, transitive, OS, dynamic, and optional dependencies recorded.
+- [ ] Each dependency lists owner, version, source, and consuming service.
+- [ ] Endpoints and file formats capable of invoking each parser identified.
+- [ ] Parser chains and secondary dependencies mapped.
+- [ ] File types verified by content; extensions/MIME not trusted alone.
+- [ ] Unnecessary formats rejected.
+- [ ] Archive paths, symlinks, entry counts, and decompressed sizes bounded.
+- [ ] XML external entities and remote resources disabled or controlled.
+- [ ] PDF, Office, image, font, and media features restricted to needs.
+- [ ] Parsers run under dedicated identities with least privilege.
+- [ ] Sandboxes/containers enforce appropriate filesystem, network, and resource caps.
+- [ ] Secrets and credentials excluded from parser mounts unless required.
+- [ ] Lockfiles and package sources managed; artifacts carry provenance.
+- [ ] SBOMs include parsers and critical native/system dependencies.
+- [ ] Advisories tracked and prioritized by exposure, reachability, and impact.
+- [ ] Workflows exist for patching, upgrading, rollback, and EOL handling.
+- [ ] Regression tests and fuzzing run in isolated environments.
+- [ ] Logs capture parser version, file hash, verdict, and outcome without sensitive content.
+- [ ] Alerts configured for crashes, resource spikes, abnormal egress, and dependency drift.
+- [ ] Procedures exist to isolate files/workers and respond to parser exploitation.
 
-## Kết luận
+## Conclusion
 
-File parser dependency tạo thành một phần của attack surface vì ứng dụng giao dữ liệu có cấu trúc phức tạp cho thư viện và công cụ xử lý. Rủi ro có thể đến từ parser trực tiếp, dependency bắc cầu, native library, converter hoặc parser phụ trong chuỗi xử lý. Quản lý an toàn cần inventory theo runtime, kiểm soát định dạng và parser chain, giới hạn tài nguyên, sandbox với quyền tối thiểu, SBOM/provenance và quy trình cập nhật theo advisory. Khi mỗi parser được gắn với endpoint, file format, owner và phiên bản đang chạy, tổ chức có thể đánh giá exposure chính xác hơn và giảm tác động khi dependency có lỗ hổng.
-
+File parser dependencies form part of the attack surface because applications hand complex structured data to libraries and processing tools. Risks stem from direct parsers, transitive dependencies, native libraries, converters, or secondary parsers along the chain. Secure management requires runtime-accurate inventories, format and parser-chain controls, resource caps, least-privilege sandboxing, SBOM/provenance tracking, and advisory-driven patching workflows. When every parser is mapped to endpoints, file formats, owners, and running versions, organizations assess exposure accurately and limit blast radius when dependency flaws emerge.

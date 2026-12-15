@@ -1,45 +1,45 @@
-# Bảo vệ audit record: Tính toàn vẹn, bí mật và khả năng truy vết của bằng chứng phân quyền
+# Protecting Audit Records: Integrity, Confidentiality, and Traceability of Authorization Evidence
 
-## 1. Audit record cần được bảo vệ như thế nào?
+## 1. How Must Audit Records Be Protected?
 
-Trong chương **Audit** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, **audit record** là bản ghi có cấu trúc phản ánh một sự kiện đáng kiểm toán: ai yêu cầu hành động nào, trên tài nguyên nào, trong tenant và ngữ cảnh nào, hệ thống đã cho phép hay từ chối, và tác động thực tế có xảy ra hay không.
+In the **Audit** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an **audit record** is a structured record capturing an auditable event: who requested which action, on which resource, in which tenant and context, whether the system allowed or denied it, and whether the actual effect occurred.
 
-Ví dụ, Alice là quản trị viên tenant A yêu cầu cấp vai trò Billing Admin cho Bob. Để điều tra về sau, hệ thống cần bằng chứng về danh tính Alice, quyền cấp vai trò, chính sách được áp dụng, kết quả xác thực mạnh/phê duyệt nếu có, thay đổi đã commit và thời điểm. Tuy nhiên, nếu chính Alice hoặc người có quyền database có thể âm thầm sửa/xóa bản ghi, bằng chứng đó khó có giá trị. Nếu audit record chứa mật khẩu, token hoặc dữ liệu khách hàng rồi được chia sẻ rộng, việc ghi audit lại tạo ra một lỗ hổng mới.
+For example, Alice, administrator of tenant A, requests granting the Billing Admin role to Bob. For future investigations, the system needs evidence of Alice's identity, authority to grant roles, applied policy, step-up/approval outcomes if applicable, committed mutation, and timestamp. However, if Alice herself or someone with database privileges can silently edit or delete the record, that evidence loses value. Conversely, if the audit record contains passwords, tokens, or customer data and is shared broadly, auditing itself introduces a new vulnerability.
 
-**Bảo vệ audit record** vì vậy không chỉ là gọi một hàm ghi log. Đó là việc thiết kế toàn bộ vòng đời bản ghi để bảo đảm:
+**Protecting audit records** is therefore not just calling a log function. It is designing the entire record lifecycle to ensure:
 
-- **Toàn vẹn (integrity):** phát hiện thay đổi trái phép đối với nội dung, thứ tự và liên kết sự kiện theo mức bảo đảm đã cam kết.
-- **Nguồn gốc tin cậy (authenticity/provenance):** nhận biết thành phần nào tạo sự kiện và cơ sở nào khiến dữ liệu đáng tin.
-- **Đầy đủ trong phạm vi cam kết (completeness):** phát hiện sự kiện bị bỏ sót, mất trên đường chuyển hoặc đường thực thi không được instrument.
-- **Bí mật và quyền riêng tư (confidentiality):** chỉ đúng người và dịch vụ được xem, tìm kiếm, xuất hoặc quản lý dữ liệu audit.
-- **Sẵn có và lưu giữ (availability/retention):** có thể truy xuất bằng chứng khi cần điều tra, kể cả khi hệ thống gặp lỗi hoặc phục hồi.
-- **Khả năng truy vết (traceability):** liên kết quyết định phân quyền, hành động, phê duyệt và kết quả thực thi.
+- **Integrity:** detecting unauthorized changes to content, ordering, and event links within committed guarantees.
+- **Authenticity/provenance:** identifying which component generated the event and why the data is trustworthy.
+- **Completeness within committed scope:** detecting omitted events, pipeline drops, or uninstrumented execution paths.
+- **Confidentiality and privacy:** restricting who and which services can view, search, export, or manage audit data.
+- **Availability and retention:** retrieving evidence during investigations, even after failures or restores.
+- **Traceability:** linking authorization decisions, actions, approvals, and execution outcomes.
 
-Đây là bài học về **bảo vệ bằng chứng**, không phải chỉ về cách ghi sự kiện. Nó bám sát mục tiêu module: phân biệt authentication với authorization, thực thi RBAC/ABAC, quyền cấp đối tượng và tenant ở server, quản lý chính sách và kiểm thử lỗ hổng truy cập.
+This lesson focuses on **protecting evidence**, not merely writing events. It aligns with module goals: separating authentication from authorization, enforcing RBAC/ABAC, object-level and tenant permissions server-side, policy management, and testing access control flaws.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện các mối đe dọa đối với audit record từ người dùng thường, quản trị viên, dịch vụ và hạ tầng.
-2. Thiết kế sơ đồ bảo vệ từ tạo sự kiện, lưu bền vững, vận chuyển, kiểm chứng, đọc, lưu giữ đến xóa theo chính sách.
-3. Áp dụng append-only, phân tách trách nhiệm, mã hóa, chữ ký/HMAC, hash chain và checkpoint có hiểu biết về giới hạn.
-4. Bảo đảm audit bắt buộc không bị mất âm thầm khi thao tác nghiệp vụ commit hoặc khi message được gửi lại.
-5. Thiết kế authorization riêng cho API tra cứu, export và quản trị audit theo tenant/đối tượng.
-6. Kiểm thử tính toàn vẹn, mất sự kiện, thay đổi trái phép, phân tách tenant, redaction, sự cố và khôi phục.
+1. Identify threats to audit records from ordinary users, administrators, services, and infrastructure.
+2. Design protection layers from event creation, durable storage, transport, verification, and reads through retention and policy-compliant deletion.
+3. Apply append-only storage, separation of duties, encryption, signatures/HMACs, hash chains, and checkpoints while understanding their limits.
+4. Ensure mandatory audits are never silently lost when business mutations commit or messages are redelivered.
+5. Design dedicated authorization for audit query, export, and management APIs by tenant and object.
+6. Test integrity, event loss, unauthorized edits, tenant isolation, redaction, outages, and recovery.
 
-## 2. Audit record khác operational log và authorization decision
+## 2. Audit Records vs. Operational Logs and Authorization Decisions
 
-Trong nhiều sản phẩm, các dòng log được xem như cùng một loại dữ liệu, dẫn tới chọn sai cách bảo vệ.
+Many products treat all log lines as the same data type, leading to poor protection choices.
 
-| Loại dữ liệu | Mục tiêu chính | Ví dụ | Yêu cầu bảo vệ điển hình |
+| Data type | Primary goal | Example | Typical protection requirements |
 | --- | --- | --- | --- |
-| **Operational log** | Chẩn đoán lỗi, hiệu năng và quan sát | Database timeout, request latency | Lọc bí mật, truy cập hạn chế, có thể tổng hợp/sampling |
-| **Authorization decision log** | Tái dựng quyết định policy | PERMIT/DENY/INDETERMINATE cho report:export | Actor, tenant, action, resource, policy version, reason, scope |
-| **Admin/action audit record** | Chứng minh hành động và tác động đã xảy ra | Role của Bob đổi từ Viewer sang Billing Admin | Bằng chứng gắn với giao dịch, lưu bền vững, chống sửa và truy vết |
-| **Security alert** | Thông báo tình huống cần điều tra | Nhiều yêu cầu cấp quyền bất thường | Liên kết bằng chứng, giảm báo động giả, không thay bản ghi gốc |
+| **Operational log** | Error diagnosis, performance, observability | Database timeout, request latency | Secret filtering, restricted access, may aggregate/sample |
+| **Authorization decision log** | Reconstruct policy evaluations | PERMIT/DENY/INDETERMINATE for `report:export` | Actor, tenant, action, resource, policy version, reason, scope |
+| **Admin/action audit record** | Prove actions and effects actually occurred | Bob's role changed from Viewer to Billing Admin | Transaction-bound evidence, durable storage, tamper resistance, traceability |
+| **Security alert** | Flag situations needing investigation | Spike in unusual grant requests | Linked to evidence, low false positives, never replaces raw records |
 
-Một **PERMIT** là quyết định được cho phép tại thời điểm đánh giá, không phải chứng cứ thao tác đã commit. Cần ghi các sự kiện khác nhau hoặc các trạng thái liên kết với nhau:
+A **PERMIT** is an allow decision at evaluation time, not proof that the operation committed. Emit distinct events or linked states:
 
 ~~~text
 ADMIN_ACTION_REQUESTED   operation=op-41
@@ -49,85 +49,85 @@ ADMIN_ACTION_APPROVED    approval=ap-5
 ADMIN_ACTION_COMMITTED   operation=op-41  version=6
 ~~~
 
-Chính sách có thể không yêu cầu mọi loại sự kiện trong mọi trường hợp. Điều quan trọng là không ghi **COMMITTED** khi chỉ mới kiểm tra quyền, và không bỏ dấu vết của hành động nhạy cảm chỉ vì API trả HTTP 200.
+Policy may not require every event type in all cases. What matters is never recording **COMMITTED** when only checking permissions, and never leaving sensitive actions untracked merely because an API returned HTTP 200.
 
-## 3. Threat model: Ai hoặc điều gì có thể làm hỏng bằng chứng?
+## 3. Threat Model: Who or What Can Compromise Evidence?
 
-Muốn bảo vệ audit record, cần biết đối thủ có thể kiểm soát phần nào.
+To protect audit records, understand which parts an adversary might control.
 
-| Nguồn nguy cơ | Khả năng tác động | Hậu quả |
+| Threat source | Capability | Consequence |
 | --- | --- | --- |
-| Người dùng ngoài tenant | Đoán audit ID, gọi API đọc/export | Rò rỉ hoạt động của tenant khác |
-| Quản trị viên ứng dụng | Thay quyền, tắt chức năng ghi audit | Che giấu hành động đặc quyền |
-| DBA hoặc người có quyền storage | Sửa, xóa, thay thứ tự, rollback database | Làm sai lệch lịch sử |
-| Dịch vụ ứng dụng bị xâm nhập | Gửi event giả, bỏ event, sửa actor/resource | Bằng chứng có nguồn nhưng không còn trung thực |
-| Hạ tầng message/log pipeline | Drop, duplicate, reorder hoặc trì hoãn event | Thiếu, trùng hoặc sai trật tự |
-| Công cụ quan sát/log viewer | Lộ token, truy cập quá rộng | Audit trở thành nơi rò rỉ dữ liệu |
-| Sự cố máy chủ/đĩa/mạng | Mất event chưa commit, restore bản sao cũ | Đứt quãng hoặc thất lạc bằng chứng |
-| Thay đổi quy trình và schema | Event không còn được sinh ở API mới | Có khoảng trống trong độ bao phủ |
-| Hết hạn retention hoặc lỗi tác vụ xóa | Xóa quá sớm hoặc giữ dữ liệu quá lâu | Không đáp ứng yêu cầu kiểm toán/riêng tư |
+| External-tenant user | Guesses audit ID, calls read/export API | Leaks another tenant's activity |
+| Application administrator | Alters permissions, disables auditing | Conceals privileged actions |
+| DBA or storage-privileged user | Edits, deletes, reorders, rolls back database | Falsifies history |
+| Compromised application service | Sends fake events, drops events, alters actor/resource | Authentic-looking source with untruthful evidence |
+| Message/log pipeline infrastructure | Drops, duplicates, reorders, or delays events | Missing, duplicated, or out-of-order history |
+| Observability/log viewer tools | Exposes tokens, overly broad read access | Audit becomes a data-leakage vector |
+| Server/disk/network failures | Loses uncommitted events, restores stale backups | Gaps or misplaced evidence |
+| Process and schema changes | New APIs fail to emit events | Coverage blind spots |
+| Retention expiry or deletion bugs | Deletes too early or retains too long | Fails audit or privacy obligations |
 
-Đặt câu hỏi rõ ràng:
+Ask explicit questions:
 
-1. Người có quyền **sửa dữ liệu nghiệp vụ** có được quyền sửa audit về thay đổi đó không?
-2. Kẻ có quyền **quản trị database** có thể âm thầm xóa cả bản ghi và bằng chứng toàn vẹn không?
-3. Nếu ứng dụng tạo **sự kiện giả có chữ ký hợp lệ**, ai xác minh được dữ liệu nghiệp vụ tương ứng?
-4. Nếu **không có sự kiện nào được tạo ra**, cơ chế hash có thể phát hiện khoảng trống bằng cách nào?
-5. Nếu audit collector mất mạng hoặc worker retry, điều gì bảo đảm không mất/trùng event?
-6. Có thể xem hoặc xuất audit của tenant khác chỉ bằng cách thay tenantId trong URL không?
+1. Can someone authorized to **edit business data** also edit the audit trail of that edit?
+2. Can someone with **database admin privileges** silently delete both records and integrity proofs?
+3. If an application produces **validly signed fake events**, who reconciles them against actual business state?
+4. If **no event was emitted at all**, how can hashing detect the gap?
+5. If the audit collector loses network or a worker retries, what prevents losing or duplicating events?
+6. Can someone view or export another tenant's audits simply by changing `tenantId` in the URL?
 
-Không có một kỹ thuật đơn lẻ giải quyết tất cả các nguy cơ. **Chữ ký giúp xác minh nguồn và nội dung**, **append-only/WORM giúp hạn chế thay đổi**, **outbox giúp kết nối với transaction**, **reconciliation giúp tìm lỗ hổng về độ đầy đủ**, còn **authorization giúp bảo vệ khi đọc và quản trị**.
+No single technique solves every threat. **Signatures verify origin and content**, **append-only/WORM restricts alterations**, **outboxes bind to transactions**, **reconciliation spots completeness gaps**, and **authorization protects reads and administration**.
 
-## 4. Vòng đời audit record và ranh giới tin cậy
+## 4. Audit Record Lifecycle and Trust Boundaries
 
 ~~~mermaid
 flowchart TD
-    A[API, worker hoặc service có hành động nhạy cảm] --> B[Principal và tenant được xác thực]
-    B --> C[Policy/PEP kiểm tra quyền và nghĩa vụ]
-    C --> D[Chuẩn hóa event từ dữ liệu đáng tin cậy]
-    D --> E[Commit nghiệp vụ và audit outbox nếu bắt buộc]
-    E --> F[Publisher có retry, dedupe]
-    F --> G[Ingestion xác minh schema, nguồn, eventId]
-    G --> H[Kho audit bảo vệ, append-only/immutable]
-    H --> I[Integrity checkpoint, backup, giám sát]
-    I --> J[API tra cứu có authorization]
-    J --> K[Auditor/đội điều tra trong đúng scope]
-    H --> L[Retention / legal hold / xóa có kiểm soát]
+    A[API, worker, or service performs sensitive action] --> B[Principal and tenant authenticated]
+    B --> C[Policy/PEP checks permissions and obligations]
+    C --> D[Normalize event from trusted data]
+    D --> E[Commit business change and audit outbox if mandatory]
+    E --> F[Publisher with retry and deduplication]
+    F --> G[Ingestion verifies schema, source, eventId]
+    G --> H[Protected, append-only/immutable audit store]
+    H --> I[Integrity checkpoints, backups, monitoring]
+    I --> J[Authorized query API]
+    J --> K[Auditor/investigator within exact scope]
+    H --> L[Retention / legal hold / controlled deletion]
 ~~~
 
-Ở mỗi ranh giới có một dạng kiểm soát:
+Controls apply at every boundary:
 
-- **Nguồn tạo:** danh tính actor/tenant không lấy từ body do client tự khai; action, resource và outcome lấy từ tầng server thực sự biết.
-- **Trước khi ghi:** schema cố định, dữ liệu tối thiểu, không log token/secret, chuẩn hóa trường không tin cậy.
-- **Lưu sự kiện:** transaction/outbox hoặc cơ chế lưu bền vững phù hợp với độ quan trọng.
-- **Vận chuyển:** xác minh workload identity, kênh được bảo vệ, eventId, retry, kiểm soát trùng và độ trễ.
-- **Lưu dài hạn:** quyền ghi tách quyền quản trị, immutable retention khi cần, mã hóa và kiểm chứng toàn vẹn.
-- **Đọc/export:** authorization theo subject–action–resource–context, giới hạn tenant và phân loại dữ liệu.
-- **Hết vòng đời:** retention, legal hold, tiêu hủy hoặc ẩn dữ liệu nhạy cảm theo quy định, kèm audit cho chính thao tác này.
+- **At creation:** actor/tenant identities never come from client-supplied bodies; action, resource, and outcome come from authoritative server layers.
+- **Before writing:** fixed schema, minimized data, no tokens/secrets logged, untrusted fields sanitized.
+- **Persistence:** transactions/outboxes or durable storage aligned with criticality.
+- **Transport:** verified workload identity, protected channels, `eventId`, retries, duplicate and latency monitoring.
+- **Long-term storage:** write privileges separated from admin privileges, immutable retention where needed, encryption, and integrity checks.
+- **Read/export:** authorization per subject–action–resource–context, tenant boundaries, and data classification.
+- **End of lifecycle:** retention, legal hold, destruction or redaction per policy, with auditing of those operations themselves.
 
-**Audit record không bao giờ tự chứng minh một cách tuyệt đối rằng sự kiện gốc là đúng.** Một bản ghi hợp lệ về mặt mật mã vẫn có thể chứa nội dung sai nếu chính dịch vụ phát sinh bị chiếm quyền. Bảo vệ cần phối hợp kiểm tra ở tầng nghiệp vụ và đối soát với trạng thái tài nguyên.
+**An audit record alone never provides absolute proof that the underlying event was honest.** A cryptographically valid record can still carry false claims if the emitting service was compromised. Protection requires combining business-layer checks with reconciliation against resource state.
 
-## 5. Schema an toàn: Nguồn gốc, nội dung và khả năng truy vết
+## 5. Safe Schema: Provenance, Content, and Traceability
 
-Để bảo vệ được record, trước tiên cần có cấu trúc ổn định.
+Protecting records starts with a stable structure.
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| eventId, eventType, schemaVersion | Định danh và loại sự kiện | Tạo ở server, tránh trùng, có phiên bản schema |
-| occurredAt, ingestedAt | Thời điểm nguồn phát và kho nhận | Dùng đồng hồ server, theo dõi sự kiện đến trễ |
-| requestId, decisionId, operationId | Liên kết request, quyết định, ý định nghiệp vụ | Không coi ID là bằng chứng quyền |
-| actorId, effectiveSubjectId, principalType | Người thực sự thao tác, người có quyền được xét | Cần phân biệt trong delegation/impersonation |
-| tenantId, resourceTenantId | Tenant của actor và tài nguyên | Chỉ ghi dữ liệu đã xác minh |
-| action, resourceType, resourceRef | Hành động/đối tượng được bảo vệ | Dùng mã tham chiếu an toàn nếu ID nhạy cảm |
-| decision, reasonCode | Quyết định và lý do đã chuẩn hóa | Phân biệt PERMIT/DENY/INDETERMINATE |
-| policyId, policyVersion | Phiên bản quy tắc ra quyết định | Truy vết thay đổi policy |
-| approvalRef, stepUpRef | Bằng chứng bổ sung | Không lưu OTP, cookie, raw challenge |
-| resourceVersionBefore/After | Trạng thái được thay đổi | Tránh ghi nguyên snapshot nhạy cảm |
-| result, failureStage | COMMITTED/FAILED/REJECTED/UNKNOWN | Không gán COMMITTED khi mới gửi lệnh qua mạng |
-| sourceService, sourceInstance | Thành phần phát sự kiện | Từ service identity đã xác minh |
-| integrityVersion, keyId, recordDigest | Metadata kiểm chứng record | Không công khai khóa ký/HMAC |
+| `eventId`, `eventType`, `schemaVersion` | Event identifier and category | Server-generated, unique, schema-versioned |
+| `occurredAt`, `ingestedAt` | Emitter and store receipt timestamps | Server clocks; track late-arriving events |
+| `requestId`, `decisionId`, `operationId` | Links request, decision, business intent | Never treat IDs as authorization proof |
+| `actorId`, `effectiveSubjectId`, `principalType` | Actual actor, subject whose rights applied | Separate in delegation/impersonation |
+| `tenantId`, `resourceTenantId` | Actor's and resource's tenants | Record verified data only |
+| `action`, `resourceType`, `resourceRef` | Protected action and target | Use safe reference tokens if IDs are sensitive |
+| `decision`, `reasonCode` | Decision and standardized reason | Distinguish PERMIT/DENY/INDETERMINATE |
+| `policyId`, `policyVersion` | Rule version rendering decision | Trace policy changes |
+| `approvalRef`, `stepUpRef` | Supplementary evidence | Never store OTPs, cookies, raw challenges |
+| `resourceVersionBefore/After` | State transition markers | Avoid dumping raw sensitive snapshots |
+| `result`, `failureStage` | COMMITTED/FAILED/REJECTED/UNKNOWN | Never mark COMMITTED when only sending a network call |
+| `sourceService`, `sourceInstance` | Emitting component | From verified service identity |
+| `integrityVersion`, `keyId`, `recordDigest` | Record verification metadata | Never expose signing/HMAC keys |
 
-### Ví dụ audit record tối giản
+### Minimal Audit Record Example
 
 ~~~json
 {
@@ -156,25 +156,25 @@ flowchart TD
 }
 ~~~
 
-Record trên cố tình **không có** mật khẩu, API key, secret, toàn bộ user profile hay access token. Khi cần before/after, nên chọn các trường được phép theo **allowlist** (ví dụ role cũ/mới, policy version cũ/mới), không stringify toàn bộ database row.
+This record intentionally **omits** passwords, API keys, secrets, full user profiles, and access tokens. When before/after states are needed, pick allowlisted fields (e.g., old/new role, old/new policy version) rather than stringifying an entire database row.
 
-### Không tin dữ liệu do caller tự khai
+### Never Trust Caller-Claimed Data
 
-Client có thể gửi các field như actorId=admin, tenantId=tenant-b hoặc decision=PERMIT. Những giá trị này không có giá trị làm bằng chứng; server phải lấy actor/tenant từ principal đã xác thực, resource/owner từ truy vấn có kiểm soát và decision từ bộ máy phân quyền tin cậy. Nếu log reason chứa văn bản do người dùng nhập, cần tách **businessJustification** khỏi **policyReasonCode**.
+Clients can send fields like `actorId=admin`, `tenantId=tenant-b`, or `decision=PERMIT`. Such values carry zero evidentiary weight; the server takes actor/tenant from the authenticated principal, resource/owner from controlled queries, and decisions from a trusted authorization engine. When logging user-entered justification text, separate `businessJustification` from `policyReasonCode`.
 
-## 6. Bảo vệ record ngay từ lúc tạo: Chuẩn hóa và giảm dữ liệu
+## 6. Protecting Records at Creation: Normalization and Data Minimization
 
-### 6.1. Structured logging và chống log injection
+### 6.1. Structured Logging and Preventing Log Injection
 
-Không tạo audit bằng cách nối chuỗi tự do từ URL, tên tài nguyên hoặc mô tả do người dùng nhập:
+Never build audits by concatenating arbitrary strings from URLs, resource names, or user descriptions:
 
 ~~~typescript
-// Không nên: userText có thể chứa newline, bí mật hoặc
-// chuỗi giả một sự kiện audit mới.
+// Unsafe: userText may include newlines, secrets, or
+// strings forging a new audit event.
 logger.info("ADMIN_ACTION " + req.body.description);
 ~~~
 
-Thay bằng schema có kiểm soát:
+Use a controlled schema instead:
 
 ~~~typescript
 await auditSink.append({
@@ -189,40 +189,40 @@ await auditSink.append({
 });
 ~~~
 
-Một record không được phép chứa những trường bất ngờ mà client tự thêm vào. Cần kiểm tra kiểu dữ liệu, giới hạn độ dài, normalize/escape ký tự điều khiển, tách raw input khỏi nội dung audit và bảo vệ sink chống **log injection**. Với JSON, logging library phù hợp vẫn cần cấu hình bảo đảm không tự chuyển object thành text thiếu an toàn.
+Records must reject unexpected client-injected fields. Validate types, cap lengths, normalize/escape control characters, isolate raw inputs from audit payloads, and guard sinks against **log injection**. Even with JSON, logging libraries must be configured so objects never fall back to unsafe text formatting.
 
-### 6.2. Data minimization
+### 6.2. Data Minimization
 
-| Dữ liệu | Nên ghi gì? | Tránh gì? |
+| Data | What to log? | What to avoid? |
 | --- | --- | --- |
-| API key được tạo | Key ID, owner, scope, hạn dùng, action | Giá trị key hoặc token |
-| Đổi mật khẩu/MFA | User ID, loại thay đổi, người thao tác, outcome | Mật khẩu, seed TOTP, mã khôi phục |
-| Chuyển quyền sở hữu | Tài nguyên, chủ cũ/mới theo ID bảo vệ | Toàn bộ hồ sơ của hai người |
-| Export dữ liệu | Dataset, phạm vi, số bản ghi nếu được phép, export ID | Nội dung tệp export |
-| Phê duyệt | Approval ID, approver ID, quyết định, thời gian | OTP, raw proof, nội dung bí mật không cần thiết |
-| Sửa policy | Policy ID/version, diff đã lọc, phạm vi | Toàn bộ policy trace chứa dữ liệu nhạy cảm |
+| API key created | Key ID, owner, scopes, expiration, action | Key value or token |
+| Password/MFA change | User ID, change type, actor, outcome | Passwords, TOTP seeds, recovery codes |
+| Ownership transfer | Resource, protected old/new owner IDs | Full profiles of both users |
+| Data export | Dataset, scope, count if permitted, export ID | Contents of the exported file |
+| Approval | Approval ID, approver ID, decision, timestamp | OTPs, raw proofs, unnecessary confidential details |
+| Policy edit | Policy ID/version, sanitized diff, scope | Full policy trace containing sensitive attributes |
 
-Giữ ít dữ liệu giúp giảm hậu quả khi kho audit bị lộ. Mã hóa ở trạng thái nghỉ không thay thế nguyên tắc **không ghi secret không cần thiết**.
+Storing less data limits blast radius if the audit store leaks. Encryption at rest never replaces the rule: **do not log unnecessary secrets**.
 
-## 7. Đảm bảo lưu bền vững: Commit nghiệp vụ và audit cùng nhau
+## 7. Ensuring Durability: Committing Business Changes and Audits Together
 
-Với hành động nhạy cảm, một lỗi thường gặp là ghi nghiệp vụ xong mới phát audit:
+For sensitive actions, a common flaw is writing business changes first and publishing audits afterward:
 
 ~~~typescript
 await userRepo.grantRole(targetUserId, "BillingAdmin");
 await externalAuditService.send(event);
-// Nếu send thất bại, quyền đã được cấp nhưng không có
-// bằng chứng audit được lưu bền vững.
+// If send fails, permissions were granted without
+// durable audit evidence.
 ~~~
 
-**Transactional outbox** là một thiết kế hữu ích khi cập nhật nghiệp vụ và event outbox nằm trong cùng database:
+**Transactional outbox** is a solid pattern when business mutations and outbox records live in the same database:
 
-1. Kiểm tra subject, action, resource, tenant và nghĩa vụ step-up/approval.
-2. Bắt đầu transaction, đọc/khóa hoặc kiểm tra version của các dữ liệu liên quan.
-3. **Tái kiểm tra quyền cần thiết ngay trước commit** theo mức nhất quán phù hợp.
-4. Ghi thay đổi nghiệp vụ và **append audit outbox event** trong cùng transaction.
-5. Nếu bất kỳ bước nào lỗi, **rollback cả thay đổi lẫn event**.
-6. Sau commit, worker chuyển event tới kho audit, retry an toàn và khử trùng lặp theo eventId.
+1. Check subject, action, resource, tenant, and step-up/approval obligations.
+2. Open transaction, read/lock or check versions of relevant records.
+3. **Re-verify required permissions immediately before commit** at an appropriate consistency level.
+4. Write business changes and **append the audit outbox event** inside the same transaction.
+5. If any step fails, **roll back both the change and the event**.
+6. Post-commit, a worker delivers events to the audit store, safely retrying and deduplicating by `eventId`.
 
 ~~~mermaid
 sequenceDiagram
@@ -233,9 +233,9 @@ sequenceDiagram
 
     S->>DB: BEGIN, lock/version-check
     S->>DB: Update role + INSERT audit outbox
-    alt Transaction lỗi
+    alt Transaction error
         DB-->>S: ROLLBACK
-    else Transaction thành công
+    else Transaction succeeded
         DB-->>S: COMMIT
         O->>DB: Read undelivered event
         O->>A: Send event with stable eventId
@@ -244,57 +244,57 @@ sequenceDiagram
     end
 ~~~
 
-Outbox giúp chống **mất sự kiện ở ranh giới cập nhật dữ liệu và phát thông điệp**, nhưng **không tự bảo đảm** audit store đã nhận ngay sau commit. Cần theo dõi backlog, độ trễ, retry, dead-letter và khả năng khôi phục. Nếu chính sách bắt buộc phải có **xác nhận từ audit store trước khi tác động có hiệu lực**, transactional outbox đơn giản chưa đủ; phải xây dựng giao thức/điểm chặn riêng đáp ứng yêu cầu đó.
+An outbox prevents **losing events across the data-update and message-publish boundary**, yet **does not automatically ensure** the audit store received the event immediately upon commit. Monitor backlogs, lag, retries, dead letters, and recovery. If policy demands **audit store acknowledgment before an effect takes place**, a plain transactional outbox is insufficient; build a dedicated synchronous/blocking protocol satisfying that rule.
 
-### Không quên sự kiện bị từ chối
+### Do Not Forget Denied Events
 
-Một lần DENY xảy ra trước transaction thay đổi thường không có outbox gắn với nghiệp vụ. Nếu cần audit các lần bị từ chối, hệ thống phải có **đường ghi attempt** riêng. Khi đường ghi này lỗi, vẫn không được cho phép hành động bị DENY; đồng thời phải phát cảnh báo qua kênh khác còn hoạt động.
+A `DENY` occurring before a mutation transaction usually has no business outbox. If denials must be audited, the system needs a dedicated **attempt-recording path**. If that path fails, still never allow the denied action—and alert via another healthy channel.
 
-## 8. Append-only và immutable storage
+## 8. Append-Only and Immutable Storage
 
-**Append-only** nghĩa là client hoặc service thông thường chỉ có thể thêm record, không sửa/xóa nội dung cũ thông qua giao diện được cấp. **Immutable/WORM (write once, read many)** cung cấp khả năng ngăn sửa/xóa theo chính sách lưu giữ ở tầng storage khi được cấu hình và vận hành đúng.
+**Append-only** means normal clients and services can only add records, with no edit/delete operations exposed on the interface. **Immutable/WORM (write once, read many)** enforces tamper/deletion prevention at the storage layer per retention policies when properly configured and operated.
 
-Các biện pháp bổ sung:
+Additional controls:
 
-- Tài khoản ứng dụng chỉ được **append**, không được tự ý UPDATE/DELETE audit record.
-- Phân tách quyền của admin ứng dụng, DBA, người vận hành kho audit và người quản trị khóa.
-- Dùng storage retention lock hoặc cơ chế immutable phù hợp với threat model.
-- Có bản sao/backup ngoài phạm vi của người quản trị hệ thống nguồn.
-- Kiểm soát và audit thao tác thay đổi cấu hình storage, retention và policy bảo vệ audit.
-- Giới hạn quyền xóa key mã hóa/ký để tránh một người làm mất khả năng đọc/kiểm chứng toàn bộ lịch sử.
+- Application accounts hold **append** privileges only, never arbitrary UPDATE/DELETE on audit records.
+- Separate duties among application admins, DBAs, audit store operators, and key administrators.
+- Use storage retention locks or immutability mechanisms aligned with the threat model.
+- Maintain replicas/backups outside the source system administrators' control.
+- Restrict and audit changes to storage configurations, retention, and audit protection policies.
+- Restrict deletion of encryption/signing keys so one person cannot render the entire history unreadable or unverifiable.
 
-**Không nên coi append-only ở code là chống sửa tuyệt đối.** Một DBA hoặc cloud administrator với đặc quyền cao có thể tác động đến storage bên dưới, nếu không có kiểm soát tầng hạ tầng và tổ chức tương ứng.
+**Never equate code-level append-only with absolute tamper-proofing.** A DBA or cloud administrator with high privileges can alter underlying storage unless corresponding infrastructure and organizational controls exist.
 
-**WORM không bảo đảm sự kiện đầu vào là đúng hoặc đầy đủ.** Một event giả có thể bị giữ nguyên vĩnh viễn, còn một event không bao giờ được tạo thì không thể tự xuất hiện trong kho. Vì vậy phải có kiểm tra provenance, đối soát và giám sát đường ghi.
+**WORM does not guarantee incoming events are truthful or complete.** A forged event can be preserved immutably, while an unemitted event never enters the store. Provenance checks, reconciliation, and write-path monitoring remain mandatory.
 
-## 9. Hash, HMAC, chữ ký số và hash chain
+## 9. Hashes, HMACs, Digital Signatures, and Hash Chains
 
-Mục tiêu của cơ chế mật mã là giúp phát hiện record bị sửa hoặc có nguồn không hợp lệ. Các cơ chế không có cùng tính chất:
+Cryptographic mechanisms aim to detect modified records or invalid origins. Different primitives offer different guarantees:
 
-| Cơ chế | Bảo vệ được gì? | Điều không bảo đảm |
+| Mechanism | What it protects | What it does not guarantee |
 | --- | --- | --- |
-| **Hash SHA-256 của record** | Phát hiện thay đổi nếu digest gốc ở nơi tin cậy | Ai có thể sửa cả record và digest cũng có thể tính lại |
-| **HMAC với khóa bí mật** | Xác minh record do bên giữ khóa phù hợp tạo/chứng thực | Bên giữ hoặc đánh cắp khóa có thể tạo MAC giả |
-| **Digital signature** | Bên có public key có thể xác minh chữ ký từ private key | Không tự chứng minh nội dung thực tế là đúng, không ngăn omission |
-| **Hash chain** | Liên kết thứ tự record, giúp phát hiện sửa/chèn/xóa giữa chuỗi khi có anchor tin cậy | Không tự phát hiện cắt phần đuôi hoặc tạo lại cả chuỗi nếu anchor/khóa bị kiểm soát |
-| **External checkpoint/anchor** | Ghi nhận digest/sequence ở hệ thống độc lập để chống viết lại lịch sử đã được neo | Không chứng minh những event chưa từng được tạo |
-| **Immutable storage** | Hạn chế hoặc ngăn sửa/xóa bản ghi sau khi lưu theo chính sách | Không bảo đảm tính đúng và đầy đủ khi tạo |
+| **Record SHA-256 hash** | Detects edits if original digest is stored safely | Anyone able to edit both record and digest can recompute it |
+| **HMAC with secret key** | Verifies record was created/authenticated by a key holder | Anyone holding or stealing the key can forge MACs |
+| **Digital signature** | Public-key holders verify signature from private key | Does not prove truthfulness of claims or prevent omissions |
+| **Hash chain** | Links record order, detecting edits/insertions/deletions mid-chain given a trusted anchor | Does not detect tail truncation or full chain rewrites if anchor/keys are compromised |
+| **External checkpoint/anchor** | Anchors digest/sequence in an independent system against rewriting anchored history | Does not prove uncreated events |
+| **Immutable storage** | Restricts or blocks post-write edits/deletes per policy | Does not guarantee accuracy or completeness at creation |
 
-### 9.1. Canonicalization trước khi băm/ký
+### 9.1. Canonicalization Before Hashing/Signing
 
-Nếu cùng record được serialize thành nhiều dạng JSON khác nhau (thứ tự field, Unicode, kiểu số, timezone), hai bên có thể tính digest khác nhau dù thông tin được coi tương đương. Cần quy định **biểu diễn canonical** có version:
+If one record serializes into multiple JSON shapes (field ordering, Unicode forms, number formatting, time zones), two verifiers may compute different digests for equivalent information. Specify a versioned **canonical representation**:
 
-- Danh sách field tham gia chứng thực, thứ tự và kiểu dữ liệu.
-- Cách mã hóa UTF-8, Unicode, null, số nguyên, số thập phân và timestamp.
-- Cách xử lý field optional, giá trị mặc định và thứ tự mảng.
-- Giới hạn kích thước, schema version, domain separation giữa loại sự kiện.
-- Cấm dữ liệu không xác định hoặc serialization ngẫu nhiên ở bước ký.
+- Exact list, order, and data types of authenticated fields.
+- UTF-8, Unicode normalization, null, integer, decimal, and timestamp encoding.
+- Handling of optional fields, defaults, and array ordering.
+- Size caps, schema versions, and domain separation across event types.
+- Ban non-deterministic data or unstandardized serialization during signing.
 
-**Không dùng JSON.stringify của object không được chuẩn hóa như một định dạng ký tùy tiện** nếu hệ thống cần kiểm chứng lâu dài hoặc có nhiều ngôn ngữ triển khai.
+**Never treat unnormalized `JSON.stringify` of arbitrary objects as a durable signing format** for long-term or cross-language verification.
 
-### 9.2. Ví dụ hash chain đơn giản
+### 9.2. Simple Hash Chain Example
 
-Với mỗi record đã chuẩn hóa trong một luồng thứ tự, tính:
+For each canonicalized record in an ordered stream:
 
 ~~~text
 recordHash[i] = SHA-256(canonicalRecord[i])
@@ -307,11 +307,11 @@ chainHash[i]  = SHA-256(
 )
 ~~~
 
-**Ký hoặc HMAC checkpoint** có thể chứa streamId, sequence number, chainHash cuối, thời gian và keyId. Chỉ có một digest cuối nằm **cùng database có thể bị sửa** thì chưa đủ để chống người có khả năng viết lại cả database; cần đặt checkpoint ở **trust boundary độc lập** hoặc hệ thống không thể bị sửa bởi cùng nhóm quyền.
+**Signed or HMAC checkpoints** can capture `streamId`, sequence number, latest `chainHash`, timestamp, and `keyId`. A trailing digest sitting **inside the same mutable database** cannot stop someone who can rewrite the entire database; store checkpoints across an **independent trust boundary** or in a system unreachable by the same privilege group.
 
-Đối với dữ liệu phân tán, một hash chain toàn cục thường tạo nút thắt tuần tự. Có thể dùng **chuỗi theo partition/tenant/source**, sequence number riêng và các checkpoint có cơ chế tổng hợp/đối soát. Không khẳng định thứ tự tuyệt đối xuyên mọi microservice chỉ từ timestamp.
+For distributed systems, one global hash chain creates a serialization bottleneck. Use **per-partition/tenant/source chains**, per-stream sequence numbers, and aggregated/reconciled checkpoints. Never assert strict global ordering across microservices from timestamps alone.
 
-### 9.3. Ví dụ TypeScript minh họa kiểm chứng chuỗi
+### 9.3. TypeScript Chain Verification Illustration
 
 ~~~typescript
 type AuditChainEntry = {
@@ -366,36 +366,36 @@ async function verifyAuditChain(
 }
 ~~~
 
-Đây là **pseudocode**; ở bản triển khai, hàm recomputeCanonicalRecordHash phải có **nội dung record gốc** và canonicalization đã version hóa, không chỉ các digest trong AuditChainEntry. Checkpoint phải được xác thực chữ ký/HMAC và lấy từ nơi tin cậy trước khi dùng. Việc kiểm chứng chuỗi không chứng minh event được ghi nhận đầy đủ nếu nguồn phát bỏ qua một hành động; cần đối soát độc lập.
+This is **pseudocode**; in production, `recomputeCanonicalRecordHash` must inspect the **original record contents** using versioned canonicalization rather than trusting digests inside `AuditChainEntry`. Checkpoints must have their signatures/HMACs verified and come from a trusted store beforehand. Chain verification cannot prove completeness if an emitter skipped an action; independent reconciliation is still required.
 
-### 9.4. Quản lý khóa
+### 9.4. Key Management
 
-Khóa mã hóa, HMAC và chữ ký cần quy trình quản lý riêng: tạo trong KMS/HSM hoặc kho bí mật tương đương theo yêu cầu, phân quyền tối thiểu, rotation, theo dõi keyId và thuật toán/version, xử lý khi khóa bị lộ, giữ khóa xác minh cần thiết cho dữ liệu chưa hết hạn. Không ghi private key hoặc shared secret vào code, audit record hay log.
+Encryption, HMAC, and signing keys require dedicated lifecycle governance: generation inside KMS/HSM or equivalent secret vaults as required, least-privilege access, rotation, tracking `keyId` and algorithms/versions, compromise response, and retaining verification keys for unexpired records. Never store private keys or shared secrets in code, audit records, or logs.
 
-Đối với chữ ký số, việc giữ **verification key** lịch sử giúp kiểm chứng bản ghi cũ sau rotation. Đối với HMAC, cần phương án giữ/khôi phục khóa xác minh có kiểm soát; xóa khóa trước hạn có thể làm mất khả năng kiểm chứng. Key compromise cần đánh giá phạm vi các bản ghi có thể bị giả mạo và cách neo checkpoint đáng tin cậy.
+For digital signatures, retaining historical **verification keys** lets old records validate after rotation. For HMAC, maintain controlled retention/recovery of verification keys; premature key deletion destroys verifiability. Key compromise requires assessing which historical ranges could have been forged and how checkpoints were anchored.
 
-## 10. Phát hiện sửa/xóa, mất hoặc chèn sự kiện
+## 10. Detecting Tampering, Loss, or Injection of Events
 
-Ba loại hư hỏng thường bị trộn lẫn:
+Three distinct failure modes are often conflated:
 
-1. **Tampering:** nội dung record bị đổi sau khi lưu.
-2. **Omission/loss:** hành động đã xảy ra nhưng record chưa bao giờ được phát hoặc bị rơi trên pipeline.
-3. **Duplication/reordering:** một record được gửi lại, hoặc đến không đúng thứ tự phát sinh.
+1. **Tampering:** stored record contents are altered after persistence.
+2. **Omission/loss:** an action happened, yet no record was emitted or it dropped in transit.
+3. **Duplication/reordering:** a record was delivered multiple times or arrived out of emission order.
 
-| Cơ chế | Tampering | Omission/loss | Duplicate/reorder |
+| Mechanism | Tampering | Omission/loss | Duplicate/reorder |
 | --- | --- | --- | --- |
-| Chữ ký/HMAC record | Phát hiện khi khóa và dữ liệu gốc còn đáng tin | Không tự phát hiện | Không tự đủ |
-| Hash chain + checkpoint độc lập | Phát hiện thay đổi đã neo | Phát hiện mất giữa chuỗi đã neo; không chắc biết event chưa tạo | Phát hiện thay đổi thứ tự trong chuỗi |
-| Sequence number + watermark | Có thể hỗ trợ | Tìm khoảng trống đã phát theo số thứ tự | Phát hiện lặp/đến muộn |
-| Transactional outbox | Hạn chế mất event sau commit cùng database | Có, trong phạm vi transaction được instrument | Publisher vẫn có thể gửi lại |
-| Unique eventId + idempotent consumer | Không tự chứng minh nội dung | Không tự đủ | Khử trùng lặp |
-| Đối soát với dữ liệu nghiệp vụ | Phát hiện trạng thái khác lịch sử | Tìm thay đổi không có audit | Đối soát số hiệu ứng thực tế |
+| Record signature/HMAC | Detects if keys and original data remain trusted | Does not detect | Insufficient alone |
+| Hash chain + independent checkpoint | Detects changes to anchored data | Detects mid-chain gaps; cannot prove uncreated events | Detects reordering within chain |
+| Sequence numbers + watermarks | Can assist | Finds gaps among emitted sequences | Detects duplicates/late arrivals |
+| Transactional outbox | Limits post-commit loss within same database | Covers instrumented transactions | Publishers can still redeliver |
+| Unique `eventId` + idempotent consumer | Does not prove contents | Insufficient alone | Deduplicates |
+| Business state reconciliation | Detects state diverging from history | Finds changes lacking audits | Reconciles actual effect counts |
 
-Đối soát ví dụ: so sánh các lần thay đổi role trong bảng grant/version với event ADMIN_ACTION_COMMITTED, kiểm tra operationId, resourceVersion và tenant. Tất nhiên, nếu cùng một kẻ tấn công kiểm soát cả dữ liệu nghiệp vụ lẫn audit, cần có checkpoint/backup hoặc nguồn đối soát độc lập.
+Reconciliation example: compare role mutations in the grant/version table against `ADMIN_ACTION_COMMITTED` events via `operationId`, `resourceVersion`, and `tenant`. Naturally, if one attacker controls both business data and audits, independent checkpoints/backups or external reconciliation sources are needed.
 
-### Chống replay ở audit ingestion
+### Preventing Replays at Audit Ingestion
 
-Message broker thường có **at-least-once delivery**, nên một event có thể xuất hiện nhiều lần. Đối với mỗi **(trustedSourceId, eventId)**, ingestion nên lưu một bản và giữ kết quả xử lý. Nếu cùng eventId nhưng payload khác, phải cảnh báo/xử lý xung đột, không âm thầm chọn bản đến sau.
+Message brokers typically provide **at-least-once delivery**, so an event may arrive multiple times. For each **(trustedSourceId, eventId)**, ingestion should store once and preserve the processing outcome. If the same `eventId` arrives with a different payload, raise a conflict alert rather than silently overwriting with the newer arrival.
 
 ~~~sql
 CREATE TABLE audit_ingest_index (
@@ -407,27 +407,27 @@ CREATE TABLE audit_ingest_index (
 );
 ~~~
 
-Ví dụ chỉ biểu diễn **deduplication key**. Cần lưu nội dung audit thực tế trong kho bảo vệ, với transaction/consistency phù hợp giữa việc nhận event và ghi chỉ mục, nếu không có thể phát sinh tình huống đã ghi dedupe marker nhưng chưa lưu record.
+This shows only the **deduplication key**. Persist the actual audit payload in a protected store within an atomic transaction/consistency boundary alongside the index; otherwise you risk recording a dedup marker while failing to save the record.
 
-## 11. Tính bí mật: Mã hóa, phân quyền đọc và cách ly tenant
+## 11. Confidentiality: Encryption, Read Authorization, and Tenant Isolation
 
-Audit record chứa thông tin về người dùng, quyền, hoạt động của tenant và những thao tác đặc quyền. **Đọc log cũng là một hành động cần phân quyền.**
+Audit records contain details about users, privileges, tenant activities, and privileged operations. **Reading logs is itself an action requiring authorization.**
 
-### RBAC, ABAC và object-level access cho audit
+### RBAC, ABAC, and Object-Level Access for Audits
 
-Ví dụ:
+Example:
 
-| Chủ thể | Được phép | Không được phép |
+| Subject | Allowed | Not allowed |
 | --- | --- | --- |
-| Tenant Auditor của tenant A | Xem audit đã lọc của tenant A | Xem tenant B, xem secret |
-| Security Analyst thuộc bộ phận kiểm toán | Xem một tập audit phù hợp phạm vi công việc | Sửa/xóa record gốc |
-| Application Service | Append sự kiện theo source identity | Truy vấn toàn bộ audit ngoài nhu cầu |
-| Audit Pipeline | Ingest, verify, xử lý retry | Tự nâng quyền quản trị tenant |
-| Platform Security Admin | Xem/cấu hình theo policy đặc quyền có kiểm soát | Tự vô hiệu hóa toàn bộ kiểm toán mà không có dấu vết |
+| Tenant A Auditor | View filtered audits of Tenant A | View Tenant B, view secrets |
+| Audit Team Security Analyst | View audit subset matching job scope | Edit/delete raw records |
+| Application Service | Append events per source identity | Query arbitrary audits beyond its needs |
+| Audit Pipeline | Ingest, verify, handle retries | Elevate self to tenant admin |
+| Platform Security Admin | View/configure under controlled privileged policy | Silently disable all auditing without trace |
 
-Một API đọc cần đánh giá **subject, action=audit:read, resource=record hoặc tập bản ghi, context=tenant, sensitivity, purpose**. Export audit là action riêng, có thể cần step-up/phê duyệt nếu số lượng hoặc độ nhạy lớn. **Không lấy tenantId từ query string làm căn cứ quyền**; phải xác minh actor có quyền trên tenant đó.
+Read APIs must evaluate **subject, action=`audit:read`, resource=record or set, context=tenant, sensitivity, purpose**. Exporting audits is a separate action that may require step-up/approval for large volumes or high sensitivity. **Never trust `tenantId` from query strings as authorization proof**; verify the actor holds permissions for that tenant.
 
-### Kiểm tra scope ngay ở tầng dữ liệu
+### Enforcing Scope at the Data Layer
 
 ~~~sql
 SELECT event_id, occurred_at, actor_id, action,
@@ -440,107 +440,107 @@ ORDER BY occurred_at, event_id
 LIMIT $4;
 ~~~
 
-Tenant từ principal/policy đã kiểm tra, không nhận trực tiếp từ client. Với hệ thống có auditor xem được nhiều tenant, cần tính danh sách tenant được phép từ policy và đưa vào truy vấn; không bỏ điều kiện tenant khi danh sách scope rỗng. Nếu dùng row-level security trong database, phải quản lý tenant context an toàn qua pooling/transaction và kiểm thử riêng.
+Take tenant from the verified principal/policy, never straight from the client. When an auditor can read multiple tenants, compute the permitted tenant list from policy and inject it into the query; never drop the tenant predicate when the scope list is empty. If using database row-level security, safely manage tenant context across connection pooling/transactions and test thoroughly.
 
-### Encryption và các bản sao dữ liệu
+### Encryption and Data Copies
 
-- Mã hóa dữ liệu khi truyền (TLS/mTLS khi phù hợp) và khi lưu (disk/object/database encryption).
-- Quyền đọc key tách khỏi quyền ghi/đọc object khi threat model yêu cầu.
-- Cân nhắc phân tách khóa theo tenant hoặc nhóm dữ liệu đối với hệ thống có yêu cầu cô lập cao.
-- Mã hóa cả backup, snapshot, file export và dữ liệu ở công cụ tìm kiếm/log analytics; không chỉ bảng gốc.
-- Không trả record có trường vượt quyền; ứng dụng có thể redaction theo field hoặc dùng view riêng cho khách hàng.
+- Encrypt in transit (TLS/mTLS where appropriate) and at rest (disk/object/database encryption).
+- Separate key-read permissions from object read/write permissions when the threat model calls for it.
+- Consider per-tenant or per-classification encryption keys for high-isolation environments.
+- Encrypt backups, snapshots, export files, and search/log analytics indexes—not just primary tables.
+- Never return records containing unauthorized fields; apply field-level redaction or dedicated customer views.
 
-Mã hóa không giúp ích nếu cùng một tài khoản bị xâm nhập có cả quyền đọc bản mã và quyền giải mã. Phải phối hợp authorization, quản lý khóa, monitoring và giới hạn bề mặt xuất dữ liệu.
+Encryption fails to help if a single compromised account holds both ciphertext-read and decryption privileges. Combine authorization, key management, monitoring, and export-surface limits.
 
-## 12. Bảo vệ API tìm kiếm, export và quản lý audit
+## 12. Protecting Audit Search, Export, and Management APIs
 
-Rủi ro thường nằm ở **các đường truy cập thứ cấp**:
+Risks frequently hide in **secondary access paths**:
 
-- API xem detail kiểm tra tenant nhưng endpoint search lại lọc sai.
-- Export hàng loạt dùng service account có quyền rộng và bỏ qua scope người yêu cầu.
-- Admin console cho phép tải toàn bộ raw event, kể cả token vô tình được log.
-- Endpoint delete/retention không yêu cầu approval hoặc không tự audit.
-- Job gửi email báo cáo audit tới người nhận không còn quyền.
-- Link tải audit đặt trong object storage tồn tại lâu và không ràng buộc người/tenant.
+- Detail views check tenant, yet search endpoints misfilter.
+- Bulk exports use a broad service account and ignore the requester's scope.
+- Admin consoles allow downloading full raw events, including accidentally logged tokens.
+- Delete/retention endpoints lack approval requirements or fail to audit themselves.
+- Email-report jobs send audits to recipients whose access expired.
+- Object-storage download links live too long and aren't bound to user/tenant.
 
-Các API nên có phân tách action rõ:
+APIs should define crisp actions:
 
-| Action | Đối tượng | Điều kiện ví dụ |
+| Action | Target | Example conditions |
 | --- | --- | --- |
-| audit:list | Tập record trong phạm vi | Tenant scope, thời gian, field filtering |
-| audit:read | Một record cụ thể | Quyền theo tenant và mức phân loại |
-| audit:export | Tập record/file kết quả | Quyền export riêng, giới hạn khối lượng, step-up khi cần |
-| audit:verify | Checkpoint, hash chain, chữ ký | Quyền chạy/nhận kết quả xác minh |
-| audit:configure | Retention, sink, key policy | Quyền quản trị đặc biệt, approval độc lập |
-| audit:hold | Legal hold và release hold | Quyền pháp chế/kiểm toán có thẩm quyền |
-| audit:purge | Xóa theo retention/policy | Điều kiện nghiêm ngặt, không được vượt hold |
+| `audit:list` | Set of scoped records | Tenant scope, time window, field filtering |
+| `audit:read` | Specific record | Tenant and classification authorization |
+| `audit:export` | Record batch/output file | Separate export privilege, volume caps, step-up when needed |
+| `audit:verify` | Checkpoints, hash chains, signatures | Permission to run/receive verification results |
+| `audit:configure` | Retention, sinks, key policies | Special admin privilege, independent approval |
+| `audit:hold` | Legal holds and hold releases | Authorized legal/audit authority |
+| `audit:purge` | Retention/policy-based deletion | Strict conditions, never overrides holds |
 
-Việc gọi endpoint với audit record ID đoán được không được thay thế kiểm tra **tenant + object-level authorization**. Các thao tác đọc, tìm kiếm và export audit cũng có thể cần tạo **sự kiện audit riêng về truy cập bằng chứng**, đặc biệt khi tài liệu nhạy cảm được xem hoặc xuất.
+Calling an endpoint with a guessable audit record ID must never replace **tenant + object-level authorization**. Reading, searching, and exporting audits may themselves need to emit **dedicated evidence-access audit events**, especially when sensitive records are viewed or exported.
 
-## 13. Retention, legal hold, xóa và quyền riêng tư
+## 13. Retention, Legal Hold, Deletion, and Privacy
 
-Không tồn tại một thời gian lưu duy nhất phù hợp mọi tổ chức. Cần xác định retention dựa trên yêu cầu pháp lý, hợp đồng, loại sự kiện, thời gian phát hiện sự cố và nhu cầu điều tra.
+No single retention period fits every organization. Base retention on legal/contractual obligations, event types, incident detection dwell times, and investigative needs.
 
-**Vòng đời tiêu biểu:**
+**Typical lifecycle:**
 
-1. Gán data classification, mục đích xử lý và retention category khi tạo record.
-2. Lưu trong hot storage cho tìm kiếm vận hành trong giai đoạn cần thiết.
-3. Chuyển sang cold/immutable storage có kiểm soát nếu chính sách yêu cầu.
-4. Khi đến hạn, kiểm tra có **legal hold**, yêu cầu điều tra hoặc ngoại lệ đã được cấp quyền không.
-5. Nếu được phép, thực hiện purge hoặc xóa/ẩn dữ liệu theo chính sách; lưu dấu vết quy trình ở phạm vi phù hợp.
-6. Kiểm chứng backup, index, export và bản sao ngoài hệ thống cũng tuân thủ chính sách.
+1. Assign data classification, processing purpose, and retention category at creation.
+2. Keep in hot storage for operational search as needed.
+3. Move to controlled cold/immutable storage if policy dictates.
+4. At expiration, verify no **legal hold**, active investigation, or approved exception applies.
+5. If permitted, purge or redact/anonymize per policy; retain an appropriate process trail.
+6. Verify backups, indexes, exports, and external replicas also adhere to policy.
 
-**Legal hold không đơn giản là một cờ do người dùng tự bật.** Người tạo, phê duyệt và gỡ hold phải có thẩm quyền; mọi thay đổi hold cần được audit. Tránh cho người đang bị điều tra tự gỡ hold hoặc sửa retention để xóa lịch sử.
+**A legal hold is not a user-toggled checkbox.** Creators, approvers, and releasers of holds require explicit authority; every hold change must be audited. Never let someone under investigation release a hold or shorten retention to wipe history.
 
-### Redaction và tính toàn vẹn
+### Redaction and Integrity
 
-Sửa trực tiếp trường nhạy cảm trong bản ghi đã ký/hash sẽ làm thay đổi digest. Cách thiết kế tùy yêu cầu:
+Editing sensitive fields directly inside a signed/hashed record invalidates its digest. Approaches depend on requirements:
 
-- Giữ **record gốc được bảo vệ**, tạo view đã redacted cho nhóm ít quyền.
-- Thay nội dung nhạy cảm bằng **tham chiếu mã hóa**; thực thi quyền riêng khi giải tham chiếu.
-- Nếu cần xóa theo quy định, dùng một **sự kiện redaction/tombstone có kiểm toán** và thiết kế lại cách kiểm chứng, không âm thầm sửa record gốc rồi khẳng định chain vẫn nguyên vẹn.
-- Khi dùng **cryptographic erasure** (hủy khóa mã hóa dữ liệu), phải hiểu rằng bản mã vẫn tồn tại và sự kiện lịch sử có thể cần metadata không định danh để giải trình; việc xóa khóa có thể phá khả năng đọc/kiểm chứng nếu thiết kế không tách khóa đúng.
+- Keep **protected raw records**, exposing redacted views to lower-privileged groups.
+- Replace sensitive payloads with **encrypted references**; enforce separate authorization upon dereferencing.
+- When erasure is legally required, emit an **audited redaction/tombstone event** and adjust verification semantics rather than silently editing old records and claiming the chain remains intact.
+- With **cryptographic erasure** (destroying data encryption keys), recognize that ciphertext remains and historical events may still need non-identifying metadata for accountability; key deletion can break readability/verifiability if key separation isn't designed carefully.
 
-Retention và quyền riêng tư cần được đánh giá theo luật/quy định thực sự áp dụng; bài học đưa ra nguyên tắc kỹ thuật, không xác định một nghĩa vụ pháp lý cụ thể.
+Retention and privacy must be evaluated against actual governing laws/regulations; this lesson presents technical principles rather than establishing specific legal mandates.
 
-## 14. Fail closed và khả năng phục hồi khi audit lỗi
+## 14. Fail Closed and Resilience Under Audit Failures
 
-Lỗi ghi audit không được biến thành **quyền truy cập**. Đồng thời cần phân biệt:
+Audit write failures must never become **access grants**. Meanwhile, distinguish:
 
-1. **Quyết định authorization:** người dùng có được thực hiện không?
-2. **Điều kiện ghi audit:** chính sách có cho phép thực thi khi không thể lưu bằng chứng bắt buộc không?
+1. **Authorization decision:** is the user allowed to perform the action?
+2. **Audit precondition:** does policy allow proceeding when mandatory evidence cannot be saved?
 
-| Sự cố | Hành vi đề xuất |
+| Failure | Recommended behavior |
 | --- | --- |
-| PDP không phản hồi | Không thực thi hành động nhạy cảm; đánh dấu INDETERMINATE/UNAVAILABLE |
-| Không thể ghi audit outbox trong transaction cấp role | Rollback role change |
-| Publisher trễ nhưng event đã lưu bền vững trong outbox | Theo policy có thể tiếp tục, cần cảnh báo, retry và đối soát |
-| Audit store không phản hồi nhưng policy yêu cầu xác nhận trực tiếp | Không đánh dấu hoàn tất nếu chưa đáp ứng điều kiện |
-| Ingestion thấy cùng eventId nhưng payload khác | Cách ly/quarantine sự kiện, báo động xung đột |
-| Integrity verification thất bại | Giữ bằng chứng, cảnh báo, điều tra, không tự sửa chain |
-| Checkpoint ký sai hoặc key không xác minh được | Không coi record là đã được xác minh; điều tra khóa/cấu hình |
-| Policy retention gây xóa vượt legal hold | Chặn purge, audit thất bại và cảnh báo |
-| Backup/restore làm mất các event mới hơn | Đối soát watermark/checkpoint, khôi phục từ nguồn độc lập nếu có |
+| PDP unresponsive | Do not execute sensitive actions; mark INDETERMINATE/UNAVAILABLE |
+| Cannot write audit outbox in role-grant transaction | Roll back the role change |
+| Publisher lags while event is durable in outbox | May proceed per policy; alert, retry, and reconcile |
+| Audit store unresponsive when policy requires direct ack | Do not mark complete until condition is satisfied |
+| Ingestion sees same `eventId` with different payload | Quarantine event, raise conflict alert |
+| Integrity verification fails | Preserve evidence, alert, investigate; never auto-rewrite chains |
+| Checkpoint signature invalid or key unverifiable | Treat records as unverified; investigate keys/configuration |
+| Retention job attempts purge under legal hold | Block purge, audit failure, alert |
+| Backup/restore loses newer events | Reconcile watermarks/checkpoints; recover from independent source if available |
 
-Đối với thao tác quản trị đặc quyền, có thể yêu cầu **audit durable trước khi commit**. Với hoạt động đọc ít rủi ro, operational logging có thể được gửi bất đồng bộ theo policy. Đừng áp dụng một quy tắc fail closed duy nhất cho mọi log thông thường rồi làm toàn bộ sản phẩm ngừng hoạt động do mất một metric; cũng không hạ yêu cầu audit bắt buộc chỉ để giữ endpoint hoạt động.
+Privileged admin operations may require **durable audit before commit**. Low-risk reads might ship operational logs asynchronously per policy. Never apply a single fail-closed rule to routine operational metrics that brings down the whole product over a dropped counter; conversely, never weaken mandatory auditing just to keep an endpoint green.
 
-### Recovery và RPO/RTO
+### Recovery and RPO/RTO
 
-Thiết kế cần mô tả:
+Designs must specify:
 
-- **RPO:** có thể mất tối đa bao nhiêu sự kiện theo loại audit? Với thay đổi đặc quyền bắt buộc, mục tiêu thường phải ngăn thay đổi đã commit nhưng thiếu sự kiện audit bền vững.
-- **RTO:** mất bao lâu để khôi phục khả năng ghi và tra cứu audit ở mức chấp nhận được?
-- **Backlog:** có bao nhiêu event outbox chưa chuyển, tuổi event lâu nhất, có dead-letter hay không?
-- **Checkpoint:** snapshot/backup có đồng bộ với sequence và digest đã neo không?
-- **Reconciliation:** làm sao xác nhận tài nguyên hiện tại tương ứng với lịch sử sau restore?
+- **RPO:** maximum tolerable event loss by audit category? For mandatory privileged changes, the target usually prevents committed changes lacking durable audit events.
+- **RTO:** how long to restore audit ingestion and queryability to acceptable levels?
+- **Backlog:** how many outbox events are pending, oldest event age, and dead-letter status?
+- **Checkpoints:** do snapshots/backups align with anchored sequences and digests?
+- **Reconciliation:** how to confirm current resource states align with history post-restore?
 
-Không được tự động gắn trạng thái **DELIVERED** khi chỉ mới xếp hàng gửi; và không tự tạo event COMMITTED khi tác động nghiệp vụ ngoài database chưa rõ kết quả.
+Never mark **DELIVERED** merely upon queuing; never emit **COMMITTED** when external business effects remain uncertain.
 
-## 15. Ví dụ thực hành: thay đổi role với audit bền vững
+## 15. Practical Example: Role Change with Durable Auditing
 
-Giả sử hệ thống SaaS có **tenant A**, Alice là Tenant Admin được phép cấp Billing Admin nhưng không được cấp Tenant Owner. Bob là người nhận quyền. Thao tác bắt buộc step-up và phê duyệt độc lập. Audit phải lưu bền vững trước khi trả kết quả thay đổi thành công.
+Suppose a SaaS platform has **tenant A**; Alice is Tenant Admin permitted to grant Billing Admin but not Tenant Owner. Bob is the recipient. The operation requires step-up auth and independent approval. Audits must persist durably before returning success.
 
-### Luồng mẫu TypeScript
+### Sample TypeScript Flow
 
 ~~~typescript
 type Principal = {
@@ -563,8 +563,8 @@ async function grantRoleSafely(
 ) {
   validateCommand(request);
 
-  // Các việc trong transaction phải sử dụng database/storage
-  // nhất quán; version/lock bảo vệ quyền và đối tượng thay đổi.
+  // Operations inside the transaction must use consistent
+  // database/storage; versions/locks guard permissions and target.
   return database.transaction(async tx => {
     const target = await tx.users.findForUpdate(
       request.targetId, actor.tenantId
@@ -608,8 +608,8 @@ async function grantRoleSafely(
       result: "COMMITTED"
     });
 
-    // INSERT có UNIQUE(eventId) và ràng buộc operation intent.
-    // Thất bại phải rollback cả role change.
+    // INSERT enforces UNIQUE(eventId) and binds operation intent.
+    // Failure must roll back the role change too.
     await tx.auditOutbox.insertUnique(event);
     return {
       operationId: request.operationId,
@@ -619,9 +619,9 @@ async function grantRoleSafely(
 }
 ~~~
 
-**Giới hạn của ví dụ:** các hàm mô tả hợp đồng, không phải bản triển khai độc lập. Cần giữ consistency của policy/grants liên quan, xác minh nghĩa vụ với giao dịch cụ thể, kiểm soát retry cùng operationId và payload, ghi nguồn thời gian tin cậy. Nếu audit sink đòi xác nhận trực tiếp, outbox alone chưa đáp ứng điều kiện đó. Không biến việc một record đã ghi thành bằng chứng authorization: **PEP phải kiểm tra quyền trước khi thực hiện**.
+**Limitations of the example:** functions describe contracts, not standalone runnable implementations. You must maintain consistency across dependent policies/grants, bind obligations to exact transactions, control retries sharing `operationId` and payload, and record trusted timestamps. If the audit sink requires direct synchronous confirmation, an outbox alone does not satisfy that constraint. Never use a written record as proof of authorization: **the PEP must check permissions prior to execution**.
 
-### Pipeline ingestion có xác minh
+### Verified Ingestion Pipeline
 
 ~~~typescript
 async function ingestAuditEvent(
@@ -633,8 +633,8 @@ async function ingestAuditEvent(
   assertSourceTenantScope(sourceIdentity, event.tenantId);
   assertEventTimeWithinAcceptedPolicy(event);
 
-  // Source identity, event ID và payload digest được gắn
-  // trong một transaction với record đã lưu.
+  // Source identity, event ID, and payload digest are bound
+  // within one transaction alongside the stored record.
   return auditDatabase.transaction(async tx => {
     const digest = digestCanonicalAuditEvent(event);
     const prior = await tx.events.findBySourceAndEventId(
@@ -659,84 +659,84 @@ async function ingestAuditEvent(
 }
 ~~~
 
-Ở hệ thống thật, cần có unique constraint **(sourceId, eventId)** để hai ingest song song không tạo bản ghi trùng. Khi integrity chain tính bất đồng bộ, một event mới lưu chưa chắc đã được neo; trạng thái **STORED** khác **INTEGRITY_VERIFIED**. Chỉ các record đã được kiểm chứng với checkpoint đáng tin cậy mới được tuyên bố đạt mức bảo đảm tương ứng.
+In production, enforce a unique constraint on **(sourceId, eventId)** so concurrent ingests cannot insert duplicates. When integrity chaining runs asynchronously, a newly stored event is not yet anchored; **STORED** differs from **INTEGRITY_VERIFIED**. Claim the higher guarantee only for records verified against a trusted checkpoint.
 
-## 16. Quan sát và phát hiện bất thường về audit integrity
+## 16. Observing and Detecting Audit Integrity Anomalies
 
-Theo dõi không chỉ số lượng event mà cả **sức khỏe của hệ thống bằng chứng**:
+Monitor not only event counts, but the **health of the evidence system itself**:
 
-| Chỉ số/kiểm tra | Ý nghĩa |
+| Metric/check | Meaning |
 | --- | --- |
-| Audit outbox backlog và oldest event age | Nguy cơ sự kiện chưa chuyển tới sink |
-| Tỉ lệ event bị từ chối vì schema/source invalid | Có lỗi tích hợp hoặc hành vi giả mạo |
-| Duplicated eventId cùng/different digest | Phân biệt retry bình thường và xung đột nội dung |
-| Sequence gap theo stream và checkpoint | Dấu hiệu mất/thiếu sự kiện trong phạm vi đã phát |
-| Signature/HMAC/hash chain verification failures | Nghi ngờ chỉnh sửa, sai khóa hoặc lỗi canonicalization |
-| Tần suất audit:export, audit:configure, audit:purge | Theo dõi hành động nhạy cảm trên kho audit |
-| Tỉ lệ thay đổi role không có event tương ứng | Phát hiện lỗ hổng instrument hoặc mất audit |
-| Độ trễ từ occurredAt tới ingestedAt | Nhận biết sự cố pipeline và event đến muộn |
-| Legal-hold violation attempts | Phát hiện thao tác xóa trái quy định |
-| Restore/backup mismatch với trusted checkpoint | Phát hiện quay ngược lịch sử hoặc backup lỗi |
+| Audit outbox backlog and oldest event age | Risk of events not yet reaching sink |
+| Rate of events rejected for invalid schema/source | Integration bug or spoofing attempt |
+| Duplicate `eventId` with matching/mismatched digest | Distinguishes normal retries from content conflicts |
+| Sequence gaps per stream and checkpoint | Signs of lost/missing events within emitted range |
+| Signature/HMAC/hash-chain verification failures | Suspected tampering, wrong key, or canonicalization bug |
+| Frequency of `audit:export`, `audit:configure`, `audit:purge` | Tracks sensitive operations on the audit store |
+| Rate of role changes lacking matching events | Detects instrumentation gaps or lost audits |
+| Latency from `occurredAt` to `ingestedAt` | Identifies pipeline outages and late arrivals |
+| Legal-hold violation attempts | Detects unauthorized deletion attempts |
+| Restore/backup mismatch against trusted checkpoint | Detects history rollbacks or bad backups |
 
-**Alert cần gắn với quy trình xử lý**: ai điều tra, ngưỡng nào cần cô lập writer, khi nào chặn hành động nhạy cảm và cách bảo toàn bằng chứng. Không tự xóa event có digest sai để làm chỉ số “xanh” lại. Cần giữ bản ghi nghi ngờ ở kho cách ly phù hợp và tạo sự kiện điều tra.
+**Alerts need operational response procedures**: who investigates, what thresholds isolate a writer, when to block sensitive actions, and how to preserve evidence. Never delete events with bad digests to make dashboards “green” again. Quarantine suspect records safely and emit an investigative event.
 
-## 17. Bài tập tình huống: kiểm toán cấp quyền quản trị
+## 17. Case Study Exercise: Auditing Privileged Role Grants
 
-Hệ thống có hai tenant **T-A** và **T-B**. Alice là Tenant Admin của T-A; Bob thuộc T-A; Carol là Security Approver của T-A; Dave là Tenant Admin của T-B. Chính sách cho phép Alice đề xuất cấp Billing Admin cho Bob sau step-up và phê duyệt của Carol. Audit sử dụng transactional outbox, ingestion có eventId dedupe và kho immutable retention.
+A system has two tenants, **T-A** and **T-B**. Alice is Tenant Admin of T-A; Bob belongs to T-A; Carol is Security Approver of T-A; Dave is Tenant Admin of T-B. Policy allows Alice to propose granting Billing Admin to Bob after step-up and Carol's approval. Auditing uses a transactional outbox, `eventId`-deduplicated ingestion, and immutable-retention storage.
 
-**Yêu cầu:** giải thích tính an toàn của từng tình huống.
+**Prompt:** Explain the safety of each scenario.
 
-1. Alice cấp quyền cho Bob. Database đổi role thành công nhưng chèn audit outbox thất bại trong cùng transaction.
-2. Outbox gửi lại event E100 ba lần do network timeout.
-3. Hai event cùng eventId=E100 nhưng phần **afterSummary** khác nhau.
-4. Dave đoán được audit record ID của T-A và gọi API audit:read.
-5. Người quản trị database thay nội dung event cũ rồi tính lại hash trong cùng bảng.
-6. Hệ thống lưu hash chain nhưng không có checkpoint độc lập và bị cắt bỏ toàn bộ phần đuôi.
-7. Một API CLI cũ thay đổi role mà không tạo audit event; record hiện có đều có chữ ký hợp lệ.
-8. Một audit record chứa token do logger vô tình ghi nguyên request body.
-9. Người vận hành cố purge lịch sử trong thời gian legal hold.
-10. Policy engine mất kết nối lúc Alice yêu cầu cấp Tenant Owner.
+1. Alice grants access to Bob. The database updates the role, yet the audit outbox insert fails inside the same transaction.
+2. The outbox sends event E100 three times due to network timeouts.
+3. Two events share `eventId=E100` but have different `afterSummary` contents.
+4. Dave guesses a T-A audit record ID and calls the `audit:read` API.
+5. A database administrator alters an old event's content and recomputes hashes within the same table.
+6. The system stores a hash chain without independent checkpoints, and the entire tail is truncated.
+7. A legacy CLI API changes roles without emitting audit events; existing records all carry valid signatures.
+8. An audit record contains a token because a logger accidentally dumped the raw request body.
+9. An operator attempts to purge history while a legal hold is active.
+10. The policy engine loses connectivity when Alice requests granting Tenant Owner.
 
-### Gợi ý đáp án
+### Solution Hints
 
-1. **Rollback transaction:** role không được cấp nếu audit outbox bắt buộc không ghi bền vững.
-2. **Khử trùng lặp theo (sourceId, eventId)** và digest; ghi một event nhưng theo dõi retry/độ trễ.
-3. **Cảnh báo xung đột, cách ly hoặc từ chối**, không âm thầm ghi đè bản cũ.
-4. **DENY** ở API audit vì khác tenant/không có quyền; biết ID không có nghĩa được đọc.
-5. Hash cùng storage không đủ. Cần checkpoint/khóa/trust boundary độc lập để phát hiện việc viết lại.
-6. Có thể không phát hiện mất đuôi nếu không có sequence/watermark hoặc digest đã neo bên ngoài.
-7. **Chữ ký hợp lệ không chứng minh completeness**; cần đối soát với trạng thái role và kiểm thử bao phủ mọi entry point.
-8. Cần ngăn ngay từ nguồn, đánh giá lộ bí mật, thu hồi/rotate token theo quy trình và xử lý bản ghi theo retention/redaction hợp lệ, không âm thầm sửa lịch sử rồi tuyên bố toàn vẹn.
-9. **Chặn purge** và audit attempt, chỉ người có thẩm quyền mới được thay đổi legal hold.
-10. **Fail closed** và không cấp role. Không biến lỗi PDP thành quyền đặc biệt.
+1. **Transaction rolls back:** the role must not be granted if mandatory audit outbox persistence fails.
+2. **Deduplicate by `(sourceId, eventId)`** and digest; store one event while monitoring retries/lag.
+3. **Conflict alert, quarantine, or reject**; never silently overwrite the prior record.
+4. **DENY** at the audit API due to cross-tenant/insufficient rights; knowing an ID never grants read access.
+5. In-table hashes alone are insufficient. Independent checkpoints/keys/trust boundaries are required to detect rewrites.
+6. Tail truncation can go undetected without sequences/watermarks or externally anchored digests.
+7. **Valid signatures do not prove completeness**; reconcile against role states and test entry-point coverage.
+8. Stop the leak at the source, assess secret exposure, revoke/rotate tokens per procedure, and handle records via lawful retention/redaction—never silently edit history and claim integrity.
+9. **Block the purge** and audit the attempt; only authorized roles can alter legal holds.
+10. **Fail closed** and do not grant the role. Never turn PDP errors into special permissions.
 
-## 18. Ma trận kiểm thử bảo vệ audit record
+## 18. Audit Record Protection Test Matrix
 
-| Kiểm thử | Kết quả kỳ vọng |
+| Test | Expected result |
 | --- | --- |
-| App service cố UPDATE/DELETE record đã lưu | Bị từ chối theo quyền storage |
-| DBA có đặc quyền thay bản ghi đã được neo | Kiểm chứng với checkpoint độc lập phát hiện sai khác |
-| Thay một byte trong record đã ký/HMAC | Kiểm chứng thất bại |
-| Đổi thứ tự hoặc bỏ record giữa hash chain | Sequence/hash-chain check phát hiện |
-| Cắt đuôi chuỗi trước checkpoint cuối | Trusted checkpoint/watermark phát hiện thiếu |
-| Hai ingest đồng thời cùng eventId | Chỉ một record được lưu; payload trùng được idempotent |
-| Cùng eventId nhưng payload khác | Quarantine/alert, không ghi đè âm thầm |
-| Publisher crash trước acknowledge | Redelivery không tạo nhiều record |
-| Outbox insert lỗi trong cấp role | Mutation rollback |
-| Ingestion mất kết nối tạm thời | Outbox giữ event, retry và phát cảnh báo backlog |
-| Một route bulk/migration bỏ qua audit | Reconciliation/integration test phát hiện khoảng trống |
-| Người dùng tenant B tìm/search/export audit tenant A | Bị từ chối và không lộ metadata |
-| Audit viewer có quyền xem một số field | Trường vượt quyền bị redacted và query được scope |
-| API ghi log nhận chuỗi có newline giả sự kiện | Không xảy ra log injection |
-| API key, OTP hoặc token xuất hiện trong request | Không xuất hiện trong audit record đã lọc |
-| User thiếu quyền gọi audit:purge/audit:configure | DENY và ghi attempt phù hợp |
-| Purge khi legal hold còn hiệu lực | Không xóa record |
-| Rotate key ký/chữ ký | Record cũ vẫn kiểm chứng bằng metadata/key hợp lệ |
-| Restore backup cũ | Phát hiện lệch với checkpoint/watermark, đối soát |
-| Thời gian nguồn phát và ingest lệch lớn | Gắn cờ sự kiện đến muộn/clock skew, không làm sai thứ tự logic |
-| Dịch vụ bị chiếm quyền gửi event giả hợp chữ ký | Kiểm soát provenance và đối soát nghiệp vụ; không kết luận chữ ký tự chứng minh sự thật |
+| App service attempts UPDATE/DELETE on stored records | Denied by storage privileges |
+| Privileged DBA alters an anchored record | Verification against independent checkpoint detects mismatch |
+| Flip one byte in signed/HMAC record | Verification fails |
+| Reorder or omit a record mid-hash-chain | Sequence/hash-chain check detects |
+| Truncate tail before final checkpoint | Trusted checkpoint/watermark detects omission |
+| Two concurrent ingests with same `eventId` | Only one record saved; identical payload is idempotent |
+| Same `eventId` with different payload | Quarantined/alerted, never silently overwritten |
+| Publisher crashes before acknowledgment | Redelivery produces no duplicate records |
+| Outbox insert fails during role grant | Mutation rolls back |
+| Ingestion temporarily disconnected | Outbox buffers event, retries, and raises backlog alert |
+| Bulk/migration route bypasses audit | Reconciliation/integration tests detect gap |
+| Tenant B user lists/searches/exports Tenant A audits | Denied without leaking metadata |
+| Audit viewer permitted select fields | Unauthorized fields redacted and queries scoped |
+| Logging API receives string with newline forging events | No log injection occurs |
+| API key, OTP, or token appears in request | Absent from sanitized audit record |
+| Unauthorized user invokes `audit:purge`/`audit:configure` | DENY and appropriate attempt recorded |
+| Purge attempted while legal hold active | Record preserved |
+| Signing/HMAC key rotation | Historical records still verify with valid metadata/keys |
+| Restoring an older backup | Divergence from checkpoint/watermark detected, reconciled |
+| Large skew between emitter and ingest clocks | Flagged as late/clock skew without breaking logical ordering |
+| Compromised service sends validly signed fake events | Caught via provenance controls and business reconciliation; never assume signatures prove truth |
 
-### Ví dụ integration test
+### Integration Test Example
 
 ~~~typescript
 it("rolls back a privileged mutation if audit outbox insert fails", async () => {
@@ -774,23 +774,23 @@ it("does not expose tenant A audit records to tenant B", async () => {
 });
 ~~~
 
-Các đoạn test là mã minh họa; helper cần được triển khai với storage/transaction có semantics như production. Test cuối phải kiểm tra thêm việc không lộ metadata qua list, search, export và lỗi API, không chỉ endpoint detail. Test integrity cần chắc rằng checkpoint được lấy từ **nơi tin cậy trước khi gây sửa đổi**.
+These tests are illustrative code; helpers must be implemented using storage/transactions with production semantics. The last test must also verify zero metadata leaks through list, search, export, and API error paths—not just detail endpoints. Integrity tests must ensure the checkpoint is captured from a **trusted source prior to tampering**.
 
-## 19. Checklist thiết kế và vận hành
+## 19. Design and Operations Checklist
 
-- [ ] Phân loại audit record theo mức độ rủi ro, mục đích, retention và yêu cầu về độ bền.
-- [ ] Ghi actor/effective subject, action, resource, tenant, policy, decision và outcome từ nguồn đã được server xác minh.
-- [ ] Dùng schema/version rõ ràng và kiểm soát field, chống log injection, không ghi secret/raw body.
-- [ ] Thao tác đặc quyền có audit bắt buộc: ghi mutation và audit outbox cùng transaction hoặc cơ chế bảo đảm tương đương.
-- [ ] Cơ chế ingest xác thực source identity, kiểm tra schema, eventId, digest và bảo vệ trùng/replay.
-- [ ] Audit storage có quyền append/read/admin tách biệt, immutable retention khi cần.
-- [ ] Có phương thức kiểm chứng tính toàn vẹn (HMAC/signature/hash chain) với key management và trusted checkpoint phù hợp.
-- [ ] Không nhầm cryptographic integrity với tính đúng và tính đầy đủ của sự kiện; phải có reconciliation.
-- [ ] API đọc/list/search/export audit có authorization riêng theo tenant, dữ liệu nhạy cảm và phạm vi.
-- [ ] Mã hóa đường truyền, storage, backup, export và key protection phù hợp threat model.
-- [ ] Có retention, legal hold, redaction/purge có kiểm toán và chính sách riêng tư rõ ràng.
-- [ ] Theo dõi backlog, sequence gap, integrity failure, sự kiện trùng, sự kiện thiếu và truy cập audit bất thường.
-- [ ] Có kế hoạch phục hồi, đối soát checkpoint/backup, xử lý trường hợp UNKNOWN_OUTCOME.
-- [ ] Kiểm thử cả đường cấp quyền hợp lệ, DENY, cross-tenant, race/retry, storage failure, tampering, restore và legal hold.
+- [ ] Classify audit records by risk tier, purpose, retention, and durability requirements.
+- [ ] Record actor/effective subject, action, resource, tenant, policy, decision, and outcome from server-verified sources.
+- [ ] Enforce explicit schemas/versions, field allowlists, log-injection protection, and zero secrets/raw bodies.
+- [ ] For privileged actions requiring mandatory auditing, write mutations and audit outboxes in the same transaction or equivalent guarantee.
+- [ ] Ingestion authenticates source identity, validates schemas, enforces `eventId` and digests, and protects against duplicates/replays.
+- [ ] Audit storage separates append/read/admin permissions with immutable retention where required.
+- [ ] Provide integrity verification (HMAC/signatures/hash chains) with proper key management and trusted checkpoints.
+- [ ] Never confuse cryptographic integrity with truthfulness or completeness; maintain reconciliation.
+- [ ] Audit read/list/search/export APIs enforce dedicated authorization by tenant, sensitivity, and scope.
+- [ ] Encrypt data in transit, at rest, in backups, in exports, and protect keys per threat model.
+- [ ] Define audited retention, legal holds, redaction/purge workflows, and clear privacy policies.
+- [ ] Monitor backlogs, sequence gaps, integrity failures, duplicate events, missing events, and abnormal audit access.
+- [ ] Establish recovery plans, checkpoint/backup reconciliation, and handling for `UNKNOWN_OUTCOME`.
+- [ ] Test authorized paths, DENYs, cross-tenant isolation, races/retries, storage failures, tampering, restores, and legal holds.
 
-**Ghi nhớ:** Một audit record có giá trị khi **được tạo từ sự kiện đáng tin, lưu bền vững, bảo vệ khỏi sửa/xóa trái phép, chỉ được đọc theo đúng quyền và có thể kiểm chứng/đối soát**. Chữ ký hay WORM không tự chứng minh mọi sự kiện đã được ghi; mã hóa cũng không thay thế cách ly tenant. Bảo vệ audit là một chuỗi kiểm soát từ authorization ở server đến lưu trữ, kiểm chứng, truy cập, lưu giữ và điều tra.
+**Takeaway:** An audit record has value when it is **generated from trustworthy events, durably stored, protected against unauthorized alteration or deletion, read only by authorized principals, and verifiable/reconcilable**. Neither signatures nor WORM alone prove all events were captured; encryption never replaces tenant isolation. Audit protection is an end-to-end chain of controls spanning server-side authorization, storage, verification, access control, retention, and investigation.

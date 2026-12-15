@@ -1,267 +1,267 @@
-# Split tunnel và full tunnel trong VPN truy cập từ xa
+# Split tunnel and full tunnel in remote-access VPN
 
-Một nhân viên làm việc tại nhà cần truy cập ứng dụng nội bộ `intranet.corp.example.test`, tham gia cuộc họp trực tuyến và mở dịch vụ SaaS công khai. Khi bật VPN, lưu lượng nào cần đi qua mạng doanh nghiệp, lưu lượng nào được ra Internet tại nhà? Nếu chỉ nói “mọi traffic phải qua VPN thì mới an toàn”, doanh nghiệp có thể làm nghẽn cổng VPN và tăng độ trễ cuộc họp; nếu cho mọi traffic ra ngoài để tăng hiệu năng, các chính sách DNS, proxy, giám sát và bảo vệ thiết bị đầu cuối có thể không còn bao phủ như dự kiến.
+An employee working from home needs to access the internal application `intranet.corp.example.test`, join online meetings, and open public SaaS services. When VPN is enabled, which traffic should cross the corporate network, and which should exit directly to the home Internet? Saying "all traffic must go through VPN to be secure" can saturate the VPN gateway and add meeting latency; letting all traffic exit directly for performance may leave DNS, proxy, monitoring, and endpoint protections short of expectations.
 
-**Split tunnel** và **full tunnel** là hai cách thiết kế **định tuyến/điều hướng lưu lượng khi client kết nối VPN**, chứ không phải hai thuật toán mã hóa. Việc chọn mô hình cần dựa vào tài sản, ứng dụng, mức tin cậy thiết bị, chính sách truy cập, các đường mạng và khả năng vận hành. Bài thuộc chương **VPN và truy cập từ xa** của module **SECURITY_NETWORK_SECURITY**, liên kết với phân đoạn, firewall, xác thực kết nối, DNS, IDS/IPS, bảo mật không dây, hạ tầng cloud và threat modeling.
+**Split tunnel** and **full tunnel** are two ways of designing **traffic routing/steering when a client connects to a VPN**, not two encryption algorithms. Choosing between them depends on assets, applications, device trust, access policies, network paths, and operational capacity. This lesson belongs to the **VPN and remote access** chapter of the **SECURITY_NETWORK_SECURITY** module, tying into segmentation, firewalls, connection authentication, DNS, IDS/IPS, wireless security, cloud infrastructure, and threat modeling.
 
-**Nguyên tắc:** VPN bảo vệ một đoạn kết nối và thiết lập đường truy cập theo chính sách. **Đã đi qua VPN không đồng nghĩa người dùng được phép sử dụng mọi tài nguyên**, và **full tunnel không tự động ngăn toàn bộ đường rò rỉ** nếu endpoint, DNS, IPv6 hoặc routing policy không được quản lý đúng.
+**Principle:** A VPN protects a connection segment and builds a policy-governed path. **Traversing a VPN does not mean the user is authorized for every resource**, and **full tunnel does not automatically stop every leak path** if endpoint, DNS, IPv6, or routing policies are mismanaged.
 
-## 1. Nền tảng: VPN làm thay đổi đường đi nào?
+## 1. Foundation: which paths does a VPN change?
 
-Trong truy cập từ xa, VPN client thường tạo một **interface/tunnel logic** giữa thiết bị và VPN gateway/concentrator. Dữ liệu được encapsulate, bảo vệ theo giao thức và chính sách VPN, rồi được chuyển tới điểm cuối tunnel. Sau điểm cuối, lưu lượng tiếp tục theo mạng và các biện pháp bảo vệ ở đích.
+In remote access, a VPN client usually creates a **logical tunnel interface** between the device and a VPN gateway/concentrator. Data is encapsulated and protected per VPN protocol and policy, then delivered to the tunnel endpoint. Beyond the endpoint, traffic proceeds across networks and controls toward its destination.
 
-| Thành phần | Nhiệm vụ | Điều phải xác minh |
+| Component | Responsibility | What must be verified |
 |---|---|---|
-| **Remote endpoint** | Thiết bị người dùng, VPN client, OS routing và DNS resolver | Thiết bị được quản lý, route nào có hiệu lực, DNS đi đâu? |
-| **VPN tunnel** | Truyền lưu lượng theo chính sách, thường có xác thực và bảo vệ mật mã | Tính bảo mật, phiên, khóa, giao thức, MTU và trạng thái kết nối |
-| **VPN gateway** | Kết thúc tunnel, kiểm soát phiên và đường ra | Người dùng/thiết bị nào được vào, đích nào được phép? |
-| **Identity provider / MFA** | Xác thực và cung cấp tín hiệu danh tính | Session, điều kiện truy cập, thu hồi quyền và kiểm tra thiết bị |
-| **Firewall / segmentation** | Kiểm soát các kết nối từ vùng remote-access tới mạng khác | Default deny, least privilege, IPv4/IPv6 và log |
-| **DNS / proxy / SASE** | Phân giải tên, truy cập web và áp chính sách tùy kiến trúc | Split DNS, DNS leak, đường egress thực và exception |
-| **Ứng dụng** | Xác thực, phân quyền tài nguyên/dữ liệu | Quyền theo vai trò/tenant, không tin duy nhất IP nguồn VPN |
+| **Remote endpoint** | User device, VPN client, OS routing, and DNS resolver | Is the device managed, which routes are active, where does DNS go? |
+| **VPN tunnel** | Transports traffic per policy, usually with authentication and crypto protection | Security properties, session, keys, protocol, MTU, and connection state |
+| **VPN gateway** | Terminates tunnels, controls sessions and outbound paths | Which users/devices can enter, which destinations are permitted? |
+| **Identity provider / MFA** | Authenticates and provides identity signals | Sessions, conditional access, revocation, and device checks |
+| **Firewall / segmentation** | Controls connections from remote-access zones to other networks | Default deny, least privilege, IPv4/IPv6, and logging |
+| **DNS / proxy / SASE** | Resolves names, handles web access, and enforces policy per architecture | Split DNS, DNS leaks, actual egress paths, and exceptions |
+| **Applications** | Authenticate and authorize resources/data | Role/tenant permissions; never trust VPN source IP alone |
 
-Một VPN có thể dùng IPsec/IKEv2, TLS-based VPN, WireGuard hoặc giao thức khác. Khả năng thiết lập route, DNS, per-app tunnel, MFA, kiểm tra posture và khóa truy cập **phụ thuộc sản phẩm, hệ điều hành và cấu hình**, không phải đặc tính mặc định của mọi giao thức.
+A VPN may use IPsec/IKEv2, TLS-based VPN, WireGuard, or another protocol. Capabilities for route push, DNS, per-app tunnels, MFA, posture checks, and access revocation **depend on product, OS, and configuration**, not defaults shared by all protocols.
 
-### 1.1. Các loại lưu lượng cần phân loại
+### 1.1. Traffic classes to categorize
 
-Giả sử nhân viên có ba nhu cầu:
+Suppose an employee has three needs:
 
-1. **Private:** kết nối tới server nội bộ `10.70.10.20`, chỉ reachable qua VPN hoặc kênh riêng được phê duyệt.
-2. **Public SaaS:** tham gia họp hoặc mở dịch vụ công khai trên Internet.
-3. **Local LAN:** in qua máy in tại nhà hoặc truy cập gateway/router trong mạng nhà.
+1. **Private:** connect to internal server `10.70.10.20`, reachable only via VPN or approved private channels.
+2. **Public SaaS:** join meetings or open public Internet services.
+3. **Local LAN:** print to a home printer or reach the home network's gateway/router.
 
-Mô hình tunnel có thể đưa những nhóm này theo các đường **khác nhau**. Không suy kết quả chỉ từ tên “split” hay “full”: cần xem route, DNS, proxy, local-LAN exception, IPv6, app policy và VPN reconnect thực tế.
+A tunnel model can steer these groups along **different paths**. Never infer results solely from the label "split" or "full": check actual routes, DNS, proxies, local-LAN exceptions, IPv6, app policies, and VPN reconnect behavior.
 
-## 2. Full tunnel: đưa lưu lượng qua điểm egress do tổ chức quản lý
+## 2. Full tunnel: routing traffic through an organization-managed egress
 
-**Full tunnel** thường có nghĩa VPN client đưa **phần lớn hoặc toàn bộ lưu lượng IP được thiết kế nằm trong phạm vi chính sách** vào tunnel, bao gồm cả truy cập Internet công khai. Sau khi tới VPN gateway, traffic được phân loại, kiểm tra, NAT/proxy hoặc chuyển tiếp theo chính sách của tổ chức.
+**Full tunnel** typically means the VPN client sends **most or all policy-scoped IP traffic** into the tunnel, including public Internet access. Upon reaching the VPN gateway, traffic is classified, inspected, NATed/proxied, or forwarded per organizational policy.
 
 ~~~mermaid
 flowchart LR
-    C["Laptop từ xa"] -->|"Traffic internal + Internet"| T["VPN tunnel"]
+    C["Remote laptop"] -->|"Internal + Internet traffic"| T["VPN tunnel"]
     T --> G["VPN gateway / egress"]
     G --> F["Firewall / proxy / DNS controls"]
     F --> I["Internal applications"]
     F --> W["Public Internet / SaaS"]
-    L["Mạng Wi-Fi tại nhà"] -.-> C
+    L["Home Wi-Fi network"] -.-> C
 ~~~
 
-**Sơ đồ là đường đi mục tiêu**, không chứng minh mọi kết nối thật đều đi tunnel. Client có thể giữ host route cần thiết tới VPN gateway, traffic local-link, ngoại lệ đường quản trị hoặc luồng IPv6 ngoài tunnel nếu cấu hình chưa đầy đủ.
+**The diagram shows intended paths**, not proof that every real connection enters the tunnel. Clients may keep a host route to the VPN gateway itself, link-local traffic, admin exceptions, or out-of-tunnel IPv6 flows if configuration is incomplete.
 
-### 2.1. Lợi ích thường gặp
+### 2.1. Common benefits
 
-- **Chính sách egress nhất quán:** lưu lượng web có thể đi qua proxy, DNS filter, firewall và kiểm soát được thiết kế chung.
-- **Quan sát tập trung:** đội SOC có thể liên kết VPN session với firewall/IDS/IPS/proxy logs, khi chính sách logging và packet path hỗ trợ.
-- **Giảm sự phụ thuộc vào bảo vệ của mạng truy cập không tin cậy** đối với những luồng nằm trong tunnel.
-- **Kiểm soát truy cập theo vị trí egress:** một số dịch vụ cho phép kết nối từ IP/cổng được quản lý, dù vẫn nên xác thực danh tính ứng dụng.
-- **Đơn giản hóa yêu cầu kiểm soát lưu lượng** trong tổ chức có chính sách buộc các luồng được quản lý qua một số điểm giám sát.
+- **Consistent egress policy:** web traffic can pass through centrally designed proxies, DNS filters, firewalls, and controls.
+- **Centralized observability:** SOC teams can correlate VPN sessions with firewall/IDS/IPS/proxy logs when logging policies and packet paths support it.
+- **Reduced reliance on untrusted access-network protections** for flows staying inside the tunnel.
+- **Egress-location access control:** some services allow connections from managed IPs/gateways, though app identity authentication remains essential.
+- **Simplified traffic control compliance** in organizations requiring managed flows through designated inspection points.
 
-### 2.2. Đánh đổi và giới hạn
+### 2.2. Trade-offs and limitations
 
-| Đánh đổi | Giải thích | Cách giảm tác động |
+| Trade-off | Explanation | Mitigation |
 |---|---|---|
-| **Hairpin/trombone routing** | SaaS gần người dùng nhưng traffic đi vòng qua data center/VPN gateway rồi mới ra Internet | Egress theo khu vực hoặc split tunnel có chính sách cho SaaS khi phù hợp |
-| **Tải gateway/đường Internet** | Cả video, download, OS update có thể dùng năng lực VPN | Capacity planning, HA, QoS và kiến trúc egress phân tán |
-| **Độ trễ và jitter** | Video/voice nhạy cảm đường vòng và packet loss | Đo RTT/jitter, chọn topology và exception có kiểm soát |
-| **Điểm lỗi tập trung** | Sự cố VPN/gateway/proxy có thể ảnh hưởng cả Internet | Dự phòng, failover, hành vi khi mất tunnel rõ ràng |
-| **Chi phí và dữ liệu giám sát** | Băng thông, log, TLS inspection và retention tăng | Chọn telemetry cần thiết, privacy và sizing |
-| **Ứng dụng địa phương** | Máy in tại nhà hoặc thiết bị local có thể không reachable | Local-LAN exception có đánh giá rủi ro hoặc luồng riêng |
+| **Hairpin/trombone routing** | SaaS sits near the user yet traffic detours through a data center/VPN gateway before reaching the Internet | Regional egress or policy-controlled split tunnel for SaaS where appropriate |
+| **Gateway/Internet link load** | Video, downloads, and OS updates consume VPN capacity | Capacity planning, HA, QoS, and distributed egress architecture |
+| **Latency and jitter** | Voice/video suffers from detours and packet loss | Measure RTT/jitter; choose topology and controlled exceptions |
+| **Central point of failure** | VPN/gateway/proxy outage can break Internet access too | Redundancy, failover, explicit tunnel-loss behavior |
+| **Monitoring cost and volume** | Higher bandwidth, logs, TLS inspection, and retention needs | Select needed telemetry, address privacy, and size properly |
+| **Local devices** | Home printers or local gear may become unreachable | Risk-assessed local-LAN exceptions or separate flows |
 
-Full tunnel **không đồng nghĩa TLS của ứng dụng được giải mã**. Nếu tổ chức không triển khai một điểm giải mã được phép, firewall/proxy có thể chỉ thấy metadata hoặc một phần traffic. Dữ liệu sau VPN gateway đi tiếp tới đích theo cơ chế bảo vệ riêng; **VPN encryption không tự kéo dài end-to-end tới backend**.
+Full tunnel **does not automatically decrypt application TLS**. Unless the organization deploys an authorized inspection point, firewalls/proxies may see only metadata or partial traffic. Beyond the VPN gateway, data travels onward under separate protections; **VPN encryption does not extend end-to-end to external backends**.
 
-## 3. Split tunnel: chỉ chọn một phần lưu lượng đi VPN
+## 3. Split tunnel: sending only selected traffic over VPN
 
-**Split tunnel** cho phép **một tập luồng nhất định** (theo prefix, ứng dụng, domain/policy hoặc tổ hợp) đi qua VPN; phần khác sử dụng đường local/Internet trực tiếp, tùy khả năng của client và sản phẩm.
+**Split tunnel** lets **a defined subset of flows** (by prefix, application, domain/policy, or combination) traverse the VPN while remaining traffic uses the local/direct Internet connection, depending on client and product capabilities.
 
 ~~~mermaid
 flowchart LR
-    C["Laptop từ xa"] --> D{"Route / app policy"}
-    D -->|"Tài nguyên private được cấp"| T["VPN tunnel"]
+    C["Remote laptop"] --> D{"Route / app policy"}
+    D -->|"Approved private resources"| T["VPN tunnel"]
     T --> G["VPN gateway + firewall"]
     G --> I["Internal apps"]
-    D -->|"Internet công khai theo policy"| H["Router / ISP tại nhà"]
+    D -->|"Public Internet per policy"| H["Home router / ISP"]
     H --> W["SaaS / Public Internet"]
-    D -.->|"Local-link khi được phép"| L["Thiết bị LAN tại nhà"]
+    D -.->|"Local-link when allowed"| L["Home LAN devices"]
 ~~~
 
-Split tunnel không nhất thiết thiếu kiểm soát: luồng Internet trực tiếp có thể được bảo vệ bằng **endpoint firewall, EDR, DNS/web security agent, browser policy, device posture và xác thực ứng dụng**. Ngược lại, nếu tổ chức chỉ áp security control tại data center, đưa traffic ra ngoài tunnel có thể làm mất một phần khả năng quan sát.
+Split tunnel does not inherently lack controls: direct Internet flows can be protected by **endpoint firewalls, EDR, DNS/web security agents, browser policies, device posture, and application authentication**. Conversely, if an organization enforces security controls only in its data center, bypassing the tunnel can reduce visibility.
 
-### 3.1. Các kiểu split tunnel
+### 3.1. Split tunnel styles
 
-| Kiểu | Tiêu chí đưa qua VPN | Ưu điểm | Điểm khó |
+| Style | Tunnel inclusion criteria | Advantages | Challenges |
 |---|---|---|---|
-| **Route-based include** | Chỉ các IP prefix được phê duyệt đi tunnel | Dễ hình dung, hợp private network có prefix ổn định | IP/cloud/tenant thay đổi, prefix chồng lấn, DNS có thể lệch |
-| **Route-based exclude** | Mặc định qua tunnel, loại trừ các prefix được chỉ định | Giữ phần lớn traffic trong VPN, giảm tải cho nhóm cụ thể | Không dễ định nghĩa SaaS bằng IP bền vững; cần quản lý ngoại lệ |
-| **Application-based** | Chỉ traffic từ một số ứng dụng/process/bundle được quản lý đi tunnel | Phù hợp ứng dụng đặc thù và môi trường MDM hỗ trợ | Process identity, helper processes, OS/sản phẩm hỗ trợ khác nhau |
-| **Domain/FQDN-based** | Client/policy phân loại tên miền rồi xử lý đường đến IP liên quan | Thuận tiện với SaaS/private names có IP thay đổi | DNS cache, CNAME/CDN, IP dùng chung, DoH, SNI/ECH và thời gian cập nhật |
-| **Policy/identity-based** | Quyết định theo người dùng, thiết bị, zone và ứng dụng | Tùy biến theo rủi ro | Cần nhận diện đáng tin và enforcement nhất quán |
+| **Route-based include** | Only approved IP prefixes enter tunnel | Intuitive; fits stable private networks | Changing cloud/tenant IPs, overlapping prefixes, DNS drift |
+| **Route-based exclude** | Tunnel by default, excluding specified prefixes | Keeps most traffic in VPN; offloads specific groups | Hard to define SaaS by durable IPs; requires exception upkeep |
+| **Application-based** | Only traffic from managed apps/processes/bundles enters tunnel | Suits specific apps and MDM-managed environments | Process identity, helper processes, OS/product support vary |
+| **Domain/FQDN-based** | Client/policy classifies domains and steers traffic to resolved IPs | Convenient for SaaS/private names with shifting IPs | DNS caches, CNAME/CDNs, shared IPs, DoH, SNI/ECH, update lag |
+| **Policy/identity-based** | Decides by user, device, zone, and application | Customizable to risk | Needs reliable identification and consistent enforcement |
 
-**Không có một chuẩn split tunnel duy nhất** bắt mọi VPN làm giống nhau. Một số client kết hợp DNS policy với route; một số hỗ trợ application-specific tunnel hoặc dynamic exclusion; một số chỉ đưa route qua giao diện VPN.
+**There is no single split-tunnel standard** forcing every VPN to behave identically. Some clients combine DNS policies with routes; some support per-app tunnels or dynamic exclusions; others simply push routes to the VPN interface.
 
-### 3.2. Ví dụ route-based split tunnel
+### 3.2. Route-based split tunnel example
 
-Giả sử laptop có kết nối Internet từ nhà và được cấp IP trong VPN pool. Doanh nghiệp muốn tất cả `10.70.0.0/16` đi tunnel, còn các đích công khai đi trực tiếp:
+Suppose a laptop connects from home Internet and receives an IP from a VPN pool. The enterprise wants all `10.70.0.0/16` via VPN, while public targets go direct:
 
 ~~~text
-Endpoint routes (minh họa, không phải bảng route thật):
-Destination           Next hop / interface      Ý nghĩa
-10.70.0.0/16          VPN virtual interface     Mạng nội bộ qua VPN
-192.168.1.0/24        Home Wi-Fi interface      LAN tại nhà
-0.0.0.0/0             Home router / ISP         Internet mặc định
+Endpoint routes (illustrative, not a real route table):
+Destination           Next hop / interface      Meaning
+10.70.0.0/16          VPN virtual interface     Internal network over VPN
+192.168.1.0/24        Home Wi-Fi interface      Home LAN
+0.0.0.0/0             Home router / ISP         Default Internet
 
 Packet to 10.70.10.20      -> VPN virtual interface
-Packet to 198.51.100.80   -> Home router
+Packet to 198.51.100.80    -> Home router
 ~~~
 
-`198.51.100.0/24` là dải IP dành cho **tài liệu minh họa**, không đại diện một SaaS thật. `10.70.0.0/16` và `192.168.1.0/24` là địa chỉ private giả định; phải kiểm tra xung đột với môi trường thực trước khi thiết kế.
+`198.51.100.0/24` is a **documentation range**, not representing any real SaaS. `10.70.0.0/16` and `192.168.1.0/24` are hypothetical private addresses; verify conflicts with actual environments before designing.
 
-Trong lựa chọn route IP thông thường, **prefix cụ thể hơn** thường ưu tiên prefix rộng hơn; các route cùng độ dài cần xét route metric và các quy tắc hệ điều hành. Nhưng **policy-based routing, VPN filters, per-app tunnels và nhiều routing tables** có thể thay đổi kết quả. Đừng nhìn riêng `0.0.0.0/0` rồi kết luận traffic đi đâu.
+In normal IP route lookup, **more specific prefixes** take precedence over broader prefixes; equal-length routes depend on route metrics and OS rules. However, **policy-based routing, VPN filters, per-app tunnels, and multiple routing tables** can alter outcomes. Never look at `0.0.0.0/0` alone to declare where traffic goes.
 
-### 3.3. Split tunnel theo route khác split DNS
+### 3.3. Route-based split tunnel differs from split DNS
 
-**Split DNS** quyết định **resolver nào xử lý câu hỏi DNS** theo tên miền/suffix/chính sách. **Split tunnel** quyết định **đường IP của kết nối**. Hai cơ chế thường phối hợp nhưng không đồng nhất:
+**Split DNS** determines **which resolver handles a DNS query** by domain/suffix/policy. **Split tunnel** determines the **IP path of connections**. The two coordinate closely yet are not identical:
 
 ~~~text
 intranet.corp.example.test
-  -> Internal DNS qua VPN
+  -> Internal DNS over VPN
   -> A: 10.70.10.20
-  -> Route 10.70.0.0/16 qua VPN
-  -> Firewall cho phép đúng application port
+  -> Route 10.70.0.0/16 via VPN
+  -> Firewall permits exact application port
 
 public.example.test
-  -> Public resolver theo chính sách
+  -> Public resolver per policy
   -> Public IP
-  -> Route mặc định qua ISP (nếu split include như ví dụ)
+  -> Default route via ISP (with split include as above)
 ~~~
 
-Một client có thể nhận đúng IP private nhưng không có route VPN tới IP đó; hoặc có route VPN nhưng hỏi nhầm public DNS và nhận public answer. Vì vậy luôn kiểm tra **DNS resolution rồi routing rồi kết nối/authorization**, không suy tất cả từ ping.
+A client may receive the right private IP yet lack a VPN route to it, or have the VPN route yet query a public DNS and get a public answer. Always check **DNS resolution, then routing, then connectivity/authorization**—never infer all three from ping.
 
-## 4. Bảng so sánh split tunnel và full tunnel
+## 4. Comparison table: split tunnel vs. full tunnel
 
-| Tiêu chí | Full tunnel (mô hình điển hình) | Split tunnel (mô hình điển hình) |
+| Criterion | Full tunnel (typical model) | Split tunnel (typical model) |
 |---|---|---|
-| Lưu lượng tới tài nguyên private được phép | Qua VPN | Qua VPN khi route/app policy khớp |
-| Lưu lượng Internet công khai | Thường qua VPN gateway/egress tổ chức | Thường trực tiếp theo chính sách |
-| DNS | Có thể dùng resolver/chính sách tập trung | Có thể dùng split DNS; dễ sai khi nhiều resolver |
-| Proxy/web filter ở data center | Có thể bao phủ phần traffic đã đi qua | Chỉ bao phủ luồng vào data center, trừ khi có agent/edge khác |
-| Trải nghiệm SaaS/video | Có thể gặp hairpin và jitter | Có thể giảm đường vòng/độ trễ |
-| Dung lượng VPN gateway | Phải tính cả lưu lượng Internet của user | Thường nhỏ hơn nếu phần lớn Internet không qua VPN |
-| Rủi ro từ endpoint bị nhiễm mã độc | **Vẫn tồn tại**; malware có thể dùng tunnel trong phạm vi quyền được cấp | **Vẫn tồn tại**, thêm đường trực tiếp ngoài gateway tổ chức |
-| Phụ thuộc VPN outage | Có thể ảnh hưởng cả Internet nếu chính sách chặn direct | Private apps bị ảnh hưởng; public apps có thể tiếp tục nếu cho phép |
-| Kiểm soát local LAN | Phải quy định rõ ngoại lệ và route on-link | Cần kiểm soát nguy cơ endpoint nối đồng thời home LAN + corporate |
-| Dùng IPv4/IPv6 | Phải xử lý cả hai stack | Phải xử lý cả hai stack và split policy tương ứng |
-| Phù hợp với mọi tổ chức? | Không | Không |
+| Traffic to permitted private resources | Over VPN | Over VPN when route/app policy matches |
+| Public Internet traffic | Usually via corporate VPN gateway/egress | Usually direct per policy |
+| DNS | Can use centralized resolver/policy | Can use split DNS; error-prone across resolvers |
+| Data-center proxy/web filter | Can cover tunneled traffic | Covers only data-center flows unless using edge/agent |
+| SaaS/video experience | Prone to hairpinning and jitter | Often lower detour/latency |
+| VPN gateway capacity | Must size for users' Internet traffic too | Usually lower if most Internet bypasses VPN |
+| Risk from malware-infected endpoint | **Still exists**; malware can use tunnel within granted scope | **Still exists**, plus direct path outside gateway |
+| Impact of VPN outage | Can cut Internet too if policy blocks direct | Private apps fail; public apps may continue if allowed |
+| Local LAN control | Must explicitly define exceptions and on-link routes | Must manage simultaneous home LAN + corporate exposure |
+| IPv4/IPv6 handling | Must handle both stacks | Must handle both stacks and matching split policies |
+| Fits every organization? | No | No |
 
-Điểm quyết định không phải “full an toàn, split nguy hiểm” theo kiểu tuyệt đối. **Full** thuận lợi cho kiểm soát egress tập trung nhưng vẫn phụ thuộc endpoint và đường bypass. **Split** có thể phù hợp khi có quản trị endpoint và secure web/DNS filtering độc lập, nhưng đòi hỏi mô hình trách nhiệm/giám sát rõ ràng.
+The decision is not a binary "full is safe, split is dangerous." **Full** aids centralized egress control yet still depends on endpoints and bypass paths. **Split** can fit well with managed endpoints and independent secure web/DNS filtering, though it demands clear responsibility and monitoring models.
 
-## 5. Đường đi gói tin, route và policy thực sự có hiệu lực
+## 5. Packet paths, routes, and active effective policies
 
-### 5.1. Full tunnel thường sử dụng default route
+### 5.1. Full tunnel commonly uses a default route
 
-Ở mức khái niệm:
+Conceptually:
 
 ~~~text
 IPv4:
   Internal subnet: 10.70.0.0/16 -> VPN
   Internet default: 0.0.0.0/0 -> VPN
-  Reachability to VPN server itself -> đường ISP phù hợp
+  Reachability to VPN server itself -> appropriate ISP path
 
-IPv6, nếu được quản lý đầy đủ:
-  Internet default: ::/0 -> VPN (hoặc chính sách chặn ngoại tuyến)
+IPv6, when fully managed:
+  Internet default: ::/0 -> VPN (or offline block policy)
 ~~~
 
-Một số client có thể triển khai full IPv4 bằng **cặp route cụ thể hơn** (chẳng hạn `0.0.0.0/1` và `128.0.0.0/1`) thay vì thay `0.0.0.0/0` theo cách dễ thấy trong bảng. Vì vậy cần kiểm tra **route lookup tới đích đại diện** và traffic thực tế, không chỉ tìm một dòng default route.
+Some clients implement full IPv4 using **two more specific routes** (such as `0.0.0.0/1` and `128.0.0.0/1`) rather than visibly replacing `0.0.0.0/0`. Therefore inspect **route lookups to representative targets** and live traffic, not just a single default route entry.
 
-Ngoài ra, phải có đường tới địa chỉ public của **VPN gateway** để tunnel tiếp tục hoạt động. Không nên tự xóa host route, sửa metric hoặc đổi default gateway trên thiết bị đang kết nối production chỉ để thử.
+Additionally, a path to the **VPN gateway's public address** must remain outside the tunnel for the tunnel to stay up. Never manually delete host routes, alter metrics, or change default gateways on production-connected endpoints just to test.
 
-### 5.2. Route conflict và mạng tại nhà
+### 5.2. Route conflicts and home networks
 
-Giả sử private service doanh nghiệp dùng `192.168.1.20`, đúng lúc router nhà cũng cấp mạng `192.168.1.0/24`. Nếu VPN chỉ thêm route trùng prefix, OS có thể chọn sai giao diện theo metric, policy routing hoặc cách client kiểm soát route. Hệ quả là không tới được private service hoặc traffic đi nhầm LAN tại nhà.
+Suppose a corporate private service uses `192.168.1.20` while the user's home router also assigns `192.168.1.0/24`. If the VPN simply adds an overlapping prefix route, the OS may pick the wrong interface based on metrics, policy routing, or client route control. The private service becomes unreachable or traffic leaks to the home LAN.
 
-Các hướng xử lý có thể gồm:
+Mitigation approaches include:
 
-- Thiết kế **khối địa chỉ doanh nghiệp có quy hoạch**, tránh những dải phổ biến nếu thực tế khả thi.
-- Thêm route host/per-app cụ thể có kiểm soát khi phù hợp, nhưng tránh tạo ngoại lệ khó duy trì.
-- Dùng application proxy/ZTNA thay vì yêu cầu client route trực tiếp vào subnet chồng lấn.
-- Khi buộc liên thông mạng trùng IP, đánh giá NAT hoặc kiến trúc translation một cách chính thức, có kiểm tra DNS và return path.
+- Designing **planned corporate address blocks**, avoiding overly common home ranges where feasible.
+- Adding controlled host/per-app routes when suitable, avoiding hard-to-maintain exceptions.
+- Using application proxies/ZTNA instead of requiring clients to route directly into overlapping subnets.
+- When forced to interconnect overlapping networks, formally evaluate NAT or translation architectures, checking DNS and return paths.
 
-Không coi việc “đổi subnet router nhà người dùng” là giải pháp có thể áp cho mọi nhân viên và nhà thầu.
+Never treat "telling employees and contractors to renumber their home routers" as a scalable solution.
 
-### 5.3. Return path và firewall state
+### 5.3. Return paths and firewall state
 
-VPN client đến ứng dụng nội bộ không chỉ cần **request route**; phản hồi cũng phải đi đúng đường. Gateway và firewall có thể cần NAT, route cho VPN address pool, policy stateful và kiểm tra anti-spoofing.
+A VPN client reaching an internal app needs more than a **request route**; responses must return along a valid path. Gateways and firewalls may require NAT, routes back to the VPN pool, stateful policies, and anti-spoofing checks.
 
 ~~~mermaid
 flowchart LR
     C["VPN client 10.250.20.15"] -->|"Encrypted tunnel"| G["VPN gateway"]
-    G -->|"Source được route/NAT theo thiết kế"| F["Internal firewall"]
+    G -->|"Source routed/NATed per design"| F["Internal firewall"]
     F --> A["App 10.70.10.20"]
     A -->|"Response route"| F
     F --> G
     G -->|"Tunnel response"| C
 ~~~
 
-Nếu route tới `10.250.20.0/24` không có hoặc NAT/stateful policy sai, client có thể nhận IP VPN và phân giải DNS đúng nhưng vẫn timeout khi kết nối ứng dụng. Trong nhiều kiến trúc VPN có NAT hoặc proxy nên backend **không nhìn thấy trực tiếp IP VPN client**; identity trong application/API và logs cần thiết để điều tra chính xác.
+If the return route to `10.250.20.0/24` is missing or NAT/stateful rules are misconfigured, the client may obtain a VPN IP and resolve DNS yet still time out reaching the app. In many VPN designs with NAT or proxies, the backend **never sees the client's VPN IP directly**; identity in application/API logs is needed for accurate investigations.
 
-### 5.4. Always-on VPN và kill switch
+### 5.4. Always-on VPN and kill switch
 
-Hai cơ chế cần phân biệt:
+Distinguish two mechanisms:
 
-- **Always-on VPN:** client cố gắng tự kết nối và duy trì phiên theo chính sách.
-- **Kill switch / block-outside-tunnel:** client hoặc OS chặn một số luồng khi tunnel không sẵn sàng để tránh vô tình đi ra đường không được phép.
+- **Always-on VPN:** the client attempts to connect automatically and keep the session active per policy.
+- **Kill switch / block-outside-tunnel:** the client or OS blocks selected flows when the tunnel is unavailable to prevent accidental out-of-policy egress.
 
-**Always-on không mặc định có kill switch**, và kill switch có thể có exception (captive portal, khởi tạo VPN, mạng LAN, cứu hộ thiết bị) tùy sản phẩm. Cần kiểm tra trạng thái **trước khi VPN kết nối, lúc mất VPN, sau reconnect, lúc sleep/wake và khi đổi Wi-Fi**. Với split tunnel, một chính sách có thể cố ý cho Internet ngoài tunnel tiếp tục hoạt động, nhưng phải bảo đảm **traffic private không tự chuyển sang tuyến không được phê duyệt**.
+**Always-on does not imply a kill switch by default**, and kill switches may permit exceptions (captive portals, VPN bootstrap, local LAN, device recovery) depending on the product. Test states **before VPN connects, upon disconnect, after reconnect, across sleep/wake, and when switching Wi-Fi**. In split tunnel, policy may intentionally let public Internet continue during drops, while ensuring **private traffic never falls back to unapproved paths**.
 
-## 6. DNS, DoH/DoT và rò rỉ thông tin tên miền
+## 6. DNS, DoH/DoT, and domain name leaks
 
-DNS là chỗ dễ làm cho cấu hình VPN nhìn có vẻ “đúng route” nhưng truy cập vẫn sai.
+DNS is where a VPN setup can look "properly routed" yet still break or leak.
 
-### 6.1. Các mô hình DNS thường gặp
+### 6.1. Common DNS models
 
-| Mô hình | Hành vi dự kiến | Điểm phải kiểm tra |
+| Model | Expected behavior | What to inspect |
 |---|---|---|
-| **Full tunnel + corporate DNS** | DNS của client tới resolver được tổ chức chỉ định qua VPN | Client/browser có dùng resolver riêng? DNS IPv6? |
-| **Split tunnel + split DNS** | Tên private qua resolver nội bộ; tên public theo chính sách ngoài tunnel | Suffix matching, CNAME, cache, NRPT/OS behavior |
-| **Split tunnel + secure DNS agent** | DNS/public browsing được bảo vệ bởi agent/cloud edge riêng | Agent có hoạt động khi VPN ngắt? Log & privacy ra sao? |
-| **App-specific tunnel** | Ứng dụng private dùng DNS/connection theo chính sách của ứng dụng | Helper process, embedded resolver và app update |
+| **Full tunnel + corporate DNS** | Client DNS goes to organization-designated resolver via VPN | Does client/browser use a separate resolver? IPv6 DNS? |
+| **Split tunnel + split DNS** | Private names via internal resolver; public names per out-of-tunnel policy | Suffix matching, CNAMEs, caches, NRPT/OS behavior |
+| **Split tunnel + secure DNS agent** | Public DNS/browsing protected by dedicated agent/cloud edge | Does agent work when VPN drops? Logs & privacy? |
+| **App-specific tunnel** | Private apps use app-scoped DNS/connections | Helper processes, embedded resolvers, and app updates |
 
-**DNS leak** là cách gọi rộng cho truy vấn đi tới resolver hoặc qua đường không theo chính sách kỳ vọng, khiến tên miền nội bộ/nhạy cảm có thể bị tiết lộ hoặc client nhận câu trả lời khác view. Tuy nhiên một truy vấn DNS công khai đi ngoài VPN **không tự là lỗi** nếu chính sách split tunnel chủ động cho phép và bảo vệ riêng.
+**DNS leak** broadly refers to queries reaching resolvers or taking paths outside expected policy, exposing internal/sensitive names or returning wrong-view answers. However, a public DNS query leaving outside the VPN **is not automatically a bug** if split-tunnel policy intentionally permits and protects it separately.
 
-### 6.2. Những lỗi phổ biến
+### 6.2. Common mistakes
 
-1. **Split DNS thiếu suffix:** tên nội bộ được hỏi từ public resolver, có thể nhận NXDOMAIN hoặc địa chỉ public.
-2. **Browser DoH/DoT riêng:** ứng dụng bỏ qua DNS setting của OS, đặc biệt khi kết nối mạng từ xa; cần policy endpoint phù hợp.
-3. **IPv6 DNS ngoài VPN:** dù IPv4 DNS đi tunnel, resolver IPv6 vẫn nhận truy vấn ngoài đường đã định.
-4. **Cache cũ:** client chuyển từ Internet sang VPN nhưng giữ câu trả lời public cho cùng FQDN.
-5. **CNAME chain:** tên private trỏ qua CNAME tới zone hoặc CDN có chính sách khác; resolver và route có thể không cùng ý định.
-6. **DNS64/NAT64 hoặc captive portal:** tên và địa chỉ được biến đổi/điều hướng theo cấu hình mạng; phải phân biệt lỗi bảo mật với hành vi mạng hợp lệ.
-7. **Không đồng bộ policy:** gateway cho route private mới nhưng DNS zone chưa được thêm hoặc ngược lại.
+1. **Split DNS missing suffixes:** internal names hit public resolvers, returning NXDOMAIN or public addresses.
+2. **Browser custom DoH/DoT:** apps bypass OS DNS settings, especially on remote networks; apply matching endpoint policy.
+3. **IPv6 DNS outside VPN:** even when IPv4 DNS traverses the tunnel, IPv6 resolvers receive queries out-of-path.
+4. **Stale cache:** client transitions from Internet to VPN while keeping cached public answers for the same FQDN.
+5. **CNAME chains:** a private name CNAMEs into a zone or CDN with different policies; resolver and route intents may diverge.
+6. **DNS64/NAT64 or captive portals:** names and addresses are rewritten/redirected by network settings; separate security flaws from legitimate network behavior.
+7. **Unsynchronized policies:** gateway adds a new private route without adding the DNS zone, or vice versa.
 
-Với private DNS, cân nhắc **split-horizon DNS** theo VPN/identity/zone. Không dùng hostname “ẩn” làm bảo mật thay cho firewall, segmentation và AuthN/AuthZ. Nếu DNSSEC validation được triển khai, phải bảo đảm private DNS policy không tạo xung đột trust chain ngoài ý định.
+For private DNS, consider **split-horizon DNS** scoped by VPN/identity/zone. Never rely on "hidden" hostnames as security in place of firewalls, segmentation, and AuthN/AuthZ. If DNSSEC validation is deployed, verify private DNS policies do not unintentionally break trust chains.
 
-### 6.3. Không nhầm DNS path và kết nối ứng dụng
+### 6.3. Do not confuse DNS path with application connectivity
 
-Một lần `dig` trả `10.70.10.20` không chứng minh packet HTTPS tới IP đó đã đi tunnel. Cần kiểm tra:
+Running `dig` and getting `10.70.10.20` does not prove HTTPS packets to that IP traverse the tunnel. Check:
 
-- Resolver thực tế có trả lời đúng theo policy không?
-- Route lookup cho IP kết quả có đi interface VPN không?
-- Firewall/gateway có thấy session được cho phép không?
-- TLS tới ứng dụng có xác minh đúng certificate hostname không?
-- Backend có xác thực và phân quyền user/tenant/thiết bị độc lập với VPN IP không?
+- Did the actual resolver answer per policy?
+- Does route lookup for the resulting IP select the VPN interface?
+- Do firewalls/gateways see an allowed session?
+- Does TLS to the application validate the certificate hostname?
+- Does the backend authenticate and authorize user/tenant/device independently of VPN IP?
 
-## 7. IPv6, nhiều interface và các đường bypass
+## 7. IPv6, multi-homing, and bypass paths
 
-### 7.1. IPv4 full tunnel không có nghĩa IPv6 full tunnel
+### 7.1. IPv4 full tunnel does not mean IPv6 full tunnel
 
-Nếu VPN chỉ đưa IPv4 default qua tunnel nhưng OS còn IPv6 Internet route qua router nhà, một ứng dụng có thể dùng địa chỉ **AAAA** và đi trực tiếp ngoài tunnel. Đây có thể là **vi phạm policy** nếu tổ chức kỳ vọng full tunnel cho cả hai stack.
+If a VPN tunnels only the IPv4 default route while the OS retains a direct IPv6 Internet route via the home router, applications can resolve **AAAA** records and exit outside the tunnel. This can be a **policy violation** if the organization expects dual-stack full tunneling.
 
-Với split tunnel cũng tương tự: chỉ route `10.70.0.0/16` không bảo vệ ứng dụng private có IPv6 prefix được cấp. Cần quy hoạch các IPv6 route/policy/ACL theo cùng ranh giới tin cậy, hoặc chặn những luồng không được phép một cách có chủ đích.
+The same applies to split tunnel: routing only `10.70.0.0/16` does not cover private apps assigned an IPv6 prefix. Plan IPv6 routes/policies/ACLs along the same trust boundaries, or deliberately block unauthorized flows.
 
-Ví dụ prefix IPv6 dành riêng cho tài liệu:
+Documentation-reserved IPv6 prefix example:
 
 ~~~text
 Corporate IPv4: 10.70.0.0/16
-Corporate IPv6: 2001:db8:70::/48  # Minh họa, không định tuyến Internet thật
+Corporate IPv6: 2001:db8:70::/48  # Illustrative; not Internet-routable
 Remote VPN IPv4 pool: 10.250.20.0/24
 
 Split tunnel policy:
@@ -270,226 +270,226 @@ Split tunnel policy:
   remaining traffic -> approved local/secure edge policy
 ~~~
 
-`2001:db8::/32` là prefix dùng cho tài liệu. Trong thực tế phải dùng các prefix IPv6 được cấp hợp lệ hoặc ULA được quy hoạch, đồng thời kiểm soát **RA, route precedence và firewall IPv6** trên endpoint.
+`2001:db8::/32` is reserved for documentation. In production, use properly allocated IPv6 prefixes or planned ULA space, while controlling **RA, route precedence, and IPv6 firewalls** on endpoints.
 
 ### 7.2. Multi-homing: Wi-Fi + Ethernet + cellular
 
-Laptop có thể đồng thời có Wi-Fi, Ethernet, modem cellular, adapter ảo Docker/VM và VPN interface. Một số ứng dụng có thể sử dụng proxy hoặc socket binding riêng. Khi có route metric, policy-based routing hoặc network change, **đường đi thực** có thể khác với kết quả chỉ đọc một dòng trong bảng route.
+Laptops often carry Wi-Fi, Ethernet, cellular modems, Docker/VM virtual adapters, and VPN interfaces simultaneously. Certain apps also bind specific sockets or proxies. With route metrics, policy-based routing, or network changes, the **actual path** may differ from reading a single line in a route table.
 
-Kiểm tra các trường hợp:
+Verify scenarios:
 
-- Chuyển từ Wi-Fi công cộng sang hotspot/4G, VPN tự reconnect và giữ policy?
-- Interface phụ có route ưu tiên cao hơn, DNS server khác hoặc IPv6 không?
-- Máy ảo/container dùng NAT/bridge qua host có đi tunnel như kỳ vọng không?
-- Local network exception có cho phép truy cập router nhà/thiết bị IoT không đáng tin?
-- VPN disconnect trong khi ứng dụng giữ session có gây fallback trực tiếp không?
+- Switching public Wi-Fi to hotspot/4G: does VPN auto-reconnect and keep policy?
+- Does a secondary interface hold a higher-priority route, different DNS servers, or IPv6?
+- Do NAT/bridged VMs/containers on the host traverse the tunnel as expected?
+- Do local network exceptions expose untrusted home routers/IoT devices?
+- Does VPN disconnect while an app holds sessions cause direct fallback?
 
-Không dùng một phép thử “IP công khai của trình duyệt” làm bằng chứng tất cả tiến trình đã đi đúng tunnel. Cần **ma trận ứng dụng, giao thức, IPv4/IPv6 và trạng thái kết nối**.
+Never use a single browser "What is my IP?" test as proof all processes traverse the tunnel. Use a **matrix covering apps, protocols, IPv4/IPv6, and connection states**.
 
-## 8. Bảo mật endpoint khi split tunnel và full tunnel
+## 8. Endpoint security across split tunnel and full tunnel
 
-### 8.1. Vì sao split tunnel đòi hỏi đánh giá rủi ro cẩn thận?
+### 8.1. Why split tunnel requires careful risk assessment
 
-Thiết bị được kết nối đồng thời tới Internet/local LAN và VPN doanh nghiệp có thể trở thành **điểm giao giữa hai miền tin cậy**. Nếu endpoint bị xâm nhập, malware có thể sử dụng chính danh tính/phiên VPN được cấp để tiếp cận hệ thống nội bộ. Tuy nhiên, chỉ có split tunnel **không tự biến endpoint thành router chuyển tiếp gói giữa hai mạng**; khả năng bridging/forwarding phụ thuộc cấu hình OS, quyền attacker và firewall.
+A device connected simultaneously to Internet/local LAN and the corporate VPN sits **astride two trust domains**. If the endpoint is compromised, malware can leverage the granted VPN identity/session to reach internal systems. Still, split tunnel alone **does not turn an endpoint into a packet-forwarding router between networks**; bridging/forwarding depends on OS settings, attacker privileges, and firewalls.
 
-Những rủi ro cần đánh giá:
+Risks to assess:
 
-- **Đường web ngoài gateway tổ chức:** thiếu kiểm soát web/DNS/proxy nếu không có endpoint/cloud security tương ứng.
-- **Mạng nhà/khách không tin cậy:** rogue DNS, thiết bị LAN dễ tổn thương, captive portal, Wi-Fi giả, công cụ chia sẻ file.
-- **Phân quyền VPN quá rộng:** khi client đã được xác thực, nó có thể thấy nhiều subnet nếu gateway chỉ dựa vào “connected”.
-- **Endpoint yếu:** thiếu disk encryption, patching, EDR, hardening hoặc có browser extension nguy hiểm.
-- **Lộ dữ liệu khi offline:** ứng dụng tải dữ liệu về máy trước đó, full tunnel không kiểm soát được dữ liệu đã nằm ở endpoint.
+- **Web paths outside corporate gateway:** missing web/DNS/proxy controls without matching endpoint/cloud security.
+- **Untrusted home/guest networks:** rogue DNS, vulnerable LAN gear, captive portals, evil-twin Wi-Fi, file-sharing services.
+- **Overly broad VPN permissions:** once authenticated, a client sees many subnets if the gateway relies solely on "connected."
+- **Weak endpoint hygiene:** missing disk encryption, patching, EDR, hardening, or malicious browser extensions.
+- **Offline data exposure:** apps cache data locally earlier; full tunnel cannot protect files already sitting on disk.
 
-### 8.2. Full tunnel còn cần lớp bảo vệ nào?
+### 8.2. What extra layers does full tunnel still need?
 
-Ngay cả full tunnel, thiết bị có thể bị lây nhiễm qua file, phần mềm hoặc nguồn đã được phép. Kẻ tấn công có thể sử dụng **một tunnel hợp lệ**, hoặc lợi dụng quyền quá rộng phía trong VPN. Nên có:
+Even under full tunnel, a device can be infected via permitted files, software, or sites. Attackers can abuse **a legitimate tunnel** or exploit broad post-VPN permissions. Maintain:
 
-- MFA/conditional access và ràng buộc danh tính user/thiết bị khi hỗ trợ.
-- EDR/host firewall, cập nhật OS/browser, disk encryption và quản lý ứng dụng.
-- Least-privilege authorization trong VPN gateway, zone firewall và ứng dụng.
-- Segmentation theo nhóm tài sản, tenant, dịch vụ, không mở “any internal subnet” cho mọi nhân viên.
-- Audit và khả năng thu hồi token, VPN session, chứng chỉ hoặc credential khi phát hiện sự cố.
-- DLP và chính sách dữ liệu nơi cần; không giả định “qua tunnel” nghĩa là dữ liệu không thể bị sao chép.
+- MFA/conditional access and user/device identity binding where supported.
+- EDR/host firewalls, OS/browser patching, disk encryption, and application control.
+- Least-privilege authorization in VPN gateways, zone firewalls, and apps.
+- Segmentation by asset group, tenant, and service—never open "any internal subnet" to all staff.
+- Auditing and capability to revoke tokens, VPN sessions, certificates, or credentials upon incident detection.
+- DLP and data policies where required; never assume "over a tunnel" prevents data copying.
 
-**Full tunnel không thay thế Zero Trust**, cũng không thay xác thực và phân quyền ứng dụng. VPN thuộc một lớp kết nối; quyền dữ liệu phải được đánh giá lại ở đích.
+**Full tunnel does not replace Zero Trust**, nor application authentication and authorization. A VPN is a connectivity layer; data rights must be re-evaluated at the target.
 
-### 8.3. ZTNA/SASE không đồng nghĩa split tunnel
+### 8.3. ZTNA/SASE is not synonymous with split tunnel
 
-**ZTNA** thường thiết kế quyền truy cập tới **ứng dụng cụ thể dựa trên danh tính/thiết bị/ngữ cảnh**, thay vì mở định tuyến rộng tới mạng nội bộ. **SASE/SSE** có thể kết hợp bảo vệ web/DNS/CASB/ZTNA theo mô hình dịch vụ cloud. Chúng có thể phối hợp với split hoặc full tunnel, nhưng **tên kiến trúc không chỉ ra route thực tế**.
+**ZTNA** typically designs access to **specific applications based on identity/device/context**, avoiding broad internal network routing. **SASE/SSE** combines web/DNS/CASB/ZTNA protections as cloud services. They can pair with either split or full tunnel, yet **architecture buzzwords do not reveal actual routing**.
 
-Khi dùng ZTNA/SASE, vẫn cần hỏi:
+With ZTNA/SASE, still verify:
 
-- Client gửi traffic tới app qua connector, proxy, tunnel hay Internet trực tiếp?
-- Nền tảng có kiểm tra mọi luồng mong muốn, kể cả UDP/QUIC, DNS và IPv6 không?
-- Quyền user/tenant được xác minh ở đâu, thời hạn session và khả năng revoke thế nào?
-- Có đường bypass bằng IP public của origin hoặc subnet private khác không?
+- Does the client reach the app via connector, proxy, tunnel, or direct Internet?
+- Does the platform inspect all target flows, including UDP/QUIC, DNS, and IPv6?
+- Where are user/tenant rights verified, what are session lifetimes, and how does revocation work?
+- Are there bypass paths via origin public IPs or alternate private subnets?
 
-## 9. Chọn mô hình theo công việc và mức kiểm soát
+## 9. Selecting a model by workload and control tier
 
-| Tình huống | Hướng thiết kế có thể cân nhắc | Lý do |
+| Scenario | Design direction to consider | Reason |
 |---|---|---|
-| Nhân viên thiết bị được quản lý, dùng nhiều SaaS video | Split tunnel có chính sách hoặc egress an toàn theo khu vực | Giảm hairpin, giữ EDR/web/DNS control độc lập |
-| Hệ thống yêu cầu web egress qua proxy tập trung | Full tunnel hoặc secure agent/edge bao phủ tương đương | Giảm khác biệt chính sách nhưng cần capacity và HA |
-| Nhà thầu chỉ cần một ứng dụng | App-specific VPN/ZTNA hoặc split scope rất hẹp | Không cấp route rộng vào mạng nội bộ |
-| Tài khoản quản trị hệ thống quan trọng | Kênh đặc quyền riêng, MFA mạnh, bastion/ZTNA và device posture | Hạn chế quyền, giám sát thao tác; tunnel mode không phải biện pháp duy nhất |
-| Client BYOD không quản trị đầy đủ | Ưu tiên quyền tới ứng dụng hẹp qua proxy/ZTNA; không mặc nhiên cấp full LAN VPN | Giảm rủi ro từ endpoint không biết trạng thái |
-| Workload có IP private cố định và không có SaaS dependency | Split include theo prefix private hoặc full tùy policy | Dễ quản lý đường route; vẫn phải kiểm tra DNS và ACL |
-| Dịch vụ cần truy cập tài nguyên local tại nhà | Chọn local exception có đánh giá rủi ro | Tránh phá chức năng printer/Internet mà không mở quá quyền |
+| Managed-device employees using heavy SaaS video | Policy-governed split tunnel or regional secure egress | Avoids hairpinning while keeping independent EDR/web/DNS controls |
+| Environments requiring centralized proxy web egress | Full tunnel or equivalent secure agent/edge coverage | Minimizes policy gaps, though needs capacity and HA |
+| Contractors needing only one app | App-specific VPN/ZTNA or ultra-narrow split scope | Avoids granting broad internal network routes |
+| Privileged system administrators | Dedicated privileged channel, strong MFA, bastion/ZTNA, and posture | Restricts rights and logs actions; tunnel mode is not the sole defense |
+| Unmanaged BYOD clients | Prefer narrow app access via proxy/ZTNA; avoid default full LAN VPN | Limits risk from endpoints of unknown state |
+| Workloads with fixed private IPs and no SaaS dependencies | Prefix-based split include or full per policy | Simplifies routing; still verify DNS and ACLs |
+| Services needing home local resources | Risk-assessed local exceptions | Keeps printers/Internet working without over-granting rights |
 
-Không quyết định “toàn công ty dùng split” hoặc “toàn công ty dùng full” chỉ vì sở thích cá nhân. Cần phân loại **vai trò, loại thiết bị, dữ liệu, địa điểm, ứng dụng và quy định tuân thủ**. Một tổ chức có thể dùng nhiều profile VPN với chính sách khác nhau, nhưng phải tránh profile chồng lấn hoặc không có owner.
+Do not mandate "company-wide split" or "company-wide full" by personal preference. Classify **roles, device types, data sensitivity, locations, apps, and compliance rules**. An organization can maintain multiple VPN profiles with distinct policies, provided overlapping or unowned profiles are avoided.
 
-## 10. Capacity planning và trải nghiệm người dùng
+## 10. Capacity planning and user experience
 
-### 10.1. Tại sao full tunnel có thể tạo điểm nghẽn?
+### 10.1. Why can full tunnel create bottlenecks?
 
-Giả sử có **2.000 nhân viên đồng thời**, trung bình mỗi người dùng khoảng **3 Mbit/s** traffic Internet và ứng dụng. Nếu toàn bộ lưu lượng này đi full tunnel, thông lượng lý thuyết cần xử lý trong thời điểm đo là:
+Suppose there are **2,000 concurrent employees**, each averaging **3 Mbit/s** of Internet and application traffic. If all traffic traverses full tunnel, theoretical throughput needed at the measured point is:
 
 \[
 2{,}000 \times 3\ \mathrm{Mbit/s} = 6{,}000\ \mathrm{Mbit/s} = 6\ \mathrm{Gbit/s}.
 \]
 
-Đây **không phải thông số capacity đủ để mua thiết bị**: còn phải xét peak/burst, encryption throughput, packet/s, concurrent sessions, TLS handshake, overhead encapsulation, bidirectional traffic, gateway failover, VPN licenses, proxy/firewall inspection và headroom.
+This is **not enough on its own to size hardware**: also factor peak/burst ratios, encryption throughput, packets/s, concurrent sessions, TLS handshakes, encapsulation overhead, bidirectional flows, gateway failover, VPN licenses, proxy/firewall inspection, and headroom.
 
-Nếu split tunnel chỉ đưa trung bình **0,6 Mbit/s/người** của lưu lượng private qua gateway, tổng trung bình minh họa là:
+If split tunnel sends only an average **0.6 Mbit/s/user** of private traffic through the gateway, the illustrative average is:
 
 \[
 2{,}000 \times 0{,}6\ \mathrm{Mbit/s} = 1{,}2\ \mathrm{Gbit/s}.
 \]
 
-Như vậy đường VPN có thể giảm tải đáng kể, nhưng phần lưu lượng trực tiếp phải được kiểm soát bằng lớp khác theo policy, và các chỉ số sử dụng dữ liệu cần được đo thay vì suy luận từ nhãn ứng dụng.
+VPN load drops significantly, yet direct traffic must be governed by other policy layers, and actual traffic metrics should be measured rather than guessed from app labels.
 
-### 10.2. Các số liệu nên đo trước khi chọn
+### 10.2. Metrics to measure before deciding
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| **VPN concurrent users** | Bao nhiêu phiên đang hoạt động lúc cao điểm, có bao nhiêu thiết bị/user? |
-| **Ingress/egress bps và pps** | Gateway có đủ năng lực khi nhiều người tải file hoặc họp không? |
-| **RTT/jitter/loss** | Route tới SaaS có vòng qua data center xa không? |
-| **MTU/MSS và retransmission** | Tunnel overhead có gây fragmentation/PMTU black-hole không? |
-| **Gateway CPU, crypto và session table** | Thiết bị đang nghẽn vì mã hóa, chuyển tiếp hay xử lý state? |
-| **DNS latency và failure rate** | Split DNS/forwarder có chậm hoặc trả sai view không? |
-| **Application SLO** | Login, business API, video, voice, upload có bị ảnh hưởng không? |
-| **Security coverage** | Traffic nào được giám sát qua proxy/EDR/DNS/firewall/SOC? |
+| **VPN concurrent users** | How many active sessions at peak, and how many devices per user? |
+| **Ingress/egress bps and pps** | Can gateways handle simultaneous file transfers or meetings? |
+| **RTT/jitter/loss** | Do SaaS routes detour through a distant data center? |
+| **MTU/MSS and retransmissions** | Does tunnel overhead trigger fragmentation or PMTU black-holes? |
+| **Gateway CPU, crypto, and session tables** | Is the bottleneck encryption, forwarding, or state tracking? |
+| **DNS latency and failure rate** | Are split DNS/forwarders slow or returning wrong views? |
+| **Application SLO** | Are logins, business APIs, video, voice, and uploads degraded? |
+| **Security coverage** | Which traffic is monitored by proxy/EDR/DNS/firewall/SOC? |
 
-### 10.3. MTU, encapsulation và TCP MSS
+### 10.3. MTU, encapsulation, and TCP MSS
 
-VPN thêm header/overhead nên **effective path MTU** có thể thấp hơn đường vật lý. Nếu packet quá lớn và Path MTU Discovery hoạt động không đúng, có thể thấy **một số web/app chạy, số khác timeout hoặc upload lớn lỗi**.
+VPN adds headers/overhead, so **effective path MTU** is lower than the physical link. If packets exceed it and Path MTU Discovery malfunctions, **some sites/apps work while others time out or fail large uploads**.
 
-Các nguyên tắc:
+Principles:
 
-- Kiểm tra MTU/MSS theo giao thức và nền tảng; không dùng một giá trị “chuẩn” cho mọi VPN.
-- Không chặn toàn bộ ICMP/ICMPv6 có vai trò cần thiết cho PMTU chỉ vì lo bảo mật.
-- Đo TCP retransmission và độ trễ khi qua tunnel, đặc biệt video/voice và ứng dụng dùng UDP.
-- Tính đường đi qua NAT, firewall, IPv6 và proxy; một số sản phẩm có tự điều chỉnh MSS nhưng không nên giả định.
+- Validate MTU/MSS per protocol and platform; no single value fits all VPNs.
+- Do not block all ICMP/ICMPv6 essential for PMTUD purely out of caution.
+- Measure TCP retransmissions and latency over the tunnel, especially for video/voice and UDP apps.
+- Account for NAT, firewalls, IPv6, and proxies; some products adjust MSS automatically, yet never assume it.
 
-## 11. Threat modeling: các điểm thất bại thường gặp
+## 11. Threat modeling: common failure points
 
-| ID | Rủi ro / boundary | Kịch bản | Biện pháp và phép kiểm chứng |
+| ID | Risk / boundary | Scenario | Mitigation and verification |
 |---|---|---|---|
-| V01 | **IPv6 bypass** | IPv4 full tunnel nhưng AAAA đi trực tiếp | Kiểm tra `::/0`, route lookup IPv6, DNS và egress policy |
-| V02 | **DNS leak** | Private domain bị hỏi ngoài đường được phép | Split DNS suffix, DoH/DoT policy, resolver logs |
-| V03 | **Route conflict** | Home LAN trùng corporate prefix | IPAM, route lookup, điều hướng app/proxy phù hợp |
-| V04 | **Endpoint compromise** | Malware dùng VPN session hợp lệ | EDR, MFA, posture, least privilege, segment nội bộ |
-| V05 | **Overprivileged VPN pool** | Mọi remote user vào được server/management | Zone firewall, role-based network access, AuthZ ở app |
-| V06 | **Misconfigured kill switch** | Tunnel mất và traffic private đi route ngoài ý muốn | Test disconnect/reconnect, OS firewall policy |
-| V07 | **Local LAN exposure** | Thiết bị gia đình không tin cậy truy cập laptop đang VPN | Host firewall, share settings, local exception hẹp |
-| V08 | **SaaS direct egress blind spot** | Split direct nhưng web/DNS controls chỉ đặt tại data center | Secure endpoint/cloud egress, log coverage review |
-| V09 | **Full tunnel bottleneck** | VPN gateway/ISP/proxy quá tải khi hội họp | Capacity, HA, khu vực egress, QoS và SLO |
-| V10 | **Broken return path** | Internal app không có route/NAT đúng về VPN pool | Kiểm tra route, firewall state, NAT/session logs |
-| V11 | **Credential/session theft** | Kẻ xấu dùng account/chứng chỉ VPN | MFA, device binding khi hỗ trợ, revoke, anomaly monitoring |
-| V12 | **Origin bypass** | Ứng dụng private có IP public không qua gateway | Firewall, private ingress, authentication và inventory |
-| V13 | **Policy drift** | Route/DNS exception cũ không còn hợp với cloud/CDN | Owner, versioning, rule review, regression tests |
-| V14 | **Multi-interface path** | VPN Wi-Fi ổn nhưng cellular/VM đi sai đường | Kiểm thử nhiều NIC, IPv4/IPv6, process và app |
-| V15 | **Captive portal / onboarding** | Full tunnel chặn portal trước khi đăng nhập mạng khách | Bootstrap exception có phạm vi, an toàn và test |
-| V16 | **Log identity mismatch** | NAT/proxy làm mọi user có cùng IP gateway | Correlate VPN session, IdP, firewall and application IDs |
+| V01 | **IPv6 bypass** | IPv4 full tunnel while AAAA exits direct | Check `::/0`, IPv6 route lookup, DNS, and egress policy |
+| V02 | **DNS leak** | Private domains queried outside permitted path | Split DNS suffixes, DoH/DoT policy, resolver logs |
+| V03 | **Route conflict** | Home LAN overlaps corporate prefix | IPAM, route lookup, app/proxy steering as suitable |
+| V04 | **Endpoint compromise** | Malware uses valid VPN session | EDR, MFA, posture, least privilege, internal segmentation |
+| V05 | **Overprivileged VPN pool** | All remote users reach servers/management | Zone firewalls, role-based network access, app AuthZ |
+| V06 | **Misconfigured kill switch** | Tunnel drops and private traffic takes unintended route | Disconnect/reconnect tests, OS firewall policies |
+| V07 | **Local LAN exposure** | Untrusted home gear probes VPN-connected laptop | Host firewall, sharing settings, narrow local exceptions |
+| V08 | **SaaS direct egress blind spot** | Split direct while web/DNS controls exist only at data center | Secure endpoint/cloud egress, log coverage review |
+| V09 | **Full tunnel bottleneck** | VPN gateway/ISP/proxy saturated during meetings | Capacity, HA, regional egress, QoS, and SLOs |
+| V10 | **Broken return path** | Internal app lacks return route/NAT to VPN pool | Inspect routes, firewall state, NAT/session logs |
+| V11 | **Credential/session theft** | Attacker abuses VPN account/certificate | MFA, device binding where supported, revocation, anomaly monitoring |
+| V12 | **Origin bypass** | Private app exposes public IP bypassing gateway | Firewalls, private ingress, authentication, and inventory |
+| V13 | **Policy drift** | Old route/DNS exceptions diverge from cloud/CDNs | Owners, versioning, rule reviews, regression tests |
+| V14 | **Multi-interface path** | Wi-Fi VPN works yet cellular/VM takes wrong path | Multi-NIC, IPv4/IPv6, process, and app testing |
+| V15 | **Captive portal / onboarding** | Full tunnel blocks portal before guest Wi-Fi sign-in | Scoped, safe bootstrap exception and testing |
+| V16 | **Log identity mismatch** | NAT/proxy gives all users the same gateway IP | Correlate VPN session, IdP, firewall, and application IDs |
 
-### 11.1. Không suy ra an toàn từ một địa chỉ egress
+### 11.1. Never infer safety from a single egress address
 
-Một website “What is my IP?” cho thấy địa chỉ IP mà **một request cụ thể** xuất hiện trên Internet. Nó không chứng minh những ứng dụng khác, những đích IPv6, DNS, local routes hoặc traffic từ máy ảo đều qua cùng đường.
+A "What is my IP?" website shows the IP that **one specific request** presents on the Internet. It does not prove other apps, IPv6 targets, DNS, local routes, or VM traffic take the same path.
 
-Một kết luận về mô hình tunnel nên dựa vào **route và policy, kiểm thử từng loại lưu lượng, telemetry của VPN gateway/firewall/endpoint, và kết quả ứng dụng**, với sự đồng ý và quyền kiểm tra thích hợp.
+Conclusions about a tunnel model must rely on **routes and policies, per-traffic-type tests, VPN gateway/firewall/endpoint telemetry, and application outcomes**, conducted with proper consent and authorization.
 
-### 11.2. Ví dụ sự cố: split tunnel bị chồng lấn route
+### 11.2. Incident example: split tunnel route overlap
 
 ~~~mermaid
 flowchart TD
-    A["Nhân viên báo intranet timeout"] --> B["Kiểm tra VPN authentication/session"]
-    B --> C{"DNS private name đúng?"}
-    C -->|"Không"| D["Kiểm tra resolver, suffix, DoH và cache"]
-    C -->|"Có"| E["Route lookup cho IP đích"]
-    E --> F{"Có đi VPN theo chính sách?"}
-    F -->|"Không"| G["Phân tích local subnet, metric, IPv6, per-app policy"]
-    F -->|"Có"| H["Kiểm tra firewall, return path, AuthZ và app SLO"]
-    D --> I["Đối chiếu logs và sửa nhỏ nhất có thể"]
+    A["Employee reports intranet timeout"] --> B["Check VPN authentication/session"]
+    B --> C{"Private DNS name right?"}
+    C -->|"No"| D["Check resolver, suffix, DoH, and cache"]
+    C -->|"Yes"| E["Route lookup for target IP"]
+    E --> F{"Routes via VPN per policy?"}
+    F -->|"No"| G["Analyze local subnet, metric, IPv6, per-app policy"]
+    F -->|"Yes"| H["Check firewall, return path, AuthZ, and app SLO"]
+    D --> I["Correlate logs and apply minimal fix"]
     G --> I
     H --> I
-    I --> J["Regression tests và rollback nếu cần"]
+    I --> J["Regression tests and rollback if needed"]
 ~~~
 
-## 12. Kiểm tra đường đi bằng các lệnh chỉ đọc
+## 12. Checking paths with read-only commands
 
-Chỉ thực hiện trên **endpoint và mạng được quyền kiểm tra**. Các địa chỉ trong ví dụ là dải dành cho tài liệu hoặc private lab; các lệnh dưới đây **không tự đổi route, DNS hay VPN profile**.
+Run only on **endpoints and networks you are authorized to test**. Example addresses are documentation or private lab ranges; commands below **do not modify routes, DNS, or VPN profiles**.
 
 ### 12.1. Windows PowerShell
 
 ~~~powershell
-# Liệt kê interface, IP, gateway và DNS đang có.
+# List active interfaces, IPs, gateways, and DNS.
 Get-NetIPConfiguration
 Get-DnsClientServerAddress
 
-# Liệt kê route IPv4/IPv6 và các thông số quyết định đường đi.
+# List IPv4/IPv6 routes and path selection attributes.
 Get-NetRoute |
   Select-Object DestinationPrefix, NextHop, InterfaceAlias, RouteMetric |
   Sort-Object DestinationPrefix
 
-# Thông tin VPN profile của người dùng hiện tại (nếu là Windows VPN native).
+# Current user's VPN profiles (if Windows native VPN).
 Get-VpnConnection
 
-# Chỉ kiểm tra tên private bằng resolver đã được cấp quyền.
+# Query only private names via authorized resolvers.
 Resolve-DnsName -Name "intranet.corp.example.test" -Type A
 Resolve-DnsName -Name "intranet.corp.example.test" -Type AAAA
 ~~~
 
-`Get-VpnConnection` chỉ phản ánh profile mà cmdlet Windows quản lý, **không liệt kê đầy đủ mọi VPN client bên thứ ba**. Tùy phiên bản Windows, quyền và endpoint policy, một số cmdlet có thể không sẵn có. Khi dùng PowerShell từ xa, cần đối chiếu route **ngay trên máy đang thực sự kết nối VPN**.
+`Get-VpnConnection` reflects only profiles managed by the Windows cmdlet, **not all third-party VPN clients**. Availability of cmdlets depends on Windows edition, privileges, and endpoint policies. When running PowerShell remotely, inspect routes **directly on the machine actually connected to VPN**.
 
 ### 12.2. Linux
 
 ~~~bash
-# Xem các interface và địa chỉ đang được cấp.
+# View interfaces and assigned addresses.
 ip -br address
 
-# Đọc bảng route; lưu ý một số VPN dùng nhiều bảng/policy routing.
+# Read route tables; note some VPNs use multiple tables/policy routing.
 ip -4 route show
 ip -6 route show
 ip rule show
 
-# Xem route lookup cho một private và một public IPv4 destination.
+# Check route lookup for a private and a public IPv4 destination.
 ip route get 10.70.10.20
 ip route get 198.51.100.80
 
-# Xem route lookup IPv6 ví dụ theo prefix tài liệu.
+# Check IPv6 route lookup using documentation prefix.
 ip -6 route get 2001:db8:70::20
 
-# Resolver theo từng interface (nếu dùng systemd-resolved).
+# Per-interface resolvers (if using systemd-resolved).
 resolvectl status
 ~~~
 
-Lệnh `ip route get` kiểm tra quyết định route theo điều kiện truy vấn mặc định tại thời điểm đó; **không phải bằng chứng packet đã được ứng dụng gửi thành công**, đặc biệt nếu có per-process VPN, namespace/container, proxy, OS firewall hoặc routing theo mark. Khi có nhiều policy tables, cần tham chiếu cách client VPN quản lý route trong logs/công cụ chính thức.
+`ip route get` checks routing decisions under default query conditions at that moment; **it does not prove application packets succeed**, especially with per-process VPNs, namespaces/containers, proxies, OS firewalls, or mark-based routing. With multiple policy tables, consult official VPN client tools/logs on how routes are managed.
 
-### 12.3. Quy trình quan sát thực tế
+### 12.3. Practical observation procedure
 
-1. Ghi **VPN profile, chế độ tunnel, user role, phiên bản client, endpoint OS, thời gian và mạng truy cập**.
-2. Kiểm tra DNS answer của tên private và public bằng resolver thực được thiết bị dùng.
-3. Kiểm tra route tới **IP kết quả phân giải**, không chỉ gateway chung.
-4. Kiểm tra ứng dụng kết nối được và **đúng quyền**; đối chiếu request ID, firewall/action và authentication logs.
-5. Lặp lại trên IPv4/IPv6, Wi-Fi/Ethernet/cellular và trạng thái reconnect.
-6. Thử khi VPN tắt/ngắt **theo kế hoạch được phê duyệt**; không làm gián đoạn máy người dùng đang vận hành dịch vụ quan trọng.
+1. Record **VPN profile, tunnel mode, user role, client version, endpoint OS, timestamp, and access network**.
+2. Check DNS answers for private and public names using the device's actual resolver.
+3. Check the route to the **resolved IP**, not just the generic gateway.
+4. Check application connectivity and **correct permissions**; correlate request IDs, firewall actions, and authentication logs.
+5. Repeat across IPv4/IPv6, Wi-Fi/Ethernet/cellular, and reconnect states.
+6. Test VPN off/disconnect **under an approved plan**; never disrupt machines running critical services.
 
-Không tự thay default route, tắt host firewall, tắt DNS validation hay can thiệp vào VPN của tổ chức chỉ để “chứng minh split tunnel”.
+Never change default routes, disable host firewalls, turn off DNS validation, or tamper with corporate VPNs just to "prove split tunnel."
 
-## 13. Thiết kế chính sách tunnel có thể audit
+## 13. Designing an auditable tunnel policy
 
-Tài liệu sau là **pseudo-policy dùng để thảo luận yêu cầu**, không phải cấu hình có thể triển khai trực tiếp cho bất kỳ sản phẩm VPN nào:
+The following is a **pseudo-policy for requirements discussion**, not a directly deployable config for any VPN product:
 
 ~~~yaml
 policyId: REMOTE-ACCESS-EMPLOYEE-001
@@ -504,7 +504,7 @@ tunnel:
   ipv4Includes:
     - 10.70.0.0/16
   ipv6Includes:
-    - 2001:db8:70::/48  # Prefix chỉ dành cho tài liệu
+    - 2001:db8:70::/48  # Documentation-only prefix
   internetTraffic:
     path: approved-local-egress-with-endpoint-security
   localLan:
@@ -531,128 +531,128 @@ owner: network-security-team
 review: on-new-app-or-routing-change
 ~~~
 
-**Các trường trong YAML không tự enforce bảo mật.** Ví dụ `privateTraffic: block-when-vpn-unavailable` chỉ là **yêu cầu**; phải cấu hình và thử trên OS/VPN product thực tế. `approved-local-egress-with-endpoint-security` yêu cầu tổ chức có agent/web/DNS control hoạt động, không phải tự nhiên được bảo vệ chỉ vì ghi trong file.
+**YAML fields do not enforce security by themselves.** For instance, `privateTraffic: block-when-vpn-unavailable` is only a **requirement**; it must be configured and tested on actual OSes/VPN products. `approved-local-egress-with-endpoint-security` requires active agent/web/DNS controls, not merely listing it in a file.
 
-### 13.1. Gắn policy với điều kiện vận hành
+### 13.1. Tying policy to operational conditions
 
-| Trường trong hồ sơ | Câu hỏi kiểm chứng |
+| Record field | Verification question |
 |---|---|
-| **Owner và version** | Ai phê duyệt thay đổi route/DNS/app exception? Có rollback? |
-| **User/device scope** | User bị thu hồi hoặc thiết bị không đạt posture có bị từ chối truy cập? |
-| **Routing includes/excludes** | Prefix hiện tại còn đầy đủ không? Cloud service mới có được đưa vào? |
-| **DNS policy** | Split-horizon đúng view và IPv4/IPv6 không rò rỉ ngoài phạm vi? |
-| **Egress security** | Traffic Internet direct có được bảo vệ bởi agent/proxy/cloud edge đã chọn? |
-| **Failure mode** | Mất VPN, đổi Wi-Fi, sleep/wake có fallback sai policy không? |
-| **Monitoring** | SOC có phân biệt traffic qua gateway và direct traffic theo quyền riêng tư phù hợp? |
+| **Owner and version** | Who approves route/DNS/app exceptions? Is rollback ready? |
+| **User/device scope** | Are revoked users or non-compliant devices denied access? |
+| **Routing includes/excludes** | Are current prefixes complete? Were new cloud services added? |
+| **DNS policy** | Is split-horizon returning the right view with no IPv4/IPv6 leaks? |
+| **Egress security** | Is direct Internet traffic protected by the chosen agent/proxy/cloud edge? |
+| **Failure mode** | Do VPN loss, Wi-Fi switch, or sleep/wake cause unsafe fallback? |
+| **Monitoring** | Can SOC distinguish gateway traffic from direct traffic with proper privacy? |
 
-## 14. Ma trận kiểm thử trước khi rollout
+## 14. Pre-rollout test matrix
 
-| ID | Môi trường/luồng | Kết quả mong muốn | Bằng chứng |
+| ID | Environment/flow | Expected outcome | Evidence |
 |---|---|---|---|
-| P01 | Split: private IPv4 `10.70.10.20` | Đi tunnel; nếu được cấp quyền thì kết nối thành công | Route lookup, VPN/firewall logs, app result |
-| P02 | Split: public IPv4 `198.51.100.80` | Đi đường egress theo policy split, không qua gateway nội bộ ngoài ý định | Route/egress observation phù hợp |
-| P03 | Full: public Internet | Đi qua egress tổ chức theo policy, cả DNS liên quan | VPN gateway/proxy/firewall telemetry |
-| N01 | User chưa có quyền quản trị | Truy cập management zone | Bị từ chối dù VPN connected |
-| P04 | Private FQDN | DNS trả đúng private answer; route tới IP qua VPN | Resolver logs, route, TLS/application |
-| N02 | Private FQDN từ resolver công khai ngoài phạm vi | Không lộ dữ liệu private ngoài chính sách | Public DNS answer, DNS policy logs |
-| P05 | IPv6 private app | Được route và authorize đúng nếu có IPv6 VPN | AAAA/IPv6 route/firewall |
-| N03 | IPv6 ngoài VPN trong profile full bắt buộc | Bị route qua VPN hoặc chặn theo policy, không rò ra ngoài | IPv6 route và egress logs |
-| P06 | Split public SaaS/video | Hoạt động đúng latency/jitter và egress security | App SLO, agent/web security logs |
-| N04 | VPN disconnect/reconnect | Private traffic không fallback ra ngoài; Internet hành xử theo profile | Endpoint route/firewall state, VPN logs |
-| N05 | Home LAN trùng IP corp | Không gửi private data nhầm LAN; có kế hoạch xử lý conflict | Route, test đích đại diện, failure message |
-| P07 | Chuyển Wi-Fi → cellular | Tunnel phục hồi, giữ đúng route/DNS/role | Client logs và app connectivity |
-| N06 | Browser DoH/DoT riêng | Tuân thủ chính sách tên miền nội bộ; không bypass không được phép | Browser/OS resolver policy |
-| N07 | VM/container cùng endpoint | Không truy cập private zone trái chính sách | Namespace/VM route và access tests |
-| P08 | Gateway failover được thử trong lab | Traffic còn được xử lý theo HA/fail mode đã công bố | HA logs, SLO, packet loss, recovery |
-| N08 | Gateway/app origin có public route phụ | Không bypass kiểm soát bằng direct IP | Firewall, ingress, app AuthZ |
-| P09 | Sau thay đổi route/DNS | Quan sát và rollback về policy trước nếu tiêu chí fail | Version diff, change ticket, test results |
+| P01 | Split: private IPv4 `10.70.10.20` | Enters tunnel; if authorized, connection succeeds | Route lookup, VPN/firewall logs, app result |
+| P02 | Split: public IPv4 `198.51.100.80` | Takes split egress path without unintended corporate detour | Suitable route/egress observation |
+| P03 | Full: public Internet | Traverses corporate egress per policy, including related DNS | VPN gateway/proxy/firewall telemetry |
+| N01 | Non-admin user | Accesses management zone | Denied even while VPN is connected |
+| P04 | Private FQDN | DNS returns proper private answer; IP routes over VPN | Resolver logs, routes, TLS/application |
+| N02 | Private FQDN from out-of-scope public resolver | Private data not exposed outside policy | Public DNS answer, DNS policy logs |
+| P05 | IPv6 private app | Routed and authorized properly if IPv6 VPN enabled | AAAA/IPv6 routes/firewalls |
+| N03 | Out-of-VPN IPv6 under mandatory full profile | Routed via VPN or blocked per policy; no leaks | IPv6 routes and egress logs |
+| P06 | Split public SaaS/video | Meets latency/jitter and egress security targets | App SLOs, agent/web security logs |
+| N04 | VPN disconnect/reconnect | Private traffic never falls back outside; Internet follows profile | Endpoint route/firewall state, VPN logs |
+| N05 | Home LAN overlapping corp IP | Private data not misrouted to LAN; conflict plan works | Routes, representative target test, error message |
+| P07 | Wi-Fi → cellular switch | Tunnel recovers preserving routes/DNS/role | Client logs and app connectivity |
+| N06 | Browser custom DoH/DoT | Complies with internal domain policy; no unauthorized bypass | Browser/OS resolver policy |
+| N07 | VM/container on same endpoint | Cannot reach private zones against policy | Namespace/VM route and access tests |
+| P08 | Lab gateway failover test | Traffic handled per published HA/fail mode | HA logs, SLOs, packet loss, recovery |
+| N08 | App/gateway origin with secondary public route | Controls cannot be bypassed via direct IP | Firewalls, ingress, app AuthZ |
+| P09 | Post route/DNS change | Monitor and roll back to prior policy if criteria fail | Version diff, change ticket, test results |
 
-**Một negative test phải có điểm đối chứng.** Ví dụ kết nối quản trị thất bại vì server đang tắt không chứng minh firewall chặn đúng. Cần ghi nhận firewall action và thử từ một role hợp lệ nếu quy trình kiểm thử cho phép.
+**Negative tests need a control reference.** For example, an admin connection failing because the server is powered down does not prove the firewall blocked it. Record the firewall action and verify from a valid role if testing procedures permit.
 
-## 15. Quy trình thay đổi split/full tunnel an toàn
+## 15. Safe split/full tunnel change procedure
 
-### Bước 1 — Kiểm kê tài sản và data flow
+### Step 1 — Inventory assets and data flows
 
-Liệt kê private network, cloud VPC/VNet, ứng dụng, SaaS, quản trị, DNS, proxy, VPN pool, split-horizon zones, IPv6 và local LAN exceptions. Có chủ sở hữu từng nhóm tài nguyên. Dựng DFD minh họa cả **đường request, response và identity**.
+List private networks, cloud VPCs/VNets, apps, SaaS, management, DNS, proxies, VPN pools, split-horizon zones, IPv6, and local LAN exceptions. Assign owners to each resource group. Build a DFD covering **request, response, and identity paths**.
 
-### Bước 2 — Phân loại người dùng và thiết bị
+### Step 2 — Classify users and devices
 
-Xác định nhóm employee, contractor, admin, BYOD và thiết bị quản lý; tách quyền network theo vai trò, nhất là truy cập quản trị. Thiết lập MFA, posture và quy trình thu hồi quyền phù hợp trước khi mở bất kỳ route mới nào.
+Identify employees, contractors, admins, BYOD, and managed devices; separate network permissions by role, especially admin access. Enforce MFA, posture, and revocation processes before opening any new routes.
 
-### Bước 3 — Chọn đường đi và lớp bảo vệ bù trừ
+### Step 3 — Select paths and compensating controls
 
-Đánh giá full hay split bằng rủi ro, performance và coverage. Với split, xác minh web/DNS/endpoint security bảo vệ luồng ngoài tunnel. Với full, tính capacity gateway/egress/HA và tác động SaaS/video. Kiểm tra cả IPv6, local LAN và ứng dụng dùng proxy/DoH.
+Weigh full vs. split by risk, performance, and coverage. For split, verify web/DNS/endpoint controls protect out-of-tunnel flows. For full, size gateway/egress/HA capacity and SaaS/video impact. Verify IPv6, local LAN, and proxy/DoH apps.
 
-### Bước 4 — Dựng baseline và test
+### Step 4 — Establish baseline and test
 
-Đo VPN throughput, latency/jitter, DNS failure, login success, app errors, firewall denied flows và endpoint health. Tạo bộ positive/negative tests theo ma trận, chạy ở lab hoặc canary nhóm được phép.
+Measure VPN throughput, latency/jitter, DNS failures, login success, app errors, firewall denials, and endpoint health. Create positive/negative tests from the matrix and run them in lab or an authorized canary group.
 
-### Bước 5 — Thay đổi nhỏ, có version và rollback
+### Step 5 — Small, versioned changes with rollback
 
-Ghi policy diff, người phê duyệt, thời điểm, tiêu chí rollback. Tránh một bước đổi toàn bộ nhân viên sang full tunnel mà không có gateway capacity dự phòng; tránh một lần mở split route ngoài phạm vi rồi mất khả năng giám sát.
+Record policy diffs, approvers, timestamps, and rollback criteria. Avoid flipping all staff to full tunnel without standby gateway capacity; avoid opening broad split routes without monitoring coverage.
 
-### Bước 6 — Theo dõi sau rollout
+### Step 6 — Monitor post-rollout
 
-Đối chiếu **route/DNS thực tế trên client**, VPN gateway/firewall logs, EDR/web security health và SLO của ứng dụng. Khi có đường sai, ưu tiên khoanh vùng prefix/role/client cụ thể và khôi phục policy; không tùy tiện tắt firewall/EDR.
+Verify **actual client routes/DNS**, VPN gateway/firewall logs, EDR/web security health, and app SLOs. When misrouting occurs, isolate the affected prefix/role/client and restore policy; never disable firewalls or EDR arbitrarily.
 
-### Bước 7 — Review định kỳ
+### Step 7 — Periodic reviews
 
-Khi thêm cloud subnet, tenant, SaaS/CDN, thay IdP, cập nhật client OS, dùng IPv6 hoặc thay mạng nhà cung cấp, review lại route, DNS suffix, bypass, client posture và quyền tài nguyên. Một policy đúng hôm nay có thể **drift** khi địa chỉ/tên miền và đường mạng thay đổi.
+Whenever adding cloud subnets, tenants, SaaS/CDNs, switching IdPs, updating client OSes, adopting IPv6, or changing carriers, re-verify routes, DNS suffixes, bypasses, client posture, and resource permissions. A policy valid today can **drift** as addresses, domains, and paths evolve.
 
-## 16. Bài tập tình huống: VPN nhanh hơn nhưng còn đúng boundary không?
+## 16. Case exercise: faster VPN, but are boundaries still intact?
 
-**Bối cảnh:** Công ty có 1.500 nhân viên làm việc từ xa. Ứng dụng `intranet.corp.example.test` sử dụng IP private `10.70.10.20`, hệ thống quản trị ở `10.70.50.0/24`. Trong chế độ full tunnel trước đây, mọi người gặp giật hình khi họp trực tuyến và VPN gateway gần mức bão hòa vào giờ cao điểm. Đội network dự định cho SaaS đi trực tiếp bằng split tunnel nhưng giữ route `10.70.0.0/16` qua VPN.
+**Context:** A company has 1,500 remote employees. The app `intranet.corp.example.test` uses private IP `10.70.10.20`, and management systems sit in `10.70.50.0/24`. Previously in full tunnel mode, users saw video meeting stutter and the VPN gateway neared saturation at peak hours. The network team plans to route SaaS directly via split tunnel while keeping `10.70.0.0/16` routed over VPN.
 
-**Dữ kiện bổ sung:**
+**Additional facts:**
 
-| Quan sát | Câu hỏi cần đặt |
+| Observation | Question to ask |
 |---|---|
-| Nhân viên mở private app đúng khi ở văn phòng | Khi ở nhà, split DNS/route có đổi không? |
-| Một số người dùng mạng nhà `10.70.0.0/16` | Có route conflict; có giải pháp per-app/renumber phù hợp? |
-| Browser dùng DoH không theo OS policy | Private FQDN có bị hỏi ngoài resolver doanh nghiệp? |
-| Một số nhân viên có kết nối IPv6 riêng | Có AAAA hoặc IPv6 route ngoài policy không? |
-| SaaS video chiếm nhiều băng thông qua VPN | Direct egress có EDR/web/DNS protection đúng yêu cầu không? |
-| VPN management subnet nằm trong `10.70.0.0/16` | Đưa cả khối qua VPN có làm user thường truy cập được admin không? |
-| Một số device dùng VM/container | Mạng khách có dùng routing khác host VPN client không? |
+| Employees access private app cleanly from the office | At home, do split DNS/routes behave differently? |
+| Some users' home networks use `10.70.0.0/16` | Route conflict exists; is a per-app/renumbering solution available? |
+| Browsers use DoH bypassing OS policy | Are private FQDNs queried outside corporate resolvers? |
+| Some staff have native IPv6 links | Are AAAA or IPv6 routes escaping policy? |
+| Video SaaS consumes heavy VPN bandwidth | Does direct egress have required EDR/web/DNS protection? |
+| VPN management subnet lies within `10.70.0.0/16` | Does routing the entire /16 via VPN let regular users reach admin? |
+| Some devices run VMs/containers | Does guest networking route differently from the host VPN client? |
 
-**Câu hỏi:**
+**Questions:**
 
-1. Phân biệt lợi ích performance của split tunnel với **mức độ kiểm soát** phải bù trừ.
-2. Vì sao `10.70.0.0/16` qua VPN vẫn chưa chứng minh quyền tới management `10.70.50.0/24` là đúng?
-3. Lập các kiểm thử DNS và IPv4/IPv6 cho `intranet.corp.example.test`, public SaaS, và khi VPN bị ngắt.
-4. Đề xuất cách xử lý người dùng mạng nhà trùng corporate prefix mà **không** bảo họ tắt bảo mật trên router.
-5. Hệ thống giám sát phải thu những gì để so sánh trải nghiệm người dùng và coverage trước/sau?
-6. Có nên bật split tunnel cho admin hoặc BYOD y hệt managed employee không? Vì sao?
+1. Contrast split tunnel's performance gains with the **compensating controls** required.
+2. Why does routing `10.70.0.0/16` over VPN fail to justify access to management `10.70.50.0/24`?
+3. Design DNS and IPv4/IPv6 tests for `intranet.corp.example.test`, public SaaS, and VPN disconnect.
+4. Propose how to handle users whose home LAN overlaps corporate prefixes **without** telling them to disable router security.
+5. What should monitoring collect to compare user experience and security coverage before/after?
+6. Should admins or BYOD get the exact same split tunnel profile as managed employees? Why?
 
-**Gợi ý đối chiếu:**
+**Reference guidance:**
 
-- Đo p95 latency/jitter cho cuộc họp, bps/pps ở VPN gateway và lỗi SaaS; đưa public traffic direct có thể giảm hairpin, nhưng cần endpoint/web/DNS control hoạt động ngoài VPN.
-- Route tới `10.70.0.0/16` chỉ cho **khả năng định tuyến**; firewall phải **DENY management mặc định** với employee thường, chỉ cho admin role qua đường được phê duyệt; ứng dụng quản trị vẫn xác thực/MFA/audit.
-- Kiểm tra A/AAAA và DNS suffix qua resolver thực, route lookup từng IP, VPN logs, firewall action và application AuthZ. Test trạng thái mất tunnel và dùng DoH/multi-interface để tìm bypass.
-- Với mạng trùng IP, cân nhắc ZTNA/application proxy, route cụ thể có kiểm soát, NAT/renumber theo kiến trúc; không hứa một phương pháp phù hợp mọi endpoint.
-- Thu policy version, client OS/VPN version, gateway throughput, health của EDR, secure DNS, VPN/RADIUS/IdP, login success, firewall denied/allowed, app SLO và rủi ro privacy của log.
-- Admin/BYOD có threat model, ownership và posture khác; thường cần profile và cấp quyền riêng, không mở đường mạng rộng chỉ vì cùng nhu cầu remote.
+- Measure meeting p95 latency/jitter, gateway bps/pps, and SaaS errors; direct public egress cuts hairpinning, yet requires active off-VPN endpoint/web/DNS controls.
+- A route to `10.70.0.0/16` gives only **reachability**; firewalls must **DENY management by default** for regular employees, permitting only admin roles via approved paths; admin apps still enforce auth/MFA/audits.
+- Test A/AAAA and DNS suffixes via actual resolvers, per-IP route lookups, VPN logs, firewall actions, and app AuthZ. Test tunnel loss, DoH, and multi-interface setups to uncover bypasses.
+- For overlapping IPs, consider ZTNA/app proxies, controlled specific routes, or NAT/renumbering per architecture; never promise one fix works for every endpoint.
+- Collect policy version, client OS/VPN version, gateway throughput, EDR/secure DNS/VPN/RADIUS/IdP health, login success, firewall allow/deny, app SLOs, and log privacy impacts.
+- Admins/BYOD have distinct threat models, ownership, and posture; they normally need dedicated profiles and permissions rather than broad network paths just because they work remotely.
 
-## 17. Checklist review split tunnel và full tunnel
+## 17. Split tunnel and full tunnel review checklist
 
-- [ ] Đã phân biệt tunnel routing, VPN encryption, DNS routing và application authorization.
-- [ ] Có inventory các private prefix/zone, VPN pool, ứng dụng, SaaS, IPv4/IPv6 và người sở hữu.
-- [ ] Biết chính xác client đưa traffic nào vào tunnel: route lookup, per-app policy, proxy và exceptions.
-- [ ] Full tunnel không mặc định được coi là “không thể rò rỉ”; đã test IPv6, DNS và multi-interface.
-- [ ] Split tunnel có web/DNS/EDR/host firewall bảo vệ các luồng trực tiếp theo policy.
-- [ ] Split DNS, DoH/DoT, DNS cache, CNAME và split-horizon names được kiểm chứng.
-- [ ] Đã kiểm tra home LAN overlap, local LAN exception và nguy cơ bridging/forwarding từ endpoint.
-- [ ] Traffic private không fallback không được phép khi VPN disconnect, sleep/wake hoặc đổi mạng.
-- [ ] VPN gateway/firewall kiểm soát theo user/device/role và zone, không chỉ tình trạng “connected”.
-- [ ] Quyền tới management network, DB và tenant khác bị hạn chế độc lập với route.
-- [ ] Endpoint compliance, MFA, certificate/credential lifecycle và khả năng revoke được thiết kế.
-- [ ] Có return routing, NAT/state và kiểm tra hairpin, MTU/MSS, session khi failover.
-- [ ] Capacity planning cho gateway, Internet egress, proxy, DNS, IDS/IPS và các kỳ cao điểm.
-- [ ] Đo app SLO, latency/jitter, DNS failures, packet loss và security control coverage.
-- [ ] Có test positive/negative cho full/split, IPv4/IPv6, Wi-Fi/cellular, VM/container và client DoH.
-- [ ] Logs nối được VPN session/identity với firewall/application mà không ghi dữ liệu bí mật quá mức.
-- [ ] Có chính sách riêng cho employee, contractor, BYOD và admin thay vì một profile cho mọi vai trò.
-- [ ] Rollout theo canary, kiểm soát phiên bản, ticket phê duyệt và rollback đã được thử.
-- [ ] Đã review route/DNS/app exception khi SaaS, cloud, địa chỉ, thiết bị hoặc threat model thay đổi.
+- [ ] Distinguished tunnel routing, VPN encryption, DNS routing, and application authorization.
+- [ ] Inventoried private prefixes/zones, VPN pools, apps, SaaS, IPv4/IPv6, and owners.
+- [ ] Know exactly which traffic clients place into the tunnel: route lookups, per-app policies, proxies, and exceptions.
+- [ ] Full tunnel is not assumed "leak-proof"; tested IPv6, DNS, and multi-interface behavior.
+- [ ] Split tunnel has web/DNS/EDR/host firewall protections covering direct flows per policy.
+- [ ] Verified split DNS, DoH/DoT, DNS caches, CNAMEs, and split-horizon names.
+- [ ] Checked home LAN overlap, local LAN exceptions, and endpoint bridging/forwarding risks.
+- [ ] Private traffic does not fall back improperly on VPN disconnect, sleep/wake, or network switch.
+- [ ] VPN gateway/firewall enforces by user/device/role and zone, not merely "connected" state.
+- [ ] Access to management networks, DBs, and other tenants is restricted independently of routes.
+- [ ] Designed endpoint compliance, MFA, certificate/credential lifecycle, and revocation.
+- [ ] Verified return routing, NAT/state, hairpinning, MTU/MSS, and failover sessions.
+- [ ] Capacity-planned gateways, Internet egress, proxies, DNS, IDS/IPS, and peak loads.
+- [ ] Measured app SLOs, latency/jitter, DNS failures, packet loss, and security control coverage.
+- [ ] Ran positive/negative tests for full/split, IPv4/IPv6, Wi-Fi/cellular, VMs/containers, and client DoH.
+- [ ] Logs link VPN sessions/identities to firewalls/apps without storing excessive secrets.
+- [ ] Separate policies exist for employees, contractors, BYOD, and admins instead of one profile for all roles.
+- [ ] Canary rollout, version control, approval tickets, and tested rollback in place.
+- [ ] Reviewed route/DNS/app exceptions whenever SaaS, cloud, addresses, devices, or threat models changed.
 
-**Ghi nhớ:** **Full tunnel ưu tiên đưa nhiều lưu lượng qua điểm egress được quản lý; split tunnel ưu tiên lựa chọn luồng cần VPN và cho một số luồng ra ngoài theo chính sách.** Không mô hình nào tự cung cấp an ninh đầy đủ. Kiến trúc an toàn phải chứng minh **đường đi thực tế, DNS đúng, cả IPv4/IPv6, endpoint được bảo vệ, phân đoạn và phân quyền ở đích, telemetry đủ và hành vi khi tunnel lỗi** — sau đó chọn đánh đổi phù hợp với nghiệp vụ.
+**Remember:** **Full tunnel prioritizes sending broad traffic through managed egress; split tunnel prioritizes selecting VPN-bound flows while letting others exit per policy.** Neither model supplies complete security by itself. Secure architecture must prove **actual paths, right DNS, both IPv4/IPv6, protected endpoints, segmentation and target authorization, adequate telemetry, and safe tunnel-failure behavior** — then choose the trade-offs matching the business.

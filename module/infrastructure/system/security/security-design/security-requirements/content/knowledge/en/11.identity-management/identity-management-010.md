@@ -1,221 +1,221 @@
 # Separation of duties
 
-## 1. Tách nhiệm vụ giải quyết rủi ro gì?
+## 1. What risk does separation of duties solve?
 
-**Separation of duties (SoD), hay tách nhiệm vụ**, là nguyên tắc phân chia các hành động nhạy cảm giữa những chủ thể độc lập để một chủ thể không thể tự mình hoàn tất toàn bộ chuỗi hành động có rủi ro cao.
+**Separation of duties (SoD)** is the principle of dividing sensitive actions among independent subjects so that no single subject can unilaterally complete an entire high-risk chain of actions.
 
-Trong quản trị identity, vấn đề không chỉ là “ai có quyền gì”, mà còn là:
+In identity management, the question is not only "who has which permission?", but also:
 
-- Một người có đồng thời giữ các quyền xung đột không?
-- Người khởi tạo yêu cầu có thể tự phê duyệt bằng tài khoản khác không?
-- Người quản trị quyền có thể cấp quyền cho mình rồi sử dụng ngay không?
-- Người thực hiện hành động có thể sửa hoặc xóa bằng chứng kiểm tra không?
+- Does one person simultaneously hold conflicting permissions?
+- Can a request initiator self-approve via another account?
+- Can a permission administrator grant privileges to themselves and immediately use them?
+- Can the actor performing an action edit or delete the audit evidence?
 
-Ví dụ, hệ thống cho phép nhân viên yêu cầu quyền quản trị môi trường production. Nếu cùng nhân viên đó có thể phê duyệt yêu cầu, tự cấp quyền, dùng quyền và xóa lịch sử cấp quyền, các bước kiểm soát chỉ tồn tại về hình thức.
+For example, a system allows employees to request production admin privileges. If that same employee can approve the request, self-grant privileges, use those privileges, and delete grant history, controls exist only on paper.
 
-Một yêu cầu bảo mật tốt phải chỉ rõ **các nhiệm vụ xung đột, phạm vi áp dụng, tiêu chuẩn độc lập, điểm thực thi và bằng chứng kiểm chứng**. Câu “hệ thống phải hỗ trợ SoD” chưa đủ để thiết kế hoặc nghiệm thu.
+A good security requirement must clearly state **conflicting duties, applicable scope, independence criteria, enforcement points, and verification evidence**. Saying "the system must support SoD" is insufficient for design or acceptance.
 
-Bài học này tập trung chuyển rủi ro từ identity và quyền truy cập thành yêu cầu SoD cụ thể. Các ngưỡng thời gian và số liệu bên dưới là ví dụ cho một hệ thống giả định, cần được lựa chọn theo rủi ro thực tế.
+This lesson focuses on turning identity and access risks into concrete SoD requirements. Timing thresholds and figures below illustrate a hypothetical system and must be selected per actual risk.
 
-## 2. Phân biệt SoD với các nguyên tắc liên quan
+## 2. Distinguishing SoD from related principles
 
-| Nguyên tắc | Câu hỏi chính | Ví dụ |
+| Principle | Primary question | Example |
 |---|---|---|
-| Least privilege | Chủ thể cần ít quyền nhất nào để làm việc? | Người hỗ trợ chỉ xem thông tin cần thiết, không được cấp quyền quản trị |
-| Separation of duties | Các quyền hoặc hành động nào không được tập trung vào cùng một chủ thể? | Người yêu cầu quyền production không được phê duyệt chính yêu cầu đó |
-| Dual control | Hành động nào cần sự tham gia độc lập của nhiều chủ thể? | Cấp quyền đặc biệt cần người yêu cầu và một người phê duyệt khác |
-| Need to know | Chủ thể cần biết dữ liệu nào cho nhiệm vụ cụ thể? | Người duyệt thấy lý do và phạm vi yêu cầu, không thấy bí mật xác thực |
+| Least privilege | What minimum permissions does a subject need to work? | Support staff view only needed info, receiving no admin rights |
+| Separation of duties | Which permissions or actions must not concentrate in one subject? | Someone requesting prod privileges cannot approve that same request |
+| Dual control | Which actions require independent participation of multiple subjects? | Special privilege grants require requester plus a different approver |
+| Need to know | Which data does a subject need for a specific duty? | Approver sees request rationale and scope, not authentication secrets |
 
-Các nguyên tắc có thể bổ trợ nhau nhưng không thay thế nhau. Một người có ít quyền vẫn có thể nắm đúng hai quyền xung đột. Ngược lại, hai tài khoản khác nhau không tạo ra hai chủ thể độc lập nếu cùng một người điều khiển cả hai.
+Principles complement rather than replace one another. Someone with few permissions may still hold the exact two conflicting permissions. Conversely, two separate accounts do not create two independent subjects if the same person controls both.
 
-SoD cũng không bảo đảm chống được mọi trường hợp thông đồng. Khi hai người có thể cùng thông đồng, cần đánh giá thêm cơ chế phát hiện, giám sát độc lập, giới hạn giao dịch và hậu kiểm.
+SoD also does not guarantee protection against every case of collusion. When two people could collude, evaluate supplementary detection, independent monitoring, transaction limits, and post-event audits.
 
-## 3. Các hình thức tách nhiệm vụ
+## 3. Forms of separation of duties
 
-### 3.1. Tách nhiệm vụ tĩnh: cấm kết hợp quyền
+### 3.1. Static separation of duties: prohibiting permission combinations
 
-**Static separation of duties** áp dụng ràng buộc khi gán vai trò hoặc quyền. Một chủ thể không được đồng thời giữ một tổ hợp quyền xung đột trong phạm vi được xác định.
+**Static separation of duties** enforces constraints when assigning roles or permissions. One subject must not simultaneously hold a conflicting permission combination within a defined scope.
 
-Ví dụ:
+Example:
 
-> Trong cùng một tenant, một identity con người không được đồng thời có quyền quản trị chính sách cấp quyền production và quyền phê duyệt việc thay đổi chính sách đó.
+> Within the same tenant, a human identity must not simultaneously hold production grant-policy admin rights and authority to approve changes to that policy.
 
-Kiểm tra phải xét quyền hiệu lực, bao gồm quyền trực tiếp, quyền từ nhóm, vai trò kế thừa và ủy quyền còn hiệu lực. Chỉ kiểm tra tên vai trò trực tiếp có thể bỏ sót xung đột.
+Checks must examine effective permissions, including direct permissions, group-derived permissions, inherited roles, and active delegations. Checking only direct role names can miss conflicts.
 
-Cần xác định ý nghĩa của phạm vi. Vai trò người lập và người duyệt ở hai tenant khác nhau có thể được phép cùng tồn tại nếu mô hình rủi ro cho phép; cùng hai vai trò đó trong một tenant có thể bị cấm.
+Define what scope means. Maker and approver roles across two different tenants may coexist if the risk model allows; the same two roles within one tenant may be prohibited.
 
-### 3.2. Tách nhiệm vụ động: giới hạn quyền được sử dụng
+### 3.2. Dynamic separation of duties: restricting used permissions
 
-**Dynamic separation of duties** cho phép một chủ thể đủ điều kiện giữ nhiều vai trò nhưng hạn chế việc kích hoạt hoặc sử dụng chúng trong một ngữ cảnh.
+**Dynamic separation of duties** lets an eligible subject hold multiple roles while restricting their activation or use within a context.
 
-Có hai trường hợp cần phân biệt:
+Two cases must be distinguished:
 
-- **Theo phiên:** các vai trò xung đột không được cùng hoạt động trong một phiên.
-- **Theo nghiệp vụ:** một người có thể làm người lập ở yêu cầu A và người duyệt ở yêu cầu B, nhưng không được làm cả hai trên cùng một yêu cầu.
+- **Session-based:** conflicting roles cannot be active together in one session.
+- **Business-object-based:** one person may act as maker on request A and approver on request B, but never both on the same request.
 
-Cấm kích hoạt đồng thời hai vai trò trong một phiên **không tự động** ngăn tự duyệt. Người dùng vẫn có thể mở phiên khác. Nếu mục tiêu là ngăn tự phê duyệt một yêu cầu, chính sách phải xét lịch sử và trạng thái của yêu cầu đó qua mọi phiên.
+Forbidding simultaneous activation of two roles in one session **does not automatically** prevent self-approval. A user can still open another session. If the goal is preventing self-approval of a request, policy must inspect that request's history and state across all sessions.
 
-### 3.3. Tách nhiệm vụ theo lịch sử hành động
+### 3.3. Action-history separation of duties
 
-Một số ràng buộc phụ thuộc vào hành động đã xảy ra, không chỉ quyền hiện tại.
+Some constraints depend on actions already taken, not merely current permissions.
 
-Ví dụ:
+Example:
 
-> Người từng là người khởi tạo yêu cầu R không được phê duyệt R, kể cả khi đã đổi vai trò, đăng nhập lại hoặc chuyển sang một tài khoản khác được liên kết với cùng identity con người.
+> Whoever initiated request R must not approve R, even after switching roles, re-logging in, or switching to another account linked to the same human identity.
 
-Vì vậy, khi người khởi tạo chuyển bộ phận, việc thu hồi vai trò cũ không được làm mất thông tin lịch sử cần cho quyết định SoD.
+Therefore, when an initiator transfers departments, revoking old roles must not erase historical records needed for SoD decisions.
 
-### 3.4. Kiểm soát phòng ngừa và kiểm soát phát hiện
+### 3.4. Preventive controls vs. detective controls
 
-Kiểm soát phòng ngừa chặn hành động trước khi nó có hiệu lực. Kiểm soát phát hiện tìm tổ hợp quyền hoặc chuỗi hành động vi phạm để xử lý.
+Preventive controls block an action before it takes effect. Detective controls uncover violating permission combinations or action chains for remediation.
 
-Nếu rủi ro yêu cầu ngăn tự cấp đặc quyền, báo cáo vi phạm vào ngày hôm sau không tương đương với việc chặn cấp quyền. Báo cáo vẫn hữu ích để phát hiện sai lệch cấu hình hoặc đường đi ngoài quy trình.
+If the risk requires preventing self-granted privileges, a violation report the next day is not equivalent to blocking the grant. Reporting remains useful for spotting config drift or out-of-band paths.
 
-Một đặc tả cần nói rõ kiểm soát nào phải chặn trực tiếp và kiểm soát nào chỉ cung cấp giám sát bổ sung.
+A specification must clarify which controls must block directly and which provide supplemental monitoring only.
 
-## 4. Xác định chủ thể độc lập trong mô hình identity
+## 4. Identifying independent subjects in the identity model
 
-### 4.1. Account khác với person identity
+### 4.1. Accounts differ from person identities
 
-Một con người có thể có tài khoản nhân viên, tài khoản quản trị và tài khoản hỗ trợ tạm thời. SoD phải chọn đúng cấp nhận diện.
+One human may hold an employee account, an admin account, and a temporary support account. SoD must choose the right identification level.
 
-| Định danh | Vai trò trong quyết định |
+| Identifier | Role in decision |
 |---|---|
-| Account ID | Tài khoản đang xác thực hoặc thực hiện thao tác |
-| Person identity ID | Định danh ổn định của con người để đối chiếu các tài khoản liên quan |
-| Service identity ID | Định danh workload hoặc tài khoản dịch vụ |
-| Delegator identity | Chủ thể trao quyền hoặc ủy quyền |
-| Effective actor | Chủ thể thực tế mà hành động được quy trách nhiệm theo mô hình đã định nghĩa |
+| Account ID | Account authenticating or performing the action |
+| Person identity ID | Stable human identifier correlating linked accounts |
+| Service identity ID | Workload or service account identifier |
+| Delegator identity | Principal granting or delegating authority |
+| Effective actor | Actual principal to whom the action is attributed per defined model |
 
-Ví dụ, nếu `employee-17` và `admin-42` thuộc cùng một person identity, người dùng không được dùng `admin-42` để duyệt yêu cầu do `employee-17` tạo.
+For instance, if `employee-17` and `admin-42` belong to the same person identity, the user must not use `admin-42` to approve a request created by `employee-17`.
 
-Không nên so sánh tên hiển thị hoặc địa chỉ email làm cơ sở duy nhất: chúng có thể thay đổi và không nhất thiết biểu diễn một con người duy nhất. Việc liên kết account với person identity phải có nguồn tin cậy, lịch sử thay đổi và quyền sửa được kiểm soát.
+Never rely solely on comparing display names or email addresses: they can change and do not necessarily represent one unique person. Account-to-person identity mappings require trusted sources, change history, and controlled edit privileges.
 
-Nếu hệ thống không xác định được person identity trong một luồng cấp đặc quyền bắt buộc SoD, phải từ chối hoặc chuyển sang quy trình xử lý được phê duyệt. Không được coi “không biết có cùng người hay không” là bằng chứng độc lập.
+If the system cannot resolve person identity in a privileged flow mandating SoD, reject or route to an approved handling workflow. Never treat "unknown whether same person" as proof of independence.
 
-### 4.2. Service account không phải người duyệt độc lập mặc định
+### 4.2. Service accounts are not independent approvers by default
 
-Một dịch vụ cấp quyền tự động có thể thực thi kết quả phê duyệt mà không tạo ra một người phê duyệt thứ hai. Cần phân biệt:
+An automated provisioning service may execute an approval outcome without constituting a second human approver. Distinguish:
 
-- Người chịu trách nhiệm khởi tạo yêu cầu.
-- Người có thẩm quyền phê duyệt.
-- Workload thực hiện cấp quyền theo quyết định hợp lệ.
+- The person accountable for initiating the request.
+- The person with authority to approve.
+- The workload executing the grant based on a valid decision.
 
-Bot tự duyệt mọi yêu cầu của người sở hữu bot không đáp ứng yêu cầu phê duyệt độc lập chỉ vì bot có account ID riêng.
+A bot auto-approving every request from the bot's owner does not satisfy independent approval merely because the bot has its own account ID.
 
-Nếu quy trình cho phép phê duyệt tự động theo chính sách, phải đặc tả đó là một loại quyết định riêng: điều kiện được tự động hóa, người quản trị chính sách, giới hạn áp dụng và bằng chứng đánh giá. Không ghi nhận quyết định đó như sự tham gia của hai người.
+If a workflow permits policy-based auto-approval, specify it as a distinct decision type: automation conditions, policy administrator, applicability bounds, and evaluation evidence. Never record that decision as two-person involvement.
 
-### 4.3. Ủy quyền không được làm mất dấu chủ thể
+### 4.3. Delegation must not obscure the subject
 
-Một người không được vượt ràng buộc tự duyệt bằng cách ủy quyền cho một tài khoản khác mà họ vẫn kiểm soát.
+Someone must not bypass self-approval constraints by delegating to another account they still control.
 
-Yêu cầu phải xác định cách đánh giá người được ủy quyền, người ủy quyền và các quan hệ kiểm soát có liên quan. Không mặc định mọi người cùng nhóm đều không độc lập; mức độ độc lập về quản lý hoặc tổ chức phải xuất phát từ rủi ro của nghiệp vụ.
+Requirements must define how delegates, delegators, and relevant control relationships are evaluated. Do not assume everyone in the same team lacks independence; managerial or organizational independence levels must derive from business risk.
 
-## 5. Xây dựng ma trận nhiệm vụ xung đột
+## 5. Building a conflicting-duties matrix
 
-Bắt đầu từ tài sản và hành động có tác động đáng kể, rồi xác định những tổ hợp có thể dẫn đến lạm dụng.
+Start from high-impact assets and actions, then identify combinations that could enable abuse.
 
-Ví dụ cho hệ thống quản trị quyền:
+Example for a privilege management system:
 
-| Nhiệm vụ A | Nhiệm vụ B | Phạm vi xung đột | Ràng buộc |
+| Duty A | Duty B | Conflict scope | Constraint |
 |---|---|---|---|
-| Khởi tạo yêu cầu đặc quyền | Phê duyệt yêu cầu | Cùng yêu cầu và cùng person identity | Không được cùng thực hiện |
-| Soạn chính sách cấp quyền | Phê duyệt phiên bản chính sách | Cùng phiên bản | Người soạn không được tự duyệt |
-| Quản trị cấp quyền production | Quản trị cơ chế chấp thuận thay đổi chính sách | Cùng tenant production | Cấm tổ hợp quyền nếu đây là quyết định thiết kế đã chọn |
-| Thực hiện cấp quyền | Sửa hoặc xóa nhật ký cấp quyền | Cùng miền bằng chứng | Tách quyền thực thi khỏi quyền quản lý lưu trữ bằng chứng |
-| Yêu cầu quyền tạm thời | Gia hạn chính yêu cầu đó | Cùng khoản cấp quyền | Gia hạn phải được phê duyệt độc lập theo chính sách |
+| Initiate privileged request | Approve request | Same request and same person identity | Must not be performed by same person |
+| Author grant policy | Approve policy version | Same version | Author must not self-approve |
+| Administer production grants | Administer policy-change approval mechanisms | Same production tenant | Prohibited combination if chosen by design |
+| Execute privilege grant | Edit or delete grant audit logs | Same evidence domain | Separate execution privilege from audit storage admin |
+| Request temporary access | Extend that exact request | Same grant | Extensions require independent policy-compliant approval |
 
-Ma trận cần có người chịu trách nhiệm nghiệp vụ và người chịu trách nhiệm chính sách. Không đưa mọi cặp vai trò vào danh sách xung đột một cách máy móc; điều đó làm quy trình khó vận hành nhưng chưa chắc giảm đúng rủi ro.
+The matrix needs a business owner and a policy owner. Do not mechanically put every role pair onto the conflict list; that complicates operations without necessarily reducing real risk.
 
-Đối với mỗi dòng, cần trả lời:
+For each row, answer:
 
-1. Xung đột được đánh giá theo quyền đang có hay hành động đã thực hiện?
-2. Ràng buộc áp dụng trong tenant, dự án, môi trường hay giao dịch nào?
-3. Quyền từ nhóm, vai trò kế thừa và ủy quyền được tính ra sao?
-4. Hành động nào bị chặn, tại thời điểm nào?
-5. Trường hợp thiếu dữ liệu hoặc dịch vụ kiểm tra không khả dụng xử lý thế nào?
-6. Ai được cho phép ngoại lệ, với bằng chứng và thời hạn nào?
+1. Is the conflict evaluated on held permissions or executed actions?
+2. Does the constraint apply per tenant, project, environment, or transaction?
+3. How are group-derived, inherited, and delegated permissions calculated?
+4. Which action is blocked, and at what moment?
+5. How are missing data or unreachable check services handled?
+6. Who may grant exceptions, with what evidence and expiration?
 
-## 6. Chuyển nguyên tắc thành yêu cầu bảo mật đo được
+## 6. Turning principles into measurable security requirements
 
-Một yêu cầu SoD nên có cấu trúc:
+An SoD requirement should follow this structure:
 
-> Trong phạm vi S, trước khi hành động A có hiệu lực, hệ thống phải đánh giá ràng buộc C trên các chủ thể và dữ liệu D. Nếu vi phạm hoặc không đủ dữ liệu để quyết định, hệ thống phải xử lý theo F và ghi bằng chứng E.
+> Within scope S, before action A takes effect, the system must evaluate constraint C over subjects and data D. If violated or lacking sufficient data to decide, the system must handle per F and record evidence E.
 
-### 6.1. Ngăn tự phê duyệt
+### 6.1. Preventing self-approval
 
-**SOD-01 — Phê duyệt độc lập**
+**SOD-01 — Independent approval**
 
-> Trước khi chuyển yêu cầu đặc quyền sang trạng thái APPROVED, hệ thống phải xác nhận person identity của người phê duyệt khác person identity của người khởi tạo. Ràng buộc áp dụng xuyên tài khoản và xuyên phiên. Khi không xác định được một trong hai person identity, yêu cầu không được chuyển sang APPROVED.
+> Before transitioning a privileged request to `APPROVED`, the system must verify that the approver's person identity differs from the initiator's person identity. This constraint applies across accounts and sessions. When either person identity cannot be resolved, the request must not transition to `APPROVED`.
 
-Tiêu chí chấp nhận:
+Acceptance criteria:
 
-- Cùng tài khoản: từ chối.
-- Hai tài khoản thuộc cùng người: từ chối.
-- Hai người khác nhau nhưng người duyệt không có thẩm quyền trong tenant: từ chối.
-- Hai người khác nhau, đủ thẩm quyền và yêu cầu còn hiệu lực: cho phép xét các điều kiện còn lại.
+- Same account: reject.
+- Two accounts belonging to same person: reject.
+- Two different people, approver lacks authority in tenant: reject.
+- Two different people, sufficient authority, request still valid: permit evaluating remaining conditions.
 
-Sự khác nhau giữa hai người là điều kiện cần, không phải toàn bộ điều kiện cấp quyền.
+Two people being different is a necessary condition, not the entirety of grant conditions.
 
-### 6.2. Ngăn xung đột khi thay đổi entitlement
+### 6.2. Preventing conflicts when changing entitlements
 
-**SOD-02 — Kiểm tra quyền hiệu lực**
+**SOD-02 — Effective-permission checks**
 
-> Trước khi một thay đổi gán quyền có hiệu lực, hệ thống phải kiểm tra các tổ hợp bị cấm trên tập quyền hiệu lực sau thay đổi, bao gồm gán trực tiếp, thành viên nhóm, kế thừa và ủy quyền còn hiệu lực trong cùng phạm vi.
+> Before an entitlement assignment change takes effect, the system must check prohibited combinations across the post-change effective permission set, covering direct grants, group memberships, inheritance, and active delegations within the same scope.
 
-Điều kiện này phải áp dụng cho cả thay đổi membership và thay đổi định nghĩa vai trò. Nếu chỉ kiểm tra lúc gán vai trò cho người dùng, người quản trị vẫn có thể thêm quyền xung đột vào một vai trò đã được gán.
+This condition must apply to both membership changes and role definition edits. Checking only when assigning a role to a user still lets an admin add conflicting permissions to an already-assigned role.
 
-### 6.3. Ràng buộc phê duyệt với đúng nội dung
+### 6.3. Binding approvals to exact content
 
-**SOD-03 — Phê duyệt gắn với phiên bản**
+**SOD-03 — Version-bound approvals**
 
-> Quyết định phê duyệt phải gắn với phiên bản yêu cầu, identity nhận quyền, phạm vi tài nguyên, tập quyền và thời hạn đã được duyệt. Thay đổi một trường làm tăng hoặc thay đổi phạm vi cấp quyền phải vô hiệu hóa phê duyệt cũ và yêu cầu đánh giá lại.
+> Approval decisions must bind to the request version, receiving identity, resource scope, permission set, and approved duration. Modifying any field that expands or alters grant scope must invalidate prior approvals and require re-evaluation.
 
-Ví dụ, duyệt quyền đọc trong một giờ không được dùng để cấp quyền quản trị trong một ngày.
+For example, approving one hour of read access cannot be used to grant one day of admin access.
 
-### 6.4. Chặn cấp quyền bằng quyết định không còn hợp lệ
+### 6.4. Blocking grants from invalid decisions
 
-**SOD-04 — Thực thi có kiểm tra trạng thái**
+**SOD-04 — State-checked execution**
 
-> Dịch vụ cấp quyền chỉ được thực thi quyết định gắn với đúng yêu cầu và phiên bản còn hợp lệ, chưa bị thu hồi và chưa được tiêu thụ theo quy tắc của quy trình. Việc đánh dấu thực thi phải chống lặp và bảo toàn ràng buộc khi có nhiều yêu cầu đồng thời.
+> Provisioning services may execute only decisions bound to the exact valid, unrevoked, and unconsumed request and version per workflow rules. Execution marking must be idempotent and preserve invariants under concurrent requests.
 
-Chính sách cũng phải xác định ảnh hưởng khi người duyệt mất thẩm quyền trước lúc cấp quyền. Ví dụ được chọn ở đây: hệ thống phải đánh giá lại thẩm quyền của người duyệt trước khi thực thi; nếu không còn hợp lệ, chuyển yêu cầu về trạng thái cần phê duyệt lại.
+Policy must also define the impact if the approver loses authority before grant execution. In this example: the system re-evaluates approver authority before executing; if no longer valid, return the request to a re-approval-required state.
 
-### 6.5. Bao phủ mọi đường vào
+### 6.5. Covering every entry path
 
-**SOD-05 — Thực thi tại phía máy chủ**
+**SOD-05 — Server-side enforcement**
 
-> Các ràng buộc SoD phải được thực thi tại điểm quyết định có thẩm quyền trước khi thay đổi trạng thái hoặc quyền có hiệu lực, áp dụng cho giao diện web, API, tác vụ nền, thao tác bulk và công cụ quản trị được hỗ trợ.
+> SoD constraints must be enforced at authoritative decision points before mutating state or effective permissions, covering web UIs, APIs, background jobs, bulk operations, and supported admin tools.
 
-Ẩn nút “Approve” trên UI không đáp ứng yêu cầu này. Một endpoint quản trị bỏ qua kiểm tra cũng tạo đường vượt chính sách.
+Hiding an "Approve" button in the UI fails this requirement. An admin endpoint skipping checks likewise creates a policy bypass.
 
-## 7. Mô hình luồng yêu cầu đặc quyền
+## 7. Privileged request flow model
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Người yêu cầu gửi phiên bản
-    SUBMITTED --> APPROVED: Người duyệt độc lập và đủ thẩm quyền
-    SUBMITTED --> REJECTED: Không chấp thuận
-    APPROVED --> SUBMITTED: Thay đổi nội dung cần duyệt lại
-    APPROVED --> GRANTED: Kiểm tra lại và cấp quyền
-    APPROVED --> EXPIRED: Quá hạn trước khi cấp
-    GRANTED --> REVOKED: Thu hồi hoặc hết thời hạn
+    DRAFT --> SUBMITTED: Requester submits version
+    SUBMITTED --> APPROVED: Independent and authorized approver
+    SUBMITTED --> REJECTED: Disapproved
+    APPROVED --> SUBMITTED: Content change requires re-approval
+    APPROVED --> GRANTED: Rechecked and provisioned
+    APPROVED --> EXPIRED: Expired before provisioning
+    GRANTED --> REVOKED: Revoked or duration ended
 ```
 
-Các trạng thái là ví dụ thiết kế, không phải một schema bắt buộc. Điều cần bảo toàn là các bất biến:
+States are design examples, not a mandatory schema. Invariants to preserve are:
 
-- Không có quyết định APPROVED hợp lệ do chính person identity khởi tạo tạo ra.
-- Quyền được cấp không vượt nội dung của phiên bản đã duyệt.
-- Việc gửi lại cùng thông điệp không tạo thêm khoản cấp quyền ngoài ý muốn.
-- Hai thao tác cạnh tranh không làm mất một điều kiện kiểm tra.
-- Mọi chuyển trạng thái nhạy cảm đều có bằng chứng phù hợp.
+- No valid `APPROVED` decision created by the initiating person identity.
+- Granted permissions never exceed the approved version's contents.
+- Replaying the same message never creates unintended extra grants.
+- Two concurrent operations never drop a validation check.
+- Every sensitive transition carries matching evidence.
 
-### 7.1. Kiểm tra và cập nhật phải bảo toàn tính nhất quán
+### 7.1. Checks and updates must preserve consistency
 
-Đoạn mã giả sau thể hiện một điểm quyết định; không phải triển khai hoàn chỉnh:
+The following pseudocode illustrates a decision point; it is not a complete implementation:
 
 ```text
 approve(requestId, expectedVersion, authenticatedActor):
@@ -239,62 +239,62 @@ approve(requestId, expectedVersion, authenticatedActor):
     commit
 ```
 
-Nguồn của `authenticatedActor` phải được máy chủ xác thực; không lấy person identity tùy ý từ request body.
+`authenticatedActor` must be server-authenticated; never take arbitrary person identities from the request body.
 
-Khi quyết định phụ thuộc vào dữ liệu ở nhiều dịch vụ, một transaction cơ sở dữ liệu cục bộ không tự giải quyết toàn bộ race condition. Thiết kế cần cơ chế phù hợp như phiên bản chính sách, thông tin quyết định có thời hạn, kiểm tra lại ở điểm cấp quyền hoặc một giao thức phối hợp được xác định rõ.
+When decisions span multiple services, a single local database transaction does not solve all race conditions. Designs need suitable mechanisms like policy versions, time-bound decision tokens, rechecks at grant gates, or an explicitly defined coordination protocol.
 
-Nếu dùng cache quyền, phải đặc tả giới hạn độ cũ chấp nhận được và cách xử lý quyết định nhạy cảm khi không xác minh được dữ liệu. Không mô tả cache như thể luôn phản ánh trạng thái mới nhất.
+If caching permissions, specify acceptable staleness bounds and how sensitive decisions behave when data cannot be verified. Never describe a cache as always reflecting the latest state.
 
-## 8. Quản trị chính sách SoD cũng cần được kiểm soát
+## 8. Governing SoD policies also requires controls
 
-Một hệ thống có thể thực thi đúng chính sách nhưng vẫn thất bại nếu một người dễ dàng sửa chính sách để tự loại mình khỏi ràng buộc.
+A system may enforce policies properly yet still fail if someone can easily edit the policy to exempt themselves from constraints.
 
-Các thao tác cần đưa vào mô hình đe dọa gồm:
+Operations to include in the threat model:
 
-- Thêm hoặc xóa một cặp quyền xung đột.
-- Đổi phạm vi tenant hoặc môi trường mà chính sách áp dụng.
-- Sửa liên kết account với person identity.
-- Tạo nhóm, vai trò kế thừa hoặc ủy quyền để đưa quyền đi vòng.
-- Thay đổi cơ chế ghi và lưu nhật ký kiểm tra.
-- Dùng quyền nền tảng để chỉnh dữ liệu ngoài API nghiệp vụ.
+- Adding or deleting a conflicting permission pair.
+- Changing the tenant or environment scope where policy applies.
+- Editing account-to-person-identity links.
+- Creating groups, inherited roles, or delegations to route permissions around checks.
+- Altering audit recording and storage mechanisms.
+- Using platform privileges to edit data outside business APIs.
 
-Yêu cầu quản trị có thể bao gồm:
+Governance requirements may include:
 
-> Thay đổi chính sách SoD production phải có phiên bản, người soạn, người phê duyệt độc lập, thời điểm hiệu lực và lịch sử thay đổi được bảo vệ khỏi người vận hành nghiệp vụ thông thường.
+> Changes to production SoD policies must have versioning, author, independent approver, effective timestamp, and change history protected from routine business operators.
 
-Quyền quản trị nền tảng, cơ sở dữ liệu hoặc identity provider có thể tạo khả năng vượt kiểm soát ở tầng ứng dụng. Phải xác định rõ ranh giới tin cậy và những quyền quản trị nào nằm trong hoặc ngoài cơ chế phòng ngừa. Với đường quản trị không thể chặn hoàn toàn, cần kiểm soát quyền đặc biệt, giám sát và hậu kiểm tương xứng; không tuyên bố SoD ứng dụng ngăn được mọi quản trị viên hạ tầng.
+Platform, database, or identity provider admin rights can create bypasses above application-layer controls. Clearly define trust boundaries and which admin privileges sit inside or outside preventive controls. For admin paths that cannot be completely blocked, apply commensurate special privilege controls, monitoring, and post-hoc audits; never claim application SoD stops every infrastructure admin.
 
-## 9. Ngoại lệ và break-glass
+## 9. Exceptions and break-glass
 
-Một số tình huống sự cố cần truy cập khẩn cấp khi người phê duyệt thông thường không sẵn sàng. Ngoại lệ phải được đặc tả thành quy trình riêng.
+Some incidents require emergency access when regular approvers are unavailable. Exceptions must be specified as a separate workflow.
 
-Một hồ sơ ngoại lệ nên ghi:
+An exception record should capture:
 
-| Thành phần | Nội dung cần xác định |
+| Component | Content to define |
 |---|---|
-| Điều kiện kích hoạt | Loại sự cố và lý do không dùng được quy trình bình thường |
-| Chủ thể đủ điều kiện | Những identity được phép đề nghị hoặc kích hoạt |
-| Phạm vi | Tài nguyên và quyền tối thiểu được mở |
-| Thời hạn | Thời điểm hết hiệu lực và cơ chế thu hồi |
-| Bằng chứng | Sự kiện, người kích hoạt, lý do, khoản cấp quyền liên quan |
-| Thông báo | Nhóm độc lập nào phải nhận cảnh báo |
-| Hậu kiểm | Ai rà soát và trong khoảng thời gian nào |
+| Activation conditions | Incident type and reason normal workflow is unusable |
+| Eligible subjects | Identities permitted to propose or activate |
+| Scope | Minimal resources and permissions opened |
+| Duration | Expiration timestamp and revocation mechanism |
+| Evidence | Event, activator, rationale, related grants |
+| Notification | Independent group receiving alerts |
+| Post-event review | Who reviews and within what timeframe |
 
-Ví dụ yêu cầu cho hệ thống giả định:
+Example requirement for a hypothetical system:
 
-> Khoản cấp quyền khẩn cấp phải hết hiệu lực sau tối đa 30 phút, phát cảnh báo tới nhóm giám sát độc lập trong 60 giây và được một người không tham gia kích hoạt rà soát trong một ngày làm việc.
+> Emergency grants must expire after at most 30 minutes, alert an independent monitoring group within 60 seconds, and be reviewed by someone uninvolved in activation within one business day.
 
-Những con số này cần được đối chiếu với khả năng vận hành. Thời hạn trong database chưa đủ nếu credential hoặc phiên đã cấp vẫn tiếp tục được chấp nhận; thiết kế phải nêu cách giới hạn hoặc thu hồi các phương tiện truy cập liên quan.
+Compare these numbers against operational capability. An expiration row in a database is insufficient if issued credentials or sessions stay accepted; designs must define how related access mechanisms are bounded or revoked.
 
-Nếu ngoại lệ cho phép một người tự kích hoạt, sự kiện phải được đánh dấu rõ là break-glass. Không ghi nhận nó như một phê duyệt hai người thông thường. Hậu kiểm không biến hành động đơn phương trước đó thành dual control phòng ngừa.
+If an exception permits self-activation, clearly tag the event as break-glass. Never log it as a routine two-person approval. Post-event review does not transform prior unilateral action into preventive dual control.
 
-Không nên có ngoại lệ vĩnh viễn cho một cá nhân mà không có cơ chế rà soát. Chính sách ngoại lệ cũng cần người sở hữu, thời hạn và điều kiện chấm dứt.
+Avoid permanent individual exceptions lacking review mechanisms. Exception policies also need owners, expiration dates, and termination conditions.
 
-## 10. Nhật ký và bằng chứng kiểm chứng
+## 10. Logging and verification evidence
 
-Để giải thích một quyết định SoD, bằng chứng cần liên kết được giữa yêu cầu, phiên bản, chủ thể, chính sách và kết quả.
+To explain an SoD decision, evidence must correlate request, version, subjects, policy, and outcome.
 
-Các trường minh họa:
+Illustrative fields:
 
 ```yaml
 eventType: PRIVILEGED_REQUEST_APPROVAL_DENIED
@@ -311,51 +311,50 @@ reasonCode: SAME_PERSON
 correlationId: flow-915
 ```
 
-Một sự kiện thực tế còn cần thời gian đáng tin cậy và thông tin nguồn phù hợp. Không ghi mật khẩu, access token, khóa bí mật hoặc dữ liệu nghiệp vụ nhạy cảm không cần thiết.
+Real events also need reliable timestamps and appropriate origin details. Never log passwords, access tokens, secret keys, or unnecessary sensitive business data.
 
-Nhật ký phải được kiểm soát truy cập và lưu trữ theo chính sách. Người dùng thực hiện nghiệp vụ không được có quyền tùy ý sửa hoặc xóa bằng chứng về chính hành động đó.
+Logs must have access controls and retention per policy. Business actors must not hold arbitrary rights to edit or delete evidence of their own actions.
 
-Khi gửi sự kiện tới hệ thống nhật ký ngoài, cần xác định cách bảo đảm bằng chứng bền vững. Nếu quy trình yêu cầu bằng chứng bắt buộc mà không thể ghi bền vững, hành động phải thất bại hoặc chuyển sang chế độ xử lý đã được đặc tả; không âm thầm bỏ nhật ký.
+When emitting events to external log systems, define how durable evidence is guaranteed. If a workflow mandates evidence yet durable logging fails, the action must fail or enter a specified handling state rather than silently dropping logs.
 
-Các định danh con người trong log cũng là dữ liệu cần bảo vệ. Hãy giới hạn người xem, mục đích sử dụng và thời gian lưu thay vì thu thập mọi thông tin “phòng khi cần”.
+Human identifiers inside logs are also data requiring protection. Restrict viewers, usage purpose, and retention rather than hoarding everything "just in case."
 
-## 11. Tiêu chí kiểm thử và bằng chứng nghiệm thu
+## 11. Test criteria and acceptance evidence
 
-Các tình huống dưới đây là đầu vào để kiểm chứng yêu cầu khi triển khai; chúng không thay thế việc phân tích rủi ro.
+Scenarios below are inputs to verify requirements during implementation; they do not substitute for risk analysis.
 
-| Tình huống | Kết quả mong đợi | Bằng chứng cần quan sát |
+| Scenario | Expected outcome | Evidence to observe |
 |---|---|---|
-| Người lập tự duyệt bằng cùng account | Từ chối | Trạng thái không đổi, lý do SAME_PERSON |
-| Người lập dùng account quản trị khác của mình | Từ chối | Đối chiếu cùng person identity |
-| Người duyệt khác người nhưng sai tenant | Từ chối | Kiểm tra thẩm quyền theo phạm vi |
-| Quyền xung đột đến từ membership nhóm | Chặn thay đổi vi phạm | Tính quyền hiệu lực có nhóm |
-| Vai trò được sửa để thêm quyền xung đột | Chặn theo chính sách hoặc không cho thay đổi có hiệu lực | Đánh giá tác động đến người đang giữ vai trò |
-| Mở phiên thứ hai để duyệt yêu cầu đã tạo | Từ chối | Ràng buộc gắn với yêu cầu xuyên phiên |
-| Đổi phạm vi sau khi đã được duyệt | Phê duyệt cũ không còn dùng được | Phiên bản và thuộc tính được ràng buộc |
-| Gửi hai yêu cầu approve đồng thời | Không phá vỡ chuyển trạng thái | Kiểm soát phiên bản và kết quả cạnh tranh |
-| Gửi lại thông điệp cấp quyền | Không tạo thêm khoản cấp ngoài quy tắc | Dấu vết chống thực thi lặp |
-| Không phân giải được person identity | Không cho duyệt đặc quyền | Lý do rõ ràng, không coi thiếu dữ liệu là độc lập |
-| Dịch vụ cấp quyền nhận quyết định đã thu hồi | Không cấp quyền | Kiểm tra hiệu lực tại thời điểm thực thi |
-| Break-glass hết thời hạn | Quyền và phương tiện truy cập bị xử lý theo đặc tả | Bằng chứng thu hồi hoặc hết hiệu lực |
-| Người cấp quyền cố xóa nhật ký cấp quyền | Bị chặn theo ranh giới quyền đã thiết kế | Quyền lưu trữ bằng chứng độc lập |
+| Initiator self-approves via same account | Reject | State unchanged, reason `SAME_PERSON` |
+| Initiator uses their other admin account | Reject | Cross-checked same person identity |
+| Different approver in wrong tenant | Reject | Scoped authority verification |
+| Conflicting permission from group membership | Block violating change | Effective permissions include groups |
+| Role edited to add conflicting permission | Block per policy or disallow effective change | Impact assessment on current role holders |
+| Open second session to approve created request | Reject | Request-bound constraint across sessions |
+| Change scope after approval | Old approval unusable | Version and attributes bound |
+| Two concurrent approve requests | State transitions intact | Version control and concurrency outcomes |
+| Replay provisioning message | No extra out-of-policy grants | Idempotency execution trail |
+| Person identity unresolvable | Disallow privileged approval | Clear reason, missing data never treated as independence |
+| Provisioning service receives revoked decision | Do not grant permissions | Validity check at execution time |
+| Break-glass reaches expiration | Permissions and access means processed per spec | Revocation or expiration evidence |
+| Grant executor tries deleting grant logs | Blocked per designed privilege boundary | Independent evidence storage privileges |
 
-Một bài kiểm tra chỉ đi qua UI chưa chứng minh API và tác vụ nền đã được bao phủ. Cần kiểm chứng tại các đường vào có thể tạo ra cùng tác động bảo mật.
+A test passing solely through the UI does not prove APIs and background jobs are covered. Verify across all entry paths capable of producing the same security effect.
 
-Với thay đổi quyền hoặc thay đổi chính sách, cần có cả kiểm tra trước khi thay đổi có hiệu lực và cơ chế phát hiện sai lệch về sau. Nếu phát hiện quyền xung đột đã tồn tại, đặc tả phải nêu cách cách ly, thu hồi hoặc yêu cầu xử lý; không chỉ tạo báo cáo rồi bỏ mặc.
+For permission or policy changes, require both pre-effect checks and subsequent drift detection. If existing conflicting permissions are uncovered, specs must define isolation, revocation, or remediation handling rather than creating reports and leaving them unaddressed.
 
-## 12. Truy vết từ rủi ro tới yêu cầu
+## 12. Traceability from risks to requirements
 
-Một chuỗi truy vết ngắn giúp tránh yêu cầu hình thức:
+A concise traceability chain prevents purely formal requirements:
 
-| Rủi ro | Yêu cầu | Điểm thực thi | Bằng chứng |
+| Risk | Requirement | Enforcement point | Evidence |
 |---|---|---|---|
-| Nhân viên tự nâng đặc quyền bằng hai account | SOD-01 | Chuyển trạng thái phê duyệt | Test cùng person identity, log quyết định |
-| Chỉnh membership để tích lũy quyền xung đột | SOD-02 | Thay đổi entitlement có hiệu lực | Test nhóm và kế thừa |
-| Dùng phê duyệt cũ để cấp quyền rộng hơn | SOD-03 | Phê duyệt và thực thi cấp quyền | Version mismatch, nội dung cấp thực tế |
-| Chạy lại quyết định đã dùng hoặc bị thu hồi | SOD-04 | Dịch vụ cấp quyền | Kết quả chống lặp, kiểm tra hiệu lực |
-| Bỏ qua UI để gọi API trực tiếp | SOD-05 | Điểm quyết định phía máy chủ | Test API, bulk và tác vụ nền |
+| Employee self-escalates via two accounts | SOD-01 | Approval state transition | Same-person-identity test, decision logs |
+| Edits memberships to accumulate conflicts | SOD-02 | Effective entitlement change | Group and inheritance tests |
+| Reuses old approval for broader grant | SOD-03 | Approval and grant execution | Version mismatch, actual granted content |
+| Re-runs consumed or revoked decision | SOD-04 | Provisioning service | Idempotency outcome, validity checks |
+| Bypasses UI to call API directly | SOD-05 | Server-side decision points | API, bulk, and background job tests |
 
-Khi đánh giá một yêu cầu SoD, hãy kiểm tra xem có thể xác định rõ **ai không được làm gì với ai, trên đối tượng nào, vào thời điểm nào, bằng đường nào và hệ thống chứng minh điều đó ra sao**.
+When evaluating an SoD requirement, verify whether it clearly identifies **who cannot do what with whom, on which object, when, via which path, and how the system proves it**.
 
-SoD có giá trị khi sự độc lập được biểu diễn đúng trong mô hình identity, ràng buộc được thực thi tại nơi tác động có hiệu lực và bằng chứng đủ để kiểm chứng. Việc chia tên vai trò hoặc thêm một bước “Approve” vào quy trình chỉ là điểm bắt đầu.
-
+SoD adds value when independence is accurately modeled in the identity layer, constraints execute where effects take hold, and evidence suffices for verification. Splitting role names or adding an "Approve" step to a workflow is merely the starting point.

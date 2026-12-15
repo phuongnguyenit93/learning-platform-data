@@ -1,136 +1,136 @@
-# Di trú identity source trong quản lý vòng đời danh tính (IAM)
+# Identity Source Migration in Identity Lifecycle Management (IAM)
 
-> **Chương:** IAM migration  
-> **Chủ đề:** Di trú identity source  
-> **Phạm vi:** Quản lý vòng đời danh tính trong Identity and Access Management (IAM), từ xác minh danh tính, tạo tài khoản, cấp quyền đến điều chỉnh và thu hồi quyền theo mô hình Joiner–Mover–Leaver (JML).
+> **Chapter:** IAM migration  
+> **Topic:** Identity source migration  
+> **Scope:** Identity lifecycle management in Identity and Access Management (IAM), from identity verification, account creation, and access provisioning to access adjustment and revocation under the Joiner–Mover–Leaver (JML) model.
 
-## 1. Học được gì sau bài này?
+## 1. What will you learn after this lesson?
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **identity source** (nguồn dữ liệu danh tính), **identity provider** (IdP), **directory**, hệ thống IAM/IGA và ứng dụng sử dụng danh tính.
-2. Xác định nguồn có thẩm quyền cho từng thuộc tính, xây dựng khóa định danh ổn định và lập bản đồ liên kết giữa danh tính cũ và mới.
-3. Thiết kế quá trình di trú không tạo tài khoản trùng, không làm mất luồng đăng nhập và không để lại quyền truy cập ngoài ý muốn.
-4. Bảo toàn các hành vi Joiner–Mover–Leaver, RBAC/ABAC, SSO, SCIM, rà soát quyền, nhật ký kiểm toán và tài khoản phi con người trong thời gian chuyển đổi.
-5. Lập kế hoạch thử nghiệm, pilot, cutover, đối soát, rollback và nghiệm thu dựa trên bằng chứng.
+1. Distinguish between an **identity source**, an **identity provider** (IdP), a **directory**, an IAM/IGA system, and identity-consuming applications.
+2. Identify the authoritative source for each attribute, establish a stable identity key, and build a linkage map between old and new identities.
+3. Design a migration process that does not create duplicate accounts, break sign-in flows, or leave unintended access behind.
+4. Preserve Joiner–Mover–Leaver behaviors, RBAC/ABAC, SSO, SCIM, access reviews, audit logs, and non-human accounts throughout the transition period.
+5. Plan testing, pilot, cutover, reconciliation, rollback, and evidence-based acceptance.
 
-**Câu hỏi xuyên suốt:** Khi công ty đổi hệ thống nhân sự hoặc chuyển nguồn danh tính từ Active Directory sang nền tảng mới, làm thế nào để một người vẫn được nhận diện là *chính người đó*, có đúng tài khoản và quyền, kể cả khi email, mã nhân viên, phòng ban hoặc vị trí thay đổi?
+**Central question:** When a company changes its HR system or moves its identity source from Active Directory to a new platform, how can a person still be recognized as *the exact same person*, with the right accounts and permissions, even when their email, employee ID, department, or job position changes?
 
-## 2. Identity source là gì và tại sao phải di trú?
+## 2. What is an identity source and why migrate it?
 
-### 2.1. Các thành phần dễ nhầm lẫn
+### 2.1. Easily confused components
 
-Một hệ thống IAM thực tế thường có nhiều nơi chứa thông tin về người dùng:
+A real-world IAM system typically has multiple places that store information about users:
 
-| Thành phần | Trách nhiệm điển hình | Ví dụ minh họa |
+| Component | Typical responsibility | Illustrative example |
 |---|---|---|
-| **Identity source** | Nơi phát sinh hoặc xác nhận dữ liệu danh tính có thẩm quyền theo từng phạm vi | HRIS, hệ thống nhà thầu, danh bạ đối tác |
-| **Directory** | Lưu trữ và tra cứu tài khoản/nhóm, có thể phục vụ xác thực | Active Directory, LDAP, cloud directory |
-| **IdP** | Xác thực người dùng, phát hành phiên hoặc token cho ứng dụng | IdP hỗ trợ OIDC/SAML và MFA |
-| **IAM/IGA** | Áp dụng quy tắc cấp quyền, phê duyệt, rà soát, thu hồi và kiểm toán | Bộ máy quản lý vòng đời danh tính |
-| **Ứng dụng đích** | Nhận tài khoản, vai trò và thực thi quyền cục bộ | CRM, ERP, Git, hệ thống nội bộ |
-| **Provisioning connector** | Đồng bộ tài khoản/quyền từ bộ máy IAM đến hệ đích | SCIM 2.0, API, agent, connector riêng |
+| **Identity source** | The system that originates or confirms authoritative identity data within a given scope | HRIS, contractor management system, partner directory |
+| **Directory** | Stores and looks up accounts/groups, and may serve authentication | Active Directory, LDAP, cloud directory |
+| **IdP** | Authenticates users and issues sessions or tokens to applications | IdP supporting OIDC/SAML and MFA |
+| **IAM/IGA** | Applies provisioning rules, approvals, reviews, revocation, and auditing | Identity lifecycle management engine |
+| **Target application** | Receives accounts and roles and enforces local permissions | CRM, ERP, Git, internal systems |
+| **Provisioning connector** | Synchronizes accounts/permissions from the IAM engine to target systems | SCIM 2.0, APIs, agents, custom connectors |
 
-**Nguồn danh tính** không đồng nghĩa với nơi người dùng nhập mật khẩu. Ví dụ, HRIS có thẩm quyền về ngày bắt đầu làm việc và bộ phận; IdP quản lý đăng nhập và MFA; ứng dụng CRM quản lý một số quyền chuyên môn. Di trú HRIS là thay nguồn dữ liệu đầu vào; di trú IdP là thay tầng xác thực; hai việc có thể xảy ra cùng dự án nhưng có rủi ro và bước kiểm thử khác nhau.
+**Identity source** is not synonymous with where users enter their password. For example, the HRIS is authoritative for start date and department; the IdP manages sign-in and MFA; and the CRM application manages certain domain-specific permissions. Migrating an HRIS replaces the input data source; migrating an IdP replaces the authentication layer; the two may occur in the same project, but they carry different risks and testing steps.
 
-Một tổ chức có thể có nhiều nguồn hợp lệ: HRIS cho nhân viên, vendor management system cho nhà thầu, hệ thống đối tác cho người dùng B2B. Vì vậy, cần định nghĩa **nguồn có thẩm quyền theo thuộc tính và loại danh tính**, thay vì giả định một hệ thống sở hữu mọi dữ liệu.
+An organization may have multiple valid sources: an HRIS for employees, a vendor management system for contractors, and a partner system for B2B users. Therefore, you must define the **authoritative source per attribute and identity type**, rather than assuming a single system owns all data.
 
-### 2.2. Khi nào di trú identity source?
+### 2.2. When do you migrate an identity source?
 
-Các tình huống thường gặp:
+Common scenarios include:
 
-- Thay HRIS, hợp nhất dữ liệu nhân sự sau sáp nhập hoặc tách công ty.
-- Chuyển từ AD/LDAP tại chỗ lên cloud directory hoặc IdP.
-- Hợp nhất nhiều tenant/directory, thay cách tạo tài khoản nhân viên, nhà thầu, đối tác.
-- Chuẩn hóa luồng provisioning từ tác vụ thủ công sang SCIM/API.
-- Chuyển ownership của một nhóm thuộc tính từ hệ thống cũ sang hệ thống mới.
+- Replacing an HRIS or consolidating HR data after a merger or divestiture.
+- Moving from on-premises AD/LDAP to a cloud directory or IdP.
+- Consolidating multiple tenants/directories and changing how employee, contractor, and partner accounts are created.
+- Standardizing provisioning flows from manual tasks to SCIM/APIs.
+- Transferring ownership of a group of attributes from an old system to a new system.
 
-Mục tiêu kinh doanh là bảo đảm danh tính đúng và quyền đúng trong toàn bộ vòng đời. Mục tiêu bảo mật là giảm **orphan account** (tài khoản không còn chủ sở hữu hợp lệ), **stale access** (quyền không còn lý do tồn tại), cấp quyền sai đối tượng và khoảng trống kiểm toán.
+The business goal is to ensure the right identities and the right access throughout the entire lifecycle. The security goal is to reduce **orphan accounts** (accounts without a valid owner), **stale access** (permissions that no longer have a valid justification), provisioning access to the wrong principal, and audit gaps.
 
-### 2.3. Sơ đồ luồng điển hình
+### 2.3. Typical flow diagram
 
 ~~~mermaid
 flowchart LR
-    H["HRIS: nhân viên"] --> I["Bộ máy vòng đời IAM/IGA"]
-    V["Nguồn nhà thầu, đối tác"] --> I
+    H["HRIS: employees"] --> I["IAM/IGA lifecycle engine"]
+    V["Contractor and partner sources"] --> I
     I --> D["Directory / IdP"]
-    D --> S["SSO: OIDC hoặc SAML"]
-    S --> A["Ứng dụng nghiệp vụ"]
+    D --> S["SSO: OIDC or SAML"]
+    S --> A["Business applications"]
     I --> P["SCIM / API provisioning"]
     P --> A
-    I --> R["RBAC / ABAC / phê duyệt"]
+    I --> R["RBAC / ABAC / approvals"]
     R --> P
-    I --> L["Audit, đối soát và cảnh báo"]
+    I --> L["Audit, reconciliation, and alerts"]
     A --> L
 ~~~
 
-Đường **SSO** giải quyết cách đăng nhập; đường **provisioning** giải quyết sự tồn tại tài khoản và các quyền ở ứng dụng. Cho phép đăng nhập qua IdP mới chưa chứng minh rằng ứng dụng đã gỡ quyền cũ hoặc đã liên kết tài khoản đúng người.
+The **SSO** path handles how a user signs in; the **provisioning** path handles account existence and permissions inside the application. Allowing sign-in through a new IdP does not prove that the application has removed old permissions or linked the account to the right person.
 
-## 3. Những bất biến cần giữ trong suốt quá trình di trú
+## 3. Invariants to preserve throughout the migration
 
-Trước khi chọn công cụ, nhóm triển khai phải thống nhất các điều kiện luôn đúng:
+Before selecting tools, the implementation team must agree on the conditions that must always hold true:
 
-| Bất biến | Ý nghĩa thực tế | Cách xác minh |
+| Invariant | Practical meaning | How to verify |
 |---|---|---|
-| **Một chủ thể, một danh tính chuẩn** | Một nhân viên chuyển nguồn vẫn liên kết về cùng một person ID nội bộ | Không có cặp bản ghi hoạt động trùng chủ thể ngoài ngoại lệ đã duyệt |
-| **Định danh không đổi theo email** | Đổi email/tên/phòng ban không tạo người mới | Thử ca đổi email và tên đăng nhập |
-| **Quyền có lý do hợp lệ** | Mọi quyền đều có chủ sở hữu, nguồn cấp và thời hạn/chính sách thích hợp | So sánh quyền kỳ vọng với quyền thực tế |
-| **Leaver bị chặn đúng hạn** | Người rời tổ chức không thể tiếp tục dùng phiên, token hay tài khoản ứng dụng | Kiểm thử vô hiệu hóa tài khoản, session và API token liên quan |
-| **Chuyển vai trò xử lý cả cấp và thu hồi** | Mover không giữ vô hạn quyền vị trí cũ | Đối chiếu quyền trước/sau thời điểm hiệu lực |
-| **Không mất dấu vết kiểm toán** | Mọi thay đổi có nguyên nhân, người phê duyệt và kết quả | Tra cứu correlation ID xuyên suốt luồng |
-| **Có thể dừng và phục hồi có kiểm soát** | Lỗi hàng loạt không biến thành hàng loạt vô hiệu hóa hoặc cấp quyền | Thử chế độ pause, dry-run, rollback trong pilot |
+| **One subject, one canonical identity** | An employee whose source changes still links back to the same internal person ID | No duplicate active record pairs for the same subject outside approved exceptions |
+| **Identifier does not change with email** | Changing email/name/department does not create a new person | Test cases for email and username changes |
+| **Access has a valid justification** | Every entitlement has an owner, a granting source, and an appropriate duration/policy | Compare expected permissions against actual permissions |
+| **Leavers are blocked on time** | Departing personnel cannot continue using sessions, tokens, or app accounts | Test disabling of related accounts, sessions, and API tokens |
+| **Role transfers handle both grants and revocations** | Movers do not retain old position permissions indefinitely | Compare permissions before and after the effective time |
+| **No loss of audit trail** | Every change records the cause, approver, and outcome | Trace the correlation ID end-to-end across the flow |
+| **Controlled pause and recovery are possible** | Mass errors do not turn into mass disabling or mass provisioning | Test pause mode, dry-run, and rollback during the pilot |
 
-Những bất biến này là tiêu chí nghiệm thu. Các chỉ số như “đã sao chép 100% dòng HRIS” hoặc “100% người dùng đăng nhập được” chỉ phản ánh một phần bài toán.
+These invariants are the acceptance criteria. Metrics such as "100% of HRIS rows copied" or "100% of users can sign in" only reflect part of the problem.
 
-## 4. Khảo sát hiện trạng và xác định hệ thống có thẩm quyền
+## 4. Assessing the current state and determining the authoritative system
 
-### 4.1. Lập inventory
+### 4.1. Building an inventory
 
-Với mỗi nguồn hoặc ứng dụng, cần có: tên hệ thống, owner vận hành, owner nghiệp vụ, loại danh tính, trường dữ liệu, cơ chế tạo/sửa/xóa, lịch đồng bộ, API/connector, quy tắc khóa, nhóm/quyền được quản lý, SLA vô hiệu hóa, cơ chế audit và phụ thuộc đăng nhập. Phải phân biệt tài khoản người dùng, tài khoản dịch vụ, tài khoản đặc quyền và tài khoản khẩn cấp.
+For each source or application, record: system name, operational owner, business owner, identity types, data fields, create/update/delete mechanisms, sync schedule, API/connector, locking rules, managed groups/permissions, deactivation SLA, audit mechanism, and sign-in dependencies. User accounts, service accounts, privileged accounts, and emergency accounts must be distinguished.
 
-Một dòng inventory tối thiểu có dạng:
+A minimal inventory row looks like:
 
-| Hệ thống | Đối tượng | Có thẩm quyền về | Cơ chế đồng bộ | Rủi ro chính |
+| System | Subject scope | Authoritative for | Sync mechanism | Primary risk |
 |---|---|---|---|---|
-| HRIS-A (cũ) | Nhân viên | Trạng thái lao động, đơn vị, quản lý | Batch hằng ngày | Trễ sự kiện leaver |
-| HRIS-B (mới) | Nhân viên | Cùng các trường sau cutover | Event/API | ID mới không trùng ID cũ |
-| IdP | Tài khoản đăng nhập | MFA, trạng thái xác thực, danh tính liên kết | API/SSO | Tạo user mới và mất liên kết SSO |
-| CRM | Người dùng được cấp quyền | Vai trò CRM có phê duyệt | SCIM + API riêng | Quyền cục bộ tồn dư |
-| PAM / Vault | Danh tính đặc quyền | Credential, phiên quản trị, bí mật | API/quy trình riêng | Không thu hồi được quyền nâng cao |
+| HRIS-A (old) | Employees | Employment status, org unit, manager | Daily batch | Delayed leaver events |
+| HRIS-B (new) | Employees | Same fields after cutover | Event/API | New IDs do not match old IDs |
+| IdP | Sign-in accounts | MFA, authentication state, federated identity | API/SSO | Creating new users and breaking SSO links |
+| CRM | Provisioned users | Approved CRM roles | SCIM + custom API | Residual local permissions |
+| PAM / Vault | Privileged identities | Credentials, admin sessions, secrets | API/dedicated workflow | Failure to revoke elevated privileges |
 
-### 4.2. Ma trận ownership theo thuộc tính
+### 4.2. Attribute-level ownership matrix
 
-Không nhất thiết mọi trường do cùng một nguồn quyết định:
+Not every field must be decided by the same source:
 
-| Thuộc tính | Nguồn có thẩm quyền dự kiến | Lưu ý |
+| Attribute | Intended authoritative source | Notes |
 |---|---|---|
-| Mã chủ thể chuẩn nội bộ (person key) | Identity registry / IAM | Bất biến, không tái sử dụng |
-| Tình trạng làm việc, ngày hiệu lực | HRIS | Xử lý ngày tương lai và sửa hồi tố |
-| Department, cost center, manager | HRIS hoặc nguồn được quản trị tương ứng | Cần quy tắc mã phòng ban và cấp trên |
-| Username / địa chỉ email | Quy trình directory/email đã quy định | Email có thể đổi và được tái sử dụng |
-| MFA, phương thức đăng nhập | IdP | Không lấy trạng thái MFA từ HRIS |
-| Nhóm/role mặc định | Chính sách IAM/IGA | Dẫn xuất từ thuộc tính và phê duyệt |
-| Role đặc thù trong CRM | Owner ứng dụng hoặc IAM theo hợp đồng rõ ràng | Tránh hai nguồn cùng ghi cùng một role |
+| Internal canonical person key | Identity registry / IAM | Immutable, never reused |
+| Employment status, effective date | HRIS | Handle future dates and retroactive corrections |
+| Department, cost center, manager | HRIS or corresponding governed source | Requires rules for department codes and reporting lines |
+| Username / email address | Governed directory/email process | Email can change and be reused |
+| MFA, authentication methods | IdP | Do not source MFA state from the HRIS |
+| Default groups/roles | IAM/IGA policy | Derived from attributes and approvals |
+| CRM-specific roles | Application owner or IAM under a clear contract | Avoid two sources writing the same role |
 
-Nếu HRIS và ứng dụng đồng thời ghi thuộc tính manager/role mà không có luật ưu tiên, hiện tượng **last-write-wins** có thể âm thầm đảo ngược quyết định cấp quyền. Hãy xác định một writer có thẩm quyền cho mỗi thuộc tính trong từng giai đoạn, cùng cách xử lý ngoại lệ và thời điểm bàn giao ownership.
+If the HRIS and the application simultaneously write manager/role attributes without precedence rules, **last-write-wins** behavior can silently reverse access decisions. Define a single authoritative writer per attribute in each phase, along with exception handling and ownership handover timing.
 
-## 5. Liên kết danh tính cũ và mới: phần khó nhất
+## 5. Linking old and new identities: the hardest part
 
-### 5.1. Khóa danh tính chuẩn và các ID khác
+### 5.1. Canonical identity keys and other IDs
 
-Trong di trú, rất nhiều giá trị trông giống định danh nhưng không có cùng tính chất:
+During a migration, many values look like identifiers but do not share the same properties:
 
-- **Canonical person ID:** khóa nội bộ ổn định cho một chủ thể, không phụ thuộc email hay hệ nguồn; nên được tạo hoặc duy trì bởi identity registry.
-- **Source ID:** khóa của bản ghi tại HRIS-A/HRIS-B; chỉ được coi là ổn định nếu nhà cung cấp cam kết không tái sử dụng.
-- **Directory object ID:** khóa đối tượng tài khoản tại directory, có thể thay nếu tài khoản được tạo lại.
-- **SCIM id:** định danh tài nguyên do service provider cấp trong phạm vi dịch vụ đó; không tự đồng nhất với ID HRIS.
-- **SCIM externalId:** giá trị phía client dùng để liên kết bản ghi từ hệ quản lý danh tính; quy ước cụ thể phải nhất quán và được hệ đích hỗ trợ.
-- **OIDC sub:** định danh subject theo issuer; nên ghép cặp **issuer + sub** khi làm khóa nhận diện federated subject.
-- **Email/UPN:** thuộc tính liên hệ/đăng nhập có thể đổi, đổi miền hoặc được cấp lại; không dùng làm khóa ghép tự động duy nhất.
+- **Canonical person ID:** a stable internal key for a subject, independent of email or source system; it should be generated or maintained by the identity registry.
+- **Source ID:** the record key in HRIS-A/HRIS-B; it is only considered stable if the vendor guarantees non-reuse.
+- **Directory object ID:** the account object key in the directory, which can change if the account is recreated.
+- **SCIM id:** the resource identifier assigned by the service provider within that service's scope; it is not automatically identical to the HRIS ID.
+- **SCIM externalId:** a client-side value used to link records from the identity management system; the specific convention must be consistent and supported by the target system.
+- **OIDC sub:** the subject identifier scoped to the issuer; pair **issuer + sub** when used as a federated subject recognition key.
+- **Email/UPN:** a contact/sign-in attribute that can change, switch domains, or be reassigned; do not use it as the sole automatic matching key.
 
-Ví dụ: người có canonical ID **person-00421** được HRIS-A gọi là **E01877**, HRIS-B gọi là **W93211**; IdP giữ một subject riêng; CRM có SCIM id riêng. Mọi liên kết phải quy về **person-00421**, không tạo ra hai nhân viên chỉ vì hai mã nguồn khác nhau.
+For example: the person with canonical ID **person-00421** is known as **E01877** in HRIS-A and **W93211** in HRIS-B; the IdP holds a separate subject; and the CRM has its own SCIM id. All links must resolve to **person-00421**, without creating two employees merely because the two source codes differ.
 
-Một bản đồ liên kết minh họa:
+An illustrative linkage map:
 
 ~~~yaml
 canonicalPersonId: person-00421
@@ -148,141 +148,141 @@ accounts:
 lifecycleStatus: active
 ~~~
 
-Đây là **mô hình dữ liệu minh họa**, không phải schema tiêu chuẩn áp dụng nguyên xi cho mọi IdP.
+This is an **illustrative data model**, not a standard schema to apply verbatim to every IdP.
 
-### 5.2. Nguyên tắc matching an toàn
+### 5.2. Safe matching principles
 
-Thực hiện so khớp theo thứ tự có kiểm soát:
+Perform matching in a controlled sequence:
 
-1. **Liên kết đáng tin cậy:** có bảng mapping đã xác minh giữa source ID cũ, source ID mới và canonical ID.
-2. **Đối chiếu bằng chứng:** trong trường hợp thiếu mapping, đối chiếu nhiều thuộc tính độc lập và dữ liệu từ bộ phận có trách nhiệm; tránh chỉ dùng tên hoặc email.
-3. **Phân loại mơ hồ:** hai bản ghi có khả năng cùng người hoặc một bản ghi khớp nhiều người phải đưa vào hàng đợi xác minh thủ công.
-4. **Chốt mapping có audit:** ghi người phê duyệt, thời điểm, nguồn đối chiếu, phiên bản mapping, lý do merge/link.
-5. **Áp ràng buộc duy nhất:** khóa cặp (system, sourceId) chỉ trỏ về một canonical ID tại một thời điểm; chặn tự động gộp qua tenant/đơn vị khi chưa xác thực.
+1. **Trusted linkage:** maintain a verified mapping table between the old source ID, new source ID, and canonical ID.
+2. **Evidence-based reconciliation:** when a mapping is missing, cross-check multiple independent attributes and data from the responsible department; avoid relying solely on name or email.
+3. **Ambiguity classification:** two records that might belong to the same person, or one record matching multiple people, must be routed to a manual verification queue.
+4. **Audited mapping commitment:** record the approver, timestamp, verification source, mapping version, and merge/link reason.
+5. **Enforce uniqueness constraints:** the `(system, sourceId)` pair key must point to only one canonical ID at a time; block automatic merging across tenants/org units without verification.
 
-Đừng tự động hợp nhất tài khoản chỉ vì có cùng email. Một email có thể được tái sử dụng; nhà thầu có thể trở thành nhân viên; hai công ty sáp nhập có thể có username giống nhau.
+Do not automatically merge accounts simply because they share an email address. An email can be reused; a contractor can become an employee; and two merged companies can have colliding usernames.
 
-### 5.3. Phân biệt *link* và *merge*
+### 5.3. Distinguishing *link* from *merge*
 
-**Link** thêm quan hệ giữa danh tính chuẩn và bản ghi nguồn/tài khoản đích đã xác minh. **Merge** hợp nhất hai hồ sơ vốn được hệ thống coi là hai chủ thể; đây là thao tác có thể ảnh hưởng lịch sử phê duyệt và quyền, cần quy trình riêng cùng khả năng truy vết. Trong pilot, ưu tiên link khi có bằng chứng; các trường hợp merge mơ hồ phải được cô lập để xử lý.
+**Link** adds a relationship between a canonical identity and a verified source record or target account. **Merge** combines two profiles that the system previously treated as two distinct subjects; this operation can affect approval history and permissions and requires a dedicated workflow with traceability. During a pilot, prefer linking when evidence exists; ambiguous merge cases must be isolated for resolution.
 
-**Không xóa danh tính cũ ngay sau khi link.** Cần giữ mapping và các khóa tham chiếu đủ lâu cho audit, đối soát và rollback theo chính sách lưu giữ dữ liệu.
+**Do not delete the old identity immediately after linking.** Retain the mapping and reference keys long enough for auditing, reconciliation, and rollback according to the data retention policy.
 
-## 6. Bảo toàn Joiner–Mover–Leaver khi đổi nguồn
+## 6. Preserving Joiner–Mover–Leaver when changing sources
 
-Một cuộc di trú thành công phải chuyển **logic nghiệp vụ** chứ không chỉ dữ liệu.
+A successful migration must transfer **business logic**, not just data.
 
-| Giai đoạn | Sự kiện đầu vào | Hành động IAM kỳ vọng | Kiểm thử quan trọng |
+| Stage | Input event | Expected IAM action | Key tests |
 |---|---|---|---|
-| **Joiner** | Hợp đồng hợp lệ, ngày bắt đầu, đơn vị, quản lý | Xác minh nguồn; tạo/liên kết danh tính; tạo account; cấp quyền tối thiểu theo role, yêu cầu MFA | Không cấp sớm trái chính sách; không tạo account kép |
-| **Mover** | Đổi phòng ban, vị trí, quản lý, loại hợp đồng | Tính lại RBAC/ABAC; cấp quyền mới sau phê duyệt; thu hồi quyền cũ và token/phiên khi cần | Không tích lũy role cũ; thực thi đúng effective time |
-| **Leaver** | Chấm dứt hợp đồng, nghỉ việc, hết hạn nhà thầu | Ngừng đăng nhập; thu hồi quyền ứng dụng, token, khóa/phiên; xử lý sở hữu tài nguyên | Quyền trực tiếp và ngoại lệ đều được rà soát |
-| **Rejoiner** | Người cũ quay lại sau khoảng nghỉ | Xác minh danh tính lại; quyết định khôi phục/liên kết theo chính sách | Không phục hồi quyền cũ ngoài ý muốn |
-| **Leave of absence** | Tạm nghỉ, tạm khóa vì lý do hợp lệ | Áp chính sách trạng thái tạm thời, thời hạn và phục hồi | Không mặc định coi là leaver vĩnh viễn |
+| **Joiner** | Valid contract, start date, org unit, manager | Verify source; create/link identity; create account; grant least-privilege roles, require MFA | No premature provisioning violating policy; no duplicate accounts |
+| **Mover** | Change of department, position, manager, contract type | Recalculate RBAC/ABAC; grant new access after approval; revoke old access and tokens/sessions as needed | No accumulation of old roles; enforce exact effective time |
+| **Leaver** | Contract termination, resignation, contractor expiration | Block sign-in; revoke app access, tokens, keys/sessions; handle resource ownership | Direct grants and exceptions are all reviewed |
+| **Rejoiner** | Former member returning after a break | Re-verify identity; decide on restore/link per policy | No unintended restoration of old permissions |
+| **Leave of absence** | Temporary leave or valid suspension | Apply temporary status, duration, and restoration policy | Do not treat as a permanent leaver by default |
 
-### 6.1. Joiner: tạo đúng một bản ghi
+### 6.1. Joiner: create exactly one record
 
-Với nhân viên được tuyển nhưng chưa đến ngày bắt đầu, nguồn mới có thể phát sự kiện trước vài ngày. Bộ máy IAM cần tách **đã có hồ sơ** với **được phép hoạt động**: có thể chuẩn bị tài khoản nhưng việc bật đăng nhập, cấp quyền nhạy cảm phải tuân theo thời điểm hiệu lực. Người dùng đã có ở IdP/ứng dụng phải được liên kết thay vì tạo bản ghi thứ hai.
+For hired employees who have not yet reached their start date, the new source may emit events several days in advance. The IAM engine must separate **profile exists** from **permitted to operate**: accounts may be pre-staged, but enabling sign-in and granting sensitive permissions must follow the effective time. Users who already exist in the IdP/applications must be linked rather than created as a second record.
 
-### 6.2. Mover: cấp mới đi kèm thu hồi cũ
+### 6.2. Mover: new grants paired with old revocations
 
-Ví dụ một nhân viên chuyển từ phòng Kế toán sang Mua hàng:
+For example, an employee transfers from Accounting to Procurement:
 
-- Quyền xem sổ cái chỉ được giữ nếu vẫn có lý do nghiệp vụ đã được phê duyệt.
-- Role Mua hàng được cấp theo tiêu chí mới và kiểm soát phân tách nhiệm vụ (SoD).
-- Các nhóm tĩnh, quyền trực tiếp tại ứng dụng, quyền nâng cao trong PAM và phiên hiện tại đều phải được đánh giá, không chỉ nhóm mặc định từ directory.
-- Cần chính sách rõ cho giai đoạn chuyển giao, có thời hạn, người chấp thuận và tự hết hạn. Không để ngoại lệ chuyển giao tồn tại mãi.
+- General ledger view permissions are retained only if an approved business justification still exists.
+- The Procurement role is granted according to new criteria and Separation of Duties (SoD) controls.
+- Static groups, direct application grants, elevated PAM privileges, and active sessions must all be evaluated, not just default directory groups.
+- Define a clear policy for a transition handover period, with a time limit, approver, and automatic expiration. Never leave handover exceptions permanent.
 
-### 6.3. Leaver: khóa đăng nhập chưa đủ
+### 6.3. Leaver: disabling sign-in is not enough
 
-Một người đã bị disable trong IdP vẫn có thể tồn tại: phiên đang mở, refresh token, API key, SSH key, quyền trong ứng dụng không dùng SSO, tài khoản local hoặc credential của bên thứ ba. Quy trình leaver phải biết cách thu hồi các đường truy cập này hoặc chuyển thành ticket kiểm soát có owner và hạn xử lý.
+A person disabled in the IdP may still retain: open sessions, refresh tokens, API keys, SSH keys, permissions in non-SSO applications, local accounts, or third-party credentials. The leaver process must know how to revoke these access paths or convert them into tracked control tickets with an owner and due date.
 
-**Tuyệt đối không coi việc một người biến mất khỏi một đợt export HRIS là bằng chứng leaver duy nhất.** Một file rỗng do lỗi kết nối có thể gây mass deprovision. Muốn vô hiệu hóa hàng loạt cần trạng thái đầu vào đáng tin, kiểm soát số lượng bất thường và xác thực từ nguồn có thẩm quyền.
+**Never treat a person's disappearance from an HRIS export as the sole proof of a leaver event.** An empty file caused by a connection failure can trigger mass deprovisioning. Bulk deactivation requires a trustworthy input status, anomaly volume controls, and verification from an authoritative source.
 
-### 6.4. Tài khoản phi con người và ngoại lệ
+### 6.4. Non-human accounts and exceptions
 
-Service account, workload identity, bot, tài khoản tích hợp và tài khoản khẩn cấp thường không xuất phát từ HRIS. Hãy quản lý chúng trong registry riêng có owner chịu trách nhiệm, phạm vi quyền, thời hạn/chu kỳ review, quy trình quay vòng credential và kế hoạch bàn giao owner khi nhân viên rời công ty. Không dùng sự kiện leaver của cá nhân để tự động xóa tài khoản dịch vụ mà không đánh giá phụ thuộc; đồng thời không để tài khoản dịch vụ vô chủ.
+Service accounts, workload identities, bots, integration accounts, and emergency accounts typically do not originate from the HRIS. Manage them in a dedicated registry with an accountable owner, permission scope, expiration/review cycle, credential rotation procedure, and an owner handover plan when an employee leaves the company. Do not use an individual's leaver event to automatically delete a service account without assessing dependencies; at the same time, never leave a service account ownerless.
 
-## 7. Các chiến lược di trú và cách chọn
+## 7. Migration strategies and how to choose
 
-| Chiến lược | Cơ chế | Phù hợp khi | Rủi ro / biện pháp |
+| Strategy | Mechanism | Best suited when | Risks / mitigations |
 |---|---|---|---|
-| **Big-bang cutover** | Chuyển mọi identity trong một cửa sổ | Quy mô nhỏ, phụ thuộc ít, rollback đã thử | Tác động lớn nếu mapping sai; yêu cầu kế hoạch dừng/khôi phục |
-| **Phased migration** | Chuyển từng nhóm tổ chức/tenant/ứng dụng | Hệ thống lớn, nhiều đơn vị | Cần ngăn trùng quyền và xác định ownership rõ cho từng nhóm |
-| **Shadow mode** | Nguồn mới chạy đọc/so sánh, chưa ghi quyền chính thức | Muốn phát hiện sai biệt trước cutover | Không được để shadow ghi nhầm ứng dụng |
-| **Coexistence có ràng buộc** | Nguồn cũ và mới tồn tại song song trong thời gian ngắn | Phụ thuộc chưa thể chuyển cùng lúc | Chỉ một writer cho từng trường/đối tượng; có thứ tự ưu tiên rõ |
-| **Federation bridge** | Giữ xác thực qua IdP cũ một thời gian trong khi đổi nguồn/IdP | Nhiều ứng dụng legacy | Cần quản lý trust, session, claim và ngày kết thúc bridge |
+| **Big-bang cutover** | Switch all identities in a single window | Small scale, few dependencies, rollback tested | Large blast radius if mapping is wrong; requires pause/recovery plan |
+| **Phased migration** | Migrate one org unit/tenant/application group at a time | Large systems, multiple business units | Must prevent duplicate permissions and define clear ownership per group |
+| **Shadow mode** | New source runs read/compare without writing official permissions | Wanting to detect discrepancies before cutover | Shadow mode must never accidentally write to applications |
+| **Bounded coexistence** | Old and new sources coexist for a short period | Dependencies cannot switch simultaneously | Single writer per field/object; clear precedence order |
+| **Federation bridge** | Keep authentication via the old IdP temporarily while changing source/IdP | Many legacy applications | Must manage trust, sessions, claims, and bridge end date |
 
-**Gợi ý chọn chiến lược:** Với một tổ chức có hàng chục ứng dụng và dữ liệu nguồn thiếu đồng nhất, shadow mode rồi phased migration thường giúp giảm rủi ro hơn chuyển đồng loạt. Big-bang vẫn khả thi nếu có inventory chính xác, liên kết danh tính đã được phê duyệt, quy trình dự phòng và rehearsal thực tế.
+**Strategy selection guidance:** For an organization with dozens of applications and heterogeneous source data, shadow mode followed by phased migration usually lowers risk compared to switching everything at once. Big-bang remains viable if you have an accurate inventory, approved identity linkages, a fallback procedure, and realistic rehearsals.
 
-Một bất biến cần áp dụng trong mọi chiến lược là: **tại bất kỳ thời điểm nào, phải biết hệ thống nào được phép ghi mỗi thuộc tính hoặc quyết định cấp quyền.** Dual-read giúp đối chiếu; dual-write thiếu điều phối dễ gây vòng lặp, tranh chấp phiên bản và cấp quyền lại sau khi đã thu hồi.
+An invariant to enforce across every strategy is: **at any point in time, it must be clear which system is allowed to write each attribute or access decision.** Dual-read aids reconciliation; uncoordinated dual-write easily causes loops, version contention, and re-provisioning after revocation.
 
-## 8. Quy trình di trú theo từng giai đoạn
+## 8. Phased migration process
 
-### Giai đoạn 0 — Xác định phạm vi, rủi ro và chuẩn nghiệm thu
+### Phase 0 — Define scope, risks, and acceptance standards
 
-Xác định nhóm người dùng, ứng dụng đích, tenant, luồng SSO, nhóm đặc quyền, hệ thống quan trọng, yêu cầu lưu giữ dữ liệu, cửa sổ cutover, vai trò quyết định go/no-go và quyền dừng. Chốt RACI giữa HR, IT/IAM, security, owner ứng dụng và vận hành. Thiết lập tiêu chí nghiệm thu trước khi thay đổi.
+Identify user groups, target applications, tenants, SSO flows, privileged groups, critical systems, data retention requirements, cutover windows, go/no-go decision roles, and stop authority. Finalize the RACI across HR, IT/IAM, security, application owners, and operations. Establish acceptance criteria before making changes.
 
-Ví dụ tiêu chí cho một pilot: 100% người trong pilot có mapping được xác minh; không có tài khoản đặc quyền mới thiếu phê duyệt; không có tài khoản trùng chưa được xử lý; các tình huống JML và rollback bắt buộc đều pass. Ngưỡng cụ thể phải theo mức rủi ro tổ chức, không mặc định số của ví dụ là tiêu chuẩn chung.
+Example criteria for a pilot: 100% of users in the pilot have verified mappings; no new privileged accounts lack approval; no unresolved duplicate accounts exist; mandatory JML and rollback scenarios pass. Specific thresholds must follow the organization's risk posture—do not treat example numbers as a universal standard.
 
-### Giai đoạn 1 — Chuẩn hóa dữ liệu và chuẩn bị mapping
+### Phase 1 — Normalize data and prepare mappings
 
-- Xuất snapshot có thời điểm, số bản ghi, checksum và nguồn gốc; hạn chế quyền truy cập dữ liệu nhạy cảm.
-- Làm sạch giá trị phòng ban, manager, loại nhân sự, trạng thái, timezone, ngày hiệu lực, định danh có thể trùng.
-- Xây bảng đối chiếu **old source ID → canonical ID → new source ID**, lưu trạng thái matching và bằng chứng.
-- Đánh dấu bản ghi mơ hồ, người đã rời tổ chức, account orphan, service account và quyền ngoại lệ.
-- Đảm bảo mapping có phiên bản, ràng buộc duy nhất và không bị tự viết lại khi sự kiện phát lại.
+- Export a point-in-time snapshot with record counts, checksums, and provenance; restrict access to sensitive data.
+- Cleanse department values, managers, worker types, statuses, timezones, effective dates, and potentially colliding identifiers.
+- Build the crosswalk table **old source ID → canonical ID → new source ID**, storing matching status and evidence.
+- Flag ambiguous records, departed personnel, orphan accounts, service accounts, and exception entitlements.
+- Ensure mappings are versioned, enforce uniqueness constraints, and cannot be overwritten automatically when events replay.
 
-### Giai đoạn 2 — Chuẩn bị connector và chính sách
+### Phase 2 — Prepare connectors and policies
 
-Thiết lập SCIM/API, phân tách môi trường test/prod, secret ở vault, quyền connector tối thiểu, giới hạn tốc độ, retry có backoff, dead-letter queue, giám sát và rollback. Chuyển luật role/grant/revoke sang cơ chế quản trị mới, kiểm tra SoD và quy trình phê duyệt. Nếu đổi IdP, kiểm tra issuer, audience, chữ ký, claim mapping, MFA, provisioning và tài khoản ứng dụng dựa trên SSO.
+Set up SCIM/APIs, separate test/prod environments, store secrets in a vault, enforce least-privilege connector permissions, and configure rate limits, backoff retries, dead-letter queues, monitoring, and rollback. Port role/grant/revoke rules into the new governance mechanism, checking SoD and approval workflows. If changing IdPs, verify issuer, audience, signing, claim mapping, MFA, provisioning, and SSO-backed application accounts.
 
-### Giai đoạn 3 — Shadow + dry-run + reconciliation
+### Phase 3 — Shadow + dry-run + reconciliation
 
-Chạy nguồn mới ở **chế độ chỉ đọc/giả lập tác động**: với mỗi identity tính danh tính/nhóm/quyền kỳ vọng và so sánh với hiện trạng; không thực thi thay đổi thật. Phân loại chênh lệch: do chuẩn hóa dữ liệu, do chính sách, do quyền cấp trực tiếp, do hệ thống đích hay do lỗi mapping. Xử lý các ca mơ hồ trước pilot.
+Run the new source in **read-only / impact-simulation mode**: for each identity, compute the expected identity/groups/permissions and compare against the current state without executing real changes. Classify discrepancies: data normalization, policy differences, direct grants, target system quirks, or mapping errors. Resolve ambiguous cases before the pilot.
 
-### Giai đoạn 4 — Pilot và rehearsal
+### Phase 4 — Pilot and rehearsal
 
-Chọn nhóm pilot có đủ nhân viên mới, chuyển role, leaver, nhà thầu, account đặc quyền và ứng dụng có cơ chế provisioning khác nhau. Thử không chỉ đường đi bình thường mà cả lỗi API, event trùng/lệch thứ tự, gián đoạn HRIS, rollback và session còn tồn tại. Ghi lại thời gian phát hiện, thời gian thu hồi, kết quả đối soát và các thao tác thủ công.
+Select a pilot group that includes new hires, role movers, leavers, contractors, privileged accounts, and applications with different provisioning mechanisms. Test not only the happy path, but also API failures, duplicate/out-of-order events, HRIS outages, rollback, and persistent sessions. Record detection latency, revocation latency, reconciliation results, and manual interventions.
 
-### Giai đoạn 5 — Cutover có kiểm soát
+### Phase 5 — Controlled cutover
 
-1. Chốt mapping và danh sách ngoại lệ tại thời điểm cutover; lưu snapshot và điểm phục hồi.
-2. Tạm dừng hoặc đóng băng các ghi có xung đột theo runbook; xác nhận nguồn đang sở hữu từng trường.
-3. Đồng bộ delta cuối cùng từ nguồn cũ; kiểm tra thứ tự phiên bản và số bản ghi.
-4. Chuyển writer có thẩm quyền sang nguồn mới theo cohort/thuộc tính đã công bố.
-5. Bật provisioning theo từng đợt có giới hạn; theo dõi bất thường và chặn mass update.
-6. Chạy reconciliation và các ca đăng nhập/JML thực tế; quyết định tiếp tục, pause hay rollback.
-7. Ghi nhận người phê duyệt, timestamp, ticket và bằng chứng cho mỗi quyết định go/no-go.
+1. Freeze the mapping and exception list at the cutover point; save snapshots and restore points.
+2. Pause or freeze conflicting writes per the runbook; confirm which source owns each field.
+3. Sync the final delta from the old source; verify version ordering and record counts.
+4. Switch the authoritative writer to the new source by announced cohort/attribute.
+5. Enable provisioning in bounded batches; monitor for anomalies and block mass updates.
+6. Run reconciliation and live sign-in/JML test cases; decide whether to proceed, pause, or roll back.
+7. Record the approver, timestamp, ticket, and evidence for every go/no-go decision.
 
-### Giai đoạn 6 — Hypercare và loại bỏ phụ thuộc cũ
+### Phase 6 — Hypercare and retiring legacy dependencies
 
-Trong giai đoạn giám sát tăng cường, rà soát login failures, duplicate account, tình trạng SCIM, leaver latency, quyền tồn dư, event bị bỏ sót và queue lỗi. Chỉ decommission nguồn cũ, connector cũ, federation bridge và credential cũ khi có bằng chứng các ứng dụng đã chuyển xong, dữ liệu audit đã được bảo quản và rollback không còn phụ thuộc vào chúng. Việc xóa thông tin lịch sử phải theo chính sách lưu giữ và yêu cầu pháp lý áp dụng.
+During the intensive monitoring period, review login failures, duplicate accounts, SCIM health, leaver latency, residual permissions, dropped events, and error queues. Only decommission the old source, old connectors, federation bridge, and old credentials when evidence confirms all applications have migrated, audit data is preserved, and rollback no longer depends on them. Deleting historical records must comply with retention policies and applicable legal requirements.
 
 ~~~mermaid
 flowchart TD
-    A["Inventory và xác định authority"] --> B["Chuẩn hóa dữ liệu + mapping"]
-    B --> C["Shadow và đối soát"]
-    C --> D{"Mapping và JML đạt yêu cầu?"}
-    D -- "Chưa" --> B
-    D -- "Đạt" --> E["Pilot và rehearsal"]
+    A["Inventory and determine authority"] --> B["Normalize data + mapping"]
+    B --> C["Shadow and reconciliation"]
+    C --> D{"Mapping and JML meet requirements?"}
+    D -- "No" --> B
+    D -- "Yes" --> E["Pilot and rehearsal"]
     E --> F{"Go / No-go"}
     F -- "No-go" --> C
-    F -- "Go" --> G["Cutover theo cohort"]
-    G --> H["Reconcile và giám sát"]
-    H --> I{"Sai lệch nghiêm trọng?"}
-    I -- "Có" --> J["Pause / rollback có kiểm soát"]
+    F -- "Go" --> G["Cutover by cohort"]
+    G --> H["Reconcile and monitor"]
+    H --> I{"Critical discrepancy?"}
+    I -- "Yes" --> J["Controlled pause / rollback"]
     J --> C
-    I -- "Không" --> K["Hypercare, decommission có phê duyệt"]
+    I -- "No" --> K["Hypercare, approved decommission"]
 ~~~
 
-## 9. Đồng bộ kỹ thuật: tính nhất quán quan trọng hơn tốc độ
+## 9. Technical synchronization: consistency matters more than speed
 
-### 9.1. Event, snapshot và thứ tự cập nhật
+### 9.1. Events, snapshots, and update ordering
 
-Hệ mới có thể phát nhiều sự kiện cho cùng một người, không bảo đảm đến đúng thứ tự. Phải thiết kế consumer **idempotent** và xử lý phiên bản: cùng một sự kiện được nhận lại không tạo tài khoản/quyền mới; sự kiện cũ hơn không được phục hồi thuộc tính hoặc quyền đã bị thay bởi trạng thái mới.
+The new system may emit multiple events for the same person without guaranteeing in-order delivery. Design an **idempotent** consumer with version handling: receiving the same event again must not create new accounts/permissions; an older event must not restore attributes or permissions already superseded by a newer state.
 
-Ví dụ thông điệp chuẩn hóa (minh họa):
+Example normalized message (illustrative):
 
 ~~~json
 {
@@ -301,26 +301,26 @@ Ví dụ thông điệp chuẩn hóa (minh họa):
 }
 ~~~
 
-Luồng xử lý đề xuất:
+Recommended processing flow:
 
 ~~~text
-Nhận sự kiện
-  -> Xác thực nguồn gửi và schema
-  -> Kiểm tra eventId / sourceVersion / thời điểm hiệu lực
-  -> Tra mapping đã được xác minh
-  -> Nếu mơ hồ: quarantine + alert, không tự cấp quyền
-  -> Chuẩn hóa identity và áp chính sách JML
-  -> Tính desired state của từng ứng dụng
-  -> Gọi connector bằng thao tác idempotent
-  -> Ghi audit và actual state
-  -> Reconcile, retry có backoff hoặc mở ticket nếu thất bại
+Receive event
+  -> Authenticate sender source and validate schema
+  -> Check eventId / sourceVersion / effective time
+  -> Look up verified mapping
+  -> If ambiguous: quarantine + alert, do not auto-provision access
+  -> Normalize identity and apply JML policies
+  -> Compute desired state per application
+  -> Invoke connector via idempotent operations
+  -> Record audit trail and actual state
+  -> Reconcile, retry with backoff, or open a ticket on failure
 ~~~
 
-**Idempotent** không có nghĩa là mọi API đích đều hỗ trợ idempotency key; khi không hỗ trợ, connector cần kiểm tra trạng thái thực tế và dùng khóa liên kết ổn định trước khi tạo tài khoản. Retry phải phân biệt lỗi tạm thời, xung đột, không tìm thấy và lỗi chính sách.
+**Idempotent** does not mean every target API supports an idempotency key; when unsupported, the connector must check actual state and use a stable linkage key before creating an account. Retries must distinguish transient errors, conflicts, not-found responses, and policy errors.
 
-### 9.2. SCIM: provisioning tài khoản khác với SSO
+### 9.2. SCIM: account provisioning differs from SSO
 
-SCIM 2.0 cung cấp mô hình tài nguyên và giao thức quản lý user/group thường dùng trong provisioning. Khi tạo user tại một ứng dụng hỗ trợ SCIM, IAM có thể gửi dữ liệu kiểu:
+SCIM 2.0 provides a resource model and protocol for user/group management commonly used in provisioning. When creating a user in a SCIM-enabled application, IAM may send a payload such as:
 
 ~~~json
 {
@@ -335,7 +335,7 @@ SCIM 2.0 cung cấp mô hình tài nguyên và giao thức quản lý user/group
 }
 ~~~
 
-Khi leaver, hệ đích có thể nhận yêu cầu cập nhật trạng thái:
+On a leaver event, the target system may receive a status update request:
 
 ~~~http
 PATCH /scim/v2/Users/crm-user-913
@@ -356,232 +356,232 @@ Authorization: Bearer <token>
 }
 ~~~
 
-**Lưu ý:** payload trên là ví dụ theo cấu trúc SCIM 2.0; URL, các trường bắt buộc, phản hồi và hiệu lực thu hồi phiên/token tùy nhà cung cấp. Không dùng giá trị token mẫu trong hệ thống thật. Vô hiệu hóa SCIM user không mặc nhiên hủy mọi phiên hay API key trong ứng dụng; cần kiểm tra contract và cơ chế revoke tương ứng.
+**Note:** the payloads above are illustrative examples following SCIM 2.0 structure; URLs, required fields, responses, and session/token revocation behavior vary by vendor. Do not use sample token values in real systems. Disabling a SCIM user does not automatically invalidate all sessions or API keys in the application; verify the contract and corresponding revocation mechanism.
 
-Khi migrate SCIM, phải xác minh tính duy nhất/semantics của **externalId**, ánh xạ group và độ tương thích connector. Không được giả định hai ứng dụng diễn giải mọi trường SCIM giống nhau.
+When migrating SCIM, verify the uniqueness/semantics of **externalId**, group mappings, and connector compatibility. Do not assume two applications interpret every SCIM field identically.
 
-### 9.3. SSO và khóa liên kết khi đổi IdP
+### 9.3. SSO and linkage keys when changing IdP
 
-Với OIDC, một ứng dụng thường liên kết tài khoản theo subject trong ngữ cảnh issuer. Nếu IdP thay đổi, claim **sub** có thể khác; với SAML, NameID và cách định danh ở SP cũng có thể đổi. Nếu ứng dụng chỉ dựa vào email để tự nối tài khoản, có nguy cơ chiếm nhầm tài khoản hoặc tạo tài khoản kép.
+With OIDC, an application typically links an account by subject within the issuer's context. If the IdP changes, the **sub** claim may change; with SAML, the NameID and SP identification method may also change. If an application relies solely on email to auto-link accounts, there is a risk of account takeover or duplicate account creation.
 
-Trước cutover đăng nhập, cần xác định cho từng ứng dụng:
+Before login cutover, determine for each application:
 
-- Khóa liên kết SSO hiện tại, issuer/audience và claim bắt buộc.
-- Khả năng **pre-link** tài khoản cũ với subject mới, dựa trên mapping đã xác minh.
-- Chính sách MFA, phishing-resistant authentication, đăng ký thiết bị và khôi phục tài khoản.
-- Cách chuyển group/role claim, chứng chỉ ký, metadata federation và giờ hết hạn phiên.
-- Cơ chế vô hiệu hóa hoặc thu hồi phiên cũ sau khi thay trust.
+- Current SSO linkage key, issuer/audience, and required claims.
+- Capability to **pre-link** old accounts with new subjects based on verified mappings.
+- MFA policy, phishing-resistant authentication, device enrollment, and account recovery.
+- How group/role claims, signing certificates, federation metadata, and session expiration are transitioned.
+- Mechanisms to invalidate or revoke old sessions after trust changes.
 
-Không lẫn lộn việc đổi secret/chứng chỉ với đổi danh tính: rotate signing certificate có thể giữ nguyên subject; đổi issuer/sub có thể đòi hỏi migration account-linking thật sự.
+Do not confuse rotating secrets/certificates with changing identities: rotating a signing certificate can preserve the subject; changing the issuer/sub may require an actual account-linking migration.
 
-### 9.4. RBAC, ABAC và quyền cấp trực tiếp
+### 9.4. RBAC, ABAC, and direct grants
 
-RBAC gắn quyền với role; ABAC sử dụng thuộc tính như department, location, employmentType và độ nhạy tài nguyên để quyết định quyền. Trong di trú:
+RBAC binds permissions to roles; ABAC uses attributes such as department, location, employmentType, and resource sensitivity to make access decisions. During migration:
 
-1. Chuẩn hóa giá trị thuộc tính; ví dụ mã đơn vị **FIN-01** ở nguồn cũ chuyển thành **finance** ở nguồn mới.
-2. So sánh role/attribute policy trước và sau cutover trên cùng tập identity mẫu.
-3. Rà soát quyền **direct grant**, exception, delegated admin, nhóm lồng nhau, policy ứng dụng cục bộ và quyền đặc quyền.
-4. Đảm bảo quyền role cũ được thu hồi khi role mới có hiệu lực; nếu có overlap, xác định thời hạn và approver.
-5. Thiết lập SoD cho những tổ hợp nguy hiểm (ví dụ người tạo nhà cung cấp đồng thời duyệt thanh toán).
+1. Normalize attribute values; for example, org unit code **FIN-01** in the old source maps to **finance** in the new source.
+2. Compare role/attribute policies before and after cutover on the same sample identity set.
+3. Review **direct grants**, exceptions, delegated admins, nested groups, local app policies, and privileged access.
+4. Ensure old role permissions are revoked when new roles take effect; if overlap is required, define a duration and approver.
+5. Enforce SoD for dangerous combinations (e.g., someone who creates a vendor also approving payments).
 
-Chỉ đồng bộ các nhóm từ IdP sang ứng dụng sẽ không phát hiện đầy đủ quyền được cấp trực tiếp trong ứng dụng hoặc PAM.
+Simply syncing groups from the IdP to applications will not fully uncover permissions granted directly inside the application or PAM.
 
-## 10. Đối soát quyền và chống drift
+## 10. Access reconciliation and drift prevention
 
-### 10.1. Desired state và actual state
+### 10.1. Desired state and actual state
 
-**Desired state** là danh tính, tài khoản và quyền lẽ ra phải có theo nguồn có thẩm quyền, chính sách IAM và ngoại lệ đã phê duyệt. **Actual state** là trạng thái thật thu được từ IdP, directory và từng ứng dụng. Reconciliation là so sánh hai phía, xác định nguyên nhân rồi áp sửa chữa có kiểm soát.
+**Desired state** is the identities, accounts, and permissions that ought to exist according to the authoritative source, IAM policies, and approved exceptions. **Actual state** is the real state retrieved from the IdP, directory, and each application. Reconciliation compares the two sides, identifies root causes, and applies controlled remediation.
 
-| Chênh lệch | Khả năng nguyên nhân | Xử lý đề xuất |
+| Discrepancy | Possible cause | Recommended action |
 |---|---|---|
-| Có trong nguồn, chưa có account đích | Provisioning thất bại hoặc chưa đến hiệu lực | Retry/ticket theo SLA, không tự tạo trùng |
-| Không còn quyền kỳ vọng nhưng app vẫn cấp | Direct grant, connector lỗi, sai rule | Thu hồi theo policy, ưu tiên quyền nhạy cảm |
-| App có account không map được vào người | Orphan, service account bị phân loại sai | Cách ly/điều tra owner trước khi xóa |
-| Hai app account cùng trỏ một người | Đã tạo trùng trong di trú | Khóa cấp thêm, xử lý liên kết/merge có phê duyệt |
-| Một app account trỏ hai chủ thể | Mâu thuẫn mapping nghiêm trọng | Dừng tự động hóa đối tượng, điều tra và khắc phục |
-| Role thay đổi qua lại liên tục | Hai writer tranh chấp hoặc event sai thứ tự | Pause connector, sửa ownership/version |
-| Số leaver tăng bất thường | Thiếu batch, lỗi nguồn hoặc sự kiện hàng loạt thật | Guardrail chặn mass disable, xác minh với HR |
+| Present in source, missing target account | Provisioning failure or not yet effective | Retry/ticket per SLA; do not blindly create duplicates |
+| No longer expected, but app still grants access | Direct grant, connector bug, faulty rule | Revoke per policy, prioritizing sensitive permissions |
+| App has an account unmapped to any person | Orphan or misclassified service account | Quarantine/investigate owner before deleting |
+| Two app accounts point to one person | Duplicate created during migration | Lock further provisioning; perform approved link/merge |
+| One app account points to two subjects | Critical mapping conflict | Halt automation for the subject; investigate and remediate |
+| Role flaps back and forth | Two competing writers or out-of-order events | Pause connector; fix ownership/versioning |
+| Abnormal spike in leavers | Incomplete batch, source error, or real mass event | Guardrail blocks mass disable; verify with HR |
 
-### 10.2. Guardrail cho thay đổi hàng loạt
+### 10.2. Guardrails for bulk changes
 
-Nên có cảnh báo và cơ chế phê duyệt riêng khi: số lượng deactivate vượt mức vận hành thông thường, một department đột ngột mất toàn bộ nhân sự, quá nhiều người không map được, số bản ghi nguồn giảm mạnh, hoặc số direct grant tăng bất thường. Trạng thái **nguồn không khả dụng/không đầy đủ** phải được xử lý khác với **nguồn xác nhận người dùng nghỉ việc**.
+Configure alerts and dedicated approval gates when: the number of deactivations exceeds normal operational bounds, a department suddenly loses all staff, too many users fail to map, source record counts drop sharply, or direct grants spike abnormally. **Source unavailable/incomplete** states must be handled differently from **source-confirmed user terminations**.
 
-Ví dụ guardrail mang tính minh họa: nếu một đợt đồng bộ làm 25% nhân viên active bị đánh dấu leaver, hệ thống đưa lệnh vào trạng thái chờ xác minh thay vì chạy ngay. Ngưỡng thực tế phải dựa trên baseline và kế hoạch di trú đã phê duyệt.
+Illustrative guardrail example: if a sync run marks 25% of active employees as leavers, the system places the batch in pending-verification state rather than executing immediately. Actual thresholds must be based on your baseline and approved migration plan.
 
-### 10.3. Đo chất lượng
+### 10.3. Measuring quality
 
-Các chỉ số hữu ích:
+Useful metrics include:
 
-- **Mapping coverage:** số identity có mapping đã xác minh / tổng identity trong phạm vi.
-- **Duplicate rate:** số chủ thể có nhiều account ngoài dự kiến / tổng chủ thể.
-- **Orphan account rate:** số account không có chủ thể/owner hợp lệ / tổng account, tách riêng service account.
-- **Provisioning success rate:** số thao tác tạo/sửa/thu hồi đạt trạng thái kỳ vọng / tổng thao tác hợp lệ.
-- **Leaver revocation latency:** thời gian từ mốc hiệu lực leaver đến khi mọi đường truy cập nằm trong phạm vi đã bị thu hồi; báo cáo percentile và các vi phạm SLA.
-- **Entitlement drift:** số hoặc tỷ lệ quyền thực tế khác quyền được phê duyệt.
-- **Reconciliation lag:** độ trễ giữa thay đổi nguồn và phát hiện/xử lý chênh lệch ở đích.
-- **SSO failure rate:** lỗi đăng nhập sau cutover, phân nhóm theo ứng dụng, cohort và nguyên nhân.
+- **Mapping coverage:** identities with verified mappings / total identities in scope.
+- **Duplicate rate:** subjects with unintended multiple accounts / total subjects.
+- **Orphan account rate:** accounts lacking a valid subject/owner / total accounts, separating out service accounts.
+- **Provisioning success rate:** create/update/revoke operations reaching expected state / total valid operations.
+- **Leaver revocation latency:** time from the leaver effective timestamp until all in-scope access paths are revoked; report percentiles and SLA breaches.
+- **Entitlement drift:** count or percentage of actual permissions differing from approved permissions.
+- **Reconciliation lag:** delay between a source change and target discrepancy detection/remediation.
+- **SSO failure rate:** login failures after cutover, broken down by application, cohort, and root cause.
 
-Không dùng duy nhất tỉ lệ đăng nhập thành công để đánh giá di trú identity source: người đăng nhập được vẫn có thể đang mang quyền sai.
+Never use login success rate alone to evaluate an identity source migration: a user who can sign in may still hold the wrong permissions.
 
-## 11. Bảo mật, quyền riêng tư và kiểm toán
+## 11. Security, privacy, and auditing
 
-### 11.1. Giảm quyền trong suốt migration
+### 11.1. Reducing privileges during migration
 
-- Connector chỉ có phạm vi API tối thiểu; tách credentials của read-only shadow và production writer.
-- Secret, signing key và API token lưu trong secret manager/vault; rotate credential sau cutover theo runbook.
-- Tài khoản break-glass có kiểm soát, giám sát, chứng thực riêng và thử nghiệm định kỳ; không để một lỗi federation khóa toàn bộ quyền quản trị.
-- Thực hiện access review cho vai trò đặc quyền, service account owner, exception và quyền trực tiếp trước/sau chuyển đổi.
-- Không dùng quyền rộng tạm thời trong migration mà quên ngày hết hạn; mọi exception cần owner và expiry.
+- Connectors must hold only minimum API scopes; separate credentials for read-only shadow runs and production writers.
+- Store secrets, signing keys, and API tokens in a secret manager/vault; rotate credentials after cutover per the runbook.
+- Keep break-glass accounts controlled, separately monitored, attested, and periodically tested; never let a federation failure lock out all administrative access.
+- Conduct access reviews for privileged roles, service account owners, exceptions, and direct grants before and after transition.
+- Do not grant broad temporary migration privileges without an expiration date; every exception needs an owner and expiry.
 
-### 11.2. Audit trail đủ để điều tra
+### 11.2. Audit trail sufficient for investigation
 
-Mỗi quyết định tạo/link/disable user hoặc grant/revoke role cần truy được:
+Every decision to create/link/disable a user or grant/revoke a role must be traceable:
 
-| Trường audit | Ý nghĩa |
+| Audit field | Meaning |
 |---|---|
-| correlationId / eventId | Ghép sự kiện nguồn, xử lý IAM và tác động ứng dụng |
-| canonicalPersonId và sourceLink | Xác định chính xác chủ thể và bản ghi gốc |
-| before / after / desired state | Nêu rõ trạng thái đã thay đổi |
-| ruleVersion / policyId | Giải thích vì sao quyền được cấp/thu hồi |
-| actor / approver | Hệ thống hoặc người ra quyết định và người duyệt |
-| timestamp, outcome, targetSystem | Thời điểm hiệu lực và kết quả từng đích |
-| exception / ticket / retry | Vì sao thất bại, đã sửa thế nào |
+| correlationId / eventId | Links source event, IAM processing, and application impact |
+| canonicalPersonId and sourceLink | Pinpoints the exact subject and source record |
+| before / after / desired state | Clearly shows what state changed |
+| ruleVersion / policyId | Explains why the permission was granted or revoked |
+| actor / approver | System or person making the decision and the approver |
+| timestamp, outcome, targetSystem | Effective time and outcome per target |
+| exception / ticket / retry | Why it failed and how it was remediated |
 
-Không ghi password, raw access token, dữ liệu HR nhạy cảm không cần thiết vào log. Mã hóa dữ liệu trong quá trình truyền và lưu trữ, phân quyền truy cập mapping/audit, giới hạn retention phù hợp yêu cầu tổ chức và pháp luật áp dụng.
+Do not log passwords, raw access tokens, or unnecessary sensitive HR data. Encrypt data in transit and at rest, restrict access to mappings/audit logs, and limit retention in accordance with organizational policies and applicable laws.
 
-### 11.3. Hành vi khi có sự cố
+### 11.3. Incident response behavior
 
-Cần runbook riêng cho mapping sai, mass deprovision, mis-provisioning và thất bại SSO. Khi phát hiện sai lệch nghiêm trọng, ưu tiên **dừng writer gây lỗi, cách ly sự kiện và xác minh trạng thái người dùng/quyền**. Rollback không được khôi phục mù trạng thái có đặc quyền trước đây nếu từ đó đến nay người dùng đã nghỉ việc hoặc đã bị thu hồi quyền vì lý do bảo mật.
+Maintain dedicated runbooks for bad mappings, mass deprovisioning, mis-provisioning, and SSO failures. When a critical discrepancy is detected, prioritize **stopping the faulty writer, isolating the events, and verifying user/permission state**. Rollback must never blindly restore prior privileged states if the user has since left the company or had access revoked for security reasons.
 
-## 12. Rollback và phục hồi đúng cách
+## 12. Proper rollback and recovery
 
-Rollback identity source là hoàn nguyên **quyền phát sinh dữ liệu và trạng thái đồng bộ**, không đơn thuần đổi lại URL API:
+Rolling back an identity source means reverting **data origination authority and sync state**, not merely switching an API URL back:
 
-1. **Điều kiện kích hoạt:** xác định trước các ngưỡng như liên kết sai người, mất SSO diện rộng, grant nhầm quyền đặc quyền, queue lỗi vượt khả năng xử lý.
-2. **Pause writer và giữ bằng chứng:** dừng đúng luồng có vấn đề; giữ event log, snapshot, phiên bản mapping và audit.
-3. **Đối chiếu delta từ sau cutover:** nhận diện joiner/mover/leaver phát sinh trong thời gian migration; không bỏ qua thay đổi thật.
-4. **Chọn điểm phục hồi:** xác định hệ thống có thẩm quyền và rule version cần khôi phục; bảo đảm không tái cấp quyền đã bị thu hồi hợp lệ.
-5. **Replay có kiểm soát:** dùng eventId/version để tránh nhân đôi; thực hiện theo cohort và xác nhận trạng thái thực tế.
-6. **Kiểm thử SSO, JML và quyền:** đặc biệt leaver, ứng dụng không dùng SSO và account đặc quyền.
-7. **Quyết định tiếp tục:** cập nhật incident, nguyên nhân, hành động phòng ngừa rồi mới thử cutover lại.
+1. **Trigger conditions:** predefine thresholds such as wrong-person linkage, widespread SSO outage, accidental privileged grant, or error queue overflow.
+2. **Pause writer and preserve evidence:** stop the faulty flow; retain event logs, snapshots, mapping versions, and audit trails.
+3. **Reconcile post-cutover deltas:** identify joiners/movers/leavers that occurred during the migration window; do not discard real changes.
+4. **Select recovery point:** identify the authoritative system and rule version to restore; ensure validly revoked permissions are not re-granted.
+5. **Controlled replay:** use eventId/version to avoid duplication; execute by cohort and verify actual state.
+6. **Test SSO, JML, and permissions:** especially leavers, non-SSO applications, and privileged accounts.
+7. **Decision to resume:** update the incident record, root cause, and preventive actions before attempting cutover again.
 
-Một số thay đổi không thể tự đảo ngược hoàn toàn, như xóa user ở nhà cung cấp, thu hồi credential hoặc chuyển ownership dữ liệu. Vì thế cần kiểm tra khả năng backup/restore thật và hạn chế thao tác phá hủy trong các đợt đầu.
+Some changes cannot be automatically reversed completely, such as deleting a user at a vendor, revoking credentials, or transferring data ownership. Therefore, test real backup/restore capabilities and avoid destructive operations in early waves.
 
-## 13. Tình huống thực tế: thay HRIS-A bằng HRIS-B
+## 13. Real-world scenario: replacing HRIS-A with HRIS-B
 
-Giả sử một công ty có 1.000 nhân viên, dùng HRIS-A để phát sự kiện nhân sự, một IdP để đăng nhập SSO và năm ứng dụng nhận account qua SCIM hoặc API riêng. Công ty thay HRIS-A bằng HRIS-B, trong đó mã nhân viên mới khác hoàn toàn.
+Suppose a company has 1,000 employees, uses HRIS-A to emit HR events, one IdP for SSO sign-in, and five applications receiving accounts via SCIM or custom APIs. The company replaces HRIS-A with HRIS-B, where the new employee IDs are completely different.
 
-### Bước 1: Khớp danh tính
+### Step 1: Identity matching
 
-Qua mapping có chứng cứ và rà soát với HR:
+Through evidence-backed mapping and HR review:
 
-- 989 người được liên kết rõ ràng với canonical person ID đang có.
-- 8 trường hợp cần xác minh thủ công vì trùng tên hoặc email thay đổi.
-- 3 trường hợp chưa có đủ bằng chứng được cách ly, không tự tạo account mới.
+- 989 people are unambiguously linked to existing canonical person IDs.
+- 8 cases require manual verification due to duplicate names or changed emails.
+- 3 cases lacking sufficient evidence are quarantined rather than auto-creating new accounts.
 
-Sau khi xử lý ngoại lệ, bộ máy IAM chỉ đổi nguồn có thẩm quyền cho các thuộc tính HR, vẫn giữ canonical ID và liên kết tài khoản đã có.
+After resolving exceptions, the IAM engine switches only the authoritative source for HR attributes while preserving canonical IDs and existing account links.
 
-### Bước 2: Chạy ba ca JML
+### Step 2: Running three JML cases
 
-**Joiner:** Nhân viên Lan có ngày bắt đầu vào tháng tới. HRIS-B phát sự kiện trước ngày hiệu lực. IAM liên kết hồ sơ, chuẩn bị tài khoản theo chính sách nhưng chỉ kích hoạt quyền đúng thời điểm.
+**Joiner:** Employee Lan has a start date next month. HRIS-B emits the event before the effective date. IAM links the profile and stages the account per policy, but enables permissions only at the effective time.
 
-**Mover:** Nhân viên Minh chuyển từ Finance sang Procurement. IAM tính lại role, yêu cầu phê duyệt role Procurement, thu hồi quyền sổ cái không còn hợp lệ, cập nhật nhóm/SCIM và xác minh không còn direct grant ở ứng dụng quan trọng.
+**Mover:** Employee Minh transfers from Finance to Procurement. IAM recalculates roles, requests approval for the Procurement role, revokes obsolete ledger permissions, updates groups/SCIM, and verifies no direct grants remain in critical applications.
 
-**Leaver:** Nhà thầu An có ngày hết hạn hợp đồng. Bộ máy IAM nhận nguồn nhà thầu có thẩm quyền (không trông đợi HRIS-B chứa mọi nhà thầu), ngừng SSO, thu hồi tài khoản ứng dụng/API key được gắn với An và chuyển ownership một bot do An quản lý cho người tiếp nhận.
+**Leaver:** Contractor An reaches contract expiration. The IAM engine receives the event from the authoritative contractor source (without expecting HRIS-B to contain all contractors), disables SSO, revokes app accounts/API keys tied to An, and transfers ownership of a bot managed by An to a designated successor.
 
-### Bước 3: Đối soát và nghiệm thu
+### Step 3: Reconciliation and acceptance
 
-Đợt đầu phát hiện một ứng dụng không thu hồi direct role khi SCIM group bị xóa. Nhóm ứng dụng bổ sung API thu hồi quyền cục bộ và chạy reconciliation lại. Chỉ khi các ca đăng nhập, Joiner, Mover, Leaver, mapping và quyền thực tế đều đạt tiêu chí, nhóm mới mở rộng cohort tiếp theo.
+The first wave discovers that one application does not revoke a direct role when a SCIM group is removed. The application team adds a local permission revocation API and re-runs reconciliation. Only when sign-in, Joiner, Mover, Leaver, mapping, and actual permission cases all meet criteria does the team expand to the next cohort.
 
-**Bài học rút ra:** Sao chép đủ 1.000 hồ sơ từ HRIS-A sang HRIS-B không đồng nghĩa đã di trú xong; công việc khó là duy trì **identity continuity** và **access correctness** trên các hệ đích.
+**Lesson learned:** Copying all 1,000 profiles from HRIS-A to HRIS-B does not mean the migration is finished; the hard part is maintaining **identity continuity** and **access correctness** across target systems.
 
-## 14. Bộ kiểm thử và checklist nghiệm thu
+## 14. Test suite and acceptance checklist
 
-### 14.1. Các ca kiểm thử bắt buộc
+### 14.1. Mandatory test cases
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | User đổi email, giữ person ID | Liên kết account cũ, không tạo mới |
-| T02 | Hai user có tên gần giống hoặc email tái sử dụng | Không tự merge; đưa vào xác minh |
-| T03 | Joiner có ngày hiệu lực tương lai | Đúng thời điểm mở quyền theo policy |
-| T04 | Mover đổi department và manager | Cấp role mới, thu hồi role cũ, kiểm tra SoD |
-| T05 | Leaver ở nguồn HR hợp lệ | Chặn SSO, revoke account/quyền/token liên quan trong SLA |
-| T06 | Một batch nguồn trống do lỗi mạng | Không mass disable; cảnh báo dữ liệu thiếu |
-| T07 | Event lặp hoặc đến sai thứ tự | Kết quả idempotent, không hồi sinh quyền cũ |
-| T08 | SCIM/API đích trả lỗi tạm thời | Retry/backoff, audit và đối soát sau xử lý |
-| T09 | User có direct grant/PAM privilege | Reconciliation phát hiện quyền tồn dư |
-| T10 | Thay IdP làm đổi issuer/sub | Pre-link chính xác; không lẫn account và không mất MFA policy |
-| T11 | Service account có owner là leaver | Có xử lý bàn giao owner/secret; không tạo orphan |
-| T12 | Rollback sau một số thay đổi JML mới | Không nhân đôi account và không phục hồi quyền bị thu hồi hợp lệ |
+| T01 | User changes email, keeps person ID | Links existing account; does not create a new one |
+| T02 | Two users share similar names or reused email | Does not auto-merge; routed to verification |
+| T03 | Joiner has a future effective date | Access opens at the exact time per policy |
+| T04 | Mover changes department and manager | Grants new role, revokes old role, checks SoD |
+| T05 | Leaver in valid HR source | Blocks SSO, revokes related accounts/permissions/tokens within SLA |
+| T06 | Empty source batch due to network error | No mass disable; alerts on missing data |
+| T07 | Duplicate or out-of-order events | Idempotent result; does not resurrect old permissions |
+| T08 | Target SCIM/API returns transient error | Retry/backoff, audit, and post-recovery reconciliation |
+| T09 | User holds direct grant/PAM privilege | Reconciliation detects residual permissions |
+| T10 | IdP change alters issuer/sub | Accurate pre-link; no account mix-up or loss of MFA policy |
+| T11 | Service account whose owner becomes a leaver | Owner/secret handover handled; no orphan created |
+| T12 | Rollback after recent JML changes | No duplicate accounts and no restoration of validly revoked access |
 
-### 14.2. Checklist trước khi go-live
+### 14.2. Pre-go-live checklist
 
-- [ ] Có inventory hệ nguồn, IdP, directory, ứng dụng, connector, owner, nhóm đặc quyền và tài khoản phi con người.
-- [ ] Có ma trận authority cho từng thuộc tính và người chịu trách nhiệm quyết định xung đột.
-- [ ] Canonical ID và bản đồ old/new source ID được xác minh; trường hợp mơ hồ đã được xử lý hoặc cách ly.
-- [ ] Có test đối với JML, rejoiner, đổi email, direct grant, session/token và IdP federation.
-- [ ] Có kế hoạch SCIM/API idempotency, retry, rate limit, queue lỗi và reconciliation.
-- [ ] Có guardrail cho nguồn rỗng, giảm dữ liệu bất thường và mass grant/revoke.
-- [ ] Có kế hoạch cutover, trách nhiệm go/no-go, điểm snapshot và rehearsal rollback.
-- [ ] Có audit trail, số đo baseline, cảnh báo và cơ chế tiếp nhận incident.
-- [ ] Có tiêu chí xác nhận role, quyền và account đúng trên ứng dụng đích.
-- [ ] Có kế hoạch loại bỏ connector/credential/trust cũ và giữ hồ sơ theo retention policy.
+- [ ] Complete inventory of source systems, IdP, directories, apps, connectors, owners, privileged groups, and non-human accounts.
+- [ ] Attribute-level authority matrix and designated conflict resolution decision-makers.
+- [ ] Canonical IDs and old/new source ID map verified; ambiguous cases resolved or quarantined.
+- [ ] Tests covering JML, rejoiners, email changes, direct grants, sessions/tokens, and IdP federation.
+- [ ] Plans for SCIM/API idempotency, retries, rate limits, error queues, and reconciliation.
+- [ ] Guardrails for empty sources, abnormal data drops, and mass grants/revocations.
+- [ ] Cutover plan, go/no-go responsibilities, snapshot points, and rollback rehearsal.
+- [ ] Audit trail, baseline metrics, alerts, and incident intake mechanisms.
+- [ ] Acceptance criteria verifying roles, permissions, and accounts on target applications.
+- [ ] Plan to retire old connectors/credentials/trusts and preserve records per retention policy.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-**Dùng email làm khóa chính:** làm mất identity continuity khi email đổi hoặc được tái sử dụng. Giải pháp là canonical ID và mapping có chứng cứ.
+**Using email as the primary key:** breaks identity continuity when emails change or are reused. The solution is canonical IDs and evidence-backed mappings.
 
-**Đồng bộ user mà quên entitlement:** ứng dụng có user đúng nhưng role trực tiếp sai. Giải pháp là đối soát desired/actual state, gồm app local permissions và PAM.
+**Syncing users while forgetting entitlements:** the app has the right user, but direct roles are wrong. The solution is desired/actual state reconciliation, including app-local permissions and PAM.
 
-**Cho nguồn cũ và mới cùng ghi:** thuộc tính/role liên tục đảo trạng thái. Giải pháp là single-writer rõ ràng theo thuộc tính và thời điểm.
+**Letting old and new sources both write:** attributes and roles continuously flip states. The solution is a clear single writer per attribute and point in time.
 
-**Đánh đồng account deactivation với thu hồi truy cập:** SSO bị chặn nhưng token hoặc tài khoản không tích hợp vẫn dùng được. Giải pháp là kiểm thử đa đường truy cập và SLA thu hồi.
+**Equating account deactivation with access revocation:** SSO is blocked, but tokens or non-integrated accounts still work. The solution is testing multiple access paths and revocation SLAs.
 
-**Tự deactivate khi thiếu record:** mất batch dữ liệu bị hiểu là nhân viên nghỉ việc. Giải pháp là phân biệt “source unavailable” với “confirmed leaver” và có mass-change guardrail.
+**Auto-deactivating on missing records:** a lost data batch is misinterpreted as employee terminations. The solution is distinguishing "source unavailable" from "confirmed leaver" and enforcing mass-change guardrails.
 
-**Chuyển toàn bộ cùng lúc khi chưa giải quyết matching:** lỗi liên kết lan rộng và rollback khó. Giải pháp là shadow, pilot, phased migration và quarantine.
+**Migrating everyone at once before resolving matching:** linkage errors spread widely and rollback becomes difficult. The solution is shadow mode, pilot, phased migration, and quarantine.
 
-**Quên máy và tài khoản dịch vụ:** owner nghỉ việc khiến service account vô chủ hoặc tích hợp bị ngắt. Giải pháp là non-human identity inventory, quản lý owner và secret lifecycle riêng.
+**Forgetting machines and service accounts:** an owner leaving causes ownerless service accounts or broken integrations. The solution is a non-human identity inventory with separate owner and secret lifecycle management.
 
-**Chỉ thử đường đi thành công:** không phát hiện lỗi event trùng, race condition, offline API hoặc SSO issuer mismatch. Giải pháp là test những failure mode thực tế trước cutover.
+**Testing only the happy path:** misses duplicate events, race conditions, offline APIs, or SSO issuer mismatches. The solution is testing realistic failure modes before cutover.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Nếu HRIS mới sử dụng mã nhân viên khác và email đã thay đổi, bạn cần những bằng chứng nào để liên kết hai bản ghi?
-2. Tại sao người dùng đăng nhập SSO thành công vẫn có thể bị coi là chưa di trú hoàn tất?
-3. Trong trường hợp một export HRIS trống bất thường, hệ thống nên xử lý thế nào để tránh vô hiệu hóa hàng loạt?
-4. Khi nhân viên đổi bộ phận, tại sao cập nhật nhóm mới là chưa đủ?
-5. Sự khác biệt giữa SCIM **id**, SCIM **externalId** và cặp OIDC **issuer + sub** ảnh hưởng thế nào đến account linking?
-6. Nếu rollback diễn ra sau một sự kiện leaver hợp lệ, làm sao tránh phục hồi lại quyền của người đã rời công ty?
-7. Các tài khoản dịch vụ cần được quản lý khác tài khoản nhân viên ở điểm nào?
+1. If the new HRIS uses different employee IDs and emails have changed, what evidence do you need to link two records?
+2. Why can a user who signs in successfully via SSO still represent an incomplete migration?
+3. In the event of an abnormally empty HRIS export, how should the system respond to avoid mass deactivation?
+4. When an employee changes departments, why is updating the new group insufficient?
+5. How do the differences between SCIM **id**, SCIM **externalId**, and the OIDC **issuer + sub** pair affect account linking?
+6. If a rollback occurs after a valid leaver event, how do you avoid restoring the departed person's access?
+7. How must service accounts be managed differently from employee accounts?
 
-**Gợi ý trả lời:** Tập trung vào bằng chứng mapping và canonical ID; tách authentication khỏi provisioning; kiểm soát độ tin cậy của nguồn; rà soát quyền cũ và trực tiếp; giữ khóa trong đúng phạm vi; replay trạng thái hiện hành theo version và policy; quản trị owner/secret/service lifecycle độc lập.
+**Answer hints:** Focus on mapping evidence and canonical IDs; separating authentication from provisioning; validating source reliability; reviewing old and direct permissions; keeping keys within their proper scope; replaying current state by version and policy; and independently governing owner/secret/service lifecycles.
 
-## 17. Thuật ngữ và tài liệu nền tảng
+## 17. Glossary and foundational references
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **IAM** | Quản lý định danh và quyền truy cập |
-| **IGA** | Quản trị danh tính, vai trò, phê duyệt và access review |
-| **IdP** | Nhà cung cấp danh tính hỗ trợ xác thực/federation |
-| **JML** | Joiner–Mover–Leaver: vào, đổi vai trò và rời tổ chức |
-| **HRIS** | Hệ thống thông tin nhân sự |
-| **SSO** | Đăng nhập một lần trên nhiều ứng dụng |
-| **SCIM** | Chuẩn API quản lý user/group giữa hệ thống |
-| **RBAC / ABAC** | Kiểm soát truy cập theo vai trò / thuộc tính |
-| **SoD** | Separation of Duties: phân tách nhiệm vụ xung đột |
-| **Reconciliation** | So sánh trạng thái kỳ vọng và trạng thái thật |
-| **Shadow mode** | Chạy đồng thời để đối chiếu, chưa tác động production |
-| **Cutover** | Thời điểm chuyển quyền vận hành sang nguồn mới |
-| **Orphan account** | Tài khoản không có chủ thể/owner hợp lệ |
-| **Idempotency** | Xử lý lặp cùng một sự kiện không gây tác động lặp ngoài ý muốn |
+| **IAM** | Identity and Access Management |
+| **IGA** | Identity Governance and Administration (identities, roles, approvals, and access reviews) |
+| **IdP** | Identity Provider supporting authentication/federation |
+| **JML** | Joiner–Mover–Leaver: onboarding, role changes, and offboarding |
+| **HRIS** | Human Resources Information System |
+| **SSO** | Single Sign-On across multiple applications |
+| **SCIM** | Standard API for user/group management across systems |
+| **RBAC / ABAC** | Role-Based / Attribute-Based Access Control |
+| **SoD** | Separation of Duties: separating conflicting responsibilities |
+| **Reconciliation** | Comparing expected state against actual state |
+| **Shadow mode** | Running in parallel for comparison without impacting production |
+| **Cutover** | The point at which operational authority switches to the new source |
+| **Orphan account** | An account without a valid subject or owner |
+| **Idempotency** | Reprocessing the same event causes no unintended repeated side effects |
 
-Tài liệu chuẩn để tra cứu thêm khi triển khai thực tế:
+Standard references for real-world implementation:
 
 - **RFC 7643** — System for Cross-domain Identity Management: Core Schema.
 - **RFC 7644** — System for Cross-domain Identity Management: Protocol.
-- **OpenID Connect Core 1.0** — quy tắc định danh subject và xác thực liên hợp.
-- **NIST SP 800-63** — hướng dẫn danh tính số và xác thực, áp dụng theo phiên bản/chính sách tổ chức.
-- Tài liệu chính thức của IdP, HRIS và từng ứng dụng về account linking, nhóm, token/session revocation, lifecycle event và đặc tính SCIM; không giả định mọi nhà cung cấp hỗ trợ như nhau.
+- **OpenID Connect Core 1.0** — subject identification rules and federated authentication.
+- **NIST SP 800-63** — digital identity and authentication guidelines, applied per organizational version/policy.
+- Official documentation of the IdP, HRIS, and each application regarding account linking, groups, token/session revocation, lifecycle events, and SCIM behavior; do not assume all vendors behave the same way.
 
-Một phép thử quyết định chất lượng di trú là: **cùng một người, trước và sau khi thay nguồn, có còn được nhận diện nhất quán, đăng nhập an toàn, chỉ giữ quyền cần thiết và được thu hồi đầy đủ khi vòng đời thay đổi hay không?**
+A decisive test of migration quality is: **before and after replacing the source, is the exact same person consistently recognized, able to sign in securely, holding only necessary permissions, and fully revoked when their lifecycle changes?**

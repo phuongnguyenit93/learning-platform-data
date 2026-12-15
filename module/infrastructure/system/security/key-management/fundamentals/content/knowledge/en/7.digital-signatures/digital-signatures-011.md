@@ -1,140 +1,140 @@
-# Timestamp của chữ ký — Dấu thời gian và xác minh chữ ký số theo thời điểm
+# Signature timestamps — Trusted timestamps and time-based digital signature verification
 
-## 1. Timestamp của chữ ký là gì và giải quyết vấn đề nào?
+## 1. What is a signature timestamp and what problem does it solve?
 
-**Timestamp của chữ ký số** là thông tin thời gian được gắn với chữ ký hoặc tài liệu đã ký nhằm hỗ trợ trả lời câu hỏi: **chữ ký hay dữ liệu cần chứng thực đã tồn tại từ khi nào?** Trong một hệ thống có yêu cầu đối soát và lưu trữ lâu dài, câu hỏi này quan trọng gần bằng việc xác minh ai đã ký và nội dung có bị sửa hay không.
+A **digital signature timestamp** is timing information attached to a signature or signed document to help answer the question: **since when has the signature or attested data existed?** In systems requiring reconciliation and long-term archival, this question is nearly as critical as verifying who signed and whether content was altered.
 
-Hãy xét một hóa đơn được ký bằng private key của doanh nghiệp vào tháng 1. Đến tháng 6, chứng thư của người ký hết hạn. Người kiểm tra cần biết hóa đơn đã tồn tại và có thể đã được ký **trước thời điểm hết hạn** hay chỉ được tạo ra sau đó. Trường ngày giờ do người ký điền trong PDF hoặc dữ liệu nghiệp vụ có thể bị chỉnh hoặc đặt sai; nó chưa đủ làm bằng chứng thời gian độc lập. Một **dấu thời gian mật mã từ nguồn tin cậy** có thể bổ sung bằng chứng rằng một giá trị hash cụ thể đã tồn tại **không muộn hơn** thời điểm được xác nhận.
+Consider an invoice signed with an enterprise private key in January. By June, the signer's certificate expires. An auditor needs to know whether the invoice existed and may have been signed **before expiration** or was only created afterward. Date/time fields filled in by the signer inside a PDF or business payload can be edited or mis-set; they are insufficient as independent time evidence. A **cryptographic timestamp from a trusted source** can add proof that a specific hash existed **no later than** an attested point in time.
 
-Trong chương **Chữ ký số** thuộc mô-đun quản lý khóa mật mã, cần nắm đồng thời ba khía cạnh:
+In the **Digital signatures** chapter of the cryptographic key management module, three aspects must be grasped together:
 
-1. **Chữ ký số:** Private signing key ký thông điệp; người kiểm tra dùng public key và thuật toán tương ứng để xác minh.
-2. **Chứng cứ thời gian:** Một hệ thống cung cấp dấu thời gian đáng tin, thường là **Time-Stamping Authority (TSA)** theo **RFC 3161**, ký một thông báo có hash và thời gian.
-3. **Quản lý khóa/vòng đời:** Signing key, TSA signing key, chứng thư, thông tin thu hồi, thuật toán hash và bằng chứng lưu trữ có thời hạn sử dụng, quyền và rủi ro khác nhau.
+1. **Digital signature:** Private signing key signs a message; verifiers use the matching public key and algorithm to verify.
+2. **Time evidence:** A system supplying trusted timestamps—usually a **Time-Stamping Authority (TSA)** per **RFC 3161**—signs a structure containing a hash and timestamp.
+3. **Key/lifecycle management:** Signing keys, TSA signing keys, certificates, revocation data, hash algorithms, and archived evidence have distinct lifetimes, permissions, and risks.
 
-> **Điểm cốt lõi:** **Timestamp tự khai báo** không tương đương **trusted timestamp**. Một RFC 3161 timestamp token được kiểm tra hợp lệ có thể chứng minh **một hash tương ứng đã được TSA chứng thực tồn tại trước hoặc tại thời điểm công bố (trong giới hạn độ chính xác và sự tin cậy vào TSA)**; token **không tự chứng minh người ký là ai, giao dịch được phê duyệt hay chữ ký đáp ứng mọi yêu cầu pháp lý**.
+> **Core takeaway:** A **self-declared timestamp** is not equivalent to a **trusted timestamp**. A validly verified RFC 3161 timestamp token can prove **a matching hash was certified by the TSA to exist before or at the stated time (within the TSA's accuracy bounds and trustworthiness)**; the token **does not by itself prove who signed, whether the transaction was approved, or whether the signature satisfies all legal requirements**.
 
-### Ví dụ ba câu hỏi khác nhau
+### Example of three distinct questions
 
-- **“Chữ ký này có xác minh được với public key không?”** → Câu hỏi về thuật toán chữ ký và nội dung đã ký.
-- **“Ai là chủ sở hữu public key và chứng thư có đáng tin không?”** → Câu hỏi về chứng thư, chuỗi tin cậy, chính sách và trạng thái thu hồi.
-- **“Chữ ký này đã tồn tại trước một mốc thời gian không?”** → Câu hỏi về dấu thời gian đáng tin và việc kiểm chứng bằng chứng thời gian.
+- **"Does this signature verify against the public key?"** → Question about signature algorithm and signed content.
+- **"Who owns the public key and is the certificate trusted?"** → Question about certificates, trust chain, policy, and revocation status.
+- **"Did this signature exist prior to a given point in time?"** → Question about trusted timestamps and validating time evidence.
 
-Một bản PDF có thể trả lời đúng một trong ba câu nhưng vẫn không đáp ứng hai câu còn lại. Vì vậy quá trình xác minh không nên chỉ dựa vào biểu tượng “signed” hay trường ngày giờ hiển thị trên giao diện.
+A PDF might satisfy one of those three questions while failing the other two. Therefore, verification must never rely merely on a `"signed"` icon or a date string displayed in the UI.
 
-## 2. Phân biệt các loại thời gian trong hệ thống chữ ký
+## 2. Distinguishing types of time in signature systems
 
-Tên trường có chữ “time” không nói hết giá trị chứng cứ của nó.
+A field having "time" in its name does not convey its evidentiary value.
 
-| Loại thời gian | Ai đưa ra? | Có ràng buộc mật mã không? | Có thể kết luận gì? |
+| Time type | Who supplies it? | Cryptographically bound? | What can be concluded? |
 | --- | --- | --- | --- |
-| **Document creation/modification time** | Ứng dụng tạo tài liệu hoặc metadata PDF | Có thể không | Gợi ý thời điểm tạo/sửa, dễ bị thay hoặc sai lệch |
-| **Claimed signing time** | Thiết bị/ứng dụng của người ký | Có thể nằm trong phần thuộc tính đã ký | Người ký đã **khai báo** thời gian đó; chưa phải chứng cứ thời gian độc lập |
-| **Server received time** | Máy chủ nhận yêu cầu/tài liệu | Thường là log, có thể có kiểm soát bổ sung | Hệ thống đã ghi nhận sự kiện vào thời gian do máy chủ ghi; độ tin cậy phụ thuộc đồng hồ/log |
-| **Trusted timestamp (TSA token)** | Đơn vị đóng dấu thời gian đáng tin, với khóa ký riêng | Có, nếu token được xác minh và TSA đáng tin | Hash được token liên kết đã tồn tại **không muộn hơn mốc thời gian của TSA** theo chính sách/độ chính xác |
-| **Blockchain anchoring** | Cơ chế ghi nhận vào một sổ cái cụ thể | Có thể có bằng chứng kết hợp hash và giao dịch | Phụ thuộc cơ chế đồng thuận, thời gian block, finality và cách ràng buộc dữ liệu; không tự đồng nghĩa RFC 3161 |
-| **NTP-synchronized clock** | Đồng hồ được đồng bộ bằng dịch vụ thời gian | Đồng bộ thời gian có thể được bảo vệ tùy cách triển khai | Giúp vận hành có thời gian ổn định, nhưng **không tự phát hành bằng chứng mật mã độc lập cho tài liệu** |
+| **Document creation/modification time** | Document-authoring app or PDF metadata | Possibly not | Suggests creation/edit time; easily altered or inaccurate |
+| **Claimed signing time** | Signer's device/application | May lie inside signed attributes | Signer **declared** that time; not independent time evidence |
+| **Server received time** | Server receiving the request/document | Usually a log, possibly with extra controls | System recorded the event at server clock time; trust depends on clock/logs |
+| **Trusted timestamp (TSA token)** | Trusted timestamping authority with dedicated signing key | Yes, if token verifies and TSA is trusted | Token-linked hash existed **no later than the TSA's timestamp** per policy/accuracy |
+| **Blockchain anchoring** | Mechanism recording to a specific ledger | May combine hash and transaction evidence | Depends on consensus, block time, finality, and data binding; not synonymous with RFC 3161 |
+| **NTP-synchronized clock** | Clock synchronized by time service | Synchronization can be secured depending on deployment | Keeps operations on steady time, yet **does not issue independent cryptographic document evidence by itself** |
 
-### Trường `signingTime` đã được ký vẫn có thể không đáng tin
+### A signed `signingTime` field can still be untrustworthy
 
-Một số định dạng như **CMS SignedData** có thể mang thuộc tính `signingTime` trong phần thuộc tính được người ký ký số. Khi đó, sửa trường này làm hỏng xác minh chữ ký; tuy nhiên **giá trị ban đầu vẫn do người ký hoặc phần mềm ký lựa chọn**. Người có quyền ký có thể cài đồng hồ sai hoặc cố ý chọn thời gian cũ.
+Some formats such as **CMS SignedData** can carry a `signingTime` attribute inside the signer's signed attributes. Modifying that field then breaks signature verification; however, **the initial value was still chosen by the signer or signing software**. Someone holding signing rights can set a wrong clock or intentionally pick a past time.
 
-Nghĩa là: chữ ký số có thể bảo vệ **sự toàn vẹn của lời khai thời gian**, nhưng **không xác thực rằng lời khai đó trùng với thời gian thực tế**. Muốn bằng chứng thời gian độc lập, cần nguồn thời gian và cơ chế ký tin cậy bên ngoài người ký.
+That means: a digital signature can protect **the integrity of a time claim**, yet **does not validate that the claim matched real wall-clock time**. Independent time evidence requires a trusted time source and signing mechanism external to the signer.
 
-## 3. RFC 3161 timestamp hoạt động như thế nào?
+## 3. How does an RFC 3161 timestamp work?
 
-**RFC 3161** định nghĩa một **Time-Stamp Protocol (TSP)** phổ biến dùng để yêu cầu TSA đóng dấu thời gian cho **giá trị băm (message imprint)**. Dịch vụ TSA không cần nhận toàn bộ tài liệu hay private signing key của khách hàng.
+**RFC 3161** defines a widely used **Time-Stamp Protocol (TSP)** for requesting a TSA to timestamp a **hash value (message imprint)**. The TSA service does not need to receive the entire document or the customer's private signing key.
 
-Các thành phần cơ bản:
+Core components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Client / Time-Stamping Requestor** | Tính hash của dữ liệu cần chứng thực và gửi yêu cầu |
-| **Message imprint** | Cặp **thuật toán hash** và **giá trị hash** gửi cho TSA |
-| **TSA (Time-Stamping Authority)** | Gắn thời gian từ nguồn đáng tin, phát hành token được ký bằng khóa TSA |
-| **TimeStampReq** | Yêu cầu chứa message imprint; có thể có policy, nonce, cờ yêu cầu chứng thư |
-| **TimeStampResp** | Phản hồi chứa trạng thái xử lý và **timeStampToken** nếu yêu cầu được chấp nhận |
-| **TimeStampToken** | CMS SignedData bao bọc thông tin dấu thời gian và chữ ký của TSA |
-| **TSTInfo** | Nội dung token như policy, message imprint, serial number, `genTime`, độ chính xác khi được công bố và nonce nếu có |
-| **TSA certificate** | Chứng thư để xác minh chữ ký token và nhận diện quyền sử dụng làm dấu thời gian |
+| **Client / Time-Stamping Requestor** | Computes hash of data to attest and sends request |
+| **Message imprint** | Pair of **hash algorithm** and **hash value** sent to TSA |
+| **TSA (Time-Stamping Authority)** | Attaches time from a trusted source and issues a token signed with the TSA key |
+| **TimeStampReq** | Request carrying message imprint; may include policy, nonce, and certificate-request flag |
+| **TimeStampResp** | Response containing processing status and **timeStampToken** if accepted |
+| **TimeStampToken** | CMS SignedData wrapping timestamp info and TSA's signature |
+| **TSTInfo** | Token contents such as policy, message imprint, serial number, `genTime`, published accuracy, and nonce if present |
+| **TSA certificate** | Certificate to verify token signature and identify timestamping key usage |
 
-### Luồng phát hành dấu thời gian
+### Timestamp issuance flow
 
 ~~~mermaid
 sequenceDiagram
-    participant Signer as Dịch vụ ký
-    participant KMS as KMS/HSM ký tài liệu
-    participant TSA as TSA đáng tin
-    participant Store as Kho tài liệu/bằng chứng
-    Signer->>KMS: Sign(tài liệu hoặc digest theo giao thức)
-    KMS-->>Signer: Chữ ký số S
-    Note over Signer: Tính H(S) nếu timestamp gắn vào chữ ký
-    Signer->>TSA: TimeStampReq: hashAlg, H(S), nonce, policy nếu có
-    Note over TSA: Kiểm tra yêu cầu, gắn genTime
-    TSA-->>Signer: TimeStampResp + token ký bởi TSA
-    Note over Signer: Xác minh imprint, chữ ký TSA và chính sách tin cậy
-    Signer->>Store: Lưu tài liệu + chữ ký S + timestamp token + metadata
+    participant Signer as Signing service
+    participant KMS as KMS/HSM signing document
+    participant TSA as Trusted TSA
+    participant Store as Document/evidence store
+    Signer->>KMS: Sign(document or digest per protocol)
+    KMS-->>Signer: Digital signature S
+    Note over Signer: Compute H(S) if timestamp binds to signature
+    Signer->>TSA: TimeStampReq: hashAlg, H(S), nonce, policy if any
+    Note over TSA: Validate request, attach genTime
+    TSA-->>Signer: TimeStampResp + TSA-signed token
+    Note over Signer: Verify imprint, TSA signature, and trust policy
+    Signer->>Store: Save document + signature S + timestamp token + metadata
 ~~~
 
-Trong nhiều định dạng **signature timestamp**, dữ liệu được TSA chứng thực là **giá trị băm của chữ ký số S** sau khi chữ ký đã được tạo, chứ **không nhất thiết là hash của nội dung tài liệu gốc**. Việc liên kết đến tài liệu là qua quan hệ: chữ ký S xác minh cho dữ liệu đã ký, và timestamp token ràng buộc với S. Có các loại **document timestamp** hoặc **archive timestamp** băm những phần khác nhau của gói tài liệu/bằng chứng, tùy định dạng và hồ sơ kỹ thuật.
+In many **signature timestamp** formats, the data attested by the TSA is the **hash of digital signature `S`** after `S` is generated, rather than **necessarily the hash of the original document content**. Linkage to the document works transitively: signature `S` verifies over the signed data, and the timestamp token binds to `S`. There are also **document timestamp** or **archive timestamp** types hashing different parts of the document/evidence bundle depending on format and technical profile.
 
-### Trình tự khái niệm
+### Conceptual sequence
 
-1. **Tạo chữ ký tài liệu** theo thuật toán và định dạng được phê duyệt.
-2. **Chọn đúng byte cần timestamp** theo hồ sơ định dạng: chữ ký, toàn bộ tài liệu ở một phiên bản cụ thể, hoặc gói bằng chứng. Tính hash với thuật toán được hỗ trợ như SHA-256.
-3. **Tạo TimeStampReq** gồm thuật toán hash và message imprint, có thể thêm **nonce** ngẫu nhiên để ràng buộc phản hồi với yêu cầu, cùng chính sách TSA mong muốn nếu cần.
-4. **TSA xác nhận** yêu cầu, lấy thời gian và phát hành **TSTInfo** được ký bằng private key của TSA; token thường bao gồm thông tin nhận diện chính sách và số serial.
-5. **Client kiểm chứng phản hồi**: trạng thái thành công; đúng digest/thuật toán, nonce nếu đã gửi, policy nếu yêu cầu; chữ ký TSA, chứng thư, chuỗi tin cậy và các điều kiện thời gian.
-6. **Lưu token nguyên vẹn** cùng chữ ký và tài liệu, đồng thời lưu bằng chứng phục vụ kiểm tra về sau.
+1. **Generate document signature** per approved algorithm and format.
+2. **Select exact bytes to timestamp** per format profile: the signature, the entire document at a specific version, or an evidence bundle. Compute hash with a supported algorithm such as SHA-256.
+3. **Build `TimeStampReq`** with hash algorithm and message imprint, optionally adding a random **nonce** to bind response to request, plus desired TSA policy if needed.
+4. **TSA validates** request, reads time, and issues **`TSTInfo`** signed with the TSA's private key; tokens typically include policy identifiers and serial numbers.
+5. **Client validates response**: success status; matching digest/algorithm, nonce if sent, policy if requested; TSA signature, certificate, trust chain, and timing conditions.
+6. **Store the intact token** alongside signature and document, plus evidence supporting future checks.
 
-**Không tự ghép các trường JSON `hash`, `time`, `signature` rồi gọi đó là RFC 3161.** RFC 3161 sử dụng cấu trúc và quy tắc xác minh cụ thể dựa trên ASN.1/CMS. Cần dùng thư viện hỗ trợ giao thức và hồ sơ định dạng phù hợp.
+**Do not assemble JSON fields `hash`, `time`, `signature` yourself and call it RFC 3161.** RFC 3161 uses specific ASN.1/CMS structures and verification rules. Use libraries supporting the chosen protocol and format profile.
 
-## 4. Trusted timestamp chứng minh điều gì, và không chứng minh điều gì?
+## 4. What does a trusted timestamp prove, and what does it not prove?
 
-Một token hợp lệ với **message imprint X**, được ký bởi TSA đáng tin và có `genTime = T`, cung cấp chứng cứ rằng **dữ liệu có hash X đã tồn tại hoặc ít nhất TSA đã nhận bằng chứng về X không muộn hơn T**, với giả định TSA vận hành trung thực và thời gian được bảo đảm theo chính sách. Ở mức trực giác: muốn yêu cầu timestamp cho giá trị băm cụ thể, bên yêu cầu phải biết giá trị đó trước khi TSA phát hành token.
+A valid token with **message imprint `X`**, signed by a trusted TSA with `genTime = T`, provides evidence that **data with hash `X` existed—or at least the TSA received evidence of `X`—no later than `T`**, assuming the TSA operates honestly and time is maintained per policy. Intuitively: to request a timestamp for a specific hash, the requester had to know that hash before the TSA issued the token.
 
-Tuy nhiên có một số giới hạn:
+However, several limitations remain:
 
-1. **Không xác nhận thời điểm ký chính xác.** Timestamp trên chữ ký có thể được yêu cầu **sau** thời điểm tạo chữ ký. Token chỉ hỗ trợ giới hạn trên của thời gian tồn tại chữ ký, không cho biết phút/giây mà người ký thực sự nhấn nút.
-2. **Không tự xác minh chữ ký tài liệu.** Nếu chữ ký gốc sai, người ký không được phép, tài liệu bị sửa hoặc khóa ký đã bị chiếm trước đó, TSA vẫn có thể phát hành token cho hash được gửi nếu yêu cầu hợp lệ.
-3. **Không tự chứng minh danh tính/ý chí của người ký.** TSA không nhất thiết biết người gửi hash là ai hoặc nội dung tài liệu có hợp pháp hay đã được phê duyệt.
-4. **Không mặc nhiên chứng minh chứng thư người ký hợp lệ ở mọi thời điểm.** Phải xây dựng và kiểm tra chuỗi tin cậy cùng bằng chứng trạng thái thu hồi, thời gian và chính sách xác minh riêng.
-5. **Không bảo đảm thời gian tuyệt đối chính xác vô hạn.** Timestamp phụ thuộc đồng hồ TSA, khả năng đồng bộ, độ chính xác công bố và mức tin cậy của hạ tầng.
-6. **Không là bí mật.** Message imprint và token thường được lưu hoặc trao đổi công khai; hash của dữ liệu nhỏ/dễ đoán có thể tiết lộ thông tin qua thử đoán offline trong một số kịch bản.
+1. **Does not pinpoint exact signing time.** A signature timestamp can be requested **after** signature creation. The token only upper-bounds when the signature existed, not the exact minute/second the signer pressed the button.
+2. **Does not verify the document signature itself.** If the original signature is wrong, the signer was unauthorized, the document was altered, or the signing key was already hijacked beforehand, a TSA can still issue a token for the submitted hash if the request is well-formed.
+3. **Does not prove signer identity or intent.** The TSA does not necessarily know who submitted the hash or whether document content is legal or approved.
+4. **Does not automatically prove the signer's certificate was valid at all times.** Trust chains, revocation status evidence, timing, and verification policies still must be evaluated separately.
+5. **Does not guarantee infinite absolute clock precision.** Timestamps depend on TSA clocks, synchronization, stated accuracy, and infrastructure trustworthiness.
+6. **Is not secret.** Message imprints and tokens are often stored or exchanged openly; hashes of small/predictable data can reveal info via offline guessing in some scenarios.
 
-Nếu timestamp được gắn vào **hash của chữ ký**, một kẻ tấn công không thể đơn giản thay chữ ký bằng chữ ký khác rồi tái sử dụng token cũ: message imprint sẽ không khớp. Nếu hệ thống chỉ timestamp một chuỗi tùy ý không liên kết được với chữ ký thực, việc “có token hợp lệ” không còn bảo vệ đúng đối tượng cần chứng minh.
+If a timestamp binds to the **hash of the signature**, an attacker cannot simply swap the signature for another and reuse the old token: the message imprint will mismatch. If a system timestamps an arbitrary string unlinked to the real signature, "having a valid token" no longer protects the target object.
 
-## 5. Kiểm tra một timestamp token cần những bước nào?
+## 5. What steps are needed to verify a timestamp token?
 
-Đây là phần dễ bị bỏ sót. Một hệ thống có thể nhìn thấy trường `genTime` và hiển thị “đã đóng dấu thời gian”, nhưng chưa kiểm tra token có thật sự được TSA ký và còn đáp ứng chính sách hay không.
+This is easily overlooked. A system might see a `genTime` field and display `"timestamped"` without checking whether the token was genuinely signed by the TSA and still meets policy.
 
-### Checklist xác minh token RFC 3161
+### RFC 3161 token verification checklist
 
-| Bước | Phải kiểm tra | Nếu bỏ qua sẽ ra sao? |
+| Step | What must be checked | What happens if skipped? |
 | --- | --- | --- |
-| **1. Giải mã đúng cấu trúc** | TimeStampResp hợp lệ, trạng thái chấp nhận, có token theo quy tắc | Có thể tin dữ liệu lỗi hoặc tự tạo |
-| **2. Tính lại imprint** | Hash **đúng byte** được định dạng yêu cầu ràng buộc | Token của đối tượng khác bị ghép nhầm |
-| **3. So khớp thuật toán và digest** | Hash algorithm OID và message imprint trong TSTInfo bằng kết quả kỳ vọng | Chấp nhận token cho hash/thuật toán khác |
-| **4. Kiểm tra nonce/policy** | Nonce trùng yêu cầu nếu có; policy OID được chấp nhận | Không phát hiện phản hồi nhầm hoặc sai chính sách |
-| **5. Kiểm tra chữ ký TSA** | CMS SignedData và signer phù hợp, chữ ký hợp lệ | Kẻ tấn công sửa `genTime` hoặc token |
-| **6. Xác thực danh tính TSA** | Chuỗi chứng thư về trust anchor được chấp nhận; mục đích timestamping đúng | Chấp nhận token tự ký hoặc do bên không tin cậy tạo |
-| **7. Đánh giá thời gian và chứng thư** | Tính phù hợp của `genTime`, chứng thư TSA tại thời điểm liên quan, trạng thái thu hồi/bằng chứng | Tin token được tạo bằng khóa không hợp lệ theo chính sách |
-| **8. Đánh giá thuật toán và chính sách** | Hash, chữ ký, độ dài khóa, TSA policy còn được chấp nhận theo mức an toàn | Tin bằng chứng dựa trên thuật toán đã suy yếu |
-| **9. Kết hợp xác minh chữ ký gốc** | Dữ liệu tài liệu, chữ ký, chứng thư người ký và trạng thái thu hồi độc lập | Gắn thời gian cho một chữ ký vốn không hợp lệ |
-| **10. Bảo toàn chứng cứ** | Lưu token gốc, chuỗi chứng thư, dữ liệu thu hồi và metadata xác minh | Không kiểm tra độc lập được về sau |
+| **1. Decode structure strictly** | Valid `TimeStampResp`, granted status, token present per rules | Could trust malformed or fabricated data |
+| **2. Recompute imprint** | Hash **exact bytes** required by format binding | Token from another object gets attached mistakenly |
+| **3. Match algorithm and digest** | Hash algorithm OID and message imprint in `TSTInfo` equal expected values | Accepts token for a different hash/algorithm |
+| **4. Check nonce/policy** | Nonce matches request if sent; policy OID is accepted | Fails to catch mismatched response or wrong policy |
+| **5. Verify TSA signature** | Valid CMS SignedData and matching signer, valid signature | Attacker alters `genTime` or token |
+| **6. Authenticate TSA identity** | Certificate chain to accepted trust anchor; proper timestamping purpose | Accepts self-signed or untrusted-party tokens |
+| **7. Evaluate time and certificate** | Validity of `genTime`, TSA certificate at relevant time, revocation status/evidence | Trusts tokens made with policy-invalid keys |
+| **8. Evaluate algorithms and policy** | Hash, signature, key length, and TSA policy still acceptable per security level | Trusts evidence relying on weakened algorithms |
+| **9. Combine with original signature verification** | Document data, signature, signer certificate, and revocation status independently | Attaches timing to an invalid signature |
+| **10. Preserve evidence** | Store original token, certificate chain, revocation data, and verification metadata | Unable to verify independently later |
 
-**`genTime` là thời gian do TSA tuyên bố khi phát hành token.** Khi TSTInfo có trường accuracy hoặc ordering, chúng cần được diễn giải theo RFC 3161 và chính sách TSA. Không nên tự so sánh `genTime` với thời gian máy người dùng rồi bỏ qua sai lệch; quy tắc chấp nhận thời gian phải thuộc hồ sơ xác minh được định nghĩa trước.
+**`genTime` is the time claimed by the TSA upon issuing the token.** When `TSTInfo` includes `accuracy` or `ordering` fields, interpret them per RFC 3161 and TSA policy. Do not blindly compare `genTime` against a user's machine clock and ignore skew; time-acceptance rules belong in a pre-defined verification profile.
 
-### Ví dụ mã giả kiểm tra
+### Verification pseudocode example
 
 ~~~text
 function validateSignatureWithTimestamp(document, signature, token, policy):
-    # Chữ ký và đối tượng được ký cần xác minh độc lập.
+    # Signature and signed object must be verified independently.
     signatureOk = verifyDocumentSignature(document, signature, policy)
     if not signatureOk:
         return INVALID_SIGNATURE
 
-    # Các bước dưới đây cần thư viện CMS/RFC 3161 thực sự.
+    # Steps below require an actual CMS/RFC 3161 library.
     tstInfo = parseAndVerifyTstInfo(token)
     boundBytes = selectTimestampedBytesAccordingToProfile(signature, document)
 
@@ -150,129 +150,129 @@ function validateSignatureWithTimestamp(document, signature, token, policy):
     )
 ~~~
 
-Mã giả này **không phải thư viện đã triển khai đầy đủ**, và hàm `evaluateSignatureAndEvidenceAtTrustedTime` không thể chỉ trả `true` khi chứng thư của người ký có `NotBefore ≤ T ≤ NotAfter`: còn phải xét thu hồi, mục đích chứng thư, đường dẫn tin cậy, chính sách, loại chữ ký và bằng chứng lịch sử.
+This pseudocode **is not a fully implemented library**, and `evaluateSignatureAndEvidenceAtTrustedTime` cannot merely return `true` whenever the signer certificate satisfies `NotBefore ≤ T ≤ NotAfter`: revocation, certificate purpose, trust path, policy, signature type, and historical evidence all apply.
 
-## 6. Chứng thư hết hạn hoặc bị thu hồi: timestamp giúp ra sao?
+## 6. Expired or revoked certificates: how do timestamps help?
 
-Một mục đích lớn của dấu thời gian là hỗ trợ xác minh chữ ký **sau khi chứng thư ký đã hết hạn**. Nhưng trường hợp này cần phân biệt cẩn thận giữa **hết hạn**, **thu hồi** và **khóa đã bị lộ**.
+A major purpose of timestamps is supporting signature verification **after the signing certificate has expired**. Yet this requires carefully separating **expiration**, **revocation**, and **key compromise**.
 
-### 6.1. Hết hạn chứng thư
+### 6.1. Certificate expiration
 
-Giả sử:
+Suppose:
 
 ~~~text
-01/01/2026: Chứng thư người ký bắt đầu hiệu lực
-10/03/2026: Chữ ký được tạo
-10/03/2026: TSA timestamp trên chữ ký (đã xác minh)
-30/06/2026: Chứng thư người ký hết hạn
-01/12/2026: Người nhận xác minh tài liệu
+01/01/2026: Signer certificate becomes valid
+10/03/2026: Signature is created
+10/03/2026: TSA timestamp applied to signature (verified)
+30/06/2026: Signer certificate expires
+01/12/2026: Recipient verifies the document
 ~~~
 
-Nếu dấu thời gian được tin cậy và các điều kiện PKI/chính sách khác được đáp ứng, người nhận **có thể đánh giá chữ ký dựa trên bằng chứng rằng chữ ký đã tồn tại trước khi chứng thư hết hạn**, thay vì chỉ dựa vào thời điểm kiểm tra là tháng 12.
+If the timestamp is trusted and other PKI/policy conditions pass, the recipient **can evaluate the signature based on evidence that it existed before the certificate expired**, rather than evaluating strictly against the December inspection date.
 
-**Không kết luận tự động** rằng chữ ký hợp lệ chỉ vì timestamp nằm trước `NotAfter`. Cần xác minh chữ ký gốc, đúng danh tính, key usage/EKU, chuỗi chứng thư, trạng thái thu hồi liên quan và chính sách xác minh tại thời điểm phù hợp.
+**Never conclude automatically** that a signature is valid solely because the timestamp falls before `NotAfter`. Verify the original signature, matching identity, key usage/EKU, certificate chain, relevant revocation status, and verification policy at the appropriate time.
 
-### 6.2. Thu hồi chứng thư
+### 6.2. Certificate revocation
 
-**Thu hồi (revocation)** có thể liên quan đến nghi private key bị lộ, thay đổi chủ thể, sai quy trình cấp chứng thư hoặc nguyên nhân khác. Một timestamp sau thời điểm chứng thư bị thu hồi **không cứu được** chữ ký có rủi ro đó. Một timestamp trước thời điểm công bố thu hồi cũng **không tự chứng minh** chữ ký được tạo trước lúc khóa thực sự bị lộ.
+**Revocation** may involve suspected private key compromise, subject changes, mis-issuance, or other causes. A timestamp after revocation **cannot rescue** a signature carrying that risk. A timestamp before the revocation publication time **also does not prove** the signature predated the actual key leak.
 
-Ví dụ:
+Example:
 
-- Ngày 10/3: Kẻ tấn công có thể đã lấy private key.
-- Ngày 11/3: Chữ ký giả mạo được TSA timestamp.
-- Ngày 15/3: CA phát hành thông báo thu hồi chứng thư vì lộ khóa.
+- March 10: Attacker may have stolen the private key.
+- March 11: Forged signature receives a TSA timestamp.
+- March 15: CA publishes certificate revocation notice for key compromise.
 
-Token ngày 11/3 có thể là dấu thời gian mật mã hoàn toàn hợp lệ, nhưng **nó chỉ cho biết chữ ký tồn tại vào 11/3**, không chứng minh người ký hợp pháp thực hiện chữ ký hoặc khóa chưa bị lộ.
+The March 11 token can be a completely valid cryptographic timestamp, yet **it only indicates the signature existed on March 11**, not that the rightful signer made it or that the key was uncompromised.
 
-Khi kiểm tra chữ ký lịch sử, có thể cần **CRL, OCSP response, thời điểm thu hồi, thời điểm phát hiện compromise, bằng chứng bảo quản và chính sách xác minh**. Không dùng duy nhất phép so sánh `T < revocationDate` để tự động khẳng định mọi chữ ký đều đáng tin trong mọi chế độ pháp lý và kỹ thuật.
+Checking historical signatures may require **CRLs, OCSP responses, revocation time, compromise detection time, preservation evidence, and verification policies**. Never use a bare `T < revocationDate` comparison to declare every signature trustworthy under all legal and technical regimes.
 
-### 6.3. Chứng thư TSA cũng có vòng đời
+### 6.3. TSA certificates also have lifecycles
 
-Không chỉ private key của người ký, **private TSA signing key và chứng thư TSA** cũng phải có cryptoperiod, mục đích sử dụng, trạng thái, rotation và kiểm toán. Khi chứng thư TSA hết hạn về sau, token lịch sử không nhất thiết mất giá trị ngay nếu tổ chức có cơ chế xác minh dài hạn và bằng chứng phù hợp. Nhưng nếu khóa TSA bị lộ hoặc thuật toán chữ ký/hash của token suy yếu, bằng chứng có thể cần được củng cố bằng cơ chế lưu trữ và **timestamp làm mới** theo chính sách.
+Not only the signer's private key, **TSA private signing keys and TSA certificates** must also have cryptoperiods, usage purposes, states, rotation, and audits. When a TSA certificate expires later on, historical tokens do not necessarily lose value immediately if the organization has long-term verification mechanisms and proper evidence. Yet if a TSA key leaks or a token's signature/hash algorithm weakens, evidence may require reinforcement through archival and **refresh timestamps** per policy.
 
-## 7. Timestamp, chứng thư, CRL/OCSP và LTV/LTA trong tài liệu dài hạn
+## 7. Timestamps, certificates, CRL/OCSP, and LTV/LTA in long-lived documents
 
-Chữ ký được kiểm tra ngay sau khi phát hành có thể dựa vào hệ thống PKI trực tuyến. Khi lưu **5, 10 hoặc 20 năm**, chứng thư hết hạn, URL OCSP không còn truy cập được, CRL không được lưu và thuật toán hiện tại có thể không còn đủ mạnh.
+Signatures checked right after issuance can rely on online PKI systems. When archived for **5, 10, or 20 years**, certificates expire, OCSP URLs go offline, CRLs disappear, and current algorithms may become too weak.
 
 ### 7.1. Long-term validation (LTV)
 
-**Long-term validation** nhằm duy trì khả năng kiểm tra chữ ký sau nhiều năm bằng cách **bảo tồn bằng chứng**: chữ ký, timestamp, chứng thư, chuỗi tin cậy, CRL/OCSP hoặc thông tin trạng thái liên quan theo profile. LTV không phải một cờ đơn giản bật trong PDF; nó là tập hợp dữ liệu và quy trình kiểm chứng.
+**Long-term validation** preserves signature verifiability years later by **preserving evidence**: signatures, timestamps, certificates, trust chains, CRLs/OCSPs, or relevant status info per profile. LTV is not a simple flag flipped inside a PDF; it is a collection of data and verification processes.
 
-### 7.2. Chữ ký PDF/CMS và profile lưu trữ
+### 7.2. PDF/CMS signatures and archival profiles
 
-| Cơ chế/hồ sơ | Vai trò liên quan đến timestamp | Điều cần nhớ |
+| Mechanism/profile | Role related to timestamps | Things to remember |
 | --- | --- | --- |
-| **CMS/CAdES** | Có thể chứa signature timestamp và các thuộc tính/bằng chứng xác minh | Phải xem profile CAdES và phần dữ liệu chính xác được timestamp |
-| **PAdES** | Chữ ký số và bằng chứng trong PDF, gồm signature/document timestamp tùy mức profile | Một PDF có trường ngày giờ chưa chắc có trusted timestamp |
-| **XAdES** | Các thuộc tính chữ ký và bằng chứng trong XML theo profile | Cần canonicalization XML và phép liên kết timestamp đúng |
-| **JAR code signing** | Có thể gắn timestamp từ TSA để kiểm tra chữ ký phần mềm về sau | Phải phân biệt việc đọc timestamp với xác minh chuỗi tin cậy của bên ký/TSA |
-| **Archive timestamp / LTA** | Bảo vệ một tập hợp bằng chứng đã lưu, có thể cấp timestamp mới trước khi thuật toán cũ suy yếu | Đòi quản trị định kỳ; không phải lưu token một lần rồi bỏ qua vĩnh viễn |
+| **CMS/CAdES** | Can hold signature timestamps and verification attributes/evidence | Check CAdES profile and exact data covered by timestamp |
+| **PAdES** | Digital signatures and evidence in PDF, including signature/document timestamps per profile level | A PDF showing a date field does not necessarily have a trusted timestamp |
+| **XAdES** | Signature attributes and evidence in XML per profile | Requires XML canonicalization and accurate timestamp binding |
+| **JAR code signing** | Can attach TSA timestamps for later software signature checks | Distinguish reading a timestamp from validating signer/TSA trust chains |
+| **Archive timestamp / LTA** | Protects an archived evidence bundle; can issue new timestamps before old algorithms weaken | Requires periodic governance; not store-once-and-forget forever |
 
-Những tên như **PAdES-B-T, B-LT, B-LTA** chỉ các mức/hồ sơ chức năng liên quan trusted time và bằng chứng lâu dài trong hệ sinh thái PAdES. **B-T** liên quan cung cấp trusted time; **B-LT** bổ sung thông tin cần cho xác minh dài hạn; **B-LTA** hướng tới bảo vệ lâu dài bằng archive timestamp trên dữ liệu/bằng chứng. Khi triển khai phải tham chiếu **phiên bản tiêu chuẩn và chính sách tương ứng**, vì yêu cầu chi tiết phụ thuộc hồ sơ.
+Names like **PAdES-B-T, B-LT, B-LTA** denote functional levels/profiles for trusted time and long-term evidence in the PAdES ecosystem. **B-T** addresses providing trusted time; **B-LT** adds info needed for long-term validation; **B-LTA** targets long-term protection via archive timestamps over data/evidence. When implementing, consult the **applicable standard version and policy**, as detailed requirements vary by profile.
 
-### 7.3. Tái timestamp để bảo vệ chứng cứ
+### 7.3. Re-timestamping to protect evidence
 
-Khi mức an toàn của thuật toán hash/chữ ký TSA cũ có nguy cơ không còn đáp ứng thời gian lưu giữ, hệ thống có thể **bổ sung một timestamp mới** trên gói chứng cứ trước khi bằng chứng cũ mất tính tin cậy. Mục tiêu là duy trì chuỗi chứng cứ và tính nguyên vẹn của dữ liệu/bằng chứng theo thời gian.
+When the security margin of an older TSA hash/signature algorithm risks falling short of the retention span, a system can **add a new timestamp** over the evidence bundle before old evidence loses trust. The goal is preserving the evidence chain and integrity of data/evidence over time.
 
-Việc tạo timestamp mới không “biến” một tài liệu ban đầu không hợp lệ thành hợp lệ. Nó chỉ bổ sung bằng chứng thời gian mới cho một đối tượng/bộ chứng cứ được ràng buộc. Cần lưu các token và dữ liệu gốc để bên xác minh có thể đánh giá từng giai đoạn.
+Applying a new timestamp does not "turn" an initially invalid document into a valid one. It only adds fresh time evidence for a bound object/evidence set. Retain original tokens and data so verifiers can evaluate each stage.
 
-## 8. Vai trò của hàm băm và thuật toán mật mã trong timestamp
+## 8. Role of hash functions and cryptographic algorithms in timestamps
 
-TSA thường nhận **message imprint**, tức hash của dữ liệu, thay vì tài liệu nguyên bản. Điều này hạn chế khối lượng dữ liệu trao đổi và giảm nhu cầu tiết lộ nội dung trực tiếp cho TSA.
+TSAs typically accept a **message imprint**, i.e., a data hash, instead of the original document. This limits data transfer volume and reduces the need to expose content directly to the TSA.
 
-Tuy nhiên, bằng chứng thời gian chỉ mạnh khi **hash còn đáp ứng yêu cầu kháng va chạm/preimage phù hợp** và chữ ký TSA còn đáng tin.
+However, time evidence is only as strong as **a hash meeting collision/preimage resistance requirements** and a trustworthy TSA signature.
 
-- **Hash an toàn:** Chọn SHA-256 hoặc thuật toán được chấp nhận theo profile/chính sách. Không dùng MD5/SHA-1 cho quy trình timestamp mới yêu cầu mức kháng va chạm hiện đại.
-- **Chữ ký TSA:** Dùng thuật toán chữ ký số được chấp thuận và quản lý private key TSA đúng mục đích, có khả năng chống lạm dụng cấp timestamp.
-- **Ràng buộc byte chính xác:** Timestamp của `H(signatureValue)` khác với timestamp của `H(documentBytes)`. Dùng sai byte trong lúc kiểm tra sẽ làm token không còn liên kết đúng.
-- **Kiểm soát biểu diễn:** Nếu tài liệu được canonicalize, đóng gói lại hoặc sửa sau khi ký/timestamp, cần tuân theo cấu trúc và quy tắc byte được profile cho phép. Không tùy ý tái tạo chuỗi ký theo cách khác.
-- **Algorithm agility:** Lưu thuật toán hash, chữ ký và định dạng token; thiết kế khả năng đổi thuật toán, thay TSA và timestamp lưu trữ về sau.
+- **Secure hash:** Pick SHA-256 or an algorithm accepted by profile/policy. Never use MD5/SHA-1 for new timestamping workflows requiring modern collision resistance.
+- **TSA signature:** Use an approved digital signature algorithm and manage the TSA private key strictly for its purpose, guarding against timestamp-issuance abuse.
+- **Exact byte binding:** Timestamping `H(signatureValue)` differs from timestamping `H(documentBytes)`. Hashing the wrong bytes during verification breaks token linkage.
+- **Representation control:** If a document is canonicalized, repackaged, or updated after signing/timestamping, follow structure and byte rules allowed by the profile. Never arbitrarily reconstruct signed sequences differently.
+- **Algorithm agility:** Store hash algorithms, signature algorithms, and token formats; design for future algorithm changes, TSA replacement, and archival timestamping.
 
-**Timestamp cũng không phải encryption.** Dù token là thông tin đã ký, dữ liệu tài liệu không được mã hóa chỉ vì có timestamp. Nếu cần bí mật, phải dùng cơ chế như **AES-GCM** và quản lý DEK/KEK trong **envelope encryption** theo mục đích riêng. Hash, signature, timestamp và AEAD bảo vệ những thuộc tính khác nhau.
+**Timestamps are also not encryption.** Although tokens carry signed information, document data is not encrypted just because it is timestamped. If confidentiality is required, use **AES-GCM** and manage DEK/KEKs in **envelope encryption** for that separate purpose. Hashes, signatures, timestamps, and AEAD protect distinct properties.
 
-### Vấn đề riêng tư của message imprint
+### Privacy considerations of message imprints
 
-Digest không phải plaintext, nhưng nếu nội dung nằm trong không gian nhỏ/dễ đoán (ví dụ mã trạng thái “approved/rejected”), bên có digest có thể tự băm các ứng viên để đoán giá trị. Việc gửi một digest cho TSA thường ít lộ thông tin hơn gửi nguyên tài liệu, nhưng không nên gọi digest là “ẩn danh tuyệt đối”. Khi cần, hệ thống phải thiết kế cấu trúc dữ liệu cần timestamp để đáp ứng yêu cầu riêng tư và khả năng xác minh.
+A digest is not plaintext, yet if content belongs to a small/predictable space (such as `"approved/rejected"` status codes), anyone holding the digest can hash candidates to guess the value. Sending a digest to a TSA generally leaks less than sending the full document, yet never call a digest "completely anonymous." When needed, structure timestamped data to balance privacy and verifiability.
 
-## 9. Quản lý khóa ký người dùng và khóa TSA trong KMS/HSM
+## 9. Managing user signing keys and TSA keys in KMS/HSM
 
-Có ít nhất **hai vai trò private key** trong quy trình dấu thời gian:
+There are at least **two private key roles** in a timestamping workflow:
 
-| Khóa | Ai kiểm soát? | Mục đích | Hậu quả khi bị lộ/lạm dụng |
+| Key | Who controls it? | Purpose | Consequence if leaked/abused |
 | --- | --- | --- | --- |
-| **Private signing key của người ký** | Người ký/tổ chức, theo key owner và key custodian | Ký tài liệu hoặc hash theo thuật toán chữ ký | Giả mạo chữ ký, mạo danh chủ thể ký |
-| **Private TSA signing key** | TSA và đơn vị vận hành theo chính sách chuyên biệt | Ký timestamp token, ràng buộc imprint với thời gian TSA | Phát hành hoặc giả mạo dấu thời gian, ảnh hưởng độ tin cậy của token |
-| **Public verification key / chứng thư** | Được phân phối cho bên kiểm tra | Xác minh các chữ ký tương ứng | Nếu phân phối sai, bên kiểm tra có thể tin nhầm danh tính |
-| **DEK/KEK lưu trữ** | Ứng dụng/KMS và nhóm quản trị | Mã hóa tài liệu/bọc khóa dữ liệu | Lộ nội dung hoặc mất khả năng giải mã, không quyết định tính xác thực thời gian |
+| **Signer's private signing key** | Signer/organization, per key owner and key custodian | Signs document or hash per signature algorithm | Signature forgery, signer impersonation |
+| **Private TSA signing key** | TSA and operators under dedicated policy | Signs timestamp tokens, binding imprint to TSA time | Unauthorized or forged timestamp issuance, eroding token trust |
+| **Public verification keys / certificates** | Distributed to verifiers | Verifies corresponding signatures | Misdistribution can lead verifiers to trust wrong identities |
+| **Archival DEK/KEK** | Application/KMS and admin teams | Encrypts documents / wraps data keys | Content exposure or inability to decrypt; does not determine time authenticity |
 
-**KMS/HSM** hỗ trợ bảo vệ private key và cho phép ký mà không phải xuất vật liệu khóa nếu sản phẩm hỗ trợ. Tuy nhiên, quyền gọi `Sign` bằng TSA key đặc biệt nhạy cảm: nếu kẻ tấn công sử dụng được TSA signing service ngoài chính sách, họ có thể tạo token với thông tin thời gian mà hệ thống TSA chấp nhận. Vì vậy cần kiểm soát **cả cơ chế xác nhận thời gian, nguồn đồng hồ, quyền phát hành và nhật ký sự kiện**, không chỉ đặt private key trong HSM.
+**KMS/HSM** protect private keys and allow signing without exporting key material if supported by the product. However, permission to call `Sign` with a TSA key is especially sensitive: if an attacker can invoke the TSA signing service outside policy, they can mint tokens with timing claims the TSA ecosystem accepts. You must therefore control **time-validation mechanisms, clock sources, issuance rights, and event logs**, not merely place the private key in an HSM.
 
-### Phân vai
+### Role separation
 
-| Vai trò | Quyết định/thao tác điển hình | Kiểm soát quan trọng |
+| Role | Typical decisions/actions | Critical controls |
 | --- | --- | --- |
-| **Key owner của signing key** | Quyết định mục đích, dịch vụ được ký, cryptoperiod và xử lý rủi ro | Không tự cấp mọi quyền quản trị |
-| **Key custodian của signing key** | Bảo vệ khóa, triển khai IAM, rotation, backup/hủy theo phê duyệt | Không mặc nhiên được ký nội dung tùy ý |
-| **TSA operator/custodian** | Vận hành nguồn thời gian, HSM, dịch vụ timestamp, cấp token và giám sát | Có kiểm soát độc lập với việc đặt thời gian và ký token |
-| **Verifier** | Xác minh chữ ký, token, PKI và chính sách thời gian | Trust store và chính sách xác minh không bị sửa tùy tiện |
-| **Auditor** | Kiểm tra issuance, quyền, thời gian, sự cố và retention | Được đọc bằng chứng, hạn chế sửa log/chính sách |
+| **Signing key owner** | Decides purpose, signable services, cryptoperiod, and risk handling | Does not grant themselves all admin rights |
+| **Signing key custodian** | Protects key, implements IAM, rotation, approved backups/destruction | Not automatically allowed to sign arbitrary content |
+| **TSA operator/custodian** | Operates time source, HSM, timestamp service, token issuance, monitoring | Independent controls over setting clocks and signing tokens |
+| **Verifier** | Verifies signatures, tokens, PKI, and time policies | Trust stores and verification policies protected from arbitrary edits |
+| **Auditor** | Inspects issuance, rights, time, incidents, and retention | Reads evidence; restricted from modifying logs/policies |
 
-Với ứng dụng sử dụng TSA công cộng, **key owner của tài liệu không có quyền quản trị khóa TSA**; tổ chức chỉ lựa chọn nhà cung cấp, trust anchor, profile và chính sách xác minh phù hợp.
+For applications using a public TSA, the **document's key owner has no admin rights over TSA keys**; the organization simply selects an appropriate provider, trust anchor, profile, and verification policy.
 
-### Vòng đời phải được thiết kế trước
+### Lifecycle must be designed upfront
 
-1. **Tạo:** Private signing key và TSA key dùng nguồn ngẫu nhiên mật mã, thuật toán được duyệt, môi trường bảo vệ phù hợp.
-2. **Cấp phát:** Chỉ các principal cần thiết có quyền ký tài liệu hoặc phát hành token; phân phối public key/chứng thư an toàn.
-3. **Sử dụng:** Phê duyệt dữ liệu ký, giới hạn API, bảo vệ dữ liệu đầu vào, chính sách TSA và thời gian; ghi log.
-4. **Xoay vòng:** Cập nhật signing key/cert và/hoặc TSA key/cert; đảm bảo bên xác minh vẫn biết cách xử lý token/chữ ký cũ.
-5. **Thu hồi/vô hiệu hóa:** Ngừng sử dụng khóa khi nghi lộ hoặc hết trách nhiệm; phân biệt gỡ quyền, thu hồi chứng thư và hủy key material.
-6. **Lưu trữ/hủy:** Giữ bằng chứng cần cho xác minh lịch sử; chỉ hủy private key khi hết phụ thuộc và retention; quản lý backup và cơ chế khôi phục có kiểm soát.
+1. **Generation:** Private signing keys and TSA keys use cryptographic randomness, approved algorithms, and protected environments.
+2. **Provisioning:** Only required principals get document-signing or token-issuing rights; distribute public keys/certificates securely.
+3. **Usage:** Approve signable data, restrict APIs, protect inputs, enforce TSA and time policies; log events.
+4. **Rotation:** Update signing keys/certs and/or TSA keys/certs; ensure verifiers still handle old tokens/signatures.
+5. **Revocation/disabling:** Halt key use on suspected leak or end of duty; distinguish stripping permissions, revoking certificates, and destroying key material.
+6. **Retention/destruction:** Keep evidence needed for historical checks; destroy private keys only once dependencies and retention expire; manage backups and controlled recovery.
 
-## 10. Ví dụ Java: đọc timestamp trong một JAR đã ký
+## 10. Java example: reading a timestamp from a signed JAR
 
-Đối với file JAR, Java cung cấp API để kiểm tra chữ ký của các entry và truy xuất **timestamp liên quan đến người ký**, nếu JAR được ký với TSA phù hợp. Ví dụ minh họa việc đọc thông tin timestamp sau khi JAR được kiểm tra theo cơ chế tích hợp.
+For JAR files, Java offers APIs to check entry signatures and retrieve **signer-associated timestamps**, if the JAR was signed with an appropriate TSA. This example demonstrates reading timestamp info after the JAR is checked via the built-in mechanism.
 
-**Đầu vào:** Một file JAR đã được ký bằng quy trình `jarsigner` với cấu hình timestamp TSA phù hợp. File JAR không được tự động coi là đáng tin chỉ vì đã có chữ ký hoặc token.
+**Input:** A JAR file signed via `jarsigner` with an appropriate TSA timestamp configuration. A JAR file is not automatically trusted merely because it carries a signature or token.
 
 ~~~java
 import java.io.InputStream;
@@ -292,7 +292,7 @@ public final class JarSignatureTimestampDemo {
         Path file = Path.of(args[0]);
         boolean foundSignedContent = false;
 
-        // verify=true: JarFile kiểm tra chữ ký của các entry khi đọc chúng.
+        // verify=true: JarFile checks entry signatures as they are read.
         try (JarFile jar = new JarFile(file.toFile(), true)) {
             Enumeration<JarEntry> entries = jar.entries();
 
@@ -302,11 +302,11 @@ public final class JarSignatureTimestampDemo {
                     continue;
                 }
 
-                // Phải đọc hết entry để kích hoạt kiểm tra chữ ký.
+                // Must read the entire entry to trigger signature checking.
                 try (InputStream stream = jar.getInputStream(entry)) {
                     byte[] buffer = new byte[8192];
                     while (stream.read(buffer) != -1) {
-                        // Chỉ tiêu thụ dữ liệu nhằm kích hoạt xác minh entry.
+                        // Consume data only to trigger entry verification.
                     }
                 }
 
@@ -333,7 +333,7 @@ public final class JarSignatureTimestampDemo {
                     }
                 }
             }
-        } // chữ ký sai có thể phát sinh SecurityException khi đọc entry.
+        } // invalid signatures can throw SecurityException when reading entries.
 
         if (!foundSignedContent) {
             System.out.println("No signed content entries found");
@@ -342,41 +342,41 @@ public final class JarSignatureTimestampDemo {
 }
 ~~~
 
-**Giới hạn quan trọng:** Đoạn mã này minh họa **đọc chữ ký và timestamp của JAR**, **không phải hệ thống xác minh trust hoàn chỉnh cho phần mềm production**. Việc có `CodeSigner` hoặc `Timestamp` không tự chứng minh public key/chứng thư của signer/TSA thuộc danh sách tin cậy mà tổ chức chấp nhận; cũng không thay kiểm tra key usage, revocation, policy, thuật toán, quyền phát hành và chính sách toàn bộ artifact. Một file JAR có thể chứa cả nội dung có và không có chữ ký, vì vậy ứng dụng cần chính sách rõ ràng để **từ chối entry không được ký** nếu đó là yêu cầu.
+**Important limitation:** This code demonstrates **reading a JAR's signature and timestamp**, **not a complete production software trust-verification system**. Having a `CodeSigner` or `Timestamp` does not prove the signer's/TSA's public key/certificate is on the organization's trusted list; nor does it replace checking key usage, revocation, policy, algorithms, publishing authority, and whole-artifact policy. A JAR can contain both signed and unsigned entries, so applications need explicit policies to **reject unsigned entries** if required.
 
-Đối với quy trình ký JAR thực tế, có thể dùng công cụ chuẩn `jarsigner` của JDK và chính sách PKI phù hợp. Đừng tự kết luận toàn bộ JAR đáng tin chỉ từ thông báo `SIGNED AND TIMESTAMPED` của ví dụ này.
+For real JAR signing workflows, use the JDK's standard `jarsigner` tool and an appropriate PKI policy. Never conclude an entire JAR is trustworthy solely from this demo's `SIGNED AND TIMESTAMPED` output.
 
-### Xử lý timestamp RFC 3161 không thuộc JAR
+### Handling non-JAR RFC 3161 timestamps
 
-**Java SE không cung cấp một API cấp cao phổ quát** để xác minh mọi RFC 3161 TimeStampResp/TimeStampToken dùng cho PDF, CMS hoặc tài liệu bất kỳ. Cần thư viện CMS/TSP hỗ trợ cấu trúc ASN.1 và quy trình PKI của hồ sơ đã chọn, chẳng hạn thư viện được tổ chức đánh giá. Tránh tự giải mã ASN.1 một phần rồi bỏ qua xác minh chữ ký TSA.
+**Java SE does not provide a single universal high-level API** to verify every RFC 3161 `TimeStampResp`/`TimeStampToken` used for PDF, CMS, or arbitrary documents. You need a CMS/TSP library supporting ASN.1 structures and the chosen profile's PKI flow, such as an organization-vetted library. Avoid partially decoding ASN.1 yourself while skipping TSA signature verification.
 
-Trong các thư viện có hỗ trợ RFC 3161, luồng API thường gồm: tạo request từ **message imprint**; gọi TSA; parse response; validate response với request; xác minh token với chứng thư TSA; kiểm tra policy, trust chain, trạng thái chứng thư, thuật toán và lưu token gốc. **Không in nội dung private key hoặc dữ liệu nhạy cảm vào log** khi debug.
+In RFC 3161–capable libraries, the API flow usually involves: building a request from a **message imprint**; calling the TSA; parsing the response; validating response against request; verifying the token with the TSA certificate; checking policy, trust chain, certificate status, and algorithms; and storing the raw token. **Never print private keys or sensitive data into logs** when debugging.
 
-## 11. Tình huống thực tế: hóa đơn PDF cần kiểm tra sau nhiều năm
+## 11. Real-world scenario: PDF invoice needing verification years later
 
-Giả sử doanh nghiệp phát hành hóa đơn điện tử có chữ ký số, cần giữ trong nhiều năm và có thể xuất trình cho đối tác/auditor sau khi chứng thư đã hết hạn.
+Suppose an enterprise issues digitally signed electronic invoices, must retain them for years, and may present them to partners/auditors after certificate expiration.
 
-### Thiết kế tổng quát
+### High-level design
 
 ~~~mermaid
 flowchart TD
-    A[Hóa đơn đã chốt nội dung] --> B[Kiểm tra phê duyệt & canonical bytes]
-    B --> C[Ký số bằng private signing key trong KMS/HSM]
+    A[Invoice content finalized] --> B[Check approvals & canonical bytes]
+    B --> C[Sign digitally with private signing key in KMS/HSM]
     C --> D[Signature value S]
-    D --> E[Tính message imprint theo PDF/CMS profile]
-    E --> F[TSA cấp RFC 3161 token]
-    F --> G[Kiểm chứng token, TSA trust và ràng buộc chữ ký]
-    G --> H[Lưu PDF chữ ký và timestamp nguyên vẹn]
-    H --> I[Lưu chứng thư, CRL/OCSP và bằng chứng LTV]
-    I --> J[Verifier đánh giá chữ ký tại thời điểm thích hợp]
-    J --> K[Lịch đánh giá lại thuật toán/archival timestamp]
+    D --> E[Compute message imprint per PDF/CMS profile]
+    E --> F[TSA issues RFC 3161 token]
+    F --> G[Verify token, TSA trust, and signature binding]
+    G --> H[Store signed PDF and intact timestamp]
+    H --> I[Store certificates, CRL/OCSP, and LTV evidence]
+    I --> J[Verifier evaluates signature at appropriate time]
+    J --> K[Schedule algorithm re-evaluation / archival timestamp]
 ~~~
 
-Luồng này cần thống nhất **profile PDF/PAdES**, phạm vi byte đã ký, vùng byte dự trữ chèn chữ ký/token và cách lưu dữ liệu xác minh. **Không chỉnh PDF tùy tiện sau khi ký** nếu việc chỉnh sửa nằm ngoài những thao tác được định dạng chữ ký cho phép: thay đổi byte có thể làm mất hiệu lực chữ ký hoặc timestamp.
+This workflow must standardize the **PDF/PAdES profile**, signed byte range, reserved byte space for inserting signature/token, and verification-data storage. **Never edit a PDF arbitrarily after signing** if the edit falls outside signature-format-permitted operations: altering bytes can break the signature or timestamp.
 
-### Vì sao timestamp cần được ràng buộc với chữ ký?
+### Why must a timestamp bind to the signature?
 
-Nếu chỉ ghi vào database:
+If you merely record in a database:
 
 ~~~json
 {
@@ -386,76 +386,76 @@ Nếu chỉ ghi vào database:
 }
 ~~~
 
-thì đó là **metadata nghiệp vụ**, không tự tạo bằng chứng mật mã đáng tin về thời điểm ký. Ngay cả khi metadata được ứng dụng ký, nó vẫn có thể là thời gian người ký tự khai báo.
+that is **business metadata**, creating no trusted cryptographic proof of signing time. Even if the application signs the metadata, it can still reflect a signer-declared time.
 
-Với signature timestamp theo profile phù hợp, ứng dụng gửi **hash của chữ ký S** tới TSA. Bên xác minh đọc lại chữ ký S trong tài liệu, tính lại hash, đối chiếu token và kiểm tra chữ ký TSA. Nhờ vậy token được ràng buộc với chính chữ ký cần xem xét.
+With a signature timestamp under an appropriate profile, the application sends the **hash of signature `S`** to the TSA. The verifier reads `S` back from the document, recomputes the hash, matches the token, and checks the TSA signature. Thus the token binds directly to the exact signature under review.
 
-### Một bản ghi lưu trữ tối thiểu
+### Minimal archival record
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| **Document ID / version** | Nhận biết đúng tài liệu cuối cùng |
-| **Signed bytes hoặc bản PDF ký nguyên vẹn** | Kiểm tra chữ ký theo đúng phạm vi bytes |
-| **Signature algorithm và signer certificate/path** | Xác minh chữ ký và danh tính |
-| **TSA token raw + timestamp profile** | Chứng cứ thời gian gắn với chữ ký/dữ liệu |
-| **Trust policy/version áp dụng** | Biết tiêu chí chấp nhận trong hệ thống |
-| **CRL/OCSP hoặc bằng chứng trạng thái phù hợp** | Đánh giá lịch sử PKI và xác minh dài hạn |
-| **Key ID, TSA identity, audit references** | Tra cứu quản lý khóa và điều tra |
-| **Retention/revalidation schedule** | Bảo tồn và gia hạn chứng cứ khi cần |
+| **Document ID / version** | Identifies the exact finalized document |
+| **Signed bytes or intact signed PDF** | Verifies signature over exact byte range |
+| **Signature algorithm and signer certificate/path** | Verifies signature and identity |
+| **Raw TSA token + timestamp profile** | Time evidence bound to signature/data |
+| **Applicable trust policy/version** | Records acceptance criteria in the system |
+| **CRL/OCSP or matching status evidence** | Historical PKI evaluation and long-term validation |
+| **Key ID, TSA identity, audit references** | Key management lookup and investigations |
+| **Retention/revalidation schedule** | Preserves and renews evidence when needed |
 
-Không lưu **private signing key hoặc private TSA key** trong gói hóa đơn. Những khóa đó được quản trị độc lập trong KMS/HSM hoặc môi trường phù hợp.
+Never store **private signing keys or private TSA keys** inside invoice packages. Those keys are governed independently in KMS/HSM or an appropriate environment.
 
-## 12. Rủi ro thường gặp khi triển khai timestamp chữ ký
+## 12. Common risks when deploying signature timestamps
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Coi `signingTime` của ứng dụng là trusted timestamp | Người ký có thể đặt đồng hồ lùi hoặc khai báo sai | Dùng TSA/protocol và chính sách thời gian đáng tin |
-| Chỉ nhìn `genTime` mà không kiểm tra token | Có thể chấp nhận token giả hoặc bị sửa | Xác minh CMS signature, TSA cert/path, imprint và policy |
-| Timestamp **document hash** nhưng lại kiểm như **signature hash** | Token không ràng buộc đúng đối tượng | Thực hiện đúng profile PDF/CMS/JAR tương ứng |
-| Không so nonce hoặc policy đã yêu cầu | Có thể ghép sai phản hồi hoặc sai chính sách | So request/response, OID và điều kiện giao thức |
-| Tin mọi chứng thư TSA có thể ký token | Tin token từ TSA không được tổ chức chấp nhận | Trust anchor, EKU timestamping và policy |
-| Chỉ kiểm tra `NotAfter` của signer certificate | Bỏ qua thu hồi, key usage và sự cố lộ khóa | Xác minh PKI/thu hồi và chính sách theo thời điểm |
-| Dùng MD5/SHA-1 cho timestamp mới | Tăng nguy cơ collision, giảm độ tin cậy chứng cứ | Chọn SHA-256 trở lên theo profile và chính sách |
-| Không lưu CRL/OCSP/bằng chứng xác minh | Không thể kiểm tra độc lập khi dịch vụ PKI ngừng hoạt động | LTV và lưu bằng chứng phù hợp |
-| Chỉ lưu token một lần rồi không đánh giá lại | Thuật toán hoặc chứng thư có thể suy yếu trong thời gian lưu lâu | Revalidation, algorithm agility, archival timestamp |
-| Lưu token nhưng làm thay đổi signed bytes | Chữ ký hoặc liên kết timestamp bị phá vỡ | Theo đúng quy tắc cập nhật của PDF/CMS/JAR profile |
-| Đưa private signing key của ứng dụng vào TSA | Lẫn chức năng, tăng phạm vi phơi nhiễm | Tách khóa ký tài liệu và TSA signing key |
-| Giữ TSA key trong HSM nhưng cấp quyền phát hành rộng | Kẻ tấn công có thể lạm dụng dịch vụ phát hành token | IAM, dual control khi phù hợp, audit và bảo vệ nguồn thời gian |
-| Xem timestamp như bằng chứng “người ký đã đồng ý” | Kết luận quá phạm vi chứng cứ thời gian | Xác minh danh tính/ủy quyền/phê duyệt nghiệp vụ riêng |
+| Treating application `signingTime` as a trusted timestamp | Signer can backdate clocks or declare false times | Use trusted TSA/protocol and time policies |
+| Looking only at `genTime` without verifying the token | May accept forged or modified tokens | Verify CMS signature, TSA cert/path, imprint, and policy |
+| Timestamping **document hash** yet checking as **signature hash** | Token does not bind to the right object | Follow the exact PDF/CMS/JAR profile |
+| Failing to compare requested nonce or policy | Could match wrong response or wrong policy | Compare request/response, OIDs, and protocol conditions |
+| Trusting any TSA certificate to sign tokens | Trusts tokens from an unapproved TSA | Enforce trust anchors, timestamping EKU, and policy |
+| Checking only `NotAfter` of signer certificate | Ignores revocation, key usage, and key compromise | Verify PKI/revocation and point-in-time policy |
+| Using MD5/SHA-1 for new timestamps | Increases collision risk, weakens evidence | Pick SHA-256 or stronger per profile and policy |
+| Not storing CRL/OCSP/verification evidence | Cannot verify independently once PKI endpoints shut down | Apply LTV and store appropriate evidence |
+| Storing token once without re-evaluation | Algorithms or certificates may weaken during long retention | Revalidation, algorithm agility, archival timestamps |
+| Embedding token yet altering signed bytes | Breaks signature or timestamp linkage | Follow exact update rules of PDF/CMS/JAR profile |
+| Putting application's private signing key into TSA | Mixes functions, widens exposure scope | Separate document signing keys and TSA signing keys |
+| Keeping TSA key in HSM yet granting broad issuance rights | Attackers can abuse token-issuance service | IAM, dual control where fitting, audit, and time-source protection |
+| Treating a timestamp as proof "the signer consented" | Concludes beyond time evidence's scope | Verify identity/authorization/business approval separately |
 
-## 13. Kiểm soát vận hành và giám sát cho hệ thống TSA/ứng dụng ký
+## 13. Operational controls and monitoring for TSA/signing applications
 
-Một hệ thống phát hành/xác minh timestamp đáng tin cần quy trình vận hành có thể kiểm toán:
+A trusted timestamp issuance/verification system needs auditable operational procedures:
 
-1. **Chuẩn hóa thời gian:** Đồng bộ đồng hồ TSA theo nguồn được phê duyệt; giám sát độ lệch, trạng thái nguồn thời gian và độ chính xác. Với SLA cao, xét dự phòng, xác thực nguồn và quy trình khi đồng hồ mất tin cậy.
-2. **Tách trách nhiệm:** Quản trị viên hạ tầng, người cấu hình chính sách TSA, người quản lý TSA signing key và auditor có quyền theo nhiệm vụ; tránh một người tự sửa đồng hồ, cấp quyền và ký token mà không có giám sát.
-3. **Giới hạn phát hành:** Thực thi policy OID, thuật toán hash được hỗ trợ, giới hạn tải, xác thực khách hàng khi có yêu cầu và chống lạm dụng dịch vụ.
-4. **Ghi log có kiểm soát:** Lưu serial của token, key ID/version, thời gian, trạng thái, kết quả kiểm tra, identity/correlation ID phù hợp; không ghi private key hoặc nội dung tài liệu nhạy cảm.
-5. **Bảo vệ chứng thư và khóa:** Theo dõi hết hạn, rotation, trạng thái thu hồi và bằng chứng backup/DR của KMS/HSM.
-6. **Ứng cứu:** Nếu TSA signing key bị lộ, nguồn thời gian sai nghiêm trọng hoặc phát hiện issuance bất thường, có runbook cô lập, thông báo, đánh giá token bị ảnh hưởng và thay khóa/chứng thư.
-7. **Kiểm tra dài hạn:** Diễn tập xác minh offline, khả năng khôi phục chứng cứ và đánh giá lại thuật toán trước khi chúng suy yếu.
+1. **Time standardization:** Synchronize TSA clocks to approved sources; monitor drift, time-source health, and accuracy. For high SLAs, consider redundancy, source authentication, and procedures when clocks lose trust.
+2. **Separation of duties:** Infrastructure admins, TSA policy configurators, TSA signing key custodians, and auditors hold role-scoped rights; prevent one person from altering clocks, granting access, and signing tokens unsupervised.
+3. **Issuance constraints:** Enforce policy OIDs, supported hash algorithms, rate limits, client authentication where required, and service abuse protections.
+4. **Controlled logging:** Log token serials, key ID/version, time, status, verification outcomes, and relevant identity/correlation IDs; never log private keys or sensitive document contents.
+5. **Certificate and key protection:** Monitor expiration, rotation, revocation status, and KMS/HSM backup/DR evidence.
+6. **Incident response:** If a TSA signing key leaks, time sources drift severely, or anomalous issuance is detected, execute a runbook to isolate, notify, assess affected tokens, and rotate keys/certificates.
+7. **Long-term testing:** Rehearse offline verification, evidence recovery, and algorithm re-evaluation before algorithms weaken.
 
-### Khi TSA không phản hồi thì có được “ký trước, timestamp sau” không?
+### When the TSA does not respond, can you "sign first, timestamp later"?
 
-Về kỹ thuật, một hệ thống có thể tạo chữ ký trước rồi chờ yêu cầu timestamp sau. Nhưng **token nhận về sau chỉ chứng thực rằng hash/chữ ký đã tồn tại không muộn hơn thời điểm TSA phát hành token**, không làm bằng chứng cho thời điểm cũ do ứng dụng tự ghi. Nếu quy trình nghiệp vụ buộc chữ ký **phải có trusted timestamp ngay khi phát hành**, hệ thống cần từ chối hoàn tất hoặc ghi trạng thái chờ theo chính sách, không hiển thị chữ ký là đã có timestamp hợp lệ.
+Technically, a system can create a signature first and request a timestamp afterward. However, **the later token only attests that the hash/signature existed no later than when the TSA issued the token**, not as proof of an earlier application-recorded time. If a business process mandates signatures **must have a trusted timestamp upon issuance**, the system must refuse completion or record a pending state per policy rather than displaying the signature as validly timestamped.
 
-Khi retry, lưu **đúng signature value** cần timestamp; không tạo lại chữ ký một cách vô tình rồi dùng token cho chữ ký cũ. Nếu request có nonce, phải kiểm tra nonce của response tương ứng. Không trộn token và chữ ký giữa các giao dịch hoặc phiên bản tài liệu.
+When retrying, keep the **exact signature value** needing timestamping; avoid accidentally regenerating a signature and attaching a token for the old signature. If the request carried a nonce, verify the response's matching nonce. Do not mix tokens and signatures across transactions or document versions.
 
-## 14. Checklist thiết kế trước khi đưa trusted timestamp vào production
+## 14. Design checklist before deploying trusted timestamps to production
 
-1. **Mục tiêu chứng cứ:** Hệ thống cần chứng minh một tài liệu, **chữ ký**, hay cả một gói bằng chứng đã tồn tại trước mốc thời gian nào?
-2. **Đúng loại thời gian:** Có phân biệt claimed signing time, log máy chủ và trusted timestamp không? Giao diện có thể hiện mức tin cậy rõ ràng?
-3. **Giao thức:** Có dùng RFC 3161 hoặc profile chuẩn được phê duyệt, với thuật toán hash và dữ liệu được timestamp đúng không?
-4. **Xác minh:** Có kiểm tra imprint, nonce/policy, chữ ký TSA, chứng thư, EKU, trust anchor, thuật toán và thời gian phù hợp?
-5. **Chữ ký gốc:** Có xác minh riêng chữ ký tài liệu, signer certificate chain, key usage, trạng thái thu hồi và quyền ký?
-6. **Giới hạn chứng cứ:** Nhóm kỹ thuật có hiểu timestamp chứng minh **mốc tồn tại không muộn hơn T**, không phải chính xác thời điểm nhấn ký hoặc ý chí pháp lý của người ký?
-7. **Khóa:** Signing key của người ký và TSA signing key có được tách biệt, bảo vệ trong KMS/HSM thích hợp, quản lý quyền, key state, rotation và hủy?
-8. **Kiểm toán:** Có audit nội dung cần thiết như token serial, caller, key ID, thời gian, kết quả phát hành/xác minh mà không lộ private key hoặc plaintext?
-9. **Lưu trữ lâu dài:** Có lưu token nguyên vẹn, chứng thư, CRL/OCSP hoặc bằng chứng cần thiết, và kế hoạch LTV/LTA/đánh giá lại thuật toán?
-10. **Thay đổi dữ liệu:** Các bước serialize/canonicalize, ký, thêm timestamp và lưu PDF/CMS/JAR có nhất quán về bytes và phiên bản định dạng?
-11. **Lỗi và retry:** Khi TSA timeout/từ chối, tài liệu sẽ ở trạng thái gì? Có ngăn ghép sai token, không sửa giả `genTime` và không nhầm thông điệp?
-12. **Pháp lý/chính sách:** Có xác định TSA được chấp nhận, mức độ tin cậy, vùng áp dụng và hồ sơ xác minh theo quy định tổ chức/ngành không?
+1. **Evidence objective:** Does the system need to prove a document, a **signature**, or an entire evidence bundle existed before a point in time?
+2. **Right time type:** Are claimed signing times, server logs, and trusted timestamps clearly distinguished? Does the UI show trust levels clearly?
+3. **Protocol:** Are you using RFC 3161 or an approved standard profile with the right hash algorithm and timestamped data?
+4. **Verification:** Do you verify imprint, nonce/policy, TSA signature, certificate, EKU, trust anchor, algorithms, and timing appropriately?
+5. **Original signature:** Are document signature, signer certificate chain, key usage, revocation status, and signing rights verified separately?
+6. **Evidence limits:** Does the engineering team understand a timestamp proves **existence no later than `T`**, not the exact click moment or legal intent of the signer?
+7. **Keys:** Are the signer's signing key and TSA signing key separated, protected in suitable KMS/HSM, with managed permissions, key states, rotation, and destruction?
+8. **Auditing:** Are needed items—token serial, caller, key ID, time, issuance/verification outcomes—audited without leaking private keys or plaintext?
+9. **Long-term retention:** Are raw tokens, certificates, CRL/OCSP or needed evidence retained, with plans for LTV/LTA/algorithm re-evaluation?
+10. **Data changes:** Are serialize/canonicalize, sign, timestamp-embedding, and PDF/CMS/JAR storage steps consistent in bytes and format versions?
+11. **Errors and retries:** When the TSA times out or denies, what state does the document enter? Do you prevent mismatching tokens, faking `genTime`, or mixing messages?
+12. **Legal/policy:** Are accepted TSAs, trust levels, jurisdictions, and verification profiles defined per organizational/industry regulations?
 
-### Ghi nhớ
+### Key takeaway
 
-**Timestamp của chữ ký** bổ sung **chứng cứ thời gian** cho chữ ký số và có thể giúp đánh giá chữ ký lịch sử khi chứng thư đã hết hạn. **TSA RFC 3161** phát hành token được ký trên **message imprint**, với `genTime` và metadata theo chính sách; token chỉ đáng tin khi kiểm tra **đúng byte được ràng buộc, chữ ký TSA, chứng thư, trust chain, policy và bằng chứng PKI liên quan**. Timestamp không thay chữ ký số, không thay việc xác minh danh tính người ký, cũng không tự giải quyết việc chứng thư bị thu hồi hay private key bị lộ. Muốn giữ giá trị chứng cứ lâu dài, hệ thống phải kết hợp **KMS/HSM, phân quyền, kiểm toán, vòng đời khóa, lưu trữ chứng thư/CRL/OCSP và cơ chế LTV/LTA khi cần**, đồng thời duy trì ranh giới rõ ràng giữa **xác thực nội dung, bảo vệ bí mật dữ liệu và chứng thực thời gian**.
+**Signature timestamps** add **time evidence** to digital signatures and help evaluate historical signatures once certificates expire. **RFC 3161 TSAs** issue signed tokens over **message imprints**, with `genTime` and policy metadata; a token is trustworthy only when verifying **the exact bound bytes, TSA signature, certificate, trust chain, policy, and related PKI evidence**. Timestamps do not replace digital signatures, signer identity verification, or resolve revoked certificates or compromised private keys by themselves. To preserve long-term evidentiary value, systems must combine **KMS/HSM, authorization, auditing, key lifecycles, certificate/CRL/OCSP archival, and LTV/LTA mechanisms when needed**, while maintaining crisp boundaries among **content authentication, data confidentiality, and time attestation**.

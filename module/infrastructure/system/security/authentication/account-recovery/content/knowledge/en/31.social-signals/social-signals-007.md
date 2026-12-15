@@ -1,99 +1,99 @@
 # Social proof expiration
 
-## 1. Một lời xác nhận đúng không có giá trị vô thời hạn
+## 1. A valid confirmation does not have indefinite validity
 
-Trong khôi phục tài khoản, **social proof** có thể là lời xác nhận của người liên hệ khôi phục hoặc một bên có vai trò phù hợp đối với người yêu cầu. **Social proof expiration** là việc giới hạn thời gian mà lời xác nhận đó được dùng làm căn cứ cho một hành động cụ thể.
+In account recovery, **social proof** can be a confirmation from a recovery contact or a party holding an appropriate role relative to the requester. **Social proof expiration** is limiting the time window during which that confirmation can serve as the basis for a specific action.
 
-Ví dụ, một contact xác nhận lúc 09:10 rằng họ đang hỗ trợ chủ tài khoản mất điện thoại chứa MFA. Đến chiều, yêu cầu đã bị hủy, contact phát hiện tài khoản của mình bị chiếm hoặc người yêu cầu chuyển sang xin thay email. Không thể dùng lời xác nhận buổi sáng như một chấp thuận còn nguyên giá trị cho mọi tình huống sau đó.
+For example, a contact confirms at 09:10 that they are assisting an account owner who lost a phone containing MFA. By afternoon, the request has been cancelled, the contact discovers their own account was compromised, or the requester switches to asking to change the email. The morning's confirmation cannot be used as still-intact approval for every subsequent situation.
 
-Thời hạn giúp hạn chế khoảng thời gian bằng chứng có thể bị đánh cắp, phát lại hoặc sử dụng sau khi ngữ cảnh thay đổi. Tuy nhiên, chưa hết hạn không đồng nghĩa vẫn đáng tin cậy: quyền của contact có thể bị thu hồi sớm hơn.
+Expiration limits the window in which evidence can be stolen, replayed, or used after context changes. However, not yet expired does not mean still trustworthy: the contact's authority can be revoked earlier.
 
-OWASP khuyến nghị thông tin ủy quyền chỉ có hiệu lực trong một khoảng thời gian giới hạn và phải được kiểm tra tại điểm thực hiện hành động. Nguyên tắc này hữu ích khi thiết kế bước chuyển từ lời xác nhận sang quyền recovery. [OWASP — Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#29-authorization-credentials-should-only-be-valid-during-a-limited-time-period)
+OWASP recommends that authorization credentials remain valid only for a limited time period and be checked at the point of action execution. This principle is useful when designing the transition from confirmation to recovery authority. [OWASP — Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#29-authorization-credentials-should-only-be-valid-during-a-limited-time-period)
 
-Bài học này tập trung vào thời hạn, độ mới và việc sử dụng lại bằng chứng xã hội khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Những mốc thời gian minh họa không phải cấu hình mặc định cho hệ thống thực.
+This lesson focuses on expiration, freshness, and reuse of social evidence when a user loses a password, MFA, passkey, or authentication device. Illustrative timeframes are not default configurations for production systems.
 
-## 2. Tách các vòng đời liên quan
+## 2. Separate related lifecycles
 
-Trong một luồng recovery có thể có nhiều đối tượng cùng mang trường `expiresAt` nhưng không cùng ý nghĩa.
+In a recovery flow, multiple objects may carry an `expiresAt` field without sharing the same meaning.
 
-| Đối tượng | Câu hỏi mà thời hạn trả lời | Điều không được suy ra |
+| Object | Question the expiration answers | What must not be inferred |
 | --- | --- | --- |
-| Quan hệ recovery contact | Vai trò hỗ trợ còn tồn tại và có hiệu lực không? | Quan hệ lâu dài không phải chấp thuận mọi yêu cầu |
-| Lời mời xác nhận một yêu cầu | Contact còn được phản hồi thử thách này không? | Lời mời còn hạn không chứng minh đã có lời xác nhận |
-| Lời xác nhận | Nhận định đã được kiểm chứng còn được phép dùng đến khi nào? | Đã xác nhận một lần không có nghĩa được dùng mãi |
-| Kế hoạch social proof | Tập contact và điều kiện của lần thu thập này còn hiệu lực không? | Không trộn phản hồi từ mọi kế hoạch để đủ số |
-| Hồ sơ recovery | Yêu cầu tổng thể còn mở để xử lý không? | Hồ sơ còn mở không giữ mọi bằng chứng ở trạng thái hợp lệ |
-| Quyền tiếp tục recovery | Người yêu cầu còn được thực hiện hành động được cấp không? | Quyền recovery không tự là session đăng nhập đầy đủ |
-| Bản ghi lịch sử | Dữ liệu được lưu trong bao lâu để giải thích quyết định? | Còn lưu không có nghĩa còn được dùng để cấp quyền |
+| Recovery contact relationship | Does the assistance role still exist and remain active? | A long-standing relationship is not approval for every request |
+| Request confirmation invitation | Can the contact still respond to this challenge? | An unexpired invitation does not prove a confirmation exists |
+| Confirmation | Until when may the verified assessment be used? | Confirming once does not mean usable forever |
+| Social proof plan | Are the contact set and conditions for this collection round still valid? | Do not mix responses across plans to meet count |
+| Recovery case | Is the overall request still open for processing? | An open case does not keep all evidence valid |
+| Recovery continuation grant | May the requester still perform the granted action? | A recovery grant is not automatically a full sign-in session |
+| Historical record | How long is data retained to explain decisions? | Still retained does not mean still usable to grant authority |
 
-Một contact có thể hỗ trợ tài khoản trong nhiều năm, nhưng mỗi yêu cầu vẫn cần bằng chứng có phạm vi và thời hạn phù hợp. Ngược lại, hết thời hạn một lời xác nhận không tự xóa quan hệ contact đã thiết lập.
+A contact can assist an account for years, yet each request still requires appropriately scoped and bounded evidence. Conversely, expiration of a confirmation does not automatically delete the established contact relationship.
 
-NIST SP 800-63B-4 quy định thời hạn cho issued recovery codes và có điều chỉnh riêng cho mã gửi qua recovery contacts. Những quy định đó áp dụng cho cơ chế mã trong tài liệu; không phải một TTL chung cho mọi mô hình lời xác nhận xã hội. [NIST — Recovery Contacts](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery-contacts)
+NIST SP 800-63B-4 specifies expiration periods for issued recovery codes and includes specific adjustments for codes sent via recovery contacts. Those rules apply to the code mechanism in that document; they are not a universal TTL for every social confirmation model. [NIST — Recovery Contacts](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery-contacts)
 
-Khi thiết kế một phương thức khác, cần mô tả rõ đối tượng nào hết hạn, sự kiện nào bắt đầu tính hạn và thao tác nào phải hoàn tất trước hạn.
+When designing another method, clearly specify which object expires, which event starts the clock, and which operations must complete before the deadline.
 
-## 3. Xác định độ mới và nguồn thời gian
+## 3. Determine freshness and time sources
 
-### 3.1. Một bằng chứng cần nhiều mốc thời gian có ý nghĩa
+### 3.1. A piece of evidence needs multiple meaningful timestamps
 
-Một mô hình dữ liệu minh họa:
+An illustrative data model:
 
 ```text
-caseCreatedAt          thời điểm mở hồ sơ recovery
-challengeIssuedAt      thời điểm máy chủ phát thử thách cho contact
-challengeExpiresAt     hạn cuối chấp nhận phản hồi thử thách
-contactAuthenticatedAt thời điểm xác thực contact được hệ thống kiểm chứng
-endorsedAt             thời điểm lời xác nhận được ghi nhận đáng tin cậy
-proofExpiresAt         hạn sử dụng lời xác nhận
-receivedAt             thời điểm hệ thống nhận phản hồi
-consumedAt             thời điểm bằng chứng được dùng để cấp quyền
+caseCreatedAt          timestamp when the recovery case opened
+challengeIssuedAt      timestamp when the server issued the challenge to the contact
+challengeExpiresAt     deadline for accepting a challenge response
+contactAuthenticatedAt timestamp when contact authentication was verified by the system
+endorsedAt             timestamp when the confirmation was reliably recorded
+proofExpiresAt         usage expiration of the confirmation
+receivedAt             timestamp when the system received the response
+consumedAt             timestamp when the evidence was used to grant authority
 ```
 
-Không nhất thiết mọi hệ thống phải lưu đúng các tên trường này. Điều cần giữ là sự khác biệt giữa phát thử thách, xác thực người xác nhận, nhận phản hồi và sử dụng kết quả.
+Not every system must store these exact field names. What must be preserved is the distinction between issuing a challenge, authenticating the confirmer, receiving the response, and using the result.
 
-Đăng nhập contact từ nhiều giờ trước và xác nhận một yêu cầu lúc này là hai sự kiện khác nhau. Chính sách phải quyết định việc xác thực đó có đủ mới cho hành động xác nhận hay cần xác thực lại.
+A contact signing in many hours earlier and confirming a request right now are two different events. Policy must decide whether that authentication is fresh enough for the confirmation action or requires re-authentication.
 
-### 3.2. Không tin giờ do trình duyệt tự khai
+### 3.2. Do not trust browser-reported time
 
-Người gửi có thể thay đổi đồng hồ thiết bị hoặc gửi một `endorsedAt` tùy ý. Các giá trị này không được phép tự quyết định hiệu lực bằng chứng.
+Submitters can alter their device clock or send an arbitrary `endorsedAt`. These values must not be allowed to decide evidence validity on their own.
 
-Máy chủ cần dùng nguồn thời gian có thẩm quyền cho quyết định. Nếu nhận chứng thực từ một dịch vụ khác, chỉ sử dụng thời gian do bên đó cung cấp sau khi đã kiểm chứng nguồn, tính toàn vẹn và quy tắc độ lệch đồng hồ.
+The server must use an authoritative time source for decisions. If receiving attestations from another service, use timestamps provided by that party only after verifying source, integrity, and clock-skew rules.
 
-Các máy tham gia cần có quy ước nhất quán về múi giờ và độ chính xác. Có thể lưu một thời điểm tuyệt đối và đổi sang múi giờ địa phương khi hiển thị; không so sánh hai chuỗi giờ địa phương thiếu thông tin múi giờ.
+Participating machines must have consistent timezone and precision conventions. An absolute timestamp can be stored and converted to local timezone for display; do not compare two local time strings lacking timezone info.
 
-### 3.3. Quy ước rõ tại đúng thời điểm hết hạn
+### 3.3. Clear convention at the exact expiration instant
 
-Một quy tắc dễ hiểu là khoảng hiệu lực nửa mở:
+An easy-to-understand rule is a half-open validity interval:
 
 ```text
 validFrom <= decisionTime < expiresAt
 ```
 
-Theo quy tắc này, tại đúng `expiresAt`, bằng chứng đã hết hiệu lực. Không dùng `<= expiresAt` ở một dịch vụ và `< expiresAt` ở dịch vụ khác.
+Under this rule, at exact `expiresAt`, the evidence has already expired. Do not use `<= expiresAt` in one service and `< expiresAt` in another.
 
-Nếu cần dung sai đồng hồ giữa các bên phát hành, dung sai phải có giới hạn và ý nghĩa rõ ràng. Không biến nó thành thời gian gia hạn tùy ý hoặc cộng lại nhiều lần qua các tầng xử lý.
+If clock skew tolerance is needed between issuers, the tolerance must have clear bounds and meaning. Do not turn it into an arbitrary grace period or accumulate it repeatedly across processing layers.
 
-Nếu không thể xác định thời gian đủ tin cậy cho quyết định nhạy cảm, hệ thống cần giữ yêu cầu hoặc chuyển quy trình phù hợp. Không coi việc chưa kiểm tra được thời gian là bằng chứng vẫn còn hạn.
+If sufficiently reliable time cannot be determined for a sensitive decision, the system must hold the request or route to an appropriate workflow. Do not treat an inability to verify time as evidence still being valid.
 
-## 4. Hiệu lực là giao của thời gian và ngữ cảnh
+## 4. Validity is the intersection of time and context
 
-Một lời xác nhận được dùng cho recovery cần đồng thời đáp ứng nhiều điều kiện:
+A confirmation used for recovery must satisfy multiple conditions simultaneously:
 
 ```text
-Đúng nguồn và đã được kiểm chứng
-+ đúng contact và vai trò còn hiệu lực
-+ đúng tài khoản
-+ đúng hồ sơ và kế hoạch thu thập
-+ đúng hành động
-+ còn trong khoảng thời gian được phép
-+ chưa bị thu hồi, thay thế hoặc tiêu thụ
-+ các điều kiện rủi ro hiện hành vẫn đạt
-→ có thể được xem xét cho quyết định
+Right source and verified
++ right contact and role still active
++ right account
++ right case and collection plan
++ right action
++ within permitted time window
++ not revoked, superseded, or consumed
++ current risk conditions still satisfied
+→ may be considered for the decision
 ```
 
-Chữ ký hợp lệ, nếu có, chỉ giải quyết một phần nguồn gốc và tính toàn vẹn. Nó không tự chứng minh vai trò chưa bị thu hồi hoặc lời xác nhận chưa được dùng.
+A valid signature, if present, only resolves part of origin and integrity. It does not automatically prove the role has not been revoked or the confirmation has not been used.
 
-Với một thiết kế yêu cầu mọi bằng chứng liên quan còn hạn tại điểm cấp quyền, hạn thời gian hiệu dụng có thể được tính:
+With a design requiring all related evidence to be unexpired at the grant-issuance point, the effective deadline can be calculated:
 
 ```text
 effectiveExpiresAt = min(
@@ -101,151 +101,151 @@ effectiveExpiresAt = min(
     challengeContextDeadline,
     selectionPlanExpiresAt,
     recoveryCaseExpiresAt,
-    thời hạn vai trò nếu vai trò có hạn định trước
+    role expiration if the role has a pre-defined deadline
 )
 ```
 
-Ở đây, `challengeContextDeadline` chỉ tham gia nếu chính sách yêu cầu ngữ cảnh của thử thách tiếp tục có hiệu lực tới điểm sử dụng. Có hệ thống chỉ dùng `challengeExpiresAt` làm hạn nhận phản hồi; hệ thống đó phải định nghĩa riêng thời hạn sử dụng lời xác nhận sau khi đã nhận hợp lệ.
+Here, `challengeContextDeadline` only participates if policy requires the challenge's context to remain valid until the point of use. Some systems use `challengeExpiresAt` solely as the deadline to receive a response; such systems must separately define the usage lifetime of the confirmation after valid receipt.
 
-Điều quan trọng là không lấy TTL của đối tượng này để âm thầm suy ra TTL của đối tượng khác.
+Crucially, do not silently derive one object's TTL from another object's TTL.
 
-Thu hồi vai trò hoặc phát hiện nguy cơ chiếm tài khoản là điều kiện động, không chỉ là một ngày hết hạn có sẵn để đưa vào hàm `min`. Hệ thống phải kiểm tra các trạng thái đó tại điểm quyết định.
+Role revocation or detection of account compromise risk is a dynamic condition, not merely a pre-set expiration date to plug into `min`. The system must check those states at the decision point.
 
-## 5. Nhiều lời xác nhận phải cùng hợp lệ tại điểm sử dụng
+## 5. Multiple confirmations must be concurrently valid at point of use
 
-Giả sử một chính sách minh họa yêu cầu hai xác nhận từ các contact đủ điều kiện và đáp ứng ràng buộc độc lập. Các mốc sau đều ở cùng một ngày, múi giờ UTC+07:00:
+Suppose an illustrative policy requires two confirmations from eligible contacts satisfying independence constraints. The following timestamps are on the same day, UTC+07:00:
 
-| Đối tượng hoặc sự kiện | Bắt đầu | Kết thúc hoặc thời điểm |
+| Object or event | Start | End or timestamp |
 | --- | --- | --- |
-| Hồ sơ recovery | 09:00 | Hết hạn 10:00 |
-| Kế hoạch thu thập | 09:05 | Hết hạn 09:45 |
-| A xác nhận | Ghi nhận lúc 09:10 | Bằng chứng hết hạn 09:30 |
-| B xác nhận | Ghi nhận lúc 09:20 | Bằng chứng hết hạn 09:40 |
+| Recovery case | 09:00 | Expires 10:00 |
+| Collection plan | 09:05 | Expires 09:45 |
+| A confirms | Recorded at 09:10 | Evidence expires 09:30 |
+| B confirms | Recorded at 09:20 | Evidence expires 09:40 |
 
-Nếu các điều kiện còn lại đều đạt, khoảng mà cả hai lời xác nhận có thể cùng được dùng là:
+If remaining conditions are met, the window in which both confirmations can be used together is:
 
 ```text
 09:20 <= decisionTime < 09:30
 ```
 
-Các hệ quả:
+Consequences:
 
-- Lúc 09:15, chưa có xác nhận của B.
-- Lúc 09:25, A và B có thể cùng còn hiệu lực.
-- Lúc 09:30, A đã hết hạn theo quy tắc nửa mở.
-- Lúc 09:35, việc hồ sơ và lời xác nhận B còn hạn không làm A hợp lệ trở lại.
-- Lúc 09:46, kế hoạch đã hết hạn dù hồ sơ tổng thể chưa hết hạn.
+- At 09:15, B's confirmation does not exist yet.
+- At 09:25, A and B can both still be valid.
+- At 09:30, A has expired under the half-open rule.
+- At 09:35, the case and B's confirmation still being valid do not make A valid again.
+- At 09:46, the plan has expired even though the overall case has not expired.
 
-Không chỉ kiểm tra rằng “đã từng thu được hai xác nhận”. Cần chọn một tập bằng chứng đang đáp ứng điều kiện tại thời điểm có thẩm quyền sử dụng nó.
+Do not merely check that "two confirmations were collected at some point". Select an evidence set currently meeting conditions at the authoritative time of use.
 
-Nếu A phải xác nhận lại, kết quả mới là một bằng chứng mới với nguồn gốc và thời hạn riêng. Không thay `proofExpiresAt` của bản ghi cũ rồi coi đó là sự đồng ý mới.
+If A must re-confirm, the new outcome is a new piece of evidence with its own origin and expiration. Do not overwrite `proofExpiresAt` on the old record and treat it as fresh consent.
 
-Các ngưỡng và thời lượng ở ví dụ chỉ phục vụ giải thích. Đủ hai lời xác nhận cũng chỉ đạt một phần điều kiện của phương thức recovery được thiết kế, không tự tạo quyền thay MFA hay đăng nhập.
+Thresholds and durations in the example are solely for explanation. Obtaining two confirmations also satisfies only part of the designed recovery method's conditions, without automatically granting permission to change MFA or sign in.
 
-## 6. Phân biệt hết hạn, thu hồi, thay thế và đã dùng
+## 6. Distinguish expired, revoked, superseded, and consumed
 
-| Tình trạng | Nguyên nhân | Cách xử lý về quyền sử dụng |
+| Status | Cause | Usage authority handling |
 | --- | --- | --- |
-| `EXPIRED` | Đã đến hạn thời gian | Không tiếp tục dùng để cấp quyền mới |
-| `REVOKED` | Vai trò hoặc lời xác nhận bị thu hồi | Ngừng dùng theo hiệu lực thu hồi, dù chưa đến hạn |
-| `SUPERSEDED` | Bản ghi hoặc ngữ cảnh đã được thay thế | Không âm thầm dùng cùng bản mới |
-| `CONSUMED` | Đã được dùng cho quyết định cấp quyền được cho phép | Không phát lại để tạo thêm quyền |
-| `CANCELLED` | Hồ sơ hoặc sự kiện bị hủy | Không nhận thêm xác nhận để hồi sinh sự kiện đó |
-| `PENDING` | Chưa có phản hồi đạt yêu cầu | Không coi sự im lặng là chấp thuận |
+| `EXPIRED` | Time deadline reached | Do not continue using to grant new privileges |
+| `REVOKED` | Role or confirmation revoked | Stop using per revocation effect, even before deadline |
+| `SUPERSEDED` | Record or context replaced | Do not silently use alongside the new version |
+| `CONSUMED` | Already used for a permitted grant decision | Do not replay to create additional privileges |
+| `CANCELLED` | Case or event cancelled | Do not accept more confirmations to revive that event |
+| `PENDING` | No satisfactory response yet | Do not treat silence as approval |
 
-Trong lưu trữ, một lời xác nhận có thể vẫn mang kết quả lịch sử `APPROVED` nhưng đã quá hạn. Khi đó, khả năng sử dụng phải được tính từ cả kết quả lẫn thời gian và trạng thái liên quan.
+In storage, a confirmation may still carry a historical `APPROVED` result while already past expiration. In that case, usability must be computed from both the result and the relevant time and state.
 
-Không nên dựa duy nhất vào một job nền chuyển mọi bản ghi từ `APPROVED` sang `EXPIRED`. Job chậm không được tạo thêm một khoảng mà bằng chứng quá hạn vẫn sử dụng được.
+Do not rely solely on a background job transitioning every record from `APPROVED` to `EXPIRED`. A delayed job must not create a window where expired evidence remains usable.
 
-Hai tình huống cần phân biệt:
+Two scenarios must be distinguished:
 
-1. **Contact bị thu hồi trước khi cấp quyền:** lời xác nhận chưa dùng phải được đánh giá theo vai trò hiện hành; không giữ giá trị chỉ vì nó được tạo lúc vai trò còn hiệu lực.
-2. **Bằng chứng hết hạn sau một recovery đã hoàn tất hợp lệ:** không tự khôi phục mật khẩu cũ hay hoàn tác yếu tố mới. Đây là kết quả đã thực hiện; nếu phát hiện gian lận, xử lý bằng quy trình sự cố riêng.
+1. **Contact revoked before grant issuance:** unused confirmations must be evaluated against the current role; do not retain validity merely because it was created when the role was active.
+2. **Evidence expires after a validly completed recovery:** does not automatically restore old passwords or undo new factors. That is an executed result; if fraud is discovered, handle via a separate incident process.
 
-Thời hạn của bằng chứng là giới hạn dùng bằng chứng cho quyết định, không phải lệnh đảo ngược mọi thay đổi đã xảy ra.
+Evidence expiration limits using evidence for decisions, not an order to reverse every change that already happened.
 
-## 7. Gửi lại và xác nhận lại không được hồi sinh bằng chứng cũ
+## 7. Resending and re-confirming must not revive old evidence
 
-### 7.1. Gửi lại thông báo
+### 7.1. Resending notifications
 
-Gửi lại cùng một lời mời để cải thiện khả năng nhận thông báo không nên tự tăng thời hạn hoặc xóa lịch sử thử sai.
+Resending the same invitation to improve notification delivery should not automatically extend the deadline or clear failed-attempt history.
 
-Nếu hệ thống quyết định phát một thử thách mới, cần quy định rõ:
+If the system decides to issue a new challenge, clearly define:
 
-- Thử thách cũ còn hay mất hiệu lực.
-- Lần phát mới thuộc hồ sơ và phiên bản kế hoạch nào.
-- Thời hạn mới bị giới hạn bởi những mốc tổng thể nào.
-- Có yêu cầu lời xác nhận mới và xác thực contact theo chính sách hiện hành không.
-- Ngân sách gửi và chống lạm dụng được tính ra sao.
+- Whether the old challenge stays valid or loses validity.
+- Which case and plan version the new issuance belongs to.
+- Which overall deadlines cap the new expiration.
+- Whether a new confirmation and contact authentication under current policy are required.
+- How sending and anti-abuse budgets are counted.
 
-Không dùng thao tác “gửi lại” để kéo dài hồ sơ vô hạn.
+Do not use a "resend" operation to extend a case indefinitely.
 
-### 7.2. Xác nhận lại
+### 7.2. Re-confirming
 
-Gia hạn hiệu lực bằng chứng nên là một sự kiện có căn cứ mới, chẳng hạn contact chủ động xác nhận lại đúng yêu cầu qua luồng được kiểm chứng.
+Extending evidence validity should be a newly substantiated event, such as the contact actively re-confirming the exact request via a verified flow.
 
-Không đủ căn cứ nếu chỉ:
+It is insufficient if merely:
 
-- Người yêu cầu mở lại trang hoặc tải lại ứng dụng.
-- Worker trong hàng đợi nhận lại cùng một thông điệp.
-- Nhân viên hỗ trợ sửa thời gian trong bản ghi.
-- Một callback cũ được gửi lại sau khi mạng hoạt động trở lại.
-- Hệ thống mở hồ sơ mới rồi sao chép cờ `APPROVED` từ hồ sơ cũ.
+- The requester reopens the page or reloads the app.
+- A queue worker re-receives the same message.
+- Support staff edit the timestamp in the record.
+- An old callback is resent after network recovery.
+- The system opens a new case and copies the `APPROVED` flag from the old case.
 
-Contact có thể không còn đồng ý, không còn đủ thẩm quyền hoặc không thể tham gia an toàn. Quy trình xác nhận lại phải cho phép từ chối và báo không chắc, không mặc định giữ quyết định trước đó.
+Contacts may no longer agree, no longer have authority, or be unable to participate safely. Re-confirmation flows must allow declining and reporting uncertainty, rather than assuming the prior decision holds.
 
-### 7.3. Đổi hành động hoặc contact
+### 7.3. Changing action or contact
 
-Lời xác nhận cho một yêu cầu đặt lại mật khẩu không tự áp dụng cho việc đổi email hoặc đăng ký passkey mới. Đổi hành động có thể cần kế hoạch và bằng chứng mới ngay cả khi thời hạn cũ chưa kết thúc.
+A confirmation for a password reset request does not automatically apply to changing email or registering a new passkey. Changing the action may require a new plan and new evidence even if the old deadline has not ended.
 
-Khi thay contact, cần quản lý phiên bản kế hoạch và những phản hồi còn được phép dùng. Không ghép một lời xác nhận từ kế hoạch cũ với một lời xác nhận từ kế hoạch mới chỉ để đạt ngưỡng.
+When replacing a contact, manage the plan version and which responses remain permitted for use. Do not combine one confirmation from an old plan with one confirmation from a new plan just to meet the threshold.
 
-## 8. Xử lý phản hồi đến muộn và hàng đợi
+## 8. Handling late responses and queues
 
-### 8.1. Thời điểm người dùng bấm không tự là thời điểm chấp nhận
+### 8.1. User click time is not acceptance time
 
-Giả sử lời mời hết hạn lúc 09:20:
+Suppose the invitation expires at 09:20:
 
 ```text
-09:18  Trình duyệt hiển thị người dùng đã bấm xác nhận
-09:22  Máy chủ nhận và kiểm tra phản hồi
+09:18  Browser shows the user clicked confirm
+09:22  Server receives and verifies the response
 ```
 
-Nếu chính sách yêu cầu máy chủ nhận và kiểm chứng trước 09:20, phản hồi này không đạt hạn. Giá trị `clickedAt=09:18` do trình duyệt gửi không thay đổi kết luận.
+If policy requires the server to receive and verify before 09:20, this response misses the deadline. A browser-sent `clickedAt=09:18` value does not change the conclusion.
 
-Với tích hợp có chứng thực thời gian từ một bên đáng tin, chính sách có thể mô tả cách xét thời điểm phát hành và hạn tiếp nhận riêng. Không chấp nhận một cơ chế như vậy chỉ bằng cách tin mọi timestamp trong callback.
+For integrations with timestamp attestations from a trusted party, policy can separately describe how to evaluate issuance time and receipt deadlines. Do not accept such a mechanism merely by trusting every timestamp in a callback.
 
-### 8.2. Phản hồi đã nhận trước hạn nhưng xử lý sau hạn
+### 8.2. Response received before deadline but processed after deadline
 
-Một hàng đợi có thể nhận thông điệp lúc 09:19 rồi xử lý lúc 09:25. Cần phân biệt:
+A queue might receive a message at 09:19 and process it at 09:25. Distinguish:
 
-- Hạn để tiếp nhận phản hồi.
-- Hạn để xác minh và ghi nhận lời xác nhận.
-- Hạn để sử dụng bằng chứng trong một quyết định.
+- Deadline to receive a response.
+- Deadline to verify and record a confirmation.
+- Deadline to use evidence in a decision.
 
-Nếu lời xác nhận đã hết hiệu lực tại điểm cấp quyền, việc nó từng nằm trong hàng đợi trước hạn không làm nó hợp lệ trở lại.
+If a confirmation has already expired at the grant-issuance point, having sat in a queue before the deadline does not make it valid again.
 
-Retry và xử lý lặp lại cần giữ nguyên định danh sự kiện và thời điểm gốc đáng tin cậy. Không tạo `endorsedAt` mới mỗi lần thông điệp được đọc lại.
+Retries and reprocessing must preserve the original event identifier and trustworthy original timestamp. Do not generate a new `endorsedAt` every time a message is re-read.
 
-### 8.3. Khóa chống xử lý trùng không thay kiểm tra hết hạn
+### 8.3. Idempotency keys do not replace expiration checks
 
-Một khóa idempotency giúp cùng một thao tác lặp lại không sinh thêm kết quả. Nó không có nghĩa mọi lần gửi với cùng khóa đều được phép thực hiện hành động.
+An idempotency key ensures the same repeated operation does not produce extra results. It does not mean every submission with the same key is permitted to execute the action.
 
-Nếu lần trước đã phát một quyền recovery rồi quyền đó hết hạn, gửi lại cùng thao tác không nên nhận một quyền mới với thời hạn bắt đầu lại. Hệ thống có thể trả trạng thái hiện hành của kết quả cũ hoặc yêu cầu quy trình mới theo chính sách.
+If the previous call issued a recovery grant and that grant expired, resending the same operation should not receive a new grant with a restarted deadline. The system may return the current status of the old result or require a new workflow per policy.
 
-## 9. Kiểm tra tại điểm cấp quyền và chống tranh chấp đồng thời
+## 9. Checking at grant issuance and preventing concurrency races
 
-### 9.1. Bộ đếm xác nhận đã tính sẵn có thể bị cũ
+### 9.1. Precomputed confirmation counters can become stale
 
-Một trường `approvedCount = 2` được lưu lúc 09:25 có thể sai cho quyết định lúc 09:35 nếu một bằng chứng hết hạn lúc 09:30.
+An `approvedCount = 2` field saved at 09:25 can be wrong for a decision at 09:35 if one piece of evidence expired at 09:30.
 
-Cache và dữ liệu tổng hợp có thể hỗ trợ giao diện, nhưng bước quyết định phải kiểm tra tập bằng chứng hiện hành. Nếu hệ thống dùng dữ liệu dẫn xuất, nó cần bảo đảm các hạn thời gian và sự kiện thu hồi được áp dụng đủ chặt cho hành động đó.
+Caches and aggregated data can support UI rendering, but the decision step must inspect the current evidence set. If the system uses derived data, it must ensure time limits and revocation events are applied strictly enough for that action.
 
-Làm sạch cache sau một khoảng thời gian không thay thế kiểm tra thu hồi tại điểm nhạy cảm.
+Clearing a cache after an interval does not replace revocation checks at sensitive points.
 
-### 9.2. Ví dụ mã giả cho chính sách giới hạn chặt thời gian
+### 9.2. Pseudocode example for a strictly time-bounded policy
 
-Trong ví dụ này, quyền recovery chưa dùng không được sống lâu hơn các bằng chứng đã dùng để cấp nó. Đây là một lựa chọn thiết kế cụ thể.
+In this example, an unused recovery grant cannot outlive the evidence used to issue it. This is a specific design choice.
 
 ```text
 function createScopedGrant(caseId, requestedAction):
@@ -269,8 +269,8 @@ function createScopedGrant(caseId, requestedAction):
         and roles.currentRoleAccepts(proof)
     )
 
-    # Nguồn giờ có thẩm quyền tại bước quyết định,
-    # không phải timestamp lấy lúc request mới bắt đầu.
+    # Authoritative clock at the decision step,
+    # not a timestamp captured when the request first started.
     decisionTime = authoritativeDecisionTime()
 
     usable = candidates.filter(proof =>
@@ -298,85 +298,85 @@ function createScopedGrant(caseId, requestedAction):
     commitOrReturnConflict()
 ```
 
-Các thao tác khóa, kiểm tra phiên bản và ghi có điều kiện là hợp đồng cần được hiện thực phù hợp với kho dữ liệu. Tên hàm mã giả không tự cung cấp tính nguyên tử.
+Locking operations, version checks, and conditional writes are contracts that must be implemented appropriately for the datastore. Pseudocode function names do not by themselves provide atomicity.
 
-Cần kiểm tra xung đột, thời gian và phiên bản trong bước cập nhật quyết định; không chỉ dựa vào kết quả đọc đầu tiên. Transaction nên ngắn, tránh giữ khóa trong lúc chờ người dùng hoặc gọi dịch vụ bên ngoài.
+Conflicts, time, and versions must be checked during the decision-update step; do not rely solely on the initial read. Transactions should be short, avoiding holding locks while waiting on users or calling external services.
 
-Một số cơ sở dữ liệu có hàm thời gian trả về thời điểm bắt đầu transaction. Nếu transaction kéo dài, giá trị đó có thể không phù hợp cho kiểm tra tại bước cấp quyền. Phải biết rõ ngữ nghĩa nguồn giờ được dùng.
+Some databases have time functions that return the transaction start time. If a transaction runs long, that value may be unsuitable for checks at the grant-issuance step. The semantics of the time source used must be clearly understood.
 
-Nếu bản ghi quyền chỉ xuất hiện sau khi hạn đã qua do chậm xử lý, nó phải không sử dụng được ở bước tiêu thụ. Giao diện báo thành công hoặc kết quả commit không được bỏ qua thời hạn của quyền.
+If a grant record only becomes visible after the deadline has passed due to processing delays, it must be unusable at the consumption step. UI success messages or commit results must not bypass the grant's deadline.
 
-## 10. Chuyển từ bằng chứng sang quyền recovery phải có quy tắc riêng
+## 10. Transitioning from evidence to recovery grant requires separate rules
 
-Có hai điểm cần xác định rõ:
+Two points must be clearly defined:
 
-1. Bằng chứng được tiêu thụ lúc quyết định cho phép cấp quyền.
-2. Quyền đã cấp được dùng lúc thực hiện thay đổi bảo mật.
+1. Evidence is consumed at the decision permitting grant issuance.
+2. The issued grant is used when performing the security change.
 
-Trong chính sách chặt ở phần trước:
+In the strict policy in the previous section:
 
 ```text
-grantExpiresAt <= thời hạn hiệu dụng sớm nhất
-                 của tập bằng chứng được dùng
+grantExpiresAt <= earliest effective deadline
+                  of the evidence set used
 ```
 
-Nhờ đó, phát token ngay trước khi bằng chứng hết hạn không tạo thêm một cửa sổ dài để thực hiện thay đổi.
+As a result, issuing a token right before evidence expires does not create an extra long window to perform the change.
 
-Một hệ thống khác có thể thiết kế điểm chuyển giao một lần: bằng chứng được xác minh và tiêu thụ trước hạn, sau đó một quyền có vòng đời riêng được phát theo chính sách. Nếu chọn cách này, cần đánh giá và mô tả rõ thời hạn mới, điều kiện thu hồi và giới hạn hành động. Không được tạo nó như một hệ quả ngẫu nhiên của việc luôn phát token có TTL cố định.
+Another system may design a one-time handoff point: evidence is verified and consumed before the deadline, and then a grant with its own lifecycle is issued per policy. If choosing this approach, clearly evaluate and document the new expiration, revocation conditions, and action limits. Do not let it arise as an accidental side effect of always issuing tokens with a fixed TTL.
 
-OWASP yêu cầu token reset chỉ dùng một lần và hết hạn sau một khoảng phù hợp. Các điều kiện đó cần được áp dụng cho token thực sự được phát, không chỉ cho lời xác nhận đứng trước nó. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP requires reset tokens to be single-use and expire after an appropriate period. Those conditions must be applied to the token actually issued, not merely to the confirmation preceding it. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Trong cả hai mô hình:
+In both models:
 
-- Quyền phải gắn với đúng tài khoản, yêu cầu và hành động.
-- Mỗi lần dùng phải kiểm tra thời hạn và trạng thái hiện hành.
-- Hai yêu cầu đồng thời không được cùng tiêu thụ một quyền dùng một lần.
-- Hủy hồ sơ, thu hồi contact hoặc phát hiện sự cố phải có quy tắc tác động tới quyền chưa dùng.
-- Không tự đăng nhập đầy đủ chỉ vì đã thu đủ xác nhận.
+- The grant must bind to the exact account, request, and action.
+- Every use must check current expiration and state.
+- Two concurrent requests must not both consume a single-use grant.
+- Cancelling a case, revoking a contact, or detecting an incident must have rules affecting unused grants.
+- Do not automatically create a full sign-in merely because enough confirmations were gathered.
 
-Quyền đặt lại mật khẩu không tự bao gồm quyền thay email hoặc gỡ mọi MFA. Khi thực hiện thay đổi, xử lý session, refresh token và yếu tố bị mất theo chính sách của hành động đó.
+A password reset grant does not automatically include permission to change email or remove all MFA. When performing the change, handle sessions, refresh tokens, and lost factors per that action's policy.
 
-## 11. Trải nghiệm hết hạn không được trở thành cửa hậu
+## 11. Expiration UX must not become a backdoor
 
-### 11.1. Thông báo rõ nhưng không lộ quan hệ
+### 11.1. Clear notifications without leaking relationships
 
-Một thông báo cho người yêu cầu có thể là:
+A message for the requester might be:
 
-> Một số xác nhận của yêu cầu này không còn hiệu lực. Bạn có thể bắt đầu bước xác nhận mới hoặc chọn phương thức khôi phục được cung cấp.
+> Some confirmations for this request are no longer valid. You can start a new confirmation step or choose an available recovery method.
 
-Không nhất thiết tiết lộ ai đã thu hồi, ai báo nghi giả mạo hoặc toàn bộ danh sách contact cho một người chưa được xác minh.
+It is unnecessary to disclose who revoked, who reported suspected fraud, or the entire contact list to an unverified person.
 
-Phía contact có thể được thông báo:
+Contacts can be notified:
 
-> Yêu cầu này đã kết thúc. Phản hồi cũ sẽ không được dùng để cho phép một yêu cầu mới.
+> This request has ended. Old responses will not be used to authorize a new request.
 
-Đồng hồ đếm ngược ở giao diện chỉ giúp người dùng hiểu thời gian còn lại. Máy chủ vẫn là nơi quyết định hiệu lực.
+UI countdown timers only help users understand remaining time. The server remains the authority deciding validity.
 
-### 11.2. Chọn thời hạn theo rủi ro và khả năng sử dụng
+### 11.2. Choose deadlines based on risk and usability
 
-Thời hạn quá ngắn có thể khiến contact ở múi giờ khác hoặc người dùng cần hỗ trợ tiếp cận khó hoàn tất. Thời hạn quá dài kéo dài khoảng sử dụng lại một bằng chứng không còn phản ánh đúng tình huống.
+Too short a deadline can make it hard for contacts in other timezones or users needing accessibility support to complete. Too long a deadline extends the window for reusing evidence that no longer reflects the situation.
 
-Các yếu tố cần xét gồm:
+Factors to consider include:
 
-- Mức nhạy cảm của việc đặt lại mật khẩu, thay MFA hoặc đăng ký passkey.
-- Khả năng liên lạc với contact và thời gian phản hồi thực tế.
-- Độ tin cậy của tài khoản contact và khả năng thu hồi.
-- Độ trễ vận chuyển thông điệp và thời gian xử lý.
-- Khả năng mở lại quy trình một cách có kiểm soát khi hết hạn.
+- Sensitivity of resetting a password, changing MFA, or registering a passkey.
+- Contact reachability and realistic response times.
+- Trustworthiness of the contact account and revocation capability.
+- Message transport latency and processing time.
+- Ability to reopen the workflow in a controlled way upon expiration.
 
-Không giải quyết việc hết hạn thường xuyên bằng cách ngầm vô hiệu hóa kiểm tra thời gian. Nếu có cơ chế hỗ trợ đặc biệt, nó cần bằng chứng và thẩm quyền riêng, không phải một nút sửa `expiresAt` tùy ý.
+Do not solve frequent expirations by silently disabling time checks. If a special support mechanism exists, it requires separate evidence and authority, not an arbitrary button to edit `expiresAt`.
 
-### 11.3. Hạn chế gửi dồn và gây từ chối dịch vụ
+### 11.3. Limit flooding and denial of service
 
-Gửi lại phải có ngân sách và giới hạn tần suất. Mở hồ sơ mới không nên tự xóa dấu vết của hàng loạt yêu cầu liên quan.
+Resending must have budgets and rate limits. Opening a new case should not automatically erase the trail of a series of related requests.
 
-Mặt khác, một yêu cầu hết hạn hoặc contact không trả lời không nên tự thu hồi session hợp lệ của chủ tài khoản. Người ngoài có thể cố tình tạo và để hết hạn nhiều yêu cầu nhằm quấy rối hoặc gây mất truy cập.
+On the other hand, an expired request or non-responding contact should not automatically revoke the account owner's valid sessions. Outsiders could deliberately create and let many requests expire to harass or cause loss of access.
 
-Việc không có bằng chứng còn mới chỉ có nghĩa yêu cầu chưa đạt điều kiện. Nó không tự chứng minh người dùng gian lận.
+Lacking fresh evidence only means the request has not met conditions. It does not by itself prove user fraud.
 
-## 12. Lưu dấu vết mà không giữ quyền còn sống
+## 12. Retaining audit trails without keeping privileges alive
 
-Một bản ghi lịch sử có thể cần:
+A historical record may need:
 
 ```text
 proofRef
@@ -394,24 +394,24 @@ revokedAt
 decisionReason
 ```
 
-Các trường được lưu tùy theo mô hình thực; không phải mọi giá trị đều luôn có. Bản ghi cần giúp giải thích bằng chứng đã được nhận và dùng trong điều kiện nào.
+Stored fields depend on the actual model; not every value is always present. Records must help explain under what conditions evidence was received and used.
 
-Không đưa token, OTP hay nội dung riêng tư không cần thiết vào log. Tham chiếu contact và quan hệ xã hội vẫn là dữ liệu cần kiểm soát truy cập và thời hạn lưu giữ.
+Do not put tokens, OTPs, or unnecessary private content into logs. Contact references and social relationships remain data requiring access controls and retention periods.
 
-Có thể giữ một bản ghi đã hết hạn để phục vụ giải thích quyết định, nhưng không đưa nó trở lại tập bằng chứng đang được dùng. Việc xóa dữ liệu cũ theo chính sách cũng không phải cơ chế chính để ngăn sử dụng quá hạn.
+An expired record may be kept to explain decisions, without bringing it back into the active evidence set. Deleting old data per policy is also not the primary mechanism to prevent expired usage.
 
-Luồng hiệu lực có thể hình dung như sau:
+The validity flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Lời xác nhận đã được kiểm chứng] --> B{Đúng ngữ cảnh và vai trò còn hiệu lực?}
-    B -->|Không| C[Không dùng cho quyết định mới]
-    B -->|Có| D{Còn hạn tại điểm sử dụng?}
-    D -->|Không| E[Yêu cầu bằng chứng mới hoặc phương thức khác]
-    D -->|Có| F{Tập bằng chứng đáp ứng chính sách?}
-    F -->|Chưa| E
-    F -->|Có| G[Tiêu thụ có kiểm soát và cấp quyền giới hạn]
-    G --> H[Kiểm tra quyền khi thực hiện thay đổi]
+    A[Verified confirmation] --> B{Right context and role still active?}
+    B -->|No| C[Do not use for new decision]
+    B -->|Yes| D{Unexpired at point of use?}
+    D -->|No| E[Require fresh evidence or another method]
+    D -->|Yes| F{Evidence set satisfies policy?}
+    F -->|Not yet| E
+    F -->|Yes| G[Controlled consumption and limited grant issuance]
+    G --> H[Check grant when executing change]
 ```
 
-Một lời xác nhận có giá trị khi còn mới, đúng phạm vi, đúng người và chưa mất hiệu lực vì sự kiện khác. Hết hạn phải được kiểm tra trong đường quyết định thực tế; retry, gửi lại, dữ liệu cache và lịch sử chấp thuận không được tự kéo dài quyền sử dụng.
+A confirmation has value when it is fresh, properly scoped, from the right person, and not invalidated by another event. Expiration must be enforced in the actual decision path; retries, resends, cached data, and approval history must not automatically extend usage privileges.

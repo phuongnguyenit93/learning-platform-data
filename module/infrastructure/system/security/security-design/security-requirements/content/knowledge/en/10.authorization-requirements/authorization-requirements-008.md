@@ -1,79 +1,79 @@
 # Resource ownership
 
-## 1. Quyền sở hữu tài nguyên trong yêu cầu phân quyền
+## 1. Resource ownership in authorization requirements
 
-**Resource ownership** là quan hệ giữa một tài nguyên và chủ thể được hệ thống xác định là chủ sở hữu theo chính sách của sản phẩm. Quan hệ này thường là một đầu vào quan trọng của quyết định phân quyền: ai được đọc, sửa, chia sẻ, chuyển giao hoặc xóa một tài nguyên cụ thể.
+**Resource ownership** is the relationship between a resource and the subject identified by the system as owner under the product's policy. This relationship is often a key input to authorization decisions: who may read, edit, share, transfer, or delete a specific resource.
 
-Ví dụ, một ứng dụng tài liệu có thể cho phép người dùng đọc tài liệu mình sở hữu nhưng không đọc tài liệu riêng tư của người khác. Trong khi đó, một hệ thống nghiệp vụ có thể coi tổ chức là chủ sở hữu tài nguyên và một nhân viên chỉ là người phụ trách. Vì vậy, từ “owner” phải được định nghĩa trong miền nghiệp vụ trước khi biến thành một trường dữ liệu hoặc một điều kiện kiểm tra quyền.
+For example, a document app may allow users to read documents they own while forbidding reading others' private documents. Meanwhile, an enterprise system might treat the organization as the resource owner and an employee only as the assignee. Thus, “owner” must be defined in the business domain before becoming a database field or permission check condition.
 
-Trong bài này, sở hữu là quan hệ phục vụ chính sách truy cập của ứng dụng. Nó không tự đưa ra kết luận về quyền sở hữu pháp lý đối với dữ liệu. Mục tiêu thiết kế là xác định chính xác quan hệ nào được hệ thống công nhận và quan hệ đó cho phép những hành động nào.
+In this lesson, ownership is a relationship serving the application's access policy. It does not by itself establish legal ownership over data. The design goal is specifying accurately which relationships the system recognizes and which actions those relationships permit.
 
-Một yêu cầu như “người dùng chỉ được truy cập dữ liệu của mình” chưa đủ để triển khai. Cần trả lời:
+A requirement such as “users may access only their own data” is insufficient to implement. Answer:
 
-- “Của mình” được xác định bằng trường nào hoặc quan hệ nào?
-- Người tạo, người được giao việc và chủ sở hữu có phải cùng một người không?
-- Chủ sở hữu được làm tất cả hay chỉ một tập hành động?
-- Quan hệ sở hữu có bị giới hạn bởi tenant, trạng thái tài nguyên hoặc điều kiện nghiệp vụ không?
-- Ai được thiết lập, thay đổi và thu hồi quan hệ đó?
-- Thay đổi sở hữu phải có hiệu lực sau bao lâu trên API, cache và tệp đã xuất?
+- Which field or relationship defines “their own”?
+- Are creator, assignee, and owner the same person?
+- May the owner do everything, or only a subset of actions?
+- Is the ownership relationship bounded by tenant, resource state, or business conditions?
+- Who may establish, modify, and revoke that relationship?
+- How soon must ownership changes take effect across APIs, caches, and exported files?
 
-Trong thiết kế yêu cầu bảo mật, các câu trả lời cần trở thành cam kết có thể kiểm chứng, liên kết với rủi ro, thành phần kiến trúc và tiêu chí kiểm thử.
+In security requirements design, these answers must become verifiable commitments linked to risks, architectural components, and test criteria.
 
-## 2. Phân biệt chủ sở hữu với các quan hệ gần giống
+## 2. Distinguishing owner from similar relationships
 
-| Quan hệ | Ý nghĩa | Vì sao không tự thay thế ownership |
+| Relationship | Meaning | Why it does not automatically replace ownership |
 | --- | --- | --- |
-| Người tạo — `created_by` | Chủ thể đã tạo tài nguyên ban đầu. | Sau chuyển giao, người tạo có thể không còn quyền sở hữu. |
-| Người cập nhật cuối — `updated_by` | Chủ thể thực hiện thay đổi gần nhất. | Một người được chia sẻ quyền sửa không vì sửa nội dung mà thành chủ sở hữu. |
-| Người phụ trách — `assignee` | Người được giao xử lý công việc. | Có thể chỉ được thực hiện một số thao tác trong quy trình. |
-| Người được chia sẻ — `grantee` | Chủ thể có một hoặc nhiều quyền được cấp. | Quyền đọc hoặc sửa không mặc nhiên bao gồm chuyển giao hay cấp thêm quyền. |
-| Tenant chứa tài nguyên | Phạm vi tổ chức hoặc khách hàng trong hệ thống dùng chung. | Là ranh giới dữ liệu; không tự chứng minh người dùng trong tenant đều có quyền như nhau. |
-| Quản trị viên | Chủ thể có một tập quyền quản trị cụ thể. | Quyền quản lý tài khoản hoặc chuyển giao không nhất thiết bao gồm đọc nội dung. |
-| Dịch vụ đang lưu hoặc xử lý | Thành phần kỹ thuật có khả năng truy cập dữ liệu. | Khả năng kỹ thuật không biến dịch vụ thành chủ sở hữu nghiệp vụ. |
+| Creator — `created_by` | Subject that initially created the resource. | After transfer, the creator may no longer hold ownership permissions. |
+| Last updater — `updated_by` | Subject performing the most recent change. | Someone shared edit permission does not become owner just by editing content. |
+| Assignee — `assignee` | Person assigned to handle the work. | May only be permitted to perform specific workflow steps. |
+| Grantee — `grantee` | Subject granted one or more permissions. | Read or edit permission does not automatically include transferring or granting further access. |
+| Containing tenant | Organizational or customer boundary in a shared system. | A data boundary; does not prove all users in the tenant have equal permissions. |
+| Administrator | Subject holding a specific set of admin permissions. | Account management or transfer authority does not necessarily include reading content. |
+| Storing or processing service | Technical component capable of accessing data. | Technical capability does not make a service the business owner. |
 
-Một hệ thống có thể kết hợp các quan hệ này, nhưng cần đặt tên và đặc tả riêng. Nếu `created_by` được giữ bất biến để kiểm toán, không nên sửa trường đó khi chuyển chủ sở hữu chỉ để tiếp tục tái sử dụng một câu truy vấn cũ.
+A system can combine these relationships, yet must name and specify them separately. If `created_by` is kept immutable for auditing, never overwrite that field during ownership transfer just to reuse an old query.
 
-### 2.1. Các kiểu sở hữu thường gặp
+### 2.1. Common ownership patterns
 
-- **Sở hữu cá nhân:** tài nguyên có một tài khoản sở hữu theo chính sách, chẳng hạn bản nháp tài liệu riêng.
-- **Sở hữu bởi nhóm:** tài nguyên gắn với một nhóm; quyền của từng người phụ thuộc tư cách thành viên và vai trò trong nhóm.
-- **Sở hữu bởi tổ chức:** tài nguyên thuộc tenant hoặc tổ chức; cá nhân có thể là người quản lý hoặc người phụ trách.
-- **Đồng sở hữu:** nhiều chủ thể cùng có quan hệ sở hữu, cần quy tắc về thêm, xóa và xử lý chủ sở hữu cuối cùng.
+- **Individual ownership:** a resource has one owning account per policy, such as a private document draft.
+- **Group ownership:** a resource is attached to a group; each person's permissions depend on group membership and role.
+- **Organizational ownership:** a resource belongs to a tenant or organization; individuals may be managers or assignees.
+- **Co-ownership:** multiple subjects share ownership relationships, requiring rules for adding, removing, and handling the last remaining owner.
 
-Không nên mặc định mọi loại đều dùng được cùng điều kiện `resource.ownerId == currentUser.id`. Với tài nguyên của nhóm, việc một người từng tạo nhóm hoặc đang quản trị nhóm chưa đủ để suy ra mọi quyền trên tài nguyên nếu chính sách không quy định.
+Do not assume every type can share the same `resource.ownerId == currentUser.id` check. For group resources, the fact that someone created or administers the group does not suffice to infer all permissions on its resources unless policy states so.
 
-## 3. Tình huống xuyên suốt và mô hình đe dọa
+## 3. Running scenario and threat model
 
-Giả sử một cổng tài liệu phục vụ nhiều tổ chức. Mỗi tổ chức là một tenant. Một tài liệu riêng tư có đúng một chủ sở hữu cá nhân đang được ghi nhận, có thể có người được chia sẻ quyền và có các phiên bản nội dung đi kèm.
+Suppose a document portal serves multiple organizations. Each organization is a tenant. A private document has exactly one recorded individual owner, may have users granted shared permissions, and has accompanying content revisions.
 
-Chính sách minh họa:
+Illustrative policy:
 
-1. Người dùng chỉ thực hiện quyền cá nhân khi tài khoản và tư cách thành viên tenant còn hoạt động.
-2. Chủ sở hữu có thể đọc, sửa, chia sẻ và đề nghị chuyển giao tài liệu trong cùng tenant, tùy trạng thái tài liệu.
-3. Người được chia sẻ quyền sửa không có quyền chuyển giao, xóa hoặc chia sẻ tiếp nếu chưa có quyền riêng.
-4. Tài liệu đã khóa lưu trữ không được sửa hoặc xóa chỉ vì người gọi là chủ sở hữu.
-5. Quản trị viên có quyền khôi phục quyền quản lý bằng chuyển giao theo quy trình riêng, không mặc nhiên được đọc nội dung.
+1. Users exercise personal permissions only while their account and tenant membership remain active.
+2. Owners can read, edit, share, and propose transferring the document within the same tenant, depending on document state.
+3. Users granted edit permission cannot transfer, delete, or re-share without dedicated permission.
+4. Archived/locked documents cannot be edited or deleted merely because the caller is the owner.
+5. Admins hold permission to restore management via transfer under a separate workflow, without automatically reading content.
 
-Đây là giả định thiết kế cho bài học. Các ngưỡng thời gian ở phần sau cũng là ví dụ cần điều chỉnh theo rủi ro và khả năng hệ thống, không phải giá trị chung bắt buộc.
+These are design assumptions for the lesson. Time thresholds in later sections are also examples needing adjustment to real risks and system capabilities, not mandatory universal values.
 
-### 3.1. Những kịch bản cần chuyển thành yêu cầu
+### 3.1. Scenarios to turn into requirements
 
-| Mã rủi ro | Kịch bản | Hậu quả |
+| Risk ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-O01 | Người dùng đổi ID trên URL để mở tài liệu của người khác. | Lộ nội dung hoặc thao tác trái phép trên tài nguyên. |
-| R-O02 | Client gửi `owner_user_id` của tài khoản khác khi tạo hoặc sửa. | Giả quan hệ sở hữu hoặc chuyển giao trái phép. |
-| R-O03 | Vai trò ở tenant A được dùng với tài nguyên tenant B. | Vượt ranh giới tổ chức. |
-| R-O04 | API đọc chi tiết được kiểm tra nhưng tìm kiếm, tệp hoặc job xuất bỏ sót quyền. | Lộ tài nguyên qua một đường truy cập khác. |
-| R-O05 | Sau chuyển giao, chủ cũ còn quyền qua cache, chia sẻ hoặc URL tải. | Quyền sở hữu đã đổi nhưng khả năng truy cập không đổi như cam kết. |
-| R-O06 | Hai yêu cầu chuyển giao hoặc cập nhật diễn ra đồng thời. | Chuyển nhầm, mất cập nhật hoặc vi phạm quy tắc sở hữu. |
-| R-O07 | Chủ sở hữu rời tổ chức hoặc tài khoản bị vô hiệu hóa. | Tài nguyên bị bỏ quản lý hoặc quyền cũ vẫn được sử dụng. |
-| R-O08 | Quản trị viên dùng đường phục hồi để vượt chính sách dữ liệu. | Mở rộng đặc quyền mà thiếu phê duyệt và bằng chứng. |
+| R-O01 | User alters ID in URL to open someone else's document. | Content leak or unauthorized operation on the resource. |
+| R-O02 | Client sends another account's `owner_user_id` on create or edit. | Spoofing ownership or unauthorized transfer. |
+| R-O03 | Role in tenant A is used with a tenant B resource. | Crossing organizational boundaries. |
+| R-O04 | Detail read API is checked, yet search, files, or export jobs omit checks. | Resource leaked via another access path. |
+| R-O05 | After transfer, old owner retains access via cache, shares, or download URLs. | Ownership changed yet access capability did not change as committed. |
+| R-O06 | Two transfer or update requests execute concurrently. | Wrong transfer, lost updates, or ownership rule violation. |
+| R-O07 | Owner leaves organization or account is disabled. | Unmanaged resources or stale permissions still used. |
+| R-O08 | Admin uses recovery path to bypass data policies. | Privilege expansion lacking approvals and evidence. |
 
-Ẩn nút, dùng UUID khó đoán hoặc mã hóa đường dẫn có thể hỗ trợ một số mục tiêu khác, nhưng không chứng minh người gọi có quyền trên tài nguyên. R-O01 phải được giảm bằng kiểm tra quan hệ và chính sách ở phía thực thi.
+Hiding buttons, using hard-to-guess UUIDs, or obfuscating paths may support other goals, yet does not prove the caller holds permission on the resource. R-O01 must be mitigated by relationship and policy checks at the enforcement point.
 
-## 4. Biểu diễn ownership bằng dữ liệu có thẩm quyền
+## 4. Representing ownership with authoritative data
 
-### 4.1. Mô hình minh họa
+### 4.1. Illustrative data model
 
 ```text
 Document
@@ -107,71 +107,71 @@ OwnershipTransfer
   expires_at
 ```
 
-`owner_user_id` là chủ sở hữu hiện tại theo chính sách cá nhân. `created_by_user_id` giữ lịch sử người tạo. `version` giúp phát hiện thay đổi nội dung hoặc trạng thái theo thiết kế; `ownership_version` giúp nhận biết quyết định hoặc đề nghị chuyển giao dựa trên quan hệ sở hữu cũ.
+`owner_user_id` is the current owner under individual policy. `created_by_user_id` preserves creator history. `version` detects content or state changes per design; `ownership_version` identifies decisions or transfer proposals based on old ownership relations.
 
-Mô hình này dành cho một chủ sở hữu cá nhân. Nếu cho phép sở hữu bởi nhóm hoặc đồng sở hữu, cần mô hình quan hệ phù hợp, tập loại chủ thể hợp lệ và các bất biến tương ứng; không dùng chuỗi ID đa nghĩa mà thiếu cách phân biệt tài khoản với nhóm.
+This model serves single individual ownership. If group ownership or co-ownership is allowed, use an appropriate relationship model, valid subject types, and corresponding invariants; avoid polymorphic ID strings without distinguishing accounts from groups.
 
-### 4.2. Bất biến dữ liệu cần nêu rõ
+### 4.2. Data invariants to state clearly
 
-Với tình huống minh họa, yêu cầu có thể quy định:
+For the illustrative scenario, requirements may specify:
 
-- Mỗi tài liệu có đúng một giá trị chủ sở hữu được ghi nhận; việc không còn chủ hoạt động phải đi qua trạng thái xử lý đã định nghĩa.
-- Chủ mới phải là tài khoản được phép nhận sở hữu và có tư cách thành viên hoạt động trong cùng tenant tại thời điểm chuyển giao được cam kết.
-- Bản ghi chia sẻ, phiên bản và tệp con phải gắn đúng tài liệu và tenant, không được tham chiếu chéo tenant ngoài quy trình riêng.
-- Quan hệ sở hữu chỉ thay đổi qua thao tác được phân quyền, không qua API sửa nội dung thông thường.
-- Trường người tạo và lịch sử chuyển giao không bị viết lại để che nguồn gốc tài nguyên.
+- Every document has exactly one recorded owner value; lacking an active owner must go through a defined handling state.
+- The new owner must be an account eligible to receive ownership and hold active membership in the same tenant at transfer commit time.
+- Share records, versions, and child files must bind to the exact document and tenant, never cross-referencing tenants outside a dedicated workflow.
+- Ownership changes only through authorized operations, never via ordinary content-editing APIs.
+- Creator fields and transfer history are never rewritten to obscure resource provenance.
 
-Cơ sở dữ liệu có thể hỗ trợ bằng khóa ngoại, khóa duy nhất và giao dịch phù hợp. Chẳng hạn, tham chiếu tổng hợp theo `(tenant_id, document_id)` giúp tránh một bản ghi chia sẻ vô tình gắn sang tài liệu tenant khác. Tuy nhiên, ràng buộc tham chiếu không tự chứng minh người gọi có quyền tạo chia sẻ đó.
+Databases can help via foreign keys, unique constraints, and suitable transactions. For instance, composite references on `(tenant_id, document_id)` prevent a share record from accidentally linking to another tenant's document. Yet referential constraints alone do not prove the caller had permission to create that share.
 
-Tư cách thành viên có thể thay đổi sau khi tài nguyên được tạo. Vì vậy, chỉ có khóa ngoại tới người dùng không đủ bảo đảm chủ sở hữu đang được phép truy cập. Chính sách đọc và chính sách xử lý tài nguyên khi thành viên rời tổ chức phải được thực thi riêng.
+Membership can change after resource creation. Therefore, a foreign key to a user does not ensure the owner is currently permitted access. Read policies and rules for handling resources when members depart must be enforced separately.
 
-## 5. Thiết lập chủ sở hữu khi tạo tài nguyên
+## 5. Establishing ownership at resource creation
 
-### 5.1. Chủ sở hữu không do client tự xác nhận
+### 5.1. Ownership is not self-asserted by the client
 
-Với luồng tạo tài liệu cá nhân, máy chủ phải lấy người sở hữu từ principal đã được xác thực và kiểm tra quyền tạo trong tenant đã chọn. Principal là biểu diễn chủ thể được hệ thống chấp nhận sau khi kiểm tra bằng chứng; một trường `userId` tự gửi trong JSON không có giá trị tương đương.
+For individual document creation flows, the server must derive owner from the authenticated principal and verify creation permission in the chosen tenant. Principal is the subject representation accepted by the system after verifying evidence; a self-sent `userId` field in JSON carries no equivalent value.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Khi một người dùng tạo tài liệu cá nhân, backend phải gán `owner_user_id` từ principal và gán tenant từ phạm vi đã được xác minh. API tạo thông thường phải từ chối các trường quản lý quyền như `owner_user_id`, `tenant_id` trong nội dung nếu giao thức của API không cho phép client đặt chúng. Client không được thay đổi chủ sở hữu bằng cách gửi thêm thuộc tính.
+> When a user creates an individual document, the backend must assign `owner_user_id` from the principal and assign tenant from the verified scope. Ordinary creation APIs must reject permission-managing fields like `owner_user_id` and `tenant_id` in the body if the API protocol does not allow clients to set them. Clients must not alter ownership by supplying extra attributes.
 
-Tenant có thể xuất hiện trong đường dẫn hoặc trường chọn phạm vi, nhưng máy chủ vẫn phải kiểm tra tư cách thành viên và quyền tạo. Việc client chọn một tenant là yêu cầu sử dụng phạm vi đó, không phải bằng chứng có quyền trong phạm vi đó.
+The tenant may appear in the path or a scope-selection field, yet the server must still check membership and creation permission. A client selecting a tenant is a request to use that scope, not evidence of permissions inside it.
 
-### 5.2. Tạo thay người khác là hành động riêng
+### 5.2. Creating on behalf of others is a separate action
 
-Một số sản phẩm cần chức năng tạo tài liệu thay nhân viên khác. Khi đó, không mở tự do trường chủ sở hữu trong API cá nhân. Cần đặc tả hành động riêng, chẳng hạn `document.create_on_behalf`, với các điều kiện:
+Some products require creating documents on behalf of another employee. In that case, do not leave the owner field freely open in the personal API. Specify a distinct action, such as `document.create_on_behalf`, with conditions:
 
-1. Chủ thể thực hiện có quyền tạo thay trong phạm vi tenant và loại tài liệu tương ứng.
-2. Tài khoản nhận sở hữu là đối tượng hợp lệ, đang thuộc cùng tenant theo chính sách.
-3. Người tạo thực tế và người sở hữu được ghi riêng.
-4. Không tự sao chép quyền rộng của dịch vụ hoặc quản trị viên thành quyền của người nhận.
-5. Có sự kiện kiểm toán về việc tạo thay, nhưng không ghi toàn bộ nội dung nhạy cảm vào log.
+1. Acting subject has create-on-behalf permission within the corresponding tenant and document type.
+2. Recipient account is a valid target currently belonging to the same tenant per policy.
+3. Actual creator and owner are recorded separately.
+4. Broad permissions of the service or admin are not copied onto the recipient.
+5. An audit event logs the creation on behalf, without writing full sensitive contents to logs.
 
-Luồng nhập dữ liệu, khôi phục và tác vụ nền cũng cần xác định nguồn của quan hệ sở hữu. Không gán toàn bộ dữ liệu nhập cho tài khoản dịch vụ rồi mặc định rằng sẽ sửa lại sau.
+Data imports, restorations, and background tasks must also define sources of ownership relationships. Do not assign all imported data to a service account assuming it will be fixed later.
 
-## 6. Dùng ownership trong quyết định phân quyền
+## 6. Using ownership in authorization decisions
 
-### 6.1. Là chủ sở hữu vẫn phải đáp ứng điều kiện khác
+### 6.1. Being owner still requires satisfying other conditions
 
-Một mô hình quyết định đơn giản cho tài liệu có thể là:
+A simple decision model for documents can be:
 
 ```text
-Cho phép hành động khi:
-  principal hợp lệ và tài khoản còn được phép hoạt động
-  AND thuộc phạm vi tenant đã được xác minh
-  AND tài nguyên thuộc đúng tenant
-  AND trạng thái tài nguyên cho phép hành động
-  AND có ít nhất một quan hệ quyền phù hợp:
-      chủ sở hữu được phép thực hiện hành động đó
-      OR được chia sẻ đúng quyền
-      OR có quyền quản trị cụ thể được chính sách cho phép
+Permit action when:
+  principal is valid and account is still active
+  AND within verified tenant scope
+  AND resource belongs to the exact tenant
+  AND resource state permits the action
+  AND at least one matching permission relationship exists:
+      owner is permitted to perform that action
+      OR shared exact permission
+      OR specific administrative permission allowed by policy
 ```
 
-Các điều kiện tenant và trạng thái không được vô tình đặt trong một nhánh mà vai trò quản trị có thể bỏ qua. Ngoại lệ thật sự, nếu có, phải là quy tắc riêng với phạm vi và bằng chứng được định nghĩa.
+Tenant and state conditions must not accidentally be placed inside a branch an admin role can bypass. Genuine exceptions, if any, must be explicit rules with defined scope and evidence.
 
-Ví dụ, chủ sở hữu tài liệu đã khóa vẫn có thể đọc nhưng không sửa. Người được chia sẻ quyền sửa có thể sửa nội dung nhưng không đổi chủ. Quản trị viên được khôi phục người phụ trách không nhất thiết có quyền tải tệp gốc.
+For example, the owner of a locked document can still read but not edit. Someone shared edit permission can edit content without changing owners. An admin restoring an assignee does not necessarily have permission to download the original file.
 
-### 6.2. Mã giả cho API đọc tài liệu
+### 6.2. Pseudocode for document read API
 
 ```text
 principal = authentication.requireValidPrincipal(request.credentials)
@@ -194,198 +194,198 @@ if decision is not PERMIT:
 return permittedDocumentView(principal, document)
 ```
 
-Trong tình huống này, chính sách kiểm tra quan hệ chủ sở hữu, các chia sẻ hợp lệ và trạng thái. Quyết định không dựa vào `owner_user_id` gửi kèm request. Bộ lọc tenant bảo vệ phạm vi tổ chức nhưng không thay thế quyền trên từng tài liệu bên trong tổ chức đó.
+In this scenario, policy evaluates owner relationship, valid shares, and state. Decisions never rely on `owner_user_id` sent in the request. Tenant filtering protects organizational scope but does not replace per-document permissions inside that organization.
 
-Đối với sửa hoặc xóa, kiểm tra phải gắn với phiên bản trạng thái được tác động. Chẳng hạn, một cập nhật có điều kiện có thể yêu cầu cả ID, tenant, owner và phiên bản mong đợi vẫn phù hợp. Nếu không có bản ghi đáp ứng, không được tự thử lại bằng một cập nhật chỉ dựa trên ID để “sửa lỗi”.
+For editing or deleting, checks must bind to the version of state being mutated. For instance, a conditional update may require ID, tenant, owner, and expected version all to match. If no record matches, never retry with an ID-only update to “fix the error.”
 
-### 6.3. Chủ sở hữu của tài nguyên con
+### 6.3. Ownership of child resources
 
-Phiên bản, bình luận, tệp đính kèm và bản xuất có thể được quản lý theo quyền của tài liệu cha hoặc có chính sách riêng. Phải chọn rõ mô hình cho từng loại.
+Versions, comments, attachments, and exports may be governed by the parent document's permissions or carry dedicated policies. Choose the model explicitly for each type.
 
-Nếu tệp đính kèm kế thừa quyền từ tài liệu, backend phải xác minh cả quan hệ tệp–tài liệu và quyền trên tài liệu. Một người sở hữu tài liệu A không được gửi `attachmentId` thuộc B vào đường dẫn A để tải tệp. Nếu lưu một bản sao `owner_id` trên tệp, cần cơ chế giữ nhất quán khi chuyển chủ; việc suy ra từ cha có thể giảm một số dữ liệu trùng nhưng vẫn cần kiểm tra quan hệ thực tế.
+If attachments inherit permissions from the document, the backend must verify both the attachment–document link and permissions on the document. An owner of document A must not supply an `attachmentId` belonging to B under A's path to download the file. If storing a duplicate `owner_id` on files, maintain consistency during ownership transfer; deriving from parent reduces duplicate data yet still demands checking actual relationships.
 
-## 7. Chuyển giao ownership là một quy trình bảo mật
+## 7. Ownership transfer is a security workflow
 
-### 7.1. Xác định chính xác điều gì được chuyển
+### 7.1. Specify exactly what gets transferred
 
-Đổi `owner_user_id` không tự mô tả đầy đủ tác động. Yêu cầu chuyển giao phải chốt:
+Changing `owner_user_id` alone does not fully describe the impact. Transfer requirements must lock down:
 
-- Quyền của chủ cũ sau chuyển: bị thu hồi hoàn toàn hay giữ một quyền chia sẻ cụ thể?
-- Các chia sẻ hiện có được giữ, hủy hay phải được chủ mới chấp thuận lại?
-- Phiên bản, tệp, liên kết tải và bản xuất đang tồn tại có đi theo tài liệu không?
-- Tài nguyên đang khóa, chờ duyệt hoặc có thao tác đang chạy có được chuyển không?
-- Chủ mới có cần chấp nhận và có thể từ chối không?
-- Khi yêu cầu hết hạn hoặc chuyển giao thất bại, trạng thái cũ được giữ thế nào?
+- Old owner's post-transfer rights: completely revoked or retaining a specific share permission?
+- Existing shares: preserved, revoked, or requiring re-approval by the new owner?
+- Existing versions, files, download links, and exports: do they follow the document?
+- Can locked, pending-approval, or in-progress resources be transferred?
+- Must the new owner accept, and can they decline?
+- When proposals expire or transfers fail, how is old state preserved?
 
-Trong tình huống minh họa, chuyển giao chỉ diễn ra trong cùng tenant, chủ mới phải chấp nhận, đề nghị hết hạn sau 24 giờ. Khi hoàn tất, hệ thống hủy các chia sẻ trực tiếp hiện có và vô hiệu hóa liên kết tải đã cấp theo giới hạn công bố; chủ mới thiết lập lại chia sẻ nếu cần. Chủ cũ không tự trở thành người được chia sẻ. Đây là lựa chọn chính sách cho ví dụ, không phải quy tắc bắt buộc của mọi sản phẩm.
+In the illustrative scenario, transfers occur only within the same tenant, the new owner must accept, and proposals expire after 24 hours. Upon completion, the system cancels existing direct shares and invalidates issued download links per published bounds; the new owner re-establishes shares if needed. The old owner does not automatically become a shared recipient. These are policy choices for the example, not mandatory rules for every product.
 
-### 7.2. Trạng thái đề nghị khác trạng thái sở hữu
+### 7.2. Proposal state differs from ownership state
 
 ```text
-Không có đề nghị
-    -> Chủ hiện tại gửi đề nghị cho người nhận hợp lệ
-    -> PENDING: tài liệu vẫn thuộc chủ hiện tại
-       -> Người nhận từ chối: REJECTED, không đổi chủ
-       -> Chủ hủy: CANCELLED, không đổi chủ
-       -> Quá 24 giờ: EXPIRED, không đổi chủ
-       -> Người nhận chấp nhận và đủ điều kiện: COMPLETED, đổi chủ
+No proposal
+    -> Current owner sends proposal to eligible recipient
+    -> PENDING: document still belongs to current owner
+       -> Recipient declines: REJECTED, no owner change
+       -> Owner cancels: CANCELLED, no owner change
+       -> Past 24 hours: EXPIRED, no owner change
+       -> Recipient accepts and qualifies: COMPLETED, owner changes
 ```
 
-Một đề nghị chưa được chấp nhận không cấp quyền đọc nội dung cho người nhận. Thông tin hiển thị để chấp nhận phải giới hạn theo chính sách; không dùng chính cơ chế mời để lộ toàn bộ tài liệu riêng tư.
+An unaccepted proposal grants the recipient no permission to read content. Information shown for acceptance must be bounded per policy; never use the invitation mechanism itself to expose entire private documents.
 
-Khi hoàn tất, backend phải kiểm tra lại chủ hiện tại, phiên bản ownership, trạng thái tài liệu và tư cách nhận sở hữu. Không chỉ tin rằng các điều kiện từng đúng lúc tạo đề nghị. Nếu chủ hiện tại đã đổi hoặc người nhận đã rời tenant, đề nghị cũ không được thực hiện.
+At completion, the backend must re-check current owner, `ownership_version`, document state, and recipient eligibility. Do not rely only on conditions having held when the proposal was created. If current owner changed or the recipient left the tenant, the old proposal must not execute.
 
-### 7.3. Tính nguyên tử và yêu cầu đồng thời
+### 7.3. Atomicity and concurrency requirements
 
-Đặc tả cần bảo đảm không tồn tại trạng thái đã đổi chủ nhưng các quyền cần thu hồi chưa được cập nhật theo giao dịch, hoặc hai đề nghị cùng hoàn tất dựa trên một phiên bản cũ.
+Specifications must ensure there is no state where ownership changed yet permissions needing revocation remain un-updated transactionally, or where two proposals complete based on one stale version.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Mỗi lần hoàn tất chuyển giao phải đối chiếu `expected_ownership_version` với phiên bản hiện hành. Việc đổi chủ, tăng phiên bản, cập nhật các quyền trong cùng kho giao dịch và ghi sự kiện bền vững phải được cam kết nhất quán. Nếu điều kiện không còn đúng, thao tác phải thất bại hoặc yêu cầu tạo đề nghị mới; không ghi đè chuyển giao đã hoàn tất trước đó.
+> Every transfer completion must match `expected_ownership_version` against the current version. Changing owner, incrementing version, updating permissions in the same transactional store, and writing durable events must commit consistently. If conditions no longer hold, the operation must fail or require a new proposal; never overwrite an earlier completed transfer.
 
-Có thể triển khai bằng giao dịch, khóa hoặc kiểm tra phiên bản phù hợp. Nếu quyền hoặc thành viên nằm ở hệ thống khác, cần xác định giao thức phối hợp và thời điểm nào được coi là hoàn tất; chỉ gọi các dịch vụ theo thứ tự không tự tạo ra tính nguyên tử.
+Implementations may use transactions, locks, or suitable version checks. If permissions or membership live in another system, specify the coordination protocol and completion point; calling services sequentially does not create atomicity.
 
-Sự kiện gửi ra ngoài có thể dùng outbox bền vững cùng giao dịch và được truyền lại có kiểm soát. Thông báo cho người dùng không thay thế cập nhật quyền, và gửi thông báo thành công không phải bằng chứng chuyển giao đã cam kết.
+Outbound events can use a transactional outbox with controlled redelivery. User notifications do not replace permission updates, and sending a notification successfully is not proof the transfer committed.
 
-### 7.4. Hiệu lực của quyền cũ và khả năng truy cập đã cấp
+### 7.4. Validity of old permissions and granted access
 
-Trong ví dụ này, các yêu cầu ghi bắt đầu sau thời điểm cam kết phải được kiểm tra theo chủ hiện tại tại điểm cập nhật. Các đường đọc sử dụng cache được phép có độ trễ thu hồi tối đa 30 giây sau cam kết. Phải nêu riêng cách xử lý yêu cầu đang chạy, không suy từ quy tắc yêu cầu mới sang khả năng dừng mọi byte đang truyền.
+In this example, write requests starting after commit must check against the current owner at update time. Cached read paths are permitted at most 30 seconds revocation latency after commit. Handling of in-flight requests must be stated separately rather than inferring from new-request rules that every in-flight byte stops immediately.
 
-Mốc 30 giây cần bao phủ các điểm thực thi trong phạm vi: API đọc, tìm kiếm, kiểm tra tải tệp và job chưa bắt đầu lấy dữ liệu. Token còn hạn hoặc cache còn dữ liệu không được kéo dài quyền chủ cũ quá giới hạn này.
+The 30-second mark must cover in-scope enforcement points: read APIs, search, file download checks, and jobs not yet reading data. Unexpired tokens or cached entries must not extend the old owner's permissions beyond this limit.
 
-Nếu URL tải trực tiếp không có kiểm tra thu hồi, thời hạn còn lại của URL có thể vượt cam kết. Khi đó phải thiết kế cổng kiểm tra, cơ chế thu hồi hoặc thời hạn cấp phù hợp; không chỉ xóa nút tải. Nội dung chủ cũ đã tải về trước chuyển giao thường không thể bị thu hồi bằng cách đổi quan hệ sở hữu trên máy chủ. Giới hạn đó cần được phản ánh trong mô hình đe dọa và phạm vi yêu cầu.
+If direct download URLs lack revocation checks, remaining URL lifetime could exceed the commitment. In that case, design checking gateways, revocation mechanisms, or short issuance lifetimes; never just remove the download button. Content the old owner validly downloaded before transfer generally cannot be clawed back by changing server ownership. That limitation must appear in threat models and requirement scopes.
 
-## 8. Bao phủ mọi đường truy cập và biến động vòng đời
+## 8. Covering all access paths and lifecycle changes
 
-### 8.1. Danh sách, tìm kiếm và thao tác hàng loạt
+### 8.1. Lists, searches, and bulk operations
 
-Một kiểm tra tốt ở `GET /documents/{id}` không bảo vệ đường tìm kiếm, bộ đếm, gợi ý gần đây hoặc tải tệp. Tập tài nguyên được trả về phải được giới hạn theo principal, tenant và quan hệ quyền phù hợp trước khi phân trang và tính tổng mà client nhìn thấy.
+A good check on `GET /documents/{id}` does not protect search, counters, recent suggestions, or file downloads. Returned resource sets must be scoped by principal, tenant, and appropriate permission relationships before pagination and computing client-visible totals.
 
-Ví dụ, danh sách “tài liệu của tôi” lọc theo chủ sở hữu hiện tại; danh sách “được chia sẻ với tôi” lọc theo các quyền chia sẻ còn hiệu lực. Không dùng `created_by` cho cả hai. Sau chuyển giao, một tài liệu có thể vẫn có người tạo là chủ cũ nhưng không còn nằm trong danh sách tài liệu họ sở hữu.
+For example, “my documents” filters by current owner; “shared with me” filters by active share grants. Never use `created_by` for both. After transfer, a document may still list the old owner as creator while no longer appearing in documents they own.
 
-Thao tác hàng loạt cần kiểm tra từng đối tượng và quy định rõ tất cả hoặc từng phần. Nếu chọn tất cả, một ID không được phép phải ngăn toàn bộ tác động được yêu cầu theo hợp đồng. Nếu chọn từng phần, kết quả lỗi không được tiết lộ thông tin ngoài quyền. Không kiểm tra đối tượng đầu tiên rồi cho phép cả tập chỉ vì các ID có chung định dạng.
+Bulk operations must check each object and specify all-or-nothing vs. partial results. If choosing all-or-nothing, one unauthorized ID must prevent all requested side effects per contract. If choosing partial, error responses must disclose no unauthorized information. Never check the first object and permit the whole set merely because IDs share a format.
 
-### 8.2. Tác vụ nền và bộ nhớ đệm
+### 8.2. Background tasks and caches
 
-Job xuất tài liệu phải giữ chủ thể được đại diện, tenant, hành động và phạm vi tài nguyên. Danh tính mạnh của worker không thay thế quyền của người yêu cầu. Job phải kiểm tra lại trước khi lấy dữ liệu theo chính sách độ mới và thu hồi; việc được đưa vào hàng đợi lúc còn là chủ sở hữu không cấp quyền vô hạn.
+Document export jobs must preserve represented subject, tenant, action, and resource scope. A worker's strong identity does not replace the requester's permissions. Jobs must re-check before fetching data per freshness and revocation policies; enqueuing while still owner does not grant endless permissions.
 
-Cache quyết định cần phân biệt ít nhất những chiều làm thay đổi kết quả như principal, tenant, tài nguyên, hành động và phiên bản chính sách hoặc quan hệ. Tuy nhiên, thêm `ownership_version` vào khóa không tự giúp cache biết phiên bản mới đã xuất hiện. Cần cơ chế tra cứu, vô hiệu hóa hoặc hết hạn có thể đáp ứng giới hạn thu hồi thực tế.
+Decision caches must distinguish at least dimensions that alter outcomes: principal, tenant, resource, action, and policy or relationship version. However, putting `ownership_version` in the key does not tell the cache a new version appeared. Lookup, invalidation, or expiration mechanisms capable of meeting actual revocation limits are needed.
 
-Khi nguồn quan hệ không khả dụng và cache không còn trong điều kiện được phép dùng, hệ thống không được mặc định cho phép chỉ vì người gọi từng là chủ. Hành vi lỗi và phạm vi sử dụng dữ liệu cũ phải được đặc tả theo mức rủi ro của hành động.
+When the relationship source is unavailable and cached entries fall outside permitted usage conditions, the system must not default to allow merely because the caller was once owner. Failure behavior and stale-data usage bounds must be specified by action risk level.
 
-### 8.3. Chủ sở hữu bị vô hiệu hóa hoặc rời tenant
+### 8.3. Owner disabled or leaves tenant
 
-Nếu tài khoản chủ sở hữu bị đình chỉ, quan hệ lịch sử có thể vẫn được giữ để điều tra và phục hồi. Điều đó không có nghĩa tài khoản tiếp tục được dùng quyền cá nhân. Quyết định truy cập phải áp dụng điều kiện tài khoản và tư cách thành viên hoạt động.
+If an owner's account is suspended, historical relationships may be preserved for investigation and recovery. That does not mean the account continues exercising personal permissions. Access decisions must enforce active account and active membership conditions.
 
-Tài nguyên không có chủ đang hoạt động cần quy trình xử lý, chẳng hạn đánh dấu chờ phân công lại và đưa vào hàng đợi quản trị. Không tự gán cho người đầu tiên truy cập, không xóa dấu vết người sở hữu cũ và không tự chuyển toàn bộ tài liệu thành công khai.
+Resources lacking an active owner need a handling workflow, such as marking for reassignment and placing into an admin queue. Never auto-assign to the first accessor, erase old owner history, or automatically turn all documents public.
 
-Trong tình huống minh họa, chuyển giao cưỡng chế do chủ rời tổ chức dùng quyền `document.reassign_orphaned` riêng, có lý do và phê duyệt của một người khác có thẩm quyền. Người thực hiện không tự phê duyệt thao tác của mình. Quyền này chỉ cho phép quy trình chuyển giao trong phạm vi được giao; nó không tự cấp quyền đọc nội dung. Các điều kiện về người nhận và sự nhất quán vẫn phải được kiểm tra.
+In the illustrative scenario, forced transfer due to owner departure uses a dedicated `document.reassign_orphaned` permission with justification and approval from another authorized person. The executor must not self-approve their operation. This permission allows only the transfer workflow within assigned scope; it does not automatically grant content read access. Recipient and consistency conditions still require verification.
 
-### 8.4. Xóa, khôi phục và thay đổi tenant
+### 8.4. Deletion, restoration, and tenant changes
 
-Khi khôi phục tài nguyên, hệ thống phải xác định lại chủ sở hữu hợp lệ và chính sách chia sẻ. Không tự phục hồi mọi quyền hoặc liên kết cũ nếu chính sách hiện hành không cho phép. Dữ liệu sao lưu mang quan hệ tại thời điểm sao lưu, có thể không còn phù hợp với thành viên và quyền hiện tại.
+When restoring resources, the system must re-determine valid owner and sharing policies. Do not automatically restore all old permissions or links if current policy forbids them. Backup data carries relationships from backup time, which may no longer fit current members and permissions.
 
-Đổi chủ trong cùng tenant khác với chuyển tài nguyên sang tenant khác. Chuyển tenant có thể ảnh hưởng người nhận, chia sẻ, tệp con, nhãn dữ liệu, khóa mã hóa và nghĩa vụ vận hành. Nếu sản phẩm không hỗ trợ, phải từ chối rõ ràng; không cho phép sửa `tenant_id` qua chức năng chuyển chủ. Nếu có hỗ trợ, cần một quy trình di chuyển riêng với yêu cầu và bằng chứng riêng.
+Changing owner within the same tenant differs from moving resources to another tenant. Changing tenants can impact recipients, shares, child files, data labels, encryption keys, and operational duties. If unsupported, reject clearly; never allow altering `tenant_id` via ownership transfer. If supported, create a dedicated migration workflow with separate requirements and evidence.
 
-## 9. Bộ yêu cầu liên kết với rủi ro
+## 9. Risk-linked requirements set
 
-| Mã yêu cầu | Hành vi bắt buộc | Rủi ro | Điểm thực thi hoặc chủ sở hữu kỹ thuật | Bằng chứng tiêu biểu |
+| Requirement ID | Mandatory behavior | Risks | Enforcement point or technical owner | Representative evidence |
 | --- | --- | --- | --- | --- |
-| OWN-01 | API tạo cá nhân gán chủ từ principal và phạm vi tenant đã được kiểm tra; không chấp nhận client tự đặt trường sở hữu. | R-O02, R-O03 | Backend tạo tài liệu. | Gửi thêm hoặc sửa owner và tenant không tạo quan hệ trái phép. |
-| OWN-02 | Mọi đường đọc, sửa, xóa và chia sẻ phải đánh giá quan hệ sở hữu cùng hành động, tenant và trạng thái tương ứng. | R-O01, R-O03 | Lớp thực thi nghiệp vụ và truy vấn. | Principal hợp lệ nhưng không có quyền bị từ chối trên chính tài nguyên được thử. |
-| OWN-03 | API sửa nội dung không được đổi chủ, người tạo hoặc tenant; thay ownership dùng luồng riêng. | R-O02 | API cập nhật và ánh xạ dữ liệu. | Payload chèn thuộc tính quyền không làm thay đổi các trường được bảo vệ. |
-| OWN-04 | Chuyển giao kiểm tra lại chủ, người nhận, trạng thái và phiên bản; cam kết thay đổi cùng quyền liên quan và sự kiện bền vững theo thiết kế. | R-O05, R-O06 | Dịch vụ chuyển giao và kho dữ liệu. | Hai đề nghị dựa trên cùng phiên bản không cùng hoàn tất; lỗi giữa chừng không để trạng thái nửa chừng. |
-| OWN-05 | Sau chuyển giao, chủ cũ không có quyền từ ownership cũ; các đường đọc được quản lý mất hiệu lực trong tối đa 30 giây theo phạm vi đã chốt. | R-O05 | API, cache, tìm kiếm và tải tệp. | Thử bằng phiên cũ trên nhiều nút và kênh sau cửa sổ thu hồi. |
-| OWN-06 | Tài nguyên con phải được đối chiếu đúng cha và tenant; quan hệ kế thừa quyền tuân thủ chủ hiện tại. | R-O01, R-O04 | API tệp, phiên bản và lưu trữ. | Ghép ID cha được phép với ID con ngoài quyền vẫn bị từ chối. |
-| OWN-07 | Tìm kiếm, danh sách, bản xuất và job áp dụng cùng phạm vi quyền theo chính sách; số lượng trả về không lộ tài nguyên ngoài quyền. | R-O04, R-O05 | Truy vấn, chỉ mục và worker. | Kiểm tra dữ liệu trộn nhiều owner và tenant, kể cả gỡ quyền trước khi job chạy. |
-| OWN-08 | Chủ rời tenant không tiếp tục dùng quyền cá nhân; tài nguyên có luồng phân công lại được kiểm soát. | R-O07, R-O08 | Quản lý thành viên và quy trình phục hồi. | Tài khoản cũ không truy cập được; người thiếu thẩm quyền không tự nhận tài nguyên. |
-| OWN-09 | Sự kiện thay đổi ownership phải ghi chủ thể thực hiện, chủ cũ, chủ mới, tenant, phiên bản và kết quả, không kèm bí mật hoặc nội dung tài liệu. | R-O05, R-O08 | Producer kiểm toán và kho log. | Đối chiếu trạng thái cuối với sự kiện và kiểm tra quyền đọc bằng chứng. |
+| OWN-01 | Personal creation API assigns owner from verified principal and tenant scope; rejects client-set ownership fields. | R-O02, R-O03 | Document creation backend. | Adding or editing owner and tenant produces no unauthorized relations. |
+| OWN-02 | Every read, edit, delete, and share path evaluates ownership alongside action, tenant, and state. | R-O01, R-O03 | Business enforcement and query layers. | Valid but unauthorized principal denied on exact tested resource. |
+| OWN-03 | Content edit APIs cannot change owner, creator, or tenant; ownership changes use a separate flow. | R-O02 | Update API and data mapper. | Payload injecting permission attributes leaves protected fields untouched. |
+| OWN-04 | Transfer re-checks owner, recipient, state, and version; commits changes with related permissions and durable events per design. | R-O05, R-O06 | Transfer service and data store. | Two proposals on same version cannot both complete; mid-flight failures leave no half-done state. |
+| OWN-05 | After transfer, old owner holds no rights from old ownership; managed read paths lose validity within 30s per agreed scope. | R-O05 | APIs, caches, search, and file download. | Test with old session across nodes and channels past revocation window. |
+| OWN-06 | Child resources are verified against exact parent and tenant; inherited permissions obey current owner. | R-O01, R-O04 | File, version, and storage APIs. | Pairing permitted parent ID with unauthorized child ID is still denied. |
+| OWN-07 | Search, lists, exports, and jobs apply identical permission scope per policy; returned counts disclose no unauthorized resources. | R-O04, R-O05 | Queries, indexes, and workers. | Test mixed owners and tenants, including revoking permissions before job runs. |
+| OWN-08 | Owner leaving tenant stops using personal rights; orphaned resources have a controlled reassignment flow. | R-O07, R-O08 | Membership management and recovery workflow. | Old account loses access; unauthorized actors cannot claim resources. |
+| OWN-09 | Ownership change events record actor, old owner, new owner, tenant, version, and outcome, without secrets or document contents. | R-O05, R-O08 | Audit producer and log store. | Reconcile final state with events and verify evidence read permissions. |
 
-Các mã yêu cầu cần gắn với ca kiểm thử và thành phần triển khai. Chẳng hạn, OWN-05 không thể chỉ giao cho nhóm API nếu đường tải tệp trực tiếp do một nhóm khác vận hành và vẫn chấp nhận URL cũ lâu hơn 30 giây.
+Requirement IDs must tie to test cases and implementing components. For example, OWN-05 cannot be assigned solely to the API team if direct file downloads are run by another team that keeps accepting old URLs past 30 seconds.
 
-## 10. Ví dụ đặc tả đầy đủ cho quyền sửa của chủ sở hữu
+## 10. Full specification example for owner edit permission
 
-### OWN-EDIT-01 — Sửa tài liệu cá nhân theo ownership hiện hành
+### OWN-EDIT-01 — Editing personal documents per current ownership
 
-**Mục tiêu:** ngăn người dùng đã đăng nhập sửa tài liệu ngoài phạm vi hoặc dùng quyền sở hữu đã bị chuyển giao.
+**Goal:** prevent logged-in users from editing out-of-scope documents or using transferred ownership.
 
-**Phạm vi:** API sửa nội dung tài liệu cá nhân trong cổng minh họa. Người được chia sẻ quyền sửa dùng quy tắc quyền riêng; các ca dưới đây giả định không có chia sẻ hay quyền quản trị khác.
+**Scope:** personal document content edit API in the illustrative portal. Shared editors follow separate permission rules; cases below assume no extra sharing or admin rights.
 
-**Điều kiện bắt buộc:**
+**Mandatory conditions:**
 
-1. Principal hợp lệ, tài khoản đang được phép hoạt động và là thành viên hoạt động của tenant được yêu cầu.
-2. Tài liệu thuộc tenant đó và principal trùng chủ sở hữu hiện hành theo nguồn dữ liệu có thẩm quyền.
-3. Trạng thái tài liệu cho phép sửa; phiên bản dữ liệu còn phù hợp tại thời điểm cập nhật.
-4. Payload chỉ gồm trường nội dung được phép. Các trường ownership, người tạo và tenant không được cập nhật qua đường này.
-5. Việc kiểm tra và ghi phải ngăn một yêu cầu dùng ownership cũ để cập nhật sau khi chuyển giao đã cam kết. Nếu có tranh chấp phiên bản, thao tác thất bại hoặc được đánh giá lại với trạng thái mới; không tự bỏ điều kiện bảo vệ để thử lại.
+1. Principal is valid, account is active, and is an active member of the requested tenant.
+2. Document belongs to that tenant and principal matches current owner per authoritative data source.
+3. Document state permits editing; data version remains valid at update time.
+4. Payload includes only permitted content fields. Ownership, creator, and tenant fields cannot be updated through this path.
+5. Checks and writes must prevent a request using stale ownership from updating after a transfer commits. On version conflict, the operation fails or is re-evaluated against new state; never drop protective conditions to retry.
 
-**Hành vi khi từ chối:** không đổi nội dung, không đổi quan hệ quyền, không tạo bản xuất hoặc phát sự kiện nghiệp vụ thành công. Phản hồi tuân thủ chính sách công bố tài nguyên; không trả nội dung tài liệu của chủ khác để giải thích lỗi.
+**Behavior on denial:** change no content, change no permission relations, create no exports, and emit no success business events. Response follows resource disclosure policy; never return another owner's document content to explain errors.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-| Ca | Thiết lập và thao tác | Kết quả mong đợi |
+| Case | Setup and operation | Expected outcome |
 | --- | --- | --- |
-| Chủ hợp lệ | Đúng tenant, chủ hiện hành, tài liệu nháp, phiên bản đúng. | Nội dung được cập nhật một lần theo yêu cầu, ownership không đổi. |
-| Người khác cùng tenant | Tài khoản hợp lệ nhưng không sở hữu và không có quyền bổ sung. | Từ chối; dữ liệu và các tác động ngoài không thay đổi. |
-| Đổi owner trong payload | Chủ hợp lệ gửi thêm owner mới hoặc tenant khác. | Từ chối payload theo hợp đồng API; không chuyển giao và không sửa một phần. |
-| Tài liệu tenant khác | Người gọi chọn tenant A nhưng gửi ID tài liệu B. | Không được sửa hoặc nhận nội dung tài liệu B. |
-| Tài liệu đã khóa | Principal là chủ nhưng tài liệu không cho phép sửa. | Từ chối theo trạng thái, không coi ownership là ngoại lệ. |
-| Chủ cũ sau chuyển giao | Dùng phiên còn hạn của chủ cũ gửi yêu cầu sửa mới. | Không được sửa bằng quyền ownership cũ. |
-| Tranh chấp đồng thời | Yêu cầu sửa và chuyển giao cùng chạy trên phiên bản cũ. | Các giao dịch được sắp thứ tự nhất quán; yêu cầu không còn đủ điều kiện phải thất bại hoặc kiểm tra lại. |
-| Thành viên bị đình chỉ | Owner vẫn được ghi nhận nhưng tài khoản hoặc thành viên không còn hoạt động. | Không được sửa dựa trên quan hệ sở hữu đơn lẻ. |
-| Nguồn quyền lỗi | Không xác định được trạng thái cần thiết từ nguồn hoặc cache được phép dùng. | Không tự cho phép; dữ liệu giữ nguyên. |
+| Valid owner | Right tenant, current owner, draft document, matching version. | Content updates once as requested; ownership unchanged. |
+| Other user same tenant | Valid account without ownership or extra rights. | Denied; data and external effects unchanged. |
+| Change owner in payload | Valid owner sends extra new owner or different tenant. | Reject payload per API contract; no transfer and no partial edit. |
+| Cross-tenant document | Caller selects tenant A yet sends document ID from B. | Cannot edit or receive B's content. |
+| Locked document | Principal is owner yet document state forbids edits. | Denied by state; ownership is not an exception. |
+| Old owner post-transfer | Use old owner's still-valid session for new edit request. | Cannot edit using old ownership rights. |
+| Concurrent conflict | Edit and transfer run together on old version. | Transactions serialize consistently; ineligible request fails or re-checks. |
+| Suspended member | Still recorded as owner yet account or membership inactive. | Cannot edit based solely on ownership relation. |
+| Permission source failure | Cannot verify needed state from source or usable cache. | Does not auto-allow; data preserved. |
 
-**Bằng chứng nghiệm thu:** kết quả kiểm thử API, kiểm thử đồng thời, trạng thái trước–sau trong kho dữ liệu và sự kiện kiểm toán liên quan. Với trường hợp bị từ chối, phải kiểm tra cả không có tác động phụ, không chỉ mã HTTP.
+**Acceptance evidence:** API test results, concurrency test results, before–after data store states, and related audit events. For denials, verify absence of side effects, not just HTTP codes.
 
-**Trách nhiệm:** nhóm tài liệu sở hữu yêu cầu đầu cuối; nhóm dữ liệu hỗ trợ ràng buộc và giao dịch; nhóm kiểm thử cung cấp bằng chứng, nhóm vận hành theo dõi tranh chấp phiên bản và lỗi thu hồi.
+**Responsibilities:** documents team owns end-to-end requirements; data team supports constraints and transactions; QA provides evidence; operations monitors version conflicts and revocation errors.
 
-## 11. Kiểm chứng và duy trì ownership trong vòng đời phát triển
+## 11. Verifying and maintaining ownership across the lifecycle
 
-### 11.1. Thiết kế dữ liệu kiểm thử có đối chứng
+### 11.1. Designing controlled test data
 
-Bộ dữ liệu nên có ít nhất hai người dùng trong cùng tenant, một người dùng tenant khác, người được chia sẻ quyền đọc, người được chia sẻ quyền sửa và quản trị viên có quyền chuyển giao nhưng không có quyền đọc nội dung. Mỗi người có tài nguyên riêng, tệp con và một số tài nguyên có trạng thái khóa.
+Datasets should have at least two users in the same tenant, one cross-tenant user, a read-shared user, an edit-shared user, and an admin with transfer authority yet no content read rights. Each user holds own resources, child files, and some locked resources.
 
-Các ca này giúp kiểm chứng khác biệt giữa danh tính hợp lệ và quan hệ quyền đúng. Dùng token sai cho mọi ca sẽ chỉ kiểm tra xác thực; không chứng minh kiểm soát ownership. Cũng cần ca được phép để tránh kết luận sai khi hệ thống từ chối tất cả.
+These cases verify the distinction between valid identity and right permission relationships. Using bad tokens for every case tests only authentication; it fails to prove ownership controls. Allowed cases are also needed to catch false conclusions when the system rejects everything.
 
-Khi thử chuyển giao, tạo riêng dữ liệu cho đề nghị chờ chấp nhận, bị từ chối, hết hạn, bị hủy và hoàn tất. Thử đổi chủ lần nữa rồi phát lại đề nghị cũ; thử vô hiệu hóa người nhận trước khi chấp nhận; thử gọi hai lần hoàn tất đồng thời. Kết quả cần đối chiếu cả quyền, phiên bản, chia sẻ và tệp liên quan.
+When testing transfers, create data specifically for pending, rejected, expired, cancelled, and completed proposals. Test transferring again then replaying old proposals; test disabling recipients before acceptance; test two simultaneous completion calls. Reconcile results across permissions, versions, shares, and related files.
 
-### 11.2. Đo thu hồi thay vì chỉ tải lại giao diện
+### 11.2. Measuring revocation instead of just reloading UI
 
-Mốc đo của ví dụ là lúc giao dịch chuyển giao được cam kết. Dùng phiên cũ của chủ cũ để gọi các API, truy vấn tìm kiếm và đường tải trong phạm vi. Sau 30 giây, không đường đọc được quản lý nào được tiếp tục cho phép chỉ dựa trên ownership cũ. Các yêu cầu ghi mới tuân thủ điều kiện chủ hiện hành tại điểm cập nhật như đã đặc tả.
+Measurement starts when the transfer transaction commits. Call in-scope APIs, search queries, and download paths using the old owner's old session. After 30 seconds, no managed read path may continue allowing access based solely on old ownership. New write requests obey current-owner conditions at update time as specified.
 
-Đo trên nhiều nút có cache và cả job đang chờ; không chỉ thử một trình duyệt sau khi đăng xuất. Nếu một bản xuất hoặc liên kết nằm ngoài khả năng thu hồi đã chọn, phải công bố giới hạn và điều chỉnh thiết kế hoặc cam kết, không che bằng kết quả thử ở đường API chính.
+Measure across multiple cached nodes and queued jobs, not merely one browser after logging out. If an export or link falls outside chosen revocation capabilities, disclose the limit and adjust design or commitments rather than masking it with main API test results.
 
-### 11.3. Kiểm toán và phục hồi
+### 11.3. Auditing and recovery
 
-Sự kiện thay đổi ownership cần phân biệt người thực hiện, chủ trước và chủ sau. Với chuyển giao cưỡng chế, lưu tham chiếu phê duyệt và lý do theo chính sách. Mã tương quan và phiên bản giúp liên kết đề nghị, cam kết, thu hồi và thông báo.
+Ownership change events must distinguish actor, previous owner, and new owner. For forced transfers, store approval reference and justification per policy. Correlation IDs and versions help link proposals, commits, revocations, and notifications.
 
-Không ghi token phiên, bí mật xác thực hoặc nội dung tài liệu vào log. Quyền đọc và xóa bằng chứng phải tách phù hợp với quyền chuyển giao; người thay chủ không mặc nhiên được xóa dấu vết của thao tác đó.
+Do not log session tokens, authentication secrets, or document contents. Permission to read and delete evidence must be separated from transfer permissions; someone changing owners cannot automatically erase traces of that operation.
 
-Một chuỗi truy vết minh họa:
+An illustrative traceability chain:
 
 ```text
-R-O05: Chủ cũ tiếp tục tải tệp sau chuyển giao
-    -> OWN-05: Thu hồi các đường đọc được quản lý trong tối đa 30 giây
-    -> Invalidation cache + kiểm tra tệp + giới hạn liên kết tải
-    -> Kiểm thử bằng phiên và liên kết cũ trên các nút
-    -> Theo dõi độ trễ thu hồi và người xử lý khi vượt ngưỡng
+R-O05: Old owner continues downloading files post-transfer
+    -> OWN-05: Revoke managed read paths within at most 30 seconds
+    -> Cache invalidation + file checks + bounded download links
+    -> Test with old sessions and links across nodes
+    -> Monitor revocation latency and designate responders on breach
 ```
 
-Khi khôi phục từ sao lưu, cần đối soát ownership, thành viên, chia sẻ và các phiên bản thu hồi theo kế hoạch phục hồi. Không giả định dữ liệu sở hữu cũ tự trở thành chính sách truy cập hiện tại. Khi thêm API, đổi mô hình sở hữu hoặc đưa xử lý sang job, phải cập nhật yêu cầu, điểm thực thi và bằng chứng tương ứng.
+When restoring from backups, reconcile ownership, membership, shares, and revocation versions per recovery plan. Do not assume stale ownership data automatically becomes current access policy. When adding APIs, changing ownership models, or offloading work to jobs, update requirements, enforcement points, and evidence accordingly.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Một nhóm mô tả chức năng: “Người tạo được toàn quyền với tài liệu; có thể chuyển `ownerId` bằng API cập nhật; tài liệu con dùng cùng quyền; tài khoản bị xóa thì quản trị viên xử lý.”
+A team describes a feature: “Creators get full control over documents; `ownerId` can be changed via the update API; child documents share the same permissions; if an account is deleted, admins handle it.”
 
-Hãy chuyển mô tả này thành bộ yêu cầu có thể nghiệm thu:
+Turn this description into a verifiable requirements set:
 
-1. Tách người tạo, chủ sở hữu hiện tại, người được chia sẻ và quyền quản trị.
-2. Chọn mô hình sở hữu cá nhân, nhóm hoặc tổ chức; xác định ranh giới tenant và các bất biến.
-3. Viết yêu cầu cho tạo, sửa, chia sẻ, chuyển giao, rời tổ chức và khôi phục.
-4. Chốt quyền của chủ cũ, số phận các chia sẻ và đường tải đã cấp sau chuyển giao.
-5. Định nghĩa giới hạn thu hồi đo được và các trường hợp đồng thời cần kiểm chứng.
-6. Viết ca thử thay ID tài nguyên, chèn owner vào payload, ghép ID cha–con sai và dùng phiên cũ sau chuyển giao.
+1. Separate creator, current owner, shared grantees, and admin rights.
+2. Choose individual, group, or organizational ownership model; define tenant boundaries and invariants.
+3. Write requirements for creating, editing, sharing, transferring, departing the org, and restoring.
+4. Lock down old owner rights, fate of shares, and issued download paths post-transfer.
+5. Define measurable revocation limits and concurrency scenarios to verify.
+6. Write test cases swapping resource IDs, injecting owner in payload, mismatching parent–child IDs, and using old sessions after transfer.
 
-Ví dụ một phần đáp án: API tạo cá nhân lấy chủ từ principal, còn `created_by` giữ người tạo ban đầu. API sửa nội dung không nhận trường đổi chủ. Chuyển giao là hành động riêng, kiểm tra chủ hiện hành, người nhận cùng tenant và phiên bản quan hệ; trạng thái chỉ đổi khi quy trình hoàn tất. Chủ cũ không tự giữ quyền, và mọi đường đọc được quản lý phải đáp ứng giới hạn thu hồi đã cam kết.
+Partial example answer: personal creation API derives owner from principal, while `created_by` retains original creator. Content edit API does not accept owner-changing fields. Transfer is a separate action verifying current owner, same-tenant recipient, and relationship version; state changes only when the workflow completes. Old owners retain no automatic permissions, and all managed read paths meet the committed revocation limit.
 
-Một yêu cầu ownership đủ rõ phải chỉ ra ai có quan hệ gì với tài nguyên, quan hệ cho phép hành động nào, ai được thay đổi quan hệ và cách chứng minh quyền cũ không còn hiệu lực trong phạm vi đã xác định. Khi các phần này được gắn với rủi ro và kiểm thử, quyền sở hữu trở thành một kiểm soát bảo mật có thể thực thi và kiểm chứng.
+A sufficiently clear ownership requirement states who holds which relationship to the resource, which actions that relationship permits, who may change the relationship, and how to prove old permissions expire within the defined scope. When linked to risks and tests, ownership becomes an enforceable and verifiable security control.

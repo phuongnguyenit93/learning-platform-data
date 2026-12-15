@@ -1,122 +1,122 @@
-# Role trong RBAC và quản lý vòng đời danh tính IAM
+# Roles in RBAC and IAM Identity Lifecycle Management
 
-**Role (vai trò)** trong **Role-Based Access Control (RBAC)** là một đơn vị quản lý quyền, đại diện cho **tập permission mà người giữ vai trò được phép thực hiện** theo công việc, chức năng hoặc trách nhiệm. Thay vì cấp từng quyền riêng lẻ cho mọi nhân viên, hệ thống gán **role cho chủ thể**, đồng thời gắn **permission với role**. Nhờ đó tổ chức có thể quản lý, rà soát và thu hồi quyền nhất quán hơn.
+A **role** in **Role-Based Access Control (RBAC)** is an access-governance unit representing the **set of permissions a role holder is allowed to perform** based on job, function, or responsibility. Rather than granting individual permissions to every employee, the system assigns **roles to subjects** while attaching **permissions to roles**. This enables the organization to manage, review, and revoke access more consistently.
 
-Ví dụ một nhân viên hỗ trợ khách hàng có role `support-reader` được đọc ticket của nhóm; trưởng nhóm có thêm role `support-supervisor` để phân công ticket. Tuy nhiên, **có role không có nghĩa được truy cập mọi đối tượng**: ứng dụng còn cần giới hạn theo **tenant, dự án, tài nguyên và điều kiện ABAC**. Trong **Identity and Access Management (IAM)**, role phải được quản lý xuyên suốt vòng đời **Joiner–Mover–Leaver (JML)** để tránh cấp thiếu quyền, tích lũy đặc quyền hoặc duy trì quyền của người đã nghỉ việc.
+For example, a customer support agent holds `support-reader` to read team tickets; a team lead additionally holds `support-supervisor` to assign tickets. However, **holding a role does not imply access to every object**: applications still need limits by **tenant, project, resource, and ABAC conditions**. Within **Identity and Access Management (IAM)**, roles must be managed throughout the **Joiner–Mover–Leaver (JML)** lifecycle to avoid under-provisioning, privilege accumulation, or retaining access for departed users.
 
-## 1. Phân biệt role, permission, entitlement và identity
+## 1. Distinguishing Role, Permission, Entitlement, and Identity
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity** | Danh tính của chủ thể được quản lý | Nhân viên có mã `EMP-2084` |
-| **Account** | Tài khoản ở một hệ thống cụ thể | User `crm-782` trên CRM |
-| **Permission** | Quyền thực hiện hành động với loại tài nguyên/tài nguyên | `ticket.read`, `invoice.approve` |
-| **Role** | Tập permission phục vụ trách nhiệm cụ thể | `support-reader` |
-| **Role assignment** | Liên kết identity/account với role | Lan được gán `support-reader` |
-| **Entitlement** | Quyền lợi/quyền hiệu lực hoặc được gán tại hệ thống đích | Nhóm ứng dụng, role cục bộ, ACL |
-| **Group** | Tập subject/account; có thể được ánh xạ thành role | Nhóm IdP `CRM-Support` |
-| **Policy** | Điều kiện quyết định khi nào được phép truy cập | Chỉ đọc ticket cùng tenant |
+| **Identity** | Identity of a managed subject | Employee with ID `EMP-2084` |
+| **Account** | Account in a specific system | User `crm-782` in CRM |
+| **Permission** | Right to perform an action on a resource type/resource | `ticket.read`, `invoice.approve` |
+| **Role** | Collection of permissions serving a specific responsibility | `support-reader` |
+| **Role assignment** | Binding between an identity/account and a role | Lan assigned `support-reader` |
+| **Entitlement** | Effective or assigned access unit in a target system | Application group, local role, ACL |
+| **Group** | Collection of subjects/accounts; can be mapped to a role | IdP group `CRM-Support` |
+| **Policy** | Rules deciding when access is permitted | Only read tickets in the same tenant |
 
-**Role không hoàn toàn đồng nghĩa group.** Một group có thể gom người dùng để quản trị, phân phối cấu hình hoặc phục vụ quyền ở nhiều ứng dụng; một role biểu diễn tập permission theo mô hình RBAC. Một hệ thống có thể ánh xạ group IdP sang role ứng dụng, nhưng không nên mặc định mọi group đều là role hay mọi role đều được lưu dưới dạng group.
+**A role is not completely synonymous with a group.** A group may collect users for administration, configuration distribution, or permissions across multiple apps; a role represents a permission set in the RBAC model. A system may map an IdP group to an application role, but you should not assume every group is a role or every role is stored as a group.
 
-**Role không tự xác thực người dùng.** IdP và SSO giải quyết đăng nhập; RBAC sử dụng danh tính đã được xác minh cùng trạng thái và thông tin phân quyền để quyết định hành động nào được phép.
+**A role does not authenticate users.** IdP and SSO handle sign-in; RBAC uses the verified identity along with status and authorization data to decide which actions are permitted.
 
-## 2. Mô hình RBAC cốt lõi
+## 2. Core RBAC Model
 
-Các quan hệ thường dùng trong RBAC:
+Common relations used in RBAC:
 
-- **Users/Subjects (U):** những chủ thể được gán role.
-- **Roles (R):** các vai trò nghiệp vụ hoặc kỹ thuật.
-- **Permissions (P):** các cặp hành động/tài nguyên hoặc quyền được định nghĩa.
-- **User–Role Assignment (UA):** quan hệ người dùng được gán vai trò.
-- **Permission–Role Assignment (PA):** quan hệ quyền được gán vào vai trò.
-- **Session:** ngữ cảnh trong đó người dùng có thể kích hoạt một tập role được phép.
+- **Users/Subjects (U):** subjects assigned roles.
+- **Roles (R):** business or technical roles.
+- **Permissions (P):** defined action/resource pairs or rights.
+- **User–Role Assignment (UA):** user-to-role assignment relation.
+- **Permission–Role Assignment (PA):** permission-to-role assignment relation.
+- **Session:** context in which a user may activate a permitted set of roles.
 
 ```mermaid
 flowchart LR
     U[Identity: Lan] -->|User–Role Assignment| R[Role: support-reader]
     R -->|Permission–Role Assignment| P1[Permission: ticket.read]
     R -->|Permission–Role Assignment| P2[Permission: ticket.comment]
-    P1 --> E[Policy enforcement tại API]
+    P1 --> E[Policy enforcement at API]
     P2 --> E
-    E --> C[Kiểm tra tenant / team / trạng thái JML]
-    C --> D[Tài nguyên ticket]
+    E --> C[Check tenant / team / JML status]
+    C --> D[Ticket resource]
 ```
 
-Trong RBAC cơ bản, quyền được định nghĩa độc lập với từng người, giúp tránh cấp thủ công nhiều permission giống nhau. Tuy nhiên, **quyền được gán trong cơ sở dữ liệu không đồng nghĩa quyền thực tế đã có hiệu lực ở mọi ứng dụng**; còn phụ thuộc đồng bộ, phiên, cấu hình và điểm thực thi.
+In basic RBAC, permissions are defined independently of individuals, avoiding manual assignment of identical permissions. However, **a role assigned in a database does not mean effective access is active in every application**; it also depends on synchronization, sessions, configuration, and enforcement points.
 
-## 3. Một role tốt cần có những thuộc tính nào?
+## 3. What Attributes Does a Good Role Need?
 
-Một role có thể được mô tả bằng hợp đồng quản trị:
+A role can be described by a governance contract:
 
-| Thuộc tính | Mục đích | Ví dụ minh họa |
+| Attribute | Purpose | Illustrative Example |
 | --- | --- | --- |
-| `roleId` | Khóa ổn định, tránh nhầm khi đổi tên | `crm.support.reader.v1` |
-| `displayName` | Tên dễ hiểu với người phê duyệt | Support Reader |
-| `description` | Nhu cầu nghiệp vụ mà role đáp ứng | Đọc và bình luận ticket |
-| `permissions` | Tập quyền mà role bao hàm | `ticket.read`, `ticket.comment` |
-| `owner` | Người chịu trách nhiệm rà soát role | CRM application owner |
-| `riskLevel` | Mức độ nhạy cảm và kiểm soát cần có | Standard / Privileged |
-| `eligibilityRules` | Đối tượng đủ điều kiện nhận role | Nhân viên Support còn hiệu lực |
-| `approvalPolicy` | Ai phê duyệt role | Manager hoặc data owner |
-| `validity` | Ngày bắt đầu/hết hạn khi được áp dụng | Quyền dự án 90 ngày |
-| `version` | Theo dõi thay đổi permission trong role | `2026.11` |
+| `roleId` | Stable key, avoiding confusion upon renames | `crm.support.reader.v1` |
+| `displayName` | Friendly name for approvers | Support Reader |
+| `description` | Business need satisfied by the role | Read and comment on tickets |
+| `permissions` | Set of permissions encompassed by the role | `ticket.read`, `ticket.comment` |
+| `owner` | Person accountable for reviewing the role | CRM application owner |
+| `riskLevel` | Sensitivity level and required controls | Standard / Privileged |
+| `eligibilityRules` | Who is eligible to receive the role | Active Support employees |
+| `approvalPolicy` | Who approves the role | Manager or data owner |
+| `validity` | Start/expiration dates when applied | 90-day project access |
+| `version` | Track permission changes within the role | `2026.11` |
 
-Đây là mô hình dữ liệu **minh họa**, không phải schema bắt buộc của chuẩn RBAC hoặc SCIM. Thiết kế thực tế cần phù hợp công cụ IGA/IAM, loại entitlement ở hệ thống đích và chính sách tổ chức.
+This is an **illustrative** data model, not a mandatory RBAC or SCIM schema. Actual design must fit the IGA/IAM tooling, target system entitlement types, and organizational policies.
 
-**Owner của role không nhất thiết là manager trực tiếp của mọi người được gán role.** Role owner chịu trách nhiệm bộ quyền/ý nghĩa nghiệp vụ; manager xác nhận nhu cầu của nhân viên; data owner phê duyệt truy cập dữ liệu nhạy cảm; các nhiệm vụ này có thể phân tách.
+**The role owner is not necessarily the direct manager of everyone assigned the role.** The role owner is responsible for the permission set and business meaning; the manager confirms employee need; the data owner approves sensitive data access; these duties may be separated.
 
-## 4. Tạo role từ nhu cầu công việc, không chỉ từ sơ đồ phòng ban
+## 4. Build Roles from Job Needs, Not Just Org Charts
 
-Một vai trò nên tương ứng với **nhiệm vụ được phép thực hiện**, thay vì chỉ dựa vào chức danh hoặc phòng ban. Hai người có cùng chức danh vẫn có thể được giao những dự án, vùng dữ liệu và trách nhiệm khác nhau.
+A role should correspond to **permitted duties**, rather than solely relying on job titles or departments. Two people with the same job title may still be assigned different projects, data regions, and responsibilities.
 
-Ví dụ:
+Example:
 
-| Role | Permission tiêu biểu | Không bao gồm |
+| Role | Typical Permissions | Excluded |
 | --- | --- | --- |
-| `ticket-reader` | Đọc ticket hợp lệ | Xóa ticket, xuất dữ liệu toàn hệ thống |
-| `ticket-operator` | Đọc, cập nhật, bình luận ticket | Quản lý vai trò người khác |
-| `ticket-supervisor` | Phân công và đánh giá ticket | Quản lý billing |
-| `invoice-preparer` | Tạo chứng từ chờ phê duyệt | Tự phê duyệt chứng từ |
-| `invoice-approver` | Phê duyệt chứng từ được phép | Tự sửa hạn mức phân quyền |
-| `security-auditor` | Đọc log và báo cáo phù hợp | Chỉnh sửa/xóa log |
+| `ticket-reader` | Read valid tickets | Delete tickets, export system-wide data |
+| `ticket-operator` | Read, update, comment on tickets | Manage other users' roles |
+| `ticket-supervisor` | Assign and evaluate tickets | Manage billing |
+| `invoice-preparer` | Create vouchers awaiting approval | Self-approve vouchers |
+| `invoice-approver` | Approve permitted vouchers | Modify authorization limits |
+| `security-auditor` | Read appropriate logs and reports | Edit/delete logs |
 
-**Least privilege** yêu cầu role chỉ chứa tập quyền tối thiểu cần thiết. Nếu `ticket-reader` vô tình có `user.admin`, mọi người được gán role này sẽ nhận đặc quyền dư.
+**Least privilege** requires that a role contain only the minimum necessary permissions. If `ticket-reader` accidentally includes `user.admin`, everyone holding that role receives excess privilege.
 
-Khi thay đổi permission của một role đã có nhiều người dùng, cần đánh giá **blast radius**: cập nhật một lần có thể tác động hàng nghìn account hoặc dịch vụ. Quản lý role phải có version, kiểm thử và phê duyệt phù hợp.
+When modifying permissions of a role already held by many users, assess the **blast radius**: a single update can affect thousands of accounts or services. Role management must include versioning, testing, and appropriate approval.
 
-## 5. Role nghiệp vụ và role kỹ thuật
+## 5. Business Roles and Technical Roles
 
-Nhiều hệ thống phân biệt hai lớp:
+Many systems distinguish two layers:
 
-- **Business role:** mô tả trách nhiệm dễ hiểu với người quản lý, chẳng hạn “Nhân viên hỗ trợ tuyến 1”.
-- **Technical/application role:** thể hiện entitlement cụ thể như `CRM_TICKET_READ`, nhóm AD hoặc quyền ở ứng dụng.
-- **Composite role:** gói nhiều role kỹ thuật hoặc role nghiệp vụ để đơn giản hóa việc cấp quyền, nếu công cụ hỗ trợ.
+- **Business role:** describes a responsibility understandable to managers, such as "Tier 1 Support Agent."
+- **Technical/application role:** represents concrete entitlements such as `CRM_TICKET_READ`, an AD group, or in-app permissions.
+- **Composite role:** bundles multiple technical or business roles to simplify provisioning, if supported by tooling.
 
-Ví dụ business role `Support-Agent` có thể ánh xạ tới `CRM_TICKET_READ`, `KB_ARTICLE_VIEW` và `SUPPORT_DASHBOARD`. **Cần quản lý mapping và phụ thuộc:** nếu một permission trong CRM đổi tên, business role có thể không còn cấp được quyền đầy đủ.
+For instance, the business role `Support-Agent` might map to `CRM_TICKET_READ`, `KB_ARTICLE_VIEW`, and `SUPPORT_DASHBOARD`. **Mappings and dependencies must be managed:** if a permission in CRM is renamed, the business role may fail to grant full access.
 
-**Không nên gộp mọi entitlement vào một role quá lớn.** Một role cho phép cả vận hành, thanh toán, quản trị và xuất dữ liệu sẽ khó xét duyệt, gây rủi ro xung đột nhiệm vụ và đi ngược least privilege.
+**Do not cram all entitlements into one oversized role.** A role allowing operations, billing, administration, and data export is hard to review, creates Segregation of Duties risks, and violates least privilege.
 
-## 6. Role hierarchy và kế thừa quyền
+## 6. Role Hierarchy and Permission Inheritance
 
-Một số mô hình RBAC hỗ trợ **role hierarchy**: vai trò cấp cao hơn kế thừa permission của vai trò cấp thấp hơn. Ví dụ `support-supervisor` có thể kế thừa quyền `support-reader` rồi bổ sung `ticket.assign`.
+Some RBAC models support **role hierarchy**: a higher-level role inherits permissions from lower-level roles. For example, `support-supervisor` may inherit `support-reader` permissions and add `ticket.assign`.
 
 ```mermaid
 flowchart TB
-    S[Role: support-supervisor] -->|Kế thừa quyền| O[Role: support-operator]
-    O -->|Kế thừa quyền| R[Role: support-reader]
+    S[Role: support-supervisor] -->|Inherits permissions| O[Role: support-operator]
+    O -->|Inherits permissions| R[Role: support-reader]
     R --> P1[ticket.read]
     O --> P2[ticket.update]
     S --> P3[ticket.assign]
 ```
 
-Hướng kế thừa phải được định nghĩa rõ theo công cụ; **không tự suy rằng mọi vai trò có chữ “manager” hoặc “senior” đều kế thừa toàn bộ quyền cấp thấp hơn**. Hierarchy quá sâu hoặc có role dùng lại giữa nhiều bộ phận có thể tạo quyền ngoài ý muốn.
+Inheritance direction must be explicitly defined per tool; **do not assume every role containing "manager" or "senior" inherits all lower-level permissions**. Overly deep hierarchies or roles reused across multiple departments can produce unintended access.
 
-Khi rà soát quyền, cần tính **effective permissions**, gồm role trực tiếp, role kế thừa, nhóm lồng nhau, quyền ứng dụng cục bộ và các điều kiện chính sách áp dụng. Chỉ nhìn danh sách role trực tiếp có thể bỏ sót đặc quyền.
+When reviewing access, compute **effective permissions**, including direct roles, inherited roles, nested groups, local app permissions, and applicable policy conditions. Inspecting only direct roles can miss hidden privileges.
 
-## 7. RBAC không thay thế ABAC hoặc kiểm tra tài nguyên
+## 7. RBAC Does Not Replace ABAC or Resource Checks
 
-Một role `order-reader` thường mô tả **được phép đọc loại tài nguyên đơn hàng**, chưa nói rõ **đơn hàng của partner/tenant nào**. Khi phạm vi truy cập phụ thuộc tài nguyên và bối cảnh, kết hợp **Attribute-Based Access Control (ABAC)**.
+An `order-reader` role generally describes **permission to read the order resource type**, without specifying **which partner's or tenant's orders**. When access scope depends on resources and context, combine with **Attribute-Based Access Control (ABAC)**.
 
 ```text
 PERMIT read_order IF
@@ -128,187 +128,187 @@ PERMIT read_order IF
 ELSE DENY
 ```
 
-Đây là **giả mã**, không phải cú pháp RBAC chuẩn. Ứng dụng phải lấy `partner_id`, hợp đồng, role và trạng thái tài khoản từ **nguồn đáng tin**, không tin một trường client có thể tự chỉnh.
+This is **pseudocode**, not standard RBAC syntax. The application must obtain `partner_id`, contracts, roles, and account status from **trusted sources**, never trusting client-editable fields.
 
-Ví dụ B có role `order-reader` trên cổng B2B, nhưng API vẫn phải từ chối truy vấn đơn hàng của partner C. Nếu chỉ kiểm role mà bỏ qua owner tài nguyên, hệ thống có thể mắc lỗi **Broken Object Level Authorization (BOLA/IDOR)**.
+For example, B holds `order-reader` on a B2B portal, yet the API must still deny queries for partner C's orders. Checking only the role while ignoring resource ownership exposes the system to **Broken Object Level Authorization (BOLA/IDOR)**.
 
-## 8. Role assignment: ai được nhận role?
+## 8. Role Assignment: Who Receives a Role?
 
-Việc gán role có thể xuất phát từ:
+Role assignments can originate from:
 
-1. **Birthright access:** bộ quyền cơ bản dựa trên quan hệ, vị trí hoặc nhóm công việc sau Joiner.
-2. **Request-based access:** nhân viên hoặc sponsor yêu cầu, được owner/phê duyệt theo chính sách.
-3. **Project/time-bound access:** quyền có ngày hiệu lực và ngày hết hạn.
-4. **Privileged/JIT access:** quyền đặc biệt cấp trong thời gian ngắn, có kiểm soát.
-5. **Policy-driven assignment:** IAM tính role từ thuộc tính có thẩm quyền, ví dụ department và loại hợp đồng.
+1. **Birthright access:** baseline access set based on engagement, position, or job group after Joiner.
+2. **Request-based access:** requested by employee or sponsor and approved by owners per policy.
+3. **Project/time-bound access:** access with defined effective and expiration dates.
+4. **Privileged/JIT access:** elevated access granted briefly under strict controls.
+5. **Policy-driven assignment:** IAM derives roles from authoritative attributes such as department and contract type.
 
-Không nên coi mọi claim từ IdP hoặc tự khai của client là căn cứ hợp lệ để cấp role. **Authentication thành công không tự trao role**; IAM/IGA cần tính eligibility, áp dụng approval và đối soát.
+Do not treat arbitrary IdP claims or client self-assertions as valid grounds to grant a role. **Successful authentication does not grant a role**; IAM/IGA must compute eligibility, enforce approvals, and reconcile.
 
-Một bản ghi role assignment nên lưu tối thiểu **identity ID, role ID, nguồn cấp, lý do, người phê duyệt, thời điểm bắt đầu/kết thúc, chủ hệ thống và trạng thái**, tương ứng với chính sách riêng tư và kiểm toán.
+A role assignment record should store at minimum **identity ID, role ID, grant source, reason, approver, start/end timestamps, system owner, and status**, aligned with privacy and audit policies.
 
-## 9. Joiner: gán role ban đầu đúng thời điểm
+## 9. Joiner: Timely Initial Role Assignment
 
-Một luồng Joiner minh họa:
+An illustrative Joiner flow:
 
-1. HRIS xác nhận danh tính, tình trạng quan hệ và ngày bắt đầu làm việc.
-2. IAM tạo identity ổn định, thực hiện identity proofing/enrollment phù hợp.
-3. Policy RBAC xác định business role, ánh xạ tới technical entitlement.
-4. Owner phê duyệt role nhạy cảm; role cơ bản được cấp theo quy tắc đã duyệt.
-5. Connector/SCIM tạo hoặc cập nhật account, group, entitlement ở hệ thống đích.
-6. Đảm bảo quyền chỉ hiệu lực **đúng ngày/giờ bắt đầu được phép**.
-7. Đọc lại trạng thái đích và kiểm tra thao tác được phép/bị cấm.
+1. HRIS confirms identity, engagement status, and start date.
+2. IAM creates a stable identity and performs appropriate identity proofing/enrollment.
+3. RBAC policy determines business roles and maps them to technical entitlements.
+4. Owners approve sensitive roles; baseline roles are granted per approved rules.
+5. Connectors/SCIM create or update accounts, groups, and entitlements in target systems.
+6. Ensure permissions take effect **only on the permitted start date/time**.
+7. Read back target state and test allowed/forbidden operations.
 
-Ví dụ Lan vào bộ phận Support. Lan nhận `support-reader` từ ngày hiệu lực, nhưng `customer-export-admin` cần phê duyệt riêng. **Tạo account sớm không có nghĩa được kích hoạt quyền sớm**.
+For example, Lan joins Support. Lan receives `support-reader` on the effective date, whereas `customer-export-admin` requires separate approval. **Creating an account early does not mean activating permissions early.**
 
-Nếu hệ thống không hỗ trợ gán role trực tiếp, có thể ánh xạ qua group IdP/AD và connector. Tuy nhiên, cần xác minh group đã tới ứng dụng và role thực tế tương ứng, không chỉ tin workflow “success”.
+If a system does not support direct role assignment, mapping via IdP/AD groups and connectors can be used. Still, verify the group reached the application and maps to the right role, rather than merely trusting a "success" workflow status.
 
-## 10. Mover: không chỉ bổ sung role mới
+## 10. Mover: Not Just Adding New Roles
 
-Mover là tình huống có rủi ro **role accumulation**: người dùng chuyển vị trí, được thêm role mới nhưng role cũ chưa bị gỡ.
+Mover carries the risk of **role accumulation**: users change positions, gain new roles, yet old roles are never removed.
 
-| Tình huống | Desired state sau Mover | Điều cần xác minh |
+| Scenario | Desired State After Mover | What to Verify |
 | --- | --- | --- |
-| Finance sang Analytics | Có `analytics-reader`, mất `invoice-approver` | Không còn quyền phê duyệt hóa đơn tại ERP |
-| Support thường sang Supervisor | Thêm quyền phân công, giữ quyền đọc cần thiết | Không có quyền xuất toàn bộ dữ liệu ngoài policy |
-| Chuyển dự án A sang B | Chỉ truy cập tài nguyên B, trừ ngoại lệ bàn giao | ACL và điều kiện ABAC dự án A đã hết hiệu lực |
-| Chuyển khỏi vị trí admin | Thu hồi role đặc quyền, credential và phiên liên quan | Không còn đường quản trị qua token cũ |
+| Finance to Analytics | Has `analytics-reader`, loses `invoice-approver` | No longer able to approve invoices in ERP |
+| Regular Support to Supervisor | Gains assignment permissions, retains necessary read access | Lacks out-of-policy full data export |
+| Moving from Project A to B | Accesses only B resources, barring handover exception | Project A ACLs and ABAC conditions have expired |
+| Leaving an admin position | Revoke privileged roles, credentials, and related sessions | No admin access via old tokens |
 
-Quy trình đúng là **tính lại tập role mong muốn**, so với role thực tế và xử lý cả **thêm quyền thiếu** lẫn **gỡ quyền dư**. Khi có giai đoạn bàn giao, quyền tạm thời cần lý do, owner và **thời hạn rõ ràng**; không biến ngoại lệ thành vai trò vĩnh viễn.
+The proper process is to **recompute the desired role set**, compare against actual roles, and handle both **adding missing access** and **removing excess access**. During handover periods, temporary access requires a reason, owner, and **clear expiration**; never let exceptions become permanent roles.
 
-Nếu role lưu tại ứng dụng đích hoặc ACL được cấp trực tiếp, gỡ nhóm tại IdP có thể **chưa thu hồi toàn bộ quyền**. Cần đối soát ở chính hệ thống tài nguyên.
+If roles reside locally in target apps or ACLs are granted directly, removing an IdP group may **not revoke all access**. Reconcile directly at the resource system.
 
-## 11. Leaver: thu hồi role và khả năng truy cập thực tế
+## 11. Leaver: Revoking Roles and Real Access Capability
 
-Khi nhân viên hoặc đối tác chấm dứt quan hệ, IAM phải xóa hoặc vô hiệu hóa những role không còn căn cứ cùng các đường truy cập liên quan.
+When an employee or partner ends their relationship, IAM must remove or disable unjustified roles and associated access paths.
 
-| Lớp | Hành động | Lý do |
+| Layer | Action | Reason |
 | --- | --- | --- |
-| **IdP/SSO** | Disable account và ngăn đăng nhập mới | Ngăn xác thực mới |
-| **SCIM/connector** | Deprovision user/group/role theo hỗ trợ | Thu hồi entitlement tại ứng dụng |
-| **Role/ACL cục bộ** | Gỡ quyền được cấp trực tiếp | Tránh quyền tồn dư ngoài connector |
-| **Session/cookie** | Thu hồi hoặc kiểm tra quyền hiệu lực theo chính sách | Phiên tạo trước Leaver có thể còn hoạt động |
-| **Access/refresh token** | Thu hồi khi hỗ trợ, kiểm soát hạn và điều kiện tiếp tục truy cập | JWT tự chứa có thể tồn tại tới hết hạn |
-| **Credential kỹ thuật** | Thu hồi quyền cá nhân đối với secret/PAM và chuyển owner workload | Tránh lối vào qua account dịch vụ |
+| **IdP/SSO** | Disable account and block new logins | Prevent new authentication |
+| **SCIM/connector** | Deprovision user/group/role as supported | Revoke application entitlements |
+| **Local role/ACL** | Remove directly granted access | Avoid residual access outside connectors |
+| **Session/cookie** | Revoke or validate current permissions per policy | Sessions created before Leaver may still be active |
+| **Access/refresh token** | Revoke where supported; control lifetimes and access checks | Self-contained JWTs can remain valid until expiry |
+| **Technical credentials** | Revoke personal access to secrets/PAM and transfer workload owner | Prevent entry via service accounts |
 
-**Role bị gỡ trên IdP không có nghĩa mọi phiên và token ứng dụng hết hiệu lực tức thì.** Ứng dụng cần thực thi authorization với quyền hiện hành hoặc kiểm soát thời gian tồn tại session phù hợp. Leaver hoàn tất khi **quyền không còn hiệu lực tại tài nguyên** và có bằng chứng readback/kiểm tra.
+**Removing a role at the IdP does not immediately invalidate all application sessions and tokens.** Applications must enforce authorization against current permissions or keep session lifetimes appropriately bounded. Leaver is complete when **access no longer works at the resource** with readback/verification evidence.
 
-## 12. SoD: các role không được kết hợp
+## 12. SoD: Roles That Must Not Be Combined
 
-**Segregation of Duties (SoD)** giúp giảm nguy cơ một người đồng thời thực hiện các bước xung đột trong quy trình nghiệp vụ.
+**Segregation of Duties (SoD)** reduces the risk of one person performing conflicting steps in a business process.
 
-Ví dụ:
+Example:
 
-- `payment-creator`: tạo yêu cầu thanh toán.
-- `payment-approver`: phê duyệt yêu cầu thanh toán.
-- Theo chính sách SoD, một người không được đồng thời có cả hai role trong phạm vi gây xung đột.
+- `payment-creator`: creates payment requests.
+- `payment-approver`: approves payment requests.
+- Under SoD policy, one person must not hold both roles within the conflicting scope.
 
-Có thể có hai loại ràng buộc:
+There are two constraint types:
 
-- **Static SoD (SSD):** không cho cùng một chủ thể được gán đồng thời các role xung đột.
-- **Dynamic SoD (DSD):** hạn chế kích hoạt hoặc sử dụng đồng thời các role trong phiên/hành động theo quy tắc.
+- **Static SoD (SSD):** forbids simultaneously assigning conflicting roles to the same subject.
+- **Dynamic SoD (DSD):** restricts simultaneous activation or use of conflicting roles in a session/action per rules.
 
-Ngoài SoD theo role, ứng dụng có thể cần **kiểm tra ở cấp giao dịch**: ngay cả khi người dùng có các vai trò hợp lệ theo thời điểm, không nên cho phép tự phê duyệt chứng từ do chính mình tạo nếu chính sách không cho phép.
+Beyond role-based SoD, applications may need **transaction-level checks**: even if a user validly holds roles over time, they must not self-approve a document they created when policy forbids it.
 
-Không gỡ bỏ SoD chỉ vì một yêu cầu khẩn. Nếu cần ngoại lệ, phải có quyền hạn, lý do, thời hạn, kiểm tra độc lập và audit.
+Do not disable SoD merely for an urgent request. If an exception is needed, require authorization, justification, time limits, independent review, and auditing.
 
-## 13. Role explosion và kỹ thuật thiết kế lại
+## 13. Role Explosion and Redesign Techniques
 
-**Role explosion** xảy ra khi số vai trò tăng nhanh vì tổ chức tạo role riêng cho mọi kết hợp department × dự án × chi nhánh × cấp bậc. Điều này khiến phê duyệt, review và audit trở nên khó hiểu.
+**Role explosion** occurs when the number of roles grows rapidly because the organization creates distinct roles for every combination of department × project × branch × rank. This makes approvals, reviews, and audits hard to understand.
 
-Ví dụ không nên tạo hàng trăm role như `reader-projectA-north`, `reader-projectB-south`, `reader-projectC-east` nếu khác biệt chỉ là **thuộc tính phạm vi tài nguyên**.
+For instance, avoid creating hundreds of roles like `reader-projectA-north`, `reader-projectB-south`, `reader-projectC-east` when the only difference is **a resource scope attribute**.
 
-Hướng khắc phục:
+Remediation:
 
-1. Giữ role diễn đạt **chức năng**: `report-reader`, `ticket-operator`.
-2. Dùng ABAC để giới hạn **dự án/tenant/khu vực** theo dữ liệu đáng tin.
-3. Phân nhóm business role và technical entitlement có owner rõ.
-4. Loại bỏ role không còn người dùng hoặc trùng tập permission.
-5. Kiểm thử hiệu quả kế thừa, SoD và tác động thay đổi.
-6. Không biến role thành một kho chứa mọi ngoại lệ cá nhân.
+1. Keep roles expressing **functions**: `report-reader`, `ticket-operator`.
+2. Use ABAC to constrain **project/tenant/region** from trusted data.
+3. Group business roles and technical entitlements with clear owners.
+4. Retire unused roles or roles with duplicate permission sets.
+5. Test inheritance effects, SoD, and change impact.
+6. Do not turn roles into dumping grounds for personal exceptions.
 
-Ngược lại, role quá ít hoặc quá rộng gây **over-privileging**. Thiết kế tốt cân bằng độ hạt, khả năng hiểu của người phê duyệt và độ phức tạp triển khai.
+Conversely, too few or overly broad roles cause **over-privileging**. Good design balances granularity, approver comprehension, and implementation complexity.
 
-## 14. IdP, SSO, SCIM và role ứng dụng
+## 14. IdP, SSO, SCIM, and Application Roles
 
 ```mermaid
 flowchart TD
-    HR[HRIS / nguồn quan hệ] --> IGA[IAM / IGA tính role mong muốn]
-    IGA --> IDP[IdP / AD: group và thuộc tính]
-    IGA --> SCIM[SCIM / connector provision account/group]
+    HR[HRIS / engagement source] --> IGA[IAM / IGA computes desired roles]
+    IGA --> IDP[IdP / AD: groups and attributes]
+    IGA --> SCIM[SCIM / connector provisions accounts/groups]
     IDP --> SSO[OIDC / SAML / SSO]
-    SSO --> APP[Ứng dụng đích]
+    SSO --> APP[Target application]
     SCIM --> APP
-    APP --> AUTHZ[RBAC/ABAC tại API và dữ liệu]
+    APP --> AUTHZ[RBAC/ABAC at API and data]
     AUTHZ --> AUDIT[Audit / Reconciliation]
     AUDIT --> IGA
 ```
 
-- **IdP** xác thực và có thể cung cấp group/claim cho ứng dụng.
-- **SSO/OIDC/SAML** cho phép liên kết đăng nhập; **ID token không phải access token cho API**.
-- **SCIM** tạo/cập nhật user và group nếu provider hỗ trợ; không phải giao thức thực thi role runtime chung cho mọi SaaS.
-- **Ứng dụng** ánh xạ group/claim hoặc role cục bộ thành permission thực tế.
-- **IAM/IGA** quản lý eligibility, phê duyệt, hạn hiệu lực và review.
-- **Authorization** phải chạy tại backend/API, không chỉ ẩn nút giao diện.
+- **IdP** authenticates and can supply groups/claims to applications.
+- **SSO/OIDC/SAML** federates login; **OIDC ID tokens are not API access tokens**.
+- **SCIM** creates/updates users and groups if supported by the provider; it is not a universal runtime role-enforcement protocol for all SaaS.
+- **Applications** map groups/claims or local roles to actual permissions.
+- **IAM/IGA** governs eligibility, approvals, validity periods, and reviews.
+- **Authorization** must run in the backend/API, not merely by hiding UI buttons.
 
-Ví dụ user thuộc nhóm `Finance` ở IdP, nhưng ERP có role `invoice-approver` gán thủ công. Nếu người dùng Mover và nhóm IdP bị bỏ, role ERP vẫn có thể tồn tại. **Readback entitlement ở ERP** là bằng chứng quan trọng.
+For example, a user belongs to the `Finance` group in the IdP, yet the ERP has a manually assigned `invoice-approver` role. If the user moves and the IdP group is removed, the ERP role may still remain. **Entitlement readback in the ERP** is vital evidence.
 
-## 15. Role dành cho partner và service account
+## 15. Roles for Partners and Service Accounts
 
-### Partner identity
+### Partner Identity
 
-Một người dùng B2B được partner IdP xác thực vẫn cần role do **chủ ứng dụng/nhà tài trợ hợp đồng** phê duyệt. Role thường gắn với **partner ID, tenant, dự án và ngày hết hạn**. Không cấp quyền chỉ vì người dùng được IdP đối tác xác thực thành công.
+A B2B user authenticated by a partner IdP still needs roles approved by the **application owner/contract sponsor**. Roles typically bind to **partner ID, tenant, project, and expiration date**. Never grant permissions solely because the partner IdP authenticated the user.
 
-Khi hợp đồng hết hạn, hệ thống cung cấp phải chủ động thu hồi role và phiên, không hoàn toàn phụ thuộc vào việc đối tác khóa account.
+When the contract expires, the providing system must proactively revoke roles and sessions rather than relying solely on the partner locking their account.
 
-### Service/workload identity
+### Service/Workload Identity
 
-Role của service account nên mô tả chức năng máy cần thực hiện, ví dụ `billing-report-reader`, thay vì dùng `admin` tiện lợi. Một workload có thể cần scope API, ranh giới môi trường và owner riêng.
+Service account roles should describe the machine function required, such as `billing-report-reader`, instead of a convenient `admin`. Workloads may require separate API scopes, environment boundaries, and owners.
 
-Không gắn vòng đời role workload trực tiếp với ngày làm việc của người tạo job. Khi kỹ sư nghỉ việc, cần chuyển owner, thu hồi quyền cá nhân đối với secret/CI-CD và đánh giá quyền kỹ thuật, thay vì xóa ngay workload chưa được kiểm tra phụ thuộc.
+Do not tie workload role lifecycles directly to the employment dates of the job creator. When an engineer leaves, transfer ownership, revoke personal access to secrets/CI-CD, and review technical permissions rather than immediately deleting an active workload without checking dependencies.
 
-## 16. Access review và account reconciliation
+## 16. Access Review and Account Reconciliation
 
-Để bảo đảm role đúng theo JML, tổ chức cần đối soát định kỳ và theo sự kiện:
+To ensure roles remain accurate under JML, organizations need periodic and event-driven reconciliation:
 
-1. **Desired state:** tập role hợp lệ theo HR, chính sách, phê duyệt và ngoại lệ còn hạn.
-2. **Observed state:** role, group, ACL và entitlement thực tế ở IdP/AD/ứng dụng.
-3. **Correlation:** liên kết đúng account đích với identity gốc bằng ID ổn định.
-4. **Difference:** xác định role thiếu, role dư, role xung đột và tài khoản mồ côi.
-5. **Remediation:** provision, deprovision hoặc điều tra ngoại lệ theo độ nhạy cảm.
-6. **Verification:** đọc lại tại đích, kiểm tra **positive** và **negative authorization**.
-7. **Audit:** lưu nguồn sự kiện, version chính sách, owner, kết quả và thời gian hoàn tất.
+1. **Desired state:** valid role set per HR, policy, approvals, and unexpired exceptions.
+2. **Observed state:** actual roles, groups, ACLs, and entitlements in IdP/AD/applications.
+3. **Correlation:** accurately link target accounts to canonical identities using stable IDs.
+4. **Difference:** identify missing roles, excess roles, conflicting roles, and orphan accounts.
+5. **Remediation:** provision, deprovision, or investigate exceptions by sensitivity.
+6. **Verification:** read back at target, testing **positive** and **negative authorization**.
+7. **Audit:** record event source, policy version, owner, outcome, and completion time.
 
-**Không tự động xóa tất cả role khác bộ quyền cơ bản** nếu tồn tại quyền tạm thời hợp lệ đã được phê duyệt. Nhưng cũng không để một ngoại lệ không owner, không hạn và không review trở thành đặc quyền tồn dư.
+**Do not automatically delete every role differing from baseline** if valid approved temporary access exists. Yet never allow an exception with no owner, no expiration, and no review to become standing privilege.
 
-## 17. Rủi ro và chỉ số cần theo dõi
+## 17. Risks and Metrics to Track
 
-| Rủi ro | Biểu hiện | Biện pháp |
+| Risk | Symptom | Mitigation |
 | --- | --- | --- |
-| **Role accumulation** | Mover chỉ cộng quyền mới | Recompute desired roles, thu hồi cũ |
-| **Role explosion** | Hàng trăm role khác nhau chỉ bởi dự án | Phân tách role chức năng và ABAC |
-| **Over-privileged role** | Role cơ bản chứa quyền admin/export | Least privilege và role owner review |
-| **SoD violation** | Vừa tạo vừa duyệt thanh toán | SSD/DSD và kiểm tra giao dịch |
-| **Stale group/token** | Role đã gỡ nhưng phiên còn claim cũ | Kiểm soát TTL, revoke, policy runtime |
-| **Orphan assignment** | Role không còn identity/owner | Reconciliation và cleanup có kiểm soát |
-| **Cross-tenant access** | Role hợp lệ nhưng đọc dữ liệu tenant khác | ABAC/tenant enforcement tại backend |
-| **Privilege drift** | Permission role bị tăng không phê duyệt | Versioning, change review và audit |
+| **Role accumulation** | Mover only adds new roles | Recompute desired roles, revoke old ones |
+| **Role explosion** | Hundreds of roles differing only by project | Separate functional roles and ABAC |
+| **Over-privileged role** | Basic role includes admin/export permissions | Least privilege and role owner review |
+| **SoD violation** | Both creating and approving payments | SSD/DSD and transaction checks |
+| **Stale group/token** | Role removed yet session keeps old claims | Control TTLs, revoke, runtime policy |
+| **Orphan assignment** | Role has no valid identity/owner | Controlled reconciliation and cleanup |
+| **Cross-tenant access** | Valid role reads another tenant's data | Backend ABAC/tenant enforcement |
+| **Privilege drift** | Role permissions expanded without approval | Versioning, change review, and audit |
 
-Chỉ số nên theo dõi gồm **tỷ lệ assignment có owner**, **số role đặc quyền**, **số quyền dư sau Mover**, **thời gian thu hồi sau Leaver**, **số vi phạm SoD**, **tỷ lệ role không còn người sử dụng**, **số ngoại lệ quá hạn** và **độ bao phủ reconciliation tại ứng dụng đích**. Một role admin tồn dư có thể rủi ro cao hơn hàng nghìn role cơ bản được đồng bộ chính xác.
+Metrics to track include **percentage of assignments with owners**, **number of privileged roles**, **excess permissions after Mover**, **time to revoke after Leaver**, **number of SoD violations**, **percentage of unused roles**, **count of overdue exceptions**, and **reconciliation coverage at target applications**. One lingering admin role can pose higher risk than thousands of accurately synced basic roles.
 
-## 18. Tình huống tự kiểm tra
+## 18. Self-Check Scenarios
 
-**Tình huống A:** Một nhân viên có role `order-reader`. Có được đọc đơn hàng của mọi partner không? **Không mặc nhiên.** Cần kiểm tra tenant, hợp đồng và policy ABAC.
+**Scenario A:** An employee has the `order-reader` role. Can they read orders for every partner? **Not by default.** Tenant, contract, and ABAC policies must be checked.
 
-**Tình huống B:** Nhân viên được chuyển từ Finance sang Analytics, đã thêm `analytics-reader` nhưng vẫn có `invoice-approver`. Mover đã hoàn tất chưa? **Chưa.** Phải thu hồi role cũ và kiểm chứng ở ERP.
+**Scenario B:** An employee moves from Finance to Analytics, receives `analytics-reader`, yet retains `invoice-approver`. Is Mover complete? **No.** The old role must be revoked and verified in the ERP.
 
-**Tình huống C:** Gỡ một người khỏi group IdP `Finance` nhưng ứng dụng vẫn có role tương ứng gán trực tiếp. Có thể kết luận role bị thu hồi chưa? **Chưa.** Cần đối soát entitlement thực tế tại ứng dụng.
+**Scenario C:** Someone is removed from the `Finance` IdP group, yet the app still holds a directly assigned role. Can you conclude the role is revoked? **No.** Actual entitlements must be reconciled at the application.
 
-**Tình huống D:** Một role chứa cả `payment-create` và `payment-approve`. Cần xem xét điều gì? **Xung đột nhiệm vụ SoD** và nguy cơ tự phê duyệt.
+**Scenario D:** A single role contains both `payment-create` and `payment-approve`. What must be examined? **SoD conflict** and self-approval risk.
 
-**Tình huống E:** Một người đăng nhập bằng MFA mạnh. Có được tự động cấp role quản trị không? **Không.** MFA xác minh/giảm rủi ro đăng nhập, còn role cần được phê duyệt theo policy.
+**Scenario E:** Someone signs in using strong MFA. Should they automatically receive an admin role? **No.** MFA verifies/reduces sign-in risk, whereas roles require policy approval.
 
-**Tình huống F:** Service account của job có role `system-admin` nhưng chỉ cần đọc báo cáo. Hướng xử lý? **Giảm về role/quyền đọc tối thiểu**, kiểm tra phụ thuộc và giữ owner rõ ràng.
+**Scenario F:** A job's service account holds `system-admin` while only needing to read reports. How to handle? **Reduce to the minimum read role/permissions**, verify dependencies, and maintain clear ownership.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Role trong RBAC** là tập quyền được gói theo trách nhiệm và được **gán cho subject**, giúp quản trị thay vì cấp permission tùy ý từng người. Role cần **owner, nội dung permission, điều kiện eligibility, phê duyệt, hạn hiệu lực và kiểm toán**; đồng thời phải kết hợp **ABAC/kiểm tra tài nguyên** để giới hạn tenant và dữ liệu. Trong **IAM Joiner–Mover–Leaver**, phối hợp **IdP/SSO, SCIM/connector, RBAC/ABAC, quản lý service identity và reconciliation** giúp cấp đúng role, gỡ role cũ và chứng minh không còn quyền truy cập tồn dư.
+**A role in RBAC** is a bundle of permissions grouped by responsibility and **assigned to subjects**, enabling governance rather than ad-hoc per-person permission grants. Roles need **owners, permission definitions, eligibility conditions, approvals, validity periods, and auditing**, and must pair with **ABAC/resource checks** to enforce tenant and data boundaries. Within **IAM Joiner–Mover–Leaver**, coordinating **IdP/SSO, SCIM/connectors, RBAC/ABAC, service identity management, and reconciliation** ensures the right roles are granted, old roles are removed, and no residual access remains.

@@ -1,139 +1,139 @@
-# Vault administrator separation
+# Vault Administrator Separation
 
-## 1. Phân tách quản trị viên vault là gì?
+## 1. What Is Vault Administrator Separation?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), vault bảo vệ credential của tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Người vận hành vault có thể cần duy trì tính sẵn sàng, cấu hình tích hợp hoặc xử lý sự cố, nhưng không vì thế mà cần sử dụng mọi tài khoản được lưu trong vault.
+In Privileged Access Management (PAM), a vault protects credentials for administrative accounts, service accounts, and sensitive infrastructure. Vault operators may need to maintain availability, configure integrations, or troubleshoot incidents, yet do not need to use every account stored in the vault.
 
-**Vault administrator separation** là thiết kế phân tách trách nhiệm và quyền hạn giữa những người hoặc dịch vụ quản trị vault, quản lý policy, sử dụng credential, quản lý khóa, phục hồi hệ thống và kiểm tra bằng chứng. Mục tiêu là hạn chế khả năng một chủ thể tự tạo ra, sử dụng rồi che giấu một quyền đặc biệt.
+**Vault administrator separation** is the design separating responsibilities and privileges among those who administer the vault, manage policies, use credentials, manage keys, recover the system, and review evidence. The goal is limiting any single subject's ability to self-create, use, and conceal a special privilege.
 
-Một ví dụ về kết quả mong muốn:
+An example of the desired outcome:
 
-> Người vận hành được kiểm tra sức khỏe và thực hiện tác vụ bảo trì đã được phép, nhưng không được tự sửa policy để đọc credential production. Người đề nghị mở rộng quyền không tự phê duyệt yêu cầu đó. Người kiểm toán đọc được bằng chứng nhưng không được sửa credential hoặc xóa dấu vết.
+> An operator can inspect service health and perform permitted maintenance tasks, but cannot modify policies to read production credentials. A requester seeking broader permissions cannot approve that request themselves. An auditor can read evidence, but cannot alter credentials or delete traces.
 
-Đây là một yêu cầu về quyền thực tế, không chỉ là đặt ba tài khoản có tên khác nhau. Nếu cùng một người giữ mọi tài khoản và có thể tự cấp lại quyền, tác dụng phân tách còn rất hạn chế.
+This is a requirement on effective privileges, not merely creating three accounts with different names. If the same person holds all accounts and can re-grant themselves permissions, separation provides minimal benefit.
 
-### Ba khái niệm liên quan
+### Three Related Concepts
 
-| Khái niệm | Câu hỏi chính |
+| Concept | Core Question |
 |---|---|
-| Least privilege | Mỗi chủ thể có đúng những quyền cần cho nhiệm vụ không? |
-| Separation of duties — SoD | Những nhiệm vụ hoặc quyền kết hợp nguy hiểm có được tách không? |
-| Dual control / phê duyệt độc lập | Một hành động nhạy cảm có cần một bên đủ thẩm quyền khác tham gia trước khi thực hiện không? |
+| Least privilege | Does each subject hold only the rights needed for their duties? |
+| Separation of duties — SoD | Are dangerous combinations of tasks or permissions separated? |
+| Dual control / independent approval | Does a sensitive action require another authorized party's participation before execution? |
 
-Ba cơ chế bổ trợ nhau. Một tài khoản có ít quyền vẫn có thể nằm trong một tổ hợp nguy hiểm; một ticket có hai người tham gia cũng chưa tạo ra dual control kỹ thuật nếu người thực thi có thể bỏ qua ticket và gọi API trực tiếp.
+The three mechanisms reinforce each other. A low-privilege account can still participate in a dangerous combination; a ticket involving two people does not create technical dual control if the executor can bypass the ticket and call the API directly.
 
-## 2. Xác định phạm vi bảo đảm trước khi chia role
+## 2. Define Assurance Scope Before Splitting Roles
 
-Cần tách rõ quyền ở API của vault với quyền điều khiển hệ thống chạy vault. Một người không có quyền đọc secret qua API vẫn có thể có khả năng thay binary, cài plugin, đổi cấu hình xác thực, đọc bộ nhớ hoặc phục hồi dữ liệu vào một hệ thống do mình kiểm soát.
+Clearly separate vault API rights from control over the system running the vault. Someone lacking permission to read secrets via the API may still be able to swap binaries, install plugins, alter auth configs, read memory, or restore data into a system they control.
 
-Vì vậy, không nên khẳng định “vault admin không thể lấy secret” chỉ dựa trên role trong giao diện. Thiết kế cần chỉ ra quyền nào bị ngăn bằng kỹ thuật, quyền nào được kiểm soát bằng quy trình và những thành phần nào vẫn thuộc miền tin cậy đặc biệt.
+Therefore, never assert "a vault admin cannot extract secrets" solely based on UI roles. The design must identify which rights are blocked technically, which are governed procedurally, and which components remain in a special trust domain.
 
-Những tình huống cần đưa vào phân tích gồm:
+Scenarios to include in analysis:
 
-- Quản trị viên vô tình sửa policy hoặc connector sai phạm vi.
-- Tài khoản quản trị bị chiếm dụng rồi dùng để tự mở rộng quyền.
-- Một người cố tình dùng kết hợp nhiều quyền để đọc hoặc sử dụng credential.
-- Quản trị viên hạ tầng hoặc pipeline thay mã chạy bên trong vault/broker.
-- Người quản lý backup và khóa phục hồi dữ liệu ngoài phạm vi cho phép.
-- Nhiều chủ thể thông đồng, hoặc một người kiểm soát cả danh tính phê duyệt lẫn danh tính thực thi.
+- An administrator accidentally edits a policy or connector with the wrong scope.
+- An administrative account is compromised and used to self-expand privileges.
+- Someone deliberately combines multiple privileges to read or use credentials.
+- An infrastructure administrator or pipeline replaces code running inside the vault/broker.
+- A backup and key manager restores data outside the permitted scope.
+- Multiple subjects collude, or one person controls both the approving identity and the executing identity.
 
-### Những lớp quyền phải xem cùng nhau
+### Privilege Layers That Must Be Examined Together
 
 ```mermaid
 flowchart TB
-    I[Danh tính / nhóm / quyền phát hành token] --> P[Policy và quyền quản trị vault]
-    P --> S[Đọc hoặc sử dụng credential]
-    C[Cấu hình broker / connector / plugin] --> S
-    H[Hạ tầng / runtime / pipeline triển khai] --> C
+    I[Identities / groups / token issuance rights] --> P[Vault policies and admin rights]
+    P --> S[Read or use credentials]
+    C[Broker / connector / plugin configs] --> S
+    H[Infrastructure / runtime / deployment pipeline] --> C
     H --> S
-    K[Khóa / backup / restore] --> S
-    P --> A[Bằng chứng và giám sát]
+    K[Keys / backup / restore] --> S
+    P --> A[Evidence and monitoring]
     C --> A
     H --> A
     K --> A
 ```
 
-Sơ đồ thể hiện những đường cần phân tích, không khẳng định mọi sản phẩm đều cho phép các thao tác này theo cùng một cách. Mỗi đường phải được xác minh theo khả năng triển khai: ai được thực hiện, điều kiện gì, có phê duyệt độc lập không và bằng chứng nằm ở đâu.
+The diagram illustrates paths to analyze, not a claim that every product enables these operations identically. Each path must be verified against implementation capabilities: who can execute it, under what conditions, whether independent approval exists, and where evidence resides.
 
-## 3. Xây dựng danh mục thao tác quản trị
+## 3. Building an Inventory of Administrative Operations
 
-Trước khi tạo role, cần chia công việc thành thao tác cụ thể. Quyền tên chung như `administrator` hoặc `manage` thường che khuất những hành động có mức tác động khác nhau.
+Before creating roles, break work down into concrete operations. Generic permissions named `administrator` or `manage` often obscure actions with vastly different impacts.
 
-| Miền công việc | Ví dụ thao tác | Rủi ro cần xem xét |
+| Work Domain | Example Operations | Risks to Consider |
 |---|---|---|
-| Vận hành dịch vụ | Xem sức khỏe, khởi động lại, thay cấu hình được phép | Gián đoạn truy cập; quyền thay runtime có thể dẫn tới tiếp cận secret |
-| Quản trị policy | Tạo rule, sửa ACL, thay nhóm được truy cập | Tự cấp quyền hoặc mở rộng phạm vi cho chủ thể khác |
-| Quản trị danh tính | Cấu hình nguồn xác thực, mapping role, phát hành/thu hồi token | Giả mạo hoặc tạo một danh tính được tin cậy |
-| Quản lý secret | Tạo, ghi phiên bản, đọc, dùng, xóa, di chuyển | Lộ credential, mất dữ liệu, phá ánh xạ policy |
-| Rotation và tích hợp | Sửa connector, chọn tài khoản đích, thay credential | Đổi nhầm tài khoản, đưa secret đến đích không tin cậy |
-| Quản lý khóa | Dùng, thay, vô hiệu hoặc khôi phục khóa theo cơ chế | Mất khả năng truy cập hoặc tạo đường giải mã/phục hồi |
-| Backup và restore | Tạo, tải, phục hồi, thay đích phục hồi | Nhân bản secret và policy sang miền khác |
-| Quản lý bằng chứng | Cấu hình đích log, quyền xem, thời hạn lưu | Che giấu hành vi hoặc lộ nội dung nhạy cảm |
-| Truy cập khẩn cấp | Kích hoạt role cứu hộ hoặc credential phục hồi | Vượt các ràng buộc thông thường nếu không được kiểm soát |
+| Service operations | View health, restart, update permitted configs | Service disruption; runtime modification rights can lead to secret access |
+| Policy administration | Create rules, edit ACLs, change authorized groups | Self-granting rights or widening scope for other subjects |
+| Identity administration | Configure auth sources, role mappings, issue/revoke tokens | Impersonating or creating a trusted identity |
+| Secret management | Create, write versions, read, use, delete, move | Credential exposure, data loss, breaking policy bindings |
+| Rotation and integrations | Edit connectors, choose target accounts, rotate credentials | Changing the wrong account, sending secrets to untrusted targets |
+| Key management | Use, rotate, disable, or recover keys per mechanism | Loss of access or creating decryption/recovery paths |
+| Backup and restore | Create, download, restore, choose restore target | Cloning secrets and policies into another domain |
+| Evidence management | Configure log destinations, read permissions, retention | Concealing actions or exposing sensitive content |
+| Emergency access | Activate rescue roles or recovery credentials | Bypassing normal constraints if left uncontrolled |
 
-Một số thao tác cần tách nhỏ hơn. Ví dụ, quyền yêu cầu rotation không nhất thiết phải có quyền xuất credential; quyền xem trạng thái connector không nên bao gồm quyền sửa đích kết nối. Khả năng tách đến đâu tùy sản phẩm và cơ chế thực thi.
+Some operations require finer splitting. For example, permission to request rotation need not include permission to export credentials; viewing connector status should not include editing target connection addresses. Splitting granularity depends on the product and enforcement mechanisms.
 
-## 4. Thiết kế vai trò theo nhiệm vụ
+## 4. Designing Roles by Duty
 
-Bảng dưới đây là mô hình trách nhiệm mong muốn để thiết kế, không phải danh sách role có sẵn của một nhà cung cấp. Những quyền gián tiếp ở hạ tầng vẫn phải được đánh giá riêng.
+The table below is a target responsibility model for design, not a vendor's built-in role list. Indirect infrastructure privileges still require separate evaluation.
 
-| Vai trò | Quyền trực tiếp cần có | Quyền cần tách hoặc hạn chế |
+| Role | Direct Permissions Needed | Permissions to Separate or Restrict |
 |---|---|---|
-| Người vận hành vault | Quan sát sức khỏe, thực hiện tác vụ vận hành trong phạm vi | Đọc mọi secret, tự cấp role, tự tắt audit hoặc thay code tùy ý |
-| Người soạn policy | Đề xuất và kiểm tra policy theo tài nguyên được giao | Tự phê duyệt và phát hành mọi thay đổi nhạy cảm |
-| Người phê duyệt | Xác nhận thay đổi/yêu cầu trong phạm vi trách nhiệm | Tự sử dụng credential hoặc tự duyệt yêu cầu của mình |
-| Chủ tài nguyên / secret | Xác nhận nhu cầu, consumer, quyền và vòng đời | Quản trị toàn bộ vault hoặc secret của đơn vị khác |
-| Dịch vụ rotation | Thay credential cho những tài khoản đích được giao | Sửa policy, chọn đích tùy ý hoặc xuất mọi secret |
-| Người dùng / workload | Dùng đúng credential hay kết nối cho nhiệm vụ | Quản trị vault, liệt kê toàn kho hoặc lấy credential khác |
-| Người kiểm toán | Đọc bằng chứng và metadata cần thiết | Sửa policy, đọc secret nếu không có nhu cầu riêng, xóa log |
-| Người giữ quyền khóa / khôi phục | Tham gia tác vụ khóa và phục hồi được phân công | Một mình kiểm soát đủ mọi thành phần để vượt quy trình |
-| Quản trị hạ tầng | Quản lý hạ tầng theo nhiệm vụ được phê duyệt | Quyền truy cập runtime không giám sát, triển khai code ngoài quy trình |
+| Vault operator | Observe health, perform scoped operational tasks | Reading all secrets, self-assigning roles, disabling audit, or arbitrary code changes |
+| Policy author | Propose and validate policies for assigned resources | Self-approving and publishing all sensitive changes |
+| Approver | Confirm changes/requests within responsibility scope | Self-using credentials or self-approving own requests |
+| Resource / secret owner | Confirm needs, consumers, rights, and lifecycle | Administering the entire vault or another unit's secrets |
+| Rotation service | Rotate credentials for assigned target accounts | Editing policies, picking arbitrary targets, or exporting all secrets |
+| User / workload | Use the exact credential or connection for a task | Administering vault, listing entire store, or fetching other credentials |
+| Auditor | Read required evidence and metadata | Editing policies, reading secrets unless specifically required, deleting logs |
+| Key / recovery custodian | Participate in assigned key and recovery tasks | Single-handedly controlling enough components to bypass process |
+| Infrastructure admin | Manage infrastructure per approved tasks | Unmonitored runtime access, out-of-process code deployment |
 
-Không phải tổ chức nào cũng có đủ người cho chín vai trò riêng biệt. Có thể kết hợp một số nhiệm vụ ít xung đột, nhưng cần nhận diện những tổ hợp không được phép và áp dụng kiểm soát phù hợp. Không nên ghi một sơ đồ nhiều role rồi bỏ qua việc cùng một người giữ toàn bộ quyền hiệu lực.
+Not every organization has enough staff for nine separate roles. Low-conflict duties may be combined, provided prohibited combinations are identified and suitable controls are applied. Never draw a multi-role diagram while ignoring that the same person holds all effective privileges.
 
-Quyền workload cũng thuộc mô hình này. Một automation dùng để cấu hình policy có thể có tác động lớn hơn nhiều người vận hành, dù nó không có giao diện đăng nhập tương tác.
+Workload rights also belong in this model. An automation configuring policies can wield greater impact than many human operators despite having no interactive login UI.
 
-## 5. Nhận diện những tổ hợp quyền nguy hiểm
+## 5. Identifying Dangerous Privilege Combinations
 
-Phân tách nhiệm vụ phải xét cả quyền trực tiếp lẫn quyền có thể đạt được qua một hoặc nhiều bước.
+Separation of duties must evaluate both direct rights and rights reachable in one or more steps.
 
-| Tổ hợp quyền | Đường vượt kiểm soát có thể xảy ra |
+| Privilege Combination | Possible Control-Bypass Path |
 |---|---|
-| Sửa policy + tự gán role | Tự cấp quyền dùng hoặc đọc credential |
-| Quản lý nhóm danh tính + phê duyệt truy cập | Thêm mình vào nhóm đủ điều kiện rồi phê duyệt quyền |
-| Sửa connector + dùng credential | Đổi đích hoặc hành vi connector để đưa secret ra ngoài |
-| Triển khai plugin/runtime + quản lý vận hành | Chạy code có thể quan sát secret trong thời gian xử lý |
-| Đọc backup + kiểm soát khóa/restore | Phục hồi secret ngoài miền quản trị dự kiến |
-| Thực hiện hành động nhạy cảm + xóa/tắt audit | Khó phát hiện và điều tra hành vi |
-| Đề nghị + tự phê duyệt + tự phát hành | Một người có thể hoàn tất toàn bộ đường cấp quyền |
+| Edit policy + self-assign role | Self-grant permissions to use or read credentials |
+| Manage identity groups + approve access | Add self to eligible group and approve access |
+| Edit connector + use credentials | Change connector target or behavior to exfiltrate secrets |
+| Deploy plugins/runtime + operate service | Run code able to observe secrets during processing |
+| Read backups + control keys/restore | Restore secrets outside intended management domain |
+| Perform sensitive action + delete/disable audit | Hinders detection and investigation |
+| Request + self-approve + self-publish | One person completes the entire granting chain |
 
-Không phải mọi tổ hợp luôn dẫn tới khai thác thành công trong mọi sản phẩm. Bảng là cơ sở để kiểm tra quyền và cơ chế thực thi thật, thay vì chỉ đánh dấu hai role có tên khác nhau.
+Not every combination guarantees successful exploitation in every product. The table is a basis for verifying real permissions and enforcement mechanisms rather than merely checking off two roles with different names.
 
-### SoD tĩnh và SoD theo từng giao dịch
+### Static SoD vs. Transaction-Level SoD
 
-- **SoD tĩnh:** ngăn một chủ thể đồng thời giữ những role xung đột, chẳng hạn role phát hành policy production và role phê duyệt cùng phạm vi.
-- **SoD theo giao dịch:** cho phép một người tham gia nhiều loại công việc, nhưng không được phê duyệt chính yêu cầu mình tạo hoặc thực hiện trong cùng giao dịch.
+- **Static SoD:** prevents a subject from simultaneously holding conflicting roles, such as production policy publisher and approver for the same scope.
+- **Transaction-level SoD:** lets a person participate in multiple task types, but forbids approving a request they created or executed within the same transaction.
 
-Khi kiểm tra độc lập, cần dựa vào danh tính người chịu trách nhiệm, không chỉ username. Hai tài khoản do cùng một người điều khiển không tự tạo thành hai người phê duyệt độc lập. Với danh tính máy, cần xét người hoặc hệ thống nào có thể điều khiển automation đó.
+When checking independence, rely on the accountable person's identity, not just usernames. Two accounts controlled by the same individual do not make two independent approvers. For machine identities, inspect which person or system controls that automation.
 
-Cũng cần kiểm tra nhóm lồng nhau, role kế thừa, quyền ở cấp cha, token dài hạn và quyền tạm chưa bị gỡ. Một role nhìn có vẻ đúng nhưng quyền hiệu lực lại rộng hơn mô hình phân công sẽ làm kiểm soát mất tác dụng.
+Also inspect nested groups, inherited roles, parent-level rights, long-lived tokens, and unrevoked temporary permissions. A role that looks narrow on paper yet holds broader effective privileges undermines the control.
 
-## 6. Biến phê duyệt thành điều kiện thực thi
+## 6. Turning Approval into an Enforcement Condition
 
-Đối với thay đổi nhạy cảm, quy trình có thể yêu cầu người khác phê duyệt trước khi phát hành. Nhưng ticket được duyệt chỉ có giá trị cưỡng chế khi đường thực thi thật buộc phải kiểm tra điều kiện đó hoặc được kiểm soát tương đương.
+For sensitive changes, workflows may require another person's approval before publishing. However, an approved ticket provides enforcement only when the real execution path is forced to verify that condition or is equivalently controlled.
 
-Một luồng mẫu cho thay đổi policy production:
+Sample flow for a production policy change:
 
-1. Người đề nghị mô tả lý do, chủ thể được cấp quyền, secret/tài nguyên, hành động và thời hạn.
-2. Hệ thống lưu phiên bản hoặc dấu nhận diện nội dung được đề nghị để tránh phê duyệt một bản rồi phát hành bản khác.
-3. Người đủ thẩm quyền, khác người đề nghị theo quy tắc SoD, kiểm tra phạm vi và tác động.
-4. Điểm phát hành xác minh phê duyệt còn hiệu lực, đúng nội dung, đúng phạm vi và chưa bị thu hồi.
-5. Một danh tính thực thi chuyên dụng triển khai đúng thay đổi đã được chấp nhận trong phạm vi quyền của nó.
-6. Hệ thống ghi trạng thái thực thi, phiên bản policy và kiểm tra kết quả; thay đổi sai hoặc lỗi được xử lý theo kế hoạch.
+1. The requester describes justification, granted subject, secret/resource, action, and duration.
+2. The system records a version or content digest of the proposed change to prevent approving one version and publishing another.
+3. An authorized approver, distinct from the requester per SoD rules, reviews scope and impact.
+4. The publishing point verifies the approval is valid, matches the exact content and scope, and has not been revoked.
+5. A dedicated execution identity deploys the exact accepted change within its privilege scope.
+6. The system records execution status, policy version, and verification results; failed or erroneous changes follow the plan.
 
-Nếu người đề nghị vẫn có thể trực tiếp gọi API sửa policy ngoài luồng này, cần bỏ hoặc hạn chế đường đó, hoặc ghi nhận rõ mức bảo đảm chỉ là quy trình. Bảo vệ cổng phê duyệt không đủ nếu quyền sửa database cấu hình, pipeline hoặc danh tính triển khai vẫn cho phép bỏ qua.
+If the requester can still directly call a policy-edit API outside this flow, remove or restrict that path, or explicitly record that assurance is procedural only. Guarding the approval gate is insufficient if config-database edits, pipelines, or deployment identities allow bypassing it.
 
-### Ví dụ một hợp đồng thay đổi
+### Example Change Contract
 
 ```json
 {
@@ -149,211 +149,211 @@ Nếu người đề nghị vẫn có thể trực tiếp gọi API sửa policy
 }
 ```
 
-Đây là dữ liệu minh họa, không phải schema sản phẩm hoặc một bằng chứng xác thực tự thân. Engine cần kiểm tra nguồn tin cậy, liên kết phê duyệt với đúng nội dung, thẩm quyền của các bên, thời hạn và chống sử dụng lại ngoài phạm vi.
+This is illustrative data, not a product schema or self-authenticating proof. The engine must verify trusted origin, bind approval to exact content, verify party authority, check expiration, and prevent out-of-scope reuse.
 
-## 7. JIT/JEA cho công việc quản trị vault
+## 7. JIT/JEA for Vault Administrative Work
 
-Người quản trị không nhất thiết cần giữ đặc quyền mạnh thường trực. Có thể tách quyền quan sát thường ngày khỏi những quyền được kích hoạt tạm cho tác vụ cụ thể.
+Administrators do not necessarily need standing high privileges. Routine observation rights can be separated from privileges temporarily activated for specific tasks.
 
-Ví dụ, một kỹ sư được xem sức khỏe dịch vụ thường xuyên. Khi cần bảo trì production, họ yêu cầu role bảo trì trong một khoảng thời gian có giới hạn, qua xác thực và phê duyệt phù hợp. Role đó chỉ cho các tác vụ cần thiết, không tự bao gồm quyền đọc secret hoặc phát hành policy.
+For instance, an engineer views service health regularly. When production maintenance is required, they request a maintenance role for a limited window via appropriate authentication and approval. That role allows only needed tasks and does not implicitly include reading secrets or publishing policies.
 
-| Công việc | Phạm vi quyền gợi ý | Điều kiện cần kiểm tra |
+| Task | Suggested Privilege Scope | Conditions to Verify |
 |---|---|---|
-| Xem sức khỏe | Chỉ số vận hành và metadata được phép | Không lộ secret qua endpoint chẩn đoán |
-| Bảo trì có kế hoạch | Tác vụ quản trị đã được định nghĩa | Đúng cửa sổ, phạm vi, khả năng khôi phục và bằng chứng |
-| Rotation thủ công | Tài khoản đích và thao tác cụ thể | Connector đúng phạm vi, kết quả được xác minh |
-| Sửa mapping danh tính | Cấu hình cụ thể có tác động được đánh giá | Phê duyệt độc lập và kiểm tra chống tự nâng quyền |
-| Khôi phục khẩn cấp | Quyền cứu hộ tối thiểu khả thi | Điều kiện kích hoạt, lưu bằng chứng và đối soát sau dùng |
+| View health | Operational metrics and allowed metadata | No secret leakage via diagnostic endpoints |
+| Planned maintenance | Defined administrative tasks | Right window, scope, recoverability, and evidence |
+| Manual rotation | Specific target account and operation | Properly scoped connector, verified result |
+| Edit identity mappings | Specific configuration with assessed impact | Independent approval and anti-self-escalation checks |
+| Emergency recovery | Minimum viable rescue rights | Activation conditions, evidence retention, post-use reconciliation |
 
-JEA chỉ có ý nghĩa khi giới hạn được cưỡng chế. Một menu tác vụ hẹp nhưng vẫn mở được shell toàn quyền trên máy chủ vault có thể không bảo đảm phạm vi mong muốn. Quyền thao tác với runtime cũng cần được tính đến ngay cả khi không có quyền đọc secret qua API.
+JEA is meaningful only when boundaries are enforced. A narrow task menu that still allows dropping into a full-privilege shell on the vault host may fail to maintain the intended scope. Runtime manipulation rights must be counted even without API secret-read rights.
 
-Đến hạn JIT, không chỉ xóa role trong giao diện. Cần xem token quản trị, phiên API, phiên shell và quyền ở hạ tầng có còn hiệu lực không. Hệ thống phải phân biệt đã yêu cầu thu hồi với đã xác minh thu hồi.
+At JIT expiration, do not merely remove the role in the UI. Check whether admin tokens, API sessions, shell sessions, and infrastructure privileges remain active. Systems must distinguish requesting revocation from verifying revocation.
 
-Quyền tạm cũng không thay thế SoD. Cấp toàn quyền trong một thời gian ngắn vẫn có thể cho phép một người tự sửa policy, lấy credential và thay dấu vết nếu những đường đó không được tách.
+Temporary rights also do not replace SoD. Granting full privileges for a short window can still let someone edit policies, grab credentials, and alter traces if those paths are not separated.
 
-## 8. Phân tách quyền khóa, mở vault và phục hồi
+## 8. Separating Key, Unlock, and Recovery Privileges
 
-Quản lý khóa là một miền trách nhiệm riêng vì khóa có thể quyết định khả năng giải mã, mở dịch vụ hoặc khôi phục dữ liệu. Tuy vậy, vai trò của từng loại khóa khác nhau giữa các kiến trúc.
+Key management is a separate responsibility domain because keys can govern decryption, service unlocking, or data recovery. Yet the role of each key type varies across architectures.
 
-| Cơ chế | Điều nó có thể hỗ trợ | Điều không nên tự suy ra |
+| Mechanism | What It Can Support | What Should Not Be Inferred |
 |---|---|---|
-| Mã hóa dữ liệu lưu trữ | Bảo vệ dữ liệu khi bị lấy khỏi đường truy cập bình thường | Mọi quản trị viên runtime đều không thể tiếp cận plaintext |
-| KMS/HSM | Kiểm soát sử dụng và bảo vệ khóa theo khả năng triển khai | Người điều khiển dịch vụ có quyền gọi giải mã không thể lạm dụng |
-| Chia quyền giữ vật liệu mở/khôi phục theo ngưỡng | Tránh một người riêng lẻ có đủ vật liệu cho tác vụ đó | Mọi lần đọc secret đều cần cùng số người tham gia |
-| Nhiều người phê duyệt một thay đổi | Giảm hành động đơn phương nếu được cưỡng chế đúng | Có chống thông đồng hoặc chống quyền bypass tuyệt đối |
+| Encryption at rest | Protects data when taken outside normal access paths | No runtime administrator can access plaintext |
+| KMS/HSM | Controls key usage and protects keys per implementation | Service controllers with decrypt calls cannot abuse them |
+| Threshold split of unlock/recovery material | Prevents one individual from holding full material for that task | Every secret read requires the same quorum |
+| Multi-party approval for changes | Reduces unilateral actions when enforced properly | Absolute immunity against collusion or bypass paths |
 
-Ví dụ, một cơ chế cần hai trong ba người giữ phần vật liệu khôi phục có thể bảo vệ một tác vụ mở hoặc phục hồi cụ thể. Nó không tự có nghĩa hai người phải chấp nhận từng yêu cầu đọc secret sau khi dịch vụ đã hoạt động. Ngược lại, quy trình hai người phê duyệt policy cũng không thay thế việc bảo vệ khóa.
+For example, a mechanism requiring two of three custodians holding recovery material shares can protect a specific unlock or recovery action. It does not mean two people must approve each secret-read request after the service is running. Conversely, a two-person policy-approval workflow does not replace key protection.
 
-Cần ghi rõ ai giữ phần nào, cách xác minh người tham gia, nơi lưu, cách thay thế khi mất quyền hoặc nghỉ việc và cách thử khả năng khôi phục. Những người giữ phần vật liệu khác nhau phải thực sự độc lập theo yêu cầu; lưu mọi phần dưới một tài khoản cloud hoặc một người quản trị có thể làm mất ý nghĩa ngưỡng.
+Document who holds each share, how participants are verified, storage locations, replacement on role change or departure, and recovery testing. Different share custodians must be genuinely independent as required; storing all shares under one cloud account or administrator defeats the threshold intent.
 
-Không lưu vật liệu khôi phục chỉ trong chính vault mà nó dùng để mở lại. Phải có phương án truy cập trong kịch bản lỗi dự kiến, được bảo vệ phù hợp và không tạo bản sao không kiểm soát.
+Never store recovery material solely inside the very vault it is meant to reopen. There must be an access plan for expected failure scenarios, suitably protected without creating uncontrolled copies.
 
-### Backup và restore cũng là quyền tiếp cận secret
+### Backup and Restore Are Also Secret-Access Privileges
 
-Một người có thể không đọc được secret production qua API nhưng có quyền lấy backup rồi restore vào hệ thống mình quản trị. Vì vậy, cần xem xét riêng người tạo/tải backup, người quản lý khóa, người cho phép restore và người điều khiển đích restore.
+Someone unable to read production secrets via API may still hold rights to take backups and restore them into a system they control. Consequently, review separately who creates/downloads backups, who manages keys, who authorizes restores, and who controls the restore destination.
 
-Restore có thể khôi phục cả policy, token hoặc cấu hình xác thực tùy loại dữ liệu. Quy trình phải xác định phần nào được phục hồi, phần nào cần cấp lại và cách ngăn mở lại quyền đã bị thu hồi.
+Restores may bring back policies, tokens, or auth configs depending on data types. Procedures must define what is restored, what must be reissued, and how revoked permissions are prevented from reopening.
 
-Ngoài ra, backup cũ có thể không còn khớp credential đã được đổi tại đích. Phục hồi kho lưu trữ thành công chưa chứng minh tài khoản quản trị hoặc ứng dụng đã hoạt động đúng; cần đối soát credential và trạng thái hệ thống đích trước khi nghiệm thu.
+Furthermore, older backups may no longer match credentials rotated on targets. Successfully restoring the datastore does not prove admin or application accounts work properly; reconcile credentials and target states before acceptance.
 
-## 9. Bảo vệ bằng chứng khỏi người thực hiện hành động
+## 9. Protecting Evidence from the Actor Performing the Action
 
-Nếu một quản trị viên có thể thực hiện hành động nhạy cảm rồi xóa mọi log liên quan, việc phân tách còn thiếu một thành phần quan trọng. Cần thiết kế quyền ghi, đọc, cấu hình và xóa bằng chứng phù hợp với những người quản trị khác nhau.
+If an administrator can perform a sensitive action and erase all related logs, separation lacks a critical component. Design write, read, configuration, and deletion rights for evidence appropriately across different administrators.
 
-Những nguyên tắc thực tế gồm:
+Practical principles include:
 
-- Chuyển sự kiện đến nơi lưu được bảo vệ theo phạm vi quyền khác khi yêu cầu cần.
-- Hạn chế người thực hiện thao tác thay đổi cấu hình audit hoặc xóa bằng chứng.
-- Ghi lại chính các thay đổi đích log, quyền log, thời hạn lưu và trạng thái ngừng thu thập.
-- Dùng cơ chế bảo vệ tính toàn vẹn, lưu giữ và kiểm soát truy cập theo khả năng nền tảng.
-- Theo dõi độ trễ, lỗi chuyển sự kiện và khoảng trống bằng chứng thay vì chỉ kiểm tra có file log hay không.
+- Ship events to storage protected under a separate privilege scope when required.
+- Restrict who can alter audit configuration or delete evidence.
+- Log changes to log destinations, log permissions, retention periods, and collection outages themselves.
+- Use integrity, retention, and access-control mechanisms supported by the platform.
+- Monitor forwarding latency, delivery errors, and evidence gaps rather than merely checking whether a log file exists.
 
-Một kho log được gọi là “immutable” vẫn cần xem ai được thay policy lưu giữ, quản trị tài khoản hạ tầng hoặc xóa cả tài nguyên. Không nên tuyên bố chống sửa tuyệt đối nếu cùng một chủ thể vẫn kiểm soát toàn bộ những lớp này.
+An "immutable" log store still requires checking who can alter retention policies, administer the infrastructure account, or delete the entire resource. Never claim absolute tamper-proofing if the same subject controls all those layers.
 
-Tính toàn vẹn của bản ghi đã nhận không bảo đảm một thành phần bị xâm nhập đã tạo ra đầy đủ sự kiện đúng. Có thể cần đối chiếu thêm dấu vết từ hệ thống danh tính, pipeline, hạ tầng, tài nguyên đích và các điểm thực thi độc lập.
+Integrity of received records does not guarantee a compromised component generated complete, accurate events. Cross-checking traces from identity systems, pipelines, infrastructure, target resources, and independent enforcement points may be required.
 
-| Sự kiện | Bằng chứng cần cân nhắc |
+| Event | Evidence to Consider |
 |---|---|
-| Cấp role quản trị | Ai đề nghị/phê duyệt, chủ thể nhận, phạm vi, thời hạn, nguồn cấp |
-| Phát hành policy | Phiên bản, nội dung được nhận diện, người tham gia, danh tính thực thi và kết quả |
-| Dùng secret hoặc broker | Chủ thể, secret/tài nguyên, hành động, quyết định và kết quả thực thi |
-| Thay connector/plugin | Phiên bản, cấu hình đích, quy trình triển khai và quyền đi kèm |
-| Tác vụ khóa/restore | Người tham gia, phạm vi, điều kiện kích hoạt, đích và kết quả xác nhận |
-| Thu hồi | Thời điểm yêu cầu, điểm thực thi, token/phiên/quyền được xử lý và phần chưa xác minh |
-| Break-glass | Lý do, danh tính, hành động, thời hạn, thông báo và đối soát sau dùng |
+| Granting admin role | Requester/approver, receiving subject, scope, duration, granting source |
+| Publishing policy | Version, identified content, participants, execution identity, outcome |
+| Using secret or broker | Subject, secret/resource, action, decision, execution outcome |
+| Editing connector/plugin | Version, target config, deployment process, accompanying permissions |
+| Key/restore operations | Participants, scope, activation conditions, destination, confirmation result |
+| Revocation | Request timestamp, enforcement point, tokens/sessions/rights handled, unverified remainder |
+| Break-glass | Justification, identity, actions, duration, alerts, post-use reconciliation |
 
-Không ghi password, token đầy đủ, private key hoặc vật liệu khôi phục vào log để chứng minh thao tác. Metadata và bản ghi phiên cũng cần quyền đọc phù hợp. Người kiểm toán không mặc nhiên cần giá trị credential để xác nhận rằng quyền đã được cấp đúng.
+Never log passwords, full tokens, private keys, or recovery material to prove an operation. Metadata and session records also require suitable read permissions. Auditors do not inherently need credential values to confirm rights were granted properly.
 
-## 10. Kiểm soát vòng đời quyền và thay đổi quản trị
+## 10. Controlling Permission Lifecycles and Administrative Changes
 
-Phân tách nhiệm vụ có thể đúng khi triển khai rồi dần sai khi nhân sự đổi vai trò, nhóm lồng nhau thay đổi hoặc automation được bổ sung quyền. Cần quản lý quyền hiệu lực xuyên suốt vòng đời.
+Separation of duties may be sound at deployment and gradually erode as staff change roles, nested groups shift, or automations accumulate permissions. Manage effective privileges throughout the lifecycle.
 
-### Khi cấp hoặc thay đổi quyền
+### When Granting or Changing Permissions
 
-1. Xác nhận danh tính, người chịu trách nhiệm và nhiệm vụ cần thực hiện.
-2. Xác định role, phạm vi tài nguyên, môi trường và thời hạn.
-3. Kiểm tra xung đột với quyền đã có, kể cả quyền qua nhóm, hạ tầng, pipeline, khóa và backup.
-4. Hoàn tất phê duyệt trong phạm vi được ủy quyền.
-5. Cấp quyền qua đường được kiểm soát và xác minh quyền hiệu lực.
-6. Ghi bằng chứng cùng cách thu hồi và lịch rà soát.
+1. Confirm identity, accountable owner, and task to be performed.
+2. Define role, resource scope, environment, and duration.
+3. Check conflicts against existing permissions, including via groups, infrastructure, pipelines, keys, and backups.
+4. Complete approvals within authorized scope.
+5. Grant permissions via controlled paths and verify effective privileges.
+6. Record evidence alongside revocation method and review schedule.
 
-Thay đổi role không chỉ là thao tác trong vault. Một người được thêm vào nhóm ở nhà cung cấp danh tính có thể tự động nhận quyền quản trị vault. Do đó, quyền sửa nhóm, claim, trust và token phát hành cũng phải nằm trong phạm vi SoD.
+Role changes are not solely vault operations. Adding someone to a group in the identity provider may automatically grant vault admin privileges. Therefore, rights to edit groups, claims, trusts, and issued tokens must also fall inside SoD scope.
 
-Với automation, cần xác định ai có thể sửa code, cấu hình hoặc secret khởi tạo của nó. Một danh tính triển khai được cấp quyền hẹp vẫn có thể bị điều khiển sai nếu mọi kỹ sư đều sửa được bước pipeline chạy với danh tính đó.
+For automation, determine who can alter its code, configuration, or bootstrap secrets. A narrowly scoped deployment identity can still be misdirected if any engineer can modify the pipeline step running under that identity.
 
-### Khi chuyển việc hoặc thu hồi
+### Upon Role Change or Revocation
 
-Phải xử lý những role không còn phù hợp, token quản trị, phiên đang tồn tại, quyền ở hạ tầng và vật liệu khôi phục liên quan. Không nên chỉ vô hiệu tài khoản đăng nhập rồi bỏ qua token đã được cấp trước đó hoặc khóa mà người đó từng giữ.
+Address obsolete roles, admin tokens, existing sessions, infrastructure rights, and related recovery material. Never simply disable a login account while leaving previously issued tokens or held keys untouched.
 
-Nếu có nguy cơ credential đặc biệt đã bị biết hoặc sao chép, cần luân chuyển theo quy trình kiểm soát tác động. Việc gỡ thành viên nhóm không làm một bản sao credential ở ngoài hệ thống tự mất hiệu lực.
+If there is risk a privileged credential was known or copied, rotate it under an impact-controlled process. Removing group membership does not invalidate a credential copy outside the system.
 
-Rà soát định kỳ nên kiểm tra quyền hiệu lực và sử dụng thực tế, không chỉ danh sách role danh nghĩa. Những role chưa dùng, quyền vượt phạm vi, quyền tạm quá hạn và ngoại lệ không còn chủ sở hữu cần được xử lý.
+Periodic reviews should inspect effective permissions and actual usage, not merely nominal role lists. Unused roles, out-of-scope rights, overdue temporary grants, and unowned exceptions must be resolved.
 
-## 11. Bootstrap và break-glass có kiểm soát
+## 11. Controlled Bootstrap and Break-Glass
 
-Giai đoạn khởi tạo vault có thể cần một quyền rất mạnh để cấu hình nguồn danh tính, policy và các cơ chế quản trị ban đầu. Nếu credential khởi tạo hoặc quyền tương đương bị giữ lại không kiểm soát, nó trở thành đường vượt mọi phân tách đã xây dựng.
+Vault initialization may require a very powerful privilege to configure initial identity sources, policies, and governance controls. If initialization credentials or equivalent privileges remain uncontrolled, they become a bypass around every separation built.
 
-Sau bootstrap, cần xử lý quyền khởi tạo theo khả năng nền tảng: giảm quyền, thu hồi hoặc bảo quản dưới cơ chế khẩn cấp đã được thiết kế. Phải xác minh không còn script, file cấu hình hoặc pipeline nào phụ thuộc quyền khởi tạo rộng để chạy thường ngày.
+Post-bootstrap, handle initialization privileges per platform capability: reduce scope, revoke, or secure under designed emergency governance. Verify no routine script, config file, or pipeline depends on broad bootstrap privileges.
 
-### Thiết kế đường khẩn cấp
+### Designing the Emergency Path
 
-Break-glass được dùng khi quy trình bình thường không đáp ứng được một tình huống khẩn cấp dự kiến, chẳng hạn nguồn danh tính không sẵn sàng hoặc cấu hình sai làm mất quyền quản trị. Nó không nên là tài khoản toàn quyền dùng tiện cho công việc thường ngày.
+Break-glass is used when normal processes cannot handle an expected emergency, such as an unavailable identity source or a misconfiguration locking out administration. It must never become an everyday convenience admin account.
 
-Cần xác định:
+Define:
 
-- Điều kiện kích hoạt và người đủ thẩm quyền quyết định.
-- Danh tính hoặc credential nào được dùng, nơi bảo vệ và cách lấy khi hệ thống trung tâm lỗi.
-- Phạm vi, thời hạn và các tác vụ thực sự cần thiết.
-- Mức tham gia độc lập khả thi trong kịch bản, cùng phương án nếu một bên không sẵn sàng.
-- Cách lưu bằng chứng, cảnh báo và đối soát khi kênh tập trung bị gián đoạn.
-- Cách đóng quyền, xử lý phiên/token và luân chuyển credential sau sử dụng khi cần.
+- Activation conditions and authorized decision-makers.
+- Which identity or credential is used, where it is protected, and how it is retrieved when central systems fail.
+- Scope, duration, and genuinely required tasks.
+- Feasible independent participation in that scenario, plus fallback if one party is unavailable.
+- How evidence, alerts, and reconciliation are preserved when central channels are disrupted.
+- How privileges are closed, sessions/tokens handled, and credentials rotated post-use when needed.
 
-Nếu mục tiêu là xử lý lỗi nguồn danh tính, không thể chỉ dựa vào việc đăng nhập chính nguồn đó để lấy credential cứu hộ. Tương tự, yêu cầu phê duyệt qua một dịch vụ đang hỏng cần có phương án đã được chấp thuận trước.
+If the goal is handling an identity-source outage, retrieval of the rescue credential cannot depend solely on logging into that very source. Likewise, requiring approval via a broken service needs a pre-approved contingency.
 
-Không nên tạo ngoại lệ ngầm kiểu “khi policy engine lỗi thì cấp toàn quyền”. Đường khẩn cấp cần được nhận diện như một phần của mô hình quyền, có chủ sở hữu và được thử theo phạm vi phù hợp.
+Avoid implicit exceptions like "grant full access whenever the policy engine fails." Emergency paths must be recognized as part of the authorization model, with owners and appropriately scoped drills.
 
-## 12. Kiểm chứng việc phân tách bằng các tình huống cụ thể
+## 12. Verifying Separation Through Concrete Scenarios
 
-Kiểm chứng phải trả lời cả hai mặt: người được giao nhiệm vụ có làm được việc cần thiết không, và có thể tự vượt sang quyền xung đột không. Các tình huống sau là hướng dẫn thiết kế kiểm tra trong môi trường được phép, không phải thao tác tự động thực hiện trên hệ thống thật.
+Verification must answer both sides: can assigned staff perform required duties, and can they cross into conflicting privileges? The scenarios below guide test design in authorized environments, not automated execution against live systems.
 
-| Tình huống | Kết quả mong đợi theo mô hình phân tách |
+| Scenario | Expected Outcome per Separation Model |
 |---|---|
-| Người vận hành xem sức khỏe dịch vụ | Thành công mà không trả giá trị secret |
-| Người vận hành gọi trực tiếp API đọc secret ngoài phạm vi | Bị từ chối, không chỉ bị ẩn nút trên giao diện |
-| Người soạn policy tự phát hành thay đổi nhạy cảm của mình | Không hoàn tất nếu thiếu phê duyệt độc lập bắt buộc |
-| Nội dung policy thay đổi sau phê duyệt | Phê duyệt cũ không dùng cho nội dung mới ngoài phạm vi đã chấp nhận |
-| Người quản trị dev gán cho mình role production | Bị chặn theo phạm vi và nguồn cấp quyền |
-| Connector rotation thay credential đúng tài khoản | Thành công và có xác nhận ở đích |
-| Connector nhận một đích tùy ý ngoài danh mục | Bị từ chối trước khi thực hiện |
-| Người kiểm toán cố sửa policy hoặc xóa log | Bị từ chối theo quyền đã thiết kế |
-| Role JIT hết hạn khi token quản trị còn tồn tại | Yêu cầu mới/phiên/token được xử lý theo cơ chế thu hồi đã xác định |
-| Một người riêng lẻ thử tác vụ phục hồi cần nhiều bên | Không thể hoàn tất nếu không đủ điều kiện thực thi thật |
-| Người vận hành thử tắt audit hoặc đổi đích log | Bị chặn hoặc phải đi qua đường quản trị độc lập được quy định |
-| Automation bị thay code nhưng dùng danh tính phát hành policy | Kiểm soát pipeline ngăn code chưa được phép chạy với quyền đó |
+| Operator views service health | Succeeds without returning secret values |
+| Operator calls secret-read API directly out of scope | Denied, not merely hidden in the UI |
+| Policy author publishes own sensitive change | Cannot complete without mandatory independent approval |
+| Policy content changes after approval | Prior approval does not apply to altered out-of-scope content |
+| Dev admin assigns self a production role | Blocked by scope and entitlement source |
+| Rotation connector rotates right account credential | Succeeds with target confirmation |
+| Connector receives arbitrary out-of-catalog target | Denied before execution |
+| Auditor tries to edit policy or delete logs | Denied per designed permissions |
+| JIT role expires while admin token remains | New requests/sessions/tokens handled per defined revocation mechanism |
+| Single person attempts multi-party recovery task | Cannot complete without meeting real enforcement conditions |
+| Operator tries to disable audit or redirect logs | Blocked or routed through defined independent admin path |
+| Automation code altered while holding publish identity | Pipeline controls block unauthorized code from running with that privilege |
 
-Đối với quyền hạ tầng, cần ghi rõ kết quả phân tích thay vì giả định API ACL bảo vệ được runtime. Nếu một quyền đặc biệt vẫn có khả năng tiếp cận plaintext hoặc vượt kiểm soát, phải đưa nó vào miền tin cậy và áp dụng những biện pháp bảo vệ tương xứng.
+For infrastructure rights, document analysis findings rather than assuming API ACLs protect the runtime. If a special privilege can still reach plaintext or bypass controls, place it inside the trust domain and apply commensurate safeguards.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-Một thiết kế nên có các bằng chứng sau:
+A design should have evidence for:
 
-- Danh mục thao tác, role và quyền hiệu lực khớp với trách nhiệm được giao.
-- Những tổ hợp nguy hiểm đã được nhận diện, chặn hoặc ghi nhận thành ngoại lệ có chủ sở hữu.
-- Phê duyệt bắt buộc gắn với đúng thay đổi và không dễ bị bỏ qua qua API/pipeline khác.
-- Quyền runtime, danh tính, khóa, backup và bằng chứng được đưa vào phân tích.
-- Role tạm, token, phiên và quyền tại đích có quy trình thu hồi được kiểm chứng.
-- Đường bootstrap/khẩn cấp có giới hạn, cách truy cập và đối soát khả thi.
-- Người vận hành vẫn hoàn thành được nhiệm vụ hợp lệ trong mức quyền đã giao.
+- Operation inventory, roles, and effective permissions match assigned duties.
+- Dangerous combinations are identified, blocked, or documented as owned exceptions.
+- Mandatory approvals bind to exact changes and cannot easily be bypassed via other APIs/pipelines.
+- Runtime, identity, key, backup, and evidence privileges are included in analysis.
+- Temporary roles, tokens, sessions, and target rights have verified revocation workflows.
+- Bootstrap/emergency paths have bounds, access procedures, and feasible reconciliation.
+- Operators can still complete legitimate duties within assigned privileges.
 
-## 13. Tình huống minh họa: quản trị vault production
+## 13. Illustrative Scenario: Production Vault Administration
 
-Một nhóm đang dùng một tài khoản quản trị chung để xem sức khỏe, sửa policy, chạy rotation và xử lý sự cố. Credential tài khoản chung do nhiều người biết. Cùng tài khoản đó có thể sửa cấu hình log và phê duyệt yêu cầu sử dụng credential production.
+A team uses a shared admin account to check health, edit policies, run rotations, and troubleshoot incidents. Multiple people know the shared account credential. The same account can alter log configs and approve production credential requests.
 
-### Vấn đề
+### Problems
 
-Không xác định chắc ai thực hiện hành động; một người có thể tự cấp quyền rồi sử dụng credential. Việc sửa log có thể làm thiếu bằng chứng. Ngoài ra, nhóm chưa kiểm kê ai có quyền triển khai code lên máy chủ vault và ai có quyền tải backup.
+It is uncertain who actually performed an action; one person can self-grant access and use credentials. Altering logs can cause missing evidence. Additionally, the team has not inventoried who can deploy code to vault servers or download backups.
 
-### Phương án tổ chức quyền
+### Privilege Organization Plan
 
-1. Cấp danh tính cá nhân và danh tính máy riêng, xử lý credential chung cùng các phụ thuộc trước khi thu hồi nó.
-2. Tách quyền quan sát/vận hành thường ngày khỏi sửa policy và đọc/dùng secret.
-3. Dùng một luồng đề nghị, phê duyệt độc lập và phát hành policy; danh tính triển khai chỉ thực hiện nội dung đã được chấp nhận.
-4. Giới hạn rotation theo tài khoản đích và connector, không cho người gọi tự chọn đích ngoài phạm vi.
-5. Đưa bằng chứng đến kho được bảo vệ và tách quyền thay cấu hình/xóa bằng chứng khỏi người thực hiện tác vụ nhạy cảm.
-6. Kiểm soát quyền runtime, pipeline, khóa và backup như các quyền có thể ảnh hưởng đến secret; xác định phần nào vẫn thuộc miền tin cậy đặc biệt.
-7. Dùng JIT cho công việc bảo trì, có thu hồi và đường khẩn cấp được thiết kế trước.
+1. Issue individual human and machine identities, addressing the shared credential and its dependencies before revoking it.
+2. Separate routine monitoring/operations from policy edits and secret reads/usage.
+3. Use a proposal, independent approval, and policy-publishing flow; the deployment identity applies only accepted content.
+4. Scope rotation by target account and connector, preventing callers from selecting arbitrary out-of-scope targets.
+5. Ship evidence to a protected store and separate config-edit/deletion rights from actors performing sensitive tasks.
+6. Control runtime, pipeline, key, and backup rights as privileges able to affect secrets; state clearly what stays in the special trust domain.
+7. Use JIT for maintenance work, with revocation and pre-designed emergency paths.
 
-Trong một lần bảo trì, kỹ sư được cấp role có thời hạn để thực hiện tác vụ đã định. Khi cần đổi mapping danh tính, họ phải tạo một yêu cầu khác vì tác vụ này có thể ảnh hưởng quyền truy cập. Một người có thẩm quyền khác phê duyệt, và automation phát hành đúng nội dung đã được xác nhận.
+During a maintenance event, an engineer receives a time-bound role for a defined task. When needing to adjust an identity mapping, they must submit a separate request because that task affects access rights. Another authorized person approves, and automation publishes the exact confirmed content.
 
-Nếu kỹ sư đồng thời có quyền sửa tùy ý code của automation phát hành, sự phân tách trên chưa đủ. Nhóm phải bảo vệ đường triển khai đó hoặc ghi nhận mức bảo đảm còn thiếu. Chỉ có hai trường tên “requester” và “approver” trong ticket không giải quyết quyền bypass này.
+If the engineer also holds rights to arbitrarily edit the publishing automation's code, that separation remains insufficient. The team must protect that deployment path or document the missing assurance. Simply having "requester" and "approver" fields in a ticket does not close that bypass.
 
-### Bằng chứng cần có sau tác vụ
+### Evidence Required After the Task
 
-Hồ sơ cần nối người đề nghị, người phê duyệt, nội dung/phiên bản thay đổi, danh tính thực thi, kết quả, thời hạn và xác nhận thu hồi. Khi có phiên bảo trì được ghi theo policy, tham chiếu bản ghi cần gắn vào cùng chuỗi. Hồ sơ không chứa giá trị secret hoặc credential khẩn cấp.
+Records must link requester, approver, content/version changed, execution identity, outcome, duration, and revocation confirmation. When maintenance sessions are recorded per policy, recording references tie into the same chain. Records must contain no secret values or emergency credentials.
 
-## 14. Lỗi thường gặp và câu hỏi tự kiểm tra
+## 14. Common Mistakes and Self-Check Questions
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Coi role tên “vault admin” là một mức quyền chuẩn | Bỏ sót khác biệt giữa sản phẩm và cấu hình | Liệt kê hành động và quyền hiệu lực cụ thể |
-| Ẩn chức năng trên giao diện nhưng API vẫn cho phép | Có thể bỏ qua luồng kiểm soát | Cưỡng chế tại điểm thực thi và kiểm tra API thật |
-| Một người giữ nhiều danh tính phê duyệt | Phê duyệt hình thức, không độc lập | Xét người hoặc hệ thống thực sự điều khiển các danh tính |
-| Người sửa policy có thể tự gán role | Tự nâng quyền | Tách quyền phát hành, gán role và phê duyệt theo phạm vi |
-| Bỏ qua quyền nhóm danh tính hoặc pipeline | Quyền gián tiếp vượt mọi rule trong vault | Đưa nguồn cấp quyền và đường triển khai vào SoD |
-| Nghĩ chia phần khóa nghĩa là mọi lần đọc đều cần quorum | Đánh giá sai mức bảo vệ | Ghi rõ tác vụ nào thực sự cần ngưỡng tham gia |
-| Cho quyền backup và restore nhưng không đánh giá khả năng đọc dữ liệu | Tạo đường tiếp cận secret ngoài API | Bảo vệ khóa, backup, đích restore và người tham gia |
-| Chỉ gỡ role khi JIT hết hạn | Token/phiên còn quyền | Thu hồi và đối soát ở các điểm thực thi liên quan |
-| Người thao tác cũng xóa hoặc tắt toàn bộ log | Khó phát hiện và điều tra | Tách quyền bằng chứng, theo dõi thay đổi và khoảng trống audit |
-| Quyền khởi tạo được dùng mãi cho vận hành | Giữ lại đường toàn quyền ngoài kiểm soát | Xử lý sau bootstrap và dùng cơ chế khẩn cấp có quản trị |
+| Treating a role named "vault admin" as a standard privilege level | Misses product and configuration differences | List concrete actions and effective permissions |
+| Hiding UI features while APIs remain open | Controls can be bypassed | Enforce at enforcement points and test actual APIs |
+| One person holding multiple approving identities | Pro-forma approval, not independent | Check who or what actually controls those identities |
+| Policy editors able to self-assign roles | Self-escalation | Separate publishing, role assignment, and approval by scope |
+| Ignoring identity group or pipeline privileges | Indirect rights bypass every vault rule | Include entitlement sources and deployment paths in SoD |
+| Thinking key shares mean every read needs a quorum | Misjudges protection level | Document which tasks actually require threshold participation |
+| Granting backup/restore without evaluating data access | Creates secret access path outside APIs | Protect keys, backups, restore destinations, and participants |
+| Only removing roles when JIT expires | Tokens/sessions retain privileges | Revoke and reconcile across relevant enforcement points |
+| Operators able to delete or disable all logs | Hinders detection and investigation | Separate evidence rights; monitor config changes and audit gaps |
+| Using bootstrap privileges forever in operations | Retains uncontrolled all-powerful path | Remediate post-bootstrap and govern emergency mechanisms |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-check a design, answer:
 
-1. Một người có thể từ quyền vận hành đi đến đọc hoặc sử dụng secret bằng những bước nào?
-2. Ai có thể sửa nguồn danh tính, nhóm, pipeline hoặc code của thành phần phát hành quyền?
-3. Người phê duyệt có thực sự độc lập với người đề nghị và người điều khiển automation thực thi không?
-4. Cơ chế nhiều người tham gia bảo vệ thao tác nào: mở vault, restore, sửa policy hay từng lần dùng secret?
-5. Ai có quyền lấy backup, sử dụng khóa và chọn đích phục hồi? Có một chủ thể nào kiểm soát đủ cả chuỗi không?
-6. Khi quyền tạm hết hạn, token, phiên và quyền ở hạ tầng được xác minh đã hết hiệu lực như thế nào?
-7. Bằng chứng nào còn đáng tin cậy nếu một quản trị viên cố tắt log hoặc thay runtime?
+1. Through what steps could someone move from operational rights to reading or using secrets?
+2. Who can modify identity sources, groups, pipelines, or code of the privilege-publishing component?
+3. Is the approver genuinely independent from both the requester and whoever controls execution automation?
+4. Which operations does multi-party participation protect: vault unlock, restore, policy edits, or individual secret uses?
+5. Who can take backups, use keys, and choose restore targets? Does any single subject control the entire chain?
+6. When temporary rights expire, how are tokens, sessions, and infrastructure privileges verified to be terminated?
+7. Which evidence remains trustworthy if an administrator attempts to disable logs or alter the runtime?
 
-Phân tách quản trị viên vault cần phản ánh cả nhiệm vụ thường ngày và những đường quyền gián tiếp. Một mô hình có thể vận hành được phải gắn quyền tối thiểu, kiểm soát tổ hợp xung đột, phê duyệt được cưỡng chế, quản lý khóa/khôi phục và bằng chứng vào cùng vòng đời cấp, sử dụng và thu hồi đặc quyền.
+Vault administrator separation must reflect both daily duties and indirect privilege paths. An operable model binds least privilege, conflicting-combination controls, enforced approvals, key/recovery governance, and evidence into one lifecycle of granting, using, and revoking privileges.

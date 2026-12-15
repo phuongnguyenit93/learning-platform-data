@@ -1,80 +1,80 @@
 # Reconciliation
 
-## 1. Vì sao cần đối soát sau provisioning?
+## 1. Why is reconciliation needed after provisioning?
 
-Trong quản lý danh tính và quyền truy cập, **reconciliation** là quá trình thu thập trạng thái tài khoản, thuộc tính và quyền từ các hệ thống liên quan, đối chiếu với trạng thái mong muốn đã được xác định theo chính sách, rồi xử lý hoặc chuyển người có trách nhiệm giải quyết sai lệch. Có thể gọi đây là **đối soát danh tính và quyền truy cập**.
+In identity and access management, **reconciliation** is the process of collecting account, attribute, and permission states from relevant systems, comparing them against desired state established by policy, and resolving or routing discrepancies to accountable parties. This can be called **identity and access reconciliation**.
 
-Provisioning gửi thay đổi xuống hệ thống đích: tạo tài khoản, cập nhật phòng ban, thêm nhóm hoặc cấp vai trò. Deprovisioning thu hồi những gì không còn hợp lệ. Reconciliation trả lời một câu hỏi khác: **trạng thái thực tế hiện nay có phù hợp với quyết định cấp và thu hồi quyền hay không?**
+Provisioning pushes changes to target systems: creating accounts, updating departments, adding groups, or assigning roles. Deprovisioning revokes what is no longer valid. Reconciliation answers a different question: **does current actual state still match authorized grant and revocation decisions?**
 
-Một lệnh được ghi nhận là thành công chưa đủ để trả lời câu hỏi đó. Chẳng hạn:
+A command logged as successful cannot answer that question alone. For example:
 
-- Connector đã gửi yêu cầu nhưng ứng dụng vẫn đang xử lý bất đồng bộ.
-- Yêu cầu thu hồi thất bại và chưa được thử lại thành công.
-- Quản trị viên cấp quyền trực tiếp trên ứng dụng sau lần đồng bộ gần nhất.
-- Người dùng chuyển phòng ban nhưng nhóm cũ chưa bị gỡ.
-- Một tài khoản cục bộ tồn tại từ trước khi ứng dụng được tích hợp với IAM.
+- The connector sent a request, yet the app is still processing asynchronously.
+- A revocation request failed and has not yet retried successfully.
+- An administrator granted permissions directly in the application after the last sync.
+- A user transferred departments, yet the old group was not removed.
+- A local account pre-existed before the application integrated with IAM.
 
-Sai lệch giữa trạng thái mong muốn và trạng thái quan sát được thường được gọi là **drift**. Đối soát giúp phát hiện cả quyền thiếu gây gián đoạn công việc lẫn quyền thừa gây rủi ro truy cập. Với nguyên tắc ít quyền nhất, việc tìm ra quyền thừa quan trọng không kém việc cấp đủ quyền.
+The discrepancy between desired state and observed state is commonly called **drift**. Reconciliation detects both missing permissions causing work disruption and excessive permissions causing access risk. Under least privilege, discovering excess permissions matters no less than provisioning needed ones.
 
-Ví dụ, Lan chuyển từ Kế toán sang Chăm sóc khách hàng. IAM đã cấp vai trò `support-reader`, nhưng quyền `payment-approver` trên ứng dụng tài chính vẫn còn. Nếu chỉ theo dõi lệnh cấp vai trò mới, quy trình có thể báo hoàn tất trong khi Lan vẫn có quyền duyệt thanh toán. Đối soát cần phát hiện và theo dõi việc loại bỏ quyền cũ đến khi có bằng chứng xác nhận.
+For example, Lan transfers from Accounting to Customer Support. IAM granted `support-reader`, yet `payment-approver` remains on the finance app. Tracking only the new role-grant command might report completion while Lan retains payment approval access. Reconciliation must detect and track removal of old permissions until verified.
 
-## 2. Ba thành phần của phép đối soát
+## 2. Three components of reconciliation
 
-### 2.1. Trạng thái mong muốn
+### 2.1. Desired state
 
-Trạng thái mong muốn là kết quả tính toán từ các nguồn và quyết định có thẩm quyền, không đơn thuần là bản sao của một bảng nhân sự. Những đầu vào thường gặp gồm:
+Desired state is computed from authoritative sources and decisions, not merely copied from one HR table. Common inputs include:
 
-- Danh tính còn hiệu lực, loại quan hệ lao động và ngày kết thúc từ nguồn quản lý nhân sự hoặc nhà thầu.
-- Chính sách cấp quyền theo vai trò, bộ phận, địa điểm hoặc thuộc tính liên quan.
-- Yêu cầu truy cập đã được phê duyệt, còn hiệu lực và đúng phạm vi.
-- Ngoại lệ có người chịu trách nhiệm và thời điểm hết hạn.
-- Các hạn chế như không được đồng thời yêu cầu và duyệt cùng một giao dịch.
+- Active identity, employment type, and end date from HR or contractor management sources.
+- Access policies based on role, department, location, or relevant attributes.
+- Approved, unexpired, and properly scoped access requests.
+- Exceptions with accountable owners and expiration timestamps.
+- Constraints such as prohibiting simultaneously requesting and approving the same transaction.
 
-Nguồn có thẩm quyền có thể khác nhau theo từng trường dữ liệu. Nhân sự có thể quyết định trạng thái làm việc, IAM quyết định tập quyền được phê duyệt, còn ứng dụng giữ một số tùy chọn cá nhân. Cần định nghĩa rõ quyền quyết định theo thuộc tính và quan hệ, thay vì coi một hệ thống luôn đúng đối với mọi dữ liệu.
+Authoritative sources may vary per field. HR may decide employment status, IAM decides approved permission sets, and applications retain certain personal preferences. Define decision authority per attribute and relationship rather than assuming one system is always right for every datum.
 
-Quyền thực tế đang có không tự trở thành quyền được phép có. Nếu phát hiện vai trò quản trị được thêm trực tiếp tại ứng dụng, đưa nó vào trạng thái mong muốn chỉ để làm hết sai lệch sẽ hợp thức hóa một thay đổi chưa được phê duyệt.
+Actual permissions present do not become permitted permissions on their own. If an admin role was added directly inside an app, folding it into desired state just to eliminate drift legitimizes an unapproved change.
 
-### 2.2. Trạng thái thực tế quan sát được
+### 2.2. Observed actual state
 
-Đây là dữ liệu đọc từ hệ thống đích: tài khoản có tồn tại không, có đang hoạt động không, thuộc nhóm nào, được gán vai trò nào và những thuộc tính nào đang có giá trị.
+This is data read from target systems: whether an account exists, is active, which groups it belongs to, which roles are assigned, and current attribute values.
 
-Mỗi lần thu thập cần đi kèm thông tin về chất lượng quan sát: thời điểm đọc, phạm vi truy vấn, phân trang đã hoàn tất chưa, lỗi connector và phiên bản bản ghi nếu hệ thống cung cấp. Một danh sách tài khoản không có thông tin về độ đầy đủ có thể dẫn đến quyết định thu hồi sai.
+Every collection run must carry metadata about observation quality: read timestamp, query scope, pagination completion, connector errors, and record versions if provided. An account list lacking completeness metadata can trigger wrong revocation decisions.
 
-Ví dụ, connector chỉ đọc được 200 trong 1.000 tài khoản vì lỗi ở trang thứ ba. 800 tài khoản chưa đọc được có trạng thái **chưa biết**, không phải đã bị xóa. Tương tự, tài khoản đọc dữ liệu không nhìn thấy một nhóm do thiếu quyền không chứng minh nhóm đó không tồn tại.
+For example, a connector reads only 200 of 1,000 accounts because page three errored. The 800 unread accounts are in an **unknown** state, not deleted. Likewise, a reader account missing a group due to insufficient permissions does not prove that group does not exist.
 
-### 2.3. Quy tắc so sánh và phạm vi quản lý
+### 2.3. Comparison rules and management scope
 
-Đối soát phải biết IAM được quản lý đối tượng và trường dữ liệu nào. Một ứng dụng có thể chứa đồng thời tài khoản nhân viên do IAM quản lý, tài khoản tích hợp do đội vận hành quản lý và tài khoản khẩn cấp có cơ chế kiểm soát riêng.
+Reconciliation must know which objects and fields IAM is authorized to manage. An application may simultaneously hold IAM-managed employee accounts, ops-managed integration accounts, and break-glass accounts with separate controls.
 
-Phạm vi đọc để phát hiện có thể rộng hơn phạm vi được phép sửa. Nhìn thấy một tài khoản lạ không tự động cho phép hệ thống đối soát xóa tài khoản đó.
+Read scope for discovery may be broader than write scope for remediation. Seeing an unfamiliar account does not automatically permit reconciliation to delete it.
 
-Cũng cần phân biệt hai mô hình quản lý quyền:
+Also distinguish two permission-management models:
 
-- **Quản lý toàn bộ một tập quyền xác định:** IAM có thẩm quyền quyết định toàn bộ quyền thuộc tập này. Quyền dư trong tập là ứng viên thu hồi sau các kiểm tra an toàn.
-- **Quản lý bổ sung:** IAM chỉ chịu trách nhiệm cho các quyền do một luồng cụ thể cấp. Các quyền ngoài phạm vi đó cần được phân loại hoặc chuyển chủ sở hữu; không tự động bị coi là quyền được phép xóa.
+- **Full management of a defined permission set:** IAM holds authority over every permission in this set. Excess permissions within the set are revocation candidates after safety checks.
+- **Additive management:** IAM is accountable only for permissions granted by a specific flow. Permissions outside that scope must be classified or routed to owners, never auto-deleted blindly.
 
-Mô hình bổ sung không có nghĩa quyền ngoài phạm vi chắc chắn an toàn. Nó xác định ai có quyền xử lý, còn quyền đáng ngờ vẫn phải được điều tra.
+An additive model does not imply out-of-scope permissions are automatically safe. It defines who has authority to act, while suspicious access still requires investigation.
 
-## 3. Những sai lệch cần phân loại
+## 3. Discrepancies to classify
 
-| Loại sai lệch | Ví dụ | Hướng xử lý ban đầu |
+| Discrepancy type | Example | Initial handling direction |
 |---|---|---|
-| Thiếu tài khoản | Nhân viên thuộc phạm vi ứng dụng nhưng chưa có tài khoản | Kiểm tra ghép danh tính, điều kiện cấp và lỗi provisioning |
-| Sai trạng thái | Người đã nghỉ việc vẫn có tài khoản hoạt động | Ưu tiên xử lý theo quy trình thu hồi, xác minh trạng thái thực tế |
-| Sai thuộc tính | Phòng ban hoặc người quản lý chưa được cập nhật | Đối chiếu nguồn có thẩm quyền và quy tắc ánh xạ |
-| Thiếu quyền | Quyền đã phê duyệt chưa xuất hiện ở đích | Kiểm tra thời điểm hiệu lực, điều kiện chính sách và quyền tương đương |
-| Thừa quyền | Vai trò cũ vẫn còn sau khi chuyển vị trí | Xác định đường cấp quyền rồi lập phương án thu hồi |
-| Tài khoản chưa xác định chủ | Có tài khoản ở đích nhưng chưa liên kết được danh tính | Điều tra nguồn gốc, chủ sở hữu và phạm vi trước khi xử lý |
-| Ghép danh tính mơ hồ | Hai tài khoản cùng khớp một thuộc tính | Chặn sửa tự động và yêu cầu xác minh |
-| Không đủ dữ liệu | API bị lỗi hoặc danh sách chưa đọc hết | Ghi nhận chưa biết; chưa kết luận khớp hoặc không tồn tại |
+| Missing account | In-scope employee lacks an app account | Check identity matching, grant conditions, and provisioning errors |
+| Wrong status | Departed person still has an active account | Prioritize via revocation flow; verify actual status |
+| Wrong attributes | Department or manager not yet updated | Cross-check authoritative source and mapping rules |
+| Missing permissions | Approved permission absent at target | Check effective time, policy conditions, and equivalent rights |
+| Excess permissions | Old role persists post-transfer | Identify grant path, then plan revocation |
+| Unowned / unlinked account | Target account exists without linked identity | Investigate origin, owner, and scope before acting |
+| Ambiguous identity match | Two accounts match the same attribute | Block automated mutations and require verification |
+| Insufficient data | API errored or list incomplete | Record unknown; do not conclude matched or absent |
 
-Một **orphan account**, tức tài khoản không còn liên kết với chủ thể hoặc chủ sở hữu hợp lệ theo tiêu chí quản trị, cần được phân biệt với tài khoản đơn thuần chưa ghép được. Một tài khoản dịch vụ có chủ sở hữu ở hệ thống khác có thể chưa được ghép trong IAM nhưng vẫn có mục đích hợp lệ. Việc phân loại phải dựa trên bằng chứng, không chỉ trên việc tài khoản vắng trong danh sách nhân viên.
+An **orphan account**—an account lacking a valid linked subject or owner per governance criteria—must be distinguished from an unlinked account. A service account owned in another system may be unlinked in IAM yet serve a valid purpose. Classification must rely on evidence, not merely absence from an HR roster.
 
-## 4. Ghép đúng danh tính trước khi tính sai lệch
+## 4. Correlating the right identity before computing drift
 
-So sánh đúng thuộc tính của hai người khác nhau vẫn tạo ra kết quả nguy hiểm. Vì vậy, bước **correlation** — xác định tài khoản đích thuộc danh tính nào — phải diễn ra trước bước sửa sai lệch.
+Comparing valid attributes of two different people still yields dangerous results. Therefore, **correlation**—determining which subject owns which target account—must precede drift remediation.
 
-Một thiết kế thường dùng là lưu liên kết giữa mã danh tính ổn định trong IAM và mã tài khoản của ứng dụng:
+A common design stores links between stable IAM identity IDs and target app account IDs:
 
 ```text
 identityId: person-0742
@@ -82,153 +82,153 @@ targetSystem: expense-app
 targetAccountId: account-39186
 ```
 
-Tên hiển thị, email hoặc tên đăng nhập có thể thay đổi hoặc được cấp lại cho người khác. Không nên mặc định chúng là định danh bất biến. Với người nghỉ rồi quay lại làm việc, hệ thống cũng cần biết chính sách có khôi phục tài khoản cũ hay tạo một lần liên kết mới; không suy đoán chỉ vì email giống nhau.
+Display names, emails, or logins can change or be reassigned. Never assume they are immutable identifiers. For rehires, systems must also know whether policy restores the old account or creates a new link; never guess solely from matching emails.
 
-Quy tắc ghép cần nêu rõ:
+Correlation rules must specify:
 
-1. Thuộc tính nào được dùng để tìm ứng viên.
-2. Điều kiện nào đủ để xác nhận liên kết.
-3. Cách xử lý khi không có hoặc có nhiều ứng viên.
-4. Cách phát hiện liên kết đã lỗi thời hoặc tài khoản được tái sử dụng.
+1. Which attributes locate candidates.
+2. Which conditions suffice to confirm a link.
+3. How to handle zero or multiple candidates.
+4. How to detect stale links or recycled accounts.
 
-Không chọn bản ghi đầu tiên khi kết quả có nhiều ứng viên. Đó là tình huống cần dừng thao tác tự động đối với các bản ghi liên quan và chuyển người có trách nhiệm xác minh.
+Never pick the first record when multiple candidates match. Pause automated mutations on involved records and escalate to accountable reviewers.
 
-Chuẩn hóa dữ liệu cũng phải theo ngữ nghĩa từng trường. Có thể so sánh tập thành viên mà không xét thứ tự, nhưng không được tùy tiện chuyển mọi định danh sang chữ thường hoặc bỏ ký tự. Quy tắc chuẩn hóa sai có thể làm hai tài khoản khác nhau bị coi là một.
+Data normalization must also respect per-field semantics. Membership sets can compare order-insensitively, but never arbitrarily lowercase all identifiers or strip characters. Bad normalization can collapse two distinct accounts into one.
 
-## 5. Một chu trình đối soát hoàn chỉnh
+## 5. A complete reconciliation cycle
 
 ```mermaid
 flowchart TD
-    A[Đọc nguồn có thẩm quyền và chính sách] --> B[Tính trạng thái mong muốn]
-    C[Thu thập trạng thái hệ thống đích] --> D[Kiểm tra độ đầy đủ và ghép danh tính]
-    B --> E[So sánh trong phạm vi quản lý]
+    A[Read authoritative sources and policies] --> B[Compute desired state]
+    C[Collect target system state] --> D[Check completeness and correlate identities]
+    B --> E[Compare within management scope]
     D --> E
-    E --> F[Phân loại và lập kế hoạch]
-    F --> G{Đủ điều kiện xử lý tự động?}
-    G -->|Có| H[Kiểm tra lại phiên bản và thực thi]
-    G -->|Chưa| I[Chờ dữ liệu hoặc người có trách nhiệm xử lý]
-    H --> J[Đọc lại trạng thái đích]
-    J --> K{Đạt điều kiện mong muốn?}
-    K -->|Có| L[Đóng sai lệch kèm bằng chứng]
-    K -->|Chưa| I
+    E --> F[Classify and plan]
+    F --> G{Eligible for automated remediation?}
+    G -->|Yes| H[Re-check versions and execute]
+    G -->|No| I[Await data or accountable reviewer]
+    H --> J[Read back target state]
+    J --> K{Desired conditions met?}
+    K -->|Yes| L[Close discrepancy with evidence]
+    K -->|No| I
 ```
 
-### Bước 1: Chốt ngữ cảnh của lần chạy
+### Step 1: Lock run context
 
-Mỗi lần chạy nên có mã định danh, phạm vi ứng dụng, phiên bản chính sách và khoảng thời gian quan sát. Trạng thái mong muốn phải xét cả thời điểm hiệu lực. Một quyền được phê duyệt cho tuần sau chưa phải quyền cần cấp ngay hôm nay.
+Each run needs an identifier, application scope, policy version, and observation window. Desired state must consider effective timing. Access approved for next week is not yet access to grant today.
 
-### Bước 2: Thu thập và kiểm tra dữ liệu
+### Step 2: Collect and validate data
 
-Đọc các nguồn cần thiết và kiểm tra phân trang, quyền của connector, độ mới dữ liệu, bản ghi bị lỗi và sự thay đổi bất thường về số lượng. Nếu nguồn nhân sự trả về rỗng do lỗi tích hợp, chưa được biến kết quả đó thành quyết định cho toàn bộ nhân viên nghỉ việc.
+Read required sources and check pagination, connector permissions, data freshness, errored records, and anomalous count swings. If HR returns empty due to an integration fault, never turn that into termination decisions for all employees.
 
-Hệ thống phân tán không nhất thiết cung cấp ảnh chụp đồng thời của mọi nguồn. Khi các lần đọc cách nhau đáng kể, cần ghi nhận khoảng thời gian đó và kiểm tra lại trước các thay đổi quan trọng.
+Distributed systems do not always offer simultaneous snapshots across all sources. When reads span noticeable intervals, record that gap and re-verify before impactful changes.
 
-### Bước 3: Tính sai lệch
+### Step 3: Compute deltas
 
-Với một tài khoản đã ghép đúng, ký hiệu:
+For a properly correlated account, let:
 
 ```text
-D = tập quyền mong muốn hợp lệ tại thời điểm đánh giá
-A = tập quyền thực tế quan sát được
-M = tập quyền thuộc phạm vi IAM được phép quản lý
+D = valid desired permission set at evaluation time
+A = observed actual permission set
+M = permission set within IAM management authority
 
-Quyền thiếu = (D ∩ M) − A
-Quyền dư    = (A ∩ M) − D
+Missing permissions = (D ∩ M) − A
+Excess permissions  = (A ∩ M) − D
 ```
 
-Phép tính này giả định hai tập dùng cùng cách biểu diễn quyền. Ví dụ, nếu `A` chứa nhóm còn `D` chứa vai trò nghiệp vụ, cần có ánh xạ phù hợp trước khi lấy hiệu tập hợp.
+This calculation assumes both sets use the same permission representation. If `A` holds groups while `D` holds business roles, apply appropriate mappings before set difference.
 
-Kết quả là **ứng viên thay đổi**, chưa phải lệnh thực thi. Quyền tạm thời đã được phê duyệt, ngoại lệ còn hạn và điều kiện nghiệp vụ phải được tính vào trạng thái mong muốn; dữ liệu thiếu, ghép mơ hồ hoặc phạm vi chưa rõ phải chặn quyết định tự động tương ứng.
+Outputs are **change candidates**, not immediate execution commands. Approved temporary access, unexpired exceptions, and business conditions must factor into desired state; missing data, ambiguous matching, or unclear scope must block corresponding automated actions.
 
-### Bước 4: Lập kế hoạch và áp dụng kiểm soát
+### Step 4: Plan and apply controls
 
-Mỗi đề xuất cần ghi rõ tài khoản, thuộc tính hoặc quan hệ bị ảnh hưởng, giá trị trước và sau, căn cứ chính sách, chủ sở hữu và mức rủi ro. Hành động ít rủi ro có thể tự động hóa theo chính sách; hành động có ảnh hưởng lớn cần quy trình phê duyệt hoặc kiểm tra riêng.
+Each proposal must list affected accounts, attributes or relationships, before/after values, policy basis, owner, and risk level. Low-risk actions can automate per policy; high-impact actions need approval or separate checks.
 
-Trước khi thực thi, đọc lại hoặc kiểm tra phiên bản trạng thái mong muốn và bản ghi đích. Nếu chúng đã thay đổi, tính lại thay vì áp dụng kế hoạch cũ. Cơ chế điều kiện theo phiên bản chỉ dùng được khi hệ thống đích hỗ trợ; nếu không có, phải có biện pháp phối hợp và xác minh phù hợp với rủi ro.
+Before executing, re-read or verify versions of desired state and target records. If either changed, recompute rather than applying an outdated plan. Version-conditional writes work only when targets support them; otherwise, use risk-appropriate coordination and verification.
 
-### Bước 5: Xác minh và đóng vòng
+### Step 5: Verify and close the loop
 
-Sau khi gửi thay đổi, đọc lại dữ liệu đích để xác nhận điều kiện sau thao tác. Với hệ thống xử lý bất đồng bộ, có thể cần chờ và đọc lại trong giới hạn thời gian đã định. Nếu hết thời gian mà chưa chứng minh được kết quả, giữ sai lệch ở trạng thái chưa xác minh và chuyển xử lý; không đánh dấu thành công chỉ từ phản hồi nhận lệnh.
+After dispatching changes, read back target data to verify postconditions. For asynchronous targets, wait and read back within defined bounds. If time runs out without verifying outcomes, keep the discrepancy unverified and escalate; never mark success from an acceptance response alone.
 
-Một chuỗi trạng thái vận hành minh họa là:
+An illustrative operational state sequence:
 
 ```text
 DETECTED → PLANNED → APPLIED → VERIFIED → CLOSED
 ```
 
-`APPLIED` chỉ phản ánh bước gửi hoặc thực hiện thay đổi theo quy ước nội bộ. `VERIFIED` cần bằng chứng quan sát điều kiện đích. Nếu chính sách thay đổi khiến đề xuất không còn phù hợp, hủy kế hoạch với lý do rõ ràng thay vì báo đã sửa thành công.
+`APPLIED` reflects only the internal convention that a change was sent or executed. `VERIFIED` requires observed target-condition evidence. If policy changes render a proposal obsolete, cancel the plan with an explicit reason rather than reporting fixed.
 
-## 6. Ví dụ: đối soát sau khi nhân viên chuyển vị trí
+## 6. Example: reconciling after a role transfer
 
-Giả sử ứng dụng quản lý chi phí có các quyền `expense-read`, `expense-approve` và `expense-admin`. IAM có thẩm quyền quản lý ba quyền này cho tài khoản nhân viên. Tài khoản khẩn cấp được phát hiện nhưng thuộc quy trình quản lý riêng.
+Suppose an expense app has `expense-read`, `expense-approve`, and `expense-admin`. IAM holds authority over these three permissions for employee accounts. An emergency account is discovered but belongs to a separate management process.
 
-| Tài khoản | Trạng thái mong muốn | Trạng thái quan sát | Kết luận |
+| Account | Desired state | Observed state | Conclusion |
 |---|---|---|---|
-| `account-101` | Hoạt động, `expense-read` | Hoạt động, `expense-read`, `expense-approve` | Có ứng viên thu hồi `expense-approve` |
-| `account-102` | Hoạt động, `expense-read` | Chưa tìm thấy tài khoản | Kiểm tra việc ghép và tính đầy đủ trước khi đề xuất tạo |
-| `account-103` | Vô hiệu hóa sau khi nghỉ việc | Vẫn hoạt động | Sai lệch cần ưu tiên xử lý |
-| `emergency-01` | Do quy trình tài khoản khẩn cấp quyết định | Hoạt động, `expense-admin` | Chuyển đúng chủ sở hữu; không tự xóa do vắng trong danh sách nhân viên |
+| `account-101` | Active, `expense-read` | Active, `expense-read`, `expense-approve` | Revocation candidate for `expense-approve` |
+| `account-102` | Active, `expense-read` | Account not found | Check matching and completeness before proposing creation |
+| `account-103` | Disabled post-exit | Still active | Priority discrepancy for remediation |
+| `emergency-01` | Governed by emergency account workflow | Active, `expense-admin` | Route to right owner; do not auto-delete for absence from HR list |
 
-Với `account-101`, quy trình xử lý có thể là:
+For `account-101`, handling might proceed as:
 
-1. Xác nhận liên kết tài khoản đúng người và việc chuyển vị trí đã có hiệu lực.
-2. Tính trạng thái mong muốn từ chính sách và các phê duyệt còn hạn.
-3. Xác định nguồn của `expense-approve`: gán trực tiếp, thành viên nhóm hay vai trò kế thừa.
-4. Chọn thay đổi đúng đường cấp quyền và kiểm tra ảnh hưởng đến người khác.
-5. Thực hiện sau khi kiểm tra lại dữ liệu và điều kiện an toàn.
-6. Đọc lại quan hệ quyền; nếu có khả năng quan sát quyền hiệu lực, xác minh người dùng không còn quyền duyệt theo phạm vi cần kiểm tra.
+1. Confirm account link to the right person and effective job transfer.
+2. Compute desired state from policy and unexpired approvals.
+3. Identify origin of `expense-approve`: direct grant, group membership, or inherited role.
+4. Select updates on the exact grant path and check impacts on others.
+5. Execute after re-checking data and safety conditions.
+6. Read back permission relationships; if effective-access observability exists, verify the user lost approval access in tested scope.
 
-Nếu quyền duyệt đến từ một nhóm, xóa một phép gán trực tiếp cùng tên có thể không giải quyết được vấn đề. Ngược lại, sửa vai trò dùng chung cho cả nhóm có thể ảnh hưởng nhiều người. Reconciliation cần xác định đúng **đường cấp quyền**, không chỉ so tên quyền cuối cùng.
+If approval access comes from a group, deleting a same-named direct assignment may fail to fix the issue. Conversely, editing a shared group role can affect many people. Reconciliation must identify the exact **grant path**, not merely compare final permission names.
 
-Một hệ thống chỉ đọc được phép gán trực tiếp nên báo phạm vi xác minh là phép gán trực tiếp. Nó không nên tuyên bố đã kiểm chứng toàn bộ quyền hiệu lực khi chưa quan sát được nhóm lồng nhau, quyền kế thừa hoặc chính sách tại thời điểm truy cập.
+A system that reads only direct assignments should report its verification scope as direct assignments. Never claim full effective-access verification when nested groups, inherited roles, or access-time policies remain unobserved.
 
-## 7. Đối soát toàn bộ, gia tăng và theo sự kiện
+## 7. Full, incremental, and event-driven reconciliation
 
-**Đối soát toàn bộ** quét toàn bộ phạm vi đã xác định. Cách này hữu ích khi thiết lập ban đầu, kiểm tra lại sau thay đổi cấu hình lớn hoặc tìm sai lệch không xuất hiện trong luồng sự kiện. Đổi lại, nó tiêu tốn nhiều truy vấn và cần quản lý phân trang, giới hạn tốc độ, độ mới dữ liệu.
+**Full reconciliation** scans the entire defined scope. Useful at initial setup, after major configuration changes, or to catch drift absent from event streams. The tradeoff is high query volume and managing pagination, rate limits, and data freshness.
 
-**Đối soát gia tăng** chỉ xử lý những đối tượng thay đổi từ mốc theo dõi trước đó. Mốc này có thể là cursor, watermark hoặc cơ chế tương đương do nguồn cung cấp. Nó giúp giảm khối lượng công việc, nhưng cần hiểu rõ nguồn có thông báo thay đổi, xóa và hết hạn mốc như thế nào. Không suy ra bản ghi đã bị xóa chỉ vì nó không xuất hiện trong một tập thay đổi gia tăng.
+**Incremental reconciliation** processes only objects changed since the previous tracking point—a cursor, watermark, or source-provided equivalent. It cuts workload, yet requires knowing how sources report updates, deletions, and cursor expiry. Never infer deletion simply because a record is absent from an incremental delta.
 
-**Đối soát theo sự kiện** được kích hoạt khi có thay đổi như chuyển bộ phận hoặc kết thúc hợp đồng. Cách này giúp phản ứng nhanh, nhưng sự kiện có thể đến trùng, đến muộn hoặc sai thứ tự. Việc xử lý phải xét trạng thái có thẩm quyền hiện tại và thời điểm hiệu lực, không áp dụng máy móc từng thông báo theo thứ tự nhận.
+**Event-driven reconciliation** triggers on changes like transfers or contract ends. It enables fast reaction, though events can duplicate, lag, or arrive out of order. Processing must respect current authoritative state and effective times rather than mechanically applying messages in arrival order.
 
-Trong một triển khai cụ thể, Microsoft Entra mô tả chu kỳ provisioning ban đầu rồi các chu kỳ gia tăng, sử dụng watermark để theo dõi thay đổi. Đây là ví dụ về cơ chế của sản phẩm; không phải mọi connector đều có cùng chu kỳ hoặc khả năng quan sát. [Tài liệu về chu kỳ provisioning của Microsoft Entra](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/how-provisioning-works).
+In one concrete implementation, Microsoft Entra describes an initial provisioning cycle followed by incremental cycles using watermarks to track changes. This illustrates one product's mechanics; not all connectors share identical cycles or observability. [Microsoft Entra provisioning cycle documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/how-provisioning-works).
 
-Một phương án thiết kế là dùng sự kiện cho phản ứng nhanh, xử lý gia tăng cho vận hành thường xuyên và quét rộng hơn theo lịch để phát hiện các khoảng trống. Tần suất cần dựa trên rủi ro, cam kết thu hồi, khả năng API và mức bao phủ thực tế; không có một khoảng thời gian chung phù hợp cho mọi ứng dụng.
+One design uses events for fast response, incremental sync for routine operations, and broader scheduled scans to catch gaps. Frequency must balance risk, revocation SLAs, API capacity, and actual coverage; no single interval fits every app.
 
-Với workload hoặc tài khoản dịch vụ, nguồn có thẩm quyền có thể là danh mục dịch vụ và thông tin chủ sở hữu thay vì hệ thống nhân sự. Nguyên tắc đối soát vẫn tương tự, nhưng điều kiện tồn tại, ngừng hoạt động và phụ thuộc vận hành phải được xác định riêng.
+For workloads or service accounts, authoritative sources may be service catalogs and ownership registries instead of HR systems. Reconciliation principles remain similar, though existence, retirement, and operational dependencies require separate definitions.
 
-## 8. Kiểm soát việc sửa sai lệch
+## 8. Controlling drift remediation
 
-### 8.1. Dừng theo mức độ bất thường
+### 8.1. Halting on anomalous volumes
 
-Nếu một lần chạy đột ngột đề xuất vô hiệu hóa phần lớn tài khoản, cần kiểm tra khả năng nguồn rỗng, lỗi bộ lọc, sai ánh xạ hoặc mất quyền đọc. Các ngưỡng theo số lượng, tỷ lệ và nhóm tài khoản quan trọng có thể giúp giới hạn ảnh hưởng. Ngưỡng chỉ là tín hiệu kiểm soát, không chứng minh các thay đổi dưới ngưỡng đều đúng.
+If a run suddenly proposes disabling most accounts, investigate empty sources, filter bugs, bad mappings, or lost read permissions. Volume, percentage, and critical-group thresholds help bound blast radius. Thresholds are control signals, not proof that sub-threshold changes are all right.
 
-Microsoft Entra có tính năng phòng tránh xóa nhầm bằng ngưỡng, đưa các thay đổi liên quan vào trạng thái cần xem xét khi chạm điều kiện kiểm soát. Tính năng này minh họa việc bổ sung chốt an toàn cho luồng thu hồi tự động. [Tài liệu về phòng tránh xóa nhầm](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/accidental-deletions).
+Microsoft Entra provides accidental deletion prevention using thresholds that hold affected changes for review when safety limits trip. This illustrates adding safety interlocks to automated revocation. [Accidental deletions documentation](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/accidental-deletions).
 
-Chặn một lô thay đổi do dữ liệu chưa đáng tin không có nghĩa bỏ qua một trường hợp nghỉ việc đã được xác minh độc lập. Trường hợp khẩn cấp vẫn cần được xử lý qua quy trình có thẩm quyền, với bằng chứng và phạm vi riêng.
+Holding a batch due to untrusted data does not mean ignoring an independently verified exit. Urgent exits still route through authoritative processes with separate evidence and scope.
 
-### 8.2. Không nhầm vô hiệu hóa với xóa
+### 8.2. Do not confuse disabling with deletion
 
-Vô hiệu hóa, gỡ quyền và xóa tài khoản là những hành động khác nhau. Xóa có thể làm mất liên kết dữ liệu nghiệp vụ hoặc khó khôi phục. Tùy ứng dụng, quy trình có thể cần chặn truy cập, thu hồi quyền, chuyển giao dữ liệu rồi mới xử lý tài khoản theo chính sách lưu giữ.
+Disabling, removing permissions, and deleting accounts are distinct actions. Deletion can sever business data links or complicate recovery. Depending on the app, workflows may block access, revoke permissions, transfer data, and only later process the account per retention policy.
 
-Vô hiệu hóa tài khoản ở một hệ thống cũng chưa chắc kết thúc mọi phiên đăng nhập, token hoặc khóa truy cập đã được cấp. Nếu mục tiêu là chấm dứt truy cập, điều kiện hoàn thành phải xét các cơ chế có liên quan trong phạm vi ứng dụng. Không đưa bí mật, token hoặc mật khẩu vào log đối soát để chứng minh việc thu hồi.
+Disabling an account in one system also does not necessarily end active login sessions, tokens, or issued access keys. If the goal is terminating access, completion criteria must include relevant mechanisms in app scope. Never put secrets, tokens, or passwords into reconciliation logs to prove revocation.
 
-### 8.3. Xử lý thử lại và cạnh tranh thay đổi
+### 8.3. Handling retries and concurrent updates
 
-Thao tác cần hướng đến tính **idempotent**: chạy lại cùng một ý định hợp lệ không tạo thêm tài khoản hoặc quan hệ quyền trùng. Sau khi tạo tài khoản bị timeout, cần tra cứu và xác định kết quả trước khi thử tạo lại; timeout không khẳng định yêu cầu đầu tiên thất bại.
+Operations should aim for **idempotency**: re-running the same valid intent does not duplicate accounts or permission relationships. After an account-creation timeout, look up and verify outcomes before retrying creation; timeouts do not confirm the first attempt failed.
 
-Lỗi tạm thời có thể được thử lại với khoảng chờ tăng dần và giới hạn phù hợp. Lỗi dữ liệu như ghép mơ hồ hoặc thuộc tính không hợp lệ cần được phân loại để xử lý, thay vì lặp vô hạn. Trong mọi lần thử lại, phải kiểm tra ý định còn hiệu lực; một lệnh cấp quyền cũ không được khôi phục quyền vừa bị thu hồi hợp lệ.
+Transient errors can retry with exponential backoff and caps. Data errors like ambiguous matches or invalid attributes require classification and remediation rather than infinite loops. On every retry, re-check intent validity; a stale grant command must never restore legitimately revoked access.
 
-Hai lần đối soát cũng có thể cùng nhìn thấy một sai lệch. Cần phối hợp theo tài khoản hoặc công việc, chống xử lý trùng và phát hiện phiên bản thay đổi. Dù có cơ chế phối hợp, bước xác minh sau ghi vẫn cần thiết vì hệ thống đích có thể nhận thay đổi từ những kênh khác.
+Two reconciliation runs can also spot the same discrepancy simultaneously. Coordinate per account or job to avoid duplicate processing and detect version changes. Even with coordination, post-write verification stays necessary because targets may receive out-of-band updates from other channels.
 
-### 8.4. Giữ ngoại lệ có kiểm soát
+### 8.4. Keeping exceptions governed
 
-Ngoại lệ cần có lý do, người phê duyệt, chủ sở hữu, phạm vi và thời điểm hết hạn. Tại thời điểm đánh giá, ngoại lệ hợp lệ có thể ảnh hưởng trạng thái mong muốn. Sau khi hết hạn, phải đánh giá lại theo chính sách.
+Exceptions need reasons, approvers, owners, scope, and expiration timestamps. At evaluation time, valid exceptions can shape desired state. After expiration, re-evaluate against policy.
 
-Không giải quyết sai lệch bằng cách thêm tài khoản vào danh sách bỏ qua vô thời hạn. Nếu phải tạm hoãn xử lý, bản ghi cần tiếp tục thể hiện rủi ro còn mở và người chịu trách nhiệm.
+Never resolve drift by putting accounts on an indefinite ignore list. If remediation must pause temporarily, records must keep surfacing the open risk and accountable owner.
 
-## 9. Mã giả cho bước lập kế hoạch
+## 9. Pseudocode for the planning step
 
-Ví dụ dưới đây minh họa tư duy lập kế hoạch, không phải mã dùng trực tiếp cho một sản phẩm. Các hàm kiểm tra bao gồm quy tắc nghiệp vụ và chất lượng dữ liệu của từng hệ thống.
+The example below illustrates planning thinking, not production code for a specific product. Check functions encapsulate each system's business rules and data-quality checks.
 
 ```text
 function planReconciliation(identityId, targetSystem):
@@ -260,41 +260,41 @@ function planReconciliation(identityId, targetSystem):
     return PLAN_READY_FOR_AUTHORIZED_EXECUTION
 ```
 
-Hàm không thực hiện thay đổi ngay sau khi tính hiệu hai tập quyền. Tách lập kế hoạch khỏi thực thi giúp xem xét ảnh hưởng, kiểm tra lại điều kiện và lưu bằng chứng. Trước khi áp dụng một kế hoạch đã chờ lâu, cần đánh giá lại độ mới của dữ liệu và hiệu lực phê duyệt.
+The function does not immediately mutate after subtracting two permission sets. Separating planning from execution enables impact review, precondition checks, and evidence retention. Before applying an aging plan, re-verify data freshness and approval validity.
 
-## 10. Bằng chứng và chỉ số vận hành
+## 10. Evidence and operational metrics
 
-Một bản ghi sai lệch có ích nên cho biết đối tượng nào bị ảnh hưởng, nguồn và chính sách nào dẫn đến trạng thái mong muốn, đã quan sát gì ở đích, hành động nào được chọn và kết quả xác minh ra sao. Có thể lưu mã lần chạy, thời điểm phát hiện, phiên bản, mã yêu cầu, người xử lý và thời điểm đóng để truy vết. Chỉ thu thập dữ liệu cần thiết và bảo vệ log vì chúng chứa thông tin danh tính và quyền truy cập.
+A useful discrepancy record should show who or what is affected, which sources and policies produced desired state, what was observed at the target, which action was chosen, and verification outcomes. Store run ID, detection timestamp, versions, request ID, handler, and closure timestamp for traceability. Collect only needed data and protect logs because they contain identity and access details.
 
-Các chỉ số nên phản ánh kết quả, không chỉ số lần gửi lệnh:
+Metrics should reflect outcomes, not merely command counts:
 
-- Số sai lệch còn mở theo loại, mức rủi ro và hệ thống đích.
-- Thời gian từ lúc phát hiện đến khi xác minh xử lý xong.
-- Số trường hợp thu hồi quá thời hạn đã cam kết.
-- Số tài khoản chưa xác định được chủ sở hữu hoặc ghép mơ hồ.
-- Tỷ lệ phạm vi được quan sát thành công và tuổi của lần quét đầy đủ gần nhất.
-- Số ngoại lệ hết hạn, số công việc chờ xác minh và số lô bị giữ để điều tra.
+- Open discrepancies by type, risk tier, and target system.
+- Time from detection until remediation verification.
+- Revocations exceeding committed deadlines.
+- Accounts lacking confirmed owners or with ambiguous correlation.
+- Percentage of scope observed successfully and age of last complete scan.
+- Expired exceptions, jobs awaiting verification, and batches held for investigation.
 
-“Không phát hiện sai lệch” chỉ có ý nghĩa cùng thông tin về mức bao phủ. Nếu connector chỉ quan sát được một phần ứng dụng, báo cáo phải thể hiện phần chưa biết. Đừng trình bày số không như bằng chứng hệ thống đã hoàn toàn tuân thủ.
+"Zero discrepancies detected" means little without coverage figures. If a connector observes only part of an app, reports must surface the unknown portion. Never present zero as proof of full compliance.
 
-Reconciliation cũng khác **access review**, tức việc người có trách nhiệm xem xét một quyền còn cần thiết và hợp lệ về nghiệp vụ hay không. Đối soát kiểm tra sự phù hợp giữa quyết định và thực tế; access review có thể thay đổi chính quyết định đó. Hai cơ chế bổ sung cho nhau: một hệ thống có thể khớp hoàn toàn với danh sách quyền đã phê duyệt nhưng danh sách ấy vẫn cần được xem xét lại.
+Reconciliation also differs from **access review**, where accountable reviewers decide whether permissions remain necessary and valid for business purposes. Reconciliation checks alignment between decisions and reality; access reviews can change the decisions themselves. Both complement each other: a system can match its approved list 100% while that list itself still needs periodic review.
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-check scenarios
 
-**Nguồn nhân sự trả về danh sách rỗng. Có nên vô hiệu hóa mọi tài khoản nhân viên?**
+**HR returns an empty list. Should all employee accounts be disabled?**
 
-Chưa. Trước hết phải xác minh dữ liệu có đầy đủ và phản ánh trạng thái nghiệp vụ thật hay không. Giữ các quyết định phụ thuộc nguồn chưa đáng tin, cảnh báo người chịu trách nhiệm và kiểm tra tích hợp. Những trường hợp thu hồi đã có bằng chứng độc lập vẫn được xử lý qua quy trình riêng có thẩm quyền.
+No. First verify whether data is complete and reflects true business state. Hold decisions dependent on untrusted sources, alert owners, and inspect integrations. Independently evidenced exits still proceed through dedicated authoritative workflows.
 
-**Lệnh gỡ vai trò trả về thành công nhưng lần đọc lại vẫn thấy vai trò đó. Có thể đóng sai lệch không?**
+**A role-removal command returned success, yet readback still shows that role. Can the discrepancy be closed?**
 
-Chưa đủ bằng chứng để đóng. Cần xét độ trễ xử lý, khả năng dữ liệu đọc còn cũ và các đường cấp quyền khác. Tiếp tục xác minh trong giới hạn đã định hoặc chuyển xử lý, thay vì coi phản hồi nhận lệnh là trạng thái cuối cùng.
+Not enough evidence to close. Check processing lag, potentially stale read replicas, and alternative grant paths. Continue verifying within defined limits or escalate, rather than treating command acceptance as final state.
 
-**Một tài khoản không có trong IAM nhưng đang có quyền quản trị. Bước đầu tiên là xóa tài khoản?**
+**An account absent from IAM holds administrative permissions. Is deleting it the first step?**
 
-Bước đầu là xác định chủ thể, nguồn gốc, mục đích, phạm vi quản lý và rủi ro. Nó có thể là tài khoản khẩn cấp hợp lệ, tài khoản dịch vụ thiếu liên kết hoặc tài khoản trái phép. Kết quả điều tra và quy trình ứng phó quyết định biện pháp tiếp theo.
+The first step is identifying subject, origin, purpose, management scope, and risk. It could be a valid break-glass account, an unlinked service account, or unauthorized access. Investigation and incident response determine next steps.
 
-**Một quyền bị thu hồi hôm qua xuất hiện trở lại sau lần đối soát hôm nay. Cần kiểm tra gì?**
+**A permission revoked yesterday reappears after today's reconciliation. What needs checking?**
 
-Kiểm tra phiên bản chính sách và dữ liệu nguồn, công việc thử lại còn tồn, thứ tự sự kiện, đường cấp quyền kế thừa và thay đổi trực tiếp tại ứng dụng. Sửa biểu hiện một lần chưa đủ nếu nguồn quyết định hoặc cơ chế cấp vẫn tiếp tục tái tạo quyền đó.
+Check policy versions and source data, lingering retry jobs, event ordering, inherited grant paths, and direct in-app edits. Fixing the symptom once fails if decision sources or grant paths keep recreating that permission.
 
-Khi triển khai, tiêu chí hoàn thành cần gắn với trạng thái đã xác minh trong phạm vi quan sát cụ thể: danh tính được ghép đúng, nguồn đủ tin cậy, thay đổi nằm trong thẩm quyền và sai lệch được đóng bằng bằng chứng ở hệ thống đích.
+In deployment, completion criteria must tie to verified states within explicit observation scopes: accurate identity correlation, trustworthy sources, authorized changes, and discrepancies closed with target-system evidence.

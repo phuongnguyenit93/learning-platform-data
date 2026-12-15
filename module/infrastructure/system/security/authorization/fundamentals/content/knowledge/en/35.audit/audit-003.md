@@ -1,52 +1,52 @@
-# Audit role removal: kiểm toán việc thu hồi vai trò
+# Auditing Role Removal: Auditing the Revocation of Roles
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Audit** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, chúng ta học cách tạo bằng chứng đáng tin cậy khi **một role được gỡ khỏi một chủ thể**. Đây là thao tác nhạy cảm của hệ thống phân quyền: một thay đổi nhỏ trong bảng gán role có thể ảnh hưởng tới quyền đọc, sửa, xuất, quản trị tài nguyên, kể cả quyền trên từng đối tượng và tenant.
+In the **Audit** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, we learn how to produce trustworthy evidence when **a role is removed from a subject**. This is a sensitive operation in an authorization system: a small change in the role assignment table can affect read, edit, export, and administrative permissions, including object-level and tenant-level access.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Xác định **ai** yêu cầu gỡ role, **role nào** bị gỡ khỏi **ai**, trong **phạm vi nào**, **vì sao**, và thao tác **đã thật sự xảy ra** hay bị từ chối.
-- Phân biệt việc **gỡ một role assignment** với xóa định nghĩa role, vô hiệu hóa tài khoản và thu hồi **quyền có hiệu lực**.
-- Thiết kế audit event gắn với **subject, action, resource, context**; ghi tách actor, target, người duyệt và workload thực thi.
-- Ghi sự kiện nhất quán với thay đổi dữ liệu, chịu được retry, lỗi và xử lý bất đồng bộ.
-- Kiểm tra tính toàn vẹn, quyền truy cập audit log và thời điểm các session/token/cache ngừng cho phép quyền cũ.
-- Xây dựng ma trận kiểm thử cho tình huống ALLOW, DENY, khác tenant, role đặc quyền, thao tác đồng thời và sự cố hệ thống.
+- Determine **who** requested the role removal, **which role** was removed from **whom**, in **what scope**, **why**, and whether the operation **actually occurred** or was denied.
+- Distinguish **removing a role assignment** from deleting a role definition, disabling an account, and revoking **effective access**.
+- Design audit events tied to **subject, action, resource, context**; record actor, target, approver, and executing workload separately.
+- Write events consistently with data changes, resilient to retries, failures, and asynchronous processing.
+- Verify integrity, audit log access permissions, and when existing sessions/tokens/caches stop honoring old permissions.
+- Build a test matrix covering ALLOW, DENY, cross-tenant attempts, privileged roles, concurrent operations, and system failures.
 
-## 1. Hiểu đúng “role removal”
+## 1. Understanding “Role Removal” Accurately
 
-Giả sử Alice là quản trị viên của tenant `t-a`. Alice yêu cầu gỡ role `billing-admin` khỏi Bob:
+Suppose Alice is an administrator of tenant `t-a`. Alice requests removing the `billing-admin` role from Bob:
 
 ```http
 DELETE /tenants/t-a/users/usr-bob/roles/billing-admin
 Authorization: Bearer <access-token>
 ```
 
-Nếu thao tác thành công, bản ghi gán role `(Bob, billing-admin, tenant t-a)` bị loại bỏ theo quy tắc của hệ thống. Tuy nhiên, một thông báo “Role removed successfully” không đủ làm bằng chứng, vì còn nhiều câu hỏi:
+If the operation succeeds, the role assignment record `(Bob, billing-admin, tenant t-a)` is removed according to system rules. However, a message like “Role removed successfully” is insufficient as evidence because many questions remain:
 
-- Alice có quyền thực hiện `role:revoke` trong tenant `t-a` không? Có hạn chế phân tách nhiệm vụ hay yêu cầu phê duyệt?
-- Bob có thực sự được gán role này trong đúng tenant trước đó không?
-- Bản ghi gán role đã được cập nhật/thu hồi thành công hay transaction bị rollback?
-- Bob còn nhận quyền tương đương từ **role khác, nhóm, grant trực tiếp, quan hệ trên đối tượng** hoặc token/session đã cấp trước đó không?
-- Có đủ thông tin để điều tra về sau mà không cần tin vào lời người thực hiện?
+- Did Alice have permission to perform `role:revoke` in tenant `t-a`? Were there separation-of-duties restrictions or approval requirements?
+- Was Bob actually assigned this role in that exact tenant beforehand?
+- Was the role assignment record successfully updated/revoked, or did the transaction roll back?
+- Does Bob still derive equivalent permissions from **another role, group, direct grant, object relationship**, or previously issued tokens/sessions?
+- Is there enough information to investigate later without having to trust the actor's word?
 
-**Audit role removal** là chuỗi ghi nhận có kiểm chứng về **yêu cầu, quyết định phân quyền, kết quả thay đổi role assignment và trạng thái có liên quan**. Audit không phải chỉ thêm dòng văn bản “admin đã xóa role” vào log ứng dụng.
+**Auditing role removal** is the verifiable chain of records covering the **request, authorization decision, role assignment mutation outcome, and related state**. Auditing is not merely appending a text line like “admin deleted role” to an application log.
 
-### Gỡ role khác gì với gỡ quyền?
+### How Does Role Removal Differ from Permission Removal?
 
-| Thao tác | Điều thay đổi | Điều không thể tự suy ra |
+| Operation | What changes | What cannot be automatically inferred |
 | --- | --- | --- |
-| Gỡ một **role assignment** | Một liên kết giữa principal và role trong phạm vi xác định | Principal không còn quyền tương đương ở mọi nguồn khác |
-| Xóa **role definition** | Định nghĩa role và tập permission có thể bị thay đổi/xóa | Đây là cùng một loại sự kiện với gỡ role khỏi một user |
-| Vô hiệu hóa user | Trạng thái tài khoản hoặc khả năng xác thực | Mọi token/session cũ đều đã bị thu hồi tức thì |
-| Thu hồi **direct permission** | Một grant permission cụ thể | Mọi role gián tiếp đã mất |
-| Thu hồi **effective access** | Quyết định quyền thực tế chuyển từ ALLOW sang DENY trong ngữ cảnh cụ thể | Chỉ cần xóa một dòng role assignment là đủ |
+| Removing a **role assignment** | A binding between a principal and a role in a defined scope | That the principal has lost equivalent permissions from all other sources |
+| Deleting a **role definition** | The role definition and its permission set may be altered/deleted | That this is the same event type as removing a role from one user |
+| Disabling a user | Account status or ability to authenticate | That all existing tokens/sessions are immediately revoked |
+| Revoking a **direct permission** | One specific permission grant | That all indirect roles are gone |
+| Revoking **effective access** | Actual authorization decision flips from ALLOW to DENY in a specific context | That deleting a single role assignment row is enough |
 
-Bài này tập trung vào **gỡ role assignment**; nếu tổ chức có thay đổi định nghĩa role, nhóm hoặc direct permission, cần sự kiện audit riêng theo cùng nguyên tắc.
+This lesson focuses on **removing a role assignment**; if the organization also modifies role definitions, groups, or direct permissions, separate audit events following the same principles are required.
 
-## 2. Mô hình đối tượng cần kiểm toán
+## 2. Modeling the Audited Object
 
-Một bản ghi gán role có thể được biểu diễn như sau:
+A role assignment record can be represented as:
 
 ```text
 role_assignment = {
@@ -59,64 +59,64 @@ role_assignment = {
 }
 ```
 
-Trong hệ thống RBAC đa tenant, **cùng tên role** có thể được gán nhiều lần ở các phạm vi khác nhau. Ví dụ Bob có `viewer` tại dự án `p-1` nhưng không có `viewer` tại `p-2`. Vì vậy sự kiện thu hồi phải định danh **đúng assignment** hoặc đủ khóa duy nhất gồm principal, role và scope. Không nên chỉ ghi `user=bob, role=viewer`.
+In a multi-tenant RBAC system, the **same role name** can be assigned multiple times across different scopes. For example, Bob has `viewer` on project `p-1` but not `viewer` on `p-2`. Therefore, a revocation event must identify the **exact assignment** or include the full unique key of principal, role, and scope. Never record only `user=bob, role=viewer`.
 
-Xem quyết định phân quyền cho thao tác gỡ role:
+Evaluating the authorization decision for a role removal operation:
 
-| Thành phần | Ví dụ | Câu hỏi |
+| Component | Example | Questions |
 | --- | --- | --- |
-| **Subject/actor** | Alice, hoặc service `iam-sync-worker` | Danh tính đã xác thực? Có đang impersonate hoặc được ủy quyền không? |
-| **Action** | `role_assignment:revoke` | Caller có quyền thu hồi loại role này trong phạm vi hiện tại không? |
-| **Resource** | Assignment `ra-2088`, principal Bob, role `billing-admin` | Assignment có đúng target, role và scope yêu cầu không? |
-| **Context** | Tenant `t-a`, phiên quản trị, ticket phê duyệt, thời điểm, phiên bản policy | Có đáp ứng giới hạn ABAC, ownership, quy tắc quản trị và separation of duties không? |
+| **Subject/actor** | Alice, or service `iam-sync-worker` | Is the identity authenticated? Is impersonation or delegation active? |
+| **Action** | `role_assignment:revoke` | Is the caller allowed to revoke this role type within the current scope? |
+| **Resource** | Assignment `ra-2088`, principal Bob, role `billing-admin` | Does the assignment match the requested target, role, and scope? |
+| **Context** | Tenant `t-a`, admin session, approval ticket, timestamp, policy version | Are ABAC limits, ownership, governance rules, and separation of duties satisfied? |
 
-Kiểm tra của server phải xét cả quyền của actor và ràng buộc trên tài nguyên: chỉ có scope `roles:write` ở tenant A **không** cho phép tác động role ở tenant B. Quyền làm việc trên **đối tượng** có thể còn giới hạn theo team, dự án hoặc loại role.
+Server-side checks must evaluate both the actor's permissions and constraints on the resource: holding `roles:write` in tenant A does **not** permit touching roles in tenant B. Permissions to operate on **objects** may also be scoped by team, project, or role tier.
 
-## 3. Tách các vai trò trong bằng chứng audit
+## 3. Separating Roles in Audit Evidence
 
-Khi Alice gỡ role của Bob, **actor là Alice** và **target principal là Bob**. Nếu API chạy trong một service thì service đó là **enforcement point/workload**, không phải mặc định là người chủ động ra quyết định.
+When Alice removes Bob's role, **the actor is Alice** and **the target principal is Bob**. If the API runs inside a service, that service is the **enforcement point/workload**, not the default decision initiator.
 
-| Danh tính | Ý nghĩa | Giá trị minh họa |
+| Identity | Meaning | Illustrative value |
 | --- | --- | --- |
-| `actor` | Người hoặc workload **thực sự khởi tạo** hành động đang ghi | `user:alice` |
-| `target_principal` | Chủ thể **bị thay đổi gán role** | `user:bob` |
-| `role_assignment` | Liên kết role đã được chọn thu hồi | `ra-2088` |
-| `executor_service` | Service thực thi thay đổi | `identity-service` |
-| `effective_subject` | Chủ thể mà quyền được áp dụng trong luồng ủy quyền | Alice khi thao tác trực tiếp |
-| `approved_by` | Người/phê duyệt theo workflow, nếu chính sách yêu cầu | `user:security-manager` |
-| `initiated_by` | Người khởi tạo job trước đó nếu thao tác chạy bất đồng bộ | `user:alice` |
+| `actor` | The user or workload **actually initiating** the recorded action | `user:alice` |
+| `target_principal` | The subject **whose role assignment is modified** | `user:bob` |
+| `role_assignment` | The specific role binding selected for revocation | `ra-2088` |
+| `executor_service` | The service executing the change | `identity-service` |
+| `effective_subject` | The subject whose authority is exercised in a delegation flow | Alice when acting directly |
+| `approved_by` | Reviewer/approver per workflow, if policy requires | `user:security-manager` |
+| `initiated_by` | The user who triggered an earlier job if executed asynchronously | `user:alice` |
 
-**Impersonation:** Carol là nhân viên hỗ trợ được phép thao tác thay Alice. Audit phải giữ `actor=Carol`, `effective_subject=Alice` và `target_principal=Bob` cùng bằng chứng của phiên impersonation. Ghi `actor=Alice` trong trường hợp này sẽ quy trách nhiệm sai.
+**Impersonation:** Carol is a support agent authorized to act on Alice's behalf. The audit must retain `actor=Carol`, `effective_subject=Alice`, and `target_principal=Bob`, along with impersonation session evidence. Recording `actor=Alice` in this scenario misattributes accountability.
 
-**Tác vụ tự động:** nếu `iam-sync-worker` thu hồi role do đồng bộ nguồn nhân sự, actor của lần thực thi là workload đó; có thể thêm `source_system`, `job_id` và `initiated_by` nếu có dữ liệu đã được xác thực. Trường `requested_by` trong payload không phải bằng chứng danh tính.
+**Automated tasks:** if `iam-sync-worker` revokes a role due to HR source synchronization, the actor for that execution is that workload; you can add `source_system`, `job_id`, and `initiated_by` if verified data exists. A `requested_by` field in a payload is not identity proof.
 
-## 4. Phải audit những mốc sự kiện nào?
+## 4. Which Event Milestones Must Be Audited?
 
-Ghi một sự kiện thành công thôi sẽ bỏ sót các lần cố gắng thu hồi trái phép, lỗi policy và việc hệ thống chưa thực sự áp dụng thu hồi. Một mô hình hợp lý:
+Logging only successful events misses unauthorized revocation attempts, policy denials, and cases where revocation did not actually take effect. A sound model includes:
 
-| Mốc | Ví dụ `event_type` | Nội dung cần biết |
+| Milestone | Example `event_type` | What needs to be known |
 | --- | --- | --- |
-| Nhận yêu cầu có ý nghĩa bảo mật | `role_assignment.revoke_requested` (nếu cần) | Actor, target, scope, request ID; **chưa kết luận thay đổi** |
-| Quyết định phân quyền | `authorization.decision` | `ALLOW`, `DENY` hoặc `INDETERMINATE`; reason và policy version |
-| Thay đổi đã commit | `role_assignment.revoked` | Assignment thực sự được thu hồi, bằng chứng commit, revision của dữ liệu |
-| Thao tác bị chặn hoặc lỗi | `role_assignment.revoke_failed` | Phân loại: không đủ quyền, vi phạm chính sách, xung đột, lỗi hạ tầng |
-| Tác động tới hiệu lực quyền | `access_invalidation.requested` / `completed` | Cache/session/token bị làm mất hiệu lực theo khả năng hệ thống |
+| Security-relevant request received | `role_assignment.revoke_requested` (if needed) | Actor, target, scope, request ID; **does not conclude a change** |
+| Authorization decision | `authorization.decision` | `ALLOW`, `DENY`, or `INDETERMINATE`; reason and policy version |
+| Committed change | `role_assignment.revoked` | Assignment actually revoked, commit evidence, data revision |
+| Blocked or failed operation | `role_assignment.revoke_failed` | Classification: insufficient privilege, policy violation, conflict, infrastructure error |
+| Impact on effective access | `access_invalidation.requested` / `completed` | Caches/sessions/tokens invalidated per system capabilities |
 
-Đây là **các loại sự kiện có thể thiết kế**, không phải yêu cầu phải luôn phát sinh đủ năm loại cho mỗi request. Mục tiêu là phân biệt rõ **attempt, authorization, committed change** và **downstream effects**.
+These are **event types that can be designed**, not a requirement to always emit all five for every request. The goal is to clearly separate **attempt, authorization, committed change**, and **downstream effects**.
 
-Các trạng thái thường gặp:
+Common outcomes:
 
-- **DENY:** actor không được phép hoặc thiếu phê duyệt; không có role assignment nào bị thay đổi.
-- **NOT_FOUND / NOT_VISIBLE:** assignment không tồn tại hoặc không thuộc phạm vi actor được biết. Phản hồi công khai nên tuân thủ chính sách che giấu tài nguyên; audit nội bộ có thể ghi loại lý do nếu được phép.
-- **NO_CHANGE:** assignment đã bị gỡ trước đó, request lặp lại. Không ghi sự kiện `revoked` lần thứ hai nếu không có thay đổi thật.
-- **COMMITTED:** transaction thay đổi dữ liệu đã hoàn tất; audit phải gắn được với đúng thay đổi.
-- **FAILED / ROLLED_BACK:** không có thay đổi cuối cùng; không được ghi thành công như thể đã commit.
+- **DENY:** actor lacks permission or approval; no role assignment is altered.
+- **NOT_FOUND / NOT_VISIBLE:** assignment does not exist or is outside the scope visible to the actor. Public responses should follow resource-masking policies; internal audits can record the reason category if permitted.
+- **NO_CHANGE:** assignment was already removed earlier; repeated request. Do not emit a second `revoked` event if no real change occurred.
+- **COMMITTED:** data mutation transaction succeeded; audit must bind to that exact change.
+- **FAILED / ROLLED_BACK:** no final change occurred; must never be logged as committed.
 
-Với `DELETE`, trả `204` cho trạng thái “đã vắng mặt” có thể phù hợp với API idempotent; nhưng audit vẫn cần phân biệt **thay đổi thật** với **request lặp lại không tạo thay đổi**, tránh đếm sai số lần thu hồi.
+For `DELETE`, returning `204` for an “already absent” state can suit an idempotent API; however, the audit must still distinguish an **actual change** from a **repeated no-op request** to avoid miscounting revocations.
 
-## 5. Thiết kế schema sự kiện có cấu trúc
+## 5. Designing a Structured Event Schema
 
-Ví dụ sau mô tả **sự kiện thu hồi đã commit**, không chứa access token hay thông tin cá nhân không cần thiết:
+The example below describes a **committed revocation event**, omitting access tokens and unnecessary personal data:
 
 ```json
 {
@@ -159,83 +159,83 @@ Ví dụ sau mô tả **sự kiện thu hồi đã commit**, không chứa acces
 }
 ```
 
-Schema cần đáp ứng các câu hỏi điều tra “**ai, gỡ gì, khỏi ai, ở đâu, lúc nào, do quyền nào, có thành công không?**”.
+The schema must answer the investigative questions: “**who removed what, from whom, where, when, under what authority, and did it succeed?**”.
 
-### Các trường quan trọng
+### Key Fields
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `event_id` | ID duy nhất của sự kiện; dùng phát hiện bản ghi trùng khi xử lý lại |
-| `operation_id`, `request_id`, `trace_id` | Liên kết retry, tác vụ và các service trong một luồng |
-| `occurred_at` | Thời gian nghiệp vụ của sự kiện, UTC; tách với thời điểm collector nhận log |
-| `actor`, `effective_subject` | Phân biệt người thực hiện với người được đại diện |
-| `target_principal` | Người/service bị thu hồi role; **không nhầm với actor** |
-| `role_assignment.assignment_id` | Chỉ đúng liên kết được thay đổi; giữ role/scope để đọc về sau |
-| `action`, `decision`, `outcome` | Phân biệt kiểm tra quyền với kết quả commit |
-| `policy_version` | Phiên bản chính sách đã đưa ra quyết định |
-| `change_revision` | Mốc thay đổi dữ liệu để liên kết thứ tự khi nhiều cập nhật đồng thời |
-| `approval_ref`, `reason_code` | Căn cứ có kiểm soát nếu quy trình yêu cầu |
-| `source`, `executor_service` | Kênh khởi tạo và thành phần thực thi |
+| `event_id` | Unique event ID; used to detect duplicate records during reprocessing |
+| `operation_id`, `request_id`, `trace_id` | Correlates retries, operations, and services within a flow |
+| `occurred_at` | Business timestamp of the event in UTC; distinct from when the collector ingested the log |
+| `actor`, `effective_subject` | Distinguishes the executor from the represented principal |
+| `target_principal` | User/service whose role was revoked; **never confuse with actor** |
+| `role_assignment.assignment_id` | Points to the exact binding changed; retains role/scope for future reading |
+| `action`, `decision`, `outcome` | Distinguishes authorization check from commit result |
+| `policy_version` | Version of the policy that rendered the decision |
+| `change_revision` | Data change marker to establish order under concurrent updates |
+| `approval_ref`, `reason_code` | Controlled basis if required by workflow |
+| `source`, `executor_service` | Originating channel and executing component |
 
-Không nhất thiết lưu **toàn bộ bảng permission trước và sau** trong sự kiện; điều đó thường dư thừa, khó bảo vệ và dễ sai khi có policy/role kế thừa. Nhưng nên đủ thông tin nhận biết **assignment bị xóa**, nguồn và phạm vi, cùng revision để tái dựng trạng thái lịch sử từ dữ liệu hoặc snapshot đã được lưu trữ tin cậy.
+It is not necessary to store the **entire before-and-after permission table** inside the event; that is often redundant, hard to protect, and error-prone with policy/role inheritance. However, there must be enough information to identify the **removed assignment**, source, and scope, along with a revision to reconstruct historical state from trusted data or snapshots.
 
-Nếu thu hồi role cấp **quyền quản trị cao** hoặc áp dụng cho nhiều target, có thể mở rộng schema với `batch_id`, số đối tượng, kết quả từng assignment và phê duyệt. Không ghi một event chung “đã xóa 100 role” nếu không thể xác định **100 assignment nào** đã đổi.
+When revoking a **high-privilege** role or operating on multiple targets, the schema can be extended with `batch_id`, target counts, per-assignment outcomes, and approvals. Never log a single generic event like “removed 100 roles” if you cannot identify **which 100 assignments** changed.
 
-## 6. Luồng xử lý có kiểm chứng
+## 6. Verifiable Processing Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor A as Quản trị viên Alice
+    actor A as Admin Alice
     participant API as Role Management API
     participant PDP as Policy / Membership
     participant DB as Role DB
     participant OB as Audit Outbox
     participant COL as Audit Collector
-    A->>API: Yêu cầu gỡ role của Bob trong tenant A
-    API->>API: Xác thực actor và tenant
+    A->>API: Request to remove Bob's role in tenant A
+    API->>API: Authenticate actor and tenant
     API->>PDP: role_assignment:revoke + resource + context
-    PDP-->>API: ALLOW hoặc DENY
-    alt DENY / không xác định
-        API->>COL: Ghi attempt/decision theo policy
-        API-->>A: 403 hoặc lỗi phù hợp
+    PDP-->>API: ALLOW or DENY
+    alt DENY / indeterminate
+        API->>COL: Record attempt/decision per policy
+        API-->>A: 403 or appropriate error
     else ALLOW
-        API->>DB: Transaction: lock, xác nhận assignment và scope
-        DB-->>API: Assignment hợp lệ
-        API->>DB: Thu hồi role assignment
-        API->>OB: Tạo audit event trong cùng transaction
+        API->>DB: Transaction: lock, verify assignment and scope
+        DB-->>API: Valid assignment
+        API->>DB: Revoke role assignment
+        API->>OB: Create audit event in same transaction
         DB-->>API: COMMIT
-        OB-->>COL: Gửi sự kiện có retry và chống trùng
-        API-->>A: 204 / kết quả đã commit
+        OB-->>COL: Send event with retry and deduplication
+        API-->>A: 204 / committed result
     end
 ```
 
-Không lấy dấu hiệu “đã gọi hàm DELETE” làm bằng chứng thành công. Bằng chứng `role_assignment.revoked` phải đến từ **sự thay đổi thực sự đã commit** và có thể liên kết tới transaction/version dữ liệu.
+Never take “the DELETE function was called” as proof of success. Evidence for `role_assignment.revoked` must come from an **actually committed mutation** linked to the data transaction/version.
 
-### 6.1. Kiểm tra quyền trước khi xóa
+### 6.1. Checking Permissions Before Deletion
 
-Tại server sở hữu role assignment, xác thực actor từ **session/token/workload identity đã kiểm chứng**. Kiểm tra ít nhất:
+On the server owning role assignments, verify the actor from a **validated session/token/workload identity**. Check at least:
 
-1. **Permission:** actor có quyền `role_assignment:revoke` trong scope này.
-2. **Tenant và resource:** assignment được chọn nằm đúng tenant/đối tượng actor được phép quản lý.
-3. **Loại role:** role nhạy cảm có thể cần quyền riêng, phê duyệt hoặc giới hạn cấp bậc.
-4. **Ràng buộc nghiệp vụ:** không gỡ role của quản trị viên cuối cùng, không tự thu hồi vai trò làm mất khả năng quản lý nếu chính sách cấm.
-5. **Ngữ cảnh thay đổi:** yêu cầu có lý do/ticket, approval, step-up authentication hoặc separation of duties nếu cần.
+1. **Permission:** the actor has `role_assignment:revoke` in this scope.
+2. **Tenant and resource:** the target assignment belongs to the tenant/object the actor is permitted to manage.
+3. **Role tier:** sensitive roles may require separate permissions, approvals, or hierarchical limits.
+4. **Business constraints:** do not remove the last administrator's role; do not self-revoke in a way that strands management if policy forbids it.
+5. **Change context:** require reason/ticket, approval, step-up authentication, or separation of duties if applicable.
 
-RBAC xác định quyền thao tác; ABAC thêm thuộc tính tenant, actor, role và trạng thái; quyền cấp đối tượng xác định assignment cụ thể được tác động. **Client gửi `tenant_id` hoặc `actor_id` trong JSON không tự biến chúng thành dữ liệu tin cậy.**
+RBAC determines operational permission; ABAC adds tenant, actor, role, and state attributes; object-level permissions determine the exact assignment being touched. **A client sending `tenant_id` or `actor_id` in JSON does not make them trusted data.**
 
-### 6.2. Giữ audit đồng bộ với transaction
+### 6.2. Keeping Audits Synchronized with Transactions
 
-Rủi ro phổ biến:
+Common risk:
 
 ```text
 DELETE role_assignment  -> COMMIT
-ghi audit event         -> ERROR / collector mất kết nối
+write audit event       -> ERROR / collector disconnected
 ```
 
-Kết quả: quyền đã thay đổi nhưng không còn bằng chứng audit đáng tin. Một cách xử lý thông dụng là **transactional outbox**: thu hồi assignment và thêm sự kiện vào bảng outbox **trong cùng transaction**; collector chuyển tiếp về kho audit bất đồng bộ, retry khi lỗi và xử lý trùng bằng `event_id`. Điều này đảm bảo **dữ liệu thay đổi và ý định phát hành event được commit cùng nhau** trong một DB transaction. Nó không tự bảo đảm thời điểm collector nhận event hoặc không có trùng lặp khi chuyển tiếp.
+Outcome: permissions changed without reliable audit evidence. A common solution is a **transactional outbox**: revoke the assignment and insert the event into an outbox table **in the same transaction**; a collector forwards asynchronously to the audit store, retrying on errors and deduplicating by `event_id`. This ensures **the data change and intent to publish the event commit together** in a single DB transaction. It does not by itself guarantee when the collector receives the event or prevent duplicates during forwarding.
 
-Ví dụ TypeScript/SQL giả định `db.transaction` và `tx.oneOrNone` cung cấp transaction của cùng database:
+TypeScript/SQL example assuming `db.transaction` and `tx.oneOrNone` provide a transaction on the same database:
 
 ```typescript
 type VerifiedActor = {
@@ -250,7 +250,7 @@ async function revokeRole(input: {
   operationId: string;
 }, actor: VerifiedActor): Promise<"REVOKED" | "NO_CHANGE"> {
   return db.transaction(async (tx) => {
-    // Chỉ tra cứu assignment trong tenant đã được cho phép.
+    // Only look up assignment within the authorized tenant.
     const assignment = await tx.oneOrNone(
       `SELECT id, role_id, principal_id, tenant_id, revision
        FROM role_assignments
@@ -259,13 +259,13 @@ async function revokeRole(input: {
       [input.assignmentId, input.tenantId]
     );
 
-    // Kiểm tra quyền trên đúng role, target và scope, bằng ngữ cảnh tin cậy.
-    // authorizeRevoke phải kiểm tra actor, policy và hạn chế quản trị.
+    // Check permission on exact role, target, and scope using trusted context.
+    // authorizeRevoke must verify actor, policy, and administrative constraints.
     const decision = await authorizeRevoke({
       tx, actor, tenantId: input.tenantId, assignment
     });
     if (decision !== "ALLOW") {
-      throw new ForbiddenError(); // Audit attempt/decision qua cơ chế riêng.
+      throw new ForbiddenError(); // Audit attempt/decision via separate mechanism.
     }
     if (!assignment) return "NO_CHANGE";
 
@@ -304,82 +304,82 @@ async function revokeRole(input: {
 }
 ```
 
-**Giới hạn của ví dụ:** `authorizeRevoke` cần dùng nguồn quyền đáng tin cậy và xử lý điều kiện đồng thời; phần kiểm tra policy bên ngoài transaction (nếu có) cần cơ chế tránh **TOCTOU** giữa lúc kiểm quyền và lúc ghi. Trong hệ thống thực, phải quy định cách audit cả **lần thử bị từ chối**, bởi một transaction bị rollback sẽ rollback cả outbox nằm trong transaction đó. Cũng cần bảo đảm ràng buộc tenant của actor trước khi tìm assignment; `NO_CHANGE` chỉ được trả nếu chính sách cho phép nói rằng assignment không còn.
+**Limitations of the example:** `authorizeRevoke` must rely on trusted permission sources and handle concurrency; policy checks outside the transaction (if any) need mechanisms to prevent **TOCTOU** between authorization check and write. In production systems, you must also define how to audit **denied attempts**, since a rolled-back transaction also rolls back any outbox write inside it. Also enforce the actor's tenant constraint before querying assignments; `NO_CHANGE` should only be returned if policy permits disclosing that the assignment no longer exists.
 
-Một bộ xử lý outbox cần lưu event bền vững, retry, áp dụng khóa duy nhất theo `event_id` ở collector và theo dõi backlog. Event nên chứa dữ liệu lịch sử cần thiết tại thời điểm commit; nếu collector về sau chỉ lookup assignment đã bị xóa, có thể mất role/scope gốc.
+An outbox processor must durably store events, retry, enforce uniqueness on `event_id` at the collector, and monitor backlogs. Events should carry all necessary historical data at commit time; if the collector later tries to look up a deleted assignment, original role/scope details may already be lost.
 
-### 6.3. Retry và thay đổi đồng thời
+### 6.3. Retries and Concurrent Changes
 
-Nếu request bị timeout sau khi transaction commit, client có thể gửi lại. Lần thứ hai không còn assignment:
+If a request times out after the transaction commits, the client may retry. On the second attempt, the assignment is gone:
 
-- Không phát sinh **thêm một sự kiện revoked** nếu không có thay đổi mới.
-- Có thể ghi một **attempt/NO_CHANGE** có cùng `operation_id` hoặc idempotency key để người vận hành hiểu đây là retry.
-- Phản hồi HTTP idempotent có thể vẫn là `204`, nhưng audit phải thể hiện rõ lịch sử thực tế.
+- Do not emit **another revoked event** if no new change happened.
+- You may record an **attempt/NO_CHANGE** sharing the same `operation_id` or idempotency key so operators understand it was a retry.
+- An idempotent HTTP response may still be `204`, but the audit must accurately reflect actual history.
 
-Nếu hai quản trị viên cùng gỡ một assignment, locking/version hoặc điều kiện cập nhật phải đảm bảo chỉ một thay đổi thực sự được commit. Nếu thực thi xóa nhiều assignment theo lô, phải ghi kết quả **theo từng assignment**, kể cả các mục thất bại một phần nếu nghiệp vụ cho phép partial success.
+If two administrators remove the same assignment concurrently, locking/versioning or conditional updates must ensure only one real change commits. When executing bulk assignment deletions, record outcomes **per assignment**, including partial failures if business logic allows partial success.
 
-## 7. Thu hồi role và thời điểm quyền thực sự hết hiệu lực
+## 7. Role Removal and When Permissions Actually Expire
 
-Một điểm quan trọng trong audit là **đã gỡ role không đồng nghĩa mọi request đang hoạt động đều mất quyền ngay lập tức**.
+A crucial point in auditing is that **removing a role does not mean every active request immediately loses access**.
 
-Ví dụ Bob có `billing-admin` trong DB; Alice gỡ assignment lúc 10:00:00. Nhưng:
+For example, Bob holds `billing-admin` in the DB; Alice removes the assignment at 10:00:00. However:
 
-- **Access token/JWT** phát trước đó còn claim role cũ và chưa hết hạn.
-- **Cache quyết định phân quyền** của API/PDP vẫn lưu `ALLOW`.
-- **Session** đã được tạo và đang hoạt động.
-- Bob có role quyền tương đương thông qua **group**, **role khác**, hoặc grant trực tiếp.
-- Tác vụ export được đưa vào queue trước khi thu hồi có thể chạy sau đó.
+- Previously issued **access tokens/JWTs** still carry the old role claim and have not expired.
+- **Authorization decision caches** in the API/PDP still hold `ALLOW`.
+- Existing **sessions** remain active.
+- Bob holds equivalent permissions through a **group**, **another role**, or a direct grant.
+- An export job queued before revocation might execute afterward.
 
-Vì vậy audit nên phân biệt **thời điểm dữ liệu role thay đổi** với **thời điểm cơ chế thực thi đã làm mới hoặc vô hiệu hóa quyền**.
+Therefore, audits should distinguish **when role data changed** from **when enforcement mechanisms refreshed or invalidated access**.
 
 ```mermaid
 flowchart LR
-    A[Gỡ assignment và commit] --> B[Phát role_assignment.revoked]
-    B --> C[Invalidate cache / cập nhật policy]
-    B --> D[Thu hồi session hoặc token nếu hỗ trợ]
-    C --> E[Đánh giá lại effective permission]
+    A[Remove assignment and commit] --> B[Emit role_assignment.revoked]
+    B --> C[Invalidate cache / update policy]
+    B --> D[Revoke session or token if supported]
+    C --> E[Re-evaluate effective permissions]
     D --> E
-    E --> F[Kiểm tra quyền bằng request mới]
+    E --> F[Verify permissions on new requests]
 ```
 
-Các mốc `access_invalidation.requested`, `completed`, `failed` có thể được ghi thêm với `operation_id` liên kết nếu tổ chức yêu cầu chứng minh SLA thu hồi. Khi cần **thu hồi tức thời**, chỉ phát sự kiện không đủ: phải chọn chiến lược thực thi như tra quyền hiện hành, introspection, denylist/revocation, token TTL ngắn và invalidation phù hợp. Với hệ thống không thể thu hồi mọi token ngay, cần ghi rõ khoảng trễ và rủi ro còn lại.
+Milestones like `access_invalidation.requested`, `completed`, and `failed` can be recorded with the correlated `operation_id` if the organization requires proving revocation SLAs. When **immediate revocation** is required, emitting an event is not enough: you must adopt enforcement strategies such as live permission lookups, introspection, denylists/revocation, short token TTLs, and proper invalidation. Where a system cannot revoke all tokens instantly, document the lag window and residual risk.
 
-**Kiểm tra quyền có hiệu lực:** sau khi gỡ `billing-admin`, Bob vẫn có thể đọc hóa đơn nếu còn `billing-viewer`. Audit kết luận chính xác là “đã gỡ một assignment”, không tùy tiện ghi “Bob không còn bất kỳ quyền billing nào”.
+**Checking effective permissions:** after removing `billing-admin`, Bob may still read invoices if he still holds `billing-viewer`. The audit accurately concludes “removed one assignment,” rather than arbitrarily asserting “Bob no longer has any billing permissions.”
 
-## 8. Bảo vệ giá trị chứng cứ của audit
+## 8. Protecting the Evidentiary Value of Audits
 
-Audit log có thể dùng cho điều tra, đối soát quyền, phát hiện lạm dụng hoặc chứng minh quy trình. Để đáng tin:
+Audit logs serve investigations, entitlement reconciliations, abuse detection, and compliance proof. To remain trustworthy:
 
-- **Không để actor tự ghi sự kiện thành công.** Server tạo từ danh tính đã xác thực, quyết định policy và kết quả transaction. Header như `X-Actor: admin` không được dùng làm bằng chứng.
-- **Chống sửa đổi/xóa trái phép.** Giới hạn quyền ghi, đọc, xóa; dùng lưu trữ bất biến/chống sửa đổi hoặc ký/hash chain theo mức độ yêu cầu; theo dõi thay đổi cấu hình và hành vi quản trị log.
-- **Bảo đảm khả năng truy xuất.** Có `event_id`, `operation_id`, timestamp UTC, phiên bản schema/policy và tương quan đa service. Đồng bộ đồng hồ và ghi nhận thời điểm collector nhận event.
-- **Giới hạn dữ liệu nhạy cảm.** Ưu tiên ID nội bộ ổn định; tránh access token, cookie, password, email cá nhân, lý do HR nhạy cảm hoặc payload phê duyệt đầy đủ. Có thể ghi `approval_ref` dẫn tới tài liệu bị hạn chế quyền.
-- **Bảo vệ truy cập theo nhiệm vụ.** Không cho quản trị viên tenant A đọc audit của tenant B; log hệ thống có thể cần phân quyền riêng với người được quyền đổi role.
-- **Giữ theo chính sách retention.** Xác định thời hạn lưu, sao lưu/khôi phục, xử lý dữ liệu cá nhân và khả năng truy vấn sự kiện lịch sử; không giả định mọi log được giữ vô hạn.
+- **Never let the actor write their own success event.** The server generates it from verified identity, policy decision, and transaction outcome. Headers like `X-Actor: admin` must never serve as evidence.
+- **Prevent unauthorized modification or deletion.** Restrict write, read, and delete privileges; use immutable/tamper-evident storage or signatures/hash chains as required; monitor configuration changes and log-administration activity.
+- **Ensure traceability.** Include `event_id`, `operation_id`, UTC timestamp, schema/policy versions, and cross-service correlation. Synchronize clocks and record when the collector received the event.
+- **Limit sensitive data.** Prefer stable internal IDs; avoid access tokens, cookies, passwords, personal emails, sensitive HR justifications, or full approval payloads. Store an `approval_ref` pointing to access-restricted documents.
+- **Enforce role-based read access.** Do not let Tenant A admins read Tenant B audits; system logs may need access controls separate from those who modify roles.
+- **Retain according to retention policy.** Define retention periods, backup/recovery, personal data handling, and historical queryability; never assume all logs are kept forever.
 
-Một event thất bại như `reason_code=ROLE_PROTECTED` có thể tiết lộ thông tin nội bộ. API công khai có thể trả `403` hoặc `404` nhất quán theo chính sách che giấu resource, còn **reason chi tiết chỉ xuất hiện ở audit nội bộ có phân quyền**.
+A failure event like `reason_code=ROLE_PROTECTED` can reveal internal details. Public APIs can return a consistent `403` or `404` per resource-masking policy, while the **detailed reason appears only in restricted internal audits**.
 
-### Audit và quyền tách biệt
+### Auditing and Separation of Duties
 
-Người có `role_assignment:revoke` không mặc nhiên có quyền `audit:delete` hoặc `audit:rewrite`. Tốt hơn nên phân tách vai trò vận hành: người thực thi thay đổi, người xét duyệt khi cần và người điều tra/đối soát chứng cứ. Điều này giảm khả năng một actor vừa thay đổi quyền vừa xóa dấu vết.
+Someone holding `role_assignment:revoke` does not inherently hold `audit:delete` or `audit:rewrite`. It is better to separate operational roles: the executor making changes, the approver when required, and the investigator/auditor reconciling evidence. This reduces the risk of a single actor changing permissions and erasing their tracks.
 
-## 9. Kế hoạch đối soát sau thay đổi
+## 9. Post-Change Reconciliation Plan
 
-Khi kiểm tra lịch sử gán role, một sự kiện `role_assignment.revoked` nên đối chiếu được với:
+When reviewing role assignment history, a `role_assignment.revoked` event should reconcile against:
 
-1. **Trạng thái trước commit:** assignment tồn tại và thuộc scope nào? Có revision hoặc bản ghi lịch sử phù hợp không?
-2. **Thay đổi đã commit:** bản ghi đã bị xóa/đánh dấu revoked, commit/change revision là gì?
-3. **Actor và policy:** ai đã được xác thực, chính sách nào cho phép, có approval hợp lệ không?
-4. **Hệ quả:** cache/session/token được làm mới theo SLA nào? Có job quyền cũ còn chạy không?
-5. **Trạng thái sau:** effective permission của target thay đổi ra sao, còn nguồn quyền nào khác?
+1. **Pre-commit state:** did the assignment exist and in which scope? Is there a matching revision or history record?
+2. **Committed change:** was the record deleted/marked revoked, and what is the commit/change revision?
+3. **Actor and policy:** who was authenticated, which policy allowed it, and was there valid approval?
+4. **Consequences:** within what SLA were caches/sessions/tokens refreshed? Are jobs using old permissions still running?
+5. **Post-change state:** how did the target's effective permissions change, and what other permission sources remain?
 
-Nếu có log `revoked` nhưng assignment vẫn tồn tại, hoặc assignment biến mất mà không có event có thể truy xuất, đó là **tín hiệu cần điều tra**. Tuy nhiên, với soft-delete, migration, đồng bộ SCIM/IdP và retry, cần đối chiếu đúng loại nguồn và quy trình; không mặc nhiên kết luận có tấn công từ một bất nhất đơn lẻ.
+Seeing a `revoked` log while the assignment still exists, or seeing an assignment vanish without a traceable event, is a **signal requiring investigation**. However, with soft deletes, migrations, SCIM/IdP syncs, and retries, reconcile against the right source and workflow; do not automatically conclude an attack from a single discrepancy.
 
-Một truy vấn đối soát khái niệm:
+A conceptual reconciliation query:
 
 ```sql
--- Tìm những assignment đã được thu hồi trong lịch sử,
--- kèm sự kiện audit liên quan; schema minh họa.
+-- Find assignments revoked historically, along with
+-- related audit events; illustrative schema.
 SELECT h.assignment_id, h.revoked_at, a.event_id, a.actor_id
 FROM role_assignment_history AS h
 LEFT JOIN role_audit_events AS a
@@ -389,32 +389,32 @@ LEFT JOIN role_audit_events AS a
 WHERE h.revoked_at >= $1 AND h.revoked_at < $2;
 ```
 
-Những dòng có `event_id IS NULL` cần được phân loại và điều tra. Không dùng riêng trạng thái hiện tại của bảng active assignments để tái dựng toàn bộ lịch sử, vì bản ghi đã xóa có thể không còn nữa.
+Rows with `event_id IS NULL` must be classified and investigated. Never rely solely on the current state of active assignments to reconstruct full history, as deleted rows may no longer exist.
 
-## 10. Ma trận kiểm thử audit role removal
+## 10. Role Removal Audit Test Matrix
 
-Chuẩn bị tenant A/B, Alice là quản trị viên tenant A, Bob là nhân viên A, Carol là quản trị viên B, một role đặc quyền `billing-admin` và một role thông thường `viewer`. Kiểm tra **response + dữ liệu assignment + audit event**, không chỉ status HTTP.
+Set up tenants A/B, with Alice as Tenant A admin, Bob as Tenant A staff, Carol as Tenant B admin, a privileged role `billing-admin`, and a standard role `viewer`. Verify **response + assignment data + audit event**, not just HTTP status.
 
-| Trường hợp | Thay đổi dữ liệu | Audit kỳ vọng |
+| Case | Data change | Expected audit |
 | --- | --- | --- |
-| Alice có quyền gỡ `viewer` của Bob trong tenant A | Assignment đúng scope bị thu hồi | Một `role_assignment.revoked` có actor Alice, target Bob, role và tenant A, outcome=COMMITTED |
-| Alice thiếu quyền `role_assignment:revoke` | Không thay đổi | Decision=DENY và event attempt phù hợp; không có `revoked` |
-| Alice thử gỡ role của Carol trong tenant B | Không thay đổi | Ghi actor Alice, scope yêu cầu, lý do khác tenant chỉ trong audit được bảo vệ |
-| Client gửi `X-Actor: security-admin` giả | Không được tin header | Actor lấy từ xác thực thật; nếu token không hợp lệ actor=null |
-| Alice gỡ role đặc quyền cần approval nhưng không có approval | Không thay đổi | DENY với reason phù hợp; không gắn approval giả |
-| Alice gỡ role của quản trị viên cuối cùng, policy cấm | Không thay đổi | DENY theo business rule; đủ bằng chứng giải thích |
-| Gỡ assignment không tồn tại / retry sau commit | Không tạo thay đổi mới | NO_CHANGE/attempt hoặc kết quả idempotent; không thêm `revoked` giả |
-| Request timeout sau commit, retry cùng `operation_id` | Chỉ một thay đổi | Có thể đối chiếu sự kiện với operation/retry; không nhân đôi thành công |
-| Hai admin gỡ cùng assignment đồng thời | Một thay đổi thực | Chỉ một event commit; request còn lại có kết quả xung đột/NO_CHANGE |
-| DB rollback sau khi tạo outbox trong transaction | Không thay đổi | Không phát event `revoked` thành công |
-| Collector ngắt kết nối sau commit | Assignment đã bị gỡ | Outbox giữ sự kiện để retry; có giám sát backlog |
-| Đồng bộ IdP/SCIM thu hồi role bằng worker | Theo chính sách | Actor=workload, source=sync, target/assignment đầy đủ |
-| Impersonation từ Carol thay Alice | Chỉ đổi khi có ủy quyền | Actor Carol, effective subject Alice, target Bob, delegation được ghi |
-| Bob còn role `billing-viewer` sau khi mất `billing-admin` | Admin assignment bị gỡ | Audit phản ánh đúng assignment bị gỡ; không ghi sai “mất hết quyền” |
-| Token/cache vẫn chứa quyền cũ | Role assignment đã gỡ | Sự kiện invalidation và thử kiểm tra quyền mới cho thấy độ trễ thực tế |
-| Audit event có dữ liệu cá nhân/secret | Không phụ thuộc | Test kiểm tra schema không ghi token, cookie hoặc dữ liệu nhạy cảm ngoài mức cho phép |
+| Authorized Alice revokes Bob's `viewer` in Tenant A | Matching-scope assignment revoked | One `role_assignment.revoked` with actor Alice, target Bob, role, and Tenant A, outcome=COMMITTED |
+| Alice lacks `role_assignment:revoke` | No change | Decision=DENY and appropriate attempt event; no `revoked` |
+| Alice attempts to revoke Carol's role in Tenant B | No change | Records actor Alice, requested scope, cross-tenant reason only in protected audit |
+| Client sends fake `X-Actor: security-admin` | Header ignored | Actor taken from real auth; if token invalid, actor=null |
+| Alice revokes privileged role needing approval without approval | No change | DENY with appropriate reason; no fake approval attached |
+| Alice revokes last admin's role, prohibited by policy | No change | DENY per business rule; sufficient explanatory evidence |
+| Revoke non-existent assignment / retry after commit | No new change created | NO_CHANGE/attempt or idempotent result; no fake `revoked` added |
+| Request timeout after commit, retry with same `operation_id` | Only one change | Event reconciles with operation/retry; no duplicate success |
+| Two admins revoke same assignment concurrently | One actual change | Only one commit event; remaining request gets conflict/NO_CHANGE |
+| DB rollback after creating outbox in transaction | No change | No successful `revoked` event emitted |
+| Collector disconnects after commit | Assignment removed | Outbox retains event for retry; backlog monitored |
+| IdP/SCIM sync revokes role via worker | Per policy | Actor=workload, source=sync, complete target/assignment |
+| Impersonation by Carol acting for Alice | Changes only if delegated | Actor Carol, effective subject Alice, target Bob, delegation recorded |
+| Bob still has `billing-viewer` after losing `billing-admin` | Admin assignment removed | Audit reflects exact assignment removed; does not falsely log “lost all access” |
+| Token/cache still holds old permissions | Role assignment removed | Invalidation event and fresh authz check reveal actual lag |
+| Audit event with personal data/secrets | Independent | Test verifies schema omits tokens, cookies, or excess sensitive data |
 
-### Ví dụ kiểm thử tích hợp (pseudocode)
+### Integration Test Example (Pseudocode)
 
 ```typescript
 const assignmentId = "ra-2088";
@@ -438,28 +438,28 @@ expect(events[0].role_assignment.tenant_id).toBe("t-a");
 expect(events[0].outcome).toBe("COMMITTED");
 expect(events[0]).not.toHaveProperty("access_token");
 
-// Gửi lại cùng operation; không tạo thêm sự kiện thu hồi thành công.
+// Resend same operation; do not create another successful revocation event.
 await retrySameRequest(operationId, assignmentId);
 expect(await auditStore.countRevokedEvents(operationId)).toBe(1);
 ```
 
-Đoạn kiểm thử giả định API có cơ chế idempotency và kho audit truy vấn được trong môi trường thử nghiệm. Nếu sản phẩm không có `Idempotency-Key`, cần dùng request/operation identity và logic chống trùng tương ứng, không sao chép phần giả định đó vào production mà không thiết kế.
+This test snippet assumes the API supports an idempotency mechanism and an audit store queryable in test environments. If production lacks `Idempotency-Key`, use equivalent request/operation identity and deduplication logic rather than copying that assumption into production without design.
 
-## 11. Bài tập tình huống
+## 11. Case Study Exercise
 
-Hệ thống SaaS có ba tenant. Người dùng Minh là admin tenant A, Lan là admin tenant B và Huy có role `project-editor` trên dự án `A-P1` thuộc tenant A. Một công cụ quản lý quyền cho phép Minh gỡ role của Huy. Sau đó người vận hành phát hiện Huy vẫn sửa được tài liệu trong `A-P1` một lúc dù audit đã có dòng “Minh removed project-editor”.
+A SaaS system has three tenants. User Minh is admin of Tenant A, Lan is admin of Tenant B, and Huy holds `project-editor` on project `A-P1` in Tenant A. A permission management tool lets Minh remove Huy's role. Later, operators discover Huy can still edit documents in `A-P1` for a while even though the audit contains the line “Minh removed project-editor”.
 
-Hãy phân tích theo các câu hỏi:
+Analyze using these questions:
 
-1. Dòng audit hiện tại thiếu những trường nào để chứng minh **đúng role assignment** đã bị thu hồi?
-2. Nếu Minh thực ra chỉ có quyền trong tenant B, kết quả phân quyền và audit phải là gì?
-3. Có thể tồn tại những đường quyền khác khiến Huy vẫn sửa được tài liệu: role khác, nhóm, permission trực tiếp, policy theo quan hệ, token hay cache?
-4. Làm sao chứng minh transaction role removal đã commit, event đã được collector nhận và invalidation đã chạy?
-5. Nếu retry xảy ra khi response bị mất, làm sao tránh ghi hai lần “revoked”?
-6. Cần kiểm thử như thế nào để xác nhận quyền thay đổi trong khoảng thời gian yêu cầu?
+1. Which fields are missing from the current audit line to prove that the **exact role assignment** was revoked?
+2. If Minh actually only has permissions in Tenant B, what must the authorization and audit outcomes be?
+3. What other permission paths could allow Huy to keep editing documents: another role, group, direct permission, relationship policy, token, or cache?
+4. How do you prove that the role removal transaction committed, the collector received the event, and invalidation ran?
+5. If a retry happens when the response is lost, how do you avoid recording “revoked” twice?
+6. How should you test to confirm permissions change within the required timeframe?
 
-**Tự đánh giá:** câu trả lời tốt phân biệt rõ **actor Minh**, **target Huy**, **role assignment tại A-P1**, **quyết định phân quyền**, **kết quả commit**, **bằng chứng audit** và **quyền có hiệu lực sau khi thu hồi**.
+**Self-assessment:** a strong answer clearly distinguishes **actor Minh**, **target Huy**, **role assignment on A-P1**, **authorization decision**, **commit outcome**, **audit evidence**, and **effective permissions after revocation**.
 
-## Kết luận
+## Conclusion
 
-Một lần **audit role removal** đáng tin cậy cho biết **ai thu hồi role nào khỏi chủ thể nào, trong phạm vi nào, dựa trên quyết định chính sách nào, và thay đổi nào thực sự đã commit**. Phải bảo vệ bằng chứng đó trước giả mạo, chỉnh sửa và mất mát; đồng thời theo dõi hiệu lực thực tế của thu hồi trong môi trường có token, cache và nhiều nguồn cấp quyền. Đây là cơ sở để kiểm toán RBAC/ABAC, quyền cấp đối tượng và tenant trong hệ thống phân quyền vận hành ở server.
+A trustworthy **role removal audit** shows **who revoked which role from which subject, within what scope, under which policy decision, and what change actually committed**. That evidence must be protected against forgery, tampering, and loss; meanwhile, track the practical enforcement effect of revocation in environments with tokens, caches, and multiple permission sources. This forms the foundation for auditing RBAC/ABAC, object-level permissions, and tenants in server-enforced authorization systems.

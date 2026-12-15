@@ -1,54 +1,54 @@
-# @Secured và role mapping
+# @Secured and role mapping
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, token bảo mật là bằng chứng để API xác định **ai đang gọi** và **được phép làm gì**. Bài này tập trung vào cách Spring Security bảo vệ phương thức Java bằng `@Secured`, cách ánh xạ vai trò (role) trong access token thành `GrantedAuthority` và những ranh giới tin cậy cần giữ khi xác thực, phân quyền bằng JWT, opaque token và OAuth 2.0/OIDC.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, a security token serves as evidence for an API to determine **who is calling** and **what they are allowed to do**. This lesson focuses on how Spring Security protects Java methods with `@Secured`, how roles in an access token are mapped to `GrantedAuthority`, and what trust boundaries must be preserved when authenticating and authorizing with JWTs, opaque tokens, and OAuth 2.0/OIDC.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `@Secured` trong **method security** và phân biệt nó với cơ chế xác thực access token.
-- Phân biệt `role`, `authority`, `scope` và `claim`; biết vì sao `ROLE_ADMIN` và `SCOPE_orders.read` không thể tự động thay thế nhau.
-- Cấu hình `@EnableMethodSecurity(securedEnabled = true)`, bảo vệ một phương thức và chuyển claim vai trò từ access token đã được xác minh sang `GrantedAuthority`.
-- Xác định các tình huống trả về 401/403, nguy cơ gán quyền sai, vấn đề self-invocation và giới hạn của phân quyền theo role.
+- Explain the role of `@Secured` in **method security** and distinguish it from access token validation.
+- Distinguish `role`, `authority`, `scope`, and `claim`; understand why `ROLE_ADMIN` and `SCOPE_orders.read` are not automatically interchangeable.
+- Configure `@EnableMethodSecurity(securedEnabled = true)`, protect a method, and map role claims from a verified access token into `GrantedAuthority`.
+- Identify scenarios returning 401/403, risks of incorrect authority assignment, self-invocation issues, and the limitations of role-based authorization.
 
-## 2. Đặt `@Secured` vào đúng vị trí trong luồng bảo mật
+## 2. Placing `@Secured` in the right spot in the security flow
 
-Một hệ thống dùng bearer access token thường có các bước:
+A system using bearer access tokens typically follows these steps:
 
 ```mermaid
 flowchart LR
-    A["Client gửi access token"] --> B["Resource server kiểm tra token"]
-    B --> C["Tạo Authentication và authorities"]
-    C --> D["Gọi service qua Spring proxy"]
-    D --> E{"@Secured cho phép?"}
-    E -->|Có| F["Chạy method"]
-    E -->|Không| G["Từ chối truy cập"]
+    A["Client sends access token"] --> B["Resource server validates token"]
+    B --> C["Create Authentication and authorities"]
+    C --> D["Invoke service via Spring proxy"]
+    D --> E{"@Secured permits?"}
+    E -->|Yes| F["Execute method"]
+    E -->|No| G["Deny access"]
 ```
 
-Đây là **hai quyết định khác nhau**:
+These are **two distinct decisions**:
 
-1. **Authentication:** Token có hợp lệ, còn hạn và dành cho API này không? Với JWT, resource server xác minh chữ ký và các claim cần thiết như `iss`, `exp`, `nbf` và **phải bảo đảm kiểm tra `aud` theo yêu cầu của API**. Với opaque token, API thường yêu cầu authorization server introspect token và kiểm tra trạng thái/thuộc tính trả về.
-2. **Authorization:** Đối tượng `Authentication` sau khi xác thực có quyền cần thiết cho phương thức hay không? `@Secured` chủ yếu xét danh sách `GrantedAuthority`, không tự đọc hoặc tự xác minh token.
+1. **Authentication:** Is the token valid, unexpired, and intended for this API? For JWTs, the resource server verifies the signature and required claims such as `iss`, `exp`, `nbf`, and **must ensure `aud` is checked per the API's requirements**. For opaque tokens, the API typically asks the authorization server to introspect the token and checks the returned status/attributes.
+2. **Authorization:** Does the post-authentication `Authentication` object have the required permissions for the method? `@Secured` primarily inspects the list of `GrantedAuthority` instances and does not itself read or verify tokens.
 
-**Nguyên tắc:** Không được chuyển một claim tùy ý từ request thành quyền trước khi token được kiểm chứng. Không tin header như `X-Role: ADMIN` do client tự gửi.
+**Principle:** Never convert an arbitrary claim from a request into an authority before the token has been verified. Never trust client-sent headers like `X-Role: ADMIN`.
 
-### Phân biệt các khái niệm
+### Distinguishing key concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Claim** | Thuộc tính do bên phát hành token đưa vào | `sub`, `aud`, `roles`, `scope` |
-| **Scope** | Phạm vi quyền được cấp cho access token/client trong một ngữ cảnh OAuth 2.0 | `orders.read` |
-| **Role** | Nhóm trách nhiệm nghiệp vụ của người dùng hoặc tài khoản dịch vụ | `ADMIN`, `SUPPORT` |
-| **GrantedAuthority** | Chuỗi quyền Spring Security sử dụng khi ra quyết định | `ROLE_ADMIN`, `SCOPE_orders.read` |
-| **`@Secured`** | Ràng buộc quyền truy cập phương thức dựa trên các chuỗi authority | `@Secured("ROLE_ADMIN")` |
+| **Claim** | Attribute included by the token issuer | `sub`, `aud`, `roles`, `scope` |
+| **Scope** | Permission boundary granted to an access token/client in an OAuth 2.0 context | `orders.read` |
+| **Role** | Business responsibility group of a user or service account | `ADMIN`, `SUPPORT` |
+| **GrantedAuthority** | Permission string used by Spring Security when making decisions | `ROLE_ADMIN`, `SCOPE_orders.read` |
+| **`@Secured`** | Method access constraint based on authority strings | `@Secured("ROLE_ADMIN")` |
 
-Quy ước thông dụng trong Spring Security: role nội bộ `ADMIN` được biểu diễn thành authority `ROLE_ADMIN`; scope OAuth 2.0 `orders.read` thường thành `SCOPE_orders.read`. Đây là **quy ước ánh xạ**, không có nghĩa IdP nào cũng phát hành token theo các tên đó.
+Common Spring Security conventions: an internal role `ADMIN` is represented as the `ROLE_ADMIN` authority; an OAuth 2.0 scope `orders.read` typically becomes `SCOPE_orders.read`. These are **mapping conventions**, not a guarantee that every IdP issues tokens with those exact names.
 
-**Access token** là loại token thích hợp để resource server ra quyết định truy cập API. **Refresh token** dùng để xin access token mới, không phải chứng từ để gọi API nghiệp vụ. **ID token** trong OIDC mô tả phiên xác thực cho client, không nên sử dụng thay access token để phân quyền API. Dù JWT và opaque token khác về cách kiểm chứng, `@Secured` vẫn nhìn vào `Authentication.getAuthorities()` sau bước xác thực.
+An **access token** is the appropriate token type for a resource server to make API access decisions. A **refresh token** is used to request new access tokens, not as a credential to call business APIs. An **ID token** in OIDC describes an authentication session for a client and should not be used in place of an access token to authorize API calls. Although JWTs and opaque tokens differ in how they are verified, `@Secured` still looks at `Authentication.getAuthorities()` after the authentication step.
 
-## 3. Bật method security và sử dụng `@Secured`
+## 3. Enabling method security and using `@Secured`
 
-Với Spring Security hiện đại sử dụng `@EnableMethodSecurity`, hỗ trợ `@PreAuthorize` thường được bật mặc định nhưng **`@Secured` phải được bật riêng**:
+In modern Spring Security using `@EnableMethodSecurity`, `@PreAuthorize` support is usually enabled by default, whereas **`@Secured` must be enabled explicitly**:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -60,7 +60,7 @@ public class MethodSecurityConfig {
 }
 ```
 
-Annotate service bằng `org.springframework.security.access.annotation.Secured`:
+Annotate the service with `org.springframework.security.access.annotation.Secured`:
 
 ```java
 import org.springframework.security.access.annotation.Secured;
@@ -81,28 +81,28 @@ public class MaintenanceService {
 }
 ```
 
-- `adminReport()` yêu cầu authority **chính xác** `ROLE_ADMIN`.
-- `auditSummary()` cho phép **một trong hai** authority `ROLE_ADMIN` **hoặc** `ROLE_AUDITOR` (logic OR).
-- `@Secured("ADMIN")` không tương đương `@Secured("ROLE_ADMIN")` nếu `Authentication` chỉ có `ROLE_ADMIN`. Hãy thống nhất quy ước tên authority.
-- Có thể đặt `@Secured` ở mức lớp để áp dụng cho nhiều phương thức, sau đó đặt annotation cụ thể ở phương thức cần quy tắc riêng.
-- Hỗ trợ `@Secured` dựa vào Spring AOP/proxy ở cấu hình mặc định. Phương thức phải được gọi **qua bean do Spring quản lý** để kiểm tra quyền chạy.
+- `adminReport()` requires the **exact** authority `ROLE_ADMIN`.
+- `auditSummary()` permits **either** `ROLE_ADMIN` **or** `ROLE_AUDITOR` (OR logic).
+- `@Secured("ADMIN")` is not equivalent to `@Secured("ROLE_ADMIN")` if `Authentication` only holds `ROLE_ADMIN`. Keep authority naming conventions consistent.
+- `@Secured` can be placed at the class level to apply to multiple methods, then overridden with specific annotations on methods needing distinct rules.
+- `@Secured` support relies on Spring AOP/proxies under the default configuration. The method must be invoked **through a Spring-managed bean** for permission checks to run.
 
-Ví dụ service `MaintenanceService` chỉ minh họa ranh giới phân quyền; trong dự án thực, logic nghiệp vụ bên trong phương thức cần kiểm soát lỗi, giao dịch và quyền dữ liệu phù hợp.
+The `MaintenanceService` example only illustrates authorization boundaries; in a real project, business logic inside the method must properly handle errors, transactions, and data-level permissions.
 
-### `@Secured` khác gì `@PreAuthorize`?
+### How does `@Secured` differ from `@PreAuthorize`?
 
-| Nhu cầu | `@Secured` | `@PreAuthorize` |
+| Requirement | `@Secured` | `@PreAuthorize` |
 |---|---|---|
-| Chỉ ADMIN được gọi | `@Secured("ROLE_ADMIN")` | `@PreAuthorize("hasRole('ADMIN')")` |
-| ADMIN **hoặc** AUDITOR | `@Secured({"ROLE_ADMIN", "ROLE_AUDITOR"})` | `@PreAuthorize("hasAnyRole('ADMIN', 'AUDITOR')")` |
-| ADMIN **và** có scope cụ thể | Không diễn đạt trực tiếp logic AND | `@PreAuthorize("hasRole('ADMIN') and hasAuthority('SCOPE_reports.export')")` |
-| Kiểm tra chủ sở hữu bản ghi | Không phù hợp | `@PreAuthorize("@documentPolicy.canRead(authentication, #id)")` |
+| Only ADMIN may call | `@Secured("ROLE_ADMIN")` | `@PreAuthorize("hasRole('ADMIN')")` |
+| ADMIN **or** AUDITOR | `@Secured({"ROLE_ADMIN", "ROLE_AUDITOR"})` | `@PreAuthorize("hasAnyRole('ADMIN', 'AUDITOR')")` |
+| ADMIN **and** a specific scope | Cannot directly express AND logic | `@PreAuthorize("hasRole('ADMIN') and hasAuthority('SCOPE_reports.export')")` |
+| Record ownership check | Not suitable | `@PreAuthorize("@documentPolicy.canRead(authentication, #id)")` |
 
-`@Secured` nhận danh sách tên authority, **không phân tích biểu thức SpEL** như `@PreAuthorize`. Cần phối hợp role, scope, tenant, ownership hoặc điều kiện trên tham số thì chọn cơ chế biểu thức/chính sách chi tiết hơn.
+`@Secured` accepts a list of authority names and **does not parse SpEL expressions** like `@PreAuthorize`. When you need to combine roles, scopes, tenant, ownership, or parameter conditions, choose a richer expression or policy mechanism.
 
-## 4. Role mapping từ JWT sang `GrantedAuthority`
+## 4. Role mapping from JWT to `GrantedAuthority`
 
-Giả sử authorization server phát hành một **access token** đã được kiểm chứng với payload minh họa:
+Suppose the authorization server issues a verified **access token** with an illustrative payload:
 
 ```json
 {
@@ -114,18 +114,18 @@ Giả sử authorization server phát hành một **access token** đã được
 }
 ```
 
-Ví dụ chỉ mô tả các claim liên quan; một JWT thực còn có header, chữ ký và các claim thời gian cần thiết. Token này **không tự có** `ROLE_SUPPORT` trong Spring. Ứng dụng cần thực hiện ánh xạ:
+The example shows only the relevant claims; a real JWT also has a header, signature, and required time claims. This token **does not automatically produce** `ROLE_SUPPORT` in Spring. The application must perform the mapping:
 
-| Dữ liệu đầu vào đã tin cậy | Mapping | Authority cuối cùng |
+| Trusted input data | Mapping | Resulting authority |
 |---|---|---|
-| `scope: "orders.read orders.write"` | `JwtGrantedAuthoritiesConverter` mặc định | `SCOPE_orders.read`, `SCOPE_orders.write` |
-| `roles: ["SUPPORT"]` | Converter do ứng dụng định nghĩa | `ROLE_SUPPORT` |
-| `roles: ["ADMIN"]` | Converter với chính sách role được phép | `ROLE_ADMIN` |
-| Không có `roles` | Không tự suy ra role | Chỉ có các authority khác đã được cấp |
+| `scope: "orders.read orders.write"` | Default `JwtGrantedAuthoritiesConverter` | `SCOPE_orders.read`, `SCOPE_orders.write` |
+| `roles: ["SUPPORT"]` | Application-defined converter | `ROLE_SUPPORT` |
+| `roles: ["ADMIN"]` | Converter with allowed-role policy | `ROLE_ADMIN` |
+| Missing `roles` | Do not infer a role | Only other granted authorities are present |
 
-### Ví dụ cấu hình Spring Resource Server
+### Spring Resource Server configuration example
 
-Đoạn cấu hình sau giữ mapping scope mặc định và chỉ ánh xạ **role đã được ứng dụng cho phép**. Ví dụ giả định claim `roles` là mảng chuỗi thuộc access token do **issuer tin cậy** phát hành, với `aud` phù hợp resource server:
+The following configuration preserves default scope mapping and maps only **roles allowed by the application**. The example assumes the `roles` claim is a string array in an access token issued by a **trusted issuer**, with an `aud` matching the resource server:
 
 ```java
 import java.util.HashSet;
@@ -186,7 +186,7 @@ public class SecurityConfig {
 }
 ```
 
-Cấu hình decoder có thể bắt đầu bằng issuer tin cậy:
+Decoder configuration can start with a trusted issuer:
 
 ```yaml
 spring:
@@ -197,19 +197,19 @@ spring:
           issuer-uri: https://idp.example.test/realms/acme
 ```
 
-**Còn một bước bắt buộc trong hệ thống thực:** cấu hình **audience validation** để chỉ chấp nhận access token dành cho API này, chẳng hạn `orders-api`. Chỉ cấu hình `issuer-uri` không nên được xem là đã đủ ràng buộc audience. Cách khai báo audience phụ thuộc phiên bản Spring Boot/Spring Security; có thể dùng cấu hình hỗ trợ sẵn hoặc thêm `OAuth2TokenValidator<Jwt>` cho `aud`.
+**One more mandatory step in a real system:** configure **audience validation** to accept only access tokens intended for this API, such as `orders-api`. Configuring `issuer-uri` alone should not be treated as sufficient audience binding. How audience is declared depends on the Spring Boot/Spring Security version; you can use built-in configuration properties or add an `OAuth2TokenValidator<Jwt>` for `aud`.
 
-Lưu ý về ví dụ:
+Notes on the example:
 
-- `scopeConverter.convert(jwt)` giữ lại `SCOPE_*`; nếu thay toàn bộ danh sách bằng roles sẽ vô tình làm mất kiểm soát theo scope.
-- Tập `supportedRoles` là danh sách vai trò **được hệ thống chấp nhận**, không phải cơ chế xác thực. Nguồn quyền thực tế vẫn phải do issuer tin cậy quyết định. Tránh biến mọi chuỗi trong token thành vai trò đặc quyền mà không có quy tắc.
-- Việc chuyển `SUPPORT` thành `ROLE_SUPPORT` xảy ra **một lần tại ranh giới authentication**, giúp mọi service dùng cùng tên quyền.
-- Nếu hệ thống có nhiều issuer, tenant hoặc client, cần chính sách mapping riêng theo ngữ cảnh tin cậy; cùng chữ `ADMIN` từ hai nơi không mặc nhiên có cùng phạm vi quyền.
-- Trước khi triển khai, đảm bảo dependency resource-server, JWT và method-security tương thích phiên bản Spring đang dùng.
+- `scopeConverter.convert(jwt)` preserves `SCOPE_*`; replacing the entire list with roles would accidentally drop scope-based controls.
+- `supportedRoles` is the set of roles **accepted by the system**, not an authentication mechanism. The actual source of permissions must still be determined by the trusted issuer. Avoid turning arbitrary strings in the token into privileged roles without rules.
+- Converting `SUPPORT` into `ROLE_SUPPORT` happens **once at the authentication boundary**, allowing all services to use consistent authority names.
+- If the system has multiple issuers, tenants, or clients, define separate mapping policies per trust context; the same string `ADMIN` from two sources does not inherently carry the same permission scope.
+- Before deploying, ensure the resource-server, JWT, and method-security dependencies match your Spring version.
 
-### Từ token đến method: một tình huống cụ thể
+### From token to method: a concrete scenario
 
-Giả sử request `GET /audits/summary` đã được xác thực bằng JWT có `roles: ["SUPPORT"]` và `scope: "orders.read"`. Converter sinh:
+Suppose a `GET /audits/summary` request is authenticated with a JWT having `roles: ["SUPPORT"]` and `scope: "orders.read"`. The converter produces:
 
 ```text
 Authentication
@@ -219,58 +219,58 @@ Authentication
     - SCOPE_orders.read
 ```
 
-Nếu endpoint gọi `MaintenanceService.auditSummary()`, `@Secured({"ROLE_ADMIN", "ROLE_AUDITOR"})` **từ chối** vì không có role nào khớp. Có `SCOPE_orders.read` không giúp vượt qua yêu cầu `ROLE_ADMIN` hoặc `ROLE_AUDITOR`. Tương tự, role quản trị không tự động cấp scope ghi đơn hàng nếu hệ thống còn kiểm tra scope ở lớp khác.
+If the endpoint calls `MaintenanceService.auditSummary()`, `@Secured({"ROLE_ADMIN", "ROLE_AUDITOR"})` **denies** access because neither role matches. Having `SCOPE_orders.read` does not satisfy the `ROLE_ADMIN` or `ROLE_AUDITOR` requirement. Likewise, an administrative role does not automatically grant an order-writing scope if another layer also enforces scopes.
 
-## 5. Role mapping với OAuth 2.0/OIDC và opaque token
+## 5. Role mapping with OAuth 2.0/OIDC and opaque tokens
 
-**Không có chuẩn chung bắt buộc mọi provider đặt roles vào claim `roles`.** Trong thực tế:
+**There is no universal standard requiring every provider to place roles in a `roles` claim.** In practice:
 
-- Một IdP có thể phát hành claim `roles`, `groups` hoặc `permissions`.
-- Một số provider dùng cấu trúc lồng nhau, ví dụ `realm_access.roles` hoặc `resource_access.<client>.roles`. Cần đọc đúng cấu trúc do provider cam kết, kiểm tra kiểu dữ liệu và xác định role thuộc realm hay ứng dụng nào.
-- Đăng nhập OIDC trên ứng dụng client có thể tạo `OidcUser` và authority từ `OidcUserService`/`GrantedAuthoritiesMapper`. Đó là luồng khác với **resource server nhận bearer JWT** và dùng `JwtAuthenticationConverter`; đừng áp dụng nhầm converter của bên này cho bên kia.
-- Với **opaque access token**, resource server nhận kết quả introspection từ authorization server. Nếu cần `ROLE_*`, hãy ánh xạ các thuộc tính introspection đáng tin cậy sang authorities ở bước tạo `Authentication` (chẳng hạn thông qua `OpaqueTokenIntrospector` hoặc lớp adapter thích hợp với phiên bản). `@Secured` không cần biết token ban đầu là JWT hay opaque.
+- An IdP may issue `roles`, `groups`, or `permissions` claims.
+- Some providers use nested structures, such as `realm_access.roles` or `resource_access.<client>.roles`. Read the exact structure committed by the provider, validate data types, and identify whether the roles belong to the realm or a specific application.
+- OIDC login in a client web application can produce an `OidcUser` and authorities from `OidcUserService`/`GrantedAuthoritiesMapper`. That is a different flow from a **resource server receiving a bearer JWT** and using `JwtAuthenticationConverter`; do not mistakenly apply one's converter to the other.
+- With an **opaque access token**, the resource server receives an introspection result from the authorization server. If `ROLE_*` is needed, map trusted introspection attributes into authorities when building `Authentication` (for example, via `OpaqueTokenIntrospector` or an adapter appropriate to your version). `@Secured` does not need to know whether the original token was JWT or opaque.
 
-Ví dụ chính sách mapping được đội bảo mật và nghiệp vụ thống nhất:
+Example mapping policy agreed upon by security and business teams:
 
-| Thuộc tính từ nguồn tin cậy | Vai trò của ứng dụng | Quyền service |
+| Attribute from trusted source | Application role | Service permission |
 |---|---|---|
-| `roles = ["support_agent"]` | `ROLE_SUPPORT` | Xem các màn hình hỗ trợ được phép |
-| `roles = ["security_auditor"]` | `ROLE_AUDITOR` | Xem báo cáo kiểm toán |
-| `roles = ["platform_admin"]` | `ROLE_ADMIN` | Thực hiện chức năng quản trị đã chỉ định |
+| `roles = ["support_agent"]` | `ROLE_SUPPORT` | View permitted support screens |
+| `roles = ["security_auditor"]` | `ROLE_AUDITOR` | View audit reports |
+| `roles = ["platform_admin"]` | `ROLE_ADMIN` | Perform designated administrative actions |
 
-Tên claim và mapping trong bảng chỉ là ví dụ thiết kế. Tránh tự động viết hoa tên nhóm ngoài hệ thống rồi thêm `ROLE_` nếu chưa có chính sách chuyển đổi rõ ràng.
+The claim names and mappings in the table are design examples. Avoid automatically uppercasing external group names and prepending `ROLE_` without an explicit transformation policy.
 
-## 6. Kết hợp method security với bảo vệ token và dữ liệu
+## 6. Combining method security with token and data protection
 
-`@Secured` là một lớp kiểm soát hữu ích, nhưng quyết định cho phép gọi method có ý nghĩa **chỉ sau khi token đã đi qua đúng chuỗi kiểm chứng**.
+`@Secured` is a useful control layer, but the decision to allow a method call is meaningful **only after the token has passed the proper verification chain**.
 
-**Ở lớp token/resource server:**
+**At the token/resource server layer:**
 
-1. Dùng HTTPS và xác nhận bearer token đến qua kênh được hỗ trợ.
-2. Với JWT, xác minh chữ ký, thuật toán/khóa hợp lệ, issuer, thời hạn và audience; không chấp nhận thuật toán hoặc issuer tùy tiện từ token.
-3. Với opaque token, introspect qua kênh tin cậy và chỉ chấp nhận token đang active, đúng mục đích/API theo chính sách.
-4. Tránh lưu access token trong log, URL, exception hoặc nơi không bảo vệ; có chiến lược thời hạn ngắn, thu hồi và xử lý token bị đánh cắp. Thu hồi refresh token **không tự động vô hiệu hóa** mọi JWT access token còn hạn nếu không có cơ chế bổ sung.
+1. Use HTTPS and confirm the bearer token arrives over a supported channel.
+2. For JWTs, verify the signature, allowed algorithms/keys, issuer, expiration, and audience; do not accept arbitrary algorithms or issuers from the token.
+3. For opaque tokens, introspect over a trusted channel and accept only active tokens matching the intended purpose/API per policy.
+4. Avoid storing access tokens in logs, URLs, exceptions, or unprotected storage; have a strategy for short lifetimes, revocation, and handling stolen tokens. Revoking a refresh token **does not automatically invalidate** unexpired JWT access tokens without additional mechanisms.
 
-**Ở lớp method và dữ liệu:**
+**At the method and data layer:**
 
-1. Chuyển role/scope từ nguồn tin cậy thành authority theo mapping tường minh.
-2. Dùng `@Secured` cho cổng quyền theo vai trò, ví dụ chỉ bộ phận kiểm toán được gọi chức năng lấy báo cáo.
-3. Kiểm tra quyền trên **tài nguyên cụ thể** ở policy/domain layer: người dùng có được xem đơn hàng `orderId` thuộc tenant đó không? `ROLE_SUPPORT` tự nó không chứng minh quyền với mọi bản ghi.
-4. Giữ logic phân quyền ở server, không dựa vào việc nút giao diện bị ẩn hay frontend tự nhận vai trò.
+1. Convert roles/scopes from trusted sources into authorities via explicit mapping.
+2. Use `@Secured` for role-based gates, e.g., restricting report-generation methods to the audit role.
+3. Enforce permissions on **specific resources** at the policy/domain layer: is the user allowed to view order `orderId` belonging to that tenant? `ROLE_SUPPORT` by itself does not prove permission for every record.
+4. Keep authorization logic on the server; do not rely on hidden UI buttons or frontend-asserted roles.
 
-### Vì sao cần kiểm tra tenant và ownership?
+### Why are tenant and ownership checks needed?
 
-Giả sử hai người cùng có `ROLE_SUPPORT` nhưng thuộc hai tenant A và B. Nếu method chỉ dùng:
+Suppose two users both have `ROLE_SUPPORT` but belong to tenants A and B. If the method only uses:
 
 ```java
 @Secured("ROLE_SUPPORT")
 public String getTicket(String ticketId) {
-    // Đọc dữ liệu ticket ...
+    // Read ticket data ...
     return ticketId;
 }
 ```
 
-thì cả hai đều vượt qua **kiểm tra role**, dù một người có thể không được phép xem ticket của tenant còn lại. Cần thêm policy kiểm tra tenant/ownership trong service hoặc dùng `@PreAuthorize` với policy bean:
+then both pass the **role check**, even though one must not view tickets from the other tenant. You must add a tenant/ownership check policy inside the service or use `@PreAuthorize` with a policy bean:
 
 ```java
 @PreAuthorize("hasRole('SUPPORT') and @ticketPolicy.canRead(authentication, #ticketId)")
@@ -279,39 +279,39 @@ public TicketDto readTicket(String ticketId) {
 }
 ```
 
-`TicketPolicy` và `TicketService` ở ví dụ này là thành phần nghiệp vụ giả định; quy tắc phải dựa trên dữ liệu và chủ thể đã xác thực.
+`TicketPolicy` and `TicketService` in this example are hypothetical domain components; rules must be based on authoritative data and the authenticated subject.
 
-## 7. Các lỗi hay gặp
+## 7. Common mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Có claim `roles: ["ADMIN"]` nhưng `@Secured("ROLE_ADMIN")` trả 403 | Chưa chuyển claim thành `GrantedAuthority("ROLE_ADMIN")` | Kiểm tra converter và `Authentication.getAuthorities()` |
-| Dùng `@Secured("ADMIN")` nhưng authorities là `ROLE_ADMIN` | Không thống nhất prefix | Dùng tên authority khớp chính xác |
-| Annotation không có tác dụng | Chưa bật `securedEnabled` hoặc method không chạy qua Spring proxy | Bật cấu hình, gọi qua bean được quản lý |
-| `this.adminReport()` trong cùng service không bị chặn như mong đợi | **Self-invocation** bỏ qua proxy trong cấu hình AOP thông thường | Tách chức năng có bảo vệ sang bean riêng và gọi qua bean đó |
-| Token có scope đúng nhưng thiếu role | Scope và role là hai authority khác nhau | Xem lại yêu cầu nghiệp vụ, không tự động coi scope là role |
-| User vừa bị gỡ role nhưng JWT cũ vẫn còn quyền | JWT đã phát hành chứa claim cũ, chưa hết hạn/chưa bị vô hiệu hóa | Access token ngắn hạn, chiến lược revocation hoặc kiểm tra quyền hiện thời cho thao tác nhạy cảm |
-| Role đúng nhưng truy cập nhầm tenant | Chỉ kiểm tra role, chưa kiểm tra đối tượng dữ liệu | Thêm kiểm soát ownership/tenant ở domain policy |
+| Claim `roles: ["ADMIN"]` is present, yet `@Secured("ROLE_ADMIN")` returns 403 | Claim was not converted into `GrantedAuthority("ROLE_ADMIN")` | Check the converter and `Authentication.getAuthorities()` |
+| Used `@Secured("ADMIN")` while authorities are `ROLE_ADMIN` | Prefix mismatch | Use exact matching authority names |
+| Annotation has no effect | `securedEnabled` not enabled or method does not run via Spring proxy | Enable configuration; call through a managed bean |
+| `this.adminReport()` within the same service is not blocked as expected | **Self-invocation** bypasses the proxy under standard AOP configuration | Move protected functionality to a separate bean and invoke via that bean |
+| Token has the right scope but lacks the role | Scope and role are distinct authorities | Review business requirements; do not automatically treat scopes as roles |
+| User just had role removed, yet old JWT still grants access | Previously issued JWT retains old claims until expired/invalidated | Short-lived access tokens, revocation strategy, or current-permission checks for sensitive operations |
+| Right role, wrong tenant accessed | Checked only role, omitted data-object check | Add ownership/tenant controls in domain policy |
 
-**401 và 403:** Với API dùng bearer token, request thiếu token hoặc token không hợp lệ thường nhận **401 Unauthorized**. Request đã xác thực nhưng thiếu authority cần thiết thường nhận **403 Forbidden**. Giá trị status cuối cùng còn phụ thuộc cấu hình entry point, exception handling và vị trí từ chối truy cập.
+**401 vs 403:** For bearer-token APIs, requests missing a token or carrying an invalid token typically receive **401 Unauthorized**. Authenticated requests lacking the required authority typically receive **403 Forbidden**. Final status codes also depend on entry point configuration, exception handling, and where access is denied.
 
-**Phạm vi proxy:** Đừng dựa vào `@Secured` trên phương thức `private` hoặc những lời gọi nội bộ không đi qua proxy; với `final` cũng cần hiểu giới hạn kiểu proxy. Đặt kiểm soát tại ranh giới method có thể được Spring intercept và kiểm tra đường gọi thực tế.
+**Proxy scope:** Do not rely on `@Secured` on `private` methods or internal calls that bypass the proxy; for `final` methods, understand proxy-mode limitations as well. Place controls at method boundaries that Spring can intercept and test actual call paths.
 
-## 8. Kiểm thử cả mapping lẫn quyết định phân quyền
+## 8. Testing both mapping and authorization decisions
 
-Một test chỉ gán sẵn `ROLE_ADMIN` bằng `@WithMockUser(roles = "ADMIN")` xác nhận method security, **chưa chứng minh** converter đọc JWT đúng. Hãy kiểm thử hai lớp độc lập và thêm kiểm thử tích hợp nếu luồng token quan trọng.
+A test that only injects `ROLE_ADMIN` via `@WithMockUser(roles = "ADMIN")` verifies method security, **but does not prove** the converter reads JWTs correctly. Test both layers independently and add integration tests when token flows are critical.
 
-| Dữ liệu/điều kiện | Phương thức | Kết quả mong đợi |
+| Input/condition | Method | Expected outcome |
 |---|---|---|
-| Authorities chứa `ROLE_ADMIN` | `adminReport()` | Cho phép |
-| Chỉ chứa `ROLE_AUDITOR` | `adminReport()` | Từ chối |
-| Chỉ chứa `ROLE_AUDITOR` | `auditSummary()` | Cho phép |
-| Chỉ chứa `SCOPE_orders.read` | `auditSummary()` | Từ chối |
-| JWT hợp lệ với `roles: ["ADMIN"]` | Qua converter rồi `adminReport()` | Authority có `ROLE_ADMIN`, cho phép |
-| JWT có `roles` sai kiểu hoặc role không được hỗ trợ | Qua converter | Không phát sinh role đặc quyền |
-| JWT sai issuer/audience/hết hạn | Gọi API được bảo vệ | Bị chặn ở lớp xác thực token |
+| Authorities contain `ROLE_ADMIN` | `adminReport()` | Allowed |
+| Contains only `ROLE_AUDITOR` | `adminReport()` | Denied |
+| Contains only `ROLE_AUDITOR` | `auditSummary()` | Allowed |
+| Contains only `SCOPE_orders.read` | `auditSummary()` | Denied |
+| Valid JWT with `roles: ["ADMIN"]` | Through converter then `adminReport()` | Authorities include `ROLE_ADMIN`, allowed |
+| JWT with wrong `roles` type or unsupported role | Through converter | No privileged role generated |
+| JWT with wrong issuer/audience/expired | Call protected API | Blocked at token authentication layer |
 
-Ví dụ test cấp service cho method security (giả định test context nạp `SecurityConfig` và dependency `spring-security-test`):
+Service-level test example for method security (assuming test context loads `SecurityConfig` and `spring-security-test` dependency):
 
 ```java
 @SpringBootTest
@@ -335,22 +335,22 @@ class MaintenanceSecurityTest {
 }
 ```
 
-Các import kiểm thử tương ứng gồm `@Test` (JUnit Jupiter), `@Autowired`, `@SpringBootTest`, `@WithMockUser`, `AccessDeniedException` và các assertion AssertJ. Đây là bài kiểm tra *quy tắc method*, không thay thế test decoder hoặc kiểm tra chữ ký/audience của JWT. Nếu dùng MockMvc với token mock, cần phân biệt authorities do test tự gán với authorities do **converter thật** tạo.
+Corresponding test imports include `@Test` (JUnit Jupiter), `@Autowired`, `@SpringBootTest`, `@WithMockUser`, `AccessDeniedException`, and AssertJ assertions. This tests *method rules*, not the decoder or JWT signature/audience verification. When using MockMvc with mock tokens, distinguish test-supplied authorities from authorities produced by the **real converter**.
 
-## 9. Những nguyên tắc thiết kế cần ghi nhớ
+## 9. Design principles to remember
 
-- **Issuer chịu trách nhiệm cấp quyền**, resource server chịu trách nhiệm kiểm chứng token và áp dụng chính sách. Client không được quyết định role bằng dữ liệu tự nhập.
-- **Mapping nhất quán:** Các service dùng cùng khái niệm role cần thỏa thuận tên, prefix và nguồn claim. Map rõ ràng giúp tránh một claim có nhiều nghĩa.
-- **Tối thiểu quyền:** Không biến mọi nhóm bên IdP thành `ROLE_ADMIN`; không cho phép token của API khác qua audience sai; không suy role từ scope theo cách làm rộng quyền ngoài chính sách.
-- **Chọn đúng loại ràng buộc:** `@Secured` phù hợp kiểm tra đơn giản theo authority; `@PreAuthorize` hoặc domain policy phù hợp điều kiện AND, scope, ownership, tenant và dữ liệu động.
-- **Kiểm tra tại điểm sử dụng:** Ẩn chức năng trên UI và chặn URL là hữu ích, nhưng method chứa hành động nhạy cảm vẫn phải có kiểm soát phù hợp với đường gọi của nó.
-- **Xét vòng đời token:** Khi đổi hoặc thu hồi quyền, xác định thời điểm quyền mới có hiệu lực đối với token còn hạn, và biện pháp giảm thiểu access token bị đánh cắp hoặc phát lại.
+- **The issuer grants permissions**, while the resource server verifies the token and enforces policy. Clients must never determine roles via self-supplied input.
+- **Consistent mapping:** Services sharing a role concept must agree on names, prefixes, and claim sources. Explicit mapping prevents a single claim from having ambiguous meanings.
+- **Least privilege:** Do not turn every IdP group into `ROLE_ADMIN`; do not allow tokens from another API via loose audience checks; do not infer roles from scopes in ways that broaden permissions beyond policy.
+- **Choose the right constraint type:** `@Secured` suits simple authority checks; `@PreAuthorize` or domain policies suit AND conditions, scopes, ownership, tenants, and dynamic data.
+- **Enforce at the point of use:** Hiding UI elements and blocking URLs are helpful, but methods performing sensitive actions still need controls matching their call paths.
+- **Account for token lifecycle:** When changing or revoking permissions, define when new permissions take effect against unexpired tokens, and mitigate stolen or replayed access tokens.
 
-## 10. Tự luyện tập
+## 10. Self-practice
 
-1. Cho access token có `scope: "reports.read"` và `roles: ["AUDITOR"]`. Hãy liệt kê authorities sau converter ở mục 4 và xác định người gọi có qua được `@Secured("ROLE_ADMIN")` hay `@Secured({"ROLE_ADMIN", "ROLE_AUDITOR"})` không.
-2. Thay payload thành `roles: ["admin"]` (chữ thường). Giải thích vì sao converter ví dụ **không** tự cấp `ROLE_ADMIN` và cách xây chính sách mapping rõ ràng nếu IdP thật sự quy ước `admin`.
-3. Một controller gọi `ticketService.readTicket(ticketId)` và người dùng có `ROLE_SUPPORT`. Hãy mô tả chính sách bổ sung để ngăn đọc ticket của tenant khác.
-4. Viết test chứng minh: (a) user có `ROLE_AUDITOR` được gọi `auditSummary()`; (b) user chỉ có `SCOPE_orders.read` bị từ chối; (c) JWT có audience sai không thể tới bước gọi service.
+1. Given an access token with `scope: "reports.read"` and `roles: ["AUDITOR"]`, list the authorities produced by the converter in section 4 and determine whether the caller passes `@Secured("ROLE_ADMIN")` or `@Secured({"ROLE_ADMIN", "ROLE_AUDITOR"})`.
+2. Change the payload to `roles: ["admin"]` (lowercase). Explain why the example converter does **not** automatically grant `ROLE_ADMIN` and how to build an explicit mapping policy if the real IdP uses `admin`.
+3. A controller calls `ticketService.readTicket(ticketId)` and the user has `ROLE_SUPPORT`. Describe the additional policy needed to prevent reading another tenant's ticket.
+4. Write tests proving: (a) a user with `ROLE_AUDITOR` can call `auditSummary()`; (b) a user with only `SCOPE_orders.read` is denied; (c) a JWT with the wrong audience cannot reach the service invocation step.
 
-**Tự kiểm tra:** Nếu bạn giải thích được đường đi **access token được kiểm chứng → claims được ánh xạ có kiểm soát → `GrantedAuthority` → `@Secured` → policy dữ liệu**, bạn đã nắm được vị trí của method security trong mô hình tin cậy của token.
+**Self-check:** If you can explain the path **verified access token → controlled claim mapping → `GrantedAuthority` → `@Secured` → data policy**, you understand where method security fits in the token trust model.

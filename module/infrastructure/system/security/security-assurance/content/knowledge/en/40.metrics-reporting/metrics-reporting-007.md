@@ -1,168 +1,168 @@
-# Mean time to detect (MTTD): Đo thời gian phát hiện sự cố bảo mật bằng dữ liệu đáng tin cậy
+# Mean Time to Detect (MTTD): Measuring Security Incident Detection Time with Reliable Data
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **Mean Time to Detect (MTTD)** trong chương trình **security assurance**, phân biệt MTTD với thời gian tiếp nhận cảnh báo, thời gian phân loại, thời gian ứng cứu và thời gian khắc phục.
-- Thiết lập định nghĩa vận hành rõ ràng cho **điểm bắt đầu sự cố**, **điểm phát hiện**, **phạm vi sự cố**, **kỳ đo**, **cửa sổ quan sát** và các quy tắc đưa sự cố vào hoặc loại khỏi phép tính.
-- Tính MTTD từ một tập sự cố có timestamp và trình bày cùng **median**, **p90/p95**, số mẫu, độ bao phủ, dữ liệu thiếu và đặc tính phân bố.
-- Phân biệt **event time**, **ingestion time**, **alert generated**, **alert delivered**, **analyst acknowledged** và **incident confirmed**; tránh gộp những mốc này thành một chỉ số sai nghĩa.
-- Nhận diện các sai lệch do **chỉ chọn sự cố đã phát hiện**, log retention, sự cố chưa xác nhận, telemetry blind spot, clock skew, delayed ingestion và thay đổi detection rules.
-- Thiết kế mô hình dữ liệu, truy vấn kiểm toán, dashboard và bằng chứng để tính MTTD có thể tái lập, giải thích và so sánh theo cùng điều kiện.
-- Đánh giá cải tiến detection engineering dựa trên **chất lượng phát hiện, coverage, false negatives, precision, vận hành và rủi ro nghiệp vụ**, thay vì tối ưu MTTD đơn lẻ.
-- Thiết kế kiểm thử và chuỗi **claim → control → test → evidence → assessment** cho mục tiêu phát hiện sớm sự cố.
+- Explain **Mean Time to Detect (MTTD)** in a **security assurance** program, distinguishing MTTD from alert acknowledgement time, triage time, response time, and remediation time.
+- Establish clear operational definitions for **incident start**, **detection point**, **incident scope**, **measurement period**, **observation window**, and inclusion/exclusion rules.
+- Calculate MTTD from a timestamped incident set and present it alongside **median**, **p90/p95**, sample size, coverage, missing data, and distribution properties.
+- Distinguish **event time**, **ingestion time**, **alert generated**, **alert delivered**, **analyst acknowledged**, and **incident confirmed**; avoid collapsing these milestones into one misleading figure.
+- Identify biases from **selecting only detected incidents**, log retention, unconfirmed incidents, telemetry blind spots, clock skew, delayed ingestion, and detection rule changes.
+- Design data models, audit queries, dashboards, and evidence so MTTD calculations are reproducible, explainable, and comparable under consistent conditions.
+- Evaluate detection engineering improvements based on **detection quality, coverage, false negatives, precision, operations, and business risk**, rather than optimizing MTTD in isolation.
+- Design tests and the **claim → control → test → evidence → assessment** chain for early incident detection objectives.
 
-Bài thuộc chương **Metrics và reporting** trong dịch vụ `SECURITY_SECURITY_ASSURANCE`. Dịch vụ này xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và xử lý phát hiện; chương trình assurance được duy trì trong phát triển và vận hành. MTTD là một phép đo hữu ích của năng lực phát hiện, nhưng **không tự chứng minh toàn bộ chương trình an ninh hiệu quả**. Phải đánh giá cả cách định nghĩa, dữ liệu nguồn, phạm vi và những sự cố có thể chưa từng được nhìn thấy.
+This lesson belongs to the **Metrics and Reporting** chapter in the `SECURITY_SECURITY_ASSURANCE` service. This service builds an **evidence-based** evaluation that systems meet security objectives—from risk analysis, requirements, and security controls to testing, auditing, and finding remediation; the assurance program operates continuously across development and operations. MTTD is a useful measure of detection capability, yet **does not prove on its own that the entire security program is effective**. Definitions, source data, scope, and potentially unseen incidents must also be assessed.
 
-## 2. MTTD là gì và nên dùng để trả lời câu hỏi nào?
+## 2. What Is MTTD and What Question Should It Answer?
 
-**Mean Time to Detect (MTTD)** là **thời gian trung bình từ một mốc bắt đầu sự cố được xác định đến một mốc phát hiện được định nghĩa trước**, trên tập sự cố đủ điều kiện trong một kỳ quan sát.
+**Mean Time to Detect (MTTD)** is the **average time from a defined incident start milestone to a predefined detection milestone**, across eligible incidents within an observation period.
 
-Với chương trình Security Operations/SOC, cách hiểu phổ biến là:
+For Security Operations/SOC programs, the common intuition is:
 
-> Thông thường mất bao lâu từ khi một sự cố bảo mật bắt đầu cho đến khi hệ thống hoặc con người nhận ra dấu hiệu đủ hành động theo tiêu chí của tổ chức?
+> On average, how long does it take from when a security incident begins until systems or people recognize an actionable signal according to organizational criteria?
 
-**“Phát hiện”** có thể được các tổ chức đo khác nhau: alert có thể hành động được xuất hiện trong SIEM/SOAR, detector công bố finding, hoặc analyst xác nhận nghi ngờ xâm nhập. Vì vậy, **không có một timestamp mặc định mang ý nghĩa giống nhau cho mọi hệ thống**. Muốn so sánh MTTD phải cố định định nghĩa và ghi rõ nó ở mỗi báo cáo.
+**"Detection"** is measured differently across organizations: an actionable alert appearing in SIEM/SOAR, a detector publishing a finding, or an analyst confirming suspected compromise. Therefore, **no default timestamp means the same thing across all systems**. Comparing MTTD requires locking definitions and stating them explicitly in every report.
 
-Ví dụ một attacker đăng nhập trái phép lúc 10:00, nguồn audit gửi event vào SIEM lúc 10:02, detector phát cảnh báo tới SOC lúc 10:07, analyst mở ticket lúc 10:14, incident được xác nhận lúc 10:30. Nếu tổ chức định nghĩa phát hiện là **cảnh báo đầu tiên có thể hành động, đã tới hàng đợi SOC**, thời gian phát hiện là **7 phút**. Nếu định nghĩa phát hiện là **analyst xác nhận sự cố**, thời gian là **30 phút**. Hai con số **không nên cùng được đặt tên MTTD mà không mô tả mốc kết thúc**.
+For example, an attacker logs in without authorization at 10:00, the audit source sends the event to SIEM at 10:02, the detector sends an alert to the SOC at 10:07, an analyst opens a ticket at 10:14, and the incident is confirmed at 10:30. If the organization defines detection as the **first actionable alert delivered to the SOC queue**, detection time is **7 minutes**. If detection is defined as **analyst confirms the incident**, time is **30 minutes**. Both figures **must never share the label MTTD without specifying the end milestone**.
 
-### 2.1. MTTD được dùng vào việc gì?
+### 2.1. What Is MTTD Used For?
 
-- Đo xem detection controls có đưa ra tín hiệu **kịp thời** đối với những sự cố đã biết trong phạm vi không.
-- Theo dõi cải tiến từ bổ sung nguồn log, sửa rule, tương quan sự kiện, rút độ trễ pipeline hoặc thay lịch trực.
-- Phát hiện các loại xâm nhập khó phát hiện: credential abuse, data exfiltration, privilege escalation, lateral movement, insider misuse.
-- Gắn kết quả với BIA, risk appetite và khả năng giới hạn thiệt hại trước khi attacker thực hiện bước tiếp theo.
-- Đánh giá chương trình threat detection và security assurance qua phép kiểm có kịch bản, không chỉ qua dashboard.
+- Measure whether detection controls emit **timely** signals for known in-scope incidents.
+- Track improvements from adding log sources, fixing rules, correlating events, cutting pipeline lag, or adjusting on-call schedules.
+- Track hard-to-spot intrusions: credential abuse, data exfiltration, privilege escalation, lateral movement, insider misuse.
+- Link outcomes to BIA, risk appetite, and the ability to limit damage before an attacker executes the next step.
+- Evaluate threat detection and security assurance programs through scenario-based testing, not dashboards alone.
 
-### 2.2. Điều MTTD không thể tự nói
+### 2.2. What MTTD Cannot Say on Its Own
 
-Một MTTD thấp **không** bảo đảm rằng:
+A low MTTD **does not** guarantee that:
 
-- Hệ thống phát hiện **mọi sự cố**.
-- Detection rule có precision tốt hoặc ít false positives.
-- SOC triage và containment đủ nhanh.
-- Attacker chưa từng đọc/sửa dữ liệu.
-- Tất cả tài sản, region, tenant và identity đã được giám sát.
-- Logs còn đầy đủ và không bị attacker vô hiệu.
-- Nguy cơ nghiệp vụ thực tế đã giảm.
+- The system detects **all incidents**.
+- Detection rules have good precision or few false positives.
+- SOC triage and containment are fast enough.
+- The attacker has not already read/altered data.
+- All assets, regions, tenants, and identities are monitored.
+- Logs remain complete and untampered by the attacker.
+- Actual business risk has decreased.
 
-**Một metric tốt chỉ có ý nghĩa khi phạm vi đo và những giới hạn chưa đo được được công bố.**
+**A good metric is meaningful only when its measurement scope and unmeasured limits are disclosed.**
 
-## 3. Phân biệt MTTD với những chỉ số thời gian gần nhau
+## 3. Distinguishing MTTD from Closely Related Time Metrics
 
-Một sự cố đi qua nhiều giai đoạn. Mỗi giai đoạn có người chịu trách nhiệm và độ trễ khác nhau.
+An incident passes through multiple stages. Each stage has different accountable owners and latencies.
 
-| Chỉ số/khái niệm | Bắt đầu | Kết thúc | Ý nghĩa |
+| Metric/Concept | Start | End | Meaning |
 |---|---|---|---|
-| **Time to telemetry availability** | Sự kiện tại nguồn | Event khả dụng tại pipeline/warehouse | Sức khỏe ingest và thời gian đưa dữ liệu đến detector |
-| **Detection latency** | Dấu hiệu có thể quan sát theo quy tắc | Detector tạo tín hiệu hợp lệ | Tốc độ logic rule/correlation |
-| **MTTD (theo định nghĩa đã duyệt)** | Sự cố bắt đầu trong phạm vi | Mốc phát hiện được chọn | Năng lực phát hiện end-to-end theo định nghĩa |
-| **Mean Time to Acknowledge (MTTA)** | Alert/finding được đưa vào queue | Người/nhóm tiếp nhận xác nhận đã nhận | Khả năng trực và nhận việc |
-| **Time to triage / confirm** | Alert đủ điều kiện | Xác minh tính hợp lệ và phạm vi ban đầu | Chất lượng và tốc độ phân loại |
-| **Time to contain / MTTC (nếu tổ chức dùng)** | Mốc bắt đầu đã công bố | Containment có hiệu lực theo tiêu chí | Khả năng giới hạn thiệt hại |
-| **MTTR** | Mốc do tổ chức quy định | Restore/remediate/respond theo định nghĩa | Phải ghi “R” là respond, recover, resolve hay repair |
-| **Attacker dwell time** | Attacker có hiện diện/đặc quyền trái phép | Thời điểm chấm dứt sự hiện diện đó | Không đồng nghĩa MTTD hoặc thời gian containment |
+| **Time to telemetry availability** | Event at source | Event available in pipeline/warehouse | Ingest health and time to deliver data to detector |
+| **Detection latency** | Observable signal per rules | Detector emits valid signal | Speed of rule/correlation logic |
+| **MTTD (per approved definition)** | In-scope incident starts | Selected detection milestone | End-to-end detection capability per definition |
+| **Mean Time to Acknowledge (MTTA)** | Alert/finding enters queue | Responder/team confirms receipt | On-call readiness and intake speed |
+| **Time to triage / confirm** | Qualifying alert | Validity and initial scope verified | Triage quality and speed |
+| **Time to contain / MTTC (if used)** | Disclosed start milestone | Containment effective per criteria | Damage-limitation capability |
+| **MTTR** | Org-defined milestone | Restore/remediate/respond per definition | Must specify whether "R" means respond, recover, resolve, or repair |
+| **Attacker dwell time** | Attacker holds unauthorized presence/privilege | When that presence ends | Not synonymous with MTTD or containment time |
 
-Từ viết tắt **MTTR** có nhiều cách dùng; khi báo cáo phải viết đầy đủ tên chỉ số, mốc đo và đơn vị. “MTTD giảm” nhưng MTTA tăng có thể khiến tổng thời gian đến containment không cải thiện.
+The acronym **MTTR** has multiple usages; reports must write the full metric name, milestones, and units. A falling "MTTD" paired with a rising MTTA may leave total time to containment unchanged.
 
-### 3.1. Ví dụ timeline
+### 3.1. Example Timeline
 
 ```mermaid
 flowchart LR
-    A["T0: hoạt động trái phép bắt đầu"] --> B["T1: log được ghi ở nguồn"]
-    B --> C["T2: log đến SIEM"]
-    C --> D["T3: detector phát tín hiệu đủ hành động"]
-    D --> E["T4: alert đến queue SOC"]
-    E --> F["T5: analyst acknowledge"]
+    A["T0: unauthorized activity starts"] --> B["T1: log written at source"]
+    B --> C["T2: log arrives at SIEM"]
+    C --> D["T3: detector emits actionable signal"]
+    D --> E["T4: alert arrives at SOC queue"]
+    E --> F["T5: analyst acknowledges"]
     F --> G["T6: incident confirmed"]
-    G --> H["T7: containment hiệu lực"]
-    H --> I["T8: eradication / recovery đã kiểm"]
+    G --> H["T7: containment effective"]
+    H --> I["T8: eradication / recovery verified"]
 ```
 
-Các mốc có thể không xuất hiện theo đúng thứ tự trong mọi hệ thống: một analyst có thể phát hiện thủ công trước khi rule chạy, một nguồn dữ liệu có thể backfill sau incident hoặc cảnh báo được gửi trực tiếp tới on-call không qua SOC. Vì thế cần lưu **mốc thực và phương pháp phát hiện**, không ép một timeline giả định cho mọi vụ việc.
+Milestones may not appear in strict order across all systems: an analyst might spot an issue manually before a rule fires, a source might backfill post-incident, or alerts might route straight to on-call bypassing the SOC. Therefore store **actual timestamps and detection methods**, rather than forcing a rigid hypothetical timeline onto every case.
 
-### 3.2. Đừng dùng thời điểm tạo ticket làm “sự cố bắt đầu”
+### 3.2. Never Use Ticket Creation Time as "Incident Start"
 
-Một ticket được mở lúc 10:30 có thể mô tả hoạt động đã xảy ra từ 09:00. Nếu dùng `ticket.created_at` làm mốc bắt đầu, MTTD dễ bị rút ngắn sai. Ngược lại, alert có timestamp của event ban đầu nhưng chỉ được backfill vào SIEM sau nhiều giờ cũng không nên coi như detector đã biết sự kiện ngay từ lúc nó xảy ra.
+A ticket opened at 10:30 may describe activity that started at 09:00. Using `ticket.created_at` as start time artificially shrinks MTTD. Conversely, an alert carrying the original event timestamp that was backfilled into SIEM hours later must not be treated as if the detector knew immediately when the event occurred.
 
-## 4. Định nghĩa mốc bắt đầu: Incident start / T0
+## 4. Defining the Start Milestone: Incident Start / T0
 
-**T0** phải được định nghĩa theo **loại tình huống và mục tiêu đánh giá**. Không phải mọi incident đều có thời điểm bắt đầu chính xác.
+**T0** must be defined by **scenario type and assessment goal**. Not every incident has an exact start timestamp.
 
-### 4.1. Các lựa chọn phổ biến
+### 4.1. Common Options
 
-| Tình huống | T0 có thể dùng | Rủi ro cần tránh |
+| Scenario | Usable T0 | Risk to Avoid |
 |---|---|---|
-| Credential compromise | Lần sử dụng credential trái phép đầu tiên có bằng chứng trong phạm vi | Dùng thời điểm key bị phát hiện lộ thay vì lần lạm dụng đầu |
-| Unauthorized login | Phiên đăng nhập trái phép bắt đầu | Nhầm login thất bại hoặc thử hợp lệ thành compromise |
-| Privilege escalation | Quyền trái phép đầu tiên có hiệu lực hoặc thao tác leo quyền được xác nhận | Nhầm request gửi lên với thay đổi đã commit |
-| Lateral movement | Hành vi di chuyển ngang đầu tiên được xác nhận | Bỏ những tài sản không có log |
-| Malware execution | Lần chạy mã độc đầu tiên có chứng cứ | Chỉ dùng thời gian file được phát hiện |
-| Data exfiltration | Thời điểm hoạt động lấy dữ liệu trái phép bắt đầu theo định nghĩa | Không suy từ file download hợp lệ hay tổng egress |
-| Ransomware | Có thể chọn mốc hoạt động trái phép đầu tiên, không chỉ lúc mã hóa hiển hiện | Sự cố có thể âm thầm từ nhiều ngày |
-| Synthetic detection exercise | Mốc người kiểm thử chủ động tạo kịch bản đã duyệt | Không đồng nhất với incident thật nếu attack path khác |
+| Credential compromise | First evidenced unauthorized use of credential in scope | Using time key leak was discovered instead of first abuse |
+| Unauthorized login | Unauthorized login session starts | Confusing failed logins or valid attempts with compromise |
+| Privilege escalation | First unauthorized privilege takes effect or escalation action confirmed | Confusing submitted request with committed change |
+| Lateral movement | First confirmed lateral movement behavior | Omitting unlogged assets |
+| Malware execution | First evidenced malicious execution | Using only file discovery timestamp |
+| Data exfiltration | When unauthorized data extraction begins per definition | Avoid inferring from legitimate downloads or total egress |
+| Ransomware | May choose first unauthorized activity, not merely visible encryption | Compromise may sit quiet for days |
+| Synthetic detection exercise | When tester actively initiates approved scenario | Do not equate with real incidents if attack paths differ |
 
-Tổ chức cần lưu **start_definition** cho từng loại incident, hoặc một quy tắc chung đủ nhất quán để so sánh. **Không đổi T0 từ “initial compromise” sang “first known malicious activity” giữa các kỳ mà không báo thay đổi phương pháp.**
+Organizations should document **`start_definition`** per incident type, or a consistent general rule enabling comparison. **Never switch T0 from "initial compromise" to "first known malicious activity" between periods without disclosing the methodology change.**
 
-### 4.2. Trường hợp chỉ biết khoảng bắt đầu
+### 4.2. When Only a Start Interval Is Known
 
-Với xâm nhập kéo dài, forensic có thể xác nhận sự cố bắt đầu **không muộn hơn** 02:00 nhưng log trước 02:00 đã hết retention. Khi đó:
+For long-running intrusions, forensics may confirm the incident began **no later than** 02:00 while pre-02:00 logs expired past retention. Then:
 
-- `earliest_confirmed_at` có thể là 02:00.
-- `true_start_at` vẫn **UNKNOWN**.
-- Thời gian tính từ 02:00 đến detection chỉ là **giới hạn dưới** nếu xâm nhập thực sự xảy ra sớm hơn.
-- Không được đưa số này vào tập “MTTD chính xác” mà không ghi phương pháp ước tính và bất định.
-- Có thể báo **interval/range** hoặc trình bày theo nhóm “start estimated”.
+- `earliest_confirmed_at` may be 02:00.
+- `true_start_at` remains **UNKNOWN**.
+- Time from 02:00 to detection is only a **lower bound** if compromise actually started earlier.
+- Do not include this value in the "exact MTTD" set without noting estimation method and uncertainty.
+- You can report an **interval/range** or group under "start estimated."
 
-Một chỉ số tốt thường cần **cohort chính** với timestamp đủ tin cậy và **nhóm dữ liệu không đủ điều kiện** tách riêng.
+Good reporting keeps a **primary cohort** with reliable timestamps and separates **insufficient-data cases**.
 
-### 4.3. Không đồng nhất vulnerability với incident
+### 4.3. Do Not Conflate Vulnerabilities with Incidents
 
-Thời điểm một lỗ hổng xuất hiện trong code hoặc bản vá được công bố không phải mặc định là T0 của một **sự cố xâm nhập**. Đó có thể là mốc của chỉ số khác như **time to remediate vulnerability**. Chỉ khi định nghĩa chương trình đang đo *thời gian phát hiện lỗ hổng*, tên và công thức metric phải phản ánh mục đích đó, không gộp vào MTTD cho security incidents.
+When a flaw enters code or a patch is released is not by default T0 of an **intrusion incident**. That belongs to another metric such as **time to remediate vulnerabilities**. Only if a program explicitly defines measuring *time to discover a vulnerability* should the metric name and formula reflect that purpose, never folding it into security-incident MTTD.
 
-## 5. Định nghĩa mốc phát hiện: Detection timestamp / Td
+## 5. Defining the Detection Milestone: Detection Timestamp / Td
 
-Điểm kết thúc MTTD nên là một **sự kiện có thể quan sát và truy vết**, nhất quán với mục tiêu của đội.
+The MTTD endpoint should be an **observable, traceable event** aligned with team objectives.
 
-### 5.1. Những mốc khác nhau
+### 5.1. Differing Milestones
 
-| Mốc | Ý nghĩa | Có nên gọi “detected”? |
+| Milestone | Meaning | Should It Be Called "Detected"? |
 |---|---|---|
-| First malicious event logged | Nguồn ghi lại hoạt động | Chưa, event có thể nằm im trong storage |
-| First ingestion at detector | Detector có dữ liệu đầu vào | Chưa, detector có thể không tạo tín hiệu |
-| Rule match | Điều kiện rule được thỏa | Chỉ nếu quy ước và tín hiệu đủ hành động |
-| Alert generated | Detector tạo alert | Có thể, nếu alert có chất lượng và được phát hành |
-| Alert delivered to SOC | Tín hiệu đã tới nơi người hoặc tự động hóa có thể xử lý | Phù hợp làm Td nếu được định nghĩa trước |
-| First analyst recognition | Analyst nhận ra dấu hiệu nghi là incident | Phù hợp với định nghĩa human detection riêng |
-| Incident confirmed | Xác minh một sự cố có thật | Thường là chỉ số triage/confirmation, không nên trộn với alert-based MTTD |
-| Ticket opened | Workflow ghi nhận case | Chỉ có ý nghĩa nếu timestamp này thật sự phản ánh detection |
+| First malicious event logged | Source records activity | Not yet; event may sit unread in storage |
+| First ingestion at detector | Detector has input data | Not yet; detector may emit no signal |
+| Rule match | Rule condition satisfied | Only if agreed and signal is actionable |
+| Alert generated | Detector generates alert | Possibly, if alert has quality and is emitted |
+| Alert delivered to SOC | Signal reached where humans or automation can act | Suitable as Td if predefined |
+| First analyst recognition | Analyst notices signs suspected as incident | Suitable for dedicated human-detection definition |
+| Incident confirmed | Real incident verified | Typically a triage/confirmation metric; do not mix with alert-based MTTD |
+| Ticket opened | Workflow records case | Meaningful only if timestamp genuinely reflects detection |
 
-### 5.2. Quy ước đề xuất cho một chương trình
+### 5.2. Recommended Convention for a Program
 
-Một tổ chức có thể chọn:
+An organization might adopt:
 
-> **Td là thời điểm sớm nhất mà một tín hiệu bảo mật đủ hành động và về sau được xác nhận liên quan đến sự cố được công bố cho hàng đợi SOC hoặc responder có trách nhiệm.**
+> **Td is the earliest timestamp at which an actionable security signal, later confirmed related to the incident, is published to the SOC queue or accountable responder.**
 
-Điều kiện tối thiểu:
+Minimum conditions:
 
-- Tín hiệu được liên kết đúng `incident_id` và `detection_id`.
-- Có `signal_available_at` hoặc `alert_delivered_at` đáng tin, không dùng `event.occurred_at` làm thời điểm detector biết.
-- Có định nghĩa **actionable**: diễn đạt actor, đối tượng, hành vi, phạm vi và mức tin cậy đủ để bắt đầu triage.
-- Việc xác nhận về sau có thể làm rõ đây là **đúng sự cố**, nhưng **không viết lại thời điểm tín hiệu đến**.
-- Nếu do người phát hiện thủ công, ghi rõ source và thời điểm thông tin được nhận diện theo quy trình.
+- Signal is properly linked to `incident_id` and `detection_id`.
+- Reliable `signal_available_at` or `alert_delivered_at` exists; never use `event.occurred_at` as when the detector knew.
+- Defined **actionable**: conveys actor, target, behavior, scope, and confidence sufficient to begin triage.
+- Subsequent confirmation clarifies it is a **true incident**, but **never rewrites when the signal arrived**.
+- If human-detected manually, record source and when the info was recognized per procedure.
 
-Đây là **một cách định nghĩa minh họa**, không phải chuẩn duy nhất. Quan trọng là văn bản đo lường phải ghi đúng cách đã chọn và không thay đổi tùy kết quả mong muốn.
+This is **one illustrative definition**, not the only standard. What matters is documenting the chosen method and never shifting it to suit desired numbers.
 
-### 5.3. Không backdate phát hiện bằng event time
+### 5.3. Do Not Backdate Detection Using Event Time
 
-Một log cloud có `event_time = 10:00` nhưng tới SIEM lúc 10:15, detector chạy lúc 10:18. Nếu alert liên quan được tạo và khả dụng lúc 10:18, **Td = 10:18 theo quy ước alert-based**, không phải 10:00.
+A cloud log has `event_time = 10:00`, arrives at SIEM at 10:15, and the detector runs at 10:18. If the related alert is created and available at 10:18, **Td = 10:18 under alert-based convention**, not 10:00.
 
-Nếu pipeline backfill sau 24 giờ, detector không thể được coi là đã phát hiện theo thời gian thực tại T0. Cần đo riêng **event-to-ingest latency** và **ingest-to-alert latency**.
+If a pipeline backfills after 24 hours, the detector cannot claim real-time detection at T0. Measure **event-to-ingest latency** and **ingest-to-alert latency** separately.
 
-## 6. Công thức MTTD và điều kiện sử dụng
+## 6. MTTD Formula and Conditions for Use
 
-Với `N` sự cố đủ điều kiện có mốc T0 và Td đáng tin:
+For `N` eligible incidents with reliable T0 and Td:
 
 \[
 \mathrm{TTD}_i = T_{d,i} - T_{0,i}
@@ -172,204 +172,204 @@ Với `N` sự cố đủ điều kiện có mốc T0 và Td đáng tin:
 \mathrm{MTTD} = \frac{\sum_{i=1}^{N}\mathrm{TTD}_i}{N}
 \]
 
-Trong đó:
+Where:
 
-- `TTD_i`: thời gian phát hiện của sự cố thứ `i`.
-- `T0_i`: thời điểm sự cố bắt đầu theo quy ước.
-- `Td_i`: thời điểm phát hiện theo quy ước.
-- `N`: số sự cố được **đo hợp lệ**, không tự động bằng tổng số tất cả sự cố.
-- Đơn vị: giây, phút, giờ hoặc ngày; phải ghi rõ.
+- `TTD_i`: detection duration of incident `i`.
+- `T0_i`: incident start timestamp per convention.
+- `Td_i`: detection timestamp per convention.
+- `N`: number of **validly measured** incidents, not automatically total incidents.
+- Unit: seconds, minutes, hours, or days; must be explicitly stated.
 
-Giá trị âm, timestamp sai thứ tự, timezone không nhất quán hoặc không xác định T0/Td **không được làm tròn về 0**. Chúng phải tạo **data-quality finding** để điều tra và trình bày riêng.
+Negative values, misordered timestamps, inconsistent timezones, or missing T0/Td **must never be rounded to 0**. They must generate **data-quality findings** for investigation and separate reporting.
 
-### 6.1. Ví dụ tính tay
+### 6.1. Manual Calculation Example
 
-Giả sử có bốn sự cố đã xác nhận, cùng định nghĩa T0/Td:
+Suppose four confirmed incidents share the same T0/Td definition:
 
 | Incident | T0 (UTC) | Td (UTC) | TTD |
 |---|---|---|---:|
-| `INC-01` | 00:00 | 00:06 | 6 phút |
-| `INC-02` | 10:00 | 10:18 | 18 phút |
-| `INC-03` | 12:00 | 12:03 | 3 phút |
-| `INC-04` | 20:00 | 20:33 | 33 phút |
+| `INC-01` | 00:00 | 00:06 | 6 min |
+| `INC-02` | 10:00 | 10:18 | 18 min |
+| `INC-03` | 12:00 | 12:03 | 3 min |
+| `INC-04` | 20:00 | 20:33 | 33 min |
 
 \[
-\mathrm{MTTD}=\frac{6+18+3+33}{4}=15\text{ phút}
+\mathrm{MTTD}=\frac{6+18+3+33}{4}=15\text{ minutes}
 \]
 
-Sắp xếp TTD tăng dần: **3, 6, 18, 33**.
+Sorted TTD ascending: **3, 6, 18, 33**.
 
-- **Mean:** 15 phút.
-- **Median:** trung bình của giá trị thứ hai và thứ ba, `(6 + 18)/2 = 12` phút.
-- **p90 theo quy tắc nearest-rank:** giá trị tại vị trí `ceil(0.9 × 4) = 4`, là **33 phút**.
-- **Số mẫu:** `N = 4`.
+- **Mean:** 15 minutes.
+- **Median:** average of second and third values, `(6 + 18)/2 = 12` minutes.
+- **p90 by nearest-rank rule:** value at position `ceil(0.9 × 4) = 4`, which is **33 minutes**.
+- **Sample size:** `N = 4`.
 
-Chỉ bốn sự cố là mẫu rất nhỏ, nên percentile dễ thay đổi mạnh và không nên được diễn giải như đặc tính ổn định của toàn môi trường.
+Four incidents is a very small sample, so percentiles shift sharply and must not be interpreted as stable properties of the whole environment.
 
-### 6.2. Ví dụ có outlier
+### 6.2. Example with an Outlier
 
-Nếu thêm một sự cố mất **8 giờ = 480 phút** mới được phát hiện, MTTD mới là:
+Adding one incident taking **8 hours = 480 minutes** to detect yields a new MTTD:
 
 \[
-\mathrm{MTTD}=\frac{6+18+3+33+480}{5}=108\text{ phút}
+\mathrm{MTTD}=\frac{6+18+3+33+480}{5}=108\text{ minutes}
 \]
 
-Trong khi **median của năm giá trị** chỉ là **18 phút**. Mean tăng đáng kể do một sự cố có thời gian phát hiện rất dài. Điều này có thể phản ánh vấn đề nghiêm trọng, không phải “lỗi thống kê” để tự tiện xóa khỏi báo cáo.
+Whereas the **median of the five values** is only **18 minutes**. Mean jumps markedly due to one long detection. That likely reflects a serious issue, not a "statistical error" to delete from reporting.
 
-Vì vậy nên trình bày **mean cùng median, tail latency, số mẫu và chi tiết outlier có phân tích nguyên nhân**.
+Present **mean alongside median, tail latency, sample size, and outlier details with root-cause analysis**.
 
-## 7. Chọn cohort và mẫu số: Những sự cố nào được tính?
+## 7. Selecting Cohorts and Denominators: Which Incidents Count?
 
-Một chương trình không thể so sánh MTTD nếu mỗi tháng lại chọn tập sự cố khác theo cách khác nhau.
+A program cannot compare MTTD if each month selects incident sets differently.
 
-### 7.1. Những quyết định bắt buộc
+### 7.1. Mandatory Decisions
 
-- **Đơn vị:** incident, attack campaign, affected asset, finding hay detection episode?
-- **Kỳ đo:** incidents bắt đầu trong kỳ, được phát hiện trong kỳ hay được đóng trong kỳ?
-- **Mức độ xác nhận:** chỉ confirmed incidents hay gồm validated simulation?
-- **Severity/risk:** mọi mức hay chỉ high/critical? Phân loại khi nào?
+- **Unit:** incident, attack campaign, affected asset, finding, or detection episode?
+- **Period:** incidents started in period, detected in period, or closed in period?
+- **Confirmation level:** confirmed incidents only, or include validated simulations?
+- **Severity/risk:** all levels or high/critical only? Classified when?
 - **Environment:** production, staging, lab, DR, tenant-managed?
-- **Nguồn phát hiện:** automated SOC, external notification, user report, red team, audit retrospective?
-- **Sự cố trùng:** một chiến dịch có 30 alerts được tính một incident hay 30?
-- **Thiếu T0/Td:** bị loại khỏi mean nhưng vẫn báo số lượng và lý do?
-- **Chưa phát hiện đến cuối kỳ:** được xử lý thế nào?
-- **Incident reopened/merged:** có thay đổi sample và phiên bản báo cáo không?
+- **Detection source:** automated SOC, external notice, user report, red team, retrospective audit?
+- **Duplicate incidents:** does a campaign firing 30 alerts count as 1 incident or 30?
+- **Missing T0/Td:** excluded from mean yet still reported by count and reason?
+- **Undetected by period end:** how handled?
+- **Reopened/merged incidents:** do they alter samples and report versions?
 
-### 7.2. Hai cách chọn kỳ thường bị nhầm
+### 7.2. Two Frequently Confused Cohort Rules
 
-**Cohort theo thời điểm xảy ra:** lấy các incident có T0 trong tháng. Cách này phù hợp với câu hỏi “các sự cố bắt đầu tháng này được phát hiện nhanh đến đâu?”, nhưng ở thời điểm chốt tháng có thể còn **chưa được phát hiện hoặc chưa xác minh**, gây right-censoring.
+**Occurrence-time cohort:** take incidents with T0 in the month. Answers "how fast were incidents starting this month detected?", yet at month-end cutoff some may remain **undetected or unverified**, causing right-censoring.
 
-**Cohort theo thời điểm phát hiện:** lấy incidents có Td trong tháng. Cách này phù hợp với câu hỏi “tháng này SOC đã phát hiện được những sự cố kéo dài bao lâu?”, nhưng có thể lẫn các sự cố xảy ra từ nhiều tháng trước và gây lệch xu hướng.
+**Detection-time cohort:** take incidents with Td in the month. Answers "how old were the lingering incidents the SOC caught this month?", yet can mix incidents that started months earlier and skew trends.
 
-Cả hai đều có ích, **nhưng không trộn** khi trình bày một chuỗi MTTD. Mỗi báo cáo phải ghi cohort rule và chính sách cập nhật số liệu khi điều tra thêm.
+Both are useful, **but never mix them** inside one MTTD series. Every report must state the cohort rule and restatement policy when investigations uncover more data.
 
-### 7.3. Tránh đếm alerts như incidents
+### 7.3. Avoid Counting Alerts as Incidents
 
-Một attacker thử 200 yêu cầu dẫn tới 30 alerts, tạo 5 findings và được hợp nhất thành một incident. Nếu metric định nghĩa theo **incident**, chỉ nên có **một TTD** theo rule đã phê duyệt, không chia một case thành nhiều bản ghi chỉ vì có nhiều alerts.
+An attacker sends 200 requests firing 30 alerts, creating 5 findings consolidated into one incident. If the metric is defined per **incident**, compute **one TTD** per approved rule rather than splitting one case into multiple records simply because multiple alerts fired.
 
-Ngược lại, nếu một incident chứa hai pha tấn công tách biệt, có thể cần metric theo **detection objective/attack stage** để không che việc phát hiện sớm pha đầu nhưng bỏ sót pha nguy hiểm tiếp theo. Khi đó phải đặt tên metric và unit-of-analysis rõ ràng.
+Conversely, if one incident spans two distinct attack phases, you may need metrics per **detection objective/attack stage** to avoid masking early phase-1 detection paired with missed phase-2 escalation. Name the metric and unit-of-analysis clearly in that case.
 
-## 8. Những sự cố chưa phát hiện và vấn đề censoring
+## 8. Undetected Incidents and the Censoring Problem
 
-**MTTD tính trên những incident đã được phát hiện là chỉ số có điều kiện.** Nó không tự cho biết có bao nhiêu incident chưa từng được phát hiện.
+**MTTD computed on detected incidents is a conditional metric.** It never reveals how many incidents went completely undetected.
 
-### 8.1. Right-censoring là gì?
+### 8.1. What Is Right-Censoring?
 
-Giả sử một bài thử mô phỏng bắt đầu lúc 10:00, kết thúc cửa sổ đo lúc 11:00 mà detector không báo. TTD thực, nếu sau này có phát hiện, **lớn hơn 60 phút**; không nên:
+Suppose a simulated exercise begins at 10:00 and the measurement window closes at 11:00 without any detector alert. True TTD, if ever detected later, is **greater than 60 minutes**; never:
 
-- Ghi TTD = 0.
-- Ghi TTD = 60 phút và coi như phát hiện tại 11:00.
-- Loại bài thử khỏi mẫu mà không báo thất bại detection.
-- Khẳng định detector “không có sự cố” vì không thấy alert.
+- Record TTD = 0.
+- Record TTD = 60 minutes as if detected at 11:00.
+- Drop the test from the sample without reporting a detection failure.
+- Claim the detector saw "no incidents" because zero alerts fired.
 
-Đây là quan sát **censored**: chỉ biết đến cuối kỳ chưa xảy ra mốc phát hiện. Với synthetic exercises, ta thường biết chính xác T0 và có thể đo **detection rate within time budget** bên cạnh MTTD cho các bài phát hiện thành công.
+This is a **censored** observation: we know only that detection had not occurred by window end. For synthetic exercises, T0 is known precisely and you can report **detection rate within time budget** alongside MTTD for successful detections.
 
-### 8.2. Những loại missingness cần phân biệt
+### 8.2. Missingness Types to Distinguish
 
-| Tình trạng | Ví dụ | Cách báo |
+| Status | Example | How to Report |
 |---|---|---|
-| `DETECTED_VALID` | T0 và Td có bằng chứng, quy ước nhất quán | Đưa vào phân bố TTD |
-| `START_UNKNOWN` | Sự cố được phát hiện nhưng không biết lúc bắt đầu | Exclude khỏi exact-mean, báo gap |
-| `DETECTION_TIME_UNKNOWN` | Có case nhưng không biết lúc tín hiệu đến | Khắc phục audit/ticket pipeline |
-| `NOT_DETECTED_WITHIN_WINDOW` | Bài thử biết T0, hết cửa sổ mà không có tín hiệu | Censored/negative outcome |
-| `CLOCK_INCONSISTENCY` | Td sớm hơn T0 vì timestamp sai hoặc quy ước khác | Data-quality error, không ép về 0 |
-| `OUT_OF_SCOPE` | Kịch bản không thuộc chương trình đo đã duyệt | Báo ngoài phạm vi, lưu lý do |
-| `DUPLICATE` | Nhiều alerts cùng incident | Dedupe theo quy tắc, giữ lineage |
-| `RETROSPECTIVE_DISCOVERY` | Điều tra tháng sau mới thấy sự cố tháng trước | Ghi cách restate kỳ và ngày phát hiện thật |
+| `DETECTED_VALID` | T0 and Td evidenced, consistent convention | Include in TTD distribution |
+| `START_UNKNOWN` | Incident detected but start time unknown | Exclude from exact mean; report gap |
+| `DETECTION_TIME_UNKNOWN` | Case exists but signal arrival time unknown | Fix audit/ticket pipeline |
+| `NOT_DETECTED_WITHIN_WINDOW` | Exercise with known T0 finishes window without signal | Censored / negative outcome |
+| `CLOCK_INCONSISTENCY` | Td earlier than T0 due to bad timestamps or differing rules | Data-quality error; never clamp to 0 |
+| `OUT_OF_SCOPE` | Scenario outside approved measurement program | Report out-of-scope with rationale |
+| `DUPLICATE` | Multiple alerts for same incident | Deduplicate per rules, keep lineage |
+| `RETROSPECTIVE_DISCOVERY` | Next month's investigation uncovers last month's incident | Document period restatement and actual detection date |
 
-### 8.3. Tại sao MTTD thấp có thể là dấu hiệu xấu?
+### 8.3. Why Can a Low MTTD Be a Bad Sign?
 
-Giả sử kỳ A phát hiện được 90 trong 100 tình huống kiểm thử, mean TTD = 18 phút. Kỳ B chỉ phát hiện 30 tình huống dễ nhất, mean TTD = 3 phút. Nếu chỉ xem MTTD, kỳ B **trông tốt hơn** nhưng detection coverage giảm từ 90% xuống 30%.
+Suppose period A catches 90 of 100 test scenarios with mean TTD = 18 minutes. Period B catches only the 30 easiest scenarios with mean TTD = 3 minutes. Looking at MTTD alone, period B **looks better** while detection coverage plunged from 90% to 30%.
 
-**Không có detection rate/recall hoặc canary coverage, MTTD có thể khuyến khích bỏ qua các tình huống khó.**
+**Without detection rate/recall or canary coverage, MTTD incentivizes ignoring hard scenarios.**
 
-Với sự cố thực tế, số incident chưa phát hiện không thể quan sát trực tiếp hoàn toàn. Có thể dùng **authorized red-team/purple-team exercises, backtesting, threat hunting, external reports, retrospective incident discovery** để ước lượng và tìm khoảng trống; không coi số observed incidents là toàn bộ sự thật.
+For real incidents, undetected counts cannot be directly observed completely. Use **authorized red-team/purple-team exercises, backtesting, threat hunting, external reports, and retrospective incident discovery** to estimate and surface gaps; never treat observed incidents as the entire truth.
 
-## 9. Mean, median, p90/p95 và phân tích phân bố
+## 9. Mean, Median, p90/p95, and Distribution Analysis
 
-MTTD là số trung bình, nhưng một phân bố thời gian thường **lệch phải**, có đuôi dài do những vụ xâm nhập tồn tại hàng tuần hoặc tháng trước khi bị phát hiện.
+MTTD is an average, yet time distributions are usually **right-skewed**, with long tails from intrusions lasting weeks or months before discovery.
 
-### 9.1. Chỉ số nên trình bày cùng nhau
+### 9.1. Metrics to Present Together
 
-| Chỉ số | Trả lời | Hạn chế |
+| Metric | Answers | Limitation |
 |---|---|---|
-| **Mean TTD** | Thời gian trung bình trên cohort hợp lệ | Nhạy với outliers và bỏ sót sự cố chưa phát hiện |
-| **Median TTD (p50)** | Một nửa sự cố được phát hiện nhanh hơn giá trị này | Che phần đuôi rất chậm |
-| **p90/p95 TTD** | Ngưỡng bao phủ phần lớn những sự cố trong mẫu | Mẫu nhỏ không ổn định; phải ghi phương pháp percentile |
-| **Maximum TTD** | Sự cố phát hiện chậm nhất trong cohort | Phụ thuộc kích thước tập mẫu |
-| **N valid** | Có bao nhiêu incident được đo chính xác? | N thấp làm xu hướng dễ nhiễu |
-| **Excluded/unknown/censored** | Bao nhiêu trường hợp chưa có TTD chính xác? | Không thể bỏ qua trong kết luận |
-| **Detection coverage** | Phần kịch bản/đối tượng có cơ chế và test hợp lệ | Coverage trên giấy không phải recall thực |
-| **Within-target detection rate** | Tỷ lệ kịch bản có Td trong ngưỡng đã duyệt | Cần mẫu số là toàn bộ phép thử đủ điều kiện |
-| **Severity/risk breakdown** | Các nhóm rủi ro cao có phát hiện sớm không? | Group nhỏ và phân loại thay đổi |
+| **Mean TTD** | Average time over valid cohort | Sensitive to outliers and misses undetected incidents |
+| **Median TTD (p50)** | Half of incidents detected faster than this | Hides the very slow tail |
+| **p90/p95 TTD** | Threshold covering most sample incidents | Unstable on small samples; state percentile method |
+| **Maximum TTD** | Slowest detected incident in cohort | Dependent on sample size |
+| **N valid** | How many incidents were accurately measured? | Low N makes trends noisy |
+| **Excluded/unknown/censored** | How many cases lacked exact TTD? | Cannot be omitted from conclusions |
+| **Detection coverage** | Share of scenarios/subjects with valid mechanisms & tests | Paper coverage ≠ real recall |
+| **Within-target detection rate** | % scenarios with Td within approved threshold | Denominator must be all eligible tests |
+| **Severity/risk breakdown** | Are high-risk groups detected early? | Small groups and shifting classifications |
 
-### 9.2. Percentile có nhiều định nghĩa
+### 9.2. Percentiles Have Multiple Definitions
 
-Với chỉ bốn quan sát, **nearest-rank p90 = 33 phút**, trong khi cách nội suy percentile liên tục của công cụ thống kê/SQL có thể cho giá trị khác. Vì vậy dashboard phải ghi **phương pháp percentile**, cách xử lý ties và mẫu số. Không so sánh trực tiếp nếu hai hệ thống dùng định nghĩa khác.
+With four observations, **nearest-rank p90 = 33 minutes**, whereas continuous interpolation in SQL/stats tools can return a different number. Dashboards must state the **percentile method**, tie-handling, and denominator. Never compare directly if two systems use different definitions.
 
-### 9.3. Không lấy trung bình của các trung bình tùy tiện
+### 9.3. Never Take an Unweighted Average of Averages Arbitrarily
 
-Giả sử nhóm A có 2 incidents với mean 10 phút; nhóm B có 18 incidents với mean 30 phút. Trung bình đơn giản `(10+30)/2=20` phút **không** phải mean trên 20 sự cố. Mean theo incident là:
+Suppose team A has 2 incidents averaging 10 minutes; team B has 18 incidents averaging 30 minutes. Simple average `(10+30)/2 = 20` minutes is **not** the mean over 20 incidents. Incident-level mean is:
 
 \[
-\frac{2\times10+18\times30}{20}=28\text{ phút}
+\frac{2\times10+18\times30}{20}=28\text{ minutes}
 \]
 
-Chỉ dùng trung bình không trọng số giữa các nhóm nếu **đơn vị mục tiêu là nhóm**, đã định nghĩa rõ và không gọi là incident-level MTTD.
+Use unweighted averages across teams only if **team is the explicit target unit**, clearly defined and never labeled incident-level MTTD.
 
-### 9.4. Có nên đặt mục tiêu MTTD?
+### 9.4. Should You Set an MTTD Target?
 
-Có thể đặt ngưỡng theo **risk scenario**, ví dụ “mô phỏng misuse of privileged cloud IAM phải được báo tới SOC trong 10 phút đối với các account production có telemetry đạt yêu cầu”. Một ngưỡng chung cho mọi incident có thể vô nghĩa khi ghép credential theft, exfiltration âm thầm, ransomware hiển hiện và vật lý.
+Set targets by **risk scenario**, e.g., "simulated misuse of privileged cloud IAM must alert the SOC within 10 minutes for production accounts with compliant telemetry." One blanket threshold across all incidents makes little sense when mixing credential theft, stealthy exfiltration, noisy ransomware, and physical issues.
 
-Các ngưỡng trong bài là **giả định để học**, không phải yêu cầu chung của tiêu chuẩn hay nhà cung cấp.
+Thresholds in this lesson are **hypothetical for learning**, not universal standard or vendor mandates.
 
-## 10. Phân nhóm kết quả trước khi so sánh
+## 10. Segmenting Results Before Comparing
 
-Một MTTD tổng có thể giảm chỉ vì tỷ lệ sự cố dễ phát hiện tăng, không phải năng lực detection đối với cùng mối đe dọa được cải thiện.
+Overall MTTD can fall simply because easy-to-spot incidents grew as a share, not because detection improved for the same threat.
 
-### 10.1. Các chiều phân nhóm hữu ích
+### 10.1. Useful Segmentation Dimensions
 
 - **Threat/use case:** account takeover, privilege escalation, lateral movement, suspicious API access, exfiltration.
-- **Tài sản:** endpoint, cloud control plane, Kubernetes, identity provider, application, OT nếu liên quan.
-- **Severity và business criticality:** high/critical và các hệ thống quan trọng theo BIA.
-- **Detection source:** EDR, SIEM rule, cloud native finding, human report, vendor notice, threat hunt.
+- **Asset:** endpoints, cloud control plane, Kubernetes, identity provider, applications, OT if relevant.
+- **Severity and business criticality:** high/critical and BIA-critical systems.
+- **Detection source:** EDR, SIEM rules, cloud-native findings, human reports, vendor notices, threat hunts.
 - **Environment:** production, staging, region, tenant, data sensitivity.
-- **Giờ vận hành:** giờ trực, ngoài giờ, ngày nghỉ; phải tách MTTA để tránh gán trễ tiếp nhận thành lỗi detector.
-- **Loại T0:** known-from-exercise, first confirmed malicious activity, forensic-estimated.
+- **Operating hours:** on-shift, after-hours, holidays; separate MTTA to avoid blaming detectors for intake delays.
+- **T0 type:** known-from-exercise, first confirmed malicious activity, forensic-estimated.
 - **Evidence confidence:** exact, estimated, interval, retrospective.
-- **Control maturity:** trước/sau rollout rule hoặc thay pipeline/normalization.
+- **Control maturity:** before/after rule rollout or pipeline/normalization changes.
 
-Nhóm có N rất nhỏ phải được ghi chú; tránh lấy nhiều nhóm con nhỏ rồi công bố xếp hạng tuyệt đối mà không có độ không chắc chắn.
+Groups with tiny N must be annotated; avoid slicing into many tiny subgroups and claiming absolute rankings without uncertainty.
 
-### 10.2. Simpson's paradox ở mức trực quan
+### 10.2. Simpson's Paradox Intuitively
 
-Nếu kỳ A phần lớn incidents là **xâm nhập âm thầm** mất nhiều giờ mới phát hiện, kỳ B phần lớn là **brute force** dễ cảnh báo, MTTD tổng có thể cải thiện dù MTTD **trong từng nhóm** không cải thiện. Do đó cần phân nhóm nhất quán và diễn giải **thay đổi cơ cấu cohort** trước khi quy kết lợi ích cho một rule mới.
+If period A's incidents are mostly **stealthy intrusions** taking hours to spot while period B's are mostly noisy **brute force**, overall MTTD can improve even if MTTD **within every category** worsened. Segment consistently and explain **cohort composition shifts** before crediting a new rule.
 
-### 10.3. Severity thường được gán sau khi phát hiện
+### 10.3. Severity Is Often Assigned Post-Detection
 
-Nếu chỉ đo “critical incidents” theo severity cuối cùng, có thể thiên lệch vì sự cố phát hiện chậm thường bị gắn mức nghiêm trọng cao hơn do thiệt hại đã xảy ra. Báo cáo nên ghi severity được xác định ở thời điểm nào và có tái phân loại không; không trình bày quan hệ nhân quả chỉ từ một biểu đồ tương quan.
+Measuring only "critical incidents" by final severity introduces bias because slow-to-detect incidents often escalate to higher severity due to accumulated damage. Reports should state when severity was assigned and whether reclassifications occurred; never claim causality from a correlation chart alone.
 
-## 11. Mô hình dữ liệu để tính MTTD có thể audit
+## 11. Data Model for Auditable MTTD Calculation
 
-Một record có thể kiểm chứng nên tách **incident facts**, **detection signals**, **timestamp provenance** và **assessment metadata**.
+An auditable record separates **incident facts**, **detection signals**, **timestamp provenance**, and **assessment metadata**.
 
-### 11.1. Các trường tối thiểu
+### 11.1. Minimum Fields
 
-| Nhóm | Trường | Mục đích |
+| Group | Fields | Purpose |
 |---|---|---|
-| Incident identity | `incident_id`, `scenario_id`, `case_version` | Dedupe và truy vết khi merge/reopen |
-| Scope | `environment`, `asset_ids`, `tenant_ids`, `risk_tier` | Biết hệ thống được đo |
-| Incident start | `started_at`, `start_method`, `start_confidence` | Xác định T0 |
-| Detection record | `detection_id`, `detector_id`, `signal_available_at` | Xác định Td |
-| Signal quality | `actionable`, `validated_relevance`, `rule_version` | Không tính alert nhiễu không liên quan |
-| Lifecycle | `alert_created_at`, `alert_delivered_at`, `acknowledged_at`, `confirmed_at` | Tách MTTD và triage |
-| Pipeline | `event_time`, `ingested_at`, `collector_health` | Phân tích nguồn trễ |
-| Measurement | `metric_version`, `cohort_rule`, `unit`, `cutoff_at` | Tái lập report |
-| Evidence | `start_evidence_ref`, `detection_evidence_ref`, `reviewer` | Kiểm chứng nguồn |
-| Data quality | `quality_flags`, `exclusion_reason`, `clock_sync_status` | Không che điểm mù |
-| Accountability | `incident_owner`, `detection_owner`, `assessor` | Xử lý gap và phê duyệt |
+| Incident identity | `incident_id`, `scenario_id`, `case_version` | Deduplication and lineage across merges/reopens |
+| Scope | `environment`, `asset_ids`, `tenant_ids`, `risk_tier` | Identifies measured systems |
+| Incident start | `started_at`, `start_method`, `start_confidence` | Determines T0 |
+| Detection record | `detection_id`, `detector_id`, `signal_available_at` | Determines Td |
+| Signal quality | `actionable`, `validated_relevance`, `rule_version` | Excludes unrelated noisy alerts |
+| Lifecycle | `alert_created_at`, `alert_delivered_at`, `acknowledged_at`, `confirmed_at` | Separates MTTD from triage |
+| Pipeline | `event_time`, `ingested_at`, `collector_health` | Diagnoses source lag |
+| Measurement | `metric_version`, `cohort_rule`, `unit`, `cutoff_at` | Reproduces reports |
+| Evidence | `start_evidence_ref`, `detection_evidence_ref`, `reviewer` | Verifies sources |
+| Data quality | `quality_flags`, `exclusion_reason`, `clock_sync_status` | Surfaces blind spots |
+| Accountability | `incident_owner`, `detection_owner`, `assessor` | Resolves gaps and approves |
 
-### 11.2. Mẫu incident measurement record
+### 11.2. Sample Incident Measurement Record
 
 ```yaml
 measurement_id: MTTD-ASMT-2026-028
@@ -404,32 +404,32 @@ measurement:
   checked_at: "2026-11-28T13:00:00Z"
   reviewer: "security-assurance"
 limitations:
-  - "Không dùng giá trị này để kết luận tỷ lệ phát hiện chung"
+  - "Do not use this value to conclude overall detection rate"
 ```
 
-Đây là **dữ liệu minh họa**, không phải sự cố hoặc bằng chứng có thật. Các đường `evidence://` là tham chiếu giả lập. Trường `ttd_minutes: 7` chỉ đáng tin khi evidence về T0/Td và quy ước đo đã được kiểm.
+This is **illustrative data**, not a real incident or real evidence. `evidence://` paths are simulated references. `ttd_minutes: 7` is trustworthy only after T0/Td evidence and measurement rules are verified.
 
-### 11.3. Bất biến dữ liệu cần kiểm
+### 11.3. Data Invariants to Check
 
-- `signal_available_at >= started_at` cho phép đo chính; trường hợp ngược thứ tự phải điều tra chứ không sửa im lặng.
-- Định danh incident không được trùng; nhiều alerts được lưu trong bảng con và giữ mối liên kết.
-- Timestamps dùng UTC có offset hoặc chuẩn chuyển đổi được quản trị.
-- Mọi kết quả phải có `metric_definition_version` và ngày tạo report.
-- T0 sửa sau điều tra phải có history/version, không ghi đè mà không lưu thay đổi.
-- Detection signal được đánh dấu valid phải có source và phương pháp xác nhận.
-- Missing event không được tự thay `null` thành `now()`, 0 hay giá trị trung bình.
-- Không rút ngắn TTD khi sửa rule bằng cách dùng lại ngày xảy ra của event backfill.
+- `signal_available_at >= started_at` for primary measurements; reversed orders must be investigated rather than silently fixed.
+- Incident identifiers must be unique; multiple alerts reside in a child table preserving links.
+- Timestamps use UTC with offset or governed conversion standards.
+- Every result carries `metric_definition_version` and report generation date.
+- Post-investigation edits to T0 require history/versioning, never silent overwrites.
+- Detection signals marked valid require sources and verification methods.
+- Missing events must never default `null` to `now()`, 0, or averages.
+- Never shorten TTD after fixing a rule by reusing original event timestamps from backfilled events.
 
-## 12. Tính MTTD bằng SQL và cách kiểm kết quả
+## 12. Calculating MTTD with SQL and Verifying Results
 
-Giả sử tổ chức đã chuẩn hóa hai bảng:
+Suppose the organization normalized two tables:
 
 - `incidents(incident_id, started_at, incident_state, scenario, environment, start_confidence)`.
 - `detection_signals(signal_id, incident_id, signal_available_at, actionable, validated_relevance, source)`.
 
-Quy ước: cohort là **incidents đã xác nhận và bắt đầu trong tháng 11/2026**, Td là **tín hiệu actionable sớm nhất đã được xác nhận liên quan**, timestamp UTC; dữ liệu không đủ để đo phải hiện rõ thành nhóm riêng.
+Convention: cohort is **confirmed incidents starting in November 2026**, Td is **earliest confirmed-relevant actionable signal**, UTC timestamps; insufficient data surfaces in separate groups.
 
-### 12.1. Truy vấn PostgreSQL minh họa
+### 12.1. Illustrative PostgreSQL Query
 
 ```sql
 WITH cohort AS (
@@ -507,183 +507,183 @@ SELECT
 FROM measured;
 ```
 
-### 12.2. Đọc kết quả đúng cách
+### 12.2. Reading Results Properly
 
-- `AVG` và `PERCENTILE_CONT` bỏ qua giá trị `NULL`, nên các kết quả thời gian chỉ phản ánh tập **VALID**. Dashboard phải hiển thị `cohort_incidents` và `valid_ttd_count` cùng kết quả.
-- `PERCENTILE_CONT` dùng cách **nội suy liên tục**, có thể khác ví dụ nearest-rank ở mục 6; không trộn hai phương pháp.
-- Với incident được xác nhận nhưng **không có tín hiệu hợp lệ trong kho đo**, query cho `NO_VALID_DETECTION`; điều này **không tự chứng minh SOC không phát hiện bằng kênh khác** nếu bảng signals chưa gồm human detection/vendor report.
-- Query không phát hiện những incident **chưa từng được biết đến**; đó là giới hạn cấu trúc của tập dữ liệu.
-- Quy ước `start_confidence = confirmed` và `incident_state = confirmed` phải được quản trị bằng quy trình evidence, không chỉ gán chuỗi văn bản cho đẹp.
-- Nếu một incident được merged, reopened hoặc phát hiện retrospectively, cần versioning và quy tắc cập nhật cohort.
+- `AVG` and `PERCENTILE_CONT` ignore `NULL`, so time stats reflect only the **VALID** set. Dashboards must display `cohort_incidents` and `valid_ttd_count` alongside results.
+- `PERCENTILE_CONT` uses **continuous interpolation**, which may differ from the nearest-rank example in section 6; never mix methods.
+- Confirmed incidents with **no valid signal in the store** yield `NO_VALID_DETECTION`; this **does not prove the SOC missed detection via other channels** if the signals table omits human/vendor reports.
+- Queries never discover **completely unknown incidents**; that is a structural limit of the dataset.
+- `start_confidence = confirmed` and `incident_state = confirmed` must be governed by evidence workflows rather than cosmetic string flags.
+- If an incident is merged, reopened, or discovered retrospectively, versioning and cohort-update rules are required.
 
-### 12.3. Điều cần cải thiện trước khi chạy production
+### 12.3. Improvements Needed Before Production
 
-Ví dụ chỉ diễn giải logic học tập. Trong hệ thống thực cần bổ sung **source coverage**, **evidence references**, điều kiện trùng lặp, event identity, loại detection channels, timestamp timezone/clock sync, reporting cutoff, start-time uncertainty và quyền truy cập dữ liệu. Các incident không có `started_at` không thể xuất hiện trong cohort sử dụng điều kiện timestamp, vì vậy phải có **báo cáo data-quality riêng** đếm các incident thiếu T0. Truy vấn SQL chính không thể thay thế quy trình forensic xác nhận mốc bắt đầu.
+This example illustrates learning logic only. Real systems need **source coverage**, **evidence references**, deduplication conditions, event identities, detection channel types, timezone/clock sync, reporting cutoffs, start-time uncertainty, and data access controls. Incidents lacking `started_at` cannot enter a timestamp-filtered cohort, requiring a **separate data-quality report** counting missing-T0 cases. SQL queries never replace forensic validation of start milestones.
 
-## 13. Độ trễ của telemetry pipeline và ảnh hưởng tới MTTD
+## 13. Telemetry Pipeline Latency and Its Impact on MTTD
 
-Một rule tốt vẫn có thể tạo MTTD cao khi sự kiện không đến đúng lúc. Muốn sửa nguyên nhân, cần phân rã **end-to-end detection path**.
+A good rule still yields high MTTD if events fail to arrive on time. Fixing the root cause requires decomposing the **end-to-end detection path**.
 
-### 13.1. Các đoạn thời gian thường đo
+### 13.1. Commonly Measured Segments
 
 ```mermaid
 flowchart LR
-    A["Sự kiện tại source"] --> B["Log emitted"]
-    B --> C["Collector nhận"]
-    C --> D["Normalizer/ingester xử lý"]
-    D --> E["Detection rule/correlation chạy"]
-    E --> F["Alert tạo"]
-    F --> G["SOC queue nhận"]
-    G --> H["Analyst triage"]
+    A["Event at source"] --> B["Log emitted"]
+    B --> C["Collector receives"]
+    C --> D["Normalizer/ingester processes"]
+    D --> E["Detection rule/correlation runs"]
+    E --> F["Alert created"]
+    F --> G["SOC queue receives"]
+    G --> H["Analyst triages"]
 ```
 
-Có thể tính:
+Calculable segments:
 
 - **Source emit lag:** `log_emitted_at - event_occurred_at`.
 - **Collection lag:** `collector_received_at - log_emitted_at`.
 - **Ingest lag:** `queryable_at - collector_received_at`.
-- **Rule processing lag:** `alert_created_at - queryable_at` trong trường hợp so khớp một event; correlation window có thể làm cách tính phức tạp hơn.
+- **Rule processing lag:** `alert_created_at - queryable_at` for single-event matches; correlation windows complicate calculation.
 - **Delivery lag:** `alert_delivered_at - alert_created_at`.
 - **Acknowledgment lag:** `acknowledged_at - alert_delivered_at`.
 
-Không cộng máy móc các độ trễ nếu event có nhiều nguồn, correlation, retried delivery hoặc một analyst phát hiện thủ công trước detector. Cần xác định **đường dẫn gây ra phát hiện đầu tiên** của từng incident.
+Do not mechanically add segments when events span multiple sources, correlations, retried deliveries, or manual detection prior to detectors. Identify the **actual path producing the first detection** per incident.
 
-### 13.2. Late arrival và backfill
+### 13.2. Late Arrival and Backfill
 
-Một event mang `event_occurred_at = 02:00` nhưng thực sự tới warehouse lúc 04:00. Một rule chạy retrospective vào 04:05 thấy event này **không** phải phát hiện lúc 02:00. Nếu dashboard sử dụng thời điểm của event thay cho `signal_available_at`, MTTD sẽ bị cải thiện giả.
+An event carrying `event_occurred_at = 02:00` arrives at the warehouse at 04:00. A retrospective rule firing at 04:05 **did not** detect at 02:00. Using event time instead of `signal_available_at` artificially improves MTTD.
 
-Cũng cần phân biệt **rule match evaluated_at** và **alert delivered_at**: detector có thể tính đúng nhưng queue bị tắc trong 20 phút. Mốc kết thúc phải phản ánh định nghĩa đã chọn và chỉ số phụ cần chỉ rõ bottleneck.
+Also separate **rule match `evaluated_at`** from **`alert_delivered_at`**: the detector may calculate promptly while queues stall for 20 minutes. The endpoint must match the chosen definition, with sub-metrics pinpointing bottlenecks.
 
-### 13.3. Pipeline health là security control
+### 13.3. Pipeline Health Is a Security Control
 
-Để đo MTTD đáng tin, nguồn telemetry phải có:
+Reliable MTTD requires telemetry sources to maintain:
 
-- Inventory các data sources bắt buộc và coverage theo account/cluster/region.
-- Heartbeat hoặc canary, đặc biệt với nguồn ít phát sinh event.
-- Ingestion lag distribution và backlog theo thời gian.
-- Schema validation, parser errors và dropped events.
-- Monitoring log permissions, retention và tamper resistance.
-- Sự kiện cảnh báo khi pipeline bị tắt hoặc bất thường.
-- Đối soát số lượng record/sequence khi nguồn hỗ trợ.
-- Quy trình backfill và ghi trạng thái dữ liệu sau khi pipeline phục hồi.
+- Inventory of mandatory data sources and coverage by account/cluster/region.
+- Heartbeats or canaries, especially for low-volume sources.
+- Ingestion lag distributions and backlogs over time.
+- Schema validation, parser errors, and dropped events.
+- Monitoring of log permissions, retention, and tamper resistance.
+- Alerts when pipelines disable or behave anomalously.
+- Record/sequence reconciliation where sources support it.
+- Backfill workflows and data-state flags post-recovery.
 
-**Không có log không đồng nghĩa không có tấn công.** Khi collector lỗi, hệ thống phải báo tình trạng giám sát `DEGRADED/UNKNOWN` chứ không tạo dashboard MTTD xanh vì ít incident được phát hiện.
+**Zero logs does not mean zero attacks.** When collectors fail, report **`DEGRADED/UNKNOWN`** monitoring status instead of a green MTTD dashboard from fewer detected incidents.
 
-## 14. MTTD và chất lượng detection engineering
+## 14. MTTD and Detection Engineering Quality
 
-Bài toán detection không chỉ là phát càng nhiều alert càng tốt. Một tín hiệu có ích cần có **độ đúng, độ bao phủ, mức hành động và khả năng chuyển thành triage**.
+Detection is not about firing as many alerts as possible. Useful signals require **accuracy, coverage, actionability, and triageability**.
 
-### 14.1. Những thuộc tính cần xem cùng MTTD
+### 14.1. Properties to Examine Alongside MTTD
 
-| Thuộc tính | Câu hỏi | Phép kiểm |
+| Property | Question | Check |
 |---|---|---|
-| **Coverage** | Những attack paths và assets trọng yếu có detection không? | Threat/use-case mapping, test matrix |
-| **Recall/sensitivity** | Có bao nhiêu kịch bản malicious trong tập kiểm thử được phát hiện? | Authorized attack simulation, replay |
-| **Precision** | Tỷ lệ alert được xác định là có liên quan thực? | Triage outcomes trên tập alert |
-| **Actionability** | Alert có actor, target, outcome, context và hướng điều tra đủ không? | Analyst evaluation, case review |
-| **Timeliness** | Tín hiệu tới kịp để hạn chế tác động không? | TTD, target-based detection |
-| **Resilience** | Detector còn hoạt động khi một source/collector lỗi? | Pipeline fault test, alert health |
-| **Integrity** | Data và rule có bị sửa trái phép? | Rule change audit, log access controls |
-| **Explainability** | Có thể giải thích rule match và evidence? | Rule version, event lineage |
-| **Sustainability** | Alert noise và vận hành có làm quá tải SOC? | Queue, MTTA, false positive trends |
+| **Coverage** | Do critical attack paths and assets have detections? | Threat/use-case mapping, test matrix |
+| **Recall/sensitivity** | How many malicious test scenarios are detected? | Authorized attack simulation, replay |
+| **Precision** | % alerts verified as genuinely relevant? | Triage outcomes over alert set |
+| **Actionability** | Does the alert carry actor, target, outcome, context, and next steps? | Analyst evaluations, case reviews |
+| **Timeliness** | Do signals arrive soon enough to limit impact? | TTD, target-based detection |
+| **Resilience** | Does detection survive a source/collector outage? | Pipeline fault tests, alert health |
+| **Integrity** | Are data and rules protected from unauthorized edits? | Rule change audits, log access controls |
+| **Explainability** | Can rule matches and evidence be explained? | Rule versions, event lineage |
+| **Sustainability** | Do noise and operations overload the SOC? | Queues, MTTA, false-positive trends |
 
-### 14.2. Ví dụ cảnh báo quá nhạy
+### 14.2. Example of an Overly Sensitive Alert
 
-Một rule mới phát alert ngay khi một user truy cập admin endpoint, khiến MTTD đối với các incident có admin abuse có vẻ giảm. Nhưng nếu mỗi ngày có hàng chục nghìn hoạt động hợp lệ trùng điều kiện, alert có thể không đủ **actionable**, gây overload, tăng MTTA và khiến các tín hiệu thật bị bỏ qua.
+A new rule alerts whenever any user accesses an admin endpoint, seemingly cutting MTTD on admin-abuse incidents. Yet if tens of thousands of valid actions match daily, alerts become non-**actionable**, overloading analysts, raising MTTA, and burying real signals.
 
-Nếu định nghĩa Td là **first valid actionable signal delivered**, một cảnh báo chung không có đủ tiêu chí không nên tự động được dùng để giảm MTTD của mọi incident.
+If Td is defined as **first valid actionable signal delivered**, noisy generic alerts must not automatically qualify to shrink MTTD.
 
-### 14.3. Tránh tối ưu dashboard bằng cách thay đổi ngữ nghĩa
+### 14.3. Avoid Optimizing Dashboards by Shifting Semantics
 
-Không chuyển từ `analyst confirmed` sang `rule matched` mà không đổi metric version. Không loại outliers khó điều tra, không chia một incident thành nhiều alerts để tăng số thành công, không bỏ các kịch bản thất bại khỏi denominator của detection rate và không dời start time sang ngày tạo ticket. Đây là các dạng **metric gaming** làm mất giá trị assurance.
+Never switch from `analyst confirmed` to `rule matched` without bumping the metric version. Never drop hard-to-investigate outliers, split one incident into multiple alerts to inflate successes, drop failed test scenarios from detection-rate denominators, or shift start times to ticket creation. These are forms of **metric gaming** that destroy assurance value.
 
-## 15. Threat model, asset criticality và detection objectives
+## 15. Threat Model, Asset Criticality, and Detection Objectives
 
-MTTD nên liên kết với **rủi ro cần giảm**, không chỉ hiệu năng kỹ thuật của pipeline.
+MTTD should link to **risk to be reduced**, not merely pipeline technical speed.
 
-### 15.1. Bắt đầu từ kịch bản có tác động
+### 15.1. Start from High-Impact Scenarios
 
-Ví dụ:
+Example:
 
-| Kịch bản | Tài sản | Mục tiêu phát hiện | Lý do nghiệp vụ |
+| Scenario | Asset | Detection Objective | Business Rationale |
 |---|---|---|---|
-| Thêm admin role trái phép | Cloud production account | Cảnh báo nhanh khi quyền thay đổi ngoài phê duyệt | Chặn lạm dụng IAM và hạ tầng |
-| API key exfiltration và sử dụng bất thường | Integration xử lý dữ liệu khách | Nhận diện token misuse trên phạm vi có log | Giảm nguy cơ đọc dữ liệu hàng loạt |
-| Kubernetes privileged workload trái baseline | Cluster production | Phát hiện admission bypass hoặc privileged Pod | Ngăn tăng quyền node |
-| Đọc hàng loạt tài liệu nhạy cảm | SaaS/data platform | Phát hiện bulk access bất thường | Giảm thiểu confidentiality impact |
-| Logging disabled | Security telemetry plane | Cảnh báo suy giảm nguồn quan sát | Tránh blind spot và mất bằng chứng |
-| Backup deletion/restore failure | DR/backup platform | Phát hiện thay đổi nguy hiểm vào backup | Bảo toàn năng lực recovery |
+| Unauthorized admin role addition | Cloud production account | Rapid alert on out-of-approval privilege changes | Stop IAM and infra abuse |
+| API key exfiltration and abnormal use | Customer-data integration | Spot token misuse within logged scope | Reduce bulk data-read risk |
+| Out-of-baseline K8s privileged workload | Production cluster | Detect admission bypass or privileged Pod | Prevent node escalation |
+| Bulk reading of sensitive documents | SaaS/data platform | Spot abnormal bulk access | Limit confidentiality impact |
+| Logging disabled | Security telemetry plane | Alert on observability degradation | Prevent blind spots and evidence loss |
+| Backup deletion/restore failure | DR/backup platform | Detect dangerous backup modifications | Preserve recovery capability |
 
-Giá trị mục tiêu **nên dựa trên threat modeling, risk appetite, BIA và đặc tính hệ thống**. Không giả định mọi attack path đều có thời gian tiến triển như nhau hoặc một ngưỡng 5 phút đủ cho tất cả.
+Targets **should stem from threat modeling, risk appetite, BIA, and system characteristics**. Never assume all attack paths progress at identical speeds or that a 5-minute threshold suits everything.
 
-### 15.2. Detection may be early but too late
+### 15.2. Detection May Be Early Yet Too Late
 
-Ví dụ attacker chiếm key và xuất dữ liệu trong 2 phút; SOC nhận alert trong 4 phút. MTTD = 4 phút có thể tốt về kỹ thuật nhưng **không ngăn kịp hành vi exfiltration**. Cần xem **time-to-impact** và các preventive/containment controls như least privilege, egress restrictions, rate limit và policy enforcement.
+Suppose an attacker steals a key and exfiltrates data in 2 minutes; the SOC gets an alert in 4 minutes. MTTD = 4 minutes looks technically fast yet **failed to stop exfiltration**. Evaluate **time-to-impact** alongside preventive/containment controls like least privilege, egress restrictions, rate limits, and policy enforcement.
 
-Security assurance nên hỏi **“đã có tín hiệu đủ sớm để thay đổi kết cục rủi ro chưa?”**, không chỉ **“tốc độ detector có nhanh hơn tháng trước không?”**.
+Security assurance should ask **"did signals arrive early enough to alter the risk outcome?"**, not merely **"was the detector faster than last month?"**.
 
-## 16. Đo bằng kiểm thử có chủ đích thay vì chỉ incident lịch sử
+## 16. Measuring via Purposeful Testing Rather Than Historical Incidents Alone
 
-Sự cố thật thường hiếm, khó xác định T0 hoặc không biết những sự cố bị bỏ sót. **Authorized purple-team, synthetic injections và replay** giúp kiểm soát T0 và đánh giá các detector trong phạm vi.
+Real incidents are often rare, have elusive T0, or leave missed incidents unknown. **Authorized purple-team exercises, synthetic injections, and replays** establish controlled T0 and evaluate in-scope detectors.
 
-### 16.1. Thiết kế phép thử
+### 16.1. Test Design
 
-1. Chọn **threat scenario** gắn với control objective và tài sản trọng yếu.
-2. Xác định **phạm vi và quyền** của phép thử: environment, account, thời gian, safety limits.
-3. Chọn thao tác **an toàn**, không gây mất dữ liệu hoặc tăng quyền ngoài phạm vi được duyệt.
-4. Ghi **T0** từ nguồn thử độc lập: test harness/control plane có timestamp.
-5. Đảm bảo dữ liệu nguồn và logging health được ghi nhận.
-6. Quan sát **first actionable signal delivered** và thời điểm liên quan.
-7. Ghi **true positive/false negative**, detector ID, rule version và test coverage.
-8. Đo TTD nếu phát hiện; nếu không, ghi `NOT_DETECTED_WITHIN_WINDOW`.
-9. Kiểm độ trễ pipeline, actionability và có cần analyst hỗ trợ để hiểu signal không.
-10. Lưu evidence và finding; sửa rule/pipeline, chạy lại để xác minh.
+1. Select a **threat scenario** tied to control objectives and critical assets.
+2. Define **scope and authorization**: environment, account, timing, safety bounds.
+3. Choose **safe operations** causing zero data loss or out-of-scope privilege escalation.
+4. Record **T0** from an independent test source: timestamped test harness/control plane.
+5. Verify source data and logging health are recorded.
+6. Observe **first actionable signal delivered** and its timestamp.
+7. Record **true positive/false negative**, detector ID, rule version, and test coverage.
+8. Measure TTD if detected; otherwise mark `NOT_DETECTED_WITHIN_WINDOW`.
+9. Verify pipeline latency, actionability, and whether analysts needed help interpreting signals.
+10. Store evidence and findings; fix rules/pipelines and re-run to verify.
 
-### 16.2. Ma trận kiểm thử ví dụ
+### 16.2. Example Test Matrix
 
-| Test | Kịch bản đã duyệt | Expected | Điều kiện FAIL/UNKNOWN |
+| Test | Approved Scenario | Expected | FAIL/UNKNOWN Condition |
 |---|---|---|---|
-| `DET-T01` | Thay đổi IAM role test không có approval trong lab | Alert tới SOC theo ngưỡng mục tiêu | Missing alert hoặc event source thiếu |
-| `DET-T02` | Hành động IAM hợp lệ có approval | Không tạo incident giả | Nhiều false positives gây overload |
-| `DET-T03` | Tắt collector ở môi trường thử có kiểm soát | Pipeline-health alert theo ngưỡng | Collector lỗi nhưng dashboard vẫn xanh |
-| `DET-T04` | Delayed log arrival/replay với event-time cũ | Td phản ánh lúc tín hiệu thực sự khả dụng | MTTD bị backdate |
-| `DET-T05` | Kubernetes security-policy violation có phép | Detection chứa namespace, workload, actor | Alert không đủ hành động hoặc không đến queue |
-| `DET-T06` | Mô phỏng bulk access với test data | Nhận diện theo ngưỡng/rule đã duyệt | Tập nguồn chưa được onboarding |
-| `DET-T07` | SOC queue delivery bị trì hoãn trong sandbox | Đo và alert delivery lag | Chỉ lưu alert_created_at |
-| `DET-T08` | Tạo nhiều signals cho cùng một scenario | Chỉ một detection outcome theo scenario | Đếm trùng và làm sai denominator |
-| `DET-T09` | Tình huống không được detector hỗ trợ | Ghi coverage gap có owner | Loại case khỏi dashboard mà không công bố |
-| `DET-T10` | Source logs thiếu timestamp chính xác | Quality flag và không tính số sai | Ép giá trị âm về 0 |
+| `DET-T01` | Unapproved test IAM role change in lab | Alert hits SOC within target window | Missing alert or missing event source |
+| `DET-T02` | Valid approved IAM action | No false incident created | Excessive false positives causing overload |
+| `DET-T03` | Disable collector in controlled test env | Pipeline-health alert within target | Collector fails while dashboard stays green |
+| `DET-T04` | Delayed log arrival/replay with old event-time | Td reflects when signal actually became available | MTTD is backdated |
+| `DET-T05` | Authorized Kubernetes security-policy violation | Detection names namespace, workload, actor | Alert unactionable or misses queue |
+| `DET-T06` | Simulated bulk access on test data | Detected per approved rule/threshold | Source set not yet onboarded |
+| `DET-T07` | SOC queue delivery delayed in sandbox | Alert delivery lag measured and alerted | Only `alert_created_at` stored |
+| `DET-T08` | Multiple signals emitted for one scenario | One detection outcome per scenario | Double-counting skews denominator |
+| `DET-T09` | Scenario unsupported by detector | Coverage gap logged with owner | Dropped from dashboard undisclosed |
+| `DET-T10` | Source logs lack accurate timestamps | Quality flag raised; no bad math | Negative values clamped to 0 |
 
-Đây là các **phép thử đề xuất trong môi trường được phê duyệt**, không phải chỉ dẫn khai thác trái phép.
+These are **suggested tests in authorized environments**, not instructions for unauthorized exploitation.
 
-### 16.3. Detection rate trong tập thử
+### 16.3. Detection Rate in Test Sets
 
-Nếu có 20 kịch bản độc lập đủ điều kiện và chỉ 16 được phát hiện trong cửa sổ 30 phút, **within-target detection rate = 16/20 = 80%**. MTTD nếu tính trên 16 kịch bản phát hiện thành công phải được báo là **MTTD conditional on detection, N=16**; bốn bài còn lại là **không phát hiện trong cửa sổ**.
+If 20 independent eligible scenarios run and 16 are detected within a 30-minute window, **within-target detection rate = 16/20 = 80%**. MTTD computed across the 16 detected scenarios must be reported as **MTTD conditional on detection, N=16**; the other four are **undetected within window**.
 
-Không nhập `30 phút` vào TTD cho bốn bài chưa phát hiện rồi gọi đó là MTTD thông thường. Nếu cần phân tích thời gian-với-censoring, phải sử dụng phương pháp thống kê phù hợp và chú thích riêng; median/mean thông thường chỉ từ các case đã phát hiện không thể hiện đầy đủ rủi ro.
+Never insert `30 minutes` as TTD for the four undetected tests and call it ordinary MTTD. Time-to-event analysis with censoring requires proper statistical methods and explicit footnotes; ordinary mean/median over detected cases alone misrepresents risk.
 
-## 17. Evidence-based assurance: MTTD là kết quả, không phải bằng chứng đơn độc
+## 17. Evidence-Based Assurance: MTTD Is an Outcome, Not Standalone Proof
 
-Một assurance claim có thể là:
+An assurance claim might read:
 
-> “Đối với các kịch bản thay đổi quyền đặc quyền trái phép trên cloud accounts production đã định danh, hệ thống phát hiện và gửi tín hiệu có thể hành động tới SOC trong thời gian mục tiêu theo coverage và điều kiện kiểm thử đã phê duyệt.”
+> "For unauthorized privilege-change scenarios across designated production cloud accounts, the system detects and delivers actionable signals to the SOC within the target time under approved coverage and test conditions."
 
-Chuỗi chứng minh:
+Proof chain:
 
 **Security objective → Threat scenario → Control → Data source → Detection rule → Test → T0/Td evidence → Result → Scoped conclusion.**
 
-### 17.1. Mô hình lập luận
+### 17.1. Argument Model
 
 ```mermaid
 flowchart TD
-    G["G1: Phát hiện trái phép IAM trong ngưỡng trên production scope"]
+    G["G1: Detect unauthorized IAM within target across production scope"]
     C["Context: Accounts, attack scenarios, metric version, target"]
-    S["Strategy: Kiểm source, rule, delivery và phản ứng"]
-    A["G1.1: Audit coverage đầy đủ trong scope"]
-    B["G1.2: Detector phát tín hiệu actionable"]
-    D["G1.3: SOC nhận tín hiệu đúng hạn"]
-    E1["Evidence: Audit canary + asset inventory"]
-    E2["Evidence: Simulation và rule version"]
+    S["Strategy: Check sources, rules, delivery, and response"]
+    A["G1.1: Complete audit coverage in scope"]
+    B["G1.2: Detector emits actionable signals"]
+    D["G1.3: SOC receives signals on time"]
+    E1["Evidence: Audit canaries + asset inventory"]
+    E2["Evidence: Simulations and rule versions"]
     E3["Evidence: Delivery timestamps + queue health"]
     G -.-> C
     G --> S
@@ -695,84 +695,84 @@ flowchart TD
     D --> E3
 ```
 
-Đây là sơ đồ lập luận minh họa, không phải chứng nhận hoặc bằng chứng một môi trường cụ thể đã đạt.
+This is an illustrative argument diagram, not certification or proof that a specific environment complies.
 
-### 17.2. Phân tách các claim để không nhầm kết quả
+### 17.2. Separating Claims to Avoid Misinterpreting Results
 
-| Claim/subclaim | Evidence cần | MTTD có đủ không? |
+| Claim/Subclaim | Required Evidence | Is MTTD Sufficient? |
 |---|---|---|
-| Source events được tạo đầy đủ | Coverage map, canary, config, pipeline health | Không |
-| Detector phát tín hiệu phù hợp | Rule tests, validation, precision/recall | Không |
-| Tín hiệu tới nơi xử lý đúng hạn | Signal available timestamps, delivery logs | Một phần |
-| Incident được phát hiện sớm | T0/Td đáng tin và cohort phù hợp | Có điều kiện |
-| SOC hành động kịp | MTTA, triage logs, containment timeline | Không |
-| Tác động nghiệp vụ giảm | Risk/control outcomes, incident analysis | Không trực tiếp |
-| Kết quả vẫn đúng sau thay đổi | Change/retest and drift monitoring | Không |
+| Source events fully generated | Coverage map, canaries, configs, pipeline health | No |
+| Detector emits suitable signals | Rule tests, validation, precision/recall | No |
+| Signals reach responders on time | Signal-available timestamps, delivery logs | Partial |
+| Incidents detected early | Reliable T0/Td and proper cohort | Conditional |
+| SOC acts in time | MTTA, triage logs, containment timelines | No |
+| Business impact reduced | Risk/control outcomes, incident analyses | Not directly |
+| Results hold after changes | Change/retest and drift monitoring | No |
 
-Một `MTTD = 5 phút` không thể tự động làm **G1 SUPPORTED** nếu nguồn log của một cloud account production đã bị tắt toàn bộ trong kỳ đánh giá.
+An `MTTD = 5 minutes` cannot automatically mark **G1 SUPPORTED** if a production cloud account's log source was completely disabled during the period.
 
-### 17.3. Evidence package cần có
+### 17.3. Required Evidence Package
 
-- Metric definition/version và người phê duyệt.
-- Danh sách incident IDs, cohort rules, observation cutoff, de-duplication rules.
-- Start/detection timestamps với nguồn, confidence, reviewer.
-- Query/logic version và kết quả tính toán có thể tái lập.
-- Asset inventory và detection coverage trong kỳ.
+- Metric definition/version and approver.
+- List of incident IDs, cohort rules, observation cutoff, deduplication rules.
+- Start/detection timestamps with sources, confidence, and reviewers.
+- Query/logic versions and reproducible calculations.
+- Asset inventory and in-period detection coverage.
 - Data-quality report: source health, exclusions, missing values, clock skew.
-- Detection rule versions, test plans và kết quả positive/negative/failure cases.
-- Kết quả MTTA/triage/containment khi cần liên kết tác động.
-- Findings, exceptions, remediation, evidence sau sửa.
-- Giới hạn của kết luận và lịch đánh giá lại.
+- Detection rule versions, test plans, and positive/negative/failure case outcomes.
+- MTTA/triage/containment results when linking to impact.
+- Findings, exceptions, remediation, post-fix evidence.
+- Conclusion boundaries and reassessment schedule.
 
-## 18. Security assurance controls cho việc đo MTTD
+## 18. Security Assurance Controls for Measuring MTTD
 
-Một chương trình nên kiểm soát cả **năng lực detection** và **độ tin cậy của phép đo**.
+A program should control both **detection capability** and **measurement reliability**.
 
-| Control ID | Mục tiêu | Phép kiểm và bằng chứng |
+| Control ID | Objective | Verification and Evidence |
 |---|---|---|
-| `MET-MTTD-01` | Mốc T0/Td được định nghĩa thống nhất | Metric policy, versioned field dictionary |
-| `MET-MTTD-02` | Incident và signal IDs không bị đếm trùng | Dedup rule, case merge history |
-| `MET-MTTD-03` | Timestamp có nguồn gốc và đồng bộ thời gian phù hợp | Clock checks, event/source metadata |
-| `MET-MTTD-04` | Detection sources trong scope có coverage | Asset/data-source inventory và canary |
-| `MET-MTTD-05` | Data loss/lag được phát hiện | Collector heartbeat, dropped events, backlog |
-| `MET-MTTD-06` | Actionable signals được xác minh | SOC review, detection rule tests |
-| `MET-MTTD-07` | Incidents thiếu T0/Td và chưa phát hiện được báo riêng | Data-quality dashboard, censored test outcomes |
-| `MET-MTTD-08` | Aggregations có cohort/version, thống kê và N | Reproducible query, report metadata |
-| `MET-MTTD-09` | Thay rule/pipeline được revalidate | CI/CD/detection-as-code checks, change evidence |
-| `MET-MTTD-10` | Evidence được bảo vệ khỏi sửa trái phép | Access logs, retention, provenance checks |
-| `MET-MTTD-11` | Alert delivery tới SOC được đo độc lập | Queue timestamps và delivery health |
-| `MET-MTTD-12` | Mục tiêu theo threat/risk và phản hồi finding có owner | Threat mapping, risk sign-off, re-test |
+| `MET-MTTD-01` | T0/Td milestones consistently defined | Metric policy, versioned field dictionary |
+| `MET-MTTD-02` | Incident and signal IDs never double-counted | Dedup rules, case merge history |
+| `MET-MTTD-03` | Timestamps have provenance and proper time sync | Clock checks, event/source metadata |
+| `MET-MTTD-04` | In-scope detection sources have coverage | Asset/data-source inventory and canaries |
+| `MET-MTTD-05` | Data loss/lag is detected | Collector heartbeats, dropped events, backlogs |
+| `MET-MTTD-06` | Actionable signals are verified | SOC reviews, detection rule tests |
+| `MET-MTTD-07` | Missing T0/Td and undetected cases reported separately | Data-quality dashboards, censored test outcomes |
+| `MET-MTTD-08` | Aggregations include cohort/version, stats, and N | Reproducible queries, report metadata |
+| `MET-MTTD-09` | Rule/pipeline changes revalidated | CI/CD/detection-as-code checks, change evidence |
+| `MET-MTTD-10` | Evidence protected from unauthorized edits | Access logs, retention, provenance checks |
+| `MET-MTTD-11` | Alert delivery to SOC measured independently | Queue timestamps and delivery health |
+| `MET-MTTD-12` | Threat/risk-based targets and owned findings | Threat mapping, risk sign-offs, retests |
 
-### 18.1. Kiểm thử các trường hợp âm
+### 18.1. Testing Negative Cases
 
-Một kiểm thử tốt không chỉ xem một rule báo thành công. Phải thử **một nguồn log bị mất**, **rule bị vô hiệu**, **alert không tới queue**, **clock lệch**, **hai incident bị merge** hoặc **event được backfill**. Kỳ vọng là metric **thể hiện sự bất thường** chứ không tạo TTD thấp giả.
+Good testing checks more than whether a rule fires. Test **a dropped log source**, **a disabled rule**, **an alert failing to reach the queue**, **clock skew**, **two merged incidents**, or **backfilled events**. Expect the metric to **surface anomalies** rather than producing artificially low TTD.
 
-### 18.2. Giới hạn của việc tự kiểm
+### 18.2. Limits of Self-Testing
 
-Nếu cùng một pipeline vừa tạo alert vừa tự đánh giá rằng alert đã đến SOC, sự cố trong pipeline có thể làm cả measurement và detection cùng biến mất. Khi phù hợp, dùng **nguồn kiểm độc lập** (test harness, queue audit, canary, asset inventory ngoài nguồn log bị kiểm) để tăng mức tin cậy.
+If the same pipeline both generates alerts and evaluates whether alerts reached the SOC, a pipeline outage can vanish both measurement and detection together. Where suitable, use **independent verification sources** (test harnesses, queue audits, canaries, asset inventories outside the tested log pipeline) to raise confidence.
 
-## 19. Dashboard MTTD nên hiển thị những gì?
+## 19. What Should an MTTD Dashboard Display?
 
-Một dashboard giúp hành động đúng thường tách **tổng quan**, **độ bao phủ**, **data quality**, **phân nhóm nguy cơ** và **danh sách những trường hợp có vấn đề**.
+An actionable dashboard separates **summary**, **coverage**, **data quality**, **risk segments**, and **problem cases**.
 
-### 19.1. Cấu trúc gợi ý
+### 19.1. Suggested Structure
 
-| Khối | Trường hiển thị | Cách hiểu |
+| Block | Fields Displayed | Interpretation |
 |---|---|---|
-| Summary | Mean, median, p90; unit; kỳ và metric definition | Xu hướng trên tập hợp hợp lệ |
-| Population | Total incident cohort, N valid, missing, censored | Ngăn chỉ nhìn một số trung bình |
-| Risk breakdown | MTTD theo threat, severity, asset, environment | Tìm nhóm phát hiện chậm |
-| Telemetry health | Source coverage, ingest p90, backlog, drop rate | Tìm điểm mù đo lường |
-| Detection quality | Recall/within-target rate từ exercises, precision | Không tối ưu time bằng noise |
-| Workflow | MTTA, triage/confirmation lag, containment lag | Xem bottleneck sau detection |
-| Outliers | Incident IDs chậm nhất kèm timeline nguyên nhân | Ưu tiên remediation |
-| Findings | Coverage gaps, stale rules, missing evidence, owners | Gắn metric với hành động |
-| Trend annotations | Rule releases, incident cohort changes, onboarding | Tránh quy kết sai biến động |
+| Summary | Mean, median, p90; unit; period and metric definition | Trend across valid set |
+| Population | Total incident cohort, N valid, missing, censored | Prevents looking at one average alone |
+| Risk breakdown | MTTD by threat, severity, asset, environment | Identifies slow-to-detect groups |
+| Telemetry health | Source coverage, ingest p90, backlog, drop rate | Spots measurement blind spots |
+| Detection quality | Exercise recall/within-target rate, precision | Prevents trading time for noise |
+| Workflow | MTTA, triage/confirmation lag, containment lag | Identifies post-detection bottlenecks |
+| Outliers | Slowest incident IDs with root-cause timelines | Prioritizes remediation |
+| Findings | Coverage gaps, stale rules, missing evidence, owners | Ties metrics to action |
+| Trend annotations | Rule releases, cohort shifts, onboarding | Prevents misattributing fluctuations |
 
-### 19.2. Ví dụ báo cáo kỳ
+### 19.2. Example Period Report
 
 ```text
-MTTD REPORT — PRODUCTION / NOV 2026 (MINH HỌA)
+MTTD REPORT — PRODUCTION / NOV 2026 (ILLUSTRATIVE)
 Metric definition : v2.0 — incident start -> first actionable SOC signal
 Cohort           : incidents started Nov 1–30 UTC, confirmed only
 Total known      : 18
@@ -789,250 +789,250 @@ Conclusion       : Conditional MTTD improved on measured incidents;
                    overall coverage and source reliability remain limited.
 ```
 
-Con số trên là **giả lập**. Nếu total 18, các nhóm 12+3+2+1=18 đúng theo một phân loại ưu tiên được thống nhất. Nhưng `no matched signal` không tự động có nghĩa **không có ai từng phát hiện sự cố**: có thể kênh phát hiện khác chưa nhập dữ liệu. Tương tự “source health: 2 accounts có audit gaps” cần nguồn và khoảng thời gian cụ thể trước khi suy tác động.
+Numbers above are **simulated**. Total 18 breaks cleanly as 12+3+2+1=18 under an agreed priority classification. Yet `no matched signal` does not automatically mean **nobody ever detected the incident**: another detection channel may not have fed the table. Similarly, "source health: 2 accounts had audit gaps" needs specific sources and windows before inferring impact.
 
-### 19.3. So sánh xu hướng có trách nhiệm
+### 19.3. Responsible Trend Comparisons
 
-Khi MTTD giảm từ 60 xuống 20 phút, cần kiểm:
+When MTTD drops from 60 to 20 minutes, check:
 
-- Cohort rule có đổi không?
-- Có nhiều incidents dễ phát hiện hơn?
-- Incident start accuracy có cải thiện khiến T0 lùi sớm, làm MTTD **tăng** dù evidence tốt hơn?
-- Cảnh báo gần nhất có thật sự actionable?
-- Những sự cố chưa phát hiện và data gaps có tăng không?
-- Rule mới có làm false positives/MTTA tăng?
-- Phần đuôi p90/p95 và risk scenarios trọng yếu có cải thiện?
-- Có bài test trước/sau cùng điều kiện hỗ trợ kết luận nguyên nhân?
+- Did the cohort rule change?
+- Were there more easy-to-detect incidents?
+- Did improved start-time accuracy push T0 earlier, raising MTTD even as evidence improved?
+- Were recent alerts genuinely actionable?
+- Did undetected incidents and data gaps increase?
+- Did the new rule raise false positives/MTTA?
+- Did p90/p95 tails and critical risk scenarios improve?
+- Do controlled before/after tests support causal attribution?
 
-Không tuyên bố **“cải thiện security 67%”** chỉ từ tỷ lệ giảm của MTTD nếu chưa chứng minh thay đổi do control và không phát sinh tác động xấu khác.
+Never claim **"security improved 67%"** solely from MTTD reduction without proving the improvement came from controls without negative side effects.
 
-## 20. Case study: Phát hiện chậm privilege escalation trên cloud
+## 20. Case Study: Slow Detection of Cloud Privilege Escalation
 
-**Bối cảnh giả lập:** một tổ chức vận hành nhiều cloud accounts. SOC đã có rule phát hiện việc cấp đặc quyền bất thường, nhưng một cuộc điều tra phát hiện tài khoản automation có quyền quá rộng bị sử dụng để cấp role quản trị ngoài phê duyệt.
+**Hypothetical context:** an organization runs multiple cloud accounts. The SOC has a rule for unusual privilege grants, yet an investigation uncovers an overprivileged automation account used to grant an admin role without approval.
 
-### 20.1. Timeline được đối soát
+### 20.1. Reconciled Timeline
 
-| Mốc UTC | Sự kiện | Bằng chứng |
+| UTC Milestone | Event | Evidence |
 |---|---|---|
-| 09:00 | Role admin trái phép được gán thành công | Cloud audit + effective IAM change |
-| 09:01 | Audit event được ghi ở nguồn | Source event metadata |
-| 09:12 | Collector mới đẩy event đến SIEM | Ingestion metadata |
-| 09:15 | Rule tạo finding về admin grant | Detection engine record |
-| 09:17 | Finding tới queue SOC | Delivery log |
-| 09:35 | Analyst acknowledge và bắt đầu triage | SOC workflow |
-| 09:48 | Analyst xác nhận privilege escalation | Investigation timeline |
-| 10:10 | Token cũ bị thu hồi và quyền hiệu lực được giảm | IAM state + access checks |
+| 09:00 | Unauthorized admin role granted | Cloud audit + effective IAM change |
+| 09:01 | Audit event logged at source | Source event metadata |
+| 09:12 | Collector pushes event to SIEM | Ingestion metadata |
+| 09:15 | Rule creates admin-grant finding | Detection engine record |
+| 09:17 | Finding reaches SOC queue | Delivery log |
+| 09:35 | Analyst acknowledges and starts triage | SOC workflow |
+| 09:48 | Analyst confirms privilege escalation | Investigation timeline |
+| 10:10 | Old tokens revoked and effective permissions reduced | IAM state + access checks |
 
-Nếu quy ước Td là **first actionable signal delivered to SOC**, **MTTD/TTD của incident = 17 phút**. Khoảng `09:17 → 09:35 = 18 phút` là **time to acknowledge**, không tính vào TTD theo định nghĩa này. Khoảng `09:00 → 10:10 = 70 phút` là thời gian đến một containment milestone được nêu, **không phải MTTD**.
+Under the convention Td = **first actionable signal delivered to SOC**, **incident MTTD/TTD = 17 minutes**. The interval `09:17 → 09:35 = 18 minutes` is **time to acknowledge**, excluded from TTD under this definition. `09:00 → 10:10 = 70 minutes` is time to the stated containment milestone, **not MTTD**.
 
-### 20.2. Phân tích nguyên nhân
+### 20.2. Root-Cause Analysis
 
-Từ timeline:
+From the timeline:
 
-- Event-to-SIEM: **12 phút** tính từ 09:00 tới 09:12; cần kiểm mốc sự kiện ở nguồn có chính xác.
-- SIEM-to-rule: **3 phút**.
-- Rule-to-SOC: **2 phút**.
-- SOC-to-ack: **18 phút**.
-- Ack-to-confirm: **13 phút**.
-- Confirm-to-revoke verified: **22 phút**.
+- Event-to-SIEM: **12 minutes** from 09:00 to 09:12; verify source timestamp accuracy.
+- SIEM-to-rule: **3 minutes**.
+- Rule-to-SOC: **2 minutes**.
+- SOC-to-ack: **18 minutes**.
+- Ack-to-confirm: **13 minutes**.
+- Confirm-to-revoke verified: **22 minutes**.
 
-Nguồn trễ lớn trong MTTD là **thu thập dữ liệu**, không nhất thiết rule logic. Nếu đội chỉ tối ưu rule từ 3 phút xuống 1 phút, TTD có thể giảm rất ít trong khi blind spot do collector vẫn còn.
+The biggest MTTD delay sits in **data collection**, not rule logic. Optimizing the rule from 3 minutes to 1 minute trims little TTD while collector blind spots persist.
 
-### 20.3. Các quyết định cải tiến
+### 20.3. Improvement Decisions
 
-1. Rà data-source inventory cho toàn bộ accounts và audit permissions.
-2. Sửa collector lag, kiểm event delivery canary và backlog alarms.
-3. Kiểm rule phân biệt grant được duyệt và grant trái policy; giảm alert noise.
-4. Bổ sung alert health khi source không gửi event kỳ vọng.
-5. Kiểm quyền automation/service account, giảm privilege để ngăn exploit.
-6. Đánh giá SOC staffing và MTTA theo thời gian trực.
-7. Tạo synthetic scenario có quyền: grant thử trong lab, đo độc lập T0 và Td.
-8. Chạy lại test với cùng định nghĩa và compare TTD, detection rate, p90, precision.
-9. Lưu evidence và findings, review rủi ro còn lại.
+1. Audit data-source inventories across all accounts and audit permissions.
+2. Fix collector lag, add event-delivery canaries, and backlog alarms.
+3. Refine rules distinguishing approved grants from out-of-policy grants; cut alert noise.
+4. Add health alerts when sources stop emitting expected events.
+5. Audit automation/service account privileges and reduce permissions to block exploits.
+6. Evaluate SOC staffing and MTTA across shifts.
+7. Build an authorized synthetic scenario: test grant in lab, measure T0 and Td independently.
+8. Re-run tests under identical definitions and compare TTD, detection rate, p90, and precision.
+9. Save evidence and findings; review residual risk.
 
-**Mục tiêu tổng thể không chỉ làm alert nhanh hơn**, mà là giảm thời gian attacker có thể giữ quyền và ngăn hành động trái phép ngay từ đầu bằng preventive controls.
+**The overarching goal is not just faster alerts**, but shrinking how long attackers hold privileges and blocking unauthorized actions upfront with preventive controls.
 
-### 20.4. Tình huống báo cáo sai
+### 20.4. Misreporting Scenario
 
-Đội detection lấy `cloud audit event time 09:00` làm mốc phát hiện vì alert payload chứa trường đó, báo MTTD = 0 phút. Đây là sai về semantics: detector chỉ có thông tin lúc 09:15 và SOC nhận lúc 09:17. Cách báo đúng giữ cả `event_occurred_at` và `signal_available_at` để thấy độ trễ.
+The detection team takes `cloud audit event time 09:00` from the alert payload as the detection milestone, reporting MTTD = 0 minutes. This is semantically wrong: the detector got the event at 09:15 and the SOC received it at 09:17. Accurate reporting preserves both `event_occurred_at` and `signal_available_at` to expose latency.
 
-## 21. Một case study khác: MTTD giảm nhưng năng lực detection đi xuống
+## 21. Another Case Study: MTTD Drops While Detection Capability Deteriorates
 
-Giả sử SOC có hai kỳ kiểm thử với cùng 40 kịch bản, cùng môi trường và cửa sổ tối đa 30 phút:
+Suppose a SOC runs two testing periods with the same 40 scenarios, environment, and 30-minute max window:
 
-| Kỳ | Kịch bản có alert hợp lệ trong 30 phút | MTTD trên những kịch bản được phát hiện | Điểm còn thiếu |
+| Period | Scenarios with Valid Alert in 30 Min | MTTD on Detected Scenarios | Gap |
 |---|---:|---:|---|
-| Trước thay đổi | 34/40 (85%) | 11 phút | 6 kịch bản không phát hiện |
-| Sau thay đổi | 22/40 (55%) | 4 phút | 18 kịch bản không phát hiện |
+| Before change | 34/40 (85%) | 11 minutes | 6 scenarios undetected |
+| After change | 22/40 (55%) | 4 minutes | 18 scenarios undetected |
 
-Nếu chỉ đọc MTTD, kết quả có vẻ “nhanh hơn 7 phút”. Nhưng detection rate giảm **30 điểm phần trăm**, có thể vì rule chỉ còn phát những tình huống rất rõ. Không nên kết luận hiệu quả security được cải thiện.
+Reading MTTD alone makes results look "7 minutes faster." Yet detection rate plunged **30 percentage points**, likely because rules only caught obvious cases. One must not conclude security effectiveness improved.
 
-### 21.1. Cách điều tra
+### 21.1. Investigation Steps
 
-- Những kịch bản mất coverage thuộc threat/asset nào?
-- Rule mới có điều kiện filter làm mất data source?
-- Collector/normalizer có bị thay schema?
-- Alert noise có giảm nhưng false negatives tăng?
-- Có đổi cách chấm `actionable` giữa hai kỳ?
-- Có source incident nào không được tính vì thiếu mốc T0?
-- Những kịch bản bị bỏ qua có risk impact cao hơn nhóm phát hiện nhanh không?
+- Which threats/assets lost scenario coverage?
+- Did new rule filters drop a data source?
+- Did collectors/normalizers change schemas?
+- Did alert noise drop while false negatives rose?
+- Did `actionable` scoring change between periods?
+- Were any source incidents dropped for lacking T0?
+- Do skipped scenarios carry higher risk impact than fast-detected ones?
 
-### 21.2. Kết luận assurance có giới hạn
+### 21.2. Bounded Assurance Conclusion
 
-> “Thời gian phát hiện trung bình trong số các kịch bản được phát hiện của kỳ sau giảm, nhưng tỷ lệ phát hiện trong cửa sổ 30 phút giảm từ 85% xuống 55%. Vì vậy chưa có cơ sở kết luận chương trình detection được cải thiện toàn diện. Cần khôi phục coverage của các kịch bản mất tín hiệu, kiểm lại rule/telemetry và sau đó so sánh theo cùng tiêu chí.”
+> "Average detection time among detected scenarios fell in the later period, yet detection rate within the 30-minute window dropped from 85% to 55%. Therefore, there is no basis to conclude overall detection improved. Restore coverage for scenarios that lost signals, recheck rules/telemetry, and then compare under identical criteria."
 
-Đây là một ví dụ về việc **không tối ưu chỉ số bằng cách đánh đổi mục tiêu an toàn**.
+This illustrates **not optimizing an indicator by trading away security objectives**.
 
-## 22. Chỉ số bổ trợ và cách kết hợp thành security scorecard
+## 22. Complementary Indicators and Building a Security Scorecard
 
-MTTD nên là một thành phần trong **scorecard có nguyên nhân và kết quả**.
+MTTD belongs inside a **cause-and-effect scorecard**.
 
-| Nhóm | Chỉ số | Lý do cần |
+| Group | Indicator | Why Needed |
 |---|---|---|
-| Threat coverage | Detection use cases có test hợp lệ / threat scenarios trọng yếu | Biết phạm vi bảo vệ |
-| Telemetry | Source health, dropped events, lag p90 | Biết khả năng quan sát |
-| Detection quality | Precision và recall trên test/control cohort | Biết tốc độ có đi cùng độ đúng |
-| Timeliness | Mean, median, p90/p95 TTD, within-target rate | Biết tốc độ điển hình và đuôi |
-| Workflow | MTTA, triage confirmation time | Biết tín hiệu có được xử lý nhanh không |
-| Response | Time to containment, time to eradication | Biết có chặn được tiến triển |
-| Data quality | Unknown starts, bad order, retrospective restatements | Biết phép đo có đáng tin |
-| Operations | False positive queue load, analyst capacity, repeat alerts | Biết chương trình có bền vững |
-| Assurance | Findings overdue, re-test pass, evidence freshness | Biết control có được cải tiến và kiểm chứng |
-| Business risk | Impact, affected data/assets, recovery objectives | Biết metric có liên hệ mục tiêu nghiệp vụ |
+| Threat coverage | Validly tested detection use cases / critical threat scenarios | Shows protective scope |
+| Telemetry | Source health, dropped events, p90 lag | Shows observability |
+| Detection quality | Precision and recall on test/control cohorts | Verifies speed pairs with accuracy |
+| Timeliness | Mean, median, p90/p95 TTD, within-target rate | Shows typical speed and tail |
+| Workflow | MTTA, triage confirmation time | Shows whether signals are acted on promptly |
+| Response | Time to containment, time to eradication | Shows whether progression is stopped |
+| Data quality | Unknown starts, bad ordering, retrospective restatements | Shows measurement trustworthiness |
+| Operations | False-positive queue load, analyst capacity, repeat alerts | Shows sustainability |
+| Assurance | Overdue findings, retest pass rates, evidence freshness | Shows controls improve and get verified |
+| Business risk | Impact, affected data/assets, recovery objectives | Ties metrics to business goals |
 
-**Không có một công thức score duy nhất** nên cộng tất cả KPI thành một điểm số mà không có cách giải thích. Đặc biệt không nên để một MTTD thấp “bù” cho không phát hiện ransomware hoặc audit disabled trên tài sản trọng yếu.
+**No single score formula** should sum all KPIs into one number without explanation. Especially never let a low MTTD "offset" missing ransomware detection or disabled auditing on critical assets.
 
-## 23. Data governance và quyền riêng tư trong hệ thống đo
+## 23. Data Governance and Privacy in Measurement Systems
 
-Để tính MTTD, tổ chức có thể thu audit logs, alerts và incident timelines chứa thông tin nhạy cảm. Cần bảo vệ chính pipeline đo.
+Calculating MTTD draws on audit logs, alerts, and incident timelines holding sensitive data. Protect the measurement pipeline itself.
 
-### 23.1. Nguyên tắc quản trị
+### 23.1. Governance Principles
 
-- **Data minimization:** lưu metadata đủ tính metric, không sao chép plaintext credentials, secrets hoặc payload nhạy cảm nếu không cần thiết.
-- **Access control:** phân quyền xem từng incident theo vai trò, tách báo cáo tổng hợp khỏi case details.
-- **Integrity và audit:** giữ dấu vết chỉnh T0, Td, severity, merger và việc thay trạng thái.
-- **Retention:** xác định vòng đời dữ liệu theo policy/nguồn nghĩa vụ áp dụng; không bịa ngưỡng chung.
-- **Privacy:** dùng aggregation và hạn chế nhận diện cá nhân khi báo cáo hiệu suất đội/ca trực.
-- **Provenance:** bản ghi source và test result có reviewer và evidence references.
-- **Versioning:** giữ định nghĩa metric, query và report revision để kiểm lại những kỳ đã công bố.
-- **Incident confidentiality:** không công bố TTP chi tiết hoặc cấu hình yếu còn chưa sửa trong dashboard đại chúng.
+- **Data minimization:** store metadata sufficient for metrics; avoid copying plaintext credentials, secrets, or sensitive payloads unnecessarily.
+- **Access control:** role-based access per incident, separating aggregate reports from case details.
+- **Integrity and audit:** log edits to T0, Td, severity, merges, and status changes.
+- **Retention:** define lifecycles per applicable policy/obligations; never invent universal limits.
+- **Privacy:** aggregate and restrict personal identification when reporting team/shift performance.
+- **Provenance:** source and test records carry reviewers and evidence references.
+- **Versioning:** retain metric definitions, queries, and report revisions to re-verify published periods.
+- **Incident confidentiality:** never expose detailed TTPs or unpatched weak configs on broad dashboards.
 
-### 23.2. Metric được dùng để học và cải tiến
+### 23.2. Using Metrics for Learning and Improvement
 
-Nếu chỉ số bị dùng như công cụ quy trách nhiệm đơn giản cho cá nhân, người vận hành có thể có động lực dời timestamp, hạ severity hoặc bỏ các trường hợp khó. Tổ chức nên tạo một **môi trường báo cáo có thể kiểm chứng, tách nguyên nhân do con người, quy trình và công nghệ**, ưu tiên tìm nguyên nhân hệ thống.
+If indicators serve as blunt tools to blame individuals, operators get incentives to shift timestamps, downgrade severities, or skip hard cases. Foster a **verifiable reporting culture separating human, process, and technology causes**, prioritizing systemic root causes.
 
-Một MTTD xấu do phát hiện retrospective tốt hơn có thể phản ánh **độ minh bạch tăng**, không nên tự động bị xem là thất bại vận hành.
+A worse MTTD resulting from better retrospective discovery may reflect **increased transparency**, not automatically operational failure.
 
-## 24. Continuous measurement và vòng lặp cải tiến
+## 24. Continuous Measurement and Improvement Loop
 
-Một chương trình MTTD trưởng thành có vòng lặp:
+A mature MTTD program follows a loop:
 
-1. **Define:** công bố T0/Td, unit, cohort, target, rule version và cách xử lý missing.
-2. **Instrument:** đủ log, clock synchronization, IDs, alert delivery audit.
-3. **Validate:** chạy test nguồn, positive/negative detection, pipeline failure cases.
-4. **Measure:** tính TTD theo incident và thống kê cùng N/missing/censoring.
-5. **Review:** phân tích nhóm rủi ro, tail cases, outliers, false negatives và nguồn dữ liệu.
-6. **Decide:** chọn remediation theo nguy cơ lớn nhất, không theo chỉ số dễ sửa nhất.
-7. **Implement:** sửa source/collector/rule, IAM, network, workflow hoặc staffing.
-8. **Re-test:** dùng kịch bản và ngữ nghĩa đồng nhất; ghi cải thiện và regression.
-9. **Report:** trình bày kết luận có phạm vi, limitation, reviewer và quyết định.
-10. **Maintain:** phát hiện drift khi asset, pipeline, cloud account hoặc threat thay đổi.
+1. **Define:** publish T0/Td, unit, cohort, target, rule version, and missing-data handling.
+2. **Instrument:** ensure sufficient logs, clock sync, IDs, alert delivery audits.
+3. **Validate:** test sources, positive/negative detections, pipeline failure cases.
+4. **Measure:** compute TTD per incident and stats with N/missing/censoring.
+5. **Review:** analyze risk segments, tail cases, outliers, false negatives, and data sources.
+6. **Decide:** prioritize remediation by greatest risk, not easiest indicator.
+7. **Implement:** fix sources/collectors/rules, IAM, networks, workflows, or staffing.
+8. **Re-test:** use consistent scenarios and semantics; record improvements and regressions.
+9. **Report:** present scoped conclusions, limitations, reviewers, and decisions.
+10. **Maintain:** spot drift when assets, pipelines, cloud accounts, or threats change.
 
-### 24.1. Definition of Done cho một finding
+### 24.1. Definition of Done for a Finding
 
-Ví dụ finding “MTTD chậm do cloud audit ingest lag” chỉ nên đóng khi:
+For example, finding "Slow MTTD due to cloud audit ingest lag" closes only when:
 
-- Source đã được xác định và nguyên nhân lag được xử lý.
-- Collector health có canary/alert tương ứng.
-- Lag đã được đo lại trong điều kiện đại diện.
-- Detection rule và delivery path đã được re-test.
-- TTD end-to-end của kịch bản mục tiêu được đo và kết quả đạt hoặc residual risk được duyệt.
-- Bằng chứng mới có ID, thời điểm, asset scope, reviewer và đường truy xuất.
-- Không còn vùng mù chưa xử lý bị ẩn khỏi báo cáo.
+- Source is identified and lag root cause fixed.
+- Collector health has matching canaries/alerts.
+- Lag is re-measured under representative conditions.
+- Detection rules and delivery paths are re-tested.
+- End-to-end TTD of target scenarios is measured and meets criteria or residual risk is approved.
+- New evidence has IDs, timestamps, asset scope, reviewer, and traceability.
+- No unaddressed blind spots remain hidden from reporting.
 
-Merge code thay pipeline hoặc đổi cấu hình là **hành động**, chưa phải **bằng chứng hiệu quả**.
+Merging pipeline code or tweaking config is an **action**, not **evidence of effectiveness**.
 
-## 25. Bài tập thực hành: Tính MTTD và đánh giá chất lượng số liệu
+## 25. Hands-On Exercise: Calculating MTTD and Assessing Data Quality
 
-**Tình huống:** nhóm SOC theo dõi cloud IAM và Kubernetes. Định nghĩa chính thức là `Td = first valid actionable signal delivered to SOC`; T0 là **first confirmed malicious activity**, đơn vị phút, cohort là incidents bắt đầu trong kỳ.
+**Scenario:** a SOC monitors cloud IAM and Kubernetes. Official definition is `Td = first valid actionable signal delivered to SOC`; T0 is **first confirmed malicious activity**, unit is minutes, cohort is incidents starting in the period.
 
-Dữ liệu giả lập:
+Simulated data:
 
-| Incident | T0 UTC | Alert delivered UTC | Tình trạng | Ghi chú |
+| Incident | T0 UTC | Alert Delivered UTC | Status | Notes |
 |---|---|---|---|---|
 | A | 08:00 | 08:04 | CONFIRMED | Cloud IAM role grant |
 | B | 09:10 | 09:28 | CONFIRMED | Suspicious workload identity use |
 | C | 10:00 | 10:07 | CONFIRMED | K8s privileged workload |
 | D | 11:20 | 12:00 | CONFIRMED | Abnormal bulk data access |
-| E | 13:00 | Chưa có lúc 14:00 | TEST_SCENARIO | Kịch bản purple-team có T0 đã biết |
-| F | Chưa xác định | 15:20 | CONFIRMED | Forensic log mất phần đầu |
-| G | 16:00 | 15:58 | CONFIRMED | Nghi clock skew hoặc sai liên kết incident |
-| H | 17:00 | 17:12 | CONFIRMED | Analyst chỉ xác nhận lúc 17:40 |
+| E | 13:00 | None by 14:00 | TEST_SCENARIO | Purple-team scenario with known T0 |
+| F | Unknown | 15:20 | CONFIRMED | Early forensic logs missing |
+| G | 16:00 | 15:58 | CONFIRMED | Suspected clock skew or wrong incident linkage |
+| H | 17:00 | 17:12 | CONFIRMED | Analyst confirmed only at 17:40 |
 
-### 25.1. Nhiệm vụ
+### 25.1. Tasks
 
-1. Xác định A, B, C, D, H có đủ điều kiện tính `TTD` không; tính từng giá trị.
-2. Tính **mean, median và maximum TTD** của năm case hợp lệ A, B, C, D, H.
-3. Nếu dùng p90, công bố **phương pháp tính** và giải thích vì sao N=5 tạo độ không chắc chắn.
-4. Xử lý **E**: vì sao không coi TTD = 60 phút và tại sao không đưa E vào mean incident thực?
-5. Xử lý **F**: cần bằng chứng gì để biết T0, có thể báo giới hạn dưới của dwell/detection time không?
-6. Xử lý **G**: đề xuất kiểm clock sync, event-time semantics và incident linkage; tại sao không ép TTD = 0?
-7. Với **H**, giải thích vì sao Td = 17:12 thay vì 17:40 theo quy ước.
-8. Nếu pipeline cloud audit trễ 10 phút và detection rule xử lý mất 2 phút, phân biệt các chỉ số phụ cần đo.
-9. Lập **measurement record** cho A có start evidence, detection evidence, rule version, asset, reviewer và result.
-10. Thiết kế bảng SQL hoặc query logic để hiển thị N valid, N missing, N invalid cùng các thống kê.
-11. Đề xuất một **MTTD scorecard** có thêm detection coverage, precision, MTTA, pipeline health và findings.
-12. Viết kết luận assurance khoảng 150–250 từ: điều gì được chứng minh, điều gì UNKNOWN, giới hạn mẫu và bước kiểm tra tiếp.
+1. Determine whether A, B, C, D, and H qualify for `TTD`; compute each value.
+2. Calculate **mean, median, and maximum TTD** across the five valid cases A, B, C, D, and H.
+3. If using p90, state the **calculation method** and explain why N=5 introduces uncertainty.
+4. Handle **E**: why not assign TTD = 60 minutes, and why exclude E from the real-incident mean?
+5. Handle **F**: what evidence is needed to determine T0, and can a lower bound on dwell/detection time be reported?
+6. Handle **G**: propose checks for clock sync, event-time semantics, and incident linkage; why not force TTD = 0?
+7. For **H**, explain why Td = 17:12 rather than 17:40 per convention.
+8. If the cloud audit pipeline lags 10 minutes and detection rule processing takes 2 minutes, distinguish the sub-metrics to track.
+9. Build a **measurement record** for A with start evidence, detection evidence, rule version, asset, reviewer, and result.
+10. Design an SQL table or query logic displaying N valid, N missing, and N invalid alongside statistics.
+11. Propose an **MTTD scorecard** adding detection coverage, precision, MTTA, pipeline health, and findings.
+12. Write an assurance conclusion of 150–250 words: what is proven, what is UNKNOWN, sample limits, and next verification steps.
 
-### 25.2. Gợi ý tự đánh giá
+### 25.2. Self-Assessment Hints
 
-- **A:** 4 phút.
-- **B:** 18 phút.
-- **C:** 7 phút.
-- **D:** 40 phút.
-- **H:** 12 phút, vì 17:12 là lúc tín hiệu đến SOC; 17:40 là confirmation milestone.
-- **Mean:** `(4 + 18 + 7 + 40 + 12)/5 = 16,2 phút`.
-- **Median:** sắp xếp `4, 7, 12, 18, 40`, trung vị **12 phút**.
-- **Maximum:** **40 phút**.
-- **E:** chưa phát hiện trong cửa sổ 60 phút, là một bài thử `NOT_DETECTED_WITHIN_WINDOW`, cần báo detection rate riêng.
-- **F:** thiếu T0, không gán thời gian bằng 0; điều tra nguồn forensic khác và thể hiện độ bất định.
-- **G:** thứ tự âm là data-quality finding; cần xác nhận nguồn timestamp trước khi tính.
-- **H:** không được đổi định nghĩa Td từ alert-based sang confirmed-based để so kết quả.
+- **A:** 4 minutes.
+- **B:** 18 minutes.
+- **C:** 7 minutes.
+- **D:** 40 minutes.
+- **H:** 12 minutes, because 17:12 is when the signal reached the SOC; 17:40 is the confirmation milestone.
+- **Mean:** `(4 + 18 + 7 + 40 + 12)/5 = 16.2 minutes`.
+- **Median:** sorted `4, 7, 12, 18, 40`, median **12 minutes**.
+- **Maximum:** **40 minutes**.
+- **E:** undetected within the 60-minute window; a `NOT_DETECTED_WITHIN_WINDOW` test requiring separate detection-rate reporting.
+- **F:** missing T0; never assign 0; investigate other forensic sources and show uncertainty.
+- **G:** negative ordering is a data-quality finding; verify timestamp sources before computing.
+- **H:** never switch Td definition from alert-based to confirmed-based when comparing results.
 
-Một bài giải tốt **phân biệt cohort sự cố thật với synthetic exercise**, giữ cả những trường hợp không đủ điều kiện tính mean trong báo cáo và có kế hoạch cải thiện bằng chứng.
+A strong solution **separates real-incident cohorts from synthetic exercises**, keeps ineligible cases visible in reporting, and plans evidence improvements.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-1. **Không định nghĩa T0/Td:** các nhóm đang gọi hai mốc khác nhau cùng là MTTD.
-2. **Lấy timestamp của event trong alert làm thời điểm detector phát hiện:** bỏ qua backfill và delivery lag.
-3. **Dùng ticket creation làm T0:** tính thời gian từ lúc SOC mở case thay vì lúc xâm nhập bắt đầu.
-4. **Dùng analyst confirmation làm Td nhưng so với alert-based metric:** thay đổi phép đo mà không ghi.
-5. **Không lưu cohort rule:** so kỳ theo incident start với kỳ theo detection time.
-6. **Đếm 20 alerts thành 20 incidents:** gây lệch mẫu số và phân bố.
-7. **Loại incident chưa phát hiện nhưng không báo:** MTTD đẹp nhờ bỏ sót.
-8. **Thay sự cố thiếu T0/Td bằng 0:** tạo thời gian phát hiện giả.
-9. **Coi thời điểm log đầu tiên là chắc chắn thời điểm xâm nhập đầu:** log retention có thể che phần trước.
-10. **Bỏ kết quả âm vì nghĩ là ngoại lệ:** clock skew và mapping lỗi phải được điều tra.
-11. **Chỉ hiển thị mean:** bỏ phần đuôi phát hiện chậm và độ không chắc chắn.
-12. **Tính trung bình của các trung bình không trọng số:** sai với incident-level mean khi cỡ nhóm khác nhau.
-13. **Không công bố phương pháp percentile:** hai dashboard p90 có thể khác nhau.
-14. **Mẫu nhỏ nhưng diễn giải xu hướng chắc chắn:** biến động ngẫu nhiên dễ làm lệch.
-15. **Trộn severity/asset types:** thay đổi cơ cấu cohort gây kết luận sai.
-16. **Chỉ đo confirmed cases mà kết luận coverage toàn bộ:** có selection bias và unknown incidents.
-17. **Không đo telemetry blind spots:** source tắt nhưng báo ít incident và MTTD thấp.
-18. **Không tách detection và acknowledgment:** tối ưu sai nhóm nguyên nhân.
-19. **Coi alert noise là tốt:** phát nhanh nhưng không actionable, SOC không xử lý được.
-20. **Dùng bài test staging để chứng minh production:** sai môi trường, identity và network conditions.
-21. **Không gắn rule version:** thay logic nhưng dashboard so kết quả như cùng phép đo.
-22. **Không gắn threat/risk objective:** số trung bình thấp nhưng data exfiltration vẫn xảy ra trước detection.
-23. **Không kiểm end-to-end delivery:** rule matched nhưng queue không nhận tín hiệu.
-24. **Không lưu source/evidence:** không thể tái lập số liệu khi audit hoặc incident review.
-25. **Chỉ sửa dashboard thay vì control:** nguyên nhân collector/data source không được giải quyết.
-26. **Không theo dõi findings và re-test:** không biết thay đổi có thực sự rút ngắn phát hiện.
-27. **Kết luận “MTTD giảm = tổ chức an toàn hơn” mà không chứng minh:** thiếu detection rate, impact và các controls phòng ngừa.
+1. **Failing to define T0/Td:** teams call two different milestones MTTD.
+2. **Using event timestamp inside an alert as detection time:** hides backfill and delivery lag.
+3. **Using ticket creation as T0:** measures from case opening rather than intrusion start.
+4. **Using analyst confirmation as Td while comparing to alert-based metrics:** changes measurement silently.
+5. **Omitting cohort rules:** mixes incident-start periods with detection-time periods.
+6. **Counting 20 alerts as 20 incidents:** distorts denominators and distributions.
+7. **Dropping undetected incidents without disclosure:** pretty MTTD achieved via blind spots.
+8. **Replacing missing T0/Td with 0:** creates fake fast detections.
+9. **Assuming earliest log timestamp is definitely initial compromise:** log retention may hide earlier activity.
+10. **Dropping negative values as outliers:** clock skew and mapping bugs must be investigated.
+11. **Showing mean only:** hides slow detection tails and uncertainty.
+12. **Computing unweighted averages of averages:** mismatches incident-level mean when group sizes differ.
+13. **Failing to state percentile methods:** two p90 dashboards can disagree.
+14. **Treating small-sample noise as firm trends:** random swings mislead.
+15. **Mixing severities/asset types:** cohort-mix shifts yield false conclusions.
+16. **Measuring only confirmed cases to claim full coverage:** selection bias and unknown incidents.
+17. **Ignoring telemetry blind spots:** disabled sources report fewer incidents and lower MTTD.
+18. **Failing to separate detection from acknowledgment:** optimizes the wrong root causes.
+19. **Treating noisy alerts as good:** fast yet unactionable alerts overwhelm the SOC.
+20. **Using staging tests to prove production:** wrong environment, identities, and network conditions.
+21. **Omitting rule versions:** logic changes while dashboards compare across incompatible metrics.
+22. **Disconnecting from threat/risk objectives:** low average while exfiltration finishes before detection.
+23. **Skipping end-to-end delivery checks:** rules match while queues drop signals.
+24. **Failing to preserve sources/evidence:** results cannot be reproduced in audits or incident reviews.
+25. **Fixing dashboards instead of controls:** collector/data-source root causes persist.
+26. **Failing to track findings and retests:** unknown whether changes actually shortened detection.
+27. **Concluding "lower MTTD = safer organization" without proof:** lacks detection rate, impact, and preventive controls.
 
-## 27. Tổng kết
+## 27. Summary
 
-**Mean Time to Detect (MTTD)** là thước đo **thời gian trung bình phát hiện** trên một tập sự cố được định nghĩa rõ, nhưng ý nghĩa của nó phụ thuộc chặt chẽ vào **mốc T0, mốc Td, cách chọn cohort, độ tin cậy của timestamp, độ bao phủ quan sát và những sự cố chưa phát hiện**. Một phép tính đúng số học vẫn có thể tạo ra thông điệp sai nếu log đến muộn, thiếu T0, chỉ chọn tình huống dễ phát hiện hoặc trộn rule-match với incident confirmation.
+**Mean Time to Detect (MTTD)** measures **average detection time** over a clearly defined set of incidents, yet its meaning depends strictly on **T0, Td, cohort selection, timestamp reliability, observation coverage, and undetected incidents**. Arithmetically correct math still produces wrong messages when logs arrive late, T0 is missing, only easy cases are selected, or rule-matching is mixed with incident confirmation.
 
-Trong chương trình `SECURITY_SECURITY_ASSURANCE`, MTTD chỉ có giá trị assurance khi kết nối được **security objective → threat scenario → detection control → nguồn telemetry → test → evidence T0/Td → kết quả có phạm vi → finding và recheck**. Nên báo **mean cùng median/p90, N valid, missing/censored, detection coverage và pipeline health**, đồng thời làm rõ risk context. Mục tiêu sau cùng không phải làm số MTTD trông nhỏ, mà là **nhìn thấy các xâm nhập quan trọng đủ sớm, tạo tín hiệu đủ hành động, giảm thiệt hại và chứng minh điều đó bằng bằng chứng có thể tái lập**.
+In `SECURITY_SECURITY_ASSURANCE`, MTTD holds assurance value only when connecting **security objective → threat scenario → detection control → telemetry sources → tests → T0/Td evidence → scoped results → findings and rechecks**. Report **mean alongside median/p90, N valid, missing/censored counts, detection coverage, and pipeline health**, while clarifying risk context. The ultimate goal is not shrinking the MTTD number, but **seeing critical intrusions early enough, emitting actionable signals, limiting damage, and proving it with reproducible evidence**.

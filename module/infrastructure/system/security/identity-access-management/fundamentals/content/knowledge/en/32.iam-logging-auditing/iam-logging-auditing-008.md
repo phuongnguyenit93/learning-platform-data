@@ -1,108 +1,108 @@
 # Privilege elevation
 
-## 1. Nâng đặc quyền và mục tiêu kiểm toán
+## 1. Privilege elevation and audit goals
 
-**Privilege elevation** là việc một chủ thể có khả năng thực hiện những hành động đặc quyền hơn so với trạng thái trước đó, trong một phạm vi và khoảng thời gian xác định hoặc thông qua thay đổi quyền lâu dài. Việc này có thể hợp lệ, chẳng hạn kỹ sư kích hoạt quyền vận hành để xử lý sự cố, hoặc trái phép do lỗi phân quyền và hành vi lạm dụng.
+**Privilege elevation** is when a subject gains the ability to perform more privileged actions than in their previous state, within a defined scope and duration or via a persistent permission change. This can be legitimate, such as an engineer activating operational permissions to handle an incident, or unauthorized due to authorization bugs and abuse.
 
-Trong chương logging và audit IAM, cần trả lời không chỉ “ai đã trở thành admin?” mà còn:
+In the IAM logging and auditing chapter, it is necessary to answer not only "who became admin?" but also:
 
-- Đặc quyền xuất hiện qua đường nào và ai có thẩm quyền cho phép?
-- Quyền thực tế áp dụng cho tài nguyên, tenant và hành động nào?
-- Chủ thể đã sử dụng quyền đó làm gì?
-- Khi hết hạn hoặc thu hồi, khả năng truy cập đã chấm dứt tới đâu?
+- Through which path did the privilege appear, and who had authority to allow it?
+- To which resources, tenants, and actions do the actual permissions apply?
+- What did the subject do using those privileges?
+- Upon expiration or revocation, to what extent did access capability cease?
 
-Một event `ADMIN_LOGIN_SUCCESS` không đủ trả lời những câu hỏi này. Đăng nhập bằng tài khoản quản trị, được chấp thuận kích hoạt quyền và thực thi một thao tác đặc quyền là những sự kiện khác nhau.
+An `ADMIN_LOGIN_SUCCESS` event is insufficient to answer these questions. Logging in with an admin account, being approved to activate permissions, and executing a privileged operation are distinct events.
 
-Ví dụ, Lan có quyền đọc log thường xuyên, nhưng chỉ được kích hoạt quyền restart dịch vụ của dự án `project-41` trong một cửa sổ xử lý sự cố. Audit cần chứng minh quyền restart đã được cấp đúng scope, sử dụng đúng mục đích và kết thúc theo chính sách; không suy rằng Lan được quản trị toàn tenant.
+For example, Lan normally has log read access, and only activates service restart permissions for project `project-41` during an incident response window. Audits must prove restart permission was granted in the right scope, used for the right purpose, and ended per policy—not infer that Lan administers the entire tenant.
 
-## 2. Phân biệt eligibility, activation và sử dụng quyền
+## 2. Distinguishing eligibility, activation, and permission usage
 
-| Khái niệm | Ý nghĩa | Điều chưa được chứng minh |
+| Concept | Meaning | What is not yet proven |
 |---|---|---|
-| Eligibility | Chủ thể đủ điều kiện yêu cầu một vai trò theo chính sách | Chưa có nghĩa đang được sử dụng vai trò đó |
-| Request | Một yêu cầu kích hoạt đã được tạo | Chưa có nghĩa đã được phê duyệt |
-| Approval | Yêu cầu đã qua bước chấp thuận cần thiết | Chưa có nghĩa quyền đã được thiết lập tại mọi tài nguyên |
-| Activation | Quyền được kích hoạt theo mô hình của hệ thống | Chưa có nghĩa đã có thao tác đặc quyền xảy ra |
-| Privileged operation | Một hành động sử dụng đặc quyền tại tài nguyên | Cần biết quyết định quyền và kết quả thực thi |
-| Deactivation hoặc expiration | Kết thúc trạng thái kích hoạt | Chưa tự chứng minh mọi token, cache và quyền phát sinh đã hết hiệu lực |
+| Eligibility | Subject is eligible to request a role per policy | Does not mean the role is currently active |
+| Request | An activation request was created | Does not mean it was approved |
+| Approval | Request passed required approval step | Does not mean permissions are established at all resources |
+| Activation | Permission is activated per system model | Does not mean a privileged operation has occurred |
+| Privileged operation | An action using privilege at a resource | Need to know authorization decision and execution outcome |
+| Deactivation or expiration | End of active state | Does not by itself prove all derived tokens, caches, and grants expired |
 
-Xác thực bổ sung cũng khác nâng quyền. Hoàn thành MFA có thể là điều kiện trước activation, nhưng không tự cấp một role chưa được cho phép. Ngược lại, gán role trong control plane không thay thế kiểm tra phiên và danh tính khi thực thi thao tác.
+Step-up authentication also differs from privilege elevation. Completing MFA may be a prerequisite before activation, yet does not by itself grant an unauthorized role. Conversely, assigning a role in the control plane does not replace session and identity checks when executing operations.
 
-Microsoft Entra PIM là một ví dụ về quản lý kích hoạt vai trò theo thời gian và điều kiện phê duyệt. Mô hình sản phẩm giúp minh họa việc tách quyền đủ điều kiện khỏi quyền đang hoạt động; thuật ngữ và cách thực thi của hệ thống khác cần được xác định riêng. [Microsoft Learn: What is Privileged Identity Management?](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure).
+Microsoft Entra PIM is an example of managing time-bound and approval-conditioned role activation. The product model helps illustrate separating eligible permissions from active permissions; terminology and execution of other systems must be defined separately. [Microsoft Learn: What is Privileged Identity Management?](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure).
 
-Không phải mọi hệ thống đều có PIM hoặc cùng loại vòng đời. Một mô hình cấp quyền trực tiếp vẫn cần audit việc cấp, sửa, sử dụng và thu hồi đặc quyền, kể cả khi không có event tên `activation`.
+Not every system has PIM or the same lifecycle type. A direct permission-granting model still requires auditing the granting, editing, usage, and revocation of privileges, even without an event named `activation`.
 
-## 3. Các đường có thể làm tăng quyền hiệu lực
+## 3. Paths that can increase effective permissions
 
-Chỉ theo dõi thao tác `assign Admin role` sẽ bỏ sót nhiều cách hình thành quyền:
+Monitoring only `assign Admin role` will miss many ways permissions form:
 
-| Đường thay đổi | Ví dụ | Bằng chứng nên liên kết |
+| Change path | Example | Evidence to link |
 |---|---|---|
-| Kích hoạt role tạm thời | Bật quyền vận hành theo ca trực | Eligibility, request, approval, activation và thời hạn |
-| Gán role trực tiếp | Thêm quyền quản trị cho một principal | Actor, subject, role, scope và căn cứ thay đổi |
-| Thay thành viên nhóm | Thêm người vào nhóm đang giữ quyền mạnh | Membership thay đổi và assignment của nhóm |
-| Sửa role definition | Thêm permission nhạy cảm vào role đang dùng | Phiên bản role, permission diff và các assignment chịu ảnh hưởng |
-| Thay policy hoặc thuộc tính | Sửa điều kiện ABAC làm chủ thể được quyền cao hơn | Policy hoặc attribute diff, nguồn quản lý và quyết định quyền |
-| Ủy quyền ứng dụng | Cấp quyền ứng dụng, consent hoặc quyền thay mặt | Client, actor, tập quyền, tenant và cơ chế ủy quyền |
-| Tạo credential cho danh tính mạnh | Thêm khóa cho service principal đặc quyền | Credential metadata và đặc quyền của danh tính đích |
-| Impersonation hoặc assume-role | Một chủ thể hành động trong ngữ cảnh quyền khác | Chủ thể ban đầu, actor thực thi, vai trò và chuỗi ủy quyền |
+| Temporary role activation | Enable on-call operational rights | Eligibility, request, approval, activation, and duration |
+| Direct role assignment | Add admin permission to a principal | Actor, subject, role, scope, and change basis |
+| Group membership change | Add someone to a group holding strong permissions | Membership change and group assignments |
+| Edit role definition | Add sensitive permission to an active role | Role version, permission diff, and affected assignments |
+| Change policy or attributes | Edit ABAC condition giving subject higher rights | Policy or attribute diff, management source, and access decisions |
+| Application delegation | Grant app permissions, consent, or on-behalf-of rights | Client, actor, permission set, tenant, and delegation mechanism |
+| Create credential for strong identity | Add key for privileged service principal | Credential metadata and target identity's privileges |
+| Impersonation or assume-role | Subject acts in another permission context | Original subject, executing actor, role, and delegation chain |
 
-Một credential mới không phải lúc nào cũng làm permission của principal thay đổi. Tuy nhiên, nó có thể tạo thêm một đường kiểm soát danh tính đặc quyền. Audit phải nhìn cả thay đổi quyền lẫn thay đổi khả năng sử dụng quyền.
+A new credential does not always alter the principal's permissions. However, it can create another path to control a privileged identity. Audits must look at both permission changes and changes in the ability to use permissions.
 
-Tên role không đủ xác định mức nguy hiểm. Role tên `Support` vẫn có thể tạo credential hoặc sửa recovery của admin nếu định nghĩa permission quá rộng. Phân loại theo khả năng thực tế, không chỉ theo từ `Admin` trong tên.
+Role name alone is insufficient to gauge risk. A role named `Support` can still create credentials or alter admin recovery if permissions are defined too broadly. Classify by actual capabilities, not just the word `Admin` in the name.
 
-## 4. Vòng đời sự kiện cho một lần kích hoạt
+## 4. Event lifecycle for an activation
 
-Một vòng đời minh họa có thể được mô hình hóa như sau:
+An illustrative lifecycle can be modeled as follows:
 
 ```mermaid
 flowchart LR
-    A[Đủ điều kiện] --> B[Yêu cầu kích hoạt]
-    B --> C[Đánh giá điều kiện và phê duyệt]
-    C -->|Không đạt| D[Từ chối hoặc hủy]
-    C -->|Đạt| E[Thiết lập activation]
-    E --> F[Sử dụng quyền trong scope]
-    F --> G[Hết hạn hoặc chủ động thu hồi]
-    G --> H[Đối soát quyền còn hiệu lực]
+    A[Eligible] --> B[Request activation]
+    B --> C[Evaluate conditions and approval]
+    C -->|Not met| D[Denied or canceled]
+    C -->|Met| E[Establish activation]
+    E --> F[Use permission in scope]
+    F --> G[Expire or proactively revoke]
+    G --> H[Reconcile remaining effective permissions]
 ```
 
-Các tên event dưới đây là gợi ý schema của ứng dụng:
+The event names below are suggested application schema names:
 
-| Mốc | Event minh họa | Ngữ nghĩa cần giữ |
+| Milestone | Illustrative event | Semantics to preserve |
 |---|---|---|
-| Tạo yêu cầu | `iam.elevation.requested` | Yêu cầu đã được lưu, chưa phải quyền đã được cấp |
-| Chấp thuận | `iam.elevation.approved` | Một bên có thẩm quyền đã phê duyệt phạm vi cụ thể |
-| Từ chối | `iam.elevation.denied` | Không cho activation theo điều kiện đánh giá |
-| Thiết lập quyền | `iam.elevation.activated` | Activation đã được ghi nhận thành công tại thành phần quản lý |
-| Thực thi | `iam.privileged_operation.completed` | Thao tác đặc quyền đã có kết quả tại tài nguyên |
-| Kết thúc | `iam.elevation.expired` hoặc `iam.elevation.deactivated` | Trạng thái kích hoạt kết thúc theo cơ chế tương ứng |
-| Lỗi | `iam.elevation.activation_failed` | Có yêu cầu nhưng thiết lập quyền không thành công |
+| Request created | `iam.elevation.requested` | Request saved; permission not yet granted |
+| Approved | `iam.elevation.approved` | An authorized party approved a specific scope |
+| Denied | `iam.elevation.denied` | Activation disallowed per evaluated conditions |
+| Permission established | `iam.elevation.activated` | Activation successfully recorded at management component |
+| Execution | `iam.privileged_operation.completed` | Privileged operation yielded outcome at resource |
+| Termination | `iam.elevation.expired` or `iam.elevation.deactivated` | Active state ended per corresponding mechanism |
+| Failure | `iam.elevation.activation_failed` | Request existed but establishing permission failed |
 
-Không ghi `activated` khi mới nhận request hoặc khi chỉ bắt đầu một tác vụ nền. Với xử lý bất đồng bộ, phải xác định mốc nào là accepted, scheduled và completed.
+Do not log `activated` upon merely receiving a request or starting a background job. For asynchronous processing, define which milestones are accepted, scheduled, and completed.
 
-Gia hạn, thay scope hoặc đổi role sau approval có thể làm nội dung yêu cầu khác với nội dung đã được duyệt. Những thay đổi làm mở rộng quyền cần được đánh giá theo chính sách, có thể yêu cầu approval mới; audit phải giữ được phiên bản của từng quyết định.
+Extensions, scope changes, or role changes after approval can make request content diverge from approved content. Changes expanding permissions must be evaluated per policy, potentially requiring new approval; audits must preserve versions of each decision.
 
-## 5. Ghi rõ ai yêu cầu, ai nhận quyền và ai phê duyệt
+## 5. Clearly recording who requested, who received, and who approved
 
-Một workflow nâng quyền có nhiều chủ thể:
+An elevation workflow has multiple subjects:
 
-- **Requester:** người hoặc workload yêu cầu thay đổi.
-- **Subject:** danh tính nhận đặc quyền.
-- **Approver:** chủ thể chấp thuận theo chính sách.
-- **Executor:** thành phần thực sự tạo assignment hoặc activation.
-- **Producer:** thành phần phát event đang được quan sát.
+- **Requester:** person or workload requesting the change.
+- **Subject:** identity receiving the privilege.
+- **Approver:** subject approving per policy.
+- **Executor:** component actually creating the assignment or activation.
+- **Producer:** component emitting the observed event.
 
-Các vai trò này có thể trùng trong một mô hình được phê duyệt, nhưng không nên gộp thành một trường `user` không rõ nghĩa. Đặc biệt, dịch vụ tự động tạo assignment không phải lúc nào cũng là người đã ra quyết định cấp quyền.
+These roles can overlap in an approved model, yet should not be collapsed into a single ambiguous `user` field. In particular, an automated service creating an assignment is not always the party that decided to grant permission.
 
-Nếu chính sách yêu cầu phân tách nhiệm vụ, audit cần cho thấy người phê duyệt thực sự đáp ứng điều kiện đó. Không coi một chuỗi `approvedBy` do client gửi là bằng chứng phê duyệt. Nguồn của approval, trạng thái, scope và người có thẩm quyền phải được kiểm chứng.
+If policy requires separation of duties, audits must show the approver actually meets that condition. Do not treat a client-sent `approvedBy` string as proof of approval. Approval source, status, scope, and authorized approver must be verified.
 
-Không kết luận rằng hai tài khoản khác nhau luôn đại diện cho hai người độc lập. Mô hình quản trị cần nhận diện quan hệ sở hữu và ủy quyền có liên quan. Nếu cho phép tự kích hoạt một số vai trò mà không qua người phê duyệt, phải ghi đúng rằng chính sách cho phép tự kích hoạt, thay vì tạo một approval giả.
+Do not conclude that two different accounts always represent two independent humans. Governance models must identify relevant ownership and delegation relationships. If self-activation is permitted for certain roles without a human approver, accurately record that policy allows self-activation rather than fabricating a fake approval.
 
-Ticket và lý do là dữ liệu hỗ trợ. Một ticket ID có hình thức đúng không tự chứng minh yêu cầu đã được phê duyệt hoặc ticket còn hiệu lực. Trường justification cũng có thể chứa dữ liệu nhạy cảm hoặc nội dung không đáng tin, cần được giới hạn và xử lý trước khi lưu.
+Tickets and reasons are supporting data. A well-formed ticket ID does not by itself prove a request was approved or the ticket remains valid. Justification fields can also contain sensitive data or untrusted content and must be bounded and sanitized before storage.
 
-## 6. Schema sự kiện activation
+## 6. Activation event schema
 
-Một audit event activation có thể chứa:
+An activation audit event might contain:
 
 ```json
 {
@@ -135,133 +135,133 @@ Một audit event activation có thể chứa:
 }
 ```
 
-Đây là schema và thời lượng minh họa, không phải định dạng hoặc thời gian tối đa dùng chung. `activationId` là tham chiếu audit, không phải access token hay session cookie.
+This is an illustrative schema and duration, not a universal format or maximum lifetime. `activationId` is an audit reference, not an access token or session cookie.
 
-Event `COMMITTED` chỉ khẳng định trạng thái tại thành phần phát event đã được lưu theo hợp đồng. Việc quyền đã tới mọi API, thiết bị hoặc cache phải được kiểm chứng theo cơ chế của hệ thống đích. Một quyền hợp lệ ở control plane cũng không bảo đảm thao tác cụ thể sẽ vượt qua mọi điều kiện tài nguyên.
+A `COMMITTED` event only asserts state at the emitting component was saved per contract. Whether permissions reached every API, device, or cache must be verified per target system mechanisms. A valid permission in the control plane also does not guarantee a specific operation will pass all resource conditions.
 
-Role definition có thể thay đổi trong khi activation còn hiệu lực. Cần biết hệ thống sử dụng snapshot role hay đánh giá role hiện hành, và ghi phiên bản liên quan để điều tra. Không chỉ dựa vào tên vai trò hiện tại khi giải thích quyền trong lịch sử.
+Role definitions can change while an activation remains active. Know whether the system uses a role snapshot or evaluates current role state, and log the relevant version for investigation. Do not rely solely on current role names when explaining historical permissions.
 
-Với yêu cầu kích hoạt bị từ chối, ghi reason code có cấu trúc và căn cứ thích hợp. Không tạo `activationId` mang nghĩa quyền đã hoạt động nếu chưa có activation thực sự.
+For denied activation requests, log structured reason codes and appropriate grounds. Do not generate an `activationId` implying active permission if no actual activation occurred.
 
-## 7. Liên kết activation với hoạt động tại tài nguyên
+## 7. Linking activation with activity at resources
 
-Audit về vòng đời quyền và audit về sử dụng quyền thường nằm ở những nơi khác nhau. Thành phần IAM biết assignment nào được bật; API tài nguyên biết hành động nào đã được thực thi và kết quả ra sao.
+Audits of permission lifecycles and audits of permission usage often reside in different places. The IAM component knows which assignment was turned on; the resource API knows which action was executed and its outcome.
 
-| Nguồn | Bằng chứng chính | Giới hạn |
+| Source | Primary evidence | Limitations |
 |---|---|---|
-| Hệ thống quản lý đặc quyền | Eligibility, approval, activation, thời hạn | Không mặc nhiên biết mọi thao tác ở tài nguyên |
-| IdP hoặc hệ thống phiên | Xác thực, reauthentication, phiên liên quan | Đăng nhập không chứng minh quyền đã được sử dụng |
-| API hoặc control plane tài nguyên | Hành động, đối tượng, quyết định quyền, outcome | Có thể không biết workflow phê duyệt gốc |
-| Hệ điều hành hoặc database | Thao tác ở tầng thực thi | Principal có thể là workload hoặc tài khoản kỹ thuật |
+| Privilege management system | Eligibility, approval, activation, duration | Does not implicitly know every operation at resources |
+| IdP or session system | Authentication, re-authentication, related sessions | Login does not prove permission was used |
+| Resource API or control plane | Action, target object, authorization decision, outcome | May not know original approval workflow |
+| Operating system or database | Operations at execution layer | Principal may be a workload or technical account |
 
-Nếu backend biết assignment hoặc activation nào là căn cứ cho Permit, nên ghi một tham chiếu ổn định tới căn cứ đó theo schema của hệ thống. Không yêu cầu client tự khai `usedActivationId` rồi coi đó là bằng chứng quyền được sử dụng.
+If the backend knows which assignment or activation formed the basis for `Permit`, log a stable reference to that basis per system schema. Do not ask clients to self-declare `usedActivationId` and treat it as proof of permission usage.
 
-Khi không có liên kết trực tiếp, có thể tìm ứng viên theo principal, tenant, scope và cửa sổ thời gian, nhưng cần giữ mức chắc chắn thích hợp. Một người có thể đồng thời có quyền lâu dài, quyền qua nhóm và nhiều activation. Cùng người, cùng giờ không đủ chứng minh thao tác sử dụng đúng activation đang điều tra.
+When no direct link exists, candidates can be searched by principal, tenant, scope, and time window, while maintaining appropriate confidence levels. One person can simultaneously hold standing permissions, group permissions, and multiple activations. Same person, same hour is insufficient to prove an operation used the exact activation under investigation.
 
-Microsoft Entra PIM cho Azure resource role cho phép xem hoạt động tài nguyên trong thời gian một activation được chọn. Đây là ví dụ cho việc nối vòng đời đặc quyền với hành động thực tế, thay vì chỉ dừng ở lịch sử kích hoạt. [Microsoft Learn: View activity and audit history for Azure resource roles](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/azure-pim-resource-rbac).
+Microsoft Entra PIM for Azure resource roles allows viewing resource activity during a selected activation. This is an example of connecting privilege lifecycles with actual actions rather than stopping at activation history. [Microsoft Learn: View activity and audit history for Azure resource roles](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/azure-pim-resource-rbac).
 
-## 8. Giữ định danh workflow qua xử lý bất đồng bộ
+## 8. Preserving workflow identifiers across asynchronous processing
 
-Một lần activation có thể trải qua nhiều request: tạo yêu cầu, approver chấp thuận, scheduler kích hoạt và worker thu hồi khi hết hạn. Correlation ID của từng request có thể khác nhau.
+One activation may span multiple requests: creating the request, approver accepting, scheduler activating, and worker revoking upon expiration. Correlation IDs of individual requests can differ.
 
-Nên phân biệt:
-
-```text
-elevationRequestId  -> yêu cầu nâng quyền ổn định
-activationId       -> một lần quyền được kích hoạt
-requestId          -> một request tại thành phần cụ thể
-eventId            -> một sự kiện, giữ nguyên khi retry gửi
-```
-
-Không gom mọi activation của một người vào cùng workflow chỉ vì cùng subject. Một yêu cầu bị từ chối rồi tạo lại là một lịch sử khác cần được giữ rõ.
-
-Trong Microsoft Entra PIM, tài liệu lưu ý `CorrelationId` có thể khác nhau giữa các bước của cùng vòng activation/deactivation và sử dụng `roleAssignmentRequestId` để tương quan các event liên quan. Đây là tên field của sản phẩm; khi chuẩn hóa, cần giữ mapping thay vì giả định một correlation ID bao phủ toàn chu kỳ. [Microsoft Learn: Correlating events related to the same activation cycle](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-use-audit-log#correlating-events-related-to-the-same-activation-cycle).
-
-Pipeline có thể gửi trùng hoặc đến trễ. Deduplicate theo namespace nguồn và event ID đã kiểm chứng, giữ event time cùng thời điểm tiếp nhận và theo dõi độ trễ. Nếu approval chưa xuất hiện trong kho log, đó có thể là khoảng trống telemetry; cần kiểm tra trạng thái workflow trước khi kết luận activation trái phép.
-
-Với thay đổi trạng thái do ứng dụng tự quản lý, có thể dùng cơ chế ghi bền vững như outbox cùng transaction để giảm nguy cơ quyền được cấp nhưng mất event. Các event bị từ chối hoặc lỗi cũng cần đường ghi thích hợp, không bị rollback cùng transaction thất bại rồi biến mất hoàn toàn.
-
-## 9. Audit khi đặc quyền hết hạn hoặc bị thu hồi
-
-Một activation có `validUntil` không bảo đảm mọi nơi ngừng chấp nhận quyền đúng lúc nếu hệ thống còn dùng cache, token chứa quyền cũ hoặc kết nối dài.
-
-Ví dụ cần đối soát:
+Distinguish:
 
 ```text
-09:00  Activation được thiết lập cho project-41.
-09:10  Một thao tác restart được thực hiện theo quyền hợp lệ.
-09:30  Activation tới thời điểm hết hạn.
-09:31  Một request mới tiếp tục yêu cầu thao tác đặc quyền.
-       -> kiểm tra kết quả thực thi tại tài nguyên, không chỉ trạng thái portal.
+elevationRequestId  -> stable elevation request
+activationId       -> a single permission activation instance
+requestId          -> a single request at a specific component
+eventId            -> a single event, kept constant on delivery retries
 ```
 
-Các thời điểm chỉ minh họa. Hệ thống cần định nghĩa cách đánh giá hiệu lực, xử lý request đang chạy và giới hạn propagation thực tế. Không lấy timestamp ingest của event để thay thời điểm thực hiện thao tác.
+Do not lump all activations of a person into the same workflow solely because of the same subject. A denied request followed by a recreated one is a separate history that must remain clear.
 
-Khi thấy thao tác sau thời gian activation, trước hết kiểm tra có một căn cứ quyền khác hợp lệ hay không. Nếu không còn căn cứ nhưng API vẫn Permit do cache cũ hoặc thiếu kiểm tra, đó là vấn đề cần xử lý. Không coi mọi hoạt động sau một activation là tự động trái phép nếu chủ thể còn assignment khác.
+In Microsoft Entra PIM, documentation notes that `CorrelationId` can vary across steps of the same activation/deactivation cycle and uses `roleAssignmentRequestId` to correlate related events. These are product field names; when normalizing, maintain mapping rather than assuming a single correlation ID spans the entire cycle. [Microsoft Learn: Correlating events related to the same activation cycle](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-use-audit-log#correlating-events-related-to-the-same-activation-cycle).
 
-Theo dõi các kết quả thu hồi theo lớp: assignment đã kết thúc, cache đã invalidated, phiên có yêu cầu xử lý đã bị tác động và các thao tác mới bị từ chối đúng phạm vi. Không ghi “đã thu hồi hoàn toàn” khi thành phần chỉ mới gửi yêu cầu thu hồi.
+Pipelines can deliver duplicates or arrive late. Deduplicate by source namespace and verified event ID, keep event time alongside ingestion time, and monitor latency. If approval has not yet appeared in the log store, that could be a telemetry gap; check authoritative workflow state before concluding an unauthorized activation.
 
-Quyền phát sinh trong thời gian đặc quyền cũng cần xem xét. Một người có thể đã tạo API key, thêm credential hoặc cấp quyền cho principal khác. Hết activation của người đó không tự xóa những đối tượng đã tạo nếu hệ thống không có chính sách tương ứng.
+For application-managed state changes, durable writing mechanisms such as an outbox alongside the transaction reduce the risk of granting permissions while losing events. Denied or failed events also need proper logging paths rather than rolling back with failed transactions and vanishing completely.
 
-## 10. Phát hiện những mẫu nâng quyền cần điều tra
+## 9. Auditing when privileges expire or are revoked
 
-| Mẫu quan sát | Điều cần đối chiếu |
+An activation having `validUntil` does not guarantee everywhere stops accepting permissions on time if the system still uses caches, permission-carrying tokens, or long-lived connections.
+
+Example needing reconciliation:
+
+```text
+09:00  Activation established for project-41.
+09:10  A restart operation executes under valid permission.
+09:30  Activation reaches expiration time.
+09:31  A new request continues asking for the privileged operation.
+       -> check execution outcome at the resource, not just portal state.
+```
+
+Timestamps are illustrative. Systems must define how validity is evaluated, how in-flight requests are handled, and practical propagation limits. Do not take event ingest timestamps in place of operation execution time.
+
+When seeing operations after an activation window, first check whether another valid permission basis exists. If no basis remains yet the API still returns `Permit` due to stale caches or missing checks, that is an issue to address. Do not assume every action after an activation is automatically unauthorized if the subject still holds another assignment.
+
+Track revocation outcomes in layers: assignment ended, cache invalidated, affected sessions acted upon, and new operations denied in scope. Do not log "fully revoked" when a component only sent a revocation request.
+
+Permissions spawned during privilege windows also require review. Someone might create an API key, add a credential, or grant permissions to another principal. That person's activation ending does not automatically delete created objects unless the system has a corresponding policy.
+
+## 10. Detecting elevation patterns needing investigation
+
+| Observed pattern | What to cross-reference |
 |---|---|
-| Activation không tìm thấy căn cứ phê duyệt bắt buộc | Chính sách tại thời điểm đó, dữ liệu đến trễ và trạng thái workflow chuẩn |
-| Scope hoặc thời lượng thực tế rộng hơn nội dung được duyệt | Phiên bản request, approval và activation đã commit |
-| Thay policy rồi ngay lập tức kích hoạt quyền mạnh | Actor, lý do thay đổi, phê duyệt và hoạt động sau activation |
-| Sửa role đang giữ để thêm permission mạnh | Permission diff và principal hưởng lợi, không chỉ tên role |
-| Thêm thành viên nhóm đặc quyền ngoài quy trình | Người thay membership, assignment nhóm và căn cứ thay đổi |
-| Dùng quyền tạo credential hoặc cấp quyền lâu dài | Đối tượng phát sinh và khả năng truy cập còn lại sau activation |
-| Thao tác ngoài scope hoặc sau khi không còn căn cứ quyền | Authorization decision tại tài nguyên, token/cache và role khác nếu có |
-| Tài khoản khẩn cấp được sử dụng | Tình huống khẩn cấp, người phụ trách, phạm vi và đối soát sau sử dụng |
+| Activation without required approval basis | Policy at that time, late-arriving data, and authoritative workflow state |
+| Actual scope or duration broader than approved content | Versions of request, approval, and committed activation |
+| Policy altered then strong permissions immediately activated | Actor, change reason, approval, and post-activation activity |
+| Existing role edited to add strong permissions | Permission diff and benefiting principals, not just role name |
+| Member added to privileged group out-of-band | Who altered membership, group assignments, and change basis |
+| Privilege used to create credentials or grant standing access | Created objects and remaining access capability post-activation |
+| Actions outside scope or after no permission basis remains | Resource authorization decision, tokens/caches, and other roles if any |
+| Emergency account used | Emergency situation, responsible person, scope, and post-use reconciliation |
 
-Một luật minh họa có thể được mô tả bằng mã giả:
+An illustrative rule can be described in pseudocode:
 
 ```text
-Khi nhận event activation đã commit:
-  xác định policyVersion và yêu cầu approval tương ứng
-  đối chiếu request, subject, tenant, role, scope và cửa sổ hiệu lực
-  nếu thiếu dữ liệu:
-      tạo nhiệm vụ đối soát và theo dõi độ trễ/nguồn log
-  nếu có bằng chứng mâu thuẫn với policy hoặc approval:
-      cảnh báo theo mức ảnh hưởng và quy trình phản ứng
+When receiving a committed activation event:
+  identify policyVersion and corresponding approval requirements
+  cross-reference request, subject, tenant, role, scope, and validity window
+  if data is missing:
+      create reconciliation task and monitor log latency/sources
+  if evidence conflicts with policy or approval:
+      alert per impact level and response workflow
 ```
 
-Đây không phải rule chạy nguyên trạng. Cần xử lý quyền đã được cấp theo cơ chế khác, thay đổi chính sách có hiệu lực theo thời gian, retry và những ngoại lệ được phê duyệt.
+This is not an as-is production rule. Handle permissions granted via other mechanisms, time-bound policy changes, retries, and approved exceptions.
 
-Không tự khóa mọi quản trị viên chỉ vì số activation tăng trong một ca xử lý sự cố. Ngược lại, một ticket hợp lệ cũng không phải lý do bỏ qua việc vượt scope, tắt log hoặc tạo credential ngoài kế hoạch.
+Do not automatically lock out all administrators merely because activation counts rise during an incident response shift. Conversely, a valid ticket is no reason to overlook exceeding scope, disabling logs, or creating unplanned credentials.
 
-## 11. Bảo vệ audit khỏi chính chủ thể có đặc quyền
+## 11. Protecting audits from privileged subjects themselves
 
-Lịch sử nâng quyền chứa dữ liệu nhạy cảm về cơ cấu quản trị, quyền của danh tính và phạm vi tài nguyên. Người có quyền kích hoạt một role không mặc nhiên cần quyền xóa audit hoặc xem toàn bộ lịch sử của mọi tenant.
+Elevation history contains sensitive data regarding governance structure, identity permissions, and resource scopes. Someone permitted to activate a role does not implicitly need permission to delete audits or read full history across all tenants.
 
-Cần tách quyền phát event, đọc điều tra và quản trị lưu trữ khi mô hình cho phép. Nếu một tài khoản có thể nâng quyền, vô hiệu hóa nguồn log và xóa cả bản sao audit, nhiều kiểm soát cùng phụ thuộc vào một điểm thất bại.
+Separate event emission, investigative reading, and storage administration permissions where the model allows. If one account can elevate privileges, disable log sources, and delete audit copies, multiple controls depend on a single point of failure.
 
-Theo dõi riêng thay đổi cấu hình audit, retention, rule phát hiện và credential của pipeline. Phải biết những thay đổi nào có thể làm dữ liệu ngừng xuất hiện, để không diễn giải sự im lặng thành việc không còn hoạt động đặc quyền.
+Separately monitor changes to audit configuration, retention, detection rules, and pipeline credentials. Know which changes can stop data from appearing so silence is not misinterpreted as absence of privileged activity.
 
-Không log access token, credential đặc quyền, mã MFA, cookie hoặc secret dùng cho tài khoản khẩn cấp. Có thể lưu metadata và tham chiếu điều tra; nội dung nhạy cảm của ticket hoặc justification cần được giới hạn và xử lý an toàn.
+Do not log access tokens, privileged credentials, MFA codes, cookies, or secrets used for emergency accounts. Metadata and investigative references can be saved; sensitive ticket or justification content must be bounded and handled safely.
 
-Session recording, nếu được dùng, không thay thế audit có cấu trúc. Nó có thể không bao phủ mọi API, tiến trình nền hoặc đường kết nối. Audit cần chỉ rõ phạm vi quan sát thực tế, đồng thời bảo vệ dữ liệu nhạy cảm có thể xuất hiện trong bản ghi phiên.
+Session recording, if used, does not replace structured auditing. It may not cover all APIs, background processes, or connection paths. Audits must clearly state actual observation coverage while protecting sensitive data that may appear in session recordings.
 
-Log không hoàn chỉnh hoặc bị mất không chứng minh hành vi đã hợp lệ. Khi thiếu bằng chứng về một thay đổi quan trọng, cần đối soát trạng thái, nguồn phát và các dấu vết liên quan thay vì tự tạo event lịch sử để lấp chỗ trống.
+Incomplete or missing logs do not prove behavior was legitimate. When evidence for a critical change is missing, reconcile state, emitters, and related trails instead of fabricating historical events to fill gaps.
 
-## 12. Kiểm chứng và đối soát toàn chu kỳ
+## 12. Verification and full-cycle reconciliation
 
-| Tình huống kiểm chứng | Kết quả mong đợi |
+| Verification scenario | Expected outcome |
 |---|---|
-| Chủ thể chỉ eligible nhưng chưa active | Không bị báo như đã sử dụng đặc quyền |
-| Request được approve nhưng activation thất bại | Phân biệt approval và kết quả thiết lập quyền |
-| Một workflow có nhiều request bất đồng bộ | Liên kết được qua định danh ổn định, không chỉ một correlation ID |
-| Client tự gửi trường approver hoặc activation ID | Không được coi là bằng chứng đã xác minh |
-| Scope được mở rộng sau approval | Bị đánh giá lại theo policy và giữ đủ lịch sử thay đổi |
-| Một principal có nhiều assignment cùng lúc | Căn cứ quyền của thao tác không bị gán nhầm |
-| Role definition được sửa trong cửa sổ activation | Có thể giải thích quyền theo phiên bản và cách đánh giá của hệ thống |
-| Hết thời hạn nhưng còn token hoặc cache cũ | Đo được việc tài nguyên chấp nhận hoặc từ chối theo thiết kế |
-| Credential hoặc grant mới được tạo trong thời gian đặc quyền | Được đối soát độc lập khi activation kết thúc |
-| Event đến trễ hoặc gửi trùng | Không tạo activation giả hoặc kết luận thiếu approval quá sớm |
-| Người có quyền mạnh tác động pipeline log | Có kiểm soát và dấu vết phù hợp |
+| Subject only eligible, not yet active | Not reported as having used privileges |
+| Request approved but activation fails | Distinguishes approval from permission establishment result |
+| Workflow spans multiple asynchronous requests | Linked via stable identifiers, not just one correlation ID |
+| Client sends self-declared approver or activation ID | Not treated as verified evidence |
+| Scope expanded after approval | Re-evaluated against policy and preserves full change history |
+| Principal holds multiple assignments simultaneously | Action's permission basis not misattributed |
+| Role definition edited during activation window | Can explain permissions by version and system evaluation model |
+| Expired while stale tokens or caches remain | Resource acceptance or denial measured per design |
+| New credentials or grants created during privilege | Independently reconciled when activation ends |
+| Event arrives late or delivered in duplicate | Does not create fake activations or premature missing-approval conclusions |
+| High-privilege user affects log pipeline | Appropriate controls and trails exist |
 
-Các chỉ số có ích gồm tỷ lệ activation có đủ căn cứ, mức quyền lâu dài so với quyền tạm thời, độ trễ thiết lập/thu hồi được quan sát tại tài nguyên, số thay đổi ngoài quy trình và tỷ lệ sự kiện không liên kết được. Không chỉ đếm số người có role admin ở thời điểm hiện tại.
+Useful metrics include percentage of activations with full basis, standing vs. temporary privilege levels, observed setup/revocation latency at resources, out-of-band changes, and rate of unlinkable events. Do not merely count how many people currently hold an admin role.
 
-Audit privilege elevation đầy đủ giữ được chuỗi từ yêu cầu đến căn cứ cấp quyền, từ activation đến hành động thực tế và từ thời điểm kết thúc đến các quyền còn tồn tại. Chuỗi đó giúp phân biệt vận hành hợp lệ với lạm dụng, đồng thời kiểm chứng nguyên tắc ít quyền nhất trong cả thời gian và phạm vi tài nguyên.
+Complete privilege elevation auditing maintains the chain from request to grant basis, from activation to actual action, and from end time to remaining permissions. That chain distinguishes legitimate operations from abuse while verifying least-privilege principles across both time and resource scope.

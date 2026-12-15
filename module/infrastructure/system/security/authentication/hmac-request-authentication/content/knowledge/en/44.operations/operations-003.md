@@ -1,59 +1,59 @@
-# Cấp secret: quy trình vận hành cấp phát shared secret cho HTTP HMAC
+# Secret Provisioning: Operational Process for Issuing HMAC Shared Secrets
 
-## 1. Vấn đề vận hành: secret không chỉ là một chuỗi cấu hình
+## 1. The Operational Problem: A Secret Is More Than a Config String
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server chia sẻ một **secret key** để tạo/xác minh chữ ký HMAC trên **canonical HTTP request**. Hợp đồng ký có thể ràng buộc method, URI/query, signed headers, timestamp, nonce và digest của raw body. Verifier dùng đúng secret theo key ID, kiểm tra HMAC, key state và chống replay; sau đó **authorization** riêng mới quyết định client có quyền với tenant/action/resource hay không.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client and server share a **secret key** to create and verify HMAC signatures over a **canonical HTTP request**. The signing contract may bind the method, URI/query, signed headers, timestamp, nonce, and digest of the raw body. The verifier uses the right secret based on key ID, validates the HMAC, key state, and anti-replay; then separate **authorization** determines whether the client has access to the tenant/action/resource.
 
-Bài **Cấp secret**, thuộc chương **Operations**, tập trung vào **quy trình cấp phát credential HMAC** trước khi request đầu tiên được chấp nhận. Nếu vận hành kém, một HMAC primitive mạnh vẫn có thể thất bại: secret bị gửi qua email, nhiều đối tác dùng chung một khóa, key version không xác định, môi trường staging dùng khóa production, secret bị in trong log hoặc client chưa hề chứng minh đã nhận đúng secret.
+The **Secret Provisioning** lesson, part of the **Operations** chapter, focuses on the **HMAC credential provisioning workflow** before the first request is ever accepted. With poor operations, even a strong HMAC primitive can fail: secrets sent over email, multiple partners sharing one key, unspecified key versions, staging using production keys, secrets printed in logs, or clients never proving they received the right secret.
 
-Những câu hỏi cần trả lời:
+Questions that must be answered:
 
-- Ai được yêu cầu cấp secret và ai phê duyệt?
-- Server sinh secret bằng gì, dài bao nhiêu, có độc nhất theo client/môi trường không?
-- Key ID khác secret ra sao và được ràng buộc vào identity/tenant/scopes thế nào?
-- Làm sao đưa secret đến đúng client mà không lộ qua log, ticket hoặc đường dẫn URL?
-- Cấp secret xong có cho request production chạy ngay không?
-- Secret được giữ ở đâu phía server và phía client?
-- Làm sao kích hoạt, rotate, revoke, audit và xử lý mất secret?
-- Làm sao kiểm tra gateway, timestamp/nonce và authorization sau khi cấp?
+- Who may request a secret, and who approves it?
+- How does the server generate the secret, how long is it, and is it unique per client/environment?
+- How does key ID differ from the secret, and how is it bound to identity/tenant/scopes?
+- How do we deliver the secret to the right client without exposing it in logs, tickets, or URLs?
+- Once a secret is issued, should production requests be allowed immediately?
+- Where are secrets stored on the server side and client side?
+- How do we activate, rotate, revoke, audit, and handle lost secrets?
+- How do we test the gateway, timestamp/nonce, and authorization after provisioning?
 
-**Nguyên tắc:** cấp secret thành công chỉ có nghĩa credential đã được tạo/trao đổi an toàn. Nó **không tự chứng minh client đã ký đúng, không cấp quyền tenant**, và không thay thế kiểm soát chống replay.
+**Principle:** successful secret provisioning only means the credential was created/exchanged securely. It **does not prove the client signs correctly, does not grant tenant permissions**, and does not replace anti-replay controls.
 
-## 2. Threat model của quá trình cấp secret
+## 2. Threat Model of the Secret Provisioning Process
 
-Quá trình provisioning là một bề mặt tấn công độc lập với request signing.
+The provisioning pipeline is an attack surface independent of request signing.
 
-| Tác nhân hoặc sai sót | Rủi ro | Biện pháp vận hành |
-| --- | --- | --- |
-| Người yêu cầu không được phép đại diện đối tác | Cấp khóa cho người không thuộc client | Xác minh danh tính và approval đúng đối tượng |
-| Insider đọc ticket/chat/email | Lộ shared secret trước khi dùng | Không đưa secret vào ticket/email; one-time secure retrieval |
-| Admin cấp cùng secret cho nhiều client | Mất cách ly, khó revoke một bên | Sinh secret riêng theo credential/client |
-| Sinh secret bằng thời gian, UUID hoặc PRNG yếu | Khóa có thể đoán | CSPRNG, entropy đủ mạnh |
-| CI/CD in environment variable/command | Lộ qua log, trace, artifact | Secrets manager, masking, secret scanning |
-| Gateway/backend chọn sai key ID | Cross-client authentication/confusion | Exact key lookup, ràng buộc owner identity |
-| Secret bị copy sang staging | Rò dữ liệu production, blast radius | Khóa độc lập mỗi environment |
-| Cache không thấy trạng thái REVOKED | Khóa cũ tiếp tục xác thực | Freshness bound, invalidation, emergency disable |
-| Onboarding tự động trust client header | Cấp principal/tenant sai | Bootstrap identity bằng kênh được xác thực |
-| Client lưu secret trong mobile/web frontend | Lộ cho người dùng cuối | HMAC shared secret chỉ đặt trong môi trường có khả năng giữ bí mật |
+| Actor or Mistake | Risk | Operational Control |
+|---|---|---|
+| Unauthorized requester claiming to represent partner | Issuing keys to someone outside the client | Verify identity and proper approver sign-off |
+| Insider reading tickets/chat/email | Shared secret leaked before use | Never put secrets in tickets/email; one-time secure retrieval |
+| Admin issuing same secret to multiple clients | Loss of isolation, inability to revoke one party | Generate unique secret per credential/client |
+| Generating secrets from time, UUID, or weak PRNG | Predictable keys | CSPRNG, sufficient entropy |
+| CI/CD printing env vars/commands | Exposure via logs, traces, artifacts | Secrets manager, masking, secret scanning |
+| Gateway/backend selecting wrong key ID | Cross-client authentication/confusion | Exact key lookup, owner identity binding |
+| Secret copied to staging | Production data exposure, blast radius | Independent keys per environment |
+| Cache missing `REVOKED` status | Old key continues authenticating | Freshness bound, invalidation, emergency disable |
+| Onboarding blindly trusts client headers | Wrong principal/tenant assigned | Bootstrap identity over an authenticated channel |
+| Client stores secret in mobile/web frontend | Exposed to end users | Place HMAC shared secrets only where confidentiality can be kept |
 
-**Shared secret đòi hỏi hai bên giữ bí mật**. Nếu client là browser JavaScript chạy công khai hoặc ứng dụng mobile có mã/thiết bị do người dùng kiểm soát, việc nhúng một secret chung trong app thường **không thể bảo vệ lâu dài**. Với public client, cần cân nhắc OAuth/PKCE hoặc asymmetric keys và threat model khác. HMAC với shared secret phù hợp hơn cho server-to-server, webhook provider hoặc workload có secret storage đáng tin cậy.
+**Shared secrets require both parties to keep the secret confidential.** If the client is public browser JavaScript or a mobile app whose code/device is user-controlled, embedding a shared secret in the app typically **cannot be protected long-term**. For public clients, consider OAuth/PKCE or asymmetric keys and a different threat model. Shared-secret HMAC is better suited for server-to-server, webhook providers, or workloads with trusted secret storage.
 
-## 3. Phân biệt key ID, secret, credential, principal và authorization
+## 3. Distinguishing Key ID, Secret, Credential, Principal, and Authorization
 
-| Thành phần | Có phải bí mật? | Nhiệm vụ |
-| --- | --- | --- |
-| `clientId` | Thường không | Định danh ứng dụng/đối tác yêu cầu |
-| `keyId` | Thường không | Chọn đúng key/version ở server |
-| `secretBytes` | **Có** | Vật liệu tạo/xác minh HMAC |
-| `credentialId` | Metadata nội bộ | ID bản ghi khóa, trạng thái, audit |
-| `principal` | Danh tính được xác thực | Được tạo **sau khi HMAC/timestamp/nonce đạt** |
-| `ownerTenant` | Metadata đáng tin trong registry | Chủ sở hữu credential |
-| `requestedTenant` | Claim từ HTTP | Phải được ký và kiểm tra grant |
-| `authority/scope` | Quyền gắn với policy | Quyết định authorization tách biệt |
-| `nonce` | Không phải secret nhưng phải độc nhất | Ngăn một bằng chứng HMAC bị phát lại |
-| `signingSuite` | Metadata hợp đồng | MAC algorithm, canonicalization, digest, encoding |
+| Component | Is It Secret? | Role |
+|---|---|---|
+| `clientId` | Usually no | Identifies the requesting application/partner |
+| `keyId` | Usually no | Selects the exact key/version on the server |
+| `secretBytes` | **Yes** | Cryptographic material to compute/verify HMAC |
+| `credentialId` | Internal metadata | Key record ID, state, audit |
+| `principal` | Authenticated identity | Created **after HMAC/timestamp/nonce pass** |
+| `ownerTenant` | Trusted registry metadata | Owner of the credential |
+| `requestedTenant` | Claim from HTTP | Must be signed and checked against grants |
+| `authority/scope` | Policy-bound permissions | Drives separate authorization decisions |
+| `nonce` | Not secret, but must be unique | Prevents an HMAC proof from being replayed |
+| `signingSuite` | Contract metadata | MAC algorithm, canonicalization, digest, encoding |
 
-Một credential record có thể gồm:
+A credential record may look like:
 
 ~~~yaml
 credentialId: cred-7f31
@@ -70,89 +70,89 @@ notAfter: 2027-05-28T00:00:00Z
 approvedBy: approver-identified-in-audit
 ~~~
 
-Đây là **schema minh họa**. `secretRef` chỉ là một tham chiếu logic, không có nghĩa secret hiện diện trong YAML và không phải đường dẫn vault chuẩn của một nhà cung cấp cụ thể. Trong file cấu hình source control chỉ nên có **reference** an toàn, không có raw secret.
+This is an **illustrative schema**. `secretRef` is merely a logical reference; it does not mean the secret is present in YAML nor is it a vendor-specific vault path format. Configuration files in source control must contain only safe **references**, never raw secrets.
 
-**Một key ID không nên được tái sử dụng cho một secret khác.** Khi rotate, tạo key ID/version mới, cập nhật registry và audit. Điều đó giúp ký request rõ ràng, thu hồi từng phiên bản và điều tra truy cập.
+**A key ID should never be reused for a different secret.** When rotating, create a new key ID/version and update the registry and audit trail. This makes request signing unambiguous, enables per-version revocation, and supports access investigation.
 
-## 4. Quy trình tổng thể: từ yêu cầu đến kích hoạt
+## 4. End-to-End Workflow: From Request to Activation
 
 ~~~mermaid
 flowchart TD
-    A["Client owner yêu cầu cấp HMAC credential"] --> B["Xác minh identity + mục đích sử dụng"]
-    B --> C{"Approval và entitlement hợp lệ?"}
-    C -->|Không| Z["Từ chối, ghi audit lý do"]
-    C -->|Có| D["Tạo credential metadata trạng thái PENDING"]
-    D --> E["Sinh secret bằng CSPRNG / KMS"]
-    E --> F["Lưu secret vào vault/HSM đúng environment"]
-    F --> G["Phát hành key ID + one-time retrieval claim"]
-    G --> H["Đối tác lấy secret qua trusted channel"]
-    H --> I["Proof of possession qua challenge ký HMAC"]
-    I --> J{"Challenge HMAC + owner binding đúng?"}
-    J -->|Không| K["Không activate; có thể thu hồi"]
-    J -->|Có| L["Activate theo notBefore/policy"]
-    L --> M["Client ký request với timestamp + nonce"]
-    M --> N["Verifier exact key lookup, MAC và anti-replay"]
-    N --> O["Authorization tenant/action/resource"]
+    A["Client owner requests HMAC credential"] --> B["Verify identity + intended use"]
+    B --> C{"Approval and entitlement valid?"}
+    C -->|No| Z["Reject, audit reason"]
+    C -->|Yes| D["Create credential metadata in PENDING state"]
+    D --> E["Generate secret via CSPRNG / KMS"]
+    E --> F["Store secret in environment vault/HSM"]
+    F --> G["Issue key ID + one-time retrieval claim"]
+    G --> H["Partner retrieves secret via trusted channel"]
+    H --> I["Proof of possession via HMAC-signed challenge"]
+    I --> J{"Challenge HMAC + owner binding valid?"}
+    J -->|No| K["Do not activate; optionally revoke"]
+    J -->|Yes| L["Activate per notBefore/policy"]
+    L --> M["Client signs requests with timestamp + nonce"]
+    M --> N["Verifier exact key lookup, MAC, and anti-replay"]
+    N --> O["Authorization for tenant/action/resource"]
 ~~~
 
-Mỗi bước có một actor và dấu vết kiểm toán. **Không** coi việc tạo row trong database là đã hoàn tất cấp phát. Một credential có thể vẫn `PENDING_ACTIVATION` vì client chưa lấy secret hoặc proof of possession chưa pass.
+Each step has an actor and an audit trail. **Do not** treat inserting a database row as complete provisioning. A credential may remain `PENDING_ACTIVATION` because the client has not retrieved the secret or proof of possession has not passed.
 
-### Tối thiểu một runbook provisioning
+### Minimum Provisioning Runbook
 
-1. **Request:** ai, môi trường nào, route nào, mục đích, expected traffic và owner.
-2. **Approval:** xác minh identity và quyền yêu cầu, tránh tự cấp cho chính người phê duyệt nếu quy định yêu cầu separation of duties.
-3. **Generate:** secret độc lập, ngẫu nhiên, đúng entropy và suite.
-4. **Register:** tạo key ID mới, liên kết client/tenant, status ban đầu bị khóa.
-5. **Deliver:** gửi secret qua kênh bảo mật dùng một lần cho đúng recipient.
-6. **Confirm:** client chứng minh sở hữu secret mà không gửi ngược raw secret.
-7. **Activate:** chỉ khi ràng buộc identity, contract và policy đạt.
-8. **Test:** ký request sandbox, kiểm tra replay, proxy và 403 tenant.
-9. **Audit:** lưu actor/time/policy revision/outcome, **không lưu giá trị secret trong audit**.
-10. **Operate:** giám sát, rotation, recovery và revocation.
+1. **Request:** who, which environment, which routes, purpose, expected traffic, and owner.
+2. **Approval:** verify identity and requester authority, preventing self-approval where separation of duties is required.
+3. **Generate:** independent, random secret with proper entropy and suite.
+4. **Register:** create new key ID, link client/tenant, initial status locked.
+5. **Deliver:** send secret via one-time secure channel to the designated recipient.
+6. **Confirm:** client proves possession of the secret without sending the raw secret back.
+7. **Activate:** only when identity binding, contract, and policy pass.
+8. **Test:** sign sandbox requests, test replay, proxy, and 403 tenant isolation.
+9. **Audit:** record actor/time/policy revision/outcome; **never store secret values in audit logs**.
+10. **Operate:** monitor, rotate, recover, and revoke.
 
-## 5. Xác minh quyền yêu cầu cấp secret: bootstrap trust
+## 5. Verifying Authority to Request a Secret: Bootstrap Trust
 
-Cấp secret tạo ra **bằng chứng danh tính mới**, nên phải dựa trên một kênh đã đáng tin từ trước (*bootstrap trust*). Không thể cấp secret production chỉ vì một request có header `X-Client-Id: partner-a`: giá trị đó chưa có chữ ký và ai cũng có thể tự khai.
+Provisioning a secret creates **new identity proof**, so it must rely on a previously established trusted channel (*bootstrap trust*). You cannot issue a production secret simply because a request contains `X-Client-Id: partner-a`: that value is unsigned and anyone can declare it.
 
-Một số lựa chọn tùy hạ tầng:
+Options depending on infrastructure:
 
-- Portal quản trị với SSO/MFA, quyền `CREDENTIAL_CREATE` giới hạn theo tổ chức/client.
-- API quản trị bảo vệ bằng mTLS workload identity hoặc OAuth access token với audience và scope riêng.
-- Bước onboarding đối tác có xác minh pháp nhân/đại diện và kênh contact chính thức.
-- Cơ chế approval hai người cho credential đặc quyền hoặc production.
-- Provisioning tự động từ IAM/controller có signed workload identity, không dùng tài khoản shared admin.
+- Admin portal with SSO/MFA, with `CREDENTIAL_CREATE` permission scoped to organization/client.
+- Admin API protected by mTLS workload identity or OAuth access tokens with dedicated audience and scopes.
+- Partner onboarding verifying legal entity/representative and official contact channels.
+- Two-person approval for privileged or production credentials.
+- Automated provisioning from an IAM/controller with signed workload identity, never using shared admin accounts.
 
-**Không dùng chính credential HMAC chưa tồn tại để xác thực yêu cầu cấp credential đầu tiên.** Với rotation, client đang có credential ACTIVE có thể dùng nó để tạo yêu cầu xoay vòng, nhưng vẫn cần policy kiểm soát, proof of identity hiện hành và khả năng khẩn cấp khi khóa cũ đã bị lộ.
+**Do not use a non-existent HMAC credential to authenticate the first credential issuance request.** For rotation, a client holding an `ACTIVE` credential can use it to request rotation, but policy controls, current identity proof, and emergency handling when the old key is compromised are still required.
 
-### Policy trước khi cấp
+### Pre-Issuance Policy
 
-| Quyết định | Cần có |
-| --- | --- |
-| Chủ sở hữu | Client và tenant đáng tin từ hệ thống IAM |
-| Môi trường | Dev/staging/production, không dùng chung secret |
-| Phạm vi | Route group/API product/scope tối thiểu |
-| Suite | Một signing suite đã enabled và tương thích cả hai bên |
-| Thời hạn | notBefore/notAfter, rotation cadence, overlap policy |
-| Sức chứa | Quota/rate limit/size limit phù hợp |
-| Người quản lý | Owner, contact bảo mật, on-call |
-| Thu hồi | Ai có quyền revoke, thời hạn hiệu lực |
-| Kiểm toán | Ticket/approval ID, immutable audit event |
+| Decision | Required |
+|---|---|
+| Owner | Trusted client and tenant from IAM system |
+| Environment | Dev/staging/production, no shared secrets across envs |
+| Scope | Minimal route group/API product/scope |
+| Suite | An enabled signing suite supported by both sides |
+| Lifetime | notBefore/notAfter, rotation cadence, overlap policy |
+| Capacity | Appropriate quota/rate limit/size limit |
+| Custodians | Owner, security contact, on-call |
+| Revocation | Who can revoke, effective latency |
+| Audit | Ticket/approval ID, immutable audit event |
 
-Mặc định **least privilege**, không cấp wildcard tenant hoặc global admin scope chỉ vì tích hợp nhanh.
+Default to **least privilege**; do not grant wildcard tenants or global admin scopes just for faster integration.
 
-## 6. Sinh secret: entropy và CSPRNG
+## 6. Secret Generation: Entropy and CSPRNG
 
-HMAC được thiết kế sử dụng khóa bí mật là **chuỗi byte**. Một lựa chọn thực tế cho HMAC-SHA256 server-to-server là **32 byte ngẫu nhiên (256 bit)** từ CSPRNG, nếu phù hợp security policy và key-generation requirement của hệ thống. HMAC-SHA512 có thể dùng key dài hơn theo chính sách, nhưng **không phải cứ dùng SHA-512 là bắt buộc 64 byte**; điều quan trọng là nguồn entropy và bảo vệ khóa.
+HMAC is designed to use a secret key as a **byte sequence**. A practical choice for server-to-server HMAC-SHA256 is **32 random bytes (256 bits)** from a CSPRNG, aligned with the system's security policy and key-generation requirements. HMAC-SHA512 may use longer keys per policy, though **using SHA-512 does not strictly mandate 64 bytes**; what matters is entropy source and key protection.
 
-**Không dùng:**
+**Do not use:**
 
-- `UUID.randomUUID().toString()` làm HMAC key mặc định (UUID có cấu trúc, không tương đương một khóa ngẫu nhiên 256 bit).
-- `System.currentTimeMillis()`, số tuần tự, email, tenant ID hoặc mật khẩu có thể đoán.
-- `java.util.Random` hoặc một hash của thời gian làm nguồn entropy.
-- Secret mẫu trong tài liệu/copy-paste giữa khách hàng.
-- Cùng secret cho `dev`, `staging` và `production`.
+- `UUID.randomUUID().toString()` as a default HMAC key (UUIDs have fixed structure and are not equivalent to a 256-bit random key).
+- `System.currentTimeMillis()`, sequential numbers, emails, tenant IDs, or guessable passwords.
+- `java.util.Random` or a hash of the current time as an entropy source.
+- Sample secrets from documentation or copy-pasted across customers.
+- The same secret for `dev`, `staging`, and `production`.
 
-### Java 17: tạo byte key bằng SecureRandom
+### Java 17: Generating Key Bytes With SecureRandom
 
 ~~~java
 import java.security.SecureRandom;
@@ -172,7 +172,7 @@ final class HmacSecretGenerator {
     }
 
     String encodeForOneTimeDelivery(byte[] raw) {
-        // Base64 là encoding, KHÔNG phải encryption.
+        // Base64 is encoding, NOT encryption.
         if (raw == null || raw.length != 32) {
             throw new IllegalArgumentException("Invalid key length");
         }
@@ -181,22 +181,22 @@ final class HmacSecretGenerator {
 }
 ~~~
 
-Ví dụ dùng `SecureRandom` theo provider đã cấu hình; trong production có thể dùng cloud KMS/HSM generate API hoặc FIPS-approved DRBG theo compliance. `SecureRandom` thread safety và provider lifecycle phải được đánh giá theo deployment nhưng không tự tạo PRNG bằng một seed tự chế.
+This example uses `SecureRandom` with the configured provider; in production, a cloud KMS/HSM generate API or FIPS-approved DRBG may be used for compliance. Evaluate `SecureRandom` thread safety and provider lifecycle per deployment, and never construct a custom-seeded PRNG.
 
-Nếu dùng Base64, **32 bytes thành 44 ký tự Base64 padded**. Chiều dài chuỗi encoded không phải entropy; không được kết luận 44 ký tự có 44 byte entropy. **Base64 không mã hóa bảo mật**: ai đọc được chuỗi Base64 có thể lấy lại toàn bộ secret.
+When using Base64, **32 bytes become 44 padded Base64 characters**. The encoded string length is not its entropy; do not conclude 44 characters contain 44 bytes of entropy. **Base64 is not encryption**: anyone who reads the Base64 string recovers the full secret.
 
-### Test sinh khóa
+### Key-Generation Tests
 
-- Mỗi lần tạo phải trả đúng độ dài quy định.
-- Định dạng Base64 decode trở lại đúng bytes.
-- Không trả secret cố định từ source config.
-- Không xuất secret vào log, metrics hoặc exception.
-- Các credential khác nhau không dùng chung bytes (kiểm tra uniqueness là smoke test, không phải chứng minh entropy).
-- KMS/HSM generation failures phải dừng provisioning, không fallback sang nguồn yếu.
+- Every generation call must return the exact specified length.
+- Base64 decoding must yield the exact original bytes.
+- Never return a hardcoded secret from source config.
+- Never expose the secret in logs, metrics, or exceptions.
+- Different credentials must not share identical bytes (a uniqueness check is a smoke test, not a proof of entropy).
+- KMS/HSM generation failures must halt provisioning, never falling back to a weak source.
 
-## 7. Key material, key ID và cách đặt tên
+## 7. Key Material, Key ID, and Naming
 
-Một key ID có thể là một opaque random identifier hoặc tên có prefix giúp vận hành:
+A key ID may be an opaque random identifier or a prefixed name that aids operations:
 
 ~~~text
 partner-a-prod-k004
@@ -204,35 +204,35 @@ partner-a-stg-k002
 partner-b-prod-k001
 ~~~
 
-Những ví dụ trên **không phải security boundary**. Không tin prefix `partner-a` hay `prod` trong header như bằng chứng owner/environment; server phải tra registry và kiểm tra metadata thật.
+These examples are **not security boundaries**. Do not trust prefixes like `partner-a` or `prod` in a header as proof of owner/environment; the server must query the registry and inspect true metadata.
 
-Khuyến nghị:
+Recommendations:
 
-- Key ID duy nhất; không tái sử dụng sau revoke.
-- Không đưa secret vào key ID.
-- Không suy quyền từ key ID string pattern.
-- Chỉ bind exact key ID đến **một credential record** có secret reference, suite, client owner và status.
-- Có key fingerprint nội bộ nếu cần đối soát, nhưng fingerprint **không đủ thay secret** và không thay verify HMAC.
-- Nếu hệ thống multi-region, key IDs và policy revision được đồng bộ nhất quán theo phạm vi chấp nhận.
+- Key IDs must be unique; never reuse after revocation.
+- Never embed the secret inside the key ID.
+- Never infer permissions from key ID string patterns.
+- Bind each exact key ID to **one credential record** containing secret reference, suite, client owner, and status.
+- Maintain an internal key fingerprint if reconciliation is needed, though fingerprints **never substitute for the secret** or HMAC verification.
+- In multi-region systems, synchronize key IDs and policy revisions consistently within acceptable bounds.
 
-### Secret per client, environment và purpose
+### Secret per Client, Environment, and Purpose
 
-| Cách tổ chức | Tác động |
-| --- | --- |
-| Một secret cho mọi client | **Không nên:** mất cách ly và khó audit/revoke |
-| Một secret cho mỗi client + environment | Phù hợp cho nhiều API server-to-server |
-| Một secret cho mỗi credential/key version | Hỗ trợ rotation/overlap rõ ràng |
-| Một secret cho mỗi signing suite/key version | Tránh algorithm/key confusion |
-| Một secret chia sẻ giữa nhiều microservices | Cần threat model; blast radius lớn |
-| Secret tách theo API audience | Có thể giới hạn cross-service replay |
+| Organization Model | Impact |
+|---|---|
+| One secret for all clients | **Avoid:** breaks isolation and complicates audit/revocation |
+| One secret per client + environment | Suitable for many server-to-server APIs |
+| One secret per credential/key version | Supports clean rotation/overlap |
+| One secret per signing suite/key version | Prevents algorithm/key confusion |
+| One secret shared across microservices | Requires threat modeling; large blast radius |
+| Secrets separated by API audience | Helps limit cross-service replay |
 
-Một mô hình có thể có nhiều credentials cho một client để rotate, nhưng phải có **giới hạn số key ACTIVE cùng lúc** và theo dõi hạn cuối overlap.
+A model may allow multiple credentials per client for rotation, provided there is a **cap on simultaneous `ACTIVE` keys** and overlap deadlines are tracked.
 
-## 8. Lưu secret phía server: không dùng file source hoặc plain database
+## 8. Server-Side Secret Storage: No Source Files or Plain Databases
 
-Server cần truy cập vật liệu HMAC để tính lại expected MAC (trừ trường hợp verify qua HSM/key handle phù hợp). Do đó **không thể chỉ lưu một hash một chiều của secret như mật khẩu** rồi tự tính HMAC với nó, trừ khi giao thức đã thay đổi và client cũng dùng đúng hash đó như khóa (khi ấy hash trở thành secret mới).
+The server needs access to the HMAC key material to recompute expected MACs (unless verifying via an appropriate HSM/key handle). Therefore, **you cannot simply store a one-way hash of the secret like a password** and compute HMAC with it, unless the protocol itself changed so the client also uses that hash as its key (making the hash the new secret).
 
-Một lựa chọn triển khai phổ biến:
+A common deployment pattern:
 
 ~~~text
 Credential Registry (metadata)
@@ -250,50 +250,50 @@ Secret Manager / KMS / HSM
   access audit, rotation control, high availability
 ~~~
 
-Bảo vệ secret storage ở **rest** và **in transit**; tránh để raw secret bị xuất ra cache/snapshot/log. Secret manager phải cho server workload đúng quyền đọc secret của credential đó, không cấp quyền list/read toàn bộ kho cho mọi service.
+Protect secret storage **at rest** and **in transit**; prevent raw secrets from leaking into caches/snapshots/logs. The secret manager must grant the server workload read access solely to the required credential's secret, rather than granting list/read permissions over the entire vault to every service.
 
-### Những lỗi phổ biến
+### Common Mistakes
 
-- Lưu raw secret trong `application.yml` hoặc git.
-- Cho mọi environment dùng chung secret hoặc vault namespace.
-- Cho phép operator tra secret của mọi client bằng API debug.
-- Sao chép secret vào local Redis cache không mã hóa/không TTL.
-- Tắt encryption/TLS trong secret-manager client.
-- Dùng một `static final String HMAC_SECRET` global cho mọi tenant.
-- Log `SecretKeySpec`, env values hoặc configuration dump.
+- Storing raw secrets in `application.yml` or Git.
+- Sharing secrets or vault namespaces across environments.
+- Allowing operators to inspect any client's secret via a debug API.
+- Copying secrets into unencrypted/no-TTL local Redis caches.
+- Disabling encryption/TLS in the secret-manager client.
+- Using a global `static final String HMAC_SECRET` across all tenants.
+- Logging `SecretKeySpec`, env values, or configuration dumps.
 
-Với Java, bí mật từng đi qua `String` có thể tồn tại trong heap tới khi GC. `byte[]` có thể xóa sau khi dùng bằng `Arrays.fill(raw, (byte) 0)` nhưng **không bảo đảm** đã xóa mọi bản sao tại JVM, JCA provider, TLS buffer hoặc secret manager SDK. Quản lý lifecycle và giảm bản sao quan trọng hơn việc tuyên bố “zeroization hoàn toàn” trên managed runtime.
+In Java, secrets that pass through `String` may remain in heap memory until GC. `byte[]` arrays can be cleared after use with `Arrays.fill(raw, (byte) 0)`, though this **does not guarantee** all copies in the JVM, JCA provider, TLS buffers, or secret manager SDK are wiped. Lifecycle management and minimizing copies matter more than claiming "complete zeroization" on a managed runtime.
 
-## 9. Phân phối secret an toàn tới đúng client
+## 9. Securely Distributing Secrets to the Right Client
 
-Một shared secret phải đến được cả client và server qua kênh có xác thực và bảo mật.
+A shared secret must reach both the client and server over an authenticated, confidential channel.
 
-**Không gửi qua** chat nhóm, email thường, ticket text, file đính kèm công khai, URL query parameters hoặc monitoring dashboard. Chúng dễ bị lưu lại trong lịch sử, log truy cập, backup, browser sync hoặc screenshot.
+**Do not send via** group chat, plain email, ticket text, public attachments, URL query parameters, or monitoring dashboards. These are easily retained in history, access logs, backups, browser sync, or screenshots.
 
-Một pattern:
+One pattern:
 
-1. Admin đã được xác thực yêu cầu tạo credential cho client.
-2. Server tạo metadata PENDING và raw secret trong secure key manager.
-3. Hệ thống phát hành **one-time retrieval capability** gắn với đúng client/recipient, TTL ngắn và scope giới hạn.
-4. Người nhận đăng nhập kênh đã xác thực, mở retrieval endpoint qua TLS, có MFA/mTLS nếu policy yêu cầu.
-5. Secret được hiển thị **một lần** hoặc được trả trực tiếp qua kênh mã hóa tới secret manager phía client.
-6. Sau retrieval hoặc hết hạn, token retrieval bị thu hồi, không thể dùng lại.
-7. Client xác nhận possession bằng challenge HMAC; server activate theo policy.
+1. An authenticated admin requests credential creation for the client.
+2. The server creates `PENDING` metadata and the raw secret inside the secure key manager.
+3. The system issues a **one-time retrieval capability** bound to the designated client/recipient, with a short TTL and restricted scope.
+4. The recipient signs into the authenticated channel and opens the retrieval endpoint over TLS, with MFA/mTLS if required by policy.
+5. The secret is displayed **once** or delivered directly over an encrypted channel into the client's secret manager.
+6. After retrieval or expiration, the retrieval token is revoked and cannot be reused.
+7. The client confirms possession via an HMAC challenge; the server activates per policy.
 
-**One-time token không phải được gửi tự do qua URL.** Nếu token là bearer secret và lộ trong query/referrer/access log, cơ chế one-time có thể bị attacker chiếm trước. Ưu tiên token trong kênh authenticated, short lived, bound to user/session/workload và truyền qua body/authorization header theo thiết kế; chống replay cho chính retrieval token.
+**One-time tokens must not be passed freely in URLs.** If the token is a bearer secret exposed in query strings, referrers, or access logs, an attacker could claim the one-time retrieval first. Prefer tokens over authenticated channels, short-lived, bound to user/session/workload, and passed in the body/authorization header per design; enforce anti-replay on the retrieval token itself.
 
-### Nếu có client tự tạo secret?
+### What If the Client Generates Its Own Secret?
 
-Một số tích hợp chọn **client-generated shared secret** rồi gửi vào server qua kênh quản trị có xác thực. Điều này chỉ chấp nhận nếu có policy kiểm tra entropy, quy trình kiểm soát nguồn tạo và kênh truyền đáng tin. Thường **server-generated** dễ chuẩn hóa/audit hơn. Không mặc định chấp nhận người dùng nhập một password dễ đoán làm HMAC secret.
+Some integrations opt for a **client-generated shared secret** submitted to the server over an authenticated management channel. This is acceptable only with entropy-checking policies, generation-source controls, and a trusted transport channel. Usually **server-generated** secrets are easier to standardize and audit. Never accept an arbitrary user-entered password as an HMAC secret.
 
-### Kênh nhận phía client
+### Client-Side Receiving Channel
 
-- Client server-to-server lưu secret vào vault/secret manager của họ, không đưa vào repository.
-- Nếu dùng deployment env var, kiểm soát ai có quyền xem process environment/container inspection, CI variables và log; không coi env var là secret manager an toàn tuyệt đối.
-- Secret phải đến đúng production workload qua IAM identity đáng tin.
-- Không đưa secret vào binary SDK, browser JS bundle, mobile APK hoặc static web content.
+- Server-to-server clients store secrets in their own vault/secret manager, never in repositories.
+- If using deployment environment variables, control who can inspect process environments/containers, CI variables, and logs; do not treat env vars as a fully secure secret manager.
+- The secret must reach the right production workload via a trusted IAM identity.
+- Never embed secrets in SDK binaries, browser JS bundles, mobile APKs, or static web content.
 
-## 10. Trạng thái credential và thời điểm kích hoạt
+## 10. Credential States and Activation Timing
 
 ~~~mermaid
 stateDiagram-v2
@@ -312,23 +312,23 @@ stateDiagram-v2
     EXPIRED --> [*]
 ~~~
 
-Đây là một **state machine minh họa**. Tùy ứng dụng có thể dùng `PENDING`/`ACTIVE`/`DISABLED`/`REVOKED`/`EXPIRED`/`GRACE`, nhưng cần định nghĩa rõ **trạng thái nào được verifier phép nhận request**.
+This is an **illustrative state machine**. Applications may use `PENDING`/`ACTIVE`/`DISABLED`/`REVOKED`/`EXPIRED`/`GRACE`, provided they clearly define **which states the verifier permits to accept requests**.
 
-| Status | Cho phép verify request nghiệp vụ? | Ghi chú |
-| --- | --- | --- |
-| REQUESTED / PENDING_APPROVAL | Không | Chưa cấp credential |
-| PENDING_DELIVERY | Không | Secret đã tạo nhưng chưa tới đúng người |
-| PENDING_ACTIVATION | Không | Chưa chứng minh sở hữu |
-| ACTIVE | Có điều kiện | Vẫn phải MAC/timestamp/nonce/authz |
-| GRACE | Có điều kiện, đến hạn overlap | Chỉ cho key cũ đúng scope |
-| REVOKED | Không | Không tự kích hoạt lại |
-| EXPIRED | Không | MAC đúng vẫn bị từ chối |
+| Status | Permitted to Verify Business Requests? | Notes |
+|---|---|---|
+| REQUESTED / PENDING_APPROVAL | No | Credential not yet issued |
+| PENDING_DELIVERY | No | Secret created but not yet delivered to recipient |
+| PENDING_ACTIVATION | No | Possession not yet proven |
+| ACTIVE | Conditionally | Still requires MAC/timestamp/nonce/authz |
+| GRACE | Conditionally, until overlap ends | Only for old key within scope |
+| REVOKED | No | Never auto-reactivated |
+| EXPIRED | No | Valid MAC is still rejected |
 
-**Không tự kích hoạt** chỉ vì secret đã được tạo. Có hệ thống không thực hiện proof-of-possession riêng mà kích hoạt bằng thủ tục quản trị được xác nhận; khi đó phải mô tả rõ rủi ro và tiêu chí approval, không bịa rằng server đã chứng minh client sở hữu key.
+**Do not auto-activate** merely because the secret was created. Some systems omit a separate proof-of-possession step and activate via a verified administrative procedure; in that case, document the risk and approval criteria explicitly instead of claiming the server proved client key possession.
 
-## 11. Proof of possession: xác nhận bên nhận có secret
+## 11. Proof of Possession: Confirming the Recipient Has the Secret
 
-Sau khi client lấy key K4, có thể yêu cầu ký một challenge **không thực thi nghiệp vụ**:
+After the client retrieves key K4, it may be required to sign a **non-business challenge**:
 
 ~~~text
 challengeId: activate-7f31
@@ -339,7 +339,7 @@ expiresAt: 2026-11-28T04:15:00Z
 serverNonce: 9d5b14ee-32bf-4289-94e0-7f7319a6d1c4
 ~~~
 
-Server tạo challenge dùng một lần, bind vào đúng credential/client/activation session và channel. Client tính HMAC trên **challenge bytes đã được đặc tả**, gửi key ID và MAC, không gửi lại raw secret.
+The server generates a single-use challenge bound to the exact credential/client/activation session and channel. The client computes the HMAC over the **specified challenge bytes** and sends the key ID and MAC, without returning the raw secret.
 
 ~~~mermaid
 sequenceDiagram
@@ -348,7 +348,7 @@ sequenceDiagram
     participant V as Secret Manager
     C->>M: Authenticated enrollment + retrieve K4
     M->>V: Secure one-time access to secret
-    V-->>C: Secret qua trusted retrieval channel
+    V-->>C: Secret via trusted retrieval channel
     C->>M: Request activation challenge
     M-->>C: challengeId + nonce + audience + expiry
     C->>C: HMAC(K4, canonical challenge)
@@ -357,38 +357,38 @@ sequenceDiagram
     M-->>C: Activation accepted / rejected
 ~~~
 
-Khi thiết kế challenge, phải chống:
+When designing challenges, guard against:
 
-- Replay chính activation proof.
-- Cross-environment challenge: `staging` không activate `production`.
-- Cross-client challenge: credential A không activate B.
-- Cross-service challenge: chứng cứ activation không phải request MAC nghiệp vụ.
-- Hạ cấp suite/algorithm giữa challenge issuance và verification.
-- Timing attacks, logging raw proof/secret, expiry bypass.
+- Replaying the activation proof itself.
+- Cross-environment challenges: `staging` must not activate `production`.
+- Cross-client challenges: credential A must not activate B.
+- Cross-service challenges: activation proofs must not be valid business request MACs.
+- Suite/algorithm downgrade between challenge issuance and verification.
+- Timing attacks, logging raw proofs/secrets, and expiry bypasses.
 
-**Không xem proof-of-possession là cấp quyền tenant.** Nó chỉ chứng minh bên gửi biết K4 tại thời điểm challenge; authorization vẫn đến từ provisioning policy/registry.
+**Do not treat proof-of-possession as granting tenant permissions.** It only proves the sender holds K4 at challenge time; authorization still comes from the provisioning policy/registry.
 
-## 12. Lỗi provisioning phải fail closed
+## 12. Provisioning Failures Must Fail Closed
 
-Nếu secret manager, RNG/KMS, credential registry hoặc audit infrastructure gặp lỗi, provisioning không được “thành công một phần” theo cách làm credential ACTIVE nhưng secret không tồn tại hoặc audit thiếu.
+If the secret manager, RNG/KMS, credential registry, or audit infrastructure fails, provisioning must not "partially succeed" in a way that leaves a credential `ACTIVE` without a secret or missing audit records.
 
-| Lỗi | Hành vi khuyến nghị |
-| --- | --- |
-| SecureRandom/KMS generate failure | Dừng cấp, không dùng fallback PRNG yếu |
-| Lưu vault fail | Giữ credential inactive, cleanup metadata/secret tạm |
-| Registry write fail sau tạo secret | Reconcile/orphan cleanup, không phát hành khóa mồ côi |
-| One-time retrieval token expired | Thu hồi token, reissue token hoặc regenerate key theo policy |
-| Client chưa confirm PoP | Không activate; hết hạn phải revoke/cleanup |
-| Audit log unavailable khi policy yêu cầu audit bắt buộc | Fail provisioning hoặc dùng durable queue được đánh giá |
-| Secret manager return stale version | Không chuyển ACTIVE khi metadata và key version bất nhất |
-| Policy cache chưa cập nhật | Không quảng bá key sẵn sàng khi verifier chưa nhận state |
-| Approval bị thu hồi | Không tiếp tục issuance/activation |
+| Failure | Recommended Behavior |
+|---|---|
+| SecureRandom/KMS generate failure | Abort issuance; do not fall back to weak PRNG |
+| Vault write failure | Keep credential inactive; clean up temporary metadata/secret |
+| Registry write fails after secret creation | Reconcile/orphan cleanup; do not leave orphaned keys issued |
+| One-time retrieval token expired | Revoke token, reissue token or regenerate key per policy |
+| Client fails to confirm PoP | Do not activate; expire into revoke/cleanup |
+| Audit log unavailable when audit is mandatory | Fail provisioning or use an evaluated durable queue |
+| Secret manager returns stale version | Do not mark ACTIVE while metadata and key version mismatch |
+| Policy cache not yet updated | Do not advertise key readiness until verifiers receive state |
+| Approval revoked | Halt issuance/activation |
 
-Cần có **idempotent provisioning workflow** để retry request không tự tạo nhiều khóa ACTIVE ngoài ý muốn. Một operation ID/approval ID giúp nhận diện retry của **lệnh quản trị**, nhưng vẫn không thay thế nonce cho HTTP HMAC client.
+An **idempotent provisioning workflow** is needed so retried requests do not inadvertently create multiple `ACTIVE` keys. An operation ID/approval ID identifies retries of the **admin command**, though it never replaces HTTP HMAC client nonces.
 
-### Tính nguyên tử thực tế
+### Practical Atomicity
 
-Lưu metadata vào relational DB và secret vào vault thường **không nằm trong một giao dịch ACID duy nhất**. Dùng workflow có trạng thái:
+Storing metadata in a relational DB and secrets in a vault usually **cannot share a single ACID transaction**. Use a stateful workflow:
 
 ~~~text
 PENDING_REQUEST
@@ -400,11 +400,11 @@ PENDING_REQUEST
   -> ACTIVE
 ~~~
 
-Một reconciler có thể xử lý thao tác dang dở, thu hồi retrieval token, dọn orphan vault entries hoặc tiếp tục an toàn. **Không mở ACTIVE sớm** để che lỗi distributed transaction.
+A reconciler can handle incomplete operations, revoke retrieval tokens, clean up orphaned vault entries, or safely resume. **Never set ACTIVE prematurely** to mask distributed transaction errors.
 
-## 13. Java 17: service cấp credential, tách metadata khỏi secret
+## 13. Java 17: Credential Issuance Service Separating Metadata From Secrets
 
-Một mô hình triển khai nên tách **credential metadata**, **secret storage** và **delivery authorization**. Class dưới là kiến trúc minh họa cho bước tạo key, chưa phải endpoint hoàn chỉnh.
+An implementation model should separate **credential metadata**, **secret storage**, and **delivery authorization**. The class below illustrates the architecture of key creation and is not a complete endpoint.
 
 ~~~java
 import java.time.Clock;
@@ -429,7 +429,7 @@ record ProvisioningReceipt(
 ) {}
 
 interface CredentialRegistry {
-    // Ghi bản ghi inactive, có revision/ownership rõ.
+    // Write inactive record with explicit revision/ownership.
     void createPending(
         String credentialId, String keyId,
         CredentialRequest request,
@@ -439,8 +439,8 @@ interface CredentialRegistry {
 }
 
 interface ProtectedSecretStore {
-    // Store có encryption, least privilege và audit.
-    // Không log hoặc trả secret trong exception.
+    // Store with encryption, least privilege, and audit.
+    // Do not log or return secret in exceptions.
     String putNew(String credentialId, byte[] secret);
 
     void revokeOrDeleteOrphan(String secretRef);
@@ -465,7 +465,7 @@ final class CredentialProvisioningService {
 
     ProvisioningReceipt prepare(
             CredentialRequest req) {
-        // Điều kiện tiên quyết phải làm ở lớp quản trị:
+        // Prerequisites enforced at the admin layer:
         // - authenticated admin/workload, approved request
         // - authorized owner tenant, environment, suite
         // - idempotency/transaction/recovery policy
@@ -480,20 +480,20 @@ final class CredentialProvisioningService {
             registry.createPending(
                 credentialId, keyId, req, ref, clock.instant());
 
-            // Không trả raw secret trong receipt.
+            // Never return raw secret in the receipt.
             registry.markDeliveryReady(credentialId);
             return new ProvisioningReceipt(
                 credentialId, keyId,
                 "PENDING_DELIVERY", clock.instant());
         } catch (RuntimeException failure) {
-            // Chỉ minh họa compensation, không xóa blindly.
-            // Production cần trạng thái workflow và reconciler.
+            // Illustrative compensation only; do not delete blindly.
+            // Production requires workflow state and a reconciler.
             if (ref != null) {
                 try {
                     secretStore.revokeOrDeleteOrphan(ref);
                 } catch (RuntimeException cleanupFailure) {
-                    // Durable audit/reconciliation thay vì
-                    // swallow một secret mồ côi.
+                    // Durable audit/reconciliation instead of
+                    // swallowing an orphaned secret.
                     failure.addSuppressed(cleanupFailure);
                 }
             }
@@ -505,24 +505,24 @@ final class CredentialProvisioningService {
 }
 ~~~
 
-**Phân tích tính đúng đắn:**
+**Correctness analysis:**
 
-- `CredentialRequest` được coi là **đã qua approval ở tầng quản trị** trong ví dụ. Không được public hóa `prepare` như một API cho mọi caller chưa xác thực.
-- Receipt chỉ có metadata: `keyId` **không phải secret**.
-- Secret được giữ riêng ở `ProtectedSecretStore`. Nếu store cần mảng byte lâu hơn call, phải copy có kiểm soát; ví dụ giả định `putNew` đã xử lý đồng bộ.
-- `UUID` chỉ dùng cho **opaque IDs**, còn secret được tạo bằng `SecureRandom` riêng, **không** bằng UUID.
-- `Arrays.fill` giúp giảm thời gian giữ raw buffer nhưng không xóa chắc mọi bản sao ở JCA/vault client.
-- Compensation delete khi registry write fail có thể gây race nếu backend đã sử dụng cùng ref; production phải có **idempotent workflow, trạng thái orphan và reconciler** được thiết kế chặt. Không dùng đoạn mã như một distributed transaction tự bảo đảm atomicity.
-- Chưa có one-time delivery, proof-of-possession, optimistic locking, policy revision, audit event và operation idempotency. Những phần này phải được bổ sung trước production.
+- `CredentialRequest` is assumed to have **already passed admin-layer approval** in this example. Never expose `prepare` publicly to unauthenticated callers.
+- The receipt contains only metadata: `keyId` **is not a secret**.
+- The secret is kept separately in `ProtectedSecretStore`. If the store retains the byte array beyond the call, it must make a controlled copy; the example assumes `putNew` processes it synchronously.
+- `UUID` is used solely for **opaque IDs**, while the secret itself is generated via `SecureRandom`, **not** UUID.
+- `Arrays.fill` shortens retention of the raw buffer but does not guarantee all copies in JCA or the vault client are cleared.
+- Compensation deletion on registry write failure can race if the backend already uses the same reference; production must implement a tightly designed **idempotent workflow, orphan state, and reconciler**. Do not treat this snippet as a self-sufficient atomic distributed transaction.
+- One-time delivery, proof-of-possession, optimistic locking, policy revision, audit events, and operation idempotency are omitted here and must be added before production.
 
-### Một record không được chứa các field nguy hiểm
+### Records Must Not Contain Dangerous Fields
 
 ~~~java
-// Không nên đưa raw secret vào toString() của record
-// được controller, logger hoặc debugger ghi tự động:
+// Do not put raw secret into a record's toString()
+// which controllers, loggers, or debuggers might print automatically:
 record UnsafeCredential(String keyId, String rawSecret) {}
 
-// Nên tách response metadata và kênh one-time retrieval.
+// Separate metadata responses from the one-time retrieval channel.
 record PublicCredentialInfo(
     String keyId,
     String signingSuite,
@@ -531,11 +531,11 @@ record PublicCredentialInfo(
 ) {}
 ~~~
 
-Với các admin APIs, mặc định **không serialize secret** trong response thông thường. Endpoint nhận secret một lần cần class riêng, no-store và quyền truy cập chặt; không để generic `GET /credentials/{id}` trả key material.
+For admin APIs, default to **never serializing the secret** in standard responses. One-time retrieval endpoints need dedicated types, `no-store`, and strict access control; never allow a generic `GET /credentials/{id}` to return key material.
 
-## 14. Spring Security: bảo vệ issuance API
+## 14. Spring Security: Protecting the Issuance API
 
-Đường quản trị cấp secret phải được bảo vệ **bằng identity hiện có**, tách khỏi route HMAC của client. Ví dụ Spring Security 6 Servlet:
+Administrative paths for provisioning secrets must be protected **using existing identity**, separate from client HMAC routes. Example with Spring Security 6 Servlet:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -560,28 +560,28 @@ SecurityFilterChain credentialAdminChain(HttpSecurity http)
 }
 ~~~
 
-Đây là **một đoạn cấu hình minh họa**, cần thêm order/filter chains cho những routes khác, CSRF policy đúng deployment, scope/audience/issuer checks, approval/workflow enforcement, outbound security headers và access audit. Chỉ `hasAuthority` không thay thế **authorization theo owner tenant/client** trong service.
+This is an **illustrative configuration snippet**; you still need filter-chain ordering for other routes, deployment-appropriate CSRF policy, scope/audience/issuer checks, approval/workflow enforcement, outbound security headers, and access auditing. `hasAuthority` alone does not replace **owner tenant/client authorization** inside the service.
 
-### Thiết kế management endpoints
+### Management Endpoint Design
 
-| Hành động | HTTP ví dụ | Ai được phép? |
-| --- | --- | --- |
-| Yêu cầu credential | `POST /admin/hmac-credentials` | Client owner hoặc delegated credential admin |
-| Phê duyệt | `POST /admin/hmac-credentials/{id}/approve` | Approver độc lập theo policy |
-| Lấy secret một lần | `POST /admin/hmac-credentials/{id}/retrieve` | Recipient đã xác thực/được chỉ định |
-| Bắt đầu PoP | `POST /admin/hmac-credentials/{id}/challenge` | Đúng recipient và pending credential |
-| Gửi PoP | `POST /admin/hmac-credentials/{id}/activate` | Holder của key và session |
-| Tạo rotation | `POST /admin/hmac-credentials/{id}/rotate` | Owner/admin có grant |
-| Revoke | `POST /admin/hmac-credentials/{id}/revoke` | Security admin hoặc emergency responder |
-| Xem metadata | `GET /admin/hmac-credentials/{id}` | Owner/authorized admin, không chứa secret |
+| Action | Example HTTP | Who Is Permitted? |
+|---|---|---|
+| Request credential | `POST /admin/hmac-credentials` | Client owner or delegated credential admin |
+| Approve | `POST /admin/hmac-credentials/{id}/approve` | Independent approver per policy |
+| One-time retrieve secret | `POST /admin/hmac-credentials/{id}/retrieve` | Authenticated/designated recipient |
+| Start PoP | `POST /admin/hmac-credentials/{id}/challenge` | Designated recipient and pending credential |
+| Submit PoP | `POST /admin/hmac-credentials/{id}/activate` | Holder of key and session |
+| Initiate rotation | `POST /admin/hmac-credentials/{id}/rotate` | Authorized owner/admin |
+| Revoke | `POST /admin/hmac-credentials/{id}/revoke` | Security admin or emergency responder |
+| View metadata | `GET /admin/hmac-credentials/{id}` | Owner/authorized admin, excluding secret |
 
-Các route trên là **ví dụ thiết kế**, không phải endpoints mặc định của Spring Boot. Cần bảo vệ authorization ở **cấp record**, chống IDOR: người có `HMAC_CREDENTIAL_ADMIN` theo một tenant không được điều khiển credential tenant khác nếu chưa có grant.
+These routes are **design examples**, not default Spring Boot endpoints. Enforce **record-level authorization** to prevent IDOR: an admin with `HMAC_CREDENTIAL_ADMIN` for one tenant must not manage credentials of another tenant without explicit grants.
 
-**Không** dùng `GET` cho retrieval one-time nếu nó khiến secret bị preload/cached bởi browser/proxy. Dù dùng POST, response vẫn cần `Cache-Control: no-store`, HTTPS, no raw secret logging và bảo vệ khỏi CSRF nếu dùng cookie session.
+**Do not** use `GET` for one-time retrieval if browsers/proxies might preload or cache it. Even with `POST`, responses require `Cache-Control: no-store`, HTTPS, no raw secret logging, and CSRF protection if using cookie sessions.
 
-## 15. Khi secret đã cấp: request phải được xác thực theo canonical contract
+## 15. Once the Secret Is Issued: Requests Must Authenticate Under the Canonical Contract
 
-Cấp secret chỉ tạo điều kiện để chạy giao thức. Một hợp đồng ký minh họa:
+Provisioning a secret only enables running the protocol. An illustrative signing contract:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -592,24 +592,24 @@ partner-a
 partner-a-prod-k004
 2026-11-28T04:20:00Z
 4ebf5e86-7378-4e4c-b59c-bdbcbf1956b3
-<sha256-hex-cua-raw-body>
+<sha256-hex-of-raw-body>
 ~~~
 
-Các dòng trong ví dụ dùng LF/UTF-8, không LF cuối; digest cuối là **placeholder**, chưa phải golden vector. Hợp đồng thật phải quy định method, raw URI/query, signed header duplication/normalization, body bytes, timestamp/nonce, signature encoding và key ID.
+Lines use LF/UTF-8 with no trailing LF; the final digest is a **placeholder**, not yet a golden vector. A real contract must specify method, raw URI/query, signed header duplication/normalization, body bytes, timestamp/nonce, signature encoding, and key ID.
 
-Sau khi client lấy K4, một HTTP request hợp lệ cần thỏa:
+After the client retrieves K4, a valid HTTP request must satisfy:
 
-1. `X-Key-Id` chọn chính xác credential K4; không “thử mọi secret cho đến khi khớp”.
-2. Credential state `ACTIVE` và đúng environment/API audience.
-3. Server tính `SHA-256(rawBodyBytes)` theo contract, không parse rồi serialize lại JSON.
-4. Server dựng canonical bytes **giống client** qua proxy/gateway.
-5. HMAC-SHA256 khớp dưới **secret K4**; so sánh MAC bằng API phù hợp.
-6. Timestamp nằm trong acceptance window; nonce chưa claim.
-7. Replay store claim **nguyên tử sau khi MAC đúng**.
-8. Principal được dựng từ **registry đáng tin**, không từ header client tự khai.
-9. Authorization kiểm tra quyền tenant/action/resource độc lập.
+1. `X-Key-Id` selects exactly credential K4; never "try every secret until one matches."
+2. Credential state is `ACTIVE` and matches environment/API audience.
+3. Server computes `SHA-256(rawBodyBytes)` per contract, without parsing and re-serializing JSON.
+4. Server constructs canonical bytes **identical to the client** across proxies/gateways.
+5. HMAC-SHA256 matches under **secret K4**; MAC compared via an appropriate constant-time API.
+6. Timestamp falls within the acceptance window; nonce is unclaimed.
+7. Replay store performs an **atomic claim after MAC succeeds**.
+8. Principal is built from the **trusted registry**, never from self-declared client headers.
+9. Authorization checks tenant/action/resource permissions independently.
 
-### Java 17: primitive HMAC tham khảo
+### Java 17: Reference HMAC Primitive
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -644,7 +644,7 @@ final class HmacRequestCrypto {
         }
         if (supplied.length != 32) return false;
 
-        // Demo profile: yêu cầu Base64 chuẩn có padding.
+        // Demo profile: requires standard padded Base64.
         if (!Base64.getEncoder().encodeToString(supplied)
                 .equals(signatureBase64)) {
             return false;
@@ -656,15 +656,15 @@ final class HmacRequestCrypto {
 }
 ~~~
 
-Đây chỉ là **helper MAC**, không phải verifier hoàn chỉnh; chưa kiểm tra key status, signed bytes, replay, timeout hoặc authorization. Secret nên được lấy từ secret manager bằng reference của đúng credential và không xuất raw key ra logs. Trong gateway HSM không-exportable-key case, `compute` sẽ cần provider-specific key handle thay vì byte array.
+This is solely a **MAC helper**, not a complete verifier; it does not check key status, signed bytes, replay, timeouts, or authorization. Secrets should be retrieved from the secret manager using the credential's reference and never printed to logs. In non-exportable HSM gateway scenarios, `compute` will need a provider-specific key handle rather than a byte array.
 
-### Key material và MAC output không được nhầm
+### Key Material and MAC Output Must Not Be Confused
 
-`X-Signature` là output của HMAC, không phải shared secret. Chữ ký có thể xuất hiện trong HTTP logs và vẫn không cho biết secret nếu thuật toán/key mạnh, nhưng vẫn nên **không log full signature** vì chữ ký cùng timestamp/nonce/body có thể trở thành một signed request replayable khi bị kết hợp với payload.
+`X-Signature` is the HMAC output, not the shared secret. While signatures appearing in HTTP logs do not reveal the secret if the algorithm/key is strong, you should still **avoid logging full signatures** because a signature paired with timestamp/nonce/body can become a replayable signed request.
 
-## 16. Cấp secret mới khi rotate: không ghi đè khóa cũ
+## 16. Provisioning a New Secret on Rotation: Never Overwrite the Old Key
 
-**Rotation** là tạo key/version **mới**, đưa cho client, rồi chuyển sang dùng khóa mới theo một overlap window có kiểm soát.
+**Rotation** creates a **new** key/version, delivers it to the client, and shifts traffic over a controlled overlap window.
 
 ~~~mermaid
 sequenceDiagram
@@ -684,145 +684,145 @@ sequenceDiagram
     S-->>C: Authentication failed
 ~~~
 
-**Không đổi secret của K4 tại chỗ** khi client vẫn gửi `X-Key-Id: K4`. Nếu K4 trỏ lúc thì S4, lúc thì S5, client không biết khóa nào đang hiệu lực, request ngẫu nhiên 401 và verifier dễ phải thử nhiều secret.
+**Do not overwrite K4's secret in place** while clients still send `X-Key-Id: K4`. If K4 points to S4 at one moment and S5 at another, clients cannot tell which key is live, requests fail sporadically with 401, and verifiers are tempted to try multiple secrets.
 
-### Cách lập lịch cutover
+### Scheduling the Cutover
 
-| Giai đoạn | Server | Client | Kiểm tra |
-| --- | --- | --- | --- |
-| Chuẩn bị | Tạo K5 PENDING, vault lưu S5 | Chưa đổi | Approval + retrieval test |
-| Trao đổi | Delivery K5 an toàn | Lưu S5 vào vault của client | PoP challenge K5 pass |
-| Dual-key | K4 ACTIVE, K5 ACTIVE | Canary sử dụng K5, còn fallback K4 nếu policy cho phép | Negative tamper/replay + authz |
-| Preferred new | K5 ưu tiên, K4 GRACE | Đa số traffic dùng K5 | Metrics theo key version nội bộ |
-| Cutover | K4 REVOKED, K5 ACTIVE | Chỉ K5 | MAC K4 đúng vẫn bị reject |
-| Cleanup | Xóa/restrict raw S4 theo retention policy | Xóa S4 khỏi secret manager/client | Audit chứng minh không còn use |
+| Phase | Server | Client | Verification |
+|---|---|---|---|
+| Prepare | Create K5 `PENDING`, vault stores S5 | No change | Approval + retrieval test |
+| Exchange | Secure K5 delivery | Store S5 in client vault | K5 PoP challenge passes |
+| Dual-key | K4 `ACTIVE`, K5 `ACTIVE` | Canary uses K5, falls back to K4 if policy allows | Negative tamper/replay + authz |
+| Preferred new | K5 preferred, K4 `GRACE` | Majority of traffic uses K5 | Metrics by internal key version |
+| Cutover | K4 `REVOKED`, K5 `ACTIVE` | K5 only | Valid K4 MAC still rejected |
+| Cleanup | Delete/restrict raw S4 per retention policy | Remove S4 from client secret manager | Audit proves no remaining usage |
 
-Nếu incident cho thấy **K4 bị lộ**, không sử dụng overlap K4 dài như rotation bình thường. Có thể phải **revoke ngay** và chấp nhận downtime cho client chưa nhận K5, tùy threat model.
+If an incident shows **K4 was exposed**, do not keep a long K4 overlap as in routine rotation. You may need to **revoke immediately** and accept downtime for clients that have not yet received K5, depending on the threat model.
 
-### Khi hai key ACTIVE cùng lúc
+### When Two Keys Are ACTIVE Simultaneously
 
-Verifier chỉ dùng **key ID đã khai**, không thử key K4 nếu request khai K5 nhưng MAC sai. Với credential rotation, principal mapping và authorization scope phải nhất quán; không để K5 được cấp wildcard tenant trong khi K4 chỉ có quyền tenant-a.
+The verifier uses only the **declared key ID**; it must not try K4 if a request declares K5 with an invalid MAC. During credential rotation, principal mapping and authorization scopes must remain consistent; do not give K5 a wildcard tenant while K4 only had `tenant-a`.
 
-## 17. Khi mất secret hoặc lộ secret: thu hồi và phục hồi
+## 17. Lost or Exposed Secrets: Revocation and Recovery
 
-Sự kiện đáng nghi bao gồm:
+Suspicious events include:
 
-- Secret xuất hiện trong Git commit, CI log, stack trace, support ticket, chat.
-- Một tài khoản cloud/secret manager bị truy cập trái phép.
-- Partner owner không còn kiểm soát server/CI đã giữ secret.
-- Nhiều client bất ngờ dùng cùng key ID/secret.
-- Có signed requests từ IP/region bất thường cùng credential.
-- Secret xuất hiện trong browser/mobile public bundle.
+- Secret appearing in a Git commit, CI log, stack trace, support ticket, or chat.
+- Unauthorized access to a cloud/secret manager account.
+- Partner owner loses control of a server/CI environment holding the secret.
+- Multiple unexpected clients using the same key ID/secret.
+- Signed requests arriving from unusual IPs/regions with the credential.
+- Secret appearing in a public browser/mobile bundle.
 
-### Runbook ứng cứu
+### Incident Response Runbook
 
-1. **Triage:** xác định key ID/credential/client/tenant/environment và mức độ ảnh hưởng; không phát tán giá trị secret trong incident ticket.
-2. **Contain:** khóa credential bị ảnh hưởng tại verifier/registry; nếu nguy cơ đang diễn ra, **revoke ngay**.
-3. **Invalidate:** làm mới cache credential state/policy trên gateway/backend; kiểm tra freshness và fail closed nếu không thể xác định trạng thái.
-4. **Replace:** sinh secret **mới** và key ID mới bằng quy trình cấp phát đáng tin; không tái sử dụng secret cũ.
-5. **Redis/nonce:** bảo đảm replay guard vẫn hoạt động cho request đang bị gửi lại; không xóa nonce store như một bước “reset khóa” tùy tiện.
-6. **Audit:** điều tra access logs, provisioning approvals, retrieval events, credential use và side effects bằng metadata an toàn.
-7. **Test:** MAC K4 đúng theo old secret phải **bị reject** trên mọi gateway/node; K5 mới pass nếu đã activate.
-8. **Close:** khử secret khỏi các nơi lộ, hạn chế quyền, cải thiện runbook và theo dõi bất thường.
+1. **Triage:** identify key ID/credential/client/tenant/environment and impact; never paste the secret value into incident tickets.
+2. **Contain:** lock the affected credential in the verifier/registry; if risk is ongoing, **revoke immediately**.
+3. **Invalidate:** refresh credential state/policy caches across gateways/backends; verify freshness and fail closed if state cannot be determined.
+4. **Replace:** generate a **new** secret and new key ID using the trusted provisioning workflow; never reuse old secrets.
+5. **Redis/nonce:** ensure replay protection stays active for re-sent requests; never wipe the nonce store as an arbitrary "key reset" step.
+6. **Audit:** investigate access logs, provisioning approvals, retrieval events, credential usage, and side effects using safe metadata.
+7. **Test:** a valid K4 MAC under the old secret must be **rejected** on every gateway/node; new K5 passes if activated.
+8. **Close:** purge secret from exposed locations, tighten permissions, improve runbooks, and monitor for anomalies.
 
-**Không** coi việc xóa secret khỏi Git history là hoàn tất xử lý: nếu secret từng bị lộ, phải **revoke/rotate** dù commit được xóa. Tương tự, không chỉ xóa `X-Key-Id` khỏi discovery/portal; verifier phải từ chối key đó.
+**Do not** consider removing a secret from Git history as complete remediation: if a secret was ever exposed, **revoke/rotate** even after rewriting commits. Similarly, do not just hide `X-Key-Id` from a discovery/portal UI; the verifier itself must reject the key.
 
-### Nếu chính secret manager bị ảnh hưởng
+### If the Secret Manager Itself Was Compromised
 
-Có thể phải rotate nhiều credentials theo blast radius, khóa IAM access, audit secret reads và đánh giá khả năng attacker đã lấy material. Nếu một microservice có quyền đọc toàn bộ kho HMAC keys, blast radius lớn hơn nhiều so với một principal bị giới hạn theo tenant/client.
+Multiple credentials may need rotation based on blast radius, along with locking IAM access, rotating encryption/KMS keys, reviewing audit logs, and checking for unauthorized creations/retrievals before re-opening provisioning.
 
-## 18. Timestamp, nonce và replay trong ngày đầu vận hành
+## 18. Timestamps, Nonces, and Replay on Day One of Operations
 
-Provisioning không chỉ kết thúc ở việc secret tồn tại. Một client mới thường gây lỗi do **clock drift**, nonce reuse hoặc canonical URL mismatch.
+Provisioning does not end when a secret exists. New clients frequently cause errors due to **clock drift**, nonce reuse, or canonical URL mismatches.
 
-**Checklist tích hợp request:**
+**Request integration checklist:**
 
-- Đồng bộ NTP/clock đáng tin; timestamp format chuẩn UTC.
-- Timestamp và nonce **nằm trong signed bytes**.
-- Mỗi HTTP attempt dùng nonce mới có đủ entropy; không dùng timestamp làm nonce.
-- Replay store dùng `SET NX + TTL` hoặc primitive atomic tương đương.
-- Chỉ claim nonce **sau MAC đúng**; MAC sai không được chiếm nonce.
-- TTL bao phủ toàn bộ freshness window, bao gồm timestamp ở biên tương lai.
-- Multi-instance/gateway dùng cùng scope replay store theo contract.
-- Secret/key ID rotation không tạo replay namespace vô tình mở cửa reuse.
-- Retry sau timeout có nonce mới và **business idempotency key** riêng.
+- Sync NTP/trusted clock; standard UTC timestamp format.
+- Timestamp and nonce **included in signed bytes**.
+- Each HTTP attempt uses a fresh nonce with sufficient entropy; never use the timestamp as a nonce.
+- Replay store uses `SET NX + TTL` or equivalent atomic primitive.
+- Claim nonce only **after a valid MAC**; invalid MACs must not occupy nonces.
+- TTL covers the full freshness window, including timestamps at the future boundary.
+- Multi-instance/gateway setups share the same replay store scope per contract.
+- Secret/key ID rotation does not create a replay namespace that inadvertently permits reuse.
+- Retries after timeouts use a fresh nonce and a separate **business idempotency key**.
 
-Ví dụ Redis:
+Redis example:
 
 ~~~redis
 SET hmac:nonce:v1:<scope-digest> 1 NX PX 660000
 ~~~
 
-Với freshness window đối xứng `±5 phút`, TTL **11 phút** là một ví dụ có margin đủ cho trường hợp request được claim khi timestamp nằm ở biên tương lai, giả định clock policy tương ứng. Không coi giá trị 660000 là chuẩn cho mọi API; TTL phải được suy từ acceptance window/clock skew của hợp đồng thực.
+With a symmetric `±5 minute` freshness window, an **11-minute** TTL is an example providing margin when a request is claimed at the future timestamp boundary, assuming the corresponding clock policy. Do not treat `660000` as a universal standard for all APIs; derive TTL from the real contract's acceptance window and clock skew.
 
-**Không** triển khai `GET nonce` rồi `SET nonce` — hai request đồng thời có thể cùng qua. Redis timeout/lost ACK phải được xem là **UNKNOWN** và fail closed, không coi request là first-use.
+**Do not** implement `GET nonce` followed by `SET nonce`—two concurrent requests can both pass. Redis timeouts/lost ACKs must be treated as **UNKNOWN** and fail closed, not treated as first-use.
 
-### Retry và idempotency
+### Retries and Idempotency
 
-Một request ký bằng K4/nonce N1 đã được chấp nhận nhưng client timeout có thể đã tạo payment. Client **không nên gửi lại nguyên chữ ký N1** để mong replay guard bỏ qua. Hãy ký request mới với nonce N2 và cùng business idempotency key, để server tránh tạo thanh toán kép. Nonce bảo vệ **authentication evidence**, còn idempotency bảo vệ **business intent**.
+A request signed with K4/nonce N1 may be accepted and create a payment before the client times out. The client **must not resend the exact N1 signature** expecting the replay guard to let it through. Re-sign a new request with nonce N2 and the same business idempotency key so the server avoids creating a duplicate payment. The nonce protects **authentication evidence**, whereas idempotency protects **business intent**.
 
-## 19. Gateway/proxy: secret được đặt ở đâu?
+## 19. Gateway/Proxy: Where Does the Secret Live?
 
-Có hai kiến trúc chính.
+There are two primary architectures.
 
-### A. Gateway xác thực HMAC
+### A. Gateway Verifies HMAC
 
-Gateway có quyền dùng secret của client và kiểm tra canonical request/timestamp/nonce. Backend không nhất thiết cần raw secret client. Tuy nhiên, gateway trở thành một **trust boundary**:
+The gateway accesses the client's secret and validates canonical request/timestamp/nonce. The backend does not necessarily need the client's raw secret. However, the gateway becomes a **trust boundary**:
 
-- Gateway phải lưu secret qua IAM/vault thích hợp; không ghi key vào config file.
-- Gateway chỉ tạo trusted identity assertion sau khi auth pass.
-- Backend kiểm tra gateway peer bằng mTLS/workload identity hoặc signed internal assertion có issuer/audience/expiry/method/target/body binding.
-- Không cho client tự gửi `X-Authenticated-Client` hoặc `X-Original-URI` rồi backend tin.
-- Nếu gateway đã claim client nonce, backend không claim **lại chính nonce client** trên cùng replay key; cần internal assertion `jti`/anti-replay riêng nếu có.
+- The gateway must load secrets via appropriate IAM/vault; never hardcode keys into config files.
+- The gateway issues a trusted identity assertion only after auth passes.
+- The backend verifies the gateway peer via mTLS/workload identity or a signed internal assertion with issuer/audience/expiry/method/target/body bindings.
+- Never allow clients to send `X-Authenticated-Client` or `X-Original-URI` and have the backend trust them.
+- Once the gateway claims the client nonce, the backend must not claim **the exact same client nonce** on the same replay key; use a separate internal assertion `jti`/anti-replay if needed.
 
-### B. Backend xác thực HMAC
+### B. Backend Verifies HMAC
 
-Gateway forward signed headers/body và raw request target theo contract; backend đọc secret K4 từ trusted storage rồi verify. Gateway không nên rewrite/gzip/normalize những trường đã ký ngoài hợp đồng.
+The gateway forwards signed headers/body and raw request target per contract; the backend reads secret K4 from trusted storage and verifies. The gateway must not rewrite/gzip/normalize signed fields outside the contract.
 
-| Biến đổi proxy | Câu hỏi bắt buộc khi provision client |
-| --- | --- |
-| Public path → internal path | Client ký URI nào, verifier thấy URI nào? |
-| HTTP/2 → HTTP/1.1 | Header/canonical request có được bảo toàn? |
-| Duplicate signed headers | Proxy có từ chối ambiguity không? |
-| Query sort hoặc percent encoding | Raw query có đổi sau ký không? |
-| JSON transform | Body digest còn khớp bytes không? |
-| gzip decompress | Hợp đồng ký compressed hay decompressed bytes? |
-| TLS termination | Trust boundary của forwarded metadata là gì? |
+| Proxy Transformation | Mandatory Question When Provisioning Client |
+|---|---|
+| Public path → internal path | Which URI does the client sign, and which does the verifier see? |
+| HTTP/2 → HTTP/1.1 | Are headers and canonical request preserved? |
+| Duplicate signed headers | Does the proxy reject ambiguity? |
+| Query sorting or percent-encoding | Does raw query change after signing? |
+| JSON transformation | Does the body digest still match the bytes? |
+| gzip decompression | Does the contract sign compressed or decompressed bytes? |
+| TLS termination | What is the trust boundary of forwarded metadata? |
 
-**Kết luận vận hành:** tài liệu phát hành secret nên đi kèm **signing contract đã version hóa**, endpoint public, signing suite, header names, timestamp/nonce policy và cách xử lý proxy. Không chỉ gửi một chuỗi Base64 rồi để client tự đoán cách ký.
+**Operational conclusion:** secret issuance documentation should ship with a **versioned signing contract**, public endpoints, signing suite, header names, timestamp/nonce policy, and proxy handling rules. Never just hand over a Base64 string and leave the client to guess how to sign.
 
-## 20. Multi-tenant: cấp secret theo principal nhưng cấp quyền theo policy
+## 20. Multi-Tenant: Provision Secrets by Principal, Enforce Permissions by Policy
 
-Một client có thể có key K4 cho tenant-a nhưng muốn gọi một endpoint phục vụ tenant-b. HMAC hợp lệ chứng minh client sở hữu secret K4; **không chứng minh quyền tenant-b**.
+A client may hold key K4 for `tenant-a` yet attempt to call an endpoint targeting `tenant-b`. A valid HMAC proves the client holds secret K4; **it does not prove permission for `tenant-b`**.
 
 ~~~mermaid
 flowchart TD
-    A["Request K4 và signed tenant=b"] --> B["Lookup K4 từ registry"]
+    A["Request with K4 and signed tenant=b"] --> B["Lookup K4 from registry"]
     B --> C["Owner principal=partner-a, ownerTenant=a"]
-    C --> D{"MAC, key state, timestamp, nonce đúng?"}
-    D -->|Không| X["401 authentication"]
-    D -->|Có| E["Trusted principal partner-a"]
-    E --> F{"Grant cho tenant-b và resource/action?"}
-    F -->|Không| Y["403/404 authorization"]
-    F -->|Có| G["Business request được xử lý"]
+    C --> D{"MAC, key state, timestamp, nonce valid?"}
+    D -->|No| X["401 authentication"]
+    D -->|Yes| E["Trusted principal partner-a"]
+    E --> F{"Grant for tenant-b and resource/action?"}
+    F -->|No| Y["403/404 authorization"]
+    F -->|Yes| G["Business request processed"]
 ~~~
 
-**Mẫu sai:** đăng ký credential theo `tenantId` từ header client tự khai rồi đưa `tenantId` thẳng vào `SecurityContext` làm effective tenant. Ngay cả khi tenant header nằm trong HMAC, nó chỉ bảo vệ tính toàn vẹn của **claim do client yêu cầu**, không cấp quyền.
+**Anti-pattern:** registering a credential under a `tenantId` from a self-declared client header and placing that `tenantId` straight into `SecurityContext` as the effective tenant. Even when the tenant header is covered by HMAC, that only protects the integrity of the **client-requested claim**, not authorization.
 
-### Provisioning có ảnh hưởng authorization
+### Provisioning Affects Authorization
 
-- Credential record gắn owner client/tenant từ IAM.
-- Granted scopes gắn với approval, không từ request body tự khai.
-- Quá trình activate không tự thêm quyền cho mọi tenant.
-- Khi revoke một credential, request mới không được authenticated.
-- Khi grant tenant bị thu hồi, HMAC vẫn có thể toán học đúng nhưng authorization phải deny.
-- Audit phân biệt **credential created/activated** với **grant created/removed**.
+- Credential records bind owner client/tenant from IAM.
+- Granted scopes come from approvals, not self-declared request payloads.
+- Activation does not automatically grant access to all tenants.
+- When a credential is revoked, new requests fail authentication.
+- When a tenant grant is removed, HMAC may remain mathematically valid, yet authorization must deny.
+- Auditing distinguishes **credential created/activated** from **grant created/removed**.
 
-Key rotation cần giữ scope của client theo policy mới, không vô tình mở rộng vì migration.
+Key rotation must preserve the client's scope under current policy without accidentally expanding permissions during migration.
 
-## 21. Observability và audit không lộ secret
+## 21. Observability and Auditing Without Exposing Secrets
 
-Một sự kiện audit có thể gồm:
+An audit event may include:
 
 ~~~json
 {
@@ -839,13 +839,13 @@ Một sự kiện audit có thể gồm:
 }
 ~~~
 
-**Không** đưa `secretBytes`, one-time retrieval token, expected MAC, vault ciphertext, raw body hoặc canonical request nhạy cảm vào audit event.
+**Never** place `secretBytes`, one-time retrieval tokens, expected MACs, vault ciphertext, raw bodies, or sensitive canonical requests into audit events.
 
-Những sự kiện cần ghi có kiểm soát:
+Events to record under access control:
 
 1. `CREDENTIAL_REQUESTED`/`APPROVED`/`DENIED`.
-2. `SECRET_GENERATED`, `VAULT_STORED`, không chứa value.
-3. `ONE_TIME_RETRIEVAL_CREATED`/`CONSUMED`/`EXPIRED`, không chứa bearer token.
+2. `SECRET_GENERATED`, `VAULT_STORED`, without values.
+3. `ONE_TIME_RETRIEVAL_CREATED`/`CONSUMED`/`EXPIRED`, without bearer tokens.
 4. `PROOF_OF_POSSESSION_PASSED`/`FAILED`.
 5. `CREDENTIAL_ACTIVATED`/`ROTATED`/`GRACE_STARTED`.
 6. `CREDENTIAL_REVOKED`/`EXPIRED`.
@@ -853,124 +853,124 @@ Những sự kiện cần ghi có kiểm soát:
 8. `PROVISIONING_FAILED`/`ORPHAN_RECOVERED`.
 9. `SECRET_ACCESS_DENIED`/`UNUSUAL_READ_PATTERN`.
 
-### Metrics low cardinality
+### Low-Cardinality Metrics
 
-| Logic metric | Nhãn gợi ý | Mục tiêu |
-| --- | --- | --- |
-| `hmac.provisioning.requests` | env, result, step | Tỷ lệ cấp phát thành công |
-| `hmac.provisioning.duration` | env, step | Độ trễ từng bước |
-| `hmac.credential.state` | env, state, suite | Số credentials theo trạng thái |
-| `hmac.secret.retrieval.attempts` | env, result | Phát hiện truy xuất bất thường |
-| `hmac.credential.rotation.overlap` | env, suite | Theo dõi keys còn GRACE |
-| `hmac.authentication.attempts` | route, suite, result, reason | Theo dõi lỗi sau activation |
-| `hmac.replay.claims` | result | Theo dõi chống replay |
-| `hmac.secretmanager.errors` | dependency, reason | Incident availability |
+| Logical Metric | Suggested Labels | Goal |
+|---|---|---|
+| `hmac.provisioning.requests` | env, result, step | Provisioning success rate |
+| `hmac.provisioning.duration` | env, step | Per-step latency |
+| `hmac.credential.state` | env, state, suite | Credential count by state |
+| `hmac.secret.retrieval.attempts` | env, result | Detect anomalous retrievals |
+| `hmac.credential.rotation.overlap` | env, suite | Track keys still in GRACE |
+| `hmac.authentication.attempts` | route, suite, result, reason | Track post-activation errors |
+| `hmac.replay.claims` | result | Monitor anti-replay |
+| `hmac.secretmanager.errors` | dependency, reason | Availability incidents |
 
-Tất cả labels cần thuộc allowlist hữu hạn. **Không dùng** raw secret, key ID, client ID, tenant ID, nonce, signature, retrieval token hoặc request ID làm Prometheus labels vì cardinality/PII và khả năng lộ thông tin.
+All labels must belong to a finite allowlist. **Do not use** raw secrets, key IDs, client IDs, tenant IDs, nonces, signatures, retrieval tokens, or request IDs as Prometheus labels due to cardinality/PII and leakage risks.
 
-### Alert có hành động cụ thể
+### Actionable Alerts
 
-- Số credential PENDING_DELIVERY tăng bất thường hoặc tồn đọng quá SLA.
-- Tỷ lệ one-time retrieval thất bại tăng.
-- Secret manager/registry không khả dụng trên critical route.
-- Key đã REVOKED vẫn có **authentication accepted** trên node nào đó.
-- Key GRACE vẫn có traffic gần thời điểm cutover.
-- Số lần đọc secret ngoài workload/service identity dự kiến.
-- Credential mới ACTIVE nhưng positive synthetic HMAC request liên tục 401.
-- Replay rate tăng sau rollout, có thể do client reuse nonce hoặc filter double registration.
+- Unusual rise in `PENDING_DELIVERY` credentials or backlog exceeding SLA.
+- Increase in one-time retrieval failures.
+- Secret manager/registry unavailable on critical routes.
+- `REVOKED` key still yielding **authentication accepted** on any node.
+- `GRACE` key still receiving traffic near cutover time.
+- Secret reads outside expected workload/service identities.
+- Newly `ACTIVE` credential consistently getting 401 on positive synthetic HMAC requests.
+- Replay rate spiking after rollout (possibly client nonce reuse or double-registered filter).
 
-Alert phải đi kèm runbook, on-call owner và dữ liệu điều tra **không tiết lộ secret**.
+Alerts must link to a runbook, on-call owner, and **secret-free** investigation queries.
 
-## 22. Runbook vận hành hằng ngày: điểm kiểm soát bắt buộc
+## 22. Daily Operations Runbook: Mandatory Checkpoints
 
-| Mốc | Người/đơn vị chịu trách nhiệm | Bằng chứng hoàn thành |
-| --- | --- | --- |
-| Approval | Client owner + approver theo policy | Approval ID, environment, scope |
+| Milestone | Responsible Party | Completion Evidence |
+|---|---|---|
+| Approval | Client owner + policy approver | Approval ID, environment, scope |
 | Key generation | Credential service/KMS | Entropy source, key length, unique key ID |
 | Vault storage | Secret manager operator | Secret ref, access policy, revision |
 | Secure delivery | Client owner/management portal | Retrieval consumed, actor, TTL |
-| Activation | HMAC verifier + registry | PoP pass hoặc điều kiện policy tương đương |
-| Integration smoke | Client + security test harness | HMAC valid, wrong MAC, replay, authz |
+| Activation | HMAC verifier + registry | PoP passed or equivalent policy criteria |
+| Integration smoke | Client + security test harness | Valid HMAC, wrong MAC, replay, authz |
 | Rollout | Service on-call | Gateway/backend parity, cache freshness |
-| Rotation | Credential owner | K5 pass, K4 grace → revoked |
-| Emergency revoke | Security responder | Old key rejected all regions |
+| Rotation | Credential owner | K5 passes, K4 grace → revoked |
+| Emergency revoke | Security responder | Old key rejected across all regions |
 | Cleanup | Key-management service | Token/secret retention, orphan reconciliation |
 
-**Mọi bước phải dùng dữ liệu thuộc test/sandbox khi thử trước production.** Không “kiểm thử lại” bằng cách in secret production vào terminal hoặc CI output.
+**All steps must use test/sandbox data when testing before production.** Never "re-test" by printing production secrets into a terminal or CI output.
 
-### Một checklist onboarding partner
+### Partner Onboarding Checklist
 
-1. Xác nhận đối tác, môi trường, contact chính thức và owner.
-2. Chọn signing contract `HMAC-REQUEST-V1` hoặc suite thực tế, freeze test vectors.
-3. Chốt canonical method/URI/query/signed headers/body digest và signature encoding.
-4. Cấp key ID và secret **riêng** đúng environment.
-5. Trao đổi key material qua secure retrieval; không gửi secret trong ticket.
-6. Xác nhận partner đã lưu vào vault và hoàn thành PoP.
-7. Kích hoạt credential theo policy, scope tối thiểu, TTL/expiry và rate limits.
-8. Chạy signed request positive; server sử dụng đúng key ID và verifier.
-9. Chạy wrong-secret, body tamper và replay negative; không có side effects.
-10. Chạy tenant authorization negative riêng, không suy quyền từ MAC đúng.
-11. Test public gateway/forwarded headers và body transformations.
-12. Ghi lịch rotation, revocation contact và incident procedure.
+1. Verify partner, environment, official contact, and owner.
+2. Select signing contract `HMAC-REQUEST-V1` or live suite; freeze test vectors.
+3. Lock canonical method/URI/query/signed headers/body digest and signature encoding.
+4. Issue environment-specific **separate** key ID and secret.
+5. Exchange key material via secure retrieval; never send secrets in tickets.
+6. Confirm partner stored key in their vault and completed PoP.
+7. Activate credential per policy with least-privilege scope, TTL/expiry, and rate limits.
+8. Run positive signed request; server uses exact key ID and verifier.
+9. Run wrong-secret, body-tamper, and replay negatives; zero side effects.
+10. Run separate tenant authorization negative; do not infer permissions from valid MAC.
+11. Test public gateway/forwarded headers and body transformations.
+12. Record rotation schedule, revocation contact, and incident procedure.
 
-## 23. Bộ kiểm thử vận hành Cấp secret
+## 23. Secret Provisioning Operational Test Matrix
 
-| ID | Điều kiện | Kỳ vọng |
-| --- | --- | --- |
-| OPS-01 | Request chưa có admin identity | Không cấp |
-| OPS-02 | Admin sai tenant/owner | Deny, không tiết lộ credential |
-| OPS-03 | Approval thiếu/expired | Không sinh ACTIVE key |
-| OPS-04 | Client đúng tenant, approval đúng | Tạo PENDING metadata |
-| OPS-05 | Sinh 32-byte secret bằng CSPRNG | Độ dài/encoding đúng |
-| OPS-06 | Hai requests sinh khóa mới | Không reuse secret/key ID |
-| OPS-07 | KMS RNG fail | Fail closed, không PRNG yếu |
-| OPS-08 | Vault write fail | Không ACTIVE; reconcile orphan |
-| OPS-09 | Registry write fail sau vault put | Compensation/audit, không phát hành mồ côi |
-| OPS-10 | Retrieval token expired | Không trả secret |
-| OPS-11 | Retrieval token dùng lại | Deny, không reveal lần hai |
-| OPS-12 | Recipient sai client | Deny, không leak key existence |
-| OPS-13 | Retrieval over HTTP/no TLS | Reject tại ingress |
-| OPS-14 | Response retrieval cacheable | Test FAIL, phải no-store |
-| OPS-15 | Secret xuất hiện trong log/ticket/audit | Test FAIL |
-| OPS-16 | Activation PoP đúng | Kích hoạt nếu approval còn hợp lệ |
-| OPS-17 | PoP bằng wrong secret | Không activate |
-| OPS-18 | PoP challenge reuse | Reject replay |
-| OPS-19 | PoP challenge sai environment/audience | Reject |
-| OPS-20 | Key còn PENDING được dùng gọi API | 401/deny |
-| OPS-21 | Key ACTIVE, signed request đúng | Auth pass với nonce mới |
-| OPS-22 | Key ACTIVE, request wrong MAC | 401, không claim nonce |
-| OPS-23 | Same signed request replay | Reject; no business side effect |
-| OPS-24 | Body/URI/header bị sửa sau ký | Reject canonical mismatch |
-| OPS-25 | Key đúng nhưng sai quyền tenant | 403/404; no tenant data leak |
-| OPS-26 | K4 và K5 overlap rotation | Exact key ID lookup mỗi version |
-| OPS-27 | Client khai K5 nhưng dùng secret K4 | Reject, không fallback |
-| OPS-28 | Key K4 REVOKED, MAC vẫn đúng | Reject trên mọi node |
-| OPS-29 | Cache stale sau revoke | Fail test về revocation freshness |
-| OPS-30 | Secret manager timeout | Fail closed, không default secret |
-| OPS-31 | Gateway rewrite external/internal URI | Verify đúng signing contract |
-| OPS-32 | Client spoof `X-Authenticated-Client` | Không bypass HMAC |
-| OPS-33 | Multi-node nonce store | Atomic claim, chỉ first-use |
-| OPS-34 | Two admin retries cùng operation ID | Không tạo 2 ACTIVE credentials |
-| OPS-35 | Metadata GET trả raw secret | Test FAIL |
-| OPS-36 | Key ID bị tái sử dụng khi rotate | Test FAIL |
-| OPS-37 | Secret ở staging được dùng production | Reject |
-| OPS-38 | Browser/mobile public code chứa HMAC secret | Test FAIL |
-| OPS-39 | K5 cutover thành công, K4 vẫn GRACE quá hạn | Alert và revoke theo policy |
-| OPS-40 | One-time token ở URL query/log | Test FAIL |
-| OPS-41 | Rotation rollback sau emergency revoke | Không tự kích hoạt key cũ |
-| OPS-42 | Authorization grant bị gỡ, MAC vẫn đúng | Authn có thể pass, authz deny |
-| OPS-43 | Audit service không khả dụng | Theo audit policy, fail/durable queue, không im lặng |
-| OPS-44 | Key ACTIVE nhưng secretRef trỏ tới version khác | Reject/key state reconciliation |
-| OPS-45 | Signed request thông qua proxy HTTP/2 | Header/URI/body parity |
-| OPS-46 | Attacker thử key ID không tồn tại | Public error không tạo enumeration oracle |
-| OPS-47 | Credential đã cấp nhưng client chưa retrieve | Giữ PENDING, expiry/cleanup |
-| OPS-48 | Incident revoke K4, provision K5 | K4 deny mọi verifier; K5 chỉ pass khi activate |
+| ID | Condition | Expectation |
+|---|---|---|
+| OPS-01 | Request lacks admin identity | Do not issue |
+| OPS-02 | Admin wrong tenant/owner | Deny; do not leak credential |
+| OPS-03 | Missing/expired approval | Do not create ACTIVE key |
+| OPS-04 | Valid client/tenant and approval | Create PENDING metadata |
+| OPS-05 | Generate 32-byte secret via CSPRNG | Exact length/encoding |
+| OPS-06 | Two key-generation requests | No secret/key ID reuse |
+| OPS-07 | KMS RNG fails | Fail closed; no weak PRNG |
+| OPS-08 | Vault write fails | Not ACTIVE; reconcile orphan |
+| OPS-09 | Registry write fails after vault put | Compensation/audit; no orphaned issuance |
+| OPS-10 | Retrieval token expired | Do not return secret |
+| OPS-11 | Retrieval token reused | Deny; do not reveal a second time |
+| OPS-12 | Wrong client recipient | Deny; do not leak key existence |
+| OPS-13 | Retrieval over HTTP/no TLS | Reject at ingress |
+| OPS-14 | Retrieval response cacheable | Test FAIL; must be no-store |
+| OPS-15 | Secret appears in log/ticket/audit | Test FAIL |
+| OPS-16 | Valid activation PoP | Activate if approval still valid |
+| OPS-17 | PoP with wrong secret | Do not activate |
+| OPS-18 | PoP challenge reused | Reject replay |
+| OPS-19 | PoP challenge wrong environment/audience | Reject |
+| OPS-20 | PENDING key used to call API | 401/deny |
+| OPS-21 | ACTIVE key, valid signed request | Auth passes with fresh nonce |
+| OPS-22 | ACTIVE key, wrong MAC | 401, nonce not claimed |
+| OPS-23 | Same signed request replayed | Reject; no business side effect |
+| OPS-24 | Body/URI/header altered after signing | Reject canonical mismatch |
+| OPS-25 | Valid key but wrong tenant permission | 403/404; no tenant data leak |
+| OPS-26 | K4 and K5 rotation overlap | Exact key ID lookup per version |
+| OPS-27 | Client declares K5 but signs with K4 secret | Reject; no fallback |
+| OPS-28 | K4 REVOKED, MAC still valid | Reject across all nodes |
+| OPS-29 | Stale cache after revocation | Fail revocation freshness test |
+| OPS-30 | Secret manager timeout | Fail closed; no default secret |
+| OPS-31 | Gateway rewrites external/internal URI | Verify per signing contract |
+| OPS-32 | Client spoofs `X-Authenticated-Client` | No HMAC bypass |
+| OPS-33 | Multi-node nonce store | Atomic claim, first-use only |
+| OPS-34 | Two admin retries with same operation ID | Do not create 2 ACTIVE credentials |
+| OPS-35 | Metadata GET returns raw secret | Test FAIL |
+| OPS-36 | Key ID reused on rotation | Test FAIL |
+| OPS-37 | Staging secret used in production | Reject |
+| OPS-38 | Public browser/mobile code contains HMAC secret | Test FAIL |
+| OPS-39 | K5 cutover complete, K4 still GRACE past deadline | Alert and revoke per policy |
+| OPS-40 | One-time token in URL query/log | Test FAIL |
+| OPS-41 | Rotation rollback after emergency revoke | Do not auto-reactivate old key |
+| OPS-42 | Authorization grant removed, MAC still valid | Authn may pass, authz denies |
+| OPS-43 | Audit service unavailable | Per audit policy, fail/durable queue, never silent |
+| OPS-44 | ACTIVE key whose secretRef points to wrong version | Reject/reconcile key state |
+| OPS-45 | Signed request via HTTP/2 proxy | Header/URI/body parity |
+| OPS-46 | Attacker probes non-existent key IDs | Public error creates no enumeration oracle |
+| OPS-47 | Credential issued but client never retrieves | Keep PENDING, expire/clean up |
+| OPS-48 | Incident revokes K4, provisions K5 | K4 denied at all verifiers; K5 passes only after activation |
 
-**Không dùng một HTTP 401 duy nhất làm chứng cứ tất cả đều đúng**. Các test có positive control cần chứng minh credential thật sự ACTIVE và ký đúng, rồi thay **một biến tại một thời điểm**. Test provisioning tách khỏi test HMAC verifier và authorization, nhưng luồng E2E phải nối tất cả.
+**Do not use a single HTTP 401 as proof everything works.** Tests with positive controls must verify the credential is genuinely `ACTIVE` and validly signed, then vary **one variable at a time**. Provisioning tests are separate from HMAC verifier and authorization tests, though E2E flows must connect them all.
 
-## 24. JUnit 5: kiểm tra sinh khóa, policy và không lộ trong receipt
+## 24. JUnit 5: Testing Key Generation, Policy, and Receipt Non-Disclosure
 
-Ví dụ test sinh secret không so sánh secret bằng literal cố định:
+Example key-generation tests without comparing against hardcoded literals:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1015,9 +1015,9 @@ class HmacSecretGeneratorTest {
 }
 ~~~
 
-**Giới hạn:** test randomness ở đây chỉ phát hiện lỗi hiển nhiên như constant key hoặc sai length. Nó **không chứng minh entropy cryptographic**; cần review nguồn RNG/provider, FIPS compliance và key-generation policy.
+**Limitation:** randomness tests here only catch obvious bugs like constant keys or wrong lengths. They **do not prove cryptographic entropy**; review the RNG/provider source, FIPS compliance, and key-generation policy.
 
-### Test receipt không trả secret
+### Testing That Receipts Do Not Return Secrets
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1041,13 +1041,13 @@ class ProvisioningReceiptTest {
 }
 ~~~
 
-Trong production, nên kiểm tra **HTTP response serialization** và automatic access logs chứ không chỉ cấu trúc Java record. Một custom serializer hoặc exception message vẫn có thể làm lộ secret.
+In production, also test **HTTP response serialization** and automatic access logs rather than only the Java record structure. A custom serializer or exception message could still expose the secret.
 
-### Integration test skeleton cho activation
+### Integration Test Skeleton for Activation
 
 ~~~java
 // Pseudocode: fixtures/approvalService/provisioningClient
-// phải được dự án hiện thực.
+// must be implemented by the project.
 @Test
 void wrongProofNeverActivatesCredential() {
     var req = fixtures.approvedRequest("partner-a", "production");
@@ -1068,73 +1068,73 @@ void wrongProofNeverActivatesCredential() {
 }
 ~~~
 
-Đây là **test khung**, không phải mã biên dịch độc lập. Cần thêm tests concurrency, token one-time atomic consumption, vault errors và recovery workflow. Môi trường E2E nên có mock secret manager hoặc isolated vault tenant; không truy cập secret thật của đối tác.
+This is a **test skeleton**, not standalone compilable code. Add tests for concurrency, atomic single-use token consumption, vault errors, and recovery workflows. E2E environments should use a mock secret manager or isolated vault tenant; never access real partner secrets.
 
-## 25. Các lỗi vận hành thường gặp và cách sửa
+## 25. Common Operational Mistakes and Fixes
 
-### 25.1. Cấp secret bằng copy-paste mẫu trong wiki
+### 25.1. Provisioning Secrets by Copy-Pasting Wiki Samples
 
-**Sai:** mọi client dùng `change-me-please` hoặc `test-secret`. **Đúng:** CSPRNG sinh secret riêng, độc lập theo credential/environment, không tái sử dụng.
+**Wrong:** every client uses `change-me-please` or `test-secret`. **Right:** CSPRNG generates unique secrets per credential/environment with zero reuse.
 
-### 25.2. Dùng “mật khẩu admin” làm HMAC shared secret
+### 25.2. Using an "Admin Password" as an HMAC Shared Secret
 
-**Sai:** mật khẩu có entropy thấp, reuse qua nhiều hệ thống. **Đúng:** random byte key đúng key-generation policy, quản lý bằng vault/HSM.
+**Wrong:** passwords have low entropy and get reused across systems. **Right:** random byte keys compliant with key-generation policy, managed by vault/HSM.
 
-### 25.3. Trả secret qua GET metadata
+### 25.3. Returning Secrets in Metadata GET Responses
 
-**Sai:** UI, browser cache, reverse proxy hoặc logs có thể lưu. **Đúng:** one-time retrieval qua trusted authenticated channel, response no-store, không log body.
+**Wrong:** UI, browser caches, reverse proxies, or logs can retain them. **Right:** one-time retrieval over a trusted authenticated channel, `no-store` response, no body logging.
 
-### 25.4. Secret được cấp là tự động có quyền mọi tenant
+### 25.4. Assuming a Provisioned Secret Automatically Grants All-Tenant Access
 
-**Sai:** nhầm authentication với authorization. **Đúng:** owner principal/tenant từ registry, scopes tối thiểu, grant/resource policy kiểm tra ở mỗi request.
+**Wrong:** conflating authentication with authorization. **Right:** owner principal/tenant from registry, least-privilege scopes, grant/resource policy checked per request.
 
-### 25.5. Đưa secret vào `application.yml` rồi commit
+### 25.5. Putting Secrets in `application.yml` and Committing
 
-**Sai:** source và CI artifacts giữ secret lâu dài. **Đúng:** secretRef/IAM và secret store; nếu đã commit secret thật thì revoke/rotate.
+**Wrong:** source control and CI artifacts retain secrets indefinitely. **Right:** `secretRef`/IAM and secret store; if a real secret was committed, revoke/rotate it.
 
-### 25.6. Đổi secret nhưng giữ nguyên key ID
+### 25.6. Changing the Secret While Keeping the Same Key ID
 
-**Sai:** hai phía không biết secret nào thuộc ID đó, có thể phải thử nhiều key. **Đúng:** key ID/version mới và overlap có hạn.
+**Wrong:** neither side knows which secret belongs to that ID, tempting multi-key trial. **Right:** new key ID/version with bounded overlap.
 
-### 25.7. Không có cách revoke khẩn cấp
+### 25.7. Lacking an Emergency Revocation Mechanism
 
-**Sai:** chỉ có rotation theo lịch, secret lộ vẫn dùng được. **Đúng:** security admin có runbook revoke và kiểm tra mọi gateway/verifier đã cập nhật state.
+**Wrong:** relying solely on scheduled rotation while leaked secrets stay usable. **Right:** security admins have a revocation runbook and verify state updates across all gateways/verifiers.
 
-### 25.8. Lưu một `HMAC_SECRET` global cho tất cả
+### 25.8. Storing One Global `HMAC_SECRET` for Everyone
 
-**Sai:** không cách ly client, không có key lifecycle độc lập. **Đúng:** exact credential/key ID lookup và secret material riêng.
+**Wrong:** no client isolation and no independent key lifecycle. **Right:** exact credential/key ID lookup and isolated secret material.
 
-### 25.9. Claim nonce trước khi verify MAC
+### 25.9. Claiming Nonces Before Verifying MAC
 
-**Sai:** attacker không cần secret vẫn có thể chiếm nonce người dùng hợp lệ. **Đúng:** MAC đúng rồi mới atomic claim.
+**Wrong:** an unauthenticated attacker can exhaust valid users' nonces. **Right:** valid MAC first, then atomic claim.
 
-### 25.10. Cho gateway tin header identity do client gửi
+### 25.10. Letting the Gateway Trust Client-Sent Identity Headers
 
-**Sai:** dễ bypass verifier hoặc gán sai principal. **Đúng:** strip untrusted headers, backend xác minh gateway mTLS/signed assertion.
+**Wrong:** enables verifier bypass or principal spoofing. **Right:** strip untrusted headers; backend verifies gateway mTLS/signed assertions.
 
-### 25.11. Không kiểm tra secret storage ở client
+### 25.11. Failing to Check Client-Side Secret Storage
 
-**Sai:** client lưu key trong public JavaScript/mobile bundle. **Đúng:** chỉ provision shared secret cho workload có khả năng giữ bí mật.
+**Wrong:** client embeds the key in public JavaScript/mobile bundles. **Right:** provision shared secrets only to workloads capable of keeping them confidential.
 
-### 25.12. Cho key cũ tiếp tục ACTIVE vô thời hạn
+### 25.12. Leaving Old Keys `ACTIVE` Indefinitely
 
-**Sai:** blast radius tăng, khó đảm bảo rotation. **Đúng:** overlap hạn chế, deadline, monitor và revoke theo policy.
+**Wrong:** increases blast radius and undermines rotation guarantees. **Right:** bounded overlap, deadlines, monitoring, and policy-driven revocation.
 
-### 25.13. Không phân biệt key delivery và activation
+### 25.13. Failing to Separate Key Delivery From Activation
 
-**Sai:** một key chưa tới đúng client đã được phép gửi request. **Đúng:** PENDING/PoP hoặc thủ tục approval tương đương và audit.
+**Wrong:** a key that has not reached the intended client can already authenticate requests. **Right:** `PENDING`/PoP or equivalent approved verification procedure with auditing.
 
-### 25.14. Khi vault lỗi, tự dùng default secret
+### 25.14. Falling Back to a Default Secret on Vault Failure
 
-**Sai:** tạo credential không kiểm soát; có thể bỏ qua xác thực. **Đúng:** fail closed và reconcile.
+**Wrong:** creates uncontrolled credentials and bypasses authentication. **Right:** fail closed and reconcile.
 
-### 25.15. Debug bằng cách in full canonical request và chữ ký
+### 25.15. Debugging by Printing Full Canonical Requests and Signatures
 
-**Sai:** canonical có thể chứa sensitive query/body; signature kết hợp request có thể replay. **Đúng:** log route group, key reference nội bộ được bảo vệ, reason enum, correlation ID, không log secret/raw payload.
+**Wrong:** canonical requests may hold sensitive queries/bodies; signatures plus requests can be replayed. **Right:** log route group, protected internal key reference, reason enum, and correlation ID—never secrets or raw payloads.
 
-## 26. Tình huống thực hành: đối tác nhận secret nhưng request vẫn 401
+## 26. Practical Scenario: Partner Received the Secret, Yet Requests Return 401
 
-Một nhóm tích hợp production tạo credential cho `partner-a`:
+A production integration team provisions a credential for `partner-a`:
 
 ~~~text
 clientId: partner-a
@@ -1143,64 +1143,64 @@ suite: hmac-v1-sha256
 ownerTenant: tenant-a
 status: PENDING_ACTIVATION
 
-Client đang dùng:
-  secret từ staging
-  URI được ký: /public/v1/orders
-  URI backend nhìn thấy: /internal/orders
-  timestamp: local time, không UTC
-  nonce: timestamp theo giây
-  body: JSON được signer parse rồi serialize lại
-  retry: dùng lại nonce/signature
+Client is currently using:
+  secret from staging
+  signed URI: /public/v1/orders
+  URI seen by backend: /internal/orders
+  timestamp: local time, not UTC
+  nonce: timestamp in seconds
+  body: JSON parsed and re-serialized by signer
+  retry: reuses nonce/signature
 ~~~
 
-Một kỹ sư đề nghị “bật ACTIVE trước, bỏ body hash và nonce, gửi raw secret trong email để cùng debug”.
+An engineer suggests: "Flip it to ACTIVE first, drop the body hash and nonce, and email the raw secret to debug together."
 
-Hãy giải thích:
+Explain:
 
-1. Những lỗi nào thuộc **provisioning** chứ không phải MAC primitive?
-2. Vì sao secret staging không được chấp nhận ở production?
-3. Có nên kích hoạt khi chưa có PoP? Nếu không có PoP, thay bằng thủ tục nào được phê duyệt?
-4. Client ký external URI trong khi backend verify internal URI cần hợp đồng proxy nào?
-5. Vì sao signer serialize JSON lại có thể đổi digest?
-6. Timestamp không UTC và nonce dùng timestamp có nguy cơ gì?
-7. Vì sao retry cùng signed request phải bị chống replay?
-8. Có thể dùng same business idempotency key với nonce mới thế nào?
-9. Vì sao bật ACTIVE tạm thời không giải quyết canonical mismatch?
-10. Vì sao gửi secret qua email/ticket làm tăng blast radius?
-11. Test nào giúp chứng minh K4 đã được activate đúng mà không lộ secret?
-12. Khi HMAC đúng nhưng yêu cầu tenant-b, vì sao vẫn có thể trả 403?
+1. Which bugs belong to **provisioning** rather than the MAC primitive?
+2. Why is a staging secret rejected in production?
+3. Should it be activated without PoP? If PoP is unavailable, what approved procedure replaces it?
+4. When the client signs the external URI while the backend verifies the internal URI, what proxy contract is needed?
+5. Why can re-serializing JSON in the signer alter the digest?
+6. What risks arise from non-UTC timestamps and using timestamps as nonces?
+7. Why must retries of the same signed request be blocked by anti-replay?
+8. How can the same business idempotency key be used with a fresh nonce?
+9. Why will temporarily flipping status to `ACTIVE` not solve canonical mismatches?
+10. Why does sending the secret via email/ticket expand the blast radius?
+11. What test proves K4 is properly activated without exposing the secret?
+12. When HMAC is valid yet `tenant-b` is requested, why should `403` still be returned?
 
-**Hướng giải:** hoàn tất owner verification, secure delivery, proof of possession và activation theo policy; client dùng đúng production secret K4, contract raw URI/body và UTC timestamp/nonce unique. Giữ nguyên body digest và replay guard, không in key ra logs. Test với signed vectors độc lập, gateway E2E và tenant authorization.
+**Resolution path:** complete owner verification, secure delivery, proof of possession, and policy-compliant activation; client must switch to the real production K4 secret, raw URI/body contract, UTC timestamps, and unique nonces. Keep body digest and replay protection intact, and never print keys to logs. Verify with independent signed vectors, gateway E2E tests, and tenant authorization checks.
 
-## 27. Checklist cấp secret trước khi production
+## 27. Pre-Production Secret Provisioning Checklist
 
-- [ ] Yêu cầu issuance có client identity, tenant owner, environment, scope, suite và contact rõ.
-- [ ] Approval đúng actor/role; production hoặc high-risk credentials theo separation-of-duties policy.
-- [ ] Secret được sinh bằng CSPRNG/KMS/HSM đáng tin, đủ entropy, không dựa thời gian/UUID/password.
-- [ ] Secret độc lập theo client/credential/environment/suite khi cần; không tái sử dụng.
-- [ ] Key ID duy nhất và không tái sử dụng khi rotate; không chứa secret.
-- [ ] Credential metadata gắn owner principal/tenant, status, notBefore/notAfter, secretRef, suite và revision.
-- [ ] Raw secret chỉ ở secret manager/KMS/HSM có encryption, IAM least privilege, audit và availability plan.
-- [ ] Không commit secret vào Git, config, image, tickets, logs, APM hoặc client public code.
-- [ ] One-time retrieval được xác thực đúng recipient, có TTL, no-store và atomic single-use.
-- [ ] Retrieval token không nằm trong URL query/referrer/access log.
-- [ ] Secret được đưa tới client qua trusted channel; client giữ trong vault/secret manager riêng.
-- [ ] Credential mặc định PENDING, không được xác thực request business trước activation.
-- [ ] Proof-of-possession/challenge có audience, expiry, nonce dùng một lần và binding với credential.
-- [ ] Issuance workflow có retry idempotency, compensation/reconciler và cleanup orphan.
-- [ ] Cấp secret lỗi ở RNG/vault/registry/audit thì fail closed, không dùng default secret.
-- [ ] Canonical HMAC request contract được công bố rõ method, URI/query, signed headers/body digest và encoding.
-- [ ] HTTP verifier lookup exact key ID/secret/state, không thử mọi secret hoặc key revoked.
-- [ ] Timestamp UTC/nonce được ký, replay claim atomic sau MAC đúng, store shared khi multi-instance.
-- [ ] Gateway/proxy giữ đúng signed bytes/target; backend không tin forwarded identity header tự khai.
-- [ ] Authenticated principal đến từ registry, còn authorization tenant/action/resource chạy độc lập.
-- [ ] Client retry có nonce mới và idempotency key riêng cho nghiệp vụ.
-- [ ] Rotation tạo key ID+secret mới, overlap có hạn, cutover và revoke key cũ.
-- [ ] Emergency revoke có runbook, cache invalidation, conformance test qua mọi node/region.
-- [ ] Audit events đủ actor/time/credential/suite/outcome nhưng **không chứa secret**.
-- [ ] Metrics cardinality hữu hạn, alert key GRACE quá hạn, vault failures và revoked-key acceptance.
-- [ ] JUnit/integration/E2E gồm issuance, delivery, activation, MAC/tampering, nonce/replay, key rotation và tenant authz.
-- [ ] Mọi thử nghiệm và diễn tập dùng sandbox/test credentials, không lấy secret production đưa vào công cụ debug.
-- [ ] Người sở hữu credential biết thời hạn, quy trình revoke, contact khẩn cấp và chính sách lưu trữ/thu hồi.
+- [ ] Issuance request specifies client identity, tenant owner, environment, scope, suite, and clear contacts.
+- [ ] Approval comes from authorized actor/role; production or high-risk credentials follow separation-of-duties policy.
+- [ ] Secret is generated by a trusted CSPRNG/KMS/HSM with sufficient entropy, never derived from time/UUID/passwords.
+- [ ] Secrets are independent per client/credential/environment/suite as required; zero reuse.
+- [ ] Key ID is unique and never reused on rotation; contains no secret.
+- [ ] Credential metadata binds owner principal/tenant, status, `notBefore`/`notAfter`, `secretRef`, suite, and revision.
+- [ ] Raw secrets reside solely in secret manager/KMS/HSM with encryption, least-privilege IAM, auditing, and availability planning.
+- [ ] No secrets committed to Git, config, images, tickets, logs, APM, or public client code.
+- [ ] One-time retrieval authenticates the exact recipient, enforces TTL, sets `no-store`, and consumes atomically.
+- [ ] Retrieval tokens never appear in URL queries, referrers, or access logs.
+- [ ] Secret delivered to client over a trusted channel; client stores it in its own vault/secret manager.
+- [ ] Credential defaults to `PENDING` and cannot authenticate business requests before activation.
+- [ ] Proof-of-possession/challenge includes audience, expiry, single-use nonce, and credential binding.
+- [ ] Issuance workflow supports retry idempotency, compensation/reconciler, and orphan cleanup.
+- [ ] Provisioning failures in RNG/vault/registry/audit fail closed; never use a default secret.
+- [ ] Canonical HMAC request contract explicitly defines method, URI/query, signed headers/body digest, and encoding.
+- [ ] HTTP verifier looks up exact key ID/secret/state; never tries all secrets or accepts revoked keys.
+- [ ] UTC timestamp/nonce are signed; replay claim runs atomically after valid MAC on a shared store across instances.
+- [ ] Gateway/proxy preserves signed bytes/target; backend never trusts self-declared forwarded identity headers.
+- [ ] Authenticated principal comes from the registry, while tenant/action/resource authorization runs independently.
+- [ ] Client retries generate fresh nonces and maintain a separate business idempotency key.
+- [ ] Rotation creates a new key ID+secret, enforces bounded overlap, cuts over, and revokes the old key.
+- [ ] Emergency revocation has a runbook, cache invalidation, and conformance checks across all nodes/regions.
+- [ ] Audit events capture actor/time/credential/suite/outcome while **containing zero secrets**.
+- [ ] Metrics have bounded cardinality, alerting on overdue `GRACE` keys, vault failures, and revoked-key acceptance.
+- [ ] JUnit/integration/E2E tests cover issuance, delivery, activation, MAC/tampering, nonce/replay, key rotation, and tenant authz.
+- [ ] All testing and drills use sandbox/test credentials, never feeding production secrets into debug tools.
+- [ ] Credential custodians know expiration dates, revocation procedures, emergency contacts, and retention/revocation policies.
 
-**Cấp secret HMAC là một quy trình vận hành có trạng thái, kiểm soát danh tính và trách nhiệm**, không phải thao tác tạo chuỗi Base64. Việc cấp phát chỉ hoàn chỉnh khi secret được sinh an toàn, lưu/trao đúng người qua kênh tin cậy, kích hoạt theo policy và được kiểm chứng bằng request HMAC đầy đủ. Sau đó, mỗi request vẫn phải được ràng buộc với canonical method/URI/header/body, timestamp/nonce chống replay, key rotation/revocation và authorization độc lập.
+**HMAC secret provisioning is a stateful operational process with identity and accountability controls**, not merely generating a Base64 string. Provisioning is complete only when the secret is securely generated, stored and delivered to the right party over a trusted channel, activated per policy, and verified with complete HMAC requests. Thereafter, every request must remain bound to canonical method/URI/header/body, timestamp/nonce anti-replay, key rotation/revocation, and independent authorization.

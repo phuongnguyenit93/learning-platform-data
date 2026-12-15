@@ -1,86 +1,86 @@
-# Login anomaly trong IAM: phát hiện đăng nhập bất thường theo ngữ cảnh danh tính
+# Login Anomaly in IAM: Detecting Anomalous Logins in Identity Context
 
-> **Chương:** Identity monitoring  
-> **Bài:** Login anomaly  
+> **Chapter:** Identity monitoring  
+> **Lesson:** Login anomaly  
 > **Module:** SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE  
-> **Bối cảnh:** Theo dõi quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, cấp tài khoản/quyền đến rà soát và thu hồi. Kết nối tín hiệu từ **IdP, SSO, MFA, SCIM, RBAC/ABAC, tài khoản dịch vụ, session/token và audit** nhằm giảm quyền truy cập tồn dư.
+> **Context:** Monitoring **Joiner–Mover–Leaver (JML)** identity lifecycle management, from verification and account/permission provisioning to review and revocation. Connects signals from **IdP, SSO, MFA, SCIM, RBAC/ABAC, service accounts, sessions/tokens, and audits** to reduce residual access.
 
-## 1. Login anomaly là gì?
+## 1. What Is a Login Anomaly?
 
-Một nhân viên thường đăng nhập vào cổng nội bộ từ một máy đã được quản lý trong giờ làm việc. Hôm nay hệ thống nhận một lần đăng nhập thành công từ client chưa từng ghi nhận, sau nhiều lần MFA bị từ chối. Đây có thể là **một đăng nhập bất thường (login anomaly)**. Nhưng cũng có thể là nhân viên đang đi công tác, đổi thiết bị hoặc dùng VPN doanh nghiệp.
+An employee typically logs into the internal portal from a managed machine during business hours. Today, the system records a successful login from a never-before-seen client after multiple rejected MFA challenges. This may be **a login anomaly**. However, it could also be the employee traveling on business, changing devices, or using a corporate VPN.
 
-**Login anomaly** là **sự kiện hoặc mẫu hành vi đăng nhập khác đáng kể so với quy luật dự kiến của một danh tính, nhóm người dùng, ứng dụng hoặc môi trường**, được xác định dựa trên các tín hiệu, baseline và ngữ cảnh rủi ro đã được định nghĩa.
+A **login anomaly** is **a login event or pattern that deviates significantly from the expected norms of an identity, user group, application, or environment**, determined using defined signals, baselines, and risk context.
 
-Điều quan trọng: **bất thường không đồng nghĩa đã bị tấn công**. Một hệ thống tốt phải phát hiện để **xác minh và phản ứng phù hợp**, không gắn nhãn một người dùng là kẻ tấn công chỉ vì IP khác hoặc giờ hoạt động thay đổi.
+Critically: **anomalous does not mean compromised**. A good system detects in order to **verify and respond appropriately**, rather than labeling a user an attacker merely because an IP differs or active hours shifted.
 
-Trong IAM, login anomaly giúp trả lời:
+In IAM, login anomaly detection helps answer:
 
-- Ai hoặc account nào đang cố truy cập hệ thống?
-- Sự kiện diễn ra qua IdP, application SSO, local login hay một loại token/client authentication khác?
-- Thành công, thất bại hay bị chặn vì rủi ro/policy?
-- Tín hiệu nào khác với lịch sử hoặc chính sách dự kiến?
-- Account đang ở giai đoạn Joiner, Mover, Leaver hay đã retired?
-- Phiên/token/role nào có thể bị sử dụng sau khi authentication thành công?
-- Tài nguyên nào nhạy cảm, ai có trách nhiệm triage và evidence gì cần lưu?
-- Khi nào cần step-up MFA, block, session revoke hoặc incident response?
+- Who or which account is attempting to access the system?
+- Did the event occur via the IdP, application SSO, local login, or another token/client authentication flow?
+- Was it a success, failure, or blocked due to risk/policy?
+- Which signals differ from history or expected policy?
+- Is the account in Joiner, Mover, Leaver, or retired status?
+- Which sessions/tokens/roles could be used following successful authentication?
+- Which resources are sensitive, who is accountable for triage, and what evidence must be stored?
+- When is step-up MFA, blocking, session revocation, or incident response warranted?
 
-### 1.1. Ví dụ minh họa
+### 1.1. Illustrative Example
 
 ~~~text
-09:00  User U đăng nhập thành công trên managed laptop thường dùng
-09:02  Nhiều lần MFA challenge bị từ chối với user U
-09:03  Đăng nhập thành công từ device/browser mới
-09:05  User U yêu cầu export báo cáo tài chính
+09:00  User U logs in successfully on usual managed laptop
+09:02  Multiple MFA challenges denied for user U
+09:03  Successful login from new device/browser
+09:05  User U requests financial report export
 
-Đánh giá:
+Assessment:
   MFA denial burst + new device + sensitive action
-  Có thể cần step-up/triage, không tự kết luận account takeover
+  May warrant step-up/triage; do not jump to account takeover conclusion
 ~~~
 
-Các mốc và identity U ở trên là **dữ liệu giả lập**, không đại diện sự kiện thực.
+The timestamps and identity U above are **simulated data**, not representing real events.
 
-### 1.2. Mục tiêu bài học
+### 1.2. Lesson Objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt login anomaly với failed login, policy violation, attack indicator và confirmed account compromise.
-2. Xác định log fields, nguồn dữ liệu và trust boundary cho detection.
-3. Xây baseline cho người dùng, nhóm, ứng dụng, thiết bị, địa lý và vòng đời.
-4. Đánh giá tín hiệu impossible travel, unfamiliar device, MFA fatigue, password spray, credential stuffing và session/token misuse theo đúng giới hạn.
-5. Thiết kế risk scoring, correlation, suppression, tuning và xử lý false positives.
-6. Liên kết IdP/SSO/OIDC/SAML, PAM, RBAC/ABAC với JML và quyền nhạy cảm.
-7. Xây playbook điều tra, containment, recovery và evidence/audit.
-8. Thử nghiệm detection bằng tập dữ liệu an toàn, đánh giá false positive/false negative và cải tiến liên tục.
+1. Distinguish login anomalies from failed logins, policy violations, attack indicators, and confirmed account compromise.
+2. Identify log fields, data sources, and trust boundaries for detection.
+3. Build baselines for users, groups, applications, devices, geography, and lifecycle stages.
+4. Evaluate impossible travel, unfamiliar device, MFA fatigue, password spray, credential stuffing, and session/token misuse signals within their exact limitations.
+5. Design risk scoring, correlation, suppression, tuning, and false-positive handling.
+6. Link IdP/SSO/OIDC/SAML, PAM, and RBAC/ABAC with JML and sensitive permissions.
+7. Build playbooks for investigation, containment, recovery, and evidence/audit.
+8. Test detectors using safe datasets, evaluate false positives/negatives, and iterate continuously.
 
-## 2. Phân biệt anomaly, indicator, incident và risk
+## 2. Distinguishing Anomaly, Indicator, Incident, and Risk
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Authentication event** | Một lần thử xác thực được hệ thống ghi nhận | Login failed vì password sai |
-| **Login anomaly** | Sự kiện/mẫu khác baseline | Login lúc giờ chưa từng thấy |
-| **Threat indicator** | Tín hiệu có thể gắn với hành vi tấn công | Nhiều account bị thử từ một IP |
-| **Policy violation** | Hành vi trái quy tắc đã ban hành | Login vào admin console khi account đã disabled |
-| **Detection alert** | Kết quả rule/model cần xử lý | High-risk sign-in |
-| **Investigation case** | Tập bằng chứng được analyst triage | Case có IP, MFA, device và resource access |
-| **Security incident** | Sự cố đã/đang có khả năng ảnh hưởng an toàn cần ứng phó | Account compromise được xác nhận |
-| **False positive** | Detection đánh dấu đáng nghi nhưng hành vi hợp lệ | Người dùng đổi điện thoại có approval |
-| **False negative** | Hành vi xấu không bị phát hiện | Token hợp lệ bị lạm dụng không có login mới |
+| **Authentication event** | An authentication attempt recorded by the system | Login failed due to wrong password |
+| **Login anomaly** | Event/pattern deviating from baseline | Login at an unseen hour |
+| **Threat indicator** | Signal potentially associated with attack behavior | Many accounts probed from one IP |
+| **Policy violation** | Behavior violating enacted rules | Login to admin console while account is disabled |
+| **Detection alert** | Rule/model output requiring action | High-risk sign-in |
+| **Investigation case** | Evidence bundle triaged by an analyst | Case with IP, MFA, device, and resource access |
+| **Security incident** | Event affecting/likely affecting security requiring response | Confirmed account compromise |
+| **False positive** | Detection flagged suspicious yet behavior is legitimate | User switched phones with approval |
+| **False negative** | Bad behavior goes undetected | Valid token abused without a new login |
 
-Một login anomaly thường là **tín hiệu đầu vào**, không phải kết luận cuối cùng. Để khẳng định account takeover cần xem thêm sessions, token issuance, entitlement change, privileged actions, owner verification và evidence.
+A login anomaly is usually an **input signal**, not the final verdict. Confirming account takeover requires examining sessions, token issuance, entitlement changes, privileged actions, owner verification, and evidence.
 
-### 2.1. Một login thất bại chưa phải bất thường
+### 2.1. One Failed Login Is Not an Anomaly
 
-Người dùng gõ sai password một lần có thể bình thường. Hàng nghìn lần thất bại trên nhiều users trong cửa sổ ngắn có thể đáng chú ý. Baseline, thresholds, account sensitivity và source context quyết định.
+A user mistyping a password once can be normal. Thousands of failures across many users within a short window may be notable. Baselines, thresholds, account sensitivity, and source context decide.
 
-### 2.2. Thành công cũng cần giám sát
+### 2.2. Successes Also Require Monitoring
 
-Một attacker đã có credential hợp lệ có thể tạo ra một login **thành công** không gây nhiều thất bại trước đó. Chỉ theo dõi password failure rate sẽ bỏ sót unknown device, unusual protocol, stolen session hoặc access sau Leaver.
+An attacker holding valid credentials can generate a **successful** login without prior failures. Watching only password failure rates misses unknown devices, unusual protocols, stolen sessions, or post-Leaver access.
 
-### 2.3. Không phải mọi bất thường đều liên quan đăng nhập
+### 2.3. Not Every Anomaly Involves a Login
 
-Một OAuth access token cũ được sử dụng để truy cập API dù không xuất hiện sign-in event mới. Đây có thể là **token/session anomaly** hoặc **authorization anomaly**, liên quan identity monitoring nhưng không nên gán sai là “new login from IP”.
+An old OAuth access token is used to call an API even though no new sign-in event appears. That may be a **token/session anomaly** or **authorization anomaly**—relevant to identity monitoring, yet should not be mislabeled "new login from IP."
 
-## 3. Kiến trúc giám sát Login anomaly
+## 3. Login Anomaly Monitoring Architecture
 
 ~~~mermaid
 flowchart TD
@@ -103,38 +103,38 @@ flowchart TD
     TUNE --> DET
 ~~~
 
-Các thành phần có chức năng riêng:
+Components serve distinct functions:
 
-- **Nguồn đăng nhập:** IdP, local auth, SAML/OIDC relying parties, PAM.
-- **Nguồn định danh:** HRIS, identity governance, account status, manager/team, lifecycleVersion, service registry.
-- **Nguồn thiết bị/mạng:** endpoint management, known-device bindings, VPN, proxy, network risk.
-- **Phát hiện:** quy tắc logic, correlation, thống kê hoặc anomaly model.
-- **Phản ứng:** kiểm tra lại, MFA step-up, revoke session, block account, điều tra.
-- **Audit:** evidence, quyết định và hiệu quả sau xử lý.
+- **Login sources:** IdP, local auth, SAML/OIDC relying parties, PAM.
+- **Identity sources:** HRIS, identity governance, account status, manager/team, lifecycleVersion, service registry.
+- **Device/network sources:** endpoint management, known-device bindings, VPN, proxy, network risk.
+- **Detection:** logical rules, correlation, statistics, or anomaly models.
+- **Response:** re-verification, MFA step-up, session revocation, account blocking, investigation.
+- **Audit:** evidence, decisions, and post-handling effectiveness.
 
-### 3.1. Control plane và data plane
+### 3.1. Control Plane and Data Plane
 
-IdP có thể deny login mới, nhưng một ứng dụng vẫn chấp nhận local session hoặc access token còn hạn. Monitoring phải phân biệt:
+The IdP may deny new logins, yet an app still accepts local sessions or unexpired access tokens. Monitoring must distinguish:
 
 1. **Identity control plane:** account active/disabled, roles, policies.
-2. **Authentication plane:** signin outcome, MFA, token issuance.
+2. **Authentication plane:** sign-in outcome, MFA, token issuance.
 3. **Application/data plane:** API access, resource actions, session usage.
 
-Một rule “login after Leaver” có thể không phát hiện quyền tồn dư dùng qua **phiên đã tạo trước khi Leaver**. Cần theo dõi cả data-plane access khi rủi ro yêu cầu.
+A "login after Leaver" rule may miss residual access exercised via **sessions created before Leaver**. Monitor data-plane access where risk requires.
 
-### 3.2. Near-real-time và batch
+### 3.2. Near-Real-Time and Batch
 
-- **Near-real-time detection:** phù hợp MFA bombing, credential stuffing, privileged login bất thường.
-- **Batch analytics:** phù hợp dormant accounts, baseline dài hạn, low-frequency abuse, recertification.
-- **Periodic reconciliation:** đối chiếu inventory/role/account states với nguồn JML.
+- **Near-real-time detection:** suited for MFA bombing, credential stuffing, anomalous privileged logins.
+- **Batch analytics:** suited for dormant accounts, long-term baselines, low-frequency abuse, recertification.
+- **Periodic reconciliation:** comparing inventory/role/account states against JML sources.
 
-Không có chế độ nào thay tất cả. Rule near-real-time có thể không có đủ context tại thời điểm đầu; hỗ trợ enrichment và cập nhật case khi evidence tới trễ.
+No single mode replaces all others. Near-real-time rules may lack full initial context; support enrichment and case updates when evidence arrives late.
 
-## 4. Dữ liệu tối thiểu cho một Sign-in event
+## 4. Minimum Data for a Sign-In Event
 
-Một bản ghi cần đủ để liên kết request với **principal, kết quả xác thực, ngữ cảnh và evidence** nhưng không làm lộ credentials.
+A record must suffice to link a request with **principal, authentication result, context, and evidence** without exposing credentials.
 
-| Nhóm | Trường tiêu biểu |
+| Group | Typical Fields |
 |---|---|
 | Event | eventId, eventType, emittedAt, ingestedAt, schemaVersion |
 | Identity | principalId, principalType, tenantId, identitySource |
@@ -143,264 +143,264 @@ Một bản ghi cần đủ để liên kết request với **principal, kết q
 | Source | sourceIp, networkType, trustedProxyContext |
 | Device | trustedDeviceId, deviceManaged, deviceCompliant, clientType |
 | Geographic | derivedCountry/region, confidence, geoDbVersion |
-| Authentication | authMethod, amr/acr khi có, MFA outcome, authenticationTime |
+| Authentication | authMethod, amr/acr when available, MFA outcome, authenticationTime |
 | Session | sessionReference, tokenType, tokenIssuer, audience, tokenGrantType |
 | Risk | detectorId, detectorVersion, features, score, confidence |
 | Lifecycle | identityStatus, lifecycleVersion, effectiveAt, riskTier |
 | Correlation | requestId, correlationId, relatedEventIds, alertId |
 | Audit | evidenceRef, responseAction, reviewer, policyVersion |
 
-Không phải mọi provider có đủ tất cả trường. Thiếu thiết bị tin cậy, issuer hoặc user mapping phải được ghi là **UNKNOWN**, không tự gán SAFE.
+Not every provider supplies all fields. Missing trusted device, issuer, or user mapping must be recorded as **UNKNOWN**, never defaulted to SAFE.
 
-### 4.1. Không log secret
+### 4.1. Do Not Log Secrets
 
-Không lưu password, one-time passcode, private key, raw OAuth bearer token, refresh token, session cookie, authorization header hoặc full ID token chứa PII trong hệ thống detection. Dùng opaque references hoặc token metadata đã được xác minh từ nguồn phù hợp.
+Never store passwords, one-time passcodes, private keys, raw OAuth bearer tokens, refresh tokens, session cookies, authorization headers, or full ID tokens containing PII in detection systems. Use opaque references or verified token metadata from appropriate sources.
 
-### 4.2. Stable identity thay username
+### 4.2. Stable Identity Instead of Username
 
-Email và displayName có thể đổi hoặc tái sử dụng. Kết nối login events với **immutable principal ID + tenant + issuer/source**. Với SSO, issuer+subject thường giúp phân biệt tài khoản ngoài giữa nhiều IdP.
+Emails and displayNames can change or be reused. Join login events using **immutable principal ID + tenant + issuer/source**. For SSO, issuer+subject usually helps disambiguate external accounts across multiple IdPs.
 
-### 4.3. Client IP có thể không phải IP thực tế
+### 4.3. Client IP May Not Be the Real IP
 
-Ứng dụng sau proxy/CDN phải chọn client address theo **trusted proxy chain**. Không tin header X-Forwarded-For do client tùy ý gửi; nếu sai, attacker có thể thao túng geo/risk score.
+Applications behind proxies/CDNs must select client addresses using a **trusted proxy chain**. Never trust arbitrary client-sent X-Forwarded-For headers; otherwise attackers can manipulate geo/risk scores.
 
-### 4.4. Thời gian phải so sánh đúng
+### 4.4. Timestamps Must Be Compared Properly
 
-Dùng timestamp offset-aware/UTC cho processing; phân biệt:
+Use offset-aware/UTC timestamps for processing; distinguish:
 
-- eventTime: lúc sign-in xảy ra.
-- ingestedAt: khi pipeline nhận.
-- authTime: thời điểm người dùng được xác thực theo IdP.
-- receivedAt: thời điểm RP nhận response.
-- effectiveAt: thời điểm JML policy có hiệu lực.
+- eventTime: when the sign-in occurred.
+- ingestedAt: when the pipeline received it.
+- authTime: when the user was authenticated per the IdP.
+- receivedAt: when the RP received the response.
+- effectiveAt: when the JML policy took effect.
 
-Clock drift, delayed ingestion và retries có thể khiến sự kiện đến không theo thứ tự.
+Clock drift, delayed ingestion, and retries can cause events to arrive out of order.
 
-### 4.5. Event completeness là một thuộc tính kiểm soát
+### 4.5. Event Completeness Is a Control Property
 
-Một dashboard không có suspicious logins có thể chỉ phản ánh source chưa phát events. Theo dõi ingest lag, heartbeat, missing event rate, schema failures và source-to-sink reconciliation.
+A dashboard with zero suspicious logins might just indicate a source stopped emitting events. Track ingest lag, heartbeats, missing event rates, schema failures, and source-to-sink reconciliation.
 
-## 5. Các loại Login anomaly theo tín hiệu
+## 5. Types of Login Anomalies by Signal
 
-| Dạng | Điều bất thường | Cách có thể sai |
+| Type | What Is Anomalous | How It Can Be Wrong |
 |---|---|---|
-| **Unfamiliar location** | Vị trí IP khác thói quen | VPN, CGNAT, IP geo sai |
-| **Impossible travel** | Hai sign-ins quá gần về thời gian nhưng địa lý xa | Cloud proxy, mobile switching, inaccurate location |
-| **New device/browser** | Thiết bị/client chưa có lịch sử | Thiết bị mới, xóa cookies, privacy browser |
-| **Unusual time** | Sign-in ngoài baseline làm việc | Ca đêm, on-call, travel |
-| **Password spray** | Nhiều accounts có password failures từ một nguồn | Proxy công ty chung |
-| **Credential stuffing** | Tỷ lệ thử credentials tự động cao | Traffic do security test cho phép |
-| **MFA fatigue / push bombing** | Nhiều challenges/denials rồi một approval | User thao tác nhầm/notification issue |
-| **Protocol anomaly** | Legacy auth hoặc flow không thường dùng | Migration/tool compatibility |
-| **New app/resource** | Client truy cập app nhạy cảm chưa từng dùng | Job mới, quyền mới hợp lệ |
-| **Privileged sign-in anomaly** | Admin đăng nhập khác điều kiện cho phép | Emergency/JIT window được duyệt |
-| **Dormant identity reactivated** | Account lâu không dùng bất ngờ login | Quay lại dự án có approval |
-| **Post-Leaver sign-in** | Login attempt sau cutoff | Sync delay, stale credential, local login |
-| **Session/token anomaly** | Token được dùng không có auth context phù hợp | Token refresh, legitimate SSO, log coverage |
-| **Service credential anomaly** | Workload identity dùng từ runtime khác | Deployment migration được duyệt |
+| **Unfamiliar location** | IP location differs from habits | VPN, CGNAT, inaccurate IP geo |
+| **Impossible travel** | Two sign-ins too close in time yet geographically distant | Cloud proxy, mobile switching, inaccurate location |
+| **New device/browser** | Device/client lacks history | New device, cleared cookies, privacy browser |
+| **Unusual time** | Sign-in outside work baseline | Night shift, on-call, travel |
+| **Password spray** | Multiple accounts with password failures from one source | Shared corporate proxy |
+| **Credential stuffing** | High rate of automated credential trials | Authorized security test traffic |
+| **MFA fatigue / push bombing** | Multiple challenges/denials followed by approval | User misclick/notification issue |
+| **Protocol anomaly** | Legacy auth or uncommon flow | Migration/tool compatibility |
+| **New app/resource** | Client accesses sensitive app never used before | New job, valid new permission |
+| **Privileged sign-in anomaly** | Admin logs in outside allowed conditions | Approved emergency/JIT window |
+| **Dormant identity reactivated** | Long-unused account suddenly logs in | Approved project return |
+| **Post-Leaver sign-in** | Login attempt after cutoff | Sync delay, stale credential, local login |
+| **Session/token anomaly** | Token used without matching auth context | Token refresh, legitimate SSO, log coverage |
+| **Service credential anomaly** | Workload identity used from different runtime | Approved deployment migration |
 
-### 5.1. Signal đơn lẻ vs phối hợp
+### 5.1. Single Signal vs Combined Signals
 
-Một IP lạ có thể low confidence. IP lạ **kèm** MFA denials, new device, OAuth consent bất thường và lần export dữ liệu đầu tiên có thể nâng độ ưu tiên điều tra. Correlation cần thời gian, principal ID và user/asset context đáng tin.
+An unfamiliar IP may be low confidence. An unfamiliar IP **paired with** MFA denials, a new device, unusual OAuth consent, and a first-ever data export can elevate investigation priority. Correlation requires time, principal IDs, and trustworthy user/asset context.
 
-### 5.2. Tách anomaly score và risk impact
+### 5.2. Separate Anomaly Score from Risk Impact
 
-Một hành vi cực kỳ hiếm trên account chỉ có quyền đọc tài liệu công khai có impact khác với hành vi ít hiếm hơn trên cloud organization-admin. Risk-based decision cần xét **likelihood/confidence** và **business impact** riêng.
+An extremely rare action on an account holding only public-doc read rights has different impact from a moderately rare action on a cloud organization-admin. Risk-based decisions must evaluate **likelihood/confidence** and **business impact** separately.
 
-### 5.3. Unknown không mặc định malicious hoặc safe
+### 5.3. Unknown Defaults Neither to Malicious nor Safe
 
-Nếu device telemetry trống, không tự coi thiết bị là unmanaged hoặc compliant. Có thể đánh giá mức assurance thấp hơn và yêu cầu step-up tùy chính sách, nhưng phải ghi rõ sự thiếu dữ liệu.
+If device telemetry is blank, do not assume the device is unmanaged or compliant. You may assign lower assurance and require step-up depending on policy, yet you must explicitly note the missing data.
 
-## 6. Impossible travel: cách hiểu và những giới hạn
+## 6. Impossible Travel: Interpretation and Limitations
 
-**Impossible travel** thường được tính khi hai sign-ins cùng principal được định vị từ IP ở hai địa điểm cách xa mà khoảng thời gian giữa chúng không đủ để di chuyển vật lý theo giả định.
+**Impossible travel** is typically calculated when two sign-ins for the same principal geolocate from IPs in distant places where the elapsed time is insufficient for physical travel under given assumptions.
 
-### 6.1. Mô hình đánh giá đơn giản
+### 6.1. Simple Evaluation Model
 
 ~~~text
 User U:
-  Sign-in A: 09:00, IP geo gần Tokyo
-  Sign-in B: 09:20, IP geo gần Singapore
+  Sign-in A: 09:00, IP geo near Tokyo
+  Sign-in B: 09:20, IP geo near Singapore
 
-Tín hiệu:
-  Khoảng cách lớn so với khoảng thời gian
-  Nhưng cả hai vị trí là IP-derived, có sai số
+Signal:
+  Large distance relative to time interval
+  Yet both locations are IP-derived, with error margins
 
-Cần kiểm tra:
+Must check:
   Cloud proxy / VPN / corporate egress?
-  Location confidence và IP classification?
-  Hai sign-ins là interactive hay token refresh?
-  Thời gian được ghi nhận ở cùng time basis?
-  Có device/session continuity hay MFA anomaly?
+  Location confidence and IP classification?
+  Are both sign-ins interactive or token refreshes?
+  Were timestamps recorded on the same time basis?
+  Is there device/session continuity or MFA anomaly?
 ~~~
 
-Các vị trí chỉ minh họa; **IP geolocation không chứng minh chính xác người dùng đang ở địa điểm đó**.
+Locations are illustrative only; **IP geolocation does not prove the user's exact physical location**.
 
-### 6.2. Công thức trực giác
+### 6.2. Intuitive Formula
 
-Với khoảng cách địa lý ước lượng d giữa hai IP locations và khoảng thời gian Δt:
+Given estimated geographic distance d between two IP locations and time interval Δt:
 
 \[
-v_{\mathrm{ước\ tính}} = \frac{d}{\Delta t}
+v_{\mathrm{estimated}} = \frac{d}{\Delta t}
 \]
 
-Một v quá lớn có thể là detection signal. Nhưng d/Δt chỉ có ý nghĩa khi hai điểm đại diện đáng tin cho vị trí người; với cloud egress, VPN hoặc proxy toàn cầu, công thức có thể tạo nhiều false positives.
+An excessively large v can be a detection signal. However, d/Δt is meaningful only when both points reliably represent human locations; with cloud egress, VPNs, or global proxies, the formula can generate many false positives.
 
-### 6.3. Loại nguồn gây nhiễu
+### 6.3. Sources of Noise
 
-- VPN tunnel qua trung tâm ở quốc gia khác.
-- Corporate ZTNA/SASE egress đổi vị trí.
-- Carrier NAT và mobile network.
-- IP blocks geolocation chưa cập nhật.
-- Cloud-hosted login agent hoặc automation.
-- Sign-in không tương tác, refresh token hoặc federated redirect bị ghi là login mới.
-- Shared IP, time skew hoặc duplicated events.
+- VPN tunnels terminating through hubs in other countries.
+- Corporate ZTNA/SASE egress shifting locations.
+- Carrier NAT and mobile networks.
+- Outdated IP block geolocation databases.
+- Cloud-hosted login agents or automation.
+- Non-interactive sign-ins, token refreshes, or federated redirects logged as new logins.
+- Shared IPs, time skew, or duplicated events.
 
-### 6.4. Không xử lý bằng “khóa account ngay lập tức” một cách máy móc
+### 6.4. Do Not Handle by Mechanical "Immediate Account Lockout"
 
-Cần risk policy. Với user thường, có thể yêu cầu step-up và triage. Với privileged account cộng các tín hiệu mạnh, có thể tạm chặn phiên/token theo quy trình sự cố. Luôn có phương án cho legitimate travel/on-call để tránh gây outage hoặc ngăn quyền truy cập khẩn cấp.
+A risk policy is required. For regular users, step-up and triage may apply. For privileged accounts paired with strong signals, temporarily revoking sessions/tokens per incident process may apply. Always maintain paths for legitimate travel/on-call to prevent outages or blocking emergency access.
 
-### 6.5. Từ geographic alert tới investigation
+### 6.5. From Geographic Alert to Investigation
 
-Kết hợp device continuity, passkey/credential details không nhạy cảm, MFA events, sign-in source, privileged grants, access to sensitive resources và user verification qua kênh đáng tin. Không hỏi người dùng gửi password hoặc mã OTP để chứng minh danh tính.
+Combine device continuity, non-sensitive passkey/credential details, MFA events, sign-in source, privileged grants, sensitive resource access, and user verification via a trusted channel. Never ask users to send passwords or OTP codes to prove identity.
 
-## 7. Phát hiện password spray và credential stuffing
+## 7. Detecting Password Spray and Credential Stuffing
 
-Hai kiểu tấn công có thể cùng tạo authentication failures nhưng có mẫu hành vi khác.
+Both attack patterns can generate authentication failures yet exhibit different behavioral patterns.
 
-### 7.1. Password spray
+### 7.1. Password Spray
 
-Password spray thường là thử **một hoặc vài mật khẩu phổ biến trên nhiều accounts**, nhằm tránh ngưỡng khóa từng user.
+Password spray typically tries **one or a few common passwords across many accounts** to stay below per-user lockout thresholds.
 
-Một detection ở mức khái niệm:
+A conceptual detection:
 
 ~~~text
-Trong cửa sổ T:
-  nhiều distinct principals có password failures
-  từ một nguồn hoặc tập nguồn có liên hệ
-  với tỷ lệ thành công thấp
-  và hành vi không phù hợp expected automation
+Within window T:
+  multiple distinct principals have password failures
+  from a source or set of related sources
+  with a low success rate
+  and behavior inconsistent with expected automation
 
-Tăng risk nếu:
-  target gồm admin hoặc dormant accounts
-  xuất hiện ngay sau một đợt password reset
-  có một account success sau nhiều failures cùng chiến dịch
+Increase risk if:
+  targets include admin or dormant accounts
+  occurs right after a password reset wave
+  one account succeeds after multiple failures in the same campaign
 ~~~
 
-### 7.2. Credential stuffing
+### 7.2. Credential Stuffing
 
-Credential stuffing thường tự động thử nhiều cặp username/password bị lộ. Một source có thể phân tán qua nhiều IP và user-agents; chỉ rate-limit theo một IP không đủ.
+Credential stuffing typically automates trying many leaked username/password pairs. A single campaign can distribute across many IPs and user-agents; rate-limiting per single IP is insufficient.
 
-Tín hiệu bổ trợ: distributed attempts, low success ratio, many accounts, unusual client fingerprints, recent credential compromise evidence nếu có nguồn hợp pháp và tin cậy.
+Supporting signals: distributed attempts, low success ratio, many accounts, unusual client fingerprints, recent credential compromise evidence if from lawful trusted sources.
 
-### 7.3. Account lockout có thể trở thành DoS
+### 7.3. Account Lockout Can Become a DoS
 
-Nếu khóa mỗi user sau vài failures từ Internet, attacker có thể cố tình khóa hàng loạt accounts. Thay vì chỉ dùng hard lockout, cân nhắc adaptive rate limits, risk-based challenges, bot controls, passwordless/passkeys và escalation theo policy.
+If every user is locked after a few Internet failures, attackers can intentionally lock out mass accounts. Instead of hard lockouts alone, consider adaptive rate limits, risk-based challenges, bot controls, passwordless/passkeys, and policy-based escalation.
 
-### 7.4. Không gọi mọi burst là attack
+### 7.4. Do Not Call Every Burst an Attack
 
-Một misconfigured application retry dùng password cũ có thể tạo nhiều failures. Detection cần phân loại service accounts vs human, client app, failure reason và approved security tests để tránh gây outage.
+A misconfigured application retrying an old password can create many failures. Detection must classify service accounts vs humans, client apps, failure reasons, and approved security tests to avoid outages.
 
-### 7.5. Password spray sau Leaver
+### 7.5. Password Spray After Leaver
 
-Một Leaver account đã disabled vẫn bị thử login có thể cho thấy attackers quét credentials cũ, nhưng không chứng minh identity có thể truy cập được. Đánh giá thêm nếu local SaaS login vẫn tồn tại hoặc access token cũ tiếp tục được chấp nhận.
+A disabled Leaver account still receiving login attempts may show attackers scanning old credentials, yet does not prove the identity can access systems. Check further whether local SaaS logins still exist or old access tokens continue being accepted.
 
-## 8. MFA anomaly, fatigue và step-up abuse
+## 8. MFA Anomalies, Fatigue, and Step-Up Abuse
 
-MFA tăng assurance nhưng cũng tạo tín hiệu bảo mật hữu ích khi có mẫu challenges bất thường.
+MFA increases assurance yet also produces useful security signals when abnormal challenge patterns occur.
 
-### 8.1. Những mẫu nên chú ý
+### 8.1. Patterns to Watch
 
-| Tín hiệu | Diễn giải có thể | Kiểm tra thêm |
+| Signal | Possible Interpretation | Additional Checks |
 |---|---|---|
-| Nhiều MFA prompts trong thời gian ngắn | Push bombing hoặc retry lỗi | User context, client/request IDs |
-| Nhiều denials rồi một approval | Có thể fatigue/social engineering | Device/session và actor verification |
-| Đổi MFA method ngay trước privileged sign-in | Có thể enrollment takeover | Approval, recovery process |
-| MFA bypass theo exception | Có thể cấu hình sai | Policy, reason, expiry |
-| Không thấy MFA ở admin login | Auth path không qua expected step-up | amr/acr/policy decision |
-| Đăng nhập với authentication method mới | Có thể user migration hợp lệ | Device enrollment, owner |
-| Nhiều failed recovery attempts | Nguy cơ recovery abuse | Recovery policy/actor |
+| Many MFA prompts in short span | Push bombing or retry bug | User context, client/request IDs |
+| Many denials then one approval | Possible fatigue/social engineering | Device/session and actor verification |
+| MFA method changed right before privileged sign-in | Possible enrollment takeover | Approval, recovery process |
+| MFA bypassed via exception | Potential misconfiguration | Policy, reason, expiry |
+| No MFA seen on admin login | Auth path skipped expected step-up | amr/acr/policy decision |
+| Login with new authentication method | Possible valid user migration | Device enrollment, owner |
+| Many failed recovery attempts | Risk of recovery abuse | Recovery policy/actor |
 
-### 8.2. MFA prompt count không đủ
+### 8.2. MFA Prompt Count Alone Is Insufficient
 
-Một user làm mới nhiều browser tabs hoặc có kết nối lỗi cũng có thể nhận nhiều prompts. Phải correlation theo challenge ID, authentication request, RP và successful/denied outcome.
+A user refreshing multiple browser tabs or facing spotty connectivity can also trigger multiple prompts. Correlate by challenge ID, authentication request, RP, and successful/denied outcomes.
 
-### 8.3. Không yêu cầu user đọc OTP trong triage
+### 8.3. Never Ask Users to Read OTPs During Triage
 
-SOC/helpdesk không nên yêu cầu user gửi OTP, backup codes, password hay approve một push mới chỉ để “xác nhận bất thường”. Dùng kênh xác minh danh tính ngoài luồng, không hướng dẫn hành vi làm suy yếu MFA.
+SOC/helpdesk must never ask users to send OTPs, backup codes, passwords, or approve a new push merely to "confirm an anomaly." Use out-of-band identity verification channels without coaching behaviors that weaken MFA.
 
-### 8.4. Step-up không tự nâng quyền
+### 8.4. Step-Up Does Not Elevate Permissions
 
-MFA step-up xác minh assurance, không tự tạo RBAC role. Sau login đáng nghi, resource server vẫn phải kiểm tra action, resource, tenant, session freshness và entitlement validity.
+MFA step-up verifies assurance; it does not create RBAC roles. After a suspicious login, the resource server must still check action, resource, tenant, session freshness, and entitlement validity.
 
-## 9. New device, browser và client protocol
+## 9. New Devices, Browsers, and Client Protocols
 
-### 9.1. Device ID không phải danh tính bất biến tuyệt đối
+### 9.1. Device ID Is Not an Absolute Immutable Identity
 
-Cookies bị xóa, trình duyệt đổi profile, thiết bị reset hoặc phiên remote desktop có thể làm detector thấy “new device”. Phải phân biệt device registered/managed/compliant với browser fingerprint phỏng đoán.
+Cleared cookies, switched browser profiles, reset devices, or remote desktop sessions can make detectors see a "new device." Distinguish registered/managed/compliant devices from heuristic browser fingerprints.
 
-### 9.2. Những tín hiệu đáng tin hơn
+### 9.2. More Trustworthy Signals
 
-- Device binding do tổ chức quản lý, attestation nếu có.
-- MDM/EDR compliance được xác nhận.
+- Organization-managed device bindings, attestation where available.
+- Confirmed MDM/EDR compliance.
 - Certificate/passkey registration events.
-- Device posture và access decision ở ZTNA.
-- Trạng thái approved device enrollment trong identity lifecycle.
+- Device posture and ZTNA access decisions.
+- Approved device enrollment status in the identity lifecycle.
 
-Không phải mọi browser có các signals này. Thiếu thiết bị quản lý không tự chứng minh attacker.
+Not every browser provides these signals. Lack of a managed device does not automatically prove an attacker.
 
-### 9.3. Legacy authentication và protocol downgrade
+### 9.3. Legacy Authentication and Protocol Downgrade
 
-Một account thường dùng OIDC với MFA nhưng đột ngột đăng nhập qua legacy protocol không hỗ trợ controls mong đợi có thể là anomaly. Kiểm tra vendor/app protocol, migration exceptions và chính sách block. Không gắn “legacy” thành lỗi nếu hệ thống không hỗ trợ cơ chế khác và có ngoại lệ hợp lệ, nhưng vẫn đánh giá risk.
+An account normally using OIDC with MFA that suddenly logs in via a legacy protocol lacking expected controls can be an anomaly. Check vendor/app protocols, migration exceptions, and block policies. Do not label "legacy" an error if the system supports nothing else under a valid exception, yet still assess risk.
 
-### 9.4. Passwordless và passkeys
+### 9.4. Passwordless and Passkeys
 
-Nếu đăng nhập sử dụng passkey đúng origin/device binding theo hợp đồng, một số kiểu phishing risk được giảm; tuy nhiên session theft, token replay, recovery abuse và sai authorization vẫn cần phát hiện. Không coi passwordless là lý do bỏ giám sát session/token.
+Logging in with a passkey matching origin/device binding per contract reduces certain phishing risks; however, session theft, token replay, recovery abuse, and broken authorization still require detection. Never treat passwordless as a reason to drop session/token monitoring.
 
-## 10. Thiết lập baseline hành vi có ý nghĩa
+## 10. Establishing Meaningful Behavioral Baselines
 
-Baseline là mô hình điều gì được xem là bình thường hoặc dự kiến trong ngữ cảnh một principal, nhóm hay ứng dụng. Không có baseline đáng tin, nhiều detector chỉ tạo ra cảnh báo “lần đầu nhìn thấy” mà không biết hành vi đó có rủi ro hay không.
+A baseline models what is considered normal or expected for a principal, group, or application. Without reliable baselines, detectors simply emit "first time seen" alerts without knowing if the behavior carries risk.
 
-### 10.1. Các mức baseline
+### 10.1. Baseline Levels
 
-| Baseline | Dùng khi | Giới hạn |
+| Baseline | When to Use | Limitations |
 |---|---|---|
-| **Per-principal** | User có lịch sử ổn định | Cold start của Joiner |
-| **Per-peer group** | Nhân viên cùng role, ca trực, ứng dụng | Có thể chuẩn hóa sai hành vi đặc quyền |
-| **Per-application** | App có luồng login khác nhau | Một app có nhiều nhóm user khác biệt |
-| **Per-tenant** | SaaS multi-tenant có policies riêng | Một tenant có thể rất không đồng nhất |
-| **Per-device** | Thiết bị được quản lý và có identity ổn định | Device rotation và reset |
-| **Per-workload** | CI/job/service principal xác thực tự động | Deployment migration/rollouts |
-| **Per-season/time** | Ca trực, payroll closing, chiến dịch | Có thể học nhầm hành vi tấn công lặp |
+| **Per-principal** | Users with stable history | Joiner cold start |
+| **Per-peer group** | Employees sharing roles, shifts, apps | Can normalize over-privileged behavior |
+| **Per-application** | Apps with distinct login flows | One app may serve varied user groups |
+| **Per-tenant** | Multi-tenant SaaS with per-tenant policies | A single tenant can be heterogeneous |
+| **Per-device** | Managed devices with stable identities | Device rotation and resets |
+| **Per-workload** | Automated CI/job/service principals | Deployment migrations/rollouts |
+| **Per-season/time** | Shifts, payroll closing, campaigns | Can learn repeated attack behavior by mistake |
 
-### 10.2. Cold start của Joiner
+### 10.2. Joiner Cold Start
 
-Nhân viên Joiner chưa có lịch sử. Nếu detector mặc định mọi login đầu tiên là high risk, đội vận hành sẽ bị alert flood. Có thể dùng baseline theo nhóm, thông tin enroll/approved device, startDate, department và authentication method; ghi rõ confidence thấp vì dữ liệu lịch sử chưa đủ.
+New Joiners have no device or IP history. If detectors default every first login to high risk, ops teams face alert floods. Use peer-group baselines, enrollment/approved device data, startDate, department, and authentication method; explicitly mark confidence low due to limited history.
 
-### 10.3. Baseline sau Mover
+### 10.3. Baselines After Mover
 
-Một nhân viên đổi sang trực đêm có thể bắt đầu login lúc 22:00. Những đợt Mover hợp lệ cần được dùng làm context để điều chỉnh expected schedule. Tuy vậy, **không cho phép behavior bất thường tự biến thành “normal”** chỉ vì lặp vài lần; cần policy và trusted business event.
+An employee transferring to night shifts may start logging in at 22:00. Valid Mover events should serve as context to adjust expected schedules. Nonetheless, **never allow anomalous behavior to turn into "normal"** simply by repeating a few times; require policies and trusted business events.
 
-### 10.4. Baseline không phải allowlist vĩnh viễn
+### 10.4. A Baseline Is Not a Permanent Allowlist
 
-Một trusted network hoặc managed device vẫn có thể bị compromised. Account có lịch sử đăng nhập từ IP A không đồng nghĩa mọi request từ A luôn an toàn. Biện pháp allowlist/suppression phải có scope, owner, expiry và review.
+A trusted network or managed device can still be compromised. An account's history of logging in from IP A does not mean every request from A is always safe. Allowlists/suppressions must have scope, owner, expiry, and review.
 
-### 10.5. History window và data quality
+### 10.5. History Window and Data Quality
 
-Window quá ngắn bỏ sót hành vi theo mùa, window quá dài khiến role/công việc cũ ảnh hưởng hiện tại. Cần xác định retention và drift strategy; không tự định nghĩa “30 ngày là đủ” cho mọi doanh nghiệp. Đánh giá missing logs, timezone, unusual shifts và retention policy.
+Too short a window misses seasonal behavior; too long a window lets old roles/jobs distort current expectations. Define retention and drift strategies; do not arbitrarily declare "30 days is enough" for every enterprise. Evaluate missing logs, timezones, unusual shifts, and retention policies.
 
-### 10.6. Không tạo baseline từ dữ liệu đã có compromise
+### 10.6. Do Not Build Baselines from Compromised Data
 
-Nếu một account bị kẻ xấu dùng trong nhiều ngày và toàn bộ hoạt động ấy được coi là bình thường, model có thể giảm khả năng phát hiện. Feedback từ incident response nên gắn nhãn/suppress dữ liệu độc hại khi retraining theo quy trình có audit.
+If an attacker uses an account for days and all that activity is learned as normal, the model degrades. Incident response feedback should label/suppress malicious intervals during retraining under audited workflows.
 
-## 11. Risk scoring: từ tín hiệu đến quyết định
+## 11. Risk Scoring: From Signals to Decisions
 
-Một điểm anomaly chỉ cho biết độ khác biệt theo một mô hình. Quyết định có block/step-up không còn phụ thuộc **độ tin cậy bằng chứng, trạng thái account, entitlement, dữ liệu nhạy cảm và policy**.
+An anomaly score only measures deviation under a model. Whether to block/step-up also depends on **evidence confidence, account status, entitlements, data sensitivity, and policy**.
 
-### 11.1. Ví dụ chấm điểm minh họa
+### 11.1. Illustrative Scoring Example
 
 ~~~text
-Feature                              Points minh họa
+Feature                              Illustrative Points
 Known corporate VPN egress          -10
 Unfamiliar device                   +15
 Rare country IP                     +15
@@ -412,48 +412,48 @@ Verified managed/compliant device   -10
 RiskScore = clamp(0, 100, sum(feature points))
 ~~~
 
-**Trọng số chỉ để học cách kết hợp**, không phải ngưỡng production hoặc công thức được kiểm chứng. Một rule Leaver có thể dùng hard policy deny độc lập với score; không nên cho điểm âm từ VPN hợp lệ làm “xóa” vi phạm account đã disabled.
+**Weights are purely instructional**, not production thresholds or validated formulas. A Leaver rule can apply hard policy deny regardless of score; negative points from a valid VPN must never "erase" a disabled account violation.
 
-### 11.2. Tách ba khía cạnh
+### 11.2. Separate Three Dimensions
 
-1. **Anomaly magnitude:** hành vi hiếm đến đâu so với baseline?
-2. **Evidence confidence:** dữ liệu và mapping có đáng tin không?
-3. **Business risk/impact:** nếu identity bị chiếm, hậu quả ra sao?
+1. **Anomaly magnitude:** how rare is the behavior versus baseline?
+2. **Evidence confidence:** how trustworthy are the data and mapping?
+3. **Business risk/impact:** if the identity is compromised, what is the consequence?
 
-Một mô hình có thể tạo score 90 vì sai IP geolocation nhưng confidence thấp. Một cloud-admin account có score thấp hơn nhưng một verified privileged policy violation vẫn cần ưu tiên.
+A model might yield a score of 90 due to faulty IP geolocation yet low confidence. A cloud-admin account with a lower score yet a verified privileged policy violation still requires priority.
 
-### 11.3. Risk-based response policy
+### 11.3. Risk-Based Response Policy
 
-| Tình huống | Hướng phản ứng khả dĩ |
+| Scenario | Possible Response Direction |
 |---|---|
-| Ít tín hiệu, confidence thấp | Log + bổ sung telemetry, không làm gián đoạn |
-| Unfamiliar device, user bình thường | Step-up hoặc kiểm tra device theo policy |
-| Nhiều MFA denials + success + action nhạy cảm | Triage ưu tiên cao, xem session/token |
-| Disabled Leaver account có successful local login | Chặn/revoke và điều tra residual access |
-| Privileged login từ unapproved runtime | Block hoặc JIT/re-auth theo policy |
-| Suspected account takeover có evidence mạnh | Incident response, containment theo runbook |
+| Few signals, low confidence | Log + enrich telemetry, do not disrupt |
+| Unfamiliar device, regular user | Step-up or device check per policy |
+| Many MFA denials + success + sensitive action | High-priority triage, inspect sessions/tokens |
+| Disabled Leaver account with successful local login | Block/revoke and investigate residual access |
+| Privileged login from unapproved runtime | Block or JIT/re-auth per policy |
+| Suspected account takeover with strong evidence | Incident response, containment per runbook |
 
-Response phải cân nhắc khả năng self-service recovery và tác động vận hành. Không tự khóa hàng nghìn người dùng khi một detection rule mới chưa được thử nghiệm.
+Responses must account for self-service recovery and operational impact. Do not lock thousands of users when a new detection rule is untested.
 
-### 11.4. Rule deterministic và statistical anomaly
+### 11.4. Deterministic Rules vs Statistical Anomalies
 
-- **Policy rule:** “Account retired nhưng login success” có thể là vi phạm rõ nếu identity mapping, cutoff và event outcome đáng tin.
-- **Statistical rule:** “User thường login 09:00, nay 02:00” chỉ là sai khác baseline; cần enrichment.
-- **Correlated rule:** “MFA denials + new device + privileged role action” có tín hiệu mạnh hơn.
+- **Policy rule:** "Retired account with login success" can be a clear violation if identity mapping, cutoff, and event outcome are trustworthy.
+- **Statistical rule:** "User normally logs in at 09:00, now 02:00" is merely baseline deviation; requires enrichment.
+- **Correlated rule:** "MFA denials + new device + privileged role action" carries stronger signal.
 
-Không dùng một risk score trừu tượng thay việc đánh giá rule nào có hiệu lực chắc chắn.
+Do not let an abstract risk score replace evaluating which deterministic rules apply.
 
-### 11.5. Explainability là điều kiện vận hành
+### 11.5. Explainability Is an Operational Requirement
 
-Một alert nên ghi rõ lý do như “new device + MFA denial burst + production-admin scope”, detector version, eventRefs và baseline reference. Nếu analyst không thể giải thích vì sao score tăng, rất khó kiểm tra false positives và mức rủi ro.
+An alert should clearly state reasons such as "new device + MFA denial burst + production-admin scope," detector version, eventRefs, and baseline reference. If analysts cannot explain why a score rose, verifying false positives and risk levels becomes very difficult.
 
-### 11.6. Tránh cộng điểm các tín hiệu trùng nhau
+### 11.6. Avoid Double-Counting Overlapping Signals
 
-Unfamiliar country và impossible travel có thể đều dựa trên cùng IP geo sai. Nếu coi hai feature độc lập và cộng trọn điểm, detector có thể thổi rủi ro. Cần correlation, feature dependencies và confidence handling.
+Unfamiliar country and impossible travel may both derive from the same wrong IP geo. Treating two features as independent and summing full points inflates risk. Enforce correlation, feature dependencies, and confidence handling.
 
-## 12. Correlation theo principal, thời gian và hành vi sau đăng nhập
+## 12. Correlation Across Principal, Time, and Post-Login Behavior
 
-Một cuộc tấn công có thể xuất hiện qua nhiều event sources:
+An attack can span multiple event sources:
 
 ~~~mermaid
 sequenceDiagram
@@ -473,251 +473,251 @@ sequenceDiagram
     SOC->>Risk: Case disposition and feedback
 ~~~
 
-### 12.1. Join events đúng khóa
+### 12.1. Join Events Using Proper Keys
 
-Tối thiểu có thể dùng **tenant + issuer/identitySource + immutable principalId**. Bổ sung authentication request ID, app/client ID, device reference và correlation ID đáng tin để nối events. Email chỉ nên là thuộc tính tra cứu.
+At minimum, use **tenant + issuer/identitySource + immutable principalId**. Supplement with authentication request ID, app/client ID, device reference, and reliable correlation IDs to link events. Email should only be a lookup attribute.
 
-### 12.2. Correlation windows
+### 12.2. Correlation Windows
 
-Một detector có thể quan sát burst MFA trong vài phút và resource action trong một cửa sổ tiếp theo. Chọn window dựa trên SLA/behavior của ứng dụng, kiểm tra event lateness và không gắn nhầm hai phiên không liên quan chỉ vì user ID giống nhau.
+A detector may observe an MFA burst within minutes and a resource action in a subsequent window. Choose windows based on app SLA/behavior, handle event lateness, and avoid linking unrelated sessions merely because user IDs match.
 
-### 12.3. Sự kiện đến muộn
+### 12.3. Late-Arriving Events
 
-Nếu token issuance log ingest sau resource access log, không suy ngược rằng token xuất hiện sau request. Sử dụng eventTime có độ tin cậy, source sequence và ingestionLag; với evidence không đầy đủ, cho phép case update/reassessment.
+If token issuance logs ingest after resource access logs, do not falsely infer the token was issued after the request. Use trusted eventTimes, source sequences, and ingestionLag; allow case updates/reassessment when evidence is incomplete.
 
-### 12.4. Session binding
+### 12.4. Session Binding
 
-Hai requests cùng principal không chắc cùng một phiên. Nếu công cụ cho phép, gắn session reference được bảo vệ, token issuance reference hoặc auth correlation; **không lưu raw bearer token** chỉ để so khớp.
+Two requests by the same principal may not share the same session. Where tooling permits, attach protected session references, token issuance references, or auth correlation; **never store raw bearer tokens** just for matching.
 
-### 12.5. Theo dõi hành vi sau successful login
+### 12.5. Monitor Behavior After Successful Login
 
-Một sign-in có vẻ bình thường nhưng ngay sau đó tạo OAuth app consent bất thường, tải nhiều dữ liệu hoặc đổi MFA methods có thể nâng rủi ro. Điều tra theo **chuỗi hoạt động**, không chỉ một màn hình login history.
+A normal-looking sign-in immediately followed by unusual OAuth app consent, bulk downloads, or MFA method changes elevates risk. Investigate by **activity chain**, not just a login history screen.
 
-## 13. IdP, SSO, OIDC/SAML và login anomaly
+## 13. IdP, SSO, OIDC/SAML, and Login Anomalies
 
-### 13.1. Một người, nhiều nơi phát sign-in logs
+### 13.1. One Person, Multiple Sources Emitting Sign-In Logs
 
 - **IdP:** user authentication, MFA, risk-based policy, token issuance.
-- **Relying Party (RP):** nhận OIDC/SAML response, tạo local session, mapping role.
-- **Application local login:** có thể tồn tại ngoài IdP.
+- **Relying Party (RP):** receives OIDC/SAML responses, creates local sessions, maps roles.
+- **Application local login:** can exist outside the IdP.
 - **PAM/JIT:** privileged activation/authentication.
-- **Cloud console/API:** federated sign-in, role assumption, token exchange.
+- **Cloud console/API:** federated sign-ins, role assumptions, token exchanges.
 
-Không mặc định một IdP sign-in event đồng nghĩa ứng dụng RP đã cấp session thành công, cũng không mặc định RP có cùng issuer, tenant hoặc user ID.
+Never assume an IdP sign-in event means the RP app issued a session successfully, nor assume the RP shares the same issuer, tenant, or user ID.
 
-### 13.2. OIDC ID token khác access token
+### 13.2. OIDC ID Tokens Differ from Access Tokens
 
-- **ID token:** xác nhận authentication tới OIDC client/RP trong luồng phù hợp.
-- **Access token:** được resource server dùng cho authorization theo audience/scope/profile.
-- **Refresh token:** có thể xin token mới khi hợp lệ.
-- **Session cookie:** ứng dụng có thể duy trì local session.
+- **ID token:** asserts authentication to an OIDC client/RP in the proper flow.
+- **Access token:** used by resource servers for authorization per audience/scope/profile.
+- **Refresh token:** can request new tokens while valid.
+- **Session cookie:** apps may maintain local sessions.
 
-Một refresh hoặc API access không nhất thiết tạo **interactive login mới**. Detectors nên phân loại eventType và token flow để tránh báo “login from new country” sai khi token được đổi bởi backend hoặc proxy.
+A token refresh or API call does not necessarily generate a **new interactive login**. Detectors should classify eventTypes and token flows to avoid false "login from new country" alerts when backends or proxies exchange tokens.
 
-### 13.3. SAML/OIDC account mapping
+### 13.3. SAML/OIDC Account Mapping
 
-Nếu RP dùng email chưa xác minh để link account thay vì trusted issuer+subject, detector có thể gộp hai identities hoặc bỏ sót một account takeover path. Identity matching phải theo contract federation và namespace đúng.
+If an RP uses unverified emails to link accounts instead of trusted issuer+subject, detectors can merge two identities or miss an account takeover path. Identity matching must obey federation contracts and namespaces.
 
-### 13.4. Policy về MFA và step-up
+### 13.4. MFA and Step-Up Policies
 
-MFA events ở IdP nên được correlate với đúng RP request/assurance. User login có MFA không có nghĩa mọi action cần MFA đều được phép: resource-side RBAC/ABAC vẫn cần kiểm tra. Nếu RP không thấy tín hiệu assurance kỳ vọng, đánh dấu context gap hoặc policy violation theo khả năng log.
+IdP MFA events should correlate with the right RP request/assurance. A user logging in with MFA does not mean every MFA-requiring action is permitted: resource-side RBAC/ABAC still applies. If an RP lacks the expected assurance signal, flag a context gap or policy violation per logging capabilities.
 
-### 13.5. Session fixation và session reuse
+### 13.5. Session Fixation and Session Reuse
 
-Một RP giữ anonymous session ID qua authentication có nguy cơ session fixation. Đây có thể được phát hiện thông qua session lifecycle audit hoặc regression test, không chỉ IP-based login anomaly. Kiểm tra old-ID không còn truy cập authenticated principal.
+An RP retaining an anonymous session ID across authentication risks session fixation. This is often caught through session lifecycle audits or regression tests rather than IP-based login anomalies alone. Verify old IDs cannot access the authenticated principal.
 
-### 13.6. SSO logout và các phiên RP
+### 13.6. SSO Logout and RP Sessions
 
-User bị disable tại IdP sau Leaver nhưng RP session còn hạn có thể tiếp tục truy cập theo cách ứng dụng triển khai. Monitoring cần cả sign-in attempts **và** data-plane authorization/session activity sau cutoff.
+A user disabled at the IdP after Leaver whose RP session remains unexpired may keep accessing apps depending on implementation. Monitoring needs both sign-in attempts **and** data-plane authorization/session activity post-cutoff.
 
-## 14. Joiner–Mover–Leaver: anomaly phải hiểu trạng thái vòng đời
+## 14. Joiner–Mover–Leaver: Anomalies Must Understand Lifecycle State
 
-### 14.1. Joiner: first login có thể hoàn toàn hợp lệ
+### 14.1. Joiner: First Login May Be Entirely Valid
 
-Một nhân viên mới chưa có lịch sử thiết bị và IP. Đừng đánh dấu mọi first login nguy hiểm. Dùng HRIS startDate, employee onboarding status, approved enrollment event, device registration và expected application list làm context đáng tin.
+A new hire lacks device and IP history. Do not mark every first login dangerous. Use HRIS startDate, onboarding status, approved enrollment events, device registration, and expected app lists as trusted context.
 
-Một detection hữu ích hơn là **login thành công vào production app trước ngày active theo policy**, không phải “new login”.
+A more useful detection is **successful login to a production app before active policy date**, rather than "new login."
 
-### 14.2. Mover: hành vi mới phải so với quyền mới
+### 14.2. Mover: New Behavior Must Be Checked Against New Rights
 
-Nhân viên chuyển team từ Finance sang Operations có thể bắt đầu dùng app mới và đổi lịch làm việc. Update baseline hợp lý nhưng đồng thời kiểm tra:
+An employee transferring from Finance to Operations may begin using new apps and shifting schedules. Update baselines reasonably while checking:
 
-- Quyền Finance đã được revoke đúng effectiveAt?
-- Có successful access vào tài nguyên Finance sau Mover không?
-- Group/role mapping có stale?
-- Có privileged role mới chưa có approval?
-- Session/token cũ còn cho quyền cũ không?
+- Were Finance permissions revoked by effectiveAt?
+- Was there successful access to Finance resources post-Mover?
+- Are group/role mappings stale?
+- Are there new privileged roles lacking approval?
+- Do old sessions/tokens still grant old rights?
 
-Một login hiếm vào Finance sau Mover có thể quan trọng hơn login hiếm vào Ops app đã được duyệt.
+A rare login to Finance post-Mover may matter more than a rare login to an approved Ops app.
 
-### 14.3. Leaver: phân loại trước và sau cutoff
+### 14.3. Leaver: Classify Before and After Cutoff
 
 ~~~text
 HRIS Leaver effectiveAt: 2026-11-23T10:00:00Z
 
 09:59 successful login:
-  Có thể hợp lệ về mặt cutoff; kiểm tra policy khác
+  Potentially valid regarding cutoff; check other policies
 
-10:01 failed login tại IdP:
-  Có thể chứng minh IdP block hiệu quả
+10:01 failed login at IdP:
+  May prove effective IdP blocking
 
 10:02 successful local SaaS login:
-  Có thể là residual access nếu đúng user/app và policy
+  Likely residual access if matching user/app and policy
 
-10:03 API call với old token:
-  Không nhất thiết có interactive login mới,
-  nhưng cần kiểm tra effective authorization
+10:03 API call with old token:
+  Does not necessarily create a new interactive login,
+  yet requires checking effective authorization
 ~~~
 
-Ví dụ timeline giả lập để phân biệt các loại evidence. **Không tự gọi một failed login là compromise**; điều đáng lo có thể là successful access qua đường khác.
+This is a simulated timeline distinguishing evidence types. **Do not automatically label a failed login a compromise**; the real concern may be successful access via another path.
 
-### 14.4. Guest và contractor
+### 14.4. Guests and Contractors
 
-Guest identities có thể có effectiveAt theo hợp đồng/sponsor, không nằm trong HRIS như nhân viên. Dùng nguồn có thẩm quyền tương ứng, review sponsor, contract end, resource scope và guest local sessions.
+Guest identities may have effectiveAt per contract/sponsor rather than employee HRIS. Use corresponding authoritative sources, review sponsors, contract end dates, resource scopes, and guest local sessions.
 
-### 14.5. Leaver owner của service identity
+### 14.5. Leaver Owner of a Service Identity
 
-Kỹ sư quản lý một workload nghỉ không đồng nghĩa workload phải ngừng. Monitoring nên phát hiện **human owner còn vault/admin access** hoặc orphan service principal, đồng thời tránh tự block production job hợp lệ chỉ vì owner đã Leaver.
+An engineer managing a workload departing does not mean the workload should stop. Monitoring should flag **human owners retaining vault/admin access** or orphan service principals, while avoiding auto-blocking legitimate production jobs solely because the owner became a Leaver.
 
-### 14.6. Role/entitlement làm tăng impact
+### 14.6. Roles/Entitlements Increase Impact
 
-Một user thuộc cloud-admin hoặc finance-approver có blast radius lớn hơn viewer. Correlate login anomaly với effective RBAC/ABAC grants hiện tại và policy version, không dùng cached group list cũ khiến đánh giá sai.
+A user in cloud-admin or finance-approver has a larger blast radius than a viewer. Correlate login anomalies with current effective RBAC/ABAC grants and policy versions, avoiding stale cached group lists that skew assessments.
 
-## 15. Privileged logins, PAM và break-glass
+## 15. Privileged Logins, PAM, and Break-Glass
 
-### 15.1. Những event quan trọng
+### 15.1. Key Events
 
-- Admin sign-in ngoài approved JIT activation window.
-- Privileged role assumed lần đầu, từ device/runtime chưa được duyệt.
-- Break-glass/emergency account dùng bất ngờ.
-- Admin login không đạt expected MFA/assurance.
-- Privileged session active sau role expiration.
-- Service account dùng human interactive login bất thường.
-- Permission elevation ngay sau sign-in high risk.
+- Admin sign-in outside approved JIT activation windows.
+- First-time privileged role assumption from an unapproved device/runtime.
+- Unexpected break-glass/emergency account usage.
+- Admin login failing expected MFA/assurance.
+- Privileged session remaining active after role expiration.
+- Service account performing anomalous human interactive login.
+- Permission elevation immediately following a high-risk sign-in.
 
-### 15.2. Break-glass có baseline khác account thường
+### 15.2. Break-Glass Has a Different Baseline from Normal Accounts
 
-Emergency account hiếm khi được dùng. Điều đó không có nghĩa mọi use là attack: có thể là sự cố vận hành. Nhưng cần alert ưu tiên cao, approval/incident reference, dual control khi policy yêu cầu, time-bounded session và hậu kiểm.
+Emergency accounts are rarely used. That does not mean every use is an attack: it may be an operational incident. Yet it requires high-priority alerts, approval/incident references, dual control when required by policy, time-bounded sessions, and post-reviews.
 
-### 15.3. JIT/PAM không thay event monitoring
+### 15.3. JIT/PAM Does Not Replace Event Monitoring
 
-Một privilege activation hợp lệ có thể bị sử dụng sai sau đó. Giám sát role assumption, privileged action, session recording/metadata khi phù hợp, và authorization decisions tại resource. Không lưu raw credential vào audit chỉ để tiện điều tra.
+A valid privilege activation can still be misused afterward. Monitor role assumptions, privileged actions, session recordings/metadata where appropriate, and resource authorization decisions. Never store raw credentials in audits just for investigative convenience.
 
-### 15.4. Tỷ lệ false positive phải tương xứng tác động
+### 15.4. False Positive Rates Must Match Impact
 
-Một false positive chặn break-glass giữa outage có thể gây hậu quả nghiêm trọng. Thiết kế escalation path, human override có kiểm soát và audit, đồng thời không miễn kiểm tra hoàn toàn các accounts khẩn cấp.
+A false positive blocking break-glass during an outage can have severe consequences. Design escalation paths, controlled audited human overrides, without exempting emergency accounts completely from monitoring.
 
-## 16. Non-human accounts và service/workload login anomaly
+## 16. Non-Human Accounts and Service/Workload Login Anomalies
 
-Các **non-human identities** như service principals, integration accounts, CI/CD bots và managed identities có mô hình xác thực khác người dùng. Detector phải phân loại principalType.
+**Non-human identities** like service principals, integration accounts, CI/CD bots, and managed identities authenticate differently from humans. Detectors must classify principalType.
 
-### 16.1. Những tín hiệu NHI đáng chú ý
+### 16.1. Notable NHI Signals
 
-| Tín hiệu | Rủi ro khả dĩ | Kiểm tra |
+| Signal | Possible Risk | Check |
 |---|---|---|
-| Client credentials từ runtime lạ | Secret bị dùng ngoài ứng dụng | Allowed workload/host/network |
-| STS token issuance ngoài deployment window | Job/trust bị lạm dụng | Issuer/subject/audience |
-| Service principal gọi app khác thường | Lateral movement/role creep | Resource audience và grants |
-| Service key cũ vẫn dùng sau rotation | Credential tồn dư | Key ID/status và timeline |
-| Token issuance sau service retirement | Trust chưa thu hồi | Registry, policy, STS logs |
-| CI identity từ repo/branch không duyệt | Federation trust quá rộng | Trusted subject claims |
-| Interactive login bằng technical user | Sai identity use hoặc credential abuse | Vendor capability, exception |
-| API key dùng chéo tenant | Tenant isolation failure | Principal/tenant/resource check |
+| Client credentials from odd runtime | Secret used outside intended app | Allowed workload/host/network |
+| STS token issuance outside deployment window | Job/trust abused | Issuer/subject/audience |
+| Service principal calls unusual app | Lateral movement/role creep | Resource audience and grants |
+| Old service key still used after rotation | Residual credential | Key ID/status and timeline |
+| Token issuance after service retirement | Trust unrevoked | Registry, policy, STS logs |
+| CI identity from unapproved repo/branch | Overly broad federation trust | Trusted subject claims |
+| Interactive login using technical user | Misused identity or credential abuse | Vendor capability, exception |
+| API key used cross-tenant | Tenant isolation failure | Principal/tenant/resource check |
 
-### 16.2. Không áp impossible travel cho mọi service
+### 16.2. Do Not Apply Impossible Travel to Every Service
 
-M2M token được cấp tại cloud regions hoặc egress IP khác nhau có thể là vận hành bình thường. Baseline NHI nên dựa trên **workload identity, deployment region, namespace, trusted issuer/subject, client grant, expected audience/resource và schedule** hơn là lịch trình di chuyển của người.
+M2M tokens issued in different cloud regions or egress IPs can be normal operation. NHI baselines should rest on **workload identity, deployment region, namespace, trusted issuer/subject, client grants, expected audience/resource, and schedules** rather than human physical travel.
 
-### 16.3. Credential rotation và owner
+### 16.3. Credential Rotation and Owners
 
-Khi old key vẫn được dùng ngoài overlap window, tạo alert nhưng xác minh ứng dụng đang phụ thuộc key đó hay có compromise. Rotation credential không tự thu hồi role; còn phải review grants của principal.
+When an old key is still used outside the overlap window, raise an alert yet verify whether an app still depends on it or if compromise occurred. Rotating credentials does not revoke roles; principal grants must still be reviewed.
 
-### 16.4. SCIM connector đặc quyền
+### 16.4. Privileged SCIM Connectors
 
-Một SCIM provisioning connector có thể disable users hoặc thêm group, nên login/token anomaly của connector cần severity theo privileged action. Đồng thời phân biệt migration hợp lệ với secret dùng từ location khác.
+A SCIM provisioning connector can disable users or add groups, so connector login/token anomalies warrant severity aligned with privileged actions. Distinguish legitimate migrations from secrets used in odd locations.
 
 ### 16.5. Service Leaver
 
-Khi service retired, monitoring có thể flag any new token issuance, active credential use hoặc resource access sau effectiveAt. Đây có thể là bằng chứng residual non-human access; cần target readback và đối chiếu dependency trước khi chấm dứt.
+When a service retires, monitoring can flag any new token issuance, active credential use, or resource access post-effectiveAt. This may evidence residual non-human access; run target readback and verify dependencies before termination.
 
-## 17. Session, token và authorization sau login
+## 17. Sessions, Tokens, and Post-Login Authorization
 
-Một successful login không phải điểm kết thúc. Attacker có thể:
+A successful login is not the finish line. Attackers can:
 
-- Dùng session cookie được chiếm thay vì login mới.
-- Dùng access token đã phát trước khi tài khoản bị disable.
-- Thêm một OAuth consent hoặc refresh token.
-- Tạo API key/long-lived credential từ quyền hiện có.
-- Tận dụng direct resource ACL ngoài nhóm IdP.
-- Gửi data-plane requests từ một workload đã được tin.
+- Use a stolen session cookie instead of logging in anew.
+- Use an access token issued before the account was disabled.
+- Add an OAuth consent or refresh token.
+- Mint API keys/long-lived credentials from existing rights.
+- Exploit direct resource ACLs outside IdP groups.
+- Send data-plane requests from a trusted workload.
 
-### 17.1. Tách ba câu hỏi
+### 17.1. Separate Three Questions
 
-1. **Authentication:** principal nào được xác thực ở lần nào?
-2. **Session/token:** bằng chứng nào còn dùng được và có lifetime gì?
-3. **Authorization:** action/resource nào vẫn được chấp nhận theo policy hiện tại?
+1. **Authentication:** which principal authenticated, and when?
+2. **Session/token:** which artifacts remain usable, and what are their lifetimes?
+3. **Authorization:** which actions/resources remain accepted under current policy?
 
-Một detection chỉ đếm sign-ins sẽ không trả lời đầy đủ hai câu cuối.
+A detection counting only sign-ins cannot fully answer the last two.
 
-### 17.2. Token audience và issuer
+### 17.2. Token Audience and Issuer
 
-Resource API cần validate token theo profile, gồm issuer, audience, signature/introspection, lifetime và authorization context. Token được phát hợp lệ không tự cho phép mọi resource/tenant.
+Resource APIs must validate tokens against their profiles, including issuer, audience, signature/introspection, lifetime, and authorization context. Validly issued tokens do not automatically authorize every resource/tenant.
 
-### 17.3. Post-revoke monitoring
+### 17.3. Post-Revoke Monitoring
 
-Sau khi Leaver hoặc grant REVOKE, cần theo dõi target access outcome. Một denied request có thể cho thấy một kiểm soát hoạt động, còn một permitted sensitive action sau cutoff cần investigation. Nhưng không suy toàn hệ thống đã an toàn từ một endpoint trả 403.
+After Leaver or grant REVOKE, track target access outcomes. A denied request can show a control working, while a permitted sensitive action post-cutoff requires investigation. Yet never conclude the whole system is safe from a single endpoint returning 403.
 
-### 17.4. Session revoke chưa chắc tức thời
+### 17.4. Session Revocation Is Not Necessarily Instantaneous
 
-IdP session, RP session, OAuth refresh/access token, PAM activation và local API key có vòng đời khác nhau. Nếu provider không hỗ trợ revoke tức thời của token đã phát, ghi risk window và biện pháp giảm rủi ro theo policy.
+IdP sessions, RP sessions, OAuth refresh/access tokens, PAM activations, and local API keys have different lifecycles. If a provider cannot immediately revoke issued tokens, document the risk window and compensating measures per policy.
 
-## 18. Điều chỉnh alert và xử lý false positives
+## 18. Tuning Alerts and Handling False Positives
 
-Nếu phát quá nhiều alerts không có giá trị, analyst sẽ bỏ qua tín hiệu quan trọng hoặc tự động hóa phản ứng gây gián đoạn.
+Generating too many low-value alerts causes analysts to miss critical signals or automate disruptive responses.
 
-### 18.1. Các nguồn nhiễu thường gặp
+### 18.1. Common Noise Sources
 
-- Approved travel và changing time zones.
+- Approved travel and changing time zones.
 - New laptop/enrollment.
 - VPN/SASE cloud egress.
 - Shift workers, on-call, emergency response.
-- Scheduled batch logins và machine clients.
-- Password rotation làm client retries.
+- Scheduled batch logins and machine clients.
+- Password rotations causing client retries.
 - Synthetic probes, authorized penetration tests.
 - Duplicated/out-of-order sign-in events.
 - IdP vs RP log duplication.
-- Thiếu trusted identity mapping.
+- Missing trusted identity mappings.
 
-### 18.2. Tuning không nên chỉ xóa rule
+### 18.2. Tuning Should Not Mean Simply Deleting Rules
 
-Có thể:
+Options:
 
-1. Thêm context về approved travel, registered device, JML và work schedule.
-2. Chuẩn hóa loại sign-in (interactive vs non-interactive).
-3. Dedup cùng request ID.
-4. Thay threshold theo risk tier và peer group.
-5. Kết hợp nhiều independent signals thay single-IP anomaly.
-6. Suppress được phê duyệt theo scope và expiry.
-7. Phân biệt report-only vs enforce mode để thử rule.
-8. Lưu analyst disposition/feedback và kiểm tra chất lượng model.
+1. Enrich context with approved travel, registered devices, JML, and work schedules.
+2. Normalize sign-in types (interactive vs non-interactive).
+3. Deduplicate by request ID.
+4. Vary thresholds by risk tier and peer group.
+5. Combine multiple independent signals instead of single-IP anomalies.
+6. Apply approved suppressions with scope and expiry.
+7. Separate report-only vs enforce modes for testing rules.
+8. Record analyst dispositions/feedback and track model quality.
 
-### 18.3. False positive vs false negative là trade-off
+### 18.3. False Positive vs False Negative Is a Trade-Off
 
-Tăng sensitivity có thể bắt nhiều tình huống hơn nhưng tăng false positives. Giảm alert volume bằng threshold quá cao có thể bỏ sót compromise. Đo theo use case/risk tier, không tối ưu một metric chung cho mọi hệ.
+Increasing sensitivity catches more cases yet raises false positives. Lowering alert volume via overly high thresholds risks missing compromises. Measure per use case/risk tier rather than optimizing one global metric.
 
-### 18.4. Fairness và privacy
+### 18.4. Fairness and Privacy
 
-Nhân viên làm ca đêm, remote, ở quốc gia khác hoặc thường dùng công nghệ hỗ trợ có thể bị gắn nhãn bất thường nhiều hơn. Tránh biến tín hiệu hành vi thành đánh giá nhân phẩm, hiệu suất hay đặc điểm nhạy cảm; giới hạn use case vào bảo mật, quyền truy cập và policy đã thông báo.
+Night-shift, remote, international employees, or users of assistive tech may trigger more anomaly flags. Avoid turning behavioral signals into judgments of character, performance, or sensitive traits; limit use cases to security, access, and disclosed policies.
 
-### 18.5. Feedback loop có kiểm toán
+### 18.5. Audited Feedback Loops
 
-Khi analyst đánh dấu BENIGN_TRAVEL hoặc CONFIRMED_COMPROMISE, lưu reason/evidence, người quyết định, detector version và hiệu lực suppression. Không để feedback thiếu thẩm quyền tự sửa policy hoặc cho một account vào allowlist vĩnh viễn.
+When analysts mark BENIGN_TRAVEL or CONFIRMED_COMPROMISE, store reason/evidence, decision-maker, detector version, and suppression validity. Never let unauthorized feedback modify policies or place accounts on permanent allowlists.
 
-## 19. Ví dụ log đăng nhập và alert có cấu trúc
+## 19. Structured Login Log and Alert Examples
 
-Một hệ thống monitoring nên phân biệt **raw event**, **normalized event** và **detector output**. Dưới đây là schema giả lập để minh họa; mỗi IdP/vendor có API và trường khác nhau.
+Monitoring systems should separate **raw events**, **normalized events**, and **detector outputs**. Below are simulated illustrative schemas; each IdP/vendor has different APIs and fields.
 
-### 19.1. Normalized sign-in event
+### 19.1. Normalized Sign-In Event
 
 ~~~json
 {
@@ -760,9 +760,9 @@ Một hệ thống monitoring nên phân biệt **raw event**, **normalized even
 }
 ~~~
 
-IP **203.0.113.42** thuộc dải địa chỉ dành cho ví dụ; không đại diện người dùng thật. Không thể dùng một event này để khẳng định account takeover.
+IP **203.0.113.42** belongs to a documentation example range; it does not represent a real user. One such event cannot confirm account takeover.
 
-### 19.2. Alert tương ứng
+### 19.2. Corresponding Alert
 
 ~~~json
 {
@@ -791,9 +791,9 @@ IP **203.0.113.42** thuộc dải địa chỉ dành cho ví dụ; không đại
 }
 ~~~
 
-Score 72 và action chỉ là **giá trị minh họa**. Production phải có policy owner, calibration, threshold tests và khả năng xử lý trường hợp gián đoạn thiết bị hoặc xác thực hợp lệ.
+Score 72 and the recommended action are **illustrative values**. Production requires policy owners, calibration, threshold tests, and handling of legitimate device or authentication disruptions.
 
-### 19.3. Kết quả triage được ghi riêng
+### 19.3. Triage Outcome Recorded Separately
 
 ~~~json
 {
@@ -809,15 +809,15 @@ Score 72 và action chỉ là **giá trị minh họa**. Production phải có p
 }
 ~~~
 
-Không đưa password, MFA OTP, raw session cookie hoặc full personal documents vào notes. Triage outcome không tự thêm permanent allowlist.
+Do not include passwords, MFA OTPs, raw session cookies, or full personal documents in notes. Triage outcomes must not automatically add permanent allowlists.
 
-### 19.4. Audit provenance
+### 19.4. Audit Provenance
 
-Một event trông giống JSON đúng schema chưa chắc đáng tin. Pipeline phải xác thực producer, chống duplicate/replay ở mức nguồn, xác minh mapping principal/tenant và giữ metadata về source/ingestion. Nếu có field do client tự khai, cần đánh dấu untrusted.
+A JSON event matching a schema is not automatically trustworthy. Pipelines must authenticate producers, prevent source-level duplicates/replays, verify principal/tenant mappings, and preserve source/ingestion metadata. Client-supplied fields must be marked untrusted.
 
-## 20. Chính sách phát hiện và phản ứng minh họa
+## 20. Illustrative Detection and Response Policy
 
-### 20.1. Policy YAML giả lập
+### 20.1. Simulated Policy YAML
 
 ~~~yaml
 loginAnomalyPolicy:
@@ -850,23 +850,23 @@ loginAnomalyPolicy:
     doNotAutomaticallyBlockEmergencyAccounts: true
 ~~~
 
-Đây là **policy học tập**, không phải schema được IdP hoặc SIEM cụ thể hỗ trợ. Những số giây và cách ánh xạ risk bands cần hiệu chỉnh theo use case và dữ liệu thực; không triển khai copy/paste vào production.
+This is an **instructional policy**, not a schema supported by a specific IdP or SIEM. Seconds and risk-band mappings must be calibrated to actual use cases and data; never copy/paste straight into production.
 
-### 20.2. Tách rules theo loại principal
+### 20.2. Separate Rules by Principal Type
 
-HUMAN dùng device familiarity, MFA, work pattern. NHI cần workload proof, issuer, subject, audience, runtime và key issuance. Một YAML rule kiểu “IP quốc gia lạ” không nên áp như nhau cho browser user và CI/CD service principal.
+HUMAN uses device familiarity, MFA, and work patterns. NHI requires workload proof, issuer, subject, audience, runtime, and key issuance. A YAML rule like "unfamiliar country IP" should not apply identically to browser users and CI/CD service principals.
 
-### 20.3. Enforce và report-only
+### 20.3. Enforce vs Report-Only
 
-Khi thêm rule mới, có thể chạy trong report-only để đo false positives, baseline và trải nghiệm người dùng. Chuyển sang enforce sau khi đã xác minh detection quality, exception path và owner; với dấu hiệu compromise chắc chắn/vi phạm policy nghiêm trọng, phải dùng kiểm soát hiện hành thích hợp thay vì chờ model.
+When adding a new rule, run it in report-only mode to measure false positives, baselines, and user experience. Move to enforce once detection quality, exception paths, and owners are verified; for clear compromise signs/severe policy violations, rely on active controls rather than waiting on a model.
 
-### 20.4. Policy version và audit
+### 20.4. Policy Versions and Audits
 
-Mỗi alert nên chỉ ra ruleVersion, policyVersion, feature data quality và response. Khi rule đổi, giữ lịch sử để diễn giải vì sao cùng một event có outcome khác ở hai thời điểm.
+Every alert should indicate ruleVersion, policyVersion, feature data quality, and response. When rules change, keep history to explain why the same event produced different outcomes at two points in time.
 
-## 21. Pseudocode: correlate và đánh giá Login anomaly
+## 21. Pseudocode: Correlating and Evaluating Login Anomalies
 
-### 21.1. Luồng phát hiện ở mức thiết kế
+### 21.1. Design-Level Detection Flow
 
 ~~~text
 function evaluateLoginEvent(rawEvent):
@@ -925,27 +925,27 @@ function evaluateLoginEvent(rawEvent):
     return action
 ~~~
 
-Pseudocode không thể tự đảm bảo exactly-once processing, quality của identity mapping hoặc orchestration với IdP. Sản phẩm thật cần concurrency guards, retry handling, durable outbox, versioning và approval cho sensitive remediation.
+Pseudocode cannot guarantee exactly-once processing, identity mapping quality, or IdP orchestration. Production systems need concurrency guards, retry handling, durable outboxes, versioning, and approvals for sensitive remediation.
 
-### 21.2. Khi event thiếu dữ liệu
+### 21.2. When Events Lack Data
 
-Nếu IP bị thiếu hoặc device state UNKNOWN, detector có thể tạo signal DATA_GAP và giảm confidence. Không suy unknown country = foreign attacker hoặc unknown device = untrusted device một cách tuyệt đối.
+If IP is missing or device state is UNKNOWN, the detector can emit a DATA_GAP signal and lower confidence. Never equate unknown country = foreign attacker or unknown device = untrusted device in absolute terms.
 
-### 21.3. Sự kiện sign-in bị denied
+### 21.3. Denied Sign-In Events
 
-Một denied login sau Leaver là chứng cứ có yêu cầu truy cập nhưng có thể là dấu hiệu control đang hoạt động. Không gắn là successful residual access; lưu cả policyDecision và observedOutcome.
+A denied login after Leaver evidences an access attempt yet may show controls working. Do not mark it as successful residual access; store both policyDecision and observedOutcome.
 
-### 21.4. Rủi ro xử lý out-of-order
+### 21.4. Out-of-Order Processing Risks
 
-Nếu event Leaver version=109 được xử lý trước một event Mover version=108 đến muộn, không cho phép login context bị “khôi phục” về ACTIVE. Dùng authoritative current lifecycle state và version guard.
+If a Leaver event with version=109 processes before a late Mover event with version=108, do not allow login context to "revert" to ACTIVE. Use authoritative current lifecycle state and version guards.
 
-### 21.5. Correlation phải tôn trọng tenant
+### 21.5. Correlation Must Respect Tenants
 
-Không gộp identity cùng email giữa hai tenants thành một principal, cũng không tính một IP shared NAT là attacker duy nhất. Dùng namespace và evidence relationship đúng.
+Never merge identities with matching emails across two tenants into one principal, nor treat a shared NAT IP as a single attacker. Honor namespaces and verified evidence relationships.
 
-## 22. Java: một bộ đánh giá tín hiệu tối giản
+## 22. Java: A Minimal Signal Evaluator
 
-Mẫu này minh họa cách phân biệt **risk features** với **kết luận triage**. Nó không phải hệ thống nhận diện compromise hoàn chỉnh và không thực hiện block network.
+This snippet illustrates separating **risk features** from **triage conclusions**. It is not a complete compromise detection system and does not enforce network blocks.
 
 ~~~java
 import java.time.Instant;
@@ -1001,25 +1001,25 @@ final class LoginRiskEvaluator {
 }
 ~~~
 
-Các boolean **phải được tạo từ detector và authoritative context đã xác thực**; không nhận flags tùy ý từ frontend. Giá trị HIGH không chứng minh attacker: sự kiện phải tiếp tục qua policy/analyst response. Trong production, cần treatment cho UNKNOWN, confidence, duplicate features, rule versions, device trust, token type, action risk và privacy.
+Booleans **must come from verified detectors and authoritative context**; never accept arbitrary flags from frontends. A HIGH value does not prove an attacker: the event must flow through policy/analyst response. Production must handle UNKNOWN, confidence, duplicate features, rule versions, device trust, token types, action risk, and privacy.
 
-### 22.1. Tại sao không lưu IP trong mã Java này?
+### 22.1. Why Is IP Not Stored in This Java Snippet?
 
-Mục tiêu code là minh họa việc tổng hợp signals. IP, issuer và device metadata nên được chuẩn hóa ở lớp ingestion và kiểm tra ở detector chuyên biệt; không cho một chuỗi IP chưa được xác thực quyết định cuối cùng.
+The code aims to illustrate signal aggregation. IP, issuer, and device metadata belong in ingestion normalization and dedicated detectors; never let an unverified IP string make the final decision.
 
-### 22.2. Tại sao failed login cho score 0?
+### 22.2. Why Does a Failed Login Yield Score 0?
 
-Đoạn code chủ ý **không chấm điểm failed login đơn lẻ**; nó trả về chỉ dẫn EVALUATE_FAILURE_PATTERN để hệ thống password spray/MFA denial đánh giá theo cửa sổ. Trong hệ thống thật, failed events cần được lưu, correlate và phát hiện thích hợp; không phải bỏ qua.
+The code intentionally **does not score an isolated failed login**; it returns EVALUATE_FAILURE_PATTERN so password spray/MFA denial systems evaluate across windows. In real systems, failed events must be stored, correlated, and detected appropriately—not ignored.
 
-### 22.3. Không dùng boolean lifecycleInactiveAtEvent do client tự gửi
+### 22.3. Never Use a Client-Supplied lifecycleInactiveAtEvent Boolean
 
-Giá trị này cần được tính theo status và effectiveAt có thẩm quyền, policy version và eventTime đã xác minh. Nếu chỉ nhận một field do request bên ngoài cung cấp, attacker có thể sửa để giảm rủi ro.
+This value must be computed from authoritative status and effectiveAt, policy version, and verified eventTime. Accepting a field sent by an external request lets attackers alter it to lower risk.
 
-## 23. SQL: phát hiện các mẫu đăng nhập bất thường
+## 23. SQL: Detecting Anomalous Login Patterns
 
-Ví dụ PostgreSQL read model dùng bảng normalized_signins có một hàng/event, gồm event_time, principal_id, tenant_id, client_ip, outcome, app_id, is_interactive và is_privileged. Cú pháp minh họa cần điều chỉnh theo schema/retention của hệ thống thật.
+PostgreSQL read-model examples using table `normalized_signins` with one row per event, containing `event_time`, `principal_id`, `tenant_id`, `client_ip`, `outcome`, `app_id`, `is_interactive`, and `is_privileged`. Illustrative syntax must be adapted to real schemas/retention.
 
-### 23.1. Nhiều account thất bại từ một IP trong cửa sổ
+### 23.1. Multiple Accounts Failing from One IP in a Window
 
 ~~~sql
 SELECT
@@ -1038,11 +1038,11 @@ HAVING COUNT(DISTINCT principal_id) >= :minDistinctUsers
 ORDER BY distinct_principals DESC;
 ~~~
 
-Đây là **candidate password spray signal**, không chứng minh brute force thành công hoặc một actor duy nhất vì IP có thể là NAT/proxy. Với distributed attacks cần correlate thêm nhiều nguồn.
+This is a **candidate password spray signal**, not proof of successful brute force or a single actor since the IP could be NAT/proxy. Distributed attacks require multi-source correlation.
 
-### 23.2. Successful privileged sign-ins từ client mới
+### 23.2. Successful Privileged Sign-Ins from New Clients
 
-Giả định bảng có feature known_device đã được tính từ data source đáng tin:
+Assuming the table holds feature `known_device` computed from trusted data sources:
 
 ~~~sql
 SELECT
@@ -1061,11 +1061,11 @@ WHERE outcome = 'SUCCESS'
 ORDER BY event_time DESC;
 ~~~
 
-Không suy known_device = FALSE từ NULL/UNKNOWN; thiếu telemetry cần logic riêng.
+Do not infer `known_device = FALSE` from NULL/UNKNOWN; missing telemetry requires separate logic.
 
-### 23.3. Sign-in sau Leaver cutoff
+### 23.3. Sign-In After Leaver Cutoff
 
-Giả định bảng authoritative_identity_lifecycle có current event-sourced projection đầy đủ theo principal và tenant:
+Assuming table `authoritative_identity_lifecycle` holds complete current event-sourced projections per principal and tenant:
 
 ~~~sql
 SELECT
@@ -1087,185 +1087,185 @@ WHERE l.status = 'LEAVER'
   AND s.tenant_id = :authorizedTenantId;
 ~~~
 
-Truy vấn này là **candidate review**: projection current status có thể không đủ để tái hiện lifecycle **as-of** một event lịch sử; production nên join với hiệu lực theo thời gian, sourceVersion/validity intervals và mapping đáng tin. Phân biệt SUCCESS và FAILURE trước khi kết luận residual access.
+This query produces **review candidates**: a current-status projection may not reconstruct lifecycle **as-of** historical events; production should join on temporal validity intervals, sourceVersion, and trusted mappings. Distinguish SUCCESS from FAILURE before concluding residual access.
 
-### 23.4. Tránh nhầm số attempts và số người
+### 23.4. Avoid Confusing Attempt Counts with User Counts
 
-COUNT(*) đếm events, COUNT(DISTINCT principal_id) đếm principals trong scope. Một user 100 lần thử từ proxy dùng chung khác với 100 users một lần thử; dashboard cần hiển thị cả hai.
+`COUNT(*)` counts events; `COUNT(DISTINCT principal_id)` counts principals in scope. One user making 100 attempts from a shared proxy differs from 100 users making one attempt each; dashboards should display both.
 
-### 23.5. Không phải mọi sự kiện là interactive login
+### 23.5. Not Every Event Is an Interactive Login
 
-Token refresh/STS issuance có thể có IP cloud khác. Không dùng chung query impossible travel của human browser nếu không lọc eventType và authentication context chính xác.
+Token refreshes/STS issuances may originate from different cloud IPs. Never reuse human browser impossible-travel queries without accurately filtering eventType and authentication context.
 
-## 24. Playbook triage: từ alert tới evidence
+## 24. Triage Playbook: From Alert to Evidence
 
-### 24.1. Tiếp nhận alert
+### 24.1. Alert Intake
 
-Analyst thu thập alert ID, principal ID, app, risk tier, eventTime, detector version, tín hiệu, source confidence và case history. Xác minh event đến từ nguồn tin cậy, tránh điều tra dựa vào field giả.
+The analyst gathers alert ID, principal ID, app, risk tier, eventTime, detector version, signals, source confidence, and case history. Verify events come from trusted sources to avoid investigating spoofed fields.
 
-### 24.2. Kiểm tra identity và JML
+### 24.2. Check Identity and JML
 
-- Identity là employee, contractor, guest hay workload?
-- Status/effectiveAt/current role trong HRIS/IAM là gì?
-- Có approval cho travel, Mover, JIT, emergency access không?
-- Owner và contact cập nhật?
-- Có access request/role grant mới trước anomaly?
-- Account có lịch sử compromise hoặc alerts liên quan?
+- Is the identity an employee, contractor, guest, or workload?
+- What are status/effectiveAt/current roles in HRIS/IAM?
+- Are there approvals for travel, Mover, JIT, or emergency access?
+- Are owner and contacts up to date?
+- Was there a recent access request/role grant prior to the anomaly?
+- Does the account have a history of compromise or related alerts?
 
-### 24.3. Xem authentication detail
+### 24.3. Inspect Authentication Details
 
-- Thành công/thất bại/bị block?
-- Interactive, legacy, token refresh hay service client auth?
-- MFA challenge/denial/approval và assurance?
-- Thiết bị registered/managed/unknown?
+- Succeeded, failed, or blocked?
+- Interactive, legacy, token refresh, or service client auth?
+- MFA challenges/denials/approvals and assurance?
+- Registered/managed/unknown device?
 - IP classification, proxy/VPN, geo confidence?
-- RP/IdP correlation và token issuance?
+- RP/IdP correlation and token issuance?
 
-### 24.4. Kiểm tra hoạt động sau xác thực
+### 24.4. Check Post-Authentication Activity
 
-- Có admin role activation hoặc permission change?
-- Có export/download, login vào app mới hoặc API access bất thường?
-- Session/token nào còn active, có revoke được không?
-- Có consent grant, new credential hoặc secondary access tạo mới?
-- Có hành vi tương tự trên identities khác cùng nguồn không?
+- Were there admin role activations or permission changes?
+- Were there exports/downloads, logins to new apps, or unusual API accesses?
+- Which sessions/tokens remain active, and can they be revoked?
+- Were consent grants, new credentials, or secondary accesses created?
+- Does similar behavior appear on other identities from the same source?
 
-### 24.5. Xác minh người dùng bằng kênh đáng tin
+### 24.5. Verify the User via a Trusted Channel
 
-Nếu cần hỏi người dùng, sử dụng kênh nội bộ đã được xác minh; không phản hồi vào email/chat khả nghi trong event và không yêu cầu password/OTP/approve push như bằng chứng. Giới hạn thông tin chia sẻ và bảo vệ quyền riêng tư.
+If contacting the user, use a verified internal channel; never reply to suspicious emails/chats in the event, and never ask for passwords/OTPs/push approvals as proof. Limit shared information and protect privacy.
 
-### 24.6. Phân loại kết quả
+### 24.6. Classify Outcomes
 
-| Disposition | Ý nghĩa | Hành động |
+| Disposition | Meaning | Action |
 |---|---|---|
-| BENIGN_EXPECTED | Hành vi hợp lệ, có context | Đóng case với evidence, tuning có scope |
-| BENIGN_ENVIRONMENT_CHANGE | VPN/device/migration hợp lệ | Điều chỉnh baseline sau approval |
-| SUSPICIOUS_UNCONFIRMED | Tín hiệu mạnh nhưng thiếu chứng cứ kết luận | Step-up/containment theo rủi ro, tiếp tục điều tra |
-| CONFIRMED_POLICY_VIOLATION | Trái control có thẩm quyền | Khắc phục, audit finding nếu phù hợp |
-| CONFIRMED_COMPROMISE | Có evidence chiếm quyền | Incident response |
-| DATA_INSUFFICIENT | Logs/mapping thiếu | Khắc phục telemetry, giữ dấu vết |
-| FALSE_ALERT_RULE_ERROR | Detector hoặc schema sai | Fix rule và regression test |
+| BENIGN_EXPECTED | Valid behavior with context | Close case with evidence, scoped tuning |
+| BENIGN_ENVIRONMENT_CHANGE | Valid VPN/device/migration | Adjust baseline after approval |
+| SUSPICIOUS_UNCONFIRMED | Strong signal yet insufficient proof to conclude | Risk-based step-up/containment, continue investigating |
+| CONFIRMED_POLICY_VIOLATION | Violates authoritative control | Remediate, open audit finding if appropriate |
+| CONFIRMED_COMPROMISE | Evidence of takeover | Incident response |
+| DATA_INSUFFICIENT | Missing logs/mappings | Fix telemetry, retain trace |
+| FALSE_ALERT_RULE_ERROR | Faulty detector or schema | Fix rule and add regression tests |
 
-### 24.7. Đảm bảo analyst không tự xóa bằng chứng
+### 24.7. Ensure Analysts Cannot Delete Evidence
 
-Case disposition phải có actor, timestamp, evidenceRef, policy version, reason, triage result. Việc false positive không có nghĩa xóa raw event lịch sử hoặc xóa tất cả future alerts của user.
+Case disposition must include actor, timestamp, evidenceRef, policy version, reason, and triage result. A false positive does not justify deleting historical raw events or disabling all future alerts for a user.
 
-## 25. Incident response và containment theo mức rủi ro
+## 25. Risk-Based Incident Response and Containment
 
-Khi anomaly đi kèm bằng chứng compromise hoặc quyền critical còn usable, có thể phải xử lý ngay, không chờ đợt access review tiếp theo.
+When anomalies accompany compromise evidence or critical usable permissions, immediate action may be necessary without waiting for the next access review cycle.
 
-### 25.1. Các bước khả dĩ
+### 25.1. Possible Steps
 
-1. Xác minh scope của event, principal/tenant và tài nguyên.
-2. Xác định user sessions, OAuth clients, API keys, privileged roles liên quan.
-3. Áp chính sách containment phù hợp: block login, revoke sessions/refresh tokens, disable grants/credentials.
-4. Xử lý access tokens đã phát theo khả năng resource server và SLA.
-5. Reset/rotate compromised credentials theo quy trình được phê duyệt.
-6. Giám sát secondary identities, OAuth consent, service principals và sharing.
-7. Thu thập/bảo toàn audit logs, request correlation, owner decisions.
-8. Phục hồi identity và quyền hợp lệ có kiểm chứng.
-9. Theo dõi repeated anomalies, xác minh effective closure.
-10. Feedback detector, document root cause, xử lý finding nếu có control deficiency.
+1. Verify scope of events, principals/tenants, and resources.
+2. Identify related user sessions, OAuth clients, API keys, and privileged roles.
+3. Apply appropriate containment policy: block logins, revoke sessions/refresh tokens, disable grants/credentials.
+4. Handle issued access tokens per resource server capabilities and SLA.
+5. Reset/rotate compromised credentials via approved processes.
+6. Monitor secondary identities, OAuth consents, service principals, and sharing.
+7. Collect/preserve audit logs, request correlations, and owner decisions.
+8. Restore identity and legitimate permissions with verification.
+9. Monitor for repeated anomalies and verify effective closure.
+10. Feed back to detectors, document root cause, and address findings if control deficiencies exist.
 
-### 25.2. Không cứ alert là phải disable user
+### 25.2. Not Every Alert Requires Disabling the User
 
-Block một account quan trọng hoặc SCIM connector có thể gây outage. Quyết định dựa severity, confidence, có evidence compromise hay không, quyền hiện có và escalation path. Có thể dùng step-up/re-auth cho medium risk; với verified high-risk compromise thì containment có thể cần ngay theo policy.
+Blocking a critical account or SCIM connector can cause outages. Base decisions on severity, confidence, compromise evidence, held privileges, and escalation paths. Medium risk may use step-up/re-auth; verified high-risk compromise may require immediate containment per policy.
 
-### 25.3. Token revoke không đồng nghĩa mọi data-plane request bị chặn
+### 25.3. Token Revocation Does Not Mean All Data-Plane Requests Are Blocked
 
-Một số self-contained access tokens vẫn có thể được resource server chấp nhận đến expiration nếu không có online revocation/entitlement check. Ghi residual window và dùng compensating controls khi cần; không báo “all access revoked” chỉ từ IdP disable.
+Self-contained access tokens may still be accepted by resource servers until expiration if online revocation/entitlement checks are absent. Record residual windows and apply compensating controls when needed; never report "all access revoked" from IdP disable alone.
 
-### 25.4. Recovery có SoD và audit
+### 25.4. Recovery with SoD and Audit
 
-Khi mở lại account sau false positive/incident, không tự cấp mọi role cũ mà không kiểm tra business need, JML effective status và entitlement validity. Ghi owner approval, mốc restore, allowed sessions và target readback.
+When reopening an account after a false positive/incident, never restore all old roles without verifying business need, JML effective status, and entitlement validity. Record owner approval, restore timestamp, allowed sessions, and target readback.
 
-### 25.5. Liên kết với identity audit finding
+### 25.5. Link to Identity Audit Findings
 
-Nếu phát hiện root cause là không terminate RP sessions sau Leaver hoặc SCIM group mapping thiếu, có thể phát sinh audit finding có criteria–condition–cause–risk–corrective action. Incident response xử lý cấp bách; audit CAPA giải quyết nguyên nhân dài hạn.
+If root cause reveals RP sessions were not terminated after Leaver or SCIM group mappings were incomplete, an audit finding may arise with criteria–condition–cause–risk–corrective action. Incident response handles immediate urgency; audit CAPA addresses long-term root causes.
 
-## 26. Case study: Finance Portal xuất hiện login anomaly sau MFA denials
+## 26. Case Study: Finance Portal Login Anomaly After MFA Denials
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Một tổ chức có HRIS, IdP, Finance Portal qua OIDC, MFA, EDR/MDM và SIEM. Nhân viên U thuộc nhóm finance.viewer, được giao một số report; những hành động export tài liệu nhạy cảm cần policy bổ sung.
+An organization uses HRIS, IdP, Finance Portal via OIDC, MFA, EDR/MDM, and SIEM. Employee U belongs to `finance.viewer` and handles certain reports; exporting sensitive documents requires additional policy controls.
 
-Một buổi sáng hệ thống ghi nhiều MFA challenges bị từ chối, sau đó có successful login trên browser mới. Analyst phải phân biệt **người dùng mới đổi thiết bị** với **credential đã bị lộ hoặc bị social-engineering**.
+One morning, the system records multiple rejected MFA challenges followed by a successful login on a new browser. The analyst must distinguish **a user switching devices** from **compromised credentials or social engineering**.
 
-### 26.2. Timeline giả lập
+### 26.2. Simulated Timeline
 
-| Thời gian (UTC+07:00) | Nguồn | Event | Nhận xét |
+| Time (UTC+07:00) | Source | Event | Observation |
 |---|---|---|---|
-| 09:00 | IdP | Login success trên managed laptop quen thuộc | Baseline bình thường |
-| 09:02 | MFA | 4 push challenges bị từ chối | Có signal MFA fatigue |
-| 09:03 | IdP | Login success trên client chưa từng ghi nhận | Cần xem device/source |
-| 09:03 | Identity registry | User U đang ACTIVE | Không vi phạm Leaver |
-| 09:04 | RP | New local session được tạo | Phải kiểm auth/session binding |
-| 09:05 | Finance Portal | Request export sensitive report | Resource impact tăng |
-| 09:06 | SIEM | Correlated login alert HIGH | Case, chưa phải compromise đã xác nhận |
-| 09:07 | SOC | Step-up/temporary containment theo policy | Giảm rủi ro |
-| 09:12 | User verification | User phủ nhận phiên mới qua kênh nội bộ tin cậy | Evidence đáng chú ý |
-| 09:15 | Incident workflow | Nghi compromise, revoke sessions/credential | Theo runbook |
-| 09:25 | Resource API | Quyền export qua phiên nghi vấn bị deny | Bằng chứng containment cụ thể |
+| 09:00 | IdP | Login success on familiar managed laptop | Normal baseline |
+| 09:02 | MFA | 4 push challenges denied | MFA fatigue signal |
+| 09:03 | IdP | Login success on unseen client | Must inspect device/source |
+| 09:03 | Identity registry | User U is ACTIVE | No Leaver violation |
+| 09:04 | RP | New local session created | Verify auth/session binding |
+| 09:05 | Finance Portal | Request to export sensitive report | Resource impact rises |
+| 09:06 | SIEM | Correlated login alert HIGH | Case, not confirmed compromise yet |
+| 09:07 | SOC | Step-up/temporary containment per policy | Reduce risk |
+| 09:12 | User verification | User denies new session via trusted internal channel | Notable evidence |
+| 09:15 | Incident workflow | Suspected compromise, revoke sessions/credentials | Per runbook |
+| 09:25 | Resource API | Export permission via suspect session denied | Concrete containment evidence |
 
-Tất cả mốc đều phục vụ giảng dạy, không phải event thực hoặc xác nhận phương pháp xử lý nào là chuẩn bắt buộc.
+All timestamps serve instructional purposes, not real events or endorsement of any single mandatory method.
 
-### 26.3. Tại sao signal cần được kết hợp?
+### 26.3. Why Must Signals Be Combined?
 
-- Một browser mới: có thể hợp lệ.
-- Một vài MFA denials: có thể lỗi người dùng.
-- Successful sign-in ngay sau burst: tăng nghi ngờ.
-- Sensitive export request: tăng impact.
-- User phủ nhận activity qua kênh tin cậy: tăng confidence.
-- Target deny sau revoke: giúp xác minh containment tại endpoint được kiểm tra.
+- A new browser: could be legitimate.
+- A few MFA denials: could be user error.
+- Successful sign-in right after burst: increases suspicion.
+- Sensitive export request: increases impact.
+- User denies activity via trusted channel: increases confidence.
+- Target deny after revoke: helps verify containment at the tested endpoint.
 
-Không được bỏ qua khả năng thiếu logs hoặc session đã được tạo từ flow khác; cần đối chiếu authentication request IDs và sessions.
+Never ignore potential missing logs or sessions created via other flows; cross-check authentication request IDs and sessions.
 
-### 26.4. Một kịch bản khác: false positive do thiết bị mới
+### 26.4. Alternate Scenario: False Positive Due to New Device
 
-Nếu user đã đăng ký thiết bị mới qua MDM và support ticket được phê duyệt, browser mới và MFA retries có thể là migration hợp lệ. Analyst có thể đóng BENIGN_ENVIRONMENT_CHANGE sau xác minh, **không tự tạo permanent allowlist** cho mọi sign-in tương lai.
+If the user enrolled a new device via MDM with an approved support ticket, the new browser and MFA retries may be a valid migration. The analyst may close as BENIGN_ENVIRONMENT_CHANGE after verification, **without creating a permanent allowlist** for all future sign-ins.
 
-### 26.5. Liên hệ Mover và quyền hiện hành
+### 26.5. Connection to Mover and Current Rights
 
-Nếu user vừa chuyển team, detector phải kiểm tra finance.export có còn hợp lệ không. Successful login trên thiết bị quen thuộc cũng có thể dẫn tới **residual authorization** nếu role cũ chưa gỡ; đó là vấn đề khác với login anomaly thuần túy.
+If the user recently changed teams, the detector must check whether `finance.export` is still valid. A successful login on a familiar device can still lead to **residual authorization** if old roles were not removed; that is distinct from a pure login anomaly.
 
-### 26.6. Liên hệ Leaver
+### 26.6. Connection to Leaver
 
-Nếu chính user đã Leaver trước 09:00, successful login mới sẽ là tín hiệu nghiêm trọng hơn, nhưng cần kiểm tra identity ID, target app, login type và effectiveAt. Một API request dùng old token có thể không tạo sign-in event mới, nên không chỉ dựa IdP dashboard.
+If the same user became a Leaver before 09:00, a new successful login is a far more severe signal, requiring checks of identity ID, target app, login type, and effectiveAt. An API request using an old token may generate no new sign-in event, so never rely solely on the IdP dashboard.
 
-### 26.7. Kết thúc case thế nào?
+### 26.7. How Should the Case Close?
 
-- Có disposition và evidence rõ, không chỉ “alert closed”.
-- Nếu confirmed compromise, có incident response, affected sessions/tokens và action history.
-- Đã verify quyền cần chặn tại các target thuộc scope.
-- Các telemetry gaps được ghi nhận; không giả định 100% coverage.
-- Tuning dựa vào root cause, không làm rule quá lỏng để tránh alert.
+- Clear disposition and evidence, not just "alert closed."
+- If confirmed compromise, incident response, affected sessions/tokens, and action history.
+- Verified blocking of targeted permissions at in-scope targets.
+- Telemetry gaps documented; do not assume 100% coverage.
+- Root-cause-based tuning, without loosening rules merely to avoid alerts.
 
-## 27. Đo chất lượng detector và vận hành
+## 27. Measuring Detector Quality and Operations
 
-Đội monitoring cần biết không chỉ bao nhiêu alerts được tạo mà detector có **bắt đúng, ưu tiên đúng và giảm rủi ro thật không**.
+Monitoring teams must know not only how many alerts are generated, but whether detectors **catch accurately, prioritize properly, and genuinely reduce risk**.
 
-### 27.1. Các chỉ số quan trọng
+### 27.1. Key Metrics
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 |---|---|---|
-| Alerts per 1,000 sign-ins | Mức tải alert so với volume | Không chứng minh chất lượng |
-| True positive rate / recall | Tỷ lệ tình huống có nhãn xấu được phát hiện | Nhãn ground truth thường không đầy đủ |
-| Precision | Phần alerts thực sự có giá trị/đúng theo bộ nhãn | Phụ thuộc triage consistency |
-| False positive rate | Tỷ lệ benign events bị gắn cờ | Cần mẫu benign có nhãn |
-| False negative analysis | Những sự cố bị miss | Cần incident retrospectives |
-| Mean time to detect (MTTD) | Thời gian từ event đến phát hiện | Đồng hồ/source coverage phải đúng |
-| Mean time to triage | Thời gian analyst xác định disposition | Không tương đương resolution |
-| Mean time to contain | Thời gian tới containment có evidence | Không đồng nghĩa root cause resolved |
-| Alert fatigue | Backlog và lượng noisy cases | Không chỉ số raw alerts |
-| Source coverage | Bao nhiêu apps/protocols có logs | Thiếu source tạo điểm mù |
-| Pipeline lag | Event ingestion và enrichment latency | Event có thể tới muộn |
-| Suppression aging | Rule exceptions quá hạn | Silent blind spots |
-| Post-Leaver success count | Các successful auth trái cutoff | Cần identity mapping/effectiveAt |
-| Critical principal anomaly rate | Risk tier cao có signal | Thiếu denominator có thể gây hiểu sai |
-| Model/data drift | Baseline thay đổi theo thời gian | Không suy mọi drift là attack |
+| Alerts per 1,000 sign-ins | Alert load relative to volume | Does not prove quality |
+| True positive rate / recall | Share of labeled bad scenarios detected | Ground truth labels are often incomplete |
+| Precision | Share of alerts truly valuable/accurate per labels | Depends on triage consistency |
+| False positive rate | Share of benign events flagged | Needs labeled benign samples |
+| False negative analysis | Missed incidents | Needs incident retrospectives |
+| Mean time to detect (MTTD) | Time from event to detection | Clocks/source coverage must be accurate |
+| Mean time to triage | Time until analyst determines disposition | Not equivalent to resolution |
+| Mean time to contain | Time to evidenced containment | Not synonymous with root cause resolved |
+| Alert fatigue | Backlog and noisy case volume | Not raw alert count alone |
+| Source coverage | How many apps/protocols emit logs | Missing sources create blind spots |
+| Pipeline lag | Event ingestion and enrichment latency | Events can arrive late |
+| Suppression aging | Overdue rule exceptions | Silent blind spots |
+| Post-Leaver success count | Successful auths violating cutoff | Requires identity mapping/effectiveAt |
+| Critical principal anomaly rate | High-risk tiers showing signals | Missing denominator misleads |
+| Model/data drift | Baseline shifts over time | Do not treat all drift as attack |
 
-### 27.2. Precision và recall
+### 27.2. Precision and Recall
 
-Với các events/cases **đã có nhãn đáng tin**, công thức thường dùng:
+With **reliably labeled** events/cases, common formulas are:
 
 ~~~text
 Precision = TP / (TP + FP)
@@ -1273,260 +1273,256 @@ Recall    = TP / (TP + FN)
 FPR       = FP / (FP + TN)
 ~~~
 
-TP, FP, FN, TN phải có định nghĩa và population. Nếu chưa có nhãn cho các tình huống bỏ sót, không được công bố recall chính xác chỉ từ alerts đã được triage.
+TP, FP, FN, and TN require clear definitions and populations. Without labels for missed scenarios, accurate recall cannot be reported from triaged alerts alone.
 
-### 27.3. Cẩn trọng với baseline labels
+### 27.3. Caution with Baseline Labels
 
-Một case BENIGN do user xác minh có thể là nhãn tốt hơn việc mặc định mọi alert không thành incident là false positive. Một incident được phát hiện qua nguồn khác có thể giúp tìm false negatives. Tài liệu audit cần giữ phương pháp gán nhãn.
+A BENIGN case verified by a user is a better label than defaulting every non-incident alert to false positive. An incident discovered via another source helps find false negatives. Audit documentation must retain the labeling methodology.
 
-### 27.4. Time-to-detect không giống time-to-ingest
+### 27.4. Time-to-Detect Differs from Time-to-Ingest
 
-Một event lúc 09:00, pipeline nhận lúc 09:04, alert lúc 09:06, analyst triage lúc 09:15:
+An event occurs at 09:00, pipeline ingests at 09:04, alert fires at 09:06, analyst triages at 09:15:
 
 ~~~text
-Ingestion lag: 4 phút
-Detection latency từ event: 6 phút
-Triage latency từ alert: 9 phút
+Ingestion lag: 4 minutes
+Detection latency from event: 6 minutes
+Triage latency from alert: 9 minutes
 ~~~
 
-Ví dụ nhấn mạnh sự khác biệt. Mục tiêu thời gian phải do policy/SLO quyết định theo risk tier; không tự bịa một ngưỡng chung.
+This example highlights the distinction. Target durations must be set by policy/SLO per risk tier; never invent a universal threshold.
 
-### 27.5. Backtesting và policy tuning
+### 27.5. Backtesting and Policy Tuning
 
-Khi thay threshold hoặc thêm detector, có thể chạy lại trên tập lịch sử đã khử nhạy cảm để xem precision/recall, impact theo user groups và incidents. Không để dữ liệu tương lai rò vào baseline khi đánh giá theo thời gian.
+When changing thresholds or adding detectors, replay against sanitized historical datasets to observe precision/recall, impact across user groups, and incidents. Never leak future data into baselines when evaluating chronologically.
 
-### 27.6. Không tối ưu theo số cảnh báo giảm
+### 27.6. Do Not Optimize for Decreasing Alert Counts
 
-Alerts giảm có thể vì detector được cải tiến **hoặc** vì IdP log source bị mất. Theo dõi ingestion coverage và synthetic safe test events trước khi tuyên bố chất lượng tốt hơn.
+Fewer alerts may stem from an improved detector **or** a lost IdP log source. Track ingestion coverage and safe synthetic test events before claiming improved quality.
 
-## 28. Ma trận kiểm thử Login anomaly
+## 28. Login Anomaly Test Matrix
 
-| Bài kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| User login quen thuộc từ managed device | Low risk nếu không có tín hiệu khác |
-| User mới Joiner trên thiết bị được cấp | Cold-start context, không auto high risk |
-| Unfamiliar browser nhưng approved enrollment | Triage/context giải thích được |
-| VPN đổi geo trong thời gian ngắn | Không tự kết luận impossible physical travel |
-| Hai IP geo xa, khác confidence | Risk phụ thuộc quality/correlation |
-| Shared corporate NAT có nhiều failures | Không mặc định một attacker |
-| Một IP thử nhiều accounts | Password spray candidate alert |
-| Distributed credential stuffing | Correlate vượt single-IP rule |
-| Một lần sai password của user | Không tự incident |
-| MFA denial burst không có success | Điều tra fatigue/DoS theo policy |
-| MFA denial burst rồi success | Tăng risk, correlation đúng request |
-| MDM compliant device nhưng user không nhận hoạt động | Không auto dismiss vì managed |
-| Admin login ngoài JIT window | Alert/policy response theo privileged risk |
-| Break-glass dùng trong incident hợp lệ | Alert + approval verification, không tự outage |
-| Retired identity interactive sign-in success | Escalate, kiểm cutoff và target mapping |
-| Leaver login failed do blocked | Không ghi là successful residual access |
-| Old access token dùng sau Leaver | Token/access monitoring, không nhầm new login |
-| Local SaaS session active sau IdP disable | Data-plane residual access alert |
-| Mover dùng app mới đã được cấp | Baseline/context được cập nhật |
-| Mover còn dùng Finance role cũ | Authorization residual finding |
-| Service token từ approved new deployment | Xác minh migration trước khi block |
-| Service token issuance sau retirement | High-priority NHI anomaly |
-| CI workload đổi repo/branch không duyệt | Trust subject violation |
-| Technical user dùng interactive login | Review vendor exception/principal type |
-| Token refresh được ghi là sign-in | Không gây impossible-travel human alert sai |
-| OIDC callback duplicated logs | Dedup request ID/issuer |
-| SAML external subject giống email internal | Mapping namespace không gộp sai |
-| Client gửi fake X-Forwarded-For | Chỉ dùng trusted proxy chain |
-| Event đến muộn/out-of-order | Correlation theo eventTime/version, update case |
-| Geo field UNKNOWN | Confidence thấp, không tự malicious |
-| Thiếu device ID | UNKNOWN, không ép managed=false |
-| Rule mới chạy report-only | Không block, vẫn log outcomes |
-| Suppression hết hạn | Phát lại signal và alert nếu đủ điều kiện |
-| Feedback CONFIRMED_COMPROMISE | Không dùng như benign baseline |
-| Analyst đóng BENIGN_TRAVEL | Có evidence và expiry scope nếu suppress |
-| Cross-tenant correlation | Không join hai identities sai |
-| IdP log pipeline down | Có source health alert |
-| Alert có raw token trong payload | Test fail, remediation bảo mật dữ liệu |
-| API resource deny sau revoke | Evidence theo đúng scope |
-| API khác vẫn cho quyền cũ | Không báo full verified closure |
-| SOC triage dùng kênh không tin cậy | Chặn quy trình/phát hiện rủi ro xác minh |
-| Detector score cao do feature trùng | Cần dependency/correlation adjustment |
-| Dashboard không có ground truth | Không công bố precision/recall sai |
-| Synthetic test account | Không tác động production trái phép |
+| Familiar user logs in from managed device | Low risk if no other signals present |
+| New Joiner logs in on issued device | Cold-start context, no auto high risk |
+| Unfamiliar browser with approved enrollment | Explainable via triage/context |
+| VPN changes geo in short interval | Do not conclude impossible physical travel |
+| Two distant geo IPs, differing confidence | Risk depends on quality/correlation |
+| Shared corporate NAT with multiple failures | Do not assume single attacker |
+| One IP probes multiple accounts | Password spray candidate alert |
+| Distributed credential stuffing | Correlate beyond single-IP rules |
+| Single mistyped password by user | Not automatically an incident |
+| MFA denial burst without success | Investigate fatigue/DoS per policy |
+| MFA denial burst followed by success | Elevate risk, correlate exact request |
+| MDM compliant device yet user denies activity | Do not auto-dismiss for being managed |
+| Admin login outside JIT window | Alert/policy response per privileged risk |
+| Break-glass used in valid incident | Alert + approval check, avoid outage |
+| Retired identity interactive sign-in success | Escalate, inspect cutoff and target mapping |
+| Leaver login failed due to block | Do not record as successful residual access |
+| Old access token used post-Leaver | Token/access monitoring, do not mistake for new login |
+| Local SaaS session active after IdP disable | Data-plane residual access alert |
+| Mover uses newly granted app | Baseline/context updated |
+| Mover still uses old Finance role | Authorization residual finding |
+| Service token from approved new deployment | Verify migration before blocking |
+| Service token issuance after retirement | High-priority NHI anomaly |
+| CI workload changes to unapproved repo/branch | Trust subject violation |
+| Technical user performs interactive login | Review vendor exception/principal type |
+| Token refresh logged as sign-in | Must not trigger false human impossible-travel alert |
+| Duplicated OIDC callback logs | Deduplicate by request ID/issuer |
+| SAML external subject matches internal email | Namespace mapping prevents wrong merge |
+| Client sends fake X-Forwarded-For | Use trusted proxy chain only |
+| Late/out-of-order events | Correlate by eventTime/version, update case |
+| Geo field UNKNOWN | Low confidence, not automatically malicious |
+| Missing device ID | UNKNOWN, do not force managed=false |
+| New rule runs report-only | Do not block, still log outcomes |
+| Suppression expires | Re-emit signal and alert if conditions met |
+| Feedback CONFIRMED_COMPROMISE | Never use as benign baseline |
+| Analyst closes BENIGN_TRAVEL | Record evidence and expiry scope if suppressed |
+| Cross-tenant correlation | Do not join two identities erroneously |
+| IdP log pipeline down | Source health alert fires |
+| Alert payload contains raw token | Test fails, remediate data protection |
+| API resource denies after revoke | Evidence matches exact scope |
+| Another API still allows old permissions | Do not report full verified closure |
+| SOC triage uses untrusted channel | Block flow/flag verification risk |
+| Detector score inflated by overlapping features | Requires dependency/correlation adjustment |
+| Dashboard lacks ground truth | Do not publish false precision/recall |
+| Synthetic test account | Must not impact production improperly |
 
-### 28.1. Test rule và test pipeline
+### 28.1. Rule Testing and Pipeline Testing
 
-Một detector có thể logic đúng nhưng không nhận logs từ ứng dụng. Test cần hai lớp: **detection semantics** và **end-to-end producer→ingestion→alert→response→audit**.
+A detector may have sound logic yet receive zero logs from an app. Testing needs two layers: **detection semantics** and **end-to-end producer→ingestion→alert→response→audit**.
 
-### 28.2. Test false positives cùng negative cases
+### 28.2. Test False Positives Alongside Negative Cases
 
-Dùng scenarios hợp lệ: approved travel, on-call, new device, password reset, SSO migration, multi-region workload. Đồng thời test cases rủi ro thật giả lập: post-Leaver login success, MFA denial burst + new session, privileged access không approval.
+Use legitimate scenarios: approved travel, on-call, new device, password reset, SSO migration, multi-region workloads. Concurrently test simulated real-risk cases: post-Leaver login success, MFA denial burst + new session, unapproved privileged access.
 
-### 28.3. Test bằng principal an toàn
+### 28.3. Test Using Safe Principals
 
-Chỉ dùng test identity, fake IP ranges, môi trường được phép và lịch test có owner. Không cố tạo hàng nghìn password attempts vào production để “kiểm tra password spray” khi chưa được phê duyệt.
+Use only test identities, reserved test IP ranges, authorized environments, and scheduled tests with owners. Never attempt thousands of password guesses against production to "test password spray" without authorization.
 
-## 29. Hiểu lầm thường gặp
+## 29. Common Misconceptions
 
-**“Login ở quốc gia lạ là chắc chắn attacker.”** Geo theo IP có thể phản ánh VPN/proxy.
+**"Login in a foreign country is definitely an attacker."** IP-based geo may reflect VPNs/proxies.
 
-**“Impossible travel luôn là bằng chứng vật lý.”** IP egress và geolocation không đo vị trí chính xác của người.
+**"Impossible travel is always physical proof."** IP egress and geolocation do not measure exact human location.
 
-**“Một login failure là brute-force attack.”** Cần pattern và context.
+**"One login failure is a brute-force attack."** Patterns and context are needed.
 
-**“Chỉ login thất bại mới nguy hiểm.”** Stolen credential có thể login success.
+**"Only failed logins are dangerous."** Stolen credentials can log in successfully.
 
-**“MFA bật là không thể account takeover.”** MFA fatigue, recovery abuse, token/session misuse vẫn cần quản lý.
+**"With MFA enabled, account takeover is impossible."** MFA fatigue, recovery abuse, and token/session misuse still require management.
 
-**“Trusted device nghĩa là phiên nào cũng an toàn.”** Device có thể bị compromise; policy còn phụ thuộc actor/action.
+**"Trusted device means every session is safe."** Devices can be compromised; policies also depend on actor/action.
 
-**“Client ID là secret, cứ thấy client ID khác là tấn công.”** Client ID thường là định danh, cần hiểu flow và trust.
+**"Client ID is a secret; seeing a different client ID is an attack."** Client IDs are usually identifiers; understand flows and trust.
 
-**“SSO success chứng minh SaaS role đúng.”** Authentication không thay authorization.
+**"SSO success proves the SaaS role is right."** Authentication does not replace authorization.
 
-**“Chặn IdP là mọi RP session hết ngay.”** Không mặc định, cần session/token controls riêng.
+**"Blocking the IdP ends every RP session immediately."** Not by default; separate session/token controls are needed.
 
-**“Không có login sau Leaver nghĩa là không còn access.”** Old token hoặc local session có thể còn.
+**"No login after Leaver means no access remains."** Old tokens or local sessions may persist.
 
-**“Service account đi từ hai vùng cloud là impossible travel.”** Máy không có lịch di chuyển vật lý như người.
+**"A service account appearing in two cloud regions is impossible travel."** Machines lack human physical travel constraints.
 
-**“Role admin thì mọi alert đều phải auto block.”** Cần policy, confidence và emergency access path.
+**"Admin role means every alert must auto-block."** Requires policy, confidence, and emergency access paths.
 
-**“Alert score 90 chứng minh compromise.”** Score là output model, không phải bằng chứng định danh attacker.
+**"Alert score 90 proves compromise."** A score is a model output, not identity proof of an attacker.
 
-**“Tăng threshold để giảm alerts là tối ưu.”** Có thể bỏ sót incidents.
+**"Raising thresholds to reduce alerts is optimal."** It risks missing incidents.
 
-**“Một IP là một người.”** NAT, proxy và dịch vụ shared egress làm kết luận sai.
+**"One IP equals one person."** NAT, proxies, and shared egress services invalidate that assumption.
 
-**“Không thấy anomaly có nghĩa an toàn.”** Có thể thiếu logs hoặc detector coverage.
+**"Seeing no anomalies means safe."** Logs or detector coverage may be missing.
 
-**“Bất thường là lỗi của người dùng.”** Detection nhằm bảo vệ access, không đánh giá cá nhân.
+**"Anomalies are the user's fault."** Detection protects access, not personal judgment.
 
-**“Cứ yêu cầu user đọc OTP để xác minh.”** Là hành vi suy yếu MFA và không nên sử dụng.
+**"Just ask the user to read the OTP to verify."** That weakens MFA and must never be used.
 
-**“Một HTTP 403 sau revoke là tất cả quyền đã hết.”** Chỉ chứng minh outcome ở một endpoint/scope.
+**"One HTTP 403 after revoke means all permissions are gone."** It only proves the outcome for one endpoint/scope.
 
-**“Đã đóng alert thì không cần giữ evidence.”** Audit/incident review cần history và retention theo policy.
+**"Once an alert is closed, evidence no longer needs keeping."** Audits/incident reviews require history and retention per policy.
 
-## 30. Bài tập tự đánh giá
+## 30. Self-Assessment Exercises
 
-### A. Impossible travel do corporate VPN
+### A. Impossible Travel Caused by Corporate VPN
 
-Hai sign-ins từ IP geolocation cách nhau hàng nghìn km trong 15 phút, nhưng người dùng đang ở cùng managed laptop và VPN egress vừa chuyển.
+Two sign-ins from IP geolocations thousands of kilometers apart within 15 minutes, yet the user is on the same managed laptop and VPN egress just switched.
 
-**Phân tích:** Đây có thể là false positive. Kiểm tra trusted device continuity, VPN/network classification, confidence IP geo và các hành vi khác trước khi khẳng định compromise.
+**Analysis:** Likely a false positive. Check trusted device continuity, VPN/network classification, IP geo confidence, and other actions before asserting compromise.
 
-### B. MFA fatigue rồi login thành công
+### B. MFA Fatigue Followed by Successful Login
 
-Một user nhận nhiều push notifications, phần lớn bị từ chối, sau đó có approval từ client mới.
+A user receives many push notifications, mostly denied, followed by an approval from a new client.
 
-**Phân tích:** Correlation theo auth request, MFA details và resource activity; triage bằng kênh tin cậy. Có thể cần containment nếu evidence mạnh, không gắn nhãn tấn công chỉ từ count.
+**Analysis:** Correlate by auth request, MFA details, and resource activity; triage via a trusted channel. Containment may be needed if evidence is strong; do not label an attack by count alone.
 
-### C. Leaver vẫn truy cập SaaS
+### C. Leaver Still Accessing SaaS
 
-HRIS Leaver effectiveAt 17:00, IdP chặn sign-in mới, nhưng Finance SaaS session vẫn cho export lúc 17:20.
+HRIS Leaver effectiveAt 17:00, IdP blocks new sign-ins, yet a Finance SaaS session still allows exports at 17:20.
 
-**Phân tích:** Đây là residual application session/authorization path. Điều tra target, revoke session theo policy và xem deprovisioning control deficiency; login anomaly ở IdP đơn lẻ không phát hiện đầy đủ.
+**Analysis:** This is a residual application session/authorization path. Investigate the target, revoke sessions per policy, and review deprovisioning control deficiencies; IdP login anomaly detection alone misses this.
 
-### D. Mover bắt đầu sử dụng ứng dụng mới
+### D. Mover Begins Using a New Application
 
-Nhân viên chuyển bộ phận, lần đầu login vào Ops dashboard với device quen thuộc và entitlement được duyệt.
+An employee transfers teams and logs into the Ops dashboard for the first time with a familiar device and approved entitlements.
 
-**Phân tích:** New app là anomaly có thể hợp lệ; dùng trusted Mover event. Đồng thời kiểm tra Finance role cũ đã được gỡ.
+**Analysis:** The new app is an expected, valid anomaly; use the trusted Mover event. Concurrently verify old Finance roles were removed.
 
-### E. CI token từ vùng cloud mới
+### E. CI Token from a New Cloud Region
 
-Một managed build runner chuyển region theo kế hoạch migration, token issuance logs thấy IP lạ.
+A managed build runner shifts regions per a planned migration; token issuance logs show an unfamiliar IP.
 
-**Phân tích:** Dùng workload principal baseline, issuer/subject/audience, CI repository/branch/environment và approval deployment; không áp human impossible-travel.
+**Analysis:** Use workload principal baselines, issuer/subject/audience, CI repository/branch/environment, and deployment approvals; never apply human impossible travel.
 
-### F. Production-admin đăng nhập từ browser mới
+### F. Production-Admin Logs In from New Browser
 
-Có một alert high risk, nhưng đang diễn ra incident production và privileged activation được PAM phê duyệt.
+A high-risk alert fires, yet a production incident is underway and privileged activation is PAM-approved.
 
-**Phân tích:** Kiểm tra JIT/incident reference, strong authentication và session scope. Cần audit kỹ, tránh auto block phá quy trình khẩn cấp nếu policy không cho phép.
+**Analysis:** Verify JIT/incident reference, strong authentication, and session scope. Audit thoroughly while avoiding auto-blocks that break emergency response if policy forbids.
 
-### G. Dashboard đột nhiên có 0 alerts
+### G. Dashboard Suddenly Shows 0 Alerts
 
-Cùng ngày đó pipeline OIDC sign-in logs bị mất kết nối.
+That same day, the OIDC sign-in log pipeline disconnected.
 
-**Phân tích:** Không kết luận security posture đã tốt hơn. Giám sát source heartbeat, ingestion lag, dropped events và recovery/backfill.
+**Analysis:** Do not conclude security posture improved. Monitor source heartbeats, ingestion lag, dropped events, and recovery/backfill.
 
-### H. Token refresh làm giả cảm giác login mới
+### H. Token Refresh Simulates a New Login
 
-OAuth client dùng refresh token qua backend ở region khác; analytics coi là interactive login và cảnh báo geolocation.
+An OAuth client refreshes tokens via a backend in another region; analytics treats it as an interactive login and flags geolocation.
 
-**Phân tích:** Tách grantType/token flow khỏi interactive sign-in; bổ sung RP/AS correlation trước khi tạo impossible-travel detection.
+**Analysis:** Separate grantType/token flows from interactive sign-ins; add RP/AS correlation prior to running impossible-travel detection.
 
-### I. Alert false positive được suppress vô hạn
+### I. False-Positive Alert Suppressed Forever
 
-Một admin đi công tác một lần, analyst allowlist vĩnh viễn mọi login của account đó.
+An admin travels once, and an analyst permanently allowlists all logins for that account.
 
-**Phân tích:** Quá rộng. Chỉ suppress signal cụ thể trong thời gian có approval, theo dõi expiry và vẫn phát hiện những tín hiệu khác.
+**Analysis:** Overly broad. Suppress only the specific signal within the approved timeframe, track expiry, and keep detecting other signals.
 
-## 31. Checklist triển khai Login anomaly monitoring
+## 31. Login Anomaly Monitoring Implementation Checklist
 
-1. **Identity scope:** nhân viên, contractor, guest và workload có phân loại?
-2. **Sources:** IdP, local login, RP, PAM, token, application audit đầy đủ?
-3. **Producer trust:** event sources được xác thực, không tin client spoofing?
-4. **Schema:** eventType, outcome, eventTime, principal và tenant rõ?
-5. **Mapping:** immutable ID + issuer/source, không gộp theo email?
-6. **Time:** event vs ingest vs lifecycle effectiveAt được phân biệt?
-7. **Data quality:** missing logs, unknown geo/device có trạng thái riêng?
-8. **Proxy:** client IP lấy từ trusted chain?
-9. **Geo:** có IP geolocation confidence và VPN/SASE enrichment?
-10. **Impossible travel:** lọc interactive human sign-ins và duplicates?
-11. **Password spray:** có multi-account correlation ngoài per-user lockouts?
-12. **Credential stuffing:** có xem distributed patterns, không chỉ một IP?
-13. **MFA:** denial/approval/enrollment/recovery events được correlate?
-14. **Device:** registered/compliant khác fingerprint phỏng đoán?
-15. **Protocols:** legacy login, OIDC/SAML và token refresh phân biệt?
-16. **Baseline:** per-user/peer/app/tenant và cold start có kế hoạch?
-17. **Seasonality:** ca trực, migration, approved travel được xem xét?
-18. **Baseline poisoning:** compromised history không bị học thành normal?
-19. **Signals:** ít nhất đánh giá confidence và feature dependencies?
-20. **Impact:** app/resource sensitivity và effective privileges được tính?
-21. **Role:** RBAC/ABAC, SoD, PAM/JIT và access approvals hiện hành?
-22. **Joiner:** login đầu tiên không auto high; pre-start access được kiểm?
-23. **Mover:** quyền cũ/role cache/session residual được giám sát?
-24. **Leaver:** login success sau cutoff phân biệt denial và token reuse?
-25. **Guest:** sponsor/contract expiry và local sessions có coverage?
-26. **NHI:** client credentials, STS, trust, key rotation và runtime baseline?
-27. **Service Leaver:** issuance/use sau retirement có alert?
-28. **Sessions:** IdP/RP/OAuth tokens/data-plane access được theo dõi?
-29. **Privileged:** break-glass và admin access có rules riêng?
-30. **Scoring:** calibrated thresholds, deterministic policy checks và confidence?
-31. **Response:** low/medium/high có policy, owner, recovery path?
-32. **Triage:** có case disposition, evidenceRefs và user verification an toàn?
-33. **No secrets:** logs không có passwords, OTP, raw cookies hoặc tokens?
-34. **Privacy:** retention, access control, purpose limitation theo policy?
-35. **SIEM health:** heartbeat, latency, missing data và schema failures?
-36. **Correlation:** request/session refs không lộ bearer secret?
-37. **Feedback:** analyst labels có audit, suppression có expiry?
-38. **False positive:** đo theo use case và peer group?
-39. **False negative:** review incidents bị detector bỏ sót?
-40. **Tests:** benign travel và suspicious patterns cùng được kiểm?
-41. **Drift:** monitor thay đổi baseline, rule/version và model performance?
-42. **JML coverage:** source-to-target reconciliation phù hợp risk tier?
-43. **Containment:** revoke và target readback có bằng chứng?
-44. **Incident:** có escalation ngay khi verified compromise?
-45. **Reporting:** metrics có cohort, time basis, denominator và confidence?
-46. **Governance:** owner và review cadence cho mọi rule, exception, policy?
+1. **Identity scope:** are employees, contractors, guests, and workloads classified?
+2. **Sources:** are IdP, local login, RP, PAM, token, and application audits complete?
+3. **Producer trust:** are event sources authenticated, preventing client spoofing?
+4. **Schema:** are eventType, outcome, eventTime, principal, and tenant clear?
+5. **Mapping:** immutable ID + issuer/source rather than merging by email?
+6. **Time:** are event vs ingest vs lifecycle effectiveAt distinguished?
+7. **Data quality:** do missing logs and unknown geo/device have dedicated states?
+8. **Proxy:** are client IPs extracted from trusted chains?
+9. **Geo:** are IP geolocation confidence and VPN/SASE enrichment available?
+10. **Impossible travel:** are interactive human sign-ins and duplicates filtered?
+11. **Password spray:** is multi-account correlation present beyond per-user lockouts?
+12. **Credential stuffing:** are distributed patterns evaluated beyond single IPs?
+13. **MFA:** are denial/approval/enrollment/recovery events correlated?
+14. **Device:** are registered/compliant devices separated from heuristic fingerprints?
+15. **Protocols:** are legacy logins, OIDC/SAML, and token refreshes distinguished?
+16. **Baseline:** are per-user/peer/app/tenant baselines and cold starts planned?
+17. **Seasonality:** are shifts, migrations, and approved travel accounted for?
+18. **Baseline poisoning:** is compromised history prevented from being learned as normal?
+19. **Signals:** are confidence and feature dependencies evaluated at minimum?
+20. **Impact:** are app/resource sensitivity and effective privileges factored in?
+21. **Role:** are current RBAC/ABAC, SoD, PAM/JIT, and access approvals included?
+22. **Joiner:** is first login prevented from auto-high risk while pre-start access is checked?
+23. **Mover:** are old roles/role caches/residual sessions monitored?
+24. **Leaver:** does post-cutoff sign-in success separate denials from token reuse?
+25. **Guest:** are sponsor/contract expiry and local sessions covered?
+26. **NHI:** do client credentials, STS, trust, key rotation, and runtime have baselines?
+27. **Service Leaver:** does post-retirement issuance/usage trigger alerts?
+28. **Sessions:** are IdP/RP/OAuth tokens/data-plane accesses tracked?
+29. **Privileged:** do break-glass and admin access have dedicated rules?
+30. **Scoring:** calibrated thresholds, deterministic policy checks, and confidence?
+31. **Response:** do low/medium/high tiers have policy, owners, and recovery paths?
+32. **Triage:** are case dispositions, evidenceRefs, and safe user verification in place?
+33. **No secrets:** are logs free of passwords, OTPs, raw cookies, or tokens?
+34. **Privacy:** are retention, access control, and purpose limitation per policy?
+35. **SIEM health:** are heartbeats, latency, missing data, and schema failures tracked?
+36. **Correlation:** do request/session refs avoid exposing bearer secrets?
+37. **Feedback:** are analyst labels audited and suppressions time-bound?
+38. **False positives:** measured by use case and peer group?
+39. **False negatives:** are incidents missed by detectors reviewed?
+40. **Tests:** are benign travel and suspicious patterns tested together?
+41. **Drift:** are baseline shifts, rule/versions, and model performance monitored?
+42. **JML coverage:** does source-to-target reconciliation match risk tiers?
+43. **Containment:** do revocations and target readbacks have evidence?
+44. **Incident:** is immediate escalation triggered on verified compromise?
+45. **Reporting:** do metrics specify cohorts, time bases, denominators, and confidence?
+46. **Governance:** are owners and review cadences set for all rules, exceptions, and policies?
 
-## 32. Tổng kết
+## 32. Summary
 
-**Login anomaly** là một sự kiện hoặc chuỗi đăng nhập **khác baseline/kỳ vọng**, được phát hiện qua IP/geo, thiết bị, thời gian, giao thức, MFA, auth failures và ngữ cảnh nghiệp vụ. Một anomaly có thể là đăng nhập hợp lệ, lỗi cấu hình, telemetry thiếu hoặc dấu hiệu compromise; **không nên đánh đồng bất thường với tấn công đã xác nhận**.
+A **login anomaly** is a login event or sequence **deviating from baseline/expectations**, detected via IP/geo, device, time, protocol, MFA, auth failures, and business context. An anomaly can reflect a legitimate login, misconfiguration, missing telemetry, or sign of compromise; **anomalies must not be equated with confirmed attacks**.
 
-Một chương trình Identity monitoring tốt phải:
+A strong Identity monitoring program must:
 
-- **Thu thập chuẩn hóa:** IdP, SSO/RP, local auth, PAM, OAuth token và resource logs.
-- **Liên kết đúng danh tính:** immutable principal, issuer, tenant, session/auth context.
-- **Hiểu JML:** Joiner first login, Mover role changes, Leaver cutoff và residual access.
-- **Phân biệt con người với workload:** behavioral geo/MFA không áp máy móc cho service principals.
-- **Đánh giá nhiều tín hiệu:** baseline, device/network trust, MFA, sensitivity, confidence.
-- **Triage minh bạch:** giải thích risk, xác minh bằng kênh tin cậy, lưu disposition/evidence.
-- **Phản ứng tương xứng:** step-up, deny, session/token revoke, risk-based incident response.
-- **Đo chất lượng:** coverage, precision/recall có nhãn, false positives, detection latency và pipeline health.
-- **Kiểm chứng hiệu lực:** không coi IdP disable là bằng chứng mọi token, app session và local grants đã hết.
+- **Normalize collection:** IdP, SSO/RP, local auth, PAM, OAuth tokens, and resource logs.
+- **Correlate identities accurately:** immutable principal, issuer, tenant, session/auth context.
+- **Understand JML:** Joiner first logins, Mover role changes, Leaver cutoffs, and residual access.
+- **Separate humans from workloads:** do not apply behavioral geo/MFA mechanically to service principals.
+- **Evaluate multiple signals:** baselines, device/network trust, MFA, sensitivity, confidence.
+- **Triage transparently:** explain risk, verify via trusted channels, store dispositions/evidence.
+- **Respond proportionally:** step-up, deny, session/token revocation, risk-based incident response.
+- **Measure quality:** coverage, labeled precision/recall, false positives, detection latency, and pipeline health.
+- **Verify effectiveness:** never treat IdP disable as proof that all tokens, app sessions, and local grants have ended.
 
-Trong IAM theo **Joiner–Mover–Leaver**, mục đích cuối của login-anomaly monitoring không chỉ là phát hiện sự kiện lạ mà là **bảo vệ đúng danh tính, quyền, tài nguyên và thời điểm**, ngăn người không còn có căn cứ truy cập tiếp tục sử dụng **quyền truy cập tồn dư**.
+In IAM under **Joiner–Mover–Leaver**, the ultimate aim of login-anomaly monitoring is not merely spotting strange events, but **protecting the right identity, permissions, resources, and timing**, preventing subjects who no longer have basis for access from continuing to use **residual access**.
 
-**Ghi nhớ:** **Một login lạ là lý do để đặt câu hỏi; một quyết định bảo mật đáng tin cần tín hiệu có nguồn gốc rõ ràng, ngữ cảnh quyền hiện hành, khả năng xác minh và phản ứng có kiểm toán.**
-
-
-
-
+**Takeaway:** **An unusual login is a reason to ask questions; a trustworthy security decision requires clear-provenance signals, current permission context, verification capability, and audited responses.**

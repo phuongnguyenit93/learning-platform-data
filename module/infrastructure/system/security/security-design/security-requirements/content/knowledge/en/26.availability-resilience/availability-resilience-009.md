@@ -1,141 +1,141 @@
 # Queue protection
 
-## 1. Mục tiêu bảo vệ hàng đợi
+## 1. Objectives of queue protection
 
-**Queue protection** là tập yêu cầu bảo mật nhằm bảo vệ hàng đợi và toàn bộ đường xử lý bất đồng bộ trước việc quá tải, lạm dụng, giả mạo thông điệp hoặc thực thi sai. Mục tiêu gồm duy trì khả năng phục vụ, giới hạn thiệt hại giữa các tenant, bảo vệ dữ liệu và phục hồi mà không làm mất hoặc nhân đôi tác động nghiệp vụ ngoài chính sách.
+**Queue protection** is the set of security requirements protecting queues and the entire asynchronous processing path from overload, abuse, message spoofing, or incorrect execution. Objectives include maintaining serviceability, containing cross-tenant damage, protecting data, and recovering without losing or duplicating business side effects outside policy.
 
-Hàng đợi giúp tách tốc độ gửi việc khỏi tốc độ xử lý, nhưng không làm tài nguyên trở nên vô hạn. Nếu công việc đến nhanh hơn khả năng hoàn thành, hệ thống đang tích lũy một khoản nợ xử lý. Nhận yêu cầu thành công tại API chưa có nghĩa công việc được hoàn thành đúng hạn.
+Queues decouple submission rates from processing rates, yet do not make resources infinite. When work arrives faster than it finishes, the system accumulates processing debt. Receiving a request successfully at the API does not mean the work finishes on time.
 
-Tài liệu của Amazon về backlog chỉ ra rằng hàng đợi có thể kéo dài thời gian phục hồi khi công việc tiếp tục tích lũy trong sự cố; kết quả xử lý quá muộn cũng có thể không còn giá trị. [Nguồn: Avoiding insurmountable queue backlogs](https://aws.amazon.com/builders-library/avoiding-insurmountable-queue-backlogs/).
+Amazon's backlog article notes that queues can prolong recovery as work continues piling up during outages; results processed too late may also lose value. [Source: Avoiding insurmountable queue backlogs](https://aws.amazon.com/builders-library/avoiding-insurmountable-queue-backlogs/).
 
-Trong chương **Availability và resilience**, bài học này hướng đến việc chuyển các rủi ro đó thành yêu cầu có thể đo và kiểm chứng. Sau bài học, người học có thể:
+In the **Availability and resilience** chapter, this lesson aims to turn those risks into measurable, verifiable requirements. After this lesson, learners can:
 
-- Xác định các điểm tích lũy công việc và tài nguyên phải bảo vệ.
-- Đặc tả admission control, backpressure, công bằng giữa tenant và năng lực phục hồi.
-- Quy định xác thực, phân quyền, vòng đời thông điệp, retry và xử lý thông điệp lỗi.
-- Nối yêu cầu với kiến trúc, số đo và kiểm thử lỗi.
+- Identify work-accumulation points and resources that must be protected.
+- Specify admission control, backpressure, cross-tenant fairness, and recovery capacity.
+- Define authentication, authorization, message lifecycles, retries, and poison-message handling.
+- Connect requirements to architecture, metrics, and fault testing.
 
-**Các ngưỡng số dưới đây chỉ là ví dụ đặc tả.** Khi áp dụng, cần chọn lại dựa trên nghiệp vụ, dữ liệu đo và năng lực phụ thuộc.
+**Numeric thresholds below are specification examples.** When applying them, re-select values based on business needs, measured data, and dependency capacity.
 
-## 2. Mô hình đe dọa cho xử lý bất đồng bộ
+## 2. Threat model for asynchronous processing
 
-### 2.1. Tình huống xuyên suốt
+### 2.1. Running scenario
 
-Một nền tảng đa tenant dùng hàng đợi để xử lý báo cáo dung lượng lớn và một nhóm tác vụ tương tác có mức ưu tiên cao hơn. Người dùng gửi yêu cầu qua API; dịch vụ tiếp nhận tạo job; worker lấy job, đọc dữ liệu và tạo kết quả.
+A multi-tenant platform uses queues to process large reports alongside a group of higher-priority interactive tasks. Users submit requests via API; the intake service creates jobs; workers pull jobs, read data, and generate outputs.
 
-Tenant là ranh giới tổ chức: một tenant có nhiều người dùng, nhiều API key và có thể phát sinh tải qua nhiều replica của API.
+A tenant is an organizational boundary: one tenant has multiple users, multiple API keys, and can generate load across multiple API replicas.
 
-Các tình huống cần đưa vào mô hình đe dọa:
+Scenarios to include in the threat model:
 
-| Tình huống | Hậu quả cần ngăn |
-| --- | --- |
-| Một tenant liên tục gửi yêu cầu hợp lệ | Tenant khác bị đói tài nguyên hoặc chờ quá lâu |
-| Producer bị lỗi lặp hoặc bị chiếm quyền | Backlog, chi phí lưu trữ và lượng retry tăng nhanh |
-| Consumer hoặc cơ sở dữ liệu bị chậm | Hàng đợi tăng, worker giữ kết nối, sự cố lan sang chức năng khác |
-| Thông điệp chứa dữ liệu không hợp lệ hoặc làm handler luôn lỗi | Một thông điệp bị xử lý lặp và chặn công việc phía sau |
-| Mất phản hồi tiếp nhận hoặc mất xác nhận xử lý | Producer gửi lại hoặc broker giao lại, dẫn đến thực thi trùng |
-| Thông điệp cũ được phát lại | Tác động nghiệp vụ xảy ra sau khi yêu cầu đã hết giá trị |
-| Client tự khai báo tenant hoặc mức ưu tiên | Vượt hạn mức hoặc chiếm phần tài nguyên được bảo vệ |
-| Người dùng mất quyền sau khi job được nhận | Worker vẫn truy cập dữ liệu bằng quyền không còn hợp lệ |
-| DLQ hoặc log không có giới hạn | Sự cố được chuyển sang một kho lưu trữ khác thay vì được kiểm soát |
+| Scenario | Consequence to prevent |
+|---|---|
+| One tenant continuously sends valid requests | Other tenants starve for resources or wait too long |
+| Producer loops due to bug or is compromised | Backlog, storage costs, and retry volume spike rapidly |
+| Consumer or database slows down | Queues grow, workers hold connections, failures spread to other features |
+| Message holds invalid data or always fails handler | One message processes repeatedly and blocks work behind it |
+| Intake response or processing ack is lost | Producer resends or broker redelivers, causing duplicate execution |
+| Stale messages get replayed | Business side effects happen after the request lost validity |
+| Client self-declares tenant or priority | Bypasses quotas or hijacks protected capacity |
+| User loses permissions while job waits | Worker still accesses data using stale permissions |
+| Unbounded DLQ or logs | Incident gets shifted to another storage system rather than controlled |
 
-**Poison message** là thông điệp có dữ liệu hoặc đặc tính khiến quá trình xử lý thất bại lặp lại. **DLQ**, viết tắt của dead-letter queue, là nơi cách ly thông điệp không thể tiếp tục xử lý theo chính sách.
+A **poison message** is a message whose data or characteristics cause repeated processing failures. A **DLQ**, short for dead-letter queue, is a quarantine destination for messages that cannot continue processing per policy.
 
-### 2.2. Chuỗi truy vết mẫu
+### 2.2. Sample traceability chain
 
-| Thành phần | Ví dụ |
-| --- | --- |
-| Rủi ro | Tenant A làm đầy hàng đợi báo cáo, ảnh hưởng luồng ưu tiên cao |
-| Mục tiêu bảo mật | Hạn chế ảnh hưởng của tenant A và bảo vệ khả năng hoàn thành tác vụ quan trọng |
-| Yêu cầu | Giới hạn job chưa kết thúc theo tenant và loại tác vụ; giữ riêng ngân sách cho luồng ưu tiên cao |
-| Thiết kế | Admission control dùng chung, phân lớp queue, scheduler công bằng, pool worker riêng |
-| Tiêu chí kiểm thử | Gây tải từ tenant A và đo việc tiếp nhận, hoàn thành, độ trễ của luồng cần bảo vệ |
+| Element | Example |
+|---|---|
+| Risk | Tenant A fills the report queue, impacting high-priority flows |
+| Security objective | Limit Tenant A's impact and protect completion of critical tasks |
+| Requirement | Cap unfinished jobs per tenant and task type; reserve dedicated budget for high-priority flow |
+| Design | Shared admission control, tiered queues, fair scheduler, dedicated worker pool |
+| Test criteria | Inject load from Tenant A and measure intake, completion, and latency of protected flow |
 
-Câu “dùng message broker để chống quá tải” chưa phải yêu cầu nghiệm thu. Cần chỉ ra trần tài nguyên, phạm vi đếm, điều kiện từ chối và cách xác minh khi thành phần gặp lỗi.
+Saying "use a message broker to prevent overload" is not an acceptance requirement. Specify resource caps, counting scopes, rejection conditions, and verification under component failures.
 
-## 3. Xác định đúng phạm vi cần bảo vệ
+## 3. Identifying the right scope to protect
 
-Một hệ thống thường có nhiều hàng chờ ngoài broker:
+A system often has multiple waiting points beyond the broker:
 
 ```text
 API buffer
-    -> outbox chưa publish
+    -> unpublished outbox
     -> broker: ready
-    -> consumer: đã nhận nhưng chưa xử lý xong
-    -> retry chờ lịch
+    -> consumer: fetched but not yet finished
+    -> scheduled retry
     -> DLQ
-    -> kho lưu kết quả và trạng thái job
+    -> job state and output storage
 ```
 
-- **Outbox** là nơi lưu ý định phát thông điệp cùng trạng thái nghiệp vụ theo một cơ chế nhất quán; publisher chuyển tiếp thông điệp sau đó.
-- **Ready** là công việc đang chờ được giao cho consumer.
-- **In-flight** là công việc đã được giao nhưng chưa hoàn tất theo cơ chế xác nhận của hệ thống.
-- **Retry chờ lịch** là công việc sẽ được thực thi lại sau thời điểm quy định.
+- **Outbox** stores the intent to emit messages alongside business state via a consistent mechanism; a publisher forwards messages afterward.
+- **Ready** is work waiting to be delivered to consumers.
+- **In-flight** is work delivered but not yet completed under the system's acknowledgment semantics.
+- **Scheduled retry** is work scheduled to re-execute after a specified time.
 
-Nếu broker có trần nhưng API chuyển mọi việc dư thừa vào outbox không giới hạn, nguy cơ cạn lưu trữ vẫn tồn tại. Nếu consumer lấy trước quá nhiều thông điệp, queue trên broker có thể trông ngắn trong khi backlog đang nằm trong RAM của worker.
+If the broker has a cap yet the API dumps excess work into an unbounded outbox, storage-exhaustion risks remain. If consumers prefetch too many messages, broker queues look short while backlogs sit in worker RAM.
 
-Cần tách hai loại ngân sách:
+Two budgets must be separated:
 
-1. **Ngân sách job logic:** mỗi job chưa kết thúc được tính một lần, dù đang ở outbox, ready, retry hay in-flight.
-2. **Ngân sách lưu trữ vật lý:** tính các bản sao thông điệp, dữ liệu đang chờ xác nhận, outbox và phần lưu trữ phụ trợ theo phạm vi được công bố.
+1. **Logical job budget:** each unfinished job counts once, whether in outbox, ready, retry, or in-flight.
+2. **Physical storage budget:** counts message copies, data awaiting acks, outbox entries, and auxiliary storage within published scope.
 
-Một job có thể tạm thời có nhiều bản sao trong quá trình bàn giao. Đếm một job logic không có nghĩa chỉ có một bản ghi vật lý. Dung lượng message body cũng không bằng tổng RAM hoặc đĩa của broker vì còn metadata, chỉ mục, bản sao và chi phí vận hành.
+One job may briefly have multiple copies during handoff. Counting one logical job does not mean only one physical record exists. Message body size also does not equal total broker RAM or disk because of metadata, indexes, replicas, and operational overhead.
 
-Cần công bố cách chuyển trạng thái và hạch toán để tránh vừa đếm trùng vừa bỏ sót. Chỉ chuyển job sang trạng thái kết thúc khi đã ghi nhận kết quả thành công, lỗi, hủy hoặc hết hạn theo chính sách.
+Publish state-transition and accounting rules to avoid both double-counting and dropping items. Transition a job to a terminal state only after recording success, failure, cancellation, or expiration outcomes per policy.
 
-## 4. Chọn đại lượng và ngưỡng
+## 4. Choosing quantities and thresholds
 
-### 4.1. Các chiều phải đặc tả
+### 4.1. Dimensions to specify
 
-| Đại lượng | Ý nghĩa | Lưu ý khi đo |
-| --- | --- | --- |
-| Tốc độ tiếp nhận | Số job mới được nhận mỗi giây | Cần phạm vi tenant, loại tác vụ và cửa sổ tính |
-| Số job chưa kết thúc | Tổng công việc hệ thống còn trách nhiệm xử lý | Bao gồm các trạng thái chờ và đang chạy đã quy định |
-| Số byte được giữ | Dung lượng thông điệp và dữ liệu phụ trợ | Nêu có tính header, bản sao, dữ liệu nén và outbox hay không |
-| Tuổi job | Thời gian từ lúc tiếp nhận đầu tiên | Không đặt lại tuổi khi retry hoặc chuyển queue |
-| Thời gian chờ | Thời gian trước khi bắt đầu thực thi | Phân biệt chờ lần đầu với chờ retry |
-| Số job in-flight | Công việc đã giao nhưng chưa hoàn tất | Theo consumer, tenant và toàn cụm |
-| Tỷ lệ hoàn thành có ích | Job hoàn thành thành công trong hạn | Không thay bằng tỷ lệ publish thành công |
-| Lượng retry | Số lần thực thi lại và phần tải do retry | Tính qua mọi tầng xử lý |
-| Backlog DLQ | Số lượng, byte, tuổi và tốc độ vào DLQ | DLQ cần chính sách lưu và khả năng xử lý riêng |
+| Quantity | Meaning | Measurement notes |
+|---|---|---|
+| Intake rate | New jobs accepted per second | Requires tenant, task type, and calculation window scope |
+| Unfinished job count | Total work the system remains responsible for | Includes specified waiting and active states |
+| Retained bytes | Size of messages and auxiliary data | Clarify whether headers, replicas, compression, and outbox are included |
+| Job age | Time since initial acceptance | Never reset age on retry or queue transfer |
+| Wait time | Time before starting execution | Separate initial wait from retry wait |
+| In-flight job count | Work delivered yet unfinished | Per consumer, tenant, and cluster-wide |
+| Useful completion rate | Jobs completing successfully on time | Do not substitute publish success rate |
+| Retry volume | Re-execution counts and load from retries | Count across all processing layers |
+| DLQ backlog | Count, bytes, age, and entry rate into DLQ | DLQ needs dedicated retention and handling policies |
 
-Một ngưỡng cảnh báo là soft limit. Hard limit phải thực sự ngăn tiếp nhận hoặc tiêu thụ thêm tài nguyên theo quy tắc đã công bố. Không dùng metric lấy mẫu có độ trễ làm cơ chế duy nhất cho trần cứng.
+An alert threshold is a soft limit. Hard limits must genuinely prevent further intake or resource use per published rules. Never rely on delayed sampled metrics as the sole enforcement mechanism for hard caps.
 
-### 4.2. Năng lực và thời gian phục hồi
+### 4.2. Capacity and recovery time
 
-Gọi `λ` là tốc độ job đến, `μ` là tốc độ hoàn thành bền vững khi tài nguyên và phụ thuộc vẫn nằm trong ngân sách. Khi `λ > μ` trong một khoảng, backlog tăng.
+Let `λ` be job arrival rate and `μ` be sustainable completion rate while resources and dependencies stay in budget. When `λ > μ` over an interval, backlog grows.
 
-Một ước tính đơn giản cho thời gian rút backlog:
+A simple estimate for drain time:
 
 ```text
-T_drain ≈ B / (μ - λ_new), với μ > λ_new
+T_drain ≈ B / (μ - λ_new), where μ > λ_new
 
-B      = số job tồn cần xử lý
-λ_new  = tốc độ tiếp nhận job mới trong giai đoạn phục hồi
-μ      = năng lực xử lý bền vững trong điều kiện phục hồi
+B      = backlog jobs needing processing
+λ_new  = intake rate of new jobs during recovery
+μ      = sustainable processing capacity under recovery conditions
 ```
 
-Ví dụ, còn 1.200 job, năng lực an toàn là 40 job/giây và vẫn nhận 30 job/giây mới thì thời gian ước tính là 120 giây. Nếu tiếp tục nhận từ 40 job/giây trở lên, phép tính này không cho thấy khả năng rút backlog.
+For example, with 1,200 remaining jobs, safe capacity of 40 jobs/second, and continued intake of 30 new jobs/second, estimated time is 120 seconds. If intake stays at 40 jobs/second or higher, this equation shows no ability to drain the backlog.
 
-Đây là mô hình gần đúng khi các job có chi phí tương tự. Nếu chi phí khác nhau nhiều, phải phân lớp hoặc dùng đơn vị công việc có trọng số. Không lấy tốc độ xử lý một loại job nhẹ để dự đoán phục hồi cho job nặng.
+This is an approximation when jobs carry similar costs. When costs vary widely, partition into classes or use weighted work units. Never use processing speed of lightweight jobs to predict recovery for heavy jobs.
 
-Tăng consumer chỉ có tác dụng khi CPU, cơ sở dữ liệu, dịch vụ ngoài và bộ điều phối còn năng lực. Khi phụ thuộc đã quá tải, tăng consumer có thể làm phục hồi chậm hơn.
+Adding consumers helps only while CPU, databases, external services, and coordinators still have capacity. When dependencies are overloaded, adding consumers can slow recovery down.
 
-## 5. Xác thực, phân quyền và bảo vệ dữ liệu trong thông điệp
+## 5. Authentication, authorization, and data protection in messages
 
-### 5.1. Quyền của producer và consumer
+### 5.1. Producer and consumer permissions
 
-Mỗi workload phải có danh tính dịch vụ và quyền tối thiểu. Producer chỉ được phát vào đích được phép; consumer chỉ được đọc và xác nhận nhóm thông điệp của mình. Quyền thay topology, sửa chính sách lưu, xóa queue, đọc DLQ hoặc replay cần được tách khỏi quyền xử lý thông thường.
+Each workload needs a service identity and least privilege. Producers may publish only to permitted targets; consumers may read and acknowledge only their own message groups. Permissions to alter topology, edit retention, purge queues, read DLQs, or replay must be separated from normal processing permissions.
 
-Xác thực dịch vụ với broker không chứng minh nội dung thông điệp đã được người dùng ủy quyền. Worker vẫn cần kiểm tra ngữ cảnh nghiệp vụ. Không tin trực tiếp `tenantId`, loại thao tác hoặc mức ưu tiên do client tự gửi.
+Service authentication to the broker does not prove the message content was authorized by a user. Workers still need to check business context. Never directly trust client-supplied `tenantId`, operation type, or priority levels.
 
-Tại API, phải xác thực người dùng và kiểm tra quyền tạo job trên dữ liệu được yêu cầu. Tại worker, phải kiểm tra lại ranh giới tenant, phạm vi tài nguyên và quy tắc quyền tại thời điểm thực thi.
+At the API, authenticate users and check permission to create jobs on requested data. At workers, re-verify tenant boundaries, resource scopes, and authorization rules at execution time.
 
-Nếu quyền bị thu hồi trong lúc job chờ, chính sách phải nêu rõ: kiểm tra quyền hiện tại hay sử dụng một ủy quyền đã cấp có thời hạn. Với dữ liệu nhạy cảm trong ví dụ này, worker kiểm tra quyền hiện tại; nếu không xác minh được quyền thì không truy cập dữ liệu.
+If permissions are revoked while a job waits, policy must state whether to check current permissions or honor a time-bounded grant already issued. For sensitive data in this example, workers check current permissions; if unable to verify permissions, do not access the data.
 
-### 5.2. Envelope tối thiểu
+### 5.2. Minimum envelope
 
-Ví dụ cấu trúc khái niệm:
+Illustrative conceptual structure:
 
 ```json
 {
@@ -151,213 +151,213 @@ Ví dụ cấu trúc khái niệm:
 }
 ```
 
-Những trường danh tính, thời điểm tiếp nhận, hạn dùng và loại tác vụ phải được dịch vụ đáng tin cậy xác lập hoặc xác minh. Message body tự chứa các trường này chưa chứng minh tính xác thực.
+Identity fields, acceptance timestamps, expirations, and task types must be established or verified by trusted services. A message body carrying these fields does not self-prove authenticity.
 
-Chỉ chấp nhận schema và loại thao tác thuộc danh sách cho phép. Không chọn tùy ý lớp thực thi, tên hàm hoặc câu lệnh từ dữ liệu thông điệp. Tham chiếu tài nguyên phải được kiểm tra quyền; không cho phép thông điệp chỉ định URL hoặc đường dẫn tùy ý để worker dùng đặc quyền truy cập.
+Accept only allowlisted schemas and operation types. Never dynamically select arbitrary execution classes, function names, or commands from message data. Resource references must be authorization-checked; never let messages supply arbitrary URLs or paths for privileged worker access.
 
-Không đặt access token của người dùng, mật khẩu hoặc dữ liệu báo cáo đầy đủ vào message nếu có thể dùng tham chiếu có kiểm soát. Mã hóa kênh truyền và lưu trữ theo phân loại dữ liệu; quyền đọc DLQ, bản sao lưu và công cụ quan sát phải được xét cùng quyền đọc queue chính.
+Do not place user access tokens, passwords, or full report data in messages if controlled references suffice. Encrypt in transit and at rest per data classification; read permissions on DLQs, backups, and observability tools must align with primary queue permissions.
 
-Thông điệp có chữ ký cũng chưa tự giải quyết được phát lại, phân quyền hoặc backlog. Cần kiểm tra thời hạn, danh tính và ngân sách riêng.
+Signed messages also do not by themselves solve replay, authorization, or backlogs. Check expirations, identities, and budgets separately.
 
-## 6. Admission control, backpressure và công bằng
+## 6. Admission control, backpressure, and fairness
 
-### 6.1. Quyết định trước khi nhận trách nhiệm
+### 6.1. Decide before accepting responsibility
 
-Admission control cần thực hiện trước khi hệ thống xác nhận đã nhận job. Quyết định dựa trên ngân sách theo tenant, loại công việc, toàn cụm, số byte và trạng thái phụ thuộc liên quan.
+Admission control should run before the system confirms job receipt. Decisions rest on per-tenant, work-class, cluster-wide, byte-count, and relevant dependency-health budgets.
 
-Thao tác kiểm tra và giữ ngân sách phải tránh tranh chấp giữa các replica. Với trần cứng, không để nhiều producer đồng thời cùng nhìn thấy chỗ cuối rồi đều nhận việc.
+Checking and reserving budgets must avoid cross-replica races. With hard caps, prevent concurrent producers from simultaneously seeing the last slot and all accepting work.
 
-Nếu dùng outbox, việc giữ ngân sách, tạo trạng thái job và ghi outbox cần giao dịch hoặc giao thức phục hồi có thể kiểm chứng. Outbox cũng nằm trong ngân sách, không phải nơi chứa vô hạn khi broker bị lỗi.
+If using an outbox, budget reservation, job-state creation, and outbox writes require verifiable transactions or recovery protocols. The outbox also sits inside the budget, not an unbounded dump when the broker fails.
 
-Chỉ xác nhận đã tiếp nhận khi đã có bản ghi bền vững theo hợp đồng. Nếu mất phản hồi sau khi đã ghi nhận, client có thể gửi lại với idempotency key; hệ thống phải trả lại kết quả tiếp nhận trước đó thay vì tạo job mới.
+Confirm acceptance only after durable persistence per contract. If response is lost after recording, clients can retry with an idempotency key; the system must return the prior acceptance outcome instead of creating a new job.
 
-### 6.2. Hành vi khi không còn chỗ
+### 6.2. Behavior when capacity runs out
 
-Đặc tả phải lựa chọn rõ hành vi theo loại nghiệp vụ:
+Specifications must choose explicit behavior per business type:
 
-| Chính sách | Khi có thể phù hợp | Điều phải bảo đảm |
-| --- | --- | --- |
-| Từ chối job mới | Công việc có thể gửi lại hoặc giảm tốc | Báo lỗi rõ, không xác nhận tiếp nhận rồi bỏ âm thầm |
-| Chờ có giới hạn tại producer | Giao tiếp nội bộ hỗ trợ backpressure | Có deadline và trần bộ đệm chờ |
-| Gộp cập nhật | Nghiệp vụ chỉ cần trạng thái mới nhất | Có khóa gộp và quy tắc không làm mất sự kiện bắt buộc |
-| Bỏ công việc ít giá trị | Dữ liệu được phép mất theo hợp đồng | Có tiêu chí, số đếm và thông tin cho bên chịu ảnh hưởng |
-| Chuyển sang lớp xử lý khác | Đã có năng lực dự phòng được kiểm chứng | Không chuyển sang một queue không giới hạn |
+| Policy | When potentially appropriate | What must be guaranteed |
+|---|---|---|
+| Reject new jobs | Work can retry or back off | Return clear errors; never confirm receipt then silently drop |
+| Bounded wait at producer | Internal comms supporting backpressure | Deadlines and capped wait buffers |
+| Coalesce updates | Business only needs latest state | Coalescing keys and rules preventing loss of mandatory events |
+| Drop low-value work | Data loss permitted by contract | Criteria, counts, and visibility for affected parties |
+| Route to another processing tier | Verified reserve capacity exists | Never route into an unbounded queue |
 
-Trong ví dụ báo cáo, chính sách là từ chối job mới khi hết ngân sách; không đẩy bỏ job cũ đã nhận để nhường chỗ. Hợp đồng API cần phân biệt hết hạn mức tenant và tạm hết năng lực của dịch vụ, kèm hướng dẫn gửi lại khi phù hợp.
+In the reporting example, policy rejects new jobs when budgets run out; never evict old accepted jobs to make room. API contracts must distinguish tenant quota exhaustion from temporary service capacity shortage, with retry guidance where appropriate.
 
-### 6.3. Công bằng không chỉ là thứ tự FIFO
+### 6.3. Fairness is more than FIFO ordering
 
-FIFO toàn cục có thể để job của một tenant che lấp tenant khác. Priority tuyệt đối có thể khiến công việc ưu tiên thấp không bao giờ chạy.
+Global FIFO lets one tenant's jobs bury other tenants. Strict priority can cause low-priority work to starve forever.
 
-Cần phối hợp hạn mức theo tenant, phân lớp công việc, cách chia lượt và trần đồng thời. Mức ưu tiên phải do dịch vụ quyết định dựa trên chính sách đã kiểm tra quyền; client không được tự nâng hạng.
+Combine tenant quotas, work-class partitioning, turn-sharing scheduling, and concurrency caps. Priority levels must be set server-side from authorization-checked policy; clients must not self-promote.
 
-Nếu nghiệp vụ yêu cầu thứ tự trong một khóa, cần xác định tác động của poison message và việc chuyển DLQ. Bỏ qua một thông điệp lỗi rồi chạy tiếp có thể phá vỡ thứ tự nghiệp vụ. Hệ thống phải chọn cách tạm dừng khóa đó, khôi phục trạng thái hoặc xử lý khác theo hợp đồng, thay vì mặc định bỏ qua luôn an toàn.
+If business logic requires per-key ordering, specify impacts of poison messages and DLQ moves. Skipping a failing message and continuing can break business ordering. The system must choose pausing that key, restoring state, or contract-defined handling rather than assuming skipping is always safe.
 
-## 7. Bảo vệ consumer, xử lý trùng và hủy
+## 7. Protecting consumers, deduplication, and cancellation
 
-### 7.1. Không kéo toàn bộ backlog vào worker
+### 7.1. Never pull the entire backlog into workers
 
-Consumer phải giới hạn số thông điệp nhận trước và chưa hoàn tất. Cần giới hạn cả số lượng và bộ nhớ thực tế, tính qua mọi channel hoặc consumer của một worker.
+Consumers must cap prefetched and unfinished messages. Cap both counts and actual memory across all channels or consumers of a worker.
 
-Ví dụ, nếu một worker chỉ xử lý đồng thời tám job thì cấu hình nhận trước hàng nghìn thông điệp có thể giữ việc quá lâu và làm tăng RAM. Nhận trước là công cụ điều tiết giao nhận, không thay thế giới hạn đồng thời ở cấp toàn cụm.
+For example, if one worker runs at most eight concurrent jobs, prefetching thousands of messages holds work too long and inflates RAM. Prefetch is a delivery-throttling tool, not a replacement for cluster-wide concurrency limits.
 
-Khi phụ thuộc chậm, giảm hoặc tạm dừng nhận thêm theo ngưỡng; không tiếp tục lấy việc rồi giữ kết nối vô hạn. Job đang chạy phải có deadline và khả năng hủy xuống truy vấn, lời gọi mạng và tiến trình con.
+When dependencies slow down, reduce or pause prefetch per thresholds; never keep fetching work and holding connections indefinitely. Running jobs need deadlines and cancellation propagated down to queries, network calls, and child processes.
 
-### 7.2. Xác nhận tiếp nhận khác xác nhận hoàn tất
+### 7.2. Intake confirmation differs from completion confirmation
 
-Publisher confirmation phản ánh trao đổi giữa producer và broker. Consumer acknowledgement phản ánh việc giao nhận và xử lý ở phía consumer theo cơ chế của broker. Hai cơ chế không thay thế nhau; tài liệu RabbitMQ cũng phân biệt rõ hai phạm vi này. [Nguồn: Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+Publisher confirmations reflect exchanges between producer and broker. Consumer acknowledgements reflect broker-side delivery and processing mechanics. Neither replaces the other; RabbitMQ documentation also distinguishes these two scopes. [Source: Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
 
-Về yêu cầu nghiệp vụ, cần xác định điểm hoàn tất: tác động đã được commit, hoặc trạng thái cùng ý định chuyển tiếp đã được lưu bền vững theo giao thức phục hồi. Không xác nhận hoàn tất chỉ vì handler bắt đầu chạy.
+For business requirements, define completion points: side effect committed, or state and forward intent durably stored per recovery protocol. Never acknowledge completion merely because a handler started executing.
 
-Một tình huống quan trọng:
+An important scenario:
 
-1. Worker commit kết quả nghiệp vụ.
-2. Worker chết trước khi broker nhận acknowledgement.
-3. Thông điệp được giao lại.
-4. Worker mới phải nhận biết kết quả trước đó và không lặp tác động nghiệp vụ.
+1. Worker commits business outcome.
+2. Worker dies before broker receives acknowledgement.
+3. Message is redelivered.
+4. New worker must recognize the prior outcome and avoid repeating business side effects.
 
-Idempotency cần được thực thi tại ranh giới tác động, thường bằng khóa nghiệp vụ ổn định và ràng buộc duy nhất trong nơi lưu trạng thái. Cache trong RAM của một worker không đủ sau restart hoặc khi đổi replica.
+Idempotency must be enforced at the side-effect boundary, typically via stable business keys and unique constraints in state stores. One worker's in-memory cache fails across restarts or replica swaps.
 
-Không dùng cùng một khóa để gộp những thao tác nghiệp vụ thực sự khác nhau. Phạm vi khóa cần bao gồm tenant và loại thao tác phù hợp; với cùng khóa nhưng nội dung khác phải từ chối hoặc xử lý xung đột theo chính sách.
+Never reuse one key to collapse genuinely distinct business operations. Key scopes must include tenant and operation type; same key with different payload must be rejected or conflict-handled per policy.
 
-### 7.3. Thu hồi sau hủy hoặc mất worker
+### 7.3. Reclamation after cancellation or worker loss
 
-Việc hết thời gian giữ quyền xử lý không có nghĩa worker cũ đã dừng. Cần phối hợp heartbeat, dừng thực thi, fencing hoặc cơ chế ngăn tác động trùng tại nơi commit trước khi giao quyền có hiệu lực cho worker khác.
+Processing-lease expiration does not mean the old worker stopped. Combine heartbeats, execution halting, fencing, or commit-time duplicate prevention before effectively granting rights to another worker.
 
-Job bị hủy hoặc hết hạn phải ngừng tạo tác động mới. Kết nối, quyền chạy và bộ đệm chỉ được coi là đã thu hồi khi phần thực thi tương ứng đã dừng. Nếu worker không hợp tác, cần có cách dừng vùng thực thi hoặc cách ly nó theo thời hạn đã đặc tả.
+Canceled or expired jobs must stop producing new side effects. Connections, execution grants, and buffers count as reclaimed only when corresponding execution stopped. If a worker is uncooperative, terminate the sandbox or isolate it within specified timeouts.
 
-## 8. Retry, tuổi thông điệp và DLQ
+## 8. Retries, message age, and DLQ
 
-### 8.1. Retry có ngân sách chung
+### 8.1. Retries with shared budgets
 
-Retry cần trả lời đủ:
+Retries must fully answer:
 
-- Lỗi nào được thử lại, lỗi nào kết thúc ngay?
-- Tối đa bao nhiêu lần thực thi, tính cả lần đầu?
-- Khoảng chờ, độ trễ ngẫu nhiên và deadline còn lại là gì?
-- Job retry được tính vào ngân sách nào?
-- Khi hết ngân sách, trạng thái job và dữ liệu đi đâu?
+- Which errors retry and which terminate immediately?
+- Maximum total executions, including the initial attempt?
+- Wait intervals, jitter, and remaining deadline rules?
+- Which budget are retried jobs charged against?
+- When budgets exhaust, where do job state and data go?
 
-Lỗi schema, thao tác không hỗ trợ, sai tenant hoặc không có quyền không được thử lại tự động với cùng nội dung. Lỗi tạm thời chỉ được retry khi vẫn còn ngân sách và thời gian hữu ích.
+Schema errors, unsupported operations, wrong tenants, or missing permissions must not auto-retry with the same content. Transient errors retry only while budget and useful time remain.
 
-Không requeue ngay lập tức vô hạn. Điều này có thể tạo vòng lặp dùng CPU, mạng và log trong khi không tạo kết quả. Nếu có retry ở broker, worker và thư viện gọi phụ thuộc, phải phối hợp để tổng số lần thực thi không bị nhân lên ngoài dự kiến.
+Never requeue immediately in an infinite loop. That creates CPU, network, and log storms producing zero results. Where retries exist across broker, worker, and dependency libraries, coordinate so total executions do not multiply unexpectedly.
 
-### 8.2. Hạn dùng không được đặt lại
+### 8.2. Expirations must never reset
 
-`acceptedAt` là thời điểm tiếp nhận đầu tiên; `expiresAt` là hạn dùng do hệ thống xác lập. Chuyển sang retry, giao lại hoặc chuyển qua queue khác không được làm mới hai giá trị này.
+`acceptedAt` is the initial acceptance timestamp; `expiresAt` is the system-established expiration. Moving to retry, redelivering, or transferring queues must never refresh these two values.
 
-TTL của broker hỗ trợ quản lý lưu giữ nhưng chưa thay thế kiểm tra hạn nghiệp vụ ở worker. Hạn lưu giữ và thời điểm xóa vật lý cũng có thể khác nhau tùy cơ chế. Worker phải kiểm tra hạn ngay trước tác động và dùng deadline không vượt phần thời gian còn lại.
+Broker TTLs assist retention management yet do not replace worker-side business expiration checks. Retention expiry and physical deletion timing can also differ by mechanism. Workers must check expiration right before side effects and use deadlines within remaining time.
 
-Không được chạy lại một yêu cầu đã hết giá trị chỉ vì thông điệp vẫn còn trên đĩa. Nếu nghiệp vụ cần thực hiện lại, phải tạo một yêu cầu mới được ủy quyền và tính ngân sách lại theo chính sách.
+Never execute an expired request simply because the message remains on disk. If the business needs re-execution, create a newly authorized request charged anew per policy.
 
-### 8.3. DLQ là vùng cách ly có giới hạn
+### 8.3. DLQ is a bounded quarantine area
 
-DLQ cần có trần số thông điệp, số byte, thời gian lưu, quyền đọc và chủ sở hữu xử lý. Cần ghi lý do cách ly, số lần thực thi, tuổi gốc, schema và phiên bản handler; không nhân bản toàn bộ dữ liệu nhạy cảm vào log.
+DLQs need caps on message count, bytes, retention duration, read permissions, and processing ownership. Record quarantine reasons, execution counts, original age, schema, and handler version; do not duplicate all sensitive data into logs.
 
-Đường chuyển vào DLQ cũng có thể gặp lỗi. Không coi việc khai báo một đích dead-letter là bằng chứng rằng mọi thông điệp lỗi đã được lưu an toàn. Tài liệu RabbitMQ mô tả các điều kiện và cơ chế định tuyến dead-letter; khi sử dụng một broker cụ thể, phải kiểm chứng hành vi với cấu hình và phiên bản được triển khai. [Nguồn: Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx).
+DLQ routing paths can also fail. Declaring a dead-letter target does not prove every failing message saved safely. RabbitMQ docs outline dead-letter routing conditions and mechanics; with any concrete broker, verify behavior on the deployed config and version. [Source: Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx).
 
-Nếu DLQ đầy hoặc không ghi được, hệ thống phải có hành vi đã chọn: lưu trạng thái lỗi tối thiểu vào nơi bền vững có ngân sách dự phòng, ngừng nhận mới hoặc tạm dừng consumer. Không xóa thông điệp rồi báo đã cách ly thành công khi chưa có bằng chứng.
+If the DLQ is full or unwritable, the system must execute a chosen behavior: persist minimal failure state to a fallback durable store with reserved budget, stop new intake, or pause consumers. Never delete messages and report quarantine success without evidence.
 
-Replay từ DLQ là thao tác có quyền riêng. Cần kiểm tra nguyên nhân lỗi đã được xử lý, hạn dùng, quyền hiện tại, idempotency và năng lực còn lại. Replay theo lô nhỏ có tốc độ giới hạn; không đẩy toàn bộ DLQ vào queue chính ngay sau sự cố.
+Replaying from DLQs requires separate authorization. Verify root cause fixed, expiration, current permissions, idempotency, and remaining capacity. Replay in small rate-limited batches; never dump the whole DLQ back onto primary queues immediately post-incident.
 
-## 9. Bộ yêu cầu có thể kiểm chứng
+## 9. Verifiable requirement set
 
-Trong bộ ví dụ sau, `1 KiB = 1.024 byte`, `1 MiB = 1.048.576 byte`. “Toàn cụm” bao gồm mọi replica của producer, scheduler và worker thuộc dịch vụ.
+In the following examples, `1 KiB = 1,024 bytes`, `1 MiB = 1,048,576 bytes`. "Cluster-wide" includes all producer, scheduler, and worker replicas belonging to the service.
 
-### QP-001 — Hợp đồng thông điệp và danh tính
+### QP-001 — Message contract and identity
 
-Mỗi message có tối đa 8 KiB tính trên envelope đã serialize bằng UTF-8, bao gồm các trường metadata nghiệp vụ. Không cho phép dạng nén trong hợp đồng message này. Schema và operation phải thuộc danh sách hỗ trợ.
+Each message is at most 8 KiB measured on the UTF-8 serialized envelope, including business metadata fields. Compression is disallowed in this message contract. Schemas and operations must belong to allowlists.
 
-Tenant, subject và loại tác vụ phải được producer đáng tin cậy xác minh. Worker kiểm tra lại quyền truy cập tài nguyên tại thời điểm chạy. Thông điệp không hợp lệ kết thúc với lý do ổn định, không retry tự động và không làm handler khác mất khả năng xử lý.
+Tenant, subject, and task type must be verified by a trusted producer. Workers re-verify resource access permissions at runtime. Invalid messages terminate with a stable reason, never auto-retry, and never disable other handlers' processing capability.
 
-Ngưỡng byte này chưa bao gồm overhead của broker; nhóm vận hành phải có ngân sách RAM và đĩa riêng cho overhead, bản sao và dữ liệu quản trị.
+This byte threshold excludes broker overhead; operations must allocate separate RAM and disk budgets for overhead, replicas, and management data.
 
-### QP-002 — Ngân sách job và dung lượng
+### QP-002 — Job and capacity budgets
 
-Toàn cụm có tối đa 2.000 job logic chưa kết thúc, chia thành:
+Cluster-wide holds at most 2,000 unfinished logical jobs, split into:
 
-- Tối đa 1.800 job báo cáo, mỗi tenant tối đa 100 job báo cáo chưa kết thúc.
-- Tối đa 200 job ưu tiên cao, mỗi tenant tối đa 20 job thuộc nhóm này.
+- Max 1,800 report jobs, max 100 unfinished report jobs per tenant.
+- Max 200 high-priority jobs, max 20 jobs per tenant in this class.
 
-Nhóm báo cáo không được dùng phần 200 job dành cho nhóm ưu tiên cao. Job trong outbox, ready, retry và in-flight đều tính vào nhóm tương ứng đến khi có trạng thái kết thúc bền vững.
+The report class must not draw from the 200-job high-priority allocation. Jobs in outbox, ready, retry, and in-flight all count toward their class until reaching a durable terminal state.
 
-Tổng byte envelope vật lý của đường xử lý đang hoạt động không vượt 20 MiB: tối đa 18 MiB cho báo cáo và 2 MiB cho nhóm ưu tiên cao. Tính cả các bản sao tạm trong outbox, broker và retry theo cơ chế hạch toán đã công bố. Chạm trần số lượng hoặc byte nào trước đều phải dừng nhận thêm trong nhóm đó.
+Total physical envelope bytes on active processing paths must not exceed 20 MiB: max 18 MiB for reports and 2 MiB for high-priority. Count temporary copies across outbox, broker, and retries per published accounting rules. Hitting either count or byte ceiling first stops further intake in that class.
 
-Việc tăng số replica không được tăng các trần này. Cấp ngân sách phải nhất quán với giới hạn cứng; nếu bộ cấp ngân sách không khả dụng, không nhận thêm job khi chưa có phần ngân sách đã được cấp trước hợp lệ.
+Scaling replicas must not raise these ceilings. Budget grants must align with hard limits; if the budget granter is unavailable, admit no new jobs without a valid pre-allocated budget slice.
 
-### QP-003 — Tiếp nhận bền vững và quá tải
+### QP-003 — Durable intake and overload
 
-Chỉ trả kết quả tiếp nhận thành công sau khi trạng thái job và thông điệp hoặc outbox đã được lưu bền vững theo thiết kế.
+Return acceptance success only after job state and message or outbox are durably persisted per design.
 
-Trong trường hợp còn chỗ nhưng không thể hoàn thành giao thức tiếp nhận trong một giây, API trả lỗi và cung cấp cơ chế tra cứu hoặc gửi lại theo idempotency key. Một phản hồi lỗi do hết thời gian chờ không được hiểu là chắc chắn chưa tạo job.
+When capacity exists yet the intake protocol cannot complete within one second, the API returns an error and provides lookup or retry mechanics via idempotency keys. A timeout error response must never be treated as definitely no job created.
 
-Khi hết ngân sách, từ chối job mới trong tối đa một giây trên môi trường nghiệm thu. Không loại bỏ job cũ đã nhận để nhường chỗ. Không chuyển việc bị từ chối sang bộ đệm không giới hạn.
+When budgets exhaust, reject new jobs within at most one second in the acceptance environment. Never evict old accepted jobs to make room. Never divert rejected work into unbounded buffers.
 
-### QP-004 — Tuổi, deadline và retry
+### QP-004 — Age, deadlines, and retries
 
-Mỗi job có hạn dùng tối đa mười phút từ lần tiếp nhận đầu tiên. Job báo cáo chưa bắt đầu sau 60 giây phải chuyển sang hết hạn theo hợp đồng và được phản ánh qua API trạng thái; không được để chờ vô hạn.
+Each job has a maximum 10-minute lifetime from initial acceptance. Report jobs not started after 60 seconds must transition to expired per contract and reflect via the status API; never leave waiting indefinitely.
 
-Mỗi lần thực thi tối đa 30 giây và không vượt `expiresAt`. Tối đa ba lần thực thi tổng cộng, gồm lần đầu và hai lần retry. Hai khoảng chờ cơ sở lần lượt là một giây và bốn giây; thêm độ trễ ngẫu nhiên từ không đến một giây cho mỗi khoảng. Chỉ retry khi lỗi được phép và còn đủ deadline để bắt đầu theo chính sách.
+Each execution attempt runs at most 30 seconds and never past `expiresAt`. At most three total executions: initial attempt plus two retries. Base wait intervals are one second and four seconds; add zero to one second jitter to each interval. Retry only on permitted errors and while sufficient deadline remains per policy.
 
-Số lần thực thi lưu ở trạng thái đáng tin cậy, không dựa riêng vào trường đếm do producer tùy ý sửa. Hết hạn, hết số lần hoặc bị hủy thì không tạo thêm retry.
+Execution counts reside in trustworthy state rather than relying solely on producer-modifiable fields. Expiration, exhausted attempts, or cancellation generates no further retries.
 
-Worker phải dừng công việc và thu hồi kết nối, bộ đệm cùng quyền chạy trong năm giây sau hủy hoặc hết deadline; khoảng này chỉ phục vụ dọn dẹp, không tiếp tục xử lý nghiệp vụ.
+Workers must stop work and reclaim connections, buffers, and execution grants within five seconds of cancellation or deadline expiration; this interval is strictly for cleanup, not continued business processing.
 
-### QP-005 — Cô lập và đồng thời
+### QP-005 — Isolation and concurrency
 
-Pool báo cáo có tối đa 40 job thực thi đồng thời trên toàn cụm và tối đa hai job báo cáo mỗi tenant. Pool ưu tiên cao có tối đa 20 job chạy đồng thời; báo cáo không được mượn pool này.
+The report pool executes at most 40 jobs concurrently cluster-wide and at most two report jobs per tenant. The high-priority pool runs at most 20 concurrent jobs; reports must not borrow this pool.
 
-Ngân sách consumer nhận trước phải có giới hạn theo worker và được tính qua mọi channel của worker. Tổng giới hạn nhận trước không được làm vượt ngân sách job, bộ nhớ hoặc giới hạn xử lý đồng thời. Trước khi mở rộng worker, phải xác nhận ngân sách phụ thuộc vẫn được giữ.
+Consumer prefetch budgets must be capped per worker across all channels of that worker. Total prefetch limits must not cause breaching job budgets, memory, or concurrency caps. Before scaling workers up, confirm dependency budgets remain intact.
 
-Trong phép thử cố định cấu hình và tập dữ liệu, tenant A gửi 200 job báo cáo mỗi giây trong mười phút; các tenant khác gửi tổng cộng mười job ưu tiên cao hợp lệ mỗi giây. Ít nhất 99% job ưu tiên cao đã gửi trong khoảng đo phải được nhận và hoàn thành thành công trong năm giây tính từ lúc gửi. Job bị từ chối do quá tải vẫn tính là không đạt cho chỉ tiêu này.
+In a test with fixed configurations and datasets, Tenant A submits 200 report jobs per second for ten minutes; other tenants submit 10 valid high-priority jobs per second total. At least 99% of high-priority jobs sent during the measurement window must be accepted and complete successfully within five seconds of submission. Overload-rejected jobs count as failures for this target.
 
-### QP-006 — Trùng lặp và commit
+### QP-006 — Duplicates and commits
 
-Khi mất xác nhận sau commit và thông điệp được giao lại, hệ thống không được tạo thêm tác động nghiệp vụ cho cùng khóa idempotency.
+When acknowledgement is lost post-commit and the message redelivers, the system must not create extra business side effects for the same idempotency key.
 
-Trạng thái chống trùng phải bền vững, có phạm vi tenant và operation; thời hạn giữ phải bao phủ mọi khoảng mà chính sách còn cho phép giao lại hoặc replay. Nếu dọn trạng thái chống trùng sớm hơn, các đường thực thi phải bảo đảm từ chối thông điệp cũ thay vì thực thi lại.
+Deduplication state must be durable, scoped by tenant and operation; retention must cover any interval where policy still allows redelivery or replay. If cleaning deduplication state earlier, execution paths must reject stale messages instead of re-executing.
 
-Đối với lời gọi phụ thuộc không hỗ trợ idempotency, phải có biện pháp đối soát hoặc quy trình xử lý trạng thái chưa rõ. Không tuyên bố tác động chỉ xảy ra một lần chỉ dựa vào cơ chế giao nhận của broker.
+For dependency calls lacking idempotency support, establish reconciliation measures or unknown-state handling workflows. Never claim exactly-once side effects based solely on broker delivery guarantees.
 
-### QP-007 — Cách ly và replay
+### QP-007 — Quarantine and replay
 
-DLQ có tối đa 500 thông điệp và 4 MiB envelope trên phạm vi đã xác định; thời hạn lưu tối đa bảy ngày. Thông điệp đến hạn lưu phải được xử lý theo chính sách dữ liệu và bằng chứng sự cố, không tự chuyển về queue chính.
+The DLQ holds at most 500 messages and 4 MiB of envelopes within defined scope; retention is at most seven days. Retention-expired messages follow data and incident-evidence policies, never automatically routing back to primary queues.
 
-Trạng thái lỗi tối thiểu của job phải được lưu bền vững trước khi hoàn tất loại thông điệp khỏi đường xử lý. Nếu không ghi được cả DLQ lẫn trạng thái cần thiết, tạm dừng nhận và xử lý mới của nhóm bị ảnh hưởng theo quy trình; không tạo vòng requeue liên tục.
+Minimal job failure state must be durably persisted before removing messages from active processing. If both DLQ and required state fail to write, pause intake and new processing for the affected class per runbook; never create tight requeue loops.
 
-Replay cần quyền riêng và ghi kiểm toán. Tốc độ replay tối đa năm job mỗi giây, đồng thời không vượt ngân sách nhóm và tenant. Giữ nguyên thời điểm gốc; job hết hạn không được replay để tạo tác động. Nếu cần yêu cầu mới, phải được ủy quyền và tạo job mới với liên kết kiểm toán tới job cũ.
+Replays require dedicated permissions and auditing. Replay rate is capped at five jobs per second while obeying class and tenant budgets. Preserve original timestamps; expired jobs must not replay to create side effects. If a new request is needed, authorize and create a fresh job with audit links back to the old job.
 
-### QP-008 — Quan sát và phục hồi
+### QP-008 — Observability and recovery
 
-Phát cảnh báo trong 60 giây khi ngân sách job hoặc byte của một nhóm đạt 80%, hoặc tuổi job báo cáo chưa chạy vượt 30 giây. Đây là ngưỡng cảnh báo, không thay thế hard limit.
+Emit alerts within 60 seconds when a class's job or byte budget hits 80%, or when unstarted report job age exceeds 30 seconds. These are alert thresholds, not replacements for hard limits.
 
-Trong hồ sơ tải của QP-005, sau khi dừng tải lạm dụng, backlog báo cáo chưa kết thúc phải xuống dưới 20 job trong hai phút và không tạo spike vượt ngân sách phụ thuộc. Job bị hết hạn không được tính là hoàn thành thành công; báo cáo phục hồi phải phân biệt xử lý xong, hủy và hết hạn.
+In QP-005's load profile, once abusive load stops, unfinished report backlog must drop below 20 jobs within two minutes without causing spikes exceeding dependency budgets. Expired jobs must not count as successful completions; recovery reports must distinguish finished, canceled, and expired.
 
-Năng lực khi mất worker hoặc broker node phải được đo trong hồ sơ riêng. Khi năng lực suy giảm, giảm tiếp nhận và cấp quyền tương ứng; không giữ tốc độ cũ bằng cách bỏ kiểm tra bảo mật hoặc nới trần tài nguyên chưa được kiểm chứng.
+Capacity under worker or broker node loss must be measured in a dedicated profile. When capacity degrades, reduce intake and execution grants accordingly; never keep old rates by skipping security checks or raising unverified resource caps.
 
-## 10. Kiến trúc tham chiếu và logic tiếp nhận
+## 10. Reference architecture and intake logic
 
 ```mermaid
 flowchart TD
-    A[Client] --> B[API: xác thực, phân quyền, schema]
-    B --> C[Admission: tenant, loại việc, job và byte]
-    C -->|Không còn ngân sách| X[Từ chối có lý do]
-    C -->|Đã giữ ngân sách| O[Trạng thái job và outbox bền vững]
-    O --> P[Publisher có xác nhận và đối soát]
-    P --> Q[Queue phân lớp, có giới hạn]
-    Q --> S[Scheduler công bằng và quyền chạy]
-    S --> W[Worker: quyền hiện tại, deadline, idempotency]
-    W --> D[Phụ thuộc có ngân sách]
-    W -->|Thành công| K[Commit kết quả rồi xác nhận]
-    W -->|Lỗi tạm thời còn hạn| R[Retry hữu hạn, giữ tuổi gốc]
+    A[Client] --> B[API: authn, authz, schema]
+    B --> C[Admission: tenant, work class, jobs and bytes]
+    C -->|No budget left| X[Reject with reason]
+    C -->|Budget reserved| O[Durable job state and outbox]
+    O --> P[Publisher with confirms and reconciliation]
+    P --> Q[Tiered, bounded queue]
+    Q --> S[Fair scheduler and execution grants]
+    S --> W[Worker: current authz, deadline, idempotency]
+    W --> D[Budgeted dependencies]
+    W -->|Success| K[Commit outcome then ack]
+    W -->|Transient error within expiry| R[Bounded retry, keep original age]
     R --> Q
-    W -->|Lỗi kết thúc| L[Trạng thái lỗi và DLQ có giới hạn]
-    B -.-> M[Metric, audit, cảnh báo]
+    W -->|Terminal error| L[Failure state and bounded DLQ]
+    B -.-> M[Metrics, audit, alerts]
     Q -.-> M
     W -.-> M
 ```
 
-Logic khái niệm tại điểm tiếp nhận:
+Conceptual logic at the intake point:
 
 ```text
 authenticate_and_authorize(request)
@@ -377,64 +377,64 @@ commit_consistent_admission()
 return accepted(job_id)
 ```
 
-Đây là mô tả bất biến cần giữ, không phải mã có thể triển khai trực tiếp. Nếu quota, job store và outbox không cùng transaction, thiết kế phải mô tả giao thức bù trừ, đối soát và cách tránh dùng lại phần ngân sách trong khi job vẫn có thể chạy.
+This describes invariants to uphold, not directly deployable code. If quota, job store, and outbox do not share a transaction, the design must describe compensation protocols, reconciliation, and avoiding budget reuse while jobs can still run.
 
-Hệ thống cần theo dõi cả outbox chưa publish. Khi broker lỗi, publisher lùi nhịp có giới hạn; admission dừng khi ngân sách outbox hoặc nhóm bị chạm. Khi broker phục hồi, tăng tốc chuyển tiếp theo năng lực downstream, không xả toàn bộ công việc cùng lúc.
+Monitor unpublished outbox items too. When the broker fails, publishers back off boundedly; admission stops when outbox or class budgets are hit. When the broker recovers, ramp forwarding according to downstream capacity rather than flushing all work at once.
 
-## 11. Logging, kiểm thử và bằng chứng
+## 11. Logging, testing, and evidence
 
-### 11.1. Quan sát theo vòng đời
+### 11.1. Lifecycle observability
 
-Cần metric cho tốc độ nhận và từ chối; số job ở từng trạng thái; tuổi job lâu nhất theo định nghĩa đã công bố; byte đang giữ; số job in-flight; số lần retry; tốc độ vào DLQ; lỗi publish, commit và acknowledgement; thời gian hoàn thành có ích.
+Require metrics for intake and rejection rates; jobs per state; oldest job age per published definition; held bytes; in-flight jobs; retry counts; DLQ entry rates; publish, commit, and ack failures; and useful completion times.
 
-Không chỉ theo dõi số phần tử ready. Queue ready ngắn vẫn có thể đi kèm nhiều in-flight bị treo hoặc nhiều retry chờ lịch. Chỉ tiêu hoàn thành phải gắn với thời điểm gửi hoặc tiếp nhận ban đầu, không tính từ lần retry cuối.
+Do not monitor only ready counts. A short ready queue can coexist with many hung in-flight jobs or scheduled retries. Completion targets must measure from initial submission or acceptance, not from the last retry.
 
-Sự kiện vận hành nên có job ID, mã yêu cầu như `QP-004`, loại tác vụ, lý do từ chối hoặc kết thúc, phiên bản chính sách và trace ID. Không ghi token, payload nhạy cảm hoặc nội dung báo cáo. DLQ cũng chịu chính sách phân loại dữ liệu và thời hạn lưu.
+Operational events should include job ID, requirement ID like `QP-004`, task type, rejection or termination reason, policy version, and trace ID. Never log tokens, sensitive payloads, or report contents. DLQs are also subject to data classification and retention policies.
 
-Không dùng job ID hoặc giá trị đầu vào tùy ý làm nhãn metric. Với số tenant lớn, dùng metric tổng hợp có số chiều hữu hạn và log có kiểm soát cho điều tra chi tiết. Log từ chối cần ngân sách và số đếm tổng; việc lấy mẫu log chẩn đoán không được làm mất âm thầm audit bắt buộc.
+Never put job IDs or arbitrary input values into metric labels. With many tenants, use bounded-dimension aggregated metrics and access-controlled logs for detailed investigation. Rejection logs need budgets and total counts; diagnostic log sampling must never silently drop mandatory audits.
 
-### 11.2. Ma trận nghiệm thu
+### 11.2. Acceptance matrix
 
-| Kiểm thử | Yêu cầu | Kịch bản | Bằng chứng cần có |
-| --- | --- | --- | --- |
-| T-01 | QP-001 | Message ngay dưới, đúng và trên 8 KiB; schema lạ; tenant giả mạo | Từ chối đúng trước tác động; không retry lỗi dữ liệu |
-| T-02 | QP-002 | Nhiều producer tranh chỗ cuối qua nhiều replica | Job và byte không vượt trần cứng; không rò ngân sách |
-| T-03 | QP-002, QP-003 | Broker dừng, API vẫn nhận tải | Outbox có giới hạn; dừng nhận đúng; không có buffer ẩn vô hạn |
-| T-04 | QP-003, QP-006 | Mất phản hồi sau khi job đã lưu; gửi lại cùng khóa | Một job logic, hạch toán một lần; trả lại kết quả tiếp nhận |
-| T-05 | QP-004 | Worker chậm; job hết hạn trong retry; chuyển qua queue khác | Giữ tuổi gốc; không chạy quá hạn; thu hồi đúng thời gian |
-| T-06 | QP-004, QP-007 | Poison message, lỗi quyền và lỗi tạm thời | Phân loại lỗi đúng; số lần thực thi hữu hạn; không requeue nóng |
-| T-07 | QP-005 | Tenant A gây tải cùng tải ưu tiên cao | Đạt chỉ tiêu hoàn thành có ích; giữ ngân sách pool và phụ thuộc |
-| T-08 | QP-006 | Worker chết sau commit trước acknowledgement | Giao lại không tạo tác động trùng; trạng thái nhất quán |
-| T-09 | QP-001 | Thu hồi quyền khi job đang chờ; thay đổi quyền tài nguyên | Worker không truy cập dữ liệu vượt quyền hiện tại |
-| T-10 | QP-007 | DLQ đầy hoặc không khả dụng; replay hàng loạt | Không mất âm thầm; backpressure có hiệu lực; replay có quyền và trần tốc độ |
-| T-11 | QP-005, QP-008 | Mất worker; tăng replica; broker phục hồi | Không tăng trần theo replica; phục hồi không làm quá tải downstream |
-| T-12 | QP-008 | Dừng tải lạm dụng và quan sát đến trạng thái ổn định | Phân biệt job thành công, lỗi, hết hạn; đạt mục tiêu phục hồi |
+| Test | Requirement | Scenario | Required evidence |
+|---|---|---|---|
+| T-01 | QP-001 | Messages just below, at, and above 8 KiB; unknown schema; spoofed tenant | Rejected properly pre-effect; zero retries on data errors |
+| T-02 | QP-002 | Multiple producers racing last slot across replicas | Jobs and bytes stay within hard caps; zero budget leaks |
+| T-03 | QP-002, QP-003 | Broker down while API still takes load | Bounded outbox; intake stops properly; zero hidden unbounded buffers |
+| T-04 | QP-003, QP-006 | Response lost after job persisted; retry with same key | One logical job, charged once; returns prior acceptance outcome |
+| T-05 | QP-004 | Slow worker; job expires mid-retry; moves between queues | Original age preserved; expired work never runs; timely cleanup |
+| T-06 | QP-004, QP-007 | Poison message, permission error, and transient error | Accurate error classification; finite executions; no hot requeue loops |
+| T-07 | QP-005 | Tenant A generates load alongside high-priority load | Useful completion target met; pool and dependency budgets intact |
+| T-08 | QP-006 | Worker crashes post-commit pre-ack | Redelivery causes zero duplicate side effects; consistent state |
+| T-09 | QP-001 | Permissions revoked while job queued; resource permission changes | Worker never accesses data past current permissions |
+| T-10 | QP-007 | DLQ full or unavailable; bulk replay | No silent drops; backpressure effective; replay authorized and rate-capped |
+| T-11 | QP-005, QP-008 | Worker loss; replica scaling; broker recovery | Caps do not grow with replicas; recovery avoids overloading downstream |
+| T-12 | QP-008 | Stop abusive load and observe until steady state | Distinguishes succeeded, failed, expired jobs; recovery targets met |
 
-Phép thử cần dùng danh tính hợp lệ để đi tới đúng điểm kiểm soát. Nếu tất cả yêu cầu bị chặn ở xác thực, chưa kiểm chứng được giới hạn hàng đợi sau xác thực.
+Tests must use valid identities to reach the exact control points. If all requests stop at authentication, post-auth queue limits remain unverified.
 
-Ghi cấu hình, phiên bản, topology, dữ liệu, tải, thời gian tiêm lỗi, trạng thái job, số đo tài nguyên và kết quả đối soát. Kiểm tra trạng thái sau phục hồi, không chỉ trong lúc có tải: job bị kẹt, quota không được trả hoặc tiến trình con mồ côi có thể xuất hiện muộn.
+Record configurations, versions, topology, data, load, fault-injection times, job states, resource measurements, and reconciliation results. Inspect post-recovery state, not just under-load state: stuck jobs, unreturned quotas, or orphaned child processes can surface late.
 
-## 12. Sai lầm thường gặp và duy trì yêu cầu
+## 12. Common pitfalls and maintaining requirements
 
-| Sai lầm | Hệ quả | Điều cần bổ sung |
-| --- | --- | --- |
-| Chỉ giới hạn queue ready | Outbox hoặc in-flight tiếp tục phình | Kiểm kê toàn đường và ngân sách liên trạng thái |
-| Chỉ đếm số message | Vài message lớn làm cạn RAM hoặc đĩa | Trần byte và kích thước từng message |
-| Ack ngay khi nhận | Worker chết có thể làm mất công việc chưa hoàn tất | Điểm hoàn tất bền vững và cơ chế chống trùng |
-| Xem publisher confirm là hoàn thành nghiệp vụ | Báo thành công trước khi worker xử lý | Trạng thái job và chỉ tiêu hoàn thành có ích |
-| Requeue mọi lỗi | Poison message tiêu thụ tài nguyên vô hạn | Phân loại lỗi, trần retry, DLQ có giới hạn |
-| Đặt lại TTL khi retry | Công việc cũ sống mãi | Hạn dùng gốc bất biến và kiểm tra tại worker |
-| Mọi tenant chung FIFO không có hạn mức | Một tenant chiếm backlog và lượt xử lý | Hạn mức tenant, phân lớp và lập lịch công bằng |
-| Tăng consumer khi DB đang quá tải | Làm lỗi lan rộng và khó phục hồi | Ngân sách phụ thuộc, backpressure và tăng tải có kiểm soát |
-| Tin tenant hoặc priority trong body | Vượt phạm vi dữ liệu hoặc chiếm tài nguyên ưu tiên | Danh tính tin cậy và kiểm tra quyền |
-| Replay toàn bộ DLQ | Tạo làn sóng lỗi và tác động cũ | Quyền replay, kiểm tra hạn, idempotency và tốc độ hữu hạn |
+| Pitfall | Consequence | What must be added |
+|---|---|---|
+| Capping only the ready queue | Outbox or in-flight keeps swelling | Inventory entire path and cross-state budgets |
+| Counting only message counts | A few huge messages exhaust RAM or disk | Byte caps and per-message size limits |
+| Acking immediately upon receipt | Worker crashes lose unfinished work | Durable completion points and deduplication mechanisms |
+| Treating publisher confirms as business completion | Reports success before workers process | Job states and useful completion metrics |
+| Requeuing all errors | Poison messages consume infinite resources | Error classification, retry caps, bounded DLQs |
+| Resetting TTL on retry | Old work lives forever | Immutable original expiration checked at workers |
+| All tenants share un-capped FIFO | One tenant monopolizes backlog and turns | Tenant quotas, class tiers, and fair scheduling |
+| Adding consumers while DB overloads | Spreads outages and slows recovery | Dependency budgets, backpressure, controlled ramp-up |
+| Trusting tenant or priority in body | Crosses data boundaries or hijacks priority capacity | Trusted identity and authorization checks |
+| Replaying entire DLQ | Creates waves of old errors and side effects | Replay permissions, expiration checks, idempotency, bounded rate |
 
-Ở bước phân tích, lấy luồng nghiệp vụ và mô hình đe dọa để tìm điểm khuếch đại tải, ranh giới tenant và công việc không còn giá trị sau một khoảng chờ.
+During analysis, use business flows and threat models to locate load-amplification points, tenant boundaries, and work losing value after a wait duration.
 
-Ở bước thiết kế, phân bổ ngân sách và ghi rõ bất biến giữa tiếp nhận, chuyển queue, chạy, retry và kết thúc. Chủ sở hữu nghiệp vụ xác nhận chính sách hết hạn, gộp, bỏ hoặc thực hiện lại; nhóm nền tảng xác nhận cơ chế broker thực sự đáp ứng yêu cầu.
+During design, allocate budgets and document invariants across intake, queue moves, running, retries, and completion. Business owners confirm expiration, coalescing, drop, or re-execution policies; platform teams verify broker mechanics actually satisfy requirements.
 
-Ở bước triển khai, quản lý cấu hình có phiên bản và quyền thay đổi riêng. Không để producer thông thường sửa topology, đặt ưu tiên đặc quyền hoặc xóa audit. Quy định rõ chính sách mới áp dụng thế nào với job đang chờ và đang chạy.
+During implementation, manage configs with versioning and dedicated change permissions. Never let ordinary producers alter topology, set privileged priorities, or delete audits. Define clearly how new policies apply to pending and running jobs.
 
-Ở bước kiểm thử và vận hành, nối từng yêu cầu với phép thử biên, tranh chấp, tiêm lỗi và phục hồi. Khi thay schema, loại job, số replica hoặc phụ thuộc, đánh giá lại ngân sách và ngưỡng cảnh báo.
+During testing and operations, tie every requirement to boundary, contention, fault-injection, and recovery tests. When changing schemas, job types, replica counts, or dependencies, re-evaluate budgets and alert thresholds.
 
-Một yêu cầu queue protection đầy đủ phải nối được **rủi ro → phạm vi công việc và dữ liệu → ngân sách → quyết định tiếp nhận → thực thi có quyền và thời hạn → kết thúc có thể đối soát → bằng chứng phục hồi**. Nhờ đó, hàng đợi trở thành cơ chế tăng khả năng phục hồi với giới hạn rõ ràng và có thể nghiệm thu.
+A complete queue protection requirement must link **risk → work and data scope → budgets → intake decision → authorized and time-bounded execution → reconcilable completion → recovery evidence**. Through that linkage, queues become resilience mechanisms with clear bounds and verifiable acceptance.

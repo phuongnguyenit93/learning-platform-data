@@ -1,180 +1,180 @@
 # Passive discovery
 
-Passive discovery (khám phá thụ động) là cách tìm hiểu tài sản, điểm truy cập và quan hệ giữa các thành phần bằng cách thu thập, phân tích dữ liệu đã tồn tại mà không chủ động gửi probe hoặc tạo kết nối kiểm tra tới mục tiêu. Nguồn dữ liệu có thể là log DNS, firewall, proxy, flow mạng, API gateway, nền tảng cloud, hệ thống quản lý cấu hình, kho mã, chứng chỉ số và các nguồn thông tin công khai.
+Passive discovery is the practice of identifying assets, access points, and relationships between components by collecting and analyzing existing data without actively sending probes or initiating test connections to the target. Data sources can include DNS logs, firewalls, proxies, network flows, API gateways, cloud platforms, configuration management systems, code repositories, digital certificates, and public information sources.
 
-Trong quản trị attack surface, passive discovery giúp xây dựng bức tranh ban đầu về những gì đang hiện diện và cách các thành phần giao tiếp. Phương pháp này hữu ích khi cần hạn chế tác động tới production, thiết bị nhạy cảm hoặc hệ thống của bên thứ ba. Nó cũng có thể phát hiện tài sản chỉ hoạt động theo thời điểm, tên miền phụ ít được biết đến hoặc kết nối không xuất hiện trong tài liệu kiến trúc.
+In attack surface management, passive discovery helps build an initial picture of what is present and how components communicate. This method is useful when there is a need to limit impact on production, sensitive equipment, or third-party systems. It can also detect intermittent assets, little-known subdomains, or connections that do not appear in architecture documentation.
 
-Dữ liệu thụ động phản ánh những gì một nguồn đã quan sát hoặc ghi nhận trong một khoảng thời gian. Nó không tự chứng minh rằng tài sản còn hoạt động, thuộc quyền quản lý của tổ chức hay có thể truy cập từ một vị trí cụ thể ở hiện tại. Vì vậy, kết quả cần có nguồn gốc, thời điểm, mức độ tin cậy và bước xác minh tiếp theo.
+Passive data reflects what a source observed or recorded over a period of time. It does not by itself prove that an asset is still active, under the organization's management, or currently reachable from a specific location. Therefore, results require provenance, timestamps, confidence levels, and a subsequent verification step.
 
-## 1. Passive discovery trong quy trình discovery có kiểm soát
+## 1. Passive discovery in a controlled discovery process
 
-Discovery có kiểm soát là quá trình tìm hiểu tài sản và điểm vào trong phạm vi được xác định, có người chịu trách nhiệm và có giới hạn tác động. Passive discovery là một phần của quy trình đó. Nó thu thập bằng chứng từ hoạt động và dữ liệu sẵn có trước khi quyết định có cần xác minh sâu hơn hay không.
+Controlled discovery is the process of identifying assets and entry points within a defined scope, with accountable owners and impact limits. Passive discovery is part of that process. It gathers evidence from operations and available data before deciding whether deeper verification is needed.
 
-Passive discovery thường phù hợp để:
+Passive discovery is typically suitable for:
 
-- Lập danh sách ban đầu về domain, subdomain, hostname, địa chỉ IP và dịch vụ đã được quan sát.
-- Tìm tài sản chưa có trong CMDB hoặc service catalog.
-- Nhận biết các kết nối giữa workload, ứng dụng, API, cơ sở dữ liệu và dịch vụ bên ngoài.
-- Theo dõi thay đổi theo thời gian mà không tạo thêm lưu lượng kiểm tra.
-- Tìm dấu hiệu tài sản cũ, endpoint tồn dư hoặc cấu hình có thể làm lộ thông tin.
-- Chuẩn bị phạm vi và ưu tiên cho hoạt động xác minh tiếp theo.
+- Compiling an initial list of observed domains, subdomains, hostnames, IP addresses, and services.
+- Finding assets not yet recorded in the CMDB or service catalog.
+- Identifying connections between workloads, applications, APIs, databases, and external services.
+- Tracking changes over time without generating additional test traffic.
+- Finding signs of legacy assets, residual endpoints, or configurations that may expose information.
+- Preparing scope and priorities for subsequent verification activities.
 
-Passive discovery không thay thế việc xác minh cấu hình hoặc kiểm thử bảo mật. Ví dụ, một bản ghi DNS cho biết tên miền đã từng trỏ tới địa chỉ nào, nhưng không chứng minh máy chủ hiện tại đang phục vụ ứng dụng nào. Một flow log cho thấy hai workload đã giao tiếp, nhưng không giải thích đầy đủ mục đích nghiệp vụ hoặc quyền được sử dụng.
+Passive discovery does not replace configuration verification or security testing. For example, a DNS record shows which address a domain previously pointed to, but does not prove which application the server currently serves. A flow log shows that two workloads communicated, but does not fully explain the business purpose or permissions used.
 
-Có thể hình dung quy trình theo chuỗi:
+The workflow can be structured as a sequence:
 
-1. Xác định phạm vi tài sản và nguồn dữ liệu được phép sử dụng.
-2. Thu thập dữ liệu thụ động từ các nguồn có sẵn.
-3. Chuẩn hóa và liên kết các quan sát thành hồ sơ tài sản.
-4. Đánh giá độ tin cậy, độ mới và mức độ quan trọng.
-5. Đối chiếu với inventory và kiến trúc đã khai báo.
-6. Giao phát hiện cho owner để xác minh hoặc xử lý.
-7. Chỉ chuyển sang hoạt động chủ động khi có phạm vi và phê duyệt phù hợp.
+1. Define asset scope and authorized data sources.
+2. Collect passive data from available sources.
+3. Normalize and correlate observations into asset records.
+4. Assess confidence, freshness, and criticality.
+5. Reconcile against the declared inventory and architecture.
+6. Assign findings to owners for verification or remediation.
+7. Move to active activities only when appropriate scope and approval are in place.
 
-## 2. Nguồn dữ liệu cho khám phá thụ động
+## 2. Data sources for passive discovery
 
-Mỗi nguồn có góc nhìn và giới hạn riêng. Kết hợp nhiều nguồn sẽ giảm điểm mù, nhưng không nên mặc định rằng nhiều bản ghi giống nhau luôn là nhiều bằng chứng độc lập. Chúng có thể cùng lấy dữ liệu từ một nguồn gốc.
+Each source has its own perspective and limitations. Combining multiple sources reduces blind spots, but one should not assume that multiple identical records are always independent pieces of evidence. They may derive their data from the same underlying source.
 
-| Nguồn | Dữ liệu có thể thu thập | Giá trị đối với attack surface |
+| Source | Collectible data | Value for attack surface |
 |---|---|---|
-| DNS resolver và DNS query log | Tên miền được truy vấn, thời gian, client, câu trả lời | Nhận diện hostname, phụ thuộc và dịch vụ được sử dụng |
-| Passive DNS | Lịch sử ánh xạ domain với IP và thời gian quan sát | Tìm thay đổi hạ tầng, domain cũ và quan hệ lịch sử |
-| Certificate Transparency | Tên miền xuất hiện trong chứng chỉ công khai, issuer, thời điểm | Phát hiện subdomain và hostname có thể chưa được catalog |
-| DNS zone và DNS management | A/AAAA, CNAME, MX, NS, TXT và thời hạn | Hiểu tên miền do tổ chức quản lý và dịch vụ liên quan |
-| Firewall, NetFlow, VPC Flow Logs | Nguồn, đích, port, protocol, byte, thời gian | Xác định luồng giao tiếp và tài sản có hoạt động |
-| Proxy, CDN, WAF và load balancer log | Host, path, method, client, response, rule | Nhận diện ứng dụng, API và điểm truy cập đã được gọi |
-| API gateway và service mesh telemetry | Route, service, identity, request, dependency | Liên kết API với backend và workload |
-| Cloud inventory và audit log | Resource ID, account, region, tag, sự kiện tạo/sửa/xóa | Nhận diện tài nguyên cloud và lịch sử thay đổi |
-| EDR, endpoint và hệ thống quản lý thiết bị | Hostname, agent, OS, process metadata, trạng thái | Bổ sung tài sản endpoint và máy chủ |
-| CMDB và service catalog | Owner, môi trường, mục đích, quan hệ dịch vụ | Cung cấp ngữ cảnh nghiệp vụ và trách nhiệm |
-| Kho mã và pipeline | Domain, endpoint, cấu hình, dependency, artifact | Phát hiện giao diện được khai báo và thành phần triển khai |
-| Nguồn công khai | Website, tài liệu, hồ sơ chứng chỉ, repository công khai | Tìm dấu vết công khai liên quan tới tổ chức và tài sản |
+| DNS resolvers and DNS query logs | Queried domain names, timestamps, clients, answers | Identify hostnames, dependencies, and services used |
+| Passive DNS | Historical domain-to-IP mappings and observation timestamps | Find infrastructure changes, old domains, and historical relationships |
+| Certificate Transparency | Domain names appearing in public certificates, issuer, timestamp | Detect subdomains and hostnames that may not be cataloged |
+| DNS zones and DNS management | A/AAAA, CNAME, MX, NS, TXT, and expiration | Understand domains managed by the organization and related services |
+| Firewalls, NetFlow, VPC Flow Logs | Source, destination, port, protocol, bytes, timestamp | Identify communication flows and active assets |
+| Proxy, CDN, WAF, and load balancer logs | Host, path, method, client, response, rule | Identify applications, APIs, and invoked access points |
+| API gateway and service mesh telemetry | Route, service, identity, request, dependency | Link APIs with backends and workloads |
+| Cloud inventory and audit logs | Resource ID, account, region, tags, create/modify/delete events | Identify cloud resources and change history |
+| EDR, endpoints, and device management systems | Hostname, agent, OS, process metadata, status | Supplement endpoint and server assets |
+| CMDB and service catalog | Owner, environment, purpose, service relationships | Provide business context and accountability |
+| Code repositories and pipelines | Domains, endpoints, configurations, dependencies, artifacts | Detect declared interfaces and deployed components |
+| Public sources | Websites, documentation, certificate records, public repositories | Find public footprints related to the organization and assets |
 
-### 2.1. DNS và passive DNS
+### 2.1. DNS and passive DNS
 
-DNS là nguồn quan trọng để nhận diện tên miền và quan hệ giữa hostname với hạ tầng. DNS query log nội bộ có thể cho biết workload nào truy vấn một tên miền, tần suất và thời điểm. Dữ liệu zone cho biết bản ghi được cấu hình trong vùng DNS mà tổ chức quản lý. Passive DNS cung cấp lịch sử quan sát từ các điểm thu thập bên ngoài.
+DNS is a primary source for identifying domain names and relationships between hostnames and infrastructure. Internal DNS query logs can show which workloads query a domain name, frequency, and timing. Zone data shows records configured in DNS zones managed by the organization. Passive DNS provides historical observations from external collection points.
 
-Cần phân biệt các loại bản ghi:
+It is important to distinguish record types:
 
-- **A và AAAA:** ánh xạ hostname tới địa chỉ IPv4 hoặc IPv6.
-- **CNAME:** bí danh trỏ tới hostname khác, có thể tiết lộ nhà cung cấp hoặc dịch vụ trung gian.
-- **MX:** máy chủ nhận thư cho domain.
-- **NS:** máy chủ có thẩm quyền cho vùng DNS.
-- **TXT:** có thể chứa thông tin xác minh domain hoặc chính sách email.
-- **SRV:** mô tả vị trí dịch vụ theo tên, giao thức và cổng.
+- **A and AAAA:** map a hostname to an IPv4 or IPv6 address.
+- **CNAME:** an alias pointing to another hostname, which can reveal providers or intermediary services.
+- **MX:** mail servers receiving email for a domain.
+- **NS:** authoritative name servers for a DNS zone.
+- **TXT:** may contain domain verification information or email policies.
+- **SRV:** describes service location by name, protocol, and port.
 
-Bản ghi DNS không chứng minh rằng dịch vụ đích còn hoạt động. Một IP có thể được dùng chung bởi nhiều tenant; một CNAME có thể trỏ tới dịch vụ cloud đã thay đổi; một bản ghi cũ có thể còn tồn tại dù ứng dụng đã bị xóa. Cần ghi thời điểm quan sát và xác minh quan hệ sở hữu trước khi kết luận.
+DNS records do not prove that the target service is still active. An IP may be shared across multiple tenants; a CNAME may point to a cloud service that has changed; an old record may still exist even after the application has been deleted. Record observation timestamps and verify ownership before drawing conclusions.
 
 ### 2.2. Certificate Transparency
 
-Certificate Transparency (CT) là cơ chế ghi nhận công khai các chứng chỉ TLS được phát hành bởi các certificate authority tham gia hệ sinh thái. Việc tìm hostname trong CT log có thể giúp phát hiện subdomain mà tổ chức chưa đưa vào catalog.
+Certificate Transparency (CT) is a mechanism for publicly logging TLS certificates issued by participating certificate authorities. Searching for hostnames in CT logs can help uncover subdomains that the organization has not yet cataloged.
 
-Tuy nhiên, một hostname trong chứng chỉ không đồng nghĩa với endpoint hiện có thể truy cập. Chứng chỉ có thể đã hết hạn, được cấp trước khi dịch vụ bị ngừng hoặc chứa nhiều tên SAN không còn được sử dụng. CT là tín hiệu để điều tra, không phải bằng chứng độc lập về exposure hiện tại.
+However, a hostname in a certificate does not equate to a currently reachable endpoint. The certificate may have expired, been issued before a service was decommissioned, or contain multiple SANs that are no longer in use. CT is a signal for investigation, not standalone evidence of current exposure.
 
-### 2.3. Network flow và log ứng dụng
+### 2.3. Network flows and application logs
 
-Flow log thường ghi nhận metadata của kết nối như source, destination, port, protocol, thời gian và lượng dữ liệu. Proxy, WAF, API gateway hoặc service mesh có thể cung cấp thêm hostname, route, client identity, response code hoặc backend.
+Flow logs typically capture connection metadata such as source, destination, port, protocol, timestamp, and data volume. Proxies, WAFs, API gateways, or service meshes can provide additional hostname, route, client identity, response code, or backend details.
 
-Các log này giúp xác định luồng thực tế, ví dụ một workload production đang kết nối tới dịch vụ SaaS hoặc một máy chủ nhận kết nối quản trị từ subnet không dự kiến. Nhưng log có thể bị giới hạn bởi sampling, retention, vị trí thu thập hoặc cấu hình logging. Không thấy một luồng trong log không chứng minh rằng luồng đó không tồn tại.
+These logs help identify actual traffic flows, such as a production workload connecting to a SaaS service or a server receiving administrative connections from an unexpected subnet. However, logs may be limited by sampling, retention, collection placement, or logging configuration. The absence of a flow in logs does not prove that the flow does not exist.
 
-## 3. Xác định phạm vi và quyền sử dụng dữ liệu
+## 3. Defining scope and data usage authorization
 
-Trước khi thu thập, cần xác định phạm vi tổ chức được phép quan sát. Phạm vi có thể gồm domain, cloud account, tenant, mạng, endpoint do tổ chức quản lý, nguồn log nội bộ và các nguồn công khai có liên quan.
+Before collecting data, define the scope the organization is authorized to observe. Scope may include organization-managed domains, cloud accounts, tenants, networks, endpoints, internal log sources, and relevant public sources.
 
-Một kế hoạch phạm vi nên ghi rõ:
+A scoping plan should specify:
 
-- Tổ chức, domain, account, tenant hoặc môi trường được bao gồm.
-- Các nguồn dữ liệu nội bộ được phép truy cập và mục đích sử dụng.
-- Khoảng thời gian thu thập và thời gian lưu giữ.
-- Nhóm owner có trách nhiệm tiếp nhận phát hiện.
-- Loại dữ liệu nhạy cảm cần hạn chế hoặc loại bỏ khỏi bản ghi.
-- Các hệ thống, đối tác hoặc tài sản bên thứ ba không thuộc phạm vi.
-- Quy trình xử lý khi phát hiện tài sản có vẻ liên quan nhưng chưa xác minh quyền sở hữu.
+- Organizations, domains, accounts, tenants, or environments included.
+- Internal data sources authorized for access and their intended use.
+- Collection timeframe and retention period.
+- Owner groups responsible for receiving findings.
+- Sensitive data types to restrict or strip from records.
+- Systems, partners, or third-party assets out of scope.
+- Handling procedures when an apparently related asset is discovered whose ownership is not yet verified.
 
-Dữ liệu công khai không đồng nghĩa với việc mọi hình thức thu thập hoặc sử dụng đều phù hợp. Cần tuân thủ điều khoản nguồn dữ liệu, chính sách nội bộ, quyền riêng tư và nghĩa vụ hợp đồng. Với log nội bộ, chỉ truy cập theo quyền được cấp và mục đích công việc; tránh thu thập payload, token, nội dung cá nhân hoặc dữ liệu không cần thiết để nhận diện tài sản.
+Public data does not mean every form of collection or use is appropriate. Comply with data source terms, internal policies, privacy rules, and contractual obligations. For internal logs, access only according to granted permissions and work purposes; avoid collecting payloads, tokens, personal content, or data unnecessary for asset identification.
 
-Nếu phát hiện một domain hoặc IP có vẻ liên quan nhưng chưa xác minh thuộc tổ chức, hãy ghi nhận là candidate asset. Không tự động mở rộng phạm vi kiểm tra hoặc gửi request tới tài sản đó. Owner hoặc người có thẩm quyền cần xác nhận quan hệ sở hữu trước khi có hoạt động tiếp theo.
+If a domain or IP appears related but ownership by the organization has not been verified, record it as a candidate asset. Do not automatically expand test scope or send requests to that asset. The owner or authorized party must confirm ownership before any further activity.
 
-## 4. Quy trình thu thập và chuẩn hóa dữ liệu
+## 4. Data collection and normalization process
 
-Một quy trình có thể lặp lại giúp tránh việc mỗi nhóm thu thập theo cách riêng và tạo ra inventory không thể so sánh.
+A repeatable process prevents each team from collecting data in its own way and creating an incomparable inventory.
 
-### 4.1. Thu thập có nguồn gốc
+### 4.1. Collection with provenance
 
-Với mỗi tập dữ liệu, lưu metadata tối thiểu:
+For each dataset, store minimum metadata:
 
-- Tên nguồn và hệ thống cung cấp.
-- Thời gian bắt đầu, kết thúc hoặc thời điểm snapshot.
-- Phạm vi tài sản và môi trường được phản ánh.
-- Cách dữ liệu được tạo ra: log, cấu hình, API inventory, feed công khai hoặc quan sát khác.
-- Giới hạn về sampling, retention, độ trễ hoặc độ bao phủ.
-- Nhóm chịu trách nhiệm và quyền truy cập.
-- Phiên bản bộ quy tắc chuẩn hóa nếu có.
+- Source name and providing system.
+- Start time, end time, or snapshot timestamp.
+- Asset scope and environment reflected.
+- How the data was generated: logs, configuration, inventory API, public feeds, or other observations.
+- Limitations regarding sampling, retention, latency, or coverage.
+- Responsible team and access permissions.
+- Version of normalization ruleset, if applicable.
 
-Giữ nguồn gốc giúp người rà soát biết một phát hiện đến từ đâu và có thể tái kiểm tra khi cần. Nếu dữ liệu được tổng hợp từ nhiều nguồn, giữ liên kết tới các bản ghi gốc hoặc định danh sự kiện phù hợp.
+Preserving provenance helps reviewers know where a finding originated and re-verify it when needed. If data is aggregated from multiple sources, maintain links to source records or appropriate event identifiers.
 
-### 4.2. Chuẩn hóa định danh
+### 4.2. Identifier normalization
 
-Một tài sản có thể xuất hiện dưới nhiều tên. Ví dụ, cùng một ứng dụng có hostname public, hostname nội bộ, CNAME, địa chỉ IP và tên workload. Ngược lại, một địa chỉ IP có thể được tái sử dụng hoặc dùng chung bởi nhiều dịch vụ.
+An asset may appear under multiple names. For example, the same application may have a public hostname, an internal hostname, a CNAME, an IP address, and a workload name. Conversely, an IP address may be reused or shared by multiple services.
 
-Để liên kết quan sát, nên kết hợp:
+To correlate observations, combine:
 
-- Định danh tài nguyên từ cloud hoặc nền tảng quản lý.
-- Domain và hostname đã chuẩn hóa.
-- Cloud account, tenant, region và project.
-- Loại tài sản và môi trường.
-- Owner, service name và tag.
-- Thời gian quan sát và quan hệ phụ thuộc.
+- Resource identifiers from cloud or management platforms.
+- Normalized domains and hostnames.
+- Cloud account, tenant, region, and project.
+- Asset type and environment.
+- Owner, service name, and tags.
+- Observation timestamps and dependency relationships.
 
-Không nên hợp nhất hai tài sản chỉ vì chúng dùng cùng IP. Cũng không nên tạo hai hồ sơ độc lập nếu hostname khác nhau chỉ là alias của cùng một dịch vụ. Quan hệ cần được lưu rõ ràng để có thể điều chỉnh khi bằng chứng mới xuất hiện.
+Do not merge two assets solely because they share an IP. Likewise, do not create two independent records if different hostnames are merely aliases for the same service. Relationships should be stored explicitly so they can be adjusted as new evidence emerges.
 
-### 4.3. Chuẩn hóa thời gian và trạng thái
+### 4.3. Timestamp and status normalization
 
-Dùng định dạng thời gian thống nhất, lưu timezone và phân biệt các mốc như first seen, last seen, created, changed và deleted. Một tài sản được nhìn thấy lần đầu trong nguồn dữ liệu không nhất thiết là lúc nó được tạo.
+Use a consistent timestamp format, store timezones, and distinguish milestones such as first seen, last seen, created, changed, and deleted. The first time an asset is seen in a data source is not necessarily when it was created.
 
-Trạng thái có thể gồm:
+Statuses may include:
 
-- **Observed:** có ít nhất một nguồn ghi nhận tài sản.
-- **Candidate:** có dấu hiệu liên quan nhưng chưa xác minh sở hữu.
-- **Confirmed:** owner hoặc nguồn quản lý đáng tin cậy xác nhận.
-- **Changed:** thuộc tính hoặc quan hệ đã thay đổi.
-- **Stale:** chưa được quan sát trong khoảng thời gian quy định, cần xác minh.
-- **Retired:** đã có bằng chứng thu hồi hoặc ngừng cung cấp.
+- **Observed:** at least one source recorded the asset.
+- **Candidate:** signs of relevance exist, but ownership is not yet verified.
+- **Confirmed:** confirmed by the owner or an authoritative management source.
+- **Changed:** attributes or relationships have changed.
+- **Stale:** not observed within a defined timeframe, requiring verification.
+- **Retired:** evidence of decommissioning or deprovisioning exists.
 
-Tránh tự động đánh dấu Retired chỉ vì tài sản không xuất hiện trong một lần thu thập. Nguồn có thể mất dữ liệu, logging bị tắt hoặc tài sản chỉ hoạt động theo lịch.
+Avoid automatically marking an asset as Retired simply because it did not appear in a single collection run. A source may lose data, logging may be disabled, or the asset may only operate on a schedule.
 
-## 5. Liên kết quan sát thành hồ sơ tài sản
+## 5. Correlating observations into asset records
 
-Một quan sát đơn lẻ thường chỉ cung cấp một phần thông tin. Kết hợp nhiều quan sát có thể tạo ra hồ sơ giàu ngữ cảnh hơn.
+A single observation usually provides only partial information. Combining multiple observations creates a richer, contextualized record.
 
-Ví dụ:
+For example:
 
-- CT log phát hiện hostname api-preview.example.test.
-- DNS record cho thấy hostname từng trỏ tới một CNAME của nhà cung cấp cloud.
-- Cloud inventory ghi nhận một load balancer có hostname tương ứng trong account của tổ chức.
-- WAF log cho thấy request đã đi qua hostname đó trong tuần gần đây.
-- Service catalog chưa có hồ sơ hoặc owner cho dịch vụ preview.
+- CT logs reveal the hostname api-preview.example.test.
+- DNS records show the hostname previously pointed to a cloud provider CNAME.
+- Cloud inventory records a load balancer with the corresponding hostname in the organization's account.
+- WAF logs show requests passed through that hostname in the past week.
+- The service catalog has no record or owner for the preview service.
 
-Các tín hiệu này làm tăng độ tin cậy rằng đây là tài sản có liên quan, nhưng vẫn cần owner xác nhận mục đích, môi trường và trạng thái. Khi đã xác nhận, hồ sơ có thể liên kết hostname, load balancer, backend, owner và nguồn bằng chứng.
+These signals increase confidence that this is a relevant asset, though the owner still needs to confirm its purpose, environment, and status. Once confirmed, the record can link the hostname, load balancer, backend, owner, and evidence sources.
 
-Một hồ sơ tài sản thụ động nên có:
+A passive asset record should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Asset ID | Định danh nội bộ hoặc ID nguồn |
+| Asset ID | Internal identifier or source ID |
 | Asset type | Domain, hostname, IP, API, service, cloud resource, endpoint |
-| Value | Giá trị quan sát được |
-| Scope | Domain, account, tenant, region hoặc môi trường liên quan |
-| First seen / last seen | Thời điểm quan sát đầu và gần nhất |
-| Source | Nguồn dữ liệu và liên kết tới bằng chứng |
-| Owner | Owner đã xác minh hoặc trạng thái chưa xác định |
-| Relationships | Alias, CNAME, certificate, service, backend hoặc dependency |
-| Exposure evidence | Dấu hiệu public, internal hoặc partner-facing và nguồn chứng minh |
-| Confidence | Mức tin cậy và lý do |
-| Status | Candidate, confirmed, changed, stale hoặc retired |
-| Next action | Xác minh owner, đối chiếu catalog, rà soát cấu hình hoặc đóng hồ sơ |
+| Value | Observed value |
+| Scope | Related domain, account, tenant, region, or environment |
+| First seen / last seen | First and most recent observation timestamps |
+| Source | Data source and link to evidence |
+| Owner | Verified owner or undetermined status |
+| Relationships | Alias, CNAME, certificate, service, backend, or dependency |
+| Exposure evidence | Public, internal, or partner-facing indicators and supporting sources |
+| Confidence | Confidence level and rationale |
+| Status | Candidate, confirmed, changed, stale, or retired |
+| Next action | Verify owner, reconcile catalog, review configuration, or close record |
 
-### 5.1. Ví dụ bản ghi quan sát
+### 5.1. Example observation record
 
 ~~~json
 {
@@ -201,151 +201,151 @@ Một hồ sơ tài sản thụ động nên có:
 }
 ~~~
 
-Đây là ví dụ minh họa. Tên miền và dữ liệu không đại diện cho một tổ chức thực tế. Không đưa token, mật khẩu, private key, request body nhạy cảm hoặc dữ liệu cá nhân vào hồ sơ discovery.
+This is an illustrative example. The domain name and data do not represent a real organization. Do not include tokens, passwords, private keys, sensitive request bodies, or personal data in discovery records.
 
-## 6. Đánh giá độ tin cậy và chất lượng bằng chứng
+## 6. Assessing confidence and evidence quality
 
-Không phải mọi quan sát đều có giá trị như nhau. Độ tin cậy nên dựa trên nguồn, độ mới, tính trực tiếp và khả năng đối chiếu.
+Not all observations carry equal value. Confidence should be based on source, freshness, directness, and corroboration.
 
-Có thể dùng các mức đơn giản:
+Simple tiers can be used:
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 |---|---|---|
-| High | Nguồn quản lý trực tiếp xác nhận và có định danh rõ | Cloud control plane ghi nhận resource ID, account và trạng thái hiện tại |
-| Medium | Có nhiều tín hiệu phù hợp nhưng chưa có xác nhận trực tiếp từ owner | DNS, CT và WAF log cùng nhắc tới một hostname |
-| Low | Chỉ có một tín hiệu gián tiếp hoặc dữ liệu cũ | Kết quả tìm kiếm cũ hoặc passive DNS không có quan sát gần đây |
+| High | Confirmed by a direct management source with a clear identifier | Cloud control plane records resource ID, account, and current status |
+| Medium | Multiple consistent signals exist, but without direct confirmation from the owner | DNS, CT, and WAF logs all reference the same hostname |
+| Low | Only a single indirect signal or stale data exists | Old search results or passive DNS with no recent observations |
 
-Đây là thang tham khảo, không phải xác suất thống kê. Nên lưu lý do gán mức tin cậy để người khác có thể đánh giá lại.
+This is a reference scale, not a statistical probability. Store the rationale for assigning a confidence level so others can re-evaluate it.
 
-Các yếu tố cần xem xét:
+Factors to consider:
 
-- **Tính trực tiếp:** nguồn có quản lý tài sản hay chỉ quan sát nó từ bên ngoài?
-- **Độ mới:** dữ liệu được ghi nhận gần đây hay đã cũ?
-- **Độ bao phủ:** nguồn có sampling hoặc chỉ quan sát một vùng mạng?
-- **Tính độc lập:** các nguồn có thực sự độc lập hay cùng lấy dữ liệu từ một feed?
-- **Tính nhất quán:** hostname, account, ID, thời gian và quan hệ có khớp nhau không?
-- **Khả năng xác minh:** có owner, cấu hình hoặc nguồn kiểm soát nào xác nhận được không?
+- **Directness:** does the source manage the asset or merely observe it externally?
+- **Freshness:** was the data recorded recently or is it old?
+- **Coverage:** is the source sampled or observing only one network segment?
+- **Independence:** are the sources truly independent or pulling from the same feed?
+- **Consistency:** do hostnames, accounts, IDs, timestamps, and relationships match?
+- **Verifiability:** can an owner, configuration, or control source confirm it?
 
-Một phát hiện có thể có độ tin cậy cao về việc hostname từng tồn tại, nhưng độ tin cậy thấp về việc nó còn public hiện tại. Cần đánh giá từng kết luận riêng thay vì gán một nhãn chung cho toàn bộ hồ sơ.
+A finding may have high confidence that a hostname once existed, but low confidence that it is currently public. Evaluate each conclusion separately rather than applying a single label to the entire record.
 
-## 7. Tìm tài sản chưa được quản lý và dấu vết tồn dư
+## 7. Finding unmanaged assets and residual footprints
 
-Passive discovery thường hữu ích khi tìm những tài sản không xuất hiện trong danh mục chính thức. Các tín hiệu đáng chú ý gồm:
+Passive discovery is often useful for locating assets absent from official catalogs. Notable signals include:
 
-- Domain hoặc subdomain xuất hiện trong CT log nhưng chưa có owner.
-- Hostname có DNS record nhưng không còn service catalog tương ứng.
-- IP hoặc workload xuất hiện trong flow log nhưng không khớp tài sản đã khai báo.
-- API route xuất hiện trong gateway hoặc WAF log nhưng không có specification.
-- Tên cloud resource không có tag owner hoặc service.
-- Chứng chỉ còn hiệu lực cho domain của dịch vụ đã ngừng.
-- Kết nối outbound tới dịch vụ SaaS chưa được ghi nhận.
-- Hostname cũ còn được truy vấn sau khi ứng dụng được thay thế.
+- Domains or subdomains appearing in CT logs without an owner.
+- Hostnames with DNS records but no corresponding service catalog entry.
+- IPs or workloads appearing in flow logs that do not match declared assets.
+- API routes appearing in gateway or WAF logs without a specification.
+- Cloud resource names lacking owner or service tags.
+- Valid certificates for domains of decommissioned services.
+- Unrecorded outbound connections to SaaS services.
+- Old hostnames still being queried after an application was replaced.
 
-Cần phân biệt tài sản chưa được quản lý với tài sản chỉ chưa được liên kết đúng. Một hostname có thể là alias hợp lệ, một IP có thể thuộc shared hosting hoặc CDN, và một domain có thể do đối tác quản lý. Đừng kết luận tài sản thuộc tổ chức chỉ từ sự tương đồng tên gọi.
+Distinguish unmanaged assets from assets that are merely improperly linked. A hostname may be a valid alias, an IP may belong to shared hosting or a CDN, and a domain may be managed by a partner. Do not conclude an asset belongs to the organization based solely on naming similarity.
 
-Khi phát hiện tài sản tồn dư, ghi nhận bằng chứng và chuyển cho owner hoặc nhóm quản lý domain, cloud, network hay ứng dụng. Nếu có dấu hiệu rủi ro cao, ưu tiên xác minh qua nguồn quản lý nội bộ và quy trình ứng phó phù hợp.
+When residual assets are discovered, record evidence and route to the owner or the domain, cloud, network, or application management team. If high-risk indicators are present, prioritize verification via internal management sources and appropriate response procedures.
 
-## 8. Theo dõi thay đổi theo thời gian
+## 8. Tracking changes over time
 
-Passive discovery có giá trị lớn khi so sánh các snapshot hoặc sự kiện theo thời gian. So sánh giúp phát hiện tài sản mới, hostname biến mất, địa chỉ thay đổi, quan hệ DNS mới hoặc một workload bắt đầu giao tiếp với dịch vụ lạ.
+Passive discovery delivers significant value when comparing snapshots or events over time. Comparison helps detect new assets, disappearing hostnames, changed addresses, new DNS relationships, or a workload starting to communicate with an unfamiliar service.
 
-Có thể phân loại thay đổi:
+Changes can be categorized as:
 
-- **New:** quan sát mới chưa có trong inventory.
-- **Changed:** thuộc tính hoặc quan hệ của tài sản thay đổi.
-- **Disappeared:** không còn được nhìn thấy trong nguồn hiện tại.
-- **Unchanged:** chưa phát hiện thay đổi đáng kể.
-- **Unknown:** nguồn bị gián đoạn hoặc dữ liệu không đủ để kết luận.
+- **New:** a new observation not yet in the inventory.
+- **Changed:** attributes or relationships of an asset have changed.
+- **Disappeared:** no longer seen in current sources.
+- **Unchanged:** no significant change detected.
+- **Unknown:** source interrupted or insufficient data to conclude.
 
-“Disappeared” không đồng nghĩa với “Removed”. Một dịch vụ có thể không phát sinh traffic trong kỳ, log có thể hết retention hoặc cảm biến có thể mất kết nối. Trước khi đánh dấu đã thu hồi, cần kiểm tra nguồn quản lý trực tiếp hoặc xác nhận từ owner.
+"Disappeared" does not equate to "Removed." A service may not generate traffic during the period, logs may have expired retention, or a sensor may have lost connectivity. Before marking as retired, check direct management sources or obtain confirmation from the owner.
 
-Lưu lịch sử giúp trả lời các câu hỏi:
+Retaining history helps answer questions:
 
-- Tài sản được quan sát lần đầu khi nào?
-- Khi nào hostname hoặc IP thay đổi?
-- Dịch vụ mới xuất hiện sau lần triển khai nào?
-- Một endpoint có còn được sử dụng sau ngày ngừng dự kiến không?
-- Một workload có bắt đầu kết nối tới vùng hoặc dịch vụ mới không?
-- Một phát hiện đã được owner xác nhận và đóng khi nào?
+- When was the asset first observed?
+- When did the hostname or IP change?
+- After which deployment did the new service appear?
+- Is an endpoint still being used after its planned retirement date?
+- Did a workload start connecting to a new region or service?
+- When was a finding confirmed and closed by the owner?
 
-## 9. Tích hợp passive discovery với quy trình vận hành
+## 9. Integrating passive discovery with operational workflows
 
-Để tránh tạo thêm một danh sách độc lập, kết quả discovery nên được liên kết với CMDB, service catalog, hệ thống quản lý lỗ hổng, cloud inventory và quy trình quản lý thay đổi.
+To avoid creating yet another standalone list, discovery results should be linked with the CMDB, service catalog, vulnerability management system, cloud inventory, and change management process.
 
-Một quy trình xử lý phát hiện có thể gồm:
+A finding-handling workflow can include:
 
-1. **Ingest:** thu thập bản ghi từ nguồn đã được cho phép.
-2. **Normalize:** chuẩn hóa tên, định danh, thời gian, loại tài sản và quan hệ.
-3. **Correlate:** liên kết quan sát trùng lặp hoặc thuộc cùng dịch vụ.
-4. **Enrich:** bổ sung account, environment, owner, data classification và exposure từ nguồn nội bộ.
-5. **Score confidence:** đánh giá nguồn, độ mới và mức độ xác nhận.
-6. **Compare:** đối chiếu với catalog và snapshot trước.
-7. **Triage:** xác định phát hiện cần owner xác nhận, cần điều tra hay có thể đóng.
-8. **Track:** ghi người xử lý, hạn phản hồi, quyết định và bằng chứng.
-9. **Update:** cập nhật inventory sau khi phát hiện được xác minh.
+1. **Ingest:** collect records from authorized sources.
+2. **Normalize:** standardize names, identifiers, timestamps, asset types, and relationships.
+3. **Correlate:** link duplicate observations or those belonging to the same service.
+4. **Enrich:** add account, environment, owner, data classification, and exposure from internal sources.
+5. **Score confidence:** evaluate source, freshness, and verification level.
+6. **Compare:** reconcile against the catalog and previous snapshots.
+7. **Triage:** determine whether a finding requires owner confirmation, investigation, or can be closed.
+8. **Track:** record assignee, response SLA, decision, and evidence.
+9. **Update:** update inventory after the finding is verified.
 
-Nên tự động hóa các bước thu thập và đối chiếu lặp lại, nhưng quyết định về quyền sở hữu, mục đích nghiệp vụ hoặc việc đóng tài sản có thể cần owner xác nhận. Một phát hiện không nên bị đóng chỉ vì đã tạo ticket; cần có kết quả xác minh hoặc lý do chấp nhận rủi ro.
+Repetitive collection and reconciliation steps should be automated, but decisions regarding ownership, business purpose, or asset closure may require owner confirmation. A finding should not be closed merely because a ticket was created; verification results or a risk acceptance rationale are required.
 
-## 10. Quyền riêng tư, lưu giữ và bảo vệ dữ liệu discovery
+## 10. Privacy, retention, and protecting discovery data
 
-Log và nguồn công khai có thể chứa thông tin nhạy cảm. DNS query log có thể tiết lộ hoạt động của người dùng hoặc ứng dụng; proxy log có thể chứa URL và thông tin nhận dạng; repository công khai có thể chứa dữ liệu vô tình bị công bố.
+Logs and public sources can contain sensitive information. DNS query logs can reveal user or application activity; proxy logs can contain URLs and identifying information; public repositories can contain accidentally published data.
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-- Thu thập đúng mục đích và phạm vi đã được phê duyệt.
-- Ưu tiên metadata cần thiết để nhận diện tài sản; tránh thu thập payload không cần thiết.
-- Hạn chế truy cập theo vai trò và ghi log hoạt động truy cập inventory.
-- Làm sạch token, cookie, email cá nhân, query string nhạy cảm và thông tin xác thực trước khi lưu.
-- Xác định thời hạn lưu giữ phù hợp với mục đích, chính sách và nghĩa vụ liên quan.
-- Bảo vệ dữ liệu discovery bằng mã hóa, backup và kiểm soát xuất dữ liệu.
-- Không công bố rộng rãi danh sách hostname, địa chỉ, endpoint quản trị hoặc sơ đồ kết nối.
-- Khi chia sẻ với nhà cung cấp hoặc đối tác, chỉ cung cấp phần dữ liệu cần thiết.
+- Collect strictly for approved purposes and within approved scope.
+- Prioritize metadata needed for asset identification; avoid collecting unnecessary payloads.
+- Restrict access by role and log inventory access activities.
+- Sanitize tokens, cookies, personal emails, sensitive query strings, and credentials before storage.
+- Define retention periods aligned with purpose, policy, and relevant obligations.
+- Protect discovery data with encryption, backups, and export controls.
+- Do not broadly publish hostname lists, addresses, administrative endpoints, or connectivity diagrams.
+- When sharing with vendors or partners, provide only the necessary subset of data.
 
-Inventory attack surface tự nó cũng là dữ liệu nhạy cảm vì có thể tiết lộ cấu trúc mạng, công nghệ, dịch vụ và quan hệ tin cậy. Cần bảo vệ inventory tương xứng với mức độ chi tiết của thông tin chứa trong đó.
+The attack surface inventory itself is sensitive data because it can reveal network structure, technologies, services, and trust relationships. Protect the inventory commensurately with the detail level of the information it contains.
 
-## 11. Sai lầm thường gặp
+## 11. Common pitfalls
 
-- **Coi dữ liệu thụ động là trạng thái hiện tại:** một bản ghi lịch sử không chứng minh endpoint còn hoạt động.
-- **Suy đoán từ tên hoặc port:** hostname hoặc port phổ biến không xác nhận được owner hay protocol thực tế.
-- **Hợp nhất tài sản quá sớm:** nhiều dịch vụ có thể dùng chung IP, CDN hoặc chứng chỉ.
-- **Bỏ qua độ trễ và sampling:** log không đầy đủ có thể khiến tài sản hoặc luồng bị bỏ sót.
-- **Không lưu nguồn gốc:** không thể giải thích vì sao một tài sản được đưa vào inventory.
-- **Không có owner tiếp nhận:** phát hiện tồn tại lâu nhưng không ai xác minh hoặc xử lý.
-- **Lưu quá nhiều dữ liệu:** payload và thông tin cá nhân làm tăng rủi ro cho chính hệ thống inventory.
-- **Đánh dấu Removed khi không còn quan sát:** có thể bỏ sót tài sản chỉ hoạt động theo lịch hoặc nguồn dữ liệu bị gián đoạn.
-- **Tự động mở rộng phạm vi:** một hostname liên quan chưa xác minh không phải căn cứ để kiểm tra các hệ thống khác.
+- **Treating passive data as current state:** a historical record does not prove an endpoint is still active.
+- **Inferring from names or ports:** common hostnames or ports do not confirm the actual owner or protocol.
+- **Merging assets prematurely:** multiple services may share an IP, CDN, or certificate.
+- **Ignoring latency and sampling:** incomplete logs can cause assets or flows to be missed.
+- **Omitting provenance:** inability to explain why an asset was entered into the inventory.
+- **Lacking an intake owner:** findings persist for a long time with no one verifying or acting on them.
+- **Storing excessive data:** payloads and personal data increase risk to the inventory system itself.
+- **Marking Removed when no longer observed:** may miss scheduled assets or reflect an interrupted data source.
+- **Automatically expanding scope:** an unverified related hostname is not grounds for testing other systems.
 
-## 12. Chỉ số theo dõi hiệu quả passive discovery
+## 12. Metrics for tracking passive discovery effectiveness
 
-Có thể dùng các chỉ số sau:
+The following metrics can be used:
 
-- **Độ bao phủ nguồn:** tỷ lệ nguồn dữ liệu quan trọng đã được tích hợp và có dữ liệu mới.
-- **Tỷ lệ phát hiện được liên kết:** số quan sát được liên kết với asset ID hoặc owner trên tổng số quan sát đủ điều kiện.
-- **Tỷ lệ candidate được xác minh:** số tài sản ứng viên đã được owner hoặc nguồn quản lý xác nhận.
-- **Thời gian từ first seen đến triage:** khoảng thời gian từ quan sát đầu tiên tới khi phát hiện được phân loại.
-- **Tỷ lệ phát hiện trùng lặp:** giúp đánh giá chất lượng chuẩn hóa và correlation.
-- **Tỷ lệ hồ sơ có nguồn gốc và confidence:** phản ánh khả năng truy vết bằng chứng.
-- **Số tài sản không rõ owner:** tài sản có dấu hiệu liên quan nhưng chưa có nhóm chịu trách nhiệm.
-- **Tỷ lệ phát hiện stale được xử lý:** số phát hiện cũ đã được xác minh, cập nhật hoặc đóng có căn cứ.
-- **Tỷ lệ nguồn bị gián đoạn:** giúp nhận biết điểm mù do thiếu telemetry.
+- **Source coverage:** percentage of critical data sources integrated and delivering fresh data.
+- **Correlated finding rate:** number of observations linked to an asset ID or owner out of total eligible observations.
+- **Candidate verification rate:** number of candidate assets confirmed by owners or management sources.
+- **Time from first seen to triage:** duration from initial observation to finding classification.
+- **Duplicate finding rate:** helps evaluate normalization and correlation quality.
+- **Percentage of records with provenance and confidence:** reflects evidence traceability.
+- **Number of assets with unknown owner:** assets showing relevance signals without an accountable team.
+- **Stale finding resolution rate:** number of old findings verified, updated, or closed with justification.
+- **Source outage rate:** helps identify blind spots caused by missing telemetry.
 
-Không nên tối ưu chỉ theo số lượng hostname hoặc tài sản phát hiện được. Một nguồn tạo ra nhiều bản ghi trùng lặp hoặc lỗi thời có thể làm tăng số lượng mà không cải thiện khả năng quan sát. Cần theo dõi chất lượng, độ mới và kết quả xử lý.
+Do not optimize solely for the number of hostnames or assets discovered. A source producing many duplicate or stale records may inflate counts without improving visibility. Track quality, freshness, and remediation outcomes.
 
-## 13. Checklist thực hành
+## 13. Practical checklist
 
-Khi triển khai hoặc rà soát passive discovery, hãy kiểm tra:
+When implementing or reviewing passive discovery, check:
 
-- [ ] Phạm vi domain, account, tenant, mạng và nguồn dữ liệu đã được xác định chưa?
-- [ ] Việc sử dụng từng nguồn dữ liệu có được cho phép và đúng mục đích không?
-- [ ] Đã kết hợp nguồn DNS, cloud, flow log, gateway, endpoint và catalog phù hợp chưa?
-- [ ] Mỗi quan sát có nguồn gốc và thời điểm rõ ràng không?
-- [ ] Định danh tài sản, hostname, IP và quan hệ đã được chuẩn hóa chưa?
-- [ ] Đã phân biệt tài sản candidate với tài sản được owner xác nhận chưa?
-- [ ] Độ tin cậy có xét tới tính trực tiếp, độ mới và độ bao phủ của nguồn không?
-- [ ] Dữ liệu nhạy cảm, token và payload không cần thiết đã được loại bỏ chưa?
-- [ ] Các phát hiện mới hoặc thay đổi đã được đối chiếu với inventory hiện tại chưa?
-- [ ] Tài sản không rõ owner đã có người tiếp nhận và thời hạn xác minh chưa?
-- [ ] Việc không còn quan sát được có được phân biệt với bằng chứng thu hồi không?
-- [ ] Kết quả đã được chuyển tới quy trình xác minh hoặc xử lý phù hợp chưa?
+- [ ] Are domain, account, tenant, network, and data source scopes defined?
+- [ ] Is the use of each data source authorized and aligned with purpose?
+- [ ] Have DNS, cloud, flow logs, gateway, endpoint, and catalog sources been appropriately combined?
+- [ ] Does every observation have clear provenance and timestamps?
+- [ ] Have asset identifiers, hostnames, IPs, and relationships been normalized?
+- [ ] Are candidate assets distinguished from owner-confirmed assets?
+- [ ] Does confidence consider source directness, freshness, and coverage?
+- [ ] Have sensitive data, tokens, and unnecessary payloads been stripped?
+- [ ] Have new or changed findings been reconciled against the current inventory?
+- [ ] Do assets with unknown owners have an assigned intake contact and verification deadline?
+- [ ] Is absence of observation distinguished from evidence of retirement?
+- [ ] Have results been routed to the appropriate verification or remediation workflow?
 
-Passive discovery tạo nền tảng quan sát attack surface bằng cách tận dụng dữ liệu đã có, giảm tác động tới hệ thống và giúp tìm ra tài sản chưa được ghi nhận. Giá trị của nó phụ thuộc vào phạm vi rõ ràng, nguồn gốc có thể truy vết, chuẩn hóa định danh và đánh giá độ tin cậy. Khi kết quả được liên kết với owner và quy trình xác minh, tổ chức có thể duy trì inventory sát thực tế hơn và lựa chọn bước kiểm tra tiếp theo dựa trên bằng chứng.
+Passive discovery establishes the baseline visibility of the attack surface by leveraging existing data, reducing impact on systems, and helping uncover unrecorded assets. Its value depends on clear scope, traceable provenance, identifier normalization, and confidence assessment. When results are tied to owners and verification workflows, organizations can maintain an inventory closer to reality and choose subsequent testing steps based on evidence.

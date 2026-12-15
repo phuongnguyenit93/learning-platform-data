@@ -1,82 +1,82 @@
-# One-way function: tính một chiều trong hash function và password KDF
+# One-Way Functions: One-Wayness in Hash Functions and Password KDFs
 
-**One-way function (hàm một chiều)** là một hàm có thể **tính giá trị đầu ra từ đầu vào một cách khả thi**, nhưng việc suy ra một đầu vào phù hợp chỉ từ đầu ra được kỳ vọng là **khó về mặt tính toán** trong mô hình đã xác định. Đây là một ý tưởng nền tảng của mật mã học, nhưng cần hiểu đúng giới hạn của nó khi áp dụng vào mật khẩu.
+A **one-way function** is a function whose **output can be computed feasibly from its input**, whereas inferring a matching input solely from the output is expected to be **computationally hard** under a defined model. This is a foundational concept in cryptography, but its limits must be understood accurately when applied to passwords.
 
-Ví dụ: từ một chuỗi mật khẩu và cấu hình hash, máy chủ tính được giá trị dùng để xác minh. Khi đăng nhập, máy chủ tính hoặc xác minh lại với mật khẩu người dùng vừa nhập. Nó không cần đọc ngược một chuỗi hash để lấy mật khẩu ban đầu. Tuy nhiên, **khó đảo ngược không có nghĩa không thể đoán thử**: nếu người dùng chọn mật khẩu phổ biến, kẻ tấn công có thể thử các ứng viên, tính hash tương ứng và tìm ra giá trị trùng khớp.
+For example, from a password string and a hash configuration, a server computes a value used for verification. On login, the server recomputes or verifies against the password the user just entered. It never needs to reverse a hash string to recover the original password. However, **hard to invert does not mean impossible to guess**: if a user chooses a common password, an attacker can try candidates, compute the corresponding hashes, and find a match.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, sự khác biệt này giải thích vì sao chúng ta cần **password hashing chuyên dụng** để chống dò đoán ngoại tuyến, bên cạnh nguyên lý hàm một chiều. Việc lưu và xác minh mật khẩu an toàn gắn với salt riêng, chi phí tính toán được hiệu chỉnh, định dạng có thể nâng cấp và bảo vệ luồng đăng nhập. Bài học thuộc chương **Hash function và KDF**, tập trung vào ý nghĩa bảo mật của *one-way* trước khi lựa chọn Argon2id, bcrypt, scrypt hay PBKDF2.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, this distinction explains why we need **dedicated password hashing** to defend against offline guessing, beyond the general principle of one-way functions. Secure password storage and verification depend on unique salts, tuned computational costs, upgradeable formats, and login-flow protection. This lesson sits in the **Hash Functions and KDFs** chapter and focuses on the security meaning of *one-way* before selecting Argon2id, bcrypt, scrypt, or PBKDF2.
 
-## 1. Từ hàm thông thường đến hàm một chiều
+## 1. From Ordinary Functions to One-Way Functions
 
-Xét hàm f nhận đầu vào x và trả về y:
+Consider a function f taking input x and returning y:
 
 ~~~text
-               Tính theo chiều thuận
+               Forward computation
        x  ------------------------------>  y = f(x)
 
-               Tìm x từ y đã biết
+               Finding x given y
        ?  <------------------------------  y
-                    Bài toán đảo
+                     Inversion problem
 ~~~
 
-Tính theo chiều thuận chỉ cần chạy thuật toán f. Bài toán đảo yêu cầu tìm **một** giá trị x có f(x) = y, trong khi có thể có rất nhiều ứng viên cần kiểm tra.
+Forward computation only requires running algorithm f. The inversion problem asks to find **an** input x such that f(x) = y, where there may be vast numbers of candidates to check.
 
-Trong mô hình mật mã học, một họ hàm một chiều thường được mô tả bằng hai điều kiện:
+In cryptography, a one-way function family is typically described by two conditions:
 
-1. **Dễ tính (*efficiently computable*):** có thuật toán tính f(x) trong thời gian khả thi theo kích thước đầu vào.
-2. **Khó đảo (*hard to invert on average*):** với x được sinh theo phân bố và tham số an ninh đã định, đối thủ có giới hạn tài nguyên không thể thường xuyên tìm được x' sao cho f(x') = f(x), chỉ nhờ biết f(x).
+1. **Efficiently computable:** there exists an algorithm that computes f(x) in feasible time relative to input size.
+2. **Hard to invert on average:** for x sampled from the specified distribution and security parameter, a resource-bounded adversary cannot frequently find x' such that f(x') = f(x) given only f(x).
 
-Ở đây, **x' không nhất thiết trùng từng byte với x**, bởi một hàm có thể nhận nhiều đầu vào cùng cho một đầu ra. Điều kiện khó đảo được phát biểu theo **mô hình và phân bố đầu vào**, không phải tuyên bố rằng không tồn tại đầu vào nào dễ đoán hoặc không thể tính ngược trong mọi trường hợp.
+Here, **x' does not necessarily match x byte-for-byte**, because a function may map multiple inputs to the same output. The hardness-to-invert condition is stated with respect to an **input model and distribution**, not as a claim that no easily guessable input exists or that inversion is impossible in every case.
 
-Một hàm bất kỳ trông “phức tạp” không đương nhiên là hàm một chiều có bảo đảm mật mã học. Ví dụ phép bình phương số nguyên rất dễ tính, nhưng với cách biểu diễn thông thường cũng dễ kiểm tra căn bậc hai, nên không phù hợp để bảo vệ mật khẩu. Các cấu trúc mật mã học được lựa chọn dựa trên phân tích thiết kế, nghiên cứu công khai và các giới hạn tấn công đã biết.
+An arbitrary function that merely looks "complicated" is not automatically a cryptographically sound one-way function. For example, squaring an integer is easy to compute, yet under standard representations checking square roots is also easy, making it unsuitable for protecting passwords. Cryptographic primitives are selected through design analysis, public research, and known attack bounds.
 
-> **Điểm cần nhớ:** Tính một chiều là một giả định **về độ khó tính toán của bài toán đảo**, không phải một thuộc tính có thể chứng minh chỉ bằng cách nhìn thấy đầu ra trông ngẫu nhiên.
+> **Key takeaway:** One-wayness is an assumption about the **computational difficulty of the inversion problem**, not a property proven merely because the output looks random.
 
-## 2. Vì sao hash có tính một chiều không phải là mã hóa?
+## 2. Why a One-Way Hash Is Not Encryption
 
-Hai cơ chế có thể cùng biến plaintext thành dữ liệu khó đọc, nhưng mục tiêu và cách dùng khác nhau:
+Both mechanisms can turn plaintext into unreadable data, but their goals and usage differ:
 
-| Tiêu chí | Mã hóa thông thường | Cryptographic hash | Password hashing / password KDF |
+| Criterion | General Encryption | Cryptographic Hash | Password Hashing / Password KDF |
 |---|---|---|---|
-| Mục tiêu | Giấu nội dung nhưng cho phép bên có khóa giải mã | Tạo digest có độ dài xác định và các tính chất bảo mật tùy thuật toán | Tạo giá trị dẫn xuất để xác minh mật khẩu, làm đoán thử tốn tài nguyên |
-| Đầu vào bổ sung | Khóa, nonce/IV và các tham số thuật toán | Thường chỉ có thông điệp đầu vào | Salt, tham số chi phí; có thể thêm bí mật máy chủ theo thiết kế |
-| Có thao tác khôi phục nội dung gốc bằng khóa? | **Có**, khi dùng đúng khóa và cơ chế giải mã | **Không** có thao tác giải mã tương ứng | **Không** có thao tác giải mã tương ứng |
-| Chi phí xử lý | Thường tối ưu để mã hóa/giải mã hiệu quả | Thường tối ưu để băm nhanh | Cố ý yêu cầu nhiều thời gian, CPU hoặc bộ nhớ |
-| Dùng để lưu mật khẩu người dùng? | Không phù hợp làm cơ chế chính | Hash nhanh trực tiếp không đủ | **Phù hợp khi dùng thuật toán, salt và tham số đúng** |
+| Goal | Hide content while allowing a key holder to decrypt | Produce a fixed-length digest with algorithm-dependent security properties | Produce a derived value to verify passwords while making guessing resource-intensive |
+| Additional inputs | Key, nonce/IV, and algorithm parameters | Typically only the input message | Salt, cost parameters; optionally a server secret by design |
+| Can original content be recovered with a key? | **Yes**, with the correct key and decryption mechanism | **No** corresponding decryption operation | **No** corresponding decryption operation |
+| Processing cost | Usually optimized for efficient encryption/decryption | Usually optimized for fast hashing | Intentionally requires substantial time, CPU, or memory |
+| Suitable for storing user passwords? | Unsuitable as a primary mechanism | Fast hashes used directly are insufficient | **Suitable when using the right algorithm, salt, and parameters** |
 
-Ví dụ, AES-GCM là cơ chế mã hóa có xác thực: người có khóa phù hợp có thể giải mã ciphertext. SHA-256 là hàm hash mật mã học: từ thông điệp tạo digest 256 bit nhưng không cung cấp khóa hoặc lệnh “decrypt digest”. Argon2id là cơ chế dẫn xuất mật khẩu, cố ý khiến mỗi lần kiểm tra ứng viên tốn CPU và bộ nhớ.
+For instance, AES-GCM is an authenticated encryption mechanism: anyone holding the right key can decrypt the ciphertext. SHA-256 is a cryptographic hash function: it produces a 256-bit digest from a message but offers no key or "decrypt digest" operation. Argon2id is a password derivation mechanism that deliberately makes each candidate check consume CPU and memory.
 
-Với hash có đầu ra cố định, số lượng chuỗi đầu vào có thể lớn hơn số đầu ra, nên **va chạm (collision)** là không tránh khỏi về mặt toán học. Digest không nhất thiết xác định duy nhất một đầu vào. Nhưng điều đó cũng không tự bảo đảm bí mật đầu vào: nếu đầu vào thuộc một tập nhỏ, đối thủ có thể thử hết tập nhỏ ấy.
+With a fixed-length hash output, the number of possible input strings exceeds the number of possible outputs, so **collisions** are mathematically unavoidable. A digest does not necessarily uniquely determine a single input. Yet that fact does not guarantee input secrecy either: if the input comes from a small set, an adversary can exhaust that small set.
 
-Hệ thống “quên mật khẩu” được thiết kế đúng phải **cho đặt mật khẩu mới** sau khi xác minh quyền khôi phục. Nếu ứng dụng có thể gửi lại mật khẩu hiện tại ở dạng đọc được, cần xem lại liệu hệ thống đang lưu plaintext hoặc một bản mã có thể giải mã, trái với mục tiêu password hashing.
+A properly designed "forgot password" flow must **allow setting a new password** after verifying recovery authority. If an application can email back the current password in readable form, investigate whether the system is storing plaintext or decryptable ciphertext, violating the goal of password hashing.
 
-## 3. Phân biệt các tính chất bảo mật của hàm hash
+## 3. Distinguishing Hash Security Properties
 
-Một hash mật mã học thường được thảo luận với ba tính chất khác nhau. Chúng liên quan nhưng **không đồng nghĩa**:
+A cryptographic hash is typically discussed in terms of three distinct properties. They are related, yet **not synonymous**:
 
-| Tính chất | Đối thủ biết gì, muốn làm gì? | Trực giác |
+| Property | What Does the Adversary Know and Seek? | Intuition |
 |---|---|---|
-| **Preimage resistance** — chống tìm tiền ảnh | Có y, tìm một x sao cho H(x) = y | Khó suy ra đầu vào phù hợp từ digest |
-| **Second-preimage resistance** — chống tìm tiền ảnh thứ hai | Có x, tìm x' khác x sao cho H(x') = H(x) | Khó tìm thông điệp khác trùng digest của thông điệp đã biết |
-| **Collision resistance** — chống tìm va chạm | Tự chọn hai đầu vào bất kỳ x khác x' sao cho H(x) = H(x') | Khó tìm *một cặp* thông điệp bất kỳ có digest giống nhau |
+| **Preimage resistance** | Given y, find an x such that H(x) = y | Hard to infer a matching input from a digest |
+| **Second-preimage resistance** | Given x, find x' distinct from x such that H(x') = H(x) | Hard to find another message matching a known message's digest |
+| **Collision resistance** | Freely choose any two inputs x distinct from x' such that H(x) = H(x') | Hard to find *any pair* of messages with identical digests |
 
-Với hash n-bit lý tưởng và đầu vào có độ đa dạng phù hợp, tìm preimage hoặc second-preimage thường cần cỡ 2^n phép thử, còn tìm **bất kỳ** collision thường cần cỡ 2^(n/2) phép thử do hiệu ứng ngày sinh (*birthday bound*). Đây là mô hình lý tưởng hóa, **không phải bảo đảm tuyệt đối cho mọi thuật toán, độ dài thông điệp và bối cảnh sử dụng**.
+For an ideal n-bit hash with suitably diverse inputs, finding a preimage or second preimage typically takes on the order of 2^n trials, while finding **any** collision typically takes around 2^(n/2) trials due to the *birthday bound*. This is an idealized model, **not an absolute guarantee for every algorithm, message length, and usage context**.
 
-Ví dụ với SHA-256:
+Example with SHA-256:
 
 ~~~text
-Đầu ra digest:                        256 bit
-Mức công việc preimage lý tưởng:      khoảng 2^256
-Mức công việc tìm collision lý tưởng: khoảng 2^128
+Digest output:                        256 bits
+Ideal preimage work:                  approx. 2^256
+Ideal collision-finding work:         approx. 2^128
 ~~~
 
-Nhưng nếu đầu vào thực chất là PIN sáu chữ số, đối thủ chỉ có tối đa **1.000.000 ứng viên** để thử, bất kể digest dài 256 bit. Không được diễn giải “SHA-256 có bảo mật preimage 256 bit” thành “PIN sáu chữ số được băm SHA-256 có 256 bit độ khó đoán”.
+Yet if the actual input is a six-digit PIN, an adversary has at most **1,000,000 candidates** to test, regardless of the 256-bit digest length. Never interpret "SHA-256 has 256-bit preimage security" as "a six-digit PIN hashed with SHA-256 has 256 bits of guessing resistance."
 
-**Ý nghĩa cho xác minh mật khẩu:** nếu đối thủ tìm được *một ứng viên được hệ thống chấp nhận*, ứng viên đó có thể cho phép đăng nhập. Vì vậy, bài toán thiết thực là số lần **thử các mật khẩu có xác suất cao**, không phải chỉ độ khó tìm collision giữa hai thông điệp tùy ý.
+**Implications for password verification:** if an adversary finds *any candidate accepted by the system*, that candidate can allow login. Thus, the practical concern is how many **high-probability passwords can be tested**, not merely how hard it is to find a collision between two arbitrary messages.
 
-## 4. Trường hợp tưởng an toàn: SHA-256 trực tiếp trên mật khẩu
+## 4. The Deceptively "Safe" Case: Direct SHA-256 on Passwords
 
-Giả sử nhà phát triển lưu:
+Suppose a developer stores:
 
 ~~~text
 stored = SHA256(UTF8(password))
@@ -86,127 +86,127 @@ login:
     accept if candidate == stored
 ~~~
 
-Thiết kế này không lưu plaintext và không “giải mã” SHA-256. Nhưng nó **không đáp ứng yêu cầu password hashing** vì SHA-256 được thiết kế để xử lý nhanh. Nếu bảng digest bị sao chép, đối thủ có thể kiểm tra hàng loạt mật khẩu phổ biến trên phần cứng riêng mà không đi qua API đăng nhập.
+This design neither stores plaintext nor "decrypts" SHA-256. Still, it **fails password hashing requirements** because SHA-256 is built for speed. If the digest table is copied, an adversary can test huge batches of common passwords on their own hardware without touching the login API.
 
-### Ví dụ định lượng
+### Quantitative Example
 
-Một người dùng có PIN được sinh đều từ đúng sáu chữ số thập phân. Không gian lựa chọn gồm:
+A user has a PIN sampled uniformly from exactly six decimal digits. The choice space consists of:
 
 ~~~text
-N = 10^6 = 1.000.000 PIN có thể có
-Entropy của PIN sinh đều = log2(N) ~ 19,93 bit
+N = 10^6 = 1,000,000 possible PINs
+Entropy of uniformly generated PIN = log2(N) ~ 19.93 bits
 ~~~
 
-Nếu biết SHA-256(PIN), kẻ tấn công có thể băm lần lượt **tối đa một triệu** ứng viên để tìm PIN hợp lệ trong giả định định dạng PIN là sáu chữ số. Hash 256 bit không làm không gian PIN tăng lên. Nếu người dùng tự chọn PIN phổ biến như các dãy lặp hoặc mẫu đếm, đối thủ có thể tìm được nhanh hơn nữa nhờ chọn thứ tự thử phù hợp.
+Knowing SHA-256(PIN), an attacker can hash sequentially through **at most one million** candidates to find a valid PIN under the six-digit format assumption. A 256-bit hash does not enlarge the PIN space. If users pick common PINs such as repeated digits or counting sequences, the adversary can find them even faster by ordering guesses appropriately.
 
-Đây là lý do cần phân biệt:
+This is why we must distinguish:
 
-- **Đảo ngược hàm hash theo bài toán tiền ảnh tổng quát:** tìm đầu vào phù hợp từ một digest khi không có giả định “mật khẩu con người”.
-- **Dò đoán mật khẩu qua kiểm tra ứng viên:** liệt kê mật khẩu có khả năng được người dùng chọn, tính giá trị tương ứng và so sánh.
+- **Inverting a hash in the general preimage problem:** finding a matching input from a digest without any "human password" assumption.
+- **Password guessing via candidate testing:** enumerating passwords users are likely to pick, computing corresponding values, and comparing.
 
-Không cần “phá SHA-256” để thành công ở bài toán thứ hai. Tính một chiều vẫn có ý nghĩa mật mã học, nhưng **phân bố mật khẩu yếu có thể làm cho việc đoán thử rẻ**.
+You do not need to "break SHA-256" to succeed at the second problem. One-wayness remains cryptographically meaningful, but **a weak password distribution can make guessing cheap**.
 
-## 5. Salt và password KDF bổ sung điều gì?
+## 5. What Do Salts and Password KDFs Add?
 
-### 5.1. Salt: tách các lần hash để chống dùng lại phép tính
+### 5.1. Salt: Separating Hash Computations to Prevent Reuse
 
-**Salt** là một giá trị ngẫu nhiên riêng cho từng lần tạo password hash. Salt thường được lưu công khai cùng kết quả, ví dụ:
+A **salt** is a unique random value generated for each password hash creation. The salt is usually stored publicly alongside the result, for example:
 
 ~~~text
 account A:
-  password = (không lưu)
+  password = (not stored)
   salt     = random_salt_A
   hash     = PasswordKDF(password, random_salt_A, params)
 
 account B:
-  password = (không lưu)
+  password = (not stored)
   salt     = random_salt_B
   hash     = PasswordKDF(password, random_salt_B, params)
 ~~~
 
-Ngay cả khi A và B dùng cùng một mật khẩu, kết quả dẫn xuất thường khác nhau do salt khác nhau. Đối thủ không thể lấy một digest đã tính sẵn cho một salt rồi dùng trực tiếp để đối chiếu tất cả salt khác. Salt góp phần chống bảng tra cứu tính trước và tái sử dụng công việc giữa các tài khoản.
+Even if A and B use the same password, the derived outputs generally differ because their salts differ. An adversary cannot take a digest precomputed for one salt and directly match it across other salts. Salts help defeat precomputed lookup tables and work reuse across accounts.
 
-Salt **không phải khóa bí mật**, không cộng thêm entropy vào mật khẩu gốc và không ngăn đối thủ dò một hash cụ thể nếu họ đã biết salt. Không được dùng lại một salt cố định cho toàn bộ database, lấy salt từ username hay dựa vào timestamp dễ dự đoán. Hãy để API password hashing đáng tin cậy tạo salt ngẫu nhiên đủ dài bằng CSPRNG; một lựa chọn phổ biến là tối thiểu **16 byte (128 bit)** nếu thư viện và tiêu chuẩn áp dụng cho phép.
+A salt **is not a secret key**, adds no entropy to the original password, and does not stop an adversary from guessing against a specific hash once they know its salt. Never reuse a single static salt across the whole database, derive salts from usernames, or rely on predictable timestamps. Let a trusted password hashing API generate a sufficiently long random salt using a CSPRNG; a common choice is at least **16 bytes (128 bits)** where supported by the library and applicable standards.
 
-Ghép salt vào SHA-256 theo một công thức tự viết, ví dụ SHA256(salt || password), giúp có salt nhưng **không giải quyết vấn đề SHA-256 tính quá nhanh**. Tính một chiều và có salt vẫn chưa đủ cho mật khẩu có thể đoán.
+Prepending a salt to SHA-256 with a homegrown formula like SHA256(salt || password) provides a salt, yet **does not solve SHA-256's excessive speed**. One-wayness plus a salt is still not enough for guessable passwords.
 
-### 5.2. Password KDF: tăng chi phí mỗi phép đoán
+### 5.2. Password KDF: Raising the Cost per Guess
 
-Một **password-based key derivation function (password KDF)** nhận mật khẩu và salt, áp dụng phép tính có chi phí được điều chỉnh rồi trả kết quả dẫn xuất. Đối với lưu mật khẩu, mỗi lần xác minh ứng viên đều phải chịu chi phí tương ứng, làm dò đoán ngoại tuyến đắt đỏ hơn:
+A **password-based key derivation function (password KDF)** takes a password and salt, applies a tunable-cost computation, and returns a derived result. For password storage, every candidate verification must pay that cost, making offline guessing more expensive:
 
 ~~~mermaid
 flowchart LR
-    A["Mật khẩu người dùng"] --> D["Password KDF"]
-    B["Salt ngẫu nhiên riêng"] --> D
-    C["Tham số chi phí"] --> D
-    D --> E["Password hash lưu trữ"]
-    E --> F["Xác minh ứng viên khi đăng nhập"]
+    A["User password"] --> D["Password KDF"]
+    B["Unique random salt"] --> D
+    C["Cost parameters"] --> D
+    D --> E["Stored password hash"]
+    E --> F["Verify candidate on login"]
 ~~~
 
-Một hệ thống có thể dùng thư viện Argon2id để tạo chuỗi theo định dạng PHC chứa thuật toán, phiên bản, tham số, salt và kết quả dẫn xuất:
+A system can use an Argon2id library to emit a PHC-formatted string containing algorithm, version, parameters, salt, and derived result:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt_base64>$<hash_base64>
 ~~~
 
-Dòng trên là **mẫu cấu trúc**, không phải một hash hợp lệ để đưa thẳng vào database. Ví dụ tham số m=65536 KiB, t=3, p=1 diễn tả giới hạn bộ nhớ, số lượt tính và độ song song được cấu hình. Không nên sao chép các giá trị này như một chuẩn duy nhất cho mọi hệ thống: cần benchmark trên phần cứng và tải thật, có chính sách rà soát/nâng cấp.
+The line above is a **format template**, not a valid hash to put into a database. Illustrative parameters like m=65536 KiB, t=3, p=1 specify configured memory limits, pass counts, and parallelism. Do not copy these values as a universal standard for every system: benchmark on real hardware and load, and maintain a review/upgrade policy.
 
-### 5.3. Chọn đúng họ KDF
+### 5.3. Choosing the Right KDF Family
 
-| Công cụ | Thiết kế đặc trưng | Có thích hợp để lưu mật khẩu? |
+| Tool | Key Design Trait | Suitable for Password Storage? |
 |---|---|---|
-| **Argon2id** | Điều chỉnh thời gian, bộ nhớ và song song; chống nhiều dạng tăng tốc dò đoán | Thường được ưu tiên cho hệ thống mới khi thư viện/nền tảng hỗ trợ |
-| **scrypt** | KDF dùng nhiều bộ nhớ, có tham số chi phí N/r/p | Có, khi cấu hình và giới hạn tài nguyên phù hợp |
-| **bcrypt** | Password hashing có cost factor điều chỉnh | Có, đặc biệt với hệ thống hiện hữu; cần xử lý giới hạn đầu vào **72 byte** trong nhiều triển khai |
-| **PBKDF2-HMAC** | Lặp nhiều lần một PRF dựa trên HMAC; chi phí chủ yếu là tính toán | Có, nhất là khi có ràng buộc thư viện hoặc yêu cầu tuân thủ phù hợp |
-| **SHA-256/SHA-512 trực tiếp** | Hash nhanh, đầu ra cố định | **Không** nên dùng trực tiếp để lưu mật khẩu |
-| **HKDF** | Dẫn xuất khóa từ vật liệu khóa đã có entropy thích hợp, không chủ đích làm chậm dò mật khẩu | **Không** thay thế password KDF khi đầu vào là mật khẩu con người |
+| **Argon2id** | Tunable time, memory, and parallelism; resists multiple acceleration techniques | Typically preferred for new systems when supported by libraries/platforms |
+| **scrypt** | Memory-intensive KDF with N/r/p cost parameters | Yes, when configured with appropriate resource bounds |
+| **bcrypt** | Password hashing with tunable cost factor | Yes, especially for legacy systems; handle the **72-byte** input limit present in many implementations |
+| **PBKDF2-HMAC** | Iterates an HMAC-based PRF many times; cost is mainly computational | Yes, especially under library constraints or specific compliance requirements |
+| **Direct SHA-256/SHA-512** | Fast hash, fixed output | **Should not** be used directly to store passwords |
+| **HKDF** | Derives keys from keying material with adequate entropy; does not intentionally slow password guessing | **Does not** replace a password KDF when the input is a human password |
 
-Điểm phân biệt giữa HKDF và PBKDF2 rất quan trọng: cùng có tên **KDF**, nhưng không phải KDF nào cũng được thiết kế cho nguồn đầu vào có entropy thấp và bị thử đoán hàng loạt. Password KDF phải có chi phí thích hợp; các KDF dẫn xuất khóa từ bí mật mạnh có mục tiêu kỹ thuật khác.
+The distinction between HKDF and PBKDF2 is crucial: both carry the name **KDF**, yet not every KDF is designed for low-entropy inputs subjected to bulk guessing. Password KDFs must impose suitable costs; KDFs deriving keys from strong secrets have a different engineering goal.
 
-Đối với bcrypt, một số triển khai **chỉ xử lý 72 byte đầu vào**. Mật khẩu Unicode có thể đạt 72 byte trước khi có 72 ký tự. Không được âm thầm cắt mật khẩu hoặc tự thêm bước hash trước bcrypt nếu không có thiết kế và đánh giá tương thích rõ ràng.
+For bcrypt, some implementations **only process the first 72 bytes of input**. Unicode passwords can hit 72 bytes well before 72 characters. Never silently truncate passwords or add an ad-hoc pre-hash step before bcrypt without clear design and compatibility analysis.
 
-### 5.4. Pepper khác salt
+### 5.4. Pepper vs. Salt
 
-**Pepper** là bí mật phía máy chủ, nếu tổ chức chọn dùng như một lớp bảo vệ bổ sung. Pepper không được lưu cùng bảng hash và phải được quản lý qua hệ thống bí mật có kiểm soát truy cập, kế hoạch sao lưu và xoay vòng. Mất pepper có thể khiến việc xác minh các tài khoản hiện hữu gặp khó khăn; lộ cả database và pepper làm suy giảm lợi ích của lớp bảo vệ này.
+A **pepper** is a server-side secret, if an organization chooses to adopt one as an additional defense layer. A pepper must not be stored in the same hash table and must be managed through a secret management system with access controls, backup plans, and rotation procedures. Losing the pepper can break verification of existing accounts; leaking both the database and the pepper diminishes the benefit of this layer.
 
-Pepper **không biến mật khẩu yếu thành mạnh** và không thay thế salt riêng hoặc password KDF. Việc ghép/áp dụng pepper phải theo mô hình chuẩn đã được đánh giá; không tự sáng tạo công thức mật mã trong mã ứng dụng.
+A pepper **does not turn a weak password into a strong one** and does not replace unique salts or a password KDF. Applying a pepper must follow a vetted cryptographic construction; do not invent ad-hoc cryptographic formulas in application code.
 
-## 6. Minh họa xác minh mà không đảo ngược hash
+## 6. Illustrating Verification Without Reversing Hashes
 
-Luồng xác minh đúng đưa mật khẩu người dùng vừa nhập vào API của thư viện, cùng chuỗi hash đã lưu. API tự đọc thông tin salt, phiên bản và tham số được chấp thuận để kiểm tra:
+The proper verification flow feeds the newly submitted password into the library's API alongside the stored hash string. The API parses the stored salt, version, and approved parameters to verify:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant App as Máy chủ đăng nhập
-    participant DB as Cơ sở dữ liệu
-    participant KDF as Thư viện password hash
+    actor U as User
+    participant App as Login server
+    participant DB as Database
+    participant KDF as Password hash library
 
-    U->>App: Gửi mật khẩu qua kết nối TLS
-    App->>DB: Tra hash đã lưu theo tài khoản
-    DB-->>App: Chuỗi hash có salt và tham số
-    App->>KDF: verify(mật khẩu được nhập, hash đã lưu)
-    KDF->>KDF: Áp dụng KDF theo tham số từ hash hợp lệ
-    KDF-->>App: Đúng hoặc sai
-    App-->>U: Tiếp tục MFA/đăng nhập hoặc từ chối
+    U->>App: Send password over TLS connection
+    App->>DB: Look up stored hash by account
+    DB-->>App: Hash string with salt and parameters
+    App->>KDF: verify(submitted password, stored hash)
+    KDF->>KDF: Apply KDF using parameters from valid hash
+    KDF-->>App: True or false
+    App-->>U: Proceed to MFA/login or deny
 ~~~
 
-**Không có bước decrypt(hash).** Hệ thống kiểm tra **ứng viên do người dùng cung cấp**, rồi đưa ra một quyết định đúng/sai. Mã giả sau dùng tên API trung tính; khi triển khai phải chọn thư viện password hashing được kiểm chứng:
+**There is no `decrypt(hash)` step.** The system checks the **user-supplied candidate** and produces a boolean decision. The pseudocode below uses neutral API names; in real deployments, select a vetted password hashing library:
 
 ~~~text
 POLICY = {
     algorithm: "argon2id",
-    memoryCost: "phê duyệt sau benchmark",
-    timeCost: "phê duyệt sau benchmark",
-    parallelism: "phê duyệt sau benchmark"
+    memoryCost: "approved after benchmarking",
+    timeCost: "approved after benchmarking",
+    parallelism: "approved after benchmarking"
 }
 
 function setPassword(accountId, newPassword):
     enforcePasswordPolicy(newPassword)
     passwordBytes = encodeWithDocumentedUnicodePolicy(newPassword)
     encodedHash = passwordHasher.hash(passwordBytes, POLICY)
-      # Thư viện tạo salt ngẫu nhiên mới cho mỗi lần hash.
+      # Library generates a fresh random salt for each hash.
     savePasswordHash(accountId, encodedHash)
 
 function verifyLogin(accountId, submittedPassword):
@@ -230,20 +230,20 @@ function verifyLogin(accountId, submittedPassword):
     return issueAuthorizedSession()
 ~~~
 
-Trong triển khai thực tế, việc đọc hash lỗi định dạng phải được xử lý theo chính sách **fail closed**, không gây crash không kiểm soát hoặc bị ép tính với tham số bất thường. Tài khoản không tồn tại có thể được đưa qua đường xác minh với hash giả có chi phí phù hợp để giảm khác biệt thời gian; vẫn phải kiểm tra toàn bộ phản hồi tránh tiết lộ tài khoản. Phải giới hạn độ dài đầu vào và số tác vụ KDF đồng thời để tránh bị lạm dụng CPU/RAM.
+In production implementations, malformed stored hashes must be handled **fail-closed**, without unhandled crashes or being tricked into running extreme parameters. Missing accounts can follow a verification path with an appropriately costed dummy hash to reduce timing discrepancies; still inspect the entire response to prevent account enumeration. Enforce input length limits and concurrency caps on KDF operations to avoid CPU/RAM abuse.
 
-Đừng tự viết phép so sánh byte của giá trị dẫn xuất nếu thư viện có API verify. Phép so sánh phù hợp phải tránh rò rỉ thời gian theo dữ liệu nhạy cảm; API chuẩn thường xử lý chi tiết này. Rate limiting, MFA và giám sát giúp bảo vệ **luồng đăng nhập trực tuyến**, còn salt và chi phí KDF chủ yếu giảm hiệu quả **dò đoán ngoại tuyến sau khi hash bị lộ**.
+Never write your own byte-comparison logic on derived values if the library provides a verify API. Proper comparisons must avoid timing leaks on sensitive data; standard APIs typically handle this detail. Rate limiting, MFA, and monitoring protect the **online login flow**, while salts and KDF costs primarily reduce the effectiveness of **offline guessing after hashes are leaked**.
 
-## 7. Tính một chiều phụ thuộc vào nguồn đầu vào và mô hình đối thủ
+## 7. One-Wayness Depends on the Input Source and Adversary Model
 
-Độ khó đoán không chỉ đến từ thuật toán, mà còn từ **phân bố mật khẩu**:
+Guessing difficulty stems not only from the algorithm, but also from the **password distribution**:
 
-- **Mật khẩu sinh ngẫu nhiên bằng CSPRNG:** nếu người dùng tạo 16 ký tự độc lập, đều từ bảng 62 ký tự, entropy lý thuyết xấp xỉ 16 × log2(62) ≈ **95,3 bit**. Đối thủ phải xét một không gian rất rộng nếu không có thông tin khác.
-- **Mật khẩu do con người tự chọn:** các mẫu như từ quen thuộc + năm + ký hiệu thường được thử rất sớm, dù chuỗi có nhiều loại ký tự.
-- **Mật khẩu lộ từ dịch vụ khác:** đối thủ có thể thử ngay mật khẩu đã biết trong *credential stuffing*; password hashing không ngăn việc người dùng tái sử dụng mật khẩu.
-- **PIN hoặc mã ngắn:** có không gian ứng viên nhỏ, chỉ phù hợp với giao thức có giới hạn số lần thử và kiểm soát phù hợp; hash không tự tạo thêm entropy cho mã.
+- **Passwords generated randomly with a CSPRNG:** if a user generates 16 independent, uniformly chosen characters from a 62-character alphabet, theoretical entropy is roughly 16 × log2(62) ≈ **95.3 bits**. An adversary faces a vast search space absent other information.
+- **Human-chosen passwords:** patterns such as a familiar word + year + symbol are tested very early, even if the string mixes character classes.
+- **Passwords leaked from other services:** adversaries can immediately try known passwords in *credential stuffing*; password hashing does not stop password reuse.
+- **PINs or short codes:** have a tiny candidate space and are suitable only for protocols with strict attempt limits and appropriate controls; hashing does not add entropy to a code.
 
-Khi đối thủ chỉ có hash và biết thuật toán, salt, tham số, họ có thể thử:
+When an adversary holds only the hash and knows the algorithm, salt, and parameters, they can try:
 
 ~~~text
 for candidate in guesses_ordered_by_likelihood:
@@ -252,84 +252,84 @@ for candidate in guesses_ordered_by_likelihood:
         stop
 ~~~
 
-Đây là **mô hình phân tích rủi ro** của dò đoán ngoại tuyến, không phải phương án hiện thực chức năng đăng nhập. Đối thủ không cần giải mã hash; họ chỉ cần kiểm tra các ứng viên có xác suất cao. Việc password KDF cố ý tiêu tốn tài nguyên làm giảm số ứng viên đối thủ kiểm tra được trong một ngân sách nhất định.
+This is a **risk analysis model** for offline guessing, not an implementation guide for login. The adversary does not decrypt the hash; they test high-probability candidates. Having a password KDF intentionally consume resources cuts down how many candidates an adversary can check within a given budget.
 
-Không thể tuyên bố một cấu hình “không thể bị crack” chỉ từ độ dài hash hoặc thời gian xử lý trên máy chủ. Tốc độ thử đoán phụ thuộc vào phần cứng, số mục tiêu, cách song song hóa và cấu hình. Ví dụ một hash mất 100 ms trên máy chủ **không suy ra** mỗi lần thử của đối thủ đều mất 100 ms trên phần cứng khác.
+You can never declare a configuration "uncrackable" solely from hash length or server execution time. Guessing speed depends on hardware, target count, parallelization, and settings. For example, a hash taking 100 ms on a server **does not imply** each adversarial guess takes 100 ms on different hardware.
 
-## 8. Một chiều không bảo vệ mọi khía cạnh của xác thực
+## 8. One-Wayness Does Not Protect Every Facet of Authentication
 
-Mặc dù mật khẩu đã được hash tốt, hệ thống vẫn có thể bị xâm nhập theo những đường khác:
+Even with well-hashed passwords, a system can still be compromised through other paths:
 
-| Tình huống | Vì sao one-way chưa đủ | Biện pháp phối hợp |
+| Scenario | Why One-Wayness Alone Is Insufficient | Complementary Controls |
 |---|---|---|
-| Đối thủ thử nhiều mật khẩu qua API | Mỗi thử được máy chủ xử lý và không cần lộ database | Rate limit, phát hiện rủi ro, MFA, thông báo lỗi chung |
-| Người dùng tái sử dụng mật khẩu đã lộ | Đối thủ có thể có trực tiếp plaintext từ hệ thống khác | Khuyến khích mật khẩu duy nhất, kiểm tra mật khẩu đã lộ và MFA |
-| Ứng dụng ghi mật khẩu vào log | Hash ở database không bảo vệ bản plaintext bị log | Che dữ liệu nhạy cảm, quản lý log và kiểm tra telemetry |
-| Database chứa hash cũ bằng MD5/SHA-1 | Hàm băm nhanh giúp dò ngoại tuyến rẻ | Hỗ trợ xác minh hash cũ có kiểm soát rồi rehash khi đăng nhập thành công |
-| Quên mật khẩu và gửi lại plaintext | Phá vỡ yêu cầu không lưu mật khẩu có thể khôi phục | Dùng token đặt lại một lần, hết hạn rồi tạo hash mới |
-| Phần cứng máy chủ thiếu RAM khi xác minh | Argon2id/scrypt có thể bị lợi dụng tạo tải quá lớn | Benchmark, giới hạn đồng thời, timeout và giám sát |
-| Lộ cả hash và pepper | Bí mật bổ sung không còn đảm bảo tách biệt | Quản lý bí mật, phân quyền, ứng phó sự cố và đổi mật khẩu khi cần |
+| Adversary tries many passwords via the API | Each attempt is evaluated by the server without needing a DB leak | Rate limiting, risk detection, MFA, generic error messages |
+| Users reuse leaked passwords | Adversary may already possess plaintext from another system | Encourage unique passwords, check against breached passwords, enforce MFA |
+| Application logs passwords | Database hashes do not protect plaintext written to logs | Redact sensitive data, manage logs, audit telemetry |
+| Database holds legacy MD5/SHA-1 hashes | Fast hashes make offline guessing cheap | Controlled legacy hash verification and rehash on successful login |
+| Forgot-password flow sends back plaintext | Violates the requirement not to store recoverable passwords | Use single-use, time-limited reset tokens and create a fresh hash |
+| Server runs out of RAM during verification | Argon2id/scrypt can be abused to trigger excessive load | Benchmark, limit concurrency, enforce timeouts and monitoring |
+| Both hashes and pepper are leaked | The extra secret no longer provides separation | Secret management, access control, incident response, forced password changes |
 
-Đặc biệt, **hash của mật khẩu không phải bằng chứng người dùng đã được xác thực**. Hệ thống phải kiểm tra đúng mật khẩu qua luồng đăng nhập, áp dụng chính sách MFA, trạng thái tài khoản và chỉ cấp phiên hợp lệ sau khi hoàn tất các bước cần thiết.
+Specifically, **a password hash is not proof that a user has been authenticated**. The system must validate the correct password through the login flow, enforce MFA policies and account status checks, and issue a valid session only after all required steps succeed.
 
-## 9. Nâng cấp hash vẫn dựa trên quy trình một chiều
+## 9. Hash Upgrades Still Respect One-Wayness
 
-Vì không có thao tác đảo password hash, ứng dụng **không thể tự suy ra mật khẩu gốc** từ bản ghi cũ để chuyển từ bcrypt sang Argon2id. Cách chuyển hợp lệ thường là:
+Because password hashes have no inverse operation, an application **cannot recover the original password** from a legacy record to convert bcrypt into Argon2id. The standard migration pattern is:
 
-1. Đọc bản ghi hash cũ và xác định thuật toán, tham số được phép xác minh.
-2. Khi người dùng cung cấp mật khẩu qua đăng nhập, dùng thư viện tương ứng để xác minh.
-3. **Chỉ khi xác minh thành công**, tính hash mới từ mật khẩu vừa nhập bằng cấu hình hiện tại và salt mới.
-4. Cập nhật có điều kiện để tránh ghi đè một thay đổi mật khẩu xảy ra đồng thời; xử lý phiên và sự kiện bảo mật theo chính sách.
-5. Với tài khoản không đăng nhập trong thời gian dài, cần chính sách cho hash cũ hoặc yêu cầu đặt lại mật khẩu khi thích hợp.
+1. Read the legacy hash record and identify the allowed verification algorithm and parameters.
+2. When the user supplies a password during login, verify it with the corresponding library.
+3. **Only upon successful verification**, compute a new hash from the newly submitted password using current settings and a fresh salt.
+4. Update conditionally to avoid overwriting a concurrent password change; handle sessions and security events per policy.
+5. For accounts inactive for extended periods, establish a policy for legacy hashes or require a password reset when appropriate.
 
-Không nên “nâng cấp” bằng cách băm lại chính chuỗi hash cũ rồi coi đó là hash của mật khẩu gốc. Phương án này có thể làm tương thích và quản lý phiên bản phức tạp, đồng thời **không khắc phục được** các hash yếu đã bị lộ trước đó. Luồng thay đổi hoặc đặt lại mật khẩu phải tạo hash mới từ mật khẩu mới do người dùng cung cấp.
+Do not "upgrade" by hashing the old hash string as if it were the original password. That approach complicates compatibility and versioning while **failing to protect** weak hashes already exposed in past leaks. Password change or reset flows must always hash the new password provided by the user.
 
-Hash tự mô tả có thuật toán, salt và chi phí cho phép hệ thống phát hiện bản ghi cần nâng cấp. Tuy nhiên, các tham số đọc từ dữ liệu lưu phải được kiểm tra giới hạn để tránh bản ghi sai hoặc bị sửa làm quá tải xác minh.
+Self-describing hashes carrying algorithm, salt, and cost allow systems to detect records needing upgrades. However, parameters parsed from stored data must be bounds-checked to prevent malformed or tampered records from overloading verification.
 
-## 10. Bài tập tình huống và câu hỏi tự kiểm tra
+## 10. Case Studies and Self-Check Questions
 
-### Tình huống A: “Không có API giải mã, vậy đã an toàn?”
+### Scenario A: "There is no decryption API, so isn't it safe?"
 
-Một nhóm lưu SHA-256(password) và khẳng định an toàn vì SHA-256 không có thao tác giải mã. Nhóm thử nghiệm thấy những mật khẩu như “MatKhau2026!” có hash khác biệt và không thể nhận ra bằng mắt.
+A team stores SHA-256(password) and claims it is safe because SHA-256 has no decryption operation. During testing, passwords like "MatKhau2026!" produce unrecognizable hashes.
 
-**Phân tích:** Nhóm đã nhầm giữa độ khó đảo *tổng quát* của SHA-256 và độ khó đoán của mật khẩu người dùng. Đối thủ có thể dùng từ điển, mẫu ký tự và dữ liệu rò rỉ để tính SHA-256 cho các ứng viên. Cần dùng password KDF chuyên dụng với salt riêng, kiểm tra mật khẩu phổ biến/đã lộ, giới hạn thử trực tuyến và MFA theo rủi ro.
+**Analysis:** The team confused the *general* inversion difficulty of SHA-256 with the guessability of user passwords. Adversaries can use dictionaries, character patterns, and breach datasets to compute SHA-256 for candidates. Use a dedicated password KDF with unique salts, block common/breached passwords, throttle online attempts, and apply risk-based MFA.
 
-### Tình huống B: “Thêm salt 128 bit nghĩa là mật khẩu mạnh hơn 128 bit?”
+### Scenario B: "Does adding a 128-bit salt make the password 128 bits stronger?"
 
-Một tài khoản có mật khẩu yếu nhưng hash chứa salt ngẫu nhiên 128 bit. Nhà phát triển nói rằng tổng bảo mật đã đạt ít nhất 128 bit.
+An account has a weak password, but its hash includes a 128-bit random salt. A developer claims total security is now at least 128 bits.
 
-**Phân tích:** Salt công khai và được biết khi hash bị lộ; nó làm kết quả giữa các salt không thể dùng lại phép tính dễ dàng, **không tăng entropy của mật khẩu**. Nếu đối thủ biết salt, vẫn có thể thử các ứng viên. Cần giữ salt riêng và tăng chi phí KDF, đồng thời khuyến khích mật khẩu khó đoán.
+**Analysis:** Salts are public and known when hashes leak; they prevent easy reuse of precomputed work across salts, **not increase password entropy**. Knowing the salt, an attacker can still test candidates. Keep salts unique and raise KDF costs while encouraging unpredictable passwords.
 
-### Tình huống C: “Có thể chuyển SHA-256 cũ sang Argon2id mà không cần người dùng?”
+### Scenario C: "Can legacy SHA-256 be converted to Argon2id without user involvement?"
 
-Cơ sở dữ liệu chứa SHA-256(password). Một nhóm định chạy Argon2id trên mỗi digest SHA-256 hiện có rồi xóa trường cũ.
+A database contains SHA-256(password). A team plans to run Argon2id over each existing SHA-256 digest and delete the old column.
 
-**Phân tích:** Hash cũ không phải mật khẩu gốc. Cách băm tiếp digest cũ đòi hỏi nhánh xác minh tương ứng và không bảo đảm chuyển đổi an toàn nếu thiết kế không tính đến điều này. Nếu đối thủ đã lấy hash SHA-256 trước khi chuyển, bản sao đó **không được bảo vệ thêm**. Nên xác minh mật khẩu được nhập ở lần đăng nhập hợp lệ rồi tính Argon2id trực tiếp từ mật khẩu đó; tài khoản ít hoạt động cần chính sách đặt lại.
+**Analysis:** The old hash is not the original password. Wrapping an old digest requires corresponding verification branches and does not guarantee safe migration if the design overlooks that nuance. If an adversary already stole the SHA-256 hashes prior to migration, that copy **receives no extra protection**. Verify the submitted password on valid login and compute Argon2id directly from it; dormant accounts need a reset policy.
 
-### Tình huống D: “Digest dài bao nhiêu thì người dùng an toàn bấy nhiêu?”
+### Scenario D: "Is the user as safe as the digest is long?"
 
-Một ứng dụng dùng KDF tạo đầu ra 32 byte từ một PIN sáu chữ số. Người quản trị cho rằng PIN có độ khó 256 bit vì chuỗi hash được lưu dài 256 bit.
+An application uses a KDF to produce a 32-byte output from a six-digit PIN. An administrator assumes the PIN has 256-bit difficulty because the stored hash is 256 bits long.
 
-**Phân tích:** Không gian PIN sáu chữ số chỉ tối đa 1.000.000 giá trị. KDF chuyên dụng có thể làm mỗi lần thử tốn kém, nhưng không biến 1.000.000 thành 2^256 ứng viên. Với PIN, cần đặc biệt quan tâm đến mô hình online có giới hạn lần thử mạnh và không dùng PIN ngắn như mật khẩu dài hạn có thể bị dò ngoại tuyến.
+**Analysis:** A six-digit PIN space has at most 1,000,000 values. A dedicated KDF makes each guess expensive, but does not turn 1,000,000 into 2^256 candidates. For PINs, prioritize online models with strict attempt limits and avoid using short PINs like long-term passwords exposed to offline guessing.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao một hàm có tính one-way khi đầu vào có entropy cao vẫn không đủ chống dò mật khẩu do con người đặt?
-2. Khác nhau thế nào giữa **preimage resistance**, **second-preimage resistance** và **collision resistance**?
-3. Salt riêng giúp chống kiểu tấn công nào? Tại sao salt không cần được giữ bí mật?
-4. Vì sao HKDF không phải phương án thay thế Argon2id, scrypt, bcrypt hoặc PBKDF2 khi lưu mật khẩu?
-5. Khi đổi cấu hình password KDF, tại sao không thể chuyển trực tiếp tất cả hash cũ thành hash mới mà không có mật khẩu do người dùng nhập?
+1. Why is a function that is one-way for high-entropy inputs still insufficient against guessing human-chosen passwords?
+2. How do **preimage resistance**, **second-preimage resistance**, and **collision resistance** differ?
+3. What types of attacks do unique salts defend against? Why do salts not need to be kept secret?
+4. Why can HKDF not replace Argon2id, scrypt, bcrypt, or PBKDF2 for password storage?
+5. When changing password KDF settings, why can you not directly transform all legacy hashes into new hashes without user-supplied passwords?
 
-## 11. Checklist áp dụng vào thiết kế
+## 11. Design Checklist
 
-- [ ] Mô tả chính xác rằng hàm một chiều **dễ tính, khó đảo trong mô hình đã nêu**, không tuyệt đối “không thể đảo”.
-- [ ] Phân biệt tính chống tiền ảnh, tiền ảnh thứ hai và va chạm; không nhầm độ dài digest với entropy mật khẩu.
-- [ ] Đã phân tích ngân sách thử đoán và sự khác biệt giữa mật khẩu ngẫu nhiên, mật khẩu phổ biến và mật khẩu đã lộ.
-- [ ] Không dùng MD5, SHA-1, SHA-256 hay các hash nhanh trực tiếp làm cơ chế lưu mật khẩu.
-- [ ] Dùng Argon2id/scrypt/bcrypt/PBKDF2 phù hợp; có salt riêng, tham số chi phí được kiểm tra và thư viện đáng tin cậy.
-- [ ] Khi xác minh, dùng API verify, xử lý lỗi an toàn và không cố gắng giải mã hash.
-- [ ] Có rate limit, MFA, bảo vệ log và giới hạn CPU/RAM cho luồng đăng nhập.
-- [ ] Định dạng lưu trữ hỗ trợ nhận diện thuật toán/tham số, rehash sau xác minh thành công và quản lý hash cũ.
-- [ ] Quy trình đặt lại mật khẩu tạo hash mới từ mật khẩu mới, không gửi hoặc khôi phục plaintext mật khẩu cũ.
+- [ ] Accurately state that a one-way function is **easy to compute and hard to invert under the stated model**, not absolutely "impossible to invert."
+- [ ] Distinguish preimage, second-preimage, and collision resistance; never confuse digest length with password entropy.
+- [ ] Analyze guessing budgets and the differences between random passwords, common passwords, and leaked passwords.
+- [ ] Never use MD5, SHA-1, SHA-256, or other fast hashes directly as password storage mechanisms.
+- [ ] Use Argon2id/scrypt/bcrypt/PBKDF2 appropriately, with unique salts, validated cost parameters, and trusted libraries.
+- [ ] Verify with the library's verify API, handle errors safely, and never attempt to decrypt hashes.
+- [ ] Enforce rate limiting, MFA, log protection, and CPU/RAM caps on the login flow.
+- [ ] Support identifying algorithms/parameters in storage, rehashing after valid verification, and managing legacy hashes.
+- [ ] Password reset flows must generate a new hash from a new password rather than sending or recovering old plaintext passwords.
 
-**Kết luận:** One-way function giải thích vì sao hệ thống có thể **xác minh một giá trị bí mật mà không cần lưu bản có thể giải mã của nó**. Tuy nhiên, tính một chiều của hash không tự chống được việc kẻ tấn công thử các mật khẩu phổ biến. Để giảm rủi ro dò đoán ngoại tuyến, thiết kế lưu mật khẩu phải kết hợp **password KDF có chi phí**, **salt riêng** và **mật khẩu khó đoán**; để bảo vệ đăng nhập, còn cần kiểm soát thử trực tuyến, MFA và khả năng nâng cấp hash theo thời gian.
+**Conclusion:** One-way functions explain why a system can **verify a secret without storing a decryptable copy of it**. However, hash one-wayness does not by itself stop attackers from testing common passwords. To reduce offline guessing risk, password storage designs must combine a **cost-configured password KDF**, **unique salts**, and **unpredictable passwords**; to protect login flows, add online attempt controls, MFA, and safe hash-upgrade capabilities over time.

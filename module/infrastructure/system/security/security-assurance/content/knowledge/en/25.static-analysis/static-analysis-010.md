@@ -1,99 +1,99 @@
-# Theo dõi xu hướng trong Static Analysis: từ lịch sử findings đến bằng chứng cải thiện bảo mật
+# Trend Monitoring in Static Analysis: From Finding History to Security Improvement Evidence
 
-## 1. Theo dõi xu hướng là gì và tại sao cần?
+## 1. What Is Trend Monitoring and Why Is It Needed?
 
-**Theo dõi xu hướng (trend monitoring)** trong *static analysis* là việc thu thập, chuẩn hóa, so sánh và diễn giải kết quả phân tích tĩnh **qua nhiều thời điểm, phiên bản phần mềm và phạm vi kiểm tra** để biết các điểm yếu, mức phơi nhiễm, nợ bảo mật và chất lượng kiểm soát đang **cải thiện, xấu đi, tái phát hay chỉ thay đổi cách đo**.
+**Trend monitoring** in *static analysis* is the collection, normalization, comparison, and interpretation of static analysis results **across multiple points in time, software versions, and inspection scopes** to determine whether weaknesses, exposures, security debt, and control quality are **improving, degrading, recurring, or merely changing how they are measured**.
 
-Phân tích tĩnh (static analysis) kiểm tra mã nguồn, bytecode, cấu hình hoặc artifact mà **không phải vận hành toàn bộ luồng nghiệp vụ như một người dùng cuối**. Trong bảo mật, một nhóm nổi bật là **SAST (Static Application Security Testing)**, tìm dấu hiệu injection, unsafe deserialization, misuse of crypto, tainted data flow và các kiểu lỗi khác theo khả năng của engine/ruleset. Ngoài SAST, static analysis còn có thể đo code quality, complexity, maintainability, bugs hoặc configuration violations.
+Static analysis inspects source code, bytecode, configurations, or artifacts **without running full business workflows like an end user**. In security, a prominent category is **SAST (Static Application Security Testing)**, detecting signs of injection, unsafe deserialization, crypto misuse, tainted data flows, and other flaw classes depending on engine/ruleset capabilities. Beyond SAST, static analysis can measure code quality, complexity, maintainability, bugs, or configuration violations.
 
-Một lần scan tạo **ảnh chụp tại thời điểm T**. Theo dõi xu hướng trả lời câu hỏi khó hơn:
+A single scan produces a **snapshot at time T**. Trend monitoring answers harder questions:
 
-- Trong những bản release đã triển khai, **điểm yếu mới xuất hiện nhanh hay chậm hơn tốc độ khắc phục**?
-- Những finding *critical/high* còn tồn đọng **bao lâu**, thuộc service nào, và có vượt deadline xử lý không?
-- Team đang sửa tận gốc hay lỗi cùng loại **tái phát sau nhiều đợt refactor**?
-- Việc “số finding giảm” có đến từ fix thật hay do **scanner bị tắt, giảm coverage, đổi ruleset, suppress hàng loạt hoặc chuyển mã sang repo khác**?
-- Code mới có giữ mức rủi ro phù hợp với security baseline trước khi merge không?
-- Có bằng chứng rằng các security controls đã hoạt động **liên tục**, thay vì chỉ được cấu hình một lần?
+- Across deployed releases, are **new weaknesses emerging faster or slower than remediation**?
+- How long have open *critical/high* findings persisted, in which services, and are remediation SLAs exceeded?
+- Are teams fixing root causes, or do the same flaw types **recur across refactors**?
+- Did “falling finding counts” come from real fixes or from **disabling scanners, shrinking coverage, changing rulesets, mass suppressions, or moving code to unscanned repos**?
+- Does new code stay within security baseline risk thresholds before merge?
+- Is there evidence that security controls operated **continuously**, rather than being configured once?
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu chung là **đánh giá có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro và yêu cầu đến controls, kiểm thử, audit và khắc phục. Vì vậy, biểu đồ xu hướng chỉ có giá trị khi có thể lần tới **scan runs, rule versions, source revisions, owner decisions, code fixes, deployment và assessment evidence**.
+In the **SECURITY_SECURITY_ASSURANCE** module, the overarching goal is **evidence-based evaluation** that systems meet security objectives, from risk and requirements analysis to controls, testing, auditing, and remediation. Therefore, trend charts hold value only when traceable back to **scan runs, rule versions, source revisions, owner decisions, code fixes, deployments, and assessment evidence**.
 
-> **Nguyên tắc:** Xu hướng findings là **tín hiệu về rủi ro được phát hiện**, không phải phép đo trực tiếp “hệ thống an toàn bao nhiêu phần trăm”. Không thể kết luận hệ thống an toàn hơn chỉ vì đường biểu diễn đi xuống.
+> **Principle:** Finding trends are **signals of detected risk**, not a direct measure of “how secure the system is in percent.” Never conclude a system is safer simply because a chart slopes downward.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định **đối tượng so sánh**: repository, branch, commit, release, service, team, runtime exposure và thời gian.
-2. Phân biệt stock/flow metrics: **open, new, fixed, reopened, suppressed, accepted risk, overdue**.
-3. Thiết kế baseline và **stable finding identity** để theo dõi qua refactor, đổi file hoặc cập nhật scanner.
-4. Tính và giải thích trends về severity, risk, age, remediation time, recurrence, coverage và quality gates.
-5. Phân biệt cải thiện thực với **rule drift, tool drift, coverage drift, scope changes và denominator effects**.
-6. Xây dashboard, alert và governance có khả năng drill-down tới evidence gốc.
-7. Kết nối SAST với CI/CD, Java/Spring Boot, triage, security requirements và operating effectiveness.
-8. Đưa ra kết luận **PASS/FAIL/NOT VERIFIED/EXCEPTION** theo claim và phạm vi đã xác định.
+1. Define **comparison units**: repositories, branches, commits, releases, services, teams, runtime exposure, and timeframes.
+2. Distinguish stock/flow metrics: **open, new, fixed, reopened, suppressed, accepted risk, overdue**.
+3. Design baselines and **stable finding identities** to track across refactors, file moves, or scanner upgrades.
+4. Compute and interpret trends in severity, risk, age, remediation time, recurrence, coverage, and quality gates.
+5. Separate real improvements from **rule drift, tool drift, coverage drift, scope changes, and denominator effects**.
+6. Build dashboards, alerts, and governance capable of drilling down to raw evidence.
+7. Connect SAST with CI/CD, Java/Spring Boot, triage, security requirements, and operating effectiveness.
+8. Issue **PASS/FAIL/NOT VERIFIED/EXCEPTION** conclusions aligned with defined claims and scope.
 
-## 2. Theo dõi findings khác theo dõi security risk
+## 2. Tracking Findings Differs from Tracking Security Risk
 
-Một **finding** là quan sát của scanner: “rule R khớp với đoạn mã/đường dữ liệu P tại revision C”. Nó có thể là một vulnerability thực, false positive, logic chưa đủ ngữ cảnh hoặc kỹ thuật chưa đánh giá được.
+A **finding** is a scanner observation: “rule R matched code snippet/data path P at revision C.” It may be a real vulnerability, false positive, under-contextualized logic, or unassessed technical pattern.
 
-| Đối tượng | Ví dụ | Có thể kết luận | Không thể suy ra |
+| Subject | Example | Can conclude | Cannot infer |
 | --- | --- | --- | --- |
-| **Raw scanner finding** | Rule phát hiện SQL string concatenation. | Có pattern cần review trong code được scan. | Đã khai thác được ở production. |
-| **Validated vulnerability** | User input đến SQL sink không parameterize. | Có weakness được xác minh trong scope. | Mức tác động giống mọi dịch vụ khác. |
-| **Accepted false positive** | Rule nhầm input đã qua parameter binding. | Finding cụ thể có rationale không áp dụng. | Toàn bộ rule luôn sai. |
-| **Compensated risk** | Vulnerable path bị isolate bằng policy đã test. | Một lớp exposure được giảm theo điều kiện. | Source weakness đã được sửa. |
-| **Remediated finding** | Code fix được kiểm lại trên revision mới. | Điều kiện cũ không còn trong target đã retest. | Bản sửa đã lên production nếu chưa đối chiếu release. |
-| **Production exposure** | Runtime image chứa commit chưa fix. | Tài sản vận hành còn có rủi ro cần đánh giá. | Raw SAST count đủ mô tả mọi attack path. |
-| **Security assurance claim** | Các release thuộc scope đáp ứng gate và deadline triage. | Khi có evidence đủ, có thể đánh giá control effectiveness. | Mọi lỗ hổng chưa biết đã bị loại bỏ. |
+| **Raw scanner finding** | Rule flags SQL string concatenation. | Pattern needing review exists in scanned code. | That it is exploitable in production. |
+| **Validated vulnerability** | User input reaches SQL sink unparameterized. | Verified weakness exists within scope. | Identical impact across all services. |
+| **Accepted false positive** | Rule misread input already parameter-bound. | Specific finding has rationale for non-applicability. | That the whole rule is always wrong. |
+| **Compensated risk** | Vulnerable path isolated by tested policy. | One layer of exposure reduced under conditions. | That the source weakness was fixed. |
+| **Remediated finding** | Code fix retested on new revision. | Prior condition absent in retested target. | That fix reached production without release check. |
+| **Production exposure** | Runtime image built from unpatched commit. | Operating asset carries risk needing assessment. | That raw SAST counts capture all attack paths. |
+| **Security assurance claim** | Scoped releases satisfied gates and triage SLAs. | With sufficient evidence, can assess control effectiveness. | That all unknown vulnerabilities were eliminated. |
 
-Static analysis có thể tìm **security**, **reliability** và **maintainability issues**. Khi làm báo cáo bảo mật, **không trộn stylistic lints và security weaknesses** thành một số “vulnerabilities”. Nếu dashboard tổng hợp nhiều loại, phải phân nhóm và công bố ý nghĩa từng loại.
+Static analysis detects **security**, **reliability**, and **maintainability issues**. In security reporting, **never mix stylistic lints with security weaknesses** into one “vulnerabilities” total. If a dashboard aggregates categories, stratify and disclose what each category means.
 
-## 3. Ví dụ xuyên suốt: nền tảng học tập Java/Spring Boot
+## 3. Running Example: Java/Spring Boot Learning Platform
 
-Giả sử hệ thống có các components:
+Suppose a system includes these components:
 
-| Thành phần | Chức năng | Rủi ro cần chú ý | Static-analysis target |
+| Component | Function | Key risks | Static-analysis target |
 | --- | --- | --- | --- |
-| `identity-api` | Đăng nhập, token và session. | Unsafe JWT validation, secret handling, broken auth. | Java source, security config, filter code. |
-| `submission-api` | Nhận và lưu bài tập. | SQLi, path traversal, unsafe file parsing, resource exhaustion. | Controller/service/repository, upload pipeline. |
-| `grade-service` | Quản lý điểm, lớp và tenant. | Object-level authorization, data disclosure, mass assignment. | Controller, service, persistence, authorization policy. |
-| `notification-worker` | Gửi email/tin nhắn. | Unsafe templates, log PII, retry misuse. | Worker Java code, templates, configuration. |
-| `web-frontend` | UI trình duyệt. | Unsafe rendering, client-side secrets. | TypeScript/template source; dùng scanner đúng ngôn ngữ. |
-| `build-workflows` | Build, kiểm thử và publish. | Hard-coded tokens, untrusted action/script, artifact trust. | CI YAML, build scripts, secrets/IaC scanners khi áp dụng. |
+| `identity-api` | Login, tokens, and sessions. | Unsafe JWT validation, secret handling, broken auth. | Java source, security configs, filter code. |
+| `submission-api` | Accepts and stores assignments. | SQLi, path traversal, unsafe file parsing, resource exhaustion. | Controllers/services/repositories, upload pipeline. |
+| `grade-service` | Manages grades, classes, and tenants. | Object-level authorization, data disclosure, mass assignment. | Controllers, services, persistence, authz policies. |
+| `notification-worker` | Sends emails/messages. | Unsafe templates, PII logging, retry misuse. | Worker Java code, templates, configurations. |
+| `web-frontend` | Browser UI. | Unsafe rendering, client-side secrets. | TypeScript/template source; use language-matched scanners. |
+| `build-workflows` | Builds, tests, and publishing. | Hard-coded tokens, untrusted actions/scripts, artifact trust. | CI YAML, build scripts, secrets/IaC scanners as applicable. |
 
-**Đơn vị so sánh phải được định nghĩa.** Một finding trên `grade-service` ở branch feature không giống một finding đã đi vào release production; một cảnh báo từ Java analyzer không được áp trực tiếp cho frontend TypeScript nếu tool/ruleset khác.
+**Units of comparison must be defined.** A finding in `grade-service` on a feature branch differs from one in a production release; a Java analyzer warning cannot transfer directly to TypeScript frontends running different tools/rulesets.
 
-### Hai chiều xu hướng
+### Two Trend Dimensions
 
-- **Xu hướng chất lượng thay đổi**: code mới trong pull requests có thêm weakness so với baseline không?
-- **Xu hướng tồn đọng và phơi nhiễm**: toàn bộ các findings đã xác minh và còn liên quan tới release/runtime hiện tại đang diễn biến thế nào?
+- **Change quality trend:** does new code in pull requests add weaknesses relative to the baseline?
+- **Backlog and exposure trend:** how are all validated findings relevant to current releases/runtime evolving?
 
-Hai chiều bổ sung nhau. Code mới ít issue nhưng backlog legacy cao là một tình trạng khác với backlog giảm nhanh nhưng mọi release mới vẫn sinh lỗi nghiêm trọng.
+These complement each other. Low new-code issues with a massive legacy backlog differs from a shrinking backlog where every new release still introduces critical flaws.
 
-## 4. Chọn đúng unit of analysis và measurement window
+## 4. Choosing the Right Unit of Analysis and Measurement Window
 
-| Chiều phân tích | Giá trị thường dùng | Vấn đề nếu bỏ qua |
+| Analysis dimension | Typical values | Risk if omitted |
 | --- | --- | --- |
-| **Repository/module** | `learning-api`, `grade-service`. | Có thể double-count mã copy/shared libraries. |
-| **Branch/commit** | Protected main, release tag, commit SHA. | PR branch và main tính trùng cùng finding. |
-| **Build/artifact** | JAR/image digest, build run ID. | Không biết findings tương ứng binary nào. |
-| **Environment** | CI, staging, prod, DR. | Sửa trên source nhưng prod vẫn cũ. |
-| **Owner/team** | Service owner, security reviewer. | Ownership bị đổi làm giả hiệu suất team. |
-| **Rule/category** | CWE/OWASP ASVS category, SAST rule ID. | Một rule nhiều findings làm méo toàn bộ xu hướng. |
-| **Severity/risk** | Tool severity, validated contextual risk. | Đánh đồng score tool với business risk. |
-| **Time** | Scan timestamp, merge time, release/deploy time. | “Đã sửa” trên branch khác ngày deployed. |
-| **Population/cohort** | Active repos, languages, risk tiers, scanned LOC. | Số code/repo tăng làm raw counts khó so sánh. |
+| **Repository/module** | `learning-api`, `grade-service`. | Can double-count copied code/shared libraries. |
+| **Branch/commit** | Protected main, release tags, commit SHAs. | PR branches and main count the same finding twice. |
+| **Build/artifact** | JAR/image digests, build run IDs. | Unknown which binaries carry which findings. |
+| **Environment** | CI, staging, prod, DR. | Fixed in source while prod runs older code. |
+| **Owner/team** | Service owners, security reviewers. | Reassigning ownership creates fake team performance shifts. |
+| **Rule/category** | CWE/OWASP ASVS categories, SAST rule IDs. | One noisy rule skews entire trends. |
+| **Severity/risk** | Tool severity, validated contextual risk. | Conflating tool scores with business risk. |
+| **Time** | Scan timestamp, merge time, release/deploy time. | “Fixed” on branch differs from deployed date. |
+| **Population/cohort** | Active repos, languages, risk tiers, scanned LOC. | Growing code/repos make raw counts incomparable. |
 
-### Rolling hay fixed windows?
+### Rolling vs Fixed Windows?
 
-- **Daily/weekly** giúp phát hiện thay đổi đột ngột; dễ biến động khi scan không đều.
-- **Sprint/release** phù hợp truy trách nhiệm và quyết định promotion; các release có thời lượng và lượng code khác nhau.
-- **Rolling 30/90 days** hỗ trợ đánh giá backlog/aging; phải ghi thời điểm snapshot.
-- **Quarterly** tốt cho governance nhưng có thể che một regression kéo dài vài tuần.
+- **Daily/weekly** spots sudden shifts quickly; fluctuates noisily when scans are irregular.
+- **Sprint/release** fits accountability and promotion gates; releases vary in length and code churn.
+- **Rolling 30/90 days** supports backlog/aging evaluation; snapshot points must be stated.
+- **Quarterly** suits governance yet can hide regressions lasting several weeks.
 
-Không kết luận chỉ từ một cửa sổ. Kết hợp **trend dài hạn** và **tín hiệu ngắn hạn**, tránh so sánh tháng có 3 scans với tháng có 300 scans nếu không chuẩn hóa population.
+Never conclude from one window alone. Combine **long-term trends** and **short-term signals**, avoiding raw comparisons between a 3-scan month and a 300-scan month without population normalization.
 
-## 5. Chu trình thu thập và biến findings thành tín hiệu xu hướng
+## 5. Lifecycle for Collecting and Turning Findings into Trend Signals
 
 ```mermaid
 flowchart LR
@@ -110,50 +110,50 @@ flowchart LR
     DASH --> EVID["Evidence package + assessment"]
 ```
 
-Pipeline cần lưu **dữ liệu gốc** (có redaction), trạng thái triage và phép tính metric versioned. Một dashboard chỉ có số tổng đã làm tròn mà không truy về underlying records khó audit và không hỗ trợ giải thích xu hướng bất thường.
+Pipelines must preserve **raw data** (redacted as needed), triage states, and versioned metric calculations. Dashboards showing only rounded totals untraceable to underlying records hinder audits and obscure anomalies.
 
-### Những điểm nối quan trọng
+### Key Linkage Points
 
-1. Source commit ↔ scan run: kết quả của chính revision được kiểm.
-2. Rule/tool version ↔ finding: khi rules thay đổi phải nhận diện.
-3. Finding identity ↔ lifecycle: new/reopen/fix/suppress không lẫn nhau.
-4. Fix revision ↔ build/release digest: source fix chưa phải production remediation.
-5. Release digest ↔ runtime: xác định rủi ro đã đi vào hoặc rời khỏi production.
-6. Risk decision ↔ exception expiry: accepted risk không biến mất khỏi exposure tracking.
+1. Source commit ↔ scan run: results match the exact inspected revision.
+2. Rule/tool version ↔ finding: rule changes are explicitly detected.
+3. Finding identity ↔ lifecycle: new/reopen/fix/suppress never collide.
+4. Fix revision ↔ build/release digest: source fixes are not production remediation.
+5. Release digest ↔ runtime: confirms whether risk entered or exited production.
+6. Risk decision ↔ exception expiry: accepted risks never vanish from exposure tracking.
 
-## 6. Thiết kế baseline trước khi vẽ xu hướng
+## 6. Designing Baselines Before Plotting Trends
 
-**Baseline** là mốc được phê duyệt dùng để so sánh. Không nhất thiết là “số finding = 0”; ở hệ thống legacy, baseline có thể chứa debt đã được triage và kế hoạch xử lý.
+A **baseline** is an approved reference point for comparison. It need not mean “0 findings”; in legacy systems, baselines often hold triaged debt with remediation plans.
 
-### Một baseline tốt phải ghi
+### A Good Baseline Must Record
 
-- **Scope:** repositories, directories, languages, branches, services và excluded paths.
-- **Reference point:** commit/tag/release, scan run ID và thời gian.
+- **Scope:** repositories, directories, languages, branches, services, and excluded paths.
+- **Reference point:** commit/tag/release, scan run ID, and timestamp.
 - **Tooling:** engine version, rule/profile version, configuration, severity mapping.
-- **Coverage:** scanned files/LOC hoặc coverage measures phù hợp; skipped/failed targets.
+- **Coverage:** scanned files/LOC or appropriate coverage metrics; skipped/failed targets.
 - **Finding population:** new/open/accepted FP/exceptions, validated risk states.
-- **Ownership:** service/team/assessor, người phê duyệt và deadline.
-- **Integrity:** evidence storage, digest/reference, change-control history.
-- **Comparison policy:** cách so khi rename/move code, rules thay đổi hay repo chia tách.
+- **Ownership:** service/team/assessor, approvers, and deadlines.
+- **Integrity:** evidence storage, digests/references, change-control history.
+- **Comparison policy:** rules for handling code renames/moves, rule updates, or repo splits.
 
-### Legacy baseline vs new-code gate
+### Legacy Baseline vs New-Code Gate
 
-Một team có thể chấp nhận tạm thời 120 validated existing findings ở baseline, đồng thời yêu cầu **không tạo finding nghiêm trọng mới chưa xử lý** trên phần code mới. Nhưng baseline không được dùng để **vĩnh viễn miễn sửa lỗ hổng cũ**: phải có owner, risk evaluation, due dates, ngoại lệ và monitoring riêng.
+A team might temporarily accept 120 validated existing findings in the baseline while prohibiting **new unresolved serious findings** in new code. Yet baselines must never **permanently exempt old flaws**: track owners, risk evaluations, due dates, exceptions, and monitoring separately.
 
-**Không “reset baseline” mỗi khi dashboard đỏ** để làm trend đẹp. Việc thay baseline cần change record với old/new scope, các findings đã migrated, risk decisions và lý do có thể kiểm chứng.
+**Never “reset the baseline” whenever dashboards turn red** to make trends look good. Baseline changes require change records detailing old/new scope, migrated findings, risk decisions, and verifiable reasons.
 
-## 7. Phân biệt stock, flow và trạng thái finding
+## 7. Distinguishing Stock, Flow, and Finding States
 
-Trong phân tích theo thời gian:
+In temporal analysis:
 
-- **Stock** là lượng tồn tại tại một thời điểm: bao nhiêu finding đang OPEN.
-- **Flow** là sự kiện trong một khoảng: new, fixed, reopened, invalidated, newly excluded.
-- **Aging** đo thời gian tồn của từng finding, đặc biệt sau khi được xác minh.
-- **Lead/lag** phản ánh khoảng trễ giữa phát hiện, triage, fix, deploy và verification.
+- **Stock** is the quantity standing at a point in time: how many findings are currently OPEN.
+- **Flow** is events occurring over an interval: new, fixed, reopened, invalidated, newly excluded.
+- **Aging** measures how long each finding persists, especially after confirmation.
+- **Lead/lag** captures delays between detection, triage, fix, deployment, and verification.
 
-### Công thức cân đối backlog
+### Backlog Reconciliation Equation
 
-Nếu quy tắc kế toán trạng thái xác định rõ:
+With unambiguous state-accounting rules:
 
 \[
 \mathrm{Open}_{t} =
@@ -164,38 +164,38 @@ Nếu quy tắc kế toán trạng thái xác định rõ:
 \mathrm{OtherApprovedExits}_{t}
 \]
 
-**OtherApprovedExits** phải được phân loại (false positive, not applicable, chuyển scope, decommission...) và **không tự được gọi “fixed”**. Nếu metric chỉ theo validated open findings, các lần triage từ unverified sang confirmed cũng cần event được hạch toán.
+**OtherApprovedExits** must be categorized (false positive, not applicable, scope shift, decommission...) and **never labeled “fixed.”** If metrics track only validated open findings, transitions from unverified to confirmed must also be accounted as inflow events.
 
-### Ví dụ kiểm toán số lượng
+### Quantity Reconciliation Example
 
-Giả sử chỉ theo dõi **validated open findings** trên cùng tập repositories, với một quy tắc đơn giản không có departures khác ngoài verified fixes:
+Suppose we track only **validated open findings** across the same repository set, with a simplified rule assuming no exits other than verified fixes:
 
-| Tuần | Open đầu kỳ | New | Reopened | Verified fixed | Open cuối kỳ |
+| Week | Starting open | New | Reopened | Verified fixed | Ending open |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 1 | 120 | 18 | 2 | 25 | **115** |
 | 2 | 115 | 27 | 1 | 20 | **123** |
 | 3 | 123 | 8 | 0 | 31 | **100** |
 | 4 | 100 | 12 | 3 | 28 | **87** |
 
-Ví dụ minh họa: sau bốn tuần backlog từ 120 xuống 87, nhưng tuần 2 đã **tăng từ 115 lên 123**. Phải điều tra liệu một release, rule change hay đợt discovery mới gây tăng; không kết luận tự động rằng developer kém hơn ở tuần 2.
+Illustrative insight: over four weeks the backlog falls from 120 to 87, yet Week 2 **rose from 115 to 123**. Investigate whether a release, rule change, or discovery wave drove the spike rather than automatically blaming developers for Week 2.
 
-**Đối soát:** từ dữ liệu trong bảng, tuần 4 bằng `100 + 12 + 3 - 28 = 87`. Nếu số cuối kỳ không khớp, có thể thiếu lifecycle events, duplicate handling hoặc scope drift. Khi không reconcile được, dashboard cần gắn **data-quality warning**, không âm thầm chỉnh số.
+**Reconciliation check:** from table data, Week 4 equals `100 + 12 + 3 - 28 = 87`. If ending counts mismatch, look for missing lifecycle events, duplicate handling bugs, or scope drift. When numbers do not reconcile, flag a **data-quality warning** on the dashboard instead of silently adjusting figures.
 
-## 8. “New”, “Fixed”, “Closed” và “Not observed” không đồng nghĩa
+## 8. “New,” “Fixed,” “Closed,” and “Not Observed” Are Not Equivalent
 
-| Nhãn | Định nghĩa đề xuất | Không nên diễn giải |
+| Label | Suggested definition | Must not be interpreted as |
 | --- | --- | --- |
-| **NEW** | Finding identity chưa xuất hiện trong baseline cùng scope/rule mapping. | Chắc chắn weakness vừa được developer tạo; có thể rule mới tìm ra lỗi cũ. |
-| **CONFIRMED** | Đã có reviewer/evidence xác minh condition là vulnerability. | Exploitability thực tế đã chắc chắn ở mọi môi trường. |
-| **IN_REMEDIATION** | Có fix/mitigation được thực hiện nhưng chưa verified closure. | Đã xử lý xong. |
-| **FIXED_VERIFIED** | Retest trên target revision/release cho thấy condition không còn. | Runtime production cũng đã fix nếu chưa deploy check. |
-| **REOPENED** | Lỗi cũ xuất hiện lại sau closure hoặc evidence mới bác bỏ fix. | Luôn do cùng developer tái tạo lỗi. |
-| **FALSE_POSITIVE** | Finding cụ thể được review là không áp dụng/không đúng. | Rule có thể tắt toàn cục. |
-| **RISK_ACCEPTED/EXCEPTION** | Weakness còn nhưng residual risk được phê duyệt xử lý tạm theo authority. | Lỗi đã được khắc phục. |
-| **NOT_VERIFIED** | Thiếu target, data, scan success, reviewer hoặc retest. | Không có rủi ro. |
-| **NOT_OBSERVED** | Scanner không phát hiện trong run hiện tại. | Đã fix nếu rule/coverage/tool/identity thay đổi. |
+| **NEW** | Finding identity absent from baseline under same scope/rule mapping. | Guaranteed newly coded weakness; a new rule may find an old flaw. |
+| **CONFIRMED** | Reviewer/evidence verified the condition is a vulnerability. | Proven exploitable in every environment. |
+| **IN_REMEDIATION** | Fix/mitigation underway, not yet verified closed. | Completely resolved. |
+| **FIXED_VERIFIED** | Retest on target revision/release confirms condition is gone. | Fixed in production runtime without deploy checks. |
+| **REOPENED** | Prior condition returned post-closure or new evidence refuted fix. | Necessarily reintroduced by the same developer. |
+| **FALSE_POSITIVE** | Specific finding reviewed as inapplicable/incorrect. | Rule can be disabled globally. |
+| **RISK_ACCEPTED/EXCEPTION** | Weakness persists yet residual risk is temporarily approved by authority. | Flaw remediated. |
+| **NOT_VERIFIED** | Missing target, data, scan success, reviewer, or retest. | Zero risk. |
+| **NOT_OBSERVED** | Scanner did not detect in current run. | Fixed if rules/coverage/tool/identity shifted. |
 
-### Vòng đời mẫu
+### Sample Lifecycle
 
 ```mermaid
 flowchart TD
@@ -215,93 +215,93 @@ flowchart TD
     REOPEN --> TRI
 ```
 
-**Lifecycle events phải có timestamp, actor, reason, source run và version.** Không thể dựng đúng xu hướng bằng cách chỉ lưu trạng thái hiện tại của finding mà không lưu lịch sử transitions.
+**Lifecycle events must record timestamp, actor, reason, source run, and version.** Accurate trends cannot be built from current-state tables lacking transition history.
 
-## 9. Stable finding identity: theo dõi một lỗi qua nhiều commits
+## 9. Stable Finding Identity: Tracking One Bug Across Commits
 
-Nếu scanner định danh finding bằng **file path + line number**, một lần format hoặc thêm import có thể biến cùng một issue thành “fixed” và “new” dù code không thay đổi về rủi ro.
+If scanners identify findings by **file path + line number**, reformatting or adding an import turns one unchanged issue into “fixed” and “new” simultaneously despite zero risk change.
 
-### Fingerprint nên xem xét
+### Fingerprints Should Consider
 
-- Repository/module và language/ecosystem.
-- Scanner rule identity, CWE/category mapping, rule version khi cần.
+- Repository/module and language/ecosystem.
+- Scanner rule identity, CWE/category mapping, rule version where needed.
 - Semantic location: function/method/class, source/sink data flow, AST structure.
-- Normalized code context và một fingerprint của data-flow path nếu engine hỗ trợ.
-- Stable resource identifier hoặc AST node thay vì chỉ line number.
-- Triage linkage và merge/split record khi một finding thay đổi identity.
+- Normalized code context and a data-flow path fingerprint if supported by the engine.
+- Stable resource identifiers or AST nodes instead of line numbers alone.
+- Triage linkage and merge/split records when finding identities change.
 
-### Hai trường hợp cần xử lý
+### Two Cases Requiring Handling
 
-**File rename:** `src/legacy/GradeService.java` được chuyển sang `src/grades/GradeService.java`, cùng lỗ hổng SQLi. Fingerprint có thể bảo toàn identity nếu có semantic context; nếu không, reviewer phải ghi **finding equivalence mapping**, tránh fake new/fixed.
+**File rename:** `src/legacy/GradeService.java` moves to `src/grades/GradeService.java` with the same SQLi flaw. Fingerprints preserve identity if semantically grounded; otherwise, reviewers record a **finding equivalence mapping** to prevent fake new/fixed counts.
 
-**Một vulnerability có hai sinks:** Khi refactor tách một unsafe path thành hai entry points, có thể cần **split** thành hai findings có cùng root cause, hoặc giữ one-to-many linkage theo chính sách. Tránh giảm hoặc tăng tổng số chỉ vì thuật toán fingerprint khác.
+**One vulnerability splitting into two sinks:** Refactoring splits one unsafe path into two entry points. Either **split** into two findings sharing a root cause, or retain one-to-many links per policy. Avoid artificial count swings caused solely by fingerprinting mechanics.
 
-**Không tạo fingerprint bằng dữ liệu cá nhân hoặc secrets nguyên văn.** Hash normalized context/paths trong phạm vi truy cập phù hợp; scanner raw traces có thể chứa PII từ source/test fixtures và cần redaction.
+**Never build fingerprints from personal data or plaintext secrets.** Hash normalized contexts/paths under appropriate access controls; raw scanner traces can hold PII from source/test fixtures and require redaction.
 
-## 10. Chốt thời điểm “đã fix”: source, release và runtime
+## 10. Pinpointing “Fixed”: Source, Release, and Runtime
 
-| Milestone | Ví dụ | Kết luận phù hợp |
+| Milestone | Example | Appropriate conclusion |
 | --- | --- | --- |
-| **Fix authored** | Developer commit bản sửa vào branch. | Có candidate fix. |
-| **Fix merged** | Review/CI pass trên protected branch. | Fix nằm trong main theo evidence. |
-| **Fix built** | Artifact digest mới chứa commit và đúng dependencies. | Fix candidate có thể phát hành. |
-| **Fix released** | Approved build được publish/promote. | Fix sẵn cho deployment, chưa chắc đang chạy. |
-| **Fix deployed** | Production dùng new digest/config ở target instances. | Đã triển khai trong phạm vi được xác minh. |
-| **Fix verified** | Targeted retest và security regression trên version đang chạy đạt. | Có cơ sở đóng finding theo scope. |
+| **Fix authored** | Developer commits fix to branch. | Candidate fix exists. |
+| **Fix merged** | Review/CI passes on protected branch. | Fix resides in main per evidence. |
+| **Fix built** | New artifact digest contains commit and exact dependencies. | Releasable fix candidate exists. |
+| **Fix released** | Approved build published/promoted. | Ready for deployment, not yet confirmed running. |
+| **Fix deployed** | Production runs new digest/config on target instances. | Deployed within verified scope. |
+| **Fix verified** | Targeted retest and security regressions pass on running version. | Grounds to close finding within scope. |
 
-**Time to fix in source** và **time to remediate production** là hai chỉ số khác nhau. Nếu issue critical được fix trong một ngày nhưng production chờ triển khai 20 ngày, báo “MTTR = 1 ngày” có thể che rủi ro thực.
+**Time to fix in source** and **time to remediate production** are distinct metrics. If a critical flaw is patched in one day yet production waits 20 days to deploy, reporting “MTTR = 1 day” masks real exposure.
 
-### Release lineage
+### Release Lineage
 
-Một security finding nên có chuỗi: `finding-id → code-fix commit → CI run → artifact digest → release approval → cluster/workload digest → targeted retest result`.
+A security finding should trace: `finding-id → code-fix commit → CI run → artifact digest → release approval → cluster/workload digest → targeted retest result`.
 
-Không cần xem trend “đã sửa” là hoàn chỉnh nếu không xác định được version đang vận hành.
+Never treat a “fixed” trend as complete without confirming which version actually runs in production.
 
-## 11. Tách scanner severity và contextual risk
+## 11. Separating Scanner Severity and Contextual Risk
 
-**Scanner severity** thường dựa trên rule và giả định của công cụ; **organizational risk** cần có thêm business context. Hai trục không nên bị gộp thành một trường không có nguồn gốc.
+**Scanner severity** usually reflects rule defaults and tool assumptions; **organizational risk** incorporates business context. Never collapse both axes into an unattributed single field.
 
-| Thông tin | Ví dụ | Khi theo dõi |
+| Information | Example | When tracking |
 | --- | --- | --- |
-| Tool severity | HIGH, MEDIUM... theo scanner cụ thể. | Versioned mapping, không so raw giữa tools khác schema. |
-| Weakness class | CWE, taint source/sink, insecure API. | Theo dõi nhóm recurring root causes. |
-| Asset criticality | Public auth API vs internal report generator. | Weight/segment theo tác động. |
-| Exposure | Internet-facing, role required, tenant reachability. | Có thể đổi mà source không đổi. |
-| Exploitability | Preconditions, exploit evidence, reachable paths. | Phải ghi confidence và reviewer. |
-| Data sensitivity | PII, bài nộp, điểm, keys. | Ưu tiên hơn style issues. |
-| Mitigation | Segmentation, feature disabled, validation controls. | Chưa phải code fix, cần test effectiveness. |
-| Validated risk | Decision theo policy và risk owner. | Theo dõi open high-risk backlog và SLA. |
+| Tool severity | HIGH, MEDIUM... per specific scanner. | Versioned mapping; never compare raw levels across differing schemas. |
+| Weakness class | CWE, taint source/sink, insecure API. | Track recurring root-cause clusters. |
+| Asset criticality | Public auth API vs internal report generator. | Weight/segment by impact. |
+| Exposure | Internet-facing, required roles, tenant reachability. | Can change without source changing. |
+| Exploitability | Preconditions, exploit evidence, reachable paths. | Record confidence and reviewer. |
+| Data sensitivity | PII, submissions, grades, keys. | Prioritize over style issues. |
+| Mitigation | Segmentation, disabled features, validation controls. | Not a code fix; test effectiveness. |
+| Validated risk | Decision per policy and risk owner. | Track open high-risk backlog and SLAs. |
 
-### Ví dụ
+### Example
 
-Một SAST finding HIGH ở một test helper không có production reachability có thể được triage khác một finding MEDIUM về **cross-tenant data exposure** được manual test xác nhận. Số lượng HIGH thô giảm nhưng số **validated high business risks** tăng là tín hiệu xấu đáng chú ý.
+A HIGH SAST finding in an unreachable test helper differs from a MEDIUM finding on **cross-tenant data exposure** confirmed by manual testing. Raw HIGH counts falling while **validated high business risks** rise is a serious warning sign.
 
-**Không đặt công thức “risk = CVSS × LOC”** để có vẻ khách quan. Cần công bố quy tắc risk scoring, assumptions và trường hợp không thể định lượng.
+**Never invent formulas like “risk = CVSS × LOC”** for false objectivity. Publish explicit risk-scoring rules, assumptions, and non-quantifiable cases.
 
-## 12. Những thước đo nền tảng nên có
+## 12. Foundational Metrics to Track
 
-| Metric | Cách hiểu | Nguy cơ diễn giải |
+| Metric | Meaning | Interpretation pitfalls |
 | --- | --- | --- |
-| **Open backlog** | Số validated/unresolved findings tại snapshot. | Raw backlog phụ thuộc repo size/coverage. |
-| **New findings** | Findings mới được nhận diện trong kỳ, theo fingerprint. | Rule update có thể sinh new findings từ code cũ. |
-| **Verified fixed** | Findings có evidence retest closure trong kỳ. | Chưa chắc production nếu không kiểm deploy. |
-| **Reopened/recurrence** | Weakness quay lại hoặc fix bị regression. | Fingerprint drift gây fake recurrence. |
-| **Finding age** | Tuổi kể từ detection hoặc confirmation, nêu mốc. | Những findings chưa triage cần tính riêng. |
-| **Time to triage** | Từ detection tới validated disposition. | Ticket auto-created không phải human triage. |
-| **Time to verified fix** | Từ detection/confirmation tới verified closure. | Cần ghi target source/prod và censoring. |
-| **Overdue risk findings** | Unresolved findings quá hạn theo risk policy. | Accepted exceptions cần hiển thị riêng. |
-| **False-positive proportion** | Tỷ lệ confirmed false positives trong reviewed sample. | Tắt rule hoặc suppress làm số đẹp giả. |
-| **Coverage and scan health** | % code/assets/rulesets đạt required scan profile. | Mẫu số inventory thiếu. |
-| **New-code risk gate** | Security issues mới chưa được xử lý trong PR/release. | Baseline/PR diff sai sẽ chặn nhầm hoặc bỏ lọt. |
-| **Runtime exposure** | Findings gắn artifact đang chạy. | SAST source không tự map đủ image/runtime. |
+| **Open backlog** | Validated/unresolved findings at snapshot. | Raw backlog varies with repo size/coverage. |
+| **New findings** | Newly identified findings in period by fingerprint. | Rule updates generate “new” findings on old code. |
+| **Verified fixed** | Findings with scoped retest closure in period. | Unsure if production without deploy checks. |
+| **Reopened/recurrence** | Returning weaknesses or fix regressions. | Fingerprint drift creates fake recurrence. |
+| **Finding age** | Age since detection or confirmation (state baseline). | Untriaged findings must be tracked separately. |
+| **Time to triage** | Detection to validated disposition. | Auto-created tickets are not human triage. |
+| **Time to verified fix** | Detection/confirmation to verified closure. | State source vs prod targets and censoring. |
+| **Overdue risk findings** | Unresolved findings past policy deadlines. | Accepted exceptions must display separately. |
+| **False-positive proportion** | Confirmed FPs among reviewed sample. | Disabling rules or suppressing fakes improvement. |
+| **Coverage and scan health** | % code/assets/rulesets meeting required scan profile. | Incomplete inventory denominators. |
+| **New-code risk gate** | Unresolved new security issues in PRs/releases. | Bad baseline/PR diffs mis-block or miss bugs. |
+| **Runtime exposure** | Findings bound to running artifacts. | Source SAST alone misses image/runtime mapping. |
 
-Nên hiển thị **cả số tuyệt đối và tỷ lệ/coverage**. Với critical risk chỉ có một issue cũng có thể cần hành động; tỷ lệ được chuẩn hóa không thay việc xem finding cụ thể.
+Display **both absolute counts and rates/coverage**. Even a single critical risk demands action; normalized rates never replace reviewing critical individual findings.
 
-## 13. Chuẩn hóa số finding: khi nào nên dùng tỷ lệ?
+## 13. Normalizing Finding Counts: When to Use Rates
 
-Một team tăng số lượng repository hoặc quét nhiều thư mục hơn có thể có raw issue count tăng dù **quality per unit** được cải thiện. Nhưng việc chuẩn hóa cũng dễ gây hiểu sai.
+Teams growing repositories or scanning more directories see raw issue counts climb even as **quality per unit** improves. Yet normalization can also mislead.
 
-### Ví dụ metric density
+### Density Metric Example
 
 \[
 \mathrm{FindingDensity} = 
@@ -309,57 +309,57 @@ Một team tăng số lượng repository hoặc quét nhiều thư mục hơn c
 {\mathrm{EligibleScannedKLOC}}
 \]
 
-Trong đó *KLOC* là một nghìn dòng code thuộc **quy tắc đếm đã định**, thường loại generated/vendor code nếu chính sách nêu rõ. Density có ích khi **tooling, rule coverage, languages, code-base composition** tương đối so sánh được.
+Here *KLOC* denotes one thousand lines of code under a **defined counting rule**, typically excluding generated/vendor code if specified by policy. Density works when **tooling, rule coverage, languages, and codebase composition** remain comparable.
 
-### Tại sao KLOC không phải thước đo rủi ro đầy đủ?
+### Why KLOC Is an Incomplete Risk Measure
 
-- Một dòng code sử dụng API sai có thể có blast radius lớn hơn hàng nghìn dòng code khác.
-- Generated code, templates, bytecode, dependencies được tính/loại khác nhau theo tool.
-- Số lượng endpoints, trust boundaries, privileges và business sensitivity không tỷ lệ tuyến tính với LOC.
-- Một team xóa code nguy hiểm có thể khiến denominator nhỏ, density tăng dù absolute risk giảm.
-- Một scanner mới hỗ trợ thêm annotation/framework sẽ tìm nhiều issue hơn trên cùng KLOC.
+- One misapplied API line can have a larger blast radius than thousands of normal lines.
+- Generated code, templates, bytecode, and dependencies are counted/excluded differently across tools.
+- Endpoints, trust boundaries, privileges, and business sensitivity do not scale linearly with LOC.
+- Deleting risky code shrinks the denominator, raising density even as absolute risk drops.
+- A scanner adding framework/annotation support finds more issues per unchanged KLOC.
 
-**Đề xuất thực hành:** báo đồng thời **open high-risk count, new-code introduction rate, verified closure rate, affected critical services, scan coverage** và density khi phù hợp. Luôn ghi denominator/method, không lập bảng xếp hạng nhân viên chỉ bằng “issues per developer”.
+**Practical recommendation:** report **open high-risk counts, new-code introduction rates, verified closure rates, affected critical services, scan coverage**, and density together where useful. Always state denominators/methods, and never rank employees by “issues per developer.”
 
-## 14. Tính age, MTTR, percentile và backlog aging đúng cách
+## 14. Computing Age, MTTR, Percentiles, and Backlog Aging Accurately
 
-Các metrics thời gian đặc biệt quan trọng vì một finding chưa sửa trong sáu tháng có rủi ro và nghĩa vụ khác một finding vừa xuất hiện hôm qua.
+Time-based metrics matter because a flaw unpatched for six months carries different risk and obligations than one introduced yesterday.
 
-### Định nghĩa các mốc thời gian
+### Defining Timestamps
 
-| Mốc | Diễn giải | Không nên thay thế |
+| Milestone | Interpretation | Do not substitute |
 | --- | --- | --- |
-| `first_detected_at` | Lần đầu scanner phát hiện identity trong scope đã định. | Lúc vulnerability được developer tạo ra. |
-| `confirmed_at` | Lúc reviewer xác minh vulnerability và điều kiện áp dụng. | Scan timestamp nếu triage bị trì hoãn. |
-| `assigned_at` | Lúc có owner chịu trách nhiệm xử lý. | Due date. |
-| `fix_merged_at` | Lúc code fix đi vào branch approved. | Production remediation. |
-| `deployed_at` | Lúc new artifact/config hiện diện trong target environment. | Fix verified. |
-| `verified_at` | Lúc assessor/test xác minh vulnerability condition đã xử lý. | Chỉ dựa vào scanner “không thấy nữa”. |
-| `reopened_at` | Lúc condition xuất hiện trở lại hoặc closure bị bác bỏ. | Một finding hoàn toàn mới, nếu identity được giữ. |
+| `first_detected_at` | First time scanner detected identity within scope. | When the developer originally wrote the bug. |
+| `confirmed_at` | When a reviewer verified the vulnerability and applicability. | Scan timestamp if triage was delayed. |
+| `assigned_at` | When an accountable owner was assigned. | Due date. |
+| `fix_merged_at` | When code fix entered approved branch. | Production remediation. |
+| `deployed_at` | When new artifact/config entered target environment. | Fix verified. |
+| `verified_at` | When assessor/test confirmed weakness resolved. | Relying solely on scanner “no longer seen.” |
+| `reopened_at` | When condition recurred or closure was refuted. | Brand-new finding if identity persists. |
 
-**Time to triage** = `confirmed_at - first_detected_at` với findings đã triage. **Time to verified remediation** = `verified_at - first_detected_at` hoặc `verified_at - confirmed_at` theo chính sách; phải công bố điểm bắt đầu. **Time to deploy fix** và **time to verify fix** nên được hiển thị riêng khi có SLA production.
+**Time to triage** = `confirmed_at - first_detected_at` for triaged findings. **Time to verified remediation** = `verified_at - first_detected_at` or `verified_at - confirmed_at` per policy; disclose the start point. Show **time to deploy fix** and **time to verify fix** separately when production SLAs apply.
 
-### Đừng bỏ qua findings chưa đóng
+### Never Ignore Open Findings
 
-Nếu tính **mean time to remediate (MTTR)** chỉ trên findings đã closed, backlog khó nhất chưa được sửa sẽ **biến mất khỏi phép tính**. Đây là **survivorship/censoring bias**: báo MTTR 2 ngày có thể đi cùng 50 findings 180 ngày chưa xử lý.
+Calculating **mean time to remediate (MTTR)** solely across closed findings hides the hardest unresolved backlog. This is **survivorship/censoring bias**: reporting a 2-day MTTR alongside 50 findings sitting open for 180 days.
 
-Vì thế cần kết hợp:
+Combine instead:
 
-- Median/p75/p90 **thời gian sửa các finding đã verified closed** trong kỳ;
-- Median/p90 **current age của open findings**;
-- Số lượng và tỷ lệ **overdue** theo risk tier;
-- Oldest unresolved items và top critical services;
-- Tỷ lệ findings được triage/closed trong policy deadlines trên một **cohort đã đủ thời gian quan sát**.
+- Median/p75/p90 **fix time for verified-closed findings** in the period;
+- Median/p90 **current age of open findings**;
+- Count and percentage **overdue** by risk tier;
+- Oldest unresolved items and top critical services;
+- Percentage triaged/closed within policy deadlines across a **cohort with sufficient observation time**.
 
-Khi muốn phân tích thời gian sống của toàn bộ cohorts, có thể dùng phương pháp **survival analysis với right-censoring** thay cho phép trung bình đơn giản. Đây là kỹ thuật nâng cao, không nhất thiết bắt buộc cho mọi đội; quan trọng là không làm mất những finding chưa đóng.
+To analyze lifetimes across full cohorts, **survival analysis with right-censoring** can replace naive averages. This is an advanced technique, not mandatory for every team; what matters is never erasing unclosed findings.
 
-### Quy tắc timezone
+### Timezone Rules
 
-Lưu timestamps dạng UTC có timezone/offset rõ. Khi so theo ngày làm việc, phải định nghĩa **timezone, ngày nghỉ, business hours và pause policy**. Không tùy ý dừng đồng hồ SLA bằng cách chuyển finding sang “on hold” nếu chưa có quy định được duyệt.
+Store timestamps in UTC with explicit timezone/offsets. When measuring business days, define **timezone, holidays, business hours, and pause policies**. Never pause SLA clocks arbitrarily via “on hold” statuses without approved rules.
 
-## 15. New-code introduction rate và prevention effectiveness
+## 15. New-Code Introduction Rate and Prevention Effectiveness
 
-Một mục tiêu thực dụng là **ngăn weakness mới đi vào protected branch/release**. Có thể tính:
+A practical goal is **preventing new weaknesses from entering protected branches/releases**. Compute:
 
 \[
 \mathrm{IntroductionRate} =
@@ -367,223 +367,223 @@ Một mục tiêu thực dụng là **ngăn weakness mới đi vào protected br
 {\mathrm{EligibleMergedChanges}}
 \]
 
-hoặc tính trên số PR/commit, new code KLOC, thời gian hoặc active services. **Mẫu số lựa chọn khác nhau không thể so sánh trực tiếp**. Nếu dùng PR làm denominator, một PR 3 dòng và một PR 30.000 dòng không có mức exposure tương đương.
+or normalize by PRs/commits, new-code KLOC, time, or active services. **Metrics with different denominators cannot be directly compared.** When normalizing by PRs, a 3-line PR and a 30,000-line PR carry vastly different exposure.
 
-### Những trạng thái quan trọng
+### Key Signals
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| New finding detected trong PR | Có dấu hiệu mới cần review theo diff và baseline. |
-| New finding validated | Điểm yếu mới được xác minh; cần treatment. |
-| New finding fixed trước merge | Prevention gate phát hiện và chặn sớm. |
-| New finding merged với exception | Risk được chấp thuận trong scope, vẫn cần theo dõi. |
-| New finding discovered sau release | Có thể là missed detection do scanner coverage/rules. |
-| New finding caused by rule update | Discovery improvement, không tự là code regression. |
+| New finding detected in PR | New sign needing diff and baseline review. |
+| New finding validated | Confirmed new weakness; needs treatment. |
+| New finding fixed prior to merge | Prevention gate caught and stopped it early. |
+| New finding merged with exception | Risk accepted within scope, still tracked. |
+| New finding discovered post-release | Possible missed detection due to coverage/rules. |
+| New finding caused by rule update | Discovery gain, not automatically a code regression. |
 
-**Lưu cả “detected-and-fixed-before-merge”** để đánh giá hiệu quả shift-left. Nếu chỉ tính issues xuất hiện trong main, một team có quality gate tốt sẽ có số new thấp, nhưng dashboard không thấy các vấn đề đã được ngăn chặn; đó là hai metrics khác nhau.
+**Track “detected-and-fixed-before-merge”** to measure shift-left effectiveness. Measuring only bugs landing in `main` shows low new counts on well-gated teams while hiding how much risk gates prevented; those are two distinct metrics.
 
-### Không dùng số finding như chỉ số thưởng-phạt cá nhân
+### Never Use Finding Counts for Individual Rewards or Penalties
 
-Một team triển khai scan sâu hơn, mở rộng coverage hoặc chủ động khai báo rủi ro có thể có số findings tăng **vì minh bạch hơn**. Dùng raw counts làm mục tiêu thưởng phạt tạo động lực **tắt rules, không scan, suppress hoặc tránh review**. Ưu tiên trends gắn với outcome, context và evidence quality.
+Teams deploying deeper scans, widening coverage, or reporting risks transparently see counts climb **because of better visibility**. Using raw counts punitively incentivizes **disabling rules, skipping scans, suppressing, or avoiding reviews**. Tie trends to outcomes, context, and evidence quality.
 
-## 16. Closure rate và remediation throughput
+## 16. Closure Rate and Remediation Throughput
 
-Số findings “fixed” mỗi tuần giúp đo **năng lực xử lý**, nhưng cần kiểm liệu throughput đang vượt incoming risk hay không.
+“Fixed” findings per week measure **remediation capacity**, yet verify whether throughput outpaces incoming risk.
 
-### Flow comparison
+### Flow Comparison
 
-- **Incoming confirmed**: các validated new findings trong kỳ.
-- **Verified exits**: các findings được retest và đóng đúng scope trong kỳ.
-- **Reopened**: các conditions tái xuất hiện.
-- **Exceptions/other dispositions**: tách khỏi verified fixes.
+- **Incoming confirmed**: newly validated findings in period.
+- **Verified exits**: findings retested and closed in scope during period.
+- **Reopened**: recurring conditions.
+- **Exceptions/other dispositions**: separated from verified fixes.
 
-Một backlog có xu hướng giảm khi **verified exits vượt incoming confirmed + reopened**, với cùng population và không có changes khác bị bỏ qua. Nhưng nếu scanner mất coverage, “new” giảm có thể là tín hiệu xấu.
+A backlog shrinks genuinely when **verified exits exceed incoming confirmed + reopened** across an unchanged population with no dropped coverage. If scanner coverage fell, declining “new” counts are a bad sign.
 
-### Ưu tiên triage và throughput theo risk
+### Prioritizing Triage and Throughput by Risk
 
-| Metric | Lý do |
+| Metric | Reason |
 | --- | --- |
-| Fixed critical/high per period | Xem team có giảm rủi ro lớn hay chỉ đóng low severity dễ sửa. |
-| New critical/high per release | Xem regression trong release critical. |
-| Overdue critical/high | Nhìn risk tồn quá deadline. |
-| Findings at risk of overdue | Chuyển từ báo cáo hậu kiểm sang cảnh báo sớm. |
-| Reopen after closure | Đo độ bền của fixes và kiểm thử. |
-| Production exposure days | Xem risk thực sự tồn tại bao lâu trong deployed artifacts. |
+| Fixed critical/high per period | Checks whether teams cut big risks or just clear easy low-severity items. |
+| New critical/high per release | Watches regressions in critical releases. |
+| Overdue critical/high | Highlights risks past deadlines. |
+| Findings approaching overdue | Shifts from retrospective reporting to early warning. |
+| Reopens after closure | Measures durability of fixes and testing. |
+| Production exposure days | Measures how long risks actually persisted in deployed artifacts. |
 
-**Không gom mọi finding bằng nhau** khi đánh giá risk. Tuy vậy, nếu thiết kế một điểm risk-weighted total, phải ghi **weighting policy/version và cách xử lý missing risk**, không phát biểu con số như một xác suất tấn công.
+**Do not weight all findings equally** when assessing risk. If designing a risk-weighted total score, document the **weighting policy/version and missing-risk handling**, never presenting the score as an attack probability.
 
-## 17. Recurrence: xu hướng lỗi lặp lại và root-cause families
+## 17. Recurrence: Repeat Flaw Trends and Root-Cause Families
 
-**Recurrence** có thể được hiểu ở ít nhất ba cấp:
+**Recurrence** operates at at least three levels:
 
-1. **Same-finding reopen:** đúng condition đã closed xuất hiện lại ở một path/release.
-2. **Same weakness pattern:** finding khác nhưng cùng nhóm CWE/rule trong code mới.
-3. **Systemic recurrence:** cùng root cause do kiến trúc, coding convention, build template, thiếu library an toàn hoặc quy trình review.
+1. **Same-finding reopen:** the exact closed condition reappears on a path/release.
+2. **Same weakness pattern:** a different finding under the same CWE/rule family in new code.
+3. **Systemic recurrence:** shared root cause in architecture, coding conventions, build templates, missing safe libraries, or review gaps.
 
-### Ví dụ với Java/Spring Boot
+### Java/Spring Boot Example
 
-Một finding SQL injection ở `grade-service` được sửa bằng `PreparedStatement`/parameter binding. Vài sprint sau, một service mới lại nối chuỗi SQL từ query parameter. Đó không nhất thiết là **reopened same finding**, nhưng là **recurrence cùng CWE/root-cause family**.
+A SQL injection finding in `grade-service` is fixed with `PreparedStatement`/parameter binding. Sprints later, a new service concatenates SQL from query parameters. That is not a **reopened same finding**, yet is a **recurrence of the same CWE/root-cause family**.
 
-### Phân tích nguyên nhân
+### Root-Cause Analysis
 
-| Tín hiệu | Câu hỏi cần xem | Hướng cải tiến |
+| Signal | Question to examine | Improvement direction |
 | --- | --- | --- |
-| SQL injection patterns lặp | Team thiếu safe query abstraction? | Parameterized query helpers, code review guardrail, focused tests. |
-| Hardcoded secrets xuất hiện nhiều | CI/dev workflow có hướng dẫn secret manager? | Secret-less local workflow, scanners, policy, training. |
-| Authorization findings ở nhiều services | Có shared policy library và threat-model negative tests? | Centralized patterns + per-object authz tests. |
-| Unsafe deserialization tái phát | Third-party input formats và allowed types có được kiểm? | Safe parser/config, strict data contracts. |
-| Scanner suppressions tăng | Rules có nhiều FP hoặc developers né gate? | Tune profile, independent reviews, targeted fixes. |
+| Repeating SQL injection patterns | Does the team lack safe query abstractions? | Parameterized query helpers, code review guardrails, focused tests. |
+| Repeated hardcoded secrets | Do CI/dev workflows guide secret manager usage? | Secret-less local workflows, scanners, policies, training. |
+| Authorization findings across services | Are shared policy libraries and threat-model negative tests present? | Centralized patterns + per-object authz tests. |
+| Recurring unsafe deserialization | Are third-party formats and allowed types constrained? | Safe parsers/configs, strict data contracts. |
+| Rising scanner suppressions | Are rules noisy or are devs dodging gates? | Tune profiles, independent reviews, targeted fixes. |
 
-**Theo dõi recurrence phải phân biệt kỹ thuật sửa lỗi cụ thể và việc học tổ chức.** Nếu cứ đóng cùng một rule mà root cause không đổi, tốc độ xử lý ticket có thể cao nhưng security assurance không tiến bộ.
+**Recurrence tracking must separate individual bug fixes from organizational learning.** Rapidly closing tickets under the same rule without fixing the systemic cause yields high ticket velocity with zero security assurance progress.
 
-## 18. Rule drift, tool drift và detection bias
+## 18. Rule Drift, Tool Drift, and Detection Bias
 
-Một trong những vấn đề lớn nhất của trend monitoring là **sự thay đổi hệ thống đo**:
+One of the biggest pitfalls in trend monitoring is **changes to the measurement instrument**:
 
-| Thay đổi | Dấu hiệu trên dashboard | Diễn giải đúng |
+| Change | Dashboard symptom | Accurate interpretation |
 | --- | --- | --- |
-| **Scanner engine upgrade** | Đột ngột thêm hàng loạt findings. | Có thể do phân tích được flows mới; chưa chắc code kém hơn. |
-| **Rule set expanded** | New issues ở code không đổi. | Discovery coverage tăng, cần tách “newly detected legacy debt”. |
-| **Rule disabled** | Open issues giảm bất thường. | Không được tự tính là fixed. |
-| **Severity remapped** | Critical giảm, High tăng. | Có thể chỉ là taxonomy change. |
-| **Path exclusions added** | Scan LOC giảm và số findings giảm. | Coverage drift, cần phê duyệt và minh bạch. |
-| **Build failed/skipped scan** | Không có report hoặc 0 issues. | NOT VERIFIED, không là security improvement. |
-| **Language/tool support changed** | Java coverage tốt hơn, Kotlin chưa scan. | So sánh theo language cohorts riêng. |
-| **Repository split/merge** | Findings tăng/giảm do chuyển source. | Dùng lineage/canonical IDs, tránh double count. |
-| **Fingerprint algorithm changed** | Nhiều new/fixed cùng ngày. | Data migration/mapping và annotation break in series. |
+| **Scanner engine upgrade** | Sudden surge in findings. | May analyze new flows; code didn't necessarily worsen. |
+| **Rule set expanded** | New issues on unchanged code. | Detection coverage grew; separate “newly detected legacy debt.” |
+| **Rule disabled** | Open issues drop abnormally. | Must never count as fixed. |
+| **Severity remapped** | Critical drops, High climbs. | Likely just a taxonomy change. |
+| **Path exclusions added** | Scanned LOC drops and findings drop. | Coverage drift; requires approval and transparency. |
+| **Build failed/skipped scan** | Missing report or 0 issues. | NOT VERIFIED, never a security improvement. |
+| **Language/tool support changed** | Better Java coverage, Kotlin unscanned. | Compare separate language cohorts. |
+| **Repository split/merge** | Counts jump/drop as source moves. | Use lineage/canonical IDs; avoid double-counting. |
+| **Fingerprint algorithm changed** | Simultaneous spike in new and fixed. | Data migration/mapping and annotate break in series. |
 
-### Quy tắc phân tích interrupted series
+### Interrupted Time-Series Rules
 
-Khi thay engine/ruleset/profile, đánh dấu **measurement break** trên dashboard. Nếu khả thi, chạy scanner cũ và mới trên **cùng source revision và test inputs** để ước lượng mức khác nhau do tool, không làm thay đổi production.
+When engines/rulesets/profiles change, annotate a **measurement break** on dashboards. Where feasible, run old and new scanners against **the exact same source revision and test inputs** to isolate tool-induced deltas without touching production.
 
-Một kết luận có ích có thể là:
+A useful conclusion reads:
 
-> “Tuần 3, số findings tăng 40% sau khi bật rule group mới. Trên 20 repositories giữ nguyên revision, ruleset mới phát hiện thêm các unsafe deserialization patterns. Đây chủ yếu là tăng khả năng phát hiện; số lỗi mới thực sự do code trong tuần cần đánh giá riêng.”
+> “In Week 3, findings rose 40% after enabling a new rule group. Across 20 repositories held at fixed revisions, the new ruleset surfaced additional unsafe deserialization patterns. This primarily reflects expanded detection; actual code-introduced flaws during the week must be evaluated separately.”
 
-Không suy “40% rủi ro tăng” nếu không biết tính duy nhất, validation, exposure và baseline của các nhóm vừa được quét.
+Never claim “risk increased 40%” without knowing uniqueness, validation, exposure, and baselines of newly scanned areas.
 
-## 19. Coverage drift: thiếu dữ liệu nguy hiểm hơn biểu đồ đỏ
+## 19. Coverage Drift: Missing Data Is Worse Than a Red Chart
 
-Một dashboard trend có thể trông tốt chỉ vì scanner không còn đọc được code cần kiểm.
+Trend dashboards can look great simply because scanners stopped reading the code requiring inspection.
 
-### Các loại coverage
+### Coverage Dimensions
 
-| Coverage dimension | Câu hỏi | Ví dụ bằng chứng |
+| Coverage dimension | Question | Evidence example |
 | --- | --- | --- |
-| **Repository coverage** | Repo thuộc scope có scan hợp lệ không? | Repo inventory vs CI scan run list. |
-| **Branch/release coverage** | Main, release tags và protected PRs có scan đúng revision? | Commit IDs, build IDs, scan policy. |
-| **Language coverage** | Scanner hiểu Java/Kotlin/TypeScript/config trong scope không? | Supported-language list, actual analyzed files. |
-| **File/LOC coverage** | Có generated/vendor code hoặc paths excluded không? | Path filters, analyzed LOC, exclusions rationale. |
-| **Rule/category coverage** | Đã bật nhóm rules liên quan threat model chưa? | Rule inventory, CWE mapping và profile version. |
-| **Build-resolution quality** | Bytecode, classpath, dependencies có đủ để SAST phân tích flow không? | Analyzer diagnostics, compilation/semantic analysis logs. |
-| **Scan completion** | Job hoàn tất đúng target, không skip/timeout/license outage? | Exit/run state + evidence integrity. |
-| **Runtime representation** | Scan revision có map tới artifact deployed không? | Source–image digest–deployment lineage. |
+| **Repository coverage** | Do scoped repos run valid scans? | Repo inventory vs CI scan run logs. |
+| **Branch/release coverage** | Are main, release tags, and protected PRs scanned at exact revisions? | Commit IDs, build IDs, scan policies. |
+| **Language coverage** | Does the scanner handle scoped Java/Kotlin/TypeScript/configs? | Supported-language lists, actually analyzed files. |
+| **File/LOC coverage** | Are generated/vendor code or paths excluded? | Path filters, analyzed LOC, exclusion rationales. |
+| **Rule/category coverage** | Are threat-model-relevant rules enabled? | Rule inventory, CWE mapping, profile version. |
+| **Build-resolution quality** | Were bytecode, classpath, and dependencies sufficient for flow analysis? | Analyzer diagnostics, compilation/semantic logs. |
+| **Scan completion** | Did jobs complete target runs without skips/timeouts/license outages? | Exit/run statuses + evidence integrity. |
+| **Runtime representation** | Do scanned revisions map to deployed artifacts? | Source–image digest–deployment lineage. |
 
-### Healthy scan không nhất thiết là “exit code 0”
+### A Healthy Scan Is Not Just “Exit Code 0”
 
-Một scanner process có thể thoát thành công dù **không phân tích được classpath** hoặc không tìm thấy file nào. Tùy tool, các trường như analyzed files/LOC, diagnostics, skipped rules và authenticated source access phải được kiểm riêng. Nếu required coverage không đạt, record cần **UNHEALTHY_SCAN/NOT VERIFIED**, không nhập “0 finding” vào historical time-series.
+A scanner process can exit zero even after **failing to resolve the classpath** or finding zero files. Depending on the tool, inspect analyzed files/LOC, diagnostics, skipped rules, and authenticated source access separately. If required coverage fails, log **UNHEALTHY_SCAN/NOT VERIFIED**—never enter “0 findings” into historical time series.
 
-## 20. So sánh cohorts đúng: apples-to-apples
+## 20. Apples-to-Apples Cohort Comparisons
 
-Nếu tuần 1 quét 2 repositories Java, tuần 2 quét 10 repositories đủ ngôn ngữ và tuần 3 thêm config security rules, một line chart raw count đơn nhất không cho biết code quality đang đi đâu.
+If Week 1 scans 2 Java repos, Week 2 scans 10 polyglot repos, and Week 3 adds config security rules, a single raw-count line chart tells nothing about where code quality is heading.
 
-### Cách làm
+### How to Compare Properly
 
-1. **Định nghĩa cố định cohort**: tập repos/services, rule profile, language, release branch và risk tier.
-2. Giữ **raw total toàn hệ thống** riêng để thể hiện exposure thực.
-3. Dùng **fixed-scope trend** trên cohort ổn định để xem xu hướng code behavior.
-4. Khi mở rộng scope, đánh dấu thời điểm và lập **newly onboarded backlog** riêng.
-5. Dùng **per-service drill-down** để phát hiện một high-risk hotspot bị trung bình chung che.
-6. Nếu cohort được điều chỉnh, công bố mapping old/new và rebaseline có audit.
+1. **Fix a cohort:** stable set of repos/services, rule profile, languages, release branches, and risk tiers.
+2. Track **system-wide raw totals** separately to reflect overall known exposure.
+3. Use **fixed-scope trends** on the stable cohort to monitor coding behavior.
+4. When expanding scope, mark the timestamp and track **newly onboarded backlogs** separately.
+5. Use **per-service drill-downs** so averages do not mask a single high-risk hotspot.
+6. When adjusting cohorts, publish old/new mappings and rebaseline under audit.
 
-### Ví dụ
+### Example
 
-Một security team onboard thêm `grade-worker` vào SAST, thấy thêm 45 warnings. Một biểu đồ toàn hệ thống sẽ tăng. Trong **fixed cohort** của các API đã scan từ trước, findings có thể giảm. Kết luận nên phân biệt:
+Onboarding `grade-worker` to SAST surfaces 45 warnings. System-wide charts spike, while the **fixed cohort** of previously scanned APIs trends downward as fixes verify. Distinguish:
 
-- **Tổng exposure được phát hiện:** tăng vì phạm vi scan mở rộng.
-- **Xu hướng trong cohort cũ:** giảm nếu fixes đã được verified.
-- **Thay đổi thực trên worker mới:** chưa biết vì trước đó không có baseline/coverage.
+- **Total detected exposure:** rose because scan scope expanded.
+- **Trend in existing cohort:** fell as verified fixes landed.
+- **Actual trend on new worker:** unknown yet because no prior baseline/coverage existed.
 
-Không ép một đường trend trả lời cả ba câu hỏi.
+Never force one trend line to answer all three questions.
 
-## 21. Phân tích theo severity, CWE, service và risk hotspots
+## 21. Analyzing by Severity, CWE, Service, and Risk Hotspots
 
-Một trend tổng có thể giảm mạnh vì team sửa hàng trăm code smells nhưng vẫn để **một lỗi authz nghiêm trọng** trong dịch vụ quản lý điểm.
+Aggregate trends can plummet as teams clean up hundreds of code smells while leaving **one critical authorization flaw** inside the grade-management service.
 
-### Các chiều drill-down
+### Drill-Down Dimensions
 
-| Dimension | Insight có giá trị | Anti-pattern |
+| Dimension | Valuable insight | Anti-pattern |
 | --- | --- | --- |
-| **Validated risk tier** | High-risk unresolved trên critical services. | Lấy severity tool làm risk decision. |
-| **CWE/rule family** | Root cause nào tiếp tục được tạo mới. | Gộp rules tương đồng nhưng semantics khác mà không mapping. |
-| **Service/asset criticality** | Vùng có PII/grades/auth đạt deadline không. | Xếp hạng team bằng raw count không xét codebase size. |
-| **Code ownership** | Ai có thể sửa và ai phê duyệt. | Thay team owner rồi đánh “lỗi chuyển đi đã fix”. |
-| **Exposure/release** | Finding nào đã đi vào production. | Chỉ báo branch main. |
-| **Age/SLA** | Những risk kéo dài vượt tolerance. | Chỉ nhìn average age. |
-| **Root-cause cluster** | Chung unsafe library/template hay review gap. | Tạo nhiều ticket lẻ mà bỏ systemic control. |
-| **False positive/unknown** | Tool hiệu quả và review quality. | Dismiss cả rule chỉ vì một case. |
+| **Validated risk tier** | Open high-risk flaws on critical services. | Treating tool severity as risk decisions. |
+| **CWE/rule family** | Which root causes keep recurring. | Merging similarly named rules with different semantics unmapped. |
+| **Service/asset criticality** | Are PII/grades/auth areas meeting SLAs? | Ranking teams by raw count ignoring codebase size. |
+| **Code ownership** | Who fixes and who approves. | Changing team owners and calling transferred bugs “fixed.” |
+| **Exposure/release** | Which findings reached production. | Reporting only on `main`. |
+| **Age/SLA** | Risks persisting past tolerance. | Looking only at average age. |
+| **Root-cause clusters** | Shared unsafe libraries/templates or review gaps. | Filing isolated tickets while ignoring systemic controls. |
+| **False positives/unknowns** | Tool precision and review quality. | Dismissing an entire rule over one case. |
 
-### Pareto và hotspot
+### Pareto and Hotspots
 
-Phân tích nhóm top CWE/repo giúp chọn đầu tư: chẳng hạn quy tắc unsafe deserialization chiếm nhiều validated risk findings trong nhóm upload services. Nhưng “nhóm phát hiện nhiều nhất” không đồng nghĩa “rủi ro lớn nhất”; cần **exposure, exploitability, blast radius và user impact**.
+Top CWE/repo breakdowns guide investment—for instance, unsafe deserialization dominating validated risks in upload services. Yet “most frequent category” ≠ “highest risk”; weigh **exposure, exploitability, blast radius, and user impact**.
 
-## 22. Suppressions, waivers và exceptions phải là dữ liệu trend
+## 22. Suppressions, Waivers, and Exceptions Must Be Trend Data
 
-Một trong những nguy cơ lớn là “dọn dashboard” bằng các thao tác:
+A major hazard is “cleaning dashboards” by:
 
-- Disable rule/profile toàn cục.
-- Exclude file hoặc directory có findings.
-- Mark false positive không có rationale.
-- Tạo exemption vô thời hạn.
-- Dời code sang repo không được scan.
-- Đổi threshold mà không giữ lịch sử.
+- Disabling rules/profiles globally.
+- Excluding files or directories with findings.
+- Marking false positives without rationale.
+- Granting indefinite exemptions.
+- Moving code to unscanned repositories.
+- Raising thresholds without keeping history.
 
-### Các metrics riêng
+### Dedicated Tracking Metrics
 
-| Metric | Cần theo dõi |
+| Metric | What to monitor |
 | --- | --- |
-| **Active suppression count** | Bao nhiêu finding/rule/path bị suppress, trong scope nào. |
-| **New suppressions per period** | Ai tạo, vì sao, approval và risk context. |
-| **Expiring/overdue exceptions** | Những risk không được xử lý có thể bị bỏ quên. |
-| **Accepted residual risk** | Business/risk owner đã duyệt, compensation đã test chưa. |
-| **Rule/global exclusions** | Coverage bị ảnh hưởng bao nhiêu, có owner và policy review? |
-| **Reopened after suppression review** | Chất lượng disposition ban đầu có vấn đề không. |
+| **Active suppression count** | How many findings/rules/paths are suppressed, in what scope. |
+| **New suppressions per period** | Who created them, why, approvals, and risk context. |
+| **Expiring/overdue exceptions** | Unremediated risks risking abandonment. |
+| **Accepted residual risk** | Business/risk owner approvals and whether compensating controls were tested. |
+| **Rule/global exclusions** | Coverage impact, owners, and policy reviews. |
+| **Reopened after suppression review** | Whether initial disposition quality was flawed. |
 
-### Cách biểu diễn dashboard
+### Dashboard Representation
 
-Đừng xóa suppressed findings khỏi mọi biểu đồ. Có thể hiển thị:
+Never erase suppressed findings from all charts. Display:
 
-- **Actionable confirmed backlog**: cần remediation.
-- **Accepted residual exposure**: cần risk review/expiry.
-- **Confirmed false positives**: tín hiệu về precision của scanner.
-- **Unknown/not verified**: cần bổ sung evidence.
-- **Coverage exclusions**: phần hệ thống chưa được kiểm.
+- **Actionable confirmed backlog**: requires remediation.
+- **Accepted residual exposure**: requires risk reviews/expiries.
+- **Confirmed false positives**: signals scanner precision.
+- **Unknown/not verified**: requires supplemental evidence.
+- **Coverage exclusions**: uninspected system areas.
 
-Khi total actionable giảm vì accepted risk tăng, dashboard phải cho thấy rõ **treatment chuyển trạng thái**, không tự kể câu chuyện “security improved”.
+When actionable backlogs fall solely because accepted risk climbs, dashboards must show **risk shifted treatment state**, never claiming “security improved.”
 
-## 23. Quality gates: kiểm code mới và ngăn regression
+## 23. Quality Gates: Checking New Code and Preventing Regressions
 
-Một **quality gate** dùng kết quả static analysis và chính sách để quyết định **pass, hold hoặc fail** tại PR/release. Đối với security assurance, gate phải vừa **ngăn weakness mới** vừa **không làm biến mất rủi ro legacy**.
+A **quality gate** combines static analysis results and policy to decide **pass, hold, or fail** at PR/release. For security assurance, gates must both **block new weaknesses** and **preserve visibility over legacy risk**.
 
-### Ví dụ policy logic
+### Example Policy Logic
 
-| Điều kiện | Quyết định gợi ý | Điều cần kiểm |
+| Condition | Suggested decision | Verification points |
 | --- | --- | --- |
-| New confirmed critical weakness trong PR. | FAIL/HOLD, bắt buộc fix hoặc exception có thẩm quyền nếu được phép. | Rule/fingerprint đúng target, validation đủ. |
-| New tool warning chưa triage, thuộc sensitive path. | HOLD_FOR_REVIEW. | Severity/asset context và scanner confidence. |
-| No new issue, required scan healthy. | Có thể PASS gate này. | Không suy toàn bộ security assurance PASS. |
-| Scan skipped, rule feed unavailable, semantic analysis failed. | NOT VERIFIED / HOLD nếu scan required. | Exit code và coverage metadata. |
-| Legacy backlog tồn trong baseline nhưng có owner và remediation plan. | Giám sát debt riêng, áp deadline. | Không cho baseline tự reset/suppress. |
-| Vulnerability fixed trong PR nhưng image prod còn cũ. | PR gate pass có giới hạn; production finding chưa đóng. | Release/runtime identity. |
-| Exception hết hạn hoặc sai repo/commit scope. | FAIL/HOLD, reapproval/risk review. | Không auto-bypass. |
+| New confirmed critical weakness in PR. | FAIL/HOLD; force fix or authorized exception if allowed. | Rule/fingerprint matches target; sufficient validation. |
+| Untriaged new tool warning on sensitive path. | HOLD_FOR_REVIEW. | Severity/asset context and scanner confidence. |
+| No new issues, required scan healthy. | May PASS this gate. | Never infer total security assurance PASS. |
+| Scan skipped, rule feed down, semantic analysis failed. | NOT VERIFIED / HOLD if scan required. | Exit codes and coverage metadata. |
+| Legacy backlog sits in baseline with owner and fix plan. | Track debt separately, enforce deadlines. | Never allow auto-resetting/suppressing baselines. |
+| Flaw fixed in PR while prod image stays old. | PR gate passes conditionally; prod finding stays open. | Release/runtime identity. |
+| Exception expired or wrong repo/commit scope. | FAIL/HOLD; reapproval/risk review. | Never auto-bypass. |
 
-### Gate không nên chỉ dựa raw issue count
+### Gates Should Not Rely Solely on Raw Issue Counts
 
-Nếu bật rule mới và phát hiện một số issues legacy, có thể cần **tách migration/rebaseline** khỏi **new-code security regression** để tránh block toàn bộ sản phẩm vô thời hạn. Nhưng các issue critical có active exploitation và production exposure phải được **risk triage ngay**, không chờ cleanup để làm dashboard đẹp.
+When enabling a new rule surfaces legacy flaws, **separate migration/rebaselining** from **new-code security regressions** so delivery isn't paralyzed indefinitely. Yet critical flaws with active exploitation and production exposure demand **immediate risk triage** rather than waiting for cleanup.
 
-## 24. CI/CD: thu thập trend evidence từ build
+## 24. CI/CD: Collecting Trend Evidence from Builds
 
-### Ví dụ workflow logic (mẫu khái niệm)
+### Conceptual Workflow Logic Example
 
 ```yaml
 # Illustrative internal policy, NOT a runnable scanner or CI schema.
@@ -615,48 +615,48 @@ static_analysis_pipeline:
     bind_to_build_and_artifact_digest: true
 ```
 
-Đây là **mô hình dữ liệu minh họa**; không chạy trực tiếp trong GitHub Actions, GitLab CI, SonarQube, CodeQL hoặc Semgrep. Mỗi tool có CLI/API và điều kiện gating khác nhau, cần đọc tài liệu đúng phiên bản và kiểm exit/status semantics.
+This is an **illustrative data model**; it does not run directly in GitHub Actions, GitLab CI, SonarQube, CodeQL, or Semgrep. Each tool has distinct CLI/API options and gating semantics; consult version-exact docs and verify exit/status behavior.
 
-### Nguồn thực tế cần lưu
+### Real Artifacts to Retain
 
-- CI run ID, workflow/ref/trigger và source SHA.
-- Tool/analyzer versions, rule profile/config hash, build/classpath diagnostics.
-- Raw SARIF/JSON/vendor-specific report theo cơ chế tool.
-- Số analyzed files/LOC, supported languages và excluded paths.
+- CI run ID, workflow/ref/trigger, and source SHA.
+- Tool/analyzer versions, rule profile/config hashes, build/classpath diagnostics.
+- Raw SARIF/JSON/vendor reports per tool mechanisms.
+- Analyzed file counts/LOC, supported languages, and excluded paths.
 - Finding fingerprint IDs + state transitions + reviewer decisions.
-- Release artifact digest và mapping deployment khi có.
-- Quality-gate policy/decision, permissions, bypass/exception record.
+- Release artifact digests and deployment mappings where available.
+- Quality-gate policies/decisions, permissions, bypass/exception records.
 
-### Chống tampering
+### Anti-Tampering
 
-Một PR không tin cậy không được sửa scanner config để tắt rules hoặc upload giả kết quả **với cùng quyền** mà release gate chấp nhận. Cần protected workflow/policy, trusted execution identity, scoped credentials và validation report provenance theo threat model.
+Untrusted PRs must never edit scanner configs to drop rules or upload forged results **using the same authority** trusted by release gates. Enforce protected workflows/policies, trusted execution identities, scoped credentials, and report provenance validation per threat model.
 
-## 25. SARIF, dữ liệu từ nhiều scanners và mapping rules
+## 25. SARIF, Multi-Scanner Data, and Rule Mapping
 
-**SARIF (Static Analysis Results Interchange Format)** là một định dạng trao đổi kết quả phân tích tĩnh, thường được dùng để đưa findings vào các hệ thống code scanning. Nó giúp lưu rule IDs, locations, fingerprints/partial fingerprints và metadata theo schema được hỗ trợ.
+**SARIF (Static Analysis Results Interchange Format)** is a static analysis interchange format commonly used to feed findings into code-scanning platforms, capturing rule IDs, locations, fingerprints/partial fingerprints, and supported metadata.
 
-### Những cạm bẫy hợp nhất dữ liệu
+### Data-Merging Pitfalls
 
-| Vấn đề | Tác động | Xử lý |
+| Issue | Impact | Handling |
 | --- | --- | --- |
-| CodeQL và Semgrep cùng báo một SQLi. | Double count nếu cộng raw alerts. | Link observations tới một canonical finding khi có validation. |
-| Rule IDs khác nhau nhưng cùng CWE. | Gộp quá rộng nếu chỉ theo CWE. | Review source/sink và semantic context; giữ raw IDs. |
-| Một tool thiếu stable fingerprints. | New/fixed giả khi line numbers đổi. | Fingerprint migration và reviewer linkage. |
-| Severity levels khác nhau. | Dễ diễn giải sai trend HIGH/CRITICAL. | Versioned severity mapping; giữ native severity. |
-| Tool hỗ trợ Java tốt nhưng Kotlin không đủ. | Count thấp bất thường ở Kotlin repo. | Language coverage/unsupported rule metadata. |
-| Baseline được generate theo branch khác. | PR new-code results lệch. | Source revision, merge-base và comparison policy rõ. |
+| CodeQL and Semgrep both flag one SQLi. | Double-counted if summing raw alerts. | Link observations to one canonical finding upon validation. |
+| Different rule IDs yet same CWE. | Over-merging if grouped by CWE alone. | Review source/sink and semantic context; keep raw IDs. |
+| One tool lacks stable fingerprints. | Fake new/fixed churn when line numbers shift. | Fingerprint migration and reviewer linkage. |
+| Different severity scales. | Misinterpreting HIGH/CRITICAL trends. | Versioned severity mapping; retain native severity. |
+| Tool supports Java well yet Kotlin poorly. | Abnormally low counts in Kotlin repos. | Track language coverage/unsupported rule metadata. |
+| Baselines generated on different branches. | Skewed PR new-code results. | Define source revisions, merge-bases, and comparison policies. |
 
-**Không dùng CWE làm duy nhất key dedup:** hai lỗ hổng khác nhau trong hai endpoint có thể cùng CWE; ngược lại một vulnerability có thể được nhiều rules/CWEs mô tả.
+**Never use CWE alone as a deduplication key:** two distinct bugs in two endpoints can share a CWE; conversely, one vulnerability can map to multiple rules/CWEs.
 
-### SARIF là evidence container, không phải assessor
+### SARIF Is an Evidence Container, Not an Assessor
 
-Một report đúng SARIF schema vẫn có thể có sai target, thiếu paths, fake source metadata hoặc false positives. Phải xác minh **provenance, trusted tool run, completeness và disposition**.
+A schema-valid SARIF report can still point to the wrong target, omit paths, carry fake source metadata, or hold false positives. Verify **provenance, trusted tool execution, completeness, and dispositions**.
 
-## 26. Data model theo event sourcing cho finding lifecycle
+## 26. Event-Sourced Data Model for Finding Lifecycles
 
-Muốn dựng lại trạng thái tại thời điểm bất kỳ, nên lưu **các sự kiện có timestamp** thay vì chỉ bảng current findings.
+To reconstruct state at any historical point, store **timestamped events** rather than just a current-findings table.
 
-### Mẫu record
+### Sample Record
 
 ```yaml
 finding:
@@ -690,31 +690,31 @@ finding:
       evidence_ref: "ticket-099"
 ```
 
-Đây là **schema giáo dục**, không là input chính thức của công cụ nào. Digest và IDs là placeholders. Trong hệ thống thật cần có access control, optimistic concurrency/duplicate-event handling, ingestion replay idempotency và audit tamper resistance.
+This is an **educational schema**, not official input for any tool. Digests and IDs are placeholders. Production systems require access controls, optimistic concurrency/duplicate-event handling, idempotent ingestion replays, and audit tamper resistance.
 
-### Event types nên tách
+### Event Types to Keep Separate
 
 `DETECTED`, `CONFIRMED`, `RISK_RECLASSIFIED`, `OWNER_ASSIGNED`, `FIX_STARTED`, `FIX_MERGED`, `DEPLOYED`, `RETEST_PASS`, `RETEST_FAIL`, `CLOSED_VERIFIED`, `REOPENED`, `FALSE_POSITIVE`, `EXCEPTION_APPROVED`, `EXCEPTION_EXPIRED`, `SCOPE_CHANGED`, `RULE_MIGRATED`.
 
-**Không dùng một event `RESOLVED` cho mọi hình thức đóng:** không thể phân biệt fix, false positive, risk acceptance và asset decommission khi làm assurance hoặc phân tích MTTR.
+**Never collapse all closures into a single `RESOLVED` event:** you lose the ability to separate fixes, false positives, risk acceptances, and asset decommissions in assurance and MTTR analyses.
 
-## 27. Từ event log tới chỉ số: ví dụ SQL tổng hợp
+## 27. From Event Logs to Metrics: Weekly Aggregation SQL Example
 
-Giả sử một hệ thống tổng hợp static-analysis findings đã **normalize/deduplicate** các observations và lưu lịch sử dưới bảng `finding_events`:
+Suppose a finding aggregation system **normalizes/deduplicates** observations and stores history in table `finding_events`:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `event_id` | ID duy nhất của lifecycle event, chống ingestion duplicate. |
-| `canonical_finding_id` | Identity của weakness qua các runs. |
+| `event_id` | Unique lifecycle event ID preventing duplicate ingestion. |
+| `canonical_finding_id` | Persistent weakness identity across runs. |
 | `event_type` | CONFIRMED, CLOSED_VERIFIED, REOPENED... |
-| `occurred_at` | Event time có timezone. |
-| `repository` | Repository canonical name. |
-| `scope_id` | Fixed-scope cohort hoặc agreed policy scope. |
-| `scan_run_id` | Nguồn scanner observation nếu event phát sinh từ scan. |
-| `review_ref` | Bằng chứng human triage/retest khi có. |
-| `rule_profile_version` | Phục vụ phân biệt tool/rule drift. |
+| `occurred_at` | Timezone-aware event timestamp. |
+| `repository` | Canonical repository name. |
+| `scope_id` | Fixed-scope cohort or agreed policy scope. |
+| `scan_run_id` | Source scanner observation if triggered by a scan. |
+| `review_ref` | Human triage/retest evidence reference when present. |
+| `rule_profile_version` | Distinguishes tool/rule drift. |
 
-### SQL minh họa theo tuần
+### Illustrative Weekly SQL
 
 ```sql
 -- PostgreSQL illustration.
@@ -740,105 +740,105 @@ GROUP BY 1
 ORDER BY 1;
 ```
 
-### Cách hiểu đúng
+### Interpreting Correctly
 
-- Query đếm **events theo tuần**, không tạo ra `open_as_of_week`; stock cần **replay event stream** hoặc snapshot/temporal query với điểm thời gian và state semantics được xác minh.
-- Nếu một finding được CONFIRMED hai lần do ingestion bug, query đếm sai. Cần **unique constraints/idempotent ingestion** và sửa event lineage.
-- Nếu `CLOSED_VERIFIED` còn bao gồm “accepted FP” hoặc “closed do decommission” thì `verified_fixed` sai. State taxonomy phải tách nguyên nhân.
-- UTC week boundaries và `scope_id` phải phù hợp với dashboard/reporting contract.
-- Nếu finding được reclassified sau khi có approval, cần historical correction/restate policy; không âm thầm sửa số kỳ trước mà không lưu changelog.
+- The query counts **weekly events**, not `open_as_of_week`; stock requires **replaying the event stream** or snapshot/temporal queries with verified timestamps and state semantics.
+- If a finding emits CONFIRMED twice due to an ingestion bug, counts skew. Enforce **unique constraints/idempotent ingestion** and repair event lineage.
+- If `CLOSED_VERIFIED` mixes in “accepted FP” or “closed by decommission,” `verified_fixed` is wrong. State taxonomies must separate exit reasons.
+- UTC week boundaries and `scope_id` must align with the dashboard/reporting contract.
+- If findings are reclassified post-approval, follow a historical correction/restatement policy rather than silently rewriting prior periods without changelogs.
 
-**Không tính trend chỉ bằng cách truy bảng current state rồi nhóm theo ngày `updated_at`**; một record đổi owner hoặc priority hôm nay có thể bị tính nhầm là vulnerability mới hoặc vulnerability được sửa.
+**Never compute trends by querying a current-state table grouped by `updated_at`**; changing an owner or priority today would miscount old items as newly discovered or newly fixed.
 
-## 28. Thiết kế dashboard theo tầng quyết định
+## 28. Designing Dashboards by Decision Tier
 
-Một dashboard tốt phục vụ **những người ra quyết định khác nhau** nhưng dùng chung dữ liệu có thể truy vết.
+Good dashboards serve **distinct decision-makers** from shared, traceable data.
 
-### Tầng 1 – Executive / risk owner
+### Tier 1 – Executive / Risk Owner
 
-| Mục | Hiển thị khuyến nghị | Quyết định hỗ trợ |
+| Item | Recommended view | Decision supported |
 | --- | --- | --- |
-| **Validated high-risk exposure** | Open critical/high theo business criticality, production scope. | Cần bổ sung nguồn lực/containment ở đâu? |
-| **Overdue and exception aging** | Tuổi, hạn, owner, comp control và expiry. | Risk acceptance có còn hợp lệ? |
-| **Coverage confidence** | Tỷ lệ scan profiles healthy, missing sources/regions. | Có đủ thông tin để tin xu hướng không? |
-| **New vs verified fixed** | Theo tháng/quý, fixed cohort và actual scope. | Nợ bảo mật đang tăng hay giảm? |
-| **Recurrence/root causes** | CWE/rule family tái xuất ở critical services. | Đầu tư prevention nào hiệu quả hơn xử lý từng ticket? |
+| **Validated high-risk exposure** | Open critical/high by business criticality, production scope. | Where are added resources/containment needed? |
+| **Overdue and exception aging** | Age, deadlines, owners, compensating controls, expiries. | Are risk acceptances still valid? |
+| **Coverage confidence** | % healthy scan profiles, missing sources/regions. | Is data reliable enough to trust trends? |
+| **New vs verified fixed** | Monthly/quarterly on fixed cohorts and real scope. | Is security debt growing or shrinking? |
+| **Recurrence/root causes** | CWE/rule families repeating in critical services. | Which systemic prevention beats fixing single tickets? |
 
-### Tầng 2 – AppSec / engineering lead
+### Tier 2 – AppSec / Engineering Lead
 
-| Mục | Hiển thị | Hành động |
+| Item | View | Action |
 | --- | --- | --- |
-| PR issues prevented before merge | Count validated new issues fixed trong PR. | Đánh giá shift-left feedback. |
-| New code introduction by CWE | Theo service/owner/risk, có confidence. | Code review, secure abstraction, test coverage. |
-| Time to triage/fix | Median, p90, right-censored backlog. | Xử lý bottleneck review hoặc deployment. |
-| False positive/unknown trends | Theo rule, tool, reviewer, policy. | Tune rules, training, manual validation. |
-| Rule drift and scan failures | Changelog overlays, skipped files/runs. | Sửa scanner configuration/CI pipeline. |
+| PR issues prevented before merge | Count of validated new issues fixed in PRs. | Evaluate shift-left feedback. |
+| New code introduction by CWE | By service/owner/risk with confidence. | Code reviews, safe abstractions, test coverage. |
+| Time to triage/fix | Median, p90, right-censored backlogs. | Clear review or deployment bottlenecks. |
+| False positive/unknown trends | By rule, tool, reviewer, policy. | Tune rules, training, manual validation. |
+| Rule drift and scan failures | Changelog overlays, skipped files/runs. | Fix scanner configs/CI pipelines. |
 
-### Tầng 3 – Developer / service owner
+### Tier 3 – Developer / Service Owner
 
-| Mục | Hiển thị | Hành động |
+| Item | View | Action |
 | --- | --- | --- |
-| Own actionable findings | Finding ID, method, evidence, proposed safe fix. | Tạo PR và regression tests. |
-| New issues in current diff | Fingerprint + baseline comparison. | Ngăn merge high-risk patterns. |
-| Affected paths and releases | Commit/source → image digest → workload. | Xác định đã fix prod chưa. |
-| Retest status | Last scan/reviewer, targeted vulnerability result. | Closure hoặc cần bổ sung proof. |
-| Exception deadlines | Temporary mitigations và review dates. | Tránh bypass kéo dài. |
+| Own actionable findings | Finding ID, method, evidence, suggested safe fix. | Submit PRs and regression tests. |
+| New issues in current diff | Fingerprint + baseline comparison. | Block merging high-risk patterns. |
+| Affected paths and releases | Commit/source → image digest → workload. | Confirm whether production is fixed. |
+| Retest status | Latest scan/reviewer, targeted test results. | Closure or gathering missing proof. |
+| Exception deadlines | Interim mitigations and review dates. | Prevent lingering bypasses. |
 
-### Thiết kế drill-down
+### Drill-Down Design
 
-Một thẻ “open high risk: 12” nên cho phép truy từ **12 canonical finding IDs → validated evidence → owner → target revision → risk decision → runtime scope → remediation status**, thay vì chỉ mở trang scanner raw alert.
+An “open high risk: 12” card should drill straight from **12 canonical finding IDs → validated evidence → owner → target revision → risk decision → runtime scope → remediation status**, instead of dropping users onto a raw scanner alert dump.
 
-**Không dùng badge màu hoặc ranking thiếu căn cứ để tạo cảm giác chắc chắn.** Cần thể hiện rõ khi scanner coverage thiếu, sản phẩm chỉ ở staging hoặc scan result chưa được validated.
+**Avoid colored badges or arbitrary rankings that manufacture false certainty.** Highlight missing scanner coverage, staging-only status, or unvalidated scan results explicitly.
 
-## 29. Biểu đồ nào phù hợp với loại xu hướng nào?
+## 29. Matching Chart Types to Trend Questions
 
-| Loại biểu đồ | Dữ liệu | Điều nên nhìn | Điều nên tránh |
+| Chart type | Data | What to look for | What to avoid |
 | --- | --- | --- | --- |
-| **Line** | Open risk backlog tại snapshot theo tuần. | Hướng và biến động qua thời gian. | Kết luận chỉ từ một điểm spike. |
-| **Stacked area/bar** | Backlog theo validated risk tier. | Phần critical/high có giảm không. | Đánh đồng mọi severity. |
-| **Bar – new vs verified fixed** | Lifecycle flows theo kỳ. | Incoming vs remediation throughput. | Dùng khác cohort/mốc thời gian. |
-| **Aging distribution/boxplot** | Tuổi open findings theo risk/service. | Long tail và outliers. | Chỉ dùng mean. |
-| **Cumulative flow** | Confirmed, in remediation, verified closed. | Bottlenecks và tiến độ xử lý. | Không định nghĩa state transitions. |
-| **Cohort table** | PR/release cohorts và 7/30/90-day status. | Closure/fix effectiveness theo cohort. | Coi cohort chưa đủ tuổi là thất bại. |
-| **Heatmap** | CWE × service/risk tier theo thời gian. | Recurrent patterns và hotspots. | Dùng color thay thông tin thực. |
-| **Coverage vs finding count** | Scan population + findings cùng thời gian. | Phát hiện giảm do thiếu scan. | Chỉ nhìn đường findings. |
-| **Annotated timeline** | Rule upgrades, major releases, rebaseline events. | Giải thích change points. | Gắn mọi spike cho developers. |
+| **Line** | Open risk backlog at weekly snapshots. | Direction and volatility over time. | Concluding from a single spike. |
+| **Stacked area/bar** | Backlog by validated risk tier. | Whether critical/high layers shrink. | Equating all severities. |
+| **Bar – new vs verified fixed** | Lifecycle flows per period. | Incoming vs remediation throughput. | Mixing cohorts/time bases. |
+| **Aging distribution/boxplot** | Age of open findings by risk/service. | Long tails and outliers. | Using mean alone. |
+| **Cumulative flow** | Confirmed, in remediation, verified closed. | Bottlenecks and processing throughput. | Undefined state transitions. |
+| **Cohort table** | PR/release cohorts and 7/30/90-day statuses. | Cohort-level closure/fix effectiveness. | Judging immature cohorts as failures. |
+| **Heatmap** | CWE × service/risk tier over time. | Recurrent patterns and hotspots. | Using colors without real values. |
+| **Coverage vs finding count** | Scan population + findings over time. | Detecting drops caused by missing scans. | Viewing finding curves alone. |
+| **Annotated timeline** | Rule upgrades, major releases, rebaselines. | Explaining step-change points. | Blaming every spike on developers. |
 
-### Thông tin đi kèm tối thiểu
+### Minimum Accompanying Metadata
 
-Mỗi biểu đồ cần mô tả: **time window, cohort, numerator/denominator, severity/risk mapping, scanner versions/profile, coverage health, data refresh timestamp và known limitations**. Nếu export cho audit, lưu definition/query/version cùng artifact evidence.
+Every chart must disclose: **time window, cohort, numerator/denominator, severity/risk mapping, scanner versions/profile, coverage health, data refresh timestamp, and known limitations**. When exporting for audits, save definitions/queries/versions alongside evidence artifacts.
 
-## 30. Trend anomalies: cảnh báo thay đổi có ý nghĩa
+## 30. Trend Anomalies: Alerting on Meaningful Shifts
 
-Một monitoring program không nên chỉ kiểm “số finding vượt 100” cho mọi dịch vụ. Có nhiều tín hiệu nguy hiểm:
+A monitoring program should check more than “findings > 100” across all services. Dangerous signals include:
 
-- New critical findings xuất hiện ở `identity-api` hoặc `grade-service` sau release.
-- **Overdue high-risk** tăng dù tổng backlog giảm.
-- Reopened findings cùng CWE tăng trên nhiều services.
-- Scanner không chạy trong vài ngày và chart “0 new” trông đẹp hơn.
-- Rule suppression/exclusion tăng đột ngột sau khi bật quality gate.
-- Số tool findings giảm mạnh đồng thời analyzed LOC giảm.
-- Trong một cohort mới, time-to-triage p90 tăng liên tục.
-- Số production-exposed weaknesses giữ nguyên dù code fixes trên main được merge đều.
+- New critical findings appearing in `identity-api` or `grade-service` post-release.
+- **Overdue high-risk** rising even as overall backlog shrinks.
+- Reopened findings under the same CWE increasing across services.
+- Scanner failing to run for days while “0 new” charts look prettier.
+- Sudden jump in rule suppressions/exclusions right after enabling quality gates.
+- Sharp drop in tool findings coinciding with falling analyzed LOC.
+- In a new cohort, p90 time-to-triage rising steadily.
+- Production-exposed weaknesses staying flat despite steady merges on `main`.
 
-### Một alert contract minh họa
+### Illustrative Alert Contract
 
-> **TRND-ALERT-01:** Nếu có ít nhất một *validated critical* new finding trong protected release được đánh giá, tạo alert cho service owner/AppSec trong quy trình đã duyệt. Nếu required scan coverage/engine diagnostics thiếu, tạo **sensor-health alert** riêng; không tự biến thiếu scan thành “0 critical”.
+> **TRND-ALERT-01:** If at least one *validated critical* new finding appears in an evaluated protected release, alert the service owner/AppSec via approved workflows. If required scan coverage/engine diagnostics are missing, emit a separate **sensor-health alert**; never convert missing scans into “0 critical.”
 
-Một alert khác có thể dành cho **error budget của remediation SLA** hoặc **exception expiry**. Không chọn thresholds phổ quát từ ví dụ; phải căn cứ business criticality, alert fatigue, on-call capacity, false-positive burden và quy định tổ chức.
+Other alerts can target **remediation SLA error budgets** or **exception expiries**. Never copy universal thresholds from examples; calibrate by business criticality, alert fatigue, on-call capacity, false-positive load, and organizational rules.
 
-### Thống kê có ích nhưng cần cẩn trọng
+### Useful Statistics Requiring Caution
 
-- **Moving average/median:** giảm nhiễu ngắn hạn; có thể che spike critical.
-- **Rate of change:** hữu ích để phát hiện sudden change; phải xem mẫu số và cohort.
-- **Change point detection/control charts:** hỗ trợ nhận diện thay đổi so với baseline; giả định về quá trình sinh dữ liệu có thể không phù hợp khi rule/tool thay đổi.
-- **Forecast backlog:** có thể hỗ trợ capacity planning; không hứa “đến ngày X sẽ hết lỗ hổng” nếu incoming rate/scan scope biến động.
+- **Moving average/median:** smooths short-term noise; can hide critical spikes.
+- **Rate of change:** spots sudden shifts; verify denominators and cohorts.
+- **Change-point detection/control charts:** detect deviations from baselines; data-generation assumptions fail when tools/rules change.
+- **Backlog forecasting:** assists capacity planning; never promise “zero bugs by date X” if incoming rates or scan scopes fluctuate.
 
-**Critical security event không cần đợi statistical significance** nếu có evidence rõ. Thống kê là công cụ ưu tiên điều tra, không thay threat context và human decision.
+**Critical security events do not wait for statistical significance** when evidence is clear. Statistics prioritize investigation; they never replace threat context and human judgment.
 
-## 31. Đưa Java/Spring Boot SAST vào vòng phản hồi xu hướng
+## 31. Feeding Java/Spring Boot SAST into the Trend Loop
 
-### Ví dụ code gây dấu hiệu injection
+### Code Pattern Triggering Injection Signals
 
 ```java
 // Demonstration of an unsafe coding pattern.
@@ -850,9 +850,9 @@ public List<Map<String, Object>> search(@RequestParam String studentId) {
 }
 ```
 
-Một Java SAST analyzer hiểu taint source và SQL sink có thể cảnh báo injection. Nhưng việc scanner phát hiện hay không **phụ thuộc engine/ruleset, code semantics, classpath và configuration**.
+A Java SAST analyzer modeling taint sources and SQL sinks can warn on injection. Yet whether a scanner catches it **depends on engine/ruleset, code semantics, classpath, and configuration**.
 
-### Ví dụ cải thiện
+### Improved Example
 
 ```java
 // Illustrative excerpt; actual service must enforce subject/tenant scope.
@@ -869,510 +869,510 @@ public List<Map<String, Object>> search(@RequestParam String studentId) {
 }
 ```
 
-Đây là **đoạn trích minh họa**, không phải class độc lập để biên dịch trực tiếp: `jdbcTemplate`, `trustedPrincipal` và `authorization` là dependencies do ứng dụng định nghĩa/cấp tin cậy. **Tenant ID phải đến từ authenticated context được xác minh**, không dùng request parameter do client tự khai. Parameter binding giảm SQLi, nhưng phải kiểm object-level authorization riêng.
+This is an **illustrative excerpt**, not a standalone compilable class: `jdbcTemplate`, `trustedPrincipal`, and `authorization` are application-defined/trusted dependencies. **Tenant ID must come from verified authenticated context**, never client-supplied request parameters. Parameter binding reduces SQLi, while object-level authorization must be checked separately.
 
-### Theo dõi tiến bộ đúng
+### Tracking Progress Properly
 
-1. Run ở commit C1 có một validated SQLi finding.
-2. Developer tạo fix C2; SAST ở C2 không còn pattern.
-3. Unit/integration test kiểm input injection an toàn, negative tenant access test.
-4. Release R2 chứa C2, image digest khác R1; production thực sự dùng R2.
-5. Targeted retest tại R2 đạt; finding chuyển `CLOSED_VERIFIED`.
-6. Đưa verified closure vào time-series theo `verified_at`, không theo lúc developer khởi tạo PR.
-7. Theo dõi CWE-89 recurrence ở các services mới để quyết định có cần secure query abstraction hoặc review rule.
+1. Run at commit C1 surfaces one validated SQLi finding.
+2. Developer creates fix C2; SAST on C2 drops the pattern.
+3. Unit/integration tests verify safe injection handling and negative cross-tenant access.
+4. Release R2 includes C2 with a different image digest from R1; production runs R2.
+5. Targeted retest on R2 passes; finding moves to `CLOSED_VERIFIED`.
+6. Record verified closure in time series by `verified_at`, not when the PR opened.
+7. Monitor CWE-89 recurrence across newer services to decide if secure query abstractions or review rules are needed.
 
-**Một PR làm biến mất line number của finding** không chứng minh code đã sửa; xem data-flow context và tests.
+**A PR making a line number vanish** does not prove code is fixed; inspect data-flow context and tests.
 
-## 32. Static analysis có giới hạn với logic nghiệp vụ
+## 32. Static Analysis Limits on Business Logic
 
-Trong hệ thống học tập, *broken object-level authorization* ở quản lý điểm có thể tồn tại dù không có SAST finding: API nhận `gradeId`, service load record hợp lệ và trả data, nhưng không kiểm **giáo viên có phụ trách lớp của bản ghi đó hay không**.
+In a learning platform, *broken object-level authorization* in grade management can exist with zero SAST findings: the API accepts `gradeId`, the service loads a valid record and returns data, yet fails to check **whether the teacher is assigned to that record's class**.
 
-### Không thể chỉ dựa vào SAST trend
+### Cannot Rely on SAST Trends Alone
 
-| Security requirement | SAST hỗ trợ được gì? | Cần thêm bằng chứng |
+| Security requirement | How SAST helps | Additional evidence required |
 | --- | --- | --- |
-| Cross-tenant authorization | Có thể tìm thiếu auth annotations/hardcoded bypass patterns. | Role/tenant/object negative integration tests. |
-| JWT audience/issuer validation | Có thể flag insecure API misuse/config patterns. | Protocol/config tests và invalid token tests. |
-| Data privacy/PII handling | Có thể phát hiện log taint flows hoặc secrets. | Data mapping, retention/access tests, log review. |
-| SQL injection | Taint analysis cho source→sink. | Runtime parameter binding/negative tests. |
-| Rate limiting/DoS | Có thể tìm unbounded operations. | Load/stress/backpressure/observability tests. |
-| Unsafe file upload | Có thể nhận diện path concatenation, parser misuse. | Storage authorization, sanitization, malware flow, size limits. |
+| Cross-tenant authorization | Can spot missing auth annotations/hardcoded bypasses. | Role/tenant/object negative integration tests. |
+| JWT audience/issuer validation | Can flag insecure API misuse/config patterns. | Protocol/config tests and invalid token tests. |
+| Data privacy/PII handling | Can detect log taint flows or secrets. | Data mapping, retention/access tests, log reviews. |
+| SQL injection | Source→sink taint analysis. | Runtime parameter binding/negative tests. |
+| Rate limiting/DoS | Can spot unbounded operations. | Load/stress/backpressure/observability tests. |
+| Unsafe file upload | Can detect path concatenation, parser misuse. | Storage authorization, sanitization, malware flows, size limits. |
 
-### Assurance takeaway
+### Assurance Takeaway
 
-Khi static-analysis findings giảm, chỉ có thể nói **“patterns được engine/ruleset đo đã thay đổi theo phương pháp xác định”**. Để claim hệ thống đáp ứng security objectives, cần ghép với **DAST, SCA, authorization tests, configuration assessment, threat modeling và production evidence** theo rủi ro.
+When static-analysis findings decline, you can only say **“patterns measured by the engine/ruleset shifted under the defined method.”** To claim the system meets security objectives, pair with **DAST, SCA, authorization tests, configuration assessments, threat modeling, and production evidence** proportional to risk.
 
-## 33. Trend review meeting: từ dashboard tới quyết định
+## 33. Trend Review Meetings: From Dashboards to Decisions
 
-Một buổi review không nên chỉ đọc dashboard và yêu cầu “giảm số đỏ”. Thay vào đó đi theo thứ tự:
+Reviews should not just read charts and demand “cut the red numbers.” Follow this order:
 
-1. **Trustworthiness check:** scans có healthy, rule versions và asset coverage đúng không?
-2. **Headline risk:** có validated critical/high production exposures, new or overdue?
-3. **Change attribution:** biến động do code, scope, scanner upgrade, false-positive/exception hoặc regression?
-4. **Root cause:** CWE/service nào tái diễn, có systemic fix không?
-5. **Response decisions:** prioritize patch/code fix, rule tuning, negative test, staffing, owner/escalation.
-6. **Risk acceptance:** chưa sửa được có approver, compensation, expiry và monitoring không?
-7. **Evidence:** quyết định gắn scan runs, findings, source and runtime releases, retests.
-8. **Follow-up:** owner, deadline, metric/quality gate change, reassessment trigger.
+1. **Trustworthiness check:** are scans healthy, rule versions accurate, and asset coverage complete?
+2. **Headline risk:** any validated critical/high production exposures, new or overdue?
+3. **Change attribution:** did shifts come from code, scope, scanner upgrades, false positives/exceptions, or regressions?
+4. **Root cause:** which CWEs/services recur, and are systemic fixes viable?
+5. **Response decisions:** prioritize patches/fixes, rule tuning, negative tests, staffing, owners/escalation.
+6. **Risk acceptance:** do unfixed items have approvers, compensating controls, expiries, and monitoring?
+7. **Evidence:** tie decisions to scan runs, findings, source/runtime releases, and retests.
+8. **Follow-up:** owners, deadlines, metric/gate adjustments, reassessment triggers.
 
-### Không dùng họp để tự thay kết quả assessment
+### Do Not Use Meetings to Rewrite Assessment Results
 
-Một nhóm có thể quyết định **chấp nhận rủi ro tạm thời** cho một finding, nhưng không biến trạng thái technical assessment **FAIL thành PASS**. Báo cáo vẫn cần phân biệt **weakness còn tồn tại, risk accepted, remediation progress và residual risk**.
+A team may decide to **temporarily accept risk** on a finding, yet cannot flip a technical assessment from **FAIL to PASS**. Reports must keep **remaining weaknesses, accepted risks, remediation progress, and residual risk** distinct.
 
-## 34. Trend monitoring control và measurement contract
+## 34. Trend Monitoring Controls and Measurement Contracts
 
-Mỗi metric nên có **measurement contract** để dashboard không tùy ý thay định nghĩa.
+Each metric needs a **measurement contract** so dashboards cannot arbitrarily redefine terms.
 
-### Ví dụ cho metric “Open confirmed high risk”
+### Example for Metric “Open Confirmed High Risk”
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 | --- | --- |
 | Metric ID | `MET-SA-OPEN-HIGH-v1` |
-| Purpose | Đo tồn đọng các validated high-risk vulnerabilities. |
-| Scope | Protected release artifacts của services T1/T2 đã onboard scan. |
-| Time basis | Snapshot cuối ngày theo UTC. |
-| Identity | Canonical finding identity theo `semantic-v2`. |
-| Included statuses | CONFIRMED/IN_REMEDIATION và REOPENED chưa verified closure. |
-| Included risks | Organizational risk HIGH/CRITICAL theo policy version. |
-| Exclusions | Non-applicable/validated FP, nhưng phải report riêng. |
-| Exceptions | Hiển thị accepted risk riêng; không xóa im lặng. |
-| Coverage requirement | Required scan profile healthy trên toàn scope hoặc gắn data-quality flag. |
+| Purpose | Measure backlog of validated high-risk vulnerabilities. |
+| Scope | Protected release artifacts of onboarded T1/T2 services. |
+| Time basis | End-of-day UTC snapshot. |
+| Identity | Canonical finding identity per `semantic-v2`. |
+| Included statuses | CONFIRMED/IN_REMEDIATION and REOPENED awaiting verified closure. |
+| Included risks | Organizational risk HIGH/CRITICAL per policy version. |
+| Exclusions | Non-applicable/validated FP, reported separately. |
+| Exceptions | Accepted risks shown separately; never silently deleted. |
+| Coverage requirement | Required scan profile healthy across scope or flagged for data quality. |
 | Source of truth | Finding event store + release/runtime inventory + approved risk decisions. |
 | Owner | AppSec measurement owner, security assurance reviewer. |
-| Change process | Metric schema/version, baseline mapping, backfill/restate log. |
+| Change process | Metric schema/version, baseline mapping, backfill/restatement log. |
 
-### Vì sao cần versioning?
+### Why Is Versioning Needed?
 
-Nếu quý 4 bắt đầu tính cả code từ mobile app, trong khi quý 3 chỉ Java backend, dashboard “tăng gấp đôi” có thể chủ yếu do **measurement scope**. Việc đổi metric definition nên tạo **v2**, annotate series break và giải thích các giai đoạn không tương đương.
+If Q4 starts including mobile app code while Q3 covered only Java backends, dashboards “doubling” may stem mostly from **measurement scope**. Changing metric definitions should increment to **v2**, annotate series breaks, and warn against comparing incomparable periods.
 
-## 35. Xây evidence package để assessor xác minh xu hướng
+## 35. Building an Evidence Package for Assessors to Verify Trends
 
-Một claim “tỷ lệ critical security findings giảm 30%” cần được hỗ trợ bằng dữ liệu đủ để người khác hiểu **30% được tính từ số gì và vì sao giảm**.
+A claim that “critical security findings fell 30%” needs backing data showing **what 30% was calculated from and why it dropped**.
 
-| Evidence | Mục đích | Giới hạn cần ghi |
+| Evidence | Purpose | Limitations to note |
 | --- | --- | --- |
-| **Metric specification** | Định nghĩa numerator, denominator, statuses và scope. | Version drift. |
-| **Asset/source inventory** | Xác định population và owner. | Missing/shadow repos hoặc services. |
-| **Scan run lineage** | Run ID, source SHA, tool/ruleset, analyzed files và build. | Engine coverage và failures. |
-| **Raw reports** | Căn cứ từng finding ban đầu. | Có thể chứa false positives/secret paths. |
-| **Canonical finding map** | Dedupe, fingerprint migration và merge/split. | Human mapping uncertainty. |
-| **Triage history** | Confirm/FP/risk, reviewer và justification. | Decision bias, timeliness. |
-| **Fix/deploy mapping** | Commit, artifact digest, deployed workloads. | Partial deployment, long-tail DR/worker. |
-| **Retest results** | Vulnerability condition không còn trong target. | Chỉ đúng các tests/scope được đánh giá. |
-| **Exceptions/suppressions** | Những risks chưa sửa và các phần bị loại. | Expiry, scope và compensating controls. |
-| **Calculation query/export** | Cách tính chart, filters, timezone, snapshot. | Missing-data/censoring. |
-| **Change annotations** | Tool/profile/rule/organization/scope changes. | Attribution có thể chưa chắc chắn. |
-| **Review decisions** | Owner, actions, approvals, outcomes và follow-up. | Decision không thay proof of fix. |
+| **Metric specification** | Defines numerator, denominator, statuses, scope. | Version drift. |
+| **Asset/source inventory** | Establishes population and owners. | Missing/shadow repos or services. |
+| **Scan run lineage** | Run ID, source SHA, tool/ruleset, analyzed files, build. | Engine coverage and failures. |
+| **Raw reports** | Initial basis for each finding. | May contain FPs/secret paths. |
+| **Canonical finding map** | Dedup, fingerprint migrations, merges/splits. | Human mapping uncertainty. |
+| **Triage history** | Confirm/FP/risk, reviewers, justifications. | Decision bias, timeliness. |
+| **Fix/deploy mapping** | Commits, artifact digests, deployed workloads. | Partial deployments, long-tail DR/workers. |
+| **Retest results** | Weakness condition absent in target. | Valid only for tested cases/scope. |
+| **Exceptions/suppressions** | Unpatched risks and excluded items. | Expiries, scope, compensating controls. |
+| **Calculation queries/exports** | Chart logic, filters, timezones, snapshots. | Missing-data/censoring. |
+| **Change annotations** | Tool/profile/rule/org/scope shifts. | Attribution uncertainty. |
+| **Review decisions** | Owners, actions, approvals, outcomes, follow-ups. | Decisions do not replace proof of fix. |
 
-### Chuỗi chứng cứ tối thiểu
+### Minimum Evidence Chain
 
-**Claim → metric definition → population → scan runs → canonical findings → triage → fixes/deploy/retest → computed series → reviewer conclusion.**
+**Claim → metric definition → population → scan runs → canonical findings → triage → fixes/deploy/retests → computed series → reviewer conclusion.**
 
-Evidence phải **đủ mới, đúng release, toàn vẹn, có thể tái tính** và tránh phơi lộ PII/credentials/source code ngoài quyền. Một ảnh PNG của dashboard thiếu query/time window và scan coverage không đủ cho assurance claim mạnh.
+Evidence must be **fresh, release-exact, tamper-evident, recomputable**, and guard PII/credentials/source against unauthorized exposure. A PNG dashboard screenshot lacking query, time window, and scan coverage cannot support a strong assurance claim.
 
-## 36. Design, implementation và operating effectiveness của control
+## 36. Design, Implementation, and Operating Effectiveness of Controls
 
-| Lớp assessment | Câu hỏi | Evidence |
+| Assessment layer | Question | Evidence |
 | --- | --- | --- |
-| **Design effectiveness** | Chính sách trend monitoring có đo các rủi ro/controls quan trọng, hạn và completeness không? | Risk model, approved metric contracts, scan baseline/coverage design. |
-| **Implementation effectiveness** | Pipeline thực sự ingest đúng runs, dedup và tính trends đúng không? | Ingestion/reconciliation tests, config/rule versions, query review. |
-| **Operating effectiveness** | Theo thời gian, coverage và quality gates có chạy, findings/alerts được xử lý không? | Run histories, data-quality flags, alerts, meeting decisions, retest records. |
+| **Design effectiveness** | Do trend monitoring policies measure key risks/controls, deadlines, and completeness? | Risk models, approved metric contracts, scan baseline/coverage design. |
+| **Implementation effectiveness** | Does the pipeline actually ingest right runs, dedup, and compute trends accurately? | Ingestion/reconciliation tests, config/rule versions, query reviews. |
+| **Operating effectiveness** | Over time, do coverage and quality gates run, and are findings/alerts acted upon? | Run histories, data-quality flags, alerts, meeting decisions, retest records. |
 
-Ví dụ, một policy nói “scan mỗi PR và cảnh báo critical findings” có thể **PASS về thiết kế** nhưng **FAIL về vận hành** nếu 40% pull requests bypass scan. Một dashboard cho thấy backlog giảm cũng không thể bù một **required scan coverage gap** trong kỳ.
+For instance, a policy saying “scan every PR and alert on critical findings” can **PASS design** yet **FAIL operating** if 40% of pull requests bypass scans. A dashboard showing shrinking backlogs cannot offset a **required scan coverage gap** in the period.
 
-## 37. Baseline security controls cho theo dõi xu hướng
+## 37. Baseline Security Controls for Trend Monitoring
 
-Các mã `SA-TR-01` đến `SA-TR-20` là **mã ví dụ nội bộ phục vụ học tập**, không là định danh điều khoản của NIST, OWASP, ISO hay một sản phẩm scanner.
+Codes `SA-TR-01` through `SA-TR-20` are **illustrative internal learning codes**, not official clause IDs from NIST, OWASP, ISO, or scanner vendors.
 
-| Control ID | Requirement về trend monitoring | Bằng chứng kiểm chứng |
+| Control ID | Trend monitoring requirement | Verification evidence |
 | --- | --- | --- |
-| **SA-TR-01** | Mỗi static-analysis target có owner, scope, risk tier và source/release identity. | Repo/service inventory, classification, ownership mapping. |
-| **SA-TR-02** | Có baseline được duyệt, đủ scan/profile/source/coverage metadata. | Baseline record, source SHA, scanner config/hash, approval. |
-| **SA-TR-03** | Các required scans thực thi trên đúng protected changes và release revisions. | CI runs, path/branch coverage, required checks history. |
-| **SA-TR-04** | Các scan failures/skips/unanalysed files được ghi và không thành “0 finding”. | Scan health reports, negative test, coverage alerts. |
-| **SA-TR-05** | Rule/engine/profile versions, exclusions và severity mapping được version hóa. | Tool config diff, rule inventory, change records. |
-| **SA-TR-06** | Findings có canonical ID và linkage qua code moves/refactors. | Stable fingerprint tests, merge/split logs, raw mappings. |
-| **SA-TR-07** | Lifecycle events lưu được detected, validated, fixed, reopened, FP và exceptions. | Event history, reconciliation tests, actor/time/evidence references. |
-| **SA-TR-08** | New-code findings được phân biệt với existing debt và rule-discovery events. | Merge-base/baseline logic, PR reports, profile annotations. |
-| **SA-TR-09** | Scanner severity được lưu riêng với validated organizational risk. | Severity/risk mapping, reviewer decisions, source indicators. |
-| **SA-TR-10** | Metrics open/new/fixed/reopened/aging dùng definitions và windows có version. | Metric contracts, SQL/query review, historical snapshots. |
-| **SA-TR-11** | Trend báo cả scan coverage, population và denominator changes. | Inventory comparison, language/rule scope, dashboard overlay. |
-| **SA-TR-12** | Rule/tool/scope changes được annotate và có bridging/rebaseline process. | Changelog, parallel runs on fixed revision, reviewer notes. |
-| **SA-TR-13** | Quality gates chặn new unaccepted high-risk weaknesses theo policy. | PR/release deny tests, exception approvals, decision logs. |
-| **SA-TR-14** | Suppressions/false positives/accepted risks được quản lý riêng có rationale. | Dispositions, approvers, expiry, reopen tests, coverage impact. |
-| **SA-TR-15** | Closure của production risk cần fix→artifact→runtime→retest linkage. | Deploy digest, targeted security test, assessor review. |
-| **SA-TR-16** | Dashboard/alerts phân biệt critical risk, overdue, scanner health và missing data. | Alert definitions, test events, on-call acknowledgments. |
-| **SA-TR-17** | Root-cause recurring patterns có review và prevention actions. | CWE trend, corrective action, follow-up tests. |
-| **SA-TR-18** | Metrics và raw evidence có integrity, access, retention và secret/PII protection. | IAM, audit, retention, redaction sampling. |
-| **SA-TR-19** | Independent assessor có thể reproduce số liệu và đánh giá claims với limitations. | Query/config export, sampled findings, review decisions. |
-| **SA-TR-20** | Governance reassesses metrics sau incidents, major changes, rules upgrades và exceptions. | Change/incident triggers, review records, retests. |
+| **SA-TR-01** | Every static-analysis target has owner, scope, risk tier, and source/release identity. | Repo/service inventory, classification, ownership mapping. |
+| **SA-TR-02** | Approved baseline exists with scan/profile/source/coverage metadata. | Baseline record, source SHA, scanner config/hash, approval. |
+| **SA-TR-03** | Required scans run on exact protected changes and release revisions. | CI runs, path/branch coverage, required check history. |
+| **SA-TR-04** | Scan failures/skips/unanalyzed files are logged and never become “0 findings.” | Scan health reports, negative tests, coverage alerts. |
+| **SA-TR-05** | Rule/engine/profile versions, exclusions, and severity mappings are versioned. | Tool config diffs, rule inventory, change records. |
+| **SA-TR-06** | Findings maintain canonical IDs and links across code moves/refactors. | Stable fingerprint tests, merge/split logs, raw mappings. |
+| **SA-TR-07** | Lifecycle events record detected, validated, fixed, reopened, FP, and exceptions. | Event history, reconciliation tests, actor/time/evidence refs. |
+| **SA-TR-08** | New-code findings are separated from existing debt and rule-discovery events. | Merge-base/baseline logic, PR reports, profile annotations. |
+| **SA-TR-09** | Scanner severity is stored separately from validated organizational risk. | Severity/risk mappings, reviewer decisions, source indicators. |
+| **SA-TR-10** | Open/new/fixed/reopened/aging metrics use versioned definitions and windows. | Metric contracts, SQL/query reviews, historical snapshots. |
+| **SA-TR-11** | Trends report scan coverage, populations, and denominator shifts. | Inventory comparisons, language/rule scope, dashboard overlays. |
+| **SA-TR-12** | Rule/tool/scope changes are annotated with bridging/rebaselining processes. | Changelogs, parallel runs on fixed revisions, reviewer notes. |
+| **SA-TR-13** | Quality gates block new unaccepted high-risk weaknesses per policy. | PR/release deny tests, exception approvals, decision logs. |
+| **SA-TR-14** | Suppressions/false positives/accepted risks are governed separately with rationales. | Dispositions, approvers, expiries, reopen tests, coverage impact. |
+| **SA-TR-15** | Closing production risks requires fix→artifact→runtime→retest linkage. | Deploy digests, targeted security tests, assessor reviews. |
+| **SA-TR-16** | Dashboards/alerts distinguish critical risk, overdue items, scanner health, and missing data. | Alert definitions, test events, on-call acknowledgments. |
+| **SA-TR-17** | Recurring root-cause patterns undergo reviews and prevention actions. | CWE trends, corrective actions, follow-up tests. |
+| **SA-TR-18** | Metrics and raw evidence preserve integrity, access, retention, and secret/PII protection. | IAM, audits, retention, redaction sampling. |
+| **SA-TR-19** | Independent assessors can recompute trends and verify claims with limitations. | Query/config exports, sampled findings, review decisions. |
+| **SA-TR-20** | Governance reassesses metrics after incidents, major changes, rule upgrades, and exceptions. | Change/incident triggers, review records, retests. |
 
-### Thiết kế acceptance criteria
+### Designing Acceptance Criteria
 
-Để một control có thể kiểm, ngoài statement cần **owner, timing/window, scope, measurement method, sample size (nếu dùng), expected result, failure behavior và evidence**.
+To make a control testable, beyond its statement define **owner, timing/window, scope, measurement method, sample size (if sampled), expected result, failure behavior, and evidence**.
 
-Ví dụ:
+Example:
 
-> **SA-TR-04 acceptance:** Trong mỗi release pipeline thuộc scope, required static-analysis scan chỉ được tính **HEALTHY** nếu tool hoàn tất, đúng source revision, scan profile hợp lệ, có actual analyzed files/coverage và report được lưu. Job bị skip, no-files, semantic-analysis failure hoặc mất report phải được đánh dấu **NOT VERIFIED/HOLD** theo policy, tạo alert/finding có owner.
+> **SA-TR-04 acceptance:** In every scoped release pipeline, required static-analysis scans count **HEALTHY** only when the tool completes on the exact source revision, with a valid scan profile, actual analyzed files/coverage, and stored reports. Skipped jobs, zero-file runs, semantic-analysis failures, or lost reports must be marked **NOT VERIFIED/HOLD** per policy, raising an alert/finding with an owner.
 
-Như vậy kết quả “pipeline green” không đủ để chấm control; cần chạy các **negative tests** cho trường hợp scanner thực sự bị lỗi.
+Thus “pipeline green” alone is insufficient to pass the control; run **negative tests** simulating actual scanner failures.
 
-## 38. Test matrix: xác minh hệ thống theo dõi xu hướng hoạt động đúng
+## 38. Test Matrix: Verifying Trend Monitoring Works Properly
 
-Các mã `TC-SAT-01` đến `TC-SAT-40` là bài kiểm tra **minh họa**, thực hiện trên hệ thống/test data đã được ủy quyền. Đặc biệt, không tạo lỗ hổng vào production hoặc cố ý tắt security gates của môi trường thật để thử.
+Codes `TC-SAT-01` through `TC-SAT-40` are **illustrative** tests executed on authorized systems/test data. Never inject bugs into production or disable production security gates to test.
 
-| Test ID | Tình huống | Expected result |
+| Test ID | Scenario | Expected result |
 | --- | --- | --- |
-| **TC-SAT-01** | Một repository mới được thêm vào critical service inventory. | Hệ thống phát hiện chưa có baseline/scan và tạo onboarding gap. |
-| **TC-SAT-02** | Source revision được quét không khớp protected merge commit. | Trend ingest/quality gate giữ run ngoài eligible cohort, gắn mismatch. |
-| **TC-SAT-03** | Scan job skip do path filter sai. | Missing scan alert/NOT VERIFIED; không ghi zero new findings. |
-| **TC-SAT-04** | Scanner process thành công nhưng không phân tích được Java classpath. | Scan diagnostics/coverage fail, không tính run healthy. |
-| **TC-SAT-05** | Code line numbers thay đổi vì format nhưng vulnerability giữ nguyên. | Canonical finding identity không tạo fake fixed/new. |
-| **TC-SAT-06** | File chứa finding được rename và chuyển package. | Fingerprint/migration linkage giữ đúng identity hoặc ghi manual mapping. |
-| **TC-SAT-07** | Một finding được hai scanners phát hiện cùng path. | Không tự double-count canonical weakness; vẫn giữ raw observations. |
-| **TC-SAT-08** | Hai vulnerabilities cùng CWE ở hai endpoints. | Không bị dedup nhầm thành một finding. |
-| **TC-SAT-09** | Ingestion nhận lặp cùng event ID. | Event store idempotent, metrics không tăng trùng. |
-| **TC-SAT-10** | Finding đổi owner nhưng không thay condition. | Không tạo event NEW hoặc FIXED giả. |
-| **TC-SAT-11** | Finding được xác minh FP. | Rời actionable backlog theo đúng disposition, FP trend còn hiển thị. |
-| **TC-SAT-12** | Reviewer suppress một rule toàn repository không có approval. | Policy phát hiện scope/authority violation, bảo toàn audit. |
-| **TC-SAT-13** | Một accepted-risk exception hết hạn. | Expiry trigger và finding risk được review/escalate. |
-| **TC-SAT-14** | Quality gate block high-risk issue mới trên PR. | Merge bị chặn hoặc exception đúng authority theo policy. |
-| **TC-SAT-15** | Baseline cũ có high-risk debt nhưng new code không phát sinh weakness. | New-code gate đánh giá riêng và legacy backlog vẫn hiện. |
-| **TC-SAT-16** | Ruleset mới bật rule phát hiện issues trong code không đổi. | Chú giải tool/rule drift, không tự gán tất cả là developer regression. |
-| **TC-SAT-17** | Tool upgrade làm native rule IDs đổi. | Versioned rule mapping/rebaseline không tạo spike sai. |
-| **TC-SAT-18** | Severity mapping từ HIGH sang MEDIUM đổi. | Dashboards ghi change annotation; raw source severity lưu lại. |
-| **TC-SAT-19** | Scanner mới bổ sung Kotlin nhưng Java cohort giữ nguyên. | Fixed Java cohort và overall coverage series được tách. |
-| **TC-SAT-20** | Phần lớn findings giảm sau khi thêm path exclusions. | Coverage alert, không tính tất cả là verified fixes. |
-| **TC-SAT-21** | Số analyzed LOC giảm đột ngột nhưng new findings giảm. | Data-quality warning và investigation. |
-| **TC-SAT-22** | Repo được split thành hai repos và code chuyển chỗ. | Lineage/migration mapping tránh double count. |
-| **TC-SAT-23** | Developer merge fix nhưng production vẫn chạy image cũ. | Source fix có record; production finding chưa CLOSED_VERIFIED. |
-| **TC-SAT-24** | Scanner không còn cảnh báo vì rule bị disabled sau fix. | Closure không PASS nếu thiếu targeted retest/coverage equivalence. |
-| **TC-SAT-25** | Vulnerability được retest và closed, sau đó xuất hiện lại. | Reopened event và recurrence metric tăng đúng. |
-| **TC-SAT-26** | Một CWE mới xuất hiện ở service khác. | Same-family recurrence metric cập nhật, không nhầm same-finding reopen. |
-| **TC-SAT-27** | Mười findings được closed, một finding critical lâu ngày còn mở. | Report cho thấy backlog aging/overdue và critical exposure. |
-| **TC-SAT-28** | MTTR chỉ tính closed findings. | Report kèm open aging/censoring warning; không che backlog. |
-| **TC-SAT-29** | Tháng này có gấp ba số PR so với tháng trước. | Metric thể hiện raw count cùng cohort/denominator normalization. |
-| **TC-SAT-30** | Critical asset reclassified sau business impact review. | Risk trend có versioned reclassification event, không âm thầm sửa lịch sử. |
-| **TC-SAT-31** | Giao diện dashboard mất link tới source scanner evidence. | Assessor đánh dấu evidence gap/NOT VERIFIED cho claim tương ứng. |
-| **TC-SAT-32** | Raw scan report chứa test token/PII. | Redaction/access policy ngăn export trái quyền và ghi incident nếu lộ. |
-| **TC-SAT-33** | Metric query sử dụng updated_at để tính NEW count. | Data validation phát hiện state changes bị tính sai và sửa query. |
-| **TC-SAT-34** | Cohort open stock không khớp tổng previous + flow events. | Reconciliation alarm, không chấp nhận series chưa giải thích. |
-| **TC-SAT-35** | New high-risk finding xuất hiện trong protected release. | Alert tới đúng service owner/AppSec, có triage và evidence. |
-| **TC-SAT-36** | Telemetry/ingestion job ngừng nhưng không có findings mới. | Sensor-health alert, missing-data status, không báo cải thiện. |
-| **TC-SAT-37** | Cùng một event timestamp ở hai timezones. | Truy xuất UTC/window ổn định, không double count ngày. |
-| **TC-SAT-38** | Một finding được marked FIXED nhưng deployment ở DR còn cũ. | Closure chỉ PASS cho scope đúng; DR risk tách riêng. |
-| **TC-SAT-39** | Thay severity policy nhưng dashboard không version change. | Governance control từ chối silent rewrite/restatement. |
-| **TC-SAT-40** | Bài audit yêu cầu tái tính trend 90 ngày tại thời điểm trước. | Historical source/report/config/event/query đủ để reproduce hoặc ghi rõ NOT VERIFIED. |
+| **TC-SAT-01** | New repository added to critical service inventory. | System detects missing baseline/scan and flags onboarding gap. |
+| **TC-SAT-02** | Scanned source revision mismatches protected merge commit. | Trend ingest/gate excludes run from eligible cohort, flags mismatch. |
+| **TC-SAT-03** | Scan job skipped via bad path filter. | Missing-scan alert/NOT VERIFIED; never logs zero new findings. |
+| **TC-SAT-04** | Scanner exits zero yet fails Java classpath resolution. | Scan diagnostics/coverage fail; run never marked healthy. |
+| **TC-SAT-05** | Code lines shift from formatting while flaw stays unchanged. | Canonical finding identity avoids fake fixed/new events. |
+| **TC-SAT-06** | File holding finding is renamed and moved packages. | Fingerprint/migration linkage keeps identity or logs manual mapping. |
+| **TC-SAT-07** | Two scanners detect the same finding on the same path. | Canonical weakness not double-counted; raw observations preserved. |
+| **TC-SAT-08** | Two vulnerabilities share CWE across two endpoints. | Not erroneously deduplicated into one finding. |
+| **TC-SAT-09** | Ingestion receives duplicate event ID. | Event store is idempotent; metrics do not inflate. |
+| **TC-SAT-10** | Finding changes owner without changing condition. | Generates no fake NEW or FIXED events. |
+| **TC-SAT-11** | Finding verified FP. | Exits actionable backlog per disposition; FP trend remains visible. |
+| **TC-SAT-12** | Reviewer suppresses a rule repo-wide without approval. | Policy flags scope/authority violation, preserving audit trail. |
+| **TC-SAT-13** | Accepted-risk exception expires. | Expiry trigger fires and finding risk is reviewed/escalated. |
+| **TC-SAT-14** | Quality gate blocks new high-risk PR issue. | Merge blocked or authorized exception applied per policy. |
+| **TC-SAT-15** | Old baseline holds high-risk debt while new code adds zero flaws. | New-code gate evaluates cleanly while legacy backlog remains visible. |
+| **TC-SAT-16** | New ruleset enables rule catching issues in unchanged code. | Annotated as tool/rule drift rather than developer regression. |
+| **TC-SAT-17** | Tool upgrade alters native rule IDs. | Versioned rule mapping/rebaseline prevents false spikes. |
+| **TC-SAT-18** | Severity mapping shifts HIGH to MEDIUM. | Dashboards annotate change; raw source severity retained. |
+| **TC-SAT-19** | Scanner adds Kotlin support while Java cohort stays constant. | Fixed Java cohort and overall coverage series kept separate. |
+| **TC-SAT-20** | Findings drop sharply right after adding path exclusions. | Coverage alert fires rather than counting all as verified fixes. |
+| **TC-SAT-21** | Analyzed LOC drops abruptly alongside falling new findings. | Data-quality warning and investigation triggered. |
+| **TC-SAT-22** | Repo splits into two repos and code migrates. | Lineage/migration mapping prevents double-counting. |
+| **TC-SAT-23** | Developer merges fix while prod runs old image. | Source fix logged; production finding stays open (not CLOSED_VERIFIED). |
+| **TC-SAT-24** | Scanner stops alerting because rule was disabled post-fix. | Closure fails without targeted retest/coverage equivalence. |
+| **TC-SAT-25** | Vulnerability retested closed, later reappears. | Reopened event and recurrence metric increment properly. |
+| **TC-SAT-26** | Same CWE appears in another service. | Family recurrence metric updates without mislabeling same-finding reopen. |
+| **TC-SAT-27** | Ten findings closed while one old critical stays open. | Report highlights backlog aging/overdue and critical exposure. |
+| **TC-SAT-28** | MTTR calculated only on closed findings. | Report appends open aging/censoring warning; never hides backlog. |
+| **TC-SAT-29** | Current month has 3x PR volume of prior month. | Metrics show raw counts alongside cohort/denominator normalization. |
+| **TC-SAT-30** | Critical asset reclassified after business impact review. | Risk trend logs versioned reclassification event without silent history edits. |
+| **TC-SAT-31** | Dashboard loses link to source scanner evidence. | Assessor marks evidence gap/NOT VERIFIED for that claim. |
+| **TC-SAT-32** | Raw scan report contains test token/PII. | Redaction/access policy stops unauthorized export and logs incident if leaked. |
+| **TC-SAT-33** | Metric query uses `updated_at` to count NEW items. | Data validation catches state-edit miscounting and fixes query. |
+| **TC-SAT-34** | Cohort open stock mismatches prior + flow events. | Reconciliation alarm fires; unexplained series rejected. |
+| **TC-SAT-35** | New high-risk finding surfaces in protected release. | Alerts right service owner/AppSec with triage and evidence. |
+| **TC-SAT-36** | Telemetry/ingestion job stalls producing zero new findings. | Sensor-health alert, missing-data status; never reports improvement. |
+| **TC-SAT-37** | Same event timestamp arrives in two timezones. | UTC/window querying stays consistent without double-counting days. |
+| **TC-SAT-38** | Finding marked FIXED while DR deployment stays old. | Closure passes only for updated scope; DR risk tracked separately. |
+| **TC-SAT-39** | Severity policy changes without dashboard version update. | Governance blocks silent historical rewrite/restatement. |
+| **TC-SAT-40** | Audit requests recomputing 90-day trend at past cutoff. | Historical source/report/config/event/query data suffices to reproduce or marks NOT VERIFIED. |
 
-### Ghi chép một phép kiểm
+### Documenting a Check
 
-Mỗi test record cần **target service/repo, branch/commit, analyzer/rule version, baseline/scope, expected và actual outcome, test data, timestamps, evidence reference, reviewer, impact và limitations**. Nếu làm fault injection để kiểm scanner health, chỉ dùng sandbox được phép; không làm thiếu kiểm soát trên release pipeline production.
+Each test record needs **target service/repo, branch/commit, analyzer/rule versions, baseline/scope, expected vs actual outcomes, test data, timestamps, evidence reference, reviewer, impact, and limitations**. Run fault-injection tests for scanner health only in authorized sandboxes, never breaking production release pipeline controls.
 
-### Những phép kiểm mạnh nhất
+### Strongest Verification Checks
 
-- **Negative scan-health tests**: chứng minh job skip/no-files/failed analyzer không tạo “0 issue”.
-- **Fingerprint stability tests**: chứng minh rename/move code không tạo xu hướng giả.
-- **Backlog reconciliation tests**: chứng minh stock/flow nhất quán.
-- **Rule-drift tests**: có thể phân biệt newly detected legacy debt và new-code regression.
-- **Production closure tests**: chứng minh fix đã đến release/runtime và được retest.
-- **Evidence reproduction tests**: assessor tái tính số báo cáo từ nguồn dữ liệu đã chốt.
+- **Negative scan-health tests**: prove skipped jobs/zero-file runs/failed analyzers never produce “0 issues.”
+- **Fingerprint stability tests**: prove code renames/moves do not fabricate trends.
+- **Backlog reconciliation tests**: prove stock/flow consistency.
+- **Rule-drift tests**: distinguish newly detected legacy debt from new-code regressions.
+- **Production closure tests**: prove fixes reached releases/runtime and passed retesting.
+- **Evidence reproduction tests**: assessors recompute reported figures from locked raw sources.
 
-## 39. Kết luận assessment và quản lý exceptions
+## 39. Assessment Conclusions and Exception Management
 
-Một control theo dõi xu hướng có thể có dashboard đẹp nhưng vẫn thiếu evidence về **mức độ bao phủ, độ chính xác hoặc phản ứng trước findings**. Cần phân loại kết quả độc lập với việc biểu đồ đi lên hay xuống.
+A trend-monitoring control can boast sleek charts while still lacking evidence of **coverage, accuracy, or response to findings**. Classify outcomes independently of whether charts slope up or down.
 
-| Kết quả | Khi nào dùng | Ví dụ |
+| Result | When to use | Example |
 | --- | --- | --- |
-| **PASS** | Control/requirement đạt theo definition, phạm vi, thời điểm và evidence đã kiểm. | Required PR scans healthy, new-code gate deny khi có high-risk không được xử lý, history tái tính được. |
-| **FAIL** | Evidence cho thấy requirement không đạt. | Pipeline cho merge khi scanner bị skip hoặc critical vulnerability không được triage theo policy. |
-| **NOT VERIFIED** | Thiếu dữ liệu, scan failed, tool mismatch, migration mapping chưa xong hoặc chưa kiểm test bắt buộc. | Có dashboard 0 findings nhưng không có analyzed LOC và source revision. |
-| **N/A** | Requirement thực sự không áp dụng theo scope đã duyệt, có reviewer/rationale. | Một rule Java-specific không áp dụng cho repository chỉ có Terraform. |
-| **EXCEPTION / ACCEPTED GAP** | Requirement áp dụng nhưng có gap được chấp thuận tạm theo đúng thẩm quyền nếu được phép. | Legacy rule khó xử lý, đã có compensating controls, owner, expiry. |
+| **PASS** | Control/requirement met per definition, scope, time, and verified evidence. | Required PR scans healthy, new-code gate blocks unaddressed high risks, history recomputable. |
+| **FAIL** | Evidence shows requirement unmet. | Pipeline allows merges when scanners skip or critical flaws go untriaged past policy. |
+| **NOT VERIFIED** | Missing data, failed scans, tool mismatches, incomplete migrations, or unexecuted mandatory tests. | Dashboard shows 0 findings yet lacks analyzed LOC and source revisions. |
+| **N/A** | Requirement genuinely inapplicable per approved scope, with reviewer/rationale. | Java-specific rule does not apply to a Terraform-only repo. |
+| **EXCEPTION / ACCEPTED GAP** | Applicable requirement has a temporary gap approved under proper authority if permitted. | Hard legacy rule covered by compensating controls, owner, expiry. |
 
-### Không “risk-accept” một phép đo sai rồi gọi là PASS
+### Never “Risk-Accept” Broken Measurements and Call It PASS
 
-Ví dụ tổ chức tạm chấp nhận thiếu scan coverage cho một hệ thống legacy. Hồ sơ exception có thể cho phép vận hành có hạn, nhưng **trend assurance vẫn phải nêu rõ population chưa đo**. Không lặng lẽ loại legacy service khỏi denominator để tuyên bố 100% coverage toàn bộ.
+Suppose an organization temporarily accepts missing scan coverage on a legacy system. An exception record can permit time-bounded operation, yet **trend assurance must explicitly disclose the unmeasured population**. Never quietly drop the legacy service from the denominator to claim 100% total coverage.
 
-### Mẫu finding về trend monitoring
+### Sample Trend Monitoring Finding
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative value |
 | --- | --- |
 | Finding ID | `FIND-SA-TREND-07` |
-| Control | `SA-TR-04/11/16` – scan health, coverage và alerting. |
-| Expected | Required scans có đủ source revision, analyzed file count và ruleset; unknown được báo riêng. |
-| Actual | Sau khi nâng JDK, analyzer không resolve được classpath cho 8 modules; dashboard ghi “0 new issues”. |
-| Evidence | CI run logs, analyzed files diagnostics, config change, screenshot/query source. |
-| Impact | False assurance; high-risk Java paths có thể bị bỏ sót. |
-| Owner | AppSec tool owner cùng Java build/platform owner. |
-| Treatment | Sửa classpath/builder config, rerun full scans, annotate/restate affected trends. |
-| Retest | `TC-SAT-04/21/31/36` và benchmark fixture coverage. |
-| Closure | Assessor chứng minh scans healthy, data history được sửa có audit và alerts hoạt động. |
+| Control | `SA-TR-04/11/16` – scan health, coverage, and alerting. |
+| Expected | Required scans capture exact source revisions, analyzed file counts, and rulesets; unknowns report separately. |
+| Actual | After a JDK upgrade, the analyzer failed to resolve classpaths for 8 modules; the dashboard showed “0 new issues.” |
+| Evidence | CI run logs, analyzed file diagnostics, config changes, screenshot/query sources. |
+| Impact | False assurance; high-risk Java paths may be missed. |
+| Owner | AppSec tool owner alongside Java build/platform owner. |
+| Treatment | Fix classpath/builder configs, rerun full scans, annotate/restate affected trends. |
+| Retest | `TC-SAT-04/21/31/36` and benchmark fixture coverage. |
+| Closure | Assessor confirms healthy scans, audited history corrections, and working alerts. |
 
-Finding về **hệ thống đo** có thể cần ưu tiên cao ngay cả khi không có vulnerability cụ thể được xác nhận, vì nó làm thiếu khả năng đánh giá rủi ro trên một vùng lớn.
+Findings about **measurement systems** can warrant high priority even without a confirmed code vulnerability, because they blind risk visibility across broad areas.
 
-### Exception record
+### Exception Records
 
-Ghi rõ *control ID, affected repositories/rules/branches, nguyên nhân, exposure/risk, compensating manual review, approver, expiration, owner và retest plan*. Một exception cho một rule ở một repo không nên tự được áp dụng toàn bộ repositories.
+Specify *control ID, affected repositories/rules/branches, root cause, exposure/risk, compensating manual reviews, approver, expiration, owner, and retest plan*. An exception for one rule in one repo must never automatically apply across all repositories.
 
-## 40. Case study 1: “Findings giảm 65%” nhưng scan đã bị thu hẹp
+## 40. Case Study 1: “Findings Dropped 65%” Because Scan Scope Shrank
 
-### Bối cảnh
+### Context
 
-Sau khi bật quality gate nghiêm ngặt, đội kỹ thuật báo cáo số **raw high warnings** trong cùng tập repositories giảm từ 200 còn 70 ở cuối quý. Điều này được trình bày như một cải thiện 65%.
+After enabling strict quality gates, an engineering team reports **raw high warnings** across the same repositories dropped from 200 to 70 by quarter-end, presented as a 65% improvement.
 
-Assessor kiểm source records và thấy trong một **tình huống minh họa, các nhóm không chồng lặp**:
+An assessor inspects raw records and finds, in an **illustrative scenario with non-overlapping groups**:
 
-| Nguyên nhân thay đổi | Số raw warnings không còn trên dashboard |
+| Cause of change | Raw warnings no longer on dashboard |
 | --- | ---: |
-| Code fixes đã retest đạt | 15 |
-| Findings được xác nhận false positive bằng evidence | 5 |
-| Rule families bị disable không có approved change | 70 |
-| Directory bị exclude khỏi scanner | 40 |
-| **Tổng giảm** | **130** |
+| Code fixes passing retest | 15 |
+| Findings verified false positive with evidence | 5 |
+| Rule families disabled without approved change | 70 |
+| Directories excluded from scanner | 40 |
+| **Total drop** | **130** |
 
-Con số mới hiển thị là `200 - 130 = 70`. Tuy nhiên, chỉ **15** được ghi nhận là *verified fixes*, **5** là *false-positive dispositions*, còn **110** cảnh báo biến mất **vì mất detection coverage**. Nếu giả định không có code changes/new findings khác, còn **180 raw issues chưa được giải quyết bằng fix/FP**, trong đó 110 không còn được quan sát theo profile hiện hành. Không được suy 180 đều là vulnerabilities đã xác minh; cần triage và restore coverage trước khi đánh giá.
+The new displayed total is `200 - 130 = 70`. Yet only **15** represent *verified fixes* and **5** are *false-positive dispositions*, while **110** warnings vanished **due to lost detection coverage**. Assuming no other code edits or new findings, **180 raw issues remain unresolved by fixes/FPs**, with 110 simply invisible under current profiles. Do not assume all 180 are confirmed vulnerabilities; triage and restore coverage before concluding.
 
-### Những điều assessor phải làm
+### What Assessors Must Do
 
-1. Xác định chart là **raw warnings** hay **confirmed vulnerabilities**; không đổi đơn vị giữa hai mốc.
-2. Kiểm scan runs, analyzed LOC, rule profiles, exclusions và policy versions trước/sau.
-3. Mapping 15 verified fixes tới commit, release và retest; phân biệt source closure với production.
-4. Xem rationale/authority của 5 false positives.
-5. Restore hoặc phê duyệt lại rule/exclusion theo risk; chạy **same-revision comparative scans** khi phù hợp.
-6. Recompute trend với categories **verified fixed, FP, newly unobserved due to coverage, still actionable, not verified**.
-7. Mở finding đối với unauthorized coverage reductions; đánh giá releases đã bị scanner bỏ sót.
-8. Bảo toàn lịch sử dữ liệu, annotate measurement break, không xóa dashboard cũ không có audit.
+1. Clarify whether charts show **raw warnings** or **confirmed vulnerabilities**; never switch units mid-series.
+2. Inspect scan runs, analyzed LOC, rule profiles, exclusions, and policy versions before/after.
+3. Map the 15 verified fixes to commits, releases, and retests; separate source closure from production.
+4. Review rationales/authorities for the 5 false positives.
+5. Restore or properly approve disabled rules/exclusions per risk; run **same-revision comparative scans** where fitting.
+6. Recompute trends split into **verified fixed, FP, newly unobserved due to coverage, still actionable, and not verified**.
+7. Open findings on unauthorized coverage cuts; review releases missed by the scanner.
+8. Preserve historical data, annotate measurement breaks, and never wipe old dashboards without audits.
 
-### Kết luận đúng
+### Accurate Conclusion
 
-> “Raw warnings hiển thị giảm 65%, nhưng phần lớn thay đổi đến từ thu hẹp rules/paths chứ không phải khắc phục. Trong 130 warnings rời khỏi dashboard, 15 đã có evidence verified fixed và 5 được xác nhận false positive. Cần tái lập coverage và triage 110 warnings không còn quan sát trước khi kết luận xu hướng rủi ro.”
+> “Displayed raw warnings fell 65%, yet most of the drop stemmed from shrinking rules/paths rather than remediation. Of 130 warnings leaving the dashboard, 15 hold verified-fixed evidence and 5 were confirmed false positives. Restore coverage and triage the 110 unobserved warnings before concluding on risk trends.”
 
-Đây là ví dụ **vì sao trend monitoring phải theo dõi sensor health cùng risk metrics**.
+This shows **why trend monitoring must pair sensor health alongside risk metrics**.
 
-## 41. Case study 2: đóng nhiều findings nhưng một họ lỗi vẫn tái diễn
+## 41. Case Study 2: Closing Many Findings While One Flaw Family Recurs
 
-### Bối cảnh
+### Context
 
-Team phụ trách `grade-service` đóng nhiều SAST tickets SQL injection qua ba sprint. Báo cáo khoe **verified fix throughput tăng**, nhưng CWE-89 tương tự tiếp tục xuất hiện ở các API mới; một số PR lặp lại cách nối chuỗi SQL từ request parameters. Các điểm yếu được sửa trước merge, song nhiều vòng review tốn thời gian.
+The `grade-service` team closed many SQL injection SAST tickets over three sprints. Reports celebrate **rising verified fix throughput**, yet similar CWE-89 issues keep appearing in new APIs as PRs repeatedly concatenate SQL strings from request parameters. Flaws are caught and fixed before merge, yet burn costly review cycles.
 
-### Phân tích
+### Analysis
 
-| Quan sát | Ý nghĩa tiềm năng | Bằng chứng cần thêm |
+| Observation | Potential meaning | Additional evidence needed |
 | --- | --- | --- |
-| Closed verified tăng. | Team phản ứng nhanh với findings. | Retest/target revision, code change evidence. |
-| New CWE-89 vẫn xuất hiện mỗi sprint. | Prevention/coding patterns chưa cải thiện. | Rule/callsite stable mapping, code review findings. |
-| High-risk code thường được fix trước merge. | PR gate đang ngăn issue vào main. | CI gate history, denied merge examples. |
-| Similar bugs ở nhiều service methods. | Root cause từ thiếu safe query abstraction/training. | Shared library/code review analysis. |
-| Một phương pháp safe helper mới được ban hành. | Có thể giảm future introduction. | Adoption coverage, negative tests, trend theo comparable cohorts. |
+| Verified closures rose. | Team responds quickly to findings. | Retest/target revisions, code-change evidence. |
+| New CWE-89 keeps appearing every sprint. | Prevention/coding patterns have not improved. | Stable rule/callsite mappings, code review findings. |
+| High-risk code usually fixed before merge. | PR gates prevent flaws entering `main`. | CI gate history, denied merge examples. |
+| Similar bugs across multiple service methods. | Root cause lies in missing safe query abstractions/training. | Shared library/code review analysis. |
+| New safe helper method published. | Could reduce future introductions. | Adoption coverage, negative tests, comparable cohort trends. |
 
-### Corrective action có tính hệ thống
+### Systemic Corrective Actions
 
-1. Review các validated SQLi findings để phân nhóm root cause và exposure.
-2. Tạo reusable parameterized repository methods/template nếu thiết kế phù hợp.
-3. Thêm code review checklist cho raw SQL, dynamic WHERE/ORDER BY, tenant filtering.
-4. Tạo targeted SAST/custom rule hoặc typed API guardrail khi có nguồn lực.
-5. Thêm integration/negative tests với untrusted studentId, wrong tenant và safe query behavior.
-6. Theo dõi **new CWE-89 introduced per eligible change** ở cohort cố định, cùng số findings fixed before merge.
-7. Kiểm coverage/rule versions không thay và đối chiếu nguyên nhân nếu trend giảm đột ngột.
-8. Sau vài sprint, đánh giá liệu **introduction rate, recurrence và reviewer effort** có giảm đồng thời.
+1. Review validated SQLi findings to cluster root causes and exposure.
+2. Build reusable parameterized repository methods/templates where architecture fits.
+3. Add code review checklists for raw SQL, dynamic WHERE/ORDER BY, and tenant filtering.
+4. Add targeted SAST/custom rules or typed API guardrails as resources allow.
+5. Add integration/negative tests for untrusted `studentId`, wrong tenants, and safe query behavior.
+6. Track **new CWE-89 introduced per eligible change** in a fixed cohort alongside issues fixed before merge.
+7. Verify coverage/rule versions stayed constant and investigate any abrupt drops.
+8. Over several sprints, check whether **introduction rate, recurrence, and reviewer effort** fall together.
 
-### Kết luận có giới hạn
+### Bounded Conclusion
 
-Một reduction của CWE-89 new findings trong cohort ổn định, có scanner coverage khỏe, có thể là tín hiệu prevention hiệu quả. Nhưng **không chứng minh mọi injection hay business authorization đã được loại bỏ**; cần kết hợp DAST/negative tests và runtime evidence.
+A sustained drop in new CWE-89 findings within a stable cohort under healthy scanner coverage signals effective prevention. Yet it **does not prove all injection or business authorization flaws are gone**; supplement with DAST/negative tests and runtime evidence.
 
-## 42. Roles, RACI và nhịp vận hành review
+## 42. Roles, RACI, and Operational Review Cadence
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 | --- | --- |
-| **Security assurance owner** | Xác định claims, metric contracts, evidence quality và assessor review. |
-| **AppSec/SAST program owner** | Scanner tool/rule/profile, severity mapping, triage policy, benchmark tests. |
-| **Platform/CI owner** | Build pipeline, trusted scans, source SHA, logs, coverage checks, tool availability. |
-| **Engineering/service owner** | Code risk context, fix, tests, ownership, deployment và recurring root causes. |
-| **Data/metrics owner** | Canonical finding model, event ingestion, dedup, query version, dashboards. |
-| **Release/runtime owner** | Mapping artifact digest tới deployed workloads, long-tail DR/worker coverage. |
-| **Risk owner** | Residual risk, priority và exceptions theo thẩm quyền. |
-| **Independent assessor** | Recalculate trends, review sample findings và kiểm claims/limitations. |
-| **Incident response** | Investigate signs of exploitation, emergency containment, post-incident changes. |
-| **Business owner** | Business criticality, impact, deadlines và service-level context. |
+| **Security assurance owner** | Defines claims, metric contracts, evidence quality, and assessor reviews. |
+| **AppSec/SAST program owner** | Scanner tools/rules/profiles, severity mappings, triage policies, benchmark tests. |
+| **Platform/CI owner** | Build pipelines, trusted scans, source SHAs, logs, coverage checks, tool availability. |
+| **Engineering/service owner** | Code risk context, fixes, tests, ownership, deployments, and recurring root causes. |
+| **Data/metrics owner** | Canonical finding models, event ingestion, dedup, versioned queries, dashboards. |
+| **Release/runtime owner** | Maps artifact digests to deployed workloads, long-tail DR/worker coverage. |
+| **Risk owner** | Residual risk, priorities, and exceptions within authority. |
+| **Independent assessor** | Recomputes trends, samples findings, and audits claims/limitations. |
+| **Incident response** | Investigates exploitation signals, emergency containment, post-incident updates. |
+| **Business owner** | Business criticality, impact, deadlines, and service-level context. |
 
-### RACI minh họa
+### Illustrative RACI
 
-R = Responsible, A = Accountable, C = Consulted, I = Informed; tổ chức phải tự điều chỉnh theo cơ cấu và quyền phê duyệt.
+R = Responsible, A = Accountable, C = Consulted, I = Informed; organizations must adapt to their structure and approval authorities.
 
-| Hoạt động | AppSec/Security | Engineering | CI/Data platform | Assessor | Risk owner |
+| Activity | AppSec/Security | Engineering | CI/Data platform | Assessor | Risk owner |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Baseline/rule/method contract | **A/R** | C | C | C | I |
-| Healthy scan/ingestion | **A** | C | **R** | C | I |
-| Finding identity và lifecycle data | **A** | C | **R** | C | I |
+| Baseline/rule/method contracts | **A/R** | C | C | C | I |
+| Healthy scans/ingestion | **A** | C | **R** | C | I |
+| Finding identity and lifecycle data | **A** | C | **R** | C | I |
 | Finding validation/risk context | **A/R** | **R** | I | C | C |
-| Fix/retest/source release | C | **A/R** | R | C | I |
-| Dashboard và data-quality reports | **A** | C | **R** | C | I |
+| Fixes/retests/source releases | C | **A/R** | R | C | I |
+| Dashboards and data-quality reports | **A** | C | **R** | C | I |
 | Independent trend assessment | C | C | C | **A/R** | I |
-| Accepted risk/exception | C | C | I | C | **A/R** |
-| Root-cause prevention program | **A** | **R** | C | C | I |
+| Accepted risk/exceptions | C | C | I | C | **A/R** |
+| Root-cause prevention programs | **A** | **R** | C | C | I |
 | Incident reassessment | **A/R** | R | R | C | C |
 
-### Nhịp vận hành gợi ý
+### Suggested Operational Cadence
 
-| Nhịp | Đối tượng | Nội dung |
+| Cadence | Audience | Content |
 | --- | --- | --- |
-| **Mỗi PR/build** | Developer + CI | New findings, scan health và quality gate. |
-| **Hằng ngày/tuần tùy risk** | AppSec/service owners | New high-risk, overdue, rule/coverage drift, urgent remediation. |
-| **Mỗi sprint/release** | Engineering lead + AppSec | Backlog flow, recurrence, false positives, source→production closure. |
-| **Hằng tháng/quý tùy governance** | Security assurance + risk owner | Risk trends, exceptions, KPI integrity, scanner effectiveness, investment decisions. |
-| **Sau incidents/rule changes** | Assessor + owners | Rebaseline/measure break, retrospective, targeted coverage tests. |
+| **Per PR/build** | Developer + CI | New findings, scan health, and quality gates. |
+| **Daily/weekly by risk** | AppSec/service owners | New high-risks, overdue items, rule/coverage drift, urgent fixes. |
+| **Per sprint/release** | Engineering lead + AppSec | Backlog flow, recurrence, false positives, source→production closure. |
+| **Monthly/quarterly by governance** | Security assurance + risk owners | Risk trends, exceptions, KPI integrity, scanner effectiveness, investment calls. |
+| **Post-incident/rule change** | Assessors + owners | Rebaselines/measurement breaks, retrospectives, targeted coverage tests. |
 
-Không áp dụng cadence ví dụ như yêu cầu bắt buộc: một môi trường critical có thể cần phản ứng liên tục theo alerts, hệ thống ít đổi có thể dùng lịch khác; mọi missed/failed required scans vẫn phải được theo dõi theo policy.
+Do not treat illustrative cadences as rigid mandates: critical environments may need real-time alert response while static systems use slower intervals; every missed/failed required scan must still be tracked per policy.
 
-## 43. Bài tập phân tích xu hướng và đáp án định hướng
+## 43. Trend Analysis Exercises and Solution Guidance
 
-### A. Raw findings tăng 50% sau khi cập nhật scanner
+### A. Raw Findings Jump 50% After Scanner Upgrade
 
-Team nâng static analyzer; code gần như không đổi nhưng có thêm hàng chục issues.
+A team upgrades its static analyzer; code barely changed yet dozens of new issues appear.
 
-**Hỏi:** Có nên thông báo code security xấu đi 50%?
+**Question:** Should we report code security degraded 50%?
 
-**Định hướng:** Không thể suy như vậy. Kiểm source revisions, rule/profile changes, scan coverage, duplicate mappings và validation. Chạy scanner cũ/mới trên cùng input trong môi trường được phép nếu khả thi; đánh dấu measurement break và phân loại newly detected legacy debt.
+**Guidance:** Never conclude that automatically. Check source revisions, rule/profile changes, scan coverage, duplicate mappings, and validation. Run old/new scanners on identical inputs in an authorized environment if possible; mark a measurement break and separate newly detected legacy debt.
 
-### B. Backlog giảm từ 80 xuống 20 sau khi exclude `legacy/`
+### B. Backlog Drops from 80 to 20 After Excluding `legacy/`
 
-**Hỏi:** Đội đã khắc phục 60 issues chưa?
+**Question:** Has the team fixed 60 issues?
 
-**Định hướng:** Chưa có bằng chứng. Kiểm change/exclusion approval, số analyzed LOC, finding lifecycle events và verified fix records; các issues ngoài scan phải chuyển coverage gap/accepted risk theo policy, không được ghi FIXED.
+**Guidance:** Lacks evidence. Check change/exclusion approvals, analyzed LOC, finding lifecycle events, and verified fix records; excluded issues must shift to coverage gaps/accepted risk per policy, never marked FIXED.
 
-### C. PR gate xanh nhưng release chứa vulnerable code
+### C. PR Gate Green Yet Release Contains Vulnerable Code
 
-Một PR đã fix finding trong source. Production image dùng commit trước fix.
+A PR fixed a finding in source. The production image uses a pre-fix commit.
 
-**Hỏi:** Metric nào sai nếu báo closed production?
+**Question:** Which metric errs if reported closed in production?
 
-**Định hướng:** Thiếu phân biệt source fix vs deployed and verified closure. Cần artifact digest, running workload mapping và targeted retest; production finding chưa được đóng.
+**Guidance:** Conflating source fixes with deployed and verified closure. Track artifact digests, running workload mappings, and targeted retests; the production finding stays open.
 
-### D. MTTR chỉ 2 ngày, có nhiều issues tồn 180 ngày
+### D. MTTR Only 2 Days While Many Issues Sit Open 180 Days
 
-**Hỏi:** Có thể nói remediation nhanh?
+**Question:** Can remediation be described as fast?
 
-**Định hướng:** MTTR chỉ closed cases có survivorship bias; phải báo open aging, overdue counts, p90 và risk tier, cũng như cohort/time basis.
+**Guidance:** Closed-only MTTR suffers survivorship bias; report open aging, overdue counts, p90, and risk tiers alongside cohort/time bases.
 
-### E. Một finding đổi file và line number sau refactor
+### E. Finding Shifts File and Line Number After Refactor
 
-**Hỏi:** Dashboard ghi một issue fixed và một issue new có hợp lý?
+**Question:** Should the dashboard log one fixed and one new issue?
 
-**Định hướng:** Cần stable semantic identity, raw evidence, source/sink fingerprint hoặc human equivalence review. Nếu condition giống nhau, không tự tạo hai lifecycle transitions.
+**Guidance:** Needs stable semantic identity, raw evidence, source/sink fingerprints, or human equivalence reviews. If the condition is unchanged, avoid generating two fake lifecycle transitions.
 
-### F. Scanner chỉ báo 0 warnings ở một repo có Java và Kotlin
+### F. Scanner Reports 0 Warnings in a Java + Kotlin Repo
 
-Scanner log cho biết Java phân tích đầy đủ nhưng Kotlin không được hỗ trợ.
+Scanner logs show Java analyzed cleanly while Kotlin is unsupported.
 
-**Hỏi:** Báo cáo gì?
+**Question:** What should be reported?
 
-**Định hướng:** PASS chỉ với claim/coverage liên quan Java nếu đủ evidence; Kotlin là unknown/not covered, không là no vulnerability. Điều chỉnh tool selection và required scan profile.
+**Guidance:** PASS applies only to Java claims/coverage if sufficiently evidenced; Kotlin is unknown/uncovered, not vulnerability-free. Update tool selection and required scan profiles.
 
-### G. Count high severity giảm, critical tăng
+### G. High Counts Drop While Critical Counts Climb
 
-Một policy đổi severity mapping sau tháng trước.
+A policy updated severity mapping after last month.
 
-**Hỏi:** Là risk tăng hay classification đổi?
+**Question:** Did risk rise or did classification change?
 
-**Định hướng:** Phải xem raw rule severity, risk assessment versions, code/exposure changes và mapping. Annotate policy change; nếu cần, restate historical data **có audit**, không so trực tiếp hai định nghĩa khác nhau.
+**Guidance:** Inspect raw rule severities, risk assessment versions, code/exposure changes, and mappings. Annotate policy changes; if needed, restate historical data **under audit** rather than comparing mismatched definitions directly.
 
-### H. New findings thấp nhưng security exceptions quá hạn
+### H. Low New Findings While Security Exceptions Are Overdue
 
-**Hỏi:** Có đạt continuous assurance không?
+**Question:** Is continuous assurance achieved?
 
-**Định hướng:** Không thể kết luận từ new issues. Open/overdue risk, exception aging, remediation và coverage là các controls riêng. Cần escalation và risk reassessment.
+**Guidance:** Cannot conclude from new issues alone. Open/overdue risk, exception aging, remediation, and coverage are distinct controls. Escalate and reassess risk.
 
-### I. Đội vừa bật lại rule phát hiện unsafe deserialization
+### I. Team Re-Enables Unsafe Deserialization Rule
 
-**Hỏi:** Những findings cũ vừa xuất hiện có tính là developer tạo mới?
+**Question:** Do newly surfaced old findings count as developer-introduced?
 
-**Định hướng:** Tách *newly detected* và *newly introduced*. Dùng source history và same-revision scan nếu đủ; risk triage ngay nếu current exposure cao, không đợi giải quyết cách gán nguồn.
+**Guidance:** Separate *newly detected* from *newly introduced*. Use source history and same-revision scans where available; triage high-exposure items immediately without waiting to assign blame.
 
-### J. Sonar-like quality gate báo success nhưng analyzed LOC = 0
+### J. Sonar-Like Quality Gate Reports Success with Analyzed LOC = 0
 
-**Hỏi:** Đánh giá trạng thái scan?
+**Question:** Evaluate the scan status.
 
-**Định hướng:** Unhealthy/NOT VERIFIED cho required code coverage. Điều tra scanner path, classpath, token, execution scope và CI report; tạo sensor-health alert thay vì ghi “0 finding”.
+**Guidance:** Unhealthy/NOT VERIFIED for required code coverage. Investigate scanner paths, classpaths, tokens, execution scope, and CI reports; fire a sensor-health alert rather than logging “0 findings.”
 
-### K. Hai tools báo cùng CWE nhưng ở hai endpoints khác nhau
+### K. Two Tools Flag Same CWE on Different Endpoints
 
-**Hỏi:** Có nên deduplicate không?
+**Question:** Should they be deduplicated?
 
-**Định hướng:** Không theo CWE đơn lẻ. So source/sink/callsite/assets/semantic context; có thể là hai vulnerabilities riêng. Lưu canonical IDs và raw tool observations.
+**Guidance:** Not by CWE alone. Compare sources/sinks/callsites/assets/semantic context; they may be two distinct vulnerabilities. Retain canonical IDs and raw tool observations.
 
-### L. Hiệu suất code review tăng nhưng SQLi pattern vẫn tái phát
+### L. Code Review Throughput Rises Yet SQLi Patterns Keep Recurring
 
-**Hỏi:** Nên cải tiến điều gì thay vì chỉ tăng tốc đóng tickets?
+**Question:** What should improve beyond closing tickets faster?
 
-**Định hướng:** Phân tích root cause, thiết kế safe query abstraction, review checklist, focused developer enablement, negative tests và theo dõi introduction rate trong fixed cohort.
+**Guidance:** Analyze root causes, build safe query abstractions, update review checklists, run focused developer enablement, add negative tests, and track introduction rates in a fixed cohort.
 
-### M. Số new findings = 0 trong ba tuần nhưng release vẫn liên tục
+### M. Zero New Findings for Three Weeks Amid Continuous Releases
 
-**Hỏi:** Nên chúc mừng hay điều tra?
+**Question:** Celebrate or investigate?
 
-**Định hướng:** Cả hai khả năng tồn tại, nhưng phải kiểm run coverage, rule updates, scope, source SHA, healthy scanner, suppression và expected scan population. Nếu tất cả khỏe thì zero new là tín hiệu tích cực; nếu không, NOT VERIFIED.
+**Guidance:** Either is possible, yet verify run coverage, rule updates, scope, source SHAs, healthy scanners, suppressions, and expected scan populations. If all checks are healthy, zero new is positive; otherwise, NOT VERIFIED.
 
-### N. Một SAST finding có false-positive rationale ở version R1
+### N. SAST Finding Holds False-Positive Rationale from R1
 
-Version R2 đổi code flow đáng kể nhưng dashboard giữ suppression mãi.
+Release R2 alters code flows substantially yet the dashboard preserves the suppression indefinitely.
 
-**Hỏi:** Hợp lý không?
+**Question:** Is this valid?
 
-**Định hướng:** Suppression phải gắn scope/version/expiry và reassessment triggers; R2 cần revalidate condition trước khi tiếp tục suppress.
+**Guidance:** Suppressions must bind to scope/version/expiry and reassessment triggers; R2 requires revalidating conditions before keeping the suppression.
 
-### O. Risk owner chấp nhận một high-risk finding tạm thời
+### O. Risk Owner Temporarily Accepts a High-Risk Finding
 
-**Hỏi:** Metric fixed count có tăng không?
+**Question:** Does the fixed count increase?
 
-**Định hướng:** Không. Chuyển sang risk-accepted/exception exposure được hiển thị riêng, có mitigation/owner/expiry; technical fix không được ghi.
+**Guidance:** No. Move to separate risk-accepted/exception exposure tracking with mitigations/owners/expiries; never log a technical fix.
 
-## 44. Checklist kết thúc và tài liệu tham khảo
+## 44. Final Checklist and References
 
-### Checklist triển khai trend monitoring có thể kiểm chứng
+### Verifiable Trend Monitoring Implementation Checklist
 
-1. **Context:** Xu hướng phục vụ security objective và risk decision nào, không chỉ KPI thẩm mỹ?
-2. **Population:** Scope repos/services/branches/releases/languages/tenants/regions có được định nghĩa?
-3. **Baseline:** Có approved revision, time, rule profile, severity/risk mappings, exclusions và owner?
-4. **Stable ID:** Findings có canonical identity qua file moves, renames và scanner changes?
-5. **Events:** Có DETECTED/CONFIRMED/FIXED/REOPENED/FP/EXCEPTION riêng với evidence?
-6. **Stock vs flow:** Open snapshots có reconcile được với new/reopened/fixed/other exits?
-7. **Metric contracts:** Numerator, denominator, window, timezone, snapshot, policy version được ghi?
-8. **Severity vs risk:** Scanner score và contextual business risk không bị trộn vô căn cứ?
-9. **New vs legacy:** New-code gate và pre-existing debt được đo khác nhau?
-10. **Coverage:** Analyzed LOC/files, languages, rule families, branches và scan success có được kiểm?
-11. **Missing data:** Scanner failure/skip/no-files có thành NOT VERIFIED thay vì “0 findings”?
-12. **Tool drift:** Upgrade engine, rules, exclusions và fingerprint version được annotate/rebaseline có audit?
-13. **Cohorts:** Fixed-scope trend và overall-population trend có được phân biệt?
-14. **Normalization:** Raw counts và rates/density có denominator/limitations rõ?
-15. **Aging:** Median/p90 open age và overdue backlog có hiển thị, không chỉ closed MTTR?
-16. **Triage:** FP, unknown, risk acceptance và suppressed findings có review/owner/expiry?
-17. **Prevention:** Recurring CWE/root cause và fixes-before-merge có được theo dõi?
-18. **Release lineage:** Source fix được liên kết CI artifact digest, deployment và targeted retest?
-19. **Quality gates:** Required scans và new high-risk findings được xử lý theo policy được kiểm thử?
-20. **Dashboard:** Có drill-down từ headline tới source evidence, scan config và risk decision?
-21. **Alerts:** Critical risk, overdue, data-quality loss và exceptions có owner/escalation?
-22. **Data integrity:** Event ingestion/dedup, recomputation và access/retention được bảo vệ?
-23. **Privacy/secrets:** Source traces, raw scanner logs và reports không lộ thông tin nhạy cảm?
-24. **Independent assessment:** Assessor có thể tái tính trends, lấy sample và kiểm trạng thái không?
-25. **Findings:** Gaps có PASS/FAIL/NOT VERIFIED/EXCEPTION đúng nghĩa, với owner/remediation/retest?
-26. **Continuous assurance:** Tool/rule/source/risk/incident changes tạo reassessment khi cần?
+1. **Context:** Do trends serve explicit security objectives and risk decisions rather than cosmetic KPIs?
+2. **Population:** Is scope defined across repos/services/branches/releases/languages/tenants/regions?
+3. **Baseline:** Is there an approved baseline with revision, timestamp, rule profile, severity/risk mappings, exclusions, and owners?
+4. **Stable ID:** Do findings retain canonical identities across file moves, renames, and scanner shifts?
+5. **Events:** Are DETECTED/CONFIRMED/FIXED/REOPENED/FP/EXCEPTION stored separately with evidence?
+6. **Stock vs flow:** Do open snapshots reconcile cleanly with new/reopened/fixed/other exits?
+7. **Metric contracts:** Are numerators, denominators, windows, timezones, snapshots, and policy versions documented?
+8. **Severity vs risk:** Are scanner scores and contextual business risk kept unmixed?
+9. **New vs legacy:** Are new-code gates and pre-existing debt measured distinctly?
+10. **Coverage:** Are analyzed LOC/files, languages, rule families, branches, and scan successes verified?
+11. **Missing data:** Do scanner failures/skips/zero-file runs become NOT VERIFIED rather than “0 findings”?
+12. **Tool drift:** Are engine, rule, exclusion, and fingerprint version changes annotated and audited?
+13. **Cohorts:** Are fixed-scope trends separated from overall-population trends?
+14. **Normalization:** Do raw counts and rates/densities state denominators and limitations?
+15. **Aging:** Are median/p90 open age and overdue backlogs shown alongside closed MTTR?
+16. **Triage:** Do FPs, unknowns, risk acceptances, and suppressions have reviews/owners/expiries?
+17. **Prevention:** Are recurring CWEs/root causes and fixes-before-merge tracked?
+18. **Release lineage:** Are source fixes linked to CI artifact digests, deployments, and targeted retests?
+19. **Quality gates:** Are required scans and new high-risk findings governed by tested policies?
+20. **Dashboards:** Can headlines drill down to source evidence, scan configs, and risk decisions?
+21. **Alerts:** Do critical risks, overdue items, data-quality drops, and exceptions have owners/escalation?
+22. **Data integrity:** Are event ingestion/dedup, recomputation, and access/retention protected?
+23. **Privacy/secrets:** Do source traces, raw scanner logs, and reports prevent leaking sensitive info?
+24. **Independent assessment:** Can assessors recompute trends, draw samples, and inspect states?
+25. **Findings:** Do gaps receive accurate PASS/FAIL/NOT VERIFIED/EXCEPTION verdicts with owners/remediation/retests?
+26. **Continuous assurance:** Do tool/rule/source/risk/incident changes trigger reassessment when needed?
 
-### Tài liệu tham khảo định hướng
+### Directional References
 
-- **NIST SP 800-218 – Secure Software Development Framework (SSDF):** quản trị và thực hành secure development, rà soát vulnerabilities và cải tiến chương trình theo phạm vi phiên bản áp dụng.
-- **NIST SP 800-53 / SP 800-53A:** security controls và phương pháp assessment như examine/interview/test; liên quan vulnerability monitoring, flaw remediation, configuration, audit và continuous control evaluation.
-- **NIST Cybersecurity Framework (CSF):** gắn risk governance, protection, detection, response và measurement của chương trình.
-- **OWASP Application Security Verification Standard (ASVS):** security requirements để xác định SAST rules cần kết hợp với manual/integration tests.
-- **OWASP Web Security Testing Guide và OWASP API Security Top 10:** những phạm vi mà SAST đơn lẻ không đủ, nhất là business authorization, API logic và runtime behavior.
-- **OWASP SAMM:** mô hình maturity và tổ chức các secure development practices/metrics; cần kiểm phiên bản hiện hành khi triển khai.
-- **CWE và MITRE weakness taxonomy:** grouping recurring weakness patterns; không đồng nhất CWE với CVE.
-- **FIRST CVSS, EPSS và các nguồn known exploitation intelligence:** các tín hiệu severity/exploitability để ưu tiên, cần xét độ mới và applicability; không thay business risk assessment.
-- **OASIS SARIF specification:** định dạng lưu/trao đổi static-analysis results, rule IDs, locations và fingerprints, tùy phiên bản/schema được tool hỗ trợ.
-- **CodeQL, Semgrep, SonarQube và các Java static analyzers:** tài liệu sử dụng, rules, triage, project/branch/PR baselines, data export và engine diagnostics theo phiên bản cụ thể; không giả định chúng có identical APIs hoặc quality gates.
-- **Spring Boot, Spring Security, Java và Gradle/Maven documentation:** cấu hình framework, static analysis classpath/bytecode, CI compilation và security regression tests theo versions.
-- **SLSA/in-toto và phần mềm build provenance guidance:** gắn source revisions/build outputs với trusted release để đối chiếu findings trên artifact thực tế.
-- **Google SRE/operational monitoring practices:** nguyên tắc measurement, alerting, error budgets và tránh dashboard thiếu nguồn dữ liệu; áp dụng có chọn lọc cho security metrics.
+- **NIST SP 800-218 – Secure Software Development Framework (SSDF):** governance and practices for secure development, vulnerability reviews, and program improvement per applicable versions.
+- **NIST SP 800-53 / SP 800-53A:** security controls and assessment methods (examine/interview/test) covering vulnerability monitoring, flaw remediation, configuration, auditing, and continuous control evaluation.
+- **NIST Cybersecurity Framework (CSF):** connecting risk governance, protection, detection, response, and program measurement.
+- **OWASP Application Security Verification Standard (ASVS):** security requirements guiding which SAST rules must pair with manual/integration tests.
+- **OWASP Web Security Testing Guide and OWASP API Security Top 10:** areas where SAST alone falls short, especially business authorization, API logic, and runtime behavior.
+- **OWASP SAMM:** maturity model and organization of secure development practices/metrics; verify current versions upon rollout.
+- **CWE and MITRE weakness taxonomy:** grouping recurring weakness patterns; never equate CWE with CVE.
+- **FIRST CVSS, EPSS, and known exploitation intelligence:** severity/exploitability prioritization signals requiring freshness and applicability checks; never replace business risk assessments.
+- **OASIS SARIF specification:** format for storing/exchanging static-analysis results, rule IDs, locations, and fingerprints depending on tool-supported versions/schemas.
+- **CodeQL, Semgrep, SonarQube, and Java static analyzers:** usage docs, rules, triage, project/branch/PR baselines, data exports, and engine diagnostics per exact version; never assume identical APIs or quality gates.
+- **Spring Boot, Spring Security, Java, and Gradle/Maven documentation:** framework configurations, static analysis classpaths/bytecode, CI compilation, and security regression tests by version.
+- **SLSA/in-toto and software build provenance guidance:** binding source revisions/build outputs to trusted releases to verify findings on actual artifacts.
+- **Google SRE/operational monitoring practices:** principles for measurement, alerting, error budgets, and avoiding unbacked dashboards; selectively applied to security metrics.
 
-**Kết luận:** Theo dõi xu hướng trong static analysis không phải việc vẽ đường “findings giảm”. Đó là **một cơ chế assurance liên tục** kiểm tra cả **rủi ro được phát hiện, hiệu quả khắc phục, chất lượng phép đo và độ đầy đủ của bằng chứng**. Xu hướng có giá trị khi biết **đo trên ai/cái gì, bằng rule nào, trong cửa sổ nào, có đủ coverage không, finding đã được xác minh và sửa tới production chưa**, cùng khả năng truy lại decisions và limitations.
+**Conclusion:** Trend monitoring in static analysis is not drawing a downward line of “fewer findings.” It is a **continuous assurance mechanism** examining **detected risk, remediation effectiveness, measurement quality, and evidence completeness**. Trends carry value only when you know **what/who was measured, under which rules, in which window, with sufficient coverage, and whether findings were verified and fixed into production**, alongside traceable decisions and limitations.
 
-**Lưu ý học thuật:** Các IDs, số liệu, SQL/YAML/Java snippets, security controls và cases trong bài mang tính **minh họa**. Chúng không chứng nhận môi trường thực tế đạt yêu cầu bảo mật; khi triển khai phải xác nhận tool/version, scan quyền hợp lệ, risk context, coverage, data-quality checks, release/runtime evidence và independent review.
+**Academic note:** IDs, figures, SQL/YAML/Java snippets, security controls, and cases in this lesson are **illustrative**. They do not certify any live environment meets security requirements; real deployments require verifying tool/versions, authorized scans, risk context, coverage, data-quality checks, release/runtime evidence, and independent reviews.

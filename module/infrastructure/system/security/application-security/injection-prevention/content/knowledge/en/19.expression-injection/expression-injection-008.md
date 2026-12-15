@@ -1,10 +1,10 @@
-# Allowlist property access: giới hạn thuộc tính mà Expression Language được phép đọc
+# Allowlist property access: restricting which properties Expression Language can read
 
-## 1. Vấn đề: một tên thuộc tính cũng có thể trở thành quyền truy cập
+## 1. The problem: a property name can also become an access privilege
 
-Trong ứng dụng dùng **Expression Language (EL)**, lập trình viên thường cho phép biểu thức đọc thuộc tính của một object, ví dụ trạng thái đơn hàng, tổng tiền, tên khách hàng hoặc thuộc tính tài khoản. Điều đó hữu ích cho tính toán, điều kiện hiển thị và báo cáo, nhưng cũng tạo rủi ro: **nếu dữ liệu không tin cậy quyết định thuộc tính nào được truy cập, ứng dụng có thể làm lộ dữ liệu hoặc cho phép hành vi vượt quá nhu cầu nghiệp vụ**.
+In applications using **Expression Language (EL)**, developers often let expressions read object properties—such as order status, total amount, customer name, or account attributes. This is useful for calculations, display conditions, and reporting, yet introduces a risk: **if untrusted data decides which property is accessed, the application can leak data or allow behavior beyond business requirements**.
 
-Ví dụ trong **Spring Expression Language (SpEL)**, một biểu thức minh họa có thể truy cập thuộc tính của biến:
+For example, in **Spring Expression Language (SpEL)**, an illustrative expression can access properties on a variable:
 
 ~~~text
 #order.status
@@ -12,39 +12,39 @@ Ví dụ trong **Spring Expression Language (SpEL)**, một biểu thức minh h
 #order.customer.email
 ~~~
 
-Ba đường truy cập này không có cùng mức độ nhạy cảm. UI báo cáo có thể chỉ cần `status` và `totalMinor`; việc đọc `customer.email` có thể đòi hỏi một quyền khác. Một object còn có thể liên kết đến các object lớn hơn, getters tự tải dữ liệu hoặc methods có side effects.
+These three access paths do not share the same sensitivity. A reporting UI might need only `status` and `totalMinor`; reading `customer.email` may require a separate permission. An object may also link to larger objects, getters that load data automatically, or methods with side effects.
 
-**Allowlist property access** là quy tắc **chỉ cho phép truy cập một tập thuộc tính cụ thể, được định nghĩa trước bởi server và phù hợp với quyền của người gọi**, thay vì tin bất kỳ tên thuộc tính, đường dẫn lồng nhau hoặc expression do client gửi.
+**Allowlist property access** is the rule of **permitting access strictly to a specific set of properties predefined by the server and appropriate for the caller's permissions**, instead of trusting arbitrary property names, nested paths, or expressions sent by clients.
 
-Bài học này thuộc chương **Expression injection** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tìm hiểu các lỗ hổng khi dữ liệu không đáng tin bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cũng như parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Với Expression Language, **property selection** là một điểm quan trọng trong ranh giới **dữ liệu → cấu trúc biểu thức → năng lực của evaluator**.
+This lesson belongs to the **Expression injection** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module explores vulnerabilities where untrusted data is interpreted as commands, queries, or execution syntax: SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with parameterization, output encoding, testing, and contextual defenses. With Expression Language, **property selection** is a critical point along the **data → expression structure → evaluator capability** boundary.
 
-> **Nguyên tắc chính:** chỉ cho người dùng chọn những tên trường đã được server công bố và cho phép; không để client định nghĩa đường property bất kỳ. Nếu không cần một expression engine, hãy đọc thuộc tính bằng code hoặc mapping trực tiếp.
+> **Core principle:** let users choose only field names published and authorized by the server; never let clients define arbitrary property paths. If an expression engine is unnecessary, read properties directly via code or explicit mappings.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **expression source**, **property path**, **runtime value**, **evaluation context** và **authorization**.
-2. Nhận diện lỗi khi chuyển chuỗi từ request thành property expression.
-3. Thiết kế allowlist chính xác theo **thao tác, đối tượng, vai trò và tenant**.
-4. Dùng mapping từ **field ID → getter/DTO** thay vì dynamic reflection, raw SpEL/OGNL/MVEL.
-5. Hiểu giới hạn của `SimpleEvaluationContext`, getter chỉ đọc và sandbox.
-6. Ngăn truy cập gián tiếp qua nested paths, indexed properties, methods, maps hoặc object graph.
-7. Viết unit/integration tests bao gồm trường hợp từ chối, quyền, Unicode và rủi ro vận hành.
+1. Distinguish **expression source**, **property path**, **runtime value**, **evaluation context**, and **authorization**.
+2. Recognize flaws when converting request strings into property expressions.
+3. Design exact allowlists per **operation, object, role, and tenant**.
+4. Use mappings from **field ID → getter/DTO** instead of dynamic reflection or raw SpEL/OGNL/MVEL.
+5. Understand the limits of `SimpleEvaluationContext`, read-only getters, and sandboxes.
+6. Prevent indirect access via nested paths, indexed properties, methods, maps, or object graphs.
+7. Write unit/integration tests covering rejection cases, permissions, Unicode, and operational risks.
 
-## 2. Expression injection khác với việc đọc thuộc tính thông thường ra sao?
+## 2. How does expression injection differ from normal property reads?
 
-Một biểu thức tin cậy có thể đọc thuộc tính hợp lệ:
+A trusted expression can validly read a property:
 
 ~~~java
-// Ý tưởng: expression do developer định nghĩa trước.
+// Idea: expression predefined by developer.
 String expression = "#order.status == 'paid'";
 ~~~
 
-Nếu `order` được tạo từ một DTO đã được authorize và expression source do server kiểm soát, đó là cách dùng EL bình thường. Ngược lại, đoạn sau tạo source từ một trường người dùng:
+If `order` is built from an authorized DTO and the expression source is server-controlled, that is normal EL usage. Conversely, the following constructs source from a user field:
 
 ~~~java
-// ANTI-PATTERN: dữ liệu từ client quyết định expression source.
+// ANTI-PATTERN: client data decides the expression source.
 String fieldPath = request.getParameter("field");
 String expression = "#order." + fieldPath;
 
@@ -52,76 +52,76 @@ Object value = parser.parseExpression(expression)
                      .getValue(evaluationContext);
 ~~~
 
-Lập trình viên có thể chỉ dự định cho phép `status` hoặc `totalMinor`. Nhưng `fieldPath` được ghép vào **cú pháp EL trước khi parser chạy**. Nếu không có ràng buộc, client không chỉ chọn “một giá trị” mà đang ảnh hưởng **đường truy cập object graph, và có thể cả cấu trúc biểu thức**.
+The developer may have intended to allow only `status` or `totalMinor`. However, `fieldPath` is concatenated into **EL syntax before the parser runs**. Without constraints, the client is not merely picking "a value" but influencing **object graph traversal, and potentially the expression structure itself**.
 
-Cần phân biệt hai lỗi:
+Distinguish two flaws:
 
-- **Expression-source injection:** client thay đổi cú pháp mà evaluator được yêu cầu parse, có thể vượt khỏi một property path đơn thuần.
-- **Unauthorized property access:** cú pháp vẫn hợp lệ, nhưng field được đọc nằm ngoài quyền/nghiệp vụ, ví dụ `billingEmail`, `internalNotes` hoặc thông tin của tenant khác.
+- **Expression-source injection:** the client alters the syntax the evaluator is asked to parse, potentially going beyond a plain property path.
+- **Unauthorized property access:** syntax remains valid, yet the read field lies outside permissions/business scope, such as `billingEmail`, `internalNotes`, or another tenant's data.
 
-Hai lỗi có thể xảy ra cùng nhau; **allowlist property** giúp giới hạn cả hai khi được áp dụng **trước khi tạo source**, nhưng không thay thế kiểm soát quyền và giới hạn evaluation context.
+Both flaws can occur together; **property allowlisting** helps contain both when applied **before constructing source**, yet does not replace permission checks or evaluation context limits.
 
-## 3. Mô hình đường đi của dữ liệu
+## 3. Data path model
 
 ~~~mermaid
 flowchart TD
-    A["Request: field ID<br/>status, total_minor, ..."] --> B["Parse kiểu + validate schema"]
-    B --> C["Authorize actor, tenant,<br/>operation và field"]
-    C --> D{"Field nằm trong allowlist?"}
-    D -->|Không| E["Từ chối và audit metadata"]
-    D -->|Có| F["Mapping ID tới getter cố định<br/>hoặc expression được duyệt"]
-    G["Resource DTO đã ràng buộc quyền"] --> F
-    F --> H["Đọc dữ liệu như value"]
-    H --> I["Serialize/output encode<br/>theo context"]
-    J["Raw property path / expression"] -. "KHÔNG cho đi thẳng" .-> K["EL parser với object graph rộng"]
+    A["Request: field ID<br/>status, total_minor, ..."] --> B["Parse types + validate schema"]
+    B --> C["Authorize actor, tenant,<br/>operation, and field"]
+    C --> D{"Field in allowlist?"}
+    D -->|No| E["Reject and audit metadata"]
+    D -->|Yes| F["Map ID to fixed getter<br/>or approved expression"]
+    G["Permission-scoped resource DTO"] --> F
+    F --> H["Read data as value"]
+    H --> I["Serialize/output encode<br/>per context"]
+    J["Raw property path / expression"] -. "DO NOT pass directly" .-> K["EL parser with broad object graph"]
 ~~~
 
-Điểm **ra quyết định** phải nằm ở backend. UI có thể chỉ hiển thị các lựa chọn hợp lệ, nhưng client vẫn có thể tự tạo HTTP request với tên field khác. Do đó, “dropdown đã giới hạn” không phải là kiểm soát bảo mật.
+The **decision point** must live on the backend. The UI may display only valid choices, yet clients can still craft HTTP requests with other field names. Thus, a "restricted dropdown" is not a security control.
 
-### 3.1. Những gì phải được server kiểm soát
+### 3.1. What the server must control
 
-| Thành phần | Kiểm soát mong muốn |
+| Component | Desired control |
 | --- | --- |
-| **Field ID** trong request | Chỉ chấp nhận mã thuộc tập cho phép, ví dụ `status` |
-| **Đường property thực** | Chỉ lấy từ mapping literal trong code, không nối raw field |
-| **Object được đọc** | DTO/resource đã được kiểm tra quyền và tenant |
-| **Kiểu giá trị trả về** | Rõ ràng theo schema: string, int, bool, datetime... |
-| **Quyền theo field** | Có thể khác nhau giữa support, finance và end user |
-| **Thao tác** | Read, sort, filter, export có allowlist **khác nhau** |
-| **Output** | Chỉ serialize những field được phép, encode theo sink |
-| **Evaluation engine** | Nếu cần dùng, source và context được ràng buộc chặt |
+| **Field ID** in request | Accept only codes in the permitted set, e.g., `status` |
+| **Actual property path** | Taken solely from literal code mappings, never concatenating raw fields |
+| **Object being read** | DTO/resource already verified for permissions and tenant |
+| **Return value type** | Explicit per schema: string, int, bool, datetime... |
+| **Per-field permissions** | May differ between support, finance, and end users |
+| **Operation** | Read, sort, filter, and export maintain **distinct** allowlists |
+| **Output** | Serialize only authorized fields, encoded per sink |
+| **Evaluation engine** | If needed, source and context are tightly constrained |
 
-Một trường có thể **được phép hiển thị** nhưng **không được phép lọc** vì filter có thể làm lộ sự tồn tại của dữ liệu nhạy cảm. Một trường có thể được phép **sắp xếp** nhưng không được phép **xuất raw value**. Thiết kế allowlist vì thế nên gắn với từng operation.
+A field may be **allowed for display** yet **disallowed for filtering** because filtering can reveal the existence of sensitive data. A field may be allowed for **sorting** yet disallowed for **raw value export**. Allowlists should therefore be tied to each operation.
 
-## 4. Tại sao “read-only property” vẫn có rủi ro?
+## 4. Why does "read-only property" still carry risk?
 
-Một nhầm lẫn là: “Evaluator chỉ đọc property nên không thể nguy hiểm”. Có ít nhất năm lý do điều đó không đúng.
+A misconception is: "The evaluator only reads properties so it cannot be dangerous." There are at least five reasons this is false.
 
-1. **Lộ dữ liệu:** đọc email cá nhân, secret, token hoặc tài chính cũng là hậu quả dù không ghi dữ liệu.
-2. **Object graph rộng:** `order.customer.organization...` có thể đi tới object chứa dữ liệu ngoài nhu cầu.
-3. **Getter có side effects:** một số getter có thể thực hiện lazy loading, truy vấn DB, HTTP call, tính toán tốn tài nguyên hoặc biến đổi trạng thái; tên “getter” không bảo đảm thuần.
-4. **Metadata/reflection:** một số ngôn ngữ biểu thức và cấu hình cho phép đường truy cập dẫn tới class/type/method/bean, mở rộng năng lực của evaluator.
-5. **Authorization:** đúng thuộc tính của **sai tài nguyên hoặc sai tenant** vẫn là lỗi.
+1. **Data exposure:** reading personal emails, secrets, tokens, or financial data is already harmful without writes.
+2. **Broad object graphs:** `order.customer.organization...` can reach objects containing data beyond business needs.
+3. **Side-effecting getters:** some getters trigger lazy loading, DB queries, HTTP calls, expensive computations, or state mutations; the name "getter" does not guarantee purity.
+4. **Metadata/reflection:** some expression languages and configurations expose paths to classes/types/methods/beans, expanding evaluator capabilities.
+5. **Authorization:** the right property on the **wrong resource or wrong tenant** is still a flaw.
 
 ~~~text
-Object graph ví dụ:
+Example object graph:
 
 Order
- ├── reference               (cần hiển thị)
- ├── status                  (cần hiển thị)
- ├── totalMinor              (finance mới được xem)
+ ├── reference               (needs display)
+ ├── status                  (needs display)
+ ├── totalMinor              (finance-only view)
  ├── customer
  │    ├── displayName
- │    ├── personalEmail       (nhạy cảm)
- │    └── identityDocument    (nhạy cảm hơn)
+ │    ├── personalEmail       (sensitive)
+ │    └── identityDocument    (more sensitive)
  ├── paymentProvider
- │    └── credentials         (không bao giờ expose)
- └── auditTrail              (nội bộ)
+ │    └── credentials         (never expose)
+ └── auditTrail              (internal)
 ~~~
 
-Khi cho client đi tự do trong graph, việc “chỉ đọc” không còn là ranh giới bảo mật đủ mạnh.
+When clients traverse the graph freely, "read-only" ceases to be an adequate security boundary.
 
-## 5. Anti-pattern 1: ghép property path vào SpEL
+## 5. Anti-pattern 1: concatenating property paths into SpEL
 
 ~~~java
 import org.springframework.expression.ExpressionParser;
@@ -132,38 +132,38 @@ ExpressionParser parser = new SpelExpressionParser();
 String propertyPath = request.getParameter("property");
 String source = "#order." + propertyPath;
 
-// KHÔNG AN TOÀN nếu propertyPath do client kiểm soát.
+// UNSAFE if propertyPath is client-controlled.
 Object result = parser.parseExpression(source)
                       .getValue(evaluationContext);
 ~~~
 
-Các vấn đề:
+Problems:
 
-- `propertyPath` không được chứng minh là **tên của một field đã cho phép**.
-- Nó có thể chứa dấu phân cách path, indexed access, syntax khác hoặc cố gắng truy cập đối tượng liên quan.
-- `evaluationContext` có thể cung cấp năng lực mạnh hơn mục tiêu hiển thị.
-- Nếu root là ORM entity, việc đọc property có thể gây lazy loading hoặc truy cập dữ liệu nhạy cảm.
-- Một property lấy được hợp lệ về cú pháp vẫn có thể vi phạm chính sách quyền.
+- `propertyPath` is not proven to be the **name of an allowed field**.
+- It may include path separators, indexed access, other syntax, or attempts to reach related objects.
+- `evaluationContext` may provide capabilities stronger than display needs.
+- If the root is an ORM entity, reading properties can trigger lazy loading or access sensitive data.
+- A syntactically valid fetched property can still violate authorization policy.
 
-**Không sửa bằng cách cấm một vài chuỗi như `class` hay `getClass`.** Danh sách cấm không bao quát hết đường truy cập, các object mới được thêm sau này hoặc những cú pháp thay thế của engine.
+**Do not fix this by banning a few strings like `class` or `getClass`.** Denylists fail to cover all traversal paths, newly added objects, or alternative engine syntax.
 
 ### 5.1. Anti-pattern 2: dynamic reflection
 
-Không chỉ expression engine mới gây vấn đề. Ví dụ code Java tự đọc property bằng tên từ request:
+Expression engines are not the only source of this flaw. Consider Java code reading properties by request name:
 
 ~~~java
-// Pseudocode chống chỉ định nếu fieldPath đến từ input ngoài:
+// Pseudocode contraindicated if fieldPath comes from external input:
 // beanWrapper.getPropertyValue(request.getParameter("field"))
 // propertyUtils.getProperty(bean, request.getParameter("field"))
 ~~~
 
-Các utility reflection và property access thường hỗ trợ nested/indexed properties. Nếu biến `field` không có allowlist, đây cũng là một **rủi ro object exposure**, dù không nhất thiết là EL injection theo định nghĩa hẹp.
+Reflection and property-access utilities commonly support nested/indexed properties. Without a `field` allowlist, this is also an **object exposure risk**, even if not strictly EL injection in the narrow sense.
 
-Cách giải quyết tốt nhất thường là **mapping từ tên field công khai sang getter cụ thể** chứ không chuyển tên trường client thành lời gọi reflection tùy ý.
+The best fix is typically **mapping from public field names to specific getters** rather than converting client field names into arbitrary reflection calls.
 
-## 6. Thiết kế allowlist theo field ID, không theo chuỗi đường dẫn
+## 6. Design allowlists by field ID, not path strings
 
-Đầu vào nên là một **public field ID** có ý nghĩa nghiệp vụ, không phải một property path tự do:
+Input should be a **public field ID** with business meaning, not an arbitrary property path:
 
 ~~~json
 {
@@ -172,15 +172,15 @@ Cách giải quyết tốt nhất thường là **mapping từ tên field công 
 }
 ~~~
 
-Backend ánh xạ:
+Backend maps:
 
 ~~~text
 "status"       -> OrderSummary::status
 "reference"    -> OrderSummary::reference
-"total_minor"  -> OrderSummary::totalMinor (yêu cầu quyền finance)
+"total_minor"  -> OrderSummary::totalMinor (requires finance permission)
 ~~~
 
-Và **không** công bố mapping cho:
+And **does not** publish mappings for:
 
 ~~~text
 "customer.email"
@@ -191,21 +191,21 @@ Và **không** công bố mapping cho:
 "someField[0]"
 ~~~
 
-Điều cốt lõi: public field ID là tên hợp đồng API, **không nhất thiết trùng tên getter/attribute nội bộ**. Khi object model thay đổi, chỉ mapping phía server thay đổi. Client không được biết hoặc điều khiển đường đi trong object graph.
+Key insight: public field IDs are API contract names, **not necessarily identical to internal getter/attribute names**. When the object model evolves, only the server-side mapping changes. Clients never learn or control paths inside the object graph.
 
-### 6.1. Allowlist mang tính “deny by default”
+### 6.1. Allowlists are "deny by default"
 
-- Nếu field không có trong map: **từ chối**.
-- Nếu field có trong map nhưng không phù hợp role/operation: **từ chối**.
-- Nếu field có quyền nhưng resource không thuộc actor: **từ chối**.
-- Nếu thiếu giá trị: áp dụng contract cho `null`, không tự “thử field khác”.
-- Không fallback từ field bị cấm sang `toString()` hoặc serialize cả object.
+- If a field is not in the map: **reject**.
+- If a field is in the map but mismatches role/operation: **reject**.
+- If a field is allowed by role but the resource does not belong to the actor: **reject**.
+- If a value is missing: apply the contract for `null`, never "try another field."
+- Never fall back from a forbidden field to `toString()` or serializing the entire object.
 
-**Không làm động mapping bằng cách quét mọi getter public của class.** Một trường mới thêm vào model có thể vô tình được phơi lộ nếu allowlist được sinh bằng reflection tự động.
+**Do not generate mappings dynamically by scanning all public getters of a class.** A newly added model field could accidentally be exposed if the allowlist is built via automatic reflection.
 
-## 7. Ví dụ Java hoàn chỉnh: mapping sang getter cố định
+## 7. Complete Java example: mapping to fixed getters
 
-Ví dụ dưới đây không dùng SpEL cho việc đọc ba field. Đây là lựa chọn tốt vì **không có lý do cần expression engine** chỉ để lấy một field đã biết.
+The example below avoids SpEL when reading three fields. This is the right choice because **there is no reason to use an expression engine** just to retrieve a known field.
 
 ~~~java
 import java.util.Map;
@@ -218,21 +218,21 @@ public final class OrderFieldReader {
         FINANCE
     }
 
-    // DTO dành cho luồng đọc, không phải ORM entity đầy đủ.
+    // Read-purpose DTO, not a full ORM entity.
     public record OrderSummary(
         String reference,
         String status,
         long totalMinor
     ) {}
 
-    // Field mà cả support và finance được phép đọc.
+    // Fields readable by both support and finance.
     private static final Map<String, Function<OrderSummary, ?>> COMMON =
         Map.of(
             "reference", OrderSummary::reference,
             "status", OrderSummary::status
         );
 
-    // Field bổ sung chỉ được đọc khi caller có quyền FINANCE.
+    // Additional fields readable only when caller has FINANCE role.
     private static final Map<String, Function<OrderSummary, ?>> FINANCE_ONLY =
         Map.of(
             "total_minor", OrderSummary::totalMinor
@@ -263,23 +263,23 @@ public final class OrderFieldReader {
 }
 ~~~
 
-Giả định quan trọng:
+Critical assumptions:
 
-- `authenticatedRole` phải do backend lấy từ **authenticated identity/authorization service**, không lấy trực tiếp từ một field `role` trong request.
-- `order` phải đến từ truy vấn **đã ràng buộc quyền trên resource và tenant**.
-- Object `OrderSummary` là DTO giới hạn, không chứa email, token hoặc tham chiếu DB.
-- Map chỉ chứa những getter literal do code định nghĩa. Không dùng reflection theo tên client.
-- Ví dụ có hai role và ba field để dễ hiểu. Production có thể cần permissions chi tiết hơn (`ORDER_READ_FINANCE`, `EXPORT_DATA`), nhưng ý tưởng vẫn vậy.
+- `authenticatedRole` must be obtained by the backend from the **authenticated identity/authorization service**, never taken directly from a `role` field in the request.
+- `order` must come from a query **already scoped by resource and tenant permissions**.
+- `OrderSummary` is a constrained DTO holding no emails, tokens, or DB references.
+- The map contains only literal getters defined in code. No client-driven reflection.
+- The example uses two roles and three fields for clarity. Production may require finer-grained permissions (`ORDER_READ_FINANCE`, `EXPORT_DATA`), but the principle stays identical.
 
-### 7.1. Tại sao không dùng switch với tên getter động?
+### 7.1. Why not switch with dynamic getter names?
 
-Cả `switch (requestedField)` và mapping `Map<String, Function<...>>` **đều có thể an toàn** nếu case/mapping là literal do server định nghĩa. Ngược lại, việc nội suy `requestedField` vào một tên method hoặc một expression source tạo đường truy cập động không kiểm soát.
+Both `switch (requestedField)` and `Map<String, Function<...>>` mappings **can be safe** when cases/mappings are server-defined literals. By contrast, interpolating `requestedField` into a method name or expression source creates uncontrolled dynamic access paths.
 
-### 7.2. Thêm field mới phải là thay đổi có chủ đích
+### 7.2. Adding new fields must be an intentional change
 
-Khi product bổ sung trường `riskScore` cho `OrderSummary`, nó **không tự xuất hiện trong `COMMON` hay `FINANCE_ONLY`**. Lập trình viên phải xem xét và thêm mapping theo quyền nếu thật sự cần. Đây là đặc tính an toàn của **default deny**.
+When product adds `riskScore` to `OrderSummary`, it **does not automatically appear in `COMMON` or `FINANCE_ONLY`**. Developers must review and add a permission-checked mapping if genuinely needed. That is the safety property of **default deny**.
 
-## 8. Kiểm thử Java: chấp nhận đúng field, từ chối đường truy cập khác
+## 8. Java testing: accept valid fields, reject other access paths
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -351,17 +351,17 @@ class OrderFieldReaderTest {
 }
 ~~~
 
-Bài test xác minh **allowlist field/role trong một hàm cụ thể**. Nó không kiểm tra resource authorization hoặc nguồn `authenticatedRole`. Cần bổ sung test tích hợp ở controller/repository để chứng minh một user tenant A không chọn được order thuộc tenant B.
+This test verifies the **field/role allowlist inside one function**. It does not test resource authorization or the origin of `authenticatedRole`. Supplement with integration tests at controller/repository layers proving a tenant A user cannot select an order belonging to tenant B.
 
-### 8.1. Đừng kiểm tra chỉ “hàm không ném exception”
+### 8.1. Do not test only "does not throw an exception"
 
-Một test chỉ gọi `read(order, "status", role)` có thể bỏ sót các đường truy cập đặc biệt. Negative cases về **nested path, method-looking syntax, field không tồn tại, role không đủ quyền và null** là phần quan trọng nhất của allowlist test.
+A test calling only `read(order, "status", role)` misses special traversal paths. Negative cases for **nested paths, method-like syntax, nonexistent fields, insufficient roles, and null** are the most important part of allowlist tests.
 
-## 9. Khi cần SpEL: giữ expression source cố định
+## 9. When SpEL is needed: keep the expression source fixed
 
-Nhiều hệ thống đã dùng SpEL để tính một rule. Hướng thiết kế tốt là **không cho user gửi property path vào expression**, mà chuyển các scalar values cần thiết vào context.
+Many systems already use SpEL to evaluate a rule. The sound design is **never letting users send property paths into expressions**, instead passing needed scalar values into the context.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.expression.Expression;
@@ -374,7 +374,7 @@ public final class OrderEligibility {
     private static final ExpressionParser PARSER =
         new SpelExpressionParser();
 
-    // Source cố định do code duyệt, không phụ thuộc request.
+    // Fixed source approved by code, independent of requests.
     private static final Expression RULE =
         PARSER.parseExpression(
             "#orderStatus == 'paid' and #totalMinor >= #minTotal"
@@ -403,65 +403,65 @@ public final class OrderEligibility {
 }
 ~~~
 
-**Ở đây không cần property access động**: context chỉ chứa ba scalar variables. Nếu người gọi có nhu cầu chọn trường, backend có thể dùng mapping ở mục 7 để chọn scalar value đã được authorize, rồi truyền scalar đó cho một expression literal khác đã được phê duyệt.
+**No dynamic property access is needed here**: the context contains only three scalar variables. If the caller needs to select a field, the backend can use the mapping in section 7 to pick an authorized scalar value, then pass that scalar to another approved literal expression.
 
-### 9.1. SimpleEvaluationContext không phải property allowlist tự động
+### 9.1. SimpleEvaluationContext is not an automatic property allowlist
 
-`SimpleEvaluationContext` của Spring SpEL có phạm vi tính năng hẹp hơn `StandardEvaluationContext`, nhưng điều đó **không tự đồng nghĩa chỉ có đúng các property nghiệp vụ được phép**. Ví dụ nếu context được cấu hình cho phép đọc bean properties và bạn đưa vào một object nhiều thuộc tính, những thuộc tính được property accessor hỗ trợ có thể vẫn đọc được.
+Spring SpEL's `SimpleEvaluationContext` has a narrower feature scope than `StandardEvaluationContext`, yet that **does not automatically restrict reads strictly to allowed business properties**. For instance, if the context is configured to read bean properties and you pass a multi-property object, properties supported by the property accessor can still be read.
 
-Vì vậy:
+Therefore:
 
-- Không đưa entity/bean graph rộng vào context do user-authored expressions truy cập.
-- Không chỉ dựa vào “read-only” để chống lộ dữ liệu.
-- Kiểm tra các custom property/method/index resolvers thực tế.
-- Không cho user truyền raw source ngay cả khi đang dùng SimpleEvaluationContext.
-- Ưu tiên DTO tối thiểu hoặc **scalar variables** cho những rule đơn giản.
+- Never put broad entity/bean graphs into contexts accessed by user-authored expressions.
+- Never rely solely on "read-only" to prevent data exposure.
+- Inspect actual custom property/method/index resolvers.
+- Never let users pass raw source even when using SimpleEvaluationContext.
+- Prefer minimal DTOs or **scalar variables** for simple rules.
 
-### 9.2. Vì sao StandardEvaluationContext cần thận trọng hơn?
+### 9.2. Why does StandardEvaluationContext require greater caution?
 
-`StandardEvaluationContext` có tập khả năng SpEL rộng và hỗ trợ cấu hình property/method/type/bean resolvers. Nếu một biểu thức có nguồn không đáng tin chạy với context giàu object, đánh giá cần bao gồm đường đến methods, types và tài nguyên khác; **property allowlist một mình không đủ để biến evaluator thành sandbox**.
+`StandardEvaluationContext` has broad SpEL capabilities and supports configuring property/method/type/bean resolvers. If an untrusted expression runs against an object-rich context, assessment must cover paths to methods, types, and other resources; **a property allowlist alone is insufficient to turn the evaluator into a sandbox**.
 
-Nếu sản phẩm phải cho người dùng viết biểu thức, cân nhắc một **DSL hạn chế** hoặc engine chuyên biệt được cô lập thay vì trực tiếp dùng toàn bộ SpEL.
+If the product must let users write expressions, consider a **restricted DSL** or dedicated isolated engine instead of exposing full SpEL directly.
 
-## 10. Nếu dùng custom PropertyAccessor: áp dụng nhiều lớp
+## 10. If using a custom PropertyAccessor: apply multiple layers
 
-Một số hệ thống cần tích hợp với expression engine và cho phép đọc một tập thuộc tính của object. Khi đó có thể viết **custom property accessor** chỉ nhận các property name đã được công bố, song phải kiểm tra toàn bộ bề mặt evaluator.
+Some systems must integrate with an expression engine and permit reading a set of object properties. You can write a **custom property accessor** accepting only published property names, while still checking the entire evaluator surface.
 
-Ở mức thiết kế:
+At design level:
 
 ~~~text
 canRead(target, propertyName):
-    return target là DTO được phép
-       AND propertyName thuộc allowlist của operation
-       AND authenticated actor có quyền field
+    return target is permitted DTO
+       AND propertyName in operation's allowlist
+       AND authenticated actor has field permission
 
 read(target, propertyName):
-    nếu không được phép -> từ chối
-    nếu được phép -> gọi getter cố định từ mapping
+    if disallowed -> reject
+    if allowed    -> invoke fixed getter from mapping
 
 canWrite(...):
     return false
 
 write(...):
-    luôn từ chối
+    always reject
 ~~~
 
-**Đây là pseudocode**, không phải API implementation đầy đủ cho mọi version SpEL. Trong triển khai thật, interface `PropertyAccessor` và `TypedValue` có contract của Spring mà phải tuân thủ.
+**This is pseudocode**, not a complete API implementation for all SpEL versions. In real implementations, the `PropertyAccessor` and `TypedValue` interfaces carry Spring contracts that must be upheld.
 
-### 10.1. Những lỗi vẫn có thể xảy ra
+### 10.1. Flaws that can still occur
 
-- Vẫn còn các property accessors khác trong context nên request đi đường khác.
-- Map/index access không được kiểm soát cùng chính sách.
-- Method resolvers, type references hoặc functions còn khả năng vượt phạm vi property accessor.
-- Root object hoặc variable khác expose một đường object graph không qua accessor được viết.
-- Một getter đã allowlist nhưng có side effect hoặc truy cập data tenant khác.
-- Context bị tái sử dụng giữa các request, làm lộ variables/permissions.
+- Other property accessors remain in the context, giving requests an alternate path.
+- Map/index access is not governed by the same policy.
+- Method resolvers, type references, or functions still reach beyond the property accessor.
+- Root objects or other variables expose object-graph paths bypassing the custom accessor.
+- An allowlisted getter has side effects or accesses cross-tenant data.
+- Context is reused across requests, leaking variables/permissions.
 
-**Không kết luận an toàn chỉ vì đã viết `canRead` theo allowlist.** Phải kiểm tra cả expression syntax được chấp nhận, context composition và toàn bộ resolvers hoạt động trong engine/phiên bản triển khai.
+**Do not conclude safety just because `canRead` uses an allowlist.** Inspect accepted expression syntax, context composition, and every active resolver in the deployed engine/version.
 
-## 11. Nested paths: không chấp nhận “dotted path” tùy ý
+## 11. Nested paths: never accept arbitrary "dotted paths"
 
-Một endpoint có thể muốn hiển thị tên người mua. Yêu cầu này **không bắt buộc** cho client quyền truy cập vào:
+An endpoint may want to display the buyer's name. That requirement **does not require** granting clients access to:
 
 ~~~text
 customer.name
@@ -473,39 +473,39 @@ customer.account.settings
 ...
 ~~~
 
-Nếu hỗ trợ `"customer." + subPath`, allowlist cấp đầu `customer` không còn đủ; client có thể đi sâu vào nhiều property. Thay vào đó, ánh xạ **public ID không có ý nghĩa navigation**:
+If `"customer." + subPath` is supported, a top-level `customer` allowlist is no longer enough; clients can traverse into many nested properties. Instead, map **public IDs with no navigation semantics**:
 
 ~~~text
-"buyer_name" -> orderSummary.buyerDisplayName
+"buyer_name"  -> orderSummary.buyerDisplayName
 "order_total" -> orderSummary.totalMinor
 ~~~
 
-Dữ liệu `buyerDisplayName` nên được backend tạo ra sau khi đã xác minh nguồn và quyền, không expose toàn bộ object `Customer` trong evaluator chỉ để lấy một trường.
+`buyerDisplayName` should be built by the backend after verifying provenance and permissions, without exposing the entire `Customer` object in the evaluator just to read one field.
 
-### 11.1. Các biến thể đường truy cập cần nhận diện
+### 11.1. Access path variants to recognize
 
-| Dạng source / selector | Nguy cơ |
+| Source / selector form | Risk |
 | --- | --- |
-| `customer.email` | Nested property đi sang object liên quan |
-| `items[0].price` | Indexing vào collection và object graph |
-| `attributes['secret']` | Truy cập key map không nằm trong schema public |
-| `customer?.email` | Safe-navigation giúp xử lý null, **không** kiểm tra quyền |
-| `getCustomer().getEmail()` | Method invocation thay vì property lookup |
-| `class`, `getClass()` hoặc metadata tương tự | Có thể là đường introspection tùy runtime/engine |
-| `orders.![...]` hoặc cú pháp projection của engine | Có thể xử lý/duyệt collection lớn |
-| `customer.address.city` | Property path nhiều cấp, cần quyền và giới hạn sâu |
+| `customer.email` | Nested property traversing to related object |
+| `items[0].price` | Indexing into collection and object graph |
+| `attributes['secret']` | Accessing map key absent from public schema |
+| `customer?.email` | Safe navigation handles nulls; **does not** check permissions |
+| `getCustomer().getEmail()` | Method invocation instead of property lookup |
+| `class`, `getClass()`, or similar metadata | Potential introspection path depending on runtime/engine |
+| `orders.![...]` or engine projection syntax | Can process/iterate large collections |
+| `customer.address.city` | Multi-level property path needing permission and depth bounds |
 
-Danh sách ví dụ mô tả các nhóm cú pháp, **không có nghĩa tất cả được hỗ trợ bởi mọi engine**. Không nên tạo denylist chuỗi con dựa vào bảng này. Hãy **chỉ nhận public field IDs thuộc enum**; nếu thực sự cần nested data, công bố mapping toàn phần sang một scalar DTO đã được duyệt.
+These examples illustrate syntactic categories, **not implying all are supported by every engine**. Do not build substring denylists from this table. **Accept only enum public field IDs**; if nested data is truly required, publish a full mapping to an approved scalar DTO.
 
-### 11.2. Safe navigation không phải security guard
+### 11.2. Safe navigation is not a security guard
 
-Một biểu thức dạng `customer?.email` có thể không lỗi khi `customer` là `null`, nhưng vẫn đọc email khi object tồn tại. Nó **không** quyết định actor có quyền xem email hay không.
+An expression like `customer?.email` avoids errors when `customer` is `null`, yet still reads the email when the object exists. It **does not** decide whether the actor has permission to view the email.
 
-## 12. Map/index access và serializer mặc định
+## 12. Map/index access and default serializers
 
-Ngay cả khi đã giới hạn bean property access, một expression engine có thể được cấu hình đọc key từ `Map`, phần tử `List` hoặc dữ liệu JSON. Các API này cũng phải chịu allowlist.
+Even after restricting bean property access, an expression engine may be configured to read keys from a `Map`, elements from a `List`, or JSON data. Those APIs must also obey allowlists.
 
-Ví dụ object context:
+Example context object:
 
 ~~~json
 {
@@ -514,56 +514,56 @@ Ví dụ object context:
 }
 ~~~
 
-Nếu evaluator được đưa **toàn bộ map** và một selector do client quyết định, client có thể yêu cầu `internal` dù property accessor cho Java bean đã bị hạn chế. Phòng vệ:
+If the evaluator receives the **entire map** and a client-decided selector, clients can request `internal` even when JavaBean property accessors are restricted. Defenses:
 
-- Chỉ đưa vào context **map đã lọc đúng schema và quyền**.
-- Không cho client chọn arbitrary map key hoặc JSONPath-style traversal.
-- Dùng getter mapping/DTO được thiết kế riêng cho view.
-- Nếu cần thao tác trên list, giới hạn số phần tử, depth và field của từng item.
-- Đừng dùng chức năng “serialize object as JSON” làm fallback khi tên field không được hỗ trợ.
+- Put only **schema- and permission-filtered maps** into the context.
+- Never let clients pick arbitrary map keys or JSONPath-style traversal.
+- Use getter mappings/DTOs tailored for the view.
+- When operating on lists, bound element counts, depth, and per-item fields.
+- Never fall back to "serialize object as JSON" when a field name is unsupported.
 
-**Một map chỉ đọc vẫn có thể chứa dữ liệu không được phép đọc.**
+**A read-only map can still hold data that may not be read.**
 
-## 13. Allowlist khác nhau theo hành động: read, filter, sort và export
+## 13. Different allowlists per action: read, filter, sort, and export
 
-Một thuộc tính có thể có ý nghĩa khác nhau ở các API:
+An attribute can carry different implications across APIs:
 
-| Field | Hiển thị | Lọc | Sắp xếp | Export |
+| Field | Display | Filter | Sort | Export |
 | --- | --- | --- | --- | --- |
-| `reference` | Cho phép | Cho phép | Cho phép | Cho phép |
-| `status` | Cho phép | Cho phép | Cho phép | Cho phép |
-| `total_minor` | Theo quyền | Theo quyền | Theo quyền | Theo quyền |
-| `customer_email` | Có thể chỉ support được xem | Có thể không cho lọc | Thường không cần | Quyền/export policy riêng |
-| `fraud_flag` | Chỉ bộ phận được chỉ định | Không mặc định | Không mặc định | Không mặc định |
-| `internal_note` | Không công khai | Không công khai | Không công khai | Không công khai |
+| `reference` | Allowed | Allowed | Allowed | Allowed |
+| `status` | Allowed | Allowed | Allowed | Allowed |
+| `total_minor` | By permission | By permission | By permission | By permission |
+| `customer_email` | Perhaps support-only view | Possibly disallow filtering | Often unneeded | Separate export policy/permission |
+| `fraud_flag` | Designated team only | Disallow by default | Disallow by default | Disallow by default |
+| `internal_note` | Not public | Not public | Not public | Not public |
 
-Bảng chỉ là **chính sách minh họa**, không phải quy định mặc định của mọi hệ thống. Điểm quan trọng là mỗi endpoint phải dùng **allowlist theo khả năng (capability)**, không một `ALLOWED_PROPERTIES` toàn cục được chia sẻ cho mọi thao tác.
+This table is an **illustrative policy**, not a universal default. The key point is that each endpoint must enforce a **capability-specific allowlist**, not a single global `ALLOWED_PROPERTIES` shared across all operations.
 
-### 13.1. Filter có thể làm lộ dữ liệu mà không trả field
+### 13.1. Filtering can leak data without returning the field
 
-Nếu không được xem `fraud_flag` nhưng lại được phép lọc `fraud_flag=true`, user có thể suy luận tình trạng của record qua số lượng kết quả. Vì vậy, **permission “filter by field” có thể nhạy cảm như permission đọc giá trị field**.
+If a user cannot view `fraud_flag` yet is permitted to filter `fraud_flag=true`, they can infer a record's status from result counts. Thus, **"filter by field" permission can be just as sensitive as reading the field value**.
 
-Tương tự, sort theo thuộc tính nhạy cảm có thể tạo kênh tiết lộ thứ tự/xếp hạng. Không cho phép chỉ vì output không có cột đó.
+Similarly, sorting by a sensitive attribute can create a channel revealing ordering/ranking. Do not permit it merely because the output omits that column.
 
-### 13.2. Export thường có bề mặt khác UI
+### 13.2. Export often has a different surface than UI
 
-Một màn hình có thể che email nhưng endpoint CSV export lại serialize toàn bộ DTO/entity. Phải áp allowlist ở **đường xuất dữ liệu thực tế**, không chỉ ở frontend.
+A screen may mask emails while a CSV export endpoint serializes the whole DTO/entity. Enforce allowlists on the **actual data export path**, not just in the frontend.
 
-## 14. DSL thay cho EL khi người dùng muốn chọn điều kiện
+## 14. DSL instead of EL when users want to choose conditions
 
-Giả sử một sản phẩm muốn người dùng tạo bộ lọc:
+Suppose a product wants users to build filters:
 
 ~~~text
 status = "paid" AND total_minor >= 100000
 ~~~
 
-Không nên cho client gửi trực tiếp biểu thức SpEL hoặc property path:
+Never let clients send SpEL expressions or property paths directly:
 
 ~~~json
 {"expression": "#order.status == 'paid' and #order.totalMinor > 100000"}
 ~~~
 
-Dùng cấu trúc dữ liệu giới hạn:
+Use a bounded data structure:
 
 ~~~json
 {
@@ -574,16 +574,16 @@ Dùng cấu trúc dữ liệu giới hạn:
 }
 ~~~
 
-Backend kiểm tra:
+Backend checks:
 
-1. `field` là public ID nằm trong allowlist **cho filter** và quyền actor.
-2. `op` được phép **cho đúng kiểu field**, không phải operator chung.
-3. `value` có kiểu/miền phù hợp; không chấp nhận raw expression string.
-4. Số predicates, độ sâu cây và độ dài các list có giới hạn.
-5. Điều kiện tenant/ACL bắt buộc được áp dụng **bên ngoài** toàn bộ filter tùy chọn.
-6. Compilation chuyển sang một **typed AST/query builder** đã kiểm soát, không nối thành source SpEL/SQL từ raw strings.
+1. `field` is a public ID in the **filter** allowlist and matches actor permissions.
+2. `op` is permitted **for that exact field type**, not a universal operator.
+3. `value` has the right type/range; raw expression strings are rejected.
+4. Predicate count, tree depth, and list lengths are bounded.
+5. Mandatory tenant/ACL conditions are applied **outside** all optional filters.
+6. Compilation translates into a controlled **typed AST/query builder**, never concatenating raw strings into SpEL/SQL source.
 
-### 14.1. Ví dụ Python evaluator nhỏ không dùng getattr/eval
+### 14.1. Small Python evaluator example without getattr/eval
 
 ~~~python
 from collections.abc import Mapping
@@ -613,30 +613,30 @@ def filter_matches_public_order(rule: Mapping, order: Mapping) -> bool:
     raise ValueError("Unsupported field/operator")
 ~~~
 
-Đoạn code này xử lý một predicate. Nó **không gọi `eval`**, không dùng `getattr(order, userField)`, không cho user chọn nested path và không hỗ trợ method call.
+This snippet evaluates a single predicate. It **does not call `eval`**, does not call `getattr(order, userField)`, does not let users pick nested paths, and supports no method calls.
 
-Trong production, `order` phải là DTO **đã scoped theo tenant/ACL** và chỉ chứa fields được phép theo operation. Nếu hỗ trợ `all`/`any`, cần thêm giới hạn cây, logic kết hợp và bảo vệ hiệu năng.
+In production, `order` must be a **tenant/ACL-scoped** DTO holding only fields permitted for the operation. If supporting `all`/`any`, add tree bounds, combinator logic, and performance protections.
 
-### 14.2. Nếu filter được chuyển xuống database
+### 14.2. If filters are pushed down to the database
 
-Thực hiện mapping field ID sang **cột/đường Criteria API do server chọn**, rồi bind **giá trị** như parameters. Không nối raw field name từ JSON vào `ORDER BY` hay `WHERE`. Một DSL an toàn trước EL injection có thể vẫn gây **SQL injection** nếu compiler biến tên field trực tiếp thành SQL string.
+Map field IDs to **server-selected columns/Criteria API paths**, then bind **values** as parameters. Never concatenate raw field names from JSON into `ORDER BY` or `WHERE`. A DSL safe from EL injection can still cause **SQL injection** if its compiler turns field names directly into SQL strings.
 
-## 15. Canonicalization và kiểm tra tên field
+## 15. Canonicalization and validating field names
 
-Một allowlist đáng tin phải so sánh với **giá trị sẽ thực sự được sử dụng**, không kiểm tra một chuỗi rồi để tầng sau biến đổi.
+A trustworthy allowlist must compare against **the exact value that will be used**, never checking one string and letting a later layer transform it.
 
-Các tình huống dễ sai:
+Common pitfalls:
 
-- Framework đã URL-decode `field`, nhưng helper lại decode thêm lần nữa.
-- Validator so sánh trước khi `trim()`, tầng query builder lại trim sau.
-- Validator dùng lowercase còn resolver dùng case-sensitive/case-insensitive khác.
-- Unicode normalization biến một tên có ký tự trông giống ASCII thành dạng khác.
-- Định danh gồm dấu chấm, dấu ngoặc vuông hoặc ký tự escape được parser sau hiểu theo cách riêng.
-- Field ID được nối thêm prefix/suffix sau bước allowlist rồi đưa vào evaluator.
+- Framework already URL-decoded `field`, yet a helper decodes it a second time.
+- Validator compares before `trim()`, while query builder trims later.
+- Validator lowercases while resolver applies different case-sensitivity rules.
+- Unicode normalization turns an ASCII-looking name into another form.
+- Identifiers containing dots, brackets, or escape characters are interpreted specially by a later parser.
+- Field ID gets prefixes/suffixes appended after allowlisting and before evaluation.
 
-### 15.1. Hướng đơn giản: mã trường API dạng cố định
+### 15.1. Simple direction: fixed API field codes
 
-Nếu public field IDs chỉ là `reference`, `status` và `total_minor`, có thể quy định **ASCII snake_case** với exact matching, không tự chuyển `STATUS` thành `status`. Cách này dễ test, không mang ý nghĩa user text và tránh tranh cãi về Unicode confusables.
+If public field IDs are only `reference`, `status`, and `total_minor`, enforce **ASCII snake_case** with exact matching, without silently mapping `STATUS` to `status`. This is easy to test, carries no user-text semantics, and avoids Unicode confusable issues.
 
 ~~~python
 ALLOWED_FIELDS = frozenset({"reference", "status", "total_minor"})
@@ -649,134 +649,134 @@ def validate_public_field(value: object) -> str:
     return value
 ~~~
 
-Nếu business muốn hỗ trợ alias, dùng **mapping alias rõ ràng** trước khi cho vào canonical ID, không “normalize mọi thứ” một cách không kiểm soát.
+If business logic requires aliases, use an **explicit alias mapping** before converting to canonical IDs, never "normalizing everything" uncontrollably.
 
-### 15.2. Không thay user text bằng tên property nội bộ
+### 15.2. Do not substitute user text for internal property names
 
-Một label hiển thị như `"Tổng tiền"` không nên tự được biến thành tên property bằng cách bỏ dấu, bỏ khoảng trắng hoặc suy luận camelCase. API nên nhận **mã field ổn định**, còn bản dịch label được lưu riêng.
+A display label like `"Total Amount"` should never be converted automatically into a property name by stripping accents, spaces, or guessing camelCase. APIs should receive **stable field codes**, while label translations are stored separately.
 
-## 16. Multi-tenant và thứ tự kiểm tra quyền
+## 16. Multi-tenancy and permission check ordering
 
-Giới hạn property access không thay cho **quyền trên record**.
+Restricting property access does not replace **record-level permissions**.
 
-Một luồng an toàn:
+A safe flow:
 
 ~~~text
 1. Authenticate actor.
-2. Resolve tenant/roles từ trusted identity.
-3. Load đúng resource theo tenant + object ACL.
-4. Xây dựng DTO có các field cần cho operation.
-5. Validate field ID và field-level permission.
-6. Đọc getter đã allowlist.
-7. Serialize giá trị theo output context.
+2. Resolve tenant/roles from trusted identity.
+3. Load exact resource per tenant + object ACL.
+4. Build DTO with fields needed for the operation.
+5. Validate field ID and field-level permissions.
+6. Invoke allowlisted getter.
+7. Serialize value per output context.
 ~~~
 
-Không làm theo:
+Do not do:
 
 ~~~text
-1. Load mọi record/entity bằng service role rộng.
-2. Cho client chọn property tùy ý để evaluate.
-3. Sau đó mới cố lọc output.
+1. Load all records/entities under a broad service role.
+2. Let clients choose arbitrary properties to evaluate.
+3. Attempt to filter output afterward.
 ~~~
 
-Nếu evaluator đã truy cập một property nhạy cảm, việc che output **không đảm bảo dữ liệu không đã được dùng trong branch, log, error hoặc side effect**.
+If an evaluator already accessed a sensitive property, masking output **does not guarantee the data was not used in branches, logs, errors, or side effects**.
 
-### 16.1. Quyền field phụ thuộc ngữ cảnh
+### 16.1. Context-dependent field permissions
 
-Không nên lấy `role=FINANCE` từ JSON request và đưa thẳng vào `OrderFieldReader.read`. Role phải do hệ thống xác thực/quyền quản lý. Một field có thể nhạy cảm tùy region, tenant, mục đích xử lý hoặc trạng thái đơn.
+Never take `role=FINANCE` from JSON requests and pass it straight into `OrderFieldReader.read`. Roles must be managed by the authentication/authorization system. A field's sensitivity can also depend on region, tenant, processing purpose, or order status.
 
-Đối với role có quyền rộng, nên gắn permission theo **capability** và kiểm soát ở backend/service, không chỉ ở renderer.
+For broad roles, tie permissions to **capabilities** and enforce them in the backend/service, not solely in renderers.
 
-### 16.2. Tránh side channel
+### 16.2. Avoid side channels
 
-Một API trả `"Unsupported field"` cho field không tồn tại nhưng `"Forbidden field"` cho field nhạy cảm có thể làm lộ schema nội bộ. Tùy threat model, có thể trả thông báo public thống nhất, trong khi log nội bộ ghi mã lỗi **đã loại bỏ dữ liệu nhạy cảm**. Trạng thái HTTP và semantics cần phù hợp contract mà không tiết lộ dữ liệu ngoài quyền.
+An API returning `"Unsupported field"` for nonexistent fields yet `"Forbidden field"` for sensitive fields can leak internal schema. Depending on the threat model, return a uniform public message while internal logs record **sanitized** error codes. HTTP statuses and semantics should fit the contract without disclosing unauthorized information.
 
-## 17. Tài nguyên và hiệu năng của property access
+## 17. Resources and performance of property access
 
-Một tên property có thể trông vô hại nhưng gây chi phí lớn nếu getter tự thực hiện công việc.
+A property name may look harmless yet incur high cost if the getter itself performs heavy work.
 
-Ví dụ:
+Examples:
 
-- Getter lazy-load toàn bộ danh sách đơn liên quan.
-- Getter tính tổng từ số lượng bản ghi rất lớn.
-- Getter gọi service ngoài để lấy profile/credit score.
-- Getter sinh file lớn hoặc tải attachment.
-- Một property lồng nhau tạo N+1 database queries.
-- Projection trên collection lớn gây tăng CPU/RAM.
+- A getter lazy-loads an entire list of related orders.
+- A getter sums across a huge number of records.
+- A getter calls an external service to fetch profile/credit scores.
+- A getter generates large files or fetches attachments.
+- A nested property causes N+1 database queries.
+- Collection projections spike CPU/RAM.
 
-Vì vậy khi lập allowlist, ngoài **quyền đọc**, cần đánh giá **chi phí truy xuất**:
+Therefore, when building an allowlist, assess **retrieval cost** alongside **read permission**:
 
-| Thuộc tính | Khả năng tốn tài nguyên | Cách kiểm soát |
+| Property | Resource risk | Control |
 | --- | --- | --- |
-| Scalar đã có trong DTO | Thường nhỏ | Ưu tiên |
-| Nested entity property | Có thể lazy-load | Flatten DTO sau truy vấn có scope |
-| Collection property | Có thể quá lớn | Giới hạn số phần tử và paging |
-| Computed property | Có thể truy vấn DB/HTTP | Tính trước có timeout/cache phù hợp |
-| Property chứa binary/file | Output lớn hoặc nhạy cảm | Endpoint riêng có authorization |
-| Method-derived property | Có thể side effect | Không expose qua generic field selector |
+| Scalar already in DTO | Usually small | Preferred |
+| Nested entity property | May lazy-load | Flatten DTO after scoped query |
+| Collection property | May be huge | Cap element count and paginate |
+| Computed property | May run DB/HTTP calls | Precompute with proper timeouts/caches |
+| Binary/file property | Large or sensitive output | Dedicated endpoint with authorization |
+| Method-derived property | Possible side effects | Exclude from generic field selectors |
 
-Đặc biệt với công cụ cho người dùng chọn nhiều fields để export, cần giới hạn **số cột, số dòng, timeout và tổng kích thước output**. Allowlist tên trường ngăn truy cập ngoài chính sách nhưng **không tự giới hạn độ phức tạp của tác vụ**.
+Especially for tools letting users pick multiple columns to export, cap **column count, row count, timeouts, and total output size**. Field-name allowlists prevent out-of-policy access yet **do not automatically bound task complexity**.
 
-## 18. Kiểm thử toàn diện: positive, negative, quyền và regression
+## 18. Comprehensive testing: positive, negative, permissions, and regression
 
-### 18.1. Ma trận test
+### 18.1. Test matrix
 
-| Tình huống | Đầu vào / điều kiện | Kỳ vọng |
+| Scenario | Input / condition | Expected |
 | --- | --- | --- |
-| Field phổ biến | `status`, `reference` | Đọc đúng scalar đã authorize |
-| Finance field | `total_minor`, role FINANCE | Đọc đúng theo quyền |
-| Field nhạy cảm | `total_minor`, role SUPPORT | Từ chối |
-| Nested path | `customer.email` | Từ chối, không truy cập graph |
-| Getter-like input | `getClass()` | Từ chối |
-| Metadata property | `class` | Từ chối |
-| Indexed property | `items[0]` | Từ chối |
-| Map-like input | `attributes['secret']` | Từ chối |
-| Case khác | `STATUS` | Từ chối nếu contract exact match |
-| Không tồn tại | `unknownField` | Từ chối, không fallback |
-| Null/array/object | Không phải string | Từ chối ngay ở schema |
-| Field ID quá dài | Chuỗi bất thường | Từ chối trước công việc tốn tài nguyên |
-| Unicode confusable | Tên nhìn giống ASCII | Không qua exact allowlist nếu khác byte |
-| Cross-tenant | Field hợp lệ, order thuộc tenant khác | Không truy cập/không trả dữ liệu |
-| Context object nhạy cảm | Rule engine dùng data từ DB | Context chỉ có DTO/scalar cho phép |
-| Getter có side effect | Field dẫn đến DB call | Không được tự cho phép nếu chưa đánh giá |
-| Export | Trường UI bị ẩn nhưng export được yêu cầu | Áp export-specific allowlist |
-| Query builder | Field filter/sort | Mapping server-controlled, value binding |
-| Error/log | Input tên field nhạy cảm | Không lộ object graph/secret |
-| Version upgrade | Nâng SpEL/OGNL/MVEL/serializer | Kiểm tra lại resolvers/defaults và tests |
+| Common field | `status`, `reference` | Reads authorized scalar accurately |
+| Finance field | `total_minor`, FINANCE role | Reads per permission |
+| Sensitive field | `total_minor`, SUPPORT role | Rejected |
+| Nested path | `customer.email` | Rejected, no graph traversal |
+| Getter-like input | `getClass()` | Rejected |
+| Metadata property | `class` | Rejected |
+| Indexed property | `items[0]` | Rejected |
+| Map-like input | `attributes['secret']` | Rejected |
+| Different case | `STATUS` | Rejected when contract is exact match |
+| Nonexistent | `unknownField` | Rejected, no fallback |
+| Null/array/object | Not a string | Rejected immediately at schema |
+| Oversized field ID | Abnormal string | Rejected before costly work |
+| Unicode confusable | ASCII-looking name | Fails exact byte allowlist |
+| Cross-tenant | Valid field, order in another tenant | Not accessed/no data returned |
+| Sensitive context object | Rule engine using DB data | Context has only allowed DTO/scalars |
+| Side-effecting getter | Field triggers DB call | Disallowed unless evaluated |
+| Export | Field hidden in UI yet requested in export | Export-specific allowlist enforced |
+| Query builder | Filter/sort field | Server-controlled mapping, value binding |
+| Errors/logs | Sensitive field name input | No object graph/secrets leaked |
+| Version upgrade | Upgrade SpEL/OGNL/MVEL/serializer | Re-test resolvers/defaults and tests |
 
-### 18.2. Assertions cần đầy đủ
+### 18.2. Assertions must be thorough
 
-Một test chỉ kiểm tra `getValue("status")` trả đúng “paid” chưa chứng minh an toàn. Tối thiểu cần:
+A test checking only that `getValue("status")` returns "paid" does not prove safety. At minimum assert:
 
-1. Trường không có trong allowlist bị từ chối.
-2. Trường có trong allowlist chung nhưng không thuộc quyền actor bị từ chối.
-3. Nested/indexed/method-like input không được chấp nhận.
-4. Role được lấy từ authenticated context, không phải từ request.
-5. Record ngoài tenant không được đọc dù field hợp lệ.
-6. Dữ liệu nhạy cảm không xuất hiện trong response hoặc error/log.
-7. Getter allowlist không tạo side effect vượt ý định.
-8. Khi model thêm field mới, endpoint **không tự công khai field mới**.
+1. Fields absent from the allowlist are rejected.
+2. Fields in the general allowlist yet outside the actor's permissions are rejected.
+3. Nested/indexed/method-like inputs are rejected.
+4. Roles come from authenticated context, never requests.
+5. Out-of-tenant records cannot be read even with valid fields.
+6. Sensitive data never appears in responses or errors/logs.
+7. Allowlisted getters cause no unintended side effects.
+8. Adding a new field to a model **never automatically exposes it**.
 
-### 18.3. Test hồi quy khi đổi model
+### 18.3. Regression tests when changing models
 
-Một lỗi phổ biến là nâng cấp object model rồi dùng serialization/reflection tự động:
+A common mistake is updating an object model while using automatic serialization/reflection:
 
 ~~~text
-Trước:
+Before:
     OrderDTO {reference, status}
 
-Sau:
+After:
     OrderDTO {reference, status, internalRiskScore}
 
-Nếu endpoint tự liệt kê mọi property:
-    internalRiskScore có thể bị expose mà không có security review.
+If endpoint auto-enumerates all properties:
+    internalRiskScore can be exposed without security review.
 ~~~
 
-Với mapping explicit, field mới **không được cấp quyền mặc định**. Unit tests nên assert tập field public đúng như hợp đồng (ví dụ tập keys của mapping hoặc snapshot của schema API do code kiểm soát).
+With explicit mappings, new fields **receive no default access**. Unit tests should assert the public field set matches the contract (e.g., mapping key sets or code-controlled API schema snapshots).
 
-## 19. Case study: bảng báo cáo cho người dùng tự chọn cột
+## 19. Case study: user-selectable report table columns
 
-Một nền tảng quản lý đơn hàng cho phép nhân viên chọn các cột hiển thị trong bảng và file CSV. Ban đầu, frontend gửi:
+An order management platform lets staff select columns displayed in tables and CSV files. Initially, the frontend sent:
 
 ~~~json
 {
@@ -784,7 +784,7 @@ Một nền tảng quản lý đơn hàng cho phép nhân viên chọn các cộ
 }
 ~~~
 
-Backend tạo SpEL expression từ từng chuỗi:
+The backend constructed a SpEL expression from each string:
 
 ~~~java
 // ANTI-PATTERN
@@ -796,17 +796,17 @@ for (String column : requestedColumns) {
 }
 ~~~
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- Client chọn nested property không được phép.
-- UI chưa hiển thị một field nhưng API vẫn xuất được vì gửi request thủ công.
-- Getter truy cập entity liên quan và gây N+1 queries.
-- Context chứa nhiều object với quyền rộng hơn actor.
-- Nếu cột được đưa vào expression source, có thêm nguy cơ EL injection ngoài property access.
+- Clients select disallowed nested properties.
+- UI hides a field yet the API exports it via crafted requests.
+- Getters traverse related entities and cause N+1 queries.
+- Context holds objects with broader permissions than the actor.
+- Placing columns into expression source adds EL injection risk beyond property access.
 
-### 19.1. Thiết kế cải tiến
+### 19.1. Improved design
 
-Contract công khai:
+Public contract:
 
 ~~~json
 {
@@ -816,69 +816,69 @@ Contract công khai:
 }
 ~~~
 
-Luồng server:
+Server flow:
 
-1. Xác minh actor/tenant và quyền export.
-2. Giới hạn số cột được chọn, không cho trùng tùy ý.
-3. Với từng column ID, kiểm tra **export allowlist theo role**.
-4. Lấy danh sách record đã scoped đúng tenant/ACL và giới hạn số dòng.
-5. Chuyển record thành DTO read-only với scalar fields đã được phép.
-6. Đọc values bằng mapping getters cố định.
-7. Serialize theo loại output; với CSV, kiểm tra **CSV/formula injection** nếu dữ liệu có thể bắt đầu bằng các ký tự công thức trong môi trường spreadsheet.
-8. Log operation ID, số dòng/cột, thời gian; tránh log giá trị nhạy cảm.
+1. Verify actor/tenant and export permission.
+2. Cap selected column count and disallow arbitrary duplicates.
+3. For each column ID, check the **role-based export allowlist**.
+4. Fetch records scoped to tenant/ACL and cap row count.
+5. Map records to read-only DTOs with allowed scalar fields.
+6. Read values using fixed getter mappings.
+7. Serialize per output type; for CSV, check **CSV/formula injection** if values may start with formula characters in spreadsheet tools.
+8. Log operation ID, row/column counts, duration; avoid logging sensitive values.
 
-### 19.2. Vì sao cần kiểm tra cả output CSV?
+### 19.2. Why check CSV output too?
 
-Một trường `reference` được đọc an toàn qua mapping vẫn có thể là chuỗi không đáng tin. Khi đưa vào CSV rồi mở bằng ứng dụng spreadsheet, chuỗi có cú pháp công thức có thể được diễn giải trong môi trường đó. Đây là một **sink khác**, không được bảo vệ bởi allowlist property. Cần xử lý theo quy tắc dữ liệu CSV/spreadsheet và mục đích xuất.
+A `reference` field read safely through a mapping can still be an untrusted string. When placed into CSV and opened in a spreadsheet application, formula-like strings can be interpreted by that environment. That is a **different sink**, unprotected by property allowlists. Handle it according to CSV/spreadsheet data rules and export intent.
 
-Tương tự, khi đưa value vào HTML hoặc template, cần output encoding đúng context; khi đưa vào LLM/agent, cần provenance và tool authorization.
+Similarly, when placing values into HTML or templates, apply context-appropriate output encoding; when passing to LLMs/agents, apply provenance and tool authorization.
 
-## 20. Những ngộ nhận thường gặp
+## 20. Common misconceptions
 
-**“Đã dùng SpEL SimpleEvaluationContext thì không cần allowlist.”** Sai. Giới hạn một số tính năng evaluator không tự giới hạn field nào được phép đọc trong object graph.
+**"Using SpEL SimpleEvaluationContext eliminates the need for an allowlist."** False. Limiting certain evaluator features does not automatically restrict which fields may be read in an object graph.
 
-**“Read-only nên không gây hại.”** Sai. Có thể lộ dữ liệu, kích hoạt getter tốn tài nguyên hoặc đọc record sai tenant.
+**"Read-only cannot cause harm."** False. It can leak data, trigger expensive getters, or read cross-tenant records.
 
-**“Chỉ cần cấm `class` hoặc `getClass()`.”** Sai. Denylist không bao quát nested paths, indexed properties, map keys, custom resolvers và các field nhạy cảm mới.
+**"Just banning `class` or `getClass()` suffices."** False. Denylists miss nested paths, indexed properties, map keys, custom resolvers, and newly added sensitive fields.
 
-**“Tên property có trong Java class nghĩa là user được đọc.”** Sai. Model nội bộ không phải hợp đồng public API.
+**"A property existing on a Java class means users may read it."** False. Internal models are not public API contracts.
 
-**“UI dropdown đã giới hạn nên backend có thể nhận bất kỳ field.”** Sai. Client có thể sửa request; kiểm soát phải ở backend.
+**"The UI dropdown is restricted so the backend can accept any field."** False. Clients can craft requests; enforcement must live on the backend.
 
-**“Field được phép hiển thị cũng tự được phép sort/filter/export.”** Sai. Các khả năng có thể làm lộ dữ liệu theo cách khác nhau.
+**"Fields allowed for display are automatically allowed for sort/filter/export."** False. Different operations expose data in different ways.
 
-**“Cho phép path `customer.name` vì customer đã trong allowlist.”** Không đủ. Quyền tại một object không tự mở toàn bộ nested graph.
+**"Allowing path `customer.name` because `customer` is allowlisted."** Insufficient. Access to one object does not open its entire nested graph.
 
-**“Dùng reflection để tự sinh allowlist luôn tiện hơn.”** Dễ tạo overexposure khi model thay đổi. Một allowlist đúng phải là **tập được duyệt rõ ràng**, không phải mọi property public.
+**"Using reflection to auto-generate allowlists is always more convenient."** Causes overexposure when models change. Proper allowlists must be **explicitly approved sets**, not every public property.
 
-**“Đã ràng buộc field name thì không cần kiểm tra tenant.”** Sai. Field access và object authorization là hai chiều độc lập.
+**"Constraining field names removes the need for tenant checks."** False. Field access and object authorization are orthogonal dimensions.
 
-**“Chỉ cần encode HTML output để chống EL injection.”** Không. EL injection xảy ra lúc evaluator diễn giải expression, còn HTML encoding chỉ bảo vệ sink trình duyệt.
+**"HTML output encoding alone stops EL injection."** False. EL injection happens when the evaluator interprets expressions, whereas HTML encoding protects the browser sink.
 
-**“Dữ liệu lấy từ database luôn trusted.”** Không. Dữ liệu đã lưu có thể được người ngoài nhập trước đó; khi dùng làm expression source hoặc key truy cập phải kiểm tra lại theo sink.
+**"Data loaded from databases is always trusted."** False. Stored data may have been entered externally earlier; when used as expression source or access keys, revalidate for the sink.
 
-## 21. Checklist code review
+## 21. Code review checklist
 
-1. Field ID/selector được gửi từ nguồn nào: HTTP, file, webhook, queue, database hay AI?
-2. Có nơi nào nối field selector vào **SpEL/OGNL/MVEL/Jakarta EL expression source** không?
-3. Có đường gọi reflection/bean wrapper/JSONPath nhận raw property path không?
-4. Public field IDs có thuộc **allowlist explicit**, không tự sinh bằng reflection không?
-5. Allowlist có được chia theo read, filter, sort, export và role/permission không?
-6. Nested/indexed/map/method access có bị từ chối trừ khi có mapping riêng được duyệt không?
-7. Object truyền evaluator có phải **DTO/scalars tối thiểu**, hay toàn bộ entity, request và framework context?
-8. `SimpleEvaluationContext`/custom accessor có giới hạn đúng theo phiên bản engine và mọi resolvers không?
-9. Các getters được cho phép có side effect, lazy loading, tài nguyên hay data ngoài quyền không?
-10. Resource được xác minh tenant/ACL trước khi build context và trước khi evaluate không?
-11. Validation/normalization của field ID có nhất quán giữa API, mapping và evaluator không?
-12. Có giới hạn số field, size, depth, rows, time và concurrency không?
-13. Lỗi unsupported field có làm lộ tên thuộc tính nội bộ hoặc secret không?
-14. Có test cả positive, negative, nested path, method-like input, Unicode, multi-tenant và role không?
-15. Khi thêm property vào model, có cơ chế không tự public và yêu cầu review quyền không?
-16. Kết quả field khi đưa sang HTML, SQL, CSV, shell hoặc AI tool có được bảo vệ theo sink mới không?
+1. Where do field IDs/selectors originate: HTTP, files, webhooks, queues, databases, or AI?
+2. Is any field selector concatenated into a **SpEL/OGNL/MVEL/Jakarta EL expression source**?
+3. Are reflection/bean wrapper/JSONPath calls accepting raw property paths?
+4. Do public field IDs belong to an **explicit allowlist**, never auto-generated via reflection?
+5. Are allowlists separated across read, filter, sort, export, and roles/permissions?
+6. Are nested/indexed/map/method accesses rejected unless explicitly mapped and approved?
+7. Are objects passed to evaluators **minimal DTOs/scalars**, rather than full entities, requests, and framework contexts?
+8. Are `SimpleEvaluationContext`/custom accessors properly restricted per engine version and all active resolvers?
+9. Do allowed getters have side effects, lazy loading, high resource costs, or unauthorized data?
+10. Are resources verified for tenant/ACL before building context and before evaluating?
+11. Is validation/normalization of field IDs consistent across API, mapping, and evaluator?
+12. Are field counts, sizes, depths, rows, timeouts, and concurrency bounded?
+13. Do unsupported-field errors avoid leaking internal attribute names or secrets?
+14. Do tests cover positive, negative, nested paths, method-like inputs, Unicode, multi-tenancy, and roles?
+15. When properties are added to models, are they hidden by default and gated by permission review?
+16. Are field results passed to HTML, SQL, CSV, shells, or AI tools protected for each new sink?
 
-## 22. Bài tập vận dụng
+## 22. Practice exercises
 
-### Bài 1 — Chỉ ra ranh giới bị phá vỡ
+### Exercise 1 — Identify the broken boundary
 
 ~~~java
 String field = request.getParameter("field");
@@ -886,36 +886,36 @@ String source = "#order." + field;
 Object result = parser.parseExpression(source).getValue(context);
 ~~~
 
-**Yêu cầu:** giải thích vì sao field selector trở thành source cú pháp EL. Viết lại thiết kế dùng map public field IDs sang getters cố định.
+**Task:** Explain why the field selector becomes EL syntax source. Rewrite the design using a map from public field IDs to fixed getters.
 
-### Bài 2 — Read-only không đồng nghĩa được xem
+### Exercise 2 — Read-only does not mean viewable
 
-Một object `User` chứa `displayName`, `email`, `recoveryToken` và `roles`. Một dashboard chỉ cần `displayName`.
+A `User` object contains `displayName`, `email`, `recoveryToken`, and `roles`. A dashboard only needs `displayName`.
 
-**Yêu cầu:** đề xuất DTO và allowlist phù hợp; giải thích vì sao không đủ để chỉ bật chế độ property read-only trong evaluator.
+**Task:** Propose an appropriate DTO and allowlist; explain why enabling read-only property mode in the evaluator is insufficient.
 
-### Bài 3 — Quyền theo thao tác
+### Exercise 3 — Per-operation permissions
 
-`total_minor` được finance xem, support không xem; cả hai được phép thấy `status`. Một API export CSV dùng chung field mapping với UI.
+`total_minor` is viewable by finance, not support; both may see `status`. A CSV export API shares field mappings with the UI.
 
-**Yêu cầu:** đề xuất bảng permission theo **read/export/filter**, test của role SUPPORT/FINANCE và cách từ chối field chưa được công bố.
+**Task:** Propose a permission table for **read/export/filter**, tests for SUPPORT/FINANCE roles, and rejection behavior for unpublished fields.
 
-### Bài 4 — Nested path và object graph
+### Exercise 4 — Nested paths and object graphs
 
-Client gửi `customer.address.city`. Product chỉ muốn hỗ trợ tìm theo **thành phố nhận hàng**.
+A client sends `customer.address.city`. The product only wants to support searching by **shipping city**.
 
-**Yêu cầu:** chuyển sang public ID `shipping_city`, backend tạo DTO scalar đã authorize, và không cho client truy cập arbitrary nested property.
+**Task:** Switch to public ID `shipping_city`, build an authorized scalar DTO on the backend, and block arbitrary nested property access.
 
-### Bài 5 — Từ EL sang DSL
+### Exercise 5 — From EL to DSL
 
-User cần lọc đơn theo `status = paid` và `total_minor >= 100000`.
+Users need to filter orders by `status = paid` and `total_minor >= 100000`.
 
-**Yêu cầu:** thiết kế JSON DSL field/operator/value có allowlist, type validation, giới hạn AST và predicate tenant/ACL bắt buộc. Nêu vì sao compiler DSL không được nối raw field name vào SQL.
+**Task:** Design a JSON DSL with field/operator/value allowlists, type validation, AST limits, and mandatory tenant/ACL predicates. Explain why the DSL compiler must never concatenate raw field names into SQL.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Allowlist property access** là biện pháp phòng ngừa cốt lõi khi một hệ thống có Expression Language, dynamic field selectors hoặc reflection-based object access. Nó đảm bảo **chỉ những public field IDs được server định nghĩa và cấp quyền** mới có thể dẫn tới một phép đọc dữ liệu. Không nên trao cho client khả năng chọn arbitrary property path, nested object, method hoặc expression source.
+**Allowlist property access** is a foundational defense whenever systems use Expression Language, dynamic field selectors, or reflection-based object access. It ensures **only server-defined and authorized public field IDs** can result in data reads. Clients must never choose arbitrary property paths, nested objects, methods, or expression sources.
 
-Thiết kế mạnh nhất thường là **không cần EL cho việc đọc field**: dùng mapping literal từ field ID sang getter/DTO scalar, kiểm soát quyền theo **operation + role + tenant**, và từ chối theo mặc định. Nếu phải dùng SpEL/OGNL/MVEL hay một evaluator khác, hãy giữ expression source tin cậy, context tối thiểu, giới hạn accessors/methods/resolvers và kiểm thử đầy đủ. **SimpleEvaluationContext, read-only access, encoding HTML và denylist property names không thay thế allowlist cùng authorization.**
+The strongest design usually **avoids EL for field reads altogether**: use literal mappings from field IDs to getters/scalar DTOs, enforce permissions by **operation + role + tenant**, and deny by default. When SpEL/OGNL/MVEL or another evaluator is required, keep expression source trusted, contexts minimal, restrict accessors/methods/resolvers, and test thoroughly. **SimpleEvaluationContext, read-only access, HTML encoding, and property-name denylists do not replace allowlists and authorization.**
 
-Đúng với nguyên tắc xuyên suốt module phòng chống injection, dữ liệu phải được giữ là dữ liệu ở mọi ranh giới: khi được chuyển sang SQL, LDAP, XPath, template, shell, CSV hay công cụ AI, cần tiếp tục áp dụng **safe APIs, binding/encoding và kiểm soát quyền theo ngữ cảnh của sink mới**.
+Consistent with the injection prevention module's core principle, data must remain data across every boundary: when passed onward to SQL, LDAP, XPath, templates, shells, CSV, or AI tools, continue applying **safe APIs, binding/encoding, and permission checks appropriate to the new sink**.

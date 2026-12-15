@@ -1,341 +1,341 @@
 # Privacy acceptance criteria
 
-## 1. Privacy acceptance criteria là gì?
+## 1. What are privacy acceptance criteria?
 
-**Privacy acceptance criteria (tiêu chí nghiệm thu quyền riêng tư)** là tập điều kiện **cụ thể, có thể kiểm tra và có bằng chứng** mà một chức năng, dịch vụ, luồng dữ liệu hoặc bản phát hành phải đáp ứng trước khi được coi là phù hợp với yêu cầu bảo vệ dữ liệu cá nhân đã xác định. Các tiêu chí trả lời câu hỏi: **Khi nào nhóm phát triển có đủ cơ sở để kết luận tính năng đã triển khai đúng yêu cầu quyền riêng tư?**
+**Privacy acceptance criteria** are a set of **specific, testable, and evidence-backed** conditions that a feature, service, data flow, or release must satisfy before it can be considered compliant with the defined personal data protection requirements. These criteria answer the question: **When does the development team have sufficient grounds to conclude that the feature has implemented the privacy requirements properly?**
 
-Ví dụ, yêu cầu “ứng dụng tôn trọng quyền riêng tư” quá chung để nghiệm thu. Một tiêu chí rõ hơn là: “Khi tài khoản thử chưa bật phân tích tùy chọn, thao tác mở màn hình không tạo và không gửi sự kiện phân tích tới SDK; bằng chứng gồm cấu hình SDK, kết quả quan sát network và bản ghi đầu nhận”. Tiêu chí đó chỉ ra **điều kiện đầu vào, hành vi cần kiểm, kết quả mong đợi và bằng chứng**.
+For example, the requirement "the application respects privacy" is too vague for acceptance. A clearer criterion is: "When a test account has not enabled optional analytics, opening a screen neither generates nor sends analytics events to the SDK; evidence includes the SDK configuration, network observation results, and receiver records." That criterion specifies the **input conditions, behavior to verify, expected outcome, and evidence**.
 
-Trong chương **Kiểm thử và xác minh** của module **SECURITY_DATA_PROTECTION_PRIVACY**, tiêu chí nghiệm thu giúp đưa **Privacy by Design** vào quy trình phát triển và vận hành. Nó phải bao quát vòng đời dữ liệu cá nhân: xác định mục đích, thu thập tối thiểu, thông báo minh bạch và quyền chủ thể dữ liệu, kiểm soát truy cập/chia sẻ, lưu giữ, xóa, giám sát và đánh giá tác động quyền riêng tư theo bối cảnh áp dụng.
+Within the **Testing and Verification** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, acceptance criteria help embed **Privacy by Design** into development and operations workflows. They must cover the personal data lifecycle: purpose specification, data minimization, transparency notices and data subject rights, access/sharing controls, retention, deletion, monitoring, and privacy impact assessments in the applicable context.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển yêu cầu quyền riêng tư từ chính sách hoặc thiết kế thành **điều kiện nghiệm thu có thể kiểm chứng**.
-2. Phân biệt **acceptance criterion**, **test case**, **bằng chứng**, **rủi ro còn lại** và quyết định cho phép phát hành.
-3. Viết tiêu chí ở dạng **Given–When–Then** cho cả luồng hợp lệ lẫn luồng bị từ chối, mất kết nối và lỗi.
-4. Xây ma trận liên kết **mục đích → dữ liệu → chính sách → kiểm soát → test → bằng chứng → owner**.
-5. Đánh giá các nhóm kiểm soát trọng yếu: minimization, consent, quyền truy cập, API/search, log, SDK, retention/deletion, quyền dữ liệu và chia sẻ bên thứ ba.
-6. Xác định **release gate**, cách xử lý ngoại lệ và kiểm tra lại sau thay đổi mà không tuyên bố an toàn tuyệt đối từ vài test đơn lẻ.
+1. Translate privacy requirements from policies or designs into **verifiable acceptance conditions**.
+2. Distinguish between an **acceptance criterion**, a **test case**, **evidence**, **residual risk**, and a release authorization decision.
+3. Write criteria in **Given–When–Then** format for both valid flows and denied, disconnected, and error flows.
+4. Build a traceability matrix linking **purpose → data → policy → control → test → evidence → owner**.
+5. Evaluate critical control areas: minimization, consent, access control, API/search, logging, SDKs, retention/deletion, data subject rights, and third-party sharing.
+6. Define a **release gate**, exception handling, and re-verification after changes without claiming absolute safety from a few isolated tests.
 
-## 2. Tiêu chí nghiệm thu khác yêu cầu, test case và kết luận tuân thủ
+## 2. How acceptance criteria differ from requirements, test cases, and compliance conclusions
 
-| Khái niệm | Câu hỏi chính | Ví dụ minh họa |
+| Concept | Core question | Illustrative example |
 | --- | --- | --- |
-| **Yêu cầu quyền riêng tư** | Điều gì phải được bảo vệ hoặc thực hiện? | Chỉ thu thập dữ liệu thực sự cần cho đặt lịch. |
-| **Acceptance criterion** | Có thể quan sát điều gì để quyết định yêu cầu đã đạt? | Payload đặt lịch không có vị trí GPS, danh bạ và ngày sinh khi chúng không phục vụ mục đích. |
-| **Test case** | Kiểm tra theo những bước và dữ liệu cụ thể nào? | Tạo yêu cầu bằng tài khoản test, chặn lưu lượng được phép, xem request tới backend và SDK. |
-| **Test evidence** | Có bằng chứng gì về kết quả thực tế? | Kết quả schema check, request mẫu đã biên tập, test report, phiên bản build. |
-| **Residual risk** | Rủi ro nào vẫn tồn tại sau khi đạt những tiêu chí đã kiểm? | SDK khác có thể cập nhật hành vi auto-collection trong phiên bản mới. |
-| **Release decision** | Ai chấp thuận phát hành, căn cứ nào và còn điều kiện nào? | Owner xác nhận các tiêu chí bắt buộc đạt, mọi ngoại lệ đã được phê duyệt theo quy trình. |
-| **Đánh giá tuân thủ pháp luật** | Nghĩa vụ và ngoại lệ theo quy định áp dụng được đáp ứng đến đâu? | Bộ phận chuyên trách rà soát căn cứ xử lý, thông báo, quyền dữ liệu và các yêu cầu thị trường. |
+| **Privacy requirement** | What must be protected or fulfilled? | Only collect data strictly needed for appointment booking. |
+| **Acceptance criterion** | What can be observed to decide whether the requirement is met? | The booking payload contains no GPS location, contacts, or date of birth when they do not serve the purpose. |
+| **Test case** | Which specific steps and data are used to test? | Submit a request using a test account, capture authorized network traffic, and inspect requests sent to the backend and SDK. |
+| **Test evidence** | What proof exists of the actual result? | Schema check output, redacted sample request, test report, build version. |
+| **Residual risk** | What risk remains after passing the verified criteria? | Another SDK might update its auto-collection behavior in a future version. |
+| **Release decision** | Who approves the release, on what basis, and under what remaining conditions? | The owner confirms mandatory criteria pass and all exceptions are approved per process. |
+| **Legal compliance assessment** | To what extent are obligations and exceptions under applicable regulations met? | A specialized team reviews the lawful basis, notices, data rights, and market-specific requirements. |
 
-**Vượt qua test kỹ thuật không tự động chứng minh tuân thủ mọi quy định pháp luật.** Mốc thời gian thực hiện quyền, loại dữ liệu phải lưu, yêu cầu consent hoặc tiêu chuẩn đánh giá tác động có thể khác nhau theo quốc gia, ngành, độ tuổi, mục đích và vai trò của tổ chức. Acceptance criteria phải được thiết kế **từ chính sách đã được xác định và phê duyệt**, không lấy một giá trị pháp lý giả định rồi áp dụng toàn bộ sản phẩm.
+**Passing technical tests does not automatically prove compliance with all legal regulations.** Deadlines for fulfilling rights, categories of data that must be retained, consent requirements, or impact assessment standards can vary by country, industry, age group, purpose, and organizational role. Acceptance criteria must be designed **from defined and approved policies**, rather than assuming a single legal value and applying it across the entire product.
 
-## 3. Đặc tính của một tiêu chí nghiệm thu tốt
+## 3. Characteristics of a good acceptance criterion
 
-Một privacy acceptance criterion tốt nên có:
+A good privacy acceptance criterion should have:
 
-- **Mục đích cụ thể:** nêu vì sao một dữ liệu hoặc hành vi được phép/không được phép.
-- **Phạm vi rõ ràng:** tính năng, service, môi trường, tenant, vai trò, kênh giao diện, API, SDK, export và các nơi nhận dữ liệu nào nằm trong phạm vi.
-- **Điều kiện có thể tái hiện:** trạng thái tài khoản, lựa chọn của người dùng, tuổi/nhóm quyền giả lập, lỗi mạng, dữ liệu đầu vào và cấu hình liên quan.
-- **Kết quả quan sát được:** dữ liệu nào có hoặc không xuất hiện, quyền nào được chặn, hệ thống nào xử lý yêu cầu, trạng thái nào được lưu.
-- **Tiêu chí đạt/không đạt:** không chỉ “đã xem xét”; nếu có ngưỡng đo được, nó phải có nguồn chính sách và đơn vị đo.
-- **Bằng chứng và trách nhiệm:** cần log kiểm thử đã giảm dữ liệu, report, cấu hình, người kiểm và phiên bản bản build.
-- **Trường hợp phủ định:** thử người không có quyền, trạng thái chưa đồng ý, token hết hạn, request bị sửa hoặc một bản sao không mong đợi.
-- **Liên kết rủi ro:** chỉ ra mối đe dọa hoặc tác động quyền riêng tư mà tiêu chí ngăn ngừa hay giảm nhẹ.
+- **Specific purpose:** states why a piece of data or behavior is allowed or disallowed.
+- **Clear scope:** which features, services, environments, tenants, roles, UI channels, APIs, SDKs, exports, and data recipients are in scope.
+- **Reproducible conditions:** account state, user choices, simulated age/permission group, network failures, input data, and relevant configuration.
+- **Observable outcome:** which data appears or does not appear, which permissions are blocked, which system processes the request, and which state is persisted.
+- **Pass/fail criteria:** not merely "reviewed"; if there is a measurable threshold, it must reference a policy source and unit of measurement.
+- **Evidence and accountability:** requires redacted test logs, reports, configurations, verifier, and build version.
+- **Negative cases:** tests unauthorized users, unconsented states, expired tokens, tampered requests, or unexpected copies.
+- **Risk linkage:** identifies the privacy threat or impact that the criterion prevents or mitigates.
 
-So sánh:
+Comparison:
 
-| Tiêu chí yếu | Tiêu chí có thể kiểm chứng |
+| Weak criterion | Verifiable criterion |
 | --- | --- |
-| “Ứng dụng bảo vệ PII tốt.” | “API hồ sơ chỉ trả các trường được allowlist theo vai trò; test với user thuộc tenant khác không nhận hồ sơ hoặc metadata xác nhận sự hiện diện ngoài quyền.” |
-| “Không thu thập dữ liệu quá mức.” | “Luồng đặt lịch với dữ liệu thử chỉ gửi trường trong data contract đã duyệt; gateway, event bus và SDK không tự bổ sung location, contact list hoặc nội dung form ngoài mục đích.” |
-| “Người dùng có thể từ chối.” | “Khi analytics tùy chọn bị từ chối, không tạo hoặc gửi event analytics ở cold start, foreground, background hay khi queue offline được phát lại.” |
-| “Dữ liệu sẽ được xóa.” | “Yêu cầu xóa hợp lệ được xử lý trên các kho đã kiểm kê trong thời hạn do chính sách quy định; bản ghi còn phải lưu có lý do, quyền truy cập và thời hạn riêng; kết quả được đối soát.” |
-| “Log đã an toàn.” | “Không ghi password, token, cookie, request body nhạy cảm vào application log, collector, APM và export trong các kịch bản được kiểm; chỉ lưu request ID và mã lỗi chuẩn hóa.” |
+| "The application protects PII well." | "The profile API only returns role-allowlisted fields; testing with a user in another tenant returns neither the profile nor metadata confirming out-of-scope existence." |
+| "Does not collect excessive data." | "The booking flow with test data only sends fields in the approved data contract; the gateway, event bus, and SDK do not automatically add location, contact list, or out-of-purpose form fields." |
+| "Users can opt out." | "When optional analytics is declined, no analytics events are generated or sent on cold start, foreground, background, or when an offline queue is replayed." |
+| "Data will be deleted." | "Valid deletion requests are processed across inventoried stores within the policy-defined timeframe; records that must still be retained have a documented reason, restricted access, and separate retention limit; results are reconciled." |
+| "Logs are secure." | "Passwords, tokens, cookies, and sensitive request bodies are not written to application logs, collectors, APM, or exports in tested scenarios; only the request ID and standardized error code are recorded." |
 
-**Chú ý:** Một tiêu chí như “không được có dữ liệu nhạy cảm trong mọi log ở mọi thời điểm” có thể là mục tiêu thiết kế phù hợp, nhưng vài lần lấy mẫu không chứng minh được khẳng định tuyệt đối. Hãy quy định **kiểm soát tại nguồn**, phép kiểm schema tự động, thử nghiệm nhiều đường dữ liệu và cơ chế giám sát thay đổi để có bằng chứng mạnh hơn.
+**Note:** A criterion such as "there must be no sensitive data in any log at any time" can be an appropriate design goal, but a few spot samples cannot prove an absolute assertion. Specify **controls at the source**, automated schema checks, testing across multiple data paths, and change-monitoring mechanisms to obtain stronger evidence.
 
-## 4. Xây tiêu chí theo luồng dữ liệu và mô hình rủi ro
+## 4. Building criteria from data flows and risk models
 
-Không nên bắt đầu từ danh sách checkbox có sẵn mà chưa biết tính năng xử lý dữ liệu nào. Trình tự phù hợp là:
+Do not start from an off-the-shelf checklist without knowing what data the feature processes. The appropriate sequence is:
 
 ~~~mermaid
 flowchart TD
-    A[Xác định tính năng và mục đích xử lý] --> B[Kiểm kê dữ liệu và đường đi]
-    B --> C[Xác định chủ thể, người nhận, vai trò và rủi ro]
-    C --> D[Đối chiếu chính sách và nghĩa vụ áp dụng]
-    D --> E[Chọn kiểm soát thiết kế có chủ sở hữu]
-    E --> F[Viết acceptance criteria có kết quả quan sát]
-    F --> G[Định nghĩa test, dữ liệu thử và bằng chứng]
-    G --> H{Đạt điều kiện nghiệm thu?}
-    H -- Không --> I[Sửa, đánh giá ngoại lệ hoặc chặn release]
+    A[Identify feature and processing purpose] --> B[Inventory data and data paths]
+    B --> C[Identify data subjects, recipients, roles, and risks]
+    C --> D[Map against applicable policies and obligations]
+    D --> E[Select design controls with owners]
+    E --> F[Write acceptance criteria with observable outcomes]
+    F --> G[Define tests, test data, and evidence]
+    G --> H{Meets acceptance conditions?}
+    H -- No --> I[Fix, evaluate exception, or block release]
     I --> F
-    H -- Có --> J[Xác nhận release gate và kế hoạch giám sát]
-    J --> K[Kiểm tra lại khi thay đổi hoặc có sự cố]
+    H -- Yes --> J[Confirm release gate and monitoring plan]
+    J --> K[Re-verify on change or incident]
 ~~~
 
-### 4.1. Mô hình hóa một luồng dữ liệu
+### 4.1. Modeling a data flow
 
-Với mỗi luồng, mô tả:
+For each flow, describe:
 
-1. **Data subject:** người dùng, nhân viên, trẻ em hoặc nhóm cá nhân liên quan.
-2. **Purpose:** đặt lịch, vận hành hệ thống, xác thực, phân tích sản phẩm hoặc mục đích khác.
-3. **Data elements:** trường thu thập, trường suy ra, ID, metadata, log và nội dung tự do.
-4. **Source:** form, mobile SDK, API, thiết bị, tổ chức đối tác hoặc dữ liệu có sẵn.
-5. **Transformations:** chuẩn hóa, mask, tokenization, aggregation, scoring, profiling.
-6. **Destinations:** cơ sở dữ liệu, search index, event bus, APM, data warehouse, vendor và bản xuất.
-7. **Authorization:** vai trò, tenant, quyền theo trường, mục đích, trạng thái đồng ý khi có yêu cầu.
-8. **Retention/deletion:** mốc tính thời hạn, nơi lưu, backup/archive, trường hợp giữ hợp lệ.
-9. **Rights and notification:** cách thông tin cho chủ thể dữ liệu và xử lý yêu cầu hợp lệ.
+1. **Data subject:** end users, employees, children, or other relevant individuals.
+2. **Purpose:** booking, system operations, authentication, product analytics, or another purpose.
+3. **Data elements:** collected fields, derived fields, IDs, metadata, logs, and free-text content.
+4. **Source:** forms, mobile SDKs, APIs, devices, partner organizations, or existing data.
+5. **Transformations:** normalization, masking, tokenization, aggregation, scoring, profiling.
+6. **Destinations:** databases, search indexes, event buses, APM, data warehouses, vendors, and exports.
+7. **Authorization:** roles, tenants, field-level permissions, purpose, and consent state where required.
+8. **Retention/deletion:** retention trigger timestamps, storage locations, backups/archives, and valid retention holds.
+9. **Rights and notification:** how data subjects are informed and how valid requests are handled.
 
-Nếu chưa lập được bản đồ luồng dữ liệu, acceptance criteria dễ chỉ kiểm frontend mà bỏ qua bản sao ở log, queue hoặc đối tác.
+Without mapping the data flow, acceptance criteria can easily test only the frontend while missing copies in logs, queues, or partners.
 
-### 4.2. Lưu traceability để phát hiện lỗ hổng
+### 4.2. Maintaining traceability to spot gaps
 
-| Risk ID | Mục đích và dữ liệu | Control ID | AC ID | Test ID | Evidence ID |
+| Risk ID | Purpose and data | Control ID | AC ID | Test ID | Evidence ID |
 | --- | --- | --- | --- | --- | --- |
-| R-01 | Thu thập contact list ngoài mục đích đặt lịch | C-MIN-01: allowlist payload | AC-MIN-01 | T-MIN-01 | EV-SCHEMA-01 |
-| R-02 | Analytics chạy khi chưa có lựa chọn hợp lệ | C-CONS-01: purpose gate | AC-CONS-01 | T-CONS-01 | EV-NET-02 |
-| R-03 | Người thuộc tenant khác thấy hồ sơ | C-AUTH-01: scope từ server | AC-AUTH-01 | T-AUTH-01 | EV-API-03 |
-| R-04 | Dữ liệu cá nhân tồn tại trong log debug | C-LOG-01: logging allowlist | AC-LOG-01 | T-LOG-01 | EV-LOG-04 |
-| R-05 | Bản xuất ở vendor tồn tại quá mục đích | C-LIFE-01: inventory và retention | AC-LIFE-01 | T-LIFE-01 | EV-LIFE-05 |
+| R-01 | Collecting contact list outside booking purpose | C-MIN-01: payload allowlist | AC-MIN-01 | T-MIN-01 | EV-SCHEMA-01 |
+| R-02 | Analytics running without a valid choice | C-CONS-01: purpose gate | AC-CONS-01 | T-CONS-01 | EV-NET-02 |
+| R-03 | User in another tenant sees profiles | C-AUTH-01: server-enforced scope | AC-AUTH-01 | T-AUTH-01 | EV-API-03 |
+| R-04 | Personal data persists in debug logs | C-LOG-01: logging allowlist | AC-LOG-01 | T-LOG-01 | EV-LOG-04 |
+| R-05 | Vendor export persists beyond purpose | C-LIFE-01: inventory and retention | AC-LIFE-01 | T-LIFE-01 | EV-LIFE-05 |
 
-Các ID chỉ minh họa. Một yêu cầu có thể cần nhiều test, và một test có thể phục vụ nhiều tiêu chí. Ma trận giúp nhận ra mục tiêu đã có chính sách nhưng **chưa có kiểm soát**, đã có kiểm soát nhưng **chưa có test**, hoặc đã test nhưng **thiếu chứng cứ**.
+These IDs are illustrative only. One requirement may need multiple tests, and one test may support multiple criteria. The matrix helps reveal where an objective has a policy but **no control**, a control but **no test**, or tests but **missing evidence**.
 
-## 5. Ví dụ xuyên suốt: ứng dụng đặt lịch giả lập
+## 5. Running example: a simulated booking application
 
-Xét hệ thống **CareSchedule**, ứng dụng đặt lịch tư vấn hư cấu. Người dùng tạo tài khoản để chọn lịch, nhận thông báo xác nhận và có thể **tùy chọn bật thống kê sử dụng**. Nhân viên hỗ trợ chỉ được xem lịch mà họ có thẩm quyền; nhóm phân tích sản phẩm chỉ cần số liệu tổng hợp.
+Consider **CareSchedule**, a fictional consultation booking application. Users create accounts to select appointments, receive confirmation notifications, and may **optionally enable usage statistics**. Support staff may only view appointments within their authority; the product analytics team only needs aggregate metrics.
 
-**Đặc tả giả định để học tập:**
+**Assumed specification for learning:**
 
-- Chức năng đặt lịch cần **mã tài khoản**, thời điểm dự kiến và một kênh liên hệ phù hợp.
-- Không cần vị trí GPS, danh bạ điện thoại, ảnh giấy tờ hoặc toàn bộ lịch sử sức khỏe để đặt lịch thông thường.
-- Analytics sản phẩm là mục đích tùy chọn **được tổ chức xác định dựa trên consent phù hợp trong ví dụ này**; trạng thái ban đầu không cho phép.
-- Nhân viên hỗ trợ có quyền theo nhóm, không được tìm hoặc xuất toàn bộ lịch từ các nhóm khác.
-- Dữ liệu phải có thời hạn lưu theo chính sách đã phê duyệt; ví dụ không tự đặt một thời hạn luật định chung cho các thị trường.
+- The booking function requires an **account identifier**, target time slot, and an appropriate contact channel.
+- GPS location, phone contacts, ID document photos, or full health history are not needed for ordinary booking.
+- Product analytics is an optional purpose **defined by the organization as relying on appropriate consent in this example**; the initial state does not allow it.
+- Support staff have group-scoped permissions and must not search or export all appointments across other groups.
+- Data must have retention periods per approved policy; the example does not invent a single statutory period across markets.
 
-Mọi người, tài khoản và thông tin trong các ví dụ đều là **dữ liệu giả lập**. Đây không phải khẳng định về một hệ thống hoặc pháp luật cụ thể.
+All people, accounts, and details in the examples are **synthetic data**. This is not a claim about any specific system or jurisdiction.
 
-### 5.1. Danh sách mẫu các tiêu chí cấp tính năng
+### 5.1. Sample feature-level criteria list
 
-| ID | Điều kiện nghiệm thu | Kết quả quan sát để đạt |
+| ID | Acceptance condition | Observable passing outcome |
 | --- | --- | --- |
-| **AC-MIN-01** | Luồng tạo lịch chỉ thu những trường phục vụ mục đích đã xác định | Payload, bản ghi và event không có trường ngoài danh mục cho phép. |
-| **AC-TRANS-01** | Thông báo cung cấp thông tin cần thiết trước khi xử lý theo cách áp dụng | Tài khoản thử thấy nội dung/phiên bản đúng; đường dẫn quyền riêng tư hoạt động. |
-| **AC-CONS-01** | Analytics tùy chọn không chạy trước lựa chọn hợp lệ | Không gửi event hoặc ID analytics tới đích tùy chọn khi chưa cho phép. |
-| **AC-CONS-02** | Rút lại lựa chọn được áp dụng xuyên luồng | Dừng gửi mới; queue và đường nhận xử lý theo chính sách, có bằng chứng. |
-| **AC-AUTH-01** | Không thể đọc dữ liệu của tenant/nhóm khác | API, search, export và thống kê không làm lộ dữ liệu ngoài scope. |
-| **AC-FIELD-01** | Trường nhạy cảm chỉ xuất hiện theo quyền riêng | Không bị lộ qua JSON, filter, sort, facet, gợi ý hoặc lỗi. |
-| **AC-LOG-01** | Telemetry và log không ghi secret/PII ngoài mục đích | Đối chiếu logger, collector, APM và đích lưu trên các kịch bản thử. |
-| **AC-LIFE-01** | Retention và deletion áp dụng đến các nơi lưu đã kiểm kê | Có bằng chứng chính sách và kết quả xử lý trên nguồn, bản sao và vendor tương ứng. |
-| **AC-RIGHTS-01** | Yêu cầu quyền dữ liệu hợp lệ được xử lý theo quy trình | Có xác minh người yêu cầu, trạng thái, quyết định và bằng chứng hoàn tất. |
-| **AC-SHARE-01** | Chỉ chia sẻ tập dữ liệu và bên nhận đã được phê duyệt | Export/SDK không gửi thêm trường hoặc nơi nhận ngoài data contract. |
+| **AC-MIN-01** | Booking creation flow only collects fields serving the defined purpose | Payloads, records, and events contain no fields outside the allowed catalog. |
+| **AC-TRANS-01** | Notice provides required information prior to processing as applicable | Test accounts see the right content/version; privacy links work. |
+| **AC-CONS-01** | Optional analytics does not run before a valid choice | No analytics events or IDs are sent to optional destinations prior to permission. |
+| **AC-CONS-02** | Choice withdrawal is enforced end-to-end | New sends stop; queues and ingestion paths handle events per policy, with evidence. |
+| **AC-AUTH-01** | Cannot read data of another tenant/group | APIs, search, exports, and stats do not leak out-of-scope data. |
+| **AC-FIELD-01** | Sensitive fields appear only per specific authorization | Not exposed via JSON, filters, sorting, facets, suggestions, or errors. |
+| **AC-LOG-01** | Telemetry and logs do not record secrets/PII outside purpose | Logger, collector, APM, and storage destinations verified across test scenarios. |
+| **AC-LIFE-01** | Retention and deletion apply to inventoried storage locations | Policy evidence and execution results verified across sources, replicas, and relevant vendors. |
+| **AC-RIGHTS-01** | Valid data rights requests are processed per workflow | Requester verification, status tracking, decision, and completion evidence exist. |
+| **AC-SHARE-01** | Only approved datasets and recipients receive shared data | Exports/SDKs do not transmit extra fields or destinations outside the data contract. |
 
-Các AC trên còn cần được **cụ thể hóa theo endpoint, người dùng, môi trường, policy version và test data** để thực sự nghiệm thu; bảng đóng vai trò xương sống của traceability.
+The ACs above still need to be **parameterized by endpoint, user, environment, policy version, and test data** for real acceptance; the table serves as the backbone of traceability.
 
-## 6. Viết tiêu chí theo Given–When–Then
+## 6. Writing criteria in Given–When–Then
 
-Cú pháp **Given–When–Then** mô tả trạng thái đầu vào, hành động và kết quả quan sát. Một tiêu chí tốt có cả **happy path** và **negative path**. Với quyền riêng tư, negative path thường là nơi phát hiện lỗi nghiêm trọng: người dùng không có quyền, không đồng ý, đối tượng không tồn tại, mạng gián đoạn hoặc quyền vừa bị thu hồi.
+**Given–When–Then** syntax describes the input state, action, and observable outcome. A good criterion covers both the **happy path** and **negative paths**. For privacy, negative paths are often where critical bugs surface: unauthorized users, lack of consent, non-existent objects, network interruptions, or recently revoked permissions.
 
-### 6.1. Data minimization — chỉ cho phép trường cần thiết
-
-~~~gherkin
-Feature: Thu thập tối thiểu khi đặt lịch
-  Scenario: Payload không chứa trường ngoài data contract
-    Given một tài khoản thử hợp lệ trong CareSchedule
-    And data contract của đặt lịch chỉ cho phép account_ref, slot_ref, contact_channel
-    When tài khoản gửi yêu cầu đặt lịch với dữ liệu thử hợp lệ
-    Then API chỉ nhận và lưu các trường phục vụ mục đích đã định nghĩa
-    And event bus và công cụ giám sát không tự bổ sung vị trí, danh bạ hay ngày sinh
-    And kiểm tra schema và bản ghi thử ở các nơi nhận đạt kết quả đã định
-
-  Scenario: Client gửi thêm trường ngoài phạm vi
-    Given cùng tài khoản thử và hợp đồng dữ liệu
-    When request được thêm location_gps và contacts_dump
-    Then API từ chối trường không cho phép hoặc loại bỏ chúng theo thiết kế đã duyệt
-    And không lưu hoặc forward các giá trị đó tới log, queue, SDK hay kho phân tích
-~~~
-
-**Điểm cần quyết định:** API chọn **reject** hay **strip** trường ngoài danh sách phải được quy định trước; không ghi tiêu chí mập mờ cho phép cả hai nếu chúng tạo hệ quả an ninh, kiểm toán hoặc tương thích API khác nhau. Khi reject, log lỗi không được in nguyên payload nhạy cảm.
-
-### 6.2. Consent — không có trạng thái hợp lệ thì không xử lý mục đích tùy chọn
+### 6.1. Data minimization — allow only necessary fields
 
 ~~~gherkin
-Feature: Phân tích sản phẩm tùy chọn
-  Scenario: Chưa có consent hợp lệ
-    Given tài khoản thử có analytics_preference là UNKNOWN
-    And SDK được cấu hình không tự thu thập mục đích này trước lựa chọn hợp lệ
-    When ứng dụng khởi động lạnh và mở màn hình đặt lịch
-    Then không có sự kiện analytics tùy chọn được gửi hoặc lưu chờ gửi
-    And chức năng đặt lịch thiết yếu tiếp tục hoạt động theo căn cứ xử lý của nó
+Feature: Minimal collection during booking
+  Scenario: Payload contains no fields outside the data contract
+    Given a valid test account in CareSchedule
+    And the booking data contract allows only account_ref, slot_ref, contact_channel
+    When the account submits a booking request with valid test data
+    Then the API accepts and stores only fields serving the defined purpose
+    And the event bus and monitoring tools do not add location, contacts, or date of birth
+    And schema checks and test records at destinations meet the defined outcome
 
-  Scenario: Rút lại consent khi thiết bị offline
-    Given tài khoản thử từng cho phép analytics và có sự kiện tùy chọn trong queue
-    When người dùng rút lại consent và thiết bị sau đó kết nối lại
-    Then client không gửi tiếp các sự kiện bị chặn theo chính sách rút lại
-    And server xác minh trạng thái tin cậy trước khi tiếp nhận batch
-    And bằng chứng xác nhận kết quả ở client, collector và nơi nhận trong phạm vi kiểm
+  Scenario: Client sends extra out-of-scope fields
+    Given the same test account and data contract
+    When location_gps and contacts_dump are added to the request
+    Then the API rejects disallowed fields or strips them per approved design
+    And those values are neither stored nor forwarded to logs, queues, SDKs, or analytics stores
 ~~~
 
-Đây là ví dụ cho **một mục đích đã được chính sách xác định dựa vào consent**. Không áp dụng mệnh đề này cho mọi loại log an ninh hay hoạt động thiết yếu nếu chúng có căn cứ xử lý khác được quản trị phù hợp. Với mỗi mục đích, tiêu chí phải ghi rõ thời điểm có hiệu lực, cách xử lý dữ liệu đã thu, trạng thái SDK và queue offline.
+**Decision point:** Whether the API chooses to **reject** or **strip** fields outside the allowlist must be specified upfront; do not write an ambiguous criterion allowing both if they produce different security, audit, or API compatibility consequences. When rejecting, error logs must not print the raw sensitive payload.
 
-### 6.3. Access control — giới hạn trên toàn bộ phép tính
+### 6.2. Consent — do not process optional purposes without a valid state
 
 ~~~gherkin
-Feature: Bảo vệ dữ liệu giữa các tenant
-  Scenario: Truy cập bản ghi ngoài tenant
-    Given user-A chỉ có quyền trong tenant-A
-    And ticket-B chỉ thuộc tenant-B
-    When user-A gọi API đọc, search hoặc export với ticket-B
-    Then không có dữ liệu ticket-B được trả về
-    And total, facet, autocomplete và thông báo lỗi không tiết lộ tài nguyên ngoài quyền
-    And không có tác dụng phụ hoặc bản xuất nằm ngoài phạm vi được cấp
+Feature: Optional product analytics
+  Scenario: No valid consent yet
+    Given a test account with analytics_preference set to UNKNOWN
+    And the SDK is configured not to auto-collect for this purpose before a valid choice
+    When the application cold-starts and opens the booking screen
+    Then no optional analytics events are sent or queued for sending
+    And the essential booking function continues operating under its processing basis
 
-  Scenario: Quyền bị thu hồi sau khi cache đã có dữ liệu
-    Given user-A từng được phép xem ticket-X
-    And kết quả tìm kiếm của ticket-X đã được cache
-    When quyền của user-A bị thu hồi
-    Then request tiếp theo tuân theo quyền hiện hành
-    And cache và index không phục vụ dữ liệu bị cấm theo chính sách thu hồi
+  Scenario: Withdrawing consent while the device is offline
+    Given a test account that previously allowed analytics and has optional events in the queue
+    When the user withdraws consent and the device later reconnects
+    Then the client stops sending blocked events per the withdrawal policy
+    And the server verifies trusted state before accepting any batch
+    And evidence confirms the outcome at the client, collector, and in-scope destinations
 ~~~
 
-**Không đủ** chỉ loại các hàng ngoài quyền khỏi mảng items: total, score, facets, gợi ý, cursor, lỗi và cache cũng có thể làm lộ sự hiện diện hoặc thuộc tính.
+This is an example for **a purpose determined by policy to rely on consent**. Do not apply this clause blindly to every type of security log or essential operation if it has another properly governed processing basis. For each purpose, the criterion must specify when it takes effect, how previously collected data is handled, SDK state, and offline queues.
 
-### 6.4. Quyền chủ thể dữ liệu — test cả người yêu cầu không hợp lệ
+### 6.3. Access control — enforce limits across all computations
 
 ~~~gherkin
-Feature: Xử lý yêu cầu truy cập dữ liệu
-  Scenario: Yêu cầu hợp lệ trong phạm vi quyền
-    Given chủ thể dữ liệu thử đã xác minh theo quy trình được duyệt
-    When họ yêu cầu bản sao dữ liệu thuộc phạm vi được cung cấp theo chính sách
-    Then hệ thống ghi nhận mã yêu cầu và thời điểm tiếp nhận
-    And chỉ tổng hợp dữ liệu từ nguồn thuộc phạm vi đã được phê duyệt
-    And kết quả được cung cấp an toàn trong thời hạn của chính sách áp dụng
-    And có chứng cứ về xử lý và trạng thái của từng nguồn liên quan
+Feature: Cross-tenant data protection
+  Scenario: Accessing a record outside the tenant
+    Given user-A has permissions only in tenant-A
+    And ticket-B belongs only to tenant-B
+    When user-A calls read, search, or export APIs for ticket-B
+    Then no ticket-B data is returned
+    And totals, facets, autocomplete, and error messages do not reveal out-of-scope resources
+    And no side effects or exports occur outside the granted scope
 
-  Scenario: Người không có quyền yêu cầu dữ liệu của người khác
-    Given requester-A không đại diện hợp lệ cho user-B
-    When requester-A yêu cầu bản sao hồ sơ của user-B
-    Then hệ thống không tiết lộ nội dung hoặc xác nhận ngoài phạm vi được phép
-    And lưu audit tối thiểu phục vụ xử lý trường hợp này
+  Scenario: Permission revoked after data is cached
+    Given user-A was previously allowed to view ticket-X
+    And search results for ticket-X were cached
+    When user-A's permission is revoked
+    Then subsequent requests obey current permissions
+    And caches and indexes do not serve prohibited data per the revocation policy
 ~~~
 
-Không đưa một số ngày giải quyết yêu cầu vào acceptance criteria nếu chưa có **nguồn chính sách và luật áp dụng**. Có thể tham chiếu **rights_policy_version** và **deadline_rule_id** trong hệ thống kiểm thử, sau đó xác minh thời hạn theo quy tắc đúng với từng yêu cầu.
+It is **not enough** to omit out-of-scope rows from the items array: totals, scores, facets, suggestions, cursors, errors, and caches can also leak existence or attributes.
 
-## 7. Bộ tiêu chí theo vòng đời dữ liệu cá nhân
+### 6.4. Data subject rights — test unauthorized requesters too
 
-### 7.1. Trước khi thu thập: mục đích và minh bạch
+~~~gherkin
+Feature: Handling data access requests
+  Scenario: Valid request within authorized scope
+    Given a test data subject verified per the approved process
+    When they request a copy of data within the scope provided by policy
+    Then the system records a request ID and intake timestamp
+    And aggregates data only from approved in-scope sources
+    And delivers the result securely within the applicable policy deadline
+    And maintains evidence of processing and status for each involved source
 
-**Tiêu chí cần xem xét:**
+  Scenario: Unauthorized person requests someone else's data
+    Given requester-A does not validly represent user-B
+    When requester-A requests a copy of user-B's profile
+    Then the system neither discloses content nor gives out-of-scope confirmation
+    And records minimal audit metadata for handling the attempt
+~~~
 
-- Mỗi trường dữ liệu có **purpose ID**, mô tả sử dụng và chủ sở hữu; trường chưa có mục đích không được đưa vào sản phẩm chỉ vì thuận tiện.
-- Thông báo phù hợp với **thực tế xử lý**, kể cả telemetry, SDK, bên nhận, thời hạn lưu và quyền liên quan.
-- Khi một xử lý cần sự lựa chọn của người dùng, giao diện cho phép thao tác thực sự, không bật mặc định trái chính sách và không dùng thiết kế gây nhầm lẫn.
-- Khi mục đích hoặc bên nhận thay đổi quan trọng, hệ thống xác định được khi nào cần đánh giá/thông báo/lựa chọn mới; phiên bản thay đổi được quản lý.
+Do not hardcode a specific number of days to resolve requests in acceptance criteria without an **applicable policy and legal source**. You can reference `rights_policy_version` and `deadline_rule_id` in the test system, then verify the deadline against the rule appropriate to each request.
 
-**Bằng chứng:** danh mục trường, bản đồ luồng dữ liệu, màn hình thông báo và bản phát hành được kiểm, cấu hình lựa chọn, kết quả quan sát SDK/network và quyết định của owner.
+## 7. Criteria set across the personal data lifecycle
 
-### 7.2. Thu thập và lưu trữ: data minimization
+### 7.1. Before collection: purpose and transparency
 
-- Server chỉ chấp nhận field và kiểu dữ liệu được cho phép; không nhận tùy ý object có metadata mới.
-- Không ghi mật khẩu, OTP, token, nội dung nhạy cảm ngoài mục đích vào URL, log hoặc telemetry.
-- Trường bắt buộc được phân biệt với trường tùy chọn; có kiểm thử luồng thiếu trường tùy chọn.
-- Có biện pháp chống nhập dữ liệu tự do vào metadata, tag, error message hoặc sự kiện analytics ngoài chính sách.
-- Khi cần giả danh hóa, cơ chế ánh xạ, vòng đời và khả năng liên kết được quản lý; **mã hash/token không tự động là dữ liệu vô danh**.
+**Criteria to consider:**
 
-**Bằng chứng:** schema test, API contract, log/trace đã giảm dữ liệu, diff giữa payload dự kiến và payload thực nhận, cùng kết quả kiểm tra nơi lưu.
+- Each data field has a **purpose ID**, usage description, and owner; fields without a purpose must not be added to the product merely for convenience.
+- Notices match **actual processing practices**, including telemetry, SDKs, recipients, retention periods, and relevant rights.
+- When processing requires user choice, the interface enables genuine action, does not pre-enable options contrary to policy, and avoids deceptive design.
+- When purposes or recipients change materially, the system identifies when a new assessment/notice/choice is needed; change versions are managed.
 
-### 7.3. Sử dụng: hạn chế mục đích và quyền
+**Evidence:** field catalog, data flow map, notice screens and tested release build, choice configuration, SDK/network observations, and owner sign-off.
 
-- Mọi endpoint có kiểm tra **authentication** và **authorization** đúng đối tượng, trường dữ liệu, tenant và mục đích.
-- Filter/search không cung cấp thông tin về bản ghi ngoài quyền qua total, facet, suggestion, sort hoặc khác biệt phản hồi có thể khai thác.
-- Công việc nền, service account và truy vấn phân tích có quyền riêng, không mặc định dùng quyền quản trị toàn cục.
-- Quyền không bị bỏ qua ở tầng cache, export, tìm kiếm semantic/vector hoặc API downstream.
-- Các mục đích tùy chọn bị tắt hoặc rút lại không tiếp tục nhận dữ liệu qua SDK, queue hoặc pipeline.
+### 7.2. Collection and storage: data minimization
 
-**Bằng chứng:** test phân quyền nhiều vai trò, thử giữa tenant, trace đường đi request, kiểm tra cache và kết quả thử truy vấn phủ định.
+- The server accepts only allowed fields and data types; it does not arbitrarily accept objects with new metadata.
+- Passwords, OTPs, tokens, and out-of-purpose sensitive content are not written to URLs, logs, or telemetry.
+- Required fields are distinguished from optional fields; flows missing optional fields are tested.
+- Controls prevent free-text entry of out-of-policy data into metadata, tags, error messages, or analytics events.
+- Where pseudonymization is needed, mapping mechanisms, lifecycle, and linkability are managed; **hashes/tokens are not automatically anonymous data**.
 
-### 7.4. Chia sẻ: bên nhận và giới hạn dữ liệu
+**Evidence:** schema tests, API contracts, redacted logs/traces, diff between expected and actual payloads, and storage inspection results.
 
-- Danh sách exporter, webhook, SDK và vendor khớp với data flow đã được phê duyệt.
-- Chỉ trường cần cho **mục đích được phép** được gửi; đường export không vượt phạm vi quyền của người gọi.
-- Cấu hình của bên xử lý, vùng xử lý, phân quyền và retention được xác minh trong phạm vi có thể kiểm.
-- Dữ liệu được chia sẻ có biện pháp bảo vệ khi truyền và cơ chế xử lý yêu cầu liên quan theo trách nhiệm của từng bên.
-- Những đầu ra thống kê được đánh giá rủi ro suy diễn, nhất là nhóm nhỏ và nhiều truy vấn chồng lấn.
+### 7.3. Use: purpose limitation and access control
 
-**Bằng chứng:** egress inventory, network destination, hợp đồng dữ liệu, test export, cấu hình nhà cung cấp và phê duyệt cần thiết.
+- Every endpoint enforces **authentication** and **authorization** for the right object, data field, tenant, and purpose.
+- Filters/search do not disclose out-of-scope records via totals, facets, suggestions, sorting, or exploitable response differences.
+- Background jobs, service accounts, and analytics queries have dedicated least-privilege roles, not global admin rights by default.
+- Permissions are not bypassed at the cache, export, semantic/vector search, or downstream API layer.
+- Disabled or withdrawn optional purposes stop receiving data via SDKs, queues, or pipelines.
 
-### 7.5. Lưu giữ và xóa: không chỉ xóa bảng chính
+**Evidence:** multi-role authorization tests, cross-tenant checks, request path traces, cache checks, and negative query results.
 
-- Có chính sách retention **theo loại dữ liệu và mục đích**, gồm sự kiện bắt đầu tính thời hạn.
-- Quá trình hết hạn hoặc yêu cầu xóa hợp lệ được thực hiện tới các kho và bản sao **nằm trong phạm vi xử lý**, ví dụ DB, search index, cache, object storage, analytics, vendor và export.
-- Backup và lưu trữ cần giữ hợp lệ có kiểm soát phục hồi, quyền đọc, quy trình hết hạn và cách áp dụng yêu cầu sau restore.
-- Các trường hợp ngoại lệ vì bảo mật, điều tra hoặc nghĩa vụ pháp lý được ghi **lý do, quyền sử dụng hạn chế và thời hạn/điều kiện đánh giá lại**, không bị dùng để tiếp tục xử lý mục đích đã hết.
-- Có bằng chứng đối soát, không chỉ thông điệp UI “xóa thành công”.
+### 7.4. Sharing: recipients and data boundaries
 
-**Bằng chứng:** retention policy version, deletion job result, manifest nơi nhận, reconciliation report và test phục hồi/không hồi sinh dữ liệu bị xóa.
+- The list of exporters, webhooks, SDKs, and vendors matches the approved data flow.
+- Only fields necessary for the **approved purpose** are sent; export paths do not exceed the caller's scope.
+- Processor configurations, processing regions, access controls, and retention are verified within auditable scope.
+- Shared data has protections in transit and mechanisms to handle related requests per each party's responsibilities.
+- Statistical outputs are assessed for inference risk, especially small groups and overlapping queries.
 
-### 7.6. Giám sát và xử lý sự cố
+**Evidence:** egress inventory, network destinations, data contracts, export tests, vendor configurations, and required approvals.
 
-- Các đường log, APM, error report và cảnh báo không tự ghi credential hoặc payload nhạy cảm ngoài mục đích.
-- Thay đổi log level, thêm SDK hoặc exporter mới phải được kiểm tra và giám sát.
-- Có quy trình ghi nhận sự cố dữ liệu cá nhân, bảo quản bằng chứng, phân quyền điều tra và timeline phân biệt **xảy ra – phát hiện – xác nhận – hành động**.
-- Các quyết định thông báo và thời hạn được đánh giá theo **quy định và vai trò áp dụng**, không gắn một công thức pháp lý giả định cho mọi vụ việc.
+### 7.5. Retention and deletion: not just deleting the main table
 
-**Bằng chứng:** kiểm thử log, schema, quyền dashboard/export, playbook ứng phó, thử bàn giấy (*tabletop exercise*) và tài liệu quyết định có quyền phù hợp.
+- A retention policy exists **by data category and purpose**, including the event that starts the retention clock.
+- Expiration or valid deletion requests are executed across **in-scope** stores and copies, such as DBs, search indexes, caches, object storage, analytics, vendors, and exports.
+- Backups and legally required archives have restore controls, read permissions, expiration workflows, and procedures to reapply requests after restore.
+- Exceptions for security, investigation, or legal obligations record the **reason, restricted usage rights, and review period/condition**, and are not used to continue expired purposes.
+- Reconciliation evidence exists, not just a UI "deleted successfully" message.
 
-## 8. Biên và trường hợp đặc biệt cần nghiệm thu
+**Evidence:** retention policy version, deletion job results, recipient manifests, reconciliation reports, and restore/non-resurrection tests.
 
-Một hệ thống có thể đạt khi người dùng thực hiện đúng luồng thông thường nhưng thất bại ngay khi xuất hiện **lỗi, chuyển trạng thái hoặc sử dụng sai quyền**. Vì vậy cần kiểm ít nhất những nhóm sau:
+### 7.6. Monitoring and incident handling
 
-| Nhóm biên | Tình huống thử | Điều cần chứng minh |
+- Log pipelines, APM, error reports, and alerts do not automatically capture credentials or out-of-purpose sensitive payloads.
+- Log level changes, new SDKs, or new exporters must be tested and monitored.
+- A process exists for logging personal data incidents, preserving evidence, scoping investigation access, and tracking a timeline separating **occurrence – detection – confirmation – action**.
+- Notification decisions and timelines are evaluated under **applicable regulations and roles**, without hardcoding an assumed legal formula for every incident.
+
+**Evidence:** log tests, schemas, dashboard/export permissions, response playbooks, tabletop exercises, and appropriately authorized decision records.
+
+## 8. Boundaries and edge cases requiring acceptance
+
+A system may pass normal user flows yet fail immediately when **errors, state transitions, or privilege misuse** occur. Therefore, test at least these categories:
+
+| Boundary group | Test scenario | What must be proven |
 | --- | --- | --- |
-| **Chưa xác định trạng thái** | Consent UNKNOWN, người dùng chưa chọn, policy service tạm lỗi | Mục đích cần consent không tự động bật; dịch vụ thiết yếu được xử lý theo chính sách riêng. |
-| **Đổi trạng thái** | Rút lại consent, đổi vai trò, thu hồi quyền, kết thúc hợp đồng | Luồng mới và bộ đệm không dùng trạng thái cũ ngoài phạm vi được phép. |
-| **Offline và retry** | Mobile queue tích lũy event rồi mạng phục hồi | Không phát lại dữ liệu bị chặn; server kiểm lại trạng thái đáng tin cậy. |
-| **Chia sẻ thiết bị** | Người A đăng xuất, người B đăng nhập | Không gắn sai telemetry hoặc cache cá nhân của A cho B. |
-| **Đổi tenant** | Thay tenant ID trong request, filter hoặc cursor | Server chỉ dùng tenant được xác thực/ủy quyền; không lộ dữ liệu ngoài quyền. |
-| **Nhóm nhỏ** | Báo cáo chỉ có một người; hai truy vấn khác nhau đúng một người | Không suy diễn thông tin cá nhân vượt chính sách thống kê. |
-| **Lỗi hệ thống** | Exception, debug flag, trace sampling, network timeout | Log/SDK không ghi nguyên request body, secret hoặc thông tin riêng tư. |
-| **Phục hồi dữ liệu** | Restore từ snapshot có bản ghi trước khi xóa | Dữ liệu đã xóa không được phục hồi thành bản hoạt động ngoài chính sách. |
-| **Nâng cấp** | SDK, API schema, search mapping, feature flag mới | Không xuất hiện trường/đích nhận mới chưa được xét duyệt. |
-| **Trẻ em và dữ liệu nhạy cảm** | Consent của người đại diện chưa xác minh hoặc hết hiệu lực | Luồng có điều kiện được chặn; xác minh thẩm quyền và quyền của trẻ theo chính sách. |
-| **Yêu cầu gian lận** | Người A yêu cầu tải hoặc xóa hồ sơ của B | Không tiết lộ hoặc thay đổi dữ liệu B; có audit phù hợp. |
+| **Undefined state** | Consent UNKNOWN, user has not chosen, policy service temporarily fails | Consent-dependent purposes do not auto-enable; essential services follow their separate policy. |
+| **State change** | Consent withdrawn, role changed, permission revoked, contract ended | New flows and caches do not use stale state beyond allowed scope. |
+| **Offline and retry** | Mobile queue accumulates events and network later recovers | Blocked data is not replayed; server re-verifies trusted state. |
+| **Shared device** | User A logs out, user B logs in | A's telemetry or personal cache is not misattributed to B. |
+| **Tenant switching** | Altering tenant ID in request, filter, or cursor | Server uses only authenticated/authorized tenant; no out-of-scope leak. |
+| **Small groups** | Report contains one person; two queries differ by exactly one person | No personal information inferred beyond statistical policy. |
+| **System errors** | Exceptions, debug flags, trace sampling, network timeouts | Logs/SDKs do not record raw request bodies, secrets, or private info. |
+| **Data restore** | Restoring from a snapshot containing pre-deletion records | Deleted data is not restored as active records contrary to policy. |
+| **Upgrades** | New SDK, API schema, search mapping, feature flag | No unreviewed fields or destinations appear. |
+| **Children and sensitive data** | Representative consent unverified or expired | Conditional flows are blocked; authority and child's rights verified per policy. |
+| **Fraudulent requests** | User A requests download or deletion of B's profile | B's data is neither disclosed nor altered; appropriate audit logged. |
 
-Các trường hợp này phải được đưa vào test fixture và điều kiện nghiệm thu của những tính năng liên quan. Không cần mọi tính năng đều có mọi ca thử, nhưng việc **loại trừ một loại rủi ro** cần có lý do được ghi nhận.
+These cases must be included in test fixtures and acceptance conditions for relevant features. Not every feature needs every test case, but **excluding a risk category** requires a documented rationale.
 
-## 9. Tiêu chí riêng cho trẻ em, dữ liệu nhạy cảm và đánh giá tác động
+## 9. Specific criteria for children, sensitive data, and impact assessments
 
-Một sản phẩm xử lý dữ liệu trẻ em hoặc dữ liệu nhạy cảm cần acceptance criteria cho **độ tuổi/nhóm quyền, người có thẩm quyền, hạn chế chia sẻ và các dữ liệu đặc biệt**. Không giả định một mốc tuổi chung cho mọi quốc gia hay dịch vụ.
+A product processing children's data or sensitive data needs acceptance criteria for **age/permission groups, authorized representatives, sharing restrictions, and special data categories**. Do not assume a single age threshold across all countries or services.
 
-Ví dụ:
+Examples:
 
-- **AC-CHILD-01:** Khi một mục đích theo chính sách phải có sự đồng ý của người đại diện đã xác minh, trạng thái **chưa rõ/chờ xác minh/đã rút lại** không cho phép mục đích đó xử lý dữ liệu.
-- **AC-CHILD-02:** Người đại diện không còn thẩm quyền hoặc đang có tranh chấp không tự động được xem nội dung riêng tư của trẻ; yêu cầu được xử lý theo quy trình có thẩm quyền và điều kiện an toàn.
-- **AC-SENS-01:** Các luồng phân tích và log không chứa chẩn đoán, nội dung riêng tư, vị trí chính xác hoặc trường nhạy cảm không phục vụ mục đích đã duyệt.
-- **AC-DPIA-01:** Nếu đánh giá sơ bộ xác định xử lý thuộc phạm vi phải đánh giá tác động quyền riêng tư theo chính sách/quy định áp dụng, tính năng không đi qua release gate trước khi đánh giá và hành động bắt buộc được phê duyệt.
+- **AC-CHILD-01:** When a policy-defined purpose requires verified representative consent, **unknown/pending verification/withdrawn** states do not allow that purpose to process data.
+- **AC-CHILD-02:** A representative who no longer holds authority or is in a dispute does not automatically get to view a child's private content; requests follow an authorized workflow under safe conditions.
+- **AC-SENS-01:** Analytics flows and logs contain no diagnoses, private content, precise location, or sensitive fields that do not serve an approved purpose.
+- **AC-DPIA-01:** If initial screening determines processing falls within the scope requiring a privacy impact assessment under applicable policy/law, the feature does not pass the release gate before the assessment and mandatory actions are approved.
 
-**Không nên dùng sự đồng ý để biện minh cho thu thập quá mức.** Ngay cả khi lựa chọn hợp lệ, các giới hạn về mục đích, dữ liệu tối thiểu, người nhận và bảo mật vẫn cần được nghiệm thu độc lập.
+**Consent should not be used to justify excessive collection.** Even with a valid choice, purpose limits, data minimization, recipients, and security controls still require independent acceptance.
 
-## 10. Bằng chứng nghiệm thu: chứng minh điều gì và bảo vệ ra sao?
+## 10. Acceptance evidence: what it proves and how to protect it
 
-Một tiêu chí không nên được đánh dấu **PASS** chỉ vì developer trả lời “đã sửa”. Cần xác định **kiểu bằng chứng**, phạm vi quan sát, người kiểm và mức tin cậy. Cũng không được tạo thêm rò rỉ bằng cách đưa thông tin cá nhân thật vào ảnh chụp hoặc báo cáo test.
+A criterion must not be marked **PASS** simply because a developer says "fixed." Define the **evidence type**, observation scope, verifier, and confidence level. Nor must testing create new leaks by putting real personal information into screenshots or test reports.
 
-| Loại bằng chứng | Dùng để xác minh | Giới hạn thường gặp |
+| Evidence type | Used to verify | Common limitations |
 | --- | --- | --- |
-| **Test runner report** | Trường hợp Given–When–Then đạt/không đạt trên build cụ thể | Chỉ chứng minh các ca đã chạy, phụ thuộc fixture và môi trường. |
-| **Schema/contract validation** | Field và kiểu dữ liệu được cho phép trong payload | Không tự chứng minh SDK hoặc kênh khác không thu thập. |
-| **API response đã biên tập** | Quyền trên hàng/trường, trạng thái lỗi và endpoint | Có thể bỏ sót cache, export và các luồng nền. |
-| **Network capture được phép với dữ liệu giả lập** | Đích nhận, thời điểm gửi, payload trong phạm vi quan sát | Có thể bỏ lỡ batch gửi muộn, TLS interception không được phép hoặc dữ liệu phía server. |
-| **Cấu hình logger/SDK/vendor** | Auto-capture, field filtering, retention và exporter | Cấu hình không luôn phản ánh chính xác hành vi runtime. |
-| **Log đối soát deletion** | Kho đã xử lý, thời gian, kết quả và ngoại lệ | Có thể không bao quát bản export ngoài hệ thống. |
-| **Ảnh giao diện thử** | Thông báo, lựa chọn, luồng quyền và trạng thái hiển thị | UI đúng không chứng minh backend thực thi đúng. |
-| **Biên bản phê duyệt và risk review** | Ai chấp nhận điều kiện và rủi ro còn lại | Không thay test kỹ thuật. |
+| **Test runner report** | Given–When–Then cases pass/fail on a specific build | Only proves executed cases; depends on fixtures and environment. |
+| **Schema/contract validation** | Allowed fields and data types in payloads | Does not by itself prove SDKs or other channels are not collecting. |
+| **Redacted API response** | Row/field permissions, error states, and endpoints | Can miss caches, exports, and background flows. |
+| **Authorized network capture with synthetic data** | Destinations, timing, payloads within observed scope | May miss delayed batches, unpermitted TLS interception, or server-side data. |
+| **Logger/SDK/vendor configuration** | Auto-capture, field filtering, retention, and exporters | Configuration does not always reflect actual runtime behavior. |
+| **Deletion reconciliation log** | Stores processed, timestamps, outcomes, and exceptions | May not cover external exports outside the system. |
+| **Test UI screenshots** | Notices, choices, permission flows, and displayed state | Correct UI does not prove backend enforcement. |
+| **Approval minutes and risk review** | Who accepted conditions and residual risks | Does not replace technical testing. |
 
-### 10.1. Metadata nên gắn với bằng chứng
+### 10.1. Metadata to attach to evidence
 
-Một gói evidence tối thiểu nên gồm:
+A minimal evidence package should include:
 
 ~~~json
 {
@@ -349,23 +349,23 @@ Một gói evidence tối thiểu nên gồm:
   "tested_at": "2026-11-30T03:00:00Z",
   "evidence_refs": ["EV-NET-02", "EV-BACKEND-02"],
   "reviewer_role": "privacy-test-reviewer",
-  "limitations": "Chưa bao gồm SDK khác được bật qua remote configuration"
+  "limitations": "Excludes other SDKs enabled via remote configuration"
 }
 ~~~
 
-Đây là **dữ liệu giả lập**, không phải báo cáo kiểm thử thật. Nên ghi phiên bản ứng dụng, cấu hình feature flag, phiên bản SDK, điều kiện quyền và scope. Khi một tiêu chí chỉ kiểm được một phần, kết quả phải là **PARTIAL / NOT_VERIFIED** hoặc trạng thái tương đương theo quy trình, không giả làm PASS.
+This is **synthetic data**, not a real test report. Record application version, feature flag settings, SDK versions, permission conditions, and scope. When a criterion is only partially tested, the result must be **PARTIAL / NOT_VERIFIED** or the equivalent process status—never falsified as PASS.
 
-### 10.2. Dữ liệu thử và kiểm soát truy cập evidence
+### 10.2. Test data and evidence access control
 
-- Dùng **tài khoản giả lập, định danh thử và dữ liệu synthetic** để kiểm các đường đi.
-- Không đưa mật khẩu, token, hồ sơ khách hàng thật hoặc dữ liệu trẻ em thật vào log kiểm thử, screenshot hoặc ticket.
-- Lưu evidence trong nơi có phân quyền, thời hạn giữ, quy trình xóa và lịch sử truy cập phù hợp.
-- Khi bắt buộc điều tra bản ghi production, làm trong phạm vi được phê duyệt và dùng bản trích đã giảm thiểu nội dung; không tải hàng loạt dữ liệu thật về môi trường phát triển cá nhân.
-- Ghi rõ bằng chứng nào chỉ là **mẫu lấy từ một thời điểm**, không chứng minh mọi trạng thái liên tục.
+- Use **simulated accounts, test identifiers, and synthetic data** to test paths.
+- Never put real passwords, tokens, customer profiles, or real children's data into test logs, screenshots, or tickets.
+- Store evidence in a location with appropriate access control, retention period, deletion process, and access history.
+- When investigating production records is unavoidable, operate within approved scope using minimized extracts; do not bulk-download real data to personal development environments.
+- Clearly note which evidence is only a **point-in-time sample** and does not prove continuous compliance across all states.
 
-## 11. Ví dụ kiểm tra tự động theo data contract
+## 11. Example of automated validation against a data contract
 
-Đoạn TypeScript thuần sau là ví dụ minh họa một lớp validation đầu vào **trước khi ghi hoặc chuyển tiếp sự kiện analytics tùy chọn**. Nó thể hiện những thuộc tính có thể kiểm bằng unit test, không thay cho phân quyền, cấu hình SDK, audit và các kiểm tra end-to-end.
+The following plain TypeScript snippet illustrates an input validation layer **before queueing or forwarding an optional analytics event**. It demonstrates properties testable via unit tests, not a replacement for authorization, SDK configuration, auditing, and end-to-end checks.
 
 ~~~typescript
 type AnalyticsDecision = "UNKNOWN" | "DENIED" | "GRANTED" | "WITHDRAWN";
@@ -391,7 +391,7 @@ function mayQueueOptionalAnalytics(
   decision: AnalyticsDecision,
   fields: Record<string, unknown>
 ): fields is AnalyticsEvent {
-  // Mục đích minh họa này chỉ xử lý dựa trên consent còn hiệu lực.
+  // This illustrative purpose only processes based on valid active consent.
   if (decision !== "GRANTED") return false;
   if (Object.keys(fields).some((key) => !allowedEventFields.has(key))) {
     return false;
@@ -423,213 +423,213 @@ console.assert(mayQueueOptionalAnalytics("WITHDRAWN", safeEvent) === false);
 console.assert(mayQueueOptionalAnalytics("GRANTED", unsafeEvent) === false);
 ~~~
 
-**Giải thích và giới hạn:**
+**Explanation and limitations:**
 
-1. Việc từ chối trường **email** ở ví dụ là một tiêu chí cụ thể của schema analytics, không có nghĩa email bị cấm dùng cho mọi nghiệp vụ.
-2. Danh sách trường phải được quản lý theo mục đích, không nới tùy ý chỉ vì analytics vendor hỗ trợ nhiều tham số.
-3. Quyết định **GRANTED** phải đến từ trạng thái đáng tin cậy và còn hiệu lực, không chỉ là chuỗi do client tự khai.
-4. Wrapper không ngăn một SDK tự thu thập dữ liệu trước khi hàm này được gọi; cần kiểm tra native startup, network và backend.
-5. Cần xác minh dữ liệu **không được enqueue** khi chưa cho phép, đồng thời xử lý queue đang chờ và việc thu hồi theo chính sách.
-6. **console.assert** ở đây chỉ minh họa ý tưởng test; trong dự án thật dùng test runner, assertion ném lỗi khi thất bại, kiểm tra kết quả và lưu report có build ID.
+1. Rejecting the **email** field in the example is a criterion specific to the analytics schema; it does not mean email is forbidden for all business operations.
+2. The field list must be governed by purpose, not arbitrarily expanded just because the analytics vendor supports many parameters.
+3. The **GRANTED** decision must originate from a trusted, currently valid state, not merely a client-asserted string.
+4. A wrapper does not stop an SDK from auto-collecting data before this function is called; native startup, network traffic, and backend paths must be checked.
+5. You must verify data **is not enqueued** when unpermitted, as well as handle pending queues and revocation per policy.
+6. **console.assert** here only illustrates the test idea; in real projects use a test runner, assertions that throw on failure, result checks, and reports tagged with build ID.
 
-### 11.1. Từ unit test tới end-to-end
+### 11.1. From unit tests to end-to-end
 
-| Tầng kiểm thử | Điều kiểm tra được | Điều chưa được chứng minh nếu chỉ kiểm tầng đó |
+| Test layer | What it verifies | What remains unproven if testing only this layer |
 | --- | --- | --- |
-| Unit test hàm validation | Decision gate, schema, giá trị enum, các ca phủ định | SDK và backend thật có tuân thủ hay không |
-| Integration test API/queue | Trường vào/ra, quyền, retry, event bus, trạng thái server | SDK khởi tạo hoặc gửi trực tiếp ngoài pipeline |
-| Contract test vendor | Field/endpoint, thay đổi schema và mapping | Retention và export thực tế nếu không có quyền kiểm tra |
-| End-to-end trên app | Cold start, opt-out, offline, logout và luồng network | Mọi tình huống của mọi thiết bị, OS, phiên bản |
-| Kiểm tra sau triển khai | Cấu hình runtime, sample event, quyền production | Bảo đảm tuyệt đối rằng không bao giờ có dữ liệu sai trong tương lai |
+| Validation function unit tests | Decision gate, schema, enum values, negative cases | Whether actual SDKs and backend comply |
+| API/queue integration tests | Input/output fields, permissions, retries, event bus, server state | SDKs initializing or sending directly outside the pipeline |
+| Vendor contract tests | Fields/endpoints, schema changes, and mappings | Actual retention and exports without inspection rights |
+| App end-to-end tests | Cold start, opt-out, offline, logout, and network flows | Every scenario across every device, OS, and version |
+| Post-deployment checks | Runtime configuration, sample events, production permissions | Absolute guarantee that bad data will never occur in the future |
 
-**Cần có cả kiểm tra tĩnh và động.** Một bài unit test PASS không thay thế kiểm tra toàn bộ luồng dữ liệu, đặc biệt khi có SDK, background job hoặc nhà cung cấp ngoài.
+**Both static and dynamic checks are needed.** A passing unit test does not replace verifying the full data flow, especially when SDKs, background jobs, or external vendors are involved.
 
-## 12. Quy tắc nghiệm thu tại CI/CD và release gate
+## 12. Acceptance rules at CI/CD and release gate
 
-Không có một ngưỡng chung cho mọi sản phẩm. Tổ chức nên xác định **loại tiêu chí bắt buộc, người có quyền phê duyệt, cách phân loại phát hiện và chính sách ngoại lệ** dựa trên rủi ro.
+There is no single threshold for every product. Organizations should define **mandatory criterion categories, approval authorities, finding classifications, and exception policies** based on risk.
 
-### 12.1. Trạng thái kết quả
+### 12.1. Result statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **PASS** | Đã kiểm đủ điều kiện trong phạm vi đã định và evidence đạt kỳ vọng. |
-| **FAIL** | Quan sát thấy vi phạm kết quả mong đợi; cần sửa hoặc xử lý theo quy trình. |
-| **BLOCKED** | Chưa thể chạy test vì phụ thuộc môi trường, công cụ hoặc dữ liệu thử; không được coi là đạt. |
-| **NOT_VERIFIED** | Chưa có đủ bằng chứng cho một phần hoặc toàn bộ phạm vi. |
-| **NOT_APPLICABLE** | Có quyết định giải thích vì sao tiêu chí không áp dụng cho tính năng này. |
-| **EXCEPTION_APPROVED** | Có ngoại lệ được phê duyệt theo thẩm quyền, phạm vi, thời hạn và biện pháp giảm thiểu; không đồng nghĩa PASS. |
+| **PASS** | All conditions verified within the defined scope and evidence meets expectations. |
+| **FAIL** | Violation of expected outcome observed; must be fixed or handled per process. |
+| **BLOCKED** | Test cannot run due to environment, tooling, or test data dependencies; cannot count as passing. |
+| **NOT_VERIFIED** | Insufficient evidence for part or all of the scope. |
+| **NOT_APPLICABLE** | Documented decision explaining why the criterion does not apply to this feature. |
+| **EXCEPTION_APPROVED** | Exception approved per authority, scope, duration, and mitigations; not synonymous with PASS. |
 
-Ví dụ tổ chức có thể định nghĩa **stop-ship** khi hệ thống gửi dữ liệu sang vendor ngoài mục đích, người dùng ngoài quyền đọc được hồ sơ hoặc một tiêu chí xử lý dữ liệu trẻ em bắt buộc chưa được đáp ứng. Mức ưu tiên thực tế tùy loại dữ liệu, khả năng khai thác, phạm vi ảnh hưởng và nghĩa vụ áp dụng.
+For example, an organization may define a **stop-ship** condition when the system sends data to a vendor outside purpose, unauthorized users can read profiles, or a mandatory children's data criterion is unmet. Actual priority depends on data type, exploitability, impact scope, and applicable obligations.
 
-### 12.2. Release gate minh họa
+### 12.2. Illustrative release gate
 
 ~~~mermaid
 flowchart TD
-    A[Build và data-flow inventory] --> B[Chạy tests tự động và kiểm tra cấu hình]
-    B --> C[Đối chiếu AC coverage và evidence]
-    C --> D{Có FAIL nghiêm trọng hoặc AC bắt buộc chưa xác minh?}
-    D -- Có --> E[Chặn phát hành; phân công sửa và kiểm lại]
+    A[Build and data-flow inventory] --> B[Run automated tests and configuration checks]
+    B --> C[Reconcile AC coverage and evidence]
+    C --> D{Critical FAIL or unverified mandatory AC?}
+    D -- Yes --> E[Block release; assign fix and re-test]
     E --> B
-    D -- Không --> F[Review các rủi ro còn lại và ngoại lệ]
-    F --> G{Đã có phê duyệt đúng thẩm quyền?}
-    G -- Không --> E
-    G -- Có --> H[Quyết định phát hành, lưu phiên bản evidence]
-    H --> I[Giám sát runtime và tái kiểm khi thay đổi]
+    D -- No --> F[Review residual risks and exceptions]
+    F --> G{Approved with proper authority?}
+    G -- No --> E
+    G -- Yes --> H[Approve release, version and store evidence]
+    H --> I[Monitor runtime and re-test on changes]
 ~~~
 
-**Đừng biến EXCEPTION_APPROVED thành một cách tự động bỏ qua lỗi.** Ngoại lệ cần có: lý do, phạm vi, mức ảnh hưởng, owner, người phê duyệt, biện pháp giảm thiểu, thời hạn đánh giá lại và điều kiện phải dừng xử lý nếu rủi ro tăng. Một phát hiện có nghĩa vụ bắt buộc không thể được “chấp nhận” trái pháp luật bằng một checkbox nội bộ.
+**Do not turn EXCEPTION_APPROVED into an automatic way to ignore bugs.** Exceptions require: rationale, scope, impact level, owner, approver, compensating controls, review deadline, and conditions for halting processing if risk increases. A finding involving a mandatory obligation cannot be unlawfully "accepted" via an internal checkbox.
 
-### 12.3. Những thay đổi cần kích hoạt kiểm tra lại
+### 12.3. Changes that trigger re-verification
 
-- Thêm trường mới vào form, API, data warehouse hoặc log.
-- Đổi mục đích xử lý, thông báo, consent flow, quyền của vai trò hoặc quy tắc chia sẻ.
-- Tích hợp SDK/vendor mới, thay endpoint, cập nhật phiên bản SDK hoặc bật auto-collection.
-- Sửa search/filter, aggregation, export, cache hoặc search index.
-- Đổi quy tắc retention, backup, restore, xóa hoặc xử lý yêu cầu dữ liệu.
-- Chuyển thị trường, nhóm đối tượng, độ tuổi hoặc quốc gia phục vụ.
-- Sau sự cố rò rỉ, phát hiện lỗ hổng hoặc đánh giá tác động phát sinh yêu cầu mới.
+- Adding new fields to forms, APIs, data warehouses, or logs.
+- Changing processing purposes, notices, consent flows, role permissions, or sharing rules.
+- Integrating a new SDK/vendor, changing endpoints, updating SDK versions, or enabling auto-collection.
+- Modifying search/filters, aggregations, exports, caches, or search indexes.
+- Changing retention, backup, restore, deletion rules, or data rights handling.
+- Changing target markets, user groups, age brackets, or served countries.
+- Following a leak incident, vulnerability discovery, or impact assessment that surfaces new requirements.
 
-## 13. Tổ chức công việc: ai chịu trách nhiệm cho mỗi tiêu chí?
+## 13. Work organization: who is accountable for each criterion?
 
-Privacy acceptance criteria là trách nhiệm chung có phân công. **Không giao toàn bộ cho QA**, vì QA không thể tự quyết định một mục đích xử lý đã có căn cứ hợp lệ hay một ngoại lệ có thể được chấp nhận.
+Privacy acceptance criteria are a shared responsibility with clear assignments. **Do not hand everything over to QA**, because QA cannot unilaterally decide whether a processing purpose has a valid basis or whether an exception is acceptable.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| **Product owner** | Xác nhận mục đích, hành vi sản phẩm, tính năng thiết yếu/tùy chọn và tác động nếu từ chối. |
-| **Privacy/legal owner** | Xác định nghĩa vụ, chính sách, yêu cầu quyền dữ liệu, thẩm quyền phê duyệt và điều kiện đánh giá tác động. |
-| **Data owner / data steward** | Kiểm kê trường, data contract, phạm vi chia sẻ, phân loại dữ liệu và retention. |
-| **Engineering** | Triển khai kiểm soát ở API, SDK, pipeline, cache, storage và công cụ quan sát. |
-| **Security** | Rà soát quyền truy cập, secret, audit, rò rỉ qua log, mối đe dọa và ứng phó sự cố. |
-| **QA / test engineer** | Chuyển AC thành ca thử, chạy kiểm thử, thu evidence, theo dõi regression và coverage. |
-| **Operations / SRE** | Xác minh runtime, cấu hình, retention job, backup, log, alerts và điều kiện vận hành. |
-| **Release approver** | Cân nhắc bằng chứng, phát hiện, ngoại lệ và quyết định theo quyền được giao. |
+| **Product owner** | Confirms purpose, product behavior, essential vs. optional features, and impact of refusal. |
+| **Privacy/legal owner** | Defines obligations, policies, data rights requirements, approval authority, and impact assessment conditions. |
+| **Data owner / data steward** | Inventories fields, data contracts, sharing scope, data classification, and retention. |
+| **Engineering** | Implements controls across APIs, SDKs, pipelines, caches, storage, and observability tools. |
+| **Security** | Reviews access control, secrets, auditing, log leaks, threats, and incident response. |
+| **QA / test engineer** | Translates ACs into test cases, runs tests, collects evidence, tracks regressions and coverage. |
+| **Operations / SRE** | Verifies runtime, configuration, retention jobs, backups, logs, alerts, and operational conditions. |
+| **Release approver** | Weighs evidence, findings, exceptions, and makes decisions within delegated authority. |
 
-Một tiêu chí nên có **một người chủ trì chịu trách nhiệm kết quả**, nhưng có thể cần nhiều người xác nhận từng bằng chứng. Ví dụ quyền xóa dữ liệu liên quan backend, vendor, retention và pháp lý; một ảnh giao diện “đã xóa” không đủ để một nhóm đơn lẻ kết luận.
+A criterion should have **one lead accountable for the outcome**, though multiple people may verify individual pieces of evidence. For instance, the right to erasure spans backend, vendors, retention, and legal; a single UI screenshot saying "deleted" is insufficient for one team alone to conclude compliance.
 
-## 14. Ma trận nghiệm thu hoàn chỉnh cho một bản phát hành
+## 14. Complete acceptance matrix for a release
 
-Bảng sau là ví dụ **minh họa cách tổ chức bằng chứng** cho CareSchedule, không phải kết quả kiểm thử thật.
+The table below is an **illustrative example of organizing evidence** for CareSchedule, not real test results.
 
-| AC ID | Điều kiểm | Ca thử chính | Evidence mong đợi | Gate |
+| AC ID | What is checked | Primary test cases | Expected evidence | Gate |
 | --- | --- | --- | --- | --- |
-| AC-MIN-01 | Payload đặt lịch chỉ có trường được phê duyệt | Schema test, request thừa field, kiểm queue/log | EV-SCHEMA, EV-NET, EV-STORE | Bắt buộc |
-| AC-TRANS-01 | Thông báo phù hợp mục đích/phiên bản | UI và content review, trường hợp chưa đọc thông báo | EV-UI, NOTICE-VERSION | Bắt buộc theo chính sách |
-| AC-CONS-01 | Analytics chặn khi UNKNOWN/DENIED | Cold start, background, network capture | EV-SDK, EV-NET, EV-VENDOR | Bắt buộc nếu mục đích dựa vào consent |
-| AC-CONS-02 | Rút lại dừng pipeline tùy chọn | Offline queue, đồng bộ server, retry | EV-QUEUE, EV-INGEST | Bắt buộc nếu mục đích dựa vào consent |
-| AC-AUTH-01 | Scope đúng vai trò và tenant | API, cache, search, export, thử đối tượng ngoài quyền | EV-AUTH, EV-SEARCH | Bắt buộc |
-| AC-FIELD-01 | Không lộ qua filter/count/facet | Negative query, facet, suggestion, cursor | EV-INFERENCE | Tùy rủi ro, thường quan trọng |
-| AC-LOG-01 | Không ghi secret hoặc payload không cần thiết | Crash, lỗi API, debug, APM trace | EV-LOG, EV-APM | Bắt buộc với secret |
-| AC-LIFE-01 | Chính sách retention/deletion hoạt động | Job, backup restore, vendor reconciliation | EV-RETENTION, EV-DELETE | Bắt buộc theo phạm vi |
-| AC-RIGHTS-01 | Thực hiện quyền với xác minh phù hợp | Yêu cầu hợp lệ và giả mạo | EV-REQUEST, EV-AUDIT | Bắt buộc theo quy định |
-| AC-SHARE-01 | Chỉ chia sẻ tới các đích được duyệt | Egress, export, vendor config | EV-DESTINATION | Bắt buộc |
+| AC-MIN-01 | Booking payload contains only approved fields | Schema tests, extra-field requests, queue/log checks | EV-SCHEMA, EV-NET, EV-STORE | Mandatory |
+| AC-TRANS-01 | Notice matches purpose/version | UI and content review, notice-unread case | EV-UI, NOTICE-VERSION | Mandatory per policy |
+| AC-CONS-01 | Analytics blocked when UNKNOWN/DENIED | Cold start, background, network capture | EV-SDK, EV-NET, EV-VENDOR | Mandatory if purpose relies on consent |
+| AC-CONS-02 | Withdrawal stops optional pipeline | Offline queue, server sync, retry | EV-QUEUE, EV-INGEST | Mandatory if purpose relies on consent |
+| AC-AUTH-01 | Scope matches role and tenant | API, cache, search, export, unauthorized object tests | EV-AUTH, EV-SEARCH | Mandatory |
+| AC-FIELD-01 | No leakage via filter/count/facet | Negative queries, facets, suggestions, cursors | EV-INFERENCE | Risk-dependent, usually critical |
+| AC-LOG-01 | No secrets or unnecessary payloads recorded | Crashes, API errors, debug, APM traces | EV-LOG, EV-APM | Mandatory for secrets |
+| AC-LIFE-01 | Retention/deletion policies operate | Jobs, backup restore, vendor reconciliation | EV-RETENTION, EV-DELETE | Mandatory per scope |
+| AC-RIGHTS-01 | Rights fulfilled with appropriate verification | Valid and spoofed requests | EV-REQUEST, EV-AUDIT | Mandatory per regulation |
+| AC-SHARE-01 | Shared only with approved destinations | Egress, exports, vendor config | EV-DESTINATION | Mandatory |
 
-**Cách đọc gate:** “Bắt buộc theo chính sách” chỉ có ý nghĩa khi chính sách và yêu cầu đã được xác định cụ thể. Nếu một feature **không xử lý analytics**, các AC analytics có thể được xác nhận NOT_APPLICABLE kèm lý do; không nên tạo một bản kiểm thử giả hoặc tự đánh dấu PASS.
+**How to read the gate:** "Mandatory per policy" is meaningful only once the policy and requirements are concretely defined. If a feature **does not process analytics**, analytics ACs may be confirmed as NOT_APPLICABLE with justification; do not fabricate a test run or falsely mark PASS.
 
-## 15. Sai lầm thường gặp và cách tránh
+## 15. Common mistakes and how to avoid them
 
-| Sai lầm | Rủi ro | Cách sửa |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Chỉ viết “compliant with privacy law” | Không kiểm được và có thể che giấu nghĩa vụ chưa phân tích | Chuyển thành điều kiện đo được theo policy ID và thị trường áp dụng. |
-| Chỉ kiểm một màn hình consent | SDK hoặc backend vẫn thu dữ liệu trước/ngoài giao diện | Thử cold start, offline, vendor, queue và ingestion. |
-| Chỉ kiểm API trả dữ liệu | Search counts, facets, cache và export vẫn lộ thông tin | Kiểm quyền trên mọi đầu ra và phép tính dẫn tới đầu ra. |
-| Chỉ kiểm xóa ở database chính | Search index, backup hoặc nhà cung cấp vẫn giữ bản sao | Đối soát data inventory và đường xóa xuyên hệ thống. |
-| Gọi hash/token là anonymization | Vẫn có liên kết hoặc khả năng tái định danh | Xem dữ liệu theo bối cảnh và mô hình rủi ro nhận diện. |
-| Xem unit test PASS là đủ | SDK/runtime thực tế có thể khác code được kiểm | Kết hợp unit, integration, E2E, config và evidence đích nhận. |
-| Dùng dữ liệu khách hàng thật để kiểm test âm tính | Tạo thêm nguy cơ lộ và tác động tới người thật | Sử dụng dữ liệu giả lập, tài khoản thử và phạm vi được cấp phép. |
-| Chọn ngưỡng pháp lý tùy tiện | Sai hạn/điều kiện đối với thị trường cụ thể | Lấy chính sách được duyệt làm nguồn, có owner và phiên bản. |
-| Ghi nhận FAIL thành “accepted” không có quy trình | Rủi ro chưa được quản trị và release thiếu căn cứ | Tách PASS, FAIL, NOT_VERIFIED và ngoại lệ được phê duyệt đúng thẩm quyền. |
-| Không tái kiểm khi cập nhật SDK | Auto-capture hoặc endpoint mới làm đổi data flow | Regression test và theo dõi runtime sau thay đổi. |
-| Bằng chứng là ảnh chứa PII hoặc token thật | Tạo thêm bản sao nhạy cảm trong ticket và báo cáo | Dùng fixture giả, redact phù hợp và kho evidence có quyền. |
+| Writing only "compliant with privacy law" | Untestable and may mask unanalyzed obligations | Translate into measurable conditions tied to policy ID and applicable market. |
+| Testing only a consent screen | SDKs or backend still collect data before/outside the UI | Test cold start, offline, vendors, queues, and ingestion. |
+| Checking only API data return | Search counts, facets, caches, and exports still leak info | Test permissions across all outputs and computations leading to outputs. |
+| Checking deletion only in primary database | Search indexes, backups, or vendors still retain copies | Reconcile data inventory and deletion paths cross-system. |
+| Calling hashes/tokens anonymization | Linkability or re-identification risk remains | Evaluate data in context with an identification risk model. |
+| Treating passing unit tests as sufficient | Actual SDK/runtime behavior may differ from tested code | Combine unit, integration, E2E, config, and destination evidence. |
+| Using real customer data for negative tests | Creates new exposure risks and impacts real individuals | Use synthetic data, test accounts, and authorized scopes. |
+| Picking arbitrary legal thresholds | Wrong deadlines/conditions for a specific market | Source from approved policy with owner and version. |
+| Marking FAIL as "accepted" without process | Unmanaged risk and unsubstantiated release | Separate PASS, FAIL, NOT_VERIFIED, and properly authorized exceptions. |
+| Skipping re-tests after SDK updates | Auto-capture or new endpoints alter the data flow | Regression tests and runtime monitoring after changes. |
+| Evidence consists of screenshots with real PII or tokens | Creates additional sensitive copies in tickets and reports | Use synthetic fixtures, redact properly, and access-controlled evidence stores. |
 
-## 16. Bài tập vận dụng
+## 16. Applied exercises
 
-### Tình huống A — Một tiêu chí nghe hay nhưng không thể kiểm
+### Scenario A — A criterion that sounds good but cannot be tested
 
-Product owner viết: “Ứng dụng phải bảo mật toàn diện và tuyệt đối không vi phạm quyền riêng tư”.
+A product owner writes: "The application must be comprehensively secure and never violate privacy."
 
-**Câu hỏi:** Hãy viết lại ít nhất ba tiêu chí có thể nghiệm thu cho luồng đặt lịch.
+**Question:** Rewrite at least three testable acceptance criteria for the booking flow.
 
-**Gợi ý:** (1) Chỉ nhận/lưu trường đã phê duyệt, loại các trường thừa; (2) user ngoài tenant không đọc/không suy ra sự tồn tại hồ sơ; (3) log và trace không chứa token hay payload nhạy cảm trong các luồng thử. Mỗi tiêu chí cần phạm vi, test và bằng chứng.
+**Hint:** (1) Accept/store only approved fields and reject/strip excess fields; (2) users outside the tenant cannot read or infer record existence; (3) logs and traces contain no tokens or sensitive payloads across test flows. Each criterion needs scope, tests, and evidence.
 
-### Tình huống B — Analytics tắt nhưng vẫn có network request
+### Scenario B — Analytics off yet network requests still occur
 
-QA thử trạng thái DENIED; giao diện hiển thị analytics đã tắt. Khi khởi động lại app, một SDK gửi sự kiện app_open với installation ID đến vendor.
+QA tests the DENIED state; the UI shows analytics is off. Upon restarting the app, an SDK sends an `app_open` event with an installation ID to the vendor.
 
-**Câu hỏi:** Có thể đánh dấu AC-CONS-01 PASS vì frontend đúng không?
+**Question:** Can AC-CONS-01 be marked PASS because the frontend is right?
 
-**Gợi ý:** Không. Cần phân tích sự kiện/SDK thuộc mục đích nào và chính sách tương ứng. Nếu đây là analytics tùy chọn bị chặn, test thất bại; cần cấu hình thu thập ở nguồn và thử lại qua network/đích nhận. Không suy ra mọi request tới vendor đều trái quy định nếu chưa xét mục đích và dữ liệu, nhưng cũng không được chỉ tin vào UI.
+**Hint:** No. Analyze which purpose and policy apply to that event/SDK. If it is blocked optional analytics, the test fails; configure collection at the source and re-test via network/destinations. Do not assume every request to a vendor is unlawful without checking purpose and data, but never trust the UI alone.
 
-### Tình huống C — Người dùng xóa tài khoản
+### Scenario C — User deletes account
 
-Một API trả HTTP 200 và UI báo “đã xóa”, nhưng người dùng thử vẫn xuất hiện trong kết quả search và một bản CSV xuất tuần trước.
+An API returns HTTP 200 and the UI says "deleted," yet the test user still appears in search results and a CSV exported last week.
 
-**Câu hỏi:** Test case nào còn thiếu và nên ghi kết quả ra sao?
+**Question:** Which test cases are missing and how should the result be recorded?
 
-**Gợi ý:** Thiếu đối soát index và bản export theo trách nhiệm xử lý. Ghi FAIL hoặc NOT_VERIFIED cho phạm vi chưa đạt, không đánh dấu PASS từ HTTP 200. Cần xem chính sách và nghĩa vụ để quyết định biện pháp xóa/hạn chế sử dụng cho từng bản sao.
+**Hint:** Missing reconciliation of the index and exported copies under processing responsibilities. Record FAIL or NOT_VERIFIED for unmet scope; do not mark PASS from HTTP 200. Review policy and obligations to determine deletion/restriction measures for each copy.
 
-### Tình huống D — Quyền đọc bị thu hồi sau khi cache được tạo
+### Scenario D — Read access revoked after cache population
 
-Một nhân viên từng được xem bản ghi khi còn thuộc nhóm A. Sau khi chuyển nhóm B, cache vẫn trả bản ghi của nhóm A.
+An employee could previously view records while in group A. After moving to group B, the cache still returns group A records.
 
-**Câu hỏi:** Cần sửa acceptance criterion và thử những điểm nào?
+**Question:** How should the acceptance criterion be updated and what points need testing?
 
-**Gợi ý:** Bổ sung điều kiện sau thay đổi quyền: request mới phải áp dụng scope hiện hành; kiểm API, cache key/invalidation, search, export và background service. Bằng chứng cần bao gồm quyền trước/sau, phản hồi và bản ghi đã được giảm dữ liệu.
+**Hint:** Add a post-permission-change condition: new requests must enforce current scope; test APIs, cache keys/invalidation, search, exports, and background services. Evidence must cover before/after permissions, responses, and minimized records.
 
-### Tình huống E — Feature mới dành cho trẻ em
+### Scenario E — New feature for children
 
-Ứng dụng học tập thêm phân tích hành vi tùy chọn cho trẻ em. Nhóm kỹ thuật chỉ dùng một checkbox “phụ huynh đồng ý” mà không kiểm tra người đại diện hay điều kiện áp dụng.
+A learning app adds optional behavioral analytics for children. Engineering puts in a single "parent consents" checkbox without checking the representative or applicable conditions.
 
-**Câu hỏi:** Những AC nào cần bổ sung?
+**Question:** Which ACs must be added?
 
-**Gợi ý:** Chính sách xác định khi nào cần sự đồng ý của ai, cơ chế xác minh thẩm quyền phù hợp, trạng thái UNKNOWN/PENDING, lựa chọn tách mục đích, rút lại trên SDK/queue/backend, kiểm thông báo cho trẻ và người đại diện, và quy trình thay đổi quyền hoặc tuổi. Không dùng một ngưỡng tuổi phổ quát.
+**Hint:** Policy defining when whose consent is required, appropriate authority verification, UNKNOWN/PENDING states, purpose-separated choices, withdrawal across SDK/queue/backend, notices tested for children and representatives, and workflows for role or age changes. Do not use a universal age threshold.
 
-## 17. Checklist chuẩn bị nghiệm thu
+## 17. Pre-acceptance readiness checklist
 
-Trước khi trình duyệt phát hành, nhóm có thể tự đối chiếu:
+Before submitting a release for approval, the team can self-check:
 
-- [ ] Có danh sách mục đích, trường dữ liệu, owner, nguồn và nơi nhận cập nhật theo phiên bản sắp phát hành.
-- [ ] Có căn cứ chính sách/quy định đã xác định và mã tham chiếu cho các AC yêu cầu pháp lý.
-- [ ] Các AC diễn đạt bằng **đầu vào – hành vi – kết quả quan sát – điều kiện đạt – bằng chứng**.
-- [ ] Có ca phủ định cho thiếu quyền, sai tenant, trạng thái chưa đồng ý, rút lại và lỗi hệ thống.
-- [ ] Đã rà soát các kênh dữ liệu ngoài UI: SDK, API, search index, queue, log, APM, backup và export.
-- [ ] Dữ liệu kiểm thử giả lập, không tạo bản sao không cần thiết của hồ sơ cá nhân thật.
-- [ ] Có test cho data minimization, thông báo/lựa chọn khi áp dụng, kiểm soát mục đích và phân quyền.
-- [ ] Có test cho quyền của chủ thể dữ liệu, retention, deletion, sao lưu/khôi phục và vendor trong phạm vi liên quan.
-- [ ] Các AC liên quan trẻ em hoặc dữ liệu nhạy cảm đã được kiểm theo chính sách riêng.
-- [ ] Kết quả PASS/FAIL/BLOCKED/NOT_VERIFIED/NOT_APPLICABLE rõ ràng, không dùng nhãn “đã kiểm” thay PASS.
-- [ ] Bằng chứng gắn build, environment, policy version, test data và giới hạn phạm vi.
-- [ ] Các phát hiện còn tồn tại được đánh giá, giao owner, xử lý hoặc có ngoại lệ hợp lệ, đúng thẩm quyền.
-- [ ] Release approver có đủ bằng chứng để quyết định, không dựa duy nhất vào tỷ lệ test tổng thể.
-- [ ] Đã xác định tín hiệu giám sát và các thay đổi kích hoạt **regression privacy testing** sau phát hành.
+- [ ] Updated list of purposes, data fields, owners, sources, and destinations exists for the upcoming release version.
+- [ ] Identified policy/regulatory basis and reference IDs exist for ACs with legal requirements.
+- [ ] ACs are phrased in terms of **inputs – behavior – observable outcomes – pass conditions – evidence**.
+- [ ] Negative cases exist for missing permissions, wrong tenant, unconsented states, withdrawal, and system errors.
+- [ ] Non-UI data channels reviewed: SDKs, APIs, search indexes, queues, logs, APM, backups, and exports.
+- [ ] Test data is synthetic, creating no unnecessary copies of real personal records.
+- [ ] Tests cover data minimization, notices/choices where applicable, purpose limitation, and authorization.
+- [ ] Tests cover data subject rights, retention, deletion, backup/restore, and vendors within relevant scope.
+- [ ] ACs involving children or sensitive data are verified against dedicated policies.
+- [ ] PASS/FAIL/BLOCKED/NOT_VERIFIED/NOT_APPLICABLE statuses are explicit; never use "checked" in place of PASS.
+- [ ] Evidence is tagged with build, environment, policy version, test data, and scope limitations.
+- [ ] Open findings are triaged, assigned owners, remediated, or covered by valid, properly authorized exceptions.
+- [ ] Release approver has sufficient evidence to decide, not relying solely on overall test pass rate.
+- [ ] Monitoring signals and triggers for post-release **regression privacy testing** are defined.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Vì sao câu “sản phẩm bảo vệ dữ liệu cá nhân” chưa phải privacy acceptance criterion?
-2. Một tiêu chí PASS khi frontend không hiện PII có đủ để kết luận API, queue, log và SDK đều không lộ PII không?
-3. Khác nhau giữa **test case** và **test evidence** là gì?
-4. Khi dùng consent cho analytics tùy chọn, cần kiểm những trạng thái nào ngoài GRANTED?
-5. Vì sao một API chỉ trả total, facet hoặc autocomplete vẫn cần kiểm quyền và suy diễn?
-6. Một yêu cầu xóa dữ liệu chỉ thành công tại DB chính. Bước nào còn phải kiểm?
-7. Khi nào có thể đánh dấu NOT_APPLICABLE, và vì sao không thay nó bằng PASS?
-8. Nếu một yêu cầu pháp lý chưa được làm rõ cho thị trường mới, có nên tự đưa ra một hạn thời gian rồi nghiệm thu không?
-9. Vì sao release gate cần phân biệt FAIL, BLOCKED và ngoại lệ đã được phê duyệt?
-10. Những thay đổi kỹ thuật nào có thể khiến một tiêu chí trước đây từng PASS phải được kiểm lại?
+1. Why is "the product protects personal data" not yet a privacy acceptance criterion?
+2. Is a PASS criterion when the frontend hides PII enough to conclude APIs, queues, logs, and SDKs leak no PII?
+3. What is the difference between a **test case** and **test evidence**?
+4. When relying on consent for optional analytics, which states must be tested besides GRANTED?
+5. Why does an API returning only totals, facets, or autocomplete still require authorization and inference checks?
+6. A deletion request succeeded only in the primary DB. What steps still need verification?
+7. When can NOT_APPLICABLE be marked, and why must it not be replaced by PASS?
+8. If a legal requirement has not been clarified for a new market, should you invent a deadline and sign off?
+9. Why must a release gate distinguish FAIL, BLOCKED, and approved exceptions?
+10. What technical changes can require a previously PASS criterion to be re-tested?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Chưa chỉ ra điều kiện, hành vi quan sát, test và bằng chứng.
-2. Không; cần xác minh từng đường xử lý trong phạm vi, đặc biệt nơi ghi/copy dữ liệu.
-3. Test case mô tả cách thử; evidence là kết quả, cấu hình và dấu vết chứng minh thực tế thử.
-4. UNKNOWN, DENIED, WITHDRAWN, trạng thái hết hiệu lực/cần rà soát, offline queue và server nhận batch.
-5. Những đầu ra đó có thể làm lộ sự hiện diện, thuộc tính hoặc thông tin nhóm nhỏ, kể cả khi không trả hồ sơ.
-6. Đối soát search, cache, export, vendor, backup, các căn cứ giữ lại và trạng thái xử lý theo chính sách.
-7. Khi mục đích hoặc thành phần không tồn tại trong phạm vi và có lý do được xác minh; PASS chỉ dành cho yêu cầu đã được kiểm đạt.
-8. Không; cần làm rõ luật, vai trò và chính sách được duyệt trước khi đặt tiêu chí.
-9. Chúng thể hiện các trạng thái khác nhau của rủi ro và bằng chứng, ảnh hưởng tới quyền quyết định phát hành.
-10. Thêm trường, đổi schema/SDK/vendor, thay quyền, cache/search, mục đích, chính sách hoặc luồng xóa.
+1. It does not specify conditions, observable behavior, tests, or evidence.
+2. No; each processing path in scope must be verified, especially where data is written or copied.
+3. A test case describes how to test; evidence consists of results, configurations, and traces proving actual execution.
+4. UNKNOWN, DENIED, WITHDRAWN, expired/needs-review states, offline queues, and server batch ingestion.
+5. Those outputs can reveal presence, attributes, or small-group information even without returning full profiles.
+6. Reconciling search, caches, exports, vendors, backups, retention holds, and policy processing states.
+7. When the purpose or component does not exist in scope and a verified rationale exists; PASS is reserved for tested and met requirements.
+8. No; clarify applicable law, roles, and approved policy before setting criteria.
+9. They represent distinct states of risk and evidence affecting release authorization authority.
+10. Adding fields, changing schemas/SDKs/vendors, altering permissions, caches/search, purposes, policies, or deletion flows.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-**Privacy acceptance criteria biến nguyên tắc quyền riêng tư thành các điều kiện có thể kiểm chứng và truy vết.** Chúng cần rõ mục đích, dữ liệu, người nhận, phạm vi quyền, tình huống phủ định, kết quả quan sát và bằng chứng; không nên chỉ là checkbox “tuân thủ quyền riêng tư” hoặc một lời xác nhận chưa có dữ liệu kiểm thử.
+**Privacy acceptance criteria turn privacy principles into verifiable, traceable conditions.** They must clarify purpose, data, recipients, permission scope, negative scenarios, observable outcomes, and evidence; they should never be a mere "privacy compliant" checkbox or an unverified assertion lacking test data.
 
-Trong **Privacy by Design**, bắt đầu từ bản đồ xử lý và rủi ro, đối chiếu chính sách đã được phê duyệt, xây tiêu chí cho **toàn vòng đời dữ liệu** rồi kiểm bằng dữ liệu giả lập qua UI, API, SDK, log, search, backup và vendor. Chỉ đưa tiêu chí vào trạng thái PASS khi có bằng chứng phù hợp; công khai giới hạn, xử lý thất bại và kiểm tra lại khi hệ thống thay đổi. **Nghiệm thu tốt không hứa an toàn tuyệt đối, mà tạo cơ sở đáng tin cậy để quyết định, giám sát và cải tiến.**
+Under **Privacy by Design**, start from processing maps and risks, cross-check approved policies, build criteria for the **entire data lifecycle**, then test with synthetic data across UI, APIs, SDKs, logs, search, backups, and vendors. Mark a criterion PASS only with proper evidence; disclose limitations, address failures, and re-verify whenever the system changes. **Good acceptance does not promise absolute safety; it establishes a trustworthy basis for decisions, monitoring, and continuous improvement.**

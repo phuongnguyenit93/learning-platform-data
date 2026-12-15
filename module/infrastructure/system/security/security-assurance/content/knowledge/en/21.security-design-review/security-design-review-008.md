@@ -1,118 +1,118 @@
-# Review logging: rà soát thiết kế ghi log để bảo mật, vận hành và tạo bằng chứng đáng tin
+# Logging Review: Examining Logging Design for Security, Operations, and Trustworthy Evidence
 
-## 1. Review logging giải quyết vấn đề gì?
+## 1. What Problem Does Logging Review Solve?
 
-Một API thay tài khoản nhận lương có thể trả kết quả thành công, nhưng sau đó khách hàng phản ánh thông tin bị sửa trái phép. Nhóm điều tra cần biết ai thực hiện, từ phiên và thiết bị nào, tác động tới bản ghi/tenant nào, chính sách nào cho phép và giao dịch đã commit hay chưa. Nếu ứng dụng chỉ in dòng `Update success`, hoặc dữ liệu cần thiết nằm rải rác giữa container logs đã bị xoá sau vài giờ, việc truy vết rất khó khăn.
+An API that updates a payroll payout account may return success, yet later the customer reports unauthorized changes. Investigators need to know who performed the action, from which session and device, which record/tenant was affected, which policy permitted it, and whether the transaction committed. If the application merely prints `Update success`, or the needed data sits scattered across container logs purged after a few hours, tracing becomes nearly impossible.
 
-Ở chiều ngược lại, ghi quá nhiều không đồng nghĩa an toàn hơn. Bật debug toàn bộ payload có thể đưa số tài khoản, hồ sơ nhân sự, token, khóa API hoặc nội dung nhạy cảm vào kho tập trung mà nhiều người có quyền đọc. Một log đầy đủ nhưng có thể bị sửa/xóa bởi chính account bị xâm nhập cũng không đáng tin. Log được tạo nhưng bị pipeline đánh rơi, parser loại bỏ hoặc không thể tìm lại khi điều tra cũng không đạt mục tiêu.
+Conversely, logging too much does not equal greater security. Enabling full-payload debug logging can send bank account numbers, HR profiles, tokens, API keys, or sensitive contents into a centralized store readable by many people. Complete logs that can be modified or deleted by the very compromised account are likewise untrustworthy. Logs generated yet dropped by pipelines, stripped by parsers, or unsearchable during investigations also fail the objective.
 
-**Review logging** là hoạt động đánh giá thiết kế trước và trong quá trình thay đổi hệ thống để xác định:
+**Logging review** evaluates a design before and during system changes to determine:
 
-1. Những hành vi và tín hiệu nào **cần được ghi**, ở điểm nào trên data/control flow và để giải quyết câu hỏi nào?
-2. Event/log có **ngữ nghĩa, actor, resource, timestamp và correlation** đủ tin cậy không?
-3. Dữ liệu log có bị **ghi thừa, làm lộ bí mật, giả mạo hoặc chèn nội dung gây sai lệch** không?
-4. Pipeline vận chuyển, lưu, lập chỉ mục và tra cứu có bảo đảm **độ bền, thời gian, quyền và khả năng phát hiện lỗi** phù hợp?
-5. Thiết kế có thể được **kiểm chứng bằng tests, runtime evidence, findings và quyết định về rủi ro còn lại** không?
+1. Which actions and signals **must be logged**, at which points in data/control flows, and to answer which questions?
+2. Do events/logs have reliable **semantics, actors, resources, timestamps, and correlation**?
+3. Is log data exposed to **over-logging, secret leaks, forging, or misleading injection**?
+4. Do transport, storage, indexing, and retrieval pipelines provide adequate **durability, timeliness, permissions, and failure detection**?
+5. Can the design be **verified via tests, runtime evidence, findings, and residual-risk decisions**?
 
-Trong chương **Security design review** của dịch vụ **SECURITY_SECURITY_ASSURANCE**, Review logging là một bước đánh giá thiết kế có bằng chứng: chuyển phân tích rủi ro, yêu cầu và security controls thành quyết định kiến trúc, kiểm thử, audit và kế hoạch khắc phục có thể theo dõi liên tục trong phát triển/vận hành.
+Within the **Security design review** chapter of the **SECURITY_SECURITY_ASSURANCE** service, logging review is an evidence-backed design assessment step: turning risk analysis, requirements, and security controls into trackable architectural decisions, tests, audits, and remediation plans across development and operations.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuẩn bị hồ sơ đầu vào và điều hành một logging design review có tiêu chí ra quyết định.
-- Vẽ luồng ghi log xuyên application, identity, workload, cloud và bên nhận.
-- Rà soát event catalog, dữ liệu tối thiểu, nguồn thông tin đáng tin, correlation và time semantics.
-- Phát hiện điểm yếu thường gặp: lộ secrets/PII, log injection, log forging, mất sự kiện, quyền truy cập rộng và audit tampering.
-- Đề xuất kiến trúc logging bền vững, bảo vệ bản gốc và quan sát được sức khỏe pipeline.
-- Thiết kế test matrix, yêu cầu bằng chứng, xác định mức độ finding và lập review decision.
-- Phân biệt rõ **thiết kế tốt**, **đã triển khai** và **đã chứng minh hoạt động đúng**.
+- Prepare input dossiers and facilitate a logging design review with clear decision criteria.
+- Map logging flows across applications, identity, workloads, cloud, and external recipients.
+- Review event catalogs, data minimization, trustworthy sources, correlation, and time semantics.
+- Spot common flaws: secret/PII leakage, log injection, log forging, dropped events, overly broad access, and audit tampering.
+- Propose resilient logging architectures that protect originals and monitor pipeline health.
+- Design test matrices, evidence requirements, finding severities, and review decisions.
+- Clearly distinguish **good design**, **implemented**, and **proven operating properly**.
 
-> **Phạm vi:** bài học trình bày phương pháp review theo rủi ro. Tần suất, thời hạn lưu, loại sự kiện phải ghi và nghĩa vụ bảo toàn có thể khác nhau theo luật, hợp đồng, ngành và chính sách tổ chức. Những schema/ID/thời gian trong ví dụ là minh họa, không phải chuẩn bắt buộc hay dữ liệu khách hàng thực.
+> **Scope:** this lesson presents a risk-based review methodology. Frequency, retention periods, mandatory event types, and preservation obligations vary by law, contract, industry, and organizational policy. Schemas/IDs/durations in examples are illustrative, not mandatory standards or real customer data.
 
-## 2. Phân biệt design review với logging, monitoring và audit assessment
+## 2. Distinguishing Design Review from Logging, Monitoring, and Audit Assessment
 
-**Logging** là việc tạo/ghi dữ liệu về sự kiện. **Design review** là việc chất vấn thiết kế đó có đáp ứng mục tiêu bảo mật và vận hành hay không, từ trước khi deploy cho tới khi thay kiến trúc. **Operating assurance** là việc kiểm chứng trạng thái triển khai bằng bằng chứng hoạt động, không chỉ dựa trên sơ đồ hoặc tài liệu.
+**Logging** is generating/recording event data. **Design review** questions whether that design meets security and operational objectives—from pre-deployment through architectural changes. **Operating assurance** verifies the deployed state through operational evidence, not diagrams or documents alone.
 
-| Hoạt động | Đối tượng | Câu hỏi chính | Kết quả |
+| Activity | Subject | Primary Question | Outcome |
 | --- | --- | --- | --- |
-| **Logging implementation** | Mã và cấu hình producer/collector | Event nào được phát, format nào, gửi đi đâu? | Code, schema, agent và pipeline đang chạy. |
-| **Security design review** | Threat model, architecture, event catalog, policies | Thiết kế có đủ, đúng, an toàn và có thể kiểm chứng không? | Review record, decisions, gaps, actions và test criteria. |
-| **Monitoring/detection review** | Rule, alert routing và response | Log có chuyển thành tín hiệu hữu ích khi xảy ra rủi ro không? | Detection logic, alert-to-response tests. |
-| **Operational audit/assurance** | Effective runtime state và hành vi | Sự kiện thực có được ghi đúng, lưu bền, truy xuất và bảo vệ không? | Test results, runtime evidence, findings và residual risk. |
-| **Compliance/legal review** | Nghĩa vụ theo phạm vi áp dụng | Loại log, thời gian, quyền, bảo vệ và retention có đáp ứng nghĩa vụ không? | Legal/privacy determinations có thẩm quyền. |
+| **Logging implementation** | Producer/collector code and config | Which events emit, in what format, and where? | Running code, schemas, agents, and pipelines. |
+| **Security design review** | Threat model, architecture, event catalog, policies | Is the design sufficient, accurate, safe, and verifiable? | Review record, decisions, gaps, actions, and test criteria. |
+| **Monitoring/detection review** | Rules, alert routing, and response | Do logs translate into actionable signals when risks materialize? | Detection logic, alert-to-response tests. |
+| **Operational audit/assurance** | Effective runtime state and behavior | Are real events captured accurately, durably stored, searchable, and protected? | Test results, runtime evidence, findings, and residual risk. |
+| **Compliance/legal review** | Applicable obligations within scope | Do log types, periods, access, protections, and retention meet obligations? | Authoritative legal/privacy determinations. |
 
-### 2.1. Bốn loại log không nên nhập nhằng
+### 2.1. Four Log Categories Not to Conflate
 
-- **Application/diagnostic logs:** thông tin để phát hiện lỗi chương trình, dependency, retry, timeout.
-- **Security/audit events:** hành vi quan trọng cần trách nhiệm giải trình: xác thực, truy cập tài nguyên, đổi quyền, export, thay cấu hình.
-- **Infrastructure/control-plane logs:** thay IAM, KMS grants, deployment, resource policy, network connections.
-- **Metrics/traces:** dữ liệu hiệu năng, lỗi và correlation, có thể bị lấy mẫu.
+- **Application/diagnostic logs:** details for diagnosing program bugs, dependencies, retries, timeouts.
+- **Security/audit events:** critical actions requiring accountability: authentication, resource access, privilege changes, exports, config changes.
+- **Infrastructure/control-plane logs:** IAM modifications, KMS grants, deployments, resource policies, network connections.
+- **Metrics/traces:** performance, error, and correlation telemetry, which may be sampled.
 
-Một event có thể phục vụ nhiều mục đích; tuy nhiên **sampled trace không tự thay audit trail bắt buộc**, và log debug không phải bằng chứng đáng tin cho một giao dịch đã commit.
+One event can serve multiple purposes; however, **sampled traces do not automatically replace mandatory audit trails**, and debug logs are not trustworthy proof of a committed transaction.
 
-### 2.2. Design review không chỉ tìm xem có logger hay không
+### 2.2. Design Review Looks Beyond Whether a Logger Exists
 
-Hãy xem hai bản thiết kế:
+Compare two designs:
 
-**Thiết kế A:** mọi request gọi `logger.info(request.toString())`; collector thu stdout, SIEM hiển thị dashboard xanh. Thiết kế vẫn có nguy cơ lộ token/PII, làm sai actor, mất event khi crash, bị log injection và không có ngữ nghĩa giao dịch.
+**Design A:** every request calls `logger.info(request.toString())`; collectors gather stdout, and the SIEM dashboard shows green. Yet the design risks leaking tokens/PII, misattributing actors, losing events on crashes, enabling log injection, and lacking transaction semantics.
 
-**Thiết kế B:** event catalog từ risk scenarios; actor lấy từ authenticated context; giao dịch nhạy cảm ghi outbox cùng transaction; log lỗi loại secrets; pipeline xác thực producer, phân quyền kho lưu; thất bại được giám sát; có tests và định nghĩa retention. Thiết kế B có cơ sở kiểm chứng tốt hơn, nhưng **chỉ được kết luận hiệu lực sau khi triển khai và test đúng phạm vi**.
+**Design B:** event catalog derived from risk scenarios; actors taken from authenticated context; sensitive transactions written to an outbox inside the same transaction; error logs strip secrets; pipelines authenticate producers and isolate store permissions; failures are monitored; tests and retention are defined. Design B has a much stronger basis for verification, yet **effectiveness can only be concluded after implementation and scoped testing**.
 
-## 3. Khi nào cần thực hiện Review logging?
+## 3. When Should a Logging Review Be Performed?
 
-Nên đưa review vào các cổng thiết kế và thay đổi có ý nghĩa:
+Embed reviews at design gates and meaningful change points:
 
-1. Xây dịch vụ/API, job, integration hoặc môi trường mới chứa dữ liệu nhạy cảm.
-2. Thay đổi **authentication/authorization**, tenant isolation, quyền quản trị hoặc business-critical workflow.
-3. Mở chức năng **export, bulk read, data sharing, backup/restore, delete**.
-4. Chuyển đổi log collector, queue, SIEM, retention, account/region hoặc nhà cung cấp.
-5. Thay logger/framework, schema version, exception handling, debug settings hoặc distributed tracing.
-6. Thay policy bảo mật, danh mục dữ liệu, nghĩa vụ theo hợp đồng/pháp luật.
-7. Xuất hiện incident/finding cho thấy log thiếu, sai, lộ dữ liệu hoặc bị chỉnh sửa.
-8. Onboarding hệ thống legacy, SaaS, service identity hoặc cloud control plane mới.
+1. Building a new service/API, job, integration, or environment holding sensitive data.
+2. Changing **authentication/authorization**, tenant isolation, admin privileges, or business-critical workflows.
+3. Opening **export, bulk read, data sharing, backup/restore, or delete** features.
+4. Switching log collectors, queues, SIEMs, retention, accounts/regions, or vendors.
+5. Changing loggers/frameworks, schema versions, exception handling, debug settings, or distributed tracing.
+6. Updating security policies, data inventories, or contractual/legal obligations.
+7. Incidents/findings revealing missing, inaccurate, data-leaking, or tampered logs.
+8. Onboarding legacy systems, SaaS, service identities, or new cloud control planes.
 
-Review có thể diễn ra trong architecture review, pull request, security gate, readiness review hoặc vòng định kỳ. Không cần họp dài cho mỗi thay đổi nhỏ, nhưng **phải có cơ chế phân loại tác động** để một thay đổi log có nguy cơ cao không đi thẳng vào production mà thiếu thẩm định.
+Reviews can occur in architecture reviews, pull requests, security gates, readiness reviews, or periodic cycles. Long meetings are unnecessary for minor edits, yet **an impact triage mechanism must exist** so high-risk logging changes never ship unexamined into production.
 
-### 3.1. Entry criteria
+### 3.1. Entry Criteria
 
-Trước buổi review cần tối thiểu:
+Before the review session, gather at minimum:
 
-- Mô tả mục tiêu nghiệp vụ và dữ liệu theo classification.
-- Sơ đồ thành phần, data/control flows và trust boundaries.
-- Danh sách entry points, user/workload identities, tenant và downstream recipients.
-- Risk scenarios, security/privacy requirements có liên quan.
-- Event catalog và format/schema dự kiến, hoặc danh sách thiếu để xây.
-- Thiết kế pipeline, storage, access policy, retention và failure behavior.
-- Chỗ nào chưa biết: legacy service, provider capability, log source chưa có quyền xem.
+- Business purpose and data classification descriptions.
+- Component diagrams, data/control flows, and trust boundaries.
+- Entry points, user/workload identities, tenants, and downstream recipients.
+- Relevant risk scenarios and security/privacy requirements.
+- Event catalog and proposed formats/schemas, or a gap list to build them.
+- Pipeline, storage, access policy, retention, and failure behavior designs.
+- Unknowns: legacy services, provider capabilities, log sources lacking visibility.
 
-Nếu thiếu dữ liệu quan trọng, reviewer có thể trả **Needs information**, nêu owner và thời hạn, không tự giả định rằng thiết kế an toàn.
+If key data is missing, reviewers may return **Needs information**, specifying owners and deadlines rather than assuming the design is safe.
 
-### 3.2. Exit criteria
+### 3.2. Exit Criteria
 
-Review đủ điều kiện kết thúc khi: các quyết định được ghi và có người duyệt đúng thẩm quyền; risks/requirements có mapping tới controls và tests; findings có chủ sở hữu; còn thiếu evidence gì được ghi rõ; các hành động ngăn release nếu cần được xác định; và có trigger để đánh giá lại sau khi sửa/triển khai.
+A review qualifies for closure when: decisions are recorded and approved by proper authority; risks/requirements map to controls and tests; findings have owners; missing evidence is explicitly documented; release-blocking actions (if any) are defined; and re-evaluation triggers exist post-fix/deployment.
 
-## 4. Phạm vi review: phải theo đường dữ liệu, không theo tên hệ thống
+## 4. Review Scope: Follow Data Paths, Not System Names
 
-Một logging design review chỉ nhìn sơ đồ “application → SIEM” sẽ bỏ lỡ **job nền, database, object storage, identity provider, control plane, browser/mobile, backup, cache và đối tác**. Cùng một hành động có thể tạo sự kiện ở nhiều tầng và không tầng nào đơn lẻ thấy trọn sự thật.
+A logging design review looking only at "application → SIEM" misses **background jobs, databases, object storage, identity providers, control planes, browsers/mobiles, backups, caches, and partners**. One action can emit events across multiple layers, and no single layer observes the entire truth.
 
-### 4.1. Inventory theo nguồn và đích
+### 4.1. Source-to-Destination Inventory
 
-| Inventory field | Cần ghi | Ví dụ HR SaaS |
+| Inventory Field | What to Record | HR SaaS Example |
 | --- | --- | --- |
-| **Asset/source ID** | Chủ thể phát event và đường vào/ra. | `SRC-PAYROLL-API`, `SRC-EXPORT-WORKER`. |
-| **Classification** | Mức nhạy cảm của dữ liệu nguồn và nội dung log. | Restricted đối với payroll action. |
-| **Tenant/environment** | Scope của data và request. | Tenant A/B, production/staging. |
-| **Event categories** | Authentication, authorization, data change, export, admin. | `payroll.destination.changed`. |
-| **Actor/workload identity** | Người hoặc service có quyền tạo event. | Human operator / payroll job. |
+| **Asset/source ID** | Event emitter and ingress/egress path. | `SRC-PAYROLL-API`, `SRC-EXPORT-WORKER`. |
+| **Classification** | Sensitivity of source data and log contents. | Restricted for payroll actions. |
+| **Tenant/environment** | Data and request scope. | Tenant A/B, production/staging. |
+| **Event categories** | Authentication, authorization, data changes, exports, admin. | `payroll.destination.changed`. |
+| **Actor/workload identity** | Human or service authorized to emit the event. | Human operator / payroll job. |
 | **Producer mechanism** | Logger, audit outbox, cloud event, access log. | Structured audit + app diagnostic logs. |
-| **Transport** | Agent, broker, OTLP, API, batch export theo thiết kế. | Collector qua authenticated connection. |
+| **Transport** | Agent, broker, OTLP, API, batch export per design. | Collector over authenticated connection. |
 | **Destination** | Store, index, SIEM, cold archive, partner. | Protected audit store + alerting. |
-| **Owner** | Chịu trách nhiệm coverage, schema và xử lý lỗi. | Engineering, Platform, SOC. |
-| **Retention/deletion** | Quy tắc theo category và bản sao. | Schedule được phê duyệt. |
-| **Verification** | Cách chứng minh source-to-store và access. | Synthetic event + query + deny test. |
+| **Owner** | Accountable for coverage, schemas, and error handling. | Engineering, Platform, SOC. |
+| **Retention/deletion** | Rules by category and copies. | Approved schedule. |
+| **Verification** | How source-to-store and access are proven. | Synthetic events + queries + deny tests. |
 
-### 4.2. Sơ đồ luồng minh họa
+### 4.2. Illustrative Flow Diagram
 
 ```mermaid
 flowchart LR
@@ -136,384 +136,384 @@ flowchart LR
     STORE --> ARCHIVE[("Archive + lifecycle")]
 ```
 
-**Trust boundaries cần đánh dấu:** client → gateway, app → DB, producer → broker, control plane → collector, collector → store, store → index/SIEM, người điều tra → query/export và kho lưu → backup/archive. Ở mỗi boundary phải hỏi **ai xác thực ai, quyền gì, dữ liệu có thể bị thay ở đâu, ai quan sát lỗi và bằng chứng nào còn lại nếu một thành phần bị xâm nhập**.
+**Trust boundaries to mark:** client → gateway, app → DB, producer → broker, control plane → collector, collector → store, store → index/SIEM, investigator → query/export, and store → backup/archive. At each boundary ask **who authenticates whom, what permissions apply, where data can be altered, who observes failures, and what evidence survives if a component is compromised**.
 
-### 4.3. Luồng bị bỏ sót cần rà soát
+### 4.3. Overlooked Flows to Inspect
 
-Ngay cả khi API chính đã có logs, kiểm tra thêm:
+Even when primary APIs already log, inspect:
 
-- Batch/cron và queue consumer không có HTTP request.
-- Direct file download từ object storage bằng signed URL.
-- Database admin, warehouse query, export-to-partner.
-- Guest/vendored identity và account đã hết quyền.
-- Backup, DR restore, data retention/deletion jobs.
-- Cloud IAM, KMS grants, secrets, CI/CD deployment và thay đổi policy.
-- Health logs của chính logging platform.
-- Trace/exporter, crash dump, exception monitoring và bản sao bên ngoài.
+- Batch/cron jobs and queue consumers lacking HTTP requests.
+- Direct file downloads from object storage via signed URLs.
+- Database admins, warehouse queries, partner exports.
+- Guest/vendor identities and expired accounts.
+- Backups, DR restores, data retention/deletion jobs.
+- Cloud IAM, KMS grants, secrets, CI/CD deployments, and policy edits.
+- Health logs of the logging platform itself.
+- Traces/exporters, crash dumps, exception monitoring, and external copies.
 
-**Không được đánh dấu “Not applicable” chỉ vì không có sơ đồ cho một nguồn.** Cần phân loại **Unknown/Unverified** và kế hoạch làm rõ.
+**Never mark "Not applicable" merely because a source lacks a diagram.** Classify it as **Unknown/Unverified** with a clarification plan.
 
-## 5. Review event coverage theo mục tiêu rủi ro
+## 5. Reviewing Event Coverage Against Risk Objectives
 
-Không phải mọi hành vi đều cần event có giá trị pháp lý/audit. Review cần phân loại **critical audit events**, **security events**, **application diagnostics** và **performance telemetry**, rồi xác định loại nào cần không lấy mẫu, loại nào có thể dùng sampling, loại nào chỉ lưu ngắn.
+Not every action needs forensic/audit-grade events. Reviews must classify **critical audit events**, **security events**, **application diagnostics**, and **performance telemetry**, deciding which must never be sampled, which may be sampled, and which need only short retention.
 
-### 5.1. Threat-to-event matrix
+### 5.1. Threat-to-Event Matrix
 
-| Threat/risk ID | Tình huống | Câu hỏi điều tra | Events/nguồn cần review |
+| Threat / Risk ID | Scenario | Investigation Question | Events / Sources to Review |
 | --- | --- | --- | --- |
-| **R-LOG-01** | BOLA: tenant A gọi API đọc hồ sơ tenant B. | Ai gọi, object/tenant nào, quyền được quyết định ra sao? | API `resource.access.denied` với trusted resource tenant. |
-| **R-LOG-02** | Payroll destination bị thay trái phép. | Ai sửa, ai phê duyệt, giá trị nào bị thay ở mức an toàn, commit chưa? | `payroll.destination.change.requested/committed/denied`. |
-| **R-LOG-03** | Export bảng lương hàng loạt. | Ai yêu cầu, worker nào tạo file, ai thực sự tải/gửi? | `export.requested/completed`, `download.authorized/delivered`. |
-| **R-LOG-04** | Privileged user tự nâng quyền. | Ai cấp cho ai, scope gì, có change/approval hợp lệ? | IAM/PAM `privilege.granted`, admin session events. |
-| **R-LOG-05** | Workload key bị dùng trái nhu cầu. | Service identity nào gọi KMS, cho resource nào, outcome? | KMS key-use/grant events khi nền tảng cung cấp. |
-| **R-LOG-06** | Attacker tắt logging trước khi exfiltrate. | Ai đổi config, health giảm khi nào, có alert ngoài miền không? | `logging.config.changed`, control-plane audit, collector health. |
-| **R-LOG-07** | Log bị sửa/xóa sau sự cố. | Ai có quyền, thay đổi bị ngăn hoặc phát hiện thế nào? | Storage IAM, delete/retention actions, integrity check. |
-| **R-LOG-08** | Debug log làm lộ token hoặc dữ liệu riêng tư. | Route nào ghi raw payload, ai đọc được, bản sao tồn tại bao lâu? | Sanitization tests, log export policy, leakage scan. |
-| **R-LOG-09** | Collector lỗi làm mất event tài chính. | Có bao nhiêu transaction commit so với event được lưu? | Business source/outbox, broker lag, store reconciliation. |
-| **R-LOG-10** | SIEM không phát hiện hàng loạt deny. | Event có đến rule không, ai triage, thời gian bao lâu? | Event-to-alert-to-response evidence. |
+| **R-LOG-01** | BOLA: Tenant A calls API to read Tenant B profile. | Who called, which object/tenant, how was access decided? | API `resource.access.denied` with trusted resource tenant. |
+| **R-LOG-02** | Payroll destination altered unlawfully. | Who modified, who approved, what changed safely, did it commit? | `payroll.destination.change.requested/committed/denied`. |
+| **R-LOG-03** | Bulk payroll export. | Who requested, which worker built file, who downloaded/sent? | `export.requested/completed`, `download.authorized/delivered`. |
+| **R-LOG-04** | Privileged user escalates own rights. | Who granted whom, what scope, valid change/approval? | IAM/PAM `privilege.granted`, admin session events. |
+| **R-LOG-05** | Workload key misused out of scope. | Which service identity called KMS, for which resource, outcome? | KMS key-use/grant events where platform provides. |
+| **R-LOG-06** | Attacker disables logging before exfiltration. | Who changed config, when did health drop, independent alert? | `logging.config.changed`, control-plane audit, collector health. |
+| **R-LOG-07** | Logs modified/deleted post-incident. | Who holds privileges, how are edits prevented or detected? | Storage IAM, delete/retention actions, integrity checks. |
+| **R-LOG-08** | Debug logs leak tokens or personal data. | Which routes log raw payloads, who can read, copy lifetime? | Sanitization tests, log export policies, leakage scans. |
+| **R-LOG-09** | Collector failure drops financial events. | How many committed transactions vs. stored events? | Business source/outbox, broker lag, store reconciliation. |
+| **R-LOG-10** | SIEM fails to detect bursts of denials. | Do events reach rules, who triages, how fast? | Event-to-alert-to-response evidence. |
 
-### 5.2. Câu hỏi review event coverage
+### 5.2. Event Coverage Review Questions
 
-1. Event nào là **điều kiện bắt buộc** để trả lời câu hỏi điều tra/risk?
-2. Event được tạo ở điểm **biết kết quả thật** hay chỉ theo hành động UI?
-3. Có cả **allow/deny, success/failure, requested/committed** khi cần không?
-4. Bulk operation, async job, retry và background task được theo dõi thế nào?
-5. Thay quyền, cấu hình, retention và **tắt logging** được ghi ở miền đủ độc lập chưa?
-6. Event nào có nguy cơ quá nhiều: có sampling/rate limit và tiêu chí không bỏ critical events không?
-7. Đường truy cập trực tiếp ngoài UI/API có nguồn event tương ứng không?
-8. Ai là owner của từng event type và ai phê duyệt thay đổi semantic?
+1. Which events are **mandatory prerequisites** to answer investigation/risk questions?
+2. Are events emitted where **real outcomes are known**, or merely on UI clicks?
+3. Are **allow/deny, success/failure, requested/committed** all captured where needed?
+4. How are bulk operations, async jobs, retries, and background tasks tracked?
+5. Are permission changes, config edits, retention edits, and **disabling logging** captured in an adequately independent domain?
+6. Which events risk high volume: are sampling/rate limits paired with criteria never dropping critical events?
+7. Do direct access paths outside UI/API have corresponding event sources?
+8. Who owns each event type and approves semantic changes?
 
-### 5.3. Sai lầm: lấy lượng dòng làm số đo coverage
+### 5.3. Mistake: Measuring Coverage by Log Volume
 
-Một dịch vụ tạo một triệu log debug/ngày vẫn có thể không ghi `admin.role.changed`. Review cần đo coverage theo **tập hành động quan trọng và entry points**, không theo số lượng log. Ngược lại, việc ghi quá nhiều lỗi lặp lại có thể làm nghẽn collector và che mất tín hiệu giá trị cao.
+A service emitting one million debug lines per day can still miss `admin.role.changed`. Reviews must measure coverage across **critical actions and entry points**, not line counts. Conversely, logging repetitive errors excessively can choke collectors and drown out high-value signals.
 
-## 6. Review ngữ nghĩa và schema: sự kiện có thực sự đáng tin?
+## 6. Reviewing Semantics and Schemas: Are Events Actually Trustworthy?
 
-Một event hợp lệ cần trả lời được **ai, làm gì, tác động lên tài nguyên nào, khi nào, kết quả nào, liên quan đến request/transaction nào**, với nguồn đáng tin và không chứa dữ liệu nhạy cảm không cần thiết.
+A valid event must answer **who, did what, to which resource, when, with what outcome, tied to which request/transaction**, from a trusted source and without unnecessary sensitive data.
 
-### 6.1. Các trường nền tảng
+### 6.1. Foundational Fields
 
-| Field | Mục tiêu review | Nguồn nên dùng |
+| Field | Review Objective | Source to Use |
 | --- | --- | --- |
-| `event_id` | Unique logical event để kiểm tra retry/dedup. | Producer/outbox có bảo đảm tạo ID. |
-| `event_type`, `schema_version` | Meaning và contract có thể quản trị. | Event catalog được version hóa. |
-| `occurred_at` | Mốc hành động tại nguồn, có timezone rõ. | Nguồn server/transaction đáng tin. |
-| `ingested_at` | Mốc collector nhận để đo latency. | Collector; không ghi đè source time. |
-| `actor_ref` / `workload_ref` | Principal thực hiện hành vi. | Verified identity/security context. |
-| `initiator_ref` / `on_behalf_of_ref` | Người khởi tạo job nếu có delegation. | Trusted workflow/job metadata. |
-| `tenant_ref`, `resource_ref` | Đối tượng/tenant thật bị tác động. | Resource repository/authorization service. |
-| `action`, `outcome` | Read/update/approve/export, allow/deny/commit/fail. | Policy decision và business transaction result. |
-| `request_ref`, `trace_ref`, `transaction_ref` | Kết nối các bước phân tán. | Server-generated context được truyền có kiểm soát. |
-| `source_service`, `source_version` | Provenance của producer và build. | Deployment metadata, workload identity. |
-| `policy_ref`, `approval_ref` | Giải thích quyền/approval trong hành động nhạy cảm. | Verified policy/change management service. |
-| `error_code` | Chẩn đoán theo danh mục lỗi chuẩn. | Server-side mapping, tránh raw exception. |
+| `event_id` | Unique logical event to check retries/dedup. | Producer/outbox guaranteeing ID generation. |
+| `event_type`, `schema_version` | Governable meaning and contract. | Versioned event catalog. |
+| `occurred_at` | Action time at source with explicit timezone. | Trusted server/transaction clock. |
+| `ingested_at` | Collector receipt time to measure lag. | Collector; never overwrite source time. |
+| `actor_ref` / `workload_ref` | Principal performing the action. | Verified identity/security context. |
+| `initiator_ref` / `on_behalf_of_ref` | Job initiator when delegated. | Trusted workflow/job metadata. |
+| `tenant_ref`, `resource_ref` | Actual affected object/tenant. | Resource repository/authorization service. |
+| `action`, `outcome` | Read/update/approve/export; allow/deny/commit/fail. | Policy decision and business transaction outcome. |
+| `request_ref`, `trace_ref`, `transaction_ref` | Stitch distributed steps together. | Controlled server-generated context propagation. |
+| `source_service`, `source_version` | Provenance of producer and build. | Deployment metadata, workload identity. |
+| `policy_ref`, `approval_ref` | Explains authorization/approval for sensitive actions. | Verified policy/change management service. |
+| `error_code` | Diagnostics per standard error catalog. | Server-side mapping, avoiding raw exceptions. |
 
-Tùy event, một số trường không áp dụng. Schema contract cần phân biệt **required, conditional, optional và forbidden fields**; không yêu cầu job nền điền giả device ID, hoặc event sign-in điền một resource ID bịa đặt.
+Depending on the event, some fields do not apply. Schema contracts must distinguish **required, conditional, optional, and forbidden fields**; never force background jobs to fake device IDs or sign-in events to invent resource IDs.
 
-### 6.2. Requested, allowed, committed, delivered không đồng nghĩa
+### 6.2. Requested, Allowed, Committed, Delivered Are Not Equivalent
 
-Xét workflow export:
+Consider an export workflow:
 
-1. API nhận yêu cầu → `export.requested`.
-2. Policy cho phép → `export.authorized`.
-3. Worker tạo file → `export.completed` hoặc `export.failed`.
-4. Link được phát hành → `export.link_issued` nếu có.
-5. Người dùng tải thành công theo ngữ nghĩa storage → `export.download_completed` nếu thực sự kiểm chứng được.
+1. API receives request → `export.requested`.
+2. Policy permits → `export.authorized`.
+3. Worker builds file → `export.completed` or `export.failed`.
+4. Link issued → `export.link_issued` if applicable.
+5. User downloads successfully per storage semantics → `export.download_completed` only if genuinely verifiable.
 
-Một HTTP 202 không chứng minh file được tạo. Một log “download URL generated” không chứng minh file đã được tải. Một transaction rollback không được phát `change.committed`. Review cần xem **định nghĩa trigger và source of truth**, không chỉ format.
+HTTP 202 does not prove a file was created. A "download URL generated" log does not prove a file was downloaded. A rolled-back transaction must never emit `change.committed`. Reviews must inspect **trigger definitions and sources of truth**, not just formats.
 
-### 6.3. Versioning để tránh silently breaking consumers
+### 6.3. Versioning to Avoid Silently Breaking Consumers
 
-Schema/version thay đổi có thể làm parser, detection rule, report hoặc search query nhận sai trường. Hỏi:
+Schema/version changes can cause parsers, detection rules, reports, or search queries to misread fields. Ask:
 
-- Có compatibility policy cho producer và collector không?
-- Thêm/đổi/loại field có kích hoạt schema review và regression tests không?
-- Event name cũ có bị tái sử dụng với nghĩa khác không?
-- Consumer cũ xử lý unknown version thế nào: DLQ và alert hay drop im lặng?
-- Có migration/query cho bản ghi cũ trong thời hạn retention không?
+- Is there a compatibility policy between producers and collectors?
+- Do field additions/renames/removals trigger schema reviews and regression tests?
+- Are old event names ever reused with different meanings?
+- How do older consumers handle unknown versions: DLQ and alert, or silent drop?
+- Can historical records remain queryable across the retention period?
 
-## 7. Trustworthiness: nguồn actor, tenant, timestamp và correlation
+## 7. Trustworthiness: Sources of Actor, Tenant, Timestamp, and Correlation
 
-### 7.1. Không tin thông tin do caller tự khai
+### 7.1. Never Trust Caller-Asserted Information
 
-Đừng lấy `actor=admin` từ `X-User` hoặc `tenant=A` từ tham số chưa xác minh rồi gán thành sự thật trong audit. Actor phải được tạo từ **verified security principal**; tenant và resource dựa trên authoritative business record/membership. Với batch job, cần phân biệt **workload identity thực thi** với **human initiator** nếu có.
+Never take `actor=admin` from `X-User` or `tenant=A` from an unverified parameter and record it as audit truth. Actors must derive from **verified security principals**; tenants and resources must derive from authoritative business records/memberships. For batch jobs, distinguish **executing workload identity** from **human initiator** when applicable.
 
-### 7.2. Thời gian và thứ tự
+### 7.2. Time and Ordering
 
-Producer nên ghi timestamp có timezone rõ (thường chuẩn hóa UTC), đồng bộ đồng hồ và giám sát clock drift theo ngưỡng được phê duyệt. Collector ghi thêm ingest time để nhận biết lag, không nên sửa source timestamp rồi che nguồn. Trong microservices, thứ tự ghi nhận có thể khác thứ tự hành vi; transaction ID, aggregate sequence/version và correlation giúp điều tra.
+Producers should emit timestamps with explicit timezones (usually normalized UTC), synchronize clocks, and monitor clock drift against approved thresholds. Collectors append ingest timestamps to observe lag rather than overwriting source times and obscuring origins. In microservices, recording order may differ from execution order; transaction IDs, aggregate sequences/versions, and correlation aid investigations.
 
-**Không suy luận causality chỉ từ timestamp hoặc trace ID.** Nếu một approval event xảy ra trước một data export, cần đối chiếu quyền, resource, approval scope và effective time, không chỉ dựa vào thứ tự.
+**Never infer causality solely from timestamps or trace IDs.** If an approval event precedes a data export, verify matching permissions, resources, approval scopes, and effective times rather than assuming sequence proves causation.
 
-### 7.3. Correlation không được biến thành credential
+### 7.3. Correlation Must Never Become a Credential
 
-Request/trace/correlation IDs có thể được truyền giữa services để nối sự kiện, nhưng không nên chứa email, số tài khoản hoặc secret. Đừng dùng correlation ID như bằng chứng authentication hay authorization. Nếu client có thể gửi trace ID, backend cần định nghĩa cách làm sạch/generate context và kiểm soát sự pha trộn giữa tenants.
+Request/trace/correlation IDs may propagate across services to link events, yet must never embed emails, account numbers, or secrets. Never use correlation IDs as proof of authentication or authorization. If clients can supply trace IDs, backends must define sanitization/context generation and prevent cross-tenant mixing.
 
-## 8. Review nguy cơ lộ bí mật và dữ liệu cá nhân qua log
+## 8. Reviewing Secret and Personal Data Leakage Risks via Logs
 
-Logging là một **đường sao chép dữ liệu** từ hệ thống nghiệp vụ sang các nền tảng thường có quyền đọc rộng hơn: logger, agent, bộ thu, broker, index, SIEM, dashboard, alert notification, bản export, ticket và archive. Review cần xem từng bản sao chứ không chỉ dòng source code ghi log.
+Logging is a **data-replication path** from business systems to platforms often having broader read access: loggers, agents, collectors, brokers, indexes, SIEMs, dashboards, alert notifications, exports, tickets, and archives. Reviews must inspect every copy, not just the logging line in source code.
 
-### 8.1. Những dữ liệu nguy hiểm khi đưa vào log
+### 8.1. Data Hazardous to Log
 
-| Loại | Ví dụ | Hậu quả |
+| Category | Examples | Consequence |
 | --- | --- | --- |
-| **Credentials** | Password, password reset token, OTP, API key, OAuth access/refresh token, session cookie. | Chiếm tài khoản hoặc gọi API bằng quyền nạn nhân. |
-| **Cryptographic material** | Private key, plaintext DEK/KEK, seed, recovery phrase. | Giải mã hoặc giả mạo danh tính/chữ ký. |
-| **Dữ liệu cá nhân nhạy cảm** | Thông tin lương, tài khoản ngân hàng, sức khỏe, giấy tờ định danh. | Lộ riêng tư, hậu quả đối với cá nhân và nghĩa vụ xử lý. |
-| **Secrets trong URL/header** | Authorization header, signed URL có token, query string chứa credential. | Nhiều lớp proxy, trace và error report vô tình lưu lại. |
-| **Dữ liệu của tenant khác** | Record/payload từ tenant B trong log truy vấn tenant A. | Cross-tenant disclosure ngay qua công cụ quan sát. |
-| **Thông tin vận hành nhạy cảm** | Token nội bộ, secret path, thông tin hạ tầng/chính sách không cần thiết. | Hỗ trợ attacker reconnaissance, lateral movement. |
+| **Credentials** | Passwords, password reset tokens, OTPs, API keys, OAuth access/refresh tokens, session cookies. | Account takeover or API calls with victim's privileges. |
+| **Cryptographic material** | Private keys, plaintext DEKs/KEKs, seeds, recovery phrases. | Decryption or identity/signature forgery. |
+| **Sensitive personal data** | Salary figures, bank accounts, health info, identity documents. | Privacy exposure, harm to individuals, regulatory obligations. |
+| **Secrets in URLs/headers** | Authorization headers, signed URLs with tokens, query strings holding credentials. | Proxies, traces, and error reports inadvertently persist them. |
+| **Other tenants' data** | Records/payloads from Tenant B appearing in Tenant A query logs. | Cross-tenant disclosure via observability tools. |
+| **Sensitive operational info** | Internal tokens, secret paths, unnecessary infrastructure/policy details. | Aids attacker reconnaissance and lateral movement. |
 
-### 8.2. Hạn chế nguồn gốc trước khi redaction
+### 8.2. Prevent at the Source Before Redaction
 
-Thứ tự ưu tiên thường là:
+Typical priority order:
 
-1. **Không đưa dữ liệu cấm vào log từ đầu.** Ghi event type và mã tham chiếu đủ điều tra.
-2. **Dùng structured logging và allowlist fields** theo schema, tránh log toàn bộ object.
-3. **Redact/mask/tokenize** các trường chỉ được ghi ở dạng hạn chế khi có căn cứ.
-4. **Kiểm tra đa tầng** ở SDK, middleware, exception handler, collector và exporter vì dữ liệu có thể đi đường phụ.
-5. **Bảo vệ những phần vẫn nhạy cảm** bằng IAM, encryption, retention và access audit.
+1. **Keep prohibited data out of logs from the start.** Log event types and investigation-sufficient references.
+2. **Use structured logging and field allowlists** per schema; avoid serializing whole objects.
+3. **Redact/mask/tokenize** fields logged in restricted form only when justified.
+4. **Verify across multiple layers**—SDKs, middleware, exception handlers, collectors, and exporters—since data takes side paths.
+5. **Protect still-sensitive elements** with IAM, encryption, retention, and access audits.
 
-Regex redaction ở collector là một lớp dự phòng, **không phải lý do để ứng dụng gửi token thô lên pipeline trước đó**. Khi redaction fail hoặc parser không nhận format mới, dữ liệu nhạy cảm có thể đã qua broker hoặc lưu trong dead-letter queue.
+Collector regex redaction is a fallback layer, **never an excuse for applications to emit raw tokens upstream**. When redaction fails or parsers miss new formats, sensitive data may already have passed through brokers or landed in dead-letter queues.
 
-### 8.3. Review exception paths và debug toggles
+### 8.3. Reviewing Exception Paths and Debug Toggles
 
-Cần đọc thiết kế cho trường hợp:
+Inspect designs for:
 
-- HTTP client/server library bật wire logging, request/response body.
-- ORM hoặc SQL debug in parameters, câu query chứa secrets.
-- Exception message chứa raw request hoặc credentials.
-- Crash dump, profiler, APM agent thu headers hoặc environment.
-- Ghi webhook payload để điều tra, nhưng payload có PII/token.
-- CI/CD build logs in secret environment variables, CLI flags hoặc deploy credential.
-- Chức năng “bật debug tạm” không có expiry/owner/change approval.
+- HTTP client/server libraries enabling wire logging or full request/response bodies.
+- ORMs or SQL debug printing parameters and queries containing secrets.
+- Exception messages holding raw requests or credentials.
+- Crash dumps, profilers, and APM agents capturing headers or environment variables.
+- Logging webhook payloads for debugging when payloads contain PII/tokens.
+- CI/CD build logs printing secret environment variables, CLI flags, or deploy credentials.
+- "Temporary debug mode" switches lacking expiration/owners/change approval.
 
-**Câu hỏi review:** nếu một developer bật debug level cho production, control nào ngăn payload nhạy cảm tràn sang log sink, trong bao lâu, ai có thể thực hiện và sự kiện thay cấu hình được ghi ở đâu?
+**Review question:** if a developer turns on debug logging in production, what control prevents sensitive payloads from flooding log sinks, for how long, who can enable it, and where is the configuration change logged?
 
-### 8.4. Ghi log là một hoạt động xử lý dữ liệu
+### 8.4. Logging Is a Data Processing Activity
 
-Đối với dữ liệu cá nhân, phải xem mục đích/điều kiện cho logging, thông báo nếu áp dụng, quyền, nơi lưu, đối tác/region, retention và xóa theo yêu cầu/ngoại lệ hợp lệ. Thiết kế không nên mặc định rằng vì log phục vụ bảo mật nên có thể giữ mọi PII vô hạn.
+For personal data, examine processing purpose/basis for logging, notices where applicable, rights, storage locations, partners/regions, retention, and deletion under valid requests/exceptions. Designs must never assume that because logs serve security, all PII can be kept indefinitely.
 
-## 9. Log injection, log forging và hành vi đầu vào không tin cậy
+## 9. Log Injection, Log Forging, and Untrusted Input Behavior
 
-Ngoài lộ dữ liệu, logger còn có thể trở thành nơi attacker **chèn ký tự điều khiển, định dạng hoặc nội dung giả** để đánh lừa người đọc, parser, SIEM hoặc quy trình tự động xử lý log.
+Beyond data leaks, loggers can let attackers **inject control characters, formatting, or forged entries** to mislead human readers, parsers, SIEMs, or automated log pipelines.
 
-### 9.1. Ví dụ log forging
+### 9.1. Log Forging Example
 
-Giả sử code nối chuỗi:
+Suppose code concatenates strings:
 
 ```text
 logger.info("Login failed for username: " + username);
 ```
 
-Nếu `username` chứa newline, carriage return hoặc ký tự điều khiển, bản ghi text có thể hiển thị thành nhiều dòng. Ví dụ một giá trị cố ý chứa `\nINFO admin login success` có thể làm người điều tra hiểu sai rằng có một event thành công khác, nếu log viewer/parser không phân biệt boundaries.
+If `username` contains newlines, carriage returns, or control characters, plain-text logs can render as multiple lines. A crafted value like `\nINFO admin login success` can trick investigators into seeing a separate successful login if viewers/parsers fail to separate boundaries.
 
-**Không dùng một dòng log định dạng tự do làm ranh giới tin cậy**. Nên dùng structured logging, escaping/serialization đúng định dạng, giới hạn độ dài/ký tự và schema validation. Không tự tạo JSON bằng cách nối chuỗi từ dữ liệu do client cung cấp.
+**Never treat a free-text log line as a trust boundary.** Use structured logging, proper escaping/serialization, length/character bounds, and schema validation. Never construct JSON via string concatenation of client-supplied inputs.
 
-### 9.2. Các trường hợp khác cần threat model
+### 9.2. Additional Cases to Threat-Model
 
-- **Control characters/terminal escapes:** có thể che, đổi hoặc làm khó đọc nội dung khi hiển thị console.
-- **CSV/formula injection khi export log:** một trường untrusted bắt đầu bằng ký tự công thức có thể gây rủi ro khi mở ở phần mềm bảng tính nếu không được xử lý theo định dạng và ngữ cảnh.
-- **HTML/script injection trong log viewer:** nếu dashboard hiển thị user-controlled field không encode đúng, có thể phát sinh XSS.
-- **Parser confusion:** producer dùng nhiều timezone, locale, JSON version hoặc multiline stacktrace làm sai field extraction.
-- **Oversized payload/log flooding:** attacker gây tốn bộ nhớ, nghẽn collector hoặc che event quan trọng.
-- **Fake producer/replay:** một nguồn không xác thực gửi event giống hệ thống đáng tin hoặc phát lại event cũ.
-- **Confused context:** cùng trace ID do client tự đặt khiến event của nhiều chủ thể bị ghép sai.
+- **Control characters/terminal escapes:** can hide, alter, or obfuscate content in console viewers.
+- **CSV/formula injection on log export:** untrusted fields starting with formula prefixes can execute risky formulas in spreadsheets unless handled per format and context.
+- **HTML/script injection in log viewers:** if dashboards render user-controlled fields unencoded, XSS can occur.
+- **Parser confusion:** producers using mismatched timezones, locales, JSON dialects, or multiline stack traces break field extraction.
+- **Oversized payloads/log flooding:** attackers exhaust memory, choke collectors, or obscure critical events.
+- **Fake producers/replays:** unauthenticated sources emit events mimicking trusted systems or replay stale events.
+- **Confused context:** client-supplied trace IDs stitch events from different subjects together incorrectly.
 
-### 9.3. Review controls và expected outcomes
+### 9.3. Review Controls and Expected Outcomes
 
-| Review question | Yêu cầu thiết kế thích hợp |
+| Review Question | Appropriate Design Requirement |
 | --- | --- |
-| Untrusted strings có thể tạo dòng giả? | Serializer structured/escaping, field length limit và test newline/control chars. |
-| Log viewer có thể thực thi nội dung untrusted? | Output encoding/escaping, safe rendering, CSP khi phù hợp, test XSS. |
-| Log export thành CSV có an toàn? | Formula-safe export rules, phân quyền và negative test với marker giả. |
-| Collector có xác thực nguồn không? | Producer/workload identity, transport protection, permission và replay handling. |
-| Attacker có thể tạo vô số events? | Resource budgets, backpressure, rate controls không làm mất critical audit âm thầm. |
-| Parser lỗi sẽ làm gì? | Quarantine/DLQ, reject counter, alert và quy trình sửa schema. |
+| Can untrusted strings forge lines? | Structured/escaped serializers, field length limits, and newline/control-char tests. |
+| Can log viewers execute untrusted content? | Output encoding/escaping, safe rendering, CSP where appropriate, XSS tests. |
+| Are CSV log exports safe? | Formula-safe export rules, permissions, and negative tests with formula prefixes. |
+| Do collectors authenticate sources? | Producer/workload identities, transport protection, permissions, and replay handling. |
+| Can attackers flood unlimited events? | Resource budgets, backpressure, rate controls that never silently drop critical audits. |
+| What do parsers do on errors? | Quarantine/DLQ, reject counters, alerts, and schema remediation workflows. |
 
-Design review phải đánh giá cả **đường hiển thị/trích xuất**, không chỉ đầu vào logger: một event an toàn ở JSON sink vẫn có thể nguy hiểm khi xuất CSV hoặc render HTML sai.
+Design review must evaluate **display/extraction paths**, not just logger inputs: an event safe inside a JSON sink can turn dangerous when exported to CSV or rendered improperly in HTML.
 
-## 10. Review SDK, framework và logging API trong ứng dụng
+## 10. Reviewing Application SDKs, Frameworks, and Logging APIs
 
-### 10.1. Tránh log cả object mặc định
+### 10.1. Avoid Default Full-Object Logging
 
-Các lệnh như `logger.info("Request {}", request)`, `toString()` của entity hoặc serialization toàn bộ DTO thường làm lộ fields ngoài event catalog. Reviewer nên kiểm tra **log call sites**, interceptor, exception handler, ORM logging, HTTP clients và APM instrumentation theo đường dữ liệu nhạy cảm.
+Calls like `logger.info("Request {}", request)`, entity `toString()` methods, or full DTO serialization routinely leak fields outside the event catalog. Reviewers should inspect **log call sites**, interceptors, exception handlers, ORM logging, HTTP clients, and APM instrumentation along sensitive data flows.
 
-Tốt hơn là dùng **typed event builders hoặc structured fields được kiểm soát**, ví dụ event type, resource ref, action, outcome, correlation ref và reason code. Code vẫn cần review vì một field tên `context` có thể vô tình chứa raw payload.
+Prefer **typed event builders or controlled structured fields**, such as event type, resource ref, action, outcome, correlation ref, and reason code. Code still requires review because a generic `context` field can accidentally carry raw payloads.
 
-### 10.2. Logging level phải có ranh giới
+### 10.2. Logging Levels Must Have Clear Boundaries
 
-| Level/nhóm | Mục tiêu | Review concern |
+| Level / Category | Purpose | Review Concern |
 | --- | --- | --- |
-| **Error** | Lỗi chức năng/vận hành có tác động. | Không log stack/raw request chứa secrets; đủ mã lỗi/correlation. |
-| **Warn** | Điều kiện bất thường cần xử lý. | Không tạo alarm flood hoặc gọi mọi user mistake là security incident. |
-| **Info** | Sự kiện vận hành/đổi trạng thái hữu ích. | Tránh ghi PII không cần thiết, semantics rõ. |
-| **Debug/Trace** | Chẩn đoán chi tiết trong môi trường được phép. | Không phát tán payload/credentials khi bật, cần expiry/owner. |
-| **Security/audit event** | Dấu vết bắt buộc theo policy. | Không phụ thuộc vào debug level hoặc sampling. |
+| **Error** | Impactful functional/operational errors. | Never log stacks/raw requests with secrets; include error codes/correlation. |
+| **Warn** | Abnormal conditions needing attention. | Avoid alarm floods or calling every user typo a security incident. |
+| **Info** | Useful operational/state-change events. | Avoid unnecessary PII; clear semantics. |
+| **Debug/Trace** | Detailed diagnostics in permitted environments. | Never spill payloads/credentials when enabled; requires expiry/owner. |
+| **Security/audit event** | Policy-mandated accountability trails. | Must never depend on debug levels or sampling. |
 
-Các thư viện có thể định nghĩa levels khác nhau; điểm cốt lõi là **security events bắt buộc không biến mất khi thay log level** nếu yêu cầu nêu chúng phải được lưu.
+Libraries define levels differently; the core rule is **mandatory security events must never vanish when log levels change** if requirements demand their retention.
 
-### 10.3. Performance, overhead và backpressure
+### 10.3. Performance, Overhead, and Backpressure
 
-Tác động của logging đến latency, CPU, I/O, storage và cost phải được phân tích. Logger synchronous có thể kéo chậm request; asynchronous logger có thể mất events khi process dừng nếu chỉ nằm trong bộ nhớ. Có thể dùng batch, queue, bounded buffer và phân luồng audit/diagnostic theo ưu tiên. Review cần định nghĩa **đường nào được phép drop, đường nào không, điều gì xảy ra khi full buffer**, và cách phát hiện điều đó.
+Analyze logging impact on latency, CPU, I/O, storage, and cost. Synchronous loggers can stall requests; asynchronous loggers can drop events during crashes if buffered solely in memory. Batching, queues, bounded buffers, and separate audit/diagnostic prioritization can help. Reviews must define **which paths may drop, which may never drop, what happens when buffers fill**, and how drops are detected.
 
-### 10.4. Không tin code review thay runtime verification
+### 10.4. Do Not Rely on Code Review Instead of Runtime Verification
 
-Một wrapper được kiểm tra tốt có thể bị vượt qua qua thư viện khác, framework update hoặc code mới. Thiết kế cần có tests và scan cho exception path, request instrumentation và môi trường production-equivalent.
+A well-reviewed wrapper can be bypassed by another library, framework upgrade, or new code. Designs need tests and scans covering exception paths, request instrumentation, and production-equivalent environments.
 
-## 11. Review kiến trúc vận chuyển và lưu trữ
+## 11. Reviewing Transport and Storage Architecture
 
-### 11.1. Những điểm cần hỏi trên pipeline
+### 11.1. Pipeline Questions to Ask
 
-- Producer → collector có authentication, encryption, trust anchor và quyền gửi hạn chế không?
-- Một service có thể giả làm source khác hoặc gửi event với tenant ID giả không?
-- Có event validation, schema registry/versioning, DLQ và alert khi reject không?
-- Broker/agent có retention, quota, retry, ordering/idempotency phù hợp không?
-- Log store có thể bị sửa/xóa bởi runtime service hay developer không?
-- Có replication/backup và restore được bằng khóa/quyền đã quản lý không?
-- Search index/preview/export có cùng mức bảo vệ và lifecycle phù hợp không?
-- Khi log được forward tới SIEM/vendor, dữ liệu đi tới account/region/recipient nào?
-- Ai sở hữu việc đối soát **producer-side → stored → queryable**?
+- Does `producer → collector` enforce authentication, encryption, trust anchors, and scoped send rights?
+- Can one service impersonate another source or emit events with a spoofed tenant ID?
+- Are there event validation, schema registries/versioning, DLQs, and rejection alerts?
+- Do brokers/agents have suitable retention, quotas, retries, and ordering/idempotency?
+- Can runtime services or developers modify/delete records in the log store?
+- Are replication/backups and restores operable with managed keys and permissions?
+- Do search indexes/previews/exports enforce equivalent protection and lifecycles?
+- When logs forward to a SIEM/vendor, which account/region/recipient receives them?
+- Who owns **producer-side → stored → queryable** reconciliation?
 
-### 11.2. Phân biệt loại dữ liệu và đường vận chuyển
+### 11.2. Differentiating Data Types and Transport Paths
 
-Audit critical events có thể yêu cầu cơ chế lưu bền trước khi trả success. Diagnostic logs có thể dùng bounded asynchronous buffer với chính sách drop và cảnh báo. Distributed traces có thể dùng sampling có kiểm soát. Reviewer cần kiểm tra rõ những quyết định ấy, không cho phép “mọi log dùng cùng một queue mặc định” mà không có failure model.
+Critical audit events may require durable persistence before returning success. Diagnostic logs may use bounded asynchronous buffers with drop policies and alerts. Distributed traces may use controlled sampling. Reviewers must examine those choices explicitly rather than allowing "all logs share one default queue" without a failure model.
 
-### 11.3. Bản gốc và bản đã được biến đổi
+### 11.3. Original Events vs. Transformed Events
 
-Collector đôi khi normalize, redact, enrich hoặc reformat event. Cần biết:
+Collectors sometimes normalize, redact, enrich, or reformat events. Determine:
 
-1. Trường nào đã được biến đổi và bởi rule/version nào?
-2. Event gốc lưu ở đâu, có được bảo vệ và có cần giữ không?
-3. Dữ liệu nhạy cảm có bị đưa vào đường trung gian trước khi redaction không?
-4. Trường bị thiếu/sai format được nhận diện như thế nào?
-5. Người điều tra có thể xác minh kết quả normalized với nguồn gốc trong scope nào?
+1. Which fields were transformed and by which rule/version?
+2. Where are original events stored, are they protected, and must they be retained?
+3. Does sensitive data traverse intermediate hops prior to redaction?
+4. How are missing/malformed fields identified?
+5. Within what scope can investigators reconcile normalized results against originals?
 
-Không mặc định raw log phải được lưu bằng mọi giá: với secrets/PII, thiết kế tốt có thể **tránh thu thập raw data ngay từ producer**. Khi cần bản gốc cho mục tiêu được duyệt, phải có cơ chế bảo vệ và retention riêng.
+Do not assume raw logs must be saved at all costs: for secrets/PII, sound design **avoids collecting raw data at the producer upfront**. When originals are needed for approved purposes, separate protections and retention must apply.
 
-## 12. Durability và failure semantics: mất event là rủi ro thiết kế
+## 12. Durability and Failure Semantics: Dropped Events Are a Design Risk
 
-### 12.1. Những cửa sổ lỗi kinh điển
+### 12.1. Classic Failure Windows
 
-| Thời điểm lỗi | Nếu chỉ gọi logger async | Hướng kiểm soát |
+| Failure Timing | If Using Async App Logger Only | Control Direction |
 | --- | --- | --- |
-| Sau khi DB commit, trước khi ghi log | Business state đổi, event mất. | Transactional outbox hoặc cơ chế atomicity phù hợp. |
-| Sau khi publisher gửi, trước khi nhận ack | Event có thể gửi trùng khi retry. | Stable event ID và idempotent consumer/dedup. |
-| Collector nhận nhưng parser reject | Event không xuất hiện trong search. | Schema validation, quarantine/DLQ, alert. |
-| Broker backlog vượt retention | Event hết hạn trước khi được xử lý. | Capacity/lag monitoring, retention và catch-up plan. |
-| Search index lỗi dù store còn data | Không truy vấn được trong thời hạn mục tiêu. | Stored-vs-indexed reconciliation và recovery tests. |
-| KMS hoặc storage outage | Không ghi/đọc được logs đã mã hóa. | Availability/DR design và restore drill. |
-| Log flood từ attacker | Events quan trọng bị drop hoặc service chậm. | Quota, priority, bounded buffers và overload tests. |
+| After DB commit, before logging | Business state mutates, event lost. | Transactional outbox or appropriate atomicity. |
+| After publisher sends, before ack | Retries may duplicate events. | Stable event IDs and idempotent consumers/dedup. |
+| Collector receives, parser rejects | Event never appears in search. | Schema validation, quarantine/DLQ, alerts. |
+| Broker backlog exceeds retention | Events expire before processing. | Capacity/lag monitoring, retention, catch-up plan. |
+| Search index fails while store has data | Unsearchable within target SLA. | Stored-vs-indexed reconciliation and recovery tests. |
+| KMS or storage outage | Encrypted logs unreadable/unwritable. | Availability/DR design and restore drills. |
+| Attacker-induced log flood | Critical events dropped or service degraded. | Quotas, priority, bounded buffers, overload tests. |
 
-### 12.2. Transactional outbox: khi nào đáng cân nhắc?
+### 12.2. Transactional Outbox: When Is It Worth Considering?
 
-Với thay đổi nghiệp vụ quan trọng (ví dụ sửa tài khoản nhận lương), service có thể ghi **bản ghi business và audit outbox trong cùng transaction DB**. Publisher riêng lấy outbox, gửi với retry, và consumer dedup theo event ID. Cơ chế này giảm rủi ro commit business nhưng không còn dấu vết khi app crash.
+For critical business changes (e.g., changing payroll bank accounts), a service can write **both the business record and audit outbox record inside the same DB transaction**. A separate publisher reads the outbox, sends with retries, and consumers deduplicate by event ID. This closes the window where business commits yet crashes erase trails.
 
-Tuy nhiên, outbox vẫn cần review phần **quyền truy cập, tăng trưởng dữ liệu, scheduler, cleanup, replay, integrity, DLQ, sink lag và query completeness**. Cũng không thể dùng cùng transaction để ghi một event `authorization.denied` nếu nghiệp vụ đã rollback trước khi tạo outbox; deny cần đường bền và độc lập phù hợp.
+Still, outboxes require reviewing **access controls, storage growth, schedulers, cleanup, replays, integrity, DLQs, sink lag, and query completeness**. Nor can the same transaction write an `authorization.denied` event when business work rolls back before touching the outbox; denials require their own appropriate durable path.
 
-### 12.3. “Exactly once” cần định nghĩa phạm vi
+### 12.3. "Exactly Once" Requires Scoping
 
-Trong hệ thống phân tán, không nên tin câu “exactly once” nếu chưa biết điều đó áp dụng cho **producer, broker, consumer hay business outcome**. Thông thường có thể nhận physical duplicate nhưng vẫn giữ **một logical event** qua ID/dedup; điều quan trọng là không bỏ event thật, không đếm event giả và có bằng chứng reconciliation.
+In distributed systems, never accept "exactly once" without clarifying whether it applies to **producer, broker, consumer, or business outcome**. Typically, physical duplicates can arrive while maintaining **one logical event** via IDs/deduplication; what matters is dropping no real events, counting no fake events, and maintaining reconciliation evidence.
 
-### 12.4. Failure behavior theo criticality
+### 12.4. Criticality-Based Failure Behavior
 
-Nếu audit store không sẵn sàng, một nghiệp vụ cực nhạy cảm có thể cần không commit khi không có bản ghi outbox bền; sự kiện ít quan trọng hơn có thể chấp nhận buffer/retry theo SLO. Cần ghi rõ:
+If the audit store is unavailable, ultra-sensitive operations may refuse to commit without a durable outbox record; lower-criticality events may accept buffering/retries per SLO. Clearly record:
 
-- Hành động nào **block**, **degrade** hoặc **continue with durable queue**.
-- Bounded buffer/quota, retry policy, timeout và circuit breaker.
-- Alert/escalation khi lag, drop hoặc backpressure tăng.
-- Quy trình phục hồi mà không tạo event giả/lặp.
-- Ai phê duyệt trade-off availability và audit completeness.
+- Which actions **block**, **degrade**, or **continue with durable queuing**.
+- Bounded buffers/quotas, retry policies, timeouts, and circuit breakers.
+- Alerts/escalation when lag, drops, or backpressure spike.
+- Recovery procedures avoiding fake or duplicate events.
+- Who approves availability vs. audit-completeness trade-offs.
 
-Không mặc định mọi thao tác phải chặn khi SIEM không sẵn sàng; cũng không được “cho qua rồi mất log âm thầm” với hành động có requirement bắt buộc.
+Never automatically block every operation whenever the SIEM hiccups; nor silently drop logs on actions carrying mandatory audit requirements.
 
-## 13. Bảo vệ integrity và nguồn gốc của log
+## 13. Protecting Log Integrity and Provenance
 
-### 13.1. Threat-to-integrity controls
+### 13.1. Threat-to-Integrity Controls
 
-| Threat | Câu hỏi review | Control hướng tới |
+| Threat | Review Question | Target Control |
 | --- | --- | --- |
-| Producer giả mạo | Ai được phép gửi `source_service=X`? | Authenticated producer identity, schema-bound source metadata. |
-| Event bị sửa trên đường | Đường truyền có bảo vệ toàn vẹn và peer identity? | Secure transport và broker/collector access policy. |
-| Collector bỏ event | Có monitor rejected/dropped counters? | Pipeline health, DLQ, reconciliation. |
-| App admin xóa dấu vết | Runtime role có delete trên audit store không? | Tách quyền, protected store, append-oriented controls. |
-| Cloud admin đổi retention | Thay policy có approval/independent audit không? | Change control, tamper alert, protected control-plane events. |
-| Report bị sửa sau export | Có provenance và lịch sử chuyển giao? | Authorized export, integrity digest/signature khi phù hợp. |
+| Spoofed producer | Who is permitted to emit `source_service=X`? | Authenticated producer identity, schema-bound source metadata. |
+| In-transit tampering | Does transport protect integrity and peer identity? | Secure transport and broker/collector access policies. |
+| Collector drops events | Are rejected/dropped counters monitored? | Pipeline health, DLQs, reconciliation. |
+| App admin erases trails | Does the runtime role have delete on the audit store? | Privilege separation, protected store, append-oriented controls. |
+| Cloud admin alters retention | Do policy edits require approval/independent audit? | Change control, tamper alerts, protected control-plane events. |
+| Exported report tampered | Are provenance and chain-of-custody tracked? | Authorized exports, integrity digests/signatures where suited. |
 
-### 13.2. Bất biến không chứng minh event đúng
+### 13.2. Immutability Does Not Prove Event Truthfulness
 
-Write-once/read-many, object lock, append-only ledger hoặc hash-chain có thể hỗ trợ chống sửa/xóa theo cấu hình và threat model. Nhưng **một event sai actor được ghi bất biến vẫn là event sai**; event không được producer phát thì không tự hiện ra trong immutable store. Vì vậy design review phải có cả **source authenticity, semantic correctness, completeness, tamper resistance và retrieval**.
+Write-once/read-many (WORM), object locks, append-only ledgers, or hash chains resist tampering/deletion depending on configuration and threat models. Yet **an event with a spoofed actor written immutably remains a false event**; an event never emitted by the producer never enters the immutable store. Therefore, design reviews must address **source authenticity, semantic accuracy, completeness, tamper resistance, and retrieval**.
 
-### 13.3. Tách nhiệm vụ
+### 13.3. Separation of Duties
 
-Người quản trị ứng dụng không nên mặc định có quyền xoá log bảo mật của chính ứng dụng; người có quyền xem records không tự được sửa retention; service ingest không cần quyền đọc toàn bộ dữ liệu. Với môi trường nhỏ không thể tách người, xác định reviewer chéo, approval, audit độc lập hoặc controls bù đắp có bằng chứng.
+Application administrators should not by default hold rights to delete their own application's security logs; record readers must not alter retention; ingest services need not query all stored data. In small teams where person separation is impossible, define peer reviewers, approvals, independent audits, or evidenced compensating controls.
 
-### 13.4. Audit-the-auditors
+### 13.4. Auditing the Auditors
 
-Các sự kiện truy vấn/export dữ liệu audit nhạy cảm, thay quyền, thay retention, disable logging, delete attempt và key policy change cần dấu vết phù hợp. Khi kẻ có thể thay logging platform cũng có thể xóa mọi dấu vết thay đổi, cân nhắc thu thập các sự kiện quản trị ở miền có quyền độc lập.
+Queries/exports of sensitive audit data, privilege changes, retention edits, disabling logging, deletion attempts, and key policy changes require appropriate trails. When someone able to alter the logging platform could also erase change records, collect administrative events into an independently controlled domain.
 
-## 14. Review quyền truy cập, multi-tenancy và privacy
+## 14. Reviewing Access Control, Multi-Tenancy, and Privacy
 
-### 14.1. Tách quyền đọc log khỏi quyền phát log
+### 14.1. Separating Log Read Access from Log Emission Access
 
-Một service ghi log không nên tự có quyền truy vấn toàn bộ logs của mọi tenant; một analyst xem event phục vụ incident không cần quyền sửa/xóa; một admin collector không nhất thiết được đọc mọi PII. Review effective IAM, inherited grants, wildcard roles, API keys, third-party integrations, debug access, break-glass và access review.
+A log-emitting service should not automatically query all tenants' logs; an analyst investigating incidents needs no edit/delete privileges; a collector admin need not read all PII. Review effective IAM, inherited grants, wildcard roles, API keys, third-party integrations, debug access, break-glass, and access reviews.
 
-### 14.2. Ranh giới tenant của logging platform
+### 14.2. Tenant Boundaries in the Logging Platform
 
-SaaS có thể có log tập trung đa tenant. Cần kiểm tra **query filter, resource ACL, index partition, field-level access, export API, saved search, SIEM alert và support dashboard**. Không chỉ kiểm tra giao diện; direct API hoặc report export có thể bypass tenant scoping.
+SaaS platforms often centralize multi-tenant logs. Inspect **query filters, resource ACLs, index partitions, field-level access, export APIs, saved searches, SIEM alerts, and support dashboards**. Do not check only the UI; direct APIs or report exports can bypass tenant scoping.
 
-| Chủ thể | Hành động | Kết quả mong đợi |
+| Subject | Action | Expected Result |
 | --- | --- | --- |
-| Admin tenant A | Truy vấn event cho A trong phạm vi cấp quyền. | Cho phép đúng dữ liệu/fields của A. |
-| Admin tenant A | Gọi API search theo tenant B. | Từ chối hoặc kết quả đúng scope, không lộ metadata B. |
-| Support có ticket A | Tra cứu event cần cho ticket A. | Có điều kiện, giới hạn scope/thời gian và audit. |
-| Application writer | Gửi event cho service của mình. | Không tự được đọc/xóa mọi event đã lưu. |
-| SOC responder | Truy vấn nhiều tenant theo incident scope. | Theo quyền được phê duyệt, JIT nếu cần và audit-the-auditor. |
+| Tenant A Admin | Queries Tenant A events within granted scope. | Permits only Tenant A data/fields. |
+| Tenant A Admin | Calls search API targeting Tenant B. | Denied or scoped safely, leaking no Tenant B metadata. |
+| Support with Ticket A | Looks up events needed for Ticket A. | Conditional, scoped/time-bounded, and audited. |
+| Application writer | Emits events for its own service. | Cannot read/delete all stored events. |
+| SOC responder | Queries multiple tenants within incident scope. | Per approved privileges, JIT if needed, and audited-the-auditor. |
 
-### 14.3. Nơi lưu và bản sao
+### 14.3. Storage Locations and Copies
 
-Inventory phải bao gồm collector buffers, broker/DLQ, hot index, cold archive, backup, SIEM vendor, dashboard cache, email/slack-style notification và evidence export. Mỗi đích có data classification, region/recipient, retention, key/access policy và owner. Nếu có luồng tới bên thứ ba, đối chiếu ràng buộc hợp đồng/pháp luật và trách nhiệm cung cấp log.
+Inventories must include collector buffers, brokers/DLQs, hot indexes, cold archives, backups, SIEM vendors, dashboard caches, email/chat-style notifications, and evidence exports. Each destination needs data classification, region/recipient, retention, key/access policies, and owners. For third-party flows, verify contractual/legal obligations and log-delivery responsibilities.
 
-### 14.4. Privacy by design trong logging
+### 14.4. Privacy by Design in Logging
 
-Mỗi event nên có mục đích, nhóm dữ liệu và thời hạn theo policy; có thể áp dụng masking, aliasing, aggregation, minimization và phân quyền theo vai trò. Đừng đồng nhất pseudonymization với anonymization: khi có bảng đối chiếu hoặc tổ hợp metadata, data subject vẫn có thể được tái xác định.
+Every event needs a defined purpose, data categories, and retention per policy; masking, aliasing, aggregation, minimization, and role-based access may apply. Never equate pseudonymization with anonymization: given lookup tables or metadata combinations, data subjects may still be re-identified.
 
-## 15. Retention, archive và legal hold: review vòng đời của log
+## 15. Retention, Archiving, and Legal Hold: Reviewing Log Lifecycles
 
-Retention không chỉ là số ngày trên một bucket. Design review cần biết loại log nào phải giữ, vì mục đích gì, khi nào có thể xóa, bản sao ở đâu và điều kiện nào buộc giữ tiếp.
+Retention is more than a day count on a bucket. Design reviews must know which log categories must stay, why, when they can be deleted, where copies sit, and what conditions mandate preserving them.
 
-### 15.1. Các lớp cần rà soát
+### 15.1. Layers to Inspect
 
-| Vị trí | Review concern | Evidence/verification tương ứng |
+| Location | Review Concern | Corresponding Evidence / Verification |
 | --- | --- | --- |
-| Producer buffer/local disk | Log nhạy cảm bị lưu tạm quá lâu hoặc bị xóa sớm. | Buffer/rotation config, crash/disk-full test. |
-| Broker/queue/DLQ | Event rejected nằm trong DLQ ngoài policy. | Retention config, quyền DLQ, lifecycle test. |
-| Hot search index | Quyền truy vấn rộng, index giữ lâu hơn cần thiết. | Effective search permissions và expiry tests. |
-| Cold archive | Không thể tìm lại hoặc thiếu key giải mã khi cần. | Restore/retrieval drill, index/catalog metadata. |
-| Backup/replica | Bản sao còn lại sau thời hạn ở primary. | Backup inventory, retention dependency và test. |
-| SIEM/vendor | Có bản sao/correlation/alert ngoài kho chính. | Data-sharing agreement, vùng lưu, vendor evidence. |
-| Report/export/case | File được tạo khi điều tra có lifecycle riêng. | Authorized export, access logs, deletion/hold verification. |
+| Producer buffer / local disk | Sensitive logs kept too long locally or purged prematurely. | Buffer/rotation configs, crash/disk-full tests. |
+| Broker / queue / DLQ | Rejected events linger in DLQ beyond policy. | Retention configs, DLQ permissions, lifecycle tests. |
+| Hot search index | Overly broad query permissions; indexes retained too long. | Effective search permissions and expiry tests. |
+| Cold archive | Unretrievable or missing decryption keys when needed. | Restore/retrieval drills, index/catalog metadata. |
+| Backups / replicas | Copies persist after primary expiration. | Backup inventory, retention dependencies, and tests. |
+| SIEM / vendor | Copies/correlations/alerts sit outside primary store. | Data-sharing agreements, regions, vendor evidence. |
+| Reports / exports / cases | Files generated during investigations have distinct lifecycles. | Authorized exports, access logs, deletion/hold verification. |
 
-### 15.2. Review câu hỏi theo yêu cầu áp dụng
+### 15.2. Reviewing Questions Against Applicable Obligations
 
-- Policy có chỉ rõ **event category, classification, basis, owner, thời hạn/trigger** không?
-- Thời hạn lưu có tính từ `occurred_at`, `ingested_at` hay một sự kiện khác?
-- Khi hết thời hạn, kho chính, index, DLQ, backup và export được xử lý thế nào?
-- Có cơ chế legal/investigation hold theo thẩm quyền với phạm vi và ngày review không?
-- Nếu backup bất biến không thể xóa ngay, trạng thái retention và quyền được hạn chế ra sao?
-- Ai có thể giảm retention, tắt lifecycle hoặc đổi nơi lưu? Thay đổi có audit không?
-- Khi data subject hoặc cơ quan có thẩm quyền yêu cầu xử lý dữ liệu, đội nào đánh giá nghĩa vụ và ngoại lệ?
+- Does policy specify **event category, classification, basis, owner, retention/triggers**?
+- Is retention measured from `occurred_at`, `ingested_at`, or another event?
+- Upon expiration, how are primary stores, indexes, DLQs, backups, and exports handled?
+- Is there an authorized legal/investigation hold mechanism with scope and review dates?
+- When immutable backups cannot delete immediately, how are retention states and access restricted?
+- Who can shorten retention, disable lifecycles, or relocate stores? Are edits audited?
+- When data subjects or authorities submit data requests, which team assesses obligations and exemptions?
 
-Không tự áp dụng một con số “30/90/365 ngày” cho mọi tổ chức. **Nguồn yêu cầu và quyết định của data/privacy/legal owner** cần được ghi rõ; reviewer đánh giá khả năng thi hành và kiểm chứng chứ không tự sáng tạo thời hạn pháp lý.
+Never apply an arbitrary "30/90/365 days" across every organization. **Requirement sources and data/privacy/legal owner decisions** must be documented; reviewers verify enforceability and verifiability rather than inventing legal retention periods.
 
-### 15.3. Khả năng khôi phục để điều tra
+### 15.3. Restorability for Investigations
 
-Nếu log phải lưu ở cold archive trong nhiều năm nhưng không ai biết cách khôi phục, không còn key hoặc metadata thiếu, mục tiêu audit chưa được đảm bảo. Cần test **restore, integrity, index/query, permission và thời gian truy xuất** trong ngưỡng đã phê duyệt.
+If logs must reside in cold archives for years yet no one knows how to restore them, keys are missing, or metadata is gone, audit objectives fail. Test **restoration, integrity, indexing/querying, permissions, and retrieval latency** against approved thresholds.
 
-## 16. Detection, monitoring và response: log có dùng được không?
+## 16. Detection, Monitoring, and Response: Are Logs Usable?
 
-Tuy logging review tập trung vào thiết kế, cũng phải hỏi **event có được consumer sử dụng để phát hiện và điều tra** trong những threat scenarios ưu tiên hay không.
+Although logging review focuses on design, always ask **whether consumers can actually detect and investigate events** in priority threat scenarios.
 
-### 16.1. Event-to-response path
+### 16.1. Event-to-Response Path
 
 ```mermaid
 flowchart LR
@@ -528,191 +528,191 @@ flowchart LR
     MON --> F
 ```
 
-### 16.2. Review detection use cases
+### 16.2. Reviewing Detection Use Cases
 
-| Detection use case | Dữ liệu tối thiểu | Câu hỏi design review |
+| Detection Use Case | Minimum Data | Design Review Questions |
 | --- | --- | --- |
-| Nhiều lần deny chéo tenant | Actor/session ref, resource tenant, timestamp, outcome/reason. | Có ghi cả deny ở backend? Có rate/aggregation chống flood? |
-| Export lớn hoặc đột biến | Actor, scope, record count/band, tenant, action/outcome. | Có event worker completed, không chỉ API requested? |
-| Privilege escalation trái luồng | Grantor, grantee, role, approval, effective time. | Control-plane event có được thu và không bị chính admin sửa? |
-| KMS grant bất thường | Principal/key ref, operation, resource, policy context. | Nền tảng cung cấp event đủ chi tiết? Missing fields xử lý thế nào? |
-| Logging disabled | Source ID, config change, who, before/after refs. | Alert độc lập nếu nguồn chính bị vô hiệu hóa? |
-| Collector ingestion outage | Ingest count, lag, canary, DLQ, source heartbeat. | Health xanh giả khi không còn event có bị phát hiện? |
-| Suspicious secret logging | Synthetic secret marker, field/path và collector rejection. | Có cơ chế phát hiện không làm lộ secret thật? |
+| Repeated cross-tenant denials | Actor/session ref, resource tenant, timestamp, outcome/reason. | Are backend denials logged? Rate/aggregation against floods? |
+| Large or anomalous exports | Actor, scope, record count/band, tenant, action/outcome. | Do worker completed events exist, not just API requested? |
+| Out-of-band privilege escalation | Grantor, grantee, role, approval, effective time. | Are control-plane events collected and immutable by admins? |
+| Anomalous KMS grants | Principal/key ref, operation, resource, policy context. | Does platform emit sufficient detail? How are missing fields handled? |
+| Logging disabled | Source ID, config change, who, before/after refs. | Independent alert if primary source is disabled? |
+| Collector ingestion outage | Ingest counts, lag, canaries, DLQ, source heartbeats. | Is false green health detected when zero events arrive? |
+| Suspicious secret logging | Synthetic secret marker, field/path, and collector rejection. | Detection mechanism avoids exposing real secrets? |
 
-### 16.3. Telemetry sức khỏe của chính pipeline
+### 16.3. Pipeline Health Telemetry
 
-Các tín hiệu cần xem gồm producer heartbeat/canary, outbox backlog age, broker lag, rejected/dropped events, DLQ depth, ingestion/indexing latency, clock drift, storage capacity, schema compatibility, replication status, access-denied anomalies và alert routing. **Một collector không có lỗi trong log của chính nó không chứng minh nó đang nhận đầy đủ event**; cần đối chiếu nguồn và synthetic canary.
+Signals to inspect include producer heartbeats/canaries, outbox backlog age, broker lag, rejected/dropped events, DLQ depth, ingestion/indexing latency, clock drift, storage capacity, schema compatibility, replication status, access-denied anomalies, and alert routing. **A collector showing zero errors in its own logs does not prove it receives all events**; reconcile sources and synthetic canaries.
 
-### 16.4. Tách “có rule” khỏi “phát hiện được”
+### 16.4. Separating "Rule Exists" from "Threat Detected"
 
-Một SIEM rule tồn tại trong repository là **design/implementation evidence**. Để chứng minh hiệu lực, cần tạo synthetic scenario được phép, xác minh event đến rule, alert thực sự sinh ra, tới đúng responder, được triage và có action. Đo độ trễ event → alert → triage theo mục tiêu, đồng thời kiểm tra false positives/false negatives trong tập kịch bản đã xác định.
+A SIEM rule sitting in a repository is **design/implementation evidence**. To prove effectiveness, run an authorized synthetic scenario, confirm the event reaches the rule, an alert fires, reaches the right responder, gets triaged, and triggers action. Measure event → alert → triage latency against targets, and check false positives/false negatives across defined scenarios.
 
-## 17. Review dịch vụ cloud/SaaS và trách nhiệm của nhà cung cấp
+## 17. Reviewing Cloud/SaaS Services and Provider Responsibilities
 
-Nhiều nguồn log quan trọng nằm ngoài ứng dụng: identity provider, database managed, object storage, CI/CD, KMS, CDN, firewall, backup platform hoặc nhà cung cấp giám sát. Reviewer phải xác định **ai tạo log, ai bật, ai có quyền đọc/xóa, ai quản lý retention và loại sự kiện nào dịch vụ không cung cấp**.
+Many critical log sources sit outside the application: identity providers, managed databases, object storage, CI/CD, KMS, CDNs, firewalls, backup platforms, or monitoring vendors. Reviewers must identify **who emits logs, who enables them, who can read/delete them, who manages retention, and which events the service does not provide**.
 
-### 17.1. Shared responsibility matrix
+### 17.1. Shared Responsibility Matrix
 
-| Thành phần | Provider thường có thể cung cấp | Tổ chức cần kiểm chứng |
+| Component | What Providers Typically Offer | What Organizations Must Verify |
 | --- | --- | --- |
-| Cloud control plane | API/permission change events theo capability. | Bật đúng account/region/service, destination và effective grants. |
-| Identity provider | Authentication/lifecycle/privilege events. | Nguồn, schema, coverage, forwarding, access/retention và revoke test. |
-| Managed database | Audit/connection/query configuration theo dịch vụ. | Những hành động nghiệp vụ không thể suy ra từ query log; review DB grants. |
-| Object storage | Access/control-plane logs theo cấu hình. | Export/download semantics, signed URL, tenant authorization, retention. |
-| KMS/HSM service | Key state/grant/use events theo capability. | Bật logging và quan sát đúng key/operations; quyền admin và anti-tamper. |
-| Observability vendor | Ingest/search/alert/retention capabilities. | Không gửi secrets/PII thừa, kiểm tra data residency, quyền/backup/export. |
+| Cloud control plane | API/permission change events per capability. | Enabled on right accounts/regions/services, destinations, effective grants. |
+| Identity provider | Authentication/lifecycle/privilege events. | Sources, schemas, coverage, forwarding, access/retention, revoke tests. |
+| Managed database | Audit/connection/query settings per service. | Business actions cannot be inferred from SQL logs alone; review DB grants. |
+| Object storage | Access/control-plane logs per config. | Export/download semantics, signed URLs, tenant authz, retention. |
+| KMS/HSM service | Key state/grant/use events per capability. | Logging enabled and observing right keys/ops; admin rights and anti-tamper. |
+| Observability vendor | Ingest/search/alert/retention capabilities. | Exclude extra secrets/PII, check data residency, access/backups/exports. |
 
-Một nhãn “logging supported” hoặc báo cáo kiểm toán của vendor **không chứng minh các nguồn/thành phần của tổ chức đã được cấu hình đúng**. Xác minh scope của artifact vendor, thời gian áp dụng, version và shared responsibility.
+A vendor "logging supported" label or audit report **does not prove the organization's sources/components are configured properly**. Verify the scope, valid timeframe, version, and shared responsibility of vendor artifacts.
 
-### 17.2. Tích hợp vendor có thể trở thành điểm rò dữ liệu
+### 17.2. Vendor Integrations Can Become Leakage Points
 
-Agent/SDK có thể tự thu request bodies hoặc environment variables; SaaS có thể sao chép logs cho support; alert có thể gửi dữ liệu nhạy cảm qua email/webhook. Review **data processing/retention, default fields, export permissions, region, onward transfer và credential lifecycle** của integration. Không đính bí mật vào ticket gửi vendor chỉ vì cần gỡ lỗi.
+Agents/SDKs may auto-capture request bodies or environment variables; SaaS tools may mirror logs for support; alerts may dispatch sensitive data via email/webhooks. Review **data processing/retention, default fields, export permissions, regions, onward transfers, and credential lifecycles** of integrations. Never attach secrets to vendor support tickets for debugging.
 
-## 18. Checklist Design Review: yêu cầu gì, kết luận trên bằng chứng nào?
+## 18. Design Review Checklist: What to Require, What Evidence Grounds Conclusions
 
-Checklist cần trả lời theo từng resource/flow và có **owner, risk, verification criteria**. Không chỉ tick “Yes” ở cấp hệ thống. Một số câu hỏi quan trọng:
+Checklists must be answered per resource/flow with **owners, risks, and verification criteria**—never just system-wide "Yes" ticks. Key questions:
 
-| Review ID | Review question | Bằng chứng thiết kế cần xem | Acceptance/negative check |
+| Review ID | Review Question | Design Evidence to Inspect | Acceptance / Negative Check |
 | --- | --- | --- | --- |
-| **LOG-R01** | Phạm vi assets, identities và flows đủ chưa? | Inventory, DFD, integrations, trust boundaries. | Có mapping entry points và unknown list. |
-| **LOG-R02** | Critical actions có event catalog riêng? | Risk-to-event mapping và owners. | Mỗi hành động rủi ro cao có trigger/source. |
-| **LOG-R03** | Producer ghi đúng event semantics? | Transaction/job design, schema contract. | Requested/denied/committed/failed phân biệt. |
-| **LOG-R04** | Actor/resource/tenant lấy từ nguồn tin cậy? | Auth/context architecture, authoritative DB. | Forged headers không sửa audit actor/tenant. |
-| **LOG-R05** | Event IDs, times, version/correlation rõ? | Schema và timestamp specification. | Cross-service + duplicate/out-of-order test. |
-| **LOG-R06** | Không có secrets/PII không cần? | Field allowlist, redaction design, logging call inventory. | Marker scan ở success/error/debug/traces. |
-| **LOG-R07** | Có chống log injection/forging? | Structured serializer, source auth, viewer/export design. | Newline/HTML/CSV marker tests. |
-| **LOG-R08** | Critical events có durable capture? | Outbox/transaction/queue design. | Crash/retry không làm mất logical event. |
-| **LOG-R09** | Collector và schema error có giám sát? | DLQ, metrics, alert rules, health runbook. | Parser failure và lag không im lặng. |
-| **LOG-R10** | Event có thể tìm lại đúng SLO? | Storage/index architecture, query model. | Source-to-sink retrieval và latency. |
-| **LOG-R11** | IAM, tenancy và export bảo vệ logs? | Roles, grants, resource/access policy. | Negative query/export theo tenant/role. |
-| **LOG-R12** | Log gốc khó bị sửa/xóa trái phép? | Append/WORM/tamper architecture và key policies. | Unauthorized modify/delete và config change tests. |
-| **LOG-R13** | Access và sửa cấu hình log có audit? | Admin/control-plane event mapping. | Audit-the-auditor, alert khi disable logging. |
-| **LOG-R14** | Retention và bản sao có nguồn phê duyệt? | Schedule, legal hold, backup/archive inventory. | Expiry/hold/recovery theo loại. |
-| **LOG-R15** | Encryption, key và DR được đánh giá? | Storage/transport/key management, restore design. | Key outage và restore drill. |
-| **LOG-R16** | Logs hỗ trợ detection/response? | Use cases, rule/alert routing, SOC runbook. | Event-to-alert-to-triage drill. |
-| **LOG-R17** | Dependencies và failure mode rõ? | FMEA, overload/backpressure/fallback design. | Collector/PIP/SIEM failure tests. |
-| **LOG-R18** | Provider và third-party scope được đối soát? | Vendor capabilities, data flow, sharing records. | Source coverage và provider evidence. |
-| **LOG-R19** | Schema/logging config có change gate? | ADR, PR template, schema registry, CI checks. | Compatibility/negative tests khi đổi schema. |
-| **LOG-R20** | Kết luận review có giới hạn và owner? | Findings, risk decision, release gates. | Không Pass cho đường chưa xác minh. |
+| **LOG-R01** | Is scope of assets, identities, and flows complete? | Inventory, DFD, integrations, trust boundaries. | Mapped entry points and unknown list. |
+| **LOG-R02** | Do critical actions have dedicated event catalogs? | Risk-to-event mapping and owners. | Every high-risk action has trigger/source. |
+| **LOG-R03** | Do producers emit accurate event semantics? | Transaction/job design, schema contracts. | Requested/denied/committed/failed distinct. |
+| **LOG-R04** | Do actor/resource/tenant come from trusted sources? | Auth/context architecture, authoritative DB. | Forged headers do not alter audit actor/tenant. |
+| **LOG-R05** | Are event IDs, times, versions/correlation clear? | Schema and timestamp specifications. | Cross-service + duplicate/out-of-order tests. |
+| **LOG-R06** | Excluded unnecessary secrets/PII? | Field allowlists, redaction design, log call inventory. | Marker scans on success/error/debug/traces. |
+| **LOG-R07** | Protected against log injection/forging? | Structured serializers, source auth, viewer/export design. | Newline/HTML/CSV marker tests. |
+| **LOG-R08** | Do critical events have durable capture? | Outbox/transaction/queue design. | Crashes/retries drop no logical events. |
+| **LOG-R09** | Are collector and schema errors monitored? | DLQs, metrics, alert rules, health runbooks. | Parser failures and lag never go silent. |
+| **LOG-R10** | Are events retrievable within SLO? | Storage/index architecture, query model. | Source-to-sink retrieval and latency. |
+| **LOG-R11** | Do IAM, tenancy, and exports protect logs? | Roles, grants, resource/access policies. | Negative query/export tests by tenant/role. |
+| **LOG-R12** | Are original logs resistant to unlawful edits/deletion? | Append/WORM/tamper architecture and key policies. | Unauthorized modify/delete and config change tests. |
+| **LOG-R13** | Are log access and config edits audited? | Admin/control-plane event mapping. | Audit-the-auditor, alerts on disabling logging. |
+| **LOG-R14** | Do retention and copies have approved sources? | Schedules, legal holds, backup/archive inventories. | Expiry/hold/recovery tests per category. |
+| **LOG-R15** | Are encryption, keys, and DR assessed? | Storage/transport/key management, restore design. | Key outages and restore drills. |
+| **LOG-R16** | Do logs support detection/response? | Use cases, rule/alert routing, SOC runbooks. | Event-to-alert-to-triage drills. |
+| **LOG-R17** | Are dependencies and failure modes clear? | FMEA, overload/backpressure/fallback design. | Collector/PIP/SIEM failure tests. |
+| **LOG-R18** | Are provider and third-party scopes reconciled? | Vendor capabilities, data flows, sharing records. | Source coverage and provider evidence. |
+| **LOG-R19** | Do schema/logging configs have change gates? | ADRs, PR templates, schema registries, CI checks. | Compatibility/negative tests on schema edits. |
+| **LOG-R20** | Are review conclusions bounded with owners? | Findings, risk decisions, release gates. | No Pass on unverified paths. |
 
-### 18.1. Cách dùng checklist hiệu quả
+### 18.1. Using the Checklist Effectively
 
-Với mỗi dòng:
+For every row:
 
-1. Nêu **asset/flow** cụ thể, không chỉ hệ thống tổng quát.
-2. Ghi **claim** cần chứng minh và risk severity.
-3. Xác định **artifact** hiện có và version/time.
-4. Xem thiết kế có đáp ứng về mặt logic không.
-5. Ghi **test/evidence cần làm sau triển khai**, không đánh đồng design pass với operating pass.
-6. Nếu thiếu thông tin, ghi **Unverified/Needs information** có owner/hạn.
-7. Nếu sai yêu cầu, tạo finding, owner, priority và gate.
+1. Specify the exact **asset/flow**, not the system generically.
+2. State the **claim** to prove and risk severity.
+3. Identify existing **artifacts** and version/time.
+4. Assess whether the design satisfies logically.
+5. Record **post-implementation tests/evidence needed**, never equating design pass with operating pass.
+6. When information is missing, mark **Unverified/Needs information** with owner/deadline.
+7. When requirements fail, create findings, owners, priorities, and gates.
 
-### 18.2. Không dùng một chữ “OK” cho tất cả layers
+### 18.2. Never Use One "OK" Across All Layers
 
-Hệ thống có thể **đúng event schema** nhưng **không bền khi crash**; có thể **mã hóa storage** nhưng **cho support role truy vấn mọi tenant**; có thể **có SIEM rule** nhưng **mất event ở collector**. Cần ghi trạng thái theo từng control và phạm vi, không quy về một nhãn “logging secure”.
+A system can have **valid event schemas** yet **lose events on crashes**; have **encrypted storage** yet **let support roles query all tenants**; have **SIEM rules** yet **drop events at collectors**. Record statuses per control and scope rather than collapsing into a single "logging secure" label.
 
-## 19. Tài liệu cần có sau buổi review
+## 19. Artifacts Required After a Review Session
 
-Một hồ sơ security design review có thể gồm:
+A security design review package may include:
 
-- **Scope sheet:** asset/tenant/environment, flows, assumptions, exclusions/unknowns.
-- **DFD/trust-boundary diagram:** producer, collector, store, search, consumers và admin planes.
-- **Event catalog:** event type, trigger, actor/resource/outcome semantics, schema version, classified fields.
-- **Control mapping:** requirements, threats, mitigations và owners.
+- **Scope sheet:** assets/tenants/environments, flows, assumptions, exclusions/unknowns.
+- **DFD/trust-boundary diagram:** producers, collectors, stores, search, consumers, and admin planes.
+- **Event catalog:** event types, triggers, actor/resource/outcome semantics, schema versions, classified fields.
+- **Control mapping:** requirements, threats, mitigations, and owners.
 - **Threat review notes:** abuse cases, attacker capabilities, bypass/failure scenarios.
-- **Access/retention design:** IAM, security controls, storage/key/backup, privacy/legal determinations.
-- **Architecture Decision Record (ADR):** options, chosen design, tradeoffs và reason.
-- **Test/evidence plan:** test IDs, environment/build, expected results, source-to-sink evidence.
-- **Findings/action register:** severity, current/target residual risk, remediation, reviewer và release gate.
-- **Review decision:** Approved, Approved with conditions, Rework required hoặc Needs information theo policy.
+- **Access/retention design:** IAM, security controls, storage/keys/backups, privacy/legal determinations.
+- **Architecture Decision Record (ADR):** options, chosen design, trade-offs, and rationale.
+- **Test/evidence plan:** test IDs, environments/builds, expected results, source-to-sink evidence.
+- **Findings/action register:** severities, current/target residual risks, remediation, reviewers, and release gates.
+- **Review decision:** Approved, Approved with conditions, Rework required, or Needs information per policy.
 
-### 19.1. Phân biệt loại bằng chứng
+### 19.1. Distinguishing Evidence Categories
 
-| Mức | Ví dụ | Điều chưa thể kết luận |
+| Level | Examples | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| **Design evidence** | DFD, ADR, schema, policy specification. | Runtime đã áp đúng hoặc mọi entry point đủ coverage. |
-| **Implementation evidence** | Java code, IaC, collector config, SIEM rule. | Không drift, không bypass, không mất khi crash. |
-| **Operating evidence** | Test event/query, effective IAM, ingestion counters, alert drill. | Mọi môi trường/thời gian ngoài scope đều an toàn. |
-| **Remediation evidence** | PR, deployment, negative retest, source-to-store reconciliation. | Ticket đóng có nghĩa rủi ro hoàn toàn bằng 0. |
+| **Design evidence** | DFDs, ADRs, schemas, policy specifications. | Runtime applies it accurately or all entry points are covered. |
+| **Implementation evidence** | Java code, IaC, collector configs, dashboards, detection rules. | No drift, no bypasses, no crash losses. |
+| **Operating evidence** | Test events/queries, effective IAM, ingestion counters, alert drills. | Out-of-scope environments/timeframes are safe. |
+| **Remediation evidence** | Before/after configs, PRs, deployments, negative retests, reviewers. | Closed ticket means zero risk. |
 
-### 19.2. Cách kết luận theo giới hạn evidence
+### 19.2. Writing Conclusions Within Evidence Limits
 
-Một report tốt nói: “Trong build X tại staging, change event có actor/resource/outcome đúng và không chứa token; luồng collector crash chưa được test, effective IAM của production chưa được xem, nên durability và quyền truy vấn chưa được xác minh.” Điều này hữu ích hơn lời khẳng định tuyệt đối “logging đã bảo mật”.
+A sound report states: "In build X on staging, change events carry verified actor/resource/outcome without tokens; collector crash paths remain untested and production effective IAM uninspected, leaving durability and query isolation unverified." This is far more useful than claiming "logging is secure."
 
-## 20. Quyết định thiết kế: lựa chọn giải pháp và tradeoffs
+## 20. Design Decisions: Selecting Solutions and Trade-Offs
 
-### 20.1. Các lựa chọn thường phải cân nhắc
+### 20.1. Decisions Commonly Requiring Evaluation
 
-| Decision | Option A | Option B | Tiêu chí chọn |
+| Decision | Option A | Option B | Selection Criteria |
 | --- | --- | --- | --- |
-| Critical event capture | App logger async | Transactional outbox/event store | Atomicity với business commit, RPO, complexity, recovery. |
-| Log format | Free-text | Structured events + schema | Truy vấn, parser safety, cross-service consistency. |
+| Critical event capture | Async app logger | Transactional outbox/event store | Atomicity with business commit, RPO, complexity, recovery. |
+| Log format | Free-text | Structured events + schemas | Queryability, parser safety, cross-service consistency. |
 | Storage | Local logs | Protected centralized/segmented store | Tamper/loss risk, admin separation, cost, availability. |
-| Ingestion | Best-effort | At-least-once + dedup | Criticality, duplicate handling, backlog limits. |
-| Confidentiality | Log raw request | Field allowlist/minimization + sanitization | Investigation needs, privacy, secret leakage risk. |
-| Access | Broad developer access | Purpose/role/tenant-limited query | Operational needs, insider risk và investigation scope. |
-| Retention | Một thời hạn cho mọi log | Per-category schedule + hold | Nghĩa vụ, data classification, cost và recovery. |
-| Error handling | Fail open silently | Durable buffer, bounded fallback hoặc block critical action | Security vs availability theo action risk. |
+| Ingestion | Best-effort | At-least-once + dedup | Criticality, duplicate handling, backlog bounds. |
+| Confidentiality | Log raw requests | Field allowlist/minimization + sanitization | Investigation needs, privacy, secret-leak risk. |
+| Access | Broad developer access | Purpose/role/tenant-restricted queries | Operational needs, insider risk, and investigation scope. |
+| Retention | Uniform retention everywhere | Per-category schedules + holds | Obligations, data classification, cost, and recovery. |
+| Error handling | Fail open silently | Durable buffers, bounded fallback, or block critical actions | Security vs. availability by action risk. |
 
-### 20.2. Mẫu lập luận cho một quyết định
+### 20.2. Sample Decision Rationale
 
-“Chọn transactional outbox cho `payroll.destination.changed` vì rủi ro không truy vết được sau transaction commit vượt ngưỡng chấp nhận. Chấp nhận thêm chi phí publisher, outbox storage và monitoring. Không dùng outbox business transaction cho denial events vì không có commit; thiết kế denial path riêng với bounded durable capture. Success được đo bằng source-to-store reconciliation và fault-injection tests; các dependencies còn lại được ghi trong risk register.”
+"Selected transactional outbox for `payroll.destination.changed` because the risk of lost auditability post-commit exceeds tolerance. Accepted added publisher, outbox storage, and monitoring costs. Excluded business transaction outboxes for denial events since nothing commits; designed a separate denial path with bounded durable capture. Success will be measured by source-to-store reconciliation and fault-injection tests; remaining dependencies are tracked in the risk register."
 
-Một ADR có giá trị khi ghi **why**, assumptions, tradeoffs, failure modes, alternatives rejected và review triggers, không chỉ lưu sơ đồ.
+An ADR is valuable when recording **why**, assumptions, trade-offs, failure modes, rejected alternatives, and review triggers—not just archiving diagrams.
 
-## 21. Case study: rà soát logging cho HR SaaS đa tenant
+## 21. Case Study: Reviewing Logging for a Multi-Tenant HR SaaS
 
-### 21.1. Kiến trúc và yêu cầu
+### 21.1. Architecture and Requirements
 
-Một HR SaaS phục vụ nhiều khách hàng doanh nghiệp. Hệ thống có web/mobile app, API gateway, identity provider, employee profile service, payroll service, job tạo CSV, object storage, analytics pipeline, support portal, cloud IAM/KMS, database, broker, backup, log collector, SIEM và archive.
+An HR SaaS serves multiple enterprise clients. Components include web/mobile apps, API gateway, identity provider, employee profile service, payroll service, CSV export jobs, object storage, analytics pipeline, support portal, cloud IAM/KMS, databases, brokers, backups, log collectors, SIEM, and archives.
 
-Nhóm thiết kế yêu cầu logging vừa hỗ trợ debug, vừa cho phép điều tra **truy cập sai tenant, thay thông tin chi trả, export dữ liệu và thay quyền quản trị**. Hệ thống phải giảm khả năng lộ thông tin lương/credentials qua log, bảo vệ event nguồn, phát hiện collector outage và có khả năng phục hồi.
+The design team requires logging that supports debugging while enabling investigations into **cross-tenant access, payout changes, data exports, and admin privilege changes**. The system must curb leaks of salary/credentials via logs, protect original events, detect collector outages, and support recovery.
 
-### 21.2. Findings giả định
+### 21.2. Hypothetical Findings
 
-| Finding ID | Quan sát thiết kế | Tác động | Trạng thái review |
+| Finding ID | Design Observation | Impact | Review Status |
 | --- | --- | --- | --- |
-| **F-LOG-01** | Middleware in full Authorization header khi API trả 500. | Token có thể lộ sang log store, dashboard hoặc vendor. | **Design fail – High**. |
-| **F-LOG-02** | Controller ghi `payroll.destination.changed` trước DB commit. | False success khi rollback, không đáng tin khi điều tra. | **Design fail – High**. |
-| **F-LOG-03** | Export chỉ ghi `export.requested`; worker/storage không có event hoàn tất/tải. | Không tái dựng được việc dữ liệu thực sự được tạo/giao. | **Design gap – High/Medium tùy impact**. |
-| **F-LOG-04** | Support portal lọc tenant ở UI, nhưng query API nhận `tenant_id` do client gửi. | Có thể đọc log nhạy cảm chéo tenant. | **Design fail – High**. |
-| **F-LOG-05** | Container logs buffer trong memory; collector outage không có cảnh báo. | Critical events có thể mất âm thầm. | **Design fail – High** nếu bắt buộc ghi. |
-| **F-LOG-06** | Log storage mã hóa nhưng app admin role có quyền delete/đổi retention. | Có thể xóa dấu vết sau compromise. | **Design fail – High**. |
-| **F-LOG-07** | SIEM rule bulk export phụ thuộc vào sampled traces. | Có thể không có event khi hành vi rủi ro xảy ra. | **Design gap – High** cho critical coverage. |
-| **F-LOG-08** | Backup audit đã tạo nhưng chưa có key dependency/restore design. | Không chứng minh truy xuất sau DR. | **Partial/unverified**. |
-| **F-LOG-09** | Log viewer render untrusted username như HTML không escape. | Có nguy cơ injection trong dashboard. | **Design fail – theo exploitability**. |
-| **F-LOG-10** | Third-party APM thu raw request bodies nhưng không có inventory. | Có thể gửi payroll data tới recipient ngoài scope. | **Needs investigation**. |
+| **F-LOG-01** | Middleware prints full Authorization header on API 500s. | Tokens can leak to log stores, dashboards, or vendors. | **Design fail – High**. |
+| **F-LOG-02** | Controller logs `payroll.destination.changed` before DB commit. | False successes on rollbacks; untrustworthy forensics. | **Design fail – High**. |
+| **F-LOG-03** | Export logs only `export.requested`; worker/storage emit no completion/download events. | Cannot reconstruct whether data was actually generated/delivered. | **Design gap – High/Medium by impact**. |
+| **F-LOG-04** | Support portal filters tenants in UI while query API accepts client-sent `tenant_id`. | Cross-tenant reading of sensitive logs. | **Design fail – High**. |
+| **F-LOG-05** | Container logs buffer in memory; collector outage triggers no alerts. | Critical events can vanish silently. | **Design fail – High** if mandatory. |
+| **F-LOG-06** | Log storage encrypted yet app admin role has delete/retention edit rights. | Trails can be erased post-compromise. | **Design fail – High**. |
+| **F-LOG-07** | Bulk export SIEM rule relies on sampled traces. | High-risk events may never reach detection. | **Design gap – High** for critical coverage. |
+| **F-LOG-08** | Audit backups exist without key dependency/restore design. | Post-DR retrieval unproven. | **Partial/unverified**. |
+| **F-LOG-09** | Log viewer renders untrusted usernames as unescaped HTML. | Dashboard injection risks. | **Design fail – by exploitability**. |
+| **F-LOG-10** | Third-party APM captures raw request bodies with no inventory. | Payroll data may flow to out-of-scope recipients. | **Needs investigation**. |
 
-**Mức độ:** High/Medium là mức giả định học tập. Severity thực phải dựa trên classification, reachability, exploitability, hậu quả, blast radius và controls hiện hành.
+**Severity:** High/Medium here are educational assumptions. Real severities depend on classification, reachability, exploitability, consequences, blast radius, and existing controls.
 
-### 21.3. Review các luồng cụ thể
+### 21.3. Reviewing Specific Flows
 
-**Luồng A — Đổi tài khoản nhận lương:** review call sites, transaction boundary, auth context, approval, minimization, outbox, parser và store. Event `changed` chỉ phản ánh commit; deny/failure paths có semantics riêng. Không lưu số tài khoản nguyên bản.
+**Flow A — Payout account change:** review call sites, transaction boundaries, auth context, approvals, minimization, outbox, parsers, and stores. `changed` events reflect commits only; deny/failure paths carry separate semantics. Never store raw bank account numbers.
 
-**Luồng B — Export CSV:** API 202 chỉ chứng minh job được nhận. Cần worker result, export object metadata và download event khi capability đủ. Signed URL có thể được chia sẻ; log request tải không tự chứng minh người thật dùng link nếu thiếu identity binding.
+**Flow B — CSV Export:** API 202 proves only job acceptance. Requires worker outcomes, export object metadata, and download events where capabilities allow. Signed URLs can be shared; download request logs alone do not prove the human recipient if identity binding is missing.
 
-**Luồng C — Truy vấn audit:** review principal, ticket scope, backend tenant filters, query/export API, field-level restrictions và audit-of-audit. UI filter không đủ.
+**Flow C — Audit querying:** review principals, ticket scopes, backend tenant filters, query/export APIs, field-level limits, and audit-of-audit. UI filters are insufficient.
 
-**Luồng D — Thay IAM/KMS/logging config:** event có thể xuất phát từ cloud control plane chứ không từ app. Xác định nguồn, quyền bật/tắt và alert ở miền độc lập nếu phù hợp.
+**Flow D — IAM/KMS/logging config edits:** events may originate in the cloud control plane rather than the app. Identify sources, toggle permissions, and alert in an independent domain where warranted.
 
-**Luồng E — Outage:** collector/broker unavailable, outbox backlog, parser errors, missing canary và restore. Failure behavior cần owner, giới hạn, monitoring và test plan.
+**Flow E — Outages:** collector/broker unavailable, outbox backlogs, parser errors, missing canaries, and restores. Failure behavior needs owners, bounds, monitoring, and test plans.
 
-### 21.4. Review decision mẫu
+### 21.4. Sample Review Decision
 
-**Kết luận:** **Rework required** cho phần critical logging và access. Chưa chấp nhận một release còn lỗi đọc log chéo tenant hoặc ghi Authorization header khi chưa xử lý và xác minh theo gate đã duyệt.
+**Conclusion:** **Rework required** for critical logging and access controls. Releases carrying cross-tenant log reading or logging Authorization headers cannot be approved until fixed and verified per approved gates.
 
-**Điều kiện cần đóng:** loại raw headers/payload khỏi producers và đường phụ; sửa event theo commit; đóng query API cross-tenant; tách quyền xoá audit; bổ sung export event coverage; thiết kế durable capture, collector failure monitoring; đảm bảo log viewer encode output.
+**Blocking closure conditions:** strip raw headers/payloads from producers and side paths; bind commit events to transactions; lock down cross-tenant query APIs; separate audit deletion rights; add export event coverage; design durable capture and collector failure alerts; ensure log viewers encode outputs.
 
-**Việc có thể song song:** hoàn thiện cold archive restore, provider APM inventory, SIEM mapping và retention review, với owner và deadline.
+**Parallel tasks:** complete cold archive restore testing, APM provider inventory, SIEM mapping, and retention reviews, with owners and deadlines.
 
-### 21.5. Tránh kết luận sai
+### 21.5. Avoiding False Conclusions
 
-Khi kỹ sư đã merge logging code mới, đó mới là **implementation evidence**. Sau deploy cần runtime test event, query/export permissions, pipeline loss/injection, effective IAM và detection. Một design review **Approved with conditions** không phải chứng chỉ toàn hệ thống đã đạt assurance.
+When engineers merge new logging code, that is only **implementation evidence**. Post-deployment requires runtime event tests, query/export permission checks, pipeline loss/injection tests, effective IAM verification, and detection drills. A design review marked **Approved with conditions** is not system-wide assurance certification.
 
-## 22. Ví dụ Java: structured logging và audit context an toàn
+## 22. Java Example: Safe Structured Logging and Audit Context
 
-Đoạn Java sau minh họa **tách log chẩn đoán khỏi event nghiệp vụ cần audit**, dùng ID tham chiếu đáng tin và không đưa raw bank account/token vào log. Đây là đoạn minh họa khái niệm; các interfaces/middleware trong ứng dụng thực cần được triển khai và kiểm thử.
+The Java snippet below illustrates **separating diagnostic logs from auditable business events**, using trusted reference IDs and keeping raw bank accounts/tokens out of logs. It is conceptual; real interfaces/middleware require proper implementation and testing.
 
 ```java
 import java.time.Clock;
@@ -782,16 +782,16 @@ final class PayrollChangeHandler {
 }
 ```
 
-### 22.1. Reviewer phải ghi nhận các giả định
+### 22.1. Assumptions Reviewers Must Document
 
-- `VerifiedActor` và `TrustedResource` phải được tạo từ middleware/DB/authority đáng tin, **không truyền thẳng từ client headers**.
-- Event `committed` chỉ chính xác nếu **outbox và business update cùng transaction với commit semantics được kiểm tra**. Tên hàm không bảo đảm tính nguyên tử; code production phải thiết kế transaction boundary đúng.
-- Outbox chưa phải event đã vào protected store: publisher, retry, dedup, metrics và query retrieval vẫn cần có.
-- Các trường actor/tenant/request refs vẫn cần validation, classification, độ dài và kiểm soát log injection.
-- Khi quyền bị từ chối trước transaction không tạo `changed`; event deny có đường phát riêng thích hợp.
-- Wrapper logger không thay việc review exception handlers, HTTP libraries, framework instrumentation hoặc APM.
+- `VerifiedActor` and `TrustedResource` must be constructed by trusted middleware/DB/authority, **never passed straight from client headers**.
+- `committed` events are accurate only if **outbox and business updates share a transaction with verified commit semantics**. Method names alone do not guarantee atomicity; production code must enforce proper transaction boundaries.
+- An outbox is not yet an event inside a protected store: publishers, retries, dedup, metrics, and query retrieval are still required.
+- Actor/tenant/request refs still need validation, classification, length bounds, and log-injection controls.
+- When authorization fails before a transaction, never emit `changed`; denials need their own appropriate path.
+- Wrapper loggers do not replace reviewing exception handlers, HTTP libraries, framework instrumentation, or APMs.
 
-### 22.2. Anti-pattern
+### 22.2. Anti-Pattern
 
 ```java
 // Anti-pattern: DO NOT use in production.
@@ -799,11 +799,11 @@ log.error("Request failed. Headers: {} Body: {}",
     request.getHeaders(), request.getBody());
 ```
 
-Đoạn này có thể đưa token, session cookie, thông tin lương vào kho log. Thay bằng **error code đã chuẩn hóa, operation/resource reference, correlation ID và safe diagnostics**; dữ liệu nhạy cảm chỉ được xem qua hệ thống nghiệp vụ có quyền. Regex redaction ở collector không phải bảo đảm duy nhất khi raw payload đã được gửi ra khỏi ứng dụng.
+This snippet can ship tokens, session cookies, and salary details into log stores. Replace with **standardized error codes, operation/resource references, correlation IDs, and safe diagnostics**; sensitive data should only be viewed through authorized business workflows. Collector regex redaction is never a sufficient sole defense once raw payloads leave the application.
 
-## 23. Mẫu YAML Security Design Review Record
+## 23. Sample YAML Security Design Review Record
 
-Mẫu sau mô tả **scope, review decision, risks, findings, requirements và test/evidence plan**. Đây là mẫu học tập, không phải schema do một framework/vendor bắt buộc. Các định danh và thời điểm giả định.
+The template below documents **scope, review decision, risks, findings, requirements, and test/evidence plans**. This is an educational sample, not a mandatory vendor/framework schema. Identifiers and timestamps are hypothetical.
 
 ```yaml
 review_id: "SDR-LOG-HR-008"
@@ -891,93 +891,93 @@ review:
     - "Security incident or logging failure"
 ```
 
-**Lưu ý:** `decision_status: rework_required` là quyết định thiết kế, không phải kết quả runtime. `approval_ref: PENDING-DESIGN-DECISION` chưa được xem là phê duyệt. Người đánh giá độc lập phải mở được các artifact gốc theo quyền, không chỉ tin một bản manifest có các references.
+**Note:** `decision_status: rework_required` is a design decision, not a runtime outcome. `approval_ref: PENDING-DESIGN-DECISION` does not represent approval. Independent assessors must be able to open the underlying artifacts per permissions, rather than trusting a manifest containing links alone.
 
-## 24. Test plan sau design review: từ claim đến actual behavior
+## 24. Post-Design-Review Test Plan: From Claims to Actual Behavior
 
-Review phải xác định trước những tests cần làm khi thiết kế được triển khai. Các ca dưới đây sử dụng **tài khoản, dữ liệu và tenant giả**; expected results là tiêu chí xác minh, không phải tuyên bố hệ thống thật đã đạt.
+Reviews must define upfront which tests must execute once the design is implemented. Cases below use **synthetic accounts, data, and tenants**; expected results are verification criteria, not assertions that a real system passes.
 
-| Test ID | Tình huống | Expected | Evidence |
+| Test ID | Scenario | Expected | Evidence |
 | --- | --- | --- | --- |
-| **LOG-T01** | Transaction đổi thông tin lương thành công. | Event committed có actor/tenant/resource đã xác minh, transaction ref; không có raw account. | DB state, outbox, store query và source version. |
-| **LOG-T02** | Transaction rollback/validation fail. | Không có false committed event; failed/denied event đúng catalog. | Business result, event comparison. |
-| **LOG-T03** | Client gửi actor/tenant/request ID giả. | Event không tin dữ liệu chưa xác minh; attribution đúng. | Forged test headers và security context. |
-| **LOG-T04** | Error path chứa marker mô phỏng token/PII. | Không có marker nhạy cảm ở app log, APM, broker, SIEM, DLQ. | Controlled marker scan, source/sink results. |
-| **LOG-T05** | Debug mode và exception handler. | Không ghi raw body, credentials, KMS key/secret. | Config, synthetic fixture, log scan. |
-| **LOG-T06** | Username chứa newline/control characters. | Không tạo bản ghi giả hoặc làm hỏng parser. | Structured event, viewer/query result. |
-| **LOG-T07** | Username có HTML/CSV formula marker. | Viewer/export render an toàn, không thực thi nội dung. | Authorized viewer/export test. |
-| **LOG-T08** | Crash sau business commit trước publisher ack. | Event không mất; retry không tạo hai logical events. | Outbox/event IDs, sink reconciliation. |
-| **LOG-T09** | Collector/broker/storage outage hoặc backlog đầy. | Durable/failure behavior đúng design, alert và recovery. | Fault drill, lag/drop/DLQ, query after recovery. |
-| **LOG-T10** | Parser nhận schema không tương thích. | Reject/quarantine/alert, không drop âm thầm. | Schema diff, DLQ, owner action. |
-| **LOG-T11** | Support tenant A query/export log tenant B. | Deny hoặc chỉ trả A, không lộ metadata B. | IAM, API/query negative tests. |
-| **LOG-T12** | App admin thử sửa/xóa critical audit event. | Ngăn hoặc phát hiện theo threat model; alert độc lập. | Policy, tamper test, change audit. |
-| **LOG-T13** | Retention hết hạn và một case có hold hợp lệ. | Expiry/hold đúng loại/phạm vi; không xóa held evidence. | Lifecycle rule, verification, approval. |
-| **LOG-T14** | Khôi phục audit archive/backup. | Dữ liệu còn đọc/tra cứu trong SLO với quyền phù hợp. | Restore drill, key dependencies, query evidence. |
-| **LOG-T15** | Request qua API, queue, worker và storage. | Correlation/source semantics đúng, actor delegation rõ. | End-to-end event IDs và transaction refs. |
-| **LOG-T16** | N hành động nguồn có ID đã biết. | N logical critical events truy xuất được; duplicate/missing phân loại. | Source-to-sink reconciliation. |
-| **LOG-T17** | Export tạo file, gửi link, người dùng tải. | Các giai đoạn có event đúng, không false delivered. | Worker job, object access, event query. |
-| **LOG-T18** | Cloud admin đổi IAM/KMS/logging policy. | Control-plane event được thu và cảnh báo theo scope. | Cloud events, change records, alert. |
-| **LOG-T19** | Synthetic suspicious export. | Event → rule → alert → triage theo ngưỡng được duyệt. | Detector version, response timeline. |
-| **LOG-T20** | Service/region mới chưa có event source mapping. | Inventory review tìm gap, action có owner/hạn. | Resource vs log-source reconciliation. |
-| **LOG-T21** | Tải cao với oversized untrusted input. | Không mất critical event âm thầm hoặc vượt budget. | Buffer/CPU/storage metrics, failure outcome. |
-| **LOG-T22** | Điều tra viên export audit report. | Export đúng scope, có access audit/provenance và lifecycle. | Query/filter, export event, protected artifact. |
+| **LOG-T01** | Salary payout update transaction succeeds. | Committed event carries verified actor/tenant/resource and transaction ref; no raw account. | DB state, outbox, store query, and source version. |
+| **LOG-T02** | Transaction rolls back / validation fails. | No false committed event; failed/denied event matches catalog. | Business outcome, event comparison. |
+| **LOG-T03** | Client sends forged actor/tenant/request IDs. | Event ignores unverified inputs; accurate attribution. | Forged test headers and security context. |
+| **LOG-T04** | Error path carries simulated token/PII marker. | No sensitive markers across app logs, APM, broker, SIEM, DLQ. | Controlled marker scans, source/sink results. |
+| **LOG-T05** | Debug mode and exception handlers. | No raw bodies, credentials, KMS keys/secrets logged. | Configs, synthetic fixtures, log scans. |
+| **LOG-T06** | Username contains newline/control characters. | Does not forge log entries or break parsers. | Structured events, viewer/query outputs. |
+| **LOG-T07** | Username carries HTML/CSV formula markers. | Viewers/exports render safely without executing content. | Authorized viewer/export tests. |
+| **LOG-T08** | Crash after business commit before publisher ack. | No event lost; retries create no duplicate logical events. | Outbox/event IDs, sink reconciliation. |
+| **LOG-T09** | Collector/broker/storage outage or full backlog. | Durable/failure behavior matches design, alerts, recovery. | Fault drills, lag/drop/DLQ, post-recovery queries. |
+| **LOG-T10** | Parser receives incompatible schema. | Reject/quarantine/alert without silent drops. | Schema diffs, DLQs, owner actions. |
+| **LOG-T11** | Tenant A support queries/exports Tenant B logs. | Denied or returns A only, leaking no B metadata. | IAM, API/query negative tests. |
+| **LOG-T12** | App admin attempts modifying/deleting critical audit events. | Prevented or detected per threat model; independent alert. | Policies, tamper tests, change audits. |
+| **LOG-T13** | Retention expires while one case holds valid legal hold. | Expiry/hold honors category/scope; held evidence preserved. | Lifecycle rules, verification, approvals. |
+| **LOG-T14** | Restoring audit archives/backups. | Data readable/searchable within SLO with right permissions. | Restore drills, key dependencies, query evidence. |
+| **LOG-T15** | Request traverses API, queue, worker, and storage. | Accurate correlation/source semantics, clear actor delegation. | End-to-end event IDs and transaction refs. |
+| **LOG-T16** | N known-ID source actions executed. | N logical critical events retrievable; duplicates/gaps classified. | Source-to-sink reconciliation. |
+| **LOG-T17** | Export builds file, issues link, user downloads. | Accurate stage events without false delivery events. | Worker jobs, object access, event queries. |
+| **LOG-T18** | Cloud admin alters IAM/KMS/logging policies. | Control-plane events collected and alerted within scope. | Cloud events, change records, alerts. |
+| **LOG-T19** | Synthetic suspicious export. | Event → rule → alert → triage meets approved thresholds. | Detector version, response timeline. |
+| **LOG-T20** | New service/region lacks event source mapping. | Inventory review detects gap; action gets owner/deadline. | Resource vs. log-source reconciliation. |
+| **LOG-T21** | High load with oversized untrusted inputs. | Critical events never silently dropped or budgets breached. | Buffer/CPU/storage metrics, failure outcomes. |
+| **LOG-T22** | Investigator exports audit report. | Scoped export with access audit/provenance and lifecycle. | Queries/filters, export events, protected artifacts. |
 
-### 24.1. Mỗi test phải có provenance
+### 24.1. Every Test Must Carry Provenance
 
-Ghi **environment, build, policy/schema version, resource/tenant, identity giả, thời gian, preconditions, expected/actual, người chạy, nguồn evidence, giới hạn và finding ref**. Dùng synthetic fixtures và kho bằng chứng có phân quyền. Một ảnh dashboard không thay truy vấn source-to-sink với mốc, filter và khả năng tái lập.
+Record **environment, build, policy/schema version, resource/tenant, synthetic identity, timestamp, preconditions, expected/actual, runner, evidence source, limitations, and finding ref**. Use synthetic fixtures and access-controlled evidence repositories. A dashboard screenshot cannot replace source-to-sink queries with timestamps, filters, and reproducibility.
 
-### 24.2. Sampling và giới hạn kết luận
+### 24.2. Sampling and Conclusion Limits
 
-Test pass ở staging không chứng minh production IAM/collector giống hệt. Một lần simulated outage không chứng minh mọi outage. Khi sampling, ghi population, thời gian và cách chọn mẫu. Với critical resources, có thể cần kiểm tra toàn bộ paths/permissions quan trọng.
+Passing tests in staging does not prove production IAM/collectors match identically. One simulated outage does not cover all outages. When sampling, record population, timeframe, and sampling method. For critical resources, exhaustive checks of all key paths/permissions may be required.
 
-### 24.3. An toàn khi test
+### 24.3. Safety During Testing
 
-Không tự ý làm tê liệt collector production, thử injection trên hệ thống ngoài quyền, xóa audit thật hoặc xuất token/PII để chứng minh vấn đề. Sử dụng môi trường được phép, dữ liệu giả, approval, rollback và giám sát. Nếu phát hiện lộ dữ liệu thật, xem xét kích hoạt incident response theo thẩm quyền.
+Never deliberately cripple production collectors, test injections on unauthorized systems, delete live audits, or exfiltrate real tokens/PII to prove an issue. Use authorized environments, synthetic data, approvals, rollbacks, and monitoring. If real data exposure is discovered, evaluate triggering incident response per authority.
 
-## 25. Traceability và gói bằng chứng cho design review
+## 25. Traceability and Evidence Packages for Design Review
 
-### 25.1. Từ risk tới control và kết luận
+### 25.1. From Risk to Controls and Conclusions
 
-Một review không đủ nếu chỉ nhận xét “cần thêm logs”. Hãy nối các đối tượng:
+A review is inadequate if it only notes "needs more logs." Connect the objects:
 
 **Asset/flow → threat/risk → security requirement → design control/decision → implementation → test → evidence → finding/action → residual risk → authorized decision.**
 
-Ví dụ đối với việc giả mạo actor trong log:
+Example for actor spoofing in logs:
 
-| Bước | ID minh họa | Nội dung |
+| Step | Illustrative ID | Content |
 | --- | --- | --- |
-| Asset | `DA-HR-LOG-01` | Audit event truy cập dữ liệu bảng lương đa tenant. |
-| Threat | `R-LOG-01` | User giả actor/tenant từ header để che truy cập sai quyền. |
-| Requirement | `LOG-REQ-ATTRIB-01` | Event phải dùng verified principal và authoritative resource tenant. |
-| Design control | `CTRL-LOG-SOURCE-01` | Tách trusted context khỏi caller input và validation tại producer. |
-| Review check | `LOG-R04` | Review actor/resource/tenant provenance và trust boundary. |
-| Test | `LOG-T03` | Forged headers không làm thay actor/tenant thực. |
-| Evidence | `EV-LOG-03` | Request fixture, runtime auth context, queried event, build version. |
-| Finding | `F-LOG-11` nếu fail | Log actor sai, risk owner và action cụ thể. |
-| Decision | `DEC-LOG-04` | Reviewer/risk owner quyết định gate theo evidence. |
+| Asset | `DA-HR-LOG-01` | Multi-tenant payroll access audit events. |
+| Threat | `R-LOG-01` | User spoofs actor/tenant via headers to conceal unauthorized access. |
+| Requirement | `LOG-REQ-ATTRIB-01` | Events must use verified principals and authoritative resource tenants. |
+| Design control | `CTRL-LOG-SOURCE-01` | Separate trusted context from caller inputs and validate at producers. |
+| Review check | `LOG-R04` | Review actor/resource/tenant provenance and trust boundaries. |
+| Test | `LOG-T03` | Forged headers never alter actual actor/tenant. |
+| Evidence | `EV-LOG-03` | Request fixtures, runtime auth context, queried events, build version. |
+| Finding | `F-LOG-11` if failed | Wrong logged actor, risk owner, and specific action. |
+| Decision | `DEC-LOG-04` | Reviewer/risk owner makes gate decision based on evidence. |
 
-### 25.2. Evidence design khác operating evidence
+### 25.2. Design Evidence vs. Operating Evidence
 
-| Loại bằng chứng | Ví dụ | Giá trị và giới hạn |
+| Evidence Type | Examples | Value and Limitations |
 | --- | --- | --- |
-| **Design** | DFD, event catalog, schema, ADR, IAM/retention design. | Cho thấy mục tiêu và kiến trúc dự kiến; không chứng minh runtime. |
-| **Implementation** | Code logging call sites, IaC, collector pipeline, dashboards, detection rule. | Cho thấy đã xây, nhưng có thể chưa deploy hoặc drift. |
-| **Operating** | Source/sink reconciliation, negative IAM, event retrieval, tamper test và alert drill. | Chứng minh hành vi đúng trong môi trường, thời điểm, version đã kiểm. |
-| **Remediation** | Before/after config, PR, deployment evidence, retest kết quả, reviewer. | Hỗ trợ khép finding; PR merged đơn lẻ chưa đủ. |
+| **Design** | DFDs, event catalogs, schemas, ADRs, IAM/retention designs. | Shows intended objectives and architecture; does not prove runtime. |
+| **Implementation** | Logging call sites in code, IaC, collector pipelines, dashboards, detection rules. | Shows it was built, yet may be undeployed or drifted. |
+| **Operating** | Source/sink reconciliation, negative IAM, event retrieval, tamper tests, and alert drills. | Proves accurate behavior in tested environment, timeframe, and version. |
+| **Remediation** | Before/after configs, PRs, deployment evidence, retest results, reviewers. | Supports closing findings; merged PR alone is insufficient. |
 
-### 25.3. Bảy yếu tố quyết định chất lượng evidence
+### 25.3. Seven Factors Determining Evidence Quality
 
-1. **Coverage:** entry points, asset classes, tenants, services, background jobs và control plane có đầy đủ không?
-2. **Accuracy:** event semantics, actor, outcome, timestamp và nguồn dữ liệu đã được xác minh chưa?
-3. **Completeness:** có nguồn độc lập để phát hiện event mất, không chỉ đếm sink?
-4. **Freshness:** bằng chứng còn đúng sau release, policy/collector change hoặc config drift không?
-5. **Provenance:** ai thu thập, từ hệ thống nào, query/filter nào, build/schema version nào, lúc nào?
-6. **Integrity:** artifact có bảo vệ chống sửa/xóa ngoài quyền, hash/chain of custody khi phù hợp không?
-7. **Privacy and independence:** có bảo vệ secrets/PII, phân quyền reviewer và trách nhiệm đánh giá độc lập theo rủi ro không?
+1. **Coverage:** are entry points, asset classes, tenants, services, background jobs, and control planes complete?
+2. **Accuracy:** are event semantics, actors, outcomes, timestamps, and data origins verified?
+3. **Completeness:** are there independent sources to detect lost events rather than merely counting sink arrivals?
+4. **Freshness:** does evidence remain valid after releases, policy/collector edits, or config drift?
+5. **Provenance:** who collected it, from which system, via which query/filter, on which build/schema version, and when?
+6. **Integrity:** are artifacts protected against unauthorized alteration/deletion, with hashes/chain of custody where appropriate?
+7. **Privacy and independence:** are secrets/PII protected, reviewer access scoped, and independent assessment duties proportional to risk?
 
-Đừng dùng hash của một file log làm căn cứ rằng **mọi hành động đã được ghi đầy đủ**; hash chỉ hỗ trợ xác minh file không bị thay so với một mốc đáng tin. Cần có nguồn đối soát nghiệp vụ hoặc control-plane, và quy trình điều tra kiểm chứng được.
+Never cite a log file hash as proof that **every action was completely logged**; hashes only verify files were not altered relative to a trusted baseline. Reconcile against business or control-plane sources using verifiable investigative procedures.
 
-### 25.4. Evidence manifest ví dụ
+### 25.4. Example Evidence Manifest
 
 ```yaml
 manifest_id: "EVM-SDR-LOG-008"
@@ -1032,248 +1032,248 @@ protection:
   retention: "Per approved evidence policy"
 ```
 
-Manifest ghi **references đến artifacts được bảo vệ**, không phải nơi lưu token thật hoặc payload nhạy cảm. Các giá trị `failed` và `implemented_unverified` là kết quả ví dụ, không đại diện hệ thống thực.
+The manifest records **references to protected artifacts**, never storing real tokens or sensitive payloads. Values like `failed` and `implemented_unverified` are sample outcomes, not representative of a live system.
 
-## 26. Findings, severity và điều kiện release gate
+## 26. Findings, Severity, and Release Gate Conditions
 
-### 26.1. Mẫu finding tốt
+### 26.1. Anatomy of a Good Finding
 
-| Field | Nội dung phải có |
+| Field | Required Content |
 | --- | --- |
-| `finding_id` / date | Định danh, thời điểm review/test và reviewer. |
-| Asset, flow, tenant, environment | Vị trí, dữ liệu và đối tượng chịu tác động. |
-| Requirement/control refs | Tiêu chí mong đợi và decision/trust boundary liên quan. |
-| Observed design flaw | Sơ đồ, code path, policy hoặc hành vi cụ thể sai. |
-| Evidence, confidence, limitations | Artifact gốc và những điều chưa biết. |
-| Exploitability/impact | Hậu quả, blast radius, mức phơi nhiễm và điều kiện attacker cần. |
-| Current mitigation | Biện pháp giới hạn tức thời theo thẩm quyền. |
-| Root cause/action owner | Nguyên nhân cần sửa và người chịu trách nhiệm. |
-| Acceptance/retest | Những positive/negative/runtime tests phải đạt. |
-| Due date, review gate | Hạn, độ ưu tiên và điều kiện release. |
-| Residual risk decision | Người có thẩm quyền và trạng thái chấp nhận/không chấp nhận. |
+| `finding_id` / date | Identifier, review/test timestamp, and reviewer. |
+| Asset, flow, tenant, environment | Location, data, and affected entities. |
+| Requirement/control refs | Expected criteria and related decision/trust boundary. |
+| Observed design flaw | Specific broken diagram, code path, policy, or behavior. |
+| Evidence, confidence, limitations | Source artifacts and open unknowns. |
+| Exploitability/impact | Consequences, blast radius, exposure, and attacker prerequisites. |
+| Current mitigation | Immediate interim limits within authority. |
+| Root cause/action owner | Root flaw to fix and accountable person. |
+| Acceptance/retest | Required positive/negative/runtime tests that must pass. |
+| Due date, review gate | Deadline, priority, and release conditions. |
+| Residual risk decision | Authorized authority and acceptance/rejection status. |
 
-### 26.2. Phân loại trạng thái chính xác
+### 26.2. Accurate Status Classification
 
-| Kết luận | Khi nào dùng |
+| Conclusion | When to Use |
 | --- | --- |
-| **Design approved** | Thiết kế đáp ứng tiêu chí trong scope với assumptions được ghi, vẫn cần runtime verification khi triển khai. |
-| **Approved with conditions** | Các điều kiện còn lại có owner, deadline, gate và thẩm quyền phù hợp; không tự mặc định được release. |
-| **Rework required** | Có lỗ hổng kiến trúc hoặc requirement trọng yếu chưa đáp ứng. |
-| **Needs information / Unverified** | Chưa đủ thông tin để kết luận; có action làm rõ. |
-| **Implementation verified in scope** | Code/config đã được đối chiếu phạm vi/phiên bản cụ thể. |
-| **Operating pass in scope** | Runtime test/evidence đạt tiêu chí đã định trong scope. |
-| **Failed** | Có evidence sai điều kiện; không dùng N/A để che. |
-| **N/A with reason** | Có căn cứ chứng minh control không áp dụng, được review. |
+| **Design approved** | Design meets criteria in scope with recorded assumptions; runtime verification still required upon deployment. |
+| **Approved with conditions** | Remaining conditions have owners, deadlines, gates, and proper authority; does not auto-clear release. |
+| **Rework required** | Architectural flaw or critical unmet requirement exists. |
+| **Needs information / Unverified** | Insufficient data to conclude; discovery actions assigned. |
+| **Implementation verified in scope** | Code/configs reconciled against specific scope/version. |
+| **Operating pass in scope** | Runtime tests/evidence satisfy defined criteria within scope. |
+| **Failed** | Evidence violates conditions; never mask with N/A. |
+| **N/A with reason** | Proven, reviewed justification that control does not apply. |
 
-Nếu user nói “review đã duyệt” nhưng hồ sơ chỉ ghi design approved, không được suy ra production log retention, IAM hoặc source-to-sink tests đã pass.
+If someone says "review approved" yet the record states only design approved, never infer production log retention, IAM, or source-to-sink tests passed.
 
-### 26.3. Current residual và target residual risk
+### 26.3. Current Residual vs. Target Residual Risk
 
-**Current residual** là rủi ro còn lại với controls đang có hiệu lực trong môi trường thực và evidence phù hợp. **Target residual** là mức dự kiến nếu biện pháp mới được triển khai và xác minh.
+**Current residual** is the risk remaining under controls actually operating in the real environment with valid evidence. **Target residual** is the expected level once new safeguards are implemented and verified.
 
-Ví dụ: thiết kế chuyển từ logging async thuần memory sang outbox nhưng mới merge PR. **Current residual risk chưa tự giảm** vì production vẫn có thể mất event. Khi deploy, chạy crash/retry/reconciliation và kiểm tra log store/alert, risk owner mới có cơ sở đánh giá lại.
+Example: migrating from in-memory async logging to an outbox has only a merged PR. **Current residual risk has not yet dropped** because production can still drop events. Only after deployment, crash/retry/reconciliation tests, and verifying log stores/alerts can the risk owner re-evaluate.
 
-### 26.4. Khép vòng finding
+### 26.4. Closing the Finding Loop
 
-1. Xác nhận phạm vi ảnh hưởng: sources, entry points, data classes, tenants và consumers.
-2. Đánh giá containment nếu có dấu hiệu exposure/incident đang diễn ra.
-3. Sửa root cause, không chỉ che một dòng log.
-4. Kiểm tra cùng lỗi ở các sources/SDK/agents khác.
-5. Deploy đúng môi trường và test dựa trên expected/actual đã duyệt.
-6. Thu thập evidence mới, ghi giới hạn và kết quả risk reassessment.
-7. Reviewer độc lập hoặc người được ủy quyền xác minh; chỉ sau đó đóng finding/đổi gate.
+1. Confirm affected scope: sources, entry points, data classes, tenants, and consumers.
+2. Assess containment if live exposure/incidents are indicated.
+3. Fix root causes rather than masking a single log line.
+4. Check for the same defect across other sources/SDKs/agents.
+5. Deploy to the proper environment and test against approved expected/actual criteria.
+6. Collect fresh evidence, record limitations, and reassess risk.
+7. Independent reviewer or authorized party verifies; only then close finding/update gate.
 
-Một ngoại lệ phải có owner, scope, lý do, compensating controls, expiry, trigger review và cấp phê duyệt. Nó không thể miễn trừ nghĩa vụ bắt buộc hoặc làm biến mất một finding có bằng chứng.
+An exception must have an owner, scope, rationale, compensating controls, expiration, review triggers, and approval authority. It cannot waive mandatory obligations or erase an evidenced finding.
 
-## 27. RACI và lịch review có trách nhiệm
+## 27. RACI and Accountable Review Cadences
 
-**R** = thực hiện, **A** = chịu trách nhiệm cuối cùng, **C** = tham vấn, **I** = được thông báo. Mỗi hàng trong ví dụ có **một A**; tổ chức phải điều chỉnh theo quyền thực tế.
+**R** = Responsible (executes), **A** = Accountable (final ownership), **C** = Consulted, **I** = Informed. Each row in the example has **one A**; organizations must tailor to actual authority.
 
-| Hoạt động | Lãnh đạo (LD) | Data/Product owner (PO) | Engineering (ENG) | Platform/Observability (PLAT) | Security/GRC (SEC) | QA/Assessor (QA) | Privacy/Legal (PRIV) |
+| Activity | Leadership (LD) | Data/Product Owner (PO) | Engineering (ENG) | Platform/Observability (PLAT) | Security/GRC (SEC) | QA/Assessor (QA) | Privacy/Legal (PRIV) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Xác định risk và câu hỏi điều tra nghiệp vụ | I | **A/R** | C | C | R | C | C |
-| Xác định privacy/retention obligations | I | C | C | C | R | C | **A/R** |
-| Duyệt event catalog theo nghiệp vụ | I | **A** | R | C | R | C | C |
-| Thiết kế producer/schema và safe logging | I | C | **A/R** | R | C | C | C |
-| Thiết kế collector/storage/IAM/DR | I | C | R | **A/R** | C | C | C |
-| Điều hành security design review | I | C | R | R | **A/R** | R | C |
-| Viết test plan và kiểm chứng runtime | I | C | R | R | C | **A/R** | C |
-| Thực hiện detection/alert/response | I | C | C | **R** | **A** | C | C |
-| Remediation lỗi trong ứng dụng | I | C | **A/R** | C | C | R | C |
-| Remediation lỗi collector/IAM/log storage | I | C | C | **A/R** | C | R | C |
-| Tổng hợp evidence và báo cáo gaps | I | C | R | R | **A** | **R** | C |
-| Chấp nhận residual risk trong thẩm quyền | I | **A** | C | C | R | C | C |
-| Rủi ro vượt thẩm quyền | **A** | R | C | C | R | C | C |
-| Review chương trình định kỳ và thay đổi lớn | **A** | R | R | R | R | C | C |
+| Define risks and business investigation questions | I | **A/R** | C | C | R | C | C |
+| Determine privacy/retention obligations | I | C | C | C | R | C | **A/R** |
+| Approve business event catalog | I | **A** | R | C | R | C | C |
+| Design producers/schemas and safe logging | I | C | **A/R** | R | C | C | C |
+| Design collectors/storage/IAM/DR | I | C | R | **A/R** | C | C | C |
+| Facilitate security design review | I | C | R | R | **A/R** | R | C |
+| Write test plans and verify runtime | I | C | R | R | C | **A/R** | C |
+| Operate detection/alerting/response | I | C | C | **R** | **A** | C | C |
+| Remediate application defects | I | C | **A/R** | C | C | R | C |
+| Remediate collector/IAM/log storage defects | I | C | C | **A/R** | C | R | C |
+| Compile evidence and report gaps | I | C | R | R | **A** | **R** | C |
+| Accept residual risk within authority | I | **A** | C | C | R | C | C |
+| Risks exceeding authority | **A** | R | C | C | R | C | C |
+| Periodic program and major-change reviews | **A** | R | R | R | R | C | C |
 
-### 27.1. Ai phải có mặt khi review?
+### 27.1. Who Must Attend Reviews?
 
-Tối thiểu có owner hệ thống/data, một người hiểu producer code, người quản lý log pipeline và security reviewer. Với event chứa PII/retention hoặc chia sẻ tới vendor, cần Privacy/Legal phù hợp; với detection/response, cần SOC/incident team; với control plane/KMS, cần platform/key owner.
+At minimum: system/data owners, someone knowledgeable in producer code, the log pipeline owner, and a security reviewer. For PII/retention or vendor-shared events, include Privacy/Legal; for detection/response, include SOC/incident teams; for control plane/KMS, include platform/key owners.
 
-### 27.2. Tránh review chỉ mang tính hình thức
+### 27.2. Avoiding Rubber-Stamp Reviews
 
-Đảm bảo reviewer có **khả năng chất vấn assumptions và quyền dừng release khi gate không đạt** theo quy trình. Nếu người xây thiết kế cũng là người duyệt chính và có quyền xóa evidence, cần review chéo hoặc kiểm soát bù đắp. Biên bản nên ghi tranh luận/tradeoffs quan trọng, không chỉ chữ ký.
+Ensure reviewers have **standing to challenge assumptions and halt releases when gates fail** per process. When the design author is also the primary approver and can delete evidence, require peer review or compensating controls. Records should capture key debates/trade-offs, not signatures alone.
 
-## 28. Metrics đo chất lượng logging design và assurance
+## 28. Metrics Measuring Logging Design and Assurance Quality
 
-| KPI/KRI | Định nghĩa có mẫu số | Giới hạn |
+| KPI/KRI | Definition with Denominator | Limitations |
 | --- | --- | --- |
-| **Design review coverage** | Flows/critical assets đã review / tổng flows/assets đã đối soát. | Inventory thiếu làm tỷ lệ cao giả. |
-| **Event catalog completeness** | Risk-critical actions có event trigger/schema/owner / tổng actions trong scope. | Tài liệu chưa chứng minh runtime. |
-| **Critical event source-to-sink coverage** | Event types có test capture/retrieval / tổng critical event types. | Test staging không tự đại diện production. |
-| **Attribution quality** | Events với verified actor/tenant/resource trong mẫu test / tổng events cần attribution. | Field có giá trị không đồng nghĩa chính xác. |
-| **Sensitive-field leakage** | Call sites/sinks phát hiện token/PII markers vượt policy, theo severity. | Test marker chỉ bao phủ fixtures và đường được thử. |
-| **Schema rejection & DLQ age** | Events bị reject/quarantine và thời gian chưa xử lý, theo source/version. | Dữ liệu không tới collector không có trong mẫu số. |
-| **Durability/reconciliation** | Logical events tìm lại được so với known source actions, theo window. | Cần đối soát nguồn độc lập và xử lý duplicates. |
-| **Ingestion/search latency** | Độ trễ occurred→ingested→searchable theo phân vị và event class. | Mean che đuôi trễ lớn/late events. |
-| **Audit access isolation** | Query/export paths có negative IAM/tenant tests / tổng paths rủi ro cao. | Dashboard pass không thay API export. |
-| **Tamper/change control coverage** | Stores/configs có review grants và tamper tests / tổng high-risk targets. | WORM enabled không chứng minh source authenticity. |
-| **Retention & recovery verification** | Categories/copies được test expiry/hold/restore / tổng thuộc scope. | Backup success không phải restore pass. |
-| **Detection-to-response** | Test scenarios có alert được triage/response / tổng scenarios trong plan. | Không chứng minh tất cả attacks đều bị phát hiện. |
-| **Finding aging** | Findings High/Critical chưa verify, theo tuổi và blast radius. | Ticket closed không thay retest. |
-| **Stale design evidence** | Design artifacts quá hạn sau trigger hoặc không đúng deployed version. | Không tính thành Pass. |
+| **Design review coverage** | Reviewed flows/critical assets / total reconciled flows/assets. | Incomplete inventory inflates percentage. |
+| **Event catalog completeness** | Risk-critical actions with event trigger/schema/owner / total scoped actions. | Documentation alone does not prove runtime. |
+| **Critical event source-to-sink coverage** | Event types with capture/retrieval tests / total critical event types. | Staging tests do not automatically represent production. |
+| **Attribution quality** | Events with verified actor/tenant/resource in test sample / total needing attribution. | Populated fields do not guarantee accuracy. |
+| **Sensitive-field leakage** | Call sites/sinks leaking token/PII markers above policy, by severity. | Marker tests cover only tested fixtures and paths. |
+| **Schema rejection & DLQ age** | Rejected/quarantined events and unprocessed age, by source/version. | Data never reaching collectors is absent from denominator. |
+| **Durability/reconciliation** | Retrievable logical events vs. known source actions, per window. | Needs independent source reconciliation and dedup handling. |
+| **Ingestion/search latency** | Occurred→ingested→searchable percentiles by event class. | Averages hide high-tail delays/late events. |
+| **Audit access isolation** | Query/export paths with negative IAM/tenant tests / total high-risk paths. | Dashboard pass does not cover export APIs. |
+| **Tamper/change control coverage** | Stores/configs with grant reviews and tamper tests / total high-risk targets. | WORM enabled does not prove source authenticity. |
+| **Retention & recovery verification** | Categories/copies tested for expiry/hold/restore / total in scope. | Backup success is not restore pass. |
+| **Detection-to-response** | Test scenarios producing triaged/acted alerts / total planned scenarios. | Does not prove all attacks will be caught. |
+| **Finding aging** | Unverified High/Critical findings by age and blast radius. | Closed tickets do not replace retests. |
+| **Stale design evidence** | Design artifacts overdue post-trigger or mismatched with deployed versions. | Cannot count as Pass. |
 
-### 28.1. Dashboard tránh che rủi ro
+### 28.1. Dashboards That Avoid Hiding Risk
 
-Một dashboard ghi “98% sources gửi log” có thể vẫn thất bại nếu 2% còn lại là **payment destination API hoặc KMS admin plane**. Nên báo theo asset criticality và loại lỗi: **Missing, Incorrect, Unprotected, Unsearchable, Unverified**. Số dòng log tăng chưa chắc chất lượng review tốt hơn.
+A dashboard displaying "98% of sources sending logs" can still fail catastrophically if the missing 2% are **the payment destination API or KMS admin plane**. Report by asset criticality and failure type: **Missing, Incorrect, Unprotected, Unsearchable, Unverified**. Growing log volume does not indicate better review quality.
 
-### 28.2. Review theo trigger thay vì theo lịch cứng đơn thuần
+### 28.2. Trigger-Based Reviews Over Fixed Schedules Alone
 
-Thiết kế đã duyệt cần được xem lại khi: thêm API/job/tenant, đổi classification hoặc purpose xử lý, đổi logging framework, bật debug production, thay outbox/broker/collector, đổi index/SIEM/vendor, thay key/IAM/retention, xuất hiện log leak, outage hoặc incident. Các trigger này có thể quan trọng hơn chu kỳ review định kỳ.
+Approved designs must be revisited when: adding APIs/jobs/tenants, changing classification or processing purpose, switching logging frameworks, enabling production debug, changing outboxes/brokers/collectors, switching indexes/SIEMs/vendors, changing keys/IAM/retention, or encountering log leaks, outages, or incidents. These triggers often matter more than periodic calendar schedules.
 
-## 29. Anti-patterns thường gặp trong logging design review
+## 29. Common Anti-Patterns in Logging Design Reviews
 
-| Anti-pattern | Vì sao nguy hiểm? | Cách review và khắc phục |
+| Anti-Pattern | Why Is It Hazardous? | How to Review and Remediate |
 | --- | --- | --- |
-| Chỉ hỏi có bật logging chưa. | Không biết event nào cần, ai là actor và có tìm lại được không. | Risk-to-event mapping, schema và source-to-sink tests. |
-| Logging bằng toàn bộ request/response. | Có thể ghi token, PII, raw payroll. | Field allowlist, classification, redaction và marker tests. |
-| Coi log level Info/Debug là thay cho audit. | Critical audit có thể biến mất khi đổi level/sampling. | Dedicated event contract/durable path cho hành động trọng yếu. |
-| Dùng client header làm actor/tenant. | Attacker có thể tạo dấu vết sai. | Verified security context và authoritative resource mapping. |
-| Ghi “success” trước transaction commit. | False success hoặc mất dấu vết sau rollback. | Phân biệt request/commit; atomic outbox cho use case cần. |
-| Không ghi deny events. | Mất bằng chứng truy cập sai quyền/dò resource. | Định nghĩa trigger, rate/priority và chống flood. |
-| Dùng trace ID làm evidence identity. | Correlation không chứng minh ai hoặc quyền. | Verified actor, decision ref, tenant/resource attribution. |
-| Không kiểm tra log injection. | Untrusted string có thể giả dòng, phá parser hoặc XSS viewer. | Structured serialization, escaping và output/export tests. |
-| Chỉ có log trên host/application. | Host compromise có thể xóa chứng cứ. | Protected store, independent access, tamper detection. |
-| KMS/storage mã hóa nên coi log đã an toàn. | Quyền truy vấn/xóa có thể rộng, event vẫn sai nguồn. | Effective IAM, least privilege, source authenticity tests. |
-| Vendor nói “log supported” nên kết luận đủ coverage. | Chưa chắc bật đúng region/resource/event. | Shared responsibility và runtime source inventory. |
-| Không bao gồm direct download và background job. | Bỏ qua tác động thực sau request 202. | Mapping API → queue → worker → storage và job events. |
-| Ghi event ở collector nhưng không đối soát nguồn. | Missing event trước collector vô hình. | Business source-to-sink reconciliation, canary. |
-| “Exactly once” nhưng không nêu scope. | Retry/drop/duplicate có thể vẫn xảy ra. | Event IDs, semantics, dedup và fault tests. |
-| Parser lỗi thì bỏ event. | Logging platform mất dấu vết âm thầm. | DLQ/quarantine, alert, schema compatibility tests. |
-| Log retention chung một giá trị không có căn cứ. | Có thể vi phạm privacy/obligation hoặc mất evidence. | Per-category approved retention, legal hold, copy inventory. |
-| Chỉ xem dashboard UI permissions. | Query/export API có thể trả dữ liệu chéo tenant. | Negative tests cho mọi đường search/export. |
-| Audit admin có thể xóa log và dấu vết xóa. | Khó phát hiện tampering bởi privileged actor. | Separation, protected control-plane events, alert. |
-| SIEM có rule nên coi detection đã đạt. | Event có thể không tới rule hoặc không được triage. | Event-to-alert-to-response drill. |
-| Coi PR merged là finding resolved. | Runtime, IAM, collector, index còn có thể khác. | Deploy evidence, effective state, retest và independent review. |
-| Dùng N/A khi nguồn legacy chưa xem được. | Che các đường rủi ro cao. | Unknown/unverified, owner, deadline và compensating controls. |
-| Bất kỳ cảnh báo nào cũng cho là sự cố. | Noise lớn làm responder bỏ qua tín hiệu. | Detection tuning, severity và documented triage. |
+| Asking only whether logging is enabled. | Unknown which events are needed, who the actor is, or if searchable. | Risk-to-event mapping, schemas, and source-to-sink tests. |
+| Logging full request/response bodies. | Can persist tokens, PII, raw payroll data. | Field allowlists, classification, redaction, and marker tests. |
+| Treating Info/Debug logs as audit trails. | Critical audit records vanish when levels/sampling change. | Dedicated event contracts/durable paths for critical actions. |
+| Using client headers for actor/tenant. | Attackers can forge attribution trails. | Verified security context and authoritative resource mappings. |
+| Logging "success" before transaction commit. | False successes or lost trails after rollbacks. | Separate request/commit; atomic outboxes where required. |
+| Omitting denial events. | Loses evidence of unauthorized access/probing. | Define triggers, rate/priority limits, and flood protection. |
+| Using trace IDs as identity evidence. | Correlation proves neither identity nor privileges. | Verified actors, decision refs, tenant/resource attribution. |
+| Skipping log-injection checks. | Untrusted strings can forge lines, break parsers, or XSS viewers. | Structured serialization, escaping, and output/export tests. |
+| Keeping logs only on hosts/apps. | Host compromise can erase forensic evidence. | Protected stores, independent access, tamper detection. |
+| Assuming KMS/encrypted storage makes logs safe. | Query/delete rights may be broad; events can still spoof origin. | Effective IAM, least privilege, source authenticity tests. |
+| Trusting vendor "log supported" claims for coverage. | May not be enabled on target regions/resources/events. | Shared responsibility and runtime source inventories. |
+| Omitting direct downloads and background jobs. | Misses real effects occurring after 202 responses. | Map `API → queue → worker → storage` and job events. |
+| Counting events at collector without source reconciliation. | Events dropped before collectors stay invisible. | Business source-to-sink reconciliation, canaries. |
+| Claiming "exactly once" without scope. | Retries/drops/duplicates may still occur. | Event IDs, semantics, dedup, and fault tests. |
+| Dropping events on parser errors. | Logging platform loses forensic trails silently. | DLQs/quarantines, alerts, schema compatibility tests. |
+| Using one arbitrary retention period everywhere. | May breach privacy/obligations or lose evidence. | Approved per-category retention, legal holds, copy inventory. |
+| Checking only dashboard UI permissions. | Query/export APIs may return cross-tenant data. | Negative tests across all search/export paths. |
+| Allowing audit admins to delete logs and deletion trails. | Hard to detect tampering by privileged actors. | Separation, protected control-plane events, alerts. |
+| Treating existing SIEM rules as proven detection. | Events might not reach rules or alerts go untriaged. | Event-to-alert-to-response drills. |
+| Treating merged PRs as resolved findings. | Runtime, IAM, collectors, and indexes may still differ. | Deployment evidence, effective state, retests, independent reviews. |
+| Marking legacy unknowns as N/A. | Conceals high-risk blind spots. | Unknown/unverified, owners, deadlines, compensating controls. |
+| Treating every alert as an incident. | High noise causes responders to ignore true signals. | Detection tuning, severities, and documented triage. |
 
-### 29.1. Ba tình huống dễ đánh lừa reviewer
+### 29.1. Three Scenarios That Easily Fool Reviewers
 
-**(1) “Có đầy đủ JSON fields” nhưng sai nguồn:** `actor_ref` có mặt ở mọi event, nhưng được lấy từ request body do client kiểm soát. Đạt schema không có nghĩa attribution đáng tin.
+**(1) "All JSON fields present" from the wrong source:** `actor_ref` appears in every event, yet is pulled from a client-controlled request body. Passing schema validation does not mean trustworthy attribution.
 
-**(2) “Không tìm thấy token trong log” nhưng thiếu coverage:** quét chỉ một hot index, chưa xem APM, DLQ, traces, backup hoặc vendor export. Một negative scan không chứng minh toàn bộ pipeline không lưu secrets.
+**(2) "Zero tokens found in logs" with incomplete coverage:** scanned only one hot index while ignoring APM, DLQs, traces, backups, or vendor exports. One negative scan does not prove the entire pipeline is secret-free.
 
-**(3) “Có 100% events ở collector” nhưng không biết missing source events:** 100% chỉ tính trên những gì đã tới collector. Cần nguồn độc lập, transaction/job IDs và đối soát để xác định event không bao giờ tới.
+**(3) "100% of events arrived at the collector" without tracking missing source events:** 100% covers only what reached the collector. Independent sources, transaction/job IDs, and reconciliation are needed to spot events that never arrived.
 
-## 30. Bài tập thực hành: Review logging cho nền tảng đặt lịch y tế
+## 30. Practice Exercise: Logging Review for a Healthcare Appointment Platform
 
-**Bối cảnh:** một nền tảng SaaS đặt lịch y tế đa tenant cho phòng khám, có dữ liệu liên hệ, lịch hẹn, ghi chú khám trong phạm vi chức năng được duyệt, thông báo email/SMS và cổng hỗ trợ. Thành phần gồm API gateway, identity provider, application services, message queue, worker, database, object storage, analytics warehouse, error monitoring SaaS, audit store, SIEM và backup.
+**Context:** a multi-tenant SaaS appointment platform for clinics storing contact details, schedules, visit notes within approved functional scope, email/SMS notifications, and a support portal. Components include API gateway, identity provider, application services, message queue, workers, databases, object storage, analytics warehouse, error monitoring SaaS, audit store, SIEM, and backups.
 
-Trong đợt review, nhóm nhận thấy:
+During the review, the team observes:
 
-- Một interceptor có thể ghi `Authorization` header khi API lỗi.
-- Một API cập nhật thông tin cuộc hẹn chỉ ghi `update success`, không có resource/tenant hoặc transaction ID.
-- Worker gửi SMS nhận event từ queue nhưng không biết user nào khởi tạo từ API.
-- Error monitoring SDK tự thu request body trong production.
-- Bộ lọc log trong support portal chỉ kiểm tra tenant ở giao diện.
-- Hệ thống dùng một service account chung để xuất log và thay retention.
-- Collector có in-memory buffer, không alert khi drop; SIEM vẫn xanh do nhận log từ service khác.
-- Event schema đổi tên `userId` thành `actorId`, detection rule cũ không được cập nhật.
-- Cold archive được mã hóa nhưng chưa kiểm tra key/restore.
-- Một nhà cung cấp SMS lưu payload và delivery metadata, chưa có data-flow và retention mapping.
+- An interceptor can log `Authorization` headers when APIs error.
+- An appointment update API logs only `update success`, lacking resource/tenant or transaction ID.
+- The SMS worker pulls queue events without knowing which API user initiated them.
+- The error-monitoring SDK automatically captures request bodies in production.
+- Support portal log filters check tenant only in the frontend UI.
+- A shared service account exports logs and alters retention.
+- The collector buffers in memory without drop alerts; SIEM stays green from other services' logs.
+- An event schema renames `userId` to `actorId`; old detection rules are left unupdated.
+- Cold archives are encrypted yet keys/restore remain untested.
+- An SMS provider retains payloads and delivery metadata with no data-flow or retention mapping.
 
-### 30.1. Nhiệm vụ học tập
+### 30.1. Learning Tasks
 
-1. **Scope review:** xác định data assets, classifications, business risks, identities, roles, tenants và recipients; ghi giả định, phần chưa biết.
-2. **Vẽ DFD và trust boundaries:** nêu mọi đường từ API/job/cloud/provider tới collector, store, dashboard, archive; đánh dấu entry points bypass.
-3. **Risk-to-event matrix:** tối thiểu 8 threat scenarios (wrong-tenant read, impersonation, sensitive payload leakage, privilege tampering, log loss, injection, retention drift, provider failure).
-4. **Event catalog:** ít nhất 12 event types, gồm trigger, source-of-truth, actor/resource/tenant, action/outcome, version, required/forbidden fields.
-5. **Design decisions:** so sánh application logger và outbox cho thay lịch, source events cho SMS delivery, cách collector xử lý outage, access/retention.
-6. **Review logging calls:** nêu 5 vị trí có thể ghi bí mật hoặc actor sai; đề xuất structured logging/allowlist và test marker.
-7. **Log injection threat model:** xét newline/control characters, HTML viewer, CSV export và spoofed producer; xác định thiết kế bảo vệ.
-8. **Review IAM/tenant separation:** principal nào được write, read, query, export, delete và quản lý logging configuration; có tách quyền không?
-9. **Privacy và retention:** xác định event nào cần dữ liệu cá nhân, các bản sao ở APM/SMS vendor/backup/notification và người xác nhận nghĩa vụ.
-10. **Test plan:** chọn ít nhất 15 test từ LOG-T01 đến LOG-T22, gồm positive/negative, commit/rollback, crash/retry, lost event, tenant query, DLQ, detection và restore.
-11. **Evidence manifest:** ghi artifacts thiết kế/triển khai/vận hành, source, build, environment, time, expected/actual, limitation, protected storage và reviewer.
-12. **Findings và gate:** phân loại ít nhất 6 findings theo mức độ, owner, containment, remediation, retest và review decision; nêu những vấn đề phải đóng trước release.
-13. **Metrics:** thiết kế dashboard không chỉ đếm log volume; có source-to-sink coverage, secret leakage, reject/drop, query isolation, stale evidence và aging findings.
-14. **Change scenario:** release mới thêm ghi chú bác sĩ vào event; mô tả trigger rà soát privacy, schema, logs, collector, consumers và retention trước deploy.
+1. **Scope review:** identify data assets, classifications, business risks, identities, roles, tenants, and recipients; document assumptions and unknowns.
+2. **Draw DFD and trust boundaries:** map every path from API/job/cloud/provider to collectors, stores, dashboards, and archives; mark bypass entry points.
+3. **Risk-to-event matrix:** at least 8 threat scenarios (wrong-tenant reads, impersonation, sensitive payload leaks, privilege tampering, log loss, injection, retention drift, provider failures).
+4. **Event catalog:** at least 12 event types with triggers, sources of truth, actor/resource/tenant, action/outcome, version, and required/forbidden fields.
+5. **Design decisions:** compare app logger vs. outbox for schedule updates, source events for SMS delivery, collector outage handling, and access/retention.
+6. **Review logging call sites:** pinpoint 5 places capable of logging secrets or wrong actors; propose structured logging/allowlists and marker tests.
+7. **Log injection threat model:** analyze newlines/control characters, HTML viewers, CSV exports, and spoofed producers; specify protective designs.
+8. **Review IAM/tenant separation:** which principals write, read, query, export, delete, and manage logging configurations; is separation enforced?
+9. **Privacy and retention:** identify which events need personal data, copies across APM/SMS vendors/backups/notifications, and who confirms obligations.
+10. **Test plan:** select at least 15 tests from LOG-T01 to LOG-T22 covering positive/negative, commit/rollback, crash/retry, lost events, tenant queries, DLQs, detection, and restores.
+11. **Evidence manifest:** record design/implementation/operating artifacts, sources, builds, environments, timestamps, expected/actuals, limitations, protected storage, and reviewers.
+12. **Findings and gates:** classify at least 6 findings by severity, owner, containment, remediation, retest, and review decision; identify pre-release blockers.
+13. **Metrics:** design a dashboard beyond log volume covering source-to-sink coverage, secret leakage, rejects/drops, query isolation, stale evidence, and aging findings.
+14. **Change scenario:** a new release adds physician notes to events; describe triggers reviewing privacy, schemas, logs, collectors, consumers, and retention before deployment.
 
-### 30.2. Bài nộp nên có gì?
+### 30.2. What Submissions Should Contain
 
-Một gói review tối thiểu gồm DFD/flow inventory, event catalog, 20 câu hỏi checklist đã đánh giá theo scope, ADR về critical event capture, bảng risk-control-test, review findings, evidence plan, RACI và quyết định release gate. Mỗi điều chưa xác minh cần owner và hạn xử lý, không tự gắn nhãn Pass.
+A minimum review package includes DFD/flow inventory, event catalog, 20 checklist questions evaluated within scope, an ADR on critical event capture, a risk-control-test table, review findings, an evidence plan, a RACI, and release gate decisions. Unverified items require owners and deadlines rather than Pass marks.
 
-**Tiêu chí đạt:** reviewer khác có thể lần theo **sự kiện và hành động nghiệp vụ → câu hỏi điều tra → source/flow → event schema/control → threat/test → evidence → finding → retest → decision**, hiểu rõ dữ liệu nào chưa được kiểm chứng. Mọi thí nghiệm dùng thông tin giả trong môi trường được phép; không yêu cầu khám phá log hoặc dữ liệu bệnh nhân thật.
+**Passing criterion:** another reviewer can trace **business events and actions → investigation questions → sources/flows → event schemas/controls → threats/tests → evidence → findings → retests → decisions**, clearly seeing which data remains unverified. All experiments use synthetic data in authorized environments; never inspect live logs or real patient records.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**1. Review logging khác kiểm tra logging đã bật thế nào?**  
-Review xác định log cần ghi gì, ở đâu, nguồn/ngữ nghĩa có đúng không, có an toàn/bền/tra cứu được không và cách chứng minh. Một cờ bật chỉ cho thấy cấu hình dự kiến hoặc tình trạng một nguồn.
+**1. How does logging review differ from checking whether logging is turned on?**  
+Reviews verify what must be logged, where, whether sources/semantics are right, whether logs are safe/durable/searchable, and how to prove it. An enabled flag shows only intended config or one source's status.
 
-**2. Tại sao cần data-flow diagram và trust boundaries?**  
-Để biết log có thể phát, bị sửa, rò rỉ hoặc biến mất ở đâu, ai có quyền và bản sao nào nằm ngoài pipeline chính.
+**2. Why are data-flow diagrams and trust boundaries needed?**  
+To reveal where logs are emitted, tampered with, leaked, or dropped, who holds access, and which copies sit outside the primary pipeline.
 
-**3. Một event có đủ actor/resource/outcome fields có chứng minh đúng không?**  
-Không. Phải kiểm tra nguồn authoritative, transaction semantics và thời điểm; field có giá trị vẫn có thể do client giả mạo.
+**3. Does an event containing actor/resource/outcome fields prove accuracy?**  
+No. Authoritative origins, transaction semantics, and emission timing must be checked; populated fields can still be spoofed by clients.
 
-**4. Vì sao không ghi toàn bộ request body để có “full evidence”?**  
-Vì dễ chứa secrets/PII, làm tăng exposure và có thể sai mục đích. Cần event fields tối thiểu, IDs đáng tin và dữ liệu bổ sung truy xuất qua workflow có quyền.
+**4. Why avoid logging full request bodies for "complete evidence"?**  
+Because they easily capture secrets/PII, widen exposure, and may exceed processing purposes. Use minimal event fields, trusted IDs, and fetch supplementary details through authorized workflows.
 
-**5. Vì sao cần xem cả exception handler và APM?**  
-Chúng có thể thu headers, query parameters, environment variables hoặc raw payload mà business logger đã lọc.
+**5. Why inspect exception handlers and APMs as well?**  
+They may capture headers, query parameters, environment variables, or raw payloads stripped by business loggers.
 
-**6. Log injection khác SQL injection ở điểm nào?**  
-Log injection nhắm tới ranh giới bản ghi, parser, viewer hoặc export của log; có thể giả event hoặc thực thi nội dung khi render sai. Dùng structured serialization, validation và output encoding phù hợp.
+**6. How does log injection differ from SQL injection?**  
+Log injection targets log record boundaries, parsers, viewers, or exports; it can forge events or execute rendered payloads. Mitigate with structured serialization, validation, and output encoding.
 
-**7. Transactional outbox có ích khi nào?**  
-Khi critical event cần tồn tại bền cùng business transaction commit. Nó giảm cửa sổ mất dấu vết, nhưng vẫn cần publisher, retry, dedup, sink và retrieval tests.
+**7. When is a transactional outbox useful?**  
+When critical events must persist durably alongside business transaction commits. It narrows the lost-trail window, yet still requires publisher, retry, dedup, sink, and retrieval tests.
 
-**8. Tại sao event ID khác correlation ID?**  
-Event ID nhận diện logical event để dedup/reconcile; correlation ID nối nhiều bước request/job, không tự chứng minh identity, quyền hay kết quả giao dịch.
+**8. Why does an event ID differ from a correlation ID?**  
+Event IDs identify logical events for deduplication/reconciliation; correlation IDs link steps across requests/jobs without proving identity, permissions, or transaction outcomes.
 
-**9. WORM/immutable store có chứng minh sự kiện luôn đúng không?**  
-Không. Nó hỗ trợ chống sửa/xóa theo phạm vi, không chứng minh producer phát đầy đủ hoặc actor đúng.
+**9. Does a WORM/immutable store prove events are always accurate?**  
+No. It helps resist edits/deletion within scope, without proving producers emitted everything or actors were authentic.
 
-**10. Vì sao cần negative test cho dashboard, search API và export?**  
-Vì UI có thể ẩn log tenant B nhưng API hoặc saved query vẫn trả dữ liệu ngoài quyền.
+**10. Why run negative tests against dashboards, search APIs, and exports?**  
+Because UIs may hide Tenant B logs while APIs or saved queries still leak out-of-scope data.
 
-**11. Một SIEM rule có tồn tại nghĩa là phát hiện được không?**  
-Không. Cần chứng minh event tới rule, alert được gửi, responder nhận/triage và response đạt mục tiêu.
+**11. Does having a SIEM rule mean threats are detected?**  
+No. You must prove events reach the rule, alerts fire, responders receive/triage them, and responses meet targets.
 
-**12. Review retention chỉ xem cấu hình hot index có đủ không?**  
-Không. Cần đối chiếu broker, DLQ, cold archive, backup, vendor, alert và evidence exports, cùng legal hold nếu áp dụng.
+**12. Is checking hot-index retention configs sufficient for retention review?**  
+No. Reconcile brokers, DLQs, cold archives, backups, vendors, alerts, and evidence exports, plus legal holds where applicable.
 
-**13. Đếm tất cả events tại collector có chứng minh không mất log không?**  
-Không. Những event không tới collector sẽ vô hình. Cần known source events/transactions và source-to-sink reconciliation.
+**13. Does counting all events at the collector prove no logs are lost?**  
+No. Events dropped prior to the collector stay invisible. Reconcile against known source events/transactions.
 
-**14. Nếu collector outage, có nên luôn cho phép nghiệp vụ chạy và bỏ log?**  
-Không. Failure behavior phải dựa trên criticality và ngưỡng được duyệt; critical changes có thể cần durable outbox/block, các logs ít quan trọng có fallback/buffer.
+**14. During a collector outage, should business operations always continue and drop logs?**  
+No. Failure behavior depends on criticality and approved thresholds; critical mutations may demand durable outboxes/blocking, while minor logs allow fallbacks/buffers.
 
-**15. Design review pass có bằng operating assurance pass không?**  
-Không. Design pass chứng minh kiến trúc đề xuất hợp lý trong scope; runtime cần triển khai, test và evidence đúng môi trường/phiên bản.
+**15. Does a design review pass equal an operating assurance pass?**  
+No. Design pass proves the proposed architecture is sound within scope; runtime demands deployment, testing, and evidence for the exact environment/version.
 
-**16. Khi nào được hạ current residual risk?**  
-Khi controls đã có hiệu lực và được kiểm chứng bằng evidence phù hợp, sau đó risk owner/cấp có thẩm quyền đánh giá. Merge PR hoặc tạo policy mới chưa đủ.
+**16. When may current residual risk be lowered?**  
+Only when controls take effect and are verified by valid evidence, followed by risk-owner/authority evaluation. Merging PRs or drafting policies is insufficient.
 
-**17. Nếu một log source chưa có quyền kiểm tra, nên ghi N/A không?**  
-Không. Ghi Unknown/Unverified, owner, deadline và risk/compensating control nếu cần.
+**17. If a log source lacks visibility for inspection, should it be marked N/A?**  
+No. Mark Unknown/Unverified with owner, deadline, and risk/compensating controls if needed.
 
-**18. Điều gì phải kích hoạt review lại logging design?**  
-Đường dữ liệu/API mới, đổi schema/SDK/collector/provider, thay IAM/retention, phát hiện secret leak, outage, incident hoặc thay các yêu cầu liên quan.
+**18. What must trigger re-reviewing a logging design?**  
+New data paths/APIs, schema/SDK/collector/provider swaps, IAM/retention edits, secret leaks, outages, incidents, or changed obligations.
 
-## 32. Tổng kết
+## 32. Summary
 
-**Review logging là đánh giá kiến trúc và thiết kế các nguồn ghi log, luồng vận chuyển, nơi lưu, quyền, bảo vệ dữ liệu và khả năng sử dụng log như bằng chứng.** Nó không chỉ hỏi “có log hay không” mà chất vấn **event có đúng ngữ nghĩa, actor/tenant/resource có nguồn đáng tin, secrets có bị lộ, có log injection/forging, critical event có bị mất khi lỗi, log có thể bị sửa/xóa, có được tìm lại đúng thời hạn và chuyển thành phát hiện/ứng phó hay không**.
+**Logging review evaluates the architecture and design of log sources, transport flows, storage, access permissions, data protection, and usability as evidence.** It asks not merely "are there logs?" but challenges **whether events carry accurate semantics, whether actors/tenants/resources have trusted origins, whether secrets leak, whether log injection/forging is prevented, whether critical events survive failures, whether logs resist tampering/deletion, and whether they can be retrieved on time and turned into detection/response**.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chuỗi đảm bảo cần nối **asset/flow inventory → threat model → logging requirements → event catalog → security design review/ADR → controls và implementation → positive/negative/failure tests → provenance & runtime evidence → findings/remediation/retest → residual risk → authorized decision → continuous assurance**. Chỉ khi phân biệt rõ **đã thiết kế, đã triển khai và đã được chứng minh hoạt động trong phạm vi nào**, tổ chức mới có thể đưa ra kết luận bảo mật logging trung thực, có thể kiểm tra lại và hữu ích cho phát triển lẫn vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, the assurance chain connects **asset/flow inventories → threat models → logging requirements → event catalogs → security design reviews/ADRs → controls and implementation → positive/negative/failure tests → provenance & runtime evidence → findings/remediation/retests → residual risks → authorized decisions → continuous assurance**. Only by separating **what is designed, what is implemented, and what is proven operating within defined scope** can organizations produce honest, auditable logging conclusions useful to both engineering and operations.

@@ -1,275 +1,275 @@
-# Phê duyệt thay đổi network policy
+# Network Policy Change Approval
 
-## 1. Tại sao thay đổi chính sách mạng phải được phê duyệt?
+## 1. Why Must Network Policy Changes Be Approved?
 
-Trong môi trường vận hành, một quy tắc firewall mới, ACL trên router, quyền truy cập qua VPN, security group trên cloud, chính sách DNS hay NetworkPolicy trong Kubernetes đều có thể thay đổi **ai được phép liên lạc với tài sản nào, bằng giao thức nào và trong điều kiện gì**. Thao tác tưởng nhỏ, chẳng hạn mở TCP/5432 để sửa lỗi kết nối database, có thể vô tình cấp quyền từ một VLAN người dùng tới hệ thống dữ liệu nhạy cảm. Ngược lại, một quy tắc chặn thiếu kiểm chứng có thể làm ngừng dịch vụ sản xuất hoặc cắt mất đường quản trị thiết bị.
+In an operational environment, a new firewall rule, router ACL, VPN access grant, cloud security group, DNS policy, or Kubernetes NetworkPolicy can alter **who is permitted to communicate with which asset, over which protocol, and under what conditions**. A seemingly minor change, such as opening TCP/5432 to troubleshoot a database connection, can accidentally expose sensitive data systems to a user VLAN. Conversely, an unverified deny rule can take down production services or lock out device management access.
 
-**Phê duyệt thay đổi network policy** là quy trình đánh giá nhu cầu, phạm vi truy cập, rủi ro an ninh, ảnh hưởng vận hành, cách xác minh và phương án khôi phục trước khi một thay đổi trở thành cấu hình có hiệu lực. Phê duyệt cũng xác định **ai chịu trách nhiệm ra quyết định**, căn cứ quyết định và trường hợp nào phải xem xét lại.
+**Network policy change approval** is the process of evaluating business need, access scope, security risk, operational impact, verification methods, and recovery plans before a change becomes active configuration. Approval also establishes **who is accountable for the decision**, the basis for that decision, and when it must be revisited.
 
-Bài học thuộc chương **Quản trị vận hành mạng an toàn** của module **SECURITY_NETWORK_SECURITY**. Nội dung áp dụng cho các lớp phòng vệ mạng như phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, Wi-Fi và cloud. Một chính sách mạng an toàn cần được thiết kế theo mô hình đe dọa, kiểm thử trên lưu lượng thực tế, giám sát sau triển khai và quản trị liên tục.
+This lesson belongs to the **Secure Network Operations Governance** chapter of the **SECURITY_NETWORK_SECURITY** module. Its concepts apply across network defense layers including segmentation, firewalls, VPN, IDS/IPS, connection authentication, DNS, Wi-Fi, and cloud. A secure network policy must be designed against a threat model, tested on real traffic, monitored post-deployment, and continuously governed.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện thay đổi nào cần kiểm soát và mức phê duyệt tương ứng.
-2. Viết một phiếu yêu cầu thay đổi (*change request*) đủ thông tin để người khác thẩm định.
-3. Đánh giá tác động về quyền truy cập, dữ liệu, phân đoạn, tính sẵn sàng và khả năng khôi phục.
-4. Phân biệt người đề xuất, chủ sở hữu nghiệp vụ, người thẩm định bảo mật, người chấp thuận và người triển khai.
-5. Thiết kế phép thử **allow** và **deny**, kế hoạch rollback, kiểm soát cửa sổ thay đổi và xử lý ngoại lệ khẩn cấp.
-6. Duy trì bằng chứng, vòng đời ngoại lệ và cơ chế phát hiện *policy drift* sau khi đóng thay đổi.
+1. Identify which changes require control and their corresponding approval tiers.
+2. Write a *change request* containing enough detail for independent evaluation.
+3. Assess impacts across access privileges, data sensitivity, segmentation, availability, and recoverability.
+4. Distinguish the requester, business owner, security reviewer, approver, and implementer.
+5. Design **allow** and **deny** tests, rollback plans, change-window controls, and emergency exception handling.
+6. Maintain evidence, exception lifecycles, and *policy drift* detection after closing a change.
 
-## 2. Network policy bao gồm những gì?
+## 2. What Does Network Policy Encompass?
 
-Ở đây, **network policy** là tập quy tắc kiểm soát đường truyền, quyền truy cập hoặc biện pháp bảo vệ trên mạng. Một chính sách có thể được thực thi tại nhiều lớp và trên nhiều thiết bị.
+Here, **network policy** is the set of rules controlling traffic paths, access rights, or protective measures across the network. A policy may be enforced across multiple layers and platforms.
 
-| Loại thay đổi | Ví dụ | Rủi ro khi phê duyệt thiếu |
+| Change Type | Example | Risk When Approval Is Inadequate |
 |---|---|---|
-| **Firewall / router ACL** | Cho phép subnet A kết nối server B qua TCP/443; chỉnh rule thứ tự | Mở đường vượt phân đoạn; shadow rule; chặn luồng thiết yếu |
-| **Segmentation / microsegmentation** | Thay nhóm workload được trao đổi với database | Mở lateral movement hoặc làm đứt dependency |
-| **VPN / remote access** | Bổ sung route, nhóm người dùng, split tunnel, quyền truy cập | Mở rộng phạm vi truy cập từ xa hoặc bỏ qua xác thực bắt buộc |
-| **NAC / 802.1X / Wi-Fi** | Gán VLAN, ACL cho thiết bị theo vai trò hoặc nhóm người dùng | Thiết bị chưa được xác thực truy cập vùng tin cậy |
-| **Security group / NSG / NACL** | Sửa inbound/outbound rule trên cloud | Công khai port quản trị; vô tình mở cả IPv4/IPv6 |
-| **DNS / proxy / egress** | Cho client dùng resolver khác, cho phép truy cập domain mới | Rò rỉ truy vấn nội bộ; vượt DNS filtering; cho egress không kiểm soát |
-| **IDS/IPS / WAF** | Bật/tắt rule kiểm tra, đưa một nguồn vào exception | Bỏ sót khai thác; chặn nhầm traffic hợp lệ |
-| **Load balancer / ingress** | Public listener mới, thay mTLS/TLS và backend routing | Expose dịch vụ chưa được phép hoặc chuyển tới sai backend |
-| **Kubernetes NetworkPolicy** | Cho phép pod nhóm A gọi service B | Policy không có hiệu lực như kỳ vọng, phụ thuộc CNI và namespace |
-| **Routing / NAT / peering** | Chuyển next hop, thêm route VPC, DNAT dịch vụ | Luồng đi vòng enforcement hoặc sai đường trả về |
+| **Firewall / router ACL** | Allow subnet A to reach server B on TCP/443; reorder rules | Cross-segmentation bypass; shadowed rules; blocking critical flows |
+| **Segmentation / microsegmentation** | Modify workload groups allowed to talk to databases | Enables lateral movement or breaks dependencies |
+| **VPN / remote access** | Add routes, user groups, split tunneling, access rights | Expands remote access scope or bypasses required authentication |
+| **NAC / 802.1X / Wi-Fi** | Assign VLANs or ACLs by device role or user group | Unauthenticated devices enter trusted zones |
+| **Security group / NSG / NACL** | Modify cloud inbound/outbound rules | Exposes management ports; accidentally opens both IPv4/IPv6 |
+| **DNS / proxy / egress** | Let clients use another resolver; allow new external domains | Internal query leakage; bypassing DNS filtering; uncontrolled egress |
+| **IDS/IPS / WAF** | Enable/disable inspection rules; add a source exception | Misses real exploits; falsely blocks legitimate traffic |
+| **Load balancer / ingress** | New public listener; alter mTLS/TLS and backend routing | Exposes unapproved services or routes to wrong backends |
+| **Kubernetes NetworkPolicy** | Allow pod group A to call service B | Policy fails to take effect as expected, depending on CNI and namespace |
+| **Routing / NAT / peering** | Shift next hop, add VPC routes, DNAT a service | Traffic bypasses enforcement points or breaks return paths |
 
-**Quy tắc mạng đang tồn tại** và **đề xuất thay đổi quy tắc** là hai dữ liệu khác nhau. Người phê duyệt cần thấy chính xác *trước → sau*: chính sách nào bị sửa/xóa, rule nào thêm, thứ tự ưu tiên, phạm vi ảnh hưởng và điều kiện hết hạn.
+**Existing network rules** and **proposed rule changes** are two separate datasets. Approvers must see the exact *before → after* delta: which policies are modified or deleted, which rules are added, priority ordering, blast radius, and expiration terms.
 
-Một yêu cầu “mở port 443” là chưa đủ: TCP/443 có thể là web public, API quản trị hoặc HTTPS tới một dịch vụ nội bộ; phạm vi, danh tính và mục đích mới quyết định rủi ro.
+A request to “open port 443” is insufficient: TCP/443 could serve public web traffic, an administrative API, or internal HTTPS; scope, identity, and purpose determine the risk.
 
-## 3. Nguyên tắc phê duyệt
+## 3. Approval Principles
 
-### 3.1. Quyền tối thiểu và nhu cầu có chủ sở hữu
+### 3.1. Least Privilege and Owned Need
 
-Mỗi thay đổi phải có **mục đích hợp lệ**, **owner nghiệp vụ**, **owner kỹ thuật**, điểm thực thi cụ thể và phạm vi nhỏ nhất cần thiết. Không cấp một subnet /16 khi chỉ hai máy ứng dụng cần quyền; không cho phép mọi port khi chỉ TCP/8443 cần thiết. Quyền được cấp nên cụ thể theo:
+Every change must have a **valid purpose**, **business owner**, **technical owner**, specific enforcement point, and minimal required scope. Do not grant an entire `/16` subnet when only two application servers need access; do not permit all ports when only TCP/8443 is needed. Access should be specified precisely across:
 
-- Nguồn: host, IP/CIDR, nhóm danh tính, service account, tag hoặc workload identity.
-- Đích: tài sản/ứng dụng, địa chỉ, VLAN/zone, resource ID hoặc service.
-- Chiều kết nối, protocol, port, SNI/FQDN, API/path nếu sản phẩm hỗ trợ ràng buộc.
-- Môi trường: dev/staging/prod, region, VPC/VNet, namespace, đường VPN, management zone.
-- Thời gian: thường xuyên hay tạm thời, ngày hết hạn, điều kiện gia hạn.
-- Lớp bảo vệ bổ sung: TLS/mTLS, MFA, bastion, logging, IDS/IPS, WAF, rate limiting.
+- Source: host, IP/CIDR, identity group, service account, tag, or workload identity.
+- Destination: asset/application, address, VLAN/zone, resource ID, or service.
+- Direction, protocol, port, and SNI/FQDN or API/path where supported by the product.
+- Environment: dev/staging/prod, region, VPC/VNet, namespace, VPN path, management zone.
+- Duration: permanent or temporary, expiration date, renewal conditions.
+- Additional safeguards: TLS/mTLS, MFA, bastion, logging, IDS/IPS, WAF, rate limiting.
 
-Phê duyệt một **luồng cần thiết** không đồng nghĩa cho phép hạ mức xác thực hoặc tắt lớp giám sát để luồng đó hoạt động.
+Approving a **required business flow** does not authorize lowering authentication strength or disabling monitoring to make that flow work.
 
-### 3.2. Mặc định từ chối và ngoại lệ có giới hạn
+### 3.2. Default Deny and Bounded Exceptions
 
-**Default deny** thường là điểm xuất phát phù hợp ở biên nhạy cảm: chỉ mở các luồng đã được phê duyệt. Với hệ thống cũ có chính sách mặc định khác, phải lập kế hoạch chuyển đổi theo giai đoạn để không cắt phụ thuộc ngoài dự kiến.
+**Default deny** is usually the right starting point at sensitive boundaries: permit only explicitly approved flows. For legacy environments with different defaults, build a phased migration plan to avoid breaking unexpected dependencies.
 
-Ngoại lệ tạm thời phải có mục đích, owner, phạm vi, ngày hết hạn, biện pháp bù đắp và mốc đánh giá lại. Một exception không có thời hạn thường biến thành quyền tồn tại vô thời hạn dù nhu cầu ban đầu đã kết thúc.
+Temporary exceptions must document purpose, owner, scope, expiration date, compensating controls, and re-evaluation date. An unbounded exception routinely turns into permanent access long after the original need ends.
 
-### 3.3. Tách trách nhiệm và quản trị theo rủi ro
+### 3.3. Segregation of Duties and Risk-Based Governance
 
-Người yêu cầu thay đổi không nên là người duy nhất phê duyệt chính yêu cầu đó. Với thay đổi rủi ro cao, cần ít nhất đánh giá độc lập của bên chịu trách nhiệm bảo mật và chủ sở hữu dịch vụ. Ở nhóm nhỏ có thể không đủ vai trò tách biệt hoàn toàn; khi đó cần **người kiểm tra độc lập**, log không thể sửa tùy ý và xét duyệt sau triển khai.
+The requester should not be the sole approver of their own request. High-risk changes require at least an independent review by security and the service owner. In small teams where full role separation is impractical, use **independent peer review**, tamper-resistant logs, and post-implementation review.
 
-Việc phê duyệt **chấp nhận rủi ro** khác với **xác nhận kỹ thuật có thể triển khai**. Ví dụ security reviewer xác minh phạm vi được giới hạn; owner nghiệp vụ chấp nhận thời gian gián đoạn; network engineer xác minh routing/NAT; người có thẩm quyền mới cho phép triển khai vào sản xuất.
+Approving **risk acceptance** differs from **confirming technical readiness to deploy**. For example, a security reviewer confirms least-privilege scope; the business owner accepts maintenance disruption; the network engineer confirms routing/NAT; and the change authority authorizes production deployment.
 
-### 3.4. Phê duyệt phải gắn với đúng phiên bản cấu hình
+### 3.4. Approval Must Bind to Exact Configuration Version
 
-Một yêu cầu được chấp thuận cho rule A không tự động có hiệu lực nếu người triển khai thay thành A + một rule khác. Với IaC hoặc thiết bị có candidate config, lưu commit/revision/hash và diff đã phê duyệt. Nếu diff sau phê duyệt thay đổi về nguồn, đích, hành động hoặc tác động, phải **đánh giá/phê duyệt lại** theo ngưỡng của tổ chức.
+Approval for rule A does not carry over if the implementer changes it to A plus another rule. With IaC or candidate configurations, record the approved commit/revision/hash and diff. If the diff changes post-approval in source, destination, action, or impact, **re-assessment and re-approval** are required per organizational thresholds.
 
-## 4. Phân loại thay đổi để chọn luồng phê duyệt
+## 4. Categorizing Changes to Select Approval Flows
 
-Tên và ngưỡng thay đổi do tổ chức quy định; mô hình dưới đây là ví dụ thực hành.
+Change labels and thresholds are defined by each organization; the model below is a practical example.
 
-| Loại thay đổi | Điều kiện điển hình | Cách phê duyệt |
+| Change Type | Typical Conditions | Approval Method |
 |---|---|---|
-| **Standard (đã chuẩn hóa)** | Lặp lại, ít rủi ro, mẫu được kiểm chứng, điều kiện và rollback cố định | Phê duyệt trước cho **đúng mẫu**; mỗi lần thực thi vẫn ghi ticket và bằng chứng |
-| **Normal – thấp/trung bình** | Quyền mới có phạm vi nhỏ, hệ thống không nhạy cảm, tác động đã hiểu | Owner ứng dụng + người thẩm định kỹ thuật/bảo mật theo policy |
-| **Normal – cao** | Internet-facing, quản trị, sản xuất quan trọng, thay đổi phân đoạn, ảnh hưởng nhiều hệ thống | Security owner, chủ dịch vụ và change authority/CAB theo quy chế |
-| **Emergency** | Khai thác đang diễn ra hoặc sự cố cần chặn/khôi phục khẩn | Thẩm quyền khẩn cấp được ủy quyền; giới hạn phạm vi, ghi nhận ngay và rà soát sau |
-| **Exception / risk acceptance** | Yêu cầu vượt chuẩn như mở quyền rộng hơn baseline | Thẩm định rủi ro, thời hạn, kiểm soát bù đắp và chấp thuận của người có thẩm quyền chịu rủi ro |
+| **Standard (pre-approved)** | Repeatable, low-risk, proven pattern, fixed conditions and rollback | Pre-approved for the **exact template**; each execution still records a ticket and evidence |
+| **Normal – low/medium** | New narrow-scope access, non-sensitive systems, well-understood impact | Application owner + technical/security reviewer per policy |
+| **Normal – high** | Internet-facing, management plane, critical production, segmentation shifts, multi-system impact | Security owner, service owner, and change authority/CAB per governance rules |
+| **Emergency** | Active exploitation or outage requiring urgent block/restoration | Delegated emergency authority; bounded scope, immediate logging, and post-review |
+| **Exception / risk acceptance** | Request exceeding baselines (e.g., broader scope than standard) | Risk assessment, expiration, compensating controls, and sign-off from authorized risk owner |
 
-Một thay đổi có thể **rủi ro bảo mật thấp** nhưng **rủi ro vận hành cao**. Chặn subnet bị tấn công có thể giảm nguy cơ xâm nhập, nhưng ảnh hưởng tới hệ thống thanh toán nếu cùng dải IP. Hai khía cạnh phải được đánh giá riêng.
+A change can carry **low security risk** yet **high operational risk**. Blocking an abused subnet reduces intrusion risk, but could disrupt payment systems if they share that IP block. Both dimensions must be assessed separately.
 
-Không tự động coi thay đổi rollback là vô hại: khôi phục cấu hình cũ có thể mở lại lỗ hổng đã được bịt hoặc phá lệch trạng thái giữa các node HA.
+Never assume a rollback is inherently harmless: restoring an old configuration can reopen a patched vulnerability or cause state divergence across HA nodes.
 
-## 5. Thông tin tối thiểu trong phiếu yêu cầu
+## 5. Minimum Information in a Change Request
 
-### 5.1. Thông tin nghiệp vụ và hệ thống
+### 5.1. Business and System Context
 
-Phiếu nên trả lời: **Tại sao cần thay đổi? Ai cần quyền nào? Khi nào? Trong bao lâu?** Đồng thời ghi:
+The request should answer: **Why is the change needed? Who needs which access? When? For how long?** Record:
 
-1. ID ticket, người đề xuất, owner dịch vụ, môi trường và khung triển khai.
-2. Mục tiêu nghiệp vụ, lý do không dùng phương án ít quyền hơn.
-3. Tài sản nguồn/đích và định danh ổn định: IP/CIDR, hostname, CMDB ID, cloud resource ID, tag, namespace, nhóm quyền.
-4. Giao thức, port, chiều kết nối, vùng mạng, address family IPv4/IPv6.
-5. Policy/rule hiện tại, diff đề xuất, vị trí chèn và thiết bị/zone thực thi.
-6. Ảnh hưởng dự kiến tới ứng dụng, backup, giám sát, DNS, VPN, người dùng và đối tác.
-7. Đánh giá rủi ro, biện pháp giảm thiểu, thẩm định bảo mật, chủ sở hữu chấp nhận rủi ro còn lại.
-8. Kế hoạch triển khai, phép thử chức năng và bảo mật, điều kiện dừng, rollback.
-9. Danh sách phê duyệt, trạng thái, ngày hết hạn, bằng chứng thực thi và review sau triển khai.
+1. Ticket ID, requester, service owner, environment, and deployment window.
+2. Business objective and why a lower-privilege option cannot be used.
+3. Source/destination assets and stable identifiers: IP/CIDR, hostname, CMDB ID, cloud resource ID, tag, namespace, privilege group.
+4. Protocol, port, direction, network zone, IPv4/IPv6 address family.
+5. Current policy/rules, proposed diff, insertion order, and target enforcement devices/zones.
+6. Expected impact on applications, backups, monitoring, DNS, VPN, users, and partners.
+7. Risk assessment, mitigations, security review, and owner accepting residual risk.
+8. Implementation plan, functional and security tests, stop conditions, and rollback.
+9. Approvers list, status, expiration date, execution evidence, and post-implementation review.
 
-### 5.2. Bảng luồng dạng có cấu trúc
+### 5.2. Structured Flow Table
 
-| Trường | Ví dụ | Cần lưu ý |
+| Field | Example | Considerations |
 |---|---|---|
-| Source | `app-prod-01`, `10.20.10.21/32` | IP động, NAT, tag và identity có thể làm nguồn thay đổi |
-| Destination | `db-prod-01`, `10.30.40.15/32` | Tài sản thực tế đằng sau VIP, LB hoặc DNAT |
-| Protocol / port | TCP/5432 | TCP/UDP khác nhau; port nguồn tạm thời không phải port đích |
-| Direction | App → DB | Xét cả luồng trả lời và firewall statefulness |
-| Environment / zone | Production App → Production DB | Đảm bảo không vô ý mở dev/guest/Internet |
-| Action | ALLOW | Rule trước đó có DENY/ALLOW khác hay bị shadow không? |
-| Scope / identity | Hai instance app đã đăng ký | Nhóm lớn có thể tự thêm thành viên ngoài ý muốn |
-| Validity | 30 ngày hoặc lâu dài có review | Tạm thời nên có auto-expiry khả thi |
-| Evidence | Ticket, sơ đồ, traffic log, dependency | Log có thể chứa thông tin nhạy cảm; lưu theo quyền |
-| Rollback | Xóa đúng rule hoặc revert commit | Không phá các thay đổi độc lập đến sau |
+| Source | `app-prod-01`, `10.20.10.21/32` | Dynamic IPs, NAT, tags, and identities can alter observed sources |
+| Destination | `db-prod-01`, `10.30.40.15/32` | Real backend assets behind VIPs, LBs, or DNAT |
+| Protocol / port | TCP/5432 | TCP and UDP differ; ephemeral source ports are not destination ports |
+| Direction | App → DB | Account for return traffic and firewall statefulness |
+| Environment / zone | Production App → Production DB | Prevent accidental exposure to dev, guest, or Internet |
+| Action | ALLOW | Check prior DENY/ALLOW rules and shadowing |
+| Scope / identity | Two registered app instances | Broad groups may silently admit unintended members |
+| Validity | 30 days or permanent with review | Temporary rules should have feasible auto-expiry |
+| Evidence | Ticket, diagram, traffic logs, dependencies | Logs may hold sensitive details; store with proper access control |
+| Rollback | Remove exact rule or revert commit | Do not overwrite independent subsequent changes |
 
-Với NAT, proxy, load balancer, IPv6, cloud tag hoặc Kubernetes, một địa chỉ IP không đủ để xác định định danh và vị trí thực thi. Phải mô tả **trước/sau NAT** và nơi rule được áp dụng. FQDN rule nếu có thể không đồng nhất với URL path hoặc mTLS identity.
+With NAT, proxies, load balancers, IPv6, cloud tags, or Kubernetes, a bare IP address does not establish identity or enforcement placement. Document **pre-NAT and post-NAT** values and where rules execute. FQDN rules may not align with URL paths or mTLS identities.
 
-## 6. Thẩm định rủi ro trước phê duyệt
+## 6. Pre-Approval Risk Assessment
 
-### 6.1. Các chiều đánh giá
+### 6.1. Evaluation Dimensions
 
-| Chiều rủi ro | Câu hỏi | Tín hiệu nâng mức |
+| Risk Dimension | Question | Escalation Signals |
 |---|---|---|
-| **Độ nhạy tài sản** | Đích là database, IAM/AD, backup, control plane, production không? | Tài khoản đặc quyền, dữ liệu nhạy cảm, dịch vụ lõi |
-| **Mức mở rộng truy cập** | Quyền tăng từ một máy tới /24, /16 hoặc Internet? | `0.0.0.0/0`, `::/0`, `any`, broad port range |
-| **Biên tin cậy** | Có vượt Internet ↔ internal, user ↔ server, dev ↔ prod, guest ↔ management không? | Bỏ qua firewall/segmentation, expose management plane |
-| **Biện pháp kiểm soát** | Có TLS, MFA, bastion, authorization, WAF/IPS, logging không? | Đề nghị tắt kiểm soát hoặc giảm audit |
-| **Phụ thuộc vận hành** | Chặn/mở có thể làm gián đoạn những dịch vụ nào? | Shared infrastructure, HA, failover, DR, routing lõi |
-| **Khả năng kiểm chứng** | Có lab, traffic baseline, cả positive và negative test? | Thiếu telemetry, không biết nguồn, không có rollback |
-| **Thời gian và ngoại lệ** | Quyền tạm thời hay lâu dài; ai sẽ đóng? | Không có hạn, không có owner |
-| **Tác động khi bị lạm dụng** | Nếu tài khoản/host nguồn bị chiếm, kẻ tấn công tới được đâu? | Lateral movement vào vùng dữ liệu/identity nhạy cảm |
+| **Asset sensitivity** | Is the target a database, IAM/AD, backup, control plane, or production system? | Privileged accounts, sensitive data, core services |
+| **Access expansion** | Does access grow from one host to a `/24`, `/16`, or the Internet? | `0.0.0.0/0`, `::/0`, `any`, broad port ranges |
+| **Trust boundaries** | Does it cross Internet ↔ internal, user ↔ server, dev ↔ prod, or guest ↔ management? | Bypassing firewalls/segmentation, exposing management plane |
+| **Controls** | Are TLS, MFA, bastion, authorization, WAF/IPS, and logging present? | Requests to disable controls or reduce auditing |
+| **Operational dependencies** | Which services could break from blocking or opening? | Shared infrastructure, HA, failover, DR, core routing |
+| **Verifiability** | Are labs, traffic baselines, and positive/negative tests available? | Missing telemetry, unknown sources, no rollback |
+| **Duration & exceptions** | Temporary or permanent; who closes it? | No expiration, no owner |
+| **Abuse impact** | If the source host/account is compromised, what can an attacker reach? | Lateral movement into sensitive data or identity zones |
 
-Có thể lập hai mức riêng: **rủi ro bảo mật** (ví dụ thấp/trung bình/cao) và **rủi ro gián đoạn** (thấp/trung bình/cao). Sau đó áp dụng ma trận phê duyệt của tổ chức, không dùng một điểm số giả chính xác để thay cho suy xét kỹ thuật.
+Security risk (e.g., low/medium/high) and disruption risk (low/medium/high) can be rated separately, then routed through the organization's approval matrix instead of using a pseudo-precise single numeric score as a substitute for engineering judgment.
 
-### 6.2. Bộ câu hỏi của security reviewer
+### 6.2. Security Reviewer Checklist of Questions
 
-- Có thể thực hiện bằng **service identity, private endpoint, bastion hoặc proxy** thay vì mở IP/port rộng không?
-- Nguồn/đích đã được định danh đúng vai trò, cùng môi trường và chủ sở hữu chưa?
-- Quy tắc mới có phá **deny boundary** đang bảo vệ database, management plane hoặc guest không?
-- Đường đi qua HA/failover, VPN, NAT, IPv6, cloud peering có còn cùng policy không?
-- Có rule cũ bị shadow, duplicate, object group quá rộng hoặc quyền kế thừa ngoài dự kiến không?
-- Cơ chế ghi log, phát hiện và kiểm soát truy cập ở lớp ứng dụng có đủ không?
-- Có phương án hết hạn và rà soát định kỳ cho quyền cấp lâu dài không?
+- Can **service identity, private endpoints, bastions, or proxies** meet the need instead of opening broad IPs/ports?
+- Are source and destination accurately identified by role, environment, and owner?
+- Does the new rule violate any **deny boundary** protecting databases, management planes, or guest networks?
+- Do HA/failover, VPN, NAT, IPv6, and cloud peering paths maintain equivalent policy?
+- Are there shadowed, duplicate, or overly broad object groups, or unintended inherited permissions?
+- Are logging, detection, and application-layer access controls sufficient?
+- Are expiration and periodic review schedules established for long-lived grants?
 
-### 6.3. Minh họa đánh giá một đề xuất
+### 6.3. Illustrating Review of a Proposal
 
-Yêu cầu ban đầu: “Mở TCP/5432 từ toàn bộ `10.20.0.0/16` vào DB sản xuất cho dễ kết nối”.
+Initial request: “Open TCP/5432 from all of `10.20.0.0/16` to production DB for easy connectivity.”
 
-Thẩm định cho thấy chỉ `10.20.10.21` và `10.20.10.22` thuộc nhóm ứng dụng hợp lệ cần kết nối. Đề xuất được chỉnh thành hai nguồn `/32`, một đích DB và một port TCP/5432, kèm tài khoản database có quyền tối thiểu và logging.
+Review shows only `10.20.10.21` and `10.20.10.22` belong to the authorized application cluster. The proposal is narrowed to two `/32` sources, one DB destination, and TCP/5432, paired with a least-privilege database account and logging.
 
-**Thay đổi phạm vi cấp quyền** là nội dung quyết định quan trọng của phê duyệt. Sự đồng ý với bản yêu cầu rộng **không** được tự động chuyển thành quyền triển khai mọi rule tương tự về sau.
+**Modifying the scope of granted access** is a vital output of approval. Agreeing to an overly broad request does **not** set precedent to deploy similar rules later.
 
-## 7. Vai trò và quyền hạn: ai phê duyệt điều gì?
+## 7. Roles and Authority: Who Approves What?
 
-| Vai trò | Trách nhiệm chính | Ranh giới thẩm quyền |
+| Role | Primary Responsibility | Authority Boundary |
 |---|---|---|
-| **Requester** | Mô tả nhu cầu, cung cấp thông tin và kết quả kiểm thử nghiệp vụ | Không tự phê duyệt rủi ro của chính mình khi chính sách yêu cầu kiểm tra độc lập |
-| **Application / Business Owner** | Xác thực nhu cầu, lịch tác động, chấp nhận hậu quả kinh doanh | Không thay thế đánh giá điều kiện bảo mật |
-| **Network / Platform Engineer** | Phân tích route, NAT, ACL, phụ thuộc, tính khả thi và rollback | Triển khai theo cấu hình đã được chấp thuận |
-| **Security Reviewer / Security Owner** | Kiểm tra least privilege, segmentation, threat model, control bù đắp và log | Phê duyệt kỹ thuật bảo mật hoặc đề xuất từ chối/escalate |
-| **Change Manager / CAB** | Điều phối thời điểm, xung đột thay đổi, thẩm quyền production theo cấp | Không mặc định là người duy nhất chấp thuận rủi ro an ninh |
-| **Implementer** | Áp cấu hình đã phê duyệt, ghi log và kết quả, rollback khi cần | Không mở rộng scope ngoài change record |
-| **Independent Validator** | Xác minh positive/negative tests và policy thực tế sau triển khai | Cung cấp bằng chứng, báo lỗi và không phê duyệt nếu điều kiện sai |
-| **Incident Commander / Emergency Authority** | Ra quyết định giới hạn thời gian khi cần xử lý sự cố khẩn | Ghi nhận lý do khẩn, kiểm soát bù đắp và hậu kiểm |
-| **Auditor / Governance** | Kiểm tra lịch sử, phân quyền, ngoại lệ, bằng chứng và chỉ số tuân thủ | Theo dõi độc lập; không nhất thiết trực tiếp triển khai |
+| **Requester** | Describes need, provides details and business test results | Cannot self-approve own risk when policy requires independent review |
+| **Application / Business Owner** | Validates business need, schedule, and business impact acceptance | Does not replace security control assessment |
+| **Network / Platform Engineer** | Analyzes routing, NAT, ACLs, dependencies, feasibility, and rollback | Implements according to approved configuration |
+| **Security Reviewer / Security Owner** | Verifies least privilege, segmentation, threat model, compensating controls, and logging | Grants security technical approval or recommends rejection/escalation |
+| **Change Manager / CAB** | Coordinates timing, change conflicts, and tiered production authority | Not by default the sole acceptor of security risk |
+| **Implementer** | Applies approved configuration, logs outcomes, rolls back if needed | Cannot expand scope beyond the change record |
+| **Independent Validator** | Verifies positive/negative tests and actual policy post-deployment | Supplies evidence, reports defects, blocks closure if criteria fail |
+| **Incident Commander / Emergency Authority** | Makes time-bounded decisions during urgent incidents | Records emergency rationale, compensating controls, and post-review |
+| **Auditor / Governance** | Audits history, authorization, exceptions, evidence, and compliance metrics | Independent oversight; does not typically implement directly |
 
-**RACI** có thể định nghĩa theo môi trường; một người có thể giữ nhiều vai trò trong nhóm nhỏ nếu có kiểm soát bù đắp. Trước khi tạo rule trên production, cần xác định ai có quyền **phê duyệt nghiệp vụ**, **phê duyệt bảo mật**, **cho phép thực thi** và **xác nhận hậu kiểm**.
+**RACI** can be tailored by environment; one person may hold multiple roles in a small team with compensating controls. Before deploying rules to production, establish who holds **business approval**, **security approval**, **execution authorization**, and **post-implementation sign-off**.
 
-## 8. Quy trình phê duyệt tiêu chuẩn
+## 8. Standard Approval Workflow
 
 ~~~mermaid
 flowchart TD
-  A["Tạo change request và mô tả luồng cần mở/chặn"] --> B["Xác minh owner, asset, policy hiện tại và diff đề xuất"]
-  B --> C{"Thông tin đủ và nhu cầu hợp lệ?"}
-  C -->|Không| D["Trả lại yêu cầu để bổ sung hoặc hủy"]
-  C -->|Có| E["Đánh giá bảo mật, tác động vận hành, các phương án ít quyền"]
-  E --> F{"Có ngoại lệ hoặc rủi ro cao?"}
-  F -->|Có| G["Security owner, business risk owner, change authority theo policy"]
-  F -->|Không| H["Phê duyệt theo cấp standard/normal"]
-  G --> I{"Được chấp thuận đúng scope?"}
+  A["Create change request and describe flow to open/block"] --> B["Verify owner, assets, current policy, and proposed diff"]
+  B --> C{"Complete info and valid business need?"}
+  C -->|No| D["Return request for clarification or cancel"]
+  C -->|Yes| E["Assess security, operational impact, least-privilege options"]
+  E --> F{"Exception or high risk?"}
+  F -->|Yes| G["Security owner, business risk owner, change authority per policy"]
+  F -->|No| H["Approve per standard/normal tier"]
+  G --> I{"Approved at exact scope?"}
   H --> I
-  I -->|Không| J["Từ chối hoặc chỉnh lại diff và đánh giá lại"]
+  I -->|No| J["Reject or revise diff and re-evaluate"]
   J --> B
-  I -->|Có| K["Chốt phiên bản config, change window, rollback và test plan"]
-  K --> L["Triển khai canary hoặc maintenance window có giám sát"]
-  L --> M["Kiểm thử allow + deny, identity, logging, failover"]
-  M --> N{"Đạt tiêu chí và đúng approved diff?"}
-  N -->|Không| O["Dừng, rollback hoặc xử lý theo runbook"]
-  N -->|Có| P["Lưu bằng chứng, cập nhật inventory, đóng change"]
-  O --> Q["Ghi sự cố và đánh giá lại trước triển khai tiếp"]
+  I -->|Yes| K["Lock config version, change window, rollback, and test plan"]
+  K --> L["Monitored canary or maintenance-window deployment"]
+  L --> M["Run allow + deny, identity, logging, failover tests"]
+  M --> N{"Meets criteria and matches approved diff?"}
+  N -->|No| O["Halt, roll back, or handle per runbook"]
+  N -->|Yes| P["Archive evidence, update inventory, close change"]
+  O --> Q["Log incident and re-evaluate before retrying"]
 ~~~
 
-Các bước chi tiết:
+Detailed steps:
 
-1. **Tiếp nhận:** requester điền mục đích, owner, flow, timeframe và yêu cầu cụ thể. Tạo ID duy nhất, gắn tài sản, môi trường và ticket liên quan.
-2. **Xác minh thực trạng:** network engineer kiểm tra rulebase hiện hành, route/NAT, security group, policy kế thừa, dependency và traffic baseline.
-3. **Đánh giá:** security reviewer và application owner đánh giá độ cần thiết, phương án thay thế ít quyền, tác động khi lạm dụng và tác động gián đoạn.
-4. **Phê duyệt:** cá nhân/nhóm đúng thẩm quyền chấp thuận **phiên bản diff** và điều kiện như expiration, logging, test cases, rollback. Trường hợp từ chối phải ghi lý do.
-5. **Lập lịch và khóa scope:** xác định phiên bản cấu hình, target devices, trình tự, backup, thông báo và điều kiện dừng.
-6. **Triển khai:** áp dụng theo runbook, canary/staging nếu phù hợp. Mọi sửa ngoài scope cần đánh giá lại theo quy trình.
-7. **Kiểm chứng:** đối chiếu policy thực tế với diff đã duyệt; kiểm tra luồng hợp lệ, bị cấm, giám sát, ảnh hưởng dịch vụ và đường dự phòng.
-8. **Đóng thay đổi:** lưu bản ghi phê duyệt, log người thực hiện, thời điểm, kết quả test, rollback nếu có, owner và ngày review/hết hạn.
+1. **Intake:** requester enters purpose, owner, flow, timeframe, and specifics. Assign a unique ID linked to assets, environment, and related tickets.
+2. **Current-state verification:** network engineer inspects the active rulebase, routes/NAT, security groups, inherited policies, dependencies, and traffic baseline.
+3. **Assessment:** security reviewer and application owner evaluate necessity, lower-privilege alternatives, abuse impact, and disruption risk.
+4. **Approval:** authorized individuals/groups sign off on the **specific diff version** and conditions such as expiration, logging, test cases, and rollback. Rejections must record rationale.
+5. **Scheduling and scope lock:** lock configuration version, target devices, sequence, backups, notifications, and stop conditions.
+6. **Implementation:** apply per runbook, using canary/staging where appropriate. Any out-of-scope edits require re-evaluation.
+7. **Verification:** reconcile live policy against the approved diff; test permitted flows, blocked flows, monitoring, service health, and backup paths.
+8. **Closure:** archive approval records, actor logs, timestamps, test outcomes, any rollbacks, owner, and review/expiration dates.
 
-Mỗi bước có thể tự động hóa một phần, nhưng **bằng chứng quyết định** và **thẩm quyền cấp quyền** vẫn phải được bảo đảm.
+Parts of each step can be automated, yet **decision evidence** and **authorization integrity** must always be preserved.
 
-## 9. Kiểm tra kỹ thuật theo lớp thực thi
+## 9. Technical Checks by Enforcement Layer
 
-### 9.1. Firewall, ACL, NAT và định tuyến
+### 9.1. Firewall, ACL, NAT, and Routing
 
-Thẩm định cần xem **effective policy**, không chỉ một rule mới. Một số câu hỏi quan trọng:
+Reviewers must inspect **effective policy**, not just the new rule in isolation. Key questions:
 
-- Rule có được đánh giá theo thứ tự first-match, last-match hay nguyên tắc khác của sản phẩm không?
-- Rule mới có bị rule trước đó che khuất (*shadowing*) hoặc làm thay đổi kết quả của luồng khác không?
-- Object group có đang tham chiếu nhiều host, zone hoặc port hơn dự kiến?
-- Sau DNAT/SNAT, thiết bị thực sự thấy source/destination nào? ACL áp dụng trước hay sau NAT?
-- Phân luồng qua nhiều firewall, route bất đối xứng, HA và đường failover có giữ rule tương đương?
-- Cần stateful return traffic hay có ACL stateless cần rule chiều ngược?
-- Có rule IPv6 tương đương hoặc rò đường IPv6 ngoài dự kiến không?
-- Log các quyết định mới có được gửi đúng nơi, với độ nhạy dữ liệu phù hợp không?
+- Are rules evaluated first-match, last-match, or via another product-specific mechanism?
+- Is the new rule *shadowed* by a preceding rule, or does it alter the verdict of other flows?
+- Does an object group reference more hosts, zones, or ports than intended?
+- After DNAT/SNAT, which source/destination does the device actually inspect? Does the ACL apply pre-NAT or post-NAT?
+- Do multi-firewall paths, asymmetric routing, HA, and failover paths maintain equivalent rules?
+- Is return traffic handled statefully, or do stateless ACLs need reverse rules?
+- Are corresponding IPv6 rules present, or is there an unintended IPv6 path leak?
+- Are new policy decisions logged to the right destination with appropriate data sensitivity?
 
-**“Rule Allow tồn tại” không chứng minh kết nối thực sự được phép**, và **“Rule Deny tồn tại” không chứng minh mọi đường đều bị chặn**. Cần nhìn cấu hình hiệu lực, thứ tự đánh giá và đường đi.
+**“An Allow rule exists” does not prove traffic succeeds**, and **“a Deny rule exists” does not prove every path is blocked**. Inspect effective configuration, evaluation order, and routing paths.
 
-### 9.2. VPN, IAM và chính sách quản trị
+### 9.2. VPN, IAM, and Administrative Policies
 
-Mở network path tới hệ thống nhạy cảm phải đi kèm xác thực/ủy quyền ở nơi phù hợp:
+Opening a network path to sensitive systems must pair with appropriate authentication and authorization:
 
-- Nhóm người dùng VPN nào được route tới subnet nào? Split tunnel, source NAT, DNS và MFA có thay đổi không?
-- API/SSH quản trị có yêu cầu jump host/bastion, xác thực mạnh và audit không?
-- Có ảnh hưởng tới phiên đã xác thực trước đó và chính sách thu hồi phiên không?
-- Với hệ thống identity-aware, có thể dùng danh tính dịch vụ thay cho IP động không?
-- Khi IdP/RADIUS lỗi, chính sách fail-closed/restricted mode còn nguyên không?
+- Which VPN user groups get routed to which subnets? Do split tunneling, source NAT, DNS, or MFA change?
+- Does administrative API/SSH access require a jump host/bastion, strong authentication, and auditing?
+- Are previously authenticated sessions or session revocation policies affected?
+- In identity-aware systems, can service identity replace dynamic IPs?
+- If the IdP/RADIUS fails, do fail-closed or restricted-mode policies remain intact?
 
-### 9.3. DNS, proxy, WAF và IDS/IPS
+### 9.3. DNS, Proxy, WAF, and IDS/IPS
 
-- **DNS:** mở resolver hoặc thay egress DNS có cho phép client bỏ DNS filtering hoặc rò internal domain không? TCP và UDP 53, DoT/DoH quản lý theo chính sách.
-- **Proxy/egress:** FQDN allowlist có dựa vào certificate/SNI, DNS, path hay chỉ IP? CDN/shared IP có làm phạm vi rộng hơn dự kiến?
-- **WAF/IDS/IPS:** ngoại lệ để tránh false positive có chỉ áp dụng đúng path, signature, host, source và thời gian không? Có làm mất giám sát trên toàn bộ ứng dụng không?
-- **Load balancer:** listener, backend group, mTLS/TLS, health check và quyền backend có được quản lý cùng change không?
+- **DNS:** does opening a resolver or changing DNS egress allow clients to bypass DNS filtering or leak internal domains? Manage TCP/UDP 53 and DoT/DoH per policy.
+- **Proxy/egress:** does an FQDN allowlist rely on certificates/SNI, DNS, paths, or raw IPs? Do CDNs or shared IPs widen scope beyond intent?
+- **WAF/IDS/IPS:** are false-positive exceptions scoped strictly by path, signature, host, source, and duration? Do they disable inspection across an entire application?
+- **Load balancer:** are listeners, backend groups, mTLS/TLS, health checks, and backend permissions governed in the same change?
 
-### 9.4. Cloud security groups và Kubernetes
+### 9.4. Cloud Security Groups and Kubernetes
 
-- Security group thường có cách kết hợp rule và statefulness riêng; NACL/NSG hoặc firewall khác có thể có semantics, thứ tự và default khác. Đọc **chính sách áp dụng thực tế của nền tảng** trước khi phê duyệt.
-- `0.0.0.0/0` và `::/0` là hai phạm vi mở riêng; không bỏ qua IPv6.
-- Cloud tag/resource group có thể mở rộng tập workload khi tài nguyên mới được gắn tag; cần owner quản lý lifecycle.
-- Route table, NAT gateway, load balancer, private endpoint và peering có thể đổi đường đi thực tế mà một security group đơn lẻ không thể mô tả.
-- Kubernetes `NetworkPolicy` là tập policy cho pods/namespace và phụ thuộc CNI hỗ trợ enforcement. Một policy allow mới có thể cộng gộp với các policy allow khác. Xóa một allow rule không nhất thiết tạo deny nếu còn rule khác.
-- Khi sửa Ingress/Service, phải xem port publication, TLS, authentication và quyền liên vùng; metadata `containerPort` không tự là firewall rule.
+- Security groups have platform-specific rule aggregation and statefulness; NACLs/NSGs or cloud firewalls differ in semantics, ordering, and defaults. Read **the actual platform's effective policy rules** before approving.
+- `0.0.0.0/0` and `::/0` are distinct open scopes; never overlook IPv6.
+- Cloud tags/resource groups can expand the set of matched workloads whenever new resources receive that tag; assign lifecycle ownership.
+- Route tables, NAT gateways, load balancers, private endpoints, and peering can alter live paths beyond what a single security group shows.
+- Kubernetes `NetworkPolicy` applies by pod/namespace selectors and relies on CNI enforcement. Multiple allow policies combine additively; deleting one allow rule does not necessarily create a deny if another allow rule remains.
+- When modifying Ingress/Services, verify port exposure, TLS, authentication, and cross-zone access; `containerPort` metadata is not itself a firewall rule.
 
-## 10. Phê duyệt bằng Policy as Code và quy trình Git
+## 10. Approvals with Policy as Code and Git Workflows
 
-Với hệ thống có Infrastructure as Code (IaC), firewall automation hoặc cloud API, nên quản lý chính sách dưới dạng **cấu hình có phiên bản**, gắn mã ticket và pull request.
+Where Infrastructure as Code (IaC), firewall automation, or cloud APIs are used, manage policies as **versioned code** tied to tickets and pull requests.
 
-### 10.1. Luồng làm việc tham khảo
+### 10.1. Reference Workflow
 
-1. Requester tạo ticket và mô tả nhu cầu.
-2. Engineer thay policy trên branch riêng, tạo diff và tham chiếu ticket.
-3. Hệ thống CI kiểm tra syntax/schema, format, forbidden broad ranges, expiry, environment guardrails và rule duplication nếu hỗ trợ.
-4. Người thẩm định xem diff thực tế, test plan, ảnh hưởng và phê duyệt đúng commit.
-5. Pipeline áp candidate config vào staging, chạy kiểm thử truy cập/phân đoạn hoặc policy simulation.
-6. Sau phê duyệt production, deploy có khóa phiên bản và kiểm soát concurrency; ghi người/automation, thời gian, revision.
-7. Post-deploy kiểm tra effective policy; nếu drift hoặc test fail thì dừng/rollback theo runbook.
+1. Requester opens a ticket describing the need.
+2. Engineer edits policy on a dedicated branch, producing a diff tied to the ticket.
+3. CI validates syntax/schema, formatting, prohibited broad ranges, expiration, environment guardrails, and rule duplication where supported.
+4. Reviewers inspect the actual diff, test plan, and impact, and approve the exact commit.
+5. Pipeline applies candidate config to staging and runs access/segmentation tests or policy simulations.
+6. After production approval, deploy with version pinning and concurrency control; log actor/automation, timestamp, and revision.
+7. Post-deploy checks verify effective policy; if drift or test failures occur, halt or roll back per runbook.
 
-**Kiểm thử tĩnh không thay thế hoàn toàn thử nghiệm mạng:** thứ tự rule, routing, identity, DNS, NAT và kiểm soát ở nhiều nơi có thể thay đổi kết quả thực.
+**Static checks do not fully replace live network testing:** rule order, routing, identity, DNS, NAT, and distributed controls can alter actual outcomes.
 
-### 10.2. Pseudopolicy có giới hạn
+### 10.2. Bounded Pseudopolicy Example
 
-Ví dụ dưới đây là **định dạng minh họa để review**, không phải cấu hình áp trực tiếp lên vendor:
+The snippet below is an **illustrative format for review**, not a configuration applied directly to a vendor device:
 
 ~~~yaml
 change:
@@ -304,173 +304,173 @@ approval:
   change_authority: "pending"
 ~~~
 
-Trước triển khai, tất cả trạng thái `pending` liên quan phải chuyển thành quyết định hợp lệ có người chịu trách nhiệm, timestamp và version. `expires_at: null` không đồng nghĩa miễn review; chỉ thể hiện quyền lâu dài có chu kỳ xét lại.
+Prior to deployment, every relevant `pending` field must become a valid decision bound to an accountable party, timestamp, and version. `expires_at: null` does not exempt the rule from review; it simply denotes a long-lived grant subject to periodic re-certification.
 
-### 10.3. Guardrail tự động nên có
+### 10.3. Recommended Automated Guardrails
 
-| Guardrail | Phát hiện | Ngoại lệ hợp lệ |
+| Guardrail | Detection | Valid Exception |
 |---|---|---|
-| Từ chối inbound quản trị từ Internet | Source `0.0.0.0/0` hoặc `::/0` tới SSH/RDP/API admin | Nếu thực sự cần thiết, chỉ theo quy trình chấp nhận rủi ro rất nghiêm ngặt |
-| Cảnh báo quyền any-any | Nguồn/đích/cổng quá rộng | Kịch bản đặc biệt phải có thời hạn, phân tích và thẩm quyền |
-| Yêu cầu owner/expiry | Rule không có chủ sở hữu hoặc ngoại lệ không có hạn | Rule lâu dài có review_due và owner rõ |
-| Kiểm tra source/target environment | Dev được phép tới prod trái thiết kế | Có dependency hợp lệ đã xem xét độc lập |
-| Kiểm tra trùng lặp và shadow | Quy tắc mới không tác động hoặc làm mở rộng ngoài ý muốn | Chỉ chấp nhận nếu có phân tích và chứng cứ |
-| Policy drift | Cấu hình thực tế khác revision được duyệt | Emergency change phải tạo hậu kiểm và cập nhật source of truth |
+| Reject inbound admin from Internet | Source `0.0.0.0/0` or `::/0` to SSH/RDP/admin APIs | Only if genuinely unavoidable under strict risk-acceptance governance |
+| Warn on any-any permissions | Overbroad source/destination/ports | Special cases require expiration, analysis, and authority |
+| Require owner/expiry | Ownerless rule or unbounded exception | Long-lived rules require `review_due` and clear owner |
+| Check source/target environment | Dev permitted to prod contrary to design | Valid dependency reviewed independently |
+| Check duplicates and shadowing | New rule has no effect or expands scope unintentionally | Accepted only with analysis and evidence |
+| Policy drift | Live config differs from approved revision | Emergency changes must trigger post-review and update the source of truth |
 
-Tự động từ chối trong pipeline cần tránh chặn các kịch bản hợp lệ vì cú pháp nhiều sản phẩm có khác biệt. Những trường hợp không thể xác định nên chuyển sang **review thủ công**, không tự động phê duyệt.
+Automated pipeline rejections must avoid blocking legitimate cases simply because vendor syntax varies. Ambiguous cases should route to **manual review**, never auto-approve.
 
-## 11. Kế hoạch triển khai an toàn và rollback
+## 11. Safe Deployment and Rollback Planning
 
-### 11.1. Điều kiện tiên quyết
+### 11.1. Prerequisites
 
-- Phê duyệt đầy đủ trên **đúng diff**, không còn sửa nội dung ngoài phạm vi.
-- Sao lưu cấu hình/rule/đối tượng liên quan và biết cách phục hồi.
-- Có bản đồ dependency, baseline traffic, owner ứng dụng xác nhận khung bảo trì.
-- Có quyền OOB/console hoặc đường quản trị thay thế khi thay đổi có thể ảnh hưởng management plane.
-- Có phép kiểm thử allow/deny từ những nguồn mạng thực tế, bao gồm IPv6 nếu áp dụng.
-- Có người chịu trách nhiệm thực thi, người xác minh độc lập và người điều phối rollback.
-- Với HA, đảm bảo node dự phòng có policy tương đương và failover không thay đổi kết quả phân đoạn.
+- Complete approval on the **exact diff**, with no out-of-scope edits remaining.
+- Backup of relevant configurations/rules/objects and verified restore steps.
+- Dependency map, traffic baseline, and application owner confirmation of the maintenance window.
+- OOB/console access or alternate management path whenever the change could impact the management plane.
+- Allow/deny test capabilities from real source networks, including IPv6 where applicable.
+- Designated implementer, independent validator, and rollback coordinator.
+- For HA, verify standby nodes hold equivalent policies and failover preserves segmentation.
 
-### 11.2. Mẫu trình tự thực hiện
+### 11.2. Sample Execution Sequence
 
-1. Ghi snapshot hiện tại, phiên bản cấu hình, tình trạng thiết bị và health ứng dụng.
-2. Xác minh phê duyệt còn hiệu lực và đúng ticket, mục tiêu, nguồn/đích/port.
-3. Triển khai từng vùng/đối tượng nhỏ hoặc trên staging/canary khi có thể.
-4. Theo dõi log và truy cập, kiểm tra từng thay đổi theo bước.
-5. Chạy positive test, negative test và kiểm chứng log đến hệ thống giám sát.
-6. So sánh effective config với diff đã duyệt; ghi sai khác hoặc phát hiện quyền quá rộng.
-7. Chờ thời gian quan sát tối thiểu, xác minh dịch vụ liên quan ổn định.
-8. Đóng change kèm bằng chứng, hoặc rollback nếu có điều kiện dừng.
+1. Capture current snapshots, config revisions, appliance health, and application health.
+2. Confirm approval remains valid and matches the ticket, targets, sources/destinations, and ports.
+3. Deploy zone-by-zone or to staging/canary first where feasible.
+4. Watch logs and reachability, validating each step incrementally.
+5. Run positive tests, negative tests, and confirm logs arrive at monitoring systems.
+6. Compare effective config against the approved diff; record discrepancies or unintended privilege expansion.
+7. Observe through a minimum soak period and verify dependent services remain stable.
+8. Close the change with evidence, or roll back if stop conditions trigger.
 
-### 11.3. Kế hoạch rollback không được chỉ ghi “revert”
+### 11.3. Rollback Plans Cannot Just Say “Revert”
 
-Rollback nên xác định:
+Rollback plans should specify:
 
-- **Điểm phục hồi:** revision/rule ID cụ thể, backup, đối tượng và chính sách liên quan.
-- **Điều kiện kích hoạt:** đứt giao dịch quan trọng, mở truy cập trái phép, mất logging hoặc quản trị, độ trễ vượt ngưỡng.
-- **Trình tự:** rollback một rule hay nhiều tài nguyên, thứ tự cho HA/NAT/route, giới hạn blast radius.
-- **Bảo toàn thay đổi khác:** không ghi đè các change độc lập được phê duyệt sau thời điểm snapshot.
-- **Xác minh sau rollback:** kiểm tra lại positive/negative tests, logging, HA và các nguồn/đích liên quan.
-- **Người ra quyết định và timestamp:** ai đã dừng/khôi phục, lý do và thời gian thực hiện.
+- **Recovery point:** exact revision/rule ID, backup, and related objects/policies.
+- **Trigger conditions:** loss of critical transactions, unauthorized access opened, loss of logging or management, latency exceeding thresholds.
+- **Sequence:** rolling back a single rule versus multiple resources, ordering for HA/NAT/routes, limiting blast radius.
+- **Preserving concurrent work:** do not overwrite independent changes approved after the snapshot.
+- **Post-rollback verification:** re-run positive/negative tests, logging checks, HA checks, and related sources/destinations.
+- **Decision-maker and timestamp:** who halted/restored, rationale, and execution time.
 
-Trên thiết bị hỗ trợ **commit confirmed / auto-rollback**, có thể dùng cơ chế xác nhận trong cửa sổ ngắn để giảm rủi ro mất quản trị. Tính năng và cú pháp tùy sản phẩm; cần thử tại lab trước.
+On platforms supporting **commit confirmed / auto-rollback**, short confirmation timers can reduce the risk of losing management connectivity. Features and syntax vary by vendor; test in a lab first.
 
-## 12. Kiểm chứng sau thay đổi: cả allow và deny
+## 12. Post-Change Verification: Both Allow and Deny
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Verification Matrix
 
-Giả sử ứng dụng `app-prod-01` và `app-prod-02` được quyền kết nối database `db-prod-01` qua TCP/5432.
+Assume application nodes `app-prod-01` and `app-prod-02` are authorized to reach database `db-prod-01` on TCP/5432.
 
-| Mã | Phép thử | Kỳ vọng | Nguồn chứng cứ |
+| ID | Test | Expectation | Evidence Source |
 |---|---|---|---|
-| P1 | `app-prod-01` → DB TCP/5432 | Kết nối hợp lệ và truy vấn kiểm tra không phá dữ liệu thành công | Client log + firewall + DB audit |
-| P2 | `app-prod-02` → DB TCP/5432 | Thành công với danh tính được ủy quyền | Client log + DB audit |
-| N1 | Máy ở User VLAN → DB TCP/5432 | Bị chặn | Kết quả thử + log enforcement |
-| N2 | Guest VLAN → DB TCP/5432 | Bị chặn | Kết quả thử + policy/log |
-| N3 | App node → DB port quản trị ngoài nhu cầu | Bị chặn nếu không thuộc luồng đã duyệt | Firewall + kiểm tra dịch vụ |
-| N4 | Nguồn IPv6 không được duyệt → DB | Bị chặn nếu đích có IPv6 | IPv6 policy/flow log |
-| O1 | Kiểm tra các dependency liên quan | Không phát sinh lỗi bất thường | Health check, app logs, metrics |
-| H1 | Kiểm thử trên HA/đường dự phòng khi thuộc phạm vi | Policy không nới rộng | Standby config + path probe |
+| P1 | `app-prod-01` → DB TCP/5432 | Valid connection and non-destructive test query succeed | Client log + firewall + DB audit |
+| P2 | `app-prod-02` → DB TCP/5432 | Succeeds with authorized identity | Client log + DB audit |
+| N1 | Host on User VLAN → DB TCP/5432 | Blocked | Test output + enforcement log |
+| N2 | Guest VLAN → DB TCP/5432 | Blocked | Test output + policy/log |
+| N3 | App node → unrequested DB admin ports | Blocked unless covered by an approved flow | Firewall + service check |
+| N4 | Unapproved IPv6 source → DB | Blocked if target has IPv6 | IPv6 policy/flow log |
+| O1 | Check related dependencies | No abnormal errors | Health checks, app logs, metrics |
+| H1 | Test on HA/backup path if in scope | Policy does not widen | Standby config + path probe |
 
-**Kết nối TCP thành công không đồng nghĩa tài khoản ứng dụng đã được ủy quyền.** Cần kiểm thử đúng ở database/application layer. Tương tự, timeout ở N1 chưa chắc do firewall chặn; hãy đối chiếu rule hit counter hoặc log ở nơi thực thi.
+**A successful TCP handshake does not mean the application account is authorized.** Verify at the database/application layer as well. Likewise, a timeout in N1 does not prove the firewall dropped it; reconcile rule hit counters or enforcement logs.
 
-### 12.2. Quy trình xác minh một rule mới
+### 12.2. Workflow to Verify a New Rule
 
 ~~~text
-1. Xác minh nguồn client và danh tính theo thời gian (NAT, DHCP, VPN, workload ID).
-2. Xác minh đích được định tuyến tới đúng tài sản/port.
-3. Phát sinh request kiểm thử hợp lệ ở phạm vi được phê duyệt.
-4. Ghi kết quả mạng và ứng dụng, thời gian, source/destination quan sát thực tế.
-5. Kiểm tra rule hit/log trên enforcement point.
-6. Chạy negative tests từ các vùng không được phép.
-7. So sánh với baseline trước thay đổi, gồm IPv4 và IPv6 nếu có.
-8. Kiểm tra failover/standby, giám sát và drift.
-9. Đối chiếu config hiệu lực với diff đã được phê duyệt.
+1. Verify client source and identity over time (NAT, DHCP, VPN, workload ID).
+2. Verify destination routes to the intended asset/port.
+3. Generate authorized test traffic within approved scope.
+4. Record network and application outcomes, timestamps, and observed source/destination.
+5. Check rule hits/logs at the enforcement point.
+6. Run negative tests from unauthorized zones.
+7. Compare against pre-change baseline, including IPv4 and IPv6 where present.
+8. Verify failover/standby parity, monitoring, and absence of drift.
+9. Reconcile effective configuration against the approved diff.
 ~~~
 
-Có thể dùng phép đo connection hoặc functional test trên máy được phép, nhưng **không tự phát sinh traffic trên mạng ngoài phạm vi kiểm thử**. Trên môi trường production, phép thử phải được thiết kế giảm ảnh hưởng đến dữ liệu và dịch vụ.
+Run connectivity or functional probes only from authorized hosts, and **never generate test traffic across networks outside approved test scope**. In production, design tests to avoid impacting data or service availability.
 
-## 13. Emergency change và quyền truy cập khẩn cấp
+## 13. Emergency Changes and Break-Glass Access
 
-Khi có exploit đang diễn ra, tài khoản VPN bị chiếm hoặc DDoS làm dịch vụ gián đoạn, chờ đầy đủ CAB thông thường có thể không phù hợp. Tuy nhiên, **emergency không đồng nghĩa bỏ quy trình**.
+During an active exploit, compromised VPN account, or service-disrupting DDoS, waiting for a full regular CAB meeting may be inappropriate. Still, **emergency never means abandoning process**.
 
-Một luồng khẩn cấp cần:
+An emergency workflow requires:
 
-1. Xác định incident ID, tình huống nguy hiểm, mục tiêu giảm thiểu và người chỉ huy được ủy quyền.
-2. Chọn biện pháp **ít phạm vi nhất**: chặn IP/identity cụ thể, rate-limit hoặc cô lập vùng thay vì mở rộng hàng loạt quyền.
-3. Xin phê duyệt khẩn qua kênh đã định; nếu có quyền khẩn theo runbook, ghi rõ căn cứ và người chịu trách nhiệm.
-4. Lưu cấu hình trước, triển khai có khả năng rollback và giám sát liên tục.
-5. Xác minh bảo mật và ảnh hưởng dịch vụ ngay sau thay đổi.
-6. Đặt thời hạn tự hết hoặc ngày rà soát rất gần; thực hiện **post-implementation review** khi tình huống ổn định.
+1. Identifying the incident ID, active threat, mitigation objective, and authorized incident commander.
+2. Choosing the **narrowest control**: blocking specific IPs/identities, rate-limiting, or isolating a zone rather than opening sweeping permissions.
+3. Obtaining emergency approval via designated channels; if acting under pre-authorized runbook authority, document the basis and accountable person.
+4. Capturing pre-change config, deploying in a rollback-ready way, and monitoring continuously.
+5. Verifying security posture and service impact immediately afterward.
+6. Setting a tight expiration or near-term review date; completing a **post-implementation review** once stabilized.
 
-**Ví dụ:** cần chặn kết nối từ một subnet bị lạm dụng tới quản trị cloud. Owner an ninh phê duyệt rule deny khẩn; đội mạng triển khai và kiểm tra các tác vụ thiết yếu từ subnet đó có bị ảnh hưởng. Sau sự cố, đối chiếu IOC, đánh giá có tiếp tục chặn hay loại bỏ rule và cập nhật kiến trúc phân đoạn.
+**Example:** blocking connections from an abused subnet toward cloud administration. The security owner approves an emergency deny rule; the network team deploys it and verifies whether critical business tasks from that subnet were affected. Afterward, correlate IOCs, decide whether to keep or retire the block, and update segmentation architecture.
 
-Tài khoản **break-glass** phải có quyền hạn được kiểm soát, giám sát, ghi log, lưu bí mật an toàn và quy trình hậu kiểm. Không dùng quyền khẩn cấp để cấp truy cập “any-any” không có owner/expiry.
+**Break-glass** accounts must have controlled privileges, monitoring, logging, secure secret storage, and post-event review. Never use emergency authority to grant unowned, unexpired “any-any” access.
 
-## 14. Quản lý ngoại lệ, ngày hết hạn và rà soát định kỳ
+## 14. Exception Management, Expirations, and Periodic Reviews
 
-Một change được phê duyệt hôm nay có thể không còn phù hợp sau khi dịch vụ được chuyển sang cloud, host bị xóa, subnet đổi vai trò hoặc tài khoản bị thu hồi.
+A change approved today may become invalid after a service migrates to the cloud, a host is decommissioned, a subnet changes purpose, or an account is revoked.
 
-### Vòng đời của rule
+### Rule Lifecycle
 
 ~~~mermaid
 flowchart LR
-  A["Đề xuất"] --> B["Phê duyệt"]
-  B --> C["Triển khai và xác minh"]
-  C --> D["Giám sát và review"]
-  D --> E{"Còn nhu cầu?"}
-  E -->|Có| F["Xác nhận owner, scope, expiry/risk"]
+  A["Proposal"] --> B["Approval"]
+  B --> C["Deploy and verify"]
+  C --> D["Monitor and review"]
+  D --> E{"Still needed?"}
+  E -->|Yes| F["Confirm owner, scope, expiry/risk"]
   F --> D
-  E -->|Không| G["Xóa rule qua change và kiểm chứng"]
-  D --> H["Phát hiện drift hoặc exception hết hạn"]
-  H --> I["Điều tra và khắc phục có kiểm soát"]
+  E -->|No| G["Remove rule via change and verify"]
+  D --> H["Detect drift or expired exception"]
+  H --> I["Investigate and remediate under control"]
   I --> D
 ~~~
 
-Review định kỳ tập trung vào:
+Periodic reviews focus on:
 
-- Rule không có hit trong khoảng thời gian đại diện (chưa đủ chứng minh có thể xóa ngay; xét DR/backup/failover).
-- Quy tắc có source/target wildcard, port range rộng, ngoại lệ IDS/WAF hoặc quyền Internet-facing.
-- Owner đã nghỉ/chuyển nhóm, asset bị hủy, tag cloud thay đổi, dịch vụ đã ngừng.
-- Ngoại lệ đã qua hạn hoặc tạm thời bị gia hạn nhiều lần.
-- Quy tắc không khớp version IaC, cấu hình thực tế và ticket.
-- Chính sách mới có làm lộ management plane hoặc đường đi vòng firewall trên tuyến dự phòng.
+- Rules with zero hits over a representative period (not automatic proof of deletion; check DR/backup/failover).
+- Rules with wildcard sources/targets, wide port ranges, IDS/WAF exceptions, or Internet-facing grants.
+- Departed/reassigned owners, retired assets, changed cloud tags, or decommissioned services.
+- Expired exceptions or temporary rules renewed repeatedly.
+- Rules mismatching IaC versions, live configuration, and tickets.
+- New policies exposing management planes or creating firewall bypasses along backup routes.
 
-Để xóa rule cũ, vẫn cần kiểm chứng dependency và phương án rollback như mọi thay đổi khác.
+Removing an obsolete rule still requires dependency verification and a rollback plan like any other change.
 
-## 15. Case study: mở kết nối ứng dụng tới database sản xuất
+## 15. Case Study: Opening Application Connectivity to a Production Database
 
-### Tình huống
+### Scenario
 
-Ứng dụng thanh toán chuyển sang hai máy ứng dụng mới. Khi kiểm thử staging, ứng dụng không mở được phiên PostgreSQL tới database sản xuất. Nhóm phát triển đề nghị:
+The payments application is moving to two new application servers. During staging tests, the app fails to open PostgreSQL sessions to the production database. The development team proposes:
 
-> “Mở toàn bộ TCP từ `10.20.0.0/16` sang `10.30.40.0/24` để không còn lỗi.”
+> “Open all TCP from `10.20.0.0/16` to `10.30.40.0/24` so errors stop happening.”
 
-Phạm vi đề xuất rộng và có nguy cơ mở truy cập từ những máy không liên quan vào nhiều hệ thống DB.
+The proposed scope is broad and risks exposing multiple DB systems to unrelated hosts.
 
-### Bước 1 — Làm rõ nhu cầu
+### Step 1 — Clarify the Requirement
 
-Owner ứng dụng xác nhận chỉ hai instance mới `10.20.10.21` và `10.20.10.22` cần kết nối DB `10.30.40.15` qua TCP/5432. Cổng quản trị DB không được mở. Database dùng xác thực riêng, ứng dụng cần TLS và audit theo chính sách.
+The app owner confirms only two new instances, `10.20.10.21` and `10.20.10.22`, need to reach DB `10.30.40.15` on TCP/5432. DB admin ports are excluded. The database enforces separate authentication, and the app requires TLS and auditing per policy.
 
-### Bước 2 — Tìm cấu hình hiện hữu
+### Step 2 — Inspect Existing Configuration
 
-Network engineer xem route, NAT, rule firewall app-to-db, object group, HA và traffic logs. Xác minh không có proxy hoặc SNAT khiến IP nguồn quan sát trên firewall khác với IP instance. Reviewer cũng kiểm tra đường truy cập qua môi trường dev hoặc guest.
+The network engineer inspects routes, NAT, app-to-db firewall rules, object groups, HA, and traffic logs. They confirm no proxy or SNAT alters the source IP seen by the firewall. Reviewers also check potential paths from dev or guest networks.
 
-### Bước 3 — Phân loại rủi ro và phê duyệt
+### Step 3 — Risk Classification and Approval
 
-Đích là production database chứa dữ liệu quan trọng, nên dù phạm vi mới đã thu hẹp, thay đổi vẫn cần security reviewer và owner ứng dụng chấp thuận. Thẩm quyền triển khai production được xác định theo lịch change.
+Because the target is a production database holding sensitive data, even the narrowed change requires security reviewer and application owner approval. Production deployment authority follows the change schedule.
 
-Thay đổi được phê duyệt **chỉ** cho hai nguồn /32, một đích /32, TCP/5432, logging bắt buộc, kiểm tra quyền DB và review theo lịch.
+The change is approved **strictly** for two `/32` sources, one `/32` destination, TCP/5432, mandatory logging, DB privilege checks, and scheduled review.
 
-### Bước 4 — Triển khai và kiểm chứng
+### Step 4 — Implementation and Verification
 
-Sau khi lưu snapshot, engineer áp rule có ID gắn ticket. Kiểm tra kết nối ứng dụng từ hai nguồn và một truy vấn đọc thử; đồng thời thử từ User VLAN và Guest VLAN để bảo đảm vẫn bị chặn. Xem log/flow thực tế, kiểm tra standby HA có policy tương đương.
+After taking a snapshot, the engineer applies the rule tagged with the ticket ID. They verify app connectivity from both sources with a read test query, and probe from User VLAN and Guest VLAN to verify both remain blocked. They check live logs/flows and verify HA standby policy parity.
 
-### Bước 5 — Kết thúc
+### Step 5 — Closure
 
-Reviewer đối chiếu diff cuối, kết quả P1/P2/N1/N2, thời gian triển khai và quyền còn hiệu lực; cập nhật sơ đồ dependency và danh mục rule. Nếu có thêm nguồn thứ ba phát sinh, đó là **một yêu cầu mở rộng scope mới** cần thẩm định trước khi thêm.
+Reviewers reconcile the final diff, P1/P2/N1/N2 outcomes, apply timestamp, and active permissions; update dependency diagrams and the rule inventory. If a third source node is later added, that is a **new scope-expansion request** requiring review before adding.
 
-### Mẫu bản ghi quyết định
+### Sample Decision Record
 
 ~~~yaml
 change_id: "NET-CHG-2026-014"
@@ -505,81 +505,81 @@ validation:
 review_due: "2027-02-28"
 ~~~
 
-Đây là **hồ sơ giả định** để minh họa cấu trúc; không được ghi “approved” khi chưa có quyết định thật. Tên, ID và thời gian cần được thay bằng dữ liệu thực có bằng chứng.
+This is a **hypothetical record** illustrating structure; never mark “approved” without real sign-off. Replace names, IDs, and timestamps with real backed evidence.
 
-## 16. Theo dõi hiệu quả và bằng chứng kiểm toán
+## 16. Tracking Effectiveness and Audit Evidence
 
-Một quy trình kiểm soát thay đổi hiệu quả cần cho phép người kiểm tra trả lời được **ai yêu cầu, ai duyệt, duyệt phạm vi nào, ai triển khai, cấu hình nào có hiệu lực và đã kiểm chứng thế nào**.
+An effective change control process lets auditors answer **who requested, who approved, what scope was approved, who deployed, what configuration took effect, and how it was verified**.
 
-### Bằng chứng nên lưu
+### Evidence to Retain
 
-- Ticket, bối cảnh nghiệp vụ, tài sản và owner.
-- Trạng thái cấu hình trước/sau, diff, revision/hash, rule ID và đối tượng bị tác động.
-- Bản ghi phê duyệt, người có thẩm quyền, timestamp và điều kiện kèm theo.
-- Kế hoạch triển khai, cửa sổ thay đổi, kết quả thực tế, cảnh báo và nhật ký người/automation thực hiện.
-- Kết quả positive/negative tests, bằng chứng tại enforcement point và hệ thống đích.
-- Kế hoạch và kết quả rollback nếu cần, thời điểm cập nhật CMDB/IaC, expiry/review.
-- Liên kết incident ID, post-change review và quyết định chấp nhận rủi ro khi có ngoại lệ.
+- Ticket, business context, assets, and owners.
+- Pre/post configuration states, diffs, revision/hash, rule IDs, and affected objects.
+- Approval records, authorized signers, timestamps, and attached conditions.
+- Implementation plan, change window, actual results, alerts, and actor/automation logs.
+- Positive/negative test results and evidence from enforcement points and target systems.
+- Rollback plan and execution outcomes if triggered, CMDB/IaC sync timestamps, and expiry/review dates.
+- Linked incident IDs, post-change reviews, and risk-acceptance records for exceptions.
 
-Không dán mật khẩu, token, private key hoặc dữ liệu cá nhân không cần thiết vào ticket chia sẻ rộng. Bằng chứng cần lưu ở kho có quyền truy cập thích hợp và chính sách lưu giữ của tổ chức.
+Never paste passwords, tokens, private keys, or unnecessary personal data into widely shared tickets. Store evidence in an access-controlled repository subject to organizational retention policies.
 
-### Chỉ số vận hành mẫu
+### Sample Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ thay đổi có phê duyệt hợp lệ trước triển khai | Đo mức tuân thủ luồng cấp quyền |
-| Tỷ lệ change có diff và rollback/test plan | Đo mức chuẩn bị để triển khai và khôi phục |
-| Tỷ lệ thay đổi vượt scope đã duyệt | Phát hiện lệch quy trình hoặc lỗi automation |
-| Tỷ lệ rule không owner/hết hạn chưa xử lý | Đo nợ quyền truy cập |
-| Số lần positive/negative test thất bại | Phát hiện regression về khả dụng và bảo mật |
-| Số trường hợp policy drift | Phát hiện cấu hình ngoài hệ thống phê duyệt |
-| Thời gian xử lý change theo nhóm rủi ro | Đo khả năng đáp ứng, không khuyến khích duyệt vội |
-| Tỷ lệ emergency change được hậu kiểm đúng hạn | Đo kỷ luật của luồng khẩn |
+| Share of changes with valid pre-deployment approval | Measures adherence to authorization workflow |
+| Share of changes with diff and rollback/test plans | Measures deployment and recovery readiness |
+| Share of changes exceeding approved scope | Detects process bypass or automation defects |
+| Share of ownerless or overdue expired rules | Measures access privilege debt |
+| Positive/negative test failure rate | Detects availability and security regressions |
+| Policy drift occurrences | Detects configurations outside the approval system |
+| Change cycle time by risk tier | Measures responsiveness without incentivizing rushed reviews |
+| Share of emergency changes receiving timely post-review | Measures discipline of the emergency track |
 
-Tối ưu thời gian duyệt **không được đánh đổi** bằng việc bỏ qua thẩm định, xác nhận owner hoặc phép thử ranh giới bảo mật.
+Optimizing approval speed **must never come at the expense** of skipping assessment, owner confirmation, or security boundary testing.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Tác động | Cách phòng tránh |
+| Pitfall | Impact | Prevention |
 |---|---|---|
-| Phê duyệt “mở port” không có source/destination/owner | Không biết quyền được cấp cho ai | Bắt buộc ma trận luồng và lý do nghiệp vụ |
-| Chấp thuận source `any` để xử lý sự cố tạm | Mở rộng bề mặt tấn công lâu dài | Giới hạn scope và ngày hết hạn, có review |
-| Xem rule riêng lẻ nhưng bỏ qua rulebase | Duplicate/shadow, quyền effective rộng hơn dự tính | Review effective policy, NAT, route, thứ tự rule |
-| Không kiểm tra tuyến dự phòng | Failover đi vòng enforcement | Xem HA/route và negative tests trên đường dự phòng |
-| Chỉ test kết nối được phép | Guest/user có thể truy cập tài sản nhạy cảm | Luôn có negative tests phù hợp |
-| Chỉ đánh giá security mà quên vận hành | Gây outage, mất đường OOB hoặc gián đoạn backup | Có owner dịch vụ và rollback/health plan |
-| Người yêu cầu tự duyệt và triển khai không review | Không có kiểm tra độc lập | Tách thẩm quyền, hoặc kiểm soát bù đắp ở đội nhỏ |
-| Sửa config sau khi được duyệt | Phê duyệt không còn gắn đúng diff | Khóa version/commit, đánh giá lại khi đổi scope |
-| Không quản lý expiry và owner | Tồn tại rule lỗi thời hoặc không ai chịu trách nhiệm | Inventory, review định kỳ, dọn rule theo change |
-| Chỉ quản lý IaC, bỏ cấu hình thực tế | Manual hotfix và drift không được ghi nhận | Reconcile nguồn cấu hình và thiết bị |
-| Emergency change bỏ mọi audit | Quyền khẩn tồn tại mãi và khó truy vết | Ghi incident, người duyệt, expiry và hậu kiểm |
-| Rollback bằng snapshot toàn bộ | Ghi đè thay đổi khác hoặc mở lại rủi ro | Rollback theo rule/commit được kiểm soát và xác minh |
+| Approving “open port” without source/destination/owner | Unclear who received access | Require flow matrix and business justification |
+| Approving `any` source for temporary troubleshooting | Long-term attack surface expansion | Restrict scope, enforce expiration, and review |
+| Reviewing rules in isolation while ignoring the rulebase | Duplicates/shadowing; effective access wider than intended | Review effective policy, NAT, routes, and rule order |
+| Ignoring backup paths | Failover bypasses enforcement | Inspect HA/routing and run negative tests on backup paths |
+| Testing only permitted connections | Guest/user networks might reach sensitive assets | Always include appropriate negative tests |
+| Assessing security only while ignoring operations | Causes outages, lost OOB access, or broken backups | Include service owners and rollback/health plans |
+| Requester self-approving and deploying unreviewed | Lacks independent verification | Separate authority, or use compensating controls in small teams |
+| Editing configuration after approval | Approval no longer binds to the exact diff | Lock version/commit; re-assess when scope changes |
+| Failing to manage expirations and owners | Stale rules accumulate with no accountability | Inventory, periodic review, controlled rule retirement |
+| Managing IaC only while ignoring live state | Manual hotfixes and drift go unrecorded | Reconcile configuration sources against live appliances |
+| Skipping all auditing for emergency changes | Emergency grants persist permanently without traceability | Record incident, approver, expiry, and post-review |
+| Rolling back via full device snapshot | Overwrites unrelated changes or reopens risks | Roll back per controlled rule/commit and verify |
 
-## 18. Checklist phê duyệt thay đổi
+## 18. Change Approval Checklist
 
-- [ ] Request có mục tiêu, owner nghiệp vụ, owner kỹ thuật và hệ thống đích rõ ràng.
-- [ ] Có source/destination, protocol/port, direction, zone, IPv4/IPv6, định danh và thời hạn.
-- [ ] Đã xem effective policy hiện tại, thứ tự rule, object group, NAT, routing, cloud inheritance và HA.
-- [ ] Phạm vi quyền cấp là nhỏ nhất phục vụ nhu cầu; có lý do nếu phải mở rộng.
-- [ ] Có đánh giá rủi ro bảo mật và gián đoạn, phương án ít rủi ro hơn và kiểm soát bù đắp.
-- [ ] Người có thẩm quyền nghiệp vụ, bảo mật và change authority đã phê duyệt **đúng version/diff**.
-- [ ] Có backup/config revision, kênh OOB, change window, owner triển khai và rollback rõ ràng.
-- [ ] Có positive tests, negative tests, kiểm tra log, IPv6 và đường HA/failover khi liên quan.
-- [ ] Có điều kiện dừng và người quyết định khi triển khai không như kỳ vọng.
-- [ ] Có bằng chứng kết quả, policy version thực tế, ngày hết hạn/review và hồ sơ đóng change.
-- [ ] Nếu là emergency hoặc exception, đã ghi thẩm quyền khẩn và thời hạn hậu kiểm.
+- [ ] Request clearly states purpose, business owner, technical owner, and target systems.
+- [ ] Source/destination, protocol/port, direction, zone, IPv4/IPv6, identity, and duration are specified.
+- [ ] Current effective policy, rule order, object groups, NAT, routing, cloud inheritance, and HA were inspected.
+- [ ] Granted scope is minimal for the need; justification exists if broader scope is unavoidable.
+- [ ] Security and disruption risk assessments, lower-risk alternatives, and compensating controls exist.
+- [ ] Business, security, and change authorities approved the **exact version/diff**.
+- [ ] Backup/config revision, OOB channel, change window, implementer, and rollback are clear.
+- [ ] Positive tests, negative tests, log checks, IPv6, and HA/failover checks are planned where relevant.
+- [ ] Stop conditions and decision-makers are defined if rollout deviates from expectations.
+- [ ] Result evidence, live policy version, expiration/review date, and closure records are retained.
+- [ ] For emergency or exception cases, emergency authority and post-review deadline are recorded.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Tại sao yêu cầu “mở TCP/443 cho app” chưa đủ để phê duyệt? Bạn sẽ yêu cầu bổ sung những trường nào?
-2. Phân biệt phê duyệt nhu cầu nghiệp vụ, thẩm định bảo mật và xác nhận khả năng triển khai kỹ thuật.
-3. Nếu rule đề xuất cho `0.0.0.0/0` vào cổng quản trị production, những lựa chọn ít rủi ro hơn là gì?
-4. Vì sao một rule có source `10.20.0.0/16` có thể có rủi ro khác đáng kể so với hai host /32?
-5. Nêu một ví dụ rule có vẻ an toàn nhưng bị NAT, thứ tự ACL hoặc một rule khác làm thay đổi tác động thực tế.
-6. Tại sao sau khi kiểm tra P1 “app kết nối DB thành công” vẫn cần N1/N2 “user/guest không kết nối DB được”?
-7. Với một security group mới, bạn sẽ thẩm định gì về IPv6, outbound rule, route table, private endpoint và workload tag?
-8. Nếu người triển khai chỉnh rule thêm một subnet sau khi PR đã được phê duyệt, quy trình đúng là gì?
-9. Emergency change cần những bằng chứng tối thiểu nào để không biến thành quyền truy cập vô hạn?
-10. Lập change request cho hai ứng dụng gọi API nội bộ qua TCP/8443: xác định owner, flow, phân loại rủi ro, người duyệt, phép thử allow/deny và kế hoạch rollback.
+1. Why is a request to “open TCP/443 for the app” insufficient for approval? Which fields would you require?
+2. Distinguish business-need approval, security assessment, and technical deployment readiness verification.
+3. If a proposed rule grants `0.0.0.0/0` to a production management port, what lower-risk alternatives exist?
+4. Why can a rule with source `10.20.0.0/16` carry significantly different risk from two `/32` hosts?
+5. Give an example of a rule that looks safe on paper yet has its real effect altered by NAT, ACL order, or another rule.
+6. After passing P1 (“app reaches DB”), why are N1/N2 (“user/guest cannot reach DB”) still required?
+7. For a new cloud security group, what will you check regarding IPv6, outbound rules, route tables, private endpoints, and workload tags?
+8. If an implementer adds one more subnet to a rule after the PR was approved, what is the proper procedure?
+9. What minimum evidence must an emergency change retain so it does not become permanent unrestricted access?
+10. Draft a change request for two applications calling an internal API over TCP/8443: specify owners, flow, risk tier, approvers, allow/deny tests, and rollback plan.
 
-**Điểm cần nhớ:** phê duyệt thay đổi network policy phải gắn **đúng nhu cầu, đúng luồng, đúng người có thẩm quyền và đúng phiên bản cấu hình**. Mỗi quyền cấp mới đều cần căn cứ, phạm vi tối thiểu, phép thử chứng minh ranh giới bảo mật vẫn đúng, phương án khôi phục và trách nhiệm xem xét lại trong suốt vòng đời.
+**Key takeaway:** network policy change approval must bind **the right need, the right flow, the right authorized decision-makers, and the exact configuration version**. Every new grant requires justification, minimal scope, tests proving security boundaries hold, a recovery plan, and lifecycle review accountability.

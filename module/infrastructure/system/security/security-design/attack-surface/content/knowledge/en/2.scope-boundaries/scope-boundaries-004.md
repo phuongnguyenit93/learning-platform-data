@@ -1,99 +1,99 @@
 # Trust boundary
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể giải thích ranh giới tin cậy (*trust boundary*), nhận diện nơi dữ liệu, danh tính hoặc quyền đi qua các miền có mức tin cậy khác nhau, và mô hình hóa những điểm chuyển tiếp đó trong ứng dụng, API, cloud, mạng và chuỗi cung ứng phần mềm. Bạn cũng sẽ biết cách đặt kiểm soát tại ranh giới, kiểm tra hiệu lực của chúng và cập nhật mô hình khi kiến trúc thay đổi.
+After this lesson, you will be able to explain a *trust boundary*, identify where data, identities, or permissions cross domains with differing trust levels, and model those transition points across applications, APIs, cloud, networking, and software supply chains. You will also learn how to place controls at boundaries, test their effectiveness, and update the model when architecture changes.
 
-## 1. Trust boundary là gì?
+## 1. What is a trust boundary?
 
-**Ranh giới tin cậy** là điểm hoặc vùng chuyển tiếp nơi một thành phần phải xem xét lại mức độ tin cậy đối với dữ liệu, danh tính, yêu cầu hoặc quyền đến từ một miền khác. Khi đi qua ranh giới, hệ thống cần xác minh những giả định quan trọng: ai đang thực hiện yêu cầu, dữ liệu đến từ đâu, người gọi được phép làm gì, dữ liệu có đúng định dạng và có thể gây tác động gì.
+A **trust boundary** is a transition point or zone where a component must re-evaluate the level of trust placed in data, identities, requests, or permissions arriving from another domain. When crossing a boundary, the system must verify critical assumptions: who is making the request, where the data comes from, what the caller is allowed to do, whether the data is properly formatted, and what impact it can cause.
 
-Ranh giới tin cậy không nhất thiết là một thiết bị mạng, một firewall hay một đường biên vật lý. Nó có thể nằm tại:
+A trust boundary is not necessarily a network appliance, a firewall, or a physical perimeter. It can exist at:
 
-- API nhận yêu cầu từ trình duyệt hoặc ứng dụng di động.
-- Webhook nhận sự kiện từ đối tác.
-- Dịch vụ chuyển dữ liệu từ tenant này sang tenant khác.
-- Điểm một workload sử dụng danh tính để gọi dịch vụ cloud.
-- Cổng quản trị cho phép người dùng chuyển từ quyền thông thường sang quyền đặc biệt.
-- Pipeline nhận mã nguồn hoặc dependency rồi tạo artifact được triển khai lên production.
-- Thành phần giải mã, phân tích hoặc thực thi tệp do người dùng tải lên.
+- An API receiving requests from a browser or mobile application.
+- A webhook receiving events from a partner.
+- A service transferring data from one tenant to another.
+- The point where a workload uses an identity to call a cloud service.
+- An admin portal allowing a user to switch from standard privileges to elevated privileges.
+- A pipeline receiving source code or dependencies and producing artifacts deployed to production.
+- A component decrypting, parsing, or executing user-uploaded files.
 
-Một ranh giới xuất hiện khi hệ thống không thể tiếp tục dựa vào giả định tin cậy của miền trước đó. Ví dụ, dữ liệu nhận từ một đối tác đã ký hợp đồng vẫn cần được xác thực chữ ký, kiểm tra schema và giới hạn quyền xử lý. Quan hệ kinh doanh hoặc vị trí mạng không tự chứng minh rằng từng yêu cầu đều hợp lệ.
+A boundary emerges whenever the system can no longer rely on the trust assumptions of the previous domain. For example, data received from a contracted partner still requires signature verification, schema validation, and constrained processing permissions. A business relationship or network location does not by itself prove every request is valid.
 
-Ranh giới có thể bảo vệ nhiều loại tài sản và thuộc tính khác nhau:
+Boundaries can protect multiple types of assets and properties:
 
-- **Danh tính:** ai hoặc workload nào đang gọi?
-- **Quyền:** chủ thể đó được phép đọc, sửa, xóa hoặc thực hiện hành động nào?
-- **Dữ liệu:** dữ liệu có nguồn gốc, cấu trúc, tính toàn vẹn và mức phân loại phù hợp không?
-- **Mã thực thi:** chương trình, thư viện, image hoặc artifact có được tin cậy để chạy không?
-- **Kết nối:** thành phần nào được phép giao tiếp với thành phần nào, theo giao thức và phạm vi nào?
+- **Identity:** who or which workload is calling?
+- **Permissions:** what is that principal allowed to read, modify, delete, or execute?
+- **Data:** does the data have an appropriate origin, structure, integrity, and classification?
+- **Executable code:** is the program, library, image, or artifact trusted to run?
+- **Connectivity:** which components are permitted to communicate with which, over what protocol and scope?
 
-Điểm quan trọng là phải xác định điều gì đang chuyển qua ranh giới. Một luồng có thể chỉ truyền dữ liệu công khai, nhưng một luồng khác có thể mang token quản trị hoặc yêu cầu thay đổi cấu hình production. Hai luồng không nên nhận cùng mức kiểm soát chỉ vì chúng đi qua một gateway.
+The key point is identifying what is crossing the boundary. One flow might carry only public data, while another might carry an administrative token or a request to alter production configuration. Two flows should not receive identical control levels merely because they pass through the same gateway.
 
-## 2. Trust zone và ranh giới giữa các miền
+## 2. Trust zones and boundaries between domains
 
-**Miền tin cậy** (*trust zone/domain*) là một nhóm thành phần có chung một số giả định và chính sách bảo mật. Một tổ chức có thể chia hệ thống thành các miền như Internet, thiết bị người dùng, vùng ứng dụng, vùng dữ liệu, vùng quản trị, môi trường build và môi trường production. Ranh giới tin cậy nằm ở nơi thông tin hoặc quyền đi từ miền này sang miền khác.
+A **trust zone/domain** is a group of components sharing certain security assumptions and policies. An organization might divide its system into domains such as the Internet, user devices, application zone, data zone, administrative zone, build environment, and production environment. Trust boundaries lie where information or permissions pass from one domain to another.
 
-Ví dụ, một kiến trúc web đơn giản có thể gồm:
+For example, a simple web architecture might include:
 
 ```mermaid
 flowchart LR
-    U[Người dùng và thiết bị] -->|HTTPS request| E[Edge / API gateway]
-    E -->|Yêu cầu đã xác thực| A[Miền ứng dụng]
-    A -->|Truy vấn với quyền giới hạn| D[Miền dữ liệu]
-    P[Đối tác bên ngoài] -->|Webhook| W[Webhook receiver]
-    W -->|Sự kiện đã xác minh| Q[Hàng đợi nội bộ]
+    U[Users and devices] -->|HTTPS request| E[Edge / API gateway]
+    E -->|Authenticated request| A[Application domain]
+    A -->|Queries with restricted permissions| D[Data domain]
+    P[External partner] -->|Webhook| W[Webhook receiver]
+    W -->|Verified event| Q[Internal queue]
     Q --> A
-    O[Quản trị viên] -->|MFA và quyền đặc biệt| M[Miền quản trị]
+    O[Administrators] -->|MFA and elevated privileges| M[Admin domain]
     M --> A
 ```
 
-Trong sơ đồ này có nhiều ranh giới: thiết bị người dùng sang gateway, gateway sang ứng dụng, ứng dụng sang dữ liệu, đối tác sang webhook receiver, receiver sang hàng đợi, và quản trị viên sang miền quản trị. Mỗi ranh giới có loại chủ thể, dữ liệu, quyền và hậu quả khác nhau nên cần chính sách riêng.
+In this diagram, there are multiple boundaries: user devices to gateway, gateway to application, application to data, partner to webhook receiver, receiver to queue, and administrator to admin domain. Each boundary involves different principal types, data, permissions, and consequences, thus requiring its own policies.
 
-Không nên mặc định mọi thành phần trong cùng một mạng hoặc cùng một tài khoản cloud có mức tin cậy như nhau. Một máy chủ ứng dụng có thể bị xâm nhập; một container có thể chạy mã không đáng tin cậy; một tài khoản dịch vụ có thể bị lộ. Vì vậy, cần giới hạn quyền và xác minh ở cấp dịch vụ, danh tính và tài nguyên, ngay cả khi lưu lượng đi qua mạng nội bộ.
+Do not assume every component within the same network or cloud account holds the same trust level. An application server can be compromised; a container can run untrusted code; a service account can be exposed. Therefore, restrict permissions and verify at the service, identity, and resource levels, even when traffic traverses an internal network.
 
-### 2.1. Ranh giới mạng
+### 2.1. Network boundaries
 
-Ranh giới mạng thường được thể hiện bằng subnet, firewall, security group, network policy, VPN, ingress/egress gateway hoặc kết nối riêng. Chúng quyết định nguồn nào có thể thiết lập kết nối đến đích nào. Đây là lớp quan trọng để giảm khả năng tiếp cận và giới hạn di chuyển ngang.
+Network boundaries are commonly implemented through subnets, firewalls, security groups, network policies, VPNs, ingress/egress gateways, or private connections. They determine which sources can establish connections to which destinations. This is an important layer for reducing reachability and limiting lateral movement.
 
-Tuy nhiên, cho phép kết nối mạng không đồng nghĩa với cho phép thao tác nghiệp vụ. Một dịch vụ có thể kết nối được đến database nhưng vẫn phải xác thực danh tính và kiểm tra quyền trước mỗi truy vấn. Tương tự, chặn kết nối từ Internet không xử lý được trường hợp một workload nội bộ bị chiếm rồi sử dụng quyền hợp lệ để truy cập dữ liệu.
+However, allowing network connectivity does not equate to permitting business operations. A service may be able to connect to a database yet still must authenticate its identity and check permissions before each query. Likewise, blocking Internet connections does not address a scenario where an internal workload is compromised and uses legitimate permissions to access data.
 
-### 2.2. Ranh giới danh tính và quyền
+### 2.2. Identity and permission boundaries
 
-Ranh giới danh tính xuất hiện khi người dùng, dịch vụ hoặc workload yêu cầu truy cập tài nguyên dưới một danh tính cụ thể. Ví dụ gồm đăng nhập, liên kết danh tính qua OAuth/OIDC, sử dụng service account, nhận token từ identity provider và chuyển từ vai trò thông thường sang vai trò đặc quyền.
+Identity boundaries arise when users, services, or workloads request access to resources under a specific identity. Examples include logging in, federating identity via OAuth/OIDC, using a service account, receiving tokens from an identity provider, and transitioning from a regular role to a privileged role.
 
-Kiểm soát tại đây cần xác minh danh tính, thời hạn và đối tượng nhận của token, scope hoặc role, ngữ cảnh truy cập và quyền trên tài nguyên cụ thể. Một token hợp lệ chỉ chứng minh một số thông tin về phiên hoặc chủ thể; ứng dụng vẫn cần kiểm tra quyền cho hành động và đối tượng được yêu cầu.
+Controls here must verify identity, token expiration and audience, scopes or roles, access context, and permissions on the specific resource. A valid token only proves certain information about a session or principal; the application still needs to check authorization for the requested action and object.
 
-### 2.3. Ranh giới dữ liệu
+### 2.3. Data boundaries
 
-Ranh giới dữ liệu xuất hiện khi dữ liệu đi giữa các hệ thống, tenant, mức phân loại hoặc bên kiểm soát khác nhau. Ví dụ: dữ liệu cá nhân được gửi cho nhà cung cấp phân tích, dữ liệu từ webhook được đưa vào hàng đợi nội bộ, hoặc dữ liệu từ tenant được truy vấn qua dịch vụ dùng chung.
+Data boundaries arise when data moves across different systems, tenants, classification levels, or controllers. Examples: personal data sent to an analytics provider, webhook data placed into an internal queue, or tenant data queried through a shared service.
 
-Các kiểm soát thường gồm phân loại dữ liệu, kiểm tra schema, xác thực nguồn, mã hóa khi truyền và lưu trữ, giới hạn trường dữ liệu được chia sẻ, kiểm tra quyền theo tenant và ghi nhận mục đích xử lý. Cần xem xét cả bản sao, cache, log, bản xuất và dữ liệu trong môi trường thử nghiệm.
+Controls typically include data classification, schema checks, source validation, encryption in transit and at rest, limiting shared fields, tenant-scoped permission checks, and recording processing purpose. Also consider copies, caches, logs, exports, and data in test environments.
 
-### 2.4. Ranh giới thực thi và chuỗi cung ứng
+### 2.4. Execution and supply chain boundaries
 
-Ranh giới thực thi xuất hiện khi hệ thống chuyển từ nhận dữ liệu sang diễn giải hoặc thực thi dữ liệu đó như mã hay lệnh. Ví dụ: giải nén tệp tải lên, chạy script, cài dependency, build container image hoặc triển khai artifact. Nguồn đầu vào có thể không đáng tin cậy ngay cả khi được lấy qua một kho lưu trữ quen thuộc.
+Execution boundaries occur when a system shifts from receiving data to interpreting or executing that data as code or commands. Examples: extracting uploaded files, running scripts, installing dependencies, building container images, or deploying artifacts. Input sources may be untrusted even when fetched from a familiar repository.
 
-Hãy kiểm tra nguồn gốc và tính toàn vẹn của dependency, quyền của tiến trình build, cách quản lý secret, khả năng ghi vào artifact registry và điều kiện để một artifact được đưa lên production. Tách biệt runner, giới hạn quyền deploy và xác minh artifact giúp giảm hậu quả nếu một bước trong chuỗi cung ứng bị xâm nhập.
+Verify provenance and integrity of dependencies, build process permissions, secret management, write access to artifact registries, and conditions required to promote an artifact to production. Isolating runners, limiting deployment permissions, and verifying artifacts reduce impact if a supply chain step is compromised.
 
-## 3. Phân tích một ranh giới tin cậy
+## 3. Analyzing a trust boundary
 
-Để mô tả ranh giới một cách hữu ích, hãy trả lời các câu hỏi sau:
+To describe a boundary usefully, answer the following questions:
 
-| Thành phần cần xác định | Câu hỏi cần trả lời |
+| Element to determine | Question to answer |
 |---|---|
-| Miền nguồn | Yêu cầu hoặc dữ liệu đến từ người dùng, thiết bị, dịch vụ, tenant hay nhà cung cấp nào? |
-| Miền đích | Thành phần nào tiếp nhận và xử lý? Nó có thể truy cập tài sản nào? |
-| Chủ thể | Ai hoặc workload nào đang thực hiện hành động? Danh tính được chứng minh bằng cách nào? |
-| Dữ liệu | Trường dữ liệu nào đi qua? Có bí mật, dữ liệu cá nhân, token hay chỉ thị có thể thực thi không? |
-| Quyền | Yêu cầu có thể đọc, sửa, xóa, phát hành hoặc cấp thêm quyền ở phạm vi nào? |
-| Kiểm soát | Xác thực, phân quyền, kiểm tra đầu vào, mã hóa, giới hạn lưu lượng và ghi log được áp dụng ở đâu? |
-| Thất bại | Nếu kiểm soát bị bỏ qua hoặc thành phần nguồn bị chiếm, tác động tối đa có thể là gì? |
-| Chủ sở hữu | Ai chịu trách nhiệm thiết kế, vận hành và rà soát ranh giới? |
+| Source domain | Which user, device, service, tenant, or vendor does the request or data come from? |
+| Destination domain | Which component receives and processes it? What assets can it access? |
+| Principal | Who or which workload performs the action? How is identity proven? |
+| Data | Which data fields cross? Are there secrets, personal data, tokens, or executable directives? |
+| Permissions | To what extent can the request read, modify, delete, publish, or grant further permissions? |
+| Controls | Where are authentication, authorization, input validation, encryption, rate limits, and logging applied? |
+| Failure | If controls are bypassed or the source component is compromised, what is the maximum impact? |
+| Owner | Who is responsible for designing, operating, and reviewing the boundary? |
 
-Phân tích cần đi sâu hơn việc đánh dấu một đường trên sơ đồ. Ví dụ, “API gateway là ranh giới” chưa đủ. Cần biết gateway xác thực bằng cách nào, có kiểm tra audience của token không, thông tin danh tính có được truyền an toàn đến backend không, backend có tự kiểm tra quyền không, và log có thể liên kết yêu cầu với chủ thể hay không.
+Analysis must go deeper than marking a line on a diagram. For example, "the API gateway is the boundary" is insufficient. You need to know how the gateway authenticates, whether it validates token audience, whether identity information is securely propagated to the backend, whether the backend independently checks authorization, and whether logs can correlate requests to principals.
 
-Một cách ghi nhận ngắn gọn cho từng ranh giới là:
+A concise way to document each boundary is:
 
 ```text
 Boundary ID: B-API-01
@@ -108,184 +108,184 @@ Failure impact: cross-customer data disclosure or service abuse
 Owner: Orders service team
 ```
 
-Ví dụ trên là mẫu minh họa. Trong hệ thống thực tế, hãy dùng tên tài sản, danh tính, chính sách và chủ sở hữu đã được xác minh. Không đưa token, secret hoặc dữ liệu cá nhân thật vào tài liệu mô hình.
+The example above is an illustration. In real systems, use verified asset names, identities, policies, and owners. Do not put real tokens, secrets, or personal data into modeling documents.
 
-## 4. Xác định ranh giới trong luồng dữ liệu
+## 4. Identifying boundaries in data flows
 
-Một luồng dữ liệu thường đi qua nhiều thành phần và nhiều miền tin cậy. Hãy vẽ luồng từ nguồn đến đích, ghi lại thao tác tại từng bước và đánh dấu nơi giả định về nguồn gốc, danh tính, quyền hoặc độ tin cậy thay đổi.
+A data flow typically crosses multiple components and multiple trust domains. Draw the flow from source to destination, record operations at each step, and mark where assumptions regarding origin, identity, permissions, or trust change.
 
-Ví dụ một đối tác gửi sự kiện thanh toán:
+Example of a partner sending a payment event:
 
 ```mermaid
 flowchart TD
-    P[Hệ thống đối tác] -->|1. HTTPS webhook| R[Webhook receiver]
-    R -->|2. Xác minh chữ ký, timestamp, event ID| V{Hợp lệ?}
-    V -->|Không| X[Từ chối và ghi log an toàn]
-    V -->|Có| Q[Hàng đợi sự kiện]
-    Q -->|3. Danh tính worker giới hạn quyền| W[Payment worker]
-    W -->|4. Kiểm tra trạng thái và idempotency| O[Order service]
-    O -->|5. Quyền truy cập theo đơn hàng| D[Cơ sở dữ liệu đơn hàng]
+    P[Partner system] -->|1. HTTPS webhook| R[Webhook receiver]
+    R -->|2. Verify signature, timestamp, event ID| V{Valid?}
+    V -->|No| X[Reject and log securely]
+    V -->|Yes| Q[Event queue]
+    Q -->|3. Least-privilege worker identity| W[Payment worker]
+    W -->|4. Check state and idempotency| O[Order service]
+    O -->|5. Order-scoped access permission| D[Order database]
 ```
 
-Ranh giới thứ nhất là từ hệ thống đối tác vào webhook receiver. Receiver cần xác minh chữ ký theo cơ chế đã thỏa thuận, kiểm tra thời điểm hoặc mã sự kiện để chống phát lại, giới hạn kích thước và kiểm tra cấu trúc dữ liệu. Chỉ kiểm tra IP nguồn thường không đủ để xác minh từng sự kiện.
+The first boundary is from the partner system into the webhook receiver. The receiver must verify the signature using the agreed mechanism, check timestamp or event ID to prevent replay, enforce size limits, and validate data structure. Checking only the source IP is generally insufficient to verify individual events.
 
-Ranh giới tiếp theo là từ receiver sang hàng đợi. Sự kiện chỉ nên được đưa vào luồng nội bộ sau khi qua các bước xác minh cần thiết. Hàng đợi phải giới hạn quyền gửi và nhận, đồng thời bảo vệ dữ liệu nhạy cảm trong thông điệp.
+The next boundary is from the receiver to the queue. Events should enter internal flows only after passing required verification checks. The queue must restrict send and receive permissions while protecting sensitive data inside messages.
 
-Worker xử lý sự kiện là một danh tính riêng. Nó cần quyền tối thiểu để thực hiện nhiệm vụ thanh toán, không nên kế thừa toàn bộ quyền của receiver hoặc quyền quản trị cơ sở dữ liệu. Khi gọi Order service, worker tiếp tục phải được xác thực và chỉ được phép thực hiện thao tác đã định.
+The worker processing events uses a separate identity. It needs least-privilege permissions to perform payment duties and should not inherit full permissions from the receiver or database admin rights. When calling the Order service, the worker must continue to be authenticated and permitted only to perform designated operations.
 
-Cuối cùng, Order service phải kiểm tra trạng thái nghiệp vụ, chống xử lý lặp và giới hạn quyền truy cập theo đơn hàng. Nếu một ranh giới trước đó bị vượt qua, các lớp kiểm soát phía sau vẫn giúp ngăn sự kiện giả mạo gây thay đổi trái phép.
+Finally, the Order service must check business state, prevent duplicate processing, and restrict access permissions per order. Even if an earlier boundary is bypassed, downstream control layers still help prevent spoofed events from causing unauthorized changes.
 
-## 5. Đặt kiểm soát phù hợp tại ranh giới
+## 5. Placing appropriate controls at boundaries
 
-Không có một bộ kiểm soát duy nhất phù hợp cho mọi ranh giới. Hãy chọn kiểm soát dựa trên loại dữ liệu, danh tính, quyền và hậu quả nếu ranh giới bị vượt qua.
+No single set of controls fits every boundary. Choose controls based on data type, identity, permissions, and consequences if the boundary is breached.
 
-### 5.1. Xác thực danh tính và nguồn gốc
+### 5.1. Identity and origin authentication
 
-Xác thực trả lời câu hỏi “Ai hoặc thành phần nào đang gửi yêu cầu?”. Có thể dùng phiên đăng nhập, token, chứng thư, chữ ký số hoặc danh tính workload tùy kiến trúc. Cần kiểm tra chữ ký, issuer, audience, thời hạn và các thuộc tính liên quan; không chấp nhận token chỉ vì nó có định dạng hợp lệ.
+Authentication answers "Who or which component is sending the request?" Depending on architecture, login sessions, tokens, certificates, digital signatures, or workload identities may be used. Verify signature, issuer, audience, expiration, and relevant attributes; do not accept a token merely because it is well-formed.
 
-Với dữ liệu từ bên ngoài, xác minh nguồn gốc theo giao thức phù hợp. Webhook có thể dùng chữ ký HMAC hoặc chữ ký bất đối xứng; artifact có thể dùng chữ ký và metadata nguồn gốc; thông điệp nội bộ có thể dùng danh tính workload. Chữ ký xác minh nguồn và tính toàn vẹn, nhưng không thay thế kiểm tra quyền nghiệp vụ.
+For external data, verify origin using an appropriate protocol. Webhooks can use HMAC or asymmetric signatures; artifacts can use signatures and provenance metadata; internal messages can use workload identities. Signatures verify origin and integrity, but do not replace business authorization checks.
 
-### 5.2. Phân quyền theo hành động và tài nguyên
+### 5.2. Action- and resource-level authorization
 
-Phân quyền trả lời câu hỏi “Chủ thể này được phép làm gì trên tài nguyên nào?”. Dùng nguyên tắc quyền tối thiểu, scope hẹp, quyền có thời hạn và phân tách nhiệm vụ. Kiểm tra quyền ở phía máy chủ tại nơi thực hiện thao tác, đặc biệt với API có ID của tài nguyên do người gọi cung cấp.
+Authorization answers "What is this principal allowed to do on which resource?" Apply least privilege, narrow scopes, time-bound permissions, and separation of duties. Enforce server-side authorization where the operation executes, especially for APIs accepting caller-supplied resource IDs.
 
-Với hệ thống nhiều tenant, mọi truy vấn và thao tác cần ràng buộc với tenant của chủ thể đã xác thực. Không tin tenant ID do client tự gửi nếu chưa đối chiếu với danh tính và chính sách. Kiểm thử cả trường hợp đổi ID, dùng token của tenant khác và gọi trực tiếp endpoint mà giao diện không hiển thị.
+For multi-tenant systems, every query and operation must be bound to the authenticated principal's tenant. Do not trust a client-supplied tenant ID without checking it against identity and policy. Test cases including changing IDs, using another tenant's token, and calling endpoints hidden in the UI directly.
 
-### 5.3. Kiểm tra và xử lý dữ liệu
+### 5.3. Data validation and handling
 
-Xác thực dữ liệu theo schema và ngữ cảnh sử dụng: kiểu, độ dài, miền giá trị, encoding, kích thước và cấu trúc lồng nhau. Dùng truy vấn tham số hóa, API an toàn và thư viện phù hợp để tránh biến dữ liệu thành lệnh ngoài ý muốn. Khi hiển thị dữ liệu, mã hóa đầu ra theo ngữ cảnh.
+Validate data by schema and usage context: type, length, value range, encoding, size, and nested structure. Use parameterized queries, safe APIs, and appropriate libraries to prevent data from turning into unintended commands. When displaying data, apply context-aware output encoding.
 
-Không dùng kiểm tra định dạng đơn giản như bằng chứng rằng dữ liệu là đáng tin cậy. Một chuỗi đúng schema vẫn có thể chứa nội dung độc hại hoặc tham chiếu đến tài nguyên mà người gọi không được phép truy cập. Cần kiểm tra cả ý nghĩa nghiệp vụ và quyền.
+Do not treat simple format checks as proof that data is trustworthy. A schema-compliant string can still contain malicious payloads or reference a resource the caller is unauthorized to access. Check both business semantics and authorization.
 
-### 5.4. Bảo vệ kết nối và dữ liệu
+### 5.4. Protecting connections and data
 
-Mã hóa khi truyền giúp bảo vệ tính bí mật và toàn vẹn trên đường truyền; mã hóa khi lưu trữ giảm rủi ro khi thiết bị hoặc bản sao lưu bị truy cập trái phép. Quản lý khóa cần phân tách quyền sử dụng và quyền quản trị, có quy trình xoay vòng và thu hồi.
+Encryption in transit protects confidentiality and integrity over the wire; encryption at rest reduces risk if storage media or backups are accessed without authorization. Key management must separate usage rights from administrative rights, with rotation and revocation processes.
 
-Firewall, network policy, private endpoint và egress filtering giới hạn khả năng kết nối. Hãy chỉ mở luồng cần thiết và ghi rõ mục đích, chủ sở hữu, giao thức, đích đến. Với kết nối dịch vụ đến dịch vụ, xác thực ở cấp dịch vụ giúp giảm phụ thuộc vào vị trí mạng.
+Firewalls, network policies, private endpoints, and egress filtering constrain connectivity. Open only necessary flows and document purpose, owner, protocol, and destination. For service-to-service connections, service-level authentication reduces reliance on network location.
 
-### 5.5. Giới hạn tác động và xử lý thất bại
+### 5.5. Limiting impact and handling failures
 
-Giới hạn kích thước, thời gian, tốc độ, số lần thử và tài nguyên tiêu thụ giúp ngăn một điểm vào bị lạm dụng gây cạn kiệt dịch vụ. Tách tiến trình xử lý tệp không đáng tin cậy, dùng sandbox khi phù hợp và không cấp quyền truy cập mạng hoặc filesystem vượt nhu cầu.
+Limiting size, time, rate, retries, and resource consumption helps prevent an entry point from being abused to exhaust the service. Isolate processes handling untrusted files, use sandboxes where suitable, and avoid granting unnecessary network or filesystem access.
 
-Khi xác thực, phân quyền hoặc xác minh nguồn gốc thất bại, hệ thống nên từ chối hành động nhạy cảm theo mặc định (*fail closed*). Thông báo lỗi cho người dùng cần đủ hữu ích nhưng không làm lộ secret, thông tin nội bộ hoặc chi tiết có thể hỗ trợ kẻ tấn công. Log cần ghi được nguyên nhân và ngữ cảnh cần thiết mà không lưu token hay dữ liệu nhạy cảm nguyên dạng.
+When authentication, authorization, or origin verification fails, the system should deny sensitive actions by default (*fail closed*). User-facing error messages should be helpful without exposing secrets, internal details, or information that aids attackers. Logs should capture causes and necessary context without storing plaintext tokens or sensitive data.
 
-### 5.6. Giám sát và truy vết
+### 5.6. Monitoring and traceability
 
-Ghi nhận ai đã gọi, gọi tài nguyên nào, hành động gì, kết quả ra sao và qua ranh giới nào. Dùng request ID hoặc correlation ID để nối sự kiện giữa gateway, dịch vụ, hàng đợi và kho dữ liệu. Đồng bộ thời gian, giới hạn quyền đọc log và bảo vệ log khỏi bị sửa trái phép.
+Record who called, which resource was called, what action occurred, what outcome resulted, and which boundary was crossed. Use request IDs or correlation IDs to link events across gateways, services, queues, and data stores. Synchronize clocks, restrict log read access, and protect logs against unauthorized tampering.
 
-Theo dõi các dấu hiệu như token sai audience, truy cập chéo tenant, thay đổi role bất thường, webhook bị phát lại, workload gọi đích ngoài dự kiến và artifact không rõ nguồn gốc. Cảnh báo nên gắn với người xử lý và quy trình phản ứng cụ thể.
+Monitor indicators such as wrong-audience tokens, cross-tenant access, anomalous role changes, replayed webhooks, workloads calling unexpected destinations, and artifacts of unknown provenance. Alerts should be tied to specific responders and response procedures.
 
-## 6. Ranh giới tin cậy trong cloud và môi trường nhiều dịch vụ
+## 6. Trust boundaries in cloud and multi-service environments
 
-Cloud thường có nhiều lớp ranh giới cùng tồn tại: tổ chức, tài khoản hoặc subscription, project, virtual network, subnet, workload, service identity, secret store và dữ liệu. Một cấu hình mạng chặt không tự giới hạn quyền IAM; một role IAM hẹp cũng không ngăn dữ liệu bị lộ qua endpoint công khai nếu chính sách lưu trữ sai.
+Cloud environments typically have multiple coexisting boundary layers: organization, account or subscription, project, virtual network, subnet, workload, service identity, secret store, and data. Tight network rules do not automatically restrict IAM permissions; narrow IAM roles also do not prevent data exposure via public endpoints if storage policies are misconfigured.
 
-Khi thiết kế cloud, cần xem xét:
+When designing for cloud, examine:
 
-- Tài khoản, project hoặc subscription nào sở hữu tài nguyên và ai có quyền quản trị chúng?
-- Workload dùng danh tính nào, token có thời hạn và scope ra sao?
-- Dịch vụ có thể gọi đến những đích nào, bao gồm cả metadata service và control plane?
-- Secret được cấp cho workload nào, có thể đọc hoặc thay đổi bởi ai, và được xoay vòng thế nào?
-- Ranh giới giữa môi trường phát triển, kiểm thử và production được thực thi bằng quyền, tài khoản và quy trình nào?
-- Log và dữ liệu sao lưu có cùng mức bảo vệ với hệ thống chính không?
+- Which account, project, or subscription owns the resources and who has administrative rights over them?
+- Which identity does the workload use, and what are the token lifetime and scope?
+- Which destinations can the service call, including metadata services and the control plane?
+- Which workloads receive secrets, who can read or modify them, and how are they rotated?
+- Which permissions, accounts, and processes enforce boundaries between development, testing, and production?
+- Do logs and backups receive the same protection level as the primary system?
 
-Với kiến trúc microservices, tránh dùng một credential chung cho nhiều dịch vụ. Mỗi dịch vụ nên có danh tính riêng, quyền gọi dịch vụ khác được xác định rõ và dữ liệu trả về chỉ chứa trường cần thiết. Nếu dùng service mesh hoặc mutual TLS, cần hiểu rõ danh tính được xác minh ở đâu và chính sách phân quyền được áp dụng ở đâu; mã hóa kết nối không tự quyết định quyền nghiệp vụ.
+In microservices architectures, avoid sharing one credential across multiple services. Each service should have its own identity, clearly defined permissions to call other services, and responses containing only required fields. If using a service mesh or mutual TLS, understand clearly where identity is verified and where authorization policies are enforced; encrypted connections do not automatically decide business permissions.
 
-## 7. Ranh giới trong ứng dụng nhiều tenant
+## 7. Boundaries in multi-tenant applications
 
-Trong ứng dụng SaaS, ranh giới tenant là một trong những ranh giới dữ liệu và quyền quan trọng nhất. Một lỗi ở ranh giới này có thể làm khách hàng đọc hoặc thay đổi dữ liệu của khách hàng khác dù cả hai đều đăng nhập hợp lệ.
+In SaaS applications, the tenant boundary is one of the most critical data and permission boundaries. A flaw at this boundary can allow a customer to read or modify another customer's data even though both are validly authenticated.
 
-Giả sử API có endpoint `GET /tenants/{tenantId}/invoices/{invoiceId}`. Khi xử lý, backend cần xác định tenant từ danh tính đã xác thực, xác minh người gọi có quyền trong tenant đó, rồi kiểm tra hóa đơn thuộc đúng tenant. Chỉ so sánh `tenantId` với tham số URL hoặc ẩn liên kết trên giao diện là chưa đủ.
+Suppose an API exposes `GET /tenants/{tenantId}/invoices/{invoiceId}`. When handling the request, the backend must determine the tenant from the authenticated identity, verify the caller has permissions in that tenant, and confirm the invoice belongs to the right tenant. Simply matching `tenantId` against a URL parameter or hiding UI links is insufficient.
 
-Các nguyên tắc thiết kế hữu ích:
+Useful design principles:
 
-- Ràng buộc tenant vào ngữ cảnh danh tính ở phía máy chủ.
-- Kiểm tra quyền trên từng tài nguyên và từng hành động.
-- Đưa điều kiện tenant vào truy vấn dữ liệu hoặc lớp truy cập dữ liệu phù hợp.
-- Cách ly cache, file, hàng đợi, chỉ mục tìm kiếm và bản xuất theo tenant.
-- Tránh đưa dữ liệu hoặc định danh nhạy cảm của tenant khác vào log và thông báo lỗi.
-- Dùng kiểm thử tự động với nhiều tenant và nhiều vai trò để phát hiện truy cập chéo.
+- Bind the tenant to the server-side identity context.
+- Check permissions per resource and per action.
+- Include tenant predicates in data queries or the appropriate data access layer.
+- Isolate caches, files, queues, search indexes, and exports by tenant.
+- Avoid putting other tenants' data or sensitive identifiers into logs and error messages.
+- Use automated tests across multiple tenants and roles to detect cross-tenant access.
 
-Ranh giới tenant cũng cần được xem xét ở các tác vụ nền, báo cáo, hỗ trợ khách hàng, công cụ quản trị và luồng chia sẻ dữ liệu. Một API chính có thể kiểm tra quyền đúng nhưng tác vụ export hoặc trang hỗ trợ nội bộ vẫn có thể vượt ranh giới nếu dùng quyền rộng.
+Tenant boundaries must also be evaluated in background jobs, reports, customer support workflows, admin tools, and data-sharing flows. A primary API may check permissions properly while an export job or internal support page can still cross boundaries if given overly broad permissions.
 
-## 8. Quy trình mô hình hóa trust boundary
+## 8. Trust boundary modeling process
 
-Có thể áp dụng quy trình sau khi thiết kế tính năng mới hoặc đánh giá một hệ thống đang vận hành.
+The following process can be applied when designing a new feature or assessing an operating system.
 
-### Bước 1: Xác định tài sản và mục tiêu bảo vệ
+### Step 1: Identify assets and protection goals
 
-Liệt kê dữ liệu, chức năng, danh tính, mã thực thi và hạ tầng quan trọng. Ghi nhận yêu cầu về tính bí mật, toàn vẹn, sẵn sàng và phân tách tenant. Xác định hậu quả nếu từng tài sản bị đọc, sửa, xóa hoặc sử dụng sai mục đích.
+List critical data, functions, identities, executable code, and infrastructure. Record confidentiality, integrity, availability, and tenant isolation requirements. Determine the consequences if each asset is read, modified, deleted, or misused.
 
-### Bước 2: Vẽ thành phần, miền và luồng
+### Step 2: Draw components, domains, and flows
 
-Đặt người dùng, thiết bị, dịch vụ, nhà cung cấp, pipeline và kho dữ liệu lên sơ đồ. Vẽ luồng dữ liệu và quyền giữa chúng. Đánh dấu miền có chủ sở hữu hoặc chính sách khác nhau, không chỉ những miền được ngăn cách bởi mạng.
+Place users, devices, services, vendors, pipelines, and data stores onto a diagram. Draw data and permission flows between them. Mark domains with different owners or policies, not just those separated by networks.
 
-### Bước 3: Đánh dấu từng điểm chuyển tiếp
+### Step 3: Mark every transition point
 
-Với mỗi luồng, xác định nơi nhận dữ liệu, xác thực danh tính, cấp quyền, biến đổi dữ liệu, giải mã, thực thi mã hoặc chuyển dữ liệu sang tenant/bên khác. Mỗi nơi có thay đổi giả định tin cậy là một ứng viên ranh giới cần phân tích.
+For each flow, identify where data is received, identity is authenticated, permissions are granted, data is transformed, decrypted, code is executed, or data moves to another tenant/party. Each point where trust assumptions change is a candidate boundary to analyze.
 
-### Bước 4: Ghi rõ giả định và quyền
+### Step 4: Explicitly document assumptions and permissions
 
-Nêu cụ thể điều gì được tin cậy và vì sao. Ví dụ: “Webhook chỉ được chấp nhận khi chữ ký hợp lệ và sự kiện chưa được xử lý”, hoặc “Worker chỉ được cập nhật trạng thái thanh toán cho đơn hàng gắn với sự kiện đã xác minh”. Tránh ghi chung chung như “nội bộ là đáng tin cậy”.
+State specifically what is trusted and why. For example: "Webhooks are accepted only when the signature is valid and the event has not yet been processed," or "The worker may update payment status only for orders linked to verified events." Avoid vague statements such as "internal is trusted."
 
-### Bước 5: Chọn kiểm soát theo rủi ro
+### Step 5: Select controls by risk
 
-Kết hợp xác thực, phân quyền, xác minh nguồn gốc, kiểm tra dữ liệu, phân đoạn, mã hóa, giới hạn tài nguyên và giám sát. Đặt kiểm soát ở nơi có đủ ngữ cảnh để ra quyết định; kiểm tra lại ở dịch vụ đích khi thao tác có tác động lớn.
+Combine authentication, authorization, origin verification, data validation, segmentation, encryption, resource limits, and monitoring. Place controls where sufficient context exists to make decisions; re-verify at the target service for high-impact operations.
 
-### Bước 6: Phân tích tình huống thất bại
+### Step 6: Analyze failure scenarios
 
-Giả định một danh tính bị đánh cắp, một dịch vụ bị xâm nhập, một thông điệp bị giả mạo hoặc một dependency bị thay thế. Xác định kẻ tấn công có thể đi qua ranh giới nào, đạt quyền gì và kiểm soát nào còn có thể ngăn hoặc phát hiện hành vi.
+Assume an identity is stolen, a service is compromised, a message is forged, or a dependency is replaced. Determine which boundaries an attacker could cross, what permissions they would gain, and which controls could still block or detect the activity.
 
-### Bước 7: Kiểm chứng và cập nhật
+### Step 7: Validate and update
 
-Đối chiếu sơ đồ với cấu hình, chính sách, log và hành vi thực tế. Ghi chủ sở hữu, nguồn bằng chứng, ngày rà soát và các giả định chưa xác minh. Cập nhật khi thêm dịch vụ, API, tenant, nhà cung cấp, luồng dữ liệu, quyền hoặc đường triển khai.
+Reconcile diagrams against actual configurations, policies, logs, and runtime behavior. Record owners, evidence sources, review dates, and unverified assumptions. Update whenever adding services, APIs, tenants, vendors, data flows, permissions, or deployment paths.
 
-## 9. Kiểm thử hiệu lực của ranh giới
+## 9. Testing boundary effectiveness
 
-Ranh giới được vẽ trên sơ đồ chưa chắc đã được thực thi trong hệ thống. Kiểm thử cần xác minh rằng kiểm soát hoạt động ở đúng vị trí, bao phủ đúng trường hợp và không thể bị bỏ qua qua một đường gọi khác.
+A boundary drawn on a diagram is not guaranteed to be enforced in the system. Testing must verify that controls operate at the right points, cover the intended cases, and cannot be bypassed via an alternate call path.
 
-Một số tình huống kiểm thử tiêu biểu:
+Representative test scenarios:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Gọi API không có token hoặc token hết hạn | Yêu cầu bị từ chối trước khi thực hiện thao tác nhạy cảm |
-| Token có issuer hoặc audience không đúng | Dịch vụ không chấp nhận token dành cho hệ thống khác |
-| Người dùng thay ID tài nguyên trên URL | Backend vẫn kiểm tra quyền và không trả dữ liệu của người khác |
-| Người dùng tenant A gọi tài nguyên tenant B | Không đọc, sửa hoặc suy ra dữ liệu ngoài tenant được phép |
-| Webhook có chữ ký sai hoặc sự kiện cũ | Sự kiện bị từ chối hoặc xử lý an toàn theo chính sách chống phát lại |
-| Workload gọi đích mạng ngoài danh sách | Kết nối bị giới hạn và hành vi được ghi nhận |
-| Dependency hoặc artifact không xác minh được nguồn | Pipeline không đưa artifact đó vào môi trường nhạy cảm |
-| Người dùng thông thường thử thao tác quản trị | Quyền đặc biệt được yêu cầu và kiểm tra độc lập |
+| Call API without token or with expired token | Request is rejected before executing sensitive operations |
+| Token with wrong issuer or audience | Service rejects tokens intended for another system |
+| User swaps resource ID in URL | Backend still checks authorization and does not return another user's data |
+| Tenant A user accesses Tenant B resource | Cannot read, modify, or infer data outside permitted tenant |
+| Webhook with invalid signature or old event | Event is rejected or safely handled per anti-replay policy |
+| Workload calls unlisted network destination | Connection is restricted and behavior is logged |
+| Dependency or artifact with unverified provenance | Pipeline does not promote that artifact to sensitive environments |
+| Regular user attempts admin operation | Elevated privileges are required and checked independently |
 
-Chỉ thực hiện kiểm thử chủ động trên tài sản, môi trường và kỹ thuật nằm trong phạm vi được phê duyệt. Dùng dữ liệu thử nghiệm, giới hạn cường độ và ghi lại bằng chứng đủ để tái hiện kết quả mà không làm lộ secret hoặc dữ liệu thật.
+Perform active testing only on assets, environments, and techniques within approved scope. Use test data, throttle intensity, and record sufficient evidence to reproduce results without exposing secrets or real data.
 
-Kết quả kiểm thử nên ghi rõ ranh giới, giả thuyết, điều kiện, bằng chứng, kết quả mong đợi, kết quả thực tế, mức ảnh hưởng, chủ sở hữu và hành động khắc phục. Sau khi sửa, kiểm thử lại cả đường chính và các đường gọi thay thế có thể bỏ qua kiểm soát.
+Test results should document boundary, hypothesis, conditions, evidence, expected result, actual result, impact, owner, and remediation actions. After fixing, retest both primary paths and alternate paths that could bypass controls.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-- **Đồng nhất mạng nội bộ với miền đáng tin cậy:** thiết bị, tài khoản hoặc workload nội bộ vẫn có thể bị xâm nhập. Hãy xác thực và phân quyền tại dịch vụ đích.
-- **Chỉ xác thực ở gateway:** backend có thể bị gọi qua đường nội bộ hoặc endpoint khác. Các dịch vụ thực hiện thao tác nhạy cảm cần xác minh danh tính và quyền phù hợp.
-- **Tin dữ liệu vì nguồn gửi quen thuộc:** đối tác hoặc dịch vụ cùng tổ chức có thể gửi dữ liệu lỗi, bị giả mạo hoặc bị xâm nhập. Luôn xác minh nguồn, schema và quyền xử lý.
-- **Dùng một danh tính hoặc secret cho nhiều dịch vụ:** khi credential bị lộ, phạm vi ảnh hưởng lan rộng. Tách danh tính và giới hạn quyền theo nhiệm vụ.
-- **Chỉ kiểm tra quyền ở giao diện:** API có thể được gọi trực tiếp. Kiểm tra quyền phải nằm ở phía máy chủ và gắn với tài nguyên cụ thể.
-- **Bỏ qua tác vụ nền và luồng phụ:** export, báo cáo, webhook, hỗ trợ khách hàng, cache và pipeline cũng đi qua ranh giới tin cậy.
-- **Không kiểm soát egress:** workload bị xâm nhập có thể gửi dữ liệu ra ngoài hoặc gọi dịch vụ không cần thiết. Giới hạn đích đến và theo dõi lưu lượng ra.
-- **Ghi log quá nhiều dữ liệu nhạy cảm:** log có thể trở thành một đường rò rỉ mới. Ghi ngữ cảnh cần thiết, che hoặc loại bỏ token và dữ liệu nhạy cảm.
-- **Không cập nhật mô hình:** dịch vụ, quyền và tích hợp thay đổi liên tục. Ranh giới cần được rà soát cùng thay đổi kiến trúc và triển khai.
+- **Equating internal networks with trusted domains:** internal devices, accounts, or workloads can still be compromised. Authenticate and authorize at the target service.
+- **Authenticating only at the gateway:** backends may be called via internal paths or other endpoints. Services performing sensitive operations must verify appropriate identity and permissions.
+- **Trusting data because the sender is familiar:** partners or services within the same organization can send malformed data, be spoofed, or be compromised. Always verify origin, schema, and processing permissions.
+- **Using one identity or secret for multiple services:** when a credential is exposed, blast radius widens. Separate identities and restrict permissions by task.
+- **Checking permissions only in the UI:** APIs can be called directly. Authorization checks must reside server-side and bind to specific resources.
+- **Ignoring background tasks and secondary flows:** exports, reports, webhooks, customer support, caches, and pipelines also cross trust boundaries.
+- **Not controlling egress:** a compromised workload can exfiltrate data or call unnecessary services. Restrict destinations and monitor outbound traffic.
+- **Logging excessive sensitive data:** logs can become a new leakage channel. Record necessary context while masking or omitting tokens and sensitive data.
+- **Failing to update the model:** services, permissions, and integrations evolve continuously. Boundaries must be reviewed alongside architecture and deployment changes.
 
-## 11. Checklist rà soát nhanh
+## 11. Quick review checklist
 
-- [ ] Đã xác định các miền tin cậy, chủ sở hữu và tài sản quan trọng chưa?
-- [ ] Đã đánh dấu mọi điểm chuyển tiếp dữ liệu, danh tính, quyền và mã thực thi chưa?
-- [ ] Đã ghi rõ nguồn, đích, chủ thể, dữ liệu và hành động được phép ở từng ranh giới chưa?
-- [ ] Đã xác minh danh tính và nguồn gốc bằng cơ chế phù hợp chưa?
-- [ ] Đã kiểm tra quyền ở cấp hành động, tài nguyên và tenant chưa?
-- [ ] Đã kiểm tra schema, kích thước, encoding và ngữ cảnh sử dụng dữ liệu chưa?
-- [ ] Đã giới hạn kết nối mạng, quyền egress, secret và quyền của workload chưa?
-- [ ] Đã xác định hành vi khi kiểm soát thất bại và giới hạn tác động chưa?
-- [ ] Log có đủ thông tin truy vết mà không lưu secret hoặc dữ liệu nhạy cảm nguyên dạng không?
-- [ ] Đã kiểm thử đường chính, đường gọi thay thế và trường hợp truy cập trái phép chưa?
-- [ ] Đã có chủ sở hữu, bằng chứng và lịch cập nhật cho từng ranh giới chưa?
+- [ ] Are trust domains, owners, and critical assets identified?
+- [ ] Are all transition points for data, identities, permissions, and executable code marked?
+- [ ] Are source, destination, principal, data, and allowed actions clearly specified at each boundary?
+- [ ] Are identity and origin verified using appropriate mechanisms?
+- [ ] Are permissions checked at the action, resource, and tenant levels?
+- [ ] Are schema, size, encoding, and data usage context validated?
+- [ ] Are network connections, egress rights, secrets, and workload permissions constrained?
+- [ ] Is failure behavior defined and impact bounded when controls fail?
+- [ ] Do logs provide sufficient traceability without storing plaintext secrets or sensitive data?
+- [ ] Have primary paths, alternate call paths, and unauthorized access cases been tested?
+- [ ] Are owners, evidence, and update schedules assigned for each boundary?
 
-## Kết luận
+## Conclusion
 
-Trust boundary là nơi hệ thống phải xác minh lại danh tính, quyền, nguồn gốc và dữ liệu khi chúng đi giữa các miền có giả định tin cậy khác nhau. Khi mô hình hóa ranh giới cùng luồng dữ liệu và đường tấn công, đội ngũ có thể đặt kiểm soát đúng nơi, giới hạn quyền và khả năng lan rộng, bảo vệ dữ liệu giữa các tenant, kiểm thử hiệu lực trong phạm vi rõ ràng và phát hiện thay đổi làm dịch chuyển ranh giới của hệ thống.
+A trust boundary is where a system must re-verify identity, permissions, origin, and data as they cross between domains with differing trust assumptions. When boundaries are modeled alongside data flows and attack paths, teams can place controls accurately, constrain privileges and blast radius, protect data across tenants, verify effectiveness within clear scope, and detect changes that shift the system's boundaries.

@@ -1,299 +1,299 @@
-# Network path restriction trong truy cập quản trị đặc quyền
+# Network Path Restriction in Privileged Admin Access
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-**Network path restriction** là việc giới hạn các đường mạng mà một chủ thể hoặc thành phần có thể dùng để tiếp cận tài nguyên. Trong truy cập từ xa có PAM, mục tiêu thường là buộc lưu lượng quản trị đi qua những điểm thực thi đã được thiết kế, đồng thời giảm khả năng đi vòng qua chúng.
+**Network path restriction** is restricting the network paths that a subject or component can use to reach a resource. In PAM-mediated remote access, the goal is typically forcing administrative traffic through designed enforcement points while reducing ways to bypass them.
 
-Ví dụ, một kỹ sư được cấp quyền SSH tới máy chủ production trong 30 phút qua PAM gateway. Thiết kế chưa đạt mục tiêu nếu kỹ sư vẫn có thể dùng VPN để SSH trực tiếp tới máy chủ bằng một credential đã biết. Phiên trực tiếp đó có thể bỏ qua kiểm soát thời gian, liên kết danh tính và ghi nhận hoạt động của gateway.
+For example, an engineer is granted SSH access to a production server for 30 minutes through a PAM gateway. The design fails its goal if the engineer can still use a VPN to SSH directly to the server with a known credential. That direct session can bypass time controls, identity linkage, and gateway activity recording.
 
-Bài học tập trung vào bốn kết quả:
+This lesson focuses on four outcomes:
 
-- Xác định chính xác nguồn, đích và các chặng của đường quản trị.
-- Thực thi các đường được phép và chặn những đường ngoài phạm vi.
-- Kết hợp hạn chế mạng với least privilege, JIT/JEA và quản lý credential.
-- Thu thập bằng chứng cho cả kết nối được phép, kết nối bị từ chối và giới hạn còn tồn tại.
+- Accurately defining sources, targets, and hops of administrative paths.
+- Enforcing permitted paths and blocking out-of-scope paths.
+- Combining network restrictions with least privilege, JIT/JEA, and credential management.
+- Collecting evidence for allowed connections, denied connections, and remaining limitations.
 
-Hạn chế đường mạng là một lớp của PAM. Nó không tự xác thực con người, không thay quyền tại đích và không tự thu hồi mọi hoạt động sau khi một phiên bị ngắt.
+Network path restriction is one layer of PAM. It does not authenticate humans by itself, does not replace target-side permissions, and does not automatically revoke all activity once a session drops.
 
-## 2. Phân biệt đường mạng, danh tính và quyền
+## 2. Separating network paths, identity, and privileges
 
-Một yêu cầu quản trị đi qua nhiều quyết định khác nhau:
+An administrative request passes through multiple distinct decisions:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 |---|---|---|
-| Danh tính | Ai đang yêu cầu truy cập? | Kỹ sư được xác thực bằng danh tính riêng và MFA |
-| Ủy quyền PAM | Người đó được mở phiên nào? | Chỉ máy chủ A, thời hạn 30 phút |
-| Đường mạng | Thành phần nào được kết nối tới đâu? | Chỉ gateway G được tới cổng SSH của A |
-| Credential | Bằng chứng nào được dùng ở đích? | Credential do vault cấp cho gateway |
-| Quyền tại đích | Tài khoản thực hiện được thao tác gì? | Chỉ các tác vụ chẩn đoán đã định |
-| Phiên và bằng chứng | Hoạt động được giới hạn, quan sát ra sao? | Liên kết session, log đích và ghi nhận của gateway |
+| Identity | Who is requesting access? | Engineer authenticated with personal identity and MFA |
+| PAM authorization | Which session can that person open? | Server A only, 30-minute duration |
+| Network path | Which component can connect where? | Only gateway G can reach A's SSH port |
+| Credential | Which proof is used at target? | Credential issued by vault to gateway |
+| Target permissions | Which operations can the account perform? | Only defined diagnostic tasks |
+| Session and evidence | How is activity restricted and observed? | Session linkage, target logs, and gateway recording |
 
-Một firewall chấp nhận kết nối từ gateway chưa chứng minh người dùng có quyền thực hiện mọi lệnh. Ngược lại, PAM chỉ hiển thị một máy chủ trong giao diện chưa chứng minh các đường mạng tới máy chủ khác đã bị chặn.
+A firewall accepting connections from the gateway does not prove the user has permission to run all commands. Conversely, PAM displaying one server in its UI does not prove network paths to other servers are blocked.
 
-Cần mô tả rõ thành phần **quyết định** và thành phần **thực thi**. Ví dụ, PAM quyết định người dùng được mở phiên tới A; firewall giới hạn nguồn kết nối vào A; hệ điều hành A thực thi quyền của tài khoản được dùng.
+Clearly describe the **decision** component and the **enforcement** component. For example, PAM decides the user may open a session to A; the firewall restricts connection sources into A; OS A enforces permissions of the account used.
 
-## 3. Mô hình đường quản trị tham chiếu
+## 3. Reference administrative path model
 
 ~~~mermaid
 flowchart LR
-    U["Thiết bị quản trị viên"] -->|Điểm vào được phép| P["PAM: xác thực và ủy quyền"]
-    U -->|Luồng client được hỗ trợ| G["Gateway quản trị"]
-    P -->|Quyết định cho phiên| G
-    G -->|Giao thức quản trị được phép| T["Tài nguyên production"]
-    V["Vault hoặc broker"] -->|Credential theo quyền| G
-    G -->|Sự kiện phiên| L["Hệ thống lưu bằng chứng"]
-    T -->|Log tại đích| L
-    U -. "Đường trực tiếp phải bị hạn chế" .-> T
-~~~ 
-
-Sơ đồ thể hiện trách nhiệm logic. Có sản phẩm đưa cả lưu lượng người dùng qua cổng PAM; sản phẩm khác cho client kết nối tới gateway sau khi nhận quyền. Cần xác minh luồng thực tế trước khi xây rule.
-
-Đường truy cập có thể gồm:
-
-1. Thiết bị người dùng tới điểm vào.
-2. Client hoặc điểm vào tới gateway.
-3. Gateway tới target.
-4. Gateway tới vault, nguồn danh tính và hệ thống giám sát.
-5. Target tới các phụ thuộc cần cho công việc được phép.
-
-Chặng 4 là đường phụ trợ quan trọng, nhưng việc gateway kết nối được tới vault không đồng nghĩa nó cần được tới mọi máy chủ. Chặng 5 cũng cần chú ý: người dùng vào đúng target vẫn có thể tạo kết nối tiếp sang tài nguyên khác nếu quyền và mạng tại target cho phép.
-
-## 4. Kiểm kê đường mạng trước khi viết rule
-
-### 4.1. Xác định đối tượng được bảo vệ
-
-Mỗi tài nguyên cần có định danh, owner, môi trường và điểm quản trị rõ ràng. Không chỉ ghi tên máy chủ; cần nhận biết các endpoint có thể thực hiện thao tác quản trị:
-
-- SSH, RDP hoặc giao thức quản trị tương tác khác.
-- Web quản trị và API điều khiển.
-- Console, giao diện hypervisor hoặc bộ điều khiển tập trung.
-- Cổng quản trị ngoài băng.
-- Endpoint truy cập qua mạng riêng, mạng công cộng hoặc mạng đối tác.
-- Các địa chỉ IPv4, IPv6, interface phụ và địa chỉ thay đổi theo cụm.
-
-Một thiết bị có thể được quản lý qua nhiều giao thức. Bảo vệ SSH qua gateway nhưng để web quản trị mở rộng chỉ tạo ra phạm vi kiểm soát một phần.
-
-### 4.2. Lập ma trận luồng được phép
-
-Một ma trận hữu ích cần có nguồn, đích, mục đích và owner, thay vì chỉ danh sách cổng.
-
-| Nguồn | Đích | Dịch vụ minh họa | Mục đích | Điều kiện |
-|---|---|---|---|---|
-| Thiết bị quản trị được quản lý | Điểm vào PAM | Kênh ứng dụng bảo mật | Xác thực và yêu cầu truy cập | Danh tính và policy hợp lệ |
-| Nhóm gateway production | Nhóm target production A | SSH | Phiên quản trị đã cấp | Đúng target và giao thức |
-| Nhóm gateway production | Vault | API được bảo vệ | Lấy credential theo policy | Danh tính dịch vụ được cấp quyền |
-| Gateway | Dịch vụ phân giải tên được duyệt | DNS theo thiết kế | Phân giải endpoint | Giới hạn resolver và đường kết nối |
-| Gateway và target | Hệ thống log | Kênh thu thập được hỗ trợ | Lưu bằng chứng | Quyền gửi và bảo vệ truyền tải |
-| Thiết bị người dùng | Target production A | SSH trực tiếp | Không thuộc luồng thông thường | Bị từ chối |
-| Target production A | Target production B | Kênh quản trị | Không có nhu cầu trong tình huống | Bị từ chối theo phạm vi |
-
-Các dịch vụ trong bảng chỉ minh họa. Cổng, hướng khởi tạo và giao thức phải lấy từ triển khai thực tế, bao gồm cả những kết nối phụ mà sản phẩm yêu cầu.
-
-### 4.3. Ghi lại điểm quan sát
-
-Với mỗi chặng, cần biết có thể thu bằng chứng ở đâu:
-
-- Log quyết định của PAM.
-- Log kết nối của gateway.
-- Flow log hoặc log từ chối ở lớp mạng.
-- Log host firewall.
-- Log xác thực và hoạt động ở đích.
-
-Một điểm ghi nhận không nhìn thấy toàn bộ đường. Flow log có thể chứng minh một luồng mạng được chấp nhận, nhưng không đủ để kết luận người dùng đã chạy lệnh nào trong phiên mã hóa.
-
-## 5. Các nguyên tắc thiết kế chính
-
-### 5.1. Chỉ mở những luồng có mục đích cụ thể
-
-Bắt đầu từ nhu cầu đã biết rồi cho phép các luồng tương ứng. Một rule kiểu “gateway tới mọi mạng nội bộ, mọi dịch vụ” tạo phạm vi ảnh hưởng rộng nếu gateway hoặc một phiên bị lợi dụng.
-
-Phạm vi rule nên hẹp theo các chiều có thể thực thi:
-
-~~~text
-Nguồn được quản lý
-  + đích được kiểm kê
-  + dịch vụ cần dùng
-  + hướng kết nối
-  + môi trường phù hợp
-  + owner và vòng đời thay đổi
+    U["Administrator device"] -->|Permitted entry point| P["PAM: authentication and authorization"]
+    U -->|Supported client flow| G["Administrative gateway"]
+    P -->|Session decision| G
+    G -->|Permitted admin protocol| T["Production resource"]
+    V["Vault or broker"] -->|Permission-scoped credential| G
+    G -->|Session events| L["Evidence storage system"]
+    T -->|Target-side logs| L
+    U -. "Direct path must be restricted" .-> T
 ~~~
 
-Không phải thiết bị nào cũng hỗ trợ mọi chiều trên. Nếu rule mạng chỉ phân biệt địa chỉ và cổng, các điều kiện danh tính, thời gian hoặc tác vụ cần được thực thi ở lớp khác.
+The diagram illustrates logical responsibilities. Some products route all user traffic through the PAM portal; others let clients connect to the gateway after receiving authorization. Verify the actual flow before writing rules.
 
-### 5.2. Thực thi ở phía tài nguyên khi có thể
+Access paths may consist of:
 
-Giới hạn tại điểm vào giúp giảm lưu lượng không phù hợp, nhưng không nên là nơi duy nhất bảo vệ target. Một đường mạng mới, VPN khác hoặc host trung gian có thể bỏ qua điểm vào đó.
+1. User device to entry point.
+2. Client or entry point to gateway.
+3. Gateway to target.
+4. Gateway to vault, identity source, and monitoring systems.
+5. Target to dependencies needed for permitted work.
 
-Tùy nền tảng, có thể kết hợp:
+Hop 4 is an important auxiliary path, yet the gateway reaching the vault does not mean it needs to reach all servers. Hop 5 also matters: a user entering the right target can still establish onward connections to other resources if target permissions and networking allow it.
 
-- Kiểm soát giữa các vùng mạng.
-- Rule gắn với interface hoặc nhóm tài nguyên.
-- Host firewall tại đích.
-- Ràng buộc nguồn truy cập trong dịch vụ quản trị.
-- Danh tính workload hoặc kênh xác thực giữa các thành phần.
+## 4. Inventorying network paths before writing rules
 
-Số lớp không phải mục tiêu tự thân. Điều cần đạt là chặn được đường đi vòng liên quan và có owner chịu trách nhiệm cho từng lớp.
+### 4.1. Identifying protected objects
 
-### 5.3. Tách vùng theo phạm vi ảnh hưởng
+Each resource needs a clear identifier, owner, environment, and management endpoints. Do not list only server names; identify endpoints capable of administrative operations:
 
-Không mặc định một gateway duy nhất phải quản trị mọi môi trường. Có thể tách gateway hoặc connector theo production, non-production, nhóm nhạy cảm, vùng mạng hay tenant.
+- SSH, RDP, or other interactive management protocols.
+- Web administration and control APIs.
+- Consoles, hypervisor interfaces, or centralized controllers.
+- Out-of-band management ports.
+- Endpoints reachable via private networks, public networks, or partner networks.
+- IPv4 addresses, IPv6 addresses, secondary interfaces, and cluster-floating addresses.
 
-Việc tách giúp giới hạn đích mà một thành phần bị xâm phạm có thể tiếp cận. Đổi lại, nó tăng số thành phần, rule, dependency và công việc vận hành.
+One device can be managed over multiple protocols. Protecting SSH through a gateway while leaving web administration wide open yields only partial control coverage.
 
-Quyết định cần dựa trên phạm vi ảnh hưởng và khả năng quản lý, không chỉ số lượng gateway.
+### 4.2. Building a permitted-flow matrix
 
-### 5.4. Giữ kiểm soát cho cả đường phụ trợ
+A useful matrix needs source, destination, purpose, and owner rather than just a port list.
 
-Gateway thường cần tới nguồn danh tính, vault, DNS, đồng bộ thời gian, log và kênh cập nhật. Nếu mở toàn bộ egress để “hệ thống chạy được”, các đường phụ trợ có thể trở thành đường phát tán hoặc đưa dữ liệu ra ngoài.
+| Source | Destination | Illustrative service | Purpose | Condition |
+|---|---|---|---|---|
+| Managed admin device | PAM entry point | Secure app channel | Authenticate and request access | Valid identity and policy |
+| Production gateway pool | Production target group A | SSH | Granted admin session | Exact target and protocol |
+| Production gateway pool | Vault | Protected API | Fetch credential per policy | Authorized service identity |
+| Gateway | Approved name resolution service | DNS per design | Resolve endpoints | Restricted resolver and path |
+| Gateway and target | Log system | Supported collection channel | Store evidence | Send permissions and transport protection |
+| User device | Production target A | Direct SSH | Outside normal flow | Denied |
+| Production target A | Production target B | Admin channel | No need in scenario | Denied by scope |
 
-Cần kiểm kê các luồng này theo mục đích và xác định hành vi khi dependency mất. Ví dụ, nếu policy bắt buộc lưu bằng chứng, sự cố kết nối tới kho log cần có hành vi rõ; không tự chuyển sang một đường quản trị trực tiếp rộng hơn.
+Services in the table are illustrative. Ports, initiation direction, and protocols must come from the real deployment, including auxiliary connections required by the product.
 
-## 6. Nguồn mà target nhìn thấy có thể khác nguồn ban đầu
+### 4.3. Recording observation points
 
-### 6.1. Proxy và NAT
+For each hop, know where evidence can be collected:
 
-Trong nhiều mô hình proxy, target nhìn thấy địa chỉ của gateway thay vì địa chỉ thiết bị người dùng. Nếu có NAT, target hoặc firewall có thể chỉ thấy địa chỉ đã dịch.
+- PAM decision logs.
+- Gateway connection logs.
+- Network-layer flow logs or deny logs.
+- Host firewall logs.
+- Target authentication and activity logs.
 
-Vì vậy cần xác định **địa chỉ nguồn tại từng điểm thực thi**, không lấy địa chỉ người dùng rồi áp dụng cho mọi chặng.
+No single logging point sees the entire path. Flow logs can prove a network flow was accepted, but cannot conclude which commands a user ran inside an encrypted session.
 
-Ví dụ:
+## 5. Key design principles
+
+### 5.1. Open only flows with specific purposes
+
+Start from known needs and allow corresponding flows. A rule like "gateway to all internal subnets, all services" creates a wide blast radius if the gateway or a session is abused.
+
+Rule scope should be narrow across enforceable dimensions:
 
 ~~~text
-Người dùng:        192.0.2.25
+Managed source
+  + inventoried destination
+  + needed service
+  + connection direction
+  + matching environment
+  + owner and change lifecycle
+~~~
+
+Not every device supports all dimensions above. If network rules distinguish only addresses and ports, conditions like identity, time, or task must be enforced at other layers.
+
+### 5.2. Enforce on the resource side when possible
+
+Entry-point limits reduce unsuitable traffic, but should not be the sole protection guarding the target. A new network route, another VPN, or an intermediary host can bypass that entry point.
+
+Depending on platform, combine:
+
+- Inter-zone network controls.
+- Rules attached to interfaces or resource groups.
+- Host firewalls on targets.
+- Source access constraints inside management services.
+- Workload identities or authenticated channels between components.
+
+Layer count is not an end in itself. What must be achieved is blocking relevant bypass paths and having accountable owners for each layer.
+
+### 5.3. Segment zones by impact scope
+
+Do not assume a single gateway must administer every environment. Gateways or connectors can be separated by production, non-production, sensitive tiers, network zones, or tenants.
+
+Separation helps limit targets reachable by a compromised component. In return, it increases component counts, rules, dependencies, and operational overhead.
+
+Decisions must rest on blast radius and manageability, not merely gateway count.
+
+### 5.4. Maintain controls on auxiliary paths too
+
+Gateways often need identity sources, vaults, DNS, time sync, logs, and update channels. Opening full egress "so the system works" can turn auxiliary paths into spreading or data exfiltration routes.
+
+Inventory these flows by purpose and define behavior when dependencies drop. For example, if policy mandates evidence retention, log-store connectivity failures need clear behavior rather than switching to a broader direct admin path.
+
+## 6. The source seen by the target may differ from the original source
+
+### 6.1. Proxies and NAT
+
+In many proxy models, the target sees the gateway's address rather than the user device's address. With NAT, the target or firewall may see only the translated address.
+
+Therefore define **source addresses at each enforcement point** rather than taking the user's address and applying it to every hop.
+
+Example:
+
+~~~text
+User:             192.0.2.25
 Gateway:          198.51.100.10
-Nguồn sau NAT:    198.51.100.20
+Post-NAT source:  198.51.100.20
 Target:           203.0.113.40
 ~~~
 
-Đây là các địa chỉ dành cho tài liệu minh họa. Trong thiết kế, rule tại target phải dùng nguồn quan sát thực tế theo kiến trúc và có kiểm chứng.
+These are documentation-reserved illustrative addresses. In designs, rules at the target must use the actual observed source per architecture and verify it.
 
-Nếu nhiều hệ thống cùng dùng một nguồn NAT, cho phép địa chỉ đó có thể mở quyền kết nối cho nhiều chủ thể hơn dự kiến. Cần xem xét tách nguồn, bổ sung danh tính ở lớp khác hoặc thay đổi ranh giới thực thi.
+If multiple systems share one NAT source, permitting that address can open connectivity to more subjects than intended. Consider separating sources, adding identity at another layer, or adjusting enforcement boundaries.
 
-### 6.2. Cụm gateway và failover
+### 6.2. Gateway clusters and failover
 
-Một gateway dự phòng có thể dùng địa chỉ hoặc đường ra khác gateway đang hoạt động. Nếu chỉ cho phép node đầu tiên, failover có thể làm mất truy cập. Nếu xử lý bằng cách mở cả dải mạng quá rộng, phạm vi kiểm soát lại suy giảm.
+A standby gateway may use a different address or egress path from the active gateway. Allowing only the first node can break access during failover. Solving that by opening an overly broad CIDR degrades control scope.
 
-Cần kiểm kê toàn bộ nguồn hợp lệ, đường đi khi chuyển vùng và cơ chế cập nhật. Kiểm thử phải có tình huống failover thật trong phạm vi an toàn, không chỉ xem cấu hình node chính.
+Inventory all valid sources, failover routes, and update mechanisms. Testing must include real failover scenarios within safe scope, not just inspecting primary node settings.
 
-### 6.3. Nhóm bảo mật và nhãn tài nguyên
+### 6.3. Security groups and resource labels
 
-Một số nền tảng cho phép rule tham chiếu nhóm tài nguyên hoặc danh tính thành phần thay vì địa chỉ cố định. Cách này có thể giảm công việc cập nhật IP, nhưng phạm vi phụ thuộc vào cách nhóm và membership được quản lý.
+Some platforms let rules reference resource groups or component identities instead of static addresses. This reduces IP maintenance, yet scope depends on how groups and memberships are governed.
 
-Nếu bất kỳ workload nào cũng có thể gia nhập nhóm “PAM gateway”, rule tham chiếu nhóm đó sẽ không còn giới hạn đúng nguồn mong muốn. Quyền thay đổi membership là một phần của ranh giới bảo vệ.
+If any workload can join the "PAM gateway" group, rules referencing that group no longer restrict to the intended source. Membership modification rights are part of the security boundary.
 
-## 7. Đích động, DNS và xác minh máy chủ
+## 7. Dynamic targets, DNS, and host verification
 
-Tên DNS giúp định danh endpoint nhưng không tự đảm bảo tài nguyên đích hợp lệ.
+DNS names help identify endpoints, but do not automatically guarantee the destination resource is valid.
 
-Cần tách ba bước:
+Separate three steps:
 
-1. PAM chọn target từ danh mục được quản lý.
-2. Hệ thống phân giải endpoint theo thiết kế.
-3. Gateway xác minh danh tính máy chủ bằng cơ chế của giao thức.
+1. PAM selects the target from a managed catalog.
+2. The system resolves the endpoint per design.
+3. The gateway verifies host identity using protocol mechanisms.
 
-Một rule theo địa chỉ IP có thể trở nên lỗi thời khi tài nguyên thay địa chỉ. Một rule theo FQDN phụ thuộc vào khả năng sản phẩm: cách phân giải, thời điểm cập nhật, cache, wildcard và cách xử lý nhiều địa chỉ.
+An IP-based rule can grow stale when resources change addresses. An FQDN-based rule depends on product capabilities: resolution method, refresh timing, caching, wildcards, and multi-address handling.
 
-Không mặc định rule FQDN là bộ lọc URL hoặc là bằng chứng rằng máy chủ ở địa chỉ đó đúng danh tính.
+Do not assume an FQDN rule acts as a URL filter or proves the host at that address holds the right identity.
 
-Nếu tên hợp lệ bị đổi sang endpoint không mong muốn, các lớp xác minh host key, chứng thư hoặc danh tính dịch vụ vẫn cần hoạt động. Mã hóa kết nối mà bỏ xác minh đích có thể bảo vệ đường truyền tới nhầm nơi.
+If a valid name points to an unintended endpoint, host key, certificate, or service identity verification layers must still act. Encrypting a connection while skipping target verification can protect traffic to the wrong destination.
 
-Danh mục target và quyền sửa danh mục cũng cần được kiểm soát. Nếu người dùng tùy ý gửi hostname và cổng cho gateway, gateway có thể trở thành điểm kết nối tới các đích ngoài phạm vi.
+Target catalogs and catalog-editing rights must also be controlled. If users arbitrarily supply hostnames and ports to the gateway, the gateway can become a pivot to out-of-scope destinations.
 
-## 8. Các đường đi vòng thường bị bỏ sót
+## 8. Commonly missed bypass paths
 
-### 8.1. VPN cấp quyền tới cả vùng quản trị
+### 8.1. VPN granting access to the entire management zone
 
-VPN cung cấp kết nối nhưng không tự buộc mọi phiên đi qua PAM. Nếu thiết bị người dùng có thể tới trực tiếp cổng quản trị của target, cần xử lý ở rule mạng và dịch vụ liên quan.
+VPN provides connectivity, but does not automatically force sessions through PAM. If user devices can reach target management ports directly, fix relevant network and service rules.
 
-Một thiết kế có thể cho VPN tới cổng PAM nhưng không tới target. Khả năng này phải được kiểm thử từ đúng vị trí và nhóm người dùng dự kiến.
+A design may allow VPN to the PAM portal while blocking targets. This capability must be tested from the exact intended locations and user groups.
 
-### 8.2. Target có nhiều interface hoặc hai ngăn xếp địa chỉ
+### 8.2. Targets with multiple interfaces or dual-stack addresses
 
-Rule bảo vệ interface quản trị IPv4 không tự bảo vệ một địa chỉ IPv6, interface công cộng hoặc mạng dự phòng khác.
+Rules protecting an IPv4 management interface do not automatically protect an IPv6 address, public interface, or separate backup network.
 
-Phải kiểm kê các đường thật sự tồn tại và xác định chính sách tương ứng. Không nên dùng kết quả kiểm thử trên một địa chỉ để suy ra mọi endpoint của tài nguyên đều đã được bảo vệ.
+Inventory actually existing paths and define corresponding policies. Do not generalize test results on one address to claim all endpoints of a resource are protected.
 
-### 8.3. Web, API, console và đường ngoài băng
+### 8.3. Web, API, console, and out-of-band paths
 
-Chặn SSH trực tiếp không xử lý API có quyền quản trị, web console hoặc giao diện ngoài băng. Mỗi đường cần được:
+Blocking direct SSH does not address privileged management APIs, web consoles, or out-of-band interfaces. Each path must be:
 
-- Đưa vào luồng được quản lý.
-- Hạn chế bằng kiểm soát tương đương theo khả năng.
-- Hoặc ghi nhận ngoại lệ có owner, phạm vi và thời hạn.
+- Brought into a managed flow.
+- Restricted with equivalent controls where capable.
+- Or documented as an exception with owner, scope, and duration.
 
-Một ngoại lệ đã được ghi lại vẫn là ngoại lệ; nó không trở thành bằng chứng rằng mọi truy cập đã đi qua PAM.
+A documented exception remains an exception; it does not become proof that all access passes through PAM.
 
-### 8.4. Forwarding, tunnel và kênh bổ sung
+### 8.4. Forwarding, tunnels, and side channels
 
-Một phiên SSH được cấp tới A có thể hỗ trợ forwarding hoặc tạo tunnel nếu client, gateway và đích cho phép. Các kênh này có thể mở đường tới dịch vụ mà người dùng không được tiếp cận trực tiếp.
+An SSH session granted to A can support forwarding or tunnels if client, gateway, and target permit. These channels can open paths to services the user is not allowed to reach directly.
 
-Cần đánh giá theo khả năng thực tế của giao thức và sản phẩm:
+Evaluate according to actual protocol and product capabilities:
 
-- Có cho phép port forwarding hay không.
-- Có cho phép agent forwarding hay chuyển tiếp danh tính không.
-- Có cho truyền file, ánh xạ ổ đĩa hoặc clipboard không.
-- Có hạn chế đích của kênh bổ sung không.
-- Có quan sát được hoạt động trên các kênh đó không.
+- Is port forwarding permitted?
+- Is agent forwarding or identity delegation permitted?
+- Are file transfer, drive mapping, or clipboard permitted?
+- Are destinations of side channels restricted?
+- Is activity on those channels observable?
 
-Chặn một loại forwarding tại gateway chưa chắc ngăn mọi cách tạo kết nối từ chương trình chạy trên target. Quyền tại đích và egress của target vẫn cần phù hợp với nhiệm vụ.
+Blocking one forwarding type at the gateway does not guarantee preventing all ways programs running on the target can open connections. Target privileges and target egress still need to fit the job.
 
-### 8.5. Target trở thành điểm trung chuyển
+### 8.5. Target becoming a pivot point
 
-Nếu người dùng có quyền chạy chương trình trên A và A được tới B, việc chỉ cho gateway kết nối A chưa đủ để cô lập B khỏi phiên đó.
+If a user can run programs on A and A can reach B, allowing the gateway to connect only to A is insufficient to isolate B from that session.
 
-Cần kết hợp các biện pháp theo nhu cầu:
+Combine measures as needed:
 
-- JEA hoặc role tại đích giới hạn khả năng thực thi.
-- Egress của A chỉ tới các dependency cần thiết.
-- B giới hạn nguồn và danh tính quản trị.
-- Giảm credential hoặc token có thể sử dụng từ A.
-- Giám sát hành vi kết nối tiếp theo trong phạm vi cho phép.
+- JEA or target roles restricting execution capability.
+- A's egress restricted to required dependencies.
+- B restricting management sources and identities.
+- Minimizing credentials or tokens usable from A.
+- Monitoring onward connection behavior within permitted scope.
 
-Không tuyên bố đã ngăn di chuyển ngang chỉ vì menu PAM chỉ có một target.
+Do not claim lateral movement is prevented merely because the PAM menu lists only one target.
 
-## 9. Kết hợp với vault, JIT và JEA
+## 9. Combining with vaulting, JIT, and JEA
 
-### 9.1. Vault giảm phơi lộ credential, mạng giới hạn nơi sử dụng
+### 9.1. Vaulting reduces credential exposure; networking limits where used
 
-Nếu gateway lấy credential từ vault và không tiết lộ cho người dùng, nguy cơ dùng lại secret ngoài luồng có thể giảm. Tuy vậy, credential vẫn có thể có nguồn phơi lộ khác và gateway vẫn là thành phần đặc quyền.
+If the gateway retrieves credentials from a vault without disclosing them to users, the risk of out-of-band secret reuse can drop. Still, credentials may have other exposure paths and the gateway remains a privileged component.
 
-Khi có khả năng, nên giới hạn nơi credential có thể được dùng, phạm vi tài khoản tại đích và vòng đời của nó. Một credential bị lộ sẽ có tác động thấp hơn nếu tài nguyên còn kiểm soát nguồn truy cập, quyền và thời hạn phù hợp.
+Where feasible, restrict where credentials can be used, target account scope, and lifetimes. An exposed credential has lower impact if the resource also enforces appropriate access sources, permissions, and time limits.
 
-Rotation cần xét dependency. Không đổi credential của dịch vụ đang hoạt động chỉ để chứng minh một rule mạng đã bị đóng.
+Rotation must consider dependencies. Do not rotate credentials of a running service merely to prove a network rule was closed.
 
-### 9.2. JIT không đồng nghĩa phải tạo rule firewall cho từng phiên
+### 9.2. JIT does not mean creating firewall rules per session
 
-JIT có thể được thực thi bằng grant tạm thời, credential ngắn hạn, policy cấp phiên hoặc tổ hợp nhiều lớp. Kiến trúc có thể giữ đường gateway tới target ổn định và chỉ cấp quyền mở phiên khi có nhu cầu.
+JIT can be enforced via temporary grants, short-lived credentials, session policies, or combinations across layers. An architecture may keep stable gateway-to-target network paths and grant session-opening permission only when needed.
 
-Nếu chọn rule mạng tạm thời cho từng yêu cầu, cần thiết kế:
+If choosing per-request temporary network rules, design:
 
-- ID của yêu cầu và rule liên quan.
-- Thời điểm bắt đầu và hết hạn.
-- Hành vi khi thao tác tạo hoặc xóa rule lỗi.
-- Cơ chế dọn rule mồ côi.
-- Xử lý race condition giữa hai phiên dùng chung nguồn và đích.
-- Bằng chứng cho việc rule hết hiệu lực.
+- Request ID and associated rule linkage.
+- Start and expiration times.
+- Behavior when rule creation or deletion fails.
+- Orphaned-rule cleanup mechanisms.
+- Handling race conditions between two sessions sharing source and destination.
+- Evidence of rule expiration.
 
-Một rule bị xóa chưa chắc làm mọi kết nối đang tồn tại kết thúc ngay. Thiết bị stateful có thể giữ trạng thái theo hành vi cụ thể; phải kiểm chứng và bổ sung kết thúc phiên khi mục tiêu yêu cầu.
+Deleting a rule does not necessarily end all existing connections immediately. Stateful devices may retain state according to specific behaviors; verify and add session termination when the goal requires it.
 
-### 9.3. JEA xử lý quyền thao tác bên trong đường đã mở
+### 9.3. JEA governs operations inside the opened path
 
-Network path restriction giới hạn khả năng tới dịch vụ. JEA giới hạn tác vụ mà chủ thể có thể thực hiện khi đã vào dịch vụ đó.
+Network path restriction limits reaching the service. JEA limits tasks a subject can execute once inside that service.
 
-Nếu tài khoản đích vẫn có toàn quyền và tự tạo kết nối ra ngoài, một đường tới đúng máy chủ vẫn có thể dẫn tới tác động rộng. Quyền hiệu lực cần khớp nhiệm vụ, không chỉ role hiển thị trong PAM.
+If the target account still holds full privileges and opens outbound connections on its own, a path to the right server can still lead to broad impact. Effective privileges must match the task, not just the role displayed in PAM.
 
-## 10. Ví dụ thiết kế: chẩn đoán một máy chủ production
+## 10. Design example: diagnosing a production server
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Kỹ sư Linh cần xem tình trạng dịch vụ trên app-prod-a trong 30 phút. Công việc không yêu cầu sửa cấu hình, truy cập app-prod-b hoặc kết nối database quản trị.
+Engineer Linh needs to inspect service health on `app-prod-a` for 30 minutes. The work does not require editing configuration, accessing `app-prod-b`, or connecting to administrative databases.
 
-Giả định môi trường có gateway production, vault và role chẩn đoán tại đích. Khả năng của từng thành phần đã được kiểm chứng trước khi dùng cho tình huống.
+Assume the environment has a production gateway, vault, and diagnostic role on the target. Each component's capabilities were verified prior to use in the scenario.
 
-### 10.2. Ý định policy
+### 10.2. Policy intent
 
 ~~~yaml
-# Mã giả mô tả ý định; không phải cấu hình để triển khai trực tiếp.
+# Pseudocode describing intent; not a configuration for direct deployment.
 request:
   subject: engineer-linh
   target: app-prod-a
@@ -321,186 +321,186 @@ network_intent:
       service: admin-access-without-approved-need
 ~~~
 
-Policy trên mô tả mong muốn. Nó không chứng minh firewall hoặc hệ điều hành đã thực thi các điều kiện đó.
+The policy above describes desired intent. It does not prove firewalls or operating systems enforce those conditions.
 
-### 10.3. Luồng được phép
+### 10.3. Permitted flow
 
-1. Linh xác thực bằng danh tính cá nhân và đáp ứng điều kiện PAM.
-2. PAM cấp phiên đúng app-prod-a và role chẩn đoán.
-3. Gateway phân giải target từ danh mục và xác minh máy chủ.
-4. Gateway lấy credential theo quyền được cấp.
-5. Luồng gateway tới app-prod-a đi qua rule mạng phù hợp.
-6. Quyền tại đích giới hạn thao tác chẩn đoán.
-7. Log liên kết yêu cầu, gateway, tài khoản đích và hoạt động.
+1. Linh authenticates with personal identity and satisfies PAM conditions.
+2. PAM issues a session for exact `app-prod-a` and the diagnostic role.
+3. Gateway resolves the target from the catalog and verifies the host.
+4. Gateway retrieves credentials under granted permissions.
+5. Gateway-to-`app-prod-a` flow passes through matching network rules.
+6. Target permissions restrict actions to diagnostics.
+7. Logs correlate request, gateway, target account, and activity.
 
-### 10.4. Những điều cần chứng minh riêng
+### 10.4. Items requiring separate proof
 
-| Yêu cầu | Cách kiểm chứng theo phạm vi |
+| Requirement | Scoped verification method |
 |---|---|
-| Linh không SSH trực tiếp từ mạng người dùng | Thử kết nối có kiểm soát từ đúng nguồn, đối chiếu log từ chối |
-| Gateway chỉ tới đích được cấp | Kiểm tra policy target và rule thực thi, thử yêu cầu ngoài phạm vi |
-| Không mở thêm đường tới B | Kiểm tra quyền phiên, kênh bổ sung và rule liên quan ở A/B |
-| Role chẩn đoán không có quyền sửa cấu hình | Kiểm tra quyền hiệu lực bằng thao tác an toàn |
-| Hết 30 phút thì truy cập kết thúc theo policy | Quan sát cấp mới, phiên đang mở và kết quả tại đích |
-| Credential được xử lý đúng vòng đời | Kiểm tra grant hoặc credential liên quan, không suy từ kết quả mạng |
+| Linh cannot SSH directly from user network | Controlled connection attempt from exact source; check deny logs |
+| Gateway reaches only granted target | Inspect target policy and enforcement rules; test out-of-scope request |
+| No extra path opened to B | Check session rights, side channels, and relevant rules on A/B |
+| Diagnostic role cannot edit config | Verify effective permissions via safe operations |
+| After 30 minutes access terminates per policy | Observe new issuance, active session, and target outcome |
+| Credentials follow proper lifecycle | Inspect related grants or credentials rather than inferring from network results |
 
-Nếu chặng A tới B chưa được kiểm tra, báo cáo giữ trạng thái chưa kiểm chứng. Không gộp nó vào kết quả của thử nghiệm từ thiết bị Linh tới A.
+If the A-to-B hop has not been tested, the report keeps an untested status. Do not merge it into results from Linh's device to A.
 
-## 11. Triển khai thay đổi mà vẫn giữ khả năng vận hành
+## 11. Rolling out changes while maintaining operability
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Trước khi áp dụng hạn chế, cần có:
+Before enforcing restrictions, prepare:
 
-- Ma trận luồng được owner xác nhận.
-- Các dependency cần thiết của gateway và target.
-- Cách thu thập log và kiểm tra kết quả.
-- Đường phục hồi được phép nếu mất truy cập.
-- Phạm vi rollout và điều kiện rollback rõ ràng.
+- Owner-confirmed flow matrix.
+- Necessary gateway and target dependencies.
+- Log collection and result verification methods.
+- Authorized recovery path if access is lost.
+- Clear rollout scope and rollback criteria.
 
-Phân biệt truy cập quản trị của con người với lưu lượng ứng dụng và tự động hóa. Một máy chủ có thể vừa là target quản trị vừa là thành phần dịch vụ; rule quá rộng theo máy hoặc subnet có thể gây tác động ngoài dự kiến.
+Distinguish human administrative access from application and automation traffic. A server can be both an admin target and a service component; overly broad rules by host or subnet can cause unintended disruption.
 
-### 11.2. Áp dụng theo nhóm nhỏ
+### 11.2. Small-group rollout
 
-Có thể bắt đầu bằng một nhóm target đại diện, xác minh luồng được phép và bị từ chối, rồi mở rộng theo kết quả.
+Start with a representative target group, verify permitted and denied flows, then expand based on results.
 
-Nếu nền tảng có khả năng quan sát hoặc đánh giá policy trước khi chặn, dữ liệu đó có ích để phát hiện dependency. Tuy nhiên, log quá khứ không đảm bảo đã thấy mọi tác vụ định kỳ hoặc đường phục hồi ít dùng.
+If the platform supports observing or evaluating policies before blocking, that data helps discover dependencies. However, historical logs do not guarantee catching every periodic task or rarely used recovery path.
 
-Khi mở rộng, cần kiểm tra lại membership, nguồn NAT, failover và khác biệt giữa các vùng. Không sao chép rule chỉ dựa trên tên môi trường.
+When expanding, re-check memberships, NAT sources, failover, and regional differences. Do not copy rules based solely on environment names.
 
-### 11.3. Break-glass có phạm vi
+### 11.3. Scoped break-glass
 
-Đường khẩn cấp cần được thiết kế trước: ai có quyền dùng, từ đâu, tới tài nguyên nào, credential nào, thời gian và bằng chứng ra sao.
+Emergency paths must be designed beforehand: who can use them, from where, to which resources, which credentials, duration, and evidence.
 
-Nếu đường khẩn cấp vẫn luôn mở rộng và credential có thể dùng thường xuyên, nó có thể trở thành đường đi vòng thông thường.
+If an emergency path stays permanently wide open and credentials are usable routinely, it can become an ordinary bypass path.
 
-Sau khi sử dụng, cần thu hồi quyền tạm, xử lý credential theo thiết kế, kiểm tra rule và lưu dấu người chịu trách nhiệm. Việc hệ thống đã hoạt động lại không tự chứng minh ngoại lệ khẩn cấp đã được đóng.
+After use, revoke temporary rights, handle credentials per design, check rules, and record the accountable person. The system working again does not prove the emergency exception was closed.
 
-### 11.4. Rollback đúng đối tượng
+### 11.4. Targeted rollback
 
-Nếu rule mới làm mất đường quản trị hợp lệ, rollback cần khôi phục đúng thay đổi đã áp dụng. Không mở mọi nguồn tới mọi cổng để giải quyết một lỗi chưa phân loại.
+If a new rule breaks legitimate administrative paths, rollback must revert the exact applied change. Do not open all sources to all ports to solve an unclassified error.
 
-Cần xác định lỗi do đường mạng, phân giải tên, xác minh máy chủ, xác thực hay quyền tại đích. Mỗi lớp cần một cách xử lý khác nhau.
+Determine whether the failure stems from network paths, name resolution, host verification, authentication, or target permissions. Each layer requires a different fix.
 
-## 12. Kiểm thử đường được phép và đường bị từ chối
+## 12. Testing allowed and denied paths
 
-Một bộ kiểm chứng nên bao phủ cả hành vi bình thường và các đường đi vòng có liên quan:
+A verification suite should cover both normal behavior and relevant bypass paths:
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Người có quyền mở đúng target qua gateway | Phiên thành công và có liên kết bằng chứng |
-| Người chưa có quyền dùng cùng gateway | Không mở phiên chỉ vì đường mạng đang cho phép |
-| Kết nối trực tiếp từ mạng người dùng | Bị chặn tại lớp đã thiết kế |
-| Gateway tới target ngoài nhóm được phép | Bị chặn theo policy hoặc lớp mạng tương ứng |
-| Truy cập qua địa chỉ phụ hoặc IPv6 | Không tạo đường ngoài phạm vi |
-| Client yêu cầu hostname hoặc cổng tùy ý | Không làm gateway kết nối ngoài danh mục |
-| Gateway dự phòng nhận phiên | Dùng đúng nguồn và phạm vi được cho phép |
-| DNS đổi địa chỉ | Hành vi khớp thiết kế, vẫn xác minh danh tính đích |
-| Tunnel hoặc forwarding ngoài phạm vi | Không được mở bằng khả năng bị cấm |
-| Target thử tiếp cận tài nguyên quản trị khác | Bị giới hạn theo yêu cầu đã xác định |
-| Thu hồi khi phiên còn mở | Đo được kết quả tại từng lớp |
-| Rule tạm hết hạn | Không còn quyền mới, xử lý phiên cũ theo thiết kế |
-| Rule bị thay đổi ngoài quy trình | Có khả năng phát hiện và xác định owner |
-| Mất dependency quan trọng | Hành vi theo policy, không tự xuất hiện đường rộng |
+| Authorized user opens right target via gateway | Session succeeds with linked evidence |
+| Unauthorized user uses same gateway | Does not open session merely because network path is open |
+| Direct connection from user network | Blocked at the designed layer |
+| Gateway to out-of-scope target | Blocked by policy or corresponding network layer |
+| Access via secondary address or IPv6 | Creates no out-of-scope path |
+| Client requests arbitrary hostname or port | Does not make gateway connect outside catalog |
+| Standby gateway takes session | Uses right source and permitted scope |
+| DNS changes address | Behavior matches design; still verifies target identity |
+| Out-of-scope tunnel or forwarding | Cannot open prohibited capabilities |
+| Target attempts reaching other admin resources | Restricted per defined requirements |
+| Revocation while session is open | Outcome measured at each layer |
+| Temporary rule expires | No new rights; old sessions handled per design |
+| Rule modified out of process | Detectable and owner identifiable |
+| Critical dependency lost | Behaves per policy; no broad path opens automatically |
 
-Thử nghiệm cần dùng endpoint và tài khoản thuộc phạm vi được phép. Không quét diện rộng hoặc tạo kết nối tới tài nguyên ngoài phạm vi chỉ để hoàn thành bảng.
+Tests must use endpoints and accounts within authorized scope. Do not scan broadly or open connections to out-of-scope resources just to fill a table.
 
-Một timeout không chứng minh chắc chắn firewall đã chặn đúng. Nó cũng có thể do thiếu route, dịch vụ dừng hoặc endpoint sai. Cần kết hợp trạng thái dịch vụ, nguồn thử và log ở điểm thực thi để phân biệt nguyên nhân.
+A timeout does not definitively prove the firewall blocked properly. It can also stem from missing routes, stopped services, or wrong endpoints. Combine service status, test source, and enforcement-point logs to distinguish causes.
 
-## 13. Bằng chứng và xử lý sự cố
+## 13. Evidence and incident handling
 
-### 13.1. Hồ sơ bằng chứng tối thiểu
+### 13.1. Minimal evidence dossier
 
-Với một kiểm chứng, nên lưu:
+For a verification, store:
 
 ~~~text
-ID yêu cầu hoặc thay đổi
-Target và owner
-Nguồn logic và nguồn quan sát tại điểm thực thi
-Đích, giao thức và dịch vụ
-Thời điểm, múi giờ và môi trường
-Rule hoặc policy cùng phiên bản liên quan
-Kết quả mong đợi
-Kết quả quan sát và nguồn bằng chứng
-Giới hạn quan sát
-Người kiểm chứng và việc còn cần xử lý
+Request or change ID
+Target and owner
+Logical source and observed source at enforcement point
+Destination, protocol, and service
+Timestamp, timezone, and environment
+Relevant rule or policy with version
+Expected result
+Observed result and evidence source
+Observation limits
+Verifier and remaining follow-up work
 ~~~
 
-Không đưa credential, token hoặc nội dung nhạy cảm không cần thiết vào hồ sơ. Khi cần liên kết nhiều nguồn log, dùng các định danh có thể đối chiếu như request ID, session ID và thông tin luồng trong phạm vi hệ thống hỗ trợ.
+Do not put credentials, tokens, or unnecessary sensitive contents into dossiers. When correlating multiple log sources, use matching identifiers such as request ID, session ID, and flow info as supported by the system.
 
-### 13.2. Chẩn đoán theo chặng
+### 13.2. Hop-by-hop diagnosis
 
-Khi một phiên hợp lệ không mở được, lần theo đường:
+When a valid session fails to open, trace the path:
 
-1. Client có tới đúng điểm vào không?
-2. Danh tính và quyền PAM có hợp lệ không?
-3. Gateway có nhận yêu cầu và chọn đúng target không?
-4. DNS hoặc danh mục phân giải đúng endpoint không?
-5. Luồng gateway tới target bị từ chối ở đâu?
-6. Máy chủ có xác minh được không?
-7. Credential và quyền tại đích có phù hợp không?
-8. Kênh phụ hoặc luồng trả về có được hỗ trợ không?
+1. Did the client reach the right entry point?
+2. Are identity and PAM authorization valid?
+3. Did the gateway receive the request and pick the right target?
+4. Did DNS or the catalog resolve the right endpoint?
+5. Where was the gateway-to-target flow denied?
+6. Could the host be verified?
+7. Are credentials and target permissions appropriate?
+8. Are side channels or return flows supported?
 
-Giữ nguyên bằng chứng lỗi trước khi sửa. Không reset credential chỉ vì kết nối TCP thất bại; cũng không mở firewall chỉ vì xác thực bị từ chối.
+Preserve failure evidence before fixing. Do not reset credentials merely because a TCP connection failed; likewise do not open firewalls merely because authentication was denied.
 
-### 13.3. Khi phát hiện đường đi vòng
+### 13.3. When a bypass path is discovered
 
-Cần xác định phạm vi thực tế: nguồn nào tới được đích nào, qua giao thức nào và có credential hoặc quyền sử dụng hay chưa.
+Determine actual scope: which source reaches which target, over which protocol, and whether usable credentials or rights exist.
 
-Một đường mạng mở là phát hiện cần xử lý, nhưng không đủ để kết luận đã có xâm nhập. Nếu có dấu hiệu sử dụng trái phép, thực hiện quy trình ứng phó sự cố theo thẩm quyền: bảo toàn log, giới hạn đường liên quan, đánh giá phiên và credential, rồi xác minh tác động.
+An open network path is a finding requiring remediation, not sufficient proof of compromise by itself. If unauthorized usage indicators exist, follow authorized incident response procedures: preserve logs, restrict related paths, assess sessions and credentials, and verify impact.
 
-Sau khắc phục, kiểm tra lại cả đường đi vòng lẫn đường hợp lệ. Chặn thành công đường trực tiếp nhưng làm mất toàn bộ truy cập phục hồi cũng cần được giải quyết.
+After remediation, re-test both the bypass path and valid paths. Successfully blocking direct paths while breaking all recovery access also needs resolution.
 
-## 14. Vận hành lâu dài và phát hiện lệch cấu hình
+## 14. Long-term operations and configuration drift detection
 
-Network path restriction có thể suy giảm khi tài nguyên thay đổi. Những thay đổi cần được đưa vào vòng đời quản trị gồm:
+Network path restriction can degrade as resources change. Changes requiring governance lifecycle inclusion:
 
-- Thêm target, interface, endpoint hoặc giao thức.
-- Mở rộng nhóm gateway hay membership của nhóm tài nguyên.
-- Thay nguồn NAT, routing, peering hoặc VPN.
-- Thay DNS và mô hình địa chỉ.
-- Thêm công cụ automation hoặc đường hỗ trợ nhà cung cấp.
-- Tạo ngoại lệ khẩn cấp.
-- Thay cách proxy, ghi nhận phiên hoặc xác thực tới đích.
+- Adding targets, interfaces, endpoints, or protocols.
+- Expanding gateway pools or resource group memberships.
+- Changing NAT sources, routing, peering, or VPNs.
+- Changing DNS and addressing models.
+- Adding automation tools or vendor support paths.
+- Creating emergency exceptions.
+- Changing proxying, session recording, or target authentication methods.
 
-Cần owner cho rule và ngoại lệ, đồng thời kiểm tra khi có sự kiện thay đổi. Rà soát định kỳ giúp tìm tồn đọng, nhưng không thay việc cập nhật kiểm soát khi triển khai mới.
+Assign owners for rules and exceptions, and inspect upon change events. Periodic reviews catch backlogs, yet do not replace updating controls during new deployments.
 
-Các chỉ số có ích gồm tỷ lệ target có đường quản trị được kiểm kê, số đường trực tiếp ngoài phạm vi, số ngoại lệ quá hạn và số rule tạm chưa được dọn. Mẫu số phải rõ: tỷ lệ trong nhóm target đã tích hợp PAM không đại diện cho toàn bộ hạ tầng nếu còn tài nguyên chưa kiểm kê.
+Useful metrics include percentage of targets with inventoried admin paths, count of out-of-scope direct paths, overdue exceptions, and uncleaned temporary rules. Denominators must be explicit: coverage within PAM-onboarded targets does not represent all infrastructure if uninventoried resources remain.
 
-Quyền sửa firewall, gateway, danh mục target và nhóm tài nguyên đều có thể thay đổi ranh giới quản trị. Chính các quyền đó cũng cần least privilege, quy trách nhiệm và bằng chứng phù hợp.
+Permissions to edit firewalls, gateways, target catalogs, and resource groups can all alter administrative boundaries. Those permissions themselves require least privilege, accountability, and appropriate evidence.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Cho gateway tới mọi subnet và mọi cổng | Gateway có phạm vi tiếp cận quá rộng | Thu hẹp theo target, dịch vụ và mục đích |
-| Có VPN là coi mọi phiên qua PAM | Còn đường quản trị trực tiếp | Giới hạn từ mạng người dùng tới target |
-| Chỉ bảo vệ một giao thức | Web, API hoặc console có thể đi vòng | Kiểm kê đầy đủ endpoint quản trị |
-| Rule dựa trên IP trước NAT | Mở sai nguồn hoặc chặn nguồn hợp lệ | Xác minh nguồn ở từng điểm thực thi |
-| Chỉ kiểm tra node gateway chính | Failover mất truy cập hoặc phải mở rộng khẩn cấp | Kiểm thử cụm và nguồn dự phòng |
-| Tin mọi workload cùng subnet với gateway | Mở quyền cho nguồn ngoài dự kiến | Tách nguồn hoặc bổ sung ràng buộc phù hợp |
-| FQDN được coi là xác minh máy chủ | Có thể kết nối tới endpoint không mong muốn | Kiểm soát phân giải và xác minh đích |
-| Chặn SSH forwarding là coi hết đường trung chuyển | Chương trình ở target vẫn có thể tạo kết nối | Kết hợp quyền tại đích và egress |
-| Xóa rule là coi phiên cũ đã dừng | Kết nối hoặc tác vụ có thể còn tồn tại | Kiểm chứng state và xử lý phiên |
-| Một timeout được coi là bằng chứng từ chối | Không rõ nguyên nhân thật | Đối chiếu log và trạng thái các chặng |
-| Break-glass luôn mở rộng | Đường khẩn cấp thành đường đi vòng | Giới hạn, theo dõi và xử lý sau sử dụng |
-| Có firewall log là coi đã có audit hoạt động | Không biết thao tác bên trong phiên | Liên kết bằng chứng mạng, PAM và target |
+| Allowing gateway to all subnets and all ports | Gateway holds overly broad reach | Narrow by target, service, and purpose |
+| Having VPN treated as all sessions going through PAM | Direct admin paths remain | Restrict from user networks to targets |
+| Protecting only one protocol | Web, API, or console may bypass | Inventory all management endpoints |
+| Rules based on pre-NAT IP | Opens wrong source or blocks valid source | Verify source at each enforcement point |
+| Testing only primary gateway node | Failover loses access or forces emergency widening | Test cluster and standby sources |
+| Trusting every workload in gateway subnet | Opens access for unintended sources | Separate sources or add appropriate bindings |
+| FQDN treated as host verification | May connect to unintended endpoint | Control resolution and verify target |
+| Blocking SSH forwarding treated as stopping all pivoting | Programs on target can still open connections | Combine target permissions and egress |
+| Deleting rule treated as stopping old sessions | Connections or tasks may persist | Verify state and handle sessions |
+| A timeout treated as proof of denial | Actual cause unclear | Reconcile logs and hop states |
+| Break-glass left permanently wide open | Emergency path becomes bypass path | Scope, monitor, and handle post-use |
+| Firewall logs treated as activity audit | Operations inside session unknown | Link network, PAM, and target evidence |
 
-## 16. Bài tập áp dụng
+## 16. Applied exercise
 
-Một doanh nghiệp cho nhà cung cấp VPN tới toàn bộ mạng quản trị. PAM ghi nhận các phiên SSH qua gateway, nhưng target vẫn nhận SSH trực tiếp từ dải VPN. Gateway chính và gateway dự phòng dùng hai đường NAT khác nhau. Thiết bị còn có web quản trị trên một interface phụ. Khi hết hạn hỗ trợ, đội vận hành xóa một rule tạm rồi báo đã thu hồi toàn bộ truy cập.
+An enterprise grants a vendor VPN access to the entire management network. PAM logs SSH sessions through the gateway, yet targets still accept direct SSH from the VPN range. Primary and standby gateways use two different NAT paths. Devices also expose web administration on a secondary interface. When support expires, operations deletes a temporary rule and reports all access revoked.
 
-Hãy lập phương án trả lời các câu hỏi:
+Formulate a plan answering these questions:
 
-1. Những đường quản trị nào đã được kiểm kê và đường nào còn thiếu?
-2. Target nhìn thấy nguồn nào trong từng luồng qua gateway?
-3. Rule nào cần giới hạn để buộc đường SSH thông thường đi qua PAM?
-4. Web quản trị trên interface phụ cần được xử lý thế nào?
-5. Failover có thay đổi nguồn và phạm vi được phép không?
-6. Xóa rule tạm đã và chưa chứng minh điều gì đối với phiên đang mở?
-7. Cần liên kết những bằng chứng nào để xác nhận thu hồi theo phạm vi?
-8. Ai chịu trách nhiệm đóng ngoại lệ và cập nhật khi endpoint thay đổi?
+1. Which administrative paths were inventoried and which are missing?
+2. Which source does the target see in each flow through the gateway?
+3. Which rules must be constrained to force normal SSH paths through PAM?
+4. How must web administration on the secondary interface be handled?
+5. Does failover change permitted sources and scope?
+6. What has deleting the temporary rule proved and not proved regarding open sessions?
+7. Which evidence sources must be linked to confirm scoped revocation?
+8. Who is responsible for closing exceptions and updating when endpoints change?
 
-Một hướng phân tích hợp lý là bắt đầu từ ma trận nguồn–đích–dịch vụ, xác minh luồng thực tế qua NAT, rồi xác định lớp thực thi cho từng đường. Sau đó kết hợp giới hạn mạng với danh tính riêng, quyền tại đích, vòng đời credential và kết thúc phiên.
+A sound analysis starts from the source–destination–service matrix, verifies real flows through NAT, and identifies enforcement layers per path. Then combine network restrictions with individual identity, target-side privileges, credential lifecycle, and session termination.
 
-Kết quả đạt yêu cầu khi chỉ rõ đường được phép, đường bị chặn, cơ chế thực thi, bằng chứng và phần chưa kiểm chứng. Chỉ cấu hình một rule hoặc quan sát một phiên đi qua gateway chưa đủ để kết luận mọi truy cập quản trị đã nằm trong phạm vi PAM.
+The outcome is satisfactory when allowed paths, blocked paths, enforcement mechanisms, evidence, and untested items are clearly stated. Simply configuring one rule or observing one session pass through a gateway is insufficient to conclude all administrative access is inside PAM scope.

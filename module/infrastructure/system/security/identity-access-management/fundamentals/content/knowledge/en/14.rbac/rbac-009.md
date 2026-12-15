@@ -1,120 +1,120 @@
-# Temporary role — Vai trò có thời hạn trong RBAC
+# Temporary role — Time-bound roles in RBAC
 
-## 1. Temporary role là gì?
+## 1. What is a temporary role?
 
-Trong RBAC, role là một tập permission đại diện cho một nhóm nhiệm vụ. **Temporary role** thường chỉ việc một chủ thể được sử dụng role trong một khoảng thời gian hoặc một đợt kích hoạt có giới hạn. Khi điều kiện thời gian hoặc điều kiện nghiệp vụ không còn đạt, đường cấp quyền tạm thời ấy không được tiếp tục cho phép truy cập.
+In RBAC, a role is a set of permissions representing a group of duties. **Temporary role** generally refers to a subject being permitted to use a role during a bounded time window or limited activation period. Once time conditions or business conditions are no longer met, that temporary grant path must no longer permit access.
 
-Ví dụ, một giảng viên thường chỉ được sửa bản nháp. Trong ca trực phát hành, người đó được kích hoạt role `COURSE_RELEASE_OPERATOR` cho một khóa học cụ thể trong 30 phút. Sau thời điểm kết thúc, những request mới dựa vào đợt kích hoạt này phải bị từ chối.
+For example, an instructor normally only edits drafts. During a release shift, that person activates the `COURSE_RELEASE_OPERATOR` role for a specific course for 30 minutes. After the end time, new requests relying on this activation must be denied.
 
-Không nhất thiết phải tạo rồi xóa một role definition mới cho mỗi lần sử dụng. Phần tạm thời thường nằm ở **quan hệ gán chủ thể–role** hoặc **activation của quan hệ gán**, còn role definition vẫn được quản lý ổn định trong catalog. Nếu sửa tập permission của một role dùng chung để cấp tạm cho một người, quyền có thể vô tình mở cho mọi thành viên khác của role.
+It is not necessary to create and delete a new role definition for every usage. The temporary aspect usually sits on the **subject–role assignment** or the **activation of that assignment**, while the role definition remains stably managed in the catalog. Editing the permission set of a shared role to temporarily grant access to one person can accidentally open that permission to every other member of the role.
 
-Temporary role giúp giảm thời gian tồn tại của quyền thường trực và gắn đặc quyền với nhu cầu cụ thể. Tuy nhiên, “chỉ có hiệu lực 30 phút” không làm một tập permission quá rộng trở nên phù hợp. Vẫn cần chọn đúng hành động, tenant, tài nguyên, điều kiện sử dụng và người được cấp.
+Temporary roles reduce standing privilege lifetime and tie privileges to concrete needs. However, "only valid for 30 minutes" does not make an overly broad permission set appropriate. You still need to select the right actions, tenant, resources, usage conditions, and grantee.
 
-Trong nền tảng IAM, thiết kế này liên quan trực tiếp đến xác thực khi kích hoạt, quản lý phiên, vòng đời tài khoản, RBAC, đặc quyền, workload identity và kiểm toán. Giá trị của giới hạn thời gian phụ thuộc vào nơi thực thi quyền, không chỉ vào bộ đếm trên giao diện quản trị.
+In an IAM platform, this design connects directly to authentication at activation, session management, account lifecycle, RBAC, privilege governance, workload identities, and auditing. The value of a time limit depends on where permissions are enforced, not solely on a countdown timer in an admin UI.
 
-## 2. Phân biệt role, assignment, eligibility và activation
+## 2. Distinguishing role, assignment, eligibility, and activation
 
-Những đối tượng sau có thể tồn tại độc lập trong một thiết kế IAM:
+The following objects can exist independently in an IAM design:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Role definition | Tập permission và ý nghĩa nghiệp vụ của vai trò | `COURSE_RELEASE_OPERATOR` có quyền phát hành theo phạm vi đã định |
-| Assignment | Quan hệ cấp role cho chủ thể trong một phạm vi | Lan được gán role trong tenant A |
-| Eligibility | Điều kiện hoặc quyền được xin kích hoạt role | Lan được phép xin kích hoạt trong tuần trực |
-| Activation | Một đợt cho phép sử dụng role sau khi đáp ứng policy | Đợt dùng quyền từ 10:00 đến 10:30 |
-| Credential/session | Phương tiện mang danh tính hoặc ngữ cảnh truy cập | Access token, phiên ứng dụng hoặc credential workload |
+| Role definition | Permission set and business meaning of a role | `COURSE_RELEASE_OPERATOR` has publish rights in a defined scope |
+| Assignment | Relationship granting a role to a subject in a scope | Lan is assigned the role in tenant A |
+| Eligibility | Condition or entitlement to request activating a role | Lan is permitted to request activation during on-call week |
+| Activation | A session-scoped or time-bounded allowance to use the role after passing policy | Usage window from 10:00 to 10:30 |
+| Credential/session | Medium carrying identity or access context | Access token, application session, or workload credential |
 
-Một người **eligible** chưa chắc đang có quyền sử dụng. Họ có thể phải xác thực bổ sung, nêu lý do, chờ phê duyệt và kích hoạt. Ngược lại, một assignment active có thời hạn có thể được sử dụng trong cửa sổ đã cho mà không cần bước kích hoạt riêng, tùy mô hình sản phẩm.
+Someone who is **eligible** does not necessarily hold usable permissions yet. They may need step-up authentication, a justification, approval, and activation. Conversely, a time-bound active assignment may be usable within its given window without a separate activation step, depending on the product model.
 
-Microsoft Entra PIM là một ví dụ sản phẩm phân biệt eligible và active assignment, đồng thời có khái niệm time-bound assignment và kích hoạt theo thời gian. Các thuật ngữ và khả năng cụ thể phụ thuộc nhà cung cấp; bài học dùng chúng để giải thích mô hình thiết kế, không giả định mọi IAM đều có cùng API hoặc trạng thái. Tham khảo [Microsoft Learn — What is Privileged Identity Management?](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure).
+Microsoft Entra PIM is a product example distinguishing eligible from active assignments, alongside time-bound assignments and time-bound activations. Exact terminology and capabilities depend on the vendor; this lesson uses them to explain design models without assuming every IAM has identical APIs or states. Reference: [Microsoft Learn — What is Privileged Identity Management?](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure).
 
-Hai khoảng thời gian cần được phân biệt:
-
-```text
-Eligibility window:   được xin kích hoạt trong thời gian nào?
-Activation window:    được thực sự sử dụng quyền trong thời gian nào?
-```
-
-Ví dụ, Lan eligible trong một tuần nhưng mỗi lần chỉ được active tối đa 30 phút. Không được lấy thời hạn một tuần làm thời hạn sử dụng của access token chứa đặc quyền, hoặc coi việc eligible là tương đương active suốt tuần.
-
-Các sản phẩm có thể quy định khác nhau về activation bắt đầu gần cuối eligibility window. Trong thiết kế minh họa của bài, activation không được vượt quá thời điểm kết thúc eligibility; đây là một lựa chọn policy cần được thực thi rõ ràng.
-
-## 3. Quyền tạm thời phải giới hạn cả thời gian lẫn phạm vi
-
-Một yêu cầu cấp temporary role nên diễn đạt được:
+Two time windows must be distinguished:
 
 ```text
-Chủ thể:       user-17, tài khoản đang hoạt động
-Role:          COURSE_RELEASE_OPERATOR
-Tenant:        tenant-A
-Tài nguyên:    course-301
-Nhiệm vụ:      phát hành phiên bản khóa học đã được duyệt
-Khoảng active: từ thời điểm server xác nhận đến tối đa 30 phút
-Điều kiện:     nhiệm vụ còn hợp lệ, đáp ứng policy kích hoạt
-Thu hồi sớm:   được phép khi nhiệm vụ bị hủy hoặc có dấu hiệu bất thường
+Eligibility window:   during what period may activation be requested?
+Activation window:    during what period may permissions actually be used?
 ```
 
-Các ID và thời lượng chỉ là ví dụ. Không có một con số 30 phút phù hợp cho mọi thao tác. Thời hạn nên xuất phát từ độ nhạy cảm, thời gian cần cho nhiệm vụ, khả năng thu hồi và cách sử dụng credential.
+For example, Lan is eligible for one week, yet each activation is capped at 30 minutes. Do not use the one-week window as the lifetime of an access token carrying the privilege, nor treat eligibility as equivalent to being active all week.
 
-Phạm vi hiệu lực có thể được hiểu là phần giao giữa những giới hạn có liên quan:
+Products may differ regarding activations started near the end of an eligibility window. In this lesson's illustrative design, an activation must not extend past the end of eligibility; that is a policy choice that must be explicitly enforced.
+
+## 3. Temporary access must bound both time and scope
+
+A request for a temporary role should be able to specify:
 
 ```text
-Quyền thực tế trong đợt kích hoạt
-    = khả năng mà role cho phép
-      bị giới hạn bởi assignment và scope đã cấp
-      bị giới hạn bởi thời gian cùng trạng thái hiện tại
-      bị giới hạn bởi policy đối tượng và ràng buộc nghiệp vụ
+Subject:          user-17, active account
+Role:             COURSE_RELEASE_OPERATOR
+Tenant:           tenant-A
+Resource:         course-301
+Task:             publish approved course version
+Active window:    from server-confirmed start up to at most 30 minutes
+Conditions:       task remains valid, satisfies activation policy
+Early revocation: permitted if task is cancelled or anomalies appear
 ```
 
-Đây là cách diễn giải thiết kế, không phải một thuật toán kết hợp policy chuẩn áp dụng cho mọi engine. Nếu hệ thống còn có explicit deny, điều kiện tổ chức hoặc ACL, phải dùng semantics kết hợp đã được quy định.
+These IDs and durations are examples only. No single 30-minute number fits all operations. Durations should derive from sensitivity, time needed for the task, revocation capability, and credential usage.
 
-Không nên cấp toàn bộ `PLATFORM_ADMIN` trong một giờ chỉ để xử lý lỗi của một khóa học. Role hẹp theo chức năng và scope hẹp theo tài nguyên thường giúp giảm phạm vi ảnh hưởng nếu tài khoản hoặc credential bị lợi dụng trong cửa sổ active.
+Effective scope can be understood as the intersection of relevant bounds:
 
-Quyền tạm để phát hành cũng không mặc nhiên bao gồm quyền tạo API key, sửa role, đặt lại MFA cho người khác hoặc tạo một tài khoản có quyền lâu dài. Những khả năng ấy có thể biến quyền ngắn hạn thành đường truy cập tồn tại sau khi activation đã hết.
+```text
+Actual permissions during activation
+    = capabilities allowed by the role
+      bounded by granted assignment and scope
+      bounded by time and current state
+      bounded by object policy and business constraints
+```
 
-## 4. Vòng đời của một đợt cấp quyền tạm thời
+This is a design interpretation, not a standard policy-combining algorithm for every engine. If the system also has explicit denies, organizational conditions, or ACLs, apply the defined combining semantics.
 
-Một quy trình có thể đi qua các giai đoạn sau:
+Do not grant all of `PLATFORM_ADMIN` for one hour just to troubleshoot an error in one course. Narrowly scoped functional roles and resource-narrow scopes reduce blast radius if the account or credential is abused during the active window.
+
+Temporary permission to publish also does not automatically include creating API keys, modifying roles, resetting MFA for others, or creating an account with standing privileges. Those capabilities can turn short-lived access into persistent backdoors outlasting the activation.
+
+## 4. Lifecycle of a temporary role grant
+
+A workflow may pass through the following stages:
 
 ```mermaid
 flowchart TD
-    A[Đủ điều kiện xin role] --> B[Gửi yêu cầu có scope và thời lượng]
-    B --> C[Kiểm tra policy và phê duyệt nếu cần]
-    C --> D{Được chấp thuận?}
-    D -- Không --> E[Từ chối yêu cầu]
-    D -- Có --> F[Chuẩn bị hoặc lên lịch activation]
-    F --> G[Cho dùng khi đến validFrom và đủ điều kiện]
-    G --> H[Thực hiện nhiệm vụ trong scope]
-    H --> I[Hết hạn hoặc chủ động kết thúc]
-    G --> J[Thu hồi sớm]
-    F --> K[Hủy trước khi có hiệu lực]
+    A[Eligible to request role] --> B[Submit request with scope and duration]
+    B --> C[Check policy and approval if needed]
+    C --> D{Approved?}
+    D -- No --> E[Reject request]
+    D -- Yes --> F[Prepare or schedule activation]
+    F --> G[Enable use when validFrom arrives and conditions hold]
+    G --> H[Perform task within scope]
+    H --> I[Expire or proactively deactivate]
+    G --> J[Revoke early]
+    F --> K[Cancel before taking effect]
 ```
 
-### 4.1. Yêu cầu và phê duyệt
+### 4.1. Request and approval
 
-Client có thể đề xuất role, tài nguyên và thời lượng. Server phải kiểm tra người yêu cầu có eligibility phù hợp, role có nằm trong phạm vi được xin, và thời lượng có vượt policy không.
+The client may propose a role, resource, and duration. The server must check that the requester holds appropriate eligibility, the requested role falls within requestable scope, and duration does not exceed policy.
 
-Nếu cần phê duyệt, người phê duyệt phải có thẩm quyền với đúng role và scope. Một văn bản lý do có vẻ hợp lý chưa phải bằng chứng được cấp quyền. Với yêu cầu tách nhiệm vụ, người xin không được tự hoàn thành bước phê duyệt của chính mình bằng một vai trò khác ngoài ý định policy.
+If approval is required, the approver must hold authority for that exact role and scope. Plausible-sounding justification text is not proof of authorization. Under separation-of-duties rules, the requester must not self-approve using another role contrary to policy intent.
 
-Quyết định phê duyệt nên gắn với nội dung đã duyệt: chủ thể, role, tenant, scope, thời hạn và phiên bản policy liên quan. Nếu request bị thay đổi sau khi duyệt, không được tự dùng lại phê duyệt cũ cho phạm vi mới.
+Approval decisions should bind to the approved content: subject, role, tenant, scope, time window, and relevant policy version. If the request is modified after approval, do not reuse the old approval for the new scope.
 
-### 4.2. Approved chưa chắc đã active
+### 4.2. Approved does not mean already active
 
-Một yêu cầu được duyệt lúc 09:00 có thể chỉ được lên lịch bắt đầu lúc 10:00. Nếu service thấy `approved=true` rồi cho phép ngay, nó đã bỏ qua cửa sổ hiệu lực.
+A request approved at 09:00 might only be scheduled to start at 10:00. If a service sees `approved=true` and allows access immediately, it has bypassed the validity window.
 
-Activation còn có thể phụ thuộc vào tài khoản đang hoạt động, nhiệm vụ chưa bị hủy và các kiểm tra xác thực theo policy. Thiết kế cần phân biệt “đã được duyệt”, “đã chuẩn bị xong” và “đang dùng được tại thời điểm này”.
+Activation can also depend on an active account, an uncancelled task, and policy authentication checks. Design must distinguish "approved," "provisioned/ready," and "currently usable right now."
 
-### 4.3. Hết hạn không nên phụ thuộc một cron job chạy đúng giây
+### 4.3. Expiration must not depend on a cron job running to the second
 
-Một job nền có thể cập nhật trạng thái lưu trữ từ `ENABLED` sang `EXPIRED` để làm sạch và hiển thị. Nhưng nơi thực thi vẫn cần kiểm tra thời gian hiệu lực khi đánh giá quyền.
+A background job may update stored status from `ENABLED` to `EXPIRED` for cleanup and display. Yet enforcement points still need to check validity timestamps when evaluating permissions.
 
-Nếu cron bị chậm năm phút mà API vẫn chỉ nhìn cờ `ENABLED`, quyền tạm thời có thể kéo dài ngoài ý định. Khi `now >= validUntil`, đường cấp quyền ấy phải hết hiệu lực theo quy ước thời gian của policy, dù bản ghi chưa được job nền đổi tên trạng thái.
+If cron lags by five minutes while the API checks only the `ENABLED` flag, temporary privileges can linger unintendedly. Once `now >= validUntil`, that grant path must cease to be effective per policy time conventions, even if the background job has not renamed the state yet.
 
-Không nên xóa mọi dấu vết assignment khi hết hạn. Có thể cần giữ lịch sử đủ để giải thích ai đã có quyền trong thời gian nào; trạng thái vận hành và chính sách lưu audit cần được quản lý riêng.
+Do not delete all assignment records upon expiration. History may need to be preserved to explain who held access during which windows; operational state and audit retention policies must be managed separately.
 
-## 5. Mô hình dữ liệu và ngữ nghĩa thời gian
+## 5. Data model and time semantics
 
-Một bản ghi nội bộ minh họa:
+An illustrative internal record:
 
 ```json
 {
@@ -132,26 +132,26 @@ Một bản ghi nội bộ minh họa:
 }
 ```
 
-Đây là dữ liệu giả định để minh họa, không phải một grant thực đã được tạo. Mốc 03:00 UTC tương ứng 10:00 tại múi giờ UTC+07:00. API có thể nhận thời gian kèm offset và chuẩn hóa thành một thời điểm tuyệt đối; tránh lưu một chuỗi “10 giờ” không có ngày hoặc múi giờ.
+This is hypothetical data for illustration, not a real issued grant. 03:00 UTC corresponds to 10:00 in UTC+07:00. APIs can accept timestamps with offsets and normalize them to an absolute instant; avoid storing bare strings like "10 AM" lacking date or timezone.
 
-### 5.1. Dùng khoảng nửa kín
+### 5.1. Use half-open intervals
 
-Một quy ước dễ thực thi là `[validFrom, validUntil)`: bao gồm thời điểm bắt đầu, không bao gồm thời điểm kết thúc.
+An easy-to-enforce convention is `[validFrom, validUntil)`: inclusive of start time, exclusive of end time.
 
-| Thời điểm server, UTC | Hiệu lực theo riêng điều kiện thời gian của ví dụ |
+| Server time, UTC | Validity under this example's time condition alone |
 | --- | --- |
-| 02:59:59 | Chưa có hiệu lực |
-| 03:00:00 | Bắt đầu có hiệu lực |
-| 03:29:59 | Còn trong khoảng hiệu lực |
-| 03:30:00 | Đã hết hạn |
+| 02:59:59 | Not yet effective |
+| 03:00:00 | Becomes effective |
+| 03:29:59 | Still within validity window |
+| 03:30:00 | Expired |
 
-Đạt điều kiện thời gian chưa có nghĩa toàn bộ request được phép. Assignment có thể bị thu hồi, tài khoản có thể bị khóa hoặc tài nguyên có thể nằm ngoài scope.
+Passing the time condition does not mean the entire request is allowed. The assignment may be revoked, the account locked, or the resource out of scope.
 
-### 5.2. Server quyết định thời điểm cấp và giới hạn cuối
+### 5.2. The server decides grant instants and upper bounds
 
-Không lấy đồng hồ trình duyệt làm căn cứ đủ để đánh giá quyền. Server cần nguồn thời gian được quản lý và các thành phần phân tán cần có giới hạn sai lệch phù hợp với yêu cầu của hệ thống.
+Do not treat the browser clock as sufficient basis for permission checks. The server needs a managed time source, and distributed components need clock-skew tolerances compatible with system requirements.
 
-Trong thiết kế minh họa, thời điểm kết thúc có thể được chặn bởi:
+In the illustrative design, the end time can be capped by:
 
 ```text
 activationEnd = min(
@@ -159,35 +159,35 @@ activationEnd = min(
     activationStart + policyMaximumDuration,
     eligibilityEnd,
     assignmentEnd,
-    taskDeadline nếu policy dùng giới hạn này
+    taskDeadline if policy uses this limit
 )
 ```
 
-Chỉ áp dụng các giới hạn thực sự tồn tại trong mô hình. Khoảng kết quả phải hợp lệ và có thời lượng dương; nếu phê duyệt đến sau hạn cuối thì không cấp một activation đã hết hiệu lực.
+Apply only limits that actually exist in your model. The resulting window must be valid with positive duration; if approval arrives after the deadline, do not issue an already-expired activation.
 
-Một khoảng dung sai đồng hồ, nếu được dùng, phải được xem như một phần của semantics thời gian. Tùy tiện cộng thêm vài phút vào mọi request có thể làm thời hạn thực tế rộng hơn thời hạn mà người phê duyệt và người dùng hiểu.
+Any clock-skew tolerance, if used, must be treated as part of time semantics. Arbitrarily adding a few minutes to every request can extend actual privilege duration beyond what approvers and users understood.
 
-### 5.3. Role thay đổi giữa thời gian active
+### 5.3. Role changes during an active window
 
-Nếu role definition nhận thêm permission trong khi temporary assignment còn hạn, người active có được nhận permission mới hay không? Có ít nhất hai lựa chọn thiết kế: dùng definition hiện hành, hoặc gắn activation với một phiên bản/tập quyền đã duyệt.
+If a role definition receives an extra permission while a temporary assignment is active, should the active user receive the new permission? There are at least two design options: use the current definition, or bind activation to an approved version/permission set.
 
-Không có một câu trả lời chung cho mọi sản phẩm. Cần chọn rõ semantics, đánh giá tác động và thực thi nhất quán. Nếu phê duyệt dựa trên tập quyền hẹp ban đầu, việc role âm thầm mở rộng có thể làm phạm vi thực tế vượt phê duyệt.
+There is no universal answer for every product. Choose semantics explicitly, assess impact, and enforce consistently. If approval rested on an initially narrow permission set, silently expanding the role can exceed approved scope.
 
-## 6. Kiểm soát khi kích hoạt
+## 6. Controls at activation time
 
-Một hệ thống có thể yêu cầu xác thực bổ sung hoặc một mức xác thực đủ mới khi kích hoạt đặc quyền. Kết quả xác thực phải gắn với đúng chủ thể và ngữ cảnh; một cờ `mfaDone=true` trong request không phải chứng cứ.
+A system may require supplemental authentication or sufficiently fresh authentication when activating privileges. Authentication results must bind to the right subject and context; an `mfaDone=true` flag in the request is not proof.
 
-MFA không thay thế kiểm tra eligibility, tenant, scope hoặc phê duyệt. Một người đã hoàn tất MFA vẫn có thể xin role ngoài thẩm quyền hoặc yêu cầu quyền đối với tài nguyên của tenant khác.
+MFA does not replace eligibility, tenant, scope, or approval checks. Someone who completed MFA can still request an unauthorized role or request access to another tenant's resources.
 
-Để tránh cấp trùng do retry, API kích hoạt có thể dùng một cơ chế idempotency có phạm vi phù hợp. Cùng một yêu cầu được gửi lại không nên vô tình tạo nhiều activation có cửa sổ khác nhau hoặc cộng dồn thời lượng. Cơ chế đó vẫn phải xác minh actor và nội dung request, không coi một khóa client cung cấp là bằng chứng quyền.
+To prevent duplicate grants on retries, the activation API can use an appropriately scoped idempotency mechanism. Resubmitting the same request should not accidentally create multiple activations with different windows or stack durations. That mechanism must still verify the actor and request contents, never treating a client-provided key as proof of permission.
 
-Nếu có giới hạn số activation đồng thời hoặc cấm kích hoạt các role xung đột, việc kiểm tra và tạo activation cần được bảo vệ khỏi race condition. Hai request cùng lúc không được cùng vượt qua kiểm tra dựa trên trạng thái cũ rồi tạo một tổ hợp bị cấm.
+If concurrent activation limits or conflicting-role activation bans exist, checking and creating activations must be protected from race conditions. Two simultaneous requests must not both pass checks against stale state and create a forbidden combination.
 
-Một activation đã tạo cũng cần có định danh riêng để audit và thu hồi đúng đợt. Không dùng tên role đơn lẻ để xóa mọi assignment nếu mục tiêu chỉ là kết thúc một lần kích hoạt của một người.
+A created activation also needs its own identifier for auditing and targeted revocation. Do not use a bare role name to delete all assignments when the goal is ending a single person's activation.
 
-## 7. Ví dụ Java: kiểm tra một temporary assignment
+## 7. Java example: checking a temporary assignment
 
-Đoạn mã dưới đây dùng Java 17 trở lên để minh họa một cổng kiểm tra role có thời hạn. Mỗi assignment chỉ áp dụng cho đúng một tài nguyên. Actor, assignment và metadata tài nguyên đã được server nạp từ nguồn đáng tin cậy; `requiredRoleId` do policy của chức năng chọn.
+The following code uses Java 17 or later to illustrate a time-bound role check gate. Each assignment applies to exactly one resource. Actor, assignment, and resource metadata are loaded by the server from trusted sources; `requiredRoleId` is selected by the feature's policy.
 
 ```java
 import java.time.Clock;
@@ -271,128 +271,128 @@ public final class TemporaryRoleGate {
 }
 ```
 
-`State.ENABLED` trong ví dụ có nghĩa activation đã được chuẩn bị cho phép sử dụng theo cửa sổ thời gian. Nó không có nghĩa thời gian hiện tại luôn còn hợp lệ. Điều kiện cuối cùng vẫn từ chối khi đến đúng `validUntil`, ngay cả khi state lưu trữ chưa được chuyển thành một trạng thái hết hạn.
+`State.ENABLED` in the example means the activation is provisioned to allow use during its time window. It does not mean current time is always valid. The final check still denies exactly at `validUntil`, even if the stored state has not transitioned to an expired state yet.
 
-`Clock` là dependency do server kiểm soát. Khi triển khai kiểm thử, có thể dùng đồng hồ cố định để kiểm tra trước, đúng và sau hai mốc thời gian mà không cần chờ thật 30 phút. Không truyền một thời điểm do trình duyệt tự khai vào phép đánh giá quyền.
+`Clock` is a server-controlled dependency. In tests, a fixed clock can verify before, at, and after both boundaries without actually waiting 30 minutes. Never pass a browser-asserted timestamp into permission evaluation.
 
-Đoạn mã chỉ kiểm tra khả năng dùng role từ một assignment cụ thể. Nó chưa kiểm tra role definition có permission cho hành động đang thực hiện hay không, chưa thực hiện phê duyệt và chưa bao phủ các ràng buộc nghiệp vụ của tài nguyên. Tầng gọi cần kết hợp các điều kiện đó và thực sự dừng xử lý nếu kết quả là `false`.
+The code only checks whether a role can be used from one specific assignment. It does not check whether the role definition contains the permission for the action being performed, does not execute approvals, and does not cover business constraints on the resource. The calling layer must combine those checks and actually halt processing if the result is `false`.
 
-Không lấy một JSON có các field tương tự từ request rồi dựng `Assignment` để làm bằng chứng quyền. Record chỉ biểu diễn dữ liệu; constructor kiểm tra null và khoảng thời gian, không chứng minh người phát hành có thẩm quyền cấp role.
+Never take JSON with matching fields from a request to construct an `Assignment` as proof of permission. The record only represents data; its constructor checks nulls and time ordering, not whether the issuer had authority to grant the role.
 
-Các so sánh trong hàm dựa trên snapshot được truyền vào. Nếu kho assignment đã chuyển sang `REVOKED` nhưng service vẫn giữ một snapshot `ENABLED` cũ, hàm không thể tự biết sự thay đổi ấy. Tính đúng của thu hồi sớm còn phụ thuộc cách tải trạng thái, vô hiệu hóa cache và giới hạn nhất quán của hệ thống.
+Comparisons inside the function rely on the passed-in snapshot. If the assignment store changed to `REVOKED` while the service still holds a stale `ENABLED` snapshot, the function cannot know that change on its own. Accurate early revocation also depends on state loading, cache invalidation, and system consistency bounds.
 
-## 8. Thời hạn role và thời hạn credential là hai việc khác nhau
+## 8. Role lifetime and credential lifetime are two separate things
 
-### 8.1. Token hợp lệ chưa chắc role vẫn còn hiệu lực
+### 8.1. A valid token does not guarantee the role is still effective
 
-Giả sử một activation kết thúc lúc 10:30 nhưng access token có hiệu lực đến 11:00 và mang authority của role tạm. Nếu resource server chỉ kiểm tra chữ ký cùng hạn token, đặc quyền có thể tiếp tục được dùng đến 11:00.
+Suppose an activation ends at 10:30, yet an access token is valid until 11:00 and carries the temporary role's authority. If the resource server only checks signature and token expiration, the privilege may continue working until 11:00.
 
-Có hai hướng thiết kế thường gặp:
+Two common design directions exist:
 
-- Token chứa đặc quyền được giới hạn thời hạn không vượt cửa sổ role, kết hợp với các kiểm tra cần thiết khác.
-- Token nhận diện chủ thể/phiên, còn resource server đánh giá assignment hoặc ngữ cảnh quyền hiện hành khi thực hiện thao tác.
+- Tokens carrying privileges are bounded in lifetime not to exceed the role window, combined with other necessary checks.
+- Tokens identify the subject/session, while the resource server evaluates current assignments or permission context when performing operations.
 
-Có thể kết hợp hai hướng. Giới hạn thời hạn token theo role giúp xử lý hết hạn theo lịch, nhưng không tự giải quyết việc thu hồi sớm lúc 10:10. Nếu cần thu hồi nhanh, phải có cơ chế tương ứng tại nơi thực thi.
+Both directions can be combined. Bounding token lifetime to the role handles scheduled expiration, yet does not solve early revocation at 10:10. If fast revocation is needed, a corresponding mechanism at the enforcement point is required.
 
-Không đặt mặc định rằng mọi token của người dùng đều phải kết thúc khi role tạm kết thúc. Người dùng có thể vẫn được sử dụng các chức năng thông thường. Thiết kế có thể tách phiên cơ bản khỏi ngữ cảnh đặc quyền hoặc tính lại tập authority hiện hành, tùy kiến trúc.
+Do not assume every user token must terminate when a temporary role ends. The user may still need to use normal functions. Designs can separate the baseline session from privileged context or recompute current authorities, depending on architecture.
 
-### 8.2. Refresh không được tự hồi sinh đặc quyền
+### 8.2. Refreshing must not resurrect privileges
 
-Một refresh token hoặc một phiên SSO còn tồn tại không có nghĩa activation vẫn active. Khi cấp credential mới, hệ thống phải đánh giá lại những điều kiện cần thiết trước khi đưa đặc quyền vào credential đó.
+An active refresh token or SSO session does not mean an activation is still active. When issuing a new credential, the system must re-evaluate necessary conditions before embedding privileges in that credential.
 
-Nếu cứ sao chép role claim từ token cũ sang token mới, quyền tạm có thể được gia hạn vô hạn qua chuỗi refresh. Tương tự, đổi token hoặc nhận một credential dẫn xuất không được làm mất thông tin về giới hạn scope, thời gian hoặc nguồn ủy quyền mà policy cần giữ.
+If role claims are blindly copied from the old token to the new token, temporary permissions can be extended endlessly through refresh chains. Similarly, token exchange or obtaining a derived credential must not drop scope bounds, time limits, or delegation provenance that policy must preserve.
 
-Một ID token dùng cho luồng đăng nhập cũng không nên bị coi là giấy phép chung để gọi mọi API có đặc quyền. Ứng dụng cần xác định đúng loại credential và hợp đồng xác minh của tài nguyên được truy cập.
+An ID token used for sign-in should also not be treated as a general pass to call every privileged API. Applications must specify exact credential types and verification contracts for accessed resources.
 
-### 8.3. Role definition tồn tại lâu vẫn có thể phát credential ngắn hạn
+### 8.3. Long-lived role definitions can still issue short-lived credentials
 
-Trong một mô hình cloud, role definition có thể được giữ ổn định, còn các phiên sử dụng role nhận credential có thời hạn. Đây là lý do không nên đồng nhất “temporary role” với “xóa role sau 30 phút”.
+In cloud models, role definitions can stay stable while sessions using the role receive time-limited credentials. This is why "temporary role" should not be equated with "deleting the role after 30 minutes."
 
-AWS mô tả credential tạm thời do STS phát hành có thời gian sống giới hạn và không thể dùng tiếp sau khi credential hết hạn; việc nhận credential mới còn phụ thuộc quyền được phép yêu cầu. Đây là ví dụ về credential ngắn hạn, không phải bằng chứng rằng mọi application role đều tự thu hồi theo cùng cách. Xem [AWS IAM — Temporary security credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp.html).
+AWS describes temporary credentials issued by STS as having a limited lifetime and becoming unusable after expiration; obtaining new credentials still depends on permission to request them. This is an example of short-lived credentials, not proof that every application role automatically revokes the same way. See [AWS IAM — Temporary security credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp.html).
 
-## 9. Thu hồi sớm, deactivation và cache
+## 9. Early revocation, deactivation, and caching
 
-### 9.1. Expiration, deactivation và revocation
+### 9.1. Expiration, deactivation, and revocation
 
-Ba sự kiện này có thể có lý do và đường xử lý khác nhau:
+These three events can have different causes and handling paths:
 
-| Sự kiện | Ý nghĩa trong thiết kế minh họa |
+| Event | Meaning in illustrative design |
 | --- | --- |
-| Expiration | Cửa sổ hiệu lực đã kết thúc theo lịch |
-| Deactivation | Đợt sử dụng được chủ động kết thúc trước hạn |
-| Revocation | Bên có thẩm quyền thu hồi quyền vì thay đổi nhu cầu hoặc rủi ro |
+| Expiration | Validity window ended on schedule |
+| Deactivation | Usage period proactively ended before deadline |
+| Revocation | Authorized party revoked access due to changing need or risk |
 
-Tên và cách tổ chức trạng thái có thể khác ở từng sản phẩm. Điều quan trọng là biết sự kiện nào chặn việc tiếp tục dùng quyền, việc chặn có hiệu lực ở đâu và sau bao lâu.
+State names and organization may vary across products. What matters is knowing which event blocks continued permission use, where blocking takes effect, and after how long.
 
-Khóa tài khoản vì nhân viên rời tổ chức cũng cần được phản ánh trong quyết định quyền. Không nên để assignment còn hạn trở thành một ngoại lệ cho tài khoản đã không còn được phép hoạt động.
+Locking an account because an employee left must also be reflected in authorization decisions. An unexpired assignment must never become an exception for an account no longer permitted to operate.
 
-### 9.2. Không chỉ cập nhật một bản ghi quản trị
+### 9.2. Updating only one admin record is not enough
 
-Một thao tác thu hồi có thể cần cập nhật assignment, chặn activation mới, thông báo cho policy cache và xử lý những session đặc quyền liên quan. Nếu mục tiêu là thu hồi một đợt cụ thể, cần dùng assignment/activation ID để tránh kết thúc nhầm quyền độc lập khác.
+A revocation operation may need to update the assignment, block new activations, notify policy caches, and handle related privileged sessions. If the goal is revoking one specific window, use the assignment/activation ID to avoid accidentally terminating other independent grants.
 
-Cache quyết định cần đủ ngữ cảnh: chủ thể, tenant, tài nguyên, action hoặc role, assignment và phiên bản policy liên quan. Thời gian sống của một quyết định allow không được tùy tiện vượt `validUntil`; vẫn phải xử lý trường hợp thu hồi trước thời điểm đó.
+Decision caches need sufficient context: subject, tenant, resource, action or role, assignment, and related policy version. The TTL of an allow decision must not arbitrarily exceed `validUntil`; early revocation before that instant must still be handled.
 
-Nếu hệ thống chấp nhận một khoảng trễ tối đa, khoảng trễ ấy cần được xác định và kiểm chứng trên đường truy cập thực tế. Giao diện hiển thị “đã thu hồi” không tự chứng minh mọi resource server đã ngừng chấp nhận quyền.
+If a system tolerates a maximum delay, that delay must be specified and verified along real access paths. The UI displaying "revoked" does not prove every resource server has stopped accepting the permission.
 
-### 9.3. Thu hồi một đường cấp có thể chưa loại hết quyền
+### 9.3. Revoking one grant path may not remove all permissions
 
-Một người có thể nhận cùng permission từ role tạm và một role thường trực khác. Khi temporary assignment hết hạn, permission vẫn còn qua đường cấp thường trực. Đây không nhất thiết là lỗi bộ đếm thời gian; có thể là do thiết kế quyền đang cấp trùng.
+A person can receive the same permission from both a temporary role and another standing role. When the temporary assignment expires, the permission persists via the standing path. This is not necessarily a timer bug; it may reflect overlapping permission grants.
 
-Khi điều tra vì sao một người vẫn truy cập được, cần xem role trực tiếp, hierarchy, group, grant bổ sung, token snapshot và chính điểm thực thi. Hãy phân biệt “assignment A không còn hiệu lực” với “người dùng không còn bất kỳ đường cấp nào cho hành động này”.
+When investigating why someone still has access, check direct roles, hierarchy, groups, supplemental grants, token snapshots, and the enforcement point itself. Distinguish "assignment A is no longer effective" from "the user no longer has any grant path for this action."
 
-## 10. Phiên đang mở và tác vụ chạy dài
+## 10. Open sessions and long-running tasks
 
-### 10.1. Hết hạn không tự đóng mọi kết nối
+### 10.1. Expiration does not automatically close all connections
 
-Một phiên quản trị, WebSocket hoặc kết nối dài có thể được kiểm tra quyền lúc mở. Nếu sau đó hệ thống không đánh giá lại, role hết hạn chưa chắc làm kết nối chấm dứt hoặc ngăn các lệnh mới trên kết nối ấy.
+An admin session, WebSocket, or long-lived connection may check permissions at open time. If the system never re-evaluates afterward, an expired role may not terminate the connection or block new commands over that connection.
 
-Thiết kế cần xác định lúc nào kiểm tra lại, có tín hiệu kết thúc session đặc quyền hay không, và cách chặn các hành động mới sau hạn. Việc giữ trang web mở không nên là cách giữ đặc quyền vô thời hạn.
+Design needs to specify when to re-check, whether privileged session termination signals exist, and how to block new actions past expiration. Keeping a browser tab open should not keep privileges alive indefinitely.
 
-Ngược lại, đăng xuất toàn bộ phiên cơ bản của người dùng sau mỗi đợt role tạm không phải luôn là yêu cầu cần thiết. Có thể kết thúc riêng ngữ cảnh đặc quyền nếu kiến trúc và policy cho phép.
+Conversely, logging out the user's entire baseline session after every temporary role stint is not always required. You can terminate only the privileged context if architecture and policy allow.
 
-### 10.2. Một thao tác đã bắt đầu cần semantics rõ ràng
+### 10.2. Already-started operations need clear semantics
 
-Giả sử tác vụ export bắt đầu lúc 10:29 và activation hết hạn lúc 10:30. Hệ thống có thể kiểm tra quyền tại thời điểm tiếp nhận, tại thời điểm job thực thi, tại các bước đọc nhạy cảm hoặc tại thời điểm tải artifact, tùy yêu cầu nghiệp vụ.
+Suppose an export job starts at 10:29 and activation expires at 10:30. The system may check permissions at submission time, at job execution time, at sensitive read steps, or at artifact download time, depending on business rules.
 
-Không nên để semantics này phát sinh ngẫu nhiên từ cách viết code. Với nhiệm vụ đòi hỏi quyền còn active trong suốt quá trình, job phải có cơ chế dừng hoặc kiểm tra tại các điểm phù hợp. Với nhiệm vụ được cho phép hoàn tất sau khi đã khởi chạy hợp lệ, cần một ủy quyền cho chính tác vụ có scope và giới hạn rõ ràng.
+Do not let these semantics emerge accidentally from how code happened to be written. For tasks requiring active rights throughout execution, jobs must have mechanisms to stop or re-check at appropriate checkpoints. For tasks allowed to finish after valid initiation, grant an explicit task-scoped authorization with clear bounds.
 
-Hủy một job cũng không tự rollback mọi tác dụng phụ đã xảy ra. Việc phục hồi dữ liệu thuộc thiết kế transaction hoặc nghiệp vụ bù trừ, không phải thuộc tính tự động của temporary role.
+Cancelling a job also does not automatically roll back side effects that already occurred. Data recovery belongs to transaction design or compensating business logic, not an automatic property of temporary roles.
 
-### 10.3. Artifact có vòng đời riêng
+### 10.3. Artifacts have their own lifecycle
 
-File đã tải xuống, báo cáo đã xuất, credential đã tạo hoặc URL tải tạm có thể tồn tại sau khi activation kết thúc. Thu hồi role không tự xóa thông tin mà người dùng đã nhận.
+Downloaded files, exported reports, created credentials, or temporary download URLs can outlive the activation. Revoking a role does not erase information the user already received.
 
-Nếu role tạm được dùng để tạo artifact nhạy cảm, cần kiểm soát khả năng tải, thời hạn lưu, chia sẻ và những quyền dẫn xuất. Đặc biệt, không cho phép một role phục vụ nhiệm vụ ngắn hạn âm thầm tạo một credential dài hạn có khả năng tiếp tục thực hiện cùng đặc quyền.
+If a temporary role is used to produce sensitive artifacts, control download ability, storage lifetime, sharing, and derived privileges. In particular, never allow a short-term duty role to quietly create a long-lived credential capable of continuing the same privileges.
 
-## 11. Gia hạn, cấp lại và workload identity
+## 11. Renewal, re-granting, and workload identity
 
-### 11.1. Gia hạn là một quyết định quyền mới
+### 11.1. Renewal is a new authorization decision
 
-Nếu nhiệm vụ chưa xong, người dùng có thể cần xin gia hạn. Gia hạn phải kiểm tra lại căn cứ cần thiết theo policy, gồm tài khoản, nhiệm vụ, scope, eligibility, thời lượng tổng và phê duyệt nếu có.
+If a task is incomplete, the user may need to request renewal. Renewal must re-verify required policy grounds, including account, task, scope, eligibility, cumulative duration, and approval if applicable.
 
-Không coi việc “sắp hết hạn” là lý do tự động đủ để kéo dài. Một cơ chế tự gia hạn vô hạn có thể biến quyền tạm thành quyền thường trực nhưng khó nhận ra hơn.
+Do not treat "about to expire" as automatic justification for extension. Unlimited auto-renewal can turn temporary access into standing access in a harder-to-spot form.
 
-Có thể phân biệt gia hạn trước khi kết thúc và cấp lại sau khi đã hết hạn. Dù cùng được triển khai bằng cách tạo một activation mới, cần giữ quan hệ với yêu cầu gốc và lịch sử để giải thích thời gian sử dụng thực tế. Không sửa đè lịch sử làm mất dấu mốc quyền đã có hiệu lực.
+Extending before termination and re-granting after expiration can be distinguished. Even if both create a new activation, preserve links to the original request and history to explain actual usage duration. Do not overwrite history and erase milestones of previously effective access.
 
-### 11.2. Workload cũng có thể nhận role theo tác vụ
+### 11.2. Workloads can also receive task-scoped roles
 
-Một pipeline phát hành có thể nhận role hẹp cho đúng dự án hoặc artifact trong thời gian chạy. Broker hoặc hệ thống phát credential cần xác minh danh tính workload, nguồn thực thi, target và điều kiện ủy quyền phù hợp.
+A release pipeline can receive a narrow role for the exact project or artifact during a run. The broker or credential issuer must verify workload identity, execution source, target, and matching delegation conditions.
 
-Không được cấp quyền chỉ vì một biến môi trường tự khai `environment=production`. Thuộc tính dùng để cấp role phải đến từ một nguồn mà hệ thống có căn cứ tin cậy cho đúng mục đích.
+Do not grant permissions solely because of a self-declared environment variable `environment=production`. Attributes used to grant roles must come from a source the system has grounds to trust for that purpose.
 
-Credential tự xoay vòng không tự làm quyền ngừng tồn tại. Nếu workload có thể tiếp tục nhận credential mới sau khi nhiệm vụ kết thúc, đường truy cập vẫn tồn tại dù từng credential đều ngắn hạn. Cần kết thúc cả quyền nhận hoặc làm mới credential theo vòng đời nhiệm vụ.
+Self-rotating credentials do not make access disappear. If a workload can keep obtaining fresh credentials after the task ends, the access path persists even though each credential is short-lived. Terminate the right to obtain or refresh credentials alongside the task lifecycle.
 
-### 11.3. Tránh chuỗi ủy quyền vượt thời hạn gốc
+### 11.3. Avoid delegation chains outliving original limits
 
-Một workload hoặc người dùng có thể tạo job hoặc gọi service khác trong lúc role active. Nếu service đích dùng quyền riêng của nó, phải xác minh yêu cầu được phép theo mô hình ủy quyền, không để mọi người gọi hưởng toàn bộ quyền của service.
+A workload or user may spawn jobs or call downstream services while a role is active. If the target service uses its own permissions, verify the request is permitted under the delegation model rather than letting every caller inherit all of the service's rights.
 
-Khi policy yêu cầu quyền dẫn xuất không vượt quyền gốc, cần truyền hoặc tra được giới hạn gốc và kiểm soát việc phát credential/tác vụ tiếp theo. Chỉ đặt thời hạn ngắn ở tầng đầu rồi bỏ qua tầng sau không tạo được giới hạn xuyên suốt.
+When policy requires derived permissions not to exceed original limits, pass or retrieve original bounds and control subsequent credential/task issuance. Setting short lifetimes only at the outer layer while ignoring downstream layers does not enforce end-to-end limits.
 
-## 12. Audit và khả năng giải thích vòng đời role
+## 12. Auditing and role lifecycle explainability
 
-Audit cần nối được các sự kiện: yêu cầu, phê duyệt, kích hoạt, sử dụng, gia hạn, hết hạn hoặc thu hồi. Chỉ log việc “thêm user vào role” chưa đủ để giải thích một khoảng truy cập tạm thời.
+Audits must connect events: request, approval, activation, usage, renewal, expiration, or revocation. Logging only "added user to role" is insufficient to explain a temporary access window.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```text
 event_type=TEMPORARY_ROLE_ACTIVATED
@@ -408,45 +408,45 @@ policy_version=release-activation-v4
 request_id=req-960
 ```
 
-Khi sử dụng role, sự kiện quyết định hoặc sự kiện nghiệp vụ nên liên hệ được với activation làm căn cứ. Khi thu hồi, cần biết ai thu hồi, lý do, thời điểm và phạm vi được xử lý.
+When using the role, decision or business events should correlate to the justifying activation. On revocation, record who revoked, why, when, and which scope was processed.
 
-Không ghi token, credential hoặc secret vào log. Audit cũng cần phân quyền và thời gian lưu phù hợp. Người được kích hoạt role tạm để làm nghiệp vụ không mặc nhiên có quyền xóa lịch sử sử dụng quyền của mình.
+Do not write tokens, credentials, or secrets into logs. Audits also need appropriate access controls and retention. Someone activating a temporary role for business tasks does not automatically gain permission to erase their own usage history.
 
-Những tín hiệu vận hành hữu ích gồm: activation không gắn nhiệm vụ hợp lệ, quyền tạm được gia hạn liên tục, sử dụng sau thời hạn dự kiến, độ trễ thu hồi vượt giới hạn, và quyền dẫn xuất còn tồn tại sau nhiệm vụ. Các tín hiệu này cần được điều tra theo semantics hệ thống; không kết luận chỉ từ một cờ giao diện.
+Useful operational signals include: activations lacking valid linked tasks, temporary rights renewed repeatedly, usage past intended deadlines, revocation latency exceeding limits, and derived privileges persisting post-task. Investigate signals against system semantics; do not draw conclusions from a single UI flag.
 
-## 13. Ma trận tình huống cần kiểm chứng khi triển khai
+## 13. Verification scenario matrix for implementation
 
-Giả sử policy yêu cầu assignment đang enabled, đúng chủ thể, đúng tenant, đúng tài nguyên, tài khoản hoạt động và thời điểm nằm trong khoảng `[validFrom, validUntil)`.
+Suppose policy requires an enabled assignment, matching subject, matching tenant, matching resource, active account, and current time within `[validFrom, validUntil)`.
 
-| Tình huống | Kết quả kỳ vọng đối với đường cấp quyền tạm này |
+| Scenario | Expected outcome for this temporary grant path |
 | --- | --- |
-| Đã eligible nhưng chưa hoàn tất activation | Chưa cho sử dụng role |
-| Được duyệt nhưng còn trước `validFrom` | Từ chối |
-| Đúng `validFrom`, các điều kiện khác đạt | Cho sử dụng role ở lớp kiểm tra assignment |
-| Đúng `validUntil` | Từ chối dù state lưu trữ còn `ENABLED` |
-| Còn hạn nhưng assignment đã bị thu hồi | Từ chối khi trạng thái thu hồi được thực thi |
-| Còn hạn nhưng tài khoản đã bị khóa | Từ chối theo policy tài khoản |
-| Role active tại tenant A, request tác động tài nguyên của B | Từ chối |
-| Grant chỉ cho course-301, request dùng cho course-302 | Từ chối |
-| Token còn hạn nhưng activation đã hết | Không dùng token làm căn cứ kéo dài role tạm |
-| Refresh sau khi activation kết thúc | Không sao chép lại đặc quyền đã hết nếu không có căn cứ mới |
-| Role tạm hết hạn nhưng một role thường trực khác vẫn cấp quyền | Đánh giá đường cấp còn lại; không suy ra mọi quyền đã mất |
-| Job nền chạy sau hạn activation | Xử lý theo policy đã định cho thời điểm thực thi và ủy quyền của job |
+| Eligible but activation not yet completed | Not yet permitted to use role |
+| Approved but still before `validFrom` | Denied |
+| Exactly at `validFrom`, other conditions met | Permitted to use role at assignment check layer |
+| Exactly at `validUntil` | Denied even if stored state is still `ENABLED` |
+| Within window but assignment was revoked | Denied once revocation state is enforced |
+| Within window but account is locked | Denied per account policy |
+| Role active in tenant A, request targets resource in B | Denied |
+| Grant only for course-301, request targets course-302 | Denied |
+| Token unexpired while activation ended | Do not use token as basis to extend temporary role |
+| Refresh after activation ends | Do not copy expired privileges without fresh grounds |
+| Temporary role expires while another standing role still grants permission | Evaluate remaining path; do not infer all permissions vanished |
+| Background job runs after activation deadline | Handle per defined policy for execution time and job delegation |
 
-Ngoài các mốc bình thường, cần kiểm chứng khi job hết hạn bị chậm, thông báo vô hiệu hóa cache bị trễ hoặc có hai request kích hoạt đồng thời. Mục tiêu là biết hệ thống có giữ được semantics đã định trong những đường xử lý thực tế hay không.
+Beyond normal cases, test when expiration jobs lag, cache invalidation messages arrive late, or two activation requests run concurrently. The goal is knowing whether the system preserves intended semantics across real execution paths.
 
-## 14. Bài tập thiết kế
+## 14. Design exercise
 
-Lan thường có role biên tập tại tenant A. Trong ca trực, Lan được cấp role `COURSE_RELEASE_OPERATOR` cho course-301 từ 10:00 đến 10:30. API phát hành dùng token có hạn đến 11:00; hệ thống cập nhật cache quyền mỗi năm phút.
+Lan normally holds an editor role in tenant A. During an on-call shift, Lan is granted `COURSE_RELEASE_OPERATOR` for course-301 from 10:00 to 10:30. The publish API accepts tokens valid until 11:00; the system refreshes permission caches every five minutes.
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu API chỉ kiểm tra role claim trong token, Lan có thể tiếp tục phát hành sau 10:30 không? Cần thay đổi điều kiện thực thi nào để phù hợp với giới hạn đã cấp?
-2. Nếu thu hồi activation lúc 10:10, giới hạn năm phút của cache có đáp ứng yêu cầu sản phẩm không? Có những nơi nào ngoài cache này còn giữ ngữ cảnh đặc quyền?
-3. Nếu chỉ cập nhật trạng thái bằng cron mỗi phút, điều gì xảy ra giữa 10:30:00 và lúc cron chạy tiếp theo?
-4. Lan xin gia hạn 30 phút nhưng eligibility kết thúc lúc 10:40. Trong policy của bài, hạn cuối của activation mới cần được giới hạn thế nào?
-5. Nếu role definition được thêm quyền tạo API key lúc 10:15, semantics nào bảo đảm activation không vượt tập quyền đã được duyệt?
-6. Một export được tạo lúc 10:29 và file sẵn sàng lúc 10:35. Ai được tải file, trong thời gian nào và dựa trên ủy quyền nào?
-7. Khi activation kết thúc, làm thế nào xác định Lan còn quyền phát hành qua role hoặc grant khác hay không?
+1. If the API only checks the role claim inside the token, can Lan continue publishing after 10:30? What enforcement changes are needed to match the granted bound?
+2. If activation is revoked at 10:10, does the five-minute cache limit meet product requirements? What places besides this cache might still retain privileged context?
+3. If status is only updated by a cron job every minute, what happens between 10:30:00 and the next cron run?
+4. Lan requests a 30-minute renewal, yet eligibility ends at 10:40. Under this lesson's policy, how must the new activation's end time be capped?
+5. If the role definition gains an API-key creation permission at 10:15, what semantics ensure the activation does not exceed the approved permission set?
+6. An export is started at 10:29 and the file becomes ready at 10:35. Who may download the file, for how long, and under which authorization?
+7. When activation ends, how do you determine whether Lan still holds publishing rights through another role or grant?
 
-Temporary role cần được thiết kế như một vòng đời quyền có phạm vi, trạng thái và giới hạn thời gian rõ ràng. Giới hạn ấy chỉ có ý nghĩa khi request, phiên, credential và tác vụ liên quan đều được xử lý theo policy sử dụng quyền đã xác định.
+Temporary roles must be designed as a permission lifecycle with clear scope, states, and time bounds. Those bounds are meaningful only when related requests, sessions, credentials, and tasks are all handled under defined usage policies.

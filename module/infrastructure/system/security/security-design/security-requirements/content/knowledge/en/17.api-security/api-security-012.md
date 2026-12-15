@@ -1,41 +1,41 @@
 # API versioning
 
-## 1. Phiên bản API là một phần của bề mặt bảo mật
+## 1. API versions are part of the attack surface
 
-API versioning giúp một hệ thống thay đổi hợp đồng giao tiếp mà vẫn quản lý được các client chưa chuyển đổi. Trong thiết kế yêu cầu bảo mật, phiên bản không chỉ là đoạn `v1` hay `v2` trong URL. Mỗi contract còn đang phục vụ có thể là một đường tới dữ liệu, quyền và các thao tác nhạy cảm của hệ thống.
+API versioning lets a system evolve its communication contract while managing clients that have not yet migrated. In security requirements design, a version is not merely a `v1` or `v2` segment in a URL. Every contract still actively served can be a path to the system's data, permissions, and sensitive operations.
 
-Giả sử nền tảng học tập bổ sung kiểm tra quyền sở hữu ở API v2 nhưng vẫn để v1 chạy theo logic cũ. Client không có quyền trên v2 có thể quay lại v1. Nhãn “deprecated” trên tài liệu không chặn được request đó; endpoint vẫn là một phần của hệ thống cần bảo vệ.
+Suppose a learning platform adds ownership checks in API v2 while leaving v1 running on old logic. A client denied on v2 can fall back to v1. A "deprecated" label in documentation does not block that request; the endpoint remains part of the system needing protection.
 
-OWASP API9:2023 nêu rủi ro từ các phiên bản cũ hoặc endpoint còn hoạt động nhưng không được cập nhật, cùng việc thiếu inventory và kế hoạch retirement. Chạy nhiều phiên bản cũng làm tăng bề mặt cần quản lý. [OWASP API Security: Improper Inventory Management](https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/).
+OWASP API9:2023 highlights risks from old versions or still-active unpatched endpoints, alongside missing inventories and retirement plans. Running multiple versions also expands the surface requiring management. [OWASP API Security: Improper Inventory Management](https://api-security.owasp.org/editions/2023/en/0xa9-improper-inventory-management/).
 
-Mục tiêu của bài học là chuyển nhu cầu “hỗ trợ nhiều version” thành những quyết định có thể kiểm chứng: contract nào được phục vụ, chọn contract như thế nào, kiểm soát bảo mật nào áp dụng, ai chịu trách nhiệm migration và bằng chứng nào xác nhận version cũ đã ngừng xử lý nghiệp vụ.
+This lesson's goal is turning the need to "support multiple versions" into verifiable decisions: which contracts are served, how contracts are selected, which security controls apply, who owns migration, and what evidence confirms an old version stopped processing business logic.
 
-Các thời điểm, route và ngưỡng trong ví dụ là chính sách minh họa. Chúng không mô tả cấu hình triển khai thực tế của module học tập.
+Timestamps, routes, and thresholds in examples are illustrative policies. They do not describe actual deployment configurations of the learning module.
 
-## 2. Phân biệt version hợp đồng với version triển khai
+## 2. Distinguish contract version from deployment version
 
-| Khái niệm | Trả lời câu hỏi nào? | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| API contract version | Client phải hiểu cấu trúc và ngữ nghĩa giao tiếp nào? | `/api/v1/courses`, `/api/v2/courses` |
-| Build hoặc release của service | Bản phần mềm nào đang xử lý request? | Build `course-service-2026.11.27.3` |
-| Schema lưu trữ | Dữ liệu được tổ chức theo migration nào? | Database migration `M042` |
-| Revision cấu hình bảo mật | Bộ policy/routing nào đang được thực thi? | Policy revision `course-access-17` |
-| Version SDK | Thư viện client nào được phân phối? | SDK có thể gọi một hoặc nhiều API contract |
+| API contract version | Which communication structure and semantics must clients follow? | `/api/v1/courses`, `/api/v2/courses` |
+| Service build or release | Which software artifact is handling requests? | Build `course-service-2026.11.27.3` |
+| Storage schema | Under which migration is data organized? | Database migration `M042` |
+| Security configuration revision | Which policy/routing set is enforced? | Policy revision `course-access-17` |
+| SDK version | Which client library is distributed? | An SDK can call one or multiple API contracts |
 
-Một build mới có thể tiếp tục phục vụ cả v1 và v2. Ngược lại, hai host dùng cùng đường `/v1` vẫn có thể chạy build và cấu hình bảo mật khác nhau. Vì vậy inventory chỉ ghi “API v1” là chưa đủ để tìm các đường cũ còn mở.
+A new build can continue serving both v1 and v2. Conversely, two hosts serving the same `/v1` path can still run different builds and security configs. Thus, an inventory listing only "API v1" is insufficient to locate old open paths.
 
-Không nên lấy version database hay SDK làm bằng chứng endpoint đã được nâng cấp bảo mật. Bằng chứng phải liên kết tới route/host thực tế, build đang chạy, policy có hiệu lực và bộ kiểm tra phù hợp.
+Do not use database or SDK versions as proof an endpoint received a security upgrade. Evidence must link to actual routes/hosts, running builds, active policies, and corresponding test suites.
 
-API version cũng không phải nhãn mức tin cậy. Một request chọn v2 vẫn phải được xác thực và phân quyền. Client được quyền chọn contract được hỗ trợ, không được dùng version để chọn một bộ kiểm tra dễ hơn.
+API versions are also not trust labels. A request selecting v2 must still be authenticated and authorized. Clients may choose among supported contracts, not use versions to select a weaker set of checks.
 
-## 3. Giữ bất biến bảo mật qua các contract
+## 3. Preserve security invariants across contracts
 
-Một nền tảng có thể thay hình dạng response giữa v1 và v2:
+A platform might change response shapes between v1 and v2:
 
 ```json
 {
   "id": "course-17",
-  "title": "Java nền tảng",
+  "title": "Java Fundamentals",
   "teacherName": "Lan"
 }
 ```
@@ -43,66 +43,66 @@ Một nền tảng có thể thay hình dạng response giữa v1 và v2:
 ```json
 {
   "courseId": "course-17",
-  "title": "Java nền tảng",
+  "title": "Java Fundamentals",
   "instructor": {
     "displayName": "Lan"
   }
 }
 ```
 
-Sự khác nhau về cấu trúc có thể được xử lý bằng adapter theo contract. Nhưng các invariant sau không được mất đi khi request dùng v1:
+Structural differences can be handled by per-contract adapters. Yet the following invariants must not be lost when requests use v1:
 
-| Invariant | Ý nghĩa đối với mọi contract còn phục vụ |
+| Invariant | Meaning for every active contract |
 | --- | --- |
-| Phạm vi tenant | Người của tenant A không xem hoặc sửa dữ liệu riêng của tenant B |
-| Quyền đối tượng | Chỉ người có quyền mới xem tài liệu chưa công bố hoặc sửa khóa học |
-| Quyền theo field | Một response không công bố field nội bộ chỉ vì contract cũ từng trả entity rộng |
-| Quyền thao tác | Học viên không gọi được hành động quản trị qua route cũ |
-| Miền đầu vào | Dữ liệu không mở rộng quyền ghi hoặc tài nguyên vượt policy đã chốt |
-| Xác thực token | Mọi adapter thực thi đúng issuer, audience, hiệu lực và policy token của endpoint |
+| Tenant scope | Users in tenant A cannot read or edit private data of tenant B |
+| Object permission | Only authorized users view unpublished materials or edit courses |
+| Field permission | Responses never expose internal fields just because an older contract serialized a broad entity |
+| Operation permission | Learners cannot invoke administrative actions through old routes |
+| Input domain | Inputs cannot expand write rights or resources beyond finalized policy |
+| Token verification | All adapters enforce exact issuer, audience, validity, and endpoint token policy |
 
-Các contract có thể sử dụng scope hoặc loại credential khác nếu được thiết kế có chủ đích. Tuy nhiên sự khác nhau phải được ghi trong policy và chứng minh không tạo đường vượt quyền. Không dùng cùng một nhãn “v1 tương thích” để bỏ kiểm tra bảo mật bắt buộc.
+Contracts may use different scopes or credential types if intentionally designed. However, differences must be documented in policy and proven not to create privilege escalation paths. Never use a "v1 compatibility" label to skip mandatory security checks.
 
-Một sửa lỗi ngăn lộ dữ liệu có thể làm client cũ không còn nhận được field trước đây. Cần phân loại đó là khắc phục quyền công bố, không mặc định bảo tồn hành vi sai như một cam kết tương thích. Đội sản phẩm và an toàn thông tin phải chọn cách sửa, chuyển đổi hoặc ngừng phục vụ đường bị ảnh hưởng trong thời hạn xử lý rủi ro đã chốt.
+A fix preventing data exposure might stop old clients from receiving a field they previously saw. Classify that as fixing disclosure rights, not preserving flawed behavior as a compatibility commitment. Product and security teams must decide how to fix, migrate, or retire affected paths within agreed risk-remediation timelines.
 
-## 4. Chọn version bằng một hợp đồng rõ ràng
+## 4. Select versions via an explicit contract
 
-### 4.1. Các cách biểu diễn thường gặp
+### 4.1. Common selection styles
 
-| Cách chọn | Ví dụ | Điểm cần đặc tả |
+| Selection method | Example | Points to specify |
 | --- | --- | --- |
-| Path | `/api/v2/courses` | Gateway và backend phải ánh xạ cùng contract |
-| Header riêng | `Api-Version: 2` | Thiếu, lặp hoặc giá trị không hỗ trợ được xử lý ra sao? |
-| Media type | `Accept: application/vnd.example.course+json;version=2` | Quy tắc negotiation và cache variation |
-| Query parameter | `?api-version=2` | Parsing thống nhất, nhận diện log và cache |
+| Path | `/api/v2/courses` | Gateway and backend must map to the exact same contract |
+| Custom header | `Api-Version: 2` | How missing, duplicate, or unsupported values are handled |
+| Media type | `Accept: application/vnd.example.course+json;version=2` | Negotiation rules and cache variation |
+| Query parameter | `?api-version=2` | Uniform parsing, log identification, and caching |
 
-Không có một lựa chọn tự động làm API an toàn hơn trong mọi kiến trúc. Chọn cách đội vận hành có thể cấu hình, quan sát và kiểm chứng nhất quán. Các header/media type ở bảng là ví dụ contract của ứng dụng, không phải một cơ chế versioning bắt buộc của HTTP.
+No single choice automatically makes an API more secure across all architectures. Pick what operations can configure, observe, and verify consistently. Headers/media types in the table are application contract examples, not a mandatory HTTP versioning mechanism.
 
-Trong tình huống của bài, hệ thống chọn path làm nguồn version duy nhất. Nếu client đồng thời gửi `Api-Version` hoặc query `api-version`, request bị từ chối theo contract để tránh hai cách diễn giải. Một sản phẩm có thể chọn quy tắc khác, nhưng phải công bố thứ tự ưu tiên và kiểm tra các trường hợp mâu thuẫn.
+In this lesson's scenario, the system picks path as the sole version source. If a client simultaneously sends `Api-Version` or query `api-version`, the request is rejected per contract to avoid dual interpretations. Products can pick another rule, provided they publish precedence and test conflicting cases.
 
-### 4.2. Không đoán hoặc tự hạ version
+### 4.2. Never guess or silently downgrade versions
 
-Nếu nhận `/api/v9/courses` khi chỉ hỗ trợ v1 và v2, server không được âm thầm gọi v1. Nếu thiếu version, cần route mặc định được công bố rõ hoặc trả lỗi theo contract. Không mặc định “latest” là một contract ổn định, vì một deployment có thể thay đổi ý nghĩa của nó.
+Upon receiving `/api/v9/courses` when only v1 and v2 are supported, the server must not silently invoke v1. When version is missing, use a clearly published default route or return a contract error. Never treat "latest" as a stable contract, because a deployment can change its meaning.
 
-SDK cũng không nên tự quay về v1 khi v2 trả lỗi phân quyền hoặc lỗi validation. Fallback đó có thể biến khác biệt kiểm soát giữa các version thành một đường downgrade. Nếu có migration fallback thực sự cần thiết, phải giới hạn loại lỗi, thao tác và thời gian theo một policy riêng.
+SDKs should also not silently fall back to v1 when v2 returns authorization or validation errors. Such fallback can turn control differences between versions into a downgrade path. If a migration fallback is truly needed, bound it by error type, operation, and duration under a dedicated policy.
 
-### 4.3. Gateway và backend không được hiểu hai version khác nhau
+### 4.3. Gateway and backend must not resolve different versions
 
-Những yếu tố cần kiểm tra gồm path rewrite, URL decoding, dấu gạch chéo, phân biệt chữ hoa/thường, header lặp và alias route. Không nhất thiết mọi đầu vào lạ đều được chấp nhận; điều cần bảo đảm là tầng kiểm tra và tầng xử lý thống nhất về contract cuối cùng hoặc cùng từ chối request mơ hồ.
+Factors to check include path rewrites, URL decoding, trailing slashes, case sensitivity, duplicate headers, and route aliases. Not every odd input must be accepted; what must be guaranteed is that checking and processing layers agree on the final contract or both reject ambiguous requests.
 
-Nếu gateway gắn metadata nội bộ như `Resolved-Api-Contract`, phải loại bỏ giá trị cùng tên từ request bên ngoài và xác thực nguồn metadata trong kênh nội bộ. Không tin một header mà client có thể tự đặt rồi dùng nó để bỏ bước resolve version.
+If the gateway attaches internal metadata like `Resolved-Api-Contract`, strip any header with the same name from external requests and authenticate metadata provenance on the internal channel. Never trust a header clients can set themselves and use it to skip version resolution.
 
-Định danh contract đã resolve nên được giữ trong request context của server, được adapter sử dụng và xuất hiện trong telemetry. Không để mỗi lớp tự đọc lại raw header/path rồi quyết định một lần khác.
+The resolved contract identifier should stay in the server's request context, be used by adapters, and appear in telemetry. Do not let each layer re-parse raw headers/paths and make a different decision.
 
-### 4.4. Version qua header phải xét cache
+### 4.4. Header-based versioning must address caching
 
-Nếu representation phụ thuộc `Accept` hoặc một request header khác, policy cache phải phân biệt đúng biến thể; `Vary` mô tả những request header ảnh hưởng tới việc chọn response. `Vary` không thay phân quyền hoặc tự làm một cache được phép chia sẻ dữ liệu riêng. [RFC 9110: Vary](https://www.rfc-editor.org/rfc/rfc9110.html#name-vary).
+When representations vary by `Accept` or another request header, cache policies must distinguish variants properly; `Vary` declares which request headers influence response selection. `Vary` does not replace authorization or allow shared caches to store private data. [RFC 9110: Vary](https://www.rfc-editor.org/rfc/rfc9110.html#name-vary).
 
-Trong ví dụ hồ sơ cá nhân, có thể chọn không cho shared cache lưu response. Với danh mục công khai, cần cache key phân biệt contract và các chiều variation thực sự được sử dụng. Kiểm tra việc chọn contract ở backend mà bỏ qua CDN vẫn có thể trả nhầm schema hoặc dữ liệu cho client.
+In a personal profile example, shared caching may be disallowed altogether. For public catalogs, cache keys need to distinguish contract and all variation dimensions actually used. Checking contract selection in the backend while overlooking CDNs can still serve wrong schemas or data to clients.
 
-## 5. Vòng đời phải phân biệt thông báo và thực thi
+## 5. Lifecycles must separate announcement from enforcement
 
-Một vòng đời mẫu có thể là:
+A sample lifecycle:
 
 ```text
 Draft / Preview
@@ -112,23 +112,23 @@ Draft / Preview
 → Removed
 ```
 
-| Trạng thái | Ý nghĩa trong policy mẫu | Gate cần có |
+| State | Meaning in sample policy | Required gates |
 | --- | --- | --- |
-| Draft / Preview | Contract đang thử nghiệm cho tập client đã xác định | Owner, phạm vi dữ liệu và mạng, kiểm soát nền tảng |
-| Supported | Phục vụ theo cam kết chính thức | Sửa lỗi, kiểm tra bảo mật và theo dõi consumer |
-| Deprecated | Vẫn phục vụ nhưng đã có kế hoạch chuyển đổi | Ngày deprecation, migration guide, sunset và owner |
-| Retired | Không xử lý nghiệp vụ của contract cũ | Chặn dispatch trên mọi đường có thể tới service |
-| Removed | Route/code/tài nguyên cũ đã được dọn theo kế hoạch | Bằng chứng không còn exposure và không mất khả năng điều tra cần thiết |
+| Draft / Preview | Contract under trial for identified clients | Owner, data and network scope, baseline controls |
+| Supported | Served under official commitments | Bug fixes, security checks, consumer tracking |
+| Deprecated | Still served, with a migration plan | Deprecation date, migration guide, sunset, owner |
+| Retired | No business processing for old contract | Block dispatch on every path reaching the service |
+| Removed | Old routes/code/resources cleaned per plan | Evidence of zero exposure without losing needed investigation records |
 
-“Deprecated” không có nghĩa “an toàn để bỏ vá lỗi”. Chừng nào endpoint còn xử lý nghiệp vụ hoặc dữ liệu thật, nó vẫn phải có kiểm soát tương ứng với rủi ro đó.
+"Deprecated" does not mean "safe to skip security patches." As long as an endpoint handles business logic or real data, it still needs controls commensurate with that risk.
 
-“Retired” có thể còn một route trả error contract cố định để giúp client chuyển đổi. “Removed” có thể làm route không còn tồn tại. Hai trạng thái cần được phân biệt trong inventory và tiêu chí kiểm tra, thay vì coi xóa tài liệu là đã xóa bề mặt truy cập.
+"Retired" may retain a route returning a fixed error contract to guide client migration. "Removed" may delete the route altogether. Both states must be distinguished in inventories and test criteria, rather than treating doc deletion as access-surface removal.
 
-Preview cũng cần bảo vệ. Một host thử nghiệm kết nối dữ liệu thật hoặc có đường truy cập tới service thật không thể dựa vào việc “không công bố URL” làm kiểm soát truy cập.
+Preview versions also need protection. A trial host connected to real data or reachable by real services cannot rely on "unpublished URLs" as access control.
 
-## 6. Inventory phải chỉ ra nơi contract đang chạy
+## 6. Inventories must show where contracts run
 
-Một entry inventory mẫu có thể chứa các thông tin sau; đây là nội dung minh họa, không phải file cần tạo:
+A sample inventory entry can include the fields below; this is illustrative content, not a file to create:
 
 ```yaml
 contract: courses-v1
@@ -146,15 +146,15 @@ securityPolicy: course-access-policy
 migrationOwner: client-integration-team
 ```
 
-Khi áp dụng trong sản phẩm, cần liên kết entry này tới host thực tế, gateway route, deployment và revision policy. Cùng một contract có thể xuất hiện ở nhiều vùng triển khai hoặc host đối tác; mỗi exposure cần được đối soát.
+In production, link this entry to real hosts, gateway routes, deployments, and policy revisions. The same contract can appear across multiple deployment regions or partner hosts; every exposure must be reconciled.
 
-Không lấy riêng tài liệu OpenAPI làm inventory vận hành. Một route đã bị bỏ khỏi tài liệu vẫn có thể còn ở reverse proxy, load balancer, host cũ hoặc service nội bộ có ingress ngoài dự kiến. Inventory cần được so sánh với nguồn triển khai và quan sát lưu lượng phù hợp.
+Do not treat OpenAPI docs alone as an operational inventory. A route removed from documentation can still exist on reverse proxies, load balancers, legacy hosts, or internal services with unexpected ingress. Reconcile inventories against deployment sources and appropriate traffic telemetry.
 
-Đội vận hành cũng cần biết consumer nào còn dùng v1. Có thể dùng định danh ứng dụng đã xác thực và version SDK được khai báo theo contract, nhưng không xem header `User-Agent` do client gửi là bằng chứng danh tính. Consumer chưa nhận diện được phải xuất hiện như một khoảng trống cần xử lý, không được tự xem là không có người dùng.
+Operations also needs to know which consumers still use v1. Use authenticated app identifiers and declared SDK versions per contract, rather than treating client-sent `User-Agent` headers as proof of identity. Unidentified consumers must appear as a gap to investigate rather than being assumed nonexistent.
 
-## 7. Ví dụ Java: resolve và gate vòng đời một lần
+## 7. Java example: resolve and enforce lifecycle gate once
 
-Ví dụ Java 17 sau minh họa policy path-only cho v1 và v2. Clock được truyền vào để quy tắc theo thời gian có thể được kiểm chứng tại ranh giới. Code không triển khai authentication, authorization hay HTTP routing; các phần đó vẫn bắt buộc trong ứng dụng sử dụng policy này.
+The Java 17 example below illustrates a path-only policy for v1 and v2. A `Clock` is injected so time-based rules are verifiable at boundaries. The code does not implement authentication, authorization, or HTTP routing; those parts remain mandatory in any application using this policy.
 
 ```java
 import java.time.Clock;
@@ -251,17 +251,17 @@ public final class ApiVersionPolicy {
 }
 ```
 
-`pathVersion` là token do router xác định sau quy tắc chuẩn hóa đã chốt, không phải một chuỗi client được tùy ý gán vào context. `hasAlternativeVersionSelector` phải được tính đúng từ các nguồn selector bị cấm theo contract; không lấy một boolean do client tự khai báo.
+`pathVersion` is a token extracted by the router after finalized canonicalization rules, not a client-assignable context string. `hasAlternativeVersionSelector` must be computed accurately from contract-forbidden selectors; never take a client-declared boolean.
 
-Trong ví dụ, unsupported version trả `404` và version đã retired trả `410`. Đây là error policy của tình huống. `410 Gone` biểu thị tài nguyên không còn sẵn có và tình trạng có tính lâu dài; không phải mọi API đều buộc dùng cùng cách công bố route đã dừng. [RFC 9110: 410 Gone](https://www.rfc-editor.org/rfc/rfc9110.html#name-410-gone).
+In the example, unsupported versions return `404` and retired versions return `410`. This is the scenario's error policy. `410 Gone` indicates the resource is no longer available and the condition is likely permanent; not every API must announce stopped routes identically. [RFC 9110: 410 Gone](https://www.rfc-editor.org/rfc/rfc9110.html#name-410-gone).
 
-Quyết định trả về chỉ xác định contract còn được dispatch. Sau đó request vẫn phải đi qua xác thực, phân quyền và validation của thao tác. Adapter v1 và v2 nên chuyển sang cùng các command/policy domain cho những invariant chung, rồi dựng response DTO theo contract tương ứng.
+The returned decision determines only whether the contract can be dispatched. Requests must still pass authentication, authorization, and operation validation. Adapters v1 and v2 should delegate to the same domain commands/policies for shared invariants, then construct response DTOs per contract.
 
-Clock của hệ thống triển khai phải được vận hành nhất quán; một timestamp trong code không tự bảo đảm mọi node ngừng cùng lúc. Registry mẫu cũng không tự phát hiện endpoint ở host cũ: cần inventory, routing và kiểm tra exposure thực tế để hoàn tất yêu cầu retirement.
+System clocks in deployment must stay synchronized; a timestamp in code does not automatically ensure every node stops simultaneously. Sample registries also cannot discover legacy host endpoints by themselves: inventories, routing, and real exposure checks are needed to complete retirement requirements.
 
-## 8. Thông báo deprecation và sunset đúng ý nghĩa
+## 8. Announce deprecation and sunset accurately
 
-Một response của contract v1 trong ví dụ có thể công bố:
+A v1 contract response in the example might advertise:
 
 ```http
 HTTP/1.1 200 OK
@@ -272,17 +272,17 @@ Sunset: Thu, 30 Sep 2027 00:00:00 GMT
 Link: </docs/api/courses-v1-migration>; rel="deprecation"; type="text/html"
 ```
 
-`Deprecation` theo RFC 9745 dùng Structured Field Date, dạng `@` theo sau giá trị timestamp giây. Nó cho biết thời điểm resource đã hoặc sẽ deprecated. Link relation `deprecation` có thể trỏ tới tài liệu giải thích. Bản thân thông báo deprecation không thay đổi hành vi resource. [RFC 9745: Deprecation response header](https://www.rfc-editor.org/rfc/rfc9745.html).
+`Deprecation` per RFC 9745 uses a Structured Field Date, formatted as `@` followed by epoch seconds. It states when the resource was or will be deprecated. A `deprecation` link relation can point to explanatory docs. The deprecation notice itself does not change resource behavior. [RFC 9745: Deprecation response header](https://www.rfc-editor.org/rfc/rfc9745.html).
 
-`Sunset` dùng HTTP-date và cho biết thời điểm resource được kỳ vọng không còn đáp ứng. Đây là thông tin để client lập kế hoạch, không phải một cơ chế tự ngắt service. Thời điểm sunset không được sớm hơn thời điểm deprecation theo quan hệ được RFC 9745 quy định. [RFC 8594: Sunset](https://www.rfc-editor.org/rfc/rfc8594.html), [RFC 9745: Sunset](https://www.rfc-editor.org/rfc/rfc9745.html#section-4).
+`Sunset` uses an HTTP-date and indicates when the resource is expected to become unresponsive. It provides planning info for clients, not an automatic service shutoff switch. The sunset timestamp must not precede the deprecation timestamp per the relationship specified in RFC 9745. [RFC 8594: Sunset](https://www.rfc-editor.org/rfc/rfc8594.html), [RFC 9745: Sunset](https://www.rfc-editor.org/rfc/rfc9745.html#section-4).
 
-Trong ví dụ, deprecation bắt đầu lúc `2026-11-01T00:00:00Z` và retirement được chốt lúc `2027-09-30T00:00:00Z`. Cần chú ý hai header dùng hai kiểu biểu diễn thời gian khác nhau; không gửi một chuỗi ngày HTTP vào `Deprecation` chỉ vì `Sunset` dùng định dạng đó.
+In the example, deprecation starts at `2026-11-01T00:00:00Z` and retirement is set for `2027-09-30T00:00:00Z`. Note that the two headers use two different time formats; do not put an HTTP-date string in `Deprecation` just because `Sunset` uses that format.
 
-Đội API phải định nghĩa phạm vi thông báo. Header trên một endpoint có áp dụng cả contract hay chỉ resource đang truy cập? Nếu chính sách áp dụng cho toàn bộ v1, migration guide và inventory phải nói rõ, đồng thời các route liên quan cần công bố thông tin nhất quán.
+The API team must define notice scope. Does a header on one endpoint apply to the entire contract or only the accessed resource? If the policy spans all of v1, migration guides and inventories must state that, and related routes should publish consistent metadata.
 
-Không đưa token, khóa API hoặc định danh dữ liệu cá nhân vào URL tài liệu migration. Nếu tài liệu dành cho đối tác đã xác thực, việc truy cập tài liệu có kiểm soát riêng; URL trong header không phải kênh cấp credential.
+Do not embed tokens, API keys, or personal identifiers in migration doc URLs. If documentation is restricted to authenticated partners, doc access has its own access controls; header URLs are not credential-delivery channels.
 
-Sau sunset, API có thể trả error contract cố định:
+Post-sunset, the API can return a fixed error contract:
 
 ```http
 HTTP/1.1 410 Gone
@@ -295,75 +295,75 @@ Cache-Control: no-store
 }
 ```
 
-Cache policy ở ví dụ ngăn lưu response retirement ngoài dự kiến trong quá trình chuyển đổi. Policy thực tế cần được chọn cùng hành vi phục hồi và quyền công bố thông tin; không dựa vào một response lỗi để mặc định mọi cache sẽ xử lý đúng ý đội vận hành.
+The cache policy in the example prevents unexpected caching of retirement responses during transition. Real policies should align with recovery behavior and disclosure rules; never rely on one error response assuming all caches behave as operations intends.
 
-## 9. Migration phải bảo toàn quyền và ý nghĩa nghiệp vụ
+## 9. Migration must preserve permissions and business semantics
 
-### 9.1. Bản đồ thay đổi cần vượt ra ngoài tên field
+### 9.1. Change maps must go beyond field names
 
-Một migration guide hữu ích cần nêu route, schema, mã lỗi, cách phân trang, tính idempotent và các quy tắc quyền liên quan. Chỉ hướng dẫn đổi `/v1` thành `/v2` chưa đủ nếu cách chọn tài nguyên hoặc ý nghĩa field đã thay đổi.
+A useful migration guide covers routes, schemas, error codes, pagination methods, idempotency, and relevant permission rules. Simply instructing clients to change `/v1` to `/v2` falls short if resource selection or field semantics changed.
 
-Ví dụ:
+Example:
 
-| Hạng mục | v1 | v2 | Điểm cần kiểm chứng khi chuyển |
+| Item | v1 | v2 | What to verify during migration |
 | --- | --- | --- | --- |
-| ID khóa học | `id` | `courseId` | Giữ đúng định danh, không đổi tài nguyên ngoài ý muốn |
-| Giảng viên | `teacherName` | `instructor.displayName` | Không bổ sung email riêng qua object mới |
-| Phân trang | Chỉ số trang | Cursor | Cursor không tạo đường đọc ngoài tenant hoặc ngoài bộ lọc được cấp |
-| Cập nhật | Một payload cũ | Command mới có trường rõ | Không nới quyền ghi bằng adapter tương thích |
-| Lỗi validation | Dạng lỗi cũ | Dạng lỗi có code ổn định | Client không retry vô hạn hoặc fallback sang version cũ |
+| Course ID | `id` | `courseId` | Preserve exact identity without unintended resource swaps |
+| Instructor | `teacherName` | `instructor.displayName` | Do not expose private email through the new nested object |
+| Pagination | Page index | Cursor | Cursors must not bypass tenant or granted filter boundaries |
+| Updates | Legacy payload | Explicit command fields | Do not loosen write permissions via compatibility adapters |
+| Validation errors | Legacy shape | Stable error codes | Clients do not retry infinitely or fall back to old version |
 
-Nếu v1 từng cho sửa field mà client không thực sự có quyền, migration không được mô phỏng lại hành vi đó bên trong adapter v2 để giữ “tương thích”. Cần tách yêu cầu sửa lỗi bảo mật khỏi yêu cầu hỗ trợ client chuyển cấu trúc dữ liệu.
+If v1 previously permitted editing a field the client truly lacked permission for, migration must not mimic that flaw inside a v2 adapter for "compatibility." Separate security defect remediation from helping clients adapt data structures.
 
-### 9.2. Định tuyến thử nghiệm không được gây tác dụng phụ hai lần
+### 9.2. Trial routing must not trigger duplicate side effects
 
-Có thể so sánh response của hai adapter trong môi trường thử hoặc bằng cơ chế shadow phù hợp. Nhưng không nhân đôi request ghi thật chỉ để xem v1 và v2 có cho kết quả giống nhau. Một lần đăng ký khóa học, phát chứng chỉ hoặc gửi email có thể tạo tác dụng phụ không thể giải quyết bằng so sánh JSON.
+Responses of two adapters can be compared in test environments or via safe shadowing mechanisms. However, never duplicate live write requests solely to see whether v1 and v2 match. Enrolling in a course, issuing a certificate, or sending an email can cause side effects that JSON diffs cannot undo.
 
-Nếu migration thật sự cần hai đường ghi, thiết kế phải nêu cơ chế idempotency, quyền thực thi, giao dịch và đối soát. API contract version không tự tạo một namespace chống lặp; việc client retry cùng ý định qua hai contract cần được xét theo nghiệp vụ.
+If migration genuinely requires dual write paths, designs must specify idempotency, execution authority, transactions, and reconciliation. API contract versions do not automatically create a deduplication namespace; clients retrying the same intent across two contracts must be handled per business rules.
 
-Đối với đọc dữ liệu nhạy cảm, shadow traffic cũng là một luồng dữ liệu. Không gửi bản sao production chứa thông tin học viên tới một host preview chỉ vì host đó phục vụ v2.
+For sensitive data reads, shadow traffic is still a data flow. Never mirror production traffic carrying learner data to a preview host merely because that host serves v2.
 
-### 9.3. Không chuyển hướng ngầm request ghi sang contract khác
+### 9.3. Never silently redirect write requests across contracts
 
-Một redirect không biến payload v1 thành command v2 và không giải quyết khác biệt quyền. Client có thể xử lý redirect, retry hoặc credential theo cách khác nhau. Với thao tác ghi đã retired, error contract cùng migration guide thường dễ kiểm soát hơn một chuyển hướng tự động không có cam kết tương thích.
+A redirect neither converts a v1 payload into a v2 command nor resolves permission differences. Clients handle redirects, retries, and credentials differently. For retired write operations, an explicit error contract paired with a migration guide is far easier to control than automatic redirects without compatibility guarantees.
 
-Nếu sản phẩm quyết định duy trì adapter tương thích, adapter phải có owner, thời hạn và bộ kiểm tra bảo mật riêng trong inventory. Không gọi nó là “chỉ một proxy” để bỏ qua trách nhiệm đối với contract cũ.
+If a product decides to maintain a compatibility adapter, that adapter needs an owner, expiration date, and dedicated security tests in the inventory. Never dismiss it as "just a proxy" to evade accountability for the old contract.
 
-## 10. Retirement cần gate kỹ thuật và bằng chứng vận hành
+## 10. Retirement needs technical gates and operational evidence
 
-Một kế hoạch ngừng v1 phải xác định ít nhất bốn nhóm việc: consumer đã được thông báo, route đã bị chặn, đường backend không còn phục vụ contract cũ và tài nguyên cũ được dọn theo phạm vi. Những việc này không được suy ra chỉ từ ngày tháng trên tài liệu.
+A v1 retirement plan must define at least four workstreams: consumers notified, routes blocked, backend paths no longer serving the old contract, and legacy resources cleaned within scope. None of these can be inferred solely from calendar dates in documentation.
 
-### 10.1. Trước thời điểm dừng
+### 10.1. Before shutoff
 
-- Xác nhận inventory các host, route, alias, gateway và adapter của v1.
-- Kiểm tra replacement phục vụ đúng quyền và nghiệp vụ cho các consumer cần chuyển.
-- Chốt cách xử lý consumer chưa chuyển, bao gồm owner và rủi ro được đánh giá.
-- Phân phối cấu hình gate tới các node trước deadline; theo dõi revision và đồng hồ vận hành.
-- Chốt policy cho request đang xử lý và job đã được nhận trước sunset.
+- Confirm the inventory of v1 hosts, routes, aliases, gateways, and adapters.
+- Verify the replacement serves proper permissions and business logic for migrating consumers.
+- Finalize handling for unmigrated consumers, including owners and assessed risk.
+- Roll out gate configuration to nodes ahead of the deadline; monitor revisions and system clocks.
+- Finalize policy for in-flight requests and already-accepted jobs prior to sunset.
 
-Policy mẫu của bài là không dispatch request v1 mới từ thời điểm sunset trở đi. Request đã được chấp nhận trước thời điểm đó có thể hoàn tất theo timeout và policy nghiệp vụ đã chốt. Điều này khác với yêu cầu hủy mọi giao dịch đúng tại một thời khắc; nếu cần cách thứ hai, phải thiết kế riêng để tránh trạng thái nửa chừng.
+The lesson's sample policy stops dispatching new v1 requests from sunset onward. Requests accepted before that instant may finish under finalized timeouts and business policies. That differs from aborting every transaction at an exact instant; if the latter is needed, design explicitly to avoid half-finished states.
 
-### 10.2. Tại và sau thời điểm dừng
+### 10.2. At and after shutoff
 
-Không chỉ kiểm tra URL chính. Cần xác minh các đường tới contract v1 đã được inventory: host cũ, alias, route nội bộ có thể bị gọi từ nguồn ngoài policy, vùng triển khai khác và đường đi trực tiếp tới backend nếu kiến trúc cho phép kiểm tra.
+Do not check only the primary URL. Verify all inventoried paths to the v1 contract: legacy hosts, aliases, internal routes reachable from out-of-policy sources, other deployment regions, and direct backend paths if architecture permits testing.
 
-Một gate chỉ ở gateway không đủ nếu backend vẫn có ingress ngoài kiểm soát. Ngược lại, backend trả đúng lỗi nhưng một gateway cũ vẫn phục vụ một build khác cũng chưa hoàn tất retirement.
+A gateway-only gate is insufficient if the backend still exposes uncontrolled ingress. Conversely, a backend returning proper errors while an old gateway still serves a different build leaves retirement incomplete.
 
-Sau khi chặn nghiệp vụ, tiếp tục quan sát các request v1 bị từ chối để phát hiện consumer bỏ sót hoặc retry storm. Số request v1 chưa về zero không tự có nghĩa gate thất bại; cần phân biệt request bị chặn với request còn thực sự dispatch vào handler cũ.
+After blocking business execution, continue monitoring rejected v1 requests to catch overlooked consumers or retry storms. Non-zero v1 traffic does not automatically mean the gate failed; distinguish gate-blocked requests from requests still dispatching into old handlers.
 
-### 10.3. Rollback không được vô tình hồi sinh endpoint cũ
+### 10.3. Rollbacks must not accidentally resurrect old endpoints
 
-Rollback build ứng dụng có thể mang lại router hoặc adapter cũ. Vì vậy revision lifecycle và gate retired cần được bảo toàn hoặc được kiểm tra như một điều kiện trước khi đưa build rollback vào phục vụ.
+Rolling back an application build can bring back old routers or adapters. Therefore, lifecycle revisions and retirement gates must be preserved or verified as a precondition before serving traffic on a rolled-back build.
 
-Nếu phục hồi v1 là một quyết định nghiệp vụ thực sự, phải đánh giá lại kiểm soát, owner, thời hạn và consumer, thay vì coi đó là tác dụng phụ chấp nhận được của việc khôi phục build. Một backup deployment tồn tại không đồng nghĩa nó được phép nhận traffic.
+If restoring v1 is a deliberate business decision, re-evaluate controls, owners, timelines, and consumers rather than treating it as an acceptable side effect of build rollback. An existing backup deployment does not mean it is authorized to serve traffic.
 
-Không xóa dữ liệu nghiệp vụ chỉ vì contract bị retired. API lifecycle, thời hạn lưu dữ liệu, audit và database migration là các quyết định khác nhau. Việc dọn route/code phải giữ đúng phạm vi đã được phê duyệt của kế hoạch.
+Do not delete business data solely because a contract retired. API lifecycles, data retention periods, audits, and database migrations are separate decisions. Route/code cleanup must stay strictly within the approved scope of the plan.
 
-## 11. Quan sát contract thực sự được phục vụ
+## 11. Observe which contracts are actually served
 
-Telemetry hữu ích cần phân biệt ít nhất version client yêu cầu, contract server đã resolve và kết quả gate. Nếu chỉ ghi raw URL, một path rewrite sai có thể bị bỏ sót; nếu chỉ ghi contract cuối cùng, khó điều tra request mơ hồ đã đến từ nguồn nào.
+Useful telemetry distinguishes at least the version requested by the client, the contract resolved by the server, and the gate outcome. Logging only raw URLs can miss bad path rewrites; logging only the final contract hinders tracing where ambiguous requests came from.
 
-Một sự kiện mẫu đã giới hạn dữ liệu:
+A data-minimized sample event:
 
 ```json
 {
@@ -377,112 +377,112 @@ Một sự kiện mẫu đã giới hạn dữ liệu:
 }
 ```
 
-Không log Authorization header, API key hoặc body chứa dữ liệu học viên để đo usage theo version. Định danh consumer cần tuân policy dữ liệu của hệ thống. Nếu client chưa được xác thực, có thể ghi trạng thái chưa nhận diện thay vì tự tin cậy một header tên client.
+Never log Authorization headers, API keys, or bodies carrying learner data just to measure version usage. Consumer identifiers must obey system data policies. If a client is unauthenticated, record unidentified status rather than trusting a self-declared client-name header.
 
-Metrics nên dùng tập nhãn contract hữu hạn trong registry. Không lấy chuỗi version tùy ý do client gửi làm label không giới hạn; các giá trị không hỗ trợ có thể gom thành nhóm `unsupported` và lưu chi tiết đã giới hạn ở kênh điều tra phù hợp.
+Metrics should use a finite set of registered contract labels. Never use arbitrary client-sent version strings as unbounded labels; group unsupported values under `unsupported` and store bounded details in appropriate investigation channels.
 
-Các chỉ số cần giải thích được gồm: request được phục vụ theo contract, request bị chặn vì retired, consumer còn dùng deprecated contract, chênh lệch revision giữa node, và dispatch bất ngờ tới handler retired. Mỗi cảnh báo phải có owner và hành động vận hành tương ứng.
+Explainable metrics include: requests served per contract, requests blocked as retired, consumers still calling deprecated contracts, revision skew across nodes, and unexpected dispatches to retired handlers. Every alert needs an owner and corresponding operational action.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable security requirement set
 
-| ID | Yêu cầu mẫu | Bằng chứng nghiệm thu |
+| ID | Sample requirement | Acceptance evidence |
 | --- | --- | --- |
-| SR-VER-01 | Mọi contract/host/route được triển khai có entry inventory, owner, audience và trạng thái lifecycle trước khi nhận traffic | Đối soát inventory với nguồn route và deployment |
-| SR-VER-02 | Version được resolve đúng một lần theo contract công bố; thiếu, không hỗ trợ và mâu thuẫn có hành vi rõ | Ca selector thiếu/lạ/lặp/mâu thuẫn qua đường HTTP thật |
-| SR-VER-03 | Không fallback sang contract khác vì lỗi xác thực, phân quyền hoặc validation | Kiểm tra gateway, adapter và SDK với các lỗi này |
-| SR-VER-04 | Mọi contract còn phục vụ giữ các invariant tenant, object, field và thao tác đã chốt | Ma trận kiểm tra bảo mật chạy theo từng contract |
-| SR-VER-05 | Từng deprecated contract có replacement hoặc kế hoạch kết thúc, owner migration và thời điểm liên quan | Hồ sơ lifecycle và consumer mapping |
-| SR-VER-06 | Thông tin deprecation/sunset dùng cú pháp đúng và nhất quán với lifecycle registry | Readback header của từng route trong phạm vi |
-| SR-VER-07 | Từ sunset, request mới của contract retired không dispatch vào handler nghiệp vụ | Ca ranh giới thời gian và bằng chứng trace/handler |
-| SR-VER-08 | Gate retirement áp dụng trên mọi exposure đã inventory, không chỉ hostname chính | Kiểm tra route/host/region/alias theo danh mục |
-| SR-VER-09 | Cache không trả representation sai contract hoặc chia sẻ dữ liệu trái policy | Ca biến thể header/path và phân tách người dùng |
-| SR-VER-10 | Rollback deployment không tự mở lại contract retired | Diễn tập rollback và đối chiếu revision/gate |
-| SR-VER-11 | Migration không lặp tác dụng phụ hoặc mở rộng quyền do adapter tương thích | Ca ghi/retry/idempotency và kiểm tra command domain |
-| SR-VER-12 | Telemetry ghi được contract đã resolve, lifecycle decision và revision mà không log credential | Kiểm tra sự kiện và giới hạn nhãn metrics |
+| SR-VER-01 | Every deployed contract/host/route has an inventory entry, owner, audience, and lifecycle state before taking traffic | Reconcile inventory against route and deployment sources |
+| SR-VER-02 | Version resolves once per published contract; missing, unsupported, and conflicting inputs have defined behavior | Missing/unknown/duplicate/conflicting selector cases over real HTTP paths |
+| SR-VER-03 | No fallback to another contract upon authentication, authorization, or validation failures | Inspect gateway, adapters, and SDKs on those errors |
+| SR-VER-04 | Every active contract preserves finalized tenant, object, field, and operation invariants | Security test matrix executed per contract |
+| SR-VER-05 | Each deprecated contract has a replacement or end-of-life plan, migration owner, and dates | Lifecycle records and consumer mappings |
+| SR-VER-06 | Deprecation/sunset metadata uses valid syntax consistent with the lifecycle registry | Header readback across every in-scope route |
+| SR-VER-07 | From sunset onward, new requests for retired contracts do not dispatch into business handlers | Boundary-time tests and trace/handler evidence |
+| SR-VER-08 | Retirement gates apply across all inventoried exposures, not only the primary hostname | Verify routes/hosts/regions/aliases per catalog |
+| SR-VER-09 | Caches do not return wrong-contract representations or share data violating policy | Header/path variation tests and user isolation tests |
+| SR-VER-10 | Deployment rollbacks do not automatically reopen retired contracts | Rollback drills and revision/gate verification |
+| SR-VER-11 | Migrations do not duplicate side effects or widen permissions via compatibility adapters | Write/retry/idempotency tests and domain command checks |
+| SR-VER-12 | Telemetry captures resolved contract, lifecycle decision, and revision without logging credentials | Inspect events and metric label cardinality limits |
 
-Trong tình huống đơn giản có thể chốt tối đa hai contract của cùng một nhóm API đồng thời ở trạng thái supported/deprecated. Đây là giới hạn quản trị mẫu để làm rõ chi phí hỗ trợ, không phải một con số an toàn phổ quát. Nếu cần nhiều contract hơn, phải có capacity, owner và kế hoạch xử lý tương ứng.
+In simple scenarios, you might cap active contracts for one API group at a maximum of two simultaneously in supported/deprecated states. This is a sample governance limit highlighting support cost, not a universal safety threshold. Supporting more contracts requires matching capacity, owners, and execution plans.
 
-Yêu cầu thời hạn vá lỗi cần liên kết tới policy rủi ro của tổ chức và bao phủ toàn bộ contract còn phục vụ. Không viết riêng một cam kết chỉ cho version mới nhất rồi bỏ các đường cũ đang tiếp xúc dữ liệu thật.
+Patching SLA requirements must link to organizational risk policy and cover every active contract. Never write an SLA solely for the newest version while leaving old paths exposed to real data unpatched.
 
-## 13. Thiết kế tiêu chí kiểm thử
+## 13. Designing test criteria
 
-Phần này mô tả cách xác minh một triển khai sản phẩm; không khẳng định những kiểm thử dưới đây đã được chạy trong bài học.
+This section describes how to verify a product implementation; it does not claim the tests below were run within this lesson.
 
-### 13.1. Resolve và lifecycle
+### 13.1. Resolution and lifecycle
 
-| Ca | Đầu vào/điều kiện | Kỳ vọng theo ví dụ |
+| Case | Input/condition | Expectation per example |
 | --- | --- | --- |
-| V1 | Path `v1`, trước deprecation | Resolve v1 nếu vẫn nằm trong registry; áp dụng toàn bộ kiểm soát nghiệp vụ |
-| V2 | Path `v1`, từ deprecation nhưng trước sunset | Còn phục vụ theo policy, metadata migration đúng |
-| V3 | Path `v1`, đúng thời điểm sunset | Trả lỗi retired, không gọi handler v1 |
-| V4 | Path `v1`, sau sunset | Tiếp tục bị chặn, không fallback v2 |
-| V5 | Path `v9` | Unsupported theo error contract, không đoán version |
-| V6 | Thiếu version | Hành vi API_VERSION_REQUIRED của ví dụ |
-| V7 | Có path và thêm selector header/query | Từ chối theo policy path-only |
-| V8 | Nguồn metadata nội bộ bị client giả mạo | Không đổi contract hoặc bỏ qua bước gate |
-| V9 | Rollback build sau retirement | Gate vẫn chặn request v1 mới |
-| V10 | Một host/alias cũ trong inventory | Không còn đường phục vụ nghiệp vụ v1 ngoài policy |
+| V1 | Path `v1`, before deprecation | Resolves v1 if registered; applies all business controls |
+| V2 | Path `v1`, from deprecation before sunset | Still served per policy, accurate migration metadata |
+| V3 | Path `v1`, at exact sunset instant | Returns retired error; v1 handler not invoked |
+| V4 | Path `v1`, after sunset | Remains blocked; no fallback to v2 |
+| V5 | Path `v9` | Unsupported per error contract; no version guessing |
+| V6 | Missing version | `API_VERSION_REQUIRED` behavior per example |
+| V7 | Path present plus header/query selector | Rejected per path-only policy |
+| V8 | Internal metadata source spoofed by client | Neither alters contract nor bypasses gate |
+| V9 | Build rollback after retirement | Gate continues blocking new v1 requests |
+| V10 | Legacy host/alias from inventory | Zero business-serving v1 paths remain outside policy |
 
-Để kiểm tra V2–V4 trong unit test, truyền `Clock.fixed` trước, đúng và sau mốc sunset thay vì chỉnh đồng hồ máy production. Trong kiểm tra tích hợp, dùng môi trường và cấu hình thời gian được kiểm soát, đồng thời quan sát số lần handler thực sự được gọi.
+To test V2–V4 in unit tests, inject `Clock.fixed` before, at, and after sunset rather than shifting production system clocks. In integration tests, use controlled environments and time configs while observing actual handler invocation counts.
 
-V3 cần kiểm tra điều kiện bao gồm dấu bằng. Nếu chỉ dùng phép so sánh “sau sunset”, request đúng tại mốc có thể bị xử lý khác contract đã công bố. Ngoài kiểm tra logic, vận hành phải quan sát clock/configuration của các node để đánh giá hệ thống phân tán thật.
+V3 must verify equality at the boundary. Using only "after sunset" comparisons causes requests arriving at the exact boundary instant to behave differently from the published contract. Beyond logic tests, operations must monitor clock/config drift across nodes in real distributed systems.
 
-### 13.2. Ma trận bất biến qua v1 và v2
+### 13.2. Invariant matrix across v1 and v2
 
-Chuẩn bị hai tenant, tài khoản học viên, giảng viên và quản trị trong phạm vi tương ứng. Với từng contract còn phục vụ, kiểm tra:
+Prepare two tenants with learner, instructor, and admin accounts in respective scopes. For each active contract, verify:
 
-- Một actor không đọc hoặc sửa khóa học riêng của tenant khác.
-- Người không có quyền không xem tài liệu chưa công bố.
-- Response không xuất trường riêng của giảng viên ngoài contract và quyền được cấp.
-- Endpoint ghi không nhận thêm field nhạy cảm từ một DTO cũ rộng hơn.
-- Credential sai issuer, audience hoặc hết hiệu lực không được một adapter cũ chấp nhận ngoài policy.
-- Lỗi của contract mới không khiến SDK tự chuyển sang contract cũ.
+- An actor cannot read or modify private courses of another tenant.
+- Unauthorized users cannot view unpublished materials.
+- Responses never output instructor-only fields outside contract and granted permissions.
+- Write endpoints accept no extra sensitive fields from a broader legacy DTO.
+- Credentials with wrong issuer, audience, or expiration are never accepted out of policy by a legacy adapter.
+- Errors on the new contract never cause the SDK to silently switch to the old contract.
 
-Các version không nhất thiết trả JSON giống nhau. Tiêu chí chung là quyền và trạng thái nghiệp vụ đúng; tiêu chí riêng của từng version là schema và ngữ nghĩa contract. Không gộp hai loại tiêu chí thành một phép so sánh nguyên văn response.
+Versions do not need to return identical JSON. Shared criteria are correct permissions and business state; version-specific criteria are schemas and contract semantics. Never merge both criteria into a verbatim JSON diff check.
 
-### 13.3. Gateway, cache và deployment
+### 13.3. Gateways, caches, and deployments
 
-Kiểm tra chỉ gọi trực tiếp service không bao phủ path rewrite hoặc cache của gateway. Cần request đi qua đường client thực sự sử dụng và xác minh contract đã resolve ở server khớp với lựa chọn được chấp nhận ở biên.
+Tests calling the service directly miss gateway path rewrites and caching. Send requests through actual client paths and confirm the server's resolved contract matches the edge selection.
 
-Nếu dùng version qua header, xen kẽ các request của hai contract để phát hiện cache trả representation nhầm. Với dữ liệu riêng, kiểm tra thêm phân tách người dùng theo policy cache. Cùng lúc, cần chứng minh phiên bản được chọn không làm bỏ auth middleware hoặc quota tương ứng.
+When versioning via headers, interleave requests for both contracts to detect caches serving wrong representations. For private data, also verify user partitioning per cache policy. Simultaneously confirm the selected version never bypasses auth middleware or quotas.
 
-Đối với retirement, một response `410` từ URL chính là bằng chứng cần nhưng chưa đủ. Cần đối soát mọi exposure và xác nhận không có handler v1 tiếp tục xử lý request mới sau deadline. Nếu metrics chỉ cho biết vẫn có request tới v1, phải tách request bị gate chặn khỏi request được dispatch thành công.
+For retirement, a `410` from the main URL is necessary yet insufficient evidence. Reconcile every exposure and confirm zero v1 handler executions occur for new requests post-deadline. If metrics show continued v1 traffic, separate gate-blocked requests from requests actually dispatched.
 
-### 13.4. Migration và request đang xử lý
+### 13.4. Migration and in-flight requests
 
-Kiểm tra một request được chấp nhận ngay trước sunset và một request đến tại mốc. Kết quả phải phù hợp policy inflight đã chốt, không tự suy ra từ việc node có còn process đang chạy hay không.
+Test a request accepted right before sunset and a request arriving at sunset. Outcomes must match the finalized in-flight policy rather than assuming whatever running node processes happen to do.
 
-Với tác vụ bất đồng bộ, phân biệt API contract dùng để nhận request với format event/command trong queue. Event schema không tự retired cùng một route HTTP; cần policy xử lý công việc đã được chấp nhận và các kiểm tra quyền nghiệp vụ thích hợp khi thực thi.
+For asynchronous tasks, distinguish API contracts used to receive requests from queue event/command schemas. Event schemas do not automatically retire with an HTTP route; maintain policies for already-accepted work and appropriate business permission checks at execution time.
 
-## 14. Những quyết định dễ để lại đường cũ ngoài kiểm soát
+## 14. Decisions that easily leave old paths uncontrolled
 
-**Chỉ bỏ v1 khỏi OpenAPI.** Tài liệu không phải router. Endpoint có thể vẫn chạy qua host hoặc adapter cũ.
+**Removing v1 only from OpenAPI.** Documentation is not a router. Endpoints may still run behind legacy hosts or adapters.
 
-**Chỉ sửa kiểm soát ở v2.** Nếu cùng dữ liệu còn truy cập được qua v1 với quyền yếu hơn, bề mặt rủi ro chưa được xử lý đầy đủ.
+**Fixing controls only in v2.** If the same data remains reachable via v1 with weaker checks, the risk surface stays open.
 
-**Gọi mọi thay đổi là backward-compatible.** Thêm một field response có thể làm lộ dữ liệu; thêm một field request có thể mở quyền ghi. Tương thích cú pháp chưa nói hết tác động bảo mật.
+**Calling every change "backward-compatible."** Adding a response field can leak data; adding a request field can widen write access. Syntactic compatibility does not capture security impact.
 
-**Đặt sunset header nhưng không có gate.** Header thông báo kế hoạch; cơ chế routing/lifecycle mới ngăn dispatch sau deadline.
+**Setting Sunset headers without a gate.** Headers announce plans; routing/lifecycle gates actually stop dispatch past the deadline.
 
-**Tin rằng client chính thức đã nâng cấp thì v1 không còn ai dùng.** Consumer đối tác, mobile cũ và job định kỳ có thể có lịch nâng cấp khác. Cần usage có định danh và kế hoạch xử lý phần chưa nhận diện.
+**Assuming official client upgrades mean zero v1 users.** Partner consumers, old mobile apps, and scheduled jobs upgrade on different timelines. Track identified usage and plan for unidentified callers.
 
-**Dùng `/latest` như một version cố định.** Client có thể nhận contract mới sau một deployment dù không đổi request. Nếu route này tồn tại, phải công bố rõ cam kết và không dùng nó để bỏ kiểm tra compatibility.
+**Using `/latest` as a fixed version.** Clients can receive a new contract after a deployment without changing requests. If such a route exists, publish clear commitments and never skip compatibility checks.
 
-**Để rollback khôi phục mọi route cũ.** Khôi phục phần mềm phải giữ trạng thái retired hoặc trải qua quyết định mở lại có chủ đích.
+**Letting rollbacks restore all old routes.** Software rollbacks must preserve retired states or go through an intentional reopening decision.
 
-**Xem môi trường preview là ngoại lệ bảo mật.** Nếu nó có dữ liệu hoặc kết nối thật, các kiểm soát tương ứng vẫn cần được áp dụng và inventory phải ghi rõ exposure đó.
+**Treating preview environments as security exemptions.** If connected to real data or systems, apply corresponding controls and record the exposure in inventory.
 
-## 15. Bài tập vận dụng
+## 15. Applied exercise
 
-Một nền tảng đang có API v1 trên host chính, một host mobile cũ và một adapter dành cho đối tác. API v2 đổi cấu trúc khóa học, bổ sung kiểm tra field-level và dự kiến thay v1. Hiện chỉ host chính có thông báo deprecation.
+A platform runs API v1 on its primary host, a legacy mobile host, and a partner adapter. API v2 restructures courses, adds field-level checks, and is slated to replace v1. Currently, only the primary host carries deprecation notices.
 
-Hãy thiết kế kế hoạch với các đầu ra sau:
+Design a plan producing these outputs:
 
-1. Inventory liên kết contract, host, route, consumer, owner và policy revision cho cả ba exposure.
-2. Ma trận invariant bảo mật phải được giữ trên mọi đường còn phục vụ trong thời gian chuyển đổi.
-3. Quy tắc chọn version, hành vi khi thiếu/mâu thuẫn và cách chặn fallback trái policy.
-4. Mốc deprecation/sunset cùng cách phát header đúng cú pháp và phạm vi thông báo.
-5. Gate retirement, policy request inflight và bằng chứng handler v1 không còn nhận request mới.
-6. Một ca rollback, một ca cache và một ca migration request ghi chứng minh không mở lại quyền hoặc lặp tác dụng phụ.
+1. An inventory linking contracts, hosts, routes, consumers, owners, and policy revisions across all three exposures.
+2. A security invariant matrix upheld across every active path during transition.
+3. Version selection rules, missing/conflicting behavior, and mechanisms blocking out-of-policy fallback.
+4. Deprecation/sunset milestones with syntactically valid headers and notice scope.
+5. Retirement gates, in-flight request policy, and evidence v1 handlers receive zero new requests.
+6. One rollback case, one cache case, and one write-migration case proving neither reopened permissions nor duplicate side effects.
 
-Kết quả cần chứng minh được contract nào còn được phục vụ, ở đâu và dưới bộ kiểm soát nào. API versioning an toàn là quản lý được toàn bộ vòng đời của những đường truy cập đó, từ khi xuất hiện đến khi không còn xử lý nghiệp vụ.
+Outputs must prove which contracts remain served, where, and under which controls. Safe API versioning means governing the entire lifecycle of those access paths, from launch until business processing stops completely.

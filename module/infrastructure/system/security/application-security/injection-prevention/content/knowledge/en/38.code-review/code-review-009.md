@@ -1,50 +1,50 @@
-# Check safe library usage: rà soát cách sử dụng thư viện an toàn để phòng injection
+# Check safe library usage: reviewing safe library usage to prevent injection
 
-Một ứng dụng có thể sử dụng ORM, query builder, template engine, HTTP client, XML parser, thư viện sanitize HTML và SDK AI rất phổ biến, nhưng vẫn có lỗ hổng injection nếu **chọn sai API, tắt một cơ chế bảo vệ, truyền dữ liệu vào tham số cấu trúc hoặc hiểu nhầm những gì thư viện thực sự bảo đảm**. Việc cài đặt một “thư viện an toàn” không tự làm mọi lời gọi của ứng dụng an toàn.
+An application may use very popular ORMs, query builders, template engines, HTTP clients, XML parsers, HTML sanitization libraries, and AI SDKs and still suffer injection vulnerabilities if **it chooses the wrong API, disables a protection, passes data into structural parameters, or misunderstands what the library actually guarantees**. Simply installing a “safe library” does not automatically make every call in the application safe.
 
-**Check safe library usage** là hoạt động kiểm tra trong code review xem các thư viện, framework và SDK được gọi **đúng hợp đồng bảo mật, đúng ngữ cảnh dữ liệu, đúng phiên bản/cấu hình và đúng trust boundary** hay chưa. Nội dung thuộc chương **Code review** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, tập trung vào SQL/NoSQL, OS command, LDAP, XPath, template, XSS, dữ liệu có cấu trúc, prompt injection và những đường đi liên quan từ input đến interpreter.
+**Check safe library usage** is the code review activity of verifying whether libraries, frameworks, and SDKs are invoked **according to their security contract, data context, version/configuration, and trust boundary**. This content belongs to the **Code review** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, focusing on SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, structured data, prompt injection, and related paths from input to interpreter.
 
-> **Nguyên tắc:** Không chỉ hỏi “có dùng thư viện X không?”. Hãy hỏi **nguồn dữ liệu đến từ đâu, đang được đặt vào vị trí data hay syntax, API nào xử lý nó, thư viện đang cấu hình chế độ nào, output được tiêu thụ tại đâu, caller có quyền gì và bằng chứng test nào chứng minh bất biến bảo mật**.
+> **Principle:** Do not merely ask “does it use library X?”. Ask **where the data originates, whether it sits in a data or syntax position, which API processes it, what mode the library is configured in, where outputs are consumed, what privileges the caller holds, and what test evidence proves the security invariant**.
 
-Một thư viện có thể bảo vệ loại injection này nhưng không bảo vệ loại khác. Ví dụ: **prepared statement** bind SQL values, nhưng không thay kiểm soát quyền tenant hay allowlist SQL identifiers; **HTML autoescaping** bảo vệ một số context HTML, nhưng không tự an toàn cho JavaScript, URL, CSS hoặc raw HTML sinks; **JSON serialization** đảm bảo JSON syntax, nhưng không ngăn parsed JSON bị dùng làm NoSQL operator; **prompt templating** không tự giải quyết prompt injection.
+A library may defend against one injection class without defending against another. For instance: **prepared statements** bind SQL values, yet do not replace tenant access controls or SQL identifier allowlists; **HTML autoescaping** protects certain HTML contexts, yet is not automatically safe for JavaScript, URLs, CSS, or raw HTML sinks; **JSON serialization** enforces JSON syntax, yet does not stop parsed JSON from becoming a NoSQL operator; **prompt templating** does not solve prompt injection by itself.
 
-Bài này dùng ví dụ phòng vệ và fixtures giả trong hệ thống được phép. Không yêu cầu thực hiện hành vi trái phép trên ứng dụng đang hoạt động.
+This lesson uses defensive examples and synthetic fixtures inside authorized environments. It never requires performing unauthorized actions against live applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích sự khác biệt giữa **thư viện có khả năng bảo vệ** và **một lời gọi API đang dùng đúng khả năng ấy**.
-- Truy vết dataflow từ input/request, database, queue hoặc partner đến SQL, NoSQL, process, template, HTML/DOM, LDAP, XPath, XML, serializer và tool SDK.
-- Phân biệt **value parameters**, **structural parameters**, **identifiers** và **executable source**.
-- Đánh giá API safe/unsafe theo cấu hình, callsite và version; tránh đánh giá dựa trên tên hàm.
-- Review prepared statements, ORM query builders, raw SQL escapes, NoSQL filters và sort/projection allowlists.
-- Review subprocess/process APIs với argument arrays, shell modes, file paths, environment, cwd và quyền thực thi.
-- Review template engines, autoescaping, raw HTML, sanitizers và browser DOM sinks theo output context.
-- Review LDAP filter escaping và DN escaping khác nhau, XPath variable bindings, XML/XXE và deserialization.
-- Review HTTP/URL clients, redirect allowlists, headers/CRLF và parser/canonicalization boundaries.
-- Phát hiện misuse thư viện khi input bị decode/encode nhiều lớp, helper bị mở quá rộng hoặc safe default bị vô hiệu hóa.
-- Đánh giá library provenance, version, dependency graph, plugin/hooks, security patches và cấu hình runtime.
-- Viết review comments có **vị trí, nguyên nhân, rủi ro, cách sửa và test hồi quy**.
-- Xây dựng checklist có thể áp dụng cho pull request, dependency upgrades và security-critical code paths.
-- Thiết kế test oracles xác nhận data không trở thành lệnh/cú pháp và request bị từ chối không tạo side effects ngoài quyền.
+- Explain the difference between **a library with protective capabilities** and **an API call using those capabilities properly**.
+- Trace dataflow from inputs/requests, databases, queues, or partners to SQL, NoSQL, processes, templates, HTML/DOM, LDAP, XPath, XML, serializers, and tool SDKs.
+- Distinguish **value parameters**, **structural parameters**, **identifiers**, and **executable source**.
+- Evaluate safe/unsafe APIs by configuration, callsite, and version; avoid judging solely from function names.
+- Review prepared statements, ORM query builders, raw SQL escapes, NoSQL filters, and sort/projection allowlists.
+- Review subprocess/process APIs with argument arrays, shell modes, file paths, environment, cwd, and execution privileges.
+- Review template engines, autoescaping, raw HTML, sanitizers, and browser DOM sinks by output context.
+- Review distinct LDAP filter escaping vs. DN escaping, XPath variable bindings, XML/XXE, and deserialization.
+- Review HTTP/URL clients, redirect allowlists, headers/CRLF, and parser/canonicalization boundaries.
+- Detect library misuse when input is decoded/encoded across multiple layers, helpers are overly broad, or safe defaults are disabled.
+- Evaluate library provenance, versions, dependency graphs, plugins/hooks, security patches, and runtime configurations.
+- Write review comments specifying **location, root cause, risk, fix, and regression tests**.
+- Build checklists applicable to pull requests, dependency upgrades, and security-critical code paths.
+- Design test oracles asserting data does not become commands/syntax and rejected requests produce no unauthorized side effects.
 
-## 2. “Safe library usage” là thuộc tính của cả đường đi
+## 2. “Safe library usage” is a property of the entire path
 
-### 2.1. Hai cách nhìn trong code review
+### 2.1. Two perspectives in code review
 
-Cách nhìn bề mặt:
+Surface-level view:
 
 ~~~text
-Ứng dụng dùng ORM -> SQL injection đã được giải quyết.
-Ứng dụng dùng template engine -> XSS tự được giải quyết.
-Ứng dụng dùng subprocess.run -> OS command injection tự được giải quyết.
-Ứng dụng dùng HTML sanitizer -> mọi output context đều an toàn.
+App uses an ORM -> SQL injection is solved.
+App uses a template engine -> XSS is automatically solved.
+App uses subprocess.run -> OS command injection is automatically solved.
+App uses an HTML sanitizer -> every output context is safe.
 ~~~
 
-Những kết luận trên **không đủ**.
+Those conclusions are **insufficient**.
 
-Cách nhìn theo trust boundary:
+Trust-boundary view:
 
 ~~~mermaid
 flowchart LR
@@ -59,90 +59,90 @@ flowchart LR
     J["Instrumentation:<br/>query shape, process args, DOM, events"] -.-> G
 ~~~
 
-Thư viện chỉ biết những bảo đảm do API của nó cung cấp. Ứng dụng vẫn phải chịu trách nhiệm xác định dữ liệu nào đáng tin, ai có quyền thực hiện hành động, cấu trúc nào được phép và người nhận output tiếp theo sẽ diễn giải gì.
+A library knows only the guarantees provided by its API. The application remains responsible for determining which data is trusted, who is authorized to act, which structures are allowed, and what downstream consumers will interpret.
 
-### 2.2. Mô hình bốn lớp cho một lời gọi
+### 2.2. Four-layer model for a single call
 
-Với mỗi callsite có input chưa tin, reviewer cần trả lời:
+For each callsite handling untrusted input, the reviewer must answer:
 
-1. **Source:** Giá trị đến từ request, DB, configuration, partner, file, tool response hay code constant? Có thể bị sửa bởi actor nào?
-2. **Transformation:** Có parsing, decoding, normalization, cast, interpolation, concatenation, serialization hoặc cache không?
-3. **API contract:** Thư viện xử lý tham số này như **data**, **identifier**, **query syntax**, **template source**, **URL** hay **command argument**?
-4. **Sink/effect:** Kết quả được gửi tới interpreter nào, dưới quyền nào, với data nào và side effects nào?
+1. **Source:** Does the value come from a request, DB, config, partner, file, tool response, or code constant? Which actors can alter it?
+2. **Transformation:** Is there parsing, decoding, normalization, casting, interpolation, concatenation, serialization, or caching?
+3. **API contract:** Does the library treat this parameter as **data**, **identifier**, **query syntax**, **template source**, **URL**, or **command argument**?
+4. **Sink/effect:** Which interpreter receives the result, under what privileges, on which data, and with what side effects?
 
-Nếu thiếu câu trả lời ở bất kỳ bước nào, kết luận “safe” chưa có đủ cơ sở.
+If any answer is missing, claiming “safe” lacks sufficient basis.
 
-### 2.3. Safe-by-default là giá trị, không phải chứng minh tuyệt đối
+### 2.3. Safe-by-default is valuable, not absolute proof
 
-Một framework có thể tự escape text interpolation theo mặc định. Nhưng code vẫn có thể:
+A framework may escape text interpolation by default. Still, code can:
 
-- Dùng raw HTML bypass.
-- Tắt autoescape.
-- Chèn user data vào JavaScript source.
-- Ghép query sau ORM call.
-- Tin một URL scheme nguy hiểm.
-- Sử dụng chức năng “unsafe raw query”.
-- Chuyển object từ client thẳng thành database filters.
-- Cấp object runtime nhiều quyền cho template editor.
+- Use a raw HTML bypass.
+- Disable autoescape.
+- Interpolate user data into JavaScript source.
+- Concatenate queries after an ORM call.
+- Trust a dangerous URL scheme.
+- Invoke an “unsafe raw query” function.
+- Pass client objects directly as database filters.
+- Grant overly broad runtime objects to a template editor.
 
-**Default configuration, bản release, plugin và các escape hatches** quyết định kết quả thực.
+**Default configuration, release version, plugins, and escape hatches** determine the actual outcome.
 
-### 2.4. Vùng tin cậy có thể thay đổi sau khi lưu
+### 2.4. Trust zones can change after storage
 
-Một giá trị lưu trong database không tự biến thành trusted template source hay SQL identifier. Giá trị do partner/AI sinh cũng là dữ liệu chưa tin theo mục đích sử dụng.
+A value stored in a database does not automatically turn into a trusted template source or SQL identifier. Values generated by partners/AI are also untrusted data relative to their use.
 
-Một lỗi thường gặp là review HTTP controller rất kỹ nhưng bỏ qua worker lấy text từ DB rồi compile làm template hoặc admin UI đọc diagnostic log và dùng innerHTML để render.
+A common mistake is reviewing HTTP controllers carefully while missing a worker that reads text from the DB and compiles it as a template, or an admin UI that reads diagnostic logs and renders them with `innerHTML`.
 
-## 3. Các câu hỏi mà reviewer nên trả lời trước khi đọc chi tiết
+## 3. Questions reviewers should answer before reading details
 
-### 3.1. Tính năng làm gì?
+### 3.1. What does the feature do?
 
-Một API cho phép tìm kiếm orders theo status/quantity khác với API cho phép tenant admin soạn email template. Hai nghiệp vụ có **cấu trúc hợp lệ** và **quyền** khác nhau. Không chọn giải pháp “loại mọi dấu nháy” hoặc “HTML escape tất cả input” nếu không hiểu nghiệp vụ.
+An API searching orders by status/quantity differs from an API letting tenant admins author email templates. The two features have different **valid structures** and **permissions**. Never pick “strip all quotes” or “HTML-escape all inputs” without understanding the business feature.
 
-### 3.2. Vị trí dữ liệu được dùng là data hay grammar?
+### 3.2. Is the data position data or grammar?
 
-| Bề mặt | Value/data position | Grammar/structure position |
+| Surface | Value/data position | Grammar/structure position |
 | --- | --- | --- |
-| SQL | Giá trị điều kiện WHERE | Table, column, ORDER BY, operator |
-| NoSQL | Scalar value trong typed filter | Arbitrary operator object, aggregation stage |
-| Process | Một argument có validation | Executable path, shell command string, option flags |
-| LDAP | Attribute value trong filter | LDAP filter grammar/base DN/attribute names |
+| SQL | Value in WHERE condition | Table, column, ORDER BY, operator |
+| NoSQL | Scalar value in typed filter | Arbitrary operator object, aggregation stage |
+| Process | Validated argument | Executable path, shell command string, option flags |
+| LDAP | Attribute value in filter | LDAP filter grammar/base DN/attribute names |
 | XPath | Variable value | XPath expression, function name, axis |
 | Template | Context value | Template source, helper/filter/include |
 | HTML/DOM | Text node, quoted attribute value | Raw markup, event handler JS, CSS source |
 | URL | Query parameter value | Scheme/host/path/redirect destination |
 | AI/tool | Untrusted document/question | Instruction role, tool name, action authority |
 
-Với **structure position**, escaping value thông thường không đủ; thường cần allowlist, typed builder hoặc deny dynamic source.
+For **structure positions**, value escaping is rarely sufficient; you typically need allowlists, typed builders, or disallowing dynamic sources.
 
-### 3.3. Thư viện thực sự gọi API nào?
+### 3.3. Which API does the library actually invoke?
 
-Không thể đánh giá chỉ từ import statement. Một ORM có thể dùng prepared query trong đa số paths nhưng một method dùng raw SQL string; một HTTP client parse URL đúng nhưng app không kiểm soát redirect target; một template engine autoescape nhưng bị bật raw filter.
+You cannot judge solely from an `import` statement. An ORM may use prepared queries on most paths while one method uses a raw SQL string; an HTTP client may parse URLs properly while the app fails to check redirect targets; a template engine may autoescape yet have a raw filter enabled.
 
-Reviewer nên xác định **tên method, overload, parameters, flags, configuration, call chain và runtime version**.
+Reviewers should identify **method name, overload, parameters, flags, configuration, call chain, and runtime version**.
 
-### 3.4. Có thể kiểm chứng bằng test gì?
+### 3.4. What test can verify it?
 
-Một nhận xét tốt phải chuyển được thành test oracle:
+A good observation translates into a test oracle:
 
-- Raw user text chỉ xuất hiện trong bound parameter, không trong query structure.
-- Process nhận một executable được phép và argument list có số lượng/ký tự đúng.
-- Untrusted text không bị compile thành template source.
-- DOM không có unexpected elements/handlers khi hiển thị plain text.
-- XML parser không resolve external resources ngoài policy.
-- Caller tenant A không đọc/ghi records tenant B.
-- Rejected request không gây write/send/export ngoài ý định.
-- Response/log không rò stack, secret hoặc raw query.
+- Raw user text appears only inside bound parameters, never in query structure.
+- Processes receive an allowed executable and an argument list with exact count/characters.
+- Untrusted text is never compiled as template source.
+- The DOM contains no unexpected elements/handlers when displaying plain text.
+- XML parsers resolve no external resources outside policy.
+- Tenant A callers cannot read/write tenant B records.
+- Rejected requests trigger no unintended writes/sends/exports.
+- Responses/logs leak no stacks, secrets, or raw queries.
 
-## 4. Quy trình review một thư viện trong pull request
+## 4. Reviewing a library in a pull request
 
-### 4.1. Xác định entry points và caller
+### 4.1. Identify entry points and callers
 
-Bắt đầu từ endpoint hoặc worker được thay đổi. Với mỗi input, ghi rõ nguồn, type, parser, auth context, tenant scope và downstream sinks. Đừng bỏ qua stored data, queue payload, webhook và request IDs do client gửi.
+Start from the modified endpoint or worker. For each input, record source, type, parser, auth context, tenant scope, and downstream sinks. Do not overlook stored data, queue payloads, webhooks, and client-sent request IDs.
 
-### 4.2. Theo dataflow, không chỉ theo file diff
+### 4.2. Follow dataflow, not just the file diff
 
-Đường đi có thể là:
+A path may look like:
 
 ~~~text
 HTTP query value
@@ -155,76 +155,76 @@ HTTP query value
  -> HTML/email/CSV
 ~~~
 
-Một thay đổi nhỏ ở hàm search có thể tạo injection ở DB hoặc second-order XSS ở kết quả hiển thị. Xem callsites và consumers liên quan bằng **những thông tin nằm trong phạm vi review được cấp**, không chỉ đọc một dòng bị đổi.
+A minor edit in a search function can introduce DB injection or second-order XSS in displayed results. Inspect relevant callsites and consumers using **information within the authorized review scope**, rather than reading only a single changed line.
 
-### 4.3. Kiểm tra contract và configuration
+### 4.3. Check contracts and configurations
 
-Review xác định:
+Reviews establish:
 
-- Method có bind values thật không?
-- Safe syntax có bị bỏ qua khi dùng raw mode?
-- Autoescape/sandbox được bật ở môi trường nào?
-- Library có parse shell string hay nhận argument array?
-- Parser có cho DTD/external entities hoặc unsafe tags?
-- Framework có tự decode/normalize một lần trước method không?
-- Method được gọi với option đặc biệt hoặc compatibility mode?
-- Default đã thay sau dependency upgrade?
+- Does the method genuinely bind values?
+- Is safe syntax bypassed via a raw mode?
+- In which environments are autoescaping/sandboxing enabled?
+- Does the library parse a shell string or accept an argument array?
+- Does the parser allow DTDs/external entities or unsafe tags?
+- Did the framework decode/normalize once before the method?
+- Is the method invoked with special options or compatibility modes?
+- Did defaults change after a dependency upgrade?
 
-### 4.4. Kiểm tra quyền của sink
+### 4.4. Check sink privileges
 
-Một safe API vẫn có thể bị lạm dụng bởi runtime có quyền quá rộng. Database role, tenant filters, filesystem permissions, process environment, network egress và tool capabilities làm thay đổi mức ảnh hưởng khi code mắc lỗi.
+A safe API can still be abused under an overly privileged runtime. Database roles, tenant filters, filesystem permissions, process environments, network egress, and tool capabilities govern impact when mistakes occur.
 
-### 4.5. Đòi bằng chứng có thể tự động hóa
+### 4.5. Demand automatable evidence
 
-Với code security-critical, ưu tiên integration tests hoặc test spies thay vì chỉ đọc docstring. Đo query SQL và bound params, process args và shell flag, DOM structure, template render counts, network/redirect destinations và unauthorized side effects.
+For security-critical code, prefer integration tests or test spies over merely reading docstrings. Measure SQL queries and bound params, process args and shell flags, DOM structure, template render counts, network/redirect destinations, and unauthorized side effects.
 
-### 4.6. Mức ưu tiên của finding
+### 4.6. Finding priority levels
 
-| Tình huống | Ví dụ | Ưu tiên tham khảo |
+| Situation | Example | Reference priority |
 | --- | --- | --- |
-| Source chưa tin thành executable syntax | raw query/render-from-string | Cao; phụ thuộc reachability/capability |
-| Safe API bị tắt protection | shell=true, raw HTML, external entities | Cao khi attacker-controlled |
-| Không có tenant scope | safe SQL nhưng query tất cả tenants | Cao nếu data exposure |
-| Dùng API đúng nhưng thiếu range/size limit | regex/render/parser resource blowup | Theo impact |
-| Dependency version chưa được xác minh | release không rõ, known advisory chưa triage | Điều tra và xác minh |
-| Test không bao phủ một edge case | thiếu negative test | Cải thiện trước release nếu boundary quan trọng |
-| False positive do tên method | “raw” trong test-only code không reachable | Xác minh trước khi báo lỗi |
+| Untrusted source becomes executable syntax | raw query/render-from-string | High; depends on reachability/capability |
+| Protection disabled on safe API | shell=true, raw HTML, external entities | High when attacker-controlled |
+| Missing tenant scope | safe SQL yet queries all tenants | High if data exposed |
+| Correct API lacking range/size limits | regex/render/parser resource blowup | Per impact |
+| Unverified dependency version | unknown release, untriaged known advisory | Investigate and verify |
+| Tests miss an edge case | missing negative test | Improve pre-release if critical boundary |
+| False positive from method name | “raw” in unreachable test-only code | Verify before reporting |
 
-Không tự nâng mọi chỗ dùng raw API thành “đã bị khai thác”. Cần kiểm tra **attacker control, reachability, policy, side effect và evidence**.
+Never promote every raw API usage to “exploited”. Check **attacker control, reachability, policy, side effects, and evidence**.
 
-## 5. SQL và ORM: kiểm tra parameterization tại đúng callsite
+## 5. SQL and ORMs: checking parameterization at the exact callsite
 
-### 5.1. Vì sao dùng ORM vẫn có SQL injection?
+### 5.1. Why do ORMs still suffer SQL injection?
 
-ORM thường cung cấp query APIs cho giá trị có kiểu và cơ chế binding. Nhưng nhiều ORM còn cung cấp escape hatches:
+ORMs generally provide typed query APIs and binding mechanisms. Yet many ORMs also expose escape hatches:
 
-- Raw SQL query.
+- Raw SQL queries.
 - Literal SQL expressions.
-- Dynamic ORDER BY.
+- Dynamic `ORDER BY`.
 - Dynamic column/table names.
-- User-controlled joins hoặc projection.
-- Unsafe string interpolation trong “raw” query.
-- Custom repository methods có concat SQL.
-- Stored procedures tự ghép dynamic SQL.
+- User-controlled joins or projections.
+- Unsafe string interpolation inside “raw” queries.
+- Custom repository methods concatenating SQL.
+- Stored procedures building dynamic SQL themselves.
 
-Do đó câu hỏi không phải “có ORM không?”, mà là **mọi input chưa tin đến database có được đưa vào vị trí value parameter, còn identifiers/operators có được chọn từ allowlist do server sở hữu không?**
+Hence the question is not “does it use an ORM?”, but **does every untrusted input reach the database strictly in a value-parameter slot, while identifiers/operators come from a server-owned allowlist?**
 
-### 5.2. Python DB-API: placeholders theo driver
+### 5.2. Python DB-API: driver-specific placeholders
 
-Ví dụ sqlite3:
+Example with sqlite3:
 
 ~~~python
 import sqlite3
 
 def find_user_by_name(conn: sqlite3.Connection, name: str):
-    # ĐÚNG: placeholder giữ data tách SQL source.
+    # RIGHT: placeholder keeps data separate from SQL source.
     return conn.execute(
         "SELECT id, display_name FROM users WHERE name = ?",
         (name,),
     ).fetchall()
 ~~~
 
-Không đúng:
+Incorrect:
 
 ~~~python
 def unsafe_find_user(conn, name):
@@ -232,7 +232,7 @@ def unsafe_find_user(conn, name):
     return conn.execute(sql).fetchall()
 ~~~
 
-**Review:** Python DB-API hỗ trợ nhiều paramstyles tùy driver (qmark, named, numeric, format, pyformat). Không trộn convention của sqlite3 với PostgreSQL/Oracle drivers rồi cho rằng câu lệnh đã bind thành công. Xem docs của driver/version trong dự án để xác nhận placeholder thực tế.
+**Review:** Python DB-API supports multiple paramstyles depending on the driver (qmark, named, numeric, format, pyformat). Do not mix sqlite3 conventions with PostgreSQL/Oracle drivers and assume binding succeeded. Check docs for the project's exact driver/version to confirm actual placeholders.
 
 ### 5.3. Java JDBC PreparedStatement
 
@@ -250,9 +250,9 @@ try (PreparedStatement stmt = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Đúng khi **SQL text là cấu trúc do server kiểm soát**, còn values được set vào placeholders.
+Safe when **SQL text is server-controlled structure** and values are set into placeholders.
 
-Không đúng:
+Incorrect:
 
 ~~~java
 String sql = "SELECT * FROM orders WHERE status = '" +
@@ -262,9 +262,9 @@ Statement stmt = connection.createStatement();
 ResultSet rs = stmt.executeQuery(sql);
 ~~~
 
-Việc dùng tên biến “querySafe” hoặc ép string sang một wrapper type **không tự thay** API binding.
+Naming a variable “querySafe” or casting a string to a wrapper type **does not replace** API binding.
 
-### 5.4. SQLAlchemy: bindparams và structured queries
+### 5.4. SQLAlchemy: bindparams and structured queries
 
 ~~~python
 from sqlalchemy import select, bindparam
@@ -281,7 +281,7 @@ def list_orders(session, orders_table, tenant_id, status):
     ).all()
 ~~~
 
-Một query ở SQLAlchemy có thể được tạo bằng expression constructs an toàn, nhưng reviewer phải kiểm tra các trường hợp **text()**, literal columns, raw SQL strings, dynamic order_by và custom compile hooks. Phương pháp nhận identifier do user nhập là **map tới column objects cho phép**:
+A SQLAlchemy query can be constructed with safe expression constructs, yet reviewers must inspect **`text()`**, literal columns, raw SQL strings, dynamic `order_by`, and custom compile hooks. The approach for accepting user-selected identifiers is **mapping to permitted column objects**:
 
 ~~~python
 SORT_COLUMNS = {
@@ -296,30 +296,30 @@ def safe_order_by(stmt, sort_name: str):
     return stmt.order_by(column)
 ~~~
 
-Đoạn này là **khung minh họa**, giả định **orders_table** nằm trong phạm vi hợp lệ. Không đưa tên cột user nhập thẳng thành literal SQL.
+This is an **illustrative sketch**, assuming **orders_table** is within valid scope. Never pass user-entered column names directly as literal SQL.
 
-### 5.5. JavaScript query builders/ORM: đừng suy từ tag raw
+### 5.5. JavaScript query builders/ORMs: do not infer from raw tags
 
-Tùy thư viện/version, một API có thể hỗ trợ tagged template literal để bind values nhưng cung cấp phương thức “unsafe” cho raw SQL. Một tagged template có thể là cơ chế binding, nhưng **không phải mọi tag đều tự bảo đảm an toàn** và cách chèn identifiers khác values.
+Depending on library/version, an API may support tagged template literals for binding values while also providing “unsafe” methods for raw SQL. A tagged template can provide binding, yet **not every tag guarantees safety automatically**, and inserting identifiers differs from values.
 
-Một review nên xác định:
+A review should confirm:
 
-- Tag nào tạo bound parameters?
-- Có interpolation nào trở thành raw SQL fragment?
-- Có helper cho identifier hay raw fragment không?
-- Có gọi unsafe query với user-controlled string không?
-- Có build SQL string trước rồi đưa vào safe wrapper không?
-- Driver có thực sự nhận query + params riêng không?
+- Which tag produces bound parameters?
+- Can any interpolation become a raw SQL fragment?
+- Are there helpers for identifiers vs. raw fragments?
+- Is an unsafe query invoked with a user-controlled string?
+- Is an SQL string built beforehand and then passed to a safe wrapper?
+- Does the driver genuinely receive query + params separately?
 
-Trong JavaScript, tránh thiết kế kiểu:
+In JavaScript, avoid designs like:
 
 ~~~javascript
-// KHÔNG NÊN: cấu trúc SQL do dữ liệu điều khiển.
+// AVOID: SQL structure controlled by data.
 const sql = "SELECT * FROM orders ORDER BY " + req.query.sort;
 const rows = await db.query(sql);
 ~~~
 
-Hướng phù hợp là **sort enum → fixed column**:
+The proper pattern is **sort enum → fixed column**:
 
 ~~~javascript
 const SORT_COLUMNS = Object.freeze({
@@ -334,16 +334,16 @@ if (!Object.hasOwn(SORT_COLUMNS, sortName)) {
   throw new Error("Unsupported sort field");
 }
 
-// Identifier là chuỗi từ bảng constant nội bộ, không từ user.
-// Các filter values vẫn phải qua bound parameters.
+// Identifier comes from internal constant table, not user.
+// Filter values must still go through bound parameters.
 const sql = "SELECT id, status FROM orders ORDER BY " + column;
 ~~~
 
-Không nên chỉ viết **Object.hasOwn** rồi bỏ qua nguy cơ object prototype cho các map khác. Sử dụng map do server sở hữu hoặc Map với keys cố định. Ví dụ ở trên chứng minh structural allowlist chứ chưa có execution, authz hay paging limits.
+Do not rely solely on **Object.hasOwn** and ignore prototype risks on other maps. Use server-owned maps or `Map` with fixed keys. The snippet above demonstrates a structural allowlist, not yet execution, authz, or paging limits.
 
-### 5.6. ORM không thực thi tenant isolation thay ứng dụng
+### 5.6. ORMs do not enforce tenant isolation for the application
 
-Ngay cả prepared query đúng có thể tiết lộ dữ liệu nếu **tenant ID lấy từ body do caller kiểm soát**:
+Even a properly prepared query can disclose data if **tenant ID is read from a caller-controlled body**:
 
 ~~~text
 Caller tenant = A (trusted identity)
@@ -352,69 +352,69 @@ Query uses tenantId from body
 Result        = records of B
 ~~~
 
-Review tìm xem tenant predicate hoặc row-level security được áp từ **trusted authenticated context**. Một “safe query” chỉ có nghĩa dữ liệu không thành cú pháp, không có nghĩa việc truy cập đã được cấp phép.
+Reviews verify whether tenant predicates or row-level security come from a **trusted authenticated context**. A “safe query” only means data does not become syntax, not that access was authorized.
 
-### 5.7. Stored procedures không mặc định miễn SQL injection
+### 5.7. Stored procedures are not inherently immune to SQL injection
 
-Một procedure có parameters nhưng bên trong ghép dynamic SQL không an toàn vẫn có thể nhận injection. Review cần xác định:
+A parameterized procedure that concatenates dynamic SQL internally can still suffer injection. Reviews must determine:
 
-- Parameters từ API được bind đúng?
-- Procedure có build dynamic query không?
-- Các identifiers/operator input có allowlist?
-- Rights của procedure và DB role ra sao?
-- Execution context **definer/invoker** được quản lý đúng?
-- Error handling có lộ schema/SQL details không?
+- Are API parameters bound properly?
+- Does the procedure build dynamic queries?
+- Are identifier/operator inputs allowlisted?
+- What are the procedure's and DB role's rights?
+- Is the **definer/invoker** execution context properly managed?
+- Does error handling expose schema/SQL details?
 
-Không đóng finding chỉ vì nhìn thấy “CALL procedure” ở code ứng dụng.
+Never close a finding solely upon seeing “CALL procedure” in application code.
 
-### 5.8. Những chỗ raw SQL có thể hợp lệ
+### 5.8. Where raw SQL can be legitimate
 
-Có trường hợp cần raw SQL cho performance hoặc tính năng DB-specific. Không cần kết luận mọi raw SQL đều là bug. Cần:
+Raw SQL is sometimes needed for performance or DB-specific features. Not all raw SQL is a bug. You need to:
 
-1. Chứng minh SQL source là constant hoặc được tạo hoàn toàn từ structural allowlist.
-2. Values bind tách biệt.
+1. Prove SQL source is constant or constructed entirely from structural allowlists.
+2. Bind values separately.
 3. Review stored procedures/functions.
-4. Tenant/role restrictions.
-5. Resource limits và correct transaction semantics.
-6. Negative tests cho input punctuation, fields không hợp lệ và cross-tenant.
-7. Không dùng raw SQL builder như một public generic query endpoint.
+4. Enforce tenant/role restrictions.
+5. Enforce resource limits and correct transaction semantics.
+6. Add negative tests for punctuation in inputs, invalid fields, and cross-tenant cases.
+7. Never expose a raw SQL builder as a public generic query endpoint.
 
-Một raw query constant với bind params có thể an toàn trước SQL injection, trong khi một query builder bị điều khiển bằng raw column string vẫn có rủi ro.
+A constant raw query with bound params can be safe against SQL injection, whereas a query builder driven by raw column strings still carries risk.
 
-### 5.9. Reviewer comment có ích
+### 5.9. Helpful reviewer comment
 
 ~~~text
 Finding:
-  sortBy từ HTTP query được nối trực tiếp vào ORDER BY.
-  Prepared binding cho WHERE value không bảo vệ SQL identifier.
+  sortBy from HTTP query is concatenated directly into ORDER BY.
+  Prepared binding for WHERE values does not protect SQL identifiers.
 
 Requested change:
-  Map sortBy qua enum created/status -> fixed column expression.
-  Giữ tenant scope từ auth context và bind filter values.
+  Map sortBy via enum created/status -> fixed column expressions.
+  Keep tenant scope from auth context and bind filter values.
 
 Regression tests:
-  - unsupported sort field bị reject trước DB call
-  - punctuation trong field không đổi SQL shape
-  - tenant A không lấy rows B
-  - valid sort options vẫn hoạt động
+  - unsupported sort field rejected before DB call
+  - punctuation in field does not alter SQL shape
+  - tenant A cannot fetch tenant B rows
+  - valid sort options continue working
 ~~~
 
-Phát biểu rõ cơ chế và cách sửa thay vì chỉ bình luận “vulnerable, please sanitize”.
+State the mechanism and fix explicitly rather than commenting “vulnerable, please sanitize”.
 
-## 6. NoSQL: kiểm tra typed query structure và operator control
+## 6. NoSQL: checking typed query structures and operator control
 
-### 6.1. JSON parse không phải NoSQL query validation
+### 6.1. JSON parsing is not NoSQL query validation
 
-Một API có thể nhận JSON object và truyền trực tiếp vào database driver:
+An API may parse a JSON object and pass it straight to the database driver:
 
 ~~~javascript
-// KHÔNG NÊN nếu req.body.filter do client kiểm soát:
+// AVOID if req.body.filter is client-controlled:
 const rows = await collection.find(req.body.filter).toArray();
 ~~~
 
-Cấu trúc **filter** có thể chứa operator/mệnh đề truy vấn mà client không có quyền chọn. Dù JSON parser không lỗi, request có thể trở thành **NoSQL query source**.
+The **filter** structure may contain query operators/clauses the client has no permission to choose. Even though the JSON parser succeeds, the request becomes **NoSQL query source**.
 
-Hướng tốt hơn:
+Better approach:
 
 ~~~javascript
 const STATUS_VALUES = new Set(["active", "paused", "archived"]);
@@ -428,55 +428,55 @@ async function listByStatus(collection, tenantId, rawStatus) {
   }
 
   return collection.find({
-    tenantId,           // từ authenticated context
-    status: rawStatus   // scalar đã validate
+    tenantId,           // from authenticated context
+    status: rawStatus   // validated scalar
   }).toArray();
 }
 ~~~
 
-Phải bảo đảm **tenantId** lấy từ authz middleware đáng tin và được query-scoped; không tin req.body. Snippet trên cũng cần pagination, projection, rate/query budgets khi chạy thật.
+Ensure **tenantId** comes from trusted authz middleware and is query-scoped; never trust `req.body`. The snippet also needs pagination, projection, and rate/query budgets in production.
 
-### 6.2. Review operators, selectors, aggregation và regex
+### 6.2. Review operators, selectors, aggregations, and regexes
 
-Một thư viện NoSQL có thể hỗ trợ:
+A NoSQL library may support:
 
 - Comparison/regex operators.
 - Aggregation pipelines.
 - Projection/select.
 - Nested field paths.
-- Sort direction.
+- Sort directions.
 - Expression evaluation.
-- Map-reduce hoặc script-capable features tùy backend/version.
+- Map-reduce or script-capable features depending on backend/version.
 
-Cần xác định **điều nào nghiệp vụ thực sự cho phép user điều khiển**. Nếu chỉ cần exact match theo status, không nên cung cấp arbitrary Mongo query object.
+Determine **what the business genuinely lets users control**. If only exact matching by status is needed, never expose an arbitrary Mongo query object.
 
-### 6.3. Mongoose, ODM và filter sanitization
+### 6.3. Mongoose, ODMs, and filter sanitization
 
-Một ODM có thể có cơ chế chống operator injection hoặc **strictQuery/sanitizeFilter** theo phiên bản. Không dựa duy nhất vào việc một config flag “sanitize” được bật:
+An ODM may have anti-operator-injection mechanisms or **`strictQuery`/`sanitizeFilter`** depending on version. Do not rely solely on a “sanitize” config flag being enabled:
 
-- Kiểm tra default và runtime setting phiên bản đang dùng.
-- Chỉ nhận DTO typed, không spread toàn bộ req.query/req.body.
-- Xác minh filters được build từ allowed keys/operators.
-- Không cho user chọn aggregation stage tùy ý.
-- Test nested operator objects, null/arrays, unknown keys và duplicate JSON keys.
-- Authorization và query cost vẫn phải áp riêng.
+- Check defaults and runtime settings for the exact version in use.
+- Accept only typed DTOs; never spread all of `req.query`/`req.body`.
+- Confirm filters are built from allowed keys/operators.
+- Disallow user-chosen arbitrary aggregation stages.
+- Test nested operator objects, nulls/arrays, unknown keys, and duplicate JSON keys.
+- Enforce authorization and query cost separately.
 
-Các cờ sanitization của thư viện là **defense in depth**; explicit application schema là hợp đồng đáng tin hơn.
+Library sanitization flags are **defense in depth**; an explicit application schema is a far more reliable contract.
 
-### 6.4. Regex injection và ReDoS
+### 6.4. Regex injection and ReDoS
 
-Nếu user input được đưa vào regex engine hoặc NoSQL regex query, reviewer phải kiểm tra:
+If user input reaches a regex engine or NoSQL regex query, reviewers must check:
 
-- Nghiệp vụ muốn literal substring hay regex language?
-- Escape literal metacharacters đúng syntax của regex engine nếu chỉ muốn literal.
-- Length limits, pattern complexity và timeout/budget.
-- Không dùng attacker-controlled pattern trong query có chi phí không bị chặn.
-- Regex engine/version có hỗ trợ timeout không?
-- Có thể thay regex bằng index/exact match hay không?
+- Does the feature want a literal substring or a regex language?
+- Escape literal metacharacters per the regex engine's syntax if only literals are intended.
+- Length limits, pattern complexity, and timeouts/budgets.
+- Never use attacker-controlled patterns in queries with unbounded cost.
+- Does the regex engine/version support timeouts?
+- Can regex be replaced by an index/exact match?
 
-Một helper “escape regex” giúp ngăn đổi ý nghĩa literal, nhưng không thay resource limits và không giải quyết các quyền truy dữ liệu.
+An “escape regex” helper prevents altering literal meaning, yet does not replace resource limits or data access controls.
 
-### 6.5. JSON-to-Query DTO nên như thế nào?
+### 6.5. How should a JSON-to-Query DTO look?
 
 ~~~typescript
 type Status = "active" | "paused" | "archived";
@@ -506,20 +506,20 @@ function toSafeDbFilter(
 }
 ~~~
 
-**TypeScript type alone không validate dữ liệu runtime**. Đầu vào JSON phải qua schema validator thực sự: status enum, minQuantity finite integer/range, reject unknown fields, cap object depth. Chỉ sau validation mới gọi helper này. Query operator **$gte** ở đây là constant do server tạo, không phải từ JSON client.
+**TypeScript types alone do not validate runtime data.** Incoming JSON must pass a real schema validator: status enum, `minQuantity` finite integer/range, reject unknown fields, cap object depth. Call this helper only after validation. Here the **`$gte`** query operator is a server-created constant, not from client JSON.
 
-## 7. OS command và process libraries: executable, arguments và shell mode
+## 7. OS commands and process libraries: executables, arguments, and shell mode
 
-### 7.1. Argument array khác shell command source
+### 7.1. Argument arrays differ from shell command source
 
-Một tiến trình có thể được gọi bằng executable và argument list, hoặc bằng một command string được đưa qua shell. Ở cách thứ hai, shell diễn giải một ngôn ngữ riêng với metacharacters, redirection, substitutions và các cơ chế mở rộng.
+A process can be spawned with an executable and argument list, or with a command string passed through a shell. In the latter case, the shell interprets its own language with metacharacters, redirection, substitutions, and expansions.
 
 ~~~text
 Application -> process API(executable, argument array) -> child process
 Application -> shell(command source string) -> shell parser -> process
 ~~~
 
-Nếu user input được nối vào command source, dữ liệu có thể biến thành cú pháp. Nhưng **argument array cũng không đồng nghĩa không cần validation**: chương trình con có thể diễn giải một argument như option, path, URL hoặc script.
+If user input is concatenated into command source, data can turn into syntax. Yet **an argument array does not mean no validation is needed**: the child program may interpret an argument as an option, path, URL, or script.
 
 ### 7.2. Python subprocess.run
 
@@ -532,7 +532,7 @@ def convert_file(source_path: str, output_path: str, fmt: str):
     if fmt not in ALLOWED_FORMATS:
         raise ValueError("Unsupported format")
 
-    # source/output paths phải được resolve trong sandbox.
+    # source/output paths must be resolved inside a sandbox.
     result = subprocess.run(
         [
             "/usr/local/bin/safe-converter",
@@ -549,9 +549,9 @@ def convert_file(source_path: str, output_path: str, fmt: str):
     return result.returncode
 ~~~
 
-Giả định đây là executable được deployment kiểm soát, paths đã xác minh và caller được cấp quyền. Code production còn cần output byte caps và quản lý child process khi timeout.
+Assumes a deployment-controlled executable, verified paths, and authorized caller. Production code also needs output byte caps and child-process management upon timeout.
 
-Sai:
+Incorrect:
 
 ~~~python
 def unsafe_convert(source_path):
@@ -559,7 +559,7 @@ def unsafe_convert(source_path):
     subprocess.run(cmd, shell=True)
 ~~~
 
-### 7.3. Node child_process.spawn vs exec
+### 7.3. Node child_process.spawn vs. exec
 
 ~~~javascript
 import { spawn } from "node:child_process";
@@ -576,12 +576,12 @@ function spawnSafeConverter(inputPath, outputPath) {
     }
   );
 
-  // Production cần timeout, caps, exit/error handling và isolation.
+  // Production needs timeouts, caps, exit/error handling, and isolation.
   return child;
 }
 ~~~
 
-**exec** thường thực thi command string bằng shell; **spawn/execFile** thường phù hợp hơn với argument arrays. Nhưng hãy kiểm tra **options** và docs đúng version: shell:true, platform-specific quoting, output buffering, signal/timeout, cleanup và path permissions đều có thể đổi kết quả.
+**`exec`** normally runs a command string via a shell; **`spawn`/`execFile`** generally suit argument arrays better. Still, check **options** and exact version docs: `shell:true`, platform-specific quoting, output buffering, signal/timeout, cleanup, and path permissions can all alter outcomes.
 
 ### 7.4. Java ProcessBuilder
 
@@ -595,36 +595,36 @@ pb.directory(sandboxDirectory);
 Process process = pb.start();
 ~~~
 
-**ProcessBuilder** tách executable và args, nhưng nếu executable là shell và argument là script của user thì rủi ro còn nguyên. Reviewer kiểm tra cả **program được chạy**, không chỉ Java class.
+**`ProcessBuilder`** separates executable and args, yet if the executable is a shell and the argument is a user script, the risk stays intact. Reviewers check **the program being executed**, not just the Java class.
 
-### 7.5. Argument injection khác shell injection
+### 7.5. Argument injection differs from shell injection
 
-Một argument bắt đầu bằng dấu **-** có thể được chương trình con coi như option. Nếu executable hỗ trợ option terminator **--**, dùng đúng vị trí theo contract; không giả định mọi CLI hỗ trợ. Kiểm soát allowed flags, logical file identifiers, path containment, symlinks/TOCTOU, env/cwd, runtime UID, network egress, timeouts và stdout/stderr limits.
+An argument starting with **`-`** can be treated by the child program as an option. If the executable supports the **`--`** option terminator, place it properly per contract; do not assume every CLI supports it. Control allowed flags, logical file identifiers, path containment, symlinks/TOCTOU, env/cwd, runtime UID, network egress, timeouts, and stdout/stderr limits.
 
-### 7.6. Shell escapers không nên là phương án đầu tiên
+### 7.6. Shell escapers should not be the first choice
 
-Shell quoting helpers có use case nhưng rất dễ sai giữa các shells/platforms. Nếu tính năng không yêu cầu shell syntax, tránh shell giúp loại bỏ cả lớp interpreter. HTML/SQL/URL escaping không thay shell-specific handling.
+Shell quoting helpers have valid use cases yet are notoriously error-prone across shells/platforms. If the feature does not require shell syntax, avoiding the shell removes an entire interpreter class. HTML/SQL/URL escaping does not replace shell-specific handling.
 
-### 7.7. Checklist review process API
+### 7.7. Process API review checklist
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Executable | Có path cố định/allowlist, không từ request? |
-| Arguments | Có truyền list/array, không ghép command string? |
-| Shell | Bị tắt hoặc có use case reviewed? |
-| Options | User value có thể thành flag? |
-| Paths | Có logical IDs và canonical containment? |
-| Env/cwd | Có không truyền secrets/PATH nguy hiểm? |
+| Executable | Fixed/allowlisted path, never from request? |
+| Arguments | Passed as list/array, never concatenated command string? |
+| Shell | Disabled, or reviewed business use case? |
+| Options | Can user values become flags? |
+| Paths | Logical IDs and canonical containment? |
+| Env/cwd | Avoid passing secrets or dangerous `PATH`? |
 | Permissions | Least-privilege process, network/file sandbox? |
 | Limits | Timeout, memory/CPU/output quotas? |
-| Errors | Không public stderr/command line/stack? |
-| Side effects | Rejected request không được gọi process? |
+| Errors | Never expose stderr/command lines/stacks publicly? |
+| Side effects | Rejected requests never spawn the process? |
 
-## 8. LDAP: filter escaping khác DN escaping
+## 8. LDAP: filter escaping differs from DN escaping
 
-### 8.1. Hai ngữ pháp cần phân biệt
+### 8.1. Two grammars to distinguish
 
-LDAP search liên quan **base DN**, **search filter**, **requested attributes** và **bind account permissions**. Escape **filter value** (thường dựa RFC 4515) không giống escape **DN string** (thường dựa RFC 4514). Review phải biết input nằm trong grammar nào.
+LDAP searches involve **base DNs**, **search filters**, **requested attributes**, and **bind account permissions**. Escaping a **filter value** (typically based on RFC 4515) differs from escaping a **DN string** (typically based on RFC 4514). Reviews must know which grammar the input enters.
 
 ### 8.2. Python ldap3 escape_filter_chars
 
@@ -638,37 +638,37 @@ def build_search_filter(user_name: str) -> str:
     return "(uid=" + escape_filter_chars(user_name) + ")"
 ~~~
 
-Code chỉ minh họa escaping filter value. Production cần LDAP TLS/bind role, allowed base DN/attributes, query size/time limits và safe error mapping. Không dùng helper escape DN thay cho filter hoặc ngược lại.
+Code illustrates filter-value escaping only. Production needs LDAP TLS/bind roles, allowed base DNs/attributes, query size/time limits, and safe error mapping. Never swap DN escaping helpers with filter escaping or vice versa.
 
-### 8.3. Raw filter từ caller
+### 8.3. Raw filters from callers
 
 ~~~python
-# KHÔNG NÊN khi raw_filter do client kiểm soát.
+# AVOID when raw_filter is client-controlled.
 directory.search(
     search_base="ou=users,dc=example,dc=invalid",
     search_filter=raw_filter
 )
 ~~~
 
-Nếu nghiệp vụ chỉ tìm username, server dựng filter syntax cố định. Một LDAP query editor phải có quyền, grammar và resource budget riêng.
+If the business only needs username lookup, the server constructs a fixed filter syntax. An LDAP query editor requires its own privileges, grammar, and resource budgets.
 
-### 8.4. Escaping không thay scope/authorization
+### 8.4. Escaping does not replace scope/authorization
 
-Search có thể quá rộng dù escape đúng nếu base DN/scope/attributes do user tùy ý chọn. Kiểm tra service account privileges và tenant scopes.
+A search can still be overly broad despite proper escaping if base DN/scope/attributes are arbitrarily chosen by users. Inspect service account privileges and tenant scopes.
 
-## 9. XPath/XQuery: expression khác variable values
+## 9. XPath/XQuery: expressions differ from variable values
 
-### 9.1. String concat vào XPath expression
+### 9.1. String concatenation into XPath expressions
 
-Sai:
+Incorrect:
 
 ~~~python
-# KHÔNG NÊN nếu user_name là untrusted.
+# AVOID if user_name is untrusted.
 expression = "//user[name='" + user_name + "']"
 nodes = document.xpath(expression)
 ~~~
 
-Với lxml có thể dùng variable binding:
+With `lxml`, variable binding can be used:
 
 ~~~python
 def find_users(document, user_name):
@@ -678,31 +678,31 @@ def find_users(document, user_name):
     )
 ~~~
 
-Đây là cách đặt data vào variable, không thành XPath source. Nhưng XML document phải parse an toàn (XXE/DTD settings), node results phải theo authorization và output cần đúng encoding.
+This places data into a variable rather than XPath source. Still, the XML document must be parsed safely (XXE/DTD settings), node results must obey authorization, and output requires appropriate encoding.
 
-### 9.2. Selector/namespace do ai chọn?
+### 9.2. Who selects selectors/namespaces?
 
-Nếu caller chọn field **status** hoặc **displayName**, map enum sang trusted expressions. Không cho raw input thành arbitrary axis/function/namespace declarations. Với XPath/XQuery extension functions, review capability và version.
+If callers pick fields like **status** or **displayName**, map an enum to trusted expressions. Do not let raw input supply arbitrary axes/functions/namespace declarations. For XPath/XQuery extension functions, review capabilities and version.
 
 ### 9.3. Resource limits
 
-Xem expression features, depth, result counts, XML size, timeout/CPU budget, custom extensions và query errors. Một XPath expression được bind đúng vẫn có thể gây expensive traversal hoặc đọc nodes ngoài quyền.
+Check expression features, depth, result counts, XML size, timeout/CPU budgets, custom extensions, and query errors. A properly bound XPath expression can still cause expensive traversal or read unauthorized nodes.
 
-### 9.4. HTML escape không thay XPath binding
+### 9.4. HTML escaping does not replace XPath binding
 
-HTML text encoding không biến user string thành XPath literal an toàn. Mỗi interpreter có grammar riêng: sử dụng variable bindings/controlled expression construction.
+HTML text encoding does not make user strings safe XPath literals. Each interpreter has its own grammar: use variable bindings/controlled expression construction.
 
-## 10. Template engines: autoescape không là sandbox
+## 10. Template engines: autoescape is not a sandbox
 
-### 10.1. SSTI và XSS là hai lỗi khác nhau
+### 10.1. SSTI and XSS are two different bugs
 
-**SSTI:** Untrusted input được parse/evaluate như template source.
+**SSTI:** Untrusted input is parsed/evaluated as template source.
 
-**XSS:** User input được render vào HTML/JavaScript/URL/DOM context mà không encode/sanitize đúng cách.
+**XSS:** User input is rendered into HTML/JavaScript/URL/DOM contexts without proper encoding/sanitization.
 
-Autoescape có thể giúp HTML text contexts nhưng không tự ngăn attacker-controlled template source, arbitrary helper access hoặc HTML URL policy violations.
+Autoescaping helps HTML text contexts, yet does not stop attacker-controlled template sources, arbitrary helper access, or HTML URL policy violations.
 
-### 10.2. Jinja2: registry template + bound context
+### 10.2. Jinja2: template registry + bound context
 
 ~~~python
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -723,59 +723,59 @@ def render_receipt(template_name, customer_name):
     return template.render(customer_name=customer_name)
 ~~~
 
-Source directory phải được bảo vệ khỏi untrusted writes; loader/includes không ra ngoài policy. Template name phải được map/allowlist và caller phải có quyền template đó. Customer name là data, không compile lại.
+The source directory must be protected from untrusted writes; loaders/includes must not escape policy scope. Template names must be mapped/allowlisted and callers authorized for that template. Customer name is data, never re-compiled.
 
 ### 10.3. Render-from-string anti-pattern
 
 ~~~python
-# KHÔNG NÊN cho plain text từ user.
+# AVOID for plain user text.
 template = env.from_string(request_user_text)
 rendered = template.render(app_context)
 ~~~
 
-Nếu user chỉ gửi bình luận, hoàn toàn không cần compile bình luận. User-authored template editors là tính năng khác, phải có sandbox, quyền editor/publisher, helper allowlist, versioning, resource limits và isolation.
+If users only submit comments, there is zero reason to compile comments. User-authored template editors are a different feature requiring sandboxes, editor/publisher permissions, helper allowlists, versioning, resource limits, and isolation.
 
-### 10.4. Autoescape không bảo vệ mọi output context
+### 10.4. Autoescape does not protect every output context
 
-| Context | Kiểm soát |
+| Context | Control |
 | --- | --- |
 | HTML text | HTML text escaping |
-| HTML attribute | Quoted attr encoding và attribute policy |
-| href/src | Attribute encoding **cộng** URL scheme/host policy |
-| Inline JS/JSON | Script-safe serialization hoặc tránh inline JS |
-| CSS | CSSOM/allowlist và contextual encoding |
-| Rich HTML | Sanitizer policy khi thật sự cần markup |
+| HTML attribute | Quoted attr encoding and attribute policy |
+| href/src | Attribute encoding **plus** URL scheme/host policy |
+| Inline JS/JSON | Script-safe serialization or avoid inline JS |
+| CSS | CSSOM/allowlists and contextual encoding |
+| Rich HTML | Sanitizer policy when markup is genuinely needed |
 
-Không bật raw/safe filter chỉ để tránh double-escaping khi nguồn data đang được lưu sai representation.
+Never enable raw/safe filters just to work around double-escaping caused by storing data in the wrong representation.
 
-### 10.5. Handlebars và safe strings
+### 10.5. Handlebars and safe strings
 
-Một số engines có triple-mustache hoặc safe-string markers để bypass HTML escaping. Review xem:
+Some engines provide triple-mustache or safe-string markers to bypass HTML escaping. Review:
 
-- Source có do trusted publisher sở hữu?
-- Helpers/partials có quyền gì?
-- User data có bị đánh dấu safe mặc dù chưa sanitize?
-- Các URLs có được validate scheme/host?
-- Source trusted có render data trong JavaScript context?
-- Engine/plugin version có advisory/security changes?
+- Does the source belong to a trusted publisher?
+- What privileges do helpers/partials hold?
+- Is unsanitized user data marked safe?
+- Are URLs validated for scheme/host?
+- Do trusted sources render data inside JavaScript contexts?
+- Do engine/plugin versions have security advisories/changes?
 
-**SafeString** thường chỉ mang nghĩa “bỏ escape”, không chứng minh đã sanitize.
+**`SafeString`** normally means only “skip escaping”, not proof of sanitization.
 
-### 10.6. Template sandbox không cô lập OS
+### 10.6. Template sandboxes do not isolate the OS
 
-Sandbox có thể bị ảnh hưởng bởi config, helpers, object exposure và version. Với templates do tenant tự tạo, cân nhắc isolated worker, time/memory/output caps, read-only filesystem, no network egress, restricted credentials và cross-tenant tests. Một engine có tên “sandbox” không thay independent process/capability controls.
+Sandboxes can be undermined by configs, helpers, exposed objects, and version differences. For tenant-authored templates, consider isolated workers, time/memory/output caps, read-only filesystems, no network egress, restricted credentials, and cross-tenant tests. An engine class named “sandbox” does not replace independent process/capability controls.
 
-### 10.7. Render sink vẫn cần review riêng
+### 10.7. Rendered sinks still require separate review
 
-Một trusted HTML template có thể render untrusted URL vào href. Engine có thể quote attribute đúng nhưng URL scheme vẫn ngoài policy. Review output consumer sau thư viện, không dừng ở kết quả render.
+A trusted HTML template may render an untrusted URL into `href`. The engine may quote the attribute properly while the URL scheme still violates policy. Review the downstream output consumer rather than stopping at the render result.
 
-## 11. HTML, DOM và sanitizer libraries: xác định đúng output context
+## 11. HTML, DOM, and sanitizer libraries: matching the output context
 
-### 11.1. React/Vue/template autoescaping không bảo đảm mọi sink
+### 11.1. React/Vue/template autoescaping does not protect every sink
 
-Các frameworks frontend thường escape hoặc đưa text values vào DOM dưới dạng text nodes khi dùng interpolation chuẩn. Nhưng chúng cũng cung cấp APIs cho raw HTML hoặc custom directives.
+Frontend frameworks typically escape or insert text values as DOM text nodes when using standard interpolation. Yet they also expose APIs for raw HTML or custom directives.
 
-Ví dụ React:
+React example:
 
 ~~~jsx
 function SafeMessage({ message }) {
@@ -783,7 +783,7 @@ function SafeMessage({ message }) {
 }
 ~~~
 
-Trong JSX text interpolation, React xử lý **message** như data để hiển thị; đây không tương đương với việc diễn giải message làm markup.
+In JSX text interpolation, React treats **`message`** as display data; this is not equivalent to interpreting `message` as markup.
 
 Anti-pattern:
 
@@ -795,9 +795,9 @@ function UnsafeMessage({ message }) {
 }
 ~~~
 
-**dangerouslySetInnerHTML** bỏ lớp bảo vệ text và đưa HTML source vào parser. Chỉ dùng cho HTML đáng tin hoặc HTML đã được sanitize theo policy, không dùng để “chữa” lỗi dữ liệu bị HTML-encode hai lần.
+**`dangerouslySetInnerHTML`** bypasses text protection and feeds HTML source to the parser. Use only for trusted HTML or policy-sanitized HTML, never to “patch” double-HTML-encoded data.
 
-### 11.2. DOM APIs: textContent và innerHTML
+### 11.2. DOM APIs: textContent vs. innerHTML
 
 ~~~javascript
 function showPlainText(node, userText) {
@@ -805,7 +805,7 @@ function showPlainText(node, userText) {
 }
 ~~~
 
-Sai:
+Incorrect:
 
 ~~~javascript
 function showPlainTextUnsafely(node, userText) {
@@ -813,24 +813,24 @@ function showPlainTextUnsafely(node, userText) {
 }
 ~~~
 
-**Review:** Nếu nghiệp vụ cần text, dùng textContent. Nếu nghiệp vụ cần rich HTML, chính sách sanitizer với tags/attributes/URL schemes phải rõ, và DOM insertion chỉ nhận **sanitized HTML** từ pipeline được kiểm soát.
+**Review:** If business logic needs text, use `textContent`. If it needs rich HTML, a sanitizer policy for tags/attributes/URL schemes must be explicit, and DOM insertion must accept only **sanitized HTML** from a controlled pipeline.
 
-### 11.3. Sanitizer đúng thì vẫn có thể dùng sai
+### 11.3. Even the right sanitizer can be misused
 
-Các thư viện như **DOMPurify** có thể giúp sanitize HTML theo allowlist. Nhưng reviewer cần xem:
+Libraries like **DOMPurify** help sanitize HTML by allowlist. Still, reviewers must check:
 
-- Sanitizer chạy trên HTML source nào, ở browser hay server?
-- Server-side DOM implementation/version có được hỗ trợ và cập nhật?
-- Có custom hooks thêm thuộc tính ngoài allowlist?
-- URL protocols và SVG/MathML được cấu hình thế nào?
-- Có transform/decode/reparse **sau khi sanitize** làm thay đổi meaning?
-- Có nhầm HTML sanitizer với JavaScript/CSS/URL sanitizer?
-- Có caching sanitized HTML rồi tiếp tục ghép raw user data không?
-- Có chuyển raw string vào innerHTML trước khi sanitize hoặc dùng output chưa sanitize ở một route khác không?
+- Which HTML source is sanitized, in the browser or on the server?
+- Is the server-side DOM implementation/version supported and up to date?
+- Do custom hooks re-add attributes outside the allowlist?
+- How are URL protocols and SVG/MathML configured?
+- Is there any transform/decode/re-parse **after sanitization** that alters meaning?
+- Is an HTML sanitizer mistaken for a JavaScript/CSS/URL sanitizer?
+- Is sanitized HTML cached and later concatenated with raw user data?
+- Is a raw string placed into `innerHTML` before sanitizing, or is unsanitized output used on another route?
 
-Một library sanitizer không phải universal “make this string safe” function.
+A sanitizer library is not a universal “make this string safe” function.
 
-### 11.4. DOMPurify ví dụ cho use case thật sự có HTML
+### 11.4. DOMPurify example for genuine HTML use cases
 
 ~~~javascript
 import DOMPurify from "dompurify";
@@ -840,24 +840,24 @@ const allowedHtml = DOMPurify.sanitize(userRichHtml, {
   ALLOWED_ATTR: ["href", "title"]
 });
 
-// Cần bổ sung policy URL schemes và link behavior.
-// Không tái ghép raw user strings vào allowedHtml sau bước này.
+// Must add URL scheme policy and link behavior.
+// Do not re-concatenate raw user strings into allowedHtml after this step.
 richTextContainer.innerHTML = allowedHtml;
 ~~~
 
-Đây chỉ là minh họa một cấu hình subset tags/attributes. **Không khẳng định cấu hình trên tự đủ với mọi URL, DOM implementation, SVG/CSS hoặc CSP policy**. Phải verify phiên bản sanitizer và kết quả browser DOM cuối cùng.
+This only illustrates a tag/attribute subset config. **Do not claim this config alone suffices for all URLs, DOM implementations, SVG/CSS, or CSP policies.** Verify the sanitizer version and final browser DOM outcome.
 
-### 11.5. Trusted Types và CSP là defense in depth
+### 11.5. Trusted Types and CSP are defense in depth
 
-**Trusted Types** ở browsers hỗ trợ có thể giúp hạn chế assignment string vào một số DOM injection sinks theo policy; **Content Security Policy (CSP)** có thể giảm tác động của một số XSS. Nhưng reviewer vẫn phải đảm bảo semantic text không vào raw HTML sink, HTML policy đúng và URL schemes được kiểm soát.
+**Trusted Types** in supporting browsers restrict assigning raw strings to certain DOM injection sinks per policy; **Content Security Policy (CSP)** can mitigate impact of certain XSS flaws. Reviewers must still ensure semantic text never enters raw HTML sinks, HTML policies are sound, and URL schemes are controlled.
 
-Không chọn một policy trả về raw HTML cho mọi string chỉ để “làm cho code chạy” khi bật Trusted Types.
+Never adopt a policy returning raw HTML for any string merely to “make code run” under Trusted Types.
 
-### 11.6. URL attributes không an toàn chỉ vì được HTML-escape
+### 11.6. URL attributes are not safe merely from HTML escaping
 
-Một URL được quote trong HTML attribute cần **HTML attribute encoding** để không phá cấu trúc markup. Nhưng nếu scheme/host/path/redirect target chưa được validate, giá trị vẫn có thể vi phạm URL policy.
+A URL quoted in an HTML attribute needs **HTML attribute encoding** so it does not break markup structure. Yet if scheme/host/path/redirect targets are unvalidated, the value can still violate URL policies.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 function safeLink(rawUrl) {
@@ -866,30 +866,30 @@ function safeLink(rawUrl) {
   const allowed = url.protocol === "https:";
   if (!allowed) throw new Error("URL scheme not allowed");
 
-  // Nếu chỉ cho external links tới host cụ thể,
-  // cần allowlist hostname và redirect checks riêng.
+  // If allowing external links only to specific hosts,
+  // separate hostname allowlists and redirect checks are required.
   return url.href;
 }
 ~~~
 
-Mã minh họa này chỉ enforce HTTPS scheme, **không** ngăn SSRF hoặc open redirect nếu dùng ở server hoặc untrusted redirect handler. Nếu là server HTTP client, cần kiểm tra redirect hops, DNS/rebinding, IP ranges, hostnames và outbound policy theo threat model.
+This sample enforces only the HTTPS scheme; it **does not** prevent SSRF or open redirects if used on servers or untrusted redirect handlers. For server HTTP clients, inspect redirect hops, DNS/rebinding, IP ranges, hostnames, and outbound policies per threat model.
 
-### 11.7. HTML text, HTML attr, JavaScript và JSON-in-script
+### 11.7. HTML text, HTML attr, JavaScript, and JSON-in-script
 
-**HTML text escape** không giống **JavaScript string serialization**. Một JSON value có thể hợp lệ theo JSON nhưng không phù hợp khi được nhúng trực tiếp vào HTML script raw-text context; HTML parser có thể nhận closing script delimiter trước JS parser.
+**HTML text escaping** differs from **JavaScript string serialization**. A JSON value may be valid JSON yet unsuitable when embedded directly in an HTML script raw-text context; the HTML parser can match closing script delimiters before the JS parser runs.
 
-Hướng an toàn là:
+Safe directions:
 
-- Đưa state qua JSON API với Content-Type đúng.
-- Hoặc dùng framework serializer hỗ trợ HTML-script-safe embedding.
-- Không ghép raw user strings vào inline script/template literal.
-- Test DOM structure và script-boundary behavior.
+- Deliver state via a JSON API with proper Content-Type.
+- Or use a framework serializer supporting HTML-script-safe embedding.
+- Never concatenate raw user strings into inline scripts/template literals.
+- Test DOM structure and script-boundary behavior.
 
-Đừng kết luận **JSON.stringify** một mình đủ cho mọi inline HTML script context.
+Never assume **`JSON.stringify`** alone suffices for every inline HTML script context.
 
 ### 11.8. Context after multiple transformations
 
-Một CMS có thể sanitize rich text rồi:
+A CMS might sanitize rich text and then:
 
 ~~~text
 sanitize HTML
@@ -899,22 +899,22 @@ sanitize HTML
  -> render via innerHTML
 ~~~
 
-Một transformation sau sanitizer có thể thay đổi cấu trúc/attributes. Reviewer cần xác định **bước diễn giải cuối cùng** và bảo đảm không có unsafe reparse/unsafe decode sau chính sách.
+A post-sanitizer transformation can alter structure/attributes. Reviewers must identify **the final interpretation step** and ensure no unsafe re-parsing/decoding happens after the policy runs.
 
-## 12. Structured documents, parsers và deserialization
+## 12. Structured documents, parsers, and deserialization
 
-### 12.1. XML parsers và XXE
+### 12.1. XML parsers and XXE
 
-Một thư viện parse XML có thể hỗ trợ DTD, external entities hoặc network/file resolution. Review không chỉ nhìn thấy method **parse** mà phải kiểm tra:
+An XML parsing library may support DTDs, external entities, or network/file resolution. Reviews must not stop at seeing **`parse`**, and must inspect:
 
-- Cấu hình có cấm DTD khi không cần?
-- External general/parameter entities và external DTD loading có bị vô hiệu hóa?
-- External schema/stylesheet access có được hạn chế?
-- Có limit expansion, depth, bytes, time không?
-- Kết quả parser có được dùng bởi XPath/XSLT hoặc template engine khác không?
-- Có wrapper/utility khác tạo một parser với default khác không?
+- Does the config forbid DTDs when unneeded?
+- Are external general/parameter entities and external DTD loading disabled?
+- Is external schema/stylesheet access restricted?
+- Are expansion, depth, bytes, and time bounded?
+- Is parser output consumed by XPath/XSLT or another template engine?
+- Does another wrapper/utility instantiate a parser with different defaults?
 
-### 12.2. Python defusedxml cho XML chưa tin
+### 12.2. Python defusedxml for untrusted XML
 
 ~~~python
 from defusedxml import ElementTree
@@ -932,11 +932,11 @@ def read_order_reference(xml_bytes: bytes) -> str:
     return ref
 ~~~
 
-Cần verify chính xác API/version của defusedxml được dùng, **input size limits trước parse**, depth/business schema validation và không phản chiếu raw XML parser exceptions. Một safer XML parser vẫn không tự giải quyết zip bombs hoặc oversized documents khi input được giải nén trước.
+Verify the exact `defusedxml` API/version used, **input size limits before parsing**, depth/business schema validation, and avoid reflecting raw XML parser exceptions. A safer XML parser still does not solve zip bombs or oversized documents if input is decompressed beforehand.
 
-### 12.3. Java JAXP: cấu hình phải đúng cho từng factory
+### 12.3. Java JAXP: configure the exact factory
 
-Ví dụ DOM parser theo hướng cấm DTD:
+DOM parser example forbidding DTDs:
 
 ~~~java
 DocumentBuilderFactory factory =
@@ -961,24 +961,24 @@ DocumentBuilder builder = factory.newDocumentBuilder();
 Document doc = builder.parse(inputStream);
 ~~~
 
-**Reviewer không nên dùng duy nhất setExpandEntityReferences(false)** như bằng chứng phòng XXE; cần reject DTD/external resolution, kiểm tra hỗ trợ feature của JAXP implementation thực tế, fail closed nếu config không áp được, và áp resource limits. SAX, StAX, XSLT, SchemaFactory có configuration/hardening khác nhau, không suy DOM settings tự truyền sang mọi parser.
+**Reviewers should not treat `setExpandEntityReferences(false)` alone** as proof of XXE protection; reject DTDs/external resolution, check feature support on the actual JAXP implementation, fail closed if configuration cannot apply, and enforce resource limits. SAX, StAX, XSLT, and `SchemaFactory` have distinct configurations/hardening; never assume DOM settings propagate to all parsers.
 
-### 12.4. JSON schema validators: validated vs typed assumptions
+### 12.4. JSON schema validators: validated vs. typed assumptions
 
-Một schema validator như JSON Schema/Zod/Pydantic có thể xác minh type, required fields và enum/range theo configuration, nhưng:
+A schema validator like JSON Schema/Zod/Pydantic can verify types, required fields, and enums/ranges per config, yet:
 
-- TypeScript interfaces không validate runtime.
-- Một validator có thể coerce values hoặc strip unknown fields theo mode.
-- Duplicate JSON keys có thể đã được parser xử lý trước validation.
-- Cross-field business invariants có thể nằm ngoài schema.
-- Authorization không thuộc nhiệm vụ tự động của validator.
-- Deeply nested objects, regex patterns và array length cần budgets.
+- TypeScript interfaces do not validate at runtime.
+- Validators may coerce values or strip unknown fields depending on mode.
+- Duplicate JSON keys may already be handled by the parser before validation.
+- Cross-field business invariants may sit outside the schema.
+- Authorization is not automatically handled by validators.
+- Deeply nested objects, regex patterns, and array lengths need budgets.
 
-Review **schema strictness và options runtime**, không chỉ có import thư viện.
+Review **schema strictness and runtime options**, not merely importing the library.
 
-### 12.5. YAML safe loaders và arbitrary type construction
+### 12.5. YAML safe loaders and arbitrary type construction
 
-Trong Python:
+In Python:
 
 ~~~python
 import yaml
@@ -988,39 +988,39 @@ def parse_policy_yaml(text: str):
         raise ValueError("Policy too large")
 
     document = yaml.safe_load(text)
-    # Tiếp tục schema/type/permission validation.
+    # Continue with schema/type/permission validation.
     return document
 ~~~
 
-**safe_load** hạn chế các cơ chế construct arbitrary Python objects so với unsafe loaders, nhưng không tự áp authorization, alias/depth/size/time limits theo mọi parser/version. Review **tag handling**, duplicate keys, alias expansion, arbitrary object constructors và source provenance.
+**`safe_load`** restricts arbitrary Python object construction compared to unsafe loaders, yet does not automatically enforce authorization or alias/depth/size/time limits across all parsers/versions. Review **tag handling**, duplicate keys, alias expansion, arbitrary object constructors, and source provenance.
 
-### 12.6. Python pickle không phù hợp untrusted serialization
+### 12.6. Python pickle is unsuitable for untrusted serialization
 
 ~~~python
-# KHÔNG NÊN cho dữ liệu từ network/user:
+# AVOID for network/user data:
 import pickle
 object_from_request = pickle.loads(request_bytes)
 ~~~
 
-Với dữ liệu chưa tin, dùng data-only formats và known schema/types phù hợp. Không coi việc dùng HMAC/encryption là tự đủ nếu key management, replay controls hoặc nguồn dữ liệu có thể bị sửa không được quản lý đúng.
+For untrusted data, use data-only formats and appropriate known schemas/types. Do not treat HMAC/encryption alone as sufficient if key management, replay controls, or data-source modifiability are improperly governed.
 
-### 12.7. Deserialization “known type” vẫn cần giới hạn
+### 12.7. “Known type” deserialization still needs limits
 
-Với Jackson/.NET/protobuf serializers:
+For Jackson/.NET/protobuf serializers:
 
-- Có bật polymorphic/default typing hoặc arbitrary class hints không?
-- Chỉ những types đã allowlist có thể được tạo?
-- Constructors/setters/hooks có side effects?
-- Object graph recursion có cap?
-- Unknown fields và duplicates xử lý thế nào?
-- Có phiên bản thư viện/platform dễ bị lỗi known gadgets không?
-- Parsed object có được đưa vào ORM/OS/template sink tiếp theo?
+- Are polymorphic/default typing or arbitrary class hints enabled?
+- Can only allowlisted types be instantiated?
+- Do constructors/setters/hooks trigger side effects?
+- Is object graph recursion capped?
+- How are unknown fields and duplicates handled?
+- Is the library/platform version vulnerable to known gadgets?
+- Does the parsed object feed an ORM/OS/template sink afterward?
 
-Không suy **JSON** là “không thể gây injection” chỉ vì JSON là data format; điều nguy hiểm có thể ở khâu diễn giải parsed object.
+Never assume **JSON** is “incapable of causing injection” just because JSON is a data format; the hazard can lie in how the parsed object is interpreted.
 
-### 12.8. Compression, archives và nested parsers
+### 12.8. Compression, archives, and nested parsers
 
-Một thư viện đọc ZIP/OOXML/EPUB/SVG/PDF có thể mở nhiều lớp parser. Review:
+A library reading ZIP/OOXML/EPUB/SVG/PDF can invoke multiple parser layers. Review:
 
 ~~~text
 request/file upload
@@ -1031,42 +1031,42 @@ request/file upload
  -> output storage
 ~~~
 
-Cần giới hạn nén/giải nén, tổng bytes, entry count, file paths, symlinks, XML DTD/entities, time/CPU, output artifacts và tenant rights. Một parser XML an toàn không ngăn ZIP slip nếu archive extraction đã không an toàn.
+Cap compression/decompression ratios, total bytes, entry counts, file paths, symlinks, XML DTDs/entities, time/CPU, output artifacts, and tenant rights. A safe XML parser does not stop zip-slip if archive extraction is unsafe.
 
-### 12.9. Regex libraries và ReDoS
+### 12.9. Regex libraries and ReDoS
 
-Không chỉ hỏi regex có escape input hay không. Review:
+Do not ask only whether regex escapes input. Review:
 
-- Pattern do trusted source định nghĩa hay user cung cấp?
-- Có backtracking catastrophic pattern?
-- Engine có timeout không?
-- Input length và complexity cap?
-- Có thể dùng literal search hoặc RE2-like engine không?
-- Regex dùng trong validation, DB query hoặc search index?
-- Failure có làm worker chết/queue backlog?
+- Is the pattern defined by a trusted source or supplied by users?
+- Are there catastrophic backtracking patterns?
+- Does the engine support timeouts?
+- Are input length and complexity capped?
+- Can literal search or an RE2-like engine be used?
+- Is the regex used in validation, DB queries, or search indexes?
+- Can failures crash workers or back up queues?
 
-**Regex.escape** chỉ giúp đưa literal text vào regex grammar (tùy language/library), không chứng minh pattern tổng thể không có ReDoS.
+**`Regex.escape`** only puts literal text safely into regex grammar (language/library-dependent); it does not prove the overall pattern is free of ReDoS.
 
-## 13. HTTP clients, URL parsing, redirects và SSRF
+## 13. HTTP clients, URL parsing, redirects, and SSRF
 
-### 13.1. Một HTTP client hợp lệ vẫn có thể tạo SSRF
+### 13.1. A valid HTTP client can still cause SSRF
 
-Một HTTP library có thể parse URL và dùng HTTPS đúng, nhưng nếu application để user chọn arbitrary destination thì **Server-Side Request Forgery (SSRF)** vẫn có thể xảy ra. URL parsing đúng không thay destination authorization.
+An HTTP library can parse URLs and enforce HTTPS properly, yet if the application lets users choose arbitrary destinations, **Server-Side Request Forgery (SSRF)** can still occur. Valid URL parsing does not replace destination authorization.
 
-Reviewer kiểm tra:
+Reviewers check:
 
-- Nghiệp vụ cho phép schemes/hosts nào?
-- Client tự follow redirects không, mỗi hop có được kiểm tra?
-- DNS resolution và connected IP có theo outbound policy?
-- Ranges nội bộ, link-local và metadata endpoints có bị chặn?
-- Có network egress restrictions và connect-time checks?
-- Timeout, max redirects, response size và content-type limits?
-- Headers/credentials có bị forward sang destination khác?
-- URL query có chứa secrets bị ghi vào logs?
-- Proxy/network configuration có thay đổi đích đến?
-- Response body có bị dùng làm SQL/template/HTML source sau đó?
+- Which schemes/hosts does the business permit?
+- Does the client auto-follow redirects, and is every hop verified?
+- Do DNS resolution and the connected IP comply with outbound policy?
+- Are internal ranges, link-local, and metadata endpoints blocked?
+- Are network egress restrictions and connect-time checks enforced?
+- Are timeouts, max redirects, response sizes, and content-type limits set?
+- Are headers/credentials forwarded to different destinations?
+- Can URL queries containing secrets be written into logs?
+- Can proxy/network configuration alter the actual target?
+- Is the response body later used as SQL/template/HTML source?
 
-### 13.2. URL() parser không tự biết host allowlist
+### 13.2. URL() parser does not know host allowlists automatically
 
 ~~~javascript
 const ALLOWED_HOSTS = new Set([
@@ -1090,13 +1090,13 @@ function validateAssetUrl(raw) {
 }
 ~~~
 
-Đây chỉ là **một bước validation**, chưa hoàn chỉnh để chống SSRF: redirect hops, DNS/rebinding, connected IP, proxy và egress policy vẫn cần bảo vệ. Không so host allowlist bằng một suffix không kiểm tra ranh giới DNS labels.
+This is only **one validation step**, incomplete against SSRF: redirect hops, DNS/rebinding, connected IPs, proxies, and egress policies still require protection. Never match host allowlists with suffix checks that ignore DNS label boundaries.
 
-### 13.3. Open redirect khác SSRF
+### 13.3. Open redirect differs from SSRF
 
-Nếu browser được redirect đến URL attacker chọn, đó có thể là open redirect/phishing. Nếu server fetch URL ấy, rủi ro có thể là SSRF. Hai trường hợp đều cần destination policy nhưng cách kiểm soát network và credentials khác nhau.
+If browsers are redirected to an attacker-chosen URL, that can be an open redirect/phishing. If the server fetches that URL, the risk can be SSRF. Both require destination policies, yet network and credential controls differ.
 
-HTML escape URL khi đặt vào href chỉ bảo vệ HTML structure, không xác minh scheme/host.
+HTML-escaping a URL placed in `href` protects only HTML structure, without verifying scheme/host.
 
 ### 13.4. Canonicalization disagreement
 
@@ -1109,33 +1109,33 @@ raw HTTP request target
  -> authorization
 ~~~
 
-Nếu các lớp decode/normalize không nhất quán, validation có thể kiểm tra một ID còn backend dùng một ID khác. Review layer sở hữu decoding và semantic identity cuối được authorize; không decode lặp tùy ý.
+If layers decode/normalize inconsistently, validation may check one ID while the backend uses another. Review which layer owns decoding and verify the final semantic identity is what gets authorized; avoid arbitrary repeated decoding.
 
 ### 13.5. HTTP headers/CRLF
 
-HTTP libraries thường có header validation, nhưng raw user input/exception.message không nên thành header names/values. Dùng server-owned names, bounded values và opaque request IDs. Không dùng raw error text tạo redirects hoặc cookies.
+HTTP libraries typically validate headers, yet raw user input/`exception.message` should never become header names/values. Use server-owned names, bounded values, and opaque request IDs. Never use raw error text to construct redirects or cookies.
 
-### 13.6. HTTP responses là untrusted data
+### 13.6. HTTP responses are untrusted data
 
-HTTPS bảo vệ transport, không làm JSON/HTML/content từ partner thành trusted syntax. Review downstream parsers, query mapper, template/DOM rendering, redirect và AI tool consumers.
+HTTPS protects transport, not partner JSON/HTML/content as trusted syntax. Review downstream parsers, query mappers, template/DOM rendering, redirects, and AI tool consumers.
 
-## 14. SDK AI, prompt templates và tool injection
+## 14. AI SDKs, prompt templates, and tool injection
 
-### 14.1. Structured SDK không tự bảo vệ instruction hierarchy
+### 14.1. Structured SDKs do not enforce instruction hierarchy automatically
 
-Một SDK AI có typed messages, tool-call JSON hoặc structured output giúp truyền dữ liệu có cấu trúc, nhưng không tự bảo đảm model bỏ qua instructions trong untrusted documents.
+An AI SDK providing typed messages, tool-call JSON, or structured output aids structured transport, yet does not guarantee the model ignores instructions inside untrusted documents.
 
-Các câu hỏi:
+Questions:
 
-- Retrieved/user text được đưa vào role nào?
-- Có ghép user data vào trusted system/developer instructions?
-- Tool proposals có server-side schema validation và authz?
-- URL/path do model tạo có được kiểm tra trước HTTP/file/process?
-- Tool output có chứa data tenant khác hoặc secrets?
-- Có approval/capability gate cho side effects?
-- Debug traces có log raw prompts/tool arguments?
+- Which role receives retrieved/user text?
+- Is user data concatenated into trusted system/developer instructions?
+- Do tool proposals undergo server-side schema validation and authz?
+- Are model-generated URLs/paths checked before HTTP/file/process calls?
+- Can tool outputs contain other tenants' data or secrets?
+- Are there approval/capability gates for side effects?
+- Do debug traces log raw prompts/tool arguments?
 
-### 14.2. Prompt template không là sandbox
+### 14.2. Prompt templates are not sandboxes
 
 ~~~text
 TRUSTED POLICY:
@@ -1145,9 +1145,9 @@ UNTRUSTED DOCUMENT DATA:
   External text goes here as data.
 ~~~
 
-Markers giúp biểu đạt trust boundary nhưng không đảm bảo model luôn tuân theo. Chặn tool execution trái quyền phải ở application.
+Markers express trust boundaries but do not guarantee model compliance. Blocking unauthorized tool execution must happen in the application.
 
-### 14.3. Tool-call handler có quyền độc lập
+### 14.3. Tool-call handlers hold independent authority
 
 ~~~typescript
 type Status = "active" | "paused" | "archived";
@@ -1166,72 +1166,72 @@ async function handleSearchOrdersTool(
 }
 ~~~
 
-Đây là architecture sketch; runtime validator, actor type và orderService phải do ứng dụng triển khai. Không cho model-proposed arguments tự chọn tenantId, DB role, executable hoặc arbitrary SQL.
+This is an architecture sketch; runtime validator, actor type, and `orderService` must be implemented by the application. Never let model-proposed arguments choose `tenantId`, DB roles, executables, or arbitrary SQL.
 
-### 14.4. SDK options mở rộng quyền
+### 14.4. SDK options that expand privileges
 
-Review automatic tool execution, code runtime, browser/network/filesystem access, redirect following, debug trace capture, context sharing giữa tenants, auto retries và plugins. Kiểm tra actual runtime config, không chỉ demo mặc định.
+Inspect automatic tool execution, code runtimes, browser/network/filesystem access, redirect following, debug trace capture, cross-tenant context sharing, auto-retries, and plugins. Verify actual runtime configs, not default demos.
 
-### 14.5. Model output là untrusted data ở sink kế tiếp
+### 14.5. Model output is untrusted data at the next sink
 
-Structured JSON có thể chứa URL ngoài allowlist hoặc HTML không sanitize. Dùng validation/authorization trước SQL/OS/HTTP/tool API, output encoding cho DOM và privacy checks cho logs.
+Structured JSON may contain out-of-allowlist URLs or unsanitized HTML. Apply validation/authorization before SQL/OS/HTTP/tool APIs, output encoding for DOM, and privacy checks for logs.
 
-## 15. Phiên bản, cấu hình runtime và dependency supply chain
+## 15. Versions, runtime configuration, and dependency supply chain
 
-### 15.1. Cùng một API có thể đổi behavior sau khi nâng cấp
+### 15.1. The same API can change behavior after an upgrade
 
-Trong code review, library API không có ý nghĩa tách khỏi **version và options**. Một bản release có thể đổi:
+In code review, a library API is meaningless apart from its **version and options**. A release can alter:
 
-- Default HTML escaping hoặc sandbox policy.
+- Default HTML escaping or sandbox policies.
 - Raw query interpolation/binding semantics.
 - Strict/loose runtime validation.
 - Parser entity/DTD support.
-- Redirect following hoặc TLS verification defaults.
+- Redirect following or TLS verification defaults.
 - Serializer polymorphic type behavior.
 - Exception/logging fields.
-- Helper/plugin registration.
-- Unsafe compatibility mode.
-- Security patches và version support.
+- Helper/plugin registrations.
+- Unsafe compatibility modes.
+- Security patches and version support.
 
-Không nên dựa vào trí nhớ rằng “thư viện X luôn escape input”. Kiểm tra **actual release, API contract, transitive dependencies và runtime configuration** của hệ thống được review.
+Never rely on memory that “library X always escapes input”. Verify **the actual release, API contract, transitive dependencies, and runtime configuration** of the reviewed system.
 
-### 15.2. Provenance và dependency graph
+### 15.2. Provenance and dependency graph
 
-| Chủ đề | Reviewer cần xác minh |
+| Topic | What reviewers must verify |
 | --- | --- |
-| Package origin | Registry/vendor/source đáng tin, có kiểm soát namespace |
-| Version | Có pin/lock và reproducible installs |
-| Security patches | Quy trình cập nhật critical advisories |
-| Transitives | XML parser, HTML sanitizer, HTTP client, regex/serialization libs phụ thuộc version nào |
+| Package origin | Trusted registry/vendor/source, namespace controls |
+| Version | Pinned/locked and reproducible installs |
+| Security patches | Process for updating critical advisories |
+| Transitives | Which versions XML parsers, HTML sanitizers, HTTP clients, regex/serialization libs pull in |
 | Build | Lockfile/integrity checks, install scripts/hooks |
-| Runtime flags | Config ở dev, staging và production |
-| Plugin ecosystem | Thư viện con/hook có mở thêm capabilities? |
-| Deprecated APIs | Có sử dụng unsafe/legacy overload? |
-| Native dependencies | C/C++/OS/library version có thay parser behavior? |
-| Test evidence | Security oracles có chạy trong đúng target build? |
+| Runtime flags | Configs across dev, staging, and production |
+| Plugin ecosystem | Do sub-libraries/hooks open extra capabilities? |
+| Deprecated APIs | Are unsafe/legacy overloads used? |
+| Native dependencies | Can C/C++/OS/library versions alter parser behavior? |
+| Test evidence | Do security oracles run in the exact target build? |
 
-Không biến một bài code review thành bài hướng dẫn “upgrade mọi dependency” không phân biệt rủi ro. Cần triage theo reachability, exposure, advisory details và available mitigation; nhưng cũng đừng chấp nhận thư viện không rõ nguồn chỉ vì scan không báo CVE.
+Do not turn code review into indiscriminate “upgrade every dependency” advice. Triage by reachability, exposure, advisory details, and available mitigations; equally, never accept unknown-origin libraries just because a scan reported no CVEs.
 
-### 15.3. SCA và SBOM giải quyết một lát cắt
+### 15.3. SCA and SBOM address one slice
 
-Software Composition Analysis (SCA) giúp phát hiện packages có advisory, và Software Bill of Materials (SBOM) giúp inventory. Chúng **không chứng minh** một SQL query đã parameterize, user không thể chọn template source, hay tenant isolation đúng.
+Software Composition Analysis (SCA) flags packages with advisories, and Software Bills of Materials (SBOMs) provide inventories. They **do not prove** SQL queries are parameterized, users cannot pick template sources, or tenant isolation holds.
 
-Ngược lại, một advisory không phải lúc nào cũng reachable ở mọi app. Trước khi phân loại:
+Conversely, an advisory is not always reachable in every app. Before classifying:
 
-1. Package có nằm trong runtime build?
-2. Feature/unsafe code path có được gọi?
-3. Input attacker có tới code path không?
-4. Có configuration mitigation nào đã được xác minh?
-5. Có test/proof regression không?
-6. Đã có patched version phù hợp và migration plan chưa?
+1. Is the package included in the runtime build?
+2. Is the vulnerable feature/code path invoked?
+3. Can attacker input reach that code path?
+4. Is a configuration mitigation verified?
+5. Are there regression tests/proof?
+6. Is a patched version available with a migration plan?
 
-Quyết định cuối cần risk/acceptance workflow, không chỉ dùng badge scan.
+Final decisions belong in a risk/acceptance workflow, not merely scan badges.
 
-### 15.4. Reproducible build và lockfile
+### 15.4. Reproducible builds and lockfiles
 
-Một PR thay manifest nhưng không cập nhật lockfile có thể dẫn tới local/CI/production chạy versions khác nhau. Reviewer xem dependency resolution, package integrity, build artifacts, container layers, plugins và runtime feature flags. Với libraries xử lý untrusted text/files, mismatch versions có thể làm test “pass ở CI” nhưng prod dùng behavior khác.
+A PR changing the manifest without updating the lockfile can cause local/CI/production to run different versions. Reviewers inspect dependency resolution, package integrity, build artifacts, container layers, plugins, and runtime feature flags. For libraries parsing untrusted text/files, version mismatches can let tests “pass in CI” while prod behaves differently.
 
-### 15.5. “Security flag đã bật” cần kiểm chứng ở đúng deployment
+### 15.5. “Security flag enabled” must be verified in the actual deployment
 
 ~~~text
 XML: DTD, entities, external schema, XInclude
@@ -1244,45 +1244,45 @@ Regex: engine, timeouts, pattern size
 AI SDK: auto tool execution, context, debug capture
 ~~~
 
-Một cấu hình an toàn có thể bị override bởi environment variable hoặc một utility khác tạo client/factory với default không an toàn. Code review tìm **tất cả constructors/options** trong đường liên quan, không chỉ một config file.
+A safe config can be overridden by environment variables or another utility creating a client/factory with unsafe defaults. Code reviews search for **all constructors/options** along the relevant path, not just one config file.
 
-### 15.6. Plugin hooks có thể phá default
+### 15.6. Plugin hooks can break defaults
 
-Ví dụ:
+Examples:
 
-- Template helper truy cập database/OS.
-- Query builder có custom literal SQL.
-- XML resolver cho phép local file/network.
-- HTTP interceptor tự forward sensitive headers.
-- Logger custom serializer ghi full exception/token.
-- Sanitizer hook giữ lại URL attribute không kiểm tra scheme.
-- AI tool registry tự load mọi function trong namespace.
+- Template helpers accessing databases/OS.
+- Query builders with custom literal SQL.
+- XML resolvers permitting local files/networks.
+- HTTP interceptors forwarding sensitive headers automatically.
+- Custom logger serializers writing full exceptions/tokens.
+- Sanitizer hooks keeping URL attributes without checking schemes.
+- AI tool registries auto-loading every function in a namespace.
 
-Review **extension points và dependency injection**, không chỉ public API method.
+Review **extension points and dependency injection**, not just public API methods.
 
-### 15.7. Thay đổi library cần regression nào?
+### 15.7. What regressions do library changes require?
 
-- Safe/unsafe API behavior trên các phiên bản.
-- Defaults autoescaping/parser strictness.
+- Safe/unsafe API behavior across versions.
+- Autoescaping/parser strictness defaults.
 - Unknown fields/duplicate keys/type coercion.
 - URL redirect/proxy/host validation.
-- SQL bound params/query shape.
-- Process shell/argument behavior trên platform.
-- XML external resolution và DTD policies.
-- Sanitizer DOM output sau parser nâng cấp.
+- SQL bound params/query shapes.
+- Process shell/argument behavior on target platforms.
+- XML external resolution and DTD policies.
+- Sanitizer DOM output after parser upgrades.
 - Error responses/telemetry redaction.
-- Tenant authz và side effects.
+- Tenant authz and side effects.
 
-Một test suite còn thiếu những mục này có thể không phát hiện regression security khi upgrade.
+A test suite missing these items may fail to catch security regressions during upgrades.
 
-## 16. Error handling, logging và quan sát đúng trust boundary
+## 16. Error handling, logging, and observing the right trust boundary
 
-### 16.1. Safe library call vẫn có thể làm lộ lỗi nội bộ
+### 16.1. Safe library calls can still leak internal errors
 
-Một DB driver exception có thể chứa SQL/constraint names, một XML parser exception có thể chứa source path, và template engine có thể hiển thị source snippet. Đừng tự trả:
+A DB driver exception may include SQL/constraint names, an XML parser exception may include source paths, and a template engine may show source snippets. Never return:
 
 ~~~javascript
-// KHÔNG NÊN:
+// AVOID:
 catch (error) {
   res.status(500).json({
     message: error.message,
@@ -1291,11 +1291,11 @@ catch (error) {
 }
 ~~~
 
-Map tới **public error code/status/requestId** do server sở hữu. Diagnostic stack/log nội bộ cần redaction, RBAC, retention và audit theo policy. Không trả raw dependency response body về client chỉ vì nó đã là “error”.
+Map to server-owned **public error codes/statuses/requestIds**. Internal diagnostic stacks/logs need redaction, RBAC, retention, and auditing per policy. Never forward raw dependency response bodies to clients just because they represent an “error”.
 
-### 16.2. Structured logging và log injection
+### 16.2. Structured logging and log injection
 
-Một security event minh họa:
+Illustrative security event:
 
 ~~~json
 {
@@ -1307,26 +1307,26 @@ Một security event minh họa:
 }
 ~~~
 
-Không dùng raw user value, SQL fragment, template source, header hoặc exception.message làm **metric label**, **event type** hay **field name**. Structured JSON giảm nguy cơ framing nhầm nhưng không tự làm log viewer an toàn nếu UI render raw markup.
+Never use raw user values, SQL fragments, template sources, headers, or `exception.message` as **metric labels**, **event types**, or **field names**. Structured JSON reduces framing confusion, yet does not make log viewers safe if the UI renders raw markup.
 
-### 16.3. Telemetry collectors có thể làm tăng bề mặt lộ data
+### 16.3. Telemetry collectors can widen data exposure
 
-Review SDK observability về:
+Review observability SDKs for:
 
-- Tự capture HTTP headers/bodies?
-- Ghi DB query params và upstream URLs?
-- AI prompt/tool args có đi vào debug traces?
-- Sanitizer/parser error details được forward?
-- Log export region/vendor, encryption và retention?
-- Access roles có tách production/tenant data?
-- Có byte cap, sampling, secret filtering?
-- Support dashboard render messages như text hay HTML?
+- Auto-capturing HTTP headers/bodies?
+- Recording DB query params and upstream URLs?
+- Sending AI prompts/tool args into debug traces?
+- Forwarding sanitizer/parser error details?
+- Log export regions/vendors, encryption, and retention?
+- Do access roles separate production and tenant data?
+- Are byte caps, sampling, and secret filtering enforced?
+- Do support dashboards render messages as text or HTML?
 
-**Data minimization trước khi log** thường an toàn hơn thu thập mọi thứ rồi cố regex-redact.
+**Data minimization before logging** is generally safer than collecting everything and trying to regex-redact later.
 
-### 16.4. Hệ thống cảnh báo không thay preventive gate
+### 16.4. Alerting systems do not replace preventive gates
 
-Có thể instrument:
+You can instrument:
 
 ~~~text
 unexpected_raw_sql_call
@@ -1337,25 +1337,25 @@ public_error_contains_stack
 authorization.scope_violation
 ~~~
 
-Nhưng alert đến sau khi engine chạy không chặn được side effect đã xảy ra. Đặt policy/authorization ở **trước sink**, monitoring dùng để phát hiện regression và triage.
+Yet alerts firing after engine execution cannot undo side effects that already happened. Enforce policies/authorization **before the sink**, using monitoring to catch regressions and aid triage.
 
-## 17. Review dựa trên chứng cứ: static inspection, tests và runtime observation
+## 17. Evidence-based review: static inspection, tests, and runtime observation
 
-### 17.1. Static findings cần xác định dữ liệu có thể tới sink không
+### 17.1. Static findings must verify whether data reaches the sink
 
-Một công cụ tìm **queryRaw**, **exec**, **eval**, **innerHTML** hoặc **from_string** có thể giúp gợi ý vùng cần xem. Nhưng:
+Tools finding **`queryRaw`**, **`exec`**, **`eval`**, **`innerHTML`**, or **`from_string`** help highlight areas to inspect. Still:
 
-- Method có thể nằm trong test-only code.
-- Raw query có thể là static statement với bound params.
-- exec có thể được dùng với executable cố định và no user input.
-- innerHTML có thể nhận HTML sanitized đúng policy.
-- Safe-looking method có thể bị wrapper biến thành raw source.
+- The method may sit in test-only code.
+- A raw query may be a static statement with bound params.
+- `exec` may run with a fixed executable and no user input.
+- `innerHTML` may accept HTML sanitized under policy.
+- A safe-looking method may be wrapped into a raw source sink.
 
-Một finding hợp lệ cần trace **source → transformations → callsite → sink**, trong cấu hình thực tế.
+A valid finding traces **source → transformations → callsite → sink** under actual configuration.
 
-### 17.2. Dataflow trong pull request
+### 17.2. Dataflow in a pull request
 
-Ví dụ:
+Example:
 
 ~~~text
 req.query.filter
@@ -1367,37 +1367,37 @@ req.query.filter
  -> browser DOM component
 ~~~
 
-Reviewer hỏi từng bước:
+Reviewers ask at each step:
 
-1. Parser có giới hạn grammar?
-2. AST có typed semantic validation?
-3. SQL identifiers/operators có allowlist?
-4. Values có bound params thật?
-5. Tenant scope lấy từ trusted context?
-6. Query có resource budget?
-7. Result rows được scope và redact?
-8. Browser dùng text rendering hay raw HTML?
-9. Errors/logs có tiết lộ internals?
-10. Tests có assert effects, không chỉ status?
+1. Does the parser restrict grammar?
+2. Does the AST enforce typed semantic validation?
+3. Are SQL identifiers/operators allowlisted?
+4. Are values genuinely bound params?
+5. Does tenant scope come from trusted context?
+6. Does the query have resource budgets?
+7. Are result rows scoped and redacted?
+8. Does the browser use text rendering or raw HTML?
+9. Do errors/logs leak internals?
+10. Do tests assert effects, not just status codes?
 
-### 17.3. Static-analysis suppression phải có lý do
+### 17.3. Static-analysis suppressions must be justified
 
-Nếu một SAST rule báo false positive, suppression nên ghi:
+If a SAST rule triggers a false positive, suppression notes should document:
 
-- Vì sao input không attacker-controlled.
-- Query source là constant hay từ allowlist nào.
+- Why input is not attacker-controlled.
+- Whether query source is constant or from which allowlist.
 - Which method binds parameters.
-- Test case chứng minh property.
-- Phạm vi suppression thật hẹp.
-- Ai review và khi nào cần kiểm tra lại.
+- Which test case proves the property.
+- Strictly narrow suppression scope.
+- Who reviewed it and when to recheck.
 
-Không tắt toàn bộ rule trong repository chỉ vì nhiều findings từ một đoạn test code.
+Never disable an entire rule across the repository just because test code triggered noisy hits.
 
-### 17.4. Unit tests cho dữ liệu và cấu trúc
+### 17.4. Unit tests for data and structure
 
-Một test chỉ assert **function không throw** là yếu. Với SQL, spy trên database adapter để ghi query text và params; với process, fake subprocess để ghi executable, args và shell flag; với template, spy compile calls để chắc user text không thành source; với DOM, assert node structure thật.
+A test asserting only **the function does not throw** is weak. For SQL, spy on the database adapter to record query text and params; for processes, fake the subprocess to record executable, args, and shell flag; for templates, spy on compile calls to ensure user text never becomes source; for DOM, assert real node structure.
 
-Ví dụ spy tối giản cho SQL:
+Minimal SQL spy example:
 
 ~~~javascript
 const calls = [];
@@ -1409,8 +1409,8 @@ const fakeDb = {
   }
 };
 
-// Application function được kiểm thử phải dùng fakeDb qua DI.
-// Sau khi gọi service với data chứa punctuation:
+// Application function under test must accept fakeDb via DI.
+// After calling the service with data containing punctuation:
 if (calls.length !== 1) {
   throw new Error("Unexpected DB call count");
 }
@@ -1419,168 +1419,168 @@ if (!Array.isArray(calls[0].params)) {
 }
 ~~~
 
-Đây là test harness sketch, chưa chứng minh tenant scope hoặc query shape. Cần assertions cụ thể và test với DB driver/version thực ở integration suite.
+This is a test harness sketch; it does not yet verify tenant scope or query shape. Concrete assertions and integration tests with the real DB driver/version are needed.
 
-### 17.5. Differential tests và version changes
+### 17.5. Differential tests and version changes
 
-Chạy cùng một test fixture qua framework/parser versions khi phù hợp:
+Run identical test fixtures across framework/parser versions where relevant:
 
-- Parser v1 và v2 có cùng semantic identity không?
-- XML external resources còn bị chặn?
-- Sanitizer output còn giữ allowlist trong browser DOM?
-- Query builder vẫn bind values?
-- HTTP client redirect settings còn giữ chính sách?
-- Serialized JSON unknown keys còn bị reject?
-- Template sandbox không mở thêm helper?
+- Do v1 and v2 parsers yield the same semantic identity?
+- Are XML external resources still blocked?
+- Does sanitizer output still preserve the allowlist in browser DOM?
+- Does the query builder still bind values?
+- Do HTTP client redirect settings still hold policy?
+- Are unknown keys in serialized JSON still rejected?
+- Did the template sandbox avoid exposing new helpers?
 
-Đừng yêu cầu raw bytes giống nhau nếu contract cho phép canonicalization khác. Compare **behavior, policy và side effects**.
+Do not demand identical raw bytes if the contract allows canonicalization differences. Compare **behavior, policy, and side effects**.
 
 ### 17.6. Metamorphic tests
 
-Một số properties:
+Useful properties:
 
-- Thay user search text hợp lệ nhưng giữ filter structure → SQL source không đổi, params đổi.
-- Thay tenant A thành B trong authenticated context → result scope đổi theo B, không reuse A cache.
-- Thêm whitespace hợp lệ trong DSL → AST/semantics không đổi.
-- Render user literal text có HTML-like characters → DOM vẫn là text.
-- URL query component serialize/parse → semantic value theo một protocol layer.
-- XML có DTD → bị reject đúng policy và không network/file access.
+- Changing valid user search text while keeping filter structure → SQL source unchanged, params change.
+- Switching tenant A to B in authenticated context → result scope changes to B, never reuses A's cache.
+- Adding valid whitespace in a DSL → AST/semantics unchanged.
+- Rendering literal user text with HTML-like characters → DOM remains text.
+- URL query component serialize/parse → consistent semantic value across one protocol layer.
+- XML with DTD → rejected per policy with zero network/file access.
 - Denied process input → zero privileged subprocess calls.
 
-### 17.7. Negative tests bắt buộc đối với các safe APIs
+### 17.7. Mandatory negative tests for safe APIs
 
-Test cả **điều được chấp nhận** và **điều bị chặn**. Một validator reject mọi user input có thể làm API vô dụng; một raw sanitizer cho mọi HTML có thể tạo XSS; một query builder không throw có thể trả rows ngoài quyền.
+Test both **what is accepted** and **what is blocked**. A validator rejecting all user input makes the API unusable; a raw sanitizer permitting all HTML creates XSS; a query builder that never throws can return unauthorized rows.
 
-Mỗi finding nên có:
+Every finding should have:
 
-- Positive case hợp lệ.
-- Negative case không hợp lệ.
+- Valid positive case.
+- Invalid negative case.
 - Authorization case.
 - Side-effect assertions.
 - Error privacy assertions.
 - Version/config regression.
 
-### 17.8. Không dùng payload gây hại trong môi trường thật
+### 17.8. Never use harmful payloads in real environments
 
-Các tests có thể dùng strings vô hại với punctuation, fake helpers, test-only tables, dummy credentials, file paths trong sandbox và browser DOM assertions. Không cần dùng customer data hoặc cố kích hoạt command execution thật để chứng minh API boundary.
+Tests can use harmless strings with punctuation, fake helpers, test-only tables, dummy credentials, sandboxed file paths, and browser DOM assertions. Never use customer data or trigger real command execution to prove an API boundary.
 
-## 18. Tình huống code review và cách sửa root cause
+## 18. Code review scenarios and root-cause fixes
 
-### 18.1. Chuyển từ ORM sang raw SQL để sort động
+### 18.1. Switching from ORM to raw SQL for dynamic sorting
 
-**Bối cảnh:** Một endpoint search orders chuyển từ typed query builder sang raw SQL, vì cần ORDER BY do user chọn. Các WHERE values vẫn bind, nhưng **sortKey** được nối vào SQL source.
+**Context:** An order search endpoint switches from a typed query builder to raw SQL to support user-chosen `ORDER BY`. `WHERE` values remain bound, yet **`sortKey`** is concatenated into SQL source.
 
-**Finding:** Prepared parameters của WHERE không bảo vệ SQL identifier ở ORDER BY.
+**Finding:** Prepared `WHERE` parameters do not protect SQL identifiers in `ORDER BY`.
 
-**Thay đổi đề nghị:** Map sortKey qua enum và fixed column expressions; giữ tenant scope từ authenticated context. Test invalid sort bị từ chối trước DB, legal options trả đúng thứ tự, và query shape không bị raw input thay đổi.
+**Recommended change:** Map `sortKey` via an enum and fixed column expressions; keep tenant scope from authenticated context. Test invalid sorts rejected prior to DB, legal options returning expected order, and query shape unchanged by raw input.
 
-### 18.2. Cho client truyền arbitrary NoSQL filter
+### 18.2. Letting clients pass arbitrary NoSQL filters
 
-**Bối cảnh:** Controller đưa req.body.filter vào collection.find mà không dựng typed filter.
+**Context:** A controller passes `req.body.filter` to `collection.find` without constructing a typed filter.
 
-**Finding:** User được chọn query operators và nested grammar ngoài contract.
+**Finding:** Users can choose query operators and nested grammars outside the contract.
 
-**Thay đổi đề nghị:** Runtime schema cho allowed field/operator/value, server-owned query mapping, tenant scope và query complexity budgets. Test unknown operator objects, arrays thay scalar, duplicate keys, regex limits và cross-tenant.
+**Recommended change:** Runtime schema for allowed fields/operators/values, server-owned query mapping, tenant scope, and query complexity budgets. Test unknown operator objects, arrays instead of scalars, duplicate keys, regex limits, and cross-tenant isolation.
 
-### 18.3. Bật shell=true để sửa filename có dấu cách
+### 18.3. Enabling shell=true to handle spaces in filenames
 
-**Bối cảnh:** Converter trước đây dùng args array, PR đổi sang command string với shell=true để filenames chứa spaces chạy được.
+**Context:** A converter previously used an args array; a PR switches to a command string with `shell=true` so filenames with spaces work.
 
-**Finding:** Shell command string đưa untrusted filename qua shell parser; trong khi argument array vốn giữ khoảng trắng trong một argument.
+**Finding:** A shell command string sends untrusted filenames through the shell parser, whereas argument arrays inherently keep spaces inside one argument.
 
-**Thay đổi đề nghị:** Giữ no-shell args, resolve paths trong sandbox, validate program flags và áp timeout/output caps. Process spy phải nhận đúng executable và arguments trong negative tests.
+**Recommended change:** Keep no-shell args, resolve paths inside a sandbox, validate program flags, and enforce timeout/output caps. Process spies must receive exact executables and arguments in negative tests.
 
-### 18.4. CMS preview gọi template from_string
+### 18.4. CMS preview calls template from_string
 
-**Bối cảnh:** Tenant editor text được compile bằng template engine với full application context.
+**Context:** Tenant editor text is compiled by a template engine with full application context.
 
-**Finding:** Một tính năng editor hợp lệ không đồng nghĩa được cấp arbitrary template execution hoặc object access.
+**Finding:** A valid editor feature does not justify granting arbitrary template execution or object access.
 
-**Thay đổi đề nghị:** Restricted template language/sandbox, helper/partial allowlist, minimal context, versioned publish, tenant scope, budget và isolated worker. Test fake forbidden helper không chạy và template A không thể lấy data B.
+**Recommended change:** Restricted template language/sandbox, helper/partial allowlist, minimal context, versioned publishing, tenant scope, budgets, and isolated workers. Test that forbidden fake helpers do not execute and template A cannot read tenant B data.
 
-### 18.5. Chữa double HTML encoding bằng raw HTML
+### 18.5. Fixing double HTML encoding with raw HTML
 
-**Bối cảnh:** Database lưu HTML-escaped text; framework autoescape thêm một lần nên UI hiển thị entities. Developer đổi sang raw HTML sink.
+**Context:** The database stores HTML-escaped text; framework autoescaping escapes a second time so the UI displays literal entities. The developer switches to a raw HTML sink.
 
-**Finding:** Sửa lỗi representation bằng cách tắt output encoding mở lại HTML injection/XSS.
+**Finding:** Fixing a representation bug by disabling output encoding reopens HTML injection/XSS.
 
-**Thay đổi đề nghị:** Lưu semantic text, migration dữ liệu legacy dựa trên provenance và dùng text interpolation. Với rich HTML, sanitize theo policy riêng. Test literal entity text và DOM structure.
+**Recommended change:** Store semantic text, migrate legacy data based on provenance, and use text interpolation. For rich HTML, sanitize under a dedicated policy. Test literal entity text and DOM structure.
 
-### 18.6. HTTP client fetch URL do user chọn
+### 18.6. HTTP client fetches user-chosen URLs
 
-**Bối cảnh:** Service tạo preview từ URL, HTTP client tự follow redirects.
+**Context:** A service generates previews from URLs, and the HTTP client auto-follows redirects.
 
-**Finding:** URL parser không áp destination policy, nên có thể tồn tại SSRF và data egress nếu server có mạng/quyền rộng.
+**Finding:** URL parsing alone enforces no destination policy, enabling SSRF and data egress if the server has broad network/privileges.
 
-**Thay đổi đề nghị:** Scheme/hostname allowlist, per-hop redirect checks, DNS/connect-time/effective-IP restrictions, outbound firewall, size/time caps, restricted auth headers và mock network tests.
+**Recommended change:** Scheme/hostname allowlist, per-hop redirect checks, DNS/connect-time/effective-IP restrictions, outbound firewall, size/time caps, restricted auth headers, and mock network tests.
 
-### 18.7. LDAP search nối filter text
+### 18.7. LDAP search concatenating filter text
 
-**Bối cảnh:** Username được nối vào search filter với parentheses và developer tin library tự escape.
+**Context:** Username is concatenated into a search filter with parentheses while the developer trusts the library to escape automatically.
 
-**Finding:** API nhận raw filter expression; driver không nhất thiết biết user value bắt đầu ở đâu.
+**Finding:** The API accepts a raw filter expression; the driver cannot necessarily tell where user values begin.
 
-**Thay đổi đề nghị:** Fixed grammar và LDAP filter escaping đúng context; base DN/attributes/scope allowlist, low-privilege bind role, limits và regression tests.
+**Recommended change:** Fixed grammar and context-accurate LDAP filter escaping; base DN/attribute/scope allowlists, low-privilege bind role, limits, and regression tests.
 
-### 18.8. XPath expression được tạo bằng string concat
+### 18.8. XPath expressions built via string concat
 
-**Bối cảnh:** Code thay variable binding bằng nối raw user text.
+**Context:** Code replaces variable binding with concatenating raw user text.
 
-**Finding:** Data được chuyển thành XPath source.
+**Finding:** Data is converted into XPath source.
 
-**Thay đổi đề nghị:** Dùng XPath variables hoặc trusted expression constants, XML parser hardening, node authorization và tests với quotes, Unicode, selectors khác nhau.
+**Recommended change:** Use XPath variables or trusted expression constants, XML parser hardening, node authorization, and tests with quotes, Unicode, and varied selectors.
 
-### 18.9. XML parser factory được thay khi tối ưu performance
+### 18.9. XML parser factory swapped during performance tuning
 
-**Bối cảnh:** Parser cũ cấm DTD/XXE; parser mới dùng default chưa được xác minh.
+**Context:** The old parser forbade DTD/XXE; the new parser uses unverified defaults.
 
-**Finding:** Library swap có thể làm mất external entity restrictions.
+**Finding:** Library swaps can drop external entity restrictions.
 
-**Thay đổi đề nghị:** Harden đúng factory/runtime implementation, fail closed nếu feature unsupported, limit size/depth, test external resolver spy zero calls. Không coi setExpandEntityReferences(false) đơn độc là bằng chứng.
+**Recommended change:** Harden the exact runtime factory/implementation, fail closed if features are unsupported, limit size/depth, and test external resolver spies for zero calls. Never treat `setExpandEntityReferences(false)` alone as proof.
 
-### 18.10. Thêm sanitizer rồi decode lại
+### 18.10. Sanitizing and then decoding again
 
-**Bối cảnh:** Rich HTML được sanitize, sau đó helper decode entities và ghép raw attribute.
+**Context:** Rich HTML is sanitized, then a helper decodes entities and concatenates raw attributes.
 
-**Finding:** Transform sau sanitizer có thể đổi semantics và bypass policy. Sanitizer cũng không tự xử lý mọi URL schemes.
+**Finding:** Post-sanitizer transforms can alter semantics and bypass policy. Sanitizers also do not automatically cover all URL schemes.
 
-**Thay đổi đề nghị:** Không raw concat sau sanitization; enforce URL policy; test browser DOM cuối cùng với allowed/disallowed tags/attributes và encoded text.
+**Recommended change:** No raw concatenation after sanitization; enforce URL policies; test the final browser DOM with allowed/disallowed tags/attributes and encoded text.
 
-### 18.11. AI SDK tự đăng ký mọi tool functions
+### 18.11. AI SDK auto-registering all tool functions
 
-**Bối cảnh:** SDK đăng ký cả file export và network fetch không có per-user permission.
+**Context:** The SDK registers file export and network fetch tools without per-user permissions.
 
-**Finding:** Retrieved/untrusted instructions có thể ảnh hưởng tool proposals, còn ứng dụng thiếu independent authorization.
+**Finding:** Retrieved/untrusted instructions can influence tool proposals while the app lacks independent authorization.
 
-**Thay đổi đề nghị:** Explicit tool allowlist, runtime args schema, principal/tenant authorization, restricted capabilities, approval khi cần và tool-call spies với unauthorized cases.
+**Recommended change:** Explicit tool allowlist, runtime args schema, principal/tenant authorization, restricted capabilities, approvals where needed, and tool-call spies with unauthorized cases.
 
-### 18.12. Trả raw dependency exception để dễ debug
+### 18.12. Returning raw dependency exceptions for debugging
 
-**Bối cảnh:** Controller public error.message/stack từ database/template/parser.
+**Context:** A controller exposes `error.message`/`stack` from a database/template/parser.
 
-**Finding:** Rò SQL, paths, raw input, secrets hoặc stack; error UI có thể biến text thành HTML.
+**Finding:** Leaks SQL, paths, raw input, secrets, or stacks; error UIs may turn the text into HTML.
 
-**Thay đổi đề nghị:** Public code/status/requestId cố định; nội bộ log đã redacted. Test dummy canary không có trong response, headers, job status hoặc unauthorized log view.
+**Recommended change:** Fixed public codes/statuses/requestIds; redacted internal logs. Test that dummy canaries never appear in responses, headers, job statuses, or unauthorized log views.
 
-### 18.13. Nâng dependency nhưng default thay đổi
+### 18.13. Upgrading a dependency changes defaults
 
-**Bối cảnh:** Upgrade để vá advisory làm template escape mode/JSON strictness đổi.
+**Context:** An upgrade patching an advisory changes template escape mode/JSON strictness.
 
-**Finding:** Cùng callsite nhưng runtime behavior khác, có thể làm regression.
+**Finding:** Same callsite, different runtime behavior, potentially causing regressions.
 
-**Thay đổi đề nghị:** Đừng rollback patch security tự động; xác minh release notes và config, migrate wrappers, chạy positive/negative tests trên đúng target build.
+**Recommended change:** Never roll back security patches blindly; review release notes and configs, migrate wrappers, and run positive/negative tests on the exact target build.
 
-### 18.14. Prepared query đúng nhưng thiếu tenant predicate
+### 18.14. Proper prepared query missing tenant predicate
 
-**Bối cảnh:** Query đã parameterize nhưng caller có thể lấy rows tenant khác.
+**Context:** The query is parameterized yet callers can retrieve another tenant's rows.
 
-**Finding:** Authorization/data isolation failure, không nên gọi nhầm thành SQL injection nếu evidence không chứng minh thay đổi SQL grammar.
+**Finding:** Authorization/data isolation failure—do not mislabel it SQL injection if evidence shows SQL grammar is unchanged.
 
-**Thay đổi đề nghị:** Trusted tenant context, scoped queries/row-level security khi thích hợp, tenant A/B tests, kiểm tra cache/export.
+**Recommended change:** Trusted tenant context, scoped queries/row-level security where appropriate, tenant A/B tests, and cache/export checks.
 
-## 19. Bình luận PR thế nào để hữu ích và có thể kiểm thử?
+## 19. How to write helpful and verifiable PR comments
 
-### 19.1. Review comment mẫu
+### 19.1. Sample review comment
 
 ~~~text
 Location:
@@ -1606,41 +1606,41 @@ Validation:
   no privileged effects, no secret/error leakage
 ~~~
 
-Một comment tốt làm rõ cơ chế và cách sửa, không chỉ viết “sanitize input”.
+A good comment clarifies the mechanism and fix rather than simply writing “sanitize input”.
 
-### 19.2. Severity cần evidence
+### 19.2. Severity requires evidence
 
-Phân biệt:
+Distinguish:
 
-- **Confirmed unsafe construction:** Code đưa untrusted value vào interpreter source, reachability rõ.
-- **Potential risk:** Chưa xác minh provenance/version/config; cần kiểm tra thêm.
-- **Defense-in-depth gap:** Budget/least privilege/redaction còn thiếu.
+- **Confirmed unsafe construction:** Code clearly places an untrusted value into an interpreter source with clear reachability.
+- **Potential risk:** Provenance/version/config unverified; needs further checks.
+- **Defense-in-depth gap:** Budgets/least privilege/redaction missing.
 - **No finding:** Trusted constant source + bound values + proper authz.
-- **Unknown:** Thiếu test và runtime evidence; không tự suy đoán exploit.
+- **Unknown:** Missing tests and runtime evidence; never speculate exploits.
 
-Risk thực tế còn tùy actor control, rights của sink, environmental barriers và side effects.
+Actual risk depends on actor control, sink privileges, environmental barriers, and side effects.
 
-### 19.3. Blocking và non-blocking
+### 19.3. Blocking vs. non-blocking
 
-Lời gọi mở arbitrary code/query syntax, tắt critical parser flags hoặc xóa tenant authorization thường đáng chặn merge đến khi sửa. Những cải tiến readability/documentation có thể non-blocking nếu bất biến đã được bảo vệ. Phải tuân severity/merge process của nhóm, không gán mức tùy ý.
+Calls opening arbitrary code/query syntax, disabling critical parser flags, or dropping tenant authorization usually justify blocking merge until fixed. Readability/documentation improvements can be non-blocking if invariants are protected. Follow team severity/merge policies rather than assigning levels arbitrarily.
 
-### 19.4. Sửa một root cause, không chỉ một case
+### 19.4. Fix a root cause, not just one case
 
-Khi phát hiện misuse, kiểm tra những lời gọi cùng shared wrapper hoặc API mode trong phạm vi review. Hướng dài hạn:
+When finding misuse, inspect calls sharing the same wrapper or API mode within review scope. Long-term direction:
 
-- Safe-by-construction wrapper nhận typed references.
-- Hạn chế export unsafe helper.
-- Review gate hoặc lint rule cho dangerous APIs.
+- Safe-by-construction wrappers accepting typed references.
+- Restrict exporting unsafe helpers.
+- Review gates or lint rules for dangerous APIs.
 - Central parser/URL/process/template adapters.
-- Regression tests cho class of bug.
-- Security telemetry với policy reason codes.
-- Documented trust boundary và ownership.
+- Regression tests for the bug class.
+- Security telemetry with policy reason codes.
+- Documented trust boundaries and ownership.
 
-### 19.5. Đừng thay thư viện bằng regex “tự viết”
+### 19.5. Do not replace libraries with hand-rolled regexes
 
-Một regex thay prepared SQL, HTML sanitizer, URL parser hoặc LDAP/XPath bind thường bỏ sót grammar/encoding cases. Ưu tiên sử dụng đúng APIs do thư viện được bảo trì cung cấp; thêm validation, authorization và context checks ở application layer.
+A regex substituting for prepared SQL, HTML sanitizers, URL parsers, or LDAP/XPath binding routinely misses grammar/encoding edge cases. Prefer using the proper APIs supplied by maintained libraries; layer validation, authorization, and context checks at the application layer.
 
-### 19.6. API nội bộ nên khó dùng sai
+### 19.6. Internal APIs should be hard to misuse
 
 ~~~typescript
 interface OrderRepository {
@@ -1651,135 +1651,135 @@ interface OrderRepository {
 }
 ~~~
 
-Type signatures giúp làm rõ intent nhưng không tự validate JSON runtime hoặc tạo trusted tenant token. Authorization phải cấp token/context thật; DB scope phải enforce phù hợp.
+Type signatures clarify intent, yet do not validate runtime JSON or mint trusted tenant tokens. Authorization must issue real tokens/contexts; DB scope must be enforced appropriately.
 
-### 19.7. Definition of done của finding
+### 19.7. Finding definition of done
 
-Một security fix được xác minh tốt khi:
+A security fix is properly verified when:
 
-- Unsafe data-to-syntax path đã bị loại.
-- Đúng library overload/options ở runtime.
-- Inputs được validate theo schema/policy.
-- Tenant/role authorizations đúng.
-- Fake/real sink tests đo side effects.
-- No stack/secret leaks.
-- Dependency/config version được ghi.
-- Có regression case và reviewer xác nhận limitations.
+- The unsafe data-to-syntax path is eliminated.
+- Correct library overloads/options are active at runtime.
+- Inputs pass schema/policy validation.
+- Tenant/role authorizations hold.
+- Fake/real sink tests measure side effects.
+- Zero stack/secret leaks.
+- Dependency/config versions are recorded.
+- Regression cases exist and reviewers confirm limitations.
 
-## 20. Ma trận 100 ca kiểm thử “Check safe library usage”
+## 20. Matrix of 100 test cases for “Check safe library usage”
 
-Ma trận **SLU-001 đến SLU-100** dành cho code review và regression testing. Mỗi ca cần được điều chỉnh theo thư viện/version và tính năng thực tế. Các kết quả bên dưới là **bất biến cần kiểm chứng**, không phải cam kết rằng một library nào đó tự ngăn mọi injection.
+Matrix **SLU-001 through SLU-100** serves code review and regression testing. Adapt each case to the actual library/version and feature. Outcomes below are **invariants to verify**, not promises that any library stops all injection automatically.
 
-| ID | Nhóm | Tình huống cần review/test | Bằng chứng hoặc kết quả mong đợi |
+| ID | Group | Scenario to review/test | Evidence or expected outcome |
 | --- | --- | --- | --- |
-| SLU-001 | Dataflow | Input HTTP vào query helper | Xác định được source → sink |
-| SLU-002 | Dataflow | Giá trị lấy từ DB rồi đi vào template | Stored data vẫn untrusted |
-| SLU-003 | Dataflow | Partner webhook đi qua queue | Provenance/tenant scope được giữ |
-| SLU-004 | Dataflow | Input qua URL decoder hai lần | Contract canonicalization nhất quán |
-| SLU-005 | Dataflow | Value có Unicode và punctuation | Không đổi interpretation ngoài policy |
-| SLU-006 | Dataflow | Request field bị đổi type qua cast | Typed validation vẫn enforce |
-| SLU-007 | Dataflow | Input field dài hơn max | Reject bounded, no side effect |
-| SLU-008 | Dataflow | Error message chứa raw input | Không public internals/secrets |
-| SLU-009 | Dataflow | Cached output qua tenant B | Cache key/scope đúng |
-| SLU-010 | Dataflow | Data qua hai interpreters liên tiếp | Mỗi sink có policy riêng |
-| SLU-011 | SQL | DB-API query dùng bound params | Driver nhận query + values tách |
-| SLU-012 | SQL | JDBC PreparedStatement đúng kiểu | Placeholders và set values đúng |
-| SLU-013 | SQL | ORM expression với scalar | Không raw SQL concatenation |
-| SLU-014 | SQL | Raw query constant có params | Không báo false positive |
-| SLU-015 | SQL | Raw SQL từ req.query | Reject/untrusted source không execute |
-| SLU-016 | SQL | Dynamic ORDER BY | Allowlisted fixed columns |
-| SLU-017 | SQL | Dynamic table/column names | Không bind nhầm identifiers như values |
-| SLU-018 | SQL | Sort enum unknown | Typed error trước DB call |
-| SLU-019 | SQL | Search text có quote/semicolon | Query structure bất biến |
-| SLU-020 | SQL | Query filter tenant từ body | Không override auth context |
-| SLU-021 | SQL | Stored procedure tự dynamic SQL | Param binding bên trong procedure |
-| SLU-022 | SQL | DB role có quyền quá rộng | Least privilege/risk mitigation |
-| SLU-023 | SQL | ORM wrapper gọi literal SQL | Review escaped/raw API semantics |
-| SLU-024 | SQL | Database constraint error | Không lộ table/SQL/PII |
+| SLU-001 | Dataflow | HTTP input enters query helper | Source → sink mapped |
+| SLU-002 | Dataflow | DB-fetched value enters template | Stored data remains untrusted |
+| SLU-003 | Dataflow | Partner webhook flows through queue | Provenance/tenant scope preserved |
+| SLU-004 | Dataflow | Input passes URL decoder twice | Consistent canonicalization contract |
+| SLU-005 | Dataflow | Value contains Unicode and punctuation | Does not alter interpretation out of policy |
+| SLU-006 | Dataflow | Request field coerced via cast | Typed validation still enforced |
+| SLU-007 | Dataflow | Input field exceeds max length | Bounded rejection, no side effects |
+| SLU-008 | Dataflow | Error message includes raw input | No internal/secret public disclosure |
+| SLU-009 | Dataflow | Cached output served to tenant B | Proper cache key/scope |
+| SLU-010 | Dataflow | Data crosses two sequential interpreters | Separate policy at each sink |
+| SLU-011 | SQL | DB-API query uses bound params | Driver receives query + separate values |
+| SLU-012 | SQL | Properly typed JDBC PreparedStatement | Accurate placeholders and value setters |
+| SLU-013 | SQL | ORM expression with scalar | No raw SQL concatenation |
+| SLU-014 | SQL | Constant raw query with params | Not flagged as false positive |
+| SLU-015 | SQL | Raw SQL from `req.query` | Untrusted source rejected/not executed |
+| SLU-016 | SQL | Dynamic `ORDER BY` | Allowlisted fixed columns |
+| SLU-017 | SQL | Dynamic table/column names | Identifiers never bound as values |
+| SLU-018 | SQL | Unknown sort enum | Typed error before DB call |
+| SLU-019 | SQL | Search text with quotes/semicolon | Query structure invariant |
+| SLU-020 | SQL | Query filter tenant from body | Cannot override auth context |
+| SLU-021 | SQL | Stored procedure building dynamic SQL | Parameter binding inside procedure |
+| SLU-022 | SQL | Overly broad DB role privileges | Least privilege/risk mitigation |
+| SLU-023 | SQL | ORM wrapper calling literal SQL | Escaped/raw API semantics reviewed |
+| SLU-024 | SQL | Database constraint error | No table/SQL/PII leak |
 | SLU-025 | SQL | Query builder upgrade | Binding/placeholder regression PASS |
-| SLU-026 | NoSQL | Raw req.body.filter vào find | Schema/map filter, không pass-through |
-| SLU-027 | NoSQL | Nested operator object bất thường | Typed validator reject |
-| SLU-028 | NoSQL | Null/array thay scalar | Reject hoặc semantics rõ |
+| SLU-026 | NoSQL | Raw `req.body.filter` into `find` | Schema/mapped filter, no pass-through |
+| SLU-027 | NoSQL | Unexpected nested operator object | Typed validator rejects |
+| SLU-028 | NoSQL | Null/array instead of scalar | Rejected or explicit semantics |
 | SLU-029 | NoSQL | Unknown projection field | Allowlist/deny |
-| SLU-030 | NoSQL | User-controlled aggregation stages | Không arbitrary DB query grammar |
-| SLU-031 | NoSQL | Regex literal có metacharacters | Escape literal theo engine |
-| SLU-032 | NoSQL | Regex pattern tốn tài nguyên | Time/complexity budgets |
-| SLU-033 | NoSQL | ODM sanitize filter config thay | Verify runtime default/version |
-| SLU-034 | NoSQL | Query làm lộ tenant B | No cross-tenant results |
-| SLU-035 | NoSQL | Unknown fields trong JSON | Reject/strip đúng contract, no bypass |
-| SLU-036 | Process | Python subprocess list, shell=False | No shell-source interpretation |
-| SLU-037 | Process | Node spawn shell:true | Flag justification hoặc remove |
-| SLU-038 | Process | Node exec ghép user text | Replace with no-shell args |
-| SLU-039 | Process | Java ProcessBuilder gọi shell -c | Vẫn phải review script source |
-| SLU-040 | Process | User chooses executable path | Deny/allowlist |
-| SLU-041 | Process | Filename bắt đầu bằng dấu - | Không biến thành option |
-| SLU-042 | Process | Path có traversal hoặc symlink | Sandbox containment |
+| SLU-030 | NoSQL | User-controlled aggregation stages | No arbitrary DB query grammar |
+| SLU-031 | NoSQL | Regex literal with metacharacters | Escaped literally per engine |
+| SLU-032 | NoSQL | Expensive regex pattern | Time/complexity budgets |
+| SLU-033 | NoSQL | ODM sanitize filter config changes | Verify runtime default/version |
+| SLU-034 | NoSQL | Query leaks tenant B | Zero cross-tenant results |
+| SLU-035 | NoSQL | Unknown fields in JSON | Rejected/stripped per contract, no bypass |
+| SLU-036 | Process | Python subprocess list, `shell=False` | No shell-source interpretation |
+| SLU-037 | Process | Node spawn `shell:true` | Justified flag or removed |
+| SLU-038 | Process | Node exec concatenating user text | Replaced with no-shell args |
+| SLU-039 | Process | Java ProcessBuilder calling `sh -c` | Script source still reviewed |
+| SLU-040 | Process | User selects executable path | Denied/allowlisted |
+| SLU-041 | Process | Filename starts with `-` | Does not become option |
+| SLU-042 | Process | Path contains traversal or symlink | Sandbox containment |
 | SLU-043 | Process | CWD/env inherited secrets | Restricted environment |
-| SLU-044 | Process | Timeout/stderr cực lớn | Bounded output, cleanup |
+| SLU-044 | Process | Timeout/huge stderr | Bounded output, cleanup |
 | SLU-045 | Process | Invalid request before spawn | Zero privileged process calls |
-| SLU-046 | LDAP | Filter value có parentheses | Escaped đúng filter grammar |
-| SLU-047 | LDAP | DN value khác filter value | Dùng đúng escaping context |
-| SLU-048 | LDAP | Raw filter từ request | Không cho generic search syntax ngoài policy |
-| SLU-049 | LDAP | Base DN do user chọn | Allowed base/scope |
-| SLU-050 | LDAP | LDAP bind account rộng quyền | Least privilege, size/time limits |
-| SLU-051 | XPath | Expression nối raw user value | Variable binding |
+| SLU-046 | LDAP | Filter value has parentheses | Escaped per filter grammar |
+| SLU-047 | LDAP | DN value vs. filter value | Context-accurate escaping used |
+| SLU-048 | LDAP | Raw filter from request | No generic search syntax outside policy |
+| SLU-049 | LDAP | User-selected base DN | Allowed base/scope |
+| SLU-050 | LDAP | Overly broad LDAP bind account | Least privilege, size/time limits |
+| SLU-051 | XPath | Expression concatenates raw user value | Variable binding |
 | SLU-052 | XPath | Dynamic XPath field/axis | Fixed expression allowlist |
-| SLU-053 | XPath | XPath extension function | Capability restriction |
-| SLU-054 | XPath | Expression chạy trên untrusted XML | XML parser hardening + budget |
-| SLU-055 | XPath | Query trả nodes tenant khác | Authorization/scope |
+| SLU-053 | XPath | XPath extension functions | Capability restriction |
+| SLU-054 | XPath | Expression run on untrusted XML | XML parser hardening + budgets |
+| SLU-055 | XPath | Query returns other tenant's nodes | Authorization/scope |
 | SLU-056 | Template | Jinja trusted template ID | Registry/source provenance |
-| SLU-057 | Template | from_string từ user comment | Không compile plain text |
-| SLU-058 | Template | Autoescape bị disable | Bật đúng HTML context |
-| SLU-059 | Template | Raw HTML/safe-string marker | Chỉ với content sanitized/trusted |
-| SLU-060 | Template | User authored template editor | Restricted sandbox + publish workflow |
-| SLU-061 | Template | Helper gọi DB/filesystem | Allowlist/capability/tenant checks |
-| SLU-062 | Template | Include partial ngoài scope | Deny, no data leak |
-| SLU-063 | Template | Render data trong href | URL policy cộng attr escaping |
-| SLU-064 | Template | Render vào inline JS | Script-safe embedding hoặc API JSON |
+| SLU-057 | Template | `from_string` from user comment | Plain text never compiled |
+| SLU-058 | Template | Disabled autoescape | Enabled for HTML context |
+| SLU-059 | Template | Raw HTML/safe-string marker | Only on sanitized/trusted content |
+| SLU-060 | Template | User-authored template editor | Restricted sandbox + publish workflow |
+| SLU-061 | Template | Helper calling DB/filesystem | Allowlist/capability/tenant checks |
+| SLU-062 | Template | Out-of-scope partial include | Denied, no data leak |
+| SLU-063 | Template | Data rendered inside `href` | URL policy plus attr escaping |
+| SLU-064 | Template | Rendered into inline JS | Script-safe embedding or JSON API |
 | SLU-065 | Template | Engine version upgrade | Sandbox/escape regression |
 | SLU-066 | HTML | React text interpolation | Literal text, no DOM node injection |
-| SLU-067 | HTML | dangerouslySetInnerHTML từ user text | Replace safe sink/sanitize rich HTML |
-| SLU-068 | HTML | innerHTML cho error.message | Không raw error HTML |
-| SLU-069 | HTML | DOMPurify với custom hooks | Review allowed tags/attrs/URLs |
-| SLU-070 | HTML | Sanitize rồi decode entities | Không unsafe post-transform |
-| SLU-071 | HTML | Stored HTML trong CMS | Per-tenant policy và text/rich distinction |
-| SLU-072 | HTML | URL attribute có untrusted scheme | Scheme/host allowlist |
-| SLU-073 | HTML | DOM text chứa literal entity | Không double-decode |
-| SLU-074 | HTML | Source JSON nhúng script | HTML-script-safe serialization |
-| SLU-075 | HTML | Browser sanitizer version thay | DOM regression |
-| SLU-076 | Parser | XML DTD/external entities | Disabled/restricted và test resolver |
-| SLU-077 | Parser | Java DOM factory thay | Hardening áp đúng factory |
-| SLU-078 | Parser | Python defusedxml import | Verify real parser and size limits |
+| SLU-067 | HTML | `dangerouslySetInnerHTML` from user text | Safe sink or sanitize rich HTML |
+| SLU-068 | HTML | `innerHTML` for `error.message` | No raw error HTML |
+| SLU-069 | HTML | DOMPurify with custom hooks | Allowed tags/attrs/URLs reviewed |
+| SLU-070 | HTML | Sanitize then decode entities | No unsafe post-transform |
+| SLU-071 | HTML | Stored HTML in CMS | Per-tenant policy and text/rich distinction |
+| SLU-072 | HTML | URL attribute with untrusted scheme | Scheme/host allowlist |
+| SLU-073 | HTML | DOM text containing literal entity | No double-decoding |
+| SLU-074 | HTML | Source JSON embedded in script | HTML-script-safe serialization |
+| SLU-075 | HTML | Browser sanitizer version changes | DOM regression |
+| SLU-076 | Parser | XML DTD/external entities | Disabled/restricted and resolver tested |
+| SLU-077 | Parser | Java DOM factory swapped | Hardening applied to exact factory |
+| SLU-078 | Parser | Python `defusedxml` imported | Real parser and size limits verified |
 | SLU-079 | Parser | YAML unsafe loader | Safe/data-only loader |
-| SLU-080 | Parser | Python pickle loads request | Không deserialize untrusted pickle |
-| SLU-081 | Parser | JSON duplicate keys | Parser contract nhất quán |
+| SLU-080 | Parser | Python `pickle.loads` on request | Never deserialize untrusted pickle |
+| SLU-081 | Parser | JSON duplicate keys | Consistent parser contract |
 | SLU-082 | Parser | Arbitrary polymorphic type hints | Known-type allowlist |
 | SLU-083 | Parser | ZIP extraction paths | No zip-slip/symlink traversal |
 | SLU-084 | Parser | Nested XML inside archive | Size/entity/depth budgets |
-| SLU-085 | Parser | Regex từ user pattern | Literal escape hoặc restricted grammar |
-| SLU-086 | HTTP | URL() chỉ kiểm tra protocol | Host/redirect/egress policy |
-| SLU-087 | HTTP | HTTP client tự redirect | Per-hop destination validation |
-| SLU-088 | HTTP | DNS thay destination sau lookup | Connect-time/network restrictions |
-| SLU-089 | HTTP | Auth headers đi sang new host | No credential leakage |
-| SLU-090 | HTTP | ReturnTo từ query | No open redirect |
-| SLU-091 | SDK | Model đề xuất tool arguments | Runtime schema + authz |
-| SLU-092 | SDK | Retrieved text thành system instruction | No authority promotion |
+| SLU-085 | Parser | Regex from user pattern | Literal escape or restricted grammar |
+| SLU-086 | HTTP | `URL()` checks protocol only | Host/redirect/egress policy |
+| SLU-087 | HTTP | HTTP client auto-redirects | Per-hop destination validation |
+| SLU-088 | HTTP | DNS changes destination post-lookup | Connect-time/network restrictions |
+| SLU-089 | HTTP | Auth headers sent to new host | No credential leakage |
+| SLU-090 | HTTP | `ReturnTo` from query | No open redirect |
+| SLU-091 | SDK | Model proposes tool arguments | Runtime schema + authz |
+| SLU-092 | SDK | Retrieved text becomes system instruction | No authority promotion |
 | SLU-093 | SDK | Tool registry auto-execute enabled | Explicit capability allowlist |
-| SLU-094 | SDK | AI output được render HTML | Text-safe/sanitize output |
-| SLU-095 | SDK | Tool debug traces chứa PII | Data minimization/RBAC |
+| SLU-094 | SDK | AI output rendered as HTML | Text-safe/sanitized output |
+| SLU-095 | SDK | Tool debug traces contain PII | Data minimization/RBAC |
 | SLU-096 | Dependencies | Package version/lock mismatch | Reproducible runtime |
-| SLU-097 | Dependencies | Library upgrade đổi default | Safe config regression |
-| SLU-098 | Dependencies | Plugin hook bật unsafe feature | Extension point review |
-| SLU-099 | Regression | Fuzzer/canary/sink spies sau fix | No injection, no secret leaks |
-| SLU-100 | End-to-end | Input → library → interpreter → output | Safe structure, authz, no unauthorized effect |
+| SLU-097 | Dependencies | Library upgrade alters defaults | Safe config regression |
+| SLU-098 | Dependencies | Plugin hook enables unsafe feature | Extension point reviewed |
+| SLU-099 | Regression | Fuzzers/canaries/sink spies post-fix | No injection, no secret leaks |
+| SLU-100 | End-to-end | Input → library → interpreter → output | Safe structure, authz, no unauthorized effects |
 
-### 20.1. Chuyển matrix thành review plan
+### 20.1. Turning the matrix into a review plan
 
-Không yêu cầu một dịch vụ chỉ có REST/SQL phải triển khai cả LDAP, XML và AI tool tests. Chọn các entry points và libraries có thật, nhưng **đảm bảo mỗi interpreter được hệ thống dùng với dữ liệu chưa tin đều có ít nhất một bộ positive/negative/authorization tests phù hợp**.
+A REST/SQL-only service is not expected to run LDAP, XML, and AI tool tests. Select real entry points and libraries, yet **ensure every interpreter the system uses on untrusted data has at least one matching positive/negative/authorization test suite**.
 
-### 20.2. Test case cần biết policy trước khi chạy
+### 20.2. Test cases must know the policy before running
 
-Ví dụ:
+Example:
 
 ~~~text
 Given:
@@ -1798,308 +1798,293 @@ Then:
   no internal SQL/stack in public response
 ~~~
 
-Test chỉ kiểm tra không có 500 là chưa đủ. Query có thể chạy và trả rows ngoài quyền rồi response vẫn 200.
+Testing only that no 500 occurs is insufficient. A query could execute and return unauthorized rows while still returning 200.
 
-### 20.3. Phân loại findings chính xác
+### 20.3. Classifying findings accurately
 
-| Loại vấn đề | Câu hỏi quyết định |
+| Issue type | Deciding question |
 | --- | --- |
-| SQL/NoSQL injection | Data có thể đổi query grammar không? |
-| OS command injection | Data có thành shell source hoặc flags trái policy? |
-| SSTI | Untrusted text có được compile làm template source? |
-| XSS/HTML injection | Untrusted text có tạo DOM/JS ngoài ý định? |
-| SSRF | Server có fetch destination ngoài allowlist? |
-| XXE/deserialization | Parser có resolve resource hoặc construct unsafe types? |
-| Authorization | Caller có truy dữ liệu/side effects ngoài scope? |
-| Information disclosure | Error/log có rò secrets, stack, query, template? |
-| Resource exhaustion | Parse/query/render/regex có vượt budget? |
-| Version/config drift | Một safe default có bị thay mà test không phát hiện? |
-
-Một finding có thể thuộc nhiều loại. Nên ghi rõ root cause và các tác động thực sự thay vì gọi mọi thứ chung là “injection”.
-
-### 20.4. Bằng chứng không được yêu cầu hành động nguy hiểm
-
-Các negative tests có thể dùng fake converters, test databases, dummy secrets, mock network, forbidden helpers giả và browser DOM assertions. Không cần thực thi lệnh phá hoại, truy network metadata endpoints thật hoặc dùng tài khoản người khác để chứng minh ranh giới.
-
-## 21. Checklist review safe library usage theo trust boundary
-
-### 21.1. Bối cảnh và dataflow
-
-- [ ] Đã xác định entry point, nguồn untrusted data và actor có thể điều khiển.
-- [ ] Có sơ đồ hoặc mô tả source → parse/normalize → API → interpreter → output/effect.
-- [ ] Đã phân biệt data value với query identifier/operator/executable source.
-- [ ] Dữ liệu lấy từ DB, cache, queue hoặc partner không tự được coi là trusted.
-- [ ] Không đánh dấu data “trusted” chỉ nhờ TypeScript type cast hoặc tên biến.
-- [ ] Có schema/runtime validation tại đúng ranh giới.
-- [ ] Có semantic rules và domain ranges, không chỉ regex.
-- [ ] Có authorization per principal/tenant/resource/action.
-- [ ] Resource identity không bị đổi sau security validation.
-- [ ] Không có decode/encode lặp tùy ý qua nhiều layers.
-- [ ] Input length, depth, fields count và resource limits được áp.
-- [ ] Output sink cuối cùng và consumer context được xác định.
-- [ ] Các callsites/queues/jobs ngoài HTTP đã được review khi liên quan.
-- [ ] Test có positive, negative, unauthorized và side-effect assertions.
-- [ ] Review ghi rõ các giả định/chỗ còn thiếu evidence.
-
-### 21.2. SQL, ORM và NoSQL
-
-- [ ] SQL values đi qua bound parameters đúng driver/ORM.
-- [ ] Không ghép user text vào raw SQL source.
-- [ ] SQL identifiers, ORDER BY và operators chọn từ allowlist.
-- [ ] Query builder dynamic fragments chỉ từ constants được review.
-- [ ] Raw query API được dùng với SQL source trusted và parameter binding.
-- [ ] Stored procedures không tự ghép dynamic SQL thiếu kiểm soát.
-- [ ] Query có tenant filter/RLS hoặc access scope phù hợp.
-- [ ] DB role có least privilege, không dùng superuser tùy tiện.
-- [ ] Database exception không lộ schema/SQL/credentials qua public response.
-- [ ] Pagination, sort và result limits được áp.
-- [ ] ORM escape hatches và custom literals đã được kiểm tra.
-- [ ] NoSQL input được map từ typed DTO sang server-owned filters.
-- [ ] Không pass-through req.body/req.query vào DB query object.
-- [ ] NoSQL operator/aggregation/projection fields có allowlist.
-- [ ] Regex từ input có grammar/escape/timeout/query budgets.
-- [ ] Duplicate JSON keys, null/arrays và type coercion được test.
-- [ ] Unauthorized/invalid query không làm DB mutation ngoài dự kiến.
-
-### 21.3. Process, file, LDAP và XPath
-
-- [ ] Process executable được cố định hoặc allowlisted.
-- [ ] Process arguments dùng array/list khi không cần shell.
-- [ ] Không bật shell=true với command source do user điều khiển.
-- [ ] User argument không được diễn giải thành flag ngoài policy.
-- [ ] File identifiers dùng logical IDs, containment và symlink handling.
-- [ ] Process chạy least-privilege, cwd/env/network được hạn chế.
-- [ ] Có per-process timeout, stdout/stderr byte caps và cleanup.
-- [ ] Không public raw command line hoặc stderr từ dependencies.
-- [ ] LDAP filter values dùng escaping đúng filter grammar.
-- [ ] DN components dùng cơ chế khác với LDAP filter escaping.
-- [ ] LDAP base DN/scope/attributes có allowlist và result limits.
-- [ ] LDAP service account không đọc quá mức cần thiết.
-- [ ] XPath data dùng variable binding/typed APIs khi có thể.
-- [ ] XPath expressions/namespaces/functions do server kiểm soát.
-- [ ] XML input cho XPath đã được parse với chính sách XXE phù hợp.
-- [ ] XPath result scope, node count và time budgets được kiểm soát.
-
-### 21.4. Template, HTML/DOM và output encoding
-
-- [ ] Template source và context data có provenance rõ.
-- [ ] Không compile plain user text thành template source.
-- [ ] Template IDs/includes/partials giới hạn registry/scope.
-- [ ] User-authored template editor có sandbox/capability policy.
-- [ ] Template helpers không cấp filesystem/DB/network quá quyền.
-- [ ] Autoescape được bật đúng templates và sink contexts.
-- [ ] Không dùng raw/safe HTML markers cho plain text do user nhập.
-- [ ] HTML text render qua framework interpolation hoặc textContent.
-- [ ] innerHTML/dangerouslySetInnerHTML chỉ nhận trusted/sanitized HTML.
-- [ ] Sanitizer version, tags, attributes và URL schemes được review.
-- [ ] Không decode/transform/reparse HTML thiếu kiểm soát sau sanitize.
-- [ ] Quoted HTML attributes có contextual escaping.
-- [ ] href/src URLs còn cần scheme/host/redirect policy.
-- [ ] Inline JSON/script data dùng HTML-script-safe serialization hoặc API JSON.
-- [ ] CSS values/DOM sinks có context-specific controls.
-- [ ] CSP/Trusted Types là defense in depth, không thay safe sinks.
-- [ ] Browser DOM tests xác nhận không có unexpected nodes/events.
-- [ ] Rich HTML có policy riêng; semantic text không bị lưu pre-encoded vô tội vạ.
-
-### 21.5. Parsers, serialization và HTTP clients
-
-- [ ] XML parser configuration cấm/restrict DTD và external entities khi cần.
-- [ ] XML size/depth/expansion/time limits được áp.
-- [ ] Cấu hình hardening đặt trên đúng parser/factory đang dùng.
-- [ ] Unsupported security feature gây fail closed, không silently continue.
-- [ ] XML downstream XSLT/SchemaFactory có policy tương ứng.
-- [ ] JSON/YAML schema validation chạy với runtime data thực.
-- [ ] YAML không dùng unsafe object constructors cho data chưa tin.
-- [ ] Không unpickle dữ liệu từ request/queue không trusted.
-- [ ] Deserialization chỉ cho known types và bounded object graph.
-- [ ] ZIP/archive processing chống path traversal và decompression bombs.
-- [ ] Regex patterns có resource budget và phù hợp literal-vs-expression intent.
-- [ ] HTTP client kiểm tra scheme/host theo use case.
-- [ ] Redirect hops không thoát destination allowlist.
-- [ ] DNS/connected IP và outbound network policy được kiểm tra khi SSRF có thể xảy ra.
-- [ ] HTTP auth headers không chuyển sang host không được phép.
-- [ ] Download response có time/size/content-type limits.
-- [ ] Untrusted remote responses không tự thành SQL/HTML/template/tool syntax.
-- [ ] Error status và parser exception không public debug internals.
+| SQL/NoSQL injection | Can data alter query grammar? |
+| OS command injection | Does data become shell source or out-of-policy flags? |
+| SSTI | Is untrusted text compiled as template source? |
+| XSS/HTML injection | Does untrusted text create unintended DOM/JS? |
+| SSRF | Does the server fetch destinations outside allowlists? |
+| XXE/deserialization | Does the parser resolve resources or construct unsafe types? |
+| Authorization | Can the caller access data/side effects out of scope? |
+| Information disclosure | Do errors/logs leak secrets, stacks, queries, templates? |
+| Resource exhaustion | Can parse/query/render/regex exceed budgets? |
+| Version/config drift | Did a safe default change undetected by tests? |
+
+One finding may span multiple types. Specify root causes and actual impacts clearly rather than labeling everything generically “injection”.
+
+### 20.4. Evidence must never require dangerous actions
+
+Negative tests can use fake converters, test databases, dummy secrets, mock networks, fake forbidden helpers, and browser DOM assertions. Never run destructive commands, query real metadata endpoints, or use other users' accounts to prove boundaries.
+
+## 21. Trust-boundary checklist for reviewing safe library usage
+
+### 21.1. Context and dataflow
+
+- [ ] Entry points, untrusted data sources, and controllable actors identified.
+- [ ] Diagram or description of source → parse/normalize → API → interpreter → output/effect.
+- [ ] Data values distinguished from query identifiers/operators/executable source.
+- [ ] Data retrieved from DB, cache, queue, or partner not assumed trusted.
+- [ ] Data never marked “trusted” solely from TypeScript casts or variable names.
+- [ ] Schema/runtime validation at exact boundary.
+- [ ] Semantic rules and domain ranges enforced, not just regexes.
+- [ ] Authorization per principal/tenant/resource/action.
+- [ ] Resource identity unchanged after security validation.
+- [ ] No arbitrary repeated decoding/encoding across layers.
+- [ ] Input length, depth, field counts, and resource limits enforced.
+- [ ] Final output sink and consumer context identified.
+- [ ] Non-HTTP callsites/queues/jobs reviewed where relevant.
+- [ ] Tests cover positive, negative, unauthorized, and side-effect assertions.
+- [ ] Review records assumptions/areas lacking evidence.
+
+### 21.2. SQL, ORM, and NoSQL
+
+- [ ] SQL values pass through driver/ORM bound parameters.
+- [ ] User text never concatenated into raw SQL source.
+- [ ] SQL identifiers, `ORDER BY`, and operators selected from allowlists.
+- [ ] Dynamic query-builder fragments come only from reviewed constants.
+- [ ] Raw query APIs used only with trusted SQL source and parameter binding.
+- [ ] Stored procedures do not assemble unchecked dynamic SQL.
+- [ ] Queries enforce appropriate tenant filters/RLS or access scopes.
+- [ ] DB role holds least privilege, avoiding superuser casually.
+- [ ] Database exceptions never expose schemas/SQL/credentials in public responses.
+- [ ] Pagination, sorting, and result limits enforced.
+- [ ] ORM escape hatches and custom literals inspected.
+- [ ] NoSQL inputs mapped from typed DTOs to server-owned filters.
+- [ ] `req.body`/`req.query` never passed directly as DB query objects.
+- [ ] NoSQL operator/aggregation/projection fields allowlisted.
+- [ ] Input-derived regexes enforce grammar/escaping/timeouts/query budgets.
+- [ ] Duplicate JSON keys, nulls/arrays, and type coercion tested.
+- [ ] Unauthorized/invalid queries cause no unintended DB mutations.
+
+### 21.3. Processes, files, LDAP, and XPath
+
+- [ ] Process executables fixed or allowlisted.
+- [ ] Process arguments passed as arrays/lists when no shell is needed.
+- [ ] `shell=true` never enabled with user-controlled command source.
+- [ ] User arguments cannot be interpreted as out-of-policy flags.
+- [ ] File identifiers use logical IDs, containment, and symlink handling.
+- [ ] Processes run least-privilege with restricted cwd/env/network.
+- [ ] Per-process timeouts, stdout/stderr byte caps, and cleanup enforced.
+- [ ] Raw command lines or dependency stderr never exposed publicly.
+- [ ] LDAP filter values use filter-grammar escaping.
+- [ ] DN components use escaping distinct from LDAP filter escaping.
+- [ ] LDAP base DN/scope/attributes allowlisted with result limits.
+- [ ] LDAP service accounts do not read beyond need.
+- [ ] XPath data uses variable binding/typed APIs where available.
+- [ ] XPath expressions/namespaces/functions server-controlled.
+- [ ] XML inputs to XPath parsed under an appropriate XXE policy.
+- [ ] XPath result scope, node counts, and time budgets controlled.
+
+### 21.4. Templates, HTML/DOM, and output encoding
+
+- [ ] Template sources and context data have clear provenance.
+- [ ] Plain user text never compiled as template source.
+- [ ] Template IDs/includes/partials constrained to registry/scope.
+- [ ] User-authored template editors enforce sandbox/capability policies.
+- [ ] Template helpers grant no excessive filesystem/DB/network rights.
+- [ ] Autoescape enabled for exact templates and sink contexts.
+- [ ] Raw/safe HTML markers never applied to plain user text.
+- [ ] HTML text rendered via framework interpolation or `textContent`.
+- [ ] `innerHTML`/`dangerouslySetInnerHTML` receive only trusted/sanitized HTML.
+- [ ] Sanitizer versions, tags, attributes, and URL schemes reviewed.
+- [ ] No uncontrolled HTML decoding/transforming/re-parsing post-sanitization.
+- [ ] Quoted HTML attributes use contextual escaping.
+- [ ] `href`/`src` URLs also enforce scheme/host/redirect policies.
+- [ ] Inline JSON/script data uses HTML-script-safe serialization or JSON APIs.
+- [ ] CSS values/DOM sinks enforce context-specific controls.
+- [ ] CSP/Trusted Types applied as defense in depth, not replacing safe sinks.
+- [ ] Browser DOM tests confirm zero unexpected nodes/events.
+- [ ] Rich HTML has its own policy; semantic text not blindly stored pre-encoded.
+
+### 21.5. Parsers, serialization, and HTTP clients
+
+- [ ] XML parser configs forbid/restrict DTDs and external entities as required.
+- [ ] XML size/depth/expansion/time limits enforced.
+- [ ] Hardening applied to the exact parser/factory in use.
+- [ ] Unsupported security features fail closed, never silently continuing.
+- [ ] Downstream XML XSLT/`SchemaFactory` have matching policies.
+- [ ] JSON/YAML schema validation runs on real runtime data.
+- [ ] YAML avoids unsafe object constructors on untrusted data.
+- [ ] Never unpickle data from untrusted requests/queues.
+- [ ] Deserialization restricted to known types and bounded object graphs.
+- [ ] ZIP/archive processing prevents path traversal and decompression bombs.
+- [ ] Regex patterns enforce resource budgets and match literal-vs.-expression intent.
+- [ ] HTTP clients validate schemes/hosts per use case.
+- [ ] Redirect hops cannot escape the destination allowlist.
+- [ ] DNS/connected IPs and outbound network policies checked where SSRF applies.
+- [ ] HTTP auth headers never forwarded to unauthorized hosts.
+- [ ] Download responses enforce time/size/content-type limits.
+- [ ] Untrusted remote responses never become SQL/HTML/template/tool syntax automatically.
+- [ ] Error statuses and parser exceptions never expose debug internals.
 
-### 21.6. AI SDK/tool integrations
+### 21.6. AI SDKs/tool integrations
 
-- [ ] Retrieved/user content giữ trust tier thấp trong prompt/messages.
-- [ ] Prompt templating không được coi là sandbox.
-- [ ] Tool registry có explicit allowed capabilities.
-- [ ] Tool args có runtime schema validation, không chỉ static types.
-- [ ] Tool calls có independent principal/tenant authorization.
-- [ ] Model-proposed URLs/paths được kiểm tra trước execution.
-- [ ] High-impact side effects có approval/quota/idempotency khi cần.
-- [ ] Debug traces không ghi raw prompts, secrets, private documents ngoài policy.
-- [ ] Tool output không được nâng thành trusted instructions.
-- [ ] SDK auto-run/auto-retry/redirect flags được review.
-- [ ] AI output tới HTML/SQL/OS/URL vẫn chịu sink-specific validation.
+- [ ] Retrieved/user content kept at low trust tier in prompts/messages.
+- [ ] Prompt templating never treated as a sandbox.
+- [ ] Tool registry defines explicit allowed capabilities.
+- [ ] Tool args undergo runtime schema validation, not just static types.
+- [ ] Tool calls enforce independent principal/tenant authorization.
+- [ ] Model-proposed URLs/paths validated prior to execution.
+- [ ] High-impact side effects enforce approval/quotas/idempotency where needed.
+- [ ] Debug traces avoid recording raw prompts, secrets, or private docs out of policy.
+- [ ] Tool outputs never promoted to trusted instructions.
+- [ ] SDK auto-run/auto-retry/redirect flags reviewed.
+- [ ] AI output reaching HTML/SQL/OS/URLs remains subject to sink-specific validation.
 
-### 21.7. Dependencies, runtime và tests
+### 21.7. Dependencies, runtime, and tests
 
-- [ ] Dependency origin/version/lockfile được xác minh.
-- [ ] Known advisories được triage theo reachable feature và impact.
-- [ ] Transitive parser/sanitizer/http/regex dependencies có inventory.
-- [ ] Config runtime ở production được xác minh, không chỉ ví dụ trong source.
-- [ ] Library upgrade có regression cho security defaults.
-- [ ] Plugin/custom helper/resolver/serializer hooks được review.
-- [ ] SAST/SCA findings có evidence, suppression chỉ phạm vi hẹp.
-- [ ] Test spies xác minh query + params tách biệt.
-- [ ] Process tests xác minh executable/args/shell flag.
-- [ ] Template tests xác minh không compile untrusted source.
-- [ ] XML tests xác minh external resolver không bị gọi.
-- [ ] HTML tests xác minh browser DOM/sanitizer output đúng policy.
-- [ ] URL/HTTP tests dùng fake DNS/network để đo destination policy.
-- [ ] Tenant A/B tests xác minh không có unauthorized read/write.
-- [ ] Dùng dummy canary data kiểm tra response/log/trace không rò secrets.
-- [ ] All negative tests kiểm tra side effects, không chỉ HTTP status.
-- [ ] Errors được map qua public code/requestId, không raw exception/stack.
-- [ ] Fuzzing/property-based tests có resource limits và deterministic replay.
-- [ ] Có owner, fix rationale và minimal regression fixture cho finding.
-- [ ] Step 4 chỉ viết/readback/đổi status; vòng QA học thuật chuyên môn ở Step 6.
+- [ ] Dependency origins/versions/lockfiles verified.
+- [ ] Known advisories triaged by reachable features and impact.
+- [ ] Transitive parser/sanitizer/http/regex dependencies inventoried.
+- [ ] Production runtime config verified, not just source examples.
+- [ ] Library upgrades include regressions for security defaults.
+- [ ] Plugin/custom helper/resolver/serializer hooks reviewed.
+- [ ] SAST/SCA findings backed by evidence, with narrowly scoped suppressions.
+- [ ] Test spies confirm separate query + params.
+- [ ] Process tests verify executable/args/shell flag.
+- [ ] Template tests verify untrusted source is never compiled.
+- [ ] XML tests verify external resolvers are never invoked.
+- [ ] HTML tests verify browser DOM/sanitizer output complies with policy.
+- [ ] URL/HTTP tests use fake DNS/networks to measure destination policies.
+- [ ] Tenant A/B tests confirm zero unauthorized reads/writes.
+- [ ] Dummy canary data confirms responses/logs/traces leak no secrets.
+- [ ] All negative tests inspect side effects, not just HTTP status codes.
+- [ ] Errors mapped through public codes/requestIds, never raw exceptions/stacks.
+- [ ] Fuzzing/property-based tests enforce resource limits and deterministic replay.
+- [ ] Findings include owner, fix rationale, and minimal regression fixture.
+- [ ] Step 4 performs only write/readback/status updates; academic specialist QA runs in Step 6.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-assessment questions
 
-**Câu 1. Vì sao một ứng dụng dùng thư viện phổ biến vẫn có thể bị injection?**
+**Q1. Why can an application using popular libraries still suffer injection?**
 
-**Trả lời:** Vì bảo mật phụ thuộc API overload, parameters, runtime flags, phiên bản, dataflow và sink. Một ORM có raw query API hoặc một template engine có raw HTML mode vẫn có thể bị dùng sai.
+**Answer:** Security depends on API overloads, parameters, runtime flags, versions, dataflow, and sinks. An ORM with raw query APIs or a template engine with raw HTML modes can still be misused.
 
-**Câu 2. “Safe library usage” cần kiểm tra những gì đầu tiên?**
+**Q2. What must “Safe library usage” check first?**
 
-**Trả lời:** Source của dữ liệu, transformation, API contract và sink/effect. Cần biết input là data hay syntax, actor nào điều khiển, quyền runtime ra sao và test nào chứng minh bất biến.
+**Answer:** Data source, transformations, API contract, and sink/effect. You must know whether input is data or syntax, who controls it, what runtime privileges apply, and what tests prove the invariant.
 
-**Câu 3. SQL prepared statements có cho bind table name và ORDER BY identifier không?**
+**Q3. Can SQL prepared statements bind table names and `ORDER BY` identifiers?**
 
-**Trả lời:** Thông thường placeholders dành cho values, không phải SQL identifiers/operators. Cấu trúc phải được map qua server-owned allowlist/typed query builder.
+**Answer:** Normally placeholders are for values, not SQL identifiers/operators. Structural parts must map through server-owned allowlists/typed query builders.
 
-**Câu 4. Có thể khẳng định một raw SQL API luôn nguy hiểm không?**
+**Q4. Can a raw SQL API always be declared dangerous?**
 
-**Trả lời:** Không. Một raw query với constant source và bound params có thể an toàn trước SQL injection. Cần xác định input control, query structure, tenant scope và cách driver thực thi.
+**Answer:** No. A raw query with constant source and bound params can be safe against SQL injection. Determine input controllability, query structure, tenant scope, and how the driver executes it.
 
-**Câu 5. Vì sao một query đã parameterize vẫn có thể bị lỗi bảo mật?**
+**Q5. Why can a properly parameterized query still have security bugs?**
 
-**Trả lời:** Nó có thể thiếu authorization/tenant predicate, dùng DB role quá quyền, query rất tốn tài nguyên hoặc trả dữ liệu nhạy cảm. Parameterization chỉ giải quyết data-to-SQL-syntax boundary.
+**Answer:** It may lack authorization/tenant predicates, run under an over-privileged DB role, execute prohibitively expensive queries, or expose sensitive data. Parameterization addresses only the data-to-SQL-syntax boundary.
 
-**Câu 6. ORM và query builder có thể bị dùng sai ở đâu?**
+**Q6. Where can ORMs and query builders be misused?**
 
-**Trả lời:** Raw query/literal API, unsafe interpolation, dynamic order/identifier, custom SQL fragments, stored procedures và configuration khác nhau. Phải kiểm tra chính callsite.
+**Answer:** Raw query/literal APIs, unsafe interpolation, dynamic ordering/identifiers, custom SQL fragments, stored procedures, and varying configs. Inspect the exact callsite.
 
-**Câu 7. JSON parser có chặn NoSQL operator injection không?**
+**Q7. Does a JSON parser prevent NoSQL operator injection?**
 
-**Trả lời:** Không. JSON parser chỉ tạo object/values; nếu chuyển raw object vào DB query API, caller có thể quyết định query structure. Cần typed DTO và server-owned operator mapping.
+**Answer:** No. JSON parsers only construct objects/values; passing raw objects into DB query APIs lets callers dictate query structure. Use typed DTOs and server-owned operator mappings.
 
-**Câu 8. TypeScript interface có validate request JSON không?**
+**Q8. Do TypeScript interfaces validate request JSON?**
 
-**Trả lời:** Không. Static types không tự kiểm tra dữ liệu tại runtime; cần schema validator thực sự với enum, ranges, nested shape, unknown fields và type-coercion policy.
+**Answer:** No. Static types do not check runtime data; you need a real schema validator covering enums, ranges, nested shapes, unknown fields, and type-coercion policies.
 
-**Câu 9. Dùng Python subprocess.run với list arguments có đủ chống mọi command injection không?**
+**Q9. Is Python `subprocess.run` with list arguments enough to prevent all command injection?**
 
-**Trả lời:** Nó tránh để shell diễn giải arguments khi shell=False, nhưng chương trình đích có thể hiểu argument là option, path hoặc script. Cần executable allowlist, program-specific validation, sandbox và budgets.
+**Answer:** It prevents the shell from interpreting arguments when `shell=False`, yet the target executable can still treat arguments as options, paths, or scripts. Executable allowlists, program-specific validation, sandboxes, and budgets are needed.
 
-**Câu 10. Khi nào ProcessBuilder vẫn có rủi ro dù dùng argument list?**
+**Q10. When does `ProcessBuilder` still pose risk despite using an argument list?**
 
-**Trả lời:** Nếu executable là shell chạy -c với raw user script, hoặc một argument khiến program thực thi chức năng ngoài allowlist, ví dụ option/filename được diễn giải sai.
+**Answer:** When the executable is a shell running `-c` with a raw user script, or an argument makes the program perform out-of-allowlist operations, such as misinterpreted options/filenames.
 
-**Câu 11. Vì sao escape LDAP filter value khác escape DN value?**
+**Q11. Why does escaping LDAP filter values differ from escaping DN values?**
 
-**Trả lời:** Search filter grammar và DN syntax có quy tắc khác nhau. Dùng helper phù hợp context; ngoài escaping vẫn cần base DN/attribute allowlist, scope và bind rights.
+**Answer:** Search filter grammar and DN syntax have distinct rules. Use the helper matching the exact context; beyond escaping, base DN/attribute allowlists, scope, and bind rights remain necessary.
 
-**Câu 12. Khi review XPath, cách xử lý values ưu tiên là gì?**
+**Q12. When reviewing XPath, what is the preferred way to handle values?**
 
-**Trả lời:** Dùng variable binding hoặc typed API thay vì nối text vào XPath expression. Selector/function/namespace structure nên được chọn từ trusted expressions.
+**Answer:** Use variable binding or typed APIs rather than concatenating text into XPath expressions. Selectors/functions/namespaces should come from trusted expressions.
 
-**Câu 13. Jinja2 autoescape có ngăn template injection không?**
+**Q13. Does Jinja2 autoescape prevent template injection?**
 
-**Trả lời:** Không. Autoescape chủ yếu bảo vệ một số HTML output contexts. SSTI xuất hiện khi untrusted text được compile/evaluate làm template source hoặc được cấp helper/capability quá rộng.
+**Answer:** No. Autoescape primarily protects certain HTML output contexts. SSTI arises when untrusted text is compiled/evaluated as template source or given overly broad helpers/capabilities.
 
-**Câu 14. Một template editor có hợp lệ khi compile source do tenant user nhập không?**
+**Q14. When can a template editor validly compile source entered by tenant users?**
 
-**Trả lời:** Có thể, nếu tính năng được cấp quyền rõ, dùng restricted grammar/sandbox, versioned publish, helper allowlist, resource budgets, tenant isolation và quyền runtime tối thiểu.
+**Answer:** When the feature is explicitly authorized and uses a restricted grammar/sandbox, versioned publishing, helper allowlists, resource budgets, tenant isolation, and least-privilege runtime rights.
 
-**Câu 15. Vì sao một “safe string” marker không chứng minh HTML an toàn?**
+**Q15. Why does a “safe string” marker not prove HTML is safe?**
 
-**Trả lời:** Nó thường chỉ thông báo renderer không escape string nữa. Nếu string chưa sanitize theo policy, nội dung chưa tin có thể được parse thành markup hoặc script.
+**Answer:** It usually only tells the renderer not to escape the string again. If the string has not passed a policy-compliant sanitizer, untrusted content can still be parsed as markup or scripts.
 
-**Câu 16. Khác biệt giữa textContent và innerHTML khi hiển thị user text?**
+**Q16. What is the difference between `textContent` and `innerHTML` when displaying user text?**
 
-**Trả lời:** textContent đưa data vào text node, không parse markup; innerHTML parse string thành HTML source. Với plain text, ưu tiên textContent/framework text binding.
+**Answer:** `textContent` places data inside a text node without parsing markup; `innerHTML` parses the string as HTML source. For plain text, prefer `textContent`/framework text bindings.
 
-**Câu 17. DOMPurify hoặc một HTML sanitizer có thể bị dùng sai như thế nào?**
+**Q17. How can DOMPurify or an HTML sanitizer be misused?**
 
-**Trả lời:** Custom hooks/allowlists quá rộng, URL schemes chưa kiểm soát, server DOM version không phù hợp, hoặc decode/reparse/concat raw input sau sanitization có thể làm mất bảo vệ.
+**Answer:** Overly permissive custom hooks/allowlists, unchecked URL schemes, unsuitable server DOM versions, or decoding/re-parsing/concatenating raw input post-sanitization can break protections.
 
-**Câu 18. Nếu URL trong href được HTML attribute-escaped, nó đã an toàn chưa?**
+**Q18. If a URL in `href` is HTML-attribute-escaped, is it safe?**
 
-**Trả lời:** Chưa. Attribute escaping bảo vệ cấu trúc HTML; URL scheme, host, redirect destination và quyền mở link vẫn cần chính sách riêng.
+**Answer:** Not yet. Attribute escaping protects HTML structure; URL schemes, hosts, redirect targets, and link-opening permissions still require separate policies.
 
-**Câu 19. Vì sao JSON.stringify không tự đủ khi nhúng JSON vào HTML script source?**
+**Q19. Why is `JSON.stringify` alone insufficient when embedding JSON in HTML script source?**
 
-**Trả lời:** HTML parser xác định script boundaries trước khi JavaScript xử lý nội dung. Cần HTML-script-safe serialization hoặc đưa state qua JSON API riêng.
+**Answer:** The HTML parser determines script boundaries before JavaScript processes the contents. Use HTML-script-safe serialization or serve state via a separate JSON API.
 
-**Câu 20. Một XML parser method parse() có mặc định chống XXE không?**
+**Q20. Does an XML parser's `parse()` method prevent XXE by default?**
 
-**Trả lời:** Không được giả định. Cần kiểm tra factory/configuration thực, DTD/entities/external resource features, limits và test resolver/network side effects theo version.
+**Answer:** Never assume so. Check actual factory/configuration, DTD/entity/external-resource features, limits, and test resolver/network side effects per version.
 
-**Câu 21. setExpandEntityReferences(false) có một mình đủ bảo vệ XML parser không?**
+**Q21. Is `setExpandEntityReferences(false)` sufficient alone to protect an XML parser?**
 
-**Trả lời:** Không. Cần reject/restrict DTD và external entities theo threat model, harden đúng parser implementation và resource budgets.
+**Answer:** No. Reject/restrict DTDs and external entities per threat model, harden the exact parser implementation, and enforce resource budgets.
 
-**Câu 22. Vì sao không nên pickle.loads dữ liệu từ request chưa tin?**
+**Q22. Why should you not call `pickle.loads` on untrusted request data?**
 
-**Trả lời:** Pickle là cơ chế serialization có khả năng thực hiện object construction không phù hợp untrusted input; dùng data-only format và known schema/types.
+**Answer:** Pickle is a serialization mechanism capable of executing object construction unsuitable for untrusted input; use data-only formats and known schemas/types.
 
-**Câu 23. YAML safe_load có tự giải quyết mọi rủi ro của YAML không?**
+**Q23. Does YAML `safe_load` solve all YAML risks?**
 
-**Trả lời:** Không. Nó hạn chế unsafe object construction, nhưng size/depth/alias expansion, duplicate keys, schema validation và quyền downstream vẫn cần kiểm soát.
+**Answer:** No. It restricts unsafe object construction, yet size/depth/alias expansion, duplicate keys, schema validation, and downstream privileges still need controls.
 
-**Câu 24. Một HTTP client gọi HTTPS có tự ngăn SSRF không?**
+**Q24. Does an HTTP client calling HTTPS automatically prevent SSRF?**
 
-**Trả lời:** Không. HTTPS không giới hạn đích. Cần scheme/host/redirect/connected-IP/network policy, response budgets và kiểm soát headers/credentials.
+**Answer:** No. HTTPS does not restrict destinations. Scheme/host/redirect/connected-IP/network policies, response budgets, and header/credential controls are still needed.
 
-**Câu 25. Một SDK AI cung cấp structured tool calls có làm mọi tool call an toàn không?**
+**Q25. Does an AI SDK offering structured tool calls make every tool call safe?**
 
-**Trả lời:** Không. Model proposals phải qua runtime schema, independent authorization, tenant scoping, capability restrictions và approval khi cần; untrusted prompt/tool content không cấp quyền.
+**Answer:** No. Model proposals must pass runtime schemas, independent authorization, tenant scoping, capability restrictions, and approvals when needed; untrusted prompt/tool content grants no authority.
 
-**Câu 26. Vì sao dependency scan PASS chưa đủ để kết luận safe library usage?**
+**Q26. Why is a passing dependency scan insufficient to conclude safe library usage?**
 
-**Trả lời:** Scan chủ yếu nhìn advisories/package versions. App-level misuse như raw SQL concatenation, innerHTML hoặc missing authz có thể tồn tại dù mọi packages đều mới.
+**Answer:** Scans focus primarily on advisories/package versions. Application-level misuse such as raw SQL concatenation, `innerHTML`, or missing authz can exist even with up-to-date packages.
 
-**Câu 27. Khi nâng library, reviewer nên xác minh điều gì?**
+**Q27. When upgrading a library, what should reviewers verify?**
 
-**Trả lời:** API contract/default flags, runtime configuration, transitive dependencies, advisories, unsafe modes, plugin hooks và regression tests trên đúng target version.
+**Answer:** API contracts/default flags, runtime config, transitive dependencies, advisories, unsafe modes, plugin hooks, and regression tests on the exact target version.
 
-**Câu 28. Một SAST finding trên từ “exec” có phải bug chắc chắn không?**
+**Q28. Is a SAST finding on the word `exec` definitely a bug?**
 
-**Trả lời:** Không. Cần xác minh method/overload, source reachability và shell behavior. Nhưng finding cũng không nên bị bỏ qua chỉ vì một wrapper có tên safe.
+**Answer:** No. Verify the method/overload, source reachability, and shell behavior. Equally, never dismiss a finding solely because a wrapper carries a safe-sounding name.
 
-**Câu 29. Vì sao test chỉ assert HTTP status là không đủ?**
+**Q29. Why is asserting only HTTP status in tests insufficient?**
 
-**Trả lời:** Request có thể làm DB write, process call, render/template side effect hoặc rò tenant data trước khi trả 4xx/500. Cần spy/fake sink và before-after assertions.
+**Answer:** A request may already have written to the DB, spawned a process, rendered/compiled a template, or leaked tenant data before returning 4xx/500. Use sink spies/fakes and before-after state assertions.
 
-**Câu 30. Nguyên tắc tổng quát khi kiểm tra thư viện có chống injection hay không?**
+**Q30. What is the general rule when checking whether a library prevents injection?**
 
-**Trả lời:** Xác định chính xác interpreter và trust boundary; dùng API bind/typed/value-safe thay vì raw source; allowlist cấu trúc; validate semantic input; enforce authorization, least privilege và budgets; encode output theo sink; kiểm tra version/config/plugins; đo side effects và có regression tests.
+**Answer:** Pinpoint the exact interpreter and trust boundary; use bind/typed/value-safe APIs instead of raw sources; allowlist structures; validate semantic inputs; enforce authorization, least privilege, and budgets; encode outputs per sink; check versions/configs/plugins; measure side effects; and maintain regression tests.
 
-## Kết luận
+## Conclusion
 
-**Check safe library usage là kiểm tra hợp đồng bảo mật của từng lời gọi thư viện trong đường đi thực tế của dữ liệu**, không phải kiểm tra xem repository có import “thư viện an toàn” nào. Tại mỗi boundary, reviewer phải biết một chuỗi là **giá trị dữ liệu** hay **SQL/NoSQL query structure, shell argument, XPath expression, template source, HTML markup, URL destination hoặc AI tool instruction**. Nếu data chưa tin đi vào vị trí syntax, một helper khác tên “escape” hoặc một flag “safe” thường không giải quyết đúng nguyên nhân.
+**Check safe library usage means verifying the security contract of every library call along the actual data path**, not merely checking whether the repository imports a “safe library”. At every boundary, reviewers must know whether a string is **a data value** or **SQL/NoSQL query structure, shell argument, XPath expression, template source, HTML markup, URL destination, or AI tool instruction**. If untrusted data enters a syntax position, another helper named “escape” or a “safe” flag rarely addresses the true root cause.
 
-Cách review hiệu quả kết hợp **typed schema, parameter binding, structural allowlists, trusted template provenance, DOM text sinks, parser hardening, URL/network policies, least privilege và tenant authorization**. Nó còn phải đánh giá runtime configuration, version, transitive dependency và custom hooks; một default tốt có thể bị vô hiệu hóa bởi một API overload hoặc một plugin.
+Effective reviews combine **typed schemas, parameter binding, structural allowlists, trusted template provenance, DOM text sinks, parser hardening, URL/network policies, least privilege, and tenant authorization**. They also evaluate runtime configuration, versions, transitive dependencies, and custom hooks; strong defaults can be nullified by a single overload or plugin.
 
-Cuối cùng, **một finding tốt có thể kiểm chứng bằng hành vi**: valid input vẫn hoạt động; invalid hoặc unauthorized input bị từ chối; query/process/template/HTTP APIs nhận cấu trúc đã kiểm soát; output không được diễn giải như code; không có side effects trái phép hoặc leak qua errors/logs. Khi phát hiện lỗi, hãy sửa **root cause ở trust boundary**, lưu minimal regression case và kiểm thử lại cùng lớp hành vi sau dependency upgrades — đó là cách sử dụng thư viện an toàn trở thành một bảo đảm vận hành được duy trì, thay vì một giả định dựa trên tên thư viện.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+Finally, **a strong finding is verifiable through behavior**: valid inputs work; invalid or unauthorized inputs are rejected; query/process/template/HTTP APIs receive controlled structures; outputs are never interpreted as code; and there are zero unauthorized side effects or leaks through errors/logs. When defects are found, fix the **root cause at the trust boundary**, preserve minimal regression cases, and re-test the same behavioral class after dependency upgrades—making safe library usage an actively maintained operational guarantee rather than an assumption based on a library's reputation.

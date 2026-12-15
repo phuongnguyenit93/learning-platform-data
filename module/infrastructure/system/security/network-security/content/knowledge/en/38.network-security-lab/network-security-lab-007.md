@@ -1,90 +1,90 @@
-# Thiết lập DNS logging và flow logging
+# Setting Up DNS Logging and Flow Logging
 
-## 1. Bối cảnh của dự án thực hành
+## 1. Context of the Lab Project
 
-Trong vận hành bảo mật mạng, **DNS logging** giúp trả lời máy khách đã hỏi tên miền nào, nhận phản hồi ra sao và thông qua resolver nào. **Flow logging** giúp mô tả những luồng kết nối giữa các địa chỉ, cổng, giao thức, thời điểm và lượng dữ liệu quan sát được. Khi kết hợp hai nguồn này với thông tin tài sản, firewall, VPN hoặc IDS/IPS, nhóm bảo mật có thêm căn cứ để điều tra truy cập bất thường, phát hiện đường liên lạc ngoài chính sách và xác minh hiệu lực các lớp phòng vệ.
+In network security operations, **DNS logging** helps answer which domain a client queried, what answer it received, and through which resolver. **Flow logging** describes observed connections across addresses, ports, protocols, timestamps, and data volumes. Combining these two sources with asset inventory, firewalls, VPNs, or IDS/IPS gives security teams stronger evidence to investigate anomalous access, detect out-of-policy communication paths, and verify defensive layers.
 
-Tuy nhiên, hai nhóm log **không thay thế cho nhau**: một truy vấn DNS không bảo đảm sau đó có kết nối; một flow TCP không chứng minh ứng dụng đã dùng DNS; và một dòng `conn_state` trong công cụ phân tích không luôn là quyết định allow/deny của firewall.
+However, the two log families **do not replace each other**: a DNS query does not guarantee a subsequent connection; a TCP flow does not prove the app used DNS; and a `conn_state` field in an analyzer is not always a firewall allow/deny verdict.
 
-Bài thuộc chương **Dự án thực hành bảo mật mạng** trong module `SECURITY_NETWORK_SECURITY`. Các lớp phòng vệ liên quan gồm DNS security, phân đoạn mạng, firewall, VPN, IDS/IPS, mạng không dây và cloud. Bài thực hành tạo dữ liệu mẫu trong môi trường **cô lập trên chính máy lab** để học cách thu thập, kiểm chứng, đối chiếu và bảo vệ log; không thực hiện khám phá hay quét các mạng không được cấp phép.
+This lesson belongs to the **Network Security Lab Project** chapter in the `SECURITY_NETWORK_SECURITY` module. Related defense layers include DNS security, network segmentation, firewalls, VPN, IDS/IPS, wireless networks, and cloud. The exercise generates sample data in an **isolated environment on the lab host itself** to practice collecting, verifying, correlating, and protecting logs; it performs no discovery or scanning of unauthorized networks.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau khi thực hành, người học có thể:
+After completing the exercise, learners can:
 
-1. Giải thích được dữ liệu mà DNS query log và flow log cung cấp, cũng như các giới hạn của chúng.
-2. Dựng resolver DNS dành riêng cho lab và bật ghi nhận truy vấn.
-3. Thu packet capture giới hạn trên loopback, chuyển thành connection/flow metadata để phân tích.
-4. Tạo test traffic có mã nhận diện, đối chiếu timestamp, máy nguồn, IP đích, cổng và giao thức.
-5. Phân biệt tình huống thiếu event, mất gói, parser lỗi, DNS cache, NAT, DoH/DoT và kết quả không xác định.
-6. Xây checklist nghiệm thu, chính sách lưu giữ, cảnh báo và quy trình vận hành cho logging thực tế.
+1. Explain what data DNS query logs and flow logs provide, along with their limitations.
+2. Stand up a lab-dedicated DNS resolver and enable query logging.
+3. Capture bounded packets on loopback and convert them into connection/flow metadata for analysis.
+4. Generate tagged test traffic and correlate timestamps, source hosts, destination IPs, ports, and protocols.
+5. Distinguish missing events, packet drops, parser failures, DNS caching, NAT, DoH/DoT, and inconclusive outcomes.
+6. Build an acceptance checklist, retention policy, alerting, and operational procedures for real logging.
 
-## 2. Phân biệt DNS log, flow log và packet capture
+## 2. Distinguishing DNS Logs, Flow Logs, and Packet Captures
 
-| Nguồn | Dữ liệu điển hình | Câu hỏi giải đáp | Điều **không** thể khẳng định chỉ bằng nguồn đó |
+| Source | Typical Data | Questions Answered | What It **Cannot** Prove Alone |
 | --- | --- | --- | --- |
-| **DNS query log** | Client/resolver IP, query name, loại bản ghi, thời gian, answer, rcode nếu có | Có truy vấn `app.lab.test` không? Resolver trả lời gì? | Không chứng minh kết nối ứng dụng đã xảy ra |
-| **Flow/connection log** | Source/destination IP và port, protocol, start time, duration, bytes, state | Host nào có trao đổi hoặc thử kết nối với endpoint nào? | Không tự cho biết domain được người dùng nhập hoặc HTTP URL |
-| **Firewall decision log** | Rule ID, action allow/deny, source/destination, zone, timestamp | Rule nào cho phép hoặc chặn lưu lượng? | Không thay thế được log phân giải DNS |
-| **Packet capture (PCAP)** | Header và, khi không mã hóa, có thể cả payload | Có thể tái phân tích lưu lượng quan sát tại điểm thu | Không bao phủ lưu lượng đi qua tuyến khác; có nguy cơ lưu dữ liệu nhạy cảm |
-| **IDS/IPS log** | Signature/anomaly, alert, action, sensor ID | Có tín hiệu bất thường hoặc sự kiện bảo mật không? | Không bảo đảm quan sát mọi kết nối hoặc chính xác nguyên nhân gốc |
+| **DNS query log** | Client/resolver IP, query name, record type, time, answer, rcode if logged | Was `app.lab.test` queried? What did the resolver reply? | Does not prove an application connection occurred |
+| **Flow/connection log** | Source/destination IP and port, protocol, start time, duration, bytes, state | Which host communicated with or attempted which endpoint? | Does not automatically reveal the domain typed or HTTP URL |
+| **Firewall decision log** | Rule ID, allow/deny action, source/destination, zone, timestamp | Which rule permitted or blocked traffic? | Cannot replace DNS resolution logs |
+| **Packet capture (PCAP)** | Headers and, if unencrypted, potentially payload | Allows re-analyzing traffic observed at the capture point | Does not cover traffic taking other paths; risks storing sensitive data |
+| **IDS/IPS log** | Signature/anomaly, alert, action, sensor ID | Was an anomalous signature or security event triggered? | Does not guarantee visibility of every connection or exact root cause |
 
-**Flow** thường được mô hình hóa bởi tập thuộc tính `(src_ip, src_port, dst_ip, dst_port, protocol)`, kèm thời gian và dữ liệu thống kê. Tuy nhiên cách exporter gom các packet thành bản ghi flow, thời gian timeout, sampling và hướng lưu lượng khác nhau theo NetFlow/IPFIX, sFlow, Zeek, VPC Flow Logs và sản phẩm cloud. Không coi các định dạng là đồng nhất.
+A **Flow** is commonly modeled by the tuple `(src_ip, src_port, dst_ip, dst_port, protocol)`, plus timing and statistical counters. However, how exporters aggregate packets into flow records, timeouts, sampling, and directionality vary across NetFlow/IPFIX, sFlow, Zeek, VPC Flow Logs, and cloud products. Never assume formats are identical.
 
-**DNS** là giao thức phân giải tên; một truy vấn có thể là A, AAAA, CNAME, TXT hoặc loại khác, có thể trả lời từ cache, trả lời lỗi, hoặc được chuyển tiếp. DNS log trên resolver chỉ nhìn thấy những truy vấn **thực sự tới resolver đó**. DoH/DoT sử dụng kênh mã hóa và client dùng resolver bên ngoài có thể không xuất hiện trong log DNS truyền thống tại resolver nội bộ.
+**DNS** is a name-resolution protocol; queries may be A, AAAA, CNAME, TXT, or other types, answered from cache, returned with errors, or forwarded. DNS logs on a resolver see only queries **that actually reach that resolver**. DoH/DoT uses encrypted transport, and clients using external resolvers may never appear in traditional internal resolver logs.
 
-## 3. Phạm vi, kiến trúc lab và điều kiện an toàn
+## 3. Scope, Lab Architecture, and Safety Conditions
 
-### 3.1. Kiến trúc đề xuất
+### 3.1. Proposed Architecture
 
-Lab sử dụng **một máy Linux/VM riêng**, với ba tiến trình chạy trên loopback `127.0.0.1`:
+The lab uses **a single dedicated Linux host/VM**, with three processes running on loopback `127.0.0.1`:
 
-- DNS resolver thử nghiệm: `dnsmasq` nghe cổng UDP/TCP `1053`.
-- HTTP server thử nghiệm: Python standard library nghe TCP `8080`.
-- Bộ thu dữ liệu: `tcpdump` trên interface `lo`, chỉ lấy lưu lượng cổng `1053` và `8080`; sau đó dùng **Zeek offline** để tạo `conn.log`.
+- Test DNS resolver: `dnsmasq` listening on UDP/TCP port `1053`.
+- Test HTTP server: Python standard library listening on TCP `8080`.
+- Collectors: `tcpdump` on interface `lo`, capturing only ports `1053` and `8080`; then **Zeek offline** to generate `conn.log`.
 
 ```mermaid
 flowchart TD
-    A["dig: truy vấn app.lab.test"] -->|127.0.0.1:1053| B["dnsmasq trên loopback"]
+    A["dig: query app.lab.test"] -->|127.0.0.1:1053| B["dnsmasq on loopback"]
     B --> C["DNS query log"]
     D["curl: HTTP test"] -->|127.0.0.1:8080| E["Python HTTP server"]
-    A -. "Packet trên lo" .-> F["tcpdump: PCAP giới hạn"]
-    D -. "Packet trên lo" .-> F
+    A -. "Packets on lo" .-> F["tcpdump: bounded PCAP"]
+    D -. "Packets on lo" .-> F
     F --> G["Zeek -r: conn.log"]
-    C --> H["Đối chiếu event và thời điểm"]
+    C --> H["Correlate events and timestamps"]
     G --> H
-    H --> I["Báo cáo kết quả và hạn chế quan sát"]
+    H --> I["Report findings and visibility limits"]
 ```
 
-**Lưu ý kiến trúc:** `curl --resolve` trong lab sẽ **chỉ định IP đích trực tiếp**, không gửi DNS query qua dnsmasq. Truy vấn `dig` là bước độc lập để tạo DNS evidence. Vì vậy mối liên hệ giữa hai log là **quan hệ được thiết kế trong kịch bản thử nghiệm**, không phải chứng cứ chắc chắn HTTP request đã dùng kết quả DNS.
+**Architecture note:** `curl --resolve` in this lab **specifies the target IP directly** without sending DNS queries through dnsmasq. The `dig` queries are an independent step to generate DNS evidence. Therefore, the link between the two logs is **a designed test-scenario correlation**, not hard proof that the HTTP request used the DNS output.
 
-### 3.2. Tài nguyên và phần mềm
+### 3.2. Resources and Software
 
-| Thành phần | Mục đích | Yêu cầu |
+| Component | Purpose | Requirement |
 | --- | --- | --- |
-| Linux VM hoặc máy thử nghiệm | Cách ly dữ liệu, chạy các tiến trình lab | Có loopback, shell và quyền cài gói theo chính sách |
-| `dnsmasq` | Resolver tối giản có query logging | Cấu hình bind địa chỉ/cổng riêng |
-| `dig` (gói `dnsutils` hoặc `bind-utils` tùy distro) | Sinh truy vấn DNS có thể kiểm soát | Có hỗ trợ chỉ định server và port |
-| Python 3 | HTTP server và phân tích JSON ngoại tuyến | Không cần thư viện Python bên thứ ba cho server |
-| `curl` | Tạo HTTP request tới dịch vụ lab | Hỗ trợ `--resolve` |
-| `tcpdump` | Thu gói trên loopback, ghi PCAP | Quyền capture theo cấu hình hệ điều hành |
-| **Zeek** | Phân tích PCAP thành connection metadata | Được cài theo repository phù hợp với hệ điều hành |
-| Trình xem log/JSON | Quan sát và đối soát kết quả | `less`, `grep`, `jq` (tùy chọn) |
+| Linux VM or test host | Isolates data and runs lab processes | Has loopback, shell, and policy-compliant package permissions |
+| `dnsmasq` | Minimal resolver with query logging | Configured to bind only dedicated address/port |
+| `dig` (`dnsutils` or `bind-utils` package by distro) | Generates controlled DNS queries | Supports specifying server and port |
+| Python 3 | HTTP server and offline JSON correlation | No third-party Python packages needed for server |
+| `curl` | Sends HTTP requests to lab service | Supports `--resolve` |
+| `tcpdump` | Captures loopback packets and writes PCAP | Capture permissions per OS configuration |
+| **Zeek** | Parses PCAP into connection metadata | Installed from OS-appropriate repository |
+| Log/JSON viewer | Inspects and reconciles outputs | `less`, `grep`, `jq` (optional) |
 
-Không bắt buộc chạy Zeek trực tiếp trên hệ thống production. Có thể phân tích PCAP trên máy phân tích riêng được cho phép. Tên gói và cách cài Zeek khác nhau theo bản phân phối; kiểm tra hướng dẫn của nền tảng trước khi cài, không suy ra một câu lệnh cài đặt duy nhất phù hợp với mọi máy.
+Zeek does not need to run directly on production systems. PCAPs may be analyzed on an authorized separate analysis host. Package names and installation steps for Zeek vary across distributions; verify platform guidance rather than assuming one command fits every machine.
 
-### 3.3. Ràng buộc cần kiểm tra trước khi bắt đầu
+### 3.3. Constraints to Check Before Starting
 
-1. Có quyền hợp lệ trên **máy lab của mình**; chỉ dùng `127.0.0.1` và tên miền dành cho kiểm thử `lab.test`.
-2. Không ghi vào hoặc sửa DNS resolver mặc định của hệ thống, `/etc/resolv.conf` hay chính sách DNS doanh nghiệp.
-3. Không capture interface vật lý hoặc môi trường bên ngoài phạm vi đã duyệt.
-4. Không thu payload/secret hoặc log người dùng thật; chỉ tạo request mẫu và file dữ liệu thử nghiệm.
-5. Dừng tiến trình khi xong, giới hạn thời gian/dung lượng PCAP và bảo vệ quyền đọc log.
-6. Nếu cổng đã có dịch vụ hoặc thiếu quyền, dừng để chỉnh lab chứ không tắt dịch vụ quan trọng đang chạy.
+1. Valid authorization on **your own lab host**; use only `127.0.0.1` and test-reserved domain `lab.test`.
+2. Never overwrite or alter the system's default DNS resolver, `/etc/resolv.conf`, or corporate DNS policy.
+3. Never capture physical interfaces or environments outside approved scope.
+4. Never collect real payloads/secrets or production user logs; generate only sample requests and test files.
+5. Stop processes when finished, bound PCAP duration/size, and restrict log read permissions.
+6. If ports are busy or permissions lacking, stop to adjust the lab rather than shutting down important running services.
 
-## 4. Bước 1 — Chuẩn bị workspace lab
+## 4. Step 1 — Prepare the Lab Workspace
 
-Trong máy Linux/VM đã được phê duyệt, tạo thư mục riêng:
+On the approved Linux host/VM, create a dedicated directory:
 
 ```bash
 mkdir -p "$HOME/netsec-lab-007/www"
@@ -92,42 +92,42 @@ printf 'Hello from isolated network-security lab\n' \
   > "$HOME/netsec-lab-007/www/index.html"
 ```
 
-Chọn một khoảng thời gian thử ngắn, ghi timezone và ghi lại thời điểm bắt đầu. Lab chỉ cần sử dụng cổng cao `1053` và `8080` để tránh thay đổi dịch vụ DNS port 53 của máy.
+Choose a short test window, note the timezone, and record the start time. The lab uses high ports `1053` and `8080` to avoid altering the host's port-53 DNS service.
 
-Kiểm tra trước xem các cổng có đang được sử dụng không:
+Check beforehand whether the ports are already in use:
 
 ```bash
 ss -lntup | grep -E ':(1053|8080)\b' || true
 ```
 
-Nếu có tiến trình đang dùng cổng, không cố chiếm quyền; đổi sang cổng khác trong toàn bộ ví dụ hoặc dùng VM riêng.
+If a process holds either port, do not try to kill it; switch to unused ports consistently across the entire exercise or use a clean VM.
 
-## 5. Bước 2 — Bật DNS query logging với dnsmasq
+## 5. Step 2 — Enable DNS Query Logging with dnsmasq
 
-### 5.1. Cấu hình DNS dành riêng cho loopback
+### 5.1. Loopback-Only DNS Configuration
 
-Tạo file `$HOME/netsec-lab-007/dnsmasq.conf`:
+Create `$HOME/netsec-lab-007/dnsmasq.conf`:
 
 ```ini
-# Chỉ dành cho lab: không nhận truy vấn từ mạng bên ngoài.
+# Lab only: do not accept queries from external networks.
 port=1053
 listen-address=127.0.0.1
 bind-interfaces
 
-# Không truy vấn upstream DNS và không đọc /etc/hosts.
+# Do not forward to upstream DNS and do not read /etc/hosts.
 no-resolv
 no-hosts
 
-# Vùng DNS giả lập; không forward những tên .lab.test.
+# Simulated DNS zone; never forward .lab.test names.
 local=/lab.test/
 address=/app.lab.test/127.0.0.1
 
-# Ghi các truy vấn vào stderr để terminal có thể lưu lại.
+# Log queries to stderr so the terminal can capture them.
 log-queries=extra
 log-facility=-
 ```
 
-Để tạo file bằng terminal, có thể dùng heredoc trên Linux:
+To create the file via terminal, use a heredoc on Linux:
 
 ```bash
 cat > "$HOME/netsec-lab-007/dnsmasq.conf" <<'CONF'
@@ -143,11 +143,11 @@ log-facility=-
 CONF
 ```
 
-**Giải thích:** tên `app.lab.test` trả về A record trỏ `127.0.0.1`. Tên `missing.lab.test` không có trong vùng local và dự kiến không có bản ghi; vì `no-resolv` và `local` nên không chuyển truy vấn ra Internet. Tùy phiên bản và cấu hình, định dạng log và các trường có thể khác. Không biến ví dụ này thành resolver dùng chung trên mạng.
+**Explanation:** `app.lab.test` returns an A record pointing to `127.0.0.1`. `missing.lab.test` is absent from the local zone and expected to have no record; because of `no-resolv` and `local`, queries are not forwarded to the Internet. Depending on version and config, log formats and fields may vary. Never turn this example into a shared network resolver.
 
-### 5.2. Chạy resolver và giữ nhật ký
+### 5.2. Run the Resolver and Save Logs
 
-Tại **terminal A**:
+In **terminal A**:
 
 ```bash
 dnsmasq --no-daemon \
@@ -155,13 +155,13 @@ dnsmasq --no-daemon \
   2>&1 | tee "$HOME/netsec-lab-007/dns.log"
 ```
 
-Tham số `--no-daemon` giữ dnsmasq ở foreground; `tee` lưu dòng log và hiển thị để quan sát. Tùy nền tảng, tiến trình có thể cần tài khoản/quyền chạy phù hợp; dùng máy lab có phân quyền hợp lệ, không tự cấp đặc quyền không cần thiết.
+`--no-daemon` keeps dnsmasq in the foreground; `tee` saves log lines while displaying them. Depending on platform, the process may require an appropriate account/privilege; use a properly authorized lab machine rather than granting unnecessary broad privileges.
 
-Nếu khởi động thất bại do cổng đang được sử dụng, quyền ghi hoặc cấu hình sai, xem thông báo trên terminal và điều chỉnh trước khi tiếp tục. Không chạy thêm một DNS daemon với quyền rộng chỉ để vượt lỗi.
+If startup fails due to a busy port, write permissions, or syntax errors, read the terminal message and fix before continuing. Never run a second DNS daemon with broad privileges just to work around an error.
 
-### 5.3. Sinh các truy vấn DNS kiểm soát
+### 5.3. Generate Controlled DNS Queries
 
-Tại **terminal D**, sau khi dnsmasq chạy:
+In **terminal D**, once dnsmasq is running:
 
 ```bash
 dig @127.0.0.1 -p 1053 app.lab.test A \
@@ -174,17 +174,17 @@ dig @127.0.0.1 -p 1053 app.lab.test AAAA \
   +tries=1 +time=2 +noall +comments +answer
 ```
 
-Quan sát `dns.log` tại terminal A hoặc đọc lại sau bài. Các sự kiện cần phân biệt:
+Observe `dns.log` in terminal A or read it afterward. Events to distinguish:
 
-- Truy vấn `A` tới `app.lab.test`: dự kiến được trả `127.0.0.1`.
-- Truy vấn `A` tới `missing.lab.test`: dự kiến không tìm thấy bản ghi trong vùng lab.
-- Truy vấn `AAAA` tới tên chỉ có A record: không có địa chỉ IPv6 tương ứng; phải phân biệt **NODATA** với **NXDOMAIN** theo phản hồi thực tế.
+- `A` query for `app.lab.test`: expected to return `127.0.0.1`.
+- `A` query for `missing.lab.test`: expected to find no record in the lab zone.
+- `AAAA` query for a name with only an A record: no IPv6 address exists; distinguish **NODATA** from **NXDOMAIN** based on the actual response.
 
-**Không kết luận trạng thái chỉ từ một chuỗi log:** hãy đối chiếu `dig` và query log, vì hệ thống DNS có các dạng trả lời như NOERROR có answer, NOERROR không có answer, NXDOMAIN, SERVFAIL hoặc timeout. Nếu cần đo rcode chính xác, dùng output `dig +noall +comments` hoặc công cụ kiểm tra DNS tương đương.
+**Do not conclude status from a single log string alone:** cross-check `dig` and the query log, since DNS replies include NOERROR with answer, NOERROR without answer, NXDOMAIN, SERVFAIL, or timeout. To verify the exact rcode, inspect `dig +noall +comments` or an equivalent DNS diagnostic tool.
 
-## 6. Bước 3 — Tạo dịch vụ và luồng HTTP thử nghiệm
+## 6. Step 3 — Create the Test Service and HTTP Flow
 
-Tại **terminal B**, chạy một HTTP server chỉ nghe trên loopback:
+In **terminal B**, start an HTTP server listening only on loopback:
 
 ```bash
 python3 -m http.server 8080 \
@@ -192,14 +192,14 @@ python3 -m http.server 8080 \
   --directory "$HOME/netsec-lab-007/www"
 ```
 
-Tại terminal D, kiểm tra thử:
+In terminal D, test connectivity:
 
 ```bash
 curl --noproxy '*' --max-time 3 -I \
   http://127.0.0.1:8080/
 ```
 
-Sau đó dùng hostname giả lập nhưng chỉ định IP đã biết:
+Then use the simulated hostname while specifying the known IP:
 
 ```bash
 curl --noproxy '*' --max-time 3 \
@@ -207,15 +207,15 @@ curl --noproxy '*' --max-time 3 \
   http://app.lab.test:8080/
 ```
 
-`--resolve` giúp tạo request có Host header phù hợp nhưng **bỏ qua bước phân giải DNS của curl**. Mục đích ở đây là phát sinh flow TCP tới endpoint đã chỉ định, còn bằng chứng DNS đến từ lệnh `dig` độc lập.
+`--resolve` sends a request with the matching Host header while **skipping curl's DNS resolution**. The goal here is generating a TCP flow to the specified endpoint, while DNS evidence comes from the independent `dig` commands.
 
-Trong lab đơn máy, cả source và destination IP có thể là `127.0.0.1`. Đây là đặc điểm của loopback, không phải mẫu kiến trúc thực tế của mạng nhiều host. Khi mở rộng sang hai VM đã được phê duyệt, mới có địa chỉ nguồn và đích khác nhau; không tự mở rộng capture ra mạng thật.
+In a single-host lab, both source and destination IPs may be `127.0.0.1`. This is a property of loopback, not a real multi-host architecture model. Only when scaling to two approved VMs do source and destination addresses differ; never expand captures onto real networks unapproved.
 
-## 7. Bước 4 — Thu packet trong phạm vi tối thiểu
+## 7. Step 4 — Capture Packets with Minimal Scope
 
-### 7.1. Bắt đầu capture trước các lệnh tạo traffic
+### 7.1. Start Capture Before Generating Traffic
 
-Tại **terminal C** trên máy lab:
+In **terminal C** on the lab host:
 
 ```bash
 sudo tcpdump -i lo -n -s 0 -U \
@@ -223,36 +223,36 @@ sudo tcpdump -i lo -n -s 0 -U \
   '(port 1053 or port 8080)'
 ```
 
-Chỉ thực hiện khi tài khoản được cấp quyền capture trên máy lab. Quyền `sudo` trong ví dụ phụ thuộc chính sách OS; nếu không được cấp, dùng tài khoản/capability được quản trị hợp lệ hoặc chuyển sang PCAP mẫu được duyệt.
+Execute only when the account holds capture authorization on the lab machine. `sudo` depends on OS policy; if unavailable, use an authorized capture capability/account or switch to an approved sample PCAP.
 
-Các lựa chọn có ý nghĩa:
+Flag meanings:
 
-- `-i lo`: chỉ nghe trên interface loopback.
-- `-n`: tránh phân giải IP/port khi hiển thị, không tạo traffic DNS phụ.
-- `-s 0`: capture packet không giới hạn snaplen trong ví dụ; **chỉ phù hợp lab dữ liệu giả**. Trong production cần đánh giá metadata-only và giới hạn payload.
-- `-U`: ghi PCAP theo gói, tiện giám sát trong lab.
-- `-w`: ghi file để phân tích ngoại tuyến.
-- Filter: giới hạn đúng hai cổng `1053` và `8080`.
+- `-i lo`: listen only on the loopback interface.
+- `-n`: avoid IP/port name resolution in output, preventing extra DNS traffic.
+- `-s 0`: unlimited snaplen in this example; **suitable only for synthetic-data labs**. Production requires evaluating metadata-only capture and payload limits.
+- `-U`: packet-buffered PCAP writes for easier monitoring in lab.
+- `-w`: write file for offline analysis.
+- Filter: restricts strictly to ports `1053` and `8080`.
 
-**Trình tự quan trọng:** nếu đã thử `dig` và `curl` trước khi bật capture, hãy lặp lại lệnh ở bước 5 và 6 **sau khi tcpdump bắt đầu**; nếu không, `lab.pcap` có thể không chứa các flow đó.
+**Ordering matters:** if you already ran `dig` and `curl` before starting capture, repeat Steps 5 and 6 **after tcpdump starts**; otherwise `lab.pcap` will miss those flows.
 
-Sau vài truy vấn và HTTP request, dừng `tcpdump` bằng **Ctrl+C**. Không thu vô thời hạn; PCAP có thể chứa payload của HTTP và DNS test dù dữ liệu giả. Chỉ lưu trong thư mục bảo vệ của lab. File PCAP có thể thuộc root hoặc tài khoản capture tùy hệ thống; quản trị quyền đọc file theo chính sách, không tùy tiện làm nó public.
+After a few queries and HTTP requests, stop `tcpdump` with **Ctrl+C**. Never capture indefinitely; PCAPs contain HTTP and DNS test payloads even with synthetic data. Store only in a protected lab folder. Depending on the system, the PCAP file may be owned by root or the capture user; manage read permissions per policy and never expose it publicly.
 
-### 7.2. Kiểm tra PCAP trước khi phân tích
+### 7.2. Verify the PCAP Before Analysis
 
-Nếu được cấp quyền đọc:
+If authorized to read it:
 
 ```bash
 tcpdump -nn -r "$HOME/netsec-lab-007/lab.pcap" -c 20
 ```
 
-Kết quả cần có packet tới `1053` và `8080`. Nếu không có, kiểm tra filter, thời điểm capture, interface loopback, quyền truy cập, việc server có chạy và traffic có thực sự phát sinh. `tcpdump` không tự tạo flow log; nó chỉ lưu packet.
+Output should show packets for `1053` and `8080`. If empty, check filter, capture timing, loopback interface, permissions, whether servers were running, and whether traffic was generated. `tcpdump` does not create flow logs automatically; it only saves packets.
 
-## 8. Bước 5 — Dùng Zeek tạo flow/connection logs từ PCAP
+## 8. Step 5 — Use Zeek to Generate Flow/Connection Logs from PCAP
 
-Zeek là một network security monitor có thể đọc PCAP offline và sinh log theo kết nối. Ở đây sử dụng nó như **bộ chuyển packet thành metadata kết nối**. Một số phiên bản hoặc cấu hình có thể sinh thêm `dns.log` và `http.log`, nhưng **không dựa vào điều đó trong bài**, vì DNS lab chạy trên cổng không chuẩn `1053` và phân tích protocol có thể cần cấu hình thêm. Nguồn DNS query log chuẩn trong bài là `dnsmasq`.
+Zeek is a network security monitor that can read offline PCAPs and emit connection logs. Here we use it as a **packet-to-connection-metadata converter**. Some versions or configs may also generate `dns.log` and `http.log`, yet **do not rely on those here**, because lab DNS uses non-standard port `1053` and protocol analyzers may need extra configuration. The canonical DNS query log source in this lesson is `dnsmasq`.
 
-Tạo thư mục phân tích và chạy:
+Create an analysis directory and run:
 
 ```bash
 mkdir -p "$HOME/netsec-lab-007/zeek"
@@ -260,14 +260,14 @@ cd "$HOME/netsec-lab-007/zeek"
 zeek -r "$HOME/netsec-lab-007/lab.pcap"
 ```
 
-Sau khi Zeek hoàn tất, kiểm tra:
+After Zeek finishes, inspect:
 
 ```bash
 ls -l conn.log
 head -n 15 conn.log
 ```
 
-Thông thường `conn.log` mặc định là **Zeek ASCII TSV** có các dòng `#fields` và `#types`, không phải JSON. Có thể dùng `zeek-cut` để đọc những trường quan trọng:
+Normally `conn.log` defaults to **Zeek ASCII TSV** with `#fields` and `#types` headers rather than JSON. Use `zeek-cut` to extract key fields:
 
 ```bash
 zeek-cut ts uid id.orig_h id.orig_p id.resp_h id.resp_p \
@@ -275,37 +275,37 @@ zeek-cut ts uid id.orig_h id.orig_p id.resp_h id.resp_p \
   < conn.log
 ```
 
-Tên và sự hiện diện trường phụ thuộc phiên bản, định dạng và script Zeek. Khi thiếu `zeek-cut`, có thể xem header `#fields` để xác định vị trí cột hoặc dùng công cụ phân tích phù hợp. Nếu Zeek không được cài sẵn, sử dụng hướng dẫn cài từ nguồn phù hợp với OS lab trước, hoặc phân tích PCAP bằng công cụ khác được phê duyệt. **Không khẳng định flow log được tạo nếu chưa có file thực tế.**
+Exact field names and presence depend on Zeek version, log format, and loaded scripts. If `zeek-cut` is missing, read the `#fields` header to locate columns or use another appropriate parser. If Zeek is not preinstalled, follow OS-appropriate installation instructions first, or analyze the PCAP with another approved tool. **Never claim a flow log was generated without an actual output file.**
 
-### 8.1. Các trường cơ bản trong Zeek conn.log
+### 8.1. Core Fields in Zeek conn.log
 
-| Trường | Ý nghĩa | Cần lưu ý |
+| Field | Meaning | Caveats |
 | --- | --- | --- |
-| `ts` | Thời điểm bắt đầu kết nối theo timestamp của Zeek | Thường là Unix timestamp có phần thập phân |
-| `uid` | Định danh kết nối trong ngữ cảnh log Zeek | Hữu ích khi liên kết với các log Zeek khác |
-| `id.orig_h / id.orig_p` | Địa chỉ và cổng của phía khởi tạo | “Originator” không đồng nghĩa người dùng thật khi có NAT |
-| `id.resp_h / id.resp_p` | Địa chỉ và cổng đầu bên kia | Không tự chứng minh ứng dụng đang lắng nghe hoặc thành công |
-| `proto` | TCP, UDP hoặc protocol khác | Không cho biết loại ứng dụng một cách chắc chắn |
-| `service` | Protocol analyzer nhận diện được, nếu có | Trường trống không có nghĩa traffic vô hại |
-| `duration` | Thời lượng kết nối quan sát được | Có thể thiếu hoặc bị giới hạn do PCAP không đầy đủ |
-| `orig_bytes / resp_bytes` | Số byte payload theo chiều luồng nếu tính được | Không mặc định bằng tổng byte trên dây |
-| `conn_state` | Trạng thái được suy ra từ packet đã thấy | Không thay cho firewall action deny/allow |
+| `ts` | Connection start time per Zeek timestamp | Usually a fractional Unix timestamp |
+| `uid` | Connection identifier within Zeek log context | Useful for joining across other Zeek logs |
+| `id.orig_h / id.orig_p` | Initiator address and port | “Originator” does not equal real user behind NAT |
+| `id.resp_h / id.resp_p` | Responder address and port | Does not prove the application was listening or succeeded |
+| `proto` | TCP, UDP, or other protocol | Does not reliably identify application type |
+| `service` | Recognized protocol analyzer, if any | An empty field does not mean traffic is benign |
+| `duration` | Observed connection duration | May be missing or clipped due to incomplete PCAP |
+| `orig_bytes / resp_bytes` | Payload byte counts per direction if computable | Not equivalent to total wire bytes by default |
+| `conn_state` | State inferred from observed packets | Does not replace firewall allow/deny verdicts |
 
-Ví dụ một kết nối TCP HTTP hoàn tất sẽ tạo bản ghi có phía phản hồi ở cổng `8080`. Một truy vấn UDP tới `1053` có thể tạo bản ghi UDP ở `conn.log`, dù `dns.log` không được sinh do cổng không chuẩn. Kết quả thực tế khác nhau nếu capture thiếu gói, packet bị dropped hoặc service phân tích khác.
+For example, a completed HTTP TCP connection creates a record with responder port `8080`. A UDP query to `1053` can create a UDP record in `conn.log` even if `dns.log` is absent due to the non-standard port. Actual outputs vary if capture missed packets, packets dropped, or service analyzers differ.
 
-### 8.2. Flow log khác với chứng cứ chặn của firewall
+### 8.2. Flow Logs Differ from Firewall Block Evidence
 
-Trong Zeek, một kết nối có `conn_state=S0` thường thể hiện đã thấy SYN nhưng **không thấy SYN-ACK trả lời** trong dữ liệu quan sát. Điều này **không đủ** để kết luận firewall đã chặn: có thể mất gói, timeout, máy đích không nhận hoặc capture không nằm ở điểm đúng. Muốn xác minh deny, cần log quyết định chính sách hoặc bằng chứng độc lập khác.
+In Zeek, a connection with `conn_state=S0` generally indicates a SYN was seen with **no SYN-ACK reply** in the observed data. This **is insufficient** to conclude a firewall blocked it: packets could have dropped, timed out, the target was down, or capture sat at the wrong vantage point. Confirming a deny requires policy decision logs or independent evidence.
 
-Flow log cũng có thể bị **sampling, aggregation hoặc cắt phiên theo timeout** ở sản phẩm khác. Chỉ số byte và số lượng flow từ hai nguồn khác nhau không nên so tuyệt đối khi chưa chuẩn hóa ngữ nghĩa.
+Flow logs can also undergo **sampling, aggregation, or timeout splitting** in other products. Byte counts and flow counts across two different tools should never be compared strictly until semantics are normalized.
 
-## 9. Bước 6 — Chuẩn hóa log để đối chiếu
+## 9. Step 6 — Normalize Logs for Correlation
 
-DNS log từ dnsmasq là chuỗi văn bản theo định dạng riêng, còn Zeek `conn.log` thường là TSV. Một pipeline thực tế cần parser/normalizer biến chúng thành schema có thể tìm kiếm mà vẫn giữ raw event để kiểm chứng.
+dnsmasq DNS logs are custom-formatted text lines, whereas Zeek `conn.log` is typically TSV. A real pipeline needs a parser/normalizer converting them into a searchable schema while preserving raw events for verification.
 
-### 9.1. Mẫu normalized DNS event
+### 9.1. Sample Normalized DNS Event
 
-Đây là **JSON minh họa sau khi parser xử lý**, không phải output trực tiếp từ dnsmasq:
+This is **illustrative post-parser JSON**, not raw output directly from dnsmasq:
 
 ```json
 {
@@ -322,7 +322,7 @@ DNS log từ dnsmasq là chuỗi văn bản theo định dạng riêng, còn Zee
 }
 ```
 
-### 9.2. Mẫu normalized flow event
+### 9.2. Sample Normalized Flow Event
 
 ```json
 {
@@ -340,32 +340,32 @@ DNS log từ dnsmasq là chuỗi văn bản theo định dạng riêng, còn Zee
 }
 ```
 
-`connection_state=SF` chỉ là ví dụ một connection state Zeek có thể thấy khi phiên TCP được quan sát đóng bình thường. Không đảm bảo mọi lần thử đều ra `SF`. `test_run_id` là metadata minh họa được thêm trong pipeline lab; Zeek không tự tạo trường này.
+`connection_state=SF` is merely an example Zeek connection state when a TCP session closes cleanly. Not every run guarantees `SF`. `test_run_id` is illustrative metadata added in the lab pipeline; Zeek does not generate this field automatically.
 
-### 9.3. Các quy tắc chuẩn hóa
+### 9.3. Normalization Rules
 
-- Chuyển timestamp về một chuẩn (ví dụ UTC) nhưng giữ timezone hoặc offset nguồn; ghi độ chính xác và thời gian ingest riêng.
-- Ghi rõ observer/resolver ID và nguồn raw log; không giả định mọi event tới từ cùng điểm quan sát.
-- Chuẩn hóa FQDN có kiểm soát (ví dụ chữ hoa/thường, dấu chấm cuối khi phù hợp) và loại DNS query.
-- Bảo toàn IPv4/IPv6, port và protocol; không biến IPv6 thành IPv4 hoặc tự suy IP chỉ từ hostname.
-- Lưu status như NOERROR/NXDOMAIN/SERVFAIL nếu có, không thay mọi trường rỗng bằng “NXDOMAIN”.
-- Đánh dấu `missing/unknown` khi dữ liệu không hiện diện; không tự tạo danh tính người dùng từ IP loopback/NAT.
-- Với cloud flow logs, giữ account, region, VPC/VNet, interface/resource ID và action nếu nguồn hỗ trợ.
+- Convert timestamps to one standard (e.g., UTC) while keeping source timezone or offset; track clock precision and ingest time separately.
+- Record observer/resolver IDs and raw log source; never assume all events come from the same vantage point.
+- Normalize FQDNs consistently (e.g., case folding, trailing dots where appropriate) and DNS query types.
+- Preserve IPv4/IPv6, ports, and protocols; never coerce IPv6 to IPv4 or guess IPs purely from hostnames.
+- Store statuses such as NOERROR/NXDOMAIN/SERVFAIL when present; never fill empty fields with “NXDOMAIN”.
+- Mark `missing/unknown` when data is absent; never invent user identities from loopback/NAT IPs.
+- For cloud flow logs, retain account, region, VPC/VNet, interface/resource ID, and action if provided by the source.
 
-## 10. Bước 7 — Đối chiếu DNS và flow: suy luận đúng mức
+## 10. Step 7 — Correlating DNS and Flows: Calibrated Inference
 
-Một truy vấn DNS và một flow có thể liên quan nếu:
+A DNS query and a flow may be related if:
 
-1. Truy vấn trả về địa chỉ IP xuất hiện trong flow đích.
-2. Truy vấn và flow thuộc client hoặc workload đã được xác định (xem xét NAT và proxy).
-3. Thời gian flow phù hợp với khoảng sau DNS response, TTL và cache.
-4. Có nguồn khác hỗ trợ liên kết: process log, HTTP host/SNI khi có phép, session ID hoặc trace ID.
+1. The query returned an IP address appearing as the flow destination.
+2. Query and flow belong to the identified client or workload (accounting for NAT and proxies).
+3. Flow timing fits within the window following the DNS response, TTL, and caching.
+4. Another source supports the link: process logs, HTTP host/SNI where authorized, session ID, or trace ID.
 
-**Đây chỉ là mối liên hệ khả dĩ**, không mặc nhiên chứng minh rằng DNS query là nguyên nhân tạo flow. Với DNS response nhiều IP, CDN, shared hosting, proxy, DNS cache, DoH/DoT, NAT và hệ thống cân bằng tải, liên kết có thể là một-nhiều hoặc không có.
+**This is only a plausible association**, not automatic proof that the DNS query caused the flow. With multi-IP DNS responses, CDNs, shared hosting, proxies, DNS caching, DoH/DoT, NAT, and load balancers, links may be one-to-many or absent.
 
-### 10.1. Ví dụ Python đối chiếu hai nhóm dữ liệu mẫu
+### 10.1. Python Example Correlating Two Sample Datasets
 
-Để minh họa an toàn, lưu hai mảng JSON vào `dns_events.json` và `flow_events.json` trong thư mục lab. Dữ liệu mẫu:
+For safe illustration, save two JSON arrays into `dns_events.json` and `flow_events.json` inside the lab folder. Sample data:
 
 ```json
 {
@@ -390,7 +390,7 @@ Một truy vấn DNS và một flow có thể liên quan nếu:
 }
 ```
 
-Để tránh phụ thuộc parser vendor, có thể lưu toàn bộ JSON trên vào `normalized.json`, rồi chạy script sau. Chương trình **chỉ đọc file cục bộ, không tạo traffic mạng**:
+To avoid vendor parser dependencies, save the entire JSON above into `normalized.json`, then run the following script. The program **reads only local files and generates no network traffic**:
 
 ```python
 import json
@@ -427,183 +427,183 @@ for flow in flow_events:
         print("NO_MATCH: insufficient correlation evidence")
 ```
 
-Với dữ liệu mẫu, chương trình in một ứng viên `app.lab.test`. Kết quả chỉ biểu diễn điều kiện ghép theo IP và cửa sổ 60 giây; **không phải chứng minh quan hệ nhân quả** hoặc công cụ điều tra production. Ngoài thực tế cần xử lý DNS TTL, quan hệ CNAME, nhiều A/AAAA, forward proxy, NAT, IPv6, sai lệch đồng hồ, cache và quyền riêng tư.
+With the sample data, the program prints one candidate `app.lab.test`. This output merely expresses matching IP and 60-second window conditions; **it does not prove causality** and is not a production investigation tool. Real environments must handle DNS TTLs, CNAME chains, multiple A/AAAA records, forward proxies, NAT, IPv6, clock skew, caching, and privacy.
 
-Trong lab này `dig` và `curl --resolve` được chạy riêng, vì vậy dù dữ liệu ghép được theo thời gian và địa chỉ, không được kết luận `curl` đã dùng kết quả `dig`.
+In this lab `dig` and `curl --resolve` ran separately, so even though the data matches in time and address, you must not conclude `curl` used the `dig` result.
 
-## 11. Các phép thử nghiệm thu cần có
+## 11. Required Acceptance Tests
 
-| ID | Phép thử | Kết quả kỳ vọng | Bằng chứng |
+| ID | Test | Expected Outcome | Evidence |
 | --- | --- | --- | --- |
-| DNS-01 | `dig` truy vấn A record của `app.lab.test` | Resolver trả `127.0.0.1` | Output `dig` + query log với name/type |
-| DNS-02 | `dig` truy vấn tên không tồn tại trong vùng lab | Không có answer hợp lệ; xem rcode thực | `dig` response + query log |
-| DNS-03 | `dig` truy vấn AAAA của tên chỉ có IPv4 | Không có AAAA answer | Output và log, phân biệt NODATA/NXDOMAIN |
-| DNS-04 | Dừng resolver trong lab | Client không nhận dịch vụ, có dấu hiệu mất heartbeat | Lỗi kết nối có kiểm soát và health check |
-| FLOW-01 | HTTP `curl` tới `127.0.0.1:8080` | Có flow TCP trong `conn.log` | PCAP, `conn.log` và timestamp |
-| FLOW-02 | Capture kết thúc và phân tích offline | Có thể đọc `conn.log`, không sinh luồng ngoài scope | Header `#fields` và source/destination |
-| FLOW-03 | Thử khi `tcpdump` không chạy | Không có dữ liệu mới trong PCAP cũ | Nhận diện đúng gap, **không báo PASS** |
-| CORR-01 | Truy vấn DNS và flow cùng kịch bản mẫu | Có ứng viên tương quan, ghi rõ giới hạn | Normalized events + logic matching |
-| SEC-01 | Kiểm tra quyền đọc thư mục log | Không công khai dữ liệu ngoài người được phép | File permissions, owner, retention |
-| OPS-01 | Khởi động lại quy trình lab | Có thể tái lập DNS và flow evidence | Runbook và phiên bản công cụ |
+| DNS-01 | `dig` queries A record of `app.lab.test` | Resolver returns `127.0.0.1` | `dig` output + query log with name/type |
+| DNS-02 | `dig` queries non-existent name in lab zone | No valid answer; inspect actual rcode | `dig` response + query log |
+| DNS-03 | `dig` queries AAAA of IPv4-only name | No AAAA answer | Output and log, distinguishing NODATA/NXDOMAIN |
+| DNS-04 | Stop lab resolver | Client loses DNS service, heartbeat drop observable | Controlled connection error and health check |
+| FLOW-01 | HTTP `curl` to `127.0.0.1:8080` | TCP flow appears in `conn.log` | PCAP, `conn.log`, and timestamp |
+| FLOW-02 | Stop capture and analyze offline | Can read `conn.log`, generates no out-of-scope flows | `#fields` header and source/destination |
+| FLOW-03 | Run test while `tcpdump` is stopped | No new data in old PCAP | Accurately detects gap, **never reports PASS** |
+| CORR-01 | DNS query and flow in same scenario | Correlation candidate produced with limits noted | Normalized events + matching logic |
+| SEC-01 | Inspect log directory read permissions | Data not exposed outside authorized users | File permissions, owner, retention |
+| OPS-01 | Restart lab workflow | Can reproduce DNS and flow evidence | Runbook and tool versions |
 
-**Tiêu chí hoàn thành tối thiểu:** DNS-01, DNS-02, DNS-03, FLOW-01, FLOW-02, CORR-01 và SEC-01 phải có chứng cứ phù hợp. DNS-04 và FLOW-03 là bài tập kiểm tra khả năng phát hiện mất dữ liệu, không phải mục tiêu tăng tải hay tấn công dịch vụ.
+**Minimum completion criteria:** DNS-01, DNS-02, DNS-03, FLOW-01, FLOW-02, CORR-01, and SEC-01 must have matching evidence. DNS-04 and FLOW-03 test the ability to detect telemetry loss, not to stress-test or disrupt services.
 
-Nếu một công cụ không hỗ trợ ở hệ điều hành đang dùng, ghi **BLOCKED/NOT RUN** và thay thế bằng bằng chứng được giảng viên/người phụ trách phê duyệt; không tự tạo log mẫu rồi ghi là log thật do máy tạo.
+If a tool is unsupported on the OS in use, record **BLOCKED/NOT RUN** and substitute evidence approved by the instructor/lead; never fabricate sample logs and claim the machine produced them.
 
-## 12. Kiểm tra chất lượng và độ đầy đủ của log
+## 12. Checking Log Quality and Completeness
 
-Có file log chưa đồng nghĩa pipeline hoạt động đầy đủ. Mỗi lần kiểm thử cần đối chiếu số sự kiện có thể quan sát, thời điểm và khả năng truy xuất:
+Having a log file does not mean the pipeline works properly. Each test must verify observable event counts, timing, and traceability:
 
-- **Source health:** dnsmasq/Zeek/tcpdump có chạy và sinh dữ liệu trong cửa sổ thử nghiệm?
-- **Collection gap:** có khoảng thời gian không tạo event dù test có chạy?
-- **Capture loss:** `tcpdump` báo bao nhiêu packet received/captured/dropped khi kết thúc (tùy OS và công cụ)?
-- **Parser errors:** event nào parse thất bại, trường nào bị thiếu, dữ liệu có bị cắt?
-- **Ingest latency:** thời điểm phát sinh so với thời điểm log đến hệ thống phân tích.
-- **Clock synchronization:** timestamp giữa resolver, sensor và collector có cùng nguồn thời gian đáng tin không?
-- **Deduplication:** cùng gói/sự kiện có bị đếm hai lần do collector hoặc capture topology không?
-- **Evidence provenance:** có thể truy từ normalized event về raw log/PCAP và test run không?
+- **Source health:** were dnsmasq/Zeek/tcpdump running and emitting data during the test window?
+- **Collection gap:** are there periods with zero events despite tests running?
+- **Capture loss:** how many packets received/captured/dropped did `tcpdump` report at exit (per OS and tool)?
+- **Parser errors:** which events failed to parse, which fields are missing, was data truncated?
+- **Ingest latency:** event generation time versus arrival time at the analysis platform.
+- **Clock synchronization:** do resolver, sensor, and collector share a reliable time source?
+- **Deduplication:** were identical packets/events double-counted due to collector or capture topology?
+- **Evidence provenance:** can you trace from a normalized event back to the raw log/PCAP and test run?
 
-Trong ví dụ lab một máy, thời gian lấy từ cùng hệ điều hành giúp giảm độ lệch, nhưng vẫn cần kiểm tra timezone của log vì dnsmasq và Zeek có thể trình bày timestamp khác nhau. Một event `missing` không thể được suy ra là `allow` hay `deny`.
+In a single-host lab, timestamps come from the same OS reducing skew, yet timezone presentation must still be verified because dnsmasq and Zeek may format timestamps differently. A `missing` event cannot be inferred as `allow` or `deny`.
 
-### Trạng thái kết quả nên dùng
+### Recommended Result Statuses
 
-| Trạng thái | Định nghĩa | Xử lý |
+| Status | Definition | Handling |
 | --- | --- | --- |
-| **PASS** | Có bằng chứng truy vấn/flow phù hợp với phép thử và đủ trường cần thiết | Lưu lại test ID, timestamp và file nguồn |
-| **FAIL** | Có bằng chứng rõ ràng trái tiêu chí: ví dụ truy vấn được gửi nhưng không log như chính sách yêu cầu | Triage nguồn, cấu hình logging và pipeline |
-| **UNKNOWN** | Không đủ thông tin kết luận; như capture trễ, thiếu test marker, log partial | Thu lại dữ liệu hoặc điều chỉnh phép thử |
-| **ERROR** | Tiến trình, quyền, parser, file hoặc hạ tầng bị lỗi | Sửa môi trường và chạy lại |
-| **NOT RUN** | Test chưa được thực hiện, có lý do và owner | Ghi rõ chỗ thiếu và kế hoạch thực hiện |
+| **PASS** | Evidence of query/flow matches the test and contains required fields | Save test ID, timestamp, and source files |
+| **FAIL** | Clear evidence contradicting criteria: e.g., query sent yet omitted from logs contrary to policy | Triage source, logging config, and pipeline |
+| **UNKNOWN** | Insufficient data to conclude; e.g., late capture, missing test marker, partial logs | Re-collect data or adjust test |
+| **ERROR** | Process, permissions, parser, file, or infrastructure failed | Fix environment and rerun |
+| **NOT RUN** | Test not executed, with reason and owner | Document gap and execution plan |
 
-Khi báo cáo, **đừng tự đổi UNKNOWN thành PASS** chỉ vì một dịch vụ trông vẫn hoạt động.
+When reporting, **never convert UNKNOWN into PASS** simply because a service appears to be running.
 
-## 13. Sử dụng DNS log và flow log trong threat detection
+## 13. Using DNS Logs and Flow Logs in Threat Detection
 
-Các nguồn log có thể hỗ trợ phát hiện một số hành vi đáng chú ý; phải đánh giá trong bối cảnh và không kết luận “độc hại” chỉ từ một chỉ số:
+Log sources can help detect notable behaviors; evaluate them in context and never conclude “malicious” from a single indicator:
 
-| Tín hiệu | Dữ liệu cần tương quan | Cách diễn giải thận trọng |
+| Signal | Data to Correlate | Careful Interpretation |
 | --- | --- | --- |
-| Nhiều truy vấn tới tên chưa từng thấy | DNS query history, client/device, owner, allowlist | Ứng dụng mới, lỗi cấu hình hoặc hoạt động đáng ngờ đều có thể xảy ra |
-| Tần suất NXDOMAIN tăng | Rcode, domain pattern, subnet, thời gian | Có thể do search suffix, retry, DGA hoặc lỗi DNS |
-| DNS tới resolver ngoài chính sách | DNS/flow log, firewall, client config | Cần xác nhận policy và khả năng DoH/DoT |
-| DNS trả lời IP mới rồi có flow đến IP đó | Answer, timestamp, destination, session metadata | Tương quan khả dĩ, chưa chứng minh ứng dụng dùng DNS |
-| Kết nối tới nhiều endpoint trong thời gian ngắn | Flow volume, source identity, service inventory | Có thể là monitoring được duyệt, cập nhật hoặc hành vi cần điều tra |
-| Flow giữa vùng bị cấm | Flow record, routing, firewall rule ID, zone | Flow log không tự chứng minh firewall đã cho phép thành công |
-| Flow đến IP khác so với DNS answer | NAT, proxy, CDN, cache, CNAME, IPv6 | Không tự coi là bypass DNS; cần kiểm tra kiến trúc |
-| Không còn DNS/flow events | Heartbeat, expected test traffic, ingest counters | Có thể pipeline lỗi hoặc không có traffic; cần kiểm chứng |
+| Many queries to never-before-seen names | DNS query history, client/device, owner, allowlist | New app, misconfiguration, or suspicious activity can all cause this |
+| Spike in NXDOMAIN rate | Rcode, domain pattern, subnet, time | Could be search suffixes, retries, DGA, or DNS fault |
+| DNS to out-of-policy resolver | DNS/flow logs, firewall, client config | Verify policy and potential DoH/DoT |
+| DNS returns new IP followed by flow to that IP | Answer, timestamp, destination, session metadata | Plausible correlation, does not prove app used DNS |
+| Connections to many endpoints in short window | Flow volume, source identity, service inventory | Could be approved monitoring, updates, or activity needing triage |
+| Flow between forbidden zones | Flow record, routing, firewall rule ID, zone | Flow log alone does not prove firewall allowed it successfully |
+| Flow to IP differing from DNS answer | NAT, proxy, CDN, cache, CNAME, IPv6 | Do not assume DNS bypass automatically; check architecture |
+| DNS/flow events drop to zero | Heartbeat, expected test traffic, ingest counters | Could be pipeline failure or idle traffic; verify |
 
-### Một kịch bản SOC giả lập
+### A Simulated SOC Scenario
 
-Một thiết bị lab hỏi `app.lab.test`, sau đó sinh TCP flow tới `127.0.0.1:8080`. Nhóm phân tích:
+A lab machine queries `app.lab.test`, then opens a TCP flow to `127.0.0.1:8080`. The analysis team:
 
-1. Xác nhận query DNS xuất phát từ resolver lab và có timestamp.
-2. Đọc `conn.log` để xác định flow, thời điểm, protocol, cổng và trạng thái.
-3. Ghép theo kịch bản đã chuẩn bị; ghi rõ là **correlation candidate**.
-4. Nếu có yêu cầu chặn luồng, đối chiếu firewall decision log thay vì suy đoán từ `conn_state`.
-5. Lưu event ID, test run ID và phiên bản dữ liệu để sau này kiểm thử regression.
+1. Verifies the DNS query came from the lab resolver with a valid timestamp.
+2. Reads `conn.log` to identify flow, timing, protocol, port, and state.
+3. Joins per the prepared scenario; labels it explicitly as a **correlation candidate**.
+4. If verifying whether a flow was blocked, cross-checks firewall decision logs rather than guessing from `conn_state`.
+5. Saves event IDs, test run ID, and dataset version for future regression testing.
 
-Bài học chính là cách **đặt giới hạn cho kết luận**, không phải cố tạo một cảnh báo bảo mật từ mọi tên miền được phân giải.
+The key lesson is **bounding conclusions**, not trying to trigger a security alert on every resolved domain name.
 
-## 14. Mở rộng sang môi trường nhiều máy và cloud
+## 14. Scaling to Multi-Host and Cloud Environments
 
-Mô hình loopback là bước đầu để hiểu cơ chế. Khi chuyển sang hệ thống thật, cần thay đổi thiết kế và quyền:
+The loopback model is a first step to grasp mechanics. Moving to real systems requires changing design and permissions:
 
-### 14.1. Mạng nhiều phân đoạn
+### 14.1. Multi-Segment Networks
 
-- Resolver có thể phục vụ nhiều VLAN/VRF; cần xác định client IP trước/sau NAT và tài sản tương ứng.
-- Sensor flow phải nằm ở nơi nhìn thấy luồng mục tiêu; SPAN/TAP, firewall exporter, router hay host agent cho phạm vi quan sát khác nhau.
-- DNS lưu ở resolver trung tâm có thể không nhìn thấy các thiết bị dùng DNS cache hoặc resolver bên ngoài.
-- Cần kết hợp firewall/IDS/IPS logs khi mục tiêu là xác minh chặn truy cập giữa các trust zone.
+- Resolvers may serve multiple VLANs/VRFs; identify pre-NAT/post-NAT client IPs and matching assets.
+- Flow sensors must sit where target flows are visible; SPAN/TAP, firewall exporters, routers, or host agents yield different visibility scopes.
+- Central resolver DNS logs miss devices using local caches or external resolvers.
+- Combine firewall/IDS/IPS logs when the goal is verifying blocked access across trust zones.
 
-### 14.2. Cloud/hybrid
+### 14.2. Cloud/Hybrid
 
-- Bật logging ở phạm vi account/project, VPC/VNet, subnet/interface hoặc dịch vụ tương ứng với yêu cầu, theo cơ chế của nhà cung cấp.
-- Flow log cloud có thể chứa `ACCEPT/REJECT` hoặc trường khác tùy dịch vụ; **đọc đúng ngữ nghĩa nhà cung cấp** trước khi đối chiếu với firewall rule.
-- DNS query logs ở cloud thường chỉ bao phủ resolver hoặc zone được cấu hình; cần xác minh scope, region và các nguồn truy vấn được ghi.
-- Resource ID, workload tags, account và region quan trọng hơn IP đơn lẻ khi VM/pod hoặc serverless thay đổi nhanh.
-- Có thể phát sinh chi phí ingestion, storage và dữ liệu truyền qua vùng; thử nghiệm quy mô nhỏ trước khi mở rộng.
+- Enable logging at account/project, VPC/VNet, subnet/interface, or service scope per requirements and provider mechanisms.
+- Cloud flow logs may record `ACCEPT/REJECT` or other fields depending on service; **read the exact provider semantics** before matching against firewall rules.
+- Cloud DNS query logs often cover only configured resolvers or zones; verify scope, region, and recorded query sources.
+- Resource IDs, workload tags, accounts, and regions matter more than raw IPs when VMs/pods or serverless scale rapidly.
+- Ingestion, storage, and cross-region transfer costs can accumulate; pilot at small scale before expanding.
 
-Không sao chép trực tiếp cấu hình demo `dnsmasq` vào production. Hệ thống vận hành cần kiến trúc HA, bảo vệ DNS, kiểm soát truy cập, SLA, backup, quản lý thay đổi và lưu giữ theo chính sách.
+Never copy the demo `dnsmasq` configuration directly to production. Operational systems require HA architecture, DNS protection, access control, SLAs, backups, change management, and policy-driven retention.
 
-## 15. Các vấn đề thường gặp và cách xử lý
+## 15. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible Cause | Priority Check |
 | --- | --- | --- |
-| `dig` trả timeout | dnsmasq chưa chạy, sai cổng, không bind loopback | Kiểm tra terminal A, `ss`, IP và port `1053` |
-| Query hoạt động nhưng `dns.log` trống | Chưa bật `log-queries`, sai log-facility hoặc tee chưa ghi | Xem cấu hình đang nạp, stderr, quyền ghi file |
-| Query tới `missing.lab.test` không giống kỳ vọng | Cấu hình local zone/upstream khác, cache | Xác minh `local=/lab.test/` và phản hồi rcode |
-| HTTP `curl` lỗi | Server chưa chạy, port `8080` bị chiếm, proxy can thiệp | Kiểm tra terminal B và `--noproxy '*'` |
-| `lab.pcap` trống | Capture mở quá muộn, sai interface/filter, thiếu quyền | Khởi động capture trước, tạo lại traffic và kiểm tra counter |
-| Có PCAP nhưng `conn.log` không tạo | Zeek lỗi đọc file, thiếu quyền hoặc đầu vào rỗng | Xem stderr, đường dẫn PCAP, kết quả `tcpdump -r` |
-| `conn.log` có flow nhưng không có `dns.log` của Zeek | DNS dùng port `1053` không được analyzer tự nhận | Dùng log dnsmasq làm DNS evidence như thiết kế |
-| Không thấy HTTP payload trong flow log | Flow log không lưu payload đầy đủ | Dùng app log/PCAP có phép nếu thật sự cần |
-| Nhiều flow trông giống nhau | Kết nối TCP mới mỗi request, loopback, exporter timeout | Phân biệt 5-tuple, `uid`, timestamp và capture topology |
-| DNS trả IP nhưng không có flow | Không kết nối, cache, network path khác hoặc thiếu capture | Không tự báo lỗi DNS; kiểm tra test đã tạo traffic |
-| Flow có nhưng thiếu DNS query | `--resolve`, cache, DoH, resolver khác hoặc không dùng DNS | Xác nhận kiến trúc và cách sinh traffic |
-| Timestamp ghép không khớp | Sai timezone, clock skew, timestamp source/ingest | Chuẩn hóa UTC và giữ nguồn thời gian |
-| Log có thông tin nhạy cảm | Thu quá rộng hoặc giữ payload không cần thiết | Giới hạn scope, che bí mật, giảm retention và phân quyền |
+| `dig` times out | dnsmasq not running, wrong port, not bound to loopback | Check terminal A, `ss`, IP, and port `1053` |
+| Query works yet `dns.log` is empty | `log-queries` missing, wrong log-facility, or tee not writing | Inspect loaded config, stderr, file write permissions |
+| `missing.lab.test` query behaves unexpectedly | Different local zone/upstream config, caching | Verify `local=/lab.test/` and rcode reply |
+| HTTP `curl` fails | Server stopped, port `8080` busy, proxy interfering | Check terminal B and `--noproxy '*'` |
+| `lab.pcap` empty | Capture started too late, wrong interface/filter, missing perms | Start capture first, regenerate traffic, check counters |
+| PCAP exists yet `conn.log` missing | Zeek failed reading file, permissions, or empty input | Check stderr, PCAP path, `tcpdump -r` output |
+| `conn.log` has flows yet Zeek produces no `dns.log` | DNS on port `1053` not auto-recognized by analyzer | Use dnsmasq logs for DNS evidence as designed |
+| HTTP payload missing in flow logs | Flow logs do not store full payloads | Use app logs/authorized PCAP if truly needed |
+| Multiple similar-looking flows | New TCP connection per request, loopback, exporter timeout | Distinguish 5-tuple, `uid`, timestamps, and capture topology |
+| DNS returns IP yet no flow exists | No connection made, caching, different network path, or missed capture | Do not blame DNS automatically; verify test generated traffic |
+| Flow exists yet DNS query missing | `--resolve`, cache, DoH, other resolver, or DNS unused | Confirm architecture and traffic generation method |
+| Timestamps fail to match | Timezone mismatch, clock skew, source vs. ingest time | Normalize to UTC and preserve time source |
+| Logs contain sensitive info | Scope too broad or unnecessary payloads retained | Narrow scope, redact secrets, shorten retention, restrict access |
 
-## 16. Bảo vệ log và kiểm soát chi phí vận hành
+## 16. Protecting Logs and Controlling Operational Costs
 
-DNS queries có thể tiết lộ dịch vụ nội bộ hoặc hoạt động cá nhân; flow logs có thể lộ quan hệ giữa ứng dụng và tài sản. Vì vậy dữ liệu cần có phân loại, chủ sở hữu và chính sách truy cập.
+DNS queries can reveal internal services or individual activity; flow logs can reveal relationships between applications and assets. Therefore, data needs classification, an owner, and access policies.
 
-### Các biện pháp bắt buộc cần cân nhắc
+### Mandatory Safeguards to Consider
 
-- **Data minimization:** chỉ log trường cần để phát hiện/điều tra; không thu payload khi flow metadata đã đủ.
-- **Scope control:** chỉ nhận log từ tài sản và nguồn được phép; tránh vô tình lưu dữ liệu của bên thứ ba.
-- **Access control:** phân quyền xem, xuất, xóa và cấu hình nguồn log; ghi lại hoạt động truy cập log.
-- **Transport security:** dùng kênh truyền có xác thực và bảo vệ phù hợp, nhất là khi chuyển log khỏi host.
-- **Integrity:** lưu raw log/PCAP khi cần dưới quyền kiểm soát phù hợp, đối chiếu hash/checksum và audit thay đổi.
-- **Retention:** đặt thời hạn lưu theo nhu cầu điều tra, pháp lý và riêng tư; tự động xử lý khi hết hạn.
-- **Health monitoring:** theo dõi source heartbeat, collector queue, dropped packets, ingest delay và parser errors.
-- **Cost awareness:** dự báo events/second, bytes/event, tỷ lệ tăng trưởng, replication/index và network egress.
+- **Data minimization:** log only fields required for detection/investigation; omit payloads when flow metadata suffices.
+- **Scope control:** ingest logs only from authorized assets and sources; avoid accidentally storing third-party data.
+- **Access control:** restrict viewing, exporting, deleting, and configuring log sources; audit access to logs.
+- **Transport security:** use authenticated, protected channels, especially when shipping logs off-host.
+- **Integrity:** store raw logs/PCAPs under proper controls when needed, verify hashes/checksums, and audit changes.
+- **Retention:** set storage lifetimes per investigative, legal, and privacy needs; purge automatically on expiry.
+- **Health monitoring:** track source heartbeats, collector queues, dropped packets, ingest delay, and parser errors.
+- **Cost awareness:** forecast events/second, bytes/event, growth rate, replication/indexing, and network egress.
 
-Ví dụ, nếu hệ thống nhận trung bình 20.000 flow records/phút, mỗi record đã chuẩn hóa khoảng 250 byte, dung lượng raw ước tính:
+For example, if a system receives an average of 20,000 flow records/minute at roughly 250 bytes per normalized record, estimated raw volume is:
 
 \[
 20\,000 \times 250 \times 60 \times 24
-= 7\,200\,000\,000\ \text{byte/ngày}
+= 7\,200\,000\,000\ \text{bytes/day}
 \]
 
-Tương đương khoảng **7,2 GB/ngày** theo đơn vị thập phân, chưa gồm index, metadata, replica, nén, retention và chi phí truy vấn. Đây là ví dụ định lượng, không phải benchmark của Zeek hoặc sản phẩm cloud.
+This equals roughly **7.2 GB/day** in decimal units, before indexing, metadata, replicas, compression, retention, and query costs. This is a quantitative illustration, not a benchmark of Zeek or cloud products.
 
-### Retention gợi ý theo nhu cầu, không phải mặc định bắt buộc
+### Retention Guidance by Need, Not Fixed Defaults
 
-| Dữ liệu | Hướng quản lý |
+| Data | Management Approach |
 | --- | --- |
-| PCAP lab | Giữ ngắn trong khu vực lab; xóa khi hoàn tất nhiệm vụ nếu không cần bằng chứng |
-| DNS và flow log đã chuẩn hóa | Giữ theo yêu cầu bảo mật, riêng tư, điều tra và hợp đồng |
-| Raw logs phục vụ điều tra | Phân quyền chặt, cân nhắc bảo vệ chống sửa/xóa và dấu thời gian |
-| Báo cáo thực hành | Giữ dữ liệu đã giảm nhạy cảm: thời gian, kết quả, version, log IDs |
+| Lab PCAPs | Keep briefly in lab area; delete on task completion if not needed as evidence |
+| Normalized DNS and flow logs | Retain per security, privacy, investigative, and contractual requirements |
+| Raw investigative logs | Strict access controls; consider tamper-resistance and timestamping |
+| Practice reports | Keep sanitized data: timestamps, results, versions, log IDs |
 
-Không có một con số ngày lưu áp dụng cho mọi tổ chức. Người phụ trách cần cân bằng yêu cầu điều tra, quy định, chi phí và quyền riêng tư; không kéo dài retention vô hạn chỉ vì lưu trữ rẻ.
+No single retention day-count fits every organization. Owners must balance investigative needs, regulations, cost, and privacy; never extend retention indefinitely merely because storage seems cheap.
 
-## 17. Thiết kế triển khai thật: ghi log đúng nơi, đúng mục đích
+## 17. Real Deployment Design: Logging in the Right Place for the Right Purpose
 
-Khi chuyển từ lab sang hệ thống vận hành, làm theo thứ tự sau:
+When moving from lab to operations, follow this sequence:
 
-1. **Xác định use case:** cần điều tra DNS abuse, phát hiện egress lạ hay kiểm tra phân đoạn mạng?
-2. **Chọn nguồn quan sát:** resolver log, firewall/NetFlow/IPFIX, Zeek sensor hoặc cloud-native flow log; ghi coverage và blind spots.
-3. **Thiết kế schema:** chuẩn hóa asset ID, resolver/sensor ID, timestamp, tuple, DNS answers, action và event ID khi có.
-4. **Xác định đường truyền:** collector, batch/queue, mã hóa, authentication, retry, buffering.
-5. **Đặt SLO telemetry:** ingest latency, mức mất sự kiện chấp nhận được, khả năng khôi phục khi collector lỗi.
-6. **Chạy pilot:** tạo traffic được cấp phép, đối chiếu log nguồn–đích và kiểm soát khối lượng.
-7. **Phân tích detection:** giảm alert vô ích, tạo rule theo ngữ cảnh; không coi mọi NXDOMAIN là tấn công.
-8. **Tích hợp SOC/NOC:** owner, dashboard, runbook, cách phân loại sự cố và cơ chế escalation.
-9. **Tạo regression test:** sau thay đổi DNS, firewall, network route, IDS/IPS hoặc log pipeline phải kiểm tra lại khả năng quan sát.
-10. **Rà soát định kỳ:** chi phí, coverage, parser, dữ liệu thiếu, nguồn không còn hoạt động và quyền truy cập.
+1. **Define use cases:** investigating DNS abuse, detecting odd egress, or verifying network segmentation?
+2. **Select observation sources:** resolver logs, firewall/NetFlow/IPFIX, Zeek sensors, or cloud-native flow logs; document coverage and blind spots.
+3. **Design schema:** standardize asset IDs, resolver/sensor IDs, timestamps, tuples, DNS answers, actions, and event IDs where available.
+4. **Design transport:** collectors, batching/queuing, encryption, authentication, retries, buffering.
+5. **Set telemetry SLOs:** ingest latency, acceptable event loss, recovery when collectors fail.
+6. **Run a pilot:** generate authorized traffic, reconcile source–destination logs, control volume.
+7. **Tune detection:** reduce noisy alerts, write contextual rules; never treat every NXDOMAIN as an attack.
+8. **Integrate with SOC/NOC:** owners, dashboards, runbooks, incident triage, escalation paths.
+9. **Add regression tests:** re-verify visibility after DNS, firewall, routing, IDS/IPS, or log pipeline changes.
+10. **Review periodically:** cost, coverage, parsers, missing fields, silent sources, and access permissions.
 
-Một thay đổi logging được xem là thành công khi **có bằng chứng nguồn tạo event, pipeline lưu được event, người được cấp quyền truy vấn được và hệ thống xử lý hiểu đúng ngữ nghĩa**.
+A logging change succeeds when **evidence shows the source emits events, the pipeline stores them, authorized personnel can query them, and downstream tools interpret semantics accurately**.
 
-## 18. Mẫu báo cáo kết quả lab
+## 18. Lab Results Report Template
 
-Sau bài thực hành, điền báo cáo theo bằng chứng thực tế; không sao chép “PASS” từ ví dụ trước khi quan sát được:
+After the lab, fill in the report using actual observed evidence; never copy “PASS” from the example before observing it:
 
 ```text
 LAB_ID: NETSEC-LAB-007
 ENVIRONMENT: isolated Linux VM / loopback
 APPROVED_SCOPE: 127.0.0.1, UDP/TCP 1053, TCP 8080
-TIME_WINDOW: <ghi ISO-8601 có timezone>
+TIME_WINDOW: <record ISO-8601 with timezone>
 
 DNS_SOURCE: dnsmasq
 DNS_TEST_A: <PASS / FAIL / UNKNOWN / ERROR>
@@ -618,89 +618,89 @@ FLOW_LOG_FILE: <path, record count>
 CORRELATION: <POSSIBLE_CANDIDATE / NO_MATCH>
 LIMITATIONS: curl --resolve bypasses resolver DNS; loopback only
 PRIVACY: synthetic domains and payload only
-ISSUES: <lỗi, nguyên nhân, bằng chứng>
-CONCLUSION: <kết quả và phạm vi có thể kết luận>
+ISSUES: <errors, root cause, evidence>
+CONCLUSION: <outcome and valid scope of conclusions>
 ```
 
-### Bằng chứng nên bàn giao
+### Artifacts to Deliver
 
-| Hiện vật | Mục đích |
+| Artifact | Purpose |
 | --- | --- |
-| `dnsmasq.conf` | Chứng minh cấu hình nghe loopback và logging |
-| `dns.log` | Truy vấn DNS thực tế và thời điểm |
-| Output `dig` | Chứng minh câu trả lời/rcode của từng test |
-| `lab.pcap` | Bằng chứng packet trong giới hạn capture (khi được phép lưu) |
-| `zeek/conn.log` | Metadata flow sinh từ PCAP |
-| Bảng kết quả test | Phân biệt PASS/FAIL/UNKNOWN và phạm vi quan sát |
-| Báo cáo hạn chế và rủi ro | Nêu rõ không chứng minh allow/deny firewall hay causal DNS → HTTP |
+| `dnsmasq.conf` | Proves loopback-only listening and logging config |
+| `dns.log` | Actual DNS queries and timestamps |
+| `dig` output | Proves answers/rcodes for each test |
+| `lab.pcap` | Packet evidence within capture limits (when permitted to retain) |
+| `zeek/conn.log` | Flow metadata generated from PCAP |
+| Test results table | Distinguishes PASS/FAIL/UNKNOWN and observation scope |
+| Limitations & risk report | Notes it does not prove firewall allow/deny or causal DNS → HTTP |
 
-Không đưa PCAP chứa dữ liệu thật vào repo hoặc kênh chia sẻ không được phép. Có thể bàn giao chỉ phần metadata đã làm sạch và hash của bằng chứng gốc theo yêu cầu.
+Never put PCAPs containing real data into repos or unauthorized sharing channels. Deliver only sanitized metadata and hashes of original evidence as required.
 
-## 19. Bài tập mở rộng
+## 19. Extension Exercises
 
-### Bài tập A — Khác biệt giữa DNS A và AAAA
+### Exercise A — Difference Between DNS A and AAAA
 
-Sinh truy vấn A và AAAA cho tên mẫu, ghi rcode, answer và số bản ghi DNS; giải thích vì sao không có AAAA answer chưa chắc là lỗi DNS. Nếu triển khai trên môi trường dual-stack được duyệt, thiết kế cách quan sát flow IPv6 mà không mở phạm vi ngoài lab.
+Generate A and AAAA queries for sample names, record rcode, answer, and DNS record counts; explain why missing an AAAA answer is not necessarily a DNS fault. In an approved dual-stack environment, design IPv6 flow visibility without expanding beyond lab scope.
 
-### Bài tập B — Phân biệt DNS log và flow log trong sự cố
+### Exercise B — Distinguishing DNS Logs and Flow Logs in an Incident
 
-Giả sử DNS trả IP đúng nhưng client không kết nối HTTP được. Hãy đề xuất các bằng chứng cần thêm từ server health, route, firewall deny log và capture. Giải thích vì sao DNS log một mình không xác minh kết nối được hay bị chặn.
+Suppose DNS returns the right IP yet the client cannot connect over HTTP. Propose additional evidence needed from server health, routing, firewall deny logs, and captures. Explain why DNS logs alone cannot verify connectivity or blocking.
 
-### Bài tập C — Mất telemetry
+### Exercise C — Telemetry Loss
 
-Giả lập ngừng tiến trình dnsmasq hoặc không bật capture trong một cửa sổ thử ngắn. Viết logic monitoring để xác định không có log là do **không có traffic** hay do **nguồn thu thập ngừng hoạt động**, dựa trên test marker và heartbeat. Không chạy stress test hoặc làm gián đoạn dịch vụ ngoài lab.
+Simulate stopping dnsmasq or omitting capture during a short test window. Write monitoring logic distinguishing **zero traffic** from a **stopped collector**, using test markers and heartbeats. Never run stress tests or disrupt non-lab services.
 
-### Bài tập D — Correlation trong mạng NAT
+### Exercise D — Correlation Behind NAT
 
-Cho dữ liệu giả lập hai client dùng chung một public IP sau NAT. Đề xuất các trường cần thêm (thiết bị NAT, thời gian, cổng nguồn chuyển đổi, workload ID) trước khi ghép DNS với flow. Nêu khi nào phải kết luận `UNKNOWN` vì không đủ bằng chứng.
+Given synthetic data of two clients sharing one public IP behind NAT, propose required fields (NAT device, timestamp, translated source port, workload ID) before joining DNS to flows. State when `UNKNOWN` must be concluded due to insufficient evidence.
 
-### Bài tập E — Quyết định về retention
+### Exercise E — Retention Decisions
 
-Với use case điều tra bảo mật mạng, xây bảng giữ DNS log, flow log và PCAP theo các lớp nóng/lạnh, ước lượng dung lượng và giải thích cách bảo vệ dữ liệu nhạy cảm. Không chọn retention chỉ từ chi phí lưu trữ.
+For a network security investigation use case, build a retention table for DNS logs, flow logs, and PCAPs across hot/cold tiers, estimate volume, and explain how to protect sensitive data. Never choose retention solely from storage cost.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Nếu DNS query log có `app.lab.test → 127.0.0.1`, có thể khẳng định người dùng đã mở ứng dụng không?
+**Question 1.** If the DNS query log shows `app.lab.test → 127.0.0.1`, can you confirm the user opened the application?
 
-*Gợi ý:* Không. Có thể là truy vấn tự động, prefetch hoặc truy vấn thủ công; cần flow và application evidence để xác nhận hành vi ở tầng ứng dụng.
+*Hint:* No. It could be an automated lookup, prefetch, or manual query; flow and application evidence are needed to confirm app-layer behavior.
 
-**Câu 2.** Vì sao Zeek `conn.log` không tự thay thế firewall deny log?
+**Question 2.** Why does Zeek `conn.log` not replace firewall deny logs?
 
-*Gợi ý:* `conn.log` phản ánh packet sensor quan sát và trạng thái suy ra; nó không nhất thiết chứa quyết định policy/rule ID hoặc bao phủ lưu lượng qua đường khác.
+*Hint:* `conn.log` reflects what the packet sensor observed and inferred state; it does not necessarily record policy/rule decisions or cover traffic taking other paths.
 
-**Câu 3.** Trong lab, vì sao `curl --resolve` không chứng minh DNS và HTTP kết nối theo cùng một đường phân giải?
+**Question 3.** In this lab, why does `curl --resolve` not prove DNS and HTTP followed the same resolution path?
 
-*Gợi ý:* Vì tham số này chỉ định sẵn hostname–IP, bỏ qua DNS lookup của curl. Truy vấn `dig` chỉ cung cấp DNS evidence độc lập.
+*Hint:* Because that flag pins hostname–IP directly, skipping curl's DNS lookup. The `dig` query only provides independent DNS evidence.
 
-**Câu 4.** Có `dns.log` nhưng không có bản ghi `conn.log` sau HTTP test. Nguyên nhân có thể là gì?
+**Question 4.** `dns.log` has entries yet `conn.log` has no record after the HTTP test. What are possible causes?
 
-*Gợi ý:* Capture sai thời điểm/interface/filter, thiếu packet, Zeek đọc sai PCAP hoặc HTTP request chưa thực hiện; cần kiểm tra từng giai đoạn.
+*Hint:* Capture started at the wrong time/interface/filter, missing packets, Zeek read the wrong PCAP, or the HTTP request did not run; inspect each stage.
 
-**Câu 5.** Một sensor chỉ thấy traffic trước NAT, còn DNS resolver chỉ có client IP sau NAT. Có thể nối sự kiện chỉ theo IP và thời gian không?
+**Question 5.** One sensor sees pre-NAT traffic while the DNS resolver sees only post-NAT client IPs. Can events be joined solely by IP and time?
 
-*Gợi ý:* Không đủ. Cần bảng ánh xạ NAT, cổng, thời gian và định danh thiết bị/workload; nếu thiếu thì kết luận không xác định.
+*Hint:* Insufficient. You need NAT translation mappings, ports, timestamps, and device/workload IDs; otherwise conclude unknown.
 
-**Câu 6.** Vì sao không nên lưu toàn bộ PCAP không giới hạn trên mạng production?
+**Question 6.** Why should you avoid storing unlimited full PCAPs on production networks?
 
-*Gợi ý:* Có thể chứa payload/secret, làm tăng dung lượng và rủi ro quyền riêng tư; nên xác định rõ scope, thời hạn, data minimization và quyền truy cập.
+*Hint:* They can capture payloads/secrets, explode storage, and create privacy risks; define clear scope, retention, data minimization, and access controls.
 
-## 21. Checklist nghiệm thu và dọn dẹp
+## 21. Acceptance and Cleanup Checklist
 
-- [ ] Máy lab và người vận hành được phép tạo/thu lưu lượng trong phạm vi.
-- [ ] Resolver chỉ bind `127.0.0.1:1053`, không chuyển DNS ngoài vùng giả lập.
-- [ ] Có truy vấn DNS A, AAAA và tên không tồn tại; kết quả được ghi theo rcode thực.
-- [ ] `dns.log` có event và timestamp đủ để tìm lại từng test.
-- [ ] HTTP server chỉ bind `127.0.0.1:8080`.
-- [ ] `tcpdump` chỉ capture `lo` và các cổng lab, trong khoảng thời gian giới hạn.
-- [ ] `lab.pcap` có packet của bài test sau khi capture bắt đầu.
-- [ ] Zeek đọc được PCAP và tạo `conn.log`, các trường được giải thích đúng.
-- [ ] Kết luận tương quan nêu rõ `curl --resolve` không sử dụng DNS query vừa tạo.
-- [ ] PASS/FAIL/UNKNOWN/ERROR được ghi từ bằng chứng, không suy diễn.
-- [ ] Log/PCAP có quyền đọc phù hợp và không chứa dữ liệu thật ngoài scope.
-- [ ] Báo cáo nêu rõ lỗ hổng quan sát do DNS cache, DoH/DoT, NAT, IPv6 và routing.
-- [ ] Các terminal DNS, HTTP và capture đã được dừng sau khi lấy đủ dữ liệu.
-- [ ] File lab được xóa hoặc lưu đúng retention; không thay đổi DNS mặc định hệ thống.
+- [ ] Lab host and operator authorized to generate/collect traffic within scope.
+- [ ] Resolver binds only `127.0.0.1:1053` and does not forward outside the simulated zone.
+- [ ] DNS A, AAAA, and non-existent-name queries tested; results recorded with real rcodes.
+- [ ] `dns.log` captures events and timestamps sufficient to trace each test.
+- [ ] HTTP server binds only `127.0.0.1:8080`.
+- [ ] `tcpdump` captures only `lo` and lab ports within a bounded window.
+- [ ] `lab.pcap` contains test packets generated after capture started.
+- [ ] Zeek parses the PCAP and creates `conn.log` with fields accurately explained.
+- [ ] Correlation conclusion explicitly notes `curl --resolve` did not use the generated DNS query.
+- [ ] PASS/FAIL/UNKNOWN/ERROR recorded from evidence, never inferred.
+- [ ] Logs/PCAPs have appropriate read permissions and contain no out-of-scope real data.
+- [ ] Report documents blind spots from DNS cache, DoH/DoT, NAT, IPv6, and routing.
+- [ ] DNS, HTTP, and capture terminals stopped after collecting sufficient data.
+- [ ] Lab files deleted or retained per policy; host default DNS untouched.
 
-## Kết luận
+## Conclusion
 
-Thiết lập **DNS logging và flow logging** là nền tảng cho khả năng quan sát bảo mật mạng. DNS log cho biết truy vấn và phản hồi phân giải tên trong phạm vi resolver nhìn thấy; flow log cung cấp metadata kết nối được ghi nhận tại điểm quan sát. Khi cấu hình nguồn log có chủ đích, kiểm tra end-to-end và đối chiếu thận trọng, đội vận hành có thể phát hiện khoảng trống giám sát, hỗ trợ điều tra và xác minh hiệu quả bảo vệ DNS, phân đoạn, firewall, VPN, IDS/IPS và cloud. Giá trị của lab không chỉ nằm ở việc tạo ra `dns.log` và `conn.log`, mà ở việc **biết chính xác những gì từng nguồn log chứng minh được, những gì còn chưa biết và cách duy trì bằng chứng đáng tin cậy**.
+Setting up **DNS logging and flow logging** is foundational to network security observability. DNS logs reveal name resolution queries and answers within the resolver's visibility; flow logs provide connection metadata recorded at the observation point. When log sources are configured purposefully, verified end-to-end, and correlated cautiously, operators can uncover monitoring blind spots, support investigations, and verify DNS security, segmentation, firewalls, VPNs, IDS/IPS, and cloud controls. The lab's value lies not just in producing `dns.log` and `conn.log`, but in **knowing precisely what each log proves, what remains unknown, and how to preserve trustworthy evidence**.

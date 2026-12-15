@@ -1,103 +1,103 @@
 # Query parameter
 
-Query parameter (tham số truy vấn) là các cặp tên và giá trị được truyền trong phần query của URL, thường đứng sau dấu hỏi chấm. Ứng dụng web dùng chúng để chọn bản ghi, lọc và sắp xếp dữ liệu, phân trang, tìm kiếm, chọn ngôn ngữ, điều khiển cách hiển thị hoặc truyền trạng thái giữa các trang.
+Query parameters are name-value pairs passed in the query component of a URL, typically following a question mark. Web applications use them to select records, filter and sort data, paginate, search, choose a language, control rendering, or pass state between pages.
 
-Ví dụ, URL sau có ba query parameter:
+For example, the following URL contains three query parameters:
 
 ~~~text
 https://shop.example.test/products?category=books&page=2&sort=price
 ~~~
 
-Trong đó, category, page và sort là tên tham số; books, 2 và price là giá trị. Các tham số này thường do trình duyệt, ứng dụng di động, đối tác hoặc một hệ thống tự động gửi tới máy chủ. Vì người gửi có thể thay đổi URL, query parameter phải được xem là dữ liệu đầu vào không đáng tin cậy.
+Here, `category`, `page`, and `sort` are parameter names; `books`, `2`, and `price` are values. These parameters are usually sent to the server by browsers, mobile apps, partners, or automated systems. Because senders can modify URLs, query parameters must be treated as untrusted input.
 
-Trong quản trị web attack surface, mỗi query parameter mở rộng cách người dùng có thể tác động tới hành vi ứng dụng. Một tham số có thể ảnh hưởng đến truy vấn cơ sở dữ liệu, lựa chọn tệp, URL đích, quyền truy cập, nội dung phản hồi, cache hoặc mức tiêu thụ tài nguyên. Bảo vệ tốt cần xác định rõ tham số nào được hỗ trợ, kiểu dữ liệu, giá trị hợp lệ, tác động của nó và kiểm soát ở phía máy chủ.
+In web attack surface management, every query parameter expands how users can influence application behavior. A parameter can affect database queries, file selection, target URLs, access permissions, response content, caching, or resource consumption. Sound protection requires explicitly defining supported parameters, data types, valid values, impact, and server-side controls.
 
-## 1. Cấu trúc và cách ứng dụng sử dụng query parameter
+## 1. Structure and application usage of query parameters
 
-Phần query của URL bắt đầu sau dấu hỏi chấm và kết thúc trước fragment hoặc hết URL. Các cặp tên và giá trị thường được phân cách bằng dấu ampersand; dấu bằng phân tách tên với giá trị.
+The query part of a URL starts after the question mark and ends before the fragment or the end of the URL. Name-value pairs are typically separated by ampersands; an equals sign separates the name from the value.
 
 ~~~text
 /search?q=cloud+security&lang=vi&page=3
 ~~~
 
-Một số đặc điểm cần hiểu:
+Key characteristics to understand:
 
-- Một URL có thể chứa nhiều query parameter.
-- Một tên tham số có thể xuất hiện nhiều lần.
-- Giá trị có thể rỗng hoặc không có dấu bằng, tùy cách parser xử lý.
-- Ký tự đặc biệt có thể được percent-encode.
-- Dấu cộng có thể được diễn giải là dấu cách trong cách mã hóa form URL phổ biến; cách giải mã phụ thuộc định dạng và parser.
-- Thứ tự tham số có thể được giữ lại hoặc chuẩn hóa bởi framework, proxy hay ứng dụng.
-- Tên tham số có thể phân biệt chữ hoa/chữ thường hoặc không, tùy thành phần xử lý.
+- A URL can contain multiple query parameters.
+- The same parameter name can appear multiple times.
+- Values may be empty or omit the equals sign depending on parser behavior.
+- Special characters can be percent-encoded.
+- A plus sign can be interpreted as a space in common URL-encoded form formats; decoding behavior depends on format and parser.
+- Parameter order may be preserved or normalized by frameworks, proxies, or applications.
+- Parameter names may be case-sensitive or case-insensitive depending on the handling component.
 
-Ví dụ về một số mục đích phổ biến:
+Examples of common purposes:
 
-| Mục đích | Ví dụ tham số | Tác động tới ứng dụng |
+| Purpose | Example parameters | Impact on application |
 |---|---|---|
-| Tìm kiếm | q, keyword | Tạo điều kiện tìm kiếm và lọc dữ liệu |
-| Phân trang | page, limit, cursor | Chọn phần dữ liệu được trả về |
-| Sắp xếp | sort, order | Chọn trường và chiều sắp xếp |
-| Lọc | status, category, from, to | Giới hạn tập bản ghi |
-| Định danh | id, account, document | Chọn đối tượng cần xem hoặc cập nhật |
-| Điều hướng | next, return, redirect | Chọn trang đích sau một thao tác |
-| Tùy chọn hiển thị | lang, theme, format | Thay đổi ngôn ngữ hoặc định dạng phản hồi |
-| Tích hợp | state, code, signature | Trao đổi trạng thái hoặc dữ liệu trong luồng tích hợp |
+| Search | `q`, `keyword` | Builds search criteria and filters data |
+| Pagination | `page`, `limit`, `cursor` | Selects the slice of data returned |
+| Sorting | `sort`, `order` | Selects sort field and direction |
+| Filtering | `status`, `category`, `from`, `to` | Restricts the record set |
+| Identifiers | `id`, `account`, `document` | Selects an object to view or update |
+| Navigation | `next`, `return`, `redirect` | Selects the destination page after an action |
+| Display options | `lang`, `theme`, `format` | Changes response language or format |
+| Integrations | `state`, `code`, `signature` | Exchanges state or data in integration flows |
 
-Không phải tham số nào cũng có cùng mức rủi ro. Tham số chọn màu giao diện thường ít nhạy cảm hơn tham số chọn tài khoản, URL đích, đường dẫn tệp hoặc câu truy vấn. Tuy nhiên, ngay cả tham số hiển thị cũng có thể gây vấn đề nếu giá trị được đưa trực tiếp vào HTML hoặc được dùng để chọn tài nguyên phía máy chủ.
+Not all parameters carry equal risk. A parameter picking a UI theme is usually less sensitive than one selecting an account, destination URL, file path, or query expression. Even display parameters can cause issues, however, if values are placed directly into HTML or used to choose server-side resources.
 
-## 2. Xác định query parameter trong attack surface
+## 2. Identifying query parameters in the attack surface
 
-Để kiểm kê query parameter, cần hiểu endpoint, phương thức HTTP, người gọi, danh tính, quyền và dữ liệu mà tham số ảnh hưởng. Một tên tham số riêng lẻ không đủ mô tả rủi ro.
+To inventory query parameters, understand the endpoint, HTTP method, caller, identity, permissions, and data affected by each parameter. A parameter name alone does not describe its risk.
 
-Với mỗi endpoint, ghi nhận:
+For each endpoint, record:
 
-- Hostname, route và HTTP method.
-- Tên tham số và liệu tham số có bắt buộc hay không.
-- Kiểu dữ liệu, định dạng, giới hạn độ dài và tập giá trị được hỗ trợ.
-- Tham số có thể lặp lại hay chỉ được phép xuất hiện một lần.
-- Giá trị mặc định khi tham số vắng mặt hoặc rỗng.
-- Tác động tới dữ liệu, quyền, truy vấn, điều hướng hoặc kết nối bên ngoài.
-- Danh tính và quyền cần có để sử dụng tham số.
-- Cách kiểm tra, chuẩn hóa và xử lý lỗi ở phía máy chủ.
-- Nguồn tài liệu như OpenAPI, mã nguồn, API gateway hoặc log.
-- Owner và trạng thái hỗ trợ của endpoint.
+- Hostname, route, and HTTP method.
+- Parameter name and whether it is required.
+- Data type, format, length bounds, and supported value set.
+- Whether the parameter may repeat or may appear only once.
+- Default value when absent or empty.
+- Impact on data, permissions, queries, navigation, or outbound connections.
+- Identity and permissions needed to use the parameter.
+- Server-side validation, normalization, and error handling.
+- Documentation sources such as OpenAPI, source code, API gateway, or logs.
+- Owner and endpoint support status.
 
-Có thể lấy thông tin từ OpenAPI specification, route/controller trong mã nguồn, API gateway, WAF log, telemetry và tài liệu tích hợp. Log cho thấy tham số đã được gửi trong các request quan sát được; tài liệu và mã nguồn cho biết tham số dự kiến được hỗ trợ. Hai nguồn cần được đối chiếu vì tham số cũ có thể vẫn được client sử dụng hoặc endpoint có thể nhận tham số chưa được tài liệu hóa.
+Information can be gathered from OpenAPI specifications, routers/controllers in source code, API gateways, WAF logs, telemetry, and integration documentation. Logs show parameters actually sent in observed requests; docs and source code show intended supported parameters. Both sources must be reconciled because legacy parameters may still be used by clients or endpoints may accept undocumented parameters.
 
-Không nên ghi lại giá trị chứa token, thông tin cá nhân hoặc bí mật trong inventory. Chỉ cần mô tả kiểu dữ liệu, mục đích, mức độ nhạy cảm và cách xử lý.
+Do not record values containing tokens, personal information, or secrets in the inventory. Describe only data type, purpose, sensitivity level, and handling.
 
-## 3. Query parameter là dữ liệu đầu vào không đáng tin cậy
+## 3. Query parameters are untrusted input
 
-Người dùng có thể sửa query string bằng thanh địa chỉ, developer tools, ứng dụng tự viết hoặc proxy. Do đó, không được dựa vào giao diện để bảo đảm giá trị hợp lệ.
+Users can modify query strings using the address bar, developer tools, custom clients, or proxies. Consequently, do not rely on the UI to guarantee valid values.
 
-Ví dụ, giao diện có thể chỉ hiển thị các lựa chọn status là open và closed. Nhưng người dùng vẫn có thể tự gửi một giá trị khác. Máy chủ phải kiểm tra lại giá trị, quyền và trạng thái nghiệp vụ trước khi thực hiện.
+For instance, the UI might present only `open` and `closed` choices for `status`. Yet a user can easily send another value. The server must re-validate values, permissions, and business state before executing.
 
-Nguyên tắc cơ bản:
+Core principles:
 
-1. Xác định tham số được phép cho từng endpoint.
-2. Kiểm tra sự hiện diện và số lần xuất hiện.
-3. Kiểm tra kiểu dữ liệu, định dạng, độ dài, phạm vi và tập giá trị.
-4. Chuẩn hóa theo một quy tắc rõ ràng trước khi sử dụng.
-5. Kiểm tra quyền truy cập đối với đối tượng được tham chiếu.
-6. Dùng API an toàn hoặc truy vấn có tham số khi tương tác với hệ thống phía sau.
-7. Giới hạn tài nguyên và thời gian xử lý.
-8. Trả lỗi nhất quán, không để lộ thông tin nội bộ.
+1. Define permitted parameters for each endpoint.
+2. Check presence and occurrence count.
+3. Validate data type, format, length, bounds, and allowed value set.
+4. Normalize under explicit rules before use.
+5. Verify access permissions for referenced objects.
+6. Use safe APIs or parameterized queries when interacting with downstream systems.
+7. Bound resources and processing time.
+8. Return consistent errors without leaking internal details.
 
-Validation phải diễn ra ở phía máy chủ tại ranh giới nhận dữ liệu. Kiểm tra ở JavaScript phía trình duyệt giúp cải thiện trải nghiệm nhưng không phải biện pháp bảo mật vì có thể bị bỏ qua.
+Validation must occur server-side at the data-ingestion boundary. Client-side JavaScript validation improves user experience but is not a security control because it can be bypassed.
 
-## 4. Các rủi ro thường gặp
+## 4. Common risks
 
-### 4.1. Injection vào truy vấn hoặc lệnh
+### 4.1. Query or command injection
 
-Một tham số có thể được nối trực tiếp vào câu SQL, truy vấn NoSQL, biểu thức tìm kiếm, lệnh hệ điều hành hoặc ngôn ngữ truy vấn khác. Nếu ứng dụng trộn dữ liệu đầu vào với cấu trúc lệnh, giá trị do người dùng kiểm soát có thể làm thay đổi ý nghĩa thao tác.
+A parameter may be concatenated directly into SQL statements, NoSQL queries, search expressions, OS commands, or other query languages. Mixing input data with command structure lets user-controlled values alter the meaning of the operation.
 
-Ví dụ thiết kế không an toàn:
+Unsafe design example:
 
 ~~~text
 query = "SELECT * FROM products WHERE name = '" + userInput + "'"
 ~~~
 
-Cách an toàn là dùng parameterized query hoặc API truy vấn có cấu trúc, để dữ liệu được truyền riêng với cú pháp. Nếu cần chọn tên cột hoặc chiều sắp xếp, các giá trị đó thường không thể được xử lý bằng bind parameter; hãy ánh xạ chúng qua allowlist cố định.
+The safe approach is using parameterized queries or structured query APIs so data stays separate from syntax. When selecting column names or sort directions, those values usually cannot be bound as parameters; map them via a fixed allowlist.
 
 ~~~text
 allowedSort = {
@@ -112,167 +112,167 @@ direction = "DESC" if orderInput == "desc" else "ASC"
 query = "SELECT ... ORDER BY " + sortColumn + " " + direction
 ~~~
 
-Ví dụ trên minh họa cách chỉ đưa vào cấu trúc truy vấn những giá trị đã được chọn từ allowlist do ứng dụng định nghĩa. Không ghép trực tiếp dữ liệu tùy ý từ request vào truy vấn.
+This example illustrates inserting only application-defined allowlisted values into query structure. Never concatenate arbitrary request data into queries.
 
 ### 4.2. Cross-site scripting (XSS)
 
-Nếu giá trị query parameter được phản chiếu vào HTML, thuộc tính HTML, JavaScript hoặc nội dung trang mà không được encode theo đúng ngữ cảnh, ứng dụng có thể tạo ra XSS.
+If a query parameter value is reflected into HTML, HTML attributes, JavaScript, or page content without context-appropriate encoding, the application can introduce XSS.
 
-Biện pháp chính:
+Primary defenses:
 
-- Encode đầu ra theo ngữ cảnh HTML, attribute, JavaScript hoặc URL.
-- Dùng template engine có cơ chế escaping an toàn theo mặc định.
-- Tránh chèn chuỗi tùy ý vào DOM bằng API không an toàn.
-- Không xem validation đầu vào là thay thế cho output encoding.
-- Áp dụng Content Security Policy như một lớp phòng vệ bổ sung, không phải cách sửa lỗi render.
+- Apply context-specific output encoding for HTML, attributes, JavaScript, or URLs.
+- Use template engines with safe default escaping.
+- Avoid inserting arbitrary strings into the DOM via unsafe APIs.
+- Do not treat input validation as a substitute for output encoding.
+- Apply Content Security Policy as an additional defensive layer, not as a fix for unsafe rendering.
 
-Một giá trị hợp lệ về mặt cú pháp vẫn có thể không an toàn khi đưa vào ngữ cảnh khác. Ví dụ, chuỗi tìm kiếm bình thường có thể chứa ký tự đặc biệt cần được encode khi hiển thị lại trên trang.
+A syntactically valid value can still be unsafe in another context. For instance, an ordinary search string can contain special characters requiring encoding when rendered back onto the page.
 
-### 4.3. Server-side request forgery (SSRF) và URL điều hướng
+### 4.3. Server-side request forgery (SSRF) and redirect URLs
 
-Các tham số như url, target, callback, image hoặc webhook có thể khiến máy chủ truy cập một địa chỉ do người gửi lựa chọn. Nếu ứng dụng tải URL hoặc gọi tới địa chỉ không được kiểm soát, nó có thể bị lợi dụng để kết nối tới dịch vụ nội bộ hoặc đích không mong muốn.
+Parameters such as `url`, `target`, `callback`, `image`, or `webhook` can cause the server to access a sender-chosen address. If the application fetches URLs or connects to uncontrolled addresses, it can be abused to reach internal services or unintended targets.
 
-Với chức năng cần truy cập URL:
+For features that must access URLs:
 
-- Ưu tiên danh sách hostname hoặc dịch vụ đích được phê duyệt.
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Kiểm tra DNS và địa chỉ IP sau phân giải, bao gồm cả IPv4 và IPv6.
-- Chặn địa chỉ loopback, link-local, private hoặc vùng nhạy cảm theo chính sách.
-- Xử lý redirect một cách an toàn; không mặc định tin đích redirect.
-- Đặt timeout, giới hạn kích thước phản hồi và số lần chuyển hướng.
-- Dùng egress control để giới hạn nơi máy chủ có thể kết nối.
+- Prefer an allowlist of approved hostnames or target services.
+- Permit only required schemes, typically HTTPS.
+- Inspect DNS and resolved IP addresses, covering both IPv4 and IPv6.
+- Block loopback, link-local, private, or sensitive ranges per policy.
+- Handle redirects safely; do not implicitly trust redirect targets.
+- Enforce timeouts, response size caps, and redirect limits.
+- Use egress controls to restrict where the server can connect.
 
-Với tham số redirect như next hoặc return, nên dùng route nội bộ hoặc mã định danh đích được ánh xạ phía máy chủ. Nếu cho phép URL tuyệt đối, cần kiểm tra chính xác scheme, hostname và cách chuẩn hóa để tránh open redirect.
+For redirect parameters such as `next` or `return`, prefer internal routes or server-mapped target identifiers. If absolute URLs are permitted, strictly validate scheme, hostname, and normalization to prevent open redirects.
 
-### 4.4. Broken object-level authorization và IDOR
+### 4.4. Broken object-level authorization and IDOR
 
-Tham số id, user, account hoặc document thường chọn một đối tượng. Việc người gọi đã đăng nhập không có nghĩa họ được phép truy cập mọi ID.
+Parameters like `id`, `user`, `account`, or `document` often select an object. Being logged in does not mean the caller may access every ID.
 
-Máy chủ cần kiểm tra quyền trên chính đối tượng được yêu cầu, dựa trên danh tính, tenant, quan hệ sở hữu và chính sách nghiệp vụ. Không dựa vào việc ID khó đoán hoặc được ẩn khỏi giao diện.
+The server must verify permissions on the exact requested object based on identity, tenant, ownership relationships, and business policies. Do not rely on IDs being unguessable or hidden from the UI.
 
-Ví dụ, một request đọc đơn hàng phải xác minh người dùng hiện tại có quyền xem đơn hàng đó trong tenant tương ứng. Cùng một kiểm soát cần áp dụng cho thao tác cập nhật, xóa, xuất hoặc tải tệp.
+For example, an order-read request must verify the current user has permission to view that order within the corresponding tenant. The same control must apply to update, delete, export, or file download actions.
 
-### 4.5. Parameter pollution và cách diễn giải không nhất quán
+### 4.5. Parameter pollution and inconsistent interpretation
 
-Một query string có thể chứa cùng tên tham số nhiều lần:
+A query string can contain the same parameter name multiple times:
 
 ~~~text
 /items?role=user&role=admin
 ~~~
 
-Các framework hoặc thành phần trung gian có thể chọn giá trị đầu tiên, giá trị cuối cùng, kết hợp thành mảng hoặc từ chối request. Nếu proxy, WAF, cache và ứng dụng diễn giải khác nhau, một lớp có thể kiểm tra giá trị này trong khi lớp khác sử dụng giá trị khác.
+Frameworks or intermediary components may pick the first value, pick the last value, combine values into an array, or reject the request. If proxies, WAFs, caches, and applications interpret them differently, one layer may validate one value while another layer uses another.
 
-Cách xử lý:
+How to handle:
 
-- Quy định rõ tham số nào được phép lặp lại.
-- Với tham số đơn trị, từ chối request có nhiều giá trị.
-- Dùng cùng quy tắc parsing ở gateway và ứng dụng khi có thể.
-- Chuẩn hóa trước khi kiểm tra chữ ký, cache key hoặc quyền.
-- Kiểm thử các trường hợp tham số lặp, tham số rỗng và thứ tự khác nhau.
+- Explicitly specify which parameters may repeat.
+- For single-valued parameters, reject requests containing multiple values.
+- Use matching parsing rules across gateway and application where possible.
+- Normalize prior to verifying signatures, cache keys, or permissions.
+- Test repeated parameters, empty parameters, and varying parameter orders.
 
-Không âm thầm chọn một giá trị khi hợp đồng API quy định tham số đơn trị nhưng request lại gửi nhiều giá trị.
+Do not silently pick one value when the API contract specifies a single-valued parameter yet the request sends multiple values.
 
-### 4.6. Rò rỉ dữ liệu qua URL
+### 4.6. Data leakage via URLs
 
-Query parameter có thể xuất hiện trong:
+Query parameters can appear in:
 
-- Browser history và bookmark.
-- Access log, proxy log, WAF log và analytics.
-- Header Referer khi người dùng điều hướng sang trang khác.
-- Screenshot, ticket, chat hoặc tài liệu hỗ trợ.
-- Cache của trình duyệt hoặc proxy tùy cấu hình.
+- Browser history and bookmarks.
+- Access logs, proxy logs, WAF logs, and analytics.
+- The `Referer` header when users navigate to another page.
+- Screenshots, tickets, chat messages, or support docs.
+- Browser or proxy caches depending on configuration.
 
-Không đặt mật khẩu, access token, session identifier, mã xác thực dùng một lần hoặc dữ liệu nhạy cảm trong URL. Dùng header Authorization, cookie với thuộc tính bảo vệ phù hợp hoặc request body theo thiết kế giao thức. Nếu URL chứa mã tham chiếu nhạy cảm, giới hạn thời hạn, phạm vi sử dụng và tránh ghi lại giá trị nguyên bản trong log.
+Never place passwords, access tokens, session identifiers, one-time verification codes, or sensitive data in URLs. Use the `Authorization` header, cookies with appropriate protective attributes, or the request body per protocol design. If a URL contains a sensitive reference code, limit its lifetime and usage scope and avoid recording raw values in logs.
 
-### 4.7. Denial of service và tiêu thụ tài nguyên
+### 4.7. Denial of service and resource consumption
 
-Các tham số page, limit, query, fields, expand, regex hoặc filter có thể làm tăng chi phí xử lý. Giá trị quá lớn, truy vấn quá rộng, biểu thức phức tạp hoặc nhiều bộ lọc kết hợp có thể gây tải cao.
+Parameters such as `page`, `limit`, `query`, `fields`, `expand`, `regex`, or `filter` can inflate processing costs. Oversized values, overly broad queries, complex expressions, or combined filters can drive heavy load.
 
-Cần áp dụng:
+Enforce:
 
-- Giới hạn page size và tổng số bản ghi.
-- Giới hạn độ dài chuỗi và số lượng tham số.
-- Timeout cho truy vấn và thao tác bên ngoài.
-- Rate limiting theo danh tính, client hoặc endpoint.
-- Giới hạn độ sâu và độ phức tạp cho GraphQL hoặc bộ lọc lồng nhau.
-- Index và truy vấn phù hợp với mẫu sử dụng.
-- Giới hạn số trường hoặc quan hệ được mở rộng trong một request.
+- Caps on page size and total record counts.
+- Limits on string lengths and parameter counts.
+- Timeouts for queries and external calls.
+- Rate limiting by identity, client, or endpoint.
+- Depth and complexity limits for GraphQL or nested filters.
+- Indexes and queries aligned with usage patterns.
+- Caps on the number of fields or relationships expanded per request.
 
-Không chỉ kiểm tra mỗi tham số riêng lẻ. Sự kết hợp của nhiều tham số có thể tạo ra truy vấn rất tốn kém.
+Do not evaluate each parameter in isolation alone. Combinations of multiple parameters can produce very expensive queries.
 
-## 5. Thiết kế validation theo kiểu dữ liệu
+## 5. Designing type-based validation
 
-Validation nên được định nghĩa như hợp đồng rõ ràng cho từng endpoint. Một tham số cần có kiểu, phạm vi, định dạng và hành vi khi không hợp lệ.
+Validation should be defined as an explicit contract for each endpoint. A parameter needs a type, bounds, format, and behavior when invalid.
 
-| Kiểu tham số | Kiểm soát nên áp dụng | Ví dụ |
+| Parameter type | Controls to apply | Example |
 |---|---|---|
-| Integer | Parse nghiêm ngặt, giới hạn min/max, từ chối overflow | page từ 1 đến 1000 |
-| Boolean | Chỉ chấp nhận các biểu diễn được quy định | true hoặc false |
-| Enum | Allowlist giá trị được hỗ trợ | status là open, closed hoặc pending |
-| Date/time | Định dạng rõ, timezone và kiểm tra khoảng thời gian | ISO 8601 |
-| Identifier | Kiểm tra định dạng và authorization trên đối tượng | UUID hợp lệ và đúng tenant |
-| Search string | Giới hạn độ dài, chuẩn hóa, truy vấn có tham số | q tối đa 200 ký tự |
-| Sort field | Ánh xạ allowlist sang cột nội bộ | price, name, created |
-| URL | Kiểm tra scheme, host, IP, redirect và egress policy | Chỉ host đối tác được duyệt |
-| Cursor | Kiểm tra cấu trúc, chữ ký nếu có và quyền gắn với cursor | Cursor gắn với truy vấn và user |
-| Field selection | Allowlist trường có thể trả về | id, name, status |
+| Integer | Strict parsing, min/max bounds, reject overflow | `page` from 1 to 1000 |
+| Boolean | Accept only specified representations | `true` or `false` |
+| Enum | Allowlist of supported values | `status` is `open`, `closed`, or `pending` |
+| Date/time | Explicit format, timezone, and range validation | ISO 8601 |
+| Identifier | Format validation and object-level authorization | Valid UUID and matching tenant |
+| Search string | Length cap, normalization, parameterized query | `q` max 200 characters |
+| Sort field | Allowlist mapping to internal columns | `price`, `name`, `created` |
+| URL | Scheme, host, IP, redirect, and egress policy validation | Only approved partner hosts |
+| Cursor | Structure check, signature if applicable, and cursor-bound permissions | Cursor bound to query and user |
+| Field selection | Allowlist of returnable fields | `id`, `name`, `status` |
 
-Validation cần xác định cả trường hợp thiếu, rỗng, null, sai kiểu, vượt giới hạn và xuất hiện nhiều lần. Tránh tự động ép kiểu quá rộng nếu có thể dẫn tới diễn giải khác nhau giữa các thành phần.
+Validation must specify missing, empty, null, wrong-type, out-of-bounds, and repeated cases. Avoid overly permissive implicit type coercion when it can cause differing interpretations across components.
 
-## 6. Encoding, decoding và canonicalization
+## 6. Encoding, decoding, and canonicalization
 
-URL encoding biểu diễn ký tự đặc biệt trong query string bằng dạng percent-encoded. Server hoặc framework sẽ giải mã trước khi ứng dụng sử dụng giá trị. Nếu các lớp giải mã khác số lần hoặc theo thứ tự khác nhau, kiểm tra bảo mật có thể áp dụng trên một giá trị trong khi logic nghiệp vụ nhận một giá trị khác.
+URL encoding represents special characters in query strings using percent-encoded forms. Servers or frameworks decode them before the application uses the values. If layers decode different numbers of times or in different orders, security checks may inspect one value while business logic receives another.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng một parser URL chuẩn của framework được duy trì.
-- Xác định rõ encoding được hỗ trợ và quy tắc giải mã.
-- Không tự giải mã lặp lại nhiều lần.
-- Chuẩn hóa Unicode và chữ hoa/chữ thường khi hợp đồng tham số yêu cầu.
-- Kiểm tra giá trị sau bước canonicalization được định nghĩa.
-- Tránh để proxy, WAF và ứng dụng dùng các quy tắc parsing xung đột.
-- Với chữ ký request, thống nhất cách sắp xếp, encode và biểu diễn tham số trước khi tính chữ ký.
+- Use a maintained standard URL parser from the framework.
+- Clearly define supported encodings and decoding rules.
+- Do not decode repeatedly in multiple passes.
+- Normalize Unicode and letter casing when required by the parameter contract.
+- Validate values after the defined canonicalization step.
+- Avoid conflicting parsing rules across proxy, WAF, and application.
+- For request signatures, standardize parameter ordering, encoding, and representation before computing signatures.
 
-Không nên chuẩn hóa tùy tiện mọi giá trị. Ví dụ, chữ hoa/chữ thường có thể có ý nghĩa với một mã định danh hoặc dữ liệu tìm kiếm. Quy tắc canonicalization phải phù hợp với ý nghĩa của từng tham số và được dùng nhất quán trong kiểm tra quyền, cache và xác thực chữ ký.
+Do not normalize every value arbitrarily. For example, letter casing can be significant for identifiers or search strings. Canonicalization rules must suit each parameter's semantics and be applied consistently in permission checks, caching, and signature verification.
 
-## 7. Query parameter và cache
+## 7. Query parameters and caching
 
-Cache có thể sử dụng URL hoặc một phần query string để tạo cache key. Nếu cache bỏ qua tham số ảnh hưởng tới nội dung phản hồi, hai request khác nhau có thể nhận cùng một bản cache. Điều này có thể dẫn đến dữ liệu sai hoặc lộ dữ liệu giữa người dùng.
+Caches may use the URL or part of the query string to build cache keys. If the cache ignores a parameter that influences response content, two different requests can receive the same cached entry. This can lead to wrong data or cross-user data leakage.
 
-Cần xác định:
+Determine:
 
-- Tham số nào thực sự ảnh hưởng tới nội dung response.
-- Tham số nào được đưa vào cache key.
-- Thứ tự và encoding của tham số có được chuẩn hóa không.
-- Response có phụ thuộc vào cookie, Authorization hoặc tenant không.
-- Nội dung cá nhân hoặc nhạy cảm có được cache hay cần no-store.
-- CDN, reverse proxy và ứng dụng có cùng cách diễn giải cache key không.
+- Which parameters actually affect response content.
+- Which parameters are included in cache keys.
+- Whether parameter ordering and encoding are normalized.
+- Whether responses depend on cookies, `Authorization`, or tenant.
+- Whether personal or sensitive content can be cached or requires `no-store`.
+- Whether CDN, reverse proxy, and application interpret cache keys identically.
 
-Không cache response có dữ liệu riêng tư theo một key chung. Với nội dung phụ thuộc danh tính, phải thiết kế cache theo ngữ cảnh bảo mật hoặc tắt cache ở lớp không thể bảo đảm cách ly.
+Do not cache responses containing private data under a shared key. For identity-dependent content, design caches around security context or disable caching at layers unable to guarantee isolation.
 
-Cũng cần xem xét cache poisoning khi tham số không được đưa vào cache key nhưng lại ảnh hưởng đến response hoặc header. Chỉ cho phép cache các tham số đã được hiểu rõ và có chính sách rõ ràng.
+Also evaluate cache poisoning when a parameter is excluded from the cache key yet affects the response or headers. Allow caching only for well-understood parameters with explicit policies.
 
-## 8. Thiết kế query parameter an toàn
+## 8. Designing safe query parameters
 
-Một hợp đồng tham số tốt giúp client sử dụng API nhất quán và giúp server kiểm soát đầu vào.
+A strong parameter contract helps clients consume APIs consistently and helps the server control inputs.
 
-Mỗi tham số nên mô tả:
+Each parameter should document:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| Name | Tên tham số là gì và có quy tắc đặt tên nào? |
-| Purpose | Tham số điều khiển hành vi nào? |
-| Type | Kiểu dữ liệu chính xác là gì? |
-| Required | Có bắt buộc không? |
-| Cardinality | Được phép xuất hiện một lần hay nhiều lần? |
-| Default | Giá trị mặc định khi vắng mặt là gì? |
-| Constraints | Độ dài, phạm vi, định dạng hoặc enum nào được chấp nhận? |
-| Sensitivity | Có chứa dữ liệu cá nhân, bí mật hoặc định danh nhạy cảm không? |
-| Authorization impact | Có chọn đối tượng hoặc thay đổi phạm vi dữ liệu không? |
-| Side effects | Có gây truy cập mạng, truy vấn nặng hoặc thay đổi trạng thái không? |
-| Error behavior | Server phản hồi thế nào khi giá trị không hợp lệ? |
+| Name | What is the parameter name and naming convention? |
+| Purpose | Which behavior does the parameter control? |
+| Type | What is the exact data type? |
+| Required | Is it mandatory? |
+| Cardinality | May it appear once or multiple times? |
+| Default | What is the default value when absent? |
+| Constraints | Which length, bounds, format, or enum values are accepted? |
+| Sensitivity | Does it carry personal data, secrets, or sensitive identifiers? |
+| Authorization impact | Does it select an object or alter data scope? |
+| Side effects | Does it trigger network calls, heavy queries, or state changes? |
+| Error behavior | How does the server respond when the value is invalid? |
 
-Ví dụ hợp đồng cho endpoint danh sách đơn hàng:
+Contract example for an orders list endpoint:
 
 ~~~yaml
 openapi: 3.1.0
@@ -316,112 +316,112 @@ paths:
           description: A page of orders
 ~~~
 
-Đây là ví dụ rút gọn về hợp đồng API. Ứng dụng vẫn phải kiểm tra quyền truy cập đơn hàng ở phía máy chủ. Việc khai báo enum hoặc giới hạn trong OpenAPI không tự thực thi validation nếu framework hoặc code không áp dụng.
+This is an abbreviated API contract example. The application must still verify order access permissions server-side. Declaring enums or bounds in OpenAPI does not enforce validation unless the framework or code enforces it.
 
-## 9. Logging và giám sát query parameter
+## 9. Logging and monitoring query parameters
 
-Log giúp phát hiện tham số bất thường, lạm dụng và lỗi tích hợp. Tuy nhiên, ghi toàn bộ query string có thể làm lộ token, mã xác thực, email hoặc dữ liệu cá nhân.
+Logs help detect anomalous parameters, abuse, and integration errors. However, logging full query strings can expose tokens, verification codes, emails, or personal data.
 
-Nên ưu tiên log metadata:
+Prefer logging metadata:
 
-- Endpoint và method.
-- Tên tham số đã được phép.
-- Kết quả validation: accepted, rejected hoặc normalized.
-- Loại lỗi và mã phản hồi.
-- Danh tính client hoặc request ID theo chính sách.
-- Dấu hiệu tham số lặp hoặc không được hỗ trợ.
-- Kích thước request và thời gian xử lý.
-- Nhóm rủi ro hoặc rule phát hiện đã kích hoạt.
+- Endpoint and method.
+- Permitted parameter names.
+- Validation result: accepted, rejected, or normalized.
+- Error category and response status code.
+- Client identity or request ID per policy.
+- Indicators of repeated or unsupported parameters.
+- Request size and processing latency.
+- Risk category or triggered detection rules.
 
-Không log giá trị nhạy cảm nguyên bản. Có thể bỏ qua, redact hoặc mask theo schema. Với định danh cần truy vết, dùng mã nội bộ hoặc hash có kiểm soát thay vì ghi trực tiếp thông tin cá nhân nếu không cần thiết.
+Do not log raw sensitive values. Omit, redact, or mask them according to schema. For identifiers requiring traceability, use internal IDs or controlled hashes rather than writing personal info directly unless needed.
 
-Cảnh báo nên tập trung vào hành vi có ý nghĩa, chẳng hạn:
+Alerts should focus on meaningful behaviors, such as:
 
-- Tỷ lệ cao request chứa tham số không được hỗ trợ.
-- Tham số đơn trị xuất hiện nhiều lần.
-- Page size hoặc độ dài tìm kiếm vượt giới hạn.
-- Giá trị redirect hoặc URL đích không nằm trong allowlist.
-- Lỗi authorization tăng bất thường trên tham số định danh.
-- Tỷ lệ request bị từ chối tăng theo một client hoặc endpoint.
-- Thay đổi đột ngột trong phân bố giá trị hoặc độ dài tham số.
+- High rate of requests containing unsupported parameters.
+- Single-valued parameters appearing multiple times.
+- Page size or search length exceeding limits.
+- Redirect or target URL values outside the allowlist.
+- Anomalous spikes in authorization errors on identifier parameters.
+- Rising rejection rates for a client or endpoint.
+- Sudden shifts in parameter value distributions or lengths.
 
-## 10. Kiểm thử bảo mật query parameter
+## 10. Security testing of query parameters
 
-Kiểm thử cần thực hiện trong môi trường và phạm vi được phép, ưu tiên test tự động trên hợp đồng API và kiểm thử tích hợp.
+Testing must occur within permitted environments and scope, prioritizing automated API contract tests and integration tests.
 
-Các nhóm tình huống:
+Test categories:
 
-1. **Kiểu và phạm vi:** chuỗi ở nơi cần số, số âm, số quá lớn, overflow, giá trị rỗng và định dạng sai.
-2. **Cardinality:** tham số đơn bị lặp, tham số nhiều giá trị, thứ tự tham số khác nhau.
-3. **Encoding:** ký tự percent-encoded, Unicode, dấu cộng, ký tự phân cách và dữ liệu được giải mã.
-4. **Injection:** xác minh dữ liệu được truyền qua API truy vấn có tham số và không thay đổi cấu trúc lệnh.
-5. **Output encoding:** kiểm tra giá trị được phản chiếu vào HTML hoặc DOM được encode đúng ngữ cảnh.
-6. **Authorization:** thay ID hoặc tenant để xác nhận server kiểm tra quyền trên từng đối tượng.
-7. **Redirect và URL fetch:** xác minh chỉ đích được phê duyệt mới được sử dụng.
-8. **Cache:** kiểm tra các tham số ảnh hưởng response có được phản ánh trong cache key và dữ liệu riêng tư không bị chia sẻ.
-9. **Resource limits:** page size, filter complexity, số lượng trường và timeout đều có giới hạn.
-10. **Error handling:** lỗi không tiết lộ SQL, stack trace, đường dẫn nội bộ, secret hoặc thông tin cấu hình.
+1. **Types and bounds:** strings where numbers are expected, negative numbers, oversized values, overflow, empty values, and malformed formats.
+2. **Cardinality:** repeated single-valued parameters, multi-valued parameters, varying parameter order.
+3. **Encoding:** percent-encoded characters, Unicode, plus signs, delimiters, and decoded inputs.
+4. **Injection:** verify data flows through parameterized query APIs without altering command structure.
+5. **Output encoding:** verify values reflected into HTML or DOM receive context-appropriate encoding.
+6. **Authorization:** swap IDs or tenants to confirm server-side per-object permission checks.
+7. **Redirects and URL fetches:** verify only approved destinations are used.
+8. **Caching:** verify response-affecting parameters appear in cache keys and private data is never shared.
+9. **Resource limits:** verify page size, filter complexity, field count, and timeouts are bounded.
+10. **Error handling:** verify errors do not leak SQL, stack traces, internal paths, secrets, or configuration details.
 
-Mỗi test nên ghi endpoint, method, tham số, điều kiện trước, kết quả mong đợi, kết quả thực tế và bằng chứng. Không kiểm tra trên hệ thống ngoài phạm vi hoặc gửi payload có thể gây tác động ngoài dự kiến.
+Each test should record endpoint, method, parameter, preconditions, expected result, actual result, and evidence. Do not test out-of-scope systems or send payloads that could cause unintended impact.
 
-## 11. Ví dụ rà soát một endpoint tìm kiếm
+## 11. Example review of a search endpoint
 
-Giả sử ứng dụng có endpoint:
+Suppose an application exposes:
 
 ~~~text
 GET /api/v1/documents?q=contract&page=1&limit=20&sort=created
 ~~~
 
-Endpoint này có thể có các rủi ro khác nhau theo từng tham số:
+This endpoint carries distinct risks per parameter:
 
-- q ảnh hưởng tới truy vấn tìm kiếm và có thể phản chiếu trong giao diện.
-- page và limit ảnh hưởng tới chi phí truy vấn và số lượng dữ liệu trả về.
-- sort có thể tác động tới cấu trúc truy vấn nếu được ghép trực tiếp.
-- Endpoint trả về document có thể tạo rủi ro IDOR nếu phạm vi tenant không được kiểm tra.
+- `q` affects search queries and may be reflected in the UI.
+- `page` and `limit` affect query cost and returned data volume.
+- `sort` can affect query structure if concatenated directly.
+- The endpoint returns documents and could pose IDOR risk if tenant scope is unchecked.
 
-Nhóm phát triển và bảo mật xác định hợp đồng:
+Development and security teams define the contract:
 
-- q là chuỗi có giới hạn độ dài và được truyền qua API tìm kiếm an toàn.
-- page là số nguyên từ 1 đến giới hạn được quy định.
-- limit có giá trị tối đa để ngăn truy vấn quá lớn.
-- sort chỉ nhận các trường đã được allowlist và được ánh xạ sang tên cột nội bộ.
-- Danh sách document luôn được lọc theo tenant và quyền của người gọi.
-- Kết quả hiển thị q được encode theo ngữ cảnh.
-- Log chỉ lưu tên tham số, kết quả validation và request ID; không ghi dữ liệu nhạy cảm.
-- Cache không dùng chung response riêng tư giữa các danh tính.
+- `q` is a length-limited string passed through a safe search API.
+- `page` is an integer from 1 to a defined upper bound.
+- `limit` has a maximum value preventing oversized queries.
+- `sort` accepts only allowlisted fields mapped to internal column names.
+- Document listings are always filtered by the caller's tenant and permissions.
+- Rendered `q` results use context-aware output encoding.
+- Logs store only parameter names, validation outcomes, and request IDs; no sensitive data is logged.
+- Caches do not share private responses across identities.
 
-Sau khi triển khai, nhóm kiểm thử các trường hợp sai kiểu, tham số lặp, giá trị vượt giới hạn, sort không hợp lệ và ID thuộc tenant khác. Kết quả được ghi lại cùng bằng chứng, sau đó catalog API được cập nhật nếu hợp đồng tham số thay đổi.
+After implementation, the team tests wrong types, repeated parameters, out-of-bounds values, invalid `sort` values, and IDs from other tenants. Results are recorded alongside evidence, and the API catalog is updated if the parameter contract changes.
 
-## 12. Sai lầm thường gặp
+## 12. Common mistakes
 
-- **Tin dữ liệu từ trình duyệt:** bỏ qua validation phía máy chủ.
-- **Chỉ kiểm tra cú pháp:** giá trị hợp lệ về định dạng vẫn có thể không được phép theo nghiệp vụ hoặc quyền.
-- **Nối chuỗi truy vấn:** tạo injection khi tham số thay đổi cấu trúc lệnh.
-- **Chỉ kiểm tra đăng nhập:** không kiểm tra quyền trên đối tượng được chọn bởi ID.
-- **Cho phép redirect tùy ý:** biến tham số điều hướng thành open redirect hoặc SSRF.
-- **Bỏ qua tham số lặp:** proxy và ứng dụng có thể hiểu request khác nhau.
-- **Giải mã nhiều lần:** tạo chênh lệch giữa giá trị được kiểm tra và giá trị được sử dụng.
-- **Ghi query string đầy đủ:** làm lộ token và dữ liệu nhạy cảm trong log hoặc analytics.
-- **Không giới hạn truy vấn:** tạo điều kiện cho tiêu thụ tài nguyên quá mức.
-- **Cache thiếu ngữ cảnh:** có thể trả nội dung của người dùng này cho người dùng khác.
-- **Chỉ dựa vào OpenAPI:** tài liệu khai báo không thay thế kiểm tra ở runtime.
+- **Trusting browser input:** skipping server-side validation.
+- **Checking syntax only:** syntactically valid values may still violate business rules or permissions.
+- **Concatenating query strings:** introducing injection when parameters alter command structure.
+- **Checking login only:** failing to verify permissions on the ID-selected object.
+- **Permitting arbitrary redirects:** turning navigation parameters into open redirects or SSRF.
+- **Ignoring repeated parameters:** proxies and applications may interpret requests differently.
+- **Decoding multiple times:** creating discrepancies between validated and consumed values.
+- **Logging full query strings:** exposing tokens and sensitive data in logs or analytics.
+- **Omitting query bounds:** enabling excessive resource consumption.
+- **Contextless caching:** potentially returning one user's content to another.
+- **Relying solely on OpenAPI:** declarative docs do not replace runtime enforcement.
 
-## 13. Checklist thực hành
+## 13. Practical checklist
 
-Khi thiết kế hoặc rà soát query parameter, hãy kiểm tra:
+When designing or reviewing query parameters, verify:
 
-- [ ] Mỗi endpoint có danh sách tham số được hỗ trợ và mục đích rõ ràng không?
-- [ ] Kiểu, định dạng, độ dài, phạm vi, giá trị mặc định và cardinality đã được định nghĩa chưa?
-- [ ] Server có validation và canonicalization nhất quán không?
-- [ ] Tham số được dùng trong truy vấn có được parameterize hoặc ánh xạ qua allowlist không?
-- [ ] Giá trị phản chiếu ra HTML hoặc DOM có output encoding đúng ngữ cảnh không?
-- [ ] Tham số URL, redirect hoặc callback có giới hạn đích và kiểm soát SSRF không?
-- [ ] Tham số chọn ID có kiểm tra authorization trên từng đối tượng và tenant không?
-- [ ] Tham số lặp và encoding khác nhau có được xử lý nhất quán giữa gateway và ứng dụng không?
-- [ ] Query có giới hạn page size, độ dài, độ phức tạp, timeout và rate không?
-- [ ] Cache key phản ánh các tham số ảnh hưởng response và bảo vệ dữ liệu riêng tư không?
-- [ ] Log có tránh lưu token, cookie và dữ liệu nhạy cảm trong query string không?
-- [ ] Có test cho giá trị sai, tham số lặp, authorization, injection, redirect và resource limits không?
-- [ ] Hợp đồng API và inventory được cập nhật khi tham số thay đổi không?
+- [ ] Does each endpoint have an explicit list of supported parameters and purposes?
+- [ ] Are type, format, length, bounds, defaults, and cardinality defined?
+- [ ] Does the server perform consistent validation and canonicalization?
+- [ ] Are parameters used in queries parameterized or mapped via an allowlist?
+- [ ] Do values reflected into HTML or the DOM receive context-appropriate output encoding?
+- [ ] Do URL, redirect, or callback parameters enforce destination limits and SSRF controls?
+- [ ] Do ID-selecting parameters enforce per-object and per-tenant authorization?
+- [ ] Are repeated parameters and encoding variants handled consistently across gateway and application?
+- [ ] Do queries enforce page size, length, complexity, timeout, and rate limits?
+- [ ] Do cache keys reflect response-affecting parameters and protect private data?
+- [ ] Do logs avoid storing tokens, cookies, and sensitive data in query strings?
+- [ ] Are there tests for invalid values, repeated parameters, authorization, injection, redirects, and resource limits?
+- [ ] Are API contracts and the inventory updated when parameters change?
 
-Query parameter là một phần quan trọng của web attack surface vì chúng cho phép client tác động tới dữ liệu, quyền và luồng xử lý của ứng dụng. Khi từng tham số có hợp đồng rõ ràng, được xác thực và chuẩn hóa nhất quán, được dùng an toàn trong hệ thống phía sau và được kiểm tra quyền theo ngữ cảnh, tổ chức có thể giảm các rủi ro injection, XSS, SSRF, IDOR, rò rỉ dữ liệu và tiêu thụ tài nguyên quá mức.
+Query parameters are an important part of the web attack surface because they let clients influence application data, permissions, and execution flows. When every parameter has an explicit contract, is validated and normalized consistently, is consumed safely downstream, and is authorized in context, organizations can reduce risks of injection, XSS, SSRF, IDOR, data leakage, and excessive resource consumption.

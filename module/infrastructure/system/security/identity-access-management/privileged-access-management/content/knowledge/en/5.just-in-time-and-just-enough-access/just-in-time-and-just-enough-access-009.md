@@ -1,48 +1,48 @@
-# Gia hạn JIT có kiểm soát
+# Controlled JIT Extension
 
-Just-in-Time (JIT) cấp quyền đặc biệt trong một khoảng thời gian xác định để thực hiện nhiệm vụ cụ thể. Khi công việc chưa hoàn tất, nhu cầu kéo dài thời gian có thể hợp lệ, nhưng thao tác gia hạn cũng là một quyết định cấp quyền mới: hệ thống cho phép người dùng hoặc workload tiếp tục tác động lên tài nguyên nhạy cảm lâu hơn dự kiến.
+Just-in-Time (JIT) grants special privileges for a defined time interval to perform a specific task. When work is not yet finished, the need to extend time can be valid, yet extending is itself a new authorization decision: the system permits the user or workload to continue acting on sensitive resources longer than originally planned.
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), gia hạn có kiểm soát phải gắn thời hạn bổ sung với nhu cầu còn tồn tại, trạng thái rủi ro hiện tại, phạm vi quyền tối thiểu và khả năng thu hồi thực tế. Điều này áp dụng cho phiên quản trị, quyền truy cập hạ tầng, nhóm đặc quyền tạm thời và quyền của tài khoản dịch vụ khi cơ chế cấp quyền hỗ trợ thời hạn.
+In Privileged Access Management (PAM), controlled extension must tie additional duration to remaining legitimate need, current risk posture, least-privilege scope, and actual revocation capability. This applies to administrative sessions, infrastructure access, temporary privileged groups, and service account access where provisioning mechanisms support expiration.
 
-Trong chương **JIT và JEA**, cần giữ hai ràng buộc đồng thời: JIT giới hạn thời gian; Just Enough Administration (JEA) giới hạn những hành động được phép. Gia hạn thời gian không mặc nhiên mở thêm lệnh, máy chủ, dữ liệu hoặc quyền lấy credential từ vault.
+In the **JIT and JEA** chapter, two constraints must hold simultaneously: JIT limits time; Just Enough Administration (JEA) limits permitted actions. Extending time does not implicitly open extra commands, hosts, data, or vault credential retrieval.
 
-## 1. Gia hạn là quyết định tiếp tục cấp quyền
+## 1. Extension is a decision to continue granting access
 
-Giả sử kỹ sư trực ca được quyền khởi động lại một dịch vụ trên `APP-PAY-02` từ 09:00 đến 09:30. Đến 09:20, việc xác minh kết quả còn cần thêm mười lăm phút. Hệ thống có thể xem xét đổi mốc hết hạn từ 09:30 sang 09:45, với điều kiện nhu cầu, người dùng, tài nguyên và mức quyền vẫn phù hợp.
+Suppose an on-call engineer receives permission to restart a service on `APP-PAY-02` from 09:00 to 09:30. At 09:20, verifying the outcome still needs another fifteen minutes. The system can evaluate shifting the expiration milestone from 09:30 to 09:45, provided need, user, resource, and privilege level remain appropriate.
 
-Không thể chỉ dựa vào việc người dùng đang có một phiên hoạt động. Hoạt động liên tục có thể phản ánh công việc hợp lệ, nhưng cũng có thể là thao tác ngoài nhiệm vụ hoặc phiên đã bị chiếm quyền.
+One cannot rely solely on the user having an active session. Ongoing activity may reflect legitimate work, or it may reflect out-of-scope actions or a hijacked session.
 
-| Tình huống | Cách xử lý phù hợp | Lý do |
+| Situation | Appropriate handling | Reason |
 | --- | --- | --- |
-| Công việc cũ chưa xong, phạm vi không đổi, quyền còn hiệu lực | Xem xét gia hạn theo chính sách | Nhu cầu tiếp tục có thể kiểm chứng được |
-| Cần thêm máy chủ, lệnh hoặc loại quyền | Yêu cầu cấp quyền mới hoặc đánh giá lại phạm vi riêng | Đây là thay đổi quyền, không chỉ đổi thời gian |
-| Quyền đã hết hạn | Kết thúc quyền cũ; đánh giá yêu cầu mới | Không hồi tố để che khoảng thời gian không còn quyền |
-| Đang xử lý sự cố và cần vượt giới hạn thông thường | Dùng quy trình ngoại lệ hoặc break-glass được quy định | Tránh âm thầm phá giới hạn tích lũy |
-| Có tín hiệu nghi ngờ tài khoản bị chiếm quyền | Từ chối gia hạn và kích hoạt xử lý phù hợp | Phê duyệt trước đó không bảo đảm trạng thái hiện tại an toàn |
+| Original job unfinished, scope unchanged, access still valid | Consider extension per policy | Continuing need can be verified |
+| Extra servers, commands, or permission types needed | Request new grant or separate scope evaluation | This is a permission change, not merely a time change |
+| Access already expired | Close old grant; evaluate new request | Do not backdate to cover a period without access |
+| Handling incident and needing to exceed normal limits | Use defined exception or break-glass workflow | Avoid silently breaking cumulative caps |
+| Signals suggesting account compromise | Reject extension and trigger appropriate response | Prior approval does not guarantee current state is safe |
 
-Cần phân biệt **đủ điều kiện được yêu cầu quyền**, **quyền đã kích hoạt**, **phiên đăng nhập** và **credential hoặc token được dùng ở đích**. Kéo dài tính đủ điều kiện không đồng nghĩa đã gia hạn phiên; đổi thời hạn trên một bản ghi PAM cũng không bảo đảm token ở tài nguyên đích thay đổi theo.
+Distinguish **eligibility to request access**, **activated permission**, **login session**, and **credentials or tokens used at the target**. Extending eligibility does not equate to extending a session; changing an expiration on a PAM record does not guarantee tokens at target resources change along with it.
 
-## 2. Xác định hợp đồng thời gian
+## 2. Defining the timing contract
 
-Một chính sách gia hạn nên xác định rõ các mốc:
+An extension policy should clearly define milestones:
 
-- `t_start`: thời điểm bắt đầu của lần cấp quyền ban đầu.
-- `expires_at`: mốc hết hạn đang có hiệu lực.
-- `requested_expires_at`: mốc hết hạn người dùng muốn đạt tới.
-- `max_single_extension`: thời lượng được bổ sung tối đa trong một lần.
-- `absolute_deadline`: giới hạn cuối cùng của toàn bộ lần cấp quyền.
-- `extension_count`: số lần gia hạn đã thực sự áp dụng thành công.
-- `renewal_window`: khoảng thời gian cho phép gửi yêu cầu trước khi hết hạn.
+- `t_start`: start time of the initial access grant.
+- `expires_at`: currently effective expiration milestone.
+- `requested_expires_at`: expiration milestone the user wants to reach.
+- `max_single_extension`: maximum duration addable in one extension.
+- `absolute_deadline`: final cap across the entire grant.
+- `extension_count`: number of extensions already successfully applied.
+- `renewal_window`: interval before expiration during which requests are allowed.
 
-Ví dụ, một lần cấp quyền có thể được duy trì tối đa chín mươi phút tính từ `t_start`, mỗi lần gia hạn tối đa mười lăm phút và chỉ cho phép hai lần gia hạn. Đây là các giá trị minh họa; hệ thống cần chọn giới hạn theo tác vụ, mức rủi ro và khả năng vận hành.
+For example, a grant may be sustained for at most ninety minutes from `t_start`, each extension adding at most fifteen minutes, with at most two extensions allowed. These are illustrative values; the system must select limits based on task, risk level, and operational capability.
 
-### 2.1. Phân biệt cộng thêm thời lượng và đặt lại TTL
+### 2.1. Distinguish adding duration from resetting TTL
 
-Nếu thời hạn hiện tại là 09:30, yêu cầu bổ sung mười lăm phút có thể có nghĩa là mốc mới 09:45. Nếu giao diện lại diễn giải thành “mười lăm phút tính từ hiện tại”, một yêu cầu ở 09:20 sẽ tạo ra mốc 09:35. Hai cách hiểu tạo kết quả khác nhau.
+If the current deadline is 09:30, requesting an extra fifteen minutes may mean a new milestone of 09:45. If the UI instead interprets it as "fifteen minutes from now", a request at 09:20 yields 09:35. Two interpretations produce different results.
 
-Vì vậy, cần hiển thị và ghi nhận **mốc hết hạn hiện tại**, **mốc đề nghị** và **thời lượng tăng thêm**. Tránh dùng một nút “thêm 15 phút” mà không xác định rõ mốc tính.
+Therefore, display and record **current expiration milestone**, **proposed milestone**, and **added duration**. Avoid a "add 15 minutes" button without specifying the base timestamp.
 
-Một mô hình đặt giới hạn có thể biểu diễn như sau:
+A model for setting bounds can be expressed as:
 
 ```text
 absolute_deadline = min(
@@ -57,88 +57,88 @@ requested_expires_at <= absolute_deadline
 extension_count + 1 <= max_extensions
 ```
 
-Chỉ đưa các mốc cửa sổ thay đổi hoặc hạn nhiệm vụ vào phép tính khi chính sách thực sự sử dụng chúng. Nếu một điều kiện bắt buộc không có dữ liệu đáng tin cậy, hệ thống cần từ chối hoặc chuyển sang xử lý ngoại lệ theo quy định.
+Include change window or task deadlines in the calculation only when policy actually uses them. If a mandatory condition lacks trustworthy data, the system must reject or route to exception handling per rules.
 
-### 2.2. Giữ nguyên mốc bắt đầu ban đầu
+### 2.2. Keep the original start milestone fixed
 
-Không đặt lại `t_start` sau mỗi lần gia hạn. Nếu mỗi lần đều khởi tạo một khoảng thời gian tối đa mới, người dùng có thể duy trì quyền gần như liên tục dù từng lần gia hạn rất ngắn.
+Never reset `t_start` after each extension. If every extension initializes a fresh maximum lifetime, a user can retain access nearly continuously even if each extension is short.
 
-Giới hạn theo một lần cấp quyền cũng có thể bị vô hiệu hóa bằng cách tạo liên tiếp các yêu cầu mới cho cùng công việc. Với quyền rủi ro cao, nên đối chiếu thêm lịch sử theo người dùng, nhiệm vụ và tài sản trong khoảng thời gian phù hợp. Nhu cầu truy cập thường xuyên cần được đánh giá lại cách tổ chức công việc và vai trò.
+Per-grant caps can also be bypassed by submitting consecutive new requests for the same job. For high-risk privileges, also cross-check history per user, task, and asset over an appropriate window. Frequent access needs should prompt re-evaluating how work and roles are structured.
 
-### 2.3. Dùng thời gian của hệ thống có thẩm quyền
+### 2.3. Use authoritative system time
 
-Các mốc hết hạn phải dựa trên đồng hồ phía hệ thống cấp quyền và thành phần cưỡng chế, có đồng bộ thời gian và định dạng không gây nhầm múi giờ. Có thể lưu UTC rồi chuyển đổi khi hiển thị cho người dùng.
+Expiration milestones must rely on clocks on the provisioning system and enforcement components, with time synchronization and timezone-unambiguous formats. Store UTC and convert when displaying to users.
 
-Người dùng gửi yêu cầu trước hạn không có nghĩa hệ thống được phép áp dụng sau hạn. Cần kiểm tra lại hiệu lực ngay trước thời điểm cập nhật và tại điểm thực thi. Thời gian chờ phê duyệt hoặc lỗi mạng không tự tạo ra khoảng ân hạn.
+A user submitting a request before expiration does not permit the system to apply it after expiration. Re-check validity right before updating and at enforcement points. Time spent awaiting approval or network errors do not automatically create a grace period.
 
-## 3. Tái đánh giá trước khi đồng ý
+## 3. Re-evaluate before agreeing
 
-Một yêu cầu gia hạn nên kèm lý do công việc còn dang dở, kết quả đã đạt được, phần việc còn lại, thời lượng cần thêm và tham chiếu tới nhiệm vụ hoặc sự cố. Câu mô tả “cần thêm thời gian” thường không đủ để người duyệt đánh giá.
+An extension request should include why the work remains unfinished, progress achieved, remaining work, additional duration needed, and reference to the task or incident. A note saying "need more time" is usually insufficient for approvers to evaluate.
 
-| Nhóm điều kiện | Nội dung cần xác minh | Khi điều kiện không còn đạt |
+| Condition group | What to verify | When condition no longer holds |
 | --- | --- | --- |
-| Danh tính | Tài khoản còn hợp lệ, chưa bị khóa hoặc thu hồi | Từ chối; xử lý quyền đang hoạt động theo chính sách |
-| Xác thực | Mức bảo đảm và độ mới của xác thực đáp ứng yêu cầu | Yêu cầu xác thực tăng cường nếu chính sách cho phép |
-| Thiết bị và phiên | Thiết bị được phép, phiên không có dấu hiệu rủi ro mới | Chặn gia hạn hoặc chuyển xử lý sự cố |
-| Nhiệm vụ | Phiếu còn mở, người dùng còn được phân công | Từ chối nếu nhu cầu không còn tồn tại |
-| Phạm vi | Vai trò, hành động và tài sản không tăng so với phạm vi đã duyệt | Chuyển thành yêu cầu đánh giá quyền mới |
-| Thời gian | Chưa hết hạn, còn trong giới hạn tích lũy và cửa sổ được phép | Từ chối hoặc dùng quy trình ngoại lệ rõ ràng |
-| Phê duyệt | Đúng người duyệt, không tự duyệt, còn phù hợp với yêu cầu | Không áp dụng khi thiếu phê duyệt bắt buộc |
-| Khả năng cưỡng chế | Hệ thống đích có thể áp dụng và xác minh thời hạn | Không báo thành công chỉ dựa vào bản ghi nội bộ |
+| Identity | Account remains valid, not locked or revoked | Reject; handle active access per policy |
+| Authentication | Assurance level and freshness meet requirements | Require step-up auth if policy allows |
+| Device and session | Device allowed, session shows no new risk signals | Block extension or escalate to incident handling |
+| Task | Ticket still open, user still assigned | Reject if need no longer exists |
+| Scope | Roles, actions, and assets unchanged from approved scope | Convert to a new privilege evaluation request |
+| Timing | Not yet expired, within cumulative caps and allowed window | Reject or use explicit exception workflow |
+| Approval | Right approver, no self-approval, still matches request | Do not apply when mandatory approval is missing |
+| Enforcement capability | Target system can apply and verify the deadline | Do not report success based solely on internal records |
 
-Việc yêu cầu xác thực lại không thay thế cho phê duyệt công việc. Ngược lại, người quản lý đồng ý cũng không thay thế cho kiểm tra danh tính và trạng thái rủi ro.
+Requiring re-authentication does not substitute for work approval. Conversely, manager consent does not substitute for identity and risk posture checks.
 
-Đối với tài khoản dịch vụ hoặc workload, không áp dụng máy móc việc yêu cầu MFA tương tác. Cần dựa vào danh tính workload, ràng buộc môi trường thực thi, nguồn yêu cầu đáng tin cậy và chính sách do chủ sở hữu dịch vụ quản lý.
+For service accounts or workloads, do not mechanically apply interactive MFA prompts. Rely on workload identity, execution environment constraints, trusted request origins, and policies managed by service owners.
 
-## 4. Phê duyệt gắn với đúng nội dung yêu cầu
+## 4. Approval bound to exact request content
 
-Người duyệt cần thấy tối thiểu ai đang có quyền, quyền gì, trên tài sản nào, đã sử dụng bao lâu, còn công việc gì và mốc hết hạn mới được đề nghị. Quyết định nên gắn với một phiên bản cụ thể của yêu cầu.
+Approvers must see at minimum who holds access, what privileges, on which assets, how long it has been used, what work remains, and the proposed new expiration. Decisions should bind to a specific request version.
 
-Nếu người yêu cầu thay đổi mốc hết hạn, danh sách tài sản hoặc loại quyền sau phê duyệt, không dùng lại quyết định cũ một cách mặc định. Hệ thống phải xác định thay đổi nào làm mất hiệu lực phê duyệt và yêu cầu đánh giá lại.
+If the requester changes the expiration milestone, asset list, or privilege type post-approval, do not reuse the old decision by default. The system must define which edits invalidate approval and trigger re-evaluation.
 
-Có thể thiết kế các nhánh khác nhau:
+Different branches can be designed:
 
-- Tác vụ rủi ro thấp, phạm vi rất hẹp: tự động quyết định theo chính sách đã được phê duyệt trước, nếu mọi điều kiện vẫn đạt.
-- Tác vụ quản trị thông thường: một người duyệt độc lập kiểm tra phần việc còn lại và thời hạn bổ sung.
-- Tác vụ có tác động lớn: cần thêm người có thẩm quyền về tài sản hoặc an ninh theo cơ chế phân tách nhiệm vụ.
+- Low-risk, very narrow-scope tasks: automated decision per pre-approved policy if all conditions still pass.
+- Routine administrative tasks: an independent approver checks remaining work and additional duration.
+- High-impact tasks: require additional asset or security authority under separation of duties.
 
-Tự động hóa có kiểm soát vẫn phải lưu điều kiện đã xét và phiên bản chính sách. Không xem việc có hoạt động bàn phím, phiên còn kết nối hoặc một tác vụ tự gửi heartbeat là đủ lý do để gia hạn.
+Controlled automation must still record evaluated conditions and policy version. Never treat keyboard activity, an open connection, or a task sending heartbeats as sufficient reason to extend.
 
-Người phê duyệt không nên có khả năng bỏ qua giới hạn cứng bằng một thao tác phê duyệt thông thường. Nếu có ngoại lệ, phải biểu diễn thành loại quyết định riêng, với thẩm quyền, lý do, thời hạn và bằng chứng riêng.
+Approvers should not be able to bypass hard caps through routine approval actions. If exceptions exist, represent them as a distinct decision type with separate authority, justification, deadline, and evidence.
 
-## 5. Vòng đời yêu cầu gia hạn
+## 5. Extension request lifecycle
 
-Nên theo dõi riêng trạng thái của **lần cấp quyền** và trạng thái của **yêu cầu gia hạn**. Trong lúc yêu cầu đang chờ, quyền cũ chỉ có hiệu lực đến mốc hết hạn cũ.
+Track the state of the **access grant** and the state of the **extension request** separately. While a request is pending, the old grant remains valid only until the old expiration milestone.
 
-| Trạng thái yêu cầu | Ý nghĩa | Có kéo dài quyền chưa? |
+| Request state | Meaning | Has access been extended yet? |
 | --- | --- | --- |
-| `REQUESTED` | Đã tiếp nhận đề nghị | Chưa |
-| `APPROVED` | Đã có quyết định phù hợp với nội dung yêu cầu | Chưa |
-| `APPLYING` | Đang cập nhật các thành phần cưỡng chế liên quan | Chưa được coi là hoàn tất |
-| `APPLIED` | Đã xác minh thời hạn mới được áp dụng theo hợp đồng hệ thống | Có, trong phạm vi đã xác nhận |
-| `REJECTED` | Không đáp ứng chính sách hoặc không được duyệt | Không |
-| `EXPIRED` | Yêu cầu không còn áp dụng được vì đã qua hạn | Không |
-| `RECONCILIATION_REQUIRED` | Kết quả cập nhật chưa xác định hoặc các hệ thống không nhất quán | Phải đối soát; không báo thành công |
+| `REQUESTED` | Proposal received | Not yet |
+| `APPROVED` | Decision matching request content exists | Not yet |
+| `APPLYING` | Updating relevant enforcement components | Not yet considered complete |
+| `APPLIED` | New deadline verified applied per system contract | Yes, within verified scope |
+| `REJECTED` | Fails policy or denied | No |
+| `EXPIRED` | Request no longer applicable because deadline passed | No |
+| `RECONCILIATION_REQUIRED` | Update outcome uncertain or systems inconsistent | Must reconcile; do not report success |
 
-Tên trạng thái là ví dụ thiết kế, không phải chuẩn chung của các sản phẩm PAM.
+State names are design examples, not a universal standard across PAM products.
 
-Một lần cấp quyền ở trạng thái bị thu hồi không được phục hồi bởi kết quả gia hạn đến muộn. Nếu quyền hết hạn trong khi đang chờ duyệt, yêu cầu gia hạn phải kết thúc theo chính sách; nhu cầu tiếp tục được chuyển sang yêu cầu cấp quyền mới.
+A grant in a revoked state must not be resurrected by a late-arriving extension result. If access expires while waiting for approval, the extension request must close per policy; continuing need moves to a new access grant request.
 
-### 5.1. Trình tự áp dụng
+### 5.1. Application sequence
 
-1. Nhận yêu cầu với định danh chống trùng, mã lần cấp quyền và mốc hết hạn đề nghị.
-2. Đọc trạng thái hiện tại từ nguồn có thẩm quyền; xác minh người gọi, nhiệm vụ, phạm vi và thời hạn.
-3. Thu thập phê duyệt hoặc đánh giá chính sách tự động theo mức rủi ro.
-4. Ngay trước khi áp dụng, kiểm tra lại hiệu lực của quyền, phiên bản chính sách, phê duyệt và trạng thái rủi ro.
-5. Cập nhật thời hạn tại những thành phần thực sự quyết định truy cập theo cơ chế an toàn của nền tảng.
-6. Đọc lại hoặc xác minh kết quả theo hợp đồng tích hợp, rồi ghi nhận lần gia hạn đã áp dụng.
-7. Thông báo mốc hết hạn mới đã xác nhận và tiếp tục giám sát, thu hồi khi đến hạn hoặc khi có điều kiện thu hồi sớm.
+1. Receive request with deduplication ID, grant ID, and proposed expiration.
+2. Read current state from authoritative source; verify caller, task, scope, and deadline.
+3. Collect approval or evaluate automated policy according to risk level.
+4. Immediately before applying, re-check validity of grant, policy version, approval, and risk posture.
+5. Update deadline on components that actually govern access via platform-safe mechanisms.
+6. Read back or verify outcome per integration contract, then record the applied extension.
+7. Notify confirmed new expiration and continue monitoring, revoking at deadline or early-revocation conditions.
 
-Nếu chỉ cập nhật thời gian trên giao diện mà nhóm, token, phiên hoặc quyền ở đích không tuân theo, quy trình chưa hoàn thành.
+Updating time only in the UI while groups, tokens, sessions, or target permissions do not follow leaves the workflow incomplete.
 
-### 5.2. Minh họa quyết định chính sách
+### 5.2. Policy decision illustration
 
-Đoạn giả mã dưới đây chỉ minh họa bước đánh giá. Nó không tạo ra một giao dịch nguyên tử giữa cơ sở dữ liệu PAM và các hệ thống đích.
+The pseudocode below illustrates only the evaluation step. It does not create an atomic transaction between the PAM database and target systems.
 
 ```text
 evaluate_extension(grant, request, context, policy, now):
@@ -167,144 +167,144 @@ evaluate_extension(grant, request, context, policy, now):
     )
 ```
 
-Kết quả đánh giá phải gắn với đúng phiên bản quyền và nội dung yêu cầu. Trước khi cập nhật, thành phần thực thi phải phát hiện nếu quyền đã bị sửa, thu hồi hoặc hết hạn sau bước đánh giá. Một quyết định chấp thuận cũ không phải giấy phép cập nhật vô thời hạn.
+Evaluation results must bind to the exact grant revision and request content. Before updating, enforcement must detect if the grant was altered, revoked, or expired after evaluation. An old approval decision is not an indefinite license to update.
 
-## 6. Xử lý yêu cầu đồng thời và lỗi tích hợp
+## 6. Handling concurrent requests and integration errors
 
-### 6.1. Hai yêu cầu gia hạn cùng lúc
+### 6.1. Two simultaneous extension requests
 
-Giả sử thời hạn hiện tại là 09:30, số lần gia hạn đã dùng bằng không. Hai yêu cầu cùng đọc trạng thái đó rồi cùng đề nghị thêm mười lăm phút. Nếu mỗi tiến trình tự cộng thời lượng hoặc tự tăng bộ đếm mà không kiểm soát đồng thời, hệ thống có thể cộng hai lần hoặc ghi đè kết quả của nhau.
+Suppose the current deadline is 09:30 and used extension count is zero. Two requests both read that state and both propose adding fifteen minutes. If each process blindly adds duration or increments the counter without concurrency control, the system could add twice or overwrite each other's outcomes.
 
-Các cơ chế thường cần có gồm:
+Commonly needed mechanisms include:
 
-- Khóa ngắn hoặc cập nhật có điều kiện theo `revision` để phát hiện trạng thái đã đổi.
-- Mã yêu cầu ổn định và cơ chế idempotency để gửi lại cùng một yêu cầu không gia hạn thêm lần nữa.
-- Ràng buộc idempotency với người gọi, lần cấp quyền và nội dung; từ chối nếu cùng mã nhưng nội dung khác.
-- Dùng mốc hết hạn tuyệt đối đã duyệt khi gọi lại API, nếu nền tảng hỗ trợ, thay vì lặp lệnh “cộng thêm thời gian”.
-- Kiểm tra lại giới hạn tích lũy và số lần gia hạn khi xác nhận kết quả.
+- Short locks or conditional updates on `revision` to detect state changes.
+- Stable request IDs and idempotency mechanisms so resending the same request does not extend another time.
+- Binding idempotency keys to caller, grant, and payload; reject if same key has different content.
+- Using the approved absolute expiration timestamp on API retries where supported, instead of repeating "add duration" commands.
+- Re-checking cumulative limits and extension counts when confirming outcomes.
 
-Không giữ một khóa cơ sở dữ liệu trong suốt thời gian chờ người duyệt. Yêu cầu chờ cần lưu phiên bản tham chiếu; khi quay lại phải phát hiện thay đổi và đánh giá lại.
+Never hold a database lock while waiting for a human approver. Pending requests should save a reference version; upon resuming, detect changes and re-evaluate.
 
-### 6.2. Phê duyệt chậm hoặc cập nhật sát giờ hết hạn
+### 6.2. Slow approvals or updates near expiration
 
-Người dùng gửi yêu cầu lúc 09:29, nhưng quyền hết hạn lúc 09:30 và người duyệt đồng ý lúc 09:31. Đây không còn là gia hạn một quyền đang hoạt động. Hệ thống không được đổi thời gian trong quá khứ để làm cho khoảng gián đoạn có vẻ hợp lệ.
+A user submits a request at 09:29, access expires at 09:30, and the approver consents at 09:31. This is no longer extending an active grant. The system must not backdate timestamps to make a gap appear valid.
 
-Đối với yêu cầu sát hạn, cần dành đủ thời gian cho phê duyệt và áp dụng. Cửa sổ gửi yêu cầu giúp hạn chế tình huống này, nhưng không thay thế kiểm tra thời gian tại điểm cập nhật.
+For requests near expiration, leave sufficient time for approval and application. Submission windows reduce this scenario, yet do not replace time checks at update time.
 
-Nếu cập nhật hệ thống đích có thể kéo dài qua thời hạn cũ, hợp đồng tích hợp phải xác định rõ khi nào quyết định còn được chấp nhận, cách từ chối quyết định đã cũ và cách xử lý trạng thái không chắc chắn. Không giả định việc đã bắt đầu gọi API trước hạn là đủ để tiếp tục quyền sau hạn.
+If target-system updates can stretch past the old deadline, integration contracts must define when decisions remain acceptable, how stale decisions are rejected, and how uncertain states are handled. Never assume starting an API call before expiration suffices to continue access past expiration.
 
-### 6.3. Timeout không chứng minh thao tác thất bại
+### 6.3. Timeouts do not prove failure
 
-Sau khi gửi cập nhật, hệ thống PAM có thể nhận timeout dù hệ thống đích đã áp dụng. Nếu gửi lại một lệnh cộng thêm thời lượng, quyền có thể bị kéo dài quá mức.
+After sending an update, PAM may receive a timeout even though the target system applied it. Resending an add-duration command can over-extend access.
 
-Trong tình huống này, cần truy vấn theo định danh thao tác hoặc đọc lại trạng thái đích, sử dụng khả năng idempotency của nền tảng và đối soát thời hạn mong muốn với thời hạn thực tế. Nếu chưa biết kết quả, hiển thị trạng thái chưa xác định thay vì khẳng định thành công hoặc tự thử lặp vô hạn.
+In this situation, query by operation ID or re-read target state, use platform idempotency features, and reconcile desired vs. actual expiration. If outcome is unknown, display an indeterminate state rather than claiming success or retrying blindly forever.
 
-Cũng có thể xảy ra tình huống đích đã gia hạn nhưng việc ghi nhận tại PAM thất bại. Bộ đối soát cần phát hiện quyền tồn tại quá bản ghi cho phép. Nếu không thể khôi phục trạng thái nhất quán trong giới hạn an toàn đã định, kích hoạt quy trình thu hồi hoặc cô lập phù hợp và báo cho người chịu trách nhiệm.
+The reverse can also occur: the target extended access while PAM recording failed. Reconciliation must detect permissions existing past allowed records. If consistent state cannot be restored within defined safety bounds, trigger appropriate revocation or isolation workflows and alert accountable owners.
 
-Việc bù trừ cũng phải dựa trên phiên bản hiện tại. Không dùng dữ liệu cũ để ghi đè một quyết định thu hồi hoặc một thay đổi hợp lệ mới hơn.
+Compensation must also rely on the current revision. Never use stale data to overwrite a revocation decision or a newer valid change.
 
-## 7. Cưỡng chế thời hạn ở các lớp truy cập
+## 7. Enforcing deadlines across access layers
 
-Cần lập bản đồ quyền từ yêu cầu PAM đến nơi tài nguyên thực sự chấp nhận hành động. Mỗi cơ chế có cách hết hạn và thu hồi khác nhau.
+Map permissions from the PAM request to where resources actually accept actions. Each mechanism expires and revokes differently.
 
-| Cơ chế | Điều cần làm rõ khi gia hạn | Điều cần làm rõ khi hết hạn |
+| Mechanism | What to clarify on extension | What to clarify on expiration |
 | --- | --- | --- |
-| Thành viên nhóm đặc quyền tạm thời | Thời hạn được cập nhật ở đâu; có sao chép hoặc cache không | Xóa nhóm có ảnh hưởng thế nào đến token và phiên đã mở |
-| Phiên qua gateway hoặc proxy PAM | Thành phần nào điều khiển thời lượng phiên; có đồng bộ với quyền đích không | Gateway có kết thúc phiên và ngăn kết nối lại đúng hạn không |
-| Token ngắn hạn | Token có thể đổi hạn hay phải cấp token mới | Token cũ còn giá trị bao lâu; có cơ chế thu hồi hoặc kiểm tra trực tuyến không |
-| Lease credential hoặc bí mật động | Lease nào được gia hạn; backend đích nhận thay đổi ra sao | Hết lease có thu hồi quyền ở đích hay chỉ kết thúc bản ghi quản lý |
-| Endpoint JEA | Người dùng được vào endpoint nào và tập lệnh hiệu lực ra sao | Phiên đang mở có tiếp tục dùng được sau khi quyền truy cập bị gỡ không |
-| Workload chạy dài | Danh tính workload nào được phép tiếp tục, tác vụ nào còn hợp lệ | Tiến trình đang chạy hoặc kết nối đã thiết lập có bị dừng không |
+| Temporary privileged group membership | Where duration updates; whether replication or caching exists | How group removal affects open tokens and sessions |
+| Session via PAM gateway or proxy | Which component controls session lifetime; whether synced with target permissions | Whether gateway terminates sessions and blocks reconnects on time |
+| Short-lived tokens | Whether token deadline can change or a new token must be issued | How long old tokens remain valid; whether revocation or online check exists |
+| Credential lease or dynamic secrets | Which lease is extended; how target backend receives changes | Whether lease expiry revokes target permissions or only ends management record |
+| JEA endpoint | Which endpoint users enter and what effective command set applies | Whether open sessions continue working after access removal |
+| Long-running workloads | Which workload identity may continue, which tasks remain valid | Whether running processes or established connections are stopped |
 
-Với một số token mang thời hạn được ký bên trong, không thể chỉ sửa bản ghi để token cũ có mốc hết hạn mới. Hệ thống có thể phải cấp token khác theo quy trình được hỗ trợ. Nếu tồn tại đồng thời token cũ và mới, cần tính cả khoảng chồng lấn và khả năng sử dụng lại token cũ.
+For some tokens carrying internally signed expirations, one cannot simply edit a record to give the old token a new deadline. The system may need to issue another token via a supported flow. If old and new tokens coexist, account for overlap windows and reuse of old tokens.
 
-Một lease trong vault và quyền thực tế của credential trên hệ thống đích là hai trạng thái cần đối chiếu. Không giả định rằng đổi TTL trong vault luôn làm cho hệ điều hành, cơ sở dữ liệu hoặc API đích áp dụng thời hạn tương ứng.
+A vault lease and actual credential permissions on the target system are two states needing reconciliation. Never assume changing a TTL in a vault always causes the OS, database, or target API to enforce the corresponding deadline.
 
-Cũng không cần luân chuyển mọi mật khẩu sau mỗi lần gia hạn chỉ vì đó là tài khoản đặc quyền. Luân chuyển phải theo vòng đời credential và chính sách của cơ chế sử dụng. Khi có nghi ngờ lộ bí mật hoặc thu hồi một credential dùng chung, cần xác định các phiên, dịch vụ và kết nối bị ảnh hưởng để xử lý nhất quán.
+Nor is it necessary to rotate every password after each extension simply because it is a privileged account. Rotation must follow credential lifecycle and usage-mechanism policy. When secret compromise is suspected or a shared credential is revoked, identify affected sessions, services, and connections for consistent handling.
 
-Quan trọng nhất là không đánh đồng hết quyền với dừng mọi công việc đã bắt đầu. Một tiến trình, truy vấn hoặc thao tác triển khai có thể tiếp tục sau khi quyền khởi tạo nó hết hạn. Chính sách phải xác định có cho phép tác vụ đang chạy hoàn tất hay cần hủy, ai chịu trách nhiệm và giới hạn tác động còn lại.
+Most importantly, never equate permission expiration with stopping all already-started work. A process, query, or deployment operation may continue after its initiating privilege expires. Policy must specify whether running tasks are allowed to finish or must be canceled, who is accountable, and limits on remaining impact.
 
-## 8. Ví dụ: kéo dài tác vụ xử lý sự cố dịch vụ
+## 8. Example: extending an incident service task
 
-Giả sử kỹ sư trực ca cần xử lý sự cố trên `APP-PAY-02`. Vai trò JEA chỉ cho xem trạng thái và khởi động lại dịch vụ `ContosoBillingAgent`; không cho sửa tệp thực thi, thay cấu hình bảo mật hoặc lấy credential dịch vụ.
+Suppose the on-call engineer must resolve an incident on `APP-PAY-02`. The JEA role permits only viewing status and restarting service `ContosoBillingAgent`; no editing executables, changing security configs, or retrieving service credentials.
 
-Chính sách minh họa:
+Illustrative policy:
 
-- Lần cấp quyền bắt đầu lúc 09:00 và hết hạn ban đầu lúc 09:30.
-- Mỗi lần được bổ sung tối đa mười lăm phút.
-- Toàn bộ lần cấp quyền không được kéo dài quá 10:30, tức chín mươi phút từ lúc bắt đầu.
-- Tối đa hai lần gia hạn thành công.
-- Chỉ tiếp nhận đề nghị trong mười lăm phút cuối của thời hạn hiện hành.
-- Cần một người duyệt độc lập và nhiệm vụ xử lý sự cố còn mở.
+- Initial grant starts at 09:00 and initially expires at 09:30.
+- Each extension adds at most fifteen minutes.
+- Entire grant cannot extend beyond 10:30, i.e., ninety minutes from start.
+- Maximum two successful extensions.
+- Requests accepted only within the last fifteen minutes of current expiration.
+- Requires one independent approver and an open incident ticket.
 
-Các mốc dưới đây được hiển thị trong cùng một múi giờ để dễ theo dõi.
+Milestones below are shown in the same timezone for clarity.
 
-| Thời điểm | Sự kiện | Kết quả theo chính sách minh họa |
+| Timestamp | Event | Outcome per illustrative policy |
 | --- | --- | --- |
-| 09:20 | Đề nghị đổi mốc hết hạn từ 09:30 sang 09:45, kèm phần việc còn lại | Được đưa vào đánh giá |
-| 09:24 | Đủ phê duyệt, điều kiện còn đạt, đích xác nhận mốc 09:45 | Ghi lần gia hạn thứ nhất |
-| 09:40 | Đề nghị đổi mốc hết hạn từ 09:45 sang 10:00 | Có thể được xét vì còn trong cửa sổ, số lần và giới hạn tổng |
-| 09:43 | Đích xác nhận mốc 10:00 sau khi kiểm tra lại điều kiện | Ghi lần gia hạn thứ hai |
-| 09:55 | Đề nghị tiếp tục tới 10:15 | Từ chối gia hạn thông thường vì đã đủ hai lần |
-| 10:00 | Chưa có quyết định ngoại lệ hợp lệ | Thực hiện hết hạn và thu hồi theo cơ chế đã thiết kế |
+| 09:20 | Proposes moving expiration from 09:30 to 09:45, with remaining work | Accepted for evaluation |
+| 09:24 | Approval complete, conditions pass, target confirms 09:45 | Records first extension |
+| 09:40 | Proposes moving expiration from 09:45 to 10:00 | Eligible for review: within window, count, and total cap |
+| 09:43 | Target confirms 10:00 after re-checking conditions | Records second extension |
+| 09:55 | Proposes continuing to 10:15 | Routine extension rejected because two extensions already used |
+| 10:00 | No valid exception decision present | Executes expiration and revocation per designed mechanism |
 
-Giới hạn 10:30 là một trần bổ sung, không phải cam kết người dùng luôn được dùng đến 10:30. Mọi điều kiện phải đồng thời đạt; chạm giới hạn số lần vẫn phải dừng dù chưa chạm trần thời gian.
+The 10:30 limit is an additional ceiling, not a promise that users always get until 10:30. All conditions must hold simultaneously; hitting the extension count limit still stops extensions even before reaching the time ceiling.
 
-Nếu tại 09:40 kỹ sư cần quyền sửa cấu hình hoặc thêm máy chủ `DB-PAY-01`, yêu cầu đó phải được đánh giá như thay đổi phạm vi. Không ghép quyền mới vào lần gia hạn của vai trò đang có.
+If at 09:40 the engineer needs config-edit rights or needs to add server `DB-PAY-01`, that request must be evaluated as a scope change. Never bundle new privileges into an extension of an existing role.
 
-Nếu công việc hoàn tất lúc 09:35, nên kết thúc quyền sớm theo workflow thay vì giữ đến hết 09:45. Mốc hết hạn là giới hạn tối đa được sử dụng, không phải thời gian bắt buộc phải duy trì quyền.
+If work completes at 09:35, end access early per workflow instead of holding it until 09:45. The expiration milestone is a maximum usable limit, not a mandatory duration to retain access.
 
-## 9. Bằng chứng cho từng lần gia hạn
+## 9. Evidence for each extension
 
-Một bản ghi quyết định có giá trị kiểm toán cần nối được yêu cầu ban đầu, lần gia hạn và trạng thái thực tế ở đích. Nên lưu:
+An audit-worthy decision record must connect initial request, extension, and actual target state. Retain:
 
-- Định danh lần cấp quyền, yêu cầu gia hạn và phiên hoặc workload liên quan.
-- Người yêu cầu, người được hưởng quyền, người duyệt hoặc chính sách tự động đã quyết định.
-- Lý do, mã nhiệm vụ và bằng chứng phần việc còn dang dở.
-- Phạm vi vai trò, hành động, tài sản và dấu vết phiên bản phạm vi đã được duyệt.
-- Mốc bắt đầu ban đầu, thời hạn cũ, thời hạn đề nghị và thời hạn thực tế được xác nhận.
-- Số lần gia hạn và thời lượng tích lũy trước, sau thay đổi.
-- Mốc gửi, phê duyệt, áp dụng, đọc lại và kết thúc hoặc thu hồi.
-- Kết quả các điều kiện quan trọng, phiên bản chính sách và lý do từ chối.
-- Định danh thao tác ở hệ thống đích và tham chiếu tới log phiên hoặc sự kiện thực thi.
+- Grant ID, extension request ID, and related session or workload.
+- Requester, privilege recipient, approver, or automated policy making the decision.
+- Reason, task ID, and evidence of unfinished work.
+- Scope of role, actions, assets, and version trail of approved scope.
+- Initial start timestamp, old deadline, proposed deadline, and confirmed actual deadline.
+- Extension count and cumulative duration before and after change.
+- Submission, approval, application, read-back, and end/revocation timestamps.
+- Outcomes of key conditions, policy version, and denial reasons.
+- Operation ID on target system and references to session logs or execution events.
 
-Giữ riêng thời hạn đề nghị và thời hạn đã xác nhận. Nếu hệ thống đích áp dụng một mốc khác với mốc được phép, cần ghi nhận sai lệch và xử lý theo hợp đồng tích hợp; không tự đổi bản ghi phê duyệt để làm hai giá trị trông khớp nhau.
+Keep proposed deadline and confirmed deadline separate. If the target applies a different milestone from what was permitted, record the discrepancy and handle per integration contract; never alter the approval record to make two values appear to match.
 
-Không đưa mật khẩu, token hoặc nội dung bí mật vào log. Bằng chứng phải được bảo vệ khỏi sửa hoặc xóa bởi chính vai trò đang được theo dõi, với quyền xem phù hợp vì lý do và dữ liệu chẩn đoán có thể chứa thông tin nhạy cảm.
+Never put passwords, tokens, or secret contents into logs. Evidence must be protected against alteration or deletion by the very role being monitored, with appropriate viewer controls because justifications and diagnostics may contain sensitive details.
 
-Một chuỗi sự kiện chỉ ghi “người duyệt đã đồng ý” chưa chứng minh quyền đã được gia hạn đúng, và cũng chưa chứng minh quyền đã bị thu hồi đúng hạn. Cần đối chiếu với thành phần thực thi và trạng thái tài nguyên.
+An event chain stating only "approver agreed" proves neither that privileges were extended accurately nor that they were revoked on time. Reconcile against enforcement components and resource states.
 
-## 10. Các tình huống cần kiểm chứng
+## 10. Scenarios to verify
 
-Bảng dưới đây gợi ý những trường hợp cần kiểm thử khi triển khai hoặc thay đổi cơ chế gia hạn. Đây là tiêu chí thiết kế; kết quả thực tế phải được xác minh trên môi trường và nền tảng sử dụng.
+The table below suggests cases to test when implementing or modifying an extension mechanism. These are design criteria; actual behavior must be verified on the environment and platform in use.
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Desired behavior |
 | --- | --- |
-| Gia hạn hợp lệ trước hạn, phạm vi không đổi | Chỉ cập nhật tới mốc đã duyệt; có xác minh tại đích |
-| Người dùng yêu cầu sớm hơn cửa sổ được phép | Từ chối theo chính sách; không mở rộng TTL |
-| Mốc mới vượt trần tích lũy hoặc số lần cho phép | Không áp dụng qua luồng gia hạn thông thường |
-| Người yêu cầu đồng thời là người duyệt khi không được phép tự duyệt | Phê duyệt không hợp lệ |
-| Nội dung yêu cầu đổi sau phê duyệt | Không sử dụng lại quyết định cũ cho nội dung mới |
-| Quyền hết hạn trong lúc chờ | Yêu cầu cũ kết thúc; không hồi tố thời hạn |
-| Hai yêu cầu cập nhật cùng phiên bản | Phát hiện xung đột, không cộng dồn ngoài quyết định |
-| Gửi lại cùng yêu cầu do mất phản hồi | Không tăng thời hạn hoặc bộ đếm thêm lần nữa |
-| Cùng mã idempotency nhưng khác nội dung | Bị từ chối do không khớp yêu cầu |
-| Thu hồi quyền diễn ra đồng thời với gia hạn | Kết quả gia hạn đến muộn không phục hồi quyền đã thu hồi |
-| Đích đã cập nhật nhưng phản hồi bị mất | Đối soát kết quả, không lặp thao tác cộng thời lượng tùy ý |
-| PAM hoặc dịch vụ phê duyệt không sẵn sàng | Không ngầm gia hạn; cơ chế hết hạn cũ tiếp tục được cưỡng chế theo thiết kế |
-| Gỡ nhóm hoặc hết TTL nhưng phiên, token vẫn còn | Phát hiện và xử lý khả năng truy cập còn tồn tại |
-| Workload tự yêu cầu gia hạn liên tục | Vẫn bị ràng buộc bởi danh tính, nhiệm vụ và giới hạn tổng |
+| Valid extension before expiration, scope unchanged | Updates only to approved milestone; verified at target |
+| User requests earlier than permitted window | Denied per policy; TTL not expanded |
+| New milestone exceeds cumulative cap or allowed count | Not applied via routine extension flow |
+| Requester is also approver when self-approval disallowed | Approval invalid |
+| Request content changes post-approval | Old decision not reused for new content |
+| Access expires while pending | Old request closes; deadline not backdated |
+| Two requests update same revision | Conflict detected, no double-addition outside decision |
+| Resending same request due to lost response | Does not increase deadline or counter again |
+| Same idempotency key with different content | Rejected due to request mismatch |
+| Revocation occurs concurrently with extension | Late extension result does not revive revoked access |
+| Target updated but response lost | Reconciles outcome, does not arbitrarily repeat duration-adding action |
+| PAM or approval service unavailable | Does not silently extend; old expiration mechanism continues enforcing per design |
+| Group removed or TTL expired while sessions, tokens remain | Remaining access capability detected and handled |
+| Workload repeatedly requests extensions | Still bounded by identity, task, and total limits |
 
-Khi kiểm chứng, cần xem cả giao diện người dùng, bản ghi PAM và khả năng thao tác thực tế ở đích. Một giao diện hiển thị “Expired” không đủ nếu phiên quản trị vẫn thực hiện được hành động sau hạn.
+When verifying, inspect UI, PAM records, and actual operational capability at targets. A UI displaying "Expired" is insufficient if an admin session can still run actions past expiration.
 
-## 11. Giám sát để tránh biến JIT thành quyền thường trực
+## 11. Monitoring to avoid turning JIT into standing privilege
 
-Các chỉ số hữu ích gồm tỷ lệ lần cấp quyền cần gia hạn, số lần liên tiếp theo người và tài sản, thời gian chờ phê duyệt, lượng yêu cầu chạm giới hạn, thời gian từ hết hạn đến thu hồi thực tế và số trường hợp trạng thái PAM không khớp đích.
+Useful metrics include percentage of grants requiring extensions, consecutive extensions per user and asset, approval wait time, volume of requests hitting limits, time from expiration to actual revocation, and cases where PAM state mismatches target state.
 
-Tần suất gia hạn cao cần được xem cùng nguyên nhân. Thời lượng ban đầu có thể quá ngắn, quy trình vận hành có bước chờ không cần thiết, vai trò có thể chưa phù hợp hoặc có người đang cố giữ quyền lâu hơn nhiệm vụ yêu cầu. Không tự động tăng mọi TTL chỉ để giảm số yêu cầu.
+High extension frequency must be examined alongside root causes. Initial duration may be too short, operational workflows may have unnecessary waiting steps, roles may be ill-suited, or someone may be trying to hold privileges longer than the task requires. Never automatically raise all TTLs just to cut request volume.
 
-Với tác vụ của tài khoản dịch vụ, cần phân biệt một công việc có thời lượng hữu hạn với một dịch vụ vốn phải hoạt động liên tục. Gia hạn vô hạn một quyền JIT để nuôi dịch vụ chạy thường xuyên che giấu nhu cầu thiết kế danh tính workload, quyền tối thiểu và vòng đời credential phù hợp.
+For service account tasks, distinguish a finite-duration job from a service meant to run continuously. Infinitely extending a JIT grant to sustain a continuously running service masks the need to design proper workload identity, least privilege, and credential lifecycles.
 
-Khi cần ngoại lệ khẩn cấp, dùng workflow đã quy định với người chịu trách nhiệm, phạm vi và thời hạn cụ thể, giám sát và rà soát sau sử dụng. Không dùng lỗi phê duyệt, mất kết nối hoặc công việc chưa xong làm cơ chế gia hạn mặc định.
+When emergency exceptions are needed, use defined workflows with accountable owners, explicit scope and deadline, monitoring, and post-use review. Never treat approval errors, disconnects, or unfinished work as a default extension mechanism.
 
-Gia hạn JIT được kiểm soát khi thời gian bổ sung có lý do kiểm chứng được, quyết định đúng thẩm quyền, giới hạn tích lũy rõ ràng và thời hạn được cưỡng chế tại nơi quyền thực sự được sử dụng. Phạm vi JEA, bảo vệ credential, giám sát phiên và bằng chứng thu hồi phải tiếp tục được duy trì trong toàn bộ thời gian đó.
+JIT extension is controlled when additional time has verifiable justification, properly authorized decisions, explicit cumulative caps, and deadlines enforced where privileges are actually used. JEA scope, credential protection, session monitoring, and revocation evidence must continue holding throughout that entire period.

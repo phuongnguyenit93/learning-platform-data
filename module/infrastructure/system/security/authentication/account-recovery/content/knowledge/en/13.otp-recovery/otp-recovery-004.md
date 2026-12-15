@@ -1,148 +1,148 @@
-# Ngân sách số lần thử OTP trong khôi phục tài khoản
+# OTP Attempt Budget in Account Recovery
 
-Chủ đề **One time password attempt budget** thuộc chương **OTP Recovery**.
+The topic **One time password attempt budget** belongs to the **OTP Recovery** chapter.
 
-Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, mã OTP có thể là một bước trong quá trình khôi phục tài khoản. Vì mã thường ngắn, tính an toàn phụ thuộc vào cả cách sinh mã, thời hạn hiệu lực và số cơ hội mà máy chủ cho phép thử. Một OTP chỉ được dùng một lần vẫn có thể bị đoán nhiều lần trước khi lần sử dụng thành công diễn ra.
+When a user loses a password, MFA, passkey, or authentication device, an OTP can serve as one step in the account recovery process. Because codes are typically short, security depends on code generation, validity period, and how many guesses the server allows. A one-time OTP can still be guessed repeatedly before that one successful use occurs.
 
-Trong phạm vi thiết kế khôi phục tài khoản của `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **attempt budget** là ngân sách số lần máy chủ được phép kiểm tra mã do bên yêu cầu cung cấp, gắn với một phạm vi và khoảng thời gian cụ thể. Ngân sách này phải tồn tại ở phía máy chủ và không được tăng tùy ý khi đổi trình duyệt, gửi lại mã hoặc tạo yêu cầu khôi phục mới.
+Within the account recovery design scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, an **attempt budget** is the maximum number of times the server is permitted to verify a caller-supplied code, bound to a specific scope and time window. This budget must reside on the server and must not increase arbitrarily when switching browsers, resending codes, or starting a new recovery request.
 
-## 1. Mục tiêu và giới hạn của ngân sách thử
+## 1. Objectives and Limits of an Attempt Budget
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thời hạn OTP, giới hạn tốc độ, ngân sách thử và giới hạn gửi mã.
-- Ước lượng rủi ro đoán mã từ độ dài OTP và tổng số phép thử được chấp nhận.
-- Thiết kế bộ đếm nhiều lớp, có khả năng chống vượt giới hạn qua yêu cầu đồng thời.
-- Xác định việc gửi lại OTP, hết hạn hoặc chuyển kênh xác minh ảnh hưởng thế nào tới các bộ đếm.
-- Kết nối kết quả xác minh OTP với quyền khôi phục có giới hạn và chính sách xử lý phiên.
+- Distinguish OTP expiration, rate limits, attempt budgets, and send limits.
+- Estimate code-guessing risk from OTP length and total accepted guesses.
+- Design multi-layered counters resistant to bypass via concurrent requests.
+- Determine how resending an OTP, expiration, or switching verification channels affects counters.
+- Connect OTP verification outcomes to restricted recovery grants and session policies.
 
-Ngân sách thử chủ yếu chống **đoán mã trực tuyến**. Nó không ngăn được kẻ tấn công đã đọc được mã qua hộp thư bị chiếm, lừa đảo thời gian thực hoặc thiết bị bị kiểm soát. OTP gửi qua SMS hay email cũng không tự động cung cấp mức bảo đảm tương đương một passkey hoặc thiết bị MFA đã mất. Quyết định cho phép khôi phục vẫn cần dựa trên rủi ro và bằng chứng phù hợp với tài khoản.
+An attempt budget primarily defends against **online code guessing**. It does not stop an attacker who already read the code via a compromised mailbox, real-time phishing, or a compromised device. An OTP sent over SMS or email also does not automatically provide assurance equivalent to a lost passkey or MFA device. Deciding to permit recovery must still rest on risk and evidence appropriate to the account.
 
-## 2. Bốn khái niệm dễ bị nhầm
+## 2. Four Easily Confused Concepts
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ minh họa | Hạn chế nếu dùng riêng |
+| Mechanism | Question answered | Illustrative example | Limitation if used alone |
 | --- | --- | --- | --- |
-| Thời hạn hiệu lực, hay TTL | Mã còn được chấp nhận đến khi nào? | OTP hết hạn sau 5 phút | Vẫn có thể có nhiều phép đoán trong 5 phút |
-| Giới hạn tốc độ xác minh | Có thể gửi bao nhiêu yêu cầu trong một khoảng ngắn? | Giới hạn lưu lượng tại API gateway | Nhiều IP hoặc thời gian chờ dài có thể làm tổng số phép đoán tiếp tục tăng |
-| Ngân sách thử | Có tối đa bao nhiêu lần được kiểm tra mã trong phạm vi đã định? | 5 phép kiểm tra cho một challenge | Có thể bị vượt nếu mỗi mã mới lại được cấp ngân sách mới |
-| Giới hạn phát/gửi lại mã | Được phát hoặc gửi mã bao nhiêu lần? | Tối đa 3 lần gửi trong 15 phút | Không trực tiếp giới hạn số lần kiểm tra mỗi mã |
+| Validity period, or TTL | Until when is the code accepted? | OTP expires after 5 minutes | Many guesses can still occur within 5 minutes |
+| Verification rate limit | How many requests may be sent in a short burst? | Traffic throttling at the API gateway | Multiple IPs or long wait intervals still allow total guesses to accumulate |
+| Attempt budget | At most how many times may a code be checked in a defined scope? | 5 checks per challenge | Can be bypassed if each new code grants a fresh budget |
+| Issuance/resend limit | How many times may a code be issued or sent? | Max 3 sends in 15 minutes | Does not directly limit how many times each code is checked |
 
-**Challenge** là bản ghi phía máy chủ đại diện cho một yêu cầu chứng minh quyền kiểm soát kênh xác minh. **Luồng khôi phục** là tiến trình lớn hơn, có thể bao gồm challenge OTP và các bước đánh giá rủi ro hoặc bằng chứng khác.
+A **challenge** is the server-side record representing one request to prove control of a verification channel. A **recovery flow** is the broader process, which may include an OTP challenge along with other risk evaluations or evidence steps.
 
-Trong bài này, một lượt thử được tính khi máy chủ chấp nhận một mã có hình dạng hợp lệ để so sánh với bí mật OTP đang hoạt động. Cả mã đúng và mã sai đều cần chiếm một lượt trước phép so sánh. Nhờ vậy, mỗi lượt tương ứng với tối đa một cơ hội đoán mã.
+In this lesson, an attempt is counted when the server accepts a syntactically valid code to compare against the active OTP secret. Both valid and invalid codes must consume one attempt prior to comparison. Thus, each attempt corresponds to at most one guessing opportunity.
 
-Đầu vào sai định dạng, challenge không tồn tại, phiên bản mã đã cũ hoặc yêu cầu đến sau khi hết hạn bị từ chối trước phép so sánh. Chúng vẫn chịu giới hạn lưu lượng và được theo dõi chống lạm dụng. Không cần trừ ngân sách bí mật nếu hệ thống thực sự không kiểm tra mã; cũng không được tạo đường xác minh thay thế để các yêu cầu đó vẫn thử được bí mật.
+Malformed inputs, non-existent challenges, stale code generations, or requests arriving after expiration are rejected before comparison. They remain subject to rate limiting and abuse monitoring. You do not need to deduct secret-comparison budget if the system genuinely did not check the code; nor may you create an alternate verification path where such requests still test the secret.
 
-## 3. Ước lượng xác suất đoán trúng
+## 3. Estimating Guessing Probability
 
-Giả sử OTP có `d` chữ số thập phân, được sinh đều bằng bộ sinh số ngẫu nhiên phù hợp cho mật mã. Không gian mã có kích thước:
+Suppose an OTP has `d` decimal digits, uniformly generated by a cryptographically suitable random number generator. The code space size is:
 
 ```text
 N = 10^d
 ```
 
-Với một mã cố định, một giá trị được chấp nhận và `g` phỏng đoán khác nhau, xác suất thành công là:
+For a fixed code, one accepted value, and `g` distinct guesses, the probability of success is:
 
 ```text
-P(thành công) = min(g, N) / N
+P(success) = min(g, N) / N
 ```
 
-Với OTP 6 chữ số, có một triệu giá trị, bao gồm các mã bắt đầu bằng số 0. Nếu chỉ cho phép 5 phỏng đoán khác nhau:
+For a 6-digit OTP, there are one million values, including codes starting with zero. If only 5 distinct guesses are permitted:
 
 ```text
-P = 5 / 1.000.000
-  = 0,000005
-  = 0,0005%
+P = 5 / 1,000,000
+  = 0.000005
+  = 0.0005%
 ```
 
-Đây là xác suất cho giả định nêu trên, không phải cam kết an toàn của toàn bộ luồng khôi phục. Nếu 100.000 tài khoản đều bị thử 5 lần trong những điều kiện tương tự, số tài khoản bị đoán trúng kỳ vọng là khoảng `0,5`. Con số kỳ vọng không có nghĩa mỗi đợt tấn công sẽ thành công đúng nửa tài khoản.
+This is the probability under the stated assumptions, not a security guarantee for the entire recovery flow. If 100,000 accounts each suffer 5 guesses under similar conditions, the expected number of guessed accounts is around `0.5`. An expected value does not mean every attack wave succeeds against exactly half an account.
 
-Nếu mỗi lần thử nhắm tới một mã mới độc lập, công thức phù hợp cho `g` phép đoán là:
+If each attempt targets a newly independent code, the appropriate formula for `g` guesses is:
 
 ```text
-P(thành công) = 1 - (1 - 1/N)^g
+P(success) = 1 - (1 - 1/N)^g
 ```
 
-Khi `g` nhỏ so với `N`, giá trị này gần `g/N`. Vì thế, liên tục phát mã mới nhưng giữ nguyên tổng số phép thử vẫn có rủi ro tích lũy; phát mã mới không xóa lịch sử tấn công.
+When `g` is small relative to `N`, this is close to `g/N`. Therefore, repeatedly issuing fresh codes while keeping total attempts unbounded still accumulates risk; issuing a new code does not erase attack history.
 
-Nếu một lần kiểm tra chấp nhận tối đa `w` giá trị mã khác nhau, chẳng hạn do cùng chấp nhận nhiều thế hệ mã hoặc nhiều bước thời gian, một cận trên đơn giản là:
+If a single check accepts up to `w` distinct code values—for example, due to simultaneously accepting multiple code generations or time steps—a simple upper bound is:
 
 ```text
-P(thành công) <= min(1, g * w / N)
+P(success) <= min(1, g * w / N)
 ```
 
-Đây là cận trên theo số giá trị có thể được chấp nhận, không phải công thức chính xác cho mọi cách triển khai. Cửa sổ chấp nhận rộng hơn làm tăng số mục tiêu mà một phỏng đoán có thể trúng. Với OTP gửi qua email hoặc SMS trong thiết kế minh họa của bài, chỉ một thế hệ mã hiện hành được chấp nhận.
+This is an upper bound based on the number of acceptable values, not an exact formula for every implementation. A wider acceptance window increases the targets a single guess can hit. For OTPs sent via email or SMS in this lesson's illustrative design, only one current code generation is accepted.
 
-Để đặt ngân sách ban đầu theo một mức rủi ro mục tiêu `p`, có thể dùng điều kiện bảo thủ:
+To set an initial budget for a target risk level `p`, you can use the conservative condition:
 
 ```text
 g * w / N <= p
 ```
 
-Sau đó phải xét thêm quy mô tài khoản, số cửa sổ trong thời gian dài, mức bảo đảm cần thiết và tác động tới người dùng. Tăng số chữ số hoặc rút ngắn TTL không thay thế được việc kiểm soát tổng số lượt thử.
+Then factor in account scale, the number of windows over long periods, required assurance level, and user impact. Adding more digits or shortening TTL does not replace controlling total attempt counts.
 
-## 4. Thiết kế ngân sách theo nhiều phạm vi
+## 4. Designing Budgets Across Multiple Scopes
 
-Một bộ đếm theo challenge chưa đủ: kẻ tấn công có thể tạo challenge mới. Một bộ đếm theo IP cũng chưa đủ: địa chỉ nguồn có thể thay đổi, trong khi nhiều người dùng hợp lệ có thể dùng chung một IP.
+A per-challenge counter is not enough: an attacker can create new challenges. A per-IP counter is also not enough: source addresses can rotate, while many legitimate users share a single IP.
 
-| Phạm vi | Mục tiêu | Khóa logic nên dựa trên |
+| Scope | Goal | Logical key should be based on |
 | --- | --- | --- |
-| Challenge | Giới hạn phép đoán đối với yêu cầu OTP hiện hành | ID challenge do máy chủ tạo |
-| Luồng khôi phục | Ngăn nhận thêm lượt bằng cách đổi challenge trong cùng tiến trình | ID luồng và mục đích khôi phục |
-| Tài khoản | Cộng dồn các luồng, kênh và thiết bị cùng nhắm một tài khoản | Định danh tài khoản nội bộ và phạm vi chính sách |
-| Nguồn yêu cầu | Hạn chế lưu lượng, bot và phân tán tài nguyên | IP, mạng, tín hiệu thiết bị hoặc phiên rủi ro |
-| Toàn dịch vụ | Bảo vệ hệ thống xác minh và hạ tầng gửi mã | Ngân sách tài nguyên và tín hiệu tấn công tổng hợp |
+| Challenge | Limit guesses against the current OTP request | Server-generated challenge ID |
+| Recovery flow | Prevent gaining extra attempts by rotating challenges within the same flow | Flow ID and recovery purpose |
+| Account | Aggregate flows, channels, and devices targeting one account | Internal account identifier and policy scope |
+| Request source | Curb traffic, bots, and distributed resources | IP, network, device signals, or risk session |
+| Service-wide | Protect verification systems and delivery infrastructure | Resource budgets and aggregate attack signals |
 
-Việc đổi email viết hoa thành viết thường hoặc dùng một bí danh đăng nhập khác không được tạo ra tài khoản đếm lượt mới. Hệ thống cần ánh xạ về cùng định danh tài khoản nội bộ sau khi xử lý định danh theo quy tắc của sản phẩm. Trong hệ thống nhiều tenant, khóa phải chứa ngữ cảnh tenant để tránh va chạm hoặc ảnh hưởng chéo.
+Changing email capitalization or using an alternate login alias must not create a fresh attempt counter. The system must canonicalize and map to the same internal account identifier per product rules. In multi-tenant systems, keys must include tenant context to avoid collisions or cross-tenant interference.
 
-Kẻ tấn công cũng không được đổi trường `purpose` từ phía client để tạo thêm ngân sách. Máy chủ xác định mục đích và nhóm ngân sách. Những đường khôi phục có cùng khả năng chiếm tài khoản cần được cộng dồn theo chính sách chung, kể cả khi một đường dùng email và đường khác dùng SMS.
+Attackers also must not alter a client-supplied `purpose` field to gain extra budget. The server determines the purpose and budget group. Recovery paths that carry equivalent account-takeover capability must share cumulative budgets under a common policy, even when one uses email and another uses SMS.
 
-### Một chính sách minh họa
+### An Illustrative Policy
 
-Các con số dưới đây phục vụ việc phân tích, không phải cấu hình mặc định cho mọi sản phẩm:
+The figures below serve analysis, not a default configuration for every product:
 
-| Thành phần | Chính sách ví dụ |
+| Component | Example policy |
 | --- | --- |
-| OTP | 6 chữ số, sinh ngẫu nhiên đều, giữ được số 0 ở đầu |
-| Thời hạn mã | 5 phút, nhưng không được vượt thời hạn còn lại của luồng |
-| Thời hạn luồng | 15 phút, gửi lại mã không kéo dài luồng |
-| Ngân sách challenge | Tối đa 5 phép kiểm tra mã |
-| Ngân sách luồng | Tối đa 5 phép kiểm tra, cộng dồn mọi challenge trong luồng |
-| Ngân sách tài khoản | Tối đa 20 phép kiểm tra khôi phục trong cửa sổ trượt 24 giờ |
-| Phát/gửi mã | Tối đa 3 lần trong cửa sổ 15 phút theo tài khoản; hai lần cách nhau ít nhất 60 giây |
-| Challenge hoạt động | Tối đa một challenge OTP cho cùng tài khoản và mục đích theo chính sách ví dụ |
+| OTP | 6 digits, uniformly random, preserving leading zeros |
+| Code lifetime | 5 minutes, never exceeding remaining flow lifetime |
+| Flow lifetime | 15 minutes; resending does not extend flow |
+| Challenge budget | Max 5 code checks |
+| Flow budget | Max 5 checks, cumulative across all challenges in the flow |
+| Account budget | Max 20 recovery checks within a 24-hour sliding window |
+| Code issuance/sends | Max 3 times in a 15-minute window per account; at least 60 seconds apart |
+| Active challenges | Max one OTP challenge per account and purpose under the example policy |
 
-Giới hạn challenge và luồng cùng bằng 5 là có chủ ý: nếu cách triển khai sau này thay ID challenge, luồng vẫn không có thêm lượt. Giới hạn theo tài khoản tiếp tục có hiệu lực khi một luồng mới được phép bắt đầu.
+Setting both the challenge limit and flow limit to 5 is deliberate: even if a future implementation rotates challenge IDs, the flow gains no additional attempts. The account limit continues to apply when a new flow is allowed to start.
 
-Với tối đa 20 phép đoán một mã 6 chữ số trong một cửa sổ 24 giờ và chỉ một giá trị được chấp nhận tại mỗi phép thử, cận trên do đoán mã là `20 / 1.000.000 = 0,002%` cho tài khoản trong cửa sổ đó. Nếu mức này vượt ngân sách rủi ro của sản phẩm, phải giảm số phép thử, tăng không gian mã hoặc yêu cầu bằng chứng bổ sung. Rủi ro tiếp tục tích lũy qua nhiều cửa sổ; giới hạn theo ngày không phải giới hạn suốt đời.
+With at most 20 guesses against a 6-digit code in a 24-hour window and only one accepted value per attempt, the guessing upper bound is `20 / 1,000,000 = 0.002%` for the account in that window. If this exceeds the product's risk budget, reduce attempts, enlarge the code space, or require additional evidence. Risk continues to accumulate across multiple windows; a daily cap is not a lifetime cap.
 
-## 5. Các bất biến cần giữ
+## 5. Invariants to Preserve
 
-Một triển khai đúng cần giữ được các điều kiện sau ở phía máy chủ:
+A sound implementation must maintain the following invariants on the server:
 
-1. Mỗi phép so sánh OTP với một ứng viên mới phải tiêu thụ ngân sách ở mọi phạm vi bắt buộc.
-2. Không phạm vi nào được vượt trần, kể cả khi nhiều máy chủ xử lý đồng thời.
-3. Gửi lại hoặc thay mã không khôi phục số lượt của luồng và tài khoản.
-4. Một challenge đã xác minh, hết lượt, hết hạn hoặc bị hủy không thể tiếp tục kiểm tra mã.
-5. Xác minh thành công chỉ diễn ra một lần; gửi lại cùng yêu cầu không tạo quyền khôi phục mới.
-6. Mọi thay đổi nhạy cảm sau OTP vẫn phải kiểm tra quyền khôi phục, mục đích, thời hạn và điều kiện rủi ro.
+1. Every OTP comparison with a new candidate must consume budget across all required scopes.
+2. No scope may exceed its ceiling, even when multiple servers process concurrently.
+3. Resending or replacing a code does not restore flow or account attempt counts.
+4. A verified, exhausted, expired, or cancelled challenge cannot continue checking codes.
+5. Successful verification occurs only once; retrying the same request does not mint a new recovery grant.
+6. All sensitive post-OTP changes must still validate the recovery grant, purpose, expiration, and risk conditions.
 
-Trạng thái challenge có thể được mô tả như sau:
+Challenge states can be modeled as:
 
 ```text
-ACTIVE --mã đúng, còn ngân sách--> VERIFIED
-ACTIVE --mã sai ở lượt cuối-----> EXHAUSTED
-ACTIVE --đến hạn----------------> EXPIRED
-ACTIVE --luồng bị hủy-----------> CANCELLED
+ACTIVE --valid code, budget remaining--> VERIFIED
+ACTIVE --wrong code on last attempt----> EXHAUSTED
+ACTIVE --deadline reached--------------> EXPIRED
+ACTIVE --flow cancelled----------------> CANCELLED
 ```
 
-Chỉ `ACTIVE` được phép đi tới phép so sánh OTP. Nếu lượt thứ năm là mã đúng thì vẫn chấp nhận, vì hệ thống kiểm tra ngân sách trước khi dành lượt đó. Nếu lượt thứ năm sai, challenge chuyển sang `EXHAUSTED`; một mã đúng gửi ở lượt thứ sáu cũng không được kiểm tra.
+Only `ACTIVE` may reach OTP comparison. If the fifth attempt supplies the valid code, it is still accepted because the system checks budget before reserving that attempt. If the fifth attempt is wrong, the challenge transitions to `EXHAUSTED`; a valid code sent on a sixth attempt is not even compared.
 
-Việc thay thế mã trong một challenge vẫn `ACTIVE` tạo thế hệ mã mới nhưng giữ nguyên số lượt đã dùng. Nó không đưa `EXHAUSTED` trở lại `ACTIVE`.
+Replacing the code in a still-`ACTIVE` challenge creates a new code generation while keeping spent attempts intact. It does not bring `EXHAUSTED` back to `ACTIVE`.
 
-## 6. Dữ liệu cần lưu
+## 6. Data to Persist
 
-Một mô hình tối thiểu có thể gồm:
+A minimal data model may include:
 
 ```text
 RecoveryFlow
@@ -167,19 +167,19 @@ OtpChallenge
 AccountRecoveryBudget
   accountRef
   budgetScope
-  các sự kiện hoặc bucket dùng để tính cửa sổ ngân sách
+  events or buckets used to compute the budget window
 
 VerificationRequest
   flowId
   requestId
   requestFingerprint
-  kết quả xử lý đã ràng buộc với luồng
+  flow-bound processing result
   expiresAt
 ```
 
-`generation` là số phiên bản của mã được phát. Khi gửi lại mã mới, máy chủ tăng phiên bản và thay verifier trong một thao tác nhất quán. Yêu cầu xác minh cần được ràng buộc với phiên bản thích hợp; yêu cầu thuộc phiên bản cũ bị từ chối mà không so sánh với mã hiện hành.
+`generation` is the version number of the issued code. When resending a new code, the server increments the generation and replaces the verifier in one consistent operation. Verification requests must bind to the appropriate generation; requests for an older generation are rejected without comparing against the current code.
 
-Không lưu OTP dạng rõ. Với mã ngắn, chỉ băm không có bí mật phía máy chủ không đủ bảo vệ khi cơ sở dữ liệu bị lộ: không gian một triệu giá trị có thể bị vét cạn ngoại tuyến. Có thể lưu verifier bằng HMAC với khóa bí mật được quản lý tách khỏi cơ sở dữ liệu OTP:
+Never store plaintext OTPs. For short codes, hashing without a server-side secret does not protect against database leaks: a one-million-value space can be brute-forced offline. You can store the verifier via HMAC using a secret key managed separately from the OTP database:
 
 ```text
 verifier = HMAC(
@@ -188,30 +188,30 @@ verifier = HMAC(
 )
 ```
 
-`encode` phải tạo biểu diễn không mơ hồ, chẳng hạn mã hóa có độ dài từng trường; không nối chuỗi tùy tiện. So sánh verifier bằng primitive phù hợp để tránh rò rỉ qua phép so sánh. Khóa HMAC cần có định danh phiên bản và cơ chế quản lý, luân chuyển phù hợp. Nếu cả khóa lẫn cơ sở dữ liệu đều bị lộ, bảo vệ này không còn ngăn được việc thử mã ngoại tuyến.
+`encode` must produce an unambiguous representation, such as length-prefixed encoding of each field; do not arbitrarily concatenate strings. Compare verifiers using an appropriate primitive to avoid leaks during comparison. HMAC keys need version identifiers and proper management and rotation mechanisms. If both the key and database are compromised, this protection no longer stops offline guessing.
 
-Định danh challenge ngẫu nhiên khó đoán hỗ trợ chống dò bản ghi nhưng không thay thế ngân sách theo tài khoản. Client không được tự khai báo `attemptsUsed`, tài khoản thực, thời hạn hoặc mức giới hạn.
+Unpredictable random challenge IDs hinder record enumeration but do not replace account-level budgets. The client must never self-report `attemptsUsed`, the actual account, expiration, or limit thresholds.
 
-Đối với cửa sổ 24 giờ, cần định nghĩa chính xác cách tính: cửa sổ trượt, bucket xấp xỉ hay cửa sổ cố định. Cửa sổ cố định có thể cho phép hai đợt lớn sát ranh giới. Nếu yêu cầu là tối đa 20 lượt trong bất kỳ 24 giờ liên tiếp, phải dùng cách đếm đáp ứng yêu cầu đó; không gắn nhãn cửa sổ trượt cho một bộ đếm reset lúc nửa đêm.
+For a 24-hour window, define precisely how it is computed: sliding window, approximate buckets, or fixed window. Fixed windows can allow two large bursts straddling the boundary. If the requirement is at most 20 attempts in any consecutive 24 hours, use a counting method that satisfies it; do not label a midnight-resetting counter as a sliding window.
 
-## 7. Xác minh và trừ lượt trong một thao tác nguyên tử
+## 7. Verifying and Deducting Attempts in One Atomic Operation
 
-Mẫu đọc bộ đếm, kiểm tra rồi tăng bằng các thao tác độc lập có lỗi cạnh tranh:
+The pattern of reading a counter, checking it, and incrementing in separate operations has a race condition:
 
 ```text
-Bộ đếm ban đầu: 4/5
+Initial counter: 4/5
 
-Yêu cầu A đọc 4 và thấy còn một lượt.
-Yêu cầu B đọc 4 và thấy còn một lượt.
-A kiểm tra mã.
-B kiểm tra mã.
+Request A reads 4 and sees one attempt left.
+Request B reads 4 and sees one attempt left.
+A checks the code.
+B checks the code.
 
-Kết quả: hai phép đoán được thực hiện khi chỉ còn một lượt.
+Result: two guesses executed when only one attempt remained.
 ```
 
-Khóa trong bộ nhớ của một tiến trình không giải quyết được trường hợp có nhiều instance. Cần transaction hoặc cơ chế điều phối nguyên tử trên kho trạng thái dùng chung, đủ mạnh để thực thi toàn bộ các ràng buộc liên quan.
+In-memory locks in a single process do not solve multi-instance deployments. You need transactions or atomic coordination on a shared state store strong enough to enforce all relevant constraints.
 
-Mã giả dưới đây mô tả hợp đồng xử lý, không phải chương trình chạy độc lập:
+The pseudocode below describes the processing contract, not a standalone runnable program:
 
 ```text
 verifyOtp(request):
@@ -256,121 +256,121 @@ verifyOtp(request):
         return result
 ```
 
-Các điểm quyết định nằm ở hợp đồng của `atomicForAccount`:
+The critical points lie in the contract of `atomicForAccount`:
 
-- Việc kiểm tra và tiêu thụ tất cả ngân sách phải được phối hợp để không có phép so sánh nào vượt trần tài khoản hoặc luồng.
-- Trạng thái challenge, số lượt và kết quả chống xử lý lặp phải được commit nhất quán. Mã sai vẫn phải commit lượt đã dùng; không ném ngoại lệ khiến transaction tự động rollback bộ đếm.
-- Mọi nơi thay mã, hủy luồng hoặc xác minh cùng tài khoản phải tuân thủ cùng cơ chế đồng bộ.
-- Quyền khôi phục thực sự chỉ được phát sau khi bước đánh giá rủi ro và các bằng chứng bắt buộc đã hoàn tất. Biên nhận xác minh OTP trong mã giả chưa phải quyền đăng nhập đầy đủ.
+- Checking and consuming all budgets must be coordinated so no comparison exceeds account or flow ceilings.
+- Challenge state, attempt counts, and deduplication results must commit consistently. A wrong code must still commit the consumed attempt; do not throw an exception that causes the transaction to roll back the counter automatically.
+- Every path that rotates codes, cancels flows, or verifies the same account must obey the same synchronization mechanism.
+- Actual recovery grants are issued only after risk evaluation and all required evidence steps finish. The OTP verification receipt in the pseudocode is not yet a full login session.
 
-Nếu ngân sách tài khoản ở một kho, challenge ở kho khác và không có cách phối hợp đủ mạnh, không được coi hai lần cập nhật riêng biệt là một giao dịch nguyên tử. Có thể dùng một kho làm nguồn quyết định hoặc cơ chế giữ chỗ lượt có bảo đảm rõ ràng. Việc chọn cơ sở dữ liệu, khóa hay script nguyên tử là chi tiết triển khai; bất biến về tổng phép thử vẫn phải giữ nguyên.
+If the account budget lives in one store and the challenge in another without strong coordination, do not treat two separate updates as an atomic transaction. You may designate one store as the decision source or use an attempt-reservation mechanism with clear guarantees. Choosing a database, locks, or atomic scripts is an implementation detail; the invariant on total guesses must hold.
 
-Khi kho ngân sách không khả dụng, trả kết quả tạm thời chưa thể xác minh. Không âm thầm bỏ qua bộ đếm hoặc chuyển sang đếm riêng trong từng instance, vì điều đó tạo thêm lượt ngay lúc hệ thống gặp sự cố.
+When the budget store is unavailable, return a temporary inability to verify. Never silently skip counters or fall back to per-instance local counters, because that grants extra attempts precisely during an outage.
 
-## 8. Gửi lại HTTP và tính idempotent
+## 8. HTTP Retries and Idempotency
 
-Một lần người dùng bấm xác minh có thể tạo ra hai request do mạng chập chờn, trình duyệt gửi lại hoặc proxy retry. Tính idempotent cho phép nhận biết cùng một thao tác để không trừ hai lượt và không phát hai kết quả khôi phục độc lập.
+One user click on verify can generate two requests due to flaky networks, browser retries, or proxy retries. Idempotency identifies the same logical operation so two attempts are not deducted and two independent recovery results are not issued.
 
-Một thiết kế phù hợp cần:
+A sound design requires:
 
-- `requestId` ngẫu nhiên, được ràng buộc với luồng và trình duyệt đang khôi phục.
-- Fingerprint có khóa của toàn bộ nội dung quan trọng: challenge, phiên bản mã, ứng viên OTP và ngữ cảnh ràng buộc.
-- Cùng `requestId` và cùng fingerprint trả lại kết quả đã lưu, không so sánh OTP lần nữa.
-- Cùng `requestId` nhưng OTP hoặc nội dung khác phải bị từ chối, không được dùng để thử mã mới miễn phí.
-- Sau thành công, retry chỉ nhận lại biên nhận phù hợp với cùng luồng; không sinh một quyền khôi phục mới hoặc thực hiện lại thay đổi thông tin xác thực.
+- A random `requestId` bound to the active flow and recovering browser.
+- A keyed fingerprint of all critical fields: challenge, code generation, OTP candidate, and binding context.
+- Same `requestId` and same fingerprint returns the stored result without comparing the OTP again.
+- Same `requestId` with a different OTP or payload must be rejected; never allow it to test a new code for free.
+- After success, a retry receives only the receipt valid for the same flow; never mint a new recovery grant or repeat credential changes.
 
-Bản ghi idempotency phải được bảo vệ và có thời hạn đủ cho khoảng retry được hỗ trợ. Không ghi OTP hoặc fingerprint có thể dùng để dò OTP vào log thông thường. Nếu cần lưu lại dữ liệu nhạy cảm của kết quả để gửi lại cho đúng trình duyệt, phải bảo vệ dữ liệu đó như một bí mật có thời hạn.
+Idempotency records must be protected and retained long enough for the supported retry window. Do not log OTPs or fingerprints usable to brute-force OTPs in ordinary logs. If sensitive result data must be stored to replay to the proper browser, protect it as a time-limited secret.
 
-Giới hạn lưu lượng ở đầu vào vẫn áp dụng với request lặp. Nếu chỉ miễn mọi giới hạn vì có `requestId`, kẻ tấn công có thể dùng tính năng retry để gây quá tải.
+Ingress rate limits still apply to repeated requests. Exempting all limits simply because a `requestId` is present lets an attacker abuse retries to cause overload.
 
-Nếu không biết một lượt đã được tiêu thụ hay chưa do timeout, không tự động hoàn lượt. Cần đọc lại trạng thái có thẩm quyền hoặc tra kết quả idempotency. Chính sách hoàn lượt tùy tiện có thể biến việc cố ý làm đứt kết nối thành cách lấy thêm phép đoán.
+If a timeout leaves it unknown whether an attempt was consumed, do not automatically refund attempts. Read authoritative state again or look up the idempotency result. Ad-hoc refund policies can turn intentional connection drops into a way to gain extra guesses.
 
-## 9. Gửi lại mã, hết hạn và bắt đầu lại
+## 9. Resending, Expiration, and Restarting
 
-| Hành động | Cách xử lý trong chính sách minh họa |
+| Action | Handling in illustrative policy |
 | --- | --- |
-| Tải lại trang hoặc đổi tab | Dùng trạng thái máy chủ; không reset bộ đếm |
-| Gửi lại mã khi challenge còn hoạt động | Thay mã, tăng `generation`, giữ số lượt; kiểm tra hạn mức gửi |
-| Thay mã gần cuối luồng | TTL mã mới không vượt `flow.expiresAt` |
-| Mã hết hạn | Ngừng kiểm tra mã; lịch sử ngân sách luồng và tài khoản vẫn còn theo thời hạn của chúng |
-| Challenge hết lượt | Không cho nút gửi lại mã làm challenge hoạt động trở lại |
-| Tạo luồng mới | Phải qua điều kiện phát luồng; ngân sách tài khoản và hạn mức gửi vẫn được cộng dồn |
-| Chuyển từ SMS sang email | Kiểm tra điều kiện kênh; không cấp một ngân sách tài khoản độc lập để đoán tiếp |
-| Đổi IP hoặc thiết bị | Đánh giá lại rủi ro; giữ ngân sách của tài khoản |
-| Xóa bản ghi challenge cũ | Không được kéo theo việc xóa lịch sử ngân sách tài khoản còn hiệu lực |
+| Reloading page or switching tabs | Rely on server state; do not reset counters |
+| Resending code while challenge is active | Replace code, increment `generation`, keep attempt count; check send limits |
+| Replacing code near end of flow | New code TTL does not exceed `flow.expiresAt` |
+| Code expires | Stop checking code; flow and account budget history persists for its window |
+| Challenge exhausts attempts | Do not let the resend button reactivate the challenge |
+| Starting a new flow | Must pass flow-issuance checks; account budget and send limits remain cumulative |
+| Switching from SMS to email | Check channel eligibility; do not grant an independent account budget for more guesses |
+| Changing IP or device | Re-evaluate risk; preserve account budget |
+| Deleting old challenge records | Must not wipe still-valid account budget history |
 
-Chính sách một challenge hoạt động cũng tạo ra một vấn đề cần cân nhắc: người lạ liên tục yêu cầu mã mới có thể làm mã người dùng đang cầm bị thay thế. Việc phát, thay thế và hủy challenge cần được ràng buộc với luồng, có giới hạn và chống spam. Một yêu cầu chưa được tin cậy không nên tùy ý chiếm quyền điều khiển luồng của người dùng khác.
+A single-active-challenge policy also creates a trade-off to weigh: a stranger repeatedly requesting a new code could overwrite the code the legitimate user holds. Issuing, replacing, and cancelling challenges must be flow-bound, rate-limited, and protected against spam. Untrusted requests should not arbitrarily hijack another user's active flow.
 
-Hết ngân sách không nên tự động khóa vĩnh viễn tài khoản hoặc chấm dứt mọi phiên đăng nhập hiện có. Kẻ tấn công chỉ cần biết định danh tài khoản là có thể gây từ chối dịch vụ nếu các hành động đó được kích hoạt chỉ bằng nhập sai OTP. Phản ứng có thể là tạm dừng đường khôi phục, chờ cửa sổ thích hợp hoặc chuyển sang bằng chứng mạnh hơn theo chính sách.
+Exhausting a budget should not automatically lock the account permanently or terminate all existing login sessions. An attacker knowing only an account identifier could cause denial of service if those actions triggered purely on wrong OTP guesses. Responses may pause the recovery path, enforce a cooldown window, or require stronger evidence per policy.
 
-Một bước chống bot có thể giúp giảm tự động hóa nhưng không tự biến thành bằng chứng sở hữu tài khoản và không nên mặc nhiên xóa ngân sách đã dùng.
+An anti-bot step can help curb automation, but it does not itself become proof of account ownership and should not implicitly erase spent budgets.
 
-## 10. Từ OTP đúng đến quyền khôi phục và phiên
+## 10. From Valid OTP to Recovery Grant and Sessions
 
-Xác minh OTP thành công chỉ chứng minh rằng bên yêu cầu cung cấp được mã đang hợp lệ trong ngữ cảnh đã ràng buộc. Máy chủ cần kiểm tra các điều kiện còn lại trước khi cho đổi mật khẩu, thay MFA hoặc đăng ký passkey mới.
+Successful OTP verification proves only that the caller supplied a currently valid code within the bound context. The server must check remaining conditions before permitting a password change, MFA replacement, or new passkey registration.
 
-Khi đủ điều kiện, quyền khôi phục cần có phạm vi rõ ràng:
+When eligible, the recovery grant must be clearly scoped:
 
-- Gắn với đúng tài khoản, luồng và hành động được phép.
-- Có thời hạn ngắn và được kiểm tra ở phía máy chủ.
-- Chỉ được tiêu thụ một lần khi thực hiện hành động nhạy cảm.
-- Không được dùng như session đăng nhập có toàn bộ quyền chỉ vì OTP đã đúng.
+- Bound to the exact account, flow, and permitted action.
+- Short-lived and enforced on the server.
+- Consumed once when performing the sensitive action.
+- Never used as a full-privilege login session merely because the OTP matched.
 
-Việc kiểm tra quyền, tiêu thụ quyền và áp dụng thay đổi thông tin xác thực cần được phối hợp để tránh thực hiện hai lần hoặc sử dụng lại quyền sau thay đổi. Với việc thu hồi phiên ở dịch vụ khác, cần cơ chế thực thi và đối soát đáng tin cậy thay vì giả định một transaction cục bộ có thể tự bao phủ mọi hệ thống.
+Grant validation, grant consumption, and applying credential changes must be coordinated to prevent double execution or reuse after modification. For revoking sessions on other services, use reliable execution and reconciliation mechanisms rather than assuming one local transaction covers every system.
 
-Sau khi thực sự khôi phục thành công, áp dụng chính sách session phù hợp với mức rủi ro: chẳng hạn thu hồi phiên hoặc refresh token cũ, vô hiệu hóa các quyền khôi phục khác còn tồn tại và thông báo qua các kênh đã đăng ký. Không thực hiện các thay đổi này chỉ vì một request OTP thất bại.
+Once recovery actually succeeds, apply session policies matching the risk level: for instance, revoking old sessions or refresh tokens, invalidating any remaining recovery grants, and sending notifications through registered channels. Do not trigger these changes merely due to a failed OTP request.
 
-Nếu người dùng mất thiết bị MFA hoặc passkey, cần đặc biệt xem xét liệu kênh OTP hiện tại có đủ bằng chứng để thay yếu tố mạnh hơn hay không. Ngân sách thử nhỏ không bù được một quy trình xác minh danh tính yếu.
+If a user lost an MFA device or passkey, evaluate especially carefully whether the current OTP channel provides enough proof to replace a stronger factor. A small attempt budget cannot compensate for a weak identity verification workflow.
 
-## 11. Phản hồi và quan sát vận hành
+## 11. Feedback and Operational Observability
 
-Phản hồi công khai không nên tiết lộ tài khoản có tồn tại hay không, kênh bí mật đang dùng hoặc lý do nội bộ chi tiết như đã hết ngân sách tài khoản. Có thể dùng thông báo chung phù hợp ngữ cảnh: “Chưa thể xác minh mã. Vui lòng kiểm tra lại hoặc thử theo hướng dẫn khôi phục.”
+Public responses must not reveal whether an account exists, which secret channel is in use, or granular internal reasons such as account budget exhaustion. Use a generic, context-appropriate message: "Could not verify the code. Please check it or follow the recovery instructions."
 
-Đối với trình duyệt đã được ràng buộc đúng luồng, giao diện có thể cung cấp hướng dẫn cần thiết như thời điểm có thể yêu cầu gửi lại. Máy chủ vẫn là nơi quyết định; bộ đếm hiển thị hoặc nút bị vô hiệu hóa ở frontend không phải kiểm soát an ninh.
+For a browser properly bound to the flow, the UI can display helpful guidance such as when a resend may be requested. The server remains the decision authority; frontend countdowns or disabled buttons are not security controls.
 
-Không thể khắc phục dò tài khoản chỉ bằng cách dùng cùng một chuỗi thông báo. Cũng cần xem xét khác biệt thời gian xử lý, mã lỗi, cấu trúc phản hồi và hành vi giới hạn. Đầu vào nhắm tài khoản không tồn tại cần có xử lý chống lạm dụng nhưng không được tạo vô hạn trạng thái giả làm cạn tài nguyên.
+Account enumeration cannot be solved merely by returning the same message string. Also examine processing-time differences, error codes, response structures, and rate-limiting behavior. Inputs targeting non-existent accounts need abuse controls without creating unbounded fake state that exhausts resources.
 
-Các tín hiệu vận hành hữu ích gồm:
+Useful operational signals include:
 
-- Số phép kiểm tra và số lần bị từ chối theo nguyên nhân nội bộ: sai mã, hết hạn, hết lượt, sai ràng buộc, phiên bản cũ.
-- Số yêu cầu phát/gửi lại mã bị chặn và tình trạng hạ tầng gửi mã.
-- Số tài khoản bị nhắm từ nhiều nguồn và số nguồn nhắm nhiều tài khoản.
-- Tỷ lệ người dùng hợp lệ bỏ dở sau khi hết lượt hoặc gặp sự cố gửi mã.
-- Lỗi kho ngân sách, xung đột cập nhật và retry sau timeout.
+- Number of checks and rejections broken down by internal cause: wrong code, expired, exhausted, invalid binding, stale generation.
+- Blocked issuance/resend requests and delivery infrastructure health.
+- Accounts targeted from many sources and sources targeting many accounts.
+- Rate at which legitimate users abandon after exhausting attempts or hitting delivery issues.
+- Budget-store errors, update conflicts, and post-timeout retries.
 
-Dùng nhãn metric có số lượng giá trị hữu hạn; không đặt email, số điện thoại hoặc ID tài khoản vào nhãn metric. Khi cần điều tra theo tài khoản, dùng sự kiện được phân quyền với định danh phù hợp và chính sách lưu giữ. Không ghi OTP, quyền khôi phục hoặc bí mật phiên vào log.
+Use low-cardinality metric labels; never put email addresses, phone numbers, or account IDs into metric labels. When per-account investigation is needed, use access-controlled events with appropriate identifiers and retention policies. Never log OTPs, recovery grants, or session secrets.
 
-## 12. Ví dụ xuyên suốt
+## 12. End-to-End Example
 
-Lan mất thiết bị có passkey và bắt đầu khôi phục qua một kênh email đã đăng ký. Giả sử chính sách rủi ro của sản phẩm cho phép dùng kênh này như một bước trong luồng, với các hạn mức minh họa ở trên.
+Lan loses her passkey device and starts recovery through a registered email channel. Assume the product's risk policy permits using this channel as one step in the flow under the illustrative limits above.
 
-1. Máy chủ tạo luồng `F1` và challenge `C1`, phiên bản mã `1`. Bộ đếm challenge, luồng và tài khoản đều đang bằng `0`.
-2. Có ba request khác nhau cung cấp mã sai đúng định dạng. Mỗi request được xử lý nguyên tử; cả ba phạm vi đều đã dùng `3` lượt.
-3. Lan yêu cầu gửi lại mã khi còn đủ điều kiện gửi. Máy chủ thay mã của `C1`, tăng phiên bản lên `2`, giữ các bộ đếm bằng `3`.
-4. Một request cũ thuộc phiên bản `1` tới muộn. Máy chủ từ chối trước phép so sánh; request vẫn chịu kiểm soát lưu lượng.
-5. Hai ứng viên sai mới thuộc phiên bản `2` được kiểm tra. Bộ đếm lên `5`; challenge chuyển thành `EXHAUSTED`, luồng cũng không còn ngân sách kiểm tra.
-6. Một request tiếp theo cung cấp mã đúng bị từ chối vì không còn lượt. Hệ thống không so sánh trước rồi mới quyết định có áp dụng giới hạn hay không.
-7. Nếu chính sách cho phép mở luồng khác sau các điều kiện chờ và chống lạm dụng, luồng mới vẫn nhìn thấy tài khoản đã dùng `5` lượt trong cửa sổ 24 giờ. Việc mở luồng không đưa bộ đếm tài khoản về `0`.
+1. The server creates flow `F1` and challenge `C1`, code generation `1`. The challenge, flow, and account counters are all `0`.
+2. Three distinct requests supply syntactically valid wrong codes. Each request is handled atomically; all three scopes now show `3` attempts used.
+3. Lan requests a code resend while still eligible to send. The server replaces the code on `C1`, increments generation to `2`, and keeps all counters at `3`.
+4. An old request carrying generation `1` arrives late. The server rejects it prior to comparison; the request remains subject to rate limits.
+5. Two new wrong candidates under generation `2` are checked. Counters reach `5`; the challenge transitions to `EXHAUSTED`, and the flow also has no verification budget left.
+6. A subsequent request supplying the valid code is rejected because no attempts remain. The system does not compare first and decide later whether to enforce the limit.
+7. If policy allows opening another flow after cooldowns and anti-abuse checks, the new flow still sees the account has already spent `5` attempts in the 24-hour window. Opening a flow does not reset the account counter to `0`.
 
-Nếu thay bước 5 bằng một request đúng ở lượt thứ năm, máy chủ có thể xác minh OTP, đóng khả năng thử lại challenge và trả biên nhận ràng buộc với `F1`. Luồng chỉ cấp quyền thay thông tin xác thực sau khi đủ mọi điều kiện còn lại.
+If step 5 instead had a valid request on the fifth attempt, the server could verify the OTP, close further retries on the challenge, and return a receipt bound to `F1`. The flow grants permission to change credentials only after all remaining conditions are met.
 
-## 13. Những tình huống cần kiểm chứng khi triển khai
+## 13. Scenarios to Verify During Implementation
 
-Các tình huống sau là tiêu chí thiết kế và nghiệm thu cho hệ thống thực tế:
+The following scenarios serve as design and acceptance criteria for a production system:
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Còn một lượt, hai request khác nhau tới đồng thời | Tối đa một request được so sánh OTP |
-| Mã đúng ở lượt cuối cùng còn được phép | Thành công đúng một lần |
-| Mã đúng sau khi hết lượt | Không được so sánh hoặc xác minh thành công |
-| Retry cùng `requestId` và cùng nội dung | Cùng kết quả, không thêm phép thử hoặc quyền mới |
-| Cùng `requestId` nhưng thay OTP | Bị từ chối; không có phép đoán miễn phí |
-| Gửi lại mã khi đã dùng ba lượt | Mã thay đổi, ba lượt đã dùng vẫn giữ nguyên |
-| Yêu cầu phiên bản cũ tới sau khi thay mã | Không được thử bí mật của phiên bản mới |
-| Nhiều luồng hoặc nhiều kênh nhắm cùng tài khoản | Cộng dồn đúng ngân sách tài khoản |
-| Khởi động lại instance hoặc chuyển máy chủ | Giữ được trạng thái và tổng ngân sách |
-| Kho trạng thái lỗi hoặc timeout | Không bỏ qua giới hạn, không hoàn lượt tùy tiện |
-| Nhập sai OTP nhiều lần | Không tự thu hồi phiên đăng nhập của nạn nhân |
-| Luồng đã hết hạn nhưng vừa yêu cầu gửi mã | Không kéo dài luồng ngoài chính sách |
+| One attempt left, two distinct requests arrive concurrently | At most one request performs OTP comparison |
+| Valid code on the final permitted attempt | Succeeds exactly once |
+| Valid code after attempts are exhausted | Not compared or verified successfully |
+| Retry with same `requestId` and same payload | Same result, no extra attempt or new grant |
+| Same `requestId` with altered OTP | Rejected; no free guess |
+| Resend code after three attempts used | Code changes, three spent attempts remain intact |
+| Stale-generation request arrives after code replacement | Does not test the new generation's secret |
+| Multiple flows or channels targeting the same account | Account budget accumulates accurately |
+| Instance restart or server failover | Preserves state and cumulative budgets |
+| State store error or timeout | Does not bypass limits or arbitrarily refund attempts |
+| Repeated wrong OTP entries | Does not automatically revoke the victim's login sessions |
+| Flow expired while resend was just requested | Does not extend the flow beyond policy |
 
-Một ngân sách thử có ý nghĩa khi nó giới hạn được **tổng số cơ hội đoán mã mà hệ thống thực sự thực hiện**. Vì vậy, thiết kế cần nối liền bộ đếm, vòng đời challenge, trạng thái luồng và quyền khôi phục; chỉ đặt một số đếm cạnh ô nhập OTP chưa đủ.
+An attempt budget is meaningful only when it bounds **the total number of guessing opportunities the system actually performs**. Therefore, the design must connect counters, challenge lifecycle, flow state, and recovery grants together; putting a counter solely next to the OTP input box is not enough.

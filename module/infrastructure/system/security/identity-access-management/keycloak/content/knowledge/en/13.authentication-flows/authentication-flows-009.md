@@ -1,344 +1,344 @@
-# Xử lý nhiều tab và trạng thái authentication session
+# Handling Multiple Tabs and Authentication Session State
 
-Người dùng mở hai ứng dụng dùng chung Keycloak trong hai tab. Cả hai cùng chuyển sang trang đăng nhập. Sau khi người dùng đăng nhập ở tab thứ nhất, tab thứ hai có thể tự tiếp tục mà không hỏi lại mật khẩu. Trong tình huống khác, tab thứ hai lại báo phiên xác thực đã hết hạn hoặc ứng dụng từ chối callback vì không tìm được state.
+A user opens two applications sharing Keycloak in two tabs. Both redirect to the login page. After the user logs in on the first tab, the second tab may continue automatically without asking for a password again. In another scenario, the second tab reports an expired authentication session or the application rejects the callback because state cannot be found.
 
-Các kết quả này liên quan đến nhiều lớp trạng thái khác nhau. Muốn xử lý đúng, cần phân biệt **lượt xác thực đang diễn ra tại Keycloak**, **phiên SSO đã đăng nhập**, **giao dịch OIDC tại ứng dụng** và **phiên ứng dụng sau đăng nhập**.
+These outcomes involve several distinct state layers. Handling them properly requires distinguishing **an in-progress authentication attempt at Keycloak**, **a logged-in SSO session**, **an OIDC transaction at the application**, and **the post-login application session**.
 
-Nhiều tab cần được xem như một tình huống bình thường của nền tảng danh tính tập trung. Giải pháp là quản lý đúng phạm vi giao dịch và vòng đời trạng thái, không phải bỏ kiểm tra callback để làm thông báo lỗi biến mất.
+Multiple tabs must be treated as a normal scenario for a centralized identity platform. The solution is managing transaction scope and state lifecycle properly, not disabling callback checks to make error messages disappear.
 
-## 1. Authentication session khác với phiên SSO
+## 1. Authentication Session Differs from SSO Session
 
-Một authentication session lưu trạng thái cần thiết khi quá trình xác thực còn đang diễn ra. Nó có thể chứa ngữ cảnh yêu cầu, client liên quan, bước đang chờ tương tác hoặc tiến độ xử lý của lượt xác thực.
+An authentication session stores state needed while authentication is still in progress. It can hold request context, associated client, step awaiting interaction, or progress of the authentication attempt.
 
-Phiên SSO là trạng thái cho phép Keycloak nhận diện người dùng đã đăng nhập và tiếp tục xác thực các yêu cầu phù hợp mà không phải lặp toàn bộ thông tin xác thực.
+An SSO session is the state allowing Keycloak to recognize an already logged-in user and continue authenticating eligible requests without repeating all credentials.
 
-| Loại trạng thái | Câu hỏi nó giải quyết |
+| State Type | Question It Answers |
 |---|---|
-| Authentication session | Lượt xác thực này đang ở bước nào và thuộc yêu cầu nào? |
-| Authentication sub-session | Nhánh trạng thái của lượt đăng nhập ở tab/ngữ cảnh tương ứng là gì? |
-| Phiên SSO người dùng | Người dùng đã có phiên đăng nhập trung tâm phù hợp chưa? |
-| Giao dịch OIDC ở client | Callback này có thuộc đúng yêu cầu do ứng dụng khởi tạo không? |
-| Phiên ứng dụng | Request hiện tại được ứng dụng chấp nhận dưới danh tính nào? |
-| Access token | API có thể chấp nhận thông tin xác thực đã phát hành này theo chính sách không? |
+| Authentication session | Which step is this login attempt at and which request does it belong to? |
+| Authentication sub-session | What is the state branch of the login attempt in the corresponding tab/context? |
+| User SSO session | Does the user already have a valid central login session? |
+| Client OIDC transaction | Does this callback belong to the exact request initiated by the application? |
+| Application session | Under which identity does the application accept current requests? |
+| Access token | Can the API accept this issued credential per policy? |
 
-Một người dùng có thể đang có SSO hợp lệ nhưng một trang login cũ đã mất authentication session. Ngược lại, một người chưa đăng nhập thành công vẫn có thể có authentication session trong lúc nhập mật khẩu hoặc OTP.
+A user can have a valid SSO session while an old login page has lost its authentication session. Conversely, someone who has not logged in successfully yet can hold an authentication session while entering a password or OTP.
 
-Do đó, lỗi “phiên xác thực hết hạn” không tự chứng minh người dùng đã bị đăng xuất khỏi mọi ứng dụng. Cũng không nên kết luận tài khoản đã đăng nhập chỉ vì trình duyệt đang giữ trạng thái cho một form login chưa hoàn tất.
+Therefore, an "authentication session expired" error does not prove the user was logged out of every application. Nor should you conclude an account is logged in just because the browser holds state for an unfinished login form.
 
-## 2. Phiên gốc và sub-session theo tab
+## 2. Root Session and Per-Tab Sub-Sessions
 
-Keycloak mô tả việc tạo authentication session khi trang đăng nhập được mở, rồi tạo authentication sub-session cho lượt đăng nhập ở tab khác trong cùng trình duyệt. Mô hình này giúp giữ tiến độ riêng cho các lượt xác thực đang đồng thời diễn ra. [Authentication sessions của Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak describes creating an authentication session when the login page opens, then creating an authentication sub-session for login attempts in another tab within the same browser. This model keeps separate progress for concurrent authentication attempts. [Keycloak authentication sessions](https://www.keycloak.org/docs/latest/server_admin/).
 
-Có thể hình dung:
+You can picture:
 
 ```text
-Ngữ cảnh trình duyệt dùng chung cookie
-└── Authentication session gốc
+Browser context sharing cookies
+└── Root authentication session
     ├── Sub-session A
     │   ├── Client: learning-portal
-    │   └── Đang chờ: form mật khẩu
+    │   └── Pending: password form
     └── Sub-session B
         ├── Client: exam-console
-        └── Đang chờ: bước xác thực của yêu cầu B
+        └── Pending: authentication step for request B
 ```
 
-Đây là sơ đồ khái niệm, không phải định dạng export hoặc cấu trúc dữ liệu để ứng dụng tự sửa.
+This is a conceptual diagram, not an export format or data structure for applications to modify directly.
 
-Sub-session riêng không làm mỗi tab thành một trình duyệt độc lập. Các tab cùng hồ sơ vẫn có thể chia sẻ cookie Keycloak và cùng chịu ảnh hưởng của việc tạo, thay đổi hoặc kết thúc phiên SSO.
+Separate sub-sessions do not turn each tab into an independent browser. Tabs in the same profile can still share Keycloak cookies and are jointly affected by creating, altering, or terminating SSO sessions.
 
-### Mở lượt đăng nhập mới khác với sao chép trang đang dở
+### Starting a New Login vs. Duplicating a Mid-Flow Page
 
-Hai thao tác cần được kiểm thử riêng:
+Two actions must be tested separately:
 
-- Tab A và tab B bắt đầu từ hai yêu cầu đăng nhập mới do ứng dụng tạo.
-- Người dùng sao chép một URL ở giữa luồng hoặc nhân đôi trang login đang dở.
+- Tab A and Tab B start from two fresh login requests created by applications.
+- A user copies a mid-flow URL or duplicates an in-progress login tab.
 
-Một URL tương tác ở giữa flow có thể tham chiếu cùng trạng thái và bước đang chờ. Sao chép URL đó không bảo đảm đã tạo ra một giao dịch mới độc lập.
+An interactive mid-flow URL can reference the same state and pending step. Copying that URL does not guarantee a new independent transaction was created.
 
-Không hướng dẫn người dùng bookmark form nhập OTP hoặc URL hành động trung gian để dùng lại sau này. Điểm vào bền vững nên là URL ứng dụng hoặc chức năng bắt đầu đăng nhập, từ đó thư viện tạo một yêu cầu mới hợp lệ.
+Do not instruct users to bookmark OTP entry forms or intermediate action URLs for later reuse. Sustainable entry points should be application URLs or login initiation features, from which the library generates a valid new request.
 
-## 3. Khi tab đầu đăng nhập xong, tab khác có thể tự tiếp tục
+## 3. When the First Tab Finishes Logging In, Another Tab May Continue Automatically
 
-Tài liệu Keycloak mô tả việc các trang đăng nhập ở tab khác tự khởi động lại xác thực sau khi một tab đã đăng nhập thành công. Khi đó, SSO vừa được tạo thường giúp các yêu cầu còn lại hoàn tất và quay về client. Các trường hợp như `prompt=login`, yêu cầu step-up mạnh hơn hoặc authentication session đã hết hạn có thể tạo hành vi khác. [Đăng nhập trên nhiều tab trong Keycloak](https://www.keycloak.org/docs/26.7.0/server_admin/).
+Keycloak documentation describes login pages in other tabs automatically restarting authentication after one tab logs in successfully. The newly established SSO often lets remaining requests finish and return to their clients. Cases like `prompt=login`, stronger step-up requirements, or expired authentication sessions can produce different behavior. [Multi-tab login in Keycloak](https://www.keycloak.org/docs/26.7.0/server_admin/).
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant T1 as Tab A
     participant T2 as Tab B
     participant K as Keycloak
-    T1->>K: Yêu cầu đăng nhập A
-    K-->>T1: Trang login cho lượt A
-    T2->>K: Yêu cầu đăng nhập B
-    K-->>T2: Trang login cho lượt B
-    U->>T1: Hoàn tất xác thực
-    T1->>K: Gửi dữ liệu bước cuối
-    K->>K: Tạo hoặc hoàn tất phiên SSO phù hợp
-    K-->>T1: Kết quả cho client A
-    T2->>K: Tiếp tục hoặc restart theo cơ chế trang login
-    K->>K: Xét SSO và yêu cầu riêng của B
-    K-->>T2: Kết quả hoặc challenge mà B còn cần
+    T1->>K: Login request A
+    K-->>T1: Login page for attempt A
+    T2->>K: Login request B
+    K-->>T2: Login page for attempt B
+    U->>T1: Complete authentication
+    T1->>K: Submit final step data
+    K->>K: Create or finalize appropriate SSO session
+    K-->>T1: Result for client A
+    T2->>K: Continue or restart via login page mechanism
+    K->>K: Evaluate SSO and B's specific requirements
+    K-->>T2: Result or remaining challenge B still needs
 ```
 
-Không nên hiểu cơ chế này thành “mọi tab dùng chung một callback” hoặc “tab B được miễn mọi yêu cầu riêng”. Mỗi client vẫn cần xử lý đúng kết quả của yêu cầu do nó khởi tạo. Nếu B yêu cầu độ mới xác thực hoặc mức bảo đảm cao hơn, SSO hiện có chưa chắc đáp ứng.
+Do not interpret this mechanism as "all tabs share one callback" or "Tab B is exempt from its own requirements." Each client must still properly process the outcome of the request it initiated. If B requires fresher authentication or higher assurance, existing SSO may not suffice.
 
-Nếu theme đăng nhập hoặc lớp tích hợp đã được tùy biến, hành vi nhiều tab cũng cần được kiểm thử. Không mặc định một trang tự dựng chỉ giữ giao diện giống Keycloak sẽ giữ nguyên mọi cơ chế tương tác của trang được hỗ trợ.
+If the login theme or integration layer has been customized, multi-tab behavior must also be tested. Do not assume a custom-built page that merely mimics Keycloak's look retains all interaction mechanics of the supported page.
 
-## 4. Ứng dụng vẫn cần một giao dịch riêng cho mỗi yêu cầu
+## 4. Applications Still Need a Separate Transaction per Request
 
-Keycloak quản lý trạng thái ở phía nhà cung cấp danh tính. Ứng dụng cũng phải quản lý trạng thái mà nó dùng để kiểm tra lượt quay về.
+Keycloak manages state on the identity provider side. The application must also manage the state it uses to validate the return trip.
 
-Trong OIDC Authorization Code Flow, các dữ liệu giao dịch thường cần quan tâm gồm:
+In OIDC Authorization Code Flow, transaction data typically requiring attention includes:
 
-| Dữ liệu | Vai trò |
+| Data | Role |
 |---|---|
-| `state` | Liên kết yêu cầu và callback theo thiết kế an toàn của client |
-| `nonce`, nếu được sử dụng | Liên kết kết quả ID token với giao dịch tương ứng |
-| PKCE `code_verifier` | Chứng minh client đang đổi code theo challenge của giao dịch |
-| Issuer và client dự kiến | Ngăn áp dụng kết quả vào sai nhà cung cấp hoặc client |
-| Redirect URI | Ngữ cảnh callback đã được cấu hình cho yêu cầu |
-| Thời điểm và trạng thái giao dịch | Giới hạn vòng đời và ngăn xử lý lại |
-| Trang đích nội bộ | Đưa người dùng trở về chức năng phù hợp sau thành công |
+| `state` | Binds request and callback per the client's security design |
+| `nonce`, if used | Binds ID token outcome to the corresponding transaction |
+| PKCE `code_verifier` | Proves the client exchanging the code matches the transaction's challenge |
+| Expected issuer and client | Prevents applying outcomes to the wrong provider or client |
+| Redirect URI | Callback context configured for the request |
+| Timestamp and transaction status | Limits lifetime and prevents replay |
+| Internal destination page | Returns user to the right feature after success |
 
-Các giá trị bảo vệ phải được tạo, lưu và kiểm tra theo thư viện và profile giao thức đang dùng. RFC 9700 yêu cầu PKCE challenge hoặc nonce dùng cho việc ràng buộc giao dịch phải đặc thù cho từng giao dịch và được gắn an toàn với client cùng ngữ cảnh người dùng đã bắt đầu nó. [OAuth Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
+Protection values must be generated, stored, and validated per the library and protocol profile in use. RFC 9700 requires PKCE challenges or nonces used for transaction binding to be unique per transaction and securely bound to the client and user context that started it. [OAuth Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
 
-Không coi mã nhận diện tab trong URL nội bộ của Keycloak, nếu có, là vật thay thế cho `state`, `nonce` hoặc PKCE của ứng dụng. Các định danh đó phục vụ những phạm vi và cơ chế khác nhau.
+Do not treat a tab identifier inside Keycloak's internal URL, if present, as a substitute for the application's `state`, `nonce`, or PKCE. Those identifiers serve different scopes and mechanisms.
 
-## 5. Lỗi ghi đè một ô state dùng chung
+## 5. Bug of Overwriting a Single Shared State Slot
 
-Xét một ứng dụng lưu duy nhất các giá trị `currentState` và `currentVerifier` cho toàn bộ trình duyệt:
+Consider an application storing single values `currentState` and `currentVerifier` across the whole browser:
 
 ```text
-T0  Tab A bắt đầu login A
+T0  Tab A starts login A
     currentState = state-A
     currentVerifier = verifier-A
 
-T1  Tab B bắt đầu login B
+T1  Tab B starts login B
     currentState = state-B
     currentVerifier = verifier-B
 
-T2  Callback A quay về trước
-    Ứng dụng so state-A với currentState đang là state-B
-    → không khớp
+T2  Callback A returns first
+    App compares state-A against currentState which is state-B
+    → mismatch
 ```
 
-Keycloak có thể xử lý đúng cả hai lượt. Lỗi nằm ở việc client đã làm mất trạng thái của A.
+Keycloak may handle both attempts accurately. The bug lies in the client losing A's state.
 
-Một biến toàn cục trong backend session, một khóa localStorage cố định hoặc một cookie chỉ chứa “giao dịch mới nhất” đều có thể gây ra kiểu xung đột này. Nó có thể xuất hiện ngay cả khi chỉ có một ứng dụng và một client ID.
+A global variable in a backend session, a fixed localStorage key, or a cookie holding only "latest transaction" can all cause this collision. It can happen even with a single application and one client ID.
 
-### Mô hình lưu theo giao dịch
+### Per-Transaction Storage Model
 
-Thay vì một ô dùng chung, cần cơ chế có thể phân biệt từng giao dịch đang chờ, ví dụ:
+Instead of one shared slot, use a mechanism capable of distinguishing each pending transaction, for example:
 
 ```text
-Các giao dịch được ràng buộc với ngữ cảnh trình duyệt
+Transactions bound to browser context
 ├── state-A → transaction A
-│   ├── issuer/client dự kiến
-│   ├── nonce và PKCE context tương ứng
-│   └── trạng thái PENDING, thời hạn riêng
+│   ├── expected issuer/client
+│   ├── matching nonce and PKCE context
+│   └── status PENDING, individual expiration
 └── state-B → transaction B
-    ├── issuer/client dự kiến
-    ├── nonce và PKCE context tương ứng
-    └── trạng thái PENDING, thời hạn riêng
+    ├── expected issuer/client
+    ├── matching nonce and PKCE context
+    └── status PENDING, individual expiration
 ```
 
-Đây là mô hình thiết kế, không phải khuyến nghị tự triển khai OIDC từ đầu. Nên dùng cơ chế quản lý giao dịch của thư viện đã được kiểm chứng và xác minh nó hỗ trợ số lượng yêu cầu đồng thời mà sản phẩm cho phép.
+This is a design model, not a recommendation to implement OIDC from scratch. Use transaction management from a vetted library and verify it supports the concurrency count your product allows.
 
-Nếu kiến trúc cố ý chỉ cho một giao dịch đăng nhập hoạt động tại một thời điểm, ứng dụng phải điều phối hoặc hủy giao dịch cũ rõ ràng. Không để chính sách “giao dịch mới nhất thắng” trở thành hệ quả tình cờ của việc ghi đè dữ liệu.
+If architecture intentionally permits only one active login transaction at a time, the application must coordinate or explicitly cancel old transactions. Do not let a "latest transaction wins" policy emerge as an accidental side effect of overwriting data.
 
-### Cẩn thận khi chọn nơi lưu
+### Be Careful Choosing Storage Locations
 
-- Bộ nhớ JavaScript thường thuộc từng tab và mất khi ngữ cảnh bị tải lại.
-- sessionStorage thường có phạm vi riêng theo ngữ cảnh duyệt, nhưng việc nhân đôi hoặc mở tab từ tab khác có thể có chi tiết sao chép ban đầu cần kiểm thử.
-- localStorage được chia sẻ theo origin nên dễ tạo xung đột nếu dùng khóa cố định.
-- Cookie và backend session có thể được nhiều tab cùng dùng, nên bên trong vẫn cần mô hình phân biệt giao dịch.
+- JavaScript memory is usually per-tab and is lost when the context reloads.
+- sessionStorage is usually scoped per browsing context, though duplicating or opening tabs from another tab can involve initial copy details that require testing.
+- localStorage is shared across an origin, easily creating collisions if fixed keys are used.
+- Cookies and backend sessions can be shared across tabs, so inside them you still need a model distinguishing individual transactions.
 
-Không có nơi lưu nào tự làm dữ liệu an toàn chỉ vì tên nó có chữ “session”. Phải xem vòng đời, khả năng truy cập, phạm vi chia sẻ và cách thư viện liên kết với người dùng.
+No storage location automatically makes data safe just because its name contains "session." Examine lifetime, accessibility, sharing scope, and how the library binds it to the user.
 
-## 6. Callback phải xử lý đúng một lần và đúng ngữ cảnh
+## 6. Callbacks Must Execute Exactly Once and in the Right Context
 
-Một callback có thể bị tải lại, gửi lặp, mở ở tab khác hoặc quay về sau khi người dùng đã bắt đầu một lượt đăng nhập mới. Client cần có quy tắc cho tất cả tình huống ấy.
+A callback may be reloaded, resubmitted, opened in another tab, or return after the user started a fresh login attempt. The client needs rules for all these scenarios.
 
-Ví dụ giả mã về trách nhiệm, không thay thế xử lý OIDC của thư viện:
+Responsibility pseudocode (not replacing library OIDC handling):
 
 ```text
 handleCallback(response):
-    tìm giao dịch bằng giá trị liên kết đã nhận
-    kiểm tra giao dịch thuộc đúng ngữ cảnh trình duyệt/client/issuer
-    kiểm tra giao dịch chưa hết hạn và chưa bị hủy
-    chiếm quyền xử lý giao dịch bằng thao tác nguyên tử
+    find transaction by received correlation value
+    verify transaction belongs to right browser/client/issuer context
+    verify transaction is unexpired and uncancelled
+    claim transaction processing atomically
 
-    xử lý phản hồi giao thức theo thư viện OIDC
-    dùng đúng nonce và PKCE context của giao dịch
-    không sử dụng token trước khi các kiểm tra bắt buộc thành công
+    process protocol response via OIDC library
+    use that transaction's exact nonce and PKCE context
+    do not use tokens before mandatory checks succeed
 
-    kiểm tra kết quả còn phù hợp với vòng đời phiên ứng dụng hiện tại
-    thiết lập phiên theo chính sách xử lý đồng thời
-    đánh dấu hoàn tất và dọn dữ liệu tạm cần thiết
+    verify outcome still fits current application session lifecycle
+    establish session per concurrency policy
+    mark completed and clean up temporary data as needed
 ```
 
-Nếu hai request cùng nhận callback của một giao dịch, chỉ một request được phép thực hiện phần thiết lập kết quả. “Đọc trạng thái chưa xử lý rồi ghi sau” có thể không đủ khi hai instance chạy đồng thời; cần cơ chế claim hoặc giao dịch dữ liệu phù hợp.
+If two requests receive the callback for one transaction simultaneously, only one request may perform outcome establishment. "Read unprocessed status then write later" may fail under concurrent instances; use an atomic claim or database transaction mechanism.
 
-### Không lấy dữ liệu gần giống để chữa state mismatch
+### Do Not Try Near-Match Data to Patch State Mismatch
 
-Khi không tìm được giao dịch, không thử lần lượt verifier của mọi tab cho đến khi một giá trị hoạt động. Không chấp nhận callback dựa vào email người dùng hoặc tên client nhìn có vẻ đúng. Cũng không bỏ kiểm tra `state` chỉ vì SSO đã tồn tại.
+When a transaction cannot be found, do not loop through every tab's verifier until one works. Do not accept a callback based on user email or a client name that looks right. Also do not skip `state` checks just because SSO exists.
 
-Ứng dụng cần từ chối kết quả không liên kết được, dọn đúng phần dữ liệu liên quan nếu xác định được, rồi cung cấp cách bắt đầu một yêu cầu mới an toàn.
+The application must reject uncorrelated results, clean up related data if identifiable, and offer a safe way to start a new request.
 
-Nếu có lỗi mạng khi đổi code, có thể chưa biết bên phát hành đã tiêu thụ code hay chưa. Không phát lại vô hạn callback cũ để che lỗi. Khi cần khởi động lại, tạo giao dịch mới với ngữ cảnh bảo vệ mới theo cơ chế thư viện.
+If a network error occurs during code exchange, it may be unknown whether the issuer already consumed the code. Do not infinitely replay the old callback to mask the error. When restarting, create a new transaction with fresh protection context per library mechanics.
 
-### Chỉ dọn giao dịch đã kết thúc
+### Only Clean Up Finished Transactions
 
-Hoàn tất A không có nghĩa được xóa tất cả giao dịch PENDING của B, C. Một lệnh dọn toàn bộ kho OIDC sau mỗi callback có thể tái tạo xung đột nhiều tab dù bước lưu ban đầu đã đúng.
+Completing A does not mean deleting all PENDING transactions for B and C. Wiping the entire OIDC store after every callback can reintroduce multi-tab collisions even when initial storage was right.
 
-Các giao dịch bỏ dở cần được dọn theo thời hạn hoặc trạng thái hủy, với giới hạn số lượng hợp lý để tránh tích lũy không kiểm soát.
+Abandoned transactions should be cleaned up by expiration or cancellation status, with reasonable count limits to avoid unbounded accumulation.
 
-## 7. Phân biệt các loại timeout
+## 7. Distinguish Timeout Types
 
-Nhiều thông báo liên quan thời gian có thể bị gọi chung là “hết phiên”, nhưng nguyên nhân khác nhau:
+Many time-related messages may be lumped together as "session expired," yet their causes differ:
 
-| Mốc thời gian | Phạm vi cần xem |
+| Timeout | Scope to Examine |
 |---|---|
-| Login timeout | Tổng thời gian dành cho quá trình đăng nhập |
-| Login action timeout | Thời gian dành cho một trang hoặc hành động trong quá trình xác thực theo cấu hình |
-| Hạn giao dịch tại ứng dụng | Thời gian client còn chấp nhận dữ liệu liên kết của lượt login |
-| Hạn authorization code | Thời gian có thể đổi code theo giao thức |
-| SSO Session Idle/Max | Vòng đời phiên người dùng đã đăng nhập |
-| Hạn access token | Thời gian token đã phát hành có thể còn được chấp nhận |
+| Login timeout | Total time allotted for the login process |
+| Login action timeout | Time allotted for a single page or action during authentication per config |
+| Application transaction TTL | How long the client still accepts correlation data for a login attempt |
+| Authorization code lifetime | Time window to exchange the code per protocol |
+| SSO Session Idle/Max | Lifecycle of the logged-in user session |
+| Access token lifetime | Time an issued token may still be accepted |
 
-Keycloak tách Login timeout và Login action timeout với các giới hạn phiên và token khác. Vì vậy, tăng hạn access token không phải cách sửa trực tiếp một trang OTP đã mất lượt xác thực đang chờ. [Các timeout của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html).
+Keycloak separates Login timeout and Login action timeout from other session and token limits. Thus, increasing access token lifetime is not a direct fix for an OTP page that lost its pending authentication attempt. [Keycloak timeouts](https://www.keycloak.org/docs/latest/server_admin/index.html).
 
-Ví dụ:
+Example:
 
 ```text
-Tab B mở trang login rồi bị để đó quá lâu.
-Tab A hoàn tất đăng nhập và có SSO.
-Tab B cố tiếp tục trạng thái xác thực cũ.
-Authentication session của B có thể không còn dùng được.
+Tab B opens the login page and sits idle too long.
+Tab A finishes logging in and gets SSO.
+Tab B tries to continue the old authentication state.
+B's authentication session may no longer be usable.
 ```
 
-Lúc này, cần tạo hoặc khởi động lại yêu cầu xác thực phù hợp, chứ không coi form cũ là bằng chứng còn một giao dịch hợp lệ.
+At that point, create or restart an appropriate authentication request rather than treating the stale form as proof of a valid transaction.
 
-Client cũng có thể hết hạn dữ liệu giao dịch trước khi Keycloak trả kết quả. Nếu thời hạn ở hai phía không phù hợp trải nghiệm cần hỗ trợ, người dùng sẽ gặp lỗi sau một hành động hợp lệ nhưng kéo dài. Cần xem cả hai phía và tránh tăng timeout một cách không giới hạn.
+The client can also expire transaction data before Keycloak returns a result. If timeouts on both sides do not suit the supported user experience, users will hit errors after valid yet lengthy steps. Check both sides and avoid raising timeouts indefinitely.
 
-## 8. Restart an toàn thay vì lặp chuyển hướng vô hạn
+## 8. Safe Restart Instead of Infinite Redirect Loops
 
-Keycloak mô tả khả năng client nhận lỗi authentication session hết hạn rồi gửi lại yêu cầu OIDC/SAML. SSO đã được tạo ở tab khác có thể giúp yêu cầu mới hoàn tất mà người dùng không nhập lại thông tin. Một số tích hợp được hỗ trợ có xử lý trường hợp này sẵn. [Xử lý phiên xác thực hết hạn khi dùng nhiều tab](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak describes the client receiving an expired authentication session error and resending the OIDC/SAML request. SSO established in another tab can let the new request finish without re-entering credentials. Some supported integrations handle this scenario out of the box. [Handling expired authentication sessions with multiple tabs](https://www.keycloak.org/docs/latest/server_admin/).
 
-Ứng dụng tự có tầng điều phối cần giữ các nguyên tắc:
+Applications with custom orchestration layers should maintain these principles:
 
-1. Chỉ xử lý restart cho tình huống được nhận diện và hỗ trợ.
-2. Tạo một giao dịch mới, không tái dùng tùy ý state hoặc PKCE context đã mất hiệu lực.
-3. Giới hạn số lần thử tự động trong cùng một lần tương tác.
-4. Giữ trang đích sau login bằng dữ liệu nội bộ đã được kiểm soát.
-5. Nếu tiếp tục thất bại, dừng vòng lặp và hiển thị hành động đăng nhập lại rõ ràng.
+1. Only trigger restart for recognized and supported scenarios.
+2. Create a new transaction; do not arbitrarily reuse invalidated state or PKCE context.
+3. Limit automatic retry counts within a single interaction.
+4. Keep the post-login destination in controlled internal data.
+5. If failures persist, stop the loop and show a clear manual re-login action.
 
-Không diễn giải mọi lỗi thành “gửi lại login ngay”. Lỗi client, redirect URI, cấu hình issuer, người dùng hủy hoặc lỗi chính sách có thể không được giải quyết bằng retry.
+Do not translate every error into "immediately resend login." Client errors, redirect URI issues, issuer misconfigs, user cancellation, or policy rejections will not be solved by retrying.
 
-Một vòng lặp thường gặp:
+A common loop:
 
 ```text
-Callback không tìm được state
+Callback cannot find state
         ↓
-Ứng dụng tự login
+App auto-initiates login
         ↓
-Tab khác ghi đè state
+Other tab overwrites state
         ↓
-Callback lại không tìm được state
+Callback fails to find state again
 ```
 
-Tăng số lần retry không sửa được nguyên nhân ghi đè. Cần sửa mô hình giao dịch và quyền cập nhật trạng thái.
+Increasing retry counts does not fix an overwrite bug. Fix the transaction model and state update rules.
 
-## 9. Đăng nhập đồng thời và thay đổi danh tính
+## 9. Concurrent Logins and Identity Switching
 
-Các tab cùng hồ sơ có thể chia sẻ trạng thái SSO của realm. Vì vậy, không dùng nhiều tab cùng hồ sơ như cách bảo đảm hai tài khoản độc lập hoàn toàn.
+Tabs in the same profile can share the realm's SSO state. Therefore, do not use multiple tabs in one profile as a way to guarantee two completely isolated accounts.
 
-Giả sử:
+Suppose:
 
-- Tab A đang có phiên ứng dụng dưới người dùng U1.
-- Tab B bắt đầu thao tác chuyển tài khoản và xác thực dưới U2.
-- Một callback cũ từ A quay về muộn.
+- Tab A holds an app session under user U1.
+- Tab B starts switching accounts and authenticates under U2.
+- An old callback from A returns late.
 
-Ứng dụng cần có chính sách cho việc kết quả muộn có được thay đổi phiên hiện tại không. Đặc biệt, backend session cookie dùng chung giữa tab có thể làm tác động của một callback lan tới tab khác dù giao dịch OIDC đã được phân biệt đúng.
+The application needs a policy on whether a late result may alter the current session. Specifically, a shared backend session cookie across tabs can spread one callback's effect to other tabs even if OIDC transactions were separated accurately.
 
-Các lựa chọn thiết kế có thể gồm:
+Design options can include:
 
-| Chính sách | Điều phải thể hiện rõ |
+| Policy | What Must Be Clear |
 |---|---|
-| Chấp nhận lần hoàn tất đầu tiên | Kết quả muộn không được tự ý đổi danh tính đã thiết lập |
-| Cho phép chuyển tài khoản có chủ đích | Giao dịch chuyển tài khoản có ngữ cảnh và xác nhận phù hợp |
-| Chỉ cho một lượt tương tác hoạt động | Tab khác được điều phối hoặc thông báo trạng thái thay vì âm thầm ghi đè |
+| First completion wins | Late results cannot arbitrarily overwrite the established identity |
+| Allow intentional account switch | Account-switching transaction has proper context and confirmation |
+| Allow only one active interaction | Other tabs coordinate or show status rather than silently overwriting |
 
-Không có một lựa chọn mặc định phù hợp mọi ứng dụng. Điều không nên xảy ra là “callback đến cuối tự thắng” chỉ vì mọi request cùng ghi một trường `currentUser`.
+No single default fits all applications. What must not happen is "last callback wins" merely because all requests write to one `currentUser` field.
 
-Nếu cần hai tài khoản hoạt động độc lập để kiểm thử hoặc vận hành, dùng các hồ sơ trình duyệt, ngữ cảnh cách ly hoặc thiết bị phù hợp. Sau khi chuyển danh tính, các cache giao diện và dữ liệu gắn với tài khoản cũ cũng phải được xử lý.
+If two independent active accounts are needed for testing or operations, use separate browser profiles, isolated contexts, or devices. After switching identity, UI caches and data tied to the old account must also be handled.
 
-## 10. Logout trong khi tab khác vẫn đang login
+## 10. Logging Out While Another Tab Is Still Logging In
 
-Đây là một trường hợp cạnh tranh khác với việc hai login cùng diễn ra:
+This is another race condition distinct from two concurrent logins:
 
 ```text
-T0  Tab A bắt đầu login, còn đang chờ phản hồi.
-T1  Tab B thực hiện logout và dọn phiên ứng dụng.
-T2  Callback login cũ của A quay về.
-T3  Nếu ứng dụng chấp nhận vô điều kiện, phiên có thể xuất hiện lại.
+T0  Tab A starts login, still awaiting response.
+T1  Tab B performs logout and clears the application session.
+T2  Stale login callback from A returns.
+T3  If the app accepts unconditionally, the session can reappear.
 ```
 
-Cần có ranh giới vòng đời ở ứng dụng. Một giao dịch được tạo trước khi người dùng chủ động logout có thể phải bị hủy hoặc không còn được phép thiết lập phiên, tùy chính sách sản phẩm.
+An application-level lifecycle boundary is required. A transaction created before the user actively logged out may need to be invalidated or barred from establishing a session, depending on product policy.
 
-Một cách biểu diễn là thế hệ xác thực:
+One way to represent this is an authentication generation:
 
 ```text
-Giao dịch A được tạo ở thế hệ 7.
-Logout làm thế hệ hiện tại chuyển sang 8.
-Kết quả của A quay về với thế hệ 7.
-Ứng dụng không dùng nó để khôi phục phiên của thế hệ 8.
+Transaction A was created at generation 7.
+Logout increments current generation to 8.
+A's result returns with generation 7.
+App refuses to use it to restore a session in generation 8.
 ```
 
-Đây là kiểm soát của client/ứng dụng, không phải thay thế kiểm tra giao thức. Nếu nhiều instance backend cùng xử lý, thế hệ hoặc trạng thái hủy cần được chia sẻ theo mô hình nhất quán.
+This is a client/application control, not a replacement for protocol checks. If multiple backend instances handle traffic, generation or cancellation state must be shared consistently.
 
-Thông báo giữa tab như BroadcastChannel có thể giúp đồng bộ giao diện, nhưng không phải bằng chứng đủ để backend tin một phiên đã bị hủy. Nên truyền tín hiệu tối thiểu, tránh phát token, code hoặc verifier giữa các tab chỉ để làm trạng thái giống nhau.
+Cross-tab notifications like BroadcastChannel can synchronize UI, but are insufficient proof for a backend to trust a session was cancelled. Transmit minimal signals; avoid broadcasting tokens, codes, or verifiers between tabs just to keep states looking identical.
 
-## 11. Quan sát và chẩn đoán đúng lớp lỗi
+## 11. Observing and Diagnosing the Right Error Layer
 
-| Triệu chứng | Lớp trạng thái cần kiểm tra |
+| Symptom | State Layer to Inspect |
 |---|---|
-| Callback báo state mismatch khi mở hai tab | Kho giao dịch OIDC có bị ghi đè hoặc xóa toàn bộ không? |
-| Code không đổi được ở tab thứ hai | Có dùng sai verifier, code đã bị dùng hoặc giao dịch đã hết hạn không? |
-| Tab cũ báo phiên xác thực hết hạn | Authentication session và thời gian của trang/flow |
-| Tab khác tự hoàn tất login sau tab đầu | Cơ chế restart và SSO có đang hoạt động đúng không? |
-| Tab khác vẫn yêu cầu yếu tố bổ sung | Có prompt hoặc yêu cầu step-up riêng không? |
-| Đăng nhập lại sau logout ngoài ý muốn | Callback cũ còn quyền thiết lập phiên hay route tự login không? |
-| Danh tính thay đổi giữa các tab | Cookie phiên dùng chung và chính sách chuyển tài khoản |
-| Chỉ một số instance gặp lỗi callback | Kho giao dịch, cấu hình và khả năng chia sẻ trạng thái giữa instance |
-| Nhân đôi tab gây lỗi nhưng mở từ ứng dụng thì không | Hai tab có đang dùng lại cùng URL hành động trung gian không? |
+| Callback reports state mismatch with two tabs | Is the OIDC transaction store overwritten or wiped entirely? |
+| Code fails to exchange in second tab | Wrong verifier, code already used, or expired transaction? |
+| Old tab reports authentication session expired | Authentication session and page/flow timeouts |
+| Other tab finishes login automatically after first tab | Are restart and SSO mechanisms operating properly? |
+| Other tab still demands additional factor | Is there a prompt or separate step-up requirement? |
+| Unintended re-login after logout | Can stale callbacks still set sessions or do routes auto-login? |
+| Identity flips between tabs | Shared session cookies and account-switching policy |
+| Only some instances fail callbacks | Transaction store, config, and cross-instance state sharing |
+| Duplicating tab fails while opening from app works | Are two tabs reusing the same mid-flow action URL? |
 
-Log nên có mã tương quan đã được bảo vệ, client, issuer dự kiến, trạng thái giao dịch, thời điểm tạo/hết hạn, instance xử lý và kết quả phân loại. Không ghi code, verifier, token hoặc URL hành động chứa dữ liệu nhạy cảm nguyên vẹn.
+Logs should include protected correlation IDs, client, expected issuer, transaction status, creation/expiration timestamps, handling instance, and failure classification. Never log raw codes, verifiers, tokens, or action URLs containing sensitive data.
 
-Các giá trị như state có vai trò bảo vệ giao dịch; nếu cần tương quan log, dùng dạng băm hoặc định danh nội bộ phù hợp. Không biến dữ liệu tương quan thành một tập bản sao đầy đủ của mọi yêu cầu xác thực.
+Values like `state` protect transactions; if log correlation is needed, use a hash or suitable internal identifier. Do not turn correlation logs into a full archive of raw authentication requests.
 
-Không dùng IP hoặc User-Agent làm định danh duy nhất của tab. Nhiều tab cùng thiết bị có thể giống nhau hoàn toàn ở các thuộc tính này; nhiều người dùng cũng có thể dùng chung địa chỉ mạng.
+Do not use IP or User-Agent as a unique tab identifier. Many tabs on the same device share identical values for these properties; many users can also share a network address.
 
-## 12. Ma trận kiểm thử nhiều tab
+## 12. Multi-Tab Test Matrix
 
-Các ca sau nên được chạy trên môi trường có thể quan sát và khôi phục trạng thái rõ ràng:
+Run these cases in an environment where state can be observed and cleanly reset:
 
-| Kịch bản | Tiêu chí cần xác minh |
+| Scenario | Criteria to Verify |
 |---|---|
-| Hai tab cùng client bắt đầu login mới | Mỗi callback dùng đúng giao dịch, không ghi đè state/verifier |
-| Hai tab thuộc hai client | Kết quả không bị áp dụng sang sai client hoặc redirect context |
-| Tab A hoàn tất trước B | B tiếp tục theo SSO và yêu cầu riêng, không dùng callback của A |
-| Tab B có `prompt=login` | Không suy SSO ở A luôn đủ để B bỏ tương tác |
-| Tab B yêu cầu mức xác thực cao hơn | Nghĩa vụ bổ sung của B còn được thực thi |
-| Tab B bị bỏ dở quá timeout | Có đường restart an toàn hoặc thông báo rõ ràng |
-| Callback A quay về sau khi B tạo giao dịch mới | Không lấy giao dịch mới nhất để xác minh A |
-| Tải lại callback đã dùng | Không đổi code hay thiết lập phiên lặp ngoài ý muốn |
-| Hai instance nhận cùng callback | Chỉ một lần xử lý được quyền hoàn tất giao dịch |
-| Nhân đôi tab login đang dở | Xử lý trạng thái dùng lại an toàn, không giả định đó là yêu cầu mới |
-| Logout trong lúc tab khác còn login | Kết quả cũ không tự khôi phục phiên ngoài chính sách |
-| Hai tab thử hai tài khoản | Hành vi danh tính và cookie dùng chung đúng chính sách sản phẩm |
-| Đóng tab rồi quay lại từ lịch sử | Không tin URL cũ như một giao dịch còn hiệu lực |
-| Mất mạng khi đổi code | Không lặp callback vô hạn hoặc bỏ kiểm tra liên kết |
-| Hoàn tất A trong khi B vẫn PENDING | Việc dọn A không xóa nhầm dữ liệu giao dịch B |
+| Two tabs on same client start new logins | Each callback uses its own transaction without overwriting state/verifier |
+| Two tabs on two clients | Outcomes are not applied to the wrong client or redirect context |
+| Tab A finishes before B | B continues via SSO and its own requirements, not using A's callback |
+| Tab B includes `prompt=login` | Does not assume A's SSO always lets B skip interaction |
+| Tab B requires higher auth level | B's extra obligations remain enforced |
+| Tab B left idle past timeout | Safe restart path or clear error message exists |
+| Callback A returns after B creates new transaction | Does not pull latest transaction to validate A |
+| Reload an already-used callback | Does not exchange code or create duplicate sessions unintentionally |
+| Two instances receive same callback | Only one execution is permitted to finalize the transaction |
+| Duplicate an in-progress login tab | Handles reused state safely without assuming it is a new request |
+| Logout while another tab still logging in | Stale outcome does not restore session against policy |
+| Two tabs try two accounts | Identity and shared cookie behavior match product policy |
+| Close tab then return via browser history | Does not trust old URL as an active transaction |
+| Network drop during code exchange | Does not loop callbacks infinitely or skip binding checks |
+| Finish A while B stays PENDING | Cleaning up A does not delete B's transaction data |
 
-Một tích hợp nhiều tab đúng cần giữ độc lập **giao dịch đang chờ**, đồng thời thừa nhận sự chia sẻ **cookie và SSO của trình duyệt**. Khi phân biệt được hai phạm vi ấy, đội phát triển có thể giải thích được việc tab khác tự đăng nhập, xử lý lỗi hết hạn bằng yêu cầu mới và ngăn callback muộn thay đổi phiên ngoài ý định.
+A sound multi-tab integration keeps **pending transactions** independent while acknowledging **browser cookie and SSO sharing**. Separating those two scopes lets developers explain why another tab logs in automatically, recover from expirations with fresh requests, and prevent late callbacks from unexpectedly altering sessions.

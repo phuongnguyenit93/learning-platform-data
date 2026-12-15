@@ -1,289 +1,289 @@
-# ASVS cryptography requirements
+# ASVS Cryptography Requirements
 
-Trong chương **Chuẩn và assurance** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích các yêu cầu mật mã của OWASP Application Security Verification Standard (ASVS), cách đọc mã yêu cầu, mức xác minh và cách biến yêu cầu thành bằng chứng kiểm thử. Trọng tâm là chương V11 Cryptography của ASVS 5.0.0: quản lý vòng đời và inventory khóa, triển khai primitive an toàn, mã hóa, hashing, giá trị ngẫu nhiên, mật mã khóa công khai và bảo vệ dữ liệu khi đang xử lý.
+Within the **Standards and Assurance** chapter of module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, this lesson explains the cryptography requirements of the OWASP Application Security Verification Standard (ASVS), how to read requirement identifiers, verification levels, and how to turn requirements into testable evidence. The focus is chapter V11 Cryptography of ASVS 5.0.0: managing key lifecycles and inventory, secure primitive implementation, encryption, hashing, random values, public-key cryptography, and protecting data in use.
 
-ASVS giúp tổ chức xác định kết quả bảo mật cần đạt và cách xác minh ứng dụng. Đây không phải hướng dẫn cấu hình KMS/HSM cho mọi nhà cung cấp, cũng không thay thế một tiêu chuẩn quản lý khóa chuyên biệt. ASVS V11.1.1 yêu cầu có chính sách quản lý khóa và vòng đời khóa dựa trên một chuẩn như NIST SP 800-57; các quy trình cụ thể cần được thiết kế theo loại khóa, dữ liệu, threat model và nền tảng triển khai.
+ASVS helps organizations define target security outcomes and verify applications. It is not a KMS/HSM configuration manual for every vendor, nor does it replace a dedicated key management standard. ASVS V11.1.1 requires a key management and lifecycle policy grounded in a standard such as NIST SP 800-57; specific procedures must be tailored to key type, data, threat model, and deployment platform.
 
-## 1. ASVS là gì?
+## 1. What is ASVS?
 
-**OWASP Application Security Verification Standard (ASVS)** là bộ yêu cầu bảo mật có thể xác minh dành cho ứng dụng web và dịch vụ web. ASVS có ba mục đích chính:
+The **OWASP Application Security Verification Standard (ASVS)** is a set of verifiable security requirements for web applications and web services. ASVS serves three primary purposes:
 
-- Cung cấp thước đo để đánh giá mức độ tin cậy bảo mật của ứng dụng.
-- Hướng dẫn đội phát triển xây dựng các kiểm soát bảo mật có thể kiểm chứng.
-- Làm cơ sở đưa yêu cầu bảo mật vào mua sắm, hợp đồng và đánh giá nhà cung cấp.
+- Provide a benchmark to evaluate application security assurance levels.
+- Guide development teams in building testable security controls.
+- Serve as a basis for embedding security requirements into procurement, contracts, and vendor assessments.
 
-ASVS mô tả các kết quả bảo mật phải đạt. Nó không buộc mọi hệ thống phải dùng cùng một sản phẩm, kiến trúc hay thư viện. Một ứng dụng có thể đáp ứng yêu cầu bằng KMS, HSM, thư viện mật mã đã được kiểm chứng hoặc tổ hợp các cơ chế phù hợp, miễn là kết quả được chứng minh và đáp ứng tiêu chuẩn áp dụng.
+ASVS describes required security outcomes. It does not mandate that every system use the same product, architecture, or library. An application can satisfy requirements via KMS, HSM, proven cryptographic libraries, or a combination of suitable mechanisms, provided outcomes are demonstrated and meet applicable standards.
 
-ASVS cũng phân biệt yêu cầu với hướng dẫn triển khai. Ví dụ, một yêu cầu có thể đòi hỏi dùng implementation mật mã đã được kiểm chứng; việc chọn provider Java, cấu hình HSM hay viết test cụ thể cần dựa trên tài liệu kỹ thuật tương ứng.
+ASVS also distinguishes requirements from implementation guidance. For example, a requirement may mandate a vetted cryptographic implementation; picking a Java provider, configuring an HSM, or writing specific tests depends on corresponding technical documentation.
 
-## 2. Phiên bản và cách tham chiếu yêu cầu
+## 2. Versions and Referencing Requirements
 
-Tại thời điểm biên soạn bài học này, **ASVS 5.0.0 là bản stable**. Nhánh phát triển chính có thể chứa thay đổi đang được xem xét; khi đánh giá tuân thủ hoặc lập báo cáo, nên dùng một bản phát hành cố định thay vì tham chiếu nội dung chưa ổn định.
+At the time of writing this lesson, **ASVS 5.0.0 is the stable release**. The main development branch may contain changes under review; when assessing compliance or producing reports, anchor to a fixed release rather than referencing unstable content.
 
-ASVS 5.0 có thay đổi cấu trúc lớn so với 4.x. Chương mật mã từng mang mã V6 Stored Cryptography trong ASVS 4.0.3; trong ASVS 5.0.0, nội dung này nằm ở **V11 Cryptography**. Không được lấy mã yêu cầu của phiên bản cũ rồi gắn nhãn phiên bản mới nếu chưa đối chiếu mapping.
+ASVS 5.0 introduced major structural changes compared to 4.x. The cryptography chapter was previously V6 Stored Cryptography in ASVS 4.0.3; in ASVS 5.0.0, this content resides in **V11 Cryptography**. Do not copy requirement numbers from older versions and relabel them with the new version without verifying the mapping.
 
-OWASP khuyến nghị gắn phiên bản vào mã yêu cầu. Ví dụ:
+OWASP recommends including the version in requirement identifiers. For example:
 
 ~~~text
 v5.0.0-11.1.1
 ~~~
 
-Mã này chỉ rõ yêu cầu 11.1.1 của ASVS 5.0.0. Khi nâng cấp phiên bản ASVS, cần kiểm tra lại nội dung và mapping vì các major release có thể đổi cấu trúc và số hiệu yêu cầu.
+This identifier explicitly designates requirement 11.1.1 of ASVS 5.0.0. When upgrading ASVS versions, re-verify content and mappings because major releases may reorganize structure and numbering.
 
-## 3. ASVS verification levels
+## 3. ASVS Verification Levels
 
-ASVS có ba mức xác minh. Các yêu cầu ở mức cao hơn bổ sung cho mức thấp hơn; để đạt một mức, ứng dụng cần đáp ứng các yêu cầu áp dụng ở mức đó và các mức bên dưới.
+ASVS defines three verification levels. Higher levels build upon lower ones; to achieve a level, an application must satisfy applicable requirements at that level and all lower levels.
 
-| Mức | Ý nghĩa | Cách sử dụng |
+| Level | Meaning | How to Use |
 |---|---|---|
-| L1 | Nền tảng tối thiểu, tập trung vào rủi ro phổ biến và dễ khai thác | Điểm bắt đầu cho mọi ứng dụng |
-| L2 | Mức tiêu chuẩn, bao phủ phần lớn ứng dụng thực tế | Mục tiêu phù hợp với đa số ứng dụng, đặc biệt khi xử lý dữ liệu nhạy cảm |
-| L3 | Mức assurance cao, bổ sung các kiểm soát chuyên sâu và defense-in-depth | Ứng dụng quan trọng, dữ liệu có giá trị cao hoặc yêu cầu tin cậy cao |
+| L1 | Minimum baseline, focusing on common and easily exploited risks | Starting point for every application |
+| L2 | Standard level, covering most real-world applications | Suitable target for most applications, especially when handling sensitive data |
+| L3 | High assurance level, adding in-depth controls and defense-in-depth | Critical applications, high-value data, or high-trust requirements |
 
-Mỗi yêu cầu V11 có mức áp dụng riêng. Ví dụ, chỉ dùng cipher/mode được chấp thuận thuộc L1; quản lý inventory khóa thuộc L2; discovery mật mã và một số kiểm soát constant-time thuộc L3.
+Each V11 requirement carries its own applicability level. For instance, using only approved ciphers/modes belongs to L1; maintaining a key inventory belongs to L2; cryptographic discovery and certain constant-time controls belong to L3.
 
-Không nên chọn level chỉ dựa trên tên ngành. Tổ chức cần đánh giá độ nhạy của dữ liệu, tác động khi mất bí mật/toàn vẹn/khả dụng, đối tượng tấn công, yêu cầu hợp đồng và khả năng assurance. Có thể ưu tiên một yêu cầu L3 sớm hơn nếu threat model yêu cầu.
+Do not pick a level solely based on industry name. Organizations should evaluate data sensitivity, impact of losing confidentiality/integrity/availability, threat actors, contractual mandates, and assurance capabilities. An L3 requirement can be prioritized earlier if the threat model demands it.
 
-## 4. Phạm vi của V11 Cryptography
+## 4. Scope of V11 Cryptography
 
-Mục tiêu của V11 là bảo đảm ứng dụng sử dụng mật mã đúng cách, có khả năng thích nghi với thay đổi và có hệ thống quản lý khóa an toàn. Chương này bao gồm:
+V11 aims to ensure applications use cryptography properly, adapt to change, and operate secure key management. This chapter covers:
 
-- Inventory và tài liệu hóa tài sản mật mã.
-- Implementation mật mã đã được kiểm chứng và crypto agility.
-- Thuật toán mã hóa và bảo vệ tính toàn vẹn.
-- Hashing, HMAC và key derivation.
-- Sinh giá trị ngẫu nhiên bằng CSPRNG.
-- Tạo khóa công khai, chữ ký số và trao đổi khóa.
-- Bảo vệ dữ liệu khi đang được xử lý.
+- Cryptographic asset inventory and documentation.
+- Vetted cryptographic implementations and crypto agility.
+- Encryption algorithms and integrity protection.
+- Hashing, HMAC, and key derivation.
+- Generating random values with a CSPRNG.
+- Public-key generation, digital signatures, and key exchange.
+- Protecting data while in use.
 
-V11 không bao quát mọi vấn đề có sử dụng mật mã. ASVS đặt bảo mật truyền thông/TLS trong chương V12 Secure Communication; các yêu cầu giải quyết bài toán riêng như secrets management cũng được đặt ở phần khác của tiêu chuẩn. Vì vậy, khi đánh giá TLS endpoint hoặc secret distribution, cần tham chiếu thêm chương phù hợp thay vì ép mọi kiểm soát vào V11.
+V11 does not cover every aspect involving cryptography. ASVS places transport security/TLS in chapter V12 Secure Communication; dedicated areas such as secrets management appear elsewhere in the standard. Thus, when evaluating TLS endpoints or secret distribution, consult the appropriate chapters rather than forcing every control into V11.
 
-## 5. Bản đồ toàn bộ yêu cầu V11
+## 5. Full Map of V11 Requirements
 
-Bảng sau tóm tắt 24 yêu cầu của chương V11 trong ASVS 5.0.0. Mức L1/L2/L3 là mức yêu cầu được gán trong tiêu chuẩn; phần mô tả bên dưới diễn giải mục tiêu để hỗ trợ thiết kế và kiểm thử.
+The following table summarizes the 24 requirements in chapter V11 of ASVS 5.0.0. L1/L2/L3 indicate the level assigned in the standard; descriptions below interpret the objective to assist design and testing.
 
-| Mã yêu cầu | Level | Chủ đề cần xác minh |
+| Req ID | Level | Verification Topic |
 |---|---:|---|
-| 11.1.1 | L2 | Có chính sách quản lý khóa và vòng đời khóa theo chuẩn phù hợp; tránh chia sẻ khóa quá rộng |
-| 11.1.2 | L2 | Có inventory cập nhật cho key, algorithm và certificate; ghi rõ phạm vi sử dụng và loại dữ liệu |
-| 11.1.3 | L3 | Có cơ chế discovery để tìm mọi nơi sử dụng encryption, hashing và signing |
-| 11.1.4 | L3 | Inventory có kế hoạch chuyển đổi sang chuẩn mật mã mới, bao gồm PQC |
-| 11.2.1 | L2 | Dùng implementation mật mã đã được kiểm chứng, gồm thư viện và phần cứng tăng tốc |
-| 11.2.2 | L2 | Thiết kế crypto agility để thay thuật toán, tham số, key và tái mã hóa dữ liệu |
-| 11.2.3 | L2 | Primitive đạt tối thiểu 128-bit security strength theo algorithm, key size và cấu hình |
-| 11.2.4 | L3 | Operation mật mã có đặc tính constant-time, tránh nhánh so sánh/tính toán rò rỉ |
-| 11.2.5 | L3 | Module mật mã fail securely và xử lý lỗi không tạo oracle hoặc lỗ hổng tương tự |
-| 11.3.1 | L1 | Không dùng block mode không an toàn như ECB hoặc padding yếu như PKCS#1 v1.5 trong ngữ cảnh bị cấm |
-| 11.3.2 | L1 | Chỉ dùng cipher và mode được chấp thuận, ví dụ AES-GCM |
-| 11.3.3 | L2 | Ciphertext được bảo vệ khỏi sửa đổi trái phép bằng AEAD hoặc encryption kết hợp MAC phù hợp |
-| 11.3.4 | L3 | Nonce/IV và giá trị dùng một lần không bị tái sử dụng sai; cách sinh phù hợp với thuật toán |
-| 11.3.5 | L3 | Nếu kết hợp encryption với MAC, phải dùng encrypt-then-MAC |
-| 11.4.1 | L1 | Chỉ dùng hash function được chấp thuận; không dùng MD5 cho mục đích mật mã |
-| 11.4.2 | L2 | Lưu password bằng password hashing/KDF đủ tốn kém với tham số theo hướng dẫn hiện hành |
-| 11.4.3 | L2 | Hash cho signature, authentication và integrity đạt yêu cầu collision/second-preimage resistance và output length |
-| 11.4.4 | L2 | Dùng KDF được chấp thuận và key stretching khi dẫn xuất key từ password |
-| 11.5.1 | L2 | Giá trị không thể đoán được được sinh bằng CSPRNG với ít nhất 128 bit entropy |
-| 11.5.2 | L3 | Cơ chế random hoạt động an toàn ngay cả khi có nhu cầu lớn |
-| 11.6.1 | L2 | Dùng thuật toán được chấp thuận cho key generation/seeding và tạo/xác minh chữ ký số |
-| 11.6.2 | L3 | Dùng thuật toán trao đổi khóa được chấp thuận với tham số an toàn |
-| 11.7.1 | L3 | Bảo vệ dữ liệu nhạy cảm khi đang sử dụng, gồm full memory encryption theo yêu cầu |
-| 11.7.2 | L3 | Giảm thiểu dữ liệu lộ trong xử lý và mã hóa lại ngay sau khi sử dụng hoặc sớm nhất có thể |
+| 11.1.1 | L2 | Key management and lifecycle policy following a suitable standard; avoid overly broad key sharing |
+| 11.1.2 | L2 | Up-to-date inventory for keys, algorithms, and certificates; document usage scope and data types |
+| 11.1.3 | L3 | Discovery mechanism to locate all uses of encryption, hashing, and signing |
+| 11.1.4 | L3 | Inventory includes a transition plan to new cryptographic standards, including PQC |
+| 11.2.1 | L2 | Use vetted cryptographic implementations, including libraries and hardware acceleration |
+| 11.2.2 | L2 | Crypto agility design to swap algorithms, parameters, keys, and re-encrypt data |
+| 11.2.3 | L2 | Primitives achieve at least 128-bit security strength per algorithm, key size, and configuration |
+| 11.2.4 | L3 | Cryptographic operations exhibit constant-time behavior, avoiding leaky branches/comparisons |
+| 11.2.5 | L3 | Cryptographic modules fail securely without creating oracles or similar flaws |
+| 11.3.1 | L1 | Avoid insecure block modes like ECB or weak padding like PKCS#1 v1.5 in prohibited contexts |
+| 11.3.2 | L1 | Use only approved ciphers and modes, such as AES-GCM |
+| 11.3.3 | L2 | Protect ciphertext against unauthorized modification via AEAD or encryption combined with suitable MAC |
+| 11.3.4 | L3 | Nonces/IVs and one-time values are not improperly reused; generation fits the algorithm |
+| 11.3.5 | L3 | When combining encryption and MAC separately, use encrypt-then-MAC |
+| 11.4.1 | L1 | Use only approved hash functions; never use MD5 for cryptographic purposes |
+| 11.4.2 | L2 | Store passwords using sufficiently costly password hashing/KDF with current-guidance parameters |
+| 11.4.3 | L2 | Hashes for signatures, authentication, and integrity meet collision/second-preimage resistance and output length rules |
+| 11.4.4 | L2 | Use an approved KDF and key stretching when deriving keys from passwords |
+| 11.5.1 | L2 | Unpredictable values generated by a CSPRNG with at least 128 bits of entropy |
+| 11.5.2 | L3 | Random generation remains secure under high demand |
+| 11.6.1 | L2 | Use approved algorithms for key generation/seeding and creating/verifying digital signatures |
+| 11.6.2 | L3 | Use approved key exchange algorithms with secure parameters |
+| 11.7.1 | L3 | Protect sensitive data in use, including full memory encryption as required |
+| 11.7.2 | L3 | Minimize exposed data during processing and re-encrypt immediately after use or as early as possible |
 
 ## 6. V11.1 — Cryptographic Inventory and Documentation
 
-V11.1 yêu cầu tổ chức biết mình đang dùng mật mã ở đâu, tài sản nào phụ thuộc vào nó và ai chịu trách nhiệm. Không thể quản lý vòng đời khóa nếu không biết key nào tồn tại, đang bảo vệ dữ liệu gì và thành phần nào có quyền sử dụng.
+V11.1 requires the organization to know where cryptography is used, which assets depend on it, and who is accountable. You cannot manage key lifecycles without knowing which keys exist, what data they protect, and which components have permission to use them.
 
-### 11.1.1 — Chính sách quản lý khóa và vòng đời
+### 11.1.1 — Key management and lifecycle policy
 
-Ứng dụng cần có chính sách quản lý khóa và vòng đời khóa dựa trên một chuẩn quản lý khóa phù hợp, ví dụ NIST SP 800-57. Chính sách cần mô tả các giai đoạn tạo, cấp phát, lưu trữ, sử dụng, rotation, thu hồi, backup, recovery và destruction.
+Applications must have a key management and lifecycle policy based on an appropriate standard, such as NIST SP 800-57. Policy must cover creation, provisioning, storage, usage, rotation, revocation, backup, recovery, and destruction.
 
-ASVS nhấn mạnh không chia sẻ key quá rộng. Ví dụ được nêu trong yêu cầu là shared secret không nên được chia sẻ cho hơn hai entity, còn private key không nên được chia sẻ cho hơn một entity. Đây là nguyên tắc giới hạn chủ thể có khả năng tạo MAC/chữ ký hoặc sử dụng bí mật; tổ chức vẫn cần định nghĩa rõ entity, service identity, custody và trường hợp ngoại lệ trong kiến trúc thực tế.
+ASVS emphasizes avoiding broad key sharing. Examples cited in the requirement note that shared secrets should not be shared among more than two entities, and private keys should not be shared by more than one entity. This principle limits entities capable of generating MACs/signatures or using secrets; organizations must clearly define entities, service identities, custody, and exceptions in real architectures.
 
-Bằng chứng có thể gồm key management policy, key owner register, access policy, KMS/HSM configuration, rotation record, revocation procedure và approval record.
+Evidence may include key management policies, key owner registers, access policies, KMS/HSM configurations, rotation records, revocation procedures, and approval records.
 
 ### 11.1.2 — Cryptographic inventory
 
-Inventory phải bao gồm tất cả key, algorithm và certificate được ứng dụng sử dụng. Với từng tài sản, cần ghi:
+The inventory must include all keys, algorithms, and certificates used by the application. For each asset, record:
 
-- ID, version, loại key và thuật toán.
-- Owner, purpose, environment, tenant và mức độ nhạy cảm.
-- Nơi key được phép và không được phép sử dụng.
-- Loại dữ liệu mà key được phép bảo vệ.
-- KMS/HSM/provider, policy và principal được cấp quyền.
-- Ngày tạo, cryptoperiod, trạng thái và lịch rotation.
-- Consumer, backup, archive và dependency.
-- Kế hoạch retirement, recovery và destruction.
+- ID, version, key type, and algorithm.
+- Owner, purpose, environment, tenant, and sensitivity level.
+- Where the key is permitted and prohibited from use.
+- Data types the key is authorized to protect.
+- KMS/HSM/provider, policies, and authorized principals.
+- Creation date, cryptoperiod, state, and rotation schedule.
+- Consumers, backups, archives, and dependencies.
+- Retirement, recovery, and destruction plans.
 
-Inventory không chỉ là danh sách tên key. Nó phải mô tả ranh giới sử dụng để ngăn một key được dùng sai purpose, chẳng hạn dùng HMAC key làm encryption key hoặc dùng signing key cho một dịch vụ khác.
+An inventory is more than a list of key names. It must document usage boundaries to prevent a key from being misused across purposes—such as using an HMAC key as an encryption key or reusing a signing key for another service.
 
 ### 11.1.3 — Cryptographic discovery
 
-Ở L3, tổ chức cần cơ chế discovery để nhận diện mọi vị trí có encryption, hashing hoặc signing. Inventory thủ công có thể bỏ sót code cũ, thư viện nhúng, job batch, microservice, script triển khai, thiết bị hoặc hệ thống bên thứ ba.
+At L3, organizations need discovery mechanisms to identify every location performing encryption, hashing, or signing. Manual inventories easily miss legacy code, embedded libraries, batch jobs, microservices, deployment scripts, appliances, or third-party systems.
 
-Discovery có thể kết hợp:
+Discovery can combine:
 
-- Quét source code và dependency để tìm API mật mã.
-- Phân tích cấu hình provider, certificate và key store.
-- Kiểm tra KMS/HSM audit log và key usage.
-- Quan sát runtime telemetry và service dependency.
-- Quét artifact, container image và configuration để phát hiện hard-coded secret/key.
-- Đối chiếu kết quả discovery với inventory đã được owner xác nhận.
+- Scanning source code and dependencies for cryptographic APIs.
+- Analyzing provider, certificate, and keystore configurations.
+- Inspecting KMS/HSM audit logs and key usage.
+- Observing runtime telemetry and service dependencies.
+- Scanning artifacts, container images, and configs to detect hardcoded secrets/keys.
+- Reconciling discovery findings against owner-confirmed inventories.
 
-Không nên kết luận rằng không có sử dụng mật mã chỉ vì một lần tìm kiếm source code không thấy lời gọi trực tiếp. Thư viện hoặc service bên ngoài có thể thực hiện operation thay ứng dụng.
+Do not conclude cryptography is absent simply because a single source-code search finds no direct calls. Libraries or external services may perform operations on the application's behalf.
 
-### 11.1.4 — Kế hoạch migration sang chuẩn mới và PQC
+### 11.1.4 — Migration plan to new standards and PQC
 
-Ở L3, inventory cần đi cùng kế hoạch chuyển đổi sang chuẩn mật mã mới, bao gồm Post-Quantum Cryptography (PQC). Kế hoạch cần xác định thuật toán đang dùng, dependency, dữ liệu có vòng đời dài, certificate/trust chain và khả năng thay thế key/algorithm.
+At L3, the inventory must be paired with a transition plan to new cryptographic standards, including Post-Quantum Cryptography (PQC). The plan should identify active algorithms, dependencies, long-lived data, certificates/trust chains, and key/algorithm replacement capability.
 
-Kế hoạch PQC không đồng nghĩa phải bật một thuật toán thử nghiệm ngay lập tức. Cần theo dõi chuẩn được phê duyệt, implementation đã được kiểm chứng, khả năng tương tác và yêu cầu của giao thức. Crypto agility ở V11.2.2 là nền tảng để có thể thực hiện migration khi chuẩn mới sẵn sàng.
+A PQC plan does not mean immediately enabling experimental algorithms. Monitor approved standards, vetted implementations, interoperability, and protocol requirements. Crypto agility in V11.2.2 provides the foundation to migrate once new standards are ready.
 
 ## 7. V11.2 — Secure Cryptography Implementation
 
-V11.2 tập trung vào chất lượng implementation và khả năng thay đổi mật mã khi threat landscape thay đổi.
+V11.2 focuses on implementation quality and the ability to adapt cryptography as the threat landscape evolves.
 
-### 11.2.1 — Implementation đã được kiểm chứng
+### 11.2.1 — Vetted implementations
 
-Operation mật mã phải dùng implementation được kiểm chứng trong ngành, bao gồm thư viện và implementation tăng tốc bằng phần cứng. Tránh tự viết cipher, hash, MAC, random generator hoặc protocol cryptography.
+Cryptographic operations must use industry-vetted implementations, including libraries and hardware-accelerated implementations. Avoid writing custom ciphers, hashes, MACs, random generators, or protocol cryptography.
 
-Trong Java, nên dùng API JCA/JCE cùng provider phù hợp, được duy trì và đánh giá. Nếu dùng HSM/KMS provider, cần xác minh provider thực sự chuyển operation tới thiết bị/dịch vụ đúng cách, thay vì vô tình export key hoặc fallback sang software provider ngoài policy.
+In Java, use JCA/JCE APIs with an appropriate, maintained, and evaluated provider. When using an HSM/KMS provider, verify the provider properly delegates operations to the device/service rather than inadvertently exporting keys or falling back to a software provider outside policy.
 
-Bằng chứng gồm dependency inventory, provider configuration, vendor validation/certification khi áp dụng, version, security advisory review và test vector.
+Evidence includes dependency inventories, provider configurations, vendor validations/certifications where applicable, versions, security advisory reviews, and test vectors.
 
 ### 11.2.2 — Crypto agility
 
-Crypto agility là khả năng thay đổi thuật toán, key length, rounds, cipher, mode, random generator, authenticated encryption, MAC hoặc hash mà không phải viết lại toàn bộ hệ thống.
+Crypto agility is the ability to change algorithms, key lengths, rounds, ciphers, modes, random generators, authenticated encryption, MACs, or hashes without rewriting the entire system.
 
-Ứng dụng cũng cần hỗ trợ thay key/password và re-encrypt dữ liệu. Nếu thuật toán bị suy yếu hoặc chuẩn mới được yêu cầu, tổ chức phải có thể migrate mà không mất khả năng đọc dữ liệu lịch sử.
+Applications must also support key/password replacement and data re-encryption. If an algorithm weakens or a new standard is mandated, the organization must be able to migrate without losing historical data readability.
 
-Thiết kế hỗ trợ crypto agility thường có:
+Designs supporting crypto agility typically include:
 
-- Metadata version cho ciphertext và key.
-- Algorithm identifier được kiểm soát bằng allowlist.
-- Key ID/version tách khỏi code.
-- Provider abstraction và configuration được quản lý.
-- Quy trình dual-read/controlled-write trong thời gian migration.
-- Test fixture cho định dạng cũ và mới.
-- Công cụ rewrap/re-encrypt có checkpoint và khả năng phục hồi.
+- Versioned metadata for ciphertexts and keys.
+- Allowlist-controlled algorithm identifiers.
+- Key IDs/versions decoupled from code.
+- Provider abstractions and managed configurations.
+- Dual-read/controlled-write workflows during migration.
+- Test fixtures for legacy and new formats.
+- Rewrap/re-encryption tooling with checkpointing and recoverability.
 
-Crypto agility không có nghĩa client được tự chọn thuật toán tùy ý. Server phải quyết định thuật toán được chấp thuận và từ chối downgrade hoặc algorithm identifier không hợp lệ.
+Crypto agility does not allow clients to pick arbitrary algorithms. The server must dictate approved algorithms and reject downgrades or invalid algorithm identifiers.
 
-### 11.2.3 — Tối thiểu 128-bit security strength
+### 11.2.3 — Minimum 128-bit security strength
 
-ASVS yêu cầu primitive đạt tối thiểu 128 bit security strength dựa trên thuật toán, key size và cấu hình. Không được nhầm **128-bit security strength** với việc mọi key đều phải dài đúng 128 bit.
+ASVS requires primitives to provide at least 128 bits of security strength based on algorithm, key size, and configuration. Do not confuse **128-bit security strength** with every key being exactly 128 bits long.
 
-Ví dụ được ASVS nêu:
+Examples noted by ASVS:
 
-- ECC key 256 bit cung cấp xấp xỉ 128 bit security strength.
-- RSA cần key 3072 bit để đạt xấp xỉ 128 bit security strength.
+- A 256-bit ECC key provides approximately 128 bits of security strength.
+- RSA requires a 3072-bit key to reach approximately 128 bits of security strength.
 
-Độ mạnh thực tế còn phụ thuộc tham số, cách sinh key, implementation và thuật toán cụ thể. Hãy dùng bảng khuyến nghị trong Appendix C của đúng phiên bản ASVS và tiêu chuẩn mật mã có thẩm quyền; không tự suy ra security strength chỉ từ số bit ghi trong tên thuật toán.
+Actual strength depends on parameters, key generation, implementation, and the specific algorithm. Consult Appendix C of the exact ASVS edition and authoritative cryptographic standards; never infer security strength solely from the bit number in an algorithm's name.
 
 ### 11.2.4 — Constant-time cryptographic operations
 
-Ở L3, operation mật mã cần tránh timing behavior phụ thuộc dữ liệu bí mật. Các phép so sánh, tính toán hoặc nhánh trả về không nên dừng sớm khi gặp byte khác đầu tiên nếu thời gian thực thi có thể làm lộ thông tin.
+At L3, cryptographic operations must avoid secret-dependent timing behavior. Comparisons, computations, or return branches should not exit early upon the first mismatched byte if execution timing could leak secrets.
 
-Ví dụ thường gặp là so sánh MAC/tag bằng phép so sánh constant-time phù hợp thay vì so sánh chuỗi thông thường. Tuy nhiên, constant-time không chỉ là đổi một hàm so sánh; cần dùng implementation mật mã đã được kiểm chứng và đánh giá toàn bộ đường xử lý có thể rò rỉ qua timing.
+A common example is comparing MACs/tags using an appropriate constant-time comparison rather than standard string comparison. However, constant-time requires more than swapping one comparison function; use vetted cryptographic implementations and evaluate the entire processing path for timing leaks.
 
 ### 11.2.5 — Fail securely
 
-Module mật mã phải thất bại an toàn. Lỗi không được tạo ra oracle hoặc tiết lộ thông tin giúp attacker suy ra plaintext, padding, key validity hay trạng thái nội bộ.
+Cryptographic modules must fail securely. Errors must not create oracles or leak information enabling attackers to deduce plaintext, padding, key validity, or internal state.
 
-Ví dụ:
+Examples:
 
-- Không phân biệt quá chi tiết lỗi padding và lỗi MAC ra phía client.
-- Không trả plaintext trước khi authentication tag được xác minh.
-- Không bỏ qua lỗi xác minh chữ ký hoặc MAC.
-- Không tự fallback sang thuật toán yếu khi provider không hỗ trợ thuật toán mới.
-- Không log key bytes, password, plaintext hoặc secret khi operation thất bại.
+- Do not expose overly granular distinctions between padding errors and MAC errors to clients.
+- Never return plaintext before the authentication tag is verified.
+- Never ignore signature or MAC verification failures.
+- Never fall back automatically to weak algorithms when a provider lacks support for a new algorithm.
+- Never log key bytes, passwords, plaintext, or secrets upon operation failure.
 
-Với authenticated encryption như AES-GCM, chỉ sử dụng plaintext sau khi xác minh tag thành công. Với legacy encryption không có authentication, cần có cơ chế integrity riêng và kế hoạch migration.
+With authenticated encryption such as AES-GCM, use plaintext only after tag verification succeeds. For legacy unauthenticated encryption, implement separate integrity controls and a migration plan.
 
 ## 8. V11.3 — Encryption Algorithms
 
-V11.3 yêu cầu thuật toán và cách sử dụng encryption bảo vệ cả tính bí mật lẫn tính toàn vẹn.
+V11.3 requires encryption algorithms and usage to protect both confidentiality and integrity.
 
-### 11.3.1 — Không dùng mode hoặc padding yếu
+### 11.3.1 — Avoid weak modes or padding
 
-Không dùng block mode không an toàn như ECB cho dữ liệu cần bảo mật. ECB mã hóa các block giống nhau thành ciphertext block giống nhau, làm lộ cấu trúc plaintext.
+Never use insecure block modes like ECB for confidential data. ECB encrypts identical blocks into identical ciphertext blocks, leaking plaintext patterns.
 
-ASVS cũng nêu padding yếu như PKCS#1 v1.5 trong nhóm cần tránh. Cần phân biệt padding của RSA encryption với padding của các giao thức/chữ ký khác; chọn scheme hiện đại theo use case và chuẩn được chấp thuận.
+ASVS also calls out weak padding such as PKCS#1 v1.5 among items to avoid. Distinguish RSA encryption padding from padding in other protocols/signatures; select modern schemes matching the use case and approved standards.
 
-### 11.3.2 — Chỉ dùng cipher và mode được chấp thuận
+### 11.3.2 — Use only approved ciphers and modes
 
-Chỉ dùng cipher/mode nằm trong danh sách được chấp thuận theo chuẩn áp dụng. ASVS nêu AES-GCM như ví dụ về mode được chấp thuận.
+Use only ciphers/modes listed as approved under applicable standards. ASVS cites AES-GCM as an example of an approved mode.
 
-Không chọn thuật toán chỉ vì provider hỗ trợ. Khả năng gọi API thành công không chứng minh thuật toán phù hợp. Cần kiểm tra Appendix C, security policy của tổ chức và khả năng của provider/HSM.
+Do not select an algorithm merely because a provider supports it. Succeeding on an API call does not prove the algorithm is appropriate. Check Appendix C, organizational security policy, and provider/HSM capabilities.
 
-### 11.3.3 — Bảo vệ ciphertext khỏi sửa đổi
+### 11.3.3 — Protect ciphertext against modification
 
-Encryption không tự động bảo đảm tính toàn vẹn. Ciphertext cần được bảo vệ khỏi sửa đổi trái phép, ưu tiên authenticated encryption (AEAD) hoặc kết hợp encryption với MAC được chấp thuận.
+Encryption does not automatically guarantee integrity. Ciphertext must be protected from unauthorized alteration, preferring authenticated encryption (AEAD) or encryption paired with an approved MAC.
 
-AEAD như AES-GCM cung cấp confidentiality và integrity/authenticity của ciphertext cùng associated data. AAD không bị mã hóa nhưng được xác thực, phù hợp để ràng buộc tenant ID, record ID hoặc format metadata nếu các giá trị đó được chuẩn hóa và xác minh đúng.
+AEAD such as AES-GCM provides confidentiality and integrity/authenticity for ciphertext and associated data. AAD is unencrypted yet authenticated, making it suitable for binding tenant IDs, record IDs, or format metadata when those values are standardized and verified properly.
 
-Nếu dùng encryption và MAC riêng, phải xác định rõ cách kết hợp theo yêu cầu 11.3.5. Không tự thiết kế protocol ghép cipher và MAC.
+If using separate encryption and MAC, specify the combination per requirement 11.3.5. Never invent a custom protocol to combine a cipher and a MAC.
 
-### 11.3.4 — Nonce, IV và giá trị dùng một lần
+### 11.3.4 — Nonces, IVs, and one-time values
 
-Nonce/IV phải được tạo theo yêu cầu của thuật toán và không bị tái sử dụng sai với cùng key. Với AES-GCM, tái sử dụng nonce dưới cùng key có thể phá vỡ tính bí mật và tính toàn vẹn.
+Nonces/IVs must be generated per algorithm requirements and never improperly reused under the same key. With AES-GCM, nonce reuse under the same key can break confidentiality and integrity.
 
-Test cần xác minh:
+Tests must verify:
 
-- Cách tạo nonce/IV phù hợp với mode.
-- Không tái sử dụng nonce theo phạm vi key và dữ liệu.
-- Có kiểm soát counter/uniqueness hoặc xác suất va chạm theo giới hạn thuật toán.
-- Rotation key không làm reset nonce state theo cách gây reuse với cùng key material.
-- Metadata lưu đủ nonce/IV để decrypt.
+- Nonce/IV generation matches mode requirements.
+- Nonces are not reused within the key and data scope.
+- Counters/uniqueness or collision probabilities stay within algorithm limits.
+- Key rotation does not reset nonce state in a way that causes reuse with the same key material.
+- Metadata stores sufficient nonce/IV data to decrypt.
 
-Không coi việc gọi SecureRandom mỗi lần là bằng chứng đầy đủ về uniqueness ở mọi quy mô. Cần đánh giá volume, nonce size, key lifetime và cách quản lý trạng thái theo đúng yêu cầu của mode.
+Do not treat calling `SecureRandom` per message as sufficient proof of uniqueness at every scale. Evaluate volume, nonce size, key lifetime, and state management against exact mode requirements.
 
 ### 11.3.5 — Encrypt-then-MAC
 
-Nếu hệ thống kết hợp encryption algorithm với MAC algorithm riêng, ASVS yêu cầu sử dụng encrypt-then-MAC. MAC phải xác thực ciphertext và metadata liên quan theo thiết kế đã được đánh giá, trước khi ứng dụng tin hoặc giải mã dữ liệu.
+If a system combines an encryption algorithm with a separate MAC algorithm, ASVS requires encrypt-then-MAC. The MAC must authenticate the ciphertext and relevant metadata per an evaluated design before the application trusts or decrypts the data.
 
-Nếu dùng AEAD đã được chấp thuận, không cần tự thêm một MAC riêng trừ khi protocol có yêu cầu được thiết kế rõ ràng. Tránh các tổ hợp tự chế như MAC-then-encrypt hoặc encrypt-and-MAC nếu không được chuẩn hóa.
+When using an approved AEAD, adding a separate MAC is unnecessary unless explicitly required by protocol design. Avoid ad-hoc constructions like MAC-then-encrypt or encrypt-and-MAC unless standardized.
 
-## 9. V11.4 — Hashing and Hash-based Functions
+## 9. V11.4 — Hashing and Hash-Based Functions
 
-Hash được dùng trong chữ ký số, HMAC, KDF, random bit generation và password storage. Hash nhanh không tự động phù hợp cho password storage; password cần KDF chuyên dụng có chi phí tính toán/bộ nhớ.
+Hashes are used in digital signatures, HMAC, KDFs, random bit generation, and password storage. Fast hashes are not automatically suitable for password storage; passwords require dedicated KDFs with computational/memory cost.
 
-### 11.4.1 — Hash function được chấp thuận
+### 11.4.1 — Approved hash functions
 
-Chỉ dùng hash function được chấp thuận cho mục đích mật mã. ASVS nêu rõ MD5 không được dùng cho bất kỳ mục đích mật mã nào, kể cả khi code chỉ dùng nó để tạo checksum nhưng checksum đó được dùng như bằng chứng integrity hoặc security.
+Use only approved hash functions for cryptographic purposes. ASVS explicitly states MD5 must not be used for any cryptographic purpose, even when code ostensibly uses it for checksums that serve as integrity or security evidence.
 
-Phân biệt hash mật mã với checksum phi mật mã dùng để phát hiện lỗi truyền tải. Nếu cần chống attacker sửa dữ liệu, checksum thông thường không đủ.
+Distinguish cryptographic hashes from non-cryptographic checksums intended to detect transmission errors. When defending against attackers modifying data, plain checksums are insufficient.
 
-### 11.4.2 — Password hashing/KDF đủ tốn kém
+### 11.4.2 — Costly password hashing/KDF
 
-Password phải được lưu bằng password hashing function/KDF được chấp thuận và cấu hình theo hướng dẫn hiện hành. Mục tiêu là làm cho mỗi lần đoán password của attacker tốn tài nguyên đáng kể, trong khi đăng nhập hợp lệ vẫn đáp ứng hiệu năng.
+Passwords must be stored using an approved password hashing function/KDF configured per current guidance. The goal is making every attacker password guess resource-intensive while keeping legitimate logins performant.
 
-Các scheme thường được cân nhắc gồm Argon2id, scrypt, bcrypt hoặc PBKDF2 tùy chuẩn, thư viện và yêu cầu tương thích. Cần lưu algorithm, salt và tham số để có thể xác minh và nâng cấp verifier sau này.
+Commonly considered schemes include Argon2id, scrypt, bcrypt, or PBKDF2 depending on standards, libraries, and compatibility. Store algorithm, salt, and parameters so verifiers can be validated and upgraded later.
 
-Không dùng SHA-256/SHA-512 trực tiếp làm password hashing function. Salt cần riêng cho mỗi password record; pepper nếu dùng là bí mật bổ sung được lưu tách khỏi database.
+Never use SHA-256/SHA-512 directly as a password hashing function. Salts must be unique per password record; peppers, if used, are extra secrets stored separately from the database.
 
-### 11.4.3 — Collision resistance và output length
+### 11.4.3 — Collision resistance and output length
 
-Hash dùng trong digital signature, authentication hoặc integrity cần collision resistance phù hợp. ASVS quy định:
+Hashes used in digital signatures, authentication, or integrity require adequate collision resistance. ASVS specifies:
 
-- Nếu use case cần collision resistance, output length ít nhất 256 bit.
-- Nếu chỉ cần second-preimage resistance, output length ít nhất 128 bit.
+- Where collision resistance is required, output length must be at least 256 bits.
+- Where only second-preimage resistance is required, output length must be at least 128 bits.
 
-Không chọn output length chỉ vì nhỏ hơn giúp lưu trữ tiết kiệm. Cần xác định threat model và thuộc tính cần bảo vệ. Với chữ ký số, lựa chọn hash phải tương thích với signature scheme và chuẩn áp dụng.
+Do not pick a smaller output length merely to save storage. Identify the threat model and required properties. For digital signatures, hash selection must align with the signature scheme and applicable standards.
 
-### 11.4.4 — KDF và key stretching
+### 11.4.4 — KDF and key stretching
 
-Khi dẫn xuất secret key từ password, dùng KDF được chấp thuận và tham số key stretching phù hợp. Password thường có entropy thấp hơn key ngẫu nhiên; KDF làm chậm quá trình thử đoán.
+When deriving secret keys from passwords, use an approved KDF with suitable key stretching parameters. Passwords generally have lower entropy than random keys; KDFs slow down brute-force guessing.
 
-KDF parameters cần được benchmark trên môi trường thực tế, có versioning và giới hạn đầu vào. Không để metadata do attacker kiểm soát buộc server chạy KDF với memory/time cost cực lớn gây denial of service.
+KDF parameters must be benchmarked in real environments, versioned, and input-bounded. Never allow attacker-controlled metadata to force the server into executing a KDF with extreme memory/time cost causing denial of service.
 
 ## 10. V11.5 — Random Values
 
-Key, nonce, salt, token và các giá trị không thể đoán cần nguồn ngẫu nhiên mật mã phù hợp.
+Keys, nonces, salts, tokens, and unpredictable values require an appropriate cryptographic random source.
 
-### 11.5.1 — CSPRNG và entropy tối thiểu
+### 11.5.1 — CSPRNG and minimum entropy
 
-Giá trị ngẫu nhiên cần được sinh bằng cryptographically secure pseudo-random number generator (CSPRNG) và có ít nhất 128 bit entropy nếu mục tiêu là không thể đoán. ASVS lưu ý UUID không đáp ứng điều kiện này.
+Random values must be generated using a cryptographically secure pseudo-random number generator (CSPRNG) with at least 128 bits of entropy when unpredictability is required. ASVS notes that UUIDs do not meet this condition.
 
-Trong Java, SecureRandom là API chuẩn để lấy dữ liệu ngẫu nhiên mật mã:
+In Java, `SecureRandom` is the standard API for obtaining cryptographic randomness:
 
 ~~~java
 import java.security.SecureRandom;
@@ -299,275 +299,275 @@ public final class KeyMaterialGenerator {
 }
 ~~~
 
-Ví dụ chỉ minh họa CSPRNG và 32 byte key material. Trong production, nên để KMS/HSM tạo và giữ key nếu kiến trúc yêu cầu key không exportable; không cần đưa raw key bytes vào heap ứng dụng chỉ để đáp ứng ví dụ.
+This example illustrates a CSPRNG and 32 bytes of key material. In production, let the KMS/HSM generate and retain keys if architecture requires non-exportable keys; do not bring raw key bytes into application heap just to mimic the snippet.
 
-Không dùng Math.random(), timestamp, counter, username, UUID hoặc giá trị tự tạo làm nguồn key material. Cũng không tự seed SecureRandom bằng timestamp hoặc dữ liệu có thể đoán.
+Never use `Math.random()`, timestamps, counters, usernames, UUIDs, or homegrown values as key material sources. Likewise, never manually seed `SecureRandom` with timestamps or predictable data.
 
-### 11.5.2 — Hoạt động an toàn dưới tải cao
+### 11.5.2 — Safe operation under high load
 
-Ở L3, cơ chế random phải duy trì an toàn khi tải lớn. Cần kiểm tra cách provider lấy entropy, cách hệ thống xử lý concurrency, khởi động đồng thời, container clone/snapshot và các failure mode của entropy source.
+At L3, random generation must remain secure under heavy load. Inspect how the provider gathers entropy, how the system handles concurrency, simultaneous startups, container clones/snapshots, and entropy-source failure modes.
 
-Không tự triển khai PRNG hoặc cache random bytes kéo dài mà không đánh giá. Cần dùng provider và nền tảng được kiểm chứng, quan sát lỗi entropy và kiểm thử dưới tải thực tế.
+Never build custom PRNGs or cache random bytes for extended periods without evaluation. Use vetted providers and platforms, monitor entropy errors, and test under realistic load.
 
 ## 11. V11.6 — Public Key Cryptography
 
-V11.6 đề cập key generation, chữ ký số và key exchange trong các use case không phải TLS. ASVS chỉ rõ yêu cầu TLS nằm trong chương Secure Communication.
+V11.6 covers key generation, digital signatures, and key exchange for non-TLS use cases. ASVS specifies that TLS requirements reside in the Secure Communication chapter.
 
-### 11.6.1 — Key generation và digital signature
+### 11.6.1 — Key generation and digital signatures
 
-Chỉ dùng thuật toán và mode được chấp thuận cho key generation, seeding và tạo/xác minh chữ ký số. Key generation phải tránh tạo key yếu có thể bị tấn công đã biết, ví dụ RSA key có prime factors quá gần nhau khiến dễ bị factorization.
+Use only approved algorithms and modes for key generation, seeding, and creating/verifying digital signatures. Key generation must prevent weak keys vulnerable to known attacks, such as RSA keys whose prime factors lie too close together, making factorization easier.
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Thuật toán, key size và parameter profile.
-- Provider/KMS/HSM được dùng để tạo key.
-- Kiểm tra public key và key pair consistency.
-- Signature test vectors và negative tests.
-- Policy cấm export private key nếu không cần.
-- Quyền ký tách khỏi quyền xác minh khi dùng asymmetric cryptography.
+- Algorithm, key size, and parameter profiles.
+- Provider/KMS/HSM used to generate keys.
+- Public key validation and key pair consistency checks.
+- Signature test vectors and negative tests.
+- Policies prohibiting private key export when unnecessary.
+- Separation of signing permissions from verification permissions in asymmetric cryptography.
 
-Với chữ ký số bất đối xứng, private key chỉ được giữ bởi signer được ủy quyền; verifier có thể dùng public key. Với HMAC, bên có shared secret cũng có khả năng tạo MAC, nên không thể coi HMAC verification là xác minh công khai.
+With asymmetric digital signatures, only authorized signers hold the private key; verifiers can use the public key. With HMAC, parties holding the shared secret can also generate MACs, so HMAC verification cannot serve as public verification.
 
 ### 11.6.2 — Key exchange
 
-Key exchange như Diffie-Hellman hoặc ECDH cần thuật toán được chấp thuận và tham số an toàn. Cần xác minh group/curve, key size, public key validation, transcript binding và cách dẫn xuất session key.
+Key exchange such as Diffie-Hellman or ECDH requires approved algorithms and secure parameters. Verify groups/curves, key sizes, public key validation, transcript binding, and session key derivation.
 
-Mục tiêu là ngăn adversary-in-the-middle, key substitution và các lỗi thiết lập khóa. Không tự chọn group hoặc tham số yếu chỉ vì client cũ yêu cầu tương thích.
+The goal is preventing adversary-in-the-middle, key substitution, and key establishment flaws. Never pick weak groups or parameters solely for legacy client compatibility.
 
-Yêu cầu 11.6.2 trong V11 dành cho key exchange ngoài TLS; TLS protocol, cipher suite và certificate validation được đánh giá thêm theo V12 Secure Communication.
+Requirement 11.6.2 in V11 applies to key exchange outside TLS; TLS protocols, cipher suites, and certificate validation are evaluated additionally under V12 Secure Communication.
 
 ## 12. V11.7 — In-Use Data Cryptography
 
-V11.7 quan tâm dữ liệu nhạy cảm khi đang nằm trong bộ nhớ hoặc đang được xử lý. Encryption at rest và encryption in transit không tự bảo vệ dữ liệu sau khi ứng dụng đã giải mã để sử dụng.
+V11.7 addresses sensitive data while held in memory or actively processed. Encryption at rest and encryption in transit do not automatically protect data after an application decrypts it for use.
 
 ### 11.7.1 — Full memory encryption
 
-Ở L3, ASVS yêu cầu xác minh có full memory encryption bảo vệ dữ liệu nhạy cảm khi đang sử dụng, nhằm giảm khả năng người hoặc process không được phép đọc dữ liệu trong bộ nhớ.
+At L3, ASVS requires verifying full memory encryption protecting sensitive data in use, reducing the ability of unauthorized persons or processes to read memory contents.
 
-Tùy nền tảng, kiểm soát này có thể liên quan tới memory encryption của CPU/hardware, confidential computing hoặc cơ chế bảo vệ bộ nhớ tương ứng. Cần xác minh phạm vi bảo vệ, threat model và giới hạn của công nghệ; memory encryption không tự ngăn một process hợp lệ nhưng bị chiếm quyền đọc dữ liệu mà process được phép truy cập.
+Depending on the platform, this control may involve CPU/hardware memory encryption, confidential computing, or corresponding memory protection mechanisms. Verify protection scope, threat model, and technological limitations; memory encryption does not automatically stop a compromised legitimate process from reading data it is authorized to access.
 
-### 11.7.2 — Data minimization và mã hóa sau khi sử dụng
+### 11.7.2 — Data minimization and re-encryption after use
 
-Chỉ đưa dữ liệu nhạy cảm vào bộ nhớ khi cần thiết, giới hạn số bản sao và thời gian tồn tại. Mã hóa dữ liệu ngay sau khi sử dụng hoặc sớm nhất có thể theo kiến trúc.
+Bring sensitive data into memory only when needed, minimizing copies and lifespan. Re-encrypt data immediately after use or as early as possible per architecture.
 
-Các biện pháp hỗ trợ:
+Supporting controls:
 
-- Không giữ plaintext lâu hơn thời gian xử lý cần thiết.
-- Hạn chế heap dump, core dump và diagnostic snapshot.
-- Không log secret, private key, DEK hoặc plaintext.
-- Xóa/clear buffer khi phù hợp với runtime và giới hạn thực tế của garbage collector.
-- Tách process và workload theo quyền tối thiểu.
-- Tránh nhân bản dữ liệu nhạy cảm qua cache, queue hoặc tracing.
+- Never keep plaintext longer than processing requires.
+- Restrict heap dumps, core dumps, and diagnostic snapshots.
+- Never log secrets, private keys, DEKs, or plaintext.
+- Zero/clear buffers appropriately within the runtime and garbage collector's practical limits.
+- Isolate processes and workloads under least privilege.
+- Avoid duplicating sensitive data across caches, queues, or tracing.
 
-Việc clear một byte array trong Java giúp giảm thời gian giữ bản sao có thể kiểm soát, nhưng không chứng minh mọi bản sao trong heap/provider đã được zeroize. Cần đánh giá toàn bộ runtime và nơi key material được xử lý.
+Clearing a `byte` array in Java reduces the lifetime of controllable copies, yet does not prove every copy in heap/provider memory was zeroized. Evaluate the entire runtime and every place key material is handled.
 
-## 13. Mapping V11 sang key management lifecycle
+## 13. Mapping V11 to the Key Management Lifecycle
 
-V11 bao phủ các khía cạnh khác nhau của key management. Bảng dưới đây liên kết yêu cầu với các hoạt động trong vòng đời khóa:
+V11 spans diverse aspects of key management. The table below links requirements to key lifecycle activities:
 
-| Hoạt động key management | ASVS V11 liên quan | Bằng chứng điển hình |
+| Key Management Activity | Related ASVS V11 | Typical Evidence |
 |---|---|---|
-| Governance và policy | 11.1.1 | Key management policy, lifecycle standard, owner và approval |
-| Inventory và discovery | 11.1.2, 11.1.3 | Key inventory, certificate inventory, discovery scan và owner review |
+| Governance and policy | 11.1.1 | Key management policy, lifecycle standard, owners, and approvals |
+| Inventory and discovery | 11.1.2, 11.1.3 | Key inventory, certificate inventory, discovery scans, and owner reviews |
 | Crypto agility/PQC planning | 11.1.4, 11.2.2 | Migration roadmap, algorithm registry, versioned ciphertext format |
-| Key generation | 11.2.1, 11.2.3, 11.5.1, 11.5.2, 11.6.1 | Provider evidence, CSPRNG, key size/profile và key generation test |
-| Key storage và access | 11.1.1, 11.1.2, 11.2.1 | KMS/HSM policy, IAM/grant, non-exportable setting và access audit |
-| Encryption/decryption | 11.2.1, 11.2.3, 11.3.1–11.3.5 | Cipher/mode configuration, AEAD tests, nonce controls và error handling |
-| Hashing, MAC và password KDF | 11.2.4, 11.2.5, 11.4.1–11.4.4 | Algorithm allowlist, KDF parameters, constant-time compare và negative tests |
-| Signing và key exchange | 11.2.1–11.2.5, 11.6.1, 11.6.2 | Key pair profile, signature test, key exchange parameter review |
-| Rotation và migration | 11.1.1, 11.1.4, 11.2.2 | Rotation records, old-key decrypt tests, rewrap/re-encrypt evidence |
-| Backup và recovery | 11.1.1, 11.2.2, 11.2.5 | Backup/restore test, key recovery evidence và failure-safe behavior |
-| Retire, revoke và destroy | 11.1.1, 11.1.2, 11.2.2 | Dependency review, revocation record, destruction evidence |
-| Runtime protection | 11.2.4, 11.2.5, 11.7.1, 11.7.2 | Constant-time review, fail-secure tests, memory protection và data minimization |
+| Key generation | 11.2.1, 11.2.3, 11.5.1, 11.5.2, 11.6.1 | Provider evidence, CSPRNG, key size/profile, and key generation tests |
+| Key storage and access | 11.1.1, 11.1.2, 11.2.1 | KMS/HSM policy, IAM/grants, non-exportable settings, and access audits |
+| Encryption/decryption | 11.2.1, 11.2.3, 11.3.1–11.3.5 | Cipher/mode config, AEAD tests, nonce controls, and error handling |
+| Hashing, MAC, and password KDF | 11.2.4, 11.2.5, 11.4.1–11.4.4 | Algorithm allowlist, KDF parameters, constant-time compare, and negative tests |
+| Signing and key exchange | 11.2.1–11.2.5, 11.6.1, 11.6.2 | Key pair profile, signature tests, key exchange parameter reviews |
+| Rotation and migration | 11.1.1, 11.1.4, 11.2.2 | Rotation records, old-key decrypt tests, rewrap/re-encrypt evidence |
+| Backup and recovery | 11.1.1, 11.2.2, 11.2.5 | Backup/restore tests, key recovery evidence, and fail-safe behavior |
+| Retire, revoke, and destroy | 11.1.1, 11.1.2, 11.2.2 | Dependency reviews, revocation records, destruction evidence |
+| Runtime protection | 11.2.4, 11.2.5, 11.7.1, 11.7.2 | Constant-time reviews, fail-secure tests, memory protection, and data minimization |
 
-Mapping này giúp xây dựng chương trình assurance; không có nghĩa một yêu cầu ASVS đơn lẻ chứng minh toàn bộ hoạt động lifecycle đã an toàn.
+This mapping helps build an assurance program; a single ASVS requirement never proves the entire lifecycle is secure.
 
-## 14. ASVS và NIST SP 800-57
+## 14. ASVS and NIST SP 800-57
 
-ASVS 5.0.0 V11.1.1 yêu cầu chính sách quản lý khóa và lifecycle dựa trên chuẩn như NIST SP 800-57. NIST SP 800-57 cung cấp hướng dẫn chuyên sâu hơn về quản lý keying material, bao gồm:
+ASVS 5.0.0 V11.1.1 requires a key management and lifecycle policy grounded in a standard like NIST SP 800-57. NIST SP 800-57 provides deeper guidance on managing keying material, covering:
 
-- Loại khóa và purpose.
-- Key lifecycle và cryptoperiod.
-- Bảo vệ, phân phối, backup và recovery.
-- Compromise, revocation, archival và destruction.
-- Quản trị và trách nhiệm đối với key.
+- Key types and purposes.
+- Key lifecycle and cryptoperiods.
+- Protection, distribution, backup, and recovery.
+- Compromise, revocation, archival, and destruction.
+- Governance and accountability for keys.
 
-ASVS xác định yêu cầu cần được xác minh trong ứng dụng; NIST SP 800-57 giúp thiết kế chính sách và quy trình quản lý khóa sâu hơn. Không nên xem việc có một tài liệu NIST là bằng chứng ứng dụng đã thực thi đúng; cần đối chiếu policy với cấu hình, code, operation và audit thực tế.
+ASVS specifies requirements to verify within applications; NIST SP 800-57 supports designing deeper key management policies and workflows. Never treat possessing a NIST document as proof of proper execution; reconcile policies against actual configurations, code, operations, and audits.
 
-## 15. ASVS và KMS/HSM
+## 15. ASVS and KMS/HSM
 
-ASVS không yêu cầu mọi ứng dụng bắt buộc dùng một nhà cung cấp KMS hoặc HSM cụ thể. KMS/HSM có thể là một phần của giải pháp để đáp ứng các mục tiêu như bảo vệ key material, kiểm soát operation, audit và phân tách quyền.
+ASVS does not force every application to adopt a specific KMS or HSM vendor. A KMS/HSM can form part of the solution to achieve objectives such as protecting key material, controlling operations, auditing, and separating privileges.
 
-Khi dùng KMS/HSM, cần xác minh:
+When using a KMS/HSM, verify:
 
-- Key được tạo và lưu ở đâu; có exportable không.
-- Provider/implementation được đánh giá và cấu hình đúng không.
-- Key policy, IAM policy và grant giới hạn principal/action/resource/context ra sao.
-- Rotation có giữ khả năng decrypt dữ liệu lịch sử không.
-- Audit log ghi nhận operation và thay đổi policy đầy đủ không.
-- Backup/replica/recovery có thể hoạt động khi KMS/HSM hoặc region gặp sự cố không.
-- Ứng dụng có fallback sang software key hoặc provider yếu hơn khi KMS lỗi không.
+- Where keys are generated and stored; whether they are exportable.
+- Whether the provider/implementation is evaluated and configured properly.
+- How key policies, IAM policies, and grants constrain principal/action/resource/context.
+- Whether rotation preserves ability to decrypt historical data.
+- Whether audit logs capture operations and policy changes completely.
+- Whether backups/replicas/recovery function if the KMS/HSM or region fails.
+- Whether the application falls back to software keys or weaker providers when KMS fails.
 
-Non-exportable key không tự động chứng minh hệ thống an toàn. Principal có quyền decrypt hoặc sign vẫn có thể lạm dụng operation qua API nếu authorization và context không được giới hạn.
+A non-exportable key does not automatically prove system security. A principal authorized to decrypt or sign can still abuse API operations if authorization and context are unconstrained.
 
-## 16. Xây dựng evidence cho đánh giá ASVS
+## 16. Building Evidence for an ASVS Assessment
 
-Mỗi yêu cầu cần có tiêu chí pass/fail và bằng chứng phù hợp. Không phải yêu cầu nào cũng có thể chứng minh chỉ bằng penetration test; policy, inventory và architecture thường cần document review hoặc source/configuration review.
+Every requirement needs pass/fail criteria and suitable evidence. Not every requirement can be proven solely by penetration testing; policies, inventory, and architecture typically require document reviews or source/configuration reviews.
 
-| Loại bằng chứng | Ví dụ |
+| Evidence Type | Examples |
 |---|---|
 | Policy/document | Key management policy, crypto standard, owner matrix, PQC migration plan |
-| Inventory | Key ID/version, algorithm, certificate, purpose, data scope, dependency |
+| Inventory | Key ID/version, algorithm, certificate, purpose, data scope, dependencies |
 | Source/configuration | JCA/JCE usage, provider config, cipher transformation, algorithm allowlist |
-| KMS/HSM evidence | Key attributes, policy, grants, rotation state, audit events |
-| Automated test | Known-answer tests, nonce uniqueness tests, AEAD tampering, signature tests |
-| Integration test | Old-key decryption, KMS authorization, backup restore, provider compatibility |
-| Runtime evidence | Crypto discovery, operation telemetry, alert, memory protection settings |
-| Review/approval | Exception, change record, risk acceptance, remediation deadline |
+| KMS/HSM evidence | Key attributes, policies, grants, rotation state, audit events |
+| Automated tests | Known-answer tests, nonce uniqueness tests, AEAD tampering, signature tests |
+| Integration tests | Old-key decryption, KMS authorization, backup restore, provider compatibility |
+| Runtime evidence | Crypto discovery, operation telemetry, alerts, memory protection settings |
+| Review/approval | Exceptions, change records, risk acceptances, remediation deadlines |
 
-Evidence cần có nguồn, thời gian, phiên bản ứng dụng/provider và phạm vi đánh giá. Screenshot đơn lẻ hoặc một dòng cấu hình không đủ nếu không thể chứng minh cấu hình đang có hiệu lực trong production.
+Evidence needs provenance, timestamps, application/provider versions, and assessment scope. A single screenshot or configuration line is insufficient unless proven active in production.
 
-## 17. Thiết kế test plan theo yêu cầu
+## 17. Designing a Requirement-Driven Test Plan
 
-Một test plan cho V11 có thể được tổ chức theo nhóm:
+A test plan for V11 can be organized into groups:
 
-1. **Inventory tests:** đối chiếu key, certificate và algorithm trong inventory với discovery/runtime evidence.
-2. **Implementation tests:** xác nhận thư viện/provider đã được phê duyệt và version còn được hỗ trợ.
-3. **Strength tests:** kiểm tra algorithm, key size, mode và parameter theo Appendix C.
-4. **Encryption tests:** positive decrypt, wrong key, tampered ciphertext, wrong AAD và nonce policy.
-5. **Hash/KDF tests:** algorithm allowlist, password hashing parameters, KDF output và timing-safe comparison.
-6. **Randomness tests:** kiểm tra nguồn CSPRNG, entropy assumptions, concurrency và startup behavior.
-7. **Public-key tests:** key generation, signature verification, key exchange parameter và invalid public key.
-8. **Failure tests:** provider unavailable, key disabled, malformed ciphertext, authentication failure và permission denied.
-9. **Lifecycle tests:** rotation, old-key decryption, rewrap/re-encrypt, backup restore và destruction guard.
-10. **Runtime tests:** memory protection, data minimization và kiểm soát plaintext/secret trong log hoặc dump.
+1. **Inventory tests:** reconcile keys, certificates, and algorithms in inventory against discovery/runtime evidence.
+2. **Implementation tests:** confirm libraries/providers are approved and still supported.
+3. **Strength tests:** check algorithms, key sizes, modes, and parameters against Appendix C.
+4. **Encryption tests:** positive decrypt, wrong key, tampered ciphertext, wrong AAD, and nonce policy.
+5. **Hash/KDF tests:** algorithm allowlist, password hashing parameters, KDF outputs, and timing-safe comparisons.
+6. **Randomness tests:** inspect CSPRNG sources, entropy assumptions, concurrency, and startup behavior.
+7. **Public-key tests:** key generation, signature verification, key exchange parameters, and invalid public keys.
+8. **Failure tests:** provider unavailable, key disabled, malformed ciphertext, authentication failure, and permission denied.
+9. **Lifecycle tests:** rotation, old-key decryption, rewrap/re-encrypt, backup restore, and destruction guards.
+10. **Runtime tests:** memory protection, data minimization, and checks for plaintext/secrets in logs or dumps.
 
-Mỗi test case nên gắn requirement ID theo phiên bản, môi trường, precondition, expected result, actual result và evidence reference.
+Each test case should link versioned requirement ID, environment, preconditions, expected results, actual results, and evidence references.
 
-## 18. Ví dụ test cho yêu cầu encryption và fail-secure
+## 18. Example Tests for Encryption and Fail-Secure Requirements
 
-Với một service dùng AES-GCM, test suite có thể kiểm tra:
+For a service using AES-GCM, the test suite can verify:
 
-| Test | Input/điều kiện | Kết quả mong đợi | V11 liên quan |
+| Test | Input/Condition | Expected Result | Related V11 |
 |---|---|---|---|
-| Valid decrypt | Ciphertext, key, nonce và AAD đúng | Plaintext đúng sau khi tag xác minh | 11.3.2, 11.3.3 |
-| Tampered ciphertext | Thay một byte ciphertext | Decrypt thất bại, không trả plaintext | 11.2.5, 11.3.3 |
-| Wrong AAD | Dùng context khác | Authentication failure | 11.3.3 |
-| Nonce reuse control | Tạo nhiều message cùng key | Không tái sử dụng nonce theo policy | 11.3.4 |
-| Invalid key state | Key disabled/revoked | Operation bị từ chối | 11.1.1, 11.2.5 |
-| Provider unavailable | Provider/KMS không khả dụng | Fail closed; không fallback ngoài policy | 11.2.1, 11.2.5 |
-| Legacy fixture | Ciphertext trước rotation | Giải mã đúng bằng old key path | 11.1.1, 11.2.2 |
+| Valid decrypt | Correct ciphertext, key, nonce, and AAD | Correct plaintext after tag verification | 11.3.2, 11.3.3 |
+| Tampered ciphertext | Modify one ciphertext byte | Decrypt fails; returns no plaintext | 11.2.5, 11.3.3 |
+| Wrong AAD | Supply different context | Authentication failure | 11.3.3 |
+| Nonce reuse control | Generate multiple messages with same key | No nonce reuse per policy | 11.3.4 |
+| Invalid key state | Key disabled/revoked | Operation rejected | 11.1.1, 11.2.5 |
+| Provider unavailable | Provider/KMS unreachable | Fail closed; no out-of-policy fallback | 11.2.1, 11.2.5 |
+| Legacy fixture | Pre-rotation ciphertext | Decrypts properly via old-key path | 11.1.1, 11.2.2 |
 
-Kết quả test không được ghi plaintext, raw key, nonce state bí mật hoặc key bytes vào log. Chỉ lưu fixture ID, key ID/version, test ID, result và correlation reference.
+Test results must never log plaintext, raw keys, secret nonce states, or key bytes. Store only fixture ID, key ID/version, test ID, result, and correlation reference.
 
-## 19. Đánh giá password hashing theo V11.4
+## 19. Evaluating Password Hashing Under V11.4
 
-V11.4.2 và V11.4.4 thường bị nhầm với việc chỉ dùng một hash function mạnh. Đối với password, mục tiêu là làm cho mỗi lần đoán mật khẩu tốn tài nguyên.
+V11.4.2 and V11.4.4 are often confused with merely picking a strong hash function. For passwords, the goal is making each password guess resource-intensive.
 
-Một bài đánh giá nên kiểm tra:
+An assessment should check:
 
-- Có dùng password hashing/KDF được chấp thuận không.
-- Salt có ngẫu nhiên và riêng cho mỗi password record không.
-- Parameters có được benchmark và cập nhật theo policy không.
-- Verifier có lưu algorithm/parameter version để nâng cấp không.
-- Có rate limit và MFA hỗ trợ chống tấn công online không.
-- Secret bổ sung như pepper có được giữ ngoài database không.
-- Không có plaintext password hoặc raw pepper trong log, dump hay source.
+- Is an approved password hashing/KDF used?
+- Is the salt random and unique per password record?
+- Are parameters benchmarked and updated per policy?
+- Does the verifier store algorithm/parameter versions for future upgrades?
+- Do rate limiting and MFA support online-attack defenses?
+- Are additional secrets like peppers kept outside the database?
+- Are plaintext passwords or raw peppers absent from logs, dumps, and source?
 
-ASVS V11.4 không có nghĩa mọi ứng dụng phải dùng cùng một iteration count hoặc memory cost. Tham số cần theo hướng dẫn hiện hành, threat model và năng lực hệ thống; không dùng con số cố định trong tài liệu mẫu làm chuẩn bất biến.
+ASVS V11.4 does not mandate the exact same iteration count or memory cost for every application. Parameters must follow current guidance, threat model, and system capacity; never treat example numbers in reference docs as permanent baselines.
 
-## 20. Crypto agility và kiểm soát thay đổi
+## 20. Crypto Agility and Change Control
 
-Crypto agility cần được thể hiện trong kiến trúc và kiểm thử:
+Crypto agility must appear in both architecture and testing:
 
-- Ciphertext envelope lưu format version và algorithm identifier.
-- Key inventory liên kết key với purpose và data class.
-- Ứng dụng có thể đọc format cũ trong giai đoạn migration.
-- Writer có thể chuyển sang thuật toán/key version mới theo policy.
-- Có công cụ rewrap/re-encrypt, checkpoint và integrity verification.
-- Có kế hoạch retire thuật toán/key cũ và kiểm tra backup/archive.
-- Có test cross-version và khả năng phục hồi sau migration lỗi.
+- Ciphertext envelopes record format version and algorithm identifier.
+- Key inventory links keys to purpose and data class.
+- Applications can read older formats during migration windows.
+- Writers can switch to new algorithms/key versions per policy.
+- Rewrap/re-encryption tools have checkpointing and integrity verification.
+- Retirement plans exist for legacy algorithms/keys alongside backup/archive checks.
+- Cross-version tests and recovery paths exist for failed migrations.
 
-Không nên cho phép algorithm negotiation không giới hạn. Crypto agility cần có allowlist và policy trung tâm; nếu attacker có thể ép ứng dụng chọn cipher yếu, khả năng đổi thuật toán trở thành downgrade vulnerability.
+Never permit unrestricted algorithm negotiation. Crypto agility requires an allowlist and centralized policy; if an attacker can force an application to select a weak cipher, agility becomes a downgrade vulnerability.
 
-## 21. Những nhầm lẫn thường gặp khi áp dụng ASVS
+## 21. Common Mistakes When Applying ASVS
 
-- **Dùng mã V6 của ASVS 4.0.3 cho ASVS 5.0.0:** V11 mới là chương Cryptography của 5.0.0.
-- **Cho rằng V11 là toàn bộ key management standard:** V11.1.1 tham chiếu chuẩn quản lý khóa như NIST SP 800-57; quy trình chi tiết cần được xây dựng thêm.
-- **Đánh đồng key length với security strength:** cần xét thuật toán và tham số, không chỉ số bit của key.
-- **Cho rằng encryption tự bảo vệ integrity:** cần AEAD hoặc encryption kết hợp MAC đúng cách.
-- **Dùng hash nhanh cho password:** password cần KDF/password hashing function có chi phí phù hợp.
-- **Cho rằng UUID là đủ entropy:** ASVS 11.5.1 nêu UUID không đáp ứng điều kiện CSPRNG với 128-bit entropy.
-- **Coi KMS/HSM là bằng chứng tự động đạt chuẩn:** vẫn phải đánh giá policy, principal, operation, audit và application integration.
-- **Chỉ chạy black-box test:** inventory, policy, crypto agility và nhiều yêu cầu L2/L3 cần tài liệu, source hoặc cấu hình.
-- **Gộp TLS vào V11.6.2:** V11.6.2 áp dụng key exchange ngoài TLS; TLS nằm ở V12.
-- **Coi test pass là bằng chứng đủ để destroy key cũ:** cần inventory và dependency evidence, backup/restore cùng retention review.
-- **Dùng master branch thay stable release làm baseline mà không ghi rõ:** requirement IDs và nội dung có thể thay đổi.
+- **Using ASVS 4.0.3 V6 IDs for ASVS 5.0.0:** V11 is the Cryptography chapter in 5.0.0.
+- **Treating V11 as a complete key management standard:** V11.1.1 references key management standards such as NIST SP 800-57; detailed procedures must still be developed.
+- **Equating key length with security strength:** algorithms and parameters must be evaluated, not just key bit length.
+- **Assuming encryption automatically protects integrity:** AEAD or properly combined encryption + MAC is required.
+- **Using fast hashes for passwords:** passwords require appropriately costly KDFs/password hashing functions.
+- **Assuming UUIDs have sufficient entropy:** ASVS 11.5.1 states UUIDs do not meet CSPRNG with 128-bit entropy requirements.
+- **Treating KMS/HSM as automatic compliance:** policies, principals, operations, auditing, and application integration still require review.
+- **Running only black-box tests:** inventory, policies, crypto agility, and many L2/L3 items require inspecting docs, source, or configurations.
+- **Lumping TLS into V11.6.2:** V11.6.2 applies to non-TLS key exchange; TLS belongs in V12.
+- **Treating passing tests as sufficient proof to destroy old keys:** inventory, dependency evidence, backup/restore, and retention reviews are also required.
+- **Using the master branch instead of a stable release as a baseline without stating it:** requirement IDs and wording may shift.
 
-## 22. Quy trình assessment ASVS V11
+## 22. ASVS V11 Assessment Workflow
 
-Một assessment thực tế có thể đi theo trình tự:
+A practical assessment can follow this sequence:
 
-1. Chọn phiên bản ASVS cố định, ghi rõ level mục tiêu và phạm vi ứng dụng.
-2. Liệt kê data classification, trust boundary và use case mật mã.
-3. Thu thập key/certificate/algorithm inventory và discovery result.
-4. Đối chiếu key management policy với NIST SP 800-57 hoặc chuẩn được chọn.
-5. Review provider, algorithm, mode, key size, random source và KDF parameters.
-6. Kiểm tra KMS/HSM policy, access control, rotation, backup và recovery.
-7. Chạy test positive/negative cho encryption, MAC, hashing, signature và key exchange.
-8. Kiểm tra fail-secure, constant-time và xử lý lỗi theo level yêu cầu.
-9. Đánh giá crypto agility, old-key decryption và migration/PQC plan.
-10. Ghi pass/fail, evidence, gap, risk owner và remediation deadline cho từng requirement.
+1. Select a fixed ASVS version, documenting target level and application scope.
+2. List data classifications, trust boundaries, and cryptographic use cases.
+3. Gather key/certificate/algorithm inventories and discovery results.
+4. Reconcile key management policies against NIST SP 800-57 or the chosen standard.
+5. Review providers, algorithms, modes, key sizes, random sources, and KDF parameters.
+6. Inspect KMS/HSM policies, access controls, rotation, backups, and recovery.
+7. Run positive/negative tests for encryption, MACs, hashing, signatures, and key exchange.
+8. Verify fail-secure behavior, constant-time properties, and error handling per target level.
+9. Assess crypto agility, old-key decryption, and migration/PQC plans.
+10. Record pass/fail, evidence, gaps, risk owners, and remediation deadlines per requirement.
 
-Một requirement chỉ được đánh dấu pass khi có bằng chứng cho đúng phạm vi và đúng điều kiện. Nếu requirement không áp dụng, cần ghi rõ lý do và người phê duyệt; không tự bỏ qua vì chưa có test.
+A requirement may be marked pass only with evidence covering the exact scope and conditions. If a requirement is not applicable, document rationale and approver; never skip it simply because tests are missing.
 
-## 23. Ví dụ bảng đánh giá
+## 23. Sample Assessment Matrix
 
-| Requirement | Kết quả | Bằng chứng cần có | Ví dụ gap |
+| Requirement | Outcome | Required Evidence | Example Gap |
 |---|---|---|---|
-| v5.0.0-11.1.1 | Pass/Fail | Key policy, lifecycle, access scope và review | Không có owner hoặc không có quy trình compromise |
-| v5.0.0-11.1.2 | Pass/Fail | Inventory đầy đủ key, algorithm, certificate và purpose | Key trong batch job không có trong inventory |
-| v5.0.0-11.2.1 | Pass/Fail | Provider/library version và validation evidence | Tự viết primitive hoặc dùng library không được duy trì |
-| v5.0.0-11.2.2 | Pass/Fail | Algorithm/key migration design và cross-version tests | Ciphertext không có format version |
-| v5.0.0-11.3.3 | Pass/Fail | AEAD/MAC design và tampering tests | Dữ liệu mã hóa nhưng không có integrity protection |
-| v5.0.0-11.5.1 | Pass/Fail | CSPRNG source, entropy design và code/config review | Dùng UUID hoặc timestamp làm key material |
-| v5.0.0-11.6.1 | Pass/Fail | Key generation profile và signature tests | RSA key generation không theo profile an toàn |
-| v5.0.0-11.7.2 | Pass/Fail | Data flow, memory handling và log review | Plaintext/secret tồn tại lâu hoặc xuất hiện trong log |
+| v5.0.0-11.1.1 | Pass/Fail | Key policy, lifecycle, access scope, and reviews | No owner or missing compromise procedure |
+| v5.0.0-11.1.2 | Pass/Fail | Complete inventory of keys, algorithms, certificates, and purpose | Key in batch job missing from inventory |
+| v5.0.0-11.2.1 | Pass/Fail | Provider/library versions and validation evidence | Custom primitive or unmaintained library |
+| v5.0.0-11.2.2 | Pass/Fail | Algorithm/key migration design and cross-version tests | Ciphertext lacks format version |
+| v5.0.0-11.3.3 | Pass/Fail | AEAD/MAC design and tampering tests | Data encrypted without integrity protection |
+| v5.0.0-11.5.1 | Pass/Fail | CSPRNG source, entropy design, and code/config review | Using UUID or timestamp as key material |
+| v5.0.0-11.6.1 | Pass/Fail | Key generation profile and signature tests | RSA key generation outside safe profile |
+| v5.0.0-11.7.2 | Pass/Fail | Data flow, memory handling, and log review | Plaintext/secrets persist long or appear in logs |
 
-Bảng này là mẫu tổ chức evidence, không phải kết quả đánh giá của một ứng dụng cụ thể. Mỗi requirement cần được kiểm tra theo đúng wording và level trong bản ASVS đã chọn.
+This table is a template for organizing evidence, not an evaluation of a specific application. Every requirement must be checked against exact wording and level in the chosen ASVS release.
 
-## 24. Tài liệu tham chiếu và cách giữ nội dung cập nhật
+## 24. References and Keeping Content Current
 
-Khi cần tra cứu chi tiết, dùng nguồn chính thức và giữ version trong hồ sơ:
+When detailed lookup is needed, use official sources and record versions in documentation:
 
-- OWASP ASVS 5.0.0 — trang dự án và tải bản stable: https://asvs.owasp.org/
-- ASVS 5.0.0 — chương V11 Cryptography: https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x20-V11-Cryptography.md
-- ASVS 5.0.0 — cách sử dụng, levels và cách tham chiếu requirement: https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md
+- OWASP ASVS 5.0.0 — project site and stable release downloads: https://asvs.owasp.org/
+- ASVS 5.0.0 — chapter V11 Cryptography: https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x20-V11-Cryptography.md
+- ASVS 5.0.0 — usage, levels, and referencing requirements: https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md
 - NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final
 - OWASP Cryptographic Storage Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html
 - OWASP Password Storage Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 
-Nếu ASVS phát hành phiên bản mới, hãy đối chiếu requirement mapping và nội dung thay đổi trước khi cập nhật checklist hoặc báo cáo. Không âm thầm thay số hiệu trong hồ sơ cũ vì điều đó có thể làm mất khả năng truy vết.
+If ASVS releases a new version, reconcile requirement mappings and changes before updating checklists or reports. Never silently alter numbering in historical records, as doing so breaks traceability.
 
-## 25. Checklist áp dụng ASVS cryptography requirements
+## 25. ASVS Cryptography Requirements Application Checklist
 
-- [ ] Ghi rõ ASVS version và verification level mục tiêu.
-- [ ] Dùng requirement ID có version, ví dụ v5.0.0-11.1.1.
-- [ ] Có key management policy và lifecycle dựa trên chuẩn phù hợp.
-- [ ] Inventory gồm key, algorithm, certificate, purpose, owner và dependency.
-- [ ] Có discovery cho encryption, hashing và signing.
-- [ ] Có crypto agility và migration plan, bao gồm PQC readiness.
-- [ ] Dùng implementation mật mã đã được kiểm chứng.
-- [ ] Security strength đạt tối thiểu 128 bit theo algorithm và configuration.
-- [ ] Không dùng mode/padding yếu; cipher/mode được allowlist.
-- [ ] Ciphertext có integrity protection và nonce/IV được quản lý đúng.
-- [ ] Hash, password KDF và key derivation đáp ứng yêu cầu.
-- [ ] Non-guessable values được tạo bằng CSPRNG với entropy phù hợp.
-- [ ] Key generation, signature và key exchange dùng algorithm/parameters được chấp thuận.
-- [ ] Crypto operation constant-time và module fail securely theo level.
-- [ ] Có kiểm soát dữ liệu trong memory và data minimization khi xử lý.
-- [ ] Có test old-key decryption, backup restore, rotation và migration.
-- [ ] Có audit evidence, owner, gap và remediation deadline cho từng requirement.
-- [ ] TLS và secrets management được đánh giá thêm ở phần ASVS tương ứng.
+- [ ] Specify ASVS version and target verification level.
+- [ ] Use versioned requirement IDs, e.g., `v5.0.0-11.1.1`.
+- [ ] Maintain a key management and lifecycle policy grounded in an appropriate standard.
+- [ ] Inventory keys, algorithms, certificates, purposes, owners, and dependencies.
+- [ ] Perform discovery for encryption, hashing, and signing.
+- [ ] Maintain crypto agility and a migration plan, including PQC readiness.
+- [ ] Use vetted cryptographic implementations.
+- [ ] Ensure at least 128-bit security strength per algorithm and configuration.
+- [ ] Prohibit weak modes/padding; enforce cipher/mode allowlists.
+- [ ] Protect ciphertext integrity and manage nonces/IVs properly.
+- [ ] Ensure hashes, password KDFs, and key derivation meet requirements.
+- [ ] Generate non-guessable values with a CSPRNG and adequate entropy.
+- [ ] Use approved algorithms/parameters for key generation, signatures, and key exchange.
+- [ ] Ensure constant-time crypto operations and fail-secure modules per level.
+- [ ] Enforce in-memory data controls and data minimization during processing.
+- [ ] Test old-key decryption, backup restore, rotation, and migration.
+- [ ] Document audit evidence, owners, gaps, and remediation deadlines per requirement.
+- [ ] Evaluate TLS and secrets management additionally under corresponding ASVS chapters.
 
-ASVS V11 biến các nguyên tắc mật mã thành yêu cầu có thể xác minh: biết và quản lý mọi tài sản mật mã, dùng implementation và primitive được chấp thuận, bảo vệ ciphertext, sinh randomness an toàn, quản lý password/key derivation, dùng public-key cryptography đúng cách và giảm phơi lộ dữ liệu khi xử lý. Khi gắn từng requirement với policy, inventory, cấu hình, test và audit evidence, tổ chức có thể đánh giá mức assurance một cách nhất quán và duy trì khả năng thay đổi thuật toán/key khi tiêu chuẩn hoặc threat landscape thay đổi.
+ASVS V11 turns cryptographic principles into verifiable requirements: know and govern every cryptographic asset, use approved implementations and primitives, protect ciphertexts, generate safe randomness, manage password/key derivation, apply public-key cryptography properly, and reduce data exposure during processing. By tying each requirement to policies, inventory, configurations, tests, and audit evidence, organizations can consistently evaluate assurance and preserve the ability to rotate algorithms/keys as standards or threat landscapes evolve.

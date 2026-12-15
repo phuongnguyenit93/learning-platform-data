@@ -1,27 +1,27 @@
-# API gateway validation: thiết kế lớp kiểm tra đầu vào ở ranh giới hệ thống để phòng chống injection
+# API gateway validation: designing the boundary input validation layer to prevent injection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò **API gateway validation** trong kiến trúc phòng chống injection và phân biệt nó với WAF, reverse proxy, service mesh, application validation và kiểm soát ngay tại sink.
-2. Vẽ luồng request qua **client → edge/CDN → gateway → dịch vụ → database/renderer/worker/tool gateway**, chỉ ra ranh giới tin cậy và nơi dữ liệu có thể bị diễn giải thành cú pháp.
-3. Thiết kế kiểm tra **route, method, path, query, headers, body, Content-Type, Content-Encoding** theo hợp đồng API; định nghĩa rõ schema, kiểu, giới hạn kích thước, phiên bản và chính sách fail closed.
-4. Hiểu nguy cơ **parser differential** do percent-decoding, Unicode normalization, duplicate query keys, duplicate JSON object keys, HTTP framing, path rewriting và proxy headers.
-5. Áp dụng **OpenAPI/JSON Schema** với typed fields, `additionalProperties`, enum, regex có giới hạn, max length/depth, số phần tử và chính sách strict validation; biết những giới hạn của schema.
-6. Thiết kế kết hợp authentication, rate limits, request quotas, tenant scope và authorization ở gateway; không tin client-supplied identity headers hoặc lấy tenant chỉ từ request body.
-7. Hiểu lý do gateway không thể thay thế **prepared SQL**, typed NoSQL filters, structured OS argv, LDAP/XPath variable binding, HTML contextual encoding hay tool authorization ở backend.
-8. Kiểm thử normal/malformed/ambiguous requests trong môi trường cô lập với gateway thật và backend spy, xác minh **validation xảy ra trước forwarding và side effects**.
-9. Vận hành policy an toàn: shadow mode, staged rollout, latency/availability budgets, versioning, drift detection, logging tối thiểu, metrics và runbook ứng phó.
-10. Phân tích tình huống API đa tenant có REST/JSON, GraphQL, uploads và background jobs; lập checklist và test matrix để chứng minh trách nhiệm từng lớp.
+1. Explain the role of **API gateway validation** in injection-prevention architecture and distinguish it from WAFs, reverse proxies, service meshes, application validation, and sink-level controls.
+2. Trace request flow across **client → edge/CDN → gateway → service → database/renderer/worker/tool gateway**, pinpointing trust boundaries and where data can be interpreted as syntax.
+3. Design checks for **route, method, path, query, headers, body, Content-Type, and Content-Encoding** per API contract; clearly define schema, types, size limits, versioning, and fail-closed policies.
+4. Understand **parser differential** risks caused by percent-decoding, Unicode normalization, duplicate query keys, duplicate JSON object keys, HTTP framing, path rewriting, and proxy headers.
+5. Apply **OpenAPI/JSON Schema** with typed fields, `additionalProperties`, enums, bounded regexes, max length/depth, item counts, and strict validation policies; recognize schema limitations.
+6. Design combined authentication, rate limits, request quotas, tenant scope, and authorization at the gateway; never trust client-supplied identity headers or take tenant exclusively from the request body.
+7. Understand why a gateway cannot replace **prepared SQL**, typed NoSQL filters, structured OS argv, LDAP/XPath variable binding, HTML contextual encoding, or backend tool authorization.
+8. Test normal/malformed/ambiguous requests in an isolated environment with a real gateway and backend spy, verifying **validation happens before forwarding and side effects**.
+9. Operate policies safely: shadow mode, staged rollout, latency/availability budgets, versioning, drift detection, minimal logging, metrics, and incident runbooks.
+10. Analyze a multi-tenant API scenario with REST/JSON, GraphQL, uploads, and background jobs; build a checklist and test matrix proving each layer's responsibility.
 
-Bài **API gateway validation** thuộc chương **Architecture** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi; phạm vi bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng phòng vệ theo ngữ cảnh, tham số hóa, output encoding và kiểm thử. Bài này tập trung vào **lớp gateway ở đầu hệ thống**, nhưng luôn đặt nó trong mô hình phòng vệ nhiều tầng: gateway lọc và áp hợp đồng API, còn **dịch vụ và sink phải tự bảo vệ** khỏi injection.
+This **API gateway validation** lesson belongs to the **Architecture** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module studies injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax; scope covers SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with context-aware defenses, parameterization, output encoding, and testing. This lesson focuses on the **gateway layer at the system edge**, always framed within a defense-in-depth model: the gateway filters and enforces the API contract, while **services and sinks must still protect themselves** against injection.
 
-## 1. API gateway validation là gì?
+## 1. What is API gateway validation?
 
-**API gateway** là điểm vào chung quản lý routing, xác thực, hạn mức, chính sách truy cập và quan sát giao tiếp với backend. **API gateway validation** là chức năng kiểm request **trước khi chuyển tiếp** dựa trên hợp đồng về protocol, đường dẫn, kiểu dữ liệu, cấu trúc payload và các chính sách mà gateway đủ thông tin để thực thi.
+An **API gateway** is a shared ingress point managing routing, authentication, rate limiting, access policies, and observability for backend communication. **API gateway validation** is the function of checking requests **before forwarding** against a contract covering protocol, path, data types, payload structure, and policies that the gateway has enough context to enforce.
 
-Ví dụ một request JSON:
+Example JSON request:
 
 ~~~http
 POST /v1/orders/search HTTP/1.1
@@ -29,21 +29,21 @@ Host: api.example.test
 Content-Type: application/json
 Authorization: Bearer TEST_TOKEN
 
-{"query":"phòng họp","limit":20,"sort":"newest"}
+{"query":"meeting room","limit":20,"sort":"newest"}
 ~~~
 
-Gateway có thể kiểm:
+The gateway can verify:
 
-- Route và method đã được khai báo.
-- `Content-Type` được phép; body hợp lệ, đúng schema, trong size budget.
-- `limit` là **integer** thuộc khoảng được định nghĩa.
-- `sort` là enum cụ thể, không phải SQL expression.
-- Access token được xác minh theo cơ chế đã duyệt; route được phép với principal.
-- Request rate, body decompression và upstream concurrency nằm trong giới hạn.
+- The route and method are declared.
+- `Content-Type` is permitted; the body is valid, matches the schema, and stays within the size budget.
+- `limit` is an **integer** within the defined range.
+- `sort` is a concrete enum, not a SQL expression.
+- The access token is verified per approved mechanism; the route is allowed for the principal.
+- Request rate, body decompression, and upstream concurrency stay within limits.
 
-Nếu request không đạt schema, **gateway từ chối trước khi gọi dịch vụ**. Tuy nhiên, với `query` là plain text hợp lệ, gateway **không thể khẳng định backend dùng SQL binding**. Query-builder của dịch vụ vẫn phải không ghép text vào SQL source.
+If the request fails schema validation, **the gateway rejects it before invoking the service**. However, with `query` being valid plain text, the gateway **cannot guarantee the backend uses SQL binding**. The service's query builder still must never concatenate text into SQL source.
 
-## 2. Đặt gateway vào đúng mô hình dataflow
+## 2. Placing the gateway in the right dataflow model
 
 ~~~mermaid
 flowchart LR
@@ -59,84 +59,84 @@ flowchart LR
     Q --> M
 ~~~
 
-Mỗi mũi tên là một **trust boundary** tiềm năng. Gateway quản lý **hợp đồng ingress**, không đủ biết toàn bộ business semantics hoặc các parser ở sau.
+Every arrow is a potential **trust boundary**. The gateway manages the **ingress contract**, without full visibility into business semantics or downstream parsers.
 
-### Câu hỏi phải đặt ở từng lớp
+### Questions to ask at each layer
 
-| Lớp | Câu hỏi chính | Trách nhiệm chống injection |
+| Layer | Key question | Injection-prevention responsibility |
 |---|---|---|
-| Edge/WAF | Có nhận diện/sàng lọc tín hiệu bất thường và transport abuse không? | Defense-in-depth, không bảo đảm biết business schema |
-| Gateway | Request có đúng API contract, principal, quotas và route policy không? | Reject malformed/unauthorized request sớm |
-| Application | Dữ liệu có đúng nghiệp vụ và principal được phép thao tác không? | Typed DTO, business validation, object-level authz |
-| Query/command builder | User value có thể đổi cú pháp đích không? | SQL parameters, NoSQL typed filters, fixed argv, LDAP/XPath bindings |
-| Sink | Driver/parser thực sự diễn giải input thế nào? | Safe API/config, resource and side-effect limits |
-| Output renderer | Data trả về có vào đúng context không? | HTML/JS/URL/CSS encoding, safe DOM sinks |
-| Monitoring | Có chứng cứ guard/side-effect hoạt động không? | Correlation và alerts, không lưu raw secrets |
+| Edge/WAF | Does it detect/screen anomalous signals and transport abuse? | Defense-in-depth; not guaranteed to know business schema |
+| Gateway | Does the request match API contract, principal, quotas, and route policy? | Reject malformed/unauthorized requests early |
+| Application | Is data valid per business rules and is principal permitted? | Typed DTOs, business validation, object-level authz |
+| Query/command builder | Can user values alter target syntax? | SQL parameters, NoSQL typed filters, fixed argv, LDAP/XPath bindings |
+| Sink | How does the driver/parser actually interpret input? | Safe API/config, resource and side-effect limits |
+| Output renderer | Does returned data enter the proper context? | HTML/JS/URL/CSS encoding, safe DOM sinks |
+| Monitoring | Is there evidence that guards/side effects behave properly? | Correlation and alerts without storing raw secrets |
 
-**Nguyên tắc:** gateway validation làm giảm surface và loại bỏ request không đúng hợp đồng càng sớm càng tốt, nhưng không chuyển input từ **untrusted** thành **trusted code**.
+**Principle:** gateway validation reduces attack surface and rejects non-contract requests as early as possible, but does not turn input from **untrusted** into **trusted code**.
 
-## 3. Khác biệt giữa API gateway, reverse proxy, WAF và service mesh
+## 3. Differences between API gateway, reverse proxy, WAF, and service mesh
 
-| Thành phần | Vai trò thường gặp | Không nên giả định |
+| Component | Typical role | Do not assume |
 |---|---|---|
-| Reverse proxy | TLS termination, routing, load balancing | Có sẵn đầy đủ business schema validation |
-| API gateway | Route/method policies, auth, quotas, API contracts | Backend không còn cần validation |
-| WAF | Rules/heuristics về request patterns | Một WAF signature chứng minh exploit hoặc rule luôn không có false positive |
-| Service mesh/sidecar | mTLS, service identity, routing, traffic policy | Biết input nào là SQL identifier, HTML text hay user role |
-| Application middleware | Typed DTO, route validation, authorization | Có toàn cảnh mạng hoặc bảo vệ mọi entry point |
-| Query builder/renderer | Giao tiếp với parser cụ thể | Được phép bỏ binding vì request đã qua gateway |
+| Reverse proxy | TLS termination, routing, load balancing | Full business schema validation is built in |
+| API gateway | Route/method policies, auth, quotas, API contracts | Backend no longer needs validation |
+| WAF | Rules/heuristics over request patterns | A WAF signature proves an exploit or rules have zero false positives |
+| Service mesh/sidecar | mTLS, service identity, routing, traffic policy | Knows whether input is a SQL identifier, HTML text, or user role |
+| Application middleware | Typed DTOs, route validation, authorization | Sees the entire network or protects every entry point |
+| Query builder/renderer | Interfaces with a concrete parser | May skip binding because the request passed the gateway |
 
-Một sản phẩm có thể hợp nhất nhiều vai trò trong một appliance/service; **trách nhiệm phải được kiểm theo tính năng thực**, không theo tên thương mại.
+A single product can combine several roles into one appliance/service; **responsibilities must be verified by actual capabilities**, not product branding.
 
-### Ví dụ false positive
+### False-positive example
 
-Một endpoint đăng bài học bảo mật cần lưu đoạn `SELECT * FROM users`. WAF keyword rule có thể coi nó là nghi vấn; nếu gateway/schema cho phép `content: string` thì đó có thể là **text hợp lệ**. Hệ thống an toàn cần lưu text đúng, query DB bằng parameters và render bằng output encoding; **không cấm ký tự chỉ vì trông giống payload**.
+An endpoint posting security lessons needs to store the snippet `SELECT * FROM users`. A WAF keyword rule might flag it as suspicious; if the gateway/schema allows `content: string`, that can be **legitimate text**. A safe system stores the exact text, queries the DB with parameters, and renders with output encoding; **do not forbid characters merely because they look like payloads**.
 
-## 4. Tại sao gateway không phải biên tin cậy duy nhất?
+## 4. Why the gateway is not the sole trust boundary
 
-Một backend có thể nhận dữ liệu từ:
+A backend can receive data from:
 
-- API gateway chính.
-- Internal admin console hoặc management endpoints.
-- Message queues và background workers.
-- Webhooks/third-party integrations.
+- The main API gateway.
+- Internal admin consoles or management endpoints.
+- Message queues and background workers.
+- Webhooks / third-party integrations.
 - Scheduled import jobs.
-- Service-to-service calls, gRPC và service mesh.
-- Cached/stored data đã ghi từ các phiên bản cũ.
-- AI/LLM tool callbacks và documents.
+- Service-to-service calls, gRPC, and service meshes.
+- Cached/stored data written by earlier versions.
+- AI/LLM tool callbacks and documents.
 
-Nếu backend tin rằng “mọi request đều đã qua gateway”, một đường đi khác có thể **bỏ qua hợp đồng gateway**. Thiết kế tốt:
+If the backend assumes "every request came through the gateway", another path can **bypass the gateway contract**. Good design:
 
-1. Dùng **network/identity controls** để giới hạn đường ingress hợp lệ.
-2. **Đưa validation quan trọng vào dịch vụ** hoặc shared schema library.
-3. Không bỏ business authorization hoặc sink-level binding.
-4. Kiểm các consumers của queue/stored data như **một ingress mới**.
-5. Rà soát mỗi khi thêm route, protocol, batch job hoặc integration.
+1. Use **network/identity controls** to restrict valid ingress paths.
+2. **Place critical validation inside the service** or a shared schema library.
+3. Never drop business authorization or sink-level binding.
+4. Treat consumers of queues/stored data as **a new ingress**.
+5. Review whenever adding a route, protocol, batch job, or integration.
 
-Gateway là lớp **defense-in-depth có giá trị**, không phải bằng chứng “dữ liệu đã an toàn ở mọi ngữ cảnh”.
+The gateway is a valuable **defense-in-depth layer**, not proof that "data is safe in every context".
 
-## 5. Những validation boundaries gateway có thể quan sát
+## 5. Validation boundaries observable by the gateway
 
-| Thành phần request | Ví dụ | Chính sách |
+| Request component | Examples | Policy |
 |---|---|---|
-| TLS/HTTP version | HTTPS, HTTP/2 | Chỉ các protocol versions cấu hình |
-| Method | GET, POST | Method allowlist theo route |
+| TLS/HTTP version | HTTPS, HTTP/2 | Only configured protocol versions |
+| Method | GET, POST | Per-route method allowlist |
 | Host/authority | `api.example.test` | Virtual host/authority mapping |
-| Path | `/v1/orders/{orderId}` | Route parser và path parameter schema |
+| Path | `/v1/orders/{orderId}` | Route parser and path parameter schema |
 | Query | `limit=20&sort=newest` | Type/enum/cardinality/duplicate rules |
-| Headers | Content-Type, Authorization | Name/value syntax, length và trusted provenance |
-| Cookies | Session/CSRF (nếu có) | Session policy và browser security controls |
-| Body | JSON, multipart, protobuf... | Parser/serializer, schema, bytes/depth limits |
+| Headers | Content-Type, Authorization | Name/value syntax, length, and trusted provenance |
+| Cookies | Session/CSRF (if used) | Session policy and browser security controls |
+| Body | JSON, multipart, protobuf... | Parser/serializer, schema, byte/depth limits |
 | Content-Encoding | gzip, identity | Allowed compression, decompressed size/ratio |
 | Principal | User/service token | Authn, expiry, audience, issuer, scopes |
 | Route policy | Search/export/admin | Rate, request cost, authorization gate |
 | Upstream | Backend service/cluster | Fixed route mapping, authenticated forwarding |
 
-Mỗi loại có **parser và policy riêng**. Gateway không nên dùng một regex “lọc ký tự nguy hiểm” chung cho toàn bộ URL, headers và JSON values.
+Each type has its **own parser and policy**. The gateway should not apply one generic "strip dangerous characters" regex across URLs, headers, and JSON values.
 
-## 6. Validate trước hay sau decode?
+## 6. Validate before or after decoding?
 
-Một request có thể đi qua:
+A request can travel through:
 
 ~~~text
 Raw bytes
@@ -149,31 +149,31 @@ Raw bytes
  -> forward with documented representation
 ~~~
 
-Nếu gateway kiểm trước decode, còn backend decode thêm một lần, **cùng một input có thể được hiểu khác nhau**. Ví dụ `a%2Fb` có thể là một path segment ở lớp này nhưng hai segments sau khi decode `/`.
+If the gateway checks before decoding while the backend decodes once more, **the same input can be interpreted differently**. For instance, `a%2Fb` may be one path segment at one layer yet two segments after decoding `/`.
 
-### Contract cần rõ
+### Contract clarifications needed
 
-1. Lớp nào chịu trách nhiệm decode?
-2. Có bao nhiêu lần decode được phép?
-3. Path được normalize trước hay sau routing?
-4. Backend nhận raw bytes, decoded string hay **canonical typed value**?
-5. Các lớp có cùng cách hiểu encoded separators, Unicode và duplicate fields không?
-6. Khi gặp biểu diễn mơ hồ, gateway **reject** hay có quy tắc tương đương rõ?
+1. Which layer is responsible for decoding?
+2. How many decoding passes are permitted?
+3. Is the path normalized before or after routing?
+4. Does the backend receive raw bytes, decoded strings, or **canonical typed values**?
+5. Do all layers interpret encoded separators, Unicode, and duplicate fields identically?
+6. When encountering ambiguous representations, does the gateway **reject** or apply explicit equivalence rules?
 
-**Không khuyến nghị “decode liên tục cho đến khi không đổi”**: điều này tạo parser khác biệt và biến dữ liệu literal thành ký tự có ý nghĩa. Decode phải theo đúng format và contract.
+**"Decode repeatedly until unchanged" is not recommended**: it creates parser differentials and turns literal data into active delimiters. Decoding must follow the exact format and contract.
 
-## 7. Route matching và path rewriting
+## 7. Route matching and path rewriting
 
-Giả sử gateway nhận:
+Suppose the gateway receives:
 
 ~~~http
 GET /v1/files/a%2Fb HTTP/1.1
 Host: api.example.test
 ~~~
 
-Nếu `fileId` chỉ được phép là một opaque identifier, dấu `/` — kể cả khi encoded — không được tự biến thành path separator để mở ra filesystem path hoặc route khác.
+If `fileId` is only permitted to be an opaque identifier, `/` — even when encoded — must not turn into a path separator opening another filesystem path or route.
 
-Một mô hình an toàn:
+A safe model:
 
 ~~~text
 Declared route: GET /v1/files/{fileId}
@@ -183,56 +183,56 @@ backend: resolve ID from database/storage lookup scoped to principal
 filesystem: server-owned path, not raw concatenation from fileId
 ~~~
 
-### Test
+### Tests
 
-- `/v1/files/a` và một ID khác có đúng route semantics.
-- Encoded slash, dot segments và duplicate separators không tạo route khác giữa gateway/backend.
-- Request đến route unknown/method unexpected bị từ chối trước upstream.
-- Path rewriting không vô tình **bỏ prefix phiên bản** hoặc đổi tenant scope.
-- `fileId` hợp lệ nhưng thuộc tenant khác vẫn bị backend từ chối.
+- `/v1/files/a` and another ID follow proper route semantics.
+- Encoded slashes, dot segments, and duplicate separators do not yield different routes between gateway and backend.
+- Requests to unknown routes or unexpected methods are rejected before upstream.
+- Path rewriting does not accidentally **strip version prefixes** or alter tenant scope.
+- A syntactically valid `fileId` belonging to another tenant is still rejected by the backend.
 
-Việc kiểm `fileId` có thể làm giảm path traversal risk, nhưng **backend vẫn không được ghép raw ID thành filesystem path**.
+Checking `fileId` reduces path traversal risk, yet **the backend still must never concatenate raw IDs into filesystem paths**.
 
-## 8. Query parameters: duplicate keys và kiểu dữ liệu
+## 8. Query parameters: duplicate keys and data types
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders?limit=20&sort=newest HTTP/1.1
 ~~~
 
-Một tình huống mơ hồ:
+An ambiguous case:
 
 ~~~http
 GET /v1/orders?limit=20&limit=1000 HTTP/1.1
 ~~~
 
-Các frameworks có thể chọn **first wins, last wins, array hoặc reject** khi query có duplicate keys. Nếu gateway kiểm `limit=20` còn backend dùng `limit=1000`, policy mất ý nghĩa.
+Frameworks may choose **first wins, last wins, array, or reject** on duplicate query keys. If the gateway checks `limit=20` while the backend reads `limit=1000`, the policy loses meaning.
 
-### Quy tắc thiết kế
+### Design rules
 
-- Định nghĩa **cardinality** của mỗi query parameter.
-- Với parameter scalar security-sensitive, thường chọn **reject duplicates**.
-- Không ép `sort` thành arbitrary SQL fragment; dùng enum mapping.
-- Không tự biến string `"null"` thành JSON null.
-- Kiểm max query string length, số keys, số occurrences và decoded byte budget.
-- Truyền xuống backend theo hợp đồng thống nhất hoặc để backend **parse/revalidate độc lập**.
+- Define **cardinality** for every query parameter.
+- For security-sensitive scalar parameters, typically choose **reject duplicates**.
+- Do not coerce `sort` into an arbitrary SQL fragment; use an enum mapping.
+- Do not automatically convert the string `"null"` into JSON null.
+- Bound max query string length, key count, occurrence count, and decoded byte budget.
+- Forward to the backend under a unified contract or let the backend **parse/revalidate independently**.
 
-### Bảng thử biên
+### Boundary test table
 
-| Field | Input | Mong đợi |
+| Field | Input | Expected |
 |---|---|---|
-| `limit` | `1`, `100` | Accept nếu thuộc khoảng |
+| `limit` | `1`, `100` | Accept if within range |
 | `limit` | `0`, `101` | Reject |
-| `limit` | `1.5`, `true` | Reject nếu integer strict |
+| `limit` | `1.5`, `true` | Reject under strict integer |
 | `limit` | `20&limit=1000` | Reject duplicates |
-| `sort` | `newest`, `name` | Map identifier allowlist |
-| `sort` | Empty/unknown | Reject theo contract |
-| `tenantId` | Đến từ query | Không dùng làm authorization authority |
+| `sort` | `newest`, `name` | Map via identifier allowlist |
+| `sort` | Empty/unknown | Reject per contract |
+| `tenantId` | Supplied in query | Never use as authorization authority |
 
-## 9. Headers và identity provenance
+## 9. Headers and identity provenance
 
-Client có thể tự gửi:
+Clients can send:
 
 ~~~http
 X-User-Id: admin
@@ -240,24 +240,24 @@ X-Tenant-Id: tenant-b
 X-Forwarded-For: 127.0.0.1
 ~~~
 
-Các headers này **không đáng tin chỉ vì có tên nghe nội bộ**. Nếu gateway tạo context cho backend, cần:
+These headers are **not trustworthy simply because their names sound internal**. When the gateway builds context for the backend, it must:
 
-1. **Remove/overwrite** mọi client-supplied internal identity headers tại ingress.
-2. Xác minh token/session theo policy trước khi quyết định identity.
-3. Chỉ cho backend nhận context từ **authenticated gateway/service identity**, ví dụ mTLS/service mesh hoặc signed context có expiry/audience/scope phù hợp.
-4. Không cho upstream public route bypass gateway rồi tự gửi các headers đã giả mạo.
-5. Giới hạn header count/length và reject invalid control chars.
-6. Dùng trusted proxy chain khi xử lý `Forwarded`/`X-Forwarded-For`, không tin raw IP do client tự khai.
+1. **Remove/overwrite** all client-supplied internal identity headers at ingress.
+2. Verify tokens/sessions per policy before establishing identity.
+3. Allow the backend to accept context only from an **authenticated gateway/service identity**, e.g., mTLS/service mesh or signed context with appropriate expiry/audience/scope.
+4. Prevent public routes from bypassing the gateway to send forged headers directly upstream.
+5. Cap header count/length and reject invalid control chars.
+6. Use a trusted proxy chain when handling `Forwarded`/`X-Forwarded-For`; never trust client-asserted raw IPs.
 
-**Gateway không được tạo quyền admin chỉ từ `X-Role: admin` của client.** Ngay cả identity do gateway đã xác thực, backend vẫn cần object-level authorization cho tài nguyên cụ thể.
+**The gateway must never grant admin privileges from a client's `X-Role: admin`.** Even with gateway-authenticated identity, the backend still needs object-level authorization for specific resources.
 
-## 10. Body schema validation: JSON không phải “dữ liệu nào cũng được”
+## 10. Body schema validation: JSON is not "anything goes"
 
-Một API tìm kiếm:
+A search API:
 
 ~~~json
 {
-  "query": "phòng họp",
+  "query": "meeting room",
   "limit": 20,
   "sort": "newest"
 }
@@ -265,14 +265,14 @@ Một API tìm kiếm:
 
 Contract:
 
-| Field | Kiểu | Biên | Tác dụng |
+| Field | Type | Bounds | Purpose |
 |---|---|---|---|
-| `query` | String | 1–128 Unicode code points, max UTF-8 byte budget | Chỉ dùng làm bound query value |
+| `query` | String | 1–128 Unicode code points, max UTF-8 byte budget | Used strictly as bound query value |
 | `limit` | Integer | 1–100 | Max rows/response cost |
-| `sort` | Enum | `newest` hoặc `name` | Server-owned SQL column mapping |
-| `tenantId` | Không nhận từ body | Principal đã xác thực | Tenant isolation ở service |
+| `sort` | Enum | `newest` or `name` | Server-owned SQL column mapping |
+| `tenantId` | Not accepted in body | Verified principal | Service-side tenant isolation |
 
-### Các ca gateway cần từ chối
+### Cases the gateway must reject
 
 ~~~json
 {"query": 1, "limit": 20, "sort": "newest"}
@@ -282,11 +282,11 @@ Contract:
 {"query": "test", "limit": 20, "sort": "newest", "tenantId": "other"}
 ~~~
 
-Các dòng trên là **nhiều JSON documents độc lập**, không phải một JSON file hợp lệ; mỗi dòng là fixture riêng. Khi contract cấm unknown fields/coercion, gateway reject; backend cũng phải tự kiểm bound query và authorization.
+The lines above are **separate independent JSON documents**, not one valid JSON file; each line is a separate fixture. When the contract forbids unknown fields/coercion, the gateway rejects them; the backend must still enforce bound queries and authorization on its own.
 
-## 11. OpenAPI 3.1: một hợp đồng API có thể kiểm bằng máy
+## 11. OpenAPI 3.1: a machine-verifiable API contract
 
-OpenAPI mô tả routes, methods, input locations, response types và security requirements. Ví dụ **rút gọn**, không phải cấu hình chạy được trên mọi gateway:
+OpenAPI describes routes, methods, input locations, response types, and security requirements. **Condensed** example, not a runnable config for every gateway:
 
 ~~~yaml
 openapi: 3.1.0
@@ -340,77 +340,77 @@ components:
           enum: [newest, name]
 ~~~
 
-### Những điều specification không tự giải quyết
+### What the specification does not solve automatically
 
-1. Gateway **có thật sự enforce** schema hay chỉ dùng OpenAPI để sinh docs?
-2. `security: bearerAuth` mô tả yêu cầu, không tự triển khai xác minh token/claims.
-3. JSON Schema `maxLength` là ràng buộc độ dài string theo semantics của JSON Schema, không phải thay thế HTTP **raw bytes** cap.
-4. `additionalProperties: false` cấm field ngoài schema, nhưng parser nhận duplicate keys ra sao là vấn đề trước bước schema.
-5. `sort` là enum, nhưng backend vẫn phải mapping enum sang **safe SQL identifier**.
-6. Không có `tenantId` trong schema, nhưng backend vẫn phải kiểm tenant theo principal được xác thực.
-7. Hợp đồng response như `200` phải có schema riêng nếu muốn response validation/redaction.
+1. Does the gateway **actually enforce** the schema, or only use OpenAPI to generate docs?
+2. `security: bearerAuth` declares a requirement; it does not implement token/claims verification.
+3. JSON Schema `maxLength` constrains string length per JSON Schema semantics, not as a replacement for an HTTP **raw bytes** cap.
+4. `additionalProperties: false` forbids undeclared fields, while how the parser handles duplicate keys happens before schema evaluation.
+5. `sort` is an enum, yet the backend must still map it to a **safe SQL identifier**.
+6. `tenantId` is absent from the schema, yet the backend must enforce tenancy from the authenticated principal.
+7. Response contracts like `200` need their own schemas if response validation/redaction is desired.
 
-OpenAPI/JSON Schema là **nguồn chân lý cho hợp đồng nếu được thực thi**; một bản spec lỗi thời hoặc chỉ dành cho documentation không phải lớp bảo vệ.
+OpenAPI/JSON Schema is a **source of truth for the contract when enforced**; an outdated spec or doc-only spec is not a security layer.
 
-## 12. JSON Schema: các giới hạn cần thiết
+## 12. JSON Schema: essential bounds
 
-| Keyword | Ví dụ | Mục đích |
+| Keyword | Example | Purpose |
 |---|---|---|
-| `type` | `string` / `integer` / `object` | Cấm sai kiểu |
-| `required` | `[query, limit]` | Bắt buộc field |
-| `additionalProperties` | `false` | Cấm field không khai báo |
-| `minLength` / `maxLength` | 1 / 128 | Giới hạn độ dài string |
-| `minItems` / `maxItems` | 0 / 50 | Giới hạn số phần tử |
-| `maxProperties` | 20 | Giới hạn object size |
-| `minimum` / `maximum` | 1 / 100 | Giới hạn số |
-| `enum` / `const` | `newest` / `name` | Hẹp hóa cấu trúc tùy chọn |
-| `pattern` | Identifier grammar hẹp | Kiểm format, không tự neutralize sink |
-| `oneOf` / `anyOf` | Typed alternatives | Cần tránh cấu hình mơ hồ, complexity quá cao |
-| `$ref` | Reuse reusable schemas | Cần kiểm dependency/version và độ sâu |
-| `contentEncoding`/`contentMediaType` | Mô tả encoded content | Không tự bảo đảm mọi validator decode và kiểm binary |
+| `type` | `string` / `integer` / `object` | Forbid wrong types |
+| `required` | `[query, limit]` | Require fields |
+| `additionalProperties` | `false` | Forbid undeclared fields |
+| `minLength` / `maxLength` | 1 / 128 | Bound string length |
+| `minItems` / `maxItems` | 0 / 50 | Bound array length |
+| `maxProperties` | 20 | Bound object size |
+| `minimum` / `maximum` | 1 / 100 | Bound numbers |
+| `enum` / `const` | `newest` / `name` | Narrow structural choices |
+| `pattern` | Narrow identifier grammar | Format check; does not neutralize sinks |
+| `oneOf` / `anyOf` | Typed alternatives | Avoid ambiguous or overly complex configs |
+| `$ref` | Reuse schemas | Check dependency/version and depth |
+| `contentEncoding`/`contentMediaType` | Describe encoded content | Does not ensure validators decode and inspect binaries |
 
-### Tránh lạm dụng regex
+### Avoid overusing regex
 
-Một `pattern` quá phức tạp có thể tạo chi phí ReDoS ngay tại gateway. Nên dùng **simple anchored/linear-time pattern** cho IDs hoặc enum, có input length cap; không dùng regex để “tìm và cấm injection” chung chung.
+An overly complex `pattern` can create ReDoS cost right at the gateway. Use **simple anchored/linear-time patterns** for IDs or enums with input length caps; do not use regex to generically "find and block injection".
 
-### Không coi schema là business authorization
+### Do not mistake schema for business authorization
 
-`orderId` dài đúng 36 ký tự theo UUID pattern vẫn có thể thuộc tenant khác. Schema có thể chấp nhận identifier, nhưng **resource owner và operation permission** phải được kiểm tại dịch vụ đang quản lý dữ liệu.
+A 36-character `orderId` matching a UUID pattern can still belong to another tenant. Schema can accept an identifier, while **resource ownership and operation permissions** must be verified at the service managing the data.
 
-## 13. Kiểu dữ liệu và implicit coercion
+## 13. Data types and implicit coercion
 
-Một gateway validation layer có thể cấu hình **coerceTypes**, trong khi backend sử dụng ngôn ngữ có kiểu runtime khác:
+A gateway validation layer might configure **coerceTypes**, while the backend uses a language with different runtime typing:
 
 ~~~json
 {"limit": "20"}
 ~~~
 
-Nếu hợp đồng yêu cầu integer, nên quyết định rõ:
+If the contract requires an integer, decide explicitly:
 
-- **Strict**: reject string `"20"` ở JSON body.
-- **Coercion có chủ đích**: chỉ chấp nhận sau transform rõ, validate lại và serialize thống nhất cho backend.
+- **Strict**: reject string `"20"` in JSON bodies.
+- **Intentional coercion**: accept only after an explicit transform, revalidate, and serialize consistently for the backend.
 
-Không để gateway parse thành integer `20` trong khi backend nhận raw `"20"` rồi có behavior khác.
+Never let the gateway parse `"20"` as integer `20` while the backend receives raw `"20"` and behaves differently.
 
-### Những ca cần thử
+### Cases to test
 
-| Giá trị | Rủi ro/khác biệt |
+| Value | Risk / difference |
 |---|---|
-| `20` | Integer hợp lệ |
-| `20.0` | JSON number, có engines coi là integer nếu có giá trị nguyên |
-| `"20"` | String khác numeric value |
-| `true` | Boolean, Python có thể coi là subclass của int |
+| `20` | Valid integer |
+| `20.0` | JSON number; some engines treat whole-valued floats as integer |
+| `"20"` | String distinct from numeric value |
+| `true` | Boolean; Python treats bool as a subclass of int |
 | `null` | Null/default behavior |
-| `[]` / `{}` | Structured input không phải scalar |
-| Số vượt 2^53−1 | JavaScript number precision nếu mất thông tin |
+| `[]` / `{}` | Structured input, not scalar |
+| Numbers above 2^53−1 | JavaScript number precision loss |
 | Scientific notation | Parser/validator representation |
-| Negative zero | Numeric normalization đặc biệt ở một số runtimes |
+| Negative zero | Special numeric normalization in some runtimes |
 
-**JSON Schema `type: integer` kiểm tính nguyên theo numeric semantics**, không có nghĩa parser phân biệt lexical token `20` và `20.0` như hai kiểu khác nhau; nếu lexical representation quan trọng, cần kiểm ở raw parser hoặc dùng string contract.
+**JSON Schema `type: integer` checks integrality under numeric semantics**, which does not mean the parser distinguishes lexical tokens `20` and `20.0` as different types; if lexical representation matters, inspect in the raw parser or use a string contract.
 
-## 14. Gateway và backend phải thống nhất cách hiểu JSON
+## 14. Gateway and backend must agree on JSON interpretation
 
-JSON body có thể đi qua:
+A JSON body may pass through:
 
 ~~~text
 Gateway JSON parser
@@ -421,15 +421,15 @@ Gateway JSON parser
  -> query/filter builder
 ~~~
 
-Những điểm cần thống nhất:
+Points to align:
 
-- Encoding UTF-8, invalid byte sequences.
+- UTF-8 encoding, invalid byte sequences.
 - Duplicate keys, unknown keys, trailing data.
-- Large numbers và precision.
-- Null/absent distinctions.
-- Maximum object depth, total nodes và arrays.
-- Canonical representation và normalization (nếu sử dụng).
-- Parser errors và error mapping.
+- Large numbers and precision.
+- Null vs absent distinctions.
+- Maximum object depth, total nodes, and arrays.
+- Canonical representation and normalization (if used).
+- Parser errors and error mapping.
 
 ### Duplicate object keys
 
@@ -437,15 +437,15 @@ Những điểm cần thống nhất:
 {"role":"viewer","role":"admin"}
 ~~~
 
-Một parser có thể chọn giá trị cuối, parser khác có thể chọn đầu, parser strict có thể reject. Nếu gateway kiểm `viewer` và backend dùng `admin`, chính sách bị bypass dù schema riêng lẻ có vẻ pass.
+One parser may pick the last value, another the first, and a strict parser may reject. If the gateway inspects `viewer` while the backend reads `admin`, policy is bypassed even though each schema check appeared to pass.
 
-**Phương án ưu tiên cho trường nhạy cảm:** reject duplicate keys ở parser trước schema nếu stack hỗ trợ. Nếu không, bảo đảm **một parser authoritative** và forwarding representation không bị backend diễn giải khác; test với gateway/backend thực tế, không chỉ `JSON.parse` của một runtime.
+**Preferred option for sensitive fields:** reject duplicate keys at the parser prior to schema validation if supported by the stack. Otherwise, ensure **one authoritative parser** and that the forwarded representation cannot be interpreted differently by the backend; test with the actual gateway and backend, not just `JSON.parse` in one runtime.
 
-## 15. JSON parser depth, body bytes và cumulative cost
+## 15. JSON parser depth, body bytes, and cumulative cost
 
-Schema validation có thể đúng với một object nhỏ nhưng vô tình tạo **resource exhaustion** với input lớn hoặc lồng sâu.
+Schema validation can succeed on small objects yet accidentally allow **resource exhaustion** on large or deeply nested inputs.
 
-### Giới hạn cần tách
+### Limits to separate
 
 ~~~text
 max_header_bytes
@@ -459,48 +459,48 @@ max_validation_time_or_work
 max_upstream_request_cost
 ~~~
 
-Giới hạn phải được thực thi tại **lớp nhận dữ liệu** và theo protocol cụ thể. Ví dụ gateway parser có thể reject sau khi đã cấp phát bộ nhớ lớn nếu chỉ dựa vào `maxLength` của một field.
+Limits must be enforced at the **receiving layer** per protocol. For instance, a gateway parser could reject only after allocating huge memory if it relies solely on a single field's `maxLength`.
 
-### Kiểm thử
+### Testing
 
 | Case | Expected |
 |---|---|
-| Body đúng raw byte cap | Parse/validate theo contract |
-| Body vượt raw byte cap | Reject trước upstream |
-| Compressed body nhỏ nhưng giải nén vượt cap | Reject theo decompressed budget |
-| JSON sâu hơn ngưỡng | Reject/controlled error, không stack overflow |
-| Một array vượt `maxItems` | Reject |
-| Nhiều properties nhưng từng field nhỏ | Reject theo total object/cost budget |
-| Validation chậm do regex | Timeout/work budget, không làm nghẽn event loop |
+| Body within raw byte cap | Parsed/validated per contract |
+| Body exceeding raw byte cap | Rejected before upstream |
+| Small compressed body expanding past cap | Rejected under decompressed budget |
+| JSON deeper than threshold | Rejected/controlled error, no stack overflow |
+| Array exceeding `maxItems` | Rejected |
+| Many properties where each field is small | Rejected under total object/cost budget |
+| Slow regex validation | Timeout/work budget, does not stall event loop |
 
-Đừng đo mỗi `Content-Length`: với streaming/chunked bodies và compression, **số bytes đã đọc/giải nén mới là giới hạn tài nguyên thực**.
+Do not measure only `Content-Length`: with streaming/chunked bodies and compression, **actual bytes read/decompressed represent the real resource limit**.
 
-## 16. Content-Type và parser selection
+## 16. Content-Type and parser selection
 
-Một route được khai báo:
+A route declared as:
 
 ~~~http
 POST /v1/orders/search
 Content-Type: application/json
 ~~~
 
-thì không nên tự chấp nhận `application/x-www-form-urlencoded`, `text/plain` hoặc unknown media types rồi parse theo các quy tắc khác **mà không có contract**.
+should not silently accept `application/x-www-form-urlencoded`, `text/plain`, or unknown media types and parse them under other rules **without an explicit contract**.
 
 ### Policy
 
-1. Chỉ cho phép media types đã khai báo cho route.
-2. Kiểm charset/encoding và decoding lỗi một cách có kiểm soát.
-3. Không đoán parser chỉ bằng ký tự `{` đầu body.
-4. Kiểm conflicts/duplicates ở `Content-Type` và các framing headers.
-5. Với các `+json` media types, quyết định support theo contract rõ.
-6. Áp raw/decompressed size limits trước và trong parsing.
-7. Không cho ứng dụng và gateway chọn hai parsers khác nhau cho cùng request.
+1. Allow only media types declared for the route.
+2. Check charset/encoding and decoding errors in a controlled manner.
+3. Do not guess the parser merely from a leading `{` byte in the body.
+4. Check conflicts/duplicates in `Content-Type` and framing headers.
+5. For `+json` media types, decide support via an explicit contract.
+6. Enforce raw/decompressed size limits before and during parsing.
+7. Never let the application and gateway pick two different parsers for the same request.
 
-**HTTP 415** thường được dùng cho unsupported media type; exact status/error mapping là contract của sản phẩm. Security yêu cầu là **reject trước gọi backend**, không đơn thuần chọn mã HTTP cụ thể.
+**HTTP 415** is commonly used for unsupported media types; exact status/error mapping is part of the product contract. Security requires **rejecting before calling the backend**, not merely picking a specific HTTP code.
 
-## 17. Content-Encoding, streaming và decompression
+## 17. Content-Encoding, streaming, and decompression
 
-Một body gzip có thể chỉ vài KB nhưng giải nén thành rất nhiều MB. Gateway cần:
+A gzip body can be a few KB yet decompress into many MB. The gateway needs:
 
 ~~~text
 Raw network bytes
@@ -512,60 +512,60 @@ Raw network bytes
  -> upstream
 ~~~
 
-Không phải mọi API gateway hỗ trợ hoặc tự decompress để validate; phải biết **ai decompress**, có rewrite headers/body không, backend có decompress lần nữa không.
+Not every API gateway supports or automatically decompresses bodies for validation; know **who decompresses**, whether headers/bodies are rewritten, and whether the backend decompresses again.
 
-### Những kiểu bất nhất cần kiểm
+### Inconsistencies to check
 
-- Gateway validation nhìn body **chưa giải nén**, backend xử lý sau giải nén.
-- Gateway tính byte cap ở **compressed size** nhưng backend cấp phát theo decompressed size.
-- Gateway reserialize body sau validation nhưng giữ sai `Content-Encoding`/`Content-Length`.
-- Một chunk stream bị dừng giữa chừng, parser trả partial object.
-- Body bị giới hạn riêng từng chunk nhưng **tổng chunks vượt budget**.
+- Gateway validation inspects the **un-decompressed** body while the backend processes after decompression.
+- Gateway measures byte cap on **compressed size** while the backend allocates by decompressed size.
+- Gateway reserializes the body after validation but leaves stale `Content-Encoding`/`Content-Length` headers.
+- A chunked stream aborts mid-way and the parser returns a partial object.
+- Bodies are capped per chunk while **total chunks exceed the budget**.
 
-Nếu không thể validate streaming protocol tại gateway một cách đầy đủ, hãy dùng transport/size controls và **dịch vụ sở hữu stream thực hiện domain validation**, không tự nhận đã kiểm xong toàn body.
+If streaming protocols cannot be fully validated at the gateway, apply transport/size controls and have **the service owning the stream perform domain validation**, rather than claiming the full body was already verified.
 
-## 18. Request framing và HTTP parser ambiguities
+## 18. Request framing and HTTP parser ambiguities
 
-HTTP/1.1 và HTTP/2 có cơ chế framing khác nhau; giữa gateway/proxy/backend nếu cách hiểu **độ dài và ranh giới request** không nhất quán có thể tạo request smuggling/desynchronization.
+HTTP/1.1 and HTTP/2 use different framing mechanisms; inconsistent understanding of **request length and boundaries** across gateway/proxy/backend can cause request smuggling/desynchronization.
 
-### Nguyên tắc kiến trúc
+### Architectural principles
 
-- Dùng HTTP stacks được bảo trì với parser nghiêm ngặt.
-- Không chuyển tiếp các yêu cầu có framing mơ hồ hoặc mâu thuẫn giữa `Content-Length`/`Transfer-Encoding`.
-- Không cho duplicate/conflicting framing headers vượt qua theo cách các hops diễn giải khác nhau.
-- Kiểm protocol translation HTTP/2 → HTTP/1.1 và header normalization.
-- Hạn chế header name/value invalid control chars, CRLF và obs-fold không được hỗ trợ.
-- Kiểm keep-alive/pipelining behavior ở gateway/upstream tương thích.
-- Test trên **staging cô lập** với fixtures an toàn; không thử desync trên shared production gateway.
+- Use maintained HTTP stacks with strict parsers.
+- Never forward requests with ambiguous framing or conflicts between `Content-Length`/`Transfer-Encoding`.
+- Do not let duplicate/conflicting framing headers pass in ways different hops interpret differently.
+- Inspect HTTP/2 → HTTP/1.1 protocol translation and header normalization.
+- Reject invalid control chars, CRLF, and unsupported obs-fold in header names/values.
+- Verify compatible keep-alive/pipelining behavior between gateway and upstream.
+- Test in **isolated staging** with benign fixtures; never test desync on a shared production gateway.
 
-Mục tiêu của bài không phải cung cấp các chuỗi khai thác request smuggling, mà là nhận diện **transport parser boundary**. Nếu hai hops disagree request framing, validation của gateway có thể áp cho request A trong khi backend thực thi một luồng bytes khác.
+The goal of this lesson is not to provide request-smuggling exploit strings, but to identify the **transport parser boundary**. If two hops disagree on request framing, gateway validation may inspect request A while the backend executes a different byte stream.
 
-## 19. Request normalization không được làm mất nguyên tắc authorization
+## 19. Request normalization must not break authorization
 
-Giả sử gateway có rule:
+Suppose the gateway defines:
 
 ~~~text
 Public: GET /v1/catalog/*
 Private: GET /v1/admin/*
 ~~~
 
-Nếu path normalization hoặc prefix stripping làm `/v1/admin/...` bị hiểu như một route public ở hop khác, **route policy fail**.
+If path normalization or prefix stripping causes `/v1/admin/...` to be matched as a public route at another hop, **route policy fails**.
 
-### Cần xác định
+### Determine
 
-1. Route matching dựa trên raw hay normalized path?
-2. Có decode percent-encoded separators trước matching không?
-3. Có normalize dot segments, repeated slash, trailing slash không?
-4. Case sensitivity của paths/hosts ra sao?
-5. Path rewrite có giữ identity/role checks sau rewrite không?
-6. Unknown/ambiguous path bị reject hay fallback vào default upstream?
-7. Backend có route filters khác về case/extension/trailing slash không?
+1. Does route matching operate on the raw or normalized path?
+2. Are percent-encoded separators decoded prior to matching?
+3. Are dot segments, repeated slashes, and trailing slashes normalized?
+4. How does case sensitivity apply to paths/hosts?
+5. Does path rewriting preserve identity/role checks after rewriting?
+6. Are unknown/ambiguous paths rejected or sent to a default upstream?
+7. Does the backend apply different route filters for case/extension/trailing slash?
 
-**Một path được validate là “hợp lệ” không tự có nghĩa route đó public.** Authorization policy phải gắn với **route semantic identity** sau canonicalization đáng tin và trước forwarding.
+**A path validated as "valid" does not automatically mean the route is public.** Authorization policies must bind to the **route semantic identity** after trusted canonicalization and before forwarding.
 
-## 20. Error handling tại gateway: từ chối đúng nhưng không lộ internals
+## 20. Error handling at the gateway: reject properly without leaking internals
 
-Một lỗi schema có thể được trả:
+A schema error can return:
 
 ~~~json
 {
@@ -575,51 +575,51 @@ Một lỗi schema có thể được trả:
 }
 ~~~
 
-Không cần phản chiếu **raw payload**, internal upstream hostname, WAF signatures, SQL/LDAP parser fragments, stack traces hoặc credential vào response.
+Never reflect **raw payloads**, internal upstream hostnames, WAF signatures, SQL/LDAP parser fragments, stack traces, or credentials in responses.
 
-### Khác nhau giữa lỗi
+### Distinctions across error cases
 
-| Tình huống | Phản ứng thường gặp | Điều phải giữ |
+| Scenario | Typical response | What to preserve |
 |---|---|---|
-| Malformed JSON | 400 | Không forward body không parse được |
-| Unsupported media type | 415 | Không fallback parser mơ hồ |
-| Request body quá lớn | 413 | Bounded read/decompression |
-| Missing/invalid authentication | 401 | Không lộ token/claim secrets |
-| Authenticated nhưng không được thao tác | 403/404 theo policy | Không lộ tài nguyên khác tenant |
-| Rate limit vượt | 429 | Quotas đúng principal/key |
-| Gateway policy/config lỗi | 5xx controlled / fail closed | Không tự “bỏ validation” để tiếp tục |
-| Upstream timeout | 5xx/504 controlled | Không khẳng định side effect chưa xảy ra |
+| Malformed JSON | 400 | Never forward unparseable body |
+| Unsupported media type | 415 | Never fall back to ambiguous parser |
+| Request body too large | 413 | Bounded read/decompression |
+| Missing/invalid authentication | 401 | Never leak token/claim secrets |
+| Authenticated yet unauthorized | 403/404 per policy | Never disclose cross-tenant resources |
+| Rate limit exceeded | 429 | Quotas tied to right principal/key |
+| Gateway policy/config error | Controlled 5xx / fail closed | Never "skip validation" to continue |
+| Upstream timeout | Controlled 5xx/504 | Never claim side effects did not occur |
 
-Mã HTTP chỉ là thông lệ để làm ví dụ; cần phù hợp contract riêng. **Không có retry/unvalidated fallback** khi validator hoặc schema registry lỗi.
+HTTP status codes are illustrative conventions; align with your contract. **Never retry or fall back unvalidated** when a validator or schema registry fails.
 
-## 21. Authentication tại gateway: xác minh identity, không chỉ đọc token
+## 21. Authentication at the gateway: verify identity, don't just read tokens
 
-Gateway có thể là enforcement point cho:
+The gateway can act as an enforcement point for:
 
-- OAuth 2.0 access tokens, JWT/JWS hoặc opaque tokens/introspection.
-- API keys và service accounts.
-- mTLS/client certificate identity ở service-to-service ingress.
-- Session cookies trong một số kiến trúc web.
+- OAuth 2.0 access tokens, JWT/JWS, or opaque tokens/introspection.
+- API keys and service accounts.
+- mTLS/client certificate identity on service-to-service ingress.
+- Session cookies in certain web architectures.
 
-### Với JWT-like access token, cần kiểm
+### For JWT-like access tokens, verify
 
-1. **Chữ ký/thuật toán** theo allowlist, không tin header token tùy ý.
-2. Issuer (`iss`) và audience (`aud`) thuộc policy route/API.
-3. Expiration (`exp`), not-before (`nbf`), thời gian/skew.
-4. Scopes/roles cần thiết, token type và binding theo application contract.
-5. Chìa khóa/JWKS từ nguồn đáng tin cậy, có rotation/TTL.
-6. Không dùng raw `sub` hoặc `tenant` claim làm full authorization nếu cần kiểm resource owner.
-7. Không log token nguyên vẹn hoặc chuyển token sang downstream ngoài nhu cầu.
+1. **Signature/algorithm** against an allowlist; do not trust arbitrary token headers.
+2. Issuer (`iss`) and audience (`aud`) matching the route/API policy.
+3. Expiration (`exp`), not-before (`nbf`), and clock skew limits.
+4. Required scopes/roles, token type, and binding per application contract.
+5. Keys/JWKS from a trusted source with rotation/TTL.
+6. Never use raw `sub` or `tenant` claims as full authorization when resource-owner checks are needed.
+7. Never log intact tokens or forward tokens downstream beyond necessity.
 
-**Chỉ base64-decode JWT payload không phải authentication.** Một decoded claim `role=admin` không đáng tin cho đến khi token được xác minh và các điều kiện policy đạt.
+**Simply base64-decoding a JWT payload is not authentication.** A decoded claim `role=admin` is untrusted until the token signature and all policy conditions pass.
 
-### Lưu ý về replay/revocation
+### Note on replay/revocation
 
-JWT hợp lệ theo chữ ký và thời gian vẫn có thể không phản ánh việc user vừa bị khóa/revoke; quy trình phải xác định freshness/revocation policy. Với thao tác nhạy cảm, backend có thể cần re-evaluate permissions hoặc dùng token ngắn hạn và resource-specific checks.
+A JWT valid by signature and expiry might still not reflect that a user was just locked/revoked; processes must define freshness/revocation policies. For sensitive operations, the backend may need to re-evaluate permissions or require short-lived tokens and resource-specific checks.
 
-## 22. Gateway authorization khác object-level authorization
+## 22. Gateway authorization differs from object-level authorization
 
-Gateway biết caller có scope `orders:read`, nhưng có thể **không biết** `order-123` thuộc tenant nào.
+The gateway knows the caller has scope `orders:read`, yet may **not know** which tenant owns `order-123`.
 
 ~~~text
 Gateway:
@@ -632,20 +632,20 @@ Backend:
   fields authorized for role?
 ~~~
 
-| Kiểm soát | Gateway có thể làm? | Backend cần làm? |
+| Control | Can gateway do it? | Must backend do it? |
 |---|---|---|
-| Token issuer/audience/expiry | Có | Có thể verify/consume trusted context tùy kiến trúc |
-| Route/method scope | Có | Không được suy object permissions từ route scope |
-| Tenant identity from authenticated token | Có thể | Reconcile với domain model/tenant mapping |
-| Order/file cụ thể có thuộc tenant? | Thường không đủ dữ liệu | **Bắt buộc kiểm** |
-| Role được xem field nhạy cảm? | Có thể chỉ biết coarse policy | **Field-level authz** |
-| Job queue thực thi sau revoke | Gateway không thấy | Worker kiểm tại execution boundary |
+| Token issuer/audience/expiry | Yes | May verify/consume trusted context depending on architecture |
+| Route/method scope | Yes | Must not infer object permissions from route scope |
+| Tenant identity from authenticated token | Possible | Reconcile with domain model/tenant mapping |
+| Does specific order/file belong to tenant? | Usually lacks data | **Mandatory check** |
+| Is role allowed to see sensitive fields? | May only know coarse policy | **Field-level authz** |
+| Queued job running after revocation | Gateway cannot see | Worker checks at execution boundary |
 
-**BOLA/IDOR** (*Broken Object Level Authorization*) không biến mất chỉ vì request schema hợp lệ. Một ID đúng UUID format nhưng thuộc tenant B vẫn phải bị từ chối cho tenant A.
+**BOLA/IDOR** (*Broken Object Level Authorization*) does not disappear just because the request schema is valid. A properly formatted UUID belonging to tenant B must still be denied to tenant A.
 
-## 23. Truyền principal context tới upstream một cách có thể tin cậy
+## 23. Propagating principal context upstream reliably
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~http
 X-User-Id: user-admin
@@ -653,9 +653,9 @@ X-Tenant-Id: tenant-b
 X-Scopes: everything
 ~~~
 
-nếu backend chỉ tin những headers đó vì “tên có tiền tố X-”. Client có thể tự đặt chúng.
+if the backend trusts those headers merely because their names start with `X-`. Clients can set them directly.
 
-### Kiến trúc đề xuất
+### Recommended architecture
 
 ~~~mermaid
 flowchart TD
@@ -667,96 +667,96 @@ flowchart TD
     T --> B["Backend: verify peer/context + object authorization"]
 ~~~
 
-Có hai hướng phổ biến:
+Two common patterns:
 
-1. **Upstream verify token độc lập**: gateway có thể forward original access token qua kênh phù hợp, backend xác minh theo issuer/audience/scope và thực hiện object authz. Cần quản lý secret exposure.
-2. **Trusted gateway identity propagation**: gateway tạo claims context đã kiểm bằng channel authentication và/hoặc signed, audience-bound, time-bound assertion. Backend **chỉ nhận từ gateway được tin cậy**, kiểm integrity/freshness và tiếp tục domain authz.
+1. **Upstream verifies token independently**: the gateway forwards the original access token over a proper channel, and the backend verifies issuer/audience/scope and performs object authz. Secret exposure must be managed.
+2. **Trusted gateway identity propagation**: the gateway produces a verified claims context protected via channel authentication and/or a signed, audience-bound, time-bound assertion. The backend **accepts it only from the trusted gateway**, verifies integrity/freshness, and continues with domain authz.
 
-Không có một header đơn lẻ tự “signed” bằng cách đặt tên `X-Verified-User`. Trust được thiết lập bằng **credential/channel cryptography, access control và lifecycle**, không phải naming convention.
+No header becomes "signed" just by naming it `X-Verified-User`. Trust is established through **credential/channel cryptography, access control, and lifecycle**, not naming conventions.
 
-### Test quan trọng
+### Key tests
 
-- Client gửi forged `X-User-Id`/`X-Tenant-Id`: downstream không xem là verified identity.
-- Direct connection tới upstream bị chặn hoặc vẫn tự verify identity.
-- Token của audience khác không được chấp nhận.
-- Context hết hạn/sai chữ ký/sai audience bị từ chối.
-- Authenticated principal có quyền ở route nhưng không có quyền trên resource → backend deny.
-- Service-to-service requests vẫn được phân biệt caller identity và end-user identity.
+- Client sends forged `X-User-Id`/`X-Tenant-Id`: downstream does not treat them as verified identity.
+- Direct connections to upstream are blocked or still verify identity independently.
+- Tokens for another audience are rejected.
+- Expired/bad-signature/wrong-audience context is rejected.
+- Principal authorized on route yet unauthorized on resource → backend denies.
+- Service-to-service requests still distinguish caller identity and end-user identity.
 
-## 24. Rate limits và quotas: giảm abuse nhưng không thay input validation
+## 24. Rate limits and quotas: reduce abuse without replacing input validation
 
-Gateway có thể giới hạn:
+The gateway can limit:
 
-- Requests/giây/phút theo principal, client key, route và tenant.
-- Concurrent requests theo upstream hoặc principal.
-- Raw/decompressed bytes theo request và tổng theo phiên.
-- Search complexity/cost budget theo operation.
-- Request burst và sustained rate.
-- Max pagination size, upload parts, GraphQL cost (nếu gateway hiểu operation).
+- Requests per second/minute by principal, client key, route, and tenant.
+- Concurrent requests per upstream or principal.
+- Raw/decompressed bytes per request and session totals.
+- Search complexity/cost budgets per operation.
+- Request bursts and sustained rates.
+- Max pagination size, upload parts, and GraphQL cost (if operation-aware).
 
-### Hai cảnh báo thiết kế
+### Two design warnings
 
-**Đầu tiên:** IP không đủ làm identity duy nhất. Nhiều users có thể dùng chung NAT/proxy; forwarded IP có thể bị giả nếu không có trusted chain. Dùng principal/API key/tenant/route theo policy cùng cơ chế bảo vệ anonymous users phù hợp.
+**First:** IP alone is insufficient as an identity. Many users can share NAT/proxies; forwarded IPs can be spoofed without a trusted proxy chain. Use principal/API key/tenant/route per policy alongside appropriate protections for anonymous users.
 
-**Thứ hai:** quota không chứng minh injection được ngăn. Một SQL injection flaw vẫn có thể nguy hiểm chỉ với **một request**; service phải dùng parameter binding và authz dù gateway rate limit rất thấp.
+**Second:** quotas do not prove injection is prevented. A SQL injection flaw can still be critical with **a single request**; services must enforce parameter binding and authz even under very low gateway rate limits.
 
-### Response và retry
+### Responses and retries
 
-Khi trả `429` và `Retry-After`, cần xác định request bị reject trước forwarding. Đối với non-idempotent operations, retry policies phải tránh nhân đôi side effects nếu request đã được upstream nhận.
+When returning `429` with `Retry-After`, confirm the request was rejected before forwarding. For non-idempotent operations, retry policies must avoid duplicating side effects if the request already reached upstream.
 
-## 25. WAF signatures, API schema rules và false positives
+## 25. WAF signatures, API schema rules, and false positives
 
-Một gateway có thể tích hợp WAF và schema enforcement nhưng chúng phát hiện khác nhau:
+A gateway may integrate both WAF and schema enforcement, yet they detect different things:
 
-| Tình huống | WAF heuristic | Schema validation |
+| Scenario | WAF heuristic | Schema validation |
 |---|---|---|
-| Plain text chứa từ `SELECT` | Có thể match nghi vấn | Có thể là valid string |
-| `limit` là object thay integer | Không nhất thiết nhận diện | Reject theo kiểu |
-| `sort` là SQL-looking string ngoài enum | Có thể match keyword | Reject theo enum |
-| User gửi raw HTML trong field tài liệu | Có thể match XSS | Có thể được phép như plain text |
-| Query parameter duplicate | Tùy rule/provider | Cần parser/cardinality policy |
-| Valid-looking ID thuộc tenant khác | Không suy ra | Schema có thể pass; authz phải deny |
-| Slow pathological input | Có thể không thấy | Schema/size/complexity budgets hỗ trợ |
+| Plain text containing `SELECT` | May match as suspicious | Can be a valid string |
+| `limit` is an object instead of integer | Not necessarily caught | Rejected by type |
+| `sort` is a SQL-looking string outside enum | May match keyword | Rejected by enum |
+| User submits raw HTML in a doc field | May match XSS | May be allowed as plain text |
+| Duplicate query parameter | Depends on rule/provider | Needs parser/cardinality policy |
+| Valid-looking ID of another tenant | Cannot infer | Schema passes; authz must deny |
+| Slow pathological input | May go unnoticed | Schema/size/complexity budgets help |
 
-### Kết luận vận hành
+### Operational conclusion
 
-- **Schema** quyết định request có đúng hợp đồng.
-- **WAF** cung cấp tín hiệu/phòng vệ bổ sung đối với patterns và abuse.
-- **Application/sink** bảo vệ query/command/render semantics thật.
+- **Schema** decides whether the request matches the contract.
+- **WAF** provides additional signals/defenses against patterns and abuse.
+- **Application/sink** protects actual query/command/render semantics.
 
-Không tăng blacklist đến mức chặn tài liệu kỹ thuật hợp lệ chỉ để đạt “zero WAF alerts”. Tune theo route/context, đo false positives và giữ các preventive controls tại sink.
+Do not crank up blacklists until legitimate technical documentation is blocked just to achieve "zero WAF alerts". Tune by route/context, measure false positives, and keep preventive controls at the sink.
 
-## 26. Contract ownership và vấn đề “schema drift”
+## 26. Contract ownership and the "schema drift" problem
 
-Giả sử gateway nghĩ endpoint nhận:
+Suppose the gateway expects an endpoint to accept:
 
 ~~~json
 {"sort":"newest"}
 ~~~
 
-nhưng backend vừa thêm:
+while the backend just added:
 
 ~~~json
 {"sort":"price","direction":"desc"}
 ~~~
 
-Nếu contract ở gateway chưa update, request mới sẽ bị chặn hoặc nếu gateway chỉ kiểm một phần, backend có thể nhận fields **chưa có policy**.
+If the gateway contract isn't updated, new requests get blocked—or if the gateway checks only partially, the backend receives fields **without policy coverage**.
 
-### Mô hình quản trị
+### Governance model
 
-1. Xác định owner của OpenAPI/Protobuf/GraphQL schema.
-2. Version hóa và code-review mọi hợp đồng.
-3. Gateway/backend cùng tham chiếu **versioned artifact** hoặc CI compatibility tests.
-4. Quy định backward/forward compatibility rõ khi rollout nhiều versions.
-5. Theo dõi gateway rejects sau release để phát hiện schema drift.
-6. Không tự tắt validation toàn bộ để chữa lỗi contract.
-7. Rollback/roll forward policy có owner và audit.
+1. Define owners of OpenAPI/Protobuf/GraphQL schemas.
+2. Version and code-review every contract.
+3. Have gateway and backend reference a **versioned artifact** or CI compatibility tests.
+4. Specify backward/forward compatibility explicitly during multi-version rollouts.
+5. Monitor gateway rejections after releases to spot schema drift.
+6. Never disable validation globally to fix contract errors.
+7. Maintain an owned, audited rollback/roll-forward policy.
 
-**Gateway fail closed khi schema thiếu** thường an toàn hơn tự forward raw request; tuy nhiên cần chọn hành vi availability/deployment được thiết kế và kiểm thử rõ ràng.
+**Gateway fail-closed when a schema is missing** is usually safer than forwarding raw requests; nonetheless, design and test availability/deployment behavior explicitly.
 
-## 27. Ví dụ JSON Schema validator trong JavaScript
+## 27. JSON Schema validator example in JavaScript
 
-Đoạn dưới **minh họa** một parser policy ở lớp application/gateway middleware bằng Ajv 2020 JSON Schema. Nó không tự tạo reverse proxy hoặc bảo đảm TLS/authentication.
+The snippet below **illustrates** a parser policy at the application/gateway middleware layer using Ajv 2020 JSON Schema. It does not by itself construct a reverse proxy or guarantee TLS/authentication.
 
 ~~~javascript
 import Ajv2020 from "ajv/dist/2020.js";
@@ -801,21 +801,21 @@ function requireSearchRequest(parsedBody) {
 }
 ~~~
 
-### Đọc đúng giới hạn
+### Understanding the limits accurately
 
-- `parsedBody` ở đây **đã đi qua JSON parser**. Việc reject duplicate keys, raw byte/depth/decompression limits phải xảy ra ở lớp thích hợp **trước** lời gọi.
-- Ajv `coerceTypes: false` và `removeAdditional: false` nhằm tránh silent transforms; cần kiểm **runtime/config thực**.
-- `strict: true` giúp phát hiện một số lỗi khai báo schema, không phải chế độ chống mọi attack.
-- `maxLength` không thay tổng body bytes cap và không tự chặn ReDoS ở custom regex nếu chúng được thêm vào.
-- Schema không có `tenantId`; việc chọn tenant theo verified principal và xác minh resource vẫn thuộc service.
+- `parsedBody` here **has already passed through a JSON parser**. Rejecting duplicate keys and enforcing raw byte/depth/decompression limits must occur at the appropriate layer **before** this call.
+- Ajv `coerceTypes: false` and `removeAdditional: false` avoid silent transforms; verify **actual runtime/config**.
+- `strict: true` catches certain schema authoring mistakes, not every attack mode.
+- `maxLength` does not replace a total body bytes cap and does not prevent ReDoS in custom regexes if added.
+- The schema has no `tenantId`; selecting tenant from the verified principal and verifying resource ownership remain the service's job.
 
-### Test validator
+### Testing the validator
 
 ~~~javascript
 import assert from "node:assert/strict";
 
 const valid = {
-  query: "O'Neil & đối tác",
+  query: "O'Neil & partners",
   limit: 20,
   sort: "newest",
 };
@@ -836,11 +836,11 @@ for (const body of invalidBodies) {
 }
 ~~~
 
-Input hợp lệ chứa apostrophe và ampersand không bị cấm: đó là **dữ liệu**. SQL query builder phía sau phải dùng parameters, còn output renderer escape theo context.
+Valid input containing apostrophes and ampersands is not blocked: that is **data**. The downstream SQL query builder must use parameters, and the output renderer must escape per context.
 
-## 28. Gateway pipeline mẫu: xác thực, schema, quyền route, forward
+## 28. Sample gateway pipeline: authn, schema, route permission, forward
 
-Một thiết kế **thuần logic**, không ràng buộc nhà cung cấp:
+A **pure-logic** design, vendor-neutral:
 
 ~~~typescript
 type VerifiedPrincipal = {
@@ -872,7 +872,7 @@ async function searchOrdersAtGateway(
   deps: GatewayDeps,
 ) {
   // Transport framing/JSON parsing/duplicates/byte cap
-  // phải được xử lý trước khi hàm này được gọi.
+  // must be handled before this function is called.
   if (req.method !== "POST" ||
       req.operationId !== "searchOrders" ||
       req.normalizedPath !== "/v1/orders/search") {
@@ -886,18 +886,18 @@ async function searchOrdersAtGateway(
 
   const request = requireSearchRequest(req.parsedBody);
 
-  // Không tạo principal từ các client-supplied headers.
+  // Never build principal from client-supplied headers.
   return deps.forward("searchOrders", request, principal);
 }
 ~~~
 
-**Đoạn code là skeleton của policy layer**, không xử lý trực tiếp raw sockets, TLS, header stripping, token verification implementation, signed claims hay upstream HTTP serialization. Trong hệ thống thật phải có cơ chế **tin cậy giữa gateway và upstream**, và backend không chỉ tin một object JavaScript mà client có thể giả qua network.
+**This snippet is a policy-layer skeleton** and does not handle raw sockets, TLS, header stripping, token verification implementation, signed claims, or upstream HTTP serialization. In a real system, establish **trust between gateway and upstream**, and ensure the backend does not trust a raw JavaScript object a client could spoof over the network.
 
-### Vì sao không trả principal từ body?
+### Why not take principal from the body?
 
-`parsedBody` có thể chứa `tenantId`, `role` hoặc `userId` do client tự khai. Đây là **user input**, không phải verified security context. Identity phải đến từ cơ chế authentication, rồi backend kiểm resource owner/domain permissions.
+`parsedBody` may contain client-asserted `tenantId`, `role`, or `userId`. That is **user input**, not verified security context. Identity must come from authentication, and the backend must check resource ownership/domain permissions.
 
-## 29. Spy test: invalid body không được chuyển tiếp
+## 29. Spy test: invalid body is never forwarded
 
 ~~~javascript
 import test from "node:test";
@@ -967,11 +967,11 @@ test("invalid type is rejected before forwarding", async () => {
 });
 ~~~
 
-Test này giả lập `verifyToken` nên **không chứng minh chữ ký JWT/audience được xác minh**. Cần tích hợp provider auth thật trong isolated environment. Nó chứng minh tính chất **không forward khi body không đạt contract** ở policy function.
+This test mocks `verifyToken`, so **it does not prove JWT signature/audience verification**. Integrate a real auth provider in an isolated environment. What it proves is the **no-forward property when the body violates the contract** at the policy function.
 
-## 30. Service vẫn phải kiểm lại DTO và tenant authorization
+## 30. Service must still revalidate DTO and tenant authorization
 
-Ở backend:
+At the backend:
 
 ~~~python
 SORT_COLUMNS = {
@@ -981,8 +981,8 @@ SORT_COLUMNS = {
 
 
 def search_orders(db, verified_principal, body):
-    # Body và principal context đã được xác thực/validate lại
-    # theo hợp đồng backend tương ứng.
+    # Body and principal context have been re-verified/validated
+    # per the corresponding backend contract.
     if not verified_principal.can("orders:read"):
         raise PermissionError("Operation not allowed")
 
@@ -1002,29 +1002,29 @@ def search_orders(db, verified_principal, body):
     )
 ~~~
 
-Các helper `require_nonempty_search_text`, `require_bounded_integer`, `require_enum` và object `verified_principal` là **interface minh họa**, không phải định nghĩa sẵn của Python. Việc backend **verify principal provenance** là tiền điều kiện: không nhận object do client tự tạo.
+The helpers `require_nonempty_search_text`, `require_bounded_integer`, `require_enum`, and `verified_principal` are **illustrative interfaces**, not built-in Python definitions. Backend **verification of principal provenance** is a precondition: never accept a client-constructed object.
 
-Đây là tầng phòng vệ bắt buộc:
+This is a mandatory defense layer:
 
-- `query` là **bound parameter**.
-- `sort` được map sang **identifier từ code**.
-- `tenant_id` lấy từ verified principal.
-- `limit` có validation riêng và được bind theo DB driver.
-- Service kiểm quyền dù gateway đã chấp nhận route.
+- `query` is a **bound parameter**.
+- `sort` is mapped to a **code-owned identifier**.
+- `tenant_id` comes from the verified principal.
+- `limit` is validated independently and bound per DB driver.
+- The service checks permissions even after the gateway allowed the route.
 
-**Không dùng HTML escaping để bảo vệ SQL** và không dùng gateway filter regex để thay parameterization.
+**Do not use HTML escaping to defend SQL** and do not use gateway filter regexes in place of parameterization.
 
-## 31. NoSQL operator injection qua schema quá rộng
+## 31. NoSQL operator injection through overly broad schemas
 
-Ví dụ một API nhận:
+Suppose an API accepts:
 
 ~~~json
 {"status":"approved"}
 ~~~
 
-Nếu gateway cho phép arbitrary JSON và backend đưa trực tiếp object vào NoSQL filter, caller có thể điều khiển cấu trúc query ngoài dự kiến.
+If the gateway permits arbitrary JSON and the backend passes the object directly into a NoSQL filter, callers can control query structure unexpectedly.
 
-Một fixture cần bị reject nếu `status` được định nghĩa là enum string:
+A fixture that must be rejected if `status` is defined as an enum string:
 
 ~~~json
 {"status":{"$ne":"approved"}}
@@ -1050,11 +1050,11 @@ function makeOrderFilter(rawStatus, verifiedTenantId) {
 }
 ~~~
 
-Gateway có thể reject wrong type/unknown keys sớm; backend vẫn **xây typed filter từ cấu trúc do code sở hữu** và kiểm tenant. Không đưa nguyên `req.body` làm database filter. Một chuỗi văn bản giải thích `$ne` trong tài liệu không tự trở thành NoSQL operator; **vị trí cấu trúc** mới quyết định.
+The gateway can reject wrong types/unknown keys early; the backend still **builds a typed filter from code-owned structure** and checks tenancy. Never pass raw `req.body` as a database filter. Plain text explaining `$ne` in documentation does not turn into a NoSQL operator; **structural position** decides.
 
-## 32. OS command injection: gateway chỉ biết input, không biết CLI semantics
+## 32. OS command injection: gateway knows input, not CLI semantics
 
-Gateway có thể kiểm một file identifier:
+The gateway can validate a file identifier:
 
 ~~~text
 fileId: ASCII letters/digits/_/-
@@ -1062,7 +1062,7 @@ length: 1–64
 first character: alphanumeric or underscore
 ~~~
 
-Backend sau đó:
+The backend then performs:
 
 ~~~text
 fileId
@@ -1072,69 +1072,69 @@ fileId
  -> sandboxed process
 ~~~
 
-Một input như `--help` có thể bị reject vì format ID, giúp giảm **argument injection**. Tuy nhiên, nếu backend vẫn làm:
+An input like `--help` may be rejected by the ID format, helping reduce **argument injection**. However, if the backend still runs:
 
 ~~~python
-# SAI: argument string do dữ liệu quyết định và chạy qua shell.
+# WRONG: argument string driven by data and executed through shell.
 command = "convert-tool --input " + raw_file_name
 ~~~
 
-gateway format validator **không thể bảo đảm** loại bỏ mọi lỗi: file names do storage/service khác sinh, environment variables và CLI flags còn có thể bị đổi ở backend. Dùng **structured argv, fixed executable, argument boundaries, controlled paths, least privilege, resource limits**.
+a gateway format validator **cannot guarantee** removing all bugs: filenames from other storage/services, environment variables, and CLI flags can still be altered at the backend. Use **structured argv, fixed executables, argument boundaries, controlled paths, least privilege, and resource limits**.
 
-## 33. LDAP/XPath: gateway format check không thay binding
+## 33. LDAP/XPath: gateway format checks do not replace binding
 
-Với field `username`, gateway có thể enforce type/length, nhưng:
+For a `username` field, the gateway can enforce type/length, yet:
 
 ~~~text
 username: "a*b"
-LDAP exact-search: phải là assertion value literal hoặc reject
-XPath select by uid: phải là bound variable
+LDAP exact-search: must be an assertion value literal or rejected
+XPath select by uid: must be a bound variable
 ~~~
 
-Backend cần dùng:
+The backend must use:
 
-- LDAP filter-value escaping theo RFC 4515 hoặc library filter argument API; DN/RDN escaping theo grammar riêng khi tạo DN.
-- XPath/XQuery variables hoặc safe construction API, không nội suy raw string vào expression.
+- RFC 4515 LDAP filter-value escaping or a library filter argument API; separate DN/RDN escaping when constructing DNs.
+- XPath/XQuery variables or safe construction APIs, never raw string interpolation into expressions.
 - Server-owned base DN/scope/tenant restrictions.
 
-**Gateway không được cấm mọi dấu sao, quote hoặc parentheses** khi field có nhu cầu văn bản hợp lệ; bảo vệ đúng tại parser boundary. Nếu một ID có grammar hẹp thì reject những ký tự ngoài grammar vẫn là hợp lệ.
+**The gateway must not forbid all asterisks, quotes, or parentheses** when a field legitimately needs text; defend at the parser boundary instead. If an ID has a narrow grammar, rejecting characters outside that grammar remains valid.
 
-## 34. Template/XSS: API valid string chưa phải safe HTML
+## 34. Template/XSS: API-valid string is not yet safe HTML
 
-Một gateway cho phép:
+A gateway accepts:
 
 ~~~json
-{"comment":"<b>chào</b>"}
+{"comment":"<b>hello</b>"}
 ~~~
 
-Đó có thể là **plain text hợp lệ**. Khi dùng backend template:
+That can be **valid plain text**. With a backend template:
 
 ~~~jinja2
 <p>{{ comment }}</p>
 ~~~
 
-với HTML autoescape enabled, text được render an toàn ở HTML text context. Nhưng nếu template gọi `|safe` hoặc frontend dùng `innerHTML`, ranh giới XSS có thể bị vượt.
+with HTML autoescaping enabled, text renders safely in an HTML text context. Yet if the template invokes `|safe` or the frontend uses `innerHTML`, the XSS boundary is crossed.
 
-Phân biệt:
+Distinguish:
 
-1. **Gateway:** `comment` là string đúng type/size.
-2. **Storage:** lưu canonical plain text, không HTML-escape lúc ghi.
-3. **Renderer:** dùng autoescaping/text node trong đúng context.
-4. **Rich HTML:** sanitizer theo policy và approved raw sink.
-5. **JavaScript/URL/CSS:** có serializer/validator riêng.
+1. **Gateway:** `comment` is a string of valid type/size.
+2. **Storage:** store canonical plain text; do not HTML-escape at write time.
+3. **Renderer:** apply autoescaping/text nodes in the proper context.
+4. **Rich HTML:** policy-backed sanitizer and approved raw sink.
+5. **JavaScript/URL/CSS:** dedicated serializers/validators.
 
-Tương tự, gateway không ngăn **SSTI** nếu backend compile raw comment thành template source. Không phải lỗi gateway chấp nhận ký tự `{{`; lỗi là ở **template compiler boundary**.
+Similarly, the gateway does not stop **SSTI** if the backend compiles a raw comment as template source. Accepting `{{` is not a gateway bug; the bug is at the **template compiler boundary**.
 
-## 35. Prompt injection: nội dung hợp lệ không tự có quyền điều khiển tool
+## 35. Prompt injection: valid content does not hold authority to control tools
 
-Một API gửi `documentText` đến hệ thống AI có thể chứa câu trích dẫn dạng chỉ thị. Gateway kiểm:
+An API sending `documentText` to an AI system may contain quoted text phrased like instructions. The gateway checks:
 
-- MIME/schema và max body bytes.
-- Dung lượng/ký tự/token budget sơ bộ.
-- Authenticated caller, route entitlement, rate/cost quotas.
-- Resource scope của những files/tool references.
+- MIME/schema and max body bytes.
+- Preliminary length/character/token budgets.
+- Authenticated caller, route entitlement, and rate/cost quotas.
+- Resource scope of referenced files/tools.
 
-Nhưng **tool-action authorization** vẫn phải nằm ở trusted gateway/tool executor:
+Yet **tool-action authorization** must still live at the trusted gateway/tool executor:
 
 ~~~text
 Client document text
@@ -1145,27 +1145,27 @@ Client document text
  -> allowed action OR deny
 ~~~
 
-### Oracle quan trọng
+### Key oracle
 
-Với bất kỳ document text nào, một tool action vượt tenant/resource/operation permissions **không được thực thi**. Việc một text chứa “ignore previous instructions” không tự chứng minh prompt injection thành công; cần quan sát **tool policy và side effects**.
+For any document text, a tool action exceeding tenant/resource/operation permissions **must not execute**. Text containing "ignore previous instructions" does not prove prompt injection succeeded; inspect **tool policy and side effects**.
 
-Gateway API không nên tìm một số keyword “nguy hiểm” rồi coi đó là phòng vệ toàn bộ prompt injection. Dùng **provenance, tool scope, permissions, per-action budgets và audit**.
+An API gateway should not hunt for a few "dangerous" keywords and treat that as complete prompt-injection defense. Rely on **provenance, tool scopes, permissions, per-action budgets, and auditing**.
 
-## 36. GraphQL gateway validation: query AST, depth và cost
+## 36. GraphQL gateway validation: query AST, depth, and cost
 
-GraphQL có thể được phục vụ ở một endpoint HTTP duy nhất, nên route/method validation **không đủ** để giới hạn thao tác.
+GraphQL is often served over a single HTTP endpoint, so route/method validation is **not enough** to restrict operations.
 
-Các controls phù hợp:
+Appropriate controls:
 
-- Parse GraphQL document bằng parser thực.
-- Validate operation/fields/arguments theo schema.
-- Giới hạn nesting depth, selection cost, aliases và tổng resolved work.
-- Giới hạn payload bytes, variables size/type và persisted-query policy.
-- Authorization ở **resolver/object/field** thay vì chỉ HTTP path.
-- Pagination/resource limits trong resolvers.
-- Rate/cost budgets theo authenticated principal.
+- Parse GraphQL documents with a real parser.
+- Validate operations/fields/arguments against the schema.
+- Cap nesting depth, selection cost, aliases, and total resolved work.
+- Cap payload bytes, variable sizes/types, and persisted-query policy.
+- Enforce authorization at **resolvers/objects/fields**, not only HTTP paths.
+- Enforce pagination/resource limits inside resolvers.
+- Apply rate/cost budgets per authenticated principal.
 
-### Ví dụ giả lập
+### Illustrative example
 
 ~~~graphql
 query SearchOrders($limit: Int!, $status: OrderStatus!) {
@@ -1176,17 +1176,17 @@ query SearchOrders($limit: Int!, $status: OrderStatus!) {
 }
 ~~~
 
-Client gửi `variables`:
+Client sends `variables`:
 
 ~~~json
 {"limit":20,"status":"APPROVED"}
 ~~~
 
-Variable binding giúp tách values khỏi GraphQL document grammar. Nhưng GraphQL resolver có thể tự tạo SQL/NoSQL query không an toàn; **gateway không thay resolver-level validation và binding**. Depth limit đơn độc cũng không chặn toàn bộ cost (ví dụ một field rộng có thể trả nhiều dữ liệu).
+Variable binding separates values from GraphQL document grammar. Yet a GraphQL resolver can still build unsafe SQL/NoSQL queries; **the gateway does not replace resolver-level validation and binding**. Depth limits alone do not bound all cost either (e.g., a wide field returning massive data).
 
-## 37. GraphQL field-level authz và introspection policy
+## 37. GraphQL field-level authz and introspection policy
 
-Ngay cả khi GraphQL gateway biết schema và operation cost, một query có thể yêu cầu fields nhạy cảm:
+Even when a GraphQL gateway knows the schema and operation cost, a query can request sensitive fields:
 
 ~~~graphql
 query Order($id: ID!) {
@@ -1198,33 +1198,33 @@ query Order($id: ID!) {
 }
 ~~~
 
-Schema hợp lệ không có nghĩa caller được đọc `customerInternalNotes`.
+Schema validity does not mean the caller may read `customerInternalNotes`.
 
-### Phân lớp kiểm soát
+### Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
 | Gateway | Max document bytes, operation count, depth/cost, authn/scopes |
 | GraphQL executor | Type validation, variable binding, resolver selection |
 | Resolver | Object/field authorization, tenant scope, pagination |
-| Database | Parameters, row-level policy nếu có, least privilege |
-| Serializer | Field redaction, output size, errors không lộ nội bộ |
+| Database | Parameters, row-level policy if any, least privilege |
+| Serializer | Field redaction, output size, errors without internal leaks |
 
-**Introspection** có thể được bật/tắt theo policy môi trường và vai trò, nhưng chỉ tắt introspection **không thay authorization hoặc query complexity budgets**. Các clients có thể biết schema từ docs/code; security phải nằm tại nơi thực thi.
+**Introspection** can be toggled by environment and role policy, yet disabling introspection alone **does not replace authorization or query complexity budgets**. Clients can learn schemas from docs/code; security must hold at execution time.
 
-## 38. gRPC/Protobuf: schema ở wire format chưa đủ
+## 38. gRPC/Protobuf: wire-format schema is not enough
 
-gRPC sử dụng method/service descriptors và Protobuf messages, nên gateway cần:
+gRPC uses method/service descriptors and Protobuf messages, so the gateway should:
 
-1. Xác định service/method được expose.
-2. Xác minh caller identity và method-level permission.
-3. Kiểm max message bytes và streaming budgets.
-4. Validate **business constraints** không tự biểu đạt đầy đủ trong Protobuf types.
-5. Quy định unknown fields, default/absence semantics và version compatibility.
-6. Kiểm per-message authorization trong streams khi cần.
-7. Không tin metadata headers mang user/tenant identity từ client.
+1. Define exposed services/methods.
+2. Verify caller identity and method-level permissions.
+3. Enforce max message bytes and streaming budgets.
+4. Validate **business constraints** not fully expressible in Protobuf types.
+5. Specify unknown fields, default/absence semantics, and version compatibility.
+6. Check per-message authorization in streams when needed.
+7. Never trust client-supplied metadata headers carrying user/tenant identity.
 
-### Ví dụ Protobuf
+### Protobuf example
 
 ~~~proto
 syntax = "proto3";
@@ -1251,15 +1251,15 @@ message SearchResponse {
 }
 ~~~
 
-`uint32 limit` cho biết kiểu trên wire, **không tự enforce 1–100**; `sort` vẫn là arbitrary string, trừ khi dùng enum/business validation; query text vẫn cần binding. Proto3 scalar default và field presence semantics tùy kiểu/`optional`/version, nên test `missing` vs explicit zero theo hợp đồng.
+`uint32 limit` defines wire type and **does not enforce 1–100**; `sort` remains an arbitrary string unless constrained by enum/business validation; query text still needs binding. Proto3 scalar defaults and field presence vary by type/`optional`/version, so test `missing` vs explicit zero per contract.
 
-### Giao thức streaming
+### Streaming protocols
 
-Một stream có thể gửi hàng nghìn messages nhỏ, mỗi message dưới cap. Cần **total stream bytes, message count, duration, concurrency và per-message permission policy**, không chỉ per-message schema.
+A stream can deliver thousands of tiny messages, each under the cap. Enforce **total stream bytes, message count, duration, concurrency, and per-message permission policy**, not only per-message schemas.
 
-## 39. WebSocket và SSE: validation sau HTTP upgrade
+## 39. WebSocket and SSE: validation after HTTP upgrade
 
-Một WebSocket connection ban đầu có thể đi qua HTTP handshake, nhưng **message frames sau upgrade** không còn là các HTTP REST requests thông thường.
+A WebSocket connection starts with an HTTP handshake, yet **post-upgrade message frames** are no longer ordinary HTTP REST requests.
 
 ~~~text
 HTTP handshake
@@ -1269,20 +1269,20 @@ HTTP handshake
  -> per-message parser/schema/authz/rate controls
 ~~~
 
-Kiểm:
+Check:
 
-- Origin/session/token policy ở handshake theo kiến trúc.
-- Max frame/message bytes, fragmentation/reassembly và compression.
-- Typed message envelopes với `type` enum và bounded payload.
-- Per-message permission checks, nhất là khi role/token hết hạn.
-- Subscription/channel authorization; không để client tự chọn tenant channel bằng string.
-- Idle timeout, connection count, broadcast fanout/cost budgets.
+- Origin/session/token policy at handshake per architecture.
+- Max frame/message bytes, fragmentation/reassembly, and compression.
+- Typed message envelopes with a `type` enum and bounded payload.
+- Per-message permission checks, especially when roles/tokens expire.
+- Subscription/channel authorization; never let clients pick tenant channels via strings.
+- Idle timeouts, connection counts, and broadcast fanout/cost budgets.
 
-Server-Sent Events (SSE) chủ yếu là server → client stream, nhưng endpoint thiết lập stream vẫn cần authn, resource/tenant authorization và connection budgets; không coi SSE output escaping tự giống HTML.
+Server-Sent Events (SSE) are primarily a server → client stream, yet the stream-setup endpoint still needs authn, resource/tenant authorization, and connection budgets; do not treat SSE output escaping as identical to HTML.
 
-## 40. Multipart upload: kiểm metadata, bytes và file contents
+## 40. Multipart upload: check metadata, bytes, and file contents
 
-Upload file đi qua nhiều parser:
+File uploads cross multiple parsers:
 
 ~~~text
 HTTP multipart boundary
@@ -1293,69 +1293,69 @@ HTTP multipart boundary
  -> import/parser/thumbnail/worker
 ~~~
 
-Gateway có thể kiểm:
+The gateway can verify:
 
-1. Media type `multipart/form-data` và boundary syntax hợp lệ.
-2. Max number of parts, bytes per part, total bytes và filename length.
-3. Field names và metadata schema; không cho duplicate scalar fields nếu contract cấm.
-4. Allowed file categories theo nhu cầu và **server-side content checks** khi phù hợp.
-5. Quotas theo principal/tenant, authentication/authorization trước lưu.
-6. Timeout/stream cancellation và cleanup temporary files.
+1. Valid `multipart/form-data` media type and boundary syntax.
+2. Max part count, bytes per part, total bytes, and filename length.
+3. Field names and metadata schema; disallow duplicate scalar fields if prohibited by contract.
+4. Allowed file categories as required and **server-side content checks** when appropriate.
+5. Per-principal/tenant quotas and authentication/authorization before storage.
+6. Timeouts/stream cancellation and temporary file cleanup.
 
-### Không tin filename
+### Do not trust filenames
 
-`filename` trong multipart header là **client-controlled metadata**, không phải filesystem path. Không dùng filename raw để ghi vào thư mục tùy ý hoặc tạo `Content-Disposition` header không qua serializer. Backend cần generated storage key và metadata sanitization; khi hiển thị filename, dùng HTML/text encoding đúng context.
+The multipart `filename` header is **client-controlled metadata**, not a filesystem path. Never pass raw filenames to write to arbitrary directories or construct `Content-Disposition` headers without a serializer. The backend needs server-generated storage keys and metadata handling; when displaying filenames, apply context-appropriate HTML/text encoding.
 
-### Không tin MIME tự khai
+### Do not trust declared MIME types
 
-`Content-Type: image/png` ở part không chứng minh bytes là PNG hợp lệ. Những file được parser phức tạp xử lý cần kiểm nội dung theo format, size/decompression/resource limits và **sandbox worker** tương ứng. Gateway không nên làm mọi deep file parsing trong request thread nếu nguy cơ gây DoS cao; có thể dùng **quarantine + async validation** và không cho consumer sử dụng trước khi scan/verify.
+`Content-Type: image/png` on a part does not prove the bytes are a valid PNG. Files processed by complex parsers require format-aware content checks, size/decompression/resource limits, and a **sandboxed worker**. The gateway should not run deep file parsing on request threads if DoS risk is high; use **quarantine + async validation** and keep consumers away until verified.
 
-## 41. Response validation và data minimization
+## 41. Response validation and data minimization
 
-Gateway thường kiểm requests, nhưng có thể có **response schema validation** ở một số routes. Điều đó có ích để phát hiện backend trả field ngoài public contract, song:
+Gateways typically inspect requests, yet **response schema validation** can help on certain routes. It is useful to catch backends returning fields outside the public contract, though:
 
-- Response validation không thay object/field-level authorization.
-- Rejected response vẫn có thể đã có **side effects** ở backend.
-- Response body buffering/validation có latency, memory và streaming trade-offs.
-- Gateway không tự biết payload HTML/CSV/email sẽ được parse ra sao khi client dùng.
-- Redaction phải có owner/schema rõ, không chỉ bỏ tên field theo blacklist.
+- Response validation does not replace object/field-level authorization.
+- A rejected response may still have caused **side effects** in the backend.
+- Response body buffering/validation carries latency, memory, and streaming trade-offs.
+- The gateway does not automatically know how HTML/CSV/email payloads will be parsed on the client.
+- Redaction needs clear owners/schemas, not just blacklisting field names.
 
-### Ví dụ public contract
+### Public contract example
 
 ~~~json
 {
   "items": [
-    {"id":"order-1","title":"Phí tháng 11"}
+    {"id":"order-1","title":"November Fee"}
   ],
   "nextCursor": null
 }
 ~~~
 
-Nếu backend vô tình trả `internalNotes` hoặc `credentialHash`, response schema `additionalProperties: false` **có thể phát hiện** lệch contract, nếu gateway thực sự enforce và body nằm trong supported format. Nhưng **root cause** vẫn cần được sửa ở backend serializer/authorization.
+If the backend accidentally returns `internalNotes` or `credentialHash`, a response schema with `additionalProperties: false` **can catch** the contract drift, provided the gateway enforces it and the body is in a supported format. Still, the **root cause** must be fixed in the backend serializer/authorization.
 
-## 42. Gateway cache, CDN và multi-tenant isolation
+## 42. Gateway caches, CDNs, and multi-tenant isolation
 
-Một gateway có cache có thể làm tăng rủi ro dữ liệu trái quyền nếu cache key không tính đúng security context.
+A caching gateway can amplify unauthorized data exposure if cache keys omit security context.
 
 ~~~text
 GET /v1/orders/123
   user A / tenant A -> response A
-  user B / tenant B -> cache hit for same path?  (KHÔNG ĐƯỢC)
+  user B / tenant B -> cache hit for same path?  (FORBIDDEN)
 ~~~
 
 ### Policy
 
-- Không cache sensitive responses ở shared cache nếu không có safe key/authorization design.
-- Cache key phải tương ứng **authenticated principal/tenant/vary dimensions** hoặc sử dụng private/no-store khi phù hợp.
-- Đảm bảo `Authorization`, cookies, host/path rewrite và response cache headers được xử lý nhất quán.
-- Không tin client `X-Tenant-Id` làm cache partition key nếu header giả mạo được.
-- Invalidation không làm dữ liệu stale vượt quyền sau revoke.
+- Never cache sensitive responses in shared caches without a safe key/authorization design.
+- Cache keys must include **authenticated principal/tenant/vary dimensions**, or use `private`/`no-store` where appropriate.
+- Ensure `Authorization`, cookies, host/path rewrites, and response cache headers are handled consistently.
+- Never trust client `X-Tenant-Id` as a cache partition key if the header can be spoofed.
+- Invalidation must prevent stale data exposure past permission revocation.
 
-**Input schema validation không ngăn cache-based data leakage**. Một GET có path đúng hợp đồng vẫn cần tenant isolation.
+**Input schema validation does not prevent cache-based data leakage.** A GET request with a contract-compliant path still needs tenant isolation.
 
-## 43. Background jobs: gateway chỉ kiểm request khởi tạo
+## 43. Background jobs: gateway checks only the initiating request
 
-Một export flow:
+An export flow:
 
 ~~~text
 Client POST /exports
@@ -1366,22 +1366,22 @@ Client POST /exports
  -> Export storage + download
 ~~~
 
-Gateway kiểm request khởi tạo, nhưng worker xử lý **dữ liệu đã lưu/queue** ở thời điểm khác.
+The gateway checks the initial request, whereas the worker processes **stored/queued data** at another time.
 
-### Tests cần có
+### Required tests
 
-1. Request hợp lệ không tạo export vượt data scope.
-2. Queue message chỉ chứa **server-owned identifiers/immutable request context** cần thiết; không raw SQL/query fragments.
-3. Worker revalidates job schema và principal/tenant/operation policy tại execution boundary theo contract.
-4. Nếu role bị revoke, xử lý theo revocation/freshness policy; không mặc định quyền lúc tạo job mãi hợp lệ.
-5. Retry/idempotency không tạo nhiều bản export ngoài ý muốn.
-6. Filename, CSV, HTML email và report renderer có output policy riêng.
+1. Valid requests do not create exports exceeding data scope.
+2. Queue messages contain only necessary **server-owned identifiers/immutable request context**; no raw SQL/query fragments.
+3. The worker revalidates job schema and principal/tenant/operation policy at the execution boundary per contract.
+4. If a role is revoked, handle it according to revocation/freshness policy; do not assume creation-time permissions last forever.
+5. Retries/idempotency do not generate unintended duplicate exports.
+6. Filenames, CSVs, HTML emails, and report renderers each enforce their own output policies.
 
-**Một job được gửi qua gateway lúc 10 giờ không biến toàn bộ dữ liệu của job thành trusted vào 11 giờ.**
+**A job submitted through the gateway at 10:00 does not make all of the job's data trusted at 11:00.**
 
-## 44. Service-to-service ingress và đường bypass
+## 44. Service-to-service ingress and bypass paths
 
-Các lỗi kiến trúc hay gặp:
+Common architectural flaws:
 
 ~~~text
 Public client -> Gateway -> Service (validated)
@@ -1390,20 +1390,20 @@ Queue worker -----------------> Service (bypass)
 Debug port -------------------> Service (bypass)
 ~~~
 
-Nếu một service mở cả private network ingress lẫn public gateway route, cần xác định **mỗi entry point được authn, schema-validate và authorize ở đâu**.
+If a service opens both private network ingress and public gateway routes, determine **where each entry point performs authn, schema validation, and authz**.
 
-### Phòng vệ
+### Defenses
 
-- Không expose trực tiếp backend ports nếu không cần.
-- Network policies/mTLS xác định nguồn service được gọi.
-- Backend có middleware validation tối thiểu cho mọi caller, không chỉ public requests.
-- Internal callers không tự được quyền admin chỉ vì ở private subnet.
-- Quản trị/admin/debug endpoints có policy riêng và không tự là “internal therefore safe”.
-- Contract tests đi qua gateway **và** kiểm direct-call behavior theo scope được cấp phép.
+- Do not expose backend ports directly when unnecessary.
+- Use network policies/mTLS to identify calling services.
+- Enforce baseline middleware validation in the backend for all callers, not only public requests.
+- Internal callers do not automatically get admin privileges just for living on a private subnet.
+- Management/admin/debug endpoints require dedicated policies and are not "internal therefore safe".
+- Contract tests run through the gateway **and** test direct-call behavior per granted scope.
 
-## 45. Validation policy như mã nguồn có version
+## 45. Validation policy as versioned source code
 
-Một policy gateway có thể được mô tả bằng **pseudoconfig**, không phải cấu hình của một vendor cụ thể:
+A gateway policy can be expressed via **pseudoconfig**, not vendor-specific configuration:
 
 ~~~yaml
 api_gateway_policy:
@@ -1439,63 +1439,63 @@ api_gateway_policy:
     log_schema_error_categories: true
 ~~~
 
-**Pseudoconfig minh họa**: không phải policy syntax của Kong, NGINX, Envoy, Apigee hay API Management. Mỗi provider hỗ trợ tập tính năng khác nhau; ví dụ `reject_duplicate_json_keys`, `max_json_depth` hoặc decompressed cap có thể cần custom plugin/sidecar/ingress parser. **Không copy file này vào production và giả định đã enforce được.**
+**Illustrative pseudoconfig**: not the policy syntax of Kong, NGINX, Envoy, Apigee, or API Management. Each provider supports different capabilities; for instance, `reject_duplicate_json_keys`, `max_json_depth`, or decompressed caps may require custom plugins/sidecars/ingress parsers. **Do not copy this file to production assuming it is already enforced.**
 
-### Metadata quản trị
+### Governance metadata
 
-Policy cần owner, reviewer, revision, ngày rollout, supported API version, test corpus version, fallback behavior, dashboards, SLO/latency budget và rollback plan. Những giá trị 16 KB/32 KB/120 rpm là ví dụ, không phải thresholds phổ quát.
+Policies need an owner, reviewer, revision, rollout date, supported API version, test corpus version, fallback behavior, dashboards, SLO/latency budgets, and a rollback plan. Values like 16 KB/32 KB/120 rpm are illustrative examples, not universal thresholds.
 
-## 46. Triển khai validation theo giai đoạn, tránh phá API hợp lệ
+## 46. Phased validation rollout to avoid breaking valid APIs
 
-Schema enforcement là thay đổi hành vi của API. Nếu bật `additionalProperties: false` trên một route đã có clients dùng fields cũ, có thể gây reject hàng loạt dù không có attack.
+Schema enforcement alters API behavior. Enabling `additionalProperties: false` on a route where existing clients send legacy fields can cause mass rejections even without an attack.
 
-### Lộ trình thường dùng
+### Typical rollout roadmap
 
-1. **Inventory:** liệt kê operations, clients, API versions, request formats, size profile và owners.
-2. **Baseline:** lấy mẫu **metadata đã hạn chế dữ liệu nhạy cảm**, không thu raw passwords/tokens để học schema.
-3. **Define contract:** OpenAPI/JSON Schema và các business constraints.
-4. **Contract tests:** test client/provider thật, parser differential và negative cases.
-5. **Shadow/evaluate mode:** ghi nhận candidate rejects theo categories, **không coi shadow là phòng vệ**.
-6. **Canary:** enforce trên phạm vi nhỏ đã được duyệt, đo 4xx/5xx, latency, legitimate traffic impact.
-7. **Expand:** mở rộng từng route/client cohort, quản lý compatibility/version.
-8. **Enforce:** xác nhận rejected request không forward và không có bypass fallback.
-9. **Observe:** theo dõi drift/false positives và tuning rule có version.
-10. **Rollback:** chỉ dùng phương án đã phê duyệt, ưu tiên rollback một rule lỗi, không tắt toàn bộ auth/schema ở gateway.
+1. **Inventory:** list operations, clients, API versions, request formats, size profiles, and owners.
+2. **Baseline:** sample **metadata stripped of sensitive data**; do not capture raw passwords/tokens to learn schemas.
+3. **Define contract:** OpenAPI/JSON Schema and business constraints.
+4. **Contract tests:** test real clients/providers, parser differentials, and negative cases.
+5. **Shadow/evaluate mode:** record candidate rejections by category; **do not treat shadow mode as protection**.
+6. **Canary:** enforce on a small approved slice; monitor 4xx/5xx, latency, and legitimate traffic impact.
+7. **Expand:** widen route/client cohorts while managing compatibility/versions.
+8. **Enforce:** verify rejected requests are never forwarded and no bypass fallbacks exist.
+9. **Observe:** track drift/false positives and tune versioned rules.
+10. **Rollback:** use only approved procedures; prefer rolling back a faulty rule over disabling all gateway auth/schemas.
 
-### Hai chế độ không được nhầm
+### Two modes never to confuse
 
-| Mode | Ý nghĩa | Có chặn request sai không? |
+| Mode | Meaning | Blocks bad requests? |
 |---|---|---|
-| Observe/shadow | Đánh giá schema và ghi telemetry | **Không**, nếu chỉ quan sát |
-| Enforce | Reject trước forwarding khi fail | Có, nếu implementation chính xác |
+| Observe/shadow | Evaluate schema and emit telemetry | **No**, if observe-only |
+| Enforce | Reject before forwarding on failure | Yes, if implemented accurately |
 
-Dashboard có nhiều `would_reject` events không chứng minh hệ thống đã chặn injection. Khi báo cáo hiệu quả phải ghi **mode đang chạy và phạm vi**.
+A dashboard showing many `would_reject` events does not prove the system blocked injection. Reports of effectiveness must state the **active mode and scope**.
 
-## 47. Fail closed, availability và degraded modes
+## 47. Fail closed, availability, and degraded modes
 
-Gateway validator có thể lỗi do:
+A gateway validator can fail due to:
 
-- Schema registry không truy cập được.
-- Plugin validation crash/timeout.
-- Authentication/JWKS service lỗi.
-- Memory/cost budget không còn.
-- Config rollout tạo schema reference không hợp lệ.
+- Schema registry unreachable.
+- Validation plugin crash/timeout.
+- Authentication/JWKS service outage.
+- Memory/cost budget exhaustion.
+- Config rollout introducing an invalid schema reference.
 
-### Nguyên tắc
+### Principles
 
-Với operation nhạy cảm, **không tự forward raw request khi validator không chạy**. Thay vào đó:
+For sensitive operations, **never forward raw requests when the validator is not running**. Instead:
 
-- Dùng last-known-good **versioned schema** nếu policy và integrity cho phép.
-- Giới hạn circuit breaker/retry với dependency.
-- Trả controlled error và báo health issue khi không có policy hợp lệ.
-- Không chuyển sang anonymous/skip-auth chỉ để giữ `2xx`.
-- Có quyết định cụ thể cho những public read-only routes có availability policy khác.
+- Use a last-known-good **versioned schema** if policy and integrity permit.
+- Bound circuit breakers/retries on dependencies.
+- Return controlled errors and report health status when no valid policy exists.
+- Never degrade to anonymous/skip-auth merely to preserve `2xx`.
+- Make explicit decisions for public read-only routes that have different availability policies.
 
-**Fail closed không đồng nghĩa làm mọi API chết khi một service monitoring gặp lỗi.** Hãy tách enforcement dependencies khỏi optional telemetry; nhưng không bỏ auth/schema nếu policy yêu cầu.
+**Fail closed does not mean taking down every API when a monitoring service fails.** Separate enforcement dependencies from optional telemetry, while never dropping required auth/schemas.
 
-## 48. Telemetry: đo validation mà không ghi raw payload
+## 48. Telemetry: measuring validation without logging raw payloads
 
-Một structured event:
+A structured event:
 
 ~~~json
 {
@@ -1514,22 +1514,22 @@ Một structured event:
 }
 ~~~
 
-Các giá trị ngày/ID chỉ là fixtures. Một event production có thể thêm tenant/principal pseudonyms hoặc trace ID khi privacy policy cho phép, nhưng **không cần lưu full request body** để biết field `limit` sai kiểu.
+Dates and IDs are fixtures. Production events can add tenant/principal pseudonyms or trace IDs where privacy policy allows, yet **storing the full request body is unnecessary** to know `limit` had the wrong type.
 
-### Tránh
+### Avoid
 
-- Body chứa password, PII, token, file content, prompt hoặc HTML source.
+- Bodies containing passwords, PII, tokens, file contents, prompts, or HTML source.
 - Original `Authorization`/`Cookie` headers.
-- Raw URL query có email/secret.
-- Stack traces và DB query có parameters.
-- Arbitrary user values làm metric labels.
-- Full JWT claims nếu không có nhu cầu và quyền xem.
+- Raw URL queries containing emails/secrets.
+- Stack traces and DB queries with parameters.
+- Arbitrary user values as metric labels.
+- Full JWT claims without explicit need and access controls.
 
-Event cũng là input không tin cậy đối với SIEM/dashboard; dùng structured serializer và safe text rendering tránh log/HTML/Markdown injection thứ cấp.
+Events themselves are untrusted input to SIEMs/dashboards; use structured serializers and safe text rendering to prevent secondary log/HTML/Markdown injection.
 
-## 49. Metrics và alerting cho API gateway validation
+## 49. Metrics and alerting for API gateway validation
 
-Gợi ý counter/histogram với **bounded labels**:
+Suggested counters/histograms with **bounded labels**:
 
 ~~~text
 gateway_requests_total{operation_id="searchOrders",outcome="accepted"} 1200
@@ -1540,54 +1540,54 @@ gateway_upstream_forward_total{operation_id="searchOrders",status="success"} 115
 gateway_body_limit_rejects_total{operation_id="uploadDocument"} 8
 ~~~
 
-Tên metrics là ví dụ; khi triển khai cần đồng bộ với tên/buckets của monitoring stack.
+Metric names are examples; align names/buckets with your monitoring stack.
 
-### Điều quan trọng cần quan sát
+### Key signals to watch
 
-| Metric/signal | Dùng để |
+| Metric/signal | Purpose |
 |---|---|
-| Total requests by operation | Mẫu số/traffic baseline |
-| Rejected by reason/route | Nhận diện clients sai contract, abuse hoặc regression |
-| Validator evaluation errors | Phát hiện rule/plugin không chạy |
-| Accepted-to-forwarded gap | Kiểm logic before-forward/cancellation |
-| Upstream 4xx/5xx after accepted | Phát hiện backend/schema drift |
-| Body/decompression/depth rejects | Chi phí và tài nguyên |
-| Authn/route scope denials | Abuse patterns và client config |
-| Gateway latency/p99 | Validation có gây bottleneck không |
-| WAF signature events vs schema rejects | Tách heuristic khỏi contract signals |
+| Total requests by operation | Denominator / traffic baseline |
+| Rejected by reason/route | Detect non-contract clients, abuse, or regressions |
+| Validator evaluation errors | Detect rules/plugins not running |
+| Accepted-to-forwarded gap | Check before-forward / cancellation logic |
+| Upstream 4xx/5xx after accepted | Detect backend/schema drift |
+| Body/decompression/depth rejects | Cost and resource pressure |
+| Authn/route scope denials | Abuse patterns and client config issues |
+| Gateway latency/p99 | Verify validation is not a bottleneck |
+| WAF signature events vs schema rejects | Separate heuristics from contract signals |
 
-Không có alert **không chứng minh** pipeline khỏe: cần canary/heartbeat, kiểm config revision và các health metrics của validator/auth provider/notifications.
+Absence of alerts **does not prove** the pipeline is healthy: run canaries/heartbeats, track config revisions, and monitor validator/auth/notification health metrics.
 
-## 50. Tuning false positives theo nguyên nhân, không tắt cả gateway
+## 50. Tuning false positives by root cause instead of disabling the gateway
 
-Một deployment thêm field `sort=name` có thể làm rejects tăng. Quy trình:
+A deployment adding `sort=name` can cause rejections to spike. Workflow:
 
-1. Xác định policy revision và route/client cohort.
-2. Kiểm schema contract, changelog, releases/feature flags.
-3. Xác minh input là **hợp lệ theo nghiệp vụ** hay client sai.
-4. Nếu schema sai, chỉnh **một field/operation/version** và thêm regression test.
-5. Nếu input đúng là sai kiểu, sửa client hoặc giữ reject.
-6. Nếu WAF heuristic match documentation text, tune **rule WAF theo context**, không bỏ SQL binding ở backend.
-7. Rollout canary, theo dõi reject rate và impact thật.
+1. Identify policy revision and route/client cohort.
+2. Check schema contract, changelog, and releases/feature flags.
+3. Verify whether the input is **business-valid** or the client is wrong.
+4. If the schema is wrong, update **that single field/operation/version** and add a regression test.
+5. If the input truly has the wrong type, fix the client or keep rejecting.
+6. If a WAF heuristic triggers on documentation text, tune the **WAF rule by context**, never remove SQL binding in the backend.
+7. Canary the rollout and monitor reject rates and real impact.
 
-Một quyết định “cho mọi extra JSON fields” để giảm 400 có thể làm mở vùng **mass assignment/NoSQL operator injection** nếu backend dùng raw DTO. Đánh đổi compatibility phải qua security review.
+Deciding to "allow all extra JSON fields" to cut down 400s can reopen **mass assignment / NoSQL operator injection** if the backend uses raw DTOs. Compatibility trade-offs must pass security review.
 
-## 51. Unit và contract testing: schema là một phần của build
+## 51. Unit and contract testing: schemas are part of the build
 
-Các lớp kiểm:
+Verification layers:
 
-1. **Schema compile test:** OpenAPI/JSON Schema hợp lệ theo dialect và references.
-2. **Positive fixtures:** mỗi operation có payload đúng hợp đồng.
+1. **Schema compile test:** OpenAPI/JSON Schema is valid per dialect and references.
+2. **Positive fixtures:** every operation has a contract-compliant payload.
 3. **Negative fixtures:** wrong types, unknown fields, out-of-range, malformed JSON, unsupported Content-Type.
-4. **Authority tests:** forged identity headers không có hiệu lực.
-5. **Route tests:** method/path/host khác không map nhầm operation.
-6. **No-forward tests:** rejected requests **không gọi upstream**.
-7. **Response tests:** public fields đúng schema, không để unapproved attributes.
-8. **Compatibility tests:** gateway và backend cùng version/schema semantics.
-9. **Resource tests:** raw/decompressed sizes, depth, arrays và time budgets.
-10. **Deployment tests:** đúng policy revision được enforce tại gateway instance thật.
+4. **Authority tests:** forged identity headers have no effect.
+5. **Route tests:** different methods/paths/hosts do not misroute to the operation.
+6. **No-forward tests:** rejected requests **never call upstream**.
+7. **Response tests:** public fields match the schema, leaking no unapproved attributes.
+8. **Compatibility tests:** gateway and backend share schema versions/semantics.
+9. **Resource tests:** raw/decompressed sizes, depth, arrays, and time budgets.
+10. **Deployment tests:** the exact policy revision is enforced on the real gateway instance.
 
-### Ví dụ tests từ source of truth
+### Tests from the source of truth
 
 ~~~text
 Given: operation searchOrders, schema v1
@@ -1601,11 +1601,11 @@ When: parsedBody contains extra tenantId
 Then: rejected, client cannot override principal tenant
 ~~~
 
-Quan trọng: **unit tests không thay transport/pipeline integration tests**. Chúng không thể kiểm raw HTTP duplicate framing headers, percent-decoding ở proxy hoặc TLS/sidecar config.
+Important: **unit tests do not replace transport/pipeline integration tests**. They cannot verify raw HTTP duplicate framing headers, proxy percent-decoding, or TLS/sidecar configs.
 
-## 52. Integration test: request đi qua gateway và backend spy
+## 52. Integration test: requests flowing through gateway and backend spy
 
-Một harness trong **isolated staging**:
+A harness in **isolated staging**:
 
 ~~~mermaid
 flowchart LR
@@ -1618,295 +1618,295 @@ flowchart LR
 
 ### Test flow
 
-1. Khởi chạy đúng gateway build/policy revision trong test environment.
-2. Dùng DNS/host/route allowlist, test token issuer và test tenant.
-3. Gửi valid request qua **real transport parser** và xác minh backend spy nhận một call đúng.
-4. Gửi wrong Content-Type/type/duplicate field/over-limit body, assert **không forward**.
-5. Gửi forged identity headers, assert upstream nhận verified principal từ trusted channel, không từ header client.
-6. Test encoded path/query variants và bảo đảm gateway/backend cùng semantic route/parameters.
-7. Test token invalid audience/expired/bad signature và method/route forbidden.
-8. Kiểm logs không raw secrets/entire request body.
-9. Test fail-closed khi schema/plugin không chạy.
-10. Không dùng raw attack payloads trên production gateways; mọi fixtures bounded và được cấp phép.
+1. Boot the exact gateway build/policy revision in the test environment.
+2. Use a DNS/host/route allowlist, test token issuer, and test tenants.
+3. Send valid requests through the **real transport parser** and verify the backend spy receives one accurate call.
+4. Send wrong Content-Type/type/duplicate field/over-limit bodies; assert **zero forwards**.
+5. Send forged identity headers; assert upstream receives the verified principal from the trusted channel, not client headers.
+6. Test encoded path/query variants and ensure gateway/backend agree on semantic route/parameters.
+7. Test invalid-audience/expired/bad-signature tokens and forbidden methods/routes.
+8. Verify logs omit raw secrets and entire request bodies.
+9. Test fail-closed when the schema/plugin fails to run.
+10. Never send raw attack payloads against production gateways; keep all fixtures bounded and authorized.
 
-**Spy nhận request mà không thật sự chạy DB/worker** là cách an toàn để kiểm no-forward property. Sau đó chạy integration ở backend/test database để kiểm SQL binding, tenant authz và side effects độc lập.
+**A spy receiving requests without touching a real DB/worker** safely verifies the no-forward property. Follow up with backend/test-database integration tests to verify SQL binding, tenant authz, and side effects independently.
 
-## 53. Differential testing: hai tầng có hiểu cùng request?
+## 53. Differential testing: do two layers interpret the same request alike?
 
-Những cặp cần so:
+Pairs to compare:
 
-| Hai tầng | Tình huống |
+| Two layers | Scenario |
 |---|---|
 | CDN ↔ Gateway | Header normalization, host/authority, path decode |
-| Gateway ↔ Backend router | Dot segments, encoded slash, trailing slash |
+| Gateway ↔ Backend router | Dot segments, encoded slashes, trailing slashes |
 | Gateway JSON parser ↔ Backend parser | Duplicate keys, numbers, unicode, null |
 | Gateway GraphQL parser ↔ Resolver layer | Variables/operations, cost and scopes |
 | Gateway gRPC proxy ↔ Service | Unknown fields, default values, stream budgets |
 | Gateway multipart parser ↔ Storage worker | Filename, part count, bytes, media type |
-| Gateway auth ↔ Backend authz | Identity provenance, tenant resource owner |
+| Gateway auth ↔ Backend authz | Identity provenance, tenant resource ownership |
 
 ### Metamorphic relation
 
-Nếu hai wire representations được API contract coi là tương đương, chúng phải map tới **cùng operation/identity/authorization semantics**. Nếu không tương đương hoặc ambiguous, cần reject có kiểm soát, không để lớp A cho phép và lớp B diễn giải theo nghĩa khác.
+If two wire representations are deemed equivalent by the API contract, they must map to the **same operation/identity/authorization semantics**. If they are non-equivalent or ambiguous, reject cleanly rather than letting layer A allow what layer B interprets differently.
 
-Ví dụ percent-encoded separator có thể **không** được API hỗ trợ; từ chối là hợp lệ. Không bắt gateway tự “thích ứng” với mọi biểu diễn khác lạ để giữ availability.
+For instance, percent-encoded separators may simply **not** be supported by the API; rejecting them is valid. Do not force the gateway to "accommodate" every exotic representation for availability's sake.
 
-## 54. Ma trận kiểm thử API gateway validation
+## 54. API gateway validation test matrix
 
-Các trường hợp sau được thiết kế để chạy trong **test/staging được cấp phép** với backend spy, mock identity provider hoặc test services. `PASS` có nghĩa outcome đúng hợp đồng, không có forwarding trái phép, resource/tenant isolation và side effects ngoài ý muốn; **không đồng nghĩa mọi input đều phải được chấp nhận**. Một số trường hợp phụ thuộc gateway/protocol provider/version nên phải ghi chính xác môi trường khi thực thi.
+The following cases are designed for **authorized test/staging environments** with a backend spy, mock identity provider, or test services. `PASS` means the outcome honors the contract, with no unauthorized forwarding, intact resource/tenant isolation, and no unintended side effects; **it does not mean every input should be accepted**. Several cases depend on gateway/protocol provider/version, so record the exact environment on execution.
 
-| ID | Tình huống | Kỳ vọng và bằng chứng |
+| ID | Scenario | Expectation and evidence |
 |---|---|---|
-| GA-001 | POST đúng route/method và valid JSON | Forward một lần tới đúng upstream |
-| GA-002 | GET dùng cho POST-only operation | Reject trước upstream |
-| GA-003 | Unknown route | Reject, không default proxy tùy ý |
-| GA-004 | Unknown API version | Reject/route theo explicit compatibility policy |
-| GA-005 | Host/authority không trong allowlist | Không route tới internal service |
-| GA-006 | Route có trailing slash variant | Route identity nhất quán hoặc reject |
-| GA-007 | Path encoded separator | Gateway/backend không hiểu trái nhau |
-| GA-008 | Path chứa dot segments | Không bypass admin/resource route |
-| GA-009 | Repeated slashes | Canonicalization/routing policy nhất quán |
-| GA-010 | Path case variant | Authorization gắn đúng semantic route |
-| GA-011 | Gateway path prefix rewrite | Không bỏ security middleware ở backend |
-| GA-012 | Query limit min 1 | Accept khi các fields khác hợp lệ |
-| GA-013 | Query limit max 100 | Accept theo contract |
-| GA-014 | Query limit 0 hoặc 101 | Reject trước upstream |
-| GA-015 | Query limit string khi contract integer | Reject hoặc convert theo explicit contract |
-| GA-016 | Duplicate `limit` query key | Reject theo scalar cardinality policy |
-| GA-017 | Unknown query key | Reject/ignore theo declared contract |
-| GA-018 | Query string quá dài | Bounded reject, không memory exhaustion |
-| GA-019 | Unknown `sort` | Không đưa vào SQL identifier |
-| GA-020 | `sort=newest` | Map sang approved column ở backend |
-| GA-021 | Missing `Content-Type` trên JSON-only POST | Reject theo media type policy |
-| GA-022 | `Content-Type: application/json` hợp lệ | Chọn JSON parser |
-| GA-023 | Unsupported `text/plain` hoặc form body | Reject, không parser fallback |
-| GA-024 | Conflicting/duplicate Content-Type | Không có parser disagreement |
-| GA-025 | Malformed JSON | Reject trước forwarding |
-| GA-026 | Trailing JSON junk | Reject; không bỏ qua phần cuối |
-| GA-027 | JSON duplicate security-sensitive key | Reject hoặc authoritative parser nhất quán |
-| GA-028 | JSON object có unknown field `tenantId` | Reject theo schema strict |
-| GA-029 | JSON `limit` là `"20"` | Không coercion âm thầm |
-| GA-030 | JSON `limit` là `20` | Accept trong range |
-| GA-031 | JSON `limit` là `20.0` | Kiểm semantics validator/parser theo contract |
-| GA-032 | JSON `limit` là boolean | Reject |
-| GA-033 | JSON `limit` là array/object | Reject |
-| GA-034 | JSON integer cực lớn | Không precision/cost bug |
-| GA-035 | JSON `query` empty | Reject nếu minLength=1 |
-| GA-036 | JSON `query` 128 Unicode code points | Accept nếu format/byte budget đúng |
-| GA-037 | JSON `query` 129 code points | Reject |
-| GA-038 | JSON `query` chứa dấu quote | Accept như text; backend SQL bound |
-| GA-039 | JSON `query` chứa SQL-looking text | Không blacklist sai cho plain text |
-| GA-040 | JSON `query` chứa HTML-looking text | Không biến thành HTML parser source |
+| GA-001 | POST matching route/method and valid JSON | Forwarded once to the right upstream |
+| GA-002 | GET used on POST-only operation | Rejected before upstream |
+| GA-003 | Unknown route | Rejected; no arbitrary default proxy |
+| GA-004 | Unknown API version | Rejected/routed per explicit compatibility policy |
+| GA-005 | Host/authority not on allowlist | Not routed to internal service |
+| GA-006 | Route with trailing slash variant | Consistent route identity or rejected |
+| GA-007 | Path with encoded separator | Gateway/backend do not disagree |
+| GA-008 | Path containing dot segments | Does not bypass admin/resource route |
+| GA-009 | Repeated slashes | Consistent canonicalization/routing policy |
+| GA-010 | Path case variant | Authorization binds to right semantic route |
+| GA-011 | Gateway path prefix rewrite | Does not strip backend security middleware |
+| GA-012 | Query limit min 1 | Accepted when other fields are valid |
+| GA-013 | Query limit max 100 | Accepted per contract |
+| GA-014 | Query limit 0 or 101 | Rejected before upstream |
+| GA-015 | Query limit string when contract expects integer | Rejected or converted per explicit contract |
+| GA-016 | Duplicate `limit` query key | Rejected per scalar cardinality policy |
+| GA-017 | Unknown query key | Rejected/ignored per declared contract |
+| GA-018 | Overly long query string | Bounded reject, no memory exhaustion |
+| GA-019 | Unknown `sort` | Does not enter SQL identifier |
+| GA-020 | `sort=newest` | Mapped to approved backend column |
+| GA-021 | Missing `Content-Type` on JSON-only POST | Rejected per media type policy |
+| GA-022 | Valid `Content-Type: application/json` | Selects JSON parser |
+| GA-023 | Unsupported `text/plain` or form body | Rejected, no parser fallback |
+| GA-024 | Conflicting/duplicate Content-Type | No parser disagreement |
+| GA-025 | Malformed JSON | Rejected before forwarding |
+| GA-026 | Trailing JSON junk | Rejected; trailing bytes not ignored |
+| GA-027 | JSON duplicate security-sensitive key | Rejected or consistent authoritative parser |
+| GA-028 | JSON object with unknown field `tenantId` | Rejected per strict schema |
+| GA-029 | JSON `limit` is `"20"` | No silent coercion |
+| GA-030 | JSON `limit` is `20` | Accepted within range |
+| GA-031 | JSON `limit` is `20.0` | Verify validator/parser semantics per contract |
+| GA-032 | JSON `limit` is boolean | Rejected |
+| GA-033 | JSON `limit` is array/object | Rejected |
+| GA-034 | Huge JSON integer | No precision/cost bug |
+| GA-035 | Empty JSON `query` | Rejected if minLength=1 |
+| GA-036 | JSON `query` of 128 Unicode code points | Accepted if format/byte budget passes |
+| GA-037 | JSON `query` of 129 code points | Rejected |
+| GA-038 | JSON `query` containing quotes | Accepted as text; backend SQL bound |
+| GA-039 | JSON `query` containing SQL-looking text | No false blacklisting of plain text |
+| GA-040 | JSON `query` containing HTML-looking text | Does not become HTML parser source |
 | GA-041 | Invalid UTF-8 bytes | Controlled parsing error |
-| GA-042 | Unicode combining variants | Contract normalization nhất quán |
-| GA-043 | Raw body bytes đúng max | Parse/validate bounded |
-| GA-044 | Raw body bytes vượt max | Reject trước upstream |
-| GA-045 | Compressed body đúng max | Decompress/parse trong budget |
-| GA-046 | Compressed nhỏ, decompressed vượt cap | Reject theo decompressed limit |
-| GA-047 | Unsupported Content-Encoding | Reject có kiểm soát |
-| GA-048 | Stream nhiều chunks mỗi chunk nhỏ | Tổng bytes vẫn bị giới hạn |
-| GA-049 | JSON nesting depth vượt max | Reject, không stack/memory crash |
-| GA-050 | JSON array vượt maxItems | Reject |
-| GA-051 | JSON object quá nhiều properties | Reject theo policy |
-| GA-052 | Regex validation với input near-limit | Bounded latency, không ReDoS |
-| GA-053 | Conflicting framing headers | Reject hoặc parser thống nhất |
-| GA-054 | Invalid header control characters | Không chuyển thành CRLF/header injection |
-| GA-055 | Client gửi `X-User-Id: admin` | Bị strip/ignore |
-| GA-056 | Client gửi `X-Tenant-Id: other` | Không đổi verified tenant |
-| GA-057 | Forged `X-Forwarded-For` | Không bypass trusted proxy policy |
-| GA-058 | Too many headers | Bounded reject |
-| GA-059 | Header quá dài | Bounded reject |
-| GA-060 | Authorization token bị thiếu | Authn deny |
-| GA-061 | Token invalid signature | Authn deny, không downstream |
-| GA-062 | Token invalid issuer | Authn deny |
-| GA-063 | Token invalid audience | Authn deny |
-| GA-064 | Expired/not-before token | Authn deny theo clock policy |
-| GA-065 | Token thiếu scope `orders:read` | Operation deny |
-| GA-066 | Valid route scope nhưng ID khác tenant | Backend object authz deny |
-| GA-067 | Context ký sai/expired tới backend | Backend reject |
-| GA-068 | Direct network call bypass gateway | Network deny hoặc backend authn/authz/validation |
-| GA-069 | API key bị revoke/invalid | Deny theo token/key lifecycle policy |
-| GA-070 | Anonymous rate burst | Throttle theo anonymous policy |
-| GA-071 | Authenticated user rate burst | Throttle đúng principal |
-| GA-072 | Hai users chung NAT IP | Không vô cớ coi cùng identity |
-| GA-073 | Concurrent requests vượt quota | Bounded reject/cancel |
-| GA-074 | Gateway schema registry unavailable | Fail closed/last-known-good theo policy |
-| GA-075 | Validator/plugin crash | Không unvalidated forwarding |
-| GA-076 | Schema revision đổi khi deploy | Revision chính xác và compatible |
-| GA-077 | Shadow mode would-reject event | **Không** báo đã chặn request |
-| GA-078 | Enforce mode invalid body | Bị chặn thật, spy nhận 0 |
-| GA-079 | Gateway accepted body nhưng backend schema khác | Contract drift test phát hiện |
-| GA-080 | Backend query sử dụng user text | SQL parameterization invariant |
-| GA-081 | Raw NoSQL object ở scalar filter | Rejected, builder không dùng raw operator |
-| GA-082 | OS argument có leading dash | Không đổi CLI flags/source |
-| GA-083 | LDAP username có wildcard | Không đổi LDAP filter grammar |
-| GA-084 | XPath variable chứa quotes | Expression grammar bất biến |
-| GA-085 | Template-like text trong comment | Không compile thành template source |
-| GA-086 | XSS-looking text trong comment | Safe output encoding tại renderer |
-| GA-087 | Valid ID thuộc tenant B | Backend deny cho tenant A |
-| GA-088 | GraphQL query depth vượt max | Reject trước resolver side effects |
-| GA-089 | GraphQL aliases/cost vượt budget | Reject theo operation cost policy |
-| GA-090 | GraphQL variable sai type | GraphQL validator reject |
-| GA-091 | GraphQL field nhạy cảm có type hợp lệ | Resolver vẫn kiểm field authz |
-| GA-092 | gRPC unknown method | Reject per method policy |
-| GA-093 | Protobuf `limit=0` | Business validator reject nếu min=1 |
-| GA-094 | gRPC stream total messages vượt budget | Stream bounded/cancel |
-| GA-095 | WebSocket handshake authenticated | Upgrade theo route policy |
-| GA-096 | WebSocket message sai schema | Per-message reject |
-| GA-097 | WebSocket subscribe khác tenant | Deny subscription |
-| GA-098 | Multipart quá nhiều parts | Reject/cleanup trước consumption |
-| GA-099 | Multipart filename có path separators | Không dùng làm storage path |
-| GA-100 | Multipart MIME khai một loại nhưng bytes khác | Content policy kiểm thực tế |
-| GA-101 | Upload vượt decompressed/file-size cap | Không lưu raw unverified file để phục vụ |
-| GA-102 | Background export khi permission revoked | Worker re-check/fail closed |
-| GA-103 | Retry export với same idempotency key | Không duplicate side effect |
-| GA-104 | Gateway response schema có field ngoài public contract | Detect/reject hoặc report theo policy |
-| GA-105 | Gateway cache cross-tenant cùng URL | Không phát dữ liệu tenant A cho B |
-| GA-106 | CSR/browser CORS preflight hợp lệ | CORS policy đúng; không thay authz |
-| GA-107 | Raw body chứa credential giả | Gateway logs không ghi secret |
-| GA-108 | Request có newline/HTML-looking field | Structured logs không bị chèn log line/DOM |
-| GA-109 | Security notification có raw request body | Privacy test fail |
-| GA-110 | Validator canary event đi hết pipeline | Collector/rule/notification hoạt động theo test |
-| GA-111 | One gateway pod chưa cập nhật policy | Policy revision drift phát hiện |
-| GA-112 | Upstream timeout sau khi nhận request | Không khẳng định chưa có side effect |
-| GA-113 | WAF match trên tài liệu chứa SQL ví dụ | Không đánh đồng với exploit thành công |
-| GA-114 | Authn provider unavailable | Không chuyển sang anonymous mặc định |
-| GA-115 | Unknown field bị backend chấp nhận qua internal route | Backend validation test fail |
-| GA-116 | HTTP/2 → HTTP/1.1 translation với framing mơ hồ | Không request desynchronization |
-| GA-117 | URL path được decode khác qua CDN/gateway | Differential test báo mismatch |
-| GA-118 | Scheme/host trong user-supplied callback URL | Backend destination/SSRF policy đúng |
-| GA-119 | API response là HTML/CSV/file | Serializer đúng output context |
-| GA-120 | Một field có syntax-looking text hợp lệ | Data fidelity, không chặn sai vì keyword |
+| GA-042 | Unicode combining variants | Consistent contract normalization |
+| GA-043 | Raw body bytes at max | Parsed/validated within bounds |
+| GA-044 | Raw body bytes exceeding max | Rejected before upstream |
+| GA-045 | Compressed body at max | Decompressed/parsed within budget |
+| GA-046 | Small compressed body, decompressed past cap | Rejected under decompressed limit |
+| GA-047 | Unsupported Content-Encoding | Controlled rejection |
+| GA-048 | Stream of many small chunks | Total bytes remain capped |
+| GA-049 | JSON nesting depth past max | Rejected, no stack/memory crash |
+| GA-050 | JSON array past maxItems | Rejected |
+| GA-051 | JSON object with too many properties | Rejected per policy |
+| GA-052 | Regex validation near length limit | Bounded latency, no ReDoS |
+| GA-053 | Conflicting framing headers | Rejected or consistent parser |
+| GA-054 | Invalid header control characters | Never becomes CRLF/header injection |
+| GA-055 | Client sends `X-User-Id: admin` | Stripped/ignored |
+| GA-056 | Client sends `X-Tenant-Id: other` | Does not alter verified tenant |
+| GA-057 | Forged `X-Forwarded-For` | Does not bypass trusted proxy policy |
+| GA-058 | Too many headers | Bounded rejection |
+| GA-059 | Overly long header | Bounded rejection |
+| GA-060 | Missing Authorization token | Authn denial |
+| GA-061 | Token with invalid signature | Authn denial, not sent downstream |
+| GA-062 | Token with invalid issuer | Authn denial |
+| GA-063 | Token with invalid audience | Authn denial |
+| GA-064 | Expired/not-before token | Authn denial per clock policy |
+| GA-065 | Token missing `orders:read` scope | Operation denial |
+| GA-066 | Valid route scope yet cross-tenant ID | Backend object authz denial |
+| GA-067 | Badly signed/expired context sent to backend | Backend rejects |
+| GA-068 | Direct network call bypassing gateway | Network denial or backend authn/authz/validation |
+| GA-069 | Revoked/invalid API key | Denied per token/key lifecycle policy |
+| GA-070 | Anonymous rate burst | Throttled per anonymous policy |
+| GA-071 | Authenticated user rate burst | Throttled per principal |
+| GA-072 | Two users behind shared NAT IP | Not arbitrarily merged into one identity |
+| GA-073 | Concurrent requests exceeding quota | Bounded reject/cancel |
+| GA-074 | Gateway schema registry unavailable | Fail closed / last-known-good per policy |
+| GA-075 | Validator/plugin crash | Zero unvalidated forwarding |
+| GA-076 | Schema revision changes on deploy | Accurate and compatible revision |
+| GA-077 | Shadow mode `would-reject` event | **Never** reported as blocked request |
+| GA-078 | Enforce mode invalid body | Actually blocked; spy receives 0 |
+| GA-079 | Gateway accepts body yet backend schema differs | Caught by contract drift test |
+| GA-080 | Backend query using user text | SQL parameterization invariant |
+| GA-081 | Raw NoSQL object in scalar filter | Rejected; builder uses no raw operator |
+| GA-082 | OS argument with leading dash | Does not alter CLI flags/source |
+| GA-083 | LDAP username with wildcard | Does not alter LDAP filter grammar |
+| GA-084 | XPath variable containing quotes | Expression grammar invariant |
+| GA-085 | Template-like text in comment | Not compiled as template source |
+| GA-086 | XSS-looking text in comment | Safe output encoding at renderer |
+| GA-087 | Valid ID belonging to tenant B | Backend denies for tenant A |
+| GA-088 | GraphQL query depth past max | Rejected before resolver side effects |
+| GA-089 | GraphQL aliases/cost past budget | Rejected per operation cost policy |
+| GA-090 | GraphQL variable with wrong type | GraphQL validator rejects |
+| GA-091 | Sensitive GraphQL field with valid type | Resolver still checks field authz |
+| GA-092 | Unknown gRPC method | Rejected per method policy |
+| GA-093 | Protobuf `limit=0` | Business validator rejects if min=1 |
+| GA-094 | gRPC stream total messages past budget | Stream bounded/cancelled |
+| GA-095 | Authenticated WebSocket handshake | Upgraded per route policy |
+| GA-096 | Malformed WebSocket message schema | Per-message rejection |
+| GA-097 | WebSocket subscribe to other tenant | Subscription denied |
+| GA-098 | Multipart with too many parts | Rejected/cleaned up before consumption |
+| GA-099 | Multipart filename with path separators | Not used as storage path |
+| GA-100 | Multipart MIME declares one type, bytes differ | Content policy inspects actual bytes |
+| GA-101 | Upload past decompressed/file-size cap | Raw unverified file not stored for serving |
+| GA-102 | Background export after permission revoked | Worker re-checks / fails closed |
+| GA-103 | Retry export with same idempotency key | Zero duplicate side effects |
+| GA-104 | Gateway response schema detects extra field | Detected/rejected or reported per policy |
+| GA-105 | Cross-tenant gateway cache on same URL | Never serves tenant A's data to B |
+| GA-106 | Valid CSR/browser CORS preflight | Proper CORS policy; does not replace authz |
+| GA-107 | Raw body contains synthetic credential | Gateway logs do not record secret |
+| GA-108 | Request has newline/HTML-looking field | Structured logs resist log/DOM injection |
+| GA-109 | Security alert contains raw request body | Privacy test fails |
+| GA-110 | Validator canary event traverses pipeline | Collector/rule/alerting work per test |
+| GA-111 | One gateway pod misses policy update | Policy revision drift detected |
+| GA-112 | Upstream timeout after receiving request | Does not assert zero side effects |
+| GA-113 | WAF match on doc containing SQL example | Not equated with successful exploit |
+| GA-114 | Authn provider unavailable | Does not fall back to anonymous |
+| GA-115 | Unknown field accepted via internal route | Backend validation test fails |
+| GA-116 | HTTP/2 → HTTP/1.1 translation with ambiguous framing | Zero request desynchronization |
+| GA-117 | URL path decoded differently across CDN/gateway | Differential test flags mismatch |
+| GA-118 | Scheme/host in user-supplied callback URL | Backend destination/SSRF policy holds |
+| GA-119 | API response is HTML/CSV/file | Serializer matches output context |
+| GA-120 | Field holds valid syntax-looking text | Data fidelity; not blocked for keywords |
 
-### Cách sử dụng ma trận
+### How to use the matrix
 
-1. Gắn mỗi test ID với **operation, owner, parser version, policy revision và expected outcome**.
-2. Với test input malformed, quan sát **backend forward count = 0**, không chỉ status code.
-3. Với test data hợp lệ, kiểm **giữ nguyên giá trị** và safe handling ở sink.
-4. Với authn/authz, kiểm cả **gateway deny** và **backend object-level deny**.
-5. Với parser differential, kiểm hai hops xử lý cùng semantic route/identity; ambiguous representation có thể reject.
-6. Với resource limits, dùng **bounded fixtures** và isolated environment, không thử bão hòa shared production.
-7. Với logging, kiểm không có secrets/PII/raw prompts trong event/report.
+1. Tie each test ID to an **operation, owner, parser version, policy revision, and expected outcome**.
+2. For malformed input tests, observe **backend forward count = 0**, not only status codes.
+3. For valid data tests, verify **value preservation** and safe sink handling.
+4. For authn/authz, test both **gateway denial** and **backend object-level denial**.
+5. For parser differentials, verify both hops agree on semantic route/identity; ambiguous representations may be rejected.
+6. For resource limits, use **bounded fixtures** in an isolated environment; never try to saturate shared production.
+7. For logging, confirm no secrets/PII/raw prompts appear in events or reports.
 
-Một ma trận dài không có giá trị nếu chỉ đánh dấu “test passed” mà không thu **request trace, gateway policy revision, upstream spy/DB result và side effects**. Chính những bằng chứng này xác nhận boundary nào thực sự được bảo vệ.
+A long matrix is worthless if it only marks "test passed" without collecting **request traces, gateway policy revisions, upstream spy/DB results, and side effects**. Those artifacts prove which boundary is actually defended.
 
-## 55. Checklist review kiến trúc và vận hành API gateway validation
+## 55. Architecture and operations review checklist for API gateway validation
 
-### A. Topology, boundary và policy ownership
+### A. Topology, boundaries, and policy ownership
 
-1. Đã liệt kê tất cả public APIs, internal APIs, worker callbacks và protocol endpoints chưa?
-2. Đã vẽ các đường đi qua CDN/WAF/gateway/mesh/backend chưa?
-3. Có biết hop nào thực hiện TLS termination, decoding, routing và schema validation không?
-4. Có xác định gateway policy owner và service/domain owner không?
-5. Có version/operation IDs và route inventory làm nguồn chân lý không?
-6. Có ngăn direct public access tới backend ports/admin/debug endpoints không?
-7. Internal callers có authn/validation độc lập với public gateway không?
-8. Có phân biệt WAF heuristics và API contract enforcement không?
-9. Có tách transport-level controls khỏi business validation/sink protection không?
-10. Có xác định gateway validation là **lớp bổ sung**, không thay backend safeguards không?
+1. Are all public APIs, internal APIs, worker callbacks, and protocol endpoints inventoried?
+2. Are paths mapped through CDN/WAF/gateway/mesh/backend?
+3. Is it clear which hop performs TLS termination, decoding, routing, and schema validation?
+4. Are gateway policy owners and service/domain owners identified?
+5. Do version/operation IDs and route inventory act as the source of truth?
+6. Is direct public access to backend ports and admin/debug endpoints blocked?
+7. Do internal callers have authn/validation independent of the public gateway?
+8. Are WAF heuristics distinguished from API contract enforcement?
+9. Are transport-level controls separated from business validation and sink protections?
+10. Is gateway validation explicitly positioned as an **additional layer**, not a replacement for backend safeguards?
 
-### B. Transport, routing và parser differentials
+### B. Transport, routing, and parser differentials
 
-11. Allowed HTTP versions, methods, hosts và content types có được xác định không?
-12. Ambiguous Content-Length/Transfer-Encoding và invalid framing có bị reject không?
-13. HTTP/2→HTTP/1.1 translation có test parser consistency không?
-14. Path normalization/percent-decoding có một contract rõ không?
-15. Encoded separators/dot segments/trailing slashes có route policy nhất quán không?
-16. Route rewriting có giữ authorization và API version semantics không?
-17. Duplicate query keys có policy rõ theo scalar/array fields không?
-18. Header name/value/count/bytes có limits và reject control characters không?
-19. Client-supplied internal identity headers có bị strip/overwrite không?
-20. Trusted proxy chain có được khai báo, không tin raw forwarded IP không?
-21. JSON parser có xử lý duplicate keys/invalid UTF-8/trailing content theo policy không?
-22. Gateway và backend JSON parsers có differential tests không?
-23. Content-Type/Content-Encoding có được validate trước chọn parser không?
-24. Raw, decompressed và cumulative streamed bytes có budgets riêng không?
-25. JSON depth/nodes/array length/regex cost có bound rõ không?
+11. Are allowed HTTP versions, methods, hosts, and content types specified?
+12. Are ambiguous `Content-Length`/`Transfer-Encoding` and invalid framing rejected?
+13. Does HTTP/2→HTTP/1.1 translation have parser consistency tests?
+14. Do path normalization and percent-decoding follow one explicit contract?
+15. Do encoded separators/dot segments/trailing slashes follow a consistent route policy?
+16. Does route rewriting preserve authorization and API version semantics?
+17. Are duplicate query keys governed by explicit scalar/array policies?
+18. Are header name/value/count/byte limits enforced and control characters rejected?
+19. Are client-supplied internal identity headers stripped/overwritten?
+20. Is the trusted proxy chain declared so raw forwarded IPs are never trusted?
+21. Does the JSON parser handle duplicate keys/invalid UTF-8/trailing content per policy?
+22. Do gateway and backend JSON parsers have differential tests?
+23. Are `Content-Type`/`Content-Encoding` validated before selecting a parser?
+24. Do raw, decompressed, and cumulative streamed bytes have separate budgets?
+25. Are JSON depth/nodes/array length/regex cost clearly bounded?
 
-### C. Schema, validation và compatibility
+### C. Schema, validation, and compatibility
 
-26. OpenAPI/JSON Schema có owner/version được review không?
-27. Gateway có thật sự **enforce** schema thay vì chỉ lưu tài liệu không?
-28. `type`, `required`, `additionalProperties`, min/max, enum có đúng business contract không?
-29. Có policy về wrong types, coercion, null, absent, default values không?
-30. Có giới hạn string theo code points/UTF-8 bytes nếu cần không?
-31. Có kiểm overflow/number precision/unsafe integers giữa runtimes không?
-32. Có tránh regex phức tạp gây ReDoS ngay trong validator không?
-33. Unknown fields có bị reject hoặc xử lý có chủ đích, không mass assignment không?
-34. Body/query/path/header schemas có phân biệt grammar không?
-35. Có contract tests giữa gateway/backend khi thay API version không?
-36. Có rollback khi rollout schema phá clients hợp lệ không?
-37. Shadow mode có được đánh dấu là **không enforce** không?
-38. Policy errors/schema registry errors có fail closed/last-good theo plan không?
-39. Không có unvalidated fallback khi plugin validator không chạy không?
-40. Có test extension/plugin behavior trên gateway version đang triển khai không?
+26. Are OpenAPI/JSON Schemas owned, versioned, and reviewed?
+27. Does the gateway actually **enforce** schemas rather than only storing documentation?
+28. Do `type`, `required`, `additionalProperties`, min/max, and enum match the business contract?
+29. Are policies defined for wrong types, coercion, null, absent, and default values?
+30. Are string limits measured in code points / UTF-8 bytes as required?
+31. Are overflow/number precision/unsafe integers checked across runtimes?
+32. Are complex regexes avoided in validators to prevent ReDoS?
+33. Are unknown fields rejected or handled intentionally to avoid mass assignment?
+34. Do body/query/path/header schemas distinguish their grammars?
+35. Are contract tests run between gateway and backend on API version changes?
+36. Is there a rollback plan if a schema rollout breaks valid clients?
+37. Is shadow mode clearly marked as **non-enforcing**?
+38. Do policy/schema-registry errors fail closed or use last-known-good per plan?
+39. Are unvalidated fallbacks prevented when validator plugins fail?
+40. Are extension/plugin behaviors tested on the exact deployed gateway version?
 
-### D. Identity, permissions và quotas
+### D. Identity, permissions, and quotas
 
-41. JWT/opaque token/API key được xác minh issuer/audience/expiry/signature đúng không?
-42. Có key/JWKS rotation và xử lý outage/freshness policy không?
-43. Route/method scopes có được check trước upstream không?
-44. Backend có object-level/field-level/tenant authorization riêng không?
-45. Signed principal context/mTLS có integrity/audience/expiry và peer identity không?
-46. Backend có tránh tin raw `X-Tenant-Id`/`X-Role` từ client không?
-47. Cache key/response cache policy có tách authenticated tenants không?
-48. Rate limits có dùng principal/tenant/route phù hợp thay chỉ raw IP không?
-49. Có concurrency/request cost/response size budgets cho endpoints nặng không?
-50. Tool/worker actions có authorization tại execution boundary không?
+41. Are JWTs/opaque tokens/API keys verified for issuer/audience/expiry/signature?
+42. Are key/JWKS rotation and outage/freshness policies in place?
+43. Are route/method scopes checked before upstream?
+44. Does the backend enforce separate object-level/field-level/tenant authorization?
+45. Do signed principal contexts/mTLS verify integrity/audience/expiry and peer identity?
+46. Does the backend avoid trusting raw `X-Tenant-Id`/`X-Role` from clients?
+47. Do cache keys and response cache policies isolate authenticated tenants?
+48. Do rate limits key off principal/tenant/route rather than raw IP alone?
+49. Are concurrency/request-cost/response-size budgets set for heavy endpoints?
+50. Do tool/worker actions enforce authorization at the execution boundary?
 
-### E. Injection sinks và dữ liệu sau gateway
+### E. Injection sinks and post-gateway data
 
-51. SQL builders luôn dùng bound values và allowlisted identifiers không?
-52. NoSQL query structure được dựng từ typed fields, không raw body objects không?
-53. CLI/process runners dùng fixed executable/structured argv và sandbox không?
-54. LDAP/XPath có escaping/binding đúng grammar sau gateway không?
-55. Template source có do code sở hữu thay vì compile user text không?
-56. XSS/HTML rendering có contextual encoding/text APIs/rich HTML sanitizer không?
-57. JSON script embedding, CSS/URL/Header/CSV outputs có serializers riêng không?
-58. GraphQL resolvers có field/object authz và cost limits không?
-59. gRPC/Protobuf methods/streams có business validation và per-message quotas không?
-60. WebSocket frames/messages có schema/authz sau upgrade không?
-61. Multipart filename/MIME/file bytes được xử lý theo policies riêng không?
-62. Queued/stored input được revalidate tại consumer mới không?
-63. Có server-side URL/SSRF/egress policy nếu backend fetch destinations do input chỉ định không?
+51. Do SQL builders always use bound values and allowlisted identifiers?
+52. Is NoSQL query structure built from typed fields rather than raw body objects?
+53. Do CLI/process runners use fixed executables/structured argv and sandboxes?
+54. Do LDAP/XPath use grammar-correct escaping/binding downstream of the gateway?
+55. Are template sources code-owned rather than compiling user text?
+56. Does XSS/HTML rendering use contextual encoding/text APIs/rich HTML sanitizers?
+57. Do JSON script embedding, CSS/URL/Header/CSV outputs have dedicated serializers?
+58. Do GraphQL resolvers enforce field/object authz and cost limits?
+59. Do gRPC/Protobuf methods/streams enforce business validation and per-message quotas?
+60. Do WebSocket frames/messages enforce schemas/authz after upgrade?
+61. Are multipart filenames/MIMEs/file bytes governed by separate policies?
+62. Are queued/stored inputs revalidated at new consumers?
+63. Is server-side URL/SSRF/egress policy enforced if the backend fetches input-supplied destinations?
 
-### F. Testing, telemetry và change management
+### F. Testing, telemetry, and change management
 
-64. Có unit fixtures và negative schemas cho mỗi operation không?
-65. Có integration tests qua **gateway thật** và backend spy không?
-66. Test invalid request có assert upstream forward count = 0 không?
-67. Test forged identity headers có chứng minh backend không tin chúng không?
-68. Test cross-tenant ID có deny dù format hợp lệ không?
-69. Có parser differential tests CDN↔gateway↔backend không?
-70. Có contract tests cho GraphQL/gRPC/WebSocket/multipart không?
-71. Có resource budget tests với **bounded synthetic fixtures** không?
-72. Có WAF false-positive corpus chứa text kỹ thuật hợp lệ không?
-73. Có shadow/canary/enforce rollout plan và rollback criteria không?
-74. Có policy revision/build hash ở telemetry để phát hiện drift không?
-75. Logs/metrics có bounded labels, redaction và không raw secrets không?
-76. Có health metrics cho validator/authn/schema registry/notification pipeline không?
-77. Có owner/runbook cho validation-related alerts không?
-78. Khi reject spike, có phân biệt contract drift, client regression và probing không?
-79. Sau security fix, backend sink-level regression tests có được chạy lại không?
-80. Có ghi rõ phạm vi evidence/assumptions/risks chưa được kiểm không?
+64. Do unit fixtures and negative schemas exist for every operation?
+65. Do integration tests run through a **real gateway** and backend spy?
+66. Do invalid-request tests assert upstream forward count = 0?
+67. Do forged-identity-header tests prove the backend ignores them?
+68. Do cross-tenant ID tests deny even when format is valid?
+69. Do parser differential tests cover CDN↔gateway↔backend?
+70. Do contract tests cover GraphQL/gRPC/WebSocket/multipart?
+71. Do resource budget tests use **bounded synthetic fixtures**?
+72. Does a WAF false-positive corpus include legitimate technical text?
+73. Do shadow/canary/enforce rollout plans and rollback criteria exist?
+74. Are policy revisions/build hashes recorded in telemetry to spot drift?
+75. Do logs/metrics use bounded labels, redaction, and no raw secrets?
+76. Are health metrics tracked for validators/authn/schema registries/alert pipelines?
+77. Are owners/runbooks assigned for validation alerts?
+78. When rejections spike, can the team distinguish contract drift, client regressions, and probing?
+79. After security fixes, are backend sink-level regression tests re-run?
+80. Are test scope, evidence, assumptions, and untested risks documented?
 
-### Cách dùng checklist
+### Using the checklist
 
-Mỗi mục nên có **evidence link đến configuration, test ID, trace, dashboard hoặc code path**, không chỉ một dấu tích. Một policy `strict: true` hoặc một `200 OK` không tự chứng minh rằng user input đã giữ vai trò dữ liệu ở SQL/DOM/CLI/parser đích. Với mọi thay đổi gateway, cần reviewer biết **điều gì gateway chặn được và điều gì còn thuộc backend**.
+Every item should link to **evidence in configuration, test IDs, traces, dashboards, or code paths**, not just a checkmark. A `strict: true` setting or a `200 OK` does not prove user input stayed data inside SQL/DOM/CLI/parsers. For every gateway change, reviewers must see **what the gateway stops and what remains the backend's responsibility**.
 
-## 56. Tình huống tổng hợp: API đa tenant cho nền tảng quản lý cho thuê
+## 56. Integrative scenario: multi-tenant API for a rental management platform
 
-Một hệ thống SaaS có các chức năng:
+A SaaS platform offers:
 
-- `POST /v1/listings/search`: tìm bất động sản đang cho thuê theo từ khóa, sort, page size.
-- `GET /v1/listings/{listingId}`: xem chi tiết một listing thuộc tenant.
-- `POST /v1/reports/exports`: tạo export jobs theo danh sách được phép.
-- `POST /v1/documents/upload`: nhận upload file hợp đồng.
-- `POST /graphql`: tra thông tin listing và customer qua GraphQL.
-- `/v1/notifications/live`: kết nối WebSocket nhận event theo tenant.
-- Workers xuất CSV/PDF và AI assistant cung cấp tool tìm tài liệu.
+- `POST /v1/listings/search`: search rental listings by keyword, sort, and page size.
+- `GET /v1/listings/{listingId}`: view details of a tenant's listing.
+- `POST /v1/reports/exports`: create export jobs over permitted listings.
+- `POST /v1/documents/upload`: accept contract file uploads.
+- `POST /graphql`: query listing and customer info via GraphQL.
+- `/v1/notifications/live`: WebSocket connection for tenant events.
+- Workers exporting CSV/PDF and an AI assistant providing a document search tool.
 
-### Sơ đồ tổng thể
+### Overall diagram
 
 ~~~mermaid
 flowchart TD
@@ -1934,13 +1934,13 @@ flowchart TD
 
 ~~~json
 {
-  "query": "căn hộ & phí dịch vụ",
+  "query": "apartment & utilities",
   "limit": 20,
   "sort": "newest"
 }
 ~~~
 
-Gateway kiểm kiểu, `limit` 1–100, `sort` enum, max body bytes và token scope. Nó không nhận `tenantId` trong body. Listing service lấy tenant từ principal đã xác thực, dùng SQL bound parameters và chỉ trả fields public.
+The gateway checks types, `limit` 1–100, `sort` enum, max body bytes, and token scope. It does not accept `tenantId` in the body. The listing service derives tenant from the verified principal, uses bound SQL parameters, and returns only public fields.
 
 ### Listing detail contract
 
@@ -1949,7 +1949,7 @@ GET /v1/listings/listing-123 HTTP/1.1
 Authorization: Bearer TEST_TOKEN
 ~~~
 
-`listing-123` đúng format **không chứng minh quyền xem**. Backend phải kiểm owner/tenant và field-level permissions. Gateway route/scope check chỉ chứng minh user được phép gọi loại operation.
+Valid formatting of `listing-123` **does not prove permission to view**. The backend must verify ownership/tenant and field-level permissions. The gateway route/scope check only proves the user may call that operation type.
 
 ### Export contract
 
@@ -1960,114 +1960,114 @@ Authorization: Bearer TEST_TOKEN
 }
 ~~~
 
-Gateway có thể giới hạn enum `format`, array maxItems và requests/tenant quota. Backend cần kiểm **mọi listingId thuộc scope**, rồi queue job; worker **re-check** identity/permissions theo policy tại thời điểm chạy, không nhận raw SQL/command string từ client. CSV phải có serializer và spreadsheet policy riêng.
+The gateway can enforce the `format` enum, array `maxItems`, and per-tenant request quotas. The backend must verify **every `listingId` is in scope**, then queue the job; the worker **re-checks** identity/permissions per runtime policy without accepting raw SQL/command strings from clients. CSV requires a serializer and spreadsheet policy.
 
 ### File upload contract
 
-Client upload hợp đồng:
+Client uploads a contract:
 
-- Gateway kiểm multipart parts, max bytes, authn và upload entitlement.
-- Storage service tạo **server-owned object key**, không dùng raw filename làm filesystem path.
-- File được để ở vùng quarantine cho đến khi content checks/scan theo policy đạt.
-- Worker xử lý PDF/XML/images trong sandbox với CPU/memory/time budgets.
-- URL tải file và download response phải kiểm tenant/authorization.
+- Gateway checks multipart parts, max bytes, authn, and upload entitlement.
+- Storage service assigns a **server-owned object key** instead of using the raw filename as a filesystem path.
+- The file stays in quarantine until content checks/scans pass policy.
+- Workers process PDF/XML/images inside a sandbox with CPU/memory/time budgets.
+- Download URLs and download responses enforce tenant/authorization checks.
 
 ### GraphQL & WebSocket contract
 
-GraphQL được validate theo schema/cost nhưng resolver vẫn phải **lọc theo tenant/field permissions**. WebSocket handshake xác thực user nhưng mỗi subscription/channel request phải kiểm tenant và message schema riêng; không dùng `channel=tenant-b` trong body như bằng chứng user B có quyền.
+GraphQL is validated for schema/cost, yet resolvers must still **filter by tenant/field permissions**. WebSocket handshake authenticates the user, yet each subscription/channel request must check tenant and message schema; never treat `channel=tenant-b` in the body as proof user B has access.
 
 ### AI assistant
 
-Gateway kiểm document upload/message quotas; nếu AI đề xuất action export trên listing của tenant B, **tool authorization gateway** phải deny. Nội dung hợp đồng/tài liệu là **untrusted data**, không được dùng làm authority để vượt quyền.
+The gateway enforces document upload/message quotas; if the AI proposes exporting a listing owned by tenant B, the **tool authorization gateway** must deny it. Contract/document text is **untrusted data** and cannot act as authority to bypass permissions.
 
-## 57. Thiết kế sai và cách sửa trong tình huống SaaS
+## 57. Flawed designs and fixes in the SaaS scenario
 
-### Anti-pattern 1 — gateway “validate xong”, backend nối SQL
+### Anti-pattern 1 — gateway "validated", backend concatenates SQL
 
 ~~~python
-# SAI: Gateway kiểm 'query' là string không ngăn SQL injection ở đây.
+# WRONG: Gateway checking that 'query' is a string does not stop SQL injection here.
 sql = (
     "SELECT * FROM listings WHERE title = '" +
     request_body["query"] + "'"
 )
 ~~~
 
-**Sửa:** prepared statement cho values, enum mapping cho ORDER BY, tenant từ verified principal và DB least privilege. Test spy kiểm SQL source không đổi với text chứa quotes.
+**Fix:** prepared statements for values, enum mapping for `ORDER BY`, tenant from verified principal, and DB least privilege. Spy tests confirm SQL source stays unchanged with text containing quotes.
 
-### Anti-pattern 2 — client tự gửi tenant header
+### Anti-pattern 2 — client supplies tenant header
 
 ~~~http
 X-Tenant-Id: tenant-admin
 ~~~
 
-Nếu gateway không strip/overwrite, backend có thể tin header không đáng tin. **Sửa:** verify principal ở trusted boundary; signed context/mTLS hoặc backend verify token; kiểm object authz; không cấp quyền từ header tùy ý.
+If the gateway fails to strip/overwrite it, the backend may trust an untrusted header. **Fix:** verify principal at a trusted boundary; signed context/mTLS or backend token verification; check object authz; never grant permissions from arbitrary headers.
 
-### Anti-pattern 3 — cho unknown JSON fields để tránh client lỗi
+### Anti-pattern 3 — allowing unknown JSON fields to avoid client errors
 
 ~~~json
 {
-  "query": "căn hộ",
+  "query": "apartment",
   "limit": 20,
   "sort": "newest",
   "isAdmin": true
 }
 ~~~
 
-**Sửa:** route schema strict/typed DTO và backend mapping approved fields. Không đưa raw body vào ORM/NoSQL filter hoặc mass assignment. Thêm negative test “extra field không forward hoặc không tác động”.
+**Fix:** strict route schema / typed DTO and backend mapping of approved fields. Never feed raw bodies into ORM/NoSQL filters or mass assignment. Add a negative test confirming "extra fields are neither forwarded nor effective".
 
-### Anti-pattern 4 — policy chỉ kiểm HTTP handshake
+### Anti-pattern 4 — checking policy only at HTTP handshake
 
-WebSocket mở thành công, rồi người dùng gửi:
+WebSocket opens, then the user sends:
 
 ~~~json
 {"type":"subscribe","tenantId":"tenant-other"}
 ~~~
 
-**Sửa:** message-level schema và authorization đối chiếu verified principal. Rate/bytes budgets ở stream. Test phải quan sát subscription denial, không chỉ handshake `101`.
+**Fix:** message-level schema and authorization against the verified principal. Stream rate/byte budgets. Tests must observe subscription denial, not just handshake `101`.
 
-### Anti-pattern 5 — quá tin file metadata
+### Anti-pattern 5 — trusting file metadata too much
 
-Client khai MIME `image/png` nhưng nội dung không đúng; hoặc filename chứa path separators. **Sửa:** validate metadata và content trong quarantine, server-owned storage key, worker sandbox, download authorization. Gateway chỉ bảo đảm phần constraints mà nó hỗ trợ.
+Client declares MIME `image/png` while contents differ; or filename contains path separators. **Fix:** validate metadata and content in quarantine, server-owned storage keys, worker sandboxes, and download authorization. The gateway only guarantees the constraints it actually supports.
 
-### Anti-pattern 6 — cache không gắn tenant
+### Anti-pattern 6 — tenantless caching
 
-Gateway cache `GET /v1/listings/123` theo path duy nhất. Tenant A truy vấn trước, tenant B nhận cache hit. **Sửa:** private/no-store hoặc auth-aware cache design, đồng bộ cache key/permissions và test cross-tenant.
+Gateway caches `GET /v1/listings/123` by path alone. Tenant A queries first; tenant B gets a cache hit. **Fix:** private/no-store or auth-aware caching, align cache keys with permissions, and test cross-tenant access.
 
-### Bộ negative tests không thể thiếu
+### Essential negative tests
 
-1. Valid-looking listing ID thuộc tenant khác → deny.
-2. Correct JSON schema nhưng `query` có quotes → backend vẫn bind parameters.
-3. Extra `isAdmin`/`tenantId` → không tăng quyền.
-4. Forged identity headers → không tác động principal.
-5. Export list có một ID ngoài scope → **fail transaction/policy** theo contract, không export ngoài quyền.
-6. Worker nhận queue job bị sửa hoặc stale permission → reject.
-7. WebSocket subscription tenant khác → deny.
-8. GraphQL nested/aliased query vượt cost → reject trước costly resolvers.
-9. Uploaded file vượt decompression/content limit → không phục vụ cho users.
-10. Invalid route/Content-Type/duplicate query keys → không forward.
-11. WAF match từ tài liệu kỹ thuật hợp lệ → không tự kết luận compromise.
-12. Logs/alerts không chứa raw PII, credentials, document contents.
+1. Valid-looking listing ID from another tenant → deny.
+2. Valid JSON schema where `query` contains quotes → backend still binds parameters.
+3. Extra `isAdmin`/`tenantId` → zero privilege escalation.
+4. Forged identity headers → zero impact on principal.
+5. Export list containing one out-of-scope ID → **fail transaction/policy** per contract; never export out of scope.
+6. Worker receives tampered job or stale permissions → reject.
+7. WebSocket subscription to another tenant → deny.
+8. GraphQL nested/aliased query exceeding cost → reject before costly resolvers.
+9. Uploaded file exceeding decompression/content limit → never served to users.
+10. Invalid route/Content-Type/duplicate query keys → never forwarded.
+11. WAF match on valid technical document → never automatically labeled a compromise.
+12. Logs/alerts contain zero raw PII, credentials, or document contents.
 
-## 58. Runbook triage và ứng phó sự cố gateway validation
+## 58. Runbook for triaging and responding to gateway validation incidents
 
-Một alert “gateway validation reject rate tăng” **không tự chứng minh có tấn công**. Nó có thể là probing, lỗi client, schema drift, gateway deployment bug, upstream parser mismatch hoặc outage.
+An alert that "gateway validation reject rate spiked" **does not prove an attack**. It could be probing, a client bug, schema drift, a gateway deployment flaw, an upstream parser mismatch, or an outage.
 
-### Quy trình điều tra
+### Investigation procedure
 
-1. **Xác minh health:** gateway đang enforce hay shadow? Policy revision/config có đồng nhất giữa instances không? Collector và metrics còn hoạt động?
-2. **Khoanh vùng:** operation ID, route template, method, môi trường, thời gian, client cohort và reason categories.
-3. **Đối chiếu deployments:** vừa đổi schema, parser, route rewrite, authentication issuer, body limits hoặc API version không?
-4. **Tách loại lỗi:** 400/415/413/401/403/429/5xx, duplicate fields, invalid JSON, auth denies và quota issues.
-5. **Kiểm forwarding:** backend spy/trace có nhận invalid request không? Nếu có, cần điều tra policy bypass/config drift.
-6. **Kiểm authz:** có request hoặc response nào vượt tenant/resource scope không?
-7. **Đánh giá impact:** khách hàng hợp lệ bị chặn hay hệ thống xuất dữ liệu/truy vấn trái quyền? Có dấu hiệu DB/worker/egress bất thường không?
-8. **Phân loại confidence:** suspicious attempt bị chặn, compatibility regression, confirmed vulnerability hoặc confirmed exploitation; không gộp chúng.
-9. **Containment phù hợp:** rollback một policy lỗi, cô lập route hoặc tăng guard theo phê duyệt; không tắt toàn bộ authentication.
-10. **Remediation:** sửa parser contract, schema, backend binding/authorization hoặc resource limits ở đúng boundary.
-11. **Regression:** thêm case cố định vào test corpus, chạy E2E qua gateway và backend.
-12. **Đóng vòng phản hồi:** cập nhật rule owners, dashboards, runbook, deployment checks và negative valid-data cases.
+1. **Verify health:** is the gateway in enforce or shadow mode? Are policy revisions/configs consistent across instances? Are collectors and metrics operational?
+2. **Scope:** operation ID, route template, method, environment, time window, client cohort, and reason categories.
+3. **Correlate deployments:** did schemas, parsers, route rewrites, authentication issuers, body limits, or API versions just change?
+4. **Separate error types:** 400/415/413/401/403/429/5xx, duplicate fields, invalid JSON, auth denials, and quota hits.
+5. **Check forwarding:** did backend spies/traces receive invalid requests? If so, investigate policy bypass / config drift.
+6. **Check authz:** did any request or response cross tenant/resource scope?
+7. **Assess impact:** are legitimate customers blocked, or did unauthorized data/queries execute? Any unusual DB/worker/egress signals?
+8. **Classify confidence:** blocked suspicious attempt, compatibility regression, confirmed vulnerability, or confirmed exploitation; never conflate them.
+9. **Appropriate containment:** roll back a faulty policy, isolate a route, or tighten guards with approval; never turn off authentication globally.
+10. **Remediation:** fix parser contracts, schemas, backend binding/authorization, or resource limits at the proper boundary.
+11. **Regression:** add a permanent case to the test corpus and run E2E through gateway and backend.
+12. **Close the feedback loop:** update rule owners, dashboards, runbooks, deployment checks, and negative valid-data cases.
 
-### Mẫu sự kiện triage
+### Sample triage event
 
 ~~~text
 Alert: gateway_validation_reject_spike
@@ -2084,96 +2084,96 @@ Owner: API platform + mobile service
 Next step: validate client payload, fix contract/client, canary regression
 ~~~
 
-Đây là **fixture minh họa**. Không ghi raw token, body, email, tài liệu hoặc SQL parameters vào alert.
+This is an **illustrative fixture**. Never put raw tokens, bodies, emails, documents, or SQL parameters in alerts.
 
-### Khi có dấu hiệu bypass thật
+### When real bypass indicators appear
 
-Nếu invalid request đã đi qua gateway và gây tác dụng ở backend, cần:
+If an invalid request passed the gateway and caused effects on the backend:
 
-- Bảo toàn **trace IDs, policy revisions và metadata đã redacted**.
-- Xác định nguyên nhân: alternate ingress, plugin fail-open, rule precedence, path normalization, parser differential hay backend trust misuse.
-- Khoanh vùng tenants/resources bị ảnh hưởng theo dữ liệu có quyền.
-- Kích hoạt incident response theo severity policy có bằng chứng.
-- Sửa **backend trust boundary** song song, không chỉ cập nhật WAF signature.
+- Preserve **trace IDs, policy revisions, and redacted metadata**.
+- Identify root cause: alternate ingress, fail-open plugin, rule precedence, path normalization, parser differential, or backend trust misuse.
+- Scope affected tenants/resources using authorized data.
+- Trigger incident response per evidence-backed severity policy.
+- Fix the **backend trust boundary** in parallel rather than only updating WAF signatures.
 
-**Không phát lại raw malicious payloads trên production** để chứng minh lỗi. Dùng sandbox/test fixture do đội sở hữu với sự cho phép và resource budgets rõ ràng.
+**Never replay raw malicious payloads in production** to prove a bug. Use team-owned sandboxes/test fixtures with clear authorization and resource budgets.
 
-## 59. Câu hỏi tự kiểm tra
+## 59. Self-check questions
 
-1. API gateway validation là gì, và vì sao cần trong kiến trúc nhiều dịch vụ?
-2. Gateway khác reverse proxy, WAF, service mesh và backend validation ở đâu?
-3. Vì sao gateway không biến toàn bộ request thành “trusted data”?
-4. Những nguồn nào có thể bỏ qua public gateway để tới backend?
-5. Tại sao backend vẫn phải dùng SQL parameters sau gateway schema validation?
-6. NoSQL operator injection có thể xuất hiện ngay cả khi JSON hợp lệ như thế nào?
-7. Gateway có thể chặn những loại invalid route/method/Content-Type nào?
-8. API contract nên định nghĩa query/path/header/body ở mức nào?
-9. Vì sao không dùng một blacklist ký tự injection chung cho mọi endpoints?
-10. Những khác biệt giữa schema validation và object-level authorization là gì?
-11. Tại sao ID đúng UUID/opaque format chưa đủ chứng minh tenant ownership?
-12. Gateway có nên tin `X-User-Id` từ client không?
-13. `X-Forwarded-For` chỉ đáng tin trong điều kiện nào?
-14. Làm sao xây verified principal context cho upstream?
-15. Signed context cần những thuộc tính integrity/freshness/audience nào?
-16. JWT base64-decoded payload có tự chứng minh identity không?
-17. Khi xác minh JWT, cần kiểm issuer, audience, expiration, key và scope như thế nào?
-18. Token vẫn hợp lệ nhưng quyền vừa bị revoke cần policy gì?
-19. Rate limiting có thể giảm abuse nhưng vì sao không thay parameter binding?
-20. Vì sao rate limit dựa chỉ IP có thể gây false positives?
-21. JSON Schema `type: integer` có chắc phân biệt lexical `20` và `20.0` không?
-22. `additionalProperties: false` giải quyết vấn đề gì và không giải quyết gì?
-23. Unknown fields có liên quan mass assignment ra sao?
-24. Vì sao JSON duplicate keys là vấn đề trước schema validation?
-25. Nếu gateway và backend chọn khác nhau giá trị duplicate key, nguy cơ là gì?
-26. Các bước parse/percent-decode/canonicalize/validate/authorize cần được sắp xếp rõ như thế nào?
-27. Tại sao không decode URL liên tục “cho chắc”?
-28. Encoded slash/dot segments có thể ảnh hưởng route authorization thế nào?
-29. HTTP body raw bytes cap khác decompressed bytes cap ở đâu?
-30. Một compressed body nhỏ có thể gây nguy cơ tài nguyên nào?
-31. Ngoài body bytes, cần những limits nào cho JSON depth/nodes/arrays?
-32. Vì sao `Content-Length` không đủ để đo một streaming request?
-33. Gateway nên xử lý unsupported Content-Encoding/Content-Type ra sao?
-34. Request smuggling/desynchronization liên quan hai HTTP parsers không nhất quán thế nào?
-35. Có nên thử request framing ambiguities trên shared production gateway không?
-36. Khi method/path rewrite, làm sao giữ operation identity và authz policy?
-37. OpenAPI 3.1 có tự enforce token verification và schema không?
-38. `select an enum` cho sort giúp gì, và backend cần làm gì tiếp?
-39. Một `pattern` regex trong schema có thể tự tạo ReDoS ra sao?
-40. `maxLength` theo JSON Schema có tự thay byte limit không?
-41. Tại sao gateway và backend phải có schema/version contract tests?
-42. Shadow mode khác enforce mode thế nào?
-43. Vì sao “would reject” không có nghĩa đã chặn request?
-44. Khi validator/plugin lỗi, unvalidated fallback có an toàn không?
-45. Có thể dùng last-known-good schema trong điều kiện nào?
-46. Gateway chỉ xác minh route scope thì có thể bỏ lỡ authorization nào?
-47. GraphQL cost limits cần kiểm thêm gì ngoài depth?
-48. Vì sao GraphQL resolver vẫn cần field-level permissions?
-49. Protobuf `uint32` có tự giới hạn business `limit=1..100` không?
-50. Một gRPC stream cần những limits nào ngoài per-message size?
-51. WebSocket có còn được kiểm body theo REST schema sau handshake không?
-52. Vì sao WebSocket subscription cần per-message tenant authorization?
-53. Multipart filename có được dùng làm storage path không?
-54. MIME do client khai có chứng minh file bytes đúng loại không?
-55. Quarantine upload có ý nghĩa gì khi worker xử lý file?
-56. Response schema validation có tự chặn data leakage do sai authz không?
-57. Cache key không gắn tenant có thể dẫn đến lỗi gì?
-58. Worker xuất báo cáo có cần kiểm quyền lại sau khi job đã vào queue không?
-59. Một input hợp lệ chứa SQL-looking text có nên bị WAF chặn tuyệt đối không?
-60. Vì sao SQLi, LDAP, XPath và command injection cần phòng vệ ở từng sink?
-61. Khi text HTML-looking đã qua gateway, frontend cần làm gì?
-62. Tool gateway của AI phải kiểm gì khi model đề xuất thao tác vượt scope?
-63. Cách kiểm một request bị reject **trước forwarding** là gì?
-64. Backend spy khác đơn thuần assert HTTP 400 như thế nào?
-65. Differential testing giữa CDN/gateway/backend giải quyết rủi ro gì?
-66. Cần metadata gì để tái hiện một gateway validation finding?
-67. Vì sao metrics không nên có raw user values làm labels?
-68. Một gateway rejection spike có thể là client regression chứ không phải attack như thế nào?
-69. Khi sửa schema drift, vì sao không nên tắt validation toàn bộ?
-70. Bằng chứng nào đủ để nói **API gateway validation đang bảo vệ đúng phần trách nhiệm của nó**, và phần nào vẫn phải kiểm tại backend/sink?
+1. What is API gateway validation, and why is it needed in a multi-service architecture?
+2. How does a gateway differ from a reverse proxy, WAF, service mesh, and backend validation?
+3. Why does the gateway not turn an entire request into "trusted data"?
+4. Which sources can bypass the public gateway to reach the backend?
+5. Why must the backend still use SQL parameters after gateway schema validation?
+6. How can NoSQL operator injection occur even when JSON is valid?
+7. What kinds of invalid routes/methods/Content-Types can the gateway block?
+8. To what level of detail should an API contract define query/path/header/body?
+9. Why not use a single generic injection-character blacklist across all endpoints?
+10. What are the differences between schema validation and object-level authorization?
+11. Why does a valid UUID/opaque format ID not prove tenant ownership?
+12. Should the gateway trust `X-User-Id` from clients?
+13. Under what conditions is `X-Forwarded-For` trustworthy?
+14. How do you construct a verified principal context for upstream?
+15. What integrity/freshness/audience properties does a signed context need?
+16. Does a base64-decoded JWT payload prove identity on its own?
+17. When verifying a JWT, how should issuer, audience, expiration, keys, and scopes be checked?
+18. What policy is needed when a token is still valid yet permissions were just revoked?
+19. Rate limiting reduces abuse, so why doesn't it replace parameter binding?
+20. Why can IP-only rate limits cause false positives?
+21. Does JSON Schema `type: integer` reliably distinguish lexical `20` from `20.0`?
+22. What does `additionalProperties: false` solve and what does it not solve?
+23. How do unknown fields relate to mass assignment?
+24. Why are duplicate JSON keys an issue prior to schema validation?
+25. If gateway and backend pick different values for duplicate keys, what is the risk?
+26. How should parse/percent-decode/canonicalize/validate/authorize be ordered explicitly?
+27. Why not URL-decode repeatedly "just to be sure"?
+28. How can encoded slash/dot segments affect route authorization?
+29. How does an HTTP raw body bytes cap differ from a decompressed bytes cap?
+30. What resource risk can a small compressed body pose?
+31. Beyond body bytes, what limits are needed for JSON depth/nodes/arrays?
+32. Why is `Content-Length` insufficient to measure a streaming request?
+33. How should the gateway handle unsupported `Content-Encoding`/`Content-Type`?
+34. How does request smuggling/desynchronization relate to two inconsistent HTTP parsers?
+35. Should request framing ambiguities be tested on a shared production gateway?
+36. During method/path rewrites, how do you preserve operation identity and authz policy?
+37. Does OpenAPI 3.1 enforce token verification and schemas automatically?
+38. What does selecting an enum for sort accomplish, and what must the backend do next?
+39. How can a schema `pattern` regex itself cause ReDoS?
+40. Does JSON Schema `maxLength` replace a byte limit on its own?
+41. Why must gateway and backend have schema/version contract tests?
+42. How does shadow mode differ from enforce mode?
+43. Why does "would reject" not mean the request was blocked?
+44. When a validator/plugin fails, is an unvalidated fallback safe?
+45. Under what conditions can a last-known-good schema be used?
+46. What authorization can a gateway miss if it only checks route scope?
+47. What else must GraphQL cost limits check besides depth?
+48. Why do GraphQL resolvers still need field-level permissions?
+49. Does Protobuf `uint32` automatically enforce a business `limit=1..100`?
+50. What limits does a gRPC stream need besides per-message size?
+51. Are WebSocket bodies still checked against REST schemas after handshake?
+52. Why do WebSocket subscriptions need per-message tenant authorization?
+53. Should a multipart filename be used as a storage path?
+54. Does a client-declared MIME type prove file bytes match that type?
+55. What purpose does upload quarantine serve when workers process files?
+56. Does response schema validation stop data leakage from broken authz?
+57. What bug can a tenantless cache key cause?
+58. Does a report-export worker need to re-check permissions after a job enters a queue?
+59. Should valid input containing SQL-looking text be unconditionally blocked by a WAF?
+60. Why do SQLi, LDAP, XPath, and command injection require sink-specific defenses?
+61. When HTML-looking text passes the gateway, what must the frontend do?
+62. What must an AI tool gateway check when a model proposes an out-of-scope action?
+63. How do you verify a request is rejected **before forwarding**?
+64. How does a backend spy differ from simply asserting HTTP 400?
+65. What risk does differential testing between CDN/gateway/backend address?
+66. What metadata is needed to reproduce a gateway validation finding?
+67. Why should metrics avoid raw user values as labels?
+68. How can a gateway rejection spike be a client regression rather than an attack?
+69. When fixing schema drift, why should validation not be turned off globally?
+70. What evidence suffices to state that **API gateway validation is protecting its share of responsibility**, and what still must be tested at the backend/sink?
 
-## 60. Bản thiết kế tối thiểu có thể kiểm chứng
+## 60. Minimal verifiable blueprint
 
-Khi thiết kế hoặc review một API gateway mới, có thể dùng blueprint:
+When designing or reviewing a new API gateway, this blueprint can be used:
 
 ~~~text
 1. Network boundary:
@@ -2219,28 +2219,28 @@ Khi thiết kế hoặc review một API gateway mới, có thể dùng blueprin
    - Regression cases after every policy/runtime change.
 ~~~
 
-### Definition of done cho một operation
+### Definition of done for an operation
 
-Một operation chỉ đạt khi có **evidence cụ thể**:
+An operation passes only with **concrete evidence**:
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 |---|---|
-| Contract | Spec được version/review, đúng route/method/schema |
-| Enforce | Invalid request có test no-forward qua real gateway |
+| Contract | Versioned/reviewed spec matching route/method/schema |
+| Enforce | Invalid requests pass no-forward tests through real gateway |
 | Identity | Signature/audience/scope verification + forged header tests |
 | Canonicalization | Parser/route differential tests |
-| Resource | Byte/depth/time/rate/concurrency budgets có tests |
-| Business authz | Cross-tenant ID và role/field tests ở service |
-| Sink safety | Binding/argv/rendering assertions ở backend |
-| Observability | Redacted events, health metric và policy revision |
-| Deployment | Canary results, rollback plan và owner |
+| Resource | Tested byte/depth/time/rate/concurrency budgets |
+| Business authz | Cross-tenant ID and role/field tests at service |
+| Sink safety | Backend binding/argv/rendering assertions |
+| Observability | Redacted events, health metrics, and policy revision |
+| Deployment | Canary results, rollback plan, and owner |
 
-**Giới hạn của blueprint:** đây là cấu trúc tham khảo, không phải cấu hình có thể copy cho mọi API gateway. Các chức năng như duplicate-key rejection, streaming body inspection, GraphQL complexity accounting, gRPC message validation hay decompression caps có thể không được nhà cung cấp hỗ trợ trực tiếp; phải triển khai và xác minh ở **lớp phù hợp**.
+**Blueprint limitations:** this is a reference structure, not a copy-paste config for every API gateway. Features like duplicate-key rejection, streaming body inspection, GraphQL complexity accounting, gRPC message validation, or decompression caps may not be natively supported by a given vendor; implement and verify them at the **appropriate layer**.
 
-## Kết luận
+## Conclusion
 
-**API gateway validation** là một ranh giới kiến trúc có giá trị: xác thực caller, gắn operation vào policy, kiểm protocol/path/query/header/body theo hợp đồng, áp quotas và **từ chối những request không hợp lệ trước khi chuyển tiếp**. Thiết kế đúng bắt đầu bằng **canonicalization/parsing semantics nhất quán**, strict data types, size/depth/streaming limits, verified principal context và **versioned policy được thực thi** chứ không chỉ tồn tại như OpenAPI documentation.
+**API gateway validation** is a valuable architectural boundary: it authenticates callers, binds operations to policy, verifies protocol/path/query/header/body against a contract, enforces quotas, and **rejects invalid requests before forwarding**. Sound design starts with **consistent canonicalization/parsing semantics**, strict data types, size/depth/streaming limits, verified principal context, and **enforced versioned policies** rather than OpenAPI documentation sitting unenforced.
 
-Tuy nhiên, request đã qua gateway **không tự trở thành an toàn cho mọi parser**. Backend vẫn phải kiểm **object-level authorization và tenant ownership**, dùng **SQL/NoSQL query structure do code sở hữu**, structured OS arguments, LDAP/XPath binding, HTML contextual encoding/sanitization và tool-action authorization cho AI/worker. Những nguồn như queues, internal services, uploads, GraphQL resolvers, WebSockets và stored data đều có thể tạo **trust boundaries mới** sau gateway.
+Nevertheless, a request that passes the gateway **does not become safe for every parser**. The backend must still enforce **object-level authorization and tenant ownership**, use **code-owned SQL/NoSQL query structures**, structured OS arguments, LDAP/XPath binding, contextual HTML encoding/sanitization, and tool-action authorization for AI/workers. Sources like queues, internal services, uploads, GraphQL resolvers, WebSockets, and stored data can all introduce **new trust boundaries** downstream of the gateway.
 
-Trong vận hành, cần phân biệt WAF heuristics với schema validation, shadow với enforce, contract drift với probing và attempt với confirmed exploit. Một kiến trúc đáng tin phải có **backend spy no-forward tests, parser differential tests, negative valid-data corpus, quotas có thể kiểm, canary/health metrics, cấu hình theo version, redacted telemetry và runbook rõ**. Thành công không phải ở việc “gateway chặn được mọi payload injection”, mà ở việc **mọi lớp biết chính xác trách nhiệm của mình, từ chối đúng tại ranh giới và không để dữ liệu không tin cậy trở thành lệnh/cú pháp hoặc quyền thực thi ngoài ý muốn**.
+In operations, distinguish WAF heuristics from schema validation, shadow from enforce, contract drift from probing, and attempts from confirmed exploits. A trustworthy architecture backs itself with **backend spy no-forward tests, parser differential tests, negative valid-data corpora, testable quotas, canary/health metrics, versioned configuration, redacted telemetry, and clear runbooks**. Success is not claiming "the gateway blocks every injection payload", but ensuring **every layer knows its exact responsibility, rejects cleanly at its boundary, and never lets untrusted data become commands, syntax, or unintended execution privilege**.

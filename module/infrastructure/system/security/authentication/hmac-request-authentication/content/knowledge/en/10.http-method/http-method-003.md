@@ -1,24 +1,24 @@
-# PUT request trong xác thực HTTP bằng HMAC
+# PUT Requests in HTTP Authentication with HMAC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của HTTP `PUT`: client yêu cầu **tạo hoặc thay thế trạng thái tài nguyên tại URI đích** bằng representation gửi kèm, theo hợp đồng của API.
-- Phân biệt `PUT` với `POST`, `PATCH` và `GET`; hiểu đúng tính **idempotent** và giới hạn của nó khi request bị gửi lại.
-- Chỉ ra vì sao **HTTP method `PUT` phải nằm trong canonical request** khi dùng HMAC để xác thực từng request.
-- Thiết kế hợp đồng ký cho một `PUT` gồm method, URI, header điều kiện `If-Match`, các header xác thực và digest của raw body.
-- Xử lý an toàn cập nhật có điều kiện bằng `ETag`, chống lost update, chống replay bằng timestamp/nonce và hỗ trợ retry.
-- Viết Java dùng `javax.crypto.Mac` để tạo và xác minh HMAC-SHA256 cho request `PUT`.
-- Kiểm thử các biến đổi method, URI, body, header qua proxy/gateway và phân biệt authentication với authorization.
+- Explain the meaning of HTTP `PUT`: the client requests to **create or replace the state of the target resource** with the enclosed representation, according to the API contract.
+- Distinguish `PUT` from `POST`, `PATCH`, and `GET`; understand its **idempotent** property and its limits when requests are resent.
+- Show why the **HTTP method `PUT` must be included in the canonical request** when using HMAC for per-request authentication.
+- Design a signing contract for a `PUT` request containing the method, URI, conditional header `If-Match`, authentication headers, and raw body digest.
+- Safely handle conditional updates with `ETag`, prevent lost updates, prevent replay with timestamps/nonces, and support retries.
+- Write Java code using `javax.crypto.Mac` to generate and verify HMAC-SHA256 for `PUT` requests.
+- Test transformations of method, URI, body, and headers across proxies/gateways and distinguish authentication from authorization.
 
-**Bối cảnh:** Bài thuộc chương **HTTP method** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module thiết kế xác thực HTTP request bằng shared secret và canonical request chứa phương thức, URI, header/body theo hợp đồng ký. Riêng bài này tập trung vào **`PUT`** như một hành động nghiệp vụ cần ràng buộc bằng HMAC, đồng thời vẫn xét key rotation, replay, gateway và phân quyền ở những điểm liên quan trực tiếp.
+**Context:** This lesson belongs to the **HTTP method** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module designs HTTP request authentication using shared secrets and canonical requests containing the method, URI, and headers/body per signing contract. This lesson specifically focuses on **`PUT`** as a business action that must be bound by HMAC, while also addressing key rotation, replay, gateways, and authorization where directly relevant.
 
-## 1. HTTP `PUT` có ý nghĩa gì?
+## 1. What does HTTP `PUT` mean?
 
-Theo ngữ nghĩa HTTP, `PUT` yêu cầu server **tạo hoặc thay thế trạng thái của tài nguyên đích** bằng trạng thái được mô tả trong representation của request. **URI đích xác định tài nguyên cần tác động**; client thường biết chính xác URI này.
+By HTTP semantics, `PUT` requests that the server **create or replace the state of the target resource** with the state described in the request representation. **The target URI identifies the resource to act upon**; the client typically knows this exact URI.
 
-Ví dụ một API quản lý cấu hình kho:
+Example of a warehouse configuration API:
 
 ```http
 PUT /v1/warehouses/WH-17/settings HTTP/1.1
@@ -28,71 +28,71 @@ Content-Type: application/json
 {"allowBackorder":false,"reorderThreshold":20}
 ```
 
-Theo hợp đồng giả định của API, body trên là **representation đầy đủ của phần settings** tại `/v1/warehouses/WH-17/settings`. Nếu request hợp lệ và caller có quyền, server lưu trạng thái mới cho tài nguyên ấy.
+Under this hypothetical API contract, the body above is the **complete representation of the settings** at `/v1/warehouses/WH-17/settings`. If the request is valid and the caller is authorized, the server stores the new state for that resource.
 
-Hãy phân biệt `PUT` với các method phổ biến:
+Compare `PUT` with common methods:
 
-| Method | Ý nghĩa khái quát | Đặc điểm cần nhớ khi ký HMAC |
+| Method | General meaning | Key detail to remember when signing with HMAC |
 |---|---|---|
-| `GET` | Truy xuất representation của tài nguyên | Không được dùng tag của GET để thực thi PUT |
-| **`PUT`** | Tạo/thay thế trạng thái tài nguyên đã xác định bởi URI | Method và URI là dữ liệu quan trọng phải ký |
-| `POST` | Yêu cầu server xử lý representation theo quy tắc của tài nguyên đích, thường tạo tác vụ hoặc tài nguyên con | Không mặc nhiên idempotent |
-| `PATCH` | Yêu cầu áp dụng tập thay đổi lên tài nguyên | Có thể idempotent hoặc không tùy patch semantics |
-| `DELETE` | Yêu cầu xóa liên kết/trạng thái tài nguyên đích | Không được dùng tag của PUT để ủy quyền DELETE |
+| `GET` | Retrieve a representation of a resource | A GET tag must never be usable to execute PUT |
+| **`PUT`** | Create/replace the state of the resource identified by the URI | Method and URI are critical data that must be signed |
+| `POST` | Request the server to process the representation per target resource rules, often creating an action or child resource | Not idempotent by default |
+| `PATCH` | Request applying a set of changes to a resource | May or may not be idempotent depending on patch semantics |
+| `DELETE` | Request removing the association/state of the target resource | A PUT tag must never authorize DELETE |
 
-**Điểm dễ nhầm:** `PUT` không có nghĩa “luôn cập nhật một vài field”. Nếu API muốn thay đổi một phần, hãy định nghĩa `PATCH` hoặc một hợp đồng riêng rõ ràng. Với `PUT`, client nên gửi representation hoàn chỉnh **theo định nghĩa tài nguyên của API**; field không gửi có thể bị xem là thiếu, reset hoặc bị từ chối tùy hợp đồng. Không được ngầm đoán “server giữ nguyên các field vắng mặt”.
+**Common misconception:** `PUT` does not mean "always update just a few fields." If an API wants partial updates, define `PATCH` or a separate explicit contract. With `PUT`, the client should send a complete representation **as defined by the API's resource model**; omitted fields may be treated as missing, reset, or rejected depending on the contract. Never silently assume "the server keeps omitted fields."
 
-### Khi nào `PUT` tạo mới tài nguyên?
+### When does `PUT` create a new resource?
 
-Nếu URI đích chưa có và API cho phép client lựa chọn URI, `PUT` có thể tạo tài nguyên. Trạng thái HTTP thường gặp:
+If the target URI does not yet exist and the API allows client-chosen URIs, `PUT` can create the resource. Common HTTP status codes:
 
-- **`201 Created`**: tạo thành công tài nguyên tại URI đích;
-- **`200 OK`** hoặc **`204 No Content`**: sửa hoặc thay thế trạng thái tài nguyên hiện có thành công, tùy có trả representation hay không.
+- **`201 Created`**: resource created successfully at the target URI;
+- **`200 OK`** or **`204 No Content`**: existing resource state modified or replaced successfully, depending on whether a representation is returned.
 
-API cũng có thể **không cho phép** client tạo mới bằng `PUT`; khi đó cần thể hiện rõ qua hợp đồng và phản hồi phù hợp. Không lấy việc method là `PUT` làm căn cứ để vượt qua các chính sách tạo/sửa tài nguyên.
+An API may also **disallow** resource creation via `PUT`; if so, state that clearly in the contract and return an appropriate response. Never use the `PUT` method as a way to bypass resource creation/modification policies.
 
-## 2. Idempotency của `PUT` không đồng nghĩa chống replay
+## 2. Idempotency of `PUT` does not mean replay protection
 
-**Idempotent** nghĩa là hiệu ứng dự định lên server của việc thực hiện **nhiều lần cùng một request** giống với hiệu ứng của việc thực hiện một lần, xét theo ngữ nghĩa của method. Ví dụ:
+**Idempotent** means the intended server-side effect of executing **multiple identical requests** is the same as executing the request once, per the method's semantics. For example:
 
 ```text
 PUT /v1/warehouses/WH-17/settings
 {"allowBackorder":false,"reorderThreshold":20}
 
-Lần 1: settings trở thành (false, 20)
-Lần 2: settings vẫn là (false, 20)
-Lần 3: settings vẫn là (false, 20)
+Call 1: settings become (false, 20)
+Call 2: settings remain (false, 20)
+Call 3: settings remain (false, 20)
 ```
 
-Tuy nhiên:
+However:
 
-1. **Idempotent không có nghĩa request được xử lý đúng một lần.** Server vẫn có thể ghi log/audit nhiều lần, tính toán lại hoặc có side effect không phù hợp nếu triển khai sai.
-2. **Idempotent không có nghĩa được phép gửi lại một request đã ký.** Attacker có thể replay request cũ tại thời điểm nguy hiểm, ví dụ ghi đè cấu hình mới bằng trạng thái cũ.
-3. **Cùng URI nhưng body khác nhau là các request khác nhau.** Hai `PUT` đến gần nhau có thể ghi đè lẫn nhau nếu không có cơ chế concurrency control.
-4. **Retry cùng operation với timestamp/nonce mới vẫn cần được xử lý theo hợp đồng.** Với một API có nhiều side effect, có thể cần idempotency key và transaction để không lặp các hiệu ứng ngoài việc thay thế tài nguyên.
+1. **Idempotent does not mean the request is processed exactly once.** The server may still write audit logs multiple times, recompute data, or trigger improper side effects if implemented poorly.
+2. **Idempotent does not mean a signed request can be safely replayed.** An attacker can replay an old request at a dangerous moment—for example, overwriting a new configuration with an old state.
+3. **Same URI with different bodies are different requests.** Two closely spaced `PUT`s can overwrite one another without concurrency control.
+4. **Retries of the same operation with a new timestamp/nonce still need contract-defined handling.** For an API with additional side effects, an idempotency key and transaction may be needed to avoid repeating effects beyond replacing the resource.
 
-**Ví dụ mất cập nhật (lost update):** client A đọc cấu hình phiên bản 7. Client B cập nhật lên phiên bản 8. Nếu A gửi `PUT` theo dữ liệu phiên bản 7 mà server chấp nhận vô điều kiện, nó có thể ghi đè thay đổi của B. Đây không phải lỗi HMAC; đây là lỗi **kiểm soát cạnh tranh**.
+**Lost update example:** client A reads configuration version 7. Client B updates it to version 8. If A sends a `PUT` based on version 7 data and the server accepts it unconditionally, it can overwrite B's change. That is not an HMAC bug; it is a **concurrency control** bug.
 
-### Phân biệt ba mục tiêu
+### Distinguishing three goals
 
-| Mục tiêu | Cơ chế chính | Chống được gì? |
+| Goal | Primary mechanism | What does it prevent? |
 |---|---|---|
-| **Integrity và authentication** | HMAC trên canonical request | Sửa các trường đã ký hoặc giả mạo khi không biết secret |
-| **Replay protection** | Timestamp được ký + nonce được ký + kho nonce nguyên tử | Sử dụng lại cùng request đã ký trong cửa sổ chấp nhận |
-| **Concurrency control** | `ETag` + `If-Match`, kiểm tra phiên bản nguyên tử | Ghi đè trạng thái do client khác vừa cập nhật |
+| **Integrity and authentication** | HMAC over the canonical request | Tampering with signed fields or spoofing without knowing the secret |
+| **Replay protection** | Signed timestamp + signed nonce + atomic nonce store | Reusing the same signed request within the acceptance window |
+| **Concurrency control** | `ETag` + `If-Match`, atomic version check | Overwriting state just updated by another client |
 
-Ba cơ chế này **bổ sung cho nhau**, không thay thế nhau.
+These three mechanisms **complement each other**; they do not replace one another.
 
-## 3. `PUT` có điều kiện: `ETag` và `If-Match`
+## 3. Conditional `PUT`: `ETag` and `If-Match`
 
-Đối với cập nhật một tài nguyên hiện có, API thường dùng **precondition** để tránh lost update.
+For updating an existing resource, APIs often use a **precondition** to prevent lost updates.
 
-Một luồng ví dụ:
+An example flow:
 
-1. Client gọi `GET /v1/warehouses/WH-17/settings` và nhận representation cùng `ETag: "v7"`.
-2. Client sửa representation thành trạng thái mong muốn.
-3. Client gửi `PUT` kèm `If-Match: "v7"`, yêu cầu server chỉ thay thế nếu phiên bản hiện tại **vẫn khớp**.
-4. Server kiểm tra precondition **trong cùng ranh giới nhất quán với thao tác cập nhật**; nếu resource đã đổi sang `"v8"` thì không áp dụng cập nhật.
+1. Client calls `GET /v1/warehouses/WH-17/settings` and receives the representation along with `ETag: "v7"`.
+2. Client modifies the representation to the desired state.
+3. Client sends `PUT` with `If-Match: "v7"`, asking the server to replace only if the current version **still matches**.
+4. Server checks the precondition **within the same consistency boundary as the update operation**; if the resource has already changed to `"v8"`, the update is not applied.
 
 ```http
 PUT /v1/warehouses/WH-17/settings HTTP/1.1
@@ -103,78 +103,78 @@ If-Match: "v7"
 {"allowBackorder":false,"reorderThreshold":20}
 ```
 
-Nếu precondition `If-Match` không thỏa, phản hồi thường là **`412 Precondition Failed`**. Nếu API **bắt buộc** request cập nhật phải mang precondition mà client không gửi, API có thể trả **`428 Precondition Required`**.
+If the `If-Match` precondition is not met, the response is typically **`412 Precondition Failed`**. If the API **requires** update requests to carry a precondition and the client omits it, the API may return **`428 Precondition Required`**.
 
-Đối với tạo tài nguyên **chỉ khi chưa tồn tại**, API có thể dùng `If-None-Match: *` cùng `PUT`. Nếu tài nguyên đã tồn tại, yêu cầu không được tạo đè theo điều kiện này. Đây là hợp đồng **khác** với cập nhật bằng `If-Match`; không được vô tình áp dụng lẫn hai chế độ.
+To create a resource **only if it does not yet exist**, an API can use `If-None-Match: *` with `PUT`. If the resource already exists, the request must not overwrite it under this condition. This is a **different** contract from updating with `If-Match`; never accidentally mix the two modes.
 
-### Vì sao `If-Match` quan trọng với HMAC?
+### Why is `If-Match` important for HMAC?
 
-Nếu client ký `method + URI + body` nhưng **không ký `If-Match`**, một bên trung gian có thể xóa hoặc thay precondition mà không khiến chữ ký thay đổi. Server có thể thực hiện một thao tác có điều kiện như không có điều kiện, tạo nguy cơ lost update.
+If the client signs `method + URI + body` but **does not sign `If-Match`**, an intermediary can strip or alter the precondition without invalidating the signature. The server could then execute a conditional operation as if it were unconditional, creating a lost-update risk.
 
-**Nguyên tắc:** nếu một HTTP header do client kiểm soát **thay đổi ngữ nghĩa nghiệp vụ hoặc an ninh của `PUT`**, header ấy cần nằm trong hợp đồng ký hoặc được xác lập bằng một ngữ cảnh đáng tin cậy tương đương. `If-Match` là ví dụ điển hình.
+**Principle:** if a client-controlled HTTP header **changes the business or security semantics of `PUT`**, that header should be in the signing contract or established by an equivalent trusted context. `If-Match` is a classic example.
 
-Lưu ý thêm: `ETag` là **opaque validator** từ server. Không tự đổi dấu nháy, lower-case hoặc thay đổi bytes của `If-Match` khi canonicalize. `If-Match` sử dụng so sánh mạnh (*strong comparison*) theo ngữ nghĩa HTTP; client nên dùng một strong ETag phù hợp. Nếu backend sử dụng tag yếu hoặc xử lý validator không đúng, hợp đồng cần được sửa trước khi triển khai.
+Additional note: `ETag` is an **opaque validator** from the server. Do not strip quotes, lowercase, or alter the bytes of `If-Match` during canonicalization. `If-Match` uses *strong comparison* per HTTP semantics; clients should use an appropriate strong ETag. If the backend uses weak tags or handles validators improperly, fix the contract before deployment.
 
-## 4. Vì sao HTTP method phải nằm trong dữ liệu HMAC được ký?
+## 4. Why must the HTTP method be in the HMAC-signed data?
 
-Giả sử client chỉ ký body:
+Suppose a client signs only the body:
 
 ```text
 HMAC(K, bodyBytes)
 ```
 
-Khi đó cùng một body có thể được gửi tới `POST /v1/warehouses`, `PUT /v1/warehouses/WH-17/settings` hoặc một endpoint khác mà **tag vẫn khớp body**. Nếu hệ thống chỉ nhìn chữ ký mà không ràng buộc method và target URI, tag bị tái sử dụng sai ngữ cảnh.
+Then the same body could be sent to `POST /v1/warehouses`, `PUT /v1/warehouses/WH-17/settings`, or another endpoint and **the tag would still match the body**. If the system looks only at the signature without binding method and target URI, the tag is reused in the wrong context.
 
-Trong hợp đồng an toàn hơn:
+In a safer contract:
 
 ```text
 HMAC(K, canonical(method, targetUri, signedHeaders, bodyDigest, ...))
 ```
 
-Đổi `PUT` thành `POST` hoặc `PATCH` sau khi ký sẽ đổi canonical bytes, nên HMAC server tính lại không còn khớp. Đây là **request binding**: chữ ký được gắn với **một hành động, một đích và một nội dung cụ thể**.
+Changing `PUT` to `POST` or `PATCH` after signing alters the canonical bytes, so the server's recomputed HMAC no longer matches. This is **request binding**: the signature is bound to **a specific action, a specific target, and specific content**.
 
-### Tránh method override không được kiểm soát
+### Avoiding uncontrolled method override
 
-Một số hạ tầng có thể hỗ trợ `X-HTTP-Method-Override` hoặc tham số biểu thị method giả. Nếu verifier ký **method bên ngoài là `POST`** nhưng router/backend thực thi **`PUT`** theo header override, kiểm tra HMAC và hành động thực hiện không còn trùng nhau.
+Some infrastructure supports `X-HTTP-Method-Override` or a parameter indicating a spoofed method. If the verifier signs the **outer method `POST`** while the router/backend executes **`PUT`** based on the override header, the HMAC check and the executed action no longer match.
 
-Biện pháp an toàn:
+Safeguards:
 
-- Tắt method override tại endpoint được xác thực HMAC nếu không có nhu cầu rõ ràng.
-- Nếu bắt buộc hỗ trợ, quy định **effective method** trong hợp đồng, ký dữ liệu quyết định override và bảo đảm verifier/backend cùng diễn giải nó.
-- Không để gateway/proxy thực thi một method khác với method đã được xác minh.
+- Disable method override on HMAC-authenticated endpoints unless there is a clear requirement.
+- If support is mandatory, define the **effective method** in the contract, sign the data controlling the override, and ensure both verifier and backend interpret it identically.
+- Never allow a gateway/proxy to execute a different method than the one verified.
 
-**Không chỉ kiểm tra `request.getMethod().equals("PUT")` ở một hop rồi tin rằng các hop khác nhất định cùng nhìn thấy `PUT`.** Test phải chạy qua đường đi HTTP thật.
+**Do not merely check `request.getMethod().equals("PUT")` at one hop and assume all other hops see `PUT`.** Tests must traverse the real HTTP path.
 
-## 5. Hợp đồng canonical cho `PUT` cập nhật tài nguyên
+## 5. A canonical contract for resource-updating `PUT`
 
-Để có một ví dụ nhất quán, giả sử hệ thống quy định hợp đồng ký **`hmac-put-v1`** cho thao tác **thay thế settings hiện có**. Mỗi `PUT` loại này **bắt buộc có `If-Match`**.
+For a consistent example, suppose the system defines the signing contract **`hmac-put-v1`** for **replacing existing settings**. Every `PUT` of this kind **requires `If-Match`**.
 
-| Thứ tự | Dòng canonical | Nguồn và quy tắc |
+| Order | Canonical line | Source and rules |
 |---|---|---|
-| 1 | `PUT` | HTTP method, viết hoa cố định; chỉ chấp nhận đúng `PUT` ở endpoint này |
-| 2 | `/v1/warehouses/WH-17/settings` | Path + raw query theo biểu diễn đã quy định, không tự sort/decode |
-| 3 | `host:api.example.test` | Host public do hạ tầng tin cậy xác định; quy tắc viết thường được chốt |
-| 4 | `content-type:application/json` | Yêu cầu chính xác media type đã quy định |
-| 5 | `if-match:"v7"` | Giữ nguyên opaque validator, **bao gồm dấu nháy** |
-| 6 | `x-client-id:partner-17` | ID client tự khai; được ràng buộc bằng chữ ký |
-| 7 | `x-key-id:k2` | Phiên bản secret thuộc client và môi trường |
-| 8 | `x-timestamp:<unix-seconds>` | Unix timestamp, ký để không thể sửa tuổi request |
-| 9 | `x-nonce:<random-nonce>` | Nonce ký để chống gửi lại |
-| 10 | `body-sha256:<digest>` | Base64URL không padding của SHA-256 trên **raw body bytes** |
+| 1 | `PUT` | HTTP method, fixed uppercase; only exact `PUT` is accepted at this endpoint |
+| 2 | `/v1/warehouses/WH-17/settings` | Path + raw query per defined representation, without auto-sorting/decoding |
+| 3 | `host:api.example.test` | Public host determined by trusted infrastructure; lowercase rule fixed |
+| 4 | `content-type:application/json` | Requires the exact specified media type |
+| 5 | `if-match:"v7"` | Preserves opaque validator, **including quotes** |
+| 6 | `x-client-id:partner-17` | Self-asserted client ID; bound by signature |
+| 7 | `x-key-id:k2` | Secret version belonging to the client and environment |
+| 8 | `x-timestamp:<unix-seconds>` | Unix timestamp, signed so request age cannot be altered |
+| 9 | `x-nonce:<random-nonce>` | Nonce signed to prevent replay |
+| 10 | `body-sha256:<digest>` | Unpadded Base64URL of SHA-256 over **raw body bytes** |
 
-Quy tắc ghép:
+Assembly rules:
 
-- Tên dòng header viết chữ thường đúng như bảng; **thứ tự dòng cố định**.
-- Mỗi dòng ngăn bằng byte LF (`\n`), **không thêm LF sau dòng cuối**.
-- Encode toàn bộ canonical string bằng **UTF-8**.
-- Body hash tính từ chính xác các byte mà client gửi theo hợp đồng, không từ JSON đã parse rồi serialize lại.
-- HMAC = `HMAC-SHA256(secretK, canonicalBytes)`, trả về 32 byte; header `X-Signature` = Base64URL không padding của 32 byte đó.
-- Mỗi header bắt buộc **xuất hiện đúng một lần**; từ chối format sai, header trùng, giá trị nhập nhằng.
-- `X-Signature` **không được đưa vào chính dữ liệu cần ký** để tránh vòng lặp.
+- Header line names are lowercase exactly as shown in the table; **line order is fixed**.
+- Lines are separated by an LF byte (`\n`), with **no trailing LF after the last line**.
+- Encode the entire canonical string in **UTF-8**.
+- Compute the body hash from the exact bytes sent by the client per contract, not from parsed and re-serialized JSON.
+- HMAC = `HMAC-SHA256(secretK, canonicalBytes)`, returning 32 bytes; `X-Signature` header = unpadded Base64URL of those 32 bytes.
+- Each required header **appears exactly once**; reject malformed formats, duplicate headers, and ambiguous values.
+- `X-Signature` **must not be included in the signed data itself** to avoid circularity.
 
-**Quan trọng:** đây là hợp đồng **minh họa có phạm vi hẹp**, không phải định dạng chuẩn HMAC chung. `PUT` tạo mới với `If-None-Match: *` cần một **biến thể được đặc tả và ký rõ** (hoặc phiên bản hợp đồng khác); không bỏ `If-Match` rồi tự ý chấp nhận.
+**Important:** this is a **narrowly scoped illustrative contract**, not a universal HMAC format. A creating `PUT` with `If-None-Match: *` requires an **explicitly specified and signed variant** (or a different contract version); do not drop `If-Match` and accept it ad hoc.
 
-### Request mẫu
+### Sample request
 
 ```http
 PUT /v1/warehouses/WH-17/settings HTTP/1.1
@@ -183,14 +183,14 @@ Content-Type: application/json
 If-Match: "v7"
 X-Client-Id: partner-17
 X-Key-Id: k2
-X-Timestamp: <unix-seconds-hien-tai>
-X-Nonce: <nonce-ngau-nhien>
+X-Timestamp: <current-unix-seconds>
+X-Nonce: <random-nonce>
 X-Signature: <base64url-hmac-tag>
 
 {"allowBackorder":false,"reorderThreshold":20}
 ```
 
-Những mục trong dấu `<...>` là **placeholder**; trước khi gửi request thật, client phải thay bằng timestamp, nonce và tag đúng định dạng. Giả sử body gửi không có newline cuối. Canonical string tương ứng:
+Items in `<...>` are **placeholders**; before sending a real request, the client must substitute properly formatted timestamp, nonce, and tag values. Assume the transmitted body has no trailing newline. The corresponding canonical string:
 
 ```text
 PUT
@@ -200,14 +200,14 @@ content-type:application/json
 if-match:"v7"
 x-client-id:partner-17
 x-key-id:k2
-x-timestamp:<unix-seconds-hien-tai>
-x-nonce:<nonce-ngau-nhien>
-body-sha256:<base64url-sha256-cua-exact-body-bytes>
+x-timestamp:<current-unix-seconds>
+x-nonce:<random-nonce>
+body-sha256:<base64url-sha256-of-exact-body-bytes>
 ```
 
-Chỉ khi **tất cả các byte** phía client và verifier đồng nhất thì kết quả HMAC mới trùng nhau.
+Only when **all bytes** on the client and verifier match identically will the HMAC results match.
 
-## 6. Luồng client → gateway → verifier → backend cho `PUT`
+## 6. Client -> gateway -> verifier -> backend flow for `PUT`
 
 ```mermaid
 sequenceDiagram
@@ -217,44 +217,44 @@ sequenceDiagram
     participant V as HMAC verifier
     participant K as Secret store
     participant N as Nonce store
-    participant A as Backend / tài nguyên
-    C->>A: GET settings để lấy representation và ETag
+    participant A as Backend / resource
+    C->>A: GET settings to obtain representation and ETag
     A-->>C: ETag "v7", representation
-    C->>C: Chuẩn bị body mới, If-Match "v7"
-    C->>C: Sinh timestamp/nonce, canonicalize PUT, HMAC
+    C->>C: Prepare new body, If-Match "v7"
+    C->>C: Generate timestamp/nonce, canonicalize PUT, HMAC
     C->>G: HTTPS PUT + signed headers/body + signature
-    G->>V: Request đã qua kiểm soát ingress
+    G->>V: Request after ingress controls
     V->>V: Validate format, method, timestamp window
     V->>K: Lookup(clientId, keyId, environment)
-    K-->>V: Khóa hợp lệ của đúng client
-    V->>V: Rebuild canonical PUT, so HMAC tag
-    alt HMAC sai hoặc key bị revoke
+    K-->>V: Valid key for the right client
+    V->>V: Rebuild canonical PUT, compare HMAC tag
+    alt Invalid HMAC or revoked key
         V-->>C: Authentication failure
-    else HMAC đúng
+    else Valid HMAC
         V->>N: Atomic insert-if-absent(clientId, nonce)
-        alt Nonce cũ hoặc store lỗi
+        alt Reused nonce or store error
             V-->>C: Reject replay / fail closed
-        else Nonce mới
+        else Fresh nonce
             N-->>V: Inserted
-            V->>A: Request + principal đã xác thực
-            A->>A: Authorization theo warehouse/tenant
-            A->>A: Atomic If-Match check và thay thế settings
-            alt ETag đã đổi
+            V->>A: Request + authenticated principal
+            A->>A: Authorization by warehouse/tenant
+            A->>A: Atomic If-Match check and replace settings
+            alt ETag changed
                 A-->>C: 412 Precondition Failed
-            else Update thành công
-                A-->>C: 200 OK hoặc 204 No Content
+            else Update succeeded
+                A-->>C: 200 OK or 204 No Content
             end
         end
     end
 ```
 
-Sơ đồ tách **xác thực yêu cầu** ở verifier khỏi **phân quyền, precondition và nghiệp vụ** ở backend. Trong thực tế, bước `GET` có thể là một request độc lập, cũng cần xác thực/ủy quyền theo chính sách API; sơ đồ chỉ nhấn mạnh cách client lấy ETag trước khi cập nhật.
+The diagram separates **request authentication** at the verifier from **authorization, precondition, and business logic** at the backend. In practice, the `GET` step is an independent request that also requires authentication/authorization per API policy; the diagram merely highlights how the client acquires the ETag before updating.
 
-**Kết luận từ sơ đồ:** request có HMAC hợp lệ **không bảo đảm** client có quyền sửa warehouse `WH-17`, cũng không bảo đảm `If-Match` sẽ pass. Server cần kiểm tra từng điều kiện ở đúng tầng.
+**Takeaway from the diagram:** a request with a valid HMAC **does not guarantee** the client has permission to modify warehouse `WH-17`, nor that `If-Match` will pass. The server must check each condition at the proper layer.
 
-## 7. Java/JCA: ký và xác minh một `PUT` có điều kiện
+## 7. Java/JCA: signing and verifying a conditional `PUT`
 
-Đoạn mã Java 17+ sau minh họa phần **mật mã và canonicalization cho hợp đồng `hmac-put-v1`**. Nó dùng `javax.crypto.Mac` và `MessageDigest`, không phụ thuộc web framework.
+The following Java 17+ snippet illustrates the **cryptography and canonicalization for the `hmac-put-v1` contract**. It uses `javax.crypto.Mac` and `MessageDigest` with no web framework dependencies.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -283,8 +283,8 @@ public final class SignedPutV1 {
         if (!"PUT".equals(p.method())) {
             throw new IllegalArgumentException("Only PUT is supported");
         }
-        // Caller phải kiểm tra header cardinality, request-target,
-        // host đáng tin, If-Match strong ETag và các giá trị hợp đồng.
+        // Caller must validate header cardinality, request-target,
+        // trusted host, If-Match strong ETag, and contract values.
         if (!"application/json".equals(p.contentType())) {
             throw new IllegalArgumentException("Invalid content type");
         }
@@ -323,7 +323,7 @@ public final class SignedPutV1 {
             byte[] secret, Parts received, String encodedSignature)
             throws GeneralSecurityException {
 
-        // HMAC-SHA256 32 byte => Base64URL không padding 43 ký tự.
+        // 32-byte HMAC-SHA256 => 43 unpadded Base64URL characters.
         if (encodedSignature == null ||
                 !encodedSignature.matches("[A-Za-z0-9_-]{43}")) {
             return false;
@@ -349,177 +349,177 @@ public final class SignedPutV1 {
 }
 ```
 
-### Mẫu sử dụng phía client và server
+### Client and server usage pattern
 
-**Client:** Serialize body thành bytes **một lần**, chọn URI và headers rồi tạo `Parts` với `method="PUT"`, `If-Match` đang có, timestamp/nonce mới. Gọi `SignedPutV1.sign(secret, parts)` và gửi **chính method, URI, headers, body** đã dùng để ký qua HTTPS.
+**Client:** Serialize the body to bytes **once**, pick the URI and headers, then build `Parts` with `method="PUT"`, the current `If-Match`, and a fresh timestamp/nonce. Call `SignedPutV1.sign(secret, parts)` and send **the exact method, URI, headers, and body** used for signing over HTTPS.
 
-**Verifier:** Không tin một chuỗi canonical do client gửi sẵn. Từ request thực nhận, lấy **effective method đúng như handler sẽ thực thi**, raw target, host public đáng tin, header có số lượng hợp lệ và raw body; dựng lại `Parts`. Tra key theo `(environment, clientId, keyId)`, kiểm tra trạng thái, rồi gọi `verify`. Chỉ sau đó mới ghi nonce và tạo principal.
+**Verifier:** Never trust a pre-built canonical string sent by the client. From the actually received request, extract the **effective method as the handler will execute it**, the raw target, the trusted public host, valid-cardinality headers, and the raw body; construct `Parts`. Look up the key by `(environment, clientId, keyId)`, check its status, and call `verify`. Only then record the nonce and establish the principal.
 
-Đoạn mã **không phải một HTTP security filter hoàn chỉnh**: nó chưa kiểm tra timestamp, nonce, key rotation, quyền tenant, tính hợp lệ của ETag, giới hạn body size, các header bị trùng hay thay đổi qua proxy. Những trách nhiệm đó phải được hiện thực tại gateway/verifier/backend. Cách viết tách biệt giúp người học thấy **HMAC chỉ tính tag cho đúng chuỗi bytes đã chuẩn bị**.
+This snippet **is not a complete HTTP security filter**: it does not yet check timestamps, nonces, key rotation, tenant permissions, ETag validity, body size limits, duplicate headers, or proxy transformations. Those responsibilities must be implemented in the gateway/verifier/backend. Separating them helps learners see that **HMAC merely computes a tag over the prepared byte string**.
 
-### Vì sao dùng `MessageDigest.isEqual`?
+### Why use `MessageDigest.isEqual`?
 
-Một phép so sánh chuỗi thông thường có thể kết thúc sớm khi gặp ký tự đầu tiên khác nhau. Với chữ ký HMAC, nên **giải mã tag theo format cố định → kiểm tra 32 byte → so bytes bằng `MessageDigest.isEqual`**. Đây là biện pháp xử lý tag thích hợp, nhưng không làm toàn bộ endpoint tự động “constant-time”; tra key, parser và mạng vẫn có nhánh xử lý khác nhau.
+A standard string comparison can exit early on the first differing character. For HMAC signatures, **decode the tag in fixed format -> verify 32 bytes -> compare bytes with `MessageDigest.isEqual`**. This is proper tag-handling practice, though it does not automatically make the entire endpoint "constant-time"; key lookup, parsers, and networking still have different execution branches.
 
-## 8. Canonical `PUT` qua proxy và API gateway
+## 8. Canonical `PUT` across proxies and API gateways
 
-Chữ ký HMAC gắn với các **byte của hợp đồng ký**, không gắn với “ý nghĩa REST” một cách trừu tượng. Một proxy có thể làm client và verifier không còn ký giống nhau:
+An HMAC signature is bound to the **bytes of the signing contract**, not to an abstract "REST meaning." A proxy can cause the client and verifier to stop signing the same thing:
 
-| Tình huống | Ảnh hưởng | Hướng xử lý |
+| Scenario | Impact | Mitigation |
 |---|---|---|
-| Gateway bỏ tiền tố `/api` khỏi URI | Client ký `/api/v1/...`, verifier thấy `/v1/...` | Xác minh trước rewrite hoặc chuyển target gốc qua cơ chế tin cậy |
-| Proxy thay `Host` công khai bằng hostname nội bộ | Dòng `host:` trong canonical khác | Hợp đồng nguồn public host rõ ràng, chỉ tin proxy được ủy quyền |
-| Proxy decode `%2F` hoặc thay đổi query | URI được ký khác URI dùng để route | Quy tắc percent-encoding/query cố định; reject input nhập nhằng |
-| Body được giải nén/serialize lại JSON | `SHA-256(rawBody)` khác | Quy định chính xác representation bytes được ký và được handler dùng |
-| Header `If-Match` bị xóa hoặc thay | Mất precondition chống lost update | Ký `If-Match` và từ chối nếu thiếu/không khớp |
-| Header `If-Match` hoặc `X-Key-Id` trùng | Các tầng có thể đọc giá trị khác nhau | Reject duplicate header tại ingress/verifier |
-| Proxy hoặc framework hỗ trợ method override | Verifier kiểm tra một method, backend chạy method khác | Tắt override hoặc ràng buộc effective method vào hợp đồng ký |
+| Gateway strips `/api` prefix from URI | Client signs `/api/v1/...`, verifier sees `/v1/...` | Verify before rewrite or forward the original target via a trusted mechanism |
+| Proxy replaces public `Host` with internal hostname | `host:` line in canonical request differs | Clear contract for public host source; trust only authorized proxies |
+| Proxy decodes `%2F` or alters query | Signed URI differs from routed URI | Fixed percent-encoding/query rules; reject ambiguous inputs |
+| Body is decompressed or JSON is re-serialized | `SHA-256(rawBody)` differs | Specify exact representation bytes that are signed and consumed by the handler |
+| `If-Match` header is stripped or altered | Precondition protecting against lost updates is lost | Sign `If-Match` and reject if missing/mismatched |
+| Duplicate `If-Match` or `X-Key-Id` headers | Different layers may read different values | Reject duplicate headers at ingress/verifier |
+| Proxy or framework supports method override | Verifier checks one method, backend runs another | Disable override or bind effective method into the signing contract |
 
-Các header `Forwarded`, `X-Forwarded-Host` hay `X-Original-URI` **không tự đáng tin** khi đến từ Internet: client có thể chủ động gửi chúng. Chỉ dùng giá trị do proxy **được ủy quyền** tạo hoặc ghi đè, trên hop nội bộ được bảo vệ.
+`Forwarded`, `X-Forwarded-Host`, or `X-Original-URI` headers **are not inherently trustworthy** when arriving from the Internet: clients can inject them directly. Only consume values created or overwritten by an **authorized** proxy over a protected internal hop.
 
-**Điểm kiểm thử quan trọng:** chạy request thực xuyên suốt từ client tới ingress, proxy, verifier và backend. Unit test HMAC ở hai hàm Java có thể pass trong khi gateway production làm sai method, host, path hay body.
+**Crucial testing point:** run real requests end-to-end from client through ingress, proxy, verifier, and backend. Unit tests over two Java HMAC functions can pass while the production gateway alters the method, host, path, or body.
 
-## 9. Replay, retry và concurrency với `PUT`
+## 9. Replay, retry, and concurrency with `PUT`
 
-Ba tình huống có vẻ giống nhau nhưng cần quyết định khác nhau.
+Three situations may look alike yet require different decisions.
 
-### 9.1. Phát lại request đã ký (*replay*)
+### 9.1. Replaying a signed request (*replay*)
 
-Một attacker có thể ghi lại request `PUT` hợp lệ và gửi **nguyên method, URI, body, timestamp, nonce, signature** lần nữa. HMAC vẫn đúng vì dữ liệu không thay đổi.
+An attacker can capture a valid `PUT` request and resend the **exact same method, URI, body, timestamp, nonce, and signature**. The HMAC still matches because the data has not changed.
 
-Biện pháp:
+Controls:
 
-- Timestamp và nonce **phải nằm trong canonical request được ký**.
-- Verifier chỉ chấp nhận timestamp trong cửa sổ đã xác định (ví dụ ±300 giây với đồng hồ đã đồng bộ).
-- Sau khi HMAC hợp lệ, lưu `(clientId, nonce)` bằng thao tác **insert-if-absent nguyên tử** trong kho dùng chung của mọi replica.
-- TTL của nonce phải bao phủ tới thời điểm timestamp đó không thể còn hợp lệ, kể cả request đến sớm trong cửa sổ.
-- Khi nonce store lỗi, endpoint cập nhật nhạy cảm nên **fail closed**: không thực thi `PUT` nếu không kiểm soát được replay.
+- Timestamp and nonce **must be inside the signed canonical request**.
+- Verifier accepts timestamps only within a defined window (e.g., ±300 seconds with synchronized clocks).
+- After the HMAC passes, record `(clientId, nonce)` via an **atomic insert-if-absent** operation in a store shared across all replicas.
+- Nonce TTL must extend until the timestamp can no longer be valid, even for requests arriving early in the window.
+- When the nonce store fails, sensitive update endpoints should **fail closed**: never execute `PUT` without replay protection.
 
-### 9.2. Client retry sau timeout
+### 9.2. Client retry after timeout
 
-Giả sử `PUT` đầu tiên **đã cập nhật** settings nhưng response bị mất:
+Suppose the first `PUT` **already updated** settings, but the response was lost:
 
-- Gửi lại **cùng timestamp/nonce/signature**: verifier có thể trả lỗi replay. Client chưa biết thao tác trước có thành công hay không.
-- Ký lại request bằng **nonce mới** và giữ `If-Match: "v7"`: nếu lần đầu đã cập nhật ETag thành `"v8"` thì lần tiếp theo có thể bị **`412`**. Đây là hành vi hợp lệ của optimistic concurrency, không tự chứng minh lần đầu thất bại.
-- Cách phục hồi: client **GET trạng thái hiện tại** (đã xác thực), so sánh với trạng thái mong muốn, rồi chỉ tiếp tục cập nhật theo chính sách và ETag mới. Không tự bỏ `If-Match` để ép retry thành công.
+- Resending the **same timestamp/nonce/signature**: the verifier may return a replay error. The client still does not know whether the prior operation succeeded.
+- Re-signing the request with a **new nonce** and keeping `If-Match: "v7"`: if the first attempt updated the ETag to `"v8"`, the next attempt may receive **`412`**. That is expected optimistic concurrency behavior and does not by itself prove the first attempt failed.
+- Recovery: the client performs an authenticated **GET of the current state**, compares it with the desired state, and proceeds to update only per policy and the new ETag. Never drop `If-Match` to force a retry to succeed.
 
-### 9.3. Hai client cập nhật đồng thời
+### 9.3. Two clients updating concurrently
 
-A và B đều đọc `ETag: "v7"`. Cả hai ký các request `PUT` khác nhau, nonce khác nhau và cùng `If-Match: "v7"`. Server phải kiểm tra precondition và thay thế state **một cách nguyên tử**: một thao tác có thể thành công, thao tác còn lại phải nhận `412` khi ETag đã đổi. Kiểm tra `If-Match` trước rồi thực hiện update ở bước tách rời, không có transaction/concurrency guard, vẫn có thể bị lost update.
+Both A and B read `ETag: "v7"`. Both sign distinct `PUT` requests with distinct nonces and the same `If-Match: "v7"`. The server must check the precondition and replace state **atomically**: one operation can succeed, while the other must receive `412` once the ETag has changed. Checking `If-Match` first and performing the update in a separate step without a transaction/concurrency guard can still suffer from lost updates.
 
-**Ghi nhớ:** tính idempotent của method `PUT`, cơ chế nonce chống replay và điều kiện `If-Match` giải quyết **ba bài toán khác nhau**.
+**Remember:** the idempotency of the `PUT` method, nonce-based replay protection, and the `If-Match` condition solve **three different problems**.
 
-## 10. Key rotation và phân quyền đối với `PUT`
+## 10. Key rotation and authorization for `PUT`
 
 ### Key rotation
 
-Trong giai đoạn luân chuyển khóa, client có thể ký một `PUT` bằng `keyId=k1` (cũ) hoặc `keyId=k2` (mới), tùy cấu hình đang được phép. Verifier tra **đúng secret theo `(environment, clientId, keyId)`**, không thử toàn bộ khóa và không lấy key của tenant khác. Header `X-Key-Id` được **ký** trong canonical request.
+During key rotation, a client may sign a `PUT` with `keyId=k1` (old) or `keyId=k2` (new), depending on allowed configuration. The verifier looks up the **exact secret by `(environment, clientId, keyId)`** without trying all keys and without picking another tenant's key. The `X-Key-Id` header is **signed** in the canonical request.
 
-Các bước vận hành:
+Operational steps:
 
-1. Cấp secret mới `k2` qua kênh được bảo vệ; giữ tách biệt theo tenant/môi trường.
-2. Cho phép verifier xác minh `k2` và tạm `k1` trong thời gian chuyển tiếp hữu hạn nếu chính sách cho phép.
-3. Chuyển client sang ký `PUT` mới bằng `k2`.
-4. Thu hồi `k1`, vô hiệu hóa cache cũ và giám sát request tiếp tục dùng key đã ngừng.
+1. Provision the new secret `k2` over a protected channel; maintain isolation by tenant/environment.
+2. Allow the verifier to validate `k2` and temporarily `k1` during a bounded transition period if policy permits.
+3. Migrate the client to sign new `PUT`s with `k2`.
+4. Revoke `k1`, invalidate stale caches, and monitor for requests still using the retired key.
 
-Nếu key bị lộ, attacker có thể ký **request mới** với timestamp/nonce mới; replay protection **không thay thế thu hồi khóa**.
+If a key is compromised, an attacker can sign **new requests** with fresh timestamps/nonces; replay protection **does not replace key revocation**.
 
-### Authentication khác authorization
+### Authentication is not authorization
 
-Ví dụ `partner-17` ký hoàn toàn hợp lệ:
+For example, `partner-17` validly signs:
 
 ```http
 PUT /v1/warehouses/WH-99/settings HTTP/1.1
 X-Client-Id: partner-17
 X-Key-Id: k2
 If-Match: "v4"
-X-Signature: <tag-hop-le-cua-partner-17>
+X-Signature: <valid-tag-of-partner-17>
 ```
 
-Nếu `WH-99` thuộc tenant khác, verifier có thể xác thực **partner-17** qua HMAC nhưng backend vẫn phải **từ chối quyền cập nhật kho WH-99**. Chữ ký hợp lệ không phải giấy phép cập nhật mọi resource. Backend chỉ tin principal do verifier tạo qua kênh nội bộ bảo vệ, không tin `X-Authenticated-Principal` do client tự gửi.
+If `WH-99` belongs to another tenant, the verifier can authenticate **partner-17** via HMAC, yet the backend must still **deny permission to update warehouse WH-99**. A valid signature is not a license to update every resource. The backend trusts only the principal established by the verifier over a protected internal channel, never a client-supplied `X-Authenticated-Principal` header.
 
-Một `PUT` “đã xác thực và đúng format” còn có thể bị từ chối vì body sai validation, precondition `If-Match` không thỏa hoặc chính sách nghiệp vụ. Trạng thái `401` và `403` nên được phân biệt về mặt khái niệm: **chưa xác thực hợp lệ** khác với **đã xác thực nhưng không có quyền**.
+An "authenticated and well-formed" `PUT` can also be rejected due to body validation errors, an unsatisfied `If-Match` precondition, or business policy. Statuses `401` and `403` should be distinguished conceptually: **not validly authenticated** differs from **authenticated but unauthorized**.
 
-## 11. Các lỗi và trạng thái HTTP thường gặp
+## 11. Common errors and HTTP status codes
 
-| Điều kiện | Kết quả phù hợp thường gặp | Ghi chú |
+| Condition | Typical appropriate outcome | Notes |
 |---|---|---|
-| `PUT` thành công khi tạo tài nguyên mới | `201 Created` | Chỉ khi API hỗ trợ tạo bằng `PUT` |
-| `PUT` cập nhật thành công và có response representation | `200 OK` | Có thể trả representation mới |
-| `PUT` cập nhật thành công và không có body response | `204 No Content` | Không có nghĩa client không cần kiểm tra hiệu quả nghiệp vụ |
-| Body hoặc header sai cấu trúc | `400 Bad Request` | Hoặc lỗi phù hợp hợp đồng API |
-| Signature/key không hợp lệ | `401 Unauthorized` | Không tiết lộ secret hay chi tiết dò key |
-| Principal không có quyền với resource | `403 Forbidden` | Authorization tách biệt |
-| ETag không khớp khi gửi `If-Match` | `412 Precondition Failed` | Không thay thế tài nguyên |
-| API yêu cầu `If-Match` nhưng request thiếu | `428 Precondition Required` | Nếu hợp đồng áp dụng |
-| Xung đột trạng thái nghiệp vụ khác | `409 Conflict` | Không đánh đồng với `412` |
-| Request quá tải hoặc hạ tầng replay store lỗi | Theo chính sách API, thường lỗi tạm thời | Không bỏ kiểm tra replay để “cho qua” |
+| `PUT` succeeds creating a new resource | `201 Created` | Only when the API supports creation via `PUT` |
+| `PUT` updates successfully with response representation | `200 OK` | May return the new representation |
+| `PUT` updates successfully with no response body | `204 No Content` | Does not mean the client needs no business outcome verification |
+| Malformed body or headers | `400 Bad Request` | Or error matching the API contract |
+| Invalid signature/key | `401 Unauthorized` | Do not leak secrets or key-probing details |
+| Principal lacks permission on resource | `403 Forbidden` | Separate authorization step |
+| ETag mismatch when `If-Match` is sent | `412 Precondition Failed` | Resource is not replaced |
+| API requires `If-Match` and request omits it | `428 Precondition Required` | If enforced by contract |
+| Other business state conflict | `409 Conflict` | Do not conflate with `412` |
+| Request overloaded or replay-store infrastructure failure | Per API policy, typically temporary failure | Never skip replay checks to "let it through" |
 
-Bảng chỉ mô tả **hành vi thường dùng**; cách trả mã cụ thể thuộc hợp đồng dịch vụ. Dù trả lỗi gì, handler không được thực hiện thay đổi trạng thái khi authentication, replay hoặc authorization thất bại.
+The table describes **common behavior**; exact status mappings belong to the service contract. Regardless of the error returned, the handler must make no state changes when authentication, replay protection, or authorization fails.
 
-## 12. Ma trận kiểm thử tích hợp cho `PUT` đã ký
+## 12. Integration test matrix for signed `PUT`
 
-| Test | Cách thử | Kết quả kỳ vọng |
+| Test | How to test | Expected result |
 |---|---|---|
-| Happy path | `PUT` có HMAC đúng, nonce mới, `If-Match` hiện tại, có quyền | Cập nhật một lần, trả thành công |
-| Method bị thay | Ký `PUT`, gửi `POST`/`PATCH` cùng body và signature | Từ chối; không thực thi method khác |
-| Method override | Gửi `POST` với `X-HTTP-Method-Override: PUT` không theo hợp đồng | Reject hoặc không được thực thi dưới danh tính ký khác method |
-| URI thay sau ký | Đổi `WH-17` thành `WH-99`, hoặc sửa query | HMAC fail nếu URI được ký |
-| Body thay sau ký | Sửa `reorderThreshold` hoặc thêm whitespace | HMAC fail khi digest raw body được ký |
-| Bỏ hoặc sửa `If-Match` | Ký `"v7"` rồi xóa/đổi sang `"v8"` | HMAC fail hoặc reject vì thiếu header |
-| Duplicate `If-Match` | Hai giá trị khác nhau, qua proxy thật | Reject, không chọn tùy tiện |
-| Request stale | `If-Match: "v7"` nhưng ETag hiện tại `"v8"` | `412`; state không đổi |
-| Hai client cạnh tranh | Hai `PUT` khác nhau cùng `If-Match: "v7"` | Tối đa một update thành công với cơ chế atomic |
-| Timestamp sai | Timestamp quá hạn/tương lai | Không được vào handler |
-| Replay tuần tự | Gửi lại nguyên request đã được nhận | Nonce trùng, không thực thi lần nữa |
-| Replay giữa replica | Hai request trùng nonce gửi đồng thời | Tối đa một request vượt qua replay gate |
-| Key đã thu hồi | Ký đúng bằng secret `k1` sau revoke | Từ chối |
-| Khóa chéo tenant | `clientId` B nhưng ký bằng secret A | Không được xác thực thành B |
-| Đúng HMAC, sai quyền | A ký `PUT` vào tài nguyên thuộc B | Authn pass, authz deny |
-| Proxy rewrite | Thay `Host`, prefix path, query encoding, body | Canonical contract nhất quán hoặc reject |
-| Retry sau timeout | Ký nonce mới với ETag cũ | Có thể `412`; client GET để hòa giải, không bỏ precondition |
+| Happy path | `PUT` with valid HMAC, fresh nonce, current `If-Match`, authorized | Updates once, returns success |
+| Method altered | Sign `PUT`, send `POST`/`PATCH` with same body and signature | Rejected; other method is not executed |
+| Method override | Send `POST` with `X-HTTP-Method-Override: PUT` outside contract | Rejected or never executed under an identity signed for another method |
+| URI altered after signing | Change `WH-17` to `WH-99`, or modify query | HMAC fails if URI is signed |
+| Body altered after signing | Modify `reorderThreshold` or add whitespace | HMAC fails when raw body digest is signed |
+| Strip or alter `If-Match` | Sign `"v7"` then delete or change to `"v8"` | HMAC fails or rejected for missing header |
+| Duplicate `If-Match` | Two different values through real proxy | Rejected; do not pick arbitrarily |
+| Stale request | `If-Match: "v7"` while current ETag is `"v8"` | `412`; state unchanged |
+| Two competing clients | Two different `PUT`s both with `If-Match: "v7"` | At most one update succeeds with atomic check |
+| Bad timestamp | Expired/future timestamp | Does not reach handler |
+| Sequential replay | Resend exact already-accepted request | Duplicate nonce; not executed again |
+| Cross-replica replay | Two duplicate-nonce requests sent concurrently | At most one request passes the replay gate |
+| Revoked key | Validly signed with `k1` secret after revocation | Rejected |
+| Cross-tenant key | `clientId` B signed with secret A | Not authenticated as B |
+| Valid HMAC, wrong permission | A signs `PUT` to a resource owned by B | Authn passes, authz denies |
+| Proxy rewrite | Modify `Host`, path prefix, query encoding, or body | Canonical contract consistent or rejected |
+| Retry after timeout | Sign new nonce with old ETag | May get `412`; client GETs to reconcile without dropping precondition |
 
-Đặc biệt cần **kiểm thử qua gateway/proxy thật**: test thuần hàm HMAC không bắt được trường hợp method override, rewrite URI hoặc hai framework parse `If-Match` theo hai cách khác nhau.
+In particular, **test through the real gateway/proxy**: unit tests on two Java HMAC functions will not catch method override, URI rewrites, or two frameworks parsing `If-Match` differently.
 
-### Kiểm thử Java tại tầng canonical
+### Java tests at the canonical layer
 
-Với class `SignedPutV1` ở phần 7, có thể kiểm tra tính chất:
+For the `SignedPutV1` class in Section 7, you can test these properties:
 
 ```java
-// Pseudocode test, giả sử đã tạo Parts hợp lệ và secret key:
+// Test pseudocode, assuming valid Parts and secret key are built:
 String tag = SignedPutV1.sign(secret, validPut);
 assert SignedPutV1.verify(secret, validPut, tag);
 
-// Tạo bản sao Parts nhưng thay body bytes:
+// Clone Parts but alter body bytes:
 assert !SignedPutV1.verify(secret, tamperedBodyPut, tag);
 
-// Tạo bản sao Parts nhưng thay If-Match:
+// Clone Parts but alter If-Match:
 assert !SignedPutV1.verify(secret, tamperedIfMatchPut, tag);
 
-// Nếu method không phải PUT, canonical() phải reject.
+// If method is not PUT, canonical() must reject.
 ```
 
-Đây là **pseudocode test**: `validPut`, `tamperedBodyPut` và `tamperedIfMatchPut` là các fixture do người học tự tạo. Các kiểm thử về replay, ETag, kho khóa và authorization phải chạy ngoài lớp `SignedPutV1`.
+This is **test pseudocode**: `validPut`, `tamperedBodyPut`, and `tamperedIfMatchPut` are fixtures created by the learner. Tests for replay, ETag, key stores, and authorization must run outside `SignedPutV1`.
 
-## 13. Bài tập thực hành: cập nhật cấu hình kho an toàn
+## 13. Hands-on exercise: safe warehouse configuration update
 
-Thiết kế API có phương thức `PUT /v1/warehouses/{warehouseId}/settings`. Mỗi client thuộc một tenant, có `clientId`, `keyId` và shared secret HMAC-SHA256. API chạy sau reverse proxy, có ba replica verifier, kho nonce dùng chung và resource được quản lý bằng ETag.
+Design an API exposing `PUT /v1/warehouses/{warehouseId}/settings`. Each client belongs to a tenant and has `clientId`, `keyId`, and an HMAC-SHA256 shared secret. The API runs behind a reverse proxy with three verifier replicas, a shared nonce store, and ETag-managed resources.
 
-Hãy thực hiện:
+Implement and verify the following:
 
-1. Định nghĩa representation của `settings` và làm rõ việc `PUT` **thay thế** trạng thái nào; nêu khác biệt nếu dùng `PATCH`.
-2. Định nghĩa hợp đồng canonical `hmac-put-v1` gồm `PUT`, raw request-target, host, `Content-Type`, `If-Match`, client/key ID, timestamp, nonce và body SHA-256.
-3. Viết client Java serialize body một lần, lấy ETag, tạo nonce mới, tính HMAC bằng `javax.crypto.Mac`, gửi đúng request đã ký qua HTTPS.
-4. Viết luồng verifier: reject header trùng và method override, tra key đúng scope, so tag an toàn, kiểm tra timestamp/nonce, tạo principal.
-5. Thiết kế backend kiểm tra `principal` có quyền với `warehouseId` rồi kiểm tra `If-Match` **nguyên tử** trước khi ghi.
-6. Mô phỏng một request thành công nhưng response bị mất; mô tả vì sao lần gửi lại cùng nonce bị chặn, còn gửi nonce mới với ETag cũ có thể nhận `412`.
-7. Thử proxy rewrite path/host, thay method `PUT → POST`, đổi `If-Match`, đổi body bytes và gửi trùng nonce qua hai verifier.
-8. Mô tả chuyển từ `k1` sang `k2`, thu hồi khóa cũ và kiểm thử không truy cập được warehouse của tenant khác.
+1. Define the `settings` representation and clarify what state `PUT` **replaces**; explain how `PATCH` would differ.
+2. Define the `hmac-put-v1` canonical contract including `PUT`, raw request-target, host, `Content-Type`, `If-Match`, client/key ID, timestamp, nonce, and body SHA-256.
+3. Write a Java client that serializes the body once, fetches the ETag, generates a fresh nonce, computes HMAC with `javax.crypto.Mac`, and sends the exact signed request over HTTPS.
+4. Write the verifier flow: reject duplicate headers and method overrides, look up the properly scoped key, compare tags safely, check timestamp/nonce, and create the principal.
+5. Design the backend to verify `principal` authorization for `warehouseId` and then check `If-Match` **atomically** before writing.
+6. Simulate a request that succeeds while its response is lost; describe why resending the same nonce is blocked, whereas sending a new nonce with the old ETag may receive `412`.
+7. Test proxy path/host rewrites, changing `PUT -> POST`, modifying `If-Match`, altering body bytes, and sending duplicate nonces across two verifiers.
+8. Describe rotating from `k1` to `k2`, revoking the old key, and testing that another tenant's warehouse cannot be accessed.
 
-**Tiêu chí hoàn thành:** Người học phải giải thích được vì sao **`PUT` là idempotent nhưng vẫn cần HMAC, replay protection và concurrency control**; các trường định hình hành động `PUT` phải được ký; backend không thực thi request đã sửa hoặc không có quyền; retry phải tôn trọng ETag.
+**Completion criteria:** Learners must be able to explain why **`PUT` is idempotent yet still requires HMAC, replay protection, and concurrency control**; fields shaping the `PUT` action must be signed; the backend must not execute tampered or unauthorized requests; retries must respect ETag.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Với `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **`PUT` là một HTTP method mang ngữ nghĩa thay thế trạng thái tài nguyên**, vì vậy **method `PUT` và URI đích phải được ràng buộc trong canonical request được HMAC ký**. Đối với cập nhật an toàn, cần ký cả các header có ý nghĩa như `If-Match` và digest của raw body, kết hợp **timestamp/nonce chống replay**, **key rotation**, **kiểm thử gateway** và **authorization** tách biệt. **Idempotency của `PUT` không thay thế bất kỳ cơ chế bảo mật hay kiểm soát cạnh tranh nào trong số đó.**
+In `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **`PUT` is an HTTP method with resource-state-replacement semantics**, so **the `PUT` method and target URI must be bound in the HMAC-signed canonical request**. For safe updates, you must also sign consequential headers such as `If-Match` and the raw body digest, combined with **timestamp/nonce replay protection**, **key rotation**, **gateway testing**, and separate **authorization**. **The idempotency of `PUT` does not replace any of those security or concurrency control mechanisms.**

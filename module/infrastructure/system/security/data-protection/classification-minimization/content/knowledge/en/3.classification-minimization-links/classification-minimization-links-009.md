@@ -1,60 +1,60 @@
-# Label và automation: Kết nối phân loại dữ liệu với tối thiểu hóa tự động
+# Label and automation: Connecting data classification with automated minimization
 
-> **Chương:** Mối liên hệ  
-> **Phạm vi học:** Phân loại và tối thiểu hóa dữ liệu trong toàn bộ vòng đời: kiểm kê, gắn nhãn nhạy cảm, xác định mục đích, giới hạn chia sẻ, masking, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử.
+> **Chapter:** Links  
+> **Learning scope:** Data classification and minimization across the entire lifecycle: inventory, sensitivity labeling, purpose definition, sharing restrictions, masking, retention, data deletion, and protecting logs, copies, and test data.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **label** (nhãn mô tả dữ liệu) với **automation** (cơ chế tự động phát hiện, gắn nhãn, quyết định hoặc thực thi chính sách).
-2. Thiết kế tập nhãn đủ dùng để phục vụ phân loại độ nhạy cảm, mục đích, phạm vi chia sẻ và vòng đời dữ liệu.
-3. Giải thích cách nhãn di chuyển qua bảng dữ liệu, API, sự kiện, log, bản sao, tập dữ liệu phân tích và dữ liệu kiểm thử.
-4. Chuyển yêu cầu quản trị thành luật tự động về quyền truy cập, masking, xuất dữ liệu, retention và xóa.
-5. Nhận diện **false positive**, **false negative**, nhãn cũ, đứt gãy lineage và tác hại của việc coi nhãn như một kết luận tuyệt đối.
-6. Đề xuất quy trình có chủ sở hữu, điểm duyệt ngoại lệ, kiểm thử và chỉ số đo lường để vận hành tự động hóa an toàn.
+1. Distinguish **labels** (metadata describing data) from **automation** (mechanisms that automatically detect, label, decide, or enforce policies).
+2. Design a practical label set supporting sensitivity classification, purpose, sharing scope, and data lifecycle.
+3. Explain how labels propagate across data tables, APIs, events, logs, copies, analytics datasets, and test data.
+4. Translate governance requirements into automated rules for access permissions, masking, data export, retention, and deletion.
+5. Identify **false positives**, **false negatives**, stale labels, broken lineage, and the harm of treating labels as absolute conclusions.
+6. Propose workflows with accountable owners, exception approval points, testing, and metrics to operate automation safely.
 
-## 1. Vì sao label và automation phải đi cùng nhau?
+## 1. Why must labels and automation work together?
 
-Trong một hệ thống dữ liệu, **label** trả lời câu hỏi: *“Dữ liệu này thuộc loại nào và cần được xử lý theo chính sách gì?”* **Automation** giúp thực hiện liên tục các bước: *phát hiện dữ liệu*, *đề xuất hoặc gắn nhãn*, *kiểm tra chính sách*, *áp dụng hành động*, *ghi nhận bằng chứng* và *phát hiện sai lệch*.
+In a data system, a **label** answers: *"What type of data is this, and under what policy must it be handled?"* **Automation** continuously performs steps such as *discovering data*, *proposing or applying labels*, *evaluating policies*, *enforcing actions*, *recording evidence*, and *detecting drift*.
 
-Ví dụ, cột `customers.phone_number` được gắn nhãn `personal.contact` và `sensitivity=confidential`. Từ nhãn đó, nền tảng có thể tự động đề xuất masking ở giao diện hỗ trợ, loại khỏi log và cảnh báo khi xuất sang một hệ thống báo cáo không có mục đích sử dụng phù hợp.
+For example, column `customers.phone_number` is labeled `personal.contact` and `sensitivity=confidential`. From those labels, the platform can automatically suggest masking in the support UI, exclude it from logs, and alert when exported to a reporting system lacking a valid purpose.
 
-Tuy nhiên, **một nhãn không tự bảo vệ dữ liệu**: nhãn chỉ trở thành hữu ích khi được nối với luật truy cập, cơ chế thực thi, người chịu trách nhiệm và kiểm tra kết quả. Tương tự, tự động hóa có thể nhanh nhưng vẫn sai nếu phát hiện nhầm hoặc thiếu ngữ cảnh nghiệp vụ.
+However, **a label does not protect data by itself**: a label becomes useful only when wired to access rules, enforcement mechanisms, accountable owners, and outcome verification. Likewise, automation may be fast yet still wrong if detection misclassifies or lacks business context.
 
-| Thành phần | Vai trò | Giới hạn |
+| Component | Role | Limitation |
 | --- | --- | --- |
-| **Data label / tag** | Ghi nhận thuộc tính như loại dữ liệu, độ nhạy cảm, mục đích hoặc kỳ lưu giữ | Không tự ngăn truy cập hay xóa dữ liệu |
-| **Classification** | Phân loại dữ liệu theo quy tắc và ngữ cảnh | Nhầm lẫn khi nội dung mơ hồ hoặc nhãn chưa cập nhật |
-| **Data lineage** | Theo dõi nguồn, phép biến đổi và nơi dữ liệu đi đến | Có thể thiếu đường đi qua mã tùy biến, file thủ công hoặc tích hợp ngoài |
-| **Policy engine** | Đánh giá quy tắc dựa trên nhãn và ngữ cảnh truy cập | Cần đầu vào, quyền và ngữ cảnh đúng |
-| **Enforcement point** | Thực thi cho phép/từ chối, lọc trường, masking, chặn xuất, xóa | Không kiểm soát được các đường đi chưa tích hợp |
-| **Audit / monitoring** | Ghi nhận quyết định và phát hiện ngoại lệ | Nếu thiết kế sai lại tạo thêm bản sao thông tin nhạy cảm |
+| **Data label / tag** | Records attributes such as data type, sensitivity, purpose, or retention period | Does not itself block access or delete data |
+| **Classification** | Categorizes data by rules and context | Misclassifies when content is ambiguous or labels are outdated |
+| **Data lineage** | Tracks origins, transformations, and destinations of data | May miss paths through custom code, manual files, or external integrations |
+| **Policy engine** | Evaluates rules based on labels and access context | Requires accurate inputs, permissions, and context |
+| **Enforcement point** | Executes allow/deny, field filtering, masking, export blocking, deletion | Cannot govern unintegrated paths |
+| **Audit / monitoring** | Records decisions and detects exceptions | If poorly designed, creates extra copies of sensitive info |
 
-Một giải pháp tốt phải liên kết được chuỗi **dữ liệu → nhãn → chính sách → hành động → bằng chứng kiểm soát**, đồng thời cho phép rà soát và sửa sai.
+A sound solution connects the chain **data → label → policy → action → control evidence**, while enabling human review and correction.
 
-## 2. Những loại label cần phân biệt
+## 2. Types of labels to distinguish
 
-Không nên dồn mọi thông tin vào một nhãn `sensitive=true`. Nhu cầu của mô-đun phân loại và tối thiểu hóa dữ liệu thường cần nhiều chiều độc lập:
+Do not cram everything into one `sensitive=true` label. Data classification and minimization needs typically require multiple independent dimensions:
 
-| Nhóm nhãn | Ví dụ minh họa | Trả lời câu hỏi |
+| Label group | Illustrative examples | Question answered |
 | --- | --- | --- |
-| **Loại thông tin** | `personal.contact.phone`, `financial.payment_reference`, `credential.secret` | Dữ liệu mô tả điều gì? |
-| **Mức độ nhạy cảm** | `public`, `internal`, `confidential`, `restricted` | Nếu lộ hoặc bị dùng sai, mức độ ảnh hưởng ra sao? |
-| **Mục đích sử dụng** | `purpose.delivery`, `purpose.fraud_prevention` | Tại sao cần xử lý? |
-| **Phạm vi sử dụng/chia sẻ** | `recipient.carrier`, `access.support_authorized` | Ai được dùng và dùng ở bước nào? |
-| **Vòng đời** | `retention.order_fulfillment`, `deletion.trigger_order_closed` | Khi nào cần giữ, chuyển trạng thái hoặc xóa? |
-| **Nguồn và trạng thái** | `source.user_provided`, `environment.production` | Dữ liệu đến từ đâu, ở môi trường nào? |
-| **Độ tin cậy của phân loại** | `classification.review_required`, `confidence=0.72` | Nhãn đã được xác thực hay chỉ là gợi ý tự động? |
+| **Information category** | `personal.contact.phone`, `financial.payment_reference`, `credential.secret` | What does the data describe? |
+| **Sensitivity level** | `public`, `internal`, `confidential`, `restricted` | If exposed or misused, how severe is the impact? |
+| **Usage purpose** | `purpose.delivery`, `purpose.fraud_prevention` | Why must it be processed? |
+| **Usage/sharing scope** | `recipient.carrier`, `access.support_authorized` | Who may use it, and at which step? |
+| **Lifecycle** | `retention.order_fulfillment`, `deletion.trigger_order_closed` | When must it be kept, transitioned, or deleted? |
+| **Source and state** | `source.user_provided`, `environment.production` | Where did the data originate, and in which environment? |
+| **Classification confidence** | `classification.review_required`, `confidence=0.72` | Is the label verified or merely an automated suggestion? |
 
-Đây là **bộ nhãn minh họa**, không phải chuẩn bắt buộc của một nền tảng cụ thể. Doanh nghiệp phải xây dựng từ điển nhãn, quy tắc đặt tên, thứ tự ưu tiên và cách xử lý xung đột.
+This is an **illustrative label set**, not a mandatory standard for any specific platform. Enterprises must build their own label dictionaries, naming conventions, precedence rules, and conflict-resolution procedures.
 
-### 2.1. Nhãn nhạy cảm không đồng nghĩa với nhãn mục đích
+### 2.1. Sensitivity labels do not equal purpose labels
 
-Cùng một địa chỉ giao hàng có thể có:
+The same shipping address can carry:
 
 ```yaml
-# Ví dụ metadata khái niệm; không phải cú pháp cấu hình cho mọi sản phẩm.
+# Conceptual metadata example; not configuration syntax for every product.
 field: orders.delivery_address
 data_category: personal.location.address
 sensitivity: confidential
@@ -69,129 +69,129 @@ classification:
   state: confirmed
 ```
 
-`sensitivity=confidential` thể hiện yêu cầu bảo vệ; `allowed_purposes=delivery` thể hiện lý do sử dụng; `retention_rule` chỉ tới quy tắc vòng đời cần được định nghĩa riêng. Nhãn `confidential` **không tự chứng minh** rằng mọi nhân viên có quyền xem dữ liệu nội bộ đều được xem địa chỉ.
+`sensitivity=confidential` expresses protection requirements; `allowed_purposes=delivery` expresses usage justification; `retention_rule` points to a separately defined lifecycle rule. A `confidential` label **does not automatically imply** that every employee authorized for internal data may view the address.
 
-Ngược lại, một trường ít nhạy cảm vẫn có thể **không cần thiết** cho mục đích hiện tại. Tối thiểu hóa phải xét cả độ liên quan và tính cần thiết, không chỉ dựa trên mức độ nhạy cảm.
+Conversely, a low-sensitivity field can still be **unnecessary** for the current purpose. Minimization must evaluate relevance and necessity, not sensitivity alone.
 
-### 2.2. Phân loại theo cấp phù hợp
+### 2.2. Classify at the appropriate granularity
 
-Nhãn có thể được đặt ở nhiều mức: **nguồn dữ liệu, database, bảng, cột, tài liệu, đối tượng, bản ghi, message hoặc một trường trong payload**.
+Labels can be attached at many levels: **data source, database, table, column, document, object, record, message, or payload field**.
 
-- Gắn nhãn cấp bảng dễ triển khai nhưng có thể quá thô: `orders` chứa cả mã đơn và địa chỉ.
-- Gắn nhãn cấp cột hữu ích cho masking, projection và lọc trường.
-- Gắn nhãn cấp dòng/bản ghi cần thiết nếu mức nhạy cảm hoặc quyền truy cập phụ thuộc khách hàng, vùng pháp lý, trạng thái đồng ý hay nghiệp vụ.
-- Gắn nhãn cấp tập dữ liệu dẫn xuất giúp quản lý file export, báo cáo tổng hợp và dữ liệu đã biến đổi.
+- Table-level labeling is easy to deploy but often too coarse: `orders` contains both order IDs and addresses.
+- Column-level labeling helps with masking, projections, and field filtering.
+- Row/record-level labeling is needed when sensitivity or access rights depend on customer, jurisdiction, consent state, or workflow.
+- Derived-dataset labeling helps govern exported files, aggregated reports, and transformed data.
 
-Không phải nền tảng nào cũng hỗ trợ mọi cấp nhãn. Thiết kế phải chỉ rõ nơi lưu nhãn, nơi đánh giá chính sách và phạm vi bảo đảm của từng công cụ.
+Not every platform supports every labeling level. Designs must explicitly specify where labels live, where policies are evaluated, and what guarantees each tool provides.
 
-## 3. Từ label sang hành động: không chỉ “gắn nhãn xong là đủ”
+## 3. From label to action: "labeling alone is not enough"
 
-Một bảng ánh xạ mẫu:
+Sample mapping table:
 
-| Dữ liệu và điều kiện | Chính sách dự kiến | Hành động thực thi |
+| Data and condition | Intended policy | Enforcement action |
 | --- | --- | --- |
-| `personal.contact` trong ứng dụng hỗ trợ | Người hỗ trợ chỉ cần nhận diện một phần số liên lạc | Hiển thị số đã che; chỉ mở đầy đủ qua quyền và mục đích phù hợp |
-| `credential.secret` ở bất kỳ log nào | Không ghi bí mật xác thực vào log | Chặn field từ logger/interceptor; kiểm tra đường lỗi |
-| `personal.location.address` khi tính phí theo vùng | Chỉ cần mã khu vực | Chuyển thành `region_code`, không gửi địa chỉ đầy đủ |
-| `purpose.delivery` tới đối tác giao hàng hợp lệ | Chia sẻ tập trường đủ để giao kiện hàng | Field allowlist, kiểm soát quyền và hợp đồng dữ liệu |
-| `retention_rule` đã đến hạn và không còn ngoại lệ hợp lệ | Kết thúc thời hạn giữ | Chạy xóa/giảm chi tiết, theo dõi bản sao và bằng chứng |
-| Dữ liệu sản xuất được yêu cầu đưa sang môi trường test | Tránh sao chép dữ liệu cá nhân thật nếu dữ liệu giả đủ | Tạo dữ liệu tổng hợp hoặc qua pipeline giảm định danh có kiểm soát |
-| Tập dữ liệu nhạy cảm chưa xác định người sở hữu | Chưa thể kết luận phạm vi sử dụng | Gắn trạng thái cần rà soát, hạn chế hành động nhạy cảm theo chính sách |
+| `personal.contact` in support app | Agents need only partial contact recognition | Display masked number; expose full value only via proper role and purpose |
+| `credential.secret` in any log | Never record auth secrets in logs | Block fields via logger/interceptor; check error paths |
+| `personal.location.address` for zone-based fee calculation | Only region code is needed | Convert to `region_code`; do not transmit full address |
+| `purpose.delivery` to valid carrier | Share sufficient fields to deliver parcel | Field allowlist, permission checks, and data contracts |
+| `retention_rule` expired with no valid exception | End retention period | Run deletion/granularity reduction, track copies and evidence |
+| Production data requested for test env | Avoid copying real personal data if synthetic suffices | Generate synthetic data or pass through controlled de-identification pipeline |
+| Sensitive dataset lacking an identified owner | Usage scope cannot yet be concluded | Flag for review, restrict sensitive actions per policy |
 
-**Policy decision** và **policy enforcement** là hai việc khác nhau. Engine có thể trả về “chặn export” nhưng nếu một job xuất file không gọi engine hoặc không áp dụng kết quả, dữ liệu vẫn có thể bị sao chép. Muốn tuyên bố kiểm soát tự động, cần kiểm tra ở mọi đường dữ liệu liên quan.
+**Policy decision** and **policy enforcement** are distinct. An engine may return "block export," yet if an export job never queries the engine or ignores its result, data can still be copied. Claiming automated control requires verifying all relevant data paths.
 
-## 4. Vòng đời của nhãn và điều khiển tự động
+## 4. Lifecycle of labels and automated controls
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê nguồn dữ liệu] --> B[Phát hiện và đề xuất nhãn]
-    B --> C{Nhãn đủ tin cậy?}
-    C -->|Có, theo quy tắc| D[Ghi nhận nhãn và nguồn gốc]
-    C -->|Chưa rõ| E[Chủ dữ liệu rà soát]
+    A[Inventory data sources] --> B[Detect and propose labels]
+    B --> C{Label sufficiently trusted?}
+    C -->|Yes, per rules| D[Record label and provenance]
+    C -->|Unclear| E[Data owner review]
     E --> D
-    D --> F[Ánh xạ nhãn với chính sách]
-    F --> G[Thực thi tại API, DB, export, log, test]
-    G --> H[Ghi bằng chứng đã lọc dữ liệu nhạy cảm]
-    H --> I[Theo dõi thay đổi và sai lệch]
-    I -->|Schema, mục đích, dòng dữ liệu đổi| B
+    D --> F[Map labels to policies]
+    F --> G[Enforce at API, DB, export, log, test]
+    G --> H[Record evidence stripped of sensitive data]
+    H --> I[Monitor changes and drift]
+    I -->|Schema, purpose, data flow changes| B
 ```
 
-Các bước cần có trạng thái rõ ràng: `detected`, `proposed`, `confirmed`, `needs_review`, `retired` là ví dụ. Khi metadata thiếu hoặc xung đột, chính sách phải quy định cách xử lý dựa trên mức rủi ro: **yêu cầu duyệt**, **giới hạn hành động nhạy cảm** hoặc **cơ chế an toàn phù hợp**, thay vì mặc định coi mọi trường chưa gắn nhãn là công khai.
+Steps need explicit states: `detected`, `proposed`, `confirmed`, `needs_review`, and `retired` are examples. When metadata is missing or conflicting, policy must specify risk-based handling: **require approval**, **restrict sensitive actions**, or **apply an appropriate safe fallback**, rather than defaulting unlabeled fields to public.
 
-Một số thao tác như xóa dữ liệu bắt buộc phải tôn trọng điều kiện nghiệp vụ và nghĩa vụ lưu giữ. Không nên tự động xóa chỉ vì một bộ nhận dạng nội dung dự đoán nhãn với độ tin cậy thấp.
+Operations like data deletion must respect business conditions and retention obligations. Never auto-delete merely because a content classifier guessed a label with low confidence.
 
-## 5. Cách phát hiện và gắn nhãn tự động
+## 5. Automated discovery and labeling
 
-### 5.1. Kết hợp nhiều tín hiệu
+### 5.1. Combining multiple signals
 
-Không có một phương pháp nhận diện nào đúng cho mọi dữ liệu:
+No single detection method works for all data:
 
-| Tín hiệu | Ví dụ | Ưu điểm | Hạn chế |
+| Signal | Example | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Tên trường, schema | `phone_number`, `customer_email` | Nhanh, dễ chạy trong CI hoặc catalog | Tên mơ hồ, có thể sai hoặc đổi |
-| Pattern/regex | Chuỗi giống email, số thẻ hoặc định danh | Tốt với định dạng rõ | Dễ nhầm chuỗi thử nghiệm, không hiểu ngữ cảnh |
-| Từ điển và metadata | Nhãn do owner xác thực, catalog ngành hàng | Mang ngữ nghĩa nghiệp vụ | Cần duy trì khi nghiệp vụ đổi |
-| Thống kê giá trị | Tỉ lệ khớp mẫu, phân bố cột | Hỗ trợ tìm cột bất thường | Có nguy cơ bỏ sót dữ liệu hiếm |
-| Mô hình suy luận | Nội dung văn bản tự do, tài liệu, ghi chú | Hỗ trợ dạng không cấu trúc | Có độ bất định, cần đánh giá bảo vệ dữ liệu trong chính bước suy luận |
-| Lineage và phép biến đổi | Trường đầu ra lấy từ cột đã gắn nhãn | Giữ liên hệ nguồn gốc | Không nhận diện được mọi phép biến đổi tùy chỉnh |
+| Field names, schemas | `phone_number`, `customer_email` | Fast, easy to run in CI or catalogs | Ambiguous names, may be wrong or renamed |
+| Patterns/regex | Strings resembling emails, card numbers, or IDs | Good for clear formats | Easily mistakes test strings, lacks context |
+| Dictionaries and metadata | Owner-verified labels, industry catalogs | Carries business semantics | Requires maintenance as business evolves |
+| Value statistics | Pattern match rates, column distributions | Helps spot anomalous columns | Risks missing rare values |
+| Inference models | Free-text content, documents, notes | Handles unstructured data | Inherent uncertainty; requires protecting data during inference itself |
+| Lineage and transforms | Output field derived from a labeled column | Preserves provenance | Cannot recognize every custom transformation |
 
-Lưu ý: quét để phân loại cũng là **một hoạt động xử lý dữ liệu**. Công cụ phân loại phải có quyền phù hợp và không nên sao chép toàn bộ nội dung nhạy cảm sang nơi quét bên ngoài nếu có phương án xử lý tại nguồn hoặc trên tập mẫu đã kiểm soát.
+Note: scanning for classification is itself **a data-processing activity**. Classification tools must hold appropriate permissions and avoid copying full sensitive content to external scanners when in-place or controlled-sample scanning is possible.
 
-### 5.2. False positive và false negative
+### 5.2. False positives and false negatives
 
-- **False positive (dương tính giả):** nội dung được gắn nhãn nhạy cảm dù không thuộc loại đó; có thể chặn công việc hoặc tạo nhiều yêu cầu ngoại lệ.
-- **False negative (âm tính giả):** dữ liệu nhạy cảm không được phát hiện; có thể lọt qua quy tắc chia sẻ hoặc log.
-- **Nhãn lỗi thời:** dữ liệu, mục đích hoặc schema đổi nhưng nhãn không được cập nhật; kết quả kiểm soát lệch với thực tế.
+- **False positive:** non-sensitive content gets labeled sensitive; can block workflows or flood exception queues.
+- **False negative:** sensitive data goes undetected; can slip past sharing rules or into logs.
+- **Stale label:** data, purpose, or schema changed without updating the label; enforcement diverges from reality.
 
-Có thể theo dõi **precision** (độ chính xác trong những nhãn được phát hiện), **recall** (tỷ lệ trường hợp thực sự thuộc nhóm được phát hiện) và số lượng hồ sơ chờ rà soát trên một mẫu có nhãn chuẩn:
+Track **precision** (accuracy among detected labels), **recall** (fraction of true positives detected), and review backlog size on a ground-truth benchmark sample:
 
 ```text
 precision = true_positive / (true_positive + false_positive)
 recall    = true_positive / (true_positive + false_negative)
 ```
 
-Không nên chọn ngưỡng chỉ để tăng precision nếu điều đó làm bỏ sót trường nhạy cảm quan trọng. Ngưỡng cần dựa vào tác động của từng loại sai, độ tin cậy, loại dữ liệu và khả năng con người rà soát. Với trường hợp rủi ro cao, có thể yêu cầu xác nhận hoặc giữ quyền hạn chế cho đến khi được phân loại.
+Do not tune thresholds solely to maximize precision if it misses critical sensitive fields. Thresholds must weigh error impact, confidence, data type, and human review capacity. For high-risk cases, require confirmation or keep permissions restricted until classified.
 
-### 5.3. Nhãn tự động và nhãn do chủ dữ liệu xác nhận
+### 5.3. Automated labels vs. data-owner-confirmed labels
 
-Một cơ chế thực tế có thể áp dụng:
+A practical workflow:
 
-1. Công cụ gợi ý `data_category=personal.contact` và ghi **lý do**, **nguồn phát hiện**, **phiên bản quy tắc**, **độ tin cậy**.
-2. Quy tắc có độ tin cậy cao và phạm vi được duyệt có thể gắn nhãn tạm hoặc xác nhận tự động.
-3. Trường hợp mơ hồ, ảnh hưởng lớn hoặc xung đột với metadata hiện có được đưa vào hàng đợi rà soát của chủ dữ liệu.
-4. Mọi lần đổi nhãn ghi người/thiết bị thực hiện, thời điểm, lý do và phiên bản.
-5. Nhãn được kiểm tra lại khi schema, nguồn, hành vi xử lý hoặc nghĩa vụ liên quan thay đổi.
+1. Tool proposes `data_category=personal.contact` and records **rationale**, **detection source**, **rule version**, and **confidence**.
+2. High-confidence rules within approved scopes can apply provisional labels or auto-confirm.
+3. Ambiguous, high-impact, or metadata-conflicting cases enter the data owner's review queue.
+4. Every label change logs the actor/system, timestamp, rationale, and version.
+5. Labels are re-checked when schemas, sources, processing behavior, or obligations change.
 
-Thông tin kiểm toán về thay đổi nhãn cũng cần tối giản: thường chỉ cần ID tài sản, loại hành động, người duyệt và mã lý do, không cần lưu bản sao giá trị dữ liệu bị phân loại.
+Audit logs of label changes should also be minimized: asset ID, action type, approver, and reason code usually suffice, without storing copies of the classified data values.
 
-## 6. Lan truyền nhãn khi dữ liệu được biến đổi
+## 6. Propagating labels when data is transformed
 
-Đây là mối liên hệ then chốt giữa classification và minimization. Một nhãn trên cột nguồn chỉ hữu ích nếu chính sách vẫn theo kịp dữ liệu sau khi hệ thống:
+This is the crucial bridge between classification and minimization. A label on a source column helps only if policies keep pace after the system:
 
-- chọn/đổi tên cột, tạo view hoặc export CSV;
-- nối bảng, ghép hồ sơ, tính thuộc tính suy diễn;
-- truyền payload qua API, event và hàng đợi;
-- tạo báo cáo tổng hợp, dữ liệu thử nghiệm hoặc bản sao dự phòng;
-- tokenize, hash, mask hoặc mã hóa dữ liệu.
+- selects/renames columns, creates views, or exports CSVs;
+- joins tables, merges profiles, or computes inferred attributes;
+- transmits payloads via APIs, events, and queues;
+- generates aggregated reports, test data, or backup copies;
+- tokenizes, hashes, masks, or encrypts data.
 
-### 6.1. Quy tắc bảo toàn nhãn tham khảo
+### 6.1. Reference label-preservation rules
 
-| Phép biến đổi | Hướng xử lý nhãn |
+| Transformation | Label handling direction |
 | --- | --- |
-| Đổi tên `customer_phone` thành `contact` | Duy trì phân loại liên quan và lineage tới nguồn |
-| Sao chép nguyên giá trị qua event/export | Duy trì nhãn nguồn và đánh giá thêm quyền của người nhận |
-| Nối dữ liệu định danh với địa chỉ | Đánh giá lại toàn bộ tập kết quả, có thể tăng rủi ro liên kết |
-| Chuyển ngày sinh thành `eligible=true/false` | Đánh giá xem thuộc tính dẫn xuất còn là dữ liệu cá nhân và còn cần bảo vệ ở mức nào |
-| Hash hoặc tokenize số định danh | Giữ lưu ý về khả năng liên kết và khả năng khôi phục; không tự hạ thành “anonymous” |
-| Mask một phần số điện thoại | Đánh giá lại việc nhận diện qua phần còn lại và dữ liệu ghép nối |
-| Tổng hợp số lượt theo nhóm | Kiểm tra nhóm nhỏ, kết hợp nguồn và khả năng suy đoán trước khi đổi nhãn |
-| Xóa trường nhạy cảm khỏi projection | Chỉ xác nhận field đã vắng mặt tại projection cụ thể; vẫn kiểm tra log, cache, bản sao khác |
+| Rename `customer_phone` to `contact` | Preserve related classification and lineage to source |
+| Copy raw values via event/export | Preserve source label and additionally evaluate recipient permissions |
+| Join identifier data with addresses | Re-evaluate the entire result set; linkage risk may increase |
+| Convert birth date to `eligible=true/false` | Assess whether derived attribute remains personal data and what protection it needs |
+| Hash or tokenize ID numbers | Note linkability and recoverability; do not auto-downgrade to "anonymous" |
+| Partially mask phone numbers | Re-evaluate identifiability from remaining digits and joinable data |
+| Aggregate counts by group | Check small groups, source joins, and inference risks before changing labels |
+| Drop sensitive field from projection | Confirms absence only in that projection; still check logs, caches, and other copies |
 
-**Quy tắc mặc định hữu ích:** sao chép dữ liệu không làm giảm độ nhạy cảm; một phép biến đổi chỉ có thể giảm nhãn bảo vệ sau khi có bằng chứng phù hợp. Tuy nhiên, “luôn lấy mức cao nhất của mọi cột” cũng có thể làm nhãn quá rộng; phải phân tích bản chất đầu ra và mức liên kết thực tế.
+**Useful default rule:** copying data does not lower sensitivity; a transformation may lower protection labels only with appropriate evidence. However, "always take the max across all columns" can over-label; analyze actual output nature and linkability.
 
-### 6.2. Lineage là điều kiện để tự động hóa xuyên hệ thống
+### 6.2. Lineage enables cross-system automation
 
-Giả sử có luồng:
+Suppose a flow exists:
 
 ```mermaid
 flowchart LR
@@ -203,13 +203,13 @@ flowchart LR
     A --> G[Non-production copy]
 ```
 
-Từ nhãn `personal.location.address` trên cột nguồn, có thể kích hoạt việc rà soát `Shipping API`, kho báo cáo, log và bản sao test. Nhưng lineage thực tế có thể thiếu đoạn thủ công, file được tải về hoặc cấu hình log ở thư viện ngoài.
+From `personal.location.address` on the source column, reviews can automatically trigger for `Shipping API`, reporting warehouses, logs, and test copies. Yet real lineage often misses manual scripts, downloaded files, or external library log configs.
 
-Vì vậy, **không suy luận “không có trên bản đồ lineage” nghĩa là dữ liệu không tồn tại**. Cần kết hợp quét, kiểm tra mã nguồn/hợp đồng, inventory các điểm xuất và xác minh trong vận hành.
+Therefore, **never conclude "not on the lineage map" means "data does not exist."** Combine scanning, code/contract checks, export-point inventories, and operational verification.
 
-## 7. Mẫu policy-as-code liên kết label với automation
+## 7. Policy-as-code pattern linking labels with automation
 
-Có thể lưu quy tắc ở dạng có thể review, version và kiểm thử cùng thay đổi hệ thống. Ví dụ minh họa sau là **pseudo YAML chính sách**, không phải cấu hình chạy trực tiếp của một sản phẩm hay chuẩn pháp lý:
+Rules can be stored in a reviewable, versioned, and testable format alongside system changes. The following illustrative example is **policy pseudo-YAML**, not directly runnable configuration for a specific product or legal standard:
 
 ```yaml
 policy_id: delivery_data_minimization
@@ -249,48 +249,48 @@ audit:
     - reason_code
 ```
 
-Một bản chính sách triển khai thực tế cần định nghĩa chính xác ngữ nghĩa: `allow_roles` do hệ thống xác thực nào cung cấp, `active_delivery_task` được kiểm tra thế nào, nhóm trường của payload được dựng ở đâu, hành vi khi engine không sẵn sàng, và các ngoại lệ giữ dữ liệu hợp lệ được xử lý thế nào.
+A production policy implementation must precisely define semantics: which auth system supplies `allow_roles`, how `active_delivery_task` is checked, where payload fields are projected, how unavailable engines behave, and how valid retention exceptions are processed.
 
-### 7.1. Khi engine ra quyết định
+### 7.1. When the engine makes a decision
 
-Thứ tự minh họa:
+Illustrative sequence:
 
 ```text
 Request: shipping_service wants export(address) to approved_carrier
-  -> xác thực actor và đối tác
-  -> tra cứu label + phiên bản + mục đích + trạng thái đơn
-  -> đánh giá policy theo ngữ cảnh
-  -> cho phép tập trường cần thiết hoặc từ chối
-  -> thực thi lọc trường tại đường egress
-  -> ghi kết quả với metadata tối thiểu
+  -> authenticate actor and partner
+  -> lookup label + version + purpose + order status
+  -> evaluate policy in context
+  -> allow needed field subset or deny
+  -> enforce field filtering at egress
+  -> log outcome with minimal metadata
 ```
 
-Quyết định `allow` không cho phép tự động truyền toàn bộ object. Dù quyền truy cập hợp lệ, egress vẫn phải tạo **payload theo danh sách trường được duyệt**.
+An `allow` decision does not permit blindly forwarding the whole object. Even with valid access, egress must construct **a payload matching the approved field list**.
 
-Với quyết định thiếu metadata, engine lỗi hoặc nhãn chưa xác thực, hệ thống phải có hành vi được định nghĩa theo rủi ro và tính sẵn sàng: ví dụ giữ hạn chế với export nhạy cảm, chuyển yêu cầu sang luồng duyệt, hoặc dùng cấu hình an toàn đã được đánh giá. Không thể có một chính sách `fail open` hay `fail closed` đúng cho mọi tác vụ.
+For missing metadata, engine errors, or unverified labels, systems must define behavior balancing risk and availability: e.g., restricting sensitive exports, routing requests to approval, or using an evaluated safe configuration. No single `fail open` or `fail closed` rule fits every task.
 
-## 8. Ví dụ xuyên suốt: từ nhãn đến tối giản dữ liệu giao hàng
+## 8. End-to-end example: from labels to minimized shipping data
 
-Một doanh nghiệp bán hàng có ba mục đích riêng:
+A retail business has three distinct purposes:
 
-1. **Tính phí giao hàng theo vùng.**
-2. **Tạo yêu cầu giao hàng cụ thể cho đối tác được duyệt.**
-3. **Thống kê tổng lượng đơn theo khu vực.**
+1. **Calculate regional shipping fees.**
+2. **Create a concrete delivery request for an approved partner.**
+3. **Report total order volume by region.**
 
-Dữ liệu có thể được phân loại như sau:
+Data can be classified as follows:
 
-| Trường nguồn | Label tham khảo | Mục đích có thể cần | Dạng tối thiểu của dữ liệu |
+| Source field | Reference label | Purposes potentially needing it | Minimal form of data |
 | --- | --- | --- | --- |
-| `order_reference` | `transaction.reference` | Tra cứu trạng thái, giao hàng | Mã tham chiếu kiểm soát truy cập |
-| `delivery_address` | `personal.location.address` | Giao hàng thực tế | Địa chỉ đủ để giao; chỉ gửi đúng bên nhận |
-| `delivery_region` | `location.region` | Tính phí, thống kê | Mã vùng |
-| `recipient_phone` | `personal.contact.phone` | Liên lạc khi phương thức giao cần | Chỉ thêm vào đơn giao có điều kiện |
-| `date_of_birth` | `personal.identity.birth_date` | Thường không thuộc ba tác vụ trên | Không đọc hoặc chuyển nếu không có mục đích riêng |
-| `order_amount` | `transaction.financial` | Nghiệp vụ giao/đối soát có điều kiện | Không mặc định gửi cho dịch vụ chỉ tính phí theo vùng |
+| `order_reference` | `transaction.reference` | Status lookup, delivery | Access-controlled reference ID |
+| `delivery_address` | `personal.location.address` | Physical delivery | Address sufficient to deliver; sent only to right recipient |
+| `delivery_region` | `location.region` | Fee calculation, stats | Region code |
+| `recipient_phone` | `personal.contact.phone` | Contact when delivery method requires | Conditionally included only on delivery orders |
+| `date_of_birth` | `personal.identity.birth_date` | Usually outside the three tasks above | Do not read or transfer without a separate purpose |
+| `order_amount` | `transaction.financial` | Conditional delivery/reconciliation ops | Do not send by default to services only calculating regional fees |
 
-### 8.1. Luồng báo giá
+### 8.1. Quoting flow
 
-Input được rút gọn:
+Trimmed input:
 
 ```json
 {
@@ -300,18 +300,18 @@ Input được rút gọn:
 }
 ```
 
-Hệ thống chỉ truyền mã vùng và thuộc tính kiện hàng cần cho biểu phí. API không cần nhận hồ sơ người nhận, dù bảng nguồn có thể chứa địa chỉ và số liên hệ.
+The system passes only the region code and parcel attributes needed for rate tables. The API does not need recipient profiles, even though source tables store addresses and contact numbers.
 
-### 8.2. Luồng giao hàng
+### 8.2. Delivery flow
 
-Khi thực sự tạo yêu cầu giao, dịch vụ dựng payload riêng:
+When actually creating a delivery request, the service builds a dedicated payload:
 
 ```json
 {
   "orderRef": "ORDER-DEMO-001",
   "recipient": {
-    "name": "Nguoi Nhan Mau",
-    "address": "Dia chi giao hang gia lap"
+    "name": "Sample Recipient",
+    "address": "Simulated shipping address"
   },
   "parcel": {
     "sizeClass": "SMALL"
@@ -319,11 +319,11 @@ Khi thực sự tạo yêu cầu giao, dịch vụ dựng payload riêng:
 }
 ```
 
-Nếu bên giao hàng có cơ sở vận hành cần kênh liên lạc trực tiếp, trường liên hệ có thể xuất hiện trong payload của trường hợp đó và chỉ đối với đúng đối tác. Chính sách còn phải ngăn service xuất dữ liệu định danh sang luồng thống kê.
+If the carrier operationally requires direct contact, the phone field can appear in that case's payload and only for the right partner. Policy must also prevent the service from emitting identifying data to the statistics flow.
 
-### 8.3. Luồng thống kê
+### 8.3. Statistics flow
 
-Report thường nhận số đơn theo khu vực:
+Reports typically receive order counts by region:
 
 ```sql
 SELECT delivery_region, COUNT(*) AS shipment_count
@@ -333,203 +333,201 @@ WHERE completed_at >= :from_time
 GROUP BY delivery_region;
 ```
 
-Cần đánh giá bổ sung nguy cơ nhận diện khi nhóm quá nhỏ hoặc dữ liệu kết hợp với nguồn khác. Tập kết quả được tổng hợp **có thể** cần nhãn khác với địa chỉ nguồn, nhưng việc hạ mức bảo vệ phải dựa trên đánh giá thực tế.
+Additionally evaluate identification risks when groups are too small or data combines with external sources. Aggregated results **may** warrant a different label than source addresses, yet lowering protection must rest on actual evaluation.
 
-### 8.4. Tự động hóa bao quanh các luồng
+### 8.4. Automation surrounding the flows
 
-- Schema hoặc metadata mới chứa tên trường `recipient_phone` → công cụ phát hiện và đề nghị nhãn `personal.contact.phone`; owner xác nhận khi cần.
-- Endpoint báo giá bắt đầu nhận `fullCustomerProfile` → kiểm thử hợp đồng hoặc kiểm tra sơ đồ luồng dữ liệu báo sai lệch so với mục đích.
-- Event giao hàng được mở rộng bằng `delivery_address` → quá trình review thay đổi schema phải giải thích nhu cầu và phạm vi consumer.
-- Logger đưa địa chỉ vào span/log → kiểm thử rò rỉ dữ liệu và rà soát cấu hình quan sát phát hiện.
-- Chính sách vòng đời tới hạn → workflow kiểm tra điều kiện xóa, các ngoại lệ hợp lệ và nơi có bản sao trước khi thực thi.
+- New schema or metadata includes `recipient_phone` → tool detects and proposes `personal.contact.phone`; owner confirms as needed.
+- Quoting endpoint starts accepting `fullCustomerProfile` → contract tests or data-flow checks flag divergence from purpose.
+- Delivery event expands with `delivery_address` → schema change review must justify necessity and consumer scope.
+- Logger puts address into spans/logs → data-leak tests and observability config audits catch it.
+- Lifecycle policy hits expiration → workflow checks deletion conditions, valid exceptions, and copy locations before execution.
 
-## 9. Automation theo từng giai đoạn vòng đời
+## 9. Automation by lifecycle stage
 
-### 9.1. Thu thập và kiểm kê
+### 9.1. Collection and inventory
 
-Tự động phát hiện bảng, cột, file, API và các điểm nhận dữ liệu; gợi ý nhãn dựa trên schema, nội dung mẫu hoặc metadata. Kết quả cần có owner và phạm vi bao phủ. Quét không tự tìm thấy tất cả đường dữ liệu thủ công.
+Automatically discover tables, columns, files, APIs, and data sinks; propose labels from schemas, sample content, or metadata. Results need owners and coverage scopes. Scanning alone will not uncover all manual data paths.
 
-### 9.2. Sử dụng và chia sẻ
+### 9.2. Usage and sharing
 
-Dùng nhãn để hỗ trợ field filtering, masking, phân quyền và quy tắc export. Kết hợp nhãn với actor, mục đích, ngữ cảnh, nguồn và đích. Chỉ xét nhãn nhạy cảm không đủ để xác định đối tác có quyền nhận dữ liệu hay không.
+Use labels to drive field filtering, masking, access control, and export rules. Combine labels with actor, purpose, context, source, and destination. Sensitivity labels alone cannot determine whether a partner is authorized to receive data.
 
-### 9.3. Log, cache và dữ liệu trung gian
+### 9.3. Logs, caches, and intermediate data
 
-Áp dụng allowlist cho trường được ghi vào log hoặc trace; không ghi raw request/response theo mặc định. Với cache hoặc message, dùng nhãn để chọn cấu hình TTL, quyền truy cập và cảnh báo lưu quá lâu, đồng thời tránh sao chép toàn bộ object khi chỉ cần một giá trị. Đối với bản sao backup, cần chính sách vòng đời và kiểm soát phục hồi tương thích với yêu cầu xóa.
+Enforce allowlists for logged/traced fields; never log raw requests/responses by default. For caches or messages, use labels to drive TTL settings, access limits, and over-retention alerts while avoiding copying full objects when a single value suffices. For backups, ensure lifecycle policies and restore controls align with deletion requirements.
 
-### 9.4. Retention, xóa và xử lý bản sao
+### 9.4. Retention, deletion, and copy handling
 
-Nhãn `retention_rule` có thể trỏ đến chính sách theo mục đích và điều kiện bắt đầu thời hạn, nhưng **không đủ để tự tính mọi thời hạn**. Workflow cần biết:
+A `retention_rule` label can point to a policy by purpose and start trigger, yet **is insufficient to compute every expiration alone**. Workflows must know:
 
-- Mục đích ban đầu còn hiệu lực hay đã kết thúc?
-- Có nghĩa vụ lưu trữ, tranh chấp hoặc điều kiện giữ dữ liệu hợp lệ khác không?
-- Dữ liệu hiện nằm ở đâu: cơ sở dữ liệu, chỉ mục tìm kiếm, cache, event, log, kho phân tích, môi trường kiểm thử, bản sao dự phòng?
-- Xóa, ẩn, tách định danh hay tổng hợp theo cách nào; thao tác nào có thể thực hiện ngay và thao tác nào dựa trên vòng đời backup?
-- Nếu phục hồi backup cũ, hệ thống ngăn dữ liệu đã hết hạn quay lại sử dụng ra sao?
+- Is the original purpose still active or ended?
+- Are there retention obligations, disputes, or other valid hold conditions?
+- Where does the data currently reside: databases, search indexes, caches, events, logs, analytics stores, test environments, backups?
+- Should it be deleted, hidden, de-identified, or aggregated; what runs immediately versus via backup lifecycles?
+- If an old backup is restored, how does the system prevent expired data from returning to active use?
 
-Automation thường gồm **xác định đối tượng đến hạn → kiểm tra điều kiện/ngoại lệ → thực thi hành động theo hệ thống → xác minh kết quả → lưu bằng chứng tối thiểu**. Không nên dùng một tác vụ xóa mù dựa trên nhãn được suy đoán với độ tin cậy chưa đủ.
+Automation generally follows **identify due items → check conditions/exceptions → execute per-system actions → verify outcomes → store minimal evidence**. Never run blind deletion jobs based on low-confidence guessed labels.
 
-### 9.5. Dữ liệu thử nghiệm
+### 9.5. Test data
 
-Nhãn nhạy cảm có thể kích hoạt yêu cầu **dữ liệu giả lập/tổng hợp** ở môi trường test. Nếu thật sự phải lấy dữ liệu từ production, pipeline cần có quyền phù hợp, giảm định danh, chống liên kết ngược, giới hạn lưu và xử lý log/test artifact. Thay tên bằng dữ liệu giả không tự bảo đảm ẩn danh nếu địa chỉ, thời gian, giao dịch và các thuộc tính kết hợp vẫn nhận diện được.
+Sensitive labels can trigger a requirement for **synthetic/artificial data** in test environments. If production data must truly be taken, the pipeline needs proper authorization, de-identification, anti-relinkage, retention limits, and cleanup of logs/test artifacts. Replacing names with fake values does not guarantee anonymity if addresses, timestamps, transactions, and combined attributes still re-identify.
 
-## 10. Vận hành automation: ai sở hữu quyết định?
+## 10. Operating automation: who owns the decisions?
 
-Một kiến trúc không thể chỉ dựa vào công cụ tự gắn nhãn. Cần trách nhiệm rõ ràng:
+An architecture cannot rely solely on auto-labeling tools. Clear responsibilities are required:
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| **Data owner/chủ quy trình** | Xác nhận mục đích, nhu cầu dữ liệu, phạm vi chia sẻ, ngoại lệ và điều kiện giữ |
-| **Data steward / quản trị dữ liệu** | Quản lý từ điển nhãn, chất lượng metadata, lịch sử thay đổi và hàng đợi rà soát |
-| **Security/privacy** | Thiết kế kiểm soát nhạy cảm, đánh giá rủi ro, xử lý vi phạm và chính sách liên quan |
-| **Đội nền tảng** | Tích hợp catalog, scanner, policy engine, lineage, kiểm soát log và cơ chế thực thi |
-| **Đội ứng dụng** | Chọn trường trong API/query, bảo đảm luồng nghiệp vụ đúng và kiểm thử thay đổi |
-| **Vận hành dữ liệu** | Giám sát job export, retention, xóa, bản sao, backup và lỗi thực thi |
+| **Data owner / process owner** | Confirms purpose, data necessity, sharing scope, exceptions, and retention conditions |
+| **Data steward** | Manages label taxonomy, metadata quality, change history, and review queues |
+| **Security/privacy** | Designs sensitivity controls, assesses risks, handles violations and related policies |
+| **Platform team** | Integrates catalogs, scanners, policy engines, lineage, log controls, and enforcement mechanisms |
+| **Application team** | Selects fields in APIs/queries, ensures business flow correctness, and tests changes |
+| **Data operations** | Monitors export, retention, deletion, copy, backup jobs, and enforcement failures |
 
-Phạm vi cụ thể thay đổi tùy tổ chức. Đặc biệt, **công cụ có thể đề xuất nhãn nhưng không thay thế trách nhiệm của chủ dữ liệu trong xác định mục đích và sự cần thiết**.
+Exact scope varies by organization. Notably, **tools can suggest labels but cannot replace the data owner's accountability for defining purpose and necessity**.
 
-### 10.1. Quy trình ngoại lệ
+### 10.1. Exception workflow
 
-Cần có đường xử lý rõ khi một đội yêu cầu dùng dữ liệu ngoài phạm vi hiện tại:
+A clear path is needed when a team requests data outside current scope:
 
-1. Ghi tác vụ, mục đích và trường bổ sung cần thiết.
-2. Xem xét có thể dùng dữ liệu ít chi tiết hơn hoặc theo thời điểm khác không.
-3. Đánh giá rủi ro, quyền người nhận, thời hạn và hệ thống chịu tác động.
-4. Người có thẩm quyền chấp thuận hoặc từ chối theo quy trình.
-5. Nếu được chấp thuận, version chính sách và tạo kiểm thử cho điều kiện ngoại lệ.
-6. Đặt điểm kết thúc/đánh giá lại và theo dõi truy cập khi ngoại lệ còn hiệu lực.
+1. Record the task, purpose, and extra fields needed.
+2. Check whether lower granularity or a different timing works instead.
+3. Assess risk, recipient permissions, duration, and impacted systems.
+4. Authorized approver approves or rejects per process.
+5. If approved, version the policy and create tests for the exception conditions.
+6. Set an end/review date and monitor access while the exception remains active.
 
-Không nên “sửa nhãn cho đỡ bị chặn” chỉ để vượt qua kiểm soát mà không thay đổi bản chất dữ liệu.
+Never "tweak a label to avoid getting blocked" just to bypass controls without changing the underlying data.
 
-## 11. Giữ label đồng bộ với hệ thống thay đổi
+## 11. Keeping labels synchronized with changing systems
 
-Một bảng mới, schema event mới hoặc dịch vụ phân tích mới có thể tạo ra dữ liệu không còn được chính sách hiện tại bao phủ.
+A new table, event schema, or analytics service can create data outside current policy coverage.
 
-Các điểm tích hợp hữu ích:
+Useful integration checkpoints:
 
-| Thời điểm | Kiểm tra tự động hoặc bán tự động |
+| Moment | Automated or semi-automated check |
 | --- | --- |
-| Thiết kế API/event | Trường mới có mục đích, loại dữ liệu, độ nhạy cảm, người nhận không? |
-| Migration cơ sở dữ liệu | Cột mới đã được đánh giá và gắn nhãn hoặc đưa vào hàng đợi rà soát chưa? |
-| CI/CD | Chính sách, hợp đồng, kiểm thử masking và xuất dữ liệu có còn phù hợp? |
-| Triển khai dịch vụ | Các chặng egress/log/cache mới có đi qua enforcement point? |
-| Thiết lập data pipeline | Nguồn, phép biến đổi, sink và lineage đã được ghi nhận? |
-| Định kỳ vận hành | Nhãn chưa xác nhận, dữ liệu không owner, quyền vượt phạm vi và quy tắc retention lỗi? |
-| Khắc phục sự cố | Có phát sinh export tạm, heap dump hoặc debug log chứa dữ liệu nhạy cảm? |
+| API/event design | Do new fields have purpose, data category, sensitivity, and recipients? |
+| Database migration | Are new columns evaluated and labeled or queued for review? |
+| CI/CD | Do policies, contracts, masking, and export tests still pass? |
+| Service deployment | Do new egress/log/cache hops pass through enforcement points? |
+| Data pipeline setup | Are sources, transforms, sinks, and lineage recorded? |
+| Periodic operations | Unconfirmed labels, ownerless data, over-scoped permissions, failing retention rules? |
+| Incident response | Were temporary exports, heap dumps, or debug logs with sensitive data generated? |
 
-**Tự động hóa có giới hạn:** nếu một pipeline không được quản lý hoặc một ứng dụng tự ghi file ra kho ngoài, việc thiếu tín hiệu trong catalog không có nghĩa là chính sách đang được tuân thủ. Cần kiểm tra chéo inventory, các điểm xuất dữ liệu, hợp đồng và cấu hình vận hành.
+**Automation has limits:** if an unmanaged pipeline or app writes files straight to external storage, silence in the catalog does not mean compliance. Cross-check inventories, export points, contracts, and operational configs.
 
-### 11.1. Quy trình nâng/hạ mức nhãn
+### 11.1. Label upgrade/downgrade process
 
-Tăng mức bảo vệ khi phát hiện dữ liệu nhạy cảm hoặc liên kết mới thường có thể kích hoạt kiểm soát tức thời theo quy định. Hạ mức cần thận trọng hơn: phải có bằng chứng dữ liệu đã chuyển dạng đủ để giảm rủi ro, owner phê duyệt khi cần và kiểm tra rằng bản gốc ở nơi khác vẫn còn được bảo vệ.
+Increasing protection upon detecting sensitive data or new linkage can often trigger immediate controls per policy. Downgrading requires more caution: evidence that data was transformed enough to lower risk, owner approval when required, and verification that originals elsewhere remain protected.
 
-Ví dụ, nhóm báo cáo chỉ nhận số lượng đơn theo vùng; việc xác định báo cáo đã tổng hợp có thể giảm mức nhạy cảm **không cho phép** tự đổi nhãn `delivery_address` của bảng nguồn thành `public`.
+For example, reporting receives only order counts by region; verifying that the aggregated report warrants lower sensitivity **does not permit** flipping `delivery_address` on the source table to `public`.
 
-## 12. Kiểm thử policy và automation
+## 12. Testing policies and automation
 
-Kiểm thử cần bao gồm **điều kiện bình thường, đường lỗi, ngoại lệ và biến thể dữ liệu**.
+Testing must cover **normal conditions, failure paths, exceptions, and data variants**.
 
-### 12.1. Ví dụ bộ test case
+### 12.1. Sample test cases
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Scanner thấy cột `customer_email` mới | Tạo đề xuất gắn nhãn và ghi nguồn/phiên bản; không tự coi trường là công khai |
-| Shipping service cần `delivery_address` cho đơn đang giao | Chỉ actor hợp lệ được nhận thông tin với payload đúng trường |
-| Pricing service chỉ cần `delivery_region` | Không tải/chia sẻ địa chỉ đầy đủ hoặc số điện thoại |
-| Một event bổ sung `recipient_phone` | Schema review nhận diện thay đổi và yêu cầu chứng minh mục đích |
-| Logger nhận exception có `delivery_address` | Dữ liệu địa chỉ không xuất trong log/trace thực tế |
-| Export tới đối tác không được duyệt | Enforcement point chặn hoặc chuyển quy trình duyệt theo chính sách |
-| Tập dữ liệu cần xóa nhưng có ngoại lệ giữ hợp lệ | Workflow xử lý theo quy tắc, không xóa sai dữ liệu phải lưu |
-| Thời hạn giữ hết và không có ngoại lệ | Xử lý hành động xóa/giảm chi tiết, xác minh các bản sao trong phạm vi |
-| Dữ liệu đã hash được gắn `anonymous` | Kiểm tra khả năng liên kết/khôi phục trước khi chấp nhận hạ nhãn |
-| Scanner hoặc policy engine lỗi | Hành vi an toàn đã thiết kế được thực thi và có thông báo phù hợp |
+| Scanner sees new `customer_email` column | Creates label proposal recording source/version; does not default field to public |
+| Shipping service needs `delivery_address` for active order | Only valid actors receive info with exact payload fields |
+| Pricing service needs only `delivery_region` | Does not fetch/share full address or phone number |
+| An event adds `recipient_phone` | Schema review detects change and requires purpose justification |
+| Logger catches exception holding `delivery_address` | Address value does not appear in actual logs/traces |
+| Export to unapproved partner | Enforcement point blocks or routes to policy approval workflow |
+| Dataset due for deletion has valid hold | Workflow obeys rule, avoiding mistaken deletion of required data |
+| Retention expires with no exceptions | Executes deletion/granularity reduction and verifies covered copies |
+| Hashed data labeled `anonymous` | Checks linkability/recoverability before accepting downgrade |
+| Scanner or policy engine fails | Designed safe fallback behavior executes with appropriate alerts |
 
-### 12.2. Kiểm thử hợp đồng và đường dữ liệu
+### 12.2. Contract and data-path testing
 
-Các bất biến có thể kiểm tra trong test tích hợp:
+Invariants verifiable in integration tests:
 
 ```text
-Given: quote_shipping_fee được gọi với mã vùng và thông tin kiện
-When: dịch vụ lấy dữ liệu và gọi đối tác báo giá
+Given: quote_shipping_fee is called with region code and parcel info
+When: the service fetches data and calls the quoting partner
 Then:
-  - chỉ có region, weight và class trong request cần thiết
-  - không truyền address, phone_number, date_of_birth
-  - logger/tracer không thu body chứa dữ liệu cá nhân
-  - cache chỉ giữ kết quả và thời hạn hợp lệ
-  - policy decision được ghi bằng metadata, không chứa payload thô
+  - only region, weight, and class appear in the required request
+  - address, phone_number, and date_of_birth are not transmitted
+  - logger/tracer captures no payloads containing personal data
+  - cache holds only results and valid TTL
+  - policy decision is logged as metadata without raw payloads
 ```
 
-Dữ liệu test nên là dữ liệu giả. Chỉ kiểm tra unit test của hàm mapping chưa đủ nếu proxy/APM vẫn thu body hoặc job export vẫn bỏ qua policy.
+Test data should be synthetic. Unit-testing mapping functions alone is insufficient if proxies/APMs still capture bodies or export jobs bypass policy.
 
-### 12.3. Chỉ số theo dõi
+### 12.3. Tracking metrics
 
-- **Coverage:** tỷ lệ tài sản/cột được kiểm kê, có nhãn và có owner; phân biệt nhãn đã xác nhận với nhãn đề xuất.
-- **Detection quality:** precision/recall trên mẫu kiểm tra có nhãn chuẩn, theo từng loại dữ liệu.
-- **Policy enforcement:** số đường egress/log/export được tích hợp kiểm soát so với inventory.
-- **Drift:** số field mới chưa đánh giá, nhãn lỗi thời, nguồn/sink không có lineage, vi phạm schema.
-- **Vòng đời:** số đối tượng đến hạn, số job xóa thành công/thất bại, bản sao vượt thời hạn, các ngoại lệ còn hiệu lực.
-- **Vận hành:** thời gian xử lý đề xuất nhãn, lượng cảnh báo giả, thời gian xử lý sự cố và số lần cấp ngoại lệ.
+- **Coverage:** percentage of inventoried assets/columns with labels and owners; distinguish confirmed vs. proposed labels.
+- **Detection quality:** precision/recall on ground-truth test samples per data category.
+- **Policy enforcement:** egress/log/export paths integrated with controls compared to inventory.
+- **Drift:** unreviewed new fields, stale labels, sources/sinks lacking lineage, schema violations.
+- **Lifecycle:** items due, successful/failed deletion jobs, overdue copies, active exceptions.
+- **Operations:** label proposal turnaround time, false-alert volume, incident resolution time, exception counts.
 
-Không nên dùng mỗi “phần trăm dữ liệu đã gắn nhãn” làm thước đo thành công. Tỷ lệ 100% nhãn sai, thiếu người sở hữu hoặc không có enforcement không giúp đạt mục tiêu tối thiểu hóa.
+Never use "percentage of labeled data" alone as a success metric. 100% mislabeled data, missing owners, or absent enforcement fails minimization goals.
 
-## 13. Lỗi thiết kế thường gặp và cách xử lý
+## 13. Common design mistakes and how to handle them
 
-**Lỗi 1 — Chỉ có nhãn `confidential`, không có mục đích.**  
-Nhãn nhạy cảm giúp xác định biện pháp bảo vệ nhưng không nói liệu báo cáo, đối tác hay nhân viên có cần trường đó. Bổ sung thông tin mục đích, người nhận và điều kiện sử dụng trước khi thiết kế quyền.
+**Mistake 1 — Only having a `confidential` label, no purpose.**  
+Sensitivity labels guide protection measures but do not tell whether reports, partners, or staff need that field. Add purpose, recipients, and usage conditions before designing permissions.
 
-**Lỗi 2 — Scanner đặt nhãn tự động và coi như chắc chắn.**  
-Tên `id` hoặc văn bản tự do có thể tạo cả dương tính giả và âm tính giả. Duy trì ngưỡng tin cậy, nguồn gốc, owner và luồng review với dữ liệu quan trọng.
+**Mistake 2 — Scanner auto-labels and treats them as certain.**  
+Names like `id` or free text can cause both false positives and false negatives. Maintain confidence thresholds, provenance, ownership, and review flows for critical data.
 
-**Lỗi 3 — Masking ở giao diện nên coi là đã tối thiểu hóa.**  
-Giá trị gốc vẫn có thể nằm trong API response, memory, log hoặc bản sao. Ưu tiên giảm trường từ nguồn gần nhất và lọc trước các điểm xuất.
+**Mistake 3 — Treating UI masking as minimization.**  
+Raw values may still sit in API responses, memory, logs, or copies. Prioritize trimming fields closest to source and filtering before egress points.
 
-**Lỗi 4 — Không lan truyền nhãn qua phép biến đổi.**  
-Export hoặc bảng dẫn xuất mất label, khiến policy không được kích hoạt. Cần lineage, quy tắc truyền nhãn và cơ chế phát hiện dữ liệu nhạy cảm độc lập.
+**Mistake 4 — Failing to propagate labels through transformations.**  
+Exports or derived tables lose labels, leaving policies untriggered. Require lineage, label propagation rules, and independent sensitive-data detection.
 
-**Lỗi 5 — Có policy nhưng đường xuất không gọi enforcement.**  
-Job thủ công hoặc SDK mới có thể gửi dữ liệu trực tiếp. Kiểm kê egress, kiểm thử tích hợp và giới hạn quyền nền tảng của các đường xuất chưa được kiểm soát.
+**Mistake 5 — Having policy while export paths skip enforcement.**  
+Manual jobs or new SDKs may send data directly. Inventory egress, run integration tests, and restrict platform permissions on uncontrolled export paths.
 
-**Lỗi 6 — Hash/tokenize thì tự coi là dữ liệu vô danh.**  
-Đặc tính liên kết với cá nhân vẫn có thể tồn tại qua bảng ánh xạ, khóa hoặc kết hợp dữ liệu. Đánh giá rủi ro thực tế trước khi hạ mức bảo vệ.
+**Mistake 6 — Treating hashed/tokenized data as anonymous.**  
+Individual linkability can persist via mapping tables, keys, or data combinations. Assess real risk before lowering protection.
 
-**Lỗi 7 — Gắn nhãn retention rồi tự xóa tất cả theo ngày.**  
-Ngày hết hạn có thể phụ thuộc mốc nghiệp vụ, nghĩa vụ lưu giữ hoặc trạng thái tranh chấp. Định nghĩa rõ sự kiện bắt đầu, ngoại lệ, trách nhiệm và hành động theo từng nơi chứa.
+**Mistake 7 — Applying retention labels and auto-deleting strictly by date.**  
+Expiration may depend on business milestones, retention obligations, or dispute status. Explicitly define start events, exceptions, responsibilities, and per-store actions.
 
-**Lỗi 8 — Bỏ quên log, backup, DLQ và dữ liệu test.**  
-Các bản sao này vẫn chứa dữ liệu thật dù bảng chính đã được lọc. Đưa chúng vào inventory, luồng thực thi chính sách và kiểm chứng vòng đời.
+**Mistake 8 — Forgetting logs, backups, DLQs, and test data.**  
+These copies still hold real data even after the main table is filtered. Include them in inventories, policy enforcement flows, and lifecycle verification.
 
-## 14. Bài tập tình huống có hướng giải
+## 14. Guided case exercise
 
-Một công ty có bảng `customers` gồm `customer_id`, `email`, `phone`, `address` và `birth_date`. Scanner tự động gắn toàn bảng nhãn `confidential`. Đội phân tích tạo báo cáo lượng đơn theo thành phố, nhưng pipeline vẫn xuất đầy đủ `customers` ra file CSV; ứng dụng test đồng bộ bản CSV đó; logger ghi mọi payload khi job lỗi. Công ty định giải quyết bằng cách hiển thị dấu `****` ở giao diện report và đánh dấu bảng nguồn `protected=true`.
+A company has a `customers` table with `customer_id`, `email`, `phone`, `address`, and `birth_date`. An automated scanner tags the whole table `confidential`. Analytics builds a report of order volume by city, yet the pipeline exports the entire `customers` table to CSV; the test app syncs that CSV; the logger records full payloads whenever a job fails. The company plans to fix this by displaying `****` in the report UI and flagging the source table `protected=true`.
 
-**Yêu cầu:** Thiết kế lại mối liên hệ giữa label và automation sao cho báo cáo hoạt động đúng mà lượng dữ liệu được xử lý/nhân bản ở mức cần thiết.
+**Task:** Redesign the link between labels and automation so the report works properly while data processed/replicated stays at the necessary minimum.
 
-**Hướng giải tham khảo:**
+**Reference solution guide:**
 
-1. **Xác định mục đích.** Báo cáo chỉ cần số đơn theo thành phố trong kỳ đã nêu; email, phone, birth date và địa chỉ chi tiết không phải đầu vào đương nhiên.
-2. **Phân loại đúng cấp.** Gắn nhãn cho các cột liên quan, tách nhãn độ nhạy cảm khỏi nhãn mục đích. Chủ dữ liệu xác nhận trường nào có thể dùng để rút ra thành phố.
-3. **Thiết kế projection.** Tạo tập đầu ra `city, order_count` theo truy vấn hợp lệ; nếu nhóm quá nhỏ, có kiểm soát chống suy ra cá nhân. Không xuất nguyên bảng `customers`.
-4. **Chặn các điểm xuất sai.** Áp dụng schema/field allowlist cho job báo cáo, quyền export, và kiểm thử hợp đồng. Policy chỉ có ý nghĩa khi job thực sự thực thi.
-5. **Tối giản log.** Ghi job ID, loại lỗi, thời điểm và mã tương quan; bỏ raw payload. Kiểm tra cả thư viện, APM và kho log ngoài.
-6. **Xử lý môi trường test.** Tạo dữ liệu tổng hợp cho báo cáo; không đồng bộ bản CSV chứa dữ liệu khách hàng thật khi không cần.
-7. **Lan truyền nhãn và kiểm tra.** Lưu lineage từ trường nguồn tới báo cáo; rà soát mức bảo vệ đầu ra tổng hợp riêng với bảng nguồn.
-8. **Thiết lập vòng đời.** Quy định thời hạn lưu cho export, bảng tạm, log, artifact CI, backup và công việc xóa khi hết mục đích; xử lý các ngoại lệ hợp lệ.
-9. **Tự động phát hiện thay đổi.** Khi thêm cột, đổi pipeline, bật debug hoặc xuất sang đích mới, tạo cảnh báo và yêu cầu đánh giá lại.
+1. **Define purpose.** The report needs only order counts by city in the stated period; email, phone, birth date, and detailed addresses are not inherent inputs.
+2. **Classify at the right level.** Label relevant columns, separating sensitivity labels from purpose labels. Data owners confirm which field can derive city.
+3. **Design projection.** Produce output `city, order_count` via authorized queries; if groups are too small, apply anti-inference controls. Do not export the raw `customers` table.
+4. **Block bad export paths.** Enforce schema/field allowlists on the reporting job, export permissions, and contract tests. Policy matters only when jobs enforce it.
+5. **Minimize logs.** Log job ID, error type, timestamp, and correlation ID; drop raw payloads. Inspect libraries, APMs, and external log stores too.
+6. **Handle test environments.** Generate synthetic data for reporting; avoid syncing CSVs with real customer data when unneeded.
+7. **Propagate labels and inspect.** Track lineage from source fields to reports; review protection levels of aggregated outputs independently from source tables.
+8. **Establish lifecycle.** Set retention limits for exports, staging tables, logs, CI artifacts, backups, and post-purpose deletion jobs; handle valid exceptions.
+9. **Automate change detection.** Trigger alerts and re-evaluation when columns are added, pipelines change, debug modes turn on, or new export sinks appear.
 
-Sau thay đổi, việc report được hiển thị đã mask chỉ là một lớp bảo vệ bổ sung. Hiệu quả tối thiểu hóa được kiểm chứng ở **khối lượng dữ liệu pipeline lấy, lưu, truyền và giữ**, cùng mức phù hợp của kết quả thống kê.
+After changes, masked report rendering is merely an extra layer. Minimization effectiveness is verified by **the data volume pipelines fetch, store, transfer, and retain**, alongside statistical appropriateness.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao label `restricted` chưa đủ để quyết định có thể chia sẻ dữ liệu với một đối tác cụ thể?
-2. Một cột số điện thoại được tokenize rồi đưa sang bảng mới có tự động trở thành dữ liệu vô danh không? Tại sao?
-3. Khi scanner nghi một cột là dữ liệu cá nhân nhưng chưa chắc chắn, lựa chọn nào giúp hạn chế rủi ro mà vẫn hỗ trợ quy trình review?
-4. Vì sao việc xóa xong ở database chính vẫn cần xem xét cache, DLQ, log, backup và file kiểm thử?
-5. Những loại kiểm thử nào xác nhận rằng chính sách tối giản được thực thi trên đường export thực tế?
+1. Why is a `restricted` label insufficient to decide whether data can be shared with a specific partner?
+2. Does tokenizing a phone-number column and moving it to a new table automatically make it anonymous data? Why or why not?
+3. When a scanner suspects a column holds personal data without certainty, which option curbs risk while supporting review workflows?
+4. Why does deleting from the primary database still require checking caches, DLQs, logs, backups, and test files?
+5. What kinds of tests confirm that minimization policies are enforced on actual export paths?
 
-## 15. Tổng kết kiến thức
+## 15. Knowledge summary
 
-**Label** cung cấp metadata để nhận biết *loại dữ liệu, mức nhạy cảm, mục đích, phạm vi sử dụng và vòng đời*. **Automation** kết nối metadata đó với *phát hiện, đánh giá, kiểm soát, kiểm thử và giám sát* trên các hệ thống đang xử lý dữ liệu.
+**Labels** provide metadata identifying *data type, sensitivity level, purpose, usage scope, and lifecycle*. **Automation** connects that metadata to *discovery, evaluation, control, testing, and monitoring* across data-processing systems.
 
-Mối liên hệ giữa phân loại và tối thiểu hóa chỉ hoàn chỉnh khi hệ thống chứng minh được rằng: **trường dữ liệu được dùng đúng mục đích và đúng mức cần thiết; các bản sao được kiểm soát; nhãn được duy trì khi dữ liệu thay đổi; chính sách thực sự được thực thi; và con người có thể xem xét các trường hợp không chắc chắn**. Nhãn là đầu vào quan trọng cho quyết định, nhưng không thay thế thiết kế nghiệp vụ, bằng chứng cần thiết và trách nhiệm quản trị.
-
-
+The link between classification and minimization is complete only when the system proves that: **data fields serve valid purposes at necessary levels; copies are controlled; labels persist as data transforms; policies are genuinely enforced; and humans can review uncertain cases**. Labels are critical decision inputs, yet do not replace business design, necessary evidence, and governance accountability.

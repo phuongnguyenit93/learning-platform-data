@@ -1,32 +1,32 @@
-# Backup hash: sao lưu password hash và khôi phục credential an toàn
+# Hash backup: securely backing up password hashes and recovering credentials
 
-Một hệ thống xác thực cần giữ lại **password hash cùng metadata cần thiết** để xác minh người dùng sau khi họ đăng nhập lại. Khi database hỏng, bị xóa nhầm hoặc phải chuyển vùng, bản backup có thể là cách duy nhất để phục hồi những bản ghi ấy. Nhưng backup credential cũng tạo ra một bản sao dữ liệu có thể bị đánh cắp để **dò đoán mật khẩu ngoại tuyến**, hoặc được khôi phục sai thời điểm khiến trạng thái xác thực không còn đúng.
+An authentication system needs to retain **password hashes along with required metadata** to verify users when they sign back in. When a database is corrupted, accidentally deleted, or needs to be migrated across regions, a backup may be the only way to recover those records. However, credential backups also create a copy of data that can be stolen for **offline password guessing**, or restored at the wrong point in time, leaving authentication state inconsistent.
 
-Trong bài này, **backup hash** có nghĩa là **sao lưu các bản ghi password hash và dữ liệu liên quan để phục hồi dịch vụ xác thực**. Cần phân biệt rõ:
+In this lesson, **hash backup** means **backing up password hash records and related data to recover an authentication service**. It is important to distinguish clearly:
 
-- **Password hash:** kết quả của password KDF như Argon2id, bcrypt, scrypt hoặc PBKDF2-HMAC, được dùng để xác minh mật khẩu.
-- **Backup checksum/hash:** dấu kiểm tra toàn vẹn của file backup, thường dùng để phát hiện file bị hỏng hoặc thay đổi.
-- **Backup encryption:** mã hóa file backup để người không có quyền khóa không đọc được nội dung.
+- **Password hash:** the output of a password KDF such as Argon2id, bcrypt, scrypt, or PBKDF2-HMAC, used to verify a password.
+- **Backup checksum/hash:** an integrity check value for a backup file, typically used to detect file corruption or tampering.
+- **Backup encryption:** encrypting a backup file so that anyone without key access cannot read its contents.
 
-Ba thứ này có vai trò khác nhau. **Checksum không mã hóa backup; mã hóa backup không thay thế password KDF; password hash không chứng minh file backup nguyên vẹn.**
+These three mechanisms serve different purposes. **A checksum does not encrypt a backup; backup encryption does not replace a password KDF; and a password hash does not prove that a backup file is intact.**
 
-Bài thuộc chương **Backup và khôi phục** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu chung của module là lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing một chiều với mã hóa thông thường, so sánh Argon2id/bcrypt/scrypt/PBKDF2, sử dụng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập. Bài tập trung vào **cách chuẩn bị, bảo vệ, kiểm tra và khôi phục backup chứa password hash** trong một vòng đời vận hành thực tế.
+This lesson belongs to the **Backup and Recovery** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The overall goal of the module is to store and verify passwords securely against offline guessing threats, distinguish one-way password hashing from general-purpose encryption, compare Argon2id/bcrypt/scrypt/PBKDF2, use salts, tune work factors, upgrade hashes, and protect the login flow. This lesson focuses on **how to prepare, protect, verify, and restore backups containing password hashes** across a real-world operational lifecycle.
 
-**Nguyên tắc cốt lõi:** backup phải giữ đủ dữ liệu để verifier có thể dùng đúng thuật toán, salt, cost và encoding policy đã tạo hash; đồng thời artifact phải được mã hóa, phân quyền, kiểm tra toàn vẹn, lưu theo retention và thử khôi phục định kỳ. **Không sao lưu plaintext password, không chia sẻ backup hash như dữ liệu debug thông thường và không mở đăng nhập ngay sau khi restore nếu chưa kiểm tra trạng thái credential.**
+**Core principle:** a backup must retain enough data for the verifier to apply the exact algorithm, salt, cost, and encoding policy that created the hash; at the same time, the artifact must be encrypted, access-controlled, integrity-checked, stored according to retention rules, and periodically tested via restore drills. **Never back up plaintext passwords, never share hash backups as routine debug data, and never open login traffic immediately after a restore without checking credential state.**
 
-## 1. Password hash nào cần được sao lưu?
+## 1. Which password hashes need to be backed up?
 
-Password hash là một bản ghi xác minh, không chỉ là một chuỗi digest rời rạc. Một verifier có thể cần:
+A password hash is a verification record, not merely a standalone digest string. A verifier may require:
 
-- **Tên thuật toán và phiên bản định dạng:** ví dụ Argon2id, bcrypt, scrypt hoặc PBKDF2-HMAC.
-- **Salt:** giá trị ngẫu nhiên riêng cho lần tạo hash, thường được lưu cùng hash.
-- **Tham số KDF:** memory/time/parallelism, bcrypt cost, scrypt `N/r/p`, hoặc PBKDF2 PRF/iterations/derived-key length.
-- **Digest:** đầu ra KDF được lưu.
-- **Encoding/normalization policy:** quy tắc chuyển password Unicode thành byte, nếu hệ thống version hóa chính sách này.
-- **Thông tin phiên bản khóa pepper:** chỉ là định danh/version cần thiết cho verifier, không phải raw pepper.
-- **Credential version và trạng thái liên quan:** dùng để đồng bộ thay đổi, phát hiện record cũ và điều phối khôi phục.
+- **Algorithm name and format version:** for example, Argon2id, bcrypt, scrypt, or PBKDF2-HMAC.
+- **Salt:** a random value unique to each hash generation, typically stored alongside the hash.
+- **KDF parameters:** memory/time/parallelism, bcrypt cost, scrypt `N/r/p`, or PBKDF2 PRF/iterations/derived-key length.
+- **Digest:** the stored KDF output.
+- **Encoding/normalization policy:** the rule for converting a Unicode password into bytes, if the system versions this policy.
+- **Pepper key version information:** only the identifier/version needed by the verifier, not the raw pepper.
+- **Credential version and related state:** used to synchronize changes, detect stale records, and coordinate recovery.
 
-Ví dụ record khái niệm:
+Conceptual record example:
 
 ~~~json
 {
@@ -39,90 +39,90 @@ Ví dụ record khái niệm:
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải credential thật hay một chuỗi Argon2id hoàn chỉnh. Với PHC string, thuật toán, một số tham số, salt và digest thường nằm trong encoded hash; metadata bổ sung như encoding policy hoặc credential version có thể nằm ở các cột riêng.
+This is illustrative data, not a real credential or a complete Argon2id string. With a PHC string, the algorithm, certain parameters, salt, and digest typically reside inside the encoded hash; additional metadata such as encoding policy or credential version may live in separate columns.
 
-### Vì sao không thể chỉ backup digest?
+### Why can't you back up only the digest?
 
-Nếu chỉ sao lưu `digest` mà không có salt/thuật toán/tham số, hệ thống có thể không biết cách xác minh về sau. Ví dụ:
+If only the `digest` is backed up without the salt/algorithm/parameters, the system may not know how to verify it later. For example:
 
-| Bản ghi | Thông tin bị thiếu | Hậu quả |
+| Record | Missing information | Consequence |
 |---|---|---|
-| Chỉ có digest hex | Không biết KDF/format | Không chọn được verifier đúng |
-| Có digest + thuật toán, thiếu salt | Không tái tạo được phép tính cũ | Credential không thể verify bình thường |
-| Có salt nhưng thiếu cost | Không biết tham số đã dùng | Có thể verify sai hoặc dùng cost không tương thích |
-| Có hash nhưng thiếu encoding policy | Unicode/byte input có thể khác lúc tạo | Người dùng hợp lệ bị từ chối sau restore |
-| Có hash và cost nhưng thiếu pepper version | Không biết key/protocol nào cần dùng | Không thể verify record có pepper |
+| Hex digest only | KDF/format unknown | Cannot select the right verifier |
+| Digest + algorithm, missing salt | Cannot reproduce the original computation | Credential cannot be verified normally |
+| Salt present, cost missing | Parameters used are unknown | May verify incorrectly or use an incompatible cost |
+| Hash present, encoding policy missing | Unicode/byte input may differ from creation time | Legitimate users are rejected after restore |
+| Hash and cost present, pepper version missing | Key/protocol to use is unknown | Cannot verify peppered records |
 
-**Không được “điền” tham số còn thiếu bằng policy hiện hành rồi giả định hash cũ tương thích.** Một thay đổi cost không thể sửa bằng cách sửa metadata trong record; digest cũ được tính theo tham số cũ.
+**Never "fill in" missing parameters using the current policy and assume legacy hashes are compatible.** A cost change cannot be fixed by editing metadata in a record; the old digest was computed under the old parameters.
 
-## 2. Phân biệt password hash, checksum backup và mã hóa backup
+## 2. Distinguishing password hashes, backup checksums, and backup encryption
 
-| Cơ chế | Mục đích | Có thể đọc lại dữ liệu gốc? | Khi nào dùng? |
+| Mechanism | Purpose | Can the original data be read back? | When to use? |
 |---|---|---|---|
-| **Password KDF** | Xác minh mật khẩu, tăng chi phí đoán ngoại tuyến | Không giải mã ngược password | Lưu credential |
-| **Checksum/hash file** | Phát hiện lỗi hoặc thay đổi file | Không khôi phục file từ digest | Kiểm tra truyền/lưu trữ |
-| **MAC/chữ ký số** | Xác thực nguồn gốc/toàn vẹn theo khóa hoặc danh tính ký | Không mã hóa nội dung | Xác minh manifest/artifact |
-| **Mã hóa backup** | Giữ bí mật nội dung backup | Có thể giải mã khi có khóa hợp lệ | Bảo vệ artifact khi lưu/truyền |
-| **Nén** | Giảm kích thước | Không bảo mật | Tối ưu lưu trữ/truyền |
-| **Base64** | Biểu diễn byte thành text | Có thể decode dễ dàng | Tương thích định dạng, không phải bảo mật |
+| **Password KDF** | Verify passwords, increase offline guessing cost | Cannot decrypt back to the password | Credential storage |
+| **File checksum/hash** | Detect file errors or modifications | Cannot recover the file from the digest | Transfer/storage checks |
+| **MAC/digital signature** | Authenticate origin/integrity via key or signing identity | Does not encrypt content | Verifying manifests/artifacts |
+| **Backup encryption** | Keep backup contents confidential | Can be decrypted with a valid key | Protecting artifacts at rest/in transit |
+| **Compression** | Reduce size | Provides no security | Storage/transfer optimization |
+| **Base64** | Represent bytes as text | Easily decoded | Format compatibility, not security |
 
-Ví dụ: tính SHA-256 của file backup giúp phát hiện một số lỗi truyền nếu giá trị tham chiếu được tin cậy. Nhưng nếu kẻ tấn công có thể thay **cả file lẫn checksum**, checksum không chứng minh nguồn gốc. Dùng chữ ký hoặc MAC với khóa được bảo vệ, hay dịch vụ lưu trữ có integrity guarantee được kiểm chứng.
+For example: computing SHA-256 of a backup file helps detect certain transfer errors if the reference value is trusted. However, if an attacker can replace **both the file and the checksum**, the checksum does not prove origin. Use signatures or MACs with protected keys, or a storage service with verified integrity guarantees.
 
-**Không dùng SHA-256 của backup thay cho mã hóa backup.** Nếu file dump chứa password hash, checksum công khai không ngăn ai đọc hash và thử mật khẩu offline.
+**Do not use a backup's SHA-256 checksum as a substitute for backup encryption.** If a dump file contains password hashes, a public checksum does not prevent anyone from reading the hashes and guessing passwords offline.
 
-## 3. Phạm vi backup: cần lấy gì và loại trừ gì?
+## 3. Backup scope: what to include and what to exclude?
 
-Một backup tốt phải đủ để khôi phục dữ liệu cần thiết, nhưng không gom thêm secret không liên quan.
+A good backup must be sufficient to recover the necessary data, without sweeping in unrelated secrets.
 
-| Thành phần | Cách xử lý thường gặp | Lý do |
+| Component | Common handling | Reason |
 |---|---|---|
-| Password hash + salt + KDF metadata | Backup như dữ liệu credential nhạy cảm | Cần để verify sau restore |
-| Credential version/hash policy version | Backup đồng bộ với credential | Phát hiện version và tương thích |
-| Encoding policy ID | Backup cùng credential | Giữ đúng cách chuẩn bị byte |
-| Pepper raw value | **Không đặt trong backup DB** | Đây là bí mật server, tách khỏi hash store |
-| Pepper key version/reference | Lưu identifier nếu cần | Định tuyến verifier tới key đúng |
-| Backup encryption key/DEK raw | Không ghi cạnh artifact | Nếu cùng lộ thì mã hóa mất tác dụng |
-| Reset token raw | Không backup như plaintext secret | Có thể lưu digest/trạng thái challenge theo thiết kế |
-| Session/refresh token | Đánh giá riêng; thường có chiến lược phục hồi/revocation riêng | Restore token cũ có thể hồi sinh quyền |
-| MFA seed/recovery code | Nếu cần DR, bảo vệ như secret riêng | Không cùng mức phân loại với salt |
-| Application logs/traces | Không gom toàn bộ vào backup credential | Có thể chứa plaintext/token nếu logging sai |
-| Temporary dump/export | Chỉ tạo khi cần, bảo vệ và xóa theo policy | Tránh thêm bản sao ngoài kiểm soát |
+| Password hash + salt + KDF metadata | Back up as sensitive credential data | Needed to verify after restore |
+| Credential version / hash policy version | Back up in sync with credentials | Detect versions and compatibility |
+| Encoding policy ID | Back up with credentials | Preserve proper byte preparation |
+| Raw pepper value | **Do not place inside DB backup** | Server-side secret, separated from the hash store |
+| Pepper key version/reference | Store identifier if needed | Route the verifier to the right key |
+| Raw backup encryption key / DEK | Do not store alongside the artifact | If both leak, encryption loses its effect |
+| Raw reset token | Do not back up as a plaintext secret | May store digest/challenge state by design |
+| Session/refresh token | Evaluate separately; usually has its own recovery/revocation strategy | Restoring old tokens can resurrect privileges |
+| MFA seed/recovery code | If needed for DR, protect as a separate secret | Not at the same classification level as salt |
+| Application logs/traces | Do not bundle wholesale into credential backups | May contain plaintext/tokens if logging is misconfigured |
+| Temporary dump/export | Create only when needed, protect and delete per policy | Avoid creating uncontrolled copies |
 
-**Backup không phải lý do để lưu thêm plaintext password.** Ứng dụng không được giữ password để “phòng khi cần khôi phục”; password KDF được thiết kế để verifier không cần lưu lại plaintext.
+**Backups are not a reason to store extra plaintext passwords.** Applications must not retain passwords "just in case recovery is needed"; password KDFs are designed so the verifier never needs to store plaintext.
 
-### Tối thiểu hóa phạm vi
+### Minimizing scope
 
-- Chỉ đưa các bảng/collection cần phục hồi vào artifact phù hợp.
-- Không xuất nguyên request, debug state hoặc environment secrets cùng dump credential.
-- Tách backup database khỏi backup cấu hình/khóa ứng dụng.
-- Xác định các bảng có liên hệ với credential: account state, MFA enrollment, reset challenge, session/revocation, policy metadata.
-- Kiểm tra các log giao dịch/WAL/binlog vì chúng có thể chứa giá trị cũ và mới của credential.
+- Include only the tables/collections required for recovery in the appropriate artifact.
+- Do not export raw requests, debug state, or environment secrets alongside credential dumps.
+- Separate database backups from application configuration/key backups.
+- Identify tables linked to credentials: account state, MFA enrollment, reset challenges, session/revocation, policy metadata.
+- Inspect transaction logs/WAL/binlog because they can contain both old and new credential values.
 
-Tách artifact không có nghĩa là restore từng bảng tùy tiện. **Dữ liệu phải được chụp tại một điểm nhất quán**, hoặc có cơ chế replay/reconciliation bảo đảm trạng thái.
+Separating artifacts does not mean restoring individual tables arbitrarily. **Data must be captured at a consistent point**, or use a replay/reconciliation mechanism that guarantees state consistency.
 
-## 4. Các loại backup và rủi ro với password hash
+## 4. Backup types and risks to password hashes
 
-| Loại | Nội dung | Lợi ích | Điểm cần kiểm soát |
+| Type | Contents | Benefit | Control points |
 |---|---|---|---|
-| **Full logical backup** | Export bảng/record theo schema | Dễ kiểm tra và di chuyển | File có thể đọc được trực tiếp sau giải mã |
-| **Full physical snapshot** | Page/file của database hoặc volume | Phục hồi nhanh theo cơ chế nhà cung cấp | Cần tương thích phiên bản, encryption và consistency |
-| **Incremental backup** | Chỉ thay đổi kể từ mốc backup | Tiết kiệm dung lượng/thời gian | Cần đầy đủ chuỗi base + incremental |
-| **Differential backup** | Thay đổi từ full backup gần nhất | Restore thường ít bước hơn incremental chain dài | Kích thước tăng theo thời gian |
-| **WAL/binlog/PITR** | Log thay đổi để phục hồi đến mốc | Khôi phục gần thời điểm sự cố | Log cũng chứa cập nhật password hash/token |
-| **Replica** | Bản sao dữ liệu đang hoạt động | Tăng khả năng đọc/failover | Lỗi xóa/sửa có thể lan truyền; có lag |
-| **Export phục vụ hỗ trợ** | CSV/SQL/JSON theo nhu cầu | Tiện debug/migration | Dễ bị chia sẻ ngoài quy trình backup chính thức |
+| **Full logical backup** | Schema-based table/record export | Easy to inspect and migrate | File is directly readable after decryption |
+| **Full physical snapshot** | Database or volume pages/files | Fast recovery via provider mechanisms | Requires version, encryption, and consistency compatibility |
+| **Incremental backup** | Only changes since the previous backup point | Saves storage/time | Requires the complete base + incremental chain |
+| **Differential backup** | Changes since the most recent full backup | Restore usually takes fewer steps than a long incremental chain | Size grows over time |
+| **WAL/binlog/PITR** | Change logs to recover to a point in time | Recovers close to the incident time | Logs also contain password hash/token updates |
+| **Replica** | Live copy of data | Increases read capacity/failover | Deletions/corrupt updates can propagate; may lag |
+| **Support export** | On-demand CSV/SQL/JSON | Convenient for debugging/migration | Easily shared outside formal backup workflows |
 
-**Replica không thay thế backup độc lập.** Một câu lệnh xóa sai, ransomware hoặc update phá hỏng dữ liệu có thể được replicate. Backup cần có khả năng phục hồi về thời điểm trước lỗi và có failure domain/quyền khác với production.
+**Replicas do not replace independent backups.** An accidental delete statement, ransomware, or corrupting update can be replicated. Backups must be able to recover to a point before the fault and sit in a different failure domain/permission boundary from production.
 
-### Full, incremental và PITR phải ghép đúng
+### Full, incremental, and PITR must assemble cleanly
 
-Một restore incremental cần đúng base backup và toàn bộ các phần tăng dần tiếp theo. Một restore PITR cần log liên tục tới vị trí/thời gian được chọn. Thiếu một segment có thể làm dữ liệu credential không khôi phục được hoặc khôi phục tới mốc sớm hơn dự kiến.
+An incremental restore requires the exact base backup and every subsequent incremental part. A PITR restore requires continuous logs up to the chosen position/timestamp. Missing a single segment can render credential data unrecoverable or restore it to an earlier point than expected.
 
-Không chọn mốc PITR chỉ theo thời gian gần nhất nếu mốc đó nằm **sau một thay đổi xấu** như xóa account, ghi hash lỗi hoặc sự cố bảo mật. Cần xác định thời điểm cuối cùng có trạng thái được tin cậy.
+Do not pick a PITR target solely by the latest timestamp if that point lies **after a bad change** such as account deletion, corrupt hash writes, or a security incident. You must identify the last point with a trusted state.
 
-## 5. Snapshot nhất quán giữa hash và metadata
+## 5. Consistent snapshots across hashes and metadata
 
-Giả sử credential được lưu ở nhiều bảng:
+Suppose credentials are stored across multiple tables:
 
 ~~~text
 account_credentials:
@@ -141,16 +141,16 @@ password_reset_challenges:
   consumed_at
 ~~~
 
-Nếu export từng bảng vào các thời điểm khác nhau, restore có thể tạo trạng thái mâu thuẫn:
+If tables are exported at different times, a restore can produce contradictory states:
 
-- Password hash mới nhưng credential version cũ.
-- Token đã tiêu thụ nhưng bản backup challenge vẫn ghi chưa dùng.
-- Cờ force reset đã bật nhưng snapshot state cũ ghi false.
-- Hash được tạo theo encoding policy mới nhưng metadata lại là policy cũ.
+- New password hash paired with an old credential version.
+- Consumed token whose backed-up challenge still shows unused.
+- Force-reset flag enabled, while an older state snapshot shows false.
+- Hash generated under a new encoding policy, while metadata still reflects the old policy.
 
-Vì thế phải sử dụng **consistent snapshot** hoặc cơ chế transaction/log backup đảm bảo tất cả record có liên hệ được phục hồi về cùng một điểm nhất quán.
+Therefore, you must use a **consistent snapshot** or a transaction/log backup mechanism ensuring all related records recover to the exact same consistent point.
 
-### Một transaction thay đổi credential
+### A credential-modifying transaction
 
 ~~~text
 Verify current password / authorize reset
@@ -170,52 +170,52 @@ Atomic database transaction:
 Commit
 ~~~
 
-**Chỉ backup hash mà bỏ metadata/version** có thể làm mất ngữ nghĩa của transaction. Ngược lại, chỉ backup security state mà không có hash tương ứng cũng không đủ để khôi phục đăng nhập.
+**Backing up only the hash while omitting metadata/version** can break transactional semantics. Conversely, backing up security state without the corresponding hash is insufficient to restore login.
 
-## 6. Password KDF và metadata phải sống cùng backup
+## 6. Password KDFs and metadata must live together in backups
 
 ### Argon2id
 
-Một encoded hash dạng PHC có thể chứa:
+A PHC-formatted encoded hash can contain:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<digest>
 ~~~
 
-Thông tin ví dụ gồm thuật toán, version, memory cost, time cost, parallelism, salt và digest. Tham số chỉ là minh họa, không phải cấu hình production mặc định. Khi backup, giữ nguyên chuỗi/record; **không sửa cost để “nâng cấp” backup**.
+Example fields include algorithm, version, memory cost, time cost, parallelism, salt, and digest. These parameters are illustrative, not a default production configuration. When backing up, preserve the exact string/record; **do not modify cost values to "upgrade" a backup**.
 
 ### bcrypt
 
-Chuỗi bcrypt thường chứa prefix/version, cost, salt và digest. Nhiều implementation truyền thống chỉ sử dụng **72 byte đầu** của password. Nếu khôi phục hash cũ, phải dùng verifier tương thích với hành vi tạo hash lúc đầu; không tự thay quy tắc byte ở bước restore.
+A bcrypt string typically contains prefix/version, cost, salt, and digest. Many traditional implementations only use the **first 72 bytes** of a password. When restoring old hashes, you must use a verifier compatible with the original hash-creation behavior; do not alter byte-handling rules during restore.
 
 ### scrypt
 
-Record tự quản lý có thể cần `N`, `r`, `p`, `dkLen`, salt và digest. Nếu thiếu tham số, verifier không biết cách tái tạo phép tính cũ. Tham số cần được validate trước khi chạy để tránh record bị sửa ép node cấp phát RAM quá lớn.
+Self-managed records may require `N`, `r`, `p`, `dkLen`, salt, and digest. If parameters are missing, the verifier cannot reproduce the original computation. Parameters must be validated before execution to prevent a tampered record from forcing a node to allocate excessive RAM.
 
 ### PBKDF2-HMAC
 
-Record cần PRF (ví dụ HMAC-SHA-256), số iterations, salt và độ dài đầu ra. Không verify record cũ bằng iterations mới chỉ vì policy hiện hành đã tăng.
+A record needs the PRF (e.g., HMAC-SHA-256), iteration count, salt, and output length. Do not verify old records with a new iteration count simply because the current policy has increased.
 
-### Bảng kiểm tra tương thích
+### Compatibility checklist
 
-| Trường | Backup cần bảo toàn | Khi restore |
+| Field | Backup must preserve | On restore |
 |---|---|---|
-| Algorithm | Tên/định dạng chính xác | Chọn verifier được allowlist |
-| Version | Version format/KDF | Hỗ trợ phiên bản cũ theo kế hoạch |
-| Salt | Byte đầy đủ, không bị cắt | Dùng đúng salt cũ khi verify |
-| Cost/parameters | Tất cả trường của KDF | Dùng tham số stored, validate bounds |
-| Digest | Byte đầy đủ, không bị đổi encoding | So sánh qua API verify/timing-safe |
-| Encoding policy | ID và version | Chuẩn bị candidate đúng policy |
-| Pepper version | Identifier cần thiết | Dùng key version còn được phép |
-| Credential version | Số version đã commit | Đối soát freshness sau restore |
+| Algorithm | Exact name/format | Select an allowlisted verifier |
+| Version | Format/KDF version | Support legacy versions as planned |
+| Salt | Full bytes, untruncated | Use the exact original salt during verification |
+| Cost/parameters | All KDF fields | Use stored parameters, validate bounds |
+| Digest | Full bytes, encoding unchanged | Compare via verify/timing-safe API |
+| Encoding policy | ID and version | Prepare candidate bytes under the matching policy |
+| Pepper version | Required identifier | Use an allowed key version |
+| Credential version | Committed version number | Reconcile freshness after restore |
 
-**Salt công khai không cần mã hóa riêng như khóa**, nhưng khi nằm trong credential database backup, nó vẫn thuộc artifact nhạy cảm cần kiểm soát. Không dùng salt thay cho pepper hoặc backup encryption key.
+**Public salts do not need separate encryption like secret keys**, yet inside a credential database backup they remain part of a sensitive artifact requiring access control. Never use salt in place of a pepper or backup encryption key.
 
-## 7. Backup encryption và quản lý khóa
+## 7. Backup encryption and key management
 
-Một file SQL dump sau khi tạo thường chứa dữ liệu đã được database giải mã. Encryption-at-rest của ổ đĩa nguồn **không tự động mã hóa file export** nếu công cụ dump ghi ra một file plaintext.
+Once created, an SQL dump file usually contains data already decrypted by the database. Encryption-at-rest on the source disk **does not automatically encrypt exported files** if the dump tool writes out a plaintext file.
 
-### Mô hình envelope encryption
+### Envelope encryption model
 
 ~~~mermaid
 flowchart TD
@@ -232,107 +232,107 @@ flowchart TD
     J --> K["Restore in isolated environment"]
 ~~~
 
-Trong mô hình này, **DEK** bảo vệ dữ liệu backup; **KEK/KMS key** bảo vệ DEK. Tên gọi và chi tiết có thể khác tùy nền tảng, nhưng ranh giới quan trọng là **raw key không nằm cạnh artifact và quyền decrypt được quản lý riêng**.
+In this model, the **DEK** protects the backup data; the **KEK/KMS key** protects the DEK. Naming and details vary by platform, but the critical boundary is that **raw keys never sit alongside the artifact and decrypt permissions are managed separately**.
 
-### Kiểm soát tối thiểu
+### Minimum controls
 
-- Mã hóa backup **at rest** và **in transit**.
-- Dùng cơ chế authenticated encryption hoặc dịch vụ backup có integrity guarantee được kiểm chứng.
-- Tách quyền đọc object, decrypt key, quản trị retention và restore.
-- Version hóa key và giữ đủ khả năng khôi phục trong thời gian backup còn được retention.
-- Audit thao tác đọc/tải/decrypt/restore, không log nội dung credential.
-- Hạn chế public URL, link chia sẻ không thời hạn và cross-account grants.
-- Có quy trình thu hồi key khi bị lộ và xử lý backup không còn decrypt được.
+- Encrypt backups **at rest** and **in transit**.
+- Use authenticated encryption or a backup service with verified integrity guarantees.
+- Separate permissions for object read, key decrypt, retention administration, and restore.
+- Version keys and retain recoverability for as long as backups remain under retention.
+- Audit read/download/decrypt/restore operations without logging credential contents.
+- Restrict public URLs, non-expiring share links, and cross-account grants.
+- Maintain a procedure to revoke compromised keys and handle backups that can no longer be decrypted.
 
-**Không đặt raw DEK, KEK hoặc pepper trong cùng thư mục/bucket với backup password hash.** Nếu người đọc lấy được cả file và key, mã hóa không còn là rào cản.
+**Never place raw DEKs, KEKs, or peppers in the same directory/bucket as password hash backups.** If a reader can obtain both the file and the key, encryption ceases to be a barrier.
 
-### Backup encryption không thay thế password KDF
+### Backup encryption does not replace password KDFs
 
-Nếu đối thủ chỉ lấy được ciphertext backup và không có key, encryption bảo vệ nội dung. Nếu key bị lộ hoặc backup bị giải mã nhầm rồi chia sẻ, đối thủ có thể có hash. Lúc ấy **Argon2id/bcrypt/scrypt/PBKDF2 với salt và work factor đúng** là lớp phòng thủ tiếp theo.
+If an adversary obtains only the backup ciphertext without the key, encryption protects the contents. If the key is leaked or a backup is mistakenly decrypted and shared, the adversary may obtain the hashes. At that point, **Argon2id/bcrypt/scrypt/PBKDF2 with proper salts and work factors** form the next line of defense.
 
-## 8. Phân quyền và separation of duties
+## 8. Access control and separation of duties
 
-Không phải ai vận hành backup cũng cần đọc được password hash hoặc giải mã mọi bản sao.
+Not everyone operating backups needs to read password hashes or decrypt every copy.
 
-| Vai trò | Quyền hợp lý theo nhu cầu | Không mặc nhiên có |
+| Role | Appropriate permissions based on need | Should not have by default |
 |---|---|---|
-| Backup service account | Đọc nguồn được chỉ định, ghi artifact vào kho backup | Tải/giải mã mọi backup lịch sử |
-| Storage administrator | Quản lý lifecycle/object storage theo policy | Quyền dùng KMS decrypt |
-| Restore operator | Yêu cầu restore vào môi trường được duyệt | Tự mở auth production hoặc xuất dump |
-| KMS/key administrator | Quản lý key policy/version | Đọc dữ liệu credential tùy ý |
-| Application runtime | Verify credential theo quyền runtime | List/download backup |
-| Security auditor | Xem audit, policy, kết quả diễn tập | Xem plaintext hoặc hash thật không cần thiết |
+| Backup service account | Read designated source, write artifacts to backup repository | Download/decrypt all historical backups |
+| Storage administrator | Manage object storage lifecycle/policies | Permission to call KMS decrypt |
+| Restore operator | Request restore into an approved environment | Open production auth or export dumps |
+| KMS/key administrator | Manage key policies/versions | Read credential data at will |
+| Application runtime | Verify credentials under runtime permissions | List/download backups |
+| Security auditor | View audits, policies, drill results | View plaintext or unnecessary real hashes |
 
-Trong cloud, phải kiểm tra **quyền hiệu lực**, bao gồm role assumption, service account, resource policy, inherited permission, cross-account access và quyền tạo presigned URL. Việc giao diện không hiển thị nút download không có nghĩa API/IAM không cho tải.
+In the cloud, verify **effective permissions**, including role assumption, service accounts, resource policies, inherited permissions, cross-account access, and presigned URL creation rights. Just because the UI hides a download button does not mean the API/IAM blocks downloads.
 
-### Phê duyệt hai người
+### Two-person approval
 
-Đối với thao tác nhạy cảm như restore credential vào production, giải mã bản backup cũ hoặc export ra ngoài miền tin cậy, có thể yêu cầu **dual control**: một người yêu cầu, một người phê duyệt. Cơ chế này giảm rủi ro thao tác đơn lẻ và hỗ trợ audit; nó không thay thế least privilege hay kỹ thuật integrity.
+For sensitive operations such as restoring credentials into production, decrypting old backups, or exporting outside a trust boundary, require **dual control**: one requester and one approver. This reduces single-actor risk and supports auditing; it does not replace least privilege or technical integrity controls.
 
-## 9. Immutability, offsite và chống ransomware
+## 9. Immutability, offsite copies, and ransomware protection
 
-Backup password hash phải chống cả **đọc trái phép** lẫn **xóa/sửa trái phép**.
+Password hash backups must resist both **unauthorized reading** and **unauthorized deletion/tampering**.
 
-- **Encryption + IAM** bảo vệ bí mật nội dung.
-- **Immutable/WORM retention** hạn chế sửa/xóa trong thời hạn.
-- **Versioning** giúp quay lại bản trước khi có thao tác phá hoại.
-- **Offsite/khác failure domain** giúp phục hồi khi vùng production bị ảnh hưởng.
-- **Offline hoặc tài khoản tách biệt** giảm nguy cơ ransomware chiếm luôn quyền backup.
-- **Restore drill** chứng minh dữ liệu và khóa thực sự dùng được.
+- **Encryption + IAM** protect content confidentiality.
+- **Immutable/WORM retention** restricts modification/deletion during the lock period.
+- **Versioning** lets you revert to prior versions before destructive actions.
+- **Offsite / separate failure domain** supports recovery when the production region is impacted.
+- **Offline or isolated accounts** reduce the risk of ransomware compromising backup permissions.
+- **Restore drills** prove that both data and keys actually work.
 
-Replica đồng bộ không thay thế bản backup bất biến: lỗi xóa credential có thể lan sang replica. Một object được đặt retention lock nhưng **key giải mã bị hủy** vẫn có thể không phục hồi được. Do đó cần bảo vệ cả object lifecycle và key lifecycle.
+Synchronous replicas do not replace immutable backups: accidental credential deletions can propagate to replicas. An object with a retention lock whose **decryption key has been destroyed** can still become unrecoverable. Therefore, both object lifecycle and key lifecycle must be protected.
 
-### 3-2-1 là điểm bắt đầu
+### 3-2-1 is only a starting point
 
-Quy tắc thường được gọi là **3 bản sao, 2 loại phương tiện, 1 bản offsite** giúp suy nghĩ về failure domain. Nhưng nếu cả ba bản sao cùng dùng một tài khoản admin, cùng key và không restore test, con số 3 không bảo đảm an toàn. Điều quan trọng là **tách quyền, tách vùng lỗi và kiểm chứng khả năng phục hồi**.
+The rule commonly known as **3 copies, 2 media types, 1 offsite copy** helps frame failure domains. However, if all three copies share the same admin account, the same key, and have never been restore-tested, the number 3 guarantees nothing. What matters is **permission separation, fault-domain isolation, and verified recoverability**.
 
-## 10. Retention và backup lịch sử
+## 10. Retention and historical backups
 
-Hash cũ không biến mất khỏi mọi backup ngay khi người dùng đổi password:
+Old hashes do not vanish from every backup the moment a user changes their password:
 
 ~~~text
-T0: Backup B1 lưu hash(P_old, salt_1, cost_1).
-T1: Người dùng đổi password thành P_new.
-T2: Database live lưu hash(P_new, salt_2, cost_2).
-T3: Backup B2 lưu hash(P_new, salt_2, cost_2).
+T0: Backup B1 stores hash(P_old, salt_1, cost_1).
+T1: User changes password to P_new.
+T2: Live database stores hash(P_new, salt_2, cost_2).
+T3: Backup B2 stores hash(P_new, salt_2, cost_2).
 
-B1 vẫn có thể tồn tại trong retention và chứa hash(P_old).
+B1 may still exist in retention and contain hash(P_old).
 ~~~
 
-Nếu B1 đã bị sao chép trước T1, đổi mật khẩu trong database live **không xóa bản sao của hash cũ**. Nếu P_old bị crack hoặc được dùng lại ở nơi khác, nguy cơ vẫn còn.
+If B1 was copied before T1, changing the password in the live database **does not erase copies of the old hash**. If `P_old` is cracked or reused elsewhere, risk persists.
 
-### Retention phải có mục đích
+### Retention must be purposeful
 
-| Nhóm backup | Mục đích | Cần xác định |
+| Backup tier | Purpose | Must define |
 |---|---|---|
-| Ngắn hạn | Khôi phục lỗi vận hành gần đây | Số ngày, tần suất, chi phí |
-| PITR/WAL | Khôi phục tới mốc trước sự cố | Thời gian giữ log liên tục |
-| Dài hạn/tuân thủ | Yêu cầu pháp lý/nghiệp vụ có căn cứ | Thời hạn, quyền truy cập, xóa |
-| Bản immutable/offsite | Chống ransomware/sự cố vùng | Lock period, key recovery, người phê duyệt |
-| Export hỗ trợ | Điều tra/migration đặc biệt | TTL ngắn, nơi lưu, người nhận và xóa |
+| Short-term | Recover from recent operational errors | Days, frequency, cost |
+| PITR/WAL | Recover to a pre-incident point in time | Continuous log retention window |
+| Long-term/compliance | Substantiated legal/business requirements | Duration, access controls, deletion |
+| Immutable/offsite copy | Ransomware/regional outage protection | Lock period, key recovery, approvers |
+| Support export | Special investigation/migration | Short TTL, storage location, recipients, and deletion |
 
-Không giữ credential backup vô thời hạn chỉ vì dung lượng rẻ. Cũng không xóa backup lịch sử trước khi biết nó còn là thành phần duy nhất của chuỗi PITR hoặc nghĩa vụ retention. Lịch xóa phải được phối hợp với database log, object version, backup catalog và key lifecycle.
+Do not retain credential backups indefinitely just because storage is cheap. Neither delete historical backups before checking whether they are the sole remaining piece of a PITR chain or retention obligation. Deletion schedules must coordinate with database logs, object versions, backup catalogs, and key lifecycles.
 
-### Yêu cầu xóa tài khoản
+### Account deletion requests
 
-Khi người dùng xóa account, backup cũ có thể vẫn giữ record theo retention được phép. Cần cơ chế **tombstone/deletion event hoặc reconciliation sau restore** để account đã xóa không tự hoạt động lại. Không tuyên bố “mọi bản sao đã xóa ngay” nếu còn snapshot/backup được giữ hợp lệ; đồng thời phải có lịch hết hạn rõ ràng.
+When a user deletes an account, older backups may still retain records under permitted retention windows. A **tombstone/deletion event or post-restore reconciliation** is needed so deleted accounts do not reactivate. Never claim "all copies are immediately deleted" if valid snapshots/backups remain; at the same time, maintain clear expiration schedules.
 
-## 11. Quy trình tạo backup hash
+## 11. Hash backup creation pipeline
 
-Một pipeline thực tế có thể gồm:
+A practical pipeline may include:
 
-1. **Xác định nguồn có thẩm quyền:** database primary hoặc cơ chế snapshot được hỗ trợ.
-2. **Chốt mốc nhất quán:** transaction snapshot, LSN/SCN hoặc checkpoint phù hợp database.
-3. **Xác định phạm vi:** credential hash và metadata, security state cần phục hồi; loại trừ plaintext và secret không liên quan.
-4. **Tạo artifact:** logical/physical/incremental/PITR theo RPO/RTO.
-5. **Mã hóa:** bảo vệ file trước khi rời miền tin cậy của database.
-6. **Tạo manifest:** backup ID, thời gian, schema, log position, key version, retention, checksum/signature reference.
-7. **Ghi vào kho riêng:** private storage, IAM tối thiểu, immutable/versioning theo policy.
-8. **Kiểm tra tự động:** kích thước, integrity, trạng thái encryption, catalog và thông báo lỗi.
-9. **Kiểm kê bản sao:** export tạm, cache, local temp, artifact mirror và bản offsite.
-10. **Đặt lịch restore drill:** xác minh không chỉ file tồn tại mà còn giải mã, restore và verify credential được.
+1. **Identify the authoritative source:** primary database or supported snapshot mechanism.
+2. **Establish a consistent point:** transaction snapshot, LSN/SCN, or database-appropriate checkpoint.
+3. **Define scope:** credential hashes, metadata, and security state needed for recovery; exclude plaintext and unrelated secrets.
+4. **Create the artifact:** logical/physical/incremental/PITR aligned with RPO/RTO.
+5. **Encrypt:** protect the file before it leaves the database trust boundary.
+6. **Generate manifest:** backup ID, timestamp, schema, log position, key version, retention, and checksum/signature reference.
+7. **Write to isolated storage:** private storage, least-privilege IAM, and policy-driven immutability/versioning.
+8. **Run automated checks:** size, integrity, encryption status, catalog registration, and failure alerts.
+9. **Inventory copies:** temporary exports, caches, local temp files, artifact mirrors, and offsite copies.
+10. **Schedule restore drills:** verify not only that the file exists, but that it decrypts, restores, and verifies credentials.
 
-### Sơ đồ pipeline
+### Pipeline diagram
 
 ~~~mermaid
 flowchart TD
@@ -346,11 +346,11 @@ flowchart TD
     H --> I["Catalog + alert + restore drill schedule"]
 ~~~
 
-Không nên tạo một file SQL plaintext trong thư mục tạm rồi để job khác “mã hóa sau” mà không có bảo vệ filesystem. Nếu công cụ bắt buộc tạo file trung gian, cần phân quyền chặt, mã hóa volume, thời gian tồn tại ngắn, dọn file khi lỗi và không để core/heap dump chứa dữ liệu không cần thiết.
+Do not write a plaintext SQL file to a temporary directory and leave another job to "encrypt it later" without filesystem protection. If a tool must create an intermediate file, enforce strict permissions, volume encryption, short lifetime, cleanup on failure, and ensure core/heap dumps do not retain unnecessary data.
 
-## 12. Manifest và checksum của backup
+## 12. Backup manifests and checksums
 
-Manifest nên giúp xác định artifact nào được tạo, từ nguồn nào, tại thời điểm nào và cần thành phần nào để phục hồi.
+A manifest should identify which artifact was created, from which source, at what time, and which components are required for recovery.
 
 ~~~yaml
 backup_id: auth-credential-backup-demo-001
@@ -369,110 +369,110 @@ contains_plaintext_passwords: false
 retention_policy: "credential-backup-standard"
 ~~~
 
-Đây là ví dụ minh họa. Manifest không nên chứa password hash, pepper, DEK raw hoặc token reset. Trường `integrity_value` là checksum ví dụ; để chống kẻ tấn công thay cả artifact và manifest, cần **chữ ký/MAC được bảo vệ bằng khóa độc lập** hoặc dịch vụ storage có integrity guarantee phù hợp.
+This is an illustrative example. A manifest must not contain password hashes, peppers, raw DEKs, or reset tokens. The `integrity_value` field is an example checksum; to prevent an attacker from altering both the artifact and the manifest, use a **signature/MAC protected by an independent key** or storage with appropriate integrity guarantees.
 
-### Tại sao hash của backup không phải password hash?
+### Why is a backup hash not a password hash?
 
-Checksum của backup thường tính trên **toàn bộ byte file**, không dùng salt/cost của password KDF. Nó phục vụ kiểm tra artifact. Không dùng checksum file làm credential verifier, và không dùng password KDF để thay thế cơ chế integrity của backup.
+A backup checksum is typically computed over **all file bytes**, without the salt/cost of a password KDF. It serves artifact integrity checking. Never use a file checksum as a credential verifier, and never use a password KDF as a substitute for backup integrity mechanisms.
 
-## 13. Quy trình restore: xác minh trước, mở auth sau
+## 13. Restore workflow: verify first, open auth later
 
-Restore backup chứa credential phải diễn ra qua một vùng cách ly hoặc quy trình kiểm soát tương đương.
+Restoring backups containing credentials must pass through an isolated staging zone or equivalent controlled workflow.
 
-### Giai đoạn 1 — Chọn và xác minh artifact
+### Phase 1 — Select and verify the artifact
 
-- Chọn backup theo catalog và mốc phục hồi được phê duyệt.
-- Kiểm tra chữ ký/manifest/integrity trước khi giải mã.
-- Xác minh nguồn, schema, key version, chuỗi incremental/WAL/PITR đầy đủ.
-- Kiểm tra ai yêu cầu, ai phê duyệt, môi trường đích và phạm vi dữ liệu.
+- Select the backup from the catalog and approved recovery point.
+- Verify the signature/manifest/integrity before decrypting.
+- Verify source, schema, key version, and completeness of the incremental/WAL/PITR chain.
+- Check requester, approver, target environment, and data scope.
 
-### Giai đoạn 2 — Giải mã và phục hồi cô lập
+### Phase 2 — Decrypt and restore in isolation
 
-- Dùng restore identity được cấp quyền tạm thời.
-- Giải mã bằng KMS/key version phù hợp; không export raw key ra file.
-- Restore vào môi trường không nhận traffic login production.
-- Chạy schema validation và kiểm tra dữ liệu credential có cấu trúc hợp lệ.
+- Use a temporarily scoped restore identity.
+- Decrypt using the appropriate KMS/key version; do not export raw keys to files.
+- Restore into an environment that does not receive production login traffic.
+- Run schema validation and verify that credential data is structurally valid.
 
-### Giai đoạn 3 — Kiểm tra password hash
+### Phase 3 — Inspect password hashes
 
-- Xác định thuật toán/format có trong backup.
-- Kiểm tra metadata, salt/digest length và cost bounds.
-- Xác nhận verifier phiên bản đang triển khai có thể đọc những format đó.
-- Test verify với **tài khoản tổng hợp**, không cần thu plaintext của người dùng.
-- Không sửa tham số trong encoded hash và không tạo hash mới từ digest cũ.
+- Identify the algorithms/formats present in the backup.
+- Check metadata, salt/digest lengths, and cost bounds.
+- Confirm the deployed verifier version can read those formats.
+- Test verification using **synthetic accounts**, without collecting user plaintext passwords.
+- Do not edit parameters inside encoded hashes and do not generate new hashes from old digests.
 
-### Giai đoạn 4 — Đối soát trạng thái bảo mật
+### Phase 4 — Reconcile security state
 
-- Xem xét credential version, password reset, MFA, session revocation, account disable/delete và recovery state.
-- Áp dụng sự kiện đã commit sau mốc snapshot từ nguồn có thẩm quyền hoặc quy trình replay được kiểm chứng.
-- Nếu không chứng minh được trạng thái hiện hành, giữ restricted mode hoặc yêu cầu recovery/reset theo policy.
-- Không kích hoạt reset token, recovery code hay session cũ chỉ vì chúng còn trong snapshot.
+- Review credential versions, password resets, MFA, session revocations, account disables/deletions, and recovery state.
+- Apply events committed after the snapshot from an authoritative source or verified replay process.
+- If current state cannot be proven, keep restricted mode or require recovery/reset per policy.
+- Do not activate old reset tokens, recovery codes, or sessions simply because they still exist in the snapshot.
 
-### Giai đoạn 5 — Mở dịch vụ và giám sát
+### Phase 5 — Open service and monitor
 
-Chỉ mở traffic xác thực sau khi có bằng chứng restore/integrity/security gates đạt. Theo dõi login failure, KDF latency, MFA/recovery, KMS, replica lag và các lỗi credential. Không log raw password/hash/token trong quá trình kiểm tra.
+Open authentication traffic only after restore/integrity/security gates pass. Monitor login failures, KDF latency, MFA/recovery, KMS, replica lag, and credential errors. Never log raw passwords/hashes/tokens during checks.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn backup đã phê duyệt"] --> B["Verify manifest / signature / integrity"]
-    B --> C{"Artifact hợp lệ?"}
-    C -->|Không| X["Dừng restore, điều tra"]
-    C -->|Có| D["Decrypt bằng quyền KMS tạm thời"]
-    D --> E["Restore vào môi trường cách ly"]
-    E --> F["Kiểm tra schema + KDF formats/cost bounds"]
-    F --> G["Reconcile security state mới nhất"]
-    G --> H{"Tất cả security gates đạt?"}
-    H -->|Không| I["Restricted mode / recovery / reset"]
-    H -->|Có| J["Mở auth có kiểm soát"]
-    J --> K["Monitor và audit sau restore"]
+    A["Select approved backup"] --> B["Verify manifest / signature / integrity"]
+    B --> C{"Artifact valid?"}
+    C -->|No| X["Halt restore, investigate"]
+    C -->|Yes| D["Decrypt with temporary KMS permission"]
+    D --> E["Restore into isolated environment"]
+    E --> F["Check schema + KDF formats/cost bounds"]
+    F --> G["Reconcile latest security state"]
+    G --> H{"All security gates pass?"}
+    H -->|No| I["Restricted mode / recovery / reset"]
+    H -->|Yes| J["Open auth in controlled manner"]
+    J --> K["Monitor and audit post-restore"]
 ~~~
 
-**Database lên trạng thái healthy không đồng nghĩa authentication đã sẵn sàng.** Hash có thể verify đúng nhưng thuộc một mật khẩu đã bị thu hồi sau mốc backup; điều đó phải được xử lý trước khi cấp quyền.
+**A healthy database status does not mean authentication is ready.** A hash may verify mathematically yet belong to a password revoked after the backup point; this must be resolved before granting access.
 
-## 14. Credential freshness sau restore
+## 14. Post-restore credential freshness
 
-Một backup có thể **nguyên vẹn nhưng cũ**. Ví dụ:
+A backup can be **intact yet stale**. For example:
 
 ~~~text
-T0: Backup lưu password_hash(P_old), credential_version=10.
-T1: Người dùng phát hiện account bị chiếm và đổi sang P_new, version=11.
-T2: Một reset token cũ và refresh token bị thu hồi.
-T3: Database phải restore về T0.
+T0: Backup stores password_hash(P_old), credential_version=10.
+T1: User discovers account compromise and changes to P_new, version=11.
+T2: An old reset token and refresh tokens are revoked.
+T3: Database must restore to T0.
 ~~~
 
-Nếu auth service dùng snapshot T0 như trạng thái hiện hành, `P_old` có thể verify thành công và token đã thu hồi có thể được chấp nhận lại. Salt/KDF không sai; **điểm sai là trạng thái credential đã lùi**.
+If the auth service treats snapshot T0 as current state, `P_old` can verify successfully and revoked tokens could be accepted again. Neither the salt nor the KDF is broken; **the flaw is that credential state rolled backward**.
 
-### Cần nguồn thông tin sau snapshot
+### Need a post-snapshot source of truth
 
-Một trường `credential_version` được backup cùng hash **không đủ tự chứng minh nó mới nhất**, vì cả hai bị rollback cùng nhau. Cần một nguồn sự thật độc lập với snapshot được restore, hoặc log/security event được bảo toàn và replay có bảo đảm.
+A `credential_version` field backed up alongside the hash **cannot prove by itself that it is the latest**, because both roll back together. You need a source of truth independent of the restored snapshot, or preserved logs/security events with guaranteed replay.
 
-Các lựa chọn kiến trúc có thể gồm:
+Architectural options may include:
 
-- Security-event ledger append-only trong failure domain khác.
-- Control plane có high-water mark/version đã commit và có quy trình đồng bộ đáng tin.
-- WAL/PITR được bảo vệ và có thể phục hồi tới mốc sau thay đổi credential.
-- Reconciliation với dịch vụ identity/session authority.
-- Restricted mode/forced recovery khi không còn bằng chứng đủ tin cậy.
+- An append-only security-event ledger in a separate failure domain.
+- A control plane holding committed high-water marks/versions with reliable synchronization.
+- Protected WAL/PITR capable of recovering past credential changes.
+- Reconciliation with an identity/session authority service.
+- Restricted mode / forced recovery when reliable evidence is unavailable.
 
-**Không đặt high-water mark trong cùng backup rồi gọi nó là độc lập.** Cũng không dùng cache/event bất đồng bộ có thể mất làm nguồn duy nhất để khẳng định reset đã xảy ra.
+**Do not store the high-water mark inside the same backup and call it independent.** Neither rely on lossy asynchronous caches/events as the sole proof of whether a reset occurred.
 
-### Trạng thái cần đối soát
+### States requiring reconciliation
 
-| Trạng thái | Rủi ro khi snapshot cũ được restore | Guard cần có |
+| State | Risk when an old snapshot is restored | Required guard |
 |---|---|---|
-| Password hash | Mật khẩu đã thay có thể quay lại | Credential version/high-water mark |
-| Reset token | Token đã dùng trở thành unused | Consume/revoke ledger hoặc vô hiệu challenge cũ |
-| Recovery code | Code đã dùng được dùng lại | Trạng thái consume có nguồn tin cậy |
-| MFA factor | Factor đã thu hồi được khôi phục | Reconcile enrollment/revocation |
-| Account disable/delete | Account bị mở lại | Tombstone/deletion/security event |
-| Session/refresh token | Phiên cũ được chấp nhận | Security epoch/revocation enforcement |
-| Pepper/key version | Verifier không có key hoặc khôi phục key bị thu hồi | Key lifecycle/DR riêng |
+| Password hash | Changed passwords may revert | Credential version/high-water mark |
+| Reset token | Consumed token becomes unused again | Consume/revoke ledger or invalidate old challenges |
+| Recovery code | Used code can be reused | Authoritative consume state |
+| MFA factor | Revoked factor gets restored | Reconcile enrollment/revocation |
+| Account disable/delete | Account gets reopened | Tombstone/deletion/security event |
+| Session/refresh token | Stale sessions accepted | Security epoch/revocation enforcement |
+| Pepper/key version | Verifier lacks key or restores revoked key | Separate key lifecycle/DR |
 
-Không phải bài backup nào cũng cần xây ledger phân tán riêng. Nhưng hệ thống phải có **cách bảo toàn hoặc xác minh các sự kiện bảo mật xảy ra sau mốc backup**. Nếu không, phải giảm quyền hoặc yêu cầu recovery thay vì giả vờ trạng thái cũ là mới nhất.
+Not every backup setup needs a custom distributed ledger. However, the system must have a **way to preserve or verify security events occurring after the backup timestamp**. Otherwise, downgrade privileges or trigger recovery instead of pretending stale state is current.
 
-## 15. Khôi phục hash không phải rehash
+## 15. Restoring hashes is not rehashing
 
-**Restore** là đưa lại đúng bản ghi đã được sao lưu, theo schema và mốc thời gian đã chọn. **Rehash** là tạo password hash mới từ plaintext hợp lệ với salt mới và tham số mới.
+**Restore** means putting back the exact backed-up record according to the chosen schema and point in time. **Rehash** means creating a new password hash from valid plaintext with a fresh salt and new parameters.
 
 ~~~text
 RESTORE:
@@ -486,26 +486,26 @@ REHASH:
   atomically update credential
 ~~~
 
-Không thể chuyển `PBKDF2(password)` trong backup thành `Argon2id(password)` chỉ từ digest PBKDF2. Nếu người dùng đăng nhập thành công sau restore, hệ thống có thể rehash theo policy mới **nếu trạng thái credential vẫn hiện hành** và policy cho phép.
+You cannot convert `PBKDF2(password)` in a backup into `Argon2id(password)` from the PBKDF2 digest alone. When a user logs in successfully after restore, the system may rehash under the new policy **if the credential state is still current** and policy allows.
 
-### Không rehash hàng loạt bằng cách băm digest
+### Do not batch-rehash by hashing the digest
 
-Đoạn sau không phải migration chuẩn:
+The following is not a standard migration:
 
 ~~~text
 newHash = Argon2id(oldPasswordHash, freshSalt, currentParams)
 ~~~
 
-Nó tạo hash của **digest cũ**, không phải plaintext password. Một giao thức bọc hai lớp có thể được thiết kế trong trường hợp đặc thù, nhưng verifier vẫn phải giữ logic/metadata legacy và bản sao old hash bị lộ trước đó vẫn có thể bị tấn công. Không gọi cách này là chuyển đổi credential hoàn tất.
+It creates a hash of the **old digest**, not the plaintext password. A two-layer wrapping protocol can be designed for special cases, yet the verifier still has to retain legacy logic/metadata, and any previously leaked copy of the old hash remains attackable. Do not call this a complete credential migration.
 
-## 16. Ví dụ Python: tạo và kiểm tra credential trong restore drill
+## 16. Python example: creating and verifying credentials in a restore drill
 
-Ví dụ dưới đây dùng mật khẩu giả để chứng minh một bản ghi Argon2id có thể được verify sau khi dữ liệu hash/metadata được phục hồi. Nó **không thực hiện mã hóa file backup, không truy cập KMS và không thay thế restore runbook**.
+The example below uses a synthetic password to demonstrate that an Argon2id record can be verified after hash/metadata recovery. It **does not perform backup file encryption, does not access KMS, and does not replace a restore runbook**.
 
 ~~~python
 from argon2 import PasswordHasher, Type, exceptions
 
-# Cấu hình chỉ để minh họa; phải benchmark và phê duyệt cho môi trường thật.
+# Configuration for illustration only; must be benchmarked and approved for production.
 hasher = PasswordHasher(
     type=Type.ID,
     time_cost=3,
@@ -517,10 +517,10 @@ hasher = PasswordHasher(
 
 demo_password = "synthetic-demo-password-only"
 
-# Credential tạo trong môi trường test trước khi backup.
+# Credential created in a test environment prior to backup.
 encoded_hash_before_backup = hasher.hash(demo_password)
 
-# Mô phỏng việc encoded hash được phục hồi nguyên vẹn.
+# Simulate intact recovery of the encoded hash.
 restored_encoded_hash = str(encoded_hash_before_backup)
 
 try:
@@ -532,7 +532,7 @@ except (exceptions.VerifyMismatchError,
 
 assert valid
 
-# Mật khẩu sai phải không được xác minh.
+# Wrong password must fail verification.
 try:
     hasher.verify(restored_encoded_hash, "incorrect-demo-password")
 except exceptions.VerifyMismatchError:
@@ -540,30 +540,30 @@ except exceptions.VerifyMismatchError:
 else:
     raise AssertionError("Unexpected password verification success")
 
-# Restore không tự tạo hash mới; rehash là thao tác riêng.
+# Restore does not generate a new hash; rehashing is a separate operation.
 needs_upgrade = hasher.check_needs_rehash(restored_encoded_hash)
 print("restore_verify_ok =", valid)
 print("needs_upgrade =", needs_upgrade)
 ~~~
 
-**Giới hạn của ví dụ:** nó chỉ kiểm tra một encoded hash trên một runtime tương thích. Restore thực tế còn cần kiểm tra backup encryption/integrity, schema, KMS key availability, format của nhiều thế hệ hash, credential freshness, MFA/session state và khả năng chạy xuyên node/region.
+**Limitations of the example:** it only tests a single encoded hash on one compatible runtime. A real restore must also verify backup encryption/integrity, schema, KMS key availability, multiple generations of hash formats, credential freshness, MFA/session state, and cross-node/cross-region execution.
 
-### Kiểm tra các thuật toán legacy
+### Testing legacy algorithms
 
-Nếu backup chứa bcrypt/PBKDF2/scrypt, cần verifier tương thích với record đã lưu. Test nên bao gồm:
+If a backup contains bcrypt/PBKDF2/scrypt, a verifier compatible with stored records is required. Tests should cover:
 
-- Một hash cũ hợp lệ và mật khẩu giả tương ứng.
-- Mật khẩu sai.
-- Format hỏng/thiếu trường.
-- Cost ngoài allowlist.
-- Unicode/byte policy legacy.
-- Hành vi bcrypt 72 byte.
+- A valid legacy hash and its matching synthetic password.
+- An incorrect password.
+- Malformed formats / missing fields.
+- Costs outside the allowlist.
+- Legacy Unicode/byte policies.
+- bcrypt 72-byte behavior.
 
-Không chuyển tất cả record legacy thành Argon2id bằng cách chỉ chạy script đọc backup. Rehash chỉ sau khi có plaintext đã xác minh hoặc mật khẩu mới qua recovery hợp lệ.
+Do not convert all legacy records to Argon2id by merely running a script over the backup. Rehash only after verifying plaintext or setting a new password via an authorized recovery flow.
 
-## 17. SQL minh họa: lưu đủ metadata để backup và verify
+## 17. SQL illustration: storing sufficient metadata for backup and verification
 
-Một schema khái niệm:
+A conceptual schema:
 
 ~~~sql
 CREATE TABLE account_credentials (
@@ -583,7 +583,7 @@ CREATE TABLE account_security_state (
 );
 ~~~
 
-Đây là schema ví dụ, không phải migration SQL sẵn dùng. Backup phải chụp dữ liệu có liên hệ tại cùng mốc nhất quán. Khi thay password, một update có điều kiện có thể dùng:
+This is an example schema, not a production-ready SQL migration. Backups must capture related data at the same consistent point. During a password change, a conditional update might use:
 
 ~~~sql
 UPDATE account_credentials
@@ -596,11 +596,11 @@ WHERE account_id = :account_id
   AND credential_version = :expected_version;
 ~~~
 
-**CAS bảo vệ thay đổi bình thường**, nhưng nếu restore cả hai bảng từ cùng snapshot cũ, version và epoch cũng lùi. Vì vậy restore cần nguồn security state độc lập hoặc log replay có bảo đảm; không dựa riêng vào version trong backup.
+**CAS protects normal updates**, yet restoring both tables from the same old snapshot rolls back both version and epoch. Therefore, restores require an independent security state source or guaranteed log replay; never rely solely on version numbers inside the backup.
 
-## 18. Restore drill: bài thực hành theo kịch bản
+## 18. Restore drill: scenario-based exercise
 
-Tạo một môi trường test cô lập và các tài khoản tổng hợp:
+Set up an isolated test environment and synthetic accounts:
 
 ~~~text
 Account A:
@@ -620,223 +620,223 @@ Expected:
       account enters approved recovery/reset path.
 ~~~
 
-### Các câu hỏi phải trả lời trong diễn tập
+### Questions every drill must answer
 
-1. File backup nằm ở đâu và ai có thể tải?
-2. Ai có quyền decrypt, key version nào được sử dụng?
-3. Snapshot/PITR phục hồi tới mốc chính xác nào?
-4. Có đủ WAL/binlog để hoàn tất chuỗi không?
-5. Mọi format password hash trong backup có verifier tương thích không?
-6. Encoding policy và pepper key version còn khả dụng không?
-7. Credential version/security epoch có thể đối chiếu với nguồn sau snapshot không?
-8. Reset token/MFA/session/account deletion đã được reconcile chưa?
-9. Test login và recovery đã chạy với dữ liệu tổng hợp chưa?
-10. Ai phê duyệt mở auth và ai theo dõi sau restore?
+1. Where is the backup file stored and who can download it?
+2. Who holds decrypt permissions and which key version is used?
+3. To what exact point does the snapshot/PITR recover?
+4. Are all WAL/binlog segments available to complete the chain?
+5. Do all password hash formats in the backup have compatible verifiers?
+6. Are the encoding policy and pepper key version still available?
+7. Can credential version/security epoch be reconciled against a post-snapshot source?
+8. Have reset tokens, MFA, sessions, and account deletions been reconciled?
+9. Have login and recovery tests run against synthetic data?
+10. Who approves opening auth and who monitors post-restore?
 
-**Không dùng password người dùng thật để kiểm thử restore.** Dùng fixture tổng hợp có thể tái tạo chính xác KDF, Unicode và trạng thái credential mà không phát sinh thêm bản sao secret.
+**Never use real user passwords to test restores.** Use synthetic fixtures that accurately reproduce KDFs, Unicode handling, and credential state without creating additional secret copies.
 
-## 19. Runbook khi backup chứa password hash bị lộ
+## 19. Runbook for a leaked backup containing password hashes
 
-Lộ backup đã giải mã hoặc lộ quyền decrypt là sự cố dữ liệu credential, ngay cả khi không có bằng chứng plaintext password đã lộ.
+Exposing a decrypted backup or decrypt permissions is a credential data incident, even without proof that plaintext passwords leaked.
 
-### Bước 1 — Containment
+### Step 1 — Containment
 
-- Thu hồi public access/presigned URL và quyền đọc không phù hợp.
-- Dừng pipeline export tự động đang tạo artifact ngoài kiểm soát.
-- Giữ audit log/bằng chứng truy cập theo quy trình incident.
-- Không xóa dấu vết trước khi ghi nhận phạm vi; đồng thời ngăn truy cập tiếp.
+- Revoke public access/presigned URLs and inappropriate read permissions.
+- Halt automated export pipelines creating uncontrolled artifacts.
+- Preserve audit logs/access evidence per incident procedures.
+- Do not erase traces before scoping the exposure, while stopping ongoing access.
 
-### Bước 2 — Xác định phạm vi
+### Step 2 — Scope assessment
 
-- Backup ID, loại backup, thời điểm và retention.
-- File đã được giải mã hay chỉ ciphertext bị sao chép?
-- Key/KMS/pepper có bị truy cập không?
-- Có bản download, object version, workstation hoặc ticket copy không?
-- Credential thuộc nhóm account nào, thuật toán/cost nào?
+- Backup ID, backup type, timestamp, and retention.
+- Was a decrypted file copied, or only ciphertext?
+- Were keys/KMS/peppers accessed?
+- Are there downloads, object versions, workstation copies, or ticket attachments?
+- Which account groups, algorithms, and costs apply to the credentials?
 
-### Bước 3 — Đánh giá hậu quả
+### Step 3 — Impact evaluation
 
-| Tình trạng bằng chứng | Ý nghĩa |
+| Evidence status | Meaning |
 |---|---|
-| Chỉ encrypted object bị sao chép, key chưa có dấu hiệu bị lộ | Cần điều tra key/IAM và khả năng giải mã; chưa kết luận hash đã lộ |
-| Backup plaintext/đã decrypt bị lấy | Attacker có thể thử password hash ngoại tuyến |
-| Backup và pepper/key bị lộ | Lớp bảo vệ bổ sung có thể mất tác dụng |
-| Có raw reset/session/MFA secrets | Có thể có đường chiếm quyền trực tiếp, cần revoke/rotate theo loại |
+| Only encrypted object copied, no sign of key exposure | Investigate key/IAM and decryption possibility; do not conclude hashes leaked yet |
+| Plaintext/decrypted backup stolen | Attackers can guess password hashes offline |
+| Backup and pepper/key leaked | Additional protection layer may be compromised |
+| Raw reset/session/MFA secrets present | Direct takeover paths may exist; revoke/rotate by type |
 
-### Bước 4 — Ứng phó
+### Step 4 — Response
 
-- Đánh giá KDF, salt, work factor, tuổi credential và nguy cơ mật khẩu đã bị crack.
-- Rotate/revoke key/token thực sự bị lộ.
-- Cân nhắc buộc đổi password khi hash yếu hoặc plaintext có khả năng bị biết.
-- Bảo đảm MFA và thu hồi phiên theo rủi ro.
-- Thông báo theo nghĩa vụ và bằng chứng; không khẳng định mọi password plaintext đã lộ chỉ từ việc backup chứa hash.
+- Evaluate KDFs, salts, work factors, credential age, and password cracking risk.
+- Rotate/revoke actually exposed keys/tokens.
+- Consider forcing password resets when hashes are weak or plaintext exposure is plausible.
+- Enforce MFA and revoke sessions according to risk.
+- Notify based on obligations and evidence; do not claim all plaintext passwords leaked solely because a backup contained hashes.
 
-### Bước 5 — Khắc phục lâu dài
+### Step 5 — Long-term remediation
 
-- Tách quyền storage/KMS/restore.
-- Sửa encryption, retention, immutability và audit.
-- Dọn bản sao phụ theo chính sách, kiểm tra cả object version/backup mirror.
-- Diễn tập lại restore và incident response.
+- Separate storage/KMS/restore permissions.
+- Fix encryption, retention, immutability, and auditing.
+- Clean up secondary copies per policy, checking object versions and backup mirrors.
+- Re-run restore and incident response drills.
 
-## 20. Các lỗi thường gặp
+## 20. Common mistakes
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Nghĩ password hash không nhạy cảm vì không giải mã được | Backup có thể bị dùng để dò đoán offline | Phân loại như credential nhạy cảm |
-| Chỉ backup digest | Mất salt/cost/algorithm cần verify | Lưu encoded hash và metadata đầy đủ |
-| Chỉ tính SHA-256 của backup rồi để file public | Checksum không mã hóa | Encrypt artifact và phân quyền |
-| Dùng ZIP/base64 thay encryption | Nội dung vẫn đọc được | Dùng encryption được kiểm chứng |
-| Đặt backup key cạnh file | Ai có cả hai giải mã được | Tách KMS/key và storage permissions |
-| Dùng replica thay backup | Xóa/sửa có thể lan truyền | Backup độc lập/immutable/offsite |
-| Backup các bảng ở các thời điểm khác nhau | Hash, version và state lệch nhau | Consistent snapshot/PITR |
-| Bỏ metadata encoding/pepper version | Không verify được record sau restore | Version hóa metadata cần thiết |
-| Tự đổi cost trong backup | Digest không còn khớp | Giữ cost cũ; rehash từ plaintext hợp lệ |
-| Restore rồi mở login ngay | Credential stale hoặc token cũ có thể sống lại | Isolated restore + reconciliation |
-| Tin credential_version trong snapshot là mới nhất | Snapshot có thể rollback chính version | Dùng security authority/log độc lập |
-| Rehash digest cũ thành Argon2id | Hash mới của digest, không phải password | Rehash sau verify hoặc reset |
-| Chia sẻ dump trong ticket/laptop | Tạo bản sao ngoài kiểm soát | Dữ liệu giả hoặc kênh được phê duyệt |
-| Giữ backup vô thời hạn | Mở rộng cửa sổ lộ hash lịch sử | Retention có mục đích và xóa theo policy |
-| Xóa backup mà quên WAL/key | Chuỗi restore không dùng được | Catalog và kiểm tra phụ thuộc |
-| Coi backup job success là DR ready | Có thể thiếu key/log/schema | Restore drill thực tế |
-| Bỏ pepper khi KMS lỗi | Hạ bảo mật âm thầm | Fail closed/quy trình dự phòng phê duyệt |
-| Tuyên bố mọi account bị lộ khi có dump | Kết luận quá mức | Phân loại theo artifact và bằng chứng |
+| Thinking password hashes aren't sensitive because they aren't reversible | Backups can be used for offline guessing | Classify as sensitive credentials |
+| Backing up only the digest | Loses salt/cost/algorithm needed for verification | Store full encoded hash and metadata |
+| Computing backup SHA-256 and leaving the file public | Checksum is not encryption | Encrypt artifacts and enforce access control |
+| Using ZIP/Base64 instead of encryption | Content remains readable | Use verified encryption |
+| Placing the backup key next to the file | Anyone with both can decrypt | Separate KMS/keys and storage permissions |
+| Using replicas instead of backups | Deletions/corrupt updates propagate | Independent/immutable/offsite backups |
+| Backing up tables at different timestamps | Hashes, versions, and state diverge | Consistent snapshots/PITR |
+| Omitting encoding/pepper version metadata | Records fail verification after restore | Version required metadata |
+| Modifying cost inside a backup | Digest no longer matches | Keep old cost; rehash from verified plaintext |
+| Restoring and immediately opening login | Stale credentials or old tokens may resurrect | Isolated restore + reconciliation |
+| Trusting `credential_version` inside a snapshot as current | Snapshots roll back the version too | Use an independent security authority/log |
+| Rehashing old digests into Argon2id | Produces a hash of a digest, not the password | Rehash after verification or reset |
+| Sharing dumps in tickets/laptops | Creates uncontrolled copies | Synthetic data or approved channels |
+| Retaining backups indefinitely | Widens exposure window for historical hashes | Purposeful retention and policy-driven deletion |
+| Deleting backups while forgetting WAL/keys | Restore chain breaks | Catalog and verify dependencies |
+| Treating backup job success as DR readiness | Keys, logs, or schema may be missing | Realistic restore drills |
+| Dropping pepper on KMS outage | Silently downgrades security | Fail closed / approved fallback procedure |
+| Claiming all accounts are compromised when a dump leaks | Overstated conclusion | Classify by artifact and evidence |
 
-## 21. Mười tình huống thực hành
+## 21. Ten practical scenarios
 
-### Tình huống A — Backup chỉ có hash và salt
+### Scenario A — Backup contains only hash and salt
 
-Một nhóm xuất `password_hash` và `salt` nhưng bỏ thuật toán và work factor vì cho rằng mọi tài khoản đều dùng Argon2id hiện hành.
+A team exports `password_hash` and `salt` while omitting algorithm and work factor, assuming all accounts use the current Argon2id policy.
 
-**Phân tích:** Record legacy có thể dùng bcrypt/PBKDF2/scrypt hoặc Argon2id cost cũ. Backup phải giữ định dạng tự mô tả/schema và version; không suy thuật toán theo policy hiện tại.
+**Analysis:** Legacy records may use bcrypt/PBKDF2/scrypt or older Argon2id costs. Backups must preserve self-describing formats/schemas and versions; never infer algorithms from current policy.
 
-### Tình huống B — Checksum bị nhầm là mã hóa
+### Scenario B — Checksum mistaken for encryption
 
-File dump có SHA-256 checksum nhưng object storage cho phép mọi người tải.
+A dump file has a SHA-256 checksum, yet object storage allows public downloads.
 
-**Phân tích:** Người tải có thể đọc password hash và thử ngoại tuyến. Cần mã hóa backup, IAM và audit; checksum chỉ hỗ trợ phát hiện lỗi/thay đổi theo trust model.
+**Analysis:** Downloaders can read password hashes and guess offline. Backup encryption, IAM, and auditing are required; checksums only help detect errors/changes within a trust model.
 
-### Tình huống C — Mã hóa volume nhưng export plaintext
+### Scenario C — Volume encrypted, but plaintext exported
 
-Database disk encryption đang bật, nhưng công cụ dump ghi SQL plaintext vào thư mục tạm rồi upload.
+Database disk encryption is enabled, yet the dump tool writes plaintext SQL to a temp directory before uploading.
 
-**Phân tích:** Encryption-at-rest của source disk không bảo vệ file export nếu file không được mã hóa riêng. Cần bảo vệ temp storage, mã hóa trước khi rời miền tin cậy và dọn artifact.
+**Analysis:** Source disk encryption-at-rest does not protect exported files unless those files are encrypted separately. Protect temp storage, encrypt before leaving the trust boundary, and clean up artifacts.
 
-### Tình huống D — Restore backup trước khi đổi password
+### Scenario D — Restoring a backup taken before a password change
 
-Người dùng đổi password sau sự cố, nhưng DR restore bản cũ. Password cũ hoạt động trở lại.
+A user changed their password after an incident, but DR restores an older backup. The old password works again.
 
-**Phân tích:** Cần freshness/security-event reconciliation hoặc recovery/reset. Checksum backup hợp lệ không chứng minh credential còn hiện hành.
+**Analysis:** Freshness/security-event reconciliation or recovery/reset is needed. A valid backup checksum does not prove credentials are still current.
 
-### Tình huống E — Pepper không có trong DR
+### Scenario E — Pepper missing in DR
 
-Backup record cần pepper key version 5, nhưng KMS key đã bị xóa không theo kế hoạch.
+Restored records require pepper key version 5, but the KMS key was deleted unintentionally.
 
-**Phân tích:** DB restore được nhưng verifier không hoạt động. Key lifecycle/DR phải được kiểm thử cùng credential backup; không đặt raw pepper vào DB backup để né vấn đề.
+**Analysis:** The DB restores, yet the verifier fails. Key lifecycle/DR must be tested alongside credential backups; never embed raw peppers in DB backups to bypass this.
 
-### Tình huống F — WAL thiếu một đoạn
+### Scenario F — Missing WAL segment
 
-Full backup thành công nhưng một segment log bị mất; PITR dừng trước một loạt password reset.
+The full backup succeeded, yet a log segment is missing; PITR stops before a batch of password resets.
 
-**Phân tích:** Restore tới mốc cũ hơn dự kiến và có thể hồi sinh credential. Phải xác định last restorable point, đối soát security events và không mở auth theo mốc không đủ tin cậy.
+**Analysis:** Restoring to an earlier point than planned can resurrect credentials. Identify the last restorable point, reconcile security events, and do not open auth on an untrusted point.
 
-### Tình huống G — Backup cũ có bcrypt 72-byte behavior
+### Scenario G — Legacy backup with bcrypt 72-byte behavior
 
-Sau restore, thư viện mới xử lý password dài khác với thư viện cũ.
+After restore, a newer library handles long passwords differently from the older library.
 
-**Phân tích:** Phải test legacy behavior theo byte, không chỉ theo số ký tự. Nếu không thể xác minh chắc chắn, dùng recovery/reset thay vì âm thầm cắt hoặc prehash.
+**Analysis:** Legacy behavior must be tested by byte length, not just character count. If uncertain, use recovery/reset instead of silently truncating or pre-hashing.
 
-### Tình huống H — Snapshot restore phục hồi MFA disabled
+### Scenario H — Snapshot restore brings back MFA disabled
 
-Account đã bật MFA sau backup nhưng trạng thái cũ ghi disabled.
+An account enabled MFA after the backup, yet the old state shows disabled.
 
-**Phân tích:** Reconcile enrollment và policy mới nhất. Không tự hạ yêu cầu MFA vì snapshot cũ.
+**Analysis:** Reconcile latest enrollment and policy. Never downgrade MFA requirements due to an older snapshot.
 
-### Tình huống I — Staging nhận full production dump
+### Scenario I — Staging receives a full production dump
 
-Nhóm dev copy database thật để test backup restore, rồi chia sẻ file trong workspace rộng.
+A dev team copies the real database to test backup restores and shares the file in a broad workspace.
 
-**Phân tích:** Password hash vẫn có thể bị dò ngoại tuyến. Dùng fixture tổng hợp; nếu buộc dùng dữ liệu thật thì quyền/retention/encryption phải tương đương mức nhạy cảm.
+**Analysis:** Password hashes remain vulnerable to offline cracking. Use synthetic fixtures; if real data is unavoidable, access controls/retention/encryption must match its sensitivity.
 
-### Tình huống J — Backup immutable nhưng không decrypt được
+### Scenario J — Immutable backup cannot be decrypted
 
-Artifact được giữ đúng retention nhưng key KMS đã bị hủy.
+Artifacts are preserved under retention, yet the KMS key was destroyed.
 
-**Phân tích:** Immutability chỉ bảo vệ object khỏi sửa/xóa; không đảm bảo recoverability. Cần key version/recovery và restore drill.
+**Analysis:** Immutability only protects objects from tampering/deletion; it does not guarantee recoverability. Key versioning/recovery and restore drills are essential.
 
-## 22. Bộ kiểm thử nghiệm thu
+## 22. Acceptance test suite
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Backup chứa password hash | Có salt, algorithm, cost, digest và metadata cần thiết |
-| Backup có plaintext password | Bị phát hiện là vi phạm phạm vi |
-| Backup checksum | Phát hiện lỗi byte theo thiết kế; không bị coi là encryption |
-| Manifest bị thay đổi | Signature/MAC/integrity validation phát hiện |
-| Backup object bị đọc không quyền | IAM từ chối |
-| User đọc object nhưng không có decrypt permission | Không giải mã được nếu quyền được tách đúng |
-| Backup truyền qua mạng | TLS/kênh bảo vệ được xác minh |
-| Raw DEK/pepper trong bucket | Không xuất hiện |
-| KMS key rotation | Artifact còn retention có quy trình decrypt hợp lệ |
-| KMS key bị revoke | Restore không tự bypass key policy |
-| Full + incremental chain | Restore đúng thứ tự, phát hiện thiếu phần |
-| PITR/WAL | Phục hồi đúng log position đã công bố |
-| Replica bị xóa nhầm đồng bộ | Backup độc lập còn phục hồi được |
-| Snapshot nhất quán | Hash, credential version và security state khớp transaction point |
-| Argon2id record restore | Verify theo m/t/p/salt đã lưu |
-| bcrypt record restore | Verify theo prefix/cost/salt và legacy byte policy |
-| scrypt record restore | Có N/r/p/dkLen/salt |
-| PBKDF2 record restore | Có PRF/iterations/salt/dkLen |
-| Record thiếu metadata | Không tự đoán cost/algorithm |
-| Record cost bất thường | Bị chặn trước KDF resource allocation |
-| Encoding policy legacy | Verify theo đúng policy record |
-| Pepper key version | Verifier tìm được key version được phép |
-| Restore hash cũ sau password reset | Freshness guard ngăn cấp full auth từ stale credential |
-| Reset token đã dùng | Không thể replay sau restore |
-| MFA đã bật sau snapshot | Không bị tắt do snapshot cũ |
-| Session đã revoke | Không được downstream chấp nhận trái policy |
-| Account đã xóa/disable | Không tự kích hoạt lại |
-| Restore không có security ledger | Restricted/recovery mode theo policy |
-| Restore drill trong isolated environment | Không dùng plaintext người dùng thật |
-| Legacy rehash sau login hợp lệ | Tạo hash mới với salt mới và CAS |
-| Rehash từ digest cũ | Không được xem là migration chuẩn |
-| Backup retention expiry | Xóa/version expiry đúng policy, không phá chuỗi còn cần |
-| Restore manifest sai schema | Dừng trước khi mở auth |
-| Backup job success nhưng key thiếu | Dashboard không báo DR-ready |
-| Restore drill đo RTO/RPO | Ghi kết quả và điều kiện security freshness |
-| Incident backup leak | Có containment, scope, key/token rotation và đánh giá password reset |
+| Backup containing password hashes | Includes salt, algorithm, cost, digest, and required metadata |
+| Backup containing plaintext passwords | Flagged as a scope violation |
+| Backup checksum | Detects byte errors as designed; not treated as encryption |
+| Tampered manifest | Detected by signature/MAC/integrity validation |
+| Unauthorized backup object read | Denied by IAM |
+| User with object read but no decrypt permission | Cannot decrypt when permissions are properly separated |
+| Backup transferred over network | TLS/protected channel verified |
+| Raw DEK/pepper in bucket | Absent |
+| KMS key rotation | Artifacts under retention have a valid decrypt path |
+| Revoked KMS key | Restore does not bypass key policy |
+| Full + incremental chain | Restores in order; missing parts detected |
+| PITR/WAL | Recovers to the declared log position |
+| Synchronous replica accidentally deleted | Independent backup still recovers |
+| Consistent snapshot | Hash, credential version, and security state match transaction point |
+| Argon2id record restore | Verifies under stored m/t/p/salt |
+| bcrypt record restore | Verifies under stored prefix/cost/salt and legacy byte policy |
+| scrypt record restore | Includes N/r/p/dkLen/salt |
+| PBKDF2 record restore | Includes PRF/iterations/salt/dkLen |
+| Record missing metadata | Cost/algorithm not guessed |
+| Anomalous record cost | Blocked before KDF resource allocation |
+| Legacy encoding policy | Verifies under the exact record policy |
+| Pepper key version | Verifier resolves permitted key version |
+| Old hash restored after password reset | Freshness guard blocks full auth from stale credential |
+| Consumed reset token | Cannot be replayed after restore |
+| MFA enabled after snapshot | Not disabled by old snapshot |
+| Revoked session | Not accepted downstream against policy |
+| Deleted/disabled account | Does not reactivate automatically |
+| Restore without security ledger | Restricted/recovery mode per policy |
+| Restore drill in isolated environment | No real user plaintext used |
+| Legacy rehash after valid login | Creates new hash with fresh salt and CAS |
+| Rehash from old digest | Rejected as a standard migration |
+| Backup retention expiry | Deletes/expires versions per policy without breaking active chains |
+| Restore manifest schema mismatch | Halts before opening auth |
+| Backup job success with missing key | Dashboard does not report DR-ready |
+| Restore drill measuring RTO/RPO | Records timings and security freshness conditions |
+| Backup leak incident | Executes containment, scope, key/token rotation, and password reset evaluation |
 
-Kiểm thử phải sử dụng **tài khoản và mật khẩu giả**. Không lấy password hash production đưa vào test report, ticket hoặc analytics. Test restore thành công trên một phiên bản database không chứng minh các phiên bản KDF/library khác vẫn tương thích; cần kiểm tra khi nâng cấp schema/runtime.
+Tests must use **synthetic accounts and passwords**. Never include production password hashes in test reports, tickets, or analytics. A successful restore test on one database version does not prove other KDF/library versions remain compatible; re-verify during schema/runtime upgrades.
 
-## 23. Checklist vận hành backup hash
+## 23. Hash backup operational checklist
 
-- [ ] Password hash được phân loại là dữ liệu credential nhạy cảm.
-- [ ] Không lưu hoặc backup plaintext password.
-- [ ] Backup giữ đủ algorithm, format/version, salt, cost, digest và encoding policy.
-- [ ] Pepper raw value và backup encryption key được tách khỏi database backup.
-- [ ] Đã xác định mọi artifact có thể chứa credential: logical dump, physical snapshot, WAL/binlog, incremental, export và volume.
-- [ ] Có consistent snapshot/PITR point để hash và metadata không lệch transaction.
-- [ ] Backup được mã hóa at rest và in transit.
-- [ ] Integrity manifest được xác thực; checksum không bị nhầm là mã hóa hoặc chữ ký.
-- [ ] KMS/key version và quyền decrypt được quản lý riêng, có quy trình DR.
-- [ ] IAM tách backup, storage, decrypt, restore và audit.
-- [ ] Có immutable/offsite/failure-domain separation theo threat model.
-- [ ] Retention có mục đích, thời hạn và quy trình xử lý bản sao lịch sử.
-- [ ] Không để backup production trong CI artifact, ticket, chat hoặc workstation thiếu bảo vệ.
-- [ ] Có catalog ghi backup ID, source, schema, log position, encryption key version và retention.
-- [ ] Đã diễn tập restore cả full/incremental/PITR chain và xác minh RTO/RPO.
-- [ ] Restore bắt đầu trong môi trường cách ly, không mở auth ngay.
-- [ ] Verifier tương thích với mọi thuật toán/cost trong backup và có bounds.
-- [ ] Không sửa cost hoặc rehash digest cũ trong lúc restore.
-- [ ] Credential freshness, reset token, MFA, session revocation và account deletion được đối soát.
-- [ ] Có nguồn security state không bị rollback cùng snapshot, hoặc restricted recovery khi thiếu bằng chứng.
-- [ ] Backup/key loss được xem là lỗi recoverability và có runbook riêng.
-- [ ] Backup leak có playbook phân biệt ciphertext, plaintext hash, pepper và token bị lộ.
-- [ ] Metrics/audit không chứa password, raw token, pepper hoặc encoded hash không cần thiết.
-- [ ] Restore drill dùng dữ liệu tổng hợp, kiểm tra sau thay đổi KDF/schema/KMS.
+- [ ] Password hashes are classified as sensitive credential data.
+- [ ] Plaintext passwords are never stored or backed up.
+- [ ] Backups preserve full algorithm, format/version, salt, cost, digest, and encoding policy.
+- [ ] Raw pepper values and backup encryption keys are separated from database backups.
+- [ ] All artifacts that may hold credentials are identified: logical dumps, physical snapshots, WAL/binlog, incrementals, exports, and volumes.
+- [ ] Consistent snapshot/PITR points ensure hashes and metadata stay transactionally aligned.
+- [ ] Backups are encrypted at rest and in transit.
+- [ ] Integrity manifests are authenticated; checksums are not mistaken for encryption or signatures.
+- [ ] KMS/key versions and decrypt permissions are managed separately with a DR plan.
+- [ ] IAM separates backup, storage, decrypt, restore, and audit roles.
+- [ ] Immutable/offsite/failure-domain separation aligns with the threat model.
+- [ ] Retention has clear purpose, duration, and historical copy handling.
+- [ ] Production backups are never placed in CI artifacts, tickets, chat, or unprotected workstations.
+- [ ] Catalog records backup ID, source, schema, log position, encryption key version, and retention.
+- [ ] Full/incremental/PITR restore chains are drilled and RTO/RPO verified.
+- [ ] Restores start in an isolated environment without opening auth immediately.
+- [ ] Verifiers support all algorithms/costs in backups with resource bounds.
+- [ ] Costs are not altered and old digests are not rehashed during restore.
+- [ ] Credential freshness, reset tokens, MFA, session revocations, and account deletions are reconciled.
+- [ ] An independent security state source exists that cannot roll back with snapshots, or restricted recovery applies when evidence is missing.
+- [ ] Backup/key loss is treated as a recoverability failure with its own runbook.
+- [ ] Backup leak playbooks distinguish exposed ciphertext, plaintext hashes, peppers, and tokens.
+- [ ] Metrics/audits exclude passwords, raw tokens, peppers, and unnecessary encoded hashes.
+- [ ] Restore drills use synthetic data and re-run after KDF/schema/KMS changes.
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Backup hash** là một phần thiết yếu của khả năng phục hồi dịch vụ xác thực, nhưng bản sao password hash cũng là mục tiêu có giá trị cho tấn công dò đoán ngoại tuyến. Backup cần giữ **đúng encoded hash và metadata** để verifier tái tạo phép tính; không lưu plaintext password, không nhầm checksum với mã hóa và không đặt pepper/backup key cạnh artifact. Các lớp **password KDF mạnh, backup encryption, IAM, key management, immutable retention và audit** bổ sung nhau để giảm rủi ro.
+**Hash backups** are essential to authentication service resilience, yet copies of password hashes are also prime targets for offline guessing attacks. Backups must retain **exact encoded hashes and metadata** so verifiers can reproduce computations; never store plaintext passwords, never confuse checksums with encryption, and never store peppers/backup keys next to artifacts. Layers of **strong password KDFs, backup encryption, IAM, key management, immutable retention, and auditing** complement each other to reduce risk.
 
-Khi restore, phải kiểm tra **integrity, schema, KDF compatibility và trạng thái bảo mật mới nhất** trước khi mở đăng nhập. Một snapshot cũ có thể khôi phục hash đúng về mặt toán học nhưng sai về mặt quyền truy cập vì password đã đổi, reset token đã dùng, MFA đã bật hoặc session đã bị thu hồi sau mốc backup. Credential version nằm trong cùng snapshot không tự chứng minh tính mới; cần log/security authority được bảo toàn hoặc recovery hạn chế khi thiếu bằng chứng.
+During restore, you must verify **integrity, schema, KDF compatibility, and latest security state** before opening login. An old snapshot can restore mathematically valid hashes that are wrong from an access-control standpoint because passwords changed, reset tokens were consumed, MFA was enabled, or sessions were revoked after the backup point. A credential version stored in the same snapshot does not prove freshness on its own; preserved logs/security authorities or restricted recovery when evidence is missing are essential.
 
-**Kết luận:** Hãy sao lưu password hash như **dữ liệu xác thực nhạy cảm**, mã hóa và phân quyền backup, giữ đầy đủ salt/cost/metadata, quản lý pepper và khóa độc lập, kiểm thử restore thường xuyên. **Chỉ mở xác thực sau khi đã xác minh artifact và đối soát trạng thái credential**, để việc khôi phục dữ liệu không vô tình khôi phục cả mật khẩu hoặc quyền truy cập đã bị thu hồi.
+**Bottom line:** back up password hashes as **sensitive authentication data**, encrypt and access-control backups, preserve full salt/cost/metadata, manage peppers and keys independently, and test restores regularly. **Open authentication only after verifying artifacts and reconciling credential state**, so data recovery never inadvertently restores revoked passwords or access.

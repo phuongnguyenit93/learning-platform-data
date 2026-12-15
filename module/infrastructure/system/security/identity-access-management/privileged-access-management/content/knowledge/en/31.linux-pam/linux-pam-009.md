@@ -1,188 +1,188 @@
-# Phát hiện leo thang đặc quyền trên Linux
+# Privilege escalation detection on Linux
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Phát hiện leo thang đặc quyền (*privilege escalation detection*) là nhận biết một tiến trình hoặc danh tính đang cố đạt được, đã đạt được, hoặc đã sử dụng quyền cao hơn phạm vi được cho phép. Trong hệ thống quản lý truy cập đặc quyền (*Privileged Access Management — PAM*), việc thấy một lệnh chạy bằng `root` mới chỉ là tín hiệu kỹ thuật. Kết luận cần thêm ngữ cảnh: ai khởi tạo, qua phiên nào, được duyệt làm gì, trên máy nào, trong khoảng thời gian nào và bằng cơ chế nào.
+Privilege escalation detection means identifying when a process or identity is attempting to gain, has gained, or has used privileges beyond its authorized scope. In a Privileged Access Management (PAM) system, seeing a command executed as `root` is merely a technical signal. Drawing conclusions requires context: who initiated it, through which session, what they were approved to do, on which machine, during which timeframe, and via which mechanism.
 
-Ví dụ, kỹ sư trực ca dùng `sudo` để khởi động lại một dịch vụ trong cửa sổ được duyệt có thể hoàn toàn hợp lệ. Cùng người đó mở shell `root` trên máy ngoài phạm vi phê duyệt là trường hợp khác, dù cả hai đều có `euid=0`.
+For example, an on-call engineer using `sudo` to restart a service within an approved window may be completely legitimate. The same person opening a `root` shell on an out-of-scope host is another matter entirely, even though both show `euid=0`.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt yêu cầu nâng quyền, nâng quyền thành công và sử dụng quyền ngoài phạm vi.
-- Chọn nguồn dữ liệu để nối danh tính người dùng với tiến trình đặc quyền.
-- Thiết kế phát hiện cho `sudo`, `su`, thay đổi chính sách, SUID/SGID và Linux capabilities.
-- Đánh giá cảnh báo dựa trên phê duyệt JIT/JEA, phạm vi tài sản và thời gian thực thi.
-- Xác minh độ phủ, xử lý ngoại lệ và giữ bằng chứng phục vụ điều tra.
+- Distinguish privilege elevation attempts, successful elevation, and out-of-scope privilege usage.
+- Select data sources to link user identities to privileged processes.
+- Design detections for `sudo`, `su`, policy modifications, SUID/SGID, and Linux capabilities.
+- Evaluate alerts against JIT/JEA approvals, asset scope, and execution time.
+- Verify coverage, manage exceptions, and preserve investigative evidence.
 
-Trong bài này, PAM là hệ thống quản lý truy cập đặc quyền của module. **Linux-PAM**, thư viện xác thực dùng các module cấu hình ở những vị trí như `/etc/pam.d/`, là khái niệm khác. Nhật ký Linux-PAM có thể đóng góp dữ liệu xác thực, nhưng không tự đại diện cho toàn bộ hoạt động đặc quyền trên Linux.
+In this lesson, PAM refers to the module's privileged access management system. **Linux-PAM**, the authentication framework using modules configured in places like `/etc/pam.d/`, is a separate concept. Linux-PAM logs can contribute authentication data, but do not represent all privileged activity on Linux.
 
-## 2. Quyền nào đang được nâng lên?
+## 2. Which privileges are being escalated?
 
-### 2.1. Danh tính người dùng và danh tính tiến trình
+### 2.1. User identity vs. process identity
 
-Một người đăng nhập bằng tài khoản cá nhân rồi chạy `sudo` có thể tạo ra tiến trình mang danh tính thực thi khác tài khoản đăng nhập ban đầu. Các trường sau giúp phân biệt hai việc này:
+Someone logging in with a personal account and running `sudo` can spawn processes carrying an execution identity different from the initial login account. The following fields help separate the two:
 
-| Thuộc tính | Ý nghĩa trong điều tra | Giới hạn cần nhớ |
-| --- | --- | --- |
-| UID thực, thường biểu diễn bằng `uid` | Một phần danh tính của tiến trình tại thời điểm ghi nhận | Không luôn đại diện cho người ban đầu đăng nhập |
-| EUID, thường biểu diễn bằng `euid` | Danh tính hiệu lực dùng trong nhiều kiểm tra quyền | `euid=0` không tự chứng minh có tấn công |
-| Audit login UID, thường biểu diễn bằng `auid` | Dấu vết danh tính đăng nhập ban đầu nếu đã được thiết lập | Có thể chưa được đặt; không thay bằng UID hiện tại để đoán người dùng |
-| Audit session, thường biểu diễn bằng `ses` | Nhóm hoạt động thuộc phiên audit | Không mặc định bằng mã phiên của sản phẩm PAM |
-| PID, PPID và thời điểm khởi tạo | Liên kết tiến trình với cha và cây thực thi | PID có thể được tái sử dụng |
-| Groups và supplementary groups | Các quyền được cấp qua nhóm | Thành viên nhóm tại thời điểm điều tra có thể khác thời điểm sự kiện |
-| Capabilities | Những năng lực đặc quyền cụ thể của tiến trình hoặc file | Tiến trình không phải `root` vẫn có thể rất mạnh |
+| Attribute | Meaning in investigations | Limitations to remember |
+|---|---|---|
+| Real UID, often shown as `uid` | Part of process identity at capture time | Does not always represent the person who originally logged in |
+| EUID, often shown as `euid` | Effective identity used in many permission checks | `euid=0` does not by itself prove an attack |
+| Audit login UID, often shown as `auid` | Trace of original login identity if set | May be unset; do not substitute current UID to guess the user |
+| Audit session, often shown as `ses` | Groups activity belonging to an audit session | Does not default to the PAM product's session ID |
+| PID, PPID, and start time | Links process to parent and execution tree | PIDs can be reused |
+| Groups and supplementary groups | Privileges granted via groups | Group membership at investigation time may differ from event time |
+| Capabilities | Specific privileged capabilities of a process or file | Non-`root` processes can still be very powerful |
 
-Tên trường và mức dữ liệu thực tế phụ thuộc nguồn thu thập. Khi chuẩn hóa, giữ lại bản ghi gốc và ý nghĩa ban đầu của trường; không nhập chung `auid`, `uid` và `euid` thành một trường `user` duy nhất.
+Actual field names and granularity depend on collection sources. During normalization, retain raw records and original field semantics; never merge `auid`, `uid`, and `euid` into a single `user` field.
 
-Ví dụ một sự kiện có `auid=1007`, `euid=0` có thể gợi ý hoạt động đặc quyền xuất phát từ phiên của người dùng số 1007. Đó là đầu mối để tra cứu, chưa phải chứng minh rằng người sở hữu tài khoản đã trực tiếp gõ lệnh: tài khoản, phiên hoặc tiến trình của họ có thể đã bị chiếm quyền.
+For instance, an event with `auid=1007` and `euid=0` suggests privileged activity originating from user 1007's session. That is an investigative lead, not proof that the account owner typed the command: their account, session, or process might have been hijacked.
 
-### 2.2. Quyền cao không chỉ là UID 0
+### 2.2. High privilege is more than UID 0
 
-Một mô hình chỉ kiểm tra `euid=0` sẽ bỏ sót nhiều trường hợp:
+A model checking only `euid=0` misses many cases:
 
-- Tài khoản được thêm vào nhóm có quyền quản trị hoặc kiểm soát một dịch vụ nhạy cảm.
-- File được cấp capability cho phép thao tác đặc quyền dù tiến trình có UID khác 0.
-- Người dùng sửa được unit hoặc executable mà một dịch vụ đặc quyền sẽ chạy.
-- Tiến trình kiểm soát được giao diện quản trị container hoặc tài nguyên tương đương.
-- Quyền truy cập secret đặc quyền bị mở rộng mà chưa có tiến trình `root` mới.
+- Accounts added to groups holding administrative rights or controlling sensitive services.
+- Files granted capabilities enabling privileged operations despite non-zero process UIDs.
+- Users able to edit units or executables that a privileged service runs.
+- Processes controlling container management interfaces or equivalent resources.
+- Expanded access to privileged secrets without spawning a new `root` process.
 
-Ngược lại, UID 0 bên trong user namespace không mặc định tương đương UID 0 của host. Phải đọc ngữ cảnh namespace, ánh xạ UID, quyền được cấp và tài nguyên host thực sự có thể truy cập. Cảnh báo cần nói rõ ranh giới nào đang bị vượt qua.
+Conversely, UID 0 inside a user namespace does not default to host UID 0. Inspect namespace context, UID mappings, granted rights, and accessible host resources. Alerts should state explicitly which boundary is being crossed.
 
-### 2.3. Ba trạng thái cần báo riêng
+### 2.3. Three states to report separately
 
-| Trạng thái | Ví dụ bằng chứng | Cách diễn đạt cảnh báo |
-| --- | --- | --- |
-| Cố nâng quyền | `sudo` từ chối yêu cầu của người dùng | Có yêu cầu nâng quyền bị từ chối |
-| Đạt quyền | Tiến trình thực thi thành công với EUID 0, có chuỗi nguồn gốc phù hợp | Đã quan sát thực thi với quyền `root` |
-| Dùng quyền trái phép | Tiến trình đặc quyền nằm ngoài tài sản, lệnh hoặc thời hạn được duyệt | Hoạt động đặc quyền vi phạm phạm vi phê duyệt |
+| State | Example evidence | Alert phrasing |
+|---|---|---|
+| Attempted elevation | `sudo` denies user's request | Denied privilege elevation request observed |
+| Privilege obtained | Process executes successfully with EUID 0 with valid origin chain | Execution with `root` privilege observed |
+| Unauthorized privilege use | Privileged process falls outside approved assets, commands, or timeframe | Privileged activity violating approval scope |
 
-Không đổi một lần xác thực thất bại thành kết luận “đã leo thang thành công”. Cũng không coi việc không thấy log từ chối là bằng chứng mọi hoạt động đều được duyệt.
+Never turn an authentication failure into a conclusion of "successful escalation." Equally, never treat the absence of denial logs as proof all activity was approved.
 
-## 3. Mô hình phát hiện: nối quyền kỹ thuật với quyền được duyệt
+## 3. Detection model: linking technical privilege to approved rights
 
-Một hoạt động đặc quyền hợp lệ thường phải đáp ứng đồng thời các điều kiện:
+Legitimate privileged activity generally satisfies all of these conditions simultaneously:
 
-1. Có danh tính khởi tạo đủ tin cậy.
-2. Đúng tài sản hoặc nhóm tài sản được phép.
-3. Đúng hành động, vai trò hoặc tập lệnh được phê duyệt.
-4. Nằm trong thời gian được cấp quyền.
-5. Đi qua kênh bắt buộc nếu chính sách yêu cầu broker hoặc session proxy.
-6. Có bằng chứng thực thi và khả năng truy vết tương ứng.
+1. A sufficiently trusted initiating identity.
+2. Permitted target asset or asset group.
+3. Approved action, role, or command set.
+4. Within the authorized time window.
+5. Passing through mandatory channels if policy requires a broker or session proxy.
+6. Corresponding execution evidence and traceability.
 
-JIT giới hạn **thời điểm và thời lượng** có quyền; JEA giới hạn **những việc có thể làm**. Một phiên còn hạn JIT vẫn có thể vi phạm JEA nếu mở shell toàn quyền trong khi chỉ được chạy một lệnh cụ thể.
+JIT limits **when and how long** privilege exists; JEA limits **what can be done**. A session still within its JIT window can still violate JEA if it opens a full shell when only one specific command was permitted.
 
 ```mermaid
 flowchart LR
-    A[Đăng nhập và danh tính] --> D[Chuẩn hóa và liên kết]
-    B[Audit tiến trình và thay đổi quyền] --> D
-    C[Phiên PAM và phê duyệt JIT/JEA] --> D
-    D --> E[Đối chiếu phạm vi và chuỗi sự kiện]
-    E --> F[Cảnh báo kèm mức chắc chắn]
-    F --> G[Xác minh, ứng phó và giữ bằng chứng]
+    A[Logins and identities] --> D[Normalize and correlate]
+    B[Process audit and privilege changes] --> D
+    C[PAM sessions and JIT/JEA approvals] --> D
+    D --> E[Evaluate scope and event chains]
+    E --> F[Alert with confidence level]
+    F --> G[Verify, respond, and preserve evidence]
 ```
 
-Cần phân biệt “không có phê duyệt” với “chưa lấy được dữ liệu phê duyệt”. Nếu API PAM hoặc luồng đồng bộ phê duyệt đang lỗi, hệ thống phải ghi nhận trạng thái chưa xác định. Với tài sản quan trọng, có thể tăng ưu tiên điều tra, nhưng không âm thầm gán `approved=true` để giảm cảnh báo.
+Distinguish "no approval exists" from "approval data unavailable." If the PAM API or approval sync pipeline fails, record an unknown state. For critical assets, you may raise triage priority, but never silently default `approved=true` to suppress alerts.
 
-## 4. Thu thập dữ liệu nào?
+## 4. Which data should be collected?
 
-### 4.1. Nguồn xác thực và nâng quyền
+### 4.1. Authentication and elevation sources
 
-Thu thập các bản ghi đăng nhập, `sudo`, `su`, SSH và thay đổi phiên. Tùy bản phân phối và cấu hình, dữ liệu có thể đi qua journal, syslog hoặc file log xác thực. Không hardcode một đường dẫn như `/var/log/auth.log` cho mọi máy Linux; có môi trường dùng `/var/log/secure`, có môi trường chủ yếu truy vấn journal.
+Collect login, `sudo`, `su`, SSH, and session-change records. Depending on distribution and configuration, data may flow through journal, syslog, or auth log files. Never hardcode one path like `/var/log/auth.log` across all Linux hosts; some use `/var/log/secure`, others rely primarily on the journal.
 
-Từ log `sudo`, các thuộc tính hữu ích có thể gồm người yêu cầu, tài khoản đích, terminal, thư mục làm việc, lệnh và kết quả. Không mặc định mọi cài đặt đều ghi đủ thuộc tính hoặc có I/O logging. Nếu dùng sudo I/O log, cần cấu hình riêng, kiểm tra quyền truy cập và chính sách lưu giữ vì dữ liệu đầu vào/đầu ra có thể chứa thông tin nhạy cảm.
+From `sudo` logs, useful attributes include requester, target account, terminal, working directory, command, and outcome. Never assume every installation logs all attributes or has I/O logging. If using sudo I/O logs, configure them explicitly and govern access and retention because input/output streams may contain sensitive data.
 
-Một sự kiện `sudo` cho biết lời gọi qua `sudo`; nó không bao phủ mọi cách đạt quyền. Nâng quyền qua lỗ hổng, capability, file SUID hoặc dịch vụ bị cấu hình sai có thể không tạo bản ghi `sudo` tương ứng.
+A `sudo` event shows an invocation via `sudo`; it does not cover every path to privilege. Escalation via exploits, capabilities, SUID files, or misconfigured services may leave no corresponding `sudo` record.
 
-### 4.2. Linux Audit và dữ liệu tiến trình
+### 4.2. Linux Audit and process data
 
-Linux Audit có thể cung cấp bản ghi syscall, thực thi chương trình, danh tính, đường dẫn và thay đổi đối tượng theo rule đã cấu hình. Một sự kiện audit thường gồm nhiều bản ghi có cùng định danh sự kiện, chẳng hạn `SYSCALL`, `EXECVE`, `CWD` và `PATH`; không phải sự kiện nào cũng có đủ các loại này.
+Linux Audit supplies syscall, program execution, identity, path, and object-change records per configured rules. An audit event commonly comprises multiple records sharing an event ID, such as `SYSCALL`, `EXECVE`, `CWD`, and `PATH`; not every event contains all of these types.
 
-Khi phân tích, nhóm các bản ghi theo định danh sự kiện audit cùng định danh host. Không ghép một dòng `EXECVE` với dòng `SYSCALL` gần nhất chỉ vì chúng xuất hiện liền nhau: sự kiện từ nhiều tiến trình có thể xen kẽ.
+During analysis, group records by audit event ID together with host identity. Never pair an `EXECVE` line with the nearest `SYSCALL` line just because they are adjacent: events from concurrent processes interleave.
 
-Agent bảo mật hoặc cảm biến eBPF có thể bổ sung cây tiến trình, thay đổi credential và ngữ cảnh container. Mức độ phủ phụ thuộc cảm biến, kernel, điểm thu thập và cấu hình. Ghi rõ những gì đã được quan sát thay vì mặc định một nhãn sản phẩm tương đương với độ phủ hoàn chỉnh.
+Security agents or eBPF sensors can supplement process trees, credential changes, and container context. Coverage depends on sensors, kernels, collection hooks, and configuration. Document what is actually observed rather than assuming a product label equates to complete coverage.
 
-### 4.3. Thay đổi cấu hình và đối tượng đặc quyền
+### 4.3. Configuration changes and privileged objects
 
-Những đối tượng nên được đưa vào kế hoạch theo dõi gồm:
+Objects to include in monitoring plans:
 
-- Chính sách `sudo`, các file được include và quyền sở hữu của chúng.
-- Cơ sở dữ liệu tài khoản/nhóm cục bộ, nếu đó là nguồn quản lý danh tính đang dùng.
-- Cấu hình Linux-PAM, SSH và cơ chế cho phép đăng nhập đặc quyền.
-- Unit, timer, job định kỳ, executable và thư mục cấu hình có thể dẫn tới thực thi đặc quyền.
-- File có SUID/SGID, extended attributes chứa file capabilities và quyền ghi của thư mục cha.
-- Cấu hình audit, trạng thái agent và đường truyền log.
+- `sudo` policies, included files, and their ownership.
+- Local account/group databases, if used as an identity source.
+- Linux-PAM, SSH configurations, and privileged login mechanisms.
+- Units, timers, scheduled jobs, executables, and config directories leading to privileged execution.
+- SUID/SGID files, extended attributes holding file capabilities, and parent directory write permissions.
+- Audit configurations, agent health, and log forwarding paths.
 
-Tổ chức dùng LDAP, AD hoặc dịch vụ danh tính khác cần thêm log từ nguồn danh tính đó. Chỉ theo dõi `/etc/group` sẽ không bao phủ thay đổi nhóm quản trị được quản lý từ xa.
+Organizations using LDAP, AD, or other identity services need logs from those sources too. Watching only `/etc/group` misses remotely managed administrative group changes.
 
-### 4.4. Ngữ cảnh từ PAM
+### 4.4. Context from PAM
 
-Tối thiểu, nên liên kết được:
+At a minimum, correlate:
 
-| Dữ liệu PAM | Mục đích sử dụng |
-| --- | --- |
-| Mã phiên, tài khoản cá nhân, tài khoản đích | Nối hoạt động Linux với yêu cầu truy cập |
-| Ticket hoặc mã phê duyệt | Xác minh lý do và người phê duyệt |
-| Tài sản và phạm vi hành động | Đánh giá đúng host, đúng việc |
-| Thời điểm bắt đầu, hết hạn, thu hồi | Phát hiện dùng quyền ngoài cửa sổ |
-| Kênh kết nối và thiết bị nguồn | Phân biệt đường truy cập hợp lệ và đường vòng |
-| Tham chiếu recording hoặc command log | Bổ sung bằng chứng điều tra |
-| Sự kiện break-glass | Áp dụng quy trình khẩn cấp và hậu kiểm tương ứng |
+| PAM data | Intended use |
+|---|---|
+| Session ID, personal account, target account | Connect Linux activity to access requests |
+| Ticket or approval ID | Verify justification and approver |
+| Assets and action scope | Assess right host, right task |
+| Start, expiration, revocation timestamps | Detect out-of-window privilege use |
+| Connection channel and source device | Separate valid paths from bypasses |
+| Recording or command log reference | Supplement investigative evidence |
+| Break-glass events | Trigger emergency workflows and post-event reviews |
 
-Mã phiên PAM và audit session có thể không có ánh xạ trực tiếp. Khi phải tương quan bằng thời gian, host, tài khoản và terminal, ghi lại phương pháp cùng mức chắc chắn. NAT, tài khoản dùng chung hoặc nhiều phiên đồng thời làm liên kết này kém tin cậy hơn.
+PAM session IDs and audit sessions may lack a direct 1:1 mapping. When correlating via time, host, account, and terminal, record the method and confidence level. NAT, shared accounts, or concurrent sessions reduce link reliability.
 
-## 5. Ví dụ cấu hình quan sát trong phòng lab
+## 5. Lab observation configuration examples
 
-Các lệnh dưới đây là ví dụ cho một máy lab có Linux Audit và `sudo`. Đây là nội dung hướng dẫn, không phải yêu cầu áp dụng trực tiếp lên máy production. Cấu hình thực tế cần phù hợp kiến trúc, bản phân phối và tập rule audit sẵn có.
+The commands below illustrate setup on a lab host with Linux Audit and `sudo`. They are instructional examples, not directives to apply directly to production hosts. Real configurations must match architecture, distribution, and existing audit rulesets.
 
-### 5.1. Quan sát chương trình được thực thi bằng quyền root
+### 5.1. Observing programs executed with root privilege
 
-Ví dụ rule cho syscall ABI 64-bit:
+Example rule for 64-bit syscall ABI:
 
 ```text
 -a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=4294967295 -k pam_root_exec
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `always,exit`: ghi nhận syscall phù hợp khi syscall kết thúc.
-- `arch=b64`: áp dụng cho ABI 64-bit được hỗ trợ trên host đó.
-- `execve`: quan sát thực thi chương trình qua syscall này.
-- `euid=0`: lọc theo danh tính hiệu lực `root` tại điểm đánh giá sự kiện.
-- `auid>=1000`: giả định tài khoản người dùng trong lab bắt đầu từ UID 1000.
-- `auid!=4294967295`: loại giá trị login UID chưa được đặt trong cách biểu diễn số thường dùng của audit.
-- `pam_root_exec`: khóa tìm kiếm cho các sự kiện khớp rule.
+- `always,exit`: record matching syscalls upon exit.
+- `arch=b64`: applies to the 64-bit ABI supported on that host.
+- `execve`: observe program executions through this syscall.
+- `euid=0`: filter for effective identity `root` at event evaluation.
+- `auid>=1000`: assumes lab user accounts start at UID 1000.
+- `auid!=4294967295`: excludes unset login UIDs in audit's standard numeric representation.
+- `pam_root_exec`: search key for events matching the rule.
 
-**Đây là một nguồn tín hiệu về root execution, không phải rule chứng minh chuyển quyền.** Nó có thể ghi nhiều chương trình chạy sau khi người dùng đã nâng quyền từ trước. Cần nối dữ liệu credential, cây tiến trình và sự kiện xác thực để xác định thời điểm, cơ chế nâng quyền.
+**This is a root execution signal source, not a rule proving privilege transition.** It can capture many commands run after a user already elevated earlier. Combine credential data, process trees, and auth events to identify when and how elevation occurred.
 
-Những giới hạn phải ghi trong hồ sơ độ phủ:
+Limitations to document in coverage records:
 
-1. Ngưỡng UID 1000 là giả định của lab, không phải quy tắc cho mọi Linux hoặc mọi doanh nghiệp.
-2. Phiên đăng nhập trực tiếp bằng `root`, tài khoản UID thấp và tiến trình có `auid` chưa đặt có thể bị loại.
-3. Tài khoản dịch vụ khởi động không qua phiên người dùng thường cần rule và ngữ cảnh riêng.
-4. `execveat`, ABI khác và cơ chế đổi credential trong một tiến trình đang chạy không được bao phủ đầy đủ bởi rule duy nhất này.
-5. Tiến trình có capability mạnh nhưng EUID khác 0 không khớp bộ lọc này.
-6. Một hành động đặc quyền có thể xảy ra mà không tạo lần thực thi chương trình mới.
+1. The UID 1000 threshold is a lab assumption, not a rule for all Linux systems or enterprises.
+2. Direct `root` logins, low-UID accounts, and processes with unset `auid` may be excluded.
+3. Service accounts starting outside user sessions generally need dedicated rules and context.
+4. `execveat`, alternate ABIs, and in-process credential changes are not fully covered by this single rule.
+5. Processes with powerful capabilities but non-zero EUID do not match this filter.
+6. Privileged actions can happen without spawning a new program execution.
 
-Nếu môi trường hỗ trợ syscall hoặc ABI bổ sung, đánh giá thêm rule tương ứng sau khi kiểm tra khả năng hỗ trợ và lượng sự kiện. Không sao chép hàng loạt rule cho kiến trúc không tồn tại trên máy.
+If the environment supports extra syscalls or ABIs, evaluate adding corresponding rules after testing support and event volume. Never deploy rules blindly for architectures absent from the host.
 
-### 5.2. Quan sát thay đổi chính sách sudo
+### 5.2. Observing sudo policy modifications
 
-Ví dụ watch cho các đường dẫn tồn tại trong lab:
+Example watches for existing lab paths:
 
 ```text
 -w /etc/sudoers -p wa -k pam_sudo_policy
 -w /etc/sudoers.d/ -p wa -k pam_sudo_policy
 ```
 
-Trong ví dụ này, `w` theo dõi thao tác ghi và `a` theo dõi thay đổi thuộc tính. Cú pháp watch là một cách minh họa dễ đọc; môi trường chuẩn hóa rule syscall có thể dùng dạng tương đương sau khi kiểm tra trên host đích.
+Here `w` monitors writes and `a` monitors attribute changes. Watch syntax is a readable illustration; environments standardizing on syscall rules may use equivalent forms tested on the target host.
 
-Kiểm tra thêm các đường dẫn include thực tế và trường hợp chỉnh sửa bằng cách thay file. Việc có một watch không chứng minh đã bao phủ mọi file chính sách, mọi mount hoặc mọi cơ chế triển khai. Đối chiếu với công cụ quản lý cấu hình và kiểm tra tính toàn vẹn để phát hiện sai lệch tồn tại lâu dài.
+Check additional actual include paths and file-replacement edits. Having a watch does not prove coverage of every policy file, mount, or deployment mechanism. Cross-check with configuration management and integrity checks to catch long-lived drift.
 
-Không dùng thao tác xóa toàn bộ rule audit để chuẩn bị ví dụ. Cách nạp và lưu bền rule phải đi qua cơ chế quản lý audit hiện hành của môi trường. Nếu policy audit đang khóa thay đổi rule, làm theo quy trình bảo trì đã được thiết lập.
+Never clear all audit rules to prepare examples. Loading and persisting rules must go through the environment's active audit management mechanism. If audit policy locks rule changes, follow established maintenance procedures.
 
-### 5.3. Đọc dữ liệu để xác nhận rule hoạt động
+### 5.3. Reading data to confirm rules work
 
-Các truy vấn minh họa:
+Illustrative queries:
 
 ```bash
 sudo auditctl -s
@@ -191,13 +191,13 @@ sudo ausearch -k pam_root_exec --start recent -i
 sudo ausearch -k pam_sudo_policy --start recent -i
 ```
 
-Lệnh cần quyền đọc/quản lý audit thích hợp. Trong lab, tạo một hoạt động quản trị đã được cho phép rồi kiểm tra xem sự kiện xuất hiện từ host đến nơi lưu trữ trung tâm hay không. Không chỉ xác nhận rule có mặt trong danh sách.
+Commands require appropriate audit read/admin rights. In the lab, run an allowed admin operation and verify the event travels from host to central storage. Do not merely check that the rule appears in the active list.
 
-Giữ bản ghi raw bên cạnh bản đã diễn giải bởi `-i`. Tên người dùng và đường dẫn được diễn giải có thể phụ thuộc ngữ cảnh của hệ thống lúc đọc, còn số định danh và nội dung gốc là phần quan trọng để đối chiếu về sau.
+Keep raw records alongside `-i`-interpreted versions. Interpreted usernames and paths depend on system context at read time, whereas numeric IDs and raw contents remain essential for later reconciliation.
 
-## 6. Chuẩn hóa sự kiện mà vẫn giữ bằng chứng
+## 6. Normalizing events while preserving evidence
 
-Ví dụ dưới đây là **schema minh họa nội bộ**, không phải định dạng raw mặc định của Linux Audit hoặc một sản phẩm PAM cụ thể:
+The example below is an **internal illustrative schema**, not the default raw format of Linux Audit or a specific PAM product:
 
 ```json
 {
@@ -231,219 +231,219 @@ Ví dụ dưới đây là **schema minh họa nội bộ**, không phải đị
 }
 ```
 
-Không điền `result=success` chỉ vì agent đã gửi log thành công. Trường này phải phản ánh kết quả hành động đang mô tả. Nếu nguồn không đủ dữ liệu để biết kết quả, dùng trạng thái chưa xác định.
+Never populate `result=success` merely because the agent shipped the log successfully. It must reflect the described action's outcome. If the source lacks sufficient data to know the outcome, use an unknown state.
 
-Đối với cây tiến trình, kết hợp host, boot, PID và thời điểm khởi tạo khi nguồn cung cấp được. Không ghép PPID với một tiến trình có cùng PID trên lần khởi động khác. Nếu thiếu sự kiện cha, đánh dấu chuỗi bị khuyết và hạ mức chắc chắn của suy luận.
+For process trees, combine host, boot, PID, and start time when available. Never link PPID to a process sharing the same PID from a prior boot. If parent events are missing, mark the chain incomplete and lower inference confidence.
 
-Lệnh có thể chứa token hoặc dữ liệu nhạy cảm. Áp dụng quyền truy cập bằng chứng, che dữ liệu theo chính sách và lưu bản gốc trong kho được kiểm soát khi cần cho điều tra. Hash giúp kiểm tra tính toàn vẹn; bản thân hash không chứng minh dữ liệu đầy đủ hoặc người thu thập đáng tin cậy.
+Commands can contain tokens or sensitive data. Enforce evidence access controls, mask data per policy, and store originals in controlled repositories when needed for investigations. Hashes verify integrity; hashes alone do not prove data completeness or collector trustworthiness.
 
-## 7. Các nhóm phát hiện thực tế
+## 7. Practical detection categories
 
-### 7.1. Thực thi root ngoài phạm vi được duyệt
+### 7.1. Root execution outside approved scope
 
-Điểm bắt đầu là một sự kiện thực thi hoặc sử dụng quyền đặc quyền đã được quan sát. Sau đó đối chiếu người khởi tạo, host, tài khoản đích, hành động và thời hạn với bản ghi phê duyệt.
+Start from an observed privileged execution or privilege-use event. Then compare initiator, host, target account, action, and timeframe against approval records.
 
-Logic khái niệm:
+Conceptual logic:
 
 ```text
-KHI quan sát hoạt động đặc quyền
-  xác định tài sản và danh tính khởi tạo nếu có bằng chứng
-  lấy phạm vi phê duyệt tương ứng với thời điểm sự kiện
+WHEN privileged activity is observed
+  identify asset and initiating identity if evidence exists
+  fetch approval scope matching event timestamp
 
-  NẾU dữ liệu phê duyệt không khả dụng
-    tạo kết quả: KHÔNG ĐỦ NGỮ CẢNH PHÊ DUYỆT
-  NẾU có phê duyệt và mọi điều kiện phạm vi đều khớp
-    ghi nhận hoạt động hợp lệ để truy vết
-  NẾU không có phê duyệt phù hợp hoặc có điều kiện không khớp
-    tạo cảnh báo kèm điều kiện vi phạm và bằng chứng nguồn
+  IF approval data is unavailable
+    emit outcome: INSUFFICIENT APPROVAL CONTEXT
+  IF approval exists and all scope conditions match
+    record valid activity for traceability
+  IF no matching approval exists or any condition mismatches
+    generate alert with violated conditions and source evidence
 ```
 
-Đánh giá theo **thời điểm sự kiện**, có tính đến sai lệch đồng hồ và độ trễ tiếp nhận. Log đến sau khi phiên hết hạn không có nghĩa hoạt động xảy ra sau hạn. Ngược lại, phiên mở trước thời hạn không tự cho phép tiếp tục mọi thao tác sau khi quyền đã hết hạn.
+Evaluate against **event time**, accounting for clock skew and ingestion latency. Logs arriving after a session expires do not mean the activity occurred after expiration. Conversely, a session opened before expiration does not permit continuing all actions past privilege expiration.
 
-Nếu phê duyệt JEA là một lệnh có tham số giới hạn, không chỉ so sánh tên executable. Một chương trình được cho phép với tham số A không mặc nhiên được phép chạy với mọi tham số, đầu vào hoặc môi trường. Quy tắc đối chiếu phải bám vào policy thực thi thực tế, không dùng tách chuỗi lệnh đơn giản làm ranh giới bảo mật.
+If JEA approval covers a command with restricted arguments, do not compare executable names alone. A program permitted with argument A is not inherently permitted with arbitrary arguments, inputs, or environments. Matching rules must align with actual execution policy rather than treating naive command string splitting as a security boundary.
 
-### 7.2. Chuỗi từ chối rồi hoạt động đặc quyền
+### 7.2. Denial sequence followed by privileged activity
 
-Một chuỗi đáng điều tra có thể là:
+An investigative sequence may look like:
 
-1. Người dùng có nhiều yêu cầu `sudo` bị từ chối.
-2. Sau đó xuất hiện tiến trình hoặc thao tác đặc quyền liên quan cùng host và phiên.
-3. Không tìm thấy một lần cấp quyền hoặc phê duyệt tương ứng.
+1. A user incurs multiple denied `sudo` requests.
+2. Shortly afterward, a related privileged process or action appears on the same host and session.
+3. No matching privilege grant or approval is found.
 
-Chuỗi này làm tăng mức ưu tiên, nhưng chưa chứng minh lần từ chối đầu là nguyên nhân của hoạt động sau. Có thể tồn tại một phiên khác được duyệt hoặc một thay đổi quyền hợp lệ diễn ra đồng thời.
+This sequence raises triage priority, though it does not prove the earlier denials caused the later activity. Another approved session or valid privilege update may have occurred concurrently.
 
-Ngưỡng số lần và khoảng thời gian phải được hiệu chỉnh theo dữ liệu thực tế. Không dùng một ngưỡng chung cho mọi người dùng rồi kết luận ít hơn ngưỡng là an toàn. Một lần từ chối mở shell trên host trọng yếu vẫn có thể đáng chú ý.
+Count thresholds and time windows must be tuned to real telemetry. Never set one threshold for everyone and assume fewer attempts are safe. A single denied attempt to open a root shell on a critical host can still merit investigation.
 
-### 7.3. Thay đổi sudoers hoặc chính sách rồi sử dụng quyền
+### 7.3. Modifying sudoers or policy then using privileges
 
-Kết hợp sự kiện ghi/thay thuộc tính file chính sách với sự kiện sử dụng quyền sau đó. Dữ liệu bổ sung hữu ích gồm người sửa, tiến trình sửa, đường dẫn đích, thay đổi quyền sở hữu, ticket triển khai và kết quả so sánh với baseline.
+Combine policy file write/attribute-change events with subsequent privilege usage. Helpful context includes modifier identity, modifying process, target path, ownership changes, deployment tickets, and baseline diffs.
 
-Ví dụ cảnh báo có căn cứ: tài khoản cá nhân sửa file được include trong chính sách, không có change tương ứng, rồi phát sinh hoạt động root từ phiên liên quan. Cảnh báo nên đính kèm cả sự kiện sửa file và sự kiện thực thi, thay vì chỉ nói “sudoers bị thay đổi”.
+Example grounded alert: a personal account edits an included policy file without a matching change ticket, followed by root activity from the related session. Alerts should attach both the file-edit event and execution event, rather than simply saying "sudoers changed."
 
-Chỉnh sửa bằng công cụ quản lý cấu hình cũng cần được ghi nhận. Ngoại lệ hợp lệ nên ràng buộc tài khoản triển khai, agent, host, cửa sổ thay đổi và loại nội dung mong đợi. Một allowlist chỉ dựa vào tên tiến trình dễ che khuất trường hợp tiến trình đó bị lạm dụng.
+Edits by configuration management tools should also be logged. Legitimate exceptions should bind deployment accounts, agents, hosts, change windows, and expected content types. An allowlist based purely on process name easily hides abuse of that process.
 
-### 7.4. SUID/SGID hoặc file capability mới, sau đó được sử dụng
+### 7.4. New SUID/SGID or file capability followed by execution
 
-Theo dõi thay đổi mode, chủ sở hữu và extended attributes ở các vị trí cần bảo vệ. So sánh inventory theo thời gian để xác định file nào mới có đặc quyền hoặc khác baseline.
+Monitor mode, ownership, and extended attribute changes in protected paths. Compare inventories over time to spot newly privileged files or baseline deviations.
 
-Một chuỗi ưu tiên cao hơn sự kiện đơn lẻ là:
+A higher-priority chain than an isolated event is:
 
-- File được tạo hoặc thay thế ở vị trí người dùng có thể ghi.
-- File nhận SUID/SGID hoặc capability nhạy cảm.
-- File sau đó được thực thi trong một chuỗi tiến trình đáng ngờ.
+- File created or replaced in a user-writable location.
+- File receives SUID/SGID or sensitive capabilities.
+- File subsequently executes within a suspicious process chain.
 
-SUID/SGID là cơ chế hợp lệ của hệ điều hành; không coi mọi file có bit này là mã độc. Tương tự, ghi nhận lệnh `setcap` chưa chứng minh capability đã được áp dụng thành công. Cần kết quả thao tác và trạng thái file thực tế, có tính đến mount, chính sách và ngữ cảnh thực thi.
+SUID/SGID is a valid OS mechanism; do not treat every binary carrying those bits as malware. Likewise, logging a `setcap` command does not prove the capability took effect cleanly. Verify operation results and actual file state, factoring in mount flags, policies, and execution context.
 
-Inventory định kỳ phát hiện trạng thái còn tồn tại tại lúc quét. Nó có thể bỏ lỡ thay đổi ngắn hạn rồi khôi phục; dữ liệu sự kiện giúp bù khoảng trống đó. Ngược lại, inventory có thể phát hiện sai lệch đã xuất hiện trước khi agent thu thập sự kiện được cài đặt.
+Periodic inventory detects states present at scan time. It can miss short-lived changes that are reverted; event telemetry fills that gap. Conversely, inventory detects deviations introduced before event agents were installed.
 
-### 7.5. Dịch vụ hoặc cơ chế định kỳ dẫn tới thực thi đặc quyền
+### 7.5. Services or scheduled mechanisms leading to privileged execution
 
-Theo dõi mối liên hệ giữa thay đổi unit, job, cấu hình hoặc executable với lần chạy đặc quyền tiếp theo. Không cần có lệnh `sudo` của người dùng tại đúng thời điểm dịch vụ chạy; việc chuẩn bị đường thực thi có thể đã xảy ra trước đó.
+Track links between unit, job, config, or executable edits and subsequent privileged runs. No user `sudo` command is needed at the exact moment the service runs; preparing the execution path may have happened earlier.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Ai thay đổi đối tượng mà dịch vụ đặc quyền sẽ dùng?
-- Người đó có quyền thay đổi theo thiết kế và có phê duyệt phù hợp không?
-- Thay đổi ảnh hưởng đến executable, tham số, môi trường hay đường dẫn tìm kiếm nào?
-- Lần chạy sau có thực sự dùng đối tượng đã thay đổi không?
-- Có bằng chứng khôi phục file nhằm che dấu vết không?
+- Who changed an object used by the privileged service?
+- Did they have design authority and proper approval to edit it?
+- Did the edit affect executables, arguments, environment, or search paths?
+- Did the subsequent run actually use the modified object?
+- Is there evidence of file restoration attempting to cover tracks?
 
-Giữ lại sự kiện khởi động hoặc reload liên quan nếu có. Chỉ phát hiện file đổi mà không nối tới hành vi thực thi sẽ khó đánh giá mức ảnh hưởng.
+Retain related service start or reload events when available. Detecting a file change without linking it to execution behavior makes impact hard to assess.
 
-### 7.6. Root execution không qua kênh PAM bắt buộc
+### 7.6. Root execution bypassing mandatory PAM channels
 
-Nếu chính sách yêu cầu phiên quản trị qua broker, đối chiếu hoạt động Linux với phiên broker và đường truy cập được quản lý. Không nên chỉ dựa vào IP nguồn: nhiều kết nối có thể đi chung NAT, proxy hoặc bastion.
+When policy requires administrative sessions through a broker, reconcile Linux activity against broker sessions and managed access paths. Never rely solely on source IP: multiple connections can share NAT, proxies, or bastions.
 
-Trường hợp thiếu phiên PAM có thể là đường vòng, collector mất dữ liệu, phiên break-glass hoặc một workload tự động không thuộc luồng người dùng. Kết luận phải dựa vào chính sách áp dụng cho đối tượng đó. Workload cần được đối chiếu với danh tính dịch vụ và policy riêng thay vì ép ghép với tài khoản cá nhân.
+Missing PAM sessions may indicate a bypass, dropped collector data, break-glass sessions, or automated workloads outside human flows. Conclusions must follow the policy governing that subject. Workloads must be reconciled against service identities and dedicated policies rather than forced into personal accounts.
 
-### 7.7. Mất khả năng quan sát trong lúc có hoạt động đặc quyền
+### 7.7. Loss of observability during privileged activity
 
-Theo dõi agent ngừng gửi, audit bị thay đổi, backlog hoặc mất sự kiện tăng, sai lệch đồng hồ và lỗi chuyển tiếp log. Đây là phát hiện về tính toàn vẹn của giám sát, không tự chứng minh đã có leo thang đặc quyền.
+Monitor agent dropouts, audit configuration changes, rising backlogs or lost events, clock skew, and log forwarding errors. These are monitoring-integrity detections; they do not by themselves prove privilege escalation occurred.
 
-Khi đi cùng dấu hiệu sửa chính sách hoặc sử dụng quyền bất thường, khoảng trống telemetry làm tăng rủi ro và cần được đưa vào dòng thời gian điều tra. Không ghi “không có hoạt động” cho một khoảng thời gian không có dữ liệu.
+When paired with policy edits or anomalous privilege use, telemetry gaps heighten risk and belong in the investigative timeline. Never label a window with missing data as "no activity."
 
-## 8. Dòng thời gian minh họa
+## 8. Illustrative timeline
 
-Giả sử một kỹ sư được duyệt khởi động lại dịch vụ trên `linux-app-lab-01` từ 09:00 đến 09:15, thông qua một phiên PAM và tập lệnh giới hạn.
+Suppose an engineer is approved to restart a service on `linux-app-lab-01` from 09:00 to 09:15 via a PAM session and restricted command set.
 
-| Thời điểm sự kiện | Quan sát | Đánh giá ban đầu |
-| --- | --- | --- |
-| 09:02 | Phiên PAM mở, danh tính và host khớp phê duyệt | Có ngữ cảnh truy cập hợp lệ |
-| 09:04 | Lệnh khởi động lại dịch vụ chạy đúng phạm vi | Hoạt động phù hợp với phê duyệt |
-| 09:06 | Yêu cầu mở shell đặc quyền bị từ chối | Có nỗ lực vượt phạm vi; chưa chứng minh thành công |
-| 09:07 | Xuất hiện chương trình chạy EUID 0 trong chuỗi liên quan, ngoài tập lệnh được duyệt | Cần xác minh hoạt động đặc quyền ngoài JEA |
-| 09:08 | Agent có khoảng mất dữ liệu | Ghi nhận giới hạn của dòng thời gian |
-| 09:17 | Sự kiện lúc 09:07 mới được tiếp nhận ở nơi lưu trữ trung tâm | Dùng 09:07 để đối chiếu phê duyệt, không dùng 09:17 |
+| Event time | Observation | Initial assessment |
+|---|---|---|
+| 09:02 | PAM session opens; identity and host match approval | Valid access context exists |
+| 09:04 | Service restart command runs within scope | Activity aligns with approval |
+| 09:06 | Privileged shell request denied | Out-of-scope attempt; success not shown |
+| 09:07 | Program runs with EUID 0 in related chain, outside approved command set | Must verify privileged activity outside JEA |
+| 09:08 | Agent experiences data-loss gap | Document timeline limitation |
+| 09:17 | 09:07 event ingested at central storage | Evaluate 09:07 against approval, not 09:17 |
 
-Phân tích không được dừng ở nhận xét “phiên vẫn còn hạn”. Câu hỏi chính là hoạt động lúc 09:07 có nằm trong hành động được phép hay không, được thực hiện bằng cơ chế nào và bằng chứng liên kết có đủ chắc chắn không.
+Analysis must not stop at "the session was still active." The core question is whether the 09:07 activity fell within permitted actions, via which mechanism it occurred, and whether linking evidence is strong enough.
 
-Nếu dữ liệu chỉ có executable với EUID 0 mà thiếu nguồn gốc, nội dung cảnh báo phải ghi thiếu bằng chứng để gán cho người dùng. Có thể nâng ưu tiên điều tra, nhưng không biến suy luận thành sự kiện đã được chứng minh.
+If data shows only an executable with EUID 0 lacking origin details, the alert must note missing evidence for user attribution. Triage priority can rise, though inference must never be presented as proven fact.
 
-## 9. Giảm báo động giả mà vẫn giữ độ phủ
+## 9. Reducing false positives while maintaining coverage
 
-### 9.1. Baseline có phạm vi và thời hạn
+### 9.1. Scoped, time-bound baselines
 
-Các hoạt động hợp lệ thường gặp gồm cập nhật gói, quản lý cấu hình, backup, giám sát, vận hành nền tảng và quy trình break-glass. Baseline nên mô tả quan hệ giữa danh tính, host, chương trình, nguồn triển khai và lịch chạy.
+Common legitimate activity includes package updates, configuration management, backups, monitoring, platform operations, and break-glass workflows. Baselines should express relationships among identity, host, program, deployment source, and schedule.
 
-Ví dụ “agent triển khai đã xác minh trên nhóm máy ứng dụng trong change window” hữu ích hơn “bỏ qua mọi tiến trình có tên deploy”. Một hash cố định cũng không đủ nếu executable hợp lệ có thể bị gọi với đầu vào hoặc tham số làm vượt phạm vi.
+For example, "verified deployment agent on app host group during change window" is more useful than "ignore any process named deploy." Static hashes are also insufficient if legitimate executables can be invoked with arguments or inputs exceeding scope.
 
-Ngoại lệ cần có chủ sở hữu, lý do, thời hạn và điều kiện thu hồi. Khi hành vi thay đổi vượt baseline, đưa hoạt động trở lại luồng đánh giá. Không bỏ qua toàn bộ user hoặc host để xử lý một cảnh báo ồn.
+Exceptions need owners, justifications, expiration dates, and revocation conditions. When behavior drifts beyond baseline, route activity back into review. Never suppress an entire user or host simply to quiet a noisy alert.
 
-### 9.2. Break-glass vẫn là hoạt động phải phát hiện được
+### 9.2. Break-glass must remain detectable
 
-Phiên khẩn cấp có thể tuân theo quy trình phê duyệt khác hoặc yêu cầu hậu kiểm. Nó cần có lý do, tài khoản sử dụng, tài sản, thời gian, người chịu trách nhiệm và bằng chứng.
+Emergency sessions may follow separate approval or post-event audit rules. They require justification, account used, asset, timestamps, accountable owner, and evidence.
 
-Không tắt cảnh báo cho toàn bộ tài khoản khẩn cấp. Thay vào đó, phân loại cảnh báo theo policy break-glass và xác minh nghĩa vụ hậu kiểm. Việc có ticket khẩn cấp không hợp thức hóa mọi hành động trên mọi máy.
+Never mute alerts across all emergency accounts. Instead, classify alerts against break-glass policy and verify post-event review obligations. Having an emergency ticket does not legitimize arbitrary actions on arbitrary hosts.
 
-### 9.3. Mức độ nghiêm trọng và mức độ chắc chắn là hai trục khác nhau
+### 9.3. Severity and confidence are two separate axes
 
-Hoạt động root không rõ nguồn gốc trên host chứa secret quan trọng có thể có ảnh hưởng tiềm tàng cao nhưng mức chắc chắn về cơ chế tấn công thấp. Cảnh báo cần thể hiện cả hai.
+Unattributed root activity on a host holding critical secrets can carry high potential impact yet low confidence regarding attack mechanism. Alerts should express both.
 
-Ưu tiên có thể tăng khi nhiều dấu hiệu độc lập cùng xuất hiện: sửa chính sách bất thường, dùng quyền ngoài phạm vi, file đặc quyền mới và khoảng trống audit. Tuy nhiên, nhiều bản sao của cùng một sự kiện từ ba collector không phải ba bằng chứng độc lập.
+Priority can rise when multiple independent signals converge: anomalous policy edits, out-of-scope privilege use, new privileged files, and audit gaps. However, three copies of the same event from three collectors are not three independent pieces of evidence.
 
-## 10. Xác minh cảnh báo và ứng phó
+## 10. Alert verification and response
 
-Một hồ sơ cảnh báo hữu ích cần chứa:
+A useful alert dossier should contain:
 
-- Host, thời điểm sự kiện, thời điểm tiếp nhận và thông tin sai lệch đồng hồ đã biết.
-- Danh tính quan sát được cùng phương pháp liên kết tới phiên/người dùng.
-- Quyền thực thi, đối tượng bị tác động, hành động và kết quả.
-- Phê duyệt đã đối chiếu, điều kiện khớp và điều kiện vi phạm.
-- Cây tiến trình hoặc chuỗi sự kiện, có chỉ rõ mắt xích còn thiếu.
-- Tham chiếu bản ghi gốc, log PAM và bằng chứng cấu hình liên quan.
+- Host, event time, ingest time, and known clock skew details.
+- Observed identities along with the method linking them to sessions/users.
+- Execution privileges, affected objects, action, and outcome.
+- Evaluated approvals, matching conditions, and violated conditions.
+- Process tree or event sequence, explicitly noting missing links.
+- References to raw records, PAM logs, and related configuration evidence.
 
-Quy trình xử lý có thể đi theo trình tự:
+Response workflow can follow this order:
 
-1. **Xác minh dữ liệu:** loại trừ trùng lặp, ghép sai host hoặc diễn giải sai UID; kiểm tra thời gian và trạng thái collector.
-2. **Xác minh phạm vi:** tra cứu phê duyệt đúng thời điểm, người dùng, tài sản, hành động và luồng break-glass nếu có.
-3. **Xác định ảnh hưởng:** tài khoản, tiến trình, secret, cấu hình và tài sản nào thực sự bị truy cập hoặc thay đổi.
-4. **Chọn hành động phù hợp:** thu hồi quyền, chặn phiên, cách ly tài sản hoặc luân chuyển credential theo playbook và mức ảnh hưởng đã xác minh.
-5. **Giữ bằng chứng:** lưu dữ liệu gốc, trạng thái liên quan và quyết định xử lý theo cơ chế lưu giữ được kiểm soát.
-6. **Khép vòng:** ghi nguyên nhân, bổ sung độ phủ và điều chỉnh rule/ngoại lệ dựa trên kết quả.
+1. **Verify data:** rule out duplicates, host misattribution, or UID misinterpretation; check timestamps and collector health.
+2. **Verify scope:** look up point-in-time approvals, users, assets, actions, and break-glass flows if applicable.
+3. **Assess impact:** determine which accounts, processes, secrets, configs, and assets were actually accessed or changed.
+4. **Select appropriate actions:** revoke privileges, terminate sessions, isolate assets, or rotate credentials per playbook and verified impact.
+5. **Preserve evidence:** retain raw data, related state, and response decisions under controlled retention.
+6. **Close the loop:** document root cause, add coverage, and tune rules/exceptions based on findings.
 
-Kết thúc phiên PAM không bảo đảm mọi tiến trình con, job định kỳ hoặc phiên khác trên host cũng đã chấm dứt. Thu hồi quyền JIT cũng không tự thu hồi secret đã bị sao chép. Việc xác nhận containment phải kiểm tra cả tiến trình, credential và đường truy cập còn tồn tại.
+Ending a PAM session does not guarantee all child processes, scheduled jobs, or other host sessions stopped. Revoking JIT privileges also does not revoke copied secrets. Containment confirmation must check live processes, credentials, and remaining access paths.
 
-Không tự động dừng mọi tiến trình `root` chỉ dựa vào một điều kiện đơn lẻ. Tự động hóa cần bám vào playbook đã được xác định cho tài sản và dịch vụ; môi trường có thể dùng chế độ chỉ cảnh báo trước khi bật hành động phản ứng.
+Never automatically kill every `root` process based on a single condition. Automation must follow playbooks tailored to assets and services; environments may run alert-only before enabling active response.
 
-## 11. Kiểm thử độ phủ mà không khai thác lỗ hổng
+## 11. Testing coverage without exploiting vulnerabilities
 
-Có thể dùng hoạt động quản trị có kiểm soát trên máy lab để xác minh đường phát hiện. Không cần chạy exploit hoặc tạo đường nâng quyền nguy hiểm trên production.
+Use controlled administrative activities in labs to validate detection pipelines. Never run exploits or create dangerous escalation paths in production.
 
-| Tình huống lab | Kết quả mong đợi | Điều đang được kiểm tra |
-| --- | --- | --- |
-| Lệnh quản trị được duyệt, đúng host và thời hạn | Có telemetry, phân loại phù hợp phê duyệt | Liên kết danh tính và phạm vi |
-| Người dùng bị từ chối một lệnh ngoài policy | Có sự kiện nỗ lực bị từ chối, không ghi thành công | Diễn giải kết quả |
-| Hoạt động ngoài JEA trong kịch bản được đội thử nghiệm cho phép | Có cảnh báo điều kiện vi phạm cụ thể | Đối chiếu hành động |
-| Change hợp lệ cập nhật chính sách trong lab | Có bằng chứng thay đổi và liên kết change | Theo dõi cấu hình và ngoại lệ |
-| Sự kiện đến muộn sau khi phiên đã hết hạn | Đánh giá theo thời điểm sự kiện | Xử lý độ trễ |
-| Dịch vụ đồng bộ phê duyệt tạm không khả dụng | Ghi trạng thái chưa đủ ngữ cảnh | Phân biệt thiếu dữ liệu và không được phép |
-| Collector bị ngắt trong thử nghiệm có kiểm soát | Có cảnh báo độ phủ, ghi rõ khoảng mất dữ liệu | Tính toàn vẹn giám sát |
-| Phiên trực tiếp hoặc workload không thuộc bộ lọc AUID mẫu | Xác nhận nguồn/rule riêng hoặc ghi rõ khoảng trống | Độ phủ ngoài phiên người dùng |
+| Lab scenario | Expected outcome | What is being tested |
+|---|---|---|
+| Approved admin command, right host and window | Telemetry arrives, classified as matching approval | Identity and scope correlation |
+| User denied an out-of-policy command | Denied-attempt event exists, no false success | Outcome interpretation |
+| Out-of-JEA activity in authorized test script | Alert specifies violated condition | Action reconciliation |
+| Valid change updates policy in lab | Change evidence linked to ticket | Config and exception tracking |
+| Late-arriving event after session expiration | Evaluated against event time | Latency handling |
+| Approval sync service temporarily unavailable | Logs insufficient-context state | Separating missing data from unauthorized use |
+| Collector stopped during controlled test | Coverage alert emitted, gap documented | Monitoring integrity |
+| Direct session or workload outside sample AUID filter | Dedicated source/rule verified or gap documented | Coverage outside user sessions |
 
-Mỗi lần kiểm thử cần ghi thời điểm, host, danh tính thử nghiệm, hành động đã cho phép, sự kiện tại nguồn, sự kiện ở nơi tiếp nhận và kết quả rule. Xác nhận cả trường hợp phải cảnh báo lẫn hoạt động hợp lệ có dữ liệu đầy đủ.
+Each test must record timestamps, host, test identity, permitted action, source events, destination events, and rule outcomes. Verify both alerting cases and well-documented legitimate operations.
 
-Nếu kiểm thử chỉ thấy log ở máy nguồn mà không có cảnh báo ở nơi xử lý, chưa thể kết luận đường phát hiện hoàn chỉnh. Ngược lại, một cảnh báo xuất hiện nhưng không còn tham chiếu raw event cũng chưa đủ cho yêu cầu truy vết.
+If testing shows logs on the source host without alerts at the processor, the detection pipeline is incomplete. Conversely, an alert lacking a raw event reference fails traceability requirements.
 
-## 12. Đo lường và vận hành
+## 12. Measurement and operations
 
-Các chỉ số nên được định nghĩa cùng mẫu số và phạm vi tài sản:
+Metrics should be defined with clear denominators and asset scopes:
 
-- **Độ phủ telemetry:** tỷ lệ host trong phạm vi gửi đủ nguồn dữ liệu bắt buộc và còn hoạt động.
-- **Khả năng quy danh tính:** tỷ lệ hoạt động đặc quyền có thể nối tới danh tính hoặc workload với mức chắc chắn đã định nghĩa.
-- **Khả năng đối chiếu phê duyệt:** tỷ lệ sự kiện có đủ dữ liệu để đánh giá policy tại thời điểm xảy ra.
-- **Độ trễ phát hiện:** khoảng thời gian từ sự kiện tới cảnh báo, tách biệt với thời gian nhân sự phản hồi.
-- **Tình trạng dữ liệu:** mất sự kiện, độ trễ tiếp nhận, lỗi parse, lỗi enrichment và sai lệch đồng hồ.
-- **Kết quả kiểm thử:** tình huống đã chạy, kết quả mong đợi, kết quả thực tế và khoảng trống chưa xử lý.
+- **Telemetry coverage:** fraction of in-scope hosts actively shipping all mandatory data sources.
+- **Identity attribution rate:** fraction of privileged activities linkable to identities or workloads at defined confidence.
+- **Approval reconciliation rate:** fraction of events carrying sufficient data for point-in-time policy evaluation.
+- **Detection latency:** elapsed time from event occurrence to alert, separate from human response time.
+- **Data health:** dropped events, ingest lag, parse errors, enrichment failures, and clock skew.
+- **Test results:** executed scenarios, expected outcomes, actual outcomes, and open gaps.
 
-Số cảnh báo giảm không tự chứng minh an toàn hơn. Nguyên nhân có thể là rule tốt hơn, nhưng cũng có thể do collector ngừng gửi hoặc một ngoại lệ quá rộng. Khi thay đổi policy, bản phân phối, agent, kiến trúc workload hay cơ chế PAM, kiểm thử lại những đường dữ liệu bị ảnh hưởng.
+Dropping alert counts do not prove better security. They can stem from better rules, or from dead collectors and overly broad exceptions. Whenever policies, distributions, agents, workload architectures, or PAM mechanisms change, re-test affected data pipelines.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to avoid
 
-| Sai lầm | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Chỉ tìm `sudo` trong log | Bỏ sót cơ chế đặc quyền khác | Kết hợp tiến trình, credential, cấu hình và inventory |
-| Coi mọi `euid=0` là tấn công | Nhiễu lớn, mất khả năng ưu tiên | Đối chiếu phạm vi phê duyệt và hành vi |
-| Gán `uid` hiện tại thành người đăng nhập | Quy trách nhiệm sai | Giữ riêng danh tính khởi tạo, thực thi và phương pháp liên kết |
-| Xem log thất bại là nâng quyền thành công | Báo cáo sai kết quả | Phân biệt nỗ lực, đạt quyền và dùng quyền |
-| Dùng PID đơn lẻ để ghép cây | Nối nhầm tiến trình | Kèm host, boot và thời điểm khởi tạo |
-| So thời gian tiếp nhận với hạn JIT | Kết luận sai khi log đến muộn | Dùng thời điểm sự kiện và kiểm tra đồng hồ |
-| Bỏ qua khi thiếu dữ liệu phê duyệt | Tạo khoảng trống im lặng | Ghi trạng thái chưa xác định và điều tra phù hợp |
-| Allowlist cả tài khoản hoặc executable | Che khuất lạm dụng từ đối tượng hợp lệ | Ngoại lệ có phạm vi, thời hạn và bằng chứng |
-| Đóng phiên rồi coi như đã thu hồi mọi quyền | Bỏ lại tiến trình hoặc credential còn dùng được | Xác minh trạng thái host, tiến trình và secret |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Searching only `sudo` in logs | Misses other privilege mechanisms | Combine processes, credentials, configs, and inventory |
+| Treating every `euid=0` as an attack | High noise, lost prioritization | Reconcile against approval scope and behavior |
+| Treating current `uid` as the login user | Wrongful attribution | Keep initiating identity, execution identity, and linking method separate |
+| Reading failure logs as successful escalation | Misreported outcomes | Separate attempt, obtaining privilege, and using privilege |
+| Joining trees by PID alone | Mislinked processes | Include host, boot, and start time |
+| Comparing ingest time to JIT expiry | Wrong conclusions on delayed logs | Use event time and check clocks |
+| Ignoring missing approval data | Silent blind spots | Record unknown status and investigate appropriately |
+| Allowlisting entire accounts or executables | Hides abuse of legitimate objects | Scope, time-bound, and document exceptions with evidence |
+| Closing a session and assuming all rights are gone | Leaves active processes or usable credentials | Verify host state, processes, and secrets |
 
-## 14. Bài tập tình huống
+## 14. Case study exercise
 
-Một máy Linux cho phép đội vận hành dùng tài khoản cá nhân và nâng quyền qua PAM. Phê duyệt cho phép một kỹ sư chạy thao tác chẩn đoán giới hạn trong 20 phút. Hệ thống nhận được sự kiện `sudo` bị từ chối, một lần thực thi với EUID 0, và một bản ghi thay đổi file chính sách. Dữ liệu đến không đúng thứ tự; một phần cây tiến trình bị thiếu.
+A Linux host lets operations use personal accounts and elevate via PAM. Approval permits one engineer to run limited diagnostic commands for 20 minutes. The system receives a denied `sudo` event, an execution with EUID 0, and a policy file modification record. Data arrives out of order; part of the process tree is missing.
 
-Hãy xây dựng hồ sơ điều tra với các yêu cầu:
+Build an investigation dossier meeting these requirements:
 
-1. Sắp xếp theo thời điểm sự kiện, ghi riêng thời điểm tiếp nhận và độ tin cậy đồng hồ.
-2. Phân biệt những gì nguồn dữ liệu chứng minh được với những liên hệ chỉ là giả thuyết.
-3. Xác định thông tin cần có để nối EUID 0 tới tài khoản đăng nhập và phiên PAM.
-4. Đối chiếu tài sản, hành động và thời hạn; không chỉ kiểm tra phiên còn mở.
-5. Chỉ ra dữ liệu cần bổ sung để biết thay đổi chính sách có dẫn tới hoạt động đặc quyền hay không.
-6. Đề xuất hành động ứng phó gắn với mức ảnh hưởng, đồng thời nêu cách xác nhận quyền đã được thu hồi.
+1. Order by event time, noting ingest times and clock reliability separately.
+2. Separate what data sources prove from links that are only hypotheses.
+3. Identify information required to tie EUID 0 back to the login account and PAM session.
+4. Reconcile asset, action, and timeframe; do not check only whether the session remained open.
+5. Specify additional data needed to confirm whether the policy edit led to privileged activity.
+6. Propose response actions aligned with impact, and describe how to verify privilege revocation.
 
-Một kết quả tốt không buộc phải khẳng định ngay có khai thác. Nó phải chỉ ra rõ bằng chứng, mức chắc chắn, phạm vi vi phạm nếu đã xác định, khoảng trống cần làm rõ và bước kiểm chứng tiếp theo.
+A strong conclusion need not rush to claim exploitation. It clearly states evidence, confidence, identified violations if any, gaps needing clarification, and next verification steps.
 
-Phát hiện leo thang đặc quyền có giá trị khi nối được **quyền đã sử dụng**, **danh tính khởi tạo**, **phạm vi được duyệt** và **bằng chứng thực thi**. Linux telemetry cung cấp dấu vết kỹ thuật; PAM bổ sung ngữ cảnh quản trị. Kết hợp hai phần này giúp phân biệt công việc vận hành hợp lệ, nỗ lực vượt quyền và hoạt động đặc quyền cần ứng phó.
+Privilege escalation detection delivers value when it connects **used privileges**, **initiating identity**, **approved scope**, and **execution evidence**. Linux telemetry supplies technical traces; PAM supplies governance context. Combining both distinguishes legitimate operations, overreach attempts, and privileged activity requiring incident response.

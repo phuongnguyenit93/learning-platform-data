@@ -1,59 +1,59 @@
-# Recovery provider tests — Kiểm thử nhà cung cấp trong luồng khôi phục tài khoản
+# Recovery provider tests
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Một luồng khôi phục tài khoản có thể phụ thuộc vào dịch vụ gửi email, SMS, dịch vụ xác minh mã, nhà cung cấp xác minh danh tính hoặc hệ thống định danh của tổ chức. Trong bài này, **recovery provider** là thành phần cung cấp một năng lực bên ngoài miền điều phối khôi phục; nó có thể là dịch vụ từ xa hoặc một implementation nội bộ đứng sau cùng interface.
+An account recovery flow may depend on an email delivery service, SMS, code verification service, identity verification provider, or an organization's directory system. In this lesson, a **recovery provider** is a component supplying a capability outside the recovery orchestration domain; it may be a remote service or an internal implementation behind the same interface.
 
-Kiểm thử provider phải trả lời hai câu hỏi: tích hợp có trao đổi đúng hợp đồng không, và kết quả tích hợp có làm hệ thống cấp đúng quyền khôi phục không. Một HTTP response thành công chỉ trả lời được một phần rất nhỏ của câu hỏi đầu tiên.
+Provider tests must answer two questions: does the integration exchange data per contract, and does the integration outcome make the system grant the right recovery authority? A successful HTTP response only answers a very small part of the first question.
 
-Ví dụ, provider đã nhận yêu cầu gửi email nhưng người dùng chưa nhận được thư. SMS đã được chuyển phát nhưng người nhập mã chưa chắc là chủ tài khoản cần khôi phục. Một hồ sơ xác minh danh tính đạt yêu cầu cũng chưa tự chứng minh hồ sơ ấy được gắn đúng tài khoản, đúng tenant và đúng yêu cầu khôi phục.
+For example, the provider accepted an email send request, but the user never received the message. An SMS was delivered, yet the person entering the code may not be the owner of the account being recovered. A passing identity verification record likewise does not by itself prove that record is bound to the right account, right tenant, and right recovery request.
 
-Trong phạm vi khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, người học cần biết cách:
+Within the scope of recovering passwords, MFA, passkeys, or authentication devices, learners need to know how to:
 
-- Phân biệt trạng thái chuyển phát với bằng chứng xác minh.
-- Kiểm thử adapter, hợp đồng giao tiếp và ảnh hưởng tới trạng thái miền.
-- Mô phỏng lỗi mạng, kết quả chưa xác định, retry và chuyển provider.
-- Kiểm tra callback có xác thực, chống xử lý lặp và gắn đúng ngữ cảnh.
-- Xác minh sự cố provider không vô tình bỏ qua kiểm soát rủi ro, sửa credential hoặc tạo session có quyền.
-- Giữ bộ test xác định được kết quả, tái hiện được lỗi và không gửi thông tin đến người dùng thật.
+- Distinguish delivery status from verification evidence.
+- Test adapters, communication contracts, and effects on domain state.
+- Simulate network errors, undetermined outcomes, retries, and provider failover.
+- Verify authenticated callbacks, duplicate-processing prevention, and proper context binding.
+- Verify that provider incidents do not accidentally bypass risk controls, modify credentials, or create privileged sessions.
+- Keep the test suite deterministic, failures reproducible, and prevent sending notifications to real users.
 
-Bài sử dụng một hợp đồng minh họa do ứng dụng tự định nghĩa. Tên trạng thái, endpoint, mã lỗi và thời hạn trong ví dụ đều cần được ánh xạ sang hợp đồng thực tế trước khi triển khai.
+This lesson uses an illustrative application-defined contract. State names, endpoints, error codes, and deadlines in the examples must all be mapped to the actual contract before implementation.
 
-## 2. Tách trách nhiệm của provider khỏi quyết định khôi phục
+## 2. Separating provider responsibilities from recovery decisions
 
-Một lỗi thiết kế thường gặp là gom mọi kết quả thành boolean `success`. Khi đó, `success=true` có thể đồng thời mang nghĩa “đã xếp hàng gửi thư”, “mã đã đúng” hoặc “được phép thay MFA”. Bộ test khó phát hiện việc các ý nghĩa này bị đánh tráo.
+A common design mistake is collapsing every outcome into a boolean `success`. Then `success=true` can simultaneously mean "queued email for sending", "code matched", or "authorized to replace MFA". Test suites struggle to detect when these meanings get swapped.
 
-| Vai trò | Kết quả provider có thể xác nhận | Điều ứng dụng vẫn phải xác minh |
+| Role | What the provider outcome can confirm | What the application must still verify |
 |---|---|---|
-| Chuyển phát email hoặc SMS | Yêu cầu được nhận, bị từ chối, hoặc có báo cáo chuyển phát | Người dùng đã cung cấp bằng chứng hợp lệ chưa |
-| Xác minh mã hoặc challenge | Mã khớp một challenge theo hợp đồng | Challenge thuộc attempt, tenant, tài khoản, mục đích và phiên bản nào |
-| Xác minh danh tính | Hồ sơ hoặc kiểm tra đạt một mức yêu cầu | Danh tính đã được liên kết với chủ tài khoản bằng quy tắc nào |
-| Hệ thống định danh tổ chức | Kết quả xác thực hoặc quản trị từ một nguồn tin cậy | Nguồn ấy có thẩm quyền với tài khoản và hành động khôi phục đang xét không |
-| Thành phần điều phối nội bộ | Áp dụng policy và chuyển trạng thái khôi phục | Các ràng buộc, giao dịch và tác động lên credential/session có đúng không |
+| Email or SMS delivery | Request was accepted, rejected, or has a delivery report | Whether the user actually supplied valid evidence |
+| Code or challenge verification | Code matches a challenge per contract | Which attempt, tenant, account, purpose, and generation the challenge belongs to |
+| Identity verification | Record or check meets a required level | By what rule the identity was linked to the account owner |
+| Organization directory system | Authentication or administrative outcome from a trusted source | Whether that source has authority over the account and recovery action under review |
+| Internal orchestrator | Applies policy and transitions recovery state | Whether bindings, transactions, and credential/session effects are correct |
 
-Việc gửi email có thể kết thúc ở trạng thái `ACCEPTED` hoặc `DELIVERED`. Hai trạng thái ấy không phải bằng chứng đủ để đổi mật khẩu. Một kết quả xác minh mã có thể tạo ra `Evidence`, nhưng policy còn có thể yêu cầu thêm bằng chứng độc lập, thời gian chờ hoặc duyệt thủ công.
+Sending an email may end in `ACCEPTED` or `DELIVERED`. Neither state is sufficient evidence to change a password. A code verification result may produce `Evidence`, yet policy may still require additional independent evidence, a waiting period, or manual review.
 
-Với passkey, một provider xác minh danh tính không tái tạo được khóa riêng của passkey đã mất. Luồng được phép có thể dẫn đến đăng ký một authenticator mới sau khi đủ điều kiện. Test phải kiểm tra đúng hành động được cấp; không coi “recovery approved” là quyền thực hiện mọi thao tác bảo mật.
+For passkeys, an identity verification provider cannot regenerate the private key of a lost passkey. The permitted flow can lead to registering a new authenticator once conditions are met. Tests must verify the exact action granted; never treat "recovery approved" as permission to perform arbitrary security operations.
 
-### Những bất biến cần làm oracle
+### Invariants to serve as oracles
 
-**Oracle kiểm thử** là quy tắc dùng để quyết định một kết quả có đúng hay không. Với bài này, các bất biến của ứng dụng minh họa là:
+A **test oracle** is the rule used to decide whether an outcome is correct. For this lesson, the illustrative application invariants are:
 
-1. Chỉ có kết quả chuyển phát thì chưa phát sinh recovery grant.
-2. Bằng chứng khác tenant, khác subject, khác mục đích hoặc khác thế hệ challenge không được dùng.
-3. Attempt đã hết hạn, bị hủy hoặc bị thay thế không được hồi sinh bởi phản hồi đến muộn.
-4. Một sự kiện hợp lệ được xử lý nhiều lần không làm tăng số lần cấp quyền hoặc thay credential.
-5. Kết quả không xác định của provider không được chuyển thành bằng chứng xác minh thành công.
-6. Khi policy chưa cho phép, mật khẩu, MFA, danh sách passkey và quyền của session hiện hữu vẫn tuân theo trạng thái trước đó.
-7. Khi khôi phục thực sự hoàn tất, các thay đổi credential và biện pháp kiểm soát session phải khớp policy đã chọn.
+1. A delivery outcome alone never produces a recovery grant.
+2. Evidence from a different tenant, subject, purpose, or challenge generation must not be used.
+3. Expired, cancelled, or superseded attempts must not be resurrected by late responses.
+4. Processing a valid event multiple times does not increase the count of grants issued or credential changes.
+5. An undetermined provider outcome must not be converted into passed verification evidence.
+6. Until policy permits, existing passwords, MFA, passkey lists, and existing session permissions remain in their prior state.
+7. When recovery actually completes, credential changes and session controls must match the chosen policy.
 
-Các bất biến này là hợp đồng thiết kế của ví dụ, không phải lời khẳng định rằng mọi sản phẩm phải dùng cùng một state machine.
+These invariants are the example's design contract, not a claim that every product must use the exact same state machine.
 
-## 3. Mô hình dữ liệu kiểm thử và ràng buộc ngữ cảnh
+## 3. Test data model and context bindings
 
-Một fixture có ích cần chứa đủ thông tin để phát hiện việc gắn nhầm kết quả. Chỉ tạo `userId=1` và một provider giả luôn thành công sẽ che khuất hầu hết lỗi nguy hiểm.
+A useful fixture must contain enough information to catch misbound outcomes. Creating only `userId=1` and a fake provider that always succeeds hides most dangerous bugs.
 
-Ví dụ một recovery attempt trong kho dữ liệu test:
+Example recovery attempt in the test data store:
 
 ```text
 attemptId          = attempt-a7
@@ -70,44 +70,44 @@ state              = AWAITING_EVIDENCE
 expiresAt          = 2030-01-01T00:10:00Z
 ```
 
-Các giá trị ngày giờ chỉ là dữ liệu cố định cho test. Không lấy thời gian hiện tại của máy làm mốc hết hạn.
+Date and time values are merely fixed data for tests. Never use the machine's current time as the expiration deadline.
 
-Tạo thêm các fixture “gần giống nhưng không đúng”:
+Create additional "near-miss but wrong" fixtures:
 
-- Cùng `accountId` biểu diễn bên ngoài nhưng thuộc tenant khác.
-- Cùng provider nhưng khác tài khoản dịch vụ hoặc khác môi trường.
-- Cùng người dùng nhưng attempt khác, purpose khác hoặc challengeGeneration cũ.
-- Kênh liên hệ đã thay đổi sau khi attempt được tạo.
-- Attempt có trạng thái `CANCELLED`, `EXPIRED` hoặc đã hoàn tất.
+- Same external `accountId` representation but belonging to a different tenant.
+- Same provider but different service account or different environment.
+- Same user but different attempt, different purpose, or old `challengeGeneration`.
+- Contact channel changed after the attempt was created.
+- Attempt in `CANCELLED`, `EXPIRED`, or completed state.
 
-`providerOperationId` không nên được giả định là duy nhất trên toàn bộ mọi provider. Kho ánh xạ cần thể hiện namespace thực của hợp đồng, chẳng hạn provider, tài khoản provider và môi trường. Nếu một tài khoản provider phục vụ nhiều tenant, ứng dụng phải lưu ánh xạ tin cậy từ operation đến attempt và tenant; không dùng trường `tenantId` do callback tự khai làm căn cứ duy nhất.
+`providerOperationId` should not be assumed globally unique across all providers. The mapping store must reflect the contract's actual namespace, such as provider, provider account, and environment. If one provider account serves multiple tenants, the application must store a trusted mapping from operation to attempt and tenant; never rely solely on a `tenantId` field self-reported in a callback.
 
-`trustedSubjectRef` cũng cần có nguồn gốc rõ ràng. Một định danh bên ngoài chỉ có ý nghĩa khi nó được liên kết với tài khoản nội bộ qua quy trình được kiểm soát. Test cần có trường hợp cùng một tên hoặc địa chỉ hiển thị nhưng khác subject ổn định.
+`trustedSubjectRef` also needs clear provenance. An external identifier is meaningful only when linked to an internal account via a controlled process. Tests need cases with the same display name or address but a different stable subject.
 
-## 4. Chia tầng kiểm thử theo điều cần chứng minh
+## 4. Splitting test layers by what needs to be proven
 
-| Tầng | Thành phần thật | Thành phần kiểm soát được | Lỗi có thể phát hiện |
+| Layer | Real components | Controlled components | Bugs detectable |
 |---|---|---|---|
-| Unit test policy | Luật chấp nhận bằng chứng và state machine | Provider trả kết quả chuẩn hóa | Chấp nhận nhầm purpose, bằng chứng quá hạn hoặc thiếu điều kiện |
-| Adapter test | Serializer, HTTP client, parser, ánh xạ lỗi | HTTP stub hoặc server cục bộ | Sai header, mất trường, hiểu sai trạng thái |
-| Contract test | Adapter và bộ mẫu hợp đồng | Schema, fixture được quản lý hoặc sandbox | Hợp đồng drift, enum mới, trường bắt buộc đổi |
-| Integration test | Repository, transaction, inbox/outbox, scheduler | Provider giả có kịch bản lỗi | Race, ghi dở dang, retry tạo tác động kép |
-| End-to-end có kiểm soát | Luồng bắt đầu đến thay credential và kiểm soát session | Kênh test và tài khoản tổng hợp | Ghép sai các bước hoặc grant có quyền quá rộng |
+| Policy unit test | Evidence acceptance rules and state machine | Provider returning normalized results | Accepting wrong purpose, stale evidence, or missing conditions |
+| Adapter test | Serializer, HTTP client, parser, error mapping | HTTP stub or local server | Wrong headers, dropped fields, misinterpreted statuses |
+| Contract test | Adapter and contract sample set | Schemas, managed fixtures, or sandbox | Contract drift, new enums, changed required fields |
+| Integration test | Repository, transactions, inbox/outbox, scheduler | Fake provider with fault scenarios | Race conditions, partial writes, retries causing duplicate effects |
+| Controlled end-to-end | Flow from initiation to credential change and session control | Test channels and synthetic accounts | Miswired steps or overly broad grants |
 
-Mock trực tiếp một interface phù hợp cho unit test policy. Nó không kiểm tra HTTP timeout, mã hóa request, TLS, redirect hay byte gốc dùng xác minh chữ ký. Vì vậy cần ít nhất một tầng đi qua adapter thật và một tầng đi qua lưu trữ thật.
+Directly mocking an interface suits policy unit tests. It does not test HTTP timeouts, request encoding, TLS, redirects, or raw bytes used for signature verification. Thus you need at least one layer traversing the real adapter and one layer traversing real storage.
 
-Sandbox là bằng chứng bổ sung cho khả năng tương tác. Nó thường không thể tạo mọi tình huống như “provider đã ghi nhận tác động nhưng kết nối bị cắt trước response”. Những tình huống ấy cần fault injection trong môi trường cục bộ.
+Sandboxes provide supplementary interoperability evidence. They usually cannot trigger every scenario like "provider recorded the effect but dropped the connection before responding". Those scenarios require fault injection in a local environment.
 
-Một bộ contract test do consumer tự viết chỉ chứng minh adapter khớp các giả định đang lưu. Mức tin cậy cao hơn khi fixture/schema được đối chiếu với tài liệu phiên bản cụ thể, mẫu hợp lệ do provider cung cấp hoặc kiểm tra sandbox có kiểm soát.
+A consumer-written contract test suite alone only proves the adapter matches stored assumptions. Confidence is higher when fixtures/schemas are checked against specific version documentation, provider-supplied valid samples, or controlled sandbox checks.
 
-## 5. Kiểm thử request và response của adapter
+## 5. Testing adapter requests and responses
 
-Giả sử adapter gọi một dịch vụ xác minh minh họa:
+Suppose an adapter calls an illustrative verification service:
 
 ```http
 POST /v1/checks HTTP/1.1
 Host: verification.example.test
-Authorization: Bearer <credential-do-test-inject>
+Authorization: Bearer <test-injected-credential>
 Idempotency-Key: operation-91
 
 {
@@ -118,27 +118,27 @@ Idempotency-Key: operation-91
 }
 ```
 
-Đây là endpoint giả. Test cục bộ phải ánh xạ nó tới server kiểm soát được hoặc inject base URL cục bộ, không thực hiện network call ra ngoài.
+This is a dummy endpoint. Local tests must map it to a controllable server or inject a local base URL without making external network calls.
 
-### 5.1. Assertions ở chiều gửi
+### 5.1. Outbound assertions
 
-Test nên xác minh phương thức, đường dẫn, nội dung cần thiết và ràng buộc của request:
+Tests should verify method, path, required payload, and request constraints:
 
-- Credential được chọn từ cấu hình tin cậy của đúng provider account.
-- Operation retry sử dụng lại định danh đã được lưu.
-- Purpose và challenge reference khớp attempt được cấp ownership.
-- Callback URL, redirect URL và recovery URL xuất phát từ cấu hình được kiểm soát.
-- Dữ liệu gửi đi chỉ gồm những trường provider thực sự cần.
-- Serialization giữ đúng ký tự, kiểu dữ liệu và giới hạn độ dài.
-- Client không tự động chuyển credential sang một host khác khi gặp redirect ngoài hợp đồng.
+- Credentials are selected from trusted configuration for the right provider account.
+- Operation retries reuse the stored identifier.
+- Purpose and challenge reference match the attempt granted ownership.
+- Callback URL, redirect URL, and recovery URL come from controlled configuration.
+- Outbound data contains only fields the provider genuinely needs.
+- Serialization preserves characters, data types, and length limits.
+- Client does not automatically forward credentials to another host on unexpected redirects.
 
-Nếu provider cần email hoặc số điện thoại để gửi thông điệp, test kiểm tra giá trị đến từ kênh đã được policy chọn, không lấy trực tiếp một địa chỉ mới do người gửi yêu cầu khôi phục nhập vào. Việc thay kênh liên hệ cần có luồng và mức xác minh riêng.
+If the provider needs an email or phone number to send a message, verify the value comes from the policy-selected channel, not directly from a new address typed by the recovery requester. Changing contact channels requires its own flow and verification level.
 
-Đối với link khôi phục, fixture có thể dùng một token tổng hợp đã biết để kiểm tra template và URL encoding. Log, trace và báo cáo lỗi không được giữ token ấy. Không đưa token có hiệu lực vào snapshot được commit hoặc artifact CI.
+For recovery links, fixtures can use a known synthetic token to check templates and URL encoding. Logs, traces, and failure reports must not retain that token. Never place valid tokens into committed snapshots or CI artifacts.
 
-### 5.2. Assertions ở chiều nhận
+### 5.2. Inbound assertions
 
-Định nghĩa kết quả miền cụ thể thay cho boolean:
+Define specific domain outcomes instead of a boolean:
 
 ```text
 Accepted(providerOperationId)
@@ -149,177 +149,177 @@ VerifiedEvidence(binding, evidenceType, observedAt)
 InvalidProviderResponse(reasonCategory)
 ```
 
-Không phải provider nào cũng hỗ trợ tất cả loại kết quả. Adapter chuyển dữ liệu theo hợp đồng của chính nó, còn orchestration quyết định bước tiếp theo.
+Not every provider supports all outcome types. The adapter translates data per its own contract, while orchestration decides the next step.
 
-Ma trận tối thiểu ở chiều nhận:
+Minimum inbound matrix:
 
-| Phản hồi mô phỏng | Kết quả mong đợi của ví dụ |
+| Simulated response | Expected example outcome |
 |---|---|
-| 2xx, body báo accepted và có reference hợp lệ | Chỉ ghi nhận tác vụ đã được nhận |
-| 2xx nhưng thiếu operation reference bắt buộc | Lỗi giao thức; không suy ra verified |
-| 2xx nhưng body báo rejected | Ánh xạ trạng thái nghiệp vụ bị từ chối |
-| 2xx với enum chưa biết | Không cấp bằng chứng; phát tín hiệu contract drift |
-| 2xx với trường tùy chọn mới | Chấp nhận nếu hợp đồng cho phép mở rộng |
-| JSON hỏng, content type sai hoặc body quá lớn | Từ chối trong giới hạn tài nguyên đã cấu hình |
-| 401 hoặc 403 theo hợp đồng | Báo lỗi cấu hình/quyền; không retry dồn dập |
-| 429 hoặc 5xx | Áp dụng quy tắc retry riêng của provider và ngân sách còn lại |
-| Redirect ra host khác | Không rò credential hoặc tự mở rộng đích gọi |
+| 2xx, body says accepted with valid reference | Record only that the job was accepted |
+| 2xx missing required operation reference | Protocol error; do not infer verified |
+| 2xx, body says rejected | Map to business rejected state |
+| 2xx with unknown enum | Grant no evidence; signal contract drift |
+| 2xx with new optional field | Accept if contract permits extension |
+| Malformed JSON, wrong content type, or oversized body | Reject within configured resource bounds |
+| 401 or 403 per contract | Report configuration/permission error; do not retry aggressively |
+| 429 or 5xx | Apply provider-specific retry rules and remaining budget |
+| Redirect to another host | Do not leak credentials or broaden call targets automatically |
 
-Việc một mã lỗi có retry được hay không phải dựa trên tài liệu endpoint và tính chất thao tác. Mã HTTP đơn lẻ không chứng minh thao tác chưa gây tác động ở phía provider.
+Whether an error code is retryable must depend on endpoint documentation and operation semantics. An HTTP code alone does not prove the operation had no effect on the provider side.
 
-Kiểm tra cả malformed error response. Một parser lỗi không được nuốt exception rồi trả về trạng thái thành công mặc định. Trường mới nên được xử lý theo nguyên tắc tương thích đã định nghĩa; trường bắt buộc thiếu hoặc giá trị liên quan bảo mật không nhận diện được cần dừng cấp bằng chứng.
+Also test malformed error responses. A buggy parser must not swallow exceptions and return a default success state. New fields should follow defined compatibility rules; missing required fields or unrecognized security-relevant values must halt evidence issuance.
 
-## 6. Timeout, retry và kết quả chưa xác định
+## 6. Timeouts, retries, and undetermined outcomes
 
-### 6.1. Timeout không chứng minh provider chưa thực hiện
+### 6.1. A timeout does not prove the provider did not act
 
-Xét chuỗi sau:
+Consider this sequence:
 
 ```text
-Ứng dụng                       Provider
+Application                    Provider
     | POST operation-91            |
     |----------------------------->|
-    |                              | tạo challenge / gửi thông điệp
-    |                mất kết nối   |
+    |                              | creates challenge / sends message
+    |              connection lost |
     |<------------- X -------------|
-    | không nhận được response     |
+    | no response received         |
 ```
 
-Từ phía ứng dụng, kết quả là chưa xác định. Nếu mỗi retry lại tạo một operation mới, người dùng có thể nhận nhiều challenge khác nhau hoặc nhiều thông điệp, trong khi hệ thống chỉ lưu một phần lịch sử.
+From the application's perspective, the outcome is undetermined. If every retry generates a new operation, the user may receive multiple different challenges or multiple messages while the system stores only partial history.
 
-Kịch bản test cần cố tình làm provider giả **ghi nhận tác động trước**, sau đó đóng kết nối. Chỉ mô phỏng “ném exception trước khi gọi provider” không kiểm tra được lỗi này.
+Test scenarios must intentionally make the mock provider **record the effect first**, then close the connection. Simulating only "throw exception before calling provider" does not test this bug.
 
-Với hợp đồng idempotency được provider hỗ trợ, test xác minh các lần thử của cùng operation giữ nguyên key, cùng ý nghĩa payload và không vượt thời hạn hiệu lực của key. Cùng key nhưng đổi subject hoặc purpose phải bị phát hiện, thay vì được coi là một retry hợp lệ. Đây là cách áp dụng ý tưởng định danh yêu cầu trong [AWS Builders’ Library: Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/).
+With a provider-supported idempotency contract, tests verify retries of the same operation keep the same key, same payload semantics, and stay within the key's validity window. Reusing the same key while changing subject or purpose must be detected rather than treated as a valid retry. This applies the request-identification pattern described in [AWS Builders’ Library: Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/).
 
-Nếu provider không có cơ chế idempotency hoặc tra cứu trạng thái đáng tin cậy, ứng dụng không thể tự tuyên bố exactly-once cho tác động từ xa. Test phải phản ánh giới hạn đó: operation có thể chuyển sang chờ đối soát, hết hạn an toàn hoặc chuyển xử lý theo policy đã được định nghĩa.
+If the provider lacks idempotency or reliable status lookup, the application cannot claim exactly-once remote execution. Tests must reflect that limit: the operation can transition to awaiting reconciliation, expire safely, or escalate per defined policy.
 
-### 6.2. Một kịch bản retry có thời gian ảo
+### 6.2. A retry scenario with virtual time
 
-Ví dụ chính sách test: tối đa ba lần gửi tổng cộng, thời gian chờ lần lượt do scheduler ảo điều khiển, và không gửi thêm khi attempt đã hết hạn. Đây là cấu hình minh họa, không phải mức mặc định cho production.
+Example test policy: maximum of three total sends, wait intervals controlled by a virtual scheduler, and no further sends once the attempt expires. This is an illustrative configuration, not a production default.
 
 ```text
 Given:
-  attempt còn hạn; operation-91 đã được lưu
-  lần 1: provider ghi tác động, sau đó read timeout
-  lần 2: provider nhận cùng key, trả lại reference của tác động cũ
+  attempt is unexpired; operation-91 is persisted
+  attempt 1: provider records effect, then read timeout
+  attempt 2: provider receives same key, returns reference of prior effect
 
 When:
-  chạy lần 1
-  tiến thời gian ảo tới lịch retry
-  chạy lần 2
+  run attempt 1
+  advance virtual time to retry schedule
+  run attempt 2
 
 Then:
-  có 2 HTTP invocation
-  chỉ có 1 tác động nghiệp vụ ở provider giả
-  cả hai request dùng operation-91
-  local attempt vẫn chưa có bằng chứng verified
-  chưa có recovery grant hay credential mutation
+  2 HTTP invocations occurred
+  only 1 business effect exists at the mock provider
+  both requests used operation-91
+  local attempt still has no verified evidence
+  no recovery grant or credential mutation occurred
 ```
 
-Phải phân biệt số lần gọi HTTP với số tác động nghiệp vụ. Đếm invocation bằng một không phải mục tiêu đúng cho một cơ chế retry.
+Distinguish HTTP invocation counts from business effect counts. Asserting invocation count equals one is the wrong goal for a retry mechanism.
 
-### 6.3. Các biến thể cần có
+### 6.3. Variants to include
 
-- Connect timeout, read timeout và lỗi giữa lúc đọc body.
-- Timeout sau khi provider tạo challenge nhưng trước khi local lưu reference.
-- 429 có hướng dẫn chờ hợp lệ, thiếu hoặc không parse được.
-- Thời điểm retry nằm ngoài tuổi thọ attempt hoặc ngoài cửa sổ idempotency.
-- Hai instance cùng claim một outbox item.
-- SDK tự retry cộng với retry của ứng dụng làm tăng tổng số request.
-- Circuit breaker đang mở, vừa đóng lại hoặc đang thử thăm dò.
-- Hủy attempt khi một invocation còn chạy; response thành công đến sau phải kiểm tra lại trạng thái hiện tại.
+- Connect timeout, read timeout, and mid-body read error.
+- Timeout after provider creates challenge but before local saves reference.
+- 429 with valid, missing, or unparseable retry-after hint.
+- Retry timestamp falling outside attempt lifetime or idempotency window.
+- Two instances claiming the same outbox item simultaneously.
+- SDK automatic retries stacked with application retries inflating total request count.
+- Circuit breaker open, freshly closed, or half-open probing.
+- Attempt cancelled while an invocation is in flight; late success response must re-check current state.
 
-Inject clock, scheduler và nguồn jitter có seed để test điều khiển được thứ tự. Một assertion dùng `Thread.sleep` dài rồi hy vọng callback đã chạy sẽ vừa chậm vừa khó phân biệt lỗi logic với máy CI bận.
+Inject clocks, schedulers, and seeded jitter sources so tests control ordering. An assertion using a long `Thread.sleep` hoping a callback ran is both slow and hard to distinguish from a busy CI runner.
 
-## 7. Callback và webhook: kiểm tra cả nguồn gốc lẫn ngữ cảnh
+## 7. Callbacks and webhooks: verify both provenance and context
 
-Webhook thường đi qua nhiều lớp: reverse proxy, HTTP framework, middleware parse body và handler nghiệp vụ. Test phải đi qua những lớp có thể làm thay đổi dữ liệu được ký, không chỉ gọi trực tiếp một method với object đã được đánh dấu hợp lệ.
+Webhooks typically traverse multiple layers: reverse proxy, HTTP framework, body-parsing middleware, and business handler. Tests must pass through layers that could alter signed data, rather than calling a method directly with an already-validated object.
 
-Với cơ chế chữ ký trên payload, cách lấy byte gốc, thuật toán, phần dữ liệu được ký và giới hạn thời gian phải khớp hợp đồng provider. Sau xác thực nguồn gửi, ứng dụng vẫn cần chống xử lý lặp và xác minh operation thuộc attempt nào. Các nguyên tắc này được trình bày trong [OWASP Webhook Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html); bộ tình huống dưới đây là thiết kế kiểm thử cho ứng dụng minh họa.
+For payload-signing schemes, raw byte extraction, algorithm, signed payload subset, and time bounds must match the provider contract. After source authentication, the application still needs replay protection and verification of which attempt the operation belongs to. These principles are covered in the [OWASP Webhook Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html); the scenarios below provide test design for the illustrative application.
 
-### 7.1. Ma trận xác thực callback
+### 7.1. Callback verification matrix
 
-| Tình huống | Điều phải quan sát |
+| Scenario | What must be observed |
 |---|---|
-| Chữ ký đúng cho byte gốc và key được phép | Callback được phép đi tiếp tới kiểm tra ngữ cảnh |
-| Sửa một byte trong body sau khi ký | Không tạo evidence hoặc chuyển trạng thái |
-| Thiếu chữ ký, sai định dạng hoặc sai thuật toán | Từ chối theo hợp đồng, không fallback sang chế độ bỏ xác thực |
-| Chữ ký đúng nhưng dùng secret của provider account khác | Không gắn kết quả sang attempt hiện tại |
-| Body bị middleware parse rồi serialize lại | Verifier vẫn dùng dữ liệu đúng như hợp đồng yêu cầu |
-| Timestamp nằm ngoài cửa sổ đã cấu hình | Xử lý theo quy tắc freshness của provider, không tự kéo dài thời hạn attempt |
-| Key mới và key cũ trong giai đoạn rotation | Chỉ tập key được phê duyệt còn hiệu lực được sử dụng |
-| Key cũ đã bị thu hồi | Không còn được chấp nhận sau mốc hiệu lực |
-| Kích thước body vượt giới hạn | Dừng sớm, không chiếm bộ nhớ không giới hạn |
+| Valid signature over raw bytes and allowed key | Callback allowed to proceed to context checks |
+| Single byte modified in body after signing | No evidence created or state transitioned |
+| Missing signature, malformed format, or wrong algorithm | Rejected per contract; no fallback to unauthenticated mode |
+| Valid signature using another provider account's secret | Result not attached to current attempt |
+| Body parsed and re-serialized by middleware | Verifier still uses exact data required by contract |
+| Timestamp outside configured window | Handled per provider freshness rule; does not extend attempt lifetime |
+| New key and old key during rotation window | Only active approved key set is accepted |
+| Old key revoked | No longer accepted past effective cutoff |
+| Body size exceeds limit | Aborts early without unbounded memory allocation |
 
-Không phải mọi provider đều có timestamp ký hoặc cùng cơ chế xác thực. Nếu hợp đồng không cung cấp freshness theo timestamp, cần kiểm thử biện pháp được thiết kế thay thế, chẳng hạn đối soát trạng thái qua API đã xác thực và quản lý operation một lần. Không bịa thêm một header rồi coi nó là bảo đảm do provider cung cấp.
+Not every provider includes signed timestamps or identical authentication schemes. If the contract provides no timestamp-based freshness, test the alternative designed control, such as status reconciliation via authenticated API and single-use operation management. Never invent a header and treat it as a provider-supplied guarantee.
 
-Key ID hoặc thông tin định tuyến trong request chỉ được dùng để tìm trong tập cấu hình đã được tin cậy. Test cần chứng minh chúng không thể kích hoạt việc tải key từ URL tùy ý hoặc lựa chọn secret của tenant bất kỳ.
+Key IDs or routing info in requests may only be used to look up entries in an already-trusted configuration set. Tests must prove they cannot trigger fetching keys from arbitrary URLs or selecting an arbitrary tenant's secret.
 
-### 7.2. Chữ ký hợp lệ chưa đủ
+### 7.2. A valid signature is not enough
 
-Tạo một callback được ký đúng bằng secret test nhưng có operation reference thuộc tenant khác. Callback này đã vượt qua lớp xác thực transport, song vẫn phải bị chặn trước khi tạo bằng chứng cho tài khoản đích.
+Craft a callback properly signed with a test secret but carrying an operation reference belonging to another tenant. This callback passes transport authentication yet must still be blocked before creating evidence for the target account.
 
-Lần lượt thay đổi từng thành phần:
+Vary each component one by one:
 
 ```text
 providerId
 providerAccount
 environment
 operationId
-attemptId hoặc ánh xạ operation -> attempt
+attemptId or operation -> attempt mapping
 account/subject binding
 purpose
 challengeGeneration
 ```
 
-Nếu callback không mang đủ các trường trên, ứng dụng lấy chúng từ ánh xạ local đã được tạo khi khởi tạo operation. Test không nên tự thêm những field mà provider thật không gửi, vì cách đó có thể tạo cảm giác an toàn giả.
+If callbacks do not carry all fields above, the application retrieves them from local mappings created when initiating the operation. Tests should not artificially inject fields a real provider never sends, as doing so creates a false sense of security.
 
-Một receipt `DELIVERED` cho email hoặc SMS không thể trở thành `VerifiedEvidence`. Một kết quả `VERIFIED` cho purpose đăng nhập thông thường cũng không mặc nhiên đủ để tháo MFA hoặc đăng ký passkey mới. Test phải kiểm tra điểm ánh xạ giữa vocabulary của provider và vocabulary miền.
+A `DELIVERED` receipt for email or SMS cannot become `VerifiedEvidence`. Nor is a `VERIFIED` outcome for a normal login purpose automatically sufficient to remove MFA or register a new passkey. Tests must verify the mapping point between provider vocabulary and domain vocabulary.
 
-### 7.3. Replay và xử lý lặp
+### 7.3. Replay and duplicate processing
 
-Đối với provider có event ID ổn định, một khóa khử trùng có thể là:
+For providers with stable event IDs, a deduplication key might be:
 
 ```text
 (providerId, providerAccount, environment, eventId)
 ```
 
-Phạm vi khóa phải theo tính duy nhất mà provider công bố. Không giả định event ID duy nhất toàn cầu nếu hợp đồng chỉ bảo đảm trong một tài khoản.
+Key scope must match the uniqueness advertised by the provider. Never assume event IDs are globally unique if the contract only guarantees uniqueness within one account.
 
-Kịch bản test quan trọng:
+Critical test scenario:
 
-1. Gửi event chưa xác thực với một event ID đã đoán được.
-2. Gửi event thật, xác thực hợp lệ, có cùng ID.
-3. Xác minh lần gửi giả không chiếm trước khóa dedup và chặn mất event thật.
-4. Gửi lại event thật nhiều lần, gồm cả đồng thời trên hai instance.
-5. Xác minh chỉ một lần áp dụng bằng chứng và tối đa một lần phát sinh tác động miền theo policy.
+1. Send an unauthenticated event with a guessed event ID.
+2. Send the genuine, validly authenticated event with the same ID.
+3. Verify the spoofed submission did not pre-occupy the deduplication key and block the genuine event.
+4. Redeliver the genuine event multiple times, including concurrently across two instances.
+5. Verify evidence is applied once and at most one domain effect occurs per policy.
 
-Có hai mẫu xử lý thường gặp. Handler có thể áp dụng thay đổi miền và đánh dấu event trong cùng transaction. Hoặc handler xác thực rồi ghi event vào inbox bền vững; consumer áp dụng thay đổi và đánh dấu xử lý bằng giao dịch phù hợp. Test phải thể hiện đúng mẫu đang dùng.
+Two processing patterns are common. The handler may apply the domain change and mark the event in the same transaction. Or the handler authenticates and persists the event into a durable inbox; a consumer applies the change and marks processed in an appropriate transaction. Tests must reflect the exact pattern used.
 
-Nếu trả 2xx trước khi event được lưu bền vững, một crash có thể làm mất sự kiện vì provider tưởng đã giao xong. Nếu lưu “đã xử lý” trước khi thực hiện thay đổi miền, crash có thể làm bỏ sót tác động. Cần chèn lỗi giữa các bước ấy để chứng minh cơ chế recovery của inbox.
+Returning 2xx before persisting the event risks losing it on crash because the provider considers delivery finished. Marking "processed" before applying the domain change risks dropping the effect on crash. Inject faults between those steps to prove inbox recovery mechanisms.
 
-### 7.4. Event đến muộn và sai thứ tự
+### 7.4. Late and out-of-order events
 
-Các chuỗi cần thử gồm:
+Sequences to test include:
 
 ```text
 ACCEPTED -> DELIVERED
 DELIVERED -> ACCEPTED
-VERIFIED -> cùng VERIFIED gửi lại
-CANCELLED cục bộ -> VERIFIED đến muộn
-EXPIRED cục bộ -> VERIFIED có observedAt trước expiresAt
-operation cũ -> callback sau khi tạo challengeGeneration mới
+VERIFIED -> duplicate VERIFIED redelivery
+local CANCELLED -> late VERIFIED
+local EXPIRED -> VERIFIED with observedAt before expiresAt
+old operation -> callback after creating a new challengeGeneration
 ```
 
-Không sắp xếp trạng thái bằng timestamp đơn thuần nếu provider không bảo đảm thứ tự ấy. Nếu cần quyết định dựa trên trạng thái authoritative, mô phỏng cả API đối soát và sự cố của API đó.
+Do not order state purely by timestamps if the provider does not guarantee that ordering. If decisions require authoritative state, simulate both the reconciliation API and failures of that API.
 
-Trong hợp đồng ví dụ, attempt đã hết hạn ở thời điểm ứng dụng chấp nhận bằng chứng không được cấp quyền, kể cả callback khai thời điểm xác minh trước đó. Một sản phẩm cho phép khoảng trễ nhận kết quả phải định nghĩa khoảng trễ, nguồn thời gian và các điều kiện bổ sung một cách rõ ràng; test sẽ được viết theo policy ấy.
+In the illustrative contract, an attempt already expired at the moment the application accepts evidence cannot grant authority, even if the callback reports an earlier verification time. A product allowing a grace window for late results must define the window, time source, and extra conditions explicitly; tests will follow that policy.
 
-## 8. Ví dụ Java: kiểm thử điều kiện sử dụng bằng chứng
+## 8. Java example: testing evidence eligibility conditions
 
-Đoạn dưới minh họa một unit test bằng Java 17 và JUnit 5. Nó không gọi provider thật. Kiểu `Evidence` ở đây đại diện dữ liệu đã đi qua xác thực callback và đối chiếu operation; trong hệ thống thực, không được cho controller tạo dữ liệu “đã xác thực” chỉ từ field người gọi gửi.
+The snippet below illustrates a unit test in Java 17 and JUnit 5. It does not call a real provider. The `Evidence` type represents data that has already passed callback authentication and operation lookup; in a real system, controllers must never construct "verified" data solely from caller-supplied fields.
 
-Hàm được kiểm tra chỉ quyết định evidence có đủ điều kiện để policy xem xét tiếp hay không. Nó chưa cấp grant, chưa thay credential và chưa thay thế các test transaction hoặc chữ ký.
+The function under test only decides whether evidence is eligible for further policy consideration. It does not issue grants, change credentials, or replace transaction or signature tests.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -446,96 +446,96 @@ class ProviderEvidencePolicyTest {
 }
 ```
 
-Khi mở rộng bộ test, dùng test tham số hóa để lần lượt thay provider account, environment, account, purpose và operation. Không chỉ có một test đổi tenant rồi suy ra toàn bộ các ràng buộc khác đã được kiểm chứng.
+When expanding the test suite, use parameterized tests to vary provider account, environment, account, purpose, and operation one by one. Never write a single test changing tenant and assume all other bindings are verified.
 
-Ví dụ trên dùng so sánh thời gian chặt để dễ thấy điều kiện biên. Nếu hợp đồng provider có sai lệch đồng hồ cho phép, phần chuẩn hóa và xác thực thời gian phải được kiểm thử riêng, với giới hạn cụ thể. Thời hạn attempt và cửa sổ xác thực chữ ký là hai quy tắc khác nhau.
+The example uses strict time comparisons to make boundary conditions clear. If a provider contract permits clock skew, time normalization and validation must be tested separately with explicit bounds. Attempt expiration and signature verification windows are two distinct rules.
 
-## 9. Kiểm thử giao dịch, inbox/outbox và cạnh tranh
+## 9. Testing transactions, inbox/outbox, and concurrency
 
-Provider không tham gia transaction cơ sở dữ liệu local. Vì vậy test cần chủ động tạo các điểm dừng giữa lưu operation, gọi API, nhận callback và ghi trạng thái.
+Providers do not participate in local database transactions. Therefore, tests must deliberately create breakpoints between persisting an operation, calling the API, receiving callbacks, and recording state.
 
-### 9.1. Khởi tạo operation
+### 9.1. Operation initiation
 
-Một mẫu thiết kế là lưu attempt, operation và outbox item trong cùng transaction. Sau commit, dispatcher mới gọi provider.
+One design pattern persists the attempt, operation, and outbox item in the same transaction. After commit, a dispatcher calls the provider.
 
-Kiểm thử:
+Test:
 
-- Rollback transaction tạo attempt thì không có outbox item có thể được gửi.
-- Crash sau commit nhưng trước khi dispatch vẫn cho phép worker lấy lại tác vụ.
-- Hai dispatcher cạnh tranh không làm mất quyền sở hữu operation.
-- Dispatcher bị dừng sau tác động từ xa thì việc chạy lại vẫn giữ định danh operation.
-- Outbox item hết lease không làm retry vô hạn ngoài tuổi thọ attempt.
-- Attempt đã hủy trước dispatch không còn được gửi chỉ vì item cũ vẫn nằm trong queue.
+- Rolling back the attempt-creation transaction leaves no outbox item eligible to be sent.
+- Crashing after commit but before dispatch still allows a worker to pick up the job.
+- Two competing dispatchers do not lose ownership of the operation.
+- Stopping a dispatcher after the remote effect means re-running keeps the same operation identifier.
+- Outbox lease expiration does not cause infinite retries past attempt lifetime.
+- An attempt cancelled before dispatch is no longer sent merely because an old item sits in the queue.
 
-Outbox bảo đảm ý định gửi được lưu cùng dữ liệu local theo thiết kế này. Nó không tự cung cấp exactly-once ở provider; phần đó còn phụ thuộc hợp đồng từ xa.
+An outbox guarantees outbound intent is persisted alongside local data in this design. It does not by itself provide exactly-once execution at the provider; that still depends on the remote contract.
 
-### 9.2. Callback đến trước response
+### 9.2. Callback arriving before response
 
-Một race thực tế là provider gửi callback rất nhanh trong khi HTTP request khởi tạo còn chưa trả response. Nếu ứng dụng chỉ tạo ánh xạ operation sau response, handler có thể không tìm thấy attempt.
+A real-world race occurs when a provider sends a callback very quickly before the initiating HTTP request finishes returning a response. If the application only creates the operation mapping after the response, the handler may fail to find the attempt.
 
-Test cần điều khiển lịch:
+Tests must control the schedule:
 
 ```text
-1. Local lưu operation và reference tương quan được phép dùng.
-2. Provider giả tiếp nhận request.
-3. Provider giả phát callback trước khi trả response.
-4. Callback đi qua xác thực, inbox và đối chiếu context.
-5. HTTP response khởi tạo mới được thả ra.
-6. Consumer xử lý đến trạng thái nhất quán.
+1. Local persists operation and usable correlation reference.
+2. Mock provider accepts request.
+3. Mock provider emits callback before returning response.
+4. Callback passes authentication, inbox, and context matching.
+5. Initiating HTTP response is released.
+6. Consumer processes to consistent state.
 ```
 
-Nếu hợp đồng chỉ cho biết operation ID sau response, thiết kế cần một cơ chế đối soát hoặc lưu callback chờ ghép đã được xác thực và có giới hạn. Test kiểm tra cả trường hợp callback không bao giờ ghép được: hết hạn, cảnh báo và không cấp quyền.
+If the contract only reveals the operation ID in the response, the design needs a reconciliation mechanism or bounded storage for authenticated unmatched callbacks. Tests also cover callbacks that can never be matched: expiring, alerting, and granting no authority.
 
-### 9.3. Hai callback hợp lệ cùng lúc
+### 9.3. Two valid callbacks at the same time
 
-Dùng barrier hoặc latch để hai transaction cùng nhìn thấy trạng thái ban đầu, rồi cho phép chúng cạnh tranh khi cập nhật. Chạy qua database thật của môi trường test để kiểm chứng unique constraint, locking hoặc compare-and-set đang dùng.
+Use a barrier or latch so two transactions observe the initial state together, then let them contend when updating. Run against the test environment's real database to verify the unique constraints, locking, or compare-and-set in use.
 
-Sau khi cả hai kết thúc, kiểm tra:
+After both finish, verify:
 
-- Một chuyển trạng thái nghiệp vụ hợp lệ được ghi nhận.
-- Không có hai recovery grant còn hiệu lực cho cùng quyết định một lần của ví dụ.
-- Không tăng credential version hai lần.
-- Không tạo hai thông báo hoàn tất hoặc hai yêu cầu thu hồi session ngoài semantics đã định.
-- Transaction thất bại có đường retry an toàn và không làm event bị đánh dấu xử lý nhầm.
+- Exactly one valid business state transition is recorded.
+- No two active recovery grants exist for the example's single-use decision.
+- Credential version does not increment twice.
+- Duplicate completion notifications or session revocation requests are not emitted beyond defined semantics.
+- Failing transactions have a safe retry path without mistakenly marking events processed.
 
-Không dùng một mock repository lưu vào map rồi kết luận database production xử lý race đúng. Ngược lại, cũng không cần ép provider chỉ gửi một callback; hệ thống phải chịu được giao lặp theo hợp đồng.
+Never use an in-memory map repository to conclude production databases handle races properly. Conversely, do not force providers to send only one callback; the system must tolerate duplicate deliveries per contract.
 
-### 9.4. Phạm vi transaction khi hoàn tất khôi phục
+### 9.4. Transaction scope on recovery completion
 
-Nếu thay credential và đánh dấu grant đã dùng là một hành động local, test cần xác minh rollback không để lại trạng thái nửa chừng. Nếu session ở dịch vụ khác, thường không thể giả định một transaction bao trùm tất cả.
+If changing credentials and marking the grant used are a local action, tests must verify rollbacks leave no half-finished state. If sessions live in another service, a single transaction spanning everything usually cannot be assumed.
 
-Thiết kế có thể dùng auth version, trạng thái hạn chế truy cập hoặc sự kiện thu hồi session qua outbox. Assertion phải kiểm tra đúng biện pháp đã chọn: session cũ không tiếp tục có quyền trái policy trong khoảng trễ, thông điệp thu hồi được giao lại khi lỗi, và API không báo hoàn tất theo nghĩa mạnh hơn bảo đảm thực tế.
+Designs may use an auth version, restricted access state, or session revocation events via outbox. Assertions must verify the exact chosen mechanism: old sessions do not retain unauthorized access past the delay window, revocation messages are redelivered on failure, and APIs do not report completion in a stronger sense than actual guarantees.
 
-## 10. Chuyển provider và fallback có giữ nguyên mức bảo đảm không
+## 10. Do provider failover and fallback preserve assurance levels?
 
-Khi nhà cung cấp A lỗi, việc chuyển sang B có thể cải thiện khả dụng nhưng cũng tạo thêm đường để tấn công luồng khôi phục. Đặc biệt nguy hiểm nếu “dịch vụ xác minh danh tính đang lỗi” tự động biến thành “chỉ cần email”.
+When provider A fails, failing over to B can improve availability while also creating another path to attack the recovery flow. It is especially dangerous if "identity verification service is down" automatically degrades into "email only".
 
-Tách hai tình huống:
+Separate two situations:
 
-**Đổi tuyến chuyển phát cùng năng lực.** Ví dụ dùng nhà cung cấp email khác để gửi cùng loại thông điệp tới kênh đã được chọn. Cần kiểm thử idempotency, nội dung, reference, callback và chi phí gửi lặp. Hai provider có thể không chia sẻ idempotency key, nên cùng một intent có thể tạo hai lần chuyển phát nếu A thực tế đã nhận trước khi timeout.
+**Switching delivery route with equivalent capability.** For example, using another email provider to send the same message type to the already-selected channel. Test idempotency, content, references, callbacks, and duplicate-send cost. Two providers may not share idempotency keys, so one intent can produce two deliveries if A actually accepted before timing out.
 
-**Đổi phương thức chứng minh.** Ví dụ chuyển từ một tổ hợp bằng chứng sang một phương thức khác. Chỉ thực hiện khi policy cho phép mức bảo đảm tương ứng. Test phải chứng minh thiếu provider không tự biến thành quyền bỏ MFA, bỏ thời gian chờ hoặc sử dụng địa chỉ mới chưa được xác minh.
+**Switching proof method.** For example, moving from one combination of evidence to another method. Only permit this when policy approves an equivalent assurance level. Tests must prove a missing provider never turns into permission to skip MFA, skip waiting periods, or use an unverified new address.
 
-Ma trận fallback nên có:
+A fallback matrix should cover:
 
-| Điểm gây lỗi | Câu hỏi cần kiểm tra |
+| Fault point | Question to verify |
 |---|---|
-| A từ chối rõ ràng trước tác động | B có được policy cho phép và nhận đúng context không |
-| A timeout sau tác động | Có đối soát hoặc xử lý được rủi ro hai thao tác cùng tồn tại không |
-| A trả kết quả sau khi B đã được chọn | Operation cũ còn đủ điều kiện đóng góp bằng chứng không |
-| A gửi callback sau khi challenge mới thay thế | Generation cũ có bị loại theo policy không |
-| B khác provider account của tenant | Routing có giữ đúng credential và namespace không |
-| Cả A lẫn B lỗi | Luồng có chờ, hết hạn hoặc đi vào hỗ trợ được kiểm soát không |
+| A explicitly rejects before acting | Is B permitted by policy and given the right context? |
+| A times out after acting | Is there reconciliation or handling for two coexisting operations? |
+| A returns a result after B was selected | Is the old operation still eligible to contribute evidence? |
+| A sends callback after a new challenge superseded it | Is the old generation rejected per policy? |
+| B uses a different tenant provider account | Does routing keep the right credentials and namespace? |
+| Both A and B fail | Does the flow wait, expire, or route to controlled support? |
 
-Trong thiết kế thay thế operation của ví dụ, operation mới đi kèm một challengeGeneration mới và operation cũ bị đánh dấu superseded. Nếu thiết kế chủ động cho nhiều operation cùng hoạt động, cần kiểm thử luật gộp bằng chứng để cùng một yếu tố không bị tính thành hai yếu tố độc lập.
+In the example's operation-replacement design, a new operation carries a new `challengeGeneration` and the old operation is marked superseded. If a design intentionally allows multiple concurrent active operations, test evidence-aggregation rules so the same factor is not counted twice as two independent factors.
 
-Fallback cũng không được vô hiệu hóa rate limit. Mọi tuyến cùng phục vụ một yêu cầu cần được tính vào ngân sách lạm dụng phù hợp, bên cạnh quota riêng từng provider.
+Fallback must also never disable rate limits. All routes serving one request must count toward the appropriate abuse budget, alongside per-provider quotas.
 
-## 11. Kết quả provider phải dẫn đến đúng quyền của tài khoản và session
+## 11. Provider outcomes must lead to proper account and session permissions
 
-Bộ test tích hợp nên có snapshot trước và sau của trạng thái bảo mật. Snapshot không chứa mật khẩu thô, token, private key hoặc dữ liệu xác minh danh tính đầy đủ.
+Integration tests should capture before-and-after snapshots of security state. Snapshots must not contain raw passwords, tokens, private keys, or full identity verification records.
 
-Có thể ghi nhận các giá trị kiểm tra như:
+Track verifiable values such as:
 
 ```text
 credentialVersion
@@ -548,26 +548,26 @@ existingSessionAuthorizationResult
 recoveryNotificationOutboxCount
 ```
 
-Đối với thao tác chỉ gửi email, timeout, callback chữ ký sai hoặc evidence không khớp, kiểm tra không phát sinh recovery grant hay thay đổi credential. Với thao tác đã được policy chấp nhận và người dùng thực hiện hoàn tất, kiểm tra đúng credential mục tiêu được đổi, grant đã dùng không thể dùng lại, và session được xử lý theo quy tắc đã định.
+For email-send-only operations, timeouts, invalidly signed callbacks, or mismatched evidence, verify no recovery grant is issued and no credential changes. For operations accepted by policy and completed by the user, verify the exact target credential changed, the spent grant cannot be reused, and sessions are handled per defined rules.
 
-OWASP khuyến nghị token khôi phục mật khẩu có thời hạn, dùng một lần và được liên kết với người dùng; việc yêu cầu khôi phục không tự tạo thay đổi tài khoản. Các điểm này là cơ sở cho những assertion tương ứng trong [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends that password recovery tokens be time-limited, single-use, and bound to the user; requesting recovery must not by itself alter account state. These points ground corresponding assertions in the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Riêng reset MFA hoặc đăng ký passkey mới, test cần kiểm tra thêm:
+Specifically for MFA reset or new passkey enrollment, tests must also verify:
 
-- Grant có scope đủ hẹp cho hành động được duyệt.
-- Không thể đổi purpose trong request cuối để thực hiện hành động khác.
-- Đăng ký authenticator mới vẫn thực hiện nghi thức xác thực/đăng ký tương ứng.
-- Authenticator bị mất hoặc nghi bị chiếm quyền được xử lý theo policy.
-- Một session tạo trong giai đoạn khôi phục không được mặc nhiên có toàn bộ quyền của session đăng nhập bình thường.
-- Callback đến sau khi credential đã đổi không thể mở lại một cửa sổ thay đổi mới.
+- The grant is scoped narrowly enough for the approved action.
+- Purpose cannot be swapped in the final request to perform another action.
+- Registering a new authenticator still enforces the corresponding verification/registration ceremony.
+- Lost or suspected-compromised authenticators are handled per policy.
+- A session created during recovery does not automatically carry full permissions of a normal login session.
+- Callbacks arriving after credentials have changed cannot reopen a new modification window.
 
-Kiểm tra một endpoint trả 200 chưa chứng minh session cũ đã bị thu hồi. Cần dùng session cũ gọi một tài nguyên có bảo vệ sau hành động và kiểm tra kết quả thực thi quyền, hoặc quan sát cơ chế auth version nếu đó là thiết kế đang dùng.
+Checking that an endpoint returns 200 does not prove old sessions were revoked. Call a protected resource using the old session after the action and check authorization enforcement, or observe the auth version mechanism if that is the design used.
 
-## 12. Thông báo, dữ liệu nhạy cảm và quan sát vận hành
+## 12. Notifications, sensitive data, and operational observability
 
-Provider error có thể chứa địa chỉ, số điện thoại, nội dung request hoặc đường dẫn có token. Test nên dùng những chuỗi sentinel tổng hợp để tìm xem chúng có xuất hiện ở log, trace, metric label, dead-letter queue và artifact CI không.
+Provider errors can include addresses, phone numbers, request payloads, or URLs containing tokens. Tests should use synthetic sentinel strings to check whether they appear in logs, traces, metric labels, dead-letter queues, and CI artifacts.
 
-Ví dụ:
+For example:
 
 ```text
 syntheticEmail = recovery-sentinel-17@example.test
@@ -575,92 +575,92 @@ syntheticToken = TEST_ONLY_NEVER_VALID_TOKEN_17
 syntheticOtp   = TEST_ONLY_CODE_17
 ```
 
-Bộ kiểm tra cần bao phủ cả happy path và exception path. Việc log được che trên response thành công không bảo đảm SDK exception không in nguyên request.
+Tests must cover both happy paths and exception paths. Redacting logs on success responses does not guarantee SDK exceptions avoid printing entire requests.
 
-Dữ liệu quan sát hữu ích thường là operation reference không mang bí mật, loại lỗi đã chuẩn hóa, provider account được biểu diễn bằng định danh nội bộ và độ trễ. Không gắn raw token, số điện thoại hay tài liệu định danh vào metric label.
+Useful observability data typically includes non-secret operation references, normalized error categories, provider accounts represented by internal IDs, and latencies. Never attach raw tokens, phone numbers, or identity documents to metric labels.
 
-Ở API khởi tạo công khai, kiểm tra phản hồi với tài khoản tồn tại và không tồn tại theo chính sách chống dò tài khoản của sản phẩm. Không trả lỗi provider chi tiết chỉ ở nhánh tài khoản có thật. Với timing, tránh assertion mong hai request có thời gian bằng nhau tuyệt đối; kiểm tra kiến trúc xử lý bất đồng bộ và dùng đánh giá phân bố có thiết kế khi cần xác minh kênh thời gian.
+On public initiation APIs, check responses for existing and non-existing accounts against the product's anti-enumeration policy. Never return detailed provider errors solely on the real-account branch. For timing, avoid assertions expecting two requests to take strictly equal time; inspect asynchronous processing architecture and use designed distribution evaluations when timing side channels must be checked.
 
-Các nhánh kiểm thử khác:
+Other test branches:
 
-- Provider phản hồi địa chỉ không hợp lệ nhưng public API vẫn giữ thông điệp phù hợp.
-- Người dùng yêu cầu gửi lại nhiều lần không tạo bão email/SMS.
-- Template thể hiện đúng mục đích và ngôn ngữ, không chèn dữ liệu chưa escape.
-- Link khôi phục sử dụng origin được cấu hình tin cậy, không theo Host header tùy ý.
-- Thông báo hoàn tất khôi phục được tạo theo policy và có đường phục hồi khi gửi lỗi.
-- Dead-letter không trở thành kho bí mật tồn tại vô thời hạn.
+- Provider reports an invalid address while the public API preserves an appropriate neutral message.
+- Repeated user resend requests do not cause an email/SMS flood.
+- Templates display the right purpose and language without injecting unescaped data.
+- Recovery links use a trusted configured origin rather than arbitrary `Host` headers.
+- Recovery completion notifications are generated per policy with a recovery path on delivery failure.
+- Dead-letter queues do not become indefinite secret stores.
 
-Nếu kiểm thử payload thực sự cần một token có khả năng được xác minh trong hệ thống test, chỉ giữ nó trong phạm vi test cần thiết và hủy dữ liệu sau test theo cơ chế fixture. Không xuất nội dung đó ra artifact chẩn đoán dùng chung.
+If payload tests genuinely require a verifiable token within the test system, scope it strictly to the needed test and destroy data afterward via fixture cleanup. Never export such contents to shared diagnostic artifacts.
 
-## 13. Sandbox, contract drift và tổ chức chạy trên CI
+## 13. Sandboxes, contract drift, and CI execution structure
 
-Một pipeline thực dụng gồm ba nhóm:
+A pragmatic pipeline has three groups:
 
-1. **Mỗi thay đổi:** policy test, adapter với HTTP stub, các case callback chữ ký và các integration test quan trọng chạy cục bộ.
-2. **Theo lịch hoặc trước thay đổi tích hợp:** contract/sandbox test bằng tài khoản tổng hợp, credential giới hạn và quota được kiểm soát.
-3. **Trước phát hành thay đổi lớn:** kịch bản phục hồi crash, race, outage và fallback trên môi trường tích hợp cô lập.
+1. **Every change:** policy tests, adapters with HTTP stubs, callback signature cases, and critical integration tests run locally.
+2. **Scheduled or before integration changes:** contract/sandbox tests using synthetic accounts, scoped credentials, and controlled quotas.
+3. **Before major releases:** crash recovery, race, outage, and fallback scenarios on an isolated integration environment.
 
-Sandbox test cần có điều kiện tránh gọi nhầm production: kiểm tra endpoint, provider account, môi trường, credential test và danh sách người nhận được phép. Chỉ một biến cấu hình tên “test” không đủ chứng minh lệnh gửi sẽ tới môi trường test.
+Sandbox tests need safeguards against accidentally calling production: verify endpoints, provider accounts, environments, test credentials, and recipient allowlists. A single config variable named "test" does not prove outbound calls target the test environment.
 
-Không dùng test sandbox làm phụ thuộc bắt buộc của mọi unit test. Một sự cố bên ngoài cần được báo là lỗi khả dụng môi trường khi đúng bản chất, nhưng không được dùng nhãn ấy để che lỗi adapter đã tái hiện được.
+Never make sandbox tests a mandatory dependency for every unit test. An external outage should be reported as an environment availability failure when true, but never use that label to mask reproducible adapter bugs.
 
-Đối với contract drift, quản lý các fixture sau:
+To guard against contract drift, maintain versioned fixtures such as:
 
-- Response thành công thực tế đã được khử dữ liệu nhạy cảm.
-- Response lỗi nghiệp vụ và lỗi xác thực.
-- Mẫu callback được ký bằng key test và byte body cố định.
-- Mẫu enum chưa biết, thiếu field và có field mới.
-- Phiên bản schema/API, ngày đối chiếu và các giả định quan trọng.
+- Sanitized real success responses.
+- Business error and authentication error responses.
+- Callback samples signed with test keys and fixed body bytes.
+- Samples with unknown enums, missing fields, and new fields.
+- Schema/API versions, verification dates, and key assumptions.
 
-Fixture callback cần giữ đúng dữ liệu dùng ký; serializer thay đổi khoảng trắng có thể làm chữ ký hỏng dù object JSON có cùng ý nghĩa. Một test riêng nên chứng minh việc kiểm tra chữ ký thật sự thất bại khi payload bị sửa.
+Callback fixtures must preserve exact signed bytes; serializers altering whitespace can break signatures even when JSON objects are semantically identical. A dedicated test should prove signature verification actually fails when the payload is tampered with.
 
-Khi đổi SDK hoặc API version, chạy lại adapter test và các kịch bản retry. SDK có thể thay đổi timeout, hành vi retry hoặc cách serialize ngay cả khi interface miền không đổi.
+When upgrading SDKs or API versions, re-run adapter tests and retry scenarios. SDKs can change timeouts, retry behavior, or serialization even when domain interfaces remain unchanged.
 
-## 14. Kịch bản xuyên suốt: callback cũ sau khi người dùng đổi MFA
+## 14. End-to-end scenario: stale callback after user replaces MFA
 
-Giả sử người dùng mất thiết bị MFA và tạo attempt A:
+Suppose a user loses their MFA device and creates attempt A:
 
 ```text
-T0: A dùng generation 4, provider operation P1.
-T1: P1 timeout sau khi provider đã tiếp nhận.
-T2: Policy cho phép tạo operation thay thế P2, generation tăng lên 5.
-T3: P2 trả evidence hợp lệ; các điều kiện policy khác đã được thỏa mãn.
-T4: Người dùng hoàn tất thay MFA bằng grant giới hạn.
-T5: Callback VERIFIED của P1, generation 4, mới tới.
+T0: A uses generation 4, provider operation P1.
+T1: P1 times out after provider accepted it.
+T2: Policy permits creating replacement operation P2, incrementing generation to 5.
+T3: P2 returns valid evidence; other policy conditions are satisfied.
+T4: User completes MFA replacement using a scoped grant.
+T5: VERIFIED callback for P1, generation 4, finally arrives.
 ```
 
-Bộ test phải giữ callback P1 lại bằng một hàng đợi do fixture điều khiển, sau đó thả nó tại T5. Không dùng thời gian chờ ngẫu nhiên để tạo tình huống.
+The test suite must hold callback P1 in a fixture-controlled queue and release it at T5. Never use random wait durations to orchestrate this scenario.
 
-Assertions nên tập trung vào tác động:
+Assertions should focus on effects:
 
-- Callback P1 có thể được ghi nhận để audit nhưng không tạo evidence sử dụng được.
-- Attempt đã hoàn tất giữ trạng thái terminal.
-- Số grant được cấp không tăng.
-- MFA vừa đăng ký không bị thay, xóa hoặc gắn thêm authenticator khác.
-- Session cũ tiếp tục chịu cơ chế kiểm soát đã áp dụng ở T4.
-- Không phát thêm thông báo “khôi phục thành công” cho cùng quyết định.
-- Gửi lại callback P1 vẫn không gây tác động mới.
+- Callback P1 may be recorded for audit, but produces no usable evidence.
+- The completed attempt stays in a terminal state.
+- Issued grant count does not increase.
+- Newly enrolled MFA is not replaced, deleted, or supplemented with another authenticator.
+- Old sessions remain subject to controls applied at T4.
+- No duplicate "recovery succeeded" notification is emitted for the same decision.
+- Redelivering callback P1 still causes no new effect.
 
-Sau đó chạy biến thể P1 dùng event ID trùng một callback của provider account khác. Nếu dedup chỉ dựa vào event ID mà thiếu namespace cần thiết, bộ test sẽ phát hiện sự kiện hợp lệ bị bỏ qua hoặc được gắn nhầm.
+Next, run a variant where P1 uses an event ID colliding with a callback from a different provider account. If deduplication keys only on event ID without necessary namespace fields, the test suite will catch legitimate events being dropped or misattributed.
 
-## 15. Hoàn thiện một bộ recovery provider tests có thể đánh giá được
+## 15. Completing an evaluable recovery provider test suite
 
-Một danh sách test có giá trị cần thể hiện được liên kết từ rủi ro đến oracle, thay vì chỉ đếm số test hoặc tỷ lệ coverage.
+A valuable test catalog demonstrates clear traceability from risks to oracles, rather than merely counting tests or coverage percentages.
 
-| Rủi ro | Tình huống tái hiện | Oracle chính |
+| Risk | Reproduction scenario | Primary oracle |
 |---|---|---|
-| Nhầm chuyển phát với xác minh | Chỉ nhận receipt DELIVERED | Không có recovery grant |
-| Khôi phục chéo tenant | Callback hợp lệ của operation tenant khác | Không có thay đổi ở tài khoản đích |
-| Retry tạo thao tác mới | Provider thực hiện rồi timeout | Cùng operation/key; tác động theo đúng hợp đồng |
-| Replay làm cấp quyền lại | Gửi trùng callback đồng thời | Một quyết định miền và không có tác động kép |
-| Evidence cũ hồi sinh attempt | Callback sau hủy/hết hạn/đổi generation | Attempt không được mở lại |
-| Mất event sau crash | Dừng tiến trình giữa inbox và xử lý | Xử lý lại an toàn, không mất ý định bền vững |
-| Fallback làm giảm mức bảo đảm | Provider mạnh lỗi, tuyến khác sẵn sàng | Policy vẫn yêu cầu bằng chứng đủ mức |
-| Lộ bí mật khi gặp lỗi | SDK exception chứa sentinel | Log và artifact không có bí mật |
-| Session còn quyền trái policy | Dùng session cũ sau hoàn tất | Quyền bị hạn chế/thu hồi theo thiết kế |
+| Confusing delivery with verification | Receive only `DELIVERED` receipt | No recovery grant issued |
+| Cross-tenant recovery | Valid callback for another tenant's operation | No changes on target account |
+| Retry creates new operation | Provider executes then times out | Same operation/key; effects strictly per contract |
+| Replay re-issues authorization | Concurrent duplicate callbacks | Single domain decision and no duplicate effects |
+| Stale evidence resurrects attempt | Callback after cancel/expiry/generation bump | Attempt does not reopen |
+| Lost event after crash | Kill process between inbox and processing | Safe reprocessing without losing durable intent |
+| Fallback lowers assurance | Strong provider fails while weaker route available | Policy still enforces adequate evidence |
+| Secret leakage on error | SDK exception containing sentinel | Logs and artifacts free of secrets |
+| Session retains unauthorized permissions | Use old session after completion | Permissions restricted/revoked per design |
 
-Có thể tự luyện bằng cách bỏ từng điều kiện trong adapter hoặc policy minh họa: biến mọi 2xx thành verified, bỏ tenant binding, cho phép generation cũ, tạo key mới mỗi retry, hoặc đánh dấu inbox đã xử lý trước transaction. Bộ test phù hợp phải thất bại ở oracle liên quan.
+You can practice by disabling one check at a time in an illustrative adapter or policy: turning every 2xx into verified, dropping tenant binding, allowing old generations, generating a new key per retry, or marking inbox processed before the transaction. The test suite must fail at the corresponding oracle.
 
-Khi một test thất bại, báo cáo cần có scenario, seed/lịch thực thi, trạng thái trước và sau, cùng reference đã được làm sạch. Một assertion chung “expected success but got error” không đủ để phân biệt lỗi provider, lỗi hợp đồng và lỗi cấp quyền.
+When a test fails, reports should include scenario, seed/execution schedule, before-and-after state, and sanitized references. A generic assertion "expected success but got error" is insufficient to distinguish provider bugs, contract bugs, and authorization bugs.
 
-Recovery provider tests hoàn chỉnh phải chứng minh rằng ứng dụng hiểu đúng bằng chứng từ hệ thống phụ thuộc và giữ được ràng buộc khôi phục khi hệ thống ấy chậm, lỗi, gửi lặp hoặc trả kết quả đến muộn. Đó là phần kết nối trực tiếp độ tin cậy của tích hợp với khả năng ngăn chiếm đoạt tài khoản.
+A complete recovery provider test suite must prove the application interprets evidence from dependent systems accurately and maintains recovery constraints when those systems are slow, failing, duplicating deliveries, or responding late. That is what directly connects integration reliability to preventing account takeover.

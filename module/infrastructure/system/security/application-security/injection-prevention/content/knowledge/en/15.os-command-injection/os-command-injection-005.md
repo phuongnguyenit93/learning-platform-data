@@ -1,25 +1,25 @@
-# Allowlist executable
+# Executable Allowlist
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **allowlist executable**: chỉ cho ứng dụng khởi chạy một tập chương trình đã được phê duyệt, theo **mục đích nghiệp vụ**, thay vì nhận lệnh hoặc tên binary tùy ý từ người dùng.
-- Phân biệt ba ranh giới: **chọn executable**, **truyền arguments**, và **môi trường/quyền thực thi**; hiểu vì sao bảo vệ một ranh giới không tự bảo vệ hai ranh giới còn lại.
-- Nhận diện OS command injection do ghép dữ liệu vào shell command, rủi ro **argument/option injection** ngay cả khi không dùng shell, và nguy cơ **PATH hijacking**, executable giả mạo, symlink hoặc wrapper script.
-- Thiết kế registry cho phép `action → absolute executable path + fixed arguments + argument schema` phía server; xác minh file input, quyền tenant, timeout và quota.
-- Áp dụng an toàn hơn với Node.js `execFile`/`spawn`, Python `subprocess.run` và Java `ProcessBuilder`.
-- Xây test xác minh lựa chọn executable không bị đổi bởi input, shell không được gọi ngầm, tùy chọn không bị chèn và mọi tác vụ luôn chạy với quyền tối thiểu.
+- Explain **executable allowlisting**: allowing the application to launch only an approved set of programs based on **business intent**, rather than accepting arbitrary commands or binary names from users.
+- Distinguish three boundaries: **selecting the executable**, **passing arguments**, and **execution environment/privileges**; understand why protecting one boundary does not automatically protect the other two.
+- Recognize OS command injection from concatenating data into shell commands, **argument/option injection** risks even without a shell, and risks from **PATH hijacking**, spoofed executables, symlinks, or wrapper scripts.
+- Design a server-side registry allowing `action → absolute executable path + fixed arguments + argument schema`; verify input files, tenant permissions, timeouts, and quotas.
+- Apply safer patterns with Node.js `execFile`/`spawn`, Python `subprocess.run`, and Java `ProcessBuilder`.
+- Build tests verifying executable selection cannot be altered by input, shells are not invoked implicitly, options cannot be injected, and all tasks always run with least privilege.
 
-Bài thuộc chương **OS command injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu khi dữ liệu không tin cậy bị diễn giải thành SQL/NoSQL query, lệnh hệ điều hành, LDAP/XPath, template, HTML/XSS hoặc chỉ thị cho AI. Trọng tâm tại đây là **đường đi từ yêu cầu của người dùng đến tiến trình hệ điều hành** và cách giữ executable dưới quyền kiểm soát của ứng dụng.
+This lesson belongs to the **OS command injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines when untrusted data is interpreted as SQL/NoSQL queries, operating system commands, LDAP/XPath, templates, HTML/XSS, or instructions to an AI. The focus here is **the path from a user's request to an operating system process** and how to keep the executable under application control.
 
-## 1. Allowlist executable là gì?
+## 1. What Is an Executable Allowlist?
 
-**Executable** là tệp chương trình, runtime hoặc script mà hệ điều hành có thể khởi chạy dưới một cách thức cụ thể. Ví dụ một dịch vụ có thể cần tính checksum cho file upload, đọc metadata ảnh hoặc xử lý tài liệu.
+An **executable** is a program file, runtime, or script that the operating system can launch in a specific manner. For example, a service may need to compute checksums for uploaded files, read image metadata, or process documents.
 
-**Allowlist executable** là danh sách những executable **được phép** khởi chạy, cùng chính sách ai được yêu cầu, tham số nào được truyền và môi trường thực thi ra sao.
+An **executable allowlist** is the list of executables **permitted** to launch, together with policies governing who may request them, which parameters may be passed, and what execution environment applies.
 
-Ví dụ API nghiệp vụ không nên nhận:
+For example, a business API should not accept:
 
 ~~~json
 {
@@ -28,7 +28,7 @@ Ví dụ API nghiệp vụ không nên nhận:
 }
 ~~~
 
-Thay vào đó, API có thể chỉ nhận:
+Instead, the API might only accept:
 
 ~~~json
 {
@@ -37,60 +37,60 @@ Thay vào đó, API có thể chỉ nhận:
 }
 ~~~
 
-Backend tự chọn executable cụ thể, dựa trên registry được quản lý bằng mã/cấu hình tin cậy:
+The backend itself selects the specific executable based on a registry managed via trusted code/configuration:
 
 ~~~text
 action = checksum_uploaded_file
-    → executable cố định: /usr/bin/sha256sum
-    → đối số bắt buộc: --, đường dẫn upload do server xác định
-    → auth: chỉ file của tenant/người gọi
-    → process: không qua shell, quyền thấp, timeout, quota
+    → fixed executable: /usr/bin/sha256sum
+    → mandatory arguments: --, server-resolved upload path
+    → auth: only tenant/caller's own files
+    → process: no shell, low privilege, timeout, quota
 ~~~
 
-Người gọi **không** được truyền đường dẫn binary, tên shell, đoạn script, danh sách tùy chọn raw hoặc đối số được hiểu như cú pháp điều khiển chương trình.
+The caller must **not** pass a binary path, shell name, script snippet, raw option list, or arguments interpreted as program-control syntax.
 
-**Cốt lõi:** Allowlist executable không đơn thuần là kiểm tra tên file có nằm trong danh sách hay không. Nó là một **hợp đồng thực thi** xác định chính xác chương trình và khả năng mà ứng dụng được phép trao cho caller.
+**Core point:** Executable allowlisting is not simply checking whether a filename appears in a list. It is an **execution contract** defining the exact program and capabilities the application is permitted to expose to a caller.
 
-## 2. Ba lớp phải được phân biệt
+## 2. Three Layers That Must Be Distinguished
 
-| Lớp | Câu hỏi | Biện pháp chính |
+| Layer | Question | Primary Measure |
 | --- | --- | --- |
-| **Executable selection** | Ứng dụng được chạy **chương trình nào**? | Action enum → đường dẫn tuyệt đối đã phê duyệt; bảo vệ file binary |
-| **Argument construction** | Chương trình nhận **tham số nào** và diễn giải chúng ra sao? | Argument array; fixed options; validate value; `--` nếu tool hỗ trợ |
-| **Execution environment** | Chạy **ở đâu, với quyền gì, kế thừa biến môi trường nào**? | Least privilege, cwd/env kiểm soát, filesystem isolation, timeout/quota |
+| **Executable selection** | **Which program** is the application allowed to run? | Action enum → approved absolute path; protect binary files |
+| **Argument construction** | **Which parameters** does the program receive and how does it interpret them? | Argument array; fixed options; validate values; `--` if tool supports it |
+| **Execution environment** | **Where, with what privileges, and inheriting which env vars** does it run? | Least privilege, controlled cwd/env, filesystem isolation, timeout/quota |
 
-Ví dụ một ứng dụng chỉ cho phép `/usr/bin/sha256sum` vẫn có thể mắc lỗi nếu nó:
+For example, an application that only allows `/usr/bin/sha256sum` can still have vulnerabilities if it:
 
-- Chạy chương trình thông qua `sh -c` với đường dẫn input ghép chuỗi.
-- Cho người dùng chọn raw argument bắt đầu bằng `-`, khiến tool coi đó là option.
-- Đọc file bên ngoài phạm vi tenant do backend chấp nhận đường dẫn tùy ý.
-- Cho một actor không tin cậy thay thế chính tệp executable hoặc wrapper.
-- Chạy bằng tài khoản có quyền đọc mọi dữ liệu trên máy chủ.
+- Runs the program through `sh -c` with a concatenated input path.
+- Lets users supply raw arguments starting with `-`, causing the tool to treat them as options.
+- Reads files outside the tenant's scope because the backend accepts arbitrary paths.
+- Allows an untrusted actor to replace the executable file itself or a wrapper.
+- Runs under an account with permissions to read all data on the server.
 
-Do đó, một kiểm tra kiểu `allowedExecutables.includes(command)` là **bước khởi đầu**, không phải toàn bộ giải pháp.
+Therefore, a check like `allowedExecutables.includes(command)` is a **starting step**, not the whole solution.
 
 ~~~mermaid
 flowchart TD
-    U["Client: action, resource ID"] --> V["Validate schema và authorization"]
-    V --> R["Registry action → executable cố định"]
-    R --> A["Xây argument array từ template server"]
-    A --> E["Cwd/env cố định + least privilege + timeout"]
-    E --> P["API tạo tiến trình không qua shell"]
-    P --> O["Executable đã phê duyệt"]
-    U -. "Không được chọn binary/path/raw shell" .-> X["Lệnh tùy ý"]
-    X -. "Bị loại bỏ bởi hợp đồng" .-> P
+    U["Client: action, resource ID"] --> V["Validate schema and authorization"]
+    V --> R["Registry action → fixed executable"]
+    R --> A["Build argument array from server template"]
+    A --> E["Fixed cwd/env + least privilege + timeout"]
+    E --> P["Process creation API without shell"]
+    P --> O["Approved executable"]
+    U -. "Cannot pick binary/path/raw shell" .-> X["Arbitrary command"]
+    X -. "Eliminated by contract" .-> P
 ~~~
 
-## 3. Vì sao ghép chuỗi vào shell nguy hiểm?
+## 3. Why Is Concatenating Strings into a Shell Dangerous?
 
-Trong hệ POSIX, shell như `sh` hoặc `bash` đọc **ngôn ngữ lệnh**: biến, phân tách từ, pipeline, redirection, substitution, toán tử điều khiển. Ký tự đặc biệt có thể thay đổi cách shell hiểu một chuỗi.
+On POSIX systems, shells like `sh` or `bash` read a **command language**: variables, word splitting, pipelines, redirection, substitution, and control operators. Special characters can change how a shell interprets a string.
 
-Ví dụ minh họa **cố ý không an toàn**:
+**Intentionally unsafe** illustrative example:
 
 ~~~js
 const { exec } = require("node:child_process");
 
-// Không dùng trong sản phẩm.
+// Do not use in production.
 function checksumUnsafe(fileName) {
   exec("sha256sum /srv/uploads/" + fileName, (err, stdout) => {
     // ...
@@ -98,25 +98,25 @@ function checksumUnsafe(fileName) {
 }
 ~~~
 
-`exec` trên Node.js chạy chuỗi qua shell. Khi `fileName` được ghép vào lệnh, đầu vào không còn được ràng buộc như một phần tên file; nó có thể ảnh hưởng cú pháp shell. Điều này là **OS command injection**.
+`exec` in Node.js runs the string through a shell. When `fileName` is concatenated into the command, the input is no longer constrained to being part of a filename; it can affect shell syntax. This is **OS command injection**.
 
-Một cách ghép chuỗi khác cũng rủi ro:
+Another risky concatenation pattern:
 
 ~~~python
-# KHÔNG AN TOÀN: biến không tin cậy được đưa vào shell command.
+# UNSAFE: untrusted variable is placed into a shell command.
 subprocess.run(
     "sha256sum /srv/uploads/" + filename,
     shell=True
 )
 ~~~
 
-Việc tự thêm dấu nháy vào `filename` hoặc xóa vài ký tự như `;`, `&` không thay cho cơ chế an toàn. Shell có nhiều quy tắc quoting/expansion tùy hệ điều hành, shell và cách gọi.
+Manually adding quotes around `filename` or stripping a few characters like `;` and `&` does not replace a safe mechanism. Shells have diverse quoting/expansion rules depending on the OS, shell, and invocation method.
 
-**Phòng vệ ưu tiên:** Nếu có thể, **không gọi chương trình hệ điều hành** mà dùng thư viện trực tiếp. Nếu nghiệp vụ bắt buộc phải chạy tiến trình, lựa chọn executable và truyền argument qua API **không qua shell**.
+**Preferred defense:** Whenever possible, **do not invoke an OS program** and use a library directly instead. If the business requirement forces running a process, select the executable and pass arguments via a **non-shell** API.
 
-## 4. Không có shell vẫn cần allowlist executable
+## 4. Even Without a Shell, an Executable Allowlist Is Needed
 
-Node.js có thể chạy một executable cụ thể mà không phân tích chuỗi như ngôn ngữ shell:
+Node.js can run a specific executable without parsing a string as a shell language:
 
 ~~~js
 const { execFile } = require("node:child_process");
@@ -129,31 +129,31 @@ execFile(
 );
 ~~~
 
-Trong ví dụ Linux với GNU `sha256sum`:
+In this Linux example with GNU `sha256sum`:
 
-- Đường dẫn executable là **hằng số tuyệt đối** do server cấu hình.
-- `execFile` không dùng shell theo mặc định; cấu hình `shell: false` làm rõ ý định.
-- Arguments là **mảng**, không phải một chuỗi shell cần parser phân tách.
-- `--` là dấu kết thúc option được tiện ích này hỗ trợ; phần sau được xem là tên file, không phải tùy chọn.
+- The executable path is a **server-configured absolute constant**.
+- `execFile` does not use a shell by default; setting `shell: false` makes the intent explicit.
+- Arguments are an **array**, not a shell string needing a parser to split.
+- `--` is the end-of-options marker supported by this utility; everything following is treated as a filename, not an option.
 
-Tuy nhiên, đây mới là thiết kế gọi tiến trình. Nó **không chứng minh** đường dẫn file thuộc quyền người gọi hay filesystem an toàn. Trong sản phẩm thực, đường dẫn phải được tra từ ID do server cấp và có kiểm tra quyền/tính toàn vẹn riêng.
+However, this is only the process-invocation design. It **does not prove** the file path belongs to the caller or that the filesystem is safe. In real production systems, the path must be looked up from a server-issued ID and have separate permission/integrity checks.
 
-**Lưu ý:** Dấu `--` không phải quy ước được mọi công cụ hỗ trợ hoặc hỗ trợ ở mọi vị trí. Phải kiểm tra help/tài liệu của **chính executable và phiên bản** đang dùng.
+**Note:** `--` is not a convention supported by every tool or in every position. You must check the help/documentation of **the exact executable and version** being used.
 
-## 5. Chọn action nghiệp vụ thay vì nhận tên executable
+## 5. Choosing a Business Action Instead of Accepting an Executable Name
 
-Cách thiết kế tốt là ánh xạ khóa công khai từ request sang **chức năng hẹp**:
+Good design maps a public key from the request to a **narrow function**:
 
-| Action công khai | Executable tin cậy | Arguments do server tạo | Quyền cần |
+| Public Action | Trusted Executable | Server-Built Arguments | Required Permission |
 | --- | --- | --- | --- |
-| `checksum_uploaded_file` | `/usr/bin/sha256sum` | `["--", storedFilePath]` | Đọc file upload thuộc tenant |
-| `inspect_media` | Đường dẫn cố định tới chương trình kiểm tra media đã phê duyệt | Chỉ option đọc metadata và một file do server tra | Đọc file đã qua policy |
-| `render_thumbnail` | Công cụ xử lý ảnh/phương án thư viện đã kiểm chứng | Option cố định, output vào thư mục được kiểm soát | Đọc input, ghi output sandbox |
-| `export_report` | Worker chuyên dụng hoặc thư viện nội bộ | Tham số truy vấn/format theo hợp đồng | Quyền xuất dữ liệu tương ứng |
+| `checksum_uploaded_file` | `/usr/bin/sha256sum` | `["--", storedFilePath]` | Read tenant's uploaded file |
+| `inspect_media` | Fixed path to approved media-inspection program | Metadata-read options only and one server-resolved file | Read policy-checked file |
+| `render_thumbnail` | Vetted image-processing tool/library approach | Fixed options, output into controlled directory | Read input, write sandboxed output |
+| `export_report` | Dedicated worker or internal library | Query/format parameters per contract | Corresponding export permission |
 
-Không cần cho client biết đường dẫn executable. Một endpoint REST như `POST /uploads/{id}/checksum` còn có thể hẹp hơn một API `POST /run-tool` với trường `action`.
+Clients do not need to know executable paths. A REST endpoint like `POST /uploads/{id}/checksum` can be even narrower than a `POST /run-tool` API with an `action` field.
 
-### Registry phía server
+### Server-Side Registry
 
 ~~~js
 const ACTIONS = Object.freeze({
@@ -174,30 +174,30 @@ function selectAction(rawAction) {
 }
 ~~~
 
-Không dùng request như sau:
+Never accept requests like:
 
 ~~~js
-// KHÔNG PHÙ HỢP: command vẫn do client tự chọn.
+// INAPPROPRIATE: command is still chosen by the client.
 const executable = req.body.executable;
 execFile(executable, req.body.args);
 ~~~
 
-Kể cả command được gọi bằng `execFile` với `shell: false`, client đang được trao quyền chọn executable. Nếu client chọn một chương trình thông dịch, trình quản lý hệ thống hoặc công cụ chạy lệnh, hậu quả có thể rất rộng mà không cần dấu `;` của shell.
+Even when the command is invoked via `execFile` with `shell: false`, the client is granted power to select the executable. If the client selects an interpreter, system management tool, or command runner, the impact can be broad without needing any `;` shell character.
 
-**Quy tắc:** Người dùng chọn một **khả năng nghiệp vụ được cấp phép**, không chọn một ngôn ngữ lệnh hoặc runtime tùy ý.
+**Rule:** Users select a **permitted business capability**, never an arbitrary command language or runtime.
 
-## 6. Vì sao phải dùng đường dẫn tuyệt đối đến executable?
+## 6. Why Must Absolute Paths to Executables Be Used?
 
-Khi gọi một executable chỉ bằng tên như `"convert"` hoặc `"tool"`, hệ điều hành/runtime có thể tra cứu theo `PATH` hoặc một cơ chế tìm file khác. Nếu các thư mục trong quá trình tìm kiếm bị người không tin cậy kiểm soát, một binary giả có thể được chọn.
+When calling an executable solely by name such as `"convert"` or `"tool"`, the operating system/runtime may search via `PATH` or another file-lookup mechanism. If directories along the search path are controlled by untrusted parties, a spoofed binary may be selected.
 
 Anti-pattern:
 
 ~~~js
-// Có thể phụ thuộc PATH của môi trường.
+// Can depend on the environment's PATH.
 execFile("sha256sum", ["--", storedPath], callback);
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~js
 execFile(
@@ -208,87 +208,87 @@ execFile(
 );
 ~~~
 
-Đường dẫn tuyệt đối giúp tránh phụ thuộc vào tìm kiếm tên binary, nhưng **không tự chứng minh file là đáng tin**. Nếu tệp `/usr/bin/sha256sum` hoặc một thành phần thư mục của nó có thể bị actor ngoài ý muốn thay thế, vẫn có rủi ro.
+An absolute path avoids relying on binary name lookup, **but does not by itself prove the file is trustworthy**. If `/usr/bin/sha256sum` or one of its parent directories can be replaced by an unintended actor, risk remains.
 
-Các kiểm tra ở thời điểm build/deploy/vận hành:
+Checks at build/deploy/operational time:
 
-1. Binary đến từ package/image/artifact nguồn tin cậy.
-2. Thư mục chứa binary và bản thân binary **không cho principal chạy dịch vụ hoặc người dùng ngoài ý muốn sửa**.
-3. File là executable dự kiến, không phải symlink tới đường dẫn có thể bị sửa nếu kiến trúc không kiểm soát được.
-4. Đường dẫn thực tế phù hợp với máy chủ/container/OS đang triển khai.
-5. Nếu dùng hash/signature/integrity verification, quy trình kiểm tra diễn ra ở nơi đáng tin và cần xử lý vấn đề thay đổi file sau bước kiểm tra.
-6. Không tự fallback sang binary cùng tên ở PATH khi đường dẫn chính không tồn tại.
+1. Binaries come from trusted packages/images/artifacts.
+2. The binary directory and the binary itself **are not modifiable by the service principal or unintended users**.
+3. The file is the expected executable, not a symlink to a modifiable path if the architecture cannot control it.
+4. The actual path matches the deployed server/container/OS.
+5. If using hash/signature/integrity verification, verification occurs in a trusted place and must account for file changes after the check.
+6. Never automatically fall back to a same-named binary on `PATH` when the primary path does not exist.
 
-Trong sản phẩm chạy đa nền tảng, registry có thể được khai báo **theo môi trường triển khai được kiểm soát**. Không nhận registry path từ request và không đoán binary bằng cách quét toàn bộ filesystem rồi chọn cái “gần đúng”.
+In cross-platform products, the registry can be declared **per controlled deployment environment**. Never accept registry paths from requests and never guess binaries by scanning the whole filesystem and picking something "close."
 
-## 7. Không dùng prefix hoặc substring để xác nhận executable
+## 7. Do Not Use Prefixes or Substrings to Validate Executables
 
-Một allowlist cần so khớp **identity đã chọn**, không so khớp mơ hồ một đường dẫn string.
+An allowlist must match the **selected identity**, not fuzzily match a path string.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~js
-// KHÔNG NÊN: một path bắt đầu đúng prefix chưa chắc là executable được phép.
+// DO NOT DO THIS: a path starting with a prefix is not guaranteed to be an allowed executable.
 if (command.startsWith("/usr/bin/safe")) {
   execFile(command, args);
 }
 ~~~
 
-Tương tự:
+Similarly:
 
 ~~~js
-// KHÔNG NÊN coi kiểm tra tên nền là danh sách thực thi an toàn.
+// DO NOT treat a substring check as a safe execution list.
 if (command.includes("ffmpeg")) {
   execFile(command, args);
 }
 ~~~
 
-Lý do:
+Reasons:
 
-- Prefix có thể khớp thêm tên tệp khác ngoài ý định.
-- Đường dẫn tương đối, segment, symlink, mount và các quy tắc case-insensitive có thể làm khác ý nghĩa.
-- Hai binary cùng basename có thể đến từ nguồn hoặc phiên bản khác nhau.
-- Một executable hợp lệ về tên nhưng đổi nội dung giữa thời điểm kiểm tra và thời điểm chạy là vấn đề **filesystem integrity**.
+- Prefixes can match additional unintended filenames.
+- Relative paths, segments, symlinks, mounts, and case-insensitive rules can alter meaning.
+- Two binaries sharing a basename can come from different sources or versions.
+- A valid-named executable whose contents change between check time and run time is a **filesystem integrity** issue.
 
-Thay vì nhận `command` rồi hỏi “đường dẫn này có trông giống allowlist?”, hãy **không nhận command từ đầu vào**. Dùng action enum để lấy ra một executable path **do ứng dụng sở hữu**.
+Instead of accepting `command` and asking "does this path look like the allowlist?", **do not accept a command from input**. Use an action enum to retrieve an **application-owned** executable path.
 
-## 8. Script interpreter và shell cũng là executable
+## 8. Script Interpreters and Shells Are Also Executables
 
-Một đường dẫn đến `/bin/bash`, `/usr/bin/python3`, `node`, `powershell.exe` hoặc `cmd.exe` là một executable. Nếu allowlist chứa interpreter rồi cho client truyền raw script, code, `-c` hoặc `-e`, client có thể được trao quyền thực thi lệnh tùy ý.
+A path to `/bin/bash`, `/usr/bin/python3`, `node`, `powershell.exe`, or `cmd.exe` is an executable. If the allowlist includes an interpreter and lets clients pass raw scripts, code, `-c`, or `-e`, the client can be given arbitrary command execution.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~js
 const interpreter = "/usr/bin/python3";
 
-// Dù binary cố định, code chạy lại đến từ client.
+// Even though the binary is fixed, the executed code comes from the client.
 execFile(interpreter, ["-c", req.body.pythonCode], {
   shell: false
 });
 ~~~
 
-Vấn đề không phải shell metacharacters, mà là **ngữ nghĩa executable**: interpreter được thiết kế để thực thi mã nhận được. `execFile` không làm đoạn code trong `python -c` trở thành dữ liệu vô hại.
+The issue is not shell metacharacters, but **executable semantics**: an interpreter is designed to execute received code. `execFile` does not turn the code in `python -c` into harmless data.
 
-Hướng thiết kế:
+Design direction:
 
-- Nếu cần chạy script, giữ script ở một đường dẫn **do ứng dụng quản lý, versioned, immutable**, được review và không cho client tự sửa.
-- Client chỉ cung cấp những **tham số nghiệp vụ** mà script validate và sử dụng đúng như dữ liệu.
-- Không nhận script path từ input, không nhận code text raw.
-- Đánh giá quyền, cwd, env, hệ thống file và tác dụng của script như một thành phần được tin cậy riêng.
-- Nếu sản phẩm thật sự cần chạy code do người dùng cung cấp, đó là một **bài toán sandbox thực thi mã** với cách ly, quota, quyền cực thấp và threat model riêng, không phải trường hợp “đã allowlist executable nên an toàn”.
+- If a script must be run, keep the script at an **application-managed, versioned, immutable** path that is reviewed and unmodifiable by clients.
+- Clients only provide **business parameters** that the script validates and uses strictly as data.
+- Never accept script paths or raw code text from input.
+- Evaluate privileges, cwd, env, filesystem, and side effects of the script as a separately trusted component.
+- If the product genuinely requires running user-supplied code, that is an **untrusted code-execution sandboxing problem** with its own isolation, quotas, ultra-low privileges, and threat model—not a case of "we allowlisted the executable so it is safe."
 
-Tương tự, allowlist một công cụ có khả năng chạy plugin, hook, subcommand hoặc tải module cũng cần kiểm soát **những chức năng bên trong** mà arguments có thể kích hoạt.
+Likewise, allowlisting a tool capable of running plugins, hooks, subcommands, or loading modules requires controlling **the internal features** that arguments can trigger.
 
-## 9. Argument injection: tách argv chưa phải kết thúc
+## 9. Argument Injection: Separating argv Is Not the End
 
-Ngay cả khi không đi qua shell, **chương trình đích tự parse arguments của nó**. Một phần tử bắt đầu bằng `-` có thể được hiểu là **tùy chọn** thay vì dữ liệu.
+Even without passing through a shell, **the target program parses its own arguments**. An element starting with `-` can be interpreted as an **option** instead of data.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~js
-// Binary cố định, shell không chạy.
-// Nhưng userProvidedPath có thể được công cụ hiểu là option
-// nếu nó bắt đầu bằng dấu gạch ngang và tool hỗ trợ cách parse đó.
+// Binary is fixed, shell does not run.
+// Yet userProvidedPath could be interpreted by the tool as an option
+// if it starts with a hyphen and the tool supports that parsing style.
 execFile(
   "/usr/bin/example-tool",
   [userProvidedPath],
@@ -297,37 +297,37 @@ execFile(
 );
 ~~~
 
-Đây là **argument/option injection**, khác với **shell command injection**. Một executable vẫn có thể nhận nhiều option gây thay đổi hành vi: thay file output, chọn config, kích hoạt plugin, điều chỉnh mạng hoặc thực thi tác vụ bổ sung.
+This is **argument/option injection**, distinct from **shell command injection**. An executable can still accept many options that alter behavior: changing output files, choosing configs, enabling plugins, adjusting networking, or running extra tasks.
 
-### Cách xử lý
+### How to Handle It
 
-1. **Cố định option** theo từng tác vụ nghiệp vụ, không nhận raw argv từ client.
-2. **Validate argument theo ngữ nghĩa**: một ID file, enum format, số lượng, kích thước hoặc timeout, không phải “mọi chuỗi”.
-3. Dùng `--` trước tên file nếu **chương trình đích và vị trí argument thực sự hỗ trợ**.
-4. Dùng **đường dẫn tuyệt đối** tới file do server sở hữu, không dùng tên file raw từ client.
-5. Với tool hỗ trợ `stdin` cho dữ liệu, cân nhắc truyền dữ liệu qua luồng chuẩn thay vì để nó được parser option xem như argument.
-6. Kiểm tra các option hoặc chuỗi giá trị có thể có ngữ nghĩa đặc biệt như `@response-file`, `-` biểu thị stdin/stdout, URI, glob hoặc config file — tùy tool.
-7. Không dùng `--` như bảo đảm chung: một số công cụ không hỗ trợ, hoặc subcommand parser có quy tắc riêng.
+1. **Fix options** per business task; never accept raw argv from clients.
+2. **Validate arguments semantically**: a file ID, format enum, count, size, or timeout, not "any string."
+3. Use `--` before filenames if **the target program and argument position actually support it**.
+4. Use **absolute paths** to server-owned files; never use raw filenames from clients.
+5. For tools supporting `stdin` for data, consider passing data via standard input instead of letting an option parser treat it as an argument.
+6. Check for options or value strings with special semantics like `@response-file`, `-` denoting stdin/stdout, URIs, globs, or config files — depending on the tool.
+7. Never treat `--` as a universal guarantee: some tools do not support it, or subcommand parsers have separate rules.
 
-**Phòng vệ theo ngữ nghĩa tool** quan trọng không kém allowlist executable. Cần đọc tài liệu của từng executable được phê duyệt, ít nhất là các cách nó nhận input và tác động tới hệ thống.
+**Tool-semantics defenses** are just as important as executable allowlisting. You must read the documentation of each approved executable, at minimum how it accepts input and interacts with the system.
 
-## 10. Phân biệt shell syntax, argv và ngữ nghĩa chương trình
+## 10. Distinguishing Shell Syntax, argv, and Program Semantics
 
-| Trường hợp | Parser xem input như gì? | Rủi ro | Hướng bảo vệ |
+| Case | What Does the Parser Treat Input As? | Risk | Protective Direction |
 | --- | --- | --- | --- |
-| `exec("tool " + input)` | Shell parser | Shell command injection | Không truyền qua shell; argv array |
-| `execFile(fixedExe, [input])` | Tool argument parser | Option/argument injection | Fixed options, validate, `--` nếu hỗ trợ |
-| `execFile(userExe, args)` | OS process loader | Chạy executable ngoài allowlist | Action → fixed executable |
-| `execFile(python, ["-c", code])` | Python parser | Thực thi code do client đưa | Không nhận raw code |
-| `execFile(tool, ["--config", configPath])` | Parser/config của tool | Load cấu hình ngoài ý muốn | Config path cố định, file tin cậy |
-| `execFile(tool, [storedPath])` | Filesystem + tool parser | Đọc/ghi file trái quyền | Quản lý file theo server ID, kiểm tra quyền/path |
-| `execFile(tool, args, { env })` | Environment / loader / tool | Môi trường thay đổi hành vi | Env được tạo từ allowlist |
+| `exec("tool " + input)` | Shell parser | Shell command injection | Do not pass through shell; argv array |
+| `execFile(fixedExe, [input])` | Tool argument parser | Option/argument injection | Fixed options, validation, `--` if supported |
+| `execFile(userExe, args)` | OS process loader | Running out-of-allowlist executable | Action → fixed executable |
+| `execFile(python, ["-c", code])` | Python parser | Executing client-supplied code | Never accept raw code |
+| `execFile(tool, ["--config", configPath])` | Tool config/parser | Loading unintended configuration | Fixed config path, trusted file |
+| `execFile(tool, [storedPath])` | Filesystem + tool parser | Unauthorized file read/write | Manage files by server ID, check permissions/paths |
+| `execFile(tool, args, { env })` | Environment / loader / tool | Environment alters behavior | Construct env from allowlist |
 
-Không gọi mọi lỗi là “shell injection”. Phân biệt đúng parser giúp chọn đúng biện pháp ngăn ngừa.
+Do not call every flaw "shell injection." Identifying the exact parser helps choose the right prevention measure.
 
-## 11. Xây một command plan chỉ từ dữ liệu tin cậy
+## 11. Building a Command Plan Only from Trusted Data
 
-Một **command plan** mô tả chương trình và arguments đã được kiểm soát, tách khỏi việc thực thi thực tế. Cách này giúp review và unit test không cần khởi chạy tiến trình.
+A **command plan** describes the controlled program and arguments, separated from actual execution. This makes review and unit testing possible without launching processes.
 
 ~~~js
 const EXEC_REGISTRY = Object.freeze({
@@ -341,7 +341,7 @@ const EXEC_REGISTRY = Object.freeze({
 function buildChecksumPlan(storedFilePath) {
   if (typeof storedFilePath !== "string" ||
       !storedFilePath.startsWith("/srv/app/uploads/")) {
-    // Chỉ là sanity check; kiểm tra filesystem thực ở lớp file.
+    // Sanity check only; actual filesystem checks occur at the file layer.
     throw new Error("Unexpected stored path");
   }
 
@@ -355,39 +355,39 @@ function buildChecksumPlan(storedFilePath) {
 }
 ~~~
 
-**Giới hạn của ví dụ:** `startsWith` ở đây **không đủ để kiểm soát path traversal/symlink**. Nó chỉ giúp minh họa việc plan không chọn executable theo input. Trong code thực, đường dẫn phải lấy từ record đã xác thực quyền, canonicalize/kiểm tra phạm vi và bảo vệ chống thay đổi sau khi kiểm tra. Không dùng hàm này như “trình kiểm tra đường dẫn an toàn” độc lập.
+**Limitation of the example:** `startsWith` here **is insufficient to control path traversal/symlinks**. It merely illustrates that the plan does not choose the executable from input. In real code, the path must come from an authorization-checked record, be canonicalized/scoped, and be protected against changes after validation. Never use this function as a standalone "safe path validator."
 
-### Vì sao tách plan khỏi runner?
+### Why Separate the Plan from the Runner?
 
-- Unit test có thể quan sát `executable` và `args` mà không chạy binary.
-- Một nơi duy nhất chịu trách nhiệm quyết định binary và option.
-- Các endpoint không phải tự build command string rải rác.
-- Có thể áp thêm giới hạn thời gian, output, cwd, env và quyền ở runner.
-- Dễ tìm code path nào cố ý dùng shell và đưa ra quyết định loại bỏ nó.
+- Unit tests can inspect `executable` and `args` without running binaries.
+- A single location is responsible for deciding binaries and options.
+- Endpoints do not build scattered command strings on their own.
+- Time, output, cwd, env, and privilege limits can be enforced consistently in the runner.
+- Code paths that intentionally use a shell are easy to spot and eliminate.
 
-## 12. Ví dụ Node.js hoàn chỉnh: checksum file đã lưu
+## 12. Complete Node.js Example: Checksumming a Stored File
 
-Đây là một mô hình Linux minh họa với **GNU sha256sum**. Sản phẩm thực cần điều chỉnh thư mục, quyền, kho upload và timeout theo môi trường.
+This is an illustrative Linux model using **GNU sha256sum**. Production systems must adjust directories, permissions, upload stores, and timeouts for their environment.
 
-### 12.1. Đường đi đầu vào
+### 12.1. Input Flow
 
 ~~~text
 POST /uploads/:uploadId/checksum
         ↓
-Kiểm tra authentication + permission uploads:read
+Verify authentication + uploads:read permission
         ↓
-Truy vấn metadata file theo ID do server quản lý
+Query file metadata by server-managed ID
         ↓
-Kiểm tra ownership/tenant, file status, kích thước
+Verify ownership/tenant, file status, size
         ↓
-Xác định đường dẫn thực trong thư mục upload được kiểm soát
+Resolve real path inside controlled upload directory
         ↓
 execFile("/usr/bin/sha256sum", ["--", trustedPath], fixed options)
         ↓
-Parse output có giới hạn và trả checksum
+Parse bounded output and return checksum
 ~~~
 
-### 12.2. Code minh họa
+### 12.2. Illustrative Code
 
 ~~~js
 const { execFile } = require("node:child_process");
@@ -427,12 +427,12 @@ async function checksumUploadedFile(principal, uploadId, uploadsRepo) {
   const upload = await uploadsRepo.findById(uploadId);
   if (!upload || upload.tenantId !== principal.tenantId ||
       upload.status !== "READY") {
-    // Không lộ thông tin file ngoài tenant cho client.
+    // Do not leak cross-tenant file existence to the client.
     throw new Error("Not found");
   }
 
-  // upload.storagePath phải do server tạo khi nhận upload,
-  // không được ghi nguyên request.filePath vào database.
+  // upload.storagePath must be generated by the server upon upload;
+  // never write raw request.filePath directly into the database.
   const root = await fs.realpath(UPLOAD_ROOT);
   const storedPath = await fs.realpath(upload.storagePath);
 
@@ -457,7 +457,7 @@ async function checksumUploadedFile(principal, uploadId, uploadsRepo) {
     }
   );
 
-  // GNU sha256sum in ra SHA-256 dạng hex trước hai ký tự phân cách.
+  // GNU sha256sum prints hex SHA-256 followed by two delimiter characters.
   const match = /^([a-fA-F0-9]{64})[ \t]/.exec(stdout);
   if (!match) {
     throw new Error("Unexpected checksum output");
@@ -467,30 +467,30 @@ async function checksumUploadedFile(principal, uploadId, uploadsRepo) {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Client chỉ gửi **upload ID** có format hẹp, không gửi command, binary path hoặc file path.
-2. Upload record được tra từ repository và kiểm tra **tenant + permission + trạng thái**.
-3. Đường dẫn thực phải nằm trong root do server kiểm soát.
-4. Registry chứa executable **cố định** và fixed arguments.
-5. `execFile` chạy không qua shell và có `timeout`, `maxBuffer`, `cwd`, `env` cố định.
-6. Output được parse theo hợp đồng hẹp thay vì trả nguyên stdout/stderr tùy ý.
-7. Không tự rơi về một công cụ khác nếu executable bị thiếu.
+1. The client sends only a narrowly formatted **upload ID**, never a command, binary path, or file path.
+2. The upload record is retrieved from the repository and checked for **tenant + permission + status**.
+3. The real path must reside inside the server-controlled root.
+4. The registry contains a **fixed** executable and fixed arguments.
+5. `execFile` runs without a shell and with fixed `timeout`, `maxBuffer`, `cwd`, and `env`.
+6. Output is parsed against a strict contract rather than returning arbitrary stdout/stderr.
+7. It does not fall back to another tool if the executable is missing.
 
-### Những giới hạn vẫn cần xử lý trong production
+### Limitations Still Requiring Production Controls
 
-- **TOCTOU/race:** `realpath` và kiểm tra phạm vi diễn ra trước khi tool mở file. Nếu actor không tin cậy có thể sửa/đổi symlink trong thư mục ở giữa hai thời điểm, vẫn có nguy cơ. Cần bảo vệ thư mục lưu trữ, dùng file immutable hoặc mô hình file descriptor/worker phù hợp khi threat model yêu cầu.
-- **Hardlink/mount và quyền đọc:** Chỉ kiểm tra string/path không bảo đảm một nội dung file được phép đọc. Hệ thống lưu trữ và quyền Unix/container phải bảo vệ nguồn thực tế.
-- **Kích thước file:** Tính checksum có thể tốn I/O; áp giới hạn dung lượng upload, tần suất và concurrency.
-- **Timeout:** Khi tool spawn child/grandchild, cơ chế timeout của một API không nhất thiết hủy sạch toàn bộ process tree; cần policy kill process group/worker isolation nếu công cụ có thể tạo tiến trình con.
-- **Executable integrity:** File `/usr/bin/sha256sum` và thư mục cha không được writable bởi principal dịch vụ hay người không tin cậy.
-- **Response privacy:** Không trả nguyên đường dẫn nội bộ, environment hoặc stderr nếu không cần; xử lý mã lỗi và theo dõi audit phù hợp.
+- **TOCTOU/race:** `realpath` and containment checks occur before the tool opens the file. If an untrusted actor can modify/swap symlinks in the directory in between, risk remains. Protect storage directories, use immutable files, or adopt an appropriate file-descriptor/worker model when the threat model demands it.
+- **Hardlinks/mounts and read permissions:** String/path checks alone do not guarantee file contents are authorized for reading. Storage layout and Unix/container permissions must protect the underlying source.
+- **File size:** Computing checksums can be I/O intensive; enforce upload size limits, rate limits, and concurrency caps.
+- **Timeout:** When a tool spawns children/grandchildren, a single API's timeout does not necessarily terminate the entire process tree; enforce process-group killing or worker isolation policies if the tool can spawn child processes.
+- **Executable integrity:** `/usr/bin/sha256sum` and its parent directories must not be writable by the service principal or untrusted users.
+- **Response privacy:** Do not return internal paths, environment variables, or stderr unnecessarily; handle error codes and audit logging appropriately.
 
-Mục đích của code là minh họa **tập hợp các lớp phòng vệ**. Nó chưa chạy trên môi trường dự án và không phải thư viện bảo mật độc lập có thể copy nguyên xi cho mọi filesystem.
+The purpose of this code is to illustrate **a combination of defense layers**. It has not been run in a project environment and is not a standalone security library to copy verbatim for every filesystem.
 
-## 13. Python subprocess: truyền argument list và executable cố định
+## 13. Python subprocess: Passing an Argument List and Fixed Executable
 
-Trong Python, tránh `shell=True` cho các tác vụ có dữ liệu bên ngoài. Dùng một danh sách arguments và đường dẫn executable tuyệt đối:
+In Python, avoid `shell=True` for tasks involving external data. Use an argument list and an absolute executable path:
 
 ~~~python
 import os
@@ -502,7 +502,7 @@ EXECUTABLE = "/usr/bin/sha256sum"
 UPLOAD_ROOT = Path("/srv/app/uploads").resolve(strict=True)
 
 def checksum_file(storage_path: str) -> str:
-    # storage_path đến từ lookup đã xác minh quyền, không từ raw HTTP.
+    # storage_path comes from an authorization-verified lookup, not raw HTTP.
     candidate = Path(storage_path).resolve(strict=True)
 
     if candidate == UPLOAD_ROOT or UPLOAD_ROOT not in candidate.parents:
@@ -525,31 +525,31 @@ def checksum_file(storage_path: str) -> str:
     return token.lower()
 ~~~
 
-Điểm giống Node.js:
+Similarities to Node.js:
 
-- Command là một **list**, không phải string cho shell parser.
-- Executable tuyệt đối được xác định từ mã/registry server.
-- File path là **dữ liệu đã được tra và kiểm quyền**, không phải một lệnh.
-- Env/cwd và timeout có giới hạn.
-- Stdout được kiểm tra định dạng.
+- The command is a **list**, not a string for a shell parser.
+- The absolute executable is determined from server code/registry.
+- The file path is **queried and permission-checked data**, not a command.
+- Env/cwd and timeout are restricted.
+- Stdout is format-checked.
 
-**Lưu ý:** `subprocess.run(..., shell=False)` không ngăn một tool tự diễn giải arguments như mã hoặc tùy chọn. Cơ chế `resolve` và kiểm tra parent cũng không loại bỏ mọi rủi ro race trên filesystem có actor không tin cậy. Cần thêm giới hạn về size, quyền và ownership của file.
+**Note:** `subprocess.run(..., shell=False)` does not prevent a tool from interpreting arguments as code or options. `resolve` and parent checks also do not eliminate all race risks on filesystems with untrusted actors. Add size limits, permissions, and file ownership controls.
 
-### Khi nào nên dùng stdin?
+### When Should stdin Be Used?
 
-Nếu tiện ích có API nhận bytes qua standard input và không cần file path, có thể giảm bề mặt xử lý tên file. Nhưng phải:
+If a utility has an API taking bytes over standard input and does not need a file path, it can reduce filename-handling surface. However, you must:
 
-- Xác định tool sẽ đọc dữ liệu qua stdin theo **cú pháp cố định**.
-- Giới hạn bytes truyền và thời gian chờ.
-- Không chuyển raw dữ liệu thành script/commands cho interpreter.
-- Tránh deadlock khi đồng thời đọc stdout/stderr.
-- Kiểm soát đầu ra như dữ liệu không tin cậy.
+- Confirm the tool reads stdin according to a **fixed syntax**.
+- Cap transmitted bytes and wait time.
+- Never turn raw data into scripts/commands for an interpreter.
+- Avoid deadlocks when simultaneously reading stdout/stderr.
+- Treat output as untrusted data.
 
-Truyền qua stdin **không tự biến một interpreter nhận script thành an toàn**. Ngữ nghĩa của executable vẫn quyết định điều gì được thực thi.
+Passing via stdin **does not automatically make a script-accepting interpreter safe**. The semantics of the executable still dictate what gets executed.
 
-## 14. Java ProcessBuilder: chọn binary và args tách biệt
+## 14. Java ProcessBuilder: Selecting Binary and Args Separately
 
-Java có `ProcessBuilder` cho phép truyền executable và từng argument như một danh sách.
+Java provides `ProcessBuilder` allowing the executable and each argument to be passed as a list.
 
 ~~~java
 import java.io.File;
@@ -560,7 +560,7 @@ public final class FileChecksumRunner {
     private static final String EXEC = "/usr/bin/sha256sum";
 
     public static void run(Path trustedPath) throws Exception {
-        // trustedPath phải đến từ lookup và authorization đã hoàn tất.
+        // trustedPath must come from completed lookup and authorization.
         ProcessBuilder pb = new ProcessBuilder(
             EXEC,
             "--",
@@ -572,7 +572,7 @@ public final class FileChecksumRunner {
         pb.environment().put("PATH", "/usr/bin:/bin");
         pb.environment().put("LC_ALL", "C");
 
-        // Ví dụ bỏ output để tránh pipe bị đầy khi không cần đọc kết quả.
+        // Example discards output to avoid full pipes when results aren't read.
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
 
@@ -592,67 +592,67 @@ public final class FileChecksumRunner {
 }
 ~~~
 
-Ví dụ này **không trả checksum** vì intentionally bỏ stdout/stderr; nó chỉ minh họa cách khởi chạy bằng mảng argv và kiểm soát timeout. Nếu ứng dụng cần đọc output, phải tiêu thụ các luồng đúng cách, có giới hạn kích thước và tránh tình trạng process chờ do pipe đầy.
+This example **does not return a checksum** because it intentionally discards stdout/stderr; it only illustrates launching with an argv array and enforcing a timeout. If the application needs to read output, it must consume streams properly with size limits and avoid hanging on full pipe buffers.
 
-Đối với phiên bản Java hoặc môi trường cụ thể, kiểm tra hỗ trợ của `ProcessBuilder.Redirect.DISCARD` và các cơ chế quản lý tiến trình con. Trên Windows, đường dẫn executable, extension và quy tắc tạo process khác Linux; không copy nguyên đường dẫn POSIX.
+For specific Java versions or environments, verify support for `ProcessBuilder.Redirect.DISCARD` and child-process management mechanisms. On Windows, executable paths, extensions, and process-creation rules differ from Linux; do not copy POSIX paths verbatim.
 
-## 15. Windows: tránh nhầm Process API với shell/batch
+## 15. Windows: Avoid Confusing Process APIs with Shell/Batch
 
-OS command injection có sự khác biệt đáng kể giữa POSIX và Windows.
+OS command injection differs significantly between POSIX and Windows.
 
-Trên Windows:
+On Windows:
 
-- `cmd.exe /c` và PowerShell `-Command` nhận **ngôn ngữ lệnh**; không an toàn nếu nhận raw text từ client.
-- Batch file `.bat`, `.cmd` và một số wrapper có thể được thực thi thông qua cơ chế shell/cmd; không nên suy rằng “không tự đặt `shell: true`” sẽ đảm bảo dữ liệu không bao giờ đi qua một interpreter.
-- Quy tắc quoting và phân tách command line của Windows khác POSIX, đồng thời từng chương trình có thể tự parse `argv` theo quy tắc riêng.
-- Đường dẫn chương trình và thư mục làm việc cần được kiểm soát; không gọi tên chương trình mà để môi trường tự tìm trong các vị trí có thể ghi.
-- Biến môi trường và cách loader tìm thư viện/plugin cũng có thể làm thay đổi executable được chạy hoặc hành vi chương trình.
+- `cmd.exe /c` and PowerShell `-Command` accept a **command language**; unsafe if fed raw text from clients.
+- `.bat`, `.cmd` batch files and certain wrappers can be executed via shell/cmd mechanisms; never assume "not setting `shell: true`" guarantees data never passes through an interpreter.
+- Windows command-line quoting and splitting rules differ from POSIX, and individual programs can parse `argv` with custom rules.
+- Program paths and working directories must be controlled; never invoke bare program names allowing the environment to search writable locations.
+- Environment variables and how loaders resolve libraries/plugins can also change which executable runs or how the program behaves.
 
-Hướng bảo vệ:
+Protective direction:
 
-1. Ưu tiên **native executable đã phê duyệt** với đường dẫn tuyệt đối và API tạo process được hỗ trợ trên Windows.
-2. Không dùng raw `cmd /c` hoặc PowerShell command string từ user input.
-3. Nếu chương trình buộc đi qua wrapper/batch, review **toàn bộ wrapper và quoting**, đồng thời cân nhắc thay bằng native binary hoặc API thư viện.
-4. Kiểm thử đúng phiên bản OS, runtime và tool thực tế; không lấy kết quả test Linux làm chứng cứ cho Windows.
+1. Prefer **approved native executables** with absolute paths and platform-supported process-creation APIs on Windows.
+2. Never use raw `cmd /c` or PowerShell command strings from user input.
+3. If a program must go through a wrapper/batch file, review **the entire wrapper and quoting**, and consider replacing it with a native binary or library API.
+4. Test on the exact deployed OS version, runtime, and real tool; do not use Linux test results as evidence for Windows.
 
-Đối với mọi nền tảng, bài toán thiết kế vẫn là: **chọn executable theo action phía server, truyền dữ liệu ở kênh được định nghĩa, không trao điều khiển mã/cú pháp tùy ý**.
+Across all platforms, the design problem remains: **select executables via server-side actions, pass data through defined channels, and never grant control over arbitrary code/syntax**.
 
-## 16. PATH, cwd và environment: nguồn điều khiển gián tiếp
+## 16. PATH, cwd, and Environment: Indirect Sources of Control
 
-Allowlist chỉ đúng executable path chưa đủ nếu môi trường cho phép phần mềm chạy với hành vi khác ngoài ý định.
+Allowlisting only the executable path is insufficient if the environment lets software run with unintended behavior.
 
-### 16.1. PATH và current working directory
+### 16.1. PATH and Current Working Directory
 
-Các công cụ có thể gọi tiếp chương trình con bằng basename. Khi đó, dù tiến trình đầu tiên được gọi bằng đường dẫn tuyệt đối, **tiến trình con** có thể vẫn dùng `PATH`. Một cwd writable có thể làm chương trình đọc config/relative files ngoài ý muốn.
+Tools can invoke child programs by basename. When they do, even if the first process was invoked via an absolute path, **child processes** may still use `PATH`. A writable cwd can cause a program to read unintended configs/relative files.
 
-Hướng xử lý:
+Mitigations:
 
-- Chọn cwd **cố định và có quyền phù hợp**, tránh thư mục upload do client ghi.
-- Tạo environment **theo allowlist** thay vì nhận `env` từ client.
-- Nếu executable cần chạy công cụ con, review cách nó tìm binary phụ thuộc và fixed child-tool paths khi có thể.
-- Không tin biến `PATH` do request, shell profile hoặc container image không được quản lý truyền vào.
+- Pick a **fixed, appropriately permissioned** cwd, avoiding client-writable upload directories.
+- Construct environment from an **allowlist** instead of accepting `env` from the client.
+- If the executable must invoke child tools, review how it locates dependent binaries and fix child-tool paths where possible.
+- Never trust `PATH` passed from requests, shell profiles, or unmanaged container images.
 
-### 16.2. Các biến môi trường có thể ảnh hưởng hành vi
+### 16.2. Environment Variables That Can Influence Behavior
 
-Tùy chương trình và nền tảng, những biến như `PATH`, `HOME`, `TMPDIR`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `NODE_OPTIONS` hoặc biến cấu hình riêng của tool có thể ảnh hưởng tìm module, load thư viện, đọc cấu hình hoặc đường dẫn lưu tệp.
+Depending on the program and platform, variables like `PATH`, `HOME`, `TMPDIR`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `PYTHONPATH`, `NODE_OPTIONS`, or tool-specific config variables can affect module lookup, library loading, config reading, or file storage paths.
 
-Không phải biến nào cũng có hiệu lực với mọi executable, nhưng nguyên tắc review là:
+Not every variable takes effect for every executable, yet the review rule is:
 
-- **Không truyền nguyên `process.env` cộng thêm trường env do client cung cấp** cho tiến trình cần cô lập.
-- Tạo tập biến môi trường tối thiểu mà executable thực sự cần, theo tài liệu của nó.
-- Không để secret của dịch vụ không liên quan thừa hưởng sang child process.
-- Kiểm soát thư mục tạm, HOME/config và quyền ghi của executable.
-- Xác minh tool không tự đọc thêm cấu hình từ các vị trí writable ngoài ý muốn.
+- **Do not pass raw `process.env` plus client-supplied env fields** to a process needing isolation.
+- Build the minimal set of environment variables the executable actually needs, per its documentation.
+- Never let unrelated service secrets inherit into child processes.
+- Control temporary directories, HOME/configs, and executable write permissions.
+- Verify the tool does not automatically read additional configs from unintended writable locations.
 
-### 16.3. Symlink và thay thế executable
+### 16.3. Symlinks and Executable Replacement
 
-Ngay cả đường dẫn tuyệt đối có thể trỏ qua symlink. Nếu actor không tin cậy có thể đổi target hoặc binary file sau thời điểm kiểm tra, allowlist theo string không bảo đảm đúng code sẽ chạy.
+Even an absolute path can traverse a symlink. If an untrusted actor can change the target or binary file after check time, string-based allowlisting does not guarantee the right code runs.
 
-Bảo vệ bằng quyền filesystem, image immutable, quản lý package/version và cơ chế khởi chạy phù hợp. Không dùng một lệnh `realpath` đơn lẻ như bằng chứng tuyệt đối để ngăn race nếu cây thư mục có thể bị thay đổi đồng thời.
+Protect via filesystem permissions, immutable images, package/version management, and appropriate launch mechanisms. Never treat a single `realpath` call as absolute proof against races if the directory tree can change concurrently.
 
-## 17. File path và dữ liệu đầu vào: allowlist executable chưa giải quyết hết
+## 17. File Paths and Input Data: Executable Allowlisting Does Not Solve Everything
 
-Một executable hợp lệ có thể đọc/ghi mọi file mà tài khoản chạy nó được phép truy cập. Nếu người dùng được chọn raw path, ứng dụng có thể bị **path traversal**, đọc nhầm dữ liệu hoặc ghi đè file.
+A legitimate executable can read/write any file accessible to the account running it. If users are permitted to choose raw paths, the application can suffer **path traversal**, reading unintended data or overwriting files.
 
 Anti-pattern:
 
@@ -663,53 +663,53 @@ Anti-pattern:
 }
 ~~~
 
-Ngay cả khi executable là `/usr/bin/sha256sum` và argv được truyền riêng, đường dẫn này **không thuộc hợp đồng của chức năng checksum upload**.
+Even though the executable is `/usr/bin/sha256sum` and argv are passed separately, this path **violates the contract of the upload checksum feature**.
 
-Hướng tốt hơn:
+Better approach:
 
-1. Client chỉ gửi **ID tài nguyên**.
-2. Ứng dụng tìm metadata file từ storage/database do server quản lý.
-3. Kiểm tra owner/tenant, quyền và trạng thái tài nguyên.
-4. Lấy đường dẫn lưu trữ do server tạo, không dùng tên file client làm đường dẫn nội bộ.
-5. Kiểm tra file nằm trong phạm vi storage được cho phép; bảo vệ chống symlink/hardlink, race và mount theo threat model.
-6. Chạy tool bằng tài khoản chỉ đọc dữ liệu cần thiết; không cho quyền đọc credential, khóa hoặc file hệ thống không liên quan.
+1. Client sends only a **resource ID**.
+2. Application looks up file metadata from server-managed storage/database.
+3. Verify owner/tenant, permissions, and resource status.
+4. Retrieve the server-generated storage path; never use client filenames as internal paths.
+5. Verify the file is inside permitted storage bounds; protect against symlinks/hardlinks, races, and mounts per threat model.
+6. Run the tool under an account that can only read required data; grant no access to credentials, keys, or unrelated system files.
 
-Đừng coi `path.normalize`, `basename`, `startsWith(uploadDir)` hoặc regex tên file là **cơ chế phân quyền**. Chúng có thể là bước hỗ trợ, nhưng quyền được xác định dựa trên chủ thể, tài nguyên và cấu trúc lưu trữ thực tế.
+Do not treat `path.normalize`, `basename`, `startsWith(uploadDir)`, or filename regexes as **authorization mechanisms**. They can be supporting steps, but access control must rely on the subject, resource, and actual storage layout.
 
-## 18. Allowlist tên file và allowlist executable là hai việc khác nhau
+## 18. Filename Allowlisting and Executable Allowlisting Are Two Different Things
 
-Các khái niệm dễ bị lẫn:
+Easily confused concepts:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Executable allowlist** | Chương trình nào được khởi chạy? | Chỉ `/usr/bin/sha256sum` |
-| **Action allowlist** | Tính năng nào được gọi? | `checksum_uploaded_file` |
-| **Argument allowlist** | Chế độ/option nào được phép? | Chỉ `--` và một path server |
-| **Filename policy** | Tên file nào được chấp nhận để lưu/hiển thị? | ID lưu trữ do server cấp |
-| **Path authorization** | File nào người gọi được quyền đọc? | Upload thuộc tenant hiện tại |
-| **Filesystem integrity** | Path có thực sự chỉ tới file được kiểm soát? | Bảo vệ symlink, directory, permissions |
+| **Executable allowlist** | Which program is launched? | Only `/usr/bin/sha256sum` |
+| **Action allowlist** | Which feature is invoked? | `checksum_uploaded_file` |
+| **Argument allowlist** | Which modes/options are permitted? | Only `--` and a server path |
+| **Filename policy** | Which filenames are accepted for saving/display? | Server-issued storage ID |
+| **Path authorization** | Which files is the caller permitted to read? | Uploads belonging to current tenant |
+| **Filesystem integrity** | Does the path truly point to the controlled file? | Symlink, directory, and permission protections |
 
-Chỉ cần sai một lớp là có thể phát sinh rủi ro ngoài ý muốn. Ví dụ một user có thể bị từ chối chọn binary lạ nhưng vẫn khai thác một option nguy hiểm của binary hợp lệ; hoặc không thể chèn option nhưng có thể đọc file của người khác qua đường dẫn.
+Missing even one layer can introduce unintended risks. For instance, a user might be blocked from picking an unknown binary yet still exploit a dangerous option on a valid binary; or be unable to inject options yet read another user's files via path.
 
-## 19. Không cho client truyền argv nguyên vẹn
+## 19. Never Let Clients Pass Intact argv
 
-Một API nhận `args` là mảng có thể trông an toàn hơn `command` là chuỗi, nhưng vẫn trao quyền điều khiển cách chương trình hoạt động.
+An API accepting an `args` array may look safer than a `command` string, yet still hands over control of how the program behaves.
 
 ~~~js
-// KHÔNG PHÙ HỢP CHO API NGHIỆP VỤ HẸP.
+// INAPPROPRIATE FOR A NARROW BUSINESS API.
 execFile("/usr/bin/some-tool", req.body.args, { shell: false });
 ~~~
 
-Client có thể chọn:
+The client can pick:
 
-- Tùy chọn bật tính năng không được phép.
-- Đường dẫn output ngoài phạm vi.
-- Cấu hình hoặc plugin được load.
-- Số worker, kích thước bộ nhớ hoặc số lần retry rất lớn.
-- Địa chỉ mạng, endpoint hoặc chế độ đọc/ghi không thuộc nhiệm vụ.
-- Argument đặc biệt được tool hiểu như stdin, response-file hoặc subcommand.
+- Options enabling unauthorized features.
+- Out-of-scope output paths.
+- Configs or plugins to load.
+- Huge worker counts, memory sizes, or retry counts.
+- Network addresses, endpoints, or read/write modes outside the task.
+- Special arguments interpreted by the tool as stdin, response files, or subcommands.
 
-Thiết kế thay thế:
+Alternative design:
 
 ~~~json
 {
@@ -719,7 +719,7 @@ Thiết kế thay thế:
 }
 ~~~
 
-Server map `small` sang danh sách option cố định:
+The server maps `small` to a fixed option list:
 
 ~~~js
 const PRESETS = Object.freeze({
@@ -728,64 +728,64 @@ const PRESETS = Object.freeze({
 });
 ~~~
 
-Đây là **mã khái niệm** về allowlist option, không phải khẳng định một tool cụ thể hỗ trợ những flag ấy. Với tool thực, hãy dùng chính các option được tài liệu hỗ trợ, và kiểm tra cả giới hạn đầu vào lẫn tác dụng phụ của chúng.
+This is **conceptual code** for option allowlisting, not a claim that a particular tool supports those flags. For real tools, use the exact options supported by documentation and check both input bounds and side effects.
 
-## 20. Least privilege: giảm hậu quả khi một lớp sai
+## 20. Least Privilege: Reducing Consequences When a Layer Fails
 
-Cho dù allowlist executable được cấu hình đúng, nên giả định vẫn có thể tồn tại lỗi trong:
+Even if the executable allowlist is configured properly, assume bugs may still exist in:
 
-- Parser của file đầu vào.
-- Thư viện do executable sử dụng.
-- Một flag có side effect ngoài dự kiến.
-- Trình quản lý plugin hoặc config.
-- Logic chọn file và phân quyền.
+- Input file parsers.
+- Libraries used by the executable.
+- A flag with unexpected side effects.
+- Plugin or config managers.
+- File-selection and authorization logic.
 
-Để giảm tác động, triển khai child process với:
+To minimize blast radius, deploy child processes with:
 
-- **Tài khoản OS có quyền tối thiểu**, tách khỏi account quản trị hoặc dịch vụ chứa secrets không liên quan.
-- Quyền đọc/ghi đúng thư mục input/output; các đường dẫn còn lại không cần thiết thì không cấp quyền.
-- Container/sandbox nếu phù hợp, với mount read-only, giới hạn capabilities và không mount socket đặc quyền.
-- Giới hạn CPU, RAM, thời gian chạy, số process, file descriptor, dung lượng output và mạng theo threat model.
-- Giới hạn request concurrency, rate quota theo user/tenant.
-- Logging/audit đầy đủ nhưng tránh ghi credential, secret hoặc nội dung file cá nhân không cần thiết.
-- Cơ chế dừng và dọn dẹp tiến trình khi timeout, cancellation hoặc lỗi bất thường.
+- A **least-privilege OS account**, isolated from admin accounts or services holding unrelated secrets.
+- Read/write access restricted strictly to input/output directories; deny access to all unnecessary paths.
+- Containers/sandboxes where appropriate, with read-only mounts, restricted capabilities, and no privileged sockets mounted.
+- Limits on CPU, RAM, execution time, process count, file descriptors, output volume, and network per threat model.
+- Request concurrency and rate quotas per user/tenant.
+- Comprehensive logging/auditing while avoiding logging credentials, secrets, or unnecessary personal file contents.
+- Termination and cleanup mechanisms for processes on timeouts, cancellations, or abnormal errors.
 
-**Không dùng sandbox làm cái cớ** để tiếp tục nhận raw executable/raw arguments. Phòng vệ theo lớp: **giảm bề mặt điều khiển trước**, rồi cô lập khi thực thi.
+**Do not use sandboxing as an excuse** to continue accepting raw executables/raw arguments. Defense in depth: **shrink the control surface first**, then isolate execution.
 
-## 21. Kiểm thử allowlist executable
+## 21. Testing Executable Allowlists
 
-Nên chia test theo **hợp đồng**, **kế hoạch command**, **runner**, **quyền** và **vận hành**. Đừng cần phải gọi OS thật cho mọi unit test.
+Split tests across **contract**, **command plan**, **runner**, **permissions**, and **operations**. You do not need to invoke real OS processes for every unit test.
 
-### 21.1. Ma trận kiểm thử
+### 21.1. Test Matrix
 
-| Nhóm | Đầu vào/điều kiện | Kỳ vọng |
+| Group | Input/Condition | Expected |
 | --- | --- | --- |
-| Action hợp lệ | `checksum_uploaded_file` | Chọn đúng executable cố định |
-| Action lạ | `run_shell`, `unknown_action` | Từ chối |
-| Action sai kiểu | `null`, array, object, số | Từ chối |
-| Executable raw | Request có `command`/`executable` dư | Từ chối theo schema |
-| Argument raw | Request có `args`, `options` dư | Không được chuyển vào runner |
-| Tên binary giả | Chuỗi giống một phần basename trong allowlist | Không được chấp nhận |
-| Relative path | Client gửi `../tool` hoặc path ngoài quyền | Không ảnh hưởng executable; resource bị từ chối |
-| PATH bất thường | Env hệ thống hoặc request cố đổi PATH | Vẫn gọi absolute executable được kiểm soát |
-| Option injection | Resource/input trông như `--some-option` | Không trở thành argv option |
-| Shell syntax | Input chứa khoảng trắng, ký tự shell đặc biệt | Không đổi command structure; xử lý theo contract |
-| Interpreter | Client thử yêu cầu script/code raw | Không có action tương ứng |
-| Symlink | File/symlink hướng ra ngoài root | Không đọc file ngoài phạm vi |
-| Race/thay file | File bị sửa trong lúc xử lý nếu threat model cho phép | Cần policy ngăn/ghi nhận; không coi realpath là đủ |
-| Cross-tenant | User A gửi upload ID của B | Không truy cập file |
-| No permission | Principal thiếu `uploads:read` | Từ chối trước khi spawn |
-| Tool thiếu | Executable không tồn tại ở path cố định | Fail closed; không fallback PATH |
-| Tool lỗi | Exit code khác 0 | Trả lỗi kiểm soát, không lộ stderr nhạy cảm |
-| Timeout | Tool chạy vượt ngân sách | Dừng/cleanup theo policy |
-| Output lớn | Stdout/stderr vượt giới hạn | Không chiếm bộ nhớ không giới hạn |
-| Concurrency | Nhiều yêu cầu hợp lệ đồng thời | Giới hạn quota và số tiến trình |
-| Child process | Tool gọi thêm process | Kiểm tra quyền/timeout/process tree |
-| Windows wrapper | Binary thực tế là `.bat/.cmd` | Không giả định không qua shell |
-| Nguồn đã lưu | File/tool config từ database/queue | Không được nâng thành command raw |
-| AI-generated action | Model đề xuất command ngoài danh sách | Từ chối theo hợp đồng |
+| Valid action | `checksum_uploaded_file` | Selects exact fixed executable |
+| Unknown action | `run_shell`, `unknown_action` | Rejected |
+| Wrong action type | `null`, array, object, number | Rejected |
+| Raw executable | Request includes extra `command`/`executable` | Rejected by schema |
+| Raw argument | Request includes extra `args`, `options` | Never passed into runner |
+| Spoofed binary name | String matching part of an allowlisted basename | Not accepted |
+| Relative path | Client sends `../tool` or out-of-scope path | Does not affect executable; resource rejected |
+| Abnormal PATH | System env or request attempts to alter PATH | Still calls controlled absolute executable |
+| Option injection | Resource/input shaped like `--some-option` | Never becomes an argv option |
+| Shell syntax | Input contains spaces, shell special characters | Does not change command structure; handled per contract |
+| Interpreter | Client tries requesting raw script/code | No matching action exists |
+| Symlink | File/symlink pointing outside root | Cannot read out-of-scope files |
+| Race/file swap | File modified during processing if threat model allows | Policy must prevent/detect; `realpath` alone is insufficient |
+| Cross-tenant | User A sends B's upload ID | Cannot access file |
+| Missing permission | Principal lacks `uploads:read` | Rejected before spawning |
+| Missing tool | Executable absent at fixed path | Fail closed; no PATH fallback |
+| Tool error | Non-zero exit code | Returns controlled error, leaks no sensitive stderr |
+| Timeout | Tool exceeds time budget | Terminated/cleaned up per policy |
+| Large output | Stdout/stderr exceeds limit | Does not consume unbounded memory |
+| Concurrency | Multiple simultaneous valid requests | Quotas and process counts remain bounded |
+| Child process | Tool spawns extra processes | Check privileges/timeouts/process tree |
+| Windows wrapper | Actual binary is `.bat/.cmd` | Do not assume shell-free execution |
+| Stored source | File/tool config from database/queue | Never elevated into raw command |
+| AI-generated action | Model proposes out-of-list command | Rejected per contract |
 
-### 21.2. Unit test command plan, không khởi chạy OS
+### 21.2. Command Plan Unit Tests Without Launching OS Processes
 
 ~~~js
 const test = require("node:test");
@@ -804,7 +804,7 @@ function createCommandPlan(action, trustedStoredPath) {
     throw new Error("Unsupported action");
   }
 
-  // trustedStoredPath được xác định và kiểm tra bởi lớp storage/auth.
+  // trustedStoredPath is determined and verified by storage/auth layers.
   return {
     executable: REGISTRY[action].executable,
     args: [...REGISTRY[action].fixedArgs, trustedStoredPath],
@@ -812,7 +812,7 @@ function createCommandPlan(action, trustedStoredPath) {
   };
 }
 
-test("action chỉ chọn được executable cố định", () => {
+test("action only selects fixed executable", () => {
   const plan = createCommandPlan(
     "checksum_uploaded_file",
     "/srv/app/uploads/u_123"
@@ -822,7 +822,7 @@ test("action chỉ chọn được executable cố định", () => {
   assert.equal(plan.shell, false);
 });
 
-test("không có action để chạy shell hoặc binary tùy ý", () => {
+test("no action exists to run shell or arbitrary binary", () => {
   assert.throws(
     () => createCommandPlan("run_shell", "/srv/app/uploads/u_123"),
     /Unsupported action/
@@ -833,7 +833,7 @@ test("không có action để chạy shell hoặc binary tùy ý", () => {
   );
 });
 
-test("dữ liệu không thay đổi executable hoặc mảnh option cố định", () => {
+test("data does not alter executable or fixed option pieces", () => {
   const input = "value with spaces; and symbols";
   const plan = createCommandPlan("checksum_uploaded_file", input);
 
@@ -843,134 +843,134 @@ test("dữ liệu không thay đổi executable hoặc mảnh option cố địn
 });
 ~~~
 
-Test thứ ba kiểm tra **sự tách biệt cấu trúc command và một argument**. Nó **không cấp quyền** cho một đường dẫn file thực tế có nội dung như vậy; validation/path authorization phải được kiểm thử ở lớp khác.
+The third test verifies **separation between command structure and a single argument**. It **does not authorize** an actual file path with such content; validation/path authorization must be tested at another layer.
 
-### 21.3. Integration test runner trong sandbox
+### 21.3. Sandboxed Runner Integration Tests
 
-Trong môi trường được phép, chạy binary thực được phê duyệt để kiểm tra:
+In an authorized environment, run the real approved binary to verify:
 
-1. Runner không dùng shell và không tự thay executable.
-2. Arguments được truyền đúng số phần tử, thứ tự và ngữ nghĩa.
-3. Option injection bị ngăn theo khả năng của tool.
-4. Tool không dùng `PATH`/cwd/env ngoài thiết kế.
-5. Exit code, timeout, stdout/stderr và huỷ tác vụ được xử lý đúng.
-6. Không thể đọc/ghi file của tenant khác, file nhạy cảm hoặc path ngoài scope.
-7. Trong trường hợp lỗi, worker không giữ tiến trình mồ côi hoặc giữ tài nguyên vô hạn.
+1. The runner does not use a shell and never swaps the executable.
+2. Arguments are passed with the exact element count, order, and semantics.
+3. Option injection is prevented per the tool's capabilities.
+4. The tool does not use out-of-design `PATH`/cwd/env.
+5. Exit codes, timeouts, stdout/stderr, and task cancellation are handled properly.
+6. Cannot read/write other tenants' files, sensitive files, or out-of-scope paths.
+7. On failure, workers do not leave orphan processes or hold resources indefinitely.
 
-Với tool xử lý file không đáng tin, nên dùng **fixture giả lập** có kiểm soát, không thử trực tiếp trên hệ thống vận hành hoặc dữ liệu người dùng thật.
+For tools processing untrusted files, use controlled **dummy fixtures**; never test directly on live operational systems or real user data.
 
-## 22. Static review: tìm những dấu hiệu bỏ qua allowlist
+## 22. Static Review: Finding Signs of Allowlist Bypass
 
-Dưới đây là bảng kiểm để review source:
+Checklist for source review:
 
-| Dấu hiệu | Vì sao đáng chú ý? |
+| Indicator | Why Notable? |
 | --- | --- |
-| `exec(req.body.command)` | Raw shell command từ client |
-| `spawn(req.body.command, ...)` | Chọn executable ngoài allowlist |
-| `execFile(commandFromDb, args)` | Dữ liệu đã lưu vẫn có thể không đáng tin |
-| `spawn("sh", ["-c", dynamicText])` | Đưa chuỗi vào shell parser |
-| `execFile("/bin/bash", ["-c", input])` | Allowlist shell nhưng vẫn thực thi code tùy ý |
-| `execFile(fixedExe, req.body.args)` | Raw argv có thể kích hoạt option nguy hiểm |
-| `command.startsWith("/usr/bin")` | Kiểm tra prefix không định danh binary đáng tin |
-| `PATH = req.body.path` | Điều khiển tìm executable/phụ thuộc qua môi trường |
-| `cwd = uploadDirectory` writable | Tool có thể đọc config hoặc file tương đối do client kiểm soát |
-| `filePath = req.body.file` | Path traversal/đọc file ngoài quyền |
-| `shell: true` | Mở thêm parser shell; phải review kỹ |
-| Dùng `.bat/.cmd` như native executable | Có thể đi qua shell/wrapper trên Windows |
-| Cho client chọn plugin/script/config | Có thể gián tiếp thực thi code khác |
-| Trả nguyên stdout/stderr | Có thể lộ path, secret hoặc thông tin nội bộ |
-| Không timeout/giới hạn output | Rủi ro tiêu thụ tài nguyên |
-| Tool chạy bằng root/admin | Hậu quả lỗ hổng tăng mạnh |
+| `exec(req.body.command)` | Raw shell command from client |
+| `spawn(req.body.command, ...)` | Executable chosen outside allowlist |
+| `execFile(commandFromDb, args)` | Stored data can still be untrusted |
+| `spawn("sh", ["-c", dynamicText])` | Feeds string into shell parser |
+| `execFile("/bin/bash", ["-c", input])` | Allowlists shell yet still executes arbitrary code |
+| `execFile(fixedExe, req.body.args)` | Raw argv can trigger dangerous options |
+| `command.startsWith("/usr/bin")` | Prefix check does not identify a trusted binary |
+| `PATH = req.body.path` | Controls executable/dependency lookup via environment |
+| `cwd = uploadDirectory` writable | Tool could read client-controlled configs or relative files |
+| `filePath = req.body.file` | Path traversal/unauthorized file read |
+| `shell: true` | Opens shell parser; must be thoroughly reviewed |
+| Using `.bat/.cmd` as native executables | May route through shell/wrapper on Windows |
+| Letting client pick plugin/script/config | Can indirectly execute other code |
+| Returning raw stdout/stderr | Can expose paths, secrets, or internal info |
+| No timeout/output limits | Resource exhaustion risk |
+| Tool running as root/admin | Greatly amplifies vulnerability impact |
 
-Mục tiêu review không phải **cấm mọi child process**. Mục tiêu là chứng minh chức năng thực thi được **giới hạn rõ**, có thể kiểm tra và khớp nhu cầu nghiệp vụ.
+The goal of review is not **banning all child processes**. The goal is proving execution capability is **clearly bounded**, testable, and aligned with business needs.
 
-## 23. Những lỗi thiết kế phổ biến
+## 23. Common Design Mistakes
 
-1. **Chỉ blacklist tên shell:** Không ngăn client chạy interpreter hoặc binary khác có khả năng nguy hiểm.
-2. **Dùng prefix directory thay vì registry chính xác:** File hoặc symlink ngoài ý định có thể vượt kiểm tra.
-3. **Cho client nhập command rồi normalize path:** Việc normalize không cấp phép command.
-4. **Cho phép raw arguments vì đã có execFile:** Dữ liệu vẫn có thể được tool parse thành option hoặc script.
-5. **Coi `shell: false` là tuyệt đối trên mọi OS/wrapper:** Cần kiểm tra hành vi runtime và executable thực tế.
-6. **Tự quote dữ liệu để dùng shell:** Mọi lỗi quoting/encoding có thể làm thay đổi cú pháp; nên bỏ shell.
-7. **Allowlist interpreter nhưng nhận code raw:** Quyền thực thi mã tùy ý vẫn tồn tại.
-8. **Tin `--` có tác dụng với mọi công cụ:** Một số chương trình không hỗ trợ hoặc có option parser phức tạp.
-9. **Dùng PATH để tìm tool trong môi trường không kiểm soát:** Có nguy cơ chọn nhầm executable.
-10. **Không kiểm tra quyền file:** Có thể lộ dữ liệu dù không có command injection.
-11. **Tin realpath một lần là đủ:** Có nguy cơ race nếu file/symlink có thể bị actor khác thay đổi.
-12. **Kế thừa mọi environment variables:** Secret, loader config hoặc module path có thể lọt sang child process.
-13. **Không giới hạn tài nguyên:** Tool hợp lệ bị lạm dụng để tiêu tốn CPU, I/O hoặc tạo quá nhiều process.
-14. **Cho phép fallback sang shell khi command lỗi:** Tự mở đường thực thi mới, khó kiểm soát.
-15. **Tin dữ liệu từ DB/AI/admin:** Nguồn dữ liệu không làm đổi bản chất ranh giới dữ liệu và mã.
+1. **Only blacklisting shell names:** Does not prevent clients from running interpreters or other dangerous binaries.
+2. **Using directory prefixes instead of an exact registry:** Unintended files or symlinks can bypass checks.
+3. **Accepting client commands and normalizing paths:** Normalization does not authorize a command.
+4. **Allowing raw arguments because execFile is used:** Data can still be parsed by the tool as options or scripts.
+5. **Treating `shell: false` as absolute across all OS/wrappers:** Runtime behavior and actual executables must be inspected.
+6. **Manually quoting data to keep using a shell:** Any quoting/encoding flaw alters syntax; remove the shell instead.
+7. **Allowlisting an interpreter while accepting raw code:** Arbitrary code execution remains.
+8. **Believing `--` works for every tool:** Some programs do not support it or have complex option parsers.
+9. **Using PATH to locate tools in uncontrolled environments:** Risks picking the wrong executable.
+10. **Skipping file authorization:** Can leak data even without command injection.
+11. **Believing a single realpath suffices:** Race risk remains if files/symlinks can be altered by another actor.
+12. **Inheriting all environment variables:** Secrets, loader configs, or module paths can leak into child processes.
+13. **Omitting resource limits:** Legitimate tools can be abused to exhaust CPU, I/O, or spawn too many processes.
+14. **Falling back to a shell on command error:** Opens a new, hard-to-control execution path.
+15. **Trusting data from DB/AI/admin:** Data origin does not change the nature of the data-vs.-code boundary.
 
-## 24. Những tình huống tự kiểm tra
+## 24. Self-Check Scenarios
 
-**Tình huống A — Binary cố định nhưng dùng exec.** API luôn chạy `sha256sum` nhưng tạo string `"sha256sum " + input` và gọi `exec`. Đã đáp ứng allowlist executable chưa?
+**Scenario A — Fixed binary but using exec.** An API always runs `sha256sum`, yet builds `"sha256sum " + input` and calls `exec`. Does this satisfy executable allowlisting?
 
-**Phân tích:** Tên binary có vẻ cố định nhưng shell parser vẫn xử lý phần input đã nối. Cần dùng executable path tuyệt đối với `execFile/spawn`, truyền file như argument riêng và kiểm tra quyền file.
+**Analysis:** The binary name looks fixed, yet the shell parser still processes the concatenated input. Use an absolute executable path with `execFile/spawn`, pass the file as a separate argument, and verify file permissions.
 
-**Tình huống B — Không qua shell nhưng nhận tên binary.** Backend gọi `spawn(req.body.tool, args, {shell:false})`. Có ngăn OS command injection không?
+**Scenario B — No shell, but accepting binary name.** Backend calls `spawn(req.body.tool, args, {shell:false})`. Does this prevent OS command injection?
 
-**Phân tích:** Không đủ. Client có quyền chọn executable, có thể chọn chương trình thực thi script hoặc thao tác hệ thống. Dùng action enum → absolute path do server quản lý.
+**Analysis:** Insufficient. The client chooses the executable and can pick script interpreters or system utilities. Use an action enum → server-managed absolute path.
 
-**Tình huống C — Registry chứa Python.** Registry chỉ cho phép `/usr/bin/python3`, nhưng người dùng được gửi `-c code`. Có an toàn không?
+**Scenario C — Registry includes Python.** The registry permits only `/usr/bin/python3`, yet users can send `-c code`. Is this safe?
 
-**Phân tích:** Không. Interpreter thực thi code từ input. Registry phải giới hạn tác vụ, script được server sở hữu và arguments không được tạo thành mã tùy ý.
+**Analysis:** No. The interpreter executes code from input. The registry must restrict tasks to server-owned scripts, and arguments must never form arbitrary code.
 
-**Tình huống D — Dùng ký hiệu --.** Ứng dụng đặt `--` trước tên file. Có thể kết luận mọi argument injection đều được ngăn?
+**Scenario D — Using the `--` marker.** The application puts `--` before filenames. Can we conclude all argument injection is prevented?
 
-**Phân tích:** Không. Chỉ một số chương trình hỗ trợ `--` ở vị trí đó; công cụ có thể có subcommand, response-file, URI hoặc cú pháp khác. Cần kiểm soát theo tài liệu của executable cụ thể.
+**Analysis:** No. Only some programs support `--` at that position; tools can have subcommands, response files, URIs, or other syntax. Control based on the exact executable's documentation.
 
-**Tình huống E — Path đã nằm dưới uploads bằng startsWith.** API nhận `/srv/app/uploads/../config/secret`, kiểm tra prefix thành công rồi chạy checksum.
+**Scenario E — Path already under uploads via startsWith.** The API receives `/srv/app/uploads/../config/secret`, passes the prefix check, and runs checksum.
 
-**Phân tích:** Kiểm tra string prefix không đủ. Hãy dùng ID tài nguyên, storage mapping, authorization, canonical path/realpath và filesystem integrity; tránh thay đổi symlink/race giữa kiểm tra và dùng.
+**Analysis:** String prefix checks are insufficient. Use resource IDs, storage mappings, authorization, canonical path/realpath, and filesystem integrity; prevent symlink swaps/races between check and use.
 
-**Tình huống F — Program path là tuyệt đối nhưng binary writable.** App gọi `/opt/tools/media-tool`, song thư mục `/opt/tools` do tài khoản upload có quyền ghi. Có đúng allowlist không?
+**Scenario F — Program path is absolute, yet binary is writable.** The app invokes `/opt/tools/media-tool`, but `/opt/tools` is writable by the upload account. Is this valid allowlisting?
 
-**Phân tích:** Chưa. Đường dẫn tuyệt đối không bảo vệ integrity của executable. Cần bảo vệ tệp và thư mục, nguồn phát hành, quyền ghi và quản lý phiên bản.
+**Analysis:** Not yet. An absolute path does not protect executable integrity. Protect files and directories, release sources, write permissions, and version management.
 
-**Tình huống G — Request hợp lệ nhưng file ngoài tenant.** User A gửi ID upload của B; app chạy đúng binary đã allowlist và hash file B. Đây có phải command injection?
+**Scenario G — Valid request, yet cross-tenant file.** User A sends B's upload ID; the app runs the allowlisted binary and hashes B's file. Is this command injection?
 
-**Phân tích:** Không nhất thiết. Đây là **authorization failure** hoặc lộ dữ liệu theo tài nguyên. Phải kiểm tra quyền upload/tenant riêng với command safety.
+**Analysis:** Not necessarily. This is an **authorization failure** or resource data exposure. Enforce upload/tenant permissions separately from command safety.
 
-**Tình huống H — Tool là chương trình phụ trợ hợp lệ nhưng tốn CPU.** Một user liên tục yêu cầu xử lý file lớn, gây nghẽn server. Đây có phải command injection?
+**Scenario H — Tool is a valid helper, yet CPU-heavy.** A user repeatedly requests processing huge files, stalling the server. Is this command injection?
 
-**Phân tích:** Không cần có injection. Đây là lạm dụng tài nguyên; cần giới hạn size, timeout, concurrency, quota và sandbox phù hợp.
+**Analysis:** Injection is not required. This is resource abuse; enforce size limits, timeouts, concurrency caps, quotas, and appropriate sandboxing.
 
-**Tình huống I — AI đề xuất lệnh lạ.** Trợ lý AI trả về `{"tool":"/bin/sh","args":["-c","..."]}`. Backend có nên thi hành vì output là JSON hợp lệ?
+**Scenario I — AI proposes an unknown command.** An AI assistant returns `{"tool":"/bin/sh","args":["-c","..."]}`. Should the backend execute it because the output is valid JSON?
 
-**Phân tích:** Không. JSON do mô hình sinh là dữ liệu không tin cậy. Backend phải áp action allowlist, schema, quyền tài nguyên và giới hạn side effect trước khi chạy bất cứ tác vụ nào.
+**Analysis:** No. Model-generated JSON is untrusted data. The backend must enforce action allowlists, schemas, resource permissions, and side-effect limits before running any task.
 
-**Tình huống J — Windows batch wrapper.** Service gọi `deploy.cmd` bằng một API mà nhóm phát triển cho là “không qua shell”. Có cần review thêm?
+**Scenario J — Windows batch wrapper.** A service calls `deploy.cmd` via an API the team considers "shell-free." Is further review needed?
 
-**Phân tích:** Có. Batch file có thể được thực thi qua cmd/command interpreter tùy cách gọi và nền tảng. Cần kiểm tra runtime thực tế, tránh raw input và ưu tiên native executable hoặc API chức năng hẹp.
+**Analysis:** Yes. Batch files can execute through cmd/command interpreters depending on invocation and platform. Check actual runtime behavior, avoid raw input, and prefer native executables or narrow APIs.
 
-## 25. Checklist cuối bài
+## 25. End-of-Lesson Checklist
 
-- [ ] Mỗi yêu cầu khởi chạy tiến trình chỉ tương ứng với **action nghiệp vụ có tên rõ**, không nhận raw command.
-- [ ] Action được tra trong **registry allowlist của server**; giá trị lạ bị từ chối.
-- [ ] Mỗi action ánh xạ tới **absolute executable path** cố định, không chọn từ PATH hoặc path do client cung cấp.
-- [ ] Binary, thư mục cha, wrapper, plugin và file script có **ownership/permissions/integrity** phù hợp.
-- [ ] Không dùng shell để ghép input; ưu tiên `execFile/spawn`, `subprocess.run(shell=False)` hoặc `ProcessBuilder` với argument list.
-- [ ] Không có `sh -c`, `bash -c`, `python -c`, `cmd /c`, PowerShell command text hoặc interpreter tương tự nhận raw input.
-- [ ] Fixed arguments và mode/preset do server chọn; client không truyền nguyên `argv`.
-- [ ] Các input arguments có **kiểu, chiều dài, enum, range và ngữ nghĩa** được validate.
-- [ ] Đã review **argument/option injection**, including `--` chỉ khi chương trình hỗ trợ.
-- [ ] Không tin raw filename, file path, URI, config path hoặc response-file từ client.
-- [ ] File input được tra theo **resource ID** và kiểm tra tenant/owner/quyền trước khi khởi chạy.
-- [ ] Path được canonicalize/giới hạn phù hợp và có kế hoạch chống symlink/race theo threat model.
-- [ ] Cwd, env và PATH tối thiểu do server kiểm soát; không chuyển thừa secrets cho tiến trình.
-- [ ] Process chạy dưới account có quyền tối thiểu, filesystem/mạng/quota được giới hạn khi phù hợp.
-- [ ] Có timeout, giới hạn stdout/stderr, concurrency và cơ chế cleanup child/process tree.
-- [ ] Lỗi không làm fallback sang shell hoặc tool lạ; log không lộ secret, path nhạy cảm.
-- [ ] Test unit kiểm tra executable và argv cố định, test tích hợp kiểm tra hành vi tool thực.
-- [ ] Test đặc biệt có tenant khác, tool lỗi, path bất thường, option injection, môi trường bị đổi và tác vụ vượt thời gian.
-- [ ] Dữ liệu từ DB, file, admin, đối tác, queue và AI vẫn phải qua registry/schema/authorization khi trở thành yêu cầu chạy process.
+- [ ] Every process-launch request maps strictly to a **named business action**, never raw commands.
+- [ ] Actions are looked up in a **server-side allowlist registry**; unknown values are rejected.
+- [ ] Each action maps to a fixed **absolute executable path**, never resolved from PATH or client paths.
+- [ ] Binaries, parent directories, wrappers, plugins, and script files have proper **ownership/permissions/integrity**.
+- [ ] No shell string concatenation; prefer `execFile/spawn`, `subprocess.run(shell=False)`, or `ProcessBuilder` with argument lists.
+- [ ] No `sh -c`, `bash -c`, `python -c`, `cmd /c`, PowerShell command text, or similar interpreters accepting raw input.
+- [ ] Fixed arguments and modes/presets are server-selected; clients do not pass raw `argv`.
+- [ ] Input arguments have validated **types, lengths, enums, ranges, and semantics**.
+- [ ] Reviewed **argument/option injection**, including `--` only when supported by the program.
+- [ ] Never trust raw filenames, file paths, URIs, config paths, or response files from clients.
+- [ ] Input files are looked up by **resource ID** and checked for tenant/owner/permissions before launch.
+- [ ] Paths are canonicalized/bounded appropriately with anti-symlink/race plans per threat model.
+- [ ] Minimal cwd, env, and PATH are server-controlled; excess secrets are not passed to processes.
+- [ ] Processes run under least-privilege accounts, with filesystem/network/quotas restricted where appropriate.
+- [ ] Enforced timeouts, stdout/stderr limits, concurrency caps, and child/process-tree cleanup.
+- [ ] Errors never fall back to shells or unknown tools; logs do not leak secrets or sensitive paths.
+- [ ] Unit tests check fixed executables and argv; integration tests verify real tool behavior.
+- [ ] Edge tests cover cross-tenant access, tool errors, abnormal paths, option injection, modified env, and timeouts.
+- [ ] Data from DBs, files, admins, partners, queues, and AI still passes registry/schema/authorization when triggering processes.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-- **Allowlist executable** nghĩa là ứng dụng tự chọn **chương trình được phê duyệt**, tốt nhất qua action nghiệp vụ → đường dẫn tuyệt đối cố định, không cho người dùng nhập command/path tùy ý.
-- **Không qua shell** ngăn một nhóm lỗi shell command injection, nhưng vẫn phải xử lý **argument/option injection** và hành vi riêng của executable.
-- **Đường dẫn tuyệt đối** giảm nguy cơ tìm nhầm binary qua PATH, nhưng quyền file, symlink, môi trường và khả năng thay executable vẫn cần được bảo vệ.
-- **Executable được allowlist không đồng nghĩa arguments an toàn**: interpreter, plugin/config, output path và subcommand có thể mở thêm quyền thực thi.
-- **Input validation, file authorization, least privilege, resource limits và sandboxing** là các lớp phòng vệ độc lập, cần phối hợp với executable allowlist.
-- Kiểm thử đúng phải chứng minh **binary không đổi, argv/cấu trúc do server quyết định, tài nguyên có quyền, môi trường kiểm soát và side effect được giới hạn**.
+- **Executable allowlisting** means the application itself selects **approved programs**, ideally via business action → fixed absolute path, never letting users supply arbitrary commands/paths.
+- **No shell** prevents a class of shell command injection flaws, yet **argument/option injection** and executable-specific behavior must still be addressed.
+- **Absolute paths** reduce the risk of resolving wrong binaries via PATH, yet file permissions, symlinks, environment, and executable replacement must still be protected.
+- **An allowlisted executable does not mean arguments are safe**: interpreters, plugins/configs, output paths, and subcommands can expose extra execution privileges.
+- **Input validation, file authorization, least privilege, resource limits, and sandboxing** are independent defense layers that must work alongside executable allowlisting.
+- Proper testing must prove **the binary cannot change, argv/structure are server-decided, resources are authorized, environment is controlled, and side effects are bounded**.

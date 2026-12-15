@@ -1,34 +1,34 @@
-# ProcessBuilder đúng cách: tách argv và ngăn argument injection trong Java
+# Proper Use of ProcessBuilder: Separating argv and Preventing Argument Injection in Java
 
-## 1. Vì sao cần dùng ProcessBuilder đúng cách?
+## 1. Why Must ProcessBuilder Be Used Properly?
 
-**`java.lang.ProcessBuilder`** là API Java để khởi chạy chương trình bên ngoài với một danh sách thành phần lệnh (executable và các argument), thiết lập môi trường làm việc, chuyển hướng luồng I/O và quản lý tiến trình được tạo. Đây là lựa chọn phổ biến khi một ứng dụng Java cần gọi công cụ hệ điều hành như trình xử lý tài liệu, chuyển mã, đọc metadata hay công cụ quản trị được phê duyệt.
+**`java.lang.ProcessBuilder`** is the Java API for launching external programs with a list of command components (executable and arguments), setting the working environment, redirecting I/O streams, and managing the created process. It is a common choice when a Java application needs to invoke OS tools such as document processors, transcoders, metadata readers, or approved administrative utilities.
 
-Trong chương **Argument injection** của mô-đun **Injection Prevention**, cần phân biệt hai câu hỏi:
+In the **Argument injection** chapter of the **Injection Prevention** module, two questions must be distinguished:
 
-1. **Dữ liệu từ client có bị shell phân tích như câu lệnh không?** Khi gọi `ProcessBuilder` trực tiếp bằng executable và argv riêng, thông thường **không có shell trung gian**.
-2. **Chương trình đích có thể hiểu một argv do client cung cấp như option, đường dẫn đặc biệt, file cấu hình, biểu thức hoặc hành động không?** Hoàn toàn **có thể**. Đây là trọng tâm của **argument/option injection**.
+1. **Is client data parsed by a shell as command syntax?** When calling `ProcessBuilder` directly with an executable and separate argv, there is normally **no intermediate shell**.
+2. **Can the target program interpret a client-supplied argv as an option, special path, configuration file, expression, or action?** **Yes, absolutely.** This is the core of **argument/option injection**.
 
-Ví dụ, một backend gọi chương trình tìm kiếm nội dung để xử lý từ khóa do người dùng nhập. Dù Java không gọi `sh -c`, nếu từ khóa bắt đầu bằng `-` và được đặt ở vị trí chương trình phân tích option, nó vẫn có thể bị hiểu là một cờ điều khiển thay vì văn bản muốn tìm.
+For example, a backend calls a content search program to process a user-entered keyword. Even though Java does not invoke `sh -c`, if the keyword starts with `-` and is placed where the program parses options, it can still be interpreted as a control flag instead of the text to search for.
 
-**Thông điệp chính:** `ProcessBuilder` giúp giữ ranh giới giữa shell và argument khi sử dụng đúng, nhưng **không biến mọi argument thành dữ liệu an toàn**. Ứng dụng vẫn phải kiểm tra hợp đồng của executable, allowlist option, xác thực đường dẫn, quyền truy cập và giới hạn tài nguyên.
+**Key message:** `ProcessBuilder` helps preserve the boundary between shell and arguments when used properly, yet **does not turn every argument into safe data**. The application must still verify the executable's contract, option allowlists, path validation, access permissions, and resource limits.
 
-Bài học này nằm trong cùng phạm vi injection prevention với SQL/NoSQL, LDAP, XPath, template, XSS và prompt injection: **một chuỗi ít tin cậy có thể trở thành cú pháp có hiệu lực nếu được đưa tới sink không đúng cách**.
+This lesson sits in the same injection prevention scope as SQL/NoSQL, LDAP, XPath, templates, XSS, and prompt injection: **an untrusted string can become active syntax if passed to a sink improperly**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Viết lời gọi `ProcessBuilder` đúng với danh sách executable/arguments, không dùng shell string.
-- Phân biệt shell injection, argument/option injection và lỗi ngữ nghĩa của chương trình đích.
-- Dùng `--` khi **công cụ cụ thể hỗ trợ**, kết hợp allowlist cho cờ và đối số nghiệp vụ.
-- Cấu hình đường dẫn executable, môi trường, thư mục làm việc và dữ liệu vào/ra an toàn.
-- Quản lý timeout, hủy tiến trình, process tree, stdout/stderr và giới hạn tài nguyên.
-- Thiết kế unit/integration test để xác nhận các giá trị ít tin cậy không thể trở thành lệnh hay option tùy ý.
+- Write `ProcessBuilder` calls properly with an executable/arguments list, without shell strings.
+- Distinguish shell injection, argument/option injection, and semantic bugs in the target program.
+- Use `--` when **the specific tool supports it**, combined with allowlists for flags and business arguments.
+- Configure executable paths, environment, working directory, and input/output data safely.
+- Manage timeouts, process termination, process trees, stdout/stderr, and resource limits.
+- Design unit/integration tests confirming untrusted values cannot become arbitrary commands or options.
 
-## 2. ProcessBuilder thực sự khởi chạy chương trình như thế nào?
+## 2. How Does ProcessBuilder Actually Launch a Program?
 
-Cách dùng cơ bản:
+Basic usage:
 
 ```java
 ProcessBuilder pb = new ProcessBuilder(
@@ -41,91 +41,91 @@ ProcessBuilder pb = new ProcessBuilder(
 Process process = pb.start();
 ```
 
-Về mặt ý tưởng, danh sách lệnh tương ứng với các thành phần:
+Conceptually, the command list corresponds to these components:
 
-| Vị trí | Chuỗi Java | Vai trò đối với chương trình đích |
+| Position | Java string | Role to the target program |
 | --- | --- | --- |
-| 0 | `/usr/bin/grep` | Đường dẫn executable do server lựa chọn. |
-| 1 | `-F` | Cờ được server chọn: tìm chuỗi literal, không dùng regex. |
-| 2 | `--` | Dấu kết thúc option trong GNU grep, do server chủ động thêm. |
-| 3 | `hello world` | **Một argument**: chuỗi tìm kiếm gồm cả dấu cách. |
-| 4 | `/srv/app/approved/notes.txt` | Đường dẫn file từ một danh sách cho phép phía server. |
+| 0 | `/usr/bin/grep` | Server-selected executable path. |
+| 1 | `-F` | Server-selected flag: literal string search, no regex. |
+| 2 | `--` | End-of-options marker in GNU grep, explicitly added by the server. |
+| 3 | `hello world` | **One argument**: search string including the space. |
+| 4 | `/srv/app/approved/notes.txt` | File path from a server-side allowlist. |
 
-**Không có shell tự động phân tách `hello world` thành hai argument, xử lý `;`, `|` hay mở rộng `*`.** Tuy vậy, chương trình `grep` vẫn phân tích các argument theo cú pháp riêng của nó. Chính vì vậy ta chủ động dùng `-F` và `--` theo hợp đồng của **GNU grep trên Linux**.
+**No shell automatically splits `hello world` into two arguments, processes `;` or `|`, or expands `*`.** However, `grep` still parses arguments according to its own syntax. That is why we deliberately use `-F` and `--` per the **GNU grep on Linux** contract.
 
-Không nên viết:
+Do not write:
 
 ```java
-// SAI: một chuỗi chứa cả command và arguments không có nghĩa
-// là Java sẽ tự phân tích nó như shell.
+// WRONG: a single string containing both command and arguments does not mean
+// Java will parse it like a shell.
 new ProcessBuilder("/usr/bin/grep -F hello notes.txt");
 
-// RẤT NGUY HIỂM nếu rawInput đến từ client: chủ động bật shell.
+// VERY DANGEROUS if rawInput comes from the client: explicitly invokes a shell.
 new ProcessBuilder(
     "/bin/sh", "-c", "grep -F " + rawInput + " notes.txt"
 );
 ```
 
-Ở ví dụ đầu, Java có thể cố khởi chạy một executable mang tên toàn bộ chuỗi, dẫn tới lỗi, thay vì tự chia chuỗi theo dấu cách. Ở ví dụ sau, `/bin/sh -c` **chính là shell**, nên shell sẽ diễn giải chuỗi chứa input.
+In the first example, Java may try to launch an executable named after the entire string, causing an error rather than splitting on spaces. In the latter example, `/bin/sh -c` **is a shell**, so the shell will interpret the string containing input.
 
-### Các dạng constructor và command list
+### Constructor Forms and Command Lists
 
 ```java
-// Dùng varargs, từng phần tử là một argument riêng.
+// Using varargs, each element is a separate argument.
 new ProcessBuilder("/usr/bin/grep", "-F", "--", term, file);
 
-// Hoặc dùng danh sách có cấu trúc.
+// Or using a structured list.
 List<String> argv = List.of("/usr/bin/grep", "-F", "--", term, file);
 new ProcessBuilder(argv);
 ```
 
-`ProcessBuilder.command()` cho phép xem/chỉnh danh sách argument. Không nên chia sẻ một `ProcessBuilder` có thể bị thay đổi giữa nhiều request hoặc nhiều thread: cấu hình builder có tính mutable và không phải cơ chế phân quyền. Hãy tạo builder mới từ các giá trị đã xác thực cho mỗi tác vụ, hoặc dùng abstraction quản lý command không cho code không tin cậy chỉnh executable hay option.
+`ProcessBuilder.command()` lets you inspect/modify the argument list. Do not share a mutable `ProcessBuilder` across requests or threads: builder configuration is mutable and is not an authorization mechanism. Create a fresh builder from validated values for each task, or use a command-management abstraction that prevents untrusted code from altering the executable or options.
 
-**Lưu ý nền tảng:** Trên Unix, hệ điều hành nhận argv tách biệt khi thực thi executable. Trên Windows, quá trình tạo process/đọc command line có cơ chế quoting và parser của chương trình đích khác nhau; Java cố gắng đóng gói các argument phù hợp nhưng không thể đảm bảo mọi executable/`.bat`/`cmd.exe` đều hiểu quoting theo một quy tắc. Cần kiểm thử trên đúng nền tảng sản xuất và không chủ động chuyển dữ liệu ít tin cậy vào shell/batch parser.
+**Platform note:** On Unix, the OS receives separate argv when executing the binary. On Windows, process creation/command-line reading involves differing quoting mechanisms and target-program parsers; Java attempts to quote arguments properly yet cannot guarantee every executable/`.bat`/`cmd.exe` interprets quoting by one rule. Test on the actual production platform and never pass untrusted data into shell/batch parsers.
 
-## 3. Shell injection khác argument injection như thế nào?
+## 3. How Does Shell Injection Differ from Argument Injection?
 
 ```mermaid
 flowchart TD
-    A["Input client"] --> B{"Ứng dụng gọi executable theo cách nào?"}
-    B -->|"sh -c / cmd /c + chuỗi"| C["Shell parser"]
-    C --> D["Nguy cơ shell command injection"]
-    B -->|"ProcessBuilder với argv riêng"| E["Program argument parser"]
-    E --> F{"Client điều khiển option / DSL / URI?"}
-    F -->|"Có"| G["Nguy cơ argument/option injection"]
-    F -->|"Không: allowlist + data contract"| H["Chương trình nhận dữ liệu theo dự kiến"]
-    H --> I["Quyền tối thiểu + timeout + giới hạn tài nguyên"]
+    A["Client input"] --> B{"How does the app invoke the executable?"}
+    B -->|"sh -c / cmd /c + string"| C["Shell parser"]
+    C --> D["Shell command injection risk"]
+    B -->|"ProcessBuilder with separate argv"| E["Program argument parser"]
+    E --> F{"Client controls option / DSL / URI?"}
+    F -->|"Yes"| G["Argument/option injection risk"]
+    F -->|"No: allowlist + data contract"| H["Program receives data as intended"]
+    H --> I["Least privilege + timeout + resource limits"]
 ```
 
-| Loại lỗi | Điểm dữ liệu bị hiểu nhầm | Ví dụ anti-pattern |
+| Bug class | Point where data is misinterpreted | Anti-pattern example |
 | --- | --- | --- |
-| **Shell injection** | Shell phân tích input thành toán tử, command substitution, pipeline, redirect... | `sh -c "tool " + userInput` |
-| **Argument/option injection** | Chương trình đích hiểu một argument như cờ hoặc hành động | `tool userSuppliedValue` khi giá trị có thể được parse như option |
-| **Path/argument misuse** | Chương trình chấp nhận đường dẫn đặc biệt, URI, glob hoặc quy ước nội bộ | Truyền raw path/URL không có policy cho công cụ |
-| **DSL injection** | Một argument chứa ngôn ngữ riêng của chương trình đích | Truyền raw query, script, filter, regex hoặc template |
-| **Environment/PATH hijack** | Quá trình tìm executable/thư viện/thiết lập runtime bị điều khiển | Gọi executable không cố định hoặc kế thừa môi trường không đáng tin |
-| **Data exposure / resource abuse** | Process có thể đọc, ghi hoặc xử lý ngoài phạm vi quyền | Chọn file/tenant tùy ý, stdout không giới hạn, thiếu timeout |
+| **Shell injection** | Shell parses input into operators, command substitution, pipelines, redirects... | `sh -c "tool " + userInput` |
+| **Argument/option injection** | Target program treats an argument as a flag or action | `tool userSuppliedValue` when value can be parsed as an option |
+| **Path/argument misuse** | Program accepts special paths, URIs, globs, or internal conventions | Passing raw path/URL without policy to the tool |
+| **DSL injection** | An argument contains the target program's own language | Passing raw queries, scripts, filters, regexes, or templates |
+| **Environment/PATH hijack** | Lookup of executable/libraries/runtime settings is controlled | Invoking an unfixed executable or inheriting untrusted environment |
+| **Data exposure / resource abuse** | Process can read, write, or process outside permitted scope | Arbitrary file/tenant selection, unbounded stdout, missing timeout |
 
-Phân tách argv chủ yếu xử lý **ranh giới shell**; nó không bảo vệ tất cả các ngôn ngữ con do executable triển khai. Một tiện ích có thể coi `@file` là response file, dấu `-` là stdin, `file:` là URI cục bộ, hoặc một argument là biểu thức cấu hình; các quy ước đó **phụ thuộc từng chương trình**.
+Separating argv primarily handles the **shell boundary**; it does not protect all sub-languages implemented by the executable. A utility may treat `@file` as a response file, `-` as stdin, `file:` as a local URI, or an argument as a configuration expression; those conventions **depend on each program**.
 
-Vì vậy, một review bảo mật tốt phải xem **tài liệu/hợp đồng của executable đích**, không dừng lại ở việc code đã dùng `ProcessBuilder`.
+Therefore, a good security review must inspect the **target executable's documentation/contract**, not stop at checking that the code used `ProcessBuilder`.
 
-## 4. Những anti-pattern thường gặp
+## 4. Common Anti-Patterns
 
-### 4.1. Chủ động gọi shell với chuỗi có input
+### 4.1. Explicitly Invoking a Shell with a String Containing Input
 
 ```java
-// KHÔNG AN TOÀN: rawName đến từ HTTP request.
+// UNSAFE: rawName comes from an HTTP request.
 String cmd = "grep " + rawName + " /srv/app/approved/notes.txt";
 new ProcessBuilder("/bin/sh", "-c", cmd).start();
 ```
 
-Đưa dữ liệu vào `sh -c` khiến shell parser có thể diễn giải ký tự đặc biệt. Thay bằng executable và argv riêng, không cố “escape shell” như giải pháp mặc định.
+Placing data into `sh -c` allows the shell parser to interpret special characters. Replace with separate executable and argv rather than trying to "escape the shell" as a default fix.
 
-### 4.2. Không dùng shell nhưng vẫn nhận option từ client
+### 4.2. Avoiding the Shell Yet Still Taking Options from the Client
 
 ```java
-// KHÔNG AN TOÀN: userTerm có thể được chương trình hiểu như option.
+// UNSAFE: userTerm can be treated by the program as an option.
 new ProcessBuilder(
     "/usr/bin/grep",
     userTerm,
@@ -133,45 +133,45 @@ new ProcessBuilder(
 ).start();
 ```
 
-Với nhiều công cụ CLI, một giá trị bắt đầu bằng `-` có thể được parser xem là option. Ngay cả khi không có shell, chương trình đích vẫn có thể đổi hành vi. Mẫu bảo vệ trên GNU grep là dùng những cờ tĩnh như `-F` và `--` để chấm dứt vùng option, sau đó mới truyền pattern và file.
+With many CLI tools, a value starting with `-` can be viewed by the parser as an option. Even without a shell, the target program can still change behavior. The protective pattern on GNU grep is using static flags like `-F` and `--` to terminate the option region, then passing the pattern and file.
 
-### 4.3. Cho client chọn toàn bộ command list
+### 4.3. Letting the Client Choose the Entire Command List
 
 ```java
-// KHÔNG AN TOÀN: caller quyết định executable và arguments.
+// UNSAFE: caller decides executable and arguments.
 List<String> argv = request.getCommands();
 new ProcessBuilder(argv).start();
 ```
 
-Đây không chỉ là “escape chưa đủ”: API đã trao cho client quyền **chọn chương trình cần chạy**. Không nên hỗ trợ một endpoint chung nhận command array từ request, kể cả khi mỗi chuỗi được truyền thành một argv riêng.
+This is not merely "insufficient escaping": the API has handed the client authority to **choose which program to run**. Do not support a generic endpoint accepting a command array from requests, even if each string is passed as a separate argv.
 
-### 4.4. Ghép một option được cho là “vô hại”
+### 4.4. Inserting an Option Assumed to Be "Harmless"
 
 ```java
-// KHÔNG AN TOÀN nếu rawMode có thể là option/cấu trúc bất kỳ.
+// UNSAFE if rawMode can be an arbitrary option/structure.
 new ProcessBuilder("/opt/app/bin/converter", rawMode, fixedFile).start();
 ```
 
-Nếu người dùng chỉ được chọn chế độ `fast` hoặc `quality`, backend phải ánh xạ thành các option **do server định nghĩa**, không đưa nguyên chuỗi `rawMode` cho executable. Một giá trị hợp lệ về ký tự vẫn có thể đại diện cho chế độ nguy hiểm hoặc hành động ngoài hợp đồng.
+If users are only supposed to pick `fast` or `quality` mode, the backend must map them to **server-defined** options rather than passing `rawMode` verbatim to the executable. A character-valid value can still represent a dangerous mode or an out-of-contract action.
 
-### 4.5. Dùng `--` như một giải pháp phổ quát
+### 4.5. Using `--` as a Universal Solution
 
-`--` là quy ước phổ biến để kết thúc option trong nhiều tiện ích Unix/GNU, **không phải đảm bảo chung cho tất cả executable**. Một số chương trình không hỗ trợ; một số có cú pháp riêng, subcommands, response files hoặc parser thứ cấp. Dấu `--` cũng không ngăn chương trình xử lý một argument như URL, đường dẫn đặc biệt, regex hay script.
+`--` is a common convention to end options in many Unix/GNU utilities, **not a universal guarantee for all executables**. Some programs do not support it; some have custom syntax, subcommands, response files, or secondary parsers. Nor does `--` stop a program from treating an argument as a URL, special path, regex, or script.
 
-**Muốn dùng `--` an toàn, phải xác minh chính tiện ích và vị trí chấp nhận nó**, và chỉ đặt sau những option do server quản lý.
+**To use `--` safely, verify the exact utility and position that accepts it**, and place it only after server-managed options.
 
-## 5. Ví dụ Java hoàn chỉnh: tìm chuỗi literal trong file được phép
+## 5. Complete Java Example: Searching a Literal String in an Allowed File
 
-Giả sử ứng dụng chỉ có hai tài liệu nội bộ, được lưu trong thư mục server quản lý. Endpoint cho người dùng tìm một **chuỗi literal** trong một tài liệu được phép. Đây là ví dụ **Linux, GNU grep, Java 17** để minh họa `ProcessBuilder` và ranh giới của option injection. Nếu có thể thực hiện nghiệp vụ bằng Java I/O thuần (chẳng hạn đọc các file nhỏ với `Files`), **ưu tiên không tạo subprocess**.
+Suppose the application has only two internal documents stored in a server-managed directory. An endpoint lets users search for a **literal string** in an allowed document. This is a **Linux, GNU grep, Java 17** example illustrating `ProcessBuilder` and the option injection boundary. If the business task can be done with pure Java I/O (such as reading small files with `Files`), **prefer not spawning a subprocess**.
 
-Hợp đồng:
+Contract:
 
-- `docKey` chỉ được là `terms` hoặc `policy`.
-- `needle` phải là chuỗi có từ 1 đến 100 ký tự Java, không chứa NUL hoặc control character; với chức năng tìm dòng, xuống dòng không thuộc hợp đồng.
-- File path được chọn từ registry server; request **không mang raw path**.
-- Executable và các cờ `-F`, `--` do server cố định.
-- Output không cần đọc vì endpoint chỉ trả lời **có/không có chuỗi**; exit code `0` nghĩa là tìm thấy, `1` là không thấy, các mã khác là lỗi theo hợp đồng GNU grep.
-- Child có timeout, stdin bị đóng, stdout/stderr không được trả thẳng cho client.
+- `docKey` may only be `terms` or `policy`.
+- `needle` must be a string of 1 to 100 Java characters, containing no NUL or control characters; for line searching, newlines are out of contract.
+- The file path is chosen from a server registry; the request **carries no raw path**.
+- The executable and flags `-F`, `--` are server-fixed.
+- Output does not need to be read because the endpoint only answers **present/absent**; exit code `0` means found, `1` means not found, and other codes are errors per the GNU grep contract.
+- The child has a timeout, stdin is closed, and stdout/stderr are never returned directly to the client.
 
 ```java
 import java.io.File;
@@ -212,23 +212,23 @@ public final class SafeDocumentSearch {
 
         ProcessBuilder pb = new ProcessBuilder(
             "/usr/bin/grep",
-            "-F",                      // fixed-string, không phải regex
-            "--",                      // GNU grep: kết thúc option
-            needle,                    // đúng một argument dữ liệu
-            approvedPath.toString()    // file do server chọn
+            "-F",                      // fixed-string, not regex
+            "--",                      // GNU grep: end of options
+            needle,                    // single data argument
+            approvedPath.toString()    // server-selected file
         );
         pb.directory(new File("/srv/app"));
         pb.environment().clear();
         pb.environment().put("PATH", "/usr/bin:/bin");
         pb.environment().put("LC_ALL", "C");
 
-        // API trả về boolean nên không cần giữ output trong bộ nhớ.
+        // API returns a boolean so no need to hold output in memory.
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
 
         Process p = pb.start();
         try {
-            // Đóng stdin pipe để chương trình không chờ input ngoài ý muốn.
+            // Close stdin pipe so the program does not wait for unexpected input.
             p.getOutputStream().close();
 
             boolean finished = p.waitFor(
@@ -243,8 +243,8 @@ public final class SafeDocumentSearch {
             if (status == 1) return false;
             throw new IOException("SEARCH_TOOL_FAILED");
         } finally {
-            // Đường dọn dẹp minh họa. Cần supervisor nếu tool sinh
-            // descendants hoặc cần deadline nghiêm ngặt toàn tác vụ.
+            // Illustrative cleanup path. Need a supervisor if the tool spawns
+            // descendants or a strict whole-task deadline is required.
             if (p.isAlive()) {
                 p.destroy();
                 if (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
@@ -259,129 +259,129 @@ public final class SafeDocumentSearch {
 }
 ```
 
-### Vì sao ví dụ này chống được đường injection đã mô tả?
+### Why Does This Example Prevent the Injection Path Described?
 
-1. `approvedDocument` là allowlist theo khóa nghiệp vụ. Người dùng không điều khiển tên executable hoặc đường dẫn file.
-2. `validatedNeedle` kiểm tra input ở runtime, giới hạn kích thước và loại bỏ control character. Đây là chính sách của ứng dụng, không phải hàm “escape shell”.
-3. `new ProcessBuilder(executable, arg1, ...)` đưa mỗi thành phần thành một phần tử argument. Không có `sh -c`, `bash -c` hoặc `cmd /c`.
-4. `-F` chuyển pattern thành **chuỗi literal** thay vì biểu thức regex của `grep`. Đó là bảo vệ ở **ngữ cảnh của chương trình đích**.
-5. `--` (theo GNU grep) ngăn những chuỗi bắt đầu bằng `-` ở các argument tiếp theo bị hiểu thành cờ. Đây là bảo vệ **option parser**, khác với việc tránh shell.
-6. `pb.environment().clear()` giảm các biến môi trường không cần thiết. `PATH`, `LC_ALL` được đặt có chủ đích; executable vẫn được gọi bằng đường dẫn tuyệt đối.
-7. `Redirect.DISCARD` dùng cho stdout/stderr vì hàm chỉ cần exit code, tránh pipe bị đầy khi không có reader. Không dùng `Redirect.DISCARD` cho stdin; sau `start()`, ứng dụng chủ động đóng `p.getOutputStream()`.
-8. `waitFor(timeout)` chỉ chờ, **không tự kết thúc child**. Khối `finally` gửi yêu cầu dừng và force-kill nếu cần. Logic dọn dẹp có thể bị ảnh hưởng bởi `InterruptedException` hoặc lỗi hạ tầng; production cần process supervisor/cleanup policy phù hợp.
+1. `approvedDocument` is an allowlist by business key. Users do not control the executable name or file path.
+2. `validatedNeedle` validates input at runtime, bounds size, and rejects control characters. This is application policy, not a "shell escape" function.
+3. `new ProcessBuilder(executable, arg1, ...)` places each component as a separate argument element. There is no `sh -c`, `bash -c`, or `cmd /c`.
+4. `-F` switches the pattern to a **literal string** instead of a `grep` regular expression. That is protection at the **target program's context**.
+5. `--` (per GNU grep) prevents dash-prefixed strings in subsequent arguments from being interpreted as flags. This protects the **option parser**, which is distinct from avoiding the shell.
+6. `pb.environment().clear()` strips unnecessary environment variables. `PATH` and `LC_ALL` are set intentionally; the executable is still invoked by absolute path.
+7. `Redirect.DISCARD` is used for stdout/stderr since the function only needs the exit code, avoiding full pipes when no reader exists. Do not use `Redirect.DISCARD` for stdin; after `start()`, the application explicitly closes `p.getOutputStream()`.
+8. `waitFor(timeout)` only waits—it **does not automatically terminate the child**. The `finally` block sends a stop request and force-kills if needed. Cleanup logic can be affected by `InterruptedException` or infrastructure failures; production needs an appropriate process supervisor/cleanup policy.
 
-**Giới hạn của minh họa:** `grep -F` có thể khớp nhiều dòng và vận hành theo locale, encoding, kích thước file hoặc cách xử lý file nhị phân. Kiểu kiểm tra `raw.length()` đếm UTF-16 code unit, không phải byte hoặc Unicode code point. Với hợp đồng Unicode chặt chẽ, phải bổ sung kiểm tra tính hợp lệ của chuỗi và biểu diễn cuối cùng. Các file trong registry phải được quản lý quyền, tránh symlink/hardlink hoặc thay file ngoài ý muốn. Cần xác thực **người dùng có quyền đọc tài liệu cụ thể** trước khi gọi hàm.
+**Limitations of this illustration:** `grep -F` can match across multiple lines and operates according to locale, encoding, file size, or binary file handling. Checking `raw.length()` counts UTF-16 code units, not bytes or Unicode code points. For strict Unicode contracts, add string validity checks and validate the final representation. Files in the registry must have managed permissions to prevent unintended symlinks/hardlinks or file swaps. You must verify **the user is authorized to read the specific document** before calling the function.
 
-## 6. Quy tắc argument/option injection và ý nghĩa của `--`
+## 6. Argument/Option Injection Rules and the Meaning of `--`
 
-Một chương trình CLI thường có grammar như:
+A CLI program typically has a grammar like:
 
 ```text
 executable [options] [--] [operands...]
 ```
 
-Nhưng đó chỉ là mô hình chung, không phải tiêu chuẩn bắt buộc cho mọi công cụ.
+Yet that is only a common pattern, not a mandatory standard for every tool.
 
-### 6.1. Các loại argument cần xem xét
+### 6.1. Types of Arguments to Inspect
 
-| Input hoặc cú pháp | Vì sao cần kiểm tra | Hướng xử lý |
+| Input or syntax | Why it needs checking | How to handle |
 | --- | --- | --- |
-| Argument bắt đầu bằng `-` | Có thể bị xem là option nếu parser chưa hết vùng cờ | Chọn option từ server; dùng `--` khi công cụ hỗ trợ |
-| `--output`, `--config`, `--exec` | Một số option làm thay đổi file, config hoặc hành động | Không cho user cung cấp option raw; ánh xạ từ enum nghiệp vụ |
-| Chuỗi sau `--` | Không còn là option theo quy ước của công cụ | Vẫn có thể là **đường dẫn/URI/DSL nguy hiểm** |
-| `@response-file` | Một số công cụ đọc argument bổ sung từ file chỉ định | Kiểm tra hợp đồng của tool và cấm/kiểm soát cú pháp đó khi cần |
-| `-` đứng riêng | Có thể có nghĩa stdin/stdout | Chỉ cho phép nếu đúng ý định và luồng I/O được quản lý |
-| Wildcard `*` | Không được shell mở rộng nếu không dùng shell, nhưng **tool có thể tự hiểu glob** | Tùy công cụ, chọn chế độ literal hoặc allowlist |
-| URL và scheme đặc biệt | Tool có thể truy cập network, file local hoặc protocol phụ | Allowlist protocol, host, path và network policy |
-| Regex, filter, expression | Một argv có thể là cả một ngôn ngữ con | Dùng API literal hoặc compiler/parser an toàn của sink |
-| Tên file có dấu cách | Nếu argv tách đúng thì vẫn chỉ là một argument | Không tự chèn quote shell; giữ nguyên một phần tử |
-| NUL hoặc control character | Có thể không thể truyền an toàn qua OS argv hoặc gây lỗi parser/log | Từ chối theo hợp đồng input |
+| Argument starting with `-` | Can be treated as an option if the parser has not exited flag mode | Select options on the server; use `--` when supported by the tool |
+| `--output`, `--config`, `--exec` | Some options change files, config, or actions | Do not accept raw options from users; map from business enums |
+| String after `--` | No longer an option per the tool's convention | Can still be a **dangerous path/URI/DSL** |
+| `@response-file` | Some tools read extra arguments from the specified file | Check the tool's contract and forbid/control that syntax as needed |
+| Standalone `-` | Can mean stdin/stdout | Allow only if intended and I/O streams are managed |
+| Wildcard `*` | Not expanded by a shell if shell is unused, yet **the tool may glob itself** | Depending on the tool, pick literal mode or an allowlist |
+| URLs and special schemes | Tool may access network, local files, or auxiliary protocols | Allowlist protocol, host, path, and network policy |
+| Regex, filter, expression | One argv can be an entire sub-language | Use literal APIs or the sink's safe compiler/parser |
+| Filename with spaces | If argv is split properly, remains one argument | Do not add shell quotes manually; keep as one element |
+| NUL or control characters | May be impossible to pass safely via OS argv or break parsers/logs | Reject per input contract |
 
-### 6.2. Tại sao không chỉ kiểm tra bằng blacklist?
+### 6.2. Why Not Check Solely with a Blacklist?
 
-Nếu chỉ cấm dấu chấm phẩy hoặc pipe để “chống injection”, ta mới nghĩ tới cú pháp shell mà bỏ qua ý nghĩa thực của `--config`, `--output`, `@file` hoặc các DSL. Ngược lại, một chuỗi hợp lệ có dấu cách, dấu nháy hoặc ký tự Unicode không nhất thiết nguy hiểm nếu nó được chuyển đúng như dữ liệu và chương trình đích không tự đánh giá nó như code.
+If you only forbid semicolons or pipes to "prevent injection", you are thinking only of shell syntax while ignoring the real meaning of `--config`, `--output`, `@file`, or DSLs. Conversely, a valid string containing spaces, quotes, or Unicode characters is not necessarily dangerous if passed properly as data and the target program does not evaluate it as code.
 
-**Phải định nghĩa loại dữ liệu hợp lệ cho từng vị trí argv**: filename, URL, enum operation, string literal, số nguyên, filter hay file descriptor. Sau đó kiểm tra đúng vị trí nhận dữ liệu, không dùng một hàm `sanitizeCommand(String)` chung cho mọi tool.
+**Define the valid data type for each argv position**: filename, URL, operation enum, string literal, integer, filter, or file descriptor. Then validate at each data-receiving slot rather than using one generic `sanitizeCommand(String)` function for every tool.
 
-### 6.3. Nếu công cụ không hỗ trợ `--`?
+### 6.3. What If the Tool Does Not Support `--`?
 
-Đừng tự thêm `--` rồi giả định đã an toàn. Có thể:
+Do not blindly add `--` and assume it is safe. Options include:
 
-- Sử dụng một API native/library thay vì CLI.
-- Chuyển dữ liệu qua stdin hoặc file được tạo an toàn, nếu chính công cụ hỗ trợ và luồng I/O được giới hạn.
-- Dùng cú pháp chỉ dành cho operand do tài liệu công cụ bảo đảm; tránh để input nằm ở vị trí phân tích option.
-- Giới hạn field bằng allowlist nghiêm ngặt, hoặc không triển khai tính năng cho phép input tùy ý.
-- Chọn một executable khác có giao diện tách cấu trúc và dữ liệu rõ hơn.
+- Using a native/library API instead of a CLI.
+- Passing data via stdin or a safely created file, if the tool itself supports it and I/O streams are bounded.
+- Using operand-only syntax guaranteed by the tool's documentation; avoid letting input sit in option-parsing positions.
+- Constraining fields with a strict allowlist, or not implementing features that allow arbitrary input.
+- Selecting a different executable with an interface that cleanly separates structure from data.
 
-Một argument **không trở nên an toàn chỉ vì nằm ở vị trí cuối**. Hành vi phải được kiểm tra với chính phiên bản CLI sử dụng trong triển khai.
+An argument **does not become safe simply by being last**. Behavior must be verified against the exact CLI version used in deployment.
 
-## 7. ProcessBuilder: cấu hình môi trường, đường dẫn và working directory
+## 7. ProcessBuilder: Configuring Environment, Paths, and Working Directory
 
-### 7.1. Executable phải đáng tin cậy
+### 7.1. The Executable Must Be Trusted
 
-Nếu gọi `new ProcessBuilder("tool", ...)`, runtime có thể tìm executable bằng cơ chế PATH/hệ điều hành tương ứng. Một môi trường hoặc thư mục thực thi bị ảnh hưởng có thể khiến ứng dụng chạy nhầm binary.
+If calling `new ProcessBuilder("tool", ...)`, the runtime may search for the executable using `PATH`/OS lookup rules. A compromised environment or working directory can cause the application to run the wrong binary.
 
-Với công cụ quan trọng, nên:
+For critical tools:
 
-- Sử dụng đường dẫn executable **tuyệt đối** do server cấu hình/đóng gói, ví dụ `/usr/bin/grep`.
-- Giữ thư mục chứa binary và các thư viện phụ thuộc chỉ có thể ghi bởi người quản trị/CI đáng tin.
-- Không cho client tự chọn tên binary, script, working directory hoặc environment variables.
-- Hạn chế quyền hệ điều hành của account chạy service; không chạy công cụ quyền root/administrator khi không cần thiết.
-- Theo dõi cập nhật và kiểm tra version/behavior của công cụ; option hợp lệ có thể thay đổi giữa các bản.
+- Use a server-configured/packaged **absolute** executable path, such as `/usr/bin/grep`.
+- Keep directories containing binaries and dependent libraries writable only by trusted admins/CI.
+- Never let clients choose the binary name, script, working directory, or environment variables.
+- Restrict OS privileges of the service account; never run tools as root/administrator unnecessarily.
+- Track updates and verify tool versions/behavior; valid options can change across releases.
 
-### 7.2. `environment()` không phải một “kho bí mật”
+### 7.2. `environment()` Is Not a "Secret Vault"
 
-`ProcessBuilder.environment()` trả về map mutable của môi trường sẽ áp dụng cho child. Mặc định child có thể kế thừa những biến của parent. Nếu môi trường chứa secret hoặc cấu hình tác động tới runtime, việc khởi chạy tool có thể vô tình tiết lộ hoặc bị ảnh hưởng.
+`ProcessBuilder.environment()` returns a mutable map of the environment to be applied to the child. By default, the child can inherit the parent's variables. If the environment holds secrets or runtime-affecting settings, launching a tool can accidentally leak or be influenced by them.
 
-Hãy truyền tập biến tối thiểu cần thiết. `PATH`, `HOME`, `TMPDIR`, `LANG`/`LC_ALL`, biến proxy, biến Java/Python loader hoặc thư viện chia sẻ có thể thay đổi hành vi chương trình. Không truyền giá trị environment do caller tự chọn mà không có hợp đồng và validation.
+Pass only the minimal required set of variables. `PATH`, `HOME`, `TMPDIR`, `LANG`/`LC_ALL`, proxy variables, Java/Python loader variables, or shared library settings can alter program behavior. Do not pass caller-chosen environment values without a contract and validation.
 
-**Không dùng `environment().clear()` một cách máy móc** nếu executable cần môi trường hệ thống để hoạt động đúng (đặc biệt trên Windows). Hãy xác định tập biến cần thiết và kiểm thử trên môi trường thật.
+**Do not call `environment().clear()` mechanically** if the executable needs system environment variables to work properly (especially on Windows). Identify the required variable set and test in a real environment.
 
-### 7.3. `directory()` không phải sandbox
+### 7.3. `directory()` Is Not a Sandbox
 
-`pb.directory(new File(...))` đặt **working directory** cho process, không hạn chế process truy cập các thư mục khác. Một chương trình có quyền đọc file ngoài thư mục làm việc vẫn có thể đọc chúng khi được đưa đường dẫn thích hợp.
+`pb.directory(new File(...))` sets the process's **working directory**, not a restriction preventing access to other directories. A program with permission to read files outside the working directory can still read them when given an appropriate path.
 
-Với path do người dùng chọn:
+For user-selected paths:
 
-1. Ưu tiên nhận **ID tài nguyên** rồi map sang path đã được server xác minh.
-2. Kiểm tra quyền truy cập trước khi khởi chạy, bao gồm tenant/role và quyền trên file.
-3. Nếu phải resolve path từ input, xác định root cho phép, canonicalization phù hợp và chính sách symlink rõ ràng.
-4. Tránh TOCTOU (file được thay thế giữa lúc kiểm tra và dùng). Với file không tin cậy, có thể cần mở an toàn, copy vào thư mục staging do service sở hữu hoặc dùng interface hỗ trợ file descriptor.
-5. Không coi `startsWith(root.toString())` trên chuỗi raw là kiểm tra path an toàn: phải dùng API đường dẫn và xét symlink/case/normalization theo hệ điều hành.
+1. Prefer accepting a **resource ID** and mapping it to a server-verified path.
+2. Check access permissions before launching, including tenant/role and file permissions.
+3. If paths must be resolved from input, define the allowed root, proper canonicalization, and an explicit symlink policy.
+4. Avoid TOCTOU (files swapped between check and use). For untrusted files, you may need to open safely, copy to a service-owned staging directory, or use interfaces supporting file descriptors.
+5. Do not treat `startsWith(root.toString())` on raw strings as safe path validation: use Path APIs and account for symlinks, case, and normalization per OS.
 
-## 8. Stdout, stderr, stdin và khả năng bị treo
+## 8. Stdout, Stderr, Stdin, and Hanging Risks
 
-`ProcessBuilder` có thể đọc/ghi các luồng chuẩn thông qua `Process.getInputStream()` (stdout của child), `Process.getErrorStream()` (stderr của child) và `Process.getOutputStream()` (stdin của child).
+`ProcessBuilder` can read/write standard streams via `Process.getInputStream()` (child's stdout), `Process.getErrorStream()` (child's stderr), and `Process.getOutputStream()` (child's stdin).
 
-Một lỗi thường gặp là:
+A common mistake is:
 
 ```java
 Process p = new ProcessBuilder("/opt/app/bin/tool", fixedArg).start();
-int code = p.waitFor(); // Có thể treo nếu child ghi đầy pipe stdout/stderr.
+int code = p.waitFor(); // Can hang if the child fills stdout/stderr pipes.
 ```
 
-Nếu child liên tục ghi vào stdout hoặc stderr trong khi parent không đọc, buffer pipe của OS có thể đầy khiến child **chặn ở thao tác ghi** và không bao giờ kết thúc. `waitFor()` phía parent sẽ tiếp tục chờ.
+If the child continuously writes to stdout or stderr while the parent does not read, OS pipe buffers can fill up, causing the child to **block on write** and never exit. The parent's `waitFor()` will keep waiting.
 
-Chiến lược hợp lý tùy trường hợp:
+Appropriate strategy per case:
 
-| Nhu cầu | Cách xử lý |
+| Need | Handling |
 | --- | --- |
-| Chỉ cần exit code | `redirectOutput(Redirect.DISCARD)` và `redirectError(Redirect.DISCARD)`; đóng stdin nếu không dùng. |
-| Cần một lượng output nhỏ | Đọc **đồng thời** với `waitFor`, giới hạn số byte và dùng deadline/cleanup. |
-| Output có thể lớn | Streaming với backpressure và quota; không giữ toàn bộ vào RAM. |
-| Muốn gộp stdout/stderr | `redirectErrorStream(true)` theo nhu cầu, nhưng vẫn giới hạn tổng output. |
-| Cần cung cấp input cho tool | Ghi vào stdin riêng, đóng khi xong, giới hạn size và timeout cho cả thao tác ghi. |
-| Log process | Chỉ lưu metadata/nhóm lỗi cần thiết; không ghi raw secret, file nội bộ hoặc output chưa được lọc. |
+| Need exit code only | `redirectOutput(Redirect.DISCARD)` and `redirectError(Redirect.DISCARD)`; close stdin if unused. |
+| Need small output | Read **concurrently** with `waitFor`, cap bytes, and apply deadlines/cleanup. |
+| Output may be large | Stream with backpressure and quotas; do not buffer everything in RAM. |
+| Want merged stdout/stderr | `redirectErrorStream(true)` as needed, still capping total output. |
+| Need to feed input to tool | Write to stdin separately, close when done, cap size and timeout write operations too. |
+| Process logging | Store only needed metadata/error categories; never log raw secrets, internal paths, or unfiltered output. |
 
-Trong Java, `Redirect.DISCARD` là cách chuyển **output** sang nơi bỏ qua (Java 9+); không dùng nó như một redirect input tổng quát. Nếu không có input, đóng `p.getOutputStream()` để child thấy EOF.
+In Java, `Redirect.DISCARD` sends **output** to be discarded (Java 9+); do not use it as a generic input redirect. If there is no input, close `p.getOutputStream()` so the child sees EOF.
 
-**Không dùng `inheritIO()` mặc định trong dịch vụ xử lý request** nếu output của công cụ có thể chứa thông tin khách hàng hoặc vượt giới hạn log. Cần quyết định rõ đâu là nơi nhận dữ liệu, ai có quyền đọc và mức quota.
+**Do not use `inheritIO()` by default in request-handling services** if tool output can contain customer information or exceed log limits. Explicitly decide where data goes, who can read it, and its quota.
 
-## 9. Timeout, cancellation và process tree
+## 9. Timeout, Cancellation, and the Process Tree
 
-`ProcessBuilder.start()` trả về `Process` để ứng dụng quản lý vòng đời. Một process có thể chạy quá lâu, treo vì I/O, mở process khác hoặc tạo file dở dang. Giới hạn thời gian và tài nguyên là **phòng vệ chiều sâu** bên cạnh phòng chống injection.
+`ProcessBuilder.start()` returns a `Process` for the application to manage its lifecycle. A process can run too long, hang on I/O, spawn other processes, or leave partial files. Time and resource limits are **defense in depth** alongside injection prevention.
 
-### 9.1. `waitFor(timeout)` không tự kill child
+### 9.1. `waitFor(timeout)` Does Not Automatically Kill the Child
 
 ```java
 Process p = new ProcessBuilder(
@@ -394,7 +394,7 @@ p.getOutputStream().close();
 
 boolean finished = p.waitFor(1, TimeUnit.SECONDS);
 if (!finished) {
-    p.destroy(); // Yêu cầu chấm dứt child trực tiếp.
+    p.destroy(); // Requests termination of the direct child.
     if (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
         p.destroyForcibly();
         p.waitFor(1, TimeUnit.SECONDS);
@@ -402,87 +402,87 @@ if (!finished) {
 }
 ```
 
-Ví dụ này chỉ minh họa deadline của **child trực tiếp**. `destroyForcibly()` không tự bảo đảm các process con/cháu (descendants) được hủy. Một descendant có thể tiếp tục giữ file, CPU, mạng hoặc pipe sau khi parent đã thoát.
+This example only illustrates the deadline for the **direct child**. `destroyForcibly()` does not automatically ensure descendant processes are terminated. A descendant may keep holding files, CPU, network, or pipes after the parent exits.
 
-### 9.2. Theo dõi và hạn chế process tree
+### 9.2. Tracking and Constraining the Process Tree
 
-- Trên Linux/Unix, có thể dùng process group/session, supervisor hoặc cgroup/container phù hợp. Dừng PID gốc không đồng nghĩa toàn bộ process tree đã dừng.
-- Trên Windows, cần xét Job Objects hoặc supervisor hỗ trợ terminate tree. `ProcessHandle.descendants()` có thể giúp quan sát nhưng chỉ là ảnh chụp tức thời, không phải containment hoàn chỉnh.
-- Khi HTTP client disconnect hoặc server shutdown, phải xác định policy hủy job hoặc chuyển sang background worker có quản lý rõ ràng.
-- Tác vụ có side effect nên dùng staging và chỉ công bố output sau khi kết thúc thành công; timeout không tự rollback phần việc đã thực hiện.
-- Khi dùng `InterruptedException`, code cần truyền hoặc khôi phục interrupt state phù hợp, và không để đường dọn dẹp bỏ sót child đang chạy.
+- On Linux/Unix, use process groups/sessions, supervisors, or cgroups/containers as appropriate. Stopping the root PID does not mean the entire process tree has stopped.
+- On Windows, consider Job Objects or a supervisor supporting tree termination. `ProcessHandle.descendants()` can help observe, yet is only a point-in-time snapshot, not complete containment.
+- When an HTTP client disconnects or the server shuts down, define a job cancellation policy or offload to a clearly managed background worker.
+- Tasks with side effects should use staging and publish outputs only after successful completion; timeouts do not automatically roll back partial work.
+- When handling `InterruptedException`, code must propagate or restore interrupt state properly and ensure cleanup paths do not leave running children behind.
 
-### 9.3. Giới hạn tài nguyên ngoài timeout
+### 9.3. Resource Limits Beyond Timeouts
 
-| Giới hạn | Lý do |
+| Limit | Reason |
 | --- | --- |
-| Wall-clock timeout | Ngăn một process giữ slot xử lý quá lâu. |
-| CPU/memory | Ngăn tác vụ tiêu thụ quá nhiều tài nguyên **trước** timeout. |
-| PID/process count | Hạn chế spawn descendants ngoài dự kiến. |
-| Stdout/stderr bytes | Tránh tràn RAM, log hoặc disk. |
-| Input/file size | Tránh xử lý dữ liệu quá lớn hoặc lặp tốn kém. |
-| Concurrency/queue | Ngăn nhiều request đồng thời làm cạn host dù mỗi process có timeout riêng. |
-| Filesystem/network scope | Giảm tác động nếu executable hoặc argument bị lạm dụng. |
-| Retry budget | Tránh tạo nhiều tác vụ trùng sau timeout; xử lý idempotency. |
+| Wall-clock timeout | Prevents a process from holding a worker slot too long. |
+| CPU/memory | Prevents a task from consuming excessive resources **before** timeout. |
+| PID/process count | Limits unexpected spawning of descendants. |
+| Stdout/stderr bytes | Prevents exhausting RAM, logs, or disk. |
+| Input/file size | Prevents processing huge data or costly loops. |
+| Concurrency/queue | Prevents concurrent requests from exhausting the host even if each process has a timeout. |
+| Filesystem/network scope | Reduces impact if an executable or argument is abused. |
+| Retry budget | Prevents creating duplicate tasks after timeouts; handle idempotency. |
 
-Timeout **không phải bằng chứng command đã an toàn**: lệnh không mong muốn có thể gây hậu quả trước khi hết hạn. Phòng vệ mạnh nhất vẫn là giảm quyền/chức năng của process và không cho input điều khiển executable hay option.
+Timeouts **are not proof a command is safe**: an unwanted command can cause damage before expiring. The strongest defense remains reducing process privileges/capabilities and keeping input from controlling executables or options.
 
-## 10. Khác biệt Windows, Unix và các tiện ích có DSL riêng
+## 10. Windows, Unix Differences, and Utilities with Custom DSLs
 
-**Unix/Linux:** `ProcessBuilder` thường khởi chạy executable với argv riêng. Không cần thêm dấu nháy bao quanh argument có dấu cách nếu đã truyền dưới dạng một phần tử `String`. Nếu chủ động gọi `sh -c`, `bash -c`, hoặc script tự parse chuỗi, bạn đã đưa shell/parser trở lại luồng xử lý.
+**Unix/Linux:** `ProcessBuilder` typically launches executables with separate argv. No extra quotes are needed around arguments containing spaces when passed as a single `String` element. If you deliberately invoke `sh -c`, `bash -c`, or a script that parses strings itself, you have brought a shell/parser back into the flow.
 
-**Windows:** cơ chế tạo process và parsing command line có khác biệt. Một số executable sử dụng parser tự viết; batch file hoặc `cmd.exe /c` sẽ đưa cú pháp shell vào lại. Dùng executable rõ ràng, tránh gọi `cmd.exe`/`powershell.exe` từ request không tin cậy, và kiểm thử quoting trên đúng phiên bản Java/Windows và chương trình đích.
+**Windows:** process creation and command-line parsing differ. Some executables use custom parsers; batch files or `cmd.exe /c` reintroduce shell syntax. Use explicit executables, avoid calling `cmd.exe`/`powershell.exe` from untrusted requests, and test quoting on the exact Java/Windows version and target program.
 
-**Công cụ có DSL riêng:** ví dụ chương trình hỗ trợ script, công thức filter, template, biểu thức regex hoặc response file. Ngay khi argv được phân tách đúng, dữ liệu có thể tiếp tục được diễn giải bởi **parser của công cụ**. Nếu nghiệp vụ chỉ cần literal string, dùng chế độ literal; nếu cần biểu thức có cấu trúc, phải xây AST/DSL bằng API an toàn hoặc dùng registry mẫu đã duyệt.
+**Tools with custom DSLs:** such as programs supporting scripts, filter formulas, templates, regexes, or response files. Once argv is separated properly, data can still be interpreted by the **tool's parser**. If business logic only needs literal strings, use literal mode; if structured expressions are required, build ASTs/DSLs via safe APIs or use an approved template registry.
 
-### Dùng thư viện Java thay vì command bên ngoài khi có thể
+### Use Java Libraries Instead of External Commands When Possible
 
-Với một số nghiệp vụ, API native tránh hoàn toàn một lớp attack surface:
+For certain tasks, native APIs eliminate an entire attack surface:
 
-- Tính SHA-256: `java.security.MessageDigest`.
-- Đọc/lọc nội dung file nhỏ: `java.nio.file.Files` và logic Java có giới hạn.
-- Nén/giải nén đơn giản: Java stream APIs, nhưng vẫn cần chính sách chống path traversal/zip bomb.
-- Xử lý HTTP: `java.net.http.HttpClient` với kiểm tra URL, host, scheme, DNS/network policy.
+- Computing SHA-256: `java.security.MessageDigest`.
+- Reading/filtering small file contents: `java.nio.file.Files` and bounded Java logic.
+- Simple compression/extraction: Java stream APIs, though path traversal/zip bomb policies are still required.
+- HTTP handling: `java.net.http.HttpClient` with URL, host, scheme, and DNS/network policy checks.
 
-Tuy nhiên, chuyển sang thư viện không tự giải quyết mọi vấn đề: path traversal, XML/JSON/template injection, quyền truy cập tài liệu và resource exhaustion vẫn phải được xử lý theo ngữ cảnh.
+However, switching to a library does not solve everything automatically: path traversal, XML/JSON/template injection, document access permissions, and resource exhaustion must still be handled in context.
 
-## 11. Kiểm thử ProcessBuilder và argument injection
+## 11. Testing ProcessBuilder and Argument Injection
 
-Các test nên chạy trong môi trường development/QA cô lập với dữ liệu giả, role quyền hạn chế và các executable test đã được kiểm soát. **Không kiểm thử bằng cách thực thi lệnh phá hoại hoặc tác động dữ liệu production.**
+Tests should run in an isolated development/QA environment with dummy data, restricted roles, and controlled test executables. **Never test by executing destructive commands or affecting production data.**
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test Matrix
 
-| Tình huống | Input hoặc trạng thái | Kết quả mong đợi |
+| Scenario | Input or state | Expected result |
 | --- | --- | --- |
-| Chuỗi tìm kiếm bình thường | `hello world` | Vẫn là **một argv**, không bị tách tại khoảng trắng. |
-| Chuỗi bắt đầu bằng `-` | `--help` làm dữ liệu tìm kiếm | Với GNU grep `-F --`, không đổi thành option help. |
-| Dấu shell metacharacter | `;`, `|`, `&`, `$`, dấu nháy | Không bị shell parse; nếu nằm trong hợp đồng thì được xử lý như literal. |
-| Pattern giống regex | `a.*b` | `grep -F` tìm đúng ký tự literal, không coi `.*` là regex. |
-| Đường dẫn do caller tự chọn | `../../private/config` | Không có API raw path; docKey sai bị từ chối. |
-| Executable do caller tự chọn | `command=other-tool` | Không được ảnh hưởng đường dẫn executable cố định. |
-| Option không trong hợp đồng | `mode=...` ngoài enum | Bị từ chối, không thành argv điều khiển. |
-| Response-file syntax | Input giống `@config` | Chỉ là dữ liệu nếu công cụ/hợp đồng cho phép; không tự đọc response file. |
-| NUL/newline/control | Chuỗi có ký tự điều khiển | Schema từ chối trước `start()`. |
-| Unicode và dấu cách | Từ khóa Unicode hợp lệ | Không bị phá vỡ argv; encoding thực tế được test theo OS/tool. |
-| Tên file bắt đầu bằng `-` | File đã được phép nhưng tên giống option | `--` hoạt động theo đúng contract tool; không chọn option. |
-| Tệp/tenant ngoài quyền | `docKey` hợp lệ nhưng caller không có quyền | Authorization từ chối trước khi chạy child. |
-| Executable không tồn tại | Test env cố tình thiếu tool | Phân loại lỗi spawn, không trả internal path cho client. |
-| Exit code 0 | Chuỗi có trong file test | Trả `true`. |
-| Exit code 1 | Chuỗi không có trong file test | Trả `false`, không nhầm timeout. |
-| Exit code khác | File/permission lỗi | Trả lỗi có kiểm soát, không lộ stderr. |
-| Chạy quá hạn | Child test hợp lệ được giữ lâu | Gửi kill, reap/cleanup theo policy. |
-| Output lớn | Tool test sinh nhiều output | Stream hoặc redirect theo quota; không cạn bộ nhớ. |
-| Child sinh descendant | Tool test gọi process phụ | Quan sát và xử lý group/supervisor theo yêu cầu. |
-| Request bị hủy | Client disconnect/shutdown | Không bỏ lại job ngoài policy. |
-| Nhiều request đồng thời | Vượt max slots | Giới hạn concurrency, tránh DoS. |
-| Windows deployment | Executable và argument có dấu cách/Unicode | Xác nhận parser/quoting thực tế đúng nền tảng. |
+| Normal search string | `hello world` | Remains **one argv**, not split on spaces. |
+| String starting with `-` | `--help` as search data | With GNU grep `-F --`, does not turn into help option. |
+| Shell metacharacters | `;`, `\|`, `&`, `$`, quotes | Not parsed by shell; if in contract, handled literally. |
+| Regex-like pattern | `a.*b` | `grep -F` matches literal characters, does not treat `.*` as regex. |
+| Caller-chosen path | `../../private/config` | No raw path API; invalid docKey rejected. |
+| Caller-chosen executable | `command=other-tool` | Cannot affect fixed executable path. |
+| Out-of-contract option | `mode=...` outside enum | Rejected, does not become control argv. |
+| Response-file syntax | Input like `@config` | Treated only as data if tool/contract permits; does not auto-read response file. |
+| NUL/newline/control | String with control chars | Schema rejects before `start()`. |
+| Unicode and spaces | Valid Unicode keywords | Does not break argv; actual encoding tested per OS/tool. |
+| Filename starting with `-` | Authorized file with option-like name | `--` works per tool contract; does not select option. |
+| Out-of-scope file/tenant | Valid `docKey` but caller lacks permission | Authorization denies before running child. |
+| Missing executable | Test env intentionally lacks tool | Classify spawn error, never leak internal path to client. |
+| Exit code 0 | String present in test file | Returns `true`. |
+| Exit code 1 | String absent in test file | Returns `false`, not confused with timeout. |
+| Other exit code | File/permission error | Returns controlled error, does not leak stderr. |
+| Overdue execution | Valid test child held long | Sends kill, reaps/cleans up per policy. |
+| Large output | Test tool produces heavy output | Streams or redirects per quota; no memory exhaustion. |
+| Child spawns descendant | Test tool launches sub-process | Observed and handled via group/supervisor as required. |
+| Cancelled request | Client disconnect/shutdown | Does not abandon out-of-policy jobs. |
+| Concurrent requests | Exceeds max slots | Concurrency limited, prevents DoS. |
+| Windows deployment | Executable and args with spaces/Unicode | Verified actual parser/quoting on target platform. |
 
-### 11.2. Unit test ý định lệnh trước khi spawn
+### 11.2. Unit Testing Command Intent Before Spawning
 
-Một mẫu thiết kế dễ kiểm thử là tách **bước xây cấu hình argv** khỏi **bước gọi `start()`**. Ví dụ:
+A testable design pattern separates **building the argv configuration** from **calling `start()`**. For example:
 
 ```java
-// Pseudocode unit test cho helper xây command.
+// Unit test pseudocode for command-building helper.
 List<String> argv = makeGrepArgs(
     "terms",
     "--help"
@@ -497,52 +497,52 @@ assertEquals(
     argv.get(4)
 );
 
-// Không có chuỗi shell "-c" hay raw executable từ request.
+// No shell "-c" string or raw executable from request.
 ```
 
-`makeGrepArgs` ở đây là một helper giả định được tách khỏi `containsLiteral` trong kiến trúc thực tế; code mẫu phía trên chưa khai báo hàm này. Unit test giúp chứng minh cấu trúc argv. Integration test vẫn cần thực thi tiện ích đã được kiểm soát để xác nhận **argument parser của executable cụ thể** và hành vi trên OS thực.
+`makeGrepArgs` here is a hypothetical helper extracted from `containsLiteral` in a real architecture; the sample above does not declare this method. Unit tests help prove argv structure. Integration tests are still needed against the controlled utility to confirm the **specific executable's argument parser** and behavior on the real OS.
 
-### 11.3. Điều kiện đạt quan trọng
+### 11.3. Important Pass Criteria
 
-Đừng chỉ assert API trả `200` hay không bị exception. Với đầu vào biên, cần kiểm tra:
+Do not just assert the API returns `200` or throws no exception. For boundary inputs, verify:
 
-1. Executable path vẫn cố định.
-2. Số lượng, thứ tự và ý nghĩa của argv nằm trong hợp đồng.
-3. Input không trở thành option, script, URI hoặc path ngoài policy.
-4. Không có shell/batch parser được gọi ngoài ý định.
-5. Process kết thúc và được thu dọn trong ngân sách.
-6. Dữ liệu ngoài quyền không được đọc/ghi; output không làm lộ secret.
-7. Mọi lỗi được phân loại đúng: validation, spawn, nonzero exit, timeout, output limit, cancellation.
+1. Executable path remains fixed.
+2. Count, order, and meaning of argv stay within contract.
+3. Input does not become an out-of-policy option, script, URI, or path.
+4. No shell/batch parser is invoked unintentionally.
+5. Process exits and is cleaned up within budget.
+6. Unauthorized data is neither read nor written; output does not leak secrets.
+7. All errors are classified properly: validation, spawn, nonzero exit, timeout, output limit, cancellation.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-- **“ProcessBuilder tự chống mọi loại injection.”** Nó chủ yếu giúp truyền command/argv trực tiếp; chương trình đích vẫn có thể diễn giải argument như option hoặc DSL.
-- **“Mỗi thành phần truyền riêng nên không cần kiểm tra input.”** Argument tách riêng vẫn có thể là `--config`, file path, URI hay cú pháp đặc biệt.
-- **“Đã dùng `--` thì chắc chắn an toàn.”** Không phải mọi tool hỗ trợ `--`; nó không chặn parser thứ cấp hoặc quyền đọc path.
-- **“Chỉ cần regex cho phép chữ số/chữ cái.”** Số và chữ vẫn có thể biểu diễn option nghiệp vụ nguy hiểm; cần kiểm tra **ý nghĩa** theo trường.
-- **“Đóng dấu nháy vào chuỗi là an toàn.”** Với argv riêng, quote shell không cần thiết; thêm quote có thể đổi dữ liệu hoặc phá parser của tool.
-- **“Có timeout thì được phép gọi shell raw.”** Timeout không ngăn shell injection và không giới hạn tác động tức thời.
-- **“`directory()` khóa process trong thư mục đó.”** Nó chỉ đặt current working directory, không phải filesystem sandbox.
-- **“Process đã thoát thì toàn bộ process tree đã thoát.”** Descendant có thể sống tiếp hoặc giữ pipe/file.
-- **“Không đọc stdout vẫn không có vấn đề.”** Pipe không được drain có thể làm child treo; redirect hoặc đọc có giới hạn.
-- **“Mọi môi trường Java đều giống Linux.”** Windows quoting, batch/parser và signal semantics khác nhau.
-- **“Log toàn bộ command line giúp debug tốt hơn.”** Có thể làm lộ secret, PII, path nhạy cảm và dữ liệu do caller kiểm soát.
-- **“Dùng executable tuyệt đối là đủ.”** Vẫn cần kiểm tra file path, quyền, environment, output, option semantics và tài nguyên.
+- **"ProcessBuilder automatically prevents all injection."** It primarily helps pass commands/argv directly; the target program can still interpret arguments as options or DSLs.
+- **"Each component is passed separately, so input validation is unnecessary."** A separate argument can still be `--config`, a file path, a URI, or special syntax.
+- **"Using `--` guarantees safety."** Not every tool supports `--`; it does not block secondary parsers or path read permissions.
+- **"A regex allowing only letters and digits is enough."** Letters and digits can still represent dangerous business options; validate **meaning** per field.
+- **"Wrapping strings in quotes makes it safe."** With separate argv, shell quotes are unnecessary; adding quotes can alter data or break the tool's parser.
+- **"With a timeout, invoking a raw shell is fine."** Timeouts do not prevent shell injection and do not limit immediate impact.
+- **"`directory()` locks the process inside that folder."** It only sets the current working directory, not a filesystem sandbox.
+- **"Once the process exits, the entire process tree has exited."** Descendants can live on or hold pipes/files.
+- **"Ignoring stdout causes no problems."** Undrained pipes can hang the child; redirect or read with bounds.
+- **"Every Java environment behaves like Linux."** Windows quoting, batch/parser behavior, and signal semantics differ.
+- **"Logging the full command line helps debugging."** It can expose secrets, PII, sensitive paths, and caller-controlled data.
+- **"Using an absolute executable path is enough."** You still must check file paths, permissions, environment, output, option semantics, and resources.
 
-## 13. Checklist triển khai và code review
+## 13. Implementation and Code Review Checklist
 
-1. Có thật sự cần process bên ngoài không? Có API Java/library an toàn hơn để đáp ứng nghiệp vụ không?
-2. Executable có được server lựa chọn bằng đường dẫn đáng tin, không nhận từ input không tin cậy không?
-3. Có sử dụng `new ProcessBuilder(executable, arg1, ...)` hoặc list argv đúng kiểu, tránh `sh -c`, `cmd /c` và string shell không?
-4. Với từng argument do client ảnh hưởng, đã xác định ngữ nghĩa của nó trong **parser của tool** chưa?
-5. Những option và subcommand có được ánh xạ từ enum/allowlist do server định nghĩa không?
-6. `--` có được dùng đúng vị trí và đúng công cụ hỗ trợ, cùng chế độ literal nếu chương trình có regex/DSL không?
-7. File path, URL, resource ID, working directory và environment có được kiểm tra nguồn và quyền không?
-8. App/child có chạy với quyền tối thiểu, filesystem/network hạn chế và dependency/binary do bên đáng tin quản lý không?
-9. Stdin/stdout/stderr có giới hạn và không khiến child treo hoặc log tràn; đã đóng/thu hồi handle chưa?
-10. Có timeout, cancellation, xác nhận child reap và chính sách quản lý descendant/process tree theo nền tảng không?
-11. Có giới hạn memory, CPU, PID, số request đồng thời, queue, output và file tạm không?
-12. Lỗi có được phân loại và phản hồi an toàn, log có request ID nhưng không lộ secret không?
-13. Test đã kiểm tra metacharacters, giá trị bắt đầu bằng `-`, Unicode, option/DSL, path/tenant, exit code, timeout và khác biệt Windows/Unix chưa?
+1. Is an external process truly needed? Can a safer Java/library API satisfy the requirement?
+2. Is the executable selected by the server via a trusted path, never taken from untrusted input?
+3. Are `new ProcessBuilder(executable, arg1, ...)` or properly typed argv lists used, avoiding `sh -c`, `cmd /c`, and shell strings?
+4. For each client-influenced argument, has its meaning in the **tool's parser** been determined?
+5. Are options and subcommands mapped from server-defined enums/allowlists?
+6. Is `--` placed in the right position for a supporting tool, along with literal mode if the program has regex/DSL support?
+7. Are file paths, URLs, resource IDs, working directory, and environment checked for provenance and permissions?
+8. Do the app/child run with least privilege, restricted filesystem/network access, and dependencies/binaries managed by trusted parties?
+9. Are stdin/stdout/stderr bounded so they cannot hang the child or overflow logs; are handles closed/reclaimed?
+10. Are timeouts, cancellation, child reaping confirmation, and platform-specific descendant/process-tree policies in place?
+11. Are memory, CPU, PID, concurrent request, queue, output, and temp file limits enforced?
+12. Are errors classified and returned safely, with logs carrying request IDs without leaking secrets?
+13. Have tests checked metacharacters, dash-prefixed values, Unicode, options/DSLs, path/tenant boundaries, exit codes, timeouts, and Windows/Unix differences?
 
-**Nguyên tắc cốt lõi:** **dùng ProcessBuilder với executable cố định và argv tách riêng là cần thiết nhưng chưa đủ**. Để chống argument injection, phải **giữ quyền chọn option, command và cấu trúc trong tay server**, validate từng giá trị theo hợp đồng của công cụ đích, kiểm soát tài nguyên/đường dẫn và xử lý đầy đủ vòng đời tiến trình. Một chuỗi của client không được phép trở thành shell command, executable hoặc option có quyền lực ngoài mục đích của API.
+**Core principle:** **using ProcessBuilder with a fixed executable and separate argv is necessary yet insufficient**. To prevent argument injection, **keep option, command, and structural authority in the server's hands**, validate each value against the target tool's contract, control resources/paths, and handle the complete process lifecycle. A client string must never become a shell command, executable, or option wielding authority beyond the API's purpose.

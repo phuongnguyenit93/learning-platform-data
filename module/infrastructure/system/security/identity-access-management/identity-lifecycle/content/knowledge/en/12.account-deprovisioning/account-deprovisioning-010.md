@@ -1,105 +1,105 @@
-# Xác minh deprovisioning trong vòng đời danh tính IAM
+# Deprovisioning Verification in the IAM Identity Lifecycle
 
-**Xác minh deprovisioning (deprovisioning verification)** là quá trình thu thập và đánh giá bằng chứng rằng tài khoản, quyền truy cập, phiên làm việc và credential cần thu hồi đã **thực sự mất hiệu lực tại những hệ thống đích liên quan**. Quá trình này diễn ra sau hoặc song song với các lệnh disable, remove group, revoke token, thu hồi chứng chỉ và đóng tài khoản. Mục tiêu là trả lời một câu hỏi cụ thể: **sau thời điểm phải thu hồi, chủ thể còn đường nào để thực hiện hành động đã bị cấm không?**
+**Deprovisioning verification** is the process of collecting and evaluating evidence that accounts, access permissions, sessions, and credentials slated for revocation have **actually lost validity across the relevant target systems**. This process runs after or in parallel with disable, group-removal, token-revocation, certificate-revocation, and account-closure commands. The goal is to answer one concrete question: **after the mandatory revocation timestamp, does the subject retain any path to perform prohibited actions?**
 
-Bài thuộc chương **Account deprovisioning** của module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Trong quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, Joiner phải được cấp quyền đúng lúc, Mover cần gỡ quyền không còn hợp lệ khi chuyển vai trò và Leaver cần chấm dứt các đường truy cập theo chính sách. Việc xác minh liên kết nguồn danh tính/HRIS, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, tài khoản dịch vụ, kiểm toán và mục tiêu giảm **quyền truy cập tồn dư**.
+This lesson belongs to the **Account deprovisioning** chapter of module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. In **Joiner–Mover–Leaver (JML)** identity lifecycle management, Joiner must be granted access on time, Mover must remove invalidated permissions upon role changes, and Leaver must terminate access paths per policy. Verification ties together identity/HRIS sources, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, service accounts, auditing, and the goal of reducing **residual access**.
 
-**Tình huống dẫn nhập:** An nghỉ việc lúc 17:00. Hệ thống IAM đã gửi lệnh khóa tài khoản IdP và ứng dụng SaaS trả HTTP 200 cho yêu cầu cập nhật. Tuy nhiên, An có thể còn một phiên ứng dụng đã đăng nhập từ buổi sáng, quyền xem tài liệu được chia sẻ trực tiếp, API key tạo trước đó và một tài khoản cục bộ không liên kết SSO. Báo cáo “đã gửi lệnh khóa” không chứng minh tất cả các đường này đã ngừng hoạt động. Cần xác minh kết quả ở từng điểm thực thi quyền.
+**Introductory scenario:** An resigns at 17:00. The IAM system sent a command to lock the IdP account, and a SaaS app returned HTTP 200 for the update request. However, An might still hold an application session logged in since morning, document view access shared directly, a previously created API key, and a local account unlinked from SSO. Reporting "lock command sent" does not prove all these paths stopped working. Outcomes must be verified at each policy enforcement point.
 
-## 1. Phân biệt thực thi và xác minh deprovisioning
+## 1. Distinguishing Execution from Deprovisioning Verification
 
-| Trạng thái hoặc hành động | Khẳng định có thể rút ra | Điều chưa thể kết luận |
+| State or Action | Claim That Can Be Drawn | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| HRIS phát sự kiện Leaver/Mover | Nguồn nhân sự thông báo thay đổi có hiệu lực. | IdP hoặc SaaS đã thực sự gỡ quyền. |
-| IAM đưa lệnh vào hàng đợi | Có công việc thu hồi được lập và chờ xử lý. | Connector đã liên hệ được hệ thống đích. |
-| Connector nhận HTTP 200/204 | Endpoint đã phản hồi thành công theo hợp đồng API. | Mọi quyền hiệu lực, phiên và token đều không còn. |
-| IdP đánh dấu account disabled | IdP áp trạng thái tài khoản mới theo chính sách. | Tất cả phiên SSO và phiên cục bộ SaaS đã kết thúc. |
-| SCIM User được đặt active=false | Thuộc tính của user ở hệ thống đích đã thay đổi nếu readback xác nhận. | Ứng dụng chắc chắn chặn mọi API key, phiên hoặc tài khoản khác. |
-| Nhóm/role đã bị gỡ | Một nguồn cấp quyền đã được loại bỏ. | Không còn direct grant, ACL, nhóm lồng hoặc quyền kế thừa. |
-| Kiểm thử truy cập bị từ chối | Một đường truy cập/loại hành động cụ thể không còn được phép tại thời điểm thử. | Mọi đường truy cập khác cũng đã bị thu hồi. |
-| Đối soát toàn bộ phạm vi bắt buộc đạt | Các điều kiện đã định nghĩa đều có bằng chứng phù hợp. | Dữ liệu đã sao chép offline trước đó tự biến mất. |
+| HRIS emits Leaver/Mover event | HR source announced an effective change. | IdP or SaaS actually removed permissions. |
+| IAM enqueues command | A revocation job was created and queued for processing. | Connector reached the target system. |
+| Connector receives HTTP 200/204 | Endpoint responded successfully per API contract. | All effective permissions, sessions, and tokens are gone. |
+| IdP marks account disabled | IdP applied new account state per policy. | All SSO sessions and local SaaS sessions ended. |
+| SCIM User set to active=false | User attribute at target system changed if readback confirms. | App definitely blocks all API keys, sessions, or other accounts. |
+| Group/role removed | One permission-granting source was eliminated. | No direct grants, ACLs, nested groups, or inherited rights remain. |
+| Access test denied | One specific access path/action type is no longer permitted at test time. | All other access paths were also revoked. |
+| Full mandatory scope reconciled | Defined criteria each have appropriate evidence. | Previously copied offline data vanished by itself. |
 
-Một quy trình tốt tách rõ **requested**, **applied**, **verified** và **closed**. Việc đọc lại một cờ cấu hình và việc thử quyền truy cập có kiểm soát là những bằng chứng bổ trợ, không hoàn toàn thay thế cho nhau.
+A sound process cleanly separates **requested**, **applied**, **verified**, and **closed**. Reading back a configuration flag and performing controlled access probing are complementary forms of evidence, not complete substitutes for one another.
 
-### Vì sao đây là vấn đề bảo mật quan trọng?
+### Why Is This a Critical Security Issue?
 
-- **Quyền tồn dư (residual access):** người rời tổ chức hoặc chuyển bộ phận vẫn truy cập được dữ liệu cũ.
-- **Privilege creep:** quyền bị tích lũy qua nhiều lần Mover vì quy trình chỉ cấp thêm mà không chứng minh quyền cũ đã mất.
-- **Rủi ro kiểm toán:** hệ thống có báo cáo “đã hoàn tất” nhưng không có chứng cứ cho từng ứng dụng và entitlement.
-- **Khoảng trống do eventual consistency:** lệnh thành công ở nguồn nhưng ứng dụng đích đồng bộ chậm hoặc lỗi.
-- **Đường truy cập độc lập:** tài khoản cục bộ, personal access token, SSH key, API key và secret không chịu điều khiển trực tiếp của IdP.
+- **Residual access:** departing or transferring personnel can still access legacy data.
+- **Privilege creep:** permissions accumulate across multiple Mover events because workflows only add without proving old permissions were lost.
+- **Audit risk:** systems report "completed" without per-application and per-entitlement evidence.
+- **Gaps from eventual consistency:** commands succeed at the source while target apps sync slowly or fail.
+- **Independent access paths:** local accounts, personal access tokens, SSH keys, API keys, and secrets are not under direct IdP control.
 
-**Định nghĩa hoàn tất cần theo phạm vi:** một tổ chức có thể chấp nhận các mức độ trễ khác nhau cho quyền đọc tài liệu chung và quyền duyệt thanh toán. Nhưng mỗi mức phải có **mốc hiệu lực, SLA, bằng chứng và cách xử lý vi phạm rõ ràng**.
+**Definition of done must be scoped:** an organization may tolerate different latencies for general document reading versus payment approval. Yet each tier must have a clear **effective milestone, SLA, evidence, and violation-handling process**.
 
-## 2. Xác định đối tượng phải kiểm chứng
+## 2. Identifying Objects Requiring Verification
 
-Trước khi thực thi kiểm tra, IAM cần lập **inventory các đường truy cập** của chủ thể và nguồn cấp quyền. Không thể xác minh một hệ thống chưa biết tồn tại hoặc một entitlement không được ghi nhận.
+Before running checks, IAM must build an **access-path inventory** for the subject and grant sources. You cannot verify a system you do not know exists or an unrecorded entitlement.
 
-| Lớp cần kiểm chứng | Ví dụ | Bằng chứng có ý nghĩa |
+| Layer to Verify | Example | Meaningful Evidence |
 | --- | --- | --- |
-| **Nguồn danh tính** | HRIS, hồ sơ nhà thầu, sponsor. | Trạng thái hiện hành, thời điểm hiệu lực, event ID/revision đáng tin. |
-| **Tài khoản đăng nhập tập trung** | IdP, AD/LDAP, directory. | Account bị disable theo chính sách; nhóm/role bị gỡ; trạng thái thực tế được đọc lại. |
-| **SSO và phiên ứng dụng** | Session của IdP, session cookie của SaaS, SAML/OIDC login. | Phiên cũ đã bị chặn hoặc API không còn cho phép hành động sau mốc quy định. |
-| **Access token và refresh token** | OAuth access token, refresh token, personal access token. | Thu hồi hoặc hết hạn theo cơ chế thực tế; resource server không nhận quyền cũ. |
-| **SCIM/connector** | SaaS User, Group, membership, trạng thái active. | User/Group được đọc lại từ hệ thống đích; mapping đúng người. |
-| **RBAC và ABAC** | Role, scope, department, tenant, project, classification. | Effective access tại tài nguyên và thuộc tính chính sách hiện hành. |
-| **Quyền trực tiếp/kế thừa** | ACL folder, nhóm lồng, phân quyền theo owner, delegated approval. | Không còn đường grant trái chính sách tại điểm thực thi. |
-| **Cloud và hệ thống kỹ thuật** | Cloud IAM, database role, VPN, SSH key, repository, CI/CD. | Principal/credential/quyền tương ứng đã bị thu hồi theo chính sách. |
-| **Tài khoản dịch vụ và secret** | Quyền đọc vault, sửa trust policy, quản lý service account. | Người cũ không còn kiểm soát workload; secret có thể đã biết được đánh giá rotation. |
-| **Thiết bị và dữ liệu offline** | Laptop công ty, hồ sơ đồng bộ, chứng chỉ thiết bị, file đã tải. | Thu hồi quyền truy cập và quy trình xử lý thiết bị/dữ liệu được xác nhận trong khả năng kỹ thuật. |
+| **Identity source** | HRIS, contractor records, sponsor. | Current status, effective timestamp, trusted event ID/revision. |
+| **Central login account** | IdP, AD/LDAP, directory. | Account disabled per policy; groups/roles removed; actual state read back. |
+| **SSO and app sessions** | IdP sessions, SaaS session cookies, SAML/OIDC logins. | Old sessions blocked or APIs disallow actions past the mandated milestone. |
+| **Access tokens and refresh tokens** | OAuth access tokens, refresh tokens, personal access tokens. | Revoked or expired per actual mechanism; resource servers reject old grants. |
+| **SCIM/connectors** | SaaS User, Group, membership, active status. | User/Group read back from target system; mapping matches right person. |
+| **RBAC and ABAC** | Roles, scopes, departments, tenants, projects, classifications. | Effective access at resources and current policy attributes. |
+| **Direct / inherited rights** | Folder ACLs, nested groups, owner-based grants, delegated approvals. | No out-of-policy grant paths remain at enforcement points. |
+| **Cloud and technical systems** | Cloud IAM, database roles, VPN, SSH keys, repositories, CI/CD. | Corresponding principals/credentials/permissions revoked per policy. |
+| **Service accounts and secrets** | Vault read rights, trust policy edits, service account admin. | Departed person no longer controls workloads; potentially known secrets evaluated for rotation. |
+| **Devices and offline data** | Company laptops, synced folders, device certificates, downloaded files. | Access rights revoked and device/data handling procedures confirmed within technical capability. |
 
-**Phạm vi phải có owner:** ai chịu trách nhiệm kiểm chứng ở hệ thống nào; hệ thống không có connector sẽ cần bằng chứng thủ công hoặc biện pháp bù trừ được phê duyệt. Không đánh dấu “không có lỗi” khi thực tế chưa thể đọc trạng thái.
+**Scope must have an owner:** who is accountable for verifying which system; systems lacking connectors require manual evidence or approved compensating controls. Never mark "no errors" when state could not actually be read.
 
-### Không đồng nhất user identity với mọi tài khoản liên quan
+### Do Not Conflate User Identity With Every Associated Account
 
-Một nhân viên có thể sở hữu user account ở IdP, local account trong ứng dụng cũ, privileged account tách biệt, API key dùng cho script, tài khoản thử nghiệm và quyền quản trị service principal. Các định danh này phải được nối với **subject ID ổn định** và mapping hợp lệ. Email hoặc họ tên có thể đổi, trùng hoặc được tái sử dụng; không dùng chúng làm căn cứ duy nhất để xóa hay thu hồi.
+One employee may hold an IdP user account, a local account in a legacy app, a separate privileged account, API keys for scripts, test accounts, and service principal admin rights. These identifiers must connect via a **stable subject ID** and valid mappings. Emails or full names can change, collide, or be reused; never use them as the sole basis for deletion or revocation.
 
-## 3. Mục tiêu xác minh của Joiner, Mover và Leaver
+## 3. Verification Objectives for Joiner, Mover, and Leaver
 
-| Sự kiện | Trạng thái mong muốn | Điều cần xác minh |
+| Event | Desired State | What Needs Verification |
 | --- | --- | --- |
-| **Joiner chưa đến ngày hiệu lực** | Account có thể được chuẩn bị nhưng chưa có quyền nghiệp vụ không hợp lệ. | Pre-provisioned account không thể tự truy cập dữ liệu trước ngày hiệu lực. |
-| **Mover sang vai trò mới** | Giữ quyền chung cần thiết, gỡ quyền vai trò cũ, chỉ cấp quyền mới đã duyệt. | Mọi nguồn grant cũ ngoài desired state đều mất hiệu lực; không có cửa sổ xung đột SoD. |
-| **Leaver** | Chặn đăng nhập và các đường truy cập; deprovision account/entitlement theo chính sách. | Session, token, API key, local account và ACL không còn cấp quyền; hoàn tất thu hồi ở các đích bắt buộc. |
-| **Hủy tuyển dụng** | Thu hồi mọi tài khoản và bootstrap credential đã chuẩn bị. | Không còn account pre-hire active, invitation hoặc temporary credential có thể sử dụng. |
-| **Hết hợp đồng nhà thầu** | Thu hồi quyền theo ngày hết hạn và phạm vi sponsor. | Quyền dự án, chia sẻ, VPN và tài khoản SaaS không còn sau thời điểm hợp lệ. |
-| **Ngừng workload** | Tắt danh tính kỹ thuật và credential của workload không còn cần. | Mọi role, trust, certificate, API key và job sử dụng identity đã được xử lý. |
+| **Joiner before effective date** | Account may be pre-staged without invalid business permissions. | Pre-provisioned account cannot access data ahead of effective date. |
+| **Mover to new role** | Keep needed baseline rights, drop old-role rights, grant only approved new rights. | All old grant sources outside desired state lose validity; no SoD conflict window. |
+| **Leaver** | Block logins and access paths; deprovision accounts/entitlements per policy. | Sessions, tokens, API keys, local accounts, and ACLs no longer grant access; mandatory targets revoked. |
+| **Pre-hire cancellation** | Revoke all staged accounts and bootstrap credentials. | No active pre-hire accounts, invitations, or temporary credentials remain usable. |
+| **Contractor contract end** | Revoke access per expiration date and sponsor scope. | Project access, shares, VPN, and SaaS accounts gone past valid time. |
+| **Workload retirement** | Turn off technical identities and credentials of unneeded workloads. | All roles, trusts, certificates, API keys, and jobs using the identity are handled. |
 
-Ở Mover, không nên xóa mọi quyền vì một số quyền cơ bản vẫn hợp lệ. Ở Leaver, không nên giữ account đăng nhập chỉ để giữ dữ liệu nghiệp vụ: có thể bàn giao ownership, lưu trữ tài liệu theo retention và **khóa quyền truy cập của người rời đi**.
+For Mover, do not delete all permissions since baseline rights remain valid. For Leaver, do not keep login accounts active merely to preserve business data: ownership can be handed over, documents archived per retention, and **the departing person's access rights locked**.
 
-## 4. Quy trình xác minh từ sự kiện đến kết luận
+## 4. Verification Process from Event to Conclusion
 
 ~~~mermaid
 flowchart TD
-    A["HRIS / nguồn có thẩm quyền: Mover hoặc Leaver"] --> B["Xác minh event, subject, effectiveAt, revision"]
-    B --> C["Tính desired state và inventory đường truy cập"]
-    C --> D["Phát lệnh thu hồi tại từng target"]
-    D --> E["Đọc lại trạng thái account, nhóm, role, credential"]
-    E --> F["Kiểm chứng effective access / session theo rủi ro"]
-    F --> G{"Các điều kiện bắt buộc đạt?"}
-    G -->|Đạt| H["Lưu evidence và đóng VERIFIED"]
-    G -->|Sai lệch| I["Retry / escalation / kiểm soát bù trừ"]
-    G -->|Không quan sát được| J["BLOCKED: thiếu khả năng xác minh"]
+    A["HRIS / authoritative source: Mover or Leaver"] --> B["Verify event, subject, effectiveAt, revision"]
+    B --> C["Compute desired state and access-path inventory"]
+    C --> D["Issue revocation commands per target"]
+    D --> E["Read back account, group, role, credential states"]
+    E --> F["Verify effective access / sessions per risk"]
+    F --> G{"Mandatory criteria met?"}
+    G -->|Met| H["Store evidence and close VERIFIED"]
+    G -->|Mismatch| I["Retry / escalation / compensating controls"]
+    G -->|Unobservable| J["BLOCKED: lacks verification capability"]
     I --> E
-    J --> K["Owner xử lý, khắc phục và xác minh lại"]
+    J --> K["Owner handles, remediates, and re-verifies"]
     K --> E
 ~~~
 
-Quy trình gồm chín bước chính:
+The workflow has nine main steps:
 
-1. **Xác minh sự kiện:** chỉ nhận thay đổi từ HRIS, sponsor hoặc nguồn được ủy quyền; đọc mốc hiệu lực, revision, loại chủ thể, phê duyệt và lý do.
-2. **Xác định subject và đích:** lấy canonical subject ID; đối chiếu mapping của từng application account, quyền trực tiếp, nhóm lồng, vault, thiết bị và privileged identity.
-3. **Tính desired access:** dựa trên trạng thái quan hệ hiện hành và RBAC/ABAC, xác định quyền nào phải gỡ và quyền nào được giữ theo ngoại lệ có hạn.
-4. **Lập verification plan:** mỗi target/action có deadline, mức rủi ro, loại bằng chứng, người chịu trách nhiệm và tiêu chí PASS.
-5. **Thực thi revoke/deactivate:** gọi IdP, SCIM, API đích, PAM, vault, CA hoặc ticket thủ công tùy loại tài nguyên.
-6. **Đọc lại cấu hình:** kiểm tra trạng thái tài khoản/nhóm/ACL/certificate và mapping ở target. Không lấy kết quả từ request ban đầu làm bằng chứng duy nhất.
-7. **Kiểm tra hiệu lực truy cập:** với các đường quan trọng, chứng minh phiên cũ hoặc quyền cũ không còn cho thực hiện hành động; thử trong phạm vi được phép và an toàn.
-8. **Đối soát sai lệch:** phân biệt quyền còn hoạt động, trạng thái chưa đồng bộ, lỗi connector, nguồn cấp quyền khác và trường hợp không thể xác minh.
-9. **Đóng hồ sơ dựa trên bằng chứng:** chỉ chốt khi các điều kiện bắt buộc đạt hoặc ngoại lệ chưa thể xử lý được phê duyệt và ghi trạng thái riêng theo chính sách.
+1. **Verify event:** accept changes only from HRIS, sponsors, or delegated sources; read effective milestone, revision, subject type, approvals, and rationale.
+2. **Identify subject and targets:** retrieve canonical subject ID; check mappings for each application account, direct rights, nested groups, vaults, devices, and privileged identities.
+3. **Compute desired access:** based on current relationship status and RBAC/ABAC, determine which rights must be dropped and which kept under time-bound exceptions.
+4. **Create verification plan:** each target/action has a deadline, risk tier, evidence type, accountable party, and PASS criteria.
+5. **Execute revoke/deactivate:** call IdP, SCIM, target APIs, PAM, vault, CA, or manual tickets depending on resource type.
+6. **Read back configuration:** inspect account/group/ACL/certificate status and mappings at target. Never treat initial request results as sole evidence.
+7. **Verify effective access:** for critical paths, prove old sessions or old permissions can no longer execute actions; test within authorized, safe limits.
+8. **Reconcile discrepancies:** distinguish still-active permissions, unsynced states, connector failures, alternate grant sources, and unverifiable cases.
+9. **Close case based on evidence:** finalize only when mandatory criteria pass or unhandled exceptions are approved and tracked distinctly per policy.
 
-**Nguyên tắc:** một tác vụ trả “success” là kết quả thực thi kỹ thuật; **VERIFIED** là kết quả kiểm chứng trạng thái và quyền theo hợp đồng riêng.
+**Principle:** a task returning "success" is a technical execution result; **VERIFIED** is a state and permission verification outcome under a separate contract.
 
-## 5. Trạng thái deprovisioning và điều kiện chuyển
+## 5. Deprovisioning States and Transition Conditions
 
 ~~~mermaid
 flowchart LR
@@ -115,56 +115,56 @@ flowchart LR
     D --> C["CLOSED"]
 ~~~
 
-| Trạng thái | Ý nghĩa | Không được làm |
+| State | Meaning | Must Not Do |
 | --- | --- | --- |
-| **PENDING** | Đã ghi nhận sự kiện và kế hoạch, chưa thực thi. | Báo quyền đã thu hồi. |
-| **REVOKE_IN_PROGRESS** | Đang xử lý các yêu cầu tại một hoặc nhiều đích. | Đồng nhất trạng thái chung với một target thành công. |
-| **APPLIED** | Hệ thống đích đã nhận/xử lý lệnh theo API. | Bỏ qua readback hoặc phiên cũ. |
-| **VERIFICATION_IN_PROGRESS** | Đang kiểm tra trạng thái và hiệu lực truy cập. | Đóng hồ sơ khi còn bằng chứng thiếu. |
-| **VERIFIED** | Toàn bộ tiêu chí kiểm chứng bắt buộc đã đạt. | Tự giả định cả phạm vi ngoài inventory đã được xử lý. |
-| **RETRYABLE_FAILURE** | Lỗi tạm: timeout, rate-limit, dịch vụ không sẵn sàng. | Retry mù theo cách có thể tạo lại quyền hoặc xóa nhầm. |
-| **BLOCKED** | Thiếu mapping, không đủ quyền connector, sai lệch không thể tự giải quyết, hoặc không quan sát được. | Chuyển thành thành công chỉ vì đã mở ticket. |
-| **EXCEPTION_APPROVED** | Sai lệch/độ trễ có căn cứ, hạn và kiểm soát bù trừ. | Coi ngoại lệ tương đương quyền đã thu hồi thực tế. |
-| **CLOSED** | Hồ sơ đã hoàn tất theo chính sách đóng và evidence được lưu. | Xóa mất bằng chứng hoặc che dấu exception còn mở. |
+| **PENDING** | Event and plan recorded, not yet executed. | Report permissions revoked. |
+| **REVOKE_IN_PROGRESS** | Processing requests across one or more targets. | Equate overall status with one successful target. |
+| **APPLIED** | Target system received/processed command per API. | Ignore readback or old sessions. |
+| **VERIFICATION_IN_PROGRESS** | Checking status and effective access. | Close case with missing evidence. |
+| **VERIFIED** | All mandatory verification criteria met. | Assume out-of-inventory scope was also handled. |
+| **RETRYABLE_FAILURE** | Transient error: timeout, rate-limit, service unavailable. | Blindly retry in ways that re-create rights or mis-delete. |
+| **BLOCKED** | Missing mapping, insufficient connector rights, unresolvable discrepancy, or unobservable. | Mark successful merely because a ticket opened. |
+| **EXCEPTION_APPROVED** | Justified discrepancy/delay with deadline and compensating controls. | Treat exception as equivalent to actually revoked access. |
+| **CLOSED** | Case finished per closure policy and evidence saved. | Lose evidence or hide open exceptions. |
 
-Một hệ thống có thể chọn các tên state khác; điều bắt buộc là trạng thái phải phân biệt được **gửi lệnh, kết quả xác minh, lỗi chưa giải quyết và ngoại lệ chấp nhận có điều kiện**. Ngoại lệ còn hiệu lực phải có owner và thời điểm xem xét lại; không nên báo tổng thể “hoàn toàn thu hồi” nếu còn đường truy cập được cho phép tạm.
+A system may choose different state names; what is mandatory is distinguishing **command dispatch, verification outcome, unresolved errors, and conditionally accepted exceptions**. Active exceptions must have an owner and review timestamp; never report overall "fully revoked" if a temporary access path remains allowed.
 
-## 6. Hai nhóm bằng chứng: cấu hình và khả năng truy cập
+## 6. Two Evidence Groups: Configuration and Access Capability
 
-### 6.1. Configuration readback
+### 6.1. Configuration Readback
 
-Đây là việc **đọc lại trạng thái thực** từ hệ thống đích:
+This means **re-reading actual state** from target systems:
 
-- IdP trả account disabled và nhóm/role đã gỡ.
-- SCIM User đã chuyển active=false hoặc nhóm không còn member.
-- Vault không còn ACL cho người dùng; PAT/SSH key được revoke.
-- Database không còn grant hoặc role không phù hợp.
-- Gateway/PKI xác nhận chứng chỉ hoặc credential bị chặn.
-- Ứng dụng ghi quyền đã hết hạn hoặc tài khoản cục bộ bị disable.
+- IdP returns account disabled and groups/roles removed.
+- SCIM User switched to `active=false` or group no longer lists member.
+- Vault holds no ACLs for user; PATs/SSH keys are revoked.
+- Database no longer has inappropriate grants or roles.
+- Gateway/PKI confirms certificates or credentials are blocked.
+- Application records permissions expired or local account disabled.
 
-**Readback phải đủ mới** và gắn với đúng account ID. Dữ liệu đọc từ cache cũ hoặc từ bảng nội bộ của IAM không thể chứng minh hệ thống đích đã áp dụng nếu chúng chưa được đồng bộ.
+**Readback must be sufficiently fresh** and tied to the exact account ID. Data read from stale caches or IAM's internal tables cannot prove the target system applied changes if synchronization failed.
 
-### 6.2. Effective-access verification
+### 6.2. Effective-Access Verification
 
-Đây là kiểm tra rằng **quyết định truy cập** ở điểm thực thi đã thay đổi đúng:
+This verifies that **access decisions** at enforcement points actually changed properly:
 
-- Yêu cầu đăng nhập mới của chủ thể đã Leaver bị từ chối.
-- Request từ **phiên ứng dụng cũ** không còn thực hiện được hành động bảo vệ.
-- Access token cũ, nếu còn hiệu lực mật mã, không thể dùng để thực thi quyền đã bị thu hồi theo mức bảo đảm/SLA yêu cầu.
-- Tài khoản Mover không còn đọc hoặc xuất dữ liệu thuộc phạm vi vai trò cũ.
-- Đường API trực tiếp không bypass kiểm tra chỉ vì menu UI đã ẩn.
+- New login requests by a Leaver subject are rejected.
+- Requests from **old application sessions** can no longer perform protected actions.
+- Old access tokens, if cryptographically valid, cannot exercise revoked permissions within required assurance/SLA.
+- Mover accounts can no longer read or export data scoped to the old role.
+- Direct API paths do not bypass checks merely because UI menus are hidden.
 
-Kiểm thử phải được **ủy quyền và không phá hoại**: sử dụng môi trường kiểm thử, tài nguyên giả lập, probe chỉ đọc hoặc công cụ kiểm tra quyền của nền tảng. Không sử dụng dữ liệu khách hàng thật hoặc tài khoản người nghỉ việc để thử các hành động có thể tạo giao dịch. Khi không thể thử trực tiếp, ghi rõ giới hạn và bổ sung evidence đáng tin khác; không đánh dấu PASS “theo suy đoán”.
+Testing must be **authorized and non-destructive**: use test environments, synthetic resources, read-only probes, or platform permission-inspection tools. Never use real customer data or a departing employee's account to test transaction-creating actions. When direct testing is infeasible, record limitations and add other trusted evidence; never mark PASS "by assumption."
 
-### 6.3. Negative test và positive control
+### 6.3. Negative Tests and Positive Controls
 
-Một negative test chỉ có ý nghĩa nếu biết phương thức kiểm thử hoạt động. Ví dụ request tới API trả 404 vì sai đường dẫn chưa chứng minh role đã bị gỡ. Có thể dùng **positive control** trên principal thử nghiệm được phép để xác nhận endpoint vẫn hoạt động, sau đó dùng credential/đối tượng kiểm thử đã bị thu hồi để xác nhận bị từ chối theo đúng nguyên nhân. Kết quả phải được diễn giải theo mã lỗi, policy decision và log tương quan, tránh nhầm lỗi mạng với từ chối quyền.
+A negative test is meaningful only if you know the test method works. For example, an API request returning 404 due to a wrong path does not prove a role was removed. Use a **positive control** on an authorized test principal to confirm the endpoint works, then test with the revoked credential/subject to confirm denial for the right reason. Outcomes must be interpreted by error code, policy decision, and correlated logs, avoiding mistaking network errors for authorization denials.
 
-## 7. Xác minh deprovisioning qua SCIM
+## 7. Verifying Deprovisioning via SCIM
 
-SCIM 2.0 thường đồng bộ người dùng và nhóm giữa IAM và ứng dụng SaaS. Với Leaver, một connector có thể đặt thuộc tính **active=false**, cập nhật group hoặc gọi thao tác khác theo khả năng hệ thống đích.
+SCIM 2.0 commonly syncs users and groups between IAM and SaaS applications. For Leaver, a connector may set **active=false**, update groups, or invoke other operations supported by the target system.
 
-Ví dụ request minh họa:
+Illustrative request example:
 
 ~~~http
 PATCH /scim/v2/Users/4dc0b44f-8ad3-42d0-aa7f-c3796c67c801 HTTP/1.1
@@ -184,7 +184,7 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Đây là **ví dụ yêu cầu**, không phải bằng chứng thành công. Phải kiểm tra target ID lấy từ mapping đáng tin, phản hồi API và **đọc lại** đúng tài nguyên User sau khi cập nhật.
+This is an **example request**, not proof of success. Verify the target ID from a trusted mapping, API response, and **read back** the exact User resource after updating.
 
 ~~~http
 GET /scim/v2/Users/4dc0b44f-8ad3-42d0-aa7f-c3796c67c801 HTTP/1.1
@@ -193,58 +193,58 @@ Authorization: Bearer <connector-token-placeholder>
 Accept: application/scim+json
 ~~~
 
-Điều cần đánh giá:
+Items to evaluate:
 
-1. **Đúng user đích:** không dựa vào email có thể bị đổi hoặc tái sử dụng; đối chiếu ID và liên kết với canonical subject.
-2. **Thuộc tính active:** phản hồi thể hiện trạng thái đúng, trong thời gian cho phép.
-3. **Group/role:** membership và quyền trực tiếp có còn hay không; active=false không luôn tự xóa group.
-4. **Local login/session/token:** ứng dụng có chặn đường đăng nhập cục bộ và phiên cũ không; hành vi phụ thuộc sản phẩm.
-5. **Phản hồi đồng bộ:** khi SaaS có xử lý bất đồng bộ, cần kiểm chứng sau khi quá trình áp dụng hoàn tất.
-6. **Nguồn cấp ngoài SCIM:** API key, vai trò do admin cấp trực tiếp hoặc local account có thể không thuộc phạm vi SCIM.
+1. **Exact target user:** do not rely on emails that can change or be reused; check ID and link to canonical subject.
+2. **Active attribute:** response reflects accurate status within permitted time.
+3. **Groups/roles:** whether memberships and direct grants remain; `active=false` does not always delete groups automatically.
+4. **Local logins/sessions/tokens:** whether the app blocks local logins and old sessions; behavior depends on product.
+5. **Sync responses:** when SaaS processes asynchronously, verify after application completes.
+6. **Non-SCIM grant sources:** API keys, admin-assigned direct roles, or local accounts may fall outside SCIM scope.
 
-**SCIM không phải giao thức quản lý phiên đăng nhập.** Một SCIM PATCH trả HTTP 204 có thể cho biết thay đổi đã được chấp nhận theo hợp đồng server, nhưng không đủ để khẳng định **mọi** phiên SSO, session cục bộ, API key hoặc đường chia sẻ tài nguyên đã bị thu hồi.
+**SCIM is not a login session management protocol.** A SCIM PATCH returning HTTP 204 can indicate the change was accepted under the server contract, yet does not suffice to claim **all** SSO sessions, local sessions, API keys, or resource shares were revoked.
 
-## 8. IdP, SSO, access token và refresh token
+## 8. IdP, SSO, Access Tokens, and Refresh Tokens
 
-Khóa tài khoản IdP thường giúp ngăn **đăng nhập mới**, nhưng không phải tất cả phiên hiện tại đều lập tức mất hiệu lực.
+Disabling an IdP account usually stops **new logins**, yet not all existing sessions immediately lose validity.
 
-| Thành phần | Tình huống tồn dư | Cách xử lý và xác minh |
+| Component | Residual Situation | Handling and Verification |
 | --- | --- | --- |
-| **IdP session** | Người dùng đã có session SSO trước khi nghỉ việc. | Revoke/invalidate phiên theo khả năng IdP; thử yêu cầu đăng nhập mới và kiểm tra log. |
-| **SaaS local session** | Ứng dụng tạo cookie riêng, không kiểm tra IdP sau login. | Gọi logout/session termination API nếu có; thử hành động từ phiên cũ có kiểm soát. |
-| **OAuth refresh token** | Client còn khả năng lấy access token mới. | Revoke refresh token/grant theo provider; thử refresh bị từ chối. |
-| **JWT access token tự chứa** | Token đã ký vẫn hợp lệ đến khi hết hạn nếu resource server chỉ kiểm chữ ký/thời hạn. | Token TTL phù hợp; trạng thái/authorization version, denylist, introspection hoặc kiểm tra quyền hiện hành khi cần thu hồi nhanh. |
-| **Opaque access token** | Token vẫn được resource server chấp nhận khi hệ thống introspection chưa cập nhật. | Thu hồi theo token service và xác nhận resource server kiểm trạng thái mới. |
-| **Personal access token/API key** | Credential ngoài phiên SSO, tồn tại độc lập. | Revoke từng key/grant ở ứng dụng đích; xác minh thử token bị từ chối hoặc metadata revoked. |
-| **SAML assertion** | Assertion đã được dùng để tạo local session. | Không thể coi “assertion hết hạn” là bằng chứng local session đã chấm dứt. |
+| **IdP session** | User already held an SSO session prior to leaving. | Revoke/invalidate sessions per IdP capability; test new login request and inspect logs. |
+| **SaaS local session** | App issues its own cookies, not checking IdP post-login. | Call logout/session termination API if available; test action from old session under control. |
+| **OAuth refresh token** | Client can still obtain new access tokens. | Revoke refresh tokens/grants per provider; test refresh rejection. |
+| **Self-contained JWT access token** | Signed token stays valid until expiration if resource server checks only signature/lifetime. | Appropriate token TTL; status/authorization version, denylist, introspection, or current permission check when fast revocation is needed. |
+| **Opaque access token** | Token still accepted by resource server while introspection has not updated. | Revoke at token service and confirm resource server checks fresh status. |
+| **Personal access token / API key** | Credential outside SSO sessions, existing independently. | Revoke each key/grant at target app; verify token rejection or revoked metadata. |
+| **SAML assertion** | Assertion already consumed to create a local session. | Cannot treat "assertion expired" as proof the local session ended. |
 
-**OIDC và SAML** giúp trao đổi kết quả xác thực trong SSO; **OAuth 2.0** thường cấp token truy cập tới API. Các cơ chế logout như front-channel/back-channel hoặc session management có thể hỗ trợ, nhưng cần kiểm tra **ứng dụng đã triển khai và xử lý thực sự**. Không hứa “logout ngay trên mọi ứng dụng” khi chưa có đường kiểm chứng.
+**OIDC and SAML** exchange authentication results in SSO; **OAuth 2.0** typically issues access tokens to APIs. Logout mechanisms like front-channel/back-channel or session management can help, yet check **what apps actually implemented and handle**. Never promise "instant logout across all apps" without verification paths.
 
-### Lưu ý về JWT
+### Notes on JWTs
 
-Một JWT còn hạn có chữ ký hợp lệ **không thể bị làm mất chữ ký từ xa**. Nếu API chỉ kiểm issuer, audience, chữ ký và hạn dùng mà không kiểm trạng thái quyền hiện hành, token chứa role cũ có thể còn sử dụng tới khi hết hạn. Vì vậy với tài nguyên nhạy cảm, cần có thiết kế thu hồi bổ sung, ví dụ:
+An unexpired JWT with a valid signature **cannot have its signature invalidated remotely**. If APIs check only issuer, audience, signature, and expiration without checking current permission status, tokens holding old roles may remain usable until expiration. Therefore, sensitive resources require supplemental revocation designs, such as:
 
-- Kiểm tra account/entitlement hiện hành trên backend ở những hành động nhạy cảm.
-- Dùng token thời hạn ngắn cùng refresh token có thể thu hồi.
-- Dùng token introspection hoặc chính sách chặn theo token/session ID khi phù hợp.
-- Áp phiên bản chính sách/quyền và từ chối token mang version cũ theo thiết kế.
-- Đo **cửa sổ tồn dư tối đa** và kiểm thử ở gateway/resource server.
+- Checking current account/entitlements on the backend for sensitive actions.
+- Using short-lived tokens alongside revocable refresh tokens.
+- Using token introspection or blocking policies by token/session ID where appropriate.
+- Enforcing policy/permission versions and rejecting tokens carrying stale versions by design.
+- Measuring the **maximum residual window** and testing at gateways/resource servers.
 
-**Không lưu access token, refresh token thật trong bằng chứng kiểm toán**. Có thể dùng ID, metadata không nhạy cảm và log đã được bảo vệ để chứng minh trạng thái.
+**Never store real access tokens or refresh tokens in audit evidence.** Use IDs, non-sensitive metadata, and protected logs to prove state.
 
-## 9. RBAC, ABAC, ACL và quyền cấp qua nhiều đường
+## 9. RBAC, ABAC, ACLs, and Multi-Path Permissions
 
-Một quyền có thể được cấp từ nhiều nguồn. Vì vậy chỉ thu hồi **một nguồn** chưa chắc làm biến mất **effective permission**.
+A permission can be granted from multiple sources. Therefore, revoking **one source** does not necessarily make the **effective permission** disappear.
 
-Ví dụ một nhân viên có quyền đọc báo cáo Sales qua:
+For example, an employee has permission to read Sales reports via:
 
-1. Membership nhóm **Sales-Reader** tại IdP.
-2. Role trực tiếp **Sales-Export** tại ứng dụng.
-3. ACL chia sẻ tài liệu do trưởng nhóm tạo.
-4. Thuộc tính **department=Sales** được dùng bởi chính sách ABAC.
-5. Session đã lưu vai trò cũ trong cache.
+1. Membership in group **Sales-Reader** in IdP.
+2. Direct role **Sales-Export** in the application.
+3. Document-sharing ACL created by a team lead.
+4. Attribute **department=Sales** evaluated by ABAC policy.
+5. Session caching old roles.
 
-Khi Mover sang Finance, phải kiểm tra từng đường không còn hợp lệ, đồng thời giữ quyền nhân viên cơ bản.
+Upon Mover to Finance, inspect every path no longer valid while preserving baseline employee rights.
 
 ~~~text
 actual_effective_access = union(
@@ -260,39 +260,39 @@ revocation_verified =
     no_unapproved_path_remains_for(target_action, target_resource)
 ~~~
 
-Hai công thức là **mô hình khái niệm**. Trong hệ thống thực, deny/allow precedence, chính sách kế thừa, condition và nguồn quyết định có thể phức tạp hơn phép hợp đơn giản. Cần đánh giá ở **Policy Enforcement Point** của backend hoặc resource server.
+These two formulas are a **conceptual model**. In real systems, deny/allow precedence, inheritance policies, conditions, and decision sources can be more complex than simple set union. Evaluate at the **Policy Enforcement Point** of the backend or resource server.
 
-**Không kiểm chứng bằng cách chỉ ẩn menu.** Một API có thể cho phép truy cập nếu backend không kiểm tra tenant, quyền trên đối tượng cụ thể và trạng thái chính sách. Trường hợp này liên quan đến **Broken Object Level Authorization (BOLA/IDOR)**.
+**Do not verify merely by hiding UI menus.** An API can allow access if the backend fails to check tenant, object-level permissions, and policy state. This relates to **Broken Object Level Authorization (BOLA/IDOR)**.
 
 ### Separation of Duties (SoD)
 
-Khi nhân viên chuyển từ vị trí tạo yêu cầu sang vị trí phê duyệt, quyền cũ phải được gỡ trước khi quyền mới được mở nếu hai vai trò xung đột. Bằng chứng cần gồm thời điểm thu hồi quyền cũ, thời điểm cấp quyền mới, kết quả policy và các cửa sổ chồng lấn đã xử lý.
+When an employee moves from a request-creation role to an approval role, old rights must be removed before new rights are opened if the two roles conflict. Evidence must include old-right revocation time, new-right grant time, policy outcomes, and any handled overlap windows.
 
-Một ngoại lệ bàn giao phải có **phạm vi tài nguyên, hành động, người phê duyệt, hạn dùng và cơ chế tự thu hồi**, đồng thời được đánh dấu riêng. Không ghi nhận “thu hồi hoàn toàn” khi ngoại lệ vẫn cho chủ thể thực hiện một phần hành động cũ.
+A handover exception must have **resource scope, actions, approver, expiration, and an automatic revocation mechanism**, flagged separately. Never record "fully revoked" while an exception still lets the subject perform part of the old actions.
 
-## 10. Tài khoản dịch vụ, secret và quyền gián tiếp
+## 10. Service Accounts, Secrets, and Indirect Access
 
-Quyền truy cập tồn dư có thể đến từ một **service account** hoặc workload mà người chuyển vai trò/nghỉ việc từng quản trị. Ví dụ một kỹ sư có thể:
+Residual access can stem from a **service account** or workload previously managed by the transferring/departing person. For instance, an engineer may have:
 
-- Đọc client secret hoặc private key từ vault.
-- Sửa pipeline CI/CD để dùng credential production.
-- Thay trust policy của service principal.
-- Cấp quyền vào Kubernetes namespace, cloud role hoặc repository có quyền deploy.
-- Dùng token đã sao chép trước đó dù quyền đọc vault vừa bị gỡ.
+- Read client secrets or private keys from a vault.
+- Edited CI/CD pipelines to use production credentials.
+- Modified service principal trust policies.
+- Granted access to Kubernetes namespaces, cloud roles, or deployable repositories.
+- Used previously copied tokens despite vault read rights just being removed.
 
-Khi Leaver/Mover, cần xác minh:
+On Leaver/Mover, verify:
 
-1. Quyền **quản trị** danh tính dịch vụ của người cũ đã bị thu hồi.
-2. Quyền **đọc/sửa secret** ở vault và repository đã được gỡ.
-3. Credential dài hạn người đó từng có thể biết đã được **đánh giá rotation/revocation** theo rủi ro; gỡ quyền đọc hiện tại không thể thu hồi bản sao secret đã lộ.
-4. Runtime service account vẫn hoạt động đúng chức năng nếu còn nhu cầu, có owner mới và quyền tối thiểu.
-5. Service account không còn dùng được decommission theo vòng đời riêng: disable, revoke key/certificate, gỡ role, chấm dứt job và đối soát.
+1. The former person's **administrative** rights over service identities were revoked.
+2. **Read/edit secret** rights in vaults and repositories were removed.
+3. Long-lived credentials they might have known were **evaluated for rotation/revocation** per risk; removing current read rights cannot revoke already-exposed secret copies.
+4. Runtime service accounts continue functioning properly if still needed, with new owners and least privilege.
+5. Unused service accounts are decommissioned under their own lifecycle: disabled, keys/certificates revoked, roles removed, jobs stopped, and reconciled.
 
-**Không xóa nhầm service account dùng chung chỉ vì một nhân viên nghỉ việc.** Xóa vội có thể làm ngừng hoạt động của hệ thống. Quy trình đúng là thu hồi quyền cá nhân, chuyển ownership, đánh giá secrets và chỉ deprovision danh tính workload khi workload thực sự ngừng sử dụng.
+**Do not mistakenly delete a shared service account just because one employee resigns.** Hasty deletion can cause system outages. The right process revokes personal access, transfers ownership, assesses secrets, and deprovisions workload identities only when workloads genuinely cease use.
 
-## 11. Xây dựng hợp đồng bằng chứng (verification evidence)
+## 11. Building a Verification Evidence Contract
 
-Mỗi target cần có **tiêu chí PASS riêng**. Một hồ sơ mẫu có thể lưu:
+Each target needs its own **PASS criteria**. A sample record may store:
 
 ~~~yaml
 verificationCaseId: deprov-2026-0421
@@ -324,51 +324,51 @@ ownerTeam: iam-operations
 overallStatus: VERIFICATION_IN_PROGRESS
 ~~~
 
-Đây là **YAML minh họa**, không phải schema của sản phẩm IAM cụ thể. Trạng thái tổng phải còn **VERIFICATION_IN_PROGRESS** vì kiểm tra token tại Finance SaaS chưa hoàn tất. Không được tự chuyển thành VERIFIED chỉ vì \`configReadback\` đã PASS.
+This is **illustrative YAML**, not the schema of a specific IAM product. The overall status must remain **VERIFICATION_IN_PROGRESS** because token verification in Finance SaaS is not finished. Never transition to VERIFIED merely because `configReadback` passed.
 
-Metadata thường cần có:
+Metadata typically needed:
 
-| Nhóm thông tin | Mục đích |
+| Information Group | Purpose |
 | --- | --- |
-| Subject, event, source, revision | Xác định đúng người/sự kiện, tránh ghi đè bằng event cũ. |
-| Mốc hiệu lực, thời điểm áp dụng, thời điểm xác minh | Đo độ trễ và kiểm chứng SLA. |
-| Target ID, action, resource scope | Phân biệt quyền nào đã thu hồi ở hệ thống nào. |
-| Policy version và tiêu chí PASS | Có thể giải thích vì sao chốt trạng thái. |
-| Loại bằng chứng, nguồn và timestamp | Biết bằng chứng là readback, kiểm thử quyền hay xác nhận thủ công. |
-| Request/correlation ID | Nối log HRIS, IAM, IdP, SCIM, SaaS và gateway. |
-| Lỗi, retry, owner, exception expiry | Hành động tiếp theo với sai lệch hoặc blocker. |
+| Subject, event, source, revision | Identifies exact person/event, prevents overwriting with stale events. |
+| Effective milestone, applied time, verified time | Measures latency and proves SLA compliance. |
+| Target ID, action, resource scope | Distinguishes which permissions were revoked in which systems. |
+| Policy version and PASS criteria | Explains why a status was finalized. |
+| Evidence type, source, and timestamp | Distinguishes readback, access test, or manual confirmation. |
+| Request/correlation ID | Links HRIS, IAM, IdP, SCIM, SaaS, and gateway logs. |
+| Errors, retries, owner, exception expiry | Next actions for discrepancies or blockers. |
 
-**Không đưa mật khẩu, access token, refresh token, private key hay secret vào evidence.** Chỉ lưu định danh tham chiếu và metadata tối thiểu theo chính sách bảo vệ dữ liệu; giới hạn truy cập và thời gian giữ log.
+**Never include passwords, access tokens, refresh tokens, private keys, or secrets in evidence.** Store only reference identifiers and minimal metadata per data protection policies; restrict log access and retention duration.
 
-## 12. Readback, consistency và xử lý sự kiện bất đồng bộ
+## 12. Readback, Consistency, and Handling Asynchronous Events
 
-Nhiều ứng dụng áp thay đổi theo cơ chế **eventual consistency**: SCIM báo thành công, nhưng bộ máy authorization hoặc các node ứng dụng chưa đồng bộ ngay. Việc xác minh cần thiết kế retry có kiểm soát:
+Many applications apply changes under **eventual consistency**: SCIM reports success, yet the authorization engine or app nodes have not synced immediately. Verification needs controlled retry design:
 
-1. Đọc lại trạng thái sau khi lệnh được chấp nhận.
-2. Nếu chưa khớp, xác định lỗi **chưa áp dụng**, **đang đồng bộ** hay **có đường grant khác**.
-3. Thử lại với backoff/jitter trong thời hạn cho phép; tôn trọng \`Retry-After\` khi có.
-4. Nếu quyền nhạy cảm còn dùng được quá mốc cho phép, dùng **kiểm soát bù trừ** như chặn ở gateway/identity layer nếu được thiết kế và phê duyệt.
-5. Escalate cho owner ứng dụng khi vượt SLA hoặc thiếu khả năng quan sát.
-6. Tiếp tục lưu các lần readback và chỉ chốt VERIFIED khi điều kiện đạt.
+1. Read back state after the command is accepted.
+2. On mismatch, determine whether **not yet applied**, **syncing**, or **another grant path exists**.
+3. Retry with backoff/jitter within permitted time bounds; honor `Retry-After` when present.
+4. If sensitive permissions remain usable past allowed thresholds, apply **compensating controls** such as blocking at gateway/identity layers if designed and approved.
+5. Escalate to the application owner when SLA is breached or observability is lacking.
+6. Continue storing readback attempts and mark VERIFIED only when criteria are met.
 
-### Tránh đảo ngược trạng thái do event cũ
+### Preventing State Reversal From Stale Events
 
-Giả sử An đã Leaver, nhưng một sự kiện Mover cũ được gửi lại từ hàng đợi. Nếu consumer không kiểm tra revision và **trạng thái HR hiện hành**, nó có thể tạo lại account hoặc role. Quy trình cần:
+Suppose An is already a Leaver, yet an old Mover event is redelivered from a queue. If the consumer fails to check revision and **current HR state**, it may recreate accounts or roles. Processes need:
 
-- Event ID và version/revision từ nguồn có thẩm quyền.
-- Idempotency key theo subject, target và loại thao tác.
-- So sánh desired state hiện hành trước mọi update/retry.
-- Chặn trạng thái cấp lại quyền trái Leaver hoặc trái mốc hiệu lực.
-- Readback sau thao tác để nhận ra drift.
+- Event ID and version/revision from authoritative sources.
+- Idempotency key by subject, target, and operation type.
+- Comparison against current desired state before any update/retry.
+- Blocking states that re-grant permissions conflicting with Leaver or effective timestamps.
+- Post-operation readback to detect drift.
 
-**Timeout không phải bằng chứng thất bại tuyệt đối.** Lệnh revoke có thể đã được áp dù phản hồi bị mất. Retry nên đọc trạng thái trước để tránh thao tác ngược hoặc gây ra lỗi không cần thiết.
+**Timeout is not absolute proof of failure.** A revoke command may have applied even though the response was lost. Retries should read state first to prevent reverse operations or unnecessary errors.
 
-## 13. Pseudocode: điều phối xác minh deprovisioning
+## 13. Pseudocode: Orchestrating Deprovisioning Verification
 
-Đoạn Java sau diễn đạt luồng logic, **không phải mã production-ready**. Connector cụ thể cần tự triển khai an toàn theo khả năng của IdP, SCIM, application và hệ thống quản lý phiên:
+The Java snippet below expresses logical flow, **not production-ready code**. Specific connectors must safely implement behavior matching the capabilities of the IdP, SCIM, application, and session management system:
 
 ~~~java
-// Pseudocode: event được nhận từ nguồn tin cậy, không phải request tự khai.
+// Pseudocode: event comes from a trusted source, not a self-asserted request.
 VerificationReport verifyDeprovisioning(TrustedLifecycleEvent event) {
     policy.assertTrustedEvent(event);
 
@@ -388,7 +388,7 @@ VerificationReport verifyDeprovisioning(TrustedLifecycleEvent event) {
         TargetVerificationPlan plan = policy.planFor(target, desired);
 
         try {
-            // Đọc thực tế tại target, không dựa riêng vào kết quả revoke trước.
+            // Read actual state at target, do not rely solely on prior revoke output.
             AccountState account = connector(target).readAccount(target.accountId());
             Entitlements entitlements = connector(target).readEffectiveAccess(
                 target.accountId()
@@ -400,8 +400,8 @@ VerificationReport verifyDeprovisioning(TrustedLifecycleEvent event) {
                 account, entitlements, credentialState
             );
 
-            // Probe chỉ đọc/được phép; nếu không hỗ trợ, trả NOT_OBSERVABLE,
-            // không tự coi là PASS.
+            // Read-only/authorized probe; if unsupported, return NOT_OBSERVABLE,
+            // do not assume PASS.
             AccessProbeResult probe = accessVerifier.verifyApprovedProbes(
                 target, plan
             );
@@ -418,7 +418,7 @@ VerificationReport verifyDeprovisioning(TrustedLifecycleEvent event) {
         }
     }
 
-    // Mọi đích bắt buộc phải đạt; missing coverage không phải PASS.
+    // All mandatory targets must succeed; missing coverage is not PASS.
     if (report.allMandatoryTargetsVerified()
             && report.hasNoUnapprovedResidualAccess()) {
         report.markVerifiedAt(clock.now());
@@ -429,71 +429,71 @@ VerificationReport verifyDeprovisioning(TrustedLifecycleEvent event) {
 }
 ~~~
 
-Các hợp đồng quan trọng:
+Key contracts:
 
-- **Đọc trạng thái thực tế** tại đích, không chỉ kiểm tra bản ghi công việc trong IAM.
-- **Xác định full coverage** của inventory; target không đọc được phải được báo thiếu bằng chứng.
-- **Kiểm tra cả hiệu lực** khi quyền còn có thể tồn tại qua session/token/cache.
-- **Không lẫn lỗi môi trường với access denied:** probe phải có khả năng giải thích kết quả.
-- **Không tự chấp nhận ngoại lệ:** chỉ policy/phê duyệt có hiệu lực mới cho phép trạng thái exception và nó không được đánh đồng với VERIFIED.
-- **Không ghi secret vào log**, bảo vệ các bằng chứng kiểm toán.
+- **Read actual state** at targets, not merely checking IAM job records.
+- **Confirm full coverage** of inventory; unreadable targets must report missing evidence.
+- **Check effectiveness** as well when permissions may persist via sessions/tokens/caches.
+- **Do not confuse environment errors with access denied:** probes must be able to explain results.
+- **Do not self-approve exceptions:** only valid policies/approvals authorize exception state, which must not be equated with VERIFIED.
+- **Never log secrets**; protect audit evidence.
 
-Trong sản phẩm thực tế, phép thử với credential cũ phải được tổ chức được phép và bảo đảm không tiết lộ bí mật hay thực hiện thao tác phá hoại.
+In real products, tests with old credentials must be authorized by the organization and guaranteed not to expose secrets or perform destructive actions.
 
-## 14. Ma trận kiểm thử xác minh
+## 14. Verification Test Matrix
 
-| Tình huống | Quan sát kiểm tra | Kết quả kỳ vọng |
+| Scenario | Verification Observation | Expected Outcome |
 | --- | --- | --- |
-| IdP đã disable account Leaver. | Thử login mới và readback user. | Login bị từ chối, trạng thái account đúng. |
-| SCIM trả 204 nhưng User vẫn active. | GET lại SCIM User sau khoảng áp dụng. | Không báo VERIFIED; retry/escalation theo SLA. |
-| SCIM active=false nhưng SaaS vẫn nhận session cũ. | Probe có kiểm soát với session đã tạo trước Leaver. | Deprovision chưa đạt điều kiện; xử lý session/app. |
-| JWT còn hạn chứa role cũ. | Probe theo cơ chế test hợp lệ tới API bảo vệ. | Quyền cũ không thể dùng; nếu còn, đánh dấu sai lệch. |
-| Người dùng đã gỡ khỏi IdP group nhưng còn direct grant. | Đọc effective roles và kiểm tra hành động. | Phải gỡ grant trực tiếp, chưa thể đóng. |
-| Mover chuyển Finance, nhưng vẫn xem tài liệu Sales qua ACL. | Đánh giá ACL/resource authorization. | Không còn quyền Sales ngoài ngoại lệ đã duyệt. |
-| Nhân viên nghỉ nhưng personal API token còn active. | Đọc danh sách token và kiểm tra trạng thái revoke. | Token bị thu hồi hoặc bị API từ chối. |
-| Người dùng bị xóa quyền vault nhưng biết secret cũ. | Kiểm tra rotation/revocation của credential phù hợp. | Không còn đường sử dụng bí mật bị lộ theo mục tiêu xử lý. |
-| Tài khoản SaaS không hỗ trợ API readback. | Xem phương án test thay thế và owner xác nhận. | Ghi rõ limitation; không tự PASS. |
-| Probe nhận 503 do hệ thống đích down. | Phân tích mã lỗi/health check. | Kết quả inconclusive; không diễn giải là từ chối truy cập. |
-| Event Mover cũ tới sau Leaver. | So revision và HR current state. | Không tái tạo account hoặc role đã thu hồi. |
-| Connector timeout khi revoke token. | Đọc trạng thái token trước retry. | Không nhân đôi thao tác sai; theo dõi tới readback. |
-| Một target bị lỗi nhưng tất cả target khác PASS. | Tổng hợp trạng thái theo target bắt buộc. | Tổng thể còn PARTIAL/BLOCKED, chưa CLOSED VERIFIED. |
-| Account bị disable nhưng file offline đã tải vẫn còn. | Kiểm tra quy trình thiết bị/dữ liệu tương ứng. | Không tuyên bố dữ liệu offline bị xóa từ xa khi chưa có bằng chứng. |
-| Dịch vụ còn chạy bằng service account do nhân viên cũ từng quản trị. | Kiểm tra owner, quyền quản trị, secrets và rotation. | Dịch vụ được bàn giao; quyền của nhân viên cũ bị gỡ. |
+| IdP disabled Leaver account. | Attempt new login and read back user. | Login denied, account state accurate. |
+| SCIM returns 204 yet User remains active. | Re-GET SCIM User after propagation interval. | Do not mark VERIFIED; retry/escalate per SLA. |
+| SCIM active=false yet SaaS accepts old session. | Controlled probe using pre-Leaver session. | Deprovisioning criteria unmet; handle session/app. |
+| Unexpired JWT carries old roles. | Probe via authorized test mechanism to protected API. | Old rights unusable; if still usable, flag discrepancy. |
+| User removed from IdP group yet holds direct grant. | Read effective roles and test action. | Must drop direct grant before closing. |
+| Mover joins Finance yet still reads Sales docs via ACL. | Evaluate ACL/resource authorization. | No Sales access remains outside approved exceptions. |
+| Departed employee's personal API token still active. | Read token list and verify revoke status. | Token revoked or rejected by API. |
+| User lost vault rights yet knows old secret. | Check rotation/revocation of appropriate credentials. | No path remains to use exposed secret per remediation goal. |
+| SaaS account lacks readback API. | Review alternate test plan and owner confirmation. | Record limitation clearly; do not auto-PASS. |
+| Probe gets 503 because target system is down. | Analyze error code / health check. | Result inconclusive; do not interpret as access denied. |
+| Old Mover event arrives after Leaver. | Compare revision and HR current state. | Do not recreate revoked account or roles. |
+| Connector times out revoking token. | Read token status before retry. | Do not duplicate erroneous ops; track to readback. |
+| One target fails while all others PASS. | Aggregate status across mandatory targets. | Overall remains PARTIAL/BLOCKED, not CLOSED VERIFIED. |
+| Account disabled yet previously downloaded offline files remain. | Check corresponding device/data workflows. | Never claim offline data is remotely wiped without evidence. |
+| Service still runs via service account formerly managed by ex-employee. | Check owner, admin rights, secrets, and rotation. | Service handed over; ex-employee's rights removed. |
 
-## 15. Ví dụ thực tế: Leaver với ba đường truy cập
+## 15. Practical Example: Leaver With Three Access Paths
 
-**Bối cảnh:** Hương rời công ty lúc 17:00 ngày 23/11. Hương có tài khoản ở IdP, CRM SaaS và hệ thống tài liệu nội bộ; trước đây còn tạo một personal API token để truy vấn CRM.
+**Context:** Huong leaves the company at 17:00 on 23/11. Huong has accounts at the IdP, CRM SaaS, and internal document system; previously also created a personal API token to query CRM.
 
-### 15.1. Kế hoạch trước giờ hiệu lực
+### 15.1. Plan Before Effective Hour
 
-IAM đối chiếu chủ thể Hương với ID ổn định, xác nhận sự kiện Leaver từ HRIS, xác định các tài khoản liên kết, nhóm/role, token và quyền chia sẻ. Mỗi đích có owner, SLA, hành động và tiêu chí kiểm chứng riêng. Những hệ thống ngoài scope đã biết phải được liệt kê là **coverage gap** để xử lý.
+IAM correlates Huong's subject to a stable ID, confirms the Leaver event from HRIS, identifies linked accounts, groups/roles, tokens, and shared permissions. Each target has an owner, SLA, action, and verification criteria. Known out-of-scope systems must be listed as a **coverage gap** for handling.
 
-### 15.2. Thao tác lúc 17:00
+### 15.2. Operations at 17:00
 
-1. Disable account IdP, thu hồi các phiên và credential theo khả năng triển khai.
-2. Connector SCIM đặt CRM User thành inactive, gỡ các nhóm/entitlement không còn hợp lệ.
-3. Revoke personal API token trong CRM và chặn các đường API khác của Hương.
-4. Hệ thống tài liệu gỡ group, direct ACL và chuyển ownership tài liệu cần giữ theo chính sách.
-5. Đối soát local sessions của CRM/tài liệu, kiểm tra thiết bị/secret có liên quan nếu có.
+1. Disable IdP account, revoke sessions and credentials per implementation capability.
+2. SCIM connector sets CRM User inactive, removes invalidated groups/entitlements.
+3. Revoke personal API token in CRM and block Huong's other API paths.
+4. Document system removes groups, direct ACLs, and transfers ownership of retained documents per policy.
+5. Reconcile local sessions of CRM/docs and check related devices/secrets if any.
 
-### 15.3. Xác minh từng kết quả
+### 15.3. Verifying Each Outcome
 
-| Đích | Trạng thái sau lần kiểm tra đầu | Hành động tiếp theo |
+| Target | State After First Check | Next Action |
 | --- | --- | --- |
-| IdP | Account disabled, login mới bị từ chối. | Lưu evidence; đánh giá session còn tồn. |
-| CRM SCIM | active=false theo readback. | Kiểm tra local session và API token. |
-| CRM API token | Token vẫn có trạng thái active. | Revoke và kiểm tra lại trước khi đóng. |
-| Hệ thống tài liệu | Nhóm đã gỡ, nhưng folder ACL trực tiếp còn. | Thu hồi ACL và kiểm tra lại quyền đọc. |
+| IdP | Account disabled, new login denied. | Save evidence; assess remaining sessions. |
+| CRM SCIM | `active=false` per readback. | Check local sessions and API tokens. |
+| CRM API token | Token still shows active status. | Revoke and recheck before closing. |
+| Document system | Group removed, yet direct folder ACL remains. | Revoke ACL and recheck read permissions. |
 
-Tại thời điểm này, kết luận đúng là **chưa hoàn tất deprovisioning** dù IdP và SCIM đã thành công. Sau khi token bị revoke, ACL bị gỡ, phiên cũ bị chặn theo chính sách và các bước còn lại được đối soát, hồ sơ mới đạt điều kiện VERIFIED.
+At this moment, the accurate conclusion is **deprovisioning incomplete** despite IdP and SCIM succeeding. Only after the token is revoked, the ACL removed, old sessions blocked per policy, and remaining steps reconciled does the case satisfy VERIFIED.
 
-### 15.4. Trường hợp ứng dụng không thể thu hồi session ngay
+### 15.4. When an App Cannot Revoke Sessions Immediately
 
-Nếu CRM có session không hỗ trợ revoke lập tức, phải ghi rõ **cửa sổ còn hiệu lực**, mức rủi ro, thời điểm hết hạn dự kiến và phương án bù trừ như chặn tại gateway, hạn chế mạng hoặc kiểm tra quyền hiện hành. Không dùng cụm từ “đã vô hiệu hóa tức thì toàn bộ” khi kiến trúc không hỗ trợ. Tổ chức cần chọn SLA phù hợp và nâng cấp hệ thống nếu cửa sổ rủi ro không chấp nhận được.
+If CRM has sessions that do not support instant revocation, clearly record the **remaining validity window**, risk level, expected expiration time, and compensating controls such as blocking at gateway, network restrictions, or checking current permissions. Never use phrases like "all access instantly disabled" when architecture does not support it. Organizations must pick appropriate SLAs and upgrade systems if the risk window is unacceptable.
 
-## 16. Ví dụ Mover: giữ quyền cần thiết và gỡ quyền cũ
+## 16. Mover Example: Retaining Needed Rights and Removing Old Rights
 
-**Bối cảnh:** Nam chuyển từ Sales sang Finance. Mục tiêu không phải xóa toàn bộ danh tính hay đăng ký SSO lại, mà điều chỉnh **effective access**.
+**Context:** Nam transfers from Sales to Finance. The goal is not deleting the entire identity or re-registering SSO, but adjusting **effective access**.
 
 ~~~text
 KEEP    employee.email
@@ -502,119 +502,119 @@ REVOKE  sales.crm.customer.read
 REVOKE  sales.crm.export
 REVOKE  sales.drive.shared-folder
 REVOKE  sales-service-secret.read
-GRANT   finance.invoice.approved.read (sau phê duyệt)
-DENY    finance.payment.approve (không thuộc vai trò)
+GRANT   finance.invoice.approved.read (after approval)
+DENY    finance.payment.approve (not part of role)
 ~~~
 
-Xác minh cần quan sát:
+Verifications to observe:
 
-- IdP/SCIM không còn nhóm Sales không hợp lệ.
-- CRM không còn direct role, ACL hoặc session cho phép đọc/xuất dữ liệu Sales.
-- Nam không còn quyền vault/CI/CD đối với dịch vụ cũ; credential đã biết được xử lý theo rủi ro.
-- Quyền truy cập chung vẫn hoạt động, tránh thu hồi nhầm.
-- Finance chỉ được cấp quyền đúng phê duyệt, không có cặp quyền xung đột SoD.
-- Nếu được bàn giao dữ liệu Sales tạm thời, exception phải có phạm vi tài nguyên, thời hạn và bằng chứng tự thu hồi riêng.
+- IdP/SCIM no longer holds invalid Sales groups.
+- CRM no longer holds direct roles, ACLs, or sessions allowing reading/exporting Sales data.
+- Nam no longer has vault/CI/CD rights for the old service; known credentials handled per risk.
+- Common access rights still work, avoiding accidental over-revocation.
+- Finance receives only approved permissions, with no SoD conflicting pairs.
+- If temporarily handing over Sales data, exceptions must have resource scope, expiration, and separate auto-revocation evidence.
 
-**Một quyền cũ có thể đến từ nhiều đường.** Gỡ role Sales ở IdP không đủ khi ACL trực tiếp hoặc cache entitlement vẫn cho phép truy cập. Cần kiểm tra effective permission theo từng tài nguyên quan trọng.
+**One old permission can arrive via multiple paths.** Removing the Sales role in IdP is insufficient when direct ACLs or entitlement caches still allow access. Check effective permissions per critical resource.
 
-## 17. Kiểm toán, SLA và chỉ số chứng minh hiệu quả
+## 17. Auditing, SLAs, and Effectiveness Metrics
 
-Mỗi sự kiện deprovisioning nên có chuỗi thời gian:
+Each deprovisioning event should have a timeline:
 
-1. **effectiveAt:** mốc phải chấm dứt quyền theo nguồn nhân sự/chính sách.
-2. **receivedAt:** lúc IAM nhận và xác minh sự kiện.
-3. **requestedAt:** lúc phát yêu cầu thu hồi tới target.
-4. **appliedAt:** lúc target xác nhận thao tác được áp dụng.
-5. **verifiedAt:** lúc bằng chứng tại điểm thực thi đạt tiêu chí.
-6. **closedAt:** lúc workflow được đóng sau khi xử lý mọi target/exception theo chính sách.
+1. **effectiveAt:** milestone when permissions must end per HR source/policy.
+2. **receivedAt:** when IAM received and verified the event.
+3. **requestedAt:** when revocation commands were dispatched to targets.
+4. **appliedAt:** when target confirmed the operation was applied.
+5. **verifiedAt:** when evidence at enforcement points met criteria.
+6. **closedAt:** when workflow closed after handling all targets/exceptions per policy.
 
-**Revocation latency** nên đo tới **verifiedAt** cho từng đích/loại quyền, không chỉ tới khi connector nhận HTTP 200. Chỉ số và log nên dùng UTC hoặc timezone rõ ràng để tránh nhầm mốc hiệu lực.
+**Revocation latency** should be measured up to **verifiedAt** per target/permission type, not merely until the connector gets HTTP 200. Metrics and logs should use UTC or explicit timezones to prevent mistaking effective milestones.
 
-| Chỉ số | Cách hiểu | Điều cần cảnh giác |
+| Metric | Interpretation | What to Watch Out For |
 | --- | --- | --- |
-| **Verification completion rate** | Tỷ lệ hồ sơ có đầy đủ bằng chứng bắt buộc. | Không đếm ticket “đã mở” như hoàn tất. |
-| **Revocation latency by target** | Thời gian từ effectiveAt đến verifiedAt. | Mỗi hệ thống có cơ chế và SLA khác nhau. |
-| **Residual access count** | Số quyền cũ còn khả năng sử dụng hoặc chưa khớp desired state. | Tách quyền có ngoại lệ hợp lệ khỏi quyền sai phạm. |
-| **Unverified target count** | Đích không đọc được trạng thái, thiếu coverage hoặc bằng chứng. | Không tự hiểu “không phát hiện” là “không tồn tại”. |
-| **Retry / connector failure rate** | Tỷ lệ lỗi đồng bộ, quá hạn và escalation. | Mọi lần retry phải giữ idempotency. |
-| **Orphaned account count** | Tài khoản không còn subject hoặc owner hợp lệ nhưng vẫn hoạt động. | Bao gồm local account và service account. |
-| **Stale session/token exposure** | Cửa sổ phiên/token cũ còn được chấp nhận. | Cần đo ở resource server, không chỉ tại IdP. |
-| **Exception aging** | Ngoại lệ còn mở hoặc quá hạn. | Quyền tạm phải thực sự tự thu hồi, không chỉ được nhắc hạn. |
+| **Verification completion rate** | Percentage of cases with complete mandatory evidence. | Do not count "opened" tickets as complete. |
+| **Revocation latency by target** | Duration from `effectiveAt` to `verifiedAt`. | Each system has different mechanisms and SLAs. |
+| **Residual access count** | Number of old rights still usable or mismatching desired state. | Separate valid exception rights from policy violations. |
+| **Unverified target count** | Targets whose state cannot be read, lacking coverage or evidence. | Do not interpret "not detected" as "does not exist." |
+| **Retry / connector failure rate** | Rate of sync errors, overdues, and escalations. | Every retry must preserve idempotency. |
+| **Orphaned account count** | Accounts lacking valid subject or owner yet still active. | Include local accounts and service accounts. |
+| **Stale session/token exposure** | Window where old sessions/tokens remain accepted. | Must measure at resource servers, not just IdP. |
+| **Exception aging** | Exceptions still open or past due. | Temporary rights must genuinely auto-revoke, not merely send reminders. |
 
-**SLA không đồng nghĩa bảo đảm thu hồi tức thì.** Tài nguyên đặc biệt nhạy cảm có thể cần quyền bị chặn ở điểm thực thi gần thời gian thực; với hệ thống legacy, kiến trúc phải nêu rõ giới hạn và phương án giảm rủi ro.
+**SLAs do not guarantee instantaneous revocation.** Especially sensitive resources may require blocking permissions near real-time at enforcement points; for legacy systems, architecture must clearly state limits and risk-reduction options.
 
-### Bảo vệ audit và dữ liệu cá nhân
+### Protecting Audit and Personal Data
 
-Chỉ lưu bằng chứng đủ phục vụ kiểm toán, có phân quyền truy cập, retention và chống chỉnh sửa trái phép. Tránh lưu dữ liệu giấy tờ danh tính, cookie phiên, OTP, token hoặc secret thật. Khi cần kiểm tra trạng thái token, sử dụng ID/metadata an toàn theo hợp đồng của hệ thống.
+Store only enough evidence for auditing, with access controls, retention, and tamper protection. Avoid storing identity-document data, session cookies, OTPs, real tokens, or secrets. When checking token states, use safe IDs/metadata per system contract.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Tác động | Cách sửa |
+| Mistake | Impact | Fix |
 | --- | --- | --- |
-| Báo hoàn tất ngay khi HR gửi Leaver. | Các ứng dụng đích chưa đổi quyền. | Quản lý tiến độ từng target và tiêu chí VERIFIED. |
-| Tin mã SCIM HTTP 200/204 là đủ. | Local session hoặc direct grant còn sống. | Readback User/Group và kiểm tra hiệu lực truy cập theo rủi ro. |
-| Chỉ disable account IdP. | API key, SaaS local login, session cũ vẫn dùng. | Inventory mọi đường truy cập và revoke tại từng đích. |
-| Chỉ xóa role, bỏ qua ACL. | Truy cập qua shared folder/đối tượng vẫn còn. | Kiểm tra effective permission và nguồn cấp. |
-| Không xét JWT đã phát. | Access token cũ được chấp nhận tới khi hết hạn. | Thiết kế TTL/revocation/current-policy check phù hợp. |
-| Probe gặp 404/503 rồi kết luận bị từ chối. | Lỗi route hoặc outage bị nhầm với authorization deny. | Positive control, mã policy và log tương quan. |
-| Không lưu mapping canonical ID → target ID. | Deprovision nhầm tài khoản. | Kiểm tra liên kết định danh ổn định. |
-| Retry sự kiện cũ không kiểm revision. | Khôi phục account sau Leaver. | Tính desired state từ nguồn hiện hành, chống replay. |
-| Đóng hồ sơ khi còn target “unknown”. | Không biết quyền đã thu hồi hay chưa. | BLOCKED/coverage gap với owner và kế hoạch xác minh. |
-| Gỡ quyền vault nhưng không xét secret đã lộ. | Người cũ vẫn dùng secret sao chép. | Đánh giá rotate/revoke credential và phân quyền workload. |
-| Xóa service account đang vận hành khi owner nghỉ. | Gián đoạn dịch vụ. | Chuyển owner, thu hồi quyền cá nhân, duy trì workload cần thiết. |
-| Hứa dữ liệu offline bị xóa ngay sau disable. | Báo cáo vượt quá khả năng kỹ thuật. | Quản lý thiết bị/dữ liệu và nói rõ giới hạn thu hồi offline. |
+| Reporting complete immediately when HR sends Leaver. | Target apps have not changed permissions yet. | Track progress per target and VERIFIED criteria. |
+| Trusting SCIM HTTP 200/204 as sufficient. | Local sessions or direct grants survive. | Read back User/Group and verify effective access per risk. |
+| Disabling only the IdP account. | API keys, SaaS local logins, old sessions still work. | Inventory all access paths and revoke at each target. |
+| Deleting roles only, ignoring ACLs. | Access via shared folders/objects remains. | Check effective permissions and grant sources. |
+| Ignoring already-issued JWTs. | Old access tokens accepted until expiration. | Design appropriate TTL/revocation/current-policy checks. |
+| Probe gets 404/503 and concludes denied. | Route errors or outages mistaken for authorization deny. | Positive control, policy codes, and correlated logs. |
+| Not storing canonical ID → target ID mapping. | Deprovisioning the wrong account. | Verify stable identifier linkages. |
+| Retrying stale events without checking revision. | Restores account after Leaver. | Compute desired state from current source, prevent replay. |
+| Closing case while "unknown" targets remain. | Unknown whether permissions were revoked. | BLOCKED/coverage gap with owner and verification plan. |
+| Removing vault access without checking exposed secrets. | Former person still uses copied secrets. | Assess credential rotation/revocation and workload authorization. |
+| Deleting running service account when owner leaves. | Service outage. | Transfer owner, revoke personal rights, keep needed workloads. |
+| Promising offline data wipes immediately after disable. | Claims exceed technical capability. | Manage devices/data and clearly state offline revocation limits. |
 
-## 19. Checklist đóng hồ sơ deprovisioning
+## 19. Deprovisioning Case Closure Checklist
 
-Trước khi chuyển hồ sơ sang **CLOSED**, người phụ trách phải trả lời có bằng chứng cho các câu hỏi sau:
+Before moving a case to **CLOSED**, the responsible party must answer with evidence:
 
-1. **Nguồn sự kiện** có hợp lệ, đúng subject ID và thời điểm hiệu lực không?
-2. **Inventory** đã phủ các ứng dụng, đặc quyền, token, account cục bộ, ACL và đường truy cập có liên quan chưa?
-3. **Desired state** đã xác định rõ quyền phải thu hồi và quyền còn hợp lệ (đặc biệt với Mover) chưa?
-4. **Các lệnh thu hồi** đã được thực thi và ghi trạng thái theo từng hệ thống đích chưa?
-5. **Readback** của account, group, role, credential và ACL có khớp kết quả mong muốn không?
-6. **Session/token** và quyền API đã được đánh giá hiệu lực theo rủi ro/SLA chưa?
-7. **Service account, vault, CI/CD** và credential mà người cũ từng kiểm soát đã được xem xét chưa?
-8. **Sai lệch, lỗi retry, ngoại lệ** đều có owner, thời hạn và trạng thái riêng chưa?
-9. **Audit** có đủ mốc thời gian, correlation ID, policy version và bằng chứng không chứa bí mật chưa?
-10. **Kết luận** có giới hạn phạm vi rõ ràng, không tuyên bố rộng hơn những gì thực sự đã được kiểm chứng không?
+1. Is the **event source** valid, with the right subject ID and effective time?
+2. Has the **inventory** covered relevant apps, privileges, tokens, local accounts, ACLs, and access paths?
+3. Has **desired state** clearly identified permissions to revoke and permissions still valid (especially for Mover)?
+4. Have **revocation commands** been executed and states recorded per target system?
+5. Does **readback** of accounts, groups, roles, credentials, and ACLs match expected outcomes?
+6. Have **sessions/tokens** and API permissions been evaluated for effectiveness per risk/SLA?
+7. Have **service accounts, vaults, CI/CD**, and credentials previously controlled by the departed person been reviewed?
+8. Do **discrepancies, retry errors, and exceptions** each have an owner, deadline, and distinct status?
+9. Does the **audit** include timestamps, correlation IDs, policy versions, and secret-free evidence?
+10. Does the **conclusion** state clear scope limits without claiming more than what was genuinely verified?
 
-Nếu một điều kiện bắt buộc chưa đạt, kết quả phải là **chưa VERIFIED/BLOCKED** hoặc trạng thái ngoại lệ được phê duyệt, thay vì “đóng cho đủ KPI”.
+If any mandatory condition is unmet, the outcome must be **not yet VERIFIED / BLOCKED** or an approved exception status, rather than "closing just to meet KPIs."
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Connector SCIM báo thành công và User có active=false. Có thể kết luận mọi quyền truy cập đã chấm dứt ngay không?
+**Question 1.** SCIM connector reports success and User has `active=false`. Can we conclude all access has ended immediately?
 
-**Trả lời:** Không. Cần đọc lại các entitlement liên quan và đánh giá đường đăng nhập cục bộ, phiên, token, API key, ACL theo khả năng và chính sách của ứng dụng đích.
+**Answer:** No. Read back related entitlements and evaluate local login paths, sessions, tokens, API keys, and ACLs per the target app's capabilities and policy.
 
-**Câu 2.** Sự khác nhau giữa trạng thái APPLIED và VERIFIED là gì?
+**Question 2.** What is the difference between APPLIED and VERIFIED states?
 
-**Trả lời:** APPLIED cho biết thao tác được target áp dụng theo hợp đồng kỹ thuật. VERIFIED đòi hỏi bằng chứng cấu hình và/hoặc hiệu lực quyền tại các điểm thực thi đúng tiêu chí kiểm chứng đã định nghĩa.
+**Answer:** APPLIED indicates the operation was applied by the target per technical contract. VERIFIED requires evidence of configuration and/or effective access at enforcement points matching defined verification criteria.
 
-**Câu 3.** Vì sao dùng HTTP 503 từ API làm bằng chứng deprovisioning là sai?
+**Question 3.** Why is using HTTP 503 from an API as deprovisioning evidence wrong?
 
-**Trả lời:** HTTP 503 phản ánh dịch vụ không sẵn sàng, không chứng minh IAM authorization từ chối. Cần probe/positive control hoặc bằng chứng trạng thái phù hợp để kết luận.
+**Answer:** HTTP 503 reflects service unavailability, not IAM authorization denial. Probes/positive controls or appropriate state evidence are needed to draw conclusions.
 
-**Câu 4.** Vì sao việc gỡ group tại IdP có thể không đủ để xóa quyền xem tài liệu?
+**Question 4.** Why might removing a group in the IdP be insufficient to remove document viewing rights?
 
-**Trả lời:** Người dùng có thể còn direct ACL, nhóm lồng, link chia sẻ hoặc session/cache. Cần kiểm tra mọi đường cấp effective access tại tài nguyên.
+**Answer:** The user may still hold direct ACLs, nested groups, share links, or cached sessions. Check all grant paths of effective access at the resource.
 
-**Câu 5.** Nhân viên nghỉ việc từng có quyền đọc secret của service account. Chỉ gỡ quyền vault hiện tại đã đủ chưa?
+**Question 5.** A departing employee previously had read access to a service account's secret. Is removing current vault permissions enough?
 
-**Trả lời:** Chưa chắc. Nếu người đó từng xem hoặc sao chép secret, cần đánh giá rotation/revocation credential và các quyền điều khiển workload như CI/CD, trust policy, repository.
+**Answer:** Not necessarily. If that person ever viewed or copied the secret, evaluate credential rotation/revocation as well as workload-control rights like CI/CD, trust policies, and repositories.
 
-**Câu 6.** Tại sao một JWT access token bị lộ có thể còn sử dụng sau khi role đã gỡ?
+**Question 6.** Why can an exposed JWT access token still be usable after a role is removed?
 
-**Trả lời:** JWT tự chứa có chữ ký hợp lệ có thể được resource server chấp nhận tới khi hết hạn nếu server không kiểm tra revocation hoặc quyền hiện hành. Kiến trúc cần cơ chế ngăn quyền cũ theo SLA yêu cầu.
+**Answer:** A self-contained JWT with a valid signature can be accepted by resource servers until expiration if servers do not check revocation or current permissions. Architectures need mechanisms to stop old permissions within required SLAs.
 
-**Câu 7.** Trong Mover, phải xóa tất cả account và role cũ của nhân viên không?
+**Question 7.** On Mover, must all of an employee's old accounts and roles be deleted?
 
-**Trả lời:** Không. Cần tính desired state theo vai trò mới, giữ baseline còn hợp lệ, thu hồi quyền cũ không phù hợp và tránh xung đột nhiệm vụ. Kiểm chứng đúng cả phần giữ và phần gỡ.
+**Answer:** No. Compute desired state per the new role, retain valid baseline access, revoke inappropriate old rights, and avoid Segregation of Duties conflicts. Verify both retained and removed portions accurately.
 
-**Câu 8.** Khi một hệ thống SaaS không cho đọc lại quyền, có nên mặc định PASS vì connector đã gửi lệnh không?
+**Question 8.** When a SaaS system does not allow reading back permissions, should it default to PASS because the connector sent the command?
 
-**Trả lời:** Không. Ghi rõ thiếu khả năng quan sát, dùng phương án chứng minh thay thế có kiểm soát hoặc escalation theo chính sách; không chuyển kết quả chưa xác minh thành thành công.
+**Answer:** No. Clearly record the lack of observability, apply controlled alternative proof methods or escalate per policy; never convert unverified results into successes.
 
 ---
 
-**Ghi nhớ:** Xác minh deprovisioning là **chứng minh quyền đã mất hiệu lực**, không chỉ chứng minh đã gửi lệnh. Một kết quả đáng tin cần bao quát **đúng danh tính, đúng đích, đúng mốc thời gian, đúng entitlement, phiên/token và bằng chứng tại điểm thực thi**. Kết hợp HRIS, IdP/SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán giúp IAM kiểm soát quyền truy cập tồn dư xuyên suốt **Joiner–Mover–Leaver**.
+**Key takeaway:** Deprovisioning verification means **proving access has lost validity**, not merely proving a command was sent. A reliable outcome must encompass **right identity, right targets, right timestamps, right entitlements, sessions/tokens, and evidence at enforcement points**. Combining HRIS, IdP/SSO, SCIM, RBAC/ABAC, service accounts, and auditing enables IAM to control residual access across **Joiner–Mover–Leaver**.

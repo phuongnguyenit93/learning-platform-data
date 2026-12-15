@@ -1,63 +1,63 @@
-# Web Origins, CORS và ranh giới với xác thực
+# Web Origins, CORS, and the Boundary with Authentication
 
-Một ứng dụng có thể đăng nhập thành công qua Keycloak nhưng JavaScript vẫn không đọc được response khi gọi token endpoint, UserInfo hoặc API. Ngược lại, một request có thể đến được server dù trình duyệt báo lỗi CORS. Hai hiện tượng này xuất phát từ việc **CORS là cơ chế kiểm soát quyền đọc response của mã chạy trong trình duyệt**, không phải cơ chế xác thực người dùng hay client.
+An application can log in successfully through Keycloak yet JavaScript still fails to read the response when calling the token endpoint, UserInfo, or an API. Conversely, a request can reach the server even though the browser reports a CORS error. Both phenomena stem from the fact that **CORS is a mechanism controlling whether browser-executed code can read a response**, not a user or client authentication mechanism.
 
-Trong Keycloak, cấu hình Web Origins tham gia xử lý những tương tác CORS được hỗ trợ theo client và endpoint. Nó cần được cấu hình chính xác, nhưng không thay thế redirect URI, PKCE, xác minh token, phân quyền API, MFA hoặc phòng chống CSRF.
+In Keycloak, the Web Origins configuration participates in handling supported CORS interactions per client and endpoint. It must be configured accurately, but it does not replace redirect URIs, PKCE, token verification, API authorization, MFA, or CSRF protection.
 
-Bài này giúp người học xác định đúng origin, hiểu request thường và preflight, cấu hình Web Origins có phạm vi rõ ràng và chẩn đoán lỗi mà không vô tình mở rộng quyền truy cập.
+This lesson helps learners determine origins properly, understand simple and preflight requests, configure narrowly scoped Web Origins, and diagnose errors without unintentionally widening access.
 
-## 1. Origin là gì?
+## 1. What Is an Origin?
 
-Với các URL HTTP/HTTPS thông thường, origin được xác định bởi bộ ba:
+For typical HTTP/HTTPS URLs, an origin is defined by the tuple:
 
 ```text
-scheme + host + port hiệu lực
+scheme + host + effective port
 ```
 
-Ví dụ:
+For example:
 
 ```text
 https://portal.example.test
 ```
 
-có scheme `https`, host `portal.example.test` và port HTTPS mặc định. Path, query và fragment không phải thành phần của origin.
+has scheme `https`, host `portal.example.test`, and the default HTTPS port. Path, query, and fragment are not part of the origin.
 
-| URL | Quan hệ với `https://portal.example.test` |
+| URL | Relationship to `https://portal.example.test` |
 |---|---|
-| `https://portal.example.test/home` | Cùng origin |
-| `https://portal.example.test/callback?x=1` | Cùng origin |
-| `https://portal.example.test:443` | Cùng origin theo port mặc định được chuẩn hóa |
-| `http://portal.example.test` | Khác scheme, khác origin |
-| `https://portal.example.test:8443` | Khác port, khác origin |
-| `https://admin.example.test` | Khác host, khác origin |
-| `https://api.example.test` | Khác host, khác origin |
+| `https://portal.example.test/home` | Same origin |
+| `https://portal.example.test/callback?x=1` | Same origin |
+| `https://portal.example.test:443` | Same origin via normalized default port |
+| `http://portal.example.test` | Different scheme, different origin |
+| `https://portal.example.test:8443` | Different port, different origin |
+| `https://admin.example.test` | Different host, different origin |
+| `https://api.example.test` | Different host, different origin |
 
-Các subdomain cùng một tên miền không mặc nhiên cùng origin. Hai đường dẫn trên cùng origin cũng không trở thành hai vùng bảo mật riêng chỉ nhờ khác path.
+Subdomains of the same domain do not automatically share an origin. Two paths on the same origin also do not become separate security zones merely by having different paths.
 
-Khi cấu hình Web Origins, giá trị thường cần là origin:
+When configuring Web Origins, the value generally needs to be an origin:
 
 ```text
 https://portal.example.test
 ```
 
-không phải URL callback:
+not a callback URL:
 
 ```text
 https://portal.example.test/oidc/callback
 ```
 
-Origin có thể có quy tắc đặc biệt với URL hoặc môi trường khác. Không cho phép `null` chỉ để xử lý các nguồn opaque như một số trang `file:` hoặc iframe sandbox; nhiều ngữ cảnh không liên quan có thể cùng gửi giá trị `Origin: null`.
+Origins can have special rules for other URLs or environments. Do not allow `null` just to accommodate opaque sources such as certain `file:` pages or sandboxed iframes; many unrelated contexts can all send `Origin: null`.
 
-## 2. Same-origin policy và CORS giải quyết vấn đề nào?
+## 2. What Problem Do Same-Origin Policy and CORS Solve?
 
-Trình duyệt dùng same-origin policy để hạn chế mã của một origin đọc dữ liệu từ origin khác. Nếu không có ranh giới này, một trang độc hại có thể cố đọc dữ liệu từ các hệ thống mà người dùng đang đăng nhập.
+Browsers use the same-origin policy to restrict code from one origin from reading data from another origin. Without this boundary, a malicious page could attempt to read data from systems where the user is logged in.
 
-CORS cho server một cách khai báo rằng mã từ một số origin được phép đọc response của request cross-origin theo điều kiện cụ thể.
+CORS gives a server a way to declare that code from certain origins is allowed to read responses to cross-origin requests under specific conditions.
 
-Ví dụ:
+For example:
 
 ```text
-Trang frontend:
+Frontend page:
   https://portal.example.test
 
 Keycloak:
@@ -67,43 +67,43 @@ API:
   https://api.example.test
 ```
 
-JavaScript trên frontend đang gọi hai origin khác. Keycloak quyết định CORS cho response của Keycloak; API quyết định CORS cho response của API. Cấu hình ở một bên không tự cấu hình bên còn lại.
+JavaScript on the frontend is calling two different origins. Keycloak controls CORS for Keycloak's responses; the API controls CORS for the API's responses. Configuring one side does not configure the other.
 
-### Không phải mọi truy cập cross-origin đều là CORS fetch
+### Not Every Cross-Origin Access Is a CORS Fetch
 
-Những hành vi sau có cơ chế khác nhau:
+The following behaviors use different mechanisms:
 
-| Hành vi | Điểm cần hiểu |
+| Behavior | Point to Understand |
 |---|---|
-| Chuyển cả trang sang màn hình đăng nhập Keycloak | Là điều hướng trình duyệt, không giống việc JavaScript fetch response đăng nhập |
-| `fetch` UserInfo hoặc API từ frontend | Bị áp dụng quy tắc CORS khi cross-origin |
-| Backend gọi token endpoint | Không bị trình duyệt áp dụng CORS |
-| Nhúng trang vào iframe | Còn chịu chính sách frame, cookie và hạn chế trình duyệt riêng |
-| Tải nội dung không an toàn từ trang HTTPS | Có thể bị chặn vì mixed content trước khi xử lý CORS |
+| Redirecting the whole page to Keycloak's login screen | This is browser navigation, unlike JavaScript fetching a login response |
+| `fetch`ing UserInfo or an API from the frontend | Subject to CORS rules when cross-origin |
+| Backend calling the token endpoint | Not subject to browser-enforced CORS |
+| Embedding a page in an iframe | Also subject to frame policies, cookies, and separate browser restrictions |
+| Loading insecure content from an HTTPS page | May be blocked by mixed content before CORS is evaluated |
 
-Không sửa Web Origins để chữa mọi lỗi đăng nhập, iframe hoặc cookie. Cần xác định đúng loại tương tác bị chặn.
+Do not edit Web Origins to fix every login, iframe, or cookie error. Identify the exact type of interaction being blocked.
 
-## 3. Request đơn giản có thể được gửi trước khi CORS được chấp nhận
+## 3. Simple Requests Can Be Sent Before CORS Is Accepted
 
-Với một số request đáp ứng điều kiện safelisted về method, header và content type, trình duyệt có thể gửi request thực tế mà không gửi preflight trước.
+For certain requests meeting safelisted conditions on method, headers, and content type, the browser can send the actual request without sending a preflight first.
 
-Sau khi nhận response, trình duyệt kiểm tra các header CORS để quyết định JavaScript có được đọc response hay không.
+After receiving the response, the browser checks CORS headers to decide whether JavaScript may read the response.
 
-Ví dụ một POST dùng `application/x-www-form-urlencoded` và không có header ngoài điều kiện cho phép có thể không cần preflight. Vì vậy, không thấy OPTIONS không đồng nghĩa không có CORS.
+For example, a POST using `application/x-www-form-urlencoded` and no non-safelisted headers might not require a preflight. Therefore, seeing no OPTIONS request does not mean CORS is absent.
 
-Điểm bảo mật quan trọng:
+Key security takeaway:
 
-> Response bị chặn không chứng minh request chưa đến server hoặc server chưa thực hiện tác động.
+> A blocked response does not prove the request never reached the server or that the server did not execute an action.
 
-Đó là một lý do CORS không thay thế phòng chống CSRF. Một hành động thay đổi trạng thái dùng cookie vẫn cần bảo vệ phù hợp tại server, ngay cả khi trang độc hại không đọc được kết quả.
+That is one reason CORS does not replace CSRF protection. A state-changing action using cookies still needs appropriate server-side protection, even if a malicious page cannot read the result.
 
-Cũng không dùng GET để thực hiện thay đổi nhạy cảm rồi trông chờ CORS bảo vệ. Semantics của endpoint và chính sách xác thực/phân quyền phải đúng trước.
+Also, do not use GET to perform sensitive mutations and expect CORS to protect them. Endpoint semantics and authentication/authorization policies must be right first.
 
-## 4. Preflight hoạt động như thế nào?
+## 4. How Does Preflight Work?
 
-Một request có method hoặc header ngoài điều kiện safelisted thường khiến trình duyệt gửi OPTIONS trước. Đây là preflight để hỏi server có cho phép kiểu request cross-origin đó không.
+A request with a non-safelisted method or header usually causes the browser to send an OPTIONS request first. This is a preflight asking the server whether that type of cross-origin request is permitted.
 
-Ví dụ frontend muốn gọi UserInfo bằng Bearer token:
+For example, the frontend wants to call UserInfo with a Bearer token:
 
 ```http
 OPTIONS /realms/workforce/protocol/openid-connect/userinfo
@@ -112,7 +112,7 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Headers: authorization
 ```
 
-Response phù hợp có thể có dạng:
+An appropriate response may look like:
 
 ```http
 HTTP/1.1 204 No Content
@@ -122,9 +122,9 @@ Access-Control-Allow-Headers: Authorization
 Vary: Origin
 ```
 
-Đây là ví dụ giao thức đã giản lược. Status, tập header và hành vi của endpoint thực tế cần được kiểm tra theo deployment.
+This is a simplified protocol example. Actual status codes, header sets, and endpoint behavior must be verified against the deployment.
 
-Sau khi preflight được chấp nhận, trình duyệt mới gửi request thực tế tương ứng:
+Only after the preflight is accepted does the browser send the actual corresponding request:
 
 ```http
 GET /realms/workforce/protocol/openid-connect/userinfo
@@ -132,66 +132,66 @@ Origin: https://portal.example.test
 Authorization: Bearer <access-token>
 ```
 
-Response thực tế cũng cần header CORS phù hợp để JavaScript đọc được. OPTIONS thành công không đủ nếu response của GET hoặc POST thiếu header cần thiết.
+The actual response also needs appropriate CORS headers for JavaScript to read it. A successful OPTIONS call is not enough if the GET or POST response lacks necessary headers.
 
-### Preflight không phải request đăng nhập
+### Preflight Is Not a Login Request
 
-Preflight thông thường không mang Bearer token của request thực tế để chứng minh người dùng. Nếu proxy bắt mọi OPTIONS phải có Authorization như API nghiệp vụ, preflight hợp lệ có thể bị từ chối trước khi request thật được gửi.
+A typical preflight does not carry the actual request's Bearer token to prove the user. If a proxy requires every OPTIONS request to have an Authorization header like a business API, valid preflights can be rejected before the real request is sent.
 
-Cho phép xử lý preflight không có nghĩa bỏ xác thực ở request nghiệp vụ. Cần tách:
+Allowing preflight handling does not mean dropping authentication on business requests. Separate them:
 
 ```text
-OPTIONS: kiểm tra điều kiện CORS
-GET/POST/... thực tế: kiểm tra CORS cần thiết và toàn bộ bảo vệ endpoint
+OPTIONS: check CORS conditions
+Actual GET/POST/...: check required CORS and full endpoint protections
 ```
 
-Một preflight được chấp nhận không chứng minh token hợp lệ, người dùng đã đăng nhập hay có role cần thiết.
+An accepted preflight does not prove the token is valid, the user is logged in, or required roles are present.
 
-## 5. Web Origins trong Keycloak kiểm soát phạm vi nào?
+## 5. What Scope Does Web Origins Control in Keycloak?
 
-Web Origins nằm trong cấu hình client và được Keycloak sử dụng ở những endpoint/luồng có xử lý CORS tương ứng. Không coi đây là công tắc CORS toàn cục cho mọi tài nguyên trên cùng hostname.
+Web Origins sits in the client configuration and is used by Keycloak at endpoints/flows with corresponding CORS handling. Do not treat it as a global CORS switch for every resource on the same hostname.
 
-Ví dụ client `portal-spa` được phép chạy tại:
+For example, if client `portal-spa` is allowed to run at:
 
 ```text
 https://portal.example.test
 ```
 
-thì origin này cần được cấu hình đúng cho những request cross-origin mà client thực hiện đến Keycloak.
+then this origin must be properly configured for cross-origin requests that the client makes to Keycloak.
 
-Cần phân biệt:
+Distinguish between:
 
-- Token endpoint hoặc UserInfo có cách xác định client/ngữ cảnh và xử lý CORS riêng.
-- Endpoint quản trị không được mở cho frontend chỉ vì một client thông thường đã có Web Origins.
-- Endpoint tùy biến hoặc extension có thể cần xử lý riêng.
-- API nghiệp vụ ngoài Keycloak phải có chính sách CORS của chính nó.
+- Token endpoint or UserInfo having specific client/context identification and CORS handling.
+- Administrative endpoints not being opened to frontends simply because a regular client has Web Origins.
+- Custom endpoints or extensions possibly needing separate handling.
+- Business APIs outside Keycloak needing their own CORS policies.
 
-Không thêm origin vào một client ngẫu nhiên rồi kỳ vọng mọi request đến Keycloak đều được cho phép. Phải xác định request đang thuộc client nào, token hoặc code thuộc ngữ cảnh nào và endpoint nào trả response.
+Do not add an origin to a random client and expect every request to Keycloak to be allowed. You must identify which client a request belongs to, which context the token or code belongs to, and which endpoint returns the response.
 
-### Cấu hình cụ thể và có chủ sở hữu
+### Specific and Owned Configuration
 
-Một danh sách production có thể gồm:
+A production list might contain:
 
 ```text
 https://portal.example.test
 https://operations.example.test
 ```
 
-Chỉ thêm origin thật sự cần đọc response liên quan đến client. Mỗi origin được thêm mở rộng tập mã trình duyệt có thể tương tác theo chính sách đó.
+Add only origins that genuinely need to read responses associated with the client. Every added origin expands the set of browser code allowed to interact under that policy.
 
-Nếu origin thuộc bên thứ ba hoặc tenant tự cung cấp, cần quy trình xác nhận quyền sở hữu và mục đích sử dụng. Không sao chép nguyên một URL người dùng gửi vào danh sách tin cậy mà không kiểm tra.
+If an origin belongs to a third party or is supplied by a tenant, a process is needed to verify ownership and intended use. Do not copy a user-submitted URL straight into the trusted list without verification.
 
-## 6. Phân biệt Web Origins, redirect URI và các URL khác
+## 6. Distinguishing Web Origins, Redirect URIs, and Other URLs
 
-| Cấu hình | Câu hỏi nó trả lời |
+| Configuration | Question It Answers |
 |---|---|
-| Valid Redirect URIs | Sau luồng đăng nhập, Keycloak được phép chuyển kết quả tới callback nào? |
-| Web Origins | JavaScript từ origin nào được phép đọc response cross-origin được hỗ trợ? |
-| Root URL và URL cơ sở liên quan | Cơ sở để giải quyết một số URL/cấu hình của client |
-| URL đăng xuất hợp lệ | Sau các thao tác logout tương ứng, được chuyển hướng tới đâu? |
-| Cấu hình frame/cookie | Trang có được nhúng, cookie có được gửi trong ngữ cảnh đó không? |
+| Valid Redirect URIs | After a login flow, to which callbacks may Keycloak redirect results? |
+| Web Origins | JavaScript from which origins is permitted to read supported cross-origin responses? |
+| Root URL and related base URLs | Base for resolving certain client URLs/configurations |
+| Valid post-logout URLs | After corresponding logout operations, where may redirection go? |
+| Frame/cookie configuration | May the page be embedded, and are cookies sent in that context? |
 
-Ví dụ:
+Example:
 
 ```text
 Valid Redirect URI:
@@ -201,88 +201,88 @@ Web Origin:
   https://portal.example.test
 ```
 
-Đăng nhập chuyển hướng thành công không chứng minh CORS đã đúng. Ngược lại, cho phép origin không cho phép tùy ý dùng mọi callback trên origin đó.
+A successful login redirect does not prove CORS is configured right. Conversely, allowing an origin does not permit arbitrarily using every callback on that origin.
 
-Một lỗi thường gặp là thêm `https://portal.example.test` vào Web Origins để chữa redirect URI bị từ chối. Hai cấu hình kiểm tra hai ranh giới khác nhau nên thay đổi này có thể không sửa được lỗi và còn mở rộng bề mặt không cần thiết.
+A common mistake is adding `https://portal.example.test` to Web Origins to fix a rejected redirect URI. The two configurations check different boundaries, so that change may fail to fix the error while unnecessarily expanding surface area.
 
-## 7. Ý nghĩa của `+` và `*`
+## 7. Meaning of `+` and `*`
 
-### Giá trị `+`
+### The `+` Value
 
-Keycloak hỗ trợ giá trị đặc biệt `+` để suy ra các web origin từ Valid Redirect URIs trong cấu hình tương ứng. Cách này giảm lặp lại, nhưng tạo sự phụ thuộc giữa hai cấu hình.
+Keycloak supports the special value `+` to derive web origins from Valid Redirect URIs in the corresponding configuration. This reduces duplication, but creates a dependency between the two configurations.
 
-Nếu thêm callback ở một origin mới, tập origin có thể được suy ra cũng thay đổi. Vì vậy cần đánh giá cả tác động CORS khi sửa redirect URI.
+If you add a callback on a new origin, the set of derived origins changes as well. Therefore, evaluate CORS impact whenever editing redirect URIs.
 
-Với relative URL, Root URL và các cấu hình liên quan, cần kiểm tra origin được giải quyết thực tế trong deployment. Không coi `+` là một tập cố định đã được duyệt vĩnh viễn.
+With relative URLs, Root URL, and related settings, verify the actually resolved origins in the deployment. Do not treat `+` as a permanently audited static set.
 
-Chọn `+` khi quan hệ “mọi origin của callback hợp lệ đều được phép đọc response liên quan” đúng với chính sách. Nếu không, dùng danh sách origin rõ ràng.
+Choose `+` when the relationship "every origin of a valid callback is permitted to read related responses" aligns with policy. Otherwise, use an explicit origin list.
 
-### Giá trị `*`
+### The `*` Value
 
-Wildcard cho phép phạm vi rộng và không phù hợp như cách sửa lỗi chung cho một ứng dụng có origin đã biết. Không bật chỉ để thông báo lỗi biến mất rồi quên thu hẹp.
+Wildcard allows a broad scope and is unsuitable as a generic fix for an application whose origin is known. Do not enable it just to make an error message disappear and then forget to narrow it.
 
-CORS của trình duyệt có ràng buộc riêng với request dùng credentials: response `Access-Control-Allow-Origin: *` không thay cho một origin cụ thể khi request cần chế độ credentials tương ứng.
+Browser CORS has specific constraints on credentialed requests: an `Access-Control-Allow-Origin: *` response does not substitute for a specific origin when a request requires the corresponding credentials mode.
 
-Điều đó không có nghĩa wildcard an toàn nhờ trình duyệt tự chặn mọi trường hợp. Với dữ liệu hoặc endpoint cho phép truy cập không dùng browser-managed credentials, phạm vi đọc response có thể vẫn rộng.
+That does not mean wildcard is safe thanks to browsers blocking everything. For data or endpoints permitting access without browser-managed credentials, response readability can still be broad.
 
-Không mặc định một chuỗi như `https://*.example.test` được mọi cấu hình CORS hỗ trợ theo cách mong muốn. CORS response phải được phát hành đúng quy tắc giao thức; việc cấu hình pattern có được hỗ trợ hay không cần kiểm tra riêng, thay vì trả nguyên pattern như một origin hợp lệ.
+Do not assume a string like `https://*.example.test` is supported by every CORS configuration in the way desired. CORS responses must be emitted according to protocol rules; whether pattern configuration is supported must be checked separately, rather than returning the literal pattern as a valid origin.
 
-## 8. Cookie, credentials và Bearer token là các vấn đề liên quan nhưng khác nhau
+## 8. Cookies, Credentials, and Bearer Tokens Are Related but Distinct
 
-### Request dựa trên cookie
+### Cookie-Based Requests
 
-Nếu ứng dụng cần trình duyệt gửi cookie cross-origin, phải xét cả:
+If the application needs the browser to send cookies cross-origin, all of the following must be evaluated:
 
-- Cấu hình fetch/XHR tương ứng, chẳng hạn chế độ credentials.
-- `Access-Control-Allow-Origin` phù hợp.
-- `Access-Control-Allow-Credentials` khi cần.
-- Thuộc tính cookie như SameSite và Secure.
-- Chính sách cookie bên thứ ba và các hạn chế riêng của trình duyệt.
-- Bảo vệ CSRF của thao tác thay đổi trạng thái.
+- Corresponding fetch/XHR configuration, such as credentials mode.
+- Appropriate `Access-Control-Allow-Origin`.
+- `Access-Control-Allow-Credentials` when required.
+- Cookie attributes such as SameSite and Secure.
+- Third-party cookie policies and browser-specific restrictions.
+- CSRF protection on state-changing operations.
 
-Ví dụ response cho một trường hợp credentialed CORS có thể cần:
+Example response for a credentialed CORS case may require:
 
 ```http
 Access-Control-Allow-Origin: https://portal.example.test
 Access-Control-Allow-Credentials: true
 ```
 
-Các header này không tự làm trình duyệt gửi một cookie đã bị chính sách cookie chặn. Cũng không nên bật credentials ở mọi endpoint khi không có nhu cầu.
+These headers do not make the browser send a cookie that has been blocked by cookie policy. Nor should credentials be enabled on every endpoint when unnecessary.
 
-### Request dùng Bearer token
+### Bearer Token Requests
 
-Một SPA có thể đặt access token vào header Authorization khi gọi API. Header này thường làm request cần preflight. API phải cho phép header tương ứng trong chính sách CORS và vẫn xác minh token.
+An SPA can put an access token into the Authorization header when calling an API. This header typically triggers a preflight. The API must allow the corresponding header in its CORS policy and still verify the token.
 
-Không phải cứ có Bearer token là phải bật `credentials: include`. Việc gửi token tường minh trong Authorization và việc trình duyệt tự gửi cookie cross-origin cần được thiết kế riêng theo mô hình ứng dụng.
+Having a Bearer token does not automatically mean enabling `credentials: include`. Sending an explicit token in Authorization vs. having the browser automatically send cross-origin cookies must be designed separately per the application model.
 
-Dù request dùng cookie hay Bearer, CORS không quyết định token có đúng issuer, audience, thời hạn hoặc role không. Đó là nhiệm vụ của bên nhận.
+Whether a request uses cookies or Bearer, CORS does not decide if the token has the right issuer, audience, lifetime, or roles. That is the recipient's job.
 
-## 9. CORS không phải xác thực và không phải tường lửa
+## 9. CORS Is Not Authentication and Not a Firewall
 
-Header Origin do trình duyệt quản lý trong ngữ cảnh web liên quan. Một HTTP client ngoài trình duyệt có thể tự đặt hoặc bỏ header đó. Vì vậy server không được dùng:
+The Origin header is managed by the browser within the relevant web context. A non-browser HTTP client can set or omit that header at will. Therefore, the server must never use:
 
 ```text
-Origin nằm trong whitelist -> coi như đã xác thực
+Origin is in whitelist -> treat as authenticated
 ```
 
-Một công cụ dòng lệnh có thể gửi `Origin: https://portal.example.test`; điều này không chứng minh request đến từ mã đã được tổ chức phê duyệt.
+A command-line tool can send `Origin: https://portal.example.test`; this does not prove the request came from code approved by the organization.
 
-| Cơ chế | Bảo vệ chính | Không thay thế |
+| Mechanism | Primary Protection | Does Not Replace |
 |---|---|---|
-| CORS | Quyền đọc response của mã trình duyệt cross-origin | Xác thực, phân quyền, chặn client ngoài trình duyệt |
-| PKCE | Liên kết code với bên nắm verifier trong luồng phù hợp | Client secret máy chủ hoặc policy API |
-| Client authentication | Xác thực client theo phương thức cấu hình | Quyền của người dùng và role của API |
-| Kiểm tra access token | Xác minh bằng chứng được gửi đến API | Điều kiện tài nguyên và nghiệp vụ |
-| CSRF protection | Chống một số request bị ép thực hiện bằng credential tự động | XSS hoặc toàn bộ lỗi CORS |
-| CSP và frame policy | Giới hạn tài nguyên hoặc nhúng trang theo chính sách | CORS và quyền truy cập API |
+| CORS | Read permission for cross-origin browser code responses | Authentication, authorization, blocking non-browser clients |
+| PKCE | Binds code to the holder of the verifier in appropriate flows | Server client secret or API policy |
+| Client authentication | Authenticates client via configured method | User permissions and API roles |
+| Access token verification | Verifies evidence sent to the API | Resource and business conditions |
+| CSRF protection | Protects against certain forced requests using automatic credentials | XSS or all CORS errors |
+| CSP and frame policy | Restricts resources or page embedding per policy | CORS and API access permissions |
 
-Các endpoint công khai như metadata giao thức có thể chủ động cho phép đọc rộng. Điều đó không chứng minh endpoint chứa dữ liệu người dùng nên có cùng chính sách. Chính sách phải phù hợp dữ liệu và mục đích của từng tài nguyên.
+Public endpoints such as protocol metadata may intentionally permit broad reading. That does not mean endpoints containing user data should share the same policy. Policies must match the data and purpose of each resource.
 
-## 10. Origin được cho phép là một ranh giới tin cậy rộng
+## 10. An Allowed Origin Is a Broad Trust Boundary
 
-Origin không có path. Nếu `https://portal.example.test` được cho phép, mã ở các path khác trên cùng origin cũng nằm trong cùng ranh giới origin của trình duyệt.
+An origin has no path. If `https://portal.example.test` is allowed, code at other paths on the same origin falls inside the same browser origin boundary.
 
-Ví dụ:
+For example:
 
 ```text
 https://portal.example.test/app
@@ -290,111 +290,111 @@ https://portal.example.test/legacy
 https://portal.example.test/uploads
 ```
 
-Không thể dùng Web Origins để nói “chỉ tin JavaScript tại `/app`”. Nếu một khu vực cùng origin bị XSS hoặc cho chạy mã không tin cậy, mã đó có thể thực hiện những tương tác mà origin được phép, trong phạm vi các credential nó có thể sử dụng.
+You cannot use Web Origins to say "trust only JavaScript at `/app`." If another area on the same origin suffers XSS or allows running untrusted code, that code can perform the interactions allowed for the origin, within the scope of credentials it can access.
 
-Điều này dẫn đến các quyết định kiến trúc:
+This leads to architectural decisions:
 
-- Tách nội dung không tin cậy sang origin khác khi cần.
-- Không cho phép origin chỉ vì nó cùng tên miền tổ chức nếu mức độ quản trị khác nhau.
-- Đánh giá vòng đời domain và nguy cơ origin cũ không còn thuộc quyền quản lý.
-- Dọn origin đã ngừng sử dụng thay vì giữ mãi để tránh lỗi.
+- Separate untrusted content to a different origin when needed.
+- Do not allow an origin merely because it shares the organization's domain if governance levels differ.
+- Evaluate domain lifecycles and the risk of legacy origins no longer under organizational control.
+- Clean up decommissioned origins instead of keeping them forever to avoid errors.
 
-CORS không chữa được XSS trên chính origin được tin cậy. Xác thực mạnh của người dùng cũng không tự loại bỏ nguy cơ mã độc chạy trong phiên của họ.
+CORS cannot fix XSS on the trusted origin itself. Strong user authentication also does not eliminate the risk of malicious code running within their session.
 
-## 11. Quy trình cấu hình thực tế
+## 11. Practical Configuration Process
 
-### Bước 1: Vẽ đúng đường đi của request
+### Step 1: Map the Request Path Accurately
 
-Ghi rõ:
+Document clearly:
 
 ```text
-Trang nào phát sinh JavaScript?
-Origin của trang là gì?
-Request đi tới Keycloak hay API khác?
-Endpoint cụ thể là gì?
-Đây là điều hướng hay fetch/XHR?
-Request dùng cookie, Bearer hay cơ chế khác?
+Which page runs the JavaScript?
+What is the page's origin?
+Does the request go to Keycloak or another API?
+What is the exact endpoint?
+Is this a navigation or a fetch/XHR?
+Does the request use cookies, Bearer, or another mechanism?
 ```
 
-Ví dụ:
+Example:
 
 ```text
-origin nguồn: https://portal.example.test
-client OIDC: portal-spa
-đích: https://identity.example.test/.../userinfo
-phương thức: GET
+source origin: https://portal.example.test
+OIDC client: portal-spa
+target: https://identity.example.test/.../userinfo
+method: GET
 header: Authorization
 ```
 
-### Bước 2: Cấu hình đúng client
+### Step 2: Configure the Right Client
 
-Trong client tương ứng trên Admin Console, mở phần cấu hình Web Origins và khai báo origin cần thiết hoặc cơ chế suy ra phù hợp. Tên tab và vị trí có thể khác theo phiên bản.
+In the corresponding client in the Admin Console, open Web Origins and declare the required origins or an appropriate derivation mechanism. Tab names and locations may vary by version.
 
-Giữ Valid Redirect URIs theo callback hợp lệ. Không thay cả hai bằng wildcard để rút ngắn việc chẩn đoán.
+Keep Valid Redirect URIs aligned to valid callbacks. Do not replace both with wildcards to shortcut diagnosis.
 
-### Bước 3: Kiểm tra lớp proxy và gateway
+### Step 3: Check Proxy and Gateway Layers
 
-Xác định thành phần nào phát hành header CORS. Nếu cả proxy và Keycloak cùng thêm `Access-Control-Allow-Origin`, response có thể chứa giá trị trùng hoặc không hợp lệ.
+Identify which component emits CORS headers. If both the proxy and Keycloak add `Access-Control-Allow-Origin`, the response may contain duplicate or invalid values.
 
-Không trả một danh sách origin phân cách bằng dấu phẩy trong một header như thể đó là một origin hợp lệ. Với chính sách chọn origin động, response cần đúng origin được cho phép và xử lý cache phù hợp, thường liên quan tới `Vary: Origin`.
+Do not return a comma-separated list of origins in a single header as if it were a valid origin. With dynamic origin policies, the response must contain the exact permitted origin and handle caching properly, typically involving `Vary: Origin`.
 
-Proxy cũng không được chuyển OPTIONS sang trang đăng nhập hoặc loại bỏ các header cần thiết một cách ngoài dự kiến.
+Proxies must also not redirect OPTIONS to a login page or strip required headers unexpectedly.
 
-### Bước 4: Kiểm tra bằng trình duyệt thật
+### Step 4: Test in a Real Browser
 
-Dùng Network và Console để xem request thực tế, preflight nếu có và response. Công cụ HTTP ngoài trình duyệt hữu ích để xem header, nhưng không thực thi CORS như trình duyệt nên không đủ để kết luận frontend hoạt động.
+Use Network and Console tools to inspect actual requests, preflights if any, and responses. Non-browser HTTP tools are useful for viewing headers, but they do not enforce CORS like browsers and are insufficient to conclude the frontend works.
 
-### Bước 5: Kiểm tra cả trường hợp không được phép
+### Step 5: Test Disallowed Cases Too
 
-Thử origin không có trong danh sách và token sai hoặc thiếu quyền. Mục tiêu là origin hợp lệ đọc được response đúng phạm vi, còn bảo vệ xác thực/phân quyền vẫn hoạt động độc lập.
+Test an unlisted origin and an invalid or under-privileged token. The goal is for valid origins to read responses within scope while authentication/authorization protections operate independently.
 
-Không coi việc request từ origin lạ đến server là tự động thất bại kiểm soát: với request không cần preflight, điều cần kiểm tra ở lớp CORS là quyền đọc response. Các tác động nghiệp vụ phải được bảo vệ bằng những lớp khác.
+Do not treat a request from a foreign origin reaching the server as an automatic control failure: for requests without preflight, what CORS checks is response readability. Business side effects must be protected by other layers.
 
-## 12. Chẩn đoán thông báo lỗi CORS
+## 12. Diagnosing CORS Error Messages
 
-Thông báo trên Console thường là triệu chứng ở trình duyệt. Phải xem request và response thật để tìm nguyên nhân.
+Console messages are usually browser-side symptoms. Inspect actual requests and responses to find the cause.
 
-### Không có OPTIONS
+### No OPTIONS Request
 
-Có thể request không cần preflight. Kiểm tra response thực tế và header CORS. Cũng có thể request bị chặn sớm bởi CSP, mixed content, DNS hoặc TLS.
+The request may not require a preflight. Inspect the actual response and CORS headers. Or the request may have been blocked early by CSP, mixed content, DNS, or TLS.
 
-Không tự thêm header tùy ý vào frontend chỉ để ép preflight như một cách sửa lỗi.
+Do not arbitrarily add headers to the frontend just to force a preflight as a workaround.
 
-### OPTIONS bị 401, 403 hoặc chuyển hướng
+### OPTIONS Returns 401, 403, or Redirect
 
-Kiểm tra proxy, lớp xác thực chung và endpoint đích. Preflight không phải request nghiệp vụ đã mang access token. Đảm bảo request thực tế vẫn được xác thực sau khi xử lý preflight đúng.
+Check proxies, shared authentication layers, and the target endpoint. A preflight is not a business request already carrying an access token. Ensure actual requests remain authenticated after fixing preflight handling.
 
-### OPTIONS thành công nhưng request thực tế vẫn bị chặn
+### OPTIONS Succeeds but the Actual Request Is Blocked
 
-Kiểm tra header trên response thực tế, bao gồm response lỗi. Có thể request đã bị từ chối vì token sai nhưng đường xử lý lỗi không phát hành header CORS cần thiết, làm frontend chỉ thấy lỗi CORS chung.
+Check headers on the actual response, including error responses. The request may have been rejected due to an invalid token while the error handler failed to emit required CORS headers, causing the frontend to see only a generic CORS error.
 
-Không sửa bằng cách cho phép mọi origin. Cần giải quyết cả lỗi xác thực gốc lẫn cách trả response cho origin được phép theo chính sách.
+Do not fix this by allowing all origins. Resolve both the underlying authentication error and how responses are returned to permitted origins per policy.
 
-### `Access-Control-Allow-Origin` không khớp
+### `Access-Control-Allow-Origin` Mismatch
 
-So sánh giá trị Origin do trình duyệt gửi với cấu hình: scheme, host, port, `localhost` so với `127.0.0.1` và môi trường đang mở.
+Compare the Origin value sent by the browser against configuration: scheme, host, port, `localhost` vs. `127.0.0.1`, and active environment.
 
-Không thêm path vào Web Origins để khớp URL trang. Path không phải phần origin.
+Do not add paths to Web Origins to match page URLs. Paths are not part of an origin.
 
-### Header trùng hoặc cache trả sai origin
+### Duplicate Headers or Cache Returning Wrong Origin
 
-Kiểm tra proxy/CDN và cách cache response. Nếu response phụ thuộc Origin nhưng cache không phân biệt đúng, một request có thể nhận header dành cho origin khác.
+Check proxies/CDNs and response caching. If a response varies by Origin without proper cache keys, one request may receive headers intended for a different origin.
 
-Chọn một nơi chịu trách nhiệm rõ ràng cho CORS và bảo toàn những header cần thiết trong toàn bộ đường trả response.
+Choose a single clear owner for CORS and preserve required headers throughout the response path.
 
-### Backend gọi thành công nhưng browser thất bại
+### Backend Succeeds but Browser Fails
 
-Đây là điều hoàn toàn có thể xảy ra vì backend không chịu cơ chế CORS của trình duyệt. Tiếp tục kiểm tra CORS; không suy ra phải tắt xác thực hoặc đưa client secret cho frontend.
+This is completely expected because backends are not subject to browser CORS enforcement. Continue fixing CORS; do not conclude authentication should be disabled or client secrets given to the frontend.
 
-### Đăng nhập hoặc iframe lỗi dù CORS đúng
+### Login or Iframe Fails Despite Correct CORS
 
-Kiểm tra redirect URI, CSP, frame policy, SameSite, cookie bên thứ ba và cách thực hiện luồng. Một request fetch theo redirect đến trang đăng nhập cũng không tương đương với điều hướng trình duyệt đúng luồng OIDC.
+Check redirect URI, CSP, frame policy, SameSite, third-party cookies, and how the flow is executed. A fetch request following redirects to a login page is not equivalent to proper browser navigation in an OIDC flow.
 
-## 13. Môi trường phát triển và nhiều tenant
+## 13. Development Environments and Multi-Tenancy
 
 ### Localhost
 
-Các origin sau khác nhau:
+These origins are all different:
 
 ```text
 http://localhost:5173
@@ -403,34 +403,34 @@ http://127.0.0.1:5173
 https://localhost:5173
 ```
 
-Cấu hình đúng origin development cần dùng, tách khỏi client production khi mô hình triển khai cho phép. Không đưa mọi port hoặc origin thử nghiệm vào production để tránh phải quản lý cấu hình.
+Configure the exact development origins needed, separated from production clients when the deployment model permits. Do not put every test port or origin into production just to avoid managing configurations.
 
-Chạy frontend bằng một local web server có origin rõ ràng phù hợp hơn việc mở file trực tiếp rồi cho phép `null`. Không yêu cầu người dùng tắt bảo vệ trình duyệt như giải pháp triển khai.
+Serving the frontend from a local web server with a clear origin is preferable to opening files directly and allowing `null`. Never ask users to disable browser protections as a deployment solution.
 
-### Tenant có frontend riêng
+### Tenants with Separate Frontends
 
-Nếu mỗi tenant có origin riêng, cần quản trị vòng đời danh sách origin: xác minh domain, thêm khi kích hoạt và gỡ khi kết thúc. Không để tenant tự thêm origin vào client dùng chung có phạm vi dữ liệu rộng mà không đánh giá mô hình tin cậy.
+If each tenant has its own origin, govern the origin list lifecycle: verify domain ownership, add on onboarding, and remove on offboarding. Do not let tenants freely add origins to a shared client with broad data access without evaluating the trust model.
 
-Một origin được cho phép không phải bằng chứng request thuộc tenant đó. Token và API vẫn phải xác minh tenant, role và tài nguyên.
+An allowed origin is not proof that a request belongs to that tenant. Tokens and APIs must still verify tenant, roles, and resources.
 
-Có thể cần client riêng hoặc thiết kế quản trị khác để giảm phạm vi thay đổi. Lựa chọn phụ thuộc cách ly, số lượng tenant và yêu cầu vận hành, không chỉ phụ thuộc số dòng trong Web Origins.
+Dedicated clients or alternative governance designs may be needed to reduce change scope. The choice depends on isolation, tenant count, and operational needs, not just the number of lines in Web Origins.
 
-## 14. Ma trận kiểm chứng
+## 14. Verification Matrix
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Origin đúng, token hợp lệ | Frontend đọc được dữ liệu theo quyền |
-| Origin đúng, token sai hoặc hết hạn | Bảo vệ endpoint từ chối; frontend xử lý lỗi phù hợp |
-| Origin đúng, thiếu role | Không vượt qua phân quyền chỉ nhờ CORS |
-| Origin không được cho phép | Không nhận quyền đọc response cross-origin ngoài chính sách |
-| Request safelisted không có preflight | Vẫn hiểu và kiểm tra CORS ở response thực tế |
-| Preflight không có Bearer token | Được xử lý theo chính sách CORS, không bị nhầm với request nghiệp vụ |
-| OPTIONS được chấp nhận, request thật thiếu token | Request thật vẫn bị bảo vệ |
-| Backend hoặc công cụ HTTP tự đặt Origin | Không được coi là đã xác thực |
-| Cookie cross-origin bị browser chặn | Không sửa bằng cách chỉ mở rộng Web Origins |
-| Proxy và Keycloak cùng thêm header | Không có header trùng hoặc giá trị không hợp lệ |
-| Callback hợp lệ ở origin mới khi dùng `+` | Tác động CORS được đánh giá có chủ đích |
-| API nghiệp vụ ở origin khác | Có chính sách CORS riêng và xác minh token riêng |
-| Frontend cùng origin có khu vực không tin cậy | Ranh giới tin cậy được đánh giá, không dựa vào path |
+| Valid origin, valid token | Frontend reads data per permissions |
+| Valid origin, invalid or expired token | Endpoint protection rejects; frontend handles error cleanly |
+| Valid origin, missing role | Cannot bypass authorization solely via CORS |
+| Disallowed origin | Does not receive cross-origin response read permission outside policy |
+| Safelisted request without preflight | Still understood and checked for CORS on actual response |
+| Preflight without Bearer token | Handled per CORS policy, not mistaken for business request |
+| OPTIONS accepted, real request missing token | Real request remains protected |
+| Backend or HTTP tool spoofs Origin | Not treated as authenticated |
+| Cross-origin cookie blocked by browser | Not fixed merely by widening Web Origins |
+| Proxy and Keycloak both add headers | No duplicate headers or invalid values |
+| Valid callback on new origin when using `+` | CORS impact evaluated intentionally |
+| Business API on another origin | Has its own CORS policy and token verification |
+| Frontend sharing origin with untrusted area | Trust boundary assessed, not relying on paths |
 
-Web Origins là một cấu hình cần thiết để ứng dụng trình duyệt tương tác đúng với Keycloak. Nó làm đúng nhiệm vụ khi chỉ mở quyền đọc response cho những origin đã được xác định, trong khi xác thực, phân quyền, tenant và bảo vệ giao dịch vẫn được thực thi ở các lớp tương ứng.
+Web Origins is a necessary configuration for browser applications to interact properly with Keycloak. It fulfills its role when granting response read access only to defined origins, while authentication, authorization, tenancy, and transaction protection continue to be enforced at their respective layers.

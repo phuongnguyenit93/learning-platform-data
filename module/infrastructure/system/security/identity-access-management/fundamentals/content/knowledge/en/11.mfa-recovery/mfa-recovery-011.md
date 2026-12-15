@@ -1,155 +1,155 @@
-# Recovery không làm yếu assurance
+# Recovery Without Weakening Assurance
 
-## 1. Recovery phải phục hồi quyền kiểm soát có căn cứ
+## 1. Recovery must restore control with grounded evidence
 
-Trong IAM, recovery giúp người dùng lấy lại khả năng kiểm soát tài khoản khi mất mật khẩu, authenticator hoặc các phương thức cần thiết. Đây cũng là một đường mà đối thủ có thể khai thác: nếu đăng nhập yêu cầu khóa bảo mật nhưng chỉ cần một email bất kỳ để gỡ khóa, đối thủ sẽ chọn đường recovery.
+In IAM, recovery helps users regain control of an account when they lose passwords, authenticators, or required methods. It is also a path adversaries target: if login demands a security key yet any random email removes that key, adversaries will choose recovery.
 
-“Recovery không làm yếu assurance” không có nghĩa người dùng phải xuất trình chính thiết bị đã mất. Nó có nghĩa quy trình phải có bằng chứng phục hồi được thiết kế phù hợp, ràng buộc authenticator mới đúng chủ thể, và chỉ cấp phiên/quyền theo những gì đã thực sự được xác minh.
+"Recovery without weakening assurance" does not mean users must present the exact lost device. It means the workflow must use properly designed recovery evidence, bind the new authenticator to the right subject, and grant sessions/permissions strictly matching what was actually verified.
 
-Một hệ thống có thể cho phép bắt đầu recovery bằng thông tin công khai, nhưng không vì thế mà cho phép thay credential hoặc truy cập nghiệp vụ. Quyền được yêu cầu hỗ trợ khác với quyền được kiểm soát tài khoản.
+A system may allow initiating recovery with public information, without thereby allowing credential replacement or business access. Permission to request assistance differs from permission to control the account.
 
-Sau bài học, người học có thể nhận diện đường bypass trong recovery, thiết kế các cổng kiểm soát từ bằng chứng đến phiên mới, và kiểm tra việc ứng dụng phía sau sử dụng đúng ngữ cảnh xác thực.
+After this lesson, learners will be able to spot bypasses in recovery, design control gates from evidence to fresh sessions, and verify downstream applications use authentic authentication contexts.
 
-Ví dụ xuyên suốt: một người duyệt nội dung dùng passkey chống phishing. Khi mất thiết bị, hệ thống cho phép một quy trình recovery đã được phê duyệt. Kết quả recovery có thể cho phép đăng ký credential thay thế; nó không tự cho phép API duyệt nội dung nhận một phiên yếu hơn yêu cầu ban đầu.
+Running example: a content reviewer uses a phishing-resistant passkey. When the device is lost, the system allows an approved recovery workflow. The recovery outcome may permit enrolling a replacement credential; it must not let the content-approval API accept a session weaker than originally required.
 
-## 2. Phân biệt các loại bảo đảm và quyền truy cập
+## 2. Distinguishing assurance types and access permissions
 
-Assurance là mức tin cậy có căn cứ vào quá trình và kiểm soát đã thực hiện. Nó không phải một cờ `verified=true` hoặc số lượng màn hình người dùng đã đi qua.
+Assurance is confidence grounded in executed processes and controls. It is not a `verified=true` flag or the number of screens a user clicked through.
 
-| Khái niệm | Câu hỏi được trả lời |
+| Concept | Question answered |
 | --- | --- |
-| Identity proofing / IAL khi áp dụng | Danh tính đã được xác minh đến mức nào? |
-| Authentication / AAL khi áp dụng | Sự kiện xác thực chứng minh quyền kiểm soát authenticator với mức bảo đảm nào? |
-| Federation / FAL khi áp dụng | Việc truyền và sử dụng assertion giữa các bên được bảo vệ như thế nào? |
-| Authorization | Chủ thể được phép làm gì với tài nguyên cụ thể? |
-| Recovery authorization | Bằng chứng hiện có cho phép thực hiện bước phục hồi nào? |
+| Identity proofing / IAL where applicable | To what degree has the identity been verified? |
+| Authentication / AAL where applicable | With what assurance does the authentication event prove authenticator control? |
+| Federation / FAL where applicable | How are assertion transmission and usage protected between parties? |
+| Authorization | What is the subject permitted to do with a specific resource? |
+| Recovery authorization | Which recovery steps does current evidence permit? |
 
-Một role quản trị không làm một phiên mật khẩu đơn lẻ trở thành phiên chống phishing. Ngược lại, một lần đăng nhập mạnh cũng không tự cấp role quản trị. Việc cấp quyền cần cả nguồn quyền lẫn điều kiện xác thực theo chính sách tài nguyên.
+An administrative role does not turn a single-password session into a phishing-resistant session. Conversely, a strong login does not automatically grant an administrative role. Access decisions require both authorization sources and authentication conditions per resource policy.
 
-AAL không nên được gán chỉ bằng cách đếm hai đầu vào. Hai mã gửi đến cùng một hộp thư không tự tạo thành hai yếu tố độc lập. Một authenticator nhiều yếu tố cũng có thể đáp ứng yêu cầu thông qua các yếu tố tích hợp, thay vì bắt buộc có hai thiết bị vật lý.
+AAL should not be assigned simply by counting two inputs. Two codes sent to the same inbox do not become two independent factors. A multi-factor authenticator can also satisfy requirements through integrated factors rather than requiring two physical devices.
 
-NIST đặt việc lựa chọn mức bảo đảm trong quản lý rủi ro danh tính. Các đặc tính như chống phishing hoặc khóa không xuất được cần được xem xét đúng theo yêu cầu áp dụng, không suy từ nhãn “MFA”. Tham khảo [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
+NIST places assurance-level selection within digital identity risk management. Properties such as phishing resistance or non-exportable keys must be examined per applicable requirements rather than inferred from an "MFA" label. See [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
 
-Trong bài, các tên như `PRIVILEGED_ACCESS` là profile nội bộ minh họa. Chúng không tự chứng minh hệ thống đạt một mức NIST cụ thể hoặc một yêu cầu tuân thủ nào.
+In this lesson, names such as `PRIVILEGED_ACCESS` are illustrative internal profiles. They do not by themselves prove a system meets a specific NIST level or compliance obligation.
 
-## 3. Vì sao recovery có thể phá vỡ thiết kế MFA?
+## 3. How can recovery break MFA design?
 
-### 3.1. Authenticator mới rất mạnh nhưng được gắn cho nhầm người
+### 3.1. A very strong new authenticator bound to the wrong person
 
-Giả sử đối thủ chiếm email khôi phục, dùng nó để gỡ MFA rồi đăng ký một khóa bảo mật mới. Sau đó đối thủ có thể tạo những lần đăng nhập có chữ ký mật mã hoàn toàn hợp lệ.
+Suppose an adversary compromises a recovery email, uses it to remove MFA, and registers a new security key. Afterward, the adversary can produce logins with completely valid cryptographic signatures.
 
-Vấn đề không nằm ở thuật toán của khóa mới, mà ở việc recovery đã cho phép người sai ràng buộc khóa của họ với tài khoản nạn nhân. Do đó, kiểm tra đăng nhập mạnh sau recovery là cần thiết nhưng không sửa được một quyết định khôi phục danh tính sai từ đầu.
+The problem lies not in the new key's algorithm, but in recovery allowing the wrong person to bind their key to the victim's account. Therefore, enforcing strong login after recovery is necessary yet cannot fix an identity-recovery decision that was wrong from the start.
 
-### 3.2. Gán nhãn mạnh hơn bằng chứng thật
+### 3.2. Labeling stronger than actual evidence
 
-Một hệ thống đánh dấu `mfa=true` chỉ vì help desk đã đóng ticket, hoặc giữ nguyên `acr` của phiên trước khi mất thiết bị, có thể làm ứng dụng phía sau tin sai mức bảo đảm.
+A system setting `mfa=true` merely because a help desk closed a ticket, or keeping the `acr` of a session from before device loss, can mislead downstream applications about assurance level.
 
-Không được biến sự kiện “đã được phép đăng ký lại” thành sự kiện “đã xác thực bằng authenticator mới”. Hai sự kiện cần được ghi nhận và đánh giá riêng.
+Do not turn "permitted to re-enroll" into "authenticated with the new authenticator." Both events must be recorded and evaluated separately.
 
-### 3.3. Ngoại lệ tạm thời trở thành đường truy cập lâu dài
+### 3.3. Temporary exceptions becoming persistent access
 
-Ví dụ, một nhân viên được bỏ MFA trong 24 giờ để khôi phục, nhưng refresh token cấp trong khoảng đó sống thêm nhiều tuần. Dù cờ bỏ MFA hết hạn, quyền truy cập yếu hơn vẫn tồn tại qua token đã phát hành.
+For instance, an employee receives a 24-hour MFA exemption to recover, yet refresh tokens issued during that window live for weeks. Even after the MFA-bypass flag expires, weaker access persists via issued tokens.
 
-Giới hạn thời gian ở màn hình quản trị không đủ nếu session, token hoặc cache không thực thi cùng giới hạn.
+Time limits on an admin screen are inadequate if sessions, tokens, or caches fail to enforce the same boundary.
 
-### 3.4. Kênh và người phê duyệt không độc lập như tưởng tượng
+### 3.4. Channels and approvers less independent than assumed
 
-Email, SMS, trình quản lý mật khẩu và TOTP có thể cùng nằm trong một điện thoại. Hai người phê duyệt cũng có thể cùng dựa vào một email giả mạo. Nhiều bước không tự tạo nhiều bằng chứng độc lập.
+Email, SMS, password managers, and TOTP may all live on one phone. Two approvers might also rely on the same spoofed email. Multiple steps do not automatically produce multiple independent pieces of evidence.
 
-Một câu hỏi hữu ích là: đối thủ phải chiếm thêm quyền kiểm soát nào để vượt từng bước? Nếu mọi bước đều dựa vào một nguồn đã bị chiếm, cần đánh giá lại khả năng bảo vệ của cả chuỗi.
+A helpful question is: what additional control must an adversary compromise to pass each step? If every step relies on one already compromised source, re-evaluate protection across the entire chain.
 
-## 4. Các bất biến cần giữ trong toàn bộ chuỗi phục hồi
+## 4. Invariants to preserve across the entire recovery chain
 
-Một thiết kế có thể sử dụng các bất biến sau làm cơ sở đánh giá:
+A design can use the following invariants as an evaluation baseline:
 
-1. Mọi bằng chứng và quyết định recovery gắn với đúng tenant, tài khoản và mục đích.
-2. Quyền thay credential chỉ được cấp sau khi thỏa phương án recovery được phê duyệt cho tài khoản đó.
-3. Quyền recovery có phạm vi và thời hạn, không tự là quyền truy cập nghiệp vụ.
-4. Authenticator mới được chứng minh và ràng buộc theo yêu cầu của profile sử dụng.
-5. Phiên mới phản ánh đúng phương thức, thời gian và điều kiện xác thực đã thực hiện.
-6. API nhạy cảm vẫn kiểm tra quyền, ngữ cảnh xác thực, độ mới và trạng thái thu hồi.
-7. Trạng thái credential/phiên cũ được xử lý phù hợp, các sự kiện quan trọng được kiểm toán và thông báo.
+1. All recovery evidence and decisions bind to the exact tenant, account, and purpose.
+2. Authority to alter credentials is granted only after satisfying an approved recovery option for that account.
+3. Recovery authority is scoped and time-limited, never automatically granting business access.
+4. New authenticators are proven and bound per target profile requirements.
+5. New sessions accurately reflect the method, timestamp, and authentication conditions executed.
+6. Sensitive APIs still enforce permissions, authentication context, freshness, and revocation state.
+7. Old credential/session states are handled properly; significant events are audited and notified.
 
-Các bất biến bổ sung cho nhau. Chỉ có token recovery dùng một lần vẫn không đủ nếu token được gửi đến địa chỉ do đối thủ tự chọn. Chỉ có khóa mới mạnh vẫn không đủ nếu không kiểm tra quyền đăng ký nó.
+These invariants reinforce one another. Single-use recovery tokens are still insufficient if sent to an adversary-chosen address. A strong new key is still insufficient without checking authority to register it.
 
-## 5. Thiết kế phương án bằng chứng phục hồi
+## 5. Designing recovery evidence options
 
-### 5.1. Chọn theo bối cảnh tài khoản
+### 5.1. Choose based on account context
 
-Cần biết tài khoản đã có authenticator nào, có dữ liệu identity proofing đáng tin cậy hay không, yêu cầu của tài nguyên là gì và người dùng còn kiểm soát phương thức nào. Không áp một link email chung cho mọi tài khoản từ người học đến quản trị viên hệ thống.
+Know which authenticators the account has, whether reliable identity proofing data exists, what resource requirements apply, and which methods the user still controls. Do not apply a single generic email link to every account from students to system administrators.
 
-NIST SP 800-63B-4 mô tả các phương án recovery theo bối cảnh. Với tài khoản có mức xác thực tối đa AAL2, các lựa chọn bao gồm hai recovery code từ các phương thức khác nhau, một recovery code kết hợp authenticator một yếu tố đã ràng buộc, hoặc xác minh lại danh tính khi đã có identity proofing phù hợp. Xem [NIST — Recovery Requirements by IAL/AAL](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST SP 800-63B-4 describes context-dependent recovery options. For accounts with maximum AAL2 authentication, choices include two recovery codes from different methods, one recovery code combined with a bound single-factor authenticator, or repeating identity verification when appropriate proofing exists. See [NIST — Recovery Requirements by IAL/AAL](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Đây là yêu cầu theo phạm vi của tiêu chuẩn, không phải cách diễn đạt “bất kỳ hai OTP nào cũng đủ”. Các phương thức, cách cấp, giới hạn thử và điều kiện liên quan phải được đáp ứng đầy đủ trong triển khai.
+This is a standard-scoped requirement, not a statement that "any two OTPs suffice." Methods, issuance, attempt limits, and related conditions must all be met in implementation.
 
-### 5.2. Tách thay authenticator khi còn xác thực được khỏi account recovery
+### 5.2. Separate replacing authenticators while still able to authenticate from account recovery
 
-Người còn authenticator dự phòng đủ mạnh có thể xác thực theo chính sách rồi thêm thiết bị mới. Đó là tình huống khác với người đã mất toàn bộ khả năng xác thực cần thiết.
+Someone holding a sufficiently strong backup authenticator can authenticate per policy and add a new device. That differs from someone who has lost all required authentication capability.
 
-Nếu chỉ còn một phiên cũ, cần kiểm tra nó có đủ điều kiện để cho phép ràng buộc credential mới hay cần tái xác thực. Sự tồn tại của cookie không tự chứng minh chủ thể hiện tại còn kiểm soát authenticator.
+If only an old session remains, verify whether it satisfies conditions to bind a new credential or requires re-authentication. A cookie's existence does not prove the current actor still controls an authenticator.
 
-### 5.3. Không tự nâng giá trị của bằng chứng yếu
+### 5.3. Do not inflate the value of weak evidence
 
-| Bằng chứng hoặc tín hiệu | Điều không được suy ra tự động |
+| Evidence or signal | What must not be automatically inferred |
 | --- | --- |
-| Nhập đúng email/username | Người yêu cầu là chủ tài khoản |
-| Nhấp một link email | Mọi yêu cầu recovery và MFA đã được thỏa mãn |
-| Trả lời thông tin công khai | Danh tính đã được xác minh mạnh |
-| IP hoặc thiết bị quen thuộc | Authenticator vẫn thuộc quyền kiểm soát của người dùng |
-| Quản lý đồng ý qua chat | Có thể bỏ qua mọi bằng chứng kỹ thuật |
-| Chờ hết thời gian trì hoãn | Bằng chứng xác thực đã tự trở nên mạnh hơn |
+| Entering correct email/username | Requester is the account owner |
+| Clicking an email link | All recovery and MFA requirements are satisfied |
+| Answering public info | Identity has been strongly verified |
+| Familiar IP or device | Authenticator remains under user control |
+| Manager approval over chat | Technical evidence can be skipped entirely |
+| Waiting out a delay period | Authentication evidence automatically grew stronger |
 
-IP, thiết bị, phê duyệt và thời gian chờ có thể là kiểm soát bổ sung hữu ích. Chúng không tự thay thế những bằng chứng bắt buộc đã được chọn trong chính sách.
+IP, devices, approvals, and waiting periods can be useful supplementary controls. They do not replace mandatory evidence selected by policy.
 
-### 5.4. Đường fallback cũng thuộc cùng bài toán
+### 5.4. Fallbacks belong to the same problem
 
-Một luồng chính có kiểm tra chặt chẽ vẫn bị phá nếu nút “Tôi không còn truy cập email” dẫn đến việc gỡ MFA chỉ bằng vài câu hỏi hồ sơ. Liệt kê toàn bộ fallback, kể cả help desk, công cụ quản trị, API nội bộ và truy cập khẩn cấp.
+A strictly verified primary flow still fails if a "I no longer have email access" button removes MFA after a few profile questions. Inventory every fallback, including help desk, admin tools, internal APIs, and emergency access.
 
-Nếu không còn phương án bằng chứng được chấp nhận, không tự bịa một phương án yếu hơn tại thời điểm xử lý. Hệ thống cần hướng dẫn người dùng theo các đường hỗ trợ chính thức và thừa nhận giới hạn phục hồi của thiết kế đã có.
+When no accepted evidence path remains, do not invent a weaker path on the spot. Guide users through official support paths and acknowledge the recovery boundaries of the existing design.
 
-## 6. Bốn cổng kiểm soát từ recovery đến truy cập nghiệp vụ
+## 6. Four control gates from recovery to business access
 
 ```mermaid
 flowchart LR
-    A[Bằng chứng phục hồi] --> B[Cổng 1: phê duyệt quyền recovery]
-    B --> C[Quyền tạm có phạm vi hẹp]
-    C --> D[Cổng 2: ràng buộc authenticator mới]
-    D --> E[Credential mới hợp lệ]
-    E --> F[Cổng 3: xác thực mới theo profile]
-    F --> G[Phiên có ngữ cảnh xác thực thực tế]
-    G --> H[Cổng 4: kiểm tra tại tài nguyên]
-    H --> I[Thao tác nghiệp vụ được phép]
+    A[Recovery evidence] --> B[Gate 1: approve recovery authority]
+    B --> C[Narrow-scoped temporary grant]
+    C --> D[Gate 2: bind new authenticator]
+    D --> E[Valid new credential]
+    E --> F[Gate 3: fresh authentication per profile]
+    F --> G[Session with actual auth context]
+    G --> H[Gate 4: check at resource]
+    H --> I[Permitted business action]
 ```
 
-### Cổng 1: Quyền phục hồi
+### Gate 1: Recovery authority
 
-Kiểm tra nguồn bằng chứng, hạn dùng, tính dùng một lần, account và tenant. Nếu cần kết hợp nhiều bằng chứng, chúng phải thuộc cùng giao dịch và thỏa yêu cầu kết hợp; không ghép kết quả của hai người hoặc hai tài khoản khác nhau.
+Verify evidence source, expiration, single use, account, and tenant. If multiple pieces of evidence must combine, they must belong to the same transaction and satisfy combination rules; never stitch together results from two different people or accounts.
 
-Kết quả là quyền thực hiện một tập thao tác recovery được xác định, không phải một phiên đăng nhập có đầy đủ quyền.
+The outcome is authority to execute defined recovery operations, not a login session with full permissions.
 
-### Cổng 2: Ràng buộc authenticator
+### Gate 2: Binding the authenticator
 
-Xác minh credential mới theo cơ chế tương ứng. Ví dụ, một WebAuthn registration cần được kiểm tra đầy đủ theo thư viện và chính sách; một cấu hình TOTP mới cần chứng minh thiết lập và bảo vệ seed.
+Verify the new credential per its mechanism. For example, a WebAuthn registration requires full checks per library and policy; a new TOTP configuration must prove setup and protect the seed.
 
-Authenticator được chọn phải phù hợp profile tương lai. Nếu tài nguyên yêu cầu chống phishing, việc gắn một yếu tố chỉ tạo OTP không thể tự đáp ứng thuộc tính đó.
+The chosen authenticator must match the target profile. If resources demand phishing resistance, attaching an OTP-only factor cannot fulfill that property.
 
-### Cổng 3: Sự kiện xác thực mới
+### Gate 3: Fresh authentication event
 
-Sau khi hoàn tất phục hồi và ràng buộc, thực hiện xác thực theo yêu cầu để tạo phiên mới. Không chỉ sao chép trạng thái “MFA đã đạt” của phiên hoặc tài khoản trước sự cố.
+After finishing recovery and binding, execute required authentication to create a new session. Never copy an "MFA satisfied" status from a pre-incident session or account state.
 
-Nếu đăng ký và xác thực được tích hợp trong một ceremony được hỗ trợ, hệ thống vẫn phải chứng minh đã thỏa từng yêu cầu tương ứng. Không mặc định mọi registration thành công đều có thể dùng như login thành công.
+If registration and authentication are combined in a supported ceremony, the system must still prove each corresponding requirement was met. Never assume every successful registration doubles as a successful login.
 
-### Cổng 4: Quyết định tại tài nguyên
+### Gate 4: Decision at the resource
 
-API kiểm tra subject, tenant, quyền RBAC/ABAC, đối tượng truy cập, ngữ cảnh xác thực, độ mới và trạng thái cần thiết. Không tin rằng “IdP vừa cấp một token” đồng nghĩa mọi profile nghiệp vụ đã đạt.
+APIs check subject, tenant, RBAC/ABAC permissions, target resource, authentication context, freshness, and required state. Never trust that "IdP just issued a token" means every business profile is satisfied.
 
-Tài nguyên có thể yêu cầu step-up nếu phiên chưa đủ mạnh hoặc quá cũ. Việc quay về từ trang recovery không phải ngoại lệ mặc định cho điều kiện này.
+Resources can require step-up if the session is too weak or too old. Returning from a recovery page is no default exemption from this rule.
 
-## 7. Quyền recovery không được trở thành access token đa năng
+## 7. Recovery grants must never become all-purpose access tokens
 
-### 7.1. Trạng thái nằm trên máy chủ
+### 7.1. State lives on the server
 
-Một bản ghi quyền tạm có thể giữ:
+A temporary grant record may hold:
 
 ```json
 {
@@ -169,81 +169,81 @@ Một bản ghi quyền tạm có thể giữ:
 }
 ```
 
-Các giá trị này được máy chủ tạo và kiểm tra từ bằng chứng đã xác minh. Một client gửi cùng JSON không được coi là đã có quyền. ID bản ghi không tự là bearer secret và cũng không thay thế kiểm tra truy cập đối tượng.
+These values are created and checked by the server from verified evidence. A client submitting the same JSON is not treated as authorized. Record IDs are not bearer secrets and do not replace object access checks.
 
-Nếu dùng một token hoặc cookie để tiếp tục recovery, nó chỉ được nhận ở các endpoint đúng mục đích. API nghiệp vụ phải từ chối token recovery ngay cả khi token có chữ ký hợp lệ. Ranh giới này cần được thực thi ở backend, không chỉ bằng việc ẩn menu trên giao diện.
+If a token or cookie is used to continue recovery, it must be accepted only at purpose-matched endpoints. Business APIs must reject recovery tokens even if validly signed. Enforce this boundary in the backend, not merely by hiding UI menus.
 
-### 7.2. Không cho thay mục tiêu trong quá trình phục hồi
+### 7.2. Disallow shifting targets mid-recovery
 
-Grant phê duyệt cho tài khoản A không được dùng để thêm factor cho B. Một request không được tự sửa tenant, đổi địa chỉ nhận bằng chứng, tăng thời hạn hoặc đổi `targetProfile` sang profile yếu hơn.
+A grant approved for account A must not be used to add a factor for B. Requests must not alter tenant, change evidence-receiving addresses, extend expiration, or downgrade `targetProfile` to a weaker profile.
 
-Khi account, credential hoặc cấu hình recovery thay đổi nhạy cảm, kiểm tra lại phiên bản và hiệu lực của grant. Nếu chính sách đã đổi hoặc tài khoản vừa được cấp đặc quyền mới, không tự áp dụng quyết định cũ mà bỏ qua yêu cầu hiện hành.
+When sensitive changes affect account, credentials, or recovery settings, re-check grant version and validity. If policy changed or the account just gained new privileges, do not apply stale decisions while ignoring active requirements.
 
-Snapshot policy giúp điều tra quyết định, nhưng không phải lý do bỏ qua một thay đổi an ninh bắt buộc có hiệu lực. Hệ thống cần quy tắc rõ về việc tiếp tục, đánh giá lại hoặc hủy các recovery đang mở khi policy thay đổi.
+Policy snapshots aid decision investigation, not waiving mandatory active security changes. Systems need clear rules on continuing, re-evaluating, or cancelling open recoveries when policy changes.
 
-### 7.3. Tiêu thụ nguyên tử
+### 7.3. Atomic consumption
 
-Các kiểm tra cuối cùng và cập nhật nhạy cảm cần một ranh giới giao dịch phù hợp:
+Final checks and sensitive updates need an appropriate transactional boundary:
 
 ```text
 BEGIN
-    Đọc và khóa trạng thái tài khoản và recovery grant theo thứ tự thống nhất.
-    Kiểm tra quyền caller đối với grant, account và tenant.
-    Kiểm tra trạng thái, thời hạn hiện tại và bằng chứng còn hiệu lực.
-    Kiểm tra phiên bản bảo mật và yêu cầu policy hiện hành.
-    Kiểm tra pending credential thuộc đúng giao dịch và đã được xác minh.
-    Kích hoạt credential mới đáp ứng profile đã phê duyệt.
-    Thu hồi credential cũ hoặc thực thi quyết định xử lý liên quan.
-    Cập nhật phiên bản bảo mật và trạng thái thu hồi phiên theo chính sách.
-    Tiêu thụ grant và ghi sự kiện hoàn tất vào outbox.
+    Read and lock account state and recovery grant in a consistent order.
+    Verify caller authority for grant, account, and tenant.
+    Verify status, current expiration, and ongoing evidence validity.
+    Verify security version and active policy requirements.
+    Verify pending credential belongs to the exact transaction and is verified.
+    Activate new credential matching approved profile.
+    Revoke old credentials or enforce related handling decisions.
+    Update security version and session revocation state per policy.
+    Consume grant and write completion event to outbox.
 COMMIT
 ```
 
-Nếu request thứ nhất đã tiêu thụ grant, request thứ hai không được dùng lại để thêm một authenticator khác. Nếu giao dịch rollback, không được trả thành công hoặc để credential mới hoạt động độc lập với trạng thái grant.
+If the first request consumed the grant, a second request must not reuse it to add another authenticator. If the transaction rolls back, never return success or leave the new credential active independently of grant state.
 
-Các tác vụ ngoài database như gửi thông báo hoặc lan truyền sự kiện thu hồi cần xử lý riêng, có retry và kiểm soát lặp. Việc gửi mail lỗi không được làm một grant đã dùng trở thành dùng lại được.
+Off-database tasks such as sending notifications or propagating revocation events must run separately with retries and deduplication. A mail delivery failure must not make an already used grant reusable.
 
-## 8. Giữ ngữ cảnh xác thực trung thực khi dùng SSO/OIDC
+## 8. Keeping authentication context truthful in SSO/OIDC
 
-### 8.1. Claim mô tả kết quả, không tạo ra kết quả
+### 8.1. Claims describe outcomes; they do not manufacture them
 
-OpenID Connect có các claim và tham số phục vụ biểu diễn ngữ cảnh xác thực:
+OpenID Connect provides claims and parameters to represent authentication context:
 
-| Thành phần | Ý nghĩa cần hiểu |
+| Component | Meaning to understand |
 | --- | --- |
-| `acr` | Tham chiếu lớp ngữ cảnh xác thực đã được đáp ứng |
-| `amr` | Các phương thức xác thực được báo cáo |
-| `auth_time` | Thời điểm người dùng thực hiện xác thực |
-| `iat` | Thời điểm token được phát hành, khác với thời điểm xác thực |
-| `max_age` | Yêu cầu giới hạn tuổi của sự kiện xác thực |
-| `acr_values` | Các lớp ngữ cảnh được yêu cầu theo thứ tự ưu tiên |
+| `acr` | Reference to the satisfied authentication context class |
+| `amr` | Reported authentication methods |
+| `auth_time` | Timestamp when the user authenticated |
+| `iat` | Timestamp when the token was issued, distinct from authentication time |
+| `max_age` | Requested age limit for the authentication event |
+| `acr_values` | Requested context classes in preference order |
 
-Ý nghĩa các claim nằm trong [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#IDToken). Các giá trị `acr` cần có thỏa thuận ngữ nghĩa giữa bên phát và bên nhận; không so sánh chúng như một thang số hoặc coi mọi giá trị có chữ “mfa” là tương đương.
+Claim definitions reside in [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#IDToken). `acr` values require semantic agreement between issuer and receiver; never compare them as a numeric scale or treat every string containing "mfa" as equivalent.
 
-`acr_values` là yêu cầu ưu tiên, không tự là bằng chứng rằng ngữ cảnh mong muốn đã đạt. Relying party cần kiểm tra kết quả thực tế theo cơ chế hỗ trợ. Một token mới được refresh cũng không tự làm `auth_time` trở thành thời điểm hiện tại.
+`acr_values` is a preference request, not proof that the desired context was achieved. Relying parties must inspect actual outcomes per supported mechanisms. A newly refreshed token also does not turn `auth_time` into the current timestamp.
 
-Ví dụ sai:
+Incorrect example:
 
 ```text
-Help desk phê duyệt recovery
-→ đặt session.mfa = true
-→ phát token với profile chống phishing
-→ API cho phép thay đổi đặc quyền
+Help desk approves recovery
+→ sets session.mfa = true
+→ issues token with phishing-resistant profile
+→ API permits privilege changes
 ```
 
-Trong chuỗi này chưa có sự kiện xác thực chứng minh profile được phát. Chữ ký hợp lệ chỉ chứng minh bên phát đã ký dữ liệu, không khiến nội dung claim sai trở thành đúng.
+In this sequence, no authentication event proved the issued profile. A valid signature proves only that the issuer signed the data, not that false claim contents became true.
 
-### 8.2. Relying party và resource server có vai trò riêng
+### 8.2. Relying parties and resource servers have distinct roles
 
-Relying party xác minh ID Token theo OIDC rồi tạo hoặc cập nhật phiên ứng dụng theo chính sách. ID Token không được dùng thay access token để gọi API chỉ vì nó có các claim hấp dẫn.
+The relying party verifies the ID Token per OIDC and creates or updates the application session under policy. ID Tokens must not be used in place of access tokens to call APIs merely because they contain attractive claims.
 
-Resource server xác minh access token theo profile được hỗ trợ. Nếu token opaque hoặc không chứa ngữ cảnh cần thiết, cần cơ chế lấy trạng thái hoặc hợp đồng khác đã được thiết kế; không tự suy `acr` từ role hay từ email của subject.
+Resource servers verify access tokens per supported profile. If tokens are opaque or lack needed context, use a designed state-lookup mechanism or contract; never infer `acr` from the subject's role or email.
 
-Một phiên ứng dụng cũ cũng có thể giữ ngữ cảnh trước sự cố. Cần xác định khi nào phiên phải bị thu hồi hoặc yêu cầu xác thực lại sau recovery, thay vì tiếp tục dùng dữ liệu cache không còn phù hợp.
+An old application session may also hold pre-incident context. Define when sessions must be revoked or require re-authentication post-recovery instead of continuing to use stale cached data.
 
-### 8.3. Step-up khi bằng chứng hoặc độ mới chưa đủ
+### 8.3. Step-up when evidence or freshness is insufficient
 
-Resource server có thể yêu cầu xác thực mạnh hơn hoặc mới hơn theo giao thức được triển khai. RFC 9470 mô tả challenge OAuth dùng `insufficient_user_authentication`, cùng `acr_values` và/hoặc `max_age`. Ví dụ minh họa:
+Resource servers can require stronger or fresher authentication per deployed protocol. RFC 9470 describes an OAuth challenge using `insufficient_user_authentication`, with `acr_values` and/or `max_age`. Illustrative example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -252,13 +252,13 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication",
   max_age="300"
 ```
 
-URI `urn:example:authn:phishing-resistant` và mốc 300 giây là dữ liệu ví dụ trong hợp đồng của hệ thống. Không phải mọi authorization server đều hiểu cùng URI này. Xem [RFC 9470 — OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html).
+The URI `urn:example:authn:phishing-resistant` and 300-second mark are example values in a system contract. Not every authorization server understands this same URI. See [RFC 9470 — OAuth 2.0 Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html).
 
-Client quay lại luồng xác thực phù hợp; resource server vẫn kiểm tra token mới theo yêu cầu. Không được xử lý challenge bằng cách chỉ đổi một trường ở frontend hoặc phát lại token mang nhãn mạnh hơn.
+The client returns to the appropriate authentication flow; the resource server still checks the new token against requirements. Never handle challenges by flipping a frontend field or replaying tokens carrying stronger labels.
 
-## 9. Chính sách truy cập phải giữ yêu cầu của tài nguyên
+## 9. Access policy must preserve resource requirements
 
-Một policy nội bộ minh họa cho thao tác quản trị có thể yêu cầu:
+An illustrative internal policy for an administrative operation may require:
 
 ```yaml
 action: change-privileged-role
@@ -271,51 +271,51 @@ allowRecoveryOnlyContext: false
 requireCurrentSecurityVersion: true
 ```
 
-Đây là schema mô tả riêng của ví dụ, không phải cấu hình chuẩn có thể nạp trực tiếp vào một framework. Các thuộc tính phải được suy ra từ kết quả xác minh đáng tin cậy, không từ dữ liệu client tự khai.
+This is an example descriptive schema, not standard configuration loadable directly into a framework. Properties must be derived from trustworthy verification outcomes, never from client-declared inputs.
 
-Một trình tự đánh giá có thể là:
+An evaluation sequence may be:
 
 ```text
-1. Xác minh credential/token dùng để truy cập API và đúng đối tượng nhận.
-2. Kiểm tra subject, tenant và trạng thái bảo mật hiện hành.
-3. Từ chối nếu ngữ cảnh chỉ dành cho recovery.
-4. Kiểm tra quyền thao tác và tài nguyên theo RBAC/ABAC.
-5. Kiểm tra các thuộc tính xác thực cần thiết.
-6. Kiểm tra tuổi của sự kiện xác thực, không chỉ tuổi token.
-7. Nếu cần, yêu cầu step-up; chỉ cho phép sau khi có kết quả đạt yêu cầu.
+1. Verify API credential/token and exact audience.
+2. Check subject, tenant, and current security state.
+3. Deny if context is recovery-only.
+4. Check action and resource permissions via RBAC/ABAC.
+5. Check required authentication properties.
+6. Check age of authentication event, not merely token age.
+7. If needed, require step-up; allow only after compliant outcome.
 ```
 
-Recovery không tự thay đổi `requiredPermission` hoặc bỏ yêu cầu chống phishing. Nếu tổ chức chủ động cho phép một chế độ sử dụng hạn chế trong lúc phục hồi, phạm vi đó cần được thiết kế riêng và thực thi trên các API tương ứng.
+Recovery does not alter `requiredPermission` or drop phishing-resistance requirements. If an organization intentionally permits a restricted mode during recovery, that scope must be explicitly designed and enforced on corresponding APIs.
 
-Một hạn chế như “chưa được đổi email khôi phục trong thời gian xem xét” có thể là kiểm soát bổ sung. Hết thời gian chờ không tự tạo một sự kiện MFA mới hoặc làm quyền tạm trở thành quyền quản trị.
+A restriction such as "recovery email not changed within review period" can be a supplementary control. Waiting out a timeout does not create a new MFA event or elevate a temporary grant into administrative authority.
 
-Nếu dữ liệu xác minh hoặc hệ thống trạng thái đang không sẵn sàng, không tự giả định các điều kiện bảo đảm đã đạt. Có thể trả trạng thái tạm thời không phục vụ thao tác nhạy cảm, đồng thời có đường vận hành chính thức để khắc phục sự cố.
+If verification data or state systems are unavailable, never assume assurance conditions were met. Return a temporary unavailable status for sensitive operations while maintaining official operational paths to resolve outages.
 
-## 10. Phiên cũ, credential cũ và các khoảng trống sau recovery
+## 10. Old sessions, old credentials, and post-recovery gaps
 
-### Credential cũ
+### Old credentials
 
-Một recovery có thể thay mật khẩu, thay TOTP hoặc thay một credential WebAuthn riêng. Phạm vi thu hồi cần đúng đối tượng bị ảnh hưởng. Không chỉ xóa tên thiết bị trên giao diện mà vẫn chấp nhận secret/credential record cũ.
+Recovery may replace passwords, TOTP, or specific WebAuthn credentials. Revocation scope must target the exact affected items. Never delete only a device name in the UI while leaving old secrets/credential records accepted.
 
-Với TOTP bị lộ seed, các bản sao của seed cũ vẫn sinh được mã. Với credential đồng bộ, thu hồi cùng một credential có thể ảnh hưởng mọi bản sao của nó. Thiết kế cần hiểu mô hình credential thay vì chỉ dựa vào nhãn thiết bị.
+With exposed TOTP seeds, copies of the old seed still produce codes. With synced credentials, revoking one credential may affect all of its copies. Design must understand the credential model rather than relying solely on device labels.
 
-### Phiên và token
+### Sessions and tokens
 
-Thu hồi authenticator không tự làm session cookie hoặc access token đã cấp mất hiệu lực. Xác định chính sách cho phiên hiện có, refresh token và token truy cập, cùng cơ chế thực thi và độ trễ lan truyền.
+Revoking an authenticator does not automatically invalidate issued session cookies or access tokens. Define policies for existing sessions, refresh tokens, and access tokens, alongside enforcement mechanisms and propagation latency.
 
-Nếu dùng security version/epoch, bên kiểm tra phiên phải thực sự đối chiếu. Nếu chỉ xác minh chữ ký JWT và bỏ qua trạng thái, việc tăng version trong database không thu hồi ngay token đã phát.
+If using security version/epoch, session checkers must actually compare it. Verifying only JWT signatures while ignoring state means incrementing a database version does not immediately revoke issued tokens.
 
-### Ngoại lệ hỗ trợ
+### Support exceptions
 
-Nếu có quyền khẩn cấp, quyền đó cần mục đích, người phê duyệt, thời hạn, phạm vi API và khả năng thu hồi rõ ràng. Không giữ một cờ `bypassMfa` không hết hạn hoặc cấp refresh token dài hạn ngoài các ràng buộc đã phê duyệt.
+If emergency authority exists, it needs explicit purpose, approver, expiration, API scope, and revocability. Never maintain an expiring-never `bypassMfa` flag or issue long-lived refresh tokens outside approved constraints.
 
-Đặc quyền của chủ tài khoản không phải lý do để giảm kiểm tra. Một tài khoản có quyền càng rộng thì việc gắn nhầm authenticator mới càng có hậu quả lớn.
+Account owner privileges are never a reason to weaken checks. The broader an account's permissions, the greater the impact of mis-binding a new authenticator.
 
-## 11. Kiểm toán, thông báo và trách nhiệm hỗ trợ
+## 11. Auditing, notifications, and support accountability
 
-Audit cần cho phép nối chuỗi: ai yêu cầu, bằng chứng nào được xác minh, policy nào được áp dụng, ai phê duyệt, credential nào được ràng buộc và phiên nào được cấp sau đó.
+Audits must enable tracing the chain: who requested, which evidence was verified, which policy applied, who approved, which credential was bound, and which sessions were issued afterward.
 
-Ví dụ sự kiện nội bộ:
+Example internal event:
 
 ```text
 event_type=RECOVERY_BINDING_AUTHORIZED
@@ -328,48 +328,48 @@ allowed_operation=ENROLL_REPLACEMENT_AUTHENTICATOR
 result=APPROVED
 ```
 
-Sự kiện này không khẳng định một lần đăng nhập chống phishing đã xảy ra. Khi có sự kiện xác thực mới, ghi nhận riêng phương thức, ngữ cảnh và thời điểm thực tế theo chính sách log.
+This event does not assert a phishing-resistant login occurred. When a fresh authentication event occurs, record its actual method, context, and timestamp per logging policy.
 
-Không đưa mật khẩu, seed, recovery code, private key hoặc bearer token vào audit. Các tài liệu dùng để xác minh danh tính cần lưu trữ và quyền truy cập phù hợp, không gắn tùy tiện vào log hoặc nhóm chat chung.
+Never put passwords, seeds, recovery codes, private keys, or bearer tokens into audits. Identity verification documents need dedicated storage and access controls, never dumped casually into logs or shared chat channels.
 
-Người có quyền tiếp nhận hỗ trợ không mặc nhiên được phê duyệt mọi recovery hay cấp role. Với tài khoản nhạy cảm, có thể tách người kiểm tra bằng chứng khỏi người phê duyệt cuối, theo quy trình đã chọn. Hai chữ ký phê duyệt vẫn cần dựa trên bằng chứng có chất lượng.
+Staff with support intake permissions do not implicitly get to approve all recoveries or grant roles. For sensitive accounts, evidence verifiers can be separated from final approvers per chosen workflow. Two approval signatures still require quality underlying evidence.
 
-Thông báo qua kênh đã được tin cậy giúp chủ tài khoản phát hiện thay đổi trái phép. Thông báo là kiểm soát phát hiện và phản ứng, không thay việc xác minh trước khi cấp quyền. Nếu email gửi thất bại, hệ thống cần theo dõi và xử lý thay vì âm thầm coi mọi bước đã hoàn hảo.
+Notifications via trusted channels help account owners detect unauthorized changes. Notification is a detective and reactive control, not a substitute for verifying before granting authority. If email delivery fails, track and handle it rather than silently assuming everything went fine.
 
-OWASP khuyến nghị xem thay yếu tố MFA là hành động rủi ro cao, tránh chỉ tin phiên đang mở và áp dụng kiểm tra/thông báo phù hợp. Xem [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+OWASP recommends treating MFA factor changes as high-risk actions, avoiding blind trust in open sessions, and applying appropriate checks/notifications. See [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-## 12. Ví dụ: phục hồi tài khoản có quyền duyệt nội dung
+## 12. Example: recovering an account with content-approval permissions
 
-Minh có quyền duyệt nội dung và đăng nhập bằng authenticator đáp ứng profile nội bộ chống phishing. Minh mất thiết bị chính, nhưng còn bằng chứng recovery đáp ứng phương án được phê duyệt cho tài khoản.
+Minh holds content-approval permissions and signs in using an authenticator meeting the internal phishing-resistant profile. Minh loses the primary device, yet still holds recovery evidence satisfying the approved plan for the account.
 
-Một luồng giữ đúng ranh giới có thể là:
+A boundary-preserving flow can be:
 
-1. Tiếp nhận yêu cầu và kiểm tra bằng chứng, tenant, subject, điều kiện tài khoản.
-2. Xử lý credential/phiên nghi bị ảnh hưởng theo quyết định sự cố.
-3. Cấp grant chỉ cho phép đăng ký authenticator thay thế phù hợp profile.
-4. Kiểm tra và kích hoạt credential mới, tiêu thụ grant, ghi audit/thông báo.
-5. Yêu cầu xác thực mới để tạo phiên có ngữ cảnh thực tế.
-6. Khi Minh duyệt nội dung, API kiểm tra role hiện hành và điều kiện xác thực/độ mới của thao tác.
+1. Intake request and verify evidence, tenant, subject, and account conditions.
+2. Handle suspected compromised credentials/sessions per incident decision.
+3. Issue a grant permitting only enrollment of a profile-compliant replacement authenticator.
+4. Verify and activate the new credential, consume the grant, write audit/notification.
+5. Require fresh authentication to establish a session with real context.
+6. When Minh approves content, the API checks current role and action authentication/freshness conditions.
 
-Nếu Minh chỉ đăng ký được TOTP trong khi thao tác yêu cầu chống phishing, hệ thống không tự sửa profile để cho qua. Có thể tiếp tục đường thiết lập phương thức phù hợp hoặc chỉ cho phép phạm vi hạn chế đã được thiết kế, tùy chính sách.
+If Minh can enroll only TOTP while the operation requires phishing resistance, the system does not alter the profile to let it pass. It can continue the compliant setup path or permit only a pre-designed restricted scope, per policy.
 
-Nếu quyền duyệt nội dung của Minh đã bị thu hồi trong lúc recovery, việc hoàn tất recovery không cấp lại quyền đó. Phục hồi credential và quản lý vòng đời quyền là các trách nhiệm liên quan nhưng khác nhau.
+If Minh's content-approval permission was revoked during recovery, completing recovery does not restore that permission. Credential recovery and authorization lifecycle are related yet distinct responsibilities.
 
-Nếu đối thủ có email của Minh nhưng thiếu bằng chứng recovery bắt buộc, họ không được phép đăng ký khóa của mình. Chặn tại cổng bằng chứng quan trọng không kém việc kiểm tra chữ ký của khóa mới.
+If an adversary has Minh's email yet lacks mandatory recovery evidence, they are not permitted to register their key. Blocking at the evidence gate is just as critical as verifying the new key's signature.
 
-## 13. Nhận diện các điểm assurance bị hạ ngầm
+## 13. Spotting silent assurance downgrades
 
-| Dấu hiệu | Vấn đề cần giải quyết |
+| Symptom | Issue to resolve |
 | --- | --- |
-| Reset mật khẩu tự xóa mọi MFA | Recovery trở thành đường bỏ qua yếu tố |
-| Email mới do requester nhập được dùng để xác minh | Chủ thể tự chọn kênh chứng minh quyền của mình |
-| Help desk đặt `mfa=true` sau khi đóng ticket | Claim/ngữ cảnh không dựa trên sự kiện xác thực |
-| TOTP mới được coi như phương thức chống phishing | Thuộc tính credential không khớp yêu cầu profile |
-| Grant recovery gọi được API quản trị | Quyền tạm vượt quá mục đích |
-| Token vừa refresh được coi là xác thực mới | Nhầm thời điểm phát token với thời điểm xác thực |
-| Client gửi `acr_values` là API luôn cho qua | Nhầm yêu cầu với kết quả đã được xác minh |
-| Cờ bypass hết hạn nhưng refresh token còn dùng | Ngoại lệ tồn tại ngoài thời hạn qua token |
-| Recovery hoàn tất phục hồi luôn role đã thu hồi | Trộn quyền quản lý credential với quyền nghiệp vụ |
-| Chỉ khóa chính được bảo vệ, fallback yếu hơn nhiều | Đối thủ chọn đường hỗ trợ dễ nhất |
+| Password reset deletes all MFA | Recovery becomes a factor bypass |
+| Requester-entered new email used for verification | Subject picks their own ownership-proof channel |
+| Help desk sets `mfa=true` after closing ticket | Claim/context is not backed by an authentication event |
+| New TOTP treated as phishing-resistant method | Credential properties mismatch profile requirements |
+| Recovery grant can call admin APIs | Temporary authority exceeds purpose |
+| Newly refreshed token treated as fresh auth | Confuses token issuance time with authentication time |
+| Client sending `acr_values` always passes API | Confuses request preference with verified outcome |
+| Bypass flag expired yet refresh token still works | Exception persists past expiration via token |
+| Completed recovery restores revoked roles | Mixes credential management with business permissions |
+| Only primary key protected; fallback much weaker | Adversary takes the easiest support path |
 
-Hãy phân tích một hệ thống có đăng nhập passkey, nhưng recovery bằng một link email rồi phát ngay access token với `acr` của phiên cũ. Xác định cổng kiểm soát đang thiếu, quyền tạm nên được giới hạn thế nào, khi nào cần sự kiện xác thực mới và API phải kiểm tra những gì trước khi cho thay đổi đặc quyền.
+Analyze a system with passkey login where recovery uses an email link and immediately issues an access token carrying the old session's `acr`. Identify the missing control gates, how temporary authority should be scoped, when a fresh authentication event is needed, and what the API must check before permitting privilege changes.

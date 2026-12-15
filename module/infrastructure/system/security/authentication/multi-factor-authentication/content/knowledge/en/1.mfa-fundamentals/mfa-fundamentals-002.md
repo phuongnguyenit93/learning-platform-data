@@ -1,235 +1,235 @@
-# Phân biệt định danh, xác thực và phân quyền
+# Distinguishing Identification, Authentication, and Authorization
 
-Khi truy cập một dịch vụ, ba câu hỏi thường bị gộp làm một:
+When accessing a service, three questions are often lumped into one:
 
-1. **Bạn tuyên bố mình là ai?**
-2. **Hệ thống có đủ bằng chứng để tin tuyên bố đó không?**
-3. **Nếu đã biết bạn là ai, bạn được phép làm gì?**
+1. **Who do you claim to be?**
+2. **Does the system have enough evidence to trust that claim?**
+3. **Once it knows who you are, what are you allowed to do?**
 
-Ba câu hỏi tương ứng với **định danh (identification)**, **xác thực (authentication)** và **phân quyền/ủy quyền (authorization)**. Chúng liên quan chặt chẽ nhưng không thay thế cho nhau. Một người có thể khai đúng tên tài khoản mà không chứng minh được mình sở hữu tài khoản; người khác có thể đăng nhập thành công nhưng không có quyền xem tài liệu mật; và việc bật xác thực đa yếu tố (MFA) cũng không tự động trao quyền quản trị.
+These three questions correspond to **identification**, **authentication**, and **authorization**. They are closely related yet do not substitute for one another. Someone can supply a valid account name without proving they own the account; someone else can sign in successfully yet lack permission to view confidential documents; and enabling Multi-Factor Authentication (MFA) does not automatically grant administrative privileges.
 
-Bài học thuộc chương **Nền tảng xác thực đa yếu tố**. Nội dung giải thích các nguyên lý bảo mật chung, áp dụng cho dịch vụ trực tuyến, tài khoản doanh nghiệp, ngân hàng, hệ thống lưu trữ tài liệu, ứng dụng di động, thiết bị và hệ thống thông tin nói chung; **không phụ thuộc một ngôn ngữ lập trình hoặc nền tảng công nghệ cụ thể**.
+This lesson belongs to the **Multi-Factor Authentication Fundamentals** chapter. It explains general security principles applicable to online services, enterprise accounts, banking, document storage systems, mobile apps, devices, and information systems in general; **independent of any specific programming language or technology platform**.
 
-Mục tiêu là hình thành một mô hình tư duy chính xác: từ việc nhận diện một chủ thể, kiểm chứng danh tính bằng các yếu tố phù hợp, đến quyết định quyền truy cập **đối với từng tài nguyên và hành động**.
+The goal is to build an accurate mental model: from recognizing a subject, verifying identity with appropriate factors, to making access decisions **for each resource and action**.
 
-## 1. Câu trả lời ngắn gọn: ba khái niệm, ba nhiệm vụ
+## 1. The Short Answer: Three Concepts, Three Responsibilities
 
-| Khái niệm | Câu hỏi chính | Dữ liệu hoặc hoạt động điển hình | Kết luận có thể rút ra |
+| Concept | Core Question | Typical Data or Activity | Conclusion That Can Be Drawn |
 | --- | --- | --- | --- |
-| **Định danh — identification** | “Chủ thể đang tự nhận mình là ai?” | Tên đăng nhập, mã khách hàng, số nhân viên, định danh tài khoản | Hệ thống có một **danh tính được khai báo** hoặc đã xác định để xử lý tiếp |
-| **Xác thực — authentication** | “Có bằng chứng hợp lệ rằng chủ thể kiểm soát danh tính này không?” | Mật khẩu, khóa bảo mật, passkey, mã OTP, sinh trắc học trong cơ chế được thiết kế đúng | Hệ thống có một **mức tin cậy nhất định** về danh tính đang đăng nhập |
-| **Phân quyền/ủy quyền — authorization** | “Chủ thể này được làm gì với tài nguyên này, trong điều kiện nào?” | Vai trò, quyền, chính sách, thuộc tính tài nguyên, mối quan hệ sở hữu | Quyết định **allow/deny** cho một hành động cụ thể |
+| **Identification** | "Who is the subject claiming to be?" | Username, customer ID, employee number, account identifier | The system has a **claimed or resolved identity** for further processing |
+| **Authentication** | "Is there valid evidence that the subject controls this identity?" | Password, security key, passkey, OTP code, biometrics in a properly designed mechanism | The system has a **certain level of confidence** in the signing-in identity |
+| **Authorization** | "What is this subject allowed to do with this resource, under what conditions?" | Roles, permissions, policies, resource attributes, ownership relationships | An **allow/deny** decision for a specific action |
 
-Ví dụ tại một thư viện trực tuyến:
+Example at an online library:
 
-- Người dùng nhập mã độc giả `reader-42`: họ đã **cung cấp thông tin định danh**.
-- Người dùng chứng minh quyền kiểm soát tài khoản bằng một cơ chế đăng nhập hợp lệ: hệ thống đã **xác thực**.
-- Người dùng yêu cầu tải tài liệu chỉ cấp cho nhân viên. Hệ thống kiểm tra chính sách và từ chối: đây là **phân quyền**. Việc đăng nhập thành công không làm thay đổi quyết định đó.
+- The user enters reader ID `reader-42`: they have **provided identification information**.
+- The user proves control of the account via a valid sign-in mechanism: the system has **authenticated** them.
+- The user requests to download a staff-only document. The system checks policy and denies it: this is **authorization**. A successful sign-in does not alter that decision.
 
-Cần phân biệt **tên đăng nhập là một định danh**, còn **mật khẩu/khóa là một bằng chứng xác thực**. Mã người dùng không trở thành bí mật chỉ vì nó là chuỗi số dài, và người biết mã người dùng không đương nhiên là chủ tài khoản.
+One must distinguish that **a username is an identifier**, whereas **a password/key is authentication evidence**. A user ID does not become a secret merely because it is a long numeric string, and knowing a user ID does not automatically make someone the account owner.
 
-## 2. Một ví dụ xuyên suốt: tài khoản ở tổ chức
+## 2. An End-to-End Example: An Organizational Account
 
-Giả sử một tổ chức có nhân viên Lan, tài khoản `lan.n`, tài liệu `budget-2027.pdf` và ứng dụng quản lý tài liệu. Lan muốn đọc tệp trong thư mục của phòng tài chính.
+Suppose an organization has employee Lan, account `lan.n`, document `budget-2027.pdf`, and a document management application. Lan wants to read the file inside the finance department folder.
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu truy cập"] --> B["Định danh: tài khoản lan.n"]
-    B --> C["Xác thực: chứng minh quyền kiểm soát tài khoản"]
-    C --> D{"Bằng chứng hợp lệ?"}
-    D -- "Không" --> X["Từ chối phiên đăng nhập"]
-    D -- "Có" --> E["Thiết lập phiên với mức đảm bảo xác thực"]
-    E --> F["Yêu cầu: đọc budget-2027.pdf"]
-    F --> G["Phân quyền: chủ thể, hành động, tài nguyên, điều kiện"]
-    G --> H{"Chính sách cho phép?"}
-    H -- "Không" --> Y["Từ chối thao tác đọc"]
-    H -- "Có" --> I["Cấp quyền truy cập đúng phạm vi"]
-    I --> J["Ghi sự kiện audit theo chính sách"]
+    A["User requests access"] --> B["Identification: account lan.n"]
+    B --> C["Authentication: prove control of the account"]
+    C --> D{"Valid evidence?"}
+    D -- "No" --> X["Deny sign-in session"]
+    D -- "Yes" --> E["Establish session with authentication assurance level"]
+    E --> F["Request: read budget-2027.pdf"]
+    F --> G["Authorization: subject, action, resource, conditions"]
+    G --> H{"Policy allows?"}
+    H -- "No" --> Y["Deny read operation"]
+    H -- "Yes" --> I["Grant properly scoped access"]
+    I --> J["Record audit event per policy"]
 ```
 
-Quy trình thông dụng bắt đầu bằng việc nêu danh tính, sau đó kiểm chứng, rồi đánh giá quyền. Tuy nhiên **đây là mô hình khái niệm, không phải một thứ tự bất biến cho mọi hệ thống**: passkey có thể hỗ trợ đăng nhập không cần gõ tên tài khoản; tài nguyên công khai có thể cho người dùng ẩn danh truy cập; và chính sách phân quyền có thể được đánh giá lại giữa một phiên hoạt động.
+A common workflow begins by stating an identity, then verifying it, then evaluating permissions. However, **this is a conceptual model, not an immutable order for every system**: passkeys can support sign-in without typing a username; public resources may allow anonymous access; and authorization policies can be re-evaluated mid-session.
 
-### Ba kết quả có thể khác nhau
+### Three Possible Different Outcomes
 
-| Tình huống | Định danh | Xác thực | Phân quyền đọc tài liệu |
+| Situation | Identification | Authentication | Read Document Authorization |
 | --- | --- | --- | --- |
-| Lan cung cấp đúng tên, nhập sai mật khẩu | Có | Không thành công | Không được cấp truy cập như Lan |
-| Lan đăng nhập thành công nhưng không thuộc phòng tài chính | Có | Thành công | Bị từ chối nếu chính sách chỉ cho phòng tài chính |
-| Lan đăng nhập thành công, đủ quyền và điều kiện truy cập | Có | Thành công | Được phép đọc |
-| Người khác biết tên tài khoản của Lan | Có thông tin để khai danh tính | Chưa chứng minh được quyền kiểm soát | Không được lấy quyền của Lan |
-| Lan đã đăng nhập nhưng quyền đọc vừa bị thu hồi | Có | Có thể vẫn còn phiên đăng nhập | Yêu cầu mới phải được kiểm tra lại theo chính sách cập nhật |
+| Lan enters the right username, wrong password | Yes | Unsuccessful | Not granted access as Lan |
+| Lan signs in successfully but does not belong to finance | Yes | Successful | Denied if policy restricts to finance department |
+| Lan signs in successfully, has required permissions and access conditions | Yes | Successful | Allowed to read |
+| Someone else knows Lan's username | Has information to claim the identity | Has not proved control | Not granted Lan's permissions |
+| Lan is already signed in, but read permission was just revoked | Yes | May still hold a login session | New requests must be re-evaluated against updated policy |
 
-Điểm cuối cùng rất quan trọng: **xác thực có thể còn hiệu lực trong khi quyền truy cập đã thay đổi**. Nếu hệ thống chỉ kiểm tra quyền khi đăng nhập rồi tin kết quả đó mãi, việc thu hồi vai trò có thể không được áp dụng kịp thời.
+The last point is crucial: **authentication can remain valid while access rights have changed**. If a system only checks permissions at sign-in and trusts that result forever, role revocation may not take effect promptly.
 
-## 3. “Định danh” có nghĩa gì chính xác?
+## 3. What Does "Identification" Mean Precisely?
 
-Trong các hệ thống quản lý danh tính, **identity** là tập hợp thông tin mà một tổ chức dùng để biểu diễn một người, thiết bị, dịch vụ hoặc chủ thể khác. **Identifier** là giá trị giúp hệ thống tham chiếu đến identity đó, ví dụ mã nhân viên, tài khoản nội bộ, username hoặc định danh đối tượng.
+In identity management systems, an **identity** is the set of information an organization uses to represent a person, device, service, or other subject. An **identifier** is a value that helps the system reference that identity—for instance, employee ID, internal account, username, or object identifier.
 
-**Identification** trong luồng đăng nhập thường có nghĩa chủ thể **khai danh tính mình muốn sử dụng** hoặc hệ thống xác định hồ sơ tương ứng. Nó không phải bằng chứng rằng người khai là chủ danh tính.
+**Identification** in a sign-in flow typically means the subject **claims the identity they wish to use** or the system resolves the corresponding profile. It is not proof that the claimant is the owner of that identity.
 
-Ví dụ:
+Example:
 
 ```text
-Chủ thể khai báo: username = "lan.n"
-Hệ thống tìm thấy: account_id = "employee-0042"
-Kết quả: đã xác định được tài khoản cần kiểm chứng
-Chưa kết luận: người đang thao tác là Lan
+Subject claims: username = "lan.n"
+System resolves: account_id = "employee-0042"
+Result: identified the account to be verified
+Not yet concluded: the person acting is Lan
 ```
 
-Một số điều cần nhớ:
+Points to remember:
 
-- **Username** có thể công khai và được nhiều người biết.
-- **Email** có thể đổi hoặc được tái cấp cho người khác; đừng tự coi email là khóa định danh vĩnh viễn.
-- **Tên người** dễ trùng; họ tên không đủ để phân biệt mọi cá nhân.
-- **Mã tài khoản nội bộ** có thể ổn định hơn tên hiển thị nhưng phải được quản lý vòng đời, tránh tái sử dụng gây nhầm lẫn.
-- **Identifier không phải credential**. Không dùng mã định danh người dùng như mật khẩu chỉ vì người khác khó đoán.
+- **Usernames** can be public and widely known.
+- **Email addresses** can change or be reassigned to someone else; do not treat email as a permanent primary identifier key.
+- **Personal names** easily collide; full names are insufficient to distinguish all individuals.
+- **Internal account IDs** can be more stable than display names, yet must be lifecycle-managed to avoid confusing reuse.
+- **An identifier is not a credential**. Never treat a user identifier as a password merely because others find it hard to guess.
 
-### 3.1. Định danh khai báo và định danh tìm kiếm
+### 3.1. Claimed Identification vs. Search Identification
 
-Trong sinh trắc học, đôi khi thuật ngữ được dùng theo nghĩa chuyên biệt:
+In biometrics, the terms are sometimes used in specialized senses:
 
-- **Xác minh 1:1 (verification)**: “Tôi là người A”, hệ thống so sánh mẫu với hồ sơ của A.
-- **Nhận dạng 1:N (identification/search)**: hệ thống tìm xem mẫu khớp với ai trong nhiều hồ sơ.
+- **1:1 verification:** "I am person A"—the system compares a sample against A's profile.
+- **1:N identification/search:** the system searches which profile matches a sample across many records.
 
-Cả hai đều liên quan đến nhận dạng danh tính, nhưng **không tự thay thế toàn bộ quy trình xác thực an toàn**. Chất lượng cảm biến, chống giả mạo, sai số đối sánh, quyền riêng tư và kiểm soát đăng ký mẫu vẫn quan trọng. Với đăng nhập trực tuyến, cần phân biệt rõ xác minh sinh trắc học cục bộ trên thiết bị với việc máy chủ nhận một bằng chứng mật mã về phiên đăng nhập.
+Both relate to recognizing an identity, yet **neither automatically replaces a complete secure authentication flow**. Sensor quality, anti-spoofing, matching error rates, privacy, and template enrollment controls remain vital. For online sign-in, clearly distinguish local on-device biometric verification from the server receiving cryptographic proof of a login session.
 
-### 3.2. Chủ thể không nhất thiết là con người
+### 3.2. Subjects Are Not Necessarily Human
 
-Khái niệm định danh áp dụng cả cho:
+The concept of identification also applies to:
 
-| Chủ thể | Ví dụ định danh | Kiểu chứng minh phù hợp |
+| Subject | Identifier Example | Appropriate Proof Mechanism |
 | --- | --- | --- |
-| Người dùng | Account ID, tên đăng nhập | Mật khẩu và MFA, passkey hoặc cơ chế định danh liên kết |
-| Thiết bị | Device ID, certificate subject | Khóa/certificate và cơ chế xác thực thiết bị |
-| Dịch vụ | Service account, workload identity | Chữ ký, token có audience và thời hạn, mTLS |
-| Tổ chức | Enterprise/tenant ID | Quy trình đăng ký/đối chiếu pháp lý, chứng thư hoặc federation phù hợp |
+| User | Account ID, username | Password and MFA, passkey, or federated identity mechanism |
+| Device | Device ID, certificate subject | Keys/certificates and device authentication mechanisms |
+| Service | Service account, workload identity | Signatures, audience-scoped and time-bounded tokens, mTLS |
+| Organization | Enterprise/tenant ID | Legal vetting/registration workflows, certificates, or appropriate federation |
 
-**MFA trong bài học này chủ yếu xét tài khoản con người.** Không nên bê nguyên quy trình nhận OTP qua điện thoại vào xác thực giữa hai dịch vụ máy móc. Với máy, thường cần định danh workload, khóa mật mã, certificate, token ngắn hạn và quyền API được giới hạn.
+**MFA in this lesson primarily considers human accounts.** One should not transplant phone-based OTP workflows directly into machine-to-machine authentication. For machines, systems typically need workload identities, cryptographic keys, certificates, short-lived tokens, and scoped API permissions.
 
-## 4. Một bước riêng: chứng minh danh tính khi đăng ký
+## 4. A Separate Step: Proving Identity at Registration
 
-Một người nhập tên “Lan” khi tạo tài khoản không có nghĩa tổ chức đã kiểm chứng **người ngoài đời** đúng là Lan. Vì thế cần phân biệt:
+Someone typing "Lan" when creating an account does not mean the organization has verified that the **real-world person** is actually Lan. Therefore, distinguish:
 
-- **Định danh/khai danh tính:** chọn hoặc cung cấp tên, mã, hồ sơ.
-- **Chứng minh danh tính ban đầu (identity proofing):** thu thập và kiểm tra bằng chứng để liên kết một người thật với một hồ sơ, nếu dịch vụ cần mức bảo đảm như vậy.
-- **Xác thực mỗi lần sử dụng (authentication):** kiểm tra chủ thể hiện tại có kiểm soát tài khoản hoặc authenticator đã đăng ký hay không.
+- **Identification / claiming an identity:** choosing or providing a name, ID, or profile.
+- **Initial identity proofing:** collecting and checking evidence to bind a real person to a profile, when the service requires that level of assurance.
+- **Authentication on each use:** verifying whether the current subject controls the account or registered authenticator.
 
-Ví dụ ngân hàng có thể cần đối chiếu giấy tờ hoặc quy trình nhận biết khách hàng khi mở tài khoản. Sau khi đăng ký, đăng nhập bằng passkey/MFA nhằm xác thực **người đang sử dụng tài khoản**, chứ không lặp lại đầy đủ bước chứng minh danh tính pháp lý mỗi lần.
+For instance, a bank may need to verify identity documents or run KYC checks when opening an account. After registration, signing in with a passkey/MFA serves to authenticate **the person using the account**, rather than repeating full legal identity proofing every time.
 
-Ngược lại, một diễn đàn có thể cho phép tạo tài khoản biệt danh mà không cần xác minh danh tính pháp lý. Hệ thống vẫn có thể bảo vệ tài khoản bằng MFA. **Có MFA không có nghĩa danh tính pháp lý ban đầu đã được chứng minh.**
+Conversely, a forum might allow creating a pseudonymous account without legal identity verification. The system can still protect the account with MFA. **Having MFA does not mean initial legal identity was proved.**
 
-### Vòng đời danh tính
+### Identity Lifecycle
 
 ```mermaid
 flowchart LR
-    A["Đăng ký / tạo tài khoản"] --> B["Identity proofing nếu cần"]
-    B --> C["Gắn authenticator và kênh khôi phục"]
-    C --> D["Định danh + xác thực khi truy cập"]
-    D --> E["Đánh giá quyền theo chính sách"]
-    E --> F["Thay đổi vai trò / phục hồi / thu hồi"]
+    A["Sign up / create account"] --> B["Identity proofing if needed"]
+    B --> C["Bind authenticators and recovery channels"]
+    C --> D["Identification + authentication on access"]
+    D --> E["Evaluate permissions per policy"]
+    E --> F["Role change / recovery / revocation"]
     F --> D
-    F --> G["Vô hiệu hóa hoặc kết thúc vòng đời"]
+    F --> G["Deactivate or end lifecycle"]
 ```
 
-Nếu ai đó chiếm quyền ở bước **đăng ký authenticator** hoặc **khôi phục tài khoản**, họ có thể vượt qua các lần đăng nhập sau mà không cần đánh bại phương thức MFA ban đầu. Do đó, quy trình đăng ký yếu tố mới, thay điện thoại và phục hồi cũng là một phần của kiến trúc xác thực.
+If someone hijacks the **authenticator enrollment** or **account recovery** step, they can bypass future logins without defeating the original MFA method. Consequently, workflows for adding new factors, changing phones, and recovery are also part of the authentication architecture.
 
-## 5. Xác thực trả lời câu hỏi nào?
+## 5. What Question Does Authentication Answer?
 
-Xác thực là quá trình kiểm tra **bằng chứng** cho một tuyên bố danh tính hoặc sự hiện diện của một chủ thể đã đăng ký. Bằng chứng thường đến từ một **authenticator**: mật khẩu, khóa mật mã, thiết bị, phần mềm tạo mã hoặc yếu tố sinh trắc học được kết hợp trong một giao thức phù hợp.
+Authentication is the process of checking **evidence** for an identity claim or the presence of a registered subject. Evidence typically comes from an **authenticator**: a password, cryptographic key, device, code-generating software, or biometric factor combined in a suitable protocol.
 
-Các thành phần thường gặp:
+Common components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Claimant** | Chủ thể đang yêu cầu được xác thực |
-| **Identifier/account** | Danh tính hoặc tài khoản mà claimant muốn sử dụng |
-| **Authenticator** | Phương tiện tạo ra bằng chứng, ví dụ khóa bảo mật, ứng dụng OTP |
-| **Verifier** | Bên kiểm tra bằng chứng theo giao thức |
-| **Identity Provider (IdP)** | Dịch vụ quản lý/khẳng định sự kiện xác thực cho các dịch vụ tin cậy khác, khi có federation |
-| **Relying Party (RP)** | Dịch vụ dựa vào kết quả xác thực để phục vụ người dùng |
+| **Claimant** | The subject requesting to be authenticated |
+| **Identifier/account** | The identity or account the claimant wants to use |
+| **Authenticator** | The means generating evidence, e.g., security key, OTP app |
+| **Verifier** | The party checking the evidence according to the protocol |
+| **Identity Provider (IdP)** | Service managing/asserting authentication events for other relying services, when federation is used |
+| **Relying Party (RP)** | Service relying on the authentication result to serve the user |
 
-Trong một ứng dụng đơn giản, nhiều vai trò có thể nằm trong cùng hệ thống. Trong đăng nhập liên kết, IdP có thể thực hiện phần xác thực còn ứng dụng nhận bằng chứng đã được ký/kiểm tra.
+In a simple application, several roles may reside within the same system. In federated login, the IdP may handle authentication while the application receives signed/verified evidence.
 
-### Kết quả xác thực không chỉ là “đúng/sai”
+### Authentication Outcomes Are Not Just "True/False"
 
-Bên cạnh thành công hay thất bại, hệ thống có thể cần biết:
+Beyond success or failure, a system may need to know:
 
-- Phương thức nào được dùng (mật khẩu, OTP, khóa mật mã, v.v.).
-- Khi nào việc xác thực diễn ra.
-- Có bước kiểm tra thêm tại hành động nhạy cảm hay chưa.
-- Mức độ bảo đảm của phương thức theo chính sách tổ chức.
-- Phiên nào đang liên kết với lần xác thực đó.
+- Which method was used (password, OTP, cryptographic key, etc.).
+- When authentication occurred.
+- Whether additional checks happened for sensitive actions.
+- The assurance level of the method under organizational policy.
+- Which session is bound to that authentication event.
 
-Ví dụ một phiên đăng nhập bằng mật khẩu từ nhiều giờ trước có thể đủ để đọc bảng tin thông thường nhưng **chưa đủ** để đổi mật khẩu, thêm thiết bị MFA mới hoặc thực hiện chuyển tiền lớn. Khi đó có thể yêu cầu **xác thực bổ sung (step-up authentication)**.
+For example, a password-based login session from hours ago may suffice for reading a general feed, yet **be insufficient** for changing a password, adding a new MFA device, or initiating a large transfer. In such cases, **step-up authentication** can be required.
 
-## 6. Ba nhóm yếu tố xác thực của MFA
+## 6. Three Authentication Factor Categories of MFA
 
-**MFA (Multi-Factor Authentication)** sử dụng bằng chứng từ **ít nhất hai nhóm yếu tố khác nhau** để tăng độ tin cậy rằng người yêu cầu thực sự kiểm soát tài khoản.
+**MFA (Multi-Factor Authentication)** uses evidence from **at least two different factor categories** to raise confidence that the requester genuinely controls the account.
 
-| Nhóm | Tên tiếng Anh | Ví dụ | Điều cần lưu ý |
+| Category | English Name | Examples | Points to Watch |
 | --- | --- | --- | --- |
-| **Thứ bạn biết** | Something you know | Mật khẩu, PIN | Có thể bị lộ, đoán, tái sử dụng hoặc bị lừa nhập |
-| **Thứ bạn sở hữu/kiểm soát** | Something you have | Khóa bảo mật phần cứng, thiết bị có khóa mật mã, ứng dụng OTP trên thiết bị đã đăng ký | Thiết bị có thể mất, bị chiếm quyền hoặc bị lừa xác nhận |
-| **Thuộc tính sinh học của bạn** | Something you are | Vân tay, khuôn mặt qua hệ thống xác minh sinh trắc học thích hợp | Có sai số, rủi ro giả mạo, quyền riêng tư và yêu cầu phương án dự phòng |
+| **Something you know** | Something you know | Password, PIN | Can be leaked, guessed, reused, or phished |
+| **Something you possess/control** | Something you have | Hardware security key, device holding cryptographic keys, OTP app on registered device | Device can be lost, compromised, or tricked into confirming |
+| **Your biological traits** | Something you are | Fingerprint, face via an appropriate biometric verification system | Error rates, spoofing risks, privacy, and fallback requirements |
 
-Hai bước **không nhất thiết** là hai yếu tố khác nhau.
+Two steps **are not necessarily** two different factors.
 
-Ví dụ:
+Examples:
 
-- **Mật khẩu + PIN**: đều thuộc nhóm “biết”; thông thường **không** phải hai yếu tố độc lập.
-- **Mật khẩu + câu hỏi bảo mật**: vẫn chủ yếu là hai thông tin “biết”; không được coi là MFA đáng tin.
-- **Mật khẩu + TOTP từ ứng dụng tạo mã đã đăng ký**: kết hợp “biết” và “kiểm soát thiết bị/secret tạo OTP”, là một ví dụ MFA phổ biến.
-- **Mật khẩu + khóa bảo mật phần cứng**: kết hợp “biết” và “sở hữu/kiểm soát khóa”.
-- **Hai mã OTP do cùng cơ chế/thiết bị cung cấp**: hai mã không tự động trở thành hai nhóm yếu tố khác nhau.
+- **Password + PIN**: both belong to "knowledge"; normally **not** two independent factors.
+- **Password + security question**: still mostly two "knowledge" items; not considered trustworthy MFA.
+- **Password + TOTP from a registered code-generator app**: combines "knowledge" and "control of the OTP-generating device/secret"—a common MFA example.
+- **Password + hardware security key**: combines "knowledge" and "possession/control of the key".
+- **Two OTP codes provided by the same mechanism/device**: two codes do not automatically become two different factor categories.
 
-**Tính độc lập và độ tin cậy của yếu tố** quan trọng hơn số lượng màn hình hay số lần bấm. Nếu cả hai yếu tố dễ bị chiếm cùng lúc qua một thiết bị đã xâm nhập, lợi ích bảo mật thực tế có thể thấp hơn kỳ vọng.
+**Factor independence and reliability** matter more than the number of screens or clicks. If both factors can be compromised together via a single breached device, real security benefits may fall short of expectations.
 
-### 6.1. Sinh trắc học cần được hiểu đúng
+### 6.1. Understanding Biometrics Correctly
 
-Một cảm biến vân tay hoặc khuôn mặt có thể giúp **mở khóa một authenticator trên thiết bị** để thiết bị sử dụng khóa riêng ký một thử thách. Khi đó máy chủ thường xác minh một kết quả mật mã, **không nhận trực tiếp ảnh vân tay/khuôn mặt**. Sự khác nhau này ảnh hưởng lớn tới bảo mật và quyền riêng tư.
+A fingerprint or face sensor can help **unlock an authenticator on a device** so the device uses its private key to sign a challenge. The server then typically verifies a cryptographic result, **not receiving raw fingerprint/face images directly**. This distinction heavily impacts security and privacy.
 
-Một thao tác “mở khóa điện thoại bằng vân tay” **không tự chứng minh** dịch vụ từ xa đã dùng MFA. Cần biết giao thức đăng nhập có gì: thiết bị đã đăng ký thế nào, có kiểm tra sự hiện diện hoặc xác minh người dùng không, khóa nào đã được dùng và máy chủ nhận bằng chứng gì.
+An action of "unlocking a phone with a fingerprint" **does not by itself prove** that a remote service used MFA. One must inspect what the login protocol entails: how the device was enrolled, whether user presence or user verification was checked, which key was used, and what evidence the server received.
 
-### 6.2. Passkey và khóa bảo mật có phải MFA không?
+### 6.2. Are Passkeys and Security Keys MFA?
 
-Các cơ chế như **FIDO2/WebAuthn** sử dụng cặp khóa mật mã và có thể chống lừa đảo kiểu giả mạo tên miền nhờ ràng buộc với origin/dịch vụ. Khi authenticator yêu cầu **user verification** bằng PIN hoặc sinh trắc học phù hợp, một lần tương tác có thể kết hợp việc kiểm soát authenticator với xác minh người dùng, dù người dùng chỉ thấy một bước giao diện.
+Mechanisms like **FIDO2/WebAuthn** use cryptographic key pairs and can resist domain-spoofing phishing via binding to the origin/service. When the authenticator requires **user verification** via PIN or appropriate biometrics, a single interaction can combine authenticator control with user verification, even if the user sees only one UI step.
 
-Tuy nhiên:
+However:
 
-- **User presence** (ví dụ chạm nút) không đồng nghĩa mọi trường hợp đều có **user verification**.
-- Authenticator chỉ chứng minh sự kiểm soát khóa mà không có xác minh người dùng không tự tạo cùng mức đảm bảo như một authenticator nhiều yếu tố.
-- **Passkey đồng bộ** giữa thiết bị và **khóa gắn thiết bị** có đặc tính vòng đời/khôi phục khác nhau; chính sách bảo mật còn phụ thuộc tài khoản đồng bộ, đăng ký thiết bị và cách khôi phục.
-- Không nên khẳng định mọi “đăng nhập bằng passkey” có mức bảo đảm giống nhau chỉ dựa vào tên gọi.
+- **User presence** (e.g., touching a button) does not imply **user verification** in all cases.
+- An authenticator proving key control without user verification does not automatically deliver the same assurance as a multi-factor authenticator.
+- **Synced passkeys** across devices and **device-bound keys** have different lifecycle/recovery characteristics; security posture also depends on the sync account, device registration, and recovery method.
+- One should not assert that every "passkey login" offers the same assurance solely from the name.
 
-Điểm cần nhớ là **đánh giá phương thức thực tế, giao thức và thuộc tính bảo vệ**, thay vì đếm số hộp thoại.
+The takeaway is to **evaluate the actual method, protocol, and protective properties**, rather than counting dialog boxes.
 
-## 7. Xác thực đa yếu tố chống được gì và không chống được gì?
+## 7. What Multi-Factor Authentication Protects Against and Where It Falls Short
 
-MFA thường làm giảm rủi ro từ **mật khẩu bị lộ hoặc bị đoán**, vì mật khẩu đơn lẻ không còn đủ để hoàn tất xác thực theo chính sách.
+MFA typically reduces risks from **leaked or guessed passwords**, because a password alone is no longer enough to complete authentication under policy.
 
-Nhưng MFA không phải “lá chắn tuyệt đối”:
+However, MFA is not an "absolute shield":
 
-| Kiểu tấn công hoặc sự cố | MFA giúp thế nào? | Giới hạn |
+| Attack Type or Incident | How MFA Helps | Limitations |
 | --- | --- | --- |
-| Mật khẩu bị lộ từ một vụ rò rỉ | Kẻ tấn công cần thêm bằng chứng nếu MFA được bắt buộc đúng cách | Không hiệu quả nếu có lối đăng nhập không yêu cầu MFA |
-| Phishing lấy mật khẩu | OTP/MFA có thể chặn việc chỉ biết mật khẩu | OTP có thể bị chuyển tiếp qua trang giả mạo theo thời gian thực |
-| Phishing giả website đăng nhập | Phương thức mật mã ràng buộc origin như FIDO2 có thể giảm mạnh rủi ro | Người dùng vẫn có thể gặp các hình thức lừa đảo khác |
-| MFA fatigue/push bombing | Giới hạn yêu cầu và xác nhận số/context giảm rủi ro | Người dùng có thể bấm chấp nhận nhầm hoặc bị lừa |
-| Chiếm quyền phiên sau khi đăng nhập | Có thể giới hạn bằng kiểm soát phiên và reauthentication | MFA lúc đăng nhập không tự bảo vệ cookie/token bị đánh cắp |
-| Quyền truy cập cấu hình sai | Hầu như không giải quyết | Người dùng đã xác thực vẫn có thể xem dữ liệu bị phân quyền nhầm |
-| Chiếm quyền qua khôi phục tài khoản | Quy trình phục hồi chặt giúp giảm rủi ro | Nếu phục hồi yếu, kẻ tấn công có thể đăng ký authenticator mới |
-| Thiết bị nhiễm mã độc | Bảo vệ nhất định tùy authenticator và thiết kế | Malware có thể can thiệp phiên, thao tác người dùng hoặc kênh khôi phục |
+| Password exposed from a breach | Attackers need extra evidence if MFA is properly enforced | Ineffective if a login path exists without MFA |
+| Password phishing | OTP/MFA can block knowledge of password alone | OTPs can be relayed through a phishing site in real time |
+| Phishing spoofing a login site | Origin-bound cryptographic methods like FIDO2 can sharply reduce risk | Users can still encounter other forms of social engineering |
+| MFA fatigue / push bombing | Request limits and number/context matching reduce risk | Users may tap approve accidentally or be tricked |
+| Post-login session hijacking | Can be limited via session controls and re-authentication | Login-time MFA does not inherently protect stolen cookies/tokens |
+| Misconfigured access permissions | Rarely resolves this | Authenticated users can still view mispermissioned data |
+| Takeover via account recovery | Tight recovery workflows reduce risk | If recovery is weak, attackers can enroll a new authenticator |
+| Malware-infected device | Certain protection depending on authenticator and design | Malware can interfere with sessions, user actions, or recovery channels |
 
-Do đó, “bật MFA” là một biện pháp xác thực quan trọng, **không phải bằng chứng hệ thống đã phân quyền đúng, bảo vệ phiên tốt hoặc an toàn khỏi mọi hình thức tấn công**.
+Therefore, "enabling MFA" is an important authentication control, **not proof that a system has proper authorization, strong session protection, or immunity against all attacks**.
 
-## 8. Phân quyền: đã biết ai rồi, họ được làm gì?
+## 8. Authorization: Once We Know Who You Are, What Can You Do?
 
-**Authorization** là quá trình ra quyết định về quyền **đối với một tài nguyên, hành động và bối cảnh**. Nó có thể diễn ra sau bước đăng nhập, nhưng về nguyên tắc chính sách phải được thực thi **ở điểm mỗi yêu cầu cần kiểm soát**, không chỉ tại màn hình đầu tiên.
+**Authorization** is the process of making permission decisions **for a resource, action, and context**. It can happen after the sign-in step, yet in principle policies must be enforced **at every request needing control**, not only at the initial screen.
 
-Ví dụ về một quyết định:
+Example of a decision:
 
 ```yaml
-# Mô hình chính sách minh họa, không phải cú pháp của sản phẩm cụ thể
+# Illustrative policy model, not syntax of a specific product
 subject:
   id: employee-0042
   department: finance
@@ -244,378 +244,378 @@ context:
 decision: allow
 ```
 
-Đây là **dữ liệu mô tả logic**, không phải một định dạng chính sách tiêu chuẩn cần triển khai nguyên xi. Trong hệ thống thật, quyền phải do nguồn đáng tin cậy cấp và kiểm tra, không lấy trực tiếp từ một giá trị người dùng có thể tự gửi.
+This is **logic-illustration data**, not a standard policy format to deploy verbatim. In a real system, permissions must be issued and verified by a trusted source, never taken directly from values a user can self-submit.
 
-### 8.1. Quyền cần có ít nhất bốn thành phần
+### 8.1. Permissions Need at Least Four Components
 
-1. **Subject (chủ thể):** người dùng/dịch vụ đang yêu cầu truy cập.
-2. **Action (hành động):** xem, tạo, sửa, xóa, phê duyệt, xuất dữ liệu, v.v.
-3. **Resource (tài nguyên):** hồ sơ, tài liệu, giao dịch, thiết bị, API hoặc đối tượng cụ thể.
-4. **Context (ngữ cảnh):** thời gian, môi trường, trạng thái thiết bị, mức đảm bảo xác thực, rủi ro phiên và các điều kiện chính sách.
+1. **Subject:** the user/service requesting access.
+2. **Action:** view, create, edit, delete, approve, export data, etc.
+3. **Resource:** a specific record, document, transaction, device, API, or object.
+4. **Context:** time, environment, device posture, authentication assurance level, session risk, and policy conditions.
 
-Câu hỏi “người này có quyền không?” thường thiếu thông tin. Cần hỏi cụ thể **quyền gì, trên cái gì, lúc nào và theo chính sách nào**.
+Asking "does this person have permission?" usually lacks detail. One must ask specifically **what permission, on what object, when, and under which policy**.
 
-### 8.2. Các mô hình phân quyền phổ biến
+### 8.2. Common Authorization Models
 
-| Mô hình | Ý tưởng | Ví dụ | Giới hạn thường gặp |
+| Model | Idea | Example | Common Limitations |
 | --- | --- | --- | --- |
-| **RBAC — Role-Based Access Control** | Quyền gắn với vai trò | Nhân viên hỗ trợ đọc ticket, quản trị viên cấu hình hệ thống | Vai trò quá rộng hoặc phát sinh quá nhiều vai trò |
-| **ABAC — Attribute-Based Access Control** | Quyền dựa trên thuộc tính subject/resource/action/context | Chỉ nhân viên phòng tài chính đọc tài liệu thuộc phòng mình, từ thiết bị đạt chuẩn | Chính sách phức tạp, cần dữ liệu thuộc tính đáng tin |
-| **ReBAC — Relationship-Based Access Control** | Quyền dựa trên quan hệ giữa các đối tượng | Chủ sở hữu dự án được sửa hồ sơ của dự án đó | Cần mô hình quan hệ và kiểm soát lan truyền quyền |
-| **ACL — Access Control List** | Quyền được liệt kê cho từng đối tượng hoặc nhóm | File A cho phép nhóm kế toán đọc | Khó bảo trì nếu quá nhiều đối tượng và cấu hình phân tán |
+| **RBAC — Role-Based Access Control** | Permissions attached to roles | Support agent reads tickets; admin configures system | Overly broad roles or role explosion |
+| **ABAC — Attribute-Based Access Control** | Permissions based on subject/resource/action/context attributes | Only finance staff read documents of their department from compliant devices | Complex policies; requires trustworthy attribute data |
+| **ReBAC — Relationship-Based Access Control** | Permissions based on relationships between entities | Project owner can edit records of that project | Requires relationship modeling and propagation control |
+| **ACL — Access Control List** | Permissions listed per object or group | File A allows accounting group to read | Hard to maintain at high object counts and distributed configs |
 
-Nhiều hệ thống kết hợp các mô hình. **Chọn mô hình phù hợp không thay thế việc kiểm thử chính sách và dữ liệu quyền thực tế.**
+Many systems combine models. **Choosing a suitable model does not replace testing actual policies and permission data.**
 
-### 8.3. Nguyên tắc đặc quyền tối thiểu
+### 8.3. Principle of Least Privilege
 
-**Least privilege** yêu cầu chỉ cấp đủ quyền cho nhiệm vụ cần thực hiện, trong phạm vi và thời gian cần thiết.
+**Least privilege** requires granting only sufficient permissions for the required task, within the necessary scope and duration.
 
-Ví dụ:
+Examples:
 
-- Nhân viên phân tích được **đọc** báo cáo của phòng mình, nhưng không mặc định được **xóa** báo cáo.
-- Người phụ trách dự án có thể sửa dự án A, không tự động sửa dự án B.
-- Quản trị viên dùng tài khoản/quyền đặc biệt khi cần, thay vì duy trì quyền mạnh cho mọi hoạt động thường ngày.
-- Tài khoản dịch vụ chỉ được gọi API và tài nguyên đã quy định, không mang toàn bộ quyền của người tạo nó.
+- An analyst can **read** their department's reports, without default permission to **delete** reports.
+- A project lead can edit project A, not automatically edit project B.
+- Administrators use privileged accounts/roles only when needed, rather than carrying high privileges for everyday work.
+- Service accounts can only call designated APIs and resources, rather than inheriting all permissions of their creator.
 
-**MFA không cấp thêm role.** Sau khi người dùng vượt qua xác thực mạnh, nếu họ không có quyền `delete`, hệ thống vẫn phải trả quyết định từ chối `delete`.
+**MFA does not grant extra roles.** After a user passes strong authentication, if they lack the `delete` permission, the system must still deny `delete`.
 
-## 9. Đối chiếu các câu hỏi bằng ví dụ thực tế
+## 9. Comparing the Questions with Real-World Examples
 
-### 9.1. Ngân hàng trực tuyến
+### 9.1. Online Banking
 
-Một khách hàng mở ứng dụng ngân hàng:
+A customer opens a banking app:
 
-- **Định danh:** nhập mã khách hàng hoặc chọn hồ sơ được lưu.
-- **Xác thực:** chứng minh quyền kiểm soát tài khoản bằng yếu tố đã đăng ký, có thể kết hợp MFA.
-- **Phân quyền:** chỉ xem tài khoản và giao dịch mà khách hàng được phép xem; khoản chuyển tiền phải thuộc quyền hạn/hạn mức của người dùng.
-- **Step-up hoặc phê duyệt giao dịch:** với giao dịch nhạy cảm, dịch vụ có thể yêu cầu xác thực bổ sung, xác nhận nội dung giao dịch hoặc cơ chế phê duyệt theo chính sách.
+- **Identification:** entering a customer ID or selecting a saved profile.
+- **Authentication:** proving control of the account with registered factors, potentially including MFA.
+- **Authorization:** viewing only accounts and transactions the customer is permitted to view; transfers must stay within the user's authority/limits.
+- **Step-up or transaction approval:** for sensitive transactions, the service may require extra authentication, transaction-content confirmation, or policy-driven approvals.
 
-Một người biết số tài khoản của khách hàng **không được phép chuyển tiền**. Một người đăng nhập hợp lệ cũng không thể chuyển tiền từ tài khoản không thuộc quyền của họ.
+Someone knowing a customer's account number **is not permitted to transfer money**. Even a validly signed-in user cannot transfer funds from an account outside their authority.
 
-### 9.2. Kho tài liệu doanh nghiệp
+### 9.2. Enterprise Document Repository
 
-Người dùng đăng nhập bằng passkey:
+A user signs in with a passkey:
 
-- Passkey cung cấp bằng chứng **xác thực**.
-- Role `employee` có thể cho phép truy cập tài liệu chung.
-- Quan hệ thành viên phòng tài chính mới cho phép xem `budget-2027.pdf`.
-- Nếu tài liệu yêu cầu thiết bị được quản lý, hệ thống cần xét thêm thuộc tính thiết bị.
-- Khi nhân viên chuyển phòng, yêu cầu mới phải được đánh giá theo quyền đã cập nhật.
+- The passkey provides **authentication** evidence.
+- The `employee` role may allow access to general documents.
+- Finance department membership grants permission to view `budget-2027.pdf`.
+- If the document requires a managed device, the system must also check device attributes.
+- When the employee transfers departments, new requests must be evaluated against updated permissions.
 
-Vấn đề phân quyền lộ tài liệu cho toàn bộ nhân viên **không thể được chữa chỉ bằng cách bắt mọi người dùng MFA**.
+An authorization bug exposing documents to all employees **cannot be cured simply by forcing everyone to use MFA**.
 
-### 9.3. Quản lý thiết bị cá nhân
+### 9.3. Personal Device Management
 
-Một dịch vụ hiển thị danh sách thiết bị:
+A service displays a list of devices:
 
-- Chủ thể đăng nhập đã được xác thực.
-- Mỗi thiết bị có một `owner_id` hoặc chính sách chia sẻ đáng tin.
-- Yêu cầu đọc dữ liệu thiết bị phải kiểm tra chủ thể có quyền với **đúng device ID** đó.
-- Việc thay `device_id` trong URL không được làm lộ dữ liệu thiết bị người khác.
+- The signed-in subject is already authenticated.
+- Each device has an `owner_id` or trusted sharing policy.
+- Requests to read device data must check whether the subject is authorized for **that specific device ID**.
+- Changing `device_id` in the URL must not expose another person's device data.
 
-Đây là dạng lỗi kiểm soát truy cập cấp đối tượng, thường được gọi là **broken object-level authorization** hoặc có liên hệ với lỗi IDOR. MFA không tự khắc phục được lỗi thiếu kiểm tra quyền theo đối tượng.
+This is a class of object-level access control flaws, commonly called **broken object-level authorization** or related to IDOR bugs. MFA does not automatically fix missing per-object authorization checks.
 
-## 10. MFA tham gia vào quyết định phân quyền ở mức nào?
+## 10. To What Extent Does MFA Participate in Authorization Decisions?
 
-Xác thực và phân quyền là hai lớp khác nhau, nhưng **kết quả xác thực có thể là một đầu vào của chính sách phân quyền**.
+Authentication and authorization are two separate layers, yet **authentication results can serve as an input to authorization policy**.
 
-Ví dụ tài liệu công khai có thể chỉ yêu cầu đăng nhập thông thường, còn hành động thêm một người nhận chuyển khoản có thể yêu cầu xác thực gần đây bằng phương thức được chấp nhận.
+For instance, a public document might require standard login, whereas adding a bank transfer beneficiary could require recent authentication via an accepted method.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu thực hiện hành động"] --> B{"Chủ thể có quyền nghiệp vụ?"}
-    B -- "Không" --> X["Deny: thiếu quyền"]
-    B -- "Có" --> C{"Mức đảm bảo xác thực và độ mới đủ?"}
-    C -- "Có" --> D["Cho phép nếu mọi điều kiện khác đạt"]
-    C -- "Không" --> E["Yêu cầu step-up authentication"]
-    E --> F{"Step-up thành công?"}
-    F -- "Không" --> Y["Deny / không hoàn tất hành động"]
-    F -- "Có" --> G["Đánh giá lại chính sách và thực hiện có kiểm soát"]
+    A["Request to perform action"] --> B{"Does subject have business permission?"}
+    B -- "No" --> X["Deny: insufficient permission"]
+    B -- "Yes" --> C{"Authentication assurance and freshness sufficient?"}
+    C -- "Yes" --> D["Allow if all other conditions are met"]
+    C -- "No" --> E["Require step-up authentication"]
+    E --> F{"Step-up succeeds?"}
+    F -- "No" --> Y["Deny / do not complete action"]
+    F -- "Yes" --> G["Re-evaluate policy and execute under control"]
 ```
 
-Trong mô hình này, **step-up không phải là cách “mua quyền”**. Nếu người dùng không phải chủ sở hữu hoặc không được cấp quyền, hoàn thành MFA bổ sung vẫn không biến họ thành người có quyền. Step-up chỉ đáp ứng thêm **điều kiện tin cậy xác thực** của một hành động vốn đã được cấp quyền nghiệp vụ.
+In this model, **step-up is not a way to "buy permissions."** If a user is not the owner or lacks granted permissions, completing extra MFA still does not turn them into an authorized user. Step-up only satisfies an **authentication trust condition** for an action already permitted by business authorization.
 
-### Quyền khác với mức đảm bảo xác thực
+### Permissions Differ from Authentication Assurance
 
-| Câu hỏi | Cơ chế phụ trách |
+| Question | Responsible Mechanism |
 | --- | --- |
-| “Có đúng chủ tài khoản đang đăng nhập không?” | Authentication |
-| “Phiên đăng nhập đã sử dụng phương thức đủ mạnh chưa?” | Authentication assurance / risk policy |
-| “Chủ tài khoản có quyền duyệt giao dịch này không?” | Authorization |
-| “Giao dịch vượt hạn mức cho phép không?” | Authorization / business rule |
-| “Nên hỏi lại MFA trước khi thay mật khẩu không?” | Step-up authentication policy |
-| “Ai đã thực hiện giao dịch lúc nào?” | Audit/accountability |
+| "Is the rightful account owner signing in?" | Authentication |
+| "Did the login session use a sufficiently strong method?" | Authentication assurance / risk policy |
+| "Does the account owner have permission to approve this transaction?" | Authorization |
+| "Does the transaction exceed the allowed limit?" | Authorization / business rule |
+| "Should MFA be re-prompted before changing the password?" | Step-up authentication policy |
+| "Who executed the transaction and when?" | Audit / accountability |
 
-Một hệ thống an toàn cần **kết hợp** các cơ chế này, nhưng không được trộn chúng thành một nút “đã đăng nhập thì được làm mọi thứ”.
+A secure system must **combine** these mechanisms without collapsing them into a single "signed in means allowed to do everything" switch.
 
-## 11. Xác thực tạo phiên; phân quyền tiếp tục áp dụng trong phiên
+## 11. Authentication Creates a Session; Authorization Continues Within the Session
 
-Sau khi xác thực thành công, hệ thống thường tạo **session** hoặc cấp token để người dùng không phải nhập bằng chứng mỗi yêu cầu.
+After successful authentication, systems usually create a **session** or issue tokens so users do not re-enter evidence on every request.
 
 ```text
-Đăng nhập được xác thực
+Authenticated sign-in
         |
         v
-Phiên / token được cấp
+Session / token issued
         |
         v
-Yêu cầu đọc, sửa, xóa ...
+Read, edit, delete requests ...
         |
         v
-Kiểm tra phiên + phân quyền đối tượng/hành động
+Verify session + object/action authorization
 ```
 
-**Phiên đăng nhập không phải là quyền vô hạn.**
+**A login session is not unlimited authority.**
 
-Rủi ro cần phân biệt:
+Risks to distinguish:
 
-- **Chiếm session cookie/token:** kẻ tấn công có thể sử dụng phiên đã được xác thực mà không cần biết mật khẩu hay vượt MFA tại màn hình đăng nhập.
-- **Phiên quá lâu:** quyền hoặc mức xác thực có thể lỗi thời.
-- **Token có phạm vi quá rộng:** một token có thể cho phép nhiều thao tác hơn mức cần thiết.
-- **Không kiểm tra phân quyền mỗi yêu cầu:** người dùng truy cập tài nguyên không thuộc sở hữu bằng cách thay ID.
-- **Thay đổi role chưa có hiệu lực:** hệ thống vẫn tin thông tin quyền cũ, cần cơ chế refresh/revocation phù hợp.
+- **Session cookie/token theft:** attackers can use an already-authenticated session without knowing the password or passing MFA at the login screen.
+- **Overly long sessions:** permissions or authentication freshness can become stale.
+- **Overly broad token scopes:** a token might permit far more operations than needed.
+- **Missing per-request authorization checks:** users access unowned resources by swapping IDs.
+- **Delayed role-change enforcement:** the system still trusts old permission data, needing appropriate refresh/revocation mechanisms.
 
-Để hạn chế rủi ro, cần cơ chế bảo vệ session/token, thời hạn và làm mới phù hợp, phát hiện rủi ro, đăng xuất/thu hồi và tái đánh giá quyền khi có thay đổi quan trọng.
+To mitigate risk, systems need session/token protection, proper lifetimes and refresh controls, risk detection, sign-out/revocation, and permission re-evaluation on critical changes.
 
-MFA mạnh ở thời điểm đăng nhập **không thay thế** các biện pháp này.
+Strong MFA at sign-in **does not replace** these measures.
 
-## 12. Đăng nhập liên kết: IdP và ứng dụng đang tin nhau về điều gì?
+## 12. Federated Login: What Do the IdP and Application Trust Each Other For?
 
-Trong môi trường doanh nghiệp, một người có thể đăng nhập vào nhiều dịch vụ thông qua **Identity Provider (IdP)**. Ứng dụng không nhất thiết tự kiểm tra mật khẩu hoặc khóa; nó dựa vào kết quả xác thực do IdP cung cấp qua một giao thức phù hợp.
+In enterprise environments, someone may sign in to multiple services via an **Identity Provider (IdP)**. Applications do not necessarily check passwords or keys themselves; they rely on authentication results provided by the IdP via an appropriate protocol.
 
-### Sơ đồ đơn giản
+### Simplified Diagram
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng (RP)
+    participant U as User
+    participant A as Application (RP)
     participant I as Identity Provider
-    U->>A: Yêu cầu truy cập
-    A->>I: Yêu cầu đăng nhập
-    I->>U: Thực hiện xác thực/MFA theo chính sách
-    U->>I: Cung cấp bằng chứng
-    I-->>A: Kết quả xác thực được bảo vệ
-    A->>A: Xác minh kết quả và lập phiên
-    U->>A: Yêu cầu tài nguyên cụ thể
-    A->>A: Kiểm tra phân quyền
-    A-->>U: Cho phép hoặc từ chối
+    U->>A: Request access
+    A->>I: Request login
+    I->>U: Perform authentication/MFA per policy
+    U->>I: Provide evidence
+    I-->>A: Protected authentication result
+    A->>A: Verify result and establish session
+    U->>A: Request specific resource
+    A->>A: Check authorization
+    A-->>U: Allow or deny
 ```
 
-Trong giao thức như **OpenID Connect (OIDC)**, ứng dụng phải xác minh các thuộc tính bảo mật liên quan của token/response (ví dụ chữ ký, issuer, audience, thời hạn và các ràng buộc luồng như nonce khi áp dụng) theo cấu hình chính xác. **Không được tin một giá trị `role`, `email` hoặc `sub` chỉ vì nó xuất hiện trong chuỗi JSON chưa được xác minh.**
+In protocols like **OpenID Connect (OIDC)**, the application must verify relevant security properties of tokens/responses (such as signature, issuer, audience, expiration, and flow bindings like nonce where applicable) per exact configuration. **Never trust a `role`, `email`, or `sub` value simply because it appears inside unverified JSON.**
 
-### OIDC và OAuth 2.0 khác nhau ở trọng tâm
+### OIDC and OAuth 2.0 Differ in Focus
 
-| Khái niệm | Mục tiêu cơ bản |
+| Concept | Fundamental Goal |
 | --- | --- |
-| **OpenID Connect** | Lớp nhận diện/xác thực người dùng xây trên OAuth 2.0; cung cấp cách ứng dụng biết người dùng đã được xác thực |
-| **OAuth 2.0** | Khuôn khổ ủy quyền cấp quyền truy cập cho client trong một phạm vi, không phải giao thức xác thực người dùng độc lập |
-| **ID token** | Thông tin/khẳng định về sự kiện xác thực và chủ thể trong OIDC |
-| **Access token** | Bằng chứng client được cấp quyền truy cập đến resource server theo cơ chế được chấp nhận |
-| **Scope/claims** | Mô tả phạm vi và thuộc tính, cần diễn giải theo chính sách; không tự chứng minh quyền trên mọi đối tượng cụ thể |
+| **OpenID Connect** | Identity/user authentication layer built on OAuth 2.0; tells an application that a user has been authenticated |
+| **OAuth 2.0** | Authorization framework granting scoped access to a client, not a standalone user authentication protocol |
+| **ID token** | Claims/assertions about the authentication event and subject in OIDC |
+| **Access token** | Evidence that a client was granted access to a resource server under an accepted mechanism |
+| **Scope/claims** | Describe scopes and attributes, interpreted by policy; do not automatically prove rights over every specific object |
 
-**Sai lầm phổ biến:** “Đã nhận access token nên đã biết chắc người dùng là ai.” Access token có mục đích truy cập API; nếu muốn xác thực người dùng cho ứng dụng, phải dùng luồng OIDC và xác minh bằng chứng đúng cách. Ngược lại, **ID token không phải vật thay thế access token để gọi API**.
+**Common mistake:** "Having received an access token, we definitely know who the user is." An access token is meant for calling APIs; to authenticate a user for an application, use an OIDC flow and validate evidence properly. Conversely, **an ID token is not a substitute for an access token to call APIs**.
 
-Ngay cả khi IdP đã thực hiện MFA, ứng dụng vẫn cần kiểm tra **quyền nghiệp vụ riêng** đối với tài liệu, giao dịch hay hồ sơ mà ứng dụng quản lý. IdP xác thực tốt không tự quyết định ai được xóa mọi tài liệu.
+Even when the IdP has performed MFA, the application must still check **its own business permissions** for the documents, transactions, or records it manages. Strong IdP authentication does not decide who can delete every document.
 
-## 13. Những nhầm lẫn phổ biến và hậu quả
+## 13. Common Confusions and Their Consequences
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Confusion | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “Biết username nghĩa là biết người dùng” | Username có thể công khai | Cần bằng chứng xác thực |
-| “Email nhận OTP chứng minh danh tính pháp lý” | Kiểm soát email không tự chứng minh con người ngoài đời | Identity proofing là bước riêng nếu cần |
-| “Đăng nhập đúng là có quyền xem mọi tài liệu” | Quyền khác nhau theo tài nguyên và vai trò | Đánh giá authorization trên từng thao tác |
-| “Đã MFA thì không bị phishing” | OTP có thể bị lừa và chuyển tiếp | Phương thức ràng buộc origin như FIDO2 chống phishing tốt hơn |
-| “Hai mật khẩu = hai yếu tố” | Đều thuộc nhóm kiến thức | MFA cần các nhóm yếu tố phù hợp |
-| “Chạm xác nhận push luôn là an toàn” | Có thể bị push fatigue/lừa chấp nhận | Number matching, context và kiểm soát rủi ro |
-| “Quét vân tay trên điện thoại nghĩa là server nhận vân tay” | Nhiều thiết kế chỉ dùng biometric để mở khóa trên thiết bị | Phân biệt kiểm tra cục bộ và bằng chứng mật mã tới server |
-| “MFA tự bảo vệ session” | Cookie/token sau đăng nhập vẫn có thể bị chiếm | Bảo vệ phiên, token và đánh giá rủi ro |
-| “Role admin là một yếu tố xác thực” | Role mô tả quyền được cấp | Role là dữ liệu authorization |
-| “Thêm MFA có thể sửa lỗi truy cập tài nguyên của người khác” | Nguyên nhân là thiếu kiểm soát quyền đối tượng | Kiểm tra quyền cho từng object/action |
-| “OIDC và OAuth là một thứ” | Có mục đích khác nhau | OIDC tập trung nhận diện; OAuth cấp quyền truy cập |
-| “Dùng MFA xong thì không cần quy trình khôi phục” | Người dùng có thể mất thiết bị | Recovery có kiểm soát, tránh lối đi yếu hơn login |
-| “Tắt tài khoản là xong” | Phiên/token cũ có thể vẫn còn thời hạn | Thu hồi/giới hạn phiên và quyền liên quan |
-| “MFA càng nhiều bước càng mạnh” | Các bước có thể cùng yếu tố và cùng điểm yếu | Đánh giá độc lập, phishing resistance và vòng đời |
+| "Knowing a username means knowing the user" | Usernames can be public | Authentication evidence is required |
+| "An email receiving OTP proves legal identity" | Controlling an email does not prove the real-world person | Identity proofing is a separate step if needed |
+| "Valid login means permission to view all documents" | Permissions vary by resource and role | Evaluate authorization on each operation |
+| "With MFA, you can't be phished" | OTPs can be tricked and relayed | Origin-bound methods like FIDO2 resist phishing better |
+| "Two passwords = two factors" | Both belong to knowledge | MFA requires appropriate factor categories |
+| "Tapping approve on push is always safe" | Push fatigue / deceptive approval can occur | Number matching, context, and risk controls |
+| "Scanning a fingerprint on a phone means the server receives the fingerprint" | Many designs only use biometrics to unlock locally on the device | Distinguish local checks from cryptographic proof sent to server |
+| "MFA protects sessions automatically" | Post-login cookies/tokens can still be stolen | Protect sessions, tokens, and assess risk |
+| "Admin role is an authentication factor" | Roles describe granted permissions | Roles are authorization data |
+| "Adding MFA fixes accessing another user's resources" | Root cause is missing object-level access control | Check permissions per object/action |
+| "OIDC and OAuth are the same thing" | They serve different purposes | OIDC focuses on authentication; OAuth delegates access |
+| "With MFA, you don't need a recovery process" | Users can lose devices | Controlled recovery avoiding paths weaker than login |
+| "Disabling the account is enough" | Old sessions/tokens may remain valid | Revoke/limit associated sessions and permissions |
+| "More MFA steps always mean stronger security" | Steps may share the same factor and weakness | Evaluate independence, phishing resistance, and lifecycle |
 
-## 14. Nguyên tắc xây dựng quy trình định danh–xác thực–phân quyền
+## 14. Principles for Building an Identification–Authentication–Authorization Flow
 
-Một thiết kế tốt bắt đầu từ việc xác định **mục tiêu bảo vệ**:
+Good design begins by defining **protection objectives**:
 
-1. **Tài sản cần bảo vệ là gì?** Hồ sơ sức khỏe, tài liệu nội bộ, dữ liệu tài chính hay máy móc?
-2. **Ai là chủ thể?** Người, tổ chức, thiết bị, dịch vụ hay khách ẩn danh?
-3. **Cần biết danh tính ở mức nào?** Bí danh, tài khoản nội bộ, hay danh tính đã được kiểm chứng?
-4. **Đe dọa nào cần phòng?** Lộ mật khẩu, phishing, chiếm thiết bị, giả mạo phiên, truy cập vượt quyền?
-5. **Cần xác thực mạnh đến đâu?** Yêu cầu MFA khi nào, chọn phương thức nào, hỗ trợ người dùng nào?
-6. **Quyền được cấp ra sao?** Vai trò, sở hữu tài nguyên, quan hệ, hạn mức, điều kiện môi trường?
-7. **Đánh giá quyền ở đâu?** API/resource server phải thực thi chính sách, không chỉ ẩn nút trên giao diện.
-8. **Khi điều kiện thay đổi thì sao?** Thu hồi vai trò, mất thiết bị, khóa tài khoản, phát hiện rủi ro hoặc kết thúc phiên?
-9. **Người dùng khôi phục thế nào?** Thêm/thay authenticator qua quy trình chống chiếm đoạt.
-10. **Audit có trả lời được chuyện gì đã xảy ra không?** Ghi thời gian, loại sự kiện, chủ thể, tài nguyên, quyết định, nhưng tránh lưu bí mật.
+1. **What assets need protection?** Health records, internal documents, financial data, or machines?
+2. **Who are the subjects?** Humans, organizations, devices, services, or anonymous guests?
+3. **To what degree must identity be known?** Pseudonym, internal account, or verified real-world identity?
+4. **Which threats must be mitigated?** Leaked passwords, phishing, device theft, session spoofing, unauthorized access?
+5. **How strong must authentication be?** When is MFA required, which methods, and which users need support?
+6. **How are permissions granted?** Roles, resource ownership, relationships, limits, environmental conditions?
+7. **Where is authorization evaluated?** The API/resource server must enforce policy, not merely hide UI buttons.
+8. **What happens when conditions change?** Role revocation, lost device, account lock, risk detection, or session termination?
+9. **How do users recover?** Adding/replacing authenticators through a takeover-resistant process.
+10. **Can audits answer what happened?** Log timestamp, event type, subject, resource, and decision, while avoiding storing secrets.
 
-### Chính sách từ chối mặc định
+### Default-Deny Policy
 
-Với thao tác cần bảo vệ, nguyên tắc thường áp dụng là **deny by default**: nếu không có cơ sở cho phép theo chính sách thì từ chối. Việc một người đã xác thực không tự tạo cơ sở cho phép đọc một đối tượng không thuộc phạm vi được cấp.
+For protected operations, the standard principle is **deny by default**: if no policy basis allows the request, reject it. Being authenticated does not create a basis to read an object outside granted scope.
 
-Ví dụ chính sách logic:
+Logical policy example:
 
 ```text
-Yêu cầu: người dùng U muốn DELETE hồ sơ R
+Request: user U wants to DELETE record R
 
-Nếu phiên không hợp lệ        -> DENY
-Nếu U không có quyền DELETE   -> DENY
-Nếu R không thuộc phạm vi U   -> DENY
-Nếu thao tác cần step-up
-  mà xác thực bổ sung chưa đạt -> REQUIRE STEP-UP / DENY
-Nếu các điều kiện đều đạt     -> ALLOW
+If session is invalid         -> DENY
+If U lacks DELETE permission  -> DENY
+If R is outside U's scope     -> DENY
+If action needs step-up
+  and extra auth is not met   -> REQUIRE STEP-UP / DENY
+If all conditions are met     -> ALLOW
 ```
 
-Đây là **mô hình suy nghĩ**, không phải đặc tả cài đặt. Trong thực tế cần xét race condition, quyền bị thu hồi, transaction, tính nhất quán của dữ liệu và logging. Nhưng nguyên tắc dễ nhớ: **xác thực ai đang yêu cầu; phân quyền điều họ được làm**.
+This is a **mental model**, not an implementation specification. In practice, one must consider race conditions, revoked permissions, transactions, data consistency, and logging. Yet the rule is easy to recall: **authenticate who is asking; authorize what they can do**.
 
-## 15. Lựa chọn MFA theo rủi ro và khả năng sử dụng
+## 15. Choosing MFA Based on Risk and Usability
 
-Chọn MFA không chỉ là chọn “gửi mã qua đâu”. Cần cân nhắc rủi ro, quyền riêng tư, khả năng tiếp cận và nhu cầu dự phòng.
+Choosing MFA is more than picking "where to send a code." It requires weighing risk, privacy, accessibility, and backup needs.
 
-| Phương thức | Ưu điểm | Điểm cần cân nhắc |
+| Method | Advantages | Considerations |
 | --- | --- | --- |
-| **TOTP trong ứng dụng xác thực** | Phổ biến, có thể hoạt động không cần SMS, tạo mã tại thiết bị | Mã có thể bị phishing, secret chia sẻ có thể bị sao chép |
-| **SMS/thoại** | Dễ tiếp cận với nhiều người dùng | SIM swap, chuyển hướng số, rủi ro mạng viễn thông và phishing |
-| **Push approval** | Thao tác thuận tiện | Push fatigue và lừa xác nhận; cần number matching/context phù hợp |
-| **FIDO2 security key** | Xác thực mật mã, có khả năng chống phishing nhờ ràng buộc origin | Cần hỗ trợ thiết bị/trình duyệt, chính sách đăng ký và khóa dự phòng |
-| **Passkey** | Trải nghiệm thuận tiện, có thể giảm phụ thuộc mật khẩu và chống phishing theo giao thức | Phải phân biệt synced/device-bound, user verification, thiết bị mới và recovery |
-| **Biometric dùng với authenticator** | Thuận tiện để xác minh người dùng tại thiết bị | Chống giả mạo, fallback, quyền riêng tư và trợ năng |
+| **TOTP in authenticator app** | Widespread, works without SMS, generates codes on device | Codes can be phished; shared secrets can be copied |
+| **SMS/voice** | Accessible to many users | SIM swap, number forwarding, telecom network risks, and phishing |
+| **Push approval** | Convenient interaction | Push fatigue and deceptive approvals; needs appropriate number matching/context |
+| **FIDO2 security key** | Cryptographic authentication, phishing-resistant via origin binding | Requires device/browser support, enrollment policy, and backup keys |
+| **Passkey** | Convenient UX, can reduce password reliance and resist phishing by protocol | Must distinguish synced/device-bound, user verification, new devices, and recovery |
+| **Biometrics used with authenticator** | Convenient on-device user verification | Anti-spoofing, fallbacks, privacy, and accessibility |
 
-Một tổ chức có thể lựa chọn **phương thức chống phishing** cho vai trò quản trị hoặc các giao dịch nhạy cảm, trong khi hỗ trợ phương thức khác cho nhóm người dùng chưa có thiết bị tương thích. Tuy nhiên, **mức an toàn của toàn hệ thống có thể bị kéo xuống bởi phương thức dự phòng hoặc phục hồi yếu nhất**.
+An organization might choose **phishing-resistant methods** for administrative roles or sensitive transactions while supporting other methods for users without compatible hardware. However, **overall system security can be dragged down by the weakest backup or recovery method**.
 
-### Tình huống mất thiết bị
+### Lost Device Scenario
 
-Giả sử người dùng mất điện thoại có ứng dụng OTP. Nếu bộ phận hỗ trợ chỉ hỏi ngày sinh rồi tắt MFA, một kẻ tấn công biết thông tin cá nhân có thể chiếm tài khoản mà không cần biết secret OTP.
+Suppose a user loses a phone with an OTP app. If support merely asks for a date of birth and disables MFA, an attacker knowing personal info can take over the account without knowing the OTP secret.
 
-Quy trình khôi phục tốt cần:
+A sound recovery process needs:
 
-- Cách chứng minh chủ tài khoản đủ mạnh theo rủi ro.
-- Cơ chế xác minh độc lập và xử lý yêu cầu bất thường.
-- Thông báo khi authenticator mới được thêm hoặc yếu tố cũ bị xóa.
-- Kiểm soát trì hoãn/phê duyệt cho hành động nhạy cảm khi cần.
-- Phương án dự phòng an toàn, ví dụ khóa dự phòng đã đăng ký hoặc recovery code được bảo vệ, không coi recovery code tự thân là “hai yếu tố” trong mọi tình huống.
-- Audit và khả năng thu hồi phiên/thiết bị bị mất.
+- Risk-appropriate proof of account ownership.
+- Independent verification mechanisms and handling of anomalous requests.
+- Notifications when a new authenticator is added or an old factor is removed.
+- Delay/approval controls for sensitive actions when needed.
+- Safe backup options, such as pre-registered backup keys or protected recovery codes, without treating recovery codes themselves as "two factors" in all situations.
+- Auditing and the ability to revoke lost sessions/devices.
 
-Vòng đời xác thực bao gồm **đăng ký, sử dụng, thay đổi, phục hồi và thu hồi**, không chỉ màn hình đăng nhập.
+The authentication lifecycle spans **enrollment, usage, replacement, recovery, and revocation**, not just the login screen.
 
-## 16. Kiểm thử ba lớp bằng các tình huống đối lập
+## 16. Testing the Three Layers with Contrast Scenarios
 
-Một đội bảo mật có thể thiết kế test theo ma trận, không cần xem mã nguồn:
+A security team can design a test matrix without reading source code:
 
-| Ca kiểm thử | Đầu vào/tình trạng | Kỳ vọng |
+| Test Case | Input / Condition | Expectation |
 | --- | --- | --- |
-| T1 — sai định danh | Username chưa tồn tại | Không cung cấp quyền truy cập; thông báo lỗi không làm lộ dữ liệu không cần thiết |
-| T2 — đúng tên, sai bằng chứng | Username có thật nhưng mật khẩu sai | Xác thực thất bại, không tạo phiên đăng nhập như chủ tài khoản |
-| T3 — thiếu yếu tố thứ hai | Mật khẩu đúng, MFA bắt buộc nhưng không hoàn tất | Không cấp phiên có mức đảm bảo yêu cầu |
-| T4 — đúng MFA, thiếu quyền | Đăng nhập thành công, role không cho xóa | Yêu cầu xóa bị từ chối |
-| T5 — đổi object ID | User A truy vấn đối tượng chỉ thuộc User B | Bị từ chối ở phía hệ thống xử lý yêu cầu |
-| T6 — thu hồi vai trò | Role bị thu hồi khi phiên vẫn hoạt động | Yêu cầu mới không được dùng quyền đã thu hồi vượt quá chính sách |
-| T7 — hành động nhạy cảm | User có quyền nhưng phiên xác thực đã quá cũ | Yêu cầu reauthentication/step-up theo chính sách |
-| T8 — mất thiết bị | User cần đăng ký authenticator mới | Đi qua recovery được bảo vệ và có audit |
-| T9 — token/phiên hết hạn | Phiên không còn hợp lệ | Không cho truy cập qua phiên cũ |
-| T10 — tài nguyên công khai | Người dùng chưa đăng nhập | Cho phép hoặc từ chối theo chính sách của tài nguyên công khai, không “tự động” buộc tài khoản |
+| T1 — wrong identifier | Nonexistent username | Grant no access; error messages avoid leaking unnecessary data |
+| T2 — valid name, wrong proof | Real username, wrong password | Authentication fails; no login session created as account owner |
+| T3 — missing second factor | Correct password, MFA required but incomplete | Do not issue a session at the required assurance level |
+| T4 — valid MFA, missing permission | Successful sign-in, role does not allow deletion | Delete request is denied |
+| T5 — swapped object ID | User A queries an object belonging only to User B | Denied at the request-handling backend |
+| T6 — revoked role | Role revoked while session remains active | New requests cannot use revoked permissions beyond policy |
+| T7 — sensitive action | User has permission but auth session is too old | Require re-authentication/step-up per policy |
+| T8 — lost device | User needs to enroll a new authenticator | Goes through protected and audited recovery |
+| T9 — expired token/session | Session is no longer valid | Deny access through the old session |
+| T10 — public resource | Unauthenticated user | Allow or deny per public resource policy, without "automatically" forcing an account |
 
-Lưu ý: **ẩn một nút trong giao diện không phải phân quyền**. Với ca T4/T5, thử gửi yêu cầu trực tiếp tới API hoặc tài nguyên tương ứng trong môi trường kiểm thử được phép; kết quả phải do **backend/resource server** kiểm soát.
+Note: **hiding a UI button is not authorization**. For cases T4/T5, send requests directly to the corresponding API or resource in an authorized test environment; enforcement must reside on the **backend/resource server**.
 
-Tương tự, “MFA đã được đánh dấu complete” trên client chưa phải bằng chứng: hệ thống xác thực phải kiểm chứng bằng chứng hợp lệ và phía ứng dụng phải kiểm tra kết quả từ nguồn đáng tin cậy.
+Similarly, "MFA marked complete" on the client is not proof: the authentication system must verify valid evidence and the application must inspect the result from a trusted source.
 
-## 17. Một bài tập tình huống: chuyển tiền trong doanh nghiệp
+## 17. Case Study Exercise: Enterprise Funds Transfer
 
-Giả sử một hệ thống thanh toán có ba vai trò:
+Suppose a payment system has three roles:
 
-| Vai trò | Xem giao dịch | Tạo lệnh chuyển | Duyệt lệnh chuyển |
+| Role | View Transactions | Create Transfer | Approve Transfer |
 | --- | --- | --- | --- |
-| `viewer` | Có | Không | Không |
-| `maker` | Có | Có | Không |
-| `approver` | Có | Không theo chính sách minh họa | Có |
+| `viewer` | Yes | No | No |
+| `maker` | Yes | Yes | No |
+| `approver` | Yes | No under illustrative policy | Yes |
 
-Chính sách bổ sung:
+Additional policies:
 
-- Mọi vai trò đều đăng nhập bằng cơ chế xác thực được tổ chức chấp nhận.
-- Người duyệt lệnh lớn cần **step-up authentication** gần thời điểm phê duyệt.
-- Một người không được vừa tạo vừa tự duyệt cùng giao dịch khi chính sách yêu cầu **separation of duties**.
-- Mọi quyết định duyệt cần ghi audit phù hợp.
+- All roles sign in using an organization-approved authentication mechanism.
+- High-value transfer approvers require recent **step-up authentication** near approval time.
+- One person cannot both create and self-approve the same transaction when **separation of duties** applies.
+- All approval decisions must be properly audited.
 
-Xét bốn trường hợp:
+Consider four cases:
 
-**Trường hợp A:** người dùng nhập đúng username của một `approver` nhưng không vượt qua xác thực. Hệ thống phải dừng ở bước **authentication**, không dựa vào role của tài khoản đã được khai để cho truy cập.
+**Case A:** someone enters a valid `approver` username but fails authentication. The system must stop at **authentication**, never granting access based on the claimed account's role.
 
-**Trường hợp B:** một `maker` đăng nhập bằng phương thức MFA mạnh và gửi yêu cầu phê duyệt. **Authorization** vẫn từ chối vì role không có hành động `approve`; step-up thêm không làm role biến thành `approver`.
+**Case B:** a `maker` signs in with strong MFA and submits an approval request. **Authorization** still denies it because the role lacks the `approve` action; extra step-up does not turn the role into `approver`.
 
-**Trường hợp C:** một `approver` đăng nhập đúng, có quyền duyệt, nhưng phiên đã quá lâu. Hệ thống có thể yêu cầu **step-up** trước khi phê duyệt, rồi đánh giá lại các điều kiện khác.
+**Case C:** an `approver` signs in properly and holds approval rights, yet the session is too old. The system can require **step-up** before approval, then re-evaluate remaining conditions.
 
-**Trường hợp D:** một `approver` có quyền và xác thực đủ mạnh nhưng chính họ là người tạo giao dịch cần duyệt. Nếu chính sách tách nhiệm vụ áp dụng, hệ thống vẫn **từ chối** do ràng buộc nghiệp vụ.
+**Case D:** an `approver` has permissions and strong authentication, yet is the creator of the transaction under review. If separation of duties applies, the system still **denies** due to the business constraint.
 
-Bài tập này cho thấy xác thực và phân quyền có thể cùng xuất hiện trong một quyết định nhưng **không đồng nghĩa**: xác thực chứng minh chủ thể; phân quyền cùng các ràng buộc nghiệp vụ quyết định thao tác có được phép hay không.
+This exercise shows that authentication and authorization can both appear in a single decision yet **are not synonymous**: authentication proves the subject; authorization together with business constraints decides whether the action is permitted.
 
-## 18. Bài tập thực hành và thảo luận
+## 18. Practice Exercises and Discussion
 
-**Bài 1 — Gắn nhãn ba hoạt động.** Với một dịch vụ lưu trữ ảnh, hãy phân loại: người dùng nhập email, xác nhận bằng passkey, xem ảnh của mình, cố xóa ảnh của người khác, và thay đổi vai trò được cấp.
+**Exercise 1 — Labeling three activities.** For a photo storage service, classify: user enters email, confirms with passkey, views own photos, attempts to delete someone else's photo, and changes assigned role.
 
-**Bài 2 — Nhận diện hai yếu tố thật.** Xét các cặp: mật khẩu + PIN, mật khẩu + TOTP, mật khẩu + câu hỏi bí mật, mật khẩu + khóa FIDO2. Giải thích vì sao “hai lần nhập” không đủ để kết luận là MFA.
+**Exercise 2 — Identifying two genuine factors.** Examine pairs: password + PIN, password + TOTP, password + security question, password + FIDO2 key. Explain why "two inputs" is insufficient to conclude MFA.
 
-**Bài 3 — Identity proofing.** Một ứng dụng đặt lịch cho phép đăng ký bằng tên tự chọn. Một ngân hàng yêu cầu đối chiếu danh tính trước khi mở tài khoản. Hãy phân biệt yêu cầu identity proofing ở hai môi trường và vì sao cả hai vẫn có thể dùng MFA.
+**Exercise 3 — Identity proofing.** A booking app lets users sign up with a chosen name. A bank requires identity verification before opening an account. Distinguish identity proofing requirements across both settings and explain why both can still use MFA.
 
-**Bài 4 — Object-level authorization.** Cho người dùng A và B đã đăng nhập. B sở hữu tài liệu số 200, A sở hữu tài liệu số 100. Hãy viết các trường subject, action, resource, context tối thiểu cho yêu cầu A đọc tài liệu 200. Kết quả mong đợi là gì?
+**Exercise 4 — Object-level authorization.** Given signed-in users A and B. B owns document 200; A owns document 100. Write the minimum subject, action, resource, and context fields for A requesting to read document 200. What is the expected decision?
 
-**Bài 5 — Step-up đúng mục tiêu.** Một người có quyền thay đổi mật khẩu của **chính** tài khoản mình, nhưng phiên đăng nhập từ nhiều giờ trước. Hãy mô tả khi nào hệ thống yêu cầu xác thực bổ sung và vì sao việc xác thực lại không cấp quyền đổi mật khẩu tài khoản người khác.
+**Exercise 5 — Targeted step-up.** Someone is authorized to change the password of **their own** account, yet their login session is hours old. Describe when the system requires extra authentication and why re-authenticating does not grant permission to change someone else's password.
 
-**Bài 6 — Đăng nhập liên kết.** Vẽ một sơ đồ có người dùng, IdP, ứng dụng và resource server. Chỉ rõ nơi xác thực, nơi kiểm tra token và nơi quyết định quyền đọc tài liệu.
+**Exercise 6 — Federated login.** Draw a diagram with user, IdP, application, and resource server. Indicate where authentication happens, where tokens are verified, and where document read permissions are decided.
 
-**Bài 7 — Khôi phục tài khoản.** Người dùng mất thiết bị MFA. Thiết kế ít nhất ba kiểm soát để người thật phục hồi được mà kẻ lừa đảo không dễ thêm thiết bị của mình.
+**Exercise 7 — Account recovery.** A user loses their MFA device. Design at least three controls so the genuine owner can recover without making it easy for an impostor to add their own device.
 
-**Bài 8 — Review rủi ro.** Một hệ thống đã bật OTP nhưng vẫn bị lộ dữ liệu vì API không kiểm tra owner ID. Xác định lỗ hổng thuộc lớp nào và nêu biện pháp cần sửa mà không chỉ nói “bật MFA mạnh hơn”.
+**Exercise 8 — Risk review.** A system has OTP enabled yet still leaked data because an API failed to check owner ID. Identify which layer the flaw belongs to and state the needed fix beyond saying "enable stronger MFA."
 
-**Bài 9 — Quyền bị thu hồi.** Một nhân viên chuyển phòng ban trong khi vẫn đăng nhập. Hãy mô tả điều gì cần xảy ra ở lần yêu cầu xem dữ liệu tiếp theo, và những vấn đề có thể có với cache quyền/token đã cấp.
+**Exercise 9 — Revoked permissions.** An employee switches departments while still signed in. Describe what must happen on the next data-view request, and potential issues with cached permissions/issued tokens.
 
-**Bài 10 — Thiết kế bài kiểm thử.** Xây dựng ít nhất sáu ca test bao phủ đăng nhập sai, thiếu MFA, đủ MFA nhưng sai quyền, truy cập sai đối tượng, step-up và khôi phục authenticator. Với mỗi ca, ghi đầu vào, quyết định mong đợi và bằng chứng cần thu thập không chứa bí mật.
+**Exercise 10 — Designing test cases.** Build at least six test cases covering bad login, missing MFA, valid MFA with wrong permissions, unauthorized object access, step-up, and authenticator recovery. For each case, record inputs, expected decision, and non-secret evidence to collect.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Định danh khác xác thực ở điểm nào?
-2. Username hoặc mã khách hàng có phải bí mật đủ để xác thực không?
-3. Identity proofing khi tạo tài khoản khác gì với authentication khi đăng nhập?
-4. Có MFA có đồng nghĩa hệ thống đã xác minh danh tính pháp lý ngoài đời không?
-5. Vì sao mật khẩu + PIN thường không phải MFA?
-6. Vì sao việc có hai mã OTP không tự động tạo ra hai yếu tố độc lập?
-7. Tại sao sinh trắc học mở khóa thiết bị không đồng nghĩa máy chủ nhận hoặc lưu ảnh sinh trắc học?
-8. FIDO2/WebAuthn hỗ trợ chống phishing ở đặc điểm giao thức nào?
-9. Một người đăng nhập thành công nhưng không có quyền đọc hồ sơ sẽ nhận quyết định gì?
-10. RBAC, ABAC và ReBAC khác nhau ở tiêu chí ra quyết định nào?
-11. MFA bổ sung ở một giao dịch nhạy cảm có tự cấp quyền duyệt giao dịch cho người chưa có quyền không?
-12. Vì sao access token không nên được xem là ID token?
-13. Nếu quyền của nhân viên bị thu hồi, phiên đang hoạt động cần được xử lý thế nào?
-14. Vì sao một hệ thống có MFA vẫn có thể gặp lỗi broken object-level authorization?
-15. Vì sao quy trình khôi phục tài khoản có thể làm suy yếu toàn bộ lợi ích của MFA?
-16. Những dữ liệu nào không nên ghi vào audit log, ngay cả khi cần truy vết đăng nhập?
+1. How does identification differ from authentication?
+2. Are usernames or customer IDs sufficient secrets for authentication?
+3. How does identity proofing at account creation differ from authentication at login?
+4. Does having MFA imply the system has verified real-world legal identity?
+5. Why is password + PIN usually not MFA?
+6. Why does having two OTP codes not automatically create two independent factors?
+7. Why does biometric device unlock not mean the server receives or stores biometric images?
+8. Which protocol feature of FIDO2/WebAuthn supports phishing resistance?
+9. What decision will a user who signed in successfully yet lacks read permission receive?
+10. In what decision criteria do RBAC, ABAC, and ReBAC differ?
+11. Does additional MFA on a sensitive transaction automatically grant approval authority to an unauthorized user?
+12. Why should an access token not be treated as an ID token?
+13. When an employee's permissions are revoked, how should active sessions be handled?
+14. Why can a system with MFA still suffer from broken object-level authorization?
+15. Why can an account recovery workflow undermine all benefits of MFA?
+16. Which data should never be written to audit logs, even when login traceability is needed?
 
-## 19. Bảng thuật ngữ ngắn
+## 19. Brief Glossary
 
-| Thuật ngữ | Nghĩa thực hành |
+| Term | Practical Meaning |
 | --- | --- |
-| **Identity** | Hồ sơ danh tính của một chủ thể được hệ thống/tổ chức quản lý |
-| **Identifier** | Giá trị tham chiếu tới identity, chẳng hạn account ID |
-| **Identification** | Khai hoặc xác định danh tính được sử dụng trong một tương tác |
-| **Identity proofing** | Kiểm tra bằng chứng để liên kết cá nhân thực với identity khi cần |
-| **Authentication** | Kiểm chứng bằng chứng kiểm soát danh tính/authenticator |
-| **Authenticator** | Phương tiện tạo bằng chứng xác thực |
-| **MFA** | Kết hợp ít nhất hai nhóm yếu tố xác thực phù hợp |
-| **Authorization** | Quyết định chủ thể có được thực hiện hành động với tài nguyên không |
-| **Least privilege** | Cấp quyền tối thiểu theo nhiệm vụ, phạm vi và thời gian |
-| **Step-up authentication** | Yêu cầu xác thực bổ sung khi độ mạnh hoặc độ mới chưa đáp ứng hành động |
-| **Session** | Trạng thái duy trì việc người dùng đã xác thực trong một khoảng thời gian |
-| **IdP / RP** | Nhà cung cấp danh tính / dịch vụ tin vào bằng chứng xác thực |
-| **RBAC / ABAC / ReBAC** | Phân quyền theo vai trò / thuộc tính / quan hệ |
-| **Audit** | Ghi nhận sự kiện để kiểm tra, điều tra và quy trách nhiệm theo chính sách |
+| **Identity** | Identity profile of a subject managed by a system/organization |
+| **Identifier** | Value referencing an identity, such as an account ID |
+| **Identification** | Claiming or resolving the identity used in an interaction |
+| **Identity proofing** | Checking evidence to bind a real individual to an identity when needed |
+| **Authentication** | Verifying evidence of control over an identity/authenticator |
+| **Authenticator** | Means generating authentication evidence |
+| **MFA** | Combining at least two appropriate authentication factor categories |
+| **Authorization** | Deciding whether a subject may perform an action on a resource |
+| **Least privilege** | Granting minimal permissions needed for a task, scope, and duration |
+| **Step-up authentication** | Requiring extra authentication when strength or freshness is insufficient for an action |
+| **Session** | State maintaining a user's authenticated status over a period |
+| **IdP / RP** | Identity Provider / service relying on authentication evidence |
+| **RBAC / ABAC / ReBAC** | Authorization by role / attribute / relationship |
+| **Audit** | Recording events for inspection, investigation, and accountability per policy |
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- **Định danh** trả lời “đang khai mình là ai?”, **xác thực** trả lời “có bằng chứng hợp lệ không?”, **phân quyền** trả lời “được làm gì với tài nguyên nào?”.
-- **Identity proofing** là công việc liên kết tài khoản với con người/danh tính thật khi cần; nó không đồng nhất với việc nhập username hoặc xác thực đăng nhập hàng ngày.
-- **MFA** nâng độ tin cậy của xác thực nhờ các yếu tố phù hợp, nhưng **không tự cấp vai trò, không sửa lỗi phân quyền và không bảo vệ mọi phiên bị chiếm đoạt**.
-- **Hai bước không nhất thiết là hai yếu tố**. Đánh giá MFA dựa trên loại yếu tố, phương thức, mức độ độc lập, khả năng chống phishing và cách bảo vệ/khôi phục authenticator.
-- **Authorization phải kiểm tra quyền của đúng chủ thể đối với đúng hành động, đúng tài nguyên và điều kiện**, kể cả sau khi người dùng đã đăng nhập thành công.
-- **Step-up authentication chỉ tăng mức bảo đảm**, không thay thế quyền nghiệp vụ. Người không có quyền vẫn không được phép thao tác sau khi làm thêm MFA.
-- **Bảo vệ toàn bộ vòng đời** gồm đăng ký, xác thực, thiết lập phiên, thu hồi quyền, đăng ký thiết bị, phục hồi tài khoản và audit để MFA thực sự phát huy tác dụng.
+- **Identification** answers "who do you claim to be?", **authentication** answers "is there valid evidence?", and **authorization** answers "what can you do on which resource?".
+- **Identity proofing** is the work of binding an account to a real person/identity when required; it is not identical to entering a username or daily login authentication.
+- **MFA** raises authentication confidence through appropriate factors, yet **does not grant roles, fix authorization bugs, or protect all hijacked sessions**.
+- **Two steps are not necessarily two factors**. Evaluate MFA based on factor categories, method, independence, phishing resistance, and how authenticators are protected/recovered.
+- **Authorization must check the permissions of the right subject for the right action, right resource, and conditions**, even after the user has successfully signed in.
+- **Step-up authentication only increases assurance**, not replacing business permissions. Unauthorized users remain denied even after completing extra MFA.
+- **Protect the entire lifecycle**—including enrollment, authentication, session establishment, permission revocation, device enrollment, account recovery, and auditing—for MFA to truly be effective.

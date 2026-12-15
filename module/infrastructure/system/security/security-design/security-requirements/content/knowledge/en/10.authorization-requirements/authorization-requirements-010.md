@@ -1,305 +1,305 @@
-# Function-level authorization — Yêu cầu phân quyền theo chức năng
+# Function-level authorization — Function-level permission requirements
 
-## 1. Phân quyền theo chức năng bảo vệ điều gì?
+## 1. What does function-level authorization protect?
 
-**Function-level authorization** là việc kiểm tra một chủ thể có được phép thực hiện một chức năng hoặc hành động nghiệp vụ hay không. Chức năng có thể là xuất báo cáo, công bố tài liệu, quản lý thành viên, thay chính sách hoặc chạy một tác vụ vận hành. Endpoint, resolver GraphQL, thông điệp trong hàng đợi và lệnh nội bộ là những đường vào để thực hiện chức năng đó.
+**Function-level authorization** is checking whether a subject is permitted to perform a business function or action. Functions can include exporting reports, publishing documents, managing members, changing policies, or running an operational task. Endpoints, GraphQL resolvers, queue messages, and internal commands are entry paths to invoke those functions.
 
-Trong chương **Yêu cầu authorization**, mục tiêu của đặc tả là chuyển câu “chỉ người có quyền mới được dùng tính năng” thành hợp đồng cụ thể: chủ thể nào được gọi hành động nào, trong phạm vi nào, qua những đường vào nào, hệ thống kiểm tra ở đâu và sẽ phản ứng thế nào khi không đủ quyền.
+In the **Authorization requirements** chapter, the specification goal is turning “only authorized users may use the feature” into a concrete contract: which subject may call which action, within which scope, through which entry paths, where the system checks, and how it responds when permissions are insufficient.
 
-Ví dụ, người viết tài liệu có thể sửa bản nháp nhưng không được công bố. Nếu ứng dụng chỉ ẩn nút “Công bố”, người dùng vẫn có thể gọi trực tiếp `POST /documents/{id}/publish`. Nếu server thực hiện mà không xét quyền công bố, đây là lỗi phân quyền theo chức năng, thường gọi là **broken function-level authorization**.
+For example, an author may edit a draft yet not publish it. If the app merely hides the “Publish” button, users can still call `POST /documents/{id}/publish` directly. If the server executes without checking publish permission, that is a function-level authorization flaw, commonly called **broken function-level authorization**.
 
-Một yêu cầu có thể kiểm chứng:
+A verifiable requirement:
 
-> **FLA-PUB-01:** Mọi đường thực hiện công bố tài liệu phải yêu cầu quyền `document:publish` trong tenant đích trước khi thay đổi trạng thái, phát sự kiện công bố hoặc gọi hệ thống phân phối nội dung. Người chỉ có quyền đọc hoặc sửa tài liệu không được thực hiện chức năng này, kể cả với tài liệu do chính mình tạo.
+> **FLA-PUB-01:** Every path performing document publication must require `document:publish` permission in the target tenant before changing state, emitting publication events, or calling the content distribution system. Users holding only read or edit permissions must not perform this function, even on documents they created themselves.
 
-Chức năng được phép còn phải chịu các kiểm tra đối tượng và điều kiện nghiệp vụ. Có quyền công bố không tự cho phép công bố tài liệu của tenant khác hoặc tài liệu chưa hoàn tất quy trình duyệt.
+Permitted functions must still undergo object checks and business conditions. Holding publish permission does not automatically permit publishing another tenant's document or a document that has not completed review.
 
-## 2. Phân biệt ba lớp kiểm tra quyền
+## 2. Distinguishing three layers of permission checks
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ bị từ chối |
+| Check layer | Question to answer | Denied example |
 |---|---|---|
-| Theo chức năng | Chủ thể có được thực hiện hành động này không? | Người viết gọi chức năng quản lý thành viên |
-| Theo đối tượng | Chủ thể có được thực hiện hành động trên đối tượng cụ thể này không? | Biên tập viên công bố tài liệu ngoài dự án được phân công |
-| Theo trường hoặc thuộc tính | Chủ thể có được đọc hoặc thay đổi phần dữ liệu này không? | Người sửa bản nháp ghi thêm `approved_by` hoặc trường phân loại nhạy cảm |
+| Function-level | Is the subject permitted to perform this action? | Author calls the membership management function |
+| Object-level | Is the subject permitted to perform the action on this specific object? | Editor publishes a document outside their assigned project |
+| Field- or attribute-level | Is the subject permitted to read or alter this slice of data? | Draft editor submits extra `approved_by` or sensitive classification field |
 
-Ba lớp bổ sung cho nhau. Chỉ kiểm tra chủ sở hữu tài liệu không đủ nếu chủ sở hữu không có quyền công bố. Chỉ kiểm tra quyền công bố cũng không đủ nếu tài liệu thuộc tenant khác. Cho phép sửa tài liệu không có nghĩa được ghi mọi trường trong payload.
+The three layers complement each other. Checking only document owner is insufficient if the owner lacks publish permission. Checking only publish permission is also insufficient if the document belongs to another tenant. Being allowed to edit a document does not mean writing every field in the payload.
 
-Trong bài này, ví dụ xuyên suốt là một hệ thống quản lý tài liệu nhiều tenant. Các vai trò minh họa gồm người viết, biên tập viên, quản trị viên tenant, nhân viên hỗ trợ và worker xuất dữ liệu. Các quyền và con số được đưa ra là lựa chọn thiết kế cho ví dụ, không phải yêu cầu mặc định cho mọi sản phẩm.
+In this lesson, the running example is a multi-tenant document management system. Illustrative roles are author, editor, tenant admin, support staff, and data export worker. Permissions and numbers provided are design choices for the example, not default requirements for every product.
 
-## 3. Xác định chức năng trước khi gắn quyền vào endpoint
+## 3. Identify functions before attaching permissions to endpoints
 
-### 3.1. Hành động nghiệp vụ khác tên đường dẫn
+### 3.1. Business actions differ from route names
 
-Một chức năng có thể được gọi qua nhiều đường. Ngược lại, một endpoint tổng quát có thể thực hiện nhiều chức năng khác nhau tùy nội dung yêu cầu.
+One function can be invoked through multiple paths. Conversely, a generic endpoint can perform multiple distinct functions depending on request content.
 
-| Đường gọi | Hành động thực tế | Điều cần đặc tả |
+| Call path | Actual action | What must be specified |
 |---|---|---|
-| `POST /documents/{id}/publish` | Công bố tài liệu | Yêu cầu `document:publish` |
-| `POST /v2/documents/{id}/publication` | Cùng chức năng công bố qua API phiên bản khác | Không được yếu hơn đường gọi còn lại |
-| GraphQL mutation `publishDocument` | Công bố tài liệu | Resolver phải áp dụng cùng điều kiện quyền |
-| `PATCH /documents/{id}` với trạng thái mới | Có thể vô tình biến sửa nháp thành công bố | Cấm chuyển trạng thái qua đường sửa hoặc kiểm tra hành động chuyên biệt |
-| `POST /actions` với một mã lệnh | Nhiều chức năng tùy lệnh | Server ánh xạ lệnh vào danh mục tin cậy và kiểm tra từng hành động |
-| Thông điệp `PublishDocument` | Công bố qua đường bất đồng bộ | Consumer kiểm tra nguồn gọi và quyền ủy nhiệm phù hợp |
+| `POST /documents/{id}/publish` | Publish document | Requires `document:publish` |
+| `POST /v2/documents/{id}/publication` | Same publish function via another API version | Must not be weaker than the other call path |
+| GraphQL mutation `publishDocument` | Publish document | Resolver must enforce identical permission conditions |
+| `PATCH /documents/{id}` with new status | Might accidentally turn draft edit into publish | Forbid status transitions via edit path or check dedicated action |
+| `POST /actions` with a command code | Multiple functions depending on command | Server maps command to trusted catalog and checks each action |
+| `PublishDocument` message | Publish via asynchronous path | Consumer checks caller source and appropriate delegation rights |
 
-Không suy luận quyền chỉ từ tiền tố `/admin`. Một chức năng đặc quyền có thể nằm ngoài tiền tố đó, còn một endpoint trong vùng quản trị có thể chỉ trả metadata ít nhạy cảm. Tên URL giúp tổ chức API nhưng không thay thế mô hình quyền.
+Do not infer permissions solely from an `/admin` prefix. Privileged functions can sit outside that prefix, while an endpoint under an admin path might return only low-sensitivity metadata. URL names help organize APIs but do not replace a permission model.
 
-### 3.2. Danh mục đường vào là đầu vào bắt buộc
+### 3.2. An entry-path inventory is a mandatory input
 
-Danh mục cần bao phủ:
+The inventory must cover:
 
-- Endpoint HTTP theo phương thức và phiên bản, gồm alias và đường tương thích cũ.
-- Resolver GraphQL, thao tác trong RPC và các lệnh được dispatch từ endpoint tổng quát.
-- Consumer hàng đợi, job nền, công cụ quản trị và tác vụ theo lịch.
-- API nội bộ giữa các dịch vụ và đường truy cập trực tiếp tới backend.
-- Các tùy chọn làm thay đổi hành động, như xuất hàng loạt, công bố ngay, chạy lại hoặc bỏ qua bước.
+- HTTP endpoints by method and version, including aliases and legacy compatibility routes.
+- GraphQL resolvers, RPC operations, and commands dispatched from generic endpoints.
+- Queue consumers, background jobs, admin tools, and scheduled tasks.
+- Internal inter-service APIs and direct backend access paths.
+- Options that alter the action, such as bulk export, immediate publish, rerun, or skip-step.
 
-Mỗi mục phải có chủ sở hữu, hành động nghiệp vụ, yêu cầu quyền, phạm vi tenant, điểm thực thi và tiêu chí kiểm thử. Chức năng công khai cũng phải được phân loại rõ; không để “chưa khai báo quyền” mặc nhiên có nghĩa công khai.
+Every entry must have an owner, business action, permission requirement, tenant scope, enforcement point, and test criteria. Public functions must also be explicitly classified; never let “no permission declared” implicitly mean public.
 
-> **FLA-CAT-01:** Mọi đường vào đã đăng ký phải được ánh xạ tới một hành động hoặc phân loại công khai đã phê duyệt. Đường vào thực hiện nghiệp vụ nhưng thiếu ánh xạ không được thực thi mặc định. Quy trình phát hành phải phát hiện mục thiếu trước khi đưa vào production.
+> **FLA-CAT-01:** Every registered entry path must map to an approved action or public classification. Entry paths executing business logic while lacking a mapping must not execute by default. Release pipelines must detect missing entries before deploying to production.
 
-Các request như CORS preflight có thể được xử lý riêng theo giao thức nếu không thực hiện chức năng nghiệp vụ. Không dùng quy tắc “mọi OPTIONS đều được phép” để cho phép một handler thực hiện hành động được bảo vệ.
+Requests like CORS preflight can be handled separately per protocol if they execute no business function. Never use a rule like “all OPTIONS are allowed” to let a handler perform a protected action.
 
-## 4. Từ rủi ro đến yêu cầu có thể kiểm chứng
+## 4. From risks to verifiable requirements
 
-| Mã rủi ro | Kịch bản đe dọa | Mục tiêu kiểm soát |
+| Risk ID | Threat scenario | Control objective |
 |---|---|---|
-| R-01 | Người dùng thường gọi trực tiếp API đặc quyền | Server kiểm tra quyền chức năng trước khi thực thi |
-| R-02 | API cũ, alias hoặc resolver bỏ qua kiểm tra | Ánh xạ và bảo vệ mọi đường tới cùng hành động |
-| R-03 | Payload sửa tài liệu chuyển luôn sang trạng thái công bố | Tách chuyển trạng thái khỏi cập nhật trường thông thường |
-| R-04 | Client giả role, scope, tenant hoặc cờ quản trị | Chỉ dùng dữ liệu có nguồn tin cậy, kiểm tra quyền hiện tại |
-| R-05 | Dịch vụ nội bộ thực hiện lệnh với quyền rộng thay người gọi | Kiểm tra cả workload và phạm vi ủy quyền |
-| R-06 | Vai trò đã thu hồi vẫn được dùng qua cache hoặc token cũ | Thời gian hội tụ và cơ chế vô hiệu hóa đo được |
-| R-07 | Lỗi dịch vụ chính sách làm hệ thống tự cho phép | Từ chối hoặc yêu cầu thử lại khi không xác định được quyền |
-| R-08 | Kiểm tra diễn ra sau khi đã xếp hàng hoặc tạo tác động | Chặn trước tác động nghiệp vụ và kiểm tra lại lúc thực thi |
-| R-09 | Nhân viên tenant cấp hoặc gọi chức năng nền tảng | Tách quyền quản trị tenant và quản trị nền tảng |
-| R-10 | Kết quả API trông như từ chối nhưng thao tác vẫn đã chạy | Kiểm tra trạng thái, message, sự kiện và lời gọi phụ trợ khi nghiệm thu |
+| R-01 | Regular user calls privileged API directly | Server checks functional permission before executing |
+| R-02 | Legacy API, alias, or resolver skips checks | Map and protect every path to the same action |
+| R-03 | Document edit payload immediately transitions to published state | Separate state transitions from routine field updates |
+| R-04 | Client spoofs role, scope, tenant, or admin flag | Use only trusted sources, verify current permissions |
+| R-05 | Internal service executes commands with broad rights on caller's behalf | Check both workload and delegation scope |
+| R-06 | Revoked role still usable via stale caches or old tokens | Measurable convergence time and invalidation mechanisms |
+| R-07 | Policy service error causes system to auto-allow | Deny or request retry when permission cannot be determined |
+| R-08 | Checks run after queuing or causing side effects | Block before business side effects and re-check at execution time |
+| R-09 | Tenant staff grants or calls platform functions | Separate tenant admin and platform admin permissions |
+| R-10 | API response looks like denial yet operation already ran | Verify state, messages, events, and downstream calls at acceptance |
 
-Một yêu cầu cần nêu được chủ thể, hành động, phạm vi, điều kiện, điểm kiểm tra và kết quả quan sát được. “API phải có authorization” không đủ vì chưa biết quyền nào được xét hoặc một quyết định từ chối có thật sự ngăn tác động hay không.
+A requirement must specify subject, action, scope, conditions, check point, and observable outcome. “API must have authorization” is insufficient because it neither states which permissions are checked nor whether denial actually prevents side effects.
 
-## 5. Thiết kế danh mục quyền và ma trận chức năng
+## 5. Designing permission catalogs and functional matrices
 
-### 5.1. Quyền mô tả hành động, vai trò nhóm quyền
+### 5.1. Permissions describe actions; roles group permissions
 
-Các quyền minh họa:
+Illustrative permissions:
 
 ```text
-document:read          đọc tài liệu trong phạm vi được phép
-document:update        sửa nội dung theo điều kiện trạng thái và trường dữ liệu
-document:publish       thực hiện quy trình công bố
-document:export        yêu cầu xuất dữ liệu theo phạm vi được cấp
-membership:manage      quản lý thành viên và vai trò tenant trong giới hạn
-platform-policy:manage thay chính sách cấp nền tảng
-export-job:execute     thực thi tác vụ xuất đã được cấp phép
+document:read          read documents within permitted scope
+document:update        edit content per state and data-field conditions
+document:publish       execute publication workflow
+document:export        request data export within granted scope
+membership:manage      manage tenant members and roles within limits
+platform-policy:manage modify platform-level policies
+export-job:execute     execute authorized export tasks
 ```
 
-Quyền `document:update` không bao gồm `document:publish`. Quyền `document:read` không tự bao gồm xuất hàng loạt. Quyền quản lý thành viên tenant không tự bao gồm quyền sửa chính sách nền tảng.
+`document:update` does not include `document:publish`. `document:read` does not automatically include bulk export. Tenant membership management does not automatically include editing platform policies.
 
-Ma trận mẫu:
+Sample matrix:
 
-| Chủ thể hoặc vai trò | Đọc | Sửa nháp | Công bố | Yêu cầu xuất | Quản lý thành viên | Chính sách nền tảng |
+| Subject or role | Read | Edit draft | Publish | Request export | Manage members | Platform policies |
 |---|---|---|---|---|---|---|
-| Người viết | Theo phạm vi được cấp | Bản nháp được phép | Không | Không | Không | Không |
-| Biên tập viên | Theo dự án được phân công | Theo nhiệm vụ được cấp | Trong phạm vi được phân công, đủ điều kiện | Chỉ khi có quyền xuất riêng | Không | Không |
-| Quản trị viên tenant | Không tự có quyền nội dung | Không tự có | Không tự có | Không tự có | Trong tenant và danh mục vai trò được ủy quyền | Không |
-| Hỗ trợ vận hành | Metadata hoặc dữ liệu đã che theo nhiệm vụ | Không | Không | Không | Không | Không |
-| Worker xuất | Chỉ dữ liệu của tác vụ hợp lệ | Không | Không | Không nhận quyền yêu cầu thay người dùng | Không | Không |
+| Author | Within granted scope | Permitted drafts | No | No | No | No |
+| Editor | Within assigned projects | Within assigned duties | Within assigned scope, eligible | Only with separate export right | No | No |
+| Tenant admin | No automatic content rights | No automatic edit | No automatic publish | No automatic export | Within tenant and delegated role catalog | No |
+| Operations support | Metadata or masked data per duty | No | No | No | No | No |
+| Export worker | Only data of valid task | No | No | No permission to request on user's behalf | No | No |
 
-Worker có quyền `export-job:execute` để chạy tác vụ đã được kiểm tra; quyền đó không đồng nghĩa có quyền tự tạo mọi yêu cầu xuất. Nếu có một tác vụ hệ thống độc lập với người dùng, phải có chính sách dịch vụ riêng cho mục đích đó.
+Workers hold `export-job:execute` to run vetted tasks; that permission does not mean authority to create arbitrary export requests. If a system task runs independently of users, define a dedicated service policy for that purpose.
 
-### 5.2. Tách vai trò khỏi quyết định cuối cùng
+### 5.2. Separating roles from the final decision
 
-Server có thể ánh xạ vai trò thành quyền, nhưng quyết định còn xét tenant, membership hiện tại và ràng buộc nghiệp vụ. Khi một người có nhiều vai trò, phải xác định cách kết hợp và các điều kiện không được vượt qua.
+The server can map roles to permissions, yet decisions still check tenant, current membership, and business constraints. When someone holds multiple roles, define combination semantics and non-bypassable conditions.
 
-Trong hồ sơ ví dụ, các điều kiện bắt buộc được xét trước; sau đó phải có quyền hành động phù hợp trong phạm vi đích. Nếu token có scope giới hạn việc sử dụng API, scope là một giới hạn bổ sung theo hồ sơ token, không thay thế quyền nghiệp vụ hiện tại.
+In the example profile, mandatory conditions are evaluated first; then a matching action permission must exist in the target scope. If tokens carry scopes limiting API usage, scopes act as an additional constraint per token profile rather than replacing current business permissions.
 
 ```text
-Cho phép hành động khi:
-  danh tính hợp lệ và chủ thể đang hoạt động
-  AND hành động đã được ánh xạ từ đường gọi ở server
-  AND chủ thể có quyền hành động trong phạm vi đích
-  AND giới hạn của credential hoặc token, nếu áp dụng, được đáp ứng
-  AND các ràng buộc tenant và nghiệp vụ vẫn đúng
+Allow action when:
+  identity is valid and subject is active
+  AND action was mapped from the call path on the server
+  AND subject holds action permission in the target scope
+  AND credential or token limits, if applicable, are satisfied
+  AND tenant and business constraints remain true
 ```
 
-Các trường `role`, `permission`, `is_admin` hoặc header do người gọi tự cung cấp không phải nguồn quyền có thẩm quyền. Token được ký hợp lệ cũng cần đúng issuer, audience, thời hạn và hồ sơ sử dụng trước khi các claim được tin; role trong token có thể còn cần đối chiếu trạng thái thu hồi hiện tại.
+Client-supplied `role`, `permission`, `is_admin` fields, or headers are not authoritative permission sources. Validly signed tokens still need issuer, audience, expiration, and usage-profile verification before claims are trusted; roles inside tokens may also need reconciliation against current revocation state.
 
-## 6. Điểm thực thi và thứ tự kiểm tra
+## 6. Enforcement points and check ordering
 
-### 6.1. Kiểm tra trước tác động nghiệp vụ
+### 6.1. Checking before business side effects
 
-Điểm thực thi chính sách, thường gọi là PEP, phải ngăn handler tiếp tục khi không được phép. Thành phần ra quyết định có thể nằm trong cùng dịch vụ hoặc là một dịch vụ chính sách riêng. Cần biết thành phần nào ra quyết định và thành phần nào bảo đảm quyết định được thực hiện.
+The Policy Enforcement Point (PEP) must block the handler from proceeding when unauthorized. The decision component may sit in the same service or be a separate policy service. Know which component makes the decision and which ensures the decision is carried out.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu và giới hạn đầu vào] --> B[Xác thực danh tính]
-    B --> C[Xác định hành động từ cấu hình server]
-    C --> D[Kiểm tra quyền chức năng và phạm vi]
-    D -->|Từ chối hoặc không xác định| E[Không thực thi chức năng]
-    D -->|Cho phép| F[Kiểm tra đối tượng, trường và trạng thái]
-    F -->|Không đạt| E
-    F -->|Đạt| G[Thực hiện thay đổi hoặc đọc dữ liệu được phép]
-    G --> H[Ghi kết quả và sự kiện cần thiết]
+    A[Receive request and bound input] --> B[Authenticate identity]
+    B --> C[Identify action from server configuration]
+    C --> D[Check functional permission and scope]
+    D -->|Deny or indeterminate| E[Do not execute function]
+    D -->|Allow| F[Check object, fields, and state]
+    F -->|Fail| E
+    F -->|Pass| G[Execute permitted mutation or data read]
+    G --> H[Record outcome and required events]
 ```
 
-Việc phân tích cú pháp có giới hạn và lấy ngữ cảnh tối thiểu có thể cần trước quyết định. Tuy nhiên, khi bị từ chối quyền chức năng, hệ thống không được thay đổi dữ liệu nghiệp vụ, đưa tác vụ vào hàng đợi để thực thi, gửi thư công bố hoặc gọi bên thứ ba thực hiện hành động đó. Ghi nhận sự kiện từ chối là hoạt động kiểm toán hợp lệ, cần tách khỏi tác động của chức năng bị cấm.
+Bounded parsing and fetching minimal context may be needed before the decision. However, upon functional permission denial, the system must not mutate business data, enqueue tasks for execution, send publication emails, or call third parties to execute that action. Recording a denial event is a valid audit activity and must remain separate from the forbidden function's side effects.
 
-> **FLA-ENF-01:** Quyết định từ chối quyền chức năng phải chặn mọi tác động nghiệp vụ của hành động. Nghiệm thu phải xác minh cả dữ liệu, tác vụ, sự kiện và lời gọi phụ trợ, không chỉ mã phản hồi HTTP.
+> **FLA-ENF-01:** Functional permission denial must block all business side effects of the action. Acceptance must verify data, tasks, events, and downstream calls—not just HTTP status codes.
 
-### 6.2. Gateway và dịch vụ giữ tài nguyên
+### 6.2. Gateways and resource-owning services
 
-Gateway có thể kiểm tra credential hoặc phạm vi API thô. Dịch vụ thực hiện chức năng vẫn cần kiểm tra quyền ở nơi có đủ ngữ cảnh và bao phủ cả đường nội bộ. Không cho rằng request đi qua mạng riêng hoặc có mTLS thì đã được phép gọi mọi chức năng.
+Gateways can verify credentials or coarse API scopes. The service executing the function still must verify permissions where sufficient context exists and cover internal paths. Never assume requests over a private network or mTLS are automatically permitted to call every function.
 
-Một cơ chế bảo vệ có thể được dùng chung để tránh khác biệt giữa các handler. Dù dùng middleware, interceptor, annotation hay kiểm tra ở lớp ứng dụng, cần chứng minh nó hoạt động trên đường gọi thực tế. Tên annotation hoặc một dòng cấu hình không tự là bằng chứng đã thực thi.
+Shared protection mechanisms help prevent divergence across handlers. Whether using middleware, interceptors, annotations, or application-layer checks, prove they run on actual call paths. An annotation name or config line is not by itself proof of enforcement.
 
-### 6.3. Chức năng mới mặc định chưa được phép
+### 6.3. New functions are not permitted by default
 
-Một handler mới, một phương thức HTTP mới hoặc một resolver mới không được tự thừa hưởng quyền rộng do nằm cùng controller. Phải có ánh xạ hành động rõ ràng hoặc một quy tắc bao phủ đã được phê duyệt có thể kiểm tra.
+A new handler, new HTTP method, or new resolver must not automatically inherit broad permissions just by sitting in the same controller. Require an explicit action mapping or an approved, testable coverage rule.
 
-Nếu runtime nhận đường gọi không tồn tại, hệ thống có thể trả lỗi không tìm thấy. Nếu đường gọi đã tồn tại nhưng thiếu chính sách, không được tiếp tục handler. Có thể làm ứng dụng không khởi động hoặc chặn phát hành khi phát hiện cấu hình thiếu, tùy quy trình triển khai.
+If runtime receives a nonexistent call path, the system can return not-found. If a call path exists yet lacks policy, never proceed into the handler. Applications can fail startup or block release upon detecting missing configurations, depending on deployment processes.
 
-## 7. Ngăn các đường gọi tương đương vượt quyền
+## 7. Preventing equivalent call paths from bypassing permissions
 
-### 7.1. Phương thức HTTP, alias và phiên bản
+### 7.1. HTTP methods, aliases, and versions
 
-Danh mục quyền phải dùng phương thức thực tế mà ứng dụng thực thi sau các quy tắc định tuyến hoặc method override đã cho phép. Gateway và backend cần thống nhất cách diễn giải. Nếu không hỗ trợ method override, phải từ chối hoặc bỏ qua theo một quy tắc nhất quán, không để nó đổi hành động ngoài kiểm soát.
+Permission catalogs must use the actual method the application executes after allowed routing or method-override rules. Gateways and backends must agree on interpretation. If method override is unsupported, reject or ignore it consistently rather than letting it alter actions uncontrollably.
 
-Mọi alias và phiên bản còn hoạt động của chức năng công bố phải có cùng ràng buộc an toàn. Một endpoint cũ ít được dùng vẫn là đường truy cập có hiệu lực.
+All active aliases and versions of a publish function must share identical security constraints. A rarely used legacy endpoint remains a live access path.
 
-GET và HEAD không được dùng để âm thầm thay trạng thái nghiệp vụ. Nếu một tham số như `download=all` hoặc `export=true` làm chuyển từ đọc từng tài liệu sang xuất dữ liệu, server phải xét hành động xuất tương ứng thay vì chỉ dựa vào quyền đọc.
+GET and HEAD must never silently mutate business state. If a parameter like `download=all` or `export=true` shifts from reading single documents to exporting data, the server must check the export action instead of relying solely on read permission.
 
-### 7.2. Endpoint cập nhật tổng quát
+### 7.2. Generic update endpoints
 
-Trong hồ sơ mẫu, `PATCH /documents/{id}` chỉ sửa các trường nội dung cho phép và không thực hiện công bố. Payload có `status=PUBLISHED`, `published_by` hoặc cờ bỏ qua quy trình phải bị từ chối. Công bố được thực hiện qua một lệnh riêng yêu cầu `document:publish`.
+In the sample profile, `PATCH /documents/{id}` edits only allowed content fields and does not publish. Payloads with `status=PUBLISHED`, `published_by`, or workflow-bypass flags must be rejected. Publishing occurs via a dedicated command requiring `document:publish`.
 
-Nếu sản phẩm cho phép một API tổng quát chuyển trạng thái, API đó phải ánh xạ chuyển trạng thái thành hành động tương ứng và kiểm tra trước khi ghi. Không để cùng kết quả nghiệp vụ có một đường kiểm tra quyền và một đường chỉ kiểm tra quyền sửa.
+If a product allows a generic API to transition states, that API must map state transitions to corresponding actions and check before writing. Never let the same business outcome have one path checking publish permission and another checking only edit permission.
 
-### 7.3. Dispatch lệnh theo dữ liệu đầu vào
+### 7.3. Dispatching commands by input data
 
-Với endpoint nhận `action`, server cần danh sách lệnh cho phép và ánh xạ cố định từ mã lệnh sang chức năng. Giá trị người gọi gửi chỉ chọn trong danh mục; nó không được quyết định tên permission có thẩm quyền hoặc tên phương thức tùy ý để thực thi.
+For endpoints accepting `action`, the server needs an allowlist of commands and a fixed mapping from command codes to functions. Caller-supplied values only select from the catalog; they must never determine authoritative permission names or arbitrary method names to execute.
 
-Lệnh không biết, biến thể không hỗ trợ hoặc tham số nâng hành động sang quyền cao hơn phải được xử lý rõ ràng. Không dùng nhánh mặc định thực hiện một lệnh quản trị khi không nhận diện được action.
+Unknown commands, unsupported variants, or parameters escalating actions to higher privileges must be handled explicitly. Never use a default branch running an admin command when `action` is unrecognized.
 
-## 8. GraphQL và thao tác hàng loạt
+## 8. GraphQL and bulk operations
 
-### 8.1. Một endpoint không có nghĩa chỉ có một quyền
+### 8.1. One endpoint does not mean one permission
 
-GraphQL thường có nhiều chức năng sau cùng một đường HTTP. Chỉ kiểm tra người gọi được dùng `/graphql` không phân biệt quyền đọc, công bố hay quản lý thành viên.
+GraphQL typically hosts many functions behind one HTTP route. Checking only whether callers may use `/graphql` does not distinguish reading, publishing, or managing members.
 
-> **FLA-GQL-01:** Mỗi resolver thực hiện chức năng được bảo vệ phải áp dụng quyền hành động tương ứng trước khi thực thi. Alias, fragment, nhiều field hoặc nhiều operation không được làm thay đổi điều kiện quyền của chức năng.
+> **FLA-GQL-01:** Every resolver performing a protected function must enforce its corresponding action permission before execution. Aliases, fragments, multiple fields, or multiple operations must not alter functional permission conditions.
 
-Các field dữ liệu cần kiểm tra quyền đọc đối tượng và trường tương ứng. Với truy vấn cho phép kết quả từng phần, field trái phép không được trả dữ liệu; field được phép có thể xử lý theo hợp đồng của schema. Thông báo lỗi không được tiết lộ dữ liệu nhạy cảm hoặc chi tiết chính sách không cần thiết.
+Data fields require corresponding object- and field-level read checks. For queries permitting partial results, unauthorized fields must return no data; permitted fields can proceed per schema contract. Error messages must not disclose sensitive data or unnecessary policy details.
 
-HTTP `200` có thể đi cùng lỗi trong phản hồi GraphQL, vì vậy nghiệm thu phải kiểm tra dữ liệu, lỗi và việc resolver có thực hiện tác động hay không. Chỉ kiểm tra status code không đủ chứng minh phân quyền.
+HTTP `200` can accompany errors inside a GraphQL response, so acceptance must verify data, errors, and whether resolvers executed side effects. Checking status codes alone does not prove authorization.
 
-Để giảm độ phức tạp của các lệnh thay đổi, hồ sơ sản phẩm minh họa chỉ cho phép một top-level mutation trong một operation. Nếu muốn hỗ trợ nhiều mutation, cần đặc tả thứ tự kiểm tra, kết quả từng phần và tính nguyên tử; không giả định từ chối một mutation sẽ tự hoàn tác mutation trước đó.
+To reduce complexity for mutating commands, the illustrative product profile permits only one top-level mutation per operation. If supporting multiple mutations, specify check ordering, partial outcomes, and atomicity; never assume denying one mutation automatically rolls back prior mutations.
 
-### 8.2. Batch và bulk cần hợp đồng riêng
+### 8.2. Batch and bulk require separate contracts
 
-Batch nhiều request phải kiểm tra mỗi operation theo danh tính và hành động của nó. Không được dùng kết quả cho phép của một request làm quyền cho toàn bộ batch.
+Multi-request batching must check each operation against its identity and action. Never use an allow decision for one request as permission for the entire batch.
 
-Một chức năng bulk, chẳng hạn công bố nhiều tài liệu, cần quyền gọi chức năng và quyền trên từng tài liệu. Trong ví dụ, lệnh công bố hàng loạt dùng ngữ nghĩa tất cả hoặc không có gì: nếu một mục không đủ quyền hoặc trạng thái, không mục nào được công bố. Kiểm tra và ghi cần được thiết kế nhất quán với cam kết đó.
+A bulk function, such as publishing multiple documents, requires both function permission and per-document permissions. In the example, the bulk publish command uses all-or-nothing semantics: if any item lacks permission or state eligibility, no items are published. Checks and writes must be designed consistently with that commitment.
 
-Nếu sản phẩm chọn kết quả từng phần, phải ghi rõ từng tác động được phép và cách phản hồi mà không làm lộ đối tượng ngoài quyền. Hạn mức số lượng hoặc kích thước batch là yêu cầu chống lạm dụng bổ sung, không thay thế kiểm tra quyền.
+If a product chooses partial results, clearly specify each permitted effect and response format without disclosing out-of-scope objects. Quantity or batch-size limits are supplementary anti-abuse controls, never replacements for permission checks.
 
-## 9. Dịch vụ nội bộ và thực thi bất đồng bộ
+## 9. Internal services and asynchronous execution
 
-### 9.1. Phân biệt người khởi tạo và workload thực hiện
+### 9.1. Distinguishing initiator from executing workload
 
-Một worker có quyền kỹ thuật đọc dữ liệu không có nghĩa mọi người được nhờ worker đọc dữ liệu đó. Nếu API chỉ xếp yêu cầu vào hàng đợi rồi worker thực hiện bằng một tài khoản rộng, người dùng có thể mượn quyền dịch vụ để gọi chức năng bị cấm.
+A worker having technical permission to read data does not mean anyone may ask the worker to read that data. If an API merely queues requests and the worker runs with a broad account, users can borrow service permissions to invoke forbidden functions.
 
-Yêu cầu cần xác định đồng thời:
+Requirements must specify simultaneously:
 
-1. Workload nào được thực thi loại tác vụ.
-2. Ai khởi tạo và có quyền gọi chức năng nào.
-3. Tenant, tài nguyên và giới hạn được ủy quyền.
-4. Thời hạn và trạng thái quyền phải kiểm tra khi chạy.
-5. Điều kiện truy cập kết quả sau khi hoàn tất.
+1. Which workload is permitted to execute the task type.
+2. Who initiated it and which functions they hold permission to call.
+3. Which tenant, resources, and bounds are delegated.
+4. Expiration and permission status required at runtime.
+5. Access conditions for results after completion.
 
-> **FLA-ASYNC-01:** Tạo tác vụ xuất phải yêu cầu `document:export` trước khi ghi tác vụ có thể thực thi. Worker chỉ chạy tác vụ từ nguồn được tin cậy, có quyền `export-job:execute` và kiểm tra người khởi tạo còn được phép xuất trong phạm vi tác vụ. Không có quyền hiện tại thì không thực hiện xuất bằng quyền cũ.
+> **FLA-ASYNC-01:** Creating an export task must require `document:export` before recording an executable task. Workers execute tasks only from trusted sources, hold `export-job:execute`, and verify the initiator remains permitted to export within task scope. Without current permission, do not execute exports using stale permissions.
 
-Phạm vi khi chạy không được rộng hơn phạm vi đã được chấp thuận lúc tạo. Nếu người dùng được cấp thêm quyền sau đó, một tác vụ cũ không tự bao gồm mọi tài liệu vừa được mở quyền. Nếu người dùng mất quyền, worker phải thu hẹp hoặc hủy theo hợp đồng đã định nghĩa.
+Runtime scope must not be broader than scope approved at creation. If a user later receives additional permissions, an old task must not automatically include newly accessible documents. If the user loses permissions, the worker must narrow or cancel per defined contract.
 
-### 9.2. Ngữ cảnh ủy quyền phải có nguồn tin cậy
+### 9.2. Delegation context must have a trusted source
 
-Thông tin chủ thể và tenant trong message phải được bảo vệ và xác minh theo kiến trúc, chẳng hạn thông qua bản ghi tác vụ có thẩm quyền và nguồn phát được xác thực. Không tin một trường `requested_by_admin=true` chỉ vì message nằm trong hàng đợi nội bộ.
+Subject and tenant info in messages must be protected and verified architecturally, such as via authoritative task records and authenticated producers. Never trust a `requested_by_admin=true` field merely because the message sits in an internal queue.
 
-Với lời gọi giữa dịch vụ, workload phải có danh tính riêng và chỉ được gọi những chức năng phù hợp. Ngữ cảnh thay người dùng cần gắn với đối tượng nhận, mục đích, phạm vi và thời hạn. Quyền của workload và quyền người dùng là các điều kiện cần đồng thời, không cộng lại thành một tập quyền rộng hơn.
+For inter-service calls, workloads must hold separate identities and call only appropriate functions. On-behalf-of-user contexts must bind to recipient, purpose, scope, and expiration. Workload permissions and user permissions are simultaneous necessary conditions, never added together into a broader set.
 
-### 9.3. Kết quả cũng cần phân quyền
+### 9.3. Outputs also require authorization
 
-Tạo tệp báo cáo thành công không biến tệp thành dữ liệu công khai. Chức năng tải cần kiểm tra người gọi, tenant, quyền hiện tại và phạm vi kết quả. Biết mã job hoặc URL không tự là quyền truy cập.
+Successfully generating a report file does not turn the file into public data. Download functions must check caller, tenant, current permissions, and result scope. Knowing a job ID or URL is not access permission.
 
-Nếu dùng liên kết tải dạng bearer, thời hạn và khả năng thu hồi phải phù hợp với hợp đồng quyền của dữ liệu. Không cam kết thu hồi trong một phút trong khi một đường tải trực tiếp vẫn chấp nhận liên kết cũ nhiều giờ.
+If bearer download links are used, duration and revocability must match the data's permission contract. Never promise revocation within one minute while direct download paths accept old links for hours.
 
-## 10. Quyền thay đổi, cache và tính nhất quán
+## 10. Changing permissions, caching, and consistency
 
-### 10.1. Định nghĩa thời gian thu hồi
+### 10.1. Defining revocation timing
 
-> **FLA-REV-01:** Trong hồ sơ sản phẩm minh họa, sau khi thu hồi quyền chức năng commit tại T0, mọi yêu cầu mới bắt đầu tại hoặc sau T0 cộng 60 giây phải bị chặn tại mọi điểm thực thi thuộc phạm vi. Phạm vi bao gồm API trực tiếp, resolver, đường nội bộ và kiểm tra khi worker bắt đầu thực thi.
+> **FLA-REV-01:** In the illustrative product profile, after a functional permission revocation commits at T0, all new requests starting at or after T0 + 60 seconds must be blocked across all in-scope enforcement points. Scope includes direct APIs, resolvers, internal paths, and checks when workers start executing.
 
-Sáu mươi giây là giá trị thiết kế minh họa. Cần đo tổng độ trễ của đồng bộ, token, cache, replica và phát tán policy. Token chứa role cũ không được giữ quyền lâu hơn hợp đồng chỉ vì chữ ký và thời hạn token còn hợp lệ.
+Sixty seconds is an illustrative design value. Measure combined latency of synchronization, tokens, caches, replicas, and policy distribution. Tokens holding old roles must not retain permissions past contract merely because signatures and token expirations remain valid.
 
-Cache quyết định phải có khóa đủ ngữ cảnh: chủ thể, tenant, hành động, các giới hạn credential liên quan và phiên bản quyền hoặc chính sách. Nếu quyết định phụ thuộc dữ liệu động, phải xử lý đúng dữ liệu đó thay vì dùng một kết quả cho phép đã không còn phù hợp.
+Decision caches must key on sufficient context: subject, tenant, action, relevant credential limits, and permission or policy version. If decisions depend on dynamic data, handle that data properly instead of reusing a no-longer-valid allow decision.
 
-Khi mất kết nối tới nguồn quyền, việc dùng cache phải có điều kiện và giới hạn tuổi đã phê duyệt. Không kéo dài một quyền cũ vô hạn vì dịch vụ chính sách lỗi. Cache từ chối cũng cần được xem xét để quyền mới không bị chậm ngoài mục tiêu nghiệp vụ.
+When disconnected from the permission source, cache usage must obey approved conditions and age limits. Never extend stale permissions indefinitely because the policy service failed. Negative caching also warrants attention so new permissions are not delayed beyond business targets.
 
-### 10.2. Thao tác đang chạy cần ngữ nghĩa riêng
+### 10.2. In-flight operations need separate semantics
 
-FLA-REV-01 nói rõ yêu cầu mới; nó không tự xác định điều gì xảy ra với thao tác đã bắt đầu trước khi thu hồi. Với công bố hoặc thay chính sách, hồ sơ mẫu yêu cầu điều kiện quyền và trạng thái liên quan còn hợp lệ tại điểm quyết định ghi có tính nhất quán đã thiết kế.
+FLA-REV-01 addresses new requests; it does not automatically define what happens to operations already started before revocation. For publishing or changing policies, the sample profile requires relevant permission and state conditions to remain valid at the consistent write decision point.
 
-Một cách thực thi có thể dùng giao dịch với phiên bản quyền hoặc bản ghi kiểm soát cùng miền dữ liệu. Trong kiến trúc phân tán cần cơ chế phối hợp tương ứng, hoặc phải mô tả giới hạn bảo đảm. Hai lời gọi độc lập “kiểm tra quyền” rồi “ghi dữ liệu” không tự bảo đảm không có thay đổi chen ngang.
+An implementation can use transactions with permission versions or control records in the same data domain. Distributed architectures need matching coordination mechanisms, or must document guarantee bounds. Two independent calls—“check permission” then “write data”—do not automatically prevent intervening changes.
 
-Với tác vụ dài, cần nêu các điểm kiểm tra tiếp theo hoặc cách hủy khi quyền mất. Không hứa dừng tức thời mọi byte dữ liệu đang truyền nếu hệ thống không có khả năng đó. Dữ liệu đã tải hợp lệ ra ngoài hệ thống cũng không thể được thu hồi bằng cách đổi role.
+For long-running tasks, define subsequent check points or cancellation when permissions are lost. Never promise stopping every byte already in flight if the system lacks that capability. Data already validly downloaded outside the system also cannot be revoked by changing roles.
 
-### 10.3. Policy mới và khôi phục dữ liệu
+### 10.3. New policies and data restoration
 
-Thay đổi ma trận quyền phải có phiên bản, chủ sở hữu và khả năng theo dõi triển khai. Khi các phiên bản ứng dụng chạy đồng thời, không để phiên bản cũ tiếp tục mở một chức năng mà policy mới đã thu hồi ngoài giới hạn cam kết.
+Permission matrix changes require versioning, owners, and deployment tracking. When multiple app versions run concurrently, prevent older instances from leaving a function open past committed limits after a new policy revokes it.
 
-Khôi phục bản sao cũ không được làm role đã thu hồi hoặc mapping thiếu an toàn hoạt động trở lại. Quy trình phục hồi phải đối soát trạng thái quyền và chính sách trước khi mở truy cập.
+Restoring old backups must not reactivate revoked roles or unsafe mappings. Restoration workflows must reconcile permission and policy state before opening access.
 
-## 11. Phản hồi lỗi và bằng chứng kiểm toán
+## 11. Error responses and audit evidence
 
-### 11.1. Tách kết quả bên ngoài và nguyên nhân nội bộ
+### 11.1. Separating external outcome from internal cause
 
-| Tình huống | Hành vi HTTP minh họa | Điều phải bảo đảm |
+| Situation | Illustrative HTTP behavior | What must be ensured |
 |---|---|---|
-| Chưa có danh tính hợp lệ ở chức năng cần đăng nhập | `401 Unauthorized` theo hợp đồng xác thực | Không thực thi chức năng |
-| Đã xác thực nhưng không có quyền chức năng | `403 Forbidden` | Không có tác động nghiệp vụ; không tiết lộ danh mục quyền nội bộ không cần thiết |
-| Không được phép biết đối tượng tồn tại | Phản hồi theo chính sách tiết lộ, có thể là `404` | Không lộ dữ liệu hoặc sự tồn tại ngoài phạm vi |
-| Không xác định được quyền do phụ thuộc lỗi | Có thể là `503 Service Unavailable` và hướng dẫn thử lại phù hợp | Không xem lỗi phụ thuộc là một quyết định cho phép |
-| Phương thức hoặc lệnh không được hỗ trợ | Lỗi định tuyến hoặc phương thức phù hợp hợp đồng | Không rơi vào một nhánh thực thi rộng hơn |
+| No valid identity on login-required function | `401 Unauthorized` per auth contract | Function is not executed |
+| Authenticated yet lacking functional permission | `403 Forbidden` | No business side effects; do not disclose unnecessary internal permission catalogs |
+| Not permitted to know object exists | Response per disclosure policy, potentially `404` | Leaks no out-of-scope data or existence |
+| Unable to determine permission due to dependency error | Possibly `503 Service Unavailable` with appropriate retry guidance | Never treat dependency failures as allow decisions |
+| Unsupported method or command | Routing or method error per contract | Never fall through into a broader execution branch |
 
-Đây là hồ sơ phản hồi mẫu; các giao thức khác có cách biểu diễn riêng. Điều kiện bảo mật chính là chức năng trái phép không được thực hiện. Không trả thành công kèm một trường `authorized=false` rồi vẫn tạo tác vụ phía sau.
+This is a sample response profile; other protocols have their own representations. The key security condition is that unauthorized functions never execute. Never return success with an `authorized=false` field while still creating tasks behind the scenes.
 
-### 11.2. Sự kiện cần ghi
+### 11.2. Events to log
 
-Một sự kiện kiểm toán hữu ích có thể gồm mã tương quan, chủ thể gốc, workload thực hiện nếu có, tenant, hành động, mã tài nguyên được phép ghi, kết quả, nhãn nguyên nhân và phiên bản policy. Thay đổi quyền, thao tác đặc quyền và các chuỗi từ chối bất thường cần có khả năng truy vết.
+Useful audit events include correlation ID, originating subject, executing workload if any, tenant, action, permitted resource ID, outcome, reason label, and policy version. Permission changes, privileged operations, and anomalous denial bursts need traceability.
 
-Không ghi token, cookie, client secret hoặc toàn bộ nội dung tài liệu vào log. Khi một request bị từ chối trước khi đọc đối tượng, không đọc thêm dữ liệu nhạy cảm chỉ để làm log chi tiết.
+Do not log tokens, cookies, client secrets, or full document contents. When a request is denied before reading an object, do not read extra sensitive data solely to enrich logs.
 
-Nếu một chức năng đặc quyền bắt buộc có dấu vết bền vững, phải thiết kế việc ghi ý định kiểm toán hoặc sự kiện cùng kết quả thực tế bằng giao dịch hoặc cơ chế có khả năng khôi phục. Không âm thầm bỏ yêu cầu đó khi hệ thống ghi log lỗi.
+If a privileged function requires a durable trail, design writing audit intent or events alongside actual outcomes using transactions or recoverable mechanisms. Never silently drop that requirement when the logging system fails.
 
-Các chỉ số có thể theo dõi gồm tỷ lệ từ chối theo hành động, đường vào thiếu mapping, độ trễ thu hồi, tuổi cache và chênh lệch quyết định giữa các phiên bản. Cần định nghĩa mẫu số và ngưỡng; số lượng annotation không chứng minh mức bao phủ của kiểm soát.
+Metrics to monitor include denial rates per action, entry paths missing mappings, revocation latency, cache age, and decision divergence across versions. Define denominators and thresholds; annotation counts do not prove control coverage.
 
-## 12. Đặc tả một chức năng từ đầu đến cuối
+## 12. Specifying a function end to end
 
-Ví dụ cho lệnh công bố tài liệu:
+Example for the publish document command:
 
-| Thuộc tính | Hợp đồng minh họa |
+| Attribute | Illustrative contract |
 |---|---|
-| Hành động | `document:publish` |
-| Đường vào | Các API và mutation đã đăng ký cùng thực hiện công bố |
-| Chủ thể | Tài khoản đang hoạt động, có quyền công bố trong tenant đích |
-| Đối tượng | Tài liệu thuộc tenant và phạm vi biên tập được phân công |
-| Điều kiện nghiệp vụ | Tài liệu đã qua bước duyệt bắt buộc, chưa bị lưu trữ và đúng phiên bản |
-| Nguồn dữ liệu | Danh tính được xác thực; quyền, membership và trạng thái từ nguồn có thẩm quyền |
-| Điểm thực thi | Trước tác động công bố; kiểm tra tính nhất quán tại điểm ghi theo thiết kế |
-| Kết quả thành công | Chuyển trạng thái và phát sự kiện tin cậy theo hợp đồng |
-| Kết quả từ chối | Không đổi trạng thái, không tạo job hoặc sự kiện công bố; ghi nhãn từ chối đã lọc dữ liệu |
-| Thu hồi | Theo FLA-REV-01 cho yêu cầu mới; thao tác đang chạy có quy tắc riêng |
-| Chủ sở hữu | Nhóm nghiệp vụ nội dung và nhóm sở hữu dịch vụ thực thi |
+| Action | `document:publish` |
+| Entry paths | All registered APIs and mutations performing publication |
+| Subject | Active account holding publish permission in target tenant |
+| Object | Document belonging to tenant and assigned editorial scope |
+| Business conditions | Document passed mandatory review, not archived, and matches version |
+| Data sources | Verified identity; permissions, membership, and state from authoritative sources |
+| Enforcement point | Before publication side effects; consistency check at write point per design |
+| Success outcome | Transition state and emit trusted events per contract |
+| Denial outcome | No state change, no publication jobs or events; log scrubbed denial label |
+| Revocation | Per FLA-REV-01 for new requests; in-flight operations have separate rules |
+| Owners | Content business team and executing service owners |
 
-Mã giả minh họa trách nhiệm, không phải mã triển khai sẵn:
+Pseudocode illustrating responsibilities, not ready-made implementation code:
 
 ```text
 publishDocument(requestContext, documentId):
@@ -325,94 +325,94 @@ publishDocument(requestContext, documentId):
     return publicationResult
 ```
 
-`DOCUMENT_PUBLISH` là hành động do server xác định. Không thay nó bằng permission người gọi gửi trong payload. Hàm commit trong ví dụ phải hiện thực được tính nhất quán đã cam kết; tên hàm không tự tạo bảo đảm giao dịch.
+`DOCUMENT_PUBLISH` is a server-determined action. Never replace it with a permission supplied by the caller in the payload. The commit function in the example must realize the committed consistency; a function name alone does not create transactional guarantees.
 
-## 13. Ma trận truy vết yêu cầu và kiểm thử
+## 13. Requirement and test traceability matrix
 
-| Rủi ro | Yêu cầu hoặc kiểm soát | Điểm thực thi | Bằng chứng nghiệm thu |
+| Risk | Requirement or control | Enforcement point | Acceptance evidence |
 |---|---|---|---|
-| R-01: gọi chức năng đặc quyền trực tiếp | FLA-PUB-01 và ma trận quyền | Handler, lớp ứng dụng hoặc resolver | Người viết gọi công bố bị từ chối dù tự tạo tài liệu |
-| R-02: bỏ sót đường tương đương | FLA-CAT-01, FLA-GQL-01 | Danh mục đường vào và mọi nơi thực thi | API cũ, alias, RPC và mutation có cùng giới hạn |
-| R-03: nâng hành động qua payload | Quy tắc cập nhật và dispatch | Parser lệnh và handler cập nhật | Sửa nháp không chuyển được trạng thái thành công bố |
-| R-04: giả thông tin quyền | Nguồn quyền tin cậy | Xác thực, nạp policy và kiểm tra tenant | Role, scope hoặc cờ client tự gửi không tăng quyền |
-| R-05: mượn quyền workload | FLA-ASYNC-01 | API tạo job và worker | Message giả hoặc người khởi tạo mất quyền không thực hiện được chức năng |
-| R-06: quyền cũ | FLA-REV-01 | Token, cache và mọi verifier | Đo từ commit thu hồi tới từ chối trên các vùng |
-| R-07: cho phép khi lỗi | Quy tắc lỗi phụ thuộc | PEP và dịch vụ policy | Timeout, dữ liệu thiếu và lỗi cache không làm handler tiếp tục |
-| R-08: tác động trước kiểm tra | FLA-ENF-01 | Handler, giao dịch và producer sự kiện | Không có thay đổi, message hay lời gọi phụ trợ của chức năng bị cấm |
-| R-09: nhầm phạm vi quản trị | Tách quyền tenant và nền tảng | API quản trị | Quản trị viên tenant không sửa policy nền tảng |
-| R-10: chỉ từ chối trên giao diện | Kiểm chứng tác động thực tế | Toàn bộ đường xử lý | Kết quả từ chối đi cùng trạng thái nghiệp vụ không đổi |
+| R-01: direct call to privileged function | FLA-PUB-01 and permission matrix | Handlers, app layer, or resolvers | Author calling publish is denied even for self-created documents |
+| R-02: missing equivalent paths | FLA-CAT-01, FLA-GQL-01 | Entry-path catalog and all enforcement sites | Legacy APIs, aliases, RPC, and mutations share identical limits |
+| R-03: action escalation via payload | Update and dispatch rules | Command parser and update handlers | Draft edits cannot transition state to published |
+| R-04: spoofing permission data | Trusted permission sources | Auth, policy loading, and tenant checks | Client-sent roles, scopes, or flags do not raise permissions |
+| R-05: borrowing workload permissions | FLA-ASYNC-01 | Job creation API and workers | Spoofed messages or initiator losing permissions fail to execute |
+| R-06: stale permissions | FLA-REV-01 | Tokens, caches, and all verifiers | Measure from revocation commit to denial across regions |
+| R-07: allow on error | Dependency failure rules | PEP and policy service | Timeouts, missing data, and cache failures prevent handlers proceeding |
+| R-08: side effects before check | FLA-ENF-01 | Handlers, transactions, and event producers | No mutations, messages, or downstream calls for forbidden functions |
+| R-09: confusing admin scopes | Separate tenant and platform rights | Admin APIs | Tenant admins cannot edit platform policies |
+| R-10: UI-only denial | Verifying actual side effects | Full processing path | Denial outcomes pair with unchanged business state |
 
-### Kịch bản nghiệm thu hành vi
+### Behavioral acceptance scenarios
 
 ```gherkin
-Scenario: Chủ tài liệu không tự có quyền công bố
-  Given A có quyền sửa bản nháp do mình tạo nhưng không có document:publish
-  When A gọi trực tiếp chức năng công bố bản nháp đó
-  Then yêu cầu bị từ chối quyền chức năng
-  And trạng thái tài liệu không đổi
-  And không phát sự kiện công bố hoặc tạo job công bố
+Scenario: Document owner does not automatically hold publish permission
+  Given A has permission to edit drafts they created but lacks document:publish
+  When A directly calls the publish function on that draft
+  Then the request is denied function-level permission
+  And document state remains unchanged
+  And no publication event is emitted or publish job created
 
-Scenario: Payload cập nhật không vượt quyền chức năng
-  Given A có document:update trong phạm vi tài liệu
-  When A gửi PATCH với status là PUBLISHED
-  Then yêu cầu chuyển trạng thái bị từ chối theo hợp đồng cập nhật
-  And không xảy ra công bố qua đường sửa nội dung
+Scenario: Update payload cannot bypass function permissions
+  Given A holds document:update within document scope
+  When A sends PATCH with status set to PUBLISHED
+  Then the state transition request is rejected per update contract
+  And no publication happens via content editing paths
 
-Scenario: API cũ và GraphQL không tạo đường vòng
-  Given A không có document:publish
-  When A gọi API phiên bản cũ hoặc mutation publishDocument
-  Then mỗi đường gọi đều từ chối thực hiện chức năng
-  And alias trong GraphQL không thay đổi kết quả quyền
+Scenario: Legacy APIs and GraphQL do not create bypasses
+  Given A lacks document:publish
+  When A calls a legacy API version or the publishDocument mutation
+  Then every call path denies executing the function
+  And GraphQL aliases do not change permission outcomes
 
-Scenario: Quản trị viên tenant không quản trị nền tảng
-  Given A chỉ có membership:manage trong tenant A
-  When A gọi chức năng thay chính sách nền tảng
-  Then yêu cầu bị từ chối
-  And không có phiên bản policy mới được tạo
+Scenario: Tenant admins do not administer the platform
+  Given A holds only membership:manage in tenant A
+  When A calls a platform policy change function
+  Then the request is denied
+  And no new policy version is created
 
-Scenario: Thu hồi chặn tác vụ chưa thực thi
-  Given một tác vụ xuất được tạo hợp lệ bởi A
-  When quyền document:export của A bị thu hồi
-  And worker bắt đầu sau giới hạn hội tụ đã cam kết
-  Then worker không xuất dữ liệu bằng quyền đã mất
-  And không mở rộng tác vụ bằng quyền kỹ thuật của workload
+Scenario: Revocation blocks unexecuted tasks
+  Given an export task was validly created by A
+  When A's document:export permission is revoked
+  And the worker starts after the committed convergence deadline
+  Then the worker does not export data using lost permissions
+  And does not expand task scope using workload technical permissions
 
-Scenario: Lỗi policy không trở thành cho phép
-  Given thao tác cần một quyết định quyền hiện tại
-  And không có dữ liệu cache được phép sử dụng
-  When dịch vụ policy timeout
-  Then chức năng không được thực thi
-  And phản hồi công khai phù hợp hợp đồng lỗi phụ thuộc
+Scenario: Policy failure does not become allow
+  Given an operation requires a current permission decision
+  And no usable cached data exists
+  When the policy service times out
+  Then the function is not executed
+  And public response matches dependency-failure contract
 
-Scenario: Quyền hợp lệ vẫn cần đúng đối tượng
-  Given A có document:publish trong tenant A
-  When A đề nghị công bố một tài liệu của tenant B
-  Then yêu cầu bị từ chối phạm vi đối tượng hoặc tenant
-  And quyền chức năng không cho phép vượt phạm vi đó
+Scenario: Valid functional permission still requires the right object
+  Given A holds document:publish in tenant A
+  When A attempts to publish a document in tenant B
+  Then the request is denied for object or tenant scope
+  And functional permission does not allow crossing that boundary
 ```
 
-Cần có cả ca thành công để chứng minh người đúng quyền vẫn thực hiện được công việc. Ma trận kiểm thử nên thay từng chiều: chủ thể, vai trò, tenant, credential, đường vào, phương thức, action, trạng thái đối tượng và thời điểm thu hồi.
+Success cases are also needed to prove authorized users can still do their jobs. Test matrices should vary each dimension: subject, role, tenant, credential, entry path, method, action, object state, and revocation timing.
 
-Đối với ca từ chối, kiểm tra trạng thái cuối, hàng đợi, sự kiện và lời gọi tới hệ thống khác. Với GraphQL, kiểm tra nội dung dữ liệu và resolver. Với job nền, kiểm tra cả tạo, thực thi và tải kết quả. Dùng tài khoản và dữ liệu thử; không đưa credential thật vào bằng chứng.
+For denied cases, verify final state, queues, events, and calls to external systems. For GraphQL, inspect returned data and resolvers. For background jobs, check creation, execution, and result download. Use test accounts and test data; never put real credentials in evidence.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification mistakes
 
-| Cách viết hoặc quyết định | Vì sao chưa đủ | Cách làm rõ |
+| Phrasing or decision | Why insufficient | How to clarify |
 |---|---|---|
-| “Ẩn nút với người không phải admin” | Client có thể gọi server trực tiếp | Quyền được kiểm tra trên mọi đường thực thi |
-| “Bảo vệ các URL bắt đầu bằng /admin” | Chức năng đặc quyền có thể nằm ở đường khác | Ánh xạ hành động nghiệp vụ thay vì chỉ dựa tiền tố |
-| “Đã là chủ sở hữu thì được mọi thao tác” | Quyền đối tượng không thay quyền chức năng | Kiểm tra độc lập hành động và phạm vi đối tượng |
-| “Quyền sửa bao gồm mọi đổi trạng thái” | Có thể biến cập nhật thành công bố hoặc phê duyệt | Tách lệnh hoặc yêu cầu quyền cho chuyển trạng thái |
-| “Nội bộ nên không cần authorization” | Workload hoặc người gọi có thể bị chiếm hay dùng sai | Kiểm tra danh tính dịch vụ và phạm vi ủy quyền |
-| “Trả 403 là đã chặn” | Handler có thể đã tạo tác động trước đó | Nghiệm thu cả dữ liệu và hệ thống phụ trợ |
-| “Có annotation là đủ” | Một đường gọi có thể không đi qua cơ chế kiểm tra | Kiểm thử đường chạy thực tế và bao phủ danh mục |
-| “Token còn hạn thì role luôn hợp lệ” | Quyền có thể đã bị thu hồi | Có phiên bản quyền hoặc cơ chế hội tụ đáp ứng thời hạn |
-| “Một quyền cho endpoint GraphQL” | Nhiều chức năng khác nhau dùng chung endpoint | Bảo vệ từng resolver và action tương ứng |
+| “Hide buttons from non-admins” | Clients can call the server directly | Permissions checked across all execution paths |
+| “Protect URLs starting with /admin” | Privileged functions may sit on other routes | Map business actions rather than relying solely on prefixes |
+| “Owner gets all operations” | Object rights do not replace functional rights | Independently check action and object scope |
+| “Edit permission includes all state changes” | Can turn updates into publishing or approval | Separate commands or require permissions for state transitions |
+| “Internal traffic needs no authorization” | Workloads or callers can be compromised or misused | Verify service identity and delegation scope |
+| “Returning 403 means blocked” | Handler might already have caused side effects | Verify data and downstream systems at acceptance |
+| “Having an annotation is enough” | A call path might bypass the check mechanism | Test real execution paths and catalog coverage |
+| “Valid token means roles are always valid” | Permissions may have been revoked | Use permission versions or convergence mechanisms meeting deadlines |
+| “One permission for the GraphQL endpoint” | Many distinct functions share one endpoint | Protect each resolver and corresponding action |
 
-## 15. Đầu ra cần có trước khi triển khai
+## 15. Outputs needed before implementation
 
-Đặc tả phân quyền theo chức năng cần cung cấp danh mục hành động và mọi đường vào, ma trận quyền theo chủ thể và tenant, điều kiện bắt buộc cùng quy tắc mặc định từ chối. Mỗi hành động phải có điểm thực thi, hành vi khi lỗi và hợp đồng tác động khi được cho phép hoặc bị từ chối.
+Function-level authorization specifications must provide a catalog of actions and all entry paths, a permission matrix by subject and tenant, mandatory conditions, and deny-by-default rules. Each action must have enforcement points, error behavior, and side-effect contracts for allow and deny outcomes.
 
-Nhóm phát triển cần biết cách giữ kiểm tra nhất quán giữa API, GraphQL, dịch vụ và worker. Nhóm kiểm thử cần liên kết rủi ro với ca được phép, ca bị từ chối và bằng chứng không có tác động trái phép. Nhóm vận hành cần theo dõi thay đổi policy, độ trễ thu hồi và phục hồi dữ liệu quyền an toàn.
+Developers need to keep checks consistent across APIs, GraphQL, services, and workers. Testers need to link risks to allowed cases, denied cases, and evidence of zero unauthorized side effects. Operations need to track policy changes, revocation latency, and safe permission data restoration.
 
-Một yêu cầu tốt cho phép trả lời cụ thể: ai được gọi chức năng nào, qua mọi đường nào, trong phạm vi gì, dựa vào dữ liệu có thẩm quyền nào, và bằng chứng nào chứng minh người không đủ quyền không thể làm chức năng đó xảy ra.
+A good requirement answers concretely: who may invoke which function, through all which paths, within which scope, based on which authoritative data, and what evidence proves unauthorized callers cannot make that function happen.

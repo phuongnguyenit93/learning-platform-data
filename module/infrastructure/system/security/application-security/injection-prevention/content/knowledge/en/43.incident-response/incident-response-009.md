@@ -1,42 +1,42 @@
-# Notify stakeholder: thông báo cho các bên liên quan khi xử lý sự cố injection
+# Notify stakeholder: notifying relevant parties during injection incident handling
 
-> **Chương:** Incident response  
-> **Bài học:** Notify stakeholder  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — phòng ngừa và xử lý lỗ hổng khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi; liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection, tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Incident response  
+> **Lesson:** Notify stakeholder  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — preventing and handling vulnerabilities where untrusted data is interpreted as commands, queries, or execution syntax; covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection, parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Xác định **ai cần được thông báo, vì sao, khi nào và ở mức chi tiết nào** trong vòng đời một sự cố injection.
-2. Phân biệt **alert**, **unsafe code path**, **attempt bị chặn**, **incident đang điều tra**, **confirmed impact** và **data breach đã xác định** trước khi viết thông điệp.
-3. Xây ma trận stakeholder gồm incident commander, security, engineering, SRE, hỗ trợ khách hàng, lãnh đạo, pháp chế, quyền riêng tư, khách hàng, đối tác và cơ quan có thẩm quyền khi áp dụng.
-4. Thiết lập decision owner, người phê duyệt, kênh thông báo, nhịp cập nhật, người liên hệ dự phòng và bằng chứng gửi/nhận.
-5. Viết cập nhật ngắn gọn theo khuôn **điều đã biết – điều chưa biết – tác động – hành động – yêu cầu phối hợp – mốc cập nhật tiếp theo**.
-6. Bảo vệ bí mật điều tra, dữ liệu cá nhân, token, payload độc hại và những chi tiết có thể làm tăng rủi ro khi chia sẻ.
-7. Điều chỉnh thông báo theo bản chất SQL/NoSQL injection, OS command injection, stored XSS, SSTI, SSRF/XXE và prompt injection.
-8. Phân biệt **thông báo kỹ thuật nội bộ**, **thông báo sự cố cho bên bị ảnh hưởng**, **công bố công khai** và **thông báo theo nghĩa vụ pháp lý/hợp đồng**.
-9. Xử lý sự kiện thay đổi sau thông báo ban đầu: bằng chứng mới, mở rộng phạm vi, lỗi thông tin, khôi phục và đóng sự cố.
-10. Kiểm tra chất lượng quy trình thông báo qua table-top exercise, traceability, postmortem và các chỉ số không khuyến khích che giấu rủi ro.
+1. Identify **who needs to be notified, why, when, and at what level of detail** across the lifecycle of an injection incident.
+2. Distinguish **alert**, **unsafe code path**, **blocked attempt**, **incident under investigation**, **confirmed impact**, and **confirmed data breach** before writing a message.
+3. Build a stakeholder matrix covering incident commander, security, engineering, SRE, customer support, leadership, legal, privacy, customers, partners, and regulatory authorities where applicable.
+4. Establish decision owners, approvers, notification channels, update cadence, backup contacts, and send/receipt evidence.
+5. Write concise updates following the structure **what is known – what is unknown – impact – actions – coordination requests – next update milestone**.
+6. Protect investigation confidentiality, personal data, tokens, malicious payloads, and details whose disclosure could increase risk.
+7. Tailor notifications to the nature of SQL/NoSQL injection, OS command injection, stored XSS, SSTI, SSRF/XXE, and prompt injection.
+8. Distinguish **internal technical notification**, **incident notice to affected parties**, **public disclosure**, and **notification under legal/contractual obligations**.
+9. Handle events that change after the initial notice: new evidence, scope expansion, factual corrections, recovery, and incident closure.
+10. Evaluate notification process quality through tabletop exercises, traceability, postmortems, and metrics that do not incentivize hiding risk.
 
-## 1. Notify stakeholder là gì?
+## 1. What is notify stakeholder?
 
-Trong ứng phó sự cố, **notify stakeholder** là hoạt động chuyển thông tin đáng tin cậy tới những người hoặc tổ chức có **quyền quyết định, trách nhiệm hành động hoặc quyền lợi có thể bị ảnh hưởng**.
+In incident response, **notify stakeholder** is the activity of delivering trustworthy information to people or organizations that have **decision-making authority, action responsibility, or interests that may be affected**.
 
-Khác với gửi một tin nhắn “có sự cố”, thông báo đúng đòi hỏi:
+Unlike sending a generic "there is an incident" message, proper notification requires:
 
-- Xác định mục đích cụ thể: yêu cầu quyết định, điều phối, cung cấp chỉ dẫn bảo vệ, cập nhật tiến độ hay đáp ứng nghĩa vụ.
-- Chọn người nhận phù hợp với mức độ nhạy cảm.
-- Tách **điều đã xác minh** khỏi giả thuyết.
-- Nêu rõ tác động đã biết và những khoảng trống bằng chứng.
-- Chỉ định người chịu trách nhiệm và thời điểm cập nhật.
-- Ghi lại ai đã gửi/duyệt/nhận mà không lộ thêm thông tin nhạy cảm.
+- Defining a specific purpose: requesting a decision, coordinating action, providing protective guidance, giving a progress update, or fulfilling an obligation.
+- Selecting recipients appropriate to the sensitivity level.
+- Separating **verified facts** from hypotheses.
+- Clearly stating known impact and evidence gaps.
+- Assigning an owner and the next update time.
+- Recording who sent/approved/received the notice without exposing additional sensitive data.
 
-Ví dụ WAF chặn một request có chuỗi giống SQL không tự tạo ra kết luận “database đã bị xâm nhập”; nhưng vẫn có thể cần cảnh báo security on-call nếu route đặc biệt nhạy cảm hoặc lượng tín hiệu tăng bất thường.
+For example, a WAF blocking a request containing an SQL-like string does not by itself establish that "the database has been compromised"; however, it may still require alerting security on-call if the route is especially sensitive or if signal volume spikes abnormally.
 
-## 2. Thông báo là một phần của kiểm soát sự cố
+## 2. Notification is part of incident control
 
-Một chuỗi công việc thực tế:
+A practical workflow:
 
 ```text
 Detection
@@ -49,62 +49,62 @@ Detection
    → notify closure/follow-up when appropriate
 ```
 
-Công việc này không luôn tuyến tính. Khi nghi có data exfiltration đang diễn ra, nhóm vận hành có thể vừa ngắt một quyền nguy hiểm vừa cảnh báo incident commander, song song bảo toàn chứng cứ. Không cần chờ xác minh mọi byte dữ liệu trước khi chuyển thông tin rủi ro nghiêm trọng cho người có thẩm quyền.
+This work is not always linear. When ongoing data exfiltration is suspected, operations may revoke a dangerous permission while simultaneously alerting the incident commander and preserving evidence. You do not need to wait to verify every single byte of data before escalating serious risk to authorized decision-makers.
 
-**Mục tiêu:** tạo hành động phối hợp đúng mức, không tạo hoảng loạn, không che giấu thiếu chắc chắn, không làm rò rỉ thêm dữ liệu.
+**Goal:** drive proportionate coordinated action without causing panic, concealing uncertainty, or leaking additional data.
 
-## 3. Injection incident có những điểm đặc thù nào?
+## 3. What is specific about injection incidents?
 
-Injection có thể ảnh hưởng nhiều loại interpreter và quyền:
+Injection can affect many kinds of interpreters and privileges:
 
-| Họ injection | Tín hiệu thường thấy | Điều cần làm rõ trước khi thông báo tác động |
+| Injection family | Common signals | What must be clarified before notifying impact |
 |---|---|---|
-| SQL | Query source bị ghép, DB errors, audit bất thường | Câu truy vấn thật, dữ liệu/tenant đã đọc hoặc thay |
-| NoSQL | Raw JSON filter, operator tree ngoài schema | Query object, result IDs, quyền collection |
-| OS command | Shell string, child process lạ | Executable/argv, quyền process, file/network effects |
-| LDAP/XPath | Filter/expression động | Bind identity, search scope, kết quả ngoài quyền |
-| SSTI | Untrusted template được compile | Engine capabilities, data/source boundary, actual execution |
-| XSS | Raw HTML sink, stored/reflected content, CSP event | Browser context, người xem, active DOM và hành động |
-| CRLF/header/CSV | Raw metadata vào header hoặc spreadsheet | Downstream parser và tác động |
-| XXE/SSRF | Resolver/client gọi URL ngoài policy | Actual destination, bytes trao đổi và quyền mạng |
-| Prompt injection | Tài liệu ép hướng tool call | Tool proposal, policy decision, actual side effect |
+| SQL | Concatenated query source, DB errors, abnormal audit | Actual query executed, which data/tenants were read or modified |
+| NoSQL | Raw JSON filter, out-of-schema operator tree | Query object, result IDs, collection permissions |
+| OS command | Shell string, unexpected child process | Executable/argv, process privileges, file/network effects |
+| LDAP/XPath | Dynamic filter/expression | Bind identity, search scope, out-of-scope results |
+| SSTI | Untrusted template compiled | Engine capabilities, data/source boundary, actual execution |
+| XSS | Raw HTML sink, stored/reflected content, CSP event | Browser context, viewers, active DOM, and actions |
+| CRLF/header/CSV | Raw metadata entering headers or spreadsheets | Downstream parser and impact |
+| XXE/SSRF | Resolver/client calling off-policy URLs | Actual destination, bytes exchanged, and network privileges |
+| Prompt injection | Document steering a tool call | Tool proposal, policy decision, actual side effect |
 
-Không dùng cùng một bản tuyên bố chung “injection đã bị khai thác” cho mọi họ. Cần mô tả **đúng asset, parser và hành động** có liên quan.
+Do not use a single blanket statement such as "injection was exploited" across every family. Describe the **exact asset, parser, and action** involved.
 
-## 4. Phân biệt các trạng thái trước khi gửi thông báo
+## 4. Distinguish states before sending a notification
 
-| Trạng thái | Có thể nói | Không nên nói |
+| State | What you can say | What you should not say |
 |---|---|---|
-| **Suspicious input** | Phát hiện request/document có dấu hiệu đáng kiểm | Attacker đã thực thi mã |
-| **Blocked attempt** | Một lớp bảo vệ từ chối event đã kiểm | Mọi đường đi đều đã an toàn |
-| **Potential vulnerable path** | Có code/config cần xác minh | Có khách hàng đã bị lộ dữ liệu |
-| **Confirmed unsafe construction** | Data đi vào grammar ngoài ý định | Exfiltration đã xảy ra nếu chưa có chứng cứ |
-| **Confirmed unauthorized action** | Hành động/tài nguyên trái quyền được quan sát | Tất cả tài khoản đã bị ảnh hưởng |
-| **Impact scope established** | Phạm vi đã xác nhận bằng nguồn cụ thể | Không có thêm ảnh hưởng nếu telemetry còn thiếu |
-| **Remediated and verified** | Bản sửa đã triển khai/kiểm thử trong phạm vi xác nhận | Toàn hệ thống tuyệt đối không còn injection |
+| **Suspicious input** | Detected a request/document with signs warranting inspection | The attacker executed code |
+| **Blocked attempt** | A protection layer rejected the inspected event | All paths are now safe |
+| **Potential vulnerable path** | There is code/configuration requiring verification | Customer data has been leaked |
+| **Confirmed unsafe construction** | Data enters an unintended grammar | Exfiltration occurred without supporting evidence |
+| **Confirmed unauthorized action** | Unauthorized action/resource access observed | All accounts were affected |
+| **Impact scope established** | Scope confirmed via specific sources | No further impact exists if telemetry is incomplete |
+| **Remediated and verified** | Fix deployed/tested within verified scope | The entire system is guaranteed free of injection |
 
-Thực hiện **classification độc lập theo từng event/path**. Một chiến dịch có thể bao gồm nhiều blocked attempts và một event được xử lý thành công.
+Perform **independent classification per event/path**. A single campaign may include multiple blocked attempts alongside one event that succeeded.
 
-## 5. Cấu trúc một thông báo có trách nhiệm
+## 5. Structure of a responsible notification
 
-Một thông điệp tối thiểu:
+A minimal message includes:
 
-1. **Tình trạng:** điều tra/đã xác nhận/đã khoanh vùng/đang khôi phục.
-2. **Phạm vi:** service, hành động, môi trường, time window, nhóm bị ảnh hưởng theo thông tin đã được phép công bố.
-3. **Điều đã biết:** bằng chứng có provenance.
-4. **Điều chưa biết:** giới hạn nhật ký, nguồn đang đối chiếu.
-5. **Tác động:** đã xác nhận hay chỉ đang đánh giá.
-6. **Hành động bảo vệ:** điều gì đã thực hiện, điều gì tiếp theo.
-7. **Yêu cầu người nhận:** quyết định, thao tác, chuẩn bị hay không cần làm gì.
-8. **Liên hệ và cập nhật:** người chịu trách nhiệm, kênh chính thống, mốc kế tiếp.
+1. **Status:** investigating / confirmed / contained / recovering.
+2. **Scope:** service, operation, environment, time window, and affected group according to information cleared for disclosure.
+3. **What is known:** evidence with provenance.
+4. **What is unknown:** logging limitations and sources currently being correlated.
+5. **Impact:** whether confirmed or still under assessment.
+6. **Protective actions:** what has been done and what comes next.
+7. **Request to recipients:** decision needed, action required, preparation, or no action required.
+8. **Contacts and updates:** owner, official channel, and next update milestone.
 
-Không phải mọi thông điệp cần tám mục thành tám đoạn; một tin nhắn khẩn cấp có thể dùng ba câu, miễn không biến giả thuyết thành sự thật.
+Not every message needs eight sections as eight long paragraphs; an urgent message can be three sentences, as long as it does not turn hypotheses into facts.
 
-## 6. Sơ đồ quyết định người nhận
+## 6. Recipient decision diagram
 
 ```mermaid
 flowchart TD
-  A[Injection alert được tiếp nhận] --> B[Triaged confidence and potential impact]
+  A[Injection alert received] --> B[Triaged confidence and potential impact]
   B --> C[Security and service on-call]
   C --> D{Active or high-risk incident?}
   D -- Yes --> E[Incident commander and responder leads]
@@ -120,132 +120,132 @@ flowchart TD
   F --> M
 ```
 
-Sơ đồ là **khung phối hợp**, không phải máy quyết định nghĩa vụ pháp lý tự động. Có thể cần thông báo nội bộ từ rất sớm dù chưa xác định data breach.
+This diagram is a **coordination framework**, not an automated legal-obligation decision engine. Internal notification may be needed very early even before a data breach is confirmed.
 
-## 7. “Stakeholder” gồm những ai?
+## 7. Who are "stakeholders"?
 
-Stakeholder có thể là:
+Stakeholders may include:
 
-- Người trực security/SOC/incident response.
-- Đội sở hữu API, frontend, worker hoặc tool executor.
-- SRE/platform/cloud, database, IAM, network.
+- Security/SOC/incident response on-call personnel.
+- Teams owning the API, frontend, worker, or tool executor.
+- SRE/platform/cloud, database, IAM, and network teams.
 - Incident commander.
-- Lãnh đạo sản phẩm/vận hành, khi cần quyết định business continuity.
-- Support/customer success và người phụ trách khách hàng doanh nghiệp.
-- Data protection/privacy, legal, compliance.
+- Product/operations leadership when business continuity decisions are needed.
+- Support/customer success and enterprise account owners.
+- Data protection/privacy, legal, and compliance.
 - Communications/public relations.
-- Đối tác xử lý dữ liệu, nhà cung cấp hoặc bên vận hành hệ thống liên đới.
-- Người dùng/khách hàng bị ảnh hưởng.
-- Cơ quan quản lý hoặc cơ quan thực thi pháp luật **nếu yêu cầu hoặc phù hợp theo quy trình đã được tư vấn**.
+- Data-processing partners, vendors, or operators of interconnected systems.
+- Affected users/customers.
+- Regulatory authorities or law enforcement **when required or appropriate under advised procedures**.
 
-Không tạo một “broadcast to everyone” theo phản xạ. Nguyên tắc **need-to-know** giảm nhầm lẫn và giảm khả năng phát tán chứng cứ nhạy cảm.
+Do not trigger a reflexive "broadcast to everyone." The **need-to-know** principle reduces confusion and limits the spread of sensitive evidence.
 
-## 8. RACI/decision rights trong thông báo
+## 8. RACI / decision rights in notification
 
-| Hoạt động | Responsible (thực hiện) | Accountable (quyết định) | Consulted | Informed |
+| Activity | Responsible (executes) | Accountable (decides) | Consulted | Informed |
 |---|---|---|---|---|
-| Xác minh alert kỹ thuật | Security + service owner | Incident commander hoặc triage lead | DB/SRE | On-call liên quan |
-| Ước lượng data impact | Data/security | Incident commander | Privacy, data owner | Lãnh đạo phù hợp |
-| Khoanh vùng service | SRE/service owner | Incident commander | Security/business owner | Stakeholders có thay đổi chức năng |
-| Phê duyệt thông báo khách hàng | Communication/customer owner | Đầu mối có thẩm quyền theo quy trình | Legal/privacy/security | Support và service owner |
-| Đánh giá nghĩa vụ báo cáo | Legal/privacy | Người có thẩm quyền theo chính sách | Security, data owner, hợp đồng | Incident commander |
-| Thông báo đối tác hạ tầng | Vendor management/on-call | Incident commander hoặc owner hợp đồng | Legal, engineering | Service team |
-| Kết luận và thông báo đóng | Incident lead | Incident commander | Security/privacy/engineering | Người đã được cập nhật |
+| Verify technical alert | Security + service owner | Incident commander or triage lead | DB/SRE | Relevant on-call |
+| Estimate data impact | Data/security | Incident commander | Privacy, data owner | Appropriate leadership |
+| Contain service | SRE/service owner | Incident commander | Security/business owner | Stakeholders with functional changes |
+| Approve customer notice | Communication/customer owner | Authorized lead per process | Legal/privacy/security | Support and service owner |
+| Assess reporting obligations | Legal/privacy | Authorized owner per policy | Security, data owner, contracts | Incident commander |
+| Notify infrastructure partner | Vendor management/on-call | Incident commander or contract owner | Legal, engineering | Service team |
+| Conclude and notify closure | Incident lead | Incident commander | Security/privacy/engineering | Previously updated parties |
 
-Bảng chỉ là mẫu, không quy định cơ cấu tổ chức nào. RACI thực phải phù hợp quyền pháp lý, quy trình nội bộ và tình huống cụ thể.
+This table is only an example and does not prescribe a specific org chart. Actual RACI must align with legal authority, internal processes, and the specific situation.
 
-## 9. Ai được gửi và ai được phê duyệt?
+## 9. Who sends and who approves?
 
-Phân biệt:
+Distinguish the following roles:
 
-- **Author:** người soạn nội dung, có thể là incident scribe.
-- **Fact owner:** người xác minh mệnh đề kỹ thuật.
-- **Decision owner:** người quyết định có thông báo hay không theo mức tác động.
-- **Approver:** người phê duyệt thông điệp cuối; với khách hàng/nhà quản lý có thể cần legal/privacy.
-- **Sender:** tài khoản/kênh chính thức.
-- **Recipient owner:** người xác định danh sách người nhận chuẩn.
-- **Recorder:** người lưu bản phát hành, thời điểm, phê duyệt và bằng chứng gửi.
+- **Author:** drafts the content, possibly the incident scribe.
+- **Fact owner:** verifies the technical statements.
+- **Decision owner:** decides whether to notify based on impact level.
+- **Approver:** approves the final message; for customers/regulators, legal/privacy approval may be required.
+- **Sender:** official account/channel.
+- **Recipient owner:** validates the canonical recipient list.
+- **Recorder:** logs the published version, timestamp, approvals, and delivery evidence.
 
-Nếu một người kiêm nhiều vai, trách nhiệm vẫn phải được ghi rõ. Không tự gửi thông tin nhạy cảm ra ngoài chỉ vì đã có alert trong chat nội bộ.
+If one person wears multiple hats, responsibilities must still be recorded explicitly. Never send sensitive details externally just because an alert appeared in internal chat.
 
-## 10. Escalation không phải public disclosure
+## 10. Escalation is not public disclosure
 
-**Escalation nội bộ**: nâng cảnh báo tới người có quyền quyết định, thường cần rất sớm khi rủi ro nghiêm trọng.
+**Internal escalation:** raising an alert to decision-makers, often needed very early when risk is serious.
 
-**External notification**: thông báo ra khách hàng/đối tác/cơ quan theo yêu cầu, bằng chứng và phê duyệt phù hợp.
+**External notification:** notifying customers/partners/regulators based on requirements, evidence, and proper approval.
 
-Ví dụ có thể escalate ngay khi:
+Examples warranting immediate escalation:
 
-- Khả năng lộ dữ liệu cross-tenant đáng tin.
-- Runtime có process lạ và credentials quyền cao.
-- Công cụ AI có dấu hiệu thực thi action ngoài quyền.
-- Database audit cho thấy privileged operation bất thường.
-- Injection đang gây outages nghiêm trọng.
+- Credible potential cross-tenant data exposure.
+- Unusual runtime processes alongside high-privilege credentials.
+- Signs that an AI tool executed an unauthorized action.
+- Database audit showing abnormal privileged operations.
+- Injection causing severe outages.
 
-Nhưng **không công bố “dữ liệu đã bị đánh cắp”** nếu chưa chứng minh. Nội dung gửi cho người ra quyết định có thể nhắc đến giả thuyết để chỉ đạo điều tra; thông cáo công khai phải tuân thủ một quy trình xác nhận riêng.
+However, **do not announce "data was stolen"** without proof. Messages to decision-makers may mention hypotheses to direct investigation; public communications must follow a separate verification process.
 
-## 11. Ma trận người nhận theo trạng thái
+## 11. Recipient matrix by state
 
-| Trạng thái | Nhóm thường cần biết | Mục tiêu |
+| State | Groups typically needing to know | Objective |
 |---|---|---|
-| Heuristic WAF blocked, chưa có impact | SOC/on-call, rule owner nếu cần | Triage, tuning |
-| SAST code path chưa deploy | Service owner/AppSec | Sửa trước release |
-| Vulnerable path production, chưa rõ exploit | Incident lead, service owner, security, SRE | Contain, investigate |
+| Heuristic WAF blocked, no impact yet | SOC/on-call, rule owner if needed | Triage, tuning |
+| SAST code path not deployed | Service owner/AppSec | Fix before release |
+| Vulnerable path in production, exploit unclear | Incident lead, service owner, security, SRE | Contain, investigate |
 | Confirmed wrong-tenant read | Incident commander, data/privacy/legal, affected product owners | Scope, protect, notification assessment |
 | Confirmed RCE/process abuse | Security/SRE/IAM/cloud, IC | Isolate, preserve evidence, rotate if needed |
-| Stored XSS ở admin UI | Frontend/security, admin product owner, privacy theo tác động | Loại active render, đánh giá viewers/actions |
-| Tool executor action trái quyền | AI/tool owner, security, IC, data owner | Revoke capability, review effects |
-| Recovery verified | Các bên đã được thông báo, tùy nhu cầu | Cập nhật trạng thái và bước tiếp theo |
+| Stored XSS in admin UI | Frontend/security, admin product owner, privacy based on impact | Remove active render, assess viewers/actions |
+| Unauthorized tool executor action | AI/tool owner, security, IC, data owner | Revoke capability, review effects |
+| Recovery verified | Previously notified parties, as needed | Update status and next steps |
 
-Không đồng nhất mọi `SAST WARNING` với sự cố cần gửi email cho toàn bộ khách hàng.
+Do not equate every `SAST WARNING` with an incident requiring an email to all customers.
 
-## 12. Notification trigger phải có điều kiện kiểm chứng được
+## 12. Notification triggers must have verifiable conditions
 
-Một trigger tốt dùng **tác động/quyền/nhu cầu hành động**:
+Good triggers rely on **impact, privilege, and need for action**:
 
-- Có evidence đáng tin về unauthorized access vào dữ liệu nhạy cảm.
-- Có hoạt động đang tiếp diễn cần containment do IC quyết định.
-- Người dùng cần đổi credential hoặc thực hiện thao tác bảo vệ.
-- Chức năng quan trọng bị tạm ngưng để ngăn exploitation.
-- Có partner system phải phối hợp chặn một luồng nhập.
-- Một nghĩa vụ hợp đồng/pháp lý có thể phát sinh và cần đánh giá ngay.
-- Có thay đổi risk/scope làm thông báo cũ không còn chính xác.
+- Credible evidence of unauthorized access to sensitive data.
+- Ongoing activity requiring containment decided by the IC.
+- Users need to rotate credentials or take protective steps.
+- A critical feature is temporarily suspended to stop exploitation.
+- A partner system must coordinate to block an ingestion stream.
+- A contractual/legal obligation may arise and requires immediate assessment.
+- A change in risk/scope makes a prior notice inaccurate.
 
-Một trigger tệ: “có chuỗi chứa `SELECT` thì gửi email breach cho mọi user”. Rule confidence và downstream evidence phải được xét.
+A poor trigger: "whenever a string contains `SELECT`, send a breach email to all users." Rule confidence and downstream evidence must be evaluated.
 
-## 13. Đánh giá nghĩa vụ pháp lý và hợp đồng
+## 13. Assessing legal and contractual obligations
 
-Quy định thông báo sự cố có thể khác theo:
+Incident notification requirements may vary by:
 
-- Quốc gia/khu vực pháp lý.
-- Loại dữ liệu và đối tượng dữ liệu.
-- Vai trò controller/processor hoặc các vai tương đương.
-- Loại tổ chức/ngành và hệ thống bị ảnh hưởng.
-- Cấu trúc hợp đồng/SLA/DPA.
-- Mức độ rủi ro/hậu quả theo luật cụ thể.
-- Thời điểm tổ chức được xem là đã nhận biết sự kiện theo định nghĩa áp dụng.
-- Nội dung, phương thức và thời hạn thông báo.
+- Country/legal jurisdiction.
+- Data type and data subjects.
+- Controller/processor role or equivalent legal status.
+- Organization/industry sector and affected systems.
+- Contract/SLA/DPA structure.
+- Risk/harm threshold under applicable law.
+- When the organization is deemed to have become aware of the event under the applicable definition.
+- Required content, delivery method, and notification deadline.
 
-**Không sử dụng một con số giờ hoặc ngày duy nhất như quy tắc chung cho mọi sự cố.** Legal/privacy cần xác minh luật và hợp đồng hiện hành tại thời điểm xảy ra sự cố, xác định trigger, đồng hồ thời hạn và người phê duyệt.
+**Do not treat a single hour or day count as a universal rule for all incidents.** Legal/privacy must verify applicable laws and contracts at the time of the incident and determine triggers, deadline clocks, and approvers.
 
-Một alert kỹ thuật chưa xác định breach vẫn có thể kích hoạt **nghĩa vụ đánh giá và escalation nội bộ**. Không trì hoãn chuyển thông tin cho legal/privacy chỉ vì chưa hoàn tất forensic.
+A technical alert that has not yet established a breach can still trigger **an assessment duty and internal escalation**. Do not delay informing legal/privacy simply because forensics are incomplete.
 
-## 14. “Breach” không được suy ra từ nhãn injection
+## 14. "Breach" cannot be inferred from an injection label
 
-Cần tách:
+Separate the following terms:
 
-- **Security incident:** sự kiện ảnh hưởng hoặc có khả năng ảnh hưởng đến bảo mật.
-- **Vulnerability:** đường code/config không an toàn.
-- **Attempt:** nỗ lực dùng dữ liệu để vượt trust boundary.
-- **Successful exploit:** hành vi ngoài ý định đã được thực thi.
-- **Data exposure:** dữ liệu được truy cập hoặc có khả năng truy cập trái quyền theo evidence.
-- **Reportable breach:** phân loại theo các điều kiện pháp lý/hợp đồng cụ thể.
+- **Security incident:** an event that affects or threatens security.
+- **Vulnerability:** an insecure code or configuration path.
+- **Attempt:** an effort to use data to cross a trust boundary.
+- **Successful exploit:** unintended behavior was actually executed.
+- **Data exposure:** data was accessed or potentially accessed without authorization according to evidence.
+- **Reportable breach:** classification under specific legal/contractual criteria.
 
-Một SQL injection vulnerability không luôn dẫn đến data breach; một BOLA có thể làm lộ dữ liệu dù SQL parameterized. Thông báo phải phản ánh **sự kiện/tác động đã kiểm**, không chỉ nhãn “SQLi”.
+An SQL injection vulnerability does not always result in a data breach; a BOLA flaw can expose data even when SQL is parameterized. Notifications must reflect the **verified event/impact**, not merely the "SQLi" label.
 
-## 15. Xây nguồn sự thật duy nhất cho thông báo
+## 15. Build a single source of truth for notifications
 
-Trong một incident nên có **incident record** được kiểm soát:
+An incident should have a controlled **incident record**:
 
 ```text
 Incident ID
@@ -259,26 +259,26 @@ Incident ID
   └── post-incident follow-up
 ```
 
-Không tạo nhiều bản tin mâu thuẫn ở email, chat và status page mà không có source-of-truth. Tài liệu trung tâm cần phân quyền: **fact ledger bảo mật nội bộ** khác với bản sanitized có thể chia sẻ bên ngoài.
+Do not generate conflicting bulletins across email, chat, and status pages without a source of truth. The central record needs access control: the **internal restricted fact ledger** is distinct from sanitized versions cleared for external sharing.
 
-## 16. Fact ledger: điều đã biết, giả thuyết và chưa rõ
+## 16. Fact ledger: knowns, hypotheses, and unknowns
 
-Một bảng nên có:
+A useful table:
 
-| Mệnh đề | Trạng thái | Evidence | Owner |
+| Statement | Status | Evidence | Owner |
 |---|---|---|---|
-| WAF chặn event `edge-123` | Verified | Edge log/action | SOC |
-| Service dùng raw SQL fragment | Verified in code | Commit/build path | App owner |
+| WAF blocked event `edge-123` | Verified | Edge log/action | SOC |
+| Service uses raw SQL fragment | Verified in code | Commit/build path | App owner |
 | Raw fragment reachable in production | Under investigation | Release/route trace | SRE/AppSec |
-| Tenant B data đã được đọc | Unknown | DB audit chưa đủ | DB/security |
-| Export job được tạo | Verified | Broker/outbox ID | Worker owner |
-| Có ai tải export hay chưa | Unknown | Storage access audit pending | Data owner |
+| Tenant B data was read | Unknown | DB audit incomplete | DB/security |
+| Export job was created | Verified | Broker/outbox ID | Worker owner |
+| Anyone downloaded the export | Unknown | Storage access audit pending | Data owner |
 
-Không đổi trạng thái “unknown” thành “no” chỉ vì chưa thấy event trong một nguồn log. Khi thông báo, viết đúng mệnh đề và phạm vi bằng chứng.
+Do not change "unknown" to "no" merely because an event did not appear in one log source. When communicating, state the exact claim and the scope of evidence.
 
-## 17. Thời gian: event, detection và notification khác nhau
+## 17. Timing: event, detection, and notification differ
 
-Các mốc có thể khác:
+Distinct milestones include:
 
 - Event occurrence.
 - First observed suspicious activity.
@@ -293,40 +293,40 @@ Các mốc có thể khác:
 - Follow-up notices.
 - Recovery verified.
 
-Không dùng timestamp detection thay thời điểm occurrence khi không có chứng cứ. Trong hệ thống bất đồng bộ, một request có thể enqueue job rồi worker tạo side effect muộn hơn.
+Do not substitute detection timestamps for occurrence time without evidence. In asynchronous systems, a request may enqueue a job whose worker produces side effects much later.
 
-Hãy chuẩn hóa timezone/UTC khi ghi kỹ thuật và chuyển sang giờ địa phương của người nhận **có nhãn timezone rõ**.
+Standardize on timezone/UTC in technical records and convert to recipient local time **with explicit timezone labels**.
 
-## 18. Quy tắc nhịp cập nhật
+## 18. Update cadence rules
 
-Nhịp cập nhật tùy severity, active impact và quy trình:
+Update cadence depends on severity, active impact, and process:
 
-- Tình huống nghiêm trọng đang diễn ra: cập nhật nội bộ theo cadence do IC quy định.
-- Sự cố đã được khoanh vùng, điều tra tiếp: cập nhật khi có thay đổi đáng kể và theo mốc hẹn.
-- Các bên ngoài: dùng các kỳ vọng/SLA/hợp đồng/nghĩa vụ đã được legal/privacy xác minh.
-- Nếu chưa có thông tin mới tại mốc đã hẹn, **nói rõ chưa có thay đổi** thay vì im lặng.
-- Khi diễn biến thay đổi đột ngột, gửi update sớm hơn lịch.
+- Ongoing high-severity situation: internal updates on the cadence set by the IC.
+- Contained incident under continued investigation: update on material changes and at scheduled milestones.
+- External parties: follow expectations/SLAs/contracts/obligations verified by legal/privacy.
+- If no new information is available at the scheduled time, **explicitly state there is no change** rather than going silent.
+- When developments change abruptly, send an update ahead of schedule.
 
-Thời gian cụ thể phải được **ấn định trong incident**, không đoán một SLA chung từ ví dụ. Chủ thể bị ảnh hưởng nên biết lúc nào có cập nhật tiếp theo.
+Specific intervals must be **set within the incident**, not guessed as a generic SLA from an example. Affected parties should know when to expect the next update.
 
-## 19. Không đồng bộ thời gian có thể làm hỏng thông báo
+## 19. Time desynchronization can break notifications
 
-Khi viết “từ 10:00 tới 10:30”, cần kiểm:
+When writing "from 10:00 to 10:30," verify:
 
-1. Mọi timestamps đã chuẩn hóa UTC hoặc offset?
-2. Logs dùng event time hay ingestion time?
-3. Máy chủ có clock drift?
-4. Queue có trì hoãn/redelivery?
-5. Client/browser time có đáng tin?
-6. Khoảng thời gian có bao quát cache/stored content?
-7. Data scope có thay đổi theo batch/worker schedule?
-8. Time window là “đã xác minh” hay “đang điều tra”?
+1. Are all timestamps normalized to UTC or explicit offsets?
+2. Do logs record event time or ingestion time?
+3. Do servers have clock drift?
+4. Do queues introduce delay or redelivery?
+5. Is client/browser time trustworthy?
+6. Does the window cover cached or stored content?
+7. Does data scope shift with batch/worker schedules?
+8. Is the time window "verified" or "under investigation"?
 
-Một thông báo quá sớm “chỉ ảnh hưởng trong 5 phút” dễ sai nếu stored XSS hoặc second-order injection tiếp tục gây tác động sau khi ingress đã bị chặn.
+A premature statement claiming "only 5 minutes were affected" can easily be wrong if stored XSS or second-order injection continues causing impact after ingress is blocked.
 
-## 20. Cấu trúc cập nhật ngắn cho kỹ thuật
+## 20. Short technical update structure
 
-Một thông điệp nội bộ hữu ích có thể gói thành:
+A useful internal update can be packaged as:
 
 ```text
 Incident: INC-EXAMPLE / injection investigation
@@ -341,111 +341,111 @@ Next update: timestamp set by IC, including timezone
 Evidence: restricted incident record pointers
 ```
 
-Đây là **mẫu giả định**, không phải sự cố có thật. Không đưa raw SQL payload/DB results vào chat để minh họa.
+This is a **hypothetical template**, not a real incident. Do not paste raw SQL payloads or DB results into chat as illustrations.
 
-## 21. Tránh suy diễn qua HTTP status
+## 21. Avoid jumping to conclusions from HTTP status codes
 
-Những kết luận sai:
+Incorrect inferences:
 
-- HTTP 403 → “chắc chắn không có side effect”.
-- HTTP 500 → “chắc chắn SQL injection thành công”.
-- WAF block → “mọi dữ liệu đã an toàn”.
-- HTTP 202 → “export đã hoàn tất”.
-- Tool timeout → “tool chưa thực hiện hành động”.
+- HTTP 403 → "certainly no side effects occurred."
+- HTTP 500 → "certainly SQL injection succeeded."
+- WAF block → "all data is safe."
+- HTTP 202 → "export completed."
+- Tool timeout → "tool performed no action."
 
-Thực tế phải kiểm queue/outbox, DB transactions, object storage, remote provider acknowledgments và worker retries. Thông báo có thể nói:
+In reality, you must inspect queues/outboxes, DB transactions, object storage, remote provider acknowledgments, and worker retries. An update may state:
 
-> “Chúng tôi đang đối chiếu kết quả xử lý bất đồng bộ; hiện chưa xác nhận có hành động ngoài phạm vi.”
+> "We are reconciling asynchronous processing outcomes; no out-of-scope action has been confirmed so far."
 
-Câu này chính xác hơn một lời phủ định tuyệt đối nếu telemetry chưa bao phủ.
+That statement is more accurate than an absolute denial when telemetry coverage is incomplete.
 
-## 22. Các câu cần tránh trong thông báo ban đầu
+## 22. Phrases to avoid in initial notifications
 
-Không dùng khi chưa có evidence:
+Do not use without supporting evidence:
 
-- “Không có dữ liệu nào bị ảnh hưởng.”
-- “Toàn bộ thông tin khách hàng đã bị lộ.”
-- “Hệ thống bị hacker chiếm quyền.”
-- “Chúng tôi đã hoàn toàn xử lý xong.”
-- “Mọi token đều an toàn.”
-- “Không còn bất kỳ lỗ hổng injection nào.”
-- “Chỉ một khách hàng bị tác động,” khi chưa kiểm cross-tenant scope.
-- “WAF đã ngăn mọi khả năng tấn công.”
-- “Model AI đã chủ động lấy cắp dữ liệu,” khi chỉ có tool proposal.
+- "No data was affected."
+- "All customer information was leaked."
+- "The system was taken over by hackers."
+- "We have completely resolved everything."
+- "All tokens are safe."
+- "No injection vulnerabilities remain."
+- "Only one customer was impacted," before checking cross-tenant scope.
+- "The WAF prevented all attack vectors."
+- "The AI model actively exfiltrated data," when only a tool proposal occurred.
 
-Thay bằng mệnh đề có giới hạn:
+Use bounded phrasing instead:
 
-- “Trong phạm vi log và khoảng thời gian đã kiểm, chưa quan sát thấy…”
-- “Chúng tôi xác nhận…”
-- “Chúng tôi đang xác minh…”
-- “Biện pháp tạm thời hiện có hiệu lực trên route…”
-- “Phạm vi có thể thay đổi khi hoàn tất đối chiếu…”
+- "Within the logs and time window reviewed so far, we have not observed..."
+- "We have confirmed..."
+- "We are investigating..."
+- "A temporary mitigation is currently in effect on route..."
+- "Scope may change as correlation completes..."
 
-## 23. Định lượng tác động: ai, cái gì, bao nhiêu?
+## 23. Quantifying impact: who, what, and how much?
 
-Để gửi thông báo cụ thể, cần xác định:
+To issue a specific notification, determine:
 
-- Số lượng tài khoản/tenants có thể liên quan.
-- Số lượng record/object hoặc loại dữ liệu có thể đã truy cập.
-- User actions bị gián đoạn.
-- Loại đặc quyền attacker có thể sử dụng.
-- Thời gian bắt đầu/kết thúc/phạm vi phơi nhiễm.
-- Data read, write, deletion, email/tool/network side effects.
-- Tổ chức xử lý dữ liệu bên thứ ba liên quan.
-- Các vùng/regions và phiên bản sản phẩm bị ảnh hưởng.
-- Mức chắc chắn của các con số: chính xác, cận dưới, cận trên, ước lượng hay unknown.
+- Number of accounts/tenants potentially involved.
+- Number of records/objects or data categories potentially accessed.
+- User actions disrupted.
+- Privileges the attacker may have leveraged.
+- Exposure start/end times and duration.
+- Data reads, writes, deletions, or email/tool/network side effects.
+- Third-party data processors involved.
+- Affected regions and product versions.
+- Certainty level of each figure: exact, lower bound, upper bound, estimate, or unknown.
 
-**Không nhân số request đáng ngờ với số record mỗi query để công bố số người bị ảnh hưởng.** Phải có phép tính gắn với bằng chứng và ghi assumptions.
+**Do not multiply suspicious request counts by records-per-query to announce the number of affected people.** Calculations must be anchored to evidence with stated assumptions.
 
-## 24. Phân biệt người có nguy cơ và người đã bị ảnh hưởng
+## 24. Distinguish at-risk users from confirmed-affected users
 
-Một nhóm có thể:
+Cohorts may be:
 
-- **Potentially exposed:** thuộc phạm vi code path nhưng chưa biết request nào đã chạm dữ liệu.
-- **Confirmed accessed:** có evidence truy cập data.
-- **Confirmed modified:** có audit/reconciliation cho thay đổi.
-- **Service-impacted only:** chức năng tạm khóa, không có chứng cứ rò dữ liệu.
-- **Action-required:** cần reset credentials hoặc làm bước bảo vệ theo đánh giá.
+- **Potentially exposed:** within the vulnerable code path, but unknown which requests touched data.
+- **Confirmed accessed:** evidence shows data access occurred.
+- **Confirmed modified:** audit/reconciliation confirms modification.
+- **Service-impacted only:** feature temporarily disabled, no evidence of data exposure.
+- **Action-required:** must reset credentials or take protective steps based on assessment.
 
-Notification list cần phản ánh những nhóm này. Không lẫn “tất cả người dùng của service” với “người có dữ liệu được chứng minh bị truy cập”; tuy nhiên nghĩa vụ thông báo có thể yêu cầu gửi cho nhóm **có nguy cơ** tùy pháp luật/đánh giá, ngay cả khi chưa biết từng record.
+The notification list must reflect these cohorts. Do not conflate "all users of the service" with "users whose data is proven accessed"; however, notification obligations may still require notifying **at-risk** cohorts depending on law and assessment, even before every record is identified.
 
-## 25. Ma trận nội dung theo từng nhóm người nhận
+## 25. Content matrix by recipient group
 
-| Người nhận | Cần biết | Không cần chia sẻ mặc định |
+| Recipient | Needs to know | Should not receive by default |
 |---|---|---|
-| SOC/Security on-call | Alert, route/sink, evidence pointers, IOC đã kiểm | Toàn bộ dữ liệu cá nhân không liên quan |
-| Service owner/Engineering | Code path, affected release, action/mitigation | Customer identity ngoài phạm vi xử lý |
-| SRE/Platform | Runtime, deployment, network, rollback, SLO | Nội dung hồ sơ người dùng chi tiết |
-| DB/Data owner | DB role, query template, transaction, scope | Raw payload chứa secrets nếu không cần |
-| Incident commander | Risk, timeline, quyết định, owner, deadlines | Mọi chi tiết kỹ thuật gây nhiễu |
-| Legal/Privacy | Data category, actor, scope, legal triggers, uncertainty | Exploit reproduction không liên quan |
-| Executive/Business owner | Customer/business impact, options, requested decision | Query text hoặc file forensic thô |
-| Customer support | Approved customer-facing statement, FAQ, escalation path | Internal attack hypothesis chưa công bố |
-| Khách hàng bị ảnh hưởng | Tác động đã biết, bước bảo vệ, liên hệ, cập nhật | Internal topology, user khác, raw payload |
-| Đối tác/nhà cung cấp | Interface/contract impacted, việc cần phối hợp | Data của tenant khác không cần thiết |
-| Cơ quan có thẩm quyền | Nội dung đúng luật và phạm vi yêu cầu | Dữ liệu ngoài nghĩa vụ hoặc phạm vi được cho phép |
+| SOC/Security on-call | Alert, route/sink, evidence pointers, checked IOCs | Unrelated personal data |
+| Service owner/Engineering | Code path, affected release, action/mitigation | Customer identities outside handling scope |
+| SRE/Platform | Runtime, deployment, network, rollback, SLO | Detailed user profile contents |
+| DB/Data owner | DB role, query template, transactions, scope | Raw payloads containing secrets unless required |
+| Incident commander | Risk, timeline, decisions, owners, deadlines | Noisy low-level technical minutiae |
+| Legal/Privacy | Data category, actor, scope, legal triggers, uncertainty | Unrelated exploit reproduction details |
+| Executive/Business owner | Customer/business impact, options, requested decision | Raw query text or forensic files |
+| Customer support | Approved customer-facing statement, FAQ, escalation path | Unpublished internal attack hypotheses |
+| Affected customers | Known impact, protective steps, contact point, updates | Internal topology, other users, raw payloads |
+| Partners/vendors | Impacted interface/contract, coordination tasks | Unnecessary data of other tenants |
+| Regulatory authorities | Content required by law and applicable scope | Data outside legal obligations or permitted scope |
 
-**Cùng một sự cố, mỗi nhóm nhận một phiên bản phù hợp**, nhưng những mệnh đề thực tế không được mâu thuẫn.
+**For the same incident, each group receives a tailored view**, while factual assertions must remain consistent across all views.
 
-## 26. Ma trận kênh thông báo
+## 26. Notification channel matrix
 
-Kênh lựa chọn theo độ khẩn, độ nhạy cảm và khả năng audit:
+Select channels based on urgency, sensitivity, and auditability:
 
-- **Incident bridge/war room:** quyết định phối hợp trực tiếp; record các quyết định chính.
-- **Chat nội bộ có quyền truy cập:** cập nhật kỹ thuật rút gọn; không thả secrets/raw payload vào thread.
-- **Incident tracker giới hạn quyền:** source-of-truth và evidence links.
-- **Pager/on-call escalation:** kích hoạt người xử lý khi có action cần thiết.
-- **Email nội bộ:** thông báo được phê duyệt cần lưu dấu.
-- **Status page:** trạng thái availability/chức năng, không thay breach notice.
-- **Customer email/portal:** thông điệp cá nhân hóa đã duyệt, tránh phơi lộ danh sách người nhận.
-- **Vendor incident portal:** yêu cầu phối hợp hạ tầng, evidence theo hợp đồng.
-- **Regulatory channel:** dùng kênh và định dạng đã được legal/privacy xác nhận.
+- **Incident bridge/war room:** real-time coordination decisions; record key decisions.
+- **Access-controlled internal chat:** concise technical updates; never drop secrets or raw payloads into threads.
+- **Restricted incident tracker:** source of truth and evidence links.
+- **Pager/on-call escalation:** activate responders when action is required.
+- **Internal email:** approved notices requiring an audit trail.
+- **Status page:** availability/feature status, not a substitute for breach notices.
+- **Customer email/portal:** approved personalized messaging without exposing recipient lists.
+- **Vendor incident portal:** infrastructure coordination requests and contractual evidence.
+- **Regulatory channel:** channels and formats verified by legal/privacy.
 
-Một channel không tự bảo mật chỉ vì tên chứa “private”. Kiểm quyền truy cập, khách mời, retention, forwarding, encryption và khả năng thu hồi.
+A channel is not automatically secure simply because its name contains "private." Verify access permissions, guests, retention, forwarding, encryption, and revocation capability.
 
-## 27. “One source of truth, multiple views”
+## 27. "One source of truth, multiple views"
 
-Mô hình:
+Model:
 
 ```text
 Restricted incident record
@@ -456,68 +456,68 @@ Restricted incident record
   └── Approved external note  -> Affected stakeholder
 ```
 
-Cần phân biệt:
+Distinguish:
 
-- **Evidence**: artifact gốc, có truy xuất và integrity controls.
-- **Facts**: mệnh đề đã được xác minh, gắn evidence ID.
-- **Assessments**: phân loại rủi ro, được phê duyệt bởi owner.
-- **Messages**: văn bản đã biên tập theo người nhận.
-- **Delivery log**: bản nào đã gửi tới ai, lúc nào.
+- **Evidence:** original artifacts with provenance and integrity controls.
+- **Facts:** verified claims linked to evidence IDs.
+- **Assessments:** risk classifications approved by an owner.
+- **Messages:** text tailored to each audience.
+- **Delivery log:** which version was sent to whom and when.
 
-Không làm một bản public note chứa link trực tiếp đến dashboard kỹ thuật có thông tin của nhiều tenants.
+Never put a direct link in a public note pointing to a technical dashboard containing multi-tenant information.
 
-## 28. Chọn người nhận theo tenant và tài nguyên
+## 28. Selecting recipients by tenant and resource
 
-Với ứng dụng nhiều tenant, gửi sai người có thể tạo **sự cố riêng về lộ thông tin**.
+In multi-tenant applications, sending to the wrong recipient can create a **separate information-disclosure incident**.
 
-Kiểm tra:
+Verify:
 
-1. Recipient list được tạo từ **canonical customer/tenant IDs**, không lấy raw client-supplied IDs.
-2. Mỗi bản thông báo chỉ mô tả resources thuộc người nhận, trừ khi có lý do được phép.
-3. Đối chiếu account owner, contact role và hợp đồng.
-4. Tài khoản đã ngừng sử dụng hoặc chuyển chủ có thể có routing riêng.
-5. Các aliases, billing contacts và security contacts có thể khác.
-6. Không gửi danh sách khách hàng ở trường `To`/`Cc` công khai.
-7. Mẫu cá nhân hóa không nhúng tên/ID người khác.
-8. Kiểm staging/synthetic recipients trước khi phát hành.
-9. Lưu lại mapping recipient-list version và lý do inclusion/exclusion.
-10. Với dữ liệu chưa chắc phạm vi, legal/privacy xác định có gửi precautionary notice không.
+1. The recipient list is built from **canonical customer/tenant IDs**, not raw client-supplied IDs.
+2. Each notice describes only resources belonging to that recipient, unless explicitly authorized otherwise.
+3. Cross-check account owners, contact roles, and contracts.
+4. Deactivated or transferred accounts may require separate routing.
+5. Aliases, billing contacts, and security contacts may differ.
+6. Never place customer lists in public `To`/`Cc` fields.
+7. Personalized templates must not embed another party's name or ID.
+8. Check for staging/synthetic recipients before sending.
+9. Record the recipient-list version mapping and inclusion/exclusion rationale.
+10. Where scope remains uncertain, legal/privacy determines whether to send a precautionary notice.
 
-**Recipient selection cũng là một authorization problem.**
+**Recipient selection is also an authorization problem.**
 
-## 29. Phân loại dữ liệu trong thông báo
+## 29. Data classification in notifications
 
-Dữ liệu có thể phân mức:
+Data can be classified into tiers:
 
-- Public: thông tin chức năng công khai hoặc status chung.
-- Internal: điều phối, người trực, version, route ID.
-- Confidential: giả thuyết khai thác, nội dung root cause chưa phát hành.
+- Public: public feature information or general status.
+- Internal: coordination details, on-call staff, versions, route IDs.
+- Confidential: exploitation hypotheses, unpublished root-cause details.
 - Restricted: raw forensic evidence, customer data, credentials, secret references.
-- Legally sensitive/privileged: nội dung thuộc quy trình pháp chế riêng khi áp dụng.
+- Legally sensitive/privileged: content governed by dedicated legal processes where applicable.
 
-Tên các mức là ví dụ; tổ chức có taxonomy riêng. Trước khi gửi, xác định:
+These tier names are examples; each organization has its own taxonomy. Before sending, verify:
 
-- Tài liệu/phần đính kèm thuộc mức nào?
-- Kênh và người nhận có quyền tương ứng không?
-- Có cần redact hay sử dụng secure evidence portal?
-- Nội dung có thể bị chuyển tiếp/chụp màn hình không?
-- Có retention hoặc legal-hold requirements?
+- What classification tier do the content and attachments belong to?
+- Do the channel and recipients have matching authorization?
+- Should content be redacted or placed in a secure evidence portal?
+- Could the content be forwarded or screenshotted?
+- Are there retention or legal-hold requirements?
 
-**Không đặt toàn bộ DB result, access token hay raw exploit sample vào bản cập nhật rộng.**
+**Never place full DB results, access tokens, or raw exploit samples in broad updates.**
 
-## 30. Tác hại của việc chia sẻ raw injection payload
+## 30. Risks of sharing raw injection payloads
 
-Một payload có thể chứa:
+A payload may contain:
 
-- Dấu điều khiển log/terminal.
-- Đoạn HTML/JavaScript có khả năng render trong hệ thống ticket.
-- Mã shell/SQL làm người đọc vô tình copy và thực thi.
-- URL có signed token hoặc external callback destination.
-- Customer record hoặc file content bị lộ.
-- Prompt injection nhằm ảnh hưởng AI summarizer/tool.
-- Invalid Unicode hoặc binary mà công cụ hiển thị sai.
+- Log or terminal control characters.
+- HTML/JavaScript snippets that might render inside a ticketing system.
+- Shell/SQL code that readers could accidentally copy and execute.
+- URLs containing signed tokens or external callback destinations.
+- Exposed customer records or file contents.
+- Prompt injection designed to manipulate an AI summarizer or tool.
+- Invalid Unicode or binary sequences mishandled by display tools.
 
-Thông báo thường chỉ cần:
+Notifications typically only need:
 
 ```text
 Injection family: SQL query-source interpolation
@@ -528,11 +528,11 @@ Evidence: restricted finding SEC-FINDING-EXAMPLE
 Status: under investigation
 ```
 
-Nếu cần payload để forensic, đính kèm pointer đến artifact được quản lý, có escaping/neutralization khi hiển thị và quyền truy cập riêng.
+If forensic payloads are required, attach a pointer to a managed artifact with display escaping/neutralization and separate access control.
 
-## 31. Thông điệp phải có provenance và phiên bản
+## 31. Messages must carry provenance and versioning
 
-Mỗi bản thông báo nên gắn:
+Each notification should include metadata such as:
 
 ```yaml
 incident_id: INC-EXAMPLE
@@ -548,302 +548,302 @@ supersedes_version: 1
 next_update: "<planned timestamp>"
 ```
 
-Đây là metadata **giả định**, không phải schema tiêu chuẩn bắt buộc. Với external notices, approval chain có thể khác.
+This metadata is **illustrative**, not a mandatory standard schema. External notices may follow a different approval chain.
 
-Tác dụng: khi thông tin thay đổi, người nhận biết bản nào mới nhất. Không chỉnh sửa âm thầm một email đã phát khiến lịch sử không thể đối chiếu.
+Benefit: when facts change, recipients know which version is latest. Do not silently edit a previously sent message, breaking history reconciliation.
 
-## 32. “Chưa rõ” phải có người chịu trách nhiệm kiểm chứng
+## 32. "Unknowns" must have a verification owner
 
-Ví dụ:
+Example:
 
-| Điều chưa rõ | Evidence còn thiếu | Người xử lý | Điều kiện cập nhật |
+| Unknown | Missing evidence | Owner | Update condition |
 |---|---|---|---|
-| Có truy cập record ngoài tenant? | DB audit và query result IDs | DB owner | Hoàn thành correlation |
-| Có export job chậm? | Queue/outbox/job states | Worker owner | Kiểm in-flight + retries |
-| Có customer download? | Object access events | Storage owner | Hoàn thành review |
-| Có script chạy ở browser? | DOM/browser/endpoint evidence | Frontend/security | Phân tích client effects |
-| Có tool action từ LLM? | Tool executor audit | Tool owner | Đối soát operation IDs |
-| Có credential bị lộ? | Secret access/egress logs | IAM/Security | Risk review/rotation |
+| Were cross-tenant records accessed? | DB audit and query result IDs | DB owner | Correlation completed |
+| Are delayed export jobs running? | Queue/outbox/job states | Worker owner | In-flight + retries checked |
+| Did any customer download files? | Object access events | Storage owner | Review completed |
+| Did scripts execute in browsers? | DOM/browser/endpoint evidence | Frontend/security | Client effects analyzed |
+| Did LLM trigger tool actions? | Tool executor audit | Tool owner | Operation IDs reconciled |
+| Were credentials exposed? | Secret access/egress logs | IAM/Security | Risk review/rotation |
 
-Trong thông báo, “chúng tôi đang xác minh” sẽ hữu ích hơn khi đi kèm **đối tượng, owner và trạng thái điều tra**; không cần công bố tên người cụ thể cho người ngoài nếu không thích hợp.
+In a notice, "we are verifying" is far more useful when paired with **the target question, owner, and investigation status**; individual employee names need not be disclosed externally where inappropriate.
 
-## 33. Mẫu cập nhật lần đầu cho security on-call
+## 33. Template: initial update for security on-call
 
-> **INC-EXAMPLE – Injection signal under investigation.** Hệ thống `reports-api` ghi nhận cảnh báo trên route `reports.export`. Đã xác minh rule WAF match một nhóm requests; chưa kết luận backend query hoặc job đã thực hiện hành động ngoài quyền. Service owner đang rà soát query builder; SRE đối chiếu gateway trace, DB và outbox. Chưa xác nhận data impact. Đề nghị on-call kiểm effective mitigation và báo lại theo kênh incident. Cập nhật tiếp theo tại mốc do incident commander ấn định.
+> **INC-EXAMPLE – Injection signal under investigation.** `reports-api` recorded alerts on route `reports.export`. Verified that a WAF rule matched a set of requests; not yet confirmed whether backend queries or jobs performed unauthorized actions. Service owner is reviewing the query builder; SRE is correlating gateway traces, DB logs, and the outbox. Data impact is not yet confirmed. Requesting on-call to check effective mitigations and report back in the incident channel. Next update at the milestone set by the incident commander.
 
-Đây là thông điệp **minh họa**, không mô tả môi trường có thật. Điều quan trọng:
+This is an **illustrative message**, not a real environment. Key points:
 
-- Không dùng “confirmed breach” nếu chưa có impact evidence.
-- Có người nhận hành động.
-- Ghi rõ đường kiểm chứng còn thiếu.
-- Dùng kênh bảo mật phù hợp.
+- Does not claim "confirmed breach" without impact evidence.
+- Assigns clear action owners.
+- Explicitly states missing verification paths.
+- Uses an appropriate secure channel.
 
-## 34. Mẫu yêu cầu kỹ thuật gửi service owner
+## 34. Template: technical verification request to service owner
 
-> **Cần xác minh path trong release hiện tại.** Alert `SEC-EXAMPLE` nghi giá trị `query.sort` đến SQL source ở `orders.list`. Vui lòng xác nhận: (1) có chạy trên production release không; (2) giá trị có được map sang hằng server-owned không; (3) có đường fallback raw query khi validation lỗi không; (4) tất cả calls có tenant scope và bound scalar values không. Không chạy payload trên production. Ghi commit/build reference, test evidence và kết quả trong incident record giới hạn quyền.
+> **Verify path in current release.** Alert `SEC-EXAMPLE` indicates `query.sort` may reach SQL source in `orders.list`. Please confirm: (1) whether this code runs in the current production release; (2) whether values are mapped to server-owned constants; (3) whether any raw-query fallback exists when validation fails; (4) whether all calls enforce tenant scope and bound scalar values. Do not run test payloads on production. Record commit/build references, test evidence, and findings in the restricted incident record.
 
-Mẫu này không nhờ developer “hãy chứng minh hacker chiếm DB”; nó hỏi **source–sink–guard facts** mà developer thực sự có thể xác minh.
+This template does not ask developers to "prove whether hackers took over the DB"; it asks for **source–sink–guard facts** that developers can actually verify.
 
-## 35. Mẫu thông báo cho SRE/Platform về containment
+## 35. Template: containment notice to SRE/Platform
 
-> **Yêu cầu containment có kiểm soát – INC-EXAMPLE.** Đề xuất tạm vô hiệu hóa `exports.create` tại application feature flag để ngăn job mới trong lúc điều tra. Cần ghi thay đổi, người duyệt, time window và xác minh không còn enqueue mới; không tự động xóa backlog hoặc tắt audit. Kiểm ảnh hưởng tới các export hợp lệ, thông báo product/support trước khi thay đổi nếu cần. Phương án rollback chỉ áp dụng khi guard thay thế đã được xác nhận.
+> **Controlled containment request – INC-EXAMPLE.** Proposing to temporarily disable `exports.create` via application feature flag to block new jobs during investigation. Record the change, approver, and time window, and verify no new jobs are enqueued; do not automatically purge the backlog or disable auditing. Check impact on legitimate exports and notify product/support prior to change if needed. Rollback is permitted only after an alternative guard is verified.
 
-Đối với nguy cơ đang tiếp diễn, incident commander có thể ra quyết định khẩn cấp theo runbook. Mọi trường hợp cần **đánh giá khả năng phá evidence và side effect**.
+For ongoing threats, the incident commander may make emergency decisions per runbook. All cases require **evaluating evidence-destruction risk and side effects**.
 
-## 36. Mẫu yêu cầu database owner đánh giá tác động
+## 36. Template: data-impact verification request to database owner
 
-> **Data-impact verification – INC-EXAMPLE.** Cần đối chiếu route/job IDs trong khoảng UTC được xác nhận với DB transaction/query-template audit và runtime role. Vui lòng xác định table/view/query family, read/write effects, tenant/resource scope và coverage của nguồn log. Không đưa raw PII hoặc bind values vào chat. Nếu không thể xác minh số record do sampling/retention, đánh dấu Unknown kèm giới hạn và hướng kiểm bổ sung.
+> **Data-impact verification – INC-EXAMPLE.** Please correlate the route/job IDs within the confirmed UTC window against DB transaction/query-template audits and runtime roles. Identify affected tables/views/query families, read/write effects, tenant/resource scope, and log source coverage. Do not post raw PII or bind values in chat. If record counts cannot be verified due to sampling or retention, mark Unknown with limitations and next verification steps.
 
-Không yêu cầu DB owner chạy lại một câu SQL nguy hiểm trên production để “nhìn kết quả”.
+Do not ask the DB owner to re-run dangerous SQL queries on production just to "see the output."
 
-## 37. Mẫu báo cáo điều hành ngắn
+## 37. Template: brief executive report
 
-> **Trạng thái:** Đang khoanh vùng một đường xử lý dữ liệu có nguy cơ injection tại chức năng xuất báo cáo. **Điều đã xác nhận:** một điểm xây dựng truy vấn cần sửa trong phiên bản đang hoạt động. **Tác động:** chưa xác định có truy cập dữ liệu ngoài quyền; đội dữ liệu đang đối chiếu nhật ký. **Hành động:** tạm hạn chế chức năng bị ảnh hưởng, chuẩn bị bản sửa và regression tests. **Quyết định cần thiết:** phê duyệt phạm vi gián đoạn dự kiến và kế hoạch cập nhật khách hàng nếu ảnh hưởng chức năng kéo dài. **Cập nhật tiếp:** mốc đã thỏa thuận với incident commander.
+> **Status:** Containing a potential injection path in the report export feature. **Confirmed:** a query-construction point requires remediation in the active release. **Impact:** unauthorized data access has not been confirmed; the data team is reconciling logs. **Actions:** temporarily restricted the affected feature and prepared a fix with regression tests. **Decision needed:** approve expected disruption scope and customer update plan if downtime extends. **Next update:** milestone agreed with the incident commander.
 
-Đối tượng lãnh đạo cần biết **tình hình, lựa chọn và rủi ro**; không cần copy stack trace hoặc lệnh shell từ forensic.
+Executives need **status, options, and risk**; they do not need copied forensic stack traces or shell commands.
 
-## 38. Mẫu thông báo khách hàng về gián đoạn chức năng
+## 38. Template: customer notice for feature disruption
 
-> Chúng tôi đang tạm giới hạn chức năng xuất báo cáo trong khi kiểm tra một vấn đề bảo mật liên quan đến cách xử lý dữ liệu đầu vào. Những chức năng khác vẫn được đánh giá riêng theo tình trạng thực tế. Hiện chúng tôi chưa có kết luận cuối cùng về tác động đến dữ liệu; nhóm phụ trách đang tiếp tục xác minh và áp dụng biện pháp bảo vệ phù hợp. Quý khách không cần thực hiện thao tác nào với dữ liệu ở thời điểm này, trừ khi nhận được hướng dẫn chính thức khác. Chúng tôi sẽ cập nhật tại kênh hỗ trợ/trạng thái chính thức theo thời điểm đã thông báo.
+> We are temporarily limiting the report export feature while investigating a security issue related to how input data is processed. Other features are being evaluated individually based on actual status. We do not yet have a final conclusion on data impact; the responsible team continues verification and has applied appropriate protective measures. You do not need to take any action regarding your data at this time unless further official guidance is issued. We will post updates via our official support/status channels on the announced schedule.
 
-**Điều kiện sử dụng:** chỉ gửi khi thật sự có gián đoạn đã xác minh và người phê duyệt đã xác nhận câu “không cần thực hiện thao tác nào” là phù hợp. Không copy nguyên nếu khách hàng thực tế cần reset token hoặc thay đổi cấu hình.
+**Condition of use:** send only when disruption is confirmed and approvers have verified that "no action needed" is accurate. Do not copy verbatim if customers actually need to rotate tokens or update configurations.
 
-## 39. Mẫu thông báo khách hàng khi có data impact đã xác minh
+## 39. Template: customer notice for confirmed data impact
 
-> Chúng tôi đã xác định một sự cố bảo mật ảnh hưởng đến [chức năng/tài nguyên thuộc phạm vi người nhận] trong khoảng [thời gian có timezone]. Qua điều tra đến [mốc xác minh], chúng tôi đã xác nhận [loại dữ liệu/hành động cụ thể], trong khi [những nội dung chưa xác định rõ] đang tiếp tục được kiểm tra. Chúng tôi đã [biện pháp khoanh vùng] và đang [bước sửa/kiểm chứng]. Quý khách nên [hành động bảo vệ cụ thể đã được phê duyệt], sử dụng [kênh liên hệ chính thức] nếu cần hỗ trợ. Chúng tôi sẽ gửi cập nhật tiếp theo [mốc/kênh]. 
+> We have identified a security incident affecting [feature/resource within recipient's scope] during [time window with timezone]. Based on investigation up to [verification milestone], we confirmed [specific data categories/actions], while [items still under investigation] remain under review. We have implemented [containment measures] and are completing [remediation/verification steps]. You should [specific approved protective actions] and contact [official support channel] if you need assistance. We will provide the next update by [milestone/channel].
 
-Các dấu ngoặc vuông là **chỗ điền dữ kiện đã được legal/privacy/security phê duyệt**; không để placeholder trong bản gửi thực. Một notice về ảnh hưởng dữ liệu có thể cần trường bắt buộc theo luật/hợp đồng và quy trình riêng.
+Bracketed fields are **placeholders for facts approved by legal/privacy/security**; never leave placeholders in an actual notice. A data-impact notice may require mandatory fields under applicable law, contracts, and dedicated procedures.
 
-## 40. Phân biệt “có thể ảnh hưởng” với “đã xác nhận”
+## 40. Distinguish "potentially affected" from "confirmed"
 
-Ngôn ngữ:
+Phrasing:
 
-| Evidence | Cách nói phù hợp |
+| Evidence | Appropriate wording |
 |---|---|
-| Route có vulnerability nhưng chưa biết có bị dùng | “Chúng tôi đang đánh giá khả năng ảnh hưởng…” |
-| Có successful unauthorized query được chứng minh | “Chúng tôi xác nhận truy cập ngoài phạm vi tại…” |
-| Có nghi ngờ exfiltration nhưng log egress thiếu | “Chúng tôi chưa thể xác định việc dữ liệu đã được gửi ra ngoài…” |
-| Audit đủ chứng minh một thao tác không diễn ra trong window cụ thể | “Trong phạm vi audit [x], không có event [y]…” |
-| Đã cô lập endpoint nhưng worker backlog chưa kiểm | “Chúng tôi đã chặn yêu cầu mới; các tác vụ đang chờ vẫn được rà soát…” |
-| Tool call bị từ chối | “Công cụ đã từ chối yêu cầu; chưa ghi nhận action từ call này…” |
+| Route has vulnerability, usage unknown | "We are assessing potential impact..." |
+| Confirmed unauthorized query proven | "We have confirmed out-of-scope access in..." |
+| Suspected exfiltration, egress logs missing | "We have not been able to determine whether data was transmitted externally..." |
+| Audit sufficient to prove operation did not occur in window | "Within audit scope [x], no event [y] occurred..." |
+| Endpoint isolated, worker backlog unreviewed | "New requests have been blocked; queued tasks remain under review..." |
+| Tool call rejected | "The tool rejected the request; no action was recorded from this call..." |
 
-Không tự động chuyển từ “potentially affected” sang “confirmed affected” chỉ để thông báo trông dứt khoát. Ngược lại, khi có evidence rõ, không dùng ngôn ngữ mơ hồ để làm nhẹ mức độ.
+Do not automatically upgrade "potentially affected" to "confirmed affected" just to sound decisive. Conversely, when clear evidence exists, do not use vague wording to downplay severity.
 
-## 41. Customer action phải khớp threat model
+## 41. Customer actions must match the threat model
 
-Những hành động có thể liên quan:
+Relevant actions may include:
 
-- Reset mật khẩu **nếu credential/session risk đã được đánh giá**.
-- Revoke/rotate API keys có thể bị lộ.
-- Xem audit activity của account theo hướng dẫn.
-- Xem lại kết quả báo cáo hoặc thao tác nghiệp vụ bị thay đổi.
-- Tránh tải file export được chỉ định cho tới khi được kiểm.
-- Liên hệ hỗ trợ qua kênh chính thức.
-- Bật biện pháp bảo vệ bổ sung (nếu có) theo account policy.
+- Reset passwords **when credential/session risk has been assessed**.
+- Revoke/rotate potentially exposed API keys.
+- Review account audit activity as instructed.
+- Review altered reports or business operations.
+- Avoid downloading specified export files until verified.
+- Contact support through official channels.
+- Enable additional safeguards (if available) per account policy.
 
-Không bắt mọi khách hàng reset mật khẩu khi chỉ có cảnh báo SQLi bị WAF chặn, nếu không có lý do. Thao tác không cần thiết có thể tạo **customer impact mới**, tăng khả năng phishing và làm gián đoạn hoạt động.
+Do not force all customers to reset passwords simply because a WAF blocked an SQLi probe without cause. Unnecessary actions can create **new customer impact**, increase phishing susceptibility, and disrupt operations.
 
-## 42. Thông báo cho đối tác hoặc vendor
+## 42. Notifying partners or vendors
 
-Đối tác có thể vận hành:
+Partners may operate:
 
-- Webhook sender/receiver.
-- Managed database.
-- Queue/messaging.
+- Webhook senders/receivers.
+- Managed databases.
+- Queues/messaging.
 - CDN/WAF.
 - Object storage.
 - Email delivery.
-- Authentication provider.
+- Authentication providers.
 - RAG/document ingestion.
-- Tool execution gateway.
+- Tool execution gateways.
 
-Thông điệp nên nêu **interface, incident ID, window, request IDs được phép chia sẻ, hành động cần phối hợp và hạn phản hồi theo hợp đồng**.
+Messages should specify the **interface, incident ID, time window, shareable request IDs, required coordination actions, and contractual response deadline**.
 
-Ví dụ:
+Example:
 
-> Trong cuộc điều tra `INC-EXAMPLE`, chúng tôi cần đối chiếu các sự kiện liên quan đến `webhook.import` trong khoảng UTC [window] với event IDs [opaque list]. Vui lòng xác nhận request delivery/retry status, signature validation outcome và những thay đổi cấu hình liên quan. Chỉ chuyển log qua kênh bảo mật đã thỏa thuận; không gửi payload có dữ liệu khách hàng qua email thông thường.
+> Regarding investigation `INC-EXAMPLE`, we need to correlate events on `webhook.import` within UTC [window] for event IDs [opaque list]. Please confirm request delivery/retry status, signature validation outcomes, and related configuration changes. Transfer logs only via the agreed secure channel; do not send payloads containing customer data over regular email.
 
-**Partner escalation không phải quyền truy cập toàn bộ dữ liệu nội bộ**; kiểm DPA/NDA, scope và bảo vệ evidence.
+**Partner escalation does not grant access to all internal data**; verify DPA/NDA, scope, and evidence protection.
 
-## 43. Thông báo theo pháp luật: nội dung phải được kiểm riêng
+## 43. Legal notifications: content must be reviewed separately
 
-Một bản thông báo cho cơ quan có thẩm quyền có thể có các yêu cầu về:
+A notice to regulatory authorities may include requirements covering:
 
-- Danh tính tổ chức và đầu mối liên hệ.
-- Loại sự cố/dữ liệu.
-- Thời điểm phát hiện/biết sự cố.
-- Đối tượng và quy mô bị ảnh hưởng.
-- Tác động và rủi ro.
-- Biện pháp đã và đang thực hiện.
-- Các khoảng trống điều tra.
-- Kế hoạch cập nhật bổ sung.
+- Organization identity and point of contact.
+- Incident/data category.
+- Time of discovery/awareness.
+- Affected individuals and scale.
+- Impact and risks.
+- Measures taken and underway.
+- Investigation gaps.
+- Plan for supplemental updates.
 
-Đây chỉ là **nhóm nội dung thường cần được legal/privacy xem xét**, không phải mẫu pháp lý đầy đủ hoặc quy định thời hạn. Nghĩa vụ cụ thể phải xác minh theo khu vực và luật/hợp đồng có hiệu lực; một thông báo nội bộ “INC declared” không tự đáp ứng nghĩa vụ bên ngoài.
+These are simply **categories commonly reviewed by legal/privacy**, not a complete legal template or statutory deadline specification. Specific obligations must be verified by jurisdiction and effective laws/contracts; an internal "INC declared" notice does not satisfy external obligations.
 
-## 44. Kênh gửi phải có xác thực và tránh phishing
+## 44. Delivery channels must authenticate and avoid phishing
 
-Sau sự cố, khách hàng dễ bị lừa qua email giả “hãy reset ngay”. Do đó:
+After an incident, customers are vulnerable to fake "reset immediately" emails. Therefore:
 
-1. Dùng domain/sender chính thức có kiểm soát.
-2. Hạn chế links đăng nhập lạ, shortened URLs hoặc file đính kèm chạy được.
-3. Ưu tiên hướng dẫn khách hàng mở app/portal chính thức để kiểm thông báo.
-4. Có cơ chế xác minh tính xác thực của notice qua support.
-5. Không yêu cầu khách hàng gửi password/API token qua email.
-6. Không gửi token reset trong bản gửi nhiều người.
-7. Hạn chế thông tin nội bộ không cần thiết.
-8. Kiểm tính phù hợp của DKIM/SPF/DMARC hoặc tương đương theo hạ tầng email.
-9. Có plan chống phishing campaigns lợi dụng tin sự cố.
-10. Support có bản FAQ đã duyệt để trả lời nhất quán.
+1. Use controlled official sender domains/identities.
+2. Avoid unfamiliar login links, shortened URLs, or executable attachments.
+3. Prefer directing customers to open the official app/portal directly to check notices.
+4. Provide a mechanism to verify notice authenticity via support.
+5. Never ask customers to email passwords or API tokens.
+6. Never send reset tokens in bulk messages.
+7. Minimize unnecessary internal details.
+8. Verify proper DKIM/SPF/DMARC or equivalent email infrastructure controls.
+9. Prepare a plan against phishing campaigns exploiting incident news.
+10. Equip support with an approved FAQ for consistent answers.
 
-**Một thông báo đúng nhưng dẫn khách hàng tới kênh không an toàn có thể làm gia tăng thiệt hại.**
+**An accurate notice that trains customers to click unsafe links can increase overall harm.**
 
-## 45. FAQ hỗ trợ khách hàng: phân biệt câu hỏi và kết luận
+## 45. Customer support FAQ: separate questions from conclusions
 
-Một bộ FAQ nội bộ cần trả lời:
+An internal FAQ should answer:
 
-- Điều gì đã được xác nhận?
-- Chức năng nào đang bị ảnh hưởng?
-- Những dữ liệu nào có thể hoặc đã bị ảnh hưởng?
-- Tôi có cần làm gì không?
-- Có nên đổi mật khẩu/API key?
-- Dịch vụ còn khả dụng không?
-- Khi nào có cập nhật tiếp theo?
-- Làm thế nào xác minh đây là thông báo chính thức?
-- Ai xử lý yêu cầu liên quan đến dữ liệu?
-- Nếu không thấy tài khoản mình trong danh sách, điều đó có nghĩa là gì?
+- What has been confirmed?
+- Which features are affected?
+- Which data may be or was affected?
+- Do I need to take any action?
+- Should I change my password/API key?
+- Is the service still available?
+- When is the next update?
+- How can I verify this is an official notice?
+- Who handles data-related inquiries?
+- If my account is not on the list, what does that mean?
 
-Với câu chưa có evidence, **đáp án là “đang điều tra” và đường escalation**, không tự tạo số liệu hoặc bảo đảm tuyệt đối. Support không nên truy cập forensic payload để trả lời câu hỏi phổ thông.
+Where evidence does not yet exist, **the answer is "under investigation" plus the escalation path**, never fabricated numbers or absolute assurances. Support should not access raw forensic payloads to answer routine inquiries.
 
-## 46. Trả lời yêu cầu cụ thể từ một khách hàng doanh nghiệp
+## 46. Responding to specific inquiries from enterprise customers
 
-Một khách hàng có thể hỏi:
+A customer may ask:
 
-> “Dữ liệu tenant chúng tôi có bị truy cập không? Có bằng chứng gì và chúng tôi cần làm gì?”
+> "Was our tenant data accessed? What evidence do you have and what should we do?"
 
-Quy trình:
+Procedure:
 
-1. Xác minh danh tính và quyền của người hỏi.
-2. Map account→canonical tenant/resource IDs.
-3. Đối chiếu impacted-resource ledger, không lookup bằng raw self-reported IDs.
-4. Lấy bản thông điệp phù hợp phạm vi đã được duyệt.
-5. Phân biệt confirmed/no evidence/unknown với telemetry coverage.
-6. Không tiết lộ IDs của tenants khác.
-7. Không đưa logs chứa PII vào email ngoài policy.
-8. Nếu khách hàng cần evidence nâng cao, dùng secure portal và approval.
-9. Ghi câu trả lời vào incident communication log.
-10. Nếu phát hiện evidence mới, cập nhật lại khách hàng theo process.
+1. Verify the requester's identity and authority.
+2. Map account → canonical tenant/resource IDs.
+3. Check the impacted-resource ledger; do not look up by raw self-reported IDs.
+4. Use the approved scope-appropriate message.
+5. Distinguish confirmed / no evidence / unknown alongside telemetry coverage.
+6. Never disclose IDs of other tenants.
+7. Never send logs containing PII via email outside policy.
+8. If the customer requires deeper evidence, use a secure portal with approval.
+9. Record the response in the incident communication log.
+10. If new evidence emerges, update the customer per process.
 
-**Tham vấn customer success không thay quyền truy cập dữ liệu và legal/privacy review.**
+**Consulting customer success does not replace data-access authorization or legal/privacy review.**
 
-## 47. Công bố rộng và status page
+## 47. Broad disclosures and status pages
 
-Status page hữu ích cho **khả năng sử dụng dịch vụ**:
+Status pages are useful for **service usability**:
 
-- Chức năng tạm vô hiệu hóa.
-- Error rate/availability.
-- Workaround đã được phê duyệt.
-- Mốc khôi phục hoặc “đang đánh giá” khi chưa chắc.
-- Nhịp cập nhật.
-- Phạm vi vùng/feature.
+- Temporarily disabled features.
+- Error rates/availability.
+- Approved workarounds.
+- Recovery ETA or "under assessment" when uncertain.
+- Update cadence.
+- Affected regions/features.
 
-Nhưng nó không tự thay **customer-specific data-impact notice** hoặc thông báo bắt buộc theo pháp luật. Một status page công khai không nên tiết lộ endpoint exploit path, token, thông tin khách hàng hay forensic raw payload.
+However, a status page does not automatically replace **customer-specific data-impact notices** or legally mandated notifications. A public status page must not disclose exploit endpoint paths, tokens, customer details, or raw forensic payloads.
 
-Không công bố “fully recovered” chỉ vì HTTP 200 trở lại nếu vẫn còn job queue, data integrity hoặc credential remediation chưa xong.
+Do not declare "fully recovered" simply because HTTP 200 returns if queued jobs, data integrity checks, or credential remediation remain incomplete.
 
-## 48. Bản sửa/correction sau khi đã gửi thông tin sai
+## 48. Issuing corrections after inaccurate information was sent
 
-Một ví dụ:
+Example:
 
-- Bản 1: “Chỉ ảnh hưởng export của tenant A”.
-- Bản 2: DB audit phát hiện thêm tenant B trong cùng query path.
+- Version 1: "Only tenant A exports were affected."
+- Version 2: DB audit discovers tenant B in the same query path.
 
-Quy trình:
+Procedure:
 
-1. Dừng sử dụng thông điệp cũ trong các kênh chưa phát.
-2. Đánh giá tác động của thông tin không còn đúng.
-3. Xác minh fact ledger cập nhật.
-4. Xin approval tương ứng với nhóm đã nhận.
-5. Gửi correction nói **điều gì thay đổi** thay vì chỉnh âm thầm bản cũ.
-6. Cập nhật danh sách affected recipients.
-7. Đối chiếu nghĩa vụ/hạn thông báo mới khi phạm vi đổi.
-8. Ghi lại version, người nhận, mốc gửi và delivery status.
-9. Đồng bộ Support FAQ, public status và leadership brief.
-10. Postmortem vì sao ước lượng ban đầu sai và cải thiện data scoping.
+1. Halt further distribution of the outdated message in pending channels.
+2. Assess the impact of the inaccurate information.
+3. Verify the updated fact ledger.
+4. Obtain approval matching the affected audience.
+5. Send a correction explicitly stating **what changed** rather than silently editing the old message.
+6. Update the affected-recipients list.
+7. Re-check notification obligations/deadlines given the expanded scope.
+8. Record version, recipients, send time, and delivery status.
+9. Synchronize Support FAQ, public status, and leadership brief.
+10. Postmortem why the initial estimate was wrong and improve data scoping.
 
-**Thừa nhận và chỉnh sai kịp thời tốt hơn duy trì một thông điệp dễ gây hiểu nhầm.**
+**Promptly acknowledging and correcting an error is better than letting a misleading message stand.**
 
-## 49. Notification ở ba thời điểm: nghi vấn, xác nhận, phục hồi
+## 49. Notifications at three stages: suspicion, confirmation, recovery
 
-Ba điểm thông tin thường có mục đích khác:
+Three communication points serve distinct purposes:
 
-**T0 – Initial notice nội bộ:**
+**T0 – Initial internal notice:**
 
-- Incident/service ID, nguồn tín hiệu.
-- Điều đã biết và mức confidence.
-- Rủi ro cần quyết định ngay.
-- Hành động đang làm và owner.
-- Điều chưa biết và nguồn cần kiểm.
+- Incident/service ID and signal source.
+- What is known and confidence level.
+- Risks requiring immediate decisions.
+- Actions underway and owners.
+- Unknowns and sources requiring verification.
 
 **T1 – Material update:**
 
-- Evidence mới làm scope/severity thay đổi.
-- Biện pháp containment đã thực hiện, có hiệu lực hay không.
-- Những đối tượng thêm vào/loại ra khỏi phạm vi.
-- Legal/privacy notification assessment và action cần thực hiện.
-- Thời điểm cập nhật tiếp.
+- New evidence changing scope or severity.
+- Containment applied and whether it is effective.
+- Entities added to or removed from scope.
+- Legal/privacy notification assessment and required actions.
+- Next update milestone.
 
 **T2 – Recovery/closure update:**
 
-- Fix đã deploy, kiểm thử và quan sát những gì.
-- Vẫn còn residual risk/monitoring nào.
-- Khả năng dịch vụ phục hồi đến mức nào.
-- Follow-up commitments, contact point và cách yêu cầu hỗ trợ.
+- Fixes deployed, tested, and observed results.
+- Remaining residual risks/monitoring.
+- Extent of service restoration.
+- Follow-up commitments, contact point, and support path.
 
-**Không cố gộp ba giai đoạn thành một “đã khắc phục” duy nhất** nếu việc điều tra dữ liệu vẫn đang tiếp diễn sau khi chức năng hồi phục.
+**Do not collapse all three stages into a single "resolved" message** if data-impact investigation continues after functionality is restored.
 
-## 50. Thông báo khi phải tạm vô hiệu hóa chức năng
+## 50. Notifying when a feature must be temporarily disabled
 
-Một containment như tắt chức năng xuất báo cáo có hai nhóm tác động:
+Containment such as disabling report exports has two impact dimensions:
 
-1. **Security:** giảm đường dẫn có thể tạo tác động trái quyền.
-2. **Availability/business:** làm gián đoạn tác vụ hợp lệ.
+1. **Security:** eliminates a path capable of causing unauthorized effects.
+2. **Availability/business:** disrupts legitimate workflows.
 
-Cần ghi:
+Document and communicate:
 
-- Chức năng nào bị tạm dừng.
-- Có còn tác vụ đang chờ hoặc được chạy từ trước không.
-- Những nhóm người dùng nào bị ảnh hưởng.
-- Workaround an toàn đã duyệt hay không.
-- Ai có quyền yêu cầu exception và exception cần guard gì.
-- Không công bố deadline phục hồi chính xác nếu chưa có kế hoạch kiểm chứng.
-- Bản sửa/rollback có phải giải pháp đã kiểm an toàn không.
-- Có thay đổi về dữ liệu đã tạo trước containment không.
+- Which feature is suspended.
+- Whether pending or previously triggered jobs remain.
+- Which user cohorts are affected.
+- Whether an approved safe workaround exists.
+- Who may approve exceptions and what guards exceptions require.
+- Do not publish an exact recovery deadline without a verified plan.
+- Whether a fix/rollback has been verified safe.
+- Whether previously generated data changed before containment.
 
-Nếu có nhiều channel, bảo đảm status page, support FAQ và account-manager notes thống nhất.
+Across multiple channels, keep the status page, support FAQ, and account-manager notes consistent.
 
-## 51. Thông báo khi đã deploy remediation
+## 51. Notifying when remediation is deployed
 
-“Đã vá” phải phân biệt:
+"Patched" must distinguish:
 
-- Code đã merge.
-- Artifact đã build.
-- Một canary replica đã deploy.
-- Toàn bộ replicas/regions liên quan đã deploy.
-- Regression tests đã pass.
-- Runtime behavior đã được xác minh.
-- Jobs/queue/DB stored content cũ đã được xử lý.
-- Token/credential có nguy cơ đã revoke/rotate.
-- Data-impact investigation đã hoàn tất.
+- Code merged.
+- Artifact built.
+- Single canary replica deployed.
+- All relevant replicas/regions deployed.
+- Regression tests passed.
+- Runtime behavior verified.
+- Old jobs/queues/stored DB content addressed.
+- At-risk tokens/credentials revoked/rotated.
+- Data-impact investigation completed.
 
-Một thông báo tốt nói rõ:
+A good update states clearly:
 
-> “Bản sửa ngăn input trở thành SQL query source đã được triển khai tới [phạm vi đã xác minh] và regression test [mã test] đạt. Chúng tôi tiếp tục rà soát những tác vụ xuất báo cáo đã được tạo trước khi triển khai.”
+> "A fix preventing input from entering SQL query source has been deployed to [verified scope], and regression suite [test ID] passed. We continue reviewing export jobs created prior to deployment."
 
-Không viết “không còn nguy cơ” nếu worker cũ vẫn xử lý queue với đường code trước đó.
+Do not write "no risk remains" if old workers are still processing queued items with the previous code path.
 
-## 52. Second-order injection làm thay đổi thời điểm cần thông báo
+## 52. Second-order injection shifts notification timing
 
-Một dataflow:
+A dataflow:
 
 ```text
 Partner document / user text
@@ -853,87 +853,87 @@ Partner document / user text
    → user sees or action executes later
 ```
 
-Điều tra nhập liệu ban đầu có thể kết thúc, nhưng **ảnh hưởng xảy ra sau đó**. Cần thông báo cho:
+Initial ingestion checks may finish while **downstream impact occurs later**. Notify:
 
-- Worker/job owners: loại job, queue scope và yêu cầu tạm dừng.
-- Data owners: stored items và consumer paths cần rà.
-- Product/support: các báo cáo/download có thể bị thu hồi hoặc chạy lại.
-- Affected recipients: cần tránh dùng file hoặc thực hiện thao tác gì khi được phê duyệt.
+- Worker/job owners: job types, queue scope, and pause instructions.
+- Data owners: stored items and consumer paths requiring inspection.
+- Product/support: reports/downloads that may need revocation or regeneration.
+- Affected recipients: files to avoid or actions required once approved.
 
-Không hẹn “đã an toàn” chỉ vì API parser mới được sửa; cần xem stored content/backlog/retries và cache.
+Do not declare "now safe" simply because the API ingress parser was patched; inspect stored content, backlogs, retries, and caches.
 
-## 53. Unknown outcome: client timeout không phải rollback
+## 53. Unknown outcome: client timeout is not a rollback
 
-Một client nhận 504, trong khi backend vẫn có thể:
+A client receives 504 while the backend may still:
 
-- Commit DB transaction.
-- Enqueue export.
-- Gửi email.
-- Ghi object.
-- Gọi tool.
-- Retry theo circuit-breaker/queue.
+- Commit a DB transaction.
+- Enqueue an export.
+- Send an email.
+- Write an object.
+- Invoke a tool.
+- Retry via circuit-breaker/queue.
 
-Đối với người ra quyết định, một bản cập nhật cần nói:
+For decision-makers, an update should state:
 
-> “Outcome của [operation IDs] chưa được xác định vì response path timeout. Đội vận hành đang đối chiếu transaction/job/provider acknowledgments; chưa yêu cầu khách hàng thực hiện lại thao tác để tránh duplicate side effects.”
+> "The outcome of [operation IDs] is undetermined due to a response-path timeout. Operations are reconciling transaction, job, and provider acknowledgments; customers have not yet been asked to retry in order to avoid duplicate side effects."
 
-**Không dặn người dùng bấm lại giao dịch có side effect** nếu chưa có idempotency/reconciliation rõ.
+**Do not instruct users to retry side-effecting operations** until idempotency/reconciliation is clear.
 
-## 54. Tác động liên quan đến credential và quyền truy cập
+## 54. Credential and access-privilege impact
 
-Một injection dẫn tới khả năng đọc environment/secrets hoặc tool credentials có thể đòi hỏi thông báo khác với một lỗ hổng đọc report.
+An injection enabling reads of environment variables/secrets or tool credentials requires different notifications than a report-read flaw.
 
-Cần phân biệt:
+Distinguish:
 
-- Credentials **có mặt** trong process.
-- Credentials **có thể truy cập** theo đường bị khai thác.
-- Credentials **được chứng minh đã truy cập**.
-- Credentials **đã được dùng** trái quyền.
-- Credentials **đã được revoke/rotate**.
-- Downstream actions **đã/đang được đối chiếu**.
+- Credentials **present** in the process.
+- Credentials **accessible** along the exploited path.
+- Credentials **proven accessed**.
+- Credentials **used** without authorization.
+- Credentials **revoked/rotated**.
+- Downstream actions **reconciled / under reconciliation**.
 
-Thông báo nội bộ có thể yêu cầu IAM owner thu hồi; thông báo khách hàng chỉ nên yêu cầu rotate key nếu scope và hành động đó đã được đánh giá. Không gửi bản token/secret vào thông điệp “để xác nhận token đã tồn tại”.
+Internal notices may instruct the IAM owner to revoke secrets; customer notices should request key rotation only if that scope and action have been assessed. Never include the secret/token itself in a message "to confirm the token existed."
 
-## 55. Phối hợp legal/privacy mà không tiết lộ chứng cứ tràn lan
+## 55. Coordinating with legal/privacy without spreading raw evidence
 
-Đánh giá notification obligations có thể cần dữ liệu nhạy cảm. Quy trình:
+Assessing notification obligations may require sensitive details. Procedure:
 
-1. Cung cấp **evidence pointer** với quyền phù hợp.
-2. Cung cấp bản tóm tắt data categories và impact estimates có assumptions.
-3. Ghi timestamp phát hiện và mốc tổ chức nhận biết theo hồ sơ.
-4. Xác định nơi dữ liệu/khách hàng/đối tác chịu luật/hợp đồng liên quan.
-5. Ghi rõ scope chưa biết và kế hoạch đánh giá tiếp.
-6. Hạn chế truy cập tài liệu tư vấn riêng theo quy định áp dụng.
-7. Không bỏ qua nghĩa vụ chỉ vì exploit “mới nghi ngờ”; quyết định phải qua đánh giá phù hợp.
-8. Không tự tuyên bố có hoặc không có nghĩa vụ thông báo nếu chưa được tư vấn.
+1. Provide **evidence pointers** with proper access control.
+2. Provide a summary of data categories and impact estimates with stated assumptions.
+3. Record discovery timestamps and when the organization became aware per the record.
+4. Identify where data/customers/partners fall under relevant laws or contracts.
+5. Clearly state unknown scope and the next evaluation plan.
+6. Restrict access to privileged advisory records per applicable policy.
+7. Do not dismiss obligations simply because exploitation is "only suspected"; decisions require proper assessment.
+8. Do not unilaterally declare whether notification is or is not required without consultation.
 
-**Ranh giới pháp chế là một công việc đánh giá riêng**, không thể tự động suy từ severity score của SIEM.
+**Legal thresholds require dedicated assessment** and cannot be inferred automatically from a SIEM severity score.
 
-## 56. Tự động hóa gửi thông báo: nên và không nên
+## 56. Automating notifications: dos and don'ts
 
-Tự động hóa hữu ích cho:
+Automation is useful for:
 
-- Page đúng on-call theo alert policy.
-- Tạo incident record từ fields không nhạy cảm.
-- Nhắc owner cập nhật fact ledger.
-- Kiểm mốc hẹn tiếp theo.
-- Kiểm danh sách người phê duyệt.
-- Ghi delivery status và message version.
-- Đồng bộ support brief đã được phê duyệt.
+- Paging the right on-call per alert policy.
+- Creating an incident record from non-sensitive fields.
+- Reminding owners to update the fact ledger.
+- Tracking next update deadlines.
+- Checking the approver list.
+- Recording delivery status and message versions.
+- Syncing an approved support brief.
 
-Không nên tự động:
+Do not automate:
 
-- Gửi “confirmed data breach” tới mọi khách hàng chỉ vì WAF match.
-- Đính kèm raw payload/query logs hoặc token.
-- Thay đổi scope và recipients dựa trên một LLM summary không được kiểm.
-- Đăng public status hoặc regulator notice không có decision owner.
-- Tự động xoay credential/quản trị production chỉ từ nội dung email người lạ nếu thiếu authorization workflow.
+- Sending "confirmed data breach" to all customers from a WAF match.
+- Attaching raw payloads, query logs, or tokens.
+- Changing scope and recipients based on an unverified LLM summary.
+- Posting public status updates or regulator notices without a decision owner.
+- Rotating production credentials or modifying access solely from an unverified external email without an authorization workflow.
 
-Nếu có AI hỗ trợ soạn thảo, **bản xuất bản phải được fact owner và approver phù hợp duyệt**.
+If AI assists with drafting, **the published version must be verified by fact owners and appropriate approvers**.
 
-## 57. Workflow phê duyệt trước khi gửi
+## 57. Pre-send approval workflow
 
-Một workflow nội bộ có thể là:
+An internal workflow may look like:
 
 ```text
 Draft writer
@@ -946,165 +946,165 @@ Draft writer
   → schedule follow-up / monitor responses
 ```
 
-Quy trình khẩn cấp có thể rút gọn theo **pre-approved templates, roles và escalation policy**, nhưng không đồng nghĩa mọi nhân viên có thể gửi external disclosure bằng tài khoản cá nhân.
+Emergency workflows can be streamlined via **pre-approved templates, roles, and escalation policies**, but that never means any employee may send external disclosures from a personal account.
 
-Một tin nội bộ khẩn để khoanh vùng có thể cần ít approvals hơn thông báo tới cơ quan có thẩm quyền.
+An urgent internal containment alert requires fewer approvals than a regulatory filing.
 
-## 58. Kiểm tính chính xác của mọi mệnh đề
+## 58. Verify accuracy of every statement
 
-Trước khi gửi, đặt cạnh từng câu một source:
+Before sending, pair each claim with a source:
 
-| Mệnh đề | Source cần có |
+| Claim | Required source |
 |---|---|
-| WAF chặn requests | Edge action log, enforcement state |
-| Code path đã được sửa | Commit/build/release, source review |
-| Đã deploy tới toàn bộ phạm vi | Deployment inventory/canary rollout |
-| Không còn job mới | Outbox/queue producer evidence |
-| Có data read ngoài tenant | DB audit/result/resource correlation |
-| Chưa thấy dữ liệu bị tải xuống | Storage access logs + coverage limits |
-| Token đã revoke | IAM/provider audit |
-| Chức năng đã phục hồi | Synthetic checks + business workflow tests |
-| Có X khách hàng bị ảnh hưởng | Impacted-resource ledger + mapping |
-| Cập nhật tiếp vào T | IC-approved cadence/timezone |
+| WAF blocked requests | Edge action log, enforcement state |
+| Code path fixed | Commit/build/release, source review |
+| Deployed across full scope | Deployment inventory/canary rollout |
+| No new jobs created | Outbox/queue producer evidence |
+| Cross-tenant data read occurred | DB audit/result/resource correlation |
+| No data downloads observed | Storage access logs + coverage limits |
+| Token revoked | IAM/provider audit |
+| Feature restored | Synthetic checks + business workflow tests |
+| X customers affected | Impacted-resource ledger + mapping |
+| Next update at T | IC-approved cadence/timezone |
 
-**Không có source thì câu đó là giả thuyết hoặc chưa biết**, cần được gắn nhãn tương ứng thay vì diễn đạt như fact.
+**Any claim without a source is a hypothesis or unknown** and must be labeled accordingly rather than stated as fact.
 
-## 59. Ngôn ngữ và bản địa hóa thông báo
+## 59. Language and localization of notifications
 
-Nếu người nhận ở nhiều ngôn ngữ hoặc múi giờ:
+When recipients span multiple languages or timezones:
 
-- Giữ một **factual master** được duyệt.
-- Dịch nhất quán “confirmed”, “potential”, “investigating” và “no evidence observed”.
-- Không bỏ từ thể hiện mức chưa chắc trong bản dịch.
-- Giữ UTC time hoặc hiển thị timezone rõ.
-- Không dịch sai tên hành động, product feature hoặc đường liên hệ.
-- Kiểm văn phong tránh quy kết người dùng/đối tác khi chưa có bằng chứng.
-- Có người kiểm ngôn ngữ/thuật ngữ cho notices quan trọng.
-- Đồng bộ version và corrections giữa các bản ngôn ngữ.
-- Phân biệt thuật ngữ pháp lý theo từng khu vực.
+- Maintain a single approved **factual master**.
+- Translate "confirmed," "potential," "investigating," and "no evidence observed" consistently.
+- Never drop qualifiers indicating uncertainty in translations.
+- Preserve UTC timestamps or display explicit timezones.
+- Do not mistranslate action names, product features, or contact channels.
+- Check tone to avoid blaming users or partners without evidence.
+- Have language/terminology reviewed for high-stakes notices.
+- Keep versions and corrections synchronized across languages.
+- Respect regional differences in legal terminology.
 
-Một sai sót “chưa thấy evidence” → “không xảy ra” trong bản dịch có thể làm thay đổi nghĩa pháp lý và quyết định của khách hàng.
+A translation error turning "no evidence observed" into "did not occur" can alter legal meaning and customer decisions.
 
-## 60. Khả năng tiếp cận và đọc hiểu
+## 60. Accessibility and readability
 
-Một thông báo kỹ thuật đúng vẫn có thể vô dụng nếu người nhận không hiểu.
+A technically accurate notice is still useless if recipients cannot understand it.
 
-Nguyên tắc:
+Principles:
 
-- Mở đầu bằng ảnh hưởng tới người nhận và việc cần làm.
-- Giải thích “injection” bằng ngôn ngữ thông thường khi nói với khách hàng.
-- Đưa technical root cause vào phần chi tiết hoặc FAQ.
-- Tránh acronyms không giải nghĩa.
-- Dùng tiêu đề, đoạn ngắn, link/kênh rõ ràng.
-- Hỗ trợ accessible HTML/text formats nếu hệ thống thông báo cho phép.
-- Không truyền chỉ dẫn quan trọng chỉ qua hình ảnh.
-- Thông tin hỗ trợ rõ ràng khi có khuyết tật/ngôn ngữ khác.
-- Không dùng màu sắc làm dấu hiệu duy nhất về urgency.
+- Lead with impact to the recipient and required actions.
+- Explain "injection" in plain language when addressing customers.
+- Put technical root cause in details or FAQs.
+- Avoid unexplained acronyms.
+- Use headings, short paragraphs, and clear links/channels.
+- Support accessible HTML/text formats where the delivery system permits.
+- Never convey critical instructions solely inside images.
+- Provide clear assistance channels for accessibility or language needs.
+- Never rely on color alone to indicate urgency.
 
-Người dùng không cần hiểu SQL parser để biết “bạn cần thu hồi token này trước thời điểm X” khi hành động đó đã được xác minh cần thiết.
+Users do not need to understand an SQL parser to follow "you need to revoke this token before time X" once that action is verified necessary.
 
-## 61. Delivery receipts không chứng minh người nhận đã hiểu
+## 61. Delivery receipts do not prove recipient understanding
 
-Theo dõi:
+Track:
 
 - Message approved.
 - Sender identity.
 - Delivery attempt.
 - Accepted by email/portal provider.
 - Bounce/rejection.
-- Recipient acknowledgement nếu policy yêu cầu.
+- Recipient acknowledgement if policy requires.
 - Follow-up contact.
 - Updated/corrected message sent.
-- Outcome of required customer action khi đo được và được phép.
+- Outcome of required customer action where measurable and permitted.
 
-Không tự suy “đã đọc” từ email provider accepted status. Nếu cần xác nhận đã nhận thông báo cho tác vụ nhạy cảm, định nghĩa **acknowledgement workflow** và escalation cho người chưa phản hồi.
+Do not assume "read" from an email provider's accepted status. If confirmation of receipt is required for sensitive tasks, define an **acknowledgement workflow** and escalation path for non-responders.
 
-## 62. Tránh yêu cầu hành động có thể tạo rủi ro mới
+## 62. Avoid requesting actions that create new risks
 
-Một thông báo “đổi mật khẩu ngay” có thể gây:
+A notice saying "change your password immediately" can trigger:
 
-- Quá tải reset system.
-- Phishing giả mạo.
-- Mất khả năng truy cập cho người đang ứng cứu.
-- Vô hiệu hóa service integrations.
-- Duplicate transactions nếu yêu cầu “thử lại”.
-- Tạo file exports mới trong lúc worker còn có bug.
+- Reset-system overload.
+- Copycat phishing.
+- Lockouts for active responders.
+- Broken service integrations.
+- Duplicate transactions if told to "retry."
+- New export files generated while the worker bug still exists.
 
-Do đó, trước khi yêu cầu hành động:
+Therefore, before requesting user action:
 
-1. Xác minh nguy cơ và lý do.
-2. Đảm bảo remediation/control liên quan đã hoạt động.
-3. Xem thứ tự hành động để tránh phá evidence hoặc business continuity.
-4. Có hướng dẫn qua official portal.
-5. Chuẩn bị support/on-call capacity.
-6. Dự kiến trường hợp không thể thực hiện ngay.
-7. Có telemetry đo kết quả mà không vi phạm privacy.
+1. Verify the risk and necessity.
+2. Ensure relevant remediation/controls are active.
+3. Check action ordering so evidence and business continuity are preserved.
+4. Provide instructions via official portals.
+5. Prepare support/on-call capacity.
+6. Plan for users unable to act immediately.
+7. Instrument completion telemetry without violating privacy.
 
-**Đừng dùng customer action làm biện pháp thay thế cho bản vá backend**.
+**Do not use customer actions as a substitute for backend remediation.**
 
-## 63. Phản hồi hai chiều từ stakeholders
+## 63. Two-way feedback from stakeholders
 
-Thông báo không chỉ truyền một chiều. Có thể nhận:
+Notifications are not strictly one-way. You may receive:
 
-- Một khách hàng báo export lạ.
-- Đối tác xác nhận đã retry webhook.
-- SRE phát hiện old replica chưa nhận fix.
-- DB owner tìm thêm tenant trong audit.
-- Support báo khách hàng hiểu sai chỉ dẫn.
-- Legal/privacy phát hiện trigger bổ sung.
-- Security phát hiện nguồn log bị tampering.
+- A customer reporting an unexpected export.
+- A partner confirming webhook retries.
+- SRE discovering an old replica missed the fix.
+- A DB owner finding another tenant in audits.
+- Support reporting customers misunderstood instructions.
+- Legal/privacy identifying an additional trigger.
+- Security discovering log tampering.
 
-Quy trình:
+Workflow:
 
-- Nhận phản hồi qua kênh chính thức.
-- Phân loại fact vs claim mới.
-- Xác minh danh tính người gửi khi dữ liệu nhạy cảm.
-- Link phản hồi vào incident record.
-- Cập nhật fact ledger và confidence.
-- Đánh giá có cần gửi correction/update.
-- Không để tin đồn trong chat lan ra ngoài như verified fact.
+- Receive feedback through official channels.
+- Separate verified facts from new claims.
+- Verify sender identity when sensitive data is involved.
+- Link feedback into the incident record.
+- Update the fact ledger and confidence levels.
+- Assess whether a correction/update is needed.
+- Never let unverified chat rumors spread externally as verified fact.
 
-## 64. Thông báo đóng sự cố và follow-up commitments
+## 64. Incident closure notice and follow-up commitments
 
-Một closing update phù hợp khi:
+A closing update is appropriate when:
 
-- Containment không còn yêu cầu hoạt động khẩn cấp.
-- Code/config fix đã triển khai ở phạm vi liên quan.
+- Containment no longer requires emergency operations.
+- Code/config fixes are deployed across relevant scope.
 - Positive/negative security tests pass.
-- Các job và dữ liệu tồn đọng đã xử lý/giới hạn.
-- Impact ledger được phê duyệt ở mức đủ kết luận hoặc uncertainties được nêu.
-- Legal/privacy/customer obligations đã được xử lý theo workflow.
-- Support có câu trả lời và kênh liên hệ tiếp tục.
-- Postmortem/follow-up tasks có owner và due date.
+- Pending jobs and legacy data have been handled/bounded.
+- Impact ledger is approved at a sufficient conclusion or remaining uncertainties are stated.
+- Legal/privacy/customer obligations have been handled per workflow.
+- Support has approved answers and ongoing contact channels.
+- Postmortem/follow-up tasks have owners and due dates.
 
-**Đóng incident response phase không đồng nghĩa mọi follow-up đã hoàn tất**. Khi có additional findings sau closure, có thể mở lại hoặc tạo incident liên quan với communication link.
+**Closing the incident response phase does not mean all follow-ups are finished.** If additional findings arise post-closure, reopen or link a follow-up incident with communication continuity.
 
-## 65. Các chỉ số của quy trình thông báo
+## 65. Notification process metrics
 
-Một chương trình vận hành có thể đo:
+An operational program may track:
 
-| Chỉ số | Mục đích | Không nên hiểu sai |
+| Metric | Purpose | Do not misinterpret |
 |---|---|---|
-| Time to on-call acknowledgement | Tốc độ tiếp nhận | Không là thời gian xác minh impact |
-| Time to IC escalation | Kịp thời chuyển rủi ro | Không khuyến khích escalate vô chọn lọc |
-| Time to first fact-based update | Khả năng thông báo minh bạch | Nhanh nhưng sai không phải tốt |
-| % messages with fact source | Traceability | Source có thể thiếu coverage |
-| % recipients correctly scoped | Privacy/relevance | Không bỏ sót nhóm có nguy cơ |
-| Delivery success/bounce rate | Thông báo có tới kênh không | Không tự chứng minh người nhận hiểu |
-| Correction turnaround | Sửa thông tin sai | Không che số correction để đẹp chỉ số |
-| Overdue update commitments | Quản lý cadence | Không bắt cập nhật rỗng quá dày |
-| Unknowns resolved by owner | Tiến độ đánh giá tác động | Unknown có thể hợp lệ khi telemetry thiếu |
-| Postmortem action completion | Cải tiến bền vững | Không thay regression tests |
+| Time to on-call acknowledgement | Intake speed | Not impact-verification time |
+| Time to IC escalation | Timely risk escalation | Not an incentive to over-escalate indiscriminately |
+| Time to first fact-based update | Transparent communication capability | Fast but wrong is not good |
+| % messages with fact source | Traceability | Sources may still have coverage gaps |
+| % recipients correctly scoped | Privacy/relevance | Must not omit at-risk groups |
+| Delivery success/bounce rate | Whether notices reached channels | Does not prove comprehension |
+| Correction turnaround | Fixing inaccurate statements | Do not suppress corrections to game metrics |
+| Overdue update commitments | Cadence discipline | Do not force noisy empty updates |
+| Unknowns resolved by owner | Impact assessment progress | Unknown can remain valid where telemetry lacks |
+| Postmortem action completion | Durable improvement | Does not replace regression tests |
 
-Mục tiêu không phải “zero corrections” bằng cách **không bao giờ gửi thông tin**, mà là giảm thông báo sai, quá chậm hoặc đến sai người.
+The goal is not "zero corrections" achieved by **never sending updates**, but fewer inaccurate, delayed, or misdirected notifications.
 
-## 66. Case study 1: WAF chặn SQL-like search, chưa có impact
+## 66. Case study 1: WAF blocks SQL-like search, no impact
 
-### Bối cảnh giả định
+### Hypothetical context
 
-Một dịch vụ lưu tài liệu kỹ thuật có search box cho phép nhập các ví dụ SQL. WAF liên tục gắn nhãn `SQLi` và chặn một nhóm requests. API query builder sử dụng bound values trong luồng đã kiểm.
+A technical documentation service has a search box allowing SQL examples. The WAF repeatedly flags `SQLi` and blocks several requests. The API query builder uses bound values across inspected paths.
 
-### Bằng chứng
+### Evidence
 
 ```text
 Alert: waf.sqli.heuristic
@@ -1115,353 +1115,353 @@ Verified DB query construction: constant template + bound values
 Residual question: alternate ingress and uninstrumented paths
 ```
 
-### Ai cần thông báo?
+### Who needs notification?
 
-- Security/WAF rule owner: cần giảm false positive và rà routing.
-- Service owner/support: chức năng tìm kiếm hợp lệ bị ảnh hưởng.
-- Incident commander: nếu false blocks nghiêm trọng ảnh hưởng availability.
-- Không mặc nhiên gửi “data breach” cho toàn bộ khách hàng.
+- Security/WAF rule owner: reduce false positives and check routing.
+- Service owner/support: legitimate search functionality is disrupted.
+- Incident commander: if false blocks significantly impair availability.
+- Do not reflexively send "data breach" notices to all customers.
 
-### Thông điệp phù hợp
+### Appropriate message
 
-> “Chúng tôi đã xác định các yêu cầu tìm kiếm hợp lệ bị một bộ lọc bảo mật chặn nhầm. Phần kỹ thuật đang điều chỉnh quy tắc cho đúng trường tìm kiếm và xác minh các đường truy vấn liên quan. Hiện chúng tôi chưa có bằng chứng từ phạm vi đã kiểm về truy cập dữ liệu ngoài quyền. Chúng tôi sẽ cập nhật khi thay đổi được triển khai và xác nhận.”
+> "We have identified legitimate search requests being erroneously blocked by a security filter. Engineering is tuning rules for the search field and verifying related query paths. Within reviewed scope, we have no evidence of unauthorized data access. We will update once the rule change is deployed and verified."
 
-Điều kiện: chỉ dùng khi traffic hợp lệ và query bindings đã được kiểm thực; nếu còn risk nghiêm trọng, không tuyên bố đây chỉ là false positive.
+Condition: use only after validating legitimate traffic and query bindings; if serious risk remains, do not claim it is purely a false positive.
 
-**Bài học:** thông báo có thể là **service-impact notice**, không phải tuyên bố exploitation.
+**Lesson:** notifications may be **service-impact notices**, not exploitation claims.
 
-## 67. Case study 2: xác nhận truy cập sai tenant do SQL path
+## 67. Case study 2: confirmed cross-tenant access via SQL path
 
-### Bối cảnh giả định
+### Hypothetical context
 
-Một repository dùng parameterized SQL cho IDs nhưng thiếu tenant predicate ở một nhánh export. Audit cho thấy principal của tenant A đọc được record thuộc tenant B. Nhóm bảo mật đang xác định số bản ghi và việc export ra ngoài.
+A repository uses parameterized SQL for IDs but lacks a tenant predicate in one export branch. Audits show a principal from tenant A read a record belonging to tenant B. Security is determining row counts and whether exports left the system.
 
-### Quyết định thông báo
+### Notification decisions
 
-1. **Escalate ngay:** incident commander, service/DB/data owner, privacy/legal.
-2. **Contain:** tạm dừng export action hoặc áp guard tương đương với approval.
-3. **Fact ledger:** ghi exact record/tenant IDs trong restricted evidence, không trong bản gửi rộng.
-4. **Notification assessment:** xác minh luật/hợp đồng, loại dữ liệu, impacted cohort, deadlines.
-5. **Customer-specific view:** mỗi tenant chỉ nhận phạm vi của mình.
-6. **Security message:** “confirmed cross-tenant read” khác với “confirmed exfiltration”.
-7. **Correction path:** cập nhật khi row count hoặc affected tenants thay đổi.
+1. **Escalate immediately:** incident commander, service/DB/data owners, privacy/legal.
+2. **Contain:** pause the export action or apply an equivalent guard with approval.
+3. **Fact ledger:** store exact record/tenant IDs in restricted evidence, not broad updates.
+4. **Notification assessment:** verify laws/contracts, data categories, impacted cohorts, and deadlines.
+5. **Customer-specific view:** each tenant receives only its own scope.
+6. **Security phrasing:** "confirmed cross-tenant read" differs from "confirmed exfiltration."
+7. **Correction path:** update if row counts or affected tenants change.
 
-### Mẫu ngôn ngữ
+### Language template
 
-> “Chúng tôi đã xác nhận một chức năng báo cáo có thể trả về một phần dữ liệu không thuộc phạm vi được phép, và đã xác định việc truy cập ngoài phạm vi tại [tài nguyên/thời gian đã được kiểm]. Chức năng bị ảnh hưởng đã được [hành động containment]. Phạm vi chi tiết và việc dữ liệu có được tải/tiết lộ thêm hay không đang được đối chiếu. Chúng tôi sẽ liên hệ trực tiếp với những bên thuộc phạm vi được xác nhận và hướng dẫn hành động phù hợp.”
+> "We have confirmed that a reporting feature could return a subset of data outside permitted scope, and we identified out-of-scope access involving [verified resource/time window]. The affected feature has been [containment action]. Detailed scope and whether data was further downloaded or disclosed are currently under reconciliation. We will contact confirmed affected parties directly with appropriate guidance."
 
-Không gửi bản mẫu nếu phần “đã xác nhận” chưa có audit hợp lệ. Việc thông báo tới những bên có nguy cơ nhưng chưa được xác nhận phải do decision owner đánh giá.
+Do not send this template unless the "confirmed" portion is backed by valid audits. Whether to notify potentially at-risk but unconfirmed parties must be assessed by decision owners.
 
-**Bài học:** thông báo **bảo vệ đúng tenant** và phân biệt read exposure với downstream exfiltration.
+**Lesson:** notifications must **protect tenant boundaries** and separate read exposure from downstream exfiltration.
 
-## 68. Case study 3: NoSQL worker tiếp tục xử lý sau khi API trả lỗi
+## 68. Case study 3: NoSQL worker keeps processing after API error
 
-### Bối cảnh giả định
+### Hypothetical context
 
-API tạo export job trước validation rồi trả 400. Worker xử lý raw JSON object thành NoSQL filter. Khi đội ứng cứu tạm tắt endpoint, vẫn có backlog jobs đang chờ.
+An API creates an export job before validation and returns 400. A worker turns raw JSON objects into NoSQL filters. When responders disable the endpoint, queued backlog jobs remain pending.
 
-### Rủi ro thông tin
+### Communication risk
 
-Một status page nói “đã chặn tất cả export jobs” là sai nếu queue chưa được drain/quarantine.
+A status page stating "all export jobs blocked" is false if the queue has not been drained or quarantined.
 
-### Các thông báo cần thiết
+### Required notifications
 
-- **Worker owner:** tạm dừng đúng queue/job type, giữ evidence, không xóa toàn bộ backlog.
-- **DB/data owner:** review actual selected resources và tenant scope.
-- **SRE:** theo dõi in-flight jobs, retries và idempotency.
-- **IC/legal/privacy:** đánh giá exposure và impacted cohort.
-- **Support/customer:** nếu export tạm gián đoạn, nói rõ chức năng và next update.
+- **Worker owner:** pause the specific queue/job type, preserve evidence, do not purge the backlog blindly.
+- **DB/data owner:** review actually selected resources and tenant scope.
+- **SRE:** monitor in-flight jobs, retries, and idempotency.
+- **IC/legal/privacy:** assess exposure and impacted cohorts.
+- **Support/customers:** if exports are disrupted, clearly state affected functionality and next update.
 
-### Bản cập nhật khi tình hình thay đổi
+### Updates as facts evolve
 
 T0:
 
-> “Các yêu cầu tạo export mới đang được chặn theo biện pháp tạm thời. Chúng tôi tiếp tục rà soát những job đã tạo trước thời điểm áp dụng.”
+> "New export creation requests are blocked under a temporary mitigation. We continue reviewing jobs created prior to enforcement."
 
-T1 sau kiểm chứng:
+T1 after verification:
 
-> “Đã xác định [số/phạm vi] job còn trong queue; những job này đã được [quarantine/deny/run under safe worker] theo kết quả kiểm thử. Việc đối chiếu data/object access tiếp tục ở [mốc].”
+> "Identified [count/scope] jobs remaining in queue; these jobs have been [quarantined/denied/processed under safe worker] per test verification. Data/object access reconciliation continues at [milestone]."
 
-Không thay số lượng job bằng số lượng khách hàng bị ảnh hưởng. **Job accepted**, **job executed**, **object created** và **file downloaded** là bốn trạng thái khác nhau.
+Do not equate job counts with affected customer counts. **Job accepted**, **job executed**, **object created**, and **file downloaded** are four distinct states.
 
-## 69. Case study 4: process lạ sau OS command injection
+## 69. Case study 4: unexpected process after OS command injection
 
-### Bối cảnh giả định
+### Hypothetical context
 
-Worker chuyển đổi tài liệu chạy một child process không thuộc allowlist. Nó có quyền truy cập một thư mục tạm và một loại credential. Chưa có kết luận file đọc hay network send.
+A document-conversion worker spawned a child process outside the allowlist. It had access to a temporary directory and one credential. File reads or outbound network sends remain unconfirmed.
 
-### Các nhóm cần biết
+### Groups needing notification
 
 - Security incident commander, SRE/runtime owner.
 - Worker/parser/tool maintainer.
-- IAM/secret owner (đánh giá credential scope và rotation).
+- IAM/secret owner (assess credential scope and rotation).
 - Network/egress owner.
-- Privacy/legal nếu nghi tài liệu nhạy cảm bị truy cập.
-- Khách hàng nếu nghĩa vụ/thông tin bảo vệ người dùng yêu cầu theo kết luận.
+- Privacy/legal if sensitive documents might have been accessed.
+- Customers if obligations or protective guidance apply based on conclusions.
 
-### Thông điệp kỹ thuật
+### Technical message
 
-> “Có runtime execution anomaly liên quan đến `document-converter`. Chúng tôi đã cô lập workload bị ảnh hưởng, bảo toàn process/egress evidence và đang xác minh khả năng truy cập file/token. Hiện chưa có đủ chứng cứ để kết luận dữ liệu đã được gửi ra ngoài. IAM owner cần xác nhận quyền token và phương án thu hồi theo runbook.”
+> "A runtime execution anomaly occurred involving `document-converter`. We have isolated the affected workload, preserved process/egress evidence, and are verifying potential file/token access. Current evidence is insufficient to conclude external data transmission. IAM owner to confirm token scope and revocation plan per runbook."
 
-Không yêu cầu team “chạy lại lệnh lạ” trên production. Không gửi raw command line nếu nó chứa secrets.
+Never ask teams to "re-run the suspicious command" on production. Never share raw command lines if they contain secrets.
 
-**Bài học:** thông báo về **compromise khả dĩ và quyền của process** phải thật cụ thể, không phóng đại outcome.
+**Lesson:** notifications about **possible compromise and process privileges** must be concrete without exaggerating outcomes.
 
-## 70. Case study 5: stored XSS trong admin dashboard
+## 70. Case study 5: stored XSS in admin dashboard
 
-### Bối cảnh giả định
+### Hypothetical context
 
-Một field người dùng có thể chỉnh được render qua `innerHTML` trong admin UI. Nhóm đã xác nhận unsafe DOM construction; chưa biết có admin session nào thực sự bị tác động.
+A user-editable field is rendered via `innerHTML` in the admin UI. The team confirmed unsafe DOM construction; it is unknown whether any admin session was actually impacted.
 
-### Ai cần thông báo?
+### Who needs notification?
 
-- Frontend/security: chặn sink, deploy safe DOM/text rendering.
-- Product/admin owner: tránh hiển thị affected records nếu cần.
-- SRE/cache owner: stored data và cache/invalidation.
-- Privacy/legal: đánh giá user/admin data và downstream actions.
-- Admin users bị ảnh hưởng: theo đánh giá risk/confirmed exposure.
-- Support: hướng dẫn truy cập admin portal khi feature bị tạm dừng.
+- Frontend/security: block the sink, deploy safe DOM/text rendering.
+- Product/admin owner: prevent displaying affected records if necessary.
+- SRE/cache owner: stored data and cache/invalidation.
+- Privacy/legal: assess user/admin data and downstream actions.
+- Affected admin users: based on risk assessment/confirmed exposure.
+- Support: guidance on accessing the admin portal while features are suspended.
 
-### Nội dung không nên nói
+### What not to say
 
-“Đã có token quản trị bị đánh cắp” — nếu mới thấy XSS-capable sink và CSP reports. HttpOnly cookie cũng không tự ngăn mọi action ngoài ý trên browser session.
+"Admin tokens were stolen" — when only an XSS-capable sink and CSP reports have been seen. Nor do HttpOnly cookies alone prevent all unwanted actions within a browser session.
 
-### Nội dung có căn cứ
+### Evidence-based phrasing
 
-> “Chúng tôi đã xác định một điểm hiển thị có khả năng xử lý nội dung người dùng như HTML thay vì văn bản. Chúng tôi đã tạm vô hiệu hóa phần hiển thị liên quan và triển khai thay đổi render an toàn. Việc xác định các phiên quản trị có thể đã xem nội dung này và các hành động liên quan đang được thực hiện.”
+> "We identified a rendering point capable of interpreting user-supplied content as HTML rather than plain text. We have temporarily disabled the affected view and deployed a safe rendering change. Investigation into which admin sessions may have viewed this content and any resulting actions is underway."
 
-Một notice cho người dùng cuối có thể không cần thuật ngữ `innerHTML`, nhưng cần hướng dẫn **hành động cần thiết** nếu có.
+An end-user notice may omit the term `innerHTML`, while still providing **required actions** if any exist.
 
-## 71. Case study 6: prompt injection bị tool policy từ chối
+## 71. Case study 6: prompt injection rejected by tool policy
 
-### Bối cảnh giả định
+### Hypothetical context
 
-AI assistant được yêu cầu tóm tắt một tài liệu bên ngoài. Tài liệu chứa câu lệnh muốn model gọi export tool. Model đề xuất tool call; executor từ chối bằng verified authorization guard. Không có tool execution event gắn cùng operation ID trong nguồn audit đã kiểm.
+An AI assistant was asked to summarize an external document. The document contained instructions attempting to make the model invoke an export tool. The model proposed the tool call; the executor rejected it via a verified authorization guard. No executed tool event matched that operation ID in audited sources.
 
-### Phân loại và người nhận
+### Classification and recipients
 
-- Tool/AI security owner: kiểm policy/test và dữ liệu đầu vào.
-- Incident/SOC: theo dõi attempt pattern.
-- Product owner: ảnh hưởng tới chất lượng câu trả lời hoặc user trust.
-- Không tự động gửi “đã xuất dữ liệu” cho khách hàng vì đây mới là **blocked tool attempt**.
-- Nếu có một đường bypass tool khác hoặc secret leakage, đánh giá incident riêng.
+- Tool/AI security owner: review policies/tests and input handling.
+- Incident/SOC: monitor attempt patterns.
+- Product owner: impact on response quality or user trust.
+- Do not automatically send "data exported" notices to customers because this was a **blocked tool attempt**.
+- If another tool bypass or secret leakage path exists, assess as a separate incident.
 
-### Mẫu cập nhật
+### Update template
 
-> “Đã ghi nhận một nỗ lực đưa chỉ dẫn từ nội dung bên ngoài vào quy trình trợ lý AI. Hệ thống kiểm quyền công cụ đã từ chối hành động được đề xuất trong các events đã kiểm. Chúng tôi đang đánh giá những luồng công cụ tương tự và bổ sung bài kiểm thử hồi quy. Chưa xác nhận hành động ngoài quyền từ những tool call này.”
+> "An attempt to inject instructions from external content into the AI assistant workflow was recorded. Tool authorization controls rejected the proposed action across inspected events. We are reviewing similar tool flows and adding regression tests. No unauthorized actions from these tool calls have been confirmed."
 
-**Bài học:** thông báo về prompt injection phải dựa vào **tool authorization và side-effect evidence**, không suy từ lời model đã tạo.
+**Lesson:** prompt injection notifications must be grounded in **tool authorization and side-effect evidence**, not inferred solely from text generated by the model.
 
-## 72. Case study 7: SSRF liên quan đến cloud credential scope
+## 72. Case study 7: SSRF involving cloud credential scope
 
-### Bối cảnh giả định
+### Hypothetical context
 
-Một URL importer có thể follow redirect tới destination không thuộc allowlist. Egress logs cho thấy một connect attempt; app runtime có workload identity với một số cloud permissions.
+A URL importer could follow redirects to non-allowlisted destinations. Egress logs show a connection attempt; the runtime has a workload identity with certain cloud permissions.
 
-### Điều tra và thông báo
+### Investigation and notification
 
-1. Security/network owner xác định actual destination và whether connection established.
-2. IAM owner kiểm effective role grants và credential use.
-3. Service owner chặn redirects chưa được validate, tách fetcher identity.
-4. SRE rà egress policy, không chỉ raw URL allowlist.
-5. Privacy/legal đánh giá có data/secret access evidence hay không.
-6. IC phân loại attempt, reachable vulnerability, actual credential exposure riêng.
-7. Customer notice chỉ phát khi có trigger phù hợp, không dựa vào private-IP string trong log.
-8. Không tiết lộ metadata endpoint/internal topology chi tiết trong public note.
+1. Security/network owner determines the actual destination and whether a connection succeeded.
+2. IAM owner inspects effective role grants and credential usage.
+3. Service owner blocks unvalidated redirects and isolates fetcher identity.
+4. SRE reviews egress policy, not merely raw URL allowlists.
+5. Privacy/legal evaluates whether data/secret access evidence exists.
+6. IC classifies attempt, reachable vulnerability, and actual credential exposure separately.
+7. Customer notices are issued only on valid triggers, not from a private-IP string in logs.
+8. Do not disclose metadata endpoints or detailed internal topology in public notes.
 
-Mẫu ngắn nội bộ:
+Short internal template:
 
-> “Đã xác minh một đường redirect trong URL import chưa tái kiểm destination; runtime egress log ghi [blocked/connected] tới destination ngoài policy. Chúng tôi đang xác định credential access và response handling. URL imports được [tạm tắt/giới hạn] theo quyết định đã ghi. Chưa kết luận có secret exposure.”
+> "Verified an un-revalidated redirect path in URL import; runtime egress logs show [blocked/connected] to an off-policy destination. Investigating credential access and response handling. URL imports have been [disabled/restricted] per recorded decision. Secret exposure not yet concluded."
 
-**Bài học:** trạng thái network connection và trạng thái data exposure phải được truyền đạt riêng.
+**Lesson:** network connection status and data exposure status must be communicated separately.
 
-## 73. Case study 8: đối tác gửi XML, worker có parser khác
+## 73. Case study 8: partner sends XML, worker uses different parser
 
-### Bối cảnh giả định
+### Hypothetical context
 
-Một vendor tích hợp webhook/XML; API parser reject external entities, nhưng worker tái parse raw XML bằng library khác và có outbound request attempt.
+A vendor integrates via XML webhooks; the API parser rejects external entities, while an async worker re-parses raw XML using a different library and attempts an outbound request.
 
 ### Stakeholders
 
 - Vendor integration owner.
-- XML/parser worker owner và security.
+- XML/parser worker owner and security.
 - Egress/SRE.
-- Data/Privacy nếu tài nguyên nhạy cảm có thể truy cập.
-- Vendor theo hợp đồng, để kiểm dấu vết và phương án ngừng retry nếu cần.
-- Incident commander cho quyết định tạm dừng import pipeline.
+- Data/Privacy if sensitive resources could be accessed.
+- Vendor per contract, to check traces and pause retries if needed.
+- Incident commander for pipeline-pause decisions.
 
-### Bản yêu cầu đối tác
+### Partner request template
 
-> “Chúng tôi đang điều tra sự khác biệt xử lý tài liệu XML trong một bước bất đồng bộ của integration. Đề nghị xác nhận các event IDs [opaque references] và lịch retry trong khoảng [UTC window]; vui lòng tạm hoãn retry các jobs bị đánh dấu theo thỏa thuận điều phối. Không gửi lại raw documents qua email. Chúng tôi sẽ xác nhận khi parser controls ở tất cả consumers và luồng import đã được kiểm chứng.”
+> "We are investigating an XML processing discrepancy in an asynchronous step of our integration. Please confirm event IDs [opaque references] and retry schedules within [UTC window]; please temporarily pause retries for flagged jobs per our coordination agreement. Do not resend raw documents over email. We will confirm once parser controls across all consumers and import flows are verified."
 
-Tránh khẳng định vendor “đã tấn công” khi XML có thể hợp lệ theo contract hoặc payload nguồn chưa được xác minh.
+Avoid accusing the vendor of "attacking" when the XML might conform to contract or the originating payload remains unverified.
 
-**Bài học:** vendor communication phải có **shared responsibility**, evidence scope và yêu cầu hành động cụ thể, không phải lời buộc tội.
+**Lesson:** vendor communication requires **shared responsibility**, scoped evidence, and concrete action requests rather than accusations.
 
-## 74. Tabletop exercise: diễn tập ba lần thay đổi thông tin
+## 74. Tabletop exercise: practicing three information shifts
 
-Một cuộc diễn tập có ba “inject” (sự kiện giả lập đưa vào kịch bản):
+An exercise with three scenario injects:
 
-**Giai đoạn A – Tín hiệu ban đầu**
+**Phase A – Initial signal**
 
-- WAF báo nhiều requests giống SQLi trên `orders.search`.
-- Chưa có backend evidence.
-- Security on-call cần thông báo ai?
-- Viết bản nội bộ không overclaim data impact.
+- WAF reports multiple SQLi-like requests on `orders.search`.
+- No backend evidence yet.
+- Who should security on-call notify?
+- Draft an internal update without overclaiming data impact.
 
-**Giai đoạn B – Phạm vi tăng**
+**Phase B – Expanding scope**
 
-- Service owner xác nhận raw sort source trong production release.
-- DB audit cho thấy ít nhất một query trả record ngoài tenant.
-- Cần escalations, privacy/legal review và thông báo cấp nào?
-- Tại sao bản khách hàng không được đính kèm danh sách records của tenant khác?
+- Service owner confirms raw dynamic sort source in production release.
+- DB audit shows at least one query returned cross-tenant records.
+- What escalations, privacy/legal reviews, and notification tiers are required?
+- Why must customer notices never include records belonging to another tenant?
 
-**Giai đoạn C – Khôi phục và correction**
+**Phase C – Recovery and correction**
 
-- Fix đã deploy một số replicas, worker cũ còn chạy.
-- Bản cập nhật cũ nói “đã sửa toàn bộ” không còn đúng.
-- Ai soạn correction, ai duyệt, gửi tới ai?
-- Điều kiện nào mới được nói “recovery verified”?
+- Fix deployed to some replicas while old workers remain running.
+- An earlier update saying "fully fixed" is no longer accurate.
+- Who drafts the correction, who approves it, and who receives it?
+- What criteria allow declaring "recovery verified"?
 
-Đầu ra bài tập: stakeholder matrix, fact ledger, ba thông điệp phiên bản, người phê duyệt, delivery log, và kế hoạch update tiếp theo. Không cần payload khai thác thật hoặc customer data thật.
+Exercise deliverables: stakeholder matrix, fact ledger, three versioned messages, approvers, delivery log, and next-update plan. No real exploit payloads or real customer data required.
 
-## 75. Tiêu chí chấm một thông điệp
+## 75. Message grading rubric
 
-Có thể dùng rubric:
+Use a rubric:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 |---|---|
-| **Đúng đối tượng** | Người nhận có trách nhiệm/quyền lợi liên quan không? |
-| **Đúng mục đích** | Người nhận phải biết hay làm gì? |
-| **Đúng bằng chứng** | Mỗi fact có source và time window không? |
-| **Đúng độ chắc chắn** | Potential/confirmed/unknown có rõ không? |
-| **Đúng phạm vi** | Dữ liệu/tenant/action có được xác minh? |
-| **Không lộ thêm** | Không chứa payload/secrets/PII ngoài nhu cầu? |
-| **Kịp thời** | Có phù hợp incident cadence và nghĩa vụ? |
-| **Dễ hiểu** | Người nhận hiểu next step không? |
-| **Có thẩm quyền** | Author/approver/sender đúng role? |
-| **Có thể kiểm toán** | Có version, sent time, recipient list, evidence? |
-| **Có cập nhật tiếp** | Mốc tiếp theo và owner rõ? |
-| **Có phương án sửa sai** | Có correction process nếu fact thay đổi? |
+| **Right audience** | Do recipients hold relevant responsibility or interests? |
+| **Clear purpose** | Is it clear what recipients must know or do? |
+| **Evidence-backed** | Does each fact cite a source and time window? |
+| **Accurate certainty** | Are potential, confirmed, and unknown clearly separated? |
+| **Accurate scope** | Are affected data, tenants, and actions verified? |
+| **No extra exposure** | Free of unnecessary payloads, secrets, or PII? |
+| **Timely** | Aligned with incident cadence and obligations? |
+| **Clear/readable** | Do recipients understand the next step? |
+| **Authorized** | Correct author, approver, and sender roles? |
+| **Auditable** | Includes version, send time, recipient list, and evidence? |
+| **Follow-up defined** | Next update milestone and owner clearly stated? |
+| **Correction-ready** | Correction workflow exists if facts change? |
 
-Không “chấm đạt” vì văn phong trấn an nếu thông điệp đã xóa mất uncertainty hoặc đưa ra hành động sai.
+Never pass a message merely for a "reassuring tone" if it stripped away uncertainty or prescribed wrong actions.
 
-## 76. Runbook “Notify stakeholder” cho incident response
+## 76. "Notify stakeholder" runbook for incident response
 
-Một quy trình có thể dùng khi trực ca:
+An on-call workflow:
 
-1. **Nhận alert:** xác nhận ID, nguồn, thời gian, service và người trực.
-2. **Xác minh căn bản:** status của guard, parser/sink, impacted asset giả định.
-3. **Ghi incident record:** verified facts, unknowns, evidence pointers.
-4. **Escalate nội bộ:** theo risk và action cần thiết, không đợi full POC.
-5. **Bổ nhiệm incident commander:** nếu sự kiện có tác động/khẩn cấp đủ điều kiện.
-6. **Xác định người nhận:** service, SRE, DB, IAM, legal/privacy, product/support.
-7. **Chọn channel:** restricted kỹ thuật; kênh chính thức cho bên ngoài.
-8. **Viết thông điệp T0:** điều đã biết, chưa biết, containment, owner, next update.
-9. **Fact-check:** source, version, timestamp, data/tenant scopes.
-10. **Đánh giá nghĩa vụ:** chuyển legal/privacy nếu có data/regulatory/contract triggers.
-11. **Approve và gửi:** kiểm recipient permissions, delivery và audit.
-12. **Theo dõi phản hồi:** bounce, acknowledgement, evidence mới.
-13. **Cập nhật fact ledger:** DB/queue/tool/egress outcomes, phạm vi mới.
-14. **Gửi material update:** khi scope/impact/action thay đổi, sớm hơn lịch nếu cần.
-15. **Sửa sai:** version và correction rõ, không chỉnh âm thầm.
-16. **Phối hợp recovery:** fix deploy, canary, regression, queue/old replica review.
-17. **Thông báo phục hồi:** sau verification, không thay impact assessment.
-18. **Đóng và lưu vết:** approver, evidence/recipient records, legal/privacy action, postmortem.
-19. **Cải tiến:** tabletop exercises, templates, delivery channels, monitoring.
+1. **Receive alert:** verify ID, source, timestamp, service, and on-call owner.
+2. **Basic verification:** guard status, parser/sink, suspected affected asset.
+3. **Open incident record:** verified facts, unknowns, evidence pointers.
+4. **Escalate internally:** by risk and required action, without waiting for a full POC.
+5. **Appoint incident commander:** if severity/urgency meets criteria.
+6. **Identify recipients:** service, SRE, DB, IAM, legal/privacy, product/support.
+7. **Select channels:** restricted for technical work; official channels for external notices.
+8. **Draft T0 message:** knowns, unknowns, containment, owners, next update.
+9. **Fact-check:** sources, versions, timestamps, data/tenant scopes.
+10. **Assess obligations:** engage legal/privacy when data/regulatory/contract triggers exist.
+11. **Approve and send:** verify recipient permissions, delivery, and audit logging.
+12. **Monitor responses:** bounces, acknowledgements, incoming evidence.
+13. **Update fact ledger:** DB/queue/tool/egress outcomes and revised scope.
+14. **Send material updates:** whenever scope/impact/actions change, ahead of schedule if needed.
+15. **Issue corrections:** explicit versions and changes, never silent edits.
+16. **Coordinate recovery:** fix rollout, canary, regression tests, queue/old replica verification.
+17. **Notify recovery:** only after verification; do not substitute for impact assessment.
+18. **Close and archive:** approvers, evidence/recipient records, legal/privacy actions, postmortem.
+19. **Improve:** tabletop exercises, templates, delivery channels, and monitoring.
 
-Runbook cần được tích hợp với incident process hiện hữu; không để một bài học thay policy chính thức của tổ chức.
+Integrate this runbook with existing incident processes; never let a single lesson replace official organizational policy.
 
-## 77. Checklist trước khi gửi thông báo
+## 77. Pre-notification checklist
 
-- [ ] Đã xác minh incident ID, service, environment và time window.
-- [ ] Có người chịu trách nhiệm incident và communication.
-- [ ] Người nhận được chọn theo role/tenant/impact, không gửi rộng vô lý.
-- [ ] Rủi ro injection được mô tả theo đúng sink/authority boundary.
-- [ ] Phân biệt suspicious input, blocked, unsafe construction, confirmed effect.
-- [ ] Từng mệnh đề “đã xác nhận” có evidence source.
-- [ ] Không lấy WAF/SAST severity làm kết luận data breach.
-- [ ] Confidence và severity được tách.
-- [ ] Phạm vi records/tenants/actions có nguồn tính và uncertainty.
-- [ ] Đã xem DB/queue/object/network/tool side effects khi liên quan.
-- [ ] Đã xét stored/second-order effects và worker backlog.
-- [ ] Mốc thời gian có timezone và clock/ingestion caveats.
-- [ ] Không khẳng định “no impact” khi telemetry không đầy đủ.
-- [ ] Biện pháp containment nêu đúng phạm vi và tình trạng áp dụng.
-- [ ] Không nói “fully remediated” khi mới merge code/chạy một canary.
-- [ ] Yêu cầu hành động của người nhận có mục đích và thực hiện được.
-- [ ] Không yêu cầu reset credential nếu chưa đánh giá cần thiết.
-- [ ] Không hướng khách hàng tới links/token attachments đáng ngờ.
-- [ ] Không đưa raw payload, secrets, PII hoặc exploit details vào kênh không được phép.
-- [ ] Có privacy/legal assessment khi có data/contract/regulatory triggers.
-- [ ] Thông điệp phù hợp ngôn ngữ, readability và accessibility.
-- [ ] Channel, sender và reply/escalation path là chính thức.
-- [ ] Recipient mapping đúng tenant, không lộ danh sách người khác.
-- [ ] Author, fact owner, approver và sender được ghi rõ.
-- [ ] Có version, approved time, send time, delivery record.
-- [ ] Bản mới không mâu thuẫn bản cũ; nếu khác đã có correction.
-- [ ] Support FAQ, status page và account manager brief nhất quán.
-- [ ] Next update hoặc cách nhận update đã được định nghĩa.
-- [ ] Những câu hỏi chưa rõ có owner, evidence cần bổ sung và milestone.
-- [ ] Không tự suy nghĩa vụ/pháp luật từ mẫu chung.
-- [ ] Người nhận có phương thức xác thực thông báo.
-- [ ] Phản hồi và phát hiện mới được liên kết vào incident record.
-- [ ] Close-out notice chỉ sau verification và xử lý residual risks.
-- [ ] Postmortem có hoạt động cải thiện notification workflow.
+- [ ] Incident ID, service, environment, and time window verified.
+- [ ] Incident and communication owners assigned.
+- [ ] Recipients selected by role/tenant/impact, avoiding unjustified broadcasts.
+- [ ] Injection risk described accurately by sink/authority boundary.
+- [ ] Suspicious input, blocked attempt, unsafe construction, and confirmed effect distinguished.
+- [ ] Every "confirmed" statement backed by an evidence source.
+- [ ] WAF/SAST severity not treated as proof of a data breach.
+- [ ] Confidence and severity separated.
+- [ ] Record/tenant/action scope cites calculation sources and uncertainty.
+- [ ] DB/queue/object/network/tool side effects evaluated where relevant.
+- [ ] Stored/second-order effects and worker backlog accounted for.
+- [ ] Timestamps include timezone and clock/ingestion caveats.
+- [ ] "No impact" never claimed when telemetry is incomplete.
+- [ ] Containment measures accurately describe scope and enforcement status.
+- [ ] "Fully remediated" never claimed after only merging code or deploying one canary.
+- [ ] Requested recipient actions are purposeful and feasible.
+- [ ] Credential resets not mandated without assessed necessity.
+- [ ] Customers not directed to suspicious links or token attachments.
+- [ ] No raw payloads, secrets, PII, or exploit details in unauthorized channels.
+- [ ] Privacy/legal assessment performed for data/contract/regulatory triggers.
+- [ ] Language, readability, and accessibility checked for audience.
+- [ ] Channel, sender, and reply/escalation paths are official.
+- [ ] Recipient mapping scoped per tenant without exposing other recipients.
+- [ ] Author, fact owner, approver, and sender recorded.
+- [ ] Version, approval time, send time, and delivery record logged.
+- [ ] New versions consistent with prior notices, or explicit correction issued.
+- [ ] Support FAQ, status page, and account-manager briefs aligned.
+- [ ] Next update milestone or update channel defined.
+- [ ] Unknowns assigned owners, needed evidence, and milestones.
+- [ ] Legal obligations never inferred blindly from generic templates.
+- [ ] Recipients given a way to verify notice authenticity.
+- [ ] Incoming feedback and findings linked back into the incident record.
+- [ ] Close-out notice issued only after verification and residual-risk handling.
+- [ ] Postmortem captures improvements to the notification workflow.
 
-## 78. Những lỗi truyền thông thường gặp
+## 78. Common communication mistakes
 
-### “Đợi đủ forensic rồi mới nói với on-call”
+### "Wait for complete forensics before telling on-call"
 
-Không. Khi có rủi ro khẩn, escalation nội bộ là điều kiện để bảo vệ hệ thống. Đánh dấu điều chưa rõ thay vì im lặng.
+No. Under urgent risk, internal escalation is essential to protect systems. Label unknowns rather than staying silent.
 
-### “Cảnh báo bị WAF chặn = chắc chắn không có sự cố”
+### "WAF blocked the alert = definitely no incident"
 
-Không. Có thể có ingress khác hoặc worker đã nhận data trước đó. Thông báo theo phạm vi evidence.
+No. Alternate ingress paths or earlier worker ingestion may exist. Communicate within actual evidence scope.
 
-### “Dùng từ breach để lãnh đạo chú ý”
+### "Use the word breach so leadership pays attention"
 
-Không. Dùng mô tả risk và urgency chính xác; breach là phân loại có tiêu chí.
+No. State risk and urgency accurately; breach is a classification with specific criteria.
 
-### “Gửi raw payload để mọi người hiểu”
+### "Send the raw payload so everyone understands"
 
-Không cần và có thể gây lộ thêm hoặc khiến nội dung được diễn giải trong công cụ khác.
+Unnecessary, risks further exposure, or can be interpreted by downstream tools.
 
-### “Một email chung cho tất cả tenants là nhanh nhất”
+### "One bulk email to all tenants is fastest"
 
-Có thể gây lộ danh tính hoặc scope ngoài người nhận. Dùng tenant-scoped recipients và bản được duyệt.
+May expose customer identities or out-of-scope details. Use tenant-scoped recipients and approved notices.
 
-### “Chỉ một thông báo mở đầu là đủ”
+### "One initial notice is enough"
 
-Không nếu scope, tác động, mitigations, recovery hoặc nghĩa vụ thay đổi. Cần material updates và closing note.
+Not if scope, impact, mitigations, recovery, or obligations change. Material updates and closing notes are required.
 
-### “Nếu chưa có kết luận thì nói không có tác động”
+### "If inconclusive, say there was no impact"
 
-Sai. Nói “đang xác minh” hoặc “chưa quan sát thấy trong phạm vi nguồn đã kiểm” với limitation.
+Wrong. Say "investigating" or "none observed within reviewed sources" along with coverage limits.
 
-### “Đã gửi email tức là khách hàng đã nhận và hiểu”
+### "Sending email means the customer received and understood it"
 
-Không. Delivery, bounce và acknowledgement là những trạng thái khác nhau.
+No. Delivery, bounce, and acknowledgement are separate states.
 
-### “Thông báo khách hàng giống báo cáo debug”
+### "Customer notices look like debug reports"
 
-Không. Khách hàng cần biết tác động và hành động; internal topology/exploit detail thuộc kênh kỹ thuật có kiểm soát.
+No. Customers need impact and actions; internal topology and exploit details belong in controlled technical channels.
 
-### “AI tóm tắt incident rồi tự gửi ra ngoài”
+### "Let AI summarize the incident and auto-send externally"
 
-Không. Nội dung có thể chứa untrusted prompt text, secrets hoặc suy diễn. Cần human fact-check và approval.
+No. Output may reflect untrusted prompt text, secrets, or speculation. Human fact-checking and approval are mandatory.
 
-### “Bản cập nhật sai có thể sửa bằng cách xóa tin nhắn cũ”
+### "Fix a wrong update by deleting the old message"
 
-Không. Cần correction rõ và audit trail.
+No. Issue an explicit correction and preserve the audit trail.
 
-### “Phục hồi API HTTP 200 đồng nghĩa toàn bộ incident đã xử lý xong”
+### "API returning HTTP 200 means the whole incident is over"
 
-Không. Queue, stored XSS, data impact và credential scope còn có thể chưa xử lý.
+No. Queues, stored XSS, data impact, and credential scope may remain unresolved.
 
-## 79. Bài tập thực hành: soạn notification package
+## 79. Practical exercise: drafting a notification package
 
-Cho một tình huống **giả định**:
+Given a **hypothetical** scenario:
 
 ```text
 WAF detects SQL-like request on report export route.
@@ -1472,46 +1472,46 @@ Export worker continues processing jobs created earlier.
 No verified exfiltration evidence yet.
 ```
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định 5 nhóm người nhận và mục tiêu thông báo từng nhóm.
-2. Viết bản cập nhật nội bộ ngắn phân biệt confirmed construction và unknown impact.
-3. Viết yêu cầu DB owner/worker owner thu thập evidence không chứa raw PII.
-4. Viết bản thông báo về gián đoạn chức năng cho khách hàng khi đã được duyệt.
-5. Xác định mệnh đề cần legal/privacy review trước external notice.
-6. Lập fact ledger gồm ít nhất ba facts và ba unknowns.
-7. Thiết kế recipient selection tránh tiết lộ tenant IDs ngoài scope.
-8. Xây material-update trigger khi DB audit tìm thấy wrong-tenant read.
-9. Viết correction nếu bản đầu lỡ khẳng định không có job đang xử lý.
-10. Xác định điều kiện để phát thông báo recovery.
+1. Identify 5 recipient groups and the notification objective for each.
+2. Draft a concise internal update separating confirmed construction from unknown impact.
+3. Draft a request to the DB owner / worker owner to gather evidence without raw PII.
+4. Draft an approved customer disruption notice for the disabled feature.
+5. Identify statements requiring legal/privacy review before external notice.
+6. Build a fact ledger with at least three facts and three unknowns.
+7. Design recipient selection to prevent disclosing out-of-scope tenant IDs.
+8. Define a material-update trigger if the DB audit discovers a wrong-tenant read.
+9. Draft a correction if the initial update mistakenly claimed no jobs were still processing.
+10. Specify conditions required before issuing a recovery notice.
 
-### Gợi ý tiêu chí đánh giá
+### Suggested evaluation criteria
 
-Một bài làm đạt yêu cầu khi:
+A submission meets expectations when it:
 
-- Không khẳng định data theft từ một WAF/SAST alert.
-- Vẫn kịp thời chuyển risk cho incident commander và data/privacy owners.
-- Ghi rõ worker backlog là một điểm chưa hoàn tất.
-- Chọn đối tượng/kênh và authorization hợp lý.
-- Có action, owner, approval và next update.
-- Không đưa payload/PII/tokens vào communications.
-- Chấp nhận gửi correction khi facts đổi.
-- Tách functional recovery và final impact classification.
+- Does not assert data theft solely from a WAF/SAST alert.
+- Promptly escalates risk to the incident commander and data/privacy owners.
+- Explicitly flags the worker backlog as unresolved.
+- Chooses appropriate audiences, channels, and authorization.
+- Includes actions, owners, approvals, and next update.
+- Keeps payloads, PII, and tokens out of communications.
+- Commits to sending corrections when facts change.
+- Separates functional recovery from final impact classification.
 
-## 80. Tổng kết
+## 80. Summary
 
-**Notify stakeholder** là năng lực ứng phó sự cố giúp chuyển các phát hiện kỹ thuật về injection thành **quyết định đúng, hành động phối hợp và thông tin có thể tin cậy** cho những người bị ảnh hưởng.
+**Notify stakeholder** is the incident-response capability that turns technical injection findings into **sound decisions, coordinated actions, and trustworthy communication** for affected parties.
 
-Sáu nguyên tắc cốt lõi:
+Six core principles:
 
-1. **Thông báo theo bằng chứng, không theo vẻ ngoài payload.** WAF match, SAST finding, unsafe SQL/NoSQL construction và confirmed data access là những mức khác nhau.
-2. **Đúng người – đúng mục đích – đúng kênh.** Security, SRE, DB, IC, legal/privacy, lãnh đạo, support, khách hàng và đối tác cần các lớp thông tin khác nhau.
-3. **Nói rõ điều chưa biết.** Đưa nguồn, time window, uncertainty, owner và kế hoạch xác minh; không tự thay Unknown bằng “không xảy ra”.
-4. **Giữ quyền riêng tư và integrity của chứng cứ.** Hạn chế raw payload, dữ liệu nhiều tenants, secrets, exploit details và untrusted instructions trong thông điệp.
-5. **Cập nhật và đính chính có trách nhiệm.** Version, approvals, recipient log, delivery status, follow-up và correction là một phần của sự cố, không phải phụ lục hành chính.
-6. **Gắn thông báo với bảo vệ thực tế.** Containment, source–sink remediation, authorization, regression tests, queue/tool side-effect verification và recovery phải có bằng chứng riêng.
+1. **Notify by evidence, not payload appearance.** WAF matches, SAST findings, unsafe SQL/NoSQL construction, and confirmed data access are distinct tiers.
+2. **Right person – right purpose – right channel.** Security, SRE, DB, IC, legal/privacy, leadership, support, customers, and partners require different information layers.
+3. **State unknowns clearly.** Provide sources, time windows, uncertainty, owners, and verification plans; never replace Unknown with "did not happen."
+4. **Protect privacy and evidence integrity.** Exclude raw payloads, multi-tenant data, secrets, exploit details, and untrusted instructions from messages.
+5. **Update and correct responsibly.** Versioning, approvals, recipient logs, delivery status, follow-ups, and corrections are core incident work, not administrative overhead.
+6. **Tie communication to real protection.** Containment, source–sink remediation, authorization, regression tests, queue/tool side-effect verification, and recovery each require their own evidence.
 
-Một chu trình có thể áp dụng:
+An actionable cycle:
 
 ```text
 Verify alert and classify confidence
@@ -1526,7 +1526,4 @@ Verify alert and classify confidence
   → issue closure/follow-up and improve runbook
 ```
 
-Mục tiêu không phải gửi nhiều thông điệp nhất hay nhanh chóng đưa ra lời trấn an tuyệt đối, mà là **giúp từng bên liên quan có đủ thông tin chính xác và kịp thời để bảo vệ tài nguyên, ra quyết định và phục hồi một cách có trách nhiệm**, kể cả khi điều tra injection vẫn còn những điều chưa thể xác nhận.
-
-
-
+The objective is neither sending the highest volume of messages nor rushing out absolute reassurance, but **giving every stakeholder accurate, timely information to protect assets, make decisions, and recover responsibly**, even while parts of an injection investigation remain unconfirmed.

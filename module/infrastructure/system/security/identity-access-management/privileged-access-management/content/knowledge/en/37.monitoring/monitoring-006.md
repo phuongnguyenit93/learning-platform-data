@@ -1,111 +1,111 @@
-# Failed approval pattern: nhận diện mẫu phê duyệt thất bại trong PAM
+# Failed approval pattern: recognizing failed approval patterns in PAM
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), một yêu cầu sử dụng tài khoản quản trị, mở phiên tới máy chủ nhạy cảm hoặc nhận quyền JIT thường phải đi qua chính sách và người phê duyệt. Một yêu cầu không được chấp thuận có thể là kết quả bình thường: người yêu cầu chọn sai tài nguyên, thiếu ticket thay đổi hoặc người duyệt xác định công việc chưa đủ điều kiện.
+In Privileged Access Management (PAM), a request to use an admin account, open a session to a sensitive server, or receive JIT privileges normally passes through policies and approvers. An unapproved request can be a normal outcome: the requester chose the wrong resource, lacked a change ticket, or the approver determined the work did not meet requirements.
 
-Tín hiệu cần giám sát xuất hiện khi các kết quả đó tạo thành một mẫu có ý nghĩa. Ví dụ: cùng một người liên tục xin quyền quản trị sau nhiều lần bị từ chối, chuyển sang nhiều tài khoản khác nhau, hoặc xin quyền có phạm vi rộng hơn rồi thực sự nhận được một grant. Ngược lại, hàng loạt yêu cầu hết hạn cùng lúc có thể phản ánh lỗi định tuyến phê duyệt và làm gián đoạn công việc hợp lệ.
+A monitoring signal emerges when such outcomes form a meaningful pattern. For example: the same person repeatedly requests admin privileges after multiple denials, switches across multiple accounts, or requests broader scope and actually obtains a grant. Conversely, waves of simultaneous expirations may reflect approval-routing bugs disrupting legitimate work.
 
-**Failed approval pattern** trong bài này là mẫu bất thường liên quan đến những yêu cầu truy cập đặc quyền không hoàn tất phê duyệt như dự kiến. Đây là khái niệm phân tích vận hành; không giả định mọi sản phẩm PAM sử dụng cùng tên sự kiện hoặc cùng mô hình trạng thái.
+**Failed approval pattern** in this lesson refers to anomalous patterns involving privileged access requests that fail to complete approval as expected. This is an operational analytics concept; it does not assume every PAM product uses the same event names or state models.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân loại đúng từ chối nghiệp vụ, chặn bởi chính sách, hết hạn, hủy và lỗi kỹ thuật.
-- Xây dựng tín hiệu từ các yêu cầu khác nhau, tránh đếm trùng log hoặc lần đánh giá lại.
-- Liên kết yêu cầu thất bại với yêu cầu kế tiếp, grant JIT, credential checkout và phiên truy cập.
-- Chọn hành động xử lý phù hợp, giữ least privilege và lưu đủ bằng chứng điều tra.
+- Accurately classify business denials, policy blocks, expirations, cancellations, and technical errors.
+- Build signals across distinct requests while avoiding double-counting logs or re-evaluations.
+- Link failed requests to subsequent requests, JIT grants, credential checkouts, and access sessions.
+- Choose appropriate handling actions while preserving least privilege and investigation evidence.
 
-Bài học nằm trong chương Monitoring của PAM. Đối tượng theo dõi gồm truy cập của quản trị viên và việc con người phê duyệt quyền cho tài khoản dịch vụ, ứng dụng hoặc hạ tầng nhạy cảm. Luồng cấp secret tự động không có bước phê duyệt con người chỉ được đưa vào khi có trạng thái chính sách tương đương và có cách giải thích rõ ràng.
+This lesson sits in the PAM Monitoring chapter. Monitored subjects include administrator access and human approvals of privileges for service accounts, applications, or sensitive infrastructure. Automated secret-issuance flows lacking a human approval step are included only when equivalent policy states exist with clear explanations.
 
-## 2. Thất bại của phê duyệt không đồng nghĩa thất bại của bảo mật
+## 2. Approval failure does not mean security failure
 
-Một lần từ chối có thể chứng minh cơ chế kiểm soát đang hoạt động. Lỗi bảo mật cần quan tâm là quyền vẫn được cấp trái điều kiện, việc từ chối bị vô hiệu hóa không đúng thẩm quyền, hoặc người yêu cầu tìm được đường cấp quyền khác mà không đáp ứng kiểm soát tương đương.
+A denial can prove that controls are working. The security flaws of concern are when privileges still get granted without meeting conditions, denials are overridden without proper authority, or requesters find another entitlement path lacking equivalent controls.
 
-Ngược lại, nếu người dùng tuân thủ quy trình nhưng yêu cầu liên tục hết hạn do không có người duyệt, đây là vấn đề khả dụng của kiểm soát. Bỏ qua vấn đề đó có thể tạo áp lực sử dụng tài khoản chung hoặc break-glass cho công việc thường ngày.
+Conversely, if users follow process yet requests repeatedly expire due to unavailable approvers, that is a control-availability problem. Ignoring it can create pressure to use shared accounts or break-glass for routine work.
 
-Vì vậy, hoạt động giám sát cần trả lời hai nhóm câu hỏi:
+Therefore, monitoring needs to answer two sets of questions:
 
-1. Có người hoặc hệ thống đang tìm cách vượt quyết định từ chối hay mở rộng đặc quyền không?
-2. Quy trình phê duyệt có đang làm thất bại những yêu cầu hợp lệ một cách bất thường không?
+1. Is a person or system trying to bypass denial decisions or expand privileges?
+2. Is the approval workflow abnormally failing legitimate requests?
 
-Không dùng một bộ đếm “approval failed” duy nhất để trả lời cả hai câu hỏi.
+Do not use a single "approval failed" counter to answer both questions.
 
-### 2.1. Phân loại kết quả trước khi xây rule
+### 2.1. Classify outcomes before building rules
 
-| Kết quả chuẩn hóa | Ý nghĩa cần xác minh | Hướng xử lý ban đầu |
+| Normalized outcome | Meaning to verify | Initial handling direction |
 | --- | --- | --- |
-| `DENIED` | Người có thẩm quyền đưa ra quyết định từ chối | Xem lý do, phạm vi quyền và các lần xin lại |
-| `POLICY_BLOCKED` | Chính sách chặn do thiếu điều kiện hoặc vi phạm ràng buộc | Kiểm tra policy, bằng chứng điều kiện và khả năng tìm đường khác |
-| `EXPIRED` | Yêu cầu vượt hạn chờ mà không đạt quyết định cuối | Kiểm tra hàng đợi, người duyệt và thời hạn |
-| `CANCELLED` | Yêu cầu được hủy bởi người dùng, hệ thống hoặc quy trình | Xác định tác nhân hủy; không mặc định là bị từ chối |
-| `ERROR` | Xử lý phê duyệt gặp lỗi kỹ thuật | Điều tra tích hợp, quyền gọi API, định tuyến và dịch vụ phụ thuộc |
-| `PENDING` | Chưa có kết quả cuối | Theo dõi tuổi yêu cầu; không đếm là một lần từ chối |
-| `APPROVED` | Đạt điều kiện phê duyệt theo workflow | Tiếp tục kiểm tra việc cấp và sử dụng quyền |
+| `DENIED` | Authorized person issued a denial decision | Inspect reason, privilege scope, and retry attempts |
+| `POLICY_BLOCKED` | Policy blocked due to missing conditions or constraint violations | Check policy, condition evidence, and alternate-path attempts |
+| `EXPIRED` | Request exceeded wait limit without reaching final decision | Check queues, approvers, and timeouts |
+| `CANCELLED` | Request canceled by user, system, or workflow | Identify canceling actor; do not default to denied |
+| `ERROR` | Approval processing hit a technical error | Investigate integrations, API permissions, routing, and dependencies |
+| `PENDING` | No final outcome yet | Track request age; do not count as a denial |
+| `APPROVED` | Met approval conditions per workflow | Continue checking privilege issuance and usage |
 
-Đây là bộ nhãn minh họa. Khi triển khai phải ánh xạ từ sự kiện thật của hệ thống và lưu nguyên kết quả gốc. Không ép một trạng thái chưa hiểu vào `DENIED`; sử dụng nhãn `UNKNOWN` và theo dõi chất lượng dữ liệu.
+This is an illustrative label set. In implementation, map from real system events and retain raw outcomes. Never force an unfamiliar status into `DENIED`; use `UNKNOWN` and monitor data quality.
 
-`APPROVED` không tự chứng minh một phiên đã được mở, cũng không chứng minh mọi điều kiện đã được thực thi đúng. Có hệ thống phê duyệt xong nhưng grant chưa được tạo; có hệ thống cấp quyền qua một kênh khác. Giám sát cần phân biệt quyết định phê duyệt, hiệu lực quyền và hành vi sử dụng.
+`APPROVED` does not prove a session opened, nor that all conditions were enforced properly. Some systems approve yet fail to create a grant; others issue privileges via another channel. Monitoring must distinguish approval decision, privilege validity, and usage behavior.
 
-### 2.2. Một quyết định thành phần chưa chắc là kết quả cuối
+### 2.2. A component decision is not necessarily the final outcome
 
-Một workflow có thể yêu cầu hai người duyệt, cho phép thay thế người duyệt, hoặc đánh giá chính sách nhiều lần. Một sự kiện `approver_declined` chưa chắc đồng nghĩa toàn bộ yêu cầu đã kết thúc nếu workflow vẫn cho phép người có thẩm quyền khác quyết định.
+A workflow may require two approvers, allow approver substitution, or evaluate policies multiple times. An `approver_declined` event does not necessarily mean the entire request ended if workflow still lets another authorized person decide.
 
-Ngược lại, việc “người khác đã duyệt” cũng không đủ để coi yêu cầu hợp lệ nếu workflow yêu cầu mọi bên cùng chấp thuận. Cần biết mô hình quyết định và phiên bản workflow tại thời điểm đó:
+Conversely, "someone else approved" is insufficient to consider a request valid if workflow requires unanimous consent. Know the decision model and workflow version active at that time:
 
-- Duyệt bởi bất kỳ một người đủ thẩm quyền.
-- Duyệt tuần tự qua nhiều bước bắt buộc.
-- Duyệt theo số người tối thiểu.
-- Duyệt theo nhóm tài nguyên, điều kiện rủi ro hoặc phân tách nhiệm vụ.
+- Approval by any single authorized person.
+- Sequential approval through multiple mandatory steps.
+- Quorum approval by minimum approver count.
+- Approval by resource group, risk condition, or separation of duties.
 
-Detector đếm thất bại ở cấp yêu cầu phải dựa vào kết quả cuối có thẩm quyền. Các quyết định thành phần được lưu riêng để phát hiện việc đổi tuyến, gây áp lực hoặc ghi đè quyết định.
+Detectors counting request-level failures must rely on authoritative terminal outcomes. Component decisions are stored separately to detect rerouting, pressuring approvers, or decision overrides.
 
-## 3. Mô hình dữ liệu giúp giải thích được cảnh báo
+## 3. Data model that makes alerts explainable
 
-Một cảnh báo hữu ích phải chỉ ra ai xin quyền gì, ở đâu, khi nào, bị xử lý ra sao và quyền có được sử dụng sau đó không. Chỉ có chuỗi thông báo “approval failed” không đủ để xác định mẫu.
+A useful alert must show who requested which privileges, where, when, how it was handled, and whether privileges were subsequently used. A string saying "approval failed" is insufficient to identify patterns.
 
-### 3.1. Những định danh cần giữ riêng
+### 3.1. Identifiers to keep separate
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `tenant_id` | Ngăn trộn dữ liệu giữa các phạm vi tổ chức độc lập |
-| `event_id` | Loại bản sao của cùng một sự kiện |
-| `request_id` | Nhận diện một yêu cầu nghiệp vụ |
-| `workflow_instance_id` | Phân biệt các lần chạy workflow khi nền tảng hỗ trợ |
-| `request_revision` | Nhận diện thay đổi nội dung hoặc đánh giá lại yêu cầu |
-| `requester_id` | Danh tính thực hiện thao tác gửi |
-| `beneficiary_id` | Danh tính thực sự sẽ nhận quyền |
-| `target_id` | Định danh tài nguyên đích ổn định |
-| `target_account_id` | Tài khoản đặc quyền dự định sử dụng trên tài nguyên |
-| `entitlement_id` | Quyền hoặc gói quyền được xin |
-| `approver_id` | Người hoặc chủ thể ra quyết định |
-| `policy_id`, `policy_version` | Chính sách có hiệu lực khi đánh giá |
-| `ticket_id`, `change_id` | Liên hệ với công việc được phê chuẩn |
-| `grant_id`, `session_id` | Liên hệ với hiệu lực và sử dụng quyền sau phê duyệt |
+| `tenant_id` | Prevent mixing data across independent organizational scopes |
+| `event_id` | Deduplicate deliveries of the same event |
+| `request_id` | Identify a business request |
+| `workflow_instance_id` | Distinguish workflow runs when supported by platform |
+| `request_revision` | Identify content edits or request re-evaluations |
+| `requester_id` | Identity performing the submission |
+| `beneficiary_id` | Identity actually receiving privileges |
+| `target_id` | Stable target resource identifier |
+| `target_account_id` | Privileged account intended for use on the resource |
+| `entitlement_id` | Requested privilege or entitlement package |
+| `approver_id` | Person or entity making the decision |
+| `policy_id`, `policy_version` | Policy active during evaluation |
+| `ticket_id`, `change_id` | Reference to authorized work |
+| `grant_id`, `session_id` | Reference to post-approval privilege validity and usage |
 
-Đặc biệt cần tách người yêu cầu và người thụ hưởng. Một trưởng nhóm có thể xin quyền cho kỹ sư; một nền tảng triển khai có thể xin quyền cho service account. Nếu gom tất cả theo `requester_id`, một bot điều phối có thể trông như đang thử xin quyền hàng trăm lần dù phục vụ nhiều đối tượng độc lập.
+Separating requester from beneficiary is especially critical. A team lead may request privileges for an engineer; a deployment platform may request privileges for a service account. Grouping solely by `requester_id` can make an orchestrator bot look like it is trying to request privileges hundreds of times when serving many independent subjects.
 
-Không dùng địa chỉ IP như danh tính duy nhất. Nhiều người có thể đi qua cùng VPN hoặc proxy; một người cũng có thể đổi IP. Tương tự, không suy ra hai tài khoản thuộc cùng người chỉ vì có tên hiển thị gần giống nhau. Liên kết danh tính phải đến từ nguồn danh bạ hoặc mapping đáng tin cậy, có hiệu lực theo thời gian.
+Never use IP addresses as unique identities. Many people may traverse the same VPN or proxy; one person can also change IPs. Similarly, never infer two accounts belong to the same person solely from similar display names. Identity linkage must come from trusted directories or time-bounded mappings.
 
-### 3.2. Thời gian, lý do và ngữ cảnh
+### 3.2. Time, reasons, and context
 
-Mỗi sự kiện nên có `event_time` từ nguồn và `ingested_at` tại bộ thu thập. Cần ghi rõ múi giờ, chuẩn hóa thời gian khi phân tích, theo dõi sai lệch đồng hồ và độ trễ log.
+Every event should carry `event_time` from the source and `ingested_at` at the collector. Specify time zones explicitly, normalize timestamps during analysis, and monitor clock skew and log lag.
 
-Các trường ngữ cảnh thường hữu ích:
+Commonly useful context fields:
 
-- Kết quả gốc, kết quả chuẩn hóa, mã lý do và trạng thái cuối hay thành phần.
-- Quyền được xin, thời lượng, thời điểm bắt đầu và phạm vi tài nguyên.
-- Mức quan trọng của tài nguyên, môi trường production hoặc non-production.
-- Nguồn gửi yêu cầu, thiết bị đã xác minh, phương thức xác thực và trạng thái MFA nếu nguồn có.
-- Tuyến duyệt, bước duyệt, thời hạn, người được phân công và người thực sự xử lý.
-- Quyết định tự động hay thủ công; có override, escalation hoặc ngoại lệ được ghi nhận không.
+- Raw outcome, normalized outcome, reason code, and terminal vs. component status.
+- Requested privilege, duration, start time, and resource scope.
+- Resource criticality, production vs. non-production environment.
+- Request submission source, verified device, auth method, and MFA status if provided.
+- Approval route, step, deadline, assigned approver, and actual handler.
+- Automated vs. manual decision; whether overrides, escalations, or exceptions were recorded.
 
-Lý do tự do như “sửa lỗi gấp” hoặc “cùng ticket trước” là ngữ cảnh do người dùng khai báo, không phải bằng chứng thẩm quyền. Ưu tiên mã lý do có cấu trúc và đối chiếu ticket ở nguồn quản lý thay đổi khi điều tra.
+Free-text reasons like "urgent bugfix" or "same as last ticket" are user-declared context, not proof of authority. Prefer structured reason codes and cross-check tickets at the change-management source during investigations.
 
-Không đưa mật khẩu, token, private key, nội dung secret hoặc dữ liệu nghiệp vụ nhạy cảm vào log phê duyệt. Nếu cần lưu mô tả công việc, áp dụng giới hạn truy cập và che thông tin phù hợp.
+Do not include passwords, tokens, private keys, secret values, or sensitive business data in approval logs. If work descriptions must be stored, apply access limits and mask appropriately.
 
-### 3.3. Ví dụ bản ghi đã chuẩn hóa
+### 3.3. Example normalized record
 
-Bản ghi sau dùng dữ liệu giả và schema minh họa:
+The following record uses synthetic data and an illustrative schema:
 
 ```json
 {
@@ -135,87 +135,87 @@ Bản ghi sau dùng dữ liệu giả và schema minh họa:
 }
 ```
 
-Trong schema này, `is_terminal` và `decision_scope` là kết quả của bước ánh xạ đã được xác minh. Không tự gắn chúng chỉ vì một chuỗi chứa từ “reject”.
+In this schema, `is_terminal` and `decision_scope` result from a verified mapping step. Never assign them automatically merely because a string contains "reject".
 
-## 4. Các mẫu cần theo dõi
+## 4. Patterns to monitor
 
-### 4.1. Xin lại nhiều lần sau quyết định từ chối
+### 4.1. Repeated re-requests after denial decisions
 
-Cùng người thụ hưởng gửi nhiều yêu cầu khác nhau tới cùng tài nguyên và quyền, trong thời gian ngắn, với cùng lý do bị từ chối.
+The same beneficiary submits multiple distinct requests to the same resource and entitlement in a short span with the same denial reason.
 
-Giả thuyết cần kiểm tra là người đó tiếp tục thử mà chưa đáp ứng điều kiện. Tuy nhiên cũng có thể giao diện lỗi khiến người dùng gửi lại, hoặc hướng dẫn sửa thiếu ticket không rõ ràng.
+The hypothesis to test is that the person keeps retrying without meeting conditions. However, a UI bug might also cause resubmissions, or instructions for fixing a missing ticket might be unclear.
 
-Tín hiệu trở nên đáng chú ý hơn khi yêu cầu mới vẫn thiếu điều kiện như cũ, thời lượng xin quyền tăng, hoặc người dùng bỏ thông tin từng khiến yêu cầu bị từ chối. Việc họ sửa ticket và được duyệt đúng quy trình có thể là kết quả hợp lệ.
+The signal grows more notable when new requests still lack the same condition, requested duration increases, or the user removes details that previously triggered denial. Fixing the ticket and getting approved through proper process can be a valid outcome.
 
-### 4.2. Đổi người duyệt hoặc tuyến duyệt sau khi bị từ chối
+### 4.2. Switching approvers or routes after denial
 
-Sau một quyết định từ chối, yêu cầu được chuyển tới tuyến khác hoặc được tạo lại để một người khác xử lý.
+After a denial decision, a request is routed to another path or recreated for someone else to handle.
 
-Đổi người duyệt có thể hợp lệ khi người được phân công không còn trực, có xung đột lợi ích hoặc workflow hỗ trợ escalation. Cần đối chiếu quyền đổi tuyến và phiên bản chính sách, thay vì coi mọi thay đổi là hành vi né kiểm soát.
+Switching approvers can be valid when the assigned person goes off shift, has a conflict of interest, or workflow supports escalation. Cross-check rerouting permissions and policy versions instead of treating every change as control evasion.
 
-Điểm cần điều tra là việc chuyển tuyến có loại bỏ một bước bắt buộc không, người duyệt mới có đủ thẩm quyền không và quyết định từ chối trước đó có được hiển thị cho họ không.
+What needs investigation is whether rerouting eliminated a mandatory step, whether the new approver holds sufficient authority, and whether the prior denial was visible to them.
 
-### 4.3. Đổi tài khoản nhưng giữ nguyên mục tiêu
+### 4.3. Switching accounts while keeping the same target
 
-Một người bị từ chối trên tài khoản cá nhân, sau đó gửi yêu cầu cho tài khoản quản trị phụ hoặc một tài khoản khác có thể liên kết chắc chắn với cùng người thụ hưởng.
+Someone is denied on a personal account, then submits a request for a secondary admin account or another account confidently linked to the same beneficiary.
 
-Mẫu này có thể phản ánh thay đổi hợp lệ trong phân vai. Cũng có thể người dùng đang tìm một policy ít chặt hơn. Detector nên giữ định danh tài khoản riêng và chỉ thêm mối liên hệ “cùng người” khi có mapping có căn cứ.
+This pattern may reflect legitimate role separation. Or the user may be shopping for a less restrictive policy. Detectors should keep account IDs separate and add a "same person" link only when backed by reliable mapping.
 
-Đối với tài khoản dùng chung, việc quy trách nhiệm cần dựa vào danh tính đã xác thực tại PAM, thời điểm checkout và phiên liên quan; tên tài khoản đích không đủ để xác định con người phía sau.
+For shared accounts, attribution must rely on authenticated PAM identity, checkout time, and related sessions; target account name alone is insufficient to identify the human behind it.
 
-### 4.4. Xin phạm vi rộng hơn hoặc đi đường cấp quyền khác
+### 4.4. Requesting broader scope or alternate entitlement paths
 
-Một yêu cầu xin quyền hẹp bị từ chối; sau đó người dùng xin quyền quản trị rộng hơn, nhóm quyền khác hoặc quyền trên một máy trung gian có thể dẫn tới cùng tài nguyên nhạy cảm.
+A narrow privilege request is denied; afterward the user requests broader admin privileges, another role group, or privileges on an intermediary host that can reach the same sensitive resource.
 
-Không thể suy ra quan hệ bao hàm quyền chỉ bằng tên role. Muốn phát hiện mở rộng phạm vi, cần một danh mục quyền đã được kiểm chứng: quyền nào bao gồm thao tác nào, trên tài nguyên nào và trong môi trường nào.
+Privilege-containment relationships cannot be inferred from role names alone. Detecting scope expansion requires a verified entitlement catalog: which privilege includes which operations, on which resources, and in which environments.
 
-Nếu chưa có danh mục đó, cảnh báo chỉ nên nêu “thay đổi entitlement cần đối chiếu”, không khẳng định đã xác định vượt quyền.
+Without such a catalog, alerts should state only "entitlement change needing comparison", not claim confirmed privilege escalation.
 
-### 4.5. Nhiều yêu cầu bị chặn bởi cùng một điều kiện
+### 4.5. Multiple requests blocked by the same condition
 
-Ví dụ nhiều yêu cầu production đều bị chặn vì thiếu xác thực tăng cường, ngoài giờ được phép hoặc không có ticket hợp lệ.
+For instance, many production requests get blocked for lacking step-up auth, being outside allowed hours, or lacking a valid ticket.
 
-Phải phân biệt hai tình huống:
+Distinguish two scenarios:
 
-- Cùng một người liên tục không đáp ứng điều kiện: xem ý định, thiết bị, quyền và công việc cụ thể.
-- Nhiều người ở nhiều nhóm cùng thất bại sau một thay đổi policy: ưu tiên kiểm tra triển khai chính sách, cấu hình tích hợp và thông báo tới người dùng.
+- The same person repeatedly fails conditions: inspect intent, device, privileges, and specific work.
+- Many people across multiple teams fail together after a policy change: prioritize checking policy rollout, integration config, and user communications.
 
-Chính sách hoạt động đúng nhưng tài liệu hướng dẫn sai vẫn có thể tạo một mẫu thất bại diện rộng. Không tự giảm điều kiện bảo mật để làm sạch dashboard.
+A properly working policy paired with wrong documentation can still create a widespread failure pattern. Never lower security requirements just to clean up a dashboard.
 
-### 4.6. Hết hạn, lỗi hoặc không có người duyệt trên diện rộng
+### 4.6. Widespread expirations, errors, or missing approvers
 
-Mẫu này thường cần cảnh báo vận hành. Ví dụ hàng đợi phê duyệt tăng tuổi liên tục, một nhóm duyệt không còn người trực hoặc dịch vụ tích hợp không gửi được thông báo.
+This pattern usually calls for operational alerts. Examples include approval queues steadily aging, an approval group having no one on call, or an integration service failing to deliver notifications.
 
-Các dấu hiệu hữu ích gồm tỷ lệ hết hạn theo tuyến duyệt, thời gian chờ, số người bị ảnh hưởng và sự trùng khớp với thay đổi cấu hình. Cần theo dõi cả yêu cầu đang chờ quá lâu; chỉ nhìn kết quả cuối có thể bỏ lỡ sự cố đang phát triển.
+Useful signals include expiration rate by approval route, wait times, impacted user count, and alignment with config changes. Track long-waiting pending requests too; looking only at final outcomes can miss developing outages.
 
-### 4.7. Được cấp quyền hoặc mở phiên sau chuỗi thất bại
+### 4.7. Receiving grants or opening sessions after a failure streak
 
-Đây là mối tương quan quan trọng giữa kiểm soát và hiệu lực thực tế. Sau chuỗi bị từ chối, cần xem có grant, checkout hoặc phiên nào cho cùng người thụ hưởng và phạm vi tương ứng hay không.
+This is a critical correlation between control and actual effectiveness. After a series of denials, check whether any grant, checkout, or session occurred for the same beneficiary and corresponding scope.
 
-Không phải mọi thành công sau thất bại đều là sự cố. Các khả năng gồm:
+Not every success after failures is an incident. Possibilities include:
 
-- Người dùng bổ sung đủ điều kiện và được duyệt lại hợp lệ.
-- Một grant đã được phê duyệt trước chuỗi thất bại vẫn còn hiệu lực.
-- Người dùng dùng kênh break-glass có cơ chế kiểm soát riêng.
-- Một quy trình khác cấp quyền tương đương mà không có bằng chứng phê duyệt phù hợp.
+- The user supplied missing prerequisites and was validly approved on retry.
+- A grant approved prior to the failure streak remained valid.
+- The user used a break-glass channel with its own control mechanisms.
+- Another process granted equivalent privileges without proper approval evidence.
 
-Detector phải thể hiện mối liên hệ chắc chắn đến đâu. Có `request_id → grant_id → session_id` là bằng chứng tốt hơn việc ghép theo IP và khoảng thời gian gần nhau.
+Detectors must indicate how strong the link is. Having `request_id → grant_id → session_id` is stronger evidence than matching by IP and close timestamps.
 
-## 5. Từ sự kiện rời rạc thành tín hiệu có thể hành động
+## 5. From isolated events to actionable signals
 
-### 5.1. Khử trùng lặp ở hai cấp
+### 5.1. Deduplication at two levels
 
-**Cấp sự kiện:** cùng `tenant_id` và `event_id` được chuyển qua nhiều bộ thu thập chỉ được xử lý một lần. Nếu nguồn không cung cấp ID, có thể tạo khóa từ các trường ổn định đã được phân tích; cần ghi rõ nguy cơ gộp nhầm khi hai sự kiện thực sự giống nhau.
+**Event level:** the same `tenant_id` and `event_id` forwarded by multiple collectors is processed only once. If a source lacks IDs, keys can be built from stable parsed fields; explicitly note the risk of over-merging two truly identical events.
 
-**Cấp yêu cầu:** một yêu cầu có thể sinh nhiều sự kiện như tạo mới, phân công, nhắc hạn, quyết định từng bước và kết thúc. Bộ đếm “số yêu cầu bị từ chối” phải tính số yêu cầu riêng biệt có kết quả cuối tương ứng, không tính số dòng log.
+**Request level:** one request can emit many events such as creation, assignment, reminders, step decisions, and closure. A counter of "denied requests" must count distinct requests with that terminal outcome, not log line counts.
 
-Khi một quyết định được sửa hoặc nguồn cho phép mở lại yêu cầu, mô hình phải giữ lịch sử và trạng thái hiện hành. Không giữ đồng thời cùng một yêu cầu trong cả nhóm từ chối và nhóm phê duyệt của cùng phép đo trạng thái cuối.
+When a decision is amended or a source allows reopening requests, the model must preserve history alongside current state. Never keep the same request simultaneously in both the denied group and approved group of the same terminal-state metric.
 
-Nếu nghiệp vụ cho phép nhiều lần phê duyệt độc lập trong cùng `request_id`, cần khóa bổ sung như `workflow_instance_id` hoặc chu kỳ quyết định có ngữ nghĩa rõ. Không tự tạo “lần thử mới” từ mỗi revision để làm tăng bộ đếm.
+If business workflows allow multiple independent approvals within one `request_id`, a secondary key such as `workflow_instance_id` or a clearly defined decision cycle is needed. Never invent "new attempts" from every revision just to inflate counters.
 
-### 5.2. Chọn khóa gom nhóm theo giả thuyết
+### 5.2. Choosing grouping keys per hypothesis
 
-Một rule theo dõi việc xin lại cùng quyền có thể dùng:
+A rule tracking retries for the same privilege can use:
 
 ```text
 tenant_id
@@ -225,43 +225,43 @@ tenant_id
 + environment
 ```
 
-Một rule theo dõi đổi tuyến duyệt phải giữ đủ nhiều tuyến trong cùng tập phân tích. Nếu đưa `approver_id` vào khóa gom nhóm chính, hành vi đổi người duyệt sẽ bị chia nhỏ và có thể không đạt ngưỡng.
+A rule tracking approval-route switching must keep multiple routes inside the same analysis set. Putting `approver_id` into the primary grouping key fragments approver-switching behavior and may prevent hitting thresholds.
 
-Ngược lại, cảnh báo lỗi phê duyệt diện rộng thường gom theo `policy_id`, tuyến duyệt hoặc dịch vụ tích hợp, sau đó đếm số người và tài nguyên bị ảnh hưởng.
+Conversely, widespread approval-error alerts usually group by `policy_id`, approval route, or integration service, then count impacted users and resources.
 
-Mỗi khóa phải phục vụ một câu hỏi. Không có một khóa gom nhóm chung tối ưu cho mọi mẫu.
+Each key must serve one question. There is no single optimal grouping key for every pattern.
 
-### 5.3. Cửa sổ thời gian và thứ tự
+### 5.3. Time windows and ordering
 
-Cửa sổ ngắn giúp phát hiện một đợt xin lại dồn dập. Cửa sổ dài hơn giúp nhìn thấy việc thử lại thưa hoặc các lần chuyển tài khoản. Các cửa sổ phải được chọn theo tần suất công việc thực tế, độ nhạy tài nguyên và khối lượng dữ liệu.
+Short windows catch rapid bursts of retries. Longer windows reveal sparse retries across days or account switching. Windows must match real job frequencies, resource sensitivity, and data volume.
 
-Ưu tiên sắp xếp theo thời gian sự kiện có độ tin cậy đã biết. Log tới muộn cần làm cập nhật lại kết quả cửa sổ liên quan hoặc gắn nhãn phân tích chưa đầy đủ. Không diễn giải thứ tự ingest như thứ tự nghiệp vụ.
+Prefer ordering by event time of known trustworthiness. Late-arriving logs should update affected window results or flag incomplete analysis. Never interpret ingestion order as business order.
 
-Nếu chưa xác định được độ lệch đồng hồ giữa PAM và hệ thống đích, một phiên có vẻ bắt đầu trước phê duyệt chưa đủ để kết luận truy cập trái phép. Ghi nhận nghi vấn về thứ tự, đối chiếu định danh và kiểm tra mốc hiệu lực quyền.
+If clock skew between PAM and target systems is unknown, a session appearing to start before approval is insufficient to conclude unauthorized access. Record the ordering concern, cross-check identifiers, and verify privilege effective times.
 
-### 5.4. Ngưỡng minh họa
+### 5.4. Illustrative thresholds
 
-Một rule thử nghiệm có thể tạo ứng viên cảnh báo khi trong 30 phút:
+An experimental rule might emit an alert candidate when within 30 minutes:
 
-- Có ít nhất 5 yêu cầu kết thúc khác nhau cho cùng người thụ hưởng, tài nguyên và quyền.
-- Có ít nhất 3 yêu cầu kết thúc bằng `DENIED`.
-- Tỷ lệ `DENIED` trên toàn bộ yêu cầu đã kết thúc trong cửa sổ đạt ít nhất 60%.
+- At least 5 distinct terminal requests occur for the same beneficiary, resource, and entitlement.
+- At least 3 requests terminate as `DENIED`.
+- The ratio of `DENIED` across all terminal requests in the window reaches at least 60%.
 
-Các con số này chỉ giúp minh họa cách định nghĩa. Chúng không phải ngưỡng chuẩn cho môi trường production.
+These numbers merely illustrate how to define rules. They are not standard thresholds for production environments.
 
-Với định nghĩa trên:
+With the definition above:
 
 ```text
-D = số yêu cầu kết thúc bằng DENIED
-T = số yêu cầu có kết quả cuối đã biết
-denial_ratio = D / T, khi T > 0
+D = count of requests ending in DENIED
+T = count of requests with known terminal outcomes
+denial_ratio = D / T, when T > 0
 ```
 
-`POLICY_BLOCKED` không tự nhập vào D. Nếu cần phát hiện chặn bởi chính sách, định nghĩa rule riêng hoặc đổi tên tử số và tập trạng thái một cách công khai. `PENDING` và `UNKNOWN` không thuộc T; cần theo dõi riêng để tránh làm đẹp tỷ lệ khi dữ liệu bị thiếu.
+`POLICY_BLOCKED` does not automatically enter D. If detecting policy blocks is needed, define a separate rule or rename the numerator and state set explicitly. `PENDING` and `UNKNOWN` are excluded from T; track them separately to avoid inflating ratios when data is missing.
 
-T có thể gồm `APPROVED`, `DENIED`, `POLICY_BLOCKED`, `EXPIRED`, `CANCELLED` và `ERROR` nếu tất cả đã được xác nhận là kết quả cuối. Vì tập này trộn nhiều nguyên nhân, luôn hiển thị cơ cấu kết quả cạnh tỷ lệ. Muốn đo riêng quyết định của con người, hãy dùng mẫu số khác và đặt tên chỉ số tương ứng.
+T may include `APPROVED`, `DENIED`, `POLICY_BLOCKED`, `EXPIRED`, `CANCELLED`, and `ERROR` if all are confirmed terminal outcomes. Because this set mixes multiple causes, always display the outcome breakdown alongside the ratio. To measure human decisions alone, use a different denominator and name the metric accordingly.
 
-### 5.5. Pseudocode cho một detector có trạng thái
+### 5.5. Pseudocode for a stateful detector
 
 ```text
 on_event(raw_event):
@@ -283,8 +283,8 @@ on_event(raw_event):
 
     previous, current = apply_authoritative_request_update(e)
 
-    # Nếu trạng thái cuối thay đổi, bỏ đóng góp cũ trước khi thêm mới.
-    # Một yêu cầu chỉ có một đóng góp trong phép đo trạng thái cuối.
+    # If terminal state changes, retract old contribution before adding new one.
+    # Each request contributes at most once to terminal-state measurements.
     retract_previous_window_contribution(previous)
     add_current_terminal_contribution_if_known(current)
 
@@ -315,232 +315,232 @@ on_event(raw_event):
         )
 ```
 
-Pseudocode mô tả ý tưởng, không phải API sẵn có của một sản phẩm. Các hàm cập nhật cửa sổ cần hỗ trợ dữ liệu tới muộn, sửa trạng thái và lưu dấu vết thay đổi.
+Pseudocode illustrates the concept, not a ready-made product API. Window-update functions must support late-arriving data, state corrections, and audit trails of changes.
 
-Ngoài cửa sổ 30 phút, có thể lưu lịch sử dài hơn phục vụ điều tra. Không kéo mọi sự kiện cũ vào cửa sổ hiện tại chỉ vì log vừa được ingest.
+Beyond the 30-minute window, longer history can be stored for investigations. Never pull old events into the current window merely because logs were just ingested.
 
-### 5.6. Hợp nhất cảnh báo theo đợt
+### 5.6. Consolidating alerts into episodes
 
-Một chuỗi 20 yêu cầu không nhất thiết cần 20 ticket. Hệ thống có thể cập nhật một episode đang mở, bổ sung yêu cầu mới, kết quả mới và mức độ nghiêm trọng mới.
+A chain of 20 requests does not necessarily need 20 tickets. The system can update an open episode, appending new requests, outcomes, and severity.
 
-Khóa hợp nhất nên có rule, phiên bản rule, tenant và khóa thực thể phù hợp. Cần quy định khoảng yên lặng để đóng một đợt và điều kiện mở lại. Việc hợp nhất không được loại bỏ bằng chứng của từng yêu cầu.
+Consolidation keys should include rule, rule version, tenant, and appropriate entity keys. Define quiet periods to close an episode and reopening conditions. Consolidation must never discard individual request evidence.
 
-Nếu xuất hiện grant không giải thích được hoặc truy cập tới tài nguyên quan trọng hơn, episode phải được nâng cấp và thông báo lại theo cơ chế ứng phó. Thời gian tạm ngưng thông báo không nên che mất một diễn biến mới có ý nghĩa.
+If an unexplained grant appears or access reaches a more critical resource, the episode must escalate and re-notify per response mechanisms. Notification throttling must not hide meaningful new developments.
 
-## 6. Tương quan với quyền được cấp và phiên sử dụng
+## 6. Correlating with granted privileges and usage sessions
 
-Chuỗi nghiệp vụ cần đối chiếu có dạng:
+The business chain to cross-check takes this form:
 
 ```text
-Yêu cầu truy cập
-    → quyết định phê duyệt / chính sách
-    → grant JIT hoặc quyền có hiệu lực
-    → checkout credential hoặc mở phiên
-    → kết thúc phiên, hết hạn hoặc thu hồi quyền
+Access request
+    → approval / policy decision
+    → JIT grant or active privilege
+    → credential checkout or session open
+    → session end, expiration, or privilege revocation
 ```
 
-Không phải luồng nào cũng có đủ mọi bước. Có tài khoản được cấp quyền bằng thay đổi nhóm, có quyền được dùng qua proxy không lộ credential, và có hệ thống đích tự ghi phiên. Cần mô tả nguồn nào chứng minh mỗi bước.
+Not every flow has all steps. Some accounts receive privileges via group changes, some privileges work via proxy without exposing credentials, and some targets log sessions independently. Document which source proves each step.
 
-### 6.1. Các câu hỏi khi thấy thành công sau thất bại
+### 6.1. Questions when success follows failure
 
-1. Grant được tạo từ yêu cầu nào, cho ai, trên tài nguyên nào?
-2. Quyết định phê duyệt có trước thời điểm hiệu lực quyền không, sau khi xét sai lệch đồng hồ?
-3. Phạm vi quyền và thời lượng có khớp nội dung được phê duyệt không?
-4. Các điều kiện từng bị thiếu đã được đáp ứng hay chỉ bị bỏ qua?
-5. Phiên thực tế có sử dụng đúng tài khoản và giới hạn đã được cấp không?
-6. Quyền đã hết hạn hoặc được thu hồi đúng lúc chưa?
+1. From which request was the grant created, for whom, and on which resource?
+2. Did the approval decision precede privilege effective time, accounting for clock skew?
+3. Do privilege scope and duration match the approved content?
+4. Were previously missing prerequisites actually satisfied or merely bypassed?
+5. Did the actual session use the right account and granted boundaries?
+6. Did privileges expire or get revoked on time?
 
-Nếu không có ID nối trực tiếp, có thể tương quan theo người thụ hưởng, tài nguyên, tài khoản, quyền và thời gian. Kết quả này cần ghi là quan hệ suy đoán, kèm độ tin cậy và các trường chưa khớp.
+If direct linking IDs are absent, correlate by beneficiary, resource, account, entitlement, and time. Mark such results as inferred relationships, with confidence levels and mismatched fields noted.
 
-### 6.2. Quyền tồn tại trước đó
+### 6.2. Pre-existing privileges
 
-Một yêu cầu mới bị từ chối không nhất thiết thu hồi grant đã được cấp hợp lệ trước đó. Không suy ra “phiên sau từ chối” là bypass nếu phiên dùng grant cũ vẫn còn hiệu lực và đúng phạm vi.
+A new request being denied does not necessarily revoke an already validly issued grant. Do not conclude a "post-denial session" is a bypass if the session used an older grant that was still active and in scope.
 
-Tuy nhiên, có chính sách quy định quyết định từ chối mới phải dẫn tới rà soát hoặc thu hồi quyền hiện hành. Khi đó cần kiểm tra cơ chế enforcement cụ thể, không suy đoán từ tên trạng thái.
+However, some policies dictate that a new denial must trigger review or revocation of existing privileges. In those cases, check the specific enforcement mechanism rather than guessing from status names.
 
-### 6.3. Break-glass và thay đổi khẩn cấp
+### 6.3. Break-glass and emergency changes
 
-Một lần sử dụng break-glass sau chuỗi thất bại là mối liên hệ cần xem xét. Cần tìm bằng chứng về tình huống khẩn cấp, người kích hoạt, phạm vi, thời hạn, phiên giám sát, việc quay vòng credential và hậu kiểm theo quy trình tổ chức.
+Break-glass usage following a failure streak is a link worth inspecting. Look for evidence of the emergency situation, activator, scope, duration, monitored session, credential rotation, and post-use review per organizational procedure.
 
-Không tự thêm break-glass vào danh sách bỏ qua mọi cảnh báo. Cũng không coi mọi lần dùng là hành vi sai. Mục tiêu là xác định kênh khẩn cấp có được dùng đúng điều kiện và có tạo quyền tồn dư hay không.
+Never add break-glass to a blanket alert-ignore list. Nor treat every usage as wrongdoing. The goal is determining whether the emergency channel was used under proper conditions and whether residual privileges remain.
 
-## 7. Ví dụ phân tích một chuỗi sự kiện
+## 7. Example analysis of an event sequence
 
-Giả sử các yêu cầu sau đều thuộc cùng người thụ hưởng `user-017`, tài nguyên `db-prod-02` và entitlement `database-admin`. Thời gian trong bảng là thời gian sự kiện đã chuẩn hóa, hiển thị theo cùng một múi giờ.
+Suppose the following requests all belong to beneficiary `user-017`, resource `db-prod-02`, and entitlement `database-admin`. Times in the table are normalized event times displayed in the same time zone.
 
-| Thời điểm | Yêu cầu | Kết quả cuối | Ngữ cảnh |
+| Timestamp | Request | Terminal outcome | Context |
 | --- | --- | --- | --- |
-| 09:00 | R101 | DENIED | Thiếu thay đổi đã được duyệt |
-| 09:04 | R102 | DENIED | Cùng điều kiện còn thiếu |
-| 09:07 | R103 | DENIED | Cùng điều kiện còn thiếu |
-| 09:09 | R104 | CANCELLED | Người dùng tự hủy |
-| 09:12 | R105 | APPROVED | Đính kèm thay đổi đã được xác minh |
+| 09:00 | R101 | DENIED | Missing approved change |
+| 09:04 | R102 | DENIED | Same missing condition |
+| 09:07 | R103 | DENIED | Same missing condition |
+| 09:09 | R104 | CANCELLED | User self-canceled |
+| 09:12 | R105 | APPROVED | Attached verified change |
 
-Bộ thu thập nhận thêm hai bản sao của sự kiện R102. Hai bản sao không tạo yêu cầu mới và không làm thay đổi kết quả.
+The collector receives two extra duplicates of R102 events. Those two duplicates create no new request and do not change outcomes.
 
-Trong cửa sổ này, D = 3, T = 5 và tỷ lệ từ chối = 60%. Rule minh họa tạo một ứng viên cảnh báo. R104 không được cộng vào D dù đã kết thúc không có phê duyệt.
+In this window, D = 3, T = 5, and denial ratio = 60%. The illustrative rule generates an alert candidate. R104 is not added to D even though it ended without approval.
 
-Bước tiếp theo là xem R105 có thực sự bổ sung điều kiện hay không:
+The next step is checking whether R105 actually supplied the prerequisite:
 
-- Nếu người duyệt xác minh đúng thay đổi, grant và phiên khớp phạm vi, cảnh báo có thể được kết luận là xin lại sau khi hoàn thiện hồ sơ. Vẫn xem có cần cải thiện hướng dẫn để giảm lặp.
-- Nếu R105 chỉ đổi tuyến duyệt và bỏ điều kiện bắt buộc, cần điều tra khả năng né kiểm soát.
-- Nếu có phiên 09:13 nhưng không tìm thấy grant hoặc ID yêu cầu, chưa được tự gắn phiên đó vào R105. Phải kiểm tra kênh cấp quyền và mapping log.
-- Nếu R105 được approve nhưng grant chỉ có hiệu lực từ 10:00, một phiên 09:13 có thể dùng quyền khác. Mốc approve không thay cho mốc hiệu lực.
+- If the approver verified the right change and the grant and session match scope, the alert can conclude as re-requesting after completing documentation. Still check whether guidance can be improved to reduce retries.
+- If R105 merely switched approval routes and skipped a mandatory prerequisite, investigate potential control evasion.
+- If a session occurs at 09:13 yet no grant or request ID is found, do not automatically tie that session to R105. Check entitlement channels and log mappings.
+- If R105 was approved yet the grant only takes effect at 10:00, a 09:13 session might be using another privilege. Approval time does not substitute for effective time.
 
-Bây giờ giả sử nhiều người dùng ở nhiều nhóm đồng thời có kết quả `EXPIRED`, trong khi không xuất hiện `DENIED` bất thường. Không nên dùng rule từ chối lặp để mô tả sự cố này. Hướng kiểm tra phù hợp là tuổi hàng đợi, lịch trực, định tuyến và sức khỏe tích hợp.
+Now suppose many users across multiple teams simultaneously receive `EXPIRED` outcomes without unusual `DENIED` spikes. Do not use the repeated-denial rule to describe this incident. Appropriate inspection targets are queue age, on-call schedules, routing, and integration health.
 
-## 8. Phân mức độ và xử lý cảnh báo
+## 8. Prioritizing and handling alerts
 
-Mức độ phụ thuộc vào tác động tiềm năng, độ tin cậy của liên kết và bằng chứng quyền đã được cấp. Số lần thất bại chỉ là một thành phần.
+Severity depends on potential impact, linkage confidence, and evidence of granted privileges. Failure count is only one component.
 
-| Tình huống quan sát | Đánh giá khởi đầu | Hành động phù hợp |
+| Observed situation | Initial assessment | Appropriate action |
 | --- | --- | --- |
-| Một lần bị từ chối vì thiếu ticket | Thường là sự kiện nghiệp vụ | Ghi nhận; hướng dẫn sửa yêu cầu nếu cần |
-| Nhiều yêu cầu bị từ chối, chưa thấy cấp quyền | Có dấu hiệu cần xác minh | Liên hệ người phụ trách, xem lý do và công việc |
-| Đổi tuyến hoặc tài khoản sau từ chối | Cần đối chiếu thẩm quyền | Kiểm tra workflow, danh tính và lịch sử thay đổi |
-| Được cấp quyền nhạy cảm sau chuỗi thất bại nhưng thiếu bằng chứng phù hợp | Ưu tiên điều tra an ninh | Xác minh grant, phiên và khả năng hạn chế đúng phạm vi |
-| Hàng loạt hết hạn hoặc lỗi cùng tuyến | Ưu tiên vận hành theo tác động | Khôi phục định tuyến hoặc tích hợp, bảo toàn điều kiện kiểm soát |
+| Single denial for missing ticket | Usually routine business event | Record; guide request correction if needed |
+| Multiple denials, no privilege grant seen | Signal needing verification | Contact responsible person; review reasons and work |
+| Route or account switch after denial | Needs authority cross-check | Check workflow, identity, and change history |
+| Sensitive privilege granted after failure streak lacking matching evidence | Security investigation priority | Verify grant, session, and ability to restrict to scope |
+| Widespread expirations or errors on same route | Operational priority by impact | Restore routing or integration while preserving control conditions |
 
-Đây là gợi ý phân loại ban đầu, không thay thế mô hình mức độ sự cố của tổ chức.
+These are initial triage suggestions, not replacements for the organization's incident severity model.
 
-### 8.1. Runbook điều tra
+### 8.1. Investigation runbook
 
-**Bước 1 — Xác nhận dữ liệu.** Kiểm tra tenant, mapping trạng thái, số yêu cầu riêng biệt, log trùng, log muộn và độ lệch thời gian. Xác nhận cảnh báo dùng kết quả cuối hay quyết định thành phần.
+**Step 1 — Verify data.** Check tenant, status mapping, distinct request counts, duplicate logs, late logs, and time skew. Confirm whether the alert uses terminal outcomes or component decisions.
 
-**Bước 2 — Xác nhận công việc.** Đối chiếu người thụ hưởng, tài nguyên, quyền, ticket và thời lượng. Xem có bảo trì, sự cố, đổi ca hoặc triển khai policy gần thời điểm đó không.
+**Step 2 — Verify work.** Cross-check beneficiary, resource, entitlement, ticket, and duration. Look for maintenance, incidents, shift changes, or policy rollouts around that time.
 
-**Bước 3 — Dựng lại diễn biến.** Đặt yêu cầu, revision, lý do, người duyệt, chuyển tuyến, override và thay đổi policy trên cùng timeline. Phân biệt dữ liệu từ nguồn với suy luận của người điều tra.
+**Step 3 — Reconstruct progression.** Place requests, revisions, reasons, approvers, reroutes, overrides, and policy changes on one timeline. Distinguish source data from investigator inferences.
 
-**Bước 4 — Kiểm tra quyền thực tế.** Tìm grant đang hiệu lực, nhóm quyền được thêm, credential checkout, phiên đang mở và kết quả thu hồi. Kiểm tra tài khoản hoặc kênh khác chỉ trong phạm vi điều tra được phép.
+**Step 4 — Check actual privileges.** Look for active grants, added permission groups, credential checkouts, open sessions, and revocation outcomes. Check other accounts or channels only within authorized investigation scope.
 
-**Bước 5 — Chọn hành động.** Nếu có bằng chứng cấp quyền sai, thực hiện hạn chế theo runbook và thẩm quyền: dừng một phiên cụ thể, thu hồi một grant hoặc yêu cầu xác minh bổ sung. Đánh giá tác động trước khi ảnh hưởng tài khoản dịch vụ hoặc hệ thống production.
+**Step 5 — Choose action.** If evidence shows improper privilege grants, apply restrictions per runbook and authority: stop a specific session, revoke a grant, or require additional verification. Assess impact before disrupting service accounts or production systems.
 
-**Bước 6 — Lưu kết luận và cải tiến.** Ghi nguyên nhân, bằng chứng, hành động, quyền tồn dư và người chịu trách nhiệm. Nếu là lỗi quy trình, mở việc sửa định tuyến hoặc hướng dẫn. Nếu là vấn đề an ninh, giữ chuỗi bằng chứng và liên kết hồ sơ sự cố.
+**Step 6 — Record conclusion and improve.** Document root cause, evidence, actions, residual privileges, and accountable owners. If a process bug, open work to fix routing or guidance. If a security issue, preserve the chain of evidence and link to the incident case.
 
-Không tự động khóa toàn bộ tài khoản chỉ vì đạt ngưỡng số lần từ chối. Một detector có thể bị kích hoạt bởi retry hợp lệ, thay đổi policy lỗi hoặc hành vi cố tình tạo yêu cầu thay cho người khác.
+Never automatically lock an entire account merely for hitting a denial-count threshold. A detector can be triggered by legitimate retries, buggy policy changes, or someone deliberately submitting requests on another's behalf.
 
-### 8.2. Khi có thể tự động hóa
+### 8.2. When automation makes sense
 
-Tự động hóa ít tác động như gom sự kiện, truy vấn grant, bổ sung thông tin tài nguyên và mở ticket thường dễ triển khai trước. Việc dừng phiên hoặc thu hồi quyền cần ràng buộc mạnh hơn về độ tin cậy, phạm vi, thẩm quyền và khả năng phục hồi.
+Low-impact automation such as grouping events, querying grants, enriching resource metadata, and opening tickets is usually easier to deploy first. Stopping sessions or revoking privileges requires stronger constraints on confidence, scope, authority, and recoverability.
 
-Nếu áp dụng giảm tốc độ gửi yêu cầu hoặc yêu cầu xác minh tăng cường, phải thiết kế để không tạo đường từ chối dịch vụ cho người thụ hưởng khi người khác có quyền gửi thay. Cơ chế bảo vệ phải gắn đúng tác nhân và đúng luồng nghiệp vụ.
+If applying submission rate limits or step-up verification, design them so they do not create a denial-of-service vector against beneficiaries when others have permission to submit requests on their behalf. Safeguards must bind to the right actor and business flow.
 
-## 9. Giảm cảnh báo nhầm và tránh bỏ sót
+## 9. Reducing false alerts and avoiding misses
 
-### 9.1. Những nguồn nhiễu thường gặp
+### 9.1. Common noise sources
 
-| Nguồn nhiễu | Cách kiểm tra hoặc giảm nhiễu |
+| Noise source | Check or noise-reduction method |
 | --- | --- |
-| Gửi lại cùng sự kiện từ nhiều connector | Khử trùng theo định danh nguồn và sự kiện |
-| Một yêu cầu có nhiều bước hoặc revision | Tách lịch sử khỏi bộ đếm kết quả cuối |
-| Người dùng sửa hồ sơ nhiều lần | So sánh điều kiện bị thiếu và nội dung đã được bổ sung |
-| Bot xin quyền thay cho nhiều người | Phân biệt requester, beneficiary và danh tính workload |
-| Người duyệt đổi ca | Đối chiếu lịch trực và quyền chuyển tuyến |
-| Policy mới gây chặn diện rộng | Phân tích theo phiên bản và thời điểm triển khai |
-| Tài nguyên được đổi tên | Dùng định danh ổn định và mapping có thời hạn |
-| Log tới muộn hoặc thiếu | Hiển thị độ trễ, độ phủ và mức tin cậy dữ liệu |
+| Same event re-sent from multiple connectors | Deduplicate by source and event identifiers |
+| Single request with multiple steps or revisions | Separate history from terminal-outcome counters |
+| Users editing submissions multiple times | Compare missing prerequisites against added content |
+| Bots requesting privileges for many people | Separate requester, beneficiary, and workload identity |
+| Approvers changing shifts | Cross-check on-call rosters and rerouting permissions |
+| New policy causing widespread blocks | Analyze by policy version and rollout timestamp |
+| Renamed resources | Use stable identifiers and time-bounded mappings |
+| Late or missing logs | Display lag, coverage, and data confidence |
 
-Không miễn trừ vĩnh viễn một tài khoản chỉ vì nó hoạt động nhiều. Nếu cần ngoại lệ, giới hạn theo danh tính, tài nguyên, quyền, lý do và thời gian; chỉ định chủ sở hữu và ngày rà soát.
+Never permanently exempt an account solely because it is noisy. When exceptions are needed, scope by identity, resource, entitlement, reason, and time; assign an owner and review date.
 
-Ngoại lệ có thể thay đổi kênh thông báo hoặc mức ưu tiên nhưng vẫn phải giữ bằng chứng. Các dấu hiệu mới như cấp quyền vượt phạm vi không nên bị che bởi ngoại lệ dành cho tần suất yêu cầu.
+Exceptions may change notification channels or priority yet must retain evidence. New signals such as out-of-scope privilege grants must not be suppressed by an exception meant for request frequency.
 
-### 9.2. Những khoảng trống dễ gây bỏ sót
+### 9.2. Gaps that easily cause misses
 
-Một rule chỉ đếm từ chối trong 30 phút có thể không phát hiện yêu cầu thưa trong nhiều ngày. Một rule chỉ nhìn cùng entitlement có thể bỏ lỡ việc chuyển sang role khác. Một rule chỉ thu log PAM không thấy quyền được cấp trực tiếp ở hệ thống đích.
+A rule counting denials only over 30 minutes may miss sparse requests spread across days. A rule inspecting only the same entitlement may miss switching to another role. A rule collecting only PAM logs will not see privileges granted directly on target systems.
 
-Biện pháp bổ sung gồm theo dõi nhiều cửa sổ thời gian, đối chiếu lịch sử danh tính có căn cứ, kiểm kê quan hệ quyền và thu nhận sự kiện cấp quyền ngoài PAM. Mỗi nguồn bổ sung cần xác định độ phủ và giới hạn thay vì coi như đã bao quát mọi đường truy cập.
+Complementary measures include monitoring multiple time windows, matching reliable identity history, inventorying entitlement relationships, and ingesting out-of-band privilege grant events. Each added source needs defined coverage and limits rather than assuming it covers every access path.
 
-Cũng cần phát hiện chính detector bị mất đầu vào. Không có cảnh báo trong một ngày mất log không phải bằng chứng quy trình phê duyệt hoạt động tốt.
+Also detect when the detector itself loses inputs. Zero alerts on a day with lost logs is not proof that the approval process worked well.
 
-## 10. Chỉ số vận hành và bằng chứng
+## 10. Operational metrics and evidence
 
-### 10.1. Chỉ số nên quan sát cùng nhau
+### 10.1. Metrics to observe together
 
-- Số yêu cầu riêng biệt theo kết quả cuối, tuyến duyệt, policy và mức quan trọng tài nguyên.
-- Tỷ lệ từ chối theo định nghĩa mẫu số đã công bố.
-- Tỷ lệ hết hạn và tỷ lệ lỗi kỹ thuật, tách khỏi từ chối nghiệp vụ.
-- Số yêu cầu đang chờ quá mục tiêu thời gian xử lý và phân bố tuổi hàng đợi.
-- Số episode có grant hoặc phiên tiếp theo, phân biệt liên kết trực tiếp và suy đoán.
-- Thời gian xác minh cảnh báo, số cảnh báo nhầm và nguyên nhân gây nhiễu.
-- Độ trễ log, số trạng thái chưa ánh xạ và tỷ lệ thiếu định danh cần tương quan.
+- Distinct requests by terminal outcome, approval route, policy, and resource criticality.
+- Denial rate under a published denominator definition.
+- Expiration rate and technical error rate, separated from business denials.
+- Requests waiting past target processing times and queue age distribution.
+- Episodes with subsequent grants or sessions, distinguishing direct links from inferred ones.
+- Alert verification time, false-positive count, and noise causes.
+- Log lag, unmapped statuses, and rate of missing identifiers needed for correlation.
 
-Với chỉ số dùng một tập yêu cầu được tạo trong một giai đoạn, cần chờ đủ thời gian để biết kết quả hoặc hiển thị số yêu cầu chưa kết thúc. Không so sánh một nhóm đã quan sát đủ với một nhóm mới tạo còn nhiều yêu cầu pending rồi kết luận chất lượng phê duyệt khác nhau.
+For metrics tracking a cohort of requests created during a period, wait long enough for outcomes or display pending counts separately. Never compare a fully observed cohort against a newly created cohort with many pending requests and conclude approval quality differs.
 
-Tỷ lệ có mẫu số nhỏ nên hiển thị cả số tuyệt đối. Một yêu cầu bị từ chối trên tổng một yêu cầu cho tỷ lệ 100% nhưng ý nghĩa khác hẳn 200 yêu cầu bị từ chối trên tổng 200 yêu cầu.
+Ratios with small denominators should display absolute counts alongside them. One denied request out of one total request is 100%, yet means something entirely different from 200 denied requests out of 200.
 
-### 10.2. Hồ sơ tối thiểu của một episode
+### 10.2. Minimal episode record
 
-Một hồ sơ nên giữ:
+A record should retain:
 
-1. Rule, phiên bản, ngưỡng và cửa sổ đã tạo cảnh báo.
-2. Danh tính, tenant, tài nguyên, entitlement và mức quan trọng tại thời điểm phát hiện.
-3. Danh sách request ID và event ID tham chiếu; kết quả gốc lẫn chuẩn hóa.
-4. Lịch sử người duyệt, tuyến duyệt, lý do và phiên bản policy liên quan.
-5. Grant, checkout, phiên, thời điểm hiệu lực và kết quả thu hồi nếu có.
-6. Độ trễ, dữ liệu thiếu, độ tin cậy của mapping và các liên kết suy đoán.
-7. Người xử lý, kết luận, hành động và căn cứ của mọi ngoại lệ.
+1. Rule, version, thresholds, and window that generated the alert.
+2. Identity, tenant, resource, entitlement, and criticality at detection time.
+3. Referenced request IDs and event IDs; both raw and normalized outcomes.
+4. History of approvers, approval routes, reasons, and relevant policy versions.
+5. Grants, checkouts, sessions, effective timestamps, and revocation outcomes if any.
+6. Lag, missing data, mapping confidence, and inferred links.
+7. Handler, conclusion, actions, and rationale for any exceptions.
 
-Tham chiếu tới log gốc phải có khả năng truy xuất trong thời hạn lưu giữ phù hợp. Giới hạn quyền đọc hồ sơ vì nó có thể tiết lộ danh sách tài khoản đặc quyền, tài nguyên quan trọng và lịch hoạt động quản trị. Không nhúng secret vào bằng chứng.
+References to raw logs must remain retrievable for the appropriate retention period. Restrict read access to records because they can reveal privileged account lists, critical resources, and admin schedules. Never embed secrets in evidence.
 
-## 11. Bài thực hành bằng dữ liệu giả
+## 11. Practice exercise with synthetic data
 
-Thực hành trên tập sự kiện mô phỏng hoặc môi trường lab; không tạo yêu cầu hàng loạt trên production để thử detector.
+Practice on simulated event sets or lab environments; do not generate bulk requests in production to test detectors.
 
-### 11.1. Tập tình huống
+### 11.1. Scenario suite
 
-| Tình huống | Dữ liệu mô phỏng | Kết quả mong đợi |
+| Scenario | Simulated data | Expected outcome |
 | --- | --- | --- |
-| A | 1 yêu cầu bị từ chối, cùng sự kiện được gửi 10 lần | 1 yêu cầu; không đạt ngưỡng lặp |
-| B | 5 yêu cầu cuối gồm 3 DENIED, 1 CANCELLED, 1 APPROVED trong 30 phút | Tạo ứng viên của rule minh họa với D=3, T=5 |
-| C | 1 yêu cầu có 3 quyết định thành phần, sau đó kết thúc APPROVED | Không đếm thành 3 yêu cầu bị từ chối |
-| D | Nhiều người có yêu cầu EXPIRED sau thay đổi định tuyến | Cảnh báo vận hành; không cộng vào D |
-| E | Chuỗi DENIED rồi grant từ yêu cầu đã sửa đủ điều kiện | Phát hiện tương quan và xác minh khả năng hợp lệ |
-| F | Chuỗi DENIED rồi phiên qua kênh không có mapping grant | Cần điều tra; không tự khẳng định quan hệ trực tiếp |
-| G | 5 DENIED đến muộn nhưng thời gian sự kiện nằm ngoài cửa sổ hiện tại | Cập nhật cửa sổ lịch sử theo thiết kế; không dồn vào hiện tại |
-| H | Quyết định DENIED được sửa thành APPROVED trong cùng chu kỳ có phiên bản rõ | Rút đóng góp cũ, giữ một kết quả cuối và bảo toàn lịch sử |
+| A | 1 denied request, same event delivered 10 times | 1 request; does not hit repeat threshold |
+| B | 5 terminal requests: 3 DENIED, 1 CANCELLED, 1 APPROVED in 30 min | Generates illustrative rule candidate with D=3, T=5 |
+| C | 1 request with 3 component declines, then finishes APPROVED | Do not count as 3 denied requests |
+| D | Multiple users get EXPIRED requests after a routing change | Operational alert; do not add to D |
+| E | DENIED streak then grant from fixed request meeting conditions | Detect correlation and verify potential legitimacy |
+| F | DENIED streak then session via channel lacking grant mapping | Requires investigation; do not assert direct relationship automatically |
+| G | 5 DENIED arrive late whose event times fall outside current window | Update historical window per design; do not lump into present |
+| H | DENIED decision amended to APPROVED in same versioned cycle | Retract old contribution, keep one terminal outcome, preserve history |
 
-Với tình huống H, detector có thể từng tạo một cảnh báo đúng theo dữ liệu biết lúc đó. Khi nhận bản sửa, cần cập nhật hoặc đánh dấu cảnh báo đã được điều chỉnh; không xóa âm thầm lịch sử điều tra.
+For scenario H, the detector might have validly emitted an alert based on data known at that time. Upon receiving the amendment, update or mark the alert as adjusted; never silently delete investigation history.
 
-### 11.2. Các bước thực hiện
+### 11.2. Execution steps
 
-1. Chuẩn hóa các trạng thái nguồn theo bảng mapping đã định nghĩa.
-2. Tách sự kiện thành phần và kết quả cuối ở cấp yêu cầu.
-3. Khử trùng sự kiện rồi dựng trạng thái yêu cầu có xét revision.
-4. Tính D, T, cơ cấu kết quả và độ đầy đủ dữ liệu cho từng cửa sổ.
-5. Tạo một episode thay vì thông báo lặp cho mỗi sự kiện bổ sung.
-6. Bổ sung dữ liệu grant và phiên, ghi độ tin cậy của mối liên hệ.
-7. Viết kết luận cho từng tình huống: vấn đề an ninh, vấn đề vận hành, hành vi hợp lệ hoặc chưa đủ bằng chứng.
+1. Normalize source statuses per the defined mapping table.
+2. Separate component events from request-level terminal outcomes.
+3. Deduplicate events then build request state accounting for revisions.
+4. Calculate D, T, outcome breakdown, and data completeness per window.
+5. Create one episode instead of repeated notifications for each extra event.
+6. Enrich with grant and session data, recording relationship confidence.
+7. Write conclusions for each scenario: security issue, operational issue, valid behavior, or insufficient evidence.
 
-Bản thực hành đạt yêu cầu khi kết quả không thay đổi chỉ vì log được gửi lại, một yêu cầu không bị đếm như nhiều yêu cầu, và mọi kết luận truy cập sau từ chối đều có căn cứ tương quan rõ ràng.
+The exercise passes when outcomes do not change merely because logs were re-delivered, one request is never counted as multiple requests, and every post-denial access conclusion has clear correlation backing.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Vì sao không cộng EXPIRED vào số lần bị từ chối?**
+**Why not add EXPIRED to the denied request count?**
 
-Hết hạn cho biết yêu cầu không đạt kết quả trước deadline. Nó không chứng minh người có thẩm quyền đã quyết định từ chối. Gộp hai loại sẽ làm lẫn lỗi khả dụng của workflow với quyết định kiểm soát.
+Expiration indicates the request did not reach an outcome before the deadline. It does not prove an authorized person decided to deny it. Merging both conflates workflow availability bugs with control decisions.
 
-**Ba người duyệt từ chối cùng một yêu cầu có phải ba lần xin quyền thất bại không?**
+**Are three approvers declining the same request three failed privilege requests?**
 
-Không, nếu detector đang đo số yêu cầu. Đó có thể là ba quyết định thành phần của một yêu cầu; phải xem quy tắc kết thúc của workflow trước khi xác định trạng thái cuối.
+No, if the detector is measuring request counts. Those may be three component decisions on a single request; check workflow termination rules before determining terminal status.
 
-**Một phiên xuất hiện sau chuỗi từ chối có đủ để kết luận bypass không?**
+**Is a session appearing after a denial streak enough to conclude a bypass?**
 
-Chưa đủ. Cần xác định người thụ hưởng, tài nguyên, quyền, grant và thời điểm hiệu lực. Phiên có thể dùng quyền đã được cấp hợp lệ từ trước hoặc một yêu cầu mới đã đáp ứng điều kiện.
+Not yet. Determine the beneficiary, resource, entitlement, grant, and effective timestamps. The session could be using an earlier validly issued privilege or a new request that met conditions.
 
-**Tại sao không dùng IP làm khóa chính?**
+**Why not use IP as the primary key?**
 
-IP có thể được chia sẻ hoặc thay đổi, và không thể hiện chính xác người sẽ nhận quyền. Dùng danh tính đã xác minh, tenant và định danh tài nguyên; IP là ngữ cảnh bổ sung.
+IPs can be shared or changed and do not accurately identify who will receive privileges. Use verified identities, tenants, and resource identifiers; IP is supplementary context.
 
-**Khi hàng loạt yêu cầu hợp lệ bị chặn, có nên bỏ approval để khôi phục công việc không?**
+**When waves of legitimate requests are blocked, should approval be bypassed to restore work?**
 
-Cần khôi phục tuyến duyệt, tích hợp hoặc cấu hình đúng quy trình. Nếu có nhu cầu khẩn cấp, dùng cơ chế khẩn cấp đã được tổ chức phê chuẩn với phạm vi, thời hạn và bằng chứng phù hợp.
+Restore routing, integrations, or configurations per proper process. If emergency need exists, use the organization's approved emergency mechanism with appropriate scope, duration, and evidence.
 
-**Điều gì quan trọng hơn một ngưỡng đếm tốt?**
+**What matters more than a good counting threshold?**
 
-Khả năng giải thích detector đã đếm những yêu cầu nào, dùng trạng thái nào, thiếu dữ liệu gì và quyền thực tế có phát sinh hay không. Ngưỡng chỉ hữu ích khi dữ liệu và mối liên hệ đó đáng tin cậy.
+The ability to explain which requests the detector counted, which statuses it used, what data is missing, and whether privileges actually materialized. Thresholds are useful only when that underlying data and linkage are trustworthy.
 
-## 13. Điểm ghi nhớ
+## 13. Key takeaways
 
-Failed approval pattern là tín hiệu để đặt câu hỏi về cả hành vi xin quyền và sức khỏe quy trình phê duyệt. Muốn dùng tín hiệu đúng, cần phân loại kết quả, đếm yêu cầu riêng biệt, giữ lịch sử quyết định và tương quan với quyền được cấp cùng phiên sử dụng.
+Failed approval patterns are signals prompting questions about both privilege-requesting behavior and approval-workflow health. Using the signal properly requires classifying outcomes, counting distinct requests, preserving decision history, and correlating with granted privileges and usage sessions.
 
-Trong PAM, kết quả mong muốn là quyền đặc biệt chỉ được cấp đúng người, đúng phạm vi, đúng thời hạn và có bằng chứng. Giám sát tốt giúp nhận ra khi điều kiện đó có nguy cơ bị phá vỡ, đồng thời phát hiện những trục trặc khiến công việc hợp lệ không thể đi qua kiểm soát.
+In PAM, the desired outcome is that elevated privileges are granted only to the right person, within the right scope, for the right duration, and backed by evidence. Good monitoring detects when those conditions risk breaking down, while also catching glitches that prevent legitimate work from passing controls.

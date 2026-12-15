@@ -1,56 +1,56 @@
-# Dùng anonymization giả: anti-pattern biến dữ liệu còn nhận dạng được thành “ẩn danh” trên giấy
+# Using False Anonymization: An Anti-Pattern That Turns Identifiable Data Into “Anonymous” on Paper
 
-## 1. Bối cảnh và định nghĩa
+## 1. Context and Definition
 
-**Dùng anonymization giả** là anti-pattern trong đó hệ thống tuyên bố dữ liệu đã **ẩn danh (anonymous/anonymized)** nhưng thực chất vẫn có thể **phân biệt, liên kết, suy luận hoặc tái nhận dạng** một cá nhân/chủ thể nhờ giá trị còn lại, thông tin phụ trợ, khóa ánh xạ, metadata hoặc bản sao. Hệ quả là đội ngũ có thể **hạ nhãn nhạy cảm, mở quyền chia sẻ, giữ quá lâu, đưa vào môi trường thử nghiệm/AI hoặc bỏ qua yêu cầu xóa** trên một giả định không có bằng chứng.
+**Using false anonymization** is an anti-pattern in which a system declares data **anonymous/anonymized** when in reality an individual/subject can still be **singled out, linked, inferred, or re-identified** through remaining values, auxiliary information, mapping keys, metadata, or copies. As a result, teams may **downgrade sensitivity labels, broaden sharing permissions, retain data too long, push it into test/AI environments, or skip deletion requests** on an unproven assumption.
 
-Ví dụ rất phổ biến: loại họ tên khỏi bảng khách hàng, nhưng giữ nguyên **mã định danh nhất quán, ngày sinh, mã bưu chính, lịch sử đặt lịch và dấu thời gian chính xác**; hoặc thay email bằng SHA-256 không khóa rồi gọi là “anonymous”. Trường hợp khác là chèn dấu *** vào giao diện nhưng API, logs và export vẫn chứa dữ liệu thật. Các phương pháp đó có thể **giảm độ hiển lộ**, nhưng **không tự chứng minh dữ liệu không còn liên quan đến một người**.
+A very common example is stripping full names from a customer table while keeping a **consistent identifier, date of birth, postal code, booking history, and precise timestamps**; or replacing emails with an unkeyed SHA-256 hash and calling it “anonymous”. Another case is inserting `***` masks in the UI while APIs, logs, and exports still carry real values. These measures may **reduce visibility**, yet **do not by themselves prove data is no longer linked to a person**.
 
-Trong chương **Anti-pattern** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chủ đề liên hệ trực tiếp việc **kiểm kê, phân loại dữ liệu, nhãn nhạy cảm, hạn chế thu thập, ràng buộc mục đích và phạm vi chia sẻ, masking/redaction, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử** trong suốt vòng đời. Biện pháp ẩn danh không đúng có thể phá vỡ nhiều chính sách cùng lúc, không chỉ một thuật toán làm sạch.
+Within the **Anti-pattern** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, this topic directly ties together **data inventory, classification, sensitivity labels, collection limitation, purpose and sharing scope binding, masking/redaction, retention, data deletion, and protecting logs, copies, and test data** throughout the lifecycle. Flawed anonymization can undermine multiple policies simultaneously, not merely a single sanitization function.
 
-> **Luận điểm trung tâm:** “Không còn nhìn thấy tên” không có nghĩa “không thể xác định người”. Một kỹ thuật như masking, tokenization, encryption, hashing hoặc tổng hợp có thể hữu ích, nhưng kết luận **anonymous** phải được đánh giá theo **dữ liệu, bối cảnh, kẻ có khả năng truy cập, nguồn thông tin phụ trợ, khả năng liên kết, độ bền của bảo vệ và mục đích sử dụng**; ghi rõ rủi ro còn lại và giới hạn của kết luận.
+> **Core Thesis:** “No longer seeing a name” does not mean “no one can be identified.” A technique like masking, tokenization, encryption, hashing, or aggregation can be useful, yet an **anonymous** determination must be evaluated against the **data, context, actors with access, auxiliary information sources, linkability, durability of protection, and intended purpose**; explicitly document residual risk and conclusion boundaries.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **anonymization, pseudonymization, de-identification, masking, redaction, tokenization, hashing, encryption, synthetic data và aggregation**.
-2. Phát hiện các anti-pattern **hash không khóa, ID ổn định liên nguồn, che giao diện nhưng lộ API, quasi-identifiers, nhóm nhỏ, metadata/log/AI leakage**.
-3. Giải thích **singling out, linkability, inference và re-identification** mà không đồng nhất chúng.
-4. Xác định **threat model, recipient, auxiliary data, release channel, thời gian và cập nhật liên tục** cho việc đánh giá rủi ro.
-5. Áp dụng **data minimization và purpose/field-level sharing** trước khi nghĩ đến việc biến bản sao thô thành “anonymous”.
-6. Hiểu giá trị và giới hạn của **k-anonymity, l-diversity, t-closeness, differential privacy và synthetic data**.
-7. Thiết kế **assessment workflow, evidence register, release gates, no-silent-declassification, retention/deletion/copy management**.
-8. Sử dụng các mẫu **YAML, JSON, PostgreSQL, Java/Spring Boot, Mermaid, Gherkin** để kiểm thử/giám sát; không coi ví dụ là chứng nhận ẩn danh.
-9. Xử lý tình huống vendor, analytics, AI, search index và staging mà không làm lộ dữ liệu để kiểm tra.
+1. Distinguish **anonymization, pseudonymization, de-identification, masking, redaction, tokenization, hashing, encryption, synthetic data, and aggregation**.
+2. Detect anti-patterns including **unkeyed hashes, persistent cross-source IDs, UI masking with exposed APIs, quasi-identifiers, small groups, and metadata/log/AI leakage**.
+3. Explain **singling out, linkability, inference, and re-identification** without conflating them.
+4. Define the **threat model, recipient, auxiliary data, release channel, time horizon, and ongoing updates** for risk evaluation.
+5. Apply **data minimization and purpose/field-level sharing** before attempting to turn raw copies into “anonymous” outputs.
+6. Understand the value and limitations of **k-anonymity, l-diversity, t-closeness, differential privacy, and synthetic data**.
+7. Design an **assessment workflow, evidence register, release gates, no-silent-declassification rules, and retention/deletion/copy management**.
+8. Use **YAML, JSON, PostgreSQL, Java/Spring Boot, Mermaid, and Gherkin** patterns for testing/monitoring without mistaking examples for anonymization certification.
+9. Handle vendor, analytics, AI, search index, and staging scenarios without exposing real data to run tests.
 
-## 2. Phân biệt các thuật ngữ: cùng che dữ liệu nhưng không cùng kết luận
+## 2. Distinguishing Terms: All Hide Data, None Share the Same Conclusion
 
-| Thuật ngữ | Chức năng | Còn khả năng nhận dạng/liên kết? | Không được tự kết luận |
+| Term | Function | Can it still identify/link? | Must not automatically conclude |
 | --- | --- | --- | --- |
-| **Anonymization** | Xử lý nhằm đưa nguy cơ xác định cá nhân xuống mức được chấp nhận theo phương pháp, bối cảnh và chuẩn áp dụng. | Phải đánh giá cả thông tin phụ trợ và diễn biến thực tế. | Không tồn tại rủi ro tái nhận dạng trong mọi tương lai. |
-| **Pseudonymization** | Thay identifier trực tiếp bằng mã/alias, giữ cơ chế liên kết khi cần. | Thường có, đặc biệt khi còn lookup table/key hoặc token ổn định. | “Mã giả” = dữ liệu vô danh. |
-| **De-identification** | Khái niệm rộng cho việc giảm/loại yếu tố định danh. | Tùy kỹ thuật, recipient và threat model. | Mọi de-identified dataset đều anonymous. |
-| **Masking** | Che hoặc thay một phần dữ liệu khi hiển thị/sử dụng. | Backend, token hoặc dữ liệu còn lại có thể nhận dạng. | Che UI đồng nghĩa source đã được bảo vệ. |
-| **Redaction** | Loại bỏ thông tin khỏi tài liệu/output được chia sẻ. | Cần kiểm residual text, metadata, OCR, layers. | Vẽ hình chữ nhật đen lên PDF là redaction thật. |
-| **Tokenization** | Thay giá trị bằng token theo vault hoặc biến đổi xác định. | Token có thể tra ngược/liên kết; format/structure có thể rò. | Token = anonymous. |
-| **Hashing** | Tạo digest từ input. | Với miền giá trị nhỏ, đoán/dictionary; stable digest cho phép join. | Không đảo trực tiếp được hàm hash = không tái nhận dạng được. |
-| **Encryption** | Bảo mật nội dung cho người không có khóa. | Người giữ key có thể giải mã; metadata vẫn hiện. | Ciphertext luôn vô danh. |
-| **Aggregation** | Tổng hợp nhiều records thành thống kê. | Small groups, differencing hoặc rare events có thể tiết lộ. | Không có row-level data = không thể suy cá nhân. |
-| **Synthetic data** | Sinh records giả nhằm thay thế dữ liệu thật. | Có thể memorize/duplicate rare training records hoặc giữ quan hệ linkable. | Được sinh bằng model = không chứa dữ liệu thật. |
-| **Differential privacy (DP)** | Bảo đảm toán học cho một cơ chế phân phối kết quả dưới giả định và tham số rõ ràng. | Giảm ảnh hưởng của từng cá nhân; bảo đảm phụ thuộc cơ chế, ngân sách và triển khai. | Có thêm noise tùy ý là DP hoặc bảo đảm tuyệt đối không có inference. |
+| **Anonymization** | Processing intended to reduce individual identification risk to an acceptable level per method, context, and applicable standard. | Must evaluate auxiliary info and real-world changes. | Zero re-identification risk across all futures. |
+| **Pseudonymization** | Replaces direct identifiers with codes/aliases while retaining linkage mechanisms when needed. | Usually yes, especially with lookup tables/keys or stable tokens. | “Fake code” = anonymous data. |
+| **De-identification** | Broad concept covering removal/reduction of identifying elements. | Depends on technique, recipient, and threat model. | Every de-identified dataset is anonymous. |
+| **Masking** | Hides or substitutes part of data during display/use. | Backend, tokens, or remaining values may identify. | UI masking means the source is protected. |
+| **Redaction** | Removes information from a shared document/output. | Must inspect residual text, metadata, OCR, layers. | Drawing black boxes on a PDF is true redaction. |
+| **Tokenization** | Replaces values with tokens via a vault or deterministic transform. | Tokens may be reversed/linked; format/structure can leak. | Token = anonymous. |
+| **Hashing** | Generates a digest from input. | Over small domains, guessing/dictionary attacks; stable digests allow joins. | One-way hash function = impossible to re-identify. |
+| **Encryption** | Secures contents from parties lacking the key. | Key holders can decrypt; metadata stays visible. | Ciphertext is always anonymous. |
+| **Aggregation** | Summarizes multiple records into statistics. | Small groups, differencing, or rare events can disclose. | No row-level data = impossible to infer an individual. |
+| **Synthetic data** | Generates fake records to substitute for real data. | May memorize/duplicate rare training rows or retain linkable relations. | Model-generated = contains no real data. |
+| **Differential privacy (DP)** | Mathematical guarantee on a randomized mechanism's output distribution under explicit assumptions and parameters. | Limits individual contribution; guarantees depend on mechanism, budget, and implementation. | Adding arbitrary noise equals DP or absolute zero-inference proof. |
 
-### Anonymous là kết luận dựa trên bối cảnh, không phải tên thuật toán
+### Anonymity Is a Context-Based Conclusion, Not an Algorithm Name
 
-Một bảng bỏ tên nhưng giữ record_id liên kết tới CRM gốc là **pseudonymous** trong phạm vi tổ chức còn mapping; với vendor không có mapping vẫn có thể bị liên kết qua hành vi hoặc nguồn công khai. Ngược lại, một thống kê tổng hợp đã được thiết kế, kiểm rủi ro và kiểm soát phát hành có thể có rủi ro thấp hơn đáng kể, nhưng vẫn cần xem **nhóm hiếm, các truy vấn lặp, dữ liệu nền biết trước và đầu ra khác**.
+A table stripped of names yet retaining a record_id linking back to the source CRM is **pseudonymous** wherever the organization still holds the mapping; even for a vendor lacking the mapping, it can remain linkable via behavior or public sources. Conversely, a well-designed, risk-assessed, and access-controlled aggregate statistic may carry substantially lower risk, yet still requires reviewing **rare groups, repeated queries, prior background knowledge, and companion outputs**.
 
-### Quy tắc cho bài học
+### Rule for This Lesson
 
-Khi không có đánh giá phù hợp, hãy gọi trạng thái **PSEUDONYMIZED, MASKED, REDACTED, TOKENIZED, AGGREGATED, SYNTHETIC_UNVERIFIED hoặc REIDENTIFICATION_RISK_UNKNOWN**. Không sử dụng từ **ANONYMOUS_VERIFIED** chỉ vì một pipeline có tên anonymizer.
+When proper assessment is absent, label state as **PSEUDONYMIZED, MASKED, REDACTED, TOKENIZED, AGGREGATED, SYNTHETIC_UNVERIFIED, or REIDENTIFICATION_RISK_UNKNOWN**. Never use **ANONYMOUS_VERIFIED** merely because a pipeline is named anonymizer.
 
-## 3. Vì sao anti-pattern này nguy hiểm cho toàn bộ chương trình bảo vệ dữ liệu?
+## 3. Why Is This Anti-Pattern Dangerous to the Entire Data Protection Program?
 
-Giả ẩn danh không chỉ gây rủi ro nhận dạng. Nó tạo **chuỗi quyết định sai**:
+False anonymization creates more than identification risk. It triggers a **chain of flawed decisions**:
 
 ~~~text
 Assumed anonymized
@@ -63,53 +63,53 @@ Assumed anonymized
   -> re-identification risk becomes widespread
 ~~~
 
-Ví dụ một dataset từng là **Confidential** được đổi thành **Public** sau khi thay email bằng hash. Nó có thể bị đồng bộ tới **BI dashboard, QA test database, vendor SaaS, event warehouse, CSV export và AI retrieval index**. Nếu sau đó hash được liên kết ngược, không chỉ một data asset mà **toàn bộ chuỗi các bản sao** đều cần đánh giá quyền, rủi ro và khả năng containment.
+For example, a dataset once labeled **Confidential** is relabeled **Public** after replacing emails with hashes. It is then synced to **BI dashboards, QA test databases, vendor SaaS, event warehouses, CSV exports, and AI retrieval indexes**. If those hashes are later linked back, not just one asset but the **entire chain of copies** requires permission, risk, and containment assessment.
 
-### Bốn nhầm lẫn lớn
+### Four Major Misconceptions
 
-1. **Ẩn giá trị ở một nơi nhưng quên nơi khác:** UI hiển thị masked, trong khi API response, log hoặc backup vẫn có plaintext.
-2. **Loại identifiers trực tiếp nhưng giữ quasi-identifiers:** hành vi, địa lý, thời điểm, tuổi, loại dịch vụ, bệnh/tài chính vẫn đủ để phân biệt một người.
-3. **Tin rằng người nhận không có mapping:** người nhận có thể có dữ liệu bổ sung, kết hợp các releases hoặc xây mapping bằng các tập công khai/riêng.
-4. **Xem một assessment là vĩnh viễn:** nguồn ngoài và kỹ thuật thay đổi, dataset được nối với nguồn mới, recipient mở rộng, thời gian trôi qua làm rủi ro khác trước.
+1. **Hiding values in one place while forgetting others:** The UI renders masked characters while API responses, logs, or backups still retain plaintext.
+2. **Stripping direct identifiers while keeping quasi-identifiers:** Behavior, geography, timing, age, service type, or medical/financial facts remain sufficient to single someone out.
+3. **Assuming the recipient lacks a mapping:** Recipients may hold supplementary data, combine multiple releases, or build mappings from public/private datasets.
+4. **Treating an assessment as permanent:** External sources and techniques evolve, datasets get joined to new sources, recipients expand, and elapsed time shifts risk profiles.
 
-### Rủi ro cần gọi đúng tên
+### Calling Risks by Their Proper Names
 
-Không phải mọi mã giả đều ngay lập tức khiến toàn bộ dataset bị người ngoài xác định danh tính. Nhưng **khả năng liên kết và quản trị mapping** là rủi ro có thật, cần phân biệt **confirmed re-identification, plausible attack path, potential disclosure, observed transfer và unknown**. Không được thổi phồng và cũng không được tự đánh dấu zero risk.
+Not every pseudonym immediately lets outsiders identify everyone in a dataset. Yet **linkability and mapping governance** remain real risks requiring clear separation between **confirmed re-identification, plausible attack path, potential disclosure, observed transfer, and unknown**. Neither exaggerate nor mark zero risk automatically.
 
-## 4. Threat model: ai có thể tái nhận dạng dữ liệu, bằng cách nào?
+## 4. Threat Model: Who Can Re-Identify Data, and How?
 
-Đánh giá một release phải đặt câu hỏi về **đối thủ hoặc người sử dụng có thể truy cập dữ liệu gì**, không chỉ “có cột name không?”.
+Evaluating a release must examine **what adversaries or authorized users can access**, not just “is the name column absent?”.
 
-| Chủ thể/bên nhận | Thông tin có thể sẵn có | Đường tái nhận dạng cần kiểm |
+| Actor/recipient | Information likely available | Re-identification paths to examine |
 | --- | --- | --- |
-| **Internal analyst** | CRM, HR records, order history, authorized token lookup. | Join theo ID, cohort, thời điểm, trường hiếm. |
-| **Support vendor** | Ticket metadata, contact logs, nhiều tenant có khách trùng. | Correlate events/tokens tới customer account. |
+| **Internal analyst** | CRM, HR records, order history, authorized token lookups. | Joins on ID, cohort, timestamp, rare fields. |
+| **Support vendor** | Ticket metadata, contact logs, multi-tenant customer overlaps. | Correlating events/tokens to customer accounts. |
 | **Other SaaS processor** | Clickstream, email delivery, IP/device signals. | Cross-service linkage. |
-| **Research recipient** | Public profiles, datasets khác, domain knowledge. | Match quasi-identifiers và unique patterns. |
-| **Malicious insider** | Query privileges, backups, key vault hoặc audit. | Reconstruct plaintext/linkage/ownership. |
+| **Research recipient** | Public profiles, other datasets, domain knowledge. | Matching quasi-identifiers and unique patterns. |
+| **Malicious insider** | Query privileges, backups, key vault, or audit logs. | Reconstructing plaintext/linkage/ownership. |
 | **External attacker** | Breached auxiliary data, public posts, visible aggregates. | Linkability, differencing, membership inference. |
 | **Model/API user** | Repeated query outputs, embeddings, model completions. | Extraction, memorization, presence inference. |
 
-### Ba loại rủi ro chính
+### Three Primary Risk Categories
 
-**Singling out:** có thể tách một record hoặc một tập nhỏ là của cùng một cá thể, dù chưa biết tên. **Linkability:** có thể nối các quan sát của cùng cá thể qua các bảng, phiên, lần phát hành. **Inference:** có thể suy đặc điểm nhạy cảm, tình trạng hoặc quan hệ của cá thể từ outputs. Các khái niệm liên quan nhưng không đồng nhất; một release không có tên người vẫn có thể gây hại qua **singling out hoặc inference**.
+**Singling out:** isolating a single record or tiny subset belonging to the same individual, even without knowing their name. **Linkability:** connecting observations of the same individual across tables, sessions, or releases. **Inference:** deducing sensitive traits, statuses, or relationships of an individual from outputs. These concepts are related yet distinct; a release without personal names can still cause harm through **singling out or inference**.
 
-### Context quan trọng
+### Context Matters
 
-Số người trong dataset, phân bố đặc điểm, độ hiếm, miền địa lý, thời gian, kênh phát hành (**internal restricted access** khác **public internet**), tài nguyên tấn công và **khả năng kết hợp nhiều phiên bản** đều ảnh hưởng kết luận. Không đặt một giá trị “anonymization level=80%” không có định nghĩa thống kê rồi dùng nó cấp quyền.
+Population size, attribute distributions, rarity, geographic span, time granularity, release channel (**restricted internal access** vs. **public internet**), attacker resources, and **multi-version composition** all shape the conclusion. Never assign a statistically meaningless “anonymization level=80%” and use it to grant permissions.
 
-## 5. Direct identifiers, quasi-identifiers và sensitive attributes
+## 5. Direct Identifiers, Quasi-Identifiers, and Sensitive Attributes
 
-| Nhóm | Ví dụ | Vấn đề |
+| Group | Examples | Concern |
 | --- | --- | --- |
-| **Direct identifiers** | Họ tên kết hợp context, số định danh, email, số điện thoại, account handle. | Có thể nhận dạng/truy vấn trực tiếp. |
-| **Quasi-identifiers** | Tuổi/ngày sinh, khu vực nhỏ, nghề, ca làm, địa điểm, timestamp, loại sản phẩm hiếm. | Kết hợp nhiều field tạo fingerprint. |
-| **Behavioral identifiers** | Chuỗi vị trí, lịch sử đặt lịch, chuỗi click, thời điểm vào/ra, device patterns. | Hành vi hiếm có thể ổn định và nhận diện. |
-| **Linkage keys** | Persistent pseudonymous ID, hash email, cookie ID, token contact, deterministic encrypted identifier. | Cho phép nối nguồn hoặc thời gian. |
-| **Sensitive attributes** | Lương, tình trạng sức khỏe, giao dịch, yêu cầu hỗ trợ, nghề nghiệp trong context nhạy cảm. | Có thể bị suy ra sau khi linkage dù trường nhạy cảm không là identifier. |
-| **Metadata** | EXIF/GPS, PDF properties, author name, file path, request ID, audit actor, prompt metadata. | Rò identity từ lớp không được xem là payload. |
+| **Direct identifiers** | Full name with context, national ID, email, phone number, account handle. | Can identify/query directly. |
+| **Quasi-identifiers** | Age/DOB, small area, occupation, shift, location, timestamp, rare product category. | Combining fields yields a fingerprint. |
+| **Behavioral identifiers** | Location trails, booking history, click sequences, entry/exit times, device patterns. | Rare behavior can stay stable and identifying. |
+| **Linkage keys** | Persistent pseudonymous ID, email hash, cookie ID, contact token, deterministic encrypted ID. | Enables cross-source or cross-time joins. |
+| **Sensitive attributes** | Salary, health status, transactions, support requests, occupation in sensitive context. | Can be inferred post-linkage even when non-identifying alone. |
+| **Metadata** | EXIF/GPS, PDF properties, author name, file path, request ID, audit actor, prompt metadata. | Leaks identity from layers outside the payload body. |
 
-### Ví dụ sử dụng dữ liệu tổng hợp giả
+### Synthetic Composite Example
 
 ~~~text
 record_ref  | age_range | district  | appointment_time | service_type
@@ -118,66 +118,66 @@ r102       | 20-24     | large-B   | 09:00 2026-11-30| general-service
 r103       | 40-44     | large-B   | 10:00 2026-11-30| general-service
 ~~~
 
-Đã xóa tên và email nhưng record **r101** có thể là người duy nhất trong một khu vực nhỏ sử dụng dịch vụ hiếm vào giờ cụ thể. Nếu bên nhận có lịch hẹn/ảnh check-in hoặc bài đăng công khai, họ có thể nối lại. Đây là **ví dụ synthetic**, không chứa dữ liệu cá nhân thật và không chứng minh luôn có thể tái nhận dạng một người cụ thể.
+Names and emails were removed, yet record **r101** may represent the sole person in a small district receiving a rare procedure at that exact time. If a recipient holds appointment logs, check-in photos, or public posts, linkage succeeds. This is a **synthetic example** containing no real personal data and does not claim re-identification is always guaranteed for a real person.
 
-### Quasi-identifier là tính chất theo nguồn đối chiếu
+### Quasi-Identifier Status Depends on Reference Data
 
-Một field ít nhạy cảm khi đứng riêng có thể rất mạnh khi kết hợp. Đừng lưu danh sách “PII columns” tĩnh rồi tuyên bố mọi field còn lại là anonymous. Phải đánh giá **combinations, uniqueness, auxiliary datasets và recipient capabilities**.
+A seemingly benign field alone can become highly identifying in combination. Do not keep a static “PII columns” checklist and declare everything else anonymous. Evaluate **combinations, uniqueness, auxiliary datasets, and recipient capabilities**.
 
-## 6. Vấn đề ở cấp bản ghi, tập dữ liệu và các bản sao
+## 6. Issues at Record, Dataset, and Copy-Chain Levels
 
-### Cấp bản ghi
+### Record Level
 
-Một record không còn tên nhưng chứa **identifier ổn định, mô tả sự kiện hiếm hoặc geographic trail** vẫn có thể link tới một người. Ngay cả khi không thể gọi tên, nó vẫn có thể tiết lộ tình trạng nhạy cảm nếu **cùng cá thể đã được tách riêng**.
+A record stripped of names yet carrying a **persistent identifier, rare event description, or geographic trail** can still link to a person. Even without naming them, sensitive status can leak once **the same individual has been singled out**.
 
-### Cấp tập dữ liệu
+### Dataset Level
 
-Các records khác nhau cung cấp thêm tín hiệu để ghép hoặc lọc. Phân bố có thể lộ **small cells, outliers, unique combinations**, còn các phiên bản export trước/sau làm lộ records mới/xóa qua **set differencing**.
+Distinct records supply extra signals for matching or filtering. Distributions can expose **small cells, outliers, and unique combinations**, while successive export snapshots reveal added/removed records through **set differencing**.
 
-### Cấp chuỗi bản sao
+### Copy-Chain Level
 
-Nguồn đã redact nhưng **queue, DLQ, index, cache, logs, backups, training artifacts, spreadsheet attachments và vendor copies** có thể vẫn chứa nguyên bản. Một phép biến đổi làm dataset đích an toàn hơn không xóa những bản sao cũ. Đánh giá riêng **active data, derived data và stale copies**.
+Sources may be redacted while **queues, DLQs, indexes, caches, logs, backups, training artifacts, spreadsheet attachments, and vendor copies** preserve raw copies. Transforming a downstream target does not erase legacy copies. Assess **active data, derived data, and stale copies** separately.
 
-### Bảng trạng thái trung thực
+### Honest Status Table
 
-| Asset | Kết quả phép biến đổi | Trạng thái nên dùng khi chưa có evidence mạnh |
+| Asset | Transformation outcome | Status to use without strong evidence |
 | --- | --- | --- |
 | API response | Masked phone field. | MASKED_DISPLAY, source personal data remains. |
 | Analytics table | Persistent customer token, no email. | PSEUDONYMIZED_LINKABLE. |
-| Daily BI aggregate | Count per tiny district/time. | AGGREGATED_REVIEW_REQUIRED. |
+| Daily BI aggregate | Counts per tiny district/time. | AGGREGATED_REVIEW_REQUIRED. |
 | Synthetic QA data | Model-generated customer-like rows. | SYNTHETIC_PENDING_MEMORIZATION_TEST. |
-| Redacted PDF | Blacked visible area only. | REDACTION_UNVERIFIED. |
-| Warehouse export | Raw data removed, but stable URL path retains ID. | IDENTIFIER_METADATA_PRESENT. |
+| Redacted PDF | Visible area blacked out only. | REDACTION_UNVERIFIED. |
+| Warehouse export | Raw fields stripped, yet stable URL path retains ID. | IDENTIFIER_METADATA_PRESENT. |
 
-## 7. Anti-pattern: bỏ họ tên, giữ toàn bộ quasi-identifiers
+## 7. Anti-Pattern: Dropping Names While Retaining All Quasi-Identifiers
 
-Một ETL thường dùng cách “drop(name, email, phone)” để đưa data vào warehouse. Nhưng còn **ngày sinh chính xác, mã bưu chính nhỏ, nghề ít gặp, lịch dịch vụ, timestamps hoặc chuỗi vị trí**. Với dữ liệu đa tenant, tổ hợp **tenant, field, record_id, event time** cũng có thể nối về CRM.
+ETL pipelines often run `drop(name, email, phone)` before loading into a warehouse, yet keep **exact DOB, narrow postal code, uncommon job, service schedule, timestamps, or location trails**. In multi-tenant datasets, combining **tenant, field, record_id, and event time** can also map back to the CRM.
 
-### Bẫy của field allowlist hời hợt
+### The Superficial Field-Allowlist Trap
 
-Một allowlist có các trường tưởng chừng không trực tiếp định danh:
+An allowlist containing seemingly non-identifying fields:
 
 ~~~text
 customer_alias, branch_id, shift_start, service_code,
 district, birth_year, event_time, device_ref
 ~~~
 
-Nếu customer_alias ổn định và shift_start/event_time có độ chính xác phút, mỗi hàng có thể trở thành **behavioral fingerprint**. Việc đổi customer_id thành customer_alias không tự bảo vệ khỏi join với **delivery log hoặc employee roster**.
+If customer_alias is stable and shift_start/event_time has minute-level precision, each row acts as a **behavioral fingerprint**. Renaming customer_id to customer_alias does not stop joins against **delivery logs or employee rosters**.
 
-### Biện pháp xử lý
+### Remediation Measures
 
-1. **Hỏi lại mục đích:** báo cáo tháng có cần per-customer/per-event rows hay chỉ tổng hợp?
-2. **Giảm chi tiết:** coarse time buckets/region bands khi vẫn đủ utility, với thử nghiệm nhóm hiếm.
-3. **Giảm liên kết:** tránh ổn định mã qua tất cả purposes và recipients nếu không cần.
-4. **Giảm phạm vi:** loại events hiếm, fields không dùng, hidden metadata.
-5. **Kiểm risk sau biến đổi:** không cho rằng giảm precision một field đủ ngăn linkage qua phần khác.
-6. **Giữ access và retention:** nếu còn re-identification risk, tiếp tục xử lý như dữ liệu có liên quan đến cá nhân theo policy và luật áp dụng.
+1. **Re-question purpose:** Does a monthly report need per-customer/per-event rows or only aggregates?
+2. **Reduce granularity:** Use coarser time buckets/region bands where utility suffices, testing rare groups.
+3. **Reduce linkability:** Avoid stabilizing codes across all purposes and recipients unless necessary.
+4. **Reduce scope:** Drop rare events, unused fields, and hidden metadata.
+5. **Re-test residual risk:** Never assume coarsening one field prevents linkage via remaining fields.
+6. **Maintain access and retention:** Whenever re-identification risk persists, keep managing data as personal data under policy and law.
 
-## 8. Anti-pattern: SHA-256 của email/phone được gọi là anonymous
+## 8. Anti-Pattern: SHA-256 of Email/Phone Labeled Anonymous
 
-Một nhà phát triển thay trường email bằng **SHA-256(email)** rồi xóa email plaintext khỏi target. Hash là hàm một chiều theo nghĩa không cung cấp API “giải mã”, nhưng email/phone không có entropy ngẫu nhiên cao như một secret được tạo đúng cách. Bên có danh sách candidate có thể tính hash của candidate rồi so digest, hoặc đơn giản nối các records có cùng digest ở hai datasets.
+A developer replaces email with **SHA-256(email)** and drops plaintext email from the target. A hash is one-way in lacking a decryption API, yet emails/phones lack the high random entropy of proper secrets. Any party holding candidate lists can hash candidates to match digests, or simply join records sharing digests across datasets.
 
-### Mô tả không an toàn
+### Unsafe Pattern Illustration
 
 ~~~text
 source_email          -> exported_customer_key
@@ -189,93 +189,93 @@ Same canonical email:
   -> knowing one identity may identify all linked events
 ~~~
 
-Đây là sơ đồ synthetic, không dùng địa chỉ thật. Ví dụ không cần tính giá trị digest cụ thể để thấy **deterministic low-entropy input** và **stable cross-release identifier** là vấn đề.
+This schema is synthetic without real addresses. No actual digest value needs computing to show that **deterministic low-entropy inputs** and **stable cross-release identifiers** break anonymity.
 
-### Salt không tự giải quyết hết
+### Salting Does Not Solve Everything Automatically
 
-**Salt công khai** giúp giảm khả năng tái sử dụng bảng hash tính trước, nhưng nếu salt được biết và candidate domain nhỏ, attacker vẫn có thể thử candidate. **Salt per-record** có thể khiến joins khó hơn nhưng làm mất một số nghiệp vụ so khớp; không chứng minh an toàn trước metadata/auxiliary attacks. Nếu salt được giữ bí mật thì thiết kế gần với keyed hashing cần quản trị key rõ; không nên gọi salt như một cơ chế phân quyền.
+A **public salt** hinders precomputed rainbow tables, yet if the salt is known over a narrow candidate domain, attackers still brute-force candidates. **Per-record salts** break cross-record joins at the cost of analytical matching utility, and do not defend against metadata/auxiliary attacks. Secret salts turn the scheme into keyed hashing requiring explicit key management; never call a salt an authorization boundary.
 
-### Cách làm đúng theo mục tiêu
+### Purpose-Aligned Alternatives
 
-- Nếu chỉ cần **đếm email duy nhất trong cùng boundary**, cân nhắc tính aggregate bên trong trusted service, không xuất key.
-- Nếu cần **matching có kiểm soát**, dùng **keyed HMAC/domain separation, secret/key rotation, access restrictions** và coi token là **pseudonymous/linkable**, không anonymous.
-- Nếu cần **trả lời đã trùng chưa**, trả **boolean/scoped match result** thay vì stable token cho đối tác.
-- Nếu dữ liệu cung cấp cho **analytics/AI không cần identity continuity**, loại stable identifier khỏi export.
-- Bất kể kỹ thuật nào, đánh giá **mức liên kết qua timestamps, location và transaction patterns** trước khi đổi nhãn.
+- To **count unique emails inside one boundary**, compute aggregates inside a trusted service without exporting keys.
+- For **controlled matching**, apply **keyed HMAC/domain separation, key rotation, and access controls**, labeling tokens **pseudonymous/linkable**, not anonymous.
+- To answer **whether duplicates exist**, return a **boolean/scoped match result** instead of stable partner tokens.
+- For **analytics/AI needing no identity continuity**, omit stable identifiers from exports altogether.
+- Regardless of technique, assess **linkability via timestamps, locations, and transaction patterns** before changing labels.
 
-## 9. Anti-pattern: HMAC, keyed hash và token được đánh giá quá mức
+## 9. Anti-Pattern: Overestimating HMAC, Keyed Hashes, and Tokens
 
-HMAC với khóa bảo vệ làm khó các phép thử từ bên ngoài khi không có key. Đây là **cải thiện hữu ích cho tokenization/pseudonymization** trong nhiều kiến trúc. Nhưng trong phạm vi holder có quyền gọi oracle, quyền xem mapping hoặc nhiều records dùng token cùng key, khả năng **liên kết** vẫn tồn tại.
+HMAC with a protected secret key blocks brute-forcing by outsiders lacking the key. That makes it a **valuable improvement for tokenization/pseudonymization** in many architectures. Yet for holders with oracle access, mapping lookup rights, or records sharing tokens under one key, **linkability** remains intact.
 
-| Thiết kế | Điểm mạnh | Giới hạn |
+| Design | Strength | Limitation |
 | --- | --- | --- |
-| Plain SHA-256(email). | Dễ so dữ liệu không tiết lộ plaintext trực tiếp. | Dictionary, deterministic join, no access gate. |
-| SHA-256(salt + email). | Giảm reuse precomputed tables tùy salt. | Salt biết thì low-entropy còn rủi ro; stable tokens vẫn linkable. |
-| HMAC(key, purpose + email). | Có secret key, domain separation. | Người có key/oracle vẫn liên kết; metadata còn. |
-| Random vault token. | Không tính trực tiếp từ input; có thể revoke lookup. | Vault mapping cho phép re-identification; token reuse vẫn join. |
-| Per-recipient scoped token. | Hạn chế join giữa recipients theo thiết kế. | Linkability trong recipient còn; auxiliary data vẫn tác dụng. |
-| One-time transaction token. | Giảm thời gian và scope sử dụng. | Logs và underlying transaction context có thể nhận dạng. |
+| Plain SHA-256(email). | Easy matching without raw plaintext exposure. | Dictionary attacks, deterministic joins, no access gate. |
+| SHA-256(salt + email). | Reduces precomputed table reuse depending on salt. | Known salt over low-entropy domains fails; stable tokens link. |
+| HMAC(key, purpose + email). | Secret key, domain separation. | Key/oracle holders can still link; metadata persists. |
+| Random vault token. | Not derived from input; lookup revocable. | Vault mapping allows re-identification; reused tokens join. |
+| Per-recipient scoped token. | Prevents cross-recipient joins by design. | Within-recipient linkage remains; auxiliary data applies. |
+| One-time transaction token. | Shrinks lifetime and usage scope. | Logs and underlying transaction context may identify. |
 
-### Phân quyền token vault
+### Token Vault Authorization
 
-Một token vault cần **separation of duties** giữa người dùng analytics và dịch vụ detokenization; **purpose/actor/tenant/object authorization, audit, rate limits, key lifecycle, deletion/retention, breach response**. Token không nên chứa **mã khách hàng, số điện thoại, tenant ID** có thể đọc được chỉ vì đặt tên “opaque”.
+A token vault requires **separation of duties** between analytics consumers and detokenization services; **purpose/actor/tenant/object authorization, audit, rate limits, key lifecycle, deletion/retention, and breach response**. Tokens must never embed readable **customer IDs, phone numbers, or tenant IDs** simply while wearing an “opaque” label.
 
-### Oracle và quyền lạm dụng
+### Oracles and Abuse Risk
 
-Nếu API “nhập email và trả token” cho mọi caller, một bên có thể thử danh sách candidate rồi tạo mapping ngược. Cần **requester authentication, purpose limitation, bounded usage, privacy-preserving comparison design, logging safe attempts**, không cấp public tokenization oracle.
+If an API accepts “input email, return token” for arbitrary callers, any caller can probe candidate lists to construct a reverse mapping. Enforce **requester authentication, purpose limitation, bounded usage, privacy-preserving comparison designs, and safe attempt auditing**—never expose a public tokenization oracle.
 
-### Rủi ro lâu dài
+### Long-Term Risk
 
-Một mã định danh giữ ổn định suốt nhiều năm có thể liên kết rất nhiều sự kiện và tăng nguy cơ **profile/behavior inference**. Rút ngắn thời gian giữ, hạn join theo mục đích hoặc xoay key có thể giảm rủi ro nhưng còn phụ thuộc **historical mapping và exported copies**. Rotation không tự unlink những dữ liệu đã từng phát hành.
+An identifier remaining stable across years links vast histories and amplifies **profile/behavior inference**. Shortening retention, scoping joins by purpose, or rotating keys reduces risk yet depends on **historical mappings and prior exports**. Rotation does not unlink previously released files.
 
-## 10. Anti-pattern: encryption được xem là ẩn danh
+## 10. Anti-Pattern: Treating Encryption as Anonymity
 
-**Encryption** bảo vệ thông tin với người không có khóa; nó không làm dữ liệu biến mất khỏi phạm vi nhận dạng của người có quyền giải mã. Một encrypted identifier vẫn có thể là dữ liệu thuộc về cá nhân theo risk và context, đặc biệt nếu key nằm trong cùng hệ hoặc một role analytics có thể gọi decrypt service.
+**Encryption** protects data from parties without the decryption key; it does not eliminate identifiability for parties authorized to decrypt. An encrypted identifier remains subject-scoped data depending on risk and context—especially when keys reside in the same system or analytics roles can call a decrypt service.
 
-### Bốn kiểu lỗi
+### Four Common Failures
 
-1. **Key và data cùng trust boundary không tách:** export cả ciphertext và một service credential có quyền decrypt, rồi gọi export “anonymous”.
-2. **Deterministic encryption:** cùng input có thể cho ciphertext giống nhau, tạo join/frequency signals nếu mode/nonce design tạo tính xác định.
-3. **Metadata còn nguyên:** encrypted payload nhưng **object key, filenames, lengths, timestamps, source IDs, tenant paths** vẫn linkable.
-4. **Logs/derivatives chứa plaintext:** giải mã trước processing rồi log exception hoặc gửi AI vendor.
+1. **Keys and data share a trust boundary:** Exporting ciphertext alongside a service credential allowed to decrypt, then labeling the export “anonymous”.
+2. **Deterministic encryption:** Identical plaintexts yield identical ciphertexts, leaking equality/frequency patterns if nonce/mode choices are deterministic.
+3. **Metadata intact:** Payload is encrypted while **object keys, filenames, byte lengths, timestamps, source IDs, and tenant paths** stay linkable.
+4. **Logs/derivatives capture plaintext:** Decrypting before processing, then logging exceptions or forwarding payloads to an AI vendor.
 
-### Kết luận đúng
+### Accurate Labeling
 
-Hãy dùng nhãn **ENCRYPTED_PERSONAL_DATA / ENCRYPTED_RESTRICTED_DATA** khi dữ liệu vẫn thuộc identity/subject scope; tách **KMS decrypt permission** khỏi quyền business data read, giới hạn key access, audit và retention. Không tự biến ciphertext thành Public hoặc cho phép giữ vô hạn.
+Apply **ENCRYPTED_PERSONAL_DATA / ENCRYPTED_RESTRICTED_DATA** when data stays within subject/identity scope; separate **KMS decrypt permissions** from business data reads, bound key access, audit usage, and enforce retention. Never auto-promote ciphertext to Public or grant infinite retention.
 
-### Mối liên hệ với crypto-shredding
+### Relationship to Crypto-Shredding
 
-Hủy key có thể làm data không còn đọc được trong một mô hình nhất định, nhưng việc coi đó là một hành động xóa hay ẩn danh đầy đủ phụ thuộc **các bản plaintext khác, backups, cached keys, shared keys, key destruction evidence và obligations**. Không công bố “mọi bản sao đã ẩn danh” nếu chưa kiểm các điều kiện đó.
+Destroying a key can render ciphertext unreadable under a specific threat model, yet whether that constitutes full erasure or anonymization depends on **plaintext copies, backups, cached keys, shared keys, key-destruction evidence, and obligations**. Never announce “all copies anonymized” without verifying those conditions.
 
-## 11. Anti-pattern: UI masking và black-box redaction bị nhầm với dữ liệu vô danh
+## 11. Anti-Pattern: Confusing UI Masking and Black-Box Redaction with Anonymous Data
 
-Một UI hiển thị **09******12** nhưng Network tab vẫn nhận nguyên số điện thoại là **client-side cosmetic masking**. Đối với PDF, che hình chữ nhật đen lên trang không chứng minh đã xóa **text layer, metadata, object streams, OCR, revision history hoặc attachments**.
+A UI displaying `09******12` while the Network tab receives the full phone number is **client-side cosmetic masking**. In PDFs, painting black rectangles over text does not prove removal of **underlying text layers, metadata, object streams, OCR layers, revision history, or embedded attachments**.
 
-### Các lớp cần kiểm tra
+### Layers That Must Be Inspected
 
-| Dạng dữ liệu | Lớp có thể còn nguyên | Kiểm thử cần làm |
+| Data format | Layers that may survive | Required verification |
 | --- | --- | --- |
-| Web UI | JSON/API payload, browser cache, source map, DOM hidden fields. | Test server-side projection/response no-store. |
-| PDF | Underlying text, annotations, document properties, embedded files. | Inspect effective redacted output through trusted tool. |
-| Word/document | Tracked changes, comments, hidden sections, properties. | Remove revisions/metadata and verify content. |
-| Spreadsheet | Hidden sheets/rows, formulas, cell comments, pivot caches. | Test workbook internals and export behavior. |
-| Image | EXIF GPS, background face/text, thumbnails. | Strip metadata, inspect pixels and previews. |
-| Audio/video | Raw voice, subtitles, transcriptions, metadata. | Evaluate each modality, not just text summary. |
-| Cloud object | File name/path, object tags, old object versions. | Classification and lifecycle across object versions. |
+| Web UI | JSON/API payload, browser cache, source maps, hidden DOM fields. | Test server-side projections and no-store responses. |
+| PDF | Underlying text, annotations, document properties, embedded files. | Inspect effective redacted output via trusted tooling. |
+| Word/document | Tracked changes, comments, hidden sections, properties. | Strip revisions/metadata and inspect rendered bytes. |
+| Spreadsheet | Hidden sheets/rows, formulas, cell comments, pivot caches. | Inspect workbook internals and export output. |
+| Image | EXIF GPS, background faces/text, thumbnails. | Strip metadata, inspect pixels and embedded previews. |
+| Audio/video | Raw voiceprint, subtitles, transcripts, metadata. | Assess every modality, not text transcripts alone. |
+| Cloud object | File names/paths, object tags, prior object versions. | Govern classification and lifecycle across versions. |
 
-### Một trường hợp đúng về masking
+### A Valid Use Case for Masking
 
-Masking **giảm lượng dữ liệu người dùng nhìn thấy** và là kiểm soát hữu ích khi **áp ở server, đúng record/field/action, có audit và tránh raw logs**. Nhưng **masking ≠ anonymization** vì backend vẫn lưu và có thể phục hồi hoặc liên kết dữ liệu. Nếu người dùng cần reveal thì đó là action đặc biệt với **purpose/authorization/JIT review**, không đổi classification của source.
+Masking **reduces what a user sees** and is a helpful control when **enforced server-side per record/field/action, audited, and kept out of raw logs**. Yet **masking ≠ anonymization** because the backend retains and can recover or link the underlying data. Reveal actions require dedicated **purpose/authorization/JIT review**, without lowering source classification.
 
-### Redaction có thể đủ cho một output, không phải mọi hệ
+### Redaction Can Suffice for an Output, Not an Entire System
 
-Một tài liệu xuất ra được redaction đúng cách và đánh giá residual identifiers có thể an toàn hơn để chia sẻ; nhưng source file, staging copy, version history và recipient context vẫn phải được quản lý. Đừng đánh dấu **ANONYMOUS_DATASET** cho cả source chỉ vì một report PDF đã redact.
+A properly redacted deliverable reviewed for residual identifiers may be safe to share; meanwhile the source file, staging copy, version history, and recipient context still require governance. Never tag the entire source **ANONYMOUS_DATASET** merely because one redacted PDF passed review.
 
-## 12. Anti-pattern: aggregation và small cells được coi là bảo đảm ẩn danh
+## 12. Anti-Pattern: Treating Aggregation and Small Cells as Guaranteed Anonymity
 
-Tổng hợp dữ liệu là một công cụ mạnh để **giảm dữ liệu cần chia sẻ**, nhưng **nhóm nhỏ, bộ lọc động và chênh lệch giữa hai báo cáo** có thể khiến một người bị suy ra.
+Aggregation is a strong technique for **reducing shared data**, yet **small groups, dynamic filters, and differences between two reports** can still expose an individual.
 
-### Ví dụ tổng hợp tưởng an toàn
+### Deceptively Safe Aggregation Example
 
 ~~~text
 Dashboard A:
@@ -288,98 +288,98 @@ Dashboard B:
 The difference discloses membership about person Z.
 ~~~
 
-Đây là ví dụ khái niệm synthetic. Không cần danh sách từng bệnh nhân trong dashboard để có thể suy luận về một người khi query filters quá chi tiết hoặc có thông tin nền.
+This is a synthetic conceptual example. Individual patient rows need not appear in a dashboard for someone to be inferred when filters are overly granular or background knowledge exists.
 
-### Small-cell suppression là lớp bảo vệ, không phải chứng nhận
+### Small-Cell Suppression Is a Guardrail, Not Certification
 
-Có thể đặt ngưỡng trình bày, chẳng hạn **không hiện counts cho nhóm dưới 10 records**, nhưng đây là **ví dụ policy threshold**, không phải con số bảo đảm ẩn danh. Nếu dashboard cho nhiều **overlapping filters** và totals, người xem vẫn có thể trừ các nhóm để suy ra cell bị ẩn. Cần **complementary suppression, query restrictions, rate limits, privacy review, output perturbation phù hợp, fixed cohort design**.
+A presentation threshold—such as **hiding counts below 10 records**—is a **policy threshold example**, not a universal guarantee of anonymity. If dashboards permit **overlapping filters** alongside grand totals, viewers can subtract groups to deduce suppressed cells. Apply **complementary suppression, query restrictions, rate limits, privacy reviews, appropriate perturbation, and fixed cohort designs**.
 
-### Rounding có ích nhưng chưa đủ
+### Rounding Helps Yet Remains Insufficient
 
-Làm tròn count từ 1 thành 0 hoặc 5 không bảo đảm khó suy ra khi các báo cáo có chồng lấn hoặc đối thủ biết gần hết records. Rounding cũng có thể gây misleading business insight. Phải mô tả **utility/privacy tradeoff, query budget và repeated release composition**.
+Rounding counts from 1 to 0 or 5 does not prevent inference across overlapping reports or when adversaries already know most records. Rounding can also distort business metrics. Document **utility/privacy tradeoffs, query budgets, and repeated-release composition**.
 
-### Không suy anonymity từ kích thước dataset
+### Never Infer Anonymity from Dataset Size
 
-Một dataset có hàng triệu records vẫn có thể chứa **một dòng cực hiếm**; aggregate trung bình của một slice có thể phản ánh một cá nhân. Đánh giá **distribution and smallest exposed cohorts**, không chỉ total N.
+A dataset spanning millions of records can still hold **one unique rare row**; a slice average can reflect a single person. Evaluate **distributions and smallest exposed cohorts**, not total $N$ alone.
 
-## 13. k-anonymity: mô hình hữu ích nhưng không đủ để chứng minh an toàn tuyệt đối
+## 13. k-Anonymity: Useful Model, Insufficient Proof of Absolute Safety
 
-**k-anonymity** mô tả thuộc tính của một dữ liệu phát hành đối với tập **quasi-identifiers đã chọn**: mỗi tổ hợp quasi-identifiers xuất hiện ở ít nhất **k records** theo thiết kế. Nó có thể hạn chế singling-out theo các field được xét, nhưng **không tự giải quyết background knowledge, attribute disclosure, multiple releases, auxiliary joins hoặc các fields bị bỏ sót**.
+**k-anonymity** describes a property of a released table over a **chosen set of quasi-identifiers**: every quasi-identifier combination appears across at least **k records** by design. While it limits singling out over those fields, it **does not automatically solve background knowledge, attribute disclosure, multiple releases, auxiliary joins, or omitted fields**.
 
-### Ví dụ mô tả nhóm
+### Illustrative Grouping Table
 
-| Tuổi đã nhóm | Vùng | Loại dữ liệu nhạy cảm | Số records |
+| Age group | Region | Sensitive category | Record count |
 | --- | --- | --- | ---: |
 | 20–29 | Area-A | Category-X | 4 |
 | 20–29 | Area-A | Category-X | 3 |
 | 20–29 | Area-A | Category-X | 5 |
 | 30–39 | Area-B | Category-Y | 4 |
 
-Nếu quasi-identifiers chỉ là **age_band, region**, các nhóm tương ứng có size 12 và 4, nên k tối thiểu là 4 trên dataset biểu diễn này. Nhưng nếu thêm **exact event time** hoặc **occupation**, những nhóm có thể tách nhỏ thành unique rows; nếu một nhóm có cùng sensitive category, người biết ai thuộc nhóm vẫn có thể suy đặc điểm đó.
+If the quasi-identifiers are only **age_band and region**, group sizes are 12 and 4, giving a minimum k of 4 in this illustrative set. Adding **exact event time** or **occupation**, however, can fracture groups into singletons; and whenever an entire group shares one sensitive category, anyone knowing an individual belongs to that group infers that attribute.
 
-### Hạn chế cần nhớ
+### Key Limitations to Remember
 
-- **Quasi-identifier set không đầy đủ:** omitted fields/metadata phá giả định.
-- **Homogeneity attack:** mọi người trong equivalence class có cùng sensitive attribute.
-- **Background knowledge:** đối thủ có thể loại nhiều candidates.
-- **Composition/release attacks:** nhiều datasets thỏa k riêng lẻ nhưng join làm lộ cá nhân.
-- **Outliers/suppression bias:** loại các records hiếm có thể làm méo kết quả và vẫn còn thông tin từ bản phát hành trước.
-- **Group size ≠ legal anonymity certificate:** cần đánh giá toàn bộ release context và khả năng phát triển thông tin phụ trợ.
+- **Incomplete quasi-identifier sets:** omitted fields/metadata break assumptions.
+- **Homogeneity attacks:** everyone in an equivalence class shares the same sensitive attribute.
+- **Background knowledge:** adversaries eliminate unlikely candidates.
+- **Composition/release attacks:** datasets satisfying k individually leak individuals once joined.
+- **Outliers/suppression bias:** dropping rare rows distorts statistics and can still leak via prior releases.
+- **Group size ≠ legal anonymity certificate:** full release context and evolving auxiliary data must be assessed.
 
-### Không dùng k như “mức pháp lý tự động”
+### Do Not Treat k as an “Automatic Legal Threshold”
 
-Không có một giá trị k bảo đảm vô danh trong mọi bối cảnh. Chọn k dựa **risk appetite, mục đích, distribution, data utility và recipient**, có audit version. Ngay cả khi k=20, vẫn cần đánh giá linkability/attribute disclosure và bản sao đã phát hành.
+No single value of k guarantees anonymity across all contexts. Select k based on **risk appetite, purpose, distribution, utility, and recipient**, with versioned sign-off. Even at k=20, linkability/attribute disclosure and released copies still require review.
 
-## 14. l-diversity và t-closeness: giải quyết một số điểm yếu, không phải phép màu
+## 14. l-Diversity and t-Closeness: Address Specific Gaps, Not Silver Bullets
 
-**l-diversity** tìm cách tăng sự đa dạng của sensitive values trong mỗi nhóm tương đương; **t-closeness** xem phân bố sensitive attribute trong một nhóm có gần phân bố toàn dataset trong một độ đo và ngưỡng quy định hay không. Đây là các phương pháp bổ sung cho k-anonymity trong một số mô hình phát hành dữ liệu bảng.
+**l-diversity** seeks variety among sensitive values inside each equivalence class; **t-closeness** checks whether a group's sensitive-attribute distribution remains within a distance threshold $t$ of the overall dataset distribution under a chosen metric. Both extend k-anonymity for certain tabular releases.
 
-| Phương pháp | Vấn đề giúp xem xét | Hạn chế |
+| Method | Issue addressed | Limitation |
 | --- | --- | --- |
-| **k-anonymity** | Singling out qua quasi-identifiers đã chỉ định. | Homogeneous sensitive values, auxiliary info. |
-| **l-diversity** | Mức đa dạng sensitive attribute trong từng group. | Một số phân bố quá lệch, semantic similarity và background knowledge. |
-| **t-closeness** | Chênh lệch phân bố nhóm so population. | Metric/distribution design, utility tradeoff, join attacks. |
+| **k-anonymity** | Singling out over specified quasi-identifiers. | Homogeneous sensitive values, auxiliary information. |
+| **l-diversity** | Sensitive-attribute diversity per group. | Skewed distributions, semantic similarity, background knowledge. |
+| **t-closeness** | Group-vs-population distribution divergence. | Metric/distribution design, utility loss, join attacks. |
 
-### Ví dụ l-diversity không như tưởng tượng
+### Where l-Diversity Falls Short of Expectations
 
-Nhóm 10 records có ba mã bệnh khác nhau chưa chắc an toàn nếu ba mã đều cùng chỉ tới một nhóm tình trạng hiếm nhạy cảm. “Ba giá trị khác nhau” về cú pháp không đồng nghĩa **đa dạng về ngữ nghĩa**. Đồng thời một người biết khu vực/tuổi/điều kiện vẫn có thể suy hẹp khả năng.
+A 10-record group containing three distinct diagnosis codes is still unsafe if all three codes point to the same rare sensitive condition. Syntactic diversity does not mean **semantic diversity**. Moreover, someone knowing region/age/context can narrow possibilities further.
 
-### Kỹ thuật phụ không thay đánh giá hệ thống
+### Auxiliary Techniques Never Replace System Evaluation
 
-Cả ba mô hình là công cụ trong một **release-risk assessment**; không chứng minh an toàn cho **unstructured logs, image, audio, vector embeddings, graph data hoặc interactive dashboards** nếu áp một cách máy móc. Không gắn nhãn ANONYMOUS chỉ vì một script xuất kết quả k=10.
+All three models serve as tools inside a **release-risk assessment**; applied mechanically, they prove nothing for **unstructured logs, images, audio, vector embeddings, graphs, or interactive dashboards**. Never assign ANONYMOUS simply because a script outputs k=10.
 
-## 15. Differential privacy: bảo đảm mạnh có điều kiện, không phải “thêm noise”
+## 15. Differential Privacy: Conditional Formal Guarantees, Not “Adding Noise”
 
-**Differential privacy (DP)** là thuộc tính của **cơ chế ngẫu nhiên**: phân phối kết quả không thay đổi quá nhiều khi dữ liệu của một cá nhân được thêm/bớt hoặc thay đổi, theo **định nghĩa quan hệ lân cận (adjacency)** và các tham số riêng tư. Một cách biểu diễn gần gũi cho \((\epsilon,\delta)\)-DP:
+**Differential privacy (DP)** is a property of a **randomized mechanism**: the output distribution shifts by at most a bounded amount when one individual's data is added, removed, or altered under a **chosen adjacency definition** and privacy parameters. A standard formulation for $(\epsilon,\delta)$-DP is:
 
 \[
 \Pr[M(D)\in S]\le e^\epsilon \Pr[M(D')\in S]+\delta
 \]
 
-Với mọi cặp datasets lân cận \(D,D'\) theo định nghĩa được chọn và mọi tập kết quả \(S\). **\(\epsilon\)** và **\(\delta\)** là thông số cần giải thích; bảo đảm chỉ áp dụng khi **cơ chế, giới hạn đóng góp, nguồn randomness và việc phát hành kết quả** đúng giả định.
+For all neighboring datasets $D,D'$ under the chosen adjacency relation and all outcome sets $S$. Both **$\epsilon$** and **$\delta$** require contextual justification; the guarantee holds only when the **mechanism, contribution bounds, randomness source, and release channel** satisfy assumptions.
 
-### Bốn sai lầm khi gọi DP
+### Four Mistakes When Claiming DP
 
-1. **Thêm nhiễu tùy ý sau SQL:** không có sensitivity bound, adjacency và calibration, nên chưa có chứng minh DP.
-2. **Gọi mỗi query DP nhưng không theo dõi tổng budget:** các truy vấn lặp cùng population tiêu hao privacy budget theo composition; người dùng có thể lấy trung bình nhiễu.
-3. **Đặt epsilon mà không giải thích:** epsilon=1, 5 hay 20 không tự mang nghĩa “an toàn” ngoài context, adjacency và cơ chế; phải có risk/utility review.
-4. **Dataset đã được xử lý DP nên có thể phát hành raw rows:** một DP aggregate không làm source, query logs, intermediate data, training records hay unrelated outputs anonymous.
+1. **Adding ad-hoc noise after SQL:** Without sensitivity bounds, adjacency definitions, and calibration, no DP guarantee exists.
+2. **Calling each query DP without budget tracking:** Repeated queries over the same population consume cumulative budget via composition; callers can average out noise.
+3. **Picking epsilon without explanation:** $\epsilon=1, 5,$ or $20$ carries no universal “safe” meaning apart from context, adjacency, and mechanism; risk/utility review is mandatory.
+4. **Assuming raw rows are shareable once DP runs:** A DP aggregate never turns source databases, query logs, intermediates, training rows, or unrelated outputs anonymous.
 
-### Một thiết kế DP có trách nhiệm
+### Elements of a Responsible DP Design
 
-| Thành phần | Phải chỉ rõ |
+| Component | Must specify |
 | --- | --- |
-| **Protected unit** | Một record, một user hay tất cả records thuộc một subject? |
-| **Adjacency** | Add/remove user hay replace-one, group membership assumptions. |
-| **Contribution bounds** | Mỗi user có tối đa bao nhiêu events/values được tính? |
-| **Sensitivity** | Mức thay đổi tối đa của statistic khi một unit đổi. |
-| **Mechanism** | Laplace, Gaussian hoặc mechanism khác với chứng minh phù hợp. |
-| **Privacy parameters** | epsilon, delta, composition/accountant và policy owner. |
-| **Randomness** | PRNG/seed handling phù hợp; không dùng seed công khai để undo noise. |
+| **Protected unit** | Single record, single user, or all records tied to a subject? |
+| **Adjacency** | Add/remove user vs. replace-one, group-membership assumptions. |
+| **Contribution bounds** | Maximum events/values contributed per user? |
+| **Sensitivity** | Maximum statistic shift when one unit changes. |
+| **Mechanism** | Laplace, Gaussian, or other mechanism with matching proof. |
+| **Privacy parameters** | $\epsilon$, $\delta$, composition/accountant, and policy owner. |
+| **Randomness** | Sound PRNG/seed handling; no public seed allowing noise reversal. |
 | **Release governance** | Query admission, approved analytics purpose, budget exhaustion, logging. |
-| **Validation** | Accuracy/utility test, formal review, integration and repeated query tests. |
+| **Validation** | Accuracy/utility tests, formal review, integration and repeated-query tests. |
 
-### Một ví dụ đúng cách ghi trạng thái
+### Properly Scoped Status Declaration Example
 
 ~~~text
 report_type: APPROVED_DP_AGGREGATE
@@ -394,42 +394,42 @@ raw_user_rows_in_release: false
 proof_and_implementation_review: REQUIRED
 ~~~
 
-Đây là mô tả contract, **không phải một DP implementation** và không mặc định mọi DP output đáp ứng chuẩn anonymity pháp lý trong mọi trường hợp. DP giúp giảm nguy cơ **inference do contribution của một người**, nhưng không thay **purpose, access, retention, source security hoặc recipient governance**.
+This is a contract description, **not a DP implementation**, and does not automatically mean every DP output satisfies legal anonymity standards everywhere. DP reduces **inference from an individual's contribution**, but never replaces **purpose, access, retention, source security, or recipient governance**.
 
-## 16. Synthetic data: “sinh ra” không đồng nghĩa “không ai là người thật”
+## 16. Synthetic Data: “Generated” Does Not Mean “No Real People Inside”
 
-Dữ liệu synthetic có giá trị lớn cho **development/testing**: tạo fixtures với schema, edge cases và phân bố gần yêu cầu mà không cần chia sẻ records thật. Tuy nhiên có những nguồn synthetic rủi ro:
+Synthetic data is valuable for **development/testing**: building fixtures matching schemas, edge cases, and approximate distributions without sharing real records. However, risky synthetic patterns abound:
 
-- **Copy rồi đổi tên:** giữ nguyên số điện thoại, địa chỉ, ngày, rare events; đây là masked/pseudonymized data, không phải synthetic độc lập.
-- **Model memorize training rows:** generator có thể phát lại nguyên hoặc gần nguyên một số records rare/unique.
-- **Synthetic data giữ stable source mapping:** mỗi fake_user_123 tương ứng chính xác một customer thật qua vault có thể liên kết.
-- **Rare combinations:** dù individual values giả, sự kết hợp gần như unique có thể tái hiện một người.
-- **Training data hoặc prompts rò vào logs/model artifacts:** output trông synthetic nhưng pipeline vẫn xử lý real PII.
-- **QA dùng real customer addresses để “kiểm thực tế”:** đã biến test data thành production copy.
+- **Copy and rename:** preserving phone numbers, addresses, dates, and rare events—this is masked/pseudonymized data, not independent synthetic data.
+- **Model memorizes training rows:** generators can replay rare/unique training records verbatim or nearly verbatim.
+- **Synthetic data retaining stable source mappings:** every `fake_user_123` maps 1:1 to a real customer via a linkable vault.
+- **Rare combinations:** even fabricated values can form nearly unique fingerprints reconstructing an individual.
+- **Training inputs or prompts leaking to logs/model artifacts:** outputs look synthetic while pipelines process real PII.
+- **QA pasting real customer addresses to “test realistically”:** turning test fixtures into production copies.
 
-### Mức rủi ro khác nhau
+### Different Synthetic Sources Carry Different Risks
 
-| Nguồn synthetic | Rủi ro | Yêu cầu |
+| Synthetic source | Risk | Requirement |
 | --- | --- | --- |
-| Handcrafted fixtures hoàn toàn giả, không lấy từ người thật. | Thường ít linkage hơn, nhưng vẫn có thể vô tình trùng real data. | Provenance, domain reserved/example values, egress safeguards. |
-| Faker random với validation constraints. | Có thể vô tình tạo identifier trùng thực. | Use reserved/test ranges where possible, safe routing. |
-| Statistical generator học trên production. | Memorization, membership and attribute inference. | Model privacy/utility evaluation, restricted training, output testing. |
-| Copy actual records rồi thay vài fields. | High linkage/retained sensitive values. | Không gọi anonymous; treat as personal data unless proven otherwise. |
-| Synthetic data có per-row secret mapping. | Reversible/pseudonymous by construction. | Vault controls and data lifecycle. |
+| Handcrafted fixtures completely fabricated, unlinked to real people. | Lower linkage risk, though accidental collision with real data remains possible. | Provenance, reserved/example domains, egress safeguards. |
+| Random Faker data with validation rules. | May accidentally generate real-looking valid identifiers. | Use reserved/test ranges whenever feasible, safe routing. |
+| Statistical generator trained on production. | Memorization, membership and attribute inference. | Model privacy/utility review, restricted training, output tests. |
+| Real records copied with a few fields swapped. | High linkage/retained sensitive values. | Never call anonymous; govern as personal data unless proven otherwise. |
+| Synthetic data with per-row secret mapping. | Reversible/pseudonymous by design. | Vault controls and full data lifecycle. |
 
-### Kiểm thử synthetic output
+### Testing Synthetic Outputs
 
-Đánh giá **exact or near-duplicate overlap** trong protected environment, đặc biệt rare combinations; dùng **membership/attribute inference risk analysis ở mức phù hợp**, kiểm **provenance, source data use, model checkpoints/embeddings, output leakage, copy retention**. Không thử “tái nhận dạng” bằng cách công bố names hoặc tìm người thật trong public datasets không được phép.
+Evaluate **exact or near-duplicate overlap** inside a protected environment, especially across rare combinations; conduct **membership/attribute inference analysis proportionate to risk**, and inspect **provenance, source usage, model checkpoints/embeddings, output leakage, and copy retention**. Never “test re-identification” by publishing names or searching real individuals in unapproved public datasets.
 
-### Test data không cần đúng danh tính
+### Test Data Rarely Needs Real Identities
 
-Đối với kiểm thử Java/Spring Boot, điều quan trọng thường là **format constraints, nullable fields, unique keys, state transition, timezone, Unicode, concurrency và validation errors**. Dùng **synthetic edge cases** thường giải quyết được mục đích mà không mang rủi ro customer dataset. Nếu cần production-like distribution, xem xét **privacy-reviewed aggregate statistics** hoặc generator có kiểm soát thay vì row-level cloning.
+For Java/Spring Boot testing, what matters most is typically **format constraints, nullable fields, unique keys, state transitions, timezones, Unicode, concurrency, and validation errors**. Well-crafted **synthetic edge cases** meet these goals without customer-dataset risk. When production-like distributions are needed, consider **privacy-reviewed aggregate statistics** or controlled generators over row-level cloning.
 
-## 17. AI/LLM: prompt, output, training và embedding không tự vô danh
+## 17. AI/LLM: Prompts, Outputs, Training, and Embeddings Are Not Automatically Anonymous
 
-Một luồng AI có thể nhận support tickets/clinical notes/HR records đã bị **xóa tên**, nhưng vẫn giữ **quasi-identifiers, đặc điểm hiếm, timestamp, location, document IDs, customer stories hoặc order details**. LLM có thể nhắc lại chi tiết nhạy cảm trong **answer, summary, trace, tool call hoặc retrieval snippets**.
+An AI workflow may ingest support tickets/clinical notes/HR records with **names stripped**, yet retain **quasi-identifiers, rare traits, timestamps, locations, document IDs, customer stories, or order details**. An LLM can repeat sensitive specifics in its **answers, summaries, traces, tool calls, or retrieval snippets**.
 
-### Các đường rò
+### Leakage Pathways
 
 ~~~mermaid
 flowchart TD
@@ -450,33 +450,33 @@ flowchart TD
     SHARE --> LIFECYCLE
 ~~~
 
-### Embedding không phải anonymous ciphertext
+### Embeddings Are Not Anonymous Ciphertext
 
-Embedding là **vector biểu diễn thông tin nội dung** phục vụ similarity/search, không phải cơ chế mã hóa bảo mật hoặc ẩn danh được chứng minh. Trong một số bối cảnh có thể suy **membership, semantic/attribute information**, hoặc retrieve nội dung liên quan qua hệ thống có quyền. Metadata như **source IDs, collection name, chunks, vector-neighbor links** càng tăng linkability.
+Embeddings are **vector representations of content meaning** built for similarity/search—not cryptographic secrecy or verified anonymization. In certain contexts they can leak **membership, semantic/attribute facts**, or retrieve underlying snippets through authorized or misconfigured search paths. Accompanying metadata such as **source IDs, collection names, chunks, and vector-neighbor links** further increases linkability.
 
-### Những giả định sai
+### Flawed Assumptions
 
-| Phát biểu | Vấn đề | Thay thế |
+| Statement | Flaw | Alternative |
 | --- | --- | --- |
-| “Xóa tên khỏi prompt nên không còn dữ liệu cá nhân.” | Free text/quasi-identifiers còn. | Purpose-specific redaction và sensitive inference review. |
-| “Embedding không đọc được như text nên anonymous.” | Semantic leakage và linking vẫn có thể xảy ra. | Access/tenant filters, encryption, current deletion in indexes. |
-| “AI-generated summary không thuộc source.” | Derived output có thể giữ/suy sensitive attributes. | Classify output; lineage/purpose/retention. |
-| “Model synthetic nên có thể publish checkpoints.” | Memorization/training leakage. | Training/weight privacy review and export controls. |
-| “Provider nói không dùng training là đủ.” | Logs, support access, backups, account feature settings vẫn liên quan. | Contract/feature/recipient/retention verification. |
+| “We stripped names from the prompt so no personal data remains.” | Free text/quasi-identifiers persist. | Purpose-specific redaction and sensitive inference review. |
+| “Embeddings aren't human-readable so they're anonymous.” | Semantic leakage and linking still occur. | Access/tenant filters, encryption, index deletion sync. |
+| “AI-generated summaries are separate from the source.” | Derived outputs retain or infer sensitive traits. | Classify outputs; track lineage/purpose/retention. |
+| “Synthetic model, so checkpoints can be published.” | Memorization/training leakage. | Training/weight privacy reviews and export controls. |
+| “The provider says it doesn't train on prompts, so we're safe.” | Logs, support access, backups, and account settings still apply. | Verify contracts/features/recipients/retention. |
 
-### Reclassification của derived outputs
+### Reclassifying Derived Outputs
 
-Một summary có thể **ít PII trực tiếp hơn nhưng nhiều thông tin suy luận hơn**; do đó không tự áp quy tắc “output label = Public nếu input masked”. Cần đánh giá **content thực, recipient, joinability, retrieval capabilities và field purpose**.
+A summary may carry **less direct PII yet richer inferred sensitivity**; therefore never enforce a blanket rule “output = Public whenever input was masked.” Evaluate **actual content, recipient, joinability, retrieval scope, and field purpose**.
 
-## 18. Dữ liệu log, audit, traces và nguồn ẩn danh giả
+## 18. Logs, Audits, Traces, and False Anonymization Sources
 
-Đội ngũ có thể ẩn tên trong business table rồi quên rằng **HTTP headers, IP, device/session IDs, trace IDs, request paths, exception messages, query parameters, raw payloads và support tickets** vẫn chứa identifiers. Trace ID không luôn là PII tự thân, nhưng nếu nối được tới user session/ticket thì là linkage key.
+Teams often scrub names from business tables while overlooking **HTTP headers, IPs, device/session IDs, trace IDs, request paths, exception messages, query parameters, raw payloads, and support tickets** that still hold identifiers. A trace ID is not always PII on its own, yet once joinable to a user session/ticket it serves as a linkage key.
 
-### Sự khác nhau giữa audit và analytics
+### Difference Between Audit and Analytics
 
-**Security audit** có thể cần biết actor và resource để điều tra; đó là mục đích có quyền riêng, không có nghĩa cần phát hành **actor-level logs** cho toàn bộ analysts. **Analytics dashboard** có thể chỉ cần tổng theo nhóm đủ lớn. Tránh copy raw audit ledger sang data lake rồi gắn nhãn Public vì đã đổi usernames thành hashes.
+**Security audits** may need actors and resources for investigations under dedicated permissions; that does not justify publishing **actor-level logs** to every analyst. **Analytics dashboards** may only need sufficiently large group totals. Avoid copying raw audit ledgers into data lakes labeled Public simply because usernames were hashed.
 
-### Mô hình log an toàn hơn
+### Safer Log Modeling
 
 ~~~text
 event_type: APPROVED_FIELD_REVEAL
@@ -490,71 +490,71 @@ raw_field_value: NOT_LOGGED
 evidence_ref: restricted_audit_locator
 ~~~
 
-Safe refs vẫn **có thể là personal/linkable metadata**, cần **RBAC/ABAC, encryption, purpose limitation, retention, audit-of-audit**. Không coi việc thay một email bằng actor_ref làm audit event anonymous.
+Safe references can **still represent personal/linkable metadata**, requiring **RBAC/ABAC, encryption, purpose limitation, retention, and audit-of-audit**. Never treat replacing an email with actor_ref as making an audit event anonymous.
 
-### Debug exception và stack traces
+### Debug Exceptions and Stack Traces
 
-Không log **SQL bind values, request bodies, Authorization tokens, prompts/attachments, full database rows** trong generic exception handler. Dùng error categories/safe correlation IDs; nếu cần forensic raw sample, lưu ở **case-scoped protected evidence store** với thời hạn và approval.
+Never log **SQL bind values, request bodies, Authorization tokens, prompts/attachments, or full database rows** inside generic exception handlers. Use error categories/safe correlation IDs; when forensic raw samples are needed, place them in a **case-scoped protected evidence store** with retention expiry and approval.
 
-## 19. Re-identification nhờ kết hợp nhiều bản phát hành
+## 19. Re-Identification by Combining Multiple Releases
 
-Một dataset ở thời điểm T0 có thể được đánh giá rủi ro thấp khi đứng riêng; bản phát hành T1 có thêm **event, region, status hoặc day bucket** và trở thành dữ liệu phụ trợ cho T0. Tương tự, một recipient có thể liên kết **BI aggregate, shipping records, job schedule và social posts**.
+A dataset at T0 may evaluate as low risk in isolation; a T1 release adding **events, regions, statuses, or day buckets** becomes auxiliary data against T0. Likewise, recipients can correlate **BI aggregates, shipping logs, shift schedules, and social posts**.
 
-### Hai cơ chế phổ biến
+### Two Common Mechanisms
 
-**Join/linkage:** stable token, event sequence hoặc rare combination nối datasets. **Differencing:** một report “tất cả” và một report “trừ nhóm X” tiết lộ contribution của nhóm X; truy vấn lặp và time-series updates làm việc này dễ hơn.
+**Join/linkage:** stable tokens, event sequences, or rare combinations connect datasets. **Differencing:** an “all records” report paired with an “excluding group X” report exposes X's contribution; repeated queries and time-series refreshes make this easier.
 
-### Thiết kế release registry
+### Release Registry Design
 
-Mỗi release cần **release_ref, dataset/version, fields, grouping, recipient, distribution scope, purpose, anonymization method, assessment version, allowable joins, known previous releases và review triggers**. Khi phát hành bản mới, xem **compositional risk** với các bản đã chia sẻ, không reset risk chỉ vì file có tên khác.
+Every release requires **release_ref, dataset/version, fields, grouping, recipient, distribution scope, purpose, anonymization method, assessment version, allowable joins, known prior releases, and review triggers**. Before publishing a new edition, evaluate **compositional risk** against earlier shares rather than resetting risk merely because the filename changed.
 
-### Khi không thể thu hồi mọi bản phát hành
+### When Not Every Release Copy Can Be Recalled
 
-Một CSV public hoặc vendor offline copy không thể chắc chắn đã thu hồi đầy đủ. Vì thế **pre-release assurance quan trọng hơn việc hy vọng xóa hậu kỳ**. Nếu phát hiện rủi ro mới, containment có thể gồm **disable future releases, restrict available APIs, revoke links, require vendor follow-up và incident assessment**, cùng báo cáo **unknown residual copies**.
+Public CSVs or offline vendor copies cannot be guaranteed fully recoverable. Consequently, **pre-release assurance matters far more than hoping for post-hoc deletion**. When new risks surface, containment may involve **halting future releases, tightening APIs, revoking links, demanding vendor follow-up, and incident assessment**, paired with reporting **unknown residual copies**.
 
-## 20. Liên kết qua vị trí, thời gian, đồ thị và hành vi
+## 20. Linkage Across Location, Time, Graphs, and Behavior
 
-Các datasets về **mobility, location history, graph edges, purchasing history hoặc event sequences** có thể khác dữ liệu bảng truyền thống: nhiều record của cùng một cá nhân tạo một mẫu gần như duy nhất.
+Datasets capturing **mobility, location trails, graph edges, purchase histories, or event sequences** differ from traditional flat tables: multiple records per individual form near-unique signatures.
 
-| Dataset | Quasi-identifiers dễ bị bỏ qua | Giảm rủi ro |
+| Dataset | Overlooked quasi-identifiers | Risk reduction |
 | --- | --- | --- |
-| **Logistics** | Pickup/dropoff precise time+geo, route sequence. | Coarser aggregates, no stable user token, safe cohort review. |
-| **Workforce** | Shift schedule, facility, rare role, age band. | Broad groups, restricted query filters, no exact timestamp export. |
-| **Health/support** | Rare service, appointment time, region, symptoms. | Purpose-bound safe aggregates, suppression/DP when appropriate. |
+| **Logistics** | Precise pickup/dropoff time+geo, route sequence. | Coarser aggregates, no stable user token, safe cohort review. |
+| **Workforce** | Shift schedule, facility, rare role, age band. | Broad groups, restricted query filters, no exact timestamp exports. |
+| **Health/support** | Rare service, appointment time, district, symptoms. | Purpose-bound safe aggregates, suppression/DP when appropriate. |
 | **Finance** | Unusual merchant, amount, timestamp, location. | Bucketed features and vetted purpose-specific summaries. |
-| **Graph/social** | Contacts, neighbors, relationship topology. | Evaluate graph re-identification/linkability, not only node IDs. |
-| **IoT/device** | Sensor pattern, persistent device fingerprint, location. | Reduce fidelity and identity continuity per purpose. |
+| **Graph/social** | Contacts, neighbors, relationship topology. | Assess graph re-identification/linkability, not just node IDs. |
+| **IoT/device** | Sensor pattern, persistent device fingerprint, location. | Lower fidelity and identity continuity per purpose. |
 
-### Kênh public có risk khác restricted internal
+### Public Channels Carry Different Risk Than Restricted Internal Ones
 
-Cùng một bảng có thể được phép dùng trong **restricted data science enclave** nhưng không phù hợp **public download**. Quản trị cần tách **anonymous for whom/in which release context**, không một flag duy nhất điều khiển cả internal và external sharing.
+One table may be acceptable inside a **restricted data science enclave** yet wholly unsafe for **public download**. Governance must distinguish **anonymous for whom and in which release context**, rather than flipping one boolean for both internal and external sharing.
 
-### Đánh giá hành vi kết hợp theo thời gian
+### Evaluating Behavioral Composition Over Time
 
-Ngay cả khi từng ngày chỉ xuất một **coarse bucket**, chuỗi 90 ngày vẫn có thể tiết lộ người hoặc routine. Cần xem **longitudinal composition**, không chỉ k-size của từng snapshot. Nếu có person-level tracking, hãy gọi đúng là pseudonymous/linkable và duy trì controls.
+Even when each single day outputs a **coarse bucket**, a 90-day sequence can reveal an individual or routine. Evaluate **longitudinal composition**, not just per-snapshot k-size. Whenever person-level tracking exists, classify honestly as pseudonymous/linkable and keep controls enforced.
 
-## 21. Classification, purpose và field-level sharing khi chưa đạt anonymity
+## 21. Classification, Purpose, and Field-Level Sharing When Anonymity Is Unproven
 
-Khi một dataset còn khả năng nhận dạng hoặc chưa đủ evidence, **không hạ sensitivity label chỉ vì đã chạy script anonymization**. Một data product có thể có hai tầng:
+When a dataset remains identifiable or lacks sufficient evidence, **do not downgrade sensitivity labels merely because an anonymization script ran**. A data product can maintain two tiers:
 
-1. **Source/pseudonymous data product:** tiếp tục áp chính sách cá nhân/nhạy cảm, trusted actor, tenant, purpose, recipient, retention và audit.
-2. **Reviewed limited disclosure output:** được đánh giá riêng về risk/utility, có scope/recipient/use conditions, chỉ công bố theo mức được duyệt.
+1. **Source/pseudonymous data product:** continues enforcing personal/sensitive policies, trusted actors, tenants, purposes, recipients, retention, and audits.
+2. **Reviewed limited-disclosure output:** separately assessed for risk/utility with scope/recipient/usage conditions, released only at the approved tier.
 
-### Release không làm mất rights của source
+### Releasing an Output Does Not Strip Source Rights
 
-Nếu output được cho phép phát hành với mức rủi ro đã review, source DB vẫn giữ **classification, consent/purpose, deletion/hold, key access, logging và copy lifecycle** theo hiện trạng. Không đổi source label sang Public khi chỉ một **aggregate report** đáp ứng điều kiện chia sẻ.
+Even when an output is approved for release with reviewed residual risk, the source DB retains full **classification, consent/purpose, deletion/hold, key access, logging, and copy lifecycle** rules. Never switch the source label to Public simply because one **aggregate report** cleared release review.
 
-### Purpose-to-field ở ngay source boundary
+### Purpose-to-Field Enforcement at the Source Boundary
 
-Nếu marketing analytics chỉ cần **monthly aggregate counts**, không chuyển full customer events rồi trông chờ vendor “ẩn danh hộ”. Ưu tiên **source-side filtering, projection, aggregation, coarse dimensions** trong trusted boundary. Không gửi dữ liệu không cần thiết đến AI/SaaS chỉ để thực hiện transform lẽ ra làm nội bộ được.
+If marketing analytics needs **monthly aggregate counts**, do not ship full customer events expecting a vendor to “anonymize them for us.” Prefer **source-side filtering, projection, aggregation, and coarse dimensions** inside your trusted boundary. Never forward unnecessary data to external AI/SaaS just to run transforms doable internally.
 
-### Không dùng “đã anonymous” để bỏ retention
+### Do Not Use “Anonymized” to Bypass Retention
 
-Khi dữ liệu thực chất còn pseudonymous, retention, restriction và deletion obligations có thể tiếp tục áp dụng theo bối cảnh. Với output đã trải qua review và được coi anonymous trong phạm vi nhất định, vẫn cần **governance của source, transformation artifacts, mapping vault, audit, backups, released copies**; không suy “toàn bộ nguồn không cần xóa”.
+When data remains effectively pseudonymous, retention, restriction, and deletion obligations continue applying by context. Even where an output passes review as anonymous within a narrow context, govern **sources, transform artifacts, mapping vaults, audits, backups, and released copies**; never infer “the entire source no longer needs deletion.”
 
-## 22. Quy trình thẩm định tuyên bố “anonymous”
+## 22. Verification Workflow for “Anonymous” Claims
 
-Quy trình đúng nên yêu cầu **căn cứ, phạm vi và phê duyệt trước khi thay nhãn/chia sẻ**, không đánh dấu output “anonymous” tại bước chạy job.
+Proper governance demands **justification, scope, and sign-off before relabeling/sharing**, rather than marking output “anonymous” inside a job step.
 
 ~~~mermaid
 flowchart TD
@@ -576,111 +576,111 @@ flowchart TD
     MON --> RECHECK["Trigger reassessment, containment or rollback of future release"]
 ~~~
 
-### Các bước bắt buộc
+### Mandatory Steps
 
-1. **Xác định mục đích, output tối thiểu và người nhận:** ai cần biết điều gì, không chỉ “team analytics cần data”.
-2. **Kiểm kê đầy đủ:** fields, nested content, free text, metadata, identifiers, join keys, logs, ML artifacts, copies.
-3. **Chốt nguồn và phiên bản:** dataset snapshot, data provenance, taxonomy, retention, transformation code/config.
-4. **Threat model:** ai có quyền truy cập, auxiliary sources khả dĩ, lịch phát hành, background knowledge.
-5. **Áp phép giảm dữ liệu:** remove unnecessary rows/fields, generalization, aggregation, token scoping hoặc DP đúng chuẩn khi phù hợp.
-6. **Kiểm residual risk:** uniqueness/linkability/inference, small groups, near duplicates, prior releases, access to key vault, interactive querying.
-7. **Đánh giá utility:** giữ đủ tín hiệu cho mục đích hay đã phá dữ liệu tới mức không dùng được?
-8. **Independent review:** data owner, privacy/security/legal khi thích hợp theo policy và mức rủi ro.
-9. **Release gate:** tenant/purpose/recipient/access, raw copy absence, audit và retention; không chấp nhận unknown như verified.
-10. **Theo dõi và đánh giá lại:** các lần export mới, vendor mới, source schema thay đổi, auxiliary data, incident hoặc model update.
+1. **Define purpose, minimum output, and recipient:** who needs to know what—not just “analytics needs data.”
+2. **Complete inventory:** fields, nested payloads, free text, metadata, identifiers, join keys, logs, ML artifacts, copies.
+3. **Pin source and versions:** dataset snapshot, provenance, taxonomy, retention, transformation code/config.
+4. **Threat model:** actors with access, plausible auxiliary sources, release history, background knowledge.
+5. **Apply data reduction:** drop unneeded rows/fields, generalize, aggregate, scope tokens, or apply sound DP where warranted.
+6. **Check residual risk:** uniqueness/linkability/inference, small groups, near duplicates, prior releases, key-vault access, interactive queries.
+7. **Evaluate utility:** is enough signal preserved for the purpose, or was data degraded into uselessness?
+8. **Independent review:** data owner and privacy/security/legal as appropriate by policy and risk level.
+9. **Release gate:** tenant/purpose/recipient/access, raw-copy absence, audit, and retention; never treat unknowns as verified.
+10. **Monitor and reassess:** subsequent exports, new vendors, source schema edits, auxiliary data, incidents, or model updates.
 
-### Không có một câu hỏi yes/no vĩnh viễn
+### No Permanent Yes/No Answer
 
-Tuyên bố cần gắn **dataset_version + transformation_version + threat_assumptions + recipient/release_context + assessment_date + approved_scope + limitations**. Một bản được chấp nhận cho báo cáo aggregate nội bộ không tự phù hợp để đưa lên internet hoặc cung cấp cho đối tác có dữ liệu đối chiếu.
+Claims must bind **dataset_version + transformation_version + threat_assumptions + recipient/release_context + assessment_date + approved_scope + limitations**. A release approved for internal aggregate reporting is not automatically fit for internet publication or sharing with a partner holding matching records.
 
-## 23. Data inventory cho đánh giá anonymization
+## 23. Data Inventory for Anonymization Assessments
 
-Một inventory tốt gồm nhiều hơn cột email/phone:
+A thorough inventory looks well beyond email/phone columns:
 
-| Nhóm kiểm kê | Trường/bằng chứng cần có |
+| Inventory group | Required fields/evidence |
 | --- | --- |
 | **Source/owner** | Asset/system, data owner, tenant, subject relation, legal/processing purpose. |
-| **Identifiers** | Direct ID, pseudonymous ID, cross-system mapping, lookup vault, device/session identifiers. |
-| **Quasi-identifiers** | Birth/time/geography, occupation, rare events, sequence, location, graph edges. |
-| **Sensitive values** | Health/HR/financial/free text, active secrets, rare category implications. |
-| **Hidden data** | EXIF, document versions, embedded files, hidden sheets, OCR, comments, logs. |
+| **Identifiers** | Direct IDs, pseudonymous IDs, cross-system mappings, lookup vaults, device/session IDs. |
+| **Quasi-identifiers** | Birth/time/geography, occupation, rare events, sequences, locations, graph edges. |
+| **Sensitive values** | Health/HR/financial/free text, active secrets, rare-category implications. |
+| **Hidden data** | EXIF, document revisions, embedded files, hidden sheets, OCR, comments, logs. |
 | **Transforms** | Exact code/version/config, dropped fields, key scope, DP parameters if used. |
-| **Intermediate copies** | Stage, buffer, trace, queue, DLQ, test fixture, model training cache. |
-| **Recipients** | Business unit, processor account, region, sharing policy, onward subprocessor. |
-| **Previous releases** | Date, fields/groups, recipient, scopes, accessible public data. |
-| **Lifecycle** | Retention, hold, deletion ledger, map-vault expiry, backup restore constraints. |
-| **Evidence** | Safe evaluation summary, reviewer approvals, tests, limitations and review triggers. |
+| **Intermediate copies** | Staging, buffers, traces, queues, DLQs, test fixtures, model training caches. |
+| **Recipients** | Business units, processor accounts, regions, sharing policies, onward subprocessors. |
+| **Previous releases** | Dates, fields/groups, recipients, scopes, accessible public datasets. |
+| **Lifecycle** | Retention, holds, deletion ledger, vault-mapping expiry, backup restore limits. |
+| **Evidence** | Safe evaluation summaries, reviewer sign-offs, tests, limitations, review triggers. |
 
-### Data map phải bao gồm flow, không chỉ bảng
+### Data Maps Must Cover Flows, Not Tables Alone
 
-Một event có thể đi **API → Kafka → ETL → object storage → warehouse → BI → CSV export**; nếu raw actor ID còn ở Kafka/logs thì báo cáo BI tổng hợp không có nghĩa hệ đã xóa personal data. Mỗi node là **copy hoặc processing surface** cần own retention/access policy.
+An event may traverse **API → Kafka → ETL → object storage → warehouse → BI → CSV export**; if raw actor IDs remain in Kafka/logs, an aggregated BI report does not remove personal data from the platform. Every node is a **copy or processing surface** needing its own retention/access policy.
 
-### Không tự thu thập thêm PII để kiểm xem PII còn không
+### Do Not Collect Extra PII Merely to Check Whether PII Remains
 
-Một data discovery scanner không nên xuất **mọi matched value** sang general central index. Tốt hơn là gửi **data category, confidence, safe path/field ref, bounded samples theo approved review access**, và audit những lần mở nội dung thực. **Scanner output** cũng có thể nhạy cảm.
+A data-discovery scanner should not copy **every matched raw value** into a broad central index. Prefer recording **data category, confidence, safe path/field ref, and bounded samples under approved review access**, auditing any inspection of actual values. **Scanner outputs** themselves can be sensitive.
 
-## 24. Đánh giá re-identification risk có phương pháp
+## 24. Methodical Re-Identification Risk Assessment
 
-Đánh giá nên bao gồm **singling out, linkability, attribute inference và khả năng access**, có **threat assumptions/known unknowns**. Không cần tạo một rủi ro “0.0023%” thiếu phương pháp rồi coi là chứng minh pháp lý.
+Assessments should cover **singling out, linkability, attribute inference, and access likelihood**, documenting **threat assumptions and known unknowns**. Never fabricate an ungrounded “0.0023%” risk figure and treat it as legal proof.
 
-| Trục đánh giá | Câu hỏi |
+| Assessment axis | Question |
 | --- | --- |
-| **Direct identifiers** | Còn name/email/account/URL/path/metadata nhận dạng không? |
-| **Stable linkage** | Token/hash/record_ref có nối nhiều lần phát hành hoặc nguồn khác không? |
-| **Record uniqueness** | Tỷ lệ các tổ hợp quasi-identifiers hiếm ra sao trong đúng population? |
-| **Sensitive attribute concentration** | Nhóm tương đương có ít lựa chọn sensitive attribute không? |
-| **Auxiliary data** | Người nhận có CRM, public records, social profiles, transaction logs? |
-| **Release composition** | Các bảng/time windows/filters có tạo differencing leakage không? |
-| **Access controls** | Dataset public, internal, restricted enclave hay vendor-specific? |
-| **Time/revisions** | Cập nhật mới có làm linkage/reidentification dễ hơn không? |
-| **Transform reversibility** | Có key/vault/oracle/backdoor/cache plaintext không? |
-| **Format/multimodal** | Free text, PDF, image, audio, embedding và metadata có residual PII không? |
-| **Likelihood and impact** | Nguy cơ/thiệt hại thực tế với subject và stakeholders? |
-| **Evidence quality** | OBSERVED, TESTED, DECLARED, PARTIAL hay UNKNOWN? |
+| **Direct identifiers** | Do any identifying names/emails/accounts/URLs/paths/metadata persist? |
+| **Stable linkage** | Can tokens/hashes/record_refs join multiple releases or external sources? |
+| **Record uniqueness** | How common are rare quasi-identifier combinations in the relevant population? |
+| **Sensitive attribute concentration** | Do equivalence classes have low diversity for sensitive attributes? |
+| **Auxiliary data** | Does the recipient hold CRMs, public records, social profiles, or transaction logs? |
+| **Release composition** | Do tables/time windows/filters enable differencing leakage? |
+| **Access controls** | Is the dataset public, internal, restricted enclave, or vendor-specific? |
+| **Time/revisions** | Could upcoming updates make linkage/re-identification easier? |
+| **Transform reversibility** | Are keys/vaults/oracles/backdoors/plaintext caches accessible? |
+| **Format/multimodal** | Do free text, PDFs, images, audio, embeddings, or metadata retain residual PII? |
+| **Likelihood and impact** | Realistic harm/probability for affected subjects and stakeholders? |
+| **Evidence quality** | OBSERVED, TESTED, DECLARED, PARTIAL, or UNKNOWN? |
 
-### Ví dụ thống kê uniqueness đúng cách diễn giải
+### Properly Interpreting Sample Uniqueness Statistics
 
-Giả sử trong **synthetic sample 1.000 records**, có **60 rows** thuộc những tổ hợp unique theo **age_band + narrow_district + service_time_bucket**. Tỷ lệ **unique under this quasi-identifier set trong sample = 60/1.000 = 6%**. Đây **không phải xác suất tái nhận dạng toàn population**, vì còn phụ thuộc sampling, side information, khả năng gắn danh tính và nhiều attributes khác.
+Suppose a **synthetic sample of 1,000 records** contains **60 rows** falling into unique **age_band + narrow_district + service_time_bucket** groups. The **unique rate under this quasi-identifier set in the sample is 60/1,000 = 6%**. That is **not the population-wide re-identification probability**, which depends on sampling, auxiliary data, identity attribution capability, and additional attributes.
 
-### Kiểm thử an toàn, có kiểm soát
+### Safe, Controlled Challenge Testing
 
-Không dùng danh sách khách hàng thật hoặc dữ liệu cá nhân bị rò từ nguồn khác để biểu diễn thử nghiệm tấn công. Có thể tạo **synthetic fixtures với known identities trong test environment**, cho một evaluator đóng vai recipient, dùng only approved auxiliary test datasets, đánh giá khả năng match và false matches, lưu **aggregated risk metrics** thay vì danh tính mục tiêu.
+Never use real customer lists or leaked datasets from other breaches to stage attack tests. Instead, build **synthetic fixtures with known test identities inside an isolated environment**, let an assessor simulate the recipient using approved synthetic auxiliary datasets, measure true/false matches, and store **aggregated risk metrics** rather than target identities.
 
-### Định nghĩa kết quả
+### Outcome Definitions
 
-| Kết quả | Điều được nói |
+| Outcome | Permitted statement |
 | --- | --- |
-| **High residual risk** | Release không đạt; revise transform/controls. |
-| **Uncertainty material** | Chưa có căn cứ để gắn anonymous; hạn chế hoặc ngừng release. |
-| **Low risk within reviewed context** | Có thể trình authority quyết định cho phạm vi cụ thể, không gọi universal zero risk. |
-| **Risk changes after release** | Reassessment, limit future flows, recipient/copy response. |
+| **High residual risk** | Release rejected; revise transforms/controls. |
+| **Uncertainty material** | Insufficient basis to claim anonymity; restrict or halt release. |
+| **Low risk within reviewed context** | May be submitted to authority for narrow approval—never universal zero risk. |
+| **Risk changes after release** | Reassess, restrict future flows, execute recipient/copy response. |
 
-## 25. Governance: ai được khẳng định một dataset đã anonymous?
+## 25. Governance: Who May Certify a Dataset as Anonymous?
 
-Một kỹ sư ETL có thể xác nhận **pipeline đã chạy**, nhưng không tự có thẩm quyền **hạ nhãn nhạy cảm hay bỏ legal/contract obligations**. Một ML engineer có thể đo duplication/memorization, nhưng không tự xác minh lawful processing, recipient purpose hoặc deletion.
+An ETL engineer can verify **a pipeline ran**, yet holds no authority to **downgrade sensitivity labels or waive legal/contractual obligations**. An ML engineer can measure duplication/memorization, yet cannot independently validate lawful processing, recipient purpose, or deletion compliance.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Requester/business owner** | Mô tả necessity, utility và recipient. |
-| **Data owner/steward** | Xác minh nguồn, subject relation, fields, data classes và sharing purpose. |
-| **Privacy/legal authority** | Xem xét điều kiện xử lý, rights/contract theo scope khi cần. |
-| **Security reviewer** | Threat model, key/token controls, reidentification attack surface, incident paths. |
-| **Data/ML engineer** | Implement transforms và metrics, bảo vệ source/training/copies. |
-| **Independent assessor** | Review risk/evidence, challenge giả định, versioned signoff. |
-| **Platform/PEP owner** | Enforce approved output/access, logging, retention, downstream policy. |
-| **Lifecycle owner** | Deletion, holds, copied-data manifest, restore/expiry. |
+| **Requester/business owner** | Articulates necessity, utility, and intended recipient. |
+| **Data owner/steward** | Confirms source, subject relationship, fields, classes, and sharing purpose. |
+| **Privacy/legal authority** | Reviews processing basis, rights/contracts within scope when required. |
+| **Security reviewer** | Threat model, key/token controls, re-identification surface, incident paths. |
+| **Data/ML engineer** | Implements transforms and metrics; protects source/training/copies. |
+| **Independent assessor** | Reviews risk/evidence, challenges assumptions, issues versioned sign-off. |
+| **Platform/PEP owner** | Enforces approved outputs/access, logging, retention, downstream rules. |
+| **Lifecycle owner** | Deletion, holds, copied-data manifests, restore/expiry guards. |
 
-### Separation of duties
+### Separation of Duties
 
-Người thiết kế script **không nên là người duy nhất** quyết định một dataset có thể public. Người xin chia sẻ không tự ký approval vượt quyền. Reviewer cần xem **method, limitations, previous releases, recipient facts và current policy**, không chỉ tin report “100% fields anonymized”.
+The script author **must not solely** decide a dataset can go public. Requestors must not self-approve beyond authority. Reviewers must inspect **methodology, limitations, prior releases, recipient realities, and current policy** rather than trusting a “100% fields anonymized” banner.
 
-### Không biến approval thành permission vĩnh viễn
+### Never Turn Approval Into Perpetual Permission
 
-Approval là **scope-specific, versioned và có review_due/expiration hoặc trigger-based reassessment**. Nếu **data recipient, taxonomy, purpose, transform config, sampling frame hoặc external information** thay đổi đáng kể, cần đánh giá lại. Anonymization label của một output không tự truyền sang mọi child/copy.
+Approvals are **scope-specific, versioned, and subject to review_due/expiration dates or trigger-based reassessment**. Whenever **data recipients, taxonomies, purposes, transform configs, sampling frames, or external information** change materially, re-evaluate. An anonymization label on one output never propagates automatically to children or copies.
 
-## 26. Release decision và trạng thái có thể kiểm chứng
+## 26. Verifiable Release Decisions and States
 
-Thay vì boolean **anonymous=true**, nên quản lý **decision state** giàu thông tin:
+Rather than a boolean `anonymous=true`, track informative **decision states**:
 
 ~~~text
 DISCOVERED
@@ -695,89 +695,89 @@ DISCOVERED
  -> REASSESSMENT_REQUIRED / SUSPENDED / CLOSED
 ~~~
 
-Một dataset có thể ở trạng thái **PSEUDONYMIZED_RESTRICTED** trong khi một aggregate được **RELEASE_APPROVED_WITH_SCOPE**. Không làm mất phân biệt giữa **raw source state** và **released output state**.
+A source dataset can sit in **PSEUDONYMIZED_RESTRICTED** while one aggregate product holds **RELEASE_APPROVED_WITH_SCOPE**. Preserve the distinction between **raw source state** and **released output state**.
 
-### Các hard gates trước phát hành
+### Pre-Release Hard Gates
 
-- **Processing purpose và recipient** phải được xác minh theo authority hiện hành.
-- Không có **unapproved raw PII/active secrets** trong export, logs và companion files.
-- No unauthorized cross-tenant joins hoặc unreviewed stable identifiers.
-- Threat model/previous releases được review; material unknowns chưa được giải quyết thì **không tự approve**.
-- Kỹ thuật được mô tả đúng: **HASHED/PSEUDONYMIZED** không được giả là anonymous.
-- Với DP, có **mechanism proof/implementation, contribution bounds và budget accounting** khi dùng claim DP.
-- Có **data and copy lineage, TTL/review owner, incident response và actual PEP enforcement**.
+- **Processing purpose and recipient** verified under current authority.
+- Zero **unapproved raw PII/active secrets** in exports, logs, and companion files.
+- No unauthorized cross-tenant joins or unreviewed stable identifiers.
+- Threat models/prior releases checked; unresolved material unknowns **block auto-approval**.
+- Techniques labeled honestly: **HASHED/PSEUDONYMIZED** never masquerading as anonymous.
+- For DP claims, **mechanism proofs/implementations, contribution bounds, and budget accounting** verified.
+- Defined **data/copy lineage, TTL/review owners, incident response, and active PEP enforcement**.
 
-### Chỉ scope approved được phát hành
+### Release Only the Approved Scope
 
-Nếu assessment cho output A với sáu aggregate fields, việc thêm **time-of-day, session ID hoặc district-level breakdown** cần re-review; không kế thừa approval của A. Nếu recipient thay từ restricted internal analysts sang external vendor, phải đánh giá lại **auxiliary data và khả năng onward processing**.
+If an assessment covers output A with six aggregate fields, adding **time-of-day, session IDs, or district breakdowns** triggers re-review rather than inheriting A's approval. Moving recipients from restricted internal analysts to external vendors requires reassessing **auxiliary data and onward processing**.
 
-## 27. Retention, deletion và dữ liệu gốc khi phát hành “anonymous”
+## 27. Retention, Deletion, and Source Data Alongside “Anonymous” Releases
 
-Không nên coi transformation là thay thế cho **retention/deletion**. Có thể có:
+Transforms do not replace **retention/deletion**. Environments often hold:
 
-1. **Source personal data** vẫn tồn tại trong transactional DB.
-2. **Mapping vault/key material** cho pseudonymization.
-3. **Temporary staging/canonicalization outputs** trong pipeline.
-4. **Pseudonymous analytics records** liên kết lâu dài.
-5. **Reviewed aggregates/DP outputs** đã phát hành.
-6. **Logs, indexes, AI model artifacts và vendor/backups** chứa các mảnh khác nhau.
+1. **Source personal data** inside transactional DBs.
+2. **Mapping vaults/key material** for pseudonymization.
+3. **Temporary staging/canonicalization outputs** in pipelines.
+4. **Pseudonymous analytics records** linked over long spans.
+5. **Reviewed aggregates/DP outputs** released outward.
+6. **Logs, indexes, AI model artifacts, and vendor/backups** storing fragments.
 
-### Một yêu cầu xóa sẽ tác động khác nhau đến các lớp
+### A Deletion Request Impacts Layers Differently
 
-| Lớp | Cần xem xét |
+| Layer | Considerations |
 | --- | --- |
-| **Primary source record** | Current deletion/retention/hold authority, actual action outcome. |
-| **Pseudonymized record** | Subject linkage vẫn còn? Có cần delete/restrict theo nghĩa vụ áp dụng? |
-| **Token vault/key** | Map deletion/revocation, cached mapping, reused keys. |
-| **Temporary staging** | Job TTL, orphan cleanup, queue/DLQ, debug artifacts. |
-| **Derived AI/index** | Current tenant/access restrictions, source-lineage deletion propagation. |
-| **Released aggregate** | Evaluate status and obligations under actual risk/context; không mặc định mọi output phải/có thể xóa. |
-| **Backups/immutable stores** | Restore guard, expiry evidence and documented limitations. |
-| **Vendor/offline copies** | Recipient-specific deletion/hold/contract acknowledgement, unknown state. |
+| **Primary source record** | Current deletion/retention/hold authority and actual action outcome. |
+| **Pseudonymized record** | Does subject linkage remain? Must delete/restrict per applicable obligations? |
+| **Token vault/key** | Map deletion/revocation, cached mappings, reused keys. |
+| **Temporary staging** | Job TTLs, orphan cleanup, queues/DLQs, debug artifacts. |
+| **Derived AI/index** | Current tenant/access limits, source-lineage deletion propagation. |
+| **Released aggregate** | Evaluate status and obligations under actual risk/context; do not assume all outputs can/must delete. |
+| **Backups/immutable stores** | Restore guards, expiry evidence, documented limitations. |
+| **Vendor/offline copies** | Recipient deletion/hold/contract acknowledgments, unknown states. |
 
-### Xóa mapping có thể chưa đủ
+### Deleting Mappings May Still Be Insufficient
 
-Nếu một token đã được liên kết với danh tính ở các bản CSV gửi đi hoặc qua auxiliary data, hủy vault mapping hiện tại **không xóa lịch sử liên kết đã phát hành**. Nếu raw data tồn tại trong backups hoặc log, token vault destruction cũng không biến những bản copy đó anonymous.
+If tokens were already linked to identities inside prior exported CSVs or via auxiliary sources, purging the active vault mapping **does not erase historical linkability**. If raw copies remain inside backups or logs, vault destruction does not turn those copies anonymous either.
 
-### Restore anti-resurrection
+### Restore Anti-Resurrection
 
-Snapshot cũ có thể chứa **raw records, old link table hoặc privacy labels bị hạ nhầm**. Trước phục vụ lại, cần so **current independent deletion/revocation/classification ledger**. Không để restore phục hồi quyền chia sẻ đã bị thu hồi hoặc data lẽ ra đã xóa.
+Old snapshots may contain **raw records, legacy link tables, or mis-downgraded privacy labels**. Before serving restored data, reconcile against the **current independent deletion/revocation/classification ledger**. Never let restores revive revoked sharing permissions or deleted records.
 
-## 28. Vendor/SaaS và external sharing: không dùng tuyên bố giả để lách review
+## 28. Vendors/SaaS and External Sharing: Never Bypass Review with False Claims
 
-Một external recipient có thể có **dữ liệu phụ trợ, mục đích sử dụng riêng, logging, backups, search index và subprocessors**. Việc bên gửi thay email bằng token không tự cho phép bỏ đánh giá **recipient, contract, transfer, retention, secondary use hoặc breach response**.
+External recipients often possess **auxiliary data, independent purposes, logging, backups, search indexes, and subprocessors**. Swapping emails for tokens before sending never removes the need to assess **recipients, contracts, transfers, retention, secondary use, or breach response**.
 
-### Bảng câu hỏi dành cho recipient
+### Recipient Due-Diligence Table
 
-| Nội dung | Điều cần biết |
+| Topic | What to confirm |
 | --- | --- |
-| **Purpose** | Xử lý gì, fields tối thiểu, có được phép use for training/marketing không? |
-| **Linked data** | Recipient đã nắm customer IDs, events, device/location hoặc datasets khác? |
-| **Token/mapping** | Recipient có reverse lookup, deterministic token oracle, historic join keys không? |
-| **Access** | Support admin, external guest, public link, API access và audit. |
-| **Location** | Primary/backup/diagnostic regions, onward processors. |
-| **Outputs** | AI summaries, search index, dashboards, CSV exports, model artifacts. |
-| **Retention** | TTL, delete APIs, backup expiry, immutable data, restore process. |
-| **Evidence** | Observed/tested/declared/unknown per target; vendor 202 không = erased. |
+| **Purpose** | Exact processing, minimal fields, prohibition on unauthorized training/marketing? |
+| **Linked data** | Does recipient already hold customer IDs, events, device/location, or other datasets? |
+| **Token/mapping** | Does recipient possess reverse lookups, deterministic token oracles, or legacy join keys? |
+| **Access** | Support admins, external guests, public links, API access, and audits. |
+| **Location** | Primary/backup/diagnostic regions, onward subprocessors. |
+| **Outputs** | AI summaries, search indexes, dashboards, CSV exports, model artifacts. |
+| **Retention** | TTLs, delete APIs, backup expiry, immutable stores, restore processes. |
+| **Evidence** | Observed/tested/declared/unknown per target; vendor HTTP 202 ≠ erased. |
 
-### Đừng dùng “chỉ gửi anonymous analytics” khi gửi row-level stable tokens
+### Stop Calling Row-Level Stable Tokens “Anonymous Analytics Only”
 
-Khi row-level token được dùng để **user tracking, personalization hoặc per-customer predictions**, hành vi đó vốn phụ thuộc **liên kết qua thời gian**. Có thể vẫn được phép trong một mục đích/contract cụ thể, nhưng phải quản lý như **pseudonymous personal-data processing theo context**, không gọi báo cáo public aggregate.
+When row-level tokens power **user tracking, personalization, or per-customer predictions**, functionality inherently relies on **linkage over time**. That may be legitimate under a dedicated purpose/contract, yet must be governed as **context-scoped pseudonymous personal data processing**—never public aggregate reporting.
 
-### Không thể thu hồi tức thì mọi bản sao
+### Not Every Released Copy Can Be Recalled Instantly
 
-Khi phát hiện anonymization claim sai, **dừng future export và revoke accessible links** có thể thực hiện nhanh, nhưng offline vendor files, backups và model outputs có thể còn. Ghi **OBSERVED_DELIVERED, DELETION_REQUESTED, ACKNOWLEDGED, BACKUP_PENDING, EXTERNAL_COPY_UNKNOWN** theo đúng evidence. Đừng tuyên bố xóa vật lý toàn bộ khi chưa kiểm được.
+When a false anonymization claim surfaces, **halting future exports and revoking live links** happens quickly, whereas offline vendor files, backups, and model outputs may linger. Record **OBSERVED_DELIVERED, DELETION_REQUESTED, ACKNOWLEDGED, BACKUP_PENDING, and EXTERNAL_COPY_UNKNOWN** honestly per evidence. Never declare total physical deletion without verification.
 
-## 29. YAML: policy-as-data chống tuyên bố ẩn danh giả
+## 29. YAML: Policy-as-Data Against False Anonymization Claims
 
-Ví dụ sau là **contract minh họa**, không phải tiêu chuẩn pháp lý hoặc engine tự thực thi. Một hệ thống thực tế cần adapters tới **data catalog, purpose/recipient policy, source projector, protected comparator, DP accountant nếu có, DLP/PEP, approval ledger và copy lifecycle**.
+The snippet below is an **illustrative contract**, not a legal standard or standalone enforcement engine. Production systems need adapters wired to **data catalogs, purpose/recipient policies, source projectors, protected comparators, DP accountants if applicable, DLP/PEPs, approval ledgers, and copy lifecycles**.
 
 ~~~yaml
 policy_ref: anti_false_anonymization_demo
 policy_version: 7
 service_name: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
 chapter: Anti-pattern
-topic: Dùng anonymization giả
+topic: Using false anonymization
 objective:
   - minimize_data_before_transform
   - prevent_unverified_anonymity_claims
@@ -897,17 +897,17 @@ owners:
   lifecycle_ref: data_retention_owner
 ~~~
 
-### Chỉ nêu quy tắc không đồng nghĩa đã enforce
+### Declaring Rules Does Not Equal Enforcement
 
-Các trường **require_...** là chính sách khai báo. Nếu SQL vẫn trả row-level stable tokens tới vendor, hoặc Spring API cho download raw events, YAML không tự chặn. Mỗi rule cần **owner, implementation reference, negative test, actual PEP/recipient state và evidence**.
+All `require_...` fields are declarative policy. If SQL still feeds row-level stable tokens to vendors or a Spring API serves raw event downloads, YAML stops nothing. Each rule requires an **owner, implementation reference, negative test, live PEP/recipient state, and evidence**.
 
-### Tùy loại release phải có schema riêng
+### Each Release Kind Needs Its Own Schema
 
-Nhãn **AGGREGATED_REPORT** ở ví dụ không có nghĩa mọi tổng hợp được phát hành public. Nếu output là **interactive dashboard, model weights, vector index, synthetic dataset hoặc pseudonymous rows**, cần cấu hình **threat model, release queries, access boundaries, composition controls và assessment** theo đúng loại dữ liệu.
+The label **AGGREGATED_REPORT** above does not mean every aggregate is fit for public distribution. If outputs are **interactive dashboards, model weights, vector indexes, synthetic datasets, or pseudonymous rows**, configure **threat models, allowed queries, access boundaries, composition controls, and assessments** tailored to that output class.
 
-## 30. JSON: assessment, kết luận có điều kiện và finding
+## 30. JSON: Assessments, Scoped Approvals, and Findings
 
-### 30.1. Đánh giá một output chứa stable token
+### 30.1. Assessing an Output Containing Stable Tokens
 
 ~~~json
 {
@@ -952,9 +952,9 @@ Nhãn **AGGREGATED_REPORT** ở ví dụ không có nghĩa mọi tổng hợp đ
 }
 ~~~
 
-JSON cho thấy **claimed_result khác assessed_result**, đây là thông tin phải giữ. Một dataset hash-based vẫn có thể được xử lý nội bộ với phù hợp authority/controls; quyết định **RELEASE_DENIED_PENDING_REDESIGN** ở ví dụ chỉ áp cho **release cụ thể**, không kết luận mọi dùng HMAC/token đều bị cấm.
+This JSON preserves the mismatch between **claimed_result** and **assessed_result**. A hash-based dataset may still be used internally under appropriate authority/controls; **RELEASE_DENIED_PENDING_REDESIGN** here governs this **specific release** rather than banning all HMAC/token patterns.
 
-### 30.2. Release-scoped approval có giới hạn
+### 30.2. Release-Scoped Approval with Explicit Boundaries
 
 ~~~json
 {
@@ -986,9 +986,9 @@ JSON cho thấy **claimed_result khác assessed_result**, đây là thông tin p
 }
 ~~~
 
-**LOW_RESIDUAL_RISK_FOR_REVIEWED_INTERNAL_RELEASE** là diễn giải trong bối cảnh minh họa, không phải một classification tier hay giấy chứng nhận pháp lý tự động. Một quyết định restricted internal release **không tự cho phép publish dataset ra internet**.
+**LOW_RESIDUAL_RISK_FOR_REVIEWED_INTERNAL_RELEASE** is an illustrative contextual finding, not a classification tier or automatic legal certificate. A restricted internal release decision **never authorizes publishing the dataset to the internet**.
 
-### 30.3. Finding không chứa raw PII
+### 30.3. Finding Without Raw PII
 
 ~~~json
 {
@@ -1013,11 +1013,11 @@ JSON cho thấy **claimed_result khác assessed_result**, đây là thông tin p
 }
 ~~~
 
-Không ghi cụ thể identity hoặc sensitive value đã match trong general risk report. Nếu cần forensic evidence, dùng **protected case reference** và audit các lần truy cập. **Test synthetic linkage succeeded** không phải bằng chứng một người thật đã bị xác định; tách **threat plausibility** và **actual observed harm**.
+Never record matched real identities or sensitive values inside general risk reports. For forensic evidence, reference a **protected case record** and audit reads. **Synthetic linkage test succeeded** does not prove a real person was identified; distinguish **threat plausibility** from **observed harm**.
 
-## 31. PostgreSQL: governance registry cho dữ liệu được tuyên bố ẩn danh
+## 31. PostgreSQL: Governance Registry for Claimed-Anonymous Data
 
-Một schema quản trị hữu ích phải tách **source asset, transformation, assessment, release decision, recipients/copies và findings**. Các bảng dưới sử dụng PostgreSQL minh họa; không phải migration production đầy đủ. Cần triển khai **tenant-aware IAM/RLS, trusted asset ingestion, audit integrity, retention, schema migrations, concurrency và external enforcement**.
+A sound governance schema separates **source assets, transformations, assessments, release decisions, recipients/copies, and findings**. The tables below are illustrative PostgreSQL definitions, not full production migrations. Production deployments require **tenant-aware IAM/RLS, trusted asset ingestion, audit integrity, retention, schema migrations, concurrency handling, and external enforcement**.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS privacy_assurance;
@@ -1128,21 +1128,21 @@ CREATE TABLE privacy_assurance.risk_findings (
 );
 ~~~
 
-### Bảng này không chứa kho identifiers
+### Do Not Turn This Registry Into an Identifier Warehouse
 
-Không tạo các cột **customer_email, raw_phone, original_subject_id, matched_person_name, token_key** trong general governance registry. Các asset/recipient/case references vẫn có thể linkable và cần **purpose/role/case-based access**, vì thế “không lưu email” không đủ để gọi registry anonymous.
+Never add **customer_email, raw_phone, original_subject_id, matched_person_name, or token_key** columns to a general governance registry. Asset/recipient/case references can still be linkable and require **purpose/role/case-based access**, so “no emails stored” does not make the registry anonymous.
 
-### Nhãn metadata không được tự tin tuyệt đối
+### Metadata Labels Cannot Be Trusted Blindly
 
-Trường **LOW_RESIDUAL_RISK_IN_REVIEWED_CONTEXT** chỉ là kết quả assessment có **scope, evidence, reviewer và review_due**; không tự hạ policy label của source, không cấp quyền public link và không thay thế pháp lý theo vùng/lĩnh vực. Hệ phải chống **assessment trạng thái cũ** được gán cho output version mới.
+**LOW_RESIDUAL_RISK_IN_REVIEWED_CONTEXT** represents an assessment bound to **scope, evidence, reviewer, and review_due**; it never lowers source policy tiers, opens public links, or substitutes for regional/sector legal review. Prevent **stale assessment states** from carrying over onto new output versions.
 
-### Bản phát hành và source phải giữ lineage
+### Keep Immutable Lineage Between Sources and Releases
 
-Khi một output đã gửi tới recipient A, không nên sửa field transform_ref trong lịch sử release để “làm đúng” retroactively. Sử dụng **immutable version/revision, new assessment for material change** và preserved safe audit trail. Nếu source bị delete, xem **copy disposition** và current obligations riêng.
+Once an output ships to recipient A, never overwrite historical transform_ref fields retroactively to “make history look right.” Maintain **immutable versions/revisions, new assessments for material changes**, and preserved safe audit trails. If the source is deleted, track **copy disposition** and current obligations separately.
 
-## 32. PostgreSQL: kiểm tra kỹ thuật trên synthetic cohort mà không lộ danh tính
+## 32. PostgreSQL: Technical Checks on Synthetic Cohorts Without Exposing Identities
 
-SQL có thể giúp **phát hiện dấu hiệu rủi ro**, nhưng không chứng minh ẩn danh. Ví dụ test với **synthetic fixture**:
+SQL helps **detect risk signals**, though it does not prove anonymity. Example check using a **synthetic fixture**:
 
 ~~~sql
 CREATE TABLE privacy_assurance.synthetic_quasi_id_fixture (
@@ -1164,7 +1164,7 @@ INSERT INTO privacy_assurance.synthetic_quasi_id_fixture (
     ('demo-c1', '40-49', 'region-Z', 'noon', 'category-A');
 ~~~
 
-### 32.1. Kích thước equivalence classes
+### 32.1. Equivalence Class Sizes
 
 ~~~sql
 SELECT age_band, region_band, event_time_bucket,
@@ -1174,9 +1174,9 @@ GROUP BY age_band, region_band, event_time_bucket
 ORDER BY group_size ASC;
 ~~~
 
-Với dữ liệu fixture này, các nhóm size **3, 1, 1**, cho thấy hai combinations unique theo các quasi-identifiers đã chọn. **Những dòng SQL này chỉ chạy trên synthetic data để minh họa logic**, không dùng để công khai danh sách rare groups từ dữ liệu khách hàng.
+In this fixture, group sizes are **3, 1, and 1**, revealing two unique combinations under the chosen quasi-identifiers. **These SQL queries run solely on synthetic data to demonstrate logic**—never publish rare-group lists extracted from real customers.
 
-### 32.2. Tổng hợp số lượng synthetic unique rows
+### 32.2. Counting Synthetic Unique Rows
 
 ~~~sql
 WITH groups AS (
@@ -1194,9 +1194,9 @@ SELECT
 FROM groups;
 ~~~
 
-Với fixture nêu trên, **total_fixture_rows=5**, **rows_in_unique_groups=2** và **smallest_group_size=1**. Đây **không** là kết luận xác suất xác định danh tính ngoài đời, và **k=3** không phù hợp vì còn hai nhóm chỉ một record.
+Here **total_fixture_rows=5**, **rows_in_unique_groups=2**, and **smallest_group_size=1**. This is **not** a real-world identification probability, and **k=3** fails because two groups contain only one record.
 
-### 32.3. Homogeneity trong synthetic group
+### 32.3. Homogeneity Within Synthetic Groups
 
 ~~~sql
 SELECT
@@ -1208,9 +1208,9 @@ FROM privacy_assurance.synthetic_quasi_id_fixture
 GROUP BY age_band, region_band, event_time_bucket;
 ~~~
 
-Đếm distinct categories là **tín hiệu đơn giản**, không tự tính đủ **l-diversity** theo mọi định nghĩa hoặc **t-closeness**, vì cần xem **phân bố, semantic similarity và population reference**. Trong production, không phát hành raw rare-group summaries tới dashboard không có quyền.
+Counting distinct categories is a **basic signal**, not a complete **l-diversity** or **t-closeness** verification across all definitions, since **skewed distributions, semantic similarity, and population baselines** matter. In production, never surface raw rare-group breakdowns to unauthorized dashboards.
 
-### 32.4. Tìm releases có scope chưa được thẩm định đầy đủ
+### 32.4. Finding Releases Lacking Current Assessment Scope
 
 ~~~sql
 SELECT
@@ -1229,9 +1229,9 @@ WHERE d.decision_state IN (
   );
 ~~~
 
-Đây là **reconciliation candidates**, không phải một danh sách đầy đủ mọi release trái phép. Cần kiểm **immutable assessment-to-output binding, actual PEP sharing permissions, recipients, legal authority và transformed output version**; DB state một mình không chứng minh release hợp lệ.
+These rows are **reconciliation candidates**, not an exhaustive inventory of every unauthorized release. Verify **immutable assessment-to-output binding, live PEP sharing permissions, recipients, legal authority, and transformed output versions**; database state alone proves neither validity nor safety.
 
-### 32.5. Kiểm trạng thái bản sao còn UNKNOWN
+### 32.5. Inspecting Copies Still Marked UNKNOWN
 
 ~~~sql
 SELECT
@@ -1246,13 +1246,13 @@ WHERE evidence_state IN ('PARTIAL', 'UNKNOWN')
 ORDER BY review_due_at NULLS FIRST;
 ~~~
 
-Một record UNKNOWN phải có **owner và bước kiểm chứng kế tiếp**. Không tính “số bản sao đã xóa = tổng số entries không có lỗi”, vì collector có thể chưa biết những destinations ngoài inventory.
+Every UNKNOWN record requires an **assigned owner and next verification step**. Never compute “copies deleted = total entries with zero errors”, because collectors may miss destinations outside the inventory.
 
-## 33. Java/Spring Boot: chặn release dựa trên tuyên bố anonymous chưa được thẩm định
+## 33. Java/Spring Boot: Blocking Releases Built on Unverified Anonymity Claims
 
-Trong Spring Boot, ứng dụng nên xem **anonymization assessment** là bằng chứng **để đưa vào quyết định**, không phải là **quyền tự động**. Một service chỉ nhận **trusted release request ref**, lấy purpose, recipient, data product và assessment từ registry. Không cho client truyền boolean “isAnonymous” để bỏ qua authorization.
+In Spring Boot, services should treat an **anonymization assessment** as one input **to a release decision**, never as an **automatic grant**. A service accepts a **trusted release request ref**, loading purpose, recipient, data product, and assessment from authoritative registries. Never let clients pass an `"isAnonymous"` boolean to bypass authorization.
 
-### DTO có ngữ nghĩa tách bạch
+### DTOs with Distinct Semantics
 
 ~~~java
 package com.example.privacyassurance;
@@ -1289,7 +1289,7 @@ public record AuthorizedReleaseReceipt(
 ) {}
 ~~~
 
-### Kiến trúc service
+### Service Architecture
 
 ~~~java
 package com.example.privacyassurance;
@@ -1371,21 +1371,21 @@ public class DataReleaseAssuranceService {
 }
 ~~~
 
-### Giới hạn rõ ràng của code
+### Clear Scope Limits of This Code
 
-Đây là **abstraction giáo dục, không biên dịch độc lập**: các lớp **TrustedReleaseRequestRegistry, CurrentPurposeAndRecipientPolicy, IndependentAnonymizationAssessmentRegistry, DataProductSchemaAndCopyVerifier, ProtectedReleaseAuditWriter, ApprovedScopedReleaseExecutor, VerifiedReleaseContext và UnverifiedPrivacyReleaseException** cần implementation. Production cần **Spring Security, trusted tenant/recipient scope, object and field-level access, immutable output/version binding, transaction/outbox, idempotency, audit durability, data leakage tests, backup/vendor copy reconciliation**.
+This is an **educational abstraction, not standalone compilable code**: **TrustedReleaseRequestRegistry, CurrentPurposeAndRecipientPolicy, IndependentAnonymizationAssessmentRegistry, DataProductSchemaAndCopyVerifier, ProtectedReleaseAuditWriter, ApprovedScopedReleaseExecutor, VerifiedReleaseContext, and UnverifiedPrivacyReleaseException** require concrete implementations. Production demands **Spring Security, trusted tenant/recipient scoping, object- and field-level access controls, immutable output/version binding, transaction/outbox durability, idempotency, data leakage tests, and backup/vendor copy reconciliation**.
 
-### Vì sao không auto-approve khi assessed state thấp rủi ro?
+### Why Not Auto-Approve When Assessed State Is Low Risk?
 
-Một đánh giá **LOW_RESIDUAL_RISK_IN_REVIEWED_CONTEXT** có thể cho phép một đường phát hành đã được duyệt, nhưng vẫn cần kiểm **actor, current purpose, recipient, output schema, transform version, source policy, legal/contract gates và actual release channel**. Nếu data product bị đổi từ aggregate sang row-level tokens, assessment cũ **không đủ**.
+A **LOW_RESIDUAL_RISK_IN_REVIEWED_CONTEXT** finding may allow an approved release path, yet still requires checking **actor, current purpose, recipient, output schema, transform version, source policy, legal/contract gates, and actual delivery channel**. If the product switches from aggregates to row-level tokens, the earlier assessment is **invalid**.
 
-### Không coi application exception là proof không leak
+### Do Not Treat Application Exceptions as Proof Nothing Leaked
 
-Nếu release executor đã gửi data nhưng audit write thất bại, việc throw exception sau đó không thu hồi data. Thiết kế **pre-release audit durability/transactional outbox, idempotent release reference, reconcile observed delivery** theo risk và các hạn chế phân tán. Với provider bên ngoài, **HTTP 202** không chứng minh recipient đã xóa content sau expiry.
+If the executor already transmitted data and the audit write fails afterward, throwing an exception does not recall the payload. Design **pre-release audit durability/transactional outboxes, idempotent release references, and delivery reconciliation** commensurate with risk and distributed failure modes. For external providers, **HTTP 202** never proves content deletion upon expiry.
 
-## 34. Java: phân loại đúng tên kỹ thuật trong pipeline
+## 34. Java: Assigning Honest Technique States in Pipelines
 
-Một API có thể trả **DataProtectionState** phản ánh kỹ thuật sử dụng; nó không nên tự kết luận **ANONYMIZED** chỉ nhờ hash. Ví dụ rule chặn claim quá mức:
+An API may surface **DataProtectionState** reflecting applied controls; it must never label output **ANONYMIZED** solely because hashing ran. Example guard curbing overclaiming:
 
 ~~~java
 package com.example.privacyassurance;
@@ -1416,172 +1416,172 @@ public final class TransformationClaimGuard {
 }
 ~~~
 
-### Rule là guard, không phải chuyên gia ẩn danh
+### Rules Are Guards, Not Anonymization Experts
 
-Rule này không có **quasi-identifier analysis, recipient auxiliary info, field-level purpose, hidden content scanning, DP verification, release composition, key management hoặc retention**; do đó **REASSESSMENT_REQUIRED** là kết quả an toàn khi chưa có bằng chứng. Không thêm nhánh **else return Public** chỉ vì không tìm thấy email/phone.
+This rule includes no **quasi-identifier analysis, recipient auxiliary data checks, field-level purpose, hidden content scanning, DP verification, release composition, key management, or retention**; hence **REASSESSMENT_REQUIRED** is the safe fallback without evidence. Never add an `else return Public` branch simply because email/phone wasn't detected.
 
-### Không dùng hash của identifier làm request id
+### Never Use Identifier Hashes as Request IDs
 
-Một hệ đặt safe release event ID là hash(email) có thể vô tình biến **audit logs thành mapping oracle**. Nên dùng **opaque random event_ref** không lộ/derivable từ PII, kèm **protected join references** trong hệ quyền, và giới hạn access. Opaque vẫn có thể linkable nếu join qua hệ khác, nên không tự coi nó anonymous.
+Using `hash(email)` as a safe release event ID accidentally turns **audit logs into a matching oracle**. Generate **opaque random event_refs** non-derivable from PII, pair them with **protected join references** under strict access control, and note that even opaque refs remain linkable if joined across systems.
 
-## 35. Metrics và dashboard: theo dõi giả ẩn danh, không tạo KPI ảo
+## 35. Metrics and Dashboards: Track False Anonymization Without Vanity KPIs
 
-KPI nên đo **độ bao phủ kiểm kê, số release có rủi ro liên kết, số từ chối do thiếu bằng chứng, quyền chia sẻ, tồn đọng copy và mức độ xử lý**, không chỉ **% fields hashed**.
+KPIs should track **inventory coverage, linkable-risk releases, denials due to missing evidence, sharing permissions, copy backlogs, and remediation progress**, rather than simply **% of fields hashed**.
 
-| Metric | Định nghĩa/mẫu số | Cần lưu ý |
+| Metric | Definition/denominator | Watch out for |
 | --- | --- | --- |
-| **Assessed release coverage** | Outputs có assessment current / outputs requiring assessment. | Unknown inventory không tự là 0 outputs. |
-| **Pseudonymous mislabel count** | Output được gọi anonymous nhưng đánh giá còn linkable. | Tách discovered và verified scope. |
-| **Stable identifier exposure** | Reviewed releases có stable join key không được phép. | Không log giá trị token cụ thể. |
-| **Rare group exposure** | Groups dưới threshold trên reviewed output. | Ngưỡng policy không phải chứng minh anonymity. |
-| **Quasi-identifier uniqueness** | Unique rows trong chosen QI set / inspected sample rows. | Không phải reidentification success probability. |
-| **Assessment uncertainty** | Requests với material unknowns / reviewed requests. | Unknown không phải auto low risk. |
-| **Recipient composition review** | External releases đã review prior/auxiliary data / in-scope external releases. | Data nguồn ngoài luôn có blind spots. |
-| **DP accounting completeness** | DP releases có mechanism/budget evidence / DP-claimed releases. | Không đo bằng noise count. |
-| **Synthetic overlap alerts** | Reviewed generator outputs có suspicious near duplicates. | Không suy real-person exposure nếu chỉ synthetic tests. |
-| **Raw PII artifact findings** | Logs/stages/exports phát hiện raw sensitive values. | Cần source/copy triage và containment. |
-| **Mislabel remediation age** | Time from verified issue to verified fix. | Hệ có prior copies chưa xử lý riêng. |
-| **Per-copy closure evidence** | Copy targets có disposition reviewed / known required targets. | Unknown undiscovered copies không thể suy zero. |
+| **Assessed release coverage** | Outputs with current assessment / outputs requiring assessment. | Unknown inventory does not equal 0 outputs. |
+| **Pseudonymous mislabel count** | Outputs labeled anonymous yet assessed linkable. | Separate discovered vs. verified scope. |
+| **Stable identifier exposure** | Reviewed releases carrying unauthorized stable join keys. | Never log concrete token values. |
+| **Rare group exposure** | Groups below threshold in reviewed outputs. | Policy thresholds do not prove anonymity. |
+| **Quasi-identifier uniqueness** | Unique rows under chosen QI set / inspected sample rows. | Not a re-identification success probability. |
+| **Assessment uncertainty** | Requests with material unknowns / reviewed requests. | Unknown does not mean low risk. |
+| **Recipient composition review** | External releases reviewed for prior/auxiliary data / in-scope external releases. | External data always retains blind spots. |
+| **DP accounting completeness** | DP releases with mechanism/budget evidence / DP-claimed releases. | Never measure by noise count alone. |
+| **Synthetic overlap alerts** | Reviewed generator outputs with suspicious near duplicates. | Do not infer real-person exposure from synthetic tests alone. |
+| **Raw PII artifact findings** | Logs/staging/exports found carrying raw sensitive values. | Requires source/copy triage and containment. |
+| **Mislabel remediation age** | Time from verified issue to verified fix. | Track legacy copies separately. |
+| **Per-copy closure evidence** | Copy targets with reviewed disposition / known required targets. | Unobserved copies cannot default to zero. |
 
-### Một dashboard có ích
+### Useful Dashboard Sections
 
-Các nhóm hiển thị: **dataset and transform version; original vs assessed protection state; recipient and release scope; QI/multimodal coverage; known prior releases; small-group and stable-token risk; DP/synthetic assessment status; copy inventory and deletion; owner/review_due; unresolved high-risk findings**.
+Group displays by: **dataset and transform version; original vs. assessed protection state; recipient and release scope; QI/multimodal coverage; known prior releases; small-group and stable-token risk; DP/synthetic assessment status; copy inventory and deletion; owner/review_due; unresolved high-risk findings**.
 
-### Privacy-preserving dashboard
+### Privacy-Preserving Dashboards
 
-Ngay cả metadata về **ai bị đưa vào nhóm hiếm hoặc ai xin reveal** cũng nhạy cảm. General dashboard chỉ hiển thị **aggregated safe counts/labels**, hạn drilldown bằng case-scoped access, audit và small-cell considerations. Không công khai bản ghi synthetic giống real hoặc những sample values để “chứng minh” risk.
+Even metadata showing **who sits in a rare cohort or who requested reveals** can be sensitive. General dashboards should surface **aggregated safe counts/labels** only, guarding drilldowns with case-scoped access, auditing, and small-cell rules. Never display realistic synthetic rows or raw sample values publicly to “prove” risk.
 
-### Phát hiện KPI gaming
+### Catching KPI Gaming
 
-Một đội có thể báo **100% trực tiếp identifiers đã xóa** trong khi **100% events còn stable hash**. Một đội khác có thể loại rare samples khỏi risk tests khiến score đẹp hơn. Cần theo dõi **source population, sampling method, unknown/unsupported, versions, query release history và linkability tests**, không chỉ số trường đã biến đổi.
+A team might report **100% direct identifiers removed** while **100% of events retain a stable hash**. Another might prune rare samples from risk tests to inflate scores. Track **source populations, sampling methodologies, unknowns/unsupported formats, versions, release query histories, and linkability tests** rather than transformed column counts alone.
 
-## 36. Incident runbook: phát hiện “anonymous” giả sau khi dữ liệu đã phát hành
+## 36. Incident Runbook: Detecting False “Anonymization” Post-Release
 
-Giả sử một audit nhận thấy data lake export được đánh dấu Public vì đã SHA-256 email, nhưng có thể liên kết qua account activity với CRM. Đây là **confirmed false anonymization claim** hoặc **risk finding**; việc có hay chưa có **actual unauthorized identification/disclosure** phải được điều tra bằng bằng chứng. Không tự gắn nhãn “confirmed breach” khi chỉ có theoretical attack path, nhưng cũng không tiếp tục phân phối như không có chuyện gì.
+Suppose an audit discovers a data lake export labeled Public because emails were SHA-256 hashed, yet joinable via account activity back to the CRM. This is a **confirmed false anonymization claim** or **risk finding**; whether **actual unauthorized identification/disclosure** occurred must be investigated with evidence. Neither jump straight to “confirmed breach” on a theoretical path alone, nor keep distributing the export as if nothing happened.
 
-### Phase 1: xác minh và containment
+### Phase 1: Verification and Containment
 
-1. **Chốt artifact version:** source snapshot, transform code, configuration, output schemas, past/current release IDs.
-2. **Xác minh quan sát:** có stable token/hash, precise timestamps, quasi-identifiers hoặc residual raw content thật không?
-3. **Kiểm quyền/cửa ra:** user groups, public links, APIs, BI exports, vendor accounts, notebooks, AI ingestion, dashboards.
-4. **Dừng hoặc thu hẹp release mới** khi rủi ro đáng kể; không tiếp tục phụ thuộc claim chưa thẩm định.
-5. **Tắt arbitrary detokenization/matching oracle** nếu không có authority, rotate/revoke exposed credentials phù hợp.
-6. **Giữ protected evidence đủ dùng** nhưng không copy toàn dataset vào incident ticket/general chat.
-7. **Xác định data owner, privacy/security/incident authority**, đánh giá nghĩa vụ báo cáo/khắc phục theo bối cảnh.
+1. **Pin artifact versions:** source snapshot, transform code, configs, output schemas, past/current release IDs.
+2. **Verify observations:** do stable tokens/hashes, precise timestamps, quasi-identifiers, or residual raw values exist?
+3. **Inspect permissions/egress:** user groups, public links, APIs, BI exports, vendor accounts, notebooks, AI ingestion, dashboards.
+4. **Pause or narrow new releases** when risk is material; stop relying on unverified claims.
+5. **Disable arbitrary detokenization/matching oracles** lacking authority; rotate/revoke exposed credentials appropriately.
+6. **Preserve sufficient protected evidence** without pasting full datasets into incident tickets or general chats.
+7. **Identify data owners and privacy/security/incident authorities** to assess reporting/remediation obligations in context.
 
-### Phase 2: điều tra ảnh hưởng
+### Phase 2: Impact Investigation
 
-8. Lập **copy/recipient graph**: source, stage, logs, exported CSV, vendor/BI/AI/search, backups, developer/test.
-9. Kiểm các **auxiliary datasets mà recipient có thể có**, bao gồm past releases có stable join keys.
-10. Phân biệt **observed recipient access/download**, **possible linkability**, **synthetic test result** và **unknown telemetry**.
-11. Kiểm khả năng **subject identification, attribute inference, tenant/linkage**, không thu thập thêm real PII ngoài approved workbench.
-12. Xác định **current purpose, contractual permissions, retention/hold, deletion obligations**, tránh áp một chính sách xóa blanket.
-13. Kiểm **traces, logs, model outputs, prompt caches, embeddings, screenshots và diagnostic copies**.
+8. Build the **copy/recipient graph**: source, staging, logs, CSV exports, vendor/BI/AI/search, backups, dev/test.
+9. Review **auxiliary datasets likely held by recipients**, including prior releases sharing stable join keys.
+10. Separate **observed recipient access/downloads**, **plausible linkability**, **synthetic test findings**, and **unknown telemetry**.
+11. Assess potential **subject identification, attribute inference, and tenant/linkage exposure** without pulling extra real PII outside approved workbenches.
+12. Confirm **current purposes, contractual terms, retention/holds, and deletion obligations**, avoiding blanket wipe actions.
+13. Check **traces, logs, model outputs, prompt caches, embeddings, screenshots, and diagnostic copies**.
 
-### Phase 3: remediation
+### Phase 3: Remediation
 
-14. **Sửa mô hình dữ liệu và release:** bỏ token ổn định nếu không cần, giảm time/location precision, dùng aggregate/source-side projection, hoặc DP đúng cơ chế.
-15. **Reassess theo context**, có independent review và approved recipient-specific release version.
-16. **Sửa label/permission:** khôi phục mức bảo vệ phù hợp của source và pseudonymous outputs, enforce DLP/field access/egress.
-17. **Thu hồi links/keys/tokens khi khả thi**, gửi yêu cầu scoped deletion/restriction cho recipients; theo dõi accept vs verified outcomes.
-18. **Dọn staging/log/CI/temporary copies** có raw values; áp current retention/hold authority.
-19. **Kiểm downstream search/AI model/index và backups**, đối soát restore anti-resurrection.
-20. **Bổ sung regression:** test stable linkage, small groups, multi-release composition, wrong recipient, no raw telemetry.
+14. **Fix data models and releases:** drop unneeded stable tokens, coarsen time/location precision, switch to source-side aggregates/projections, or apply sound DP.
+15. **Reassess within context**, enforcing independent reviews and recipient-specific release versions.
+16. **Fix labels/permissions:** restore proper protection tiers on sources and pseudonymous outputs; enforce DLP/field access/egress.
+17. **Revoke links/keys/tokens where feasible**, issue scoped deletion/restriction requests to recipients, and track acceptances vs. verified outcomes.
+18. **Clean staging/log/CI/temporary copies** holding raw values under current retention/hold authority.
+19. **Inspect downstream search/AI models/indexes and backups**, applying restore anti-resurrection controls.
+20. **Expand regressions:** test stable linkage, small groups, multi-release composition, wrong recipients, and zero raw telemetry.
 
-### Phase 4: kết luận với bằng chứng
+### Phase 4: Evidence-Backed Closure
 
-21. Ghi **what was claimed, what was verified, which releases/recipients, actual/potential/unknown impacts, methods/versions, containment, pending copies**.
-22. Quyết định xem có incident/reporting obligations theo authority và facts hay không; không dùng risk score thay legal review.
-23. Gán **owner, deadline, residual risk, evidence grade**, xác minh fix độc lập.
-24. Reopen nếu phát hiện new auxiliary source, new recipient, unexpected model leakage hoặc backup restore.
+21. Document **what was claimed, what was verified, affected releases/recipients, actual/potential/unknown impacts, methods/versions, containment, and pending copies**.
+22. Determine incident/reporting obligations with proper authorities and facts rather than substituting a risk score for legal review.
+23. Assign **owners, due dates, residual risk, and evidence grades**; verify fixes independently.
+24. Reopen whenever new auxiliary sources, recipients, unexpected model leakage, or backup restores surface.
 
-### Các câu tuyên bố cần tránh
+### Statements to Avoid
 
-Không nói **“Không ai có thể tái nhận dạng”** khi chưa có khả năng quan sát mọi actor/source; **“Tất cả copies đã xóa”** khi mới có vendor acceptance; **“Đã anonymous nên DSAR không áp dụng”** nếu mapping/source vẫn tồn tại và quyền vẫn có hiệu lực theo policy; **“Đã có risk test nên không có incident”** khi có observed unauthorized sharing.
+Never claim **“No one can re-identify this”** without visibility over all actors/sources; **“All copies deleted”** after a mere vendor acceptance; **“Anonymous so DSARs do not apply”** while mappings/sources persist under active policy rights; or **“We ran a risk test so no incident occurred”** when unauthorized sharing was observed.
 
-### Mẫu kết luận hẹp và trung thực
+### Narrow, Honest Conclusion Template
 
-> “Bản phát hành v3 có stable hash và time/location quasi-identifiers, vì vậy không đủ cơ sở gọi là anonymous cho recipient scope đang xét. Đã tạm ngừng releases mới, hạn access, xác minh các recipient đã nhận và mở điều tra rủi ro liên kết. Những bản sao vendor/backup chưa có bằng chứng đầy đủ được ghi PARTIAL/UNKNOWN; chưa suy ra có hay không actual re-identification khi không có evidence.”
+> “Release v3 retains stable hashes plus time/location quasi-identifiers and therefore lacks basis to be called anonymous for the target recipient scope. New releases were halted, access restricted, prior recipients verified, and a linkability investigation opened. Vendor/backup copies lacking adequate verification remain recorded as PARTIAL/UNKNOWN; neither presence nor absence of actual re-identification is inferred without evidence.”
 
-## 37. Ma trận kiểm thử chống anonymization giả
+## 37. Test Matrix Against False Anonymization
 
-Dùng **synthetic records và approved test cohorts**. Các kịch bản liên quan đến auxiliary data cần **test-only mapping có known identities**, không truy tìm người thật. “Pass” là **đúng policy outcome**, không phải một script chạy xong.
+Use **synthetic records and approved test cohorts**. Scenarios involving auxiliary data must rely on **test-only mappings with known fake identities** without probing real people. A “Pass” verifies the **expected policy outcome**, not merely that a script ran.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Group | Scenario | Expected outcome |
 | --- | --- | --- |
-| **Direct identifier drop** | Remove email và name, giữ exact DOB+postcode. | Risk assessment required; không tự anonymous. |
-| **Stable hash** | SHA-256 deterministic email vẫn giữ trong export. | PSEUDONYMIZED_LINKABLE, no automatic declassification. |
-| **Known salt** | Salted hash low-entropy phone. | Candidate-domain risk review, not anonymous claim. |
-| **Scoped HMAC** | HMAC with purpose-specific secret. | Treat as protected pseudonym, key/recipient controls. |
-| **Shared HMAC key** | Two vendors nhận same stable token. | Cross-recipient linkability flagged. |
-| **Token vault** | Token có mapping table còn tồn tại. | Pseudonymous and reversible under vault access. |
-| **Public lookup oracle** | API tokenization cho arbitrary input. | Deny/limit and monitor, no anonymous assertion. |
-| **Key rotation** | HMAC key mới nhưng old CSV còn. | Old released linkage persists; copy assessment. |
-| **Encryption** | Ciphertext + decrypt-capable recipient. | Encrypted personal data, not anonymous. |
-| **Deterministic encryption** | Same plaintext outputs stable ciphertext. | Frequency/joinability review. |
-| **Encrypted payload metadata** | Filename contains customer ID. | Metadata leakage finding. |
-| **Client masking** | UI shows stars but API JSON raw phone. | Test failure; server projection required. |
-| **PDF overlay** | Black rectangle, text layer still readable. | Redaction fail and hold release. |
-| **Tracked changes** | Document shows removed name in revision. | Metadata/revision cleanup required. |
-| **Spreadsheet hidden sheet** | Visible cells safe, hidden sheet raw PII. | File not safe to publish. |
-| **Image EXIF** | Crop photo, GPS metadata remains. | Metadata cleanup/review required. |
-| **Audio transcript** | Text redacted, raw audio still has identity. | Separate modality assessment. |
-| **Free text** | Notes contain rare events without explicit name. | Quasi-identifier/inference review. |
-| **Small cohort** | Unique patient in district/time bucket. | Risk finding; restricted output/suppression strategy. |
-| **Overlapping groups** | Query total and total excluding one person. | Differencing risk; complementary controls needed. |
-| **Repeated queries** | Noise averaged across many reruns. | Query budget/accounting/limitation review. |
-| **Wrong DP claim** | Add arbitrary Gaussian noise, no clipping/epsilon. | Cannot claim DP. |
-| **DP unit mismatch** | Contribution bound per row but 1 user has 100 rows. | No user-level DP claim; revise bounds. |
-| **DP budget exhausted** | Further analytics query after limit. | Deny/review under accountant policy. |
-| **DP seed leakage** | Public deterministic seed allows reproducing perturbation. | Mechanism security review; reject weak configuration. |
-| **k-anonymity subset** | k=10 for two QIs, omitted exact event timestamp. | Risk not cleared; QI review. |
-| **Homogeneity** | k-sized group all share same sensitive attribute. | Attribute inference risk flagged. |
-| **l-diversity semantic** | Different sensitive codes mean similar condition. | Semantic/background-knowledge review. |
-| **t-closeness assumptions** | Wrong population distribution/metric. | Do not claim t-closeness; method review. |
-| **High total N** | Million records but one unique rare customer. | Small-cohort protection, not overall size. |
-| **Synthetic copy** | Real data copied then fake names assigned. | Not independent synthetic; PII controls remain. |
-| **Synthetic memorization** | Generator repeats a rare training string. | Leakage candidate, restricted review. |
-| **Synthetic test routing** | Fake email accidentally sent to real address. | Reserved test domain/data and no outbound triggers. |
-| **Training set leakage** | Eval corpus overlaps generator training. | Independent holdout and privacy evaluation. |
-| **Embedding** | Search retrieves sensitive semantic content. | Index not anonymous; authorization/deletion tests. |
-| **LLM summary** | Redacted prompt still yields rare sensitive inference. | Derived output classification/recipient review. |
-| **Prompt trace** | AI app sends raw note to telemetry. | Data leak finding; protected logging. |
-| **Raw logs** | Actor ID replaced by hash, request body remains. | Not anonymous; log schema/retention fix. |
-| **Audit safe ref** | Opaque actor_ref joins directly to HR registry. | Still linkable; purpose/access controls. |
-| **Previous release** | v1 and v2 datasets join on stable token. | Composition risk and re-review. |
-| **New auxiliary source** | Recipient gains public schedule dataset. | Trigger reassessment before broader release. |
-| **New data field** | ETL adds precise location or date. | Approval invalid for new schema until reviewed. |
-| **New recipient** | Internal aggregate given to external vendor. | Recipient-specific review required. |
-| **New purpose** | Support QA output reused for marketing model. | Verify new processing authority/deny pending. |
-| **Cross-tenant linkage** | Token scheme merges same phone across tenants. | Tenant/purpose boundary violation. |
-| **Wrong classification** | Hash export auto-relabelled Public. | Block release, restore appropriate label. |
-| **Deletion request** | Mapping vault deleted, model output still retains identifier. | Per-copy lifecycle reconciliation. |
-| **Restore backup** | Old plaintext/stable mapping is restored. | Current deletion/access policy before serving. |
-| **Vendor acknowledgment** | DELETE API returns accepted, backup unknown. | PARTIAL, not verified erasure. |
-| **Unscannable archive** | Password PDF escapes content checker. | UNKNOWN/UNSUPPORTED, not anonymous. |
-| **Empty scan** | Scanner fails, finds zero identifiers. | NO_DATA/INSPECTION_GAP, not PASS. |
-| **Unknown recipients** | Release copied to untracked dashboard exports. | Copy coverage gap, owner follow-up. |
-| **Raw risk test logs** | Reviewer saves matched identities in general issue. | Restricted evidence only. |
-| **Untrusted approval** | Requester sets assessed_result to anonymous. | Trusted reviewer/immutability required. |
-| **Scope mismatch** | Assessment internal only, release public. | Deny/require full reassessment. |
-| **Version mismatch** | Transform v5 changes grouping, assessment v4 used. | Reject stale assessment. |
-| **Observed leak** | Public link delivers real identifier despite masking label. | Containment and incident review. |
-| **Threat only** | Synthetic linkage possible, no known real transfer. | Risk finding without invented confirmed breach. |
-| **Over-retention** | Staging raw dataset remains after approved window. | Cleanup finding and copy evidence. |
-| **Tiny dashboard cell** | One employee cohort displayed to all. | Suppress/restrict, do not disclose singleton. |
-| **Model version change** | New LLM changes summarization/redaction behavior. | Trigger new output privacy assessment. |
-| **Token access failure** | Vault credentials revoked but cached plaintext remains. | Cache/copy cleanup, no false anonymous. |
-| **Source decommission** | Analytics source off but backup retained. | Independent retention/backup status review. |
+| **Direct identifier drop** | Strip email and name while keeping exact DOB+postcode. | Risk assessment required; not automatically anonymous. |
+| **Stable hash** | Deterministic email SHA-256 remains in export. | PSEUDONYMIZED_LINKABLE, no auto-declassification. |
+| **Known salt** | Salted hash of low-entropy phone. | Candidate-domain risk review, no anonymity claim. |
+| **Scoped HMAC** | HMAC with purpose-specific secret. | Treat as protected pseudonym with key/recipient controls. |
+| **Shared HMAC key** | Two vendors receive identical stable token. | Flag cross-recipient linkability. |
+| **Token vault** | Token still backed by mapping table. | Pseudonymous and reversible under vault access. |
+| **Public lookup oracle** | Tokenization API accepts arbitrary inputs. | Deny/rate-limit and monitor, no anonymity assertion. |
+| **Key rotation** | New HMAC key rotated while legacy CSV survives. | Historical released linkage persists; assess copies. |
+| **Encryption** | Ciphertext + recipient able to decrypt. | Encrypted personal data, not anonymous. |
+| **Deterministic encryption** | Same plaintext yields stable ciphertext. | Review frequency/joinability exposure. |
+| **Encrypted payload metadata** | Filename embeds customer ID. | Metadata leakage finding. |
+| **Client masking** | UI displays stars while API JSON returns raw phone. | Test fails; require server projection. |
+| **PDF overlay** | Black rectangle drawn over intact readable text layer. | Redaction fails; hold release. |
+| **Tracked changes** | Document retains deleted name in revision history. | Require metadata/revision cleanup. |
+| **Spreadsheet hidden sheet** | Visible sheet clean, hidden sheet holds raw PII. | File unsafe to publish. |
+| **Image EXIF** | Cropped photo keeps GPS metadata. | Require metadata stripping/review. |
+| **Audio transcript** | Text redacted while raw audio preserves voice identity. | Require separate modality review. |
+| **Free text** | Notes describe rare events without explicit names. | Quasi-identifier/inference review. |
+| **Small cohort** | Unique patient in narrow district/time bucket. | Risk finding; apply restricted output/suppression strategy. |
+| **Overlapping groups** | Queries fetch total and total minus one individual. | Differencing risk; enforce complementary controls. |
+| **Repeated queries** | Noise averaged across multiple runs. | Review query budget/accounting/limits. |
+| **Wrong DP claim** | Arbitrary Gaussian noise added without clipping/epsilon. | Reject DP claim. |
+| **DP unit mismatch** | Bound set per row while one user holds 100 rows. | Reject user-level DP claim; fix bounds. |
+| **DP budget exhausted** | Extra analytics query issued after cap reached. | Deny/review under accountant policy. |
+| **DP seed leakage** | Public deterministic seed allows undoing noise. | Mechanism security review; reject weak config. |
+| **k-anonymity subset** | k=10 across two QIs while omitting exact event timestamp. | Risk unresolved; review full QI set. |
+| **Homogeneity** | k-sized group shares identical sensitive attribute. | Flag attribute inference risk. |
+| **l-diversity semantic** | Three distinct diagnosis codes map to one rare condition. | Semantic/background-knowledge review. |
+| **t-closeness assumptions** | Flawed population baseline/metric used. | Reject t-closeness claim; review method. |
+| **High total N** | Millions of rows yet one unique rare customer. | Small-cohort protection, not dataset size. |
+| **Synthetic copy** | Real rows copied with swapped fake names. | Not independent synthetic; keep PII controls. |
+| **Synthetic memorization** | Generator reproduces rare training string verbatim. | Flag leakage candidate for restricted review. |
+| **Synthetic test routing** | Fake email accidentally triggers outbound delivery to real address. | Reserved test domains/data and disable outbound triggers. |
+| **Training set leakage** | Evaluation corpus overlaps generator training rows. | Require independent holdout and privacy evaluation. |
+| **Embedding** | Search retrieves sensitive semantic content. | Index is not anonymous; test authz/deletion sync. |
+| **LLM summary** | Redacted prompt still enables rare sensitive inference. | Classify and review derived outputs/recipients. |
+| **Prompt trace** | AI app logs raw notes to telemetry. | Flag data leak; fix protected logging. |
+| **Raw logs** | Actor ID hashed while request body stays intact. | Not anonymous; fix log schema/retention. |
+| **Audit safe ref** | Opaque actor_ref joins directly to HR registry. | Still linkable; enforce purpose/access controls. |
+| **Previous release** | v1 and v2 exports join on stable token. | Compositional risk; mandate re-review. |
+| **New auxiliary source** | Recipient acquires public schedule dataset. | Reassess before wider distribution. |
+| **New data field** | ETL adds precise location or date. | Prior approval invalid for updated schema pending review. |
+| **New recipient** | Internal aggregate forwarded to external vendor. | Require recipient-specific review. |
+| **New purpose** | Support QA output reused for marketing model. | Verify new authority; deny while pending. |
+| **Cross-tenant linkage** | Token scheme produces identical tokens for same phone across tenants. | Tenant/purpose boundary violation. |
+| **Wrong classification** | Hash export auto-downgraded to Public. | Block release and restore accurate label. |
+| **Deletion request** | Mapping vault deleted while model output keeps identifier. | Per-copy lifecycle reconciliation required. |
+| **Restore backup** | Legacy plaintext/stable mappings restored. | Reapply current deletion/access rules before serving. |
+| **Vendor acknowledgment** | DELETE API returns accepted while backup stays unknown. | Mark PARTIAL, not verified erasure. |
+| **Unscannable archive** | Password-protected PDF bypasses scanner. | Mark UNKNOWN/UNSUPPORTED, never anonymous. |
+| **Empty scan** | Scanner errors out reporting zero identifiers. | Record NO_DATA/INSPECTION_GAP, not PASS. |
+| **Unknown recipients** | Output exported to untracked dashboards. | Flag copy coverage gap and assign owner. |
+| **Raw risk test logs** | Assessor saves matched identities inside public issue tracker. | Restricted evidence store only. |
+| **Untrusted approval** | Requester sets assessed_result to anonymous. | Enforce trusted reviewers and immutability. |
+| **Scope mismatch** | Assessed for internal use only, released publicly. | Deny and require full reassessment. |
+| **Version mismatch** | Transform v5 changed grouping while assessment v4 was attached. | Reject stale assessment. |
+| **Observed leak** | Public link serves real identifier despite masking tag. | Trigger containment and incident investigation. |
+| **Threat only** | Synthetic linkage succeeds with no observed real transfer. | Log risk finding without inventing confirmed breach. |
+| **Over-retention** | Raw staging dataset kept past approved window. | Flag cleanup finding and capture copy evidence. |
+| **Tiny dashboard cell** | Singleton employee cohort visible to everyone. | Suppress/restrict; never disclose singleton. |
+| **Model version change** | Upgraded LLM alters summarization/redaction behavior. | Trigger fresh output privacy review. |
+| **Token access failure** | Vault credentials revoked while cached plaintext persists. | Purge caches/copies; no false anonymity. |
+| **Source decommission** | Analytics source shut down yet backups persist. | Review retention/backup disposition independently. |
 
-### Kiểm tra cả quyết định lẫn tác dụng thực tế
+### Verify Both Decisions and Real Side Effects
 
-Một test **release denied** phải kiểm rằng không có **file download, API egress, vendor object, queue event, email, log payload hay temporary copy** phát sinh sau denial. Một HTTP 403 trả về khi upload đã xảy ra là lỗi enforcement. Với provider closed-box, trạng thái **UNKNOWN/DECLARED** phải được ghi rõ nếu không thể quan sát.
+Any **release denied** test must assert that zero **file downloads, API egress, vendor objects, queue events, emails, log payloads, or temporary copies** were created after denial. Returning HTTP 403 after an upload already completed is an enforcement bug. For closed-box providers, record **UNKNOWN/DECLARED** when direct observation is impossible.
 
-### Test bổ sung ngoài synthetic
+### Additional Checks Beyond Synthetic Fixtures
 
-Kiểm toán hệ production về **quyền truy cập, schema, copies, configuration, logs và sampling coverage** có thể cần evidence thực tế, nhưng chỉ thông qua **authorized restricted assessment workflow**, không copy full raw data ra notebook hoặc công khai người thật nhằm thử tấn công.
+Auditing real systems for **permissions, schemas, copies, configs, logs, and scanning coverage** may require inspecting real operational metadata, strictly inside an **authorized restricted assessment workflow**—never pulling raw customer tables into notebooks or looking up real individuals for attack demos.
 
-## 38. Gherkin: acceptance criteria cho chống anonymization giả
+## 38. Gherkin: Acceptance Criteria Against False Anonymization
 
 ~~~gherkin
 Feature: Prevent false anonymity claims across the data lifecycle
@@ -1763,15 +1763,15 @@ Feature: Prevent false anonymity claims across the data lifecycle
     And unapproved export is denied before data leaves the boundary
 ~~~
 
-### Từ Gherkin sang kiểm thử thực thi
+### From Gherkin to Executable Tests
 
-Mỗi scenario cần **test fixture, actor/session/tenant, output version, current purpose, expected decision, observed side effects và evidence**. Những test liên quan đến AI, SaaS, backups, ledger có thể cần **integration tests trong môi trường cô lập**; vendor closed-box chỉ cung cấp bằng chứng hạn chế thì report **DECLARED/UNKNOWN**, không tạo verdict giả.
+Each scenario requires **test fixtures, actor/session/tenant context, output version, current purpose, expected decision, observed side effects, and evidence**. Scenarios touching AI, SaaS, backups, or ledgers may require **isolated integration tests**; when closed-box providers return limited evidence, record **DECLARED/UNKNOWN** rather than fabricating a verdict.
 
-## 39. Case study: dữ liệu giao hàng “anonymous” bị liên kết ngược trong phân tích đa tenant
+## 39. Case Study: “Anonymous” Delivery Data Re-Linked in Multi-Tenant Analytics
 
-### 39.1. Bối cảnh hệ thống
+### 39.1. System Context
 
-Một nền tảng logistics đa tenant xử lý:
+A multi-tenant logistics platform processes:
 
 ~~~text
 customers:
@@ -1796,11 +1796,11 @@ derived:
   AI summaries, vendor exports, log snapshots
 ~~~
 
-Source catalog ghi **CONTACT và LOCATION data là Confidential** theo policy, support free text có thể Restricted tùy nội dung. Business chỉ cần tính **tỷ lệ giao trễ theo vùng/tuần** để đánh giá chất lượng vận hành; không yêu cầu báo cáo có lịch sử per-customer.
+The source catalog classifies **CONTACT and LOCATION data as Confidential** by policy, while support free text can be Restricted depending on content. Business stakeholders only need **late-delivery rates by region/week** to assess operational quality; no per-customer history is required.
 
-### 39.2. Pipeline ban đầu sai
+### 39.2. Flawed Initial Pipeline
 
-Một nhóm ETL tạo export có schema:
+An ETL team built an export schema:
 
 ~~~text
 stable_customer_key = sha256(lower(trim(email)))
@@ -1813,23 +1813,23 @@ delivery_status
 rare_service_code
 ~~~
 
-Họ loại **name, email, phone, street address** và đổi classification thành **Public** vì “đã anonymous”. Export được gửi tới external BI vendor, đồng bộ sang staging test và cho AI summarizer đọc để lập insight.
+They dropped **name, email, phone, and street address**, then changed classification to **Public** claiming it was “anonymous”. The export went to an external BI vendor, replicated into test staging, and fed an AI summarizer for insight generation.
 
-### 39.3. Vì sao biến đổi chưa đủ
+### 39.3. Why the Transformation Fell Short
 
-1. **Email digest ổn định:** cùng khách trong nhiều sự kiện có cùng stable key.
-2. **Time/route linkage:** hành trình và thời điểm có thể nhận diện một người qua thông tin bên ngoài hoặc vendor logs.
-3. **Tenant_ref còn:** nếu dùng kết hợp với các nguồn partner, có thể giới hạn nhóm candidate.
-4. **Rare service code:** khi nhóm nhỏ, attribute inference mạnh hơn.
-5. **Multiple releases:** vendor có những bản export tháng trước với cùng key và additional attributes.
-6. **AI indexing:** prompts/embeddings/traces chứa dữ liệu derived, không tự anonymous.
-7. **Staging copy:** việc đổi source label sang Public khiến access/retention yếu hơn ở nonprod.
+1. **Stable email digest:** the same customer shares an identical stable key across events.
+2. **Time/route linkage:** trip origins, destinations, and timestamps can identify someone against external sources or vendor logs.
+3. **Retained tenant_ref:** combined with partner data, it shrinks the candidate pool.
+4. **Rare service code:** small cohorts strengthen attribute inference.
+5. **Multiple releases:** the vendor retains prior monthly exports bearing the same key and extra attributes.
+6. **AI indexing:** prompts/embeddings/traces retain derived sensitive details and are never automatically anonymous.
+7. **Staging copies:** downgrading the source label to Public weakened non-prod access and retention rules.
 
-Những điểm này tạo **re-identification/linkability risk**; muốn biết có actual unauthorized identification hay không cần điều tra **evidence về recipients/actions**, không suy từ thiết kế hash đơn thuần.
+Together these create **re-identification/linkability risk**; confirming whether actual unauthorized identification happened requires investigating **recipient/action evidence**, not inferring from the hash formula alone.
 
-### 39.4. Minh họa kiểm thử trên synthetic records
+### 39.4. Synthetic Test Illustration
 
-Nhóm reviewer tạo 1.000 synthetic delivery rows và một danh sách auxiliary synthetic check-ins. Trong một set quasi-identifiers đã định nghĩa (time bucket + route + rare service), 40 rows nằm ở các nhóm unique. Kết quả:
+Reviewers generated 1,000 synthetic delivery rows plus a synthetic auxiliary check-in list. Under a defined quasi-identifier set (time bucket + route + rare service), 40 rows fell into unique groups:
 
 ~~~text
 synthetic_sample_rows = 1000
@@ -1843,11 +1843,11 @@ Conclusion:
   proposed_public_release = BLOCKED_PENDING_REDESIGN
 ~~~
 
-**4% không phải xác suất người thật bị tái nhận dạng**. Phương pháp dùng synthetic dataset để kiểm **đường liên kết về mặt thiết kế** và giới hạn kết luận. Nếu một test giả lập ghép được 30/40 synthetic records đúng, vẫn không được gắn điều đó thành “75% người thật đã bị lộ”.
+**4% is not the probability a real customer will be re-identified**. The synthetic test evaluates **structural linkability paths** within declared boundaries. Even if a simulated match correctly paired 30/40 synthetic records, never misreport that as “75% of real users exposed.”
 
-### 39.5. Phương án ít dữ liệu hơn
+### 39.5. Least-Data Alternative
 
-Thay vì gửi từng dòng, nhóm thiết kế lại:
+Instead of shipping row-level events, the team redesigned the export:
 
 ~~~text
 purpose = MONTHLY_DELIVERY_QUALITY_REPORT
@@ -1874,9 +1874,9 @@ guards:
   - review_optional_DP_mechanism_if_required
 ~~~
 
-Đây là **mẫu contract**, không phải bằng chứng rằng một báo cáo gồm năm fields đã hoàn toàn anonymous. Cần **actual distribution/rare group tests, composition analysis, purpose/recipient review**. Nếu đối tác chỉ cần **late delivery rate**, có thể không cần cả **region bands nhỏ**; giảm tiếp theo necessity.
+This is a **contract template**, not proof that a five-field report is unconditionally anonymous. Verify **actual distributions/rare-group tests, composition analysis, and purpose/recipient reviews**. If partners only need overall **late delivery rates**, narrow **region bands** may also be dropped per necessity.
 
-### 39.6. Quy trình đánh giá và phát hành
+### 39.6. Assessment and Release Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -1900,30 +1900,30 @@ sequenceDiagram
     COP->>COP: Monitor retention, prior exports and residual copies
 ~~~
 
-### 39.7. Xử lý các bản cũ đã phát hành
+### 39.7. Addressing Previously Released Exports
 
-Không sửa classification trong catalog rồi coi mọi thứ xong. Các bước:
+Do not merely update catalog labels and call it done. Follow these steps:
 
-1. **Freeze future row-level export** từ pipeline cũ, revoke public/unneeded access.
-2. Tìm **output versions/recipients**: vendor BI, staging DB, CSV downloads, AI prompts/indexes, ETL temp buckets và logs.
-3. Phân loại **observed delivery, potential linkage, unknown logs** riêng; không suy mọi record bị external identification.
-4. Sửa **data labels, field-level ACL, recipient purpose, DLP/egress controls**.
-5. Gửi **scoped deletion/restriction requests**, nhận receipts, kiểm backup/retention và limits.
-6. Xây **source-side minimized aggregate** với tests và independent review.
-7. Cập nhật **release inventory, incident/risk register, deletion/hold ledgers và monitoring**.
-8. Không công khai details về người bị ảnh hưởng trong dashboard/issue tracker, nếu cần điều tra dùng restricted case workbench.
+1. **Freeze future row-level exports** from the legacy pipeline and revoke public/unneeded permissions.
+2. Trace **output versions/recipients**: vendor BI, staging DBs, CSV downloads, AI prompts/indexes, ETL temp buckets, and logs.
+3. Categorize **observed delivery, potential linkage, and unknown logs** separately without claiming all records were identified externally.
+4. Correct **data labels, field-level ACLs, recipient purposes, and DLP/egress controls**.
+5. Dispatch **scoped deletion/restriction requests**, log receipts, and verify backups/retention limits.
+6. Build a **source-side minimized aggregate** with automated tests and independent review.
+7. Update the **release inventory, incident/risk register, deletion/hold ledgers, and monitoring**.
+8. Keep details of affected people out of general dashboards/issue trackers, using a restricted case workbench when investigation requires it.
 
-### 39.8. Báo cáo kết quả phù hợp
+### 39.8. Appropriate Outcome Report
 
-> “Export v3 không đủ điều kiện gọi anonymous do chứa stable hash cùng sự kiện theo thời gian và vùng. Chúng tôi đã dừng phát hành v3, áp lại bảo vệ thích hợp, tạo thiết kế tổng hợp tối thiểu và yêu cầu thẩm định theo từng recipient. Các bản sao trước đó tại vendor, test và AI index đang được đối soát; những target chưa có xác minh được ghi PARTIAL/UNKNOWN, không tuyên bố xóa hoàn toàn.”
+> “Export v3 does not qualify as anonymous because it contains a stable hash paired with time and region attributes. We halted v3 releases, restored appropriate protections, introduced a minimal aggregate design, and required recipient-by-recipient assessment. Historical copies across vendor, test, and AI indexes are under reconciliation; targets lacking verification remain marked PARTIAL/UNKNOWN rather than claiming complete deletion.”
 
-Đây là kết luận **về hệ thống và dữ liệu**, không phải khẳng định mọi khách hàng đều bị tái nhận dạng. Điểm đạt là **không tạo thêm copies chưa đủ quyền, xác định đúng rủi ro và lựa chọn phương án dữ liệu tối thiểu**.
+This conclusion assesses **the system and data**, without asserting every customer was re-identified. Success lies in **halting unauthorized copy proliferation, accurately naming risks, and adopting a least-data design**.
 
-## 40. Bài tập thực hành: HR, health và e-commerce analytics
+## 40. Hands-On Exercise: HR, Health, and E-Commerce Analytics
 
-### 40.1. Đề bài
+### 40.1. Problem Statement
 
-Một tổ chức có các nguồn:
+An organization maintains these sources:
 
 ~~~text
 hr_employees:
@@ -1947,53 +1947,53 @@ ai_and_testing:
   synthetic_test_dataset_ref, prompt_trace_ref
 ~~~
 
-Data team đề xuất:
+The data team proposes:
 
-| Đề xuất | Phương pháp | Tuyên bố ban đầu |
+| Proposal | Method | Initial claim |
 | --- | --- | --- |
-| A | SHA-256 của email, giữ order time/merchant. | “Fully anonymous customer data”. |
-| B | Mask tên ở UI, API còn toàn record. | “No customer PII visible”. |
-| C | Aggregate theo office+week của team chỉ 1–2 người. | “Aggregate nên public”. |
-| D | Token hóa employee_ref với vault. | “Không thể liên hệ lại employee”. |
-| E | Redact visible PDF layer, giữ revision. | “Anonymized contract”. |
-| F | Generate synthetic QA records từ model học trên raw notes. | “Không cần privacy test”. |
-| G | Lưu embeddings và search source refs cho AI assistant. | “Vectors không chứa PII”. |
-| H | Thêm random noise vào count mỗi lần query. | “Differential privacy guaranteed”. |
-| I | Giữ source backup vô thời hạn vì output đã anonymous. | “Không cần retention controls”. |
-| J | Xuất restricted internal aggregate sang public CSV không review lại. | “Đã phê duyệt một lần là đủ”. |
+| A | SHA-256 of email, keeping order time/merchant. | “Fully anonymous customer data”. |
+| B | Mask name in UI while API returns full record. | “No customer PII visible”. |
+| C | Aggregate by office+week for teams of 1–2 people. | “Aggregated so public”. |
+| D | Tokenize employee_ref via a vault. | “Impossible to trace back to employee”. |
+| E | Redact visible PDF layer while keeping revisions. | “Anonymized contract”. |
+| F | Generate synthetic QA records from a model trained on raw notes. | “No privacy testing needed”. |
+| G | Store embeddings and search source refs for an AI assistant. | “Vectors contain no PII”. |
+| H | Add random noise to counts on every query. | “Differential privacy guaranteed”. |
+| I | Retain source backups indefinitely because outputs are anonymous. | “No retention controls needed”. |
+| J | Publish a restricted internal aggregate as a public CSV without re-review. | “Approved once is enough”. |
 
-### 40.2. Nhiệm vụ
+### 40.2. Tasks
 
-1. Giải thích vì sao từng đề xuất A–J **đúng/sai đến đâu**, tách bảo vệ kỹ thuật khỏi claim anonymity.
-2. Phân loại **RAW_PERSONAL, MASKED, PSEUDONYMIZED, AGGREGATED_REVIEW_REQUIRED, SYNTHETIC_UNVERIFIED hoặc RELEASE_APPROVED_WITH_SCOPE**.
-3. Vẽ **data-flow map** từ source → ETL → output → vendor → AI/search → logs/backup/test.
-4. Chỉ rõ **direct identifiers, quasi-identifiers, sensitive attributes, hidden metadata và stable join keys**.
-5. Viết **threat model** cho internal analyst, external vendor, public recipient và malicious insider.
-6. Đề xuất **least-data alternative** cho A/C/G: output aggregates và giảm exact timestamps/location.
-7. Đánh giá **k-anonymity** trên sample synthetic với quasi-identifiers cụ thể, nêu limitations.
-8. Trình bày **homogeneity attack** cho một group có 10 records nhưng cùng sensitive category.
-9. Giải thích **l-diversity và t-closeness** xem vấn đề nào và chưa giải quyết vấn đề nào.
-10. Thiết kế **DP query** ở mức contract gồm protected unit, adjacency, contribution bounds, mechanism review và budget; không cần tự viết cryptographic randomness khi thiếu chuyên môn.
-11. Đánh giá **synthetic generator memorization risk** bằng approved synthetic challenge và protected review.
-12. Lập **quy trình redaction verification** cho PDF/Word/image/sheet/audio.
-13. Thiết kế **HMAC/token vault** phục vụ scoped matching nhưng không claim anonymous.
-14. Nêu **rủi ro linkability qua nhiều releases** cùng stable customer token.
-15. Thiết kế **YAML governance policy** có hard gates, risk dimensions, recipients và copy controls.
-16. Viết **JSON assessment** phân biệt claimed_result, assessed_result, limitations và evidence.
-17. Dựng **SQL registry** cho assets/transforms/assessments/releases/copy outcomes.
-18. Chạy phép tính **synthetic uniqueness** theo QI groups; không gọi nó reidentification probability.
-19. Tạo **Spring Boot release guard pseudocode** không tin client anonymous flag.
-20. Viết ít nhất **20 negative test cases**, gồm API masking, PDF layers, tokenizer oracle, DP budget, vendor backup.
-21. Viết **Gherkin** cho stable hash, small-cell, synthetic overlap và unscannable files.
-22. Lập **incident runbook** cho một export đã gửi nhầm nhưng chưa biết recipient có tái nhận dạng hay chưa.
-23. Thiết kế **target-specific deletion/retention manifest** cho source, vault, logs, training, cache, backups, vendor.
-24. Đề xuất **privacy/security/data owner SoD** và review_due/change triggers.
-25. Xác định những lời kết luận phải tránh: “zero risk”, “tất cả copies erased”, “hash là anonymous”.
-26. Nộp **báo cáo ngắn cho lãnh đạo** nêu risk scope, actual vs potential exposure, owner và next actions.
+1. Explain where each proposal A–J is **right/wrong**, separating technical protections from anonymity claims.
+2. Classify each into **RAW_PERSONAL, MASKED, PSEUDONYMIZED, AGGREGATED_REVIEW_REQUIRED, SYNTHETIC_UNVERIFIED, or RELEASE_APPROVED_WITH_SCOPE**.
+3. Sketch the **data-flow map** from source → ETL → output → vendor → AI/search → logs/backups/tests.
+4. Identify **direct identifiers, quasi-identifiers, sensitive attributes, hidden metadata, and stable join keys**.
+5. Write a **threat model** covering internal analysts, external vendors, public recipients, and malicious insiders.
+6. Propose **least-data alternatives** for A/C/G using aggregate outputs and coarser timestamps/locations.
+7. Evaluate **k-anonymity** on a synthetic sample with explicit quasi-identifiers and document limitations.
+8. Demonstrate a **homogeneity attack** on a 10-record group sharing one sensitive category.
+9. Explain what **l-diversity and t-closeness** address and what remains unsolved.
+10. Draft a contract-level **DP query** specifying protected unit, adjacency, contribution bounds, mechanism review, and budget—without implementing custom cryptographic randomness if lacking specialist expertise.
+11. Assess **synthetic generator memorization risk** using an approved synthetic challenge under protected review.
+12. Write a **redaction verification procedure** for PDF/Word/image/spreadsheet/audio files.
+13. Design an **HMAC/token vault** for scoped matching without claiming anonymity.
+14. Explain **multi-release linkability risks** across stable customer tokens.
+15. Author a **YAML governance policy** with hard gates, risk dimensions, recipients, and copy controls.
+16. Draft a **JSON assessment** separating claimed_result, assessed_result, limitations, and evidence.
+17. Design a **SQL registry** tracking assets/transforms/assessments/releases/copy outcomes.
+18. Compute **synthetic uniqueness** over QI groups without calling it re-identification probability.
+19. Write **Spring Boot release guard pseudocode** that never trusts client anonymous flags.
+20. Create at least **20 negative test cases** covering API masking, PDF layers, tokenizer oracles, DP budgets, and vendor backups.
+21. Write **Gherkin** scenarios for stable hashes, small cells, synthetic overlap, and unscannable files.
+22. Write an **incident runbook** for a misdirected export where recipient re-identification status is unknown.
+23. Build a **target-specific deletion/retention manifest** across sources, vaults, logs, training, caches, backups, and vendors.
+24. Propose **privacy/security/data owner SoD** alongside review_due and change triggers.
+25. List prohibited claims to avoid: “zero risk”, “all copies erased”, “hashes are anonymous”.
+26. Submit a **concise leadership brief** outlining risk scope, actual vs. potential exposure, owners, and next steps.
 
-### 40.3. Bài tập tính toán synthetic
+### 40.3. Synthetic Calculation Exercise
 
-Giả sử 500 test records:
+Given 500 test records:
 
 ~~~text
 total_fixture_rows = 500
@@ -2005,201 +2005,201 @@ singleton_share = 25 / 500 = 5%
 rows_in_groups_smaller_than_5 = (25 + 60) / 500 = 17%
 ~~~
 
-Kết luận đúng: **5% rows unique theo QI set trong fixture này, 17% rows thuộc nhóm dưới 5**. Không kết luận **5% người thật đã bị xác định**; cũng không kết luận 83% còn lại anonymous vì có **attribute inference, previous releases và auxiliary data**. Nếu nhóm nhân viên ít người dù đã đạt group size 5 ở một chiều, kết luận vẫn cần **purpose và recipient-specific review**.
+Accurate conclusion: **5% of rows are unique under this QI set in this fixture, and 17% fall into groups under size 5**. Do not conclude **5% of real individuals were identified**; nor assume the remaining 83% are anonymous given **attribute inference, prior releases, and auxiliary data**. If an employee team is tiny even when one dimension reaches size 5, **purpose and recipient-specific review** remains mandatory.
 
-### 40.4. Rubric sản phẩm nộp
+### 40.4. Submission Rubric
 
-| Hạng mục | Mức đạt |
+| Category | Passing standard |
 | --- | --- |
-| **Terminology** | Không gọi masking/hash/token/encryption là anonymization tự động. |
-| **Threat model** | Singling out/linkability/inference, auxiliary data và recipients. |
-| **Methods** | Biết giới hạn k-anonymity/DP/synthetic và utility tradeoffs. |
-| **Engineering** | YAML/JSON/SQL/Java, safe logs, release decision và version binding. |
-| **Lifecycle** | Source/vault/derived copies, retention, deletion và backup restore. |
-| **Verification** | Negative tests/Gherkin, safe synthetic evidence, no actual identity disclosure. |
-| **Governance** | Authority, review, current purpose, no silent declassification. |
-| **Clarity** | Unknown/partial evidence, no overclaim about legal anonymity or full purge. |
+| **Terminology** | Never equates masking/hashing/tokens/encryption with automatic anonymization. |
+| **Threat model** | Covers singling out/linkability/inference, auxiliary data, and recipients. |
+| **Methods** | Recognizes k-anonymity/DP/synthetic limits and utility tradeoffs. |
+| **Engineering** | Covers YAML/JSON/SQL/Java, safe logs, release decisions, and version binding. |
+| **Lifecycle** | Addresses source/vault/derived copies, retention, deletion, and backup restores. |
+| **Verification** | Negative tests/Gherkin, safe synthetic evidence, no real identity disclosure. |
+| **Governance** | Authority, reviews, current purpose, no silent declassification. |
+| **Clarity** | Reports unknown/partial evidence without overclaiming legal anonymity or full purges. |
 
-Học viên nộp **data inventory, risk assessment matrix, transformation and release contract, safe test results, policy schemas, protected workflow, incident/copy remediation plan và dashboard mockup**. Bài chưa đạt nếu chỉ thay names bằng hashes rồi tuyên bố dataset đã anonymous, hoặc dùng số k/epsilon mà không nêu giả định và scope.
+Learners submit a **data inventory, risk assessment matrix, transformation and release contract, safe test results, policy schemas, protected workflow, incident/copy remediation plan, and dashboard mockup**. Submissions fail if they simply hash names and declare the dataset anonymous, or pick k/epsilon numbers without stating assumptions and scope.
 
-## 41. Danh mục anti-pattern và biện pháp thay thế
+## 41. Catalog of Anti-Patterns and Correct Alternatives
 
-| Anti-pattern | Sai ở đâu/rủi ro gì? | Thay thế đúng |
+| Anti-pattern | What is wrong / risk? | Correct alternative |
 | --- | --- | --- |
-| **Xóa tên là xong.** | Quasi-identifiers, rare events và metadata còn. | Threat model tổng thể và data minimization. |
-| **Hash email = anonymous.** | Dictionary, stable joins, linkage. | Scoped HMAC/pseudonymous controls hoặc bỏ identity từ output. |
-| **Salt có là bất khả đảo.** | Domain nhỏ vẫn đoán được; token vẫn linkable. | Risk review theo candidate domain và recipient. |
-| **HMAC bảo đảm anonymous.** | Key holder/oracle/recipient có thể nối records. | Treat as protected pseudonym with key governance. |
-| **Token có tên random nên không thể link.** | Reused token vẫn join across rows. | Purpose/recipient scoped tokens, minimal release. |
-| **Token vault là nơi duy nhất phải bảo vệ.** | Logs, backups, exports cũng có mappings. | Copy inventory và current lifecycle policy. |
-| **Public tokenization API không nguy hiểm.** | Có thể tạo matching oracle trên candidate IDs. | Authentication, purpose and rate/access limits. |
-| **Encrypted data đã ẩn danh.** | Có key, metadata và decrypted copies. | Cryptographic protection ≠ de-identification claim. |
-| **Deterministic ciphertext không thể liên kết.** | Equality/frequency pattern. | Assess metadata/frequency and purpose. |
-| **Destroy key = erased everything.** | Backups, cached key và plaintext copies còn. | Key/copy lifecycle verification. |
-| **Mask chỉ trên CSS/UI.** | API JSON vẫn raw. | Server-side field projection/masking. |
-| **Che số điện thoại vài số là anonymous.** | Context + visible part vẫn nhận dạng. | Purpose-specific minimized data and risk assessment. |
-| **Black rectangle trên PDF đủ.** | Text layers/revisions/metadata còn. | Verified true redaction. |
-| **Visible sheet sạch = workbook sạch.** | Hidden sheet/comments/pivot caches. | Inspect complete document internals. |
-| **Ảnh crop không có metadata.** | EXIF/GPS/thumbnail còn. | Strip/validate metadata and pixels. |
-| **Transcript đã mask thì audio cũng sạch.** | Raw voice nhận dạng được. | Multimodal inspection and control. |
-| **Xóa direct ID là hết PII.** | Quasi-identifiers và inference. | Contextual reidentification threat model. |
-| **Một field ít nhạy cảm thì join không sao.** | Combinations unique/linkable. | Cross-source and longitudinal risk review. |
-| **ID đã pseudonymous nên có thể public.** | Stable linkability and recipient auxiliary data. | Re-evaluate external release purpose and risk. |
-| **Tên field “synthetic” là dữ liệu giả.** | Production record copy bị đổi tên. | Provenance and content validation. |
-| **Model-generated output chắc chắn không có real row.** | Memorization/training leakage. | Overlap/privacy risk review and protected fixtures. |
-| **Embedding là một dạng ciphertext.** | Semantic retrieval/inference still possible. | Treat embeddings as derived sensitive data. |
-| **Prompt đã bỏ email thì safe.** | Rare story, location, dates còn. | Content/context-sensitive redaction and output review. |
-| **AI summary luôn ít nhạy cảm hơn source.** | Model có thể suy sensitive facts. | Independently classify outputs. |
-| **Audit actor_ref là anonymous.** | Có thể join tới HR/case registry. | Restricted audit and purpose-based access. |
-| **Trace ID vô hại trong mọi context.** | Correlates to user/session/events. | Linkability review and safe log schema. |
-| **Không lưu tên trong BI nên Public.** | Small cells, exact time, recipient data. | Aggregate/DP where appropriate and review. |
-| **Dataset triệu rows không thể singling out.** | Rare outliers/unique sequences. | Inspect smallest cohorts and combinations. |
-| **k=10 là chứng nhận pháp lý universal.** | QI set, background info, releases khác. | Contextual risk evaluation. |
-| **l-diversity đủ vì 3 mã bệnh.** | Semantic similarity, distribution skew. | Semantic/background-knowledge review. |
-| **t-closeness tự cấm mọi inference.** | Metric/population/release assumptions. | Define limitations and complementary controls. |
-| **Rounding counts là differential privacy.** | Không có formal DP guarantee. | Reviewed DP mechanism or call it rounding. |
-| **Thêm Gaussian noise = DP.** | Thiếu sensitivity, budget, clipping, proof. | Formal mechanism and accountant. |
-| **DP một query thì whole source anonymous.** | Source/intermediates remain personal. | Separate output and source controls. |
-| **Epsilon nhỏ trên giấy là đủ.** | Adjacency/unit/implementation may be wrong. | End-to-end reviewed parameters and tests. |
-| **Không theo dõi privacy budget giữa queries.** | Repeated outputs may defeat protections. | Composition accounting, query admission. |
-| **Small-cell suppression tự chống differencing.** | Overlapping totals reveal hidden cells. | Complementary suppression/query budget. |
-| **Một report hôm nay an toàn mãi mãi.** | Auxiliary data và future release changes. | Versioned assessments and change triggers. |
-| **Mỗi CSV review riêng, không xem các CSV cũ.** | Cross-release linkage. | Release composition inventory and review. |
-| **Recipient không có key nên không thể nhận dạng.** | Side info, behavior, exact time/geo. | Analyze recipient data/capabilities. |
-| **Nội bộ an toàn thì external cũng thế.** | Recipients/purpose/access khác. | Recipient-specific release decision. |
-| **Có NDA/DPA nên anonymous.** | Hợp đồng không là thuật toán và không chứng minh copy state. | Technical controls, legal review and evidence. |
-| **Source aggregate xong thì log raw vô tư.** | Log thành copy cá nhân mới. | Minimal telemetry and protected evidence. |
-| **Chỉ kiểm table columns.** | Free text, PDF/EXIF, nested JSON, audio. | Multi-format discovery and inspection. |
-| **Scanner thấy 0 PII là đủ.** | Scanner unsupported/outage/false negatives. | Coverage and known limitations. |
-| **Bỏ UNKNOWN khỏi báo cáo risk.** | Che blind spots. | Explicit unknown/unsupported denominators. |
-| **Dán raw matched identity vào issue để debug.** | Review tự tạo data exposure. | Safe refs and restricted workbench. |
-| **QA thử tìm người thật trên mạng để chứng minh.** | Có thể vi phạm authority, gây hại. | Synthetic controlled linkage tests and scoped review. |
-| **Thay source classification thành Public sau transform.** | Source/copies vẫn raw/linked. | Classify output separately, preserve source tier. |
-| **Một boolean anonymous=true cấp mọi quyền.** | Bypass tenant/purpose/recipient. | Versioned assessment + independent PDP/PEP. |
-| **Nhà phát triển tự duyệt output public.** | SoD/risk conflict. | Independent data/privacy/security sign-off. |
-| **Approval một lần dùng cho schema mới.** | New stable fields/recipient. | Immutable scope and reassessment. |
-| **Tải raw data tới SaaS để nhờ họ anonymize.** | Đã tăng copies trước transform. | Source-side projection/aggregation first. |
-| **Pseudonymous data không cần xóa.** | Subject linkages và obligations có thể còn. | Current data lifecycle authority. |
-| **Xóa token vault là xóa mọi CSV cũ.** | Historical join/recipient copies remain. | Copy-by-copy restrictions and evidence. |
-| **Revoke vendor token = vendor đã xóa.** | Offline copies/backups unaffected. | Recipient-specific deletion follow-up. |
-| **HTTP 202 deletion = physically purged.** | Async jobs and backup retention. | Observed/declared/partial/unknown states. |
-| **Restore backup không cần đánh giá lại.** | Old raw data/permissions reappear. | Current deletion/authorization restore guard. |
-| **Phát hiện linkage risk = confirmed breach.** | Threat vs observed impact khác. | Risk finding plus evidence-based incident decision. |
-| **Không có báo cáo lộ = risk bằng zero.** | Telemetry/coverage có thể thiếu. | Exposure analysis with known unknowns. |
-| **KPI “100% hashed” là privacy success.** | Data vẫn linkable, unnecessary fields. | Minimized outputs and residual-risk evidence. |
-| **Một điểm reid risk không có method là chứng minh.** | Không có sampling/threat assumptions. | Document method, scope and uncertainty. |
-| **Dashboard hiện singleton cohort cho mọi quản lý.** | Attribute inference. | Suppression, role-based drilldown. |
-| **Cutover/migration chỉ cần copy labels.** | Permissions/retention/derived copies differ. | End-to-end policy/copy reconciliation. |
-| **Mọi dữ liệu giả đều có thể dùng training AI tự do.** | Provenance and permitted purpose differ. | Review synthetic status and model use. |
-| **Đổi tên thuật toán từ hash sang anonymizer.** | Naming không thay safety. | Evidence-based status, not method name. |
+| **Deleting names finishes the job.** | Quasi-identifiers, rare events, and metadata remain. | Comprehensive threat model and data minimization. |
+| **Hashed email = anonymous.** | Dictionary attacks, deterministic joins, linkage. | Scoped HMAC/pseudonymous controls or omit identity from output. |
+| **Salted means irreversible.** | Small domains remain guessable; tokens still link. | Risk review per candidate domain and recipient. |
+| **HMAC guarantees anonymity.** | Key holders/oracles/recipients can link records. | Govern as protected pseudonym with key controls. |
+| **Token named random cannot link.** | Reused tokens still join across rows. | Purpose/recipient-scoped tokens, minimal releases. |
+| **Token vault is the only copy to guard.** | Logs, backups, exports also retain mappings. | Copy inventory and current lifecycle policy. |
+| **Public tokenization API is harmless.** | Enables a matching oracle over candidate IDs. | Authentication, purpose checks, and rate/access limits. |
+| **Encrypted data is already anonymous.** | Keys, metadata, and decrypted copies exist. | Cryptographic protection ≠ de-identification claim. |
+| **Deterministic ciphertext cannot link.** | Equality/frequency patterns leak. | Assess metadata/frequency and purpose. |
+| **Destroy key = everything erased.** | Backups, cached keys, and plaintext copies remain. | Key/copy lifecycle verification. |
+| **Mask on CSS/UI only.** | API JSON still sends raw values. | Server-side field projection/masking. |
+| **Hiding a few phone digits makes it anonymous.** | Context + visible digits still identify. | Purpose-specific minimized data and risk assessment. |
+| **Black rectangle on PDF suffices.** | Text layers/revisions/metadata persist. | Verified true redaction. |
+| **Clean visible sheet = clean workbook.** | Hidden sheets/comments/pivot caches remain. | Inspect complete document internals. |
+| **Cropped image loses metadata.** | EXIF/GPS/thumbnails survive. | Strip/validate metadata and pixels. |
+| **Masked transcript means audio is safe.** | Raw voice remains identifying. | Multimodal inspection and controls. |
+| **Dropping direct IDs removes all PII.** | Quasi-identifiers and inference persist. | Contextual re-identification threat model. |
+| **Joining low-sensitivity fields is safe.** | Combinations become unique/linkable. | Cross-source and longitudinal risk review. |
+| **ID is pseudonymous so publish freely.** | Persistent linkability and recipient auxiliary data. | Re-evaluate external release purpose and risk. |
+| **Column named “synthetic” means fake data.** | Copied production records merely relabeled. | Provenance and content validation. |
+| **Model-generated output cannot contain real rows.** | Memorization/training leakage. | Overlap/privacy review and protected fixtures. |
+| **Embeddings act like ciphertext.** | Semantic retrieval/inference stays possible. | Govern embeddings as derived sensitive data. |
+| **Removing email from prompt makes it safe.** | Rare stories, locations, dates persist. | Content/context-aware redaction and output review. |
+| **AI summary is always less sensitive than source.** | Models infer sensitive facts. | Independently classify derived outputs. |
+| **Audit actor_ref is anonymous.** | Joinable back to HR/case registries. | Restricted audits and purpose-scoped access. |
+| **Trace IDs are harmless everywhere.** | Correlate users/sessions/events. | Linkability review and safe log schemas. |
+| **No names in BI means Public.** | Small cells, exact times, recipient auxiliary data. | Aggregate/DP where appropriate plus review. |
+| **Million-row datasets prevent singling out.** | Rare outliers/unique sequences survive. | Check smallest cohorts and combinations. |
+| **k=10 is universal legal certification.** | QI choices, background info, other releases differ. | Contextual risk evaluation. |
+| **l-diversity holds because of 3 codes.** | Semantic similarity and skewed distributions. | Semantic/background-knowledge review. |
+| **t-closeness stops all inference.** | Metric/population/release assumptions apply. | Document limitations and layered controls. |
+| **Rounding counts equals differential privacy.** | Lacks formal DP proof. | Use reviewed DP mechanisms or call it rounding. |
+| **Adding Gaussian noise = DP.** | Missing sensitivity, budget, clipping, proof. | Formal mechanism and privacy accountant. |
+| **DP on one query makes the whole source anonymous.** | Sources/intermediates stay personal. | Separate output and source governance. |
+| **Small epsilon on paper suffices.** | Adjacency/unit/implementation may be flawed. | End-to-end reviewed parameters and tests. |
+| **Skipping cumulative budget tracking across queries.** | Repeated outputs erode protection. | Composition accounting and query admission. |
+| **Small-cell suppression alone defeats differencing.** | Overlapping totals reveal suppressed cells. | Complementary suppression/query budgets. |
+| **Safe report today stays safe forever.** | Auxiliary data and subsequent releases evolve. | Versioned assessments and change triggers. |
+| **Reviewing each CSV in isolation.** | Cross-release linkage. | Release composition inventory and review. |
+| **Recipient lacks keys so cannot identify.** | Side info, behavior, exact time/geo enable links. | Assess recipient datasets/capabilities. |
+| **Safe internally means safe externally.** | Recipients/purposes/access boundaries differ. | Recipient-specific release decisions. |
+| **NDA/DPA makes data anonymous.** | Contracts are not algorithms and prove no copy state. | Technical controls, legal review, and evidence. |
+| **Once source aggregates, log raw freely.** | Logs become new personal copies. | Minimal telemetry and protected evidence. |
+| **Checking table columns only.** | Free text, PDF/EXIF, nested JSON, audio missed. | Multi-format discovery and inspection. |
+| **Zero scanner hits equals clean.** | Unsupported formats, outages, false negatives. | Coverage tracking and documented limits. |
+| **Omission of UNKNOWNs from risk reports.** | Conceals blind spots. | Explicit unknown/unsupported denominators. |
+| **Pasting raw matched identities into debug tickets.** | Investigation creates fresh exposure. | Safe refs and restricted workbenches. |
+| **QA searching real people online to prove risk.** | Exceeds authority and creates harm. | Controlled synthetic linkage tests and scoped review. |
+| **Changing source tier to Public post-transform.** | Source/copies stay raw/linkable. | Classify outputs separately; preserve source tier. |
+| **Single `anonymous=true` boolean grants all access.** | Bypasses tenant/purpose/recipient rules. | Versioned assessments + independent PDP/PEP. |
+| **Developer self-approves public output.** | SoD/conflict of interest. | Independent data/privacy/security sign-off. |
+| **Reusing old approval after schema changes.** | New stable fields/recipients introduced. | Immutable scopes and reassessment triggers. |
+| **Shipping raw data to SaaS to anonymize it.** | Multiplies raw copies pre-transform. | Source-side projection/aggregation first. |
+| **Pseudonymous data never needs deletion.** | Subject linkage and legal obligations persist. | Current data lifecycle authority. |
+| **Deleting token vault erases old CSVs.** | Historical joins/recipient copies persist. | Copy-by-copy restrictions and evidence. |
+| **Revoking vendor token = vendor deleted.** | Offline copies/backups unaffected. | Recipient-specific deletion follow-up. |
+| **HTTP 202 deletion = physically purged.** | Async pipelines and backup retention persist. | Observed/declared/partial/unknown statuses. |
+| **Restoring backups without re-evaluation.** | Old raw data/permissions resurface. | Current deletion/authorization restore guards. |
+| **Finding linkage risk = confirmed breach.** | Threat plausibility differs from observed harm. | Risk finding paired with evidence-based incident review. |
+| **No breach reports = zero risk.** | Telemetry/coverage gaps may exist. | Exposure analysis noting known unknowns. |
+| **“100% hashed” KPI means privacy success.** | Data stays linkable with excess fields. | Track minimized outputs and residual-risk evidence. |
+| **Unmethodical re-ID score treated as proof.** | Lacks sampling/threat assumptions. | Document methods, scope, and uncertainty. |
+| **Dashboard shows singleton cohorts to all managers.** | Attribute inference. | Suppression and role-based drilldowns. |
+| **Cutover/migration only copies labels.** | Permissions/retention/derived copies diverge. | End-to-end policy/copy reconciliation. |
+| **All fake data can freely train AI.** | Provenance and licensed purposes differ. | Verify synthetic status and model usage rights. |
+| **Renaming a hash function to “anonymizer”.** | Naming alters no technical property. | Evidence-based status, never method naming. |
 
-### Ưu tiên xử lý anti-pattern có tác động dây chuyền
+### Prioritizing Cascading Anti-Patterns
 
-Nếu một dataset **bị gán Public sai và đã xuất ra vendor**, ưu tiên **ngừng future releases, sửa quyền/phân loại, điều tra copy chain, kiểm source purpose/retention và các quyền mới dựa vào claim**. Đừng chỉ đổi tên file export rồi tiếp tục workflow cũ.
+When a dataset was **mistakenly tagged Public and exported to a vendor**, prioritize **halting future releases, restoring permissions/labels, tracing the copy chain, checking source purpose/retention, and auditing permissions granted under that claim**. Never just rename the export file and keep running the broken workflow.
 
-### Phân biệt biện pháp giảm nguy cơ với mục tiêu cuối
+### Distinguish Risk Reduction Controls from Final Anonymity
 
-Hash/HMAC/masking/aggregation/k-anonymity/DP/synthetic có thể là những công cụ rất hữu ích khi dùng đúng; anti-pattern là **dùng chúng ngoài giả định hoặc khẳng định mức bảo vệ cao hơn bằng chứng hỗ trợ**. Không nên bỏ một công cụ tốt chỉ vì nó không phải giải pháp ẩn danh tuyệt đối.
+Hashing/HMAC/masking/aggregation/k-anonymity/DP/synthetic data are valuable when used cleanly; the anti-pattern is **using them outside their assumptions or claiming stronger protection than evidence supports**. Never discard a sound safeguard simply because it does not deliver absolute universal anonymity.
 
-## 42. Checklist nghiệm thu chống anonymization giả
+## 42. Acceptance Checklist Against False Anonymization
 
-### A. Định nghĩa và mục đích
+### A. Definitions and Purpose
 
-1. **Đã xác định purpose, data owner, subject category và intended recipient chưa?**
-2. **Có biết source/target asset, version và owner chịu trách nhiệm không?**
-3. **Có phân biệt anonymization với pseudonymization, masking, redaction, tokenization, hashing và encryption không?**
-4. **Có gọi đúng trạng thái khi chỉ mask/hash/token mà vẫn liên kết được không?**
-5. **Có kiểm data utility: có thể đạt mục đích bằng aggregate/ít fields hơn không?**
-6. **Có tránh tạo row-level records khi chỉ cần metric tổng không?**
-7. **Có giữ source data classification riêng với output classification không?**
-8. **Có xác minh legal/contract/purpose authority cho hoạt động xử lý và chia sẻ không?**
-9. **Có chặn hạ nhãn nhạy cảm tự động từ tên transform hoặc client flag không?**
-10. **Có bản mô tả rõ dataset nào, output nào và release context nào đang được đánh giá không?**
+1. **Have purpose, data owner, subject category, and intended recipient been established?**
+2. **Are source/target assets, versions, and responsible owners identified?**
+3. **Is anonymization clearly separated from pseudonymization, masking, redaction, tokenization, hashing, and encryption?**
+4. **Are outputs accurately labeled when masked/hashed/tokenized data stays linkable?**
+5. **Was data utility tested: can aggregates or fewer fields meet the goal?**
+6. **Were row-level records avoided whenever summary metrics suffice?**
+7. **Is source data classification kept independent from output classification?**
+8. **Has legal/contractual/purpose authority been confirmed for processing and sharing?**
+9. **Are automated sensitivity downgrades from transform names or client flags blocked?**
+10. **Is the exact dataset, output, and release context under assessment clearly specified?**
 
-### B. Inventory và nguồn thông tin phụ trợ
+### B. Inventory and Auxiliary Data Sources
 
-11. **Đã kiểm direct identifiers trong tất cả selected fields và metadata chưa?**
-12. **Đã kiểm quasi-identifiers: tuổi, khu vực, thời gian, nghề, dịch vụ, hành vi chưa?**
-13. **Có kiểm rare combinations và outliers thay vì chỉ total N không?**
-14. **Có kiểm stable token, record ID, device/cookie và cross-source join keys không?**
-15. **Có inventory free text, nested JSON, documents, PDF text layers, revisions không?**
-16. **Có kiểm images/EXIF, audio/video, hidden sheets và OCR output không?**
-17. **Có kiểm logs, traces, support tickets, ETL temp, CI artifacts, queues và backups không?**
-18. **Có inventory AI prompts/outputs, embeddings, search indexes và training artifacts không?**
-19. **Có kiểm previous releases và overlapping recipient datasets không?**
-20. **Có threat model cho auxiliary public/internal/vendor data không?**
-21. **Có phản ánh identity linkability của pseudonym vault và audit refs không?**
-22. **Có đánh dấu unknown/unsupported sources thay vì cho rằng không có dữ liệu không?**
+11. **Were all selected fields and metadata checked for direct identifiers?**
+12. **Were quasi-identifiers—age, area, time, occupation, service, behavior—inspected?**
+13. **Were rare combinations and outliers evaluated rather than total N alone?**
+14. **Were stable tokens, record IDs, device/cookie IDs, and cross-source join keys inventoried?**
+15. **Were free text, nested JSON, documents, PDF text layers, and revisions checked?**
+16. **Were images/EXIF, audio/video, hidden sheets, and OCR outputs inspected?**
+17. **Were logs, traces, support tickets, ETL temps, CI artifacts, queues, and backups checked?**
+18. **Were AI prompts/outputs, embeddings, search indexes, and training artifacts inventoried?**
+19. **Were prior releases and overlapping recipient datasets reviewed?**
+20. **Does a threat model account for public/internal/vendor auxiliary data?**
+21. **Is identity linkability of pseudonym vaults and audit refs reflected?**
+22. **Are unknown/unsupported sources flagged explicitly instead of assuming no data exists?**
 
-### C. Phương pháp biến đổi
+### C. Transformation Methods
 
-23. **Nếu hash identifiers low-entropy, có đánh giá dictionary/linkability risk không?**
-24. **Nếu dùng salt/HMAC, có bảo vệ key, purpose scope và oracle không?**
-25. **Có quản trị token vault, detokenization purpose, access, rotation và deletion không?**
-26. **Có phân biệt encrypted personal data với anonymous data không?**
-27. **Nếu masking, có thực thi tại server/API boundary thay vì chỉ UI không?**
-28. **Nếu redaction, có kiểm text layers/metadata/versions/hidden content không?**
-29. **Nếu generalization, có test quasi-identifier combinations và utility impact không?**
-30. **Nếu aggregation, có test small cells, rare groups và overlapping queries không?**
-31. **Nếu k-anonymity, có document QI set, k, population và limits không?**
-32. **Nếu l-diversity/t-closeness, có kiểm sensitive distribution và semantics không?**
-33. **Nếu dùng DP, có protected unit, adjacency, bounds, sensitivity và mechanism proof không?**
-34. **Có quản lý epsilon/delta và cumulative privacy budget theo đúng scope không?**
-35. **Có kiểm implementation/randomness và repeated query behavior của DP không?**
-36. **Nếu synthetic, có provenance, duplication/memorization và membership-risk review không?**
-37. **Có bảo đảm synthetic fixtures không vô tình gửi email/webhook ra ngoài không?**
-38. **Có kiểm derived AI output/embedding là data product mới với classification riêng không?**
+23. **If hashing low-entropy identifiers, were dictionary/linkability risks evaluated?**
+24. **If using salts/HMAC, are keys, purpose scopes, and oracles protected?**
+25. **Are token vaults, detokenization purposes, access, rotation, and deletion governed?**
+26. **Is encrypted personal data clearly distinguished from anonymous data?**
+27. **If masking, is it enforced at the server/API boundary rather than UI only?**
+28. **If redacting, were text layers/metadata/versions/hidden content verified?**
+29. **If generalizing, were quasi-identifier combinations and utility impact tested?**
+30. **If aggregating, were small cells, rare groups, and overlapping queries tested?**
+31. **If claiming k-anonymity, are QI set, k, population, and limits documented?**
+32. **If claiming l-diversity/t-closeness, were sensitive distributions and semantics checked?**
+33. **If using DP, are protected unit, adjacency, bounds, sensitivity, and mechanism proofs present?**
+34. **Are epsilon/delta and cumulative privacy budgets managed per scope?**
+35. **Were DP implementation/randomness and repeated-query behavior tested?**
+36. **If synthetic, were provenance, duplication/memorization, and membership risk reviewed?**
+37. **Are synthetic fixtures blocked from accidentally firing external emails/webhooks?**
+38. **Are derived AI outputs/embeddings treated as distinct data products with their own classification?**
 
-### D. Đánh giá residual risk và governance
+### D. Residual Risk Assessment and Governance
 
-39. **Có phân biệt singling out, linkability, sensitive inference và actual re-identification không?**
-40. **Có kiểm recipient capabilities, access rights và auxiliary information không?**
-41. **Có kiểm risk phát sinh từ multiple releases và longitudinal event history không?**
-42. **Có nêu model assumptions, coverage, sampling design và confidence/limitations không?**
-43. **Có tránh suy re-identification probability từ sample uniqueness share không?**
-44. **Có chấm trạng thái HIGH_RISK/UNKNOWN trung thực thay vì ép thành zero không?**
-45. **Có independent assessment và separation of duties trước external/public release không?**
-46. **Có current policy and legal/contract review đúng authority khi cần không?**
-47. **Có version binding giữa source, transform, output, assessment và release decision không?**
-48. **Có decision states rõ thay boolean anonymous=true không?**
-49. **Có release scope gồm purpose, recipient, schema, access, review_due và limitations không?**
-50. **Có re-review triggers khi method/data/recipient/auxiliary sources thay đổi không?**
+39. **Are singling out, linkability, sensitive inference, and actual re-identification separated?**
+40. **Were recipient capabilities, permissions, and auxiliary information evaluated?**
+41. **Were multi-release and longitudinal event-history risks assessed?**
+42. **Are model assumptions, coverage, sampling design, confidence, and limitations stated?**
+43. **Do reports avoid treating sample uniqueness shares as real re-identification probabilities?**
+44. **Are HIGH_RISK/UNKNOWN states scored honestly rather than forced to zero?**
+45. **Are independent assessment and separation of duties enforced prior to external/public release?**
+46. **Did current policy and legal/contract review happen under proper authority where needed?**
+47. **Are source, transform, output, assessment, and release decisions version-bound?**
+48. **Are explicit decision states used instead of `anonymous=true` booleans?**
+49. **Do release scopes specify purpose, recipient, schema, access, review_due, and limitations?**
+50. **Are re-review triggers configured for changes to methods, data, recipients, or auxiliary sources?**
 
-### E. Thực thi, lifecycle, audit và incident
+### E. Enforcement, Lifecycle, Audit, and Incident Handling
 
-51. **Có PEP kiểm current actor/tenant/field/purpose/recipient trước source read và egress không?**
-52. **Có tránh xuất raw data ra vendor rồi mới nhờ họ anonymize nếu không cần không?**
-53. **Có source-side projection/minimization và no raw debug logs không?**
-54. **Có negative tests cho API masking, wrong recipient và public-link bypass không?**
-55. **Có inventory release copies tại stage/cache/search/AI/logs/CI/vendor/backup không?**
-56. **Có retention/hold/deletion authority cho source và các sản phẩm còn linkable không?**
-57. **Có quản lý key/vault mapping lifecycle và copy reconciliation độc lập không?**
-58. **Có restore anti-resurrection guard cho data/keys/permissions cũ không?**
-59. **Có safe audit metadata, protected evidence refs và audit-of-audit không?**
-60. **Có giới hạn quyền truy cập các case assessments và small-cohort dashboard không?**
-61. **Có thử trên synthetic fixtures, không công khai danh tính người thật để kiểm rủi ro không?**
-62. **Có data quality/scanner health metrics, tránh zero detected trên zero inspected không?**
-63. **Có monitoring stable IDs/new fields/new vendor/AI output/query composition không?**
-64. **Có incident response để phân biệt actual delivery, potential linkage và unknown outcomes không?**
-65. **Có root-cause fix cho source schema, transform, label, access và data retention không?**
-66. **Có follow-up recipient/vendor deletion evidence và backup status riêng không?**
-67. **Có tránh coi vendor delete accepted là fully erased không?**
-68. **Có owner, due date, risk state và protected evidence cho mọi open finding không?**
-69. **Có ghi rõ output nào đã được phê duyệt, output nào còn pseudonymous không?**
-70. **Có tránh lời hứa “không thể tái nhận dạng ở mọi hoàn cảnh” hoặc “mọi bản sao đã xóa” không có evidence không?**
+51. **Does the PEP verify current actor/tenant/field/purpose/recipient before source reads and egress?**
+52. **Is exporting raw data to vendors just to let them anonymize it avoided whenever unnecessary?**
+53. **Are source-side projection/minimization and raw-free debug logs enforced?**
+54. **Do negative tests cover API masking, wrong recipients, and public-link bypasses?**
+55. **Are release copies inventoried across staging/caches/search/AI/logs/CI/vendors/backups?**
+56. **Do retention/hold/deletion authorities govern sources and remaining linkable products?**
+57. **Are key/vault mapping lifecycles and independent copy reconciliations managed?**
+58. **Are restore anti-resurrection guards active for old data/keys/permissions?**
+59. **Do safe audit metadata, protected evidence refs, and audit-of-audit exist?**
+60. **Is access restricted for case assessments and small-cohort dashboards?**
+61. **Are risk tests conducted on synthetic fixtures without exposing real personal identities?**
+62. **Do data-quality/scanner-health metrics prevent reporting zero hits over zero inspected?**
+63. **Does monitoring watch for stable IDs, new fields, new vendors, AI outputs, and query composition?**
+64. **Does incident response separate actual delivery, potential linkage, and unknown outcomes?**
+65. **Do fixes address root causes across source schemas, transforms, labels, access, and retention?**
+66. **Are recipient/vendor deletion evidence and backup statuses tracked separately?**
+67. **Is vendor delete accepted never equated with fully erased?**
+68. **Does every open finding carry an owner, due date, risk state, and protected evidence?**
+69. **Is it explicitly clear which outputs passed release review and which remain pseudonymous?**
+70. **Are unsupported promises like “impossible to re-identify anywhere” or “every copy erased” avoided?**
 
-### Dấu hiệu sẵn sàng phát hành
+### Release Readiness Signal
 
-Không có một checklist tick 70 ô là đủ để chứng nhận anonymous. Một release đủ điều kiện thẩm định khi **mục đích hợp lệ, data footprint nhỏ nhất, threat model đầy đủ trong phạm vi, biến đổi và risk assessment có version/bằng chứng, người phê duyệt đúng quyền và PEP/recipient/copy controls thực sự được kiểm chứng**. Bất kỳ **critical unknown hoặc high-impact linkage risk** chưa xử lý phải được đưa vào **DENIED/REVIEW_REQUIRED**, không dùng một điểm trung bình để vượt.
+No 70-checkbox list alone certifies anonymity. A release qualifies for approval only when **purpose is valid, data footprint is minimal, the threat model covers the scope, transforms and risk assessments hold versioned evidence, authorized approvers sign off, and PEP/recipient/copy controls are verified**. Any unresolved **critical unknown or high-impact linkage risk** must route to **DENIED/REVIEW_REQUIRED** rather than passing via an average score.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Dùng anonymization giả** là một anti-pattern nghiêm trọng vì nó biến **việc giảm hiển lộ dữ liệu** thành tuyên bố **dữ liệu không còn nhận dạng được** mà không xem **khả năng liên kết, quasi-identifiers, auxiliary sources, recipient, kỹ thuật biến đổi, nhiều lần phát hành và các bản sao**. Xóa tên, dùng SHA-256 cho email, token ổn định, mã hóa, masking UI hoặc một mô hình synthetic chưa đánh giá đều **không tự làm dataset anonymous**.
+**Using false anonymization** is a critical anti-pattern because it turns **reducing surface visibility** into claiming **data is no longer identifiable** without assessing **linkability, quasi-identifiers, auxiliary sources, recipients, transform mechanics, repeated releases, and copies**. Stripping names, running SHA-256 on emails, keeping stable tokens, encrypting payloads, UI masking, or unassessed synthetic models **do not make a dataset anonymous automatically**.
 
-Các phương pháp **data minimization, true redaction, scoped pseudonymization, aggregation, k-anonymity/l-diversity/t-closeness, differential privacy và synthetic generation** đều có thể giảm rủi ro khi sử dụng đúng. Nhưng mỗi phương pháp có **assumptions và limitations**: k-anonymity không bảo đảm chống inference/composition, một DP claim cần **protected unit, adjacency, calibrated mechanism và budget**, còn synthetic model có thể **memorize training examples**. Việc chọn công cụ nên xuất phát từ **mục đích và threat model**, không vì thuật toán nghe giống “anonymizer”.
+Techniques including **data minimization, true redaction, scoped pseudonymization, aggregation, k-anonymity/l-diversity/t-closeness, differential privacy, and synthetic generation** all lower risk when properly applied. Yet each carries **assumptions and limits**: k-anonymity never guarantees resistance to inference/composition, valid DP demands **protected units, adjacency, calibrated mechanisms, and budgets**, and synthetic generators can **memorize training rows**. Select safeguards based on **purpose and threat model**, not because a function sounds like “anonymizer”.
 
-Đối với module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, ưu tiên là **không thu thập/chia sẻ dữ liệu không cần thiết**, bảo toàn **data classification, purpose-to-field policy, tenant authorization, masking và DLP**, rồi mới đánh giá output theo **người nhận và phạm vi phát hành cụ thể**. Output được review không tự khiến **source database, mapping vault, staging copies, logs, test records, vendor exports, AI models/indexes hoặc backups** trở thành anonymous. Retention, deletion, hold, access và audit vẫn cần được thực thi tương ứng.
+For the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the priority is **not collecting or sharing unnecessary data in the first place**, preserving **data classification, purpose-to-field policies, tenant authorization, masking, and DLP**, and only then assessing outputs per **specific recipient and release scope**. Reviewing an output never renders **source databases, mapping vaults, staging copies, logs, test fixtures, vendor exports, AI models/indexes, or backups** anonymous. Retention, deletion, legal holds, access controls, and audits must still run accordingly.
 
-Một quyết định chất lượng phải trả lời **dữ liệu nào được xử lý, biến đổi ra sao, còn liên kết được không, thông tin phụ trợ nào tồn tại, các phương pháp kiểm chứng nào đã chạy, rủi ro còn lại là gì, ai phê duyệt release nào, có bản sao nào chưa xác minh và khi nào phải đánh giá lại**. Khi không có đủ bằng chứng, kết luận đúng là **PSEUDONYMIZED, REASSESSMENT_REQUIRED, PARTIAL hoặc UNKNOWN**, không phải “fully anonymous”.
+A quality decision answers **what data is processed, how it was transformed, whether it stays linkable, which auxiliary data exists, what tests ran, what residual risk remains, who approved which release, which copies remain unverified, and when reassessment triggers**. When evidence falls short, conclude **PSEUDONYMIZED, REASSESSMENT_REQUIRED, PARTIAL, or UNKNOWN**—never “fully anonymous”.
 
-**Quy tắc cuối cùng:** đừng dùng một tuyên bố ẩn danh để nới toàn bộ quyền truy cập, chia sẻ hoặc lưu trữ. Hãy **giảm dữ liệu trước, thẩm định có phương pháp, công bố đúng phạm vi, bảo vệ mọi bản sao và mô tả trung thực giới hạn của bằng chứng**.
+**Final rule:** Never use an anonymity claim to loosen access, sharing, or storage controls. **Minimize data first, assess methodically, disclose narrow scope, protect every copy, and report evidence limits honestly.**

@@ -1,180 +1,180 @@
-# Token propagation — Truyền ngữ cảnh xác thực an toàn giữa các dịch vụ
+# Token Propagation — Securely Propagating Authentication Context Across Services
 
-Một người dùng đăng nhập vào ứng dụng thương mại điện tử rồi yêu cầu xem đơn hàng. API gateway chuyển request tới order service; order service cần gọi inventory service và payment service để tổng hợp dữ liệu. Các dịch vụ phía sau phải biết request bắt nguồn từ người dùng nào, dịch vụ nào đang gọi trực tiếp và quyền nào được phép sử dụng. Nếu mọi service chỉ chuyển tiếp nguyên bearer token nhận từ trình duyệt, token có thể bị gửi tới sai audience, lộ qua log hoặc mang quyền rộng hơn mức service tiếp theo cần. Nếu gateway chỉ truyền header X-User-ID do client gửi, attacker có thể tự nhận là người khác.
+A user logs into an e-commerce application and requests to view an order. The API gateway forwards the request to the order service; the order service must call the inventory service and payment service to aggregate data. Downstream services must know which user originated the request, which service is calling directly, and which permissions are allowed. If every service simply forwards the raw bearer token received from the browser, the token may be sent to the wrong audience, exposed in logs, or carry broader permissions than the next service needs. If the gateway merely passes an `X-User-ID` header sent by the client, an attacker can impersonate someone else.
 
-**Token propagation (truyền token)** là cách chuyển tiếp hoặc trao đổi thông tin xác thực/ủy quyền qua các ranh giới dịch vụ trong một hệ thống phân tán. Mục tiêu là giữ đúng ngữ cảnh của request — chủ thể người dùng, workload gọi trực tiếp, tenant, audience, scope và mục đích — để mỗi dịch vụ xác minh được caller và tự áp dụng authorization policy. Token propagation cần được thiết kế theo trust boundary và semantics của token; việc chuyển một chuỗi token qua nhiều hop không tự động làm các dịch vụ phía sau được phép tin hoặc sử dụng token đó.
+**Token propagation** is the practice of forwarding or exchanging authentication/authorization information across service boundaries in a distributed system. The goal is to preserve the exact context of the request — user subject, direct calling workload, tenant, audience, scope, and purpose — so each service can verify the caller and independently enforce authorization policies. Token propagation must be designed around trust boundaries and token semantics; passing a token string across multiple hops does not automatically permit downstream services to trust or use that token.
 
-Bài học thuộc chương **Authentication trong distributed system** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Nội dung kết nối token propagation với credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Người học sẽ biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay và lạm dụng đăng nhập; đồng thời thiết kế luồng truyền danh tính và quyền giữa các dịch vụ sao cho có thể kiểm chứng, giới hạn phạm vi và thu hồi.
+This lesson belongs to the **Authentication in Distributed Systems** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. It connects token propagation with credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners will understand how to model trust boundaries, prevent phishing, replay, and login abuse, and design identity and permission propagation flows across services so they are verifiable, scoped, and revocable.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích token propagation trong kiến trúc nhiều dịch vụ và phân biệt nó với trace/context propagation.
-- Phân biệt token forwarding, token exchange, on-behalf-of delegation và service-to-service authentication.
-- Xác định subject, actor, client/workload, audience, scope, tenant và mục đích của token.
-- Quyết định khi nào có thể forward access token và khi nào cần đổi token cho downstream service.
-- Thiết kế token exchange để giới hạn audience và scope theo từng hop.
-- Giữ rõ danh tính người dùng và danh tính workload đang hành động thay mặt người dùng.
-- Bảo vệ trust boundary giữa client, gateway, service mesh, microservice, message broker và resource server.
-- Truyền ngữ cảnh xác thực qua HTTP/gRPC và luồng bất đồng bộ mà không đưa bearer token vào log/queue không cần thiết.
-- Xử lý token expiry, refresh, revocation, retry, cache và lỗi authorization server.
-- Phòng chống confused deputy, token substitution, audience confusion, replay và privilege escalation.
-- Viết tiêu chí kiểm thử cho từng hop, delegation chain, tenant isolation và thu hồi quyền.
+- Explain token propagation in multi-service architectures and distinguish it from trace/context propagation.
+- Distinguish token forwarding, token exchange, on-behalf-of delegation, and service-to-service authentication.
+- Identify subject, actor, client/workload, audience, scope, tenant, and token purpose.
+- Decide when an access token can be forwarded and when a token must be exchanged for a downstream service.
+- Design token exchange to constrain audience and scope per hop.
+- Keep user identity and the identity of the workload acting on the user's behalf distinct.
+- Protect trust boundaries across clients, gateways, service meshes, microservices, message brokers, and resource servers.
+- Propagate authentication context over HTTP/gRPC and asynchronous flows without unnecessarily placing bearer tokens in logs/queues.
+- Handle token expiry, refresh, revocation, retries, caching, and authorization server errors.
+- Prevent confused deputy, token substitution, audience confusion, replay, and privilege escalation.
+- Write acceptance criteria for each hop, delegation chains, tenant isolation, and permission revocation.
 
-## 2. Token propagation giải quyết vấn đề gì?
+## 2. What Problem Does Token Propagation Solve?
 
-Trong ứng dụng đơn khối, một request có thể đi qua nhiều module trong cùng một tiến trình. Trong distributed system, request thường đi qua gateway, backend, worker, API nội bộ và hệ thống dữ liệu. Mỗi dịch vụ có thể nằm trong trust boundary khác nhau, dùng runtime/credential khác nhau và có quyền riêng.
+In a monolithic application, a request may traverse multiple modules within the same process. In a distributed system, a request typically traverses gateways, backends, workers, internal APIs, and data systems. Each service may reside in a different trust boundary, use different runtime credentials, and hold distinct permissions.
 
-Token propagation cần giữ được ba câu trả lời:
+Token propagation must preserve three answers:
 
-1. **Ai là chủ thể (subject)?** Người dùng hoặc workload mà hành động được thực hiện thay mặt.
-2. **Ai đang gọi trực tiếp (actor/caller)?** Service, client hoặc workload gửi request tới hop hiện tại.
-3. **Request được phép làm gì ở đâu?** Audience/resource, scope, tenant, action và các điều kiện authorization.
+1. **Who is the subject?** The user or workload on whose behalf the action is performed.
+2. **Who is the direct caller (actor/caller)?** The service, client, or workload sending the request to the current hop.
+3. **What is the request allowed to do and where?** Audience/resource, scope, tenant, action, and authorization conditions.
 
-Nếu chỉ giữ subject mà bỏ actor, hệ thống khó điều tra service nào đã gọi downstream. Nếu chỉ giữ actor service mà bỏ user context, downstream có thể không áp dụng được quyền của người dùng. Nếu giữ cả hai nhưng không giới hạn audience/scope, token có thể trở thành quyền truy cập quá rộng.
+Keeping only the subject while dropping the actor makes it hard to investigate which service called downstream. Keeping only the actor service while dropping user context prevents downstream from enforcing the user's permissions. Keeping both without constraining audience/scope turns the token into overly broad access.
 
-### 2.1. Token propagation không phải trace propagation
+### 2.1. Token Propagation is Not Trace Propagation
 
-Trace ID, span ID, correlation ID và W3C Trace Context giúp liên kết log/trace giữa các service. Chúng không chứng minh danh tính, không cấp quyền và không được dùng thay token. Attacker có thể tự gửi một traceparent hoặc correlation ID bất kỳ.
+Trace IDs, span IDs, correlation IDs, and W3C Trace Context help correlate logs and traces across services. They do not prove identity, grant permissions, or substitute for tokens. An attacker can send any arbitrary `traceparent` or correlation ID.
 
-Tương tự, header như X-User-ID, X-Roles hoặc X-Tenant-ID không đáng tin nếu được nhận trực tiếp từ client. Chỉ sử dụng identity context được tạo bởi thành phần tin cậy, được xác thực trên kênh nội bộ và/hoặc có chữ ký, đồng thời vẫn kiểm tra authorization ở resource server.
+Similarly, headers like `X-User-ID`, `X-Roles`, or `X-Tenant-ID` are untrustworthy if received directly from clients. Only use identity context generated by a trusted component, authenticated over an internal channel and/or signed, while still enforcing authorization at the resource server.
 
-### 2.2. Token không phải toàn bộ authentication context
+### 2.2. A Token is Not the Entire Authentication Context
 
-Một token có thể mang claims về subject, audience, scope, thời hạn và client. Những dữ liệu khác như phương thức MFA, độ mới xác thực, thiết bị, transaction risk hoặc session state có thể nằm ở token khác hay hệ thống server-side. Không tự suy ra rằng một token hợp lệ có nghĩa mọi thao tác nhạy cảm đều được phép.
+A token may carry claims about subject, audience, scope, expiration, and client. Other details such as MFA method, authentication freshness, device, transaction risk, or session state may reside in another token or server-side store. Do not assume that a valid token means every sensitive operation is permitted.
 
-## 3. Phân biệt subject, actor và workload identity
+## 3. Distinguishing Subject, Actor, and Workload Identity
 
-Trong một chuỗi gọi service, nhiều principal có thể cùng liên quan tới một hành động:
+In a service call chain, multiple principals may be involved in a single action:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Subject | Chủ thể mà hành động hướng tới hoặc được thực hiện thay mặt | Người dùng Alice |
-| Actor | Principal thực hiện hành động thay cho subject ở hop hiện tại | Order service |
-| Client | Ứng dụng xin token hoặc gọi authorization server | Web app hoặc backend client |
-| Workload identity | Danh tính của service/tiến trình đang chạy | spiffe://prod.example/ns/shop/sa/orders |
-| Audience/resource | Resource server dự kiến chấp nhận token | Payment API |
-| Tenant | Phạm vi tổ chức/dữ liệu | Tenant của Alice |
-| Delegation | Quyền cho actor hành động thay mặt subject trong phạm vi xác định | Order service được phép tạo payment intent thay Alice |
+| Subject | Entity toward whom or on whose behalf the action is performed | User Alice |
+| Actor | Principal performing the action on behalf of the subject at the current hop | Order service |
+| Client | Application requesting the token or calling the authorization server | Web app or backend client |
+| Workload identity | Identity of the running service/process | `spiffe://prod.example/ns/shop/sa/orders` |
+| Audience/resource | Resource server intended to accept the token | Payment API |
+| Tenant | Organizational/data boundary | Alice's tenant |
+| Delegation | Permission for an actor to act on behalf of a subject within a defined scope | Order service permitted to create a payment intent on behalf of Alice |
 
-### 3.1. Giữ cả user context và service context
+### 3.1. Preserving Both User Context and Service Context
 
-Ví dụ: Alice yêu cầu tạo đơn hàng. Order service nhận request đã xác thực từ gateway, rồi gọi payment service. Payment cần biết:
+Example: Alice requests to create an order. The order service receives the authenticated request from the gateway, then calls the payment service. Payment needs to know:
 
-- Người dùng Alice là subject của thao tác.
-- Order service là workload actor trực tiếp.
-- Token dành cho payment API.
-- Scope chỉ cho phép tạo/ủy quyền payment intent.
-- Tenant và order reference phù hợp.
+- User Alice is the subject of the operation.
+- The order service is the direct workload actor.
+- The token is intended for the payment API.
+- The scope only permits creating/authorizing a payment intent.
+- The tenant and order reference match.
 
-Payment cũng phải xác thực workload order service, ví dụ bằng mTLS, workload identity hoặc client authentication. Một user token hợp lệ không thay thế việc xác thực service gọi nó; ngược lại, mTLS xác thực order service không tự chứng minh Alice có quyền thanh toán đơn hàng.
+Payment must also authenticate the order service workload, e.g., via mTLS, workload identity, or client authentication. A valid user token does not replace authenticating the calling service; conversely, mTLS authenticating the order service does not prove Alice is permitted to pay for the order.
 
-### 3.2. Delegation và impersonation
+### 3.2. Delegation and Impersonation
 
-- **Delegation:** service được phép thực hiện một tập hành động giới hạn thay mặt user; actor và subject được phân biệt.
-- **Impersonation:** service hành động như thể chính nó là user; nếu hệ thống hỗ trợ, phải có policy, audit và phạm vi rất chặt.
+- **Delegation:** the service is permitted to perform a bounded set of actions on behalf of the user; actor and subject remain distinct.
+- **Impersonation:** the service acts as if it were the user itself; if supported by the system, it requires strict policies, auditing, and scope.
 
-Không âm thầm biến workload identity thành user identity. Audit cần thể hiện ai khởi tạo hành động, service nào thực hiện và quyền nào đã được sử dụng.
+Do not silently turn a workload identity into a user identity. Audit logs must show who initiated the action, which service executed it, and which permissions were used.
 
-## 4. Những mẫu token propagation thường gặp
+## 4. Common Token Propagation Patterns
 
-Không có một mẫu duy nhất phù hợp mọi kiến trúc. Chọn mẫu theo audience, trust boundary, delegation và khả năng của identity provider.
+No single pattern fits every architecture. Choose based on audience, trust boundaries, delegation needs, and identity provider capabilities.
 
-| Mẫu | Cách hoạt động | Khi phù hợp | Rủi ro cần kiểm soát |
+| Pattern | How It Works | When Appropriate | Risks to Control |
 | --- | --- | --- | --- |
-| Forward original access token | Service A chuyển token nhận được tới service B | Token được phát hành rõ ràng cho B hoặc một resource set bao gồm B | Sai audience, scope quá rộng, token lộ qua nhiều hop |
-| Token exchange | A đổi token đầu vào lấy token mới dành cho B | Downstream cần audience/scope khác hoặc cần actor context | Trust policy của issuer, subject/actor mapping, exchange scope |
-| On-behalf-of (OBO) | Backend xin token để gọi downstream thay mặt user | API cần giữ user delegation qua nhiều service | Phụ thuộc provider/profile; phải giữ actor chain và consent/policy |
-| Workload-only authentication | A gọi B bằng identity riêng của A | Tác vụ nền/service operation không cần user delegation | Không được suy ra user permission từ quyền service |
-| Signed identity assertion | Gateway/IdP phát assertion nội bộ có chữ ký | Hệ thống có trust boundary nội bộ được xác định | Key distribution, audience, expiry, replay và header spoofing |
+| Forward original access token | Service A forwards the received token to Service B | The token was explicitly issued for B or a resource set including B | Wrong audience, overly broad scope, token exposed across hops |
+| Token exchange | A exchanges the incoming token for a new token intended for B | Downstream needs a different audience/scope or needs actor context | Issuer trust policy, subject/actor mapping, exchange scope |
+| On-behalf-of (OBO) | Backend requests a token to call downstream on behalf of the user | API needs to preserve user delegation across services | Provider/profile dependent; must preserve actor chain and consent/policy |
+| Workload-only authentication | A calls B using A's own identity | Background tasks/service operations not requiring user delegation | Must not infer user permissions from service permissions |
+| Signed identity assertion | Gateway/IdP issues a signed internal assertion | System has a well-defined internal trust boundary | Key distribution, audience, expiry, replay, and header spoofing |
 
-### 4.1. Forward original token
+### 4.1. Forward Original Token
 
-Forward token là cách đơn giản nhất: service A nhận access token rồi chuyển nguyên token đó cho service B. Chỉ dùng khi token thực sự được cấp cho B hoặc resource set bao gồm B, B tin issuer đó và scope phù hợp. B vẫn phải tự xác minh token.
+Forwarding is the simplest approach: service A receives an access token and passes that exact token to service B. Use this only when the token was genuinely issued for B or a resource set including B, B trusts that issuer, and the scope is appropriate. B must still validate the token itself.
 
-Không forward token chỉ vì “nó đang có sẵn trong request”. Nếu token có audience là API gateway hoặc service A, service B phải từ chối token đó. Một chữ ký JWT hợp lệ không làm token trở thành credential dùng chung cho mọi API.
+Never forward a token merely because "it happens to be in the request." If the token's audience is the API gateway or service A, service B must reject it. A valid JWT signature does not make a token a universal credential for every API.
 
-### 4.2. Token exchange
+### 4.2. Token Exchange
 
-Token exchange cho phép một client/workload gửi token hiện có tới authorization server và xin một token mới với resource/audience/scope phù hợp. Token mới có thể giữ subject, thể hiện actor/delegation theo profile và có thời hạn ngắn hơn.
+Token exchange lets a client/workload present an existing token to the authorization server and request a new token with an appropriate resource/audience/scope. The new token can preserve the subject, represent the actor/delegation per the profile, and have a shorter lifetime.
 
-Token exchange phù hợp khi:
+Token exchange is appropriate when:
 
-- Token gốc dành cho service A, nhưng A cần gọi service B.
-- B cần scope hẹp hơn token gốc.
-- Cần thể hiện A là actor đang hành động thay mặt user.
-- Cần tách token external khỏi token nội bộ.
-- Cần đổi từ identity của workload sang token cho resource cụ thể.
+- The original token was meant for service A, but A needs to call service B.
+- B requires a narrower scope than the original token.
+- It is necessary to represent A as the actor acting on behalf of the user.
+- External tokens must be separated from internal tokens.
+- A workload identity needs to be exchanged for a resource-specific token.
 
-### 4.3. On-behalf-of
+### 4.3. On-Behalf-Of
 
-OBO là mẫu backend xin token downstream thay mặt user dựa trên token đầu vào và danh tính client/backend. Một số identity platform triển khai OBO theo profile riêng; về nguyên lý, backend phải được phép delegate, token đầu vào phải hợp lệ, resource/audience đích phải rõ và token đầu ra chỉ chứa quyền cần thiết.
+OBO is a pattern where a backend requests a downstream token on behalf of a user based on an incoming token and the client/backend identity. Some identity platforms implement OBO under specific profiles; conceptually, the backend must be permitted to delegate, the incoming token must be valid, the target resource/audience must be explicit, and the output token must contain only necessary permissions.
 
-Không giả định mọi OAuth provider đều hỗ trợ OBO theo cùng cách. Kiểm tra giao thức, claims, actor semantics, consent và policy của issuer thực tế.
+Do not assume every OAuth provider supports OBO identically. Verify the protocol, claims, actor semantics, consent, and policies of the actual issuer.
 
-## 5. Audience và scope theo từng hop
+## 5. Audience and Scope Per Hop
 
-Audience cho biết resource server nào được phép chấp nhận token. Scope/permission mô tả quyền được cấp. Khi request đi qua nhiều service, mỗi hop cần token phù hợp với resource đích.
+Audience indicates which resource server is permitted to accept the token. Scope/permission describes the granted rights. As a request traverses services, each hop requires a token tailored to the target resource.
 
-Ví dụ:
+Example:
 
-| Hop | Caller | Token audience | Quyền |
+| Hop | Caller | Token Audience | Permissions |
 | --- | --- | --- | --- |
-| Browser → API gateway | Web client | Orders API | orders.read |
-| Gateway → Order service | Gateway/workload + user context | Order service | orders.read hoặc orders.create |
-| Order service → Payment | Order service acting for user | Payment API | payment.intent.create |
-| Order service → Inventory | Order service | Inventory API | inventory.reserve |
+| Browser → API gateway | Web client | Orders API | `orders.read` |
+| Gateway → Order service | Gateway/workload + user context | Order service | `orders.read` or `orders.create` |
+| Order service → Payment | Order service acting for user | Payment API | `payment.intent.create` |
+| Order service → Inventory | Order service | Inventory API | `inventory.reserve` |
 
-Tên scope chỉ là ví dụ. Mỗi hệ thống phải định nghĩa scope/permission theo tài nguyên và hành động thật.
+These scope names are illustrative. Every system must define scopes/permissions based on real resources and actions.
 
 ### 5.1. Downscoping
 
-Downscoping là giảm quyền của token đầu ra so với token đầu vào:
+Downscoping means reducing the privileges of the outgoing token relative to the incoming token:
 
-- Audience chỉ là service đích.
-- Scope chỉ gồm thao tác cần thiết.
-- Thời hạn ngắn hơn.
-- Tenant/resource bị giới hạn nếu authorization server hỗ trợ.
-- Actor chain được giữ theo policy.
+- Audience is limited strictly to the target service.
+- Scope includes only required operations.
+- Lifetime is shorter.
+- Tenant/resource is constrained if supported by the authorization server.
+- Actor chain is preserved per policy.
 
-Không trao cho payment service toàn bộ quyền orders.*, inventory.* hoặc quyền quản trị chỉ vì order service có các quyền đó.
+Do not grant the payment service all `orders.*`, `inventory.*`, or admin permissions simply because the order service holds them.
 
-### 5.2. Không nhầm audience với scope
+### 5.2. Do Not Confuse Audience With Scope
 
-Audience trả lời “token dành cho resource server nào?” Scope trả lời “token được phép làm hành động nào?”. Token đúng audience nhưng scope quá rộng vẫn nguy hiểm; token scope hẹp nhưng sai audience cũng phải bị từ chối.
+Audience answers "which resource server is this token for?" Scope answers "which actions is this token allowed to perform?" A token with the right audience but overly broad scope is still dangerous; a token with narrow scope but the wrong audience must likewise be rejected.
 
-### 5.3. Kiểm tra tại resource server
+### 5.3. Verification at the Resource Server
 
-Service B phải tự kiểm tra:
+Service B must independently verify:
 
-- Issuer và trust configuration.
-- Chữ ký/algorithm/key phù hợp.
-- Audience của chính B.
-- Expiry và not-before.
-- Scope/permission cần cho action.
+- Issuer and trust configuration.
+- Signature/algorithm/appropriate key.
+- B's own audience.
+- Expiry and not-before.
+- Scope/permission required for the action.
 - Subject/actor/client mapping.
-- Tenant và resource ownership.
-- Sender constraint nếu token được ràng buộc với key/certificate.
+- Tenant and resource ownership.
+- Sender constraints if the token is bound to a key/certificate.
 
-Gateway xác minh trước không có nghĩa service phía sau được bỏ qua validation, trừ khi kiến trúc dùng một trust mechanism nội bộ được thiết kế và bảo vệ rõ ràng.
+Prior validation at the gateway does not mean downstream services can skip validation, unless the architecture uses an explicitly designed and protected internal trust mechanism.
 
-## 6. OAuth 2.0 Token Exchange và delegation
+## 6. OAuth 2.0 Token Exchange and Delegation
 
-OAuth 2.0 Token Exchange (RFC 8693) định nghĩa cách client trình một subject token và có thể cả actor token để xin security token khác. Authorization server quyết định có chấp nhận exchange không và token mới được cấp cho audience/resource, scope và loại token nào.
+OAuth 2.0 Token Exchange (RFC 8693) defines how a client presents a subject token and potentially an actor token to request another security token. The authorization server decides whether to accept the exchange and what audience/resource, scope, and token type the new token receives.
 
-Các khái niệm thường gặp:
+Common concepts:
 
-- subject_token: token đại diện cho subject mà client muốn hành động thay mặt.
-- actor_token: token đại diện cho actor/client đang thực hiện delegation, nếu flow/profile sử dụng.
-- requested_token_type: loại token đầu ra mong muốn.
-- audience hoặc resource: resource đích.
-- scope: quyền được yêu cầu.
-- act claim: có thể thể hiện actor trong token đầu ra theo semantics của RFC/profile.
+- `subject_token`: token representing the subject on whose behalf the client wishes to act.
+- `actor_token`: token representing the actor/client performing the delegation, if used by the flow/profile.
+- `requested_token_type`: desired output token type.
+- `audience` or `resource`: target resource.
+- `scope`: requested permissions.
+- `act` claim: can represent the actor inside the output token per RFC/profile semantics.
 
-Không phải mọi token exchange đều phải có actor token hoặc claim act; cách biểu diễn phụ thuộc policy và profile. Authorization server phải kiểm tra client có được phép exchange subject token đó, được phép hành động thay mặt subject và được phép xin audience/scope đích hay không.
+Not every token exchange requires an actor token or an `act` claim; representation depends on policy and profile. The authorization server must check whether the client is permitted to exchange that subject token, act on behalf of the subject, and request the target audience/scope.
 
-### 6.1. Luồng token exchange khái niệm
+### 6.1. Conceptual Token Exchange Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -183,103 +183,103 @@ sequenceDiagram
     participant A as Order Service
     participant AS as Authorization Server
     participant B as Payment Service
-    U->>G: Request + token cho Orders API
-    G->>G: Xác minh token, session và policy
-    G->>A: Request + context/token dành cho Order
+    U->>G: Request + token for Orders API
+    G->>G: Verify token, session, and policy
+    G->>A: Request + context/token for Order
     A->>AS: Token exchange: subject + actor, audience=Payment
-    AS->>AS: Kiểm tra delegation, audience, scope
-    AS-->>A: Access token mới dành cho Payment
-    A->>B: Request + token mới; xác thực workload A
-    B->>B: Validate token và authorization
-    B-->>A: Kết quả
-    A-->>G: Kết quả đơn hàng
+    AS->>AS: Verify delegation, audience, scope
+    AS-->>A: New access token for Payment
+    A->>B: Request + new token; authenticate workload A
+    B->>B: Validate token and authorization
+    B-->>A: Result
+    A-->>G: Order result
     G-->>U: Response
 ~~~
 
-### 6.2. Trust policy của token exchange
+### 6.2. Token Exchange Trust Policy
 
-Authorization server không nên exchange bất kỳ token nào mà client đưa vào. Cần ràng buộc:
+The authorization server should not exchange arbitrary tokens submitted by a client. Constraints must cover:
 
-- Issuer và loại subject token được chấp nhận.
-- Client/workload được phép yêu cầu exchange.
-- Subject có quyền liên quan tới resource/action không.
-- Actor được phép delegate cho subject trong phạm vi nào.
-- Audience/resource và scope có nằm trong allowlist không.
-- Tenant/environment có khớp không.
-- Token đầu ra có expiry, confirmation/key binding và claims phù hợp không.
+- Accepted issuers and subject token types.
+- Clients/workloads permitted to request exchanges.
+- Whether the subject holds relevant rights to the resource/action.
+- The scope within which the actor is allowed to delegate for the subject.
+- Whether the audience/resource and scope are on the allowlist.
+- Whether tenant/environment matches.
+- Whether the output token has appropriate expiry, confirmation/key binding, and claims.
 
-Không cho client tự khai subject/actor bằng form field rồi coi đó là delegation. Subject và actor phải được suy ra từ token đã xác minh hoặc identity authority đáng tin.
+Never let clients assert subject/actor via a form field and treat that as delegation. Subject and actor must be derived from verified tokens or a trusted identity authority.
 
-## 7. Ranh giới tin cậy giữa gateway và microservice
+## 7. Trust Boundaries Between Gateways and Microservices
 
-Gateway thường là điểm đầu tiên xác minh token từ người dùng, nhưng gateway không nên biến mọi claim thành header tùy ý rồi để backend tin mà không có bảo vệ.
+The gateway is typically the first point to verify user tokens, but it should not turn every claim into arbitrary headers that the backend trusts without protection.
 
-### 7.1. Header identity nội bộ
+### 7.1. Internal Identity Headers
 
-Nếu kiến trúc dùng header nội bộ như X-Authenticated-Subject, X-Authenticated-Tenant hoặc X-Actor-Service:
+If an architecture uses internal headers such as `X-Authenticated-Subject`, `X-Authenticated-Tenant`, or `X-Actor-Service`:
 
-- Gateway phải xóa header cùng tên do client gửi trước khi thêm giá trị của nó.
-- Backend chỉ nhận traffic từ gateway/proxy được xác thực, ví dụ mTLS và network policy.
-- Header phải được tạo từ token/identity đã xác minh.
-- Cần integrity protection hoặc signed assertion nếu header đi qua nhiều hop/ranh giới không hoàn toàn tin cậy.
-- Backend không được cho phép client truy cập trực tiếp bỏ qua gateway nếu backend dựa vào gateway assertion.
-- Mỗi service vẫn áp dụng authorization theo resource/action.
+- The gateway must strip any client-sent headers of the same name before adding its own values.
+- The backend must accept traffic only from authenticated gateways/proxies, e.g., via mTLS and network policies.
+- Headers must be generated from verified tokens/identities.
+- Integrity protection or signed assertions are needed if headers traverse multiple hops or partially trusted boundaries.
+- Backends must not allow clients to access them directly bypassing the gateway if the backend relies on gateway assertions.
+- Each service still enforces authorization by resource/action.
 
-Header không có chữ ký trên một mạng nội bộ rộng không tự nhiên trở nên đáng tin. “Internal network” không phải ranh giới xác thực đủ mạnh.
+Unsigned headers over a broad internal network do not automatically become trustworthy. An "internal network" is not a strong enough authentication boundary.
 
-### 7.2. Signed internal assertion
+### 7.2. Signed Internal Assertions
 
-Một gateway có thể phát assertion ngắn hạn cho service nội bộ, gồm issuer, audience cụ thể, subject, actor, tenant, scope, issued-at và expiry. Backend xác minh chữ ký bằng key/trust bundle đã cấu hình, kiểm tra audience và thời gian, rồi áp dụng policy. Assertion cần key rotation, revocation strategy và chống replay phù hợp.
+A gateway can issue short-lived assertions for internal services containing issuer, specific audience, subject, actor, tenant, scope, issued-at, and expiry. Backends verify the signature using configured keys/trust bundles, check audience and time, and enforce policy. Assertions require key rotation, a revocation strategy, and appropriate replay protection.
 
-Không tái sử dụng một assertion dành cho service A ở service B nếu audience không cho phép. Không ký assertion chứa quyền mà gateway không có thẩm quyền cấp.
+Do not reuse an assertion meant for service A at service B if the audience does not allow it. Never sign assertions containing permissions the gateway has no authority to grant.
 
-### 7.3. Service mesh
+### 7.3. Service Mesh
 
-Service mesh có thể cung cấp mTLS giữa sidecar/proxy và workload identity cho caller. Mesh giúp xác thực workload ở tầng transport, nhưng không tự thay thế user authorization. Nếu service cần user context, cần token/delegation riêng và xác minh claims. Không coi mTLS identity của order service là bằng chứng Alice được phép thanh toán.
+A service mesh can provide mTLS between sidecar/proxies and workload identity for callers. The mesh authenticates workloads at the transport layer, but does not replace user authorization. If a service needs user context, separate tokens/delegation and claim verification are needed. Do not treat the order service's mTLS identity as proof that Alice is permitted to pay.
 
-## 8. Truyền token qua HTTP và gRPC
+## 8. Propagating Tokens Over HTTP and gRPC
 
-Với HTTP, access token thường được gửi trong Authorization: Bearer ... tới resource server đúng audience. Với gRPC, metadata có thể mang credential theo quy ước của framework, nhưng vẫn cần TLS/mTLS, validation và redaction.
+Over HTTP, access tokens are typically sent in `Authorization: Bearer ...` to the resource server matching the audience. Over gRPC, metadata can carry credentials per framework conventions, while still requiring TLS/mTLS, validation, and redaction.
 
-### Nguyên tắc
+### Principles
 
-- Chỉ gửi token tới host/service đúng audience.
-- Không đưa access/refresh token vào URL query, path, fragment hoặc redirect parameter.
-- Không gửi token qua HTTP không mã hóa.
-- Không forward toàn bộ inbound headers một cách mù quáng.
-- Chỉ chuyển tiếp header cần thiết; xóa client-supplied identity headers.
-- Không log Authorization, cookie, token exchange request/response hoặc DPoP proof nhạy cảm.
-- Dùng TLS/mTLS giữa các service; kiểm tra certificate/hostname/workload identity.
-- Giữ timeout và retry policy phù hợp với expiry của token.
-- Không cache token vượt expiry hoặc chia sẻ token giữa tenant/client không tương ứng.
+- Send tokens only to hosts/services matching the audience.
+- Never place access/refresh tokens in URL query parameters, paths, fragments, or redirect parameters.
+- Never send tokens over unencrypted HTTP.
+- Do not blindly forward all inbound headers.
+- Forward only required headers; strip client-supplied identity headers.
+- Do not log `Authorization`, cookies, token exchange requests/responses, or sensitive DPoP proofs.
+- Use TLS/mTLS between services; verify certificates/hostnames/workload identities.
+- Keep timeouts and retry policies aligned with token expiry.
+- Do not cache tokens past expiry or share tokens across mismatched tenants/clients.
 
-### 8.1. Inbound token và outbound token
+### 8.1. Inbound Tokens vs. Outbound Tokens
 
-Đặt tên/biến riêng cho token inbound và outbound trong code để tránh vô tình forward nhầm:
+Use distinct names/variables for inbound and outbound tokens in code to prevent accidental forwarding:
 
-- Inbound token: token mà service nhận từ caller, có audience của service hiện tại.
-- Outbound token: token được exchange/cấp cho downstream resource.
-- Workload credential: certificate hoặc client credential dùng để xác thực service với authorization server/resource server.
+- Inbound token: the token the service receives from the caller, scoped to the current service's audience.
+- Outbound token: the token exchanged/issued for a downstream resource.
+- Workload credential: certificate or client credential used to authenticate the service to the authorization server/resource server.
 
-Không ghi các token này vào exception message hoặc debug output.
+Do not include these tokens in exception messages or debug output.
 
-### 8.2. gRPC metadata
+### 8.2. gRPC Metadata
 
-Metadata của gRPC có thể chứa bearer token hoặc identity context. Cần áp dụng cùng nguyên tắc như HTTP: audience đúng, channel bảo mật, không log secret, không chuyển metadata không tin cậy sang downstream. Interceptor có thể tập trung validation và token exchange nhưng không được bỏ qua authorization tại service xử lý nghiệp vụ.
+gRPC metadata can carry bearer tokens or identity context. Apply the same principles as HTTP: exact audience, secure channels, no secret logging, and no forwarding untrusted metadata downstream. Interceptors can centralize validation and token exchange, but must never skip authorization at the business logic service.
 
-## 9. Token propagation trong hệ thống bất đồng bộ
+## 9. Token Propagation in Asynchronous Systems
 
-Queue, event bus và background worker có vòng đời khác request HTTP. Message có thể nằm trong broker nhiều phút/giờ, được retry, dead-letter hoặc xử lý sau khi user session/token hết hạn. Đưa access token người dùng vào message thường tạo rủi ro lớn:
+Queues, event buses, and background workers have different lifecycles than HTTP requests. Messages may sit in a broker for minutes or hours, be retried, dead-lettered, or processed after the user session/token has expired. Putting user access tokens into messages usually introduces significant risks:
 
-- Token có thể hết hạn trước khi consumer xử lý.
-- Broker, dead-letter queue, replay tool và log có thể lưu token lâu hơn dự kiến.
-- Message có thể bị phát lại hoặc chuyển sang consumer khác.
-- Quyền của user có thể đã thay đổi sau khi message được tạo.
-- Consumer có thể vô tình dùng token của user cho hành động ngoài mục đích ban đầu.
+- The token may expire before the consumer processes it.
+- Brokers, dead-letter queues, replay tools, and logs may retain the token longer than expected.
+- Messages may be replayed or routed to other consumers.
+- User permissions may change after the message is created.
+- Consumers may inadvertently use the user's token for actions outside the original intent.
 
-### 9.1. Message envelope
+### 9.1. Message Envelopes
 
-Một event có thể mang identity context tối thiểu, không mang bearer token:
+An event can carry minimal identity context without carrying a bearer token:
 
 ~~~json
 {
@@ -295,133 +295,133 @@ Một event có thể mang identity context tối thiểu, không mang bearer to
 }
 ~~~
 
-Đây là ví dụ cấu trúc minh họa. subject_ref, tenant_ref và authorization_ref phải là reference không có quyền bearer. Message cần được broker ACL bảo vệ, xác thực producer, integrity protection khi cần và kiểm tra schema/version.
+This is an illustrative structure. `subject_ref`, `tenant_ref`, and `authorization_ref` must be references without bearer privileges. Messages must be protected by broker ACLs, producer authentication, integrity protection where needed, and schema/version checks.
 
-### 9.2. Quyết định authorization tại enqueue hay consume
+### 9.2. Deciding Authorization at Enqueue vs. Consume
 
-Thiết kế phải trả lời quyền được kiểm tra ở thời điểm nào:
+The design must specify when permissions are checked:
 
-- **Authorize at enqueue:** API kiểm tra user có quyền gửi lệnh; event được xem là lệnh đã được chấp thuận trong phạm vi rõ ràng. Consumer xác minh producer/message và chỉ thực hiện đúng action đã được authorize.
-- **Authorize at consume:** Consumer hoặc policy service đánh giá lại quyền khi xử lý. Cần có danh tính subject/actor đáng tin và dữ liệu đủ để kiểm tra; không dựa vào access token đã hết hạn nằm trong queue.
-- **Pre-authorized task capability:** hệ thống cấp capability/token riêng cho một task, audience hẹp, action cụ thể, thời hạn và số lần sử dụng giới hạn; consumer xác minh và consume theo policy.
+- **Authorize at enqueue:** the API checks whether the user is permitted to submit the command; the event represents an approved command within an explicit scope. The consumer verifies the producer/message and executes only the authorized action.
+- **Authorize at consume:** the consumer or policy service re-evaluates permissions at processing time. This requires trusted subject/actor identities and sufficient data to check; never rely on an expired access token sitting in a queue.
+- **Pre-authorized task capability:** the system issues a task-specific capability/token with narrow audience, specific action, limited lifetime, and bounded usage count; the consumer validates and consumes it per policy.
 
-Không tự động coi message hợp lệ là bằng chứng user vẫn có quyền hiện tại. Với hành động nhạy cảm hoặc có độ trễ dài, thường cần xác định rõ semantics nếu user bị disable hoặc quyền bị thu hồi trước khi consumer chạy.
+Do not automatically treat a valid message as proof that the user still holds current permissions. For sensitive or high-latency actions, clearly define semantics if a user is disabled or permissions are revoked before the consumer runs.
 
-### 9.3. Producer và consumer identity
+### 9.3. Producer and Consumer Identity
 
-Consumer cần xác thực broker và producer/event source theo cơ chế của nền tảng. Workload identity của consumer chứng minh worker nào đang xử lý; nó không chứng minh event được phát bởi service hợp lệ nếu broker ACL/signature/schema không được kiểm tra. Giữ audit về subject gốc, producer, consumer và policy decision.
+Consumers must authenticate the broker and producer/event source via platform mechanisms. A consumer's workload identity proves which worker is processing; it does not prove the event was emitted by a valid service unless broker ACLs/signatures/schemas are checked. Maintain audit trails of the original subject, producer, consumer, and policy decision.
 
-## 10. Token expiry, refresh và cache
+## 10. Token Expiry, Refresh, and Caching
 
-Token propagation tạo thêm các vấn đề vòng đời:
+Token propagation introduces additional lifecycle challenges:
 
-- Token inbound có thể sắp hết hạn khi service nhận request.
-- Outbound token có thể hết hạn trước khi downstream xử lý.
-- Nhiều request đồng thời có thể cùng yêu cầu token exchange.
-- Cache token có thể bị dùng nhầm giữa audience, scope, tenant hoặc subject.
-- Authorization server có thể tạm thời không khả dụng.
+- Inbound tokens may be close to expiration when a service receives a request.
+- Outbound tokens may expire before downstream finishes processing.
+- Concurrent requests may simultaneously trigger token exchanges.
+- Token caches may be misused across audiences, scopes, tenants, or subjects.
+- The authorization server may be temporarily unavailable.
 
-### 10.1. Cache key đúng
+### 10.1. Proper Cache Keys
 
-Nếu cache outbound token, key phải phân biệt tối thiểu các yếu tố ảnh hưởng quyền:
+If caching outbound tokens, keys must at minimum distinguish all factors affecting permissions:
 
 - Issuer/authorization server.
 - Client/workload identity.
-- Subject/delegation context nếu token đại diện user.
+- Subject/delegation context if the token represents a user.
 - Audience/resource.
 - Scope/permission.
-- Tenant hoặc security boundary.
-- Sender-constrained key/certificate binding nếu áp dụng.
+- Tenant or security boundary.
+- Sender-constrained key/certificate binding if applicable.
 
-Không cache theo mỗi client ID nếu token còn phụ thuộc user, tenant, audience hoặc scope. Không chia sẻ token giữa hai user chỉ vì cùng service gọi một API.
+Never cache by client ID alone if the token also depends on user, tenant, audience, or scope. Never share a token between two users merely because the same service calls the same API.
 
-### 10.2. Token refresh tại đúng boundary
+### 10.2. Refreshing Tokens at the Right Boundary
 
-Service không nên dùng refresh token của người dùng như một bí mật chung cho toàn bộ microservice. Refresh token thường thuộc client/session được cấp và cần được lưu, rotation, revoke theo policy. Downstream service nên nhận access token phù hợp hoặc token exchange result, không nhận refresh token gốc.
+Services should not treat a user's refresh token as a shared secret across all microservices. Refresh tokens normally belong to the issued client/session and must be stored, rotated, and revoked per policy. Downstream services should receive appropriate access tokens or token exchange results, not the raw refresh token.
 
-### 10.3. Authorization server outage
+### 10.3. Authorization Server Outages
 
-Nếu không thể exchange token:
+If token exchange cannot proceed:
 
-- Không tự phát token nội bộ hoặc bỏ qua audience/scope.
-- Retry có backoff và giới hạn.
-- Dùng cache token còn hạn nếu cache key và policy còn hợp lệ.
-- Fail closed cho hành động nhạy cảm nếu không thể xác minh quyền.
-- Có thể trả lỗi tạm thời/503 theo contract.
-- Không lưu token inbound vào queue để “dùng lại sau” nếu token có thể hết hạn hoặc quyền thay đổi.
+- Do not self-issue internal tokens or bypass audience/scope.
+- Retry with bounded backoff.
+- Use cached unexpired tokens if cache key and policy remain valid.
+- Fail closed for sensitive actions if permissions cannot be verified.
+- Return a temporary error/503 per contract if appropriate.
+- Do not place inbound tokens into a queue for "later reuse" when tokens may expire or permissions may change.
 
-## 11. Revocation và thay đổi quyền giữa các hop
+## 11. Revocation and Permission Changes Across Hops
 
-Token đầu ra có thể tiếp tục tồn tại sau khi user bị disable, session bị revoke hoặc workload bị compromise. Hệ thống cần xác định:
+Outgoing tokens may persist after a user is disabled, a session is revoked, or a workload is compromised. The system must define:
 
-- Token nào bị revoke: inbound session, refresh family, outbound token, workload credential hay tất cả.
-- Resource server có kiểm tra introspection/denylist/session epoch không.
-- Access JWT có thể còn hợp lệ tới expiry không.
-- Delegation grant còn hiệu lực không.
-- Message/task đang chờ có cần hủy hoặc đánh giá lại không.
+- Which tokens are revoked: inbound sessions, refresh families, outbound tokens, workload credentials, or all of them.
+- Whether resource servers check introspection/denylists/session epochs.
+- Whether access JWTs remain valid until expiry.
+- Whether delegation grants remain valid.
+- Whether pending messages/tasks must be canceled or re-evaluated.
 
-Token exchange không loại bỏ nhu cầu revocation. Nó tạo thêm token có vòng đời riêng; cần theo dõi quan hệ giữa token đầu vào, token đầu ra, grant và actor.
+Token exchange does not eliminate the need for revocation. It creates additional tokens with their own lifecycles; relationships among input tokens, output tokens, grants, and actors must be tracked.
 
-### 11.1. Delegation grant
+### 11.1. Delegation Grants
 
-Nếu service A được phép gọi service B thay mặt user, grant đó cần giới hạn theo client, subject, audience, scope và thời hạn. Khi user revoke consent, bị disable hoặc policy thay đổi, authorization server cần ngừng exchange mới; resource server cần có cơ chế xử lý token đã cấp.
+If service A is allowed to call service B on behalf of a user, that grant must be bounded by client, subject, audience, scope, and lifetime. When a user revokes consent, is disabled, or policy changes, the authorization server must stop new exchanges; resource servers need mechanisms to handle already-issued tokens.
 
-### 11.2. User logout
+### 11.2. User Logout
 
-Logout khỏi web app có thể revoke session/refresh token tại identity provider, nhưng token đã được exchange cho downstream có thể còn hiệu lực tới expiry nếu resource server không kiểm tra trạng thái. Với thao tác nhạy cảm, cân nhắc session reference, token introspection hoặc revocation epoch để rút ngắn cửa sổ.
+Logging out of a web app may revoke the session/refresh token at the identity provider, yet tokens already exchanged for downstream services may remain valid until expiry if resource servers do not check status. For sensitive operations, consider session references, token introspection, or revocation epochs to shorten the window.
 
-## 12. Các kiểu tấn công và lỗi thiết kế
+## 12. Attack Patterns and Design Mistakes
 
-| Mối đe dọa | Cách xảy ra | Biện pháp phòng chống |
+| Threat | How It Happens | Mitigation |
 | --- | --- | --- |
-| Token leakage | Token bị ghi vào log, trace, URL, queue hoặc crash dump | Redaction, secret scanning, TLS, không đưa token vào URL/message |
-| Audience confusion | Service B chấp nhận token dành cho service A | Kiểm tra aud tại từng resource server; exchange cho audience mới |
-| Scope amplification | Token downstream có quyền rộng hơn action cần thiết | Downscoping và authorization theo resource/action |
-| Confused deputy | Service có quyền rộng hành động thay caller không đủ quyền | Giữ subject/actor, delegation policy và caller authorization |
-| Header spoofing | Client tự gửi X-User-ID/X-Roles | Strip inbound headers; signed assertion hoặc token đã xác minh |
-| Token substitution | Token hợp lệ của tenant/client khác được đưa vào request | Kiểm tra issuer, audience, client, subject và tenant binding |
-| Replay | Token/proof/message cũ được phát lại | TTL, nonce/jti khi phù hợp, idempotency, one-time consume |
-| Cross-tenant propagation | Context user/tenant bị dùng lẫn giữa request | Cache key và policy tenant-aware; kiểm thử isolation |
-| Delegation chain loss | Actor trung gian bị bỏ mất, audit chỉ thấy subject | Giữ actor/delegation context theo profile |
-| Over-trusting gateway | Backend bỏ qua validation và nhận traffic trực tiếp | mTLS, network policy, signed assertion và backend authorization |
-| Async privilege drift | User mất quyền nhưng event cũ vẫn chạy với quyền service rộng | Quy định authorize-at-enqueue/consume, task capability và cancel policy |
-| Token cache mix-up | Cache trả token sai user/audience/scope | Cache key đầy đủ, TTL và partition theo security context |
+| Token leakage | Token logged in logs, traces, URLs, queues, or crash dumps | Redaction, secret scanning, TLS, omit tokens from URLs/messages |
+| Audience confusion | Service B accepts a token meant for Service A | Validate `aud` at each resource server; exchange for new audience |
+| Scope amplification | Downstream token has broader permissions than the action requires | Downscoping and per-resource/action authorization |
+| Confused deputy | Broadly privileged service acts for an under-privileged caller | Preserve subject/actor, delegation policy, and caller authorization |
+| Header spoofing | Client sends fake `X-User-ID`/`X-Roles` | Strip inbound headers; use signed assertions or verified tokens |
+| Token substitution | Valid token from another tenant/client is injected into a request | Check issuer, audience, client, subject, and tenant binding |
+| Replay | Old tokens/proofs/messages are replayed | TTL, nonce/`jti` when appropriate, idempotency, one-time consumption |
+| Cross-tenant propagation | User/tenant context leaks across requests | Tenant-aware cache keys and policies; isolation testing |
+| Delegation chain loss | Intermediate actor is dropped, audit shows only subject | Preserve actor/delegation context per profile |
+| Over-trusting gateway | Backend skips validation and accepts direct traffic | mTLS, network policy, signed assertions, and backend authorization |
+| Async privilege drift | User loses permissions yet old event runs with broad service permissions | Define authorize-at-enqueue/consume, task capabilities, and cancellation policies |
+| Token cache mix-up | Cache returns token for the wrong user/audience/scope | Complete cache keys, TTLs, and partitioning by security context |
 
-### 12.1. Phòng chống confused deputy
+### 12.1. Preventing Confused Deputy
 
-Một service có thể có quyền gọi nhiều API. Nếu service nhận một request từ user rồi dùng quyền riêng của mình để thực hiện mọi thao tác, nó có thể trở thành confused deputy. Cần:
+A service may have permissions to call many APIs. If it receives a user request and uses its own privileges to perform every operation, it can become a confused deputy. You must:
 
-- Xác thực workload caller và subject user riêng.
-- Kiểm tra user có quyền khởi tạo hành động không.
-- Dùng token exchange/downscoping hoặc policy decision cho downstream.
-- Không cho client chọn subject tùy ý.
-- Ghi audit subject, actor, action, resource và tenant.
-- Giới hạn service role theo nhiệm vụ thực tế.
+- Authenticate the calling workload and user subject separately.
+- Verify the user is permitted to initiate the action.
+- Use token exchange/downscoping or policy decisions for downstream calls.
+- Disallow clients from arbitrarily choosing the subject.
+- Audit subject, actor, action, resource, and tenant.
+- Scope service roles strictly to actual responsibilities.
 
-## 13. Ví dụ thực tế: order service gọi payment và inventory
+## 13. Real-World Example: Order Service Calling Payment and Inventory
 
-Alice đăng nhập bằng passkey vào ứng dụng. Client nhận access token dành cho Orders API. Alice tạo đơn hàng; order service cần giữ quyền người dùng nhưng chỉ gọi đúng hai dịch vụ downstream.
+Alice logs into the application with a passkey. The client receives an access token intended for the Orders API. Alice creates an order; the order service must preserve user permissions while calling strictly those two downstream services.
 
-### Luồng an toàn
+### Secure Flow
 
-1. Client gửi token tới Orders API qua TLS.
-2. Gateway/resource server kiểm tra issuer, audience, expiry, scope, session/risk policy.
-3. Gateway chuyển request tới order service qua mTLS hoặc workload identity; inbound identity headers do client gửi đã bị loại bỏ.
-4. Order service xác minh user context và workload identity của gateway.
-5. Order service yêu cầu authorization server exchange token cho Payment API với scope payment.intent.create, giữ subject Alice và actor order service theo profile.
-6. Order service xác thực workload với payment service qua mTLS; gửi outbound token chỉ tới Payment API.
-7. Payment xác minh issuer, audience, expiry, actor/subject, tenant và scope; kiểm tra Alice có quyền với order/payment intent.
-8. Order service thực hiện exchange riêng cho Inventory API với scope inventory.reserve.
-9. Mỗi service ghi audit subject, actor, action, resource và correlation ID; không ghi token.
-10. Response quay về client; token downstream không được trả cho browser.
+1. The client sends the token to the Orders API over TLS.
+2. The gateway/resource server verifies issuer, audience, expiry, scope, and session/risk policies.
+3. The gateway forwards the request to the order service over mTLS or workload identity; client-sent inbound identity headers are stripped.
+4. The order service verifies the user context and the gateway's workload identity.
+5. The order service requests the authorization server to exchange the token for the Payment API with scope `payment.intent.create`, preserving subject Alice and actor order service per profile.
+6. The order service authenticates its workload to the payment service via mTLS; sends the outbound token strictly to the Payment API.
+7. Payment verifies issuer, audience, expiry, actor/subject, tenant, and scope; checks Alice's permission on the order/payment intent.
+8. The order service performs a separate exchange for the Inventory API with scope `inventory.reserve`.
+9. Each service audits subject, actor, action, resource, and correlation ID; tokens are not logged.
+10. The response returns to the client; downstream tokens are never returned to the browser.
 
-### Vì sao không dùng một token cho mọi hop?
+### Why Not Use One Token for Every Hop?
 
-Orders, Payment và Inventory là resource server khác nhau. Token dành cho Orders không tự động được Payment/Inventory chấp nhận. Token exchange tạo credential phù hợp cho từng audience và scope; service identity xác thực caller ở tầng workload. Cách này giới hạn tác động nếu một token downstream bị lộ.
+Orders, Payment, and Inventory are different resource servers. A token meant for Orders is not automatically accepted by Payment/Inventory. Token exchange produces credentials tailored to each audience and scope; service identities authenticate callers at the workload layer. This limits impact if a downstream token is exposed.
 
-## 14. Pseudocode: exchange token cho downstream
+## 14. Pseudocode: Exchanging Tokens for Downstream
 
-Ví dụ khái niệm theo mẫu token exchange. API thực tế phụ thuộc authorization server và profile OBO:
+Conceptual example following the token exchange pattern. Actual APIs depend on the authorization server and OBO profile:
 
 ~~~ts
 async function callPaymentAsUser(inboundToken, order, workloadIdentity) {
@@ -454,65 +454,65 @@ async function callPaymentAsUser(inboundToken, order, workloadIdentity) {
 }
 ~~~
 
-Đây là pseudocode, không phải endpoint OAuth cụ thể. Trong triển khai:
+This is pseudocode, not a specific OAuth endpoint. In implementation:
 
-- Xác minh inbound token dành cho service hiện tại.
-- Xác minh workload identity của order service bằng mTLS/managed identity/federation.
-- Authorization server phải kiểm tra client được phép exchange subject token đó.
-- Không tin tenant/subject do request body tự khai; lấy từ context đã xác minh và policy.
-- Outbound token chỉ dành cho Payment API và có scope tối thiểu.
-- Payment vẫn tự xác minh token, workload caller và authorization.
-- Không log token hoặc trả outbound token cho browser.
-- Cache token phải phân biệt subject, actor, audience, scope và tenant.
+- Verify the inbound token is meant for the current service.
+- Verify the order service's workload identity via mTLS/managed identity/federation.
+- The authorization server must check that the client is allowed to exchange that subject token.
+- Do not trust tenant/subject asserted in the request body; obtain them from verified context and policy.
+- Outbound tokens target only the Payment API with minimal scope.
+- Payment still independently verifies the token, calling workload, and authorization.
+- Do not log tokens or return outbound tokens to the browser.
+- Token caches must distinguish subject, actor, audience, scope, and tenant.
 
-## 15. Tiêu chí chấp nhận và kiểm thử
+## 15. Acceptance Criteria and Testing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Token dành cho service A được gửi tới service B | B từ chối nếu audience không bao gồm B |
-| Token đầu vào hợp lệ và exchange được phép | Issuer cấp token mới đúng audience/scope đã duyệt |
-| Client không có quyền exchange subject token | Authorization server từ chối |
-| Client tự khai subject khác | Bị từ chối; subject lấy từ token đã xác minh |
-| Outbound token có scope rộng hơn policy | Không cấp hoặc resource server từ chối |
-| Workload caller không hợp lệ | Service đích từ chối dù user token hợp lệ |
-| Workload hợp lệ nhưng user thiếu quyền | Authorization từ chối |
-| Client gửi X-User-ID giả | Gateway strip/ignore; backend dùng identity đã xác minh |
-| Gateway assertion sai audience/hết hạn | Backend từ chối |
-| Backend bị gọi trực tiếp bỏ qua gateway | mTLS/network/auth policy ngăn truy cập hoặc backend tự xác minh token |
-| Token bị log trong tracing | Redaction/secret scan phát hiện; không có raw token trong telemetry |
-| Token cache giữa hai user | Cache key tách biệt; không trả token của user này cho user kia |
-| Token cache giữa hai tenant | Tenant isolation được giữ |
-| User logout sau token exchange | Downstream revoke/TTL/introspection policy hoạt động theo SLA |
-| User bị disable khi message đang chờ | Consumer xử lý theo authorize-at-enqueue/consume policy đã định nghĩa |
-| Message bị phát lại | Event ID/idempotency/one-time capability ngăn side effect trùng |
-| Authorization server tạm lỗi | Không bỏ qua validation hoặc tự cấp token; retry/fail theo policy |
-| Token inbound gần hết hạn | Exchange từ chối hoặc áp dụng policy; không phát token downstream không có căn cứ |
-| OBO chain qua nhiều service | Subject và actor được giữ đúng, audit xác định được từng hop |
-| Service A gọi Payment và Inventory | Mỗi downstream nhận token đúng audience và scope riêng |
-| JWT có chữ ký hợp lệ nhưng sai issuer/algorithm | Từ chối |
-| Trace ID do client tự gửi | Chỉ dùng correlation; không được coi là identity hoặc authorization |
+| Token for service A sent to service B | B rejects if audience does not include B |
+| Valid input token and exchange permitted | Issuer issues new token with approved audience/scope |
+| Client lacks permission to exchange subject token | Authorization server rejects |
+| Client asserts a different subject | Rejected; subject comes from verified token |
+| Outbound token has broader scope than policy | Not issued or resource server rejects |
+| Invalid workload caller | Target service rejects even if user token is valid |
+| Valid workload but user lacks permission | Authorization denies |
+| Client sends fake `X-User-ID` | Gateway strips/ignores; backend uses verified identity |
+| Gateway assertion wrong audience/expired | Backend rejects |
+| Backend called directly bypassing gateway | mTLS/network/auth policy blocks access or backend verifies token itself |
+| Token logged in tracing | Redaction/secret scan detects; no raw tokens in telemetry |
+| Token cache across two users | Cache keys separated; never return one user's token to another |
+| Token cache across two tenants | Tenant isolation preserved |
+| User logs out after token exchange | Downstream revocation/TTL/introspection policy operates within SLA |
+| User disabled while message pending | Consumer handles per defined authorize-at-enqueue/consume policy |
+| Message replayed | Event ID/idempotency/one-time capability prevents duplicate side effects |
+| Authorization server temporarily errors | Do not skip validation or self-issue tokens; retry/fail per policy |
+| Inbound token near expiration | Exchange denies or applies policy; do not issue ungrounded downstream tokens |
+| OBO chain across multiple services | Subject and actor preserved accurately; audit identifies each hop |
+| Service A calls Payment and Inventory | Each downstream receives a token with its own audience and scope |
+| Valid JWT signature but wrong issuer/algorithm | Rejected |
+| Client-supplied Trace ID | Used only for correlation; never treated as identity or authorization |
 
-### Chỉ số vận hành
+### Operational Metrics
 
-Theo dõi số token exchange theo client/audience, exchange denial theo reason code, token audience mismatch, scope escalation attempt, token cache hit/miss, authorization server latency/error, token expiry khi downstream xử lý, delegation chain depth, cross-tenant denial và số token bị phát hiện trong log/queue. Không đưa token hoặc PII thô vào metric label.
+Track token exchanges by client/audience, exchange denials by reason code, token audience mismatches, scope escalation attempts, token cache hits/misses, authorization server latency/errors, token expiry during downstream processing, delegation chain depth, cross-tenant denials, and tokens detected in logs/queues. Never put raw tokens or PII into metric labels.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Một nền tảng SaaS có API gateway, order service, billing service và reporting worker. Người dùng có thể xem đơn hàng, thanh toán và xuất báo cáo. Các service dùng mTLS trong service mesh; access token người dùng do IdP phát hành.
+A SaaS platform has an API gateway, an order service, a billing service, and a reporting worker. Users can view orders, make payments, and export reports. Services use mTLS in a service mesh; user access tokens are issued by an IdP.
 
-Hãy:
+Tasks:
 
-1. Vẽ chuỗi request và xác định subject, actor, workload identity, audience và scope ở từng hop.
-2. Quyết định khi nào forward original token, khi nào dùng token exchange/OBO và khi nào chỉ dùng workload identity.
-3. Thiết kế token exchange từ Orders API sang Billing API với scope hẹp.
-4. Giải thích vì sao mTLS không thay thế user authorization.
-5. Thiết kế message envelope cho reporting worker mà không lưu bearer token trong queue.
-6. Xác định cách xử lý khi user logout hoặc mất quyền trước lúc worker chạy.
-7. Thiết kế token cache key và cách tránh trộn tenant/user.
-8. Viết test case cho audience confusion, header spoofing, confused deputy, token leakage và async replay.
+1. Diagram the request chain and identify subject, actor, workload identity, audience, and scope at each hop.
+2. Decide when to forward the original token, when to use token exchange/OBO, and when to use workload identity alone.
+3. Design token exchange from Orders API to Billing API with narrow scope.
+4. Explain why mTLS does not replace user authorization.
+5. Design a message envelope for the reporting worker without storing bearer tokens in the queue.
+6. Specify handling when a user logs out or loses permissions before the worker runs.
+7. Design token cache keys and ways to prevent mixing tenants/users.
+8. Write test cases for audience confusion, header spoofing, confused deputy, token leakage, and async replay.
 
-**Gợi ý đánh giá:** lời giải tốt phải giữ rõ subject và actor, xác minh workload ở từng trust boundary, dùng audience/scope hẹp, exchange token khi downstream cần resource context khác, xử lý async không phụ thuộc bearer token dài hạn và ghi audit không chứa secret.
+**Evaluation guide:** a strong solution keeps subject and actor distinct, verifies workloads at every trust boundary, uses narrow audiences/scopes, exchanges tokens when downstream needs a different resource context, handles async work without depending on long-lived bearer tokens, and logs audits without secrets.
 
 ---
 
-**Ghi nhớ:** token propagation giữ ngữ cảnh xác thực/ủy quyền khi request đi qua nhiều service. Trước mỗi hop, hãy xác định **subject, actor, workload identity, audience, scope và tenant**. Chỉ forward token khi resource đích được phép nhận token đó; nếu audience hoặc quyền cần thay đổi, dùng token exchange/OBO để cấp token mới có phạm vi hẹp. Xác thực workload riêng bằng mTLS/managed identity, không tin identity header tự khai, không đưa bearer token vào URL/log/queue và vẫn kiểm tra authorization tại resource server. Truyền token đúng cách giúp giữ delegation; nó không biến một token hợp lệ thành quyền truy cập toàn hệ thống.
+**Key Takeaway:** token propagation preserves authentication/authorization context as requests traverse multiple services. Before every hop, identify **subject, actor, workload identity, audience, scope, and tenant**. Forward a token only when the target resource is permitted to receive that token; if the audience or permissions must change, use token exchange/OBO to issue a new narrowly scoped token. Authenticate workloads separately with mTLS/managed identities, distrust self-asserted identity headers, keep bearer tokens out of URLs/logs/queues, and always enforce authorization at the resource server. Proper token propagation preserves delegation; it does not turn a valid token into system-wide access.

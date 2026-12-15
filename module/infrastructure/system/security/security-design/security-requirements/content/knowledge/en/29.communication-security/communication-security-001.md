@@ -1,70 +1,70 @@
-# Service-to-service authentication — Đặc tả xác thực giữa các dịch vụ
+# Service-to-service authentication — Service-to-service authentication specification
 
-## 1. Mục tiêu bảo mật và phạm vi
+## 1. Security objective and scope
 
-**Service-to-service authentication** là việc một dịch vụ kiểm chứng danh tính của dịch vụ hoặc workload đang giao tiếp với mình, dựa trên bằng chứng được một miền tin cậy chấp nhận.
+**Service-to-service authentication** is the verification by a service of the identity of the service or workload communicating with it, based on evidence accepted by a trust domain.
 
-Một địa chỉ nội bộ, tên DNS hoặc header mang tên dịch vụ không tự chứng minh chủ thể gọi. Nếu chỉ tin rằng mọi kết nối trong mạng nội bộ đều hợp lệ, một workload bị chiếm quyền hoặc một đường truy cập ngoài dự kiến có thể mạo danh dịch vụ khác.
+An internal address, DNS name, or header carrying a service name does not by itself prove the calling principal. If a system simply trusts that every connection inside the internal network is valid, a compromised workload or an unintended access path can impersonate another service.
 
-Trong module chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu bảo mật, cần trả lời:
+In the module on translating information security objectives and threat models into security requirements, the specification must answer:
 
-> Workload nào được cấp danh tính, bên nhận kiểm chứng bằng chứng nào, tin cậy tổ chức cấp nào, xác thực có hiệu lực trong bao lâu và phải xử lý thế nào khi bằng chứng sai hoặc không còn hiệu lực?
+> Which workload is issued an identity, what evidence does the recipient verify, which issuing authority is trusted, how long is authentication valid, and how must the system behave when the evidence is invalid or no longer valid?
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt danh tính dịch vụ, danh tính instance và danh tính người dùng.
-- Đặc tả kiểm chứng danh tính qua kênh và qua thông tin xác thực ở tầng ứng dụng.
-- Xác định ranh giới tin cậy khi có gateway, proxy hoặc hệ thống nhắn tin.
-- Viết yêu cầu cấp, xoay vòng, thu hồi và quan sát thông tin xác thực.
-- Liên kết yêu cầu với quyền nghiệp vụ và ca kiểm thử có bằng chứng.
+- Distinguish service identity, instance identity, and user identity.
+- Specify identity verification at the channel layer and via application-layer credentials.
+- Identify trust boundaries when gateways, proxies, or messaging systems are present.
+- Write requirements for credential issuance, rotation, revocation, and observability.
+- Link requirements to business permissions and evidence-backed test cases.
 
-Các ngưỡng thời gian trong bài thuộc một hệ thống giả định. Chúng minh họa cách viết yêu cầu đo được, không phải giá trị mặc định cho mọi sản phẩm.
+The time thresholds in this lesson belong to a hypothetical system. They illustrate how to write measurable requirements, not default values for every product.
 
-## 2. Danh tính, xác thực và phân quyền là các quyết định khác nhau
+## 2. Identity, authentication, and authorization are distinct decisions
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Service identity | Dịch vụ logic nào đang gọi? | orders-service trong môi trường production. |
-| Workload hoặc instance identity | Bản triển khai hoặc thực thể đang chạy nào có bằng chứng được cấp? | Một instance được nền tảng cho phép chạy dưới danh tính orders-service. |
-| Authentication — xác thực | Bên gọi có chứng minh được danh tính đó theo chính sách không? | Chứng minh quyền giữ khóa và có chứng thư hợp lệ hoặc có token được chấp nhận. |
-| Authorization — phân quyền | Danh tính đã xác thực được làm gì trên tài nguyên nào? | orders-service được tạo hóa đơn nhưng không được điều chỉnh số dư. |
-| User delegation — ủy quyền người dùng | Dịch vụ đang hành động thay ai và với giới hạn nào? | Tạo hóa đơn cho tenant mà người dùng có quyền thao tác. |
+| Service identity | Which logical service is calling? | `orders-service` in production. |
+| Workload or instance identity | Which deployment or running instance holds issued evidence? | An instance permitted by the platform to run under the `orders-service` identity. |
+| Authentication | Has the caller proved that identity according to policy? | Proof of key possession and a valid certificate or an accepted token. |
+| Authorization | What is the authenticated identity allowed to do on which resource? | `orders-service` is allowed to create invoices but not adjust balances. |
+| User delegation | On whose behalf is the service acting, and within what bounds? | Creating an invoice for a tenant that the user is authorized to operate on. |
 
-Một dịch vụ được xác thực không mặc nhiên được gọi mọi endpoint. Tương tự, dịch vụ có quyền gọi một thao tác không có nghĩa nó được tự chọn tenant hoặc người dùng bất kỳ.
+An authenticated service is not implicitly permitted to call every endpoint. Likewise, a service that is authorized to invoke an operation is not free to choose any arbitrary tenant or user.
 
-Cần giữ riêng ít nhất hai lớp chủ thể:
+At least two principal layers must be kept separate:
 
-- **Chủ thể kỹ thuật gọi:** workload nào chịu trách nhiệm tạo yêu cầu.
-- **Chủ thể nghiệp vụ được đại diện:** người dùng, tenant hoặc tác vụ hệ thống nào là căn cứ quyền nghiệp vụ.
+- **Technical calling principal:** which workload is responsible for creating the request.
+- **Represented business principal:** which user, tenant, or system task is the basis for business authorization.
 
-Gộp hai lớp thành một trường “caller” dễ dẫn tới việc dùng quyền mạnh của dịch vụ để thực hiện yêu cầu mà người dùng không được phép.
+Collapsing both layers into a single "caller" field easily leads to using the service's broad privileges to execute requests that the user is not permitted to perform.
 
-## 3. Từ mô hình đe dọa tới yêu cầu
+## 3. From threat model to requirements
 
-Giả sử orders-service gọi billing-service để tạo hóa đơn, còn notification-service chỉ cần nhận kết quả để gửi thông báo.
+Suppose `orders-service` calls `billing-service` to create an invoice, while `notification-service` only needs to receive the result to send notifications.
 
-| Kịch bản rủi ro | Tác động | Hướng chuyển thành yêu cầu |
+| Risk scenario | Impact | Direction for requirement specification |
 |---|---|---|
-| Workload tự khai tên orders-service | Mạo danh dịch vụ có quyền cao hơn. | Danh tính phải được suy ra từ bằng chứng đã xác minh, không từ header tùy ý. |
-| Token cấp cho dịch vụ khác được dùng tại billing-service | Dùng bằng chứng ngoài phạm vi dự kiến. | Kiểm tra bên phát hành, đối tượng nhận và mục đích token. |
-| Workload ở môi trường thử gọi production | Vượt ranh giới môi trường. | Phân biệt miền tin cậy, danh tính và chính sách chấp nhận. |
-| Lộ thông tin xác thực | Chủ thể khác có thể gọi như dịch vụ hợp lệ. | Giới hạn phạm vi, vòng đời, quyền lưu giữ và thời gian thu hồi. |
-| Tắt kiểm tra máy chủ để xử lý lỗi kết nối | Client có thể gửi dữ liệu cho bên giả mạo. | Xác thực đích và từ chối khi không kiểm chứng được. |
-| Proxy làm mất danh tính gốc | Ứng dụng chỉ thấy proxy nhưng tin một header do client cung cấp. | Hợp đồng truyền danh tính qua proxy và chặn đường bỏ qua. |
-| Dịch vụ chuyển tiếp quyền của mình cho yêu cầu người dùng trái phép | Confused deputy, dùng quyền mạnh thay cho quyền người dùng. | Kiểm tra đồng thời danh tính dịch vụ và ngữ cảnh ủy quyền. |
-| Credential bị thu hồi nhưng kết nối cũ vẫn được dùng | Tiếp tục chấp nhận chủ thể không còn được phép. | Ràng buộc hiệu lực trên từng quyết định, kể cả kết nối tái sử dụng. |
+| Workload self-declares the name `orders-service` | Impersonation of a higher-privilege service. | Identity must be derived from verified evidence, not from an arbitrary header. |
+| Token issued for another service is used at `billing-service` | Use of evidence outside its intended scope. | Verify issuer, intended audience, and token purpose. |
+| Workload in a test environment calls production | Cross-environment boundary violation. | Separate trust domains, identities, and acceptance policies. |
+| Credential exposure | Another actor can call as a legitimate service. | Limit scope, lifetime, storage permissions, and revocation time. |
+| Disabling server verification to work around connection errors | Client may send data to an impersonated destination. | Authenticate the target and reject when verification fails. |
+| Proxy obscures the original identity | Application sees only the proxy yet trusts a client-supplied header. | Establish a proxy identity-propagation contract and block bypass paths. |
+| Service forwards its own privileges for an unauthorized user request | Confused deputy; using strong service privileges instead of user permissions. | Verify both service identity and delegation context simultaneously. |
+| Credential is revoked but an existing connection remains in use | Continued acceptance of a principal that is no longer permitted. | Enforce validity on every decision, including reused connections. |
 
-Chuỗi truy vết nên giữ dạng:
+The traceability chain should follow the form:
 
-> Rủi ro → yêu cầu xác thực hoặc quyền → điểm kiểm chứng → ca kiểm thử → bằng chứng.
+> Risk → authentication or authorization requirement → verification point → test case → evidence.
 
-“Đã bật mã hóa” chưa trả lời bên nào đang kết nối. “Đã bật mTLS” cũng chưa trả lời danh tính được ánh xạ thành chủ thể nào và chủ thể đó được phép làm gì.
+"Encryption enabled" does not answer who is connecting. "mTLS enabled" also does not answer which principal an identity maps to or what that principal is permitted to do.
 
-## 4. Thiết kế không gian danh tính và quan hệ tin cậy
+## 4. Designing the identity namespace and trust relationships
 
-### 4.1. Danh tính ổn định theo chính sách
+### 4.1. Policy-stable identities
 
-Danh tính nên biểu diễn được các ranh giới có ý nghĩa như môi trường, miền vận hành và dịch vụ. Ví dụ:
+Identities should express meaningful boundaries such as environment, operational domain, and service. For example:
 
 ~~~text
 workload:prod:orders-service
@@ -73,320 +73,320 @@ workload:prod:notification-service
 workload:test:orders-service
 ~~~
 
-Đây là quy ước minh họa, không phải định dạng bắt buộc. Tên cần được so sánh theo quy tắc rõ ràng, không dùng kiểm tra chuỗi chứa một từ gần giống để cấp quyền.
+This is an illustrative convention, not a mandatory format. Names must be compared using explicit rules, never substring matching for a similar-looking word to grant permissions.
 
-IP, địa chỉ instance hoặc tên hiển thị có thể đổi khi triển khai. Chúng là dữ liệu mạng hoặc vận hành, không tự thay cho danh tính bảo mật ổn định.
+IPs, instance addresses, or display names can change across deployments. They are network or operational data, not a substitute for a stable security identity.
 
-Nếu nhiều instance dùng chung một service identity, cần ghi thêm định danh instance thích hợp để điều tra. Không suy ra rằng mọi yêu cầu mang cùng service identity đều đến từ cùng một tiến trình.
+If multiple instances share the same service identity, an appropriate instance identifier must also be recorded for investigation. Do not infer that all requests carrying the same service identity originate from the same process.
 
-### 4.2. Ai được cấp danh tính?
+### 4.2. Who is eligible to be issued an identity?
 
-Dịch vụ cấp danh tính phải xác minh workload có quyền nhận đúng danh tính, dựa trên bằng chứng từ nền tảng hoặc quy trình đăng ký tin cậy.
+The identity issuer must verify that a workload is entitled to receive the specific identity, based on evidence from the platform or a trusted registration process.
 
-Không cho workload tự chọn tên đặc quyền rồi nhận credential tương ứng chỉ vì nó gọi được endpoint cấp phát. Các giá trị môi trường, nhãn triển khai hoặc tham số tự khai chỉ có giá trị khi đã được đối chiếu với nguồn có thẩm quyền.
+Do not allow a workload to self-select a privileged name and obtain the corresponding credential merely because it can reach the issuance endpoint. Environment values, deployment labels, or self-declared parameters are only valid once reconciled against an authoritative source.
 
-Đặc tả bootstrap cần làm rõ:
+The bootstrap specification must clarify:
 
-- Nguồn bằng chứng ban đầu và ai có quyền tạo nó.
-- Cách ràng buộc bằng chứng với workload đang xin credential.
-- Phạm vi và thời hạn sử dụng bằng chứng.
-- Điều kiện ngăn workload của tenant hoặc môi trường khác nhận cùng danh tính.
-- Quy trình cấp lại khi instance được thay thế.
-- Audit cho đăng ký, cấp phát, từ chối và thay đổi ánh xạ.
+- The source of initial evidence and who is authorized to create it.
+- How the evidence is bound to the workload requesting the credential.
+- The scope and validity duration of the evidence.
+- Conditions preventing workloads in other tenants or environments from receiving the same identity.
+- Re-issuance procedures when an instance is replaced.
+- Auditing for registration, issuance, denial, and mapping changes.
 
-### 4.3. Ma trận gọi được phép
+### 4.3. Allowed-call matrix
 
-| Bên gọi | Bên nhận | Năng lực được phép trong ví dụ |
+| Caller | Recipient | Permitted capability in the example |
 |---|---|---|
-| orders-service production | billing-service production | Tạo và tra cứu hóa đơn trong ngữ cảnh được phép. |
-| notification-service production | billing-service production | Chỉ nhận hoặc đọc trạng thái phục vụ thông báo theo chính sách. |
-| orders-service môi trường thử | billing-service production | Không được phép. |
-| Danh tính chưa đăng ký | Mọi API production | Không được phép. |
+| `orders-service` production | `billing-service` production | Create and query invoices within permitted context. |
+| `notification-service` production | `billing-service` production | Only receive or read status for notification delivery according to policy. |
+| `orders-service` test environment | `billing-service` production | Not permitted. |
+| Unregistered identity | Any production API | Not permitted. |
 
-Ma trận là đầu vào phân quyền, tách khỏi việc kiểm chứng chứng thư hoặc token. Một bằng chứng có chữ ký hợp lệ từ một tổ chức cấp không được chấp nhận cho mọi phạm vi chỉ vì chữ ký kiểm tra được.
+The matrix is an authorization input, separate from verifying a certificate or token. Evidence with a valid signature from an issuer must not be accepted for every scope simply because the signature verifies.
 
-## 5. Các cơ chế và điều kiện kiểm chứng
+## 5. Verification mechanisms and conditions
 
-### 5.1. Xác thực kênh bằng mTLS
+### 5.1. Channel authentication with mTLS
 
-Với mutual TLS, các bên có thể kiểm chứng bằng chứng chứng thư và quyền giữ khóa theo cấu hình của kênh. Thiết kế phải xác định bên nào xác thực bên nào tại mỗi điểm kết thúc kênh.
+With mutual TLS, peers can verify certificate evidence and key possession according to the channel configuration. The design must specify who authenticates whom at each channel termination point.
 
-Yêu cầu cần bao gồm:
+Requirements must include:
 
-- Chuỗi tin cậy và tổ chức cấp được phép cho đúng môi trường.
-- Hiệu lực chứng thư và mục đích sử dụng phù hợp.
-- Danh tính đích mà client mong đợi.
-- Cách server ánh xạ chứng thư client thành workload identity.
-- Chính sách với danh tính chưa đăng ký, chứng thư hết hạn hoặc không còn được phép.
-- Vòng đời khóa và khả năng làm mới credential.
+- The trust chain and permitted issuers for the exact environment.
+- Certificate validity period and appropriate key usage.
+- The target identity expected by the client.
+- How the server maps the client certificate to a workload identity.
+- Policy for unregistered identities, expired certificates, or certificates no longer permitted.
+- Key lifecycle and credential renewal capability.
 
-Không chỉ kiểm tra kết nối được mã hóa hoặc chứng thư “có thể đọc được”. Client phải từ chối đích không có danh tính mong đợi; server phải từ chối client không đủ bằng chứng theo chính sách.
+Do not merely check that the connection is encrypted or that a certificate is "readable". The client must reject a target lacking the expected identity; the server must reject a client lacking sufficient evidence under policy.
 
-mTLS xác thực đối tác tại điểm kết thúc TLS. Nếu kênh kết thúc ở proxy, ứng dụng phía sau không tự có bằng chứng rằng kết nối trực tiếp tới nó đến từ workload gốc.
+mTLS authenticates the peer at the TLS termination point. If the channel terminates at a proxy, the downstream application does not automatically have evidence that the direct connection to it came from the original workload.
 
-### 5.2. Token truy cập của dịch vụ
+### 5.2. Service access tokens
 
-Một dịch vụ có thể dùng token được cấp cho một đối tượng nhận và mục đích xác định. Token có thể được bên nhận kiểm tra cục bộ hoặc qua dịch vụ kiểm chứng, tùy thiết kế.
+A service may use a token issued for a specific recipient and purpose. The token may be verified locally by the recipient or via an introspection/verification service, depending on the design.
 
-Nếu dùng token có chữ ký và các claim, cần xác minh:
+If using signed tokens with claims, verify:
 
-| Điều kiện | Yêu cầu |
+| Condition | Requirement |
 |---|---|
-| Bên phát hành | Thuộc tập issuer được cấu hình cho môi trường và loại token. |
-| Tính toàn vẹn | Chữ ký hoặc cơ chế xác thực token được kiểm tra bằng khóa tin cậy. |
-| Loại và mục đích | Token được phép dùng cho truy cập dịch vụ, không nhầm với bằng chứng dùng cho mục đích khác. |
-| Đối tượng nhận | Audience khớp billing-service theo quy tắc đã định nghĩa. |
-| Chủ thể | Subject ánh xạ tới workload được chấp nhận. |
-| Thời gian | Hiệu lực, thời điểm bắt đầu nếu có và thời hạn sống đáp ứng hồ sơ. |
-| Phạm vi | Quyền hoặc scope được kiểm tra theo chính sách nghiệp vụ, không tự mở rộng từ đầu vào client. |
-| Trạng thái thu hồi | Credential, khóa hoặc danh tính không nằm trong phạm vi bị thu hồi theo yêu cầu hiệu lực. |
+| Issuer | Belongs to the configured issuer set for the environment and token type. |
+| Integrity | Signature or token authentication mechanism is verified using trusted keys. |
+| Type and purpose | Token is permitted for service access, not confused with evidence for another purpose. |
+| Audience | Audience matches `billing-service` under defined matching rules. |
+| Subject | Subject maps to an accepted workload. |
+| Time | Validity window, not-before time if present, and lifetime satisfy the profile. |
+| Scope | Permissions or scopes are checked against business policy, not expanded from client input. |
+| Revocation status | Credential, key, or identity is not revoked under the validity requirements. |
 
-Giải mã nội dung token không phải kiểm tra chữ ký. Một claim tự khai không có giá trị trước khi toàn bộ điều kiện xác thực cần thiết được đáp ứng.
+Decoding token contents is not signature verification. A self-declared claim has no validity before all required verification conditions are satisfied.
 
-Thuật toán và nguồn khóa phải bị giới hạn bởi chính sách máy chủ. Không để token tự chọn một địa chỉ tùy ý để máy chủ tải khóa, hoặc tự hạ mức kiểm chứng.
+Algorithms and key sources must be restricted by server policy. Do not let a token specify an arbitrary URL from which the server fetches keys, or downgrade the verification level.
 
-### 5.3. Token bearer và bằng chứng giữ khóa
+### 5.3. Bearer tokens and proof of key possession
 
-Token bearer hợp lệ có thể được bên giữ token sử dụng trong phạm vi hiệu lực. Nó không tự chứng minh bên gửi đang giữ khóa riêng của một instance cụ thể.
+A valid bearer token can be used by whoever holds the token within its validity window. It does not by itself prove that the sender holds the private key of a specific instance.
 
-Có thể đặt yêu cầu ràng buộc token với một khóa hoặc kênh bằng cơ chế được phê duyệt, nhưng bên nhận phải thực sự kiểm chứng ràng buộc đó. Chỉ đặt một bearer token lên một kết nối TLS không tự tạo ra cơ chế ràng buộc token.
+A requirement may bind a token to a key or channel using an approved mechanism, but the recipient must actually verify that binding. Merely sending a bearer token over a TLS connection does not automatically create token binding.
 
-Token truy cập cũng không mặc nhiên là token một lần. Nếu yêu cầu chống phát lại từng lệnh nghiệp vụ, cần định danh, thời hạn và trạng thái chống lặp riêng. Xác thực bên gọi không thay idempotency của thao tác.
+Nor is an access token inherently a one-time token. If replay protection per business command is required, a dedicated identifier, expiration, and deduplication state are needed. Caller authentication does not replace operation idempotency.
 
-### 5.4. Thông tin xác thực dùng chung
+### 5.4. Shared credentials
 
-Khóa API hoặc bí mật dùng chung có thể là một cơ chế trong phạm vi đã chọn. Khi đó cần xác định danh tính gắn với bí mật, quyền, nơi lưu, phân phối, xoay vòng và khả năng thu hồi.
+API keys or shared secrets may be a mechanism within a chosen scope. In that case, specify the identity bound to the secret, permissions, storage location, distribution, rotation, and revocation capability.
 
-Một bí mật dùng chung cho nhiều dịch vụ làm giảm khả năng phân biệt chủ thể và tăng phạm vi ảnh hưởng khi lộ. Đặc tả phải phản ánh giới hạn đó, thay vì ghi nhận mọi yêu cầu là đã chứng minh một workload riêng biệt.
+A secret shared across multiple services reduces principal distinguishability and increases the blast radius upon exposure. The specification must reflect that limitation rather than recording every request as having proved a distinct workload.
 
-Không nhúng credential production vào mã nguồn, ảnh triển khai hoặc log. Việc lấy credential phải đi qua nguồn được kiểm soát và có quyền phù hợp.
+Do not embed production credentials in source code, deployment images, or logs. Credential retrieval must pass through a controlled source with appropriate permissions.
 
-## 6. Hồ sơ xác thực minh họa
+## 6. Illustrative authentication profile
 
-Trong ví dụ production, orders-service gọi billing-service qua kênh mTLS và gửi token truy cập dịch vụ dành cho billing-service.
+In the production example, `orders-service` calls `billing-service` over an mTLS channel and sends a service access token intended for `billing-service`.
 
-| Thuộc tính | Chính sách minh họa |
+| Attribute | Illustrative policy |
 |---|---|
-| Danh tính bên gọi | workload:prod:orders-service hoặc danh tính được ma trận cho phép. |
-| Danh tính đích | workload:prod:billing-service theo cấu hình đích. |
-| Bên cấp credential | Miền cấp danh tính production đã được phê duyệt. |
-| Đối tượng nhận token | billing-service production, so khớp theo danh sách được cấu hình. |
-| Thời hạn token | Tối đa năm phút kể từ lúc phát hành. |
-| Sai lệch thời gian cho phép | Tối đa 30 giây theo quy tắc kiểm tra thời gian được xác định. |
-| Quan hệ hai lớp danh tính | Chủ thể token phải khớp danh tính workload đã xác thực trên kênh hoặc ngữ cảnh proxy tin cậy. |
-| Thu hồi danh tính | Ngừng chấp nhận yêu cầu mới trong tối đa hai phút từ lúc quyết định thu hồi có hiệu lực. |
-| Độ cũ trạng thái thu hồi | Không quá 60 giây tại quyết định chấp nhận đối với thao tác được bảo vệ. |
+| Caller identity | `workload:prod:orders-service` or an identity permitted by the matrix. |
+| Target identity | `workload:prod:billing-service` per target configuration. |
+| Credential issuer | Approved production identity-issuing domain. |
+| Token audience | `billing-service` production, matched against a configured list. |
+| Token lifetime | Maximum five minutes from issuance. |
+| Allowed clock skew | Maximum 30 seconds per defined time-checking rules. |
+| Two-layer identity relationship | Token subject must match the workload identity authenticated on the channel or trusted proxy context. |
+| Identity revocation | Stop accepting new requests within at most two minutes from when the revocation decision takes effect. |
+| Revocation state staleness | No older than 60 seconds at the acceptance decision for protected operations. |
 
-Đây là lựa chọn của hệ thống giả định, không phải yêu cầu mọi hệ thống phải dùng đồng thời hai cơ chế. Mỗi lớp có mục tiêu và điểm kiểm chứng riêng.
+This is a choice for a hypothetical system, not a requirement that every system use both mechanisms simultaneously. Each layer has its own purpose and verification point.
 
-Thời hạn token năm phút không tự đáp ứng thu hồi trong hai phút. Thiết kế phải có cơ chế bổ sung đáp ứng giới hạn thu hồi, kể cả khi token chưa hết hạn hoặc kết nối đã được thiết lập.
+A five-minute token lifetime does not by itself satisfy two-minute revocation. The design must include an additional mechanism to meet the revocation bound, even when the token has not expired or the connection is already established.
 
-Quy tắc sai lệch thời gian phải chỉ rõ cách tính tại các mốc hiệu lực. Nó không phải quyền cho client tự đặt thời hạn dài hơn hồ sơ hoặc bỏ kiểm tra thời gian khi đồng hồ có vấn đề.
+Clock-skew rules must state explicitly how skew is applied at validity boundaries. Skew is not permission for a client to set a longer lifetime than the profile allows or to skip time checks when clocks fail.
 
-## 7. Proxy, ủy quyền người dùng và thông điệp bất đồng bộ
+## 7. Proxies, user delegation, and asynchronous messaging
 
-### 7.1. Danh tính tại điểm kết thúc kênh
+### 7.1. Identity at the channel termination point
 
-Xét đường đi:
+Consider the path:
 
 ~~~text
-orders-service -> proxy phía orders -> proxy phía billing -> billing-service
+orders-service -> orders-side proxy -> billing-side proxy -> billing-service
 ~~~
 
-Nếu proxy phía billing kết thúc mTLS, nó là nơi kiểm chứng danh tính đối tác trên kênh đó. billing-service cần một hợp đồng tin cậy để nhận ngữ cảnh đã kiểm chứng, thay vì tự tin mọi trường tên dịch vụ trên request.
+If the billing-side proxy terminates mTLS, it is the point that verifies the peer identity on that channel. `billing-service` needs a trust contract to receive the verified context rather than blindly trusting any service-name field on the request.
 
-Hợp đồng tối thiểu phải làm rõ:
+The minimum contract must clarify:
 
-- Proxy nào được phép xác lập ngữ cảnh danh tính.
-- Ứng dụng xác thực proxy hoặc ràng buộc đường truyền từ proxy như thế nào.
-- Những trường nào do proxy tạo và những trường đầu vào nào phải bị loại bỏ hoặc ghi đè.
-- Ngữ cảnh áp dụng cho request, phiên hoặc khoảng thời gian nào.
-- Cách ngăn truy cập trực tiếp tới ứng dụng để bỏ qua proxy.
-- Cách xử lý khi thiếu, mâu thuẫn hoặc không xác minh được ngữ cảnh.
+- Which proxies are authorized to assert identity context.
+- How the application authenticates the proxy or binds the transport path from the proxy.
+- Which fields are generated by the proxy and which input fields must be stripped or overwritten.
+- Which request, session, or time window the context applies to.
+- How direct access to the application that bypasses the proxy is prevented.
+- How missing, conflicting, or unverifiable context is handled.
 
-Một header chỉ trở thành đầu vào tin cậy khi đường cấp và truyền của nó được bảo vệ theo hợp đồng. Tên header tự nó không tạo ra mức tin cậy.
+A header becomes trusted input only when its issuance and transmission path are protected under the contract. A header name by itself creates no trust.
 
-Nếu ứng dụng vẫn mở một cổng khác cho phép client tự đặt ngữ cảnh tương tự, kiến trúc chưa giữ được ranh giới đã đặc tả. Cần kiểm tra mọi đường vào, kể cả đường quản trị hoặc xử lý nội bộ có liên quan.
+If the application still exposes another port that allows clients to set the same context headers themselves, the architecture has not preserved the specified boundary. All entry paths must be checked, including administrative or relevant internal paths.
 
-### 7.2. Gọi thay người dùng
+### 7.2. Acting on behalf of a user
 
-Trong ví dụ, orders-service có quyền kỹ thuật gọi tạo hóa đơn. Tuy nhiên, một yêu cầu người dùng phải có căn cứ rằng người dùng hoặc tác vụ được phép tạo hóa đơn cho đúng tenant và đối tượng.
+In the example, `orders-service` has the technical permission to invoke invoice creation. However, a user-initiated request must have evidence that the user or task is permitted to create an invoice for the specific tenant and object.
 
-Cần định nghĩa nguồn ngữ cảnh người dùng, cách xác minh, phạm vi ủy quyền và đối tượng nhận. Không mặc định rằng một token dành cho orders-service được phép chuyển nguyên sang billing-service.
+Define the source of user context, verification method, delegation scope, and intended audience. Do not assume that a token issued for `orders-service` may be forwarded verbatim to `billing-service`.
 
-Có thể dùng cơ chế trao đổi hoặc cấp bằng chứng ủy quyền phù hợp. Dù chọn cách nào, bên nhận phải biết:
+An appropriate token exchange or delegation-evidence issuance mechanism may be used. Whichever approach is chosen, the recipient must know:
 
-1. Dịch vụ nào thực sự gọi.
-2. Người dùng hoặc tác vụ nào được đại diện, nếu có.
-3. Phạm vi hành động được phép.
-4. Tenant và tài nguyên nào thuộc phạm vi.
-5. Hiệu lực của bằng chứng và chính sách thu hồi.
+1. Which service is actually calling.
+2. Which user or task is being represented, if any.
+3. The permitted scope of actions.
+4. Which tenant and resources are in scope.
+5. The evidence validity and revocation policy.
 
-Một service token hợp lệ không làm mọi giá trị “user_id” hoặc “tenant_id” do bên gọi gửi trở thành đúng. Trách nhiệm kiểm tra quyền tại mỗi ranh giới phải được ghi rõ.
+A valid service token does not make every `user_id` or `tenant_id` value sent by the caller truthful. Authorization responsibility at each boundary must be documented explicitly.
 
-### 7.3. Queue và broker
+### 7.3. Queues and brokers
 
-Xác thực producer với broker và consumer với broker bảo vệ hai quan hệ riêng. Nó không tự chứng minh cho consumer rằng mọi trường trong payload phản ánh đúng producer gốc.
+Producer-to-broker and consumer-to-broker authentication protect two separate relationships. They do not by themselves prove to the consumer that every field in the payload accurately reflects the original producer.
 
-Nếu nghiệp vụ cần chứng minh nguồn phát một thông điệp, cần metadata do broker tin cậy xác lập hoặc bằng chứng tầng thông điệp theo hồ sơ đã phê duyệt. Phải xác định ai được đặt metadata đó và consumer kiểm chứng ra sao.
+If the business logic requires proof of message origin, use trusted broker-asserted metadata or message-layer evidence under an approved profile. Specify who is allowed to set that metadata and how the consumer verifies it.
 
-Kiểm tra nguồn thông điệp cũng không thay xử lý trùng, kiểm tra quyền nghiệp vụ hoặc đối soát. Một producer hợp lệ vẫn có thể gửi lại cùng lệnh.
+Checking message origin also does not replace deduplication, business authorization checks, or reconciliation. A legitimate producer can still send the same command more than once.
 
-## 8. Vòng đời credential và hành vi khi phụ thuộc lỗi
+## 8. Credential lifecycle and behavior on dependency failure
 
-### 8.1. Cấp và làm mới
+### 8.1. Issuance and renewal
 
-Credential phải được cấp đúng chủ thể, phạm vi và thời hạn. Instance mới không được nhận bí mật của dịch vụ khác qua một kho hoặc đường phân phối có quyền quá rộng.
+Credentials must be issued for the right principal, scope, and lifetime. A new instance must not obtain another service's secret via an overly permissive store or distribution path.
 
-Việc làm mới cần bắt đầu đủ sớm theo chính sách để tránh gián đoạn, nhưng credential cũ không được tự kéo dài ngoài hiệu lực. Khi không làm mới được, hệ thống phải thể hiện lỗi và giữ điều kiện xác thực, không chuyển sang một bí mật dự phòng không kiểm soát.
+Renewal must start early enough under policy to prevent disruption, but old credentials must not be automatically extended beyond their validity. When renewal fails, the system must surface an error and preserve authentication requirements rather than switching to an uncontrolled fallback secret.
 
-Các sự kiện cấp, đổi ánh xạ danh tính, làm mới và từ chối cần có audit. Khóa riêng hoặc token đầy đủ không được đưa vào bằng chứng vận hành thông thường.
+Issuance, identity-mapping changes, renewal, and denial events must be audited. Private keys or full tokens must not appear in routine operational evidence.
 
-### 8.2. Xoay vòng bình thường và thu hồi do sự cố
+### 8.2. Routine rotation and incident revocation
 
-Xoay vòng có kế hoạch có thể cần khoảng chồng lấn để các bằng chứng còn hợp lệ được kiểm chứng trong cửa sổ đã đặt. Thiết kế phải xác định khóa nào dùng để phát hành và khóa nào chỉ còn dùng để kiểm tra.
+Planned rotation may require an overlap window so still-valid evidence can be verified within the defined window. The design must identify which key is used for issuance and which key is kept only for verification.
 
-Nếu credential hoặc khóa bị xâm phạm, chính sách thu hồi có thể yêu cầu chấm dứt tin cậy trước khi hết hạn tự nhiên. Không để quy tắc chồng lấn của xoay vòng bình thường vô tình cho phép tiếp tục sử dụng credential đã bị thu hồi.
+If a credential or key is compromised, revocation policy may require terminating trust before natural expiration. Do not let routine-rotation overlap rules inadvertently allow continued use of a revoked credential.
 
-Thu hồi có thể theo nhiều phạm vi:
+Revocation can apply at multiple scopes:
 
-| Phạm vi | Ví dụ mục tiêu |
+| Scope | Example target |
 |---|---|
-| Một credential | Loại bỏ một chứng thư hoặc token bị lộ theo khả năng hệ thống. |
-| Một instance | Ngừng chấp nhận thực thể triển khai cụ thể. |
-| Một service identity | Chặn mọi instance mang danh tính dịch vụ đó. |
-| Một khóa phát hành hoặc miền tin cậy | Ngừng tin các bằng chứng thuộc phạm vi bị ảnh hưởng. |
+| A single credential | Exclude an exposed certificate or token within system capabilities. |
+| A single instance | Stop accepting a specific deployed instance. |
+| A service identity | Block all instances carrying that service identity. |
+| An issuing key or trust domain | Stop trusting evidence within the affected scope. |
 
-Phải chỉ rõ hệ thống hỗ trợ phạm vi nào và thời gian hiệu lực. Một nút giao diện “revoke” không chứng minh mọi verifier đã ngừng chấp nhận.
+Specify which scopes the system supports and the effective propagation time. A "revoke" button in a UI does not prove that every verifier has stopped accepting the credential.
 
-### 8.3. Kết nối lâu sống và cache
+### 8.3. Long-lived connections and caching
 
-Thông tin xác thực thường được kiểm tra tại thời điểm thiết lập kênh hoặc khi nhận token. Nếu kết nối được tái sử dụng lâu, cần có cách duy trì giới hạn hiệu lực cho các yêu cầu tiếp theo.
+Credentials are often checked at channel establishment or upon receiving a token. If a connection is reused over a long period, there must be a way to enforce validity bounds for subsequent requests.
 
-Trong hồ sơ ví dụ, yêu cầu mới phải bị chặn trong tối đa hai phút sau thu hồi service identity, kể cả trên kết nối mở trước đó. Thiết kế có thể tái đánh giá ngữ cảnh, cập nhật chính sách tại proxy hoặc dùng giới hạn phiên phù hợp; bằng chứng phải đo kết quả tại nơi chấp nhận request.
+In the illustrative profile, new requests must be blocked within at most two minutes after service-identity revocation, including on previously opened connections. The design may re-evaluate context, push policy updates to proxies, or enforce appropriate session limits; evidence must measure the outcome at the request-acceptance point.
 
-Không tự kéo dài hiệu lực danh tính vì kết nối vẫn hoạt động. Các phiên được nối lại cũng phải chịu cùng chính sách, không trở thành đường bỏ qua thu hồi.
+Do not extend identity validity merely because a connection remains open. Resumed sessions must also be subject to the same policy and not become a revocation bypass path.
 
-Cache khóa đã được xác minh có thể hỗ trợ kiểm tra token trong phạm vi cho phép. Tuy nhiên, “còn khóa để kiểm tra chữ ký” khác với “danh tính vẫn được phép”. Các trạng thái khóa, credential và danh tính phải được áp dụng đúng vai trò.
+Caching verified keys can support token verification within permitted bounds. However, "still having a key to verify a signature" is different from "the identity is still permitted". Key, credential, and identity states must each be applied in their proper role.
 
-### 8.4. Không khả dụng của dịch vụ danh tính
+### 8.4. Unavailability of the identity service
 
-| Tình huống | Hành vi cần đặc tả |
+| Situation | Required specified behavior |
 |---|---|
-| Không cấp được token mới | Không tạo token thay thế bằng dữ liệu tự khai; báo lỗi phù hợp. |
-| Token còn hiệu lực và đủ bằng chứng cục bộ | Có thể tiếp tục trong phạm vi chính sách, nếu trạng thái thu hồi và các điều kiện khác vẫn đáp ứng. |
-| Không nhận diện được khóa của token | Chỉ tra cứu nguồn cấu hình tin cậy theo giới hạn; chưa xác minh thì không chấp nhận. |
-| Trạng thái thu hồi quá cũ | Không chấp nhận thao tác được bảo vệ bằng một kết luận không còn đủ độ mới. |
-| Đồng hồ không đủ tin cậy để xác minh hiệu lực | Không tắt kiểm tra thời gian để cho qua. |
-| Proxy không cung cấp được ngữ cảnh đã kiểm chứng | Không lấy một header từ client để thay thế. |
+| Unable to issue a new token | Do not synthesize a replacement token from self-declared data; fail appropriately. |
+| Token is still valid and sufficient local evidence exists | May continue within policy scope if revocation status and other conditions are still met. |
+| Token's key cannot be identified | Query only the trusted configured source within limits; do not accept while unverified. |
+| Revocation status is too stale | Do not accept protected operations based on an insufficiently fresh determination. |
+| Clock is not trustworthy enough to verify validity | Do not disable time checks to let requests pass. |
+| Proxy fails to supply verified context | Do not substitute a client-supplied header. |
 
-Trong ví dụ, dữ liệu thu hồi dùng cho quyết định chấp nhận không được cũ quá 60 giây. Nếu không duy trì được điều kiện đó, thao tác được bảo vệ phải bị từ chối tạm thời.
+In the example, revocation data used for acceptance decisions must be no older than 60 seconds. If that condition cannot be maintained, protected operations must be temporarily denied.
 
-Quy tắc này có thể làm giảm availability khi phụ thuộc quản lý danh tính lỗi. Cần đưa tác động đó vào yêu cầu dịch vụ, năng lực dự phòng và phép thử; không âm thầm thay đổi mục tiêu xác thực để che gián đoạn.
+This rule can reduce availability when the identity-management dependency fails. Factor that impact into service requirements, redundancy capacity, and tests; never silently alter authentication objectives to mask an outage.
 
-## 9. Bộ yêu cầu service-to-service authentication mẫu
+## 9. Sample service-to-service authentication requirement set
 
-### SR-STA-001 — Cấp và ánh xạ danh tính có thẩm quyền
+### SR-STA-001 — Authoritative identity issuance and mapping
 
-Mỗi workload production phải được cấp credential cho danh tính đã đăng ký sau khi nguồn cấp xác minh bằng chứng bootstrap được phép.
+Every production workload must be issued credentials for a registered identity after the issuing authority verifies permitted bootstrap evidence.
 
-Danh tính phải phân biệt môi trường và phạm vi triển khai theo chính sách. Workload không được chọn một service identity khác bằng trường tự khai. Bên nhận chỉ ánh xạ chủ thể từ bằng chứng đã kiểm chứng hoặc ngữ cảnh proxy được bảo vệ.
+Identities must distinguish environment and deployment scope according to policy. Workloads must not select another service identity via self-declared fields. Recipients must map principals only from verified evidence or protected proxy context.
 
-Bằng chứng nghiệm thu gồm workload sai môi trường, workload không được đăng ký và thay đổi tên tự khai. Không trường hợp nào được nhận hoặc sử dụng quyền của orders-service production trái phép.
+Acceptance evidence includes wrong-environment workloads, unregistered workloads, and altered self-declared names. None may receive or exercise the privileges of `orders-service` production without authorization.
 
-### SR-STA-002 — Kiểm chứng hai phía của kênh
+### SR-STA-002 — Mutual verification of the channel
 
-Đường gọi production trong hồ sơ phải dùng kênh mTLS đáp ứng cấu hình bảo mật đã phê duyệt. Client phải xác minh danh tính đích; bên kết thúc kênh phải kiểm chứng credential client và ánh xạ đúng workload.
+Production call paths in the profile must use an mTLS channel meeting the approved security configuration. Clients must verify the target identity; channel termination points must verify client credentials and map to the right workload.
 
-Không cho phép tắt kiểm tra chứng thư, chuyển sang đường không xác thực hoặc dùng đường truyền khác để hoàn thành cùng thao tác sau lỗi xác minh.
+Disabling certificate checks, falling back to an unauthenticated path, or using another transport path to complete the same operation after a verification failure is forbidden.
 
-Bằng chứng phải gồm đích sai danh tính, client thiếu chứng thư, nguồn cấp ngoài tập tin cậy, credential chưa có hiệu lực hoặc hết hạn và đường truy cập thay thế. Không dữ liệu nghiệp vụ nhạy cảm nào được gửi cho đích chưa được xác minh theo chính sách.
+Evidence must cover wrong target identity, missing client certificate, issuer outside the trust set, not-yet-valid or expired credentials, and alternate access paths. No sensitive business data may be sent to a target not verified under policy.
 
-### SR-STA-003 — Token đúng issuer, audience, chủ thể và hiệu lực
+### SR-STA-003 — Token matches issuer, audience, subject, and validity
 
-billing-service phải kiểm tra tính toàn vẹn, issuer, loại token, audience, chủ thể, thời gian và phạm vi theo hồ sơ.
+`billing-service` must verify integrity, issuer, token type, audience, subject, time window, and scope according to the profile.
 
-Token chỉ sống tối đa năm phút từ phát hành; sai lệch thời gian tối đa 30 giây theo quy tắc đã xác định. Token dành cho dịch vụ hoặc môi trường khác không được chấp nhận. Trong ví dụ, chủ thể token phải khớp workload identity đã kiểm chứng trên kênh hoặc qua ngữ cảnh proxy tin cậy.
+Tokens may live at most five minutes from issuance; clock skew at most 30 seconds per defined rules. Tokens intended for another service or environment must be rejected. In the example, the token subject must match the workload identity verified on the channel or via trusted proxy context.
 
-Khóa và thuật toán xác minh phải thuộc chính sách máy chủ. Nội dung token chưa xác minh không được dùng để cấp quyền hoặc chọn nguồn khóa tùy ý.
+Verification keys and algorithms must come from server policy. Unverified token contents must not be used to grant permissions or choose an arbitrary key source.
 
-### SR-STA-004 — Ngữ cảnh proxy và quyền nghiệp vụ không bị giả mạo
+### SR-STA-004 — Proxy context and business authorization cannot be spoofed
 
-Chỉ proxy đã được cấu hình và xác thực mới được cung cấp ngữ cảnh danh tính gốc. Đầu vào có cùng tên trường từ nguồn không tin cậy phải bị loại bỏ, ghi đè hoặc từ chối theo hợp đồng.
+Only configured and authenticated proxies may provide originating identity context. Untrusted inputs with the same field names must be stripped, overwritten, or rejected per contract.
 
-Mọi đường tới billing-service phải giữ điều kiện đó hoặc tự thực hiện xác thực tương đương. Chủ thể đã xác thực vẫn phải được kiểm tra quyền theo hành động, tenant và tài nguyên.
+All paths to `billing-service` must preserve that condition or perform equivalent authentication themselves. Authenticated principals must still undergo authorization checks by action, tenant, and resource.
 
-notification-service không được tạo hóa đơn chỉ vì có credential hợp lệ. Nếu hành động thay người dùng, ngữ cảnh ủy quyền phải được xác minh riêng, không lấy user_id hoặc tenant_id tự khai làm căn cứ duy nhất.
+`notification-service` must not be allowed to create invoices merely because it holds valid credentials. When acting on behalf of a user, delegation context must be verified independently rather than relying solely on self-declared `user_id` or `tenant_id`.
 
-### SR-STA-005 — Xoay vòng và thu hồi đạt thời hạn
+### SR-STA-005 — Rotation and revocation meet time bounds
 
-Hệ thống phải hỗ trợ làm mới credential và thay khóa theo quy trình có bằng chứng. Quy tắc chồng lấn bình thường không áp dụng để giữ tin cậy credential đã bị thu hồi do sự cố.
+The system must support credential renewal and key replacement through an evidence-backed process. Routine overlap rules must not apply to preserve trust in a credential revoked due to an incident.
 
-Sau khi quyết định thu hồi service identity có hiệu lực, mọi verifier trong phạm vi phải ngừng chấp nhận yêu cầu mới của danh tính đó trong tối đa hai phút. Phạm vi kiểm thử gồm token chưa hết hạn, kết nối đang mở, cache và mọi replica nhận request.
+Once a service-identity revocation decision takes effect, all verifiers in scope must stop accepting new requests from that identity within at most two minutes. Test scope includes unexpired tokens, open connections, caches, and every receiving replica.
 
-Trạng thái thu hồi tại quyết định chấp nhận không được cũ quá 60 giây. Hết thời hạn mà không có bằng chứng đủ mới thì từ chối thao tác được bảo vệ. Những hành động đã được chấp nhận trước đó không tự bị hoàn tác; cách xử lý công việc đang chạy cần chính sách riêng.
+Revocation status at an acceptance decision must be no older than 60 seconds. Beyond that bound without sufficiently fresh evidence, deny protected operations. Previously accepted actions are not automatically rolled back; handling in-flight work requires a separate policy.
 
-### SR-STA-006 — Lỗi kiểm chứng không trở thành danh tính hợp lệ
+### SR-STA-006 — Verification failures never become valid identities
 
-Nếu không thể kiểm chứng chữ ký, chuỗi tin cậy, hiệu lực, danh tính hoặc ngữ cảnh bắt buộc, hệ thống không được tiếp tục như đã xác thực.
+If signature, trust chain, validity, identity, or required context cannot be verified, the system must not proceed as authenticated.
 
-Trong cấu hình minh họa, một lần tra cứu khóa hoặc trạng thái từ phụ thuộc có giới hạn chờ 500 ms và chịu deadline chung của request. Khi hết thời gian, không dùng credential mặc định hoặc bỏ kiểm tra.
+In the illustrative configuration, a key or status lookup from a dependency has a 500 ms wait limit and is subject to the overall request deadline. On timeout, do not fall back to a default credential or skip checks.
 
-Tra cứu khóa chỉ tới nguồn được cấu hình cho issuer tin cậy. Việc làm mới phải có giới hạn tài nguyên và phối hợp để đầu vào lạ không tạo số lượng tra cứu không giới hạn. Thông báo ra ngoài không chứa token, khóa hay chi tiết nội bộ nhạy cảm.
+Key lookups may contact only configured sources for trusted issuers. Refreshing must be resource-bounded and coordinated so unknown inputs cannot trigger unbounded lookups. External error messages must not expose tokens, keys, or sensitive internal details.
 
-### SR-STA-007 — Audit và khả năng đối soát quyết định
+### SR-STA-007 — Auditability and decision reconciliation
 
-Mỗi quyết định cần có định danh request, điểm kiểm chứng, phương thức, kết quả, lý do và danh tính đã xác minh nếu có. Các quyết định cấp, đổi ánh xạ, xoay vòng và thu hồi phải có mốc thời gian và chủ thể thực hiện.
+Each decision must record request ID, verification point, method, outcome, reason, and verified identity if present. Issuance, mapping-change, rotation, and revocation decisions must record timestamps and the acting principal.
 
-Claim của request thất bại không được ghi thành danh tính đã xác thực. Log có thể lưu thông tin thử khai trong trường được phân biệt rõ là không tin cậy và được xử lý an toàn.
+Claims from failed requests must not be logged as verified identities. Logs may record attempted self-declared values in a field clearly marked as untrusted and handled safely.
 
-Không ghi token đầy đủ, khóa riêng hoặc bí mật bootstrap. Dữ liệu quan sát phải đủ để xác định request được chấp nhận bởi replica nào, theo chính sách nào và trước hay sau mốc thu hồi.
+Do not log full tokens, private keys, or bootstrap secrets. Observability data must be sufficient to determine which replica accepted a request, under which policy, and whether it occurred before or after the revocation timestamp.
 
-## 10. Ma trận kiểm thử và bằng chứng
+## 10. Test and evidence matrix
 
-| Kịch bản | Điều kiện thử | Kết quả phải chứng minh |
+| Scenario | Test condition | Outcome that must be proved |
 |---|---|---|
-| Đường hợp lệ | orders-service production có đầy đủ bằng chứng và quyền. | Xác thực đúng chủ thể, thao tác hợp lệ được xử lý. |
-| Sai đích | Client kết nối tới bên không có danh tính billing-service mong đợi. | Từ chối kênh; không gửi nội dung nghiệp vụ nhạy cảm. |
-| Sai miền tin cậy | Credential của môi trường thử hoặc nguồn cấp ngoài phạm vi. | Không được ánh xạ thành chủ thể production. |
-| Token sai đối tượng nhận | Token hợp lệ về chữ ký nhưng dành cho dịch vụ khác. | Từ chối tại billing-service. |
-| Token bị sửa hoặc sai mục đích | Claim bị thay, token không đáp ứng loại được phép. | Không cấp danh tính hoặc quyền từ nội dung đó. |
-| Thời gian tại biên | Token hết hạn, chưa hiệu lực hoặc vượt sai lệch cho phép. | Áp đúng hồ sơ, không bỏ kiểm tra để xử lý lỗi đồng hồ. |
-| Hai lớp danh tính mâu thuẫn | Token khai orders-service nhưng kênh chứng minh danh tính khác. | Từ chối theo quy tắc khớp danh tính của ví dụ. |
-| Giả ngữ cảnh proxy | Gửi header danh tính từ đường không tin cậy hoặc gọi thẳng app. | Không biến trường tự khai thành principal hợp lệ. |
-| Thiếu quyền nghiệp vụ | notification-service gọi tạo hóa đơn. | Xác thực có thể đạt nhưng thao tác vẫn bị từ chối. |
-| Giả ủy quyền người dùng | Dịch vụ gửi tenant hoặc người dùng ngoài phạm vi được phép. | Không dùng quyền dịch vụ để vượt quyền nghiệp vụ. |
-| Thu hồi khi kết nối còn mở | Giữ kết nối và token còn hạn, thu hồi danh tính rồi gửi tiếp. | Mọi replica ngừng chấp nhận yêu cầu mới trong hai phút. |
-| Phụ thuộc xác thực lỗi | Làm chậm cấp phát, tra cứu hoặc cập nhật trạng thái. | Hành vi đúng chính sách cache, độ mới và từ chối; không có đường bỏ qua. |
-| Xoay vòng có kế hoạch | Thay credential và khóa trong cửa sổ đã phê duyệt. | Credential mới dùng được; credential cũ chỉ được chấp nhận đúng chính sách. |
-| Sự kiện qua broker | Payload tự khai nguồn khác với bằng chứng tin cậy. | Không chấp nhận danh tính gốc chỉ theo nội dung payload. |
+| Valid path | Production `orders-service` with complete evidence and permissions. | Correct principal authenticated; valid operation processed. |
+| Wrong target | Client connects to a peer lacking the expected `billing-service` identity. | Channel rejected; no sensitive business content sent. |
+| Wrong trust domain | Test-environment credential or out-of-scope issuer. | Not mapped to a production principal. |
+| Wrong token audience | Token with valid signature but intended for another service. | Rejected at `billing-service`. |
+| Tampered or wrong-purpose token | Modified claim or token not matching allowed type. | No identity or permission derived from its content. |
+| Time boundaries | Expired, not-yet-valid, or beyond-skew token. | Profile enforced accurately; checks not skipped for clock errors. |
+| Conflicting identity layers | Token claims `orders-service` while channel proves a different identity. | Rejected per the example's identity-matching rule. |
+| Spoofed proxy context | Send identity header over an untrusted path or call the app directly. | Self-declared field never becomes a valid principal. |
+| Missing business permission | `notification-service` calls invoice creation. | Authentication may succeed, yet the operation is denied. |
+| Spoofed user delegation | Service sends a tenant or user outside allowed scope. | Service privileges cannot bypass business authorization. |
+| Revocation on open connection | Keep connection and unexpired token open, revoke identity, then send more requests. | Every replica stops accepting new requests within two minutes. |
+| Auth dependency failure | Slow down issuance, lookup, or status updates. | Behavior conforms to cache, staleness, and denial policy; no bypass path. |
+| Planned rotation | Replace credentials and keys within the approved window. | New credentials work; old credentials accepted only within policy. |
+| Brokered events | Payload self-declares a source differing from trusted evidence. | Origin identity not accepted solely from payload content. |
 
-Ví dụ ca nghiệm thu thu hồi:
+Example revocation acceptance test:
 
 ~~~gherkin
-Feature: Thu hồi danh tính có hiệu lực cả trên kết nối tái sử dụng
+Feature: Identity revocation takes effect even on reused connections
 
-  Scenario: Không tiếp tục nhận request bằng phiên đã xác thực trước đó
-    Given orders-service đã thiết lập kết nối tới billing-service
-    And token của orders-service vẫn chưa hết hạn
-    When quyết định thu hồi danh tính có hiệu lực tại thời điểm T0
-    And tiếp tục gửi request qua các kết nối cũ và các replica nhận
-    Then không request mới nào của danh tính đó được chấp nhận sau T0 cộng hai phút
-    And không có fallback bỏ kiểm tra hoặc dùng credential chung
-    And audit đủ để xác định các quyết định trước và sau thời hạn
+  Scenario: Do not continue accepting requests using a previously authenticated session
+    Given orders-service has an established connection to billing-service
+    And the orders-service token has not yet expired
+    When an identity revocation decision takes effect at time T0
+    And requests continue to be sent over existing connections to receiving replicas
+    Then no new requests from that identity are accepted after T0 plus two minutes
+    And there is no fallback that skips verification or uses a shared credential
+    And audit records are sufficient to distinguish decisions before and after the deadline
 ~~~
 
-Phép thử phải đo tại điểm chấp nhận thực tế, không chỉ đo thời điểm API quản trị trả lời đã thu hồi. Cần bao phủ cache, proxy, kết nối cũ và replica ít nhận lưu lượng.
+Tests must measure at the actual acceptance point, not merely when the management API replies that revocation succeeded. Coverage must include caches, proxies, existing connections, and low-traffic replicas.
 
-Với xoay vòng, cần kiểm tra cả tính liên tục của đường hợp lệ và khả năng từ chối ngoài cửa sổ. Chỉ chứng minh credential mới dùng được chưa chứng minh credential cũ đã ngừng được chấp nhận đúng hạn.
+For rotation, test both continuity of valid traffic and rejection outside the window. Proving that the new credential works does not prove the old credential stopped being accepted on time.
 
-Hồ sơ thử nên lưu phiên bản chính sách, ánh xạ danh tính, điểm kết thúc kênh, nguồn cấp thử, cấu hình cache, mốc thời gian và kết quả từng đường gọi. Dùng credential của môi trường thử được kiểm soát; không đưa bí mật production vào tài liệu hoặc log nghiệm thu.
+Test records should capture policy version, identity mappings, channel termination points, test issuers, cache configuration, timestamps, and per-path results. Use controlled test-environment credentials; never include production secrets in acceptance documents or logs.
 
-## 11. Logging và quan sát quyết định
+## 11. Decision logging and observability
 
-Nên phân biệt lỗi xác thực, lỗi phân quyền và lỗi phụ thuộc. Nếu gộp tất cả thành “không được phép”, khó phát hiện dịch vụ cấp danh tính đang gián đoạn hoặc một cấu hình trust mới làm chặn toàn bộ caller.
+Distinguish authentication errors, authorization errors, and dependency errors. Collapsing everything into "unauthorized" makes it hard to spot an identity-service outage or a new trust configuration blocking all callers.
 
-Một sự kiện đã xác thực minh họa:
+An illustrative authentication event:
 
 ~~~json
 {
@@ -401,35 +401,34 @@ Một sự kiện đã xác thực minh họa:
 }
 ~~~
 
-Đây là cấu trúc minh họa, không phải giao diện của một sản phẩm. Việc được chấp nhận ở đây chỉ thể hiện quyết định xác thực; quyết định quyền nghiệp vụ cần sự kiện hoặc trường riêng.
+This is an illustrative structure, not a product interface. Acceptance here reflects only the authentication decision; business authorization decisions require a separate event or field.
 
-Các chỉ số hữu ích gồm tỷ lệ lỗi theo nguyên nhân, lỗi làm mới credential, độ cũ dữ liệu thu hồi, lỗi đồng hồ và khác biệt giữa danh tính kênh với token. Không dùng định danh request hoặc credential có số lượng không giới hạn làm nhãn cho mọi metric.
+Useful metrics include failure rate by reason, credential renewal failures, revocation data staleness, clock errors, and mismatches between channel identity and token identity. Do not use unbounded request IDs or credentials as labels on every metric.
 
-Chi tiết phục vụ điều tra chỉ dành cho người có quyền. Phản hồi cho bên gọi nên đủ xử lý lỗi theo hợp đồng nhưng không lộ nội dung credential, cấu trúc khóa hoặc danh sách chủ thể nội bộ.
+Diagnostic details are for authorized personnel only. Responses to callers should suffice for contract-based error handling without exposing credential contents, key structures, or internal principal lists.
 
-## 12. Những cách viết dễ gây hiểu sai
+## 12. Phrasings that easily cause misunderstandings
 
-| Cách viết chưa đủ | Điểm thiếu | Cách làm rõ |
+| Insufficient phrasing | What is missing | How to clarify |
 |---|---|---|
-| “Dịch vụ trong mạng nội bộ được tin.” | Mạng không tự chứng minh danh tính và quyền. | Xác định nguồn cấp, bằng chứng và ma trận gọi. |
-| “Có TLS là xác thực hai bên.” | Có thể chỉ kiểm chứng một phía hoặc tắt kiểm tra đích. | Nêu rõ mỗi bên kiểm chứng ai tại điểm kết thúc nào. |
-| “Chứng thư hợp lệ thì được gọi mọi API.” | Xác thực không thay phân quyền. | Ánh xạ principal và kiểm tra quyền hành động, tenant, tài nguyên. |
-| “Token giải mã được là hợp lệ.” | Chưa kiểm tra tính toàn vẹn và các điều kiện chấp nhận. | Kiểm tra issuer, khóa, mục đích, audience, thời gian và trạng thái. |
-| “Có chữ ký đúng thì dùng ở đâu cũng được.” | Token có thể dành cho dịch vụ hoặc môi trường khác. | Ràng buộc đối tượng nhận và miền tin cậy. |
-| “Proxy đã xác thực nên app tin mọi header.” | Header có thể từ client hoặc đường bỏ qua. | Có hợp đồng ngữ cảnh và bảo vệ mọi đường vào. |
-| “Token ngắn hạn tự đáp ứng thu hồi ngay.” | Credential còn hạn hoặc phiên cũ vẫn có thể được dùng. | Đặt thời hạn thu hồi và cơ chế thực thi trên mọi verifier. |
-| “Dịch vụ danh tính lỗi thì cho qua tạm.” | Biến thiếu bằng chứng thành chủ thể hợp lệ. | Đặc tả cache, độ mới và từ chối khi không đủ điều kiện. |
-| “Dùng mTLS cùng bearer token thì token đã gắn với một khóa.” | Hai lớp có thể độc lập, chưa có kiểm chứng ràng buộc cụ thể. | Nếu cần ràng buộc, đặc tả cơ chế và phép thử riêng. |
+| "Services on the internal network are trusted." | Network location does not prove identity or permissions. | Specify issuer, evidence, and allowed-call matrix. |
+| "TLS means two-way authentication." | May verify only one side or skip target checks. | State who verifies whom at which termination point. |
+| "A valid certificate allows calling every API." | Authentication does not replace authorization. | Map principal and check action, tenant, and resource permissions. |
+| "A decodable token is valid." | Integrity and acceptance conditions not yet checked. | Verify issuer, key, purpose, audience, time, and status. |
+| "If the signature is valid, it works anywhere." | Token may belong to another service or environment. | Bind audience and trust domain. |
+| "The proxy authenticated it, so the app trusts all headers." | Headers may come from clients or bypass paths. | Define a context contract and protect every entry path. |
+| "Short-lived tokens automatically achieve immediate revocation." | Valid credentials or existing sessions may still be usable. | Set a revocation bound and enforce it across all verifiers. |
+| "Let traffic pass temporarily when the identity service fails." | Turns missing evidence into a valid principal. | Specify caching, staleness bounds, and denial when conditions fail. |
+| "Using mTLS with a bearer token binds the token to a key." | The two layers may be independent without binding verification. | If binding is required, specify the mechanism and dedicated tests. |
 
-## 13. Duy trì yêu cầu trong vòng đời phát triển
+## 13. Maintaining requirements across the development lifecycle
 
-Khi phân tích nghiệp vụ, liệt kê các đường gọi, chủ thể kỹ thuật và trường hợp hành động thay người dùng. Khi mô hình hóa đe dọa, đưa vào mạo danh, lộ credential, sai audience, proxy không tin cậy và thu hồi không đồng đều.
+During business analysis, list call paths, technical principals, and cases of acting on behalf of a user. During threat modeling, include impersonation, credential exposure, wrong audience, untrusted proxies, and uneven revocation.
 
-Khi thiết kế, gắn mỗi yêu cầu SR-STA với nguồn cấp danh tính, điểm kết thúc kênh, verifier token, nơi phân quyền và đường cập nhật trạng thái. Không để một lớp tự giả định rằng lớp khác đã kiểm tra mà không có hợp đồng.
+During design, map each SR-STA requirement to the identity issuer, channel termination point, token verifier, authorization point, and status-update path. Never let one layer assume another layer performed a check without an explicit contract.
 
-Khi phát triển và nghiệm thu, bao phủ đường hợp lệ, credential sai, chủ thể có danh tính nhưng thiếu quyền và lỗi phụ thuộc. Khi vận hành, theo dõi hiệu lực thu hồi và khả năng làm mới, không chỉ tỷ lệ kết nối thành công.
+During development and acceptance, cover valid paths, invalid credentials, authenticated principals lacking permission, and dependency failures. In operations, monitor revocation effectiveness and renewal health, not only connection success rates.
 
-Thay gateway, thêm vùng triển khai, đổi issuer, mở endpoint mới hoặc thay cách ủy quyền đều có thể thay ranh giới tin cậy. Cần cập nhật ma trận, hồ sơ kiểm chứng và bằng chứng tương ứng.
+Changing a gateway, adding a deployment region, switching issuers, exposing new endpoints, or changing delegation mechanisms can all shift trust boundaries. Update the matrix, verification profile, and evidence accordingly.
 
-Bài tập áp dụng: một dịch vụ đơn hàng gọi dịch vụ thanh toán, dịch vụ kho và broker gửi sự kiện. Hãy xác định danh tính tại từng ranh giới, bằng chứng được chấp nhận, audience, quyền theo tenant và cách truyền ngữ cảnh người dùng. Viết thêm yêu cầu thu hồi đo được và ca thử khi token chưa hết hạn, kết nối còn mở nhưng danh tính đã bị thu hồi.
-
+Practice exercise: an orders service calls a payment service, an inventory service, and an event broker. Identify the identities at each boundary, accepted evidence, audiences, per-tenant permissions, and how user context is propagated. Add measurable revocation requirements and a test case where the token has not expired, the connection remains open, and the identity has been revoked.

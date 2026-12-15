@@ -1,150 +1,150 @@
 # Support evidence checklist
 
-## 1. Checklist bằng chứng dùng để quyết định điều gì?
+## 1. What does an evidence checklist decide?
 
-Khi xử lý yêu cầu khôi phục tài khoản, nhân viên hỗ trợ có thể nhận được ảnh giấy tờ, email, ảnh màn hình, mô tả thiết bị bị mất hoặc kết quả xác minh từ hệ thống. Nếu chỉ đếm số tài liệu đã nhận, nhiều thông tin yếu có thể bị hiểu nhầm thành đủ bằng chứng sở hữu tài khoản.
+When handling an account recovery request, support staff may receive ID photos, emails, screenshots, descriptions of lost devices, or verification results from systems. If one merely counts received documents, multiple weak pieces of information can be mistaken for sufficient proof of account ownership.
 
-Support evidence checklist là danh sách các điều kiện phải được đối chiếu đối với bằng chứng của một hồ sơ hỗ trợ. Mỗi mục cần nói rõ điều gì phải được chứng minh, nguồn nào được chấp nhận, ai kiểm tra và kết quả đó còn giá trị trong phạm vi nào.
+A support evidence checklist is a list of conditions that must be cross-checked against the evidence for a support case. Each item must state clearly what must be proved, which sources are acceptable, who checks it, and within what scope the result remains valid.
 
-Checklist có ba nhiệm vụ:
+The checklist has three jobs:
 
-- Giúp người xử lý không bỏ sót điều kiện bắt buộc của quy trình.
-- Tách lời khai, tài liệu đã nhận và kết quả đã xác minh.
-- Tạo hồ sơ quyết định có thể bàn giao và đối chiếu.
+- Help handlers avoid missing mandatory process conditions.
+- Separate claims, received documents, and verified results.
+- Produce a decision record that can be handed off and reconciled.
 
-Một checklist đã điền không tự cấp quyền khôi phục. Việc phê duyệt và thực thi vẫn phải kiểm tra quyền, trạng thái request và điều kiện hiện hành của tài khoản.
+A completed checklist does not by itself grant recovery authority. Approval and execution must still check permissions, request status, and current account conditions.
 
-[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) lưu ý rằng hỗ trợ lấy lại quyền truy cập khi mất MFA phải tránh tạo đường vượt MFA cho kẻ tấn công. Danh sách bằng chứng cần phục vụ điều kiện đó thay vì trở thành thủ tục đánh dấu cho đủ ô.
+[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) notes that support for regaining access when MFA is lost must avoid creating an MFA bypass path for attackers. The evidence list must serve that condition rather than becoming a box-ticking formality.
 
-## 2. Chọn chính sách trước khi chọn bằng chứng
+## 2. Selecting policy before selecting evidence
 
-Không có một bộ “ba giấy tờ bất kỳ” phù hợp cho mọi tài khoản và mọi loại khôi phục.
+There is no single set of "any three documents" suitable for every account and every recovery type.
 
-Trước khi thu thập, cần xác định:
+Before collecting, determine:
 
-| Ngữ cảnh | Câu hỏi phải trả lời |
+| Context | Question to answer |
 | --- | --- |
-| Phạm vi tài khoản | Đúng dịch vụ, tenant và tài khoản nào? |
-| Hành động yêu cầu | Đặt lại mật khẩu, thay MFA, ràng buộc passkey hay thay thông tin recovery? |
-| Tình trạng truy cập | Còn phương thức nào có thể xác thực theo chính sách? |
-| Nền tảng danh tính | Tài khoản có hồ sơ identity proofing đã được thiết lập không? |
-| Rủi ro hiện tại | Có nghi ngờ bị chiếm quyền hoặc phương thức bị lộ không? |
-| Quy trình được phép | Những tổ hợp bằng chứng và đường ngoại lệ nào đã được phê duyệt? |
-| Phiên bản áp dụng | Chính sách và checklist phiên bản nào được sử dụng? |
+| Account scope | Which exact service, tenant, and account? |
+| Requested action | Password reset, MFA change, passkey binding, or recovery info change? |
+| Access status | Which methods can still authenticate under policy? |
+| Identity foundation | Does the account have an established identity proofing record? |
+| Current risk | Is there suspected takeover or compromised methods? |
+| Permitted process | Which evidence combinations and exception paths are approved? |
+| Applicable version | Which policy and checklist version is being used? |
 
-[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery-methods) phân biệt các phương thức khôi phục và nêu yêu cầu khác nhau theo nền tảng danh tính, mức đảm bảo. Phương thức đặc thù ứng dụng phải dựa trên phân tích rủi ro được tài liệu hóa. Nhân viên hỗ trợ không nên tự thay tổ hợp bắt buộc bằng những dữ liệu dễ thu thập hơn.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery-methods) distinguishes recovery methods and states differing requirements based on identity foundation and assurance level. Application-specific methods must rely on documented risk analysis. Support staff should not replace mandatory combinations with easier-to-collect data on their own.
 
-Checklist trong bài là mô hình thiết kế minh họa. Nó không xác định thay tổ hợp bằng chứng bắt buộc của NIST hoặc chính sách riêng của một sản phẩm.
+The checklist in this article is an illustrative design model. It does not substitute for mandatory NIST evidence combinations or a specific product's own policy.
 
-Nếu hành động thay đổi từ đặt lại mật khẩu sang thay MFA hoặc thay cả địa chỉ recovery, phải đánh giá lại phạm vi. Không mặc định kết quả đủ cho hành động đầu tiên cũng đủ cho hành động mới.
+If the action changes from password reset to MFA replacement or changing the recovery address as well, re-evaluate scope. Do not assume results sufficient for the first action are also sufficient for the new action.
 
-## 3. Phân loại bằng chứng và giới hạn của từng loại
+## 3. Classifying evidence and the limits of each type
 
-| Loại thông tin hoặc bằng chứng | Điều có thể hỗ trợ chứng minh | Giới hạn cần kiểm tra |
+| Information or evidence type | What it can help prove | Limits to check |
 | --- | --- | --- |
-| Mã khôi phục được trình qua bộ xác minh | Đáp ứng điều kiện khôi phục được hệ thống định nghĩa | Đúng tài khoản, mục đích, request, hạn dùng và quy tắc một lần |
-| Kết quả xác thực bằng phương thức còn dùng được | Kiểm soát credential đã ràng buộc theo cơ chế xác thực | Phương thức còn hợp lệ và mức xác thực đủ cho hành động |
-| Kiểm soát kênh đã đăng ký | Khả năng nhận thông tin tại kênh được phép | Kênh có thể bị chiếm, vừa thay hoặc không đủ khi đứng riêng |
-| Recovery contact đã thiết lập | Đáp ứng quy trình liên hệ dự phòng | Không tự biến người quen mới được khai báo thành contact đáng tin |
-| Kết quả identity proofing hoặc reproofing | Xác minh theo quy trình danh tính được áp dụng | Phải gắn với danh tính và tài khoản đã thiết lập đúng cách |
-| Lịch sử giao dịch hoặc hành vi | Hỗ trợ đối chiếu và đánh giá rủi ro | Có thể bị biết, lấy cắp hoặc không đủ làm bằng chứng quyết định |
-| Ảnh màn hình hoặc nội dung email | Hỗ trợ hiểu diễn biến hoặc tìm hồ sơ | Không tự chứng minh tính xác thực hoặc quyền sở hữu tài khoản |
-| Tên, ngày sinh, địa chỉ khai báo | Hỗ trợ tìm kiếm hoặc đối chiếu | Có thể là dữ liệu công khai hoặc đã bị lộ |
+| Recovery code presented via verifier | Satisfies system-defined recovery condition | Correct account, purpose, request, expiration, and single-use rule |
+| Authentication result using a usable method | Control of a bound credential via auth mechanism | Method still valid and assurance level sufficient for action |
+| Control of a registered channel | Ability to receive info at a permitted channel | Channel may be compromised, recently changed, or insufficient alone |
+| Pre-established recovery contact | Satisfies backup contact process | Do not turn a newly declared acquaintance into a trusted contact |
+| Identity proofing or reproofing result | Verification under applied identity workflow | Must bind properly to established identity and account |
+| Transaction or behavioral history | Supports cross-checking and risk assessment | May be known, stolen, or insufficient as decisive proof |
+| Screenshots or email contents | Helps understand timeline or locate record | Does not by itself prove authenticity or account ownership |
+| Declared name, date of birth, address | Helps search or cross-check | May be public or previously leaked data |
 
-Không coi một bản chụp màn hình nói “đã xác minh” là kết quả xác minh có thẩm quyền. Cần lấy kết quả từ hệ thống, nguồn hoặc người kiểm tra được quy trình cho phép.
+Do not treat a screenshot saying "verified" as an authoritative verification result. Results must come from a system, source, or reviewer permitted by the process.
 
-Một địa chỉ email mới có thể được xác nhận để liên lạc về hồ sơ. Điều đó không tự chứng minh quyền sở hữu tài khoản hoặc quyền nhận mã recovery cho tài khoản.
+A new email address can be confirmed for case communication. That does not by itself prove account ownership or authority to receive recovery codes for the account.
 
-Cũng không nên coi số lượng bằng chứng là thước đo duy nhất. Ba ảnh chụp cùng một email không tạo ra ba nguồn độc lập.
+Nor should evidence count be the sole measure. Three screenshots from the same email do not create three independent sources.
 
-## 4. Đánh giá chất lượng bằng chứng theo nhiều chiều
+## 4. Evaluating evidence quality across multiple dimensions
 
-Một bằng chứng có vẻ phù hợp vẫn có thể không dùng được trong quyết định hiện tại.
+A piece of evidence that looks appropriate may still be unusable for the current decision.
 
-### Nguồn và tính xác thực
+### Source and authenticity
 
-Bằng chứng đến từ nơi nào, ai phát hành, ai thu thập và bằng cách nào xác nhận nó chưa bị thay thế hoặc giả mạo? Tệp do người yêu cầu tải lên và kết quả kiểm tra từ một hệ thống được tin cậy là hai nguồn khác nhau.
+Where did the evidence come from, who issued it, who collected it, and how is it confirmed not to have been altered or forged? A file uploaded by the requester and a check result from a trusted system are two different sources.
 
-### Ràng buộc với tài khoản và hành động
+### Binding to account and action
 
-Kết quả phải liên quan đúng tài khoản, tenant, request và mục đích. Một lần xác nhận email liên lạc không được đổi nhãn thành xác nhận quyền thay MFA.
+The result must relate to the right account, tenant, request, and purpose. Confirming a contact email must not be relabeled as confirming authority to change MFA.
 
-### Thời điểm và hiệu lực
+### Timing and validity
 
-Cần biết bằng chứng được kiểm tra khi nào, có hết hạn hoặc bị thu hồi không, và điều kiện nào làm kết quả không còn phù hợp.
+Know when the evidence was checked, whether it has expired or been revoked, and what conditions render the result no longer suitable.
 
-### Tính độc lập và nguồn bị chiếm
+### Independence and compromised sources
 
-Hai bằng chứng phụ thuộc cùng hộp thư có thể cùng bị ảnh hưởng nếu hộp thư đã bị chiếm. Không coi việc chúng có hai định dạng khác nhau là đã đáp ứng yêu cầu độc lập.
+Two pieces of evidence depending on the same mailbox can both be affected if that mailbox is compromised. Do not treat having two different file formats as meeting independence requirements.
 
-### Mâu thuẫn và phạm vi kết luận
+### Contradictions and scope of conclusion
 
-Nếu một bằng chứng chỉ chứng minh việc kiểm soát kênh liên lạc, ghi đúng kết luận đó. Nếu có thông tin mâu thuẫn, phải đánh giá hoặc chuyển xử lý, không bỏ qua vì những ô khác đã được đánh dấu.
+If evidence only proves control of a communication channel, record that exact conclusion. If conflicting information exists, evaluate or escalate it rather than ignoring it because other boxes are checked.
 
-Với tài liệu danh tính, [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a/proofing/) phân biệt resolution, validation và verification: xác định danh tính được khai, kiểm tra tính xác thực của bằng chứng và xác nhận người trình là người gắn với bằng chứng. Nhận một ảnh giấy tờ không đồng nghĩa đã hoàn thành cả ba công việc.
+For identity documents, [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a/proofing/) distinguishes resolution, validation, and verification: resolving the claimed identity, checking evidence authenticity, and confirming the presenter is the person bound to the evidence. Receiving an ID photo does not mean all three tasks are done.
 
-## 5. Mẫu checklist làm việc
+## 5. Working checklist template
 
-Bảng dưới là mẫu câu hỏi cho hồ sơ, không phải kết quả kiểm tra một người dùng cụ thể.
+The table below is a question template for a case, not a check result for a specific user.
 
-| Mục | Nội dung cần đối chiếu | Nguồn hoặc kết quả cần lưu |
+| Item | What to verify | Source or result to store |
 | --- | --- | --- |
-| C1. Chính sách | Đúng loại khôi phục và phiên bản chính sách chưa? | Policy reference, phiên bản, hành động yêu cầu |
-| C2. Đối tượng | Đúng tài khoản, tenant và request chưa? | Tham chiếu đã được máy chủ đối chiếu |
-| C3. Khả năng áp dụng | Bằng chứng thuộc loại được phép dùng cho trường hợp này không? | Yêu cầu chính sách mà bằng chứng phục vụ |
-| C4. Nguồn | Có nguồn kiểm tra có thẩm quyền không? | Verifier reference hoặc principal người kiểm tra |
-| C5. Xác thực nội dung | Tính hợp lệ hoặc tính xác thực đã được đánh giá theo quy trình chưa? | Kết quả kiểm tra và lý do có kiểm soát |
-| C6. Ràng buộc người yêu cầu | Kết quả liên hệ với người yêu cầu hiện tại bằng cách nào? | Interaction, verification transaction hoặc cơ chế liên kết |
-| C7. Hiệu lực | Còn thời hạn và chưa bị vô hiệu theo chính sách không? | Thời điểm kiểm tra, hạn hoặc điều kiện mất hiệu lực |
-| C8. Dùng một lần | Quy tắc tiêu thụ hoặc chống phát lại được đáp ứng chưa? | Tham chiếu trạng thái và kết quả từ bộ xác minh |
-| C9. Tổ hợp | Đủ tổ hợp bắt buộc và tính độc lập chưa? | Kết quả từng yêu cầu, không chỉ tổng số tài liệu |
-| C10. Mâu thuẫn | Có dấu hiệu bị chiếm hoặc kết quả không nhất quán không? | Đánh giá và đường xử lý phù hợp |
-| C11. Quyền xử lý | Người xem xét, người duyệt có đúng quyền không? | Principal, hồ sơ phân công, phê duyệt nếu cần |
-| C12. Dấu vết | Có thể dựng lại ai kiểm tra gì, khi nào và theo căn cứ nào không? | Evidence reference, audit event và nhận xét an toàn |
+| C1. Policy | Correct recovery type and policy version? | Policy reference, version, requested action |
+| C2. Subject | Correct account, tenant, and request? | Server-matched references |
+| C3. Applicability | Is the evidence of a type permitted for this case? | Policy requirement served by the evidence |
+| C4. Source | Is there an authoritative checking source? | Verifier reference or checker principal |
+| C5. Content validation | Has validity or authenticity been evaluated per process? | Check result and controlled reason |
+| C6. Claimant binding | How does the result link to the current requester? | Interaction, verification transaction, or binding mechanism |
+| C7. Validity | Within validity window and not invalidated per policy? | Check timestamp, expiration, or invalidation conditions |
+| C8. Single-use | Are consumption or anti-replay rules satisfied? | State reference and verifier result |
+| C9. Combination | Are required combinations and independence satisfied? | Per-requirement results, not just total document count |
+| C10. Contradictions | Any signs of takeover or inconsistent results? | Assessment and appropriate handling path |
+| C11. Handler authority | Do reviewer and approver hold proper permissions? | Principal, assignment record, approval if needed |
+| C12. Trail | Can who checked what, when, and on what basis be reconstructed? | Evidence reference, audit event, and safe remarks |
 
-Một bằng chứng không nhất thiết đáp ứng mọi mục. Ví dụ, kết quả xác thực credential không có cùng cách validation với giấy tờ. Checklist cần định nghĩa điều kiện áp dụng theo loại bằng chứng thay vì bắt nhân viên đánh dấu máy móc.
+One piece of evidence does not necessarily satisfy every item. For example, a credential auth result does not undergo the same validation as an ID document. The checklist must define applicability conditions per evidence type rather than forcing mechanical ticking.
 
-“N/A” chỉ hợp lệ khi chính sách xác định mục đó không áp dụng, kèm lý do. Không dùng N/A để thay cho “chưa kiểm tra” hoặc “khách không cung cấp được”.
+"N/A" is valid only when policy specifies that the item does not apply, accompanied by a reason. Do not use N/A in place of "not yet checked" or "customer could not provide".
 
-## 6. Thu thập và kiểm tra qua kênh được thiết kế
+## 6. Collecting and checking through designed channels
 
-Nhân viên nên yêu cầu người dùng thực hiện bước xác minh qua giao diện chính thức, nơi bộ xác minh có thể kiểm tra ràng buộc và trạng thái. Không thu mã khôi phục hoặc OTP trong ghi chú ticket để một người khác kiểm tra sau.
+Staff should ask users to perform verification steps via the official interface where the verifier can check bindings and state. Do not collect recovery codes or OTPs in ticket notes for someone else to check later.
 
-Hồ sơ hỗ trợ thường chỉ cần giữ:
+The support case usually only needs to keep:
 
-- Loại bằng chứng và yêu cầu chính sách mà nó phục vụ.
-- Tham chiếu tới giao dịch hoặc kho bằng chứng được bảo vệ.
-- Kết quả, phạm vi và thời điểm kiểm tra.
-- Principal hoặc thành phần đã thực hiện kiểm tra.
-- Những điều kiện làm kết quả hết hiệu lực.
+- Evidence type and the policy requirement it serves.
+- Reference to the transaction or protected evidence store.
+- Result, scope, and check timestamp.
+- Principal or component that performed the check.
+- Conditions that invalidate the result.
 
-Không sao chép mật khẩu, OTP, mã dự phòng, token, seed MFA hoặc private key vào checklist. Không đưa ảnh giấy tờ nguyên bản vào log vận hành chỉ để tiện bàn giao.
+Do not copy passwords, OTPs, backup codes, tokens, MFA seeds, or private keys into the checklist. Do not put raw ID photos into operational logs merely for handoff convenience.
 
-Nếu quy trình cần tài liệu danh tính, sử dụng nơi thu thập và lưu giữ phù hợp, với quyền truy cập và thời hạn được xác định. Người có quyền xem trạng thái checklist không mặc nhiên có quyền tải mọi bằng chứng.
+If the process requires identity documents, use an appropriate collection and storage location with defined access permissions and retention periods. Someone permitted to view checklist status does not implicitly have permission to download all evidence.
 
-Nếu người dùng tự gửi bí mật qua kênh không phù hợp, áp dụng quy trình xử lý đã được định nghĩa. Không tiếp tục chuyển tiếp bí mật cho nhiều nhân viên hoặc coi đó là lý do bỏ qua kiểm tra chính thức.
+If a user sends secrets via an inappropriate channel on their own, apply the defined handling procedure. Do not continue forwarding secrets to multiple staff or treat that as a reason to skip official checks.
 
-Không thu thêm dữ liệu chỉ để “phòng khi cần”. Mỗi trường cần có mục đích gắn với một yêu cầu thực tế.
+Do not collect extra data just "in case". Each field needs a purpose tied to an actual requirement.
 
-## 7. Ghi trạng thái từng mục một cách rõ ràng
+## 7. Recording per-item status clearly
 
-Chỉ một cột “đã có” dễ làm lẫn việc đã nhận và đã xác minh.
+A single "received" column easily confuses received with verified.
 
-| Trạng thái minh họa | Ý nghĩa |
+| Illustrative status | Meaning |
 | --- | --- |
-| MISSING | Chưa có thông tin hoặc bằng chứng được yêu cầu |
-| RECEIVED | Đã tiếp nhận nhưng chưa có kết quả kiểm tra |
-| PENDING | Đang chờ kiểm tra hoặc chờ kết quả có thẩm quyền |
-| ACCEPTED_FOR_REQUIREMENT | Đã đáp ứng một yêu cầu cụ thể trong phạm vi được ghi |
-| REJECTED | Không đáp ứng yêu cầu được xét |
-| STALE | Kết quả không còn đủ mới hoặc không còn hiệu lực |
-| OUT_OF_SCOPE | Bằng chứng không phục vụ hành động hoặc đối tượng hiện tại |
-| CONFLICT | Có mâu thuẫn cần đánh giá trước khi quyết định |
-| NOT_APPLICABLE | Không áp dụng theo chính sách đã xác định |
+| MISSING | Required information or evidence not yet provided |
+| RECEIVED | Received, but no check result yet |
+| PENDING | Awaiting check or authoritative result |
+| ACCEPTED_FOR_REQUIREMENT | Satisfies a specific requirement within the recorded scope |
+| REJECTED | Does not satisfy the evaluated requirement |
+| STALE | Result is no longer fresh or valid |
+| OUT_OF_SCOPE | Evidence does not serve the current action or subject |
+| CONFLICT | Contradiction exists requiring assessment before decision |
+| NOT_APPLICABLE | Does not apply under defined policy |
 
-Một mục ACCEPTED_FOR_REQUIREMENT không có nghĩa toàn bộ hồ sơ đã được phê duyệt. Nó chỉ có giá trị đối với yêu cầu được nêu.
+One item marked `ACCEPTED_FOR_REQUIREMENT` does not mean the whole case is approved. It is valid only for the stated requirement.
 
-Ví dụ cấu trúc một mục nội bộ:
+Example internal item structure:
 
 ```json
 {
@@ -173,110 +173,110 @@ Ví dụ cấu trúc một mục nội bộ:
 }
 ```
 
-Các giá trị chỉ là minh họa; không có bí mật hoặc tài liệu định danh nguyên bản. Tham chiếu phải trỏ tới dữ liệu có thẩm quyền và được kiểm soát truy cập, không phải chuỗi do người yêu cầu tự khai.
+Values are illustrative only; no secrets or raw identity documents are present. References must point to authoritative, access-controlled data, not strings self-declared by the requester.
 
-Nhận xét tự do nên giải thích lý do cần thiết một cách có kiểm soát. Không viết nội dung như “đã thấy mã 123456” hoặc chép toàn bộ dữ liệu giấy tờ.
+Free-form remarks should explain necessary reasons in a controlled way. Do not write content like "saw code 123456" or copy full document details.
 
-## 8. Quy tắc một lần và kết quả đã xác minh
+## 8. Single-use rules and verified results
 
-Một mã khôi phục có thể được tiêu thụ ngay khi trình thành công, trước khi nhân viên hoàn tất việc xem hồ sơ. Khi đó, checklist cần tham chiếu kết quả kiểm tra đã được ràng buộc và ghi nhận đúng, không yêu cầu người dùng trình lại mã đã dùng.
+A recovery code may be consumed immediately upon successful presentation, before an agent finishes reviewing the case. In that case, the checklist must reference the bound and properly recorded check result, without asking the user to re-present the consumed code.
 
-Cần phân biệt:
+Distinguish between:
 
-- Mã nguồn đang được đem trình lần đầu.
-- Kết quả xác minh đã được ghi cho đúng request và mục đích.
-- Quyền khôi phục giới hạn được tạo sau khi đủ điều kiện.
-- Việc dùng quyền đó để thực hiện thay đổi cụ thể.
+- The source code being presented for the first time.
+- The verification result recorded for the exact request and purpose.
+- The bounded recovery authority created after eligibility is met.
+- Using that authority to execute a specific change.
 
-Bằng chứng đã tiêu thụ đúng trong một bước xác minh không tự trở thành “không hợp lệ” chỉ vì nó không thể trình lại. Ngược lại, một kết quả cũ không được tái sử dụng để cấp một quyền mới ngoài phạm vi ban đầu.
+Evidence properly consumed in a verification step does not become "invalid" simply because it cannot be presented again. Conversely, an old result must not be reused to grant new authority outside the original scope.
 
-Checklist phải lấy trạng thái từ nơi xử lý có thẩm quyền, không từ ảnh chụp cho biết mã “chưa dùng”. Nếu có cạnh tranh giữa nhiều request, cơ chế một lần phải được bảo vệ ở nguồn chung phù hợp.
+The checklist must obtain status from the authoritative handler, not from a screenshot showing the code was "unused". If multiple requests race, single-use enforcement must be protected at an appropriate shared source.
 
-Không làm mã đã dùng hợp lệ trở lại chỉ vì nhân viên cần hoàn thiện hồ sơ hoặc vì một bước tiếp theo bị lỗi. Cách retry và đối chiếu phải giữ đúng hợp đồng dùng một lần.
+Do not make a consumed code valid again just because an agent needs to finish the case or a subsequent step failed. Retry and reconciliation must uphold the single-use contract.
 
-## 9. Đưa ra quyết định theo yêu cầu, không theo tổng điểm tùy ý
+## 9. Deciding by requirements, not arbitrary point totals
 
-Một cách quyết định minh họa:
+An illustrative decision flow:
 
 ```text
-Xác định chính sách và hành động yêu cầu
-  -> tìm các bằng chứng được phép áp dụng
-  -> kiểm tra từng điều kiện bắt buộc
-  -> kiểm tra tổ hợp và quan hệ phụ thuộc
-  -> xử lý mâu thuẫn, nghi vấn bị chiếm và kết quả hết hiệu lực
-  -> yêu cầu bổ sung hoặc chuyển thẩm quyền nếu cần
-  -> chỉ chuyển quyết định đủ điều kiện khi mọi cổng bắt buộc đã đạt
+Identify policy and requested action
+  -> find applicable permitted evidence
+  -> check each mandatory condition
+  -> check combinations and dependencies
+  -> handle contradictions, suspected takeover, and expired results
+  -> request additions or escalate authority if needed
+  -> transition to eligible decision only when all mandatory gates pass
 ```
 
-Không dùng “đạt 8/12 mục” để bù cho một điều kiện bắt buộc còn thiếu. Điểm rủi ro có thể là một đầu vào của chính sách, nhưng không tự thay thế bằng chứng mà quy trình yêu cầu.
+Do not use "passed 8/12 items" to compensate for a missing mandatory condition. A risk score can be a policy input, but does not by itself replace evidence required by the process.
 
-Một người có thể có nhiều thông tin lịch sử đúng nhưng không có tổ hợp được phép để thay MFA. Ngược lại, một hồ sơ có ít tài liệu nhưng có kết quả xác minh đúng loại có thể đáp ứng chính sách. Quyết định cần theo ý nghĩa bằng chứng.
+Someone may have extensive accurate historical information yet lack the permitted combination to replace MFA. Conversely, a case with few documents but the right kind of verification result can satisfy policy. Decisions must follow the meaning of the evidence.
 
-Nếu có dấu hiệu gian lận, không tự kết luận người yêu cầu là kẻ tấn công chỉ vì một điểm không khớp. Có thể có thay đổi tên, lỗi dữ liệu hoặc nhu cầu hỗ trợ tiếp cận. Chuyển đường đánh giá hoặc ngoại lệ được phép mà không tự hạ mức đảm bảo.
+If fraud indicators appear, do not automatically conclude the requester is an attacker because of a single mismatch. There may be a name change, data error, or accessibility need. Route to an evaluation path or permitted exception without lowering assurance levels.
 
-Việc duyệt bởi hai người, nếu chính sách yêu cầu, là kiểm soát trách nhiệm. Hai người cùng nhìn một bằng chứng yếu không tự làm bằng chứng đó mạnh hơn hoặc độc lập hơn.
+Two-person approval, if policy requires it, is an accountability control. Two people looking at the same weak evidence does not make it stronger or more independent.
 
-## 10. Kiểm tra lại tại điểm phê duyệt và thực thi
+## 10. Re-checking at approval and execution points
 
-Hồ sơ có thể kéo dài nhiều ngày. Kết quả đủ điều kiện lúc xem xét ban đầu có thể không còn phù hợp khi thao tác thật sự được thực hiện.
+A case can span multiple days. A result eligible during initial review may no longer be appropriate when the operation actually runs.
 
-Các thay đổi có thể cần đánh giá lại gồm:
+Changes that may require re-evaluation include:
 
-- Request đã đóng, hết hạn hoặc bị thu hồi.
-- Phạm vi hành động hoặc tài khoản mục tiêu đã thay đổi.
-- Credential liên quan bị thu hồi hoặc bị xác định đã lộ.
-- Địa chỉ recovery vừa bị thay đổi.
-- Một lần khôi phục khác đã thay đổi trạng thái bảo mật tài khoản.
-- Quyền nhân viên hoặc hiệu lực phê duyệt không còn đáp ứng chính sách.
-- Phiên bản chính sách thay đổi và quy định chuyển tiếp yêu cầu đánh giá lại.
+- Request was closed, expired, or revoked.
+- Action scope or target account changed.
+- Related credential was revoked or identified as exposed.
+- Recovery address was recently changed.
+- Another recovery altered the account's security state.
+- Staff permissions or approval validity no longer satisfy policy.
+- Policy version changed and transition rules require re-evaluation.
 
-Không mặc định mọi cập nhật policy đều làm mất hiệu lực mọi hồ sơ; tổ chức cần quy tắc phiên bản và chuyển tiếp rõ ràng. Nhưng cũng không mặc định hồ sơ được quyền dùng mãi chính sách cũ.
+Do not assume every policy update invalidates all cases; the organization needs clear versioning and transition rules. But also do not assume a case gets to use an old policy indefinitely.
 
-Tại điểm thực thi, máy chủ cần kiểm tra lại những điều kiện hiện hành bắt buộc. Một ảnh checklist hoặc trạng thái “đã duyệt” do giao diện gửi không thay thế kiểm tra đó.
+At execution time, the server must re-check mandatory current conditions. A checklist screenshot or an "approved" status sent by the UI does not replace that check.
 
-Nếu việc cấp quyền khôi phục diễn ra sau đánh giá, quyền phải có phạm vi và hiệu lực riêng. Nó không nên trở thành một liên kết đăng nhập toàn quyền chỉ vì checklist đã hoàn thành.
+If granting recovery authority occurs after review, the authority must have its own scope and validity period. It should not become a full sign-in link just because the checklist is complete.
 
-## 11. Bàn giao, bảo vệ dữ liệu và khả năng đối chiếu
+## 11. Handoff, data protection, and reconcilability
 
-Một bản bàn giao nên cho người tiếp nhận biết:
+A handoff should tell the next recipient:
 
-| Nội dung | Điều cần giữ rõ |
+| Content | What to keep clear |
 | --- | --- |
-| Quyết định đang xét | Hành động, tài khoản, tenant và request |
-| Chính sách áp dụng | Phiên bản và đường khôi phục được chọn |
-| Bằng chứng đã kiểm tra | Tham chiếu, nguồn, thời điểm và kết quả cụ thể |
-| Giới hạn | Điều chưa chứng minh, kết quả hết hạn hoặc mâu thuẫn |
-| Trách nhiệm | Ai kiểm tra, ai phê duyệt nếu có, ai có quyền thực thi |
-| Bước tiếp theo | Bổ sung, xem xét ngoại lệ, từ chối hoặc chuyển đủ điều kiện |
+| Decision under review | Action, account, tenant, and request |
+| Applicable policy | Version and selected recovery path |
+| Checked evidence | Reference, source, timestamp, and specific result |
+| Limitations | What is unproven, expired results, or contradictions |
+| Accountability | Who checked, who approved if applicable, who has execution authority |
+| Next step | Supplement, review exception, deny, or mark eligible |
 
-Không dùng câu “đã xác minh khách hàng” nếu hồ sơ chỉ xác nhận họ nhận được thư tại địa chỉ liên lạc mới. Không để một lần chuyển nhân viên biến kết quả PENDING thành ACCEPTED mà không có kiểm tra mới.
+Do not use the phrase "customer verified" if the case only confirmed they received mail at a new contact address. Do not let an agent transfer turn a `PENDING` result into `ACCEPTED` without a new check.
 
-Nhật ký cần tách người yêu cầu, nhân viên xem xét và tài khoản mục tiêu. Việc sửa kết quả phải có nguồn, lý do và dấu vết; không âm thầm thay lịch sử để hợp thức hóa quyết định đã thực hiện.
+Logs must separate requester, reviewing agent, and target account. Modifying a result must include source, reason, and audit trail; never silently alter history to legitimize an action already taken.
 
-Quyền xem checklist, quyền đọc bằng chứng nguyên bản và quyền thực hiện recovery nên được phân biệt. Theo dõi truy cập nhạy cảm và quản lý bản xuất hoặc bản sao theo mục đích.
+Permission to view the checklist, permission to read raw evidence, and permission to execute recovery should be separated. Monitor sensitive access and manage exports or copies according to purpose.
 
-Đặt thời hạn lưu cho từng loại dữ liệu. Khi chỉ cần giữ kết quả và tham chiếu, không mặc định phải giữ toàn bộ giấy tờ hoặc hội thoại vĩnh viễn.
+Set retention periods for each data category. When only results and references need to be kept, do not retain full documents or conversations forever by default.
 
-## 12. Tình huống minh họa
+## 12. Illustrative scenarios
 
-### Nhiều ảnh chụp nhưng chỉ một nguồn
+### Multiple screenshots from a single source
 
-Người yêu cầu gửi ảnh inbox, ảnh thông báo và một PDF được tải từ cùng hộp thư. Checklist ghi nhận chúng liên quan cùng nguồn kiểm soát. Không tự tính thành ba bằng chứng độc lập khi hộp thư là phần đang bị nghi chiếm.
+The requester sends an inbox screenshot, a notification screenshot, and a PDF downloaded from the same mailbox. The checklist records that they share the same control source. Do not automatically count them as three independent pieces of evidence when the mailbox itself is suspected of compromise.
 
-### Giấy tờ hợp lệ nhưng chưa gắn với tài khoản
+### Valid document not yet bound to the account
 
-Một tài liệu có thể vượt qua kiểm tra tính xác thực, nhưng hồ sơ vẫn chưa chứng minh người trình liên quan tới tài khoản cần khôi phục. Không chuyển kết quả validation thành quyền thay MFA.
+A document may pass authenticity checks, yet the case still fails to prove the presenter is associated with the account needing recovery. Do not turn a validation result into authority to replace MFA.
 
-### Mã khôi phục đã được xác minh ở bước trước
+### Recovery code already verified in a prior step
 
-Nhân viên xem kết quả từ bộ xác minh, đối chiếu request và phạm vi. Không yêu cầu gửi lại mã trong chat, không phục hồi mã đã dùng và không dùng kết quả đó cho một request mới.
+The agent views the result from the verifier, matching the request and scope. Do not ask to resend the code in chat, do not restore the consumed code, and do not reuse that result for a new request.
 
-### Hồ sơ đủ điều kiện nhưng tài khoản vừa thay trạng thái
+### Case eligible but account state just changed
 
-Trước khi thực thi, hệ thống phát hiện một thay đổi bảo mật liên quan. Checklist và quyết định được đối chiếu lại theo chính sách; không cố hoàn tất chỉ vì nhân viên đã đánh dấu đủ ô hôm trước.
+Before execution, the system detects a relevant security change. The checklist and decision are re-evaluated under policy; do not push through completion just because an agent checked all boxes yesterday.
 
-### Người dùng không thể cung cấp loại tài liệu thông thường
+### User cannot provide standard document types
 
-Nhân viên chuyển quy trình hỗ trợ hoặc ngoại lệ được tổ chức cho phép, ghi rõ bằng chứng còn thiếu và thẩm quyền cần thiết. Không tự thay bằng câu hỏi dễ đoán hoặc một lời xác nhận miệng.
+The agent routes to a support workflow or exception permitted by the organization, recording missing evidence and required authority. Do not substitute easily guessable questions or a verbal confirmation on one's own.
 
-Support evidence checklist có giá trị khi mỗi kết quả thể hiện đúng yêu cầu đã được chứng minh, nguồn kiểm tra và phạm vi hiệu lực. Điều đó giúp xử lý nhất quán và bàn giao rõ ràng mà không biến số lượng tài liệu hoặc dấu tích của nhân viên thành quyền chiếm tài khoản.
+A support evidence checklist is valuable when each result accurately reflects the satisfied requirement, checking source, and validity scope. That enables consistent handling and clear handoffs without turning document counts or agent checkmarks into account takeover authority.

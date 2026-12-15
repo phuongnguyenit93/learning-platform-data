@@ -1,25 +1,25 @@
-# Obligation (bổ sung 2): Nghĩa vụ bắt buộc khi thực thi chính sách phân quyền
+# Obligation (Supplement 2): Mandatory Obligations When Enforcing Authorization Policies
 
-Trong một hệ thống phân quyền, câu trả lời `Permit` hoặc `Deny` đôi khi chưa đủ. Một người dùng được phép đọc báo cáo nhưng hệ thống phải **che số định danh cá nhân** trước khi trả dữ liệu. Một quản trị viên có quyền xuất dữ liệu nhưng phải **hoàn thành xác minh bổ sung** và hệ thống phải **ghi nhận sự kiện kiểm toán**. Những việc bắt buộc đi kèm quyết định như vậy được gọi là **obligation**.
+In an authorization system, a `Permit` or `Deny` answer is sometimes not enough. A user is allowed to read a report, yet the system must **mask personal identification numbers** before returning the data. An administrator has permission to export data, yet must **complete additional verification** and the system must **record an audit event**. Such mandatory duties accompanying a decision are called **obligations**.
 
-**Obligation** là chỉ thị mà bộ phận thực thi chính sách phải đáp ứng để quyết định phân quyền được áp dụng đúng ý nghĩa. Nó có thể quy định cách xử lý dữ liệu, điều kiện cần hoàn tất trước thao tác, bằng chứng phải tạo ra hoặc hành vi sau thao tác. Khi không thể thực hiện một nghĩa vụ bắt buộc, ứng dụng không được coi một `Permit` là quyền truy cập vô điều kiện.
+An **obligation** is a directive that the policy enforcement component must fulfill for the authorization decision to be applied with its intended meaning. It can specify how data is transformed, conditions to complete before the operation, evidence to produce, or post-operation behavior. When a mandatory obligation cannot be carried out, the application must not treat a `Permit` as unconditional access.
 
-Bài **Obligation (bổ sung 2)** thuộc chương **Policy language** của mô-đun `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Bài đặt obligation trong mô hình **chủ thể – hành động – tài nguyên – ngữ cảnh**, phân biệt xác thực với quyết định cấp quyền, đồng thời kết nối RBAC, ABAC, quyền theo đối tượng/tenant, thực thi tại server, quản lý policy, audit và kiểm thử lỗ hổng truy cập.
+This **Obligation (Supplement 2)** lesson belongs to the **Policy language** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It situates obligations within the **subject – action – resource – context** model, distinguishes authentication from authorization decisions, and connects RBAC, ABAC, object/tenant-level permissions, server-side enforcement, policy governance, auditing, and testing for access vulnerabilities.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, người học có thể:
+After studying, learners can:
 
-1. Phân biệt **decision**, **obligation**, **advice** và **điều kiện policy**; nhận biết lúc nào thiếu obligation dẫn đến truy cập sai.
-2. Thiết kế ngôn ngữ policy biểu diễn nghĩa vụ có kiểu, tham số, thời điểm thực thi và cách xử lý khi thất bại.
-3. Hiểu trách nhiệm của Policy Decision Point (PDP), Policy Enforcement Point (PEP) và các service thực thi nghĩa vụ.
-4. Kết hợp nhiều nghĩa vụ từ RBAC, ABAC, ACL hoặc chính sách tenant mà không làm mất ràng buộc an ninh.
-5. Hiện thực luồng API bảo đảm kiểm tra quyền và thực thi nghĩa vụ ở server, có tính đến transaction, audit, caching và thay đổi policy.
-6. Kiểm thử cả **kết quả quyết định** lẫn **hành vi thực tế của obligation**.
+1. Distinguish **decision**, **obligation**, **advice**, and **policy condition**; recognize when omitting an obligation leads to unauthorized access.
+2. Design a policy language expressing typed obligations, parameters, execution stages, and failure handling.
+3. Understand the responsibilities of the Policy Decision Point (PDP), Policy Enforcement Point (PEP), and obligation-handling services.
+4. Combine multiple obligations from RBAC, ABAC, ACL, or tenant policies without losing security constraints.
+5. Implement an API flow ensuring server-side permission checks and obligation enforcement, accounting for transactions, auditing, caching, and policy changes.
+6. Test both **decision outcomes** and **actual obligation behavior**.
 
-## 1. Obligation khác điều kiện và lời khuyên như thế nào?
+## 1. How Do Obligations Differ from Conditions and Advice?
 
-Xét yêu cầu xuất báo cáo:
+Consider a report export request:
 
 ```text
 subject  = user:u_42, tenant=t_acme, role=report_analyst
@@ -28,7 +28,7 @@ resource = report:r_17, tenant=t_acme, classification=restricted
 context  = auth_assurance=mfa_verified, purpose=internal_audit
 ```
 
-Policy có thể trả:
+The policy might return:
 
 ```text
 Decision: Permit
@@ -38,77 +38,77 @@ Obligations:
   - persist an audit event before making the export available
 ```
 
-Nếu hệ thống trả file gốc không che dữ liệu, việc xuất file **không tuân thủ policy**, dù biểu diễn decision là `Permit`.
+If the system returns the raw unmasked file, the export **violates policy**, even though the decision was `Permit`.
 
-| Khái niệm | Câu hỏi giải quyết | Ví dụ |
+| Concept | Question Addressed | Example |
 | --- | --- | --- |
-| **Điều kiện policy (condition)** | Khi nào quy tắc áp dụng và có thể cho phép? | `subject.clearance >= resource.classification` |
-| **Decision/effect** | Cho phép, từ chối hay không đánh giá được? | `Permit`, `Deny`, `Indeterminate` |
-| **Obligation** | PEP **phải** làm gì nếu thực thi quyết định? | Che email trước khi trả dữ liệu |
-| **Advice** | Hướng dẫn **không bắt buộc**, không làm thay đổi quyền nếu bị bỏ qua | Hiển thị lời nhắc “Dữ liệu nội bộ” |
-| **Business workflow** | Bước nghiệp vụ diễn ra bên ngoài hoặc xung quanh việc quyết định quyền | Quy trình xin phê duyệt để được cấp role mới |
+| **Policy condition** | When does a rule apply and possibly allow? | `subject.clearance >= resource.classification` |
+| **Decision/effect** | Allow, deny, or unable to evaluate? | `Permit`, `Deny`, `Indeterminate` |
+| **Obligation** | What **must** the PEP do if enforcing the decision? | Mask email before returning data |
+| **Advice** | **Optional** guidance that does not change access if ignored | Display a reminder "Internal data" |
+| **Business workflow** | Business step outside or surrounding permission evaluation | Approval workflow to be granted a new role |
 
-Một yêu cầu **phải có MFA** có thể được mô hình hóa thành **điều kiện ABAC**: chưa đủ mức xác thực thì `Deny` hoặc `Challenge` và yêu cầu tương tác để xác thực thêm. Một thiết kế khác biểu diễn `Permit` kèm obligation `verify_recent_mfa`; trong trường hợp này PEP **bắt buộc kiểm tra thành công trước thao tác**, và không thể hiểu `Permit` một cách độc lập. Cách biểu diễn nào cũng phải bảo đảm cùng một bất biến: **chưa đủ MFA thì chưa được thực hiện hành động**.
+A requirement to **have MFA** can be modeled as an **ABAC condition**: insufficient authentication yields `Deny` or `Challenge` requiring interactive step-up. Another design expresses `Permit` with a `verify_recent_mfa` obligation; in this case the PEP **must verify success before the operation**, and `Permit` cannot be interpreted standalone. Either representation must uphold the same invariant: **without sufficient MFA, the action must not execute**.
 
-### 1.1. Obligation có thể gắn với Permit hoặc Deny
+### 1.1. Obligations Can Attach to Permit or Deny
 
-- Với `Permit`: `mask_fields`, `filter_rows`, `watermark`, `require_recent_mfa`, `audit_before_release` hoặc `set_response_header` khi header là một yêu cầu bảo mật.
-- Với `Deny`: `audit_denied_attempt`, `notify_security` hoặc `increment_abuse_counter`.
+- With `Permit`: `mask_fields`, `filter_rows`, `watermark`, `require_recent_mfa`, `audit_before_release`, or `set_response_header` when the header is a security requirement.
+- With `Deny`: `audit_denied_attempt`, `notify_security`, or `increment_abuse_counter`.
 
-Nếu nghĩa vụ gắn với `Deny` thất bại, hệ thống **vẫn không được cấp quyền**. Nó có thể ghi nhận sự cố audit bằng đường dự phòng, trả lỗi phù hợp hoặc kích hoạt cơ chế ứng cứu, nhưng việc không ghi log thành công không làm cho `Deny` biến thành `Permit`.
+If an obligation attached to `Deny` fails, the system **still must not grant access**. It can log the audit failure via a fallback path, return an appropriate error, or trigger an incident mechanism, but failing to log never turns `Deny` into `Permit`.
 
-Không phải mọi hành động vận hành đều nên trở thành obligation: ghi metric hiệu năng thông thường hoặc hiển thị tooltip có thể là logic ứng dụng. Obligation nên dùng cho tác vụ mà **việc không thực hiện làm sai yêu cầu an ninh, dữ liệu hoặc tuân thủ của policy**.
+Not every operational action belongs in an obligation: ordinary performance metrics or UI tooltips can stay in application logic. Obligations should be reserved for tasks where **failure to perform them violates the policy's security, data, or compliance requirements**.
 
-## 2. Vai trò của PDP, PEP và dịch vụ thực thi
+## 2. Roles of PDP, PEP, and Execution Services
 
-**PDP (Policy Decision Point)** đánh giá chính sách; **PEP (Policy Enforcement Point)** chặn hoặc cho phép thao tác ở đường xử lý thực tế; các **obligation handlers** thực hiện những nghĩa vụ PDP đưa ra.
+The **PDP (Policy Decision Point)** evaluates policies; the **PEP (Policy Enforcement Point)** blocks or permits operations on the real execution path; **obligation handlers** carry out the duties issued by the PDP.
 
 ```mermaid
 sequenceDiagram
     participant U as Client
-    participant API as PEP tại API
+    participant API as PEP at API
     participant PDP as Policy Decision Point
     participant H as Obligation handlers
     participant D as Data / audit store
 
     U->>API: GET /reports/r_17/export
-    API->>API: Xác thực, xác định tenant từ ngữ cảnh tin cậy
+    API->>API: Authenticate, determine tenant from trusted context
     API->>PDP: subject, action, resource, context, revisions
     PDP-->>API: Permit + mask + watermark + audit
-    API->>H: Kiểm tra và chuẩn bị nghĩa vụ
-    H-->>API: Nghĩa vụ được hỗ trợ, đủ dữ kiện
-    API->>D: Đọc dữ liệu trong tenant/scope đã kiểm tra
-    API->>H: Che dữ liệu, gắn watermark
-    API->>D: Ghi audit bắt buộc
-    alt Mọi nghĩa vụ bắt buộc thành công
-        API-->>U: Xuất nội dung đã bảo vệ
-    else Nghĩa vụ không thực hiện được
-        API-->>U: Từ chối thao tác / lỗi phù hợp
+    API->>H: Validate and prepare obligations
+    H-->>API: Obligations supported, sufficient facts
+    API->>D: Read data in verified tenant/scope
+    API->>H: Mask data, apply watermark
+    API->>D: Persist mandatory audit
+    alt All mandatory obligations succeed
+        API-->>U: Serve protected content
+    else Obligation cannot be fulfilled
+        API-->>U: Deny operation / appropriate error
     end
 ```
 
-Đối với API đọc/ghi, bước **thực thi nghĩa vụ phải nằm ở server**. Nếu API trả dữ liệu thô cho browser rồi mới yêu cầu browser che trường nhạy cảm, dữ liệu đã bị tiết lộ trước khi obligation được thực hiện. Tương tự, ẩn nút “Export” trong giao diện không thay thế kiểm tra quyền và obligation ở endpoint thật.
+For read/write APIs, **obligation execution must happen on the server**. If an API sends raw data to the browser and asks the browser to hide sensitive fields, the data has already been exposed before the obligation ran. Likewise, hiding an "Export" button in the UI does not replace permission and obligation checks on the real endpoint.
 
-Một quyết định trả về có thể chứa mã chính sách và nghĩa vụ, nhưng **chỉ một service đã được tin cậy, có mã thực thi tương ứng** mới được xử lý chúng. PDP không nên trả một đoạn SQL hay script tùy ý để PEP chạy trực tiếp.
+A returned decision may contain policy codes and obligations, but **only a trusted service with corresponding handler code** may process them. The PDP should never return arbitrary SQL or scripts for the PEP to execute directly.
 
-### 2.1. Ranh giới trách nhiệm
+### 2.1. Responsibility Boundaries
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **PEP/API** | Xác thực request, gọi PDP, cưỡng chế `Permit/Deny`, kiểm tra obligation, ngăn response/action khi không đạt |
-| **PDP** | Đánh giá policy trên dữ kiện tin cậy, trả effect, nghĩa vụ áp dụng, phiên bản policy và lý do |
-| **PIP (Policy Information Point)** | Cung cấp thuộc tính subject, resource, tenant, môi trường cần cho PDP |
-| **Obligation handler** | Thực hiện đúng loại nghĩa vụ đã cho phép: mask, watermark, audit, MFA... |
-| **Data/service layer** | Truy vấn theo tenant/scope, bảo đảm dữ liệu được kiểm soát; không bỏ qua phân quyền khi gọi nội bộ |
-| **Policy management** | Kiểm soát schema, phiên bản, quyền sửa policy, test và rollout |
+| **PEP/API** | Authenticate request, call PDP, enforce `Permit/Deny`, check obligations, block response/action if unmet |
+| **PDP** | Evaluate policies over trusted facts, return effect, applicable obligations, policy version, and reasons |
+| **PIP (Policy Information Point)** | Supply subject, resource, tenant, and environment attributes required by the PDP |
+| **Obligation handler** | Execute only allowed obligation kinds: mask, watermark, audit, MFA, etc. |
+| **Data/service layer** | Query within tenant/scope, keep data governed; never skip authorization on internal calls |
+| **Policy management** | Govern schemas, versions, policy edit permissions, tests, and rollouts |
 
-PDP có thể chỉ trả quyết định `Permit` kèm danh sách nghĩa vụ; PEP cần bảo đảm tất cả nghĩa vụ **đã được hiểu, thực hiện đúng thứ tự và có kết quả kiểm chứng được**. Trường hợp nhận obligation không hỗ trợ hoặc dữ liệu bắt buộc bị thiếu phải xử lý **fail closed**.
+The PDP may return only a `Permit` decision with a list of obligations; the PEP must verify that all obligations **are understood, run in the right order, and have verifiable outcomes**. Receiving an unsupported obligation or missing required inputs must **fail closed**.
 
-## 3. Thiết kế obligation trong policy language
+## 3. Designing Obligations in a Policy Language
 
-Không có một cú pháp duy nhất dùng cho mọi policy engine. Một số engine có khái niệm nghĩa vụ trực tiếp; với engine khác, ứng dụng phải định nghĩa một **hợp đồng response và bộ xử lý obligation** riêng.
+No single syntax fits all policy engines. Some engines have first-class obligation primitives; with others, the application must define its own **response contract and obligation processor**.
 
-Ví dụ một DSL giả định, dùng để mô tả ý nghĩa:
+Example of a hypothetical DSL for illustrating semantics:
 
 ```text
 policy "restricted-report-export" version "v7" {
@@ -131,23 +131,23 @@ policy "restricted-report-export" version "v7" {
 }
 ```
 
-**Đây là ngôn ngữ minh họa**, không phải cú pháp có thể chạy trực tiếp trên một sản phẩm cụ thể. Trong triển khai thật, policy cần được parse, kiểm tra kiểu, biên dịch/đánh giá theo engine đã chọn và tạo response có schema ổn định.
+**This is an illustrative language**, not syntax runnable directly on a specific product. In real deployments, policies must be parsed, type-checked, compiled/evaluated by the chosen engine, and produce responses conforming to a stable schema.
 
-### 3.1. Cấu trúc một obligation
+### 3.1. Structure of an Obligation
 
-Một obligation thường cần các thuộc tính:
+An obligation typically needs these attributes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `id` | Định danh nghĩa vụ để audit và phát hiện trùng |
-| `kind` | Loại xử lý được phép, ví dụ `mask_fields` hoặc `audit` |
-| `stage` | Thực thi trước tác vụ, trước trả dữ liệu, lúc commit hoặc sau commit |
-| `parameters` | Cấu hình có kiểu của nghĩa vụ |
-| `applies_to_effect` | Nghĩa vụ gắn với `Permit` hay `Deny` |
-| `required` hoặc đặc tính bắt buộc theo hợp đồng | Không được bỏ qua khi thiếu handler hoặc gặp lỗi |
-| `policy_id`, `policy_revision` | Nguồn sinh nghĩa vụ để giải thích và tái hiện quyết định |
+| `id` | Obligation identifier for auditing and deduplication |
+| `kind` | Allowed handler type, e.g., `mask_fields` or `audit` |
+| `stage` | Execute before action, before data release, on commit, or after commit |
+| `parameters` | Typed configuration for the obligation |
+| `applies_to_effect` | Whether the obligation binds to `Permit` or `Deny` |
+| `required` or mandatory contract property | Must not be skipped if handler is missing or errors |
+| `policy_id`, `policy_revision` | Source of the obligation to explain and reproduce decisions |
 
-Ví dụ JSON response của một PDP:
+Example JSON response from a PDP:
 
 ```json
 {
@@ -188,108 +188,108 @@ Ví dụ JSON response của một PDP:
 }
 ```
 
-Không gửi các thuộc tính bí mật của subject, JWT, cookie hoặc nội dung dữ liệu nhạy cảm vào obligation response nếu handler chỉ cần ID hay enum. Tham số `template_id` nên tham chiếu đến template đã được phê duyệt ở server, tránh trường hợp tenant admin đưa script tùy ý vào thông điệp watermark.
+Do not include secret subject attributes, JWTs, cookies, or sensitive data contents in obligation responses when handlers need only IDs or enums. `template_id` parameters should reference server-approved templates, preventing tenant admins from injecting arbitrary scripts into watermark messages.
 
-### 3.2. Schema và version
+### 3.2. Schema and Versioning
 
-Policy language cần định nghĩa rõ:
+The policy language must clearly define:
 
-- `kind` có nằm trong **allowlist** handler được hỗ trợ không?
-- `parameters` có đúng kiểu, giới hạn kích thước và giá trị enum không?
-- Có được áp dụng obligation loại này ở resource/action/tenant đang xét không?
-- Phiên bản schema nào tương thích giữa PDP và PEP?
-- Có nghĩa vụ nào phụ thuộc nghĩa vụ khác, và thứ tự xử lý ra sao?
-- Nếu policy bổ sung obligation mới mà PEP cũ chưa hỗ trợ thì xử lý thế nào?
+- Is `kind` in the **allowlist** of supported handlers?
+- Do `parameters` match types, size bounds, and enum values?
+- Is this obligation kind permitted for the resource/action/tenant in question?
+- Which schema versions are compatible between PDP and PEP?
+- Do any obligations depend on others, and in what order must they run?
+- If a policy adds a new obligation that an older PEP does not yet support, how is it handled?
 
-Với nghĩa vụ bắt buộc, câu trả lời an toàn cho trường hợp **PEP không hiểu obligation** là **không thực hiện action** và ghi nhận lỗi tương thích. Không được lặng lẽ bỏ qua một nghĩa vụ vì chưa triển khai handler.
+For mandatory obligations, the safe answer when **the PEP does not understand an obligation** is **do not execute the action** and log a compatibility error. Never silently ignore an obligation simply because a handler has not been implemented.
 
-## 4. Thời điểm thực thi nghĩa vụ
+## 4. Obligation Execution Timing
 
-Không thể áp dụng cùng một quy tắc timing cho mọi loại obligation. Việc chọn giai đoạn sai có thể khiến dữ liệu đã bị lộ hoặc thao tác đã commit trước khi kiểm tra điều kiện bắt buộc.
+The same timing rule cannot apply to every kind of obligation. Choosing the wrong stage can expose data or commit an operation before mandatory checks run.
 
-| Giai đoạn | Ví dụ | Yêu cầu thiết kế |
+| Stage | Examples | Design Requirements |
 | --- | --- | --- |
-| **Trước hành động** (`before_action`) | Xác minh MFA đủ mới, kiểm tra phê duyệt, kiểm tra giới hạn quyền | Chưa đạt thì không cho bắt đầu tác vụ nhạy cảm |
-| **Trong khi xử lý** (`during_action`) | Lọc hàng theo tenant, loại bỏ các trường cấm | Bảo đảm dữ liệu không được đọc/trả ngoài phạm vi quyền |
-| **Trước khi trả dữ liệu** (`before_release`) | Mask, watermark, audit bắt buộc trước khi trả file | Không gửi byte dữ liệu nhạy cảm trước khi xử lý hoàn tất |
-| **Cùng giao dịch** (`on_commit`) | Ghi bằng chứng audit/outbox đi cùng thay đổi quyền hoặc trạng thái | Tránh commit hành động nhạy cảm thiếu chứng cứ bắt buộc |
-| **Sau commit** (`after_commit`) | Phát thông báo, chuyển audit đã commit tới SIEM | Dùng outbox/retry, kiểm soát tình trạng pending và lỗi xử lý |
+| **Before action** (`before_action`) | Verify recent MFA, verify approval, check permission bounds | If unmet, do not start the sensitive task |
+| **During processing** (`during_action`) | Filter rows by tenant, exclude forbidden fields | Ensure data is never read/returned outside authorized scope |
+| **Before data release** (`before_release`) | Mask, watermark, mandatory audit before serving file | Never transmit sensitive bytes before processing completes |
+| **With transaction** (`on_commit`) | Write audit/outbox evidence alongside permission or state change | Avoid committing sensitive actions without required proof |
+| **After commit** (`after_commit`) | Send notifications, ship committed audits to SIEM | Use outbox/retry; monitor pending state and processing failures |
 
-### 4.1. Nghĩa vụ tiền điều kiện
+### 4.1. Precondition Obligations
 
-Nếu chính sách yêu cầu MFA trong 10 phút gần nhất, cần dùng `auth_time` hoặc bằng chứng MFA đáng tin cậy từ hệ thống xác thực, **không nhận trường `mfa_verified=true` tự khai trong JSON request**. Khi bằng chứng không còn đủ mới, API không thực thi thao tác và có thể trả kết quả yêu cầu xác thực lại theo hợp đồng.
+If policy requires MFA within the last 10 minutes, use `auth_time` or trusted MFA proof from the authentication system—**never accept a self-asserted `mfa_verified=true` field in a JSON request**. When the proof is no longer fresh enough, the API refuses to execute and may return a step-up challenge per the contract.
 
-Đối với truy cập tài nguyên quan trọng, yêu cầu cấp phê duyệt có thể được kiểm tra qua một approval record riêng, có ID, phạm vi, thời hạn và người phê duyệt. Không thay nghĩa vụ đó bằng một checkbox trên client.
+For critical resource access, approval requirements can be verified against a separate approval record carrying ID, scope, expiry, and approver. Never replace that obligation with a client-side checkbox.
 
-### 4.2. Nghĩa vụ biến đổi kết quả
+### 4.2. Result-Transformation Obligations
 
-Giả sử báo cáo gồm `name`, `email`, `national_id`, `amount`. Chính sách cho phép xuất, nhưng phải:
+Suppose a report contains `name`, `email`, `national_id`, and `amount`. Policy allows export, provided it:
 
-1. Loại các hàng nằm ngoài dự án/tenant mà subject được phép xem.
-2. Che `email` và `national_id` trước khi tạo bản xuất.
-3. Gắn watermark với định danh người dùng và thời điểm phù hợp.
-4. Chỉ cung cấp file sau khi các bước bắt buộc thành công.
+1. Excludes rows outside the projects/tenants the subject may view.
+2. Masks `email` and `national_id` before generating the export.
+3. Applies a watermark with user identity and appropriate timestamp.
+4. Releases the file only after all mandatory steps succeed.
 
-Lọc trường và lọc hàng phải được thực thi trong đường dữ liệu tin cậy; không gửi bản gốc rồi dùng CSS hoặc JavaScript ẩn dữ liệu ở browser. Với kết quả dạng stream, handler phải bảo đảm obligation được áp dụng cho từng phần **trước khi gửi phần đó**; nếu một điều kiện đòi hỏi xử lý toàn bộ file, phải tạo artifact tạm được bảo vệ trước khi công bố.
+Field filtering and row filtering must execute inside the trusted data pipeline; never send raw data and hide fields via CSS or JavaScript in the browser. For streaming responses, handlers must apply obligations to each chunk **before sending that chunk**; if a condition requires processing the entire file, write a protected temporary artifact before releasing it.
 
-### 4.3. Nghĩa vụ sau commit và tính nhất quán
+### 4.3. Post-Commit Obligations and Consistency
 
-Không thể tạo giao dịch nguyên tử đơn giản giữa tất cả các thành phần, ví dụ cơ sở dữ liệu, kho lưu trữ file và hệ thống gửi email. Nếu nghĩa vụ là **ghi audit bắt buộc cho thao tác cấp role**, có thể ghi event và outbox **trong cùng transaction với role assignment**, rồi để worker đẩy bản ghi đến kho giám sát sau commit.
+A simple atomic transaction cannot span all components such as a database, file storage, and an email system. If the obligation is **mandatory audit logging for a role grant**, write the audit event and outbox record **in the same transaction as the role assignment**, then let a worker push the record to the monitoring store after commit.
 
-Nếu nghĩa vụ là **không được cấp file trước khi có bằng chứng kiểm toán**, việc chỉ gửi sự kiện vào queue sau khi đã trả URL tải file có thể chưa đáp ứng yêu cầu. Cần xác định rõ “ghi audit thành công” nghĩa là đã lưu bền vững ở đâu, trạng thái nào đủ điều kiện công bố file, cơ chế retry và cách xử lý job bị kẹt.
+If the obligation is **do not release the file without audit evidence**, merely queuing an event after returning the download URL may fall short. Explicitly define what "audit succeeded" means (where it is durably stored), which state qualifies the file for release, retry mechanisms, and handling stuck jobs.
 
-Với hệ thống dùng workflow, có thể tạo export job ở trạng thái `PENDING`, chạy masking/watermark, lưu audit bền vững rồi mới chuyển thành `READY`. Nếu một bước không đạt, giữ job ở `FAILED` hoặc `BLOCKED`, **không phát hành artifact chưa được bảo vệ**.
+In workflow-based systems, create the export job in `PENDING` state, run masking/watermarking, persist the durable audit, and only then transition to `READY`. If any step fails, keep the job `FAILED` or `BLOCKED`—**never publish an unprotected artifact**.
 
-## 5. Kết hợp nhiều obligation từ các policy
+## 5. Combining Multiple Obligations Across Policies
 
-Một yêu cầu có thể phù hợp nhiều quy tắc:
+A request can match multiple rules:
 
 ```text
 RBAC: project_analyst -> Permit export
   obligation: audit_before_release
 
-ABAC: report.classification=restricted -> Permit với điều kiện
+ABAC: report.classification=restricted -> Conditional Permit
   obligation: mask_fields(["personal_email"])
 
-Tenant policy: t_acme yêu cầu watermark cho mọi export
+Tenant policy: t_acme requires watermark on all exports
   obligation: watermark("internal_export")
 ```
 
-Nếu combining algorithm chọn `Permit`, **không được chỉ giữ obligation của rule Permit đầu tiên**. Cần quy tắc kết hợp nghĩa vụ rõ ràng và bảo toàn mọi ràng buộc bắt buộc tương ứng với quyết định cuối.
+If the combining algorithm selects `Permit`, **never keep only the first Permit rule's obligations**. Explicit obligation-combining rules are needed to preserve every mandatory constraint matching the final decision.
 
-| Loại nghĩa vụ | Cách kết hợp gợi ý | Điểm cần kiểm tra |
+| Obligation Kind | Suggested Combination | Checks Required |
 | --- | --- | --- |
-| `mask_fields` | Hợp của tập cột cần che (nếu đúng cùng schema và ý nghĩa) | Có trường hợp một rule yêu cầu xóa hẳn trường không? |
-| `filter_rows` | Giao các tập hàng được phép/áp dụng tất cả điều kiện bắt buộc | Không được biến phép AND thành OR ngoài ý muốn |
-| `max_export_rows` | Chọn hạn mức nhỏ hơn | Đơn vị và phạm vi tính quota có đồng nhất không? |
-| `require_recent_mfa` | Chọn giới hạn tuổi xác minh chặt hơn | Dựa vào thời điểm và bằng chứng xác thực tin cậy |
-| `audit` | Hợp nhất đúng event hoặc lưu đủ các event bắt buộc | Tránh ghi trùng hoặc bỏ thiếu loại sự kiện |
-| `watermark` | Kết hợp theo chính sách template; hoặc báo không tương thích | Tránh ghi đè watermark bắt buộc |
-| Hai nghĩa vụ không thể phối hợp | Không cho thực thi, phát cảnh báo conflict | Không được “chọn đại” nghĩa vụ dễ hơn |
+| `mask_fields` | Union of columns to mask (if same schema and semantics) | Does any rule require dropping a field entirely? |
+| `filter_rows` | Intersection of allowed row sets / apply all mandatory predicates | Never accidentally turn AND into OR |
+| `max_export_rows` | Pick the smallest cap | Are units and quota scopes consistent? |
+| `require_recent_mfa` | Pick the strictest verification age limit | Rely on trusted authentication timestamps and proof |
+| `audit` | Merge cleanly or record all required event types | Avoid duplicate noise or dropped event categories |
+| `watermark` | Combine per template policy, or flag incompatibility | Avoid overwriting mandatory watermarks |
+| Two incompatible obligations | Refuse execution, alert conflict | Never "arbitrarily pick" the easier one |
 
-### 5.1. Xung đột nghĩa vụ
+### 5.1. Obligation Conflicts
 
-Ví dụ policy A yêu cầu `export_format=csv`, policy B yêu cầu chỉ xuất PDF có watermark không thể nhúng vào CSV theo cơ chế hiện có. Nếu cả hai đều bắt buộc, PEP không được tự ý bỏ B rồi gửi CSV. Nó cần từ chối thao tác, yêu cầu đổi định dạng phù hợp hoặc báo lỗi cấu hình chính sách để quản trị viên xử lý.
+Suppose policy A requires `export_format=csv` while policy B requires PDF-only exports with watermarks that the current mechanism cannot embed in CSV. If both are mandatory, the PEP must not drop B and send a CSV. It must reject the operation, request a compatible format, or raise a policy configuration error for administrators.
 
-Với nhiều policy, cần định nghĩa thuật toán kết hợp cả **effect** và **obligation**:
+With multiple policies, define an algorithm combining both **effects** and **obligations**:
 
-1. Đánh giá tất cả quy tắc áp dụng trên **cùng snapshot dữ kiện**.
-2. Kết hợp `Permit/Deny/Indeterminate/NotApplicable` theo chính sách.
-3. Chỉ lấy và xử lý các obligation phù hợp với **effect cuối cùng** và quy tắc combining đã chọn.
-4. Kiểm tra xung đột, khả năng thực thi, thứ tự và sự phụ thuộc của obligations.
-5. Chỉ thực thi hành động khi effect cho phép và mọi obligation bắt buộc của effect đó được đáp ứng.
+1. Evaluate all applicable rules over the **same fact snapshot**.
+2. Combine `Permit/Deny/Indeterminate/NotApplicable` per policy.
+3. Retain and process only obligations corresponding to the **final effect** and chosen combining rules.
+4. Check conflicts, executability, ordering, and dependencies among obligations.
+5. Execute the action only when the effect permits and every mandatory obligation for that effect is fulfilled.
 
-Nếu kết quả cuối là `Deny`, không chạy các nghĩa vụ `Permit` như “xuất file rồi watermark”. Tuy vậy, obligation gắn với `Deny` như ghi log nỗ lực bị từ chối có thể vẫn phải được thực hiện.
+If the final result is `Deny`, do not run `Permit` obligations like "export then watermark." However, `Deny`-bound obligations such as logging denied attempts may still need to run.
 
-### 5.2. Obligations và separation of duties
+### 5.2. Obligations and Separation of Duties
 
-Một quy tắc `Permit` có thể kèm nghĩa vụ “phải có phê duyệt của người thứ hai”. Nhưng nếu người phê duyệt cũng là actor hoặc thuộc nhóm không được phép phê duyệt, chỉ kiểm tra sự tồn tại của `approval_id` là chưa đủ. Handler phải kiểm tra nội dung phê duyệt, ràng buộc tenant, người phê duyệt, thời hạn và nguyên tắc tách nhiệm vụ.
+A `Permit` rule might carry an obligation "require second-person approval." However, if the approver is the actor themselves or outside the permitted approver group, checking only that `approval_id` exists is insufficient. Handlers must verify approval contents, tenant scope, approver identity, expiry, and separation of duties.
 
-Không dùng obligation như đường tắt để bỏ qua chính sách. Một grant RBAC không tự trở nên hợp lệ nhờ ghi audit; **được phép hành động** và **hoàn tất nghĩa vụ sau khi được phép** là hai điều kiện độc lập, cùng cần được thỏa mãn.
+Never use obligations as a shortcut to bypass policy. An RBAC grant does not become valid merely by writing an audit log; **being authorized to act** and **fulfilling post-authorization obligations** are two independent requirements that must both hold.
 
-## 6. Ví dụ thực thi ở server bằng TypeScript
+## 6. Server-Side Enforcement Example in TypeScript
 
-Ví dụ dưới đây minh họa mô hình PEP: xác minh kết quả PDP, kiểm tra khả năng thực thi obligation và chỉ trả dữ liệu sau khi hoàn tất các nghĩa vụ bắt buộc. Đây là **mã giả có kiểu**, các hàm phụ thuộc vào thư viện và cơ sở dữ liệu thực tế.
+The example below illustrates the PEP pattern: verifying the PDP result, checking obligation capability, and returning data only after mandatory obligations finish. This is **typed pseudocode**; actual functions depend on libraries and databases in use.
 
 ```ts
 type Effect = "Permit" | "Deny" | "Indeterminate";
@@ -311,7 +311,7 @@ async function exportReport(
   actor: AuthenticatedActor,
   reportId: string
 ): Promise<ProtectedFile> {
-  // Tenant/subject được rút từ phiên đã xác thực, không tin URL/body.
+  // Tenant/subject come from verified session, never URL/body.
   const report = await reports.requireInTenant(reportId, actor.tenantId);
   const facts = await authzFacts.loadTrusted({
     actor, resource: report, action: "report:export"
@@ -319,17 +319,17 @@ async function exportReport(
   const decision: Decision = await pdp.evaluate(facts);
 
   if (decision.effect === "Indeterminate") {
-    throw new ServiceUnavailable("Không đánh giá được quyền");
+    throw new ServiceUnavailable("Unable to evaluate permissions");
   }
   if (decision.effect !== "Permit") {
-    throw new Forbidden("Không được phép xuất báo cáo");
+    throw new Forbidden("Not permitted to export report");
   }
 
-  // Validate toàn bộ obligation trước khi đọc dữ liệu.
-  // Handler chỉ được phép nhận kind/schema trong allowlist.
+  // Validate all obligations before reading data.
+  // Handlers must accept only kinds/schemas in the allowlist.
   const plan = validateAndCombineObligations(decision.obligations);
   if (!plan.supported || plan.hasConflicts) {
-    throw new ServiceUnavailable("Không thực thi được policy");
+    throw new ServiceUnavailable("Unable to enforce policy");
   }
 
   if (plan.requireRecentMfa) {
@@ -341,7 +341,7 @@ async function exportReport(
     }
   }
 
-  // Lấy dữ liệu theo tenant/scope đã kiểm tra và dữ kiện còn hiệu lực.
+  // Fetch data within verified tenant/scope and still-valid facts.
   const rows = await reports.readAuthorizedRows(report, facts);
   const maskedRows = await maskingService.maskFields(rows, plan.maskFieldSet);
   const file = await renderExport(maskedRows);
@@ -349,7 +349,7 @@ async function exportReport(
     ? await watermark(file, plan.watermarkTemplateId, actor.id)
     : file;
 
-  // Nếu audit là nghĩa vụ bắt buộc, phải lưu bền vững trước trả file.
+  // If audit is mandatory, persist durably before returning the file.
   if (plan.auditBeforeRelease) {
     await auditStore.appendDurably({
       eventType: plan.auditEventType,
@@ -362,85 +362,85 @@ async function exportReport(
     });
   }
 
-  // Sau điểm này tầng HTTP mới được phát nội dung đã bảo vệ.
+  // Only after this point may the HTTP layer emit protected content.
   return protectedFile;
 }
 ```
 
-**Những giới hạn phải xử lý khi chuyển thành production:**
+**Limitations that must be addressed for production:**
 
-- Các hàm `validateAndCombineObligations`, `maskFields` và `watermark` cần có schema, allowlist, xử lý lỗi rõ và không chạy nội dung policy như mã thực thi.
-- `readAuthorizedRows` phải áp dụng tenant/scope trong DB và tránh truy vấn theo dữ kiện từ client. Nếu quyền thay đổi giữa evaluation và đọc/ghi dữ liệu, cần cơ chế phiên bản/snapshot hoặc kiểm tra lại theo yêu cầu nhất quán (TOCTOU).
-- Nếu việc gửi file là streaming, không cho các byte chưa mask/watermark đi ra trước khi obligation liên quan hoàn tất.
-- Audit `export_prepared` trong ví dụ chứng minh file đã được chuẩn bị, **chưa chứng minh người dùng tải xong toàn bộ**. Nếu cần biết trạng thái tải, ghi thêm sự kiện tương ứng cho từng giai đoạn.
-- Việc render file có thể tốn tài nguyên; cần timeout, giới hạn kích thước và dọn artifact tạm an toàn nếu obligation thất bại.
-- Nếu nền tảng có nghĩa vụ ghi audit bắt buộc nhưng kho audit lỗi, không được tiếp tục trả file; báo lỗi hệ thống hoặc chuyển sang cơ chế phục hồi được phê duyệt.
+- `validateAndCombineObligations`, `maskFields`, and `watermark` require schemas, allowlists, explicit error handling, and must never execute policy content as code.
+- `readAuthorizedRows` must enforce tenant/scope in the DB and avoid client-driven queries. If permissions change between evaluation and read/write, versioning/snapshots or re-checks are required per consistency needs (TOCTOU).
+- If file delivery is streaming, never let unmasked/unwatermarked bytes leave before relevant obligations complete.
+- The `export_prepared` audit proves the file was prepared, **not that the user finished downloading it**. If download status is needed, record separate events per stage.
+- File rendering can be resource-intensive; enforce timeouts, size caps, and secure cleanup of temporary artifacts if an obligation fails.
+- If policy mandates audit logging and the audit store fails, do not proceed to return the file; report a system error or enter an approved recovery workflow.
 
-### 6.1. Nghĩa vụ khi thao tác ghi trạng thái
+### 6.1. Obligations on State-Changing Writes
 
-Đối với `role_assignment.grant` hoặc `role_assignment.revoke`, obligation có thể yêu cầu **audit và phê duyệt bắt buộc**. Những bước này cần được tích hợp với transaction làm thay đổi quyền:
+For `role_assignment.grant` or `role_assignment.revoke`, obligations may require **mandatory auditing and approval**. Integrate these with the permission-modifying transaction:
 
 ```text
-1. Xác thực actor và tenant.
-2. Kiểm tra actor có quyền grant/revoke role, ở đúng scope.
-3. PDP trả Permit + obligations:
+1. Authenticate actor and tenant.
+2. Verify actor may grant/revoke role within the exact scope.
+3. PDP returns Permit + obligations:
      require_approval(approval_id)
      audit_role_change
-4. PEP xác minh approval hợp lệ trước khi ghi.
-5. Trong cùng transaction:
-     thay đổi role assignment,
-     ghi audit event bất biến,
-     ghi outbox event.
-6. Commit rồi mới trả thành công.
-7. Worker chuyển outbox tới SIEM/kho audit, có retry và dedup.
+4. PEP verifies valid approval before writing.
+5. In the same transaction:
+     modify role assignment,
+     write immutable audit event,
+     write outbox event.
+6. Commit before returning success.
+7. Worker forwards outbox to SIEM/audit store with retry and dedup.
 ```
 
-Nếu audit cùng transaction không thể ghi, rollback thao tác thay đổi role theo yêu cầu thiết kế. Khi worker chuyển bản ghi đến hệ thống phụ trợ thất bại, phải giám sát backlog/retry; không được ghi nhận rằng SIEM đã nhận nếu mới commit outbox.
+If the in-transaction audit write fails, roll back the role change per design requirements. When the worker fails to forward records to downstream systems, monitor backlog/retries; never claim the SIEM received the event just because the outbox committed.
 
-## 7. Bảo mật obligation handler
+## 7. Securing Obligation Handlers
 
-Một obligation không chỉ là chuỗi cấu hình; khi handler thực thi, nó có thể ảnh hưởng dữ liệu và bảo mật. Những lỗi thường gặp:
+An obligation is not just a config string; when handlers run, they impact data and security. Common mistakes:
 
-| Lỗi | Rủi ro | Biện pháp |
+| Mistake | Risk | Mitigation |
 | --- | --- | --- |
-| Chỉ kiểm tra `effect=Permit` | Trả dữ liệu thô dù policy yêu cầu mask | Cưỡng chế mọi obligation trước khi công bố dữ liệu |
-| Handler nằm ở browser | API đã tiết lộ dữ liệu trước khi mask | Thực thi tại PEP/service tin cậy |
-| Bỏ qua obligation không biết | Client cũ vượt quy tắc mới | Schema/version + fail closed |
-| Chạy script/SQL trực tiếp từ policy | Injection hoặc mở rộng khả năng thực thi mã | Handler đăng ký sẵn, tham số có kiểu và allowlist |
-| Dùng tenant/subject do client gửi | Thực thi obligation với sai phạm vi | Lấy tenant và identity từ nguồn xác thực |
-| Cache `Permit` không kèm obligation | Lần cache hit bỏ mask/audit | Cache toàn bộ decision/obligations và thực thi mỗi request |
-| Ghi audit chỉ sau khi file đã trả | Có thể thất bại và không thể thu hồi dữ liệu đã tiết lộ | Xác định mốc durability trước công bố |
-| Nghĩa vụ ngoài transaction không có retry | Mất bằng chứng audit khi process crash | Transaction/outbox hoặc workflow bền vững |
-| Kết hợp obligations sai | Bỏ lọt rule hạn chế hơn | Kiểm tra xung đột, gộp theo phép hạn chế tương ứng |
-| Chấp nhận thuộc tính ABAC đã cũ | MFA hết hạn hoặc resource đổi trạng thái | Dữ kiện đủ mới, revision, TOCTOU guard |
+| Checking only `effect=Permit` | Returns raw data despite masking policy | Enforce all obligations before releasing data |
+| Placing handler in browser | API already exposed data before masking | Execute at trusted PEP/services |
+| Ignoring unknown obligations | Old client bypasses new rules | Schema/versioning + fail closed |
+| Running scripts/SQL straight from policy | Injection or arbitrary code execution | Pre-registered handlers, typed and allowlisted parameters |
+| Using client-sent tenant/subject | Executes obligation in wrong scope | Derive tenant and identity from verified sources |
+| Caching `Permit` without obligations | Cache hit skips masking/auditing | Cache full decision/obligations and run per request |
+| Writing audit only after file is served | Can fail and exposed data cannot be recalled | Define durability checkpoint before release |
+| Out-of-transaction obligations without retry | Lost audit evidence on process crash | Transaction/outbox or durable workflow |
+| Wrong obligation combining | Drops stricter rule | Check conflicts, merge per corresponding restrictive rule |
+| Accepting stale ABAC attributes | Expired MFA or changed resource state | Fresh facts, revisions, TOCTOU guards |
 
-### 7.1. Cô lập tenant và cấp đối tượng
+### 7.1. Tenant Isolation and Object-Level Scoping
 
-Nếu tenant `t_red` yêu cầu watermark riêng còn `t_blue` yêu cầu masking khác, policy trả về từ `t_red` không được dùng để xử lý report của `t_blue`. Cache key và obligation response phải ràng buộc tenant, action, resource, policy revision và các thuộc tính ảnh hưởng quyết định.
+If tenant `t_red` requires one watermark and `t_blue` requires different masking, a policy response from `t_red` must never process `t_blue`'s report. Cache keys and obligation responses must bind tenant, action, resource, policy revision, and decision-affecting attributes.
 
-Khi handler ghi audit, tạo artifact hoặc phát thông báo, nó cũng phải mang **tenant từ ngữ cảnh tin cậy** để không lưu/xuất dữ liệu sang kho của tenant khác. Một quyết định `Permit` cho `report:r_17` không bao hàm quyền truy xuất mọi report cùng loại.
+When handlers write audits, create artifacts, or send notifications, they must also carry the **tenant from trusted context** so data is never stored or exported into another tenant's store. A `Permit` for `report:r_17` does not imply access to every report of that type.
 
-### 7.2. Quyền sửa nghĩa vụ
+### 7.2. Permissions to Modify Obligations
 
-Chính sách tenant có thể bổ sung masking, watermark hoặc audit nhưng không được tự xóa nghĩa vụ bắt buộc của nền tảng. Quyền sửa `policy language`, đăng ký handler và cấu hình routing audit cần được phân quyền riêng. Với thay đổi nhạy cảm, nên review, kiểm thử và ghi audit ai đã thay đổi policy, phiên bản nào, hiệu lực từ lúc nào.
+Tenant policies may add masking, watermarking, or auditing, but must not delete mandatory platform obligations. Permissions to edit the `policy language`, register handlers, and configure audit routing must be separately authorized. Sensitive changes require review, testing, and auditing of who changed which policy, which version, and when it took effect.
 
-## 8. Versioning, caching và quan sát
+## 8. Versioning, Caching, and Observability
 
-Policy revision `v7` có thể trả `Permit + mask_fields(email)`, trong khi `v8` trả `Permit + mask_fields(email, national_id)`. Nếu cache chỉ lưu `allow=true`, một cache hit sau rollout sẽ bỏ qua masking mới.
+Policy revision `v7` might return `Permit + mask_fields(email)`, while `v8` returns `Permit + mask_fields(email, national_id)`. If a cache stores only `allow=true`, a post-rollout cache hit skips the new masking.
 
-Khi cache decision, cần:
+When caching decisions:
 
-1. Gắn decision với tenant, principal, action, resource, context và **các revision liên quan**.
-2. Lưu **toàn bộ obligations áp dụng** hoặc bảo đảm chúng được tính lại chính xác cho mỗi request.
-3. Tôn trọng thời hạn của MFA, clearance, resource status và các điều kiện ABAC.
-4. Vô hiệu hóa/đổi version key sau thay đổi policy hoặc role assignment, đồng thời xét độ trễ cập nhật phiên bản.
-5. Không cache tác dụng phụ: việc đã ghi audit ở request trước **không** thay thế audit bắt buộc cho request sau.
+1. Bind the decision to tenant, principal, action, resource, context, and **relevant revisions**.
+2. Store **all applicable obligations** or guarantee they are accurately recomputed per request.
+3. Respect expiration of MFA, clearance, resource status, and ABAC conditions.
+4. Invalidate/bump version keys after policy or role-assignment changes, accounting for propagation lag.
+5. Never cache side effects: writing an audit in an earlier request **does not** fulfill a mandatory audit for a subsequent request.
 
-Chỉ đưa `policyRevision` vào key chưa bảo đảm kết quả mới đúng nếu service lấy revision từ replica đã cũ. Đối với hành động nhạy cảm, phải có nguồn phiên bản đủ nhất quán hoặc đánh giá trực tiếp khi không chắc chắn.
+Including `policyRevision` in the key alone does not guarantee freshness if the service reads revisions from a stale replica. For sensitive actions, use a sufficiently consistent version source or evaluate directly when unsure.
 
-### 8.1. Audit một quyết định có nghĩa vụ
+### 8.1. Auditing a Decision with Obligations
 
-Một bản ghi kiểm toán nên đủ để trả lời **quyết định nào được đưa ra** và **nghĩa vụ nào thật sự được thực hiện**:
+An audit record should suffice to answer **which decision was made** and **which obligations actually ran**:
 
 ```json
 {
@@ -462,54 +462,54 @@ Một bản ghi kiểm toán nên đủ để trả lời **quyết định nào
 }
 ```
 
-Không ghi raw token, password, thông tin MFA bí mật, dữ liệu cá nhân gốc hoặc toàn bộ nội dung báo cáo vào log. Lưu mã định danh, phiên bản, reason code và trạng thái thực thi là đủ cho nhiều trường hợp điều tra. Audit log cũng phải được giới hạn quyền đọc theo tenant và vai trò kiểm toán.
+Never log raw tokens, passwords, MFA secrets, raw personal data, or full report contents. Recording identifiers, versions, reason codes, and fulfillment statuses is sufficient for most investigations. Audit logs must also restrict read access by tenant and auditor role.
 
-### 8.2. Chỉ số giám sát hữu ích
+### 8.2. Useful Monitoring Metrics
 
-- `authz_obligation_total` theo loại, effect và policy version.
-- `authz_obligation_failure_total` theo nguyên nhân: unsupported, timeout, conflict, dependency unavailable.
-- `authz_obligation_duration_ms` (p95/p99) để phát hiện handler chậm.
-- `authz_decision_permit_but_blocked_total` khi PDP trả Permit nhưng nghĩa vụ thất bại.
-- `authz_policy_version_mismatch_total` khi PDP/PEP khác schema hoặc phiên bản.
-- `authz_audit_outbox_backlog` và số job xuất dữ liệu chưa công bố do chờ nghĩa vụ.
+- `authz_obligation_total` by kind, effect, and policy version.
+- `authz_obligation_failure_total` by cause: unsupported, timeout, conflict, dependency unavailable.
+- `authz_obligation_duration_ms` (p95/p99) to spot slow handlers.
+- `authz_decision_permit_but_blocked_total` when PDP returns Permit yet obligations fail.
+- `authz_policy_version_mismatch_total` when PDP/PEP schemas or versions diverge.
+- `authz_audit_outbox_backlog` and count of unreleased export jobs waiting on obligations.
 
-Nếu tỉ lệ `Permit` tăng còn tỉ lệ masking thành công giảm, phải xem đây là tín hiệu an ninh, không đơn thuần là vấn đề tính năng.
+If `Permit` rates rise while masking success rates drop, treat it as a security signal, not merely a feature bug.
 
-## 9. Ma trận kiểm thử obligation
+## 9. Obligation Test Matrix
 
-Kiểm thử phải kiểm tra **quyền thực tế và dữ liệu thực sự trả về**, ngoài những field do PDP trả:
+Tests must inspect **effective permissions and actual returned data**, in addition to fields returned by the PDP:
 
-| Tình huống | Quyết định mong đợi | Điều cần xác minh |
+| Scenario | Expected Decision | Verification |
 | --- | --- | --- |
-| Analyst hợp lệ xuất report restricted | Permit kèm mask, watermark, audit | File không chứa dữ liệu gốc ở các trường cấm; có watermark và audit |
-| User chưa có MFA đủ mới | Không được thực thi trước step-up | Endpoint không trả file hoặc tạo export hoàn tất |
-| PDP trả Permit với kind không được hỗ trợ | Không thực thi | Trả lỗi thích hợp, có cảnh báo schema/policy |
-| Hai Permit yêu cầu masking khác nhau | Permit kèm tập masking kết hợp hợp lệ | Mọi field cần che đều bị che |
-| Hai obligation mâu thuẫn | Không thực thi | Có reason code conflict và không có file chưa bảo vệ |
-| Handler watermark gặp lỗi | Không phát artifact | Không trả file thô |
-| Audit store lỗi trước công bố | Không công bố nếu audit là bắt buộc | Không đánh dấu export thành công giả |
-| Cùng decision được cache cho hai request | Decision có thể hit nhưng obligation vẫn chạy mỗi lần | Có hai sự kiện audit nếu policy yêu cầu theo request |
-| Role bị revoke hoặc classification đổi | Đánh giá lại trên dữ kiện đủ mới | Không dùng `Permit`/obligation cũ để tiết lộ dữ liệu |
-| User đổi resource ID sang report tenant khác | Deny hoặc không lộ sự tồn tại của resource | Không tra dữ liệu hoặc thực thi nghĩa vụ sang tenant đích |
-| PEP nhận obligations của policy revision mới | Khả năng tương thích được kiểm tra | Không bỏ nghĩa vụ do version mismatch |
-| Quy trình xuất chạy qua worker bất đồng bộ | Chỉ phát hành sau khi các nghĩa vụ thành công | Job `READY` không thể chứa artifact chưa mask |
+| Valid analyst exports restricted report | Permit with mask, watermark, audit | File contains no raw values in masked fields; watermark and audit present |
+| User lacks sufficiently fresh MFA | Not executed before step-up | Endpoint returns no file and creates no completed export |
+| PDP returns Permit with unsupported kind | Do not execute | Appropriate error returned; schema/policy alert emitted |
+| Two Permits require different masking | Permit with valid combined mask set | All required fields are masked |
+| Two conflicting obligations | Do not execute | Conflict reason code logged; no unprotected file created |
+| Watermark handler fails | Do not release artifact | No raw file returned |
+| Audit store fails before release | Do not release if audit mandatory | Do not falsely mark export succeeded |
+| Same decision cached across two requests | Decision may hit, but obligations run every time | Two audit events recorded if policy requires per-request |
+| Role revoked or classification changed | Re-evaluated on fresh facts | Old `Permit`/obligations do not leak data |
+| User swaps resource ID to another tenant's report | Deny or conceal resource existence | Does not look up data or run obligations in target tenant |
+| PEP receives obligations from new policy revision | Compatibility checked | Obligations never dropped due to version mismatch |
+| Export workflow runs via async worker | Released only after obligations succeed | `READY` job cannot hold unmasked artifact |
 
-### 9.1. Kiểm thử thuộc tính bất biến
+### 9.1. Testing Security Invariants
 
-Một số security invariants:
+Some security invariants:
 
-1. **No bypass:** một action có nghĩa vụ bắt buộc không được hoàn tất nếu handler thất bại hoặc không tồn tại.
-2. **Tenant isolation:** obligation không đọc/ghi dữ liệu thuộc tenant khác ngoài quyền đã được cấp rõ.
-3. **No leak before transform:** dữ liệu chưa che hoặc chưa lọc không rời khỏi trust boundary.
-4. **No stale obligation:** policy mới yêu cầu che thêm trường thì cache decision cũ không được làm mất nghĩa vụ đó ngoài cam kết nhất quán.
-5. **Deny remains deny:** thất bại của obligation gắn với `Deny` không cho phép action.
-6. **Deterministic combination:** cùng snapshot policy và input cho cùng quyết định và tập nghĩa vụ, không phụ thuộc thứ tự không được định nghĩa.
-7. **Durable evidence:** các thao tác yêu cầu audit trong transaction không được commit trạng thái trái yêu cầu nếu không có bản ghi tương ứng.
+1. **No bypass:** an action with mandatory obligations cannot complete if a handler fails or is absent.
+2. **Tenant isolation:** obligations never read/write another tenant's data without explicit grants.
+3. **No leak before transform:** unmasked or unfiltered data never crosses the trust boundary.
+4. **No stale obligation:** when a new policy requires masking another field, cached old decisions do not drop that obligation beyond consistency guarantees.
+5. **Deny remains deny:** failure of a `Deny`-bound obligation never permits the action.
+6. **Deterministic combination:** same policy snapshot and inputs yield the same decision and obligation set regardless of undefined ordering.
+7. **Durable evidence:** operations requiring in-transaction audits never commit violating state without the matching record.
 
-Ví dụ pseudo-test:
+Pseudo-test example:
 
 ```ts
-test("không trả dữ liệu nếu masking bắt buộc thất bại", async () => {
+test("never return data if mandatory masking fails", async () => {
   pdp.evaluate.mockResolvedValue({
     effect: "Permit",
     policyRevision: "v7",
@@ -524,29 +524,29 @@ test("không trả dữ liệu nếu masking bắt buộc thất bại", async (
   expect(httpResponse.wasSent()).toBe(false);
 });
 
-test("cache hit vẫn phải thực thi audit mỗi request", async () => {
+test("cache hit must still enforce audit on every request", async () => {
   await api.exportReport(actor, "r_17");
   await api.exportReport(actor, "r_17");
   expect(auditStore.countByType("report.export_attempted")).toBe(2);
 });
 ```
 
-Các hàm test trên chỉ minh họa cách diễn đạt ý định; trong test tích hợp thực, nên kiểm tra response, quyền đọc file, nội dung đã mask/watermark và bản ghi audit bền vững, kể cả khi request đồng thời hoặc worker bị lỗi.
+These tests illustrate how to express intent; real integration tests should inspect HTTP responses, file read permissions, masked/watermarked contents, and durable audit records, including under concurrent requests or worker failures.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercise
 
-Một SaaS có tenant `t_red` và `t_blue`. User `u_9` thuộc `t_red`, có role `report_analyst` và muốn xuất báo cáo `report_A` của tenant mình. Policy nền tảng bắt buộc che `national_id`, policy `t_red` bắt buộc watermark, còn policy ABAC yêu cầu MFA trong 10 phút gần nhất. API được thiết kế để tạo file rồi mới gửi về cho user.
+A SaaS platform has tenants `t_red` and `t_blue`. User `u_9` belongs to `t_red`, holds the `report_analyst` role, and wants to export report `report_A` of their own tenant. Platform policy mandates masking `national_id`, `t_red` policy mandates watermarking, and ABAC policy requires MFA within the last 10 minutes. The API is designed to generate the file before sending it to the user.
 
-Hãy phân tích:
+Analyze:
 
-1. User đã có MFA hợp lệ, PDP trả `Permit` và ba obligations; xử lý theo thứ tự nào?
-2. Handler mask thất bại, nhưng file gốc đã tạo xong; API được trả file đó không?
-3. Một request khác dùng `reportId` trỏ đến `report_B` ở `t_blue`; có thể tái dùng decision của `report_A` không?
-4. Deployment policy mới thêm `mask_fields(personal_email)` nhưng một API instance cũ không biết obligation này; phải làm gì?
-5. Hệ thống dùng cache cho decision `Permit`; request thứ hai đã cache hit thì có cần ghi audit nữa không?
+1. The user has valid MFA, and the PDP returns `Permit` with three obligations; in what order should they run?
+2. The masking handler fails, yet the raw file was already generated; may the API return that file?
+3. Another request swaps `reportId` to point to `report_B` in `t_blue`; can the decision from `report_A` be reused?
+4. A new policy deployment adds `mask_fields(personal_email)`, but an older API instance does not recognize this obligation; what must happen?
+5. The system caches the `Permit` decision; on a second request hitting the cache, must an audit still be written?
 
-**Đáp án tham khảo:** (1) Server xác thực và xác định tenant, kiểm tra grant/role/context, PDP quyết định, PEP kiểm tra handler và MFA, đọc dữ liệu đúng scope, mask, watermark, lưu audit bắt buộc rồi mới phát file; (2) **không** được trả file gốc, phải dọn bản tạm và báo lỗi; (3) **không**, resource và tenant khác nên cần xác thực/phân quyền riêng, chặn truy cập chéo tenant; (4) không bỏ qua nghĩa vụ, phải fail closed hoặc rollout PEP tương thích trước; (5) có, nếu policy yêu cầu audit cho **mỗi lần xuất**, mỗi request phải tạo bằng chứng riêng, cache chỉ được tái dùng quyết định hợp lệ.
+**Reference answers:** (1) Server authenticates and resolves tenant, checks grant/role/context, PDP decides, PEP validates handlers and MFA, reads scoped data, masks, watermarks, persists mandatory audit, and only then releases the file; (2) **no**, never return the raw file—clean up the temporary file and return an error; (3) **no**, resource and tenant differ so independent authentication/authorization is needed, blocking cross-tenant access; (4) never skip the obligation—fail closed or roll out compatible PEPs first; (5) yes, if policy mandates auditing **every export**, each request must produce separate evidence, and caches may only reuse valid decisions.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-Obligation là **phần bắt buộc của việc thực thi một quyết định phân quyền**, đặc biệt khi `Permit` đi kèm masking, watermark, MFA, phê duyệt hoặc audit. Policy language cần biểu diễn rõ loại nghĩa vụ, tham số, điều kiện áp dụng, giai đoạn và cách xử lý xung đột. PDP đưa ra quyết định; PEP tại server phải kiểm tra và thực thi đầy đủ các nghĩa vụ trước khi cho hành động hoặc dữ liệu vượt qua ranh giới bảo mật. Khi không thể thực thi nghĩa vụ bắt buộc, phải chặn thao tác theo chính sách, bảo vệ ranh giới tenant và lưu chứng cứ phù hợp. Obligation phải được xét cùng RBAC, ABAC, ACL, policy revision và kiểm thử thực tế để tránh tạo ra quyền truy cập mà chính sách chưa từng cho phép.
+Obligations are a **mandatory part of enforcing an authorization decision**, especially when `Permit` is accompanied by masking, watermarking, MFA, approval, or auditing. A policy language must explicitly represent obligation types, parameters, applicability conditions, execution stages, and conflict handling. The PDP issues the decision; the server-side PEP must validate and fully execute all obligations before allowing actions or data across the security boundary. When a mandatory obligation cannot be fulfilled, block the operation per policy, preserve tenant boundaries, and record appropriate evidence. Obligations must be evaluated alongside RBAC, ABAC, ACLs, policy revisions, and live tests to avoid granting access that policy never permitted.

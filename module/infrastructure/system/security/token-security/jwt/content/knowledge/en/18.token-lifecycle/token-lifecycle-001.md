@@ -1,148 +1,148 @@
-# Chọn thời hạn dựa trên rủi ro và yêu cầu trải nghiệm
+# Choosing Token Lifetimes Based on Risk and UX Requirements
 
-Thời hạn token quyết định một credential bị đánh cắp hoặc sử dụng sai có thể tiếp tục được chấp nhận trong bao lâu, đồng thời ảnh hưởng đến số lần người dùng phải xác thực lại, độ trễ khi làm mới token và khả năng vận hành của hệ thống. Token quá dài làm tăng cửa sổ lạm dụng; token quá ngắn có thể khiến ứng dụng liên tục refresh, gián đoạn phiên làm việc hoặc phụ thuộc quá nhiều vào dịch vụ cấp token.
+Token lifetime determines how long a stolen or misused credential can continue to be accepted, while also affecting how often users must re-authenticate, token refresh latency, and system operability. Tokens that live too long widen the window of abuse; tokens that expire too quickly can cause applications to refresh continuously, disrupt active sessions, or become overly dependent on the token-issuing service.
 
-Bài này thuộc chương **Vòng đời token** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng cho bảo mật JWT nói chung, độc lập ngôn ngữ lập trình, nền tảng và framework.
+This lesson belongs to the **Token Lifecycle** chapter of the **Security - JSON Web Token (JWT)** module. The concepts apply to JWT security in general, independent of programming language, platform, or framework.
 
-## 1. Mục tiêu và nguyên tắc ra quyết định
+## 1. Objectives and Decision Principles
 
-Sau bài học, người đọc có thể:
+After completing this lesson, the reader will be able to:
 
-1. Xác định các yếu tố bảo mật và trải nghiệm ảnh hưởng đến thời hạn token.
-2. Phân biệt thời hạn access token, refresh token, ID token và phiên đăng nhập.
-3. Thiết kế access-token lifetime, refresh-token lifetime, idle timeout và absolute session lifetime.
-4. Hiểu vai trò của `exp`, `iat`, `nbf` và clock skew trong JWT.
-5. Chọn chính sách refresh, rotation, revocation và re-authentication phù hợp.
-6. Điều chỉnh thời hạn theo loại client, mức độ nhạy cảm của tài nguyên và khả năng phát hiện sự cố.
-7. Đánh giá trade-off bằng tình huống, chỉ số và kiểm thử thay vì chọn một con số cố định cho mọi token.
+1. Identify the security and user experience factors that influence token lifetimes.
+2. Distinguish between access token, refresh token, ID token, and login session lifetimes.
+3. Design access-token lifetimes, refresh-token lifetimes, idle timeouts, and absolute session lifetimes.
+4. Understand the role of `exp`, `iat`, `nbf`, and clock skew in JWTs.
+5. Choose appropriate refresh, rotation, revocation, and re-authentication policies.
+6. Adjust lifetimes based on client type, resource sensitivity, and incident detection capabilities.
+7. Evaluate trade-offs using scenarios, metrics, and testing rather than picking a single fixed number for every token.
 
-**Nguyên tắc cốt lõi:** thời hạn nên là khoảng thời gian tối đa mà hệ thống chấp nhận rủi ro một credential có thể bị lạm dụng, trong giới hạn trải nghiệm và vận hành đã được xác định. Không có một TTL đúng cho mọi hệ thống.
+**Core principle:** a token's lifetime should be the maximum duration for which the system accepts the risk of a credential being abused, within defined user experience and operational constraints. There is no single TTL that fits every system.
 
-## 2. Thời hạn token ảnh hưởng đến điều gì?
+## 2. What Does Token Lifetime Affect?
 
-Thời hạn token tạo ra trade-off giữa bảo mật, trải nghiệm và vận hành.
+Token lifetime creates a trade-off between security, user experience, and operations.
 
-| Khi TTL dài hơn | Khi TTL ngắn hơn |
+| When TTL is longer | When TTL is shorter |
 | --- | --- |
-| Ít lần refresh hoặc xác thực lại hơn. | Cửa sổ sử dụng token bị đánh cắp ngắn hơn. |
-| Ít request đến authorization server hơn. | Thay đổi quyền hoặc chính sách có thể được phản ánh sớm hơn khi token mới được cấp. |
-| Ứng dụng có thể tiếp tục hoạt động lâu hơn khi authorization server gián đoạn. | Phụ thuộc nhiều hơn vào refresh flow và availability của authorization server. |
-| Token bị lộ có thể bị replay lâu hơn. | Tăng số lần refresh, khả năng race condition và lỗi đồng bộ client. |
-| Quyền cũ có thể tồn tại lâu sau khi user bị khóa hoặc scope bị thu hồi. | Tăng nguy cơ gián đoạn nếu refresh token hết hạn, bị thu hồi hoặc không thể làm mới. |
+| Fewer refresh operations or re-authentications. | Shorter window of abuse for a stolen token. |
+| Fewer requests to the authorization server. | Permission or policy changes can take effect sooner when new tokens are issued. |
+| Applications can continue operating longer during authorization server outages. | Greater dependency on the refresh flow and authorization server availability. |
+| A leaked token can be replayed for longer. | Increased refresh frequency, potential race conditions, and client synchronization errors. |
+| Stale permissions may persist long after a user is locked or a scope is revoked. | Higher risk of disruption if a refresh token expires, is revoked, or cannot be renewed. |
 
-TTL không phải biện pháp duy nhất để kiểm soát rủi ro. Khả năng thu hồi, sender-constraining, phát hiện hành vi bất thường, giới hạn audience/scope và yêu cầu xác thực lại cho hành động nhạy cảm đều ảnh hưởng đến quyết định.
+TTL is not the only mechanism for controlling risk. Revocation capabilities, sender-constraining, anomaly detection, audience/scope restrictions, and re-authentication requirements for sensitive actions all influence the decision.
 
-## 3. Xác định threat model trước khi chọn TTL
+## 3. Define the Threat Model Before Choosing a TTL
 
-Trước khi chọn con số, cần trả lời:
+Before selecting numbers, answer the following questions:
 
-- Token được lưu ở đâu: memory, browser storage, cookie, mobile secure storage hay workload secret store?
-- Ai có thể lấy được token nếu client, thiết bị hoặc máy chủ bị xâm nhập?
-- Token là bearer token hay được ràng buộc với client/khóa của người gửi?
-- Token có quyền truy cập tài nguyên nào và phạm vi ảnh hưởng lớn đến đâu?
-- Có thể phát hiện token bị đánh cắp hoặc sử dụng bất thường nhanh đến mức nào?
-- Có thể revoke token, session, refresh-token family hoặc key ngay lập tức không?
-- Hệ thống có hỗ trợ re-authentication hoặc step-up authentication không?
-- Người dùng cần duy trì công việc trong bao lâu và có thể chấp nhận gián đoạn nào?
-- Authorization server và dependency refresh có mức availability ra sao?
+- Where is the token stored: memory, browser storage, cookie, mobile secure storage, or a workload secret store?
+- Who could obtain the token if the client, device, or server is compromised?
+- Is the token a bearer token or bound to the sender's client/key?
+- Which resources can the token access, and how severe is the blast radius?
+- How quickly can a stolen or misused token be detected?
+- Can tokens, sessions, refresh-token families, or keys be revoked immediately?
+- Does the system support re-authentication or step-up authentication?
+- How long do users need to sustain their work, and what level of interruption is acceptable?
+- What is the availability profile of the authorization server and refresh dependencies?
 
-### 3.1. Những yếu tố làm tăng rủi ro
+### 3.1. Factors That Increase Risk
 
-- Token có scope rộng, audience lớn hoặc quyền quản trị.
-- Token được dùng từ nhiều thiết bị hoặc nhiều mạng không tin cậy.
-- Token được lưu ở môi trường có nguy cơ XSS, malware, log leakage hoặc backup không được bảo vệ.
-- Hệ thống không có revocation hoặc phát hiện bất thường.
-- Token có thể thực hiện giao dịch không thể đảo ngược.
-- Người dùng có quyền truy cập dữ liệu nhạy cảm hoặc nhiều tenant.
-- Token được chia sẻ giữa nhiều service hoặc nhiều ứng dụng.
+- The token carries broad scopes, a wide audience, or administrative privileges.
+- The token is used across multiple devices or untrusted networks.
+- The token is stored in an environment exposed to XSS, malware, log leakage, or unprotected backups.
+- The system lacks revocation or anomaly detection.
+- The token can authorize irreversible transactions.
+- The user has access to sensitive data or multiple tenants.
+- The token is shared across multiple services or applications.
 
-### 3.2. Những yếu tố ảnh hưởng đến trải nghiệm
+### 3.2. Factors That Affect User Experience
 
-- Phiên làm việc điển hình kéo dài bao lâu?
-- Ứng dụng có thao tác dài, upload, chỉnh sửa hoặc giao dịch đang chờ không?
-- Người dùng có thể xác thực lại nhanh và an toàn không?
-- Client có thể refresh trong nền khi không có tương tác không?
-- Thiết bị có thể offline hoặc mạng không ổn định trong thời gian dài không?
-- Có nhiều tab hoặc nhiều tiến trình cùng refresh một session không?
+- How long does a typical working session last?
+- Does the application perform long-running operations, uploads, edits, or pending transactions?
+- Can users re-authenticate quickly and safely?
+- Can the client refresh in the background without user interaction?
+- Can the device go offline or experience unstable connectivity for extended periods?
+- Are multiple tabs or multiple processes refreshing the same session concurrently?
 
-Không nên để yêu cầu “người dùng không bao giờ phải đăng nhập lại” tự động quyết định TTL. Hãy xác định trải nghiệm mong muốn, sau đó chọn cơ chế duy trì phiên có kiểm soát.
+Do not let the demand that "users never have to log in again" automatically dictate TTL. Define the desired experience first, then choose controlled session-maintenance mechanisms.
 
-## 4. Phân biệt các loại thời hạn
+## 4. Distinguishing Types of Lifetimes
 
-Một hệ thống có thể có nhiều mốc hết hạn độc lập:
+A system can maintain several independent expiration boundaries:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Access token lifetime** | Khoảng thời gian resource server chấp nhận access token. |
-| **Refresh token lifetime** | Khoảng thời gian client có thể dùng refresh token để xin token mới, tùy policy. |
-| **ID token lifetime** | Khoảng thời gian ID Token có giá trị trong ngữ cảnh xác thực của client. Không dùng nó thay access token. |
-| **Idle timeout** | Thời gian tối đa phiên không có hoạt động được công nhận trước khi phải xác thực lại. |
-| **Absolute session lifetime** | Tổng thời gian tối đa của phiên, kể cả khi người dùng vẫn hoạt động. |
-| **Maximum token age** | Tuổi tối đa được chấp nhận tính từ thời điểm phát hành, có thể được kiểm tra bằng `iat` và policy. |
-| **Re-authentication interval** | Khoảng thời gian tối đa trước khi yêu cầu người dùng xác thực lại hoặc step-up. |
-| **Key acceptance window** | Khoảng thời gian verifier còn tin public key cũ để xác minh token đã phát hành trước đó. |
+| **Access token lifetime** | The duration for which a resource server accepts an access token. |
+| **Refresh token lifetime** | The duration for which a client can use a refresh token to request new tokens, subject to policy. |
+| **ID token lifetime** | The duration for which an ID Token is valid within the client's authentication context. Do not use it in place of an access token. |
+| **Idle timeout** | The maximum period of recognized inactivity in a session before re-authentication is required. |
+| **Absolute session lifetime** | The maximum total duration of a session, even if the user remains active. |
+| **Maximum token age** | The maximum acceptable age since issuance, which can be checked using `iat` and policy. |
+| **Re-authentication interval** | The maximum interval before requiring the user to re-authenticate or perform step-up authentication. |
+| **Key acceptance window** | The duration for which a verifier still trusts an old public key to verify previously issued tokens. |
 
-Các mốc này không đồng nghĩa. Ví dụ, refresh token còn hạn không có nghĩa access token cũ còn hạn; session còn hoạt động cũng không có nghĩa mọi token từng cấp cho session đó đều phải được chấp nhận.
+These boundaries are not synonymous. For instance, an unexpired refresh token does not mean an old access token is still valid; an active session does not mean every token ever issued for that session must continue to be accepted.
 
-## 5. Access token: thời hạn ngắn theo phạm vi và rủi ro
+## 5. Access Token: Short Lifetime Based on Scope and Risk
 
-Access token thường được gửi đến resource server để truy cập API. Nếu là bearer token, bên nắm token có thể sử dụng nó trong phạm vi audience, scope và thời hạn mà server chấp nhận.
+Access tokens are typically sent to resource servers to access APIs. If it is a bearer token, whoever holds the token can use it within the audience, scopes, and lifetime accepted by the server.
 
-Khi chọn access-token lifetime, cân nhắc:
+When choosing an access-token lifetime, consider:
 
-- Mức độ nhạy cảm của API và dữ liệu.
-- Scope và audience có rộng hay hẹp.
-- Nơi lưu token và nguy cơ bị lấy cắp.
-- Có sender-constraining như DPoP hoặc mTLS hay không.
-- Khả năng refresh nền và availability của authorization server.
-- Mức độ nhanh cần thiết để quyền mới hoặc việc khóa tài khoản có hiệu lực.
-- Độ trễ và tải do refresh trên quy mô toàn hệ thống.
+- The sensitivity of the API and data.
+- Whether scopes and audience are broad or narrow.
+- Where the token is stored and the risk of theft.
+- Whether sender-constraining such as DPoP or mTLS is used.
+- Background refresh capability and authorization server availability.
+- How quickly new permissions or account lockouts must take effect.
+- System-wide latency and load caused by refresh traffic.
 
-Với API có quyền cao hoặc dữ liệu nhạy cảm, access token thường nên có lifetime ngắn hơn và scope hẹp hơn. Với một tác vụ ít nhạy cảm, thời gian xử lý dài hoặc môi trường kết nối không ổn định, có thể cần cân bằng khác. Quyết định phải dựa trên threat model và khả năng kiểm soát thực tế.
+For APIs with high privileges or sensitive data, access tokens should typically have shorter lifetimes and narrower scopes. For low-sensitivity tasks, long processing durations, or environments with unstable connectivity, a different balance may be needed. The decision must be grounded in the threat model and practical controls.
 
-### 5.1. TTL ngắn không tự bảo đảm an toàn
+### 5.1. Short TTL Alone Does Not Guarantee Security
 
-Token 5 phút vẫn có thể bị lạm dụng trong 5 phút nếu attacker lấy được nó ngay sau khi phát hành. Nếu hệ thống không có revocation, giới hạn quyền hoặc phát hiện replay, TTL ngắn chỉ giới hạn một phần thời gian.
+A 5-minute token can still be abused for 5 minutes if an attacker steals it immediately after issuance. If the system lacks revocation, privilege limits, or replay detection, a short TTL only bounds the time window partially.
 
-Ngược lại, TTL rất ngắn có thể tạo nhiều refresh request, khiến authorization server thành điểm phụ thuộc lớn và làm tăng rủi ro lỗi đồng thời. TTL phải đi cùng refresh strategy, retry policy và rate limiting.
+Conversely, an excessively short TTL can generate high refresh traffic, turning the authorization server into a critical bottleneck and increasing concurrency-related failure risks. TTL must be paired with a refresh strategy, retry policy, and rate limiting.
 
-### 5.2. Không kéo dài access token bằng cách sửa `exp`
+### 5.2. Do Not Extend Access Tokens by Modifying `exp`
 
-Client không được tự thay `exp`, `iat` hoặc claims trong JWT để kéo dài thời hạn. Việc sửa payload làm chữ ký không còn hợp lệ. Chỉ issuer được phép phát hành token mới sau khi xác minh refresh credential và áp dụng policy hiện hành.
+A client must not modify `exp`, `iat`, or other JWT claims to extend a token's lifetime. Altering the payload invalidates the signature. Only the issuer is allowed to issue a new token after verifying the refresh credential and applying current policy.
 
-## 6. Refresh token: thời hạn dài hơn nhưng phải kiểm soát chặt
+## 6. Refresh Token: Longer Lifetime Under Strict Control
 
-Refresh token cho phép client xin access token mới mà không yêu cầu người dùng đăng nhập lại ở mọi lần access token hết hạn. Refresh token thường có giá trị cao hơn access token vì nó có thể tạo ra nhiều access token trong tương lai.
+A refresh token allows a client to obtain a new access token without prompting the user to log in every time the access token expires. Refresh tokens are typically higher-value credentials than access tokens because they can mint many future access tokens.
 
-Refresh token không nhất thiết phải là JWT. Một chuỗi opaque ngẫu nhiên được lưu và quản lý phía authorization server thường giúp thu hồi, rotation và phát hiện reuse dễ hơn. Nếu refresh token là JWT, vẫn cần cơ chế trạng thái hoặc policy bổ sung khi muốn revoke/rotate từng token hoặc session.
+A refresh token does not have to be a JWT. An opaque random string stored and managed on the authorization server side usually makes revocation, rotation, and reuse detection easier. If a refresh token is a JWT, server-side state or additional policy is still required to revoke or rotate individual tokens or sessions.
 
-Khi chọn refresh-token lifetime, cân nhắc:
+When choosing a refresh-token lifetime, consider:
 
-- Mức độ bảo vệ nơi lưu refresh token.
-- Client có phải public client hay confidential client.
-- Thiết bị có khóa bảo mật phần cứng hoặc secure storage không.
-- Có refresh-token rotation và reuse detection không.
-- Có idle expiration và absolute expiration không.
-- Có thể revoke token family khi mất thiết bị hoặc nghi ngờ compromise không.
-- Người dùng có thể re-authenticate hoặc khôi phục tài khoản như thế nào.
+- How well the refresh token storage location is protected.
+- Whether the client is a public client or a confidential client.
+- Whether the device provides hardware-backed keys or secure storage.
+- Whether refresh-token rotation and reuse detection are enabled.
+- Whether idle expiration and absolute expiration are enforced.
+- Whether a token family can be revoked upon device loss or suspected compromise.
+- How users can re-authenticate or recover their accounts.
 
-Không nên chỉ đặt refresh token “rất dài” để đạt trải nghiệm lâu dài. Thời hạn dài cần đi kèm bảo vệ lưu trữ, rotation, giới hạn thiết bị/client và khả năng thu hồi.
+Do not simply set a "very long" refresh token lifetime to achieve persistent UX. Long lifetimes must be accompanied by storage protection, rotation, device/client binding, and revocation capabilities.
 
-## 7. Idle lifetime và absolute lifetime
+## 7. Idle Lifetime and Absolute Lifetime
 
-Hai giới hạn này giải quyết hai rủi ro khác nhau.
+These two limits address two distinct risks.
 
-### 7.1. Idle timeout
+### 7.1. Idle Timeout
 
-Idle timeout giới hạn thời gian phiên không có hoạt động được xem là hợp lệ. Khi người dùng không sử dụng ứng dụng trong khoảng thời gian quy định, refresh credential hoặc session cần hết hiệu lực.
+Idle timeout limits how long an inactive session remains valid. When the user does not use the application for the specified duration, the refresh credential or session must expire.
 
-Chỉ cập nhật idle timer dựa trên hoạt động có ý nghĩa và đã được xác thực. Không để một background polling vô hạn tự động giữ phiên sống mãi nếu đó không phải ý định policy.
+Update the idle timer only on meaningful, authenticated activity. Do not allow endless background polling to keep a session alive indefinitely unless that is explicitly intended by policy.
 
-### 7.2. Absolute lifetime
+### 7.2. Absolute Lifetime
 
-Absolute lifetime giới hạn tổng thời gian phiên từ lúc được tạo hoặc xác thực gần nhất theo policy. Hoạt động liên tục hoặc refresh access token không được tự động kéo dài giới hạn này vô hạn.
+Absolute lifetime caps the total duration of a session from creation or the last authentication event according to policy. Continuous activity or access-token refreshes must not extend this limit indefinitely.
 
-Ví dụ:
+Example:
 
 ~~~text
 session_created_at = 09:00
@@ -155,76 +155,76 @@ absolute_expiry           = 17:00
 effective_session_expiry  = min(idle_expiry, absolute_expiry)
 ~~~
 
-Các con số chỉ minh họa cách tính, không phải khuyến nghị chung. Khi phiên hết hạn theo bất kỳ giới hạn nào, client cần thực hiện lại authentication flow theo policy.
+These numbers illustrate the calculation only, not a universal recommendation. When a session expires under either limit, the client must go through the authentication flow again according to policy.
 
-### 7.3. Không để refresh biến absolute lifetime thành sliding vô hạn
+### 7.3. Do Not Let Refresh Turn Absolute Lifetime Into Infinite Sliding Expiration
 
-Nếu mỗi lần refresh đều đặt lại cả idle và absolute lifetime, một refresh token có thể duy trì quyền truy cập vô hạn khi client hoạt động định kỳ. Hãy giữ mốc absolute expiry gốc hoặc yêu cầu re-authentication sau khoảng thời gian tối đa.
+If every refresh resets both idle and absolute lifetimes, a refresh token could maintain access indefinitely as long as the client remains periodically active. Preserve the original absolute expiry or require re-authentication after a maximum duration.
 
-## 8. JWT claims liên quan đến thời hạn
+## 8. JWT Claims Related to Lifetime
 
-JWT Registered Claims cung cấp các mốc thời gian thường dùng:
+JWT Registered Claims provide commonly used timestamps:
 
-| Claim | Ý nghĩa | Cách dùng trong policy |
+| Claim | Meaning | Policy Usage |
 | --- | --- | --- |
-| `exp` | Expiration Time | Token không được chấp nhận tại hoặc sau thời điểm hết hạn. |
-| `iat` | Issued At | Thời điểm phát hành; có thể dùng để kiểm tra token age hoặc phát hiện thời gian bất thường. |
-| `nbf` | Not Before | Token không được chấp nhận trước thời điểm này. |
+| `exp` | Expiration Time | The token must not be accepted on or after its expiration time. |
+| `iat` | Issued At | Issuance timestamp; can be used to check token age or detect anomalous timestamps. |
+| `nbf` | Not Before | The token must not be accepted before this time. |
 
-Các claim thời gian trong JWT dùng NumericDate, biểu diễn số giây từ Unix epoch theo UTC, có thể có phần thập phân theo chuẩn. Không diễn giải chúng như chuỗi ngày giờ local.
+Time claims in JWT use `NumericDate`, representing the number of seconds from the Unix epoch in UTC, optionally with fractional seconds per the specification. Do not interpret them as local date-time strings.
 
-### 8.1. `exp` là giới hạn chấp nhận
+### 8.1. `exp` Is the Acceptance Boundary
 
-Theo RFC 7519, token không được chấp nhận tại hoặc sau thời điểm hết hạn. Verifier nên có policy yêu cầu `exp` đối với loại token cần thời hạn hữu hạn, dù chuẩn JWT tổng quát không bắt mọi JWT đều phải có claim này.
+Per RFC 7519, a token must not be accepted on or after its expiration time. Verifiers should enforce a policy requiring `exp` for token types that need finite lifetimes, even though the general JWT specification does not mandate `exp` on every JWT.
 
-Nếu token profile yêu cầu `exp`, thiếu claim phải bị từ chối. Không tự gán một expiration mặc định dài ở verifier khi issuer quên phát hành `exp`.
+If a token profile requires `exp`, a missing claim must be rejected. Do not assign a long default expiration at the verifier when the issuer omits `exp`.
 
-### 8.2. `iat` không thay thế `exp`
+### 8.2. `iat` Does Not Replace `exp`
 
-`iat` cho biết thời điểm phát hành, không tự tạo ra thời hạn. Một token có `iat` nhưng không có `exp` vẫn có thể không có giới hạn hết hạn nếu verifier không có policy maximum age.
+`iat` indicates when the token was issued; it does not by itself define an expiration time. A token with `iat` but no `exp` may remain valid indefinitely if the verifier does not enforce a maximum age policy.
 
-Nếu cần giới hạn tuổi tối đa:
+If a maximum age limit is needed:
 
 ~~~text
 token_age = current_time - iat
 accept only if token_age <= max_token_age
 ~~~
 
-Phải kiểm tra `iat` hợp lệ, không ở tương lai quá mức cho phép và không bị chấp nhận nếu vượt maximum age. `max_token_age` là policy riêng, không phải ý nghĩa mặc định của claim.
+Validate that `iat` is well-formed, not excessively in the future beyond allowed skew, and not accepted if it exceeds the maximum age. `max_token_age` is a separate policy, not an implicit meaning of the claim.
 
-### 8.3. `nbf` và thời gian bắt đầu hiệu lực
+### 8.3. `nbf` and Effective Start Time
 
-`nbf` có thể hữu ích khi token được phát hành trước một thời điểm bắt đầu sử dụng. Không dùng `nbf` để kéo dài token hoặc thay thế `exp`. Verifier cần từ chối token khi thời gian hiện tại còn trước `nbf`, có xét clock skew nhỏ theo policy.
+`nbf` can be useful when a token is issued ahead of its intended activation time. Do not use `nbf` to extend a token or replace `exp`. The verifier must reject the token when the current time is before `nbf`, allowing only a small policy-defined clock skew.
 
-## 9. Clock skew và đồng bộ thời gian
+## 9. Clock Skew and Time Synchronization
 
-Các hệ thống phân tán có thể lệch đồng hồ. Nếu issuer và verifier dùng thời gian khác nhau, token vừa phát hành hoặc vừa hết hạn có thể bị từ chối ngoài dự kiến.
+Distributed systems can experience clock drift. If the issuer and verifier have different system clocks, newly issued or recently expired tokens may be rejected unexpectedly.
 
-Một số verifier hỗ trợ leeway/clock skew:
+Some verifiers support leeway/clock skew:
 
-- Có thể cho phép sai lệch nhỏ khi kiểm tra `exp` và `nbf`.
-- Leeway phải được giới hạn và cấu hình thống nhất.
-- Không dùng leeway lớn để bù cho đồng hồ hệ thống sai.
-- Đồng bộ thời gian máy chủ bằng nguồn thời gian đáng tin cậy.
-- Theo dõi clock drift và cảnh báo khi vượt ngưỡng.
+- A small skew tolerance may be allowed when checking `exp` and `nbf`.
+- Leeway must be bounded and configured consistently.
+- Do not use a large leeway to compensate for misconfigured system clocks.
+- Synchronize server clocks using reliable time sources.
+- Monitor clock drift and alert when thresholds are exceeded.
 
-Leeway làm tăng thời gian token được chấp nhận. Nếu `exp` là 10:00 và verifier cho phép leeway 60 giây, token có thể được chấp nhận đến khoảng 10:01 theo cách triển khai. Vì vậy, phải tính leeway vào cửa sổ rủi ro và rotation.
+Leeway extends the window during which a token is accepted. If `exp` is 10:00 and the verifier allows a 60-second leeway, the token may be accepted until roughly 10:01 depending on implementation. Therefore, account for leeway in your risk window and rotation calculations.
 
-## 10. Cách xây dựng chính sách TTL
+## 10. How to Build a TTL Policy
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Phân loại token theo profile và audience.
-2. Xác định hậu quả khi token bị lộ hoặc replay.
-3. Đo thời gian xử lý tác vụ và phiên làm việc điển hình.
-4. Xác định mức gián đoạn chấp nhận được khi refresh service lỗi.
-5. Đặt giới hạn tối đa về access-token lifetime.
-6. Thiết kế refresh token, idle timeout, absolute lifetime và re-authentication.
-7. Tính clock skew, cache, retry và thời gian thu hồi.
-8. Kiểm thử tải, refresh concurrency và sự cố dependency.
-9. Theo dõi metrics thực tế rồi điều chỉnh theo quy trình change management.
+1. Classify tokens by profile and audience.
+2. Determine the impact if a token is leaked or replayed.
+3. Measure typical task processing durations and working session lengths.
+4. Determine the acceptable level of disruption when the refresh service fails.
+5. Set an upper bound on access-token lifetime.
+6. Design refresh tokens, idle timeouts, absolute lifetimes, and re-authentication rules.
+7. Account for clock skew, caching, retries, and revocation propagation times.
+8. Test load, refresh concurrency, and dependency failures.
+9. Monitor real-world metrics and adjust via a change-management process.
 
-Có thể biểu diễn ràng buộc ở mức khái niệm:
+Constraints can be expressed conceptually as:
 
 ~~~text
 access_token_ttl <= maximum_exposure_window
@@ -232,310 +232,310 @@ refresh_token_ttl <= approved_session_lifetime
 session_expiry = min(idle_expiry, absolute_expiry)
 ~~~
 
-`maximum_exposure_window` và `approved_session_lifetime` phải được xác định từ risk assessment. Không lấy các biểu thức này làm công thức tự động sinh ra con số nếu chưa có dữ liệu và policy.
+`maximum_exposure_window` and `approved_session_lifetime` must come from a risk assessment. Do not treat these expressions as formulas that automatically generate numbers without data and policy.
 
-### 10.1. Ma trận quyết định định tính
+### 10.1. Qualitative Decision Matrix
 
-| Rủi ro / yêu cầu | Hướng điều chỉnh |
+| Risk / Requirement | Adjustment Direction |
 | --- | --- |
-| Quyền quản trị hoặc giao dịch giá trị cao | Giảm access TTL, scope hẹp, step-up/re-auth cho hành động nhạy cảm. |
-| Dữ liệu ít nhạy cảm, tác vụ dài | Có thể cân nhắc access TTL dài hơn trong giới hạn policy và có refresh/revocation phù hợp. |
-| Thiết bị công cộng hoặc dễ bị mất | Session ngắn hơn, idle timeout nghiêm ngặt, refresh credential dễ revoke. |
-| Thiết bị cá nhân có secure storage | Có thể cải thiện trải nghiệm bằng refresh flow, nhưng vẫn cần absolute expiry và rotation. |
-| Client offline lâu | Cân nhắc khả năng re-auth, queued operation và giới hạn hành động khi offline; không mặc định tăng TTL vô hạn. |
-| Không có revocation hiệu quả | Giảm lifetime và phạm vi token; cải thiện cơ chế revoke là ưu tiên kiến trúc. |
-| Có refresh rotation và reuse detection | Có thể hỗ trợ phiên dài hơn trong policy, nhưng vẫn cần absolute expiry và bảo vệ refresh token. |
+| Administrative privileges or high-value transactions | Shorter access TTL, narrower scopes, step-up/re-auth for sensitive actions. |
+| Low-sensitivity data, long-running tasks | Longer access TTL may be considered within policy limits, paired with proper refresh/revocation. |
+| Shared or easily lost devices | Shorter sessions, strict idle timeout, easily revocable refresh credentials. |
+| Personal devices with secure storage | UX can be improved via refresh flows, while still enforcing absolute expiry and rotation. |
+| Long-offline clients | Consider re-auth capabilities, queued operations, and offline action limits; do not default to infinite TTL. |
+| No effective revocation mechanism | Reduce token lifetime and scope; improving revocation should be an architectural priority. |
+| Refresh rotation and reuse detection enabled | Longer sessions may be supported under policy, while still requiring absolute expiry and refresh token protection. |
 
-## 11. Ví dụ lựa chọn theo từng loại client
+## 11. Selection Examples by Client Type
 
-### 11.1. Trình duyệt web
+### 11.1. Web Browsers
 
-Đặc điểm:
+Characteristics:
 
-- Cookie có thể được gửi tự động.
-- XSS có thể thao túng trang và thực hiện request bằng quyền người dùng, dù cookie `HttpOnly`.
-- Browser có thể bị đóng, mở nhiều tab hoặc chạy background.
-- Cần cân nhắc CSRF nếu credential nằm trong cookie.
+- Cookies can be sent automatically by the browser.
+- XSS can manipulate the page and issue requests with the user's privileges, even if cookies are `HttpOnly`.
+- Browsers can be closed, have multiple tabs open, or run in the background.
+- CSRF defenses are required if credentials are stored in cookies.
 
-Hướng thiết kế:
+Design direction:
 
-- Access token có lifetime ngắn hoặc giữ trong server-side session tùy kiến trúc.
-- Refresh/session credential được bảo vệ bằng cookie attributes và CSRF defenses.
-- Có idle timeout và absolute session lifetime.
-- Yêu cầu re-authentication cho thay đổi mật khẩu, thay đổi yếu tố xác thực hoặc giao dịch nhạy cảm.
-- Không coi background activity vô hạn là hoạt động người dùng.
+- Keep access tokens short-lived or held in a server-side session depending on architecture.
+- Protect refresh/session credentials with appropriate cookie attributes and CSRF defenses.
+- Enforce idle timeout and absolute session lifetime.
+- Require re-authentication for password changes, authentication-factor changes, or sensitive transactions.
+- Do not treat infinite background activity as user activity.
 
-### 11.2. Ứng dụng di động
+### 11.2. Mobile Applications
 
-Đặc điểm:
+Characteristics:
 
-- Thiết bị có thể offline hoặc mất kết nối.
-- Refresh token có thể được lưu trong secure storage của hệ điều hành.
-- Thiết bị có thể bị mất, root/jailbreak hoặc backup không an toàn.
+- Devices can go offline or lose connectivity.
+- Refresh tokens can be stored in OS-provided secure storage.
+- Devices can be lost, rooted/jailbroken, or backed up insecurely.
 
-Hướng thiết kế:
+Design direction:
 
-- Access token ngắn để giảm cửa sổ replay.
-- Refresh token có rotation, reuse detection và ràng buộc client khi phù hợp.
-- Lưu refresh token trong vùng lưu trữ bảo mật được hệ điều hành cung cấp.
-- Có khả năng revoke theo thiết bị/session khi mất máy.
-- Có absolute lifetime và yêu cầu đăng nhập lại sau thời gian tối đa.
+- Use short access tokens to reduce the replay window.
+- Apply rotation, reuse detection, and client binding to refresh tokens where appropriate.
+- Store refresh tokens in OS-provided secure storage.
+- Support per-device/per-session revocation if a device is lost.
+- Enforce an absolute lifetime and require re-login after a maximum duration.
 
-Secure storage làm giảm rủi ro nhưng không biến thiết bị thành môi trường tuyệt đối tin cậy.
+Secure storage lowers risk but does not turn the device into a fully trusted environment.
 
-### 11.3. Service-to-service
+### 11.3. Service-to-Service
 
-Đặc điểm:
+Characteristics:
 
-- Không có người dùng tương tác thường xuyên.
-- Workload có thể xin token mới tự động.
-- Token thường đại diện cho service identity và scope hẹp.
+- Typically no interactive user is present.
+- Workloads can acquire new tokens automatically.
+- Tokens usually represent a service identity with narrow scopes.
 
-Hướng thiết kế:
+Design direction:
 
-- Access token ngắn, audience giới hạn cho service đích.
-- Workload dùng client authentication mạnh hoặc workload identity.
-- Thường xin token mới bằng client credentials hoặc cơ chế workload federation thay vì giữ refresh token dài hạn nếu không cần.
-- Có cache token trong thời gian hợp lý để tránh mỗi request đều xin token mới.
-- Có retry jitter và single-flight refresh để tránh thundering herd.
+- Use short-lived access tokens with audiences restricted to target services.
+- Workloads use strong client authentication or workload identity.
+- Acquire new tokens via client credentials or workload federation rather than holding long-lived refresh tokens when unnecessary.
+- Cache tokens for a reasonable duration to avoid requesting a new token on every request.
+- Implement retry jitter and single-flight refresh to prevent thundering herds.
 
-### 11.4. Batch job và tác vụ chạy dài
+### 11.4. Batch Jobs and Long-Running Tasks
 
-Không nên phát hành token có thời hạn nhiều giờ chỉ vì batch job chạy lâu. Có thể:
+Do not issue multi-hour tokens solely because a batch job runs for hours. Instead:
 
-- Chia tác vụ thành các bước có thể tiếp tục an toàn.
-- Làm mới access token khi cần bằng workload identity.
-- Giới hạn audience/scope cho từng bước.
-- Dùng idempotency key và checkpoint để xử lý retry.
-- Dừng tác vụ nếu credential bị thu hồi hoặc policy thay đổi.
+- Split the job into safely resumable steps.
+- Renew access tokens as needed using workload identity.
+- Restrict audience/scope for each step.
+- Use idempotency keys and checkpoints to handle retries.
+- Abort the job if credentials are revoked or policy changes.
 
-## 12. Refresh strategy và trải nghiệm người dùng
+## 12. Refresh Strategy and User Experience
 
-Refresh token giúp access token ngắn mà không bắt người dùng đăng nhập lại liên tục. Nhưng refresh phải được thiết kế để không gây vòng lặp, race condition hoặc gia hạn phiên ngoài ý muốn.
+Refresh tokens enable short-lived access tokens without forcing users to log in repeatedly. However, refreshing must be designed to avoid loops, race conditions, or unintended session extensions.
 
-### 12.1. Refresh trước khi access token hết hạn
+### 12.1. Proactive Refresh Before Access Token Expiration
 
-Client có thể bắt đầu refresh trước `exp` một khoảng đệm để tránh request đang chạy bị token hết hạn giữa chừng. Khoảng đệm cần tính đến:
+A client can begin refreshing ahead of `exp` by a buffer margin to prevent in-flight requests from failing mid-operation due to expiration. The buffer should account for:
 
-- Clock skew giữa client và issuer.
-- Độ trễ mạng.
-- Thời gian xử lý refresh.
-- Request đang chạy hoặc hàng đợi request.
-- Khả năng server chấp nhận token theo leeway.
+- Clock skew between client and issuer.
+- Network latency.
+- Refresh processing time.
+- In-flight or queued requests.
+- Server leeway acceptance behavior.
 
-Không refresh quá sớm một cách liên tục. Client nên dùng một timer dựa trên thời điểm hết hạn đã xác minh hoặc metadata tin cậy và có backoff khi lỗi.
+Do not refresh too early in a tight loop. The client should schedule refreshes using a timer derived from a verified expiration timestamp or trusted metadata, with backoff on errors.
 
-### 12.2. Single-flight refresh
+### 12.2. Single-Flight Refresh
 
-Nếu nhiều request cùng phát hiện access token sắp hết hạn, client có thể gửi nhiều refresh request đồng thời. Với refresh-token rotation, chỉ một request có thể dùng refresh token cũ thành công; các request còn lại có thể bị coi là reuse.
+If multiple concurrent requests detect that the access token is about to expire, the client may fire multiple simultaneous refresh requests. With refresh-token rotation, only one request can successfully consume the old refresh token; the remaining requests may be treated as reuse.
 
-Giải pháp:
+Solution:
 
-- Dùng một refresh operation dùng chung cho các request đang chờ.
-- Các request khác chờ kết quả refresh đó.
-- Cập nhật access và refresh token như một cặp nhất quán.
-- Không để response đến trễ ghi đè token mới bằng token cũ.
-- Có xử lý khi refresh thất bại hoặc session đã bị revoke.
+- Share a single in-flight refresh operation across waiting requests.
+- Have other requests await the result of that refresh operation.
+- Update the access and refresh tokens together as a consistent pair.
+- Prevent delayed responses from overwriting a newer token with an older one.
+- Handle refresh failures or revoked sessions cleanly.
 
-### 12.3. Không tạo vòng lặp refresh vô hạn
+### 12.3. Avoid Infinite Refresh Loops
 
-Nếu refresh token hết hạn, bị revoke hoặc không hợp lệ, client phải kết thúc phiên và yêu cầu đăng nhập lại theo policy. Không tự lặp refresh request vô hạn hoặc tiếp tục gửi access token cũ.
+If the refresh token is expired, revoked, or invalid, the client must terminate the session and prompt for re-login per policy. Do not retry refresh requests indefinitely or continue sending an expired access token.
 
-## 13. Refresh-token rotation và reuse detection
+## 13. Refresh-Token Rotation and Reuse Detection
 
-Refresh-token rotation phát hành refresh token mới mỗi lần refresh thành công và vô hiệu hóa token cũ. Nếu token cũ được dùng lại, hệ thống có thể phát hiện khả năng refresh token đã bị sao chép.
+Refresh-token rotation issues a new refresh token on every successful refresh and invalidates the old one. If the old token is presented again, the system can detect that the refresh token may have been copied.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     C->>AS: Refresh token R1
-    AS->>AS: Kiểm tra R1 và session/token family
+    AS->>AS: Validate R1 and session/token family
     AS-->>C: Access token A2 + refresh token R2
-    Note over AS: R1 được đánh dấu đã sử dụng
+    Note over AS: R1 is marked as used
     C->>AS: Refresh token R2
     AS-->>C: Access token A3 + refresh token R3
-    C->>AS: R1 được dùng lại
-    AS->>AS: Phát hiện reuse theo token family
-    AS->>AS: Thu hồi family hoặc áp dụng incident policy
+    C->>AS: R1 is reused
+    AS->>AS: Detect reuse via token family
+    AS->>AS: Revoke family or apply incident policy
 ~~~
 
-### 13.1. Lưu trạng thái token family
+### 13.1. Persisting Token Family State
 
-Authorization server cần theo dõi quan hệ giữa các refresh token đã rotate trong cùng một grant/session. Khi token cũ được dùng lại, server có thể xác định token family liên quan và thu hồi các token còn hiệu lực trong family đó.
+The authorization server must track the lineage of rotated refresh tokens belonging to the same grant/session. When an older token is reused, the server can identify the associated token family and revoke active tokens in that family.
 
-### 13.2. Xử lý reuse và request đồng thời
+### 13.2. Handling Reuse vs. Concurrent Requests
 
-Reuse detection cần phân biệt tấn công với lỗi client do race condition, retry hoặc response bị mất. Thiết kế client single-flight là rất quan trọng. Server có thể dùng grace policy rất hẹp nếu cần cho retry an toàn, nhưng không được tạo cửa sổ cho phép replay kéo dài.
+Reuse detection needs to distinguish attacks from client errors caused by race conditions, retries, or lost responses. Single-flight client design is critical. The server may apply a very narrow grace policy if needed for safe retries, but must never open a window for extended replay.
 
-Khi phát hiện reuse đáng tin cậy:
+When credible reuse is detected:
 
-- Thu hồi refresh token family theo policy.
-- Có thể thu hồi session/grant liên quan.
-- Yêu cầu người dùng xác thực lại.
-- Ghi security event và cảnh báo.
-- Không log raw refresh token.
+- Revoke the refresh token family per policy.
+- Optionally revoke the associated session/grant.
+- Require the user to re-authenticate.
+- Log a security event and trigger alerts.
+- Never log raw refresh tokens.
 
-## 14. Revocation và giới hạn của JWT stateless
+## 14. Revocation and Limitations of Stateless JWTs
 
-JWT access token có thể được xác minh cục bộ bằng chữ ký và claims. Vì vậy, sau khi phát hành, verifier có thể tiếp tục chấp nhận token cho đến `exp` nếu không có cơ chế kiểm tra trạng thái bổ sung.
+JWT access tokens can be verified locally via signatures and claims. Consequently, once issued, a verifier may continue accepting a token until `exp` unless an additional state check exists.
 
-Các lựa chọn:
+Options:
 
-| Cơ chế | Cách hoạt động | Trade-off |
+| Mechanism | How It Works | Trade-off |
 | --- | --- | --- |
-| Short-lived access token | Đợi token tự hết hạn | Đơn giản, nhưng không revoke tức thời. |
-| Denylist theo `jti` | Verifier kiểm tra token ID bị thu hồi | Có trạng thái, cần storage và đồng bộ. |
-| Session/version check | So claim version với trạng thái hiện tại | Có thể revoke theo user/session, nhưng cần lookup. |
-| OAuth token introspection | Resource server hỏi authorization server về trạng thái token | Tăng dependency và latency; có thể cache theo policy. |
-| Key revocation/denylist | Ngừng tin một `kid` hoặc key | Ảnh hưởng mọi token ký bằng key đó. |
-| Sender-constrained token | Gắn token với khóa của client | Giảm replay bởi bên chỉ lấy được token, nhưng không thay thế revoke. |
+| Short-lived access token | Wait for the token to expire naturally | Simple, but does not provide immediate revocation. |
+| `jti`-based denylist | Verifier checks revoked token IDs | Stateful; requires storage and synchronization. |
+| Session/version check | Compare version claim against current state | Enables per-user/per-session revocation, but requires lookup. |
+| OAuth token introspection | Resource server queries authorization server for token status | Adds dependency and latency; cacheable per policy. |
+| Key revocation/denylist | Stop trusting a `kid` or key | Impacts all tokens signed by that key. |
+| Sender-constrained token | Bind token to client's key | Reduces replay by parties holding only the token, but does not replace revocation. |
 
-Short TTL giảm khoảng thời gian phải chờ khi không có revocation. Nếu cần logout hoặc khóa tài khoản có hiệu lực gần như tức thời, phải có cơ chế trạng thái/revocation phù hợp; chỉ rút ngắn `exp` có thể chưa đủ.
+A short TTL reduces the waiting window when revocation is absent. If logout or account lockout must take effect near-instantly, an appropriate state/revocation mechanism is required; shortening `exp` alone may not suffice.
 
-## 15. Re-authentication và step-up authentication
+## 15. Re-Authentication and Step-Up Authentication
 
-Một phiên còn hiệu lực không có nghĩa mọi hành động đều nên được thực hiện mà không xác thực lại.
+An active session does not mean every action should be permitted without re-authentication.
 
-Yêu cầu re-authentication hoặc step-up khi:
+Require re-authentication or step-up authentication when:
 
-- Đổi mật khẩu hoặc yếu tố xác thực.
-- Thêm/xóa phương thức MFA.
-- Thay đổi email/điện thoại khôi phục.
-- Tạo hoặc export API credential.
-- Thực hiện giao dịch giá trị cao.
-- Truy cập dữ liệu nhạy cảm đặc biệt.
-- Có tín hiệu rủi ro như thiết bị mới, vị trí bất thường hoặc hành vi đáng ngờ.
+- Changing passwords or authentication factors.
+- Adding or removing MFA methods.
+- Changing recovery email or phone number.
+- Creating or exporting API credentials.
+- Executing high-value transactions.
+- Accessing highly sensitive data.
+- Risk signals appear, such as a new device, unusual location, or suspicious behavior.
 
-Có thể dùng `auth_time`, `acr` hoặc `amr` trong profile hỗ trợ OIDC để đánh giá lần xác thực gần nhất và mức độ xác thực. Verifier phải kiểm tra claims theo profile; không tự suy ra MFA chỉ từ sự tồn tại của JWT.
+In OIDC-capable profiles, `auth_time`, `acr`, or `amr` can be used to evaluate the time of last authentication and authentication assurance level. Verifiers must validate claims according to the profile; do not infer MFA solely from the presence of a JWT.
 
-Re-authentication interval là policy riêng. Không nhất thiết phải kết thúc toàn bộ session khi cần step-up; có thể yêu cầu một lần xác thực bổ sung cho hành động nhạy cảm.
+The re-authentication interval is a separate policy. Step-up does not necessarily require terminating the entire session; an additional authentication prompt can be required for the sensitive action.
 
-## 16. Token lifetime và sender-constraining
+## 16. Token Lifetime and Sender-Constraining
 
-Bearer token có thể bị replay bởi bất kỳ bên nào lấy được token. Sender-constraining làm token chỉ sử dụng được khi client chứng minh đang sở hữu khóa hoặc credential gắn với token.
+A bearer token can be replayed by anyone who obtains it. Sender-constraining ensures a token can only be used when the client proves possession of the bound key or credential.
 
-Ví dụ:
+Examples:
 
-- **DPoP:** token được ràng buộc với public key của client; request kèm proof được ký bằng private key tương ứng.
-- **mTLS-bound access token:** token gắn với certificate của client, resource server kiểm tra certificate khi nhận request.
+- **DPoP:** the token is bound to the client's public key; requests carry a proof signed with the corresponding private key.
+- **mTLS-bound access token:** the token is bound to the client certificate, which the resource server verifies on incoming requests.
 
-Sender-constraining có thể giảm rủi ro token bị lấy cắp rồi dùng từ thiết bị khác. Tuy nhiên:
+Sender-constraining reduces the risk of stolen tokens being used from a different device. However:
 
-- Không bảo vệ hoàn toàn khi attacker kiểm soát chính client và có thể gọi thao tác ký proof.
-- Không thay thế expiration, audience, scope, revocation hoặc re-authentication.
-- Tăng độ phức tạp quản lý khóa client và certificate.
-- Cần kiểm tra khả năng hỗ trợ end-to-end ở client, proxy, gateway và resource server.
+- It does not fully protect if the attacker controls the client itself and can invoke proof signing.
+- It does not replace expiration, audience, scope, revocation, or re-authentication.
+- It adds complexity for client key and certificate management.
+- End-to-end support must be verified across clients, proxies, gateways, and resource servers.
 
-Khi có sender-constraining tốt, risk assessment có thể cho phép một lifetime khác so với bearer token thuần, nhưng không tự động kéo dài vô hạn.
+When strong sender-constraining is in place, a risk assessment may justify a different lifetime than for pure bearer tokens, though never an unlimited one.
 
-## 17. Những lỗi thiết kế thời hạn thường gặp
+## 17. Common Lifetime Design Mistakes
 
-| Anti-pattern | Hậu quả | Hướng xử lý |
+| Anti-pattern | Consequence | Remediation |
 | --- | --- | --- |
-| Một TTL cho mọi loại token | Access, ID và refresh token có mục đích/rủi ro khác nhau. | Định nghĩa policy riêng theo token profile. |
-| Access token sống rất lâu để tránh refresh | Token bị lộ có cửa sổ replay dài; quyền cũ tồn tại lâu. | Access token ngắn hơn và refresh flow có kiểm soát. |
-| Refresh token không hết hạn | Credential có thể duy trì quyền truy cập vô thời hạn. | Idle timeout, absolute lifetime, rotation và revoke. |
-| Mỗi lần refresh reset absolute expiry | Phiên có thể kéo dài vô hạn. | Giữ absolute expiry gốc hoặc yêu cầu re-auth. |
-| Chỉ có `iat`, không có `exp` hoặc maximum age | Token có thể không có giới hạn tuổi hiệu lực. | Bắt buộc `exp` theo profile và kiểm tra maximum age nếu cần. |
-| Clock skew quá lớn | Token hết hạn vẫn được chấp nhận lâu hơn dự kiến. | Đồng bộ thời gian và đặt leeway nhỏ. |
-| Refresh đồng thời từ nhiều tab | Token rotation bị race, request hợp lệ bị coi là reuse. | Single-flight refresh và cập nhật token nguyên tử. |
-| Không có revoke nhưng yêu cầu logout tức thời | JWT cũ vẫn được verifier chấp nhận đến `exp`. | Denylist, session check, introspection hoặc TTL phù hợp. |
-| Tăng TTL để che lỗi authorization server | Giảm dependency tạm thời nhưng mở rộng cửa sổ rủi ro. | Cải thiện availability, cache và refresh retry. |
-| Gia hạn token dựa trên hoạt động nền vô hạn | Session không bao giờ kết thúc dù người dùng không hiện diện. | Meaningful activity, idle timeout và absolute lifetime. |
+| One TTL for all token types | Access, ID, and refresh tokens have different purposes and risks. | Define separate policies per token profile. |
+| Very long-lived access tokens to avoid refreshing | Stolen tokens have a long replay window; stale privileges persist. | Shorter access tokens with controlled refresh flows. |
+| Non-expiring refresh tokens | Credentials can maintain access indefinitely. | Enforce idle timeout, absolute lifetime, rotation, and revocation. |
+| Resetting absolute expiry on every refresh | Sessions can be extended forever. | Preserve original absolute expiry or enforce re-auth. |
+| `iat` only, without `exp` or maximum age | Tokens may have no effective age limit. | Require `exp` per profile and enforce maximum age if needed. |
+| Excessive clock skew | Expired tokens remain accepted longer than intended. | Synchronize clocks and configure a small leeway. |
+| Concurrent refreshes across multiple tabs | Token rotation races; legitimate requests flagged as reuse. | Single-flight refresh and atomic token updates. |
+| No revocation despite immediate logout requirement | Old JWTs continue to be accepted until `exp`. | Use denylist, session checks, introspection, or appropriate TTLs. |
+| Increasing TTL to mask authorization server outages | Temporarily reduces dependency but widens the risk window. | Improve availability, caching, and refresh retries. |
+| Extending tokens based on endless background activity | Sessions never expire even when the user is absent. | Require meaningful activity, idle timeout, and absolute lifetime. |
 
-## 18. Ví dụ lựa chọn policy cho ba tình huống
+## 18. Policy Selection Examples for Three Scenarios
 
-### 18.1. Ứng dụng đọc dữ liệu thông thường
+### 18.1. Standard Data-Reading Application
 
-Một ứng dụng nội bộ cho phép người dùng xem dữ liệu không quá nhạy cảm. Có thể chọn access token ngắn vừa phải, refresh nền để tránh đăng nhập liên tục, idle timeout theo thời gian không hoạt động và absolute lifetime theo ca làm việc. Cần revoke session khi tài khoản bị khóa hoặc thiết bị bị mất.
+An internal application where users view moderately low-sensitivity data. A moderately short access token can be chosen, with background refresh to avoid frequent logins, an idle timeout based on inactivity, and an absolute lifetime aligned with a work shift. Session revocation is required when an account is locked or a device is lost.
 
-### 18.2. Cổng quản trị hệ thống
+### 18.2. System Administration Portal
 
-Token có thể truy cập cấu hình và quyền quản trị. Nên giảm access-token lifetime, giới hạn audience/scope, đặt idle timeout ngắn hơn, absolute lifetime rõ ràng và yêu cầu step-up cho thay đổi nhạy cảm. Việc đổi quyền hoặc thu hồi tài khoản cần được phản ánh qua revocation/session check hoặc cơ chế tương đương.
+Tokens can access configuration and administrative privileges. Use a shorter access-token lifetime, tightly scoped audience/scopes, a shorter idle timeout, a clear absolute lifetime, and step-up authentication for sensitive changes. Privilege changes or account revocation must take effect via revocation/session checks or equivalent mechanisms.
 
-### 18.3. Service xử lý batch
+### 18.3. Batch Processing Service
 
-Một batch job chạy nhiều giờ không nhất thiết cần một access token nhiều giờ. Workload có thể lấy token mới khi cần bằng workload identity, với audience và scope giới hạn. Client cần cache token, refresh trước khi hết hạn và có retry/backoff; nếu workload bị thu hồi, job phải dừng hoặc xử lý theo checkpoint an toàn.
+A batch job running for several hours does not necessarily need a multi-hour access token. The workload can obtain fresh tokens as needed via workload identity, with restricted audience and scopes. The client should cache tokens, refresh proactively before expiry, and implement retry/backoff; if the workload is revoked, the job must stop or handle safe checkpointing.
 
-Các tình huống trên minh họa cách ra quyết định. Giá trị TTL thực tế phải dựa trên phân tích rủi ro, yêu cầu pháp lý, khả năng vận hành và dữ liệu đo lường của tổ chức.
+These scenarios illustrate decision-making criteria. Actual TTL values must be derived from organizational risk analysis, compliance requirements, operational capacity, and telemetry data.
 
-## 19. Theo dõi và điều chỉnh lifetime sau triển khai
+## 19. Post-Deployment Monitoring and Tuning
 
-Không nên coi TTL là quyết định một lần. Theo dõi:
+Do not treat TTL as a one-time decision. Monitor:
 
-- Tỷ lệ refresh thành công/thất bại.
-- Số lần người dùng phải đăng nhập lại ngoài dự kiến.
-- Số request thất bại do token hết hạn giữa tác vụ.
-- Refresh-token reuse và revoke events.
-- Số token bị từ chối do `exp`, `nbf`, `iat` hoặc maximum age.
-- Độ trễ và availability của authorization server.
-- Số request refresh đồng thời, retry storm và quota.
-- Thời gian từ khi khóa tài khoản/revoke đến khi mọi resource server ngừng chấp nhận token.
+- Refresh success and failure rates.
+- Frequency of unexpected user re-logins.
+- Requests failing due to mid-operation token expiration.
+- Refresh-token reuse and revocation events.
+- Tokens rejected due to `exp`, `nbf`, `iat`, or maximum age.
+- Authorization server latency and availability.
+- Concurrent refresh requests, retry storms, and quota consumption.
+- Time elapsed from account lockout/revocation until all resource servers stop accepting the token.
 
-Khi điều chỉnh:
+When tuning:
 
-1. Thay đổi theo từng client/profile hoặc nhóm người dùng.
-2. Thử nghiệm trong staging với cùng clock, cache và network behavior gần production.
-3. Đánh giá ảnh hưởng đến session, refresh rotation và mobile/offline clients.
-4. Triển khai có giám sát và khả năng rollback.
-5. Ghi nhận policy version để điều tra token được phát hành theo quy tắc nào.
+1. Roll out changes per client/profile or user cohort.
+2. Test in staging with clock, cache, and network behavior closely matching production.
+3. Assess impact on sessions, refresh rotation, and mobile/offline clients.
+4. Deploy with active monitoring and rollback capability.
+5. Record the policy version to trace which rules governed a given token's issuance.
 
-Không dùng raw JWT, `sub` hoặc `jti` làm metric label. Dùng profile ID, outcome và nhóm reason có cardinality giới hạn.
+Never use raw JWTs, `sub`, or `jti` as metric labels. Use bounded-cardinality profile IDs, outcomes, and reason categories.
 
-## 20. Checklist chọn thời hạn
+## 20. Lifetime Selection Checklist
 
 **Risk assessment**
 
-- [ ] Xác định token là bearer hay sender-constrained.
-- [ ] Xác định audience, scope, độ nhạy dữ liệu và hậu quả khi replay.
-- [ ] Đánh giá nơi lưu token, nguy cơ XSS/malware và khả năng compromise thiết bị.
-- [ ] Xác định khả năng revoke và thời gian phát hiện sự cố.
+- [ ] Determine whether the token is bearer or sender-constrained.
+- [ ] Identify audience, scope, data sensitivity, and replay impact.
+- [ ] Evaluate token storage, XSS/malware exposure, and device compromise risk.
+- [ ] Determine revocation capabilities and incident detection latency.
 
 **Lifetime policy**
 
-- [ ] Có policy riêng cho access, refresh, ID và token profile đặc biệt.
-- [ ] Access-token TTL phản ánh phạm vi quyền và cửa sổ rủi ro chấp nhận được.
-- [ ] Refresh token có idle và absolute lifetime.
-- [ ] Session có idle timeout và absolute lifetime phù hợp.
-- [ ] Có re-authentication/step-up cho hành động nhạy cảm.
-- [ ] Không để refresh kéo dài absolute lifetime vô hạn.
+- [ ] Separate policies exist for access, refresh, ID, and specialized token profiles.
+- [ ] Access-token TTL reflects privilege scope and acceptable risk window.
+- [ ] Refresh tokens enforce idle and absolute lifetimes.
+- [ ] Sessions enforce appropriate idle timeouts and absolute lifetimes.
+- [ ] Re-authentication/step-up is required for sensitive actions.
+- [ ] Refreshing cannot extend absolute lifetime indefinitely.
 
 **JWT time claims**
 
-- [ ] Token profile yêu cầu `exp` khi cần token có thời hạn hữu hạn.
-- [ ] `iat` được kiểm tra nếu dùng maximum token age.
-- [ ] `nbf` được kiểm tra đúng khi profile sử dụng.
-- [ ] NumericDate được xử lý theo UTC/Unix time.
-- [ ] Clock skew nhỏ, có giới hạn và đồng hồ được đồng bộ.
+- [ ] Token profiles require `exp` when finite token lifetimes are needed.
+- [ ] `iat` is validated if maximum token age is enforced.
+- [ ] `nbf` is validated properly when used by the profile.
+- [ ] `NumericDate` is handled in UTC/Unix time.
+- [ ] Clock skew is small and bounded, and clocks are synchronized.
 
-**Refresh và revocation**
+**Refresh and revocation**
 
-- [ ] Refresh có single-flight hoặc cơ chế tránh concurrent refresh race.
-- [ ] Refresh-token rotation và reuse detection được thiết kế nếu phù hợp.
-- [ ] Có revoke theo token/session/family hoặc cơ chế thay thế.
-- [ ] Client dừng refresh khi credential bị revoke hoặc hết absolute lifetime.
-- [ ] Có retry/backoff để tránh refresh storm.
+- [ ] Refresh implements single-flight or equivalent concurrency-race prevention.
+- [ ] Refresh-token rotation and reuse detection are implemented where appropriate.
+- [ ] Revocation by token/session/family or an equivalent mechanism is available.
+- [ ] Clients stop refreshing when credentials are revoked or absolute lifetime expires.
+- [ ] Retry/backoff is implemented to prevent refresh storms.
 
-**Vận hành**
+**Operations**
 
-- [ ] Có metrics về expiry, refresh, revoke, latency và availability.
-- [ ] Đã kiểm thử browser, mobile, M2M và batch theo profile thực tế.
-- [ ] Có quy trình thay đổi TTL và rollback.
-- [ ] Có runbook xử lý refresh-token reuse và token compromise.
+- [ ] Metrics cover expiration, refresh, revocation, latency, and availability.
+- [ ] Browser, mobile, M2M, and batch clients are tested under realistic profiles.
+- [ ] A TTL change and rollback procedure is in place.
+- [ ] Runbooks exist for refresh-token reuse and token compromise.
 
-## 21. Tài liệu chuẩn tham khảo
+## 21. Standard References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `exp`, `iat`, `nbf` và NumericDate.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token và refresh token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, replay detection và bảo vệ authorization flow.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained token bằng proof-of-possession.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): ràng buộc access token với certificate.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token, `auth_time`, `acr` và `amr`.
-- [NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): quản lý phiên xác thực, reauthentication và authenticator lifecycle.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `exp`, `iat`, `nbf`, and `NumericDate`.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens and refresh tokens.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): inspecting token status.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, replay detection, and authorization flow protection.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens using proof-of-possession.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): binding access tokens to certificates.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token, `auth_time`, `acr`, and `amr`.
+- [NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication session management, reauthentication, and authenticator lifecycle.
 
-**Ghi nhớ:** access token thường cần ngắn theo phạm vi quyền và khả năng bị replay; refresh token có thể sống lâu hơn nhưng phải có bảo vệ lưu trữ, rotation, reuse detection, idle timeout, absolute lifetime và revocation. `exp` giới hạn thời điểm chấp nhận token; `iat` và `nbf` bổ sung quy tắc tuổi và thời điểm hiệu lực. Chọn TTL từ rủi ro, trải nghiệm và khả năng vận hành, sau đó đo lường và điều chỉnh.
+**Key takeaway:** Access tokens should generally be short-lived according to their privilege scope and replay exposure; refresh tokens may live longer but require storage protection, rotation, reuse detection, idle timeouts, absolute lifetimes, and revocation. `exp` bounds token acceptance; `iat` and `nbf` add age and validity-start rules. Choose TTLs based on risk, user experience, and operability, then measure and tune continuously.

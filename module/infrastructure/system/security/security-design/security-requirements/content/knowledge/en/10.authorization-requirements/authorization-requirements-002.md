@@ -1,150 +1,150 @@
-# Authentication khác authorization
+# Authentication vs. authorization
 
-## 1. Hai câu hỏi khác nhau trong kiểm soát truy cập
+## 1. Two different questions in access control
 
-**Authentication** là xác thực: hệ thống kiểm tra bằng chứng để xác lập chủ thể đang gửi yêu cầu. Chủ thể có thể là người dùng, ứng dụng hoặc dịch vụ. **Authorization** là phân quyền: hệ thống quyết định chủ thể đó có được thực hiện một hành động cụ thể trên một tài nguyên cụ thể trong bối cảnh hiện tại hay không.
+**Authentication** is verifying identity: the system checks evidence to establish which subject is sending the request. The subject can be a user, application, or service. **Authorization** is access control: the system decides whether that subject is permitted to perform a specific action on a specific resource in the current context.
 
-Một người đăng nhập thành công có thể vẫn bị từ chối đọc hóa đơn của người khác. Một dịch vụ có chứng thư hợp lệ có thể vẫn không được gọi API quản trị. Ngược lại, một trang được công khai có thể cho phép người chưa đăng nhập đọc nội dung theo chính sách dành cho khách.
+Someone who logs in successfully may still be denied permission to read someone else's invoice. A service with a valid certificate may still not be permitted to call an administrative API. Conversely, a public page may allow an unauthenticated user to read content under a guest policy.
 
-Sự khác biệt cốt lõi nằm ở **đối tượng của quyết định**:
+The core difference lies in the **object of the decision**:
 
-- Xác thực đánh giá bằng chứng về danh tính hoặc quyền kiểm soát một phương thức đã đăng ký.
-- Phân quyền đánh giá quyền thực hiện một hành động đối với tài nguyên và ngữ cảnh cụ thể.
+- Authentication evaluates evidence of identity or control over a registered method.
+- Authorization evaluates permission to perform an action on a specific resource and context.
 
-Trong thiết kế yêu cầu bảo mật, không thể thay hai câu hỏi này bằng câu “chỉ người đã đăng nhập mới được sử dụng”. Yêu cầu cần nêu rõ ai được nhận diện bằng bằng chứng nào, rồi ai được làm gì, với dữ liệu nào và trong điều kiện nào. Đây là bước chuyển từ mục tiêu bảo vệ sang hành vi có thể triển khai, đo và kiểm chứng.
+In security requirements design, these two questions cannot be replaced by “only logged-in users may use the system.” Requirements must specify who is identified by what evidence, and then who may do what, with which data, and under what conditions. This is the step from protection goals to implementable, measurable, and verifiable behavior.
 
-### 1.1. Một ví dụ ngắn
+### 1.1. A short example
 
-Lan và Minh đều là khách hàng của một cổng hóa đơn. Lan hoàn tất đăng nhập bằng mật khẩu và MFA, tức xác thực đa yếu tố. Hệ thống cấp cho Lan một phiên hợp lệ.
+Lan and Minh are both customers of an invoice portal. Lan completes login with a password and MFA (multi-factor authentication). The system issues Lan a valid session.
 
-Lan gửi yêu cầu:
+Lan sends a request:
 
 ```http
 GET /api/invoices/inv-204
-Cookie: session=<ma-phien-minh-hoa>
+Cookie: session=<sample-session-token>
 ```
 
-Phiên cho biết chủ thể là Lan. Tuy nhiên, hóa đơn `inv-204` thuộc Minh. Nếu hệ thống trả hóa đơn chỉ vì phiên hợp lệ, hệ thống đã làm đúng một phần xác thực nhưng thiếu kiểm tra phân quyền đối với tài nguyên.
+The session identifies the subject as Lan. However, invoice `inv-204` belongs to Minh. If the system returns the invoice merely because the session is valid, it has performed part of authentication properly while missing resource authorization.
 
-Yêu cầu đúng phải gồm hai điều kiện riêng:
+A proper requirement must include two distinct conditions:
 
-1. Bằng chứng của yêu cầu được kiểm tra và gắn với tài khoản Lan.
-2. Lan có quyền `invoice.read` đối với chính hóa đơn `inv-204` theo chính sách đang áp dụng.
+1. The request's evidence is verified and bound to Lan's account.
+2. Lan holds `invoice.read` permission for the specific invoice `inv-204` under the applicable policy.
 
-Không có điều kiện thứ hai, đổi một mã hóa đơn trong URL có thể trở thành cách đọc dữ liệu của người khác. Mã tài nguyên khó đoán chỉ làm việc tìm mục tiêu khó hơn; nó không thay thế kiểm tra quyền.
+Without the second condition, changing an invoice ID in the URL becomes a way to read someone else's data. Unpredictable resource IDs only make finding targets harder; they do not replace permission checks.
 
-## 2. Bảng phân biệt để viết đúng yêu cầu
+## 2. Comparison table for writing accurate requirements
 
-| Khía cạnh | Authentication — xác thực | Authorization — phân quyền |
+| Aspect | Authentication | Authorization |
 | --- | --- | --- |
-| Câu hỏi | Chủ thể có bằng chứng hợp lệ cho danh tính được khai báo không? | Chủ thể có được làm hành động này với tài nguyên này không? |
-| Đầu vào chính | Credential, thử thách, kết quả từ nhà cung cấp danh tính, trạng thái phiên. | Chủ thể, hành động, tài nguyên, chính sách và bối cảnh đáng tin. |
-| Kết quả | Ngữ cảnh danh tính và thuộc tính xác thực, hoặc từ chối xác thực. | Cho phép, từ chối, hoặc yêu cầu điều kiện bổ sung theo thiết kế. |
-| Ví dụ cơ chế | Mật khẩu, WebAuthn, MFA, kiểm tra phiên, xác thực dịch vụ bằng chứng thư. | Kiểm tra quyền, vai trò, quan hệ sở hữu, tenant, thuộc tính và trạng thái nghiệp vụ. |
-| Thời điểm | Khi đăng nhập, khi kiểm tra bằng chứng trong yêu cầu, khi xác thực lại. | Tại các hành động được bảo vệ, kể cả sau khi người dùng đã đăng nhập. |
-| Thay đổi làm mất hiệu lực | Credential bị thu hồi, phiên hết hạn, bằng chứng không hợp lệ. | Vai trò bị gỡ, tài nguyên đổi chủ, thành viên rời nhóm, chính sách thay đổi. |
-| Lỗi thường gặp | Chấp nhận token sai bên phát hành, phiên giả hoặc bằng chứng bị phát lại. | Chỉ kiểm tra đăng nhập, bỏ kiểm tra quyền trên đối tượng hoặc tin vai trò từ client. |
-| Bằng chứng kiểm thử | Bằng chứng sai, hết hạn hoặc không đúng mục đích bị từ chối. | Chủ thể hợp lệ nhưng không có quyền vẫn bị từ chối, không lộ dữ liệu hay tạo tác động. |
+| Question | Does the subject have valid evidence for the claimed identity? | Is the subject permitted to perform this action on this resource? |
+| Primary inputs | Credentials, challenges, identity provider results, session state. | Subject, action, resource, policy, and trusted context. |
+| Outcome | Identity context and authentication attributes, or authentication rejection. | Permit, deny, or require additional conditions per design. |
+| Example mechanisms | Passwords, WebAuthn, MFA, session checks, service authentication via certificates. | Permission checks, roles, ownership relationships, tenant, attributes, and business state. |
+| Timing | At login, when checking request evidence, when re-authenticating. | At protected actions, even after the user has logged in. |
+| Invalidating changes | Revoked credential, expired session, invalid evidence. | Removed role, resource owner changed, member left group, policy changed. |
+| Common flaws | Accepting tokens from wrong issuer, forged sessions, or replayed evidence. | Checking only login, skipping object-level checks, or trusting client-supplied roles. |
+| Test evidence | Wrong, expired, or wrong-purpose evidence is rejected. | Valid but unauthorized subject is still rejected without leaking data or causing side effects. |
 
-Credential là thông tin hoặc phương thức dùng để chứng minh quyền xác thực, chẳng hạn mật khẩu, khóa hoặc mã phiên. Ngữ cảnh danh tính sau xác thực thường được gọi là **principal**; nó biểu diễn chủ thể mà các thành phần tiếp theo sử dụng để quyết định truy cập.
+A credential is information or a method used to prove authentication rights, such as a password, key, or session token. The post-authentication identity context is commonly called a **principal**; it represents the subject used by subsequent components to make access decisions.
 
-Xác thực tài khoản không mặc nhiên xác minh danh tính pháp lý ngoài đời. Chứng minh đang kiểm soát một hộp thư cũng không tự chứng minh có quyền xem mọi dữ liệu liên quan đến địa chỉ đó. Mỗi kết luận phải giới hạn trong bằng chứng và chính sách của hệ thống.
+Account authentication does not automatically verify real-world legal identity. Proving control over a mailbox also does not prove permission to view all data associated with that address. Every conclusion must be bounded within the system's evidence and policy.
 
-## 3. Mô hình một yêu cầu truy cập
+## 3. Modeling an access request
 
-Một quyết định phân quyền có thể được mô tả bằng:
+An authorization decision can be described by:
 
 ```text
 Decision = Policy(Subject, Action, Resource, Context)
 ```
 
-Trong đó:
+Where:
 
-- **Subject:** chủ thể, lấy từ ngữ cảnh đã được thiết lập theo chính sách; có thể là tài khoản, workload hoặc khách chưa đăng nhập.
-- **Action:** hành động nghiệp vụ, như `invoice.read`, `invoice.approve` hoặc `member.remove`.
-- **Resource:** tài nguyên và các thuộc tính liên quan, như chủ sở hữu, tenant và trạng thái hóa đơn.
-- **Context:** điều kiện hiện tại, như phiên, mức xác thực, thời gian hoặc việc thao tác diễn ra trong quy trình được phê duyệt.
+- **Subject:** taken from the context established per policy; may be an account, workload, or unauthenticated guest.
+- **Action:** business operation, such as `invoice.read`, `invoice.approve`, or `member.remove`.
+- **Resource:** the resource and relevant attributes, such as owner, tenant, and invoice state.
+- **Context:** current conditions, such as session, authentication strength, time, or whether the operation occurs within an approved workflow.
 
-Workload là một đơn vị phần mềm đang thực thi, chẳng hạn dịch vụ hoặc tác vụ nền. Tenant là phạm vi khách hàng hoặc tổ chức được tách biệt trong một hệ thống dùng chung.
+A workload is an executing software unit, such as a service or background task. A tenant is an isolated customer or organizational scope within a shared system.
 
-### 3.1. Nguồn dữ liệu phải đáng tin
+### 3.1. Data sources must be trustworthy
 
-Client có thể yêu cầu thao tác trên hóa đơn nào, nhưng không được tự quyết định hóa đơn đó thuộc ai. Client có thể chọn tenant muốn làm việc, nhưng lựa chọn đó chưa chứng minh tư cách thành viên. Client gửi `role=admin` cũng không biến principal thành quản trị viên.
+The client may request which invoice to operate on, but must not decide who owns that invoice. The client may choose which tenant to work in, but that choice does not prove membership. A client sending `role=admin` also does not turn the principal into an administrator.
 
-| Thông tin | Cách sử dụng an toàn trong quyết định |
+| Information | Safe usage in decisions |
 | --- | --- |
-| Danh tính tài khoản | Lấy từ phiên hoặc token đã được kiểm tra theo giao thức và chính sách. |
-| Vai trò, quyền | Lấy từ nguồn được phê duyệt, có quy tắc về độ mới và thu hồi. |
-| Chủ sở hữu tài nguyên | Đọc từ trạng thái có thẩm quyền của hệ thống, không tin trường do client tự khai báo. |
-| Tenant được yêu cầu | Xác minh quyền tham gia và phạm vi thao tác; không chỉ sao chép header. |
-| Mức và thời điểm xác thực | Lấy từ bằng chứng đã được xác minh, không nhận cờ tự khai báo từ giao diện. |
-| Trạng thái nghiệp vụ | Kiểm tra tại thời điểm phù hợp với giao dịch để tránh dùng trạng thái đã lỗi thời. |
+| Account identity | Derived from a session or token verified per protocol and policy. |
+| Roles, permissions | Retrieved from an approved source with freshness and revocation rules. |
+| Resource owner | Read from the system's authoritative state; do not trust client-declared fields. |
+| Requested tenant | Verify membership and operation scope; do not simply copy headers. |
+| Authentication level and time | Obtained from verified evidence; do not accept self-declared UI flags. |
+| Business state | Checked at a time appropriate to the transaction to avoid stale state. |
 
-Một chữ ký hợp lệ có thể chứng minh dữ liệu đến từ bên ký được tin cậy, nhưng vẫn cần xác định bên đó có thẩm quyền cung cấp thuộc tính cho quyết định này hay không. Chấp nhận mọi trường trong một token mà không xét mục đích, phạm vi và độ mới là một bước suy diễn nguy hiểm.
+A valid signature may prove data came from a trusted signer, but it is still necessary to verify whether that party has authority to supply attributes for this decision. Accepting every field in a token without checking purpose, scope, and freshness is a dangerous leap of inference.
 
-### 3.2. Xác thực được tái sử dụng nhưng phân quyền vẫn theo hành động
+### 3.2. Authentication is reused, but authorization remains per action
 
-Không cần yêu cầu người dùng nhập lại mật khẩu ở mọi API. Hệ thống có thể kiểm tra phiên hoặc token để tái sử dụng ngữ cảnh xác thực còn hợp lệ. Tuy nhiên, mỗi hành động được bảo vệ phải đi qua kiểm tra quyền tương ứng; không suy ra quyền từ việc “đã kiểm tra ở màn hình trước”.
+Users do not need to re-enter passwords on every API call. The system can verify a session or token to reuse a still-valid authentication context. However, every protected action must go through its corresponding permission check; never infer permission from “already checked on the previous screen.”
 
-Với nội dung công khai, chính sách có thể cho phép chủ thể khách thực hiện `article.read`. Đó vẫn là một quyết định truy cập có chủ đích. Quy tắc mặc định từ chối cần đi cùng các quyền công khai được khai báo rõ, không biến thành giả định rằng mọi chức năng đều bắt buộc đăng nhập.
+For public content, policy may allow a guest subject to perform `article.read`. That is still an intentional access decision. Deny-by-default rules must coexist with explicitly declared public permissions rather than becoming an assumption that every feature requires login.
 
-## 4. Nhầm lẫn hai quyết định dẫn đến những rủi ro nào?
+## 4. What risks result from confusing the two decisions?
 
-### 4.1. Truy cập ngang: đúng tài khoản, sai tài nguyên
+### 4.1. Horizontal access: right account, wrong resource
 
-Lan đăng nhập hợp lệ rồi thay `invoiceId` để đọc hóa đơn của Minh. Kiểm tra phiên không phát hiện được vấn đề vì phiên thật sự thuộc Lan. Điều thiếu là kiểm tra quyền trên đúng đối tượng mà yêu cầu đang nhắm tới.
+Lan logs in validly and changes `invoiceId` to read Minh's invoice. Session verification catches no problem because the session truly belongs to Lan. What is missing is a permission check on the exact target object.
 
-Yêu cầu nên viết:
+The requirement should state:
 
-> API đọc hóa đơn chỉ được trả dữ liệu khi principal có quyền đọc hóa đơn đó trong tenant đã được xác minh. Kiểm tra phải dùng thuộc tính sở hữu và phạm vi quyền từ nguồn có thẩm quyền. Việc thay mã hóa đơn không được làm vượt phạm vi truy cập.
+> The invoice read API may return data only when the principal has permission to read that invoice within the verified tenant. Checks must use ownership attributes and permission scopes from authoritative sources. Changing the invoice ID must not bypass access scope.
 
-### 4.2. Truy cập dọc: đúng người dùng, sai chức năng
+### 4.2. Vertical access: right user, wrong function
 
-Một nhân viên gửi trực tiếp yêu cầu tới API quản lý quyền, dù giao diện của họ không có nút quản trị. Nếu backend chỉ kiểm tra “đã đăng nhập”, việc ẩn nút không bảo vệ được chức năng.
+An employee sends a request directly to a permission management API even though their UI has no admin button. If the backend only checks “is logged in,” hiding the button fails to protect the function.
 
-Yêu cầu cần chỉ rõ quyền nghiệp vụ cho từng hành động đặc quyền. Việc API nằm dưới đường dẫn `/admin` hoặc nằm trong ứng dụng dành cho quản trị viên không tự tạo ra kiểm soát phân quyền.
+Requirements must specify the business permission for each privileged action. Having an API live under `/admin` or inside an admin app does not by itself enforce authorization.
 
-### 4.3. Vượt ranh giới tenant
+### 4.3. Crossing tenant boundaries
 
-Một người có quyền quản lý hóa đơn tại tổ chức A không đương nhiên có cùng quyền tại tổ chức B. Nếu vai trò không có phạm vi, hoặc backend tin `X-Tenant-Id` do client gửi, tài khoản hợp lệ có thể truy cập chéo tổ chức.
+Someone with invoice management permissions in organization A does not automatically have the same permissions in organization B. If roles lack scope, or the backend trusts a client-supplied `X-Tenant-Id`, a valid account can access across organizations.
 
-Cần mô hình hóa quyền theo tenant và kiểm tra cả danh tính thành viên lẫn tài nguyên. “Quản trị viên” phải có định nghĩa phạm vi; quản trị một tenant và vận hành toàn nền tảng là hai loại quyền khác nhau.
+Permissions must be modeled by tenant and checked against both membership identity and the resource. “Administrator” must have a defined scope; administering one tenant and operating the entire platform are two different permissions.
 
-### 4.4. Sửa thuộc tính nhạy cảm ngoài quyền
+### 4.4. Modifying sensitive attributes outside permission
 
-Người dùng được sửa hồ sơ không có nghĩa được sửa `role`, `tenantId`, trạng thái xác minh hoặc chủ sở hữu. Nếu backend đưa toàn bộ JSON vào đối tượng dữ liệu, một API sửa thông tin thông thường có thể trở thành đường nâng quyền.
+Being allowed to edit a profile does not mean being allowed to edit `role`, `tenantId`, verification status, or owner. If the backend binds the entire JSON body onto a data object, an ordinary profile-update API can become a privilege-escalation path.
 
-Yêu cầu phân quyền cần bao gồm mức thuộc tính và hành động. Với các trường được máy chủ quản lý, quy định rõ trường bị cấm gửi, bị từ chối hay được bỏ qua có kiểm soát; không để hành vi phụ thuộc vào cách ánh xạ đối tượng tình cờ của framework.
+Authorization requirements must cover attribute and action levels. For server-managed fields, specify explicitly whether sending them is forbidden, rejected, or controlled-ignored; do not let behavior depend on accidental framework object mapping.
 
-### 4.5. Dịch vụ có danh tính hợp lệ nhưng thực hiện thay sai người
+### 4.5. Service with valid identity acting on behalf of the wrong user
 
-Một dịch vụ xuất báo cáo có quyền đọc nhiều dữ liệu để làm việc. Người dùng gửi yêu cầu xuất báo cáo không tự được hưởng toàn bộ quyền kỹ thuật của dịch vụ đó.
+A report-export service has permission to read broad data to do its job. A user submitting a report export request does not inherit all technical permissions of that service.
 
-Cần phân biệt danh tính dịch vụ đang gọi và người dùng mà thao tác đại diện. Trong luồng ủy nhiệm của ví dụ này, chỉ cho phép khi cả dịch vụ được phép thực hiện loại tác vụ và người dùng có quyền đối với dữ liệu được xuất. Quyền thực thi phải bị giới hạn theo chính sách ủy nhiệm, không chỉ theo tài khoản dịch vụ mạnh nhất trên đường đi.
+Distinguish the calling service identity from the user on whose behalf the operation runs. In this example's delegation flow, allow only when both the service is permitted to perform the task type and the user has permission on the exported data. Effective execution permissions must be constrained by delegation policy, not merely by the strongest service account on the path.
 
-Nếu tác vụ là công việc hệ thống độc lập với người dùng, phải có yêu cầu riêng về phạm vi và mục đích. Không tự gắn một principal giả để né việc quyết định mô hình quyền.
+If a task is a system job independent of users, there must be a separate requirement for its scope and purpose. Do not invent a fake principal to avoid deciding the permission model.
 
-## 5. Phân bổ kiểm soát trong kiến trúc
+## 5. Distributing controls across the architecture
 
-### 5.1. Luồng xử lý cho một API được bảo vệ
+### 5.1. Processing flow for a protected API
 
 ```text
-Nhận yêu cầu
-    -> Kiểm tra bằng chứng xác thực
-    -> Thiết lập principal và ngữ cảnh đáng tin
-    -> Xác định hành động, tenant và tài nguyên
-    -> Đánh giá chính sách phân quyền
-    -> Thực hiện trong phạm vi được cho phép
-    -> Trả dữ liệu được phép và ghi sự kiện phù hợp
+Receive request
+    -> Verify authentication evidence
+    -> Establish principal and trusted context
+    -> Determine action, tenant, and resource
+    -> Evaluate authorization policy
+    -> Execute within permitted scope
+    -> Return permitted data and record appropriate events
 ```
 
-Luồng này mô tả API cần đăng nhập. API công khai có thể thiết lập chủ thể khách theo chính sách thay vì bắt có credential. Một số kiểm tra an toàn hoặc giới hạn tải có thể diễn ra sớm hơn; điều bắt buộc là không đọc ra dữ liệu cho client hoặc tạo tác động được bảo vệ trước khi kiểm tra quyền cần thiết đã đạt.
+This flow describes an API requiring login. Public APIs may establish a guest subject per policy rather than requiring credentials. Certain safety checks or rate limits may run earlier; what is mandatory is not returning data to the client or creating protected side effects before required permission checks pass.
 
-Gateway có thể kiểm tra token và quyền gọi nhóm API. Backend hiểu tài nguyên và nghiệp vụ thường vẫn phải kiểm tra quyền trên đối tượng, tenant và trạng thái. Nếu một kênh nội bộ, job hoặc API khác đi vòng gateway, yêu cầu bảo vệ tài nguyên vẫn phải được thực hiện ở điểm có trách nhiệm.
+A gateway can validate tokens and permissions to call an API group. A resource- and business-aware backend typically still must check object, tenant, and state permissions. If an internal channel, job, or another API bypasses the gateway, resource protection requirements must still hold at the responsible point.
 
-### 5.2. Ví dụ mã giả
+### 5.2. Pseudocode example
 
-Đoạn dưới đây minh họa trách nhiệm, không phụ thuộc vào framework hoặc thư viện cụ thể:
+The snippet below illustrates responsibilities without depending on a specific framework or library:
 
 ```text
 principal = authentication.requireValidPrincipal(request.credentials)
@@ -175,209 +175,209 @@ if decision is not PERMIT:
 return invoiceView.allowedFields(principal, invoice)
 ```
 
-Tư cách thành viên không thay thế quyền đọc hóa đơn. Tên hàm `requireActiveMembership` chỉ thể hiện một điều kiện đầu vào. Quyết định `invoice.read` vẫn cần chính sách phù hợp, chẳng hạn cho chủ sở hữu hoặc nhân viên có quyền đọc trong phạm vi được cấp.
+Membership does not replace invoice read permission. The name `requireActiveMembership` only represents an input condition. The `invoice.read` decision still requires an appropriate policy, such as for the owner or an employee holding read permission within granted scope.
 
-Tương tự, việc truy vấn theo tenant giúp giới hạn phạm vi nhưng không tự giải quyết quyền trên từng đối tượng bên trong tenant. Lớp trả dữ liệu cũng cần bảo đảm không đưa thêm các trường mà principal không được xem.
+Similarly, querying by tenant helps bound scope but does not by itself resolve per-object permissions inside the tenant. The response layer must also ensure it does not include fields the principal is not permitted to see.
 
-### 5.3. Các mô hình quyền hỗ trợ quyết định
+### 5.3. Permission models supporting decisions
 
-| Cách mô hình hóa | Vai trò trong authorization | Điểm cần đặc tả |
+| Modeling approach | Role in authorization | Points to specify |
 | --- | --- | --- |
-| RBAC — quyền theo vai trò | Gắn tập quyền với vai trò rồi gán vai trò cho chủ thể. | Phạm vi vai trò, quyền thành phần và ai được cấp/gỡ vai trò. |
-| ABAC — quyền theo thuộc tính | Đánh giá thuộc tính chủ thể, tài nguyên và bối cảnh. | Nguồn thuộc tính, độ mới và cách xử lý thiếu hoặc mâu thuẫn. |
-| Quyền theo quan hệ | Dùng quan hệ như thành viên dự án, chủ sở hữu hoặc người được chia sẻ. | Quan hệ nào được phép tạo, kế thừa ra sao và khi nào bị thu hồi. |
+| RBAC — Role-Based | Ties permission sets to roles, then assigns roles to subjects. | Role scope, constituent permissions, and who can grant/remove roles. |
+| ABAC — Attribute-Based | Evaluates subject, resource, and context attributes. | Attribute sources, freshness, and handling missing or conflicting values. |
+| Relationship-Based | Uses relationships like project member, owner, or shared recipient. | Which relationships may be created, how inheritance works, and when they are revoked. |
 
-Các mô hình có thể phối hợp. Với hóa đơn, nhân viên có vai trò kế toán, thuộc đúng tenant và chỉ được sửa khi hóa đơn còn ở trạng thái nháp. Đây vẫn là một quyết định phân quyền; cách mô hình hóa không làm thay đổi sự khác biệt với xác thực.
+Models can be combined. With invoices, an employee has the accountant role, belongs to the right tenant, and may edit only while the invoice is in draft state. This remains an authorization decision; the modeling style does not change the distinction from authentication.
 
-## 6. Token, OAuth và MFA không tự cấp quyền nghiệp vụ
+## 6. Tokens, OAuth, and MFA do not automatically grant business permissions
 
-### 6.1. Token hợp lệ còn thiếu điều gì?
+### 6.1. What a valid token still lacks
 
-Một token có chữ ký hợp lệ chưa đủ để được ứng dụng chấp nhận. Bên nhận còn phải kiểm tra bên phát hành, bên nhận dự kiến, thời hạn, loại sử dụng và các ràng buộc của giao thức. Sau khi chấp nhận ngữ cảnh danh tính, hệ thống vẫn cần quyết định quyền đối với thao tác đang được yêu cầu.
+A validly signed token is not enough for an application to accept it. The recipient must also verify issuer, intended audience, expiration, usage type, and protocol constraints. After accepting the identity context, the system still must decide permissions for the requested operation.
 
-JWT là một định dạng token có thể mang các thuộc tính, không phải một mô hình phân quyền. Một trường `role` trong JWT cần được hiểu theo nguồn phát, phạm vi, thời điểm cấp và chính sách thu hồi. Nếu tài khoản bị gỡ quyền sau khi token được cấp, quyết định chỉ dựa vào token cũ có thể tiếp tục cho phép trong khoảng thời gian không còn phù hợp.
+JWT is a token format that can carry attributes, not an authorization model. A `role` field in a JWT must be interpreted by issuer, scope, issuance time, and revocation policy. If an account has permissions removed after token issuance, decisions based solely on the old token may continue allowing access during an inappropriate window.
 
-Yêu cầu cần chốt độ trễ chấp nhận được của thay đổi quyền. Ví dụ giả định: việc gỡ quyền phê duyệt có hiệu lực tại mọi API phê duyệt trong tối đa 30 giây sau khi thay đổi được xác nhận. Kiến trúc có thể dùng tra cứu trạng thái, phiên bản quyền hoặc cơ chế lưu đệm với giới hạn phù hợp; chỉ ghi “JWT hết hạn sau một giờ” không đáp ứng lời hứa 30 giây.
+Requirements must lock down acceptable latency for permission changes. Hypothetical example: removing approval permission takes effect across all approval APIs within at most 30 seconds after the change is confirmed. The architecture can use status lookup, permission versioning, or caching with suitable bounds; merely stating “JWT expires after one hour” does not meet a 30-second promise.
 
-### 6.2. OAuth và đăng nhập liên kết
+### 6.2. OAuth and federated login
 
-OAuth là khuôn khổ ủy quyền truy cập; OpenID Connect bổ sung lớp danh tính phục vụ các luồng đăng nhập phù hợp. Không nên dùng câu “có OAuth nên đã đăng nhập và có đủ quyền” để bỏ qua hai quyết định.
+OAuth is an access delegation framework; OpenID Connect adds an identity layer for appropriate login flows. One should not use “we have OAuth so the user is logged in and has full permissions” to skip both decisions.
 
-Access token và scope có thể giới hạn quyền mà client được cấp để gọi API. Tuy nhiên, scope như `invoice.read` không mặc nhiên cho phép đọc mọi hóa đơn. API vẫn phải thực thi giới hạn người dùng, tenant, tài nguyên và các điều kiện mà chính sách yêu cầu. Nếu hệ thống chọn mô hình cấp quyền toàn bộ cho một phạm vi tài nguyên, đó phải là quyết định được đặc tả rõ, không phải suy đoán từ tên scope.
+Access tokens and scopes can limit the permissions a client was granted to call APIs. However, a scope like `invoice.read` does not by default permit reading all invoices. The API must still enforce user, tenant, resource limits, and policy-required conditions. If a system chooses to grant access to an entire resource scope, that must be an explicitly specified decision, not guessed from the scope name.
 
-ID token phục vụ thông tin về lần xác thực cho client theo OIDC; không mặc định dùng nó thay access token cho mọi API. Dùng đúng loại token là điều kiện về giao thức, còn quyền nghiệp vụ vẫn cần kiểm tra tại bên tài nguyên.
+ID tokens provide information about an authentication event to the client under OIDC; do not by default use them instead of access tokens for all APIs. Using the right token type is a protocol requirement, while business permissions still require verification at the resource side.
 
-### 6.3. MFA và xác thực lại chỉ đáp ứng một điều kiện
+### 6.3. MFA and re-authentication satisfy only one condition
 
-Một hành động nhạy cảm có thể yêu cầu xác thực mới hoặc phương thức mạnh hơn. Ví dụ, quản trị viên cần bằng chứng MFA mới không quá năm phút trước khi đổi chính sách quyền.
+A sensitive action may require fresh authentication or a stronger method. For example, an admin needs fresh MFA evidence no older than five minutes before changing permission policies.
 
-Khi đó phải có đồng thời:
+In that case, both must hold simultaneously:
 
-1. Principal có quyền đổi chính sách trong phạm vi liên quan.
-2. Phiên đáp ứng điều kiện về phương thức và độ mới của xác thực.
+1. The principal has permission to change policies in the relevant scope.
+2. The session satisfies authentication method and freshness conditions.
 
-Người không có quyền quản trị dù hoàn thành MFA vẫn phải bị từ chối. Ngược lại, người có quyền nhưng bằng chứng xác thực quá cũ có thể được yêu cầu xác thực bổ sung, sau đó hệ thống phải kiểm tra lại quyền tại thời điểm thực hiện. Một bước MFA thành công không được biến thành quyền quản trị dùng chung cho các thao tác khác.
+A user lacking admin permission must still be rejected even after completing MFA. Conversely, someone with permission whose authentication evidence is too old can be prompted for step-up authentication, after which the system must re-verify permission at execution time. A successful MFA step must not turn into a blanket admin permission for other operations.
 
-## 7. Từ mục tiêu bảo vệ đến ma trận quyền và đặc tả API
+## 7. From protection goals to permission matrices and API specifications
 
-### 7.1. Tình huống hóa đơn nhiều tenant
+### 7.1. Multi-tenant invoice scenario
 
-Giả sử cổng hóa đơn có ba nhóm chủ thể: khách hàng, nhân viên kế toán và người quản trị quyền trong từng tenant. Các quyền dưới đây là chính sách minh họa của sản phẩm này, không phải quy tắc chung cho mọi hệ thống hóa đơn.
+Suppose an invoice portal has three subject groups: customers, accounting staff, and tenant permission administrators. The permissions below are an illustrative policy for this product, not a universal rule for every invoicing system.
 
-| Chủ thể | Đọc hóa đơn | Sửa hóa đơn | Phê duyệt hóa đơn | Cấp quyền người dùng |
+| Subject | Read invoice | Edit invoice | Approve invoice | Grant user permissions |
 | --- | --- | --- | --- | --- |
-| Khách chưa đăng nhập | Không. | Không. | Không. | Không. |
-| Khách hàng | Hóa đơn của mình trong tenant hợp lệ. | Không. | Không. | Không. |
-| Nhân viên có `invoice.read` | Hóa đơn trong tenant và phạm vi công việc được cấp. | Chỉ khi có thêm `invoice.edit`, hóa đơn nháp và thuộc phạm vi. | Không nếu thiếu `invoice.approve`. | Không. |
-| Nhân viên có `invoice.approve` | Theo quyền đọc riêng được cấp. | Theo quyền sửa riêng được cấp. | Hóa đơn thuộc phạm vi và thỏa điều kiện nghiệp vụ; không tự phê duyệt hóa đơn mình tạo. | Không. |
-| Quản trị quyền của tenant | Theo quyền dữ liệu được cấp riêng. | Theo quyền dữ liệu được cấp riêng. | Theo quyền nghiệp vụ được cấp riêng. | Chỉ trong tenant và tập quyền được phép cấp. |
+| Unauthenticated guest | No. | No. | No. | No. |
+| Customer | Own invoices in valid tenant. | No. | No. | No. |
+| Employee with `invoice.read` | Invoices in tenant and granted work scope. | Only with `invoice.edit`, draft invoice, and within scope. | No if lacking `invoice.approve`. | No. |
+| Employee with `invoice.approve` | Per separate granted read permission. | Per separate granted edit permission. | In-scope invoices meeting business conditions; cannot self-approve own created invoice. | No. |
+| Tenant permission admin | Per separate granted data permission. | Per separate granted data permission. | Per separate granted business permission. | Only within tenant and permitted grantable set. |
 
-Ma trận tách quyền quản trị tài khoản khỏi quyền đọc dữ liệu nghiệp vụ. Một sản phẩm có thể chọn chính sách khác, nhưng phải ghi rõ thay vì để vai trò `admin` mặc nhiên vượt mọi ranh giới.
+The matrix separates account administration from business data reading. A product may choose a different policy, but must state it explicitly rather than letting an `admin` role cross all boundaries by default.
 
-Các điều kiện như “không tự phê duyệt” thuộc kiểm soát nghiệp vụ và phân quyền, không được giải quyết bằng cách yêu cầu người tạo nhập lại mật khẩu. Người đó vẫn là cùng một principal sau xác thực lại.
+Conditions like “no self-approval” belong to business and authorization controls, and are not solved by asking the creator to re-enter their password. They remain the same principal after re-authentication.
 
-### 7.2. Ví dụ đặc tả cho API phê duyệt
+### 7.2. Specification example for an approval API
 
-**Mã yêu cầu:** AZ-APPROVE-01.
+**Requirement ID:** AZ-APPROVE-01.
 
-**Mục tiêu:** ngăn người dùng hợp lệ phê duyệt hóa đơn ngoài phạm vi hoặc tự phê duyệt hóa đơn mình tạo.
+**Goal:** prevent valid users from approving out-of-scope invoices or self-approving invoices they created.
 
-**Phạm vi:** mọi đường có khả năng chuyển hóa đơn từ chờ duyệt sang đã duyệt, gồm API trực tiếp, thao tác hàng loạt và tác vụ xử lý thay mặt người dùng.
+**Scope:** every path capable of transitioning an invoice from pending approval to approved, including direct APIs, bulk operations, and tasks acting on behalf of users.
 
-**Điều kiện xác thực:** yêu cầu phải có principal hợp lệ theo chính sách phiên; bằng chứng sai, hết hạn hoặc không dành cho API này không được tạo principal được chấp nhận.
+**Authentication condition:** the request must have a valid principal per session policy; wrong, expired, or wrong-audience evidence must not yield an accepted principal.
 
-**Điều kiện phân quyền:**
+**Authorization conditions:**
 
-1. Principal đang là thành viên hoạt động của tenant chứa hóa đơn.
-2. Principal có quyền `invoice.approve` trong phạm vi bao gồm hóa đơn đó.
-3. Principal không phải người tạo hóa đơn, theo quy tắc tách trách nhiệm của tình huống này.
-4. Hóa đơn đang ở trạng thái chờ duyệt và phiên bản dữ liệu phù hợp với giao dịch được thực hiện.
-5. Nếu thao tác yêu cầu xác thực mới, bằng chứng phải đáp ứng đúng phương thức và thời hạn theo chính sách; điều này không thay thế bốn điều kiện trên.
+1. Principal is an active member of the tenant containing the invoice.
+2. Principal has `invoice.approve` permission within a scope covering that invoice.
+3. Principal is not the creator of the invoice, per the separation-of-duties rule for this scenario.
+4. Invoice is in pending-approval status and the data version matches the transaction being executed.
+5. If the operation requires fresh authentication, evidence must match the policy's method and time window; this does not replace the four conditions above.
 
-**Hành vi từ chối:** nếu bất kỳ điều kiện bắt buộc nào không đạt hoặc không thể xác minh bằng nguồn tin cậy còn hiệu lực, hệ thống không được chuyển trạng thái, gửi lệnh thanh toán hay phát sự kiện “đã phê duyệt”. Phản hồi cho client tuân thủ chính sách tiết lộ tài nguyên, không trả kèm dữ liệu hóa đơn ngoài quyền.
+**Denial behavior:** if any mandatory condition fails or cannot be verified from a valid trusted source, the system must not change state, send a payment command, or emit an “approved” event. The client response follows the resource disclosure policy and includes no unauthorized invoice data.
 
-**Tính nhất quán:** kiểm tra trạng thái, người tạo và phạm vi áp dụng phải gắn với phiên bản dữ liệu thực sự được phê duyệt. Nếu hóa đơn thay đổi trong lúc xử lý, thao tác phải kiểm tra lại hoặc thất bại theo quy tắc đồng thời đã xác định. Có thể dùng giao dịch, kiểm tra phiên bản hoặc cập nhật có điều kiện; một kiểm tra tách rời từ trước không tự bảo đảm trạng thái vẫn đúng lúc ghi.
+**Consistency:** state, creator, and applicable scope checks must bind to the actual data version being approved. If the invoice changes during processing, the operation must re-check or fail per defined concurrency rules. Transactions, version checks, or conditional updates can be used; an earlier decoupled check does not guarantee state remains valid at write time.
 
-**Thu hồi quyền:** trong ví dụ này, quyền `invoice.approve` bị gỡ phải ngừng được chấp nhận tại mọi điểm thực thi trong tối đa 30 giây từ khi thay đổi quyền được xác nhận. Mỗi yêu cầu mới hoặc lần thực thi job sau hạn đó phải dùng trạng thái đáp ứng giới hạn. Một quyền đã kiểm tra khi đưa job vào hàng đợi không đủ để job dùng mãi về sau.
+**Permission revocation:** in this example, a removed `invoice.approve` permission must cease to be accepted at all enforcement points within at most 30 seconds of confirming the permission change. Any new request or job execution past that deadline must use state meeting the limit. A permission checked when enqueuing a job is not sufficient for the job to use indefinitely afterward.
 
-Giới hạn 30 giây là cửa sổ thu hồi được chấp nhận trong giả định thiết kế, không có nghĩa thu hồi tức thời. Nếu rủi ro yêu cầu chặn ngay hoặc bao phủ cả thao tác đang chạy, phải đặc tả cơ chế và thời điểm hiệu lực mạnh hơn, đồng thời kiểm chứng khả năng thực hiện.
+The 30-second limit is an acceptable revocation window under the design assumption, not instantaneous revocation. If risk demands immediate blocking or covering in-flight operations, specify a stronger mechanism and effective timing, and verify feasibility.
 
-**Bằng chứng:** kiểm thử API, kiểm thử thay đổi quyền và dữ liệu đồng thời, đối chiếu trạng thái hóa đơn, sự kiện nghiệp vụ và các tác động bên ngoài. Không chỉ kiểm tra mã phản hồi.
+**Evidence:** API tests, concurrent permission and data mutation tests, verification of invoice state, business events, and external side effects. Not just checking status codes.
 
-### 7.3. Danh sách, thuộc tính, xuất tệp và thao tác hàng loạt
+### 7.3. Lists, attributes, exports, and bulk operations
 
-Kiểm tra quyền ở một API đọc chi tiết không tự bảo vệ các đường khác:
+Checking permissions on a detail read API does not automatically protect other paths:
 
-- Danh sách và tìm kiếm phải giới hạn tập tài nguyên trước khi trả dữ liệu, phân trang và tính tổng mà client được phép thấy. Lọc sau khi đã tính tổng có thể lộ số lượng dữ liệu ngoài quyền.
-- Phản hồi phải giới hạn trường nhạy cảm; quyền xem hóa đơn không mặc nhiên cho phép xem mọi ghi chú nội bộ hoặc thông tin thanh toán.
-- Thao tác hàng loạt phải có chính sách rõ: tất cả cùng thành công hoặc trả kết quả từng phần được phép tiết lộ. Mỗi tài nguyên vẫn cần điều kiện quyền tương ứng.
-- Job xuất dữ liệu phải xác định chủ thể đại diện và kiểm tra quyền tại thời điểm thực thi theo chính sách. Quyền tải kết quả cũng phải được đánh giá hoặc được cấp bằng một cơ chế giới hạn rõ ràng.
-- Liên kết tải có chữ ký là một dạng khả năng truy cập được cấp cho người giữ liên kết trong phạm vi nhất định. Nó cần giới hạn tài nguyên, hành động, thời hạn và cách xử lý lộ hoặc thu hồi; không được coi là công khai chỉ vì không có màn hình đăng nhập.
+- Lists and searches must restrict the resource set before returning data, paginating, and calculating totals visible to the client. Filtering after computing totals can expose counts of out-of-scope data.
+- Responses must restrict sensitive fields; permission to view an invoice does not automatically allow viewing all internal notes or payment details.
+- Bulk operations must have a clear policy: all-or-nothing or returning per-item results safe to disclose. Each resource still requires its corresponding permission conditions.
+- Data export jobs must identify the represented subject and verify permissions at execution time per policy. Download permission for the results must also be evaluated or granted via an explicitly bounded mechanism.
+- Signed download links are a form of bearer capability granted within a defined scope. They require limits on resource, action, duration, and handling of exposure or revocation; do not treat them as public merely because there is no login screen.
 
-## 8. Liên kết yêu cầu với rủi ro và bằng chứng
+## 8. Linking requirements to risks and evidence
 
-Các mã dưới đây minh họa một chuỗi truy vết gọn. Ngưỡng thời gian và phạm vi phải được chốt trong thiết kế thực tế trước khi nghiệm thu.
+The IDs below illustrate a compact traceability chain. Time thresholds and scopes must be finalized in the actual design before acceptance.
 
-| Mã | Rủi ro cần giảm | Yêu cầu có thể kiểm chứng | Bằng chứng tiêu biểu |
+| ID | Risk to mitigate | Verifiable requirement | Representative evidence |
 | --- | --- | --- | --- |
-| AN-01 | Giả mạo principal bằng phiên hoặc token không hợp lệ. | Mọi API hóa đơn yêu cầu principal được thiết lập từ bằng chứng hợp lệ theo đúng bên phát hành, bên nhận, thời hạn và chính sách giao thức. | Sai chữ ký, sai bên nhận, phiên hết hạn đều không được truy cập API được bảo vệ. |
-| AZ-01 | Đọc hóa đơn của người khác bằng cách đổi ID. | API chỉ trả đối tượng khi principal có `invoice.read` trên chính đối tượng trong tenant đã xác minh. | Hai tài khoản cùng đăng nhập hợp lệ nhưng không đọc chéo hóa đơn ngoài quyền. |
-| AZ-02 | Người thường gọi trực tiếp chức năng quản trị. | Mọi đường cấp quyền phải kiểm tra quyền quản trị tương ứng ở backend. | Gọi API bằng principal không có quyền vẫn bị từ chối, dù bỏ qua giao diện. |
-| AZ-03 | Truy cập chéo tenant. | Tư cách thành viên, phạm vi quyền và tenant của tài nguyên phải phù hợp; client không tự xác nhận tenant. | Thay header, đường dẫn hoặc ID chéo tenant không lộ dữ liệu hoặc tạo tác động. |
-| AZ-04 | Nâng quyền qua trường dữ liệu. | API sửa hồ sơ không chấp nhận thay đổi vai trò, tenant hoặc thuộc tính do máy chủ quản lý ngoài luồng được phép. | Gửi thêm trường nhạy cảm không làm thay đổi trạng thái quyền. |
-| AZ-05 | Quyền đã gỡ vẫn có hiệu lực qua token cũ. | Gỡ quyền phê duyệt có hiệu lực tại các điểm thực thi trong tối đa 30 giây theo chính sách minh họa. | Token còn hạn nhưng quyền đã bị gỡ không phê duyệt được sau cửa sổ này. |
-| AZ-06 | Dịch vụ làm thay người dùng với quyền quá rộng. | Luồng ủy nhiệm phải kiểm tra quyền dịch vụ và quyền chủ thể được đại diện trên tài nguyên. | Dịch vụ hợp lệ không xuất dữ liệu ngoài quyền người yêu cầu. |
-| AZ-07 | Dùng lỗi phụ thuộc để bỏ kiểm tra quyền. | Không thực hiện thao tác khi không có quyết định cho phép từ nguồn chính sách còn hiệu lực. | Hết hạn cache và mất nguồn quyền dẫn tới hành vi từ chối đã định nghĩa. |
-| AZ-08 | Nhầm MFA thành quyền quản trị. | Thao tác đặc quyền phải đồng thời đáp ứng quyền nghiệp vụ và điều kiện xác thực bổ sung. | Người không có quyền dù MFA thành công vẫn bị từ chối. |
+| AN-01 | Principal spoofing via invalid session or token. | Every invoice API requires a principal established from valid evidence matching issuer, audience, expiration, and protocol policy. | Invalid signature, wrong audience, or expired session cannot access protected APIs. |
+| AZ-01 | Reading others' invoices by swapping IDs. | API returns the object only when the principal holds `invoice.read` on that exact object in the verified tenant. | Two validly logged-in accounts cannot cross-read unauthorized invoices. |
+| AZ-02 | Regular user directly calling admin functions. | Every permission-granting path must verify corresponding admin permission on the backend. | Calling API with an unauthorized principal is denied even bypassing the UI. |
+| AZ-03 | Cross-tenant access. | Membership, permission scope, and resource tenant must align; clients do not self-assert tenant. | Changing headers, paths, or IDs across tenants leaks no data or causes no side effects. |
+| AZ-04 | Privilege escalation via data fields. | Profile edit APIs do not accept changes to role, tenant, or server-managed attributes outside permitted flows. | Sending extra sensitive fields does not alter permission state. |
+| AZ-05 | Removed permissions remain valid via old tokens. | Removing approval permission takes effect at enforcement points within at most 30 seconds per illustrative policy. | Unexpired tokens with removed permissions cannot approve past this window. |
+| AZ-06 | Service acting on behalf of users with overly broad permissions. | Delegation flow must check service permission and represented subject's permission on the resource. | Valid service does not export data beyond the requester's permissions. |
+| AZ-07 | Exploiting dependency failures to bypass permission checks. | Do not execute operations without an allow decision from a valid policy source. | Expired cache and unreachable permission source lead to defined denial behavior. |
+| AZ-08 | Confusing MFA with admin permissions. | Privileged operations must simultaneously satisfy business permission and step-up authentication conditions. | Unauthorized users remain denied even after successful MFA. |
 
-AN-01 và AZ-01 giải quyết hai rủi ro khác nhau. Một ca kiểm thử token sai không chứng minh AZ-01. Muốn kiểm tra phân quyền, cần một principal hợp lệ nhưng không có quyền đối với hành động hoặc tài nguyên đang thử.
+AN-01 and AZ-01 address two different risks. A bad-token test case does not prove AZ-01. To test authorization, use a valid principal that lacks permission for the target action or resource.
 
-Yêu cầu “không có quyết định cho phép thì không thực hiện” không bắt buộc mọi yêu cầu đều gọi từ xa tới một bộ máy chính sách. Dữ liệu hoặc quyết định lưu đệm có thể được sử dụng nếu thiết kế đã quy định phạm vi, độ mới và giới hạn thu hồi; khi không còn đáp ứng các điều kiện đó, hệ thống không được tự cho phép vì phụ thuộc đang lỗi.
+Requiring “no allow decision means no execution” does not force every request to make a remote call to a policy engine. Cached data or decisions may be used if the design specifies scope, freshness, and revocation limits; when those conditions are no longer met, the system must not auto-allow because a dependency failed.
 
-## 9. Thiết kế kiểm thử để không nhầm hai lớp bảo vệ
+## 9. Designing tests so two protection layers are not confused
 
-### 9.1. Giữ bằng chứng hợp lệ khi kiểm tra phân quyền
+### 9.1. Keep valid credentials when testing authorization
 
-Một bộ kiểm thử nên thay đổi có chủ đích từng nhóm điều kiện:
+A test suite should intentionally vary one group of conditions at a time:
 
-| Ca | Xác thực | Điều kiện phân quyền | Kết quả cần quan sát |
+| Case | Authentication | Authorization conditions | Expected observation |
 | --- | --- | --- | --- |
-| Không có phiên | Thiếu bằng chứng cho API cần đăng nhập. | Chưa có principal được chấp nhận. | Không trả dữ liệu hóa đơn, không thực hiện tác động. |
-| Phiên giả hoặc hết hạn | Không hợp lệ. | Không sử dụng principal tự khai báo. | Từ chối theo chính sách xác thực. |
-| Đúng chủ sở hữu | Hợp lệ. | Đúng tenant, đúng quyền, đúng tài nguyên. | Trả đúng trường được phép. |
-| Sai chủ sở hữu | Hợp lệ. | Không có quyền trên hóa đơn của người khác. | Từ chối, không kèm dữ liệu của đối tượng đó. |
-| Sai tenant | Hợp lệ. | Có vai trò ở A nhưng yêu cầu tài nguyên B. | Không được dùng vai trò ở A để truy cập B. |
-| Thiếu quyền chức năng | Hợp lệ. | Không có `invoice.approve`. | Không chuyển trạng thái hóa đơn. |
-| Tự phê duyệt | Hợp lệ. | Có quyền phê duyệt nhưng là người tạo. | Từ chối theo quy tắc tách trách nhiệm. |
-| MFA mạnh nhưng thiếu quyền | Hợp lệ, đủ mức xác thực. | Không có quyền quản trị. | Không thực hiện thao tác quản trị. |
-| Quyền bị gỡ | Phiên còn hợp lệ. | Quyền phê duyệt đã bị gỡ và quá cửa sổ hiệu lực. | Không phê duyệt được bằng token cũ. |
-| Nguồn quyền không khả dụng | Bằng chứng xác thực vẫn hợp lệ. | Không có dữ liệu hoặc quyết định còn hiệu lực để cho phép. | Không tự chuyển sang cho phép. |
+| No session | Missing evidence for login-required API. | No accepted principal yet. | No invoice data returned, no side effects performed. |
+| Forged or expired session | Invalid. | Self-declared principal not used. | Rejected per authentication policy. |
+| Correct owner | Valid. | Right tenant, right permission, right resource. | Returns exact permitted fields. |
+| Wrong owner | Valid. | No permission on someone else's invoice. | Denied, no data from that object included. |
+| Wrong tenant | Valid. | Has role in A, requests B's resource. | Cannot use role in A to access B. |
+| Missing functional permission | Valid. | Lacks `invoice.approve`. | Invoice state does not change. |
+| Self-approval | Valid. | Has approval permission but is the creator. | Denied per separation-of-duties rule. |
+| Strong MFA but lacking permission | Valid, meets auth strength. | Lacks admin permission. | Admin operation is not executed. |
+| Permission removed | Session still valid. | Approval permission removed and past effective window. | Cannot approve using old token. |
+| Permission source unavailable | Auth evidence still valid. | No valid data or decision to allow. | Does not default to allow. |
 
-Ca được cho phép cũng cần thiết. Nếu mọi yêu cầu đều bị từ chối do cấu hình sai, các ca phủ định có thể vượt qua nhưng sản phẩm không đáp ứng yêu cầu sử dụng hợp lệ.
+Positive (allowed) cases are also essential. If all requests fail due to misconfiguration, negative cases will pass even though the product fails legitimate functional requirements.
 
-### 9.2. Kiểm tra cả dữ liệu và tác động
+### 9.2. Verify both data and side effects
 
-Không chỉ xác nhận HTTP trả lỗi. Với yêu cầu bị từ chối, cần đối chiếu:
+Do not just verify HTTP error codes. For rejected requests, verify:
 
-- Nội dung phản hồi, header và thông tin lỗi không chứa dữ liệu ngoài quyền.
-- Cơ sở dữ liệu không bị thay đổi bởi thao tác được bảo vệ.
-- Không tạo job, phát sự kiện thành công, gửi thông báo hoặc gọi hệ thống bên ngoài như thể đã được cho phép.
-- Bộ đếm, tệp xuất và kết quả tìm kiếm không tiết lộ gián tiếp tài nguyên bị hạn chế ngoài chính sách công bố.
+- Response body, headers, and error details contain no unauthorized data.
+- The database was not modified by the protected operation.
+- No jobs were created, success events emitted, notifications sent, or external systems called as if allowed.
+- Counters, export files, and search results do not indirectly disclose restricted resources beyond published policy.
 
-Với thao tác hàng loạt, trộn ID được phép và không được phép để kiểm tra đúng quy tắc tất cả hoặc từng phần. Với job, gỡ quyền sau khi tạo job nhưng trước thời điểm thực thi. Với dữ liệu thay đổi đồng thời, đổi trạng thái hóa đơn giữa lúc yêu cầu bắt đầu và lúc cập nhật để kiểm tra ràng buộc còn đúng tại thời điểm ghi.
+For bulk operations, mix permitted and non-permitted IDs to verify all-or-nothing vs. partial-result rules. For jobs, remove permissions after job creation but before execution time. For concurrent data changes, change invoice state between request start and update to verify constraints still hold at write time.
 
-### 9.3. Đo giới hạn thu hồi
+### 9.3. Measuring revocation limits
 
-Để kiểm tra yêu cầu 30 giây, cần xác định mốc bắt đầu là thời điểm hệ thống xác nhận gỡ quyền, rồi gửi yêu cầu tới các nút và kênh thực thi liên quan bằng cùng phiên còn hạn. Sau hạn đó, không điểm nào trong phạm vi được tiếp tục chấp nhận quyền đã gỡ.
+To verify the 30-second requirement, identify the start mark as the moment the system confirms permission removal, then send requests to relevant nodes and enforcement channels using the same still-valid session. After that deadline, no in-scope point may continue accepting the removed permission.
 
-Cần thử cả nút có cache, kết nối đang tồn tại và job mới đến lượt thực thi. Một phép thử chỉ đăng xuất rồi đăng nhập lại không chứng minh token cũ đã bị hạn chế đúng thời gian. Nếu không thể đáp ứng giới hạn đã cam kết, phải sửa cơ chế hoặc đưa giới hạn thực tế vào quyết định rủi ro được phê duyệt.
+Test cached nodes, existing connections, and queued jobs reaching their turn to execute. A test that merely logs out and logs back in does not prove old tokens were restricted on time. If the committed limit cannot be met, fix the mechanism or bring the actual limit into an approved risk decision.
 
-## 10. Phản hồi và logging phải phản ánh đúng quyết định
+## 10. Responses and logging must accurately reflect decisions
 
-### 10.1. Không suy ra mọi trường hợp từ một mã HTTP
+### 10.1. Do not infer every case from a single HTTP code
 
-Trong nhiều API HTTP, `401` dùng khi yêu cầu thiếu hoặc không có bằng chứng xác thực hợp lệ; `403` thường dùng khi từ chối thực hiện dù đã có ngữ cảnh phù hợp để đánh giá quyền. Một hệ thống có thể dùng phản hồi giống `404` để hạn chế tiết lộ sự tồn tại của tài nguyên theo chính sách đã chọn.
+In many HTTP APIs, `401` is used when valid authentication evidence is missing or invalid; `403` is commonly used when denying execution despite having sufficient context to evaluate permissions. A system may use a `404`-like response to limit disclosing resource existence under a chosen policy.
 
-Đặc tả phải nêu hành vi cho từng luồng, gồm cả các yêu cầu của cơ chế xác thực HTTP đang dùng. Không chọn mã phản hồi rồi xem như đã hoàn thành kiểm soát. Một phản hồi `403` sau khi dữ liệu đã được trả hoặc tác động đã xảy ra vẫn không đáp ứng yêu cầu bảo vệ.
+Specifications must state behavior for each flow, including requirements of the HTTP authentication scheme in use. Do not choose a status code and consider the control complete. A `403` response after data was already returned or a side effect already occurred still fails the protection requirement.
 
-Khi cần che sự tồn tại của đối tượng, phải xem xét cả nội dung, cấu trúc lỗi, dữ liệu phân trang và các khác biệt có thể khai thác. Việc đổi riêng mã phản hồi không tự loại bỏ mọi kênh suy đoán.
+When hiding object existence is needed, examine body, error structure, pagination data, and exploitable differences. Changing the status code alone does not eliminate all inference channels.
 
-### 10.2. Tách sự kiện xác thực và quyết định truy cập
+### 10.2. Separating authentication events from access decisions
 
-Một phiên hợp lệ bị từ chối đọc hóa đơn ngoài quyền nên tạo dấu vết quyết định phân quyền phù hợp, không bị ghi nhầm thành “mật khẩu sai”. Nếu gộp mọi lỗi truy cập vào số lần đăng nhập thất bại, cảnh báo và cơ chế khóa tài khoản có thể hoạt động sai.
+A valid session denied access to an unauthorized invoice should generate an appropriate authorization decision trace, not be mislogged as “wrong password.” Lumping all access denials into failed login counts can cause alerts and account lockouts to misfire.
 
-Sự kiện phân quyền có thể chứa mã chủ thể nội bộ, hành động, tham chiếu tài nguyên phù hợp chính sách, tenant, kết quả, mã nguyên nhân, phiên bản chính sách và mã tương quan. Thông tin về yếu tố hoặc thời điểm xác thực có thể được liên kết khi cần giải thích quyết định.
+Authorization events may include internal subject ID, action, policy-appropriate resource reference, tenant, outcome, reason code, policy version, and correlation ID. Authentication factor or time info can be linked when needed to explain decisions.
 
-Không ghi mật khẩu, mã MFA, cookie hoặc token truy cập. Không sao chép nội dung hóa đơn ngoài quyền vào log chỉ để giải thích vì sao từ chối. Quyền đọc log và thời hạn lưu cũng cần đặc tả vì các sự kiện này có thể tiết lộ quan hệ giữa chủ thể và tài nguyên.
+Do not log passwords, MFA codes, cookies, or access tokens. Do not copy unauthorized invoice content into logs merely to explain why it was denied. Log read access and retention must also be specified because these events can expose relationships between subjects and resources.
 
-## 11. Những cách viết yêu cầu cần sửa
+## 11. Requirement phrasing patterns to fix
 
-| Cách viết chưa đủ | Vấn đề | Cách làm rõ |
+| Insufficient phrasing | Problem | How to clarify |
 | --- | --- | --- |
-| “Chỉ người đăng nhập mới xem được hóa đơn.” | Chưa giới hạn hóa đơn nào, tenant nào và trường nào. | Nêu quyền, tài nguyên, phạm vi và điều kiện trả dữ liệu. |
-| “Có JWT nên API đã bảo mật.” | Định dạng token không chứng minh xác thực đúng hoặc có kiểm tra quyền. | Tách yêu cầu kiểm tra bằng chứng khỏi quyết định truy cập. |
-| “Ẩn nút quản trị với người thường.” | Người dùng vẫn gọi trực tiếp backend. | Đặc tả kiểm tra quyền tại mọi đường thực thi chức năng. |
-| “Admin được làm mọi việc.” | Không rõ phạm vi tenant, dữ liệu và trách nhiệm cấp quyền. | Liệt kê quyền và giới hạn rõ cho từng loại quản trị. |
-| “Nhập lại mật khẩu để được phê duyệt.” | Tăng độ tin cậy danh tính nhưng chưa có quyền phê duyệt. | Yêu cầu đồng thời quyền nghiệp vụ và điều kiện xác thực cần thiết. |
-| “Quyền được cập nhật ngay.” | Không có mốc thời gian hoặc giới hạn cho token, cache và job. | Chốt thời điểm hiệu lực, giới hạn đo được và điểm phải áp dụng. |
-| “Dịch vụ nội bộ đã được tin cậy.” | Danh tính dịch vụ không xác định đủ quyền và chủ thể được đại diện. | Nêu hành động, tài nguyên và quy tắc ủy nhiệm cụ thể. |
+| “Only logged-in users can view invoices.” | Does not restrict which invoices, tenant, or fields. | State permission, resource, scope, and response conditions. |
+| “We have JWT so the API is secure.” | Token format does not prove proper authentication or permission checks. | Separate evidence verification requirements from access decisions. |
+| “Hide admin buttons for regular users.” | Users can still call the backend directly. | Specify permission checks on every execution path of the function. |
+| “Admins can do anything.” | Unclear tenant scope, data access, and grant authority. | List exact permissions and bounds for each admin type. |
+| “Re-enter password to approve.” | Raises identity assurance but grants no approval permission. | Require both business permission and necessary auth conditions. |
+| “Permissions update immediately.” | No timeframe or limits for tokens, caches, and jobs. | Lock in effective timing, measurable bounds, and enforcement points. |
+| “Internal services are already trusted.” | Service identity does not define full permissions and represented subject. | State specific actions, resources, and delegation rules. |
 
-Khi duy trì yêu cầu qua vòng đời phát triển, cần giữ liên kết từ rủi ro tới mã yêu cầu, thành phần thực thi và bằng chứng kiểm thử. Thêm một API xuất dữ liệu, đổi mô hình tenant hoặc chuyển công việc sang xử lý nền đều có thể tạo đường truy cập chưa được kiểm soát.
+When maintaining requirements across the lifecycle, keep traceability from risks to requirement IDs, enforcement components, and test evidence. Adding a data export API, changing tenant models, or moving work to background processing can create uncontrolled access paths.
 
-Chủ sở hữu yêu cầu phải xác định các điểm cần cập nhật khi vai trò, chính sách hoặc giao thức xác thực thay đổi. Bằng chứng rằng “đăng nhập vẫn hoạt động” sau thay đổi không chứng minh quyền trên dữ liệu vẫn đúng; ngược lại, một ma trận quyền đúng cũng không chứng minh token được kiểm tra an toàn.
+Requirement owners must identify points needing updates when roles, policies, or authentication protocols change. Evidence that “login still works” after a change does not prove data permissions remain right; conversely, a right permission matrix does not prove tokens are verified securely.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Một nhóm đưa ra yêu cầu: “API báo cáo chỉ dành cho nhân viên đã đăng nhập bằng MFA; tài khoản quản trị được tải mọi báo cáo.”
+A team proposes a requirement: “The reporting API is only for employees logged in with MFA; admin accounts can download all reports.”
 
-Hãy hoàn thiện yêu cầu bằng các bước sau:
+Complete the requirement using these steps:
 
-1. Tách yêu cầu về danh tính, phương thức xác thực và độ mới của bằng chứng khỏi yêu cầu về quyền tải báo cáo.
-2. Xác định báo cáo thuộc tenant, dự án hoặc chủ sở hữu nào; làm rõ phạm vi của quản trị viên.
-3. Viết điều kiện quyền cho xem danh sách, xem chi tiết, tạo bản xuất và tải tệp đã tạo.
-4. Chốt hành vi khi gỡ quyền trong thời gian job đang chờ, khi cache cũ và khi nguồn chính sách bị lỗi.
-5. Tạo ca kiểm thử cho một principal hợp lệ nhưng sai tài nguyên, sai tenant, thiếu quyền và có MFA nhưng không có quyền quản trị.
+1. Separate requirements for identity, authentication method, and evidence freshness from requirements for report download permissions.
+2. Determine which tenant, project, or owner a report belongs to; clarify admin scope.
+3. Write permission conditions for viewing lists, viewing details, generating exports, and downloading generated files.
+4. Lock in behavior when permissions are removed while a job is queued, when caches are stale, and when the policy source fails.
+5. Create test cases for a valid principal with wrong resource, wrong tenant, missing permission, and MFA without admin permission.
 
-Ví dụ một phần đáp án: MFA là điều kiện xác thực của phiên, còn quyền `report.export` quyết định khả năng yêu cầu xuất trong phạm vi được cấp. Job phải giữ ngữ cảnh người yêu cầu và kiểm tra quyền khi thực thi theo giới hạn thu hồi đã chốt. Kết quả chỉ chứa dữ liệu được phép và đường tải phải đáp ứng chính sách truy cập riêng. Việc dịch vụ xuất báo cáo có danh tính hợp lệ không cho phép nó bỏ qua phạm vi của người được đại diện.
+Partial example answer: MFA is a session authentication condition, whereas `report.export` permission governs requesting exports within granted scope. Jobs must preserve requester context and check permissions at execution time per agreed revocation bounds. Results contain only permitted data and download paths must meet their own access policy. The export service having a valid identity does not allow it to bypass the represented user's scope.
 
-Một đặc tả rõ ràng cho phép trả lời độc lập hai câu hỏi: bằng chứng nào khiến hệ thống chấp nhận principal, và chính sách nào cho phép principal thực hiện hành động trên tài nguyên cụ thể. Khi cả hai được gắn với rủi ro và tiêu chí kiểm thử, nhóm có thể chứng minh hệ thống vừa nhận diện đúng chủ thể vừa giới hạn đúng khả năng truy cập.
+A clear specification enables answering two questions independently: what evidence makes the system accept a principal, and what policy allows that principal to perform an action on a specific resource. When both are linked to risks and test criteria, the team can prove the system both accurately identifies subjects and properly bounds access.

@@ -1,79 +1,79 @@
-# Token expiry: Thời hạn token và hiệu lực phân quyền
+# Token expiry: token lifetimes and authorization validity
 
-## 1. Vì sao token cần thời hạn?
+## 1. Why do tokens need an expiration?
 
-Token là thông tin xác thực mà client gửi đến server để chứng minh hoặc tra cứu một phiên, danh tính hay quyền truy cập. Trong ứng dụng web và API, **access token** thường được cấp sau khi đăng nhập; một số hệ thống sử dụng **refresh token** để lấy access token mới mà không yêu cầu đăng nhập mỗi lần.
+A token is an authentication credential that a client sends to a server to prove or look up a session, identity, or access right. In web applications and APIs, an **access token** is typically issued after login; some systems use a **refresh token** to obtain new access tokens without requiring login on every request.
 
-Nếu token có thể sử dụng vô thời hạn, người đánh cắp token có thể tiếp tục truy cập lâu dài. Ngay cả khi không bị lộ, một token mang role cũ có thể khiến API cấp quyền sai sau khi người dùng bị thu hồi quyền hoặc rời khỏi tenant.
+If tokens could be used indefinitely, an attacker who steals a token could maintain long-term access. Even without theft, a token carrying stale roles could cause an API to grant improper permissions after a user's privileges are revoked or they leave a tenant.
 
-**Token expiry** là cơ chế đặt giới hạn thời gian token được chấp nhận. Tuy nhiên, token chưa hết hạn chỉ chứng minh rằng credential còn hợp lệ theo quy tắc xác thực. Nó **không đồng nghĩa** người dùng vẫn được phép thực hiện mọi hành động được mô tả trong token.
+**Token expiry** is the mechanism that limits how long a token is accepted. However, an unexpired token only proves that the credential remains valid under authentication rules. It **does not mean** the user is still permitted to perform every action described in the token.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00  An đăng nhập với role REPORT_ADMIN ở tenant Acme.
-       Access token hết hạn lúc 09:15.
-09:05  Quản trị viên thu hồi role REPORT_ADMIN của An.
-09:06  An gọi POST /reports/13/export với token còn hạn.
-09:15  Token hết hạn dù An vẫn có thể duy trì một phiên đăng nhập khác.
+09:00  An logs in with the REPORT_ADMIN role in tenant Acme.
+       The access token expires at 09:15.
+09:05  An administrator revokes An's REPORT_ADMIN role.
+09:06  An calls POST /reports/13/export with the still-unexpired token.
+09:15  The token expires even though An may still maintain another login session.
 ~~~
 
-Nếu API chỉ kiểm tra chữ ký và thời hạn token rồi tin role đã được nhúng lúc 09:00, thao tác lúc 09:06 có thể vẫn được phép. Với chính sách đòi thu hồi quyền tức thời, đây là lỗi phân quyền.
+If the API only verifies the token's signature and expiration and then trusts the role embedded at 09:00, the 09:06 operation might still succeed. Under a policy requiring immediate permission revocation, this is an authorization flaw.
 
-Bài thuộc chương **Session và token** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, tập trung vào việc phối hợp kiểm tra thời hạn với mô hình **chủ thể – hành động – tài nguyên – ngữ cảnh**, RBAC, ABAC, ACL cấp đối tượng, tenant, chính sách server, kiểm toán và kiểm thử truy cập trái phép.
+This lesson belongs to the **Session and token** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, focusing on coordinating expiration checks with the **subject – action – resource – context** model, RBAC, ABAC, object-level ACLs, tenants, server-side policies, auditing, and testing unauthorized access.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Hiểu ý nghĩa `exp`, `nbf`, `iat`, đơn vị thời gian và clock skew.
-- Phân biệt thời hạn access token, refresh token, session, quyền nghiệp vụ và step-up.
-- Kiểm tra token đúng cách tại server, bao gồm signature, issuer, audience và mục đích.
-- Thiết kế revocation, rotation, refresh và kiểm soát token cũ sau khi role/ACL đổi.
-- Trả phản hồi xác thực/phân quyền phù hợp, kiểm toán và kiểm thử các trường hợp biên.
+- Understand the meaning of `exp`, `nbf`, `iat`, time units, and clock skew.
+- Distinguish lifetimes for access tokens, refresh tokens, sessions, business permissions, and step-up authentication.
+- Properly verify tokens on the server, including signature, issuer, audience, and purpose.
+- Design revocation, rotation, refresh, and control of old tokens after role/ACL changes.
+- Return appropriate authentication/authorization responses, audit events, and test boundary cases.
 
-## 2. Các thời hạn trong hệ thống không giống nhau
+## 2. Different lifetimes in the system are not the same
 
-| Đối tượng | Ý nghĩa thời hạn | Sau khi hết hạn |
+| Object | Meaning of lifetime | After expiration |
 | --- | --- | --- |
-| Access token | Mốc kết thúc sử dụng token để gọi protected API | Resource server từ chối credential |
-| Refresh token | Mốc kết thúc sử dụng để xin token truy cập mới | Authorization server từ chối refresh |
-| Session | Giới hạn tồn tại của trạng thái đăng nhập | Session không còn hợp lệ dù cookie còn trên máy |
-| Role/grant tạm thời | Mốc quyền nghiệp vụ hết hiệu lực | Quyết định authorization không được dựa vào quyền đó nữa |
-| Step-up authentication | Thời gian tin cậy của lần xác minh tăng cường | Hành động nhạy cảm có thể yêu cầu xác minh lại |
-| Signed download URL | Thời gian một URL có chữ ký được object store/CDN chấp nhận | Link không thể dùng để tải tệp |
-| Authorization decision cache | Thời gian được dùng lại quyết định ALLOW/DENY | Cần đánh giá lại; cũng phải hết hiệu lực sớm khi dữ kiện quyền đổi |
+| Access token | Cutoff for using the token to call protected APIs | Resource server rejects the credential |
+| Refresh token | Cutoff for requesting new access tokens | Authorization server rejects refresh |
+| Session | Survival limit of the login state | Session is no longer valid even if cookie remains on device |
+| Temporary role/grant | Cutoff when a business permission expires | Authorization decisions must no longer rely on that permission |
+| Step-up authentication | Trust window of an elevated verification | Sensitive actions may require re-verification |
+| Signed download URL | Duration a signed URL is accepted by object store/CDN | Link can no longer be used to download the file |
+| Authorization decision cache | Duration an ALLOW/DENY decision may be reused | Must be re-evaluated; must also invalidate early when permission facts change |
 
-**Expiration** là hết hạn theo thời gian. **Revocation** là vô hiệu hóa trước thời hạn, ví dụ sau logout hoặc phát hiện token bị lộ. **Rotation** là thay token cũ bằng token mới theo quy tắc, thường áp dụng với refresh token. **Reevaluation** là đánh giá lại quyền sau khi role, membership, ACL hoặc policy đổi.
+**Expiration** is timing out based on elapsed time. **Revocation** is invalidating before expiration, such as after logout or detecting token compromise. **Rotation** is replacing an old token with a new one according to rules, commonly applied to refresh tokens. **Reevaluation** is re-computing permissions after roles, memberships, ACLs, or policies change.
 
-Không được kết luận quyền vẫn còn chỉ vì token chưa hết hạn. Authentication trả lời *ai đang gửi yêu cầu*; authorization trả lời *chủ thể đó có được thao tác trên tài nguyên này trong ngữ cảnh hiện tại không*.
+Never conclude that permissions remain valid just because a token has not expired. Authentication answers *who is making the request*; authorization answers *whether that subject is allowed to operate on this resource in the current context*.
 
-## 3. JWT và opaque token
+## 3. JWT and opaque tokens
 
-Hai kiểu triển khai thường gặp:
+Two common implementation models:
 
-- **JWT có chữ ký:** chứa các claims mà resource server có thể kiểm tra chữ ký và thời gian theo cấu hình tin cậy. JWT được ký thông thường không mã hóa payload; người cầm token có thể đọc claims.
-- **Opaque/reference token:** một chuỗi khó đoán; resource server hỏi session store hoặc introspection endpoint để biết token còn active, subject, expiry và phạm vi thích hợp.
+- **Signed JWT:** contains claims whose signature and timestamps the resource server can verify under trusted configuration. Standard signed JWTs do not encrypt their payloads; anyone holding the token can read the claims.
+- **Opaque/reference token:** an unpredictable string; the resource server queries a session store or introspection endpoint to check whether the token is active, along with its subject, expiry, and relevant scopes.
 
-| Tiêu chí | JWT access token | Opaque token |
+| Criterion | JWT access token | Opaque token |
 | --- | --- | --- |
-| Kiểm tra expiry | Claim `exp` sau khi xác minh token | Trạng thái expiry từ nguồn có thẩm quyền |
-| Xác minh offline | Có thể thực hiện nếu có khóa và cấu hình phù hợp | Thường cần tra cứu hoặc cache introspection |
-| Thu hồi trước expiry | Cần revocation list, session/revision check hoặc thời hạn ngắn | Có thể cập nhật active state tập trung |
-| Rủi ro | Tin claims vai trò cũ; sai issuer/audience; key rotation | Cache `active=true` stale hoặc không kiểm tra nguồn mới |
-| Kiểm soát chung | Xác thực credential, kiểm tra thời gian và authorization hiện hành | Tương tự |
+| Expiry check | `exp` claim after verifying token | Expiry state from authoritative source |
+| Offline verification | Possible with appropriate keys and configuration | Typically requires lookup or cached introspection |
+| Revocation before expiry | Requires revocation list, session/revision check, or short lifetime | Can update active state centrally |
+| Risks | Trusting stale role claims; wrong issuer/audience; key rotation | Stale `active=true` cache or failing to query fresh source |
+| Shared control | Authenticate credential, check time, and check current authorization | Same |
 
-Không lưu mật khẩu, access token khác, nội dung tài liệu hoặc dữ liệu cá nhân không cần thiết trong JWT payload. Bất kể kiểu token nào, server phải ra quyết định theo policy của mình, không giao quyền quyết định cho JavaScript chạy trong browser.
+Do not store passwords, other access tokens, document contents, or unnecessary personal data in a JWT payload. Regardless of token type, the server must make decisions according to its own policies, never delegating decision-making to browser JavaScript.
 
-## 4. Ý nghĩa của `exp`, `nbf` và `iat`
+## 4. Meaning of `exp`, `nbf`, and `iat`
 
-Trong JWT, NumericDate là số giây kể từ Unix epoch theo UTC; giá trị có thể chứa phần lẻ theo đặc tả. JavaScript `Date.now()` lại trả **mili giây**, nên phải chia 1000 khi so sánh.
+In JWT, a NumericDate is the number of seconds since the Unix epoch in UTC; values may contain fractional parts per specification. JavaScript's `Date.now()` returns **milliseconds**, so it must be divided by 1000 when comparing.
 
-| Claim | Ý nghĩa | Quy tắc kiểm tra |
+| Claim | Meaning | Validation rule |
 | --- | --- | --- |
-| `exp` – Expiration Time | Mốc không còn chấp nhận token | Token hết hạn khi `now >= exp` |
-| `nbf` – Not Before | Mốc token bắt đầu được phép dùng | Không chấp nhận trước `nbf` |
-| `iat` – Issued At | Thời điểm phát hành | Giúp kiểm tra tuổi token và các policy dựa trên thời gian phát hành |
+| `exp` – Expiration Time | Cutoff after which the token is no longer accepted | Token is expired when `now >= exp` |
+| `nbf` – Not Before | Timestamp when the token becomes usable | Reject before `nbf` |
+| `iat` – Issued At | Issuance timestamp | Helps check token age and time-since-issuance policies |
 
-Với access token của hệ thống này, có thể đặt quy định bắt buộc phải có `exp` hợp lệ, dù chuẩn JWT nói chung không bắt buộc mọi token phải chứa `exp`. Không chấp nhận token thiếu `exp` khi token profile yêu cầu nó.
+For this system's access tokens, a valid `exp` can be required, even though the general JWT specification does not mandate `exp` on every token. Reject tokens missing `exp` when the token profile requires it.
 
 ~~~text
 now = currentServerTimeInUnixSeconds()
@@ -84,7 +84,7 @@ valid_not_before = nbf absent OR now >= nbf
 token_time_valid = valid_expiry AND valid_not_before
 ~~~
 
-Ví dụ claims minh họa:
+Illustrative claims example:
 
 ~~~json
 {
@@ -100,79 +100,79 @@ Ví dụ claims minh họa:
 }
 ~~~
 
-`iss` là issuer, `aud` là audience mà token dành cho, `sub` là subject, `jti` là ID token nếu được phát hành. Số thời gian trong ví dụ chỉ để minh họa định dạng. Claim `scope` được ký không tự bảo đảm quyền role hoặc ACL chưa bị thu hồi kể từ lúc token được phát.
+`iss` is the issuer, `aud` is the intended audience, `sub` is the subject, and `jti` is the token ID if issued. Timestamps in the example only illustrate format. A signed `scope` claim does not guarantee that roles or ACLs have not been revoked since the token was issued.
 
-**Lưu ý:** không dùng `iat` thay `exp`. Có `iat` không có nghĩa token sẽ tự hết hạn sau một khoảng mà client tự tính; nếu có giới hạn tuổi token bổ sung, đó phải là policy phía server và được kiểm tra nhất quán.
+**Note:** do not use `iat` in place of `exp`. Having `iat` does not mean the token automatically expires after a client-calculated duration; any additional max-age limit must be a server-side policy enforced consistently.
 
-## 5. Clock skew và leeway
+## 5. Clock skew and leeway
 
-Đồng hồ của issuer, gateway và resource server có thể lệch nhau. Một số thư viện xác thực cho phép **leeway** (dung sai thời gian) nhỏ khi xét `exp` và `nbf`. Ví dụ dung sai 20 giây có thể khiến một token được chấp nhận ngắn hơn hoặc lâu hơn mốc tuyệt đối, tùy kiểm tra.
+Clocks on the issuer, gateway, and resource servers can drift apart. Some verification libraries allow a small **leeway** (time tolerance) when checking `exp` and `nbf`. For example, a 20-second leeway may cause a token to be accepted slightly before or after the strict boundary, depending on the check.
 
-Lựa chọn leeway nên dựa trên chênh lệch đồng hồ đã đo và mức rủi ro:
+Leeway selection should be based on measured clock drift and risk level:
 
-1. Đồng bộ đồng hồ giữa các máy chủ và dịch vụ xác thực.
-2. Dùng Unix time UTC do **server** lấy, không tin `clientTime` từ request.
-3. Cấu hình cùng nguyên tắc ở gateway, API và worker liên quan.
-4. Chọn dung sai nhỏ và kiểm thử mốc đúng `exp`, trước/sau `nbf`.
-5. Không dùng leeway quá lớn như một cách “gia hạn” token khi client refresh lỗi.
+1. Synchronize clocks across servers and authentication services.
+2. Use UTC Unix time retrieved by the **server**, never trust `clientTime` from the request.
+3. Configure consistent rules across gateways, APIs, and related workers.
+4. Pick a small tolerance and test exact `exp` boundaries and before/after `nbf`.
+5. Never use an overly large leeway as a way to "extend" tokens when client refresh fails.
 
-Nếu ứng dụng yêu cầu chặn ngay khi role bị thu hồi, không thể dùng clock leeway của `exp` để thay thế kiểm tra revocation.
+If the application requires immediate blocking when a role is revoked, `exp` clock leeway cannot replace revocation checks.
 
-## 6. Kiểm tra token không chỉ kiểm tra thời gian
+## 6. Token validation is more than checking time
 
-Một JWT chưa hết hạn vẫn phải bị từ chối nếu chữ ký không hợp lệ, issuer không tin cậy hoặc audience dành cho một API khác. Resource server phải kiểm tra:
+An unexpired JWT must still be rejected if the signature is invalid, the issuer is untrusted, or the audience belongs to another API. The resource server must check:
 
-- **Signature:** verify bằng thư viện đã được kiểm chứng; không chỉ `decode` payload.
-- **Algorithm/key:** allowlist thuật toán và chọn khóa từ issuer/JWKS tin cậy; không cho token tự chỉ định khóa hoặc URL tùy ý.
-- **Issuer (`iss`):** đúng hệ thống phát hành đã cấu hình.
-- **Audience (`aud`):** đúng API nhận token; tránh dùng token của dịch vụ A gọi dịch vụ B.
-- **Token purpose/type:** access token dành cho API, không chấp nhận ID token hoặc refresh token làm access token.
-- **`exp`/`nbf`:** thời hạn và thời điểm bắt đầu có hiệu lực, với dung sai cho phép.
-- **Session/revocation:** token hoặc phiên đã bị thu hồi chưa, theo yêu cầu của hệ thống.
-- **Subject/tenant/action/resource:** xác minh phạm vi quyền thực tế trước khi cấp quyền nghiệp vụ.
+- **Signature:** verify with a proven library; never just `decode` the payload.
+- **Algorithm/key:** allowlist algorithms and select keys from a trusted issuer/JWKS; never allow a token to arbitrarily specify its own key or URL.
+- **Issuer (`iss`):** matches the configured issuing system.
+- **Audience (`aud`):** matches the receiving API; prevent tokens for service A from calling service B.
+- **Token purpose/type:** access token meant for the API; do not accept ID tokens or refresh tokens as access tokens.
+- **`exp`/`nbf`:** expiration and effective start timestamps, within allowed tolerance.
+- **Session/revocation:** whether the token or session has been revoked, per system requirements.
+- **Subject/tenant/action/resource:** verify actual permission boundaries before granting business authorization.
 
 ~~~mermaid
 flowchart TD
-  A[Client gọi API với credential] --> B[Kiểm tra signature type issuer audience]
-  B --> C{Credential hợp lệ?}
-  C -- Không --> X[401]
-  C -- Có --> D{exp và nbf hợp lệ?}
-  D -- Không --> X
-  D -- Có --> E[Kiểm tra session hoặc revocation nếu cần]
-  E --> F{Phiên còn hợp lệ?}
-  F -- Không --> X
-  F -- Có --> G[Xác minh subject tenant và resource]
-  G --> H[Policy đánh giá action]
+  A[Client calls API with credential] --> B[Verify signature type issuer audience]
+  B --> C{Credential valid?}
+  C -- No --> X[401]
+  C -- Yes --> D{exp and nbf valid?}
+  D -- No --> X
+  D -- Yes --> E[Check session or revocation if needed]
+  E --> F{Session still valid?}
+  F -- No --> X
+  F -- Yes --> G[Verify subject tenant and resource]
+  G --> H[Policy evaluates action]
   H --> I{ALLOW DENY ERROR}
-  I -- ALLOW --> J[Thực thi hành động được phép]
-  I -- DENY --> K[403 hoặc 404 theo policy]
-  I -- ERROR --> L[Fail closed và lỗi dịch vụ]
+  I -- ALLOW --> J[Execute permitted action]
+  I -- DENY --> K[403 or 404 per policy]
+  I -- ERROR --> L[Fail closed and service error]
 ~~~
 
-Kiểm tra ở **Policy Enforcement Point (PEP)** phía server, không dựa vào việc client tự nhận biết expired token. Policy Decision Point (PDP) và nguồn thuộc tính quyền phải đáp ứng mức nhất quán mà hành động yêu cầu.
+Enforce checks at the server-side **Policy Enforcement Point (PEP)** rather than relying on clients to self-detect expired tokens. The Policy Decision Point (PDP) and permission attribute sources must meet the consistency level required by the action.
 
-## 7. Token còn hạn nhưng role đã bị thu hồi
+## 7. Unexpired token when a role has been revoked
 
-Giả sử An có access token chứa `roles:["REPORT_ADMIN"]` phát trước khi admin thu hồi role. Chữ ký vẫn đúng và `exp` vẫn trong tương lai. Nếu API dùng nguyên claim đó để cho phép export, nó có thể tạo cửa sổ cấp quyền sai.
+Suppose An holds an access token with `roles:["REPORT_ADMIN"]` issued before an admin revoked the role. The signature remains valid and `exp` is still in the future. If the API uses that claim as-is to permit export, it creates a false-authorization window.
 
-Các cách xử lý:
+Mitigation approaches:
 
-| Phương án | Cơ chế | Giới hạn |
+| Approach | Mechanism | Limitation |
 | --- | --- | --- |
-| Access token sống ngắn | Role cũ mất hiệu lực khi token hết hạn | Vẫn có cửa sổ tới expiry |
-| Tra membership/role có thẩm quyền | PDP lấy quyền hiện hành trong tenant | Phải xử lý lỗi/độ trễ nguồn |
-| `authz_revision` hoặc epoch | So version phiên/token với version hiện tại | Version phải đủ mới; cache version cũ vẫn gây lỗi |
-| Token/session revocation | Đánh dấu credential không còn active | Mọi node/API phải thực thi nhất quán |
-| Token introspection | Resource server tra trạng thái token | Cache introspection có thể giữ active cũ |
-| Versioned decision cache | Cache ALLOW theo user, tenant, resource, policy revision | Mất an toàn nếu bỏ dependency như ACL hoặc policy |
+| Short-lived access tokens | Old role expires when the token expires | Still leaves a window until expiry |
+| Query authoritative membership/roles | PDP fetches current permissions in the tenant | Must handle source errors and latency |
+| `authz_revision` or epoch | Compare session/token version with current version | Version must be fresh enough; stale version caches still cause flaws |
+| Token/session revocation | Mark credential inactive | All nodes/APIs must enforce consistently |
+| Token introspection | Resource server checks token status | Introspection caches may hold stale active status |
+| Versioned decision cache | Cache ALLOW by user, tenant, resource, policy revision | Unsafe if dependencies like ACLs or policies are omitted |
 
-Không có một chiến lược phù hợp mọi action. Ví dụ, giao diện ít nhạy cảm có thể chấp nhận độ trễ quyền ngắn đã được xác định. Với thao tác cấp admin, chuyển tiền, xóa hồ sơ hoặc export dữ liệu nhạy cảm, thường cần kiểm tra quyền **đủ mới tại thời điểm commit**, không chỉ ở lúc nhận request.
+No single strategy fits every action. For example, low-sensitivity UI views may tolerate a defined short permission lag. For admin operations, fund transfers, record deletions, or sensitive data exports, permissions generally must be verified **fresh enough at commit time**, not just at request receipt.
 
-Chiều ngược lại cũng quan trọng: khi được **cấp thêm role**, access token cũ không tự xuất hiện claim mới. Nếu API chỉ dựa vào claims, người dùng có thể phải lấy token mới trước khi quyền mới có hiệu lực. Cần xác định rõ cả độ trễ cấp quyền lẫn độ trễ thu hồi.
+The reverse direction also matters: when **an additional role is granted**, old access tokens do not automatically gain new claims. If the API relies purely on claims, the user may need a new token before the new permission takes effect. Both grant propagation delay and revocation delay must be explicitly defined.
 
-## 8. Authorization theo tenant, tài nguyên và ngữ cảnh
+## 8. Authorization by tenant, resource, and context
 
-Token hợp lệ cho tenant Acme không cấp quyền đọc mọi tài liệu trong Acme và không cho phép truy cập tài liệu Beta. Các quyết định còn phụ thuộc RBAC, ABAC và quyền cấp đối tượng:
+A valid token for tenant Acme does not grant permission to read all documents in Acme, nor does it permit access to Beta's documents. Decisions also depend on RBAC, ABAC, and per-object permissions:
 
 ~~~text
 allow(subject, action, document, context) =
@@ -188,23 +188,23 @@ allow(subject, action, document, context) =
     )
 ~~~
 
-Ở ví dụ này, `tenant` do client gửi chỉ là yêu cầu chọn phạm vi; server phải xác minh membership hiện hành và tenant thực của tài nguyên. Thời hạn token không thay thế kiểm tra ACL, chủ sở hữu hoặc classification.
+In this example, a client-sent `tenant` is only a scope selection request; the server must verify current membership and the resource's actual tenant. Token expiration never replaces ACL, ownership, or classification checks.
 
-Với tài nguyên cần che giấu sự tồn tại, khi người dùng không có quyền biết document, API có thể trả 404 chung thay vì tiết lộ tên tenant/owner. Trường hợp đã xác thực nhưng thiếu quyền hành động có thể trả 403 theo chính sách tiết lộ.
+For resources whose existence must be hidden, when a user lacks permission to know about the document, the API may return a generic 404 instead of leaking tenant/owner names. Cases where the user is authenticated yet lacks permission for the action may return 403 per disclosure policy.
 
-## 9. Cache không được dùng để vượt qua expiry
+## 9. Caches must not be used to bypass expiry
 
-Có thể cache kết quả xác thực hoặc quyết định `ALLOW/DENY` để giảm độ trễ. Nhưng cached `ALLOW` không được cho phép xử lý request bằng access token đã hết hạn.
+Authentication results or `ALLOW/DENY` decisions can be cached to reduce latency. However, a cached `ALLOW` must never allow processing a request with an expired access token.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:10  Token còn hạn đến 09:15; cache ALLOW TTL=30 phút.
-09:16  API lấy ALLOW từ cache rồi bỏ qua kiểm tra token.
-       => Lỗi: token đã hết hạn nhưng yêu cầu vẫn thành công.
+09:10  Token valid until 09:15; ALLOW cache TTL=30 minutes.
+09:16  API retrieves ALLOW from cache and skips token verification.
+       => Bug: token is expired yet the request still succeeds.
 ~~~
 
-PEP phải xác thực credential hợp lệ **trước khi sử dụng** kết quả authorization được cache. TTL cho một entry có thể bị chặn bởi mốc sớm nhất:
+The PEP must verify valid credentials **before using** cached authorization results. The TTL for an entry should be capped at the earliest boundary:
 
 ~~~text
 cache_ttl <= min(
@@ -215,89 +215,89 @@ cache_ttl <= min(
 )
 ~~~
 
-Đây chỉ là giới hạn **thời gian**. Nếu role, ACL, membership hoặc policy đổi trước expiry, cần invalidation/revision hoặc truy vấn lại nguồn quyền đáng tin cậy. Một key cho decision cache phải biểu diễn đủ subject, action, resource, tenant, các revision quyền và context ảnh hưởng quyết định.
+This is only a **time** limit. If roles, ACLs, memberships, or policies change before expiry, invalidation/revisioning or re-querying a trusted permission source is required. A decision cache key must sufficiently capture subject, action, resource, tenant, permission revisions, and context affecting the decision.
 
-Đặc biệt với action nhạy cảm, khi nguồn revision/PDP không khả dụng, không được quay về dùng `ALLOW` cũ không còn đảm bảo tính đúng đắn.
+Particularly for sensitive actions, when the revision/PDP source is unavailable, never fall back to a stale `ALLOW` whose correctness is no longer guaranteed.
 
-## 10. Access token và refresh token có mục đích riêng
+## 10. Access tokens and refresh tokens have distinct purposes
 
-Access token dùng để gọi **resource API**. Refresh token dùng để yêu cầu **authorization server** cấp credential mới sau khi access token đã hết hạn hoặc sắp hết hạn.
+Access tokens are used to call **resource APIs**. Refresh tokens are used to ask the **authorization server** for new credentials when an access token has expired or is about to expire.
 
 ~~~mermaid
 sequenceDiagram
   participant C as Client
   participant AS as Authorization Server
   participant API as Resource API
-  C->>AS: Đăng nhập
+  C->>AS: Log in
   AS-->>C: Access token + refresh token
-  C->>API: Gửi access token
-  API-->>C: Response khi xác thực và phân quyền thành công
-  Note over C: Access token hết hạn
-  C->>API: Gửi access token cũ
+  C->>API: Send access token
+  API-->>C: Response when authentication & authorization succeed
+  Note over C: Access token expires
+  C->>API: Send old access token
   API-->>C: 401 invalid_token
-  C->>AS: Gửi refresh token còn hiệu lực
-  AS->>AS: Kiểm tra session expiry revoked rotation
-  AS-->>C: Token mới nếu được phép
-  C->>API: Gọi lại theo policy
+  C->>AS: Send valid refresh token
+  AS->>AS: Check session expiry revoked rotation
+  AS-->>C: New token if permitted
+  C->>API: Retry per policy
 ~~~
 
-Không gửi refresh token tới API tài nguyên để thay access token. Refresh token không chứng minh user có quyền đọc/sửa/xóa tài nguyên. Nó chỉ có thể cho phép cấp access token mới sau khi auth server kiểm tra trạng thái.
+Never send a refresh token to a resource API in place of an access token. A refresh token does not prove the user has permission to read/edit/delete a resource. It only allows issuing a new access token after the auth server checks state.
 
-Các khoảng thời gian cấu hình phụ thuộc rủi ro:
+Configured durations depend on risk:
 
-| Credential | Định hướng |
+| Credential | Guidance |
 | --- | --- |
-| Access token | Thường ngắn hạn để giảm cửa sổ lộ token |
-| Refresh token | Có giới hạn sống và cơ chế thu hồi/rotation |
-| Session idle timeout | Chấm dứt khi không có hoạt động hợp lệ một khoảng |
-| Session absolute timeout | Kết thúc khi phiên đạt tuổi tối đa dù vẫn hoạt động |
-| Step-up evidence | Hiệu lực rất giới hạn hoặc gắn cụ thể giao dịch |
+| Access token | Usually short-lived to shrink the token exposure window |
+| Refresh token | Bounded lifetime with revocation/rotation mechanisms |
+| Session idle timeout | Terminates after a period with no valid activity |
+| Session absolute timeout | Ends when session hits max age regardless of activity |
+| Step-up evidence | Very limited validity or bound to a specific transaction |
 
-Các khoảng như “vài phút” hay “vài ngày” chỉ là ví dụ định hướng, **không phải chuẩn cố định** cho mọi ứng dụng. Tổ chức phải định nghĩa chính sách riêng theo yêu cầu rủi ro và loại client.
+Ranges like "a few minutes" or "a few days" are merely illustrative guidance, **not fixed standards** for all applications. Organizations must define their own policies based on risk requirements and client types.
 
-## 11. Refresh token rotation và chống phát lại
+## 11. Refresh token rotation and replay protection
 
-Với **refresh token rotation**, khi dùng refresh token thành công, auth server phát token mới và vô hiệu hóa token vừa dùng:
+With **refresh token rotation**, upon a successful refresh, the auth server issues a new token and invalidates the just-used token:
 
 ~~~text
 RT-1 ACTIVE
-  -> refresh thành công
+  -> refresh succeeds
   -> RT-1 USED, RT-2 ACTIVE
 
-RT-1 được gửi lại
-  -> từ chối, đánh giá reuse/replay theo policy
+RT-1 is sent again
+  -> reject, evaluate reuse/replay per policy
 ~~~
 
-Cần bảo đảm:
+Must ensure:
 
-1. Kiểm tra expiry và trạng thái revocation của refresh token trước khi cấp token mới.
-2. Liên kết refresh token với client/session và token family nếu dùng rotation.
-3. Chuyển token cũ thành `USED` và tạo token mới trong thao tác **nguyên tử**.
-4. Xử lý hai request refresh đồng thời: không phát hai successor active không kiểm soát.
-5. Có chính sách phát hiện reuse, thu hồi family/phiên khi cần, cảnh báo và yêu cầu đăng nhập lại.
-6. Không ghi raw refresh token vào log, URL, telemetry hoặc exception.
+1. Check expiration and revocation status of the refresh token before issuing a new token.
+2. Bind the refresh token to the client/session and token family if using rotation.
+3. Transition the old token to `USED` and create the new token in an **atomic** operation.
+4. Handle two concurrent refresh requests: never issue two uncontrolled active successors.
+5. Have a reuse detection policy, revoking the family/session when needed, alerting, and requiring re-login.
+6. Never write raw refresh tokens into logs, URLs, telemetry, or exceptions.
 
-Một race hợp lệ dễ gặp: hai API request đồng thời nhận 401 và mỗi request cố refresh bằng RT-1. Client nên dùng **single-flight refresh**, để chỉ một request tiến hành refresh và các request còn lại chờ kết quả. Server vẫn cần kiểm tra atomic và phân biệt retry/race với replay theo thiết kế của mình. Không mở cửa chấp nhận vô hạn RT-1 để “giảm lỗi”.
+A common legitimate race: two concurrent API requests receive 401 and each tries to refresh with RT-1. Clients should use **single-flight refresh**, so only one request performs the refresh while others wait for the outcome. The server must still perform atomic checks and distinguish retries/races from replays per its design. Never leave RT-1 indefinitely reusable to "reduce errors."
 
-Refresh token **cũng có expiry**; rotation không tự đảm bảo một token family có thể sống vô hạn. Tùy policy, có thể giới hạn tuổi tuyệt đối của phiên/refresh family ngay cả khi token được thay liên tục.
+Refresh tokens **also expire**; rotation does not automatically let a token family live forever. Depending on policy, an absolute age limit on the session/refresh family can be enforced even when tokens are continuously rotated.
 
-## 12. Session expiry: idle timeout, absolute timeout và logout
+## 12. Session expiry: idle timeout, absolute timeout, and logout
 
-Trong mô hình session cookie, browser có thể lưu một ID nhưng trạng thái phiên ở server. Cookie còn trong browser không chứng minh session còn hiệu lực.
+In the session cookie model, the browser may store an ID while session state resides on the server. A cookie remaining in the browser does not prove the session is still active.
 
-- **Idle timeout:** phiên hết hạn sau một thời gian không có hoạt động được hệ thống xem là hợp lệ.
-- **Absolute timeout:** phiên hết hạn khi đạt tuổi tối đa, bất kể có hoạt động.
-- **Revocation/logout:** trạng thái server bị vô hiệu trước mốc expiry.
+- **Idle timeout:** the session expires after a period without activity recognized as valid by the system.
+- **Absolute timeout:** the session expires upon reaching maximum age, regardless of activity.
+- **Revocation/logout:** server state is invalidated prior to expiry.
 
-Khi có cả idle và absolute timeout, session kết thúc tại mốc đến trước. Không nên tự kéo dài phiên vô hạn do polling/background request nếu chính sách không cho phép.
+When both idle and absolute timeouts exist, the session ends at whichever comes first. Do not let polling/background requests extend a session indefinitely unless allowed by policy.
 
-Đối với cookie phiên, cần cấu hình HTTPS, `Secure`, `HttpOnly`, `SameSite` phù hợp và biện pháp chống CSRF cho luồng dùng cookie. Cookie `Max-Age`/`Expires` là thông tin hạn lưu trong browser; server vẫn phải kiểm tra expiry/session state của chính mình.
+For session cookies, configure HTTPS, `Secure`, `HttpOnly`, appropriate `SameSite`, and CSRF protections for cookie-based flows. Cookie `Max-Age`/`Expires` controls browser storage duration; the server must still enforce its own expiry/session state.
 
-Logout nên vô hiệu phiên hoặc refresh token tại nguồn có thẩm quyền. Chỉ xóa token phía browser không thu hồi access token đã bị sao chép. Một signed JWT đã phát hành có thể tiếp tục được chấp nhận đến `exp` nếu resource server không có revocation hoặc state/version check khác.
+Logout must invalidate the session or refresh token at the authoritative source. Merely deleting browser-side tokens does not revoke copied access tokens. An issued signed JWT may continue to be accepted until `exp` if the resource server lacks revocation or other state/version checks.
 
-## 13. Step-up authentication có thời hạn riêng
+## 13. Step-up authentication has its own lifetime
 
-Một phiên đăng nhập hợp lệ có thể chưa đủ cho hành động rủi ro cao như đổi người nhận tiền, phê duyệt thanh toán hoặc tắt MFA. Policy có thể yêu cầu **xác thực tăng cường** (step-up) vừa được hoàn tất.
+A valid login session may still be insufficient for high-risk actions such as changing a payment recipient, approving a payment, or disabling MFA. Policy may require recently completed **step-up authentication**.
 
 ~~~text
 canApprovePayment(subject, payment, context) =
@@ -309,37 +309,37 @@ canApprovePayment(subject, payment, context) =
     AND approvalMatchesCurrentPaymentVersion(payment)
 ~~~
 
-`stepUpAt` phải là timestamp được xác minh từ hệ thống tin cậy, không lấy từ body của client. `iat` của một access token mới không tự chứng minh người dùng vừa qua MFA: token có thể được cấp bằng refresh trong nền.
+`stepUpAt` must be a verified timestamp from a trusted system, not taken from the client body. A fresh access token's `iat` does not by itself prove the user just passed MFA: the token could have been issued silently via refresh.
 
-Khi cần mức bảo vệ cao, step-up hoặc transaction confirmation nên gắn với chủ thể, phiên, action và **digest của giao dịch**. Nếu người nhận hoặc số tiền thay đổi, sự xác nhận cũ không đủ. Step-up không thay thế kiểm tra authorization RBAC/ABAC/ACL.
+When high protection is required, step-up or transaction confirmation should be bound to the subject, session, action, and **transaction digest**. If the recipient or amount changes, the prior confirmation is insufficient. Step-up does not replace RBAC/ABAC/ACL authorization checks.
 
-## 14. Signed URL và link chia sẻ cũng có expiry
+## 14. Signed URLs and share links also expire
 
-Một API có thể cấp signed download URL để client tải dữ liệu trực tiếp từ object storage/CDN. Signed URL là một dạng **bearer capability**: người có URL có thể sử dụng nếu đáp ứng điều kiện chữ ký và thời hạn.
+An API may issue a signed download URL so a client can fetch data directly from object storage/CDN. A signed URL is a form of **bearer capability**: anyone holding the URL can use it while signature and time constraints hold.
 
 ~~~text
-09:00  User có quyền và nhận URL tải file hết hạn 09:10.
-09:02  User bị thu hồi quyền đọc.
-09:03  URL vẫn có thể dùng tại object store nếu không có revocation.
+09:00  User has permission and receives a file download URL expiring at 09:10.
+09:02  User's read permission is revoked.
+09:03  URL can still be used at object store if there is no revocation.
 ~~~
 
-Access token của user hết hạn hoặc role bị thu hồi không tự làm signed URL ngừng hoạt động. Nếu yêu cầu chặn ngay, cần thiết kế cơ chế reauthorization ở đường tải, proxy qua server, reference có khả năng revoke hoặc chấp nhận một cửa sổ rủi ro đã được quy định.
+Expiration of the user's access token or revocation of their role does not automatically deactivate an already-issued signed URL. If immediate blocking is required, design reauthorization on the download path, proxy through the server, use revocable references, or accept a defined risk window.
 
-Giới hạn signed URL theo phương thức, đối tượng, scope, thời gian, điều kiện cần thiết và không ghi nguyên query string có chữ ký vào log: URL chính là một credential có thể bị phát lại.
+Restrict signed URLs by HTTP method, object, scope, duration, and necessary conditions, and do not log full signed query strings: the URL itself is a replayable credential.
 
-## 15. HTTP response khi token hết hạn
+## 15. HTTP responses when tokens expire
 
-Trong API dùng Bearer authentication, cách phản hồi nên phân biệt:
+In APIs using Bearer authentication, responses should distinguish:
 
-| Trường hợp | Mã phù hợp | Lý do |
+| Case | Appropriate code | Reason |
 | --- | --- | --- |
-| Thiếu token hoặc token đã hết hạn | **401 Unauthorized** | Credential không hợp lệ |
-| Chữ ký, issuer hoặc audience sai | **401 Unauthorized** | Không thể xác thực credential |
-| Token hợp lệ nhưng thiếu permission cho action | **403 Forbidden** | Chủ thể đã xác thực nhưng bị policy từ chối |
-| Subject không được biết tài nguyên tồn tại | **404 Not Found** khi policy yêu cầu | Che giấu tài nguyên |
-| Introspection/PDP bắt buộc lỗi hoặc timeout | **503/5xx phù hợp** | Không thể đưa ra quyết định đáng tin cậy, phải fail closed |
+| Missing or expired token | **401 Unauthorized** | Invalid credential |
+| Invalid signature, issuer, or audience | **401 Unauthorized** | Unable to authenticate credential |
+| Valid token but lacks permission for action | **403 Forbidden** | Subject is authenticated but denied by policy |
+| Subject not allowed to know resource exists | **404 Not Found** when required by policy | Hides resource existence |
+| Mandatory introspection/PDP fails or times out | **503/appropriate 5xx** | Cannot make a reliable decision; must fail closed |
 
-Với Bearer scheme, 401 nên có challenge `WWW-Authenticate: Bearer` phù hợp; có thể cung cấp `error="invalid_token"` theo hợp đồng áp dụng.
+With the Bearer scheme, 401 should include an appropriate `WWW-Authenticate: Bearer` challenge; `error="invalid_token"` may be provided per applicable contract.
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -352,18 +352,18 @@ Cache-Control: no-store
   "title": "Authentication required",
   "status": 401,
   "code": "AUTHENTICATION_REQUIRED",
-  "detail": "Phiên xác thực không còn hợp lệ.",
+  "detail": "The authentication session is no longer valid.",
   "requestId": "req-ff20"
 }
 ~~~
 
-Không trả 200 với `"tokenExpired": true` trong body cho một protected API đã thất bại. Không tiết lộ raw token, key ID bí mật, stack trace hoặc policy nội bộ.
+Never return 200 with `"tokenExpired": true` in the body for a failed protected API call. Do not expose raw tokens, secret key IDs, stack traces, or internal policies.
 
-Một client có refresh credential có thể thử refresh theo giới hạn rồi gọi lại request. Với request làm thay đổi dữ liệu, nếu response bị mất sau khi server xử lý, retry cần **idempotency** hoặc xác minh kết quả để tránh side effect trùng.
+A client holding a refresh credential may attempt a bounded refresh and retry the request. For state-mutating requests, if a response is lost after server processing, retries require **idempotency** or result verification to avoid duplicate side effects.
 
-## 16. Thực thi kiểm tra ở server
+## 16. Server-side enforcement
 
-Không tự viết thuật toán ký hoặc xác minh JWT. Hãy dùng thư viện tin cậy và cấu hình rõ token profile. Đoạn TypeScript sau là **pseudocode** giải thích thứ tự xử lý, không gắn với API của một thư viện JWT cụ thể:
+Do not write custom JWT signing or verification algorithms. Use a trusted library and configure an explicit token profile. The TypeScript snippet below is **pseudocode** explaining processing order, not tied to a specific JWT library's API:
 
 ~~~ts
 async function readReport(
@@ -371,7 +371,7 @@ async function readReport(
   reportId: string,
   requestedTenantId: string
 ) {
-  // Verify chữ ký, alg, issuer, audience, type, exp, nbf.
+  // Verify signature, alg, issuer, audience, type, exp, nbf.
   const claims = await jwtVerifier.verifyAccessToken(bearerToken, {
     issuer: "https://id.example.test",
     audience: "reports-api",
@@ -380,7 +380,7 @@ async function readReport(
     clockToleranceSeconds: 20
   });
 
-  // Dữ kiện xác thực/phân quyền hiện hành phải đến từ server.
+  // Current authn/authz facts must come from the server.
   const auth = await authzSource.readCurrentContext({
     subjectId: claims.sub,
     tokenId: claims.jti,
@@ -416,61 +416,61 @@ async function readReport(
   }
   if (decision.kind !== "ALLOW") {
     throw publicError(404, "RESOURCE_NOT_FOUND");
-    // Giả sử chính sách che giấu sự tồn tại của report.
+    // Assuming a policy that hides report existence.
   }
 
   return reports.toAuthorizedResponse(report, auth);
 }
 ~~~
 
-Đây là minh họa; `jwtVerifier.verifyAccessToken` phải thật sự xác thực chữ ký, issuer, audience, type và thời gian trước khi trả claims tin cậy. Không chỉ gọi `decode(token)` rồi so `exp`.
+This is illustrative; `jwtVerifier.verifyAccessToken` must genuinely verify signature, issuer, audience, type, and timestamps before returning trusted claims. Never merely call `decode(token)` and compare `exp`.
 
-Nguồn `authzSource` cũng cần chính sách nhất quán khi quyền thay đổi. Với action làm biến đổi dữ liệu, phải xem xét kiểm tra lại quyền ở thời điểm commit để tránh TOCTOU (time-of-check to time-of-use). Khi membership ở tenant bị thu hồi nhưng login chung còn hợp lệ, đó thường là tình huống **authorization** (403/404), không mặc nhiên là 401.
+`authzSource` also requires consistent policy when permissions change. For data-mutating actions, consider re-checking permissions at commit time to prevent TOCTOU (time-of-check to time-of-use). When tenant membership is revoked while general login remains valid, that is typically an **authorization** case (403/404), not automatically 401.
 
-## 17. Lỗi hệ thống: tránh dùng token hoặc quyền stale để fallback
+## 17. System failures: avoid falling back to stale tokens or permissions
 
-Phân biệt:
+Distinguish:
 
 ~~~text
 INVALID CREDENTIAL:
-  exp hết hạn, signature sai, token revoked -> 401
+  expired exp, wrong signature, revoked token -> 401
 
 DENY AUTHORIZATION:
-  token hợp lệ, role/ACL/tenant không cho phép -> 403/404
+  valid token, role/ACL/tenant disallows -> 403/404
 
 ERROR/INDETERMINATE:
-  không thể xác minh session, policy, revocation bắt buộc
-  -> fail closed, phản hồi lỗi dịch vụ phù hợp
+  unable to verify required session, policy, or revocation
+  -> fail closed, return appropriate service error
 ~~~
 
-Nếu introspection endpoint không khả dụng, không tự nhận token `active=true` dựa trên bản cache đã quá giới hạn tin cậy. Nếu PDP timeout, không chấp nhận một `ALLOW` cũ khi hành động yêu cầu quyền hiện hành. Không cache lỗi `ERROR` như một `DENY` có TTL dài khiến hệ thống tiếp tục từ chối sau khi dịch vụ phục hồi.
+If the introspection endpoint is unavailable, do not assume `active=true` from a cache past its trust bound. If the PDP times out, do not accept a stale `ALLOW` when the action requires current permissions. Do not cache `ERROR` responses as a long-TTL `DENY` causing the system to keep rejecting requests after recovery.
 
-Trong hệ thống có degraded mode, phạm vi action, thời gian dữ kiện được phép cũ và rủi ro phải được quy định rõ. Các hành động nhạy cảm không được tự chuyển sang fail open.
+In systems with a degraded mode, allowed actions, acceptable staleness windows, and risks must be explicitly defined. Sensitive actions must never fail open.
 
-## 18. Key rotation và token expiry
+## 18. Key rotation and token expiry
 
-Khi JWT được ký bằng khóa, hệ thống cần cơ chế **key rotation**. Đây là sự kiện khác token expiry:
+When JWTs are signed with keys, the system needs a **key rotation** mechanism. This is a distinct event from token expiry:
 
-- Token chưa hết hạn nhưng được ký bằng khóa đã thu hồi do lộ bí mật có thể phải bị từ chối ngay.
-- Khi luân chuyển khóa bình thường, issuer có thể giữ khóa cũ trong khoảng thích hợp để verify token đã phát, theo chính sách bảo mật.
-- Resource server cache JWKS phải quản lý vòng đời khóa và xác thực nguồn lấy key.
-- Không tải khóa từ URL do token header cung cấp hoặc tin mọi thuật toán mà header khai báo.
+- An unexpired token signed by a key revoked due to secret compromise may need to be rejected immediately.
+- During routine key rotation, the issuer may retain the old key for an appropriate grace window to verify previously issued tokens, per security policy.
+- Resource servers caching JWKS must manage key lifecycles and authenticate key retrieval sources.
+- Never fetch keys from a URL supplied by a token header or trust any algorithm the header declares.
 
-Đừng “sửa lỗi expired token” bằng cách tắt verify signature hoặc bỏ `exp`. Nếu xảy ra sự cố khóa ký, cần quy trình thu hồi, phát hành lại và giám sát những phiên chịu ảnh hưởng.
+Never "fix expired token errors" by disabling signature verification or dropping `exp`. If a signing key incident occurs, follow procedures to revoke, reissue, and monitor affected sessions.
 
-## 19. Audit vòng đời token mà không lưu credential
+## 19. Auditing token lifecycle without storing credentials
 
-Các sự kiện hữu ích gồm:
+Useful events include:
 
-- `token.issued` với loại token, subject reference, client, `issued_at`, `expires_at`, session reference.
-- `token.refresh_succeeded`, `token.refresh_denied` và `token.reuse_detected` với reason code nội bộ.
-- `token.revoked` hoặc `session.revoked` với actor, target reference và thời điểm.
-- `authz.membership_changed` với tenant, role, revision trước–sau, người thay đổi.
-- `authorization.decision` với subject, action, resource, tenant, policy version, result và request ID.
+- `token.issued` with token type, subject reference, client, `issued_at`, `expires_at`, session reference.
+- `token.refresh_succeeded`, `token.refresh_denied`, and `token.reuse_detected` with internal reason codes.
+- `token.revoked` or `session.revoked` with actor, target reference, and timestamp.
+- `authz.membership_changed` with tenant, role, before–after revisions, and modifier.
+- `authorization.decision` with subject, action, resource, tenant, policy version, result, and request ID.
 
-**Không log** raw access token, refresh token, session cookie, OTP, private key hoặc signed URL đầy đủ. Có thể dùng ID/fingerprint được kiểm soát để tương quan event. Hạn chế người đọc audit và đặt retention phù hợp.
+**Never log** raw access tokens, refresh tokens, session cookies, OTPs, private keys, or full signed URLs. Controlled IDs/fingerprints can be used to correlate events. Restrict audit log readers and set appropriate retention.
 
-Ví dụ metrics:
+Example metrics:
 
 ~~~text
 access_token_rejected_total{reason="expired"} 104
@@ -479,37 +479,37 @@ refresh_token_requests_total{outcome="replay_detected"} 2
 authorization_denied_total{reason_group="role_revoked"} 9
 ~~~
 
-Không dùng raw user ID hoặc token ID làm metric label vì có thể tiết lộ dữ liệu và gây cardinality rất lớn.
+Do not use raw user IDs or token IDs as metric labels because they can disclose data and cause massive cardinality.
 
-## 20. Kiểm thử expiry và phân quyền
+## 20. Testing expiry and authorization
 
-Để test chính xác, dùng **controlled clock** và token test được ký bằng khóa hợp lệ. Tạo fixture hai tenant Acme/Beta, An có role ADMIN ở Acme, Bình chỉ có VIEWER, một tài liệu có ACL riêng, cùng mock PIP/PDP có thể bị timeout hoặc thay quyền giữa request.
+To test accurately, use a **controlled clock** and test tokens signed with valid keys. Create fixtures for two tenants Acme/Beta, An with the ADMIN role in Acme, Binh with only VIEWER, a document with a custom ACL, plus a mock PIP/PDP capable of timing out or changing permissions mid-request.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Token có `now < nbf` | Bị từ chối trước thời điểm cho phép |
-| Token có `now < exp`, chữ ký và claims đúng | Qua xác thực, vẫn phải kiểm tra quyền trên resource |
-| `now == exp` | Hết hạn theo quy tắc chuẩn; nếu cấu hình leeway thì kiểm tra đúng dung sai |
-| `now > exp` vượt leeway | 401, không có side effect |
-| Token thiếu `exp` khi profile yêu cầu | Bị từ chối |
-| `exp` sai kiểu hoặc nhầm mili giây | Bị từ chối theo validation của profile |
-| Sai chữ ký, issuer, audience hoặc token type | 401 dù token chưa hết hạn |
-| JWT có role admin cũ nhưng role đã bị thu hồi | Không thực thi hành động admin theo yêu cầu thu hồi |
-| User thuộc Acme gửi ID tài nguyên của Beta | Không vượt tenant; không lộ metadata Beta |
-| Access token hết hạn nhưng refresh còn hạn | API trả 401; refresh chỉ qua auth server |
-| Refresh token đã hết hạn hoặc revoked | Không cấp token mới |
-| Refresh token bị dùng lại sau rotation | Reuse bị xử lý theo policy |
-| Hai refresh đồng thời | Rotation atomic, không tạo hai successor active trái quy tắc |
-| Session idle hoặc absolute timeout | Session không còn hợp lệ dù cookie còn |
-| Logout rồi dùng lại token cũ | Xử lý đúng cơ chế revocation đã thiết kế |
-| Token hợp lệ nhưng ACL/clearance không đạt | DENY theo policy; không lộ tài nguyên |
-| Cache ALLOW còn sống sau `exp` | Không được chấp nhận token hết hạn |
-| PDP bắt buộc timeout | Không thực thi; lỗi an toàn, không fail open |
-| Step-up bằng chứng hết hạn | Yêu cầu xác minh tăng cường lại |
-| Role bị thu hồi khi transaction đang chạy | Kiểm tra quyền ở điểm commit theo chính sách |
-| Signed URL còn hạn sau khi role bị thu hồi | Hành vi đúng mô hình thu hồi capability đã quy định |
+| Token with `now < nbf` | Rejected before effective start time |
+| Token with `now < exp`, valid signature and claims | Passes authentication; must still check resource permissions |
+| `now == exp` | Expired per standard rule; if leeway configured, verify exact tolerance |
+| `now > exp` beyond leeway | 401, no side effects |
+| Token missing `exp` when profile requires it | Rejected |
+| Wrong type for `exp` or milliseconds instead of seconds | Rejected per profile validation |
+| Wrong signature, issuer, audience, or token type | 401 even if token has not expired |
+| JWT has old admin role but role was revoked | Admin action not executed per revocation requirement |
+| User in Acme sends Beta resource ID | No cross-tenant bypass; no Beta metadata leaked |
+| Access token expired while refresh token unexpired | API returns 401; refresh only through auth server |
+| Refresh token expired or revoked | No new token issued |
+| Refresh token reused after rotation | Reuse handled per policy |
+| Two concurrent refreshes | Atomic rotation; no two active successors created illegally |
+| Session idle or absolute timeout | Session no longer valid despite cookie remaining |
+| Logout followed by reusing old token | Handled according to designed revocation mechanism |
+| Valid token but ACL/clearance insufficient | DENY per policy; resource not disclosed |
+| Cached ALLOW alive past `exp` | Expired token must not be accepted |
+| Mandatory PDP times out | No execution; safe failure, never fail open |
+| Step-up evidence expired | Re-verification required |
+| Role revoked while transaction is running | Permissions re-checked at commit point per policy |
+| Signed URL unexpired after role revocation | Behavior matches defined capability revocation model |
 
-Các bất biến để tự động hóa:
+Invariants to automate:
 
 ~~~text
 assert accepted_token_implies_verified_signature_issuer_audience_type
@@ -521,33 +521,33 @@ assert cross_tenant_access_requires_verified_membership
 assert denied_sensitive_action_has_no_business_side_effect
 ~~~
 
-Không chỉ unit test `exp`; cần integration test API thật, cache, đồng hồ các node, concurrent refresh và quyền bị thu hồi. Test mốc thời gian phải sử dụng cùng cấu hình leeway như production.
+Do not limit testing to unit tests on `exp`; run integration tests covering real APIs, caches, node clocks, concurrent refreshes, and revoked permissions. Timestamp boundary tests must use the same leeway configuration as production.
 
-## 21. Bài tập thực hành và checklist
+## 21. Practical exercise and checklist
 
-**Đề bài:** Xây `GET /reports/{id}` và `POST /reports/{id}/export` cho tenant Acme/Beta. `REPORT_VIEWER` được đọc; `REPORT_ADMIN` được đọc và export. Báo cáo có thể có ACL/clearance. Access token có `exp`, `iss`, `aud` và `sub`. Session và refresh token có expiry riêng.
+**Prompt:** Build `GET /reports/{id}` and `POST /reports/{id}/export` for tenants Acme/Beta. `REPORT_VIEWER` can read; `REPORT_ADMIN` can read and export. Reports may have ACLs/clearances. Access tokens carry `exp`, `iss`, `aud`, and `sub`. Sessions and refresh tokens have separate expirations.
 
-Yêu cầu thực hành:
+Practice requirements:
 
-1. Thiết kế middleware xác minh token ở server, gồm signature, alg, issuer, audience, token type, `exp` và `nbf`.
-2. Viết hàm `authorize(subject, action, resource, context)` kiểm tra role, tenant, clearance, ACL hiện hành.
-3. Dùng revision hoặc introspection để xử lý JWT mang role cũ sau khi thu hồi quyền; nêu rõ yêu cầu nhất quán.
-4. Thiết kế refresh rotation nguyên tử, client single-flight và chính sách phát hiện replay.
-5. Kiểm tra expiry và revocation trước khi dùng cached ALLOW; giới hạn hiệu lực signed URL, session, step-up.
-6. Định nghĩa HTTP 401/403/404/503 và audit event không chứa credential.
-7. Kiểm thử timestamp biên, sai issuer/audience, role bị thu hồi, cross-tenant, concurrency và lỗi PDP.
+1. Design server-side token verification middleware covering signature, alg, issuer, audience, token type, `exp`, and `nbf`.
+2. Write `authorize(subject, action, resource, context)` checking current role, tenant, clearance, and ACL.
+3. Use revisions or introspection to handle JWTs carrying stale roles after permission revocation; state consistency requirements explicitly.
+4. Design atomic refresh rotation, client single-flight refresh, and replay detection policy.
+5. Check expiry and revocation before using cached ALLOW; bound the lifetimes of signed URLs, sessions, and step-up auth.
+6. Define HTTP 401/403/404/503 responses and credential-free audit events.
+7. Test boundary timestamps, wrong issuer/audience, revoked roles, cross-tenant access, concurrency, and PDP failures.
 
-**Checklist trước khi triển khai:**
+**Pre-deployment checklist:**
 
-- Mọi protected endpoint có xác thực token trước khi dùng quyền cache không?
-- `exp` có được yêu cầu đúng kiểu, so theo giây và theo đồng hồ server?
-- Clock tolerance có được giới hạn, đo đạc và kiểm thử?
-- Access token, ID token, refresh token có được tách mục đích?
-- Token còn hạn nhưng role/ACL/tenant đổi có được đánh giá lại theo policy?
-- Session/logout và token revocation có hiệu lực trên mọi API cần thiết?
-- Refresh rotation có chống replay và xử lý hai request đồng thời?
-- HTTP response và client refresh có tránh vòng lặp hoặc retry gây side effect?
-- Log có đủ thời điểm phát hành/hết hạn mà không lưu token thô?
-- Hành động nhạy cảm có kiểm tra lại quyền tại thời điểm commit không?
+- Do all protected endpoints verify the token before using cached permissions?
+- Is `exp` required with the right type, compared in seconds against the server clock?
+- Is clock tolerance bounded, measured, and tested?
+- Are access tokens, ID tokens, and refresh tokens separated by purpose?
+- Are unexpired tokens re-evaluated per policy when roles/ACLs/tenants change?
+- Do session/logout and token revocation take effect across all necessary APIs?
+- Does refresh rotation prevent replays and handle concurrent requests?
+- Do HTTP responses and client refresh logic avoid loops or retries causing duplicate side effects?
+- Do logs include issuance/expiration timestamps without storing raw tokens?
+- Do sensitive actions re-check permissions at commit time?
 
-**Ghi nhớ:** `exp` giới hạn thời điểm chấp nhận token; nó không chứng minh quyền nghiệp vụ còn hiệu lực. Một yêu cầu an toàn phải **xác thực token và thời gian tại server**, rồi **phân quyền trên subject–action–resource–context** với role, membership, tenant và ACL đủ mới. Access token, refresh token, session, step-up và cache có vòng đời riêng; expiry cần phối hợp với revocation, rotation, kiểm toán và kiểm thử để tránh sử dụng quyền cũ.
+**Takeaway:** `exp` bounds when a token is accepted; it does not prove business permissions remain valid. A secure request must **verify token and time on the server**, then **authorize on subject–action–resource–context** with sufficiently fresh roles, memberships, tenants, and ACLs. Access tokens, refresh tokens, sessions, step-up proofs, and caches each have separate lifecycles; expiry must work alongside revocation, rotation, auditing, and testing to prevent the use of stale permissions.

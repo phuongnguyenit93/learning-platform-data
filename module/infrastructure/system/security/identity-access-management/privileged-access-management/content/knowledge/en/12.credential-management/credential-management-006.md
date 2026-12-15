@@ -1,475 +1,475 @@
-# Credential ownership
+# Credential Ownership
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Credential management**, credential ownership là việc xác định ai chịu trách nhiệm về nhu cầu tồn tại, cách sử dụng và vòng đời của một credential. Trách nhiệm này phải được gắn với đúng tài khoản, hệ thống đích, bên phụ thuộc và cơ chế xử lý khi có thay đổi hoặc sự cố.
+In the **Credential management** chapter, credential ownership is the determination of who is accountable for the business need, usage, and lifecycle of a credential. This accountability must be bound to the right account, target systems, dependent parties, and handling mechanisms when changes or incidents occur.
 
-Trong **Privileged Access Management (PAM)**, credential có thể phục vụ tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Ownership rõ ràng là đầu vào để kiểm kê quyền, thực hiện least privilege, lựa chọn JIT/JEA, vận hành vault, luân chuyển credential, giám sát phiên và lưu bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+In **Privileged Access Management (PAM)**, credentials may serve administrative accounts, service accounts, and sensitive infrastructure. Clear ownership is an input to entitlement inventory, enforcing least privilege, selecting JIT/JEA, operating vaults, rotating credentials, monitoring sessions, and storing evidence for audit and incident response.
 
-**Một credential đã nằm trong vault vẫn có thể chưa có owner hợp lệ. Người quản trị kho không tự trở thành người chịu trách nhiệm về mọi nhu cầu sử dụng bí mật trong kho.**
+**A credential already stored in a vault may still lack a valid owner. Vault administrators do not automatically become accountable for every use case of secrets inside the vault.**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ownership với quyền đọc bí mật và quyền quản trị kỹ thuật.
-- Ánh xạ credential tới tài khoản, tài nguyên, dịch vụ và các bên sử dụng.
-- Xác lập owner có thẩm quyền, còn hiệu lực và có khả năng nhận việc.
-- Phân công trách nhiệm trong rotation, thu hồi và xử lý sự cố.
-- Chuyển giao ownership mà không bỏ sót quyền hoặc credential cũ.
-- Xử lý credential chưa rõ owner và đo độ bao phủ ownership bằng bằng chứng.
+- Distinguish ownership from secret-reading permissions and technical administration rights.
+- Map credentials to accounts, resources, services, and consumers.
+- Establish an owner who has authority, active standing, and the capacity to act on assignments.
+- Assign responsibilities across rotation, revocation, and incident handling.
+- Transfer ownership without overlooking old privileges or credentials.
+- Handle credentials with unclear owners and measure ownership coverage with evidence.
 
-## 1. Ownership thực sự có nghĩa gì?
+## 1. What Does Ownership Actually Mean?
 
-Credential owner là đầu mối được tổ chức giao trách nhiệm bảo đảm credential được quản lý phù hợp với mục đích đã chấp nhận.
+A credential owner is the designated point of contact assigned by the organization to ensure the credential is managed in accordance with its approved purpose.
 
-Tùy mô hình tổ chức, owner có thể là chủ sở hữu dịch vụ, account owner hoặc một vai trò chuyên trách. Điều quan trọng là trách nhiệm được xác định rõ, có thẩm quyền tương ứng và phân giải được tới người hoặc nhóm đang nhận việc.
+Depending on organizational structure, the owner may be a service owner, account owner, or a dedicated role. What matters is that accountability is clearly defined, backed by matching authority, and resolvable to a person or group currently taking action.
 
-Các trách nhiệm thường gồm:
+Responsibilities typically include:
 
-1. Giải thích credential còn cần cho nhiệm vụ nào.
-2. Xác định tài khoản và tài nguyên liên quan.
-3. Duy trì danh sách bên phụ thuộc trong phạm vi quản lý.
-4. Phối hợp review quyền và đường sử dụng.
-5. Bảo đảm có kế hoạch rotation, thu hồi và phục hồi phù hợp.
-6. Xử lý hoặc chuyển đúng thẩm quyền khi có cảnh báo, ngoại lệ hay sự cố.
-7. Chuyển giao trách nhiệm khi dịch vụ, con người hoặc cơ cấu tổ chức thay đổi.
+1. Explaining why the credential is still needed and for which tasks.
+2. Identifying associated accounts and resources.
+3. Maintaining the list of dependent parties within the managed scope.
+4. Coordinating reviews of permissions and usage paths.
+5. Ensuring appropriate plans exist for rotation, revocation, and recovery.
+6. Acting or routing to proper authority when alerts, exceptions, or incidents occur.
+7. Handing over responsibilities when services, personnel, or organizational structures change.
 
-Owner không nhất thiết tự thực hiện mọi thao tác. Đội PAM có thể chạy rotation, đội ứng dụng cập nhật cấu hình và đội bảo mật điều phối điều tra. Ownership bảo đảm những phần việc đó có người chịu trách nhiệm kết nối và theo dõi đến kết quả.
+The owner does not necessarily execute every operation personally. The PAM team may run rotations, the application team may update configurations, and the security team may coordinate investigations. Ownership ensures those workstreams have someone accountable for connecting and tracking them to completion.
 
-### Những điều ownership không tự cấp
+### What Ownership Does Not Automatically Grant
 
-| Nhãn hoặc trách nhiệm | Không tự đồng nghĩa với |
+| Label or responsibility | Does not automatically mean |
 | --- | --- |
-| Owner của credential | Được xem giá trị bí mật bất cứ lúc nào |
-| Owner của dịch vụ | Được tự cấp mọi quyền trên tài nguyên |
-| Người tạo credential | Owner dài hạn đã được xác nhận |
-| Người quản trị vault | Hiểu và chịu trách nhiệm mọi phụ thuộc ứng dụng |
-| Người được dùng credential | Được sửa owner, policy hoặc quy trình phê duyệt |
-| Người chấp nhận rủi ro | Được thực hiện mọi thay đổi kỹ thuật ngoài phạm vi ủy quyền |
+| Owner of a credential | Permitted to view the secret value at any time |
+| Owner of a service | Permitted to self-grant any privilege on resources |
+| Creator of a credential | Confirmed long-term owner |
+| Vault administrator | Understands and owns all application dependencies |
+| Credential consumer | Permitted to change owner, policy, or approval workflow |
+| Risk acceptor | Permitted to make technical changes outside delegated authority |
 
-Nếu một hệ thống dùng trường owner làm đầu vào phân quyền, hành vi đó phải được thiết kế rõ và kiểm soát riêng. Không để một thay đổi metadata trở thành cách tự cấp quyền đọc bí mật.
+If a system uses the owner field as an input to authorization, that behavior must be explicitly designed and separately controlled. Never allow a metadata change to become a way to self-grant secret-reading permissions.
 
-## 2. Phân biệt tài khoản, credential và phiên bản
+## 2. Distinguishing Accounts, Credentials, and Versions
 
-Một principal có thể có nhiều credential. Một credential cũng có thể đang bị nhiều bên dùng chung. Vì vậy, chỉ gắn owner vào tên tài khoản thường chưa đủ.
+A single principal can have multiple credentials. A single credential can also be shared by multiple parties. Therefore, attaching an owner solely to an account name is often insufficient.
 
 ~~~text
-Dịch vụ và tài nguyên
+Services and resources
         |
         v
-Principal / tài khoản
+Principal / account
         |
-        +--> Credential A --> phiên bản hiện tại và lịch sử
+        +--> Credential A --> current version and history
         |
-        +--> Credential B --> phiên bản hiện tại và lịch sử
+        +--> Credential B --> current version and history
         |
-        +--> Cơ chế nhận danh tính khác
+        +--> Other identity-assertion mechanisms
                     |
                     v
-            Các bên sử dụng
+                Consumers
 ~~~
 
-Ví dụ, một tài khoản dịch vụ có hai khóa truy cập, mỗi khóa đang được dùng bởi một hệ thống khác nhau. Account owner có thể giống nhau, nhưng thông tin phụ thuộc và kế hoạch chuyển đổi của từng khóa phải được theo dõi.
+For example, a service account has two access keys, each used by a different system. The account owner may be the same, yet dependency details and cutover plans for each key must be tracked individually.
 
-### Những quan hệ cần biết
+### Relationships That Must Be Known
 
-| Quan hệ | Câu hỏi |
+| Relationship | Question |
 | --- | --- |
-| Credential với principal | Credential xác thực cho danh tính nào? |
-| Principal với tài nguyên | Danh tính có thể tác động tới đâu? |
-| Credential với nguồn cấp | Nơi nào có thẩm quyền phát hành, đổi hoặc thu hồi? |
-| Credential với bên sử dụng | Ứng dụng, job, người hoặc broker nào nhận và dùng? |
-| Credential với vault | Bản ghi nào quản lý, phiên bản và policy nào áp dụng? |
-| Credential với owner | Ai chịu trách nhiệm và từ thời điểm nào? |
+| Credential to principal | Which identity does the credential authenticate? |
+| Principal to resources | Where can the identity act? |
+| Credential to issuer | Where lies the authority to issue, change, or revoke? |
+| Credential to consumers | Which apps, jobs, humans, or brokers receive and use it? |
+| Credential to vault | Which record manages it, and which version and policy apply? |
+| Credential to owner | Who is accountable and since when? |
 
-Hai bản ghi vault có thể vô tình tham chiếu cùng một credential ở đích. Nếu mỗi bản ghi được giao owner khác nhau và rotation độc lập, hệ thống có thể lệch trạng thái. Cần đối soát quan hệ thực tế trước khi coi chúng là hai đối tượng độc lập.
+Two vault records may accidentally reference the same credential at the target. If each record is assigned a different owner and rotated independently, systems can drift out of sync. Reconcile actual relationships before treating them as two independent objects.
 
-Không so sánh hoặc phát tán giá trị bí mật chỉ để nhận diện quan hệ. Ưu tiên ID gốc, tham chiếu quản lý và bằng chứng được bảo vệ theo khả năng hệ thống.
+Do not compare or distribute secret values solely to identify relationships. Prefer native IDs, managed references, and protected evidence per system capabilities.
 
-## 3. Các vai trò liên quan cần được tách rõ
+## 3. Related Roles That Must Be Clearly Separated
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 | --- | --- |
-| Credential owner | Điều phối nhu cầu, phụ thuộc và vòng đời của credential được giao |
-| Account owner | Chịu trách nhiệm mục đích và vòng đời principal |
-| Resource owner | Xác nhận phạm vi quyền được chấp nhận trên tài nguyên |
-| Chủ sở hữu dịch vụ hoặc kỹ thuật | Xác nhận cách dùng, phụ thuộc, tác động và phục hồi dịch vụ |
-| Consumer owner | Chịu trách nhiệm một ứng dụng, job hoặc bên đang dùng credential |
-| Đội vận hành PAM hoặc custodian | Vận hành vault, connector, policy và thao tác được giao |
-| Người phê duyệt truy cập | Quyết định yêu cầu trong phạm vi được ủy quyền |
-| Đội bảo mật hoặc ứng phó | Phân tích rủi ro, giám sát và xử lý sự cố theo quy trình |
-| Người có thẩm quyền chấp nhận rủi ro | Quyết định ngoại lệ trong phạm vi tổ chức giao |
+| Credential owner | Coordinates need, dependencies, and lifecycle of the assigned credential |
+| Account owner | Accountable for the purpose and lifecycle of the principal |
+| Resource owner | Confirms acceptable privilege scope on the resource |
+| Service or technical owner | Confirms usage, dependencies, impact, and service recovery |
+| Consumer owner | Accountable for an application, job, or party using the credential |
+| PAM operations team or custodian | Operates vaults, connectors, policies, and assigned operations |
+| Access approver | Decides on requests within delegated scope of responsibility |
+| Security or response team | Analyzes risk, monitors, and handles incidents per procedure |
+| Risk-accepting authority | Decides on exceptions within authority delegated by the organization |
 
-Một người có thể giữ nhiều vai trò, nhưng cần kiểm tra xung đột trong từng hành động. Khác tên vai trò không tạo ra độc lập nếu cùng một người vừa yêu cầu, tự duyệt và tự thay policy.
+One person may hold multiple roles, but conflicts must be checked per action. Different role names do not create independence if the same person requests, self-approves, and modifies policy.
 
-### Một đầu mối chịu trách nhiệm cho mỗi đối tượng
+### One Accountable Point of Contact per Object
 
-Một mô hình dễ vận hành là có một đầu mối ownership chính cho mỗi credential trong phạm vi xác định, kèm những bên phối hợp và đại diện dự phòng.
+An operationally practical model is having one primary ownership point of contact per credential within a defined scope, alongside coordinating parties and backup delegates.
 
-Điều này không có nghĩa đầu mối đó thay thế mọi thẩm quyền. Resource owner vẫn quyết định phạm vi quyền trên tài nguyên; consumer owner vẫn phải xác nhận việc chuyển đổi của ứng dụng mình.
+This does not mean that point of contact replaces all other authorities. The resource owner still decides privilege scope on the resource; consumer owners must still confirm cutover for their respective applications.
 
-Nếu một credential phục vụ nhiều dịch vụ, cần đánh giá khả năng tách. Khi chưa tách được, phải có đầu mối điều phối chung và trách nhiệm cụ thể của từng bên. Ghi “nhiều đội cùng sở hữu” mà không có người nhận việc thường chỉ che khoảng trống.
+If a credential serves multiple services, evaluate splitting it. While unsplit, there must be a shared coordination contact and specific responsibilities for each party. Writing "co-owned by multiple teams" without anyone taking action usually masks a gap.
 
-## 4. Hợp đồng ownership tối thiểu
+## 4. Minimum Ownership Contract
 
-Một bản ghi ownership cần giúp người khác biết phải liên hệ ai, vì việc gì và với thẩm quyền nào.
+An ownership record should help others know whom to contact, for what purpose, and with what authority.
 
-| Nhóm thông tin | Nội dung cần có |
+| Information group | Required content |
 | --- | --- |
-| Định danh | ID credential, principal và hệ thống hoặc nguồn xác thực |
-| Phạm vi | Môi trường, tài nguyên, loại credential, mục đích sử dụng |
-| Trách nhiệm | Vai trò owner, nhóm chịu trách nhiệm, người tiếp nhận hiện tại |
-| Thẩm quyền | Nguồn chỉ định, bằng chứng chấp nhận, phạm vi ủy quyền |
-| Hiệu lực | Thời điểm bắt đầu, trạng thái, lịch hoặc điều kiện review |
-| Phối hợp | Resource owner, technical owner và các consumer owner |
-| Vòng đời | Chính sách rotation, thu hồi, xác minh và xử lý lỗi |
-| Dự phòng | Người hoặc nhóm thay thế, giới hạn ủy quyền và escalation |
-| Bằng chứng | Tham chiếu quyết định, thay đổi và kết quả xác minh |
+| Identification | Credential ID, principal, and authentication system or source |
+| Scope | Environment, resources, credential type, intended usage |
+| Accountability | Owner role, accountable group, current assignee/contact |
+| Authority | Assignment source, acceptance evidence, delegation scope |
+| Validity | Effective start time, status, review schedule or conditions |
+| Coordination | Resource owner, technical owner, and consumer owners |
+| Lifecycle | Rotation policy, revocation, verification, and error handling |
+| Backup | Substitute person or group, delegation limits, and escalation |
+| Evidence | References to decisions, changes, and verification results |
 
-Không điền giá trị mật khẩu, token hoặc khóa riêng vào bản ghi ownership. Ngay cả metadata cũng cần giới hạn quyền xem vì nó mô tả các đường đặc quyền.
+Do not enter passwords, tokens, or private keys into ownership records. Even metadata requires viewing restrictions because it describes privileged paths.
 
-### Một mailbox chưa đủ
+### A Mailbox Alone Is Not Enough
 
-Mailbox nhóm hoặc kênh hỗ trợ có ích cho liên hệ, nhưng cần thêm:
+A group mailbox or support channel is useful for contact, but you also need:
 
-- Cơ chế giao việc.
-- Người đang chịu trách nhiệm tiếp nhận.
-- Người có quyền quyết định.
-- Đường chuyển tiếp khi không phản hồi.
-- Cách duy trì thành viên và đại diện khi thay đổi nhân sự.
+- A task assignment mechanism.
+- Someone currently accountable for intake.
+- Someone authorized to make decisions.
+- An escalation path when there is no response.
+- A way to maintain membership and delegates when staff changes.
 
-Nếu mọi thông báo được gửi nhưng không có ai nhận trách nhiệm, hệ thống chưa giải quyết được ownership.
+If every notification is sent yet nobody takes responsibility, the system has not solved ownership.
 
-## 5. Xác lập owner bằng bằng chứng
+## 5. Establishing Owners with Evidence
 
-### 5.1. Thu thập ứng viên
+### 5.1. Gathering Candidates
 
-Có thể tìm owner ứng viên từ hồ sơ dịch vụ, người bảo trợ tài khoản, cấu hình triển khai, tham chiếu ứng dụng, lịch sử thay đổi hoặc nguồn quản lý được chấp nhận.
+Candidate owners can be found in service catalogs, account sponsors, deployment configurations, application references, change history, or accepted management sources.
 
-Những dữ liệu đó là dấu hiệu để đối soát, không phải lúc nào cũng là quyết định cuối cùng.
+These data points are signals for reconciliation, not always the final decision.
 
-Ví dụ:
+For example:
 
-- Người tạo khóa có thể chỉ thực hiện yêu cầu thay mặt một đội khác.
-- Nhãn tên ứng dụng có thể đã cũ.
-- Người thường dùng tài khoản có thể là nhà thầu hoặc đội hỗ trợ.
-- Một principal không có log gần đây vẫn có thể phục vụ công việc theo chu kỳ dài.
+- The key creator may have merely fulfilled a request on behalf of another team.
+- An application name label may be outdated.
+- Frequent users of the account might be contractors or a support team.
+- A principal without recent logs may still serve a long-cycle task.
 
-### 5.2. Xác nhận đúng phạm vi và thẩm quyền
+### 5.2. Confirming Right Scope and Authority
 
-Cần đối chiếu credential với principal, môi trường, tài nguyên và mục đích. Sau đó kiểm tra owner ứng viên có thực sự chịu trách nhiệm trong phạm vi đó không.
+Cross-check the credential against the principal, environment, resources, and purpose. Then verify whether the candidate owner is genuinely accountable within that scope.
 
-Một đội vận hành môi trường thử nghiệm không tự trở thành owner của credential production chỉ vì tên giống nhau.
+A team operating a test environment does not automatically become owner of a production credential simply because names match.
 
-Không tin trường owner do người yêu cầu tự gửi nếu chưa đối chiếu nguồn thẩm quyền.
+Do not trust a requester-submitted owner field without verifying against an authoritative source.
 
-### 5.3. Chấp nhận trách nhiệm
+### 5.3. Accepting Responsibility
 
-Owner được chỉ định cần biết những gì đang nhận:
+The assigned owner needs to understand what they are taking on:
 
-- Mục đích và mức ảnh hưởng.
-- Những consumer đã biết cùng khoảng trống kiểm kê.
-- Các vấn đề rotation hoặc thu hồi đang tồn tại.
-- Ngoại lệ và công việc chưa hoàn tất.
-- Điều kiện nhận việc và escalation.
+- Purpose and potential impact.
+- Known consumers alongside inventory gaps.
+- Existing rotation or revocation issues.
+- Exceptions and incomplete work.
+- Acceptance conditions and escalation paths.
 
-Lưu bằng chứng chỉ định và chấp nhận. Một ô tên được điền trong danh sách không tự chứng minh việc chuyển giao đã hoàn tất.
+Store evidence of both assignment and acceptance. Filling a name into a list cell does not by itself prove handover is complete.
 
-### 5.4. Xác minh khả năng vận hành
+### 5.4. Verifying Operational Capability
 
-Có thể xác minh bằng việc phân giải đúng đầu mối, giao được một công việc review hoặc xác nhận được quy trình xử lý. Không cần tiết lộ bí mật cho owner để chứng minh họ đã nhận trách nhiệm.
+Verification can include resolving the right point of contact, successfully assigning a review task, or confirming the handling workflow. There is no need to disclose the secret to the owner to prove they accepted responsibility.
 
-Nếu owner không có khả năng điều phối công việc hoặc không có phạm vi thẩm quyền phù hợp, cần sửa mô hình trách nhiệm thay vì chỉ đổi tên trường.
+If the owner lacks the ability to coordinate work or lacks matching authority scope, fix the accountability model rather than just changing a field name.
 
-## 6. Ownership trong vòng đời credential
+## 6. Ownership Across the Credential Lifecycle
 
 ~~~mermaid
 flowchart TD
-    Need[Nhu cầu và chủ thể được xác nhận] --> Assign[Chỉ định và chấp nhận owner]
-    Assign --> Manage[Đưa vào quản lý PAM]
-    Manage --> Use[Sử dụng theo chính sách]
-    Use --> Review[Review nhu cầu, quyền và phụ thuộc]
-    Review --> Rotate[Luân chuyển và xác minh]
+    Need[Need and principal confirmed] --> Assign[Assign and accept owner]
+    Assign --> Manage[Onboard into PAM management]
+    Manage --> Use[Use per policy]
+    Use --> Review[Review need, privileges, and dependencies]
+    Review --> Rotate[Rotate and verify]
     Rotate --> Use
-    Review --> Transfer[Chuyển giao ownership]
+    Review --> Transfer[Transfer ownership]
     Transfer --> Use
-    Review --> Retire[Thu hồi và kết thúc]
-    Manage --> Gap[Phát hiện khoảng trống]
-    Gap --> Resolve[Điều phối xử lý và ghi bằng chứng]
+    Review --> Retire[Revoke and retire]
+    Manage --> Gap[Gap detected]
+    Gap --> Resolve[Coordinate remediation and record evidence]
     Resolve --> Review
 ~~~
 
-Các trạng thái này mang tính khái niệm. Hệ thống thực tế cần quy tắc chuyển trạng thái và bằng chứng tương ứng.
+These states are conceptual. Real systems need state transition rules and corresponding evidence.
 
-### Khi tạo hoặc onboarding
+### During Creation or Onboarding
 
-Cần xác lập owner cho đối tượng trước khi coi việc quản lý đã đầy đủ. Với credential được phát hiện sau khi đã tồn tại, có thể cần một trạng thái tạm thời để xử lý khoảng trống.
+Establish an owner for the object before considering management complete. For credentials discovered after already existing, a temporary state may be needed to resolve gaps.
 
-Không hợp thức hóa trạng thái đầy đủ bằng cách mặc định gán mọi credential chưa rõ cho đội PAM.
+Do not legitimize a "fully managed" status by defaulting all unclear credentials to the PAM team.
 
-### Khi rotation tạo phiên bản mới
+### When Rotation Creates a New Version
 
-Trách nhiệm thường tiếp tục theo credential hoặc principal được quản lý, nhưng cần giữ liên kết phiên bản và những thay đổi consumer.
+Accountability typically continues along the managed credential or principal, while preserving version links and consumer changes.
 
-Không để mỗi lần rotation tạo một bản ghi mới mất owner, cũng không tự sao chép một owner đã hết hiệu lực mà không có kiểm tra phù hợp.
+Do not let each rotation create an ownerless new record, nor automatically copy an expired owner without appropriate checks.
 
-### Khi kết thúc
+### Upon Retirement
 
-Owner xác nhận nhu cầu kết thúc trong phạm vi của mình; đội được giao thực hiện thu hồi và xác minh. Lịch sử ownership và quyết định cần tiếp tục giải thích được những hành động đã xảy ra.
+The owner confirms the end of business need within their scope; the assigned team executes revocation and verification. Ownership and decision history must continue to explain past actions.
 
-Xóa metadata trong vault không đồng nghĩa thu hồi credential hoặc tài khoản ở đích.
+Deleting metadata in the vault does not equal revoking the credential or account at the target.
 
-## 7. Trách nhiệm đối với least privilege, JIT và JEA
+## 7. Responsibilities Regarding Least Privilege, JIT, and JEA
 
-Credential owner phải phối hợp để giải thích vì sao credential cần tồn tại và cách sử dụng có phù hợp nhu cầu hay không.
+The credential owner must collaborate to explain why the credential needs to exist and whether its usage matches the business need.
 
-Những câu hỏi review hữu ích:
+Useful review questions:
 
-1. Principal đang có những khả năng nào?
-2. Credential này được phân phối cho những chủ thể nào?
-3. Có cần quyền hoặc bí mật thường trực không?
-4. Có thể tách nhiệm vụ hoặc dùng danh tính riêng không?
-5. Có thể cấp theo thời gian hoặc giới hạn tác vụ không?
-6. Ai có thể sửa điều kiện cấp hoặc tự tạo đường quyền mới?
-7. Bằng chứng nào cho thấy phạm vi hiện tại còn phù hợp?
+1. What capabilities does the principal currently hold?
+2. To which principals is this credential distributed?
+3. Are standing privileges or secrets necessary?
+4. Can duties be separated or distinct identities used?
+5. Can privileges be granted time-bound or task-restricted?
+6. Who can alter issuance conditions or create new privilege paths?
+7. What evidence shows the current scope remains appropriate?
 
-Owner không tự quyết định mọi quyền trên tài nguyên. Những thay đổi cần được resource owner hoặc bên có thẩm quyền tương ứng chấp nhận.
+The owner does not unilaterally decide all privileges on resources. Changes must be approved by the resource owner or the corresponding authority.
 
-### Secret ngắn hạn vẫn cần owner
+### Short-Lived Secrets Still Need Owners
 
-Credential được cấp ngắn hạn không làm mất nhu cầu xác định trách nhiệm. Cần có owner cho cơ chế cấp, policy, principal và workload sử dụng.
+Credentials issued with short lifetimes do not eliminate the need to assign accountability. Owners are needed for the issuance mechanism, policy, principal, and consuming workloads.
 
-Nếu hệ thống dùng danh tính workload thay cho mật khẩu tĩnh, vẫn phải quản lý quan hệ tin cậy, bên có thể nhận danh tính, quyền ở đích và vòng đời.
+If a system uses workload identities instead of static passwords, trust relationships, parties eligible to receive the identity, target permissions, and lifecycle still must be managed.
 
-### Hết hạn chưa chắc đã hết khả năng truy cập
+### Expiration Does Not Guarantee Access Has Ended
 
-Một lease hoặc yêu cầu JIT hết hạn trong PAM không tự chứng minh credential hoặc phiên tại đích đã mất tác dụng.
+An expired lease or JIT request in PAM does not by itself prove the credential or session at the target has stopped working.
 
-Owner cần biết cam kết thu hồi thực tế của cơ chế đang dùng và ai xác minh kết quả khi có lỗi.
+The owner must know the actual revocation guarantees of the mechanism in use and who verifies outcomes when errors occur.
 
-## 8. Ownership và danh sách consumer
+## 8. Ownership and the Consumer Inventory
 
-Một credential của tài khoản dịch vụ có thể được dùng bởi API, worker, job theo lịch và công cụ vận hành. Danh sách consumer là một phần quan trọng của trách nhiệm vòng đời.
+A service account credential may be used by APIs, workers, scheduled jobs, and operational tools. The consumer inventory is a key part of lifecycle accountability.
 
-Với mỗi consumer, nên biết:
+For each consumer, you should know:
 
-- Chủ sở hữu hoặc đầu mối kỹ thuật.
-- Môi trường chạy và mục đích sử dụng.
-- Cách nhận credential.
-- Thời điểm nạp lại và cơ chế cache.
-- Kết nối dài hạn hoặc connection pool.
-- Lịch chạy và những tác vụ hiếm.
-- Cách chuyển đổi và bằng chứng kiểm tra.
+- Technical owner or point of contact.
+- Runtime environment and business purpose.
+- How the credential is retrieved.
+- Reload timing and caching mechanisms.
+- Long-lived connections or connection pools.
+- Execution schedule and infrequent tasks.
+- Cutover method and verification evidence.
 
-### Đừng biến quan sát thành cam kết đầy đủ
+### Do Not Turn Observation into a Completeness Guarantee
 
-Không thấy một consumer trong log không chứng minh nó không tồn tại. Dữ liệu có thể thiếu hoặc cửa sổ quan sát không bao phủ chu kỳ công việc.
+Not seeing a consumer in logs does not prove it does not exist. Data may be incomplete, or the observation window may not cover the job's cycle.
 
-Nên phân biệt:
+Distinguish between:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Đã xác nhận | Consumer owner và bằng chứng phù hợp xác nhận quan hệ |
-| Có dấu hiệu | Có tham chiếu hoặc hoạt động cần đối soát |
-| Chưa rõ | Chưa đủ dữ liệu để kết luận |
-| Đã kết thúc | Có quyết định và bằng chứng xử lý trong phạm vi |
+| Confirmed | Consumer owner and appropriate evidence confirm the relationship |
+| Indicated | References or activity exist requiring reconciliation |
+| Unknown | Insufficient data to conclude |
+| Retired | Decision and handling evidence exist within scope |
 
-Credential owner điều phối tổng thể; từng consumer owner xác nhận phần mình. Không đóng công việc chuyển đổi chỉ vì ứng dụng chính đã hoạt động.
+The credential owner coordinates overall; each consumer owner confirms their portion. Do not close a cutover task solely because the main application is working.
 
-## 9. Hợp đồng vận hành cho rotation và thu hồi
+## 9. Operational Contract for Rotation and Revocation
 
-Một sự kiện vault báo thành công chưa chứng minh toàn bộ vòng đời đã được xử lý.
+A vault event reporting success does not prove the entire lifecycle was handled.
 
-| Phần việc | Trách nhiệm cần làm rõ |
+| Work item | Responsibility to clarify |
 | --- | --- |
-| Xác nhận nhu cầu thay đổi | Ai giải thích lý do và phạm vi? |
-| Kiểm kê phụ thuộc | Ai tổng hợp và ai xác nhận từng consumer? |
-| Thực hiện thay đổi | Ai có quyền thao tác tại nguồn có thẩm quyền? |
-| Cập nhật bên sử dụng | Ai chuyển cấu hình, nạp lại hoặc triển khai? |
-| Xác minh | Ai kiểm tra kết nối mới, tác vụ hợp lệ và hiệu lực credential cũ? |
-| Xử lý lỗi | Ai quyết định dừng, đối soát hoặc phục hồi? |
-| Đóng công việc | Ai xác nhận tiêu chí và ghi những phần còn lại? |
+| Confirm need for change | Who explains the reason and scope? |
+| Inventory dependencies | Who aggregates and who confirms each consumer? |
+| Execute change | Who holds permission to act at the authoritative source? |
+| Update consumers | Who updates configs, reloads, or deploys? |
+| Verify | Who tests new connections, valid tasks, and old credential validity? |
+| Handle errors | Who decides to halt, reconcile, or recover? |
+| Close work | Who confirms criteria and records remaining items? |
 
-Credential owner phải bảo đảm các trách nhiệm này không bị bỏ trống. Điều đó không có nghĩa owner phải được cấp quyền trực tiếp để thực hiện tất cả thao tác.
+The credential owner must ensure none of these responsibilities are left vacant. That does not mean the owner must be granted direct permissions to execute every step.
 
-### Trạng thái chưa xác định cần có người giữ việc
+### Uncertain States Need an Active Holder
 
-Nếu mất kết nối sau khi yêu cầu đổi mật khẩu, chưa biết đích đã đổi hay chưa, công việc vẫn cần người chịu trách nhiệm điều phối đối soát.
+If connection drops after a password-change request and it is unknown whether the target changed, the task still needs someone accountable for coordinating reconciliation.
 
-Không chuyển trạng thái thành hoàn tất chỉ vì đã gửi thông báo cho owner. Cũng không retry vô hạn nếu có nguy cơ làm lệch trạng thái hoặc khóa tài khoản.
+Do not transition the status to complete merely because a notification was sent to the owner. Also do not retry infinitely if doing so risks desynchronizing state or locking the account.
 
-### Thu hồi phải xét nhiều lớp
+### Revocation Must Consider Multiple Layers
 
-Cần phân biệt:
+Distinguish between:
 
-- Quyền lấy credential mới từ vault.
-- Credential đã được gửi hoặc sao chép.
-- Phiên và kết nối đang tồn tại.
-- Credential hoặc principal khác được tạo từ quyền ban đầu.
+- Permission to fetch new credentials from the vault.
+- Credentials already sent or copied.
+- Existing sessions and connections.
+- Other credentials or principals created using the initial privileges.
 
-Chặn lớp đầu không tự xử lý mọi lớp sau. Ownership phải gắn với kết quả cần đạt và người phối hợp ở hệ thống đích.
+Blocking the first layer does not automatically address all subsequent layers. Ownership must tie to desired outcomes and coordinating parties on the target system.
 
-## 10. Chuyển giao ownership
+## 10. Transferring Ownership
 
-Chuyển giao là thay đổi trách nhiệm có kiểm soát, không chỉ sửa một nhãn.
+Handover is a controlled transfer of accountability, not merely editing a label.
 
-### Quy trình khái niệm
+### Conceptual Workflow
 
-1. Xác định lý do, phạm vi và thời điểm hiệu lực.
-2. Xác minh bên nhận có thẩm quyền và năng lực phù hợp.
-3. Bàn giao principal, consumer, policy và các việc đang mở.
-4. Ghi nhận chấp nhận trách nhiệm.
-5. Cập nhật nguồn ánh xạ và workflow liên quan.
-6. Review quyền của bên cũ và bên mới.
-7. Xác minh đường liên hệ, nhận cảnh báo và escalation.
-8. Lưu lịch sử cùng phần chưa hoàn tất.
+1. Define reason, scope, and effective timestamp.
+2. Verify the recipient has appropriate authority and capacity.
+3. Hand over principals, consumers, policies, and open items.
+4. Record acceptance of accountability.
+5. Update mapping sources and related workflows.
+6. Review privileges of both the outgoing and incoming parties.
+7. Verify contact paths, alert routing, and escalation.
+8. Preserve history alongside incomplete items.
 
-Nếu chưa có bên nhận, cần ghi khoảng trống và dùng đường điều phối tạm thời. Không tiếp tục hiển thị một người đã rời tổ chức là owner hợp lệ chỉ để danh sách trông đầy đủ.
+If no recipient is available yet, record the gap and use a temporary coordination path. Do not continue displaying someone who left the organization as a valid owner just to keep the list looking complete.
 
-### Ownership thay đổi không tự thu hồi quyền
+### Ownership Change Does Not Automatically Revoke Privileges
 
-Bên cũ có thể vẫn:
+The previous party may still:
 
-- Nằm trong nhóm được đọc bí mật.
-- Có quyền mở phiên.
-- Giữ bản sao credential.
-- Có token hoặc phiên đang tồn tại.
-- Sửa được pipeline, workload hoặc policy liên quan.
+- Belong to a group permitted to read secrets.
+- Hold permission to open sessions.
+- Retain copies of credentials.
+- Hold active tokens or sessions.
+- Be able to modify related pipelines, workloads, or policies.
 
-Những khả năng này phải được review riêng theo cơ chế hệ thống.
+These capabilities must be reviewed separately per system mechanisms.
 
-### Có luôn phải đổi credential không?
+### Must Credentials Always Be Changed?
 
-Cần dựa trên đường tiếp cận và mục tiêu thu hồi. Nếu bên cũ biết bí mật dùng chung và không còn được phép sử dụng, chỉ bỏ tên owner không loại bỏ khả năng dùng bản sao; cần xử lý credential ở đích phù hợp.
+Base this on access paths and revocation goals. If the outgoing party knew a shared secret and is no longer permitted to use it, removing their owner name does not remove their ability to use copies; handle the credential at the target appropriately.
 
-Nếu thay đổi chỉ là trách nhiệm metadata và không tạo thay đổi về những bên được tiếp cận bí mật, không nên mặc định một rotation khẩn cấp mà chưa đánh giá nhu cầu và tác động.
+If the change is strictly metadata accountability and introduces no change in who can access secrets, do not default to emergency rotation without assessing need and impact.
 
-Trong trường hợp nghi ngờ lộ credential, phải xử lý theo quy trình sự cố, không dùng chuyển giao hành chính làm biện pháp thay thế.
+If credential compromise is suspected, follow incident response procedures rather than using an administrative handover as a substitute.
 
-## 11. Thay đổi nhân sự, dịch vụ và cơ cấu tổ chức
+## 11. Personnel, Service, and Organizational Changes
 
-### Người tạo credential nghỉ việc
+### Credential Creator Leaves the Organization
 
-Không tự động kết luận mọi credential do người đó tạo đều phải bị xóa ngay. Có thể đó là credential của dịch vụ đang hoạt động.
+Do not automatically conclude that every credential created by that person must be deleted immediately. It may belong to an active service.
 
-Cần xác định quyền cá nhân phải thu hồi, owner thực sự của dịch vụ và nhu cầu credential. Nếu tồn tại rủi ro khẩn cấp, người có thẩm quyền có thể quyết định containment theo quy trình mà không chờ hoàn tất việc tìm owner.
+Determine which personal privileges must be revoked, the service's actual owner, and the need for the credential. If urgent risk exists, authorized personnel may decide on containment per procedure without waiting to finish identifying an owner.
 
-### Dịch vụ chuyển đội
+### Service Transfers to Another Team
 
-Cần chuyển cả trách nhiệm và những liên kết vận hành: consumer, thông báo, policy, review, rotation, ngoại lệ và đường phục hồi.
+Transfer both accountability and operational links: consumers, notifications, policies, reviews, rotations, exceptions, and recovery paths.
 
-Một bản ghi owner mới không bảo đảm cảnh báo đã được chuyển đúng nơi hoặc bên nhận đã biết một job theo lịch dài.
+A new owner record does not guarantee alerts were rerouted properly or that the recipient knows about a long-interval scheduled job.
 
-### Dịch vụ tách hoặc hợp nhất
+### Services Split or Merge
 
-Credential dùng chung giữa nhiều dịch vụ có thể cần tách theo principal hoặc mục đích để giảm phạm vi ảnh hưởng.
+Credentials shared across multiple services may need splitting by principal or purpose to reduce blast radius.
 
-Nếu giữ dùng chung trong giai đoạn chuyển tiếp, phải có đầu mối điều phối, trách nhiệm từng consumer và thời hạn xem xét phù hợp. Không mặc định chuyển toàn bộ trách nhiệm sang đội đang giữ vault.
+If sharing continues during transition, establish a coordination contact, per-consumer responsibilities, and an appropriate review deadline. Do not default to shifting all responsibility to the team holding the vault.
 
-### Danh tính ngắn hạn hoặc tự động
+### Short-Lived or Automated Identities
 
-Credential được tạo bởi máy vẫn cần một owner tổ chức cho cơ chế tạo và workload. Tên của một job hoặc tài khoản tự động không tự thay thế trách nhiệm con người trong quản trị.
+Machine-generated credentials still need an organizational owner for the issuance mechanism and workload. A job name or automated account name does not replace human accountability in governance.
 
-## 12. Xử lý credential chưa có owner hợp lệ
+## 12. Handling Credentials Without a Valid Owner
 
-Cần phân biệt các tình huống:
+Distinguish these situations:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Chưa có owner | Chưa xác định ai chịu trách nhiệm |
-| Owner ứng viên | Có dấu hiệu nhưng chưa xác nhận |
-| Owner hết hiệu lực | Người hoặc nhóm không còn giữ trách nhiệm phù hợp |
-| Owner không liên hệ được | Cần kiểm tra cơ chế nhận việc và escalation |
-| Owner tranh chấp | Nhiều bên không thống nhất về phạm vi |
-| Credential không còn nhu cầu | Một kết luận khác, cần bằng chứng riêng |
+| No owner | Accountability has not been determined |
+| Candidate owner | Signals exist but are unconfirmed |
+| Invalidated owner | Person or group no longer holds appropriate responsibility |
+| Unreachable owner | Intake and escalation mechanisms must be checked |
+| Disputed ownership | Multiple parties disagree on scope |
+| Credential no longer needed | A separate conclusion requiring separate evidence |
 
-Credential chưa có owner không tự đồng nghĩa credential đang bị lộ hoặc không còn cần thiết. Tuy nhiên, đó là một khoảng trống kiểm soát cần xử lý.
+An unowned credential does not automatically mean the credential is exposed or unneeded. However, it is a control gap that must be addressed.
 
-### Luồng xử lý
+### Handling Flow
 
-1. Ghi định danh, phạm vi và bằng chứng quan sát.
-2. Đánh giá khả năng gây tác động và đường tiếp cận.
-3. Chỉ định đầu mối điều phối tạm thời có phạm vi rõ.
-4. Tìm owner ứng viên từ các nguồn được chấp nhận.
-5. Xác nhận nhu cầu và consumer.
-6. Chọn giữ có kiểm soát, chuyển giao, thu hẹp, tách hoặc thu hồi.
-7. Xác minh thay đổi và kết thúc trách nhiệm tạm thời.
+1. Record identifiers, scope, and observed evidence.
+2. Assess potential impact and access paths.
+3. Assign a temporary coordination point with clear scope.
+4. Identify candidate owners from accepted sources.
+5. Confirm business need and consumers.
+6. Choose controlled retention, transfer, narrowing, splitting, or revocation.
+7. Verify the change and close temporary responsibility.
 
-Thời hạn xử lý cần theo mức rủi ro và chính sách thực tế; không có một số ngày chung phù hợp mọi hệ thống.
+Remediation timelines should align with actual risk and policy; there is no universal day count fitting every system.
 
-### Đầu mối tạm thời không phải owner vĩnh viễn
+### Temporary Coordinators Are Not Permanent Owners
 
-Người điều phối tạm thời có thể chịu trách nhiệm tìm owner, hạn chế phân phối mới và theo dõi việc mở. Họ không tự nhận quyền quyết định nghiệp vụ trên mọi tài nguyên.
+A temporary coordinator may be responsible for finding an owner, restricting new distribution, and tracking open items. They do not gain business decision authority over arbitrary resources.
 
-Cần ghi thời hạn, phạm vi quyền và đường escalation. Không để một hàng đợi “unassigned” trở thành nơi cất credential đặc quyền không ai xem.
+Record duration, privilege scope, and escalation paths. Do not let an `"unassigned"` queue become a dumping ground for privileged credentials that nobody reviews.
 
-### Khi có dấu hiệu bị lạm dụng
+### When Signs of Abuse Appear
 
-Không đợi đủ thủ tục xác lập ownership mới bắt đầu ứng phó. Người có thẩm quyền theo quy trình sự cố có thể điều phối bảo toàn bằng chứng, hạn chế truy cập và xử lý credential hoặc phiên.
+Do not wait to complete ownership establishment formalities before responding. Authorities under incident response procedures can coordinate evidence preservation, restrict access, and handle credentials or sessions.
 
-Sau đó vẫn phải giải quyết ownership để tránh khoảng trống tái diễn.
+Afterward, still resolve ownership to prevent recurring gaps.
 
-## 13. Ownership cho các credential đặc biệt
+## 13. Ownership for Special Credentials
 
-### 13.1. Credential quản lý credential khác
+### 13.1. Credentials Managing Other Credentials
 
-Tài khoản reset, tài khoản reconciliation, danh tính quản trị vault hoặc khóa bảo vệ kho có thể tác động đến nhiều bí mật.
+Reset accounts, reconciliation accounts, vault administrative identities, or vault protection keys can impact many secrets.
 
-Cần xác định riêng owner, người được sử dụng, phạm vi thao tác, review và đường phục hồi. Không bỏ qua chúng vì chúng là “tài khoản kỹ thuật của công cụ PAM”.
+Separately define owners, authorized users, operation scope, reviews, and recovery paths. Do not skip them simply because they are "technical accounts of the PAM tool."
 
-### 13.2. Khóa và chứng thư
+### 13.2. Keys and Certificates
 
-Cần phân biệt owner của dịch vụ dùng khóa, đơn vị vận hành cơ chế phát hành và bên có thẩm quyền với quan hệ tin cậy tại đích.
+Distinguish the owner of the key-using service, the unit operating the issuing mechanism, and the authority over trust relationships at the target.
 
-Đổi hoặc thu hồi vật liệu ở nơi phát hành chưa tự chứng minh mọi đích đã ngừng chấp nhận hoặc mọi phiên đã kết thúc. Hành vi cụ thể phải được đưa vào hợp đồng vận hành.
+Changing or revoking material at the issuer does not by itself prove every target has stopped accepting it or every session has ended. Concrete behavior must be included in the operational contract.
 
-### 13.3. Credential khẩn cấp
+### 13.3. Emergency Credentials
 
-Ownership cần bao phủ mục đích phục hồi, điều kiện kích hoạt, cách phân phối được bảo vệ, bằng chứng và xử lý sau sử dụng.
+Ownership must cover recovery purpose, activation conditions, protected distribution, evidence, and post-use handling.
 
-Đường khẩn cấp phải được xem xét theo kịch bản mất phụ thuộc. Nếu muốn lấy credential phục hồi vault nhưng bắt buộc phải dùng chính vault đang hỏng, ownership cần phối hợp giải quyết phụ thuộc vòng đó.
+Emergency paths must be examined against dependency-loss scenarios. If retrieving vault recovery credentials requires using the very vault that is broken, ownership must coordinate resolving that circular dependency.
 
-### 13.4. Tài khoản cá nhân có đặc quyền
+### 13.4. Privileged Personal Accounts
 
-Danh tính cá nhân giúp truy vết, nhưng tổ chức vẫn cần trách nhiệm về quyền được cấp, tài nguyên và vòng đời khi người dùng chuyển vai trò.
+Personal identities aid traceability, yet the organization remains accountable for granted privileges, resources, and lifecycle when users change roles.
 
-Không coi “người dùng tự chịu trách nhiệm mật khẩu” là lý do bỏ review quyền, giám sát phiên hoặc thu hồi theo sự kiện.
+Do not treat "the user is responsible for their own password" as an excuse to skip privilege reviews, session monitoring, or event-driven revocation.
 
-## 14. Ví dụ xuyên suốt: credential của dịch vụ A
+## 14. End-to-End Example: Service A's Credential
 
-Một credential được tạo bởi kỹ sư triển khai cho tài khoản dịch vụ A. API A và một job báo cáo của đội B đang dùng cùng credential. Bản ghi vault còn ghi tên kỹ sư đã chuyển đội; rotation từng bị hoãn vì chưa biết lịch của job báo cáo.
+A credential was created by a deployment engineer for service account A. API A and a reporting job owned by team B use the same credential. The vault record still lists the engineer who transferred teams; rotation was previously postponed because the reporting job's schedule was unknown.
 
-### Phân tích
+### Analysis
 
-- Người tạo không còn là căn cứ đủ để giữ ownership hiện tại.
-- Đội PAM đang lưu bí mật nhưng không tự biết nhu cầu của hai consumer.
-- Đội A có thể là owner chính nếu được chỉ định và chấp nhận đúng phạm vi.
-- Đội B cần chịu trách nhiệm phần consumer của mình.
-- Quyền của tài khoản phải được resource owner xác nhận.
-- Việc trì hoãn rotation cần hồ sơ và người chịu trách nhiệm, không chỉ một ghi chú cũ.
+- The creator is no longer sufficient grounds to maintain current ownership.
+- The PAM team stores the secret but does not inherently know the needs of the two consumers.
+- Team A can serve as primary owner if designated and accepted within the proper scope.
+- Team B must own its consumer portion.
+- Account privileges must be confirmed by the resource owner.
+- Deferring rotation requires documentation and an accountable person, not just an old note.
 
-### Hướng xử lý
+### Resolution Approach
 
-1. Đối soát đúng principal, credential và tài nguyên.
-2. Chỉ định đầu mối điều phối trong khi xác nhận ownership.
-3. Xác nhận đội A nhận trách nhiệm chính và đội B nhận phần consumer.
-4. Kiểm kê cách nạp bí mật, cache và lịch chạy.
-5. Đánh giá tách tài khoản cho job B để giảm dùng chung.
-6. Lập kế hoạch rotation hoặc chuyển đổi phù hợp.
-7. Xác minh kết nối mới và tác vụ của cả hai bên.
-8. Review quyền và khả năng tiếp cận còn lại của kỹ sư cũ.
-9. Lưu lịch sử, quyết định và công việc còn mở.
+1. Reconcile the exact principal, credential, and resources.
+2. Assign a coordination contact while confirming ownership.
+3. Confirm team A accepts primary ownership and team B accepts its consumer part.
+4. Inventory secret-retrieval methods, caches, and run schedules.
+5. Evaluate splitting a separate account for job B to reduce sharing.
+6. Plan appropriate rotation or cutover.
+7. Verify new connections and tasks for both sides.
+8. Review remaining privileges and access capability of the former engineer.
+9. Retain history, decisions, and open work items.
 
-Nếu chưa tách được ngay, cần giữ rõ trạng thái dùng chung và kế hoạch xử lý. Không mô tả credential đã được tách chỉ vì có hai consumer owner trong hồ sơ.
+If splitting is not immediately feasible, keep the shared status and remediation plan clear. Do not describe the credential as separated merely because two consumer owners exist on record.
 
-### Khi hoàn tất
+### When Complete
 
-Có thể coi ownership đã được xác lập khi đầu mối đúng thẩm quyền đã nhận trách nhiệm, consumer liên quan được ghi nhận, workflow phân giải đúng người và những khoảng trống được theo dõi.
+Ownership can be considered established once the right authority accepts responsibility, relevant consumers are documented, workflows resolve to the right people, and gaps are tracked.
 
-Điều đó chưa tự chứng minh rotation, thu hẹp quyền hay thu hồi bên cũ đã hoàn tất. Các kết quả đó có tiêu chí riêng.
+That does not by itself prove rotation, privilege narrowing, or old-party revocation is complete. Those outcomes have separate criteria.
 
-## 15. Hồ sơ ownership minh họa
+## 15. Illustrative Ownership Record
 
-Ví dụ sau là **mô tả dữ liệu quản trị, không phải cấu hình chạy trực tiếp của một sản phẩm**. Không điền giá trị bí mật vào hồ sơ.
+The following example is a **governance data description, not direct runnable configuration of a product**. Do not enter secret values into records.
 
 ~~~yaml
 credential_record:
@@ -510,127 +510,127 @@ evidence:
     - evaluate-separate-identity-for-reporting-job
 ~~~
 
-Trạng thái “accepted” mô tả việc nhận ownership theo mô hình minh họa. Nó không có nghĩa mọi vấn đề trong danh sách việc mở đã được xử lý.
+The `"accepted"` status describes ownership acceptance under the illustrative model. It does not mean every item in `open_items` has been resolved.
 
-Tham chiếu đến người liên hệ và thẩm quyền phải phân giải được tại thời điểm sử dụng. Không nên để hồ sơ tiếp tục chỉ về một nhóm đã bị giải thể.
+Contact and authority references must resolve at the time of use. Do not let records continue pointing to a disbanded group.
 
-## 16. Bằng chứng, audit và phân quyền metadata
+## 16. Evidence, Audit, and Metadata Access Control
 
-Một quyết định ownership cần giải thích được:
+An ownership decision must be able to explain:
 
-- Ai chỉ định, ai chấp nhận và theo thẩm quyền nào.
-- Đối tượng và phạm vi nào được bàn giao.
-- Những consumer, ngoại lệ và việc mở tại thời điểm đó.
-- Khi nào có hiệu lực.
-- Những quyền hoặc workflow liên quan đã thay đổi.
-- Ai thực hiện và kết quả xác minh.
+- Who assigned, who accepted, and under what authority.
+- Which objects and scope were handed over.
+- Consumers, exceptions, and open items at that time.
+- When it took effect.
+- Which related privileges or workflows changed.
+- Who executed and the verification outcomes.
 
-### Metadata cũng có thể tạo đường quyền
+### Metadata Can Also Create Privilege Paths
 
-Nếu sửa owner làm thay đổi người phê duyệt hoặc người được đọc bí mật, quyền sửa trường đó là một khả năng nhạy cảm.
+If modifying the owner changes who approves requests or who can read secrets, permission to edit that field is a sensitive capability.
 
-Cần kiểm soát người được sửa, xác thực nguồn, ghi audit và kiểm tra tác động. Không cho phép người yêu cầu tự chọn owner để nhận quyền hoặc tự duyệt.
+Control who may edit, validate authoritative sources, log audits, and check impact. Do not allow requesters to pick an owner to gain privileges or self-approve.
 
-### Giữ lịch sử theo thời điểm
+### Keep Point-in-Time History
 
-Khi điều tra một lần truy xuất cũ, cần biết owner và cơ chế ủy quyền tại thời điểm sự kiện. Owner hiện tại không nhất thiết chịu trách nhiệm cho mọi quyết định trong quá khứ.
+When investigating an older access event, you must know the owner and delegation mechanism at the time of the event. The current owner is not necessarily accountable for every past decision.
 
-Lịch sử phải gắn với định danh đủ ổn định và nguồn thay đổi. Không chỉ ghi một tên hiển thị có thể bị đổi hoặc tái sử dụng.
+History must link to sufficiently stable identifiers and change sources. Do not record only a display name that can be renamed or reused.
 
-### Không dùng audit để sao chép bí mật
+### Do Not Use Audits to Duplicate Secrets
 
-Bằng chứng nên dùng ID credential, phiên bản, mã thay đổi và kết quả. Không ghi mật khẩu, token, khóa riêng hoặc vật liệu phục hồi vào biên bản bàn giao.
+Evidence should use credential IDs, versions, change IDs, and outcomes. Never record passwords, tokens, private keys, or recovery material in handover logs.
 
-## 17. Review và đo chất lượng ownership
+## 17. Reviewing and Measuring Ownership Quality
 
-Review cần được thực hiện theo lịch phù hợp và theo sự kiện, chẳng hạn đổi chủ dịch vụ, chuyển đội, kết thúc dự án, thêm consumer, sự cố hoặc thay mô hình xác thực.
+Reviews should occur on an appropriate schedule and upon events such as service owner changes, team transfers, project closure, adding consumers, incidents, or authentication model changes.
 
-### Câu hỏi review
+### Review Questions
 
-1. Owner còn đúng phạm vi và có thẩm quyền không?
-2. Nhóm và đầu mối liên hệ còn hoạt động không?
-3. Danh sách consumer có thay đổi không?
-4. Mục đích và quyền của principal còn phù hợp không?
-5. Kế hoạch rotation, thu hồi và phục hồi có thực hiện được không?
-6. Ngoại lệ có còn hiệu lực và có người theo dõi không?
-7. Workflow có phân giải đúng người khi cần quyết định không?
+1. Is the owner still within the right scope and holding authority?
+2. Are the accountable group and contact point still active?
+3. Has the consumer list changed?
+4. Are the principal's purpose and privileges still appropriate?
+5. Are rotation, revocation, and recovery plans executable?
+6. Are exceptions still valid and tracked?
+7. Do workflows resolve to the right people when decisions are needed?
 
-### Định nghĩa mẫu số
+### Defining the Denominator
 
-Có thể đo tỷ lệ credential trong phạm vi có owner đã xác nhận và còn hiệu lực. Cần định nghĩa đơn vị là bản ghi credential logic được quản lý, không trộn với số principal, phiên bản hay consumer.
+You can measure the percentage of in-scope credentials that have a confirmed, valid owner. Define the unit as a managed logical credential record, without mixing it with counts of principals, versions, or consumers.
 
-Ví dụ, có 24 bản ghi credential trong phạm vi:
+For example, given 24 in-scope credential records:
 
-- 20 bản ghi có owner đã xác nhận và còn hiệu lực.
-- 2 bản ghi mới có owner ứng viên.
-- 2 bản ghi chưa xác định owner.
+- 20 records have a confirmed, valid owner.
+- 2 records have only candidate owners.
+- 2 records have no identified owner.
 
-Tỷ lệ có owner đã xác nhận là **20/24, khoảng 83,3%**. Không tính owner ứng viên thành đã hoàn tất.
+The confirmed-owner rate is **20/24, approximately 83.3%**. Do not count candidate owners as complete.
 
-Tỷ lệ này đo độ bao phủ trách nhiệm của tập đã định nghĩa. Nó không tự chứng minh quyền đã tối thiểu, credential đã rotation thành công hoặc toàn bộ hạ tầng đã được kiểm kê.
+This rate measures accountability coverage across the defined set. It does not by itself prove privileges are minimal, credentials rotated successfully, or the entire infrastructure has been inventoried.
 
-### Những chỉ số bổ sung
+### Additional Metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Owner hết hiệu lực hoặc không liên hệ được | Phát hiện khoảng trống hiện tại |
-| Chuyển giao chờ chấp nhận | Theo dõi trách nhiệm chưa hoàn tất |
-| Consumer chưa xác nhận | Nhận diện rủi ro thay đổi credential |
-| Credential dùng chung nhiều dịch vụ | Ưu tiên đánh giá tách nhiệm vụ |
-| Ngoại lệ quá hạn | Theo dõi công việc cần quyết định lại |
-| Công việc vòng đời không có người nhận | Đo hiệu quả thực tế của ownership |
-| Sai ánh xạ người phê duyệt | Phát hiện rủi ro quyền và workflow |
+| Expired or unreachable owners | Detect current accountability gaps |
+| Transfers pending acceptance | Track incomplete handovers |
+| Unconfirmed consumers | Identify credential-change risks |
+| Credentials shared across multiple services | Prioritize duty-separation evaluations |
+| Overdue exceptions | Track items needing re-decision |
+| Lifecycle tasks with no assignee | Measure practical effectiveness of ownership |
+| Incorrect approver mappings | Detect authorization and workflow risks |
 
-Số ô owner được điền không đủ. Cần kiểm tra tính hợp lệ và khả năng nhận trách nhiệm.
+Counting filled owner fields is insufficient. Verify validity and actual capacity to take accountability.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Mặc định người tạo là owner | Ownership có thể sai hoặc hết hiệu lực | Xác nhận vai trò và chấp nhận trách nhiệm |
-| Mặc định đội vault sở hữu mọi bí mật | Không rõ nhu cầu và phụ thuộc | Tách custodian khỏi trách nhiệm dịch vụ |
-| Gán owner là được đọc bí mật | Tạo quyền ngoài ý định | Quản lý trách nhiệm và phân quyền riêng |
-| Ghi nhiều đội nhưng không có đầu mối | Không ai điều phối khi có lỗi | Chỉ định trách nhiệm chính và phần việc |
-| Chuyển owner nhưng giữ quyền bên cũ | Khả năng truy cập vẫn tồn tại | Review nhóm, credential, phiên và đường gián tiếp |
-| Xóa credential vì người tạo nghỉ việc | Có thể làm hỏng dịch vụ | Xác minh nhu cầu và xử lý theo mức rủi ro |
-| Không thấy log nên kết luận không dùng | Có thể bỏ sót job hoặc nguồn dữ liệu | Kết hợp consumer, lịch công việc và bằng chứng |
-| Có owner là báo rotation hoàn tất | Nhầm trách nhiệm với kết quả kỹ thuật | Xác minh từng tiêu chí vòng đời |
-| Dùng đầu mối tạm thời vô thời hạn | Khoảng trống trở thành trạng thái mặc định | Có thời hạn, escalation và điều kiện kết thúc |
-| Bàn giao bằng cách gửi bí mật | Tạo bản sao ngoài kiểm soát | Bàn giao tham chiếu, quyền và quy trình |
+| Defaulting the creator as owner | Ownership may be wrong or invalid | Confirm role and record acceptance |
+| Assuming vault team owns all secrets | Unclear business need and dependencies | Separate custodian from service accountability |
+| Equating owner assignment with secret-read rights | Unintended privilege creation | Manage accountability and authorization separately |
+| Listing multiple teams with no point of contact | Nobody coordinates during failures | Assign primary responsibility and task breakdown |
+| Transferring owner while keeping old party's privileges | Access capability remains | Review groups, credentials, sessions, and indirect paths |
+| Deleting credentials because creator left | Can break active services | Verify need and act according to risk level |
+| Seeing no logs and concluding unused | May miss jobs or data sources | Combine consumers, schedules, and evidence |
+| Having an owner reported as rotation complete | Confuses accountability with technical outcome | Verify each lifecycle criterion individually |
+| Using temporary contacts indefinitely | Gaps become permanent default states | Set deadlines, escalation, and closure conditions |
+| Handing over by sending secrets | Creates uncontrolled copies | Hand over references, permissions, and procedures |
 
-## 19. Bài tập tự đánh giá
+## 19. Self-Assessment Exercise
 
-Một khóa truy cập đặc quyền được ghi tên người tạo làm owner. Người này đã chuyển đội. Khóa đang nằm trong vault, được API và một job theo chu kỳ dài sử dụng. Đội PAM cho rằng chỉ cần đổi trường owner sang tên đội vận hành vault rồi đóng việc. Đội ứng dụng đề nghị xóa khóa vì một khoảng log gần đây không thấy job dùng.
+A privileged access key lists its creator as owner. This person transferred teams. The key resides in the vault and is used by an API and a long-interval scheduled job. The PAM team believes simply changing the owner field to the vault operations team closes the item. The application team proposes deleting the key because recent logs show no usage by the job.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những vai trò nào đang bị gộp nhầm?
-2. Cần bằng chứng gì để xác lập owner mới?
-3. Vì sao không thấy log chưa đủ để kết luận job không còn cần khóa?
-4. Đổi owner có tự thu hồi quyền của người cũ không?
-5. Khi nào có thể coi ownership đã được xử lý?
-6. Nếu nghi khóa bị lộ, có phải chờ tìm đủ owner mới ứng phó không?
+1. Which roles are being conflated?
+2. What evidence is needed to establish a new owner?
+3. Why is the absence of logs insufficient to conclude the job no longer needs the key?
+4. Does changing the owner automatically revoke the former owner's privileges?
+5. When can ownership be considered resolved?
+6. If key compromise is suspected, must response wait until a new owner is fully established?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-**Vai trò:** người tạo, custodian vault, owner của credential và owner của từng consumer là những trách nhiệm cần đối soát.
+**Roles:** creator, vault custodian, credential owner, and each consumer owner are responsibilities that must be reconciled.
 
-**Owner mới:** cần phạm vi, nguồn thẩm quyền, chấp nhận trách nhiệm, khả năng nhận việc và thông tin phụ thuộc.
+**New owner:** requires scope, authoritative source, acceptance of accountability, capacity to receive tasks, and dependency info.
 
-**Dữ liệu sử dụng:** cửa sổ quan sát có thể không bao phủ chu kỳ job; log cũng có thể thiếu. Cần lịch và xác nhận consumer owner.
+**Usage data:** the observation window may not cover the job's cycle; logs may also be missing. Check schedules and consumer owner confirmation.
 
-**Quyền người cũ:** metadata thay đổi không tự xóa nhóm, bản sao credential, phiên hoặc khả năng sửa workload.
+**Former owner's rights:** metadata changes do not automatically remove group memberships, credential copies, sessions, or workload modification rights.
 
-**Hoàn tất ownership:** đầu mối hợp lệ đã nhận trách nhiệm, workflow hoạt động và phần chưa rõ được theo dõi. Rotation hoặc thu hồi có kết quả nghiệm thu riêng.
+**Ownership completion:** an authorized point of contact accepted accountability, workflows function, and unknowns are tracked. Rotation or revocation has separate acceptance outcomes.
 
-**Sự cố:** hành động khẩn cấp được quyết định theo thẩm quyền ứng phó, đồng thời bảo toàn bằng chứng và tiếp tục xử lý khoảng trống ownership.
+**Incident:** urgent containment actions are decided under response authority while preserving evidence and continuing to close the ownership gap.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key Points to Remember
 
-- Credential ownership là trách nhiệm có phạm vi, thẩm quyền, đầu mối và bằng chứng; không chỉ là một trường tên.
-- Owner, người tạo, người sử dụng và custodian vault không tự là cùng một vai trò.
-- Cần ánh xạ credential với principal, tài nguyên, nguồn xác thực và consumer.
-- Quyền đọc bí mật, sửa policy và phê duyệt phải được kiểm soát riêng với ownership.
-- Chuyển giao phải xử lý cả trách nhiệm, workflow, quyền cũ và những bản sao hoặc phiên liên quan.
-- Credential chưa rõ owner cần luồng điều phối có thời hạn; sự cố không nên chờ thủ tục ownership vô thời hạn.
-- Ownership tốt phải dẫn đến quyết định và kết quả vòng đời được xác minh, không chỉ làm danh sách đầy đủ hơn.
+- Credential ownership is accountability with defined scope, authority, point of contact, and evidence; not merely a name field.
+- Owner, creator, consumer, and vault custodian are not automatically the same role.
+- Map credentials to principals, resources, authentication sources, and consumers.
+- Secret-reading, policy-editing, and approval rights must be controlled separately from ownership.
+- Handover must address accountability, workflows, former privileges, and related copies or sessions.
+- Credentials with unclear owners need a time-bound coordination flow; incidents must not wait indefinitely on ownership formalities.
+- Good ownership must lead to verified lifecycle decisions and outcomes, not merely a fuller inventory table.

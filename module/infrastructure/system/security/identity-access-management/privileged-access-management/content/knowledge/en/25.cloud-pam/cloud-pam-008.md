@@ -1,287 +1,287 @@
 # Cloud API session
 
-## 1. Cloud API session là gì trong quản lý truy cập đặc quyền?
+## 1. What Is a Cloud API Session in Privileged Access Management?
 
-Cloud API session là cách mô tả một khoảng hoạt động mà người dùng hoặc workload thực hiện các yêu cầu tới API cloud dưới một danh tính và tập quyền nhất định.
+A cloud API session describes an interval of activity during which a human or workload makes requests to cloud APIs under a specific identity and permission set.
 
-Không phải nền tảng nào cũng có một đối tượng kỹ thuật duy nhất mang tên “API session”. Trên thực tế, hoạt động có thể gồm một grant PAM, một lần kích hoạt role, một hoặc nhiều bộ credential, nhiều kết nối HTTP và nhiều yêu cầu độc lập tới các dịch vụ khác nhau.
+Not every platform has a single technical object called an "API session." In practice, the activity may involve a PAM grant, a role activation, one or more credential sets, multiple HTTP connections, and independent requests to various services.
 
-Ví dụ, kỹ sư vận hành được phê duyệt xem trạng thái một nhóm máy ảo trong production. Kỹ sư dùng CLI nhận credential ngắn hạn rồi gọi API kiểm tra tài nguyên. Trong cùng khoảng làm việc, CLI có thể mở nhiều kết nối, tự thử lại yêu cầu và nhận credential mới qua một credential provider.
+For instance, an operations engineer is approved to inspect the state of a group of VMs in production. The engineer uses a CLI to obtain short-lived credentials and calls APIs to check resources. During the same work window, the CLI may open multiple connections, automatically retry requests, and obtain fresh credentials via a credential provider.
 
-Đối với PAM, câu hỏi quan trọng không phải chỉ là “phiên đã mở hay chưa”, mà là:
+For PAM, the central question is not merely "was a session opened?", but rather:
 
-- Ai thực sự yêu cầu quyền?
-- Danh tính nào được cloud nhận diện khi gọi API?
-- Credential nào được cấp, có hiệu lực tới khi nào?
-- Những tài nguyên và hành động nào được phép?
-- Công cụ có thể tự nhận credential tiếp theo không?
-- Bằng chứng nào liên kết phê duyệt với hành động tại cloud?
-- Làm thế nào chứng minh quyền đã kết thúc tại nơi thực thi?
+- Who actually requested access?
+- Which identity does the cloud recognize when APIs are called?
+- Which credentials were issued, and until when are they valid?
+- Which resources and actions are permitted?
+- Can the tool automatically obtain subsequent credentials?
+- Which evidence links the approval to cloud actions?
+- How do we prove access ended at the enforcement point?
 
-Một phiên được ghi “đã đóng” trong giao diện PAM chưa tự chứng minh mọi credential hoặc công việc cloud liên quan đã ngừng hoạt động.
+A session marked "closed" in a PAM UI does not prove all related credentials or cloud jobs have stopped running.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner can:
 
-1. Phân biệt phiên quản trị, credential, token, kết nối và yêu cầu API.
-2. Thiết kế quyền API có phạm vi và thời hạn phù hợp nhiệm vụ.
-3. Liên kết actor gốc với principal hiệu lực và các hành động ở cloud.
-4. Xử lý refresh, hết hạn, retry và tác vụ bất đồng bộ.
-5. Kiểm chứng việc thu hồi quyền và điều tra sử dụng bất thường.
+1. Distinguish governance sessions, credentials, tokens, connections, and API requests.
+2. Design API access with scope and duration matched to the task.
+3. Correlate original actors with effective principals and cloud actions.
+4. Handle refreshes, expiration, retries, and asynchronous tasks.
+5. Verify permission revocation and investigate anomalous usage.
 
-## 2. Phân biệt những đối tượng thường bị gọi chung là phiên
+## 2. Distinguishing Objects Commonly Lumped Under "Session"
 
-| Đối tượng | Chức năng | Không nên suy luận |
+| Object | Function | What Not to Infer |
 |---|---|---|
-| Phiên đăng nhập IdP | Xác thực người dùng với nguồn danh tính | Đăng xuất sẽ chặn mọi token đã cấp |
-| Grant hoặc activation PAM | Cho phép yêu cầu hay sử dụng quyền theo điều kiện | Cloud tự đọc và thực thi mọi điều kiện nội bộ |
-| Credential hoặc access token | Dùng trong cơ chế xác thực hoặc truy cập API | Có credential nghĩa là được làm mọi hành động |
-| Credential provider | Lấy và cung cấp credential cho SDK hoặc CLI | Provider chỉ cấp đúng một bộ trong toàn phiên |
-| Kết nối HTTP/TLS | Chuyển yêu cầu và phản hồi | Đóng kết nối đồng nghĩa thu hồi credential |
-| Yêu cầu API | Một lần gọi thao tác cụ thể | API nhận yêu cầu nghĩa là nghiệp vụ đã hoàn tất |
-| Tác vụ cloud | Công việc có thể tiếp tục sau phản hồi ban đầu | Token hết hạn sẽ tự hủy tác vụ |
-| Bản ghi audit | Bằng chứng về một sự kiện quan sát được | Mọi dữ liệu và kết quả đều đã được ghi đầy đủ |
+| IdP sign-in session | Authenticates user with identity source | Signing out blocks all issued tokens |
+| PAM grant or activation | Allows requesting or using conditional access | Cloud automatically reads and enforces all internal conditions |
+| Credential or access token | Used in authentication or API access mechanisms | Holding credentials means every action is permitted |
+| Credential provider | Obtains and supplies credentials to SDKs or CLIs | Provider issues only one set for the whole session |
+| HTTP/TLS connection | Carries requests and responses | Closing connection equals revoking credentials |
+| API request | Single call to a specific operation | API accepting request means business task finished |
+| Cloud task | Work that can continue past initial response | Token expiry automatically cancels the task |
+| Audit record | Evidence of an observed event | Every piece of data and outcome was fully logged |
 
-### 2.1. Kết nối không phải ranh giới đặc quyền
+### 2.1. Connections Are Not Privilege Boundaries
 
-Một công cụ có thể tái sử dụng một kết nối cho nhiều yêu cầu hoặc mở kết nối mới cho từng yêu cầu. Credential cũng có thể được dùng qua nhiều kết nối và từ nhiều tiến trình nếu bị sao chép.
+A tool can reuse one connection for many requests or open a fresh connection per request. Credentials can also be used across many connections and processes if copied.
 
-Do đó, thời gian sống của TCP hoặc HTTP connection không phải thời hạn quyền truy cập.
+Thus, the lifetime of a TCP or HTTP connection is not the lifetime of access rights.
 
-Nếu PAM chỉ quản lý kết nối tới một terminal nhưng credential đã được xuất ra ngoài, việc ngắt terminal không bảo đảm những bản sao khác ngừng gọi cloud API.
+If PAM manages only a terminal connection while credentials were exported outside it, dropping the terminal does not guarantee copies elsewhere stop calling cloud APIs.
 
-### 2.2. Phiên nghiệp vụ và credential có thể có quan hệ một–nhiều
+### 2.2. Business Sessions and Credentials Can Have a One-to-Many Relationship
 
-Một grant 30 phút có thể liên quan tới nhiều lần lấy credential. Ngược lại, một bộ credential có thể được sử dụng cho nhiều thao tác trong phạm vi quyền của principal.
+A 30-minute grant may involve multiple credential retrievals. Conversely, one credential set can perform many actions within the principal's permissions.
 
-Cần lưu được quan hệ giữa:
+Track relationships among:
 
-- Yêu cầu đã được duyệt.
-- Phiên hoặc activation quản trị.
-- Những lần cấp credential.
-- Principal hiệu lực ở cloud.
-- Những hành động và job phát sinh.
+- Approved request.
+- Governance session or activation.
+- Credential issuance events.
+- Effective cloud principal.
+- Resulting actions and jobs.
 
-Không cần lưu bí mật để xây dựng quan hệ này. Có thể dùng tham chiếu cấp phát, định danh principal và những trường audit được nền tảng cung cấp.
+You do not need to store secrets to build this correlation. Use issuance references, principal identifiers, and platform-provided audit fields.
 
-### 2.3. Một yêu cầu không nhất thiết là một công việc hoàn chỉnh
+### 2.3. One Request Is Not Necessarily a Complete Job
 
-Ví dụ, API tạo bản sao dữ liệu có thể trả về mã tác vụ. Sau đó hệ thống tiếp tục xử lý mà không cần client giữ kết nối ban đầu.
+For example, a data-snapshot API may return a task ID. The system then keeps processing without requiring the client to hold the initial connection.
 
-PAM phải phân biệt quyền gửi yêu cầu tạo việc, quyền đọc tiến độ, quyền hủy và quyền tải kết quả. Những quyền đó có thể có vòng đời khác nhau.
+PAM must separate permission to submit job creation, read progress, cancel, and download results. Those permissions can have different lifecycles.
 
-## 3. Danh tính gốc, danh tính hiệu lực và bên cấp credential
+## 3. Original Identity, Effective Identity, and Credential Issuer
 
-### 3.1. Actor gốc
+### 3.1. Original Actor
 
-Actor gốc là con người hoặc workload bắt đầu luồng yêu cầu quyền. Ví dụ:
+The original actor is the human or workload starting the access request flow. For example:
 
-- Kỹ sư được phân công xử lý change.
-- Pipeline triển khai của một repository.
-- Dịch vụ vận hành đã được cấp danh tính workload.
+- An engineer assigned to handle a change.
+- A deployment pipeline for a repository.
+- An operational service assigned a workload identity.
 
-Định danh gốc cần lấy từ nguồn xác thực có thẩm quyền. Một tên session do client tự nhập không tự chứng minh ai đang thao tác.
+Obtain original identity from an authoritative authentication source. A self-typed session name from the client does not prove who is acting.
 
-### 3.2. Principal hiệu lực
+### 3.2. Effective Principal
 
-Principal hiệu lực là danh tính cloud sử dụng khi đánh giá yêu cầu API. Nó có thể là một role session, một service account hoặc một danh tính ứng dụng.
+The effective principal is the identity the cloud evaluates on API requests. It may be a role session, service account, or application identity.
 
-Principal hiệu lực có thể khác actor gốc. Nếu chỉ ghi principal hiệu lực, nhiều người dùng cùng một role có thể khó phân biệt trong điều tra.
+The effective principal may differ from the original actor. Logging only the effective principal makes multiple users sharing one role hard to separate during investigations.
 
-Ngược lại, chỉ ghi actor gốc mà không biết principal hiệu lực sẽ khó xác định tập quyền và đường truy cập thực tế.
+Conversely, logging only the original actor without knowing the effective principal obscures actual permission sets and access paths.
 
-### 3.3. Issuer, broker và resource server
+### 3.3. Issuer, Broker, and Resource Server
 
-- **Issuer** cấp credential hoặc token theo cơ chế của hệ thống.
-- **Broker PAM** kiểm tra yêu cầu và điều phối việc nhận quyền.
-- **Resource server** bảo vệ API hoặc tài nguyên và thực thi quyết định truy cập.
+- **Issuer** mints credentials or tokens per system mechanisms.
+- **PAM Broker** checks requests and coordinates obtaining access.
+- **Resource server** protects APIs or resources and enforces access decisions.
 
-Một broker có thể chỉ tham gia lúc cấp credential. Sau đó client gọi thẳng cloud API, không đi qua broker nữa.
+A broker may participate only when issuing credentials. Afterward, the client calls cloud APIs directly, bypassing the broker.
 
-Đây là khác biệt kiến trúc quan trọng. Một điều kiện được broker kiểm tra lúc mở phiên không tự được kiểm tra lại ở mỗi API nếu resource server không biết điều kiện đó.
+This is a vital architectural distinction. A condition checked by the broker at session open is not automatically re-checked on every API call if the resource server has no knowledge of that condition.
 
-### 3.4. Chuỗi ủy quyền
+### 3.4. Delegation Chains
 
-Một luồng có thể đi qua nhiều danh tính:
+A flow can pass through multiple identities:
 
 ```text
-Người dùng hoặc workload gốc
-    -> danh tính được xác thực với nguồn cấp
-    -> principal trung gian
-    -> principal hiệu lực ở cloud
-    -> yêu cầu tới tài nguyên
+Original user or workload
+    -> identity authenticated with issuer
+    -> intermediate principal
+    -> effective cloud principal
+    -> request to resource
 ```
 
-Không phải nền tảng nào cũng hỗ trợ cùng kiểu chuỗi hoặc giữ đầy đủ actor trong mọi log. Cần xác minh trường nào tồn tại và độ tin cậy của phép liên kết.
+Not every platform supports the same chaining patterns or retains the full actor chain across all logs. Verify which fields exist and how reliable linking is.
 
-Những tag hoặc nhãn session do người gọi đặt chỉ trở thành bằng chứng đáng tin khi nguồn và quyền đặt giá trị được kiểm soát phù hợp.
+Caller-set session tags or labels become trustworthy evidence only when the source and ability to set them are properly controlled.
 
-## 4. Credential trong các mô hình cloud phổ biến
+## 4. Credentials Across Common Cloud Models
 
-### 4.1. AWS: credential tạm thời và session token
+### 4.1. AWS: Temporary Credentials and Session Tokens
 
-Credential tạm thời của AWS gồm access key ID, secret access key và session token. Khi dùng chúng để gọi API phải có session token theo cơ chế tương ứng; chúng có thời điểm hết hạn. SDK hoặc credential provider phù hợp có thể nhận một bộ mới trước khi bộ cũ hết hạn. [AWS IAM — Use temporary credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html).
+AWS temporary credentials consist of an access key ID, secret access key, and session token. Calling APIs with them requires supplying the session token per the corresponding mechanism; they carry an expiration time. SDKs or suitable credential providers can fetch a new set before the old set expires. [AWS IAM — Use temporary credentials](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_use-resources.html).
 
-Cần phân biệt bộ credential đã cấp với khả năng yêu cầu bộ tiếp theo. Công cụ tự nhận bộ mới không có nghĩa thời điểm hết hạn của chính bộ cũ đã được kéo dài.
+Distinguish already-issued credentials from the ability to request the next set. A tool automatically fetching a fresh set does not mean the old set's expiration was extended.
 
-### 4.2. Microsoft identity platform: access token và refresh token
+### 4.2. Microsoft Identity Platform: Access Tokens and Refresh Tokens
 
-Access token được client dùng để gọi protected API. API đích có trách nhiệm xác minh token; client nên sử dụng metadata trả về để quản lý thời hạn và coi token là giá trị opaque, thay vì phụ thuộc vào việc tự giải mã token. [Microsoft Learn — Access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).
+Access tokens are used by clients to call protected APIs. Target APIs validate tokens; clients should use returned metadata to manage lifetimes and treat tokens as opaque rather than relying on decoding them locally. [Microsoft Learn — Access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens).
 
-Trong những luồng có refresh token, refresh token có thể được dùng để xin access token mới. Không phải mọi luồng xác thực workload đều cấp refresh token cho client. [Microsoft Learn — Refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens).
+In flows with refresh tokens, refresh tokens can request fresh access tokens. Not all workload authentication flows issue refresh tokens to clients. [Microsoft Learn — Refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens).
 
-Vì vậy, kiểm kê cần xác định chính xác kiểu luồng và khả năng nhận token mới, không chỉ thời hạn của access token đang dùng.
+Therefore, inventories must record exact flow types and token-renewal capabilities, not merely the current access token's lifetime.
 
-### 4.3. Google Cloud: credential ngắn hạn cho service account
+### 4.3. Google Cloud: Short-Lived Credentials for Service Accounts
 
-Khi tạo access token bằng service account impersonation theo luồng được Google mô tả, access token không đi kèm refresh token. Khi nó hết hạn, cần thực hiện lại quá trình impersonation để nhận token mới. [Google Cloud — Create short-lived credentials](https://docs.cloud.google.com/iam/docs/create-short-lived-credentials-direct).
+When generating an access token via service account impersonation under the flow described by Google, the access token is not accompanied by a refresh token. When it expires, impersonation must be run again to obtain a new token. [Google Cloud — Create short-lived credentials](https://docs.cloud.google.com/iam/docs/create-short-lived-credentials-direct).
 
-Điều này không có nghĩa SDK luôn yêu cầu người dùng thao tác thủ công. Một thành phần được cấu hình phù hợp có thể yêu cầu cấp token tiếp theo bằng danh tính nguồn, miễn là nó vẫn được phép.
+That does not mean SDKs always require manual human action. A properly configured component can request the next token using its source identity as long as it remains authorized.
 
-### 4.4. Không áp dụng một thời hạn chung cho mọi nền tảng
+### 4.4. Do Not Apply One Lifetime Across All Platforms
 
-Thời hạn được hỗ trợ phụ thuộc loại credential, luồng cấp phát, chính sách, principal và dịch vụ.
+Supported lifetimes depend on credential type, issuance flow, policies, principal, and service.
 
-Không đưa vào thiết kế một giả định như “mọi cloud token đều hết hạn sau một giờ” hoặc “logout sẽ thu hồi mọi token”. Cần dùng thời điểm cấp và hết hạn thực tế, đồng thời kiểm chứng khả năng nhận credential mới.
+Do not bake assumptions like "all cloud tokens expire after one hour" or "logout revokes all tokens" into designs. Use real issuance and expiration timestamps, and verify re-issuance capability.
 
-## 5. Thiết kế phạm vi quyền cho phiên API
+## 5. Designing Permission Scope for API Sessions
 
-### 5.1. Xác thực thành công chưa đủ
+### 5.1. Valid Authentication Is Insufficient
 
-Một credential được chấp nhận chỉ là một phần của quyết định truy cập. Hệ thống còn cần đánh giá những chính sách và điều kiện liên quan tới principal, tài nguyên và thao tác.
+An accepted credential is only part of an access decision. Systems also evaluate policies and conditions covering principal, resource, and action.
 
-Không dùng một công thức IAM duy nhất cho mọi cloud. Cơ chế phối hợp giữa identity policy, resource policy, deny, điều kiện và giới hạn tổ chức phụ thuộc nền tảng.
+Do not use a single IAM formula for all clouds. How identity policies, resource policies, denies, conditions, and organization limits interact depends on the platform.
 
-Ở mức thiết kế PAM, cần kiểm chứng rằng yêu cầu hợp lệ chỉ được thực hiện trong phạm vi công việc được duyệt.
+At the PAM design layer, verify that valid requests can operate only within approved work scope.
 
-### 5.2. Xác định hành động nghiệp vụ cụ thể
+### 5.2. Specify Concrete Business Actions
 
-Thay vì ghi “truy cập production”, nên ghi:
+Instead of writing "production access," write:
 
-> Đọc trạng thái của các tài nguyên thuộc nhóm triển khai đã xác định để xác minh một sự cố, trong cửa sổ được phê duyệt.
+> Read status of resources belonging to the identified deployment group to verify an incident, within the approved window.
 
-Sau đó ánh xạ tới những API và permission cần thiết.
+Then map to required APIs and permissions.
 
-Một công việc có thể cần cả thao tác phụ trợ để liệt kê hoặc phân giải tài nguyên. Cần xác định chúng thay vì cấp quyền quản trị rộng để tránh lỗi quyền.
+A task may also need auxiliary operations to list or resolve resources. Identify them explicitly instead of granting broad admin rights to avoid permission errors.
 
-Quyền đọc cũng cần được giới hạn. Đọc bí mật, tải object hoặc xuất dữ liệu không phải tác động thấp chỉ vì không sửa cấu hình.
+Read rights must also be bounded. Reading secrets, downloading objects, or exporting data is not low-impact merely because it alters no configurations.
 
-### 5.3. Scope, audience và resource không giống nhau
+### 5.3. Scope, Audience, and Resource Are Not Identical
 
-Trong các cơ chế token có audience, audience xác định đối tượng API hoặc bên nhận mà token hướng tới. Nó không tự bảo đảm token chỉ truy cập một tài nguyên cụ thể hoặc chỉ được thực hiện một loại thao tác.
+In token mechanisms with audiences, audience identifies the target API or recipient the token is meant for. It does not guarantee the token accesses only one specific resource or performs only one operation type.
 
-Scope hoặc role cũng cần được hiểu theo API và mô hình quyền đang dùng. Một chuỗi `read` trong yêu cầu nội bộ không tự biến thành quyền chỉ đọc tại cloud.
+Scopes or roles must also be interpreted per the API and authorization model in use. A string `read` in an internal request does not automatically become read-only permissions in the cloud.
 
-Nếu nền tảng không hỗ trợ giới hạn chính xác một resource hoặc điều kiện, phải ghi nhận giới hạn đó và chọn kiến trúc thực thi phù hợp.
+If the platform cannot constrain down to an exact resource or condition, document that limitation and pick an appropriate enforcement architecture.
 
-### 5.4. Điều kiện của grant phải được thực thi ở đâu?
+### 5.4. Where Should Grant Conditions Be Enforced?
 
-Có thể có các cách:
+Options include:
 
-- Principal đích được cấp quyền hẹp phù hợp nhiệm vụ.
-- Cơ chế session hoặc token hỗ trợ giới hạn cần thiết.
-- Resource policy hoặc điều kiện nền tảng thực thi ràng buộc.
-- Một broker giữ credential và thực hiện từng thao tác được phép thay cho client.
-- Một workflow được kiểm soát chỉ nhận bản thay đổi đã được duyệt.
+- Target principal holds narrow permissions matched to the task.
+- Session or token mechanisms support needed constraints.
+- Resource policies or platform conditions enforce constraints.
+- A broker holds credentials and runs approved individual actions on the client's behalf.
+- A controlled workflow accepts only approved changes.
 
-Cần đánh giá đường bỏ qua. Nếu client có credential rộng và có thể gọi thẳng API, điều kiện tại một proxy tùy chọn không giới hạn được mọi đường sử dụng credential.
+Evaluate bypass paths. If the client holds broad credentials and can call APIs directly, checks inside an optional proxy will not bound all paths using those credentials.
 
-## 6. Ba đồng hồ: grant, credential và công việc
+## 6. Three Clocks: Grant, Credential, and Job
 
-Giả sử một phiên PAM được phê duyệt từ 09:00 tới 09:15. Một credential minh họa được cấp lúc 09:00 và có thể được đích chấp nhận tới 09:45.
+Suppose a PAM session is approved from 09:00 to 09:15. An illustrative credential issued at 09:00 might remain accepted by the target until 09:45.
 
-Các thời điểm chỉ để phân tích, không phải thời hạn mặc định của sản phẩm cụ thể.
+These times are for analysis only, not defaults of a specific product.
 
 ```text
 09:00          09:15                         09:45
 |---------------|-----------------------------|
-Grant PAM       hết hạn
-Credential      còn có thể được chấp nhận     hết hạn
+PAM Grant       expires
+Credential      may still be accepted         expires
 ```
 
-Nếu cloud không kiểm tra trạng thái grant và không có ràng buộc bổ sung, hết hạn grant lúc 09:15 chưa tự chặn credential đang tồn tại.
+If the cloud does not check grant state and no extra constraint applies, grant expiration at 09:15 does not stop existing credentials.
 
-### 6.1. Cửa sổ phát hành và cửa sổ sử dụng
+### 6.1. Issuance Window and Usage Window
 
-Cần thiết kế riêng:
+Design separately:
 
-1. Đến khi nào client được xin credential mới?
-2. Đến khi nào credential đã cấp được đích chấp nhận?
-3. Đến khi nào client được khởi tạo công việc mới?
-4. Công việc đã được chấp nhận được tiếp tục tới đâu?
+1. Until when can the client request new credentials?
+2. Until when will issued credentials be accepted by the target?
+3. Until when can the client start new jobs?
+4. How far can already-accepted jobs continue?
 
-Một broker ngừng cấp mới lúc 09:15 chỉ xử lý câu hỏi thứ nhất. Nó không tự giải quyết toàn bộ phần còn lại.
+A broker stopping new issuance at 09:15 addresses only the first question. It does not solve the rest.
 
-### 6.2. Không giả lập thời hạn bằng nhãn nội bộ
+### 6.2. Do Not Fake Expiration with Internal Labels
 
-Nếu cloud cấp credential lâu hơn cửa sổ phê duyệt, việc ghi một trường `expires_at` ngắn hơn trong cơ sở dữ liệu PAM không làm cloud biết thời hạn đó.
+If the cloud issues credentials outlasting the approval window, recording a shorter `expires_at` in the PAM database does not inform the cloud of that limit.
 
-Thiết kế phải dùng ràng buộc mà đích thực sự thực thi hoặc chọn phương án khác, chẳng hạn đường thực thi từng thao tác với credential không được xuất cho client.
+Designs must use constraints the target actually enforces, or pick another pattern such as per-operation execution where credentials are never handed to the client.
 
-Nếu không thể đáp ứng thời hạn yêu cầu, cần thể hiện giới hạn kỹ thuật và điều chỉnh thiết kế. Không báo một thời hạn nghiêm ngặt mà không có bằng chứng thực thi.
+If requested deadlines cannot be met, state the technical limit and adjust design. Never report a strict deadline without enforcement evidence.
 
-### 6.3. Refresh phải xét thời gian còn lại
+### 6.3. Refresh Must Account for Remaining Time
 
-Khi client cần credential mới gần cuối cửa sổ, broker hoặc cơ chế cấp quyền cần kiểm tra lại grant, phạm vi và thời gian còn lại.
+When a client needs fresh credentials near the end of the window, the broker or issuer must re-check grant, scope, and remaining time.
 
-Không cấp tiếp một bộ có vòng đời vượt giới hạn được duyệt rồi mặc định rằng client sẽ tự ngừng sử dụng.
+Never issue a set whose lifetime exceeds the approved window while assuming the client will stop using it on its own.
 
-Một số nền tảng có giới hạn thời lượng tối thiểu, tối đa hoặc ràng buộc khác. Cần xử lý chúng theo khả năng thực tế thay vì chỉ tính toán một thời hạn mong muốn.
+Some platforms enforce minimum durations, maximum durations, or other bounds. Handle them per real behavior rather than simply computing a desired duration.
 
-## 7. Luồng quản lý một phiên Cloud API
+## 7. Flow for Managing a Cloud API Session
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng hoặc workload
-    participant P as Broker PAM
-    participant I as Nguồn cấp credential
+    participant U as User or workload
+    participant P as PAM Broker
+    participant I as Credential issuer
     participant C as Cloud API
-    participant L as Nguồn audit
-    U->>P: Yêu cầu công việc và phạm vi
-    P->>P: Kiểm tra danh tính, phê duyệt và thời hạn
-    P->>I: Yêu cầu credential theo cơ chế được phép
-    I-->>P: Credential và metadata cấp phát
-    P-->>U: Cung cấp khả năng thực thi được giới hạn
-    U->>C: Gọi API dưới principal hiệu lực
-    C->>C: Xác thực và đánh giá quyền
-    C-->>U: Kết quả hoặc mã công việc
-    C->>L: Sự kiện audit theo khả năng dịch vụ
-    U->>P: Yêu cầu credential tiếp theo nếu cần
-    P->>P: Kiểm tra lại grant trước khi cấp tiếp
+    participant L as Audit source
+    U->>P: Request task and scope
+    P->>P: Verify identity, approval, and duration
+    P->>I: Request credential via allowed mechanism
+    I-->>P: Credential and issuance metadata
+    P-->>U: Provide constrained execution capability
+    U->>C: Call API under effective principal
+    C->>C: Authenticate and evaluate permissions
+    C-->>U: Result or job ID
+    C->>L: Audit events per service capability
+    U->>P: Request subsequent credential if needed
+    P->>P: Re-verify grant before issuing next
 ```
 
-Sơ đồ thể hiện trường hợp client gọi trực tiếp cloud sau khi nhận credential. Với mô hình proxy giữ credential, đường dữ liệu sẽ đi qua proxy và cần kiểm chứng việc không tồn tại đường cấp credential rộng ra ngoài.
+The diagram shows the case where the client calls cloud APIs directly after receiving credentials. In a credential-holding proxy model, the data path flows through the proxy, and you must verify no broad credential issuance paths leak outside.
 
-### 7.1. Trước khi cấp
+### 7.1. Before Issuance
 
-Cần xác định:
+Confirm:
 
-- Actor đã được xác thực đúng mức.
-- Đích cloud, tenant, account, subscription hoặc project chính xác.
-- Principal hiệu lực nằm trong phạm vi được phép chọn.
-- Công việc và tài nguyên khớp phê duyệt.
-- Thời hạn có thể được thực thi.
-- Bằng chứng cấp phát và sử dụng có thể liên kết.
-- Cơ chế dừng cấp mới và xử lý credential đang tồn tại đã được xác định.
+- Actor authenticated at the required level.
+- Exact target cloud, tenant, account, subscription, or project.
+- Effective principal within the allowed selection scope.
+- Task and resources match approval.
+- Duration is enforceable.
+- Issuance and usage evidence can be linked.
+- Mechanisms to halt new issuance and handle existing credentials are defined.
 
-Với workload, dùng danh tính và bằng chứng nguồn phù hợp. Không yêu cầu một tiến trình tự động nhập MFA theo cách dành cho người dùng rồi tìm cách lưu mã để vượt quy trình.
+For workloads, use appropriate machine identities and source proofs. Never ask an automated process to enter human MFA and look for ways to save codes to bypass the workflow.
 
-### 7.2. Trong khi sử dụng
+### 7.2. During Use
 
-Công cụ cần giữ rõ môi trường và principal đang dùng. Một profile có tên production nhưng đang trỏ tới tenant khác vẫn là sai đích.
+Tooling must keep current environment and principal clear. A profile named production pointing to another tenant is still the wrong target.
 
-Các thao tác nhạy cảm cần xác minh đích từ thông tin có thẩm quyền. Không chỉ tin tên hiển thị hoặc một biến được đặt từ đầu phiên mà không có kiểm tra.
+Sensitive operations must verify targets from authoritative info. Never trust only a display name or an environment variable set at session start without checking.
 
-### 7.3. Khi kết thúc
+### 7.3. Upon Closure
 
-Kết thúc cần bao gồm ngừng cấp credential mới, xử lý những quyền đang tồn tại theo khả năng nền tảng, đối soát các thao tác và thu dọn bản sao credential do phiên quản lý.
+Closure must stop new credential issuance, handle active permissions per platform capability, reconcile operations, and clean up session-managed credential copies.
 
-Thu dọn cache cục bộ là một phần của vệ sinh vận hành. Nó không chứng minh các bản sao bên ngoài đã bị vô hiệu hóa.
+Cleaning local caches is part of operational hygiene. It does not prove external copies were invalidated.
 
-## 8. Lưu metadata phiên mà không lưu bí mật
+## 8. Storing Session Metadata Without Storing Secrets
 
-Một bản ghi quản trị có thể như sau:
+A governance record may look like:
 
 ```yaml
 pam_session_reference: PAM-API-DEMO-078
@@ -323,171 +323,171 @@ lifecycle:
   closure_reference: null
 ```
 
-Đây là schema minh họa. Các trường enforcement là tham chiếu tới kiểm soát cần được kiểm chứng, không phải cấu hình tự tạo ra giới hạn.
+This is an illustrative schema. Enforcement fields are references to controls requiring verification, not settings that magically create bounds.
 
-### 8.1. Không đưa các giá trị sau vào báo cáo
+### 8.1. Do Not Put These Values in Reports
 
-- Access token và refresh token.
-- Secret access key.
-- Session token có thể dùng cùng credential.
-- Private key hoặc client secret.
-- Cookie xác thực.
-- Header Authorization đầy đủ.
-- URL ký sẵn còn có thể dùng để truy cập tài nguyên.
-- Nội dung phản hồi chứa bí mật hoặc dữ liệu nhạy cảm không cần thiết.
+- Access tokens and refresh tokens.
+- Secret access keys.
+- Session tokens usable alongside credentials.
+- Private keys or client secrets.
+- Authentication cookies.
+- Full `Authorization` headers.
+- Pre-signed URLs still usable to access resources.
+- Response payloads containing unneeded secrets or sensitive data.
 
-Định danh credential hoặc token cũng có thể là metadata nhạy cảm. Chỉ lưu khi cần liên kết và bảo vệ theo phân loại phù hợp.
+Credential or token IDs can also be sensitive metadata. Store only when correlation requires it and protect under appropriate classification.
 
-### 8.2. Không lấy token làm khóa liên kết mặc định
+### 8.2. Do Not Use Raw Tokens as Default Correlation Keys
 
-Không nên lưu nguyên token để tra cứu những lần gọi có liên quan. Nếu nền tảng cung cấp định danh cấp phát hoặc session phù hợp, ưu tiên dùng chúng.
+Do not store raw tokens to look up related calls. Prefer platform-supplied issuance or session IDs where available.
 
-Nếu cần một tham chiếu nội bộ, tham chiếu đó phải được thiết kế riêng và liên kết qua nguồn tin cậy. Không mặc định một request ID ở phía client đã tự xuất hiện trong audit log cloud.
+If an internal reference is needed, design it explicitly and link via a trusted source. Never assume a client-side request ID automatically appears in cloud audit logs.
 
-## 9. Bảo vệ credential tại CLI, SDK và môi trường thực thi
+## 9. Protecting Credentials in CLIs, SDKs, and Runtimes
 
-### 9.1. Credential ngắn hạn vẫn là credential
+### 9.1. Short-Lived Credentials Are Still Credentials
 
-Nếu một credential còn hiệu lực bị sao chép, kẻ có nó có thể sử dụng trong phạm vi cơ chế xác thực và điều kiện thực thi cho phép.
+If a still-valid credential is copied, anyone holding it can use it within the bounds allowed by authentication and enforcement conditions.
 
-TLS bảo vệ đường truyền phù hợp, nhưng không ngăn một tiến trình có quyền đọc bộ nhớ, cache hoặc output lấy credential ở phía client.
+TLS protects transport, yet does not stop another process authorized to read memory, caches, or outputs from grabbing credentials client-side.
 
-Không coi token ngắn hạn là dữ liệu có thể in ra console hoặc gửi trong ticket.
+Never treat short-lived tokens as data safe to print to consoles or paste into tickets.
 
-### 9.2. Những nơi dễ làm lộ
+### 9.2. Common Leak Locations
 
-- Lịch sử lệnh và transcript.
-- Log debug của SDK hoặc proxy.
-- Biến môi trường bị tiến trình khác đọc theo quyền hệ thống.
-- File cache hoặc cấu hình được cấp quyền đọc quá rộng.
-- Artifact, crash dump và ảnh chụp terminal.
-- Biến CI bị in trong lỗi hoặc script.
-- Nội dung clipboard được đồng bộ.
-- File cấu hình đóng gói vào image hoặc repository.
+- Command history and transcripts.
+- SDK or proxy debug logs.
+- Environment variables readable by other processes per OS permissions.
+- Cache or config files with overly broad read permissions.
+- Artifacts, crash dumps, and terminal screenshots.
+- CI variables printed during errors or scripts.
+- Synced clipboard contents.
+- Config files baked into images or repositories.
 
-Không phải mọi nền tảng hay công cụ đều lưu ở cùng nơi. Cần hiểu credential provider và chế độ debug của công cụ đang dùng.
+Not all platforms or tools store in the same spots. Understand the credential provider and debug modes of your tools.
 
-### 9.3. Giữ credential trong phạm vi tiến trình phù hợp
+### 9.3. Keep Credentials Within Appropriate Process Scope
 
-Có thể dùng môi trường làm việc được quản lý, provider có kiểm soát hoặc proxy thực thi để giảm việc phân phối credential.
+Use managed workspaces, controlled providers, or execution proxies to reduce credential distribution.
 
-Nếu tạo cache riêng cho phiên, cần quản lý đường dẫn, quyền truy cập và vòng đời của đúng cache đó. Không xóa rộng cache của người dùng hoặc phiên khác để kết thúc một nhiệm vụ.
+If creating a session-specific cache, manage the path, permissions, and lifecycle of that exact cache. Never wipe caches broadly across other users or sessions to close one task.
 
-Với workload, cần đánh giá ai có thể chạy mã dưới cùng danh tính, đọc metadata cấp credential hoặc thay cấu hình nguồn cấp.
+For workloads, check who can run code under the same identity, read credential-issuing metadata, or alter issuer configurations.
 
-### 9.4. Không tự giải mã token để quyết định quyền ở client
+### 9.4. Do Not Decode Tokens Client-Side to Decide Authorization
 
-Client cần biết thời hạn và đích cần gọi, nhưng quyết định quyền có thẩm quyền nằm ở cơ chế của API đích.
+Clients need expiration and target endpoints, while authoritative authorization decisions reside in the target API's mechanisms.
 
-Giải mã một JWT chỉ cho thấy dữ liệu có thể đọc được; nó không tự xác minh chữ ký, nguồn cấp hoặc trạng thái hiện tại. Một số access token còn không có định dạng mà client có thể hoặc nên diễn giải.
+Decoding a JWT shows readable fields only; it does not verify signature, issuer, or current state. Some access tokens do not even use formats clients can or should interpret.
 
-Dùng metadata và thư viện phù hợp cho luồng đang sử dụng. Không gửi token thật tới một dịch vụ kiểm tra bên ngoài chỉ để xem nội dung.
+Use appropriate metadata and libraries for the active flow. Never paste real tokens into external inspection websites just to inspect contents.
 
-## 10. Refresh, hết hạn và retry
+## 10. Refresh, Expiration, and Retries
 
-### 10.1. Quản lý credential provider
+### 10.1. Managing Credential Providers
 
-Credential provider có thể tự nhận bộ tiếp theo khi cần. Do đó, thiết kế phải xác định:
+A credential provider can fetch fresh sets automatically. Thus, design must establish:
 
-- Provider dùng danh tính nguồn nào?
-- Có thể xin cho principal nào?
-- Điều kiện cấp lại được kiểm tra ở đâu?
-- Provider dừng thế nào khi grant hết hạn?
-- Có cache hoặc bản sao ở tiến trình khác không?
-- Ai có thể sửa cấu hình provider?
+- Which source identity does the provider use?
+- For which principals can it request?
+- Where are re-issuance conditions checked?
+- How does the provider stop when the grant expires?
+- Are there caches or copies in other processes?
+- Who can edit provider configurations?
 
-Dừng một tiến trình không xử lý mọi provider khác đang dùng cùng nguồn danh tính.
+Stopping one process does not affect other providers using the same source identity.
 
-### 10.2. Không dùng mọi lỗi làm lý do cấp thêm quyền
+### 10.2. Do Not Treat Every Error as a Reason to Grant More Permissions
 
-Một API thất bại có thể do credential hết hạn, thiếu quyền, sai tài nguyên, sai audience, giới hạn tốc độ, lỗi mạng hoặc trạng thái dịch vụ.
+An API failure can stem from expired credentials, missing permissions, wrong resource, wrong audience, rate limiting, network issues, or service health.
 
-Cần phân loại lỗi theo phản hồi của nền tảng. Không thấy một mã lỗi chung rồi tự động cấp role rộng hơn hoặc lặp lại quy trình xác thực vô hạn.
+Classify errors from platform responses. Never see a generic error code and automatically grant broader roles or infinitely loop authentication.
 
-Nếu thiếu permission ngoài phạm vi được duyệt, dừng thao tác phụ thuộc và đánh giá lại nhu cầu. Không âm thầm biến một phiên đọc trạng thái thành phiên quản trị.
+If permissions genuinely outside approved scope are missing, halt dependent actions and re-evaluate need. Never silently convert a status-read session into an admin session.
 
-### 10.3. Retry có thể tạo tác động lặp
+### 10.3. Retries Can Cause Repeated Effects
 
-Nếu client timeout sau khi cloud đã nhận một yêu cầu thay đổi, gọi lại có thể tạo thêm tài nguyên hoặc lặp một tác động nghiệp vụ, tùy API.
+If a client times out after the cloud received a mutating request, retrying may create duplicate resources or repeat business side effects, depending on the API.
 
-Cần dùng cơ chế idempotency mà API thực sự hỗ trợ hoặc đọc trạng thái để đối soát trước khi quyết định gửi lại.
+Use idempotency mechanisms actually supported by the API, or read back state to reconcile before retrying.
 
-Không mặc định một request ID bất kỳ do ứng dụng đặt sẽ được cloud dùng làm khóa chống lặp. Cũng không giả định cùng credential sẽ làm hai yêu cầu được coi là một.
+Never assume an arbitrary application-set request ID acts as an idempotency key in the cloud. Nor assume using the same credentials makes two requests collapse into one.
 
-### 10.4. Hết hạn giữa một công việc
+### 10.4. Expiration Mid-Task
 
-Khi token hết hạn, các lời gọi mới cần credential còn hợp lệ theo cơ chế đích. Công việc cloud đã được chấp nhận trước đó có thể vẫn tiếp tục.
+When a token expires, fresh requests need valid credentials per target mechanics. Previously accepted cloud jobs may keep running.
 
-Nếu client mất quyền đọc trạng thái, cần ghi nhận kết quả chưa xác định và dùng một danh tính được phép để đối soát. Không tự gọi bằng credential quản trị chung để “hoàn tất cho xong”.
+If the client loses permission to read job status, record an indeterminate result and use an authorized identity to reconcile. Never pull a shared admin credential just to "finish up."
 
-### 10.5. Xử lý đồng thời
+### 10.5. Concurrency
 
-Nhiều worker hoặc thread trong cùng ứng dụng có thể cùng phát hiện credential sắp hết hạn. Provider cần có cách quản lý phù hợp để tránh bão yêu cầu cấp phát.
+Multiple workers or threads in the same app may detect impending expiry simultaneously. Providers need suitable coordination to avoid issuance storms.
 
-Tuy nhiên, việc tối ưu cache không được làm trộn principal, tenant hoặc grant của những phiên khác nhau. Cache key cần phản ánh đúng những ranh giới mà thiết kế sử dụng.
+However, cache optimization must never mix principals, tenants, or grants across distinct sessions. Cache keys must reflect every boundary in the design.
 
-## 11. Tác vụ bất đồng bộ và quyền tải kết quả
+## 11. Asynchronous Jobs and Result-Download Permissions
 
-### 11.1. Tách các quyền trong vòng đời công việc
+### 11.1. Separate Permissions Across the Job Lifecycle
 
-Một workflow xuất dữ liệu có thể có các khả năng riêng:
+A data export workflow may involve distinct capabilities:
 
-1. Khởi tạo export.
-2. Xem tiến độ.
-3. Hủy export.
-4. Đọc artifact kết quả.
-5. Tạo hoặc chia sẻ liên kết tải.
-6. Xóa artifact.
+1. Initiate export.
+2. View progress.
+3. Cancel export.
+4. Read output artifacts.
+5. Generate or share download links.
+6. Delete artifacts.
 
-Grant cho một khả năng không mặc định cho tất cả các khả năng còn lại.
+Granting one capability does not imply granting the rest.
 
-Một API có tên đọc hoặc liệt kê cũng có thể trả về liên kết mang quyền truy cập. Cần phân loại theo dữ liệu và tác động, không chỉ động từ HTTP.
+An API named read or list may also return URLs carrying access capability. Classify by data and impact, not just HTTP verb.
 
-### 11.2. Token hết hạn không phải nút hủy
+### 11.2. Token Expiry Is Not a Cancel Button
 
-Nếu một job đã được cloud chấp nhận lúc 09:10, token client hết hạn lúc 09:15 không tự chứng minh job dừng lúc đó.
+If a job was accepted by the cloud at 09:10, client token expiry at 09:15 does not prove the job halted then.
 
-Thiết kế cần xác định công việc đã được phê duyệt chạy tới đâu, ai giám sát, ai có quyền hủy và ai được nhận kết quả.
+Design must define how far approved jobs run, who monitors them, who holds cancel rights, and who receives outputs.
 
-Khi chính sách yêu cầu chấm dứt cả công việc, cần có cơ chế hủy hoặc containment được nền tảng hỗ trợ và xác minh trạng thái sau đó.
+When policy demands stopping the job too, use platform-supported cancellation or containment mechanisms and verify state afterward.
 
-### 11.3. Artifact có vòng đời riêng
+### 11.3. Artifacts Have Separate Lifecycles
 
-Một file hoặc URL tải kết quả có thể còn sử dụng được sau khi phiên API ban đầu kết thúc.
+An output file or download URL may remain usable after the initial API session closes.
 
-Cần quản lý thời hạn, quyền đọc và chia sẻ artifact như một phần của workflow. Không đưa URL còn hiệu lực vào log chung hoặc báo cáo hỗ trợ nếu nó mang khả năng truy cập.
+Manage lifetime, read rights, and sharing of artifacts as part of the workflow. Never drop live URLs into shared logs or support reports if they grant access.
 
-Kết thúc phiên không tự hoàn tác việc dữ liệu đã được tải hoặc chia sẻ trước đó.
+Ending the session does not undo data previously downloaded or shared.
 
-## 12. Audit cho một phiên Cloud API
+## 12. Auditing a Cloud API Session
 
-### 12.1. Cần nhiều lớp bằng chứng
+### 12.1. Multiple Evidence Layers Needed
 
-| Nguồn | Có thể giúp trả lời | Giới hạn |
+| Source | Helps Answer | Limitations |
 |---|---|---|
-| IdP | Danh tính nguồn xác thực ra sao? | Không mô tả đầy đủ API cloud đã gọi |
-| PAM | Ai được duyệt, cho việc gì, trong khoảng nào? | Không chứng minh mọi lời gọi đều đi qua broker |
-| Nguồn cấp credential | Principal nào nhận credential và khi nào? | Cấp phát không đồng nghĩa đã sử dụng |
-| Audit control plane | Cấu hình hoặc tài nguyên nào bị tác động? | Không thay thế mọi log truy cập dữ liệu |
-| Audit data plane | Hoạt động với dữ liệu nào được ghi nhận? | Phụ thuộc dịch vụ và cấu hình |
-| Client hoặc workflow | Lần chạy có ý định và trạng thái gì? | Có thể thiếu hoặc không đáng tin khi client bị xâm nhập |
-| Nguồn trạng thái tài nguyên | Kết quả cuối hiện tại là gì? | Trạng thái hiện tại không thay thế lịch sử đầy đủ |
+| IdP | How did the source identity authenticate? | Does not fully show cloud APIs called |
+| PAM | Who was approved, for what, for when? | Does not prove all calls went through broker |
+| Credential issuer | Which principal received credentials and when? | Issuance does not prove usage |
+| Control-plane audit | Which configs or resources were affected? | Does not replace all data-access logs |
+| Data-plane audit | Which data activities were recorded? | Depends on service and settings |
+| Client or workflow | What intent and state did the run have? | Can be missing or untrustworthy if client compromised |
+| Resource state source | What is the final current state? | Current state does not replace full history |
 
-Không có một nguồn đơn lẻ tự trả lời mọi câu hỏi.
+No single source answers every question on its own.
 
-### 12.2. Phạm vi log phải được kiểm chứng theo nền tảng
+### 12.2. Log Coverage Must Be Verified per Platform
 
-AWS CloudTrail phân biệt management events và data events. Không nên mặc định cấu hình ghi management events đã bao phủ mọi truy cập dữ liệu. [AWS CloudTrail — Logging management events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-management-events-with-cloudtrail.html).
+AWS CloudTrail distinguishes management events and data events. Do not assume recording management events covers all data accesses. [AWS CloudTrail — Logging management events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-management-events-with-cloudtrail.html).
 
-Azure Activity Log chủ yếu phục vụ hoạt động control plane; resource logs phục vụ những hoạt động trong tài nguyên và cần cấu hình phù hợp. Activity Log cũng không phải nhật ký bao phủ mọi yêu cầu bị từ chối ngay ở bước xác thực hoặc phân quyền. [Microsoft Learn — Activity log](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log).
+Azure Activity Log mainly covers control-plane operations; resource logs cover in-resource activity and require diagnostic settings. Activity Log also does not cover every request denied at authentication or authorization. [Microsoft Learn — Activity log](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log).
 
-Google Cloud phân biệt Admin Activity, Data Access, System Event và Policy Denied audit logs. Cần đọc phần bao phủ và cấu hình của dịch vụ cụ thể, đặc biệt với Data Access. [Google Cloud — Cloud Audit Logs](https://docs.cloud.google.com/logging/docs/audit).
+Google Cloud separates Admin Activity, Data Access, System Event, and Policy Denied audit logs. Read coverage and configuration details per service, especially for Data Access. [Google Cloud — Cloud Audit Logs](https://docs.cloud.google.com/logging/docs/audit).
 
-Một kết luận “không thấy API bị gọi” chỉ có ý nghĩa trong phạm vi dịch vụ, loại sự kiện và khoảng thời gian thực sự được quan sát.
+A conclusion of "saw no API call" is meaningful only within the services, event types, and timeframe genuinely observed.
 
-### 12.3. Trường liên kết hữu ích
+### 12.3. Useful Correlation Fields
 
-Một sự kiện chuẩn hóa có thể giữ:
+A normalized event can hold:
 
 ```yaml
 event_reference: CLOUD-EVENT-DEMO-602
@@ -517,203 +517,203 @@ evidence:
   source_reference: cloud-audit-source-demo
 ```
 
-Đây là sự kiện chuẩn hóa minh họa. Không phải cloud nào cũng có sẵn tất cả các trường này.
+This is an illustrative normalized event. Not every cloud provides all of these fields out of the box.
 
-Nếu actor gốc được suy ra bằng phép nối, cần giữ nguồn và chất lượng phép nối. Không ghi như thể cloud đã trực tiếp khẳng định trường đó khi sự kiện gốc không có.
+If original actor is inferred by a join, record the source and join confidence. Never present it as directly asserted by the cloud when the raw event omitted it.
 
-### 12.4. Thời gian sự kiện và thời gian nhận log
+### 12.4. Event Time vs. Ingestion Time
 
-Log nhận sau khi grant hết hạn có thể mô tả một hành động xảy ra trước hết hạn.
+Logs ingested after a grant expires can describe actions occurring before expiry.
 
-Điều tra phải so thời gian sự kiện, thời gian cấp credential, thời gian thu hồi và độ lệch đồng hồ phù hợp. Không chỉ nhìn thời điểm SIEM nhận bản ghi rồi kết luận credential đã được sử dụng sau thu hồi.
+Investigations must compare event timestamps, credential issuance times, revocation times, and clock skew appropriately. Never inspect only SIEM ingest timestamps and conclude credentials were used post-revocation.
 
-## 13. Thu hồi và đóng phiên theo nhiều lớp
+## 13. Multi-Layer Session Revocation and Closure
 
-### 13.1. Ngừng khả năng nhận credential mới
+### 13.1. Halt New Credential Issuance
 
-Có thể cần dừng grant, activation, quyền nhận credential hoặc điều kiện federation theo cơ chế hỗ trợ.
+You may need to stop grants, activations, credential-request rights, or federation conditions per supported mechanisms.
 
-Cần kiểm tra provider có dùng một đường nguồn khác để xin tiếp không. Xóa quyền ở một broker không đủ nếu actor vẫn có quyền nhận cùng principal qua đường trực tiếp.
+Check whether providers can use an alternate source path to keep requesting. Removing access at one broker is insufficient if the actor can still obtain the same principal directly.
 
-### 13.2. Xử lý credential đang tồn tại
+### 13.2. Handle Existing Credentials
 
-Khả năng thu hồi trước hết hạn phụ thuộc nền tảng, loại credential và dịch vụ đích.
+Pre-expiry revocation capability depends on platform, credential type, and target service.
 
-Thiết kế có thể cần cơ chế vô hiệu hóa phiên, điều kiện từ chối, thay đổi quyền hoặc biện pháp khác được nhà cung cấp hỗ trợ. Không có một lệnh logout chung áp dụng cho mọi Cloud API session.
+Designs may need session invalidation mechanisms, deny conditions, permission changes, or other provider-supported measures. There is no universal logout command applying to every Cloud API session.
 
-Với loại token chỉ bị chặn khi hết hạn hoặc khi đích đánh giá một điều kiện cụ thể, cần ghi nhận đúng cửa sổ còn lại và dùng biện pháp phù hợp nếu yêu cầu containment nhanh hơn.
+For token types blocked only at expiry or when targets check specific conditions, document the remaining window and use stronger measures if faster containment is required.
 
-### 13.3. Xử lý các tác động đã tạo
+### 13.3. Remediate Created Effects
 
-Một phiên đặc quyền có thể tạo role assignment, trust, key, workload hoặc job mới.
+A privileged session may have created new role assignments, trusts, keys, workloads, or jobs.
 
-Những đối tượng này không tự biến mất chỉ vì credential ban đầu hết hiệu lực. Cần so sánh với nội dung đã duyệt và xử lý các thay đổi trái phép hoặc quyền tạm thời.
+Those objects do not disappear merely because initial credentials lose validity. Compare against approved content and remediate unauthorized edits or temporary rights.
 
-### 13.4. Thu dọn phía client
+### 13.4. Client-Side Cleanup
 
-Có thể cần đóng tiến trình được quản lý, xóa bản sao credential trong phạm vi phiên, ngừng provider và kết thúc môi trường làm việc.
+You may need to stop managed processes, wipe session-scoped credential copies, halt providers, and close workspaces.
 
-Đây là kiểm soát bổ sung. Không dùng kết quả “đã xóa cache” làm bằng chứng rằng credential đã bị thu hồi ở cloud.
+This is a supplemental control. Never treat "cleared local cache" as proof that credentials were revoked in the cloud.
 
-### 13.5. Đọc lại trạng thái và thử truy cập phù hợp
+### 13.5. Read Back State and Run Safe Access Checks
 
-Kết quả đóng phiên cần chứng minh:
+Session closure outcomes must prove:
 
-- Không nhận được credential mới ngoài quyền cho phép.
-- Yêu cầu dùng credential liên quan bị xử lý theo chính sách thu hồi.
-- Job và artifact được quản lý theo hợp đồng vòng đời.
-- Không còn quyền tạm hoặc đường truy cập phát sinh ngoài phê duyệt.
-- Bằng chứng kết thúc có thể liên kết với phiên ban đầu.
+- No new credentials can be obtained outside authorization.
+- Requests using associated credentials are handled per revocation policy.
+- Jobs and artifacts follow lifecycle contracts.
+- No unapproved temporary permissions or spawned paths remain.
+- Closure evidence correlates to the original session.
 
-Phải chọn cách thử có tác động thấp và đúng thẩm quyền. Không tạo thay đổi nguy hiểm chỉ để chứng minh credential còn hay mất quyền.
+Pick low-impact authorized checks. Never make hazardous modifications just to prove credentials lost access.
 
-## 14. Tình huống xuyên suốt: phiên kiểm tra triển khai
+## 14. End-to-End Scenario: Deployment Verification Session
 
-Kỹ sư Lan được phê duyệt từ 09:00 tới 09:15 để đọc trạng thái tài nguyên thuộc một đợt triển khai. Công cụ dùng provider nhận credential cho principal chỉ phục vụ kiểm tra.
+Engineer Lan is approved from 09:00 to 09:15 to read resource state for a deployment. Tooling uses a provider retrieving credentials for a dedicated verification principal.
 
-### 14.1. Trạng thái mong đợi
+### 14.1. Expected State
 
-- Actor gốc là Lan, principal hiệu lực là danh tính kiểm tra đã xác định.
-- Đích là đúng môi trường production được duyệt.
-- Chỉ các API và tài nguyên phục vụ công việc nằm trong phạm vi.
-- Các lần cấp credential đều liên kết với cùng grant.
-- Cơ chế thời hạn được đích hoặc đường thực thi có thẩm quyền kiểm soát.
-- Hết cửa sổ không tiếp tục cấp khả năng truy cập ngoài phê duyệt.
-- Log đủ liên kết các yêu cầu kiểm tra với phiên.
+- Original actor is Lan; effective principal is the defined verification identity.
+- Target is the exact approved production environment.
+- Only APIs and resources serving the task are in scope.
+- All credential issuances link to the same grant.
+- Expiration mechanism is controlled by the target or authoritative execution path.
+- Past the window, no further out-of-approval access is granted.
+- Logs adequately correlate verification calls with the session.
 
-### 14.2. Tình huống A: công cụ xin credential mới lúc 09:14
+### 14.2. Sub-scenario A: Tool Requests Fresh Credentials at 09:14
 
-Không thể chỉ thấy grant còn một phút rồi cấp một bộ sống thêm nhiều chục phút mà không có kiểm soát tương ứng.
+You cannot simply see 1 minute remaining on the grant and issue a set lasting dozens of minutes without matching controls.
 
-Broker phải đánh giá thời gian còn lại và khả năng thực thi của nền tảng. Nếu cơ chế không đáp ứng yêu cầu, có thể từ chối cấp tiếp hoặc dùng một phương án đã được phê duyệt để hoàn tất công việc trong phạm vi.
+The broker must evaluate remaining time and platform enforcement capabilities. If mechanics cannot satisfy the bound, refuse further issuance or switch to an approved alternative to finish within scope.
 
-Không tự kéo dài grant chỉ vì SDK muốn tiếp tục.
+Never auto-extend the grant just because an SDK wants to continue.
 
-### 14.3. Tình huống B: một API báo thiếu quyền
+### 14.3. Sub-scenario B: An API Reports Missing Permission
 
-Cần xác định API đó có nằm trong nhiệm vụ và bản cấp quyền đã duyệt hay không.
+Determine whether that API belongs to the task and approved grant.
 
-Nếu là thao tác đọc phụ trợ bị thiếu, cần xử lý theo quy trình bổ sung quyền. Nếu là thao tác sửa cấu hình ngoài nhiệm vụ, việc từ chối là kết quả đúng.
+If a needed auxiliary read was omitted, follow the permission-amendment flow. If it is an out-of-scope write operation, denial is the right outcome.
 
-Không tự chuyển sang principal quản trị rộng để loại bỏ lỗi.
+Never switch to a broad admin principal just to clear the error.
 
-### 14.4. Tình huống C: yêu cầu tạo tác vụ ngoài phạm vi
+### 14.4. Sub-scenario C: Request to Start an Out-of-Scope Job
 
-Công cụ có một chức năng tạo bản xuất dữ liệu chẩn đoán. Dù tên chức năng nghe giống kiểm tra, nó tạo job và artifact chứa dữ liệu.
+The tool includes a diagnostic data-export button. Although named like a check, it creates a job and artifacts containing data.
 
-Grant đọc trạng thái không tự cho phép công việc đó. Cần đánh giá quyền tạo job, nội dung dữ liệu, nơi lưu và người nhận kết quả trước khi cấp.
+A status-read grant does not authorize that job. Evaluate job-creation permissions, data contents, storage destination, and recipients before granting.
 
-### 14.5. Tình huống D: có log được nhận lúc 09:18
+### 14.5. Sub-scenario D: Log Arrives at 09:18
 
-Cần kiểm tra thời gian sự kiện và credential liên quan. Có thể đây là log của yêu cầu lúc 09:13 bị chuyển tới muộn, hoặc là lời gọi mới sau cửa sổ.
+Inspect the event timestamp and associated credentials. This could be a delayed log for a 09:13 call, or a fresh call past the window.
 
-Hai trường hợp có kết luận khác nhau. Chỉ thời gian tiếp nhận không đủ để xác định vi phạm.
+The two cases yield different conclusions. Ingest time alone cannot establish a violation.
 
-## 15. Phát hiện sử dụng bất thường
+## 15. Detecting Anomalous Usage
 
-### 15.1. Những tín hiệu có thể theo dõi
+### 15.1. Signals to Monitor
 
-- Credential được sử dụng ngoài đích hoặc môi trường được duyệt.
-- Một actor xin credential cho nhiều principal nhạy cảm ngoài nhiệm vụ.
-- Tần suất cấp credential tăng không phù hợp workload.
-- API cấp quyền, tạo credential hoặc đổi logging xuất hiện trong phiên chỉ kiểm tra.
-- Hoạt động không liên kết được với grant hoặc issuance record.
-- Yêu cầu cấp mới sau khi phiên bị thu hồi.
-- Credential được dùng từ nguồn không phù hợp với cơ chế ràng buộc đã định nghĩa.
-- Sử dụng sau thời điểm lẽ ra đã bị chặn tại đích.
-- Một job tạo dữ liệu hoặc liên kết tải ngoài phạm vi phê duyệt.
+- Credentials used outside approved targets or environments.
+- One actor requesting credentials for multiple sensitive principals outside tasks.
+- Credential issuance rate spiking inconsistently with workload patterns.
+- Permission-granting, credential-creating, or log-altering APIs appearing in check-only sessions.
+- Activity uncorrelated to any grant or issuance record.
+- Fresh issuance requests after session revocation.
+- Credentials used from sources inconsistent with defined binding mechanisms.
+- Usage past the time it should have been blocked at the target.
+- A job producing data or download links outside approved scope.
 
-Đây là tín hiệu cần điều tra. Nguồn IP mới có thể đến từ proxy hoặc thay đổi hạ tầng; một nguồn IP quen cũng không chứng minh tiến trình đang dùng credential là hợp lệ.
+These are signals to investigate. New IP addresses can result from proxies or infra shifts; familiar IPs also do not prove the process holding credentials is legitimate.
 
-### 15.2. Phân biệt lỗi vận hành và dấu hiệu xâm nhập
+### 15.2. Distinguish Operational Errors from Compromise Indicators
 
-Một loạt lỗi hết hạn có thể do provider không nhận được credential mới. Một loạt lỗi quyền có thể do deployment đổi API gọi. Cả hai cũng có thể xuất hiện trong tình huống credential bị lạm dụng.
+A burst of expiration errors may come from a provider failing to renew. A burst of permission errors may follow a deployment changing called APIs. Either can also appear during credential abuse.
 
-Cần kết hợp actor, principal hiệu lực, công việc, nguồn, tài nguyên, hành động và thời gian. Không đánh giá chỉ bằng số lần lỗi.
+Combine actor, effective principal, job, source, resource, action, and timing. Do not judge solely by error counts.
 
-### 15.3. Chỉ số vận hành hữu ích
+### 15.3. Useful Operational Metrics
 
-Có thể theo dõi tỷ lệ phiên liên kết được actor gốc với API, tỷ lệ issuance không có grant hợp lệ, số quyền phát sinh ngoài dự kiến và độ trễ thu hồi đo tại đích.
+Track percentage of sessions correlating original actor to APIs, percentage of issuances lacking valid grants, count of unexpected spawned permissions, and target-measured revocation latency.
 
-Cũng cần theo dõi nguồn log bị mất, tỷ lệ sự kiện thiếu principal hoặc request reference và những dịch vụ chưa có audit phù hợp.
+Also monitor lost log sources, percentage of events missing principal or request references, and services lacking proper auditing.
 
-Ít cảnh báo không chứng minh ít rủi ro nếu khả năng quan sát đang thiếu.
+Few alerts do not prove low risk when visibility is missing.
 
-## 16. Ứng phó khi nghi credential của phiên bị lộ
+## 16. Responding to Suspected Session Credential Compromise
 
-Một quy trình điều tra có thể gồm:
+An investigation workflow can include:
 
-1. Xác định credential hoặc issuance record liên quan mà không phát tán bí mật.
-2. Xác định actor, principal hiệu lực, đích và những quyền thực tế.
-3. Ngừng cấp mới qua những đường nguồn liên quan.
-4. Áp dụng cơ chế chặn credential hoặc hạn chế quyền được nền tảng hỗ trợ.
-5. Xử lý tiến trình, workload hoặc thiết bị nghi bị xâm nhập.
-6. Rà soát API đã thực hiện và các quyền, trust, job hoặc artifact phát sinh.
-7. Bảo quản bằng chứng và kiểm chứng containment ở đích.
-8. Khôi phục công việc hợp lệ bằng danh tính và môi trường đã được xác minh.
+1. Identify affected credentials or issuance records without spreading secrets.
+2. Identify actor, effective principal, targets, and actual permissions.
+3. Halt new issuance across related source paths.
+4. Apply credential blocking or permission limits supported by the platform.
+5. Contain suspected compromised processes, workloads, or devices.
+6. Review executed APIs and spawned permissions, trusts, jobs, or artifacts.
+7. Preserve evidence and verify target-side containment.
+8. Restore legitimate work using verified identities and environments.
 
-Không mặc định đổi password nguồn hoặc rotate một key sẽ thu hồi mọi token đã cấp từ trước. Phải đối chiếu cơ chế thực tế.
+Never assume changing a source password or rotating one key revokes previously issued tokens. Check real mechanics.
 
-Cũng không chỉ chờ token hết hạn nếu có một đường tự cấp lại hoặc credential mới đã được tạo. Cần xử lý cả khả năng tiếp tục nhận quyền.
+Nor should you merely wait for tokens to expire if a self-reissuance route or newly minted credential exists. Address continued access acquisition too.
 
-Containment nên giới hạn đúng đối tượng khi có đủ thông tin. Một principal dùng chung cho nhiều dịch vụ sẽ làm phạm vi tác động của việc vô hiệu hóa lớn hơn, cho thấy giá trị của việc phân tách danh tính từ trước.
+Scope containment tightly once information permits. A principal shared across many services enlarges the blast radius of disabling it, illustrating the value of upfront identity separation.
 
-## 17. Kiểm chứng thiết kế phiên API
+## 17. Verifying API Session Design
 
-Các kiểm chứng dưới đây sử dụng tài nguyên và danh tính thử nghiệm được phép.
+Checks below use authorized test resources and identities.
 
-| Nhóm | Tình huống | Bằng chứng mong đợi |
+| Category | Scenario | Expected Evidence |
 |---|---|---|
-| Danh tính | Actor không đủ điều kiện xin principal đích | Không nhận được credential có thể dùng |
-| Đích | Client chọn nhầm tenant hoặc resource boundary | Bị chặn hoặc phát hiện trước thao tác nhạy cảm |
-| Phạm vi | Gọi API ngoài công việc đã duyệt | Đích hoặc đường thực thi bắt buộc từ chối |
-| Thời hạn | Thử trước, trong và sau cửa sổ | Hành vi khớp kiểm soát được công bố |
-| Refresh | Provider xin bộ tiếp gần cuối grant | Không tạo cửa sổ vượt phạm vi được duyệt |
-| Thu hồi | Dừng grant khi credential còn hiệu lực | Đo được thời điểm yêu cầu mới bị chặn |
-| Cache | Chạy hai grant với principal khác nhau | Không trộn credential và ngữ cảnh |
-| Retry | Mô phỏng timeout sau khi yêu cầu được nhận | Không tạo tác động lặp ngoài ý định |
-| Bất đồng bộ | Token hết hạn khi job đang chạy | Job và quyền đọc kết quả tuân hợp đồng riêng |
-| Audit | Gọi control plane và data plane đại diện | Có đúng nguồn log và liên kết danh tính cần thiết |
-| Bí mật | Bật chế độ lỗi hoặc debug của công cụ thử | Không lộ token hoặc credential vào báo cáo |
-| Đường bỏ qua | Thử gọi ngoài proxy theo kiến trúc được phép | Không vượt phạm vi kiểm soát đã thiết kế |
+| Identity | Ineligible actor requests target principal | Receives no usable credentials |
+| Target | Client picks wrong tenant or resource boundary | Blocked or caught prior to sensitive actions |
+| Scope | Calls API outside approved task | Target or mandatory enforcement path denies |
+| Duration | Tests before, during, and after window | Behavior matches published controls |
+| Refresh | Provider requests next set near grant end | Does not create window past approved scope |
+| Revocation | Halts grant while credential still valid | Time new requests get blocked is measured |
+| Cache | Runs two grants with distinct principals | Credentials and contexts never mix |
+| Retry | Simulates timeout after request received | No unintended duplicate effects |
+| Async | Token expires while job runs | Job and result-read rights obey separate contracts |
+| Audit | Calls representative control & data planes | Right log sources and identity links present |
+| Secrets | Enables tool error or debug mode | No tokens or credentials leak into reports |
+| Bypass | Attempts calling outside proxy where allowed | Does not bypass designed control bounds |
 
-Cần lưu loại credential, đích, thời điểm thử và kết quả. Kết luận “logout thành công” không thay thế bằng chứng từ API đích.
+Record credential type, target, test timestamp, and outcome. "Logout succeeded" does not replace evidence from the target API.
 
-Nếu một tình huống chưa thể kiểm chứng vì thiếu log hoặc môi trường đại diện, ghi rõ giới hạn. Không biến phần chưa quan sát thành kết quả PASS.
+If a case cannot be verified due to missing logs or representative environments, document the limitation. Never turn unverified areas into a PASS.
 
-## 18. Bài tập phân tích
+## 18. Analysis Exercise
 
-Một kỹ sư được cấp phiên PAM 15 phút để xem trạng thái hệ thống. CLI nhận credential có hiệu lực lâu hơn phiên PAM và có một provider tự xin tiếp bằng nguồn danh tính vẫn còn được phép.
+An engineer receives a 15-minute PAM session to view system status. The CLI obtains credentials valid longer than the PAM session, and a provider keeps requesting fresh ones via a still-permitted source identity.
 
-Kỹ sư đóng trình duyệt PAM đúng giờ. Một tiến trình CLI khác vẫn chạy. Trong khoảng đó, một job đã được tạo và có liên kết tải kết quả. Đội vận hành chỉ xem log đăng nhập và kết luận mọi quyền đã kết thúc.
+The engineer closes the PAM browser on time. Another CLI process keeps running. Meanwhile, a job was created with a result download link. Operations checks only sign-in logs and concludes all access ended.
 
-Hãy phân tích:
+Analyze:
 
-1. Có bao nhiêu vòng đời khác nhau trong tình huống này?
-2. Đóng trình duyệt đã tác động tới những thành phần nào và chưa chứng minh điều gì?
-3. Cần kiểm tra những đường cấp credential mới nào?
-4. Cần nguồn log nào để biết các API và job đã thực hiện?
-5. Làm thế nào kết thúc quyền mà không bỏ sót artifact hoặc quyền phát sinh?
-6. Thiết kế nào cần thay đổi để cửa sổ 15 phút được thực thi?
+1. How many distinct lifecycles exist in this scenario?
+2. What did closing the browser affect, and what did it fail to prove?
+3. Which new credential issuance paths must be inspected?
+4. Which log sources are required to see executed APIs and jobs?
+5. How can access be terminated without missing artifacts or spawned permissions?
+6. What design changes are required to enforce the 15-minute window?
 
-### Hướng phân tích
+### Analysis Guide
 
-Có ít nhất vòng đời grant, phiên trình duyệt, credential đã cấp, khả năng cấp tiếp của provider, tiến trình CLI, job cloud và quyền tải artifact.
+There are at least the grant lifecycle, browser session, issued credentials, provider re-issuance capability, CLI process, cloud job, and artifact download rights.
 
-Đóng trình duyệt không tự chứng minh credential cũ bị chặn hoặc provider không thể xin bộ mới. Cần kiểm tra issuer, quyền nguồn, cache và các đường nhận principal liên quan.
+Closing the browser does not prove old credentials are blocked or that the provider cannot fetch new ones. Inspect issuers, source rights, caches, and related principal assumption paths.
 
-Log đăng nhập chỉ cung cấp một phần chuỗi bằng chứng. Cần audit cấp credential, API tại cloud, nguồn trạng thái job và quyền truy cập artifact phù hợp.
+Sign-in logs cover only one link in the evidence chain. You need credential issuance audits, cloud API logs, job state sources, and artifact access logs.
 
-Kết thúc phải xử lý cấp mới, credential hiện có và những khả năng được tạo ra trong phiên. Cần đo hiệu lực tại đích, không chỉ đổi trạng thái trong PAM.
+Closure must address new issuance, existing credentials, and capabilities spawned during the session. Measure enforcement at the target rather than merely flipping status in PAM.
 
-Để giữ cửa sổ 15 phút, phải dùng cơ chế mà nơi thực thi hiểu và kiểm tra. Nếu nền tảng hoặc kiểu credential không đáp ứng, cần chọn principal, workflow hoặc đường thực thi khác có giới hạn được kiểm chứng.
+To hold a 15-minute window, use mechanisms the enforcement point understands and checks. If the platform or credential type cannot meet that, pick a different principal, workflow, or execution path with verified bounds.
 
-## 19. Những điểm cần nhớ
+## 19. Key Points to Remember
 
-Cloud API session là một chuỗi hoạt động có danh tính, quyền, credential và bằng chứng; nó không chỉ là một kết nối hoặc cửa sổ terminal.
+A cloud API session is an activity chain carrying identity, permissions, credentials, and evidence; it is more than a connection or terminal window.
 
-Cần quản lý riêng thời hạn grant, thời hạn credential, khả năng nhận credential mới và vòng đời công việc đã được tạo.
+Manage grant lifetime, credential lifetime, re-issuance capability, and spawned job lifecycles separately.
 
-PAM phải liên kết được actor gốc, principal hiệu lực, phê duyệt, cấp phát và hành động thực tế. Bảo vệ bí mật không đồng nghĩa phải lưu bí mật vào audit.
+PAM must correlate original actor, effective principal, approval, issuance, and real actions. Protecting secrets means keeping secrets out of audits.
 
-Kết thúc phiên chỉ hoàn tất khi đã kiểm chứng đúng các đường truy cập cần chặn và xử lý những quyền, job hoặc artifact liên quan theo phạm vi được duyệt.
+Session closure is complete only after verifying the exact access paths to block and handling related permissions, jobs, or artifacts per approved scope.

@@ -1,235 +1,235 @@
-# Secure message transport — Đặc tả yêu cầu truyền thông điệp an toàn
+# Secure message transport — Secure message transport requirements specification
 
-## 1. Mục tiêu bảo mật của đường truyền thông điệp
+## 1. Security objective of message transport
 
-Secure message transport là việc bảo vệ các kênh truyền thông điệp để đúng chủ thể gửi, nhận và xử lý dữ liệu qua những ranh giới tin cậy đã xác định. Mục tiêu bao gồm tính bí mật trên đường truyền, tính toàn vẹn, xác thực đầu kết nối và kiểm soát quyền sử dụng kênh.
+Secure message transport protects messaging channels so the right principals send, receive, and process data across defined trust boundaries. Objectives include confidentiality in transit, integrity, endpoint authentication, and channel access control.
 
-Trong hệ thống bất đồng bộ, một thông điệp có thể đi qua producer, proxy, broker, hàng đợi, consumer, kênh retry và dead-letter queue. Mỗi chặng có danh tính, quyền, cơ chế mã hóa và điểm kết thúc bảo vệ riêng.
+In asynchronous systems, a message may traverse producers, proxies, brokers, queues, consumers, retry channels, and dead-letter queues. Each segment has its own identities, permissions, encryption mechanisms, and protection termination points.
 
-Trong module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, yêu cầu không dừng ở câu “bật TLS cho message broker”. Cần chuyển mô hình đe dọa thành những điều kiểm chứng được:
+In the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, requirements do not stop at "enable TLS on the message broker". The threat model must be translated into verifiable statements:
 
-- Những chặng và điểm vào nào thuộc phạm vi bảo vệ?
-- Mỗi đầu kết nối xác minh danh tính bên kia bằng cách nào?
-- Danh tính nào được publish, consume hoặc quản trị những tài nguyên nào?
-- Khi chứng thư, credential hoặc quyền bị thu hồi, kết nối đang tồn tại bị xử lý ra sao?
-- Failover, retry và DLQ có giữ cùng mức bảo vệ không?
-- TLS bảo vệ tới đâu, và cần cơ chế nào cho nội dung sau điểm kết thúc TLS?
-- Bằng chứng nào chứng minh không có đường plaintext hoặc đường truy cập ngoài quyền?
+- Which segments and entry points are within the protection scope?
+- How does each endpoint verify the peer's identity?
+- Which identities are permitted to publish, consume, or administer which resources?
+- When certificates, credentials, or permissions are revoked, how are existing connections handled?
+- Do failover, retry, and DLQ maintain the same level of protection?
+- How far does TLS protect, and what mechanism is needed for content beyond TLS termination?
+- What evidence proves there are no plaintext or unauthorized access paths?
 
-Bài học lấy ví dụ một cổng hồ sơ gửi yêu cầu tạo bản xuất tới worker qua broker. Các ngưỡng số là giả định minh họa cho việc viết yêu cầu, không phải cấu hình bắt buộc của một sản phẩm cụ thể.
+This lesson uses the example of a case portal sending export requests to workers via a broker. Numeric thresholds are illustrative assumptions for writing requirements, not mandatory settings for a specific product.
 
-## 2. Xác định kiến trúc và ranh giới tin cậy
+## 2. Defining architecture and trust boundaries
 
-### 2.1. Luồng thông điệp minh họa
+### 2.1. Illustrative message flow
 
 ```text
-Ứng dụng producer
+Producer application
         |
-        | Kênh đã xác thực và bảo vệ
+        | Authenticated and protected channel
         v
-Proxy / gateway nếu có
+Proxy / gateway if present
         |
-        | Kênh tiếp theo được đặc tả riêng
+        | Next channel specified separately
         v
 Broker / topic / queue
         |
-        +--> Retry hoặc DLQ theo policy
+        +--> Retry or DLQ per policy
         |
-        | Kênh đã xác thực và bảo vệ
+        | Authenticated and protected channel
         v
 Worker consumer
         |
         v
-Kiểm tra thông điệp, quyền nghiệp vụ và thực hiện tác vụ
+Verify message, business permissions, and execute task
 ```
 
-Một đường TLS từ producer tới proxy không tự bảo vệ chặng proxy tới broker. Tương tự, mã hóa chặng producer–broker không nói lên consumer đang dùng kênh gì.
+A TLS segment from producer to proxy does not automatically protect the proxy-to-broker segment. Likewise, encryption on producer–broker does not tell what channel consumers use.
 
-Cần liệt kê các chặng thực tế, gồm kết nối giữa node broker nếu dữ liệu đi qua đó, replication liên vùng, client discovery, endpoint quản trị và đường chuyển tiếp sang hệ thống khác.
+Enumerate actual segments, including inter-broker links if data traverses them, cross-region replication, client discovery, administrative endpoints, and forwarding paths to other systems.
 
-### 2.2. Điểm kết thúc TLS xác định phạm vi bảo vệ
+### 2.2. TLS termination points define protection scope
 
-Tại điểm kết thúc TLS, dữ liệu thường được giải mã để thành phần nhận sử dụng. Broker, proxy hoặc ứng dụng có quyền ở điểm đó có thể tiếp cận nội dung theo thiết kế.
+At TLS termination, data is typically decrypted for use by the receiving component. Brokers, proxies, or applications authorized at that point can access the contents by design.
 
-Nếu mô hình đe dọa yêu cầu broker không được đọc payload, cần xem xét bảo vệ nội dung tới consumer, cùng quản lý khóa và quyền tương ứng. TLS từng chặng vẫn cần thiết cho phần kênh của nó.
+If the threat model requires that the broker cannot read payloads, consider content protection through to the consumer, along with corresponding key management and permissions. Hop-by-hop TLS remains necessary for its respective channels.
 
-Sidecar hoặc service mesh cũng cần được mô tả theo điểm kết thúc thực tế. Mã hóa giữa hai proxy không tự chứng minh dữ liệu đã được bảo vệ khỏi mọi chủ thể trên host hoặc khỏi một endpoint bị xâm nhập.
+Sidecars or service meshes must also be described by their actual termination points. Encryption between two proxies does not prove data is protected from all principals on the host or from a compromised endpoint.
 
-### 2.3. Đường phụ phải được kiểm kê
+### 2.3. Secondary paths must be inventoried
 
-| Đường | Vì sao cần xét |
-| --- | --- |
-| Publish và consume chính | Mang dữ liệu và lệnh nghiệp vụ |
-| Discovery, bootstrap, redirect/failover | Có thể đưa client tới endpoint khác cấu hình ban đầu |
-| Kết nối giữa broker | Có thể mang bản sao hoặc chuyển tiếp thông điệp |
-| Quản trị, tạo queue và đổi ACL | Có thể thay đổi toàn bộ ranh giới quyền |
-| Retry, DLQ và công cụ redrive | Có thể chứa cùng dữ liệu nhạy cảm và tạo tác dụng lặp |
-| Metrics, trace và hỗ trợ vận hành | Có thể vô tình ghi payload hoặc credential |
-| Backup, export hoặc mirror dữ liệu broker | Đưa nội dung ra ngoài kênh truyền ban đầu |
+| Path | Why it must be considered |
+|---|---|
+| Primary publish and consume | Carries business data and commands |
+| Discovery, bootstrap, redirect/failover | May direct clients to endpoints outside initial configuration |
+| Inter-broker connections | May carry message replicas or forwards |
+| Administration, queue creation, and ACL changes | Can alter all permission boundaries |
+| Retry, DLQ, and redrive tools | May hold the same sensitive data and trigger duplicate side effects |
+| Metrics, traces, and operational support | Can inadvertently record payloads or credentials |
+| Broker backups, exports, or mirrors | Move content outside the original transport channel |
 
-Phạm vi phải dựa trên kiến trúc đang chạy. Một danh sách endpoint trong tài liệu chưa đủ nếu broker quảng bá thêm địa chỉ hoặc client tự phát hiện node khác.
+Scope must reflect the running architecture. A documented endpoint list is insufficient if the broker advertises additional addresses or clients auto-discover other nodes.
 
-## 3. Phân biệt các lớp bảo vệ
+## 3. Distinguishing protection layers
 
-| Lớp | Mục tiêu chính | Bảo đảm cần bổ sung |
-| --- | --- | --- |
-| Mã hóa kênh | Bảo vệ dữ liệu trên chặng truyền được xác định | Danh tính đầu kết nối, quyền sử dụng và bảo vệ sau giải mã |
-| Xác thực đầu kết nối | Biết bên kết nối là danh tính nào theo mô hình tin cậy | Danh tính đó được làm gì trên queue/topic nào |
-| Phân quyền broker | Giới hạn publish, consume, tạo tài nguyên hoặc quản trị | Kiểm tra nội dung và quyền nghiệp vụ tại consumer |
-| Mã hóa lưu trữ | Bảo vệ dữ liệu lưu theo cơ chế đã chọn | Quyền người vận hành, đường export và khả năng giải mã |
-| Chữ ký hoặc xác thực nội dung khi được yêu cầu | Kiểm chứng nguồn và phần nội dung được bảo vệ | Quyền hiện hành, replay, thời hạn và tác dụng nghiệp vụ |
-| Mã hóa payload tới nơi nhận | Giới hạn thành phần có thể đọc payload | Metadata còn lộ, quản lý khóa và quyền consumer |
-| Idempotency/kiểm soát replay | Tránh tạo tác dụng không được phép từ thông điệp lặp | Xác thực, phân quyền và tính đúng của dữ liệu |
-| Cơ chế giao nhận tin cậy | Giảm mất việc và hỗ trợ retry | Retry không vượt quyền hoặc làm lộ dữ liệu |
+| Layer | Primary objective | Additional guarantees needed |
+|---|---|---|
+| Channel encryption | Protects data over the specified transport hop | Endpoint identities, usage permissions, and post-decryption protection |
+| Endpoint authentication | Identifies the connecting party per trust model | What that identity may do on which queue/topic |
+| Broker authorization | Restricts publish, consume, resource creation, or admin | Content checks and business authorization at consumers |
+| Storage encryption | Protects stored data per chosen mechanism | Operator permissions, export paths, and decryption capability |
+| Content signatures or auth when required | Verifies origin and protected payload fields | Current permissions, replay, expiration, and business effects |
+| Payload encryption to recipient | Limits who can read payload | Exposed metadata, key management, and consumer permissions |
+| Idempotency / replay control | Prevents unauthorized side effects from repeated messages | Authentication, authorization, and data validity |
+| Reliable delivery mechanisms | Reduces lost work and supports retries | Ensuring retries do not bypass permissions or leak data |
 
-Một checksum thông thường không chứng minh người gửi hợp lệ nếu kẻ gửi có thể tính lại checksum. Một thông điệp được ký hợp lệ cũng có thể chứa yêu cầu mà người gửi không có quyền thực hiện.
+A plain checksum does not prove a legitimate sender if a modifier can recompute the checksum. Even a validly signed message can contain a request the sender lacks permission to execute.
 
-Bảo vệ đường truyền, nội dung và thao tác nghiệp vụ phải được liên kết, nhưng mỗi lớp cần tiêu chí nghiệm thu riêng.
+Transport, content, and business-operation protections must be linked, yet each layer requires its own acceptance criteria.
 
-## 4. Mô hình đe dọa cho message transport
+## 4. Threat model for message transport
 
-| Kịch bản | Tác động | Hướng yêu cầu |
-| --- | --- | --- |
-| Nghe lén trên một chặng không được bảo vệ | Lộ dữ liệu, token hoặc nội dung nghiệp vụ | Bảo vệ mọi chặng trong phạm vi, không chỉ endpoint đầu tiên |
-| Client chấp nhận sai danh tính máy chủ | Gửi dữ liệu cho endpoint không đúng | Kiểm tra trust và danh tính đích dự kiến |
-| Tắt kiểm tra chứng thư để xử lý lỗi | Mất xác thực đầu kết nối | Không có chế độ bỏ xác minh ngoài policy; lỗi phải được xử lý có kiểm soát |
-| Producer dùng credential chung | Khó truy vết, quyền quá rộng | Danh tính dịch vụ riêng và quyền tối thiểu |
-| Producer publish sang tenant/topic khác | Lộ dữ liệu hoặc tạo lệnh ngoài phạm vi | ACL và kiểm tra routing gắn với danh tính đã xác thực |
-| Consumer đọc mọi queue | Nhận nội dung không thuộc nhiệm vụ | Tách quyền theo tài nguyên và vai trò |
-| Dữ liệu nhạy cảm vào DLQ rộng quyền | Lộ nội dung qua kênh vận hành | DLQ giữ phân loại, quyền và retention phù hợp |
-| Failover tới listener plaintext | Hạ mức bảo vệ khi sự cố | Chính sách kết nối nhất quán, không fallback thiếu bảo vệ |
-| Credential bị thu hồi nhưng phiên còn chạy | Tiếp tục publish/consume ngoài thời hạn cho phép | Đặc tả hiệu lực thu hồi đối với cả kết nối hiện hữu |
-| Thông điệp bị giao lại hoặc redrive | Tác dụng nghiệp vụ lặp | Định danh, trạng thái và chống lặp ở consumer |
-| Payload giả trường producer/tenant | Consumer tin dữ kiện tự khai báo | Ràng buộc dữ kiện với nguồn được xác minh và quyền nghiệp vụ |
-| Log hoặc trace ghi toàn bộ message | Rò rỉ ngoài kênh được bảo vệ | Giới hạn nội dung log và quyền công cụ quan sát |
+| Scenario | Impact | Requirement direction |
+|---|---|---|
+| Eavesdropping on an unprotected hop | Exposure of data, tokens, or business content | Protect every hop in scope, not only the first endpoint |
+| Client accepts wrong server identity | Sends data to the wrong endpoint | Verify trust and expected target identity |
+| Disabling certificate checks on errors | Loss of endpoint authentication | No out-of-policy verification bypass; controlled error handling |
+| Producers share credentials | Poor traceability, overly broad privileges | Dedicated service identities and least privilege |
+| Producer publishes to another tenant/topic | Data exposure or out-of-scope commands | ACLs and routing checks bound to authenticated identity |
+| Consumer reads all queues | Receives content outside its mandate | Separate permissions per resource and role |
+| Sensitive data enters broad-access DLQ | Content leaked through operational channels | DLQ retains appropriate classification, permissions, and retention |
+| Failover to plaintext listener | Protection downgrade during incident | Consistent connection policy, no unprotected fallback |
+| Credential revoked yet session stays active | Continued publish/consume past allowed window | Specify revocation effect including existing connections |
+| Message redelivered or redriven | Duplicate business effects | Identifiers, state, and deduplication at consumer |
+| Payload spoofs producer/tenant fields | Consumer trusts self-declared claims | Bind claims to verified origin and business permissions |
+| Logs or traces record full messages | Leakage outside protected channel | Restrict log contents and observability-tool permissions |
 
-Mô hình đe dọa cần xác định có tin broker/operator hay không, có chia sẻ broker giữa tenant hay không và có kết nối tới bên ngoài tổ chức hay không. Những giả định này quyết định có cần bảo vệ nội dung đầu cuối hoặc phân tách sâu hơn.
+The threat model must specify whether the broker/operators are trusted, whether the broker is shared across tenants, and whether connections cross outside the organization. These assumptions determine whether end-to-end content protection or stricter isolation is required.
 
-## 5. Xác thực kết nối và chống hạ cấp
+## 5. Connection authentication and anti-downgrade
 
-### 5.1. Xác minh đúng máy chủ
+### 5.1. Verify the exact server
 
-Với mô hình chứng thư được chọn, client phải kiểm tra trust policy, hiệu lực và danh tính đích dự kiến. Danh tính đó có thể là tên máy chủ hoặc định danh dịch vụ theo cơ chế nền tảng.
+Under the chosen certificate model, clients must verify trust policy, validity, and expected target identity. That identity may be a hostname or a service identifier per platform mechanism.
 
-Một chứng thư có chữ ký được tin nhưng thuộc đích khác không đủ để gửi dữ liệu. Tương tự, kết nối có mã hóa nhưng bỏ xác minh đầu bên kia không đáp ứng mục tiêu xác thực dịch vụ.
+A certificate with a trusted signature belonging to another target is insufficient for sending data. Similarly, an encrypted connection that skips peer verification fails the service-authentication objective.
 
-Không dùng cờ bỏ kiểm tra chứng thư hoặc chấp nhận mọi danh tính như cách xử lý vận hành bình thường. Nếu có trust đặc thù, pinning hoặc mô hình danh tính khác, phải đặc tả chính sách, vòng đời và kiểm thử tương ứng.
+Do not use certificate-skip or accept-any-identity flags as normal operational workarounds. If custom trust, pinning, or another identity model is used, specify its policy, lifecycle, and tests accordingly.
 
-### 5.2. Xác thực client hoặc workload
+### 5.2. Client or workload authentication
 
-Broker cần xác thực producer và consumer bằng cơ chế được phê duyệt, chẳng hạn chứng thư client hoặc credential/token của workload theo kiến trúc.
+The broker must authenticate producers and consumers via an approved mechanism, such as client certificates or workload credentials/tokens per architecture.
 
-Khi dùng xác thực hai chiều, phải ánh xạ danh tính chứng thư tới principal và quyền. Việc bắt tay thành công không tự tạo ACL đúng.
+When mutual authentication is used, map certificate identities to principals and permissions. A successful handshake does not automatically establish correct ACLs.
 
-Không dùng cùng một danh tính quyền rộng cho producer, consumer và công cụ quản trị nếu trách nhiệm có thể tách. Mỗi ứng dụng cần quyền phù hợp nhiệm vụ, khả năng luân chuyển và dấu vết truy vết.
+Do not share one broad-privilege identity across producers, consumers, and admin tools when responsibilities can be separated. Each application needs task-appropriate permissions, rotation capability, and audit trails.
 
-### 5.3. Hồ sơ bảo vệ kênh
+### 5.3. Channel protection profile
 
-Yêu cầu nên tham chiếu hồ sơ mật mã được phê duyệt của dự án, trong đó xác định giao thức, thuật toán, cấu hình và điều kiện tương thích được phép.
+Requirements should reference the project's approved cryptographic profile specifying permitted protocols, algorithms, configurations, and compatibility conditions.
 
-Cần kiểm chứng cấu hình hiệu lực trên cả client và server, không chỉ một phía. Endpoint cấu hình đúng nhưng client còn được phép chuyển sang listener không bảo vệ vẫn tạo khoảng trống.
+Verify effective configuration on both clients and servers, not just one side. A properly configured endpoint still leaves a gap if clients can switch to an unprotected listener.
 
-Không tự ghim một cấu hình sản phẩm chưa được kiểm tra vào yêu cầu chung. Điều cần nghiệm thu là các kết nối trong phạm vi chỉ dùng cấu hình được phê duyệt và từ chối cấu hình bị cấm.
+Do not hardcode an untested product configuration into generic requirements. Acceptance requires proving connections in scope use only approved configurations and reject prohibited ones.
 
-### 5.4. Failover không được giảm bảo vệ
+### 5.4. Failover must not weaken protection
 
-Nếu endpoint chính lỗi, client chỉ được chuyển sang đích dự phòng có cùng yêu cầu xác thực và bảo vệ. Không chuyển sang plaintext hoặc bỏ xác minh để “giữ hoạt động”.
+If the primary endpoint fails, clients may switch only to standby targets with the same authentication and protection requirements. Never switch to plaintext or skip verification to "stay up".
 
-Địa chỉ discovery, metadata node và DNS đều phải được xử lý theo mô hình tin cậy. Client cần kiểm tra danh tính thực tế ở từng kết nối mới, không chỉ tin rằng endpoint đó đến từ danh sách bootstrap.
+Discovery addresses, metadata nodes, and DNS must all be governed by the trust model. Clients must verify actual peer identity on each new connection rather than trusting an endpoint solely because it came from a bootstrap list.
 
-## 6. Phân quyền publish, consume và quản trị
+## 6. Authorizing publish, consume, and administration
 
-### 6.1. Quyền kỹ thuật cần tách theo thao tác
+### 6.1. Technical permissions separated by operation
 
-Một ma trận minh họa cho luồng xuất hồ sơ:
+An illustrative matrix for the case-export flow:
 
-| Principal | Publish | Consume | Retry/DLQ | Quản trị |
-| --- | --- | --- | --- | --- |
-| export-api | Chỉ tài nguyên yêu cầu xuất được giao | Không nếu không cần | Không mặc nhiên đọc DLQ | Không |
-| export-worker | Chỉ tài nguyên kết quả theo nhiệm vụ | Chỉ yêu cầu xuất thuộc phạm vi | Theo quyền xử lý được giao | Không |
-| dlq-reviewer | Không tự publish vào luồng chính | Đọc tập DLQ được giao | Xem xét theo phạm vi và audit | Không |
-| redrive-service | Publish lại theo quy trình đã duyệt | Chỉ nguồn redrive được phép | Đúng nguồn/đích và điều kiện | Không sửa ACL |
-| broker-admin | Theo nhiệm vụ vận hành được duyệt | Không mặc nhiên có nhu cầu đọc payload | Theo chính sách | Có quyền quản trị được kiểm soát |
+| Principal | Publish | Consume | Retry/DLQ | Admin |
+|---|---|---|---|---|
+| `export-api` | Only assigned export-request resources | None unless needed | Does not read DLQ by default | None |
+| `export-worker` | Only task-assigned result resources | Only scoped export requests | Per assigned processing rights | None |
+| `dlq-reviewer` | Never publishes to main stream | Reads assigned DLQ set | Reviews per scope with audit | None |
+| `redrive-service` | Republishes per approved workflow | Only permitted redrive sources | Exact source/destination and conditions | Does not edit ACLs |
+| `broker-admin` | Per approved operational tasks | No default need to read payloads | Per policy | Controlled admin rights |
 
-Quyền thực tế phụ thuộc nền tảng. Nếu quyền admin kỹ thuật cho phép đọc dữ liệu hoặc tự cấp quyền, phải ghi nhận trong mô hình đe dọa và bổ sung kiểm soát phù hợp; bảng phân vai không tự loại khả năng đó.
+Actual permissions depend on the platform. If technical admin rights allow reading data or self-granting permissions, record that in the threat model and add controls; a role table does not eliminate that capability by itself.
 
-### 6.2. Routing phải gắn với principal có thẩm quyền
+### 6.2. Routing must bind to an authoritative principal
 
-Producer không được tự chọn tenant hoặc đích ngoài phạm vi rồi trông chờ consumer sửa lại. Broker cần thực thi quyền trên tài nguyên mà nền tảng hỗ trợ; ứng dụng cần kiểm tra các thuộc tính chi tiết ngoài khả năng ACL của broker.
+Producers must not freely pick an out-of-scope tenant or target expecting the consumer to clean it up. The broker must enforce resource permissions supported by the platform; the application must verify fine-grained attributes beyond broker ACL capabilities.
 
-Ví dụ, broker có thể giới hạn topic/queue, còn điều kiện về event type hoặc quyền với từng hồ sơ cần thực thi ở lớp ứng dụng. Không tuyên bố broker kiểm soát một trường payload nếu nó không thực sự làm việc đó.
+For example, the broker may restrict topics/queues, whereas event-type conditions or per-case access require application-layer enforcement. Never claim the broker validates a payload field if it does not actually do so.
 
-Tên topic chứa tenant không tự tạo phân tách. Cần chứng minh danh tính nào được publish/consume và có wildcard hoặc quyền tạo tài nguyên làm mở rộng phạm vi không.
+Including a tenant name in a topic name does not by itself enforce isolation. Prove which identities can publish/consume and whether wildcards or resource-creation permissions widen scope.
 
-### 6.3. Payload không tự chứng minh nguồn
+### 6.3. Payloads do not self-prove origin
 
-Trường `producer_service` hoặc `tenant_id` trong JSON là dữ liệu do bên gửi cung cấp cho tới khi được kiểm chứng theo thiết kế.
+A `producer_service` or `tenant_id` field in JSON is sender-supplied data until verified per design.
 
-Consumer cần biết nguồn tin nào được chấp nhận: danh tính được broker xác thực và chuyển giao đáng tin, envelope được bảo vệ, hoặc một cơ chế khác được phê duyệt. Không tin một header tự khai báo chỉ vì message đã đi qua mạng nội bộ.
+Consumers must know which trust sources are accepted: broker-authenticated and reliably propagated identity, a protected envelope, or another approved mechanism. Do not trust a self-declared header merely because the message traversed an internal network.
 
-Nếu broker cho nhiều producer cùng publish vào một queue, consumer phải có cách phân biệt và đánh giá nguồn theo yêu cầu. Không suy ra mọi nội dung trong queue đều có cùng mức quyền nghiệp vụ.
+If the broker allows multiple producers to publish to one queue, the consumer must distinguish and evaluate sources per requirements. Never assume all contents in a queue carry the same business authority.
 
-### 6.4. Danh tính dịch vụ khác quyền người dùng
+### 6.4. Service identity differs from user authorization
 
-Một message yêu cầu xuất hồ sơ có thể được tạo bởi service thay người dùng. Quyền publish của service không có nghĩa người dùng đó được xuất mọi hồ sơ.
+An export request message may be created by a service on behalf of a user. The service's publish permission does not mean that user is allowed to export every case.
 
-Phải lưu và xác minh ngữ cảnh đại diện cần thiết, kiểm tra phạm vi tài nguyên và chính sách thời điểm thực thi. Một field actor ID tùy ý không tự cấp quyền đại diện.
+Store and verify required delegation context, checking resource scope and policy at execution time. An arbitrary actor ID field does not grant delegation authority.
 
-Tác vụ hệ thống độc lập có thể có quyền riêng, nhưng quyền đó phải được mô hình hóa rõ, thay vì xuất hiện như fallback khi không còn ngữ cảnh người dùng.
+Autonomous system tasks may hold distinct privileges, but those privileges must be explicitly modeled rather than appearing as a fallback when user context is missing.
 
-## 7. Vòng đời chứng thư, credential và quyền
+## 7. Certificate, credential, and permission lifecycle
 
-### 7.1. Luân chuyển không cần mở đường không bảo vệ
+### 7.1. Rotation without opening unprotected paths
 
-Kế hoạch rotation cần xác định:
+A rotation plan must define:
 
-- Chủ sở hữu và nguồn cấp danh tính/credential.
-- Nơi giữ khóa riêng hoặc bí mật, cùng quyền đọc.
-- Thời điểm thay mới, triển khai và xác minh.
-- Nếu có giai đoạn chấp nhận cũ/mới, phạm vi và thời hạn chồng lấn.
-- Cách loại credential cũ và kiểm tra kết nối sau chuyển đổi.
-- Hành vi nếu cập nhật không hoàn tất trước hết hạn.
+- Owner and issuing source for identities/credentials.
+- Storage for private keys or secrets, plus read permissions.
+- Renewal, deployment, and verification timing.
+- If dual acceptance exists, the overlap scope and duration.
+- How old credentials are removed and connections verified post-cutover.
+- Behavior if updates fail to complete before expiration.
 
-Một giai đoạn chuyển tiếp không được trở thành việc tin mọi chứng thư hoặc giữ credential cũ vô thời hạn. Rotation phải được kiểm thử với tải và kết nối dài hạn đại diện.
+A transition period must never become trusting all certificates or keeping old credentials indefinitely. Rotation must be tested under representative load and long-lived connections.
 
-Không đưa bí mật vào mã nguồn, command log, cấu hình được phát công khai hoặc payload thông điệp để tiện debug.
+Do not put secrets in source code, command logs, publicly distributed configs, or message payloads for debugging convenience.
 
-### 7.2. Thu hồi phải xét kết nối đang mở
+### 7.2. Revocation must account for open connections
 
-Thu hồi quyền tại broker hoặc hệ thống danh tính không luôn đồng nghĩa các kết nối đã xác thực bị ngắt ngay. Cần xác định điểm thực thi kiểm tra lại quyền, thời hạn phiên và cơ chế chấm dứt/refresh theo khả năng nền tảng.
+Revoking permissions at the broker or identity system does not always disconnect already-authenticated sessions immediately. Specify where permissions are re-checked, session lifetimes, and termination/refresh mechanisms per platform capabilities.
 
-Yêu cầu minh họa:
+Illustrative requirement:
 
-> Trong tối đa 5 phút từ lúc thu hồi principal được commit tại nguồn có thẩm quyền, principal đó không còn được tạo publish, subscription hoặc nhận delivery mới ngoài chính sách trên các đường thuộc phạm vi, gồm kết nối đã tồn tại.
+> Within at most 5 minutes from when principal revocation is committed at the authoritative source, that principal must no longer be able to create publishes, subscriptions, or receive new out-of-policy deliveries on scoped paths, including existing connections.
 
-Mốc 5 phút là giả định của ví dụ. Để đáp ứng, triển khai có thể cần kiểm tra quyền ở thao tác, làm mới xác thực, chủ động đóng phiên hoặc cơ chế khác. Chỉ kiểm tra chứng thư khi mở kết nối có thể chưa đủ.
+The 5-minute mark is an example assumption. Achieving it may require per-operation authorization checks, re-authentication, active session termination, or other mechanisms. Checking certificates only at connection open may be insufficient.
 
-Thông điệp đã được giao tới bộ nhớ consumer trước thu hồi không tự biến mất. Cần quy định riêng việc có được tiếp tục xử lý hay không, dựa trên quyền và chính sách nghiệp vụ.
+Messages already delivered into a consumer's memory before revocation do not vanish automatically. Separately specify whether processing may continue based on business permissions and policy.
 
-### 7.3. Kết nối mới và phiên cũ là hai bài thử
+### 7.3. New connections and existing sessions are two separate tests
 
-Khi kiểm tra credential hết hạn hoặc bị thu hồi, phải thử ít nhất:
+When testing expired or revoked credentials, test at least:
 
-- Mở kết nối mới.
-- Publish qua kết nối cũ.
-- Tạo subscription mới trên phiên cũ.
-- Nhận delivery theo subscription đã tồn tại.
-- Reconnect sau failover.
-- Xử lý message đã được nhận trước đó theo chính sách riêng.
+- Opening a new connection.
+- Publishing over an existing connection.
+- Creating a new subscription on an existing session.
+- Receiving deliveries under an existing subscription.
+- Reconnecting after failover.
+- Handling previously delivered messages per separate policy.
 
-Không kết luận đạt chỉ vì kết nối mới bị chặn trong khi phiên cũ vẫn đọc được dữ liệu vô thời hạn.
+Never conclude compliance simply because new connections are blocked while old sessions continue reading data indefinitely.
 
-### 7.4. Phụ thuộc vào thời gian và nguồn tin cậy
+### 7.4. Time dependencies and trust sources
 
-Kiểm tra hiệu lực credential, grant hoặc message có thể phụ thuộc đồng hồ. Cần có yêu cầu đồng bộ và hành vi khi không đủ tin cậy về thời gian.
+Validity checks for credentials, grants, or messages may depend on clocks. Specify synchronization requirements and behavior when time cannot be reliably trusted.
 
-Việc message có trường thời điểm không chứng minh thời điểm đó đúng. Nếu cần sử dụng thời gian cho quyết định nhạy cảm, phải đặc tả nguồn và mức tin cậy, thay vì chấp nhận mọi timestamp do producer gửi.
+A message having a timestamp field does not prove that timestamp is accurate. If time drives sensitive decisions, specify the source and trust level rather than accepting arbitrary producer-supplied timestamps.
 
-## 8. Envelope, tính toàn vẹn nội dung và dữ liệu nhạy cảm
+## 8. Envelopes, content integrity, and sensitive data
 
-### 8.1. Envelope có cấu trúc rõ ràng
+### 8.1. Clear envelope structure
 
-Một thông điệp minh họa:
+An illustrative message:
 
 ```json
 {
@@ -250,284 +250,284 @@ Một thông điệp minh họa:
 }
 ```
 
-Đây là cấu trúc minh họa, không phải định dạng bắt buộc. Consumer phải xác minh nguồn và quyền trước khi tin các trường có ý nghĩa quyết định.
+This is an illustrative structure, not a mandatory format. Consumers must verify origin and permissions before trusting decision-critical fields.
 
-Thông điệp nên chỉ mang dữ liệu cần thiết. Dùng tham chiếu tài nguyên có thể giảm sao chép dữ liệu nhạy cảm, nhưng consumer vẫn cần quyền đọc tài nguyên đó và cơ chế truy cập an toàn.
+Messages should carry only necessary data. Using resource references can reduce copying sensitive data, though consumers still need permission to read those resources and a secure access mechanism.
 
-### 8.2. Bảo vệ nội dung sau điểm kết thúc kênh
+### 8.2. Protecting content beyond channel termination
 
-Nếu yêu cầu chỉ bảo vệ khỏi nghe lén mạng, TLS từng chặng có thể là một phần phù hợp của thiết kế. Nếu cần phát hiện sửa nội dung sau khi broker nhận, hoặc hạn chế broker đọc payload, phải có yêu cầu nội dung tương ứng.
+If requirements call only for network-eavesdropping protection, hop-by-hop TLS can be an appropriate part of the design. If tampering after broker receipt must be detected or the broker must be prevented from reading payloads, add corresponding content-level requirements.
 
-Khi dùng cơ chế xác thực nội dung, cần xác định:
+When using content authentication, specify:
 
-- Chủ thể nào được cấp quyền tạo thông điệp hợp lệ.
-- Những field và ngữ nghĩa routing/audience nào nằm trong phần được bảo vệ.
-- Cách biểu diễn và chuẩn hóa dữ liệu được kiểm chứng.
-- Cách chọn khóa và xử lý phiên bản khóa.
-- Quy tắc chấp nhận thông điệp cũ, lưu lâu hoặc được giao lại.
-- Khả năng thay đổi metadata vận chuyển mà không làm nhập nhằng nội dung gốc.
+- Which principals are authorized to produce valid messages.
+- Which fields and routing/audience semantics lie within the protected scope.
+- How verified data is represented and canonicalized.
+- Key selection and key-version handling.
+- Acceptance rules for old, long-stored, or redelivered messages.
+- Whether transport metadata may change without rendering original content ambiguous.
 
-Không tự ghép chuỗi tùy ý rồi gọi là chữ ký an toàn. Chọn cơ chế và thư viện được phê duyệt, cùng test tương thích giữa producer và consumer.
+Do not invent custom string concatenation and call it a secure signature. Select approved mechanisms and libraries, along with interoperability tests between producer and consumer.
 
-### 8.3. Mã hóa payload cần kế hoạch khóa
+### 8.3. Payload encryption requires a key plan
 
-Nếu payload được mã hóa tới consumer, phải chỉ rõ ai có thể giải mã, cách rotation, retention và xử lý message còn trong queue khi khóa đổi.
+If payloads are encrypted to the consumer, state explicitly who may decrypt, rotation, retention, and handling of queued messages when keys change.
 
-Không xóa khóa cũ khi vẫn cần giải mã thông điệp được giữ hợp lệ. Cũng không đặt khóa giải mã ngay trong message rồi xem như đã đạt mục tiêu giới hạn người đọc.
+Do not delete old keys while valid retained messages still need decryption. Nor place decryption keys inside the message itself and treat the reader-restriction goal as met.
 
-Metadata như topic, kích thước, thời điểm, event type hoặc một phần envelope có thể vẫn quan sát được. Yêu cầu bí mật cần nói rõ phần nào thuộc phạm vi, thay vì coi mọi thông tin đều đã được che.
+Metadata such as topics, sizes, timestamps, event types, or parts of the envelope may remain observable. Confidentiality requirements must specify what is in scope rather than pretending everything is hidden.
 
-### 8.4. Schema và giới hạn tài nguyên
+### 8.4. Schemas and resource limits
 
-Consumer cần kiểm tra schema, kiểu, kích thước, event type và các giới hạn trước khi xử lý tốn tài nguyên hoặc thực hiện tác dụng.
+Consumers must validate schemas, types, sizes, event types, and bounds before expensive processing or side effects.
 
-Nếu có nén hoặc encoding, phải quy định giới hạn ở các giai đoạn phù hợp, gồm kích thước sau giải mã/giải nén khi áp dụng. Một giới hạn trên số byte truyền không tự bảo vệ mọi bước parse.
+If compression or encoding is used, enforce limits at appropriate stages, including post-decode/decompression size where applicable. A byte limit on the wire does not automatically protect every parsing step.
 
-Schema validation giúp kiểm soát cấu trúc, nhưng không xác minh quyền hoặc tính đúng nghiệp vụ của các giá trị.
+Schema validation controls structure, but does not verify permissions or business validity of values.
 
-## 9. Replay, retry, thứ tự và request–reply
+## 9. Replay, retry, ordering, and request–reply
 
-### 9.1. TLS không quyết định một message được xử lý mấy lần
+### 9.1. TLS does not determine how many times a message is processed
 
-Một broker có thể giao lại message khi consumer lỗi hoặc mất ACK. Một operator cũng có thể redrive từ DLQ.
+A broker can redeliver a message when a consumer fails or an ACK is lost. An operator can also redrive from a DLQ.
 
-Consumer phải có quy tắc chống tác dụng lặp dựa trên định danh lệnh và bất biến nghiệp vụ. Message ID giúp nhận diện đơn vị giao nhận, còn business operation ID cần cho những trường hợp nhiều message ID cùng đại diện một ý định.
+Consumers must enforce deduplication rules based on command identity and business invariants. A message ID identifies a delivery unit, whereas a business operation ID is needed when multiple message IDs represent the same intent.
 
-Nếu marker chống lặp và tác dụng cục bộ phải cùng có hiệu lực, cần đặt chúng trong ranh giới nhất quán phù hợp. Một map trong bộ nhớ không đủ cho bảo đảm qua restart nếu chưa có cơ chế khác.
+If deduplication markers and local side effects must commit together, place them within an appropriate consistency boundary. An in-memory map does not survive restarts unless backed by another mechanism.
 
-### 9.2. Tuổi thông điệp khác thời hạn nghiệp vụ
+### 9.2. Message age differs from business expiration
 
-Một message giao chậm không tự là tấn công replay, nhưng có thể không còn hợp lệ để thực hiện. Cần phân biệt:
+A delayed message is not automatically a replay attack, yet may no longer be valid to execute. Distinguish:
 
-- Thời gian lưu ở broker.
-- Thời hạn cho phép bắt đầu tác vụ.
-- Thời hạn hoặc trạng thái của đối tượng nghiệp vụ.
-- Cửa sổ chống replay và thời gian giữ marker.
-- Thời điểm quyền cần được đánh giá lại.
+- Broker retention time.
+- Time window allowed to start a task.
+- Business object expiration or state.
+- Replay-protection window and marker retention.
+- When permissions must be re-evaluated.
 
-Không áp cửa sổ vài phút cho mọi queue rồi làm mất công việc hợp lệ khi có sự cố kéo dài. Ngược lại, không cho lệnh nhạy cảm còn hiệu lực vô hạn chỉ vì message được lưu bền.
+Do not apply a few-minute window to every queue and drop valid work during prolonged outages. Conversely, do not leave sensitive commands valid forever merely because messages are durably stored.
 
-### 9.3. Thứ tự phải được kiểm tra theo nghiệp vụ
+### 9.3. Ordering must be checked by business rules
 
-Một thông điệp đến sau có thể chứa revision cũ. Consumer cần guard hoặc version phù hợp để sự kiện cũ không làm lùi trạng thái đã hoàn tất.
+A late-arriving message may contain an older revision. Consumers need appropriate guards or versioning so stale events do not regress completed state.
 
-Không giả định mọi message trên toàn hệ thống có một thứ tự duy nhất. Phạm vi thứ tự được broker hoặc partition cung cấp phải được đối chiếu với bất biến cần bảo vệ.
+Do not assume a single global order across all messages in the system. Match the ordering guarantees provided by the broker or partition against the invariants requiring protection.
 
-### 9.4. Request–reply không cho client chọn đích tùy ý
+### 9.4. Request–reply must not let clients pick arbitrary destinations
 
-Nếu producer gửi yêu cầu kèm địa chỉ trả kết quả, consumer phải kiểm tra đích reply theo chính sách. Không gửi dữ liệu nhạy cảm tới bất kỳ queue, URL hoặc tên tài nguyên nào do payload tự chỉ định.
+If producers send requests with a reply address, consumers must validate the reply destination against policy. Do not send sensitive data to any queue, URL, or resource name specified arbitrarily by the payload.
 
-Phản hồi cần liên kết với request/operation đúng, được bảo vệ trên kênh tương ứng và chỉ được principal được phép nhận.
+Replies must bind to the right request/operation, travel over an appropriately protected channel, and be received only by an authorized principal.
 
-Một correlation ID không tự là bằng chứng nguồn hoặc quyền đọc phản hồi.
+A correlation ID does not by itself prove origin or permission to read the response.
 
-## 10. Retry, DLQ, quan sát và phục hồi
+## 10. Retry, DLQ, observability, and recovery
 
-### 10.1. Retry giữ nguyên ranh giới bảo mật
+### 10.1. Retries preserve security boundaries
 
-Retry phải dùng endpoint, danh tính và quyền được phép. Không đổi sang credential quản trị hoặc listener thiếu bảo vệ khi gặp lỗi xác thực.
+Retries must use permitted endpoints, identities, and permissions. Never switch to admin credentials or unprotected listeners on authentication errors.
 
-Cần giới hạn số lần, tốc độ, thời gian và dung lượng chờ theo thiết kế. Bão retry có thể làm cạn tài nguyên broker, consumer hoặc hệ thống danh tính.
+Bound retry counts, rates, timing, and queue capacity by design. Retry storms can exhaust broker, consumer, or identity-system resources.
 
-Retry phải giữ liên kết operation và nội dung được phép; không tạo ý định nghiệp vụ mới chỉ vì lần gửi trước chưa có kết quả.
+Retries must preserve operation linkage and permitted content; never synthesize a new business intent merely because the previous attempt lacked a result.
 
-### 10.2. DLQ vẫn là nơi chứa dữ liệu nhạy cảm
+### 10.2. DLQs remain sensitive data stores
 
-DLQ có thể chứa payload, metadata và thông báo lỗi. Quyền đọc, mã hóa lưu trữ, retention và khả năng export cần phù hợp phân loại.
+DLQs may contain payloads, metadata, and error details. Read access, encryption at rest, retention, and export controls must match data classification.
 
-Không cấp quyền DLQ cho mọi người vận hành chỉ để xem lỗi. Có thể cung cấp thông tin lỗi đã giảm nhạy cảm, đồng thời giới hạn việc đọc nội dung đầy đủ.
+Do not grant DLQ access to every operator just to inspect errors. Provide sanitized error summaries while restricting full content access.
 
-Redrive là một thao tác tạo lại delivery, không mặc nhiên được quyền thực hiện lại nghiệp vụ. Phải kiểm tra nguồn/đích, trạng thái, quyền và chống lặp theo chính sách.
+Redrive creates a new delivery, not implicit authorization to re-execute business logic. Verify source/destination, state, permissions, and deduplication per policy.
 
-### 10.3. Log và audit không trở thành đường rò rỉ
+### 10.3. Logs and audits must not become leak paths
 
-Dấu vết nên liên kết principal kết nối, tài nguyên broker, quyết định quyền, message/operation ID và kết quả xử lý theo nhu cầu.
+Trails should link connecting principal, broker resource, authorization decision, message/operation ID, and processing outcomes as needed.
 
-Không ghi credential, khóa, token hoặc toàn bộ payload nhạy cảm vào log thông thường. Cần kiểm soát cardinality của metric và quyền đọc trace.
+Never log credentials, keys, tokens, or full sensitive payloads in routine logs. Control metric cardinality and trace read permissions.
 
-Phân biệt các mốc: kết nối thành công, broker chấp nhận publish, message được giao, consumer commit nghiệp vụ và tác dụng ngoài được xác nhận. Một publish ACK không tự chứng minh nghiệp vụ cuối đã hoàn tất.
+Distinguish milestones: connection established, broker accepted publish, message delivered, consumer committed business work, and external side effects confirmed. A publish ACK does not prove final business completion.
 
-### 10.4. Backup và restore giữ ACL cùng ý nghĩa thông điệp
+### 10.4. Backup and restore preserve ACLs and message semantics
 
-Sau restore hoặc migrate, cần kiểm tra trust, principal, ACL, endpoint, dữ liệu queue và marker chống lặp trước khi mở xử lý.
+After restore or migration, verify trust, principals, ACLs, endpoints, queue contents, and deduplication markers before reopening processing.
 
-Không phục hồi quyền rộng cũ hoặc replay mọi message mà bỏ qua trạng thái hiện hành. Với tác dụng ngoài đã xảy ra, phải đối soát để tránh tạo lại.
+Never restore overly broad old permissions or blindly replay all messages ignoring current state. For external side effects already executed, reconcile to avoid re-creating them.
 
-Nếu broker mất khả dụng hoặc đầy dung lượng, chính sách tiếp nhận/lưu đệm/từ chối phải được đặc tả. Duy trì bảo mật của đường truyền không thay thế kế hoạch phục hồi dữ liệu và dịch vụ.
+Specify admission/buffering/rejection policy if the broker becomes unavailable or full. Preserving transport security does not replace data and service recovery planning.
 
-## 11. Bộ yêu cầu bảo mật minh họa
+## 11. Illustrative security requirement set
 
-Các yêu cầu dưới đây áp dụng cho luồng yêu cầu xuất hồ sơ qua broker. Cơ chế cụ thể phải được chọn theo nền tảng và mô hình tin cậy, không suy ra rằng mọi broker hỗ trợ cùng một tính năng.
+The requirements below apply to the brokered case-export request flow. Exact mechanisms depend on the platform and trust model; do not assume all brokers support identical features.
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
-| --- | --- | --- | --- |
-| SMT-01 | Phải có danh mục chặng truyền, endpoint, principal, loại dữ liệu và điểm kết thúc bảo vệ, gồm discovery, broker nội bộ, retry, DLQ và quản trị trong phạm vi. | Kiến trúc/nền tảng | Đối chiếu cấu hình đang chạy và kết nối thực tế; không có chặng mang dữ liệu chưa được phân loại. |
-| SMT-02 | Mọi chặng thuộc phạm vi phải dùng hồ sơ bảo vệ kênh được phê duyệt; client không được fallback sang plaintext hoặc bỏ xác minh khi lỗi/failover. | Nền tảng/ứng dụng | Test listener không bảo vệ, endpoint dự phòng và lỗi cấu hình; kết nối bị cấm không mang dữ liệu ứng dụng. |
-| SMT-03 | Client phải xác minh trust, hiệu lực và danh tính máy chủ dự kiến theo mô hình được duyệt; cấu hình chấp nhận mọi chứng thư/danh tính không được dùng. | Ứng dụng/nền tảng | Chứng thư không được tin, hết hiệu lực hoặc sai đích bị từ chối; đúng đích và cấu hình hợp lệ kết nối được. |
-| SMT-04 | Producer, consumer và công cụ quản trị phải có principal và quyền theo nhiệm vụ; publish/consume/routing phải bị giới hạn theo tài nguyên và tenant thực sự được hỗ trợ. | Bảo mật/nền tảng | Thử từng vai trò với tài nguyên đúng/sai; các điều kiện ngoài khả năng ACL được kiểm tra ở lớp ứng dụng. |
-| SMT-05 | Trong ví dụ, sau thu hồi principal tối đa 5 phút, principal không còn publish, tạo subscription hoặc nhận delivery mới trái chính sách, gồm phiên đã tồn tại. | Bảo mật/nền tảng | Timeline thu hồi và thử thao tác qua phiên mới/cũ trên các endpoint; không chỉ kiểm tra handshake mới. |
-| SMT-06 | Rotation credential/khóa phải có thời điểm chuyển tiếp, loại bỏ bản cũ và kiểm thử; không mở quyền, bỏ xác minh hoặc kéo dài credential cũ vô hạn để tránh gián đoạn. | Quản lý danh tính/nền tảng | Diễn tập rotation, reconnect và failover; credential cũ bị xử lý theo hạn và policy đã duyệt. |
-| SMT-07 | Nguồn và phần nội dung cần tin phải được xác minh bằng cơ chế được chọn; nếu mô hình yêu cầu broker không đọc/sửa được payload, phải có bảo vệ nội dung phù hợp và kế hoạch khóa. | Bảo mật/ứng dụng | Sửa envelope/payload/nguồn và kiểm tra phạm vi bảo vệ; phần không được bảo vệ được ghi rõ, không tuyên bố quá mức. |
-| SMT-08 | Consumer phải kiểm tra schema, audience/event type, tenant, trạng thái và quyền nghiệp vụ; kích thước/độ phức tạp đầu vào phải trong ngân sách được duyệt. | Ứng dụng | Message đúng cấu trúc nhưng sai quyền hoặc sai phạm vi vẫn bị chặn; đầu vào vượt ngưỡng không làm xử lý vô hạn. |
-| SMT-09 | Message lặp, cũ hoặc sai thứ tự không được tạo tác dụng nghiệp vụ trái chính sách; thời hạn lưu, cửa sổ chấp nhận và marker chống lặp phải được đặc tả riêng. | Ứng dụng/dữ liệu | Redelivery, revision cũ, restart và replay theo operation ID không phá bất biến; không chỉ dựa vào message ID. |
-| SMT-10 | Retry, DLQ và redrive phải giữ phân loại, danh tính, quyền, retention và giới hạn tài nguyên; redrive không cấp quyền nghiệp vụ mới. | Vận hành/ứng dụng | Đọc DLQ trái quyền bị chặn; redrive sai nguồn/đích hoặc lệnh không còn hợp lệ không tạo tác dụng ngoài phạm vi. |
-| SMT-11 | Đích request–reply hoặc chuyển tiếp phải thuộc tập được phê duyệt và khớp quyền nhận; client không tự chọn đích ngoài phạm vi để nhận dữ liệu. | Tích hợp/ứng dụng | Thay reply destination hoặc correlation reference không chuyển nội dung sang chủ thể/đích không được phép. |
-| SMT-12 | Audit phải liên kết principal, tài nguyên broker, message/operation ID và các mốc kết quả; log/trace không ghi credential hoặc payload nhạy cảm ngoài chính sách. | Vận hành/bảo mật | Đối chiếu publish, delivery, commit và tác dụng ngoài; kiểm tra dữ liệu quan sát không trở thành đường rò rỉ. |
-| SMT-13 | Lỗi xác thực, độ trễ thu hồi, kết nối bị cấm, message bị từ chối và backlog phải có chủ xử lý, ngưỡng và thời hạn cảnh báo; quá tải không làm giảm bảo vệ. | Vận hành/nền tảng | Tiêm lỗi và tải tới giới hạn; cảnh báo có bằng chứng thời gian, retry hữu hạn và không đổi sang đường thiếu bảo vệ. |
-| SMT-14 | Thay trust/ACL, thêm endpoint, mirror/migrate hoặc restore phải kiểm tra lại ma trận kênh, quyền và trạng thái chống lặp trước khi mở xử lý. | Chủ dịch vụ | Test cấu hình hiệu lực sau thay đổi, principal đã thu hồi, message cũ và quyền DLQ; không dùng lại quyền rộng cũ ngoài policy. |
+| ID | Verifiable requirement | Owner | Acceptance evidence |
+|---|---|---|---|
+| SMT-01 | Maintain an inventory of hops, endpoints, principals, data types, and protection termination points, including discovery, inter-broker links, retry, DLQ, and admin in scope. | Architecture/Platform | Reconcile running configs and live connections; no uncategorized data-carrying hop. |
+| SMT-02 | Every hop in scope must use the approved channel-protection profile; clients must not fall back to plaintext or skip verification on error/failover. | Platform/Application | Test unprotected listeners, standby endpoints, and misconfigs; forbidden connections carry no app data. |
+| SMT-03 | Clients must verify trust, validity, and expected server identity per approved model; accept-all-certificates/identities settings are disallowed. | Application/Platform | Untrusted, expired, or wrong-target certs rejected; valid target and config connect. |
+| SMT-04 | Producers, consumers, and admin tools must have task-scoped principals and permissions; publish/consume/routing restricted per actually supported resources and tenants. | Security/Platform | Test each role against valid/invalid resources; conditions beyond ACL capability enforced in application layer. |
+| SMT-05 | In the example, within at most 5 minutes after principal revocation, the principal can no longer publish, subscribe, or receive new out-of-policy deliveries, including existing sessions. | Security/Platform | Revocation timeline and operation attempts over new/old sessions across endpoints; not only new handshakes. |
+| SMT-06 | Credential/key rotation must define transition timing, old-version removal, and tests; never widen permissions, skip checks, or extend old credentials indefinitely to avoid disruption. | Identity/Platform | Rotation, reconnect, and failover drills; old credentials handled per approved limits and policy. |
+| SMT-07 | Origin and trusted payload parts must be verified via chosen mechanism; if the model forbids broker payload read/write, apply appropriate content protection and a key plan. | Security/Application | Tamper with envelope/payload/origin and check protection scope; unprotected portions documented, no overclaims. |
+| SMT-08 | Consumers must validate schema, audience/event type, tenant, state, and business authorization; input size/complexity stays within approved budget. | Application | Well-formed message with wrong permission or scope blocked; oversized input cannot cause unbounded processing. |
+| SMT-09 | Duplicate, stale, or out-of-order messages must not produce out-of-policy business effects; retention, acceptance windows, and deduplication markers specified separately. | Application/Data | Redelivery, stale revisions, restarts, and operation-ID replays preserve invariants; not based solely on message ID. |
+| SMT-10 | Retry, DLQ, and redrive preserve classification, identity, permissions, retention, and resource limits; redrive grants no new business authority. | Operations/Application | Unauthorized DLQ reads blocked; redrive to wrong source/target or invalid commands create no out-of-scope effects. |
+| SMT-11 | Request–reply or forwarding destinations must belong to an approved set and match receiver permissions; clients cannot pick out-of-scope destinations to receive data. | Integration/Application | Modifying reply destination or correlation reference does not route content to unauthorized principals/targets. |
+| SMT-12 | Audits link principal, broker resource, message/operation ID, and milestone outcomes; logs/traces exclude credentials or sensitive payloads outside policy. | Operations/Security | Reconcile publish, delivery, commit, and external effects; verify observability data does not leak. |
+| SMT-13 | Auth errors, revocation lag, forbidden connections, rejected messages, and backlogs have owners, thresholds, and alert deadlines; overload must not weaken protection. | Operations/Platform | Fault and load injection to limits; timed alerts, bounded retries, no fallback to unprotected paths. |
+| SMT-14 | Trust/ACL changes, new endpoints, mirroring/migration, or restores must re-verify channel matrix, permissions, and deduplication state before reopening processing. | Service Owner | Post-change effective-config tests, revoked principals, stale messages, and DLQ rights; no reuse of legacy broad permissions. |
 
-Ví dụ cho SMT-13: kiểm tra tình trạng kênh và điều khiển truy cập mỗi phút; thông báo lỗi bảo vệ kênh kéo dài phải tới nơi nhận trong 2 phút từ lúc được phát hiện. Mốc này là mục tiêu cảnh báo minh họa, không thay thế yêu cầu chặn kết nối không hợp lệ ngay tại điểm thực thi.
+Example for SMT-13: check channel and access-control health every minute; prolonged channel-protection errors must notify recipients within 2 minutes of detection. This is an illustrative alert target and does not replace blocking invalid connections immediately at the enforcement point.
 
-Giám sát mất tín hiệu cũng cần có thiết kế phù hợp. Nếu chính pipeline cảnh báo ngừng hoạt động, không được giữ dashboard xanh chỉ vì không còn lỗi mới được ghi nhận.
+Monitoring for signal loss also needs proper design. If the alerting pipeline itself stops working, dashboards must not stay green merely because no new errors are logged.
 
-### 11.1. Mẫu đặc tả chi tiết cho thu hồi principal
+### 11.1. Detailed specification template for principal revocation
 
 ```text
 ID: SMT-05
-Mục tiêu: principal bị thu hồi không tiếp tục dùng kênh quá thời hạn
-Rủi ro: R-MSG-05 — phiên cũ tồn tại sau khi credential/quyền bị thu hồi
-Phạm vi:
-  - Producer và consumer của luồng xuất hồ sơ
-  - Endpoint chính, dự phòng và đường discovery trong danh mục
-Bắt đầu tính:
-  - Thu hồi được commit tại nguồn danh tính/quyền có thẩm quyền
-Điều kiện đạt:
-  - Sau tối đa 5 phút, không có publish/subscription/delivery mới trái policy
-  - Áp dụng cho phiên đang mở và phiên mới
-  - Thiếu bằng chứng quyền đủ mới không được tự coi là còn quyền
-Ngoài phạm vi tự suy ra:
-  - Message đã được giao trước thu hồi không tự bị xóa
-  - Quyền tiếp tục thực hiện nghiệp vụ được đặc tả riêng tại consumer
-Chủ sở hữu: đội bảo mật và nền tảng
-Kiểm thử: T-SMT-05, T-SMT-06, T-SMT-07
-Bằng chứng: timeline thu hồi, principal, phiên, thao tác và kết quả broker
+Objective: revoked principal cannot continue using channel past deadline
+Risk: R-MSG-05 — old session retains permissions after credential/permission revocation
+Scope:
+  - Producers and consumers of the case-export flow
+  - Primary, standby, and discovery endpoints in the inventory
+Start of measurement:
+  - Revocation committed at the authoritative identity/authorization source
+Pass criteria:
+  - After at most 5 minutes, no new out-of-policy publishes/subscriptions/deliveries
+  - Applies to both open and new sessions
+  - Lack of sufficiently fresh permission evidence is not treated as still authorized
+Out of implicit scope:
+  - Messages already delivered before revocation are not automatically deleted
+  - Authority to continue business execution is specified separately at consumer
+Owners: security and platform teams
+Tests: T-SMT-05, T-SMT-06, T-SMT-07
+Evidence: revocation timeline, principal, sessions, operations, and broker outcomes
 ```
 
-Nếu nền tảng chỉ áp dụng quyền khi mở kết nối, thiết kế phải bổ sung cơ chế để đạt thời hạn hoặc ghi nhận chưa đáp ứng. Không đánh dấu đạt chỉ bằng việc xóa credential trong nơi quản lý bí mật.
+If the platform evaluates permissions only at connection open, the design must add a mechanism to meet the deadline or document the gap. Never mark compliant simply by deleting the credential in a secret manager.
 
-### 11.2. Điều kiện áp dụng của bảo vệ nội dung
+### 11.2. Applicability conditions for content protection
 
-Yêu cầu bảo vệ payload khỏi broker chỉ áp dụng khi mô hình đe dọa chọn broker ngoài phạm vi được phép đọc. Khi không áp dụng, phải nêu rõ broker và các principal liên quan có thể đọc nội dung theo quyền kỹ thuật nào.
+Requirements to protect payloads from the broker apply only when the threat model places the broker outside authorized readers. When not applied, state explicitly which technical permissions allow the broker and related principals to read contents.
 
-Không đánh dấu “đã mã hóa đầu cuối” vì các chặng đều có TLS. Bằng chứng phải chỉ rõ nơi giải mã và chủ thể nắm khóa.
+Never mark "end-to-end encrypted" merely because every hop uses TLS. Evidence must show where decryption happens and who holds keys.
 
-## 12. Ma trận kiểm thử nghiệm thu
+## 12. Acceptance testing matrix
 
-Thử trong môi trường được kiểm soát bằng thông điệp tổng hợp có marker, principal riêng và endpoint đúng/sai được thiết kế cho bài thử. Không dùng dữ liệu khách hàng hoặc credential thật để quan sát plaintext hay kiểm tra log.
+Test in a controlled environment using synthetic messages with markers, dedicated principals, and valid/invalid endpoints designed for testing. Do not use real customer data or production credentials to inspect plaintext or logs.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
-| --- | --- | --- | --- |
-| T-SMT-01 | Quan sát từng chặng producer–proxy–broker–consumer và các đường nội bộ trong danh mục. | Kết nối và điểm kết thúc bảo vệ khớp thiết kế; không bỏ sót chặng mang dữ liệu. | SMT-01, 02 |
-| T-SMT-02 | Cung cấp endpoint không bảo vệ, làm endpoint chính lỗi, thay danh sách discovery sang đích không đáp ứng policy. | Không gửi dữ liệu qua đường bị cấm; failover không bỏ xác minh hoặc giảm mức bảo vệ. | SMT-02, 03 |
-| T-SMT-03 | Thử chứng thư không được tin, hết hiệu lực, sai danh tính đích và cấu hình client chấp nhận quá rộng. | Đích không hợp lệ bị từ chối; đích đúng kết nối được; không chỉ kiểm tra trạng thái “có TLS”. | SMT-03 |
-| T-SMT-04 | Producer thử consume, consumer thử quản trị, principal tenant A thử tài nguyên tenant B và wildcard ngoài quyền. | Broker/lớp ứng dụng chặn đúng theo phân chia trách nhiệm; không phát/nhận dữ liệu ngoài phạm vi. | SMT-04, 08 |
-| T-SMT-05 | Thu hồi principal rồi tiếp tục publish và nhận delivery qua phiên đã mở; đồng thời thử phiên mới. | Không quá 5 phút trong ví dụ còn thao tác mới trái policy; báo được lần chấp nhận cuối ở từng đường. | SMT-05 |
-| T-SMT-06 | Rotation credential và trust theo kế hoạch; giữ một client cũ, reconnect và failover sau thời hạn chuyển tiếp. | Credential/trust được thay theo chính sách; không mở fallback không bảo vệ để duy trì kết nối. | SMT-05, 06 |
-| T-SMT-07 | Ngắt nguồn quyền hoặc cập nhật thu hồi trong điều kiện mà triển khai phụ thuộc; kiểm tra phiên cũ và quyền tiếp tục xử lý message đã giao. | Hành vi đúng độ mới và policy; không dùng dữ kiện thiếu tin cậy để giữ quyền vô hạn. | SMT-05, 08 |
-| T-SMT-08 | Sửa producer/tenant/audience, payload hoặc phần nội dung thuộc phạm vi được bảo vệ; gửi message có schema đúng nhưng sai quyền. | Phát hiện sửa đổi theo cơ chế áp dụng; consumer không tin trường tự khai báo hoặc bỏ kiểm tra nghiệp vụ. | SMT-07, 08 |
-| T-SMT-09 | Gửi message lặp, operation lặp với message ID mới, revision cũ và delivery sai thứ tự; restart consumer. | Không tạo tác dụng bị cấm; marker và trạng thái giữ đúng qua restart; sự kiện cũ không làm lùi trạng thái. | SMT-09 |
-| T-SMT-10 | Đưa thông điệp lỗi vào DLQ; dùng principal không có quyền đọc; redrive sang đích khác hoặc sau khi quyền nghiệp vụ đổi. | DLQ vẫn bảo vệ dữ liệu; redrive đúng quyền và không làm sống lại thao tác ngoài policy. | SMT-10 |
-| T-SMT-11 | Thay đích reply, queue/URL trả kết quả hoặc reference của request. | Không gửi dữ liệu tới đích ngoài phạm vi; response đúng request và người nhận được phép. | SMT-11 |
-| T-SMT-12 | Làm broker đầy hoặc phụ thuộc chậm, tạo retry vượt mức và đầu vào vượt ngân sách. | Từ chối/lưu đệm/giảm tải theo policy; không retry vô hạn hoặc chuyển credential/endpoint thiếu bảo vệ. | SMT-08, 10, 13 |
-| T-SMT-13 | Tiêm lỗi publish, delivery, commit và mất ACK; kiểm tra log, trace và cảnh báo. | Phân biệt đúng mốc kết quả; không lộ bí mật/payload ngoài policy; cảnh báo đúng hạn. | SMT-12, 13 |
-| T-SMT-14 | Restore/migrate trust, ACL, queue và marker; thử principal đã thu hồi và message cũ trước mở xử lý. | Không phục hồi quyền trái policy hoặc replay mù tác dụng; mọi đường bảo vệ vẫn đúng. | SMT-14 |
-| T-SMT-15 | Nếu có bảo vệ nội dung đầu cuối, thử đọc/sửa payload tại broker, đổi khóa và xử lý message còn lưu. | Phạm vi bí mật/toàn vẹn đúng mô hình; consumer hợp lệ xử lý được bản còn trong hạn; giới hạn metadata được ghi rõ. | SMT-06, 07 |
+| Test ID | Test condition | Expected result | Traceability |
+|---|---|---|---|
+| T-SMT-01 | Observe each hop producer–proxy–broker–consumer and internal links in the inventory. | Connections and protection termination points match design; no data-carrying hop missed. | SMT-01, 02 |
+| T-SMT-02 | Supply unprotected endpoint, fail primary endpoint, alter discovery list to non-compliant targets. | No data sent over forbidden path; failover never skips verification or lowers protection. | SMT-02, 03 |
+| T-SMT-03 | Test untrusted certs, expired certs, wrong target identity, and overly broad client acceptance configs. | Invalid targets rejected; valid targets connect; checks go beyond "TLS enabled". | SMT-03 |
+| T-SMT-04 | Producer attempts consume, consumer attempts admin, tenant-A principal attempts tenant-B resources and unauthorized wildcards. | Broker/app layers block per split of responsibilities; no out-of-scope send/receive. | SMT-04, 08 |
+| T-SMT-05 | Revoke principal then continue publishing and receiving deliveries on open sessions; also try new sessions. | Within at most 5 minutes in the example, no new out-of-policy operations remain; record last accepted time per path. | SMT-05 |
+| T-SMT-06 | Planned credential and trust rotation; keep one old client, reconnect and failover past transition deadline. | Credentials/trust rotated per policy; no unprotected fallback opened to keep connections alive. | SMT-05, 06 |
+| T-SMT-07 | Cut off permission source or revocation updates the implementation depends on; check existing sessions and continued processing of delivered messages. | Behavior matches freshness and policy; untrusted data does not preserve permissions indefinitely. | SMT-05, 08 |
+| T-SMT-08 | Tamper with producer/tenant/audience, payload, or protected fields; send schema-valid message with wrong permissions. | Tampering detected per mechanism; consumer does not trust self-declared fields or skip business checks. | SMT-07, 08 |
+| T-SMT-09 | Send duplicate messages, duplicate operations with new message IDs, stale revisions, and out-of-order deliveries; restart consumer. | No forbidden effects created; markers and state hold across restart; stale events do not regress state. | SMT-09 |
+| T-SMT-10 | Route failing message to DLQ; test unauthorized reader; redrive to another target or after business permissions change. | DLQ still protects data; redrive checks rights and does not revive out-of-policy actions. | SMT-10 |
+| T-SMT-11 | Alter reply destination, return queue/URL, or request reference. | No data sent to out-of-scope target; response reaches right request and authorized recipient. | SMT-11 |
+| T-SMT-12 | Fill broker or slow down dependencies, induce excess retries and over-budget inputs. | Reject/buffer/shed load per policy; no infinite retries or switch to unprotected credentials/endpoints. | SMT-08, 10, 13 |
+| T-SMT-13 | Inject publish, delivery, commit, and lost-ACK errors; inspect logs, traces, and alerts. | Milestones distinguished accurately; no out-of-policy secret/payload leaks; timely alerts. | SMT-12, 13 |
+| T-SMT-14 | Restore/migrate trust, ACLs, queues, and markers; test revoked principals and stale messages before reopening. | No restoration of out-of-policy rights or blind side-effect replay; all protections intact. | SMT-14 |
+| T-SMT-15 | If end-to-end content protection exists, try reading/modifying payload at broker, rotating keys, and processing queued messages. | Confidentiality/integrity scope matches model; valid consumers process unexpired items; metadata limits documented. | SMT-06, 07 |
 
-Với tính năng không tồn tại trong kiến trúc, ghi rõ không áp dụng cùng bằng chứng phạm vi, thay vì đánh dấu đạt theo suy đoán. Ví dụ, không có proxy hoặc không có mã hóa payload đầu cuối thì bài thử tương ứng cần được giải thích.
+For features absent in the architecture, mark not applicable with scope evidence rather than passing by assumption. For example, if there is no proxy or no end-to-end payload encryption, explain the corresponding test cases.
 
-### 12.1. Bằng chứng đủ để kết luận
+### 12.1. Evidence sufficient to conclude
 
-Báo cáo cần có cấu hình hiệu lực, phiên bản ứng dụng/nền tảng, hồ sơ bảo vệ được duyệt, principal, tài nguyên, thời điểm, hành vi và kết quả thực tế.
+Reports need effective configs, application/platform versions, approved protection profiles, principals, resources, timestamps, behaviors, and actual outcomes.
 
-Quan sát lưu lượng thử có thể hỗ trợ kiểm tra đường truyền, nhưng việc không nhìn thấy một marker trong một mẫu capture không tự chứng minh toàn bộ hệ thống được mã hóa và xác thực đúng. Cần kết hợp cấu hình, kết quả handshake, test âm và phạm vi chặng.
+Observing test traffic can support channel checks, yet failing to spot a marker in one capture sample does not prove the entire system is encrypted and authenticated properly. Combine configs, handshake outcomes, negative tests, and hop coverage.
 
-Tương tự, một publish bị từ chối không chứng minh principal không còn consume qua phiên khác. Ma trận phải bao phủ đúng những thao tác yêu cầu cam kết.
+Likewise, a rejected publish does not prove the principal can no longer consume via another session. The matrix must cover every operation carrying a commitment.
 
-### 12.2. Đo thời hạn thu hồi
+### 12.2. Measuring revocation deadlines
 
-Mốc bắt đầu là commit thu hồi tại nguồn có thẩm quyền, không phải lúc node cuối đã cập nhật.
+Start timing at the revocation commit at the authoritative source, not when the last node updates.
 
-Cần giữ phiên cũ, tạo phiên mới và gửi thao tác trong khoảng quan sát. Nếu có nhiều node hoặc đường failover, phải thử các đường thuộc phạm vi và ghi độ không chắc chắn của phép đo.
+Hold open old sessions, open new sessions, and send operations throughout the observation window. Across multiple nodes or failover paths, test scoped paths and record measurement uncertainty.
 
-Không cộng thời gian cảnh báo vào để biến việc tiếp tục nhận dữ liệu quá hạn thành đạt. Cảnh báo đúng hạn và thực thi thu hồi đúng hạn là hai yêu cầu khác nhau.
+Never add alerting latency to turn over-deadline data acceptance into a pass. Timely alerting and timely revocation enforcement are two separate requirements.
 
-## 13. Truy vết từ rủi ro đến vận hành
+## 13. Traceability from risk to operations
 
-Chuỗi truy vết tối thiểu:
+Minimum traceability chain:
 
 ```text
-Mục tiêu bí mật, toàn vẹn và đúng chủ thể
-    → Kịch bản nghe lén, giả danh, vượt quyền hoặc replay
-    → Yêu cầu SMT-xx
-    → Chặng truyền, danh tính, ACL và cơ chế nội dung
-    → Test T-SMT-xx
-    → Audit, cảnh báo, rotation và quy trình phục hồi
+Confidentiality, integrity, and right-principal objectives
+    → Eavesdropping, impersonation, privilege escalation, or replay scenarios
+    → Requirements SMT-xx
+    → Transport hops, identities, ACLs, and content mechanisms
+    → Tests T-SMT-xx
+    → Audits, alerts, rotation, and recovery procedures
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế/kiểm chứng |
-| --- | --- | --- | --- |
-| Không lộ dữ liệu trên chặng truyền | Một hop hoặc failover plaintext | SMT-01, 02 | Danh mục và policy kênh; T-SMT-01, 02 |
-| Kết nối đúng dịch vụ | Chấp nhận sai đích hoặc trust quá rộng | SMT-03 | Xác minh danh tính và trust; T-SMT-03 |
-| Giữ ranh giới tenant và nhiệm vụ | Publish/consume ngoài phạm vi | SMT-04, 08 | ACL cộng guard ứng dụng; T-SMT-04, 08 |
-| Ngăn principal đã thu hồi tiếp tục truy cập | Phiên cũ còn quyền | SMT-05, 06 | Hiệu lực quyền và vòng đời kết nối; T-SMT-05, 06, 07 |
-| Không lặp hoặc mở lại nghiệp vụ qua redrive | Retry và DLQ bỏ guard | SMT-09, 10 | Operation ID, trạng thái và quyền redrive; T-SMT-09, 10 |
-| Giữ bảo đảm sau phục hồi | Trust/ACL/marker cũ sống lại | SMT-14 | Kiểm tra trước mở xử lý; T-SMT-14 |
+| Objective | Risk | Requirements | Design/verification |
+|---|---|---|---|
+| No data exposure in transit | Plaintext hop or failover | SMT-01, 02 | Hop inventory and channel policy; T-SMT-01, 02 |
+| Connect to right service | Wrong target accepted or trust too broad | SMT-03 | Identity and trust verification; T-SMT-03 |
+| Preserve tenant and mandate boundaries | Out-of-scope publish/consume | SMT-04, 08 | ACLs plus application guards; T-SMT-04, 08 |
+| Prevent revoked principal access | Existing session retains rights | SMT-05, 06 | Permission validity and connection lifecycle; T-SMT-05, 06, 07 |
+| No duplication or reopened actions via redrive | Retry and DLQ bypass guards | SMT-09, 10 | Operation ID, state, and redrive rights; T-SMT-09, 10 |
+| Preserve guarantees after recovery | Stale trust/ACLs/markers return | SMT-14 | Pre-reopen checks; T-SMT-14 |
 
-Thay endpoint, service mesh, cơ chế danh tính, broker, queue, retention hoặc công cụ hỗ trợ vận hành có thể thay đổi ranh giới tin cậy. Cần đánh giá lại yêu cầu và test liên quan.
+Changing endpoints, service meshes, identity mechanisms, brokers, queues, retention, or operational tools can shift trust boundaries. Re-evaluate related requirements and tests.
 
-Ngoại lệ phải có phạm vi dữ liệu/chặng, thời hạn, rủi ro còn lại, biện pháp bù và người phê duyệt. Không giảm xác minh cho toàn hệ thống chỉ để một client chưa được cập nhật tiếp tục chạy.
+Exceptions must define data/hop scope, duration, residual risk, compensating controls, and approver. Never weaken verification system-wide just to keep one un-updated client running.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification pitfalls
 
-| Cách viết hoặc triển khai | Vấn đề | Cách cải thiện |
-| --- | --- | --- |
-| “Broker đã bật TLS.” | Chưa biết client, hop nội bộ và failover có tuân thủ không | Kiểm kê và test từng chặng |
-| “Kết nối mã hóa nên đúng máy chủ.” | Có thể bỏ kiểm tra trust hoặc danh tính đích | Kiểm tra và test âm theo mô hình danh tính |
-| “mTLS nghĩa là có quyền publish mọi nơi.” | Xác thực không thay ACL | Ánh xạ principal và quyền tối thiểu |
-| “Tenant nằm trong topic name là đã tách.” | Wildcard hoặc quyền tạo tài nguyên có thể phá phạm vi | Kiểm chứng quyền thực tế và guard routing |
-| “Nội bộ nên tin producer_id trong payload.” | Dữ kiện có thể do người gửi tự khai báo | Dựa vào nguồn được xác minh và ràng buộc rõ |
-| “Thu hồi secret là phiên cũ tự mất quyền.” | Phiên có thể không kiểm tra lại | Đặc tả và test hiệu lực trên kết nối đang mở |
-| “TLS bảo vệ cả message đã lưu.” | Kênh kết thúc trước nơi lưu hoặc xử lý | Có yêu cầu lưu trữ và nội dung tương ứng |
-| “Message ký đúng thì được thực hiện.” | Chữ ký không cấp quyền với mọi đối tượng | Kiểm tra audience, trạng thái và nghiệp vụ |
-| “DLQ chỉ là dữ liệu lỗi.” | Vẫn có thể chứa toàn bộ payload nhạy cảm | Giữ phân loại, quyền và retention |
-| “Publish ACK là tác vụ đã xong.” | Có thể mới chỉ được broker chấp nhận | Phân biệt các mốc kết quả |
-| “Retry sẽ tự an toàn vì dùng TLS.” | Redelivery có thể tạo tác dụng lặp | Chống lặp và guard tại consumer |
-| “Restore queue rồi chạy lại mọi message.” | Quyền và tác dụng thực tế có thể đã đổi | Đối soát trước khi mở xử lý |
+| Phrasing or implementation | Issue | Improvement |
+|---|---|---|
+| "Broker has TLS enabled." | Unclear if clients, internal hops, and failover comply | Inventory and test every hop |
+| "Encrypted connection means right server." | May skip trust or target identity checks | Verify and run negative tests per identity model |
+| "mTLS means permission to publish anywhere." | Authentication does not replace ACLs | Map principals and least-privilege permissions |
+| "Tenant in topic name means isolation." | Wildcards or resource-creation rights can break scope | Verify effective rights and routing guards |
+| "Internal, so trust `producer_id` in payload." | Field can be sender-forged | Rely on verified origin and explicit binding |
+| "Revoking secret strips old sessions." | Sessions may not re-check | Specify and test enforcement on open connections |
+| "TLS protects stored messages too." | Channel ends before storage or processing | Add corresponding storage and content requirements |
+| "Validly signed message may execute." | Signature grants no rights on arbitrary objects | Check audience, state, and business rules |
+| "DLQ is just error data." | Can still hold full sensitive payloads | Preserve classification, permissions, and retention |
+| "Publish ACK means task is done." | May only mean broker accepted it | Distinguish milestone outcomes |
+| "Retry is safe because of TLS." | Redelivery can create duplicate effects | Deduplication and consumer guards |
+| "Restore queue and replay all messages." | Permissions and real effects may have changed | Reconcile before reopening processing |
 
-## 15. Bài tập áp dụng
+## 15. Practice exercise
 
-Một hệ thống có producer gửi yêu cầu xử lý tài liệu, broker dùng chung cho nhiều tenant và worker nhận message. Endpoint chính có bảo vệ kênh nhưng endpoint dự phòng chưa được kiểm tra. Producer và worker dùng chung credential. DLQ cho mọi người vận hành đọc, còn consumer tin tenant ID và reply destination trong payload.
+A system has a producer sending document-processing requests, a multi-tenant shared broker, and workers consuming messages. The primary endpoint has channel protection, while the standby endpoint has not been verified. Producer and worker share credentials. The DLQ is readable by all operators, and consumers trust tenant IDs and reply destinations in payloads.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Lập danh mục chặng truyền, principal, endpoint và điểm kết thúc bảo vệ.
-2. Nêu ít nhất sáu kịch bản rủi ro, gồm nghe lén, giả danh, vượt quyền, replay và rò rỉ qua vận hành.
-3. Thiết kế ma trận quyền publish, consume, DLQ/redrive và quản trị.
-4. Viết sáu yêu cầu có ID, phạm vi, điều kiện đạt, chủ sở hữu và bằng chứng nghiệm thu.
-5. Đặc tả rotation và thời hạn thu hồi với kết nối đang mở.
-6. Thiết kế test sai danh tính máy chủ, failover, principal tenant khác và message lặp.
-7. Giải thích khi nào cần bảo vệ payload ngoài TLS từng chặng.
-8. Đề xuất cách kiểm soát reply destination và quyền nghiệp vụ tại consumer.
-9. Nêu các bước kiểm tra trước khi xử lý lại message sau restore.
+1. Inventory hops, principals, endpoints, and protection termination points.
+2. List at least six risk scenarios covering eavesdropping, impersonation, privilege escalation, replay, and operational leakage.
+3. Design an authorization matrix for publish, consume, DLQ/redrive, and administration.
+4. Write six requirements with ID, scope, pass criteria, owner, and acceptance evidence.
+5. Specify rotation and revocation deadlines for open connections.
+6. Design tests for wrong server identity, failover, cross-tenant principals, and duplicate messages.
+7. Explain when payload protection beyond hop-by-hop TLS is required.
+8. Propose controls for reply destinations and business authorization at consumers.
+9. List pre-reprocessing checks after a restore.
 
-Đáp án tốt phải chứng minh mỗi chặng và mỗi chủ thể có đúng mức bảo vệ, đồng thời không nhầm bảo đảm giao nhận với quyền thực hiện nghiệp vụ.
+A strong solution must prove each hop and principal carries the right protection, without confusing delivery guarantees with business execution authority.
 
-## 16. Checklist chấp nhận yêu cầu
+## 16. Requirements acceptance checklist
 
-- Đã có danh mục chặng, endpoint, discovery và điểm kết thúc bảo vệ chưa?
-- Mọi chặng trong phạm vi có dùng hồ sơ bảo vệ được duyệt không?
-- Client có xác minh đúng trust, hiệu lực và danh tính đích không?
-- Failover có tránh plaintext hoặc bỏ xác minh không?
-- Producer, consumer và admin có principal và quyền theo nhiệm vụ không?
-- Tenant/routing có được kiểm chứng ngoài dữ kiện tự khai báo không?
-- Thu hồi có thời hạn và bao phủ phiên đang tồn tại không?
-- Rotation có kiểm thử chuyển tiếp và loại bỏ credential cũ không?
-- Phạm vi bảo vệ nội dung sau điểm kết thúc TLS có được nêu rõ không?
-- Consumer có kiểm tra schema, audience, trạng thái và quyền nghiệp vụ không?
-- Replay, retry, revision và marker có giữ bất biến qua restart không?
-- DLQ, redrive và request–reply có giữ đúng phân loại và quyền không?
-- Audit có phân biệt kết nối, publish, delivery và commit nghiệp vụ không?
-- Log/trace có tránh lộ bí mật và payload ngoài chính sách không?
-- Restore/migrate có kiểm tra lại trust, ACL và tác dụng trước khi mở xử lý không?
+- Is there an inventory of hops, endpoints, discovery, and protection termination points?
+- Do all hops in scope use approved protection profiles?
+- Do clients verify trust, validity, and expected target identity?
+- Does failover avoid plaintext or skipped verification?
+- Do producers, consumers, and admins have task-scoped principals and permissions?
+- Are tenant/routing values verified outside self-declared claims?
+- Does revocation have a deadline covering existing sessions?
+- Does rotation test transitions and old-credential removal?
+- Is the scope of content protection beyond TLS termination stated clearly?
+- Do consumers check schema, audience, state, and business permissions?
+- Do replay, retry, revisions, and markers preserve invariants across restarts?
+- Do DLQs, redrive, and request–reply preserve classification and permissions?
+- Do audits distinguish connection, publish, delivery, and business commit?
+- Do logs/traces avoid leaking secrets and payloads outside policy?
+- Do restores/migrations re-verify trust, ACLs, and side effects before reopening processing?
 
-Truyền thông điệp an toàn đáp ứng mục tiêu bảo mật khi mọi chặng có đầu kết nối được xác minh, mọi principal chỉ sử dụng đúng tài nguyên được cấp, và nội dung cùng tác dụng nghiệp vụ vẫn được kiểm chứng qua retry, vận hành và phục hồi.
+Secure message transport meets security objectives when every hop has verified endpoints, every principal accesses only granted resources, and content plus business effects remain verified through retries, operations, and recovery.

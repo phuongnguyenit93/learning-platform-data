@@ -1,196 +1,196 @@
-# Architecture Decision Record cho Network Security
+# Architecture Decision Records for Network Security
 
-## 1. Vì sao quyết định kiến trúc bảo mật cần được ghi lại?
+## 1. Why Must Security Architecture Decisions Be Documented?
 
-Khi thiết kế một mạng an toàn, nhóm kỹ thuật phải đưa ra những quyết định có tác động dài hạn: đặt firewall ở đâu, chia vùng tin cậy thế nào, quản trị VPN/ZTNA ra sao, có kiểm soát lưu lượng east–west ở từng workload không, DNS được bảo vệ ở lớp nào, hay thu thập nhật ký và phát hiện xâm nhập tại những điểm nào. Một sơ đồ mạng có thể cho thấy **đã triển khai gì**, nhưng thường không giải thích **vì sao chọn phương án đó, phương án nào đã bị loại và điều kiện nào buộc phải xem xét lại**.
+When designing a secure network, engineering teams make long-lasting choices: where to place firewalls, how to partition trust zones, how to govern VPN/ZTNA, whether to inspect workload-level east–west traffic, which layer protects DNS, or where to collect logs and detect intrusions. A network diagram shows **what was deployed**, yet rarely explains **why that option was chosen, which alternatives were rejected, and what conditions force a review**.
 
-**Architecture Decision Record (ADR)** là một bản ghi ngắn, có cấu trúc, lưu lại **một quyết định kiến trúc quan trọng** tại thời điểm đưa ra: bối cảnh, động lực, các lựa chọn, kết luận, đánh đổi, hệ quả và cách kiểm chứng. ADR không phải là tài liệu thiết kế chi tiết cho mọi interface, cũng không thay thế một chính sách bảo mật, sơ đồ mạng hoặc kế hoạch thay đổi. ADR giúp những tài liệu và hoạt động đó nhất quán với **lý do kiến trúc** đã được chấp thuận.
+An **Architecture Decision Record (ADR)** is a concise, structured record capturing **one significant architectural decision** at the time it is made: context, drivers, alternatives, outcome, trade-offs, consequences, and verification criteria. An ADR is not a detailed interface spec, nor does it replace security policies, network diagrams, or change requests. Instead, an ADR keeps those artifacts aligned with the approved **architectural rationale**.
 
-Bài học thuộc chương **Quyết định kiến trúc bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**. Việc ghi ADR đặc biệt hữu ích khi lựa chọn kiến trúc phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, Wi-Fi, mạng đám mây và cơ chế giám sát. Mỗi quyết định ảnh hưởng đồng thời đến **khả năng ngăn chặn, tính sẵn sàng, khả năng quan sát, chi phí và cách vận hành**.
+This lesson belongs to the **Network Security Architecture Decisions** chapter of the **SECURITY_NETWORK_SECURITY** module. Writing ADRs is particularly valuable when choosing architectures for segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, Wi-Fi, cloud networks, and monitoring. Every decision simultaneously shapes **prevention, availability, observability, cost, and operations**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt ADR với threat model, tài liệu thiết kế chi tiết, chính sách bảo mật và change request.
-2. Xác định quyết định nào đủ quan trọng để tạo ADR và phạm vi của một ADR tốt.
-3. Viết bối cảnh, giả định, ràng buộc, tiêu chí đánh giá và phương án thay thế một cách kiểm chứng được.
-4. So sánh đánh đổi giữa các mô hình kiểm soát mạng theo đặc thù hệ thống, thay vì chỉ dựa trên sở thích công nghệ.
-5. Viết một ADR hoàn chỉnh về phân đoạn mạng hybrid, có tiêu chí nghiệm thu và phương án rollback.
-6. Duy trì lịch sử quyết định, xử lý khi giả định thay đổi và liên kết ADR với triển khai, kiểm thử và vận hành.
+1. Distinguish an ADR from threat models, detailed design docs, security policies, and change requests.
+2. Identify which decisions warrant an ADR and scope a focused ADR cleanly.
+3. Write verifiable context, assumptions, constraints, evaluation criteria, and alternatives.
+4. Compare trade-offs across network control models based on system specifics rather than tech preferences.
+5. Author a complete ADR for hybrid network segmentation including acceptance criteria and rollback plans.
+6. Maintain decision histories, handle shifting assumptions, and link ADRs to deployment, testing, and operations.
 
-> **Nguyên tắc:** ADR cần giải thích **vì sao và trong điều kiện nào quyết định là phù hợp**, đồng thời chỉ rõ **cách chứng minh kết quả**. Câu “chọn giải pháp X vì bảo mật hơn” chưa phải một lập luận kiến trúc đủ tốt.
+> **Principle:** An ADR must explain **why and under what conditions a decision fits**, while specifying **how outcomes are proven**. Saying “pick solution X because it is more secure” is not an adequate architectural argument.
 
-## 2. Khi nào cần tạo ADR?
+## 2. When Should You Create an ADR?
 
-### 2.1. Những tình huống nên có ADR
+### 2.1. Situations Warranting an ADR
 
-Một quyết định đáng ghi ADR khi nó tác động nhiều hệ thống, khó đảo ngược, cần phối hợp nhiều nhóm hoặc tạo đánh đổi đáng kể giữa bảo mật và vận hành.
+A decision merits an ADR when it impacts multiple systems, is hard to reverse, requires cross-team coordination, or creates substantial security-versus-operations trade-offs.
 
-| Quyết định | Câu hỏi kiến trúc | Vì sao cần ADR |
+| Decision | Architectural question | Why an ADR is needed |
 | --- | --- | --- |
-| **Phân đoạn mạng** | Dùng firewall tập trung, distributed firewall hay kết hợp? | Ảnh hưởng đường đi east–west, vận hành policy, độ trễ và khả năng kiểm chứng |
-| **Quản trị truy cập từ xa** | Tiếp tục VPN theo network access hay chuyển dần sang ZTNA theo ứng dụng? | Thay đổi ranh giới tin cậy, xác thực, thiết bị và trải nghiệm người dùng |
-| **Network management plane** | Tách VRF/OOB và bastion theo cấu trúc nào? | Quyết định khả năng quản trị trong sự cố và bề mặt tấn công |
-| **IDS/IPS/NDR** | Quan sát ở biên, giữa các vùng hay tại workload? | Đánh đổi mức bao phủ, dữ liệu mã hóa, tài nguyên giám sát và chi phí |
-| **DNS security** | Dùng resolver nội bộ tập trung, phân tán hay managed service? | Quyết định kiểm soát truy vấn, độ sẵn sàng, split-horizon và log |
-| **Cloud network security** | Security group, network ACL, cloud firewall và policy-as-code phối hợp ra sao? | Liên quan chia sẻ trách nhiệm, môi trường động và tính nhất quán chính sách |
-| **Kết nối đối tác** | Private interconnect, VPN hoặc proxy ứng dụng được phép cho luồng nào? | Tác động phạm vi tin cậy, xác thực, dữ liệu và điều khoản với bên thứ ba |
+| **Network segmentation** | Centralized firewall, distributed firewall, or hybrid? | Impacts east–west paths, policy ops, latency, and verifiability |
+| **Remote access governance** | Keep network-level VPN or transition to app-level ZTNA? | Changes trust boundaries, auth, devices, and user experience |
+| **Network management plane** | How to isolate VRFs/OOB and bastions? | Determines outage manageability and attack surface |
+| **IDS/IPS/NDR** | Observe at edge, inter-zone, or workloads? | Trades off coverage, encrypted traffic, sensor resources, and cost |
+| **DNS security** | Centralized internal resolvers, distributed, or managed service? | Sets query controls, availability, split-horizon, and logging |
+| **Cloud network security** | How do security groups, NACLs, cloud firewalls, and policy-as-code align? | Involves shared responsibility, dynamic infra, and policy consistency |
+| **Partner connectivity** | Private interconnects, VPN, or app proxies for which flows? | Affects trust scope, auth, data, and third-party terms |
 
-Không cần một ADR cho **mỗi lần thêm một rule firewall** đã nằm trong kiến trúc được phê duyệt. Những thay đổi vận hành thông thường có thể dùng change ticket, rule request hoặc runbook. Tuy vậy, nếu một ngoại lệ tạo **nguyên tắc mới** (ví dụ cho phép một vùng kém tin cậy đi thẳng tới cơ sở dữ liệu) thì có thể cần ADR hoặc cập nhật quyết định kiến trúc liên quan.
+You do not need an ADR for **every routine firewall rule addition** inside an already approved architecture. Standard operational edits belong in change tickets, rule requests, or runbooks. However, if an exception establishes a **new precedent** (e.g., letting a low-trust zone connect directly to a database), an ADR or decision update is warranted.
 
-### 2.2. Một ADR nên giải quyết một quyết định chính
+### 2.2. One ADR Should Address One Major Decision
 
-Ví dụ, quyết định “chọn mô hình phân đoạn traffic giữa on-premises và cloud” có thể là một ADR. “Thay toàn bộ VPN, DNS, firewall, SIEM, Wi-Fi và chính sách IAM” là nhiều quyết định khác nhau, nên tách thành các ADR liên kết với nhau. Nếu một quyết định phụ thuộc quyết định khác, hãy ghi rõ *dependency* thay vì dồn mọi phương án vào một tài liệu quá lớn.
+For instance, deciding “traffic segmentation model between on-premises and cloud” fits one ADR. “Replace all VPNs, DNS, firewalls, SIEM, Wi-Fi, and IAM policies” spans multiple distinct decisions and should split into linked ADRs. When one decision depends on another, document explicit *dependencies* rather than cramming everything into one massive file.
 
-Đặt tên ADR theo vấn đề hoặc lựa chọn rõ ràng, ví dụ **“Dùng phân đoạn workload cho lưu lượng east–west trong hybrid network”**, thay vì tên chung chung như “Nâng cấp bảo mật mạng”.
+Name ADRs after the specific problem or choice—e.g., **“Use Workload Segmentation for East–West Traffic in Hybrid Networks”**—rather than vague titles like “Network Security Upgrade.”
 
-## 3. Cấu trúc tối thiểu của một ADR
+## 3. Minimum Structure of an ADR
 
-Các tổ chức có thể dùng các mẫu khác nhau. Một ADR cho network security nên có những trường sau:
+Organizations use varying templates. A network security ADR should contain:
 
-| Phần | Nội dung | Câu hỏi kiểm chứng |
+| Section | Contents | Verification question |
 | --- | --- | --- |
-| **ID, title, status, date** | Mã ổn định, tên quyết định, trạng thái, thời điểm | Đây là quyết định nào và còn hiệu lực không? |
-| **Owners/decision makers** | Người đề xuất, chủ hệ thống, nhóm phê duyệt | Ai chịu trách nhiệm đánh giá và thực thi? |
-| **Context/problem** | Kiến trúc hiện tại, rủi ro, lý do thay đổi | Vấn đề thật là gì và ranh giới ở đâu? |
-| **Decision drivers** | Yêu cầu bảo mật, vận hành, tuân thủ, chi phí, performance | Tiêu chí nào là bắt buộc, tiêu chí nào là đánh đổi? |
-| **Assumptions/constraints** | Giả định, phụ thuộc, hạn chế của sản phẩm, mạng và tổ chức | Điều gì có thể khiến lựa chọn không còn đúng? |
-| **Options considered** | Các phương án khả thi, bao gồm giữ nguyên hiện trạng khi phù hợp | Phương án nào bị loại và vì sao? |
-| **Decision** | Lựa chọn và phạm vi áp dụng, nguyên tắc cần giữ | Chính xác điều gì được chấp thuận? |
-| **Consequences/trade-offs** | Lợi ích, chi phí, rủi ro tồn dư, ảnh hưởng vận hành | Tác động tích cực và bất lợi nào được chấp nhận? |
-| **Validation/acceptance** | Test dương/âm, telemetry, SLO/SLA, bằng chứng | Làm sao biết kiến trúc hoạt động như mong đợi? |
-| **Rollout/rollback** | Giai đoạn chuyển đổi, điểm dừng, phương án phục hồi | Có thể triển khai và quay lui an toàn không? |
-| **Revisit triggers** | Điều kiện xem xét lại, sự kiện thay đổi giả định | Khi nào phải ra quyết định mới? |
-| **References/links** | Threat model, diagram, risk register, ticket, bằng chứng | Có thể truy vết các căn cứ không? |
+| **ID, title, status, date** | Stable identifier, decision name, state, timestamp | Which decision is this and is it still active? |
+| **Owners/decision makers** | Proposer, system owners, approving roles | Who is accountable for review and execution? |
+| **Context/problem** | Current architecture, risks, drivers for change | What is the real issue and where are boundaries? |
+| **Decision drivers** | Security, ops, compliance, cost, performance requirements | Which criteria are mandatory versus trade-offs? |
+| **Assumptions/constraints** | Assumptions, dependencies, product/network/org limits | What could invalidate this choice? |
+| **Options considered** | Viable alternatives, including status quo when relevant | Which options were rejected and why? |
+| **Decision** | Selected choice, scope, invariants to preserve | What exactly was approved? |
+| **Consequences/trade-offs** | Benefits, costs, residual risks, operational impact | Which positives and downsides are accepted? |
+| **Validation/acceptance** | Positive/negative tests, telemetry, SLO/SLA, evidence | How do we prove it works as intended? |
+| **Rollout/rollback** | Migration phases, stop gates, recovery plan | Can we deploy and revert safely? |
+| **Revisit triggers** | Re-evaluation events, assumption-breaking triggers | When must we make a new decision? |
+| **References/links** | Threat models, diagrams, risk registers, tickets, evidence | Can supporting claims be traced? |
 
-Các trạng thái phổ biến: **Proposed** (đang đề xuất), **Accepted** (đã chấp thuận), **Rejected** (đã cân nhắc nhưng không chọn), **Deprecated** (không còn được khuyến nghị) và **Superseded** (đã được ADR mới thay thế). Nhiều nhóm còn dùng **Draft**, **Under review** hoặc **Implemented**; cần công bố định nghĩa nội bộ. **Accepted không có nghĩa đã triển khai hoàn toàn**, nên theo dõi tiến độ triển khai trong change/project tracker riêng.
+Common statuses: **Proposed**, **Accepted**, **Rejected**, **Deprecated**, and **Superseded**. Many teams also use **Draft**, **Under review**, or **Implemented**; publish internal definitions. **Accepted does not mean fully deployed**, so track rollout progress separately in change/project trackers.
 
-Không viết lại lý do lịch sử của ADR đã chấp thuận chỉ để phù hợp với thực tế mới. Khi hoàn cảnh thay đổi đáng kể, tạo **ADR mới thay thế**, liên kết hai chiều, ghi rõ quyết định cũ áp dụng trong điều kiện nào và thời điểm nào được thay thế. Có thể chỉnh lỗi chính tả hoặc liên kết hỏng theo quy trình tài liệu, nhưng cần giữ dấu vết của thay đổi có ý nghĩa.
+Never rewrite historical rationale in an accepted ADR solely to match new realities. When circumstances shift substantially, author a **superseding ADR**, link bidirectionally, and record the conditions and date the prior decision was replaced. Typos or broken links may be fixed via doc workflows while preserving substantive history.
 
-## 4. Thu thập bối cảnh và chứng cứ trước khi quyết định
+## 4. Gathering Context and Evidence Before Deciding
 
-Trong network security, một phương án nhìn có vẻ hợp lý trên sơ đồ tổng thể có thể thất bại khi xét **đường đi thực**, **phiên dài**, **traffic nội bộ cùng subnet**, **IPv6**, **NAT**, **VPN split tunnel** hoặc **quản trị khi mất kết nối**. Vì vậy bối cảnh ADR phải dựa trên thông tin đủ để hình dung ranh giới tin cậy và phụ thuộc dịch vụ.
+In network security, an option looking clean on a high-level diagram can fail under **actual paths**, **long-lived sessions**, **same-subnet traffic**, **IPv6**, **NAT**, **VPN split tunnels**, or **disconnected management**. ADR context must reflect enough reality to see trust boundaries and service dependencies.
 
-### 4.1. Những dữ liệu đầu vào nên có
+### 4.1. Recommended Inputs
 
-1. **Asset inventory:** router, switch, firewall, gateway, AP, VPN, DNS, workload, tài khoản máy, vùng mạng, nhà cung cấp và phiên bản firmware/OS khi liên quan.
-2. **Sơ đồ mạng và luồng dữ liệu:** site, VLAN/VRF, subnet, route, interconnect, cloud VPC/VNet, container overlay, đường quản trị và đường dự phòng.
-3. **Ma trận kết nối:** nguồn–đích–giao thức/cổng–ứng dụng–danh tính–chủ dịch vụ–mức độ cần thiết; phân biệt ingress, egress, east–west và control/management plane.
-4. **Threat model:** tài sản cần bảo vệ, điểm tin cậy, các giả thuyết đe dọa, đường có thể dẫn tới ảnh hưởng, kiểm soát hiện hữu và rủi ro tồn dư.
-5. **Hiện trạng phòng vệ:** firewall/ACL, IDS/IPS/NDR, VPN/ZTNA, xác thực, DNS, Wi-Fi isolation, bảo vệ cloud, SIEM, log và khả năng ứng phó.
-6. **Yêu cầu phi chức năng:** throughput, latency, availability, failover, RTO/RPO của dịch vụ liên quan, năng lực nhóm vận hành và giới hạn ngân sách.
-7. **Ràng buộc:** thiết bị không hỗ trợ tính năng, thời gian bảo trì, phụ thuộc nhà cung cấp, yêu cầu dữ liệu, hợp đồng và kế hoạch chuyển đổi.
+1. **Asset inventory:** routers, switches, firewalls, gateways, APs, VPNs, DNS, workloads, machine accounts, network zones, vendors, and firmware/OS versions where relevant.
+2. **Network and data-flow diagrams:** sites, VLANs/VRFs, subnets, routes, interconnects, cloud VPCs/VNets, container overlays, management paths, and backup paths.
+3. **Connectivity matrix:** source–destination–protocol/port–application–identity–service owner–criticality; distinguish ingress, egress, east–west, and control/management planes.
+4. **Threat model:** assets needing protection, trust boundaries, threat hypotheses, compromise paths, existing controls, and residual risks.
+5. **Current defense posture:** firewalls/ACLs, IDS/IPS/NDR, VPN/ZTNA, authentication, DNS, Wi-Fi isolation, cloud protections, SIEM, logging, and incident response readiness.
+6. **Non-functional requirements:** throughput, latency, availability, failover, dependent-service RTO/RPO, ops capacity, and budget caps.
+7. **Constraints:** unsupported hardware features, maintenance windows, vendor lock-in, data laws, contracts, and migration schedules.
 
-**RTO/RPO** có thể là điều kiện thiết kế phục hồi cho dịch vụ phụ thuộc; không nên dùng chúng như số đo trực tiếp của hiệu năng firewall. **Threat model** mô tả điều kiện, ranh giới và đường đe dọa, còn **ADR** lựa chọn cách xử lý một vấn đề kiến trúc dưới những điều kiện đó.
+**RTO/RPO** serve as recovery targets for dependent services rather than direct firewall throughput metrics. The **threat model** defines threats, boundaries, and conditions, while the **ADR** selects how to address an architectural choice under those conditions.
 
-### 4.2. Sơ đồ luồng và ranh giới tin cậy
+### 4.2. Flow and Trust-Boundary Diagram
 
-Ví dụ một môi trường hybrid:
+Example hybrid environment:
 
 ~~~mermaid
 flowchart LR
-    User["Vùng USER / VPN"] -->|"HTTPS cần thiết"| App["Vùng APP"]
-    App -->|"DB traffic cần thiết"| Db["Vùng DATA"]
-    User -.->|"Không được phép trực tiếp"| Db
-    App -->|"Kết nối hybrid"| Cloud["Cloud workloads"]
-    Admin["Bastion / MGMT"] -->|"Quản trị giới hạn"| App
-    Admin -->|"Quản trị giới hạn"| Cloud
+    User["USER / VPN zone"] -->|"Required HTTPS"| App["APP zone"]
+    App -->|"Required DB traffic"| Db["DATA zone"]
+    User -.->|"Direct access forbidden"| Db
+    App -->|"Hybrid link"| Cloud["Cloud workloads"]
+    Admin["Bastion / MGMT"] -->|"Scoped admin"| App
+    Admin -->|"Scoped admin"| Cloud
     Fw["Firewall / Security Groups"] --- App
     Fw --- Cloud
-    Logs["Log + SIEM / NDR"] --- Fw
+    Logs["Logs + SIEM / NDR"] --- Fw
 ~~~
 
-Sơ đồ là ví dụ về **ý định truy cập**, chưa đại diện đường đi hay điểm kiểm soát đầy đủ. ADR phải xác định ai **thực thi** chặn USER → DATA: firewall vùng, host firewall, cloud security group hoặc phối hợp nhiều lớp? Nếu hai workload cùng subnet không đi qua firewall tập trung, một đường cấm trên sơ đồ có thể vẫn thông nếu thiếu chính sách ở workload.
+This diagram shows **access intent**, not complete paths or enforcement points. An ADR must pin down who **enforces** blocking USER → DATA: zone firewalls, host firewalls, cloud security groups, or layered controls? If two workloads share a subnet without hitting a central firewall, a forbidden line on a diagram remains wide open unless workload controls exist.
 
-### 4.3. Ghi nguồn và chất lượng chứng cứ
+### 4.3. Cite Sources and Evidence Quality
 
-Mỗi khẳng định có tác động tới quyết định nên liên kết nguồn: kết quả inventory có thời điểm, cấu hình đang chạy, firewall/flow logs, đo tải, kết quả thử nghiệm, threat model, advisory, release notes, SLA hoặc ý kiến chủ dịch vụ. Phân biệt rõ:
+Link every decision-shaping claim to evidence: timestamped inventories, live configs, firewall/flow logs, load benchmarks, test runs, threat models, advisories, release notes, SLAs, or owner statements. Clearly separate:
 
-- **Fact:** dữ liệu đã quan sát và có bằng chứng, ví dụ “đường east–west giữa hai VM cùng subnet không đi qua firewall biên trong topology hiện tại”.
-- **Assumption:** giả định chưa xác minh hoặc chỉ đúng trong thời điểm hiện tại, ví dụ “tất cả workload sắp tới đều được gắn tag zone chuẩn”.
-- **Constraint:** giới hạn buộc phải tuân thủ, ví dụ “hệ thống kiểm soát phải duy trì hoạt động khi controller mất kết nối trong 30 phút”.
-- **Decision:** lựa chọn được chấp thuận sau khi xem xét chứng cứ và đánh đổi.
+- **Fact:** observed, evidenced reality—e.g., “east–west traffic between two VMs in the same subnet skips the perimeter firewall in the current topology.”
+- **Assumption:** unverified premise or temporary truth—e.g., “all upcoming workloads will carry standard zone tags.”
+- **Constraint:** mandatory boundary—e.g., “controls must keep operating for 30 minutes if the controller disconnects.”
+- **Decision:** approved choice after weighing evidence and trade-offs.
 
-Không ghi số liệu giả định dưới dạng số đo thực. Khi chưa đủ dữ liệu, nêu **unknown** và kế hoạch đo trước khi chấp thuận hoặc triển khai toàn bộ.
+Never present hypothetical numbers as real measurements. Mark gaps as **unknown** paired with a measurement plan before final approval or full rollout.
 
-## 5. Viết các tiêu chí quyết định có thể kiểm chứng
+## 5. Writing Verifiable Decision Criteria
 
-Không thể so sánh phương án nếu tiêu chí chỉ là “an toàn”, “hiệu năng tốt” hoặc “dễ quản trị”. Cần chuyển thành những điều kiện cụ thể, có người xác nhận và phương pháp đo.
+You cannot compare options using vague criteria like “more secure,” “faster,” or “easier to manage.” Translate them into concrete conditions with named verifiers and measurement methods.
 
-### 5.1. Phân biệt yêu cầu bắt buộc và tiêu chí đánh đổi
+### 5.1. Separate Mandatory Constraints from Trade-Off Criteria
 
-| Nhóm | Ví dụ điều kiện bắt buộc (gating constraint) | Ví dụ tiêu chí để so sánh |
+| Category | Example mandatory constraint (gating constraint) | Example comparison criterion |
 | --- | --- | --- |
-| **Phân đoạn** | Luồng USER → DATA trực tiếp bị chặn mặc định ở mọi đường được bao phủ | Dễ mô hình hóa và chứng minh chính sách east–west |
-| **Danh tính** | Quản trị qua kênh xác thực, phân quyền, audit; chỉ tài khoản được duyệt có quyền thay đổi | Mức tích hợp IdP/MFA/service identity |
-| **Phát hiện** | Có bản ghi cho các kết nối trọng yếu và sự kiện deny cần điều tra | Độ phủ telemetry, chi phí log, độ phức tạp correlation |
-| **Sẵn sàng** | Không tạo single point of failure vượt mức chấp nhận; có đường cứu hộ | Mức độ failover, độ phụ thuộc controller/cloud |
-| **Hiệu năng** | Đáp ứng SLO đã được chủ dịch vụ thống nhất trong điều kiện tải thiết kế | Độ trễ thêm, throughput, độ ổn định khi tải tăng |
-| **Vận hành** | Có owner, rollback, quy trình cập nhật rule và xử lý ngoại lệ | Thời gian triển khai thay đổi, chất lượng policy-as-code |
-| **Ngân sách** | Không vượt hạn mức đã phê duyệt khi tính toàn bộ chi phí | License, băng thông hairpin, telemetry, nhân lực và đào tạo |
+| **Segmentation** | Direct USER → DATA blocked by default across all in-scope paths | Ease of modeling and proving east–west policies |
+| **Identity** | Admin access uses authenticated, authorized, audited channels; only approved accounts change policy | Depth of IdP/MFA/service-identity integration |
+| **Detection** | Critical connections and investigable denies are logged | Telemetry coverage, log cost, correlation effort |
+| **Availability** | No unacceptable single points of failure; rescue paths exist | Failover quality, controller/cloud dependence |
+| **Performance** | Meets service-owner SLOs under design load | Added latency, throughput, load stability |
+| **Operations** | Clear owners, rollback, rule update and exception workflows | Change turnaround time, policy-as-code maturity |
+| **Budget** | Total lifecycle spend within approved limits | Licenses, hairpin bandwidth, telemetry, staffing, training |
 
-Nếu một phương án không đạt **điều kiện bắt buộc**, không nên cho điểm cao ở tiêu chí khác để hợp thức hóa nó. Khi cần ngoại lệ, phải chỉ rõ rủi ro, người phê duyệt và biện pháp bù trừ.
+If an option fails a **mandatory constraint**, do not let high scores elsewhere override it. Any exception requires documented risk, approver sign-off, and compensating controls.
 
-### 5.2. Phương pháp so sánh phương án
+### 5.2. Comparing Options
 
-Có thể lập **decision matrix** với đánh giá định tính hoặc điểm trọng số. Điểm số chỉ giúp minh bạch quan điểm, không tự thay thế phê duyệt kỹ thuật.
+A **decision matrix** may use qualitative ratings or weighted scores. Numbers clarify viewpoints without replacing technical sign-off.
 
-Ví dụ thang đánh giá định tính:
+Illustrative qualitative comparison:
 
-| Tiêu chí | Phương án A: Firewall tập trung | Phương án B: Distributed controls | Phương án C: Kết hợp |
+| Criterion | Option A: Centralized firewall | Option B: Distributed controls | Option C: Hybrid |
 | --- | --- | --- | --- |
-| Bảo vệ traffic giữa workload cùng subnet | Cần đổi đường đi hoặc có host-level control | Có thể áp dụng tại workload nếu platform hỗ trợ | Có thể bảo vệ bằng lớp phân tán |
-| Phụ thuộc đường hairpin qua trung tâm | Có thể cao | Thường thấp hơn trong east–west | Tùy luồng; thường tách luồng trọng yếu |
-| Kiểm toán chính sách toàn cục | Tập trung nếu rulebase đầy đủ | Cần tổng hợp nhiều nơi | Cần policy inventory và reconciliation |
-| Rủi ro cấu hình lệch giữa môi trường | Theo thiết bị/chính sách trung tâm | Theo workload/team/tag | Cần cơ chế thống nhất giữa hai lớp |
-| Mức phức tạp triển khai | Có thể phải đổi route/topology | Cần inventory và automation chính xác | Cần vận hành hai lớp kiểm soát |
-| Khả năng quan sát traffic mã hóa/east–west | Tùy đường thực tế đi qua sensor | Cần telemetry tại workload/vSwitch/cloud | Phải thiết kế telemetry nhiều điểm |
-| Ràng buộc với nền tảng | Phụ thuộc thiết bị/capacity trung tâm | Phụ thuộc cloud/CNI/agent và policy API | Kết hợp giới hạn của cả hai |
+| Protecting same-subnet workload traffic | Requires rerouting or host-level controls | Enforceable at workloads if platform supports | Protected via distributed layer |
+| Reliance on central hairpinning | Potentially high | Typically lower for east–west | Per flow; often isolates critical paths |
+| Global policy auditing | Centralized if rulebase complete | Requires aggregating multiple points | Needs policy inventory and reconciliation |
+| Cross-environment config drift risk | Follows central devices/policies | Varies per workload/team/tag | Needs consistency checks across both layers |
+| Deployment complexity | May require route/topology changes | Needs accurate inventories and automation | Requires operating two control layers |
+| Visibility of encrypted/east–west traffic | Depends on traffic reaching sensors | Needs telemetry at workloads/vSwitches/cloud | Must design multi-vantage telemetry |
+| Platform dependencies | Central appliance capacity/features | Cloud/CNI/agents and policy APIs | Inherits limits of both |
 
-Các nhận xét trên là **đánh đổi chung**, không phải benchmark nhà cung cấp. Để dùng làm quyết định thực, bổ sung số liệu đo, kiến trúc thực tế, chi phí triển khai và các điều kiện failover của từng lựa chọn.
+These notes reflect **general trade-offs**, not vendor benchmarks. Real decisions need measured figures, actual architectures, rollout costs, and failover specs per option.
 
-Nếu dùng điểm có trọng số, nên ghi rõ **trọng số, thang điểm, căn cứ chấm, các tiêu chí không thể bù trừ**. Ví dụ:
+When using weighted scoring, state **weights, scales, scoring rationale, and non-compensable criteria**. For example:
 
 \[
 Score(option) = \sum_i w_i \cdot s_i,\qquad \sum_i w_i = 1
 \]
 
-Điểm là công cụ **hỗ trợ hội thoại**. Không chọn một phương án có điểm tổng cao nhưng vi phạm yêu cầu hard deny hoặc vượt rủi ro được chấp nhận.
+Scores **support conversation**. Never select a high-scoring option that breaks a hard-deny requirement or exceeds accepted risk.
 
-## 6. Mẫu ADR Markdown có thể tái sử dụng
+## 6. Reusable Markdown ADR Template
 
-Mẫu dưới đây giữ quyết định trong một tệp có mã định danh ổn định. Những trường chưa có dữ liệu nên ghi **Chưa xác minh / cần quyết định**, không tự điền để bảng trông đầy đủ.
+The template below keeps a decision in a single file with a stable ID. Mark missing data as **Unverified / TBD** rather than inventing numbers to make tables look complete.
 
 ~~~markdown
-# ADR-NS-XXX: [Tên quyết định kiến trúc]
+# ADR-NS-XXX: [Architectural Decision Title]
 
 - **Status:** Proposed | Accepted | Rejected | Deprecated | Superseded
 - **Date:** YYYY-MM-DD
-- **Owner:** [nhóm hoặc vai trò]
-- **Decision makers:** [vai trò có thẩm quyền]
-- **Scope:** [hệ thống, vùng mạng, môi trường áp dụng]
-- **Related:** [threat model, ADR phụ thuộc, design, change ticket]
+- **Owner:** [team or role]
+- **Decision makers:** [authorized roles]
+- **Scope:** [systems, network zones, applicable environments]
+- **Related:** [threat model, dependent ADRs, designs, change tickets]
 
 ## Context and problem
-[Kiến trúc hiện hành, vấn đề, tác động kinh doanh, chứng cứ.]
+[Current architecture, problem, business impact, evidence.]
 
 ## Decision drivers
-- Must-have: [yêu cầu bảo mật/sẵn sàng/tuân thủ không được vi phạm]
-- Trade-off criteria: [độ trễ, chi phí, khả năng vận hành...]
-- Assumptions: [giả định có thể bị bác bỏ]
-- Constraints: [hạn chế công nghệ, nhân lực, thời gian, nhà cung cấp]
+- Must-have: [non-negotiable security/availability/compliance requirements]
+- Trade-off criteria: [latency, cost, operability...]
+- Assumptions: [assumptions that could be invalidated]
+- Constraints: [technology, staffing, timeline, vendor limits]
 
 ## Options considered
 ### Option A: [...]
-- Ưu điểm: [...]
-- Hạn chế/rủi ro: [...]
+- Pros: [...]
+- Cons/risks: [...]
 - Evidence: [...]
 ### Option B: [...]
 ...
-### Option C: Giữ nguyên hiện trạng (nếu khả thi)
+### Option C: Status quo (if viable)
 ...
 
 ## Decision
-[Chọn phương án; phạm vi, điều kiện và lý do chọn.]
+[Selected option; scope, conditions, and rationale.]
 
 ## Consequences
 - Positive: [...]
@@ -206,290 +206,290 @@ Mẫu dưới đây giữ quyết định trong một tệp có mã định danh
 - Evidence owners: [...]
 
 ## Rollout and rollback
-[Thứ tự triển khai, dependencies, ngưỡng dừng, cách quay về trạng thái an toàn.]
+[Deployment sequence, dependencies, stop thresholds, safe recovery steps.]
 
 ## Revisit triggers
-[Sự kiện bắt buộc rà soát lại quyết định.]
+[Events forcing re-evaluation.]
 
 ## References
-[Link tới bằng chứng, sơ đồ, risk register, approvals.]
+[Links to evidence, diagrams, risk registers, approvals.]
 ~~~
 
-Mẫu này có thể lưu trong Git để review bằng pull request hoặc trong hệ thống quản lý kiến trúc có version history. **Quyết định và phê duyệt** cần người có thẩm quyền thực hiện; việc merge văn bản vào repository không tự chứng minh mọi yêu cầu rủi ro đã được phê duyệt, trừ khi tổ chức đã định nghĩa quy trình như vậy.
+Store in Git for pull-request reviews or in an architecture repository with version history. **Approvals** must come from authorized decision-makers; merging a doc into Git does not automatically certify risk sign-off unless organizational workflows explicitly define it that way.
 
-## 7. ADR mẫu hoàn chỉnh: phân đoạn mạng hybrid
+## 7. Complete Sample ADR: Hybrid Network Segmentation
 
-### 7.1. Bối cảnh giả lập và yêu cầu
+### 7.1. Simulated Context and Requirements
 
-Một doanh nghiệp có mạng nội bộ on-premises, ứng dụng được triển khai thêm trong cloud và kết nối riêng/VPN giữa hai môi trường. Hiện tại, firewall tập trung kiểm soát luồng giữa các VLAN lớn, nhưng một số workload cùng subnet hoặc cùng cloud security group có thể trao đổi trực tiếp. Nhóm an ninh muốn **default deny giữa nhóm ứng dụng** trong khi không làm gián đoạn các luồng nghiệp vụ hợp lệ.
+An enterprise runs an internal on-premises network, cloud-deployed apps, and private/VPN links connecting both. Today, centralized firewalls filter flows between large VLANs, yet workloads sharing a subnet or cloud security group communicate freely. Security wants **default deny between app groups** without disrupting legitimate business flows.
 
-**Lưu ý:** ADR tiếp theo là **ví dụ giả lập để học phương pháp**. Tên chủ sở hữu, trạng thái, thông số, phương án đã chọn đều là dữ liệu minh họa, không đại diện quyết định đang có hiệu lực của một doanh nghiệp cụ thể.
+**Note:** the ADR below is a **simulated training example**. Owners, statuses, metrics, and choices are illustrative and do not reflect any real company's active decision.
 
-### 7.2. Bản ghi ADR-NS-014 (ví dụ)
+### 7.2. ADR-NS-014 Record (Example)
 
-**ADR-NS-014 — Kết hợp firewall vùng với chính sách phân đoạn tại workload cho mạng hybrid**
+**ADR-NS-014 — Combining Zone Firewalls with Workload-Level Segmentation for Hybrid Networks**
 
-| Thuộc tính | Giá trị giả lập |
+| Attribute | Simulated value |
 | --- | --- |
-| **Status** | Accepted (giả định đã được chấp thuận trong kịch bản) |
+| **Status** | Accepted (assumed approved within scenario) |
 | **Date** | 2026-11-28 |
 | **Owner** | Network Security Architecture |
 | **Decision makers** | Security Architect, Network Operations, Cloud Platform, Application Owner |
-| **Scope** | Các luồng mới giữa vùng USER, APP và DATA tại on-premises và cloud |
-| **Out of scope** | Thay toàn bộ giải pháp VPN, xử lý ứng dụng legacy chưa có inventory, hệ thống bên thứ ba |
-| **Related inputs** | Threat model, flow matrix, topology snapshot, risk register, change plan của kịch bản |
+| **Scope** | New flows across USER, APP, and DATA zones on-premises and in the cloud |
+| **Out of scope** | Full VPN replacement, un-inventoried legacy apps, third-party systems |
+| **Related inputs** | Scenario threat model, flow matrix, topology snapshot, risk register, change plan |
 
-#### Context — Vấn đề cần giải quyết
+#### Context — Problem to Solve
 
-Trong sơ đồ hiện tại, USER chỉ cần truy cập APP qua HTTPS; APP được truy cập DATA qua cổng database xác định; người dùng không được kết nối trực tiếp tới DATA. Firewall vùng có thể bảo vệ những luồng đi qua nó, nhưng **không quan sát hoặc lọc mọi lưu lượng nội bộ cùng segment**. Nếu một máy APP bị xâm nhập, việc thiếu ranh giới giữa các workload có thể làm tăng mức độ lan truyền.
+In the current layout, USER reaches APP only via HTTPS; APP reaches DATA via specific database ports; users must not connect directly to DATA. Zone firewalls guard traffic crossing them yet **neither observe nor filter same-segment internal traffic**. If an APP host is compromised, lacking inter-workload boundaries widens lateral spread.
 
-Giải pháp cần bảo vệ đồng thời:
+The solution must protect concurrently:
 
-- Luồng **north–south** tại biên mạng và luồng **east–west** giữa các nhóm workload.
-- Các thiết bị mạng on-premises và VM/workload cloud, có thể tăng giảm số lượng theo thời gian.
-- Đường quản trị từ bastion, VPN người dùng, DNS, NTP, IdP, nhật ký và các dịch vụ nền tảng.
-- Khả năng xác minh chính sách được triển khai thật, bao gồm IPv6 nếu môi trường hỗ trợ.
+- **North–south** perimeter flows and **east–west** flows across workload groups.
+- On-premises network gear and cloud VMs/workloads that scale over time.
+- Admin paths from bastions, user VPNs, DNS, NTP, IdP, logging, and core services.
+- Runtime verification of deployed policies, including IPv6 where supported.
 
-#### Decision drivers — Yêu cầu
+#### Decision Drivers — Requirements
 
-**Bắt buộc:**
+**Mandatory:**
 
-1. Mặc định chặn kết nối giữa các vùng workload trừ những luồng được phê duyệt; kiểm tra cả chiều kết nối mới và điều kiện reply.
-2. USER không thể truy cập trực tiếp DATA theo bất kỳ đường áp dụng nào trong phạm vi; APP chỉ được tới các đích/cổng database cần thiết.
-3. Đường quản trị qua bastion/OOB có phân quyền và log; không tạo đường bypass ngoài danh mục.
-4. Có kiểm thử dương/âm, flow logs hoặc tín hiệu phù hợp để điều tra rule hit và chẩn đoán khi chặn nhầm.
-5. Có pilot, rollback, owner và cơ chế kiểm soát drift giữa cấu hình phê duyệt với runtime.
+1. Default-deny connections between workload zones except approved flows; verify both new connections and reply handling.
+2. USER cannot reach DATA directly via any in-scope path; APP reaches only required DB targets/ports.
+3. Admin paths via bastion/OOB are authorized and logged; zero unlisted bypasses.
+4. Positive/negative tests and flow logs/signals suffice to inspect rule hits and debug false blocks.
+5. Pilot, rollback, owners, and drift controls between approved configs and runtime.
 
-**Đánh đổi:** độ phức tạp vận hành, lượng rule, hiệu năng, năng lực hỗ trợ từ cloud/CNI/host firewall, chi phí telemetry, mức độ ảnh hưởng của mạng kết nối giữa các site và thời gian triển khai.
+**Trade-offs:** operational complexity, rule volume, performance, cloud/CNI/host-firewall support, telemetry cost, cross-site impact, and rollout duration.
 
-**Giả định cần xác minh trước rollout:** inventory liên kết workload với tag/zone đủ chính xác; các lớp kiểm soát phân tán được hỗ trợ ở tất cả môi trường trong phạm vi; policy controller và pipeline log đáp ứng năng lực quản trị; các đường failover được vẽ đúng.
+**Assumptions requiring pre-rollout check:** inventories accurately map workloads to tags/zones; distributed controls work across all in-scope environments; policy controllers and log pipelines meet operational capacity; failover paths are accurately mapped.
 
-#### Options considered — Những phương án đã cân nhắc
+#### Options Considered
 
-**A. Chỉ sử dụng firewall tập trung:** dễ đặt một điểm phê duyệt chính sách và tập trung log, nhưng các luồng cùng subnet hoặc trong cloud có thể không đi qua đó nếu không điều chỉnh topology. Chuyển traffic east–west qua một chỗ có thể tăng độ trễ, chi phí băng thông và phụ thuộc thiết bị trung tâm.
+**A. Centralized firewalls only:** simplifies central policy approval and log aggregation, yet same-subnet or intra-cloud flows skip them without topology redesign. Hauling east–west centrally raises latency, bandwidth costs, and single-appliance dependency.
 
-**B. Chỉ dùng kiểm soát phân tán tại workload:** bao phủ đường liên lạc sát host/VM/container và phù hợp scale động, nhưng yêu cầu quản trị lifecycle danh tính workload/tag, nhiều loại agent/CNI/cloud platform, log phân tán và khả năng vận hành khi control plane lỗi.
+**B. Distributed workload controls only:** enforces close to hosts/VMs/containers and handles dynamic scaling, yet requires managing workload/tag identity lifecycles, heterogeneous agents/CNIs/clouds, distributed logs, and controller-outage behavior.
 
-**C. Kết hợp firewall vùng và kiểm soát phân tán:** firewall vùng tiếp tục giữ vai trò phân tách zone và biên; tại các nhóm workload cần bảo vệ east–west, dùng security group, host firewall hoặc network policy theo khả năng nền tảng. Một policy inventory trung tâm quản lý **ý định luồng**, chuyển thành cấu hình phù hợp từng điểm thực thi, đồng thời có reconciliation và kiểm tra runtime.
+**C. Hybrid zone firewalls plus distributed controls:** zone firewalls keep guarding inter-zone and perimeter paths; workload tiers needing east–west isolation add security groups, host firewalls, or network policies per platform capabilities. A central policy inventory holds **flow intent**, compiles to target enforcement configs, and runs reconciliation and runtime checks.
 
-**D. Giữ nguyên hiện trạng:** chi phí thay đổi thấp nhưng không xử lý khoảng trống phân đoạn đã xác định; không đáp ứng mục tiêu bảo mật trong phạm vi kịch bản.
+**D. Status quo:** low change cost yet leaves identified segmentation gaps open; fails scenario security goals.
 
-#### Decision — Lựa chọn và giới hạn
+#### Decision — Choice and Bounds
 
-**Chọn phương án C**, với điều kiện tất cả yêu cầu bắt buộc được chứng minh trong pilot.
+**Select Option C**, conditioned on proving all mandatory requirements in a pilot.
 
-1. Giữ firewall vùng cho các luồng giữa zone và kết nối biên; rà soát policy deny mặc định ở những ranh giới đã xác định.
-2. Áp dụng kiểm soát phân tán cho APP/DATA và các workload cloud có nhu cầu cô lập east–west, dựa trên **nhóm workload/nhãn tài sản được quản lý** khi nền tảng hỗ trợ.
-3. Mọi allow rule mới phải có **nguồn, đích, dịch vụ, lý do, owner, phê duyệt và bằng chứng test**. Không tạo rule `any/any` để sửa lỗi nhất thời.
-4. Kết nối quản trị chỉ từ bastion hoặc hệ thống automation có quyền; log và flow metadata phải được gửi về hệ thống quan sát tin cậy.
-5. Chia rollout theo ứng dụng/vùng mạng. Nhóm legacy chưa đủ điều kiện được ghi ngoại lệ có thời hạn và biện pháp bảo vệ riêng, không được mặc định là đã tuân thủ.
+1. Keep zone firewalls for inter-zone and perimeter paths; review default-deny policies at designated boundaries.
+2. Apply distributed controls on APP/DATA and cloud workloads needing east–west isolation, anchored to **managed workload groups/asset tags** where supported.
+3. Every new allow rule requires **source, destination, service, rationale, owner, approval, and test evidence**. Never add `any/any` rules as quick fixes.
+4. Administrative connections come solely from authorized bastions or automation; ship logs and flow metadata to trusted monitoring.
+5. Roll out by app/zone wave. Unready legacy groups receive time-bounded exceptions with dedicated safeguards rather than being marked compliant by default.
 
-**Không kết luận policy đã đạt chỉ từ bản IaC được merge:** cần chứng minh rule đã được áp dụng trên firewall/host/cloud thực sự và không có đường đi không đi qua kiểm soát.
+**Never equate a merged IaC pull request with enforced policy:** prove rules actually apply on live firewalls/hosts/cloud and no uncontrolled path exists.
 
-#### Consequences — Hệ quả của lựa chọn
+#### Consequences
 
-| Tích cực | Bất lợi/chi phí và biện pháp xử lý |
+| Positive | Downsides/costs and mitigations |
 | --- | --- |
-| Cô lập được một số luồng east–west mà firewall tập trung không thấy | Tăng số điểm thực thi; dùng inventory, policy-as-code, kiểm soát drift và người chịu trách nhiệm |
-| Giữ firewall biên và kiểm toán zone hiện có | Có thể phát sinh rule trùng/chồng lấn; cần mô hình nguồn–đích và test trên đường thực |
-| Cho phép policy gần workload trong cloud | Tag/identity sai có thể cho phép quá rộng hoặc chặn nhầm; dùng admission/check, review và kiểm chứng |
-| Có cơ hội cải thiện telemetry tại ranh giới ứng dụng | Log phân tán, định dạng khác nhau; cần normalized fields, thời gian, correlation ID và retention |
-| Có thể chuyển đổi từng nhóm hệ thống | Giai đoạn chuyển đổi tạo trạng thái lai; cần kế hoạch test, thời hạn ngoại lệ và tiêu chí hoàn tất |
+| Isolates east–west flows invisible to central firewalls | Multiplies enforcement points; manage via inventory, policy-as-code, drift checks, and named owners |
+| Preserves existing perimeter firewalls and zone audits | Risks overlapping rules; maintain source–destination models and real-path tests |
+| Enables workload-close policies in the cloud | Bad tags/identities can over-expose or misblock; enforce admission checks, reviews, verification |
+| Improves app-boundary telemetry | Distributed logs vary in format; standardize normalized fields, UTC time, correlation IDs, retention |
+| Supports phased team migration | Creates hybrid transition states; enforce test plans, exception deadlines, completion criteria |
 
-**Rủi ro tồn dư:** bất đối xứng định tuyến, đường bypass do overlay, IPv6 chưa được kiểm kê, policy không đồng nhất sau failover, traffic mã hóa không đủ thông tin ứng dụng, thiếu telemetry từ workload cũ và phụ thuộc vào hạ tầng quản lý danh tính. Mỗi rủi ro phải có owner, biện pháp giám sát và điểm xét lại.
+**Residual risks:** asymmetric routing, overlay bypasses, un-inventoried IPv6, post-failover policy skew, encrypted traffic lacking app detail, blind spots on legacy workloads, and identity-infrastructure dependencies. Every risk needs an owner, monitoring, and review trigger.
 
-#### Validation — Điều kiện nghiệm thu
+#### Validation — Acceptance Criteria
 
-Ma trận kiểm thử minh họa, dùng các địa chỉ riêng:
+Illustrative test matrix using private addresses:
 
-| ID | Nguồn → đích | Luồng | Kết quả mong đợi | Chứng cứ |
+| ID | Source → destination | Flow | Expected outcome | Evidence |
 | --- | --- | --- | --- | --- |
-| P1 | USER `10.10.10.21` → APP `10.20.20.10` | TCP/443 | **Allow** kèm xác thực ứng dụng | Host probe, ứng dụng, firewall logs |
-| N1 | USER `10.10.10.21` → DATA `10.30.30.10` | TCP/5432 | **Deny** | Firewall/host deny, route và source xác minh |
-| P2 | APP `10.20.20.10` → DATA `10.30.30.10` | TCP/5432 | **Allow** đúng service identity | Flow log, database auth, giao dịch mẫu |
-| N2 | APP khác cùng subnet → DATA | TCP/5432 | **Deny** khi không có quyền | Workload policy hit + test |
+| P1 | USER `10.10.10.21` → APP `10.20.20.10` | TCP/443 | **Allow** with app auth | Host probes, app and firewall logs |
+| N1 | USER `10.10.10.21` → DATA `10.30.30.10` | TCP/5432 | **Deny** | Firewall/host deny, verified route and source |
+| P2 | APP `10.20.20.10` → DATA `10.30.30.10` | TCP/5432 | **Allow** for valid service identity | Flow logs, DB auth, sample transaction |
+| N2 | Unauthorized APP on same subnet → DATA | TCP/5432 | **Deny** | Workload policy hit + test |
 | N3 | USER → APP | TCP/22 | **Deny** | Rule/flow evidence |
-| P3 | Bastion được duyệt → điểm quản trị APP | SSH/HTTPS cần thiết | **Allow**, có audit | AAA, login và change log |
-| N4 | USER/VPN thông thường → management interface | SSH/HTTPS | **Deny** | ACL/firewall, log xác minh |
-| N5 | Workload không thuộc nhóm cho phép → workload cloud DATA | Dịch vụ DATA | **Deny** | Cloud/host policy, runtime test |
+| P3 | Approved bastion → APP admin endpoint | Required SSH/HTTPS | **Allow**, audited | AAA, login and change logs |
+| N4 | Standard USER/VPN → management interface | SSH/HTTPS | **Deny** | ACL/firewall and log verification |
+| N5 | Unlisted workload → cloud DATA workload | DATA service | **Deny** | Cloud/host policy and runtime test |
 
-Các phép thử cần chạy từ **đúng nguồn và đúng đường đi**, gồm đường dự phòng và IPv6 khi dùng. Một kết quả timeout đơn lẻ không chứng minh firewall đã chặn; cần đối chiếu nơi thực thi và log. Với rule stateful, kiểm chứng **phiên mới sau thay đổi**, không chỉ phiên đã tồn tại.
+Run tests from **real sources and paths**, including backup routes and IPv6 where used. A lone timeout proves nothing; verify enforcement point and logs. For stateful rules, test **new sessions post-change**, not just pre-existing ones.
 
-Định nghĩa ngưỡng nghiệm thu hiệu năng và sẵn sàng dựa trên **baseline và SLO của dịch vụ**, đo tại tải đại diện và khi failover; chưa có số đo thì ghi **pending measurement**, không tự đặt số cụ thể. Xác nhận log ingress/egress và cảnh báo đã đến SIEM, nhưng không đồng nhất IDS alert với hành động chặn của firewall.
+Set performance and availability thresholds from **service baselines and SLOs**, measured at representative load and failover; mark unmeasured targets as **pending measurement** rather than inventing figures. Confirm ingress/egress logs and alerts reach SIEM without confusing IDS alerts for firewall blocks.
 
-#### Rollout — Triển khai theo từng bước
+#### Rollout — Phased Deployment
 
 ~~~mermaid
 flowchart TD
-    A["Inventory, flow matrix, threat model"] --> B["Mẫu policy và phương án rollback"]
-    B --> C["Pilot: một nhóm APP/DATA đã kiểm tra"]
+    A["Inventory, flow matrix, threat model"] --> B["Policy templates and rollback plan"]
+    B --> C["Pilot: one vetted APP/DATA group"]
     C --> D["Positive/negative tests + telemetry"]
-    D --> E{"Đạt tiêu chí?"}
-    E -->|"Không"| F["Dừng rollout, phục hồi cấu hình an toàn"]
+    D --> E{"Meets criteria?"}
+    E -->|"No"| F["Halt rollout, restore safe config"]
     F --> B
-    E -->|"Có"| G["Mở rộng theo zone/workload"]
-    G --> H["Kiểm chứng HA, IPv6, drift và nghiệp vụ"]
-    H --> I["Bàn giao vận hành và theo dõi ngoại lệ"]
+    E -->|"Yes"| G["Expand by zone/workload"]
+    G --> H["Verify HA, IPv6, drift, and business flows"]
+    H --> I["Operational handover and exception tracking"]
 ~~~
 
-Điều kiện **dừng/rollback** gồm mất luồng nghiệp vụ thiết yếu ngoài ngưỡng chấp nhận, xuất hiện kết nối trái policy, mất log tại các ranh giới quan trọng hoặc không còn đường quản trị cứu hộ. Quay lại cấu hình **đã biết an toàn**; không dùng mở rộng `allow any any` làm phương án rollback mặc định.
+**Stop/rollback triggers** include breaking critical business flows past thresholds, opening out-of-policy paths, losing logs at key boundaries, or losing rescue admin access. Revert to **last verified safe config**; never use `allow any any` as a default rollback.
 
-#### Revisit triggers — Khi nào phải ra quyết định lại?
+#### Revisit Triggers — When Must We Re-Decide?
 
-- Thay đổi topology lớn: thêm cloud/region, kết nối đối tác, SD-WAN, service mesh hoặc mô hình identity mới.
-- Nền tảng workload/firmware không còn hỗ trợ loại policy đã chọn hoặc có lỗ hổng ảnh hưởng kiến trúc.
-- Số ngoại lệ và cấu hình lệch vượt khả năng quản trị; xuất hiện nhiều đường bypass thực tế.
-- Hiệu năng, khả năng quan sát hoặc chi phí không đạt các tiêu chí đã chấp thuận sau rollout.
-- Kết quả incident, red/purple team hoặc kiểm toán chứng minh giả định chính bị sai.
+- Major topology shifts: new clouds/regions, partner links, SD-WAN, service mesh, or new identity models.
+- Workload/firmware platforms drop support for chosen policies or suffer architectural vulnerabilities.
+- Exception counts and drift outgrow governance; verified bypass paths multiply.
+- Post-rollout performance, visibility, or cost breaches approved thresholds.
+- Incidents, red/purple-team findings, or audits invalidate key assumptions.
 
-**Tham chiếu:** Threat model, service inventory, network flow matrix, topology as-built, rulebase snapshot, dashboard, test report, risk register và change records của kịch bản. Trong bài học không tạo URL hoặc mã ticket giả như bằng chứng đã tồn tại.
+**References:** scenario threat model, service inventory, network flow matrix, as-built topology, rulebase snapshots, dashboards, test reports, risk register, and change records. Never fabricate fake URLs or ticket IDs as real evidence in educational materials.
 
-## 8. Liên kết ADR với triển khai và kiểm chứng thực tế
+## 8. Linking ADRs to Implementation and Real Verification
 
-Một ADR được chấp thuận tạo ra **hướng kiến trúc**, nhưng triển khai cần các artefact cụ thể. Nên duy trì chuỗi truy vết:
+An approved ADR sets **architectural direction**, while delivery needs concrete artifacts. Maintain traceability:
 
 ~~~mermaid
 flowchart LR
-    T["Threat model / rủi ro"] --> A["ADR: quyết định"]
+    T["Threat model / risks"] --> A["ADR: decision"]
     A --> D["Design & policy matrix"]
-    D --> I["IaC / rule change"]
+    D --> I["IaC / rule changes"]
     I --> R["Runtime state"]
-    R --> V["Kiểm thử & quan sát"]
+    R --> V["Testing & observation"]
     V --> E["Evidence / acceptance"]
     E --> A
 ~~~
 
-Ví dụ: ADR chọn distributed segmentation, design xác định vùng APP/DATA, policy matrix ghi TCP/5432 từ nhóm APP tới host DATA, change ticket triển khai security group/host firewall, test âm xác nhận một host ngoài nhóm **không** kết nối được. Nếu test âm thất bại, không đánh dấu ADR “đã triển khai thành công” chỉ vì thay đổi đã được merge.
+Example: ADR picks distributed segmentation → design defines APP/DATA zones → policy matrix specifies TCP/5432 from APP group to DATA host → change ticket deploys security groups/host firewalls → negative test confirms an unlisted host **cannot** connect. If the negative test fails, never mark the ADR “successfully implemented” just because code merged.
 
-### 8.1. Tách bốn trạng thái quan trọng
+### 8.1. Separate Four Distinct States
 
-- **Decision accepted:** kiến trúc đã được người có thẩm quyền chấp thuận.
-- **Implementation deployed:** cấu hình đã được phát hành/tạo trên các điểm thực thi.
-- **Control verified:** các kiểm thử dương/âm, vận hành và log chứng minh kiểm soát hoạt động trong phạm vi.
-- **Operations handed over:** có owner, runbook, dashboard, ngoại lệ, khả năng rollback và quy trình thay đổi.
+- **Decision accepted:** architecture signed off by authorized decision-makers.
+- **Implementation deployed:** configs released/created on enforcement points.
+- **Control verified:** positive/negative, ops, and log tests prove controls work within scope.
+- **Operations handed over:** owners, runbooks, dashboards, exceptions, rollback, and change processes live.
 
-Bốn trạng thái trên có thể diễn ra ở các thời điểm khác nhau và không nên gộp thành một trường “done”.
+These four milestones occur at different times and must never collapse into one “done” status.
 
-### 8.2. Bằng chứng kỹ thuật nên đính kèm
+### 8.2. Technical Evidence to Attach
 
-| Nhóm bằng chứng | Minh chứng mong muốn |
+| Evidence group | Expected artifacts |
 | --- | --- |
-| **Topology/route** | Sơ đồ đường đi, VRF/VLAN, cloud subnet, NAT và đường HA thực tế |
-| **Policy** | Rule ID, security group/ACL/network policy version, trạng thái commit/applied |
-| **Chức năng** | Kết nối cần thiết và giao dịch ứng dụng đạt điều kiện |
-| **Bảo mật** | Test âm chặn đúng nơi, quyền quản trị bị giới hạn, không có bypass ngoài phạm vi |
-| **Telemetry** | Log firewall/VPN/DNS/IDS/IPS/EDR/NDR đúng nguồn, thời gian và asset mapping |
-| **Sẵn sàng** | Kết quả failover/khôi phục đường dự phòng, các chỉ số dịch vụ |
-| **Vận hành** | Change ticket, owners, exceptions, runbook, kế hoạch nâng cấp và rollback |
+| **Topology/routing** | Actual path diagrams, VRFs/VLANs, cloud subnets, NAT, and HA paths |
+| **Policy** | Rule IDs, security group/ACL/network policy versions, commit/applied status |
+| **Functionality** | Permitted connections and business transactions passing criteria |
+| **Security** | Negative tests blocking at right points, restricted admin rights, zero in-scope bypasses |
+| **Telemetry** | Firewall/VPN/DNS/IDS/IPS/EDR/NDR logs with accurate sources, UTC times, and asset mapping |
+| **Availability** | Failover/backup-path recovery results and service metrics |
+| **Operations** | Change tickets, owners, exceptions, runbooks, upgrade and rollback plans |
 
-Đối với mỗi chỉ số, cần ghi **phạm vi đo, phương pháp và thời điểm**. Một đồ thị “không có traffic bị chặn” có thể vì hệ thống không ghi log deny, chứ không chứng minh không có nỗ lực truy cập ngoài quyền.
+For every metric, record **measurement scope, method, and timestamp**. A chart showing “zero blocked traffic” might mean deny logging is off, not that zero unauthorized attempts occurred.
 
-## 9. Vòng đời phê duyệt, thay thế và quản trị ADR
+## 9. ADR Approval, Supersession, and Governance Lifecycle
 
-### 9.1. Chu trình thường gặp
+### 9.1. Typical Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Accepted: Review và phê duyệt
-    Proposed --> Rejected: Không chọn
-    Accepted --> Deprecated: Không còn được khuyến nghị
-    Accepted --> Superseded: ADR mới thay thế
+    Proposed --> Accepted: Review and approval
+    Proposed --> Rejected: Not selected
+    Accepted --> Deprecated: No longer recommended
+    Accepted --> Superseded: Replaced by new ADR
     Rejected --> [*]
-    Deprecated --> Superseded: Quyết định thay thế
+    Deprecated --> Superseded: Replacement decision
 ~~~
 
-Đây là **mô hình trạng thái minh họa**. Một tổ chức có thể sử dụng tên trạng thái khác nhưng cần thống nhất định nghĩa và quyền chuyển trạng thái.
+This is an **illustrative state model**. Organizations may pick different labels provided definitions and transition authority are agreed.
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Tạo Proposed:** tác giả ghi vấn đề, tác động, lựa chọn, chứng cứ và phần chưa biết.
-2. **Review đa bên:** Network, Security, Cloud, IAM, SRE, chủ dịch vụ hoặc Risk/Compliance góp ý đúng phạm vi ảnh hưởng.
-3. **Kiểm tra tiêu chí bắt buộc:** đánh giá risk acceptance, khả năng vận hành, phương án rollback và bằng chứng còn thiếu.
-4. **Accepted/Rejected:** người có thẩm quyền ghi rõ quyết định, thời điểm và điều kiện chấp thuận.
-5. **Triển khai và nghiệm thu:** xử lý qua project/change records, liên kết bằng chứng và ngoại lệ.
-6. **Theo dõi giả định:** đánh giá khi có thay đổi kiến trúc, sự cố, advisory hoặc kết quả kiểm thử mới.
-7. **Supersede khi cần:** tạo ADR mới, ghi rõ ADR cũ được thay thế, migrate phạm vi theo kế hoạch và giữ lịch sử.
+1. **Create Proposed:** author records problem, impact, options, evidence, and unknowns.
+2. **Cross-team review:** Network, Security, Cloud, IAM, SRE, service owners, or Risk/Compliance review affected scopes.
+3. **Check mandatory gates:** assess risk acceptance, operability, rollback, and missing evidence.
+4. **Accepted/Rejected:** authorized approvers log decision, date, and approval conditions.
+5. **Deploy and verify:** track via project/change records, linking evidence and exceptions.
+6. **Monitor assumptions:** re-assess on architecture shifts, incidents, advisories, or new test data.
+7. **Supersede when needed:** write a new ADR naming the replaced ADR, migrate scopes deliberately, and keep history intact.
 
-### 9.2. Cơ chế review và bảo vệ nội dung
+### 9.2. Review Discipline and Content Protection
 
-Nên có **template nhất quán**, quy tắc đặt ID, quyền review theo lĩnh vực, đường dẫn tới sơ đồ và trạng thái test, người sở hữu trang ADR và lịch xem lại theo trigger. Nếu quản lý ADR trong Git, review diff và lịch sử commit giúp biết quyết định thay đổi ra sao; đồng thời cần lưu bằng chứng chấp thuận ngoài Git nếu quy trình yêu cầu.
+Use **consistent templates**, ID conventions, domain-scoped reviewers, links to diagrams and test results, ADR owners, and trigger-based reviews. Managing ADRs in Git exposes diffs and commit trails; store external approval signatures if compliance requires them.
 
-ADR network security có thể chứa topology, IP quản trị, lỗ hổng hay thông tin về đường kiểm soát. Chỉ lưu mức dữ liệu cần thiết trong tài liệu có phạm vi truy cập phù hợp; chi tiết nhạy cảm có thể đặt tại kho chứng cứ hạn chế quyền và liên kết bằng ID. **Không nhúng credential, secret, API token hoặc private key** vào ADR.
+Network security ADRs may mention topologies, management IPs, gaps, or control paths. Store only necessary detail at an appropriate access level; put sensitive artifacts in restricted evidence vaults referenced by ID. **Never embed credentials, secrets, API tokens, or private keys** in an ADR.
 
-### 9.3. Mối quan hệ với các artefact khác
+### 9.3. Relationship to Other Artifacts
 
-| Artefact | Trả lời câu hỏi | Quan hệ với ADR |
+| Artifact | Question answered | Relationship to ADR |
 | --- | --- | --- |
-| **Security policy/standard** | Tổ chức bắt buộc hoặc ưu tiên kiểm soát gì? | Là ràng buộc/driver của ADR |
-| **Threat model** | Tài sản, đường tấn công, trust boundary và giả thuyết rủi ro? | Là nguồn bối cảnh và tình huống cần giải quyết |
-| **ADR** | Chọn kiến trúc nào và vì sao? | Ghi quyết định cùng đánh đổi và điều kiện |
-| **Detailed design/diagram** | Thành phần nào kết nối thế nào, địa chỉ/route/rule cụ thể ra sao? | Cụ thể hóa quyết định vào triển khai |
-| **Change request/RFC** | Thay đổi nào, vào lúc nào, ai thực hiện và rollback? | Phê duyệt và kiểm soát thay đổi vận hành |
-| **Risk register/exception** | Rủi ro tồn dư nào, ai chấp nhận, thời hạn ra sao? | Lưu xử lý rủi ro và ngoại lệ gắn với ADR |
-| **Test report/runbook** | Kiểm soát có hoạt động, vận hành và phục hồi thế nào? | Xác minh quyết định trong thực tế |
+| **Security policy/standard** | Which controls are mandatory or preferred? | Acts as a driver/constraint for the ADR |
+| **Threat model** | Assets, attack paths, trust boundaries, risk hypotheses? | Supplies context and scenarios to address |
+| **ADR** | Which architecture was chosen and why? | Records decision, trade-offs, and conditions |
+| **Detailed design/diagram** | Exact connections, IPs/routes/rules? | Translates decision into concrete specs |
+| **Change request/RFC** | What changes, when, by whom, and rollback? | Approves and controls live execution |
+| **Risk register/exception** | Which residual risks, approvers, expirations? | Tracks waivers tied to the ADR |
+| **Test report/runbook** | Do controls work, operate, and recover? | Verifies the decision in practice |
 
-Một ADR tốt **không sao chép toàn bộ** các tài liệu trên. Nó tóm tắt các yếu tố ảnh hưởng đến quyết định và dẫn tới nguồn chi tiết.
+A good ADR **never copies all of those documents verbatim**. It summarizes decision-shaping factors and links to canonical details.
 
-## 10. Sai lầm phổ biến khi viết ADR network security
+## 10. Common Mistakes When Writing Network Security ADRs
 
-1. **Ghi giải pháp trước rồi mới dựng bối cảnh:** “chọn sản phẩm X” nhưng không mô tả vấn đề, yêu cầu và các lựa chọn hợp lý. Hãy bắt đầu bằng rủi ro, phạm vi và tiêu chí.
-2. **Chỉ nêu ưu điểm của phương án được chọn:** thiếu trade-off và rủi ro tồn dư khiến người sau không hiểu lý do cần biện pháp bù trừ.
-3. **Dùng tiêu chí chung chung:** “an toàn hơn”, “nhanh hơn” không thể nghiệm thu. Chuyển thành kiểm chứng truy cập, độ phủ log, SLO và điều kiện failover cụ thể.
-4. **Bỏ qua luồng dữ liệu thực:** firewall tập trung không bảo đảm lọc mọi east–west nếu traffic không đi qua nó. Vẽ đường đi và kiểm thử runtime.
-5. **Không kể đến IPv6, NAT, VPN, cloud overlay và HA:** những đường phụ có thể vượt ranh giới tưởng đã kín.
-6. **Không phân biệt nguồn thật với giả định:** khiến một lựa chọn dựa trên inventory không đầy đủ được trình bày như kết luận chắc chắn.
-7. **Đánh dấu Accepted đồng nghĩa triển khai xong:** bỏ qua rollout, kiểm thử, logging và bàn giao.
-8. **Không có phương án rollback:** một quyết định bảo mật có thể làm gián đoạn ứng dụng hoặc khóa đường quản trị cứu hộ.
-9. **Không ghi owner và trigger xem lại:** ADR trở thành văn bản lịch sử không ai chăm sóc khi nhà cung cấp thay đổi hoặc phát sinh rủi ro mới.
-10. **Sửa lại ADR cũ để che quyết định sai:** làm mất lịch sử và điều kiện áp dụng; tạo ADR thay thế, ghi nguyên nhân và cách chuyển đổi.
-11. **Quá nhiều chi tiết cấu hình:** ADR trở thành runbook 500 trang, khó review; chuyển lệnh/rule cụ thể sang design hoặc change ticket có liên kết.
-12. **Không thử đường phải bị chặn:** kiểm tra ứng dụng chạy được không chứng minh phân đoạn đang bảo vệ đúng.
+1. **Picking the solution before stating context:** “buy product X” without describing problems, requirements, or viable alternatives. Start with risks, scope, and criteria.
+2. **Listing only pros of the winner:** omitting trade-offs and residual risks leaves future teams blind to why compensating controls exist.
+3. **Using vague criteria:** “safer” or “faster” cannot pass acceptance. Convert to access checks, log coverage, SLOs, and failover conditions.
+4. **Ignoring actual data flows:** centralized firewalls do not filter east–west traffic that never crosses them. Trace paths and test runtime state.
+5. **Forgetting IPv6, NAT, VPN, cloud overlays, and HA:** secondary paths bypass boundaries assumed airtight.
+6. **Blurring facts with assumptions:** presents choices built on incomplete inventories as proven facts.
+7. **Treating Accepted as deployment complete:** skips rollout, testing, logging, and operational handover.
+8. **Omitting rollback plans:** security changes can break apps or lock out rescue admin paths.
+9. **Omitting owners and revisit triggers:** ADRs decay into stale history nobody maintains when vendors change or new risks emerge.
+10. **Editing old ADRs to hide bad calls:** erases history and rationale; create a superseding ADR explaining why and how to transition.
+11. **Dumping excessive config detail:** turns ADRs into unreadable 500-page runbooks; keep CLI commands/rules in linked designs or change tickets.
+12. **Skipping negative tests:** confirming apps work never proves segmentation blocks what it should.
 
-## 11. Bài tập ứng dụng: ADR cho truy cập từ xa
+## 11. Applied Exercise: ADR for Remote Access
 
-**Tình huống:** Một tổ chức đang dùng VPN truyền thống để nhân viên truy cập mạng nội bộ. Mục tiêu mới là giới hạn truy cập theo ứng dụng, danh tính và trạng thái thiết bị, đồng thời giảm quyền nhìn thấy những subnet không cần thiết.
+**Scenario:** An organization uses a traditional VPN for employee internal access. The new goal is restricting access by application, identity, and device posture while hiding unnecessary subnets.
 
-Hãy viết **ADR-NS-015 (Proposed)** với:
+Draft **ADR-NS-015 (Proposed)** covering:
 
-- **Context:** hệ thống VPN hiện tại, các nhóm người dùng, ứng dụng cần truy cập và hạn chế về thiết bị/IdP.
-- **Options:** tiếp tục VPN với ACL chặt hơn; dùng ZTNA theo ứng dụng; hoặc chuyển đổi theo mô hình hybrid theo từng nhóm dịch vụ.
-- **Drivers:** mặc định không truy cập subnet ngoài quyền, MFA, device posture, log đầy đủ, hỗ trợ tài khoản đặc biệt và dịch vụ legacy.
-- **Validation:** user đúng quyền vào được ứng dụng; user sai quyền, device không đạt điều kiện và luồng đến subnet khác bị từ chối; đánh giá gián đoạn IdP/controller và khả năng cứu hộ.
-- **Consequences:** chi phí đào tạo, tương thích ứng dụng, phức tạp policy, vận hành và mức phụ thuộc nhà cung cấp.
-- **Revisit triggers:** thêm ứng dụng legacy, đổi IdP, xuất hiện đường bypass hoặc chất lượng truy cập giảm.
+- **Context:** current VPN, user groups, needed apps, and device/IdP limits.
+- **Options:** keep VPN with tighter ACLs; adopt per-app ZTNA; or phased hybrid transition by service tier.
+- **Drivers:** default-deny access outside entitled subnets, MFA, device posture, full logging, support for special accounts and legacy services.
+- **Validation:** entitled users reach apps; unauthorized users, non-compliant devices, and other-subnet probes are denied; test IdP/controller outages and rescue access.
+- **Consequences:** training overhead, app compatibility, policy complexity, ops, and vendor lock-in.
+- **Revisit triggers:** adding legacy apps, IdP swaps, discovered bypasses, or degraded access quality.
 
-**Gợi ý đánh giá:** không kết luận “ZTNA luôn an toàn hơn VPN” cho mọi kiến trúc. ZTNA có thể giảm mức truy cập theo mạng nếu được cấu hình đúng, nhưng vẫn phụ thuộc nhận diện ứng dụng, xác thực, proxy/connector và chính sách. VPN với phân đoạn, ACL, MFA và kiểm soát thiết bị có thể đạt những yêu cầu cụ thể trong một số bối cảnh. Một ADR tốt phải nêu **điều kiện có thể bác bỏ quyết định**.
+**Evaluation hint:** never conclude “ZTNA is always safer than VPN” across all architectures. Properly configured ZTNA narrows network exposure, yet relies on app discovery, auth, proxies/connectors, and policies. Well-segmented VPNs with ACLs, MFA, and posture checks can still satisfy specific contexts. Strong ADRs state **conditions that could invalidate the choice**.
 
-## 12. Checklist ADR trước khi đưa vào phê duyệt
+## 12. Pre-Approval ADR Checklist
 
-| Câu hỏi | Đã có bằng chứng? |
+| Question | Evidence attached? |
 | --- | --- |
-| ADR chỉ giải quyết **một quyết định chính**, có ID, owner, date và trạng thái? | |
-| Có mô tả vấn đề, phạm vi, tài sản, zone, traffic, threat model và ràng buộc? | |
-| Có phân biệt **fact**, **assumption**, **constraint** và **decision**? | |
-| Có yêu cầu bắt buộc rõ ràng và tiêu chí đánh đổi đo được? | |
-| Có từ hai phương án khả thi trở lên, cùng lợi ích và hạn chế? | |
-| Có ghi rõ vì sao chọn phương án này, vì sao loại phương án khác? | |
-| Có mô tả tác động tới firewall, VPN, DNS, IDS/IPS, xác thực, cloud và quản trị khi liên quan? | |
-| Có kiểm tra east–west, egress/ingress, IPv4/IPv6, NAT, HA và các đường bypass? | |
-| Có positive/negative tests, telemetry, hiệu năng, failover và tiêu chí nghiệm thu? | |
-| Có rollout, người chịu trách nhiệm, điều kiện dừng, rollback và tài liệu vận hành? | |
-| Có rủi ro tồn dư, ngoại lệ, biện pháp bù trừ và thời hạn xem lại? | |
-| Có liên kết threat model, policy, design, change, risk register và test evidence? | |
-| Có trigger xem lại và phương án tạo ADR thay thế khi giả định thay đổi? | |
+| Does the ADR address **one major decision** with ID, owner, date, and status? | |
+| Are problem, scope, assets, zones, traffic, threat model, and constraints described? | |
+| Are **facts**, **assumptions**, **constraints**, and **decisions** clearly distinguished? | |
+| Are mandatory gates explicit and trade-off criteria measurable? | |
+| Are at least two viable options included with pros and cons? | |
+| Is it clear why the winner was chosen and why others were rejected? | |
+| Are impacts on firewalls, VPN, DNS, IDS/IPS, auth, cloud, and admin covered where relevant? | |
+| Were east–west, egress/ingress, IPv4/IPv6, NAT, HA, and bypass paths checked? | |
+| Are positive/negative tests, telemetry, performance, failover, and acceptance criteria specified? | |
+| Are rollout, owners, stop conditions, rollback, and ops docs addressed? | |
+| Are residual risks, exceptions, compensating controls, and review windows captured? | |
+| Are threat models, policies, designs, changes, risk registers, and test evidence linked? | |
+| Are revisit triggers and supersession procedures defined if assumptions shift? | |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. ADR khác threat model và change ticket ở câu hỏi trung tâm như thế nào?
-2. Vì sao “mặc định chặn ở firewall biên” không đủ chứng minh APP và DATA đã được phân đoạn khi ở cùng subnet?
-3. Tại sao một phương án điểm tổng cao vẫn có thể không được lựa chọn?
-4. Trong mẫu ADR hybrid, những kiểm thử âm nào chứng minh rule không cho phép cả subnet truy cập database?
-5. Khi một node HA chưa nhận policy, “decision accepted” và “control verified” khác nhau ra sao?
-6. Vì sao nên tạo ADR mới để thay thế quyết định cũ khi các giả định trọng yếu thay đổi?
-7. Thế nào là một **revisit trigger** tốt so với câu “xem lại sau này”?
-8. Nếu chưa đo được độ trễ và chi phí telemetry, người viết ADR nên trình bày tình trạng đó thế nào?
+1. How does an ADR differ from a threat model and a change ticket in the core question it answers?
+2. Why is “default deny at the perimeter firewall” insufficient proof that APP and DATA on the same subnet are segmented?
+3. Why might the option with the highest weighted score still be rejected?
+4. In the hybrid ADR example, which negative tests prove rules do not grant whole-subnet DB access?
+5. When one HA node misses a policy update, how do “decision accepted” and “control verified” differ?
+6. Why create a superseding ADR instead of rewriting old ones when major assumptions shift?
+7. What distinguishes a strong **revisit trigger** from “review later”?
+8. If latency and telemetry costs aren't measured yet, how should an ADR author represent them?
 
-**Gợi ý trả lời:** (1) Threat model phân tích đe dọa, ADR giải thích lựa chọn kiến trúc, change ticket quản lý thay đổi triển khai. (2) Traffic cùng subnet có thể không qua firewall biên; phải xác định và kiểm thử điểm lọc tại đường đi thực. (3) Có thể vi phạm yêu cầu bắt buộc không thể đánh đổi. (4) Thử host khác cùng subnet APP hoặc user không có quyền tới DATA và kiểm tra nơi chặn. (5) Accepted là phê duyệt lựa chọn; verified cần bằng chứng runtime ở từng điểm thực thi. (6) Giữ lịch sử lý do và đánh đổi theo thời điểm. (7) Trigger gắn sự kiện đo/quan sát được như thay đổi topology hoặc vượt ngưỡng SLO. (8) Ghi unknown/pending measurement cùng owner, phương pháp đo và điều kiện chấp thuận.
+**Answer hints:** (1) Threat models analyze threats, ADRs explain architectural choices, change tickets govern deployment edits. (2) Same-subnet traffic can skip perimeter firewalls; identify and test on-path enforcement. (3) It may violate a non-negotiable requirement. (4) Test another APP host on the same subnet or unprivileged users reaching DATA and verify exact block points. (5) Accepted means sign-off on the choice; verified requires runtime proof across every enforcement node. (6) Preserves historical rationale and context over time. (7) Triggers bind to observable events like topology shifts or SLO breaches. (8) Mark as unknown/pending measurement with owner, test method, and acceptance gate.
 
-**Ghi nhớ:** ADR cho network security lưu **lý do quyết định, lựa chọn thay thế, đánh đổi và tiêu chí chứng minh hiệu quả** trong đúng bối cảnh. Giá trị của ADR không dừng ở chấp thuận tài liệu: nó giúp thiết kế, triển khai, kiểm thử, giám sát và thay đổi kiến trúc một cách có thể giải thích và truy vết khi rủi ro hoặc nhu cầu mạng thay đổi.
+**Takeaway:** network security ADRs preserve **decision rationale, alternatives, trade-offs, and efficacy proof** in proper context. An ADR's value extends beyond approval: it anchors design, rollout, testing, monitoring, and future evolution in explainable, traceable decisions as risks and network needs change.

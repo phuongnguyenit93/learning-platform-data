@@ -1,49 +1,49 @@
-# High error rate: giám sát tỷ lệ lỗi cao để phát hiện bất thường và điều tra nguy cơ injection
+# High error rate: monitoring elevated error rates to detect anomalies and investigate injection risks
 
-> **Chương:** Monitoring  
-> **Bài học:** High error rate  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi; nội dung bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection và các biện pháp như tham số hóa, output encoding, kiểm thử, kiểm soát quyền và phòng vệ theo ngữ cảnh.
+> **Chapter:** Monitoring  
+> **Lesson:** High error rate  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — covers injection flaws where untrusted data is interpreted as commands, queries, or executable syntax; spans SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection, and controls such as parameterization, output encoding, testing, access controls, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Giải thích **high error rate** là tín hiệu quan sát có thể liên quan lỗi cấu hình, hỏng dịch vụ, tải bất thường hoặc hành vi dò thử injection nhưng **không tự chứng minh bị tấn công**.
-2. Phân biệt **error count, error rate, error ratio, latency, request volume, rejection ratio, retry ratio** và SLO/error-budget burn rate.
-3. Phân loại HTTP 4xx/5xx, validation failures, authentication/authorization denials, DB syntax/permission errors, query builder failures, parser errors và WAF blocks **theo nguyên nhân và độ tin cậy nguồn**.
-4. Dùng structured logs, metrics, distributed traces và database audit để nối **request → validation → service → DB/interpreter → outcome** mà không log raw payload hoặc secrets.
-5. Viết truy vấn PromQL tránh sai mẫu số, chia cho zero, label cardinality cao, lookback window quá ngắn, sampling thiên lệch và traffic thấp.
-6. Thiết kế cảnh báo **multi-window, minimum volume, severity, burn-rate** phù hợp cho lỗi availability và tín hiệu security.
-7. Đối chiếu rate tăng với deployment, traffic spikes, WAF rule rollout, client behavior, bot scanning, DB changes, failures của dependencies và thay đổi policy.
-8. Hiểu mối quan hệ giữa **lỗi bị chặn an toàn** (ví dụ 400/403/422), **lỗi server** (5xx) và **injection thành công có thể không sinh lỗi**.
-9. Thiết lập alert triage, runbook, dedup, escalation, redaction, privacy và response phù hợp mà không tự khóa nhầm người dùng hợp lệ.
-10. Tự kiểm thử bằng request fixtures an toàn, synthetic signals và chaos testing giới hạn trong sandbox; kiểm tra metrics chính xác, error classification và không có side effects trái phép.
+1. Explain that a **high error rate** is an observable signal potentially tied to misconfigurations, service failures, abnormal load, or injection probing, **not proof of an attack on its own**.
+2. Distinguish **error count, error rate, error ratio, latency, request volume, rejection ratio, retry ratio**, and SLO/error-budget burn rate.
+3. Classify HTTP 4xx/5xx, validation failures, authentication/authorization denials, DB syntax/permission errors, query builder failures, parser errors, and WAF blocks **by cause and source trustworthiness**.
+4. Use structured logs, metrics, distributed traces, and database audits to link **request → validation → service → DB/interpreter → outcome** without logging raw payloads or secrets.
+5. Write PromQL queries that avoid mismatched denominators, division by zero, high label cardinality, overly short lookback windows, biased sampling, and low-traffic noise.
+6. Design **multi-window, minimum-volume, severity, and burn-rate** alerts suited for both availability faults and security signals.
+7. Cross-reference rate spikes against deployments, traffic spikes, WAF rule rollouts, client behavior, bot scans, DB changes, dependency failures, and policy changes.
+8. Understand the relationship between **safely blocked errors** (e.g., 400/403/422), **server errors** (5xx), and **successful injection that may produce zero errors**.
+9. Establish alert triage, runbooks, deduplication, escalation, redaction, privacy, and safe responses without mistakenly locking out valid users.
+10. Self-test using safe request fixtures, synthetic signals, and bounded chaos tests in sandboxes—verifying metric accuracy, error classification, and absence of unauthorized side effects.
 
-## 1. High error rate là gì?
+## 1. What is a high error rate?
 
-**High error rate** thường chỉ trạng thái một hệ thống có tỷ lệ hoặc tốc độ lỗi cao bất thường so với baseline, SLO hoặc ngưỡng policy trong một khoảng thời gian.
+A **high error rate** indicates a system experiencing an unusually high frequency or proportion of errors relative to baselines, SLOs, or policy thresholds over a period of time.
 
-Ví dụ:
+Examples:
 
-- Trước triển khai: khoảng 0,2% requests có HTTP 5xx.
-- Sau triển khai: 7% requests có HTTP 5xx trong cùng nhóm route.
-- Trong một endpoint: schema-rejection count tăng nhiều lần so với baseline.
-- Một DB role: số permission-denied events tăng đột ngột.
-- Một API import: parser exceptions tăng sau khi nhận một nhóm tài liệu không mong đợi.
+- Pre-deploy: roughly 0.2% of requests returned HTTP 5xx.
+- Post-deploy: 7% of requests return HTTP 5xx on the same route group.
+- On one endpoint: schema-rejection counts jump multiples above baseline.
+- For one DB role: permission-denied events spike abruptly.
+- On an import API: parser exceptions climb after receiving unexpected documents.
 
-Các tình huống này **khác nhau**:
+These scenarios **differ fundamentally**:
 
-- 5xx tăng có thể là **availability incident**.
-- 400/422 tăng có thể là **client compatibility**, bot scanning hoặc nỗ lực đưa dữ liệu sai grammar.
-- 403 tăng có thể cho thấy **authorization hoạt động đúng**, policy sai hoặc hoạt động dò thử tài nguyên.
-- DB syntax errors tăng có thể liên quan SQL injection **hoặc một release có query lỗi**.
-- 200 vẫn có thể đi kèm khai thác thành công nếu injection không tạo exception.
+- Rising 5xx may indicate an **availability incident**.
+- Rising 400/422 may reflect **client compatibility**, bot scanning, or attempts to send out-of-grammar data.
+- Rising 403 may mean **authorization is working properly**, a bad policy rollout, or resource probing.
+- Rising DB syntax errors may relate to SQL injection **or a buggy query in a release**.
+- Returning 200 can still accompany successful exploitation if injection throws no exceptions.
 
-Vì vậy, cần đo **đúng loại lỗi và đúng phạm vi**, không dùng một con số error rate duy nhất để kết luận.
+Measure **the exact error class and scope** rather than drawing conclusions from a single error-rate number.
 
-## 2. Vai trò trong Injection Prevention
+## 2. Role in Injection Prevention
 
-High error rate là một **detective signal**, không phải biện pháp ngăn injection trực tiếp.
+High error rate is a **detective signal**, not a direct injection-prevention control.
 
 ```text
 Untrusted input
@@ -75,189 +75,189 @@ Expected rejects            Unexpected failures
     Triage + root cause + safe remediation
 ```
 
-Một nỗ lực injection có thể dẫn tới **không có lỗi** nếu dữ liệu được parameterize đúng. Ngược lại, một lỗi SQL parser liên tục có thể do code ghép SQL sai hoặc migration thiếu cột chứ chưa chắc là tấn công.
+An injection attempt may generate **zero errors** when data is properly parameterized. Conversely, persistent SQL parser errors can stem from buggy concatenated SQL or missing migration columns rather than an attack.
 
-**Giám sát cho biết hệ thống có gì khác thường; phân tích source → interpreter → behavior và authorization mới xác định được nguy cơ.**
+**Monitoring tells you something unusual is happening; tracing source → interpreter → behavior and authorization reveals the real risk.**
 
-## 3. Định nghĩa rõ “error” trước khi đo
+## 3. Define “error” clearly before measuring
 
-Một API có thể có nhiều góc nhìn:
+An API has multiple perspectives:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| HTTP status error | Response class nào? | 5xx, 4xx |
-| Business rejection | Dữ liệu không đáp ứng điều kiện? | Mã giảm giá hết hạn |
-| Security rejection | Một guard chặn thao tác? | Invalid token, tenant mismatch |
-| Interpreter error | Parser/engine thất bại? | SQLSTATE syntax error, template compile error |
-| Dependency failure | Service phụ thuộc lỗi? | DB unavailable, policy timeout |
-| Timeout | Deadline vượt giới hạn? | Export worker timeout |
-| Retry/fallback | Client/server thử lại? | Nhiều attempts cho một logical operation |
-| Partial failure | Một phần batch thất bại? | 3/100 records bị reject |
+| HTTP status error | Which response class? | 5xx, 4xx |
+| Business rejection | Input violates business rule? | Expired promo code |
+| Security rejection | Guard blocked operation? | Invalid token, tenant mismatch |
+| Interpreter error | Parser/engine failed? | SQLSTATE syntax error, template compile error |
+| Dependency failure | Downstream service failed? | DB unavailable, policy timeout |
+| Timeout | Deadline exceeded? | Export worker timeout |
+| Retry/fallback | Client/server retried? | Multiple attempts for one logical operation |
+| Partial failure | Subset of batch failed? | 3/100 records rejected |
 
-Cần gắn taxonomy với **event source**:
+Bind taxonomies to **event sources**:
 
-- HTTP middleware quan sát response class.
-- Application validation quan sát field/schema reject.
-- Auth middleware quan sát token verification result.
-- Policy engine quan sát Permit/Deny/Indeterminate.
-- Database audit/logs quan sát statement/action/permission events theo scope cấu hình.
-- Worker quan sát job attempts, retries, DLQ.
-- Browser/client quan sát network parse/render errors.
-- Security detector đưa ra **signal**, không phải chứng cứ kết luận exploit.
+- HTTP middleware observes response classes.
+- Application validation observes field/schema rejections.
+- Auth middleware observes token verification outcomes.
+- Policy engines observe Permit/Deny/Indeterminate.
+- Database audits/logs observe statement/action/permission events per configured scope.
+- Workers observe job attempts, retries, and DLQs.
+- Browsers/clients observe network parse/render errors.
+- Security detectors emit **signals**, not conclusive proof of exploits.
 
-**Đừng gộp tất cả vào một `error=true` nếu các đội cần phản ứng khác nhau.**
+**Never collapse everything into `error=true` when different teams need to respond differently.**
 
-## 4. Error count, rate và ratio khác nhau
+## 4. Error count, rate, and ratio are distinct
 
-Giả sử một dịch vụ xử lý 10.000 requests trong 5 phút, trong đó 150 responses là 5xx.
+Suppose a service processes 10,000 requests in 5 minutes, with 150 returning 5xx:
 
 - **Error count**: 150.
-- **Request count**: 10.000.
-- **Error ratio**: 150 / 10.000 = 0,015 = **1,5%**.
-- **Average errors per second**: 150 / 300 = **0,5 lỗi/s**.
-- **Average requests per second**: 10.000 / 300 ≈ **33,33 requests/s**.
+- **Request count**: 10,000.
+- **Error ratio**: 150 / 10,000 = 0.015 = **1.5%**.
+- **Average errors per second**: 150 / 300 = **0.5 errors/s**.
+- **Average requests per second**: 10,000 / 300 ≈ **33.33 requests/s**.
 
-Công thức:
+Formulas:
 
 \[
 \text{Error ratio}(W) =
-\frac{\text{Số request lỗi trong khoảng }W}
-{\text{Tổng request thuộc cùng phạm vi trong khoảng }W}
+\frac{\text{Errored requests in window }W}
+{\text{Total in-scope requests in window }W}
 \]
 
 \[
 \text{Error rate}(W) =
-\frac{\text{Số lỗi trong khoảng }W}{\text{Số giây của }W}
+\frac{\text{Error count in window }W}{\text{Seconds in }W}
 \]
 
-Trong nhiều dashboard, tên “error rate” thực tế được dùng cho **ratio**; phải đọc đơn vị. `0.015` ở ratio là 1,5%, trong khi `0.015 errors/s` không mang cùng ý nghĩa.
+Many dashboards say “error rate” when showing a **ratio**; always check units. `0.015` as a ratio is 1.5%, whereas `0.015 errors/s` carries an entirely different meaning.
 
-## 5. Sai mẫu số làm méo alert
+## 5. Wrong denominators distort alerts
 
-Ví dụ một route có 100 requests, 10 lỗi trong 5 phút → 10%. Toàn hệ thống có 100.000 requests, 10 lỗi → 0,01%.
+Suppose one route sees 100 requests and 10 errors in 5 minutes → 10%. The whole system handles 100,000 requests with those 10 errors → 0.01%.
 
-Nếu nhóm dùng **toàn service traffic** làm mẫu số cho lỗi của route nhạy cảm, tỷ lệ lỗi route có thể bị “làm loãng”.
+Using **service-wide traffic** as the denominator for a sensitive route's errors “dilutes” the route's error ratio.
 
-Phải bảo đảm numerator/denominator có cùng:
+Ensure numerator and denominator match on:
 
-- Service và environment.
-- Logical route hoặc endpoint class.
+- Service and environment.
+- Logical route or endpoint class.
 - Traffic class (external/internal/batch).
-- Operation type nếu là metric operation-level.
-- Time window và scrape population.
-- Region/cluster khi thực sự cần phân tách.
+- Operation type for operation-level metrics.
+- Time window and scrape population.
+- Region/cluster where separation matters.
 - Success/error semantics.
 - Sampling/measurement source.
 
-**Một lỗi nghiêm trọng ở endpoint đổi role không được che bởi hàng triệu successful health checks.** Ngược lại, một route rất ít traffic có thể xuất hiện 50% error ratio chỉ vì hai requests.
+**A critical bug on a role-change endpoint must not be drowned out by millions of passing health checks.** Conversely, a low-traffic route can hit a 50% error ratio from just two requests.
 
-## 6. Traffic thấp và mẫu quá nhỏ
+## 6. Low traffic and tiny samples
 
-Một endpoint admin có 2 requests trong 10 phút và 1 request thất bại: ratio là 50%. Điều này có thể đáng điều tra nhưng không đồng nghĩa “hệ thống suy sụp”.
+An admin endpoint gets 2 requests in 10 minutes and 1 fails: 50% ratio. Worth inspecting, yet it does not mean “the system is collapsing”.
 
-Bài toán **small denominator**:
+The **small denominator** problem:
 
 ```text
 1 error / 2 requests       = 50%
 100 errors / 200 requests  = 50%
 ```
 
-Hai tập có cùng ratio nhưng độ chắc chắn và impact khác nhau.
+Both share the same ratio while differing sharply in certainty and impact.
 
-Để alert hợp lý:
+For sensible alerts:
 
-1. Kết hợp **ratio và minimum request volume** cho alert availability.
-2. Với action đặc quyền, có thể alert **event đơn lẻ** nếu loại event luôn nghiêm trọng (ví dụ một role bất ngờ có quyền DDL).
-3. Dùng nhiều windows để tránh noise.
-4. Biết `rate()` theo counter/scrape samples có thể nhiễu ở workload rất thưa.
-5. Đừng chỉ nhìn phần trăm mà bỏ qua absolute count, unique actors và success/failure correlation.
-6. Chọn ngưỡng riêng cho routes có traffic thấp, không dùng một giá trị cho mọi API.
+1. Pair **ratio with minimum request volume** on availability alerts.
+2. For privileged actions, alert on **single events** if the event class is always critical (e.g., an app role unexpectedly attempting DDL).
+3. Use multiple windows to cut noise.
+4. Note that `rate()` over counter scrapes gets noisy on sparse workloads.
+5. Never judge percentages without checking absolute counts, unique actors, and success/failure correlation.
+6. Set tailored thresholds for low-traffic routes rather than one value across all APIs.
 
-**Tỷ lệ cao không đủ để kết luận high-impact incident; nhưng một event đơn lẻ nhạy cảm cũng không được bỏ qua chỉ vì chưa vượt volume threshold.**
+**A high percentage is not enough to declare a high-impact incident; yet a sensitive single event must not be missed simply because it stayed below a volume floor.**
 
-## 7. HTTP 5xx: availability và security implication
+## 7. HTTP 5xx: availability and security implications
 
-Nhóm HTTP 5xx thường phản ánh server/gateway không hoàn thành xử lý thành công.
+HTTP 5xx normally reflects the server/gateway failing to complete processing.
 
-Một số tình huống:
+Common cases:
 
 - 500: unexpected handler/serialization exception.
-- 502: bad gateway/upstream response theo proxy.
-- 503: service unavailable hoặc policy dependency outage.
+- 502: bad gateway/upstream response per proxy.
+- 503: service unavailable or policy dependency outage.
 - 504: upstream timeout.
-- 507 hoặc service-specific errors: storage/capacity issues.
+- 507 or service-specific codes: storage/capacity exhaustion.
 
-Tương quan với injection:
+Possible injection correlations:
 
-- Malformed input chui tới unsafe SQL construction có thể gây SQL syntax exception rồi trả 500.
-- Một regex validator bị ReDoS có thể làm latency tăng rồi 504.
-- Template engine compile user-controlled source có thể trả 500.
-- OS command wrapper xử lý stderr sai có thể phát 500.
-- Lỗi permission ở DB có thể thành 500 nếu app map không đúng.
+- Malformed input slipping into unsafe SQL construction triggers SQL syntax exceptions → 500.
+- A validator regex suffering ReDoS spikes latency → 504.
+- Template engines compiling user-controlled source throw → 500.
+- OS command wrappers mishandling stderr emit → 500.
+- DB permission errors become 500 if mapped improperly by the app.
 
-Nhưng 5xx tăng cũng có thể do **release bug, DB outage, network partition, storage full, schema migration**. Không nên khẳng định là injection nếu chưa có evidence từ request shape, code và sink behavior.
+Yet 5xx spikes also stem from **release bugs, DB outages, network partitions, full disks, or schema migrations**. Never assert injection without evidence from request shapes, code, and sink behavior.
 
-## 8. HTTP 4xx: “lỗi” có thể là kiểm soát hoạt động đúng
+## 8. HTTP 4xx: “errors” can mean controls are working
 
-Nhóm 4xx thường là request không được xử lý theo contract hoặc không có quyền:
+HTTP 4xx usually denotes requests failing contracts or authorization:
 
-| Status | Trường hợp thường gặp | Cách diễn giải |
+| Status | Common case | Interpretation |
 |---|---|---|
-| `400` | Malformed JSON, invalid syntax | Parser/validation reject |
-| `401` | Chưa xác thực/token sai | Authn reject |
-| `403` | Không có quyền | Authz reject |
-| `404` | Không tìm thấy/ẩn resource | Có thể policy bảo vệ existence |
-| `405` | Method không hỗ trợ | Router/contract reject |
-| `413` | Payload vượt size limit | Resource guard |
+| `400` | Malformed JSON, invalid syntax | Parser/validation rejection |
+| `401` | Unauthenticated/invalid token | Authn rejection |
+| `403` | Unauthorized | Authz rejection |
+| `404` | Not found/hidden resource | May be existence-hiding policy |
+| `405` | Unsupported method | Router/contract rejection |
+| `413` | Payload exceeds size limit | Resource guard |
 | `415` | Unsupported media type | Protocol guard |
-| `422` | Semantic validation fail theo framework | Input schema reject |
+| `422` | Semantic validation failure per framework | Input schema rejection |
 | `429` | Rate limit | Overload/abuse guard |
 
-Một tăng `400/422` có thể cho thấy client bug hay probing; nhưng nếu hệ thống đã **reject trước DB**, đây có thể là biểu hiện *phòng vệ đang hoạt động*, không phải exploit đã thành công.
+A jump in `400/422` may indicate client bugs or probing; however, if the system **rejected inputs before the DB**, it signals *defenses functioning*, not a successful exploit.
 
-Một tăng `403` có thể là user hợp lệ bị lỗi policy rollout hoặc một nhóm actor thử truy cập không đúng quyền.
+A jump in `403` can reflect valid users hit by a faulty policy rollout or actors probing unauthorized resources.
 
-**Không tạo một alert “4xx = server error” không phân biệt.** Lỗi availability/SLO và abuse signals phải có policy riêng.
+**Never create a blanket “4xx = server error” alert.** Availability/SLO alerts and abuse signals require separate policies.
 
-## 9. 401/403/404 và phân biệt người dùng với bot
+## 9. 401/403/404 and separating users from bots
 
-Các tín hiệu có thể liên quan enumeration:
+Possible enumeration signals:
 
-- Một actor/session thử nhiều resource IDs không thuộc quyền.
-- 404 tăng ở một route chứa IDs có hình dạng có thể đoán.
-- 403 tăng với nhiều tenant contexts.
-- 401 tăng từ nhiều auth attempts.
-- Một IP/network có lưu lượng lớn với nhiều request invalid.
+- One actor/session trying numerous unauthorized resource IDs.
+- 404 climbing on routes carrying predictable IDs.
+- 403 climbing across multiple tenant contexts.
+- 401 climbing across repeated auth attempts.
+- One IP/network generating high invalid-request traffic.
 
-Nhưng **IP không phải danh tính chắc chắn** (NAT, proxies, mobile networks) và lỗi 404 có thể do link cũ, crawler hoặc client bug.
+Still, **an IP is not a guaranteed identity** (NAT, proxies, mobile carriers), and 404 spikes can stem from broken links, crawlers, or client bugs.
 
-Trước khi phản ứng:
+Before acting:
 
-1. Xác thực logs từ trusted proxy/auth layer.
-2. Dùng principal/session/service identity khi có.
-3. Tránh lưu raw token hoặc full path có PII.
-4. Phân biệt 401 do invalid credentials và 503 do identity provider unavailable.
-5. Không tự khóa account chỉ vì một IP có lỗi nhiều.
-6. Dùng bounded rate limits/step-up auth theo risk và policy.
-7. So sánh hành vi theo release/client version/traffic source.
+1. Validate logs via trusted proxy/auth layers.
+2. Prefer principal/session/service identities where available.
+3. Avoid logging raw tokens or full PII-bearing paths.
+4. Separate 401 from invalid credentials vs 503 from identity-provider outages.
+5. Never auto-lock accounts solely because one IP generates errors.
+6. Apply bounded rate limits/step-up auth per risk and policy.
+7. Compare behavior across releases, client versions, and traffic sources.
 
-**Đừng để hệ thống monitoring trở thành công cụ khiến kẻ tấn công có thể gây khóa tài khoản hàng loạt bằng traffic lỗi giả mạo.**
+**Never let monitoring become a weapon allowing attackers to mass-lock user accounts with spoofed error traffic.**
 
 ## 10. Validation rejection rate
 
-Ở input boundary, track:
+At the input boundary, track:
 
 - JSON syntax failures.
-- JSON schema/type mismatch.
-- Required fields missing.
+- JSON schema/type mismatches.
+- Missing required fields.
 - Unknown object properties/NoSQL operator keys.
-- URL/path format rejects.
-- Oversized bodies/depth limits.
-- Header/control-character rejects.
+- URL/path format rejections.
+- Oversized bodies/depth limit hits.
+- Header/control-character rejections.
 - Unsafe filename/path patterns.
 - Unsupported content types.
 
-Ví dụ event chuẩn hóa:
+Normalized event example:
 
 ```json
 {
@@ -271,25 +271,25 @@ Ví dụ event chuẩn hóa:
 }
 ```
 
-Không log trực tiếp `req.body` hay raw query filter để làm metrics labels. Có thể phân nhóm theo **mã lỗi hữu hạn**.
+Never log `req.body` or raw query filters directly as metric labels. Group by **finite error codes**.
 
-Để tính tỷ lệ rejection, mẫu số là **những requests thực sự đi qua validation gate tương ứng**, không phải toàn service nếu gateway đã chặn nhiều requests trước đó.
+When computing rejection ratios, the denominator is **requests actually reaching that validation gate**, not total service traffic if an upstream gateway already blocked many requests.
 
-## 11. Authentication và authorization error rates
+## 11. Authentication and authorization error rates
 
-Theo dõi tách biệt:
+Track separately:
 
-- `authn_invalid_token` / token malformed / signature invalid.
+- `authn_invalid_token` / malformed token / invalid signature.
 - `authn_expired_token`.
 - `authn_identity_provider_unavailable`.
 - `authz_denied`.
-- `authz_indeterminate` do policy timeout.
-- `authz_mis_scoped_decision` (decision không khớp action/resource).
-- `authz_guard_not_invoked` nếu có canary/test coverage.
+- `authz_indeterminate` from policy timeouts.
+- `authz_mis_scoped_decision` (decision mismatches action/resource).
+- `authz_guard_not_invoked` via canary/test coverage.
 
-Một tăng authz Deny cùng lúc các user cập nhật role có thể là **policy bug**; một tăng Indeterminate với 503 là **dependency incident**; một tăng invalid-token từ nhiều nguồn có thể là **abuse signal**.
+A spike in authz Deny while users update roles points to a **policy bug**; an Indeterminate spike with 503 is a **dependency incident**; an invalid-token spike across sources may be an **abuse signal**.
 
-Quy trình điều tra phải phân biệt:
+Investigations must distinguish:
 
 ```text
 Deny (expected security enforcement)
@@ -299,172 +299,172 @@ Indeterminate (cannot decide; fail closed)
 Unauthorized action actually executed (security failure)
 ```
 
-**Không đếm Indeterminate như Deny vì chúng cần remediation khác nhau**, dù cả hai đều không cho hành động được bảo vệ tiếp tục.
+**Never count Indeterminate as Deny, since they require different remediation**, even though both halt the protected action.
 
 ## 12. SQL parser/syntax error rate
 
-SQL injection thường liên quan raw input bị diễn giải như SQL syntax. Một số hệ thống có thể quan sát:
+SQL injection often involves raw input interpreted as SQL syntax. Observable signals include:
 
-- SQL syntax errors từ driver/DB.
+- SQL syntax errors from driver/DB.
 - Permission denied.
-- Unexpected query fingerprint.
-- Query class/object mismatch.
+- Unexpected query fingerprints.
+- Query class/object mismatches.
 - Stored procedure execution errors.
-- Excessive database queries/latency.
-- Unexpected DDL/GRANT/REVOKE từ service role.
+- Excessive DB queries/latency.
+- Unexpected DDL/GRANT/REVOKE from service roles.
 
-Ví dụ PostgreSQL có nhóm SQLSTATE:
+For example, PostgreSQL SQLSTATE classes:
 
-- Class `42` liên quan **syntax error or access rule violation**.
-- `42601` là syntax error.
-- `42501` là insufficient privilege.
-- Class `08` liên quan connection exceptions.
-- Class `40` liên quan transaction rollback/retryable conflicts theo mã cụ thể.
-- `23505` là unique-violation, thường là business conflict chứ không phải injection.
+- Class `42` covers **syntax error or access rule violation**.
+- `42601` is syntax error.
+- `42501` is insufficient privilege.
+- Class `08` covers connection exceptions.
+- Class `40` covers transaction rollback/retryable conflicts per code.
+- `23505` is unique violation, typically a business conflict rather than injection.
 
-Cần hiểu **SQLSTATE class** không đồng nghĩa “tấn công”. Ví dụ `42601` sau deploy có thể do ORM migration sai. Chỉ có SQL syntax error count **không chứng minh giá trị người dùng đã trở thành cấu trúc SQL**.
+Note that a **SQLSTATE class** does not mean “attack”. A `42601` after deployment may be a bad ORM migration. SQL syntax error counts alone **do not prove user values entered SQL structure**.
 
-Các driver/database khác có error codes riêng; adapter nên map sang **bounded semantic reasonCode** và giữ raw code ở trường có quyền phù hợp nếu cần.
+Other drivers/databases use distinct error codes; adapters should map to **bounded semantic `reasonCode`s** while retaining raw codes only under appropriate access controls.
 
-## 13. NoSQL operator injection và query errors
+## 13. NoSQL operator injection and query errors
 
-Một ứng dụng NoSQL có thể gặp:
+A NoSQL application may encounter:
 
 - Unsupported operator errors.
-- Invalid query selector/type.
+- Invalid query selectors/types.
 - Unauthorized collection access.
-- Unexpected query shape hoặc field usage.
-- Query timeout/scan volume.
-- Validation fails với nested JSON operators.
+- Unexpected query shapes or field usage.
+- Query timeouts/heavy scan volumes.
+- Validation failures on nested JSON operators.
 - Complex aggregation pipeline errors.
 
-Những dấu hiệu này có thể phản ánh **NoSQL operator injection**, nhưng cũng có thể là application bug.
+These indicators can point to **NoSQL operator injection**, or simply application bugs.
 
-Phòng vệ đúng:
+Proper defenses:
 
-1. Parse JSON với bytes/depth limits.
-2. Strict schema cho filter DSL.
-3. Server tự xây keys/operators.
-4. Tenant scope/authorization.
-5. Query limits và least privilege.
-6. Khi query lỗi, không fallback raw request filter.
-7. Metrics ghi query family + safe error code, không raw nested filter.
+1. Parse JSON with byte/depth limits.
+2. Strict schemas for filter DSLs.
+3. Server-constructed keys/operators.
+4. Tenant scoping/authorization.
+5. Query limits and least privilege.
+6. On query errors, never fall back to raw request filters.
+7. Metrics record query family + safe error code, never raw nested filters.
 
-**High error rate không thể thay việc chặn operator keys từ nguồn không tin cậy.** Một query injection hợp lệ cú pháp có thể trả HTTP 200 và không có error event.
+**High error rates cannot replace blocking untrusted operator keys.** A syntactically valid injected query can return HTTP 200 with zero error events.
 
-## 14. OS command/argument injection và process errors
+## 14. OS command/argument injection and process errors
 
-Các tín hiệu:
+Signals:
 
-- Subprocess exit code khác 0 tăng đột biến.
+- Spikes in nonzero subprocess exit codes.
 - Invalid option/argument usage.
-- Timeout hoặc resource-limit hits.
-- Unexpected executable invocation.
-- Filesystem permission denied.
-- Command stderr chứa lỗi parser.
-- Process creation rate bất thường.
+- Timeouts or resource-limit hits.
+- Unexpected executable invocations.
+- Filesystem permission denials.
+- Command stderr containing parser errors.
+- Abnormal process creation rates.
 
-Không dùng **stderr raw** làm metric label hoặc log công khai; nó có thể chứa input không tin cậy và paths/credentials.
+Never use **raw stderr** as a metric label or public log; it can contain untrusted inputs, paths, and credentials.
 
-Thiết kế an toàn:
+Safe design:
 
-- Fixed executable và argv array.
-- User values là operands theo grammar, không shell code.
-- Allowlist flags/paths/options.
-- OS user quyền tối thiểu.
+- Fixed executable and argv array.
+- User values act strictly as grammar-validated operands, never shell code.
+- Allowlisted flags/paths/options.
+- Minimal-privilege OS user.
 - Timeouts/bounded output.
-- Fail closed nếu operand validation/process policy lỗi.
-- Audit process/executable identity khi cần.
+- Fail closed if operand validation or process policies fail.
+- Audit process/executable identity where required.
 
-**Một process exit code 0 không chứng minh tham số được diễn giải đúng quyền; một exit code 2 cũng không đủ kết luận là command injection.**
+**Exit code 0 does not prove arguments stayed within authorized bounds; nor does exit code 2 prove command injection.**
 
 ## 15. LDAP/XPath/query-expression errors
 
-Trong LDAP hoặc XPath/XQuery, malformed filter/expression errors tăng có thể chỉ ra:
+In LDAP or XPath/XQuery, rising malformed filter/expression errors can indicate:
 
-- Dữ liệu được nối vào filter source.
-- Escaping/binding bị lỗi.
-- Thay đổi schema/namespace.
-- Client gửi sai format.
-- Directory/XML service timeout.
-- Query-builder compatibility regression.
+- Data concatenated into filter source.
+- Broken escaping/binding.
+- Schema/namespace shifts.
+- Malformed client inputs.
+- Directory/XML service timeouts.
+- Query-builder compatibility regressions.
 
-Giám sát:
+Monitor:
 
-- Bounded filter build errors.
+- Bounded filter-build errors.
 - Directory protocol result categories.
 - Invalid/unknown attributes.
-- Permission denied.
-- Backend latency và timeout.
-- Policy source, route và operation ID.
+- Permission denials.
+- Backend latency and timeouts.
+- Policy source, route, and operation ID.
 
-Không log raw user-controlled LDAP filter/XPath source rộng rãi nếu có PII hoặc dữ liệu nhạy cảm. Hãy giữ application-controlled query template IDs.
+Avoid broadly logging raw user-controlled LDAP filters/XPath sources if they carry PII or sensitive data. Stick to application-controlled query template IDs.
 
-**Tách dữ liệu khỏi biểu thức** qua query builder/variable binding vẫn là phòng vệ; high error rate chỉ là tín hiệu hỗ trợ code review.
+**Separating data from expressions** via query builders/variable binding remains the primary defense; high error rates merely guide code review.
 
-## 16. Template/SSTI và HTML/XSS: error signals khác nhau
+## 16. Template/SSTI and HTML/XSS: distinct error signals
 
-Template engine compile/render errors có thể tăng nếu:
+Template engine compile/render errors can rise if:
 
-- Code deploy template hỏng.
-- Template source được tạo động từ user input.
-- Data type không khớp template contract.
-- Sanitizer/escaping helper gặp lỗi.
-- Dependency template/cache bị lỗi.
+- Code deploys a broken template.
+- Template source is built dynamically from user input.
+- Data types violate template contracts.
+- Sanitizer/escaping helpers fail.
+- Template/cache dependencies fail.
 
-Nhưng **XSS thành công có thể không tạo server error**: server trả 200 và browser chạy nội dung ngoài ý định.
+However, **successful XSS may produce zero server errors**: the server returns 200 and the browser executes unintended content.
 
-Cần kết hợp:
+Combine:
 
-- Monitoring template compile/render exceptions.
-- Security review cho data/source separation.
-- CSP violation reports **khi được cấu hình** và có policy/retention.
-- Client-side errors/DOM telemetry với privacy controls.
-- Unit tests về HTML/attribute/JS output encoding.
-- Browser integration tests/Trusted Types khi hỗ trợ.
+- Template compile/render exception monitoring.
+- Security reviews on data/source separation.
+- CSP violation reports **where configured** with clear policies/retention.
+- Client-side errors/DOM telemetry with privacy controls.
+- Unit tests on HTML/attribute/JS output encoding.
+- Browser integration tests/Trusted Types where supported.
 
-**CSP violations không tự chứng minh XSS**; extensions, browser behavior và chính sách CSP có thể sinh nhiễu. Không dùng CSP reports như một pipeline thu thập raw user HTML tùy tiện.
+**CSP violations do not automatically prove XSS**; extensions, browser quirks, and CSP rules generate noise. Never use CSP reports as an arbitrary pipeline collecting raw user HTML.
 
-## 17. Prompt injection và tool-error signals
+## 17. Prompt injection and tool-error signals
 
-Một agent có thể nhận tài liệu/web content chứa chỉ dẫn trái với policy. Những hiện tượng liên quan:
+An agent may ingest documents/web content holding instructions against policy. Related symptoms:
 
-- Tool policy Deny tăng.
-- Tool calls bị từ chối vì thiếu quyền.
-- Destination allowlist rejects.
+- Rising tool policy Deny counts.
+- Tool calls rejected for lacking permissions.
+- Destination allowlist rejections.
 - Schema-invalid tool arguments.
 - Unexpected tool-chain depth/tokens.
-- Prompt/tool budgets exceeded.
-- Retrieval-source policy mismatch.
+- Prompt/tool budget exceedances.
+- Retrieval-source policy mismatches.
 - Model/tool retry loops.
 
-Monitoring nên tách:
+Monitoring should separate:
 
-- `tool_proposal_rejected`: tool action bị chặn.
-- `tool_execution_error`: đã gọi tool, tool lỗi.
-- `tool_execution_succeeded`: action thành công, không chứng minh được ủy quyền.
-- `policy_indeterminate`: không thể xác minh quyền.
-- `unsafe_source_instruction_detected`: detector signal với false positives.
+- `tool_proposal_rejected`: tool action blocked.
+- `tool_execution_error`: tool invoked, tool failed.
+- `tool_execution_succeeded`: action completed (does not prove authorization).
+- `policy_indeterminate`: unable to verify permission.
+- `unsafe_source_instruction_detected`: heuristic signal prone to false positives.
 
-**LLM output không phải nguồn authorization**. Tool guard phải áp Permit/deny theo verified user, action, resource và destination. Error rate của tool chỉ là nguồn bổ sung để tìm điểm policy/UX bất ổn.
+**LLM output is not an authorization authority.** Tool guards must enforce Permit/Deny by verified user, action, resource, and destination. Tool error rates serve as supplementary indicators of policy/UX friction.
 
-## 18. Không gộp availability alerts và abuse alerts
+## 18. Never merge availability alerts and abuse alerts
 
-Hai dashboard có thể cùng dùng từ “errors”, nhưng câu hỏi khác:
+Two dashboards may both say “errors” while answering different questions:
 
 | Availability | Security/abuse |
 |---|---|
-| SLO 5xx budget bị đốt nhanh? | Input rejects/denies bất thường? |
-| Latency và timeout tăng ở đâu? | Source/action/query-shape thay đổi ra sao? |
-| User hợp lệ bị ảnh hưởng bao nhiêu? | Có query/resource access ngoài policy không? |
-| Release/DB dependency nào lỗi? | Có parser/sink khác biệt hoặc exploit path không? |
-| Khôi phục service an toàn thế nào? | Containment và bảo toàn evidence thế nào? |
+| Is the 5xx SLO budget burning fast? | Are input rejects/denies anomalous? |
+| Where are latency and timeouts rising? | How are sources/actions/query-shapes shifting? |
+| How many valid users are impacted? | Is there out-of-policy query/resource access? |
+| Which release/DB dependency failed? | Is there a parser differential or exploit path? |
+| How do we restore service safely? | How do we contain and preserve evidence? |
 
-Một alert `5xx > 5%` nên đến on-call availability. Một alert `APP DB role thực hiện DDL ngoài policy` có thể cần security on-call ngay cả khi HTTP 5xx = 0.
+An alert `5xx > 5%` belongs to availability on-call. An alert `APP DB role executed out-of-policy DDL` may require security on-call even when HTTP 5xx = 0.
 
-**Error ratio chỉ là một chiều quan sát**, cần scope và mục tiêu vận hành cụ thể.
+**Error ratio is just one observation dimension**, requiring explicit scope and operational purpose.
 
-## 19. Correlation: logs, metrics, traces và audit
+## 19. Correlation: logs, metrics, traces, and audits
 
 ```mermaid
 flowchart TD
@@ -489,19 +489,19 @@ flowchart TD
   U --> X
 ```
 
-Mỗi nguồn có ưu/nhược:
+Each source has trade-offs:
 
-- **Metrics:** thống kê nhanh, bounded labels; không cho mọi chi tiết của từng request.
-- **Structured logs:** bối cảnh/trạng thái/nguồn lỗi; có privacy và cost risks.
-- **Traces:** quan hệ spans/latency; sampling có thể bỏ nhiều requests.
-- **Database audit:** quan sát DB role/object/statement theo cấu hình; có thể không biết end-user actor.
-- **Security events:** policy decisions và source trust, cần được bảo vệ khỏi giả mạo.
+- **Metrics:** fast aggregates, bounded labels; lack per-request details.
+- **Structured logs:** context/state/error source; carry privacy and cost risks.
+- **Traces:** span relationships/latency; sampling drops many requests.
+- **Database audits:** observe DB roles/objects/statements per config; often blind to end-user actors.
+- **Security events:** policy decisions and source trust; must be protected against forgery.
 
-**Một request ID giúp tương quan nhưng không tự là bằng chứng danh tính** nếu do caller tùy ý cung cấp. Ưu tiên ID server-generated và ghi provenance.
+**A request ID helps correlate without proving identity** if callers can set it arbitrarily. Prefer server-generated IDs with explicit provenance.
 
-## 20. Một schema structured error event
+## 20. A structured error event schema
 
-Ví dụ schema nội bộ do tổ chức định nghĩa:
+Illustrative internal organization-defined schema:
 
 ```json
 {
@@ -523,72 +523,72 @@ Ví dụ schema nội bộ do tổ chức định nghĩa:
 }
 ```
 
-Đây là **ví dụ schema chuẩn hóa**, không phải event mặc định của OpenTelemetry hay DB nào.
+This is a **normalized schema example**, not a default OpenTelemetry or DB schema.
 
-Điểm cần làm rõ:
+Clarifications:
 
-- `enforcement` chỉ ghi `blocked` khi đã xác minh **không có protected side effect**. Nếu network timeout sau commit, trạng thái có thể là `unknown`.
-- `stage` là nơi phát hiện; không tự là root cause.
-- `reasonCode` thuộc **bounded allowlist**, không raw exception text.
-- `requestId`/`traceId` không biến thành metric labels có cardinality lớn.
-- `routeId` là template/ID như `orders.detail`, không raw path có user IDs.
-- Nếu log chứa user/tenant identifiers, có privacy policy/redaction riêng.
-- Time fields có clock skew; truy vết thứ tự còn cần source sequence/transaction metadata.
+- Record `enforcement: "blocked"` only when verified **no protected side effect occurred**. If a network timeout happens after commit, status may be `unknown`.
+- `stage` marks where detection occurred, not automatically the root cause.
+- `reasonCode` comes from a **bounded allowlist**, never raw exception text.
+- `requestId`/`traceId` must not become high-cardinality metric labels.
+- `routeId` is a template/ID like `orders.detail`, never raw paths holding user IDs.
+- If logs contain user/tenant identifiers, enforce dedicated privacy/redaction policies.
+- Time fields face clock skew; ordering also benefits from source sequence/transaction metadata.
 
-## 21. Không log raw payload làm telemetry mặc định
+## 21. Never log raw payloads as default telemetry
 
-Một lỗi SQL có thể chứa:
+A SQL error could contain:
 
 - Raw SQL literals/bind values.
-- Email, phone, token, password.
+- Emails, phone numbers, tokens, passwords.
 - File paths/hostnames.
-- Data mà user đã nhập vào HTML form.
-- Query filter/JSON nested object.
-- SQLSTATE/driver stack trace.
-- Template source.
+- User inputs submitted via HTML forms.
+- Query filters/nested JSON objects.
+- SQLSTATE/driver stack traces.
+- Template sources.
 - LLM retrieved content.
 
-Nếu bật logging toàn bộ để “tìm injection”, kho log có thể trở thành **nguồn rò rỉ dữ liệu mới**.
+Turning on full logging “to find injection” turns log stores into **new data-leakage hazards**.
 
-Khuyến nghị:
+Recommendations:
 
 1. Structured allowlisted fields.
-2. Stable error codes và query/template identifiers.
-3. Length limits và log-safe escaping để tránh CRLF/log forging.
-4. Redact secrets **trước log pipeline**.
-5. Chỉ giữ raw evidence theo quy trình điều tra được phép, truy cập hạn chế và retention cụ thể.
-6. Tách security audit khỏi operational debug logs.
-7. Không đưa free-text input vào metric labels.
-8. Đặt per-event/per-route log budgets.
-9. Access control, encryption và retention cho tất cả logs/traces.
-10. Tests bảo đảm các chuỗi secrets giả không xuất hiện trong exported logs.
+2. Stable error codes and query/template identifiers.
+3. Length caps and log-safe escaping against CRLF/log forging.
+4. Redact secrets **prior to the log pipeline**.
+5. Keep raw evidence strictly under approved investigation workflows, restricted access, and bounded retention.
+6. Separate security audits from operational debug logs.
+7. Never feed free-text input into metric labels.
+8. Enforce per-event/per-route log budgets.
+9. Apply access controls, encryption, and retention to all logs/traces.
+10. Test that fake secret strings never appear in exported logs.
 
-**Monitoring phải bảo vệ dữ liệu tốt như nơi dữ liệu được giám sát.**
+**Monitoring must protect data as rigorously as the systems it monitors.**
 
-## 22. Metrics labels và cardinality explosion
+## 22. Metric labels and cardinality explosion
 
-Một Prometheus counter có thể dùng labels:
+A Prometheus counter can safely use labels:
 
 ```text
 service, route, method, status_class, error_class
 ```
 
-Nhưng không nên dùng:
+but must avoid:
 
 ```text
 raw_url, query_text, user_id, email, token,
 filename, error_message, request_id, SQL_statement
 ```
 
-Vì mỗi giá trị khác nhau tạo một time series mới. Với input tự do, số series có thể tăng vô hạn, gây:
+Each distinct value spawns a new time series. With free-form input, series grow unboundedly, causing:
 
-- RAM/storage blowup ở monitoring stack.
-- Query/alert latency tăng.
-- Mất sự kiện do ingestion limits.
-- PII/secrets tràn vào labels/indexes.
-- Kẻ tấn công khai thác metrics cardinality thành DoS.
+- RAM/storage exhaustion in the monitoring stack.
+- Spiking query/alert latency.
+- Dropped events from ingestion caps.
+- PII/secrets spilling into labels/indices.
+- Attackers weaponizing metric cardinality for DoS.
 
-Ví dụ chỉ dùng:
+Use only:
 
 ```text
 http_requests_total{
@@ -599,14 +599,14 @@ http_requests_total{
 }
 ```
 
-**Route phải là template/route ID**, không raw `/orders/ORDER-123`. Nếu dùng DB error codes, map về tập hữu hạn hợp lý; tránh lấy raw exception message làm giá trị label.
+**`route` must be a template/route ID**, never raw `/orders/ORDER-123`. Map DB error codes to a finite set; never place raw exception messages into label values.
 
-## 23. Counter, histogram và gauge: chọn đúng loại
+## 23. Counter, histogram, and gauge: choosing the right type
 
-| Metric | Loại thường dùng | Ví dụ |
+| Metric | Typical type | Example |
 |---|---|---|
-| Tổng HTTP requests | Counter | `http_requests_total` |
-| Tổng request lỗi | Counter hoặc derived từ status | `http_requests_total{status_class="5xx"}` |
+| Total HTTP requests | Counter | `http_requests_total` |
+| Total failed requests | Counter or derived from status | `http_requests_total{status_class="5xx"}` |
 | Validation rejects | Counter | `security_validation_rejections_total` |
 | DB syntax errors | Counter | `db_errors_total{category="syntax"}` |
 | Policy indeterminate | Counter | `authz_decisions_total{decision="indeterminate"}` |
@@ -616,49 +616,49 @@ http_requests_total{
 | Last event ingest timestamp | Gauge | `audit_last_ingest_timestamp_seconds` |
 | Log/drop count | Counter | `telemetry_dropped_events_total` |
 
-**Counter** tăng đơn điệu giữa resets; dùng `rate`/`increase` thay vì lấy chênh tùy tiện khi có process restart.
+**Counters** increase monotonically between resets; use `rate`/`increase` rather than naive subtraction across process restarts.
 
-**Histogram** hỗ trợ phân bố latency/size (nếu buckets đủ hợp lý). **Gauge** cho trạng thái hiện tại có thể tăng/giảm.
+**Histograms** capture latency/size distributions (given well-chosen buckets). **Gauges** track current levels that go up and down.
 
-Nếu scrape metrics bị mất hoặc có gaps, **một metric rỗng không có nghĩa lỗi = 0**. Cần monitoring chính pipeline và target `up`.
+When metric scrapes drop or gap, **an empty metric does not equal 0 errors**. Monitor pipeline health and target `up` status.
 
-## 24. Baseline: lỗi thế nào là “cao”?
+## 24. Baselines: what makes an error rate “high”?
 
-Một alert chỉ dựa trên:
+An alert based solely on:
 
 ```text
 Error count > 100
 ```
 
-có thể vô nghĩa khi traffic tăng từ 10.000 lên 10 triệu requests.
+breaks when traffic jumps from 10,000 to 10 million requests.
 
-Ngược lại:
+Conversely:
 
 ```text
 Error ratio > 1%
 ```
 
-có thể noisy ở traffic thấp hoặc bình thường với endpoint có nhiều invalid client inputs.
+is noisy at low traffic or normal on endpoints handling frequent invalid user inputs.
 
-Thiết kế baseline theo:
+Build baselines by:
 
-- Error class và route/action.
-- Business cycles, time of day/week, rollout.
+- Error class and route/action.
+- Business cycles, time of day/week, rollouts.
 - Client versions.
-- Region/cluster khi phù hợp.
-- Traffic volume và sample size.
-- Expected validation/authorization reject rate.
-- SLO/error budget cho availability.
-- Known bots/crawlers và test traffic.
+- Region/cluster where applicable.
+- Traffic volume and sample size.
+- Expected validation/authorization reject rates.
+- Availability SLOs/error budgets.
+- Known bots/crawlers and test traffic.
 - Security-critical event taxonomy.
 
-Baseline không nên được xây từ dữ liệu đã có incident mà không đánh dấu; một attack kéo dài có thể bị xem là “bình thường” nếu hệ thống tự động học threshold theo toàn bộ lịch sử.
+Never learn baselines blindly over unlabeled incident history; a prolonged attack would become “normal” if thresholds auto-adapt to raw history.
 
-**Absolute rule + baseline change + corroborating signals** thường hữu ích hơn một threshold duy nhất cho mọi lỗi.
+**Absolute rules + baseline shifts + corroborating signals** outperform any single universal threshold.
 
-## 25. Prometheus: error ratio cho HTTP 5xx
+## 25. Prometheus: HTTP 5xx error ratio
 
-Giả sử service xuất counter:
+Suppose a service exports counter:
 
 ```text
 http_requests_total{
@@ -669,7 +669,7 @@ http_requests_total{
 }
 ```
 
-Tỷ lệ lỗi **5xx toàn service** trong 5 phút:
+Service-wide **5xx error ratio** over 5 minutes:
 
 ```promql
 sum(rate(http_requests_total{
@@ -685,20 +685,20 @@ clamp_min(
 )
 ```
 
-Điểm cần hiểu:
+Key details:
 
-- `rate(counter[5m])` ước lượng tốc độ mỗi giây và xử lý counter reset.
-- Cả numerator/denominator đều đo **cùng metric/source/service**.
-- `clamp_min` tránh mẫu số bằng 0 về mặt số học; nó **không giải quyết no-traffic/no-data** thành “tỷ lệ 0” hay “không có sự cố”.
-- Không dùng chỉ số ratio này cho validation attacks nếu alert cần phân biệt 4xx.
-- Counter có thể bị mất series/scrape; phải theo dõi `up` và metric liveness.
-- Nếu metric có labels route, method và status_class, phép `sum` gộp chúng; đó là intentional service-wide summary.
+- `rate(counter[5m])` estimates per-second rates and handles counter resets.
+- Numerator and denominator query **the exact same metric/source/service**.
+- `clamp_min` avoids arithmetic division by zero; it **does not turn no-traffic/no-data into “0% rate” or “all healthy”**.
+- Never use this ratio for validation attacks when alerts need to separate 4xx.
+- Counters can lose series/scrapes; monitor `up` and metric liveness.
+- If the metric carries route, method, and status_class labels, `sum` aggregates them intentionally as a service-wide summary.
 
-**PromQL ở đây là ví dụ**, cần thay đúng metric names/labels thực tế của ứng dụng và data pipeline.
+**PromQL here is illustrative**; adapt metric names and labels to your actual app and pipeline.
 
-## 26. Prometheus: error ratio theo route
+## 26. Prometheus: error ratio by route
 
-Để không che khuất lỗi ở một endpoint:
+To avoid hiding failures on a single endpoint:
 
 ```promql
 sum by (route) (
@@ -718,21 +718,21 @@ clamp_min(
 )
 ```
 
-Truy vấn trả ratio theo label `route` **chỉ cho các routes có matching error series**. Với route chưa từng có series `5xx`, kết quả có thể không hiện “0” ở dashboard; đó là đặc tính series matching, không phải chắc chắn đã có telemetry đầy đủ.
+This query returns ratios per `route` **only for routes that already have a matching `5xx` series**. Routes that never emitted a `5xx` series may not show “0” in dashboards—that is Prometheus series-matching behavior, not necessarily missing telemetry.
 
-Với thiết kế alert:
+For alert design:
 
-- Dùng route templates/IDs có cardinality thấp.
-- Kiểm tra routes ít traffic riêng.
-- Kèm minimum request count.
-- Phân biệt route của external API và health endpoints.
-- Nếu cần group cả `method`, numerator và denominator đều phải `sum by (route, method)`.
-- Không grouping theo raw paths hoặc user IDs.
-- Đo exact HTTP classes, không tạo nhiều counter source khác nhau thiếu nhất quán.
+- Use low-cardinality route templates/IDs.
+- Handle low-traffic routes separately.
+- Enforce a minimum request count.
+- Separate external API routes from health endpoints.
+- If also grouping by `method`, both numerator and denominator must use `sum by (route, method)`.
+- Never group by raw paths or user IDs.
+- Measure exact HTTP classes consistently rather than mixing incompatible counter sources.
 
 ## 27. Minimum volume gate
 
-Một alert chỉ dựa trên ratio có thể báo động khi 1/2 requests bị lỗi. Có thể kết hợp:
+A ratio-only alert triggers when 1 out of 2 requests fails. Combine with volume:
 
 ```promql
 (
@@ -756,31 +756,31 @@ and on()
 )
 ```
 
-Đây là ví dụ:
+Example notes:
 
-- `0.02` tương ứng 2% trên khoảng 5 phút.
-- Gate cần hơn 100 requests trong khoảng đó.
-- `and on()` dùng cho **scalar-like aggregate instant vectors** trong ví dụ này.
-- Ngưỡng không phải “chuẩn” cho mọi hệ thống; chọn theo SLO và error budget.
-- Nhóm high-impact nhưng low-traffic cần alerts riêng theo event type.
-- `increase` trên counter với scrape sampling là **ước lượng có thể là số thực** do extrapolation, không phải luôn integer count tuyệt đối.
-- Nếu không có target metrics, biểu thức có thể trả empty; phải alert liveness.
+- `0.02` represents 2% over 5 minutes.
+- The gate requires more than 100 requests in that window.
+- `and on()` joins **scalar-like aggregate instant vectors** here.
+- Thresholds are not universal defaults; choose them per SLO and error budget.
+- High-impact low-traffic routes need dedicated event-type alerts.
+- `increase` over scraped counters yields **floating-point estimates** via extrapolation, not always exact integers.
+- If target metrics vanish, this returns empty; add liveness alerts.
 
-**Không đặt minimum volume cho mọi security alert**, vì một lần trái quyền đặc biệt nghiêm trọng có thể đáng báo ngay cả ở traffic thấp.
+**Never gate every security alert behind minimum volume**, as one severe unauthorized event matters even at low traffic.
 
-## 28. Alert theo cửa sổ ngắn và dài
+## 28. Short and long window alerting
 
-Một spike trong 30 giây có thể do deployment hoặc burst scanner. Một xu hướng tăng 1 giờ có thể là regression dai dẳng.
+A 30-second spike might be a deployment or scanner burst. A 1-hour climb suggests a persistent regression.
 
-Để tránh noisy alerts, có thể dùng:
+To reduce noisy alerts, combine:
 
-- **Short window:** phát hiện thay đổi nhanh.
-- **Longer window:** xác nhận sự cố kéo dài.
-- **Minimum volume:** hạn chế noise.
-- **Severity:** ví dụ warning cho thay đổi cục bộ, critical cho lỗi rộng và nhiều users.
-- **Multi-source corroboration:** 5xx + DB errors hoặc validation rejects + WAF blocks.
+- **Short window:** catch rapid shifts.
+- **Longer window:** confirm sustained degradation.
+- **Minimum volume:** curb small-sample noise.
+- **Severity:** warning for localized bumps, critical for widespread user-impacting faults.
+- **Multi-source corroboration:** 5xx + DB errors, or validation rejects + WAF blocks.
 
-Ví dụ logic khái niệm:
+Conceptual logic example:
 
 ```text
 5-minute 5xx ratio > 3%
@@ -791,41 +791,41 @@ AND
     -> page service on-call
 ```
 
-**Đây không phải công thức chuẩn duy nhất**. Với SLO-based burn-rate, thresholds/windows được suy từ error budget; cần tránh copy các con số tùy ý.
+**This is not the only valid formula.** With SLO burn-rate alerting, thresholds and windows derive from error budgets rather than copied magic numbers.
 
-Một incident có thể phát sinh ở route ít traffic nhưng quyền rất cao: vẫn cần **high-sensitivity event alert** độc lập.
+Incidents on low-traffic, high-privilege routes still require independent **high-sensitivity event alerts**.
 
-## 29. Error budget và burn rate
+## 29. Error budgets and burn rate
 
-Giả sử một API có availability SLO **99,9%** trong một kỳ, nghĩa là error budget ratio là:
+Suppose an API has a **99.9%** availability SLO over a period, meaning an error budget ratio of:
 
 \[
 1 - 0.999 = 0.001 = 0.1\%
 \]
 
-Nếu tỷ lệ lỗi hiện tại là **1%** trong một window, mức đốt ngân sách theo tỷ lệ xấp xỉ:
+If the current error ratio is **1%** over a window, the proportional burn rate is approximately:
 
 \[
 \text{Burn rate} =
 \frac{0.01}{0.001} = 10
 \]
 
-Nghĩa là mức lỗi trong window đang **cao gấp 10 lần mức trung bình được budget cho kỳ SLO**, không có nghĩa “đã hết 10 lần ngân sách trong một giờ” nếu chưa biết thời gian, traffic và SLO definition.
+This means errors in the window are burning budget **10x faster than the sustainable average for the SLO period**, not that “10x the entire budget expired in one hour” without considering period length, traffic, and SLO definition.
 
-Điều kiện cần:
+Requirements:
 
-- Xác định **SLI**: request success theo người dùng, không đồng nhất với mọi HTTP 5xx nếu sản phẩm có exceptions/chống lạm dụng.
-- Xác định SLO period và error budget.
-- Phân biệt request-based với time-based SLIs.
-- Dùng multi-window multi-burn alerts khi cần độ nhạy và độ ổn định.
-- Review traffic mix, high-value operations và low-traffic behavior.
-- Tránh tính expected 4xx validation rejects thành SLO failures nếu SLI không định nghĩa như vậy.
+- Define the **SLI**: user-perceived request success, not blindly counting every HTTP 5xx if abuse protections intentionally fail requests.
+- Define the SLO period and error budget.
+- Distinguish request-based vs time-based SLIs.
+- Use multi-window, multi-burn alerts for balanced sensitivity and stability.
+- Account for traffic mix, high-value operations, and low-traffic periods.
+- Avoid counting expected 4xx validation rejections as SLO failures unless your SLI explicitly defines them so.
 
-**Burn rate là đo mức tiêu thụ ngân sách chất lượng dịch vụ**, không tự đo injection attempts hay security posture.
+**Burn rate measures service quality budget consumption**, not injection attempts or security posture directly.
 
-## 30. PromQL: burn rate từ HTTP 5xx như SLI minh họa
+## 30. PromQL: illustrative burn rate using HTTP 5xx as SLI
 
-Với SLO 99,9%, giả sử `5xx` là **bad events duy nhất** (một simplification phải ghi rõ):
+Assuming a 99.9% SLO where `5xx` are the **only bad events** (a simplification to document explicitly):
 
 ```promql
 (
@@ -842,32 +842,32 @@ Với SLO 99,9%, giả sử `5xx` là **bad events duy nhất** (một simplific
 ) / 0.001
 ```
 
-Nếu kết quả là 14, nghĩa là observed bad-event ratio đang gấp 14 lần budget fraction.
+A result of 14 means the observed bad-event ratio is 14x the budget fraction.
 
-Không áp công thức này máy móc nếu:
+Do not apply this mechanically if:
 
-- API returns 200 cho business failures ảnh hưởng user.
-- HTTP 429 do service overload cần tính bad theo SLO policy.
-- WAF blocks/400s là expected rejections.
-- User-perceived errors xảy ra trước/ngoài server metric.
-- Có synthetic, bot/internal, health traffic làm lệch baseline.
-- Traffic và bad-event counters có khác sampling sources.
+- The API returns 200 for user-impacting business errors.
+- HTTP 429 from overload counts as bad under your SLO policy.
+- WAF blocks/400s are expected rejections.
+- User-perceived errors happen upstream/outside server metrics.
+- Synthetic, bot/internal, or health traffic skews baselines.
+- Traffic and bad-event counters use differing sampling sources.
 
-**SLI phải phản ánh trải nghiệm mà SLO cam kết, không chỉ tên metric dễ lấy.**
+**SLIs must reflect the user experience promised by the SLO**, not just whichever metric is easiest to query.
 
-## 31. Detection rules không dựa chỉ vào 5xx
+## 31. Detection rules that do not rely solely on 5xx
 
-Một bộ signal an toàn hơn cho SQL injection suspicion có thể yêu cầu:
+A safer signal set for SQL injection suspicion requires:
 
-1. `input.validation.rejected` tăng ở cùng route/action.
-2. `db_errors_total{category="syntax"}` tăng từ cùng service role.
-3. New query fingerprints trên workload không phải migration.
-4. Authz denied hoặc RLS/tenant mismatch signals.
-5. Unusual result-volume/export job activity.
-6. Change window/release/config correlation.
-7. Không có matching approved feature/test campaign.
+1. `input.validation.rejected` rising on the same route/action.
+2. `db_errors_total{category="syntax"}` rising under the same service role.
+3. New query fingerprints outside a migration window.
+4. Authz denied or RLS/tenant mismatch signals.
+5. Unusual result-volume or export-job activity.
+6. Change-window/release/config correlation.
+7. Absence of matching approved features/test campaigns.
 
-Ví dụ:
+Examples:
 
 ```text
 Validation rejects spike + DB syntax errors
@@ -880,11 +880,11 @@ Only 4xx spike with no DB queries/side effects
   -> Could indicate functioning defense; triage source/cause
 ```
 
-**Một rule dạng “chuỗi UNION SELECT trong log = injection” có nhiều false positives và privacy risks**. Ưu tiên semantic categories và baseline của những queries/actions đã được phép.
+**A rule saying “`UNION SELECT` in logs = injection” brings heavy false positives and privacy risks.** Favor semantic categories and baselines of authorized queries/actions.
 
-## 32. Phát hiện thay đổi tỷ lệ so với baseline
+## 32. Detecting ratio shifts against baselines
 
-Một ví dụ heuristic:
+Illustrative heuristic:
 
 ```text
 current validation reject ratio = 12%
@@ -897,35 +897,35 @@ recent release absent
 Investigation signal
 ```
 
-Một ratio tăng 8 lần đáng xem, nhưng nguyên nhân có thể là:
+An 8x ratio jump deserves inspection, yet could come from:
 
-- Một client version mới gửi sai schema.
-- Một bot/crawler quét API.
-- WAF rule mới chặn traffic trước đây đã qua.
-- Gateway đổi URL decoding.
-- Test automation chạy vào production.
-- API contract change chưa phối hợp.
-- Người dùng thực sự gặp form validation bug.
+- A new client version sending wrong schemas.
+- A bot/crawler scanning the API.
+- A new WAF rule blocking previously permitted traffic.
+- Gateway URL-decoding changes.
+- Test automation accidentally hitting production.
+- Uncoordinated API contract changes.
+- Real users hitting a form validation bug.
 - Injection probing.
 
-Cần xem **raw counts, số affected users/clients, error reason mix, deployments và sink access**. Một baseline thay đổi theo giờ/mùa cần xử lý các yếu tố đó.
+Inspect **raw counts, affected users/clients, error reason mix, deployments, and sink access**. Time-of-day/seasonal baselines must account for cyclical shifts.
 
-## 33. Lệch baseline do deploy và client rollout
+## 33. Baseline shifts from deploys and client rollouts
 
-Trước khi đánh dấu security incident, kiểm tra:
+Before declaring a security incident, check:
 
 - Commit/image/release SHA.
-- Feature flag/policy bundle version.
+- Feature flag/policy bundle versions.
 - API schema versions.
-- Client SDK/app version.
-- Proxy/WAF rule version.
-- DB migration/ORM version.
-- Certificates/credential rotation.
-- New endpoint/route matcher.
-- New default status mapping.
-- Metrics naming/label instrumentation changes.
+- Client SDK/app versions.
+- Proxy/WAF rule versions.
+- DB migration/ORM versions.
+- Certificate/credential rotations.
+- New endpoints/route matchers.
+- New default status mappings.
+- Metric naming/label instrumentation changes.
 
-Ví dụ:
+Example:
 
 ```text
 15:00 rollout new form validation
@@ -934,13 +934,13 @@ Ví dụ:
 15:10 mobile client v1 sends deprecated field
 ```
 
-Đây có thể là **compatibility regression**. Tuy vậy, security check không nên bị tắt vội chỉ để hạ 422; cần sửa contract/migration hoặc thiết kế versioned compatibility an toàn.
+This points to a **compatibility regression**. Still, never hastily disable security checks just to drop 422s; fix contract compatibility/versioning safely.
 
-**Thay đổi lỗi trùng thời điểm deploy là tín hiệu, không phải bằng chứng cuối cùng về root cause.**
+**Errors coinciding with a deploy are a clue, not final proof of root cause.**
 
-## 34. Error amplification qua retry và backoff
+## 34. Error amplification via retries and backoff
 
-Một client có thể retry khi thấy lỗi:
+Clients often retry on failure:
 
 ```text
 1 logical request
@@ -955,23 +955,23 @@ attempt #2 -> 503
 attempt #3 -> success
 ```
 
-Nếu metrics đếm từng HTTP attempt, ta thấy 2/3 error ratio ở attempts, trong khi user operation cuối cùng thành công. Cả hai phép đo có giá trị khác nhau.
+Counting every HTTP attempt shows a 2/3 attempt error ratio even though the user operation succeeded. Both measurements matter for different reasons.
 
-Nên có:
+Track:
 
 - Attempt-level error metrics.
-- Logical operation outcome metrics (khi có correlation đáng tin).
-- Retry count và reason.
+- Logical operation outcome metrics (where reliable correlation exists).
+- Retry counts and reasons.
 - Max retries/backoff/jitter.
-- Request deadlines và cancellation.
-- Idempotency keys cho actions có side effects.
-- Distinguish client retry storms vs fresh requests.
+- Request deadlines and cancellation.
+- Idempotency keys for side-effecting actions.
+- Separating client retry storms from fresh requests.
 
-**Không tự coi mọi 503 là injection probing** khi retry storm có thể tạo tỷ lệ lỗi cao từ cùng một lỗi gốc.
+**Do not treat every 503 burst as injection probing** when retry storms amplify one underlying failure.
 
-## 35. Batch, GraphQL và HTTP 200 chứa lỗi nghiệp vụ
+## 35. Batches, GraphQL, and HTTP 200 carrying business errors
 
-Một GraphQL response có thể trả HTTP 200 với:
+A GraphQL response can return HTTP 200 with:
 
 ```json
 {
@@ -982,49 +982,49 @@ Một GraphQL response có thể trả HTTP 200 với:
 }
 ```
 
-Một batch có thể trả 207 hoặc 200 với một số items fail.
+Batch endpoints can return 207 or 200 while individual items fail.
 
-Nếu chỉ đo 5xx, những lỗi này **không xuất hiện trong error ratio** dù người dùng thấy thất bại.
+Counting only 5xx **misses these completely** even as users suffer failures.
 
-Đề xuất:
+Recommendations:
 
-- Đo per-operation/per-field failures với bounded labels.
-- Không dùng raw GraphQL query làm label.
-- GraphQL operation name có thể do client điều khiển; chuẩn hóa sang **server-known operation ID** hoặc capped allowlist.
-- Tách validation deny/authorization reject khỏi server failure.
-- Với batch, biết tổng items, successful/failed count và partial side effects.
-- Định nghĩa SLI theo logical operation contract.
+- Measure per-operation/per-field failures with bounded labels.
+- Never put raw GraphQL queries in labels.
+- Client-supplied GraphQL operation names are untrusted; normalize to **server-known operation IDs** or capped allowlists.
+- Separate validation denies/authorization rejects from server failures.
+- For batches, track total items, succeeded/failed counts, and partial side effects.
+- Define SLIs around logical operation contracts.
 
-**Monitoring phải đặt ở đúng tầng kết quả người dùng quan sát**, không chỉ ở HTTP transport.
+**Monitoring must sit at the layer matching user-observed outcomes**, not HTTP transport alone.
 
-## 36. OpenTelemetry: spans, attributes và sampling
+## 36. OpenTelemetry: spans, attributes, and sampling
 
-Distributed tracing giúp trả lời:
+Distributed tracing helps answer:
 
-- Request nào tăng lỗi?
-- Lỗi xảy ra tại validation, authorization, DB hay template?
-- Dependency latency ở đâu?
-- Có retry/circuit breaker không?
-- Một request có gọi DB sau khi validation reject không?
-- Trace có liên quan đến deployment/region nào?
+- Which requests drove the error spike?
+- Did errors occur at validation, authorization, DB, or template layers?
+- Where is dependency latency concentrated?
+- Did retries or circuit breakers trigger?
+- Did a request hit the DB after failing validation?
+- Which deployment/region did the trace run on?
 
-Các nguyên tắc:
+Principles:
 
-1. Gắn service/route/operation attributes có cardinality thấp.
-2. Dùng error-type/class chuẩn hóa khi có thể.
-3. Tránh raw request body, headers chứa secrets, SQL bind values và user text.
-4. Trace context (traceparent) có thể đi qua boundary từ client; **không lấy trace ID làm authority của danh tính**.
-5. Sampling có thể làm mất các traces quan trọng; metrics counters cần đại diện đầy đủ traffic hoặc có mô hình sampling rõ.
-6. Exemplars liên kết một số metric observations với trace được chọn, nhưng trace vẫn cần privacy safeguards.
-7. Phân biệt SpanStatus/error conventions với HTTP status; HTTP 4xx không nhất thiết là server span ERROR theo mọi semantic convention.
+1. Attach low-cardinality service/route/operation attributes.
+2. Use standardized error-type/class fields where available.
+3. Exclude raw request bodies, secret-bearing headers, SQL bind values, and user text.
+4. Trace context (`traceparent`) may cross client boundaries; **never treat trace IDs as identity authority**.
+5. Sampling can omit important traces; metric counters must reflect full traffic or document sampling models explicitly.
+6. Exemplars link selected metric observations to traces, which still require privacy safeguards.
+7. Separate `SpanStatus`/error conventions from HTTP status; HTTP 4xx is not automatically a server span ERROR across all semantic conventions.
 
-**Trace là công cụ giải thích request cụ thể; metrics là công cụ đo tần suất**, không nên lấy sample trace count làm denominator hệ thống.
+**Traces explain individual requests; metrics measure aggregate rates.** Never treat sampled trace counts as the system-wide denominator.
 
-## 37. Trace sampling và security signals
+## 37. Trace sampling and security signals
 
-Một trace system chỉ lưu 1% traffic không thể cung cấp raw error counts đầy đủ nếu không điều chỉnh.
+A tracing setup keeping 1% of traffic cannot deliver exact raw error counts without adjustment.
 
-Ví dụ:
+Example:
 
 ```text
 1000 requests
@@ -1035,18 +1035,18 @@ Ví dụ:
   might capture 0 or 1 failure by chance
 ```
 
-Do đó:
+Therefore:
 
-- Instrument **counters** ở source trước sampling khi cần accuracy.
-- Dùng head/tail sampling phù hợp với high-value error traces và giới hạn privacy/cost.
-- Nếu traces được sample, ghi rõ rates chỉ ước lượng từ sample theo method nào.
-- Giữ query/error identifiers ở logs/events thay vì raw input.
-- Tail sampling latency và ingest delays có cost; không bật vô hạn.
-- Sensitive operations cần compliance audit riêng, không dựa trên trace sampling.
+- Instrument **counters** at the source before sampling whenever accuracy is needed.
+- Apply head/tail sampling tailored to high-value error traces within privacy/cost caps.
+- When traces are sampled, document estimation methods clearly.
+- Store query/error identifiers in logs/events instead of raw inputs.
+- Tail sampling carries latency and ingest overhead; do not enable it unboundedly.
+- Sensitive operations require dedicated compliance audits, not sampled traces.
 
-## 38. Node.js/Express: HTTP request counter có bounded labels
+## 38. Node.js/Express: HTTP request counter with bounded labels
 
-Ví dụ với `prom-client` (tên packages/APIs cần kiểm theo version runtime):
+Example using `prom-client` (verify package/API details against your runtime version):
 
 ```javascript
 const express = require("express");
@@ -1062,8 +1062,8 @@ const requests = new client.Counter({
 
 app.use((req, res, next) => {
   res.on("finish", () => {
-    // req.route có thể chưa có nếu route không match.
-    // Chỉ dùng route template, không dùng req.originalUrl.
+    // req.route may be undefined on unmatched routes.
+    // Use route template only, never req.originalUrl.
     const routeTemplate = req.route?.path || "unmatched";
     const method = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"])
       .has(req.method) ? req.method : "OTHER";
@@ -1080,19 +1080,19 @@ app.use((req, res, next) => {
 });
 ```
 
-Đây là **minh họa**; nếu router mount paths hoặc dynamic route templates, cần bảo đảm `routeTemplate` đã được chuẩn hóa và có bounded cardinality (không dùng arbitrary strings từ custom router). Với unmatched routes, constant `"unmatched"` giảm cardinality.
+This is **illustrative**; if routers mount sub-paths or dynamic route templates, verify `routeTemplate` is normalized with bounded cardinality (no arbitrary custom-router strings). Mapping unmatched paths to constant `"unmatched"` bounds cardinality.
 
-Một số caveats:
+Caveats:
 
-- Có `finish` khi response hoàn tất; client disconnect trước finish có thể được quan sát qua `close`/request-abort metrics riêng.
-- Một exception trước khi response status được set có thể không được ghi đúng nếu central error handler không phản hồi.
-- Chọn instrumentation middleware order để đo cả routes mong muốn và không đếm duplicate.
-- `http_requests_total` với registry mặc định cần scrape endpoint được bảo vệ theo policy; không lộ metrics nhạy cảm công khai.
-- Với metrics cho security rejections, instrument **tại guard** thay vì suy từ 4xx status alone.
+- `finish` fires when responses complete; early client disconnects can be tracked separately via `close`/request-abort metrics.
+- Exceptions thrown before status is set may misreport if central error handlers fail to respond properly.
+- Order instrumentation middleware carefully so desired routes are covered without double counting.
+- Protect default `http_requests_total` scrape endpoints per policy; never expose sensitive metrics publicly.
+- For security rejections, instrument **at the guard** rather than inferring solely from 4xx status.
 
-## 39. FastAPI: metrics ở middleware và error boundary
+## 39. FastAPI: middleware and error-boundary metrics
 
-Một sketch với Python `prometheus_client`:
+Sketch using Python `prometheus_client`:
 
 ```python
 from fastapi import FastAPI, Request
@@ -1121,8 +1121,8 @@ async def count_http_requests(request: Request, call_next):
         allowed_methods = {"GET", "POST", "PUT", "PATCH", "DELETE"}
         method = request.method if request.method in allowed_methods else "OTHER"
 
-        # route_name phải là ID/tên route do server sở hữu,
-        # không biến user-provided path thành label.
+        # route_name must be a server-owned route ID/name,
+        # never turning user-provided paths into labels.
         http_requests.labels(
             "orders-api",
             route_name,
@@ -1133,31 +1133,31 @@ async def count_http_requests(request: Request, call_next):
 
 Caveats:
 
-- Một số middleware execution patterns có thể không cung cấp `scope["route"]` như mong đợi ở mọi framework/version; fallback `unmatched` cần kiểm thử thật.
-- Khi `call_next` ném exception, `status_code` mặc định 500 là một **operational error attempt**, nhưng actual response có thể được tạo bởi outer middleware; test sau khi stack hoàn tất.
-- Trường hợp disconnect/streaming failure cần metrics riêng; response object returned không đồng nghĩa toàn bộ body đã gửi.
-- Nếu instrument cả Prometheus ASGI middleware sẵn có, tránh double count.
-- Bảo vệ metrics endpoint và cấu hình workers/multiprocess registry đúng để counter không bị mất/sai.
+- Some middleware patterns may not populate `scope["route"]` as expected across every framework/version; test the `unmatched` fallback.
+- When `call_next` raises an exception, defaulting `status_code` to 500 counts an **operational error attempt**, though outer middleware may alter the final HTTP response; test the full stack.
+- Disconnect/streaming failures need dedicated metrics; returning a response object does not mean all body bytes transmitted.
+- If also enabling built-in Prometheus ASGI middleware, avoid double counting.
+- Secure the metrics endpoint and configure worker/multiprocess registries properly so counters aren't lost or skewed.
 
-**Ví dụ chứng minh pattern instrument bounded labels**, không phải bộ instrumentation hoàn chỉnh cho mọi ASGI deployment.
+**This illustrates bounded-label instrumentation**, not complete setup for every ASGI deployment.
 
-## 40. Micrometer/Spring Boot: counters và route templates
+## 40. Micrometer/Spring Boot: counters and route templates
 
-Trong Spring Boot, Micrometer + Observation/Actuator thường cung cấp HTTP server request metrics theo cấu hình và version.
+In Spring Boot, Micrometer + Observation/Actuator usually supplies HTTP server request metrics depending on configuration and version.
 
 Review:
 
-- Metrics instrumentation đang dùng route/method/status/outcome attributes nào?
-- Dynamic URI labels có được biến thành route templates không?
-- Có bị ghi raw `/orders/{actualId}` hoặc query string làm label không?
-- Validation failures và AccessDeniedExceptions được gắn status chính xác không?
-- GraphQL/batch logical outcomes có metrics riêng không?
-- SQL driver exceptions có tag `errorCode` với cardinality bounded không?
-- Custom metrics có trùng count với framework metrics không?
-- Endpoint Actuator/Prometheus có được bảo vệ truy cập không?
-- PII/trace attributes có được lọc không?
+- Which route/method/status/outcome attributes are active?
+- Are dynamic URI labels collapsed into route templates?
+- Are raw `/orders/{actualId}` or query strings ever recorded as labels?
+- Are validation failures and `AccessDeniedException`s mapped to accurate statuses?
+- Do GraphQL/batch logical outcomes have separate metrics?
+- Do SQL driver exceptions carry bounded `errorCode` tags?
+- Do custom metrics double-count framework metrics?
+- Are Actuator/Prometheus endpoints access-controlled?
+- Are PII/trace attributes filtered out?
 
-Một custom counter nên có labels hạn chế:
+A custom counter with restricted labels:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -1171,7 +1171,7 @@ public final class ValidationMetrics {
     }
 
     public void rejected(String routeId, String reasonCode) {
-        // Caller phải bảo đảm cả hai lấy từ server-owned allowlists.
+        // Callers must guarantee both come from server-owned allowlists.
         Counter.builder("security.validation.rejections")
             .tag("route", routeId)
             .tag("reason", reasonCode)
@@ -1181,11 +1181,11 @@ public final class ValidationMetrics {
 }
 ```
 
-Không gọi hàm này với raw `request.getRequestURI()` hoặc `exception.getMessage()`.
+Never call this with raw `request.getRequestURI()` or `exception.getMessage()`.
 
-## 41. Go net/http: wrapper quan sát status
+## 41. Go net/http: status-observing wrapper
 
-Trong Go, một HTTP handler wrapper có thể ghi status:
+In Go, an HTTP handler wrapper can capture status:
 
 ```go
 package main
@@ -1228,24 +1228,24 @@ func instrument(next http.Handler) http.Handler {
 }
 ```
 
-Đây là **minh họa đơn giản, không phải drop-in production middleware**:
+This is a **simple illustration, not drop-in production middleware**:
 
-- Wrapper thay đổi interface behavior nếu underlying writer hỗ trợ `http.Flusher`, `http.Hijacker`, `http.Pusher`, `io.ReaderFrom` hoặc các capability khác.
-- Panics, connection close và response streaming có thể cần instrumentation đặc biệt.
-- Một route ID nên được framework router cung cấp hoặc đặt từ code, không lấy raw path.
-- Với HTTP status 0 trước response, Go có implicit 200 trên write, nhưng timing của header/body cần phân biệt.
-- Dùng instrumentation library đã kiểm chứng khi có để tránh phá transport semantics.
+- Wrapping `ResponseWriter` hides optional interfaces like `http.Flusher`, `http.Hijacker`, `http.Pusher`, or `io.ReaderFrom` unless preserved.
+- Panics, closed connections, and streaming require special handling.
+- Route IDs should come from router metadata or code constants, never raw paths.
+- Before writing headers, Go implies 200 on first `Write`, yet header/body timing needs distinction.
+- Prefer well-tested instrumentation libraries to avoid breaking HTTP transport semantics.
 
-## 42. Metrics ở security guard thay vì chỉ HTTP status
+## 42. Metrics at the security guard instead of HTTP status alone
 
-Một endpoint có thể trả `404` cho resource ngoài tenant để hạn chế enumeration. Nếu cần biết nó là authorization deny, không thể suy chỉ từ HTTP 404.
+An endpoint may return `404` for out-of-tenant resources to hinder enumeration. You cannot tell from HTTP 404 alone that it was an authorization deny.
 
-Instrument tại policy layer:
+Instrument at the policy layer:
 
 ```javascript
 function recordPolicyOutcome({ routeId, actionId, result }) {
-  // routeId/actionId từ server-owned allowlists.
-  // result là normalized trusted policy outcome.
+  // routeId/actionId come from server-owned allowlists.
+  // result is a normalized trusted policy outcome.
   const decision = ["permit", "deny", "indeterminate"]
     .includes(result.decision)
       ? result.decision
@@ -1259,24 +1259,24 @@ function recordPolicyOutcome({ routeId, actionId, result }) {
 }
 ```
 
-Đây là **sketch**: `authzDecisionsTotal` là counter được định nghĩa trong ứng dụng và phải dùng label names tương ứng.
+This is a **sketch**: `authzDecisionsTotal` is an app-defined counter whose label names must match.
 
-Các nguồn cần liên hệ:
+Cross-check sources:
 
-- HTTP 404/403 route request count.
-- App policy decision count.
-- DB query invocation count.
-- Business resource count.
-- Audit events với source/provenance.
+- HTTP 404/403 route request counts.
+- App policy decision counts.
+- DB query invocation counts.
+- Business resource counts.
+- Audit events with provenance.
 - Per-resource authorization test coverage.
 
-**Một guard Deny và không có DB side effect là sự kiện bảo vệ thành công**, dù dashboard “4xx errors” vẫn tăng.
+**A guard Deny with zero DB side effects is a protective success**, even though “4xx error” charts climb.
 
-## 43. Query fingerprint thay raw SQL text
+## 43. Query fingerprints instead of raw SQL text
 
-Một query fingerprint có thể giúp phát hiện **cấu trúc truy vấn ngoài baseline**.
+Query fingerprints help detect **out-of-baseline query structures**.
 
-Ví dụ:
+Examples:
 
 ```text
 orders.list_by_tenant
@@ -1284,22 +1284,22 @@ orders.detail
 orders.update_status
 ```
 
-Điều nên ghi:
+Record:
 
 - Server-owned query family ID.
 - DB role/service.
 - Operation type.
 - Bounded error class.
 - Latency/timeout.
-- Relation/collection category theo audit scope.
+- Relation/collection category per audit scope.
 
-Không dùng SQL text có user values làm metric label. Nếu lưu fingerprints như hash, phải tính cardinality và privacy; một hash cho mọi query khác nhau vẫn có cardinality cao và khó review.
+Never use SQL text containing user values as metric labels. When storing hashed fingerprints, assess cardinality and privacy; hashing every distinct query still yields high cardinality and impedes review.
 
-Một số hệ quản trị tự nhóm queries theo shape nhưng thuật toán khác nhau; một shape mới có thể là release hợp lệ. **Fingerprint không chứng minh query an toàn hay injection thành công**, chỉ là tín hiệu cần ghép với quyền và dataflow.
+Some DBs auto-group queries by shape using differing algorithms; a new shape may simply be a valid release. **Fingerprints prove neither query safety nor successful injection**—pair them with privileges and dataflow analysis.
 
-## 44. WAF/edge anomaly: blocked không có nghĩa compromised
+## 44. WAF/edge anomalies: blocked does not mean compromised
 
-WAF có thể gửi:
+A WAF might emit:
 
 ```text
 action=block
@@ -1308,68 +1308,68 @@ route_class=api
 source_category=unknown
 ```
 
-Một tăng WAF blocks có thể xuất phát từ:
+Rising WAF blocks can come from:
 
 - Automated scans.
-- Legitimate user input chứa SQL/HTML-looking text.
-- Rule mới bật quá chặt.
-- CDN/proxy encoding mismatch.
+- Valid user inputs containing SQL/HTML-looking prose.
+- Newly enabled overly strict rules.
+- CDN/proxy encoding mismatches.
 - Crawlers/search bots.
-- Malformed client SDK.
-- Một cuộc dò thử injection có thật.
+- Malformed client SDKs.
+- Genuine injection probing.
 
-Phân biệt:
+Distinguish:
 
-- Edge blocked requests **không vào backend**.
-- Backend 4xx do validation **đã vào app**.
-- DB error events **thường yêu cầu một query đã được gửi**, nhưng có thể là application bug.
-- DB successful operation ngoài policy có thể nghiêm trọng hơn hàng nghìn WAF blocks.
+- Edge-blocked requests **never reached the backend**.
+- Validation 4xx requests **entered the app**.
+- DB error events **usually imply a query was sent**, though possibly an app bug.
+- Out-of-policy successful DB operations can be far worse than thousands of WAF blocks.
 
-**Không cộng edge WAF blocks vào backend request denominator** trừ khi SLI/traffic semantics được định nghĩa lại rõ ràng; khác source có thể gây double count và lệch tỷ lệ.
+**Never add edge WAF blocks into backend request denominators** unless SLI/traffic semantics explicitly account for them; mixing sources causes double-counting and skewed ratios.
 
-## 45. Detection với 401/403 theo principal: bảo vệ privacy và tránh phản tác dụng
+## 45. Per-principal 401/403 detection: protecting privacy and preventing backfire
 
-Một actor có nhiều denials không tự động là attacker. Các yếu tố:
+An actor accumulating denials is not automatically an attacker. Possible factors:
 
-- User ở tenant khác do UI navigation bug.
-- API client với cached token hết hạn.
-- Service account bị rotate credentials.
-- Bot thử unknown resource IDs.
-- Một network NAT chia sẻ hàng nghìn người dùng.
-- Invalid requests phát ra bởi synthetic monitors.
+- User in another tenant hitting a UI navigation bug.
+- API client holding a cached expired token.
+- Service account undergoing credential rotation.
+- Bots probing unknown resource IDs.
+- Corporate NAT shared across thousands of users.
+- Invalid requests sent by synthetic monitors.
 
-Nếu muốn per-principal threshold:
+If setting per-principal thresholds:
 
-- Sử dụng **trusted identity** sau authn.
-- Nếu chưa xác thực, dùng bounded network grouping/rate-limit features có privacy policy.
-- Không đưa user ID/email/IP raw vào Prometheus labels.
-- Sử dụng security event store có access controls và aggregation/tokens phù hợp.
-- Ưu tiên progressive mitigation: challenge, throttling, step-up auth và triage.
-- Không khóa nhiều accounts chỉ vì attacker có thể chủ động sinh 401/403.
-- Có whitelist/exceptions thời hạn cho test/maintenance nhưng không tắt authorization.
+- Use **trusted identities** post-authn.
+- For unauthenticated callers, use bounded network grouping/rate-limit features under privacy policies.
+- Never put raw user IDs, emails, or IPs into Prometheus labels.
+- Query access-controlled security event stores with appropriate aggregation/tokens.
+- Favor progressive mitigation: challenges, throttling, step-up auth, and triage.
+- Never mass-lock accounts because attackers can deliberately trigger 401/403 bursts.
+- Support time-bounded allowlists/exceptions for testing/maintenance without disabling authorization.
 
-## 46. Alert routing và severity theo hậu quả
+## 46. Alert routing and severity by consequence
 
-Gợi ý routing:
+Routing suggestions:
 
-| Signal | Người xử lý chính | Ưu tiên gợi ý |
+| Signal | Primary owner | Suggested priority |
 |---|---|---|
-| 5xx burn-rate vượt SLO diện rộng | Service on-call/SRE | Cao |
-| DB syntax errors spike sau deploy | App+DB owners | Vừa–cao |
-| Validation rejects spike ở route mới | API owner + security review | Vừa |
-| WAF blocks spike không backend effects | Edge/security operations | Tùy mức |
-| App role thực thi DDL trái policy | Security/DB on-call | Cao |
-| Cross-tenant authorization deny spike | Product/security | Vừa–cao |
-| Audit pipeline mất coverage | Security operations | Cao nếu forensic bắt buộc |
-| Prompt/tool policy rejects tăng | AI/tool/security owners | Vừa, tùy action |
-| Public docs bot 404 spike | Ops, có thể theo dõi | Thấp |
-| Error telemetry lộ token/PII | Security/privacy incident process | Cao theo scope |
+| Widespread 5xx burn-rate breaching SLO | Service on-call/SRE | High |
+| DB syntax errors spiking post-deploy | App+DB owners | Medium–High |
+| Validation rejects spiking on new route | API owner + security review | Medium |
+| WAF blocks spiking with zero backend impact | Edge/security operations | Context-dependent |
+| App role executing out-of-policy DDL | Security/DB on-call | High |
+| Cross-tenant authz deny spike | Product/security | Medium–High |
+| Audit pipeline loses coverage | Security operations | High if forensics mandatory |
+| Prompt/tool policy rejects climbing | AI/tool/security owners | Medium, action-dependent |
+| Public docs bot 404 spike | Ops, track trends | Low |
+| Error telemetry leaking tokens/PII | Security/privacy incident process | High per scope |
 
-Ưu tiên không chỉ theo con số `error_rate` mà còn theo **tài sản, quyền, scope, confidence, hậu quả và tính cấp bách**.
+Prioritize not merely by `error_rate` magnitude, but by **asset, privilege, scope, confidence, consequence, and urgency**.
 
-## 47. Alert anti-noise: dedup, grouping và inhibition
+## 47. Alert anti-noise: dedup, grouping, and inhibition
 
-Một DB outage có thể sinh hàng loạt alerts:
+A DB outage cascades into many alerts:
 
 ```text
 DB connection errors
@@ -1379,22 +1379,22 @@ DB connection errors
   -> export job errors
 ```
 
-Nếu page bốn nhóm vào cùng một người với không có context, phản ứng có thể chậm hơn.
+Paging four teams into the same incident without context slows recovery.
 
-Thiết kế:
+Design:
 
-- Group theo environment/service/failure domain và time.
-- Tạo top-level availability incident.
-- Inhibit downstream symptom pages khi parent incident được xác nhận (theo policy).
-- **Không inhibit security critical events** như privilege changes hoặc audit tampering chỉ vì đang có DB outage.
-- Giới hạn notification storm và giữ event evidence.
-- Alert chứa runbook link, current ratio/count, target SLO, implicated routes/regions.
-- Không đính kèm raw customer payloads hoặc SQL statements vào thông báo rộng quyền.
-- Có ownership và escalation khi on-call không ack.
+- Group by environment/service/failure domain and time.
+- Raise one top-level availability incident.
+- Inhibit downstream symptom pages once the parent incident is confirmed (per policy).
+- **Never inhibit security-critical alerts** like privilege escalations or audit tampering merely because a DB outage is active.
+- Curb notification storms while retaining underlying event evidence.
+- Include runbook links, current ratios/counts, target SLOs, and impacted routes/regions.
+- Never attach raw customer payloads or SQL statements to broad notifications.
+- Define escalation when on-call fails to acknowledge.
 
-## 48. Một cảnh báo Prometheus rule minh họa
+## 48. Illustrative Prometheus alerting rule
 
-Ví dụ YAML cho Prometheus Alerting Rules:
+Example Prometheus Alerting Rules YAML:
 
 ```yaml
 groups:
@@ -1430,20 +1430,20 @@ groups:
           description: "Review SLO, recent deploy and dependencies"
 ```
 
-Giải thích:
+Explanation:
 
-- `expr` yêu cầu ratio >3% và tối thiểu 100 requests trong **rolling 5-minute window**.
-- `for: 5m` đòi điều kiện còn đúng trong 5 phút đánh giá, không có nghĩa chính xác 5 phút lỗi liên tục trong mọi sampling scheme.
-- Ngưỡng/scope mang tính **minh họa**, không có tính chuẩn hóa cho mọi hệ thống.
-- Rule không bắt 4xx abuse hoặc DB successful out-of-policy access.
-- Nếu service metric biến mất, rule này có thể không fire; cần `absent`/`up`/ingestion-health alerts riêng.
-- Khi testing rule, xem series label matching, Prometheus evaluation interval, counters và restart.
+- `expr` requires ratio > 3% AND at least 100 requests in a **rolling 5-minute window**.
+- `for: 5m` requires the condition to stay true across 5 minutes of evaluations, not necessarily 5 exact continuous minutes of failures under every scrape interval.
+- Thresholds/scopes are **illustrative**, not standardized across systems.
+- This rule catches neither 4xx abuse nor successful out-of-policy DB reads.
+- If the service metrics vanish, the rule goes silent; pair with separate `absent`/`up`/ingestion-health alerts.
+- When testing rules, verify series label matching, Prometheus evaluation intervals, counters, and restarts.
 
-**Không copy trực tiếp rule tới production mà chưa xác minh metric labels, route filtering và SLO policy.**
+**Never copy rules straight to production without verifying metric labels, route filters, and SLO policies.**
 
-## 49. Khi telemetry biến mất: no data khác với no errors
+## 49. When telemetry vanishes: no data is not no errors
 
-Một trong những lỗi monitoring nguy hiểm nhất:
+One of the most dangerous monitoring failures:
 
 ```text
 Metric stopped arriving
@@ -1455,75 +1455,75 @@ Dashboard shows "No data"
 Operator interprets as 0% errors
 ```
 
-Nếu agent chết, exporter bị misconfig hoặc route mới không instrument, một biểu thức error ratio có thể **không có series**. Nó không phải số 0.
+If an agent dies, an exporter misconfigures, or a new route lacks instrumentation, an error-ratio expression produces **no series**—that is not zero.
 
-Cần cảnh báo riêng:
+Add dedicated health alerts:
 
-- Exporter/scrape target `up == 0` trên targets được biết.
-- `absent(...)` với metric luôn phải xuất hiện theo policy.
-- `last_over_time` / time since last sample khi phù hợp với kiểu metric.
-- Ingest lag/dropped-series tại remote-write và collector.
-- Metrics registry cardinality limits/exceeded samples.
-- Release nào đột nhiên mất labels/route metrics.
-- Canary synthetic requests tạo events đúng.
-- Một nguồn DB audit mất logs hoặc quyền đọc thay đổi.
+- Exporter/scrape target `up == 0` on expected targets.
+- `absent(...)` on metrics guaranteed to exist per policy.
+- `last_over_time` / time since last sample where metric type fits.
+- Ingest lag/dropped-series on remote-write and collectors.
+- Metric registry cardinality limits/dropped samples.
+- Releases suddenly losing route/label metrics.
+- Canary synthetic requests verifying end-to-end event creation.
+- DB audit sources losing logs or read permissions.
 
-Lưu ý `absent` có semantics trên **series/filter cụ thể**; nếu route vốn không có traffic thì không thể dùng sự vắng mặt của request counter làm bằng chứng exporter hỏng. Dùng heartbeat/health signal độc lập.
+Note that `absent` evaluates against a **specific series/filter**; if a route genuinely receives zero traffic, missing request counters do not prove exporter failure. Use independent heartbeat/health signals.
 
-**Monitoring pipeline cũng cần monitoring, nếu không hệ thống có thể “khỏe” vì không còn nhìn thấy bệnh.**
+**Monitor the monitoring pipeline itself, or systems look “healthy” simply because they stopped seeing sickness.**
 
-## 50. Tỷ lệ lỗi trong nhiều regions/replicas
+## 50. Error rates across multiple regions/replicas
 
-Một service chạy nhiều replicas:
+Suppose a service runs across replicas/regions:
 
 ```text
-Region A: 1.000 req, 0 error
+Region A: 1,000 req, 0 error
 Region B:    50 req, 25 errors
 ```
 
-Toàn hệ thống: 25 / 1.050 ≈ 2,38% lỗi. Region B riêng: 50%.
+System-wide: 25 / 1,050 ≈ 2.38% errors. Region B alone: 50%.
 
-Nếu gộp mọi instance trước, có thể che incident cục bộ. Nhưng nếu alert từng pod với lưu lượng thấp, dễ noisy.
+Aggregating across all instances upfront hides local outages; paging on every low-traffic pod creates noise.
 
-Thiết kế:
+Design:
 
-1. Có service-wide summary.
-2. Có region/cluster segmentation cho incident localization.
-3. Theo dõi deployment version để tìm canary errors.
-4. Áp minimum volume và multi-window cho alerts cục bộ.
-5. Tránh per-pod pages trùng lặp nếu cùng root cause.
-6. Đo user-impact theo traffic (weighted) khi tổng hợp, không lấy **trung bình số học của ratios từ các replicas**.
-7. Không tạo label giá trị không giới hạn cho request/user.
+1. Maintain a service-wide summary.
+2. Add region/cluster segmentation for incident localization.
+3. Track deployment versions to isolate canary failures.
+4. Apply minimum volume and multi-window gates on local alerts.
+5. Suppress duplicate per-pod pages sharing one root cause.
+6. Compute weighted totals when aggregating, **never an unweighted arithmetic average of replica ratios**.
+7. Avoid unbounded request/user labels.
 
-**Tổng ratio đúng là tổng errors chia tổng requests**, không phải trung bình tỷ lệ của các nhóm có traffic khác nhau.
+**Total ratio equals total errors divided by total requests**, never the average of group ratios with unequal traffic.
 
-## 51. Client-side errors và những lỗi không có HTTP 5xx
+## 51. Client-side errors and faults without HTTP 5xx
 
-Một API có thể trả 200 nhưng user vẫn bị lỗi nếu:
+An API can return 200 while users still suffer failures if:
 
-- Browser parse response như JSON nhưng body không đúng contract.
-- DOM render fails.
-- CSP chặn script hợp lệ sau rollout.
-- JavaScript exception ngăn thao tác.
-- Browser không gửi request vì kết nối/offline.
-- Client nhận dữ liệu thiếu field do schema mismatch.
-- API trả 200 với `{"ok":false}` mà client coi là failure.
-- CORS/network failure ngăn browser đọc response.
+- The browser parses JSON that violates client contracts.
+- DOM rendering fails.
+- CSP blocks a valid script post-rollout.
+- A JavaScript exception halts the workflow.
+- Requests fail offline/network-side before reaching servers.
+- Missing schema fields break UI logic.
+- API returns 200 with `{"ok":false}` representing failure.
+- CORS/network failures block browser response reads.
 
-Với security:
+Security angles:
 
-- Browser-side CSP reports có thể liên quan XSS mitigation.
-- Unexpected DOM markup từ untrusted content có thể là XSS sink dù server trả 200.
-- Client errors tăng có thể do một HTML encoding change hoặc template rollout.
-- Không tự thu full user input, DOM snapshots hay session tokens để debug.
+- Browser CSP reports may tie to XSS mitigations.
+- Unexpected DOM markup from untrusted content can expose an XSS sink despite HTTP 200.
+- Client error spikes can follow HTML encoding changes or template rollouts.
+- Never capture full user inputs, DOM snapshots, or session tokens for debugging.
 
-Định nghĩa **user-perceived SLI** khi phù hợp và liên kết qua safe request/trace IDs. Không coi mọi browser exception là injection; extensions, browser compatibility và lỗi mạng tạo nhiễu.
+Define **user-perceived SLIs** where appropriate and link via safe request/trace IDs. Do not treat every browser exception as injection; extensions, browser quirks, and network glitches generate noise.
 
-## 52. Permission errors ở database không luôn thành HTTP 403
+## 52. Database permission errors do not always become HTTP 403
 
-Một database `permission denied` có thể được application chuyển thành 500/503. Một API `403` có thể xuất hiện **trước khi truy vấn database**. Hai event khác nhau về nguồn.
+A database `permission denied` is often mapped by apps to 500/503. An API `403` typically triggers **before querying the database**. Both events carry distinct origins.
 
-Ví dụ:
+Example:
 
 ```text
 API authz Deny
@@ -1535,77 +1535,77 @@ DB role insufficient privilege
    -> application maps 500/503
 ```
 
-Để biết hệ thống fail-closed:
+To verify fail-closed behavior:
 
-1. Kiểm tra bảo vệ API: authn/authz decision.
-2. Kiểm tra DB role/object action.
-3. Xác nhận side effects/reads có diễn ra không.
-4. Kiểm tra error-mapping code.
-5. Không đếm DB denied access thành “người dùng bị từ chối” nếu source không biết end user.
-6. Không cho error handler retry bằng admin DB role để hạ error count.
+1. Inspect API defense: authn/authz decisions.
+2. Inspect DB role/object actions.
+3. Confirm whether reads/side effects occurred.
+4. Inspect error-mapping code.
+5. Never count DB-denied queries as “user denied” if the source lacks end-user context.
+6. Never let error handlers retry using an admin DB role to lower error counts.
 
-**Monitoring không được tạo động cơ khôi phục tỷ lệ 200 bằng cách bỏ quyền.**
+**Monitoring must never incentivize restoring 200 rates by dropping permission checks.**
 
-## 53. High error rate do policy rollout: security vs availability
+## 53. High error rates from policy rollouts: security vs availability
 
-Một role/tenant policy update sai có thể làm `403` tăng mạnh. Cách xử lý:
+A faulty role/tenant policy update can spike `403`s sharply. Handling:
 
-- So sánh authz outcomes theo policy version và affected routes.
-- Xác minh deploy/feature flag history.
-- Kiểm tra một số principals/resources được phép với synthetic fixtures.
-- Không nhảy ngay từ Deny sang Permit-all.
-- Rollback về **last-known-good trusted policy** nếu có quy trình và kiểm soát version.
-- Xác định quyền đã bị revoke có được phép khôi phục hay không.
-- Bảo vệ audit trails cho policy changes.
-- Thông báo ảnh hưởng đến user hợp lệ mà không tiết lộ resources của người khác.
+- Compare authz outcomes across policy versions and affected routes.
+- Check deploy/feature-flag history.
+- Test authorized principals/resources using synthetic fixtures.
+- Never jump from Deny to global Permit-all.
+- Roll back to a **last-known-good trusted policy** via controlled, versioned procedures.
+- Verify whether any revoked permissions remain intentionally revoked.
+- Protect audit trails of policy changes.
+- Communicate user impact clearly without disclosing other users' resources.
 
-**Sửa 403 regression bằng mở toàn bộ quyền là chuyển availability issue thành security incident.** Thiết kế runbook rollback/exception có scope và thời hạn.
+**Fixing a 403 regression by opening permissions turns an availability issue into a security incident.** Maintain scoped, time-bounded rollback/exception runbooks.
 
-## 54. False positives và false negatives trong injection detection
+## 54. False positives and false negatives in injection detection
 
-Một signal classifier có thể nói “suspicious” vì:
+A signal classifier may mark activity “suspicious” due to:
 
-- Nhiều errors ở một route.
-- SQL parser exceptions tăng.
+- Repeated errors on a route.
+- Spiking SQL parser exceptions.
 - WAF rule matches.
 - Unusual input rejection reasons.
-- Query fingerprints mới.
-- Export volume bất thường.
+- New query fingerprints.
+- Abnormal export volumes.
 
-**False positive:** traffic/bug hợp lệ bị cho là attack, ví dụ người dùng tìm ký tự `'` trong tên sản phẩm.
+**False positive:** valid traffic/bugs flagged as attacks (e.g., users searching for `'` in product names).
 
-**False negative:** injection thành công và trả HTTP 200; hoặc attacker dùng query shape đã quen thuộc; hoặc telemetry không được thu ở DB sink.
+**False negative:** injection succeeds returning HTTP 200; attacker uses expected query shapes; or DB sink telemetry is absent.
 
-Để giảm sai số:
+Reducing errors:
 
-1. Có ground-truth fixtures từ code paths và regression tests.
-2. Kết hợp nhiều nguồn độc lập.
-3. Hạn chế dựa vào chuỗi payload.
-4. Dùng suppression có phạm vi/thời hạn và audit.
-5. Review detection sau incidents/release changes.
-6. Không tự đưa source actor vào denylist vĩnh viễn chỉ vì một 5xx.
-7. Đo precision/recall trên tập test có nhãn thật khi có thể, không tự bịa accuracy percentage từ production alerts không có xác nhận.
-8. Giữ khả năng điều tra successful operations ngoài policy.
+1. Maintain ground-truth fixtures for code paths and regression tests.
+2. Combine multiple independent sources.
+3. Minimize reliance on raw payload strings.
+4. Enforce scoped/TTL-bound audited suppressions.
+5. Review detections after incidents and release changes.
+6. Never permanently denylist actors solely over a 5xx.
+7. Measure precision/recall on labeled test sets where feasible rather than inventing accuracy percentages from unverified production alerts.
+8. Keep monitoring capable of spotting out-of-policy successful operations.
 
-**Không có detector nào chỉ dựa vào error rate có thể chứng minh không còn injection.**
+**No error-rate-only detector can prove zero injection remains.**
 
-## 55. Phát hiện saturation/resource DoS đi cùng error rate
+## 55. Detecting saturation/resource DoS alongside error rates
 
-Một loại injection/resource abuse có thể gây:
+Injection or resource abuse can trigger:
 
-- Regex backtracking kéo dài.
+- Prolonged regex backtracking.
 - Deep JSON/XML parsing.
-- Template recursion/work explosion.
-- NoSQL aggregation hoặc SQL query scan nặng.
+- Template recursion/work explosions.
+- Heavy NoSQL aggregations or full-table SQL scans.
 - Command execution timeouts.
 - Excessive LLM/tool call loops.
 - Queue retry storms.
 
-Trong nhiều trường hợp **latency/saturation tăng trước khi 5xx tăng**.
+Often **latency/saturation climbs before 5xx spikes**.
 
-Đo:
+Measure:
 
-- P95/P99 request durations theo route.
+- P95/P99 request durations per route.
 - Parser/validator durations.
 - DB query latency/timeouts.
 - CPU/memory/inflight requests.
@@ -1613,21 +1613,21 @@ Trong nhiều trường hợp **latency/saturation tăng trước khi 5xx tăng*
 - Thread/connection pool saturation.
 - Retry counts/drops.
 - Request body sizes (bounded histograms).
-- Tool-call duration/budgets.
+- Tool-call durations/budgets.
 
-**Error rate bằng 0 không chứng minh an toàn tài nguyên** khi hệ thống vẫn đang chậm dần. Theo dõi latency và saturation song song với error metrics.
+**Zero error rate does not prove resource safety** while the system grinds to a halt. Watch latency and saturation alongside error metrics.
 
-## 56. Case study 1: 500 tăng sau query-builder deployment
+## 56. Case study 1: 500s spike after a query-builder deployment
 
-### 56.1. Bối cảnh
+### 56.1. Background
 
-Một API tìm kiếm đơn hàng:
+An order search API:
 
 ```text
 GET /api/orders?sort=created_newest
 ```
 
-Dịch vụ dùng server-owned sort allowlist và bind values cho tenant/filter. Sau một release, một code path mới dùng sort field chưa được map đúng, SQL parser từ chối statement.
+The service uses a server-owned sort allowlist and bound values for tenant/filters. After a release, a new code path passes an unmapped sort field, and the SQL parser rejects the statement.
 
 Telemetry:
 
@@ -1639,36 +1639,36 @@ Telemetry:
 15:08 4xx validation rejects stable
 ```
 
-### 56.2. Triệu chứng chưa đủ chứng minh injection
+### 56.2. Symptoms do not prove injection
 
-Một error rate 9% và SQL syntax errors tăng **không có nghĩa user đã kiểm soát SQL syntax**. Cần xác minh:
+A 9% error rate and rising SQL syntax errors **do not mean users controlled SQL syntax**. Verify:
 
-- New code path lấy `sort` từ đâu?
-- Có allowlist server-owned không?
-- Query SQL text được tạo từ constant fragments hay raw input?
-- DB role có quyền ngoài phạm vi không?
-- Có query thành công với shape ngoài policy không?
-- Client input/schema có thay đổi không?
-- DB migration có deploy đúng thứ tự không?
+- Where did the new code path get `sort`?
+- Is a server-owned allowlist enforced?
+- Is SQL text built from constant fragments or raw input?
+- Does the DB role hold out-of-scope privileges?
+- Did any out-of-policy query shapes succeed?
+- Did client inputs/schemas change?
+- Did DB migrations deploy in order?
 
-### 56.3. Hành động xử lý
+### 56.3. Response actions
 
 1. Preserve deploy/metrics/DB audit slices.
-2. Rollback hoặc sửa query builder nếu regression rõ.
-3. Không thay prepared statements bằng raw SQL fallback.
-4. Không bỏ tenant filters để giảm số lỗi.
-5. Xác minh DB permissions và scoped queries.
-6. Thêm regression tests cho mọi allowed sort keys và unknown keys.
-7. Theo dõi 5xx, SQLSTATE categories và query fingerprint trở về baseline.
-8. Viết postmortem về code review, release gating và error mapping.
+2. Roll back or fix the query builder if regression is confirmed.
+3. Never replace prepared statements with a raw SQL fallback.
+4. Never drop tenant filters to cut errors.
+5. Verify DB permissions and scoped queries.
+6. Add regression tests for all allowed and unknown sort keys.
+7. Watch 5xx, SQLSTATE categories, and query fingerprints return to baseline.
+8. Write a postmortem covering code review, release gating, and error mapping.
 
-**Lesson:** high error rate có thể phát hiện lỗi nguy hiểm trước khi bị khai thác, nhưng phân tích query construction mới phân biệt bug và injection.
+**Lesson:** high error rates expose risky bugs before exploitation, yet inspecting query construction is what separates bugs from injection.
 
-## 57. Case study 2: validation rejects tăng nhưng guard hoạt động đúng
+## 57. Case study 2: validation rejects spike while guards hold firm
 
-### 57.1. Bối cảnh
+### 57.1. Background
 
-Một endpoint JSON nhận typed filter:
+A JSON endpoint expects typed filters:
 
 ```json
 {
@@ -1677,42 +1677,42 @@ Một endpoint JSON nhận typed filter:
 }
 ```
 
-Backend reject unknown JSON keys và schema type errors trước DB.
+The backend rejects unknown JSON keys and schema type mismatches prior to the DB.
 
-Quan sát:
+Observations:
 
 ```text
 400/422 ratio: 2% -> 28%
-WAF blocks: tăng
-DB query calls: ổn định
-DB syntax errors: không tăng
-Protected data access: không có bất thường được thấy
+WAF blocks: rising
+DB query calls: steady
+DB syntax errors: flat
+Protected data access: no anomalies observed
 ```
 
-### 57.2. Các giả thuyết
+### 57.2. Hypotheses
 
-- API probing từ automated sources.
-- Mobile SDK rollout gửi field deprecated.
-- WAF rule mới tạo false positives.
-- Client gửi wrong content type.
+- Automated API probing.
+- Mobile SDK rollout sending a deprecated field.
+- New WAF rule causing false positives.
+- Client sending wrong content type.
 - A/B experiment mismatch.
-- Một bot thử cấu trúc filter không thuộc API DSL.
+- Bot probing out-of-DSL filter structures.
 
-### 57.3. Kiểm chứng
+### 57.3. Verification
 
-- So sánh server-owned `reasonCode`.
-- Xem client versions/deployment.
-- Check traffic volume, unique trusted actors, region.
-- Xác minh requests bị reject **trước DB side effects** qua instrumentation/test.
-- Dùng bounded security logs và audit; không in raw JSON filters.
-- Nếu do legitimate client, triển khai compatibility/versioning có schema rõ.
-- Nếu nghi probing, tăng giám sát/rate limiting có policy và review.
+- Compare server-owned `reasonCode` values.
+- Inspect client versions/deployments.
+- Check traffic volume, unique trusted actors, and regions.
+- Verify via instrumentation/tests that rejected requests stopped **before DB side effects**.
+- Inspect bounded security logs and audits without printing raw JSON filters.
+- If a legitimate client issue, deploy versioned schema compatibility cleanly.
+- If probing is suspected, raise monitoring/rate-limiting per policy.
 
-**Lesson:** 4xx tăng có thể biểu hiện **phòng vệ đang từ chối input không hợp lệ**. Đừng nới schema thành “accept arbitrary operators” để hạ biểu đồ lỗi.
+**Lesson:** rising 4xx can reflect **defenses rejecting invalid inputs**. Never loosen schemas to “accept arbitrary operators” just to flatten error charts.
 
-## 58. Case study 3: lỗi 503 do policy engine timeout
+## 58. Case study 3: 503 errors from policy engine timeout
 
-Một endpoint trả dữ liệu nhạy cảm yêu cầu policy Permit. Khi policy backend timeout:
+An endpoint serving sensitive data requires a policy Permit. When the policy backend times out:
 
 ```text
 authz_decisions_total{decision="indeterminate"} increases
@@ -1720,88 +1720,88 @@ http_requests_total{status_class="5xx"} increases
 db_query_calls for protected route stays low/zero
 ```
 
-Hành vi **đúng về security**: không trả dữ liệu khi chưa có Permit. Hành vi **cần sửa về availability**: khôi phục policy dependency.
+Behavior is **sound for security**: never leak data without a Permit. Behavior **needs fixing for availability**: restore the policy dependency.
 
 Runbook:
 
-1. Kiểm tra 503 và Indeterminate trùng thời gian.
-2. Xác minh protected queries không chạy ngoài scope.
-3. Kiểm tra policy engine health, credentials, network, cache expiry.
-4. Không bật global allow-all.
-5. Nếu có trusted last-known-good policy, kích hoạt chỉ trong policy/version/TTL đã được phê duyệt.
-6. Giữ public functions độc lập nếu có.
-7. Reconcile operations có outcome unknown.
-8. Sau recovery, recheck cache revocation và metrics.
+1. Check aligned 503 and Indeterminate spikes.
+2. Confirm protected queries did not execute out of scope.
+3. Inspect policy engine health, credentials, network, and cache expiry.
+4. Never enable global allow-all.
+5. If a trusted last-known-good policy exists, activate it strictly within pre-approved policy/version/TTL bounds.
+6. Keep public functions independent where designed so.
+7. Reconcile operations with unknown outcomes.
+8. Post-recovery, verify cache revocation and metrics.
 
-**Một high 5xx rate có thể đi kèm fail-closed đúng**, trong khi vẫn là một availability incident nghiêm trọng.
+**A high 5xx rate can accompany proper fail-closed security**, while remaining a severe availability incident.
 
-## 59. Case study 4: scanner làm tăng 404 nhưng không tới sink
+## 59. Case study 4: scanner spikes 404s without reaching sinks
 
-Một reverse proxy chặn một lượng lớn requests tìm đường dẫn không tồn tại. 404 tăng trên edge, nhưng backend requests và DB syntax errors không đổi.
+A reverse proxy blocks bursts of requests for non-existent paths. Edge 404s climb while backend requests and DB syntax errors stay flat.
 
-Điều cần kiểm:
+Checks:
 
-- Edge logs có source/proxy authenticity không?
-- Rule/route nào tạo 404?
-- Có traffic thực tới application interpreter không?
-- Có site/tenant nào bị ảnh hưởng availability?
-- Có rate-limit/edge protection được bật đúng không?
-- Có false-positive do thay đổi path rewrite?
-- Metrics edge có đang bị trộn với backend request denominator?
-- Có request-target log forging hoặc raw high-cardinality labels không?
+- Do edge logs carry authentic source/proxy provenance?
+- Which rules/routes generated the 404s?
+- Did traffic actually reach application interpreters?
+- Was any site/tenant availability impacted?
+- Are rate limits/edge protections working properly?
+- Did path-rewrite changes cause false positives?
+- Are edge metrics accidentally mixed into backend request denominators?
+- Is there request-target log forging or raw high-cardinality labels?
 
-Nếu không có backend effects, có thể đó là **edge scanning đã được chặn**, không phải evidence database compromise.
+Without backend effects, this looks like **blocked edge scanning**, not evidence of database compromise.
 
-**Không tự tăng severity chỉ vì count lớn**, nhưng giám sát tác động đến tài nguyên edge và hiệu quả của controls.
+**Never inflate severity solely from big counts**, yet watch edge resource load and control effectiveness.
 
-## 60. Runbook triage High error rate
+## 60. High error rate triage runbook
 
-Một trình tự thực dụng:
+Practical sequence:
 
-1. **Xác nhận chất lượng telemetry:** `up`, samples, counter resets, ingest lag, label changes.
-2. **Khoanh phạm vi:** service, route, method, region, version, client.
-3. **Tính cùng lúc:** error count, request volume, ratio, time windows, latency.
-4. **Phân loại:** 4xx expected rejects, 5xx, authn/authz, DB, parser, dependency.
-5. **Xác định impact:** user transactions, data access, export, write operations.
-6. **Đối chiếu change events:** deploy, schema, WAF, policy, API version, credentials.
-7. **Tương quan trace/log/audit:** dùng request/query family IDs, không raw secrets.
-8. **Tìm root cause:** code path, parser boundary, authorization, sink behavior.
-9. **Kiểm tra injection controls:** parameter binding, output encoding, strict DSL, argv, RLS.
-10. **Contain an toàn:** route limit, rollback release, reduce permissions, isolate job, patch unsafe code.
-11. **Không fail open:** không tắt validation/authz hoặc dùng admin fallback.
-12. **Theo dõi hồi phục:** ratios, absolute counts, saturation, users affected, data safety.
-13. **Bảo toàn evidence:** có thời gian/source/provenance và retention.
-14. **Postmortem:** thiếu signals nào, test nào không bao phủ và alert có noisy không.
+1. **Confirm telemetry quality:** `up`, samples, counter resets, ingest lag, label shifts.
+2. **Scope the anomaly:** service, route, method, region, version, client.
+3. **Compute together:** error count, request volume, ratio, time windows, latency.
+4. **Classify:** expected 4xx rejects, 5xx, authn/authz, DB, parser, dependency.
+5. **Determine impact:** user transactions, data access, exports, write operations.
+6. **Correlate change events:** deploys, schemas, WAF, policies, API versions, credentials.
+7. **Correlate traces/logs/audits:** use request/query family IDs, never raw secrets.
+8. **Find root cause:** code path, parser boundary, authorization, sink behavior.
+9. **Check injection controls:** parameter binding, output encoding, strict DSLs, argv, RLS.
+10. **Contain safely:** route limits, release rollback, privilege reduction, job isolation, patching unsafe code.
+11. **Never fail open:** never disable validation/authz or fall back to admin privileges.
+12. **Monitor recovery:** ratios, absolute counts, saturation, affected users, data safety.
+13. **Preserve evidence:** timestamps, sources, provenance, and retention.
+14. **Postmortem:** missing signals, untested gaps, and noisy alerts.
 
-**Mục tiêu của triage là bảo vệ dữ liệu và khả dụng, không chỉ làm đường biểu đồ quay về màu xanh.**
+**Triage aims to protect data and availability—not merely turn charts green.**
 
-## 61. Quyết định containment dựa trên nhiều chứng cứ
+## 61. Evidence-based containment decisions
 
-Khi có 5xx/validation rejects bất thường, có thể:
+During abnormal 5xx/validation-reject spikes, valid actions include:
 
-- Tăng rate limits theo **bounded, fair policy**.
-- Đặt circuit breaker cho dependency tùy risk.
-- Bật stricter typed validation đã được test nếu input policy thiếu.
-- Tạm pause export/background job có nguy cơ.
-- Rollback một release gây query errors.
-- Giảm DB privileges bị cấp quá rộng.
-- Bảo vệ authz/gateway policy khỏi bypass.
-- Giữ static/public operations hoạt động khi private path fail closed.
-- Điều tra account/network sources theo quyền và pháp lý.
+- Tightening rate limits via **bounded, fair policies**.
+- Tripping circuit breakers on failing dependencies per risk.
+- Enabling tested strict typed validation if input checks were missing.
+- Pausing risky exports/background jobs.
+- Rolling back a release causing query errors.
+- Narrowing overly broad DB privileges.
+- Hardening authz/gateway policies against bypasses.
+- Keeping static/public routes serving while private paths fail closed.
+- Investigating account/network sources per authorization and legal rules.
 
-Không nên:
+Avoid:
 
-- Tự block mọi người dùng cùng một IP NAT.
-- Tắt authorization để giảm 403/503.
-- Ghi raw request bodies vào public dashboard.
-- Bật SQL concatenation fallback để giảm parser errors.
-- Kill toàn bộ jobs không có kế hoạch trạng thái/compensation.
-- Suy đoán “tấn công chắc chắn” dựa trên một ratio.
-- Thay evidence bằng screenshot duy nhất của chart.
+- Auto-banning everyone behind a shared NAT IP.
+- Disabling authorization to reduce 403/503s.
+- Putting raw request bodies onto public dashboards.
+- Enabling SQL concatenation fallbacks to lower parser errors.
+- Killing all jobs without state/compensation plans.
+- Asserting “definite attack” solely from a ratio.
+- Replacing real evidence with a lone chart screenshot.
 
-## 62. Unit test: counter tăng đúng status class
+## 62. Unit test: counter increments accurate status classes
 
-Ví dụ dùng một test-specific fake counter:
+Example using a test-specific fake counter:
 
 ```javascript
 const assert = require("node:assert/strict");
@@ -1823,49 +1823,49 @@ assert.equal(statusClass(503), "5xx");
 assert.equal(statusClass(0), "unknown");
 ```
 
-Ở production, cần kiểm tra:
+In production, verify:
 
-- Chỉ đếm **một request hoàn tất** một lần.
-- 404 unmatched route vào label hữu hạn.
-- Timeout/disconnect có signal riêng, không biến thành 200 giả.
-- Middleware không đếm double khi retry nội bộ.
-- Actual framework status đúng metric outcome.
-- Exception guard không nuốt lỗi để trả `200`.
-- Không có raw path/user ID trong label.
+- **One completed request** is counted once.
+- Unmatched 404 routes map to a finite label.
+- Timeouts/disconnects emit dedicated signals rather than fake 200s.
+- Middleware avoids double-counting internal retries.
+- Actual framework statuses match metric outcomes.
+- Exception guards never swallow errors to return `200`.
+- Labels contain no raw paths or user IDs.
 
-**Một test hàm `statusClass` không chứng minh middleware/request lifecycle đúng; cần integration tests.**
+**Testing `statusClass` alone does not verify middleware/request lifecycles; integration tests are required.**
 
-## 63. PromQL regression test với synthetic counters
+## 63. PromQL regression tests with synthetic counters
 
-Trước khi triển khai alert:
+Before shipping alerts, test scenarios:
 
-1. Có một route nhận 1.000 requests/5m, 0 lỗi.
-2. Có một route nhận 200 requests/5m, 20 lỗi.
-3. Có một route chỉ nhận 2 requests, 1 lỗi.
-4. Có một instance restart counter giữa window.
-5. Một target biến mất trong 10 phút.
-6. Một router thay route label nhưng semantics không đổi.
-7. Một bot tạo 10.000 404 ở edge, không vào backend.
-8. DB policy engine 503 ảnh hưởng route private.
-9. Một request retry ba attempts, một operation success.
-10. Một sample series bị chậm do scrape gap.
+1. Route with 1,000 requests/5m, 0 errors.
+2. Route with 200 requests/5m, 20 errors.
+3. Route with only 2 requests, 1 error.
+4. Instance restarting and resetting counters mid-window.
+5. Target vanishing for 10 minutes.
+6. Router renaming a route label with unchanged semantics.
+7. Bot triggering 10,000 edge 404s without reaching backend.
+8. DB/policy engine 503 hitting a private route.
+9. One request retrying three attempts for one successful operation.
+10. Sample series delayed by a scrape gap.
 
 Assertions:
 
-- Service-wide ratio là **weighted ratio**, không trung bình route ratios.
-- Route 20/200 có ratio 10%.
-- Route 1/2 không page availability nếu minimum volume gate áp, nhưng có thể hiện dashboard.
-- Counter resets không tạo error rate âm.
-- Missing telemetry được cảnh báo health, không giả 0%.
-- Edge 404 không bị gộp vào backend 5xx SLI.
-- Policy Indeterminate có separate alert classification.
-- Query expression cho vector labels khớp đúng.
+- Service-wide ratio is a **weighted ratio**, not an average of route ratios.
+- Route 20/200 yields 10%.
+- Route 1/2 does not page availability under the minimum volume gate, though dashboards can show it.
+- Counter resets produce zero negative error rates.
+- Missing telemetry fires health alerts rather than fake 0%.
+- Edge 404s never pollute backend 5xx SLIs.
+- Policy Indeterminate keeps a distinct alert class.
+- Query vector labels match accurately.
 
-Dùng `promtool test rules` hoặc test framework tương thích trong **quy trình CI riêng** theo deployment; bài học không cần chạy shell production để chứng minh các công thức.
+Use `promtool test rules` or a compatible CI test harness during deployment; lessons do not need live production shells to verify formulas.
 
-## 64. Integration test: security rejects không gọi database
+## 64. Integration test: security rejects never touch the database
 
-Ví dụ mock-oriented Python test:
+Mock-oriented Python example:
 
 ```python
 from unittest.mock import AsyncMock
@@ -1887,21 +1887,21 @@ async def test_invalid_filter_rejects_before_database(
     scoped_order_repo.search.assert_not_awaited()
 ```
 
-Fixtures `api_client` và `scoped_order_repo` do ứng dụng thực định nghĩa. Test cần kiểm cả:
+`api_client` and `scoped_order_repo` are fixtures defined by the real app. Tests should also assert:
 
-- Counter `validation_rejections_total` tăng một lần với reasonCode đúng.
-- HTTP metrics ghi đúng status class.
-- Không có DB read/write hoặc job enqueue.
-- Error response không echo raw nested filter.
-- Log không có token/PII.
-- Trace attributes không chứa filter content.
-- Authorization không tự fallback khi policy dependency lỗi.
+- `validation_rejections_total` increments once with the exact `reasonCode`.
+- HTTP metrics record the accurate status class.
+- Zero DB reads/writes or job enqueues occur.
+- Error responses never echo raw nested filters.
+- Logs contain no tokens/PII.
+- Trace attributes exclude filter contents.
+- Authorization never falls back open when policy dependencies fail.
 
-**Một 422 được đếm đúng chỉ có giá trị security khi nó thực sự chặn việc sử dụng input sai grammar.**
+**A properly counted 422 only adds security value if it truly blocked out-of-grammar input from downstream use.**
 
-## 65. Test mã lỗi DB và không fallback SQL không an toàn
+## 65. Testing DB error codes and no unsafe SQL fallbacks
 
-Một test kết hợp:
+Combined test logic:
 
 ```text
 Given:
@@ -1919,187 +1919,187 @@ Separate:
   client bad input rejected before SQL builder
 ```
 
-Cần test cả trường hợp:
+Test cases:
 
-- Query parser error do code release mới.
-- DB role permission denied.
+- Query parser errors from a new release.
+- DB role permission denials.
 - Connection unavailable.
-- Transaction conflict/retryable code.
-- Unknown vendor error code.
-- String exception message dài/chứa secrets.
-- DB audit event output và correlation.
+- Transaction conflict/retryable codes.
+- Unknown vendor error codes.
+- Long/secret-bearing exception messages.
+- DB audit event outputs and correlation.
 
-**Không map mọi database exception sang “SQL injection attempt”.** Gắn error code từ trusted driver và phân loại hợp lý.
+**Never map every database exception to “SQL injection attempt”.** Capture codes from trusted drivers and classify sensibly.
 
-## 66. Chaos test: khi dependencies lỗi đồng thời
+## 66. Chaos testing: simultaneous dependency failures
 
-Trong staging được phép:
+In an authorized staging environment:
 
-- Policy service timeout → private route 503, không DB query.
-- DB unavailable → 5xx tăng, bounded retry, không admin fallback.
-- WAF rule mới có false positives → edge blocks tăng; hậu kiểm client impact.
-- Metrics exporter down → alert telemetry health.
-- Log collector down → bounded buffer/drop metrics.
-- Parser overload/corpus tài liệu quá lớn → body/depth limits, không treo vô hạn.
-- Worker retry storm → queue/backoff limits và operation idempotency.
-- Client disconnect → xác định có side effects hay không và metrics riêng.
-- Một upstream trả malformed JSON → error response generic, không leak raw body.
-- Concurrent deployment/counter reset → rules không phát false 5xx rate.
+- Policy service timeout → private route returns 503, zero DB queries.
+- DB unavailable → 5xx rises, bounded retries, no admin fallback.
+- New WAF rule causes false positives → edge blocks rise; check client impact.
+- Metrics exporter down → telemetry health alert fires.
+- Log collector down → bounded buffers/drop metrics engage.
+- Parser overload/oversized document corpus → body/depth limits block, no infinite hangs.
+- Worker retry storm → queue/backoff limits and operation idempotency hold.
+- Client disconnects → side effects accurately tracked with separate metrics.
+- Upstream returns malformed JSON → generic error response, no raw body leak.
+- Concurrent deploys/counter resets → rules do not fire false 5xx spikes.
 
-Assertions: side effects/security gates đúng, alerts fire theo policy, false positives được giới hạn, không mất logs chứa secrets và không tạo tải ngoài quota.
+Assertions: side effects and security gates remain accurate, alerts fire per policy, false positives stay bounded, zero secret-bearing logs leak, and load remains within quotas.
 
-**Chaos testing phải có rate/size/time caps và môi trường test độc lập**; không bắn payload nguy hiểm vào production shared infrastructure.
+**Chaos testing requires rate/size/time caps in isolated test environments**; never fire hazardous payloads at shared production infrastructure.
 
-## 67. Đo chất lượng detector và cải tiến sau sự cố
+## 67. Measuring detector quality and post-incident improvement
 
-Một detector nên có:
+Evaluate detectors on:
 
-- **Alert coverage:** có nhìn thấy tình huống đã biết cần bắt không?
-- **Precision:** trong alerts đã xác minh, bao nhiêu là true positives?
-- **Recall:** trong tập incidents/test có nhãn, bao nhiêu được phát hiện?
-- **Time to detect/triage:** từ sự kiện đến hành động.
-- **False positive burden:** alerts không actionable/đánh thức on-call sai.
-- **False negative analysis:** incident nào không tạo error rate spike?
-- **Operational cost:** series cardinality, storage, on-call workload.
-- **Privacy risk:** log leakage, PII/credentials exposure.
-- **Adversarial robustness:** attacker có thể tạo noise để che event hoặc khóa người dùng khác không?
+- **Alert coverage:** does it catch known targeted scenarios?
+- **Precision:** among verified alerts, what share are true positives?
+- **Recall:** among labeled incidents/tests, what share were detected?
+- **Time to detect/triage:** from event occurrence to response.
+- **False positive burden:** unactionable alerts or noisy on-call pages.
+- **False negative analysis:** which incidents produced no error-rate spike?
+- **Operational cost:** series cardinality, storage, on-call load.
+- **Privacy risk:** log leaks, PII/credential exposure.
+- **Adversarial robustness:** can attackers drown real events in noise or lock out other users?
 
-Không thể tính recall production nếu không biết mọi incidents. Có thể dùng **labeled test scenarios và confirmed incidents** để ước lượng, đồng thời nêu hạn chế tập dữ liệu.
+Production recall cannot be known precisely because undetected incidents are unknown. Estimate using **labeled test scenarios and confirmed incidents**, explicitly noting dataset limits.
 
-Đặt lịch review sau rule changes/framework upgrades; suppression không có thời hạn sẽ tạo blind spots.
+Schedule reviews after rule edits and framework upgrades; indefinite suppressions breed blind spots.
 
-## 68. Bài tập thực hành: phân loại một bảng tỷ lệ lỗi
+## 68. Practice exercise: classifying an error-rate table
 
-Dữ liệu **giả định** trong một cửa sổ 5 phút:
+**Hypothetical** data from a 5-minute window:
 
-| Route | Requests | 5xx | 4xx | Ghi chú |
+| Route | Requests | 5xx | 4xx | Notes |
 |---|---:|---:|---:|---|
-| `orders.search` | 2.000 | 100 | 80 | SQLSTATE syntax lỗi sau release |
-| `documents.download` | 800 | 0 | 160 | Nhiều requests ID ngoài scope |
-| `auth.login` | 5.000 | 10 | 1.000 | Token invalid và rate limits |
-| `public.docs` | 20.000 | 20 | 600 | Crawler traffic |
-| `admin.roles` | 10 | 1 | 2 | Policy engine chập chờn |
+| `orders.search` | 2,000 | 100 | 80 | SQLSTATE syntax error post-release |
+| `documents.download` | 800 | 0 | 160 | Many out-of-scope ID requests |
+| `auth.login` | 5,000 | 10 | 1,000 | Invalid tokens and rate limits |
+| `public.docs` | 20,000 | 20 | 600 | Crawler traffic |
+| `admin.roles` | 10 | 1 | 2 | Policy engine flaky |
 
-Các câu hỏi:
+Questions:
 
-1. Route nào có **5xx ratio** cao nhất và impact nào lớn nhất?
-2. 4xx ratio ở `documents.download` có nghĩa guard sai không?
-3. Route `admin.roles` có cần được theo dõi khác vì volume thấp nhưng quyền cao?
-4. Cần thêm các sources nào để biết SQL syntax errors do injection hay deploy bug?
-5. Có thể gộp toàn bộ 4xx và 5xx vào một alert chung không?
-6. Việc đếm login invalid-token là availability error hay abuse signal?
-7. Nếu metrics exporter của một region mất, có được giả error count = 0 không?
+1. Which route has the highest **5xx ratio**, and where is impact largest?
+2. Does the 4xx ratio on `documents.download` mean the guard is broken?
+3. Should `admin.roles` be monitored differently given low volume yet high privilege?
+4. Which additional sources determine whether SQL syntax errors came from injection or a deploy bug?
+5. Can all 4xx and 5xx be merged into one shared alert?
+6. Is counting invalid-token login errors an availability error or an abuse signal?
+7. If one region's metrics exporter drops offline, can you assume error count = 0?
 
-Đáp án định hướng:
+Guiding answers:
 
-- `orders.search` có 100/2.000 = **5%** 5xx; cần review query builder/release ngay.
-- `admin.roles` có 1/10 = **10%** 5xx nhưng sample rất nhỏ; availability alert cần volume policy, security-impact alert riêng nếu privilege control lỗi.
-- `documents.download` 4xx = 20%; có thể do probing hoặc link/caller bug; kiểm tra authorization outcome, source, resource scopes và DB access.
-- `auth.login` 4xx nhiều có thể expected rejects; phụ thuộc type 401/429 và user experience.
-- `public.docs` lỗi có thể do crawler/invalid paths; không che private routes.
-- SQLSTATE/DB audit, code change, fingerprints, auth decisions và safe request correlation giúp phân tích, không chỉ error ratio.
-- Mất telemetry là **unknown/no data**, không phải “0 lỗi”.
+- `orders.search` has 100/2,000 = **5%** 5xx; inspect the query builder/release immediately.
+- `admin.roles` has 1/10 = **10%** 5xx on a tiny sample; availability alerts use volume gates, while privilege-control faults need dedicated security-impact alerts.
+- `documents.download` 4xx = 20%; could be probing or caller/link bugs; check authorization outcomes, sources, resource scopes, and DB access.
+- High 4xx on `auth.login` can be expected rejections; inspect 401/429 split and user impact.
+- `public.docs` errors likely stem from crawlers/invalid paths; keep them from hiding private routes.
+- SQLSTATE/DB audits, code changes, fingerprints, auth decisions, and safe request correlation distinguish causes—error ratios alone do not.
+- Telemetry loss is **unknown/no data**, never “0 errors”.
 
-## 69. Quy trình code review High error rate monitoring
+## 69. High error rate monitoring code review workflow
 
-1. **Xác định đúng goals:** availability SLO, security rejects, injection detection hay audit coverage.
-2. **Inventory entrypoints:** HTTP, GraphQL, queue, websocket, webhooks, worker và DB.
+1. **Clarify goals:** availability SLOs, security rejects, injection detection, or audit coverage.
+2. **Inventory entry points:** HTTP, GraphQL, queues, WebSockets, webhooks, workers, and DB.
 3. **Inventory sources:** gateway, app, policy engine, DB, WAF, browser, tracing, logging.
-4. **Phân loại errors:** 4xx, 5xx, expected rejects, parser, auth, query, dependency, timeouts.
-5. **Kiểm numerator/denominator:** cùng scope, window, source, status semantics.
-6. **Kiểm time series labels:** route IDs và bounded error classes; không raw inputs.
-7. **Kiểm counter/histogram/gauge:** rates/increases, resets, scrape gaps.
-8. **Kiểm no-data handling:** `up`, heartbeat, exporter/collector health.
-9. **Kiểm low traffic:** minimum volume gate và security event exceptions.
-10. **Kiểm SLO math:** bad-event definition, budget fraction, burn-rate windows.
-11. **Kiểm client/batch semantics:** GraphQL 200-errors, retries, partial results.
-12. **Kiểm tracing:** source identity, sampling policy, privacy and spans status.
-13. **Kiểm DB audit/query fingerprints:** syntax/permission errors theo role và objects.
-14. **Kiểm false positives:** release/client/WAF changes, time-of-day, synthetic traffic.
-15. **Kiểm false negatives:** successful injection không tạo lỗi, gaps trong collector.
-16. **Kiểm alert routing:** service vs security, severity, dedup và inhibition.
-17. **Kiểm remediation paths:** không tắt validation/authz, không mở SQL/NoSQL fallback.
-18. **Kiểm response privacy:** logs không lộ PII, tokens, raw SQL/payload.
-19. **Kiểm regression tests:** metrics counters, PromQL, sampling, guard side effects.
-20. **Kiểm operational ownership:** dashboards, on-call, runbooks, review cadence.
+4. **Classify errors:** 4xx, 5xx, expected rejects, parsers, auth, queries, dependencies, timeouts.
+5. **Check numerators/denominators:** matching scope, window, source, status semantics.
+6. **Check time-series labels:** route IDs and bounded error classes; zero raw inputs.
+7. **Check counters/histograms/gauges:** rates/increases, resets, scrape gaps.
+8. **Check no-data handling:** `up`, heartbeats, exporter/collector health.
+9. **Check low traffic:** minimum volume gates and security-event exceptions.
+10. **Check SLO math:** bad-event definitions, budget fractions, burn-rate windows.
+11. **Check client/batch semantics:** GraphQL 200-errors, retries, partial results.
+12. **Check tracing:** source identity, sampling policy, privacy, span statuses.
+13. **Check DB audits/query fingerprints:** syntax/permission errors by role and object.
+14. **Check false positives:** release/client/WAF changes, time-of-day, synthetic traffic.
+15. **Check false negatives:** zero-error successful injections, collector gaps.
+16. **Check alert routing:** service vs security, severity, dedup, inhibition.
+17. **Check remediation paths:** never disable validation/authz or open SQL/NoSQL fallbacks.
+18. **Check response privacy:** logs free of PII, tokens, raw SQL/payloads.
+19. **Check regression tests:** metric counters, PromQL, sampling, guard side effects.
+20. **Check operational ownership:** dashboards, on-call, runbooks, review cadence.
 
-## 70. Checklist triển khai High error rate
+## 70. High error rate implementation checklist
 
-- [ ] High error rate được định nghĩa thành count, per-second rate hoặc ratio có đơn vị rõ.
-- [ ] HTTP 4xx và 5xx được theo dõi riêng; expected rejects không bị gộp tùy tiện.
-- [ ] Có taxonomy validation/authn/authz/DB/parser/template/WAF/tool error theo nguồn.
-- [ ] Mẫu số cùng scope/source/time window với numerator.
-- [ ] Có monitoring theo service và theo route/action nhạy cảm.
-- [ ] Low-traffic endpoints có ngưỡng/logic riêng.
-- [ ] Minimum volume được áp cho alerts cần sample size đủ.
-- [ ] High-severity events độc lập không bị minimum volume làm mất.
-- [ ] SLO/error budget và “bad event” được định nghĩa đúng user experience.
-- [ ] Burn-rate alerts có windows, severity và review ngưỡng rõ.
-- [ ] Metrics dùng counter/histogram/gauge đúng và xử lý restarts/resets.
-- [ ] Không xem absent series là zero errors.
-- [ ] Có exporter/collector `up`, ingest lag và drop metrics.
-- [ ] Route labels là templates/IDs, không raw path/query/user text.
-- [ ] Không có raw token, SQL text, filenames, user IDs trong metric labels.
-- [ ] SQLSTATE/query errors được map thành bounded semantic categories.
-- [ ] Query fingerprints có baseline/release correlation, không được xem là bằng chứng khai thác.
-- [ ] Validation rejects và policy denials có source và enforcement outcomes rõ.
-- [ ] Authz Indeterminate tách khỏi Deny.
-- [ ] Có evidence cho queries sau validation rejects (kỳ vọng none).
-- [ ] WAF blocked traffic không bị double count với backend metrics.
-- [ ] Client-side/GraphQL/batch logical errors được đo nếu SLI cần.
-- [ ] Retry attempts và logical operation failures được phân biệt.
-- [ ] Traces sampling không được dùng làm total request denominator khi thiếu model.
-- [ ] Logs structured, redacted, bounded và có protected retention.
-- [ ] Error telemetry không làm lộ PII/secret/raw payload.
-- [ ] DB audit và application security events được tương quan với provenance.
-- [ ] Alert routing có service/security owners và runbook.
-- [ ] Có grouping/dedup/inhibition hợp lý; security-critical alerts không bị che.
-- [ ] Có dashboard traffic volume, 4xx/5xx, latency, saturation, deployment markers.
-- [ ] Có regression tests cho 2xx/4xx/5xx instrumentation.
-- [ ] Có tests counter reset/no-data/low traffic/multi-region aggregation.
-- [ ] Có tests cho PromQL alert expression với synthetic counters.
-- [ ] Có negative tests cho invalid JSON/filter/URL input mà không gọi DB/tool.
-- [ ] Có tests kiểm tra authz timeout không dẫn tới protected side effects.
-- [ ] Có chaos tests giới hạn tài nguyên trên staging.
-- [ ] Có cảnh báo bảo vệ chính monitoring pipeline.
-- [ ] Có cách xác minh exploit thành công dù error rate không tăng.
-- [ ] Có postmortem đánh giá false positives/false negatives sau sự cố.
-- [ ] Khi xử lý alert không bỏ prepared statements, schema validation hay authorization.
+- [ ] High error rates are defined as counts, per-second rates, or ratios with explicit units.
+- [ ] HTTP 4xx and 5xx are tracked separately; expected rejects are not merged arbitrarily.
+- [ ] Taxonomies exist for validation/authn/authz/DB/parser/template/WAF/tool errors by source.
+- [ ] Denominators match numerators in scope, source, and time window.
+- [ ] Monitoring covers both service-wide and sensitive routes/actions.
+- [ ] Low-traffic endpoints have dedicated thresholds/logic.
+- [ ] Minimum volume gates guard ratio alerts needing adequate sample sizes.
+- [ ] Critical standalone security events are not suppressed by minimum volume floors.
+- [ ] SLOs/error budgets and “bad events” align with real user experience.
+- [ ] Burn-rate alerts specify windows, severity, and threshold review rules.
+- [ ] Metrics use counters/histograms/gauges accurately across restarts/resets.
+- [ ] Absent series are never interpreted as zero errors.
+- [ ] Exporter/collector `up`, ingest lag, and drop metrics are monitored.
+- [ ] Route labels use templates/IDs, never raw paths/queries/user text.
+- [ ] Metric labels contain zero raw tokens, SQL text, filenames, or user IDs.
+- [ ] SQLSTATE/query errors map to bounded semantic categories.
+- [ ] Query fingerprints pair with baselines/releases rather than serving as exploit proof.
+- [ ] Validation rejects and policy denials specify sources and enforcement outcomes.
+- [ ] Authz Indeterminate is separated from Deny.
+- [ ] Evidence confirms zero DB queries follow validation rejects.
+- [ ] Edge WAF-blocked traffic is not double-counted in backend denominators.
+- [ ] Client-side/GraphQL/batch logical errors are measured where SLIs require.
+- [ ] Retry attempts and logical operation outcomes are separated.
+- [ ] Sampled traces are never used as total request denominators without correction models.
+- [ ] Logs are structured, redacted, bounded, and retention-controlled.
+- [ ] Error telemetry never exposes PII, secrets, or raw payloads.
+- [ ] DB audits and app security events correlate with verified provenance.
+- [ ] Alert routing assigns service/security owners and runbooks.
+- [ ] Grouping/dedup/inhibition operate safely without masking security-critical alerts.
+- [ ] Dashboards show traffic volume, 4xx/5xx, latency, saturation, and deploy markers.
+- [ ] Regression tests cover 2xx/4xx/5xx instrumentation.
+- [ ] Counter resets, no-data, low traffic, and multi-region aggregation are tested.
+- [ ] PromQL alert expressions are tested with synthetic counters.
+- [ ] Negative tests verify invalid JSON/filter/URL inputs never call DBs/tools.
+- [ ] Authz timeout tests verify zero protected side effects occur.
+- [ ] Resource-bounded chaos tests run in staging.
+- [ ] Alerts guard the monitoring pipeline itself.
+- [ ] Processes exist to verify successful exploitation even when error rates stay flat.
+- [ ] Postmortems evaluate false positives and false negatives after incidents.
+- [ ] Handling alerts never weakens prepared statements, schema validation, or authorization.
 
-## 71. Liên hệ với các nhóm injection
+## 71. Connections to injection families
 
-| Nhóm | High error rate có thể báo hiệu | Điều phải kiểm tra ngoài error count |
+| Family | What high error rate can signal | What to verify beyond error counts |
 |---|---|---|
-| **SQL injection** | Syntax/permission errors, query shape anomalies | Parameter binding, dynamic identifier allowlist, DB roles |
-| **NoSQL injection** | Selector/operator/type failures | Server-built DSL, nested schema, tenant authorization |
-| **OS command/argument injection** | Invalid argv, nonzero exits, timeouts | Fixed executable/argv, operand policy, process audit |
-| **LDAP/XPath injection** | Malformed query/filter errors | Variable binding và query grammar separation |
-| **SSTI/template injection** | Template compile/render failures | Trusted template source, data binding |
-| **XSS/HTML injection** | CSP violations, browser errors | Contextual output encoding, DOM tests, successful responses |
-| **CSS/URL/SSRF** | Invalid URL, egress denials, timeout spikes | URL parser, DNS/IP/hops policy, network egress |
-| **CRLF/header injection** | Header syntax rejects | Structured header APIs, control-character validation |
-| **CSV formula injection** | Export validator rejects | Formula-safe export rules; may not cause errors |
-| **Deserialization/XML/XXE** | Parse/depth/DTD errors | Bounded parser, no unsafe object/XXE resolution |
-| **Regex ReDoS** | Timeouts, high CPU, 5xx/504 | Regex engine/pattern safety and input budgets |
-| **BOLA/mass assignment** | 403/404, invalid fields | Per-resource authorization, no unauthorized DB effects |
-| **Prompt injection** | Tool policy denies, malformed tool arguments | Tool authorization, instruction/data separation |
+| **SQL injection** | Syntax/permission errors, query shape anomalies | Parameter binding, dynamic identifier allowlists, DB roles |
+| **NoSQL injection** | Selector/operator/type failures | Server-built DSL, nested schemas, tenant authorization |
+| **OS command/argument injection** | Invalid argv, nonzero exits, timeouts | Fixed executable/argv, operand policies, process audits |
+| **LDAP/XPath injection** | Malformed query/filter errors | Variable binding and query grammar separation |
+| **SSTI/template injection** | Template compile/render failures | Trusted template sources, data binding |
+| **XSS/HTML injection** | CSP violations, browser errors | Contextual output encoding, DOM tests, 200 responses |
+| **CSS/URL/SSRF** | Invalid URLs, egress denials, timeout spikes | URL parsers, DNS/IP/hop policies, network egress |
+| **CRLF/header injection** | Header syntax rejections | Structured header APIs, control-character validation |
+| **CSV formula injection** | Export validator rejections | Formula-safe export rules; may throw zero errors |
+| **Deserialization/XML/XXE** | Parse/depth/DTD errors | Bounded parsers, disabled unsafe objects/XXE resolution |
+| **Regex ReDoS** | Timeouts, high CPU, 5xx/504 | Safe regex engines/patterns and input budgets |
+| **BOLA/mass assignment** | 403/404, invalid fields | Per-resource authorization, zero unauthorized DB effects |
+| **Prompt injection** | Tool policy denials, malformed tool args | Tool authorization, instruction/data separation |
 | **Database audit** | Permission/role/query anomalies | DB role/object activity and evidence integrity |
 
-**High error rate chỉ là một triệu chứng có thể gặp**. Một lỗ hổng được khai thác thành công có thể chạy dưới ngưỡng lỗi bình thường hoặc không lỗi; vì vậy preventive controls, audit và kiểm thử security boundaries luôn là điều kiện chính.
+**High error rates are only a possible symptom.** Successful exploits can run below normal error noise or produce zero errors; preventive controls, audits, and boundary testing always come first.
 
-## 72. Tổng kết
+## 72. Summary
 
-**High error rate** là một tín hiệu vận hành và bảo mật quan trọng khi được định nghĩa đúng, đo đúng và đối chiếu với các nguồn phù hợp. Nó giúp phát hiện regression, quá tải, parser/query errors, sự cố policy dependencies và những hành vi có thể liên quan injection. Nhưng **không có phép suy luận “nhiều lỗi = đã bị injection”** và cũng không có phép suy luận “ít lỗi = không có lỗ hổng”.
+A **High error rate** is an important operational and security signal when accurately defined, measured, and cross-referenced against proper sources. It surfaces regressions, saturation, parser/query bugs, policy-dependency outages, and potential injection indicators. Yet **you cannot infer “many errors = exploited by injection”**, nor **“few errors = zero vulnerabilities”**.
 
-Sáu nguyên tắc chính:
+Six core principles:
 
-1. **Đo đúng tỷ lệ.** Chia lỗi cho requests cùng scope/time/source; xem cả absolute count, low-traffic và counter resets.
-2. **Phân loại đúng lỗi.** 4xx do validation/authorization có thể là defense success; 5xx là availability signal; SQL/NoSQL/template errors cần root-cause review.
-3. **Đo nhiều chiều.** Kết hợp logs/metrics/traces/audit, latency/saturation, policy outcomes và deployment markers.
-4. **Bảo vệ telemetry.** Không dùng raw input/SQL/PII làm metrics labels hoặc log mặc định; theo dõi chính pipeline.
-5. **Alert có ngữ cảnh.** Dùng minimum volume, multi-window, SLO burn rate và severity theo tài sản/capability, kết hợp phát hiện high-impact events độc lập.
-6. **Phản ứng an toàn.** Không giảm error rate bằng cách tắt validation/authz, fallback sang unsafe queries, bỏ tenant filters hoặc cho phép tools chạy khi policy lỗi.
+1. **Measure ratios accurately.** Divide errors by requests sharing scope, time, and source; track absolute counts, low traffic, and counter resets.
+2. **Classify errors accurately.** 4xx from validation/authorization can reflect successful defense; 5xx indicates availability; SQL/NoSQL/template errors require root-cause checks.
+3. **Measure across dimensions.** Pair logs/metrics/traces/audits with latency/saturation, policy outcomes, and deploy markers.
+4. **Protect telemetry.** Never put raw inputs, SQL, or PII into metric labels or default logs; monitor the pipeline itself.
+5. **Alert in context.** Use minimum volumes, multi-window rules, SLO burn rates, and asset/capability-aware severity while catching high-impact standalone events.
+6. **Respond safely.** Never lower error rates by turning off validation/authz, falling back to unsafe queries, dropping tenant filters, or letting tools run when policies fail.
 
-Một luồng thực tế là **định nghĩa error taxonomy → instrument bounded events → tính error ratios/volumes đúng → so sánh baseline/SLO → tương quan audit/traces/deploy → xác minh trust boundary và side effects → remediate without fail-open → regression tests**.
+A practical workflow: **define error taxonomy → instrument bounded events → compute ratios/volumes accurately → compare against baselines/SLOs → correlate audits/traces/deploys → verify trust boundaries and side effects → remediate without failing open → regression test**.
 
-Mục tiêu của monitoring không phải làm dashboard luôn xanh, mà là **biết khi nào và vì sao hệ thống lệch khỏi hành vi bảo mật dự kiến**, có đủ bằng chứng để xử lý và không biến việc giảm lỗi thành một lỗ hổng injection mới.
+Monitoring's goal is not keeping dashboards perpetually green, but **knowing when and why the system deviates from intended secure behavior**, holding sufficient safe evidence to act, and never turning error reduction into a new injection hole.

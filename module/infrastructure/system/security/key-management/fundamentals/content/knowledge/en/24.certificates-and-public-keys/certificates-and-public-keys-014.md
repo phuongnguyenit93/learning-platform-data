@@ -1,302 +1,302 @@
-# Certificate và private key lifecycle
+# Certificate and Private Key Lifecycle
 
-Trong chương **Certificate và public key** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này trình bày vòng đời của chứng thư số và khóa riêng từ khi tạo đến khi ngừng sử dụng và hủy. Chứng thư và private key có quan hệ mật thiết nhưng không phải cùng một tài sản: chứng thư là dữ liệu công khai do CA ký để liên kết danh tính với public key; private key là bí mật cho phép chủ thể thực hiện thao tác ký, giải mã hoặc xác thực. Quản lý an toàn cần theo dõi cả hai, cùng các bản sao, quyền truy cập và dữ liệu phụ thuộc.
+Within the **Certificates and Public Keys** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson covers the lifecycle of digital certificates and private keys from creation through retirement and destruction. A certificate and its private key are closely related yet are not the same asset: a certificate is public data signed by a CA to bind an identity to a public key; a private key is a secret enabling the subject to perform signing, decryption, or authentication operations. Secure management requires tracking both, along with copies, access permissions, and dependent data.
 
-## 1. Hai tài sản có vòng đời liên kết
+## 1. Two Assets with Coupled Lifecycles
 
-**Certificate** là cấu trúc dữ liệu được CA ký, chứa public key, thông tin chủ thể, issuer, thời hạn, serial number, mục đích sử dụng và các ràng buộc khác. Chứng thư cho phép bên khác kiểm tra public key thuộc về danh tính nào và có được CA tin cậy xác nhận hay không.
+A **certificate** is a CA-signed data structure containing a public key, subject details, issuer, validity period, serial number, usage purposes, and other constraints. A certificate enables other parties to verify which identity a public key belongs to and whether a trusted CA attested it.
 
-**Private key** là phần bí mật của cặp khóa bất đối xứng. Chủ thể dùng nó để tạo chữ ký số hoặc thực hiện thao tác giải mã tùy thuật toán và thiết kế. Private key phải được bảo vệ khỏi truy cập, sao chép và sử dụng trái phép. Public key có thể được công bố; private key không được gửi cho CA cùng CSR và không được phân phối như một phần của chứng thư.
+A **private key** is the secret part of an asymmetric key pair. The subject uses it to generate digital signatures or perform decryption operations depending on the algorithm and design. The private key must be protected from unauthorized access, copying, and use. The public key can be published; the private key must never be sent to the CA with a CSR and must not be distributed as part of a certificate.
 
-| Thành phần | Tính chất | Vai trò |
+| Component | Nature | Role |
 |---|---|---|
-| Private key | Bí mật, cần kiểm soát chặt | Ký, giải mã hoặc chứng minh quyền sở hữu khóa theo giao thức |
-| Public key | Có thể công bố | Xác minh chữ ký hoặc tham gia trao đổi khóa theo thuật toán |
-| Certificate | Công khai, được CA ký | Liên kết public key với danh tính và giới hạn sử dụng |
-| Certificate chain | Các chứng thư liên kết theo quan hệ issuer | Cho phép xây dựng đường dẫn xác minh tới trust anchor |
-| Trust store | Danh sách trust anchor hoặc chứng thư được cấu hình tin cậy | Xác định điểm tin cậy mà ứng dụng dùng để xác minh chain |
+| Private key | Secret, strictly controlled | Signs, decrypts, or proves key possession per protocol |
+| Public key | Can be published | Verifies signatures or participates in key exchange per algorithm |
+| Certificate | Public, CA-signed | Binds public key to identity and restricts usage |
+| Certificate chain | Certificates linked by issuer relationship | Enables building a verification path to a trust anchor |
+| Trust store | List of trust anchors or trusted configured certificates | Defines trust points an application uses to verify chains |
 
-Một private key có thể tồn tại trước khi chứng thư được cấp và có thể tiếp tục tồn tại sau khi chứng thư hết hạn. Ngược lại, chứng thư có thể được sao chép và phân phối rộng rãi mà không làm lộ private key. Vì thế, trạng thái của chứng thư không thể được dùng thay cho trạng thái của private key.
+A private key may exist before a certificate is issued and may continue existing after the certificate expires. Conversely, a certificate can be copied and distributed widely without exposing the private key. Therefore, certificate status cannot be used as a substitute for private key status.
 
-## 2. Vòng đời tổng thể
+## 2. Overall Lifecycle
 
-Vòng đời thường gồm các giai đoạn sau:
+The lifecycle typically consists of the following stages:
 
-1. **Planning:** xác định danh tính, mục đích sử dụng, thuật toán, thời hạn và chính sách.
-2. **Key generation:** tạo cặp khóa bằng nguồn ngẫu nhiên an toàn và trong môi trường phù hợp.
-3. **Enrollment:** tạo CSR, xác minh danh tính và yêu cầu CA cấp chứng thư.
-4. **Issuance:** CA phát hành chứng thư sau khi xác minh yêu cầu và áp dụng policy.
-5. **Provisioning:** liên kết chứng thư với private key và phân phối tới đúng dịch vụ hoặc thiết bị.
-6. **Active use:** sử dụng private key theo quyền được cấp, đồng thời kiểm tra chứng thư và chain.
-7. **Monitoring:** theo dõi thời hạn, trạng thái, vị trí, quyền truy cập và dấu hiệu lộ khóa.
-8. **Renewal hoặc rotation:** gia hạn chứng thư và quyết định có tiếp tục dùng key pair cũ hay tạo key pair mới.
-9. **Retirement, revocation hoặc archival:** ngừng cấp phát, thu hồi chứng thư khi cần và giữ lại tài sản cần thiết cho xác minh hoặc giải mã lịch sử.
-10. **Destruction:** hủy private key và các bản sao khi không còn nhu cầu hợp lệ.
+1. **Planning:** define identity, usage purpose, algorithm, validity period, and policy.
+2. **Key generation:** generate the key pair using a secure randomness source and inside an appropriate environment.
+3. **Enrollment:** create a CSR, verify identity, and request the CA to issue a certificate.
+4. **Issuance:** the CA issues the certificate after verifying the request and enforcing policy.
+5. **Provisioning:** bind the certificate to the private key and distribute it to the right service or device.
+6. **Active use:** use the private key per granted permissions while validating certificates and chains.
+7. **Monitoring:** track expiration, status, storage locations, access permissions, and indicators of key exposure.
+8. **Renewal or rotation:** renew the certificate and decide whether to keep the existing key pair or generate a new key pair.
+9. **Retirement, revocation, or archival:** stop issuance, revoke the certificate when needed, and retain assets necessary for historical verification or decryption.
+10. **Destruction:** destroy the private key and copies when no valid need remains.
 
-Không phải mọi loại khóa đều đi qua các giai đoạn giống hệt nhau. Khóa TLS server, khóa ký mã nguồn, khóa ký tài liệu và khóa giải mã có mục đích cũng như yêu cầu lưu giữ khác nhau. Chính sách cần phân loại trước khi quy định backup, rotation và destruction.
+Not all key types go through identical stages. TLS server keys, code signing keys, document signing keys, and decryption keys have different purposes and retention requirements. Policies must classify keys before defining backup, rotation, and destruction rules.
 
-## 3. Planning: xác định mục đích và policy
+## 3. Planning: Defining Purpose and Policy
 
-Trước khi tạo key pair, certificate owner cần xác định:
+Before generating a key pair, the certificate owner must determine:
 
-- Danh tính hoặc dịch vụ mà chứng thư đại diện.
-- Subject và Subject Alternative Name (SAN), bao gồm DNS name, IP hoặc URI SAN nếu phù hợp.
-- Mục đích: TLS server, TLS client, ký mã nguồn, ký tài liệu, email hay giải mã.
-- Thuật toán, độ dài khóa hoặc elliptic curve được policy chấp thuận.
-- Nơi tạo và lưu private key: phần mềm, HSM, TPM, smart card hoặc thiết bị chuyên dụng.
-- Private key có được phép export hay phải non-exportable.
-- Thời hạn chứng thư, cryptoperiod của khóa và thời điểm bắt đầu renewal.
-- Ai được yêu cầu, phê duyệt, sử dụng, backup, phục hồi và hủy.
-- Dữ liệu hoặc chữ ký nào sẽ phụ thuộc vào khóa trong thời gian dài.
+- The identity or service the certificate represents.
+- Subject and Subject Alternative Name (SAN), including DNS names, IPs, or URI SANs if applicable.
+- Purpose: TLS server, TLS client, code signing, document signing, email, or decryption.
+- Algorithm, key length, or elliptic curve approved by policy.
+- Where to generate and store the private key: software, HSM, TPM, smart card, or dedicated device.
+- Whether the private key is allowed to be exported or must be non-exportable.
+- Certificate lifetime, key cryptoperiod, and when renewal begins.
+- Who may request, approve, use, back up, recover, and destroy.
+- Which data or signatures will depend on the key over the long term.
 
-Không nên dùng một cặp khóa cho nhiều mục đích khác nhau nếu policy hoặc mô hình đe dọa yêu cầu tách biệt. Chẳng hạn, khóa ký số và khóa giải mã có quyền hạn cũng như nhu cầu lưu giữ khác nhau. Tách mục đích giúp giới hạn tác động khi một khóa bị lộ hoặc cần hủy.
+Do not use a single key pair for multiple different purposes if policy or the threat model calls for separation. For instance, signing keys and decryption keys have different permissions and retention needs. Separating purposes limits the impact when a key is exposed or needs destruction.
 
-## 4. Tạo private key an toàn
+## 4. Secure Private Key Generation
 
-Private key phải được tạo bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG) và thuật toán được phê duyệt. Không tự tạo khóa bằng timestamp, chuỗi dễ đoán, dữ liệu người dùng hoặc random generator thông thường.
+Private keys must be generated with a Cryptographically Secure Pseudorandom Number Generator (CSPRNG) and approved algorithms. Do not manually create keys from timestamps, predictable strings, user data, or ordinary random generators.
 
-Các lựa chọn lưu giữ phổ biến:
+Common storage options:
 
-| Môi trường | Đặc điểm | Khi phù hợp |
+| Environment | Characteristics | When Suitable |
 |---|---|---|
-| Software keystore | Khóa được bảo vệ bằng quyền hệ điều hành và cơ chế mã hóa của kho | Ứng dụng có mức rủi ro phù hợp và kiểm soát host tốt |
-| HSM | Khóa có thể được tạo và sử dụng bên trong thiết bị; hỗ trợ policy và kiểm soát phần cứng | Khóa CA, ký số quan trọng hoặc workload có yêu cầu bảo vệ cao |
-| TPM | Khóa được gắn với phần cứng và trạng thái thiết bị theo khả năng nền tảng | Danh tính thiết bị, boot hoặc workload cục bộ |
-| Smart card/token | Khóa được giữ trong thiết bị người dùng, thao tác có thể yêu cầu PIN hoặc xác nhận | Chữ ký cá nhân và xác thực người dùng |
-| Cloud KMS/HSM | Dịch vụ quản lý tạo, lưu, sử dụng và policy của khóa | Hệ thống cloud cần kiểm soát tập trung và audit |
+| Software keystore | Key protected by OS permissions and store encryption mechanisms | Applications with matching risk level and strong host controls |
+| HSM | Key can be generated and used inside the device; supports policies and hardware controls | CA keys, critical digital signing, or workloads with high protection needs |
+| TPM | Key bound to hardware and device state per platform capabilities | Device identity, boot, or local workloads |
+| Smart card/token | Key held in user device; operations may require PIN or confirmation | Personal signing and user authentication |
+| Cloud KMS/HSM | Managed service for key creation, storage, usage, and policies | Cloud systems needing centralized control and auditing |
 
-Ưu tiên tạo private key ngay trong HSM hoặc thiết bị bảo vệ khóa khi cần bảo đảm khóa không thể export. Nếu cần export, phải dùng cơ chế wrapping hoặc backup được nền tảng hỗ trợ, mã hóa bằng khóa bảo vệ độc lập và giới hạn người có quyền mở bản sao.
+Prefer generating private keys directly inside an HSM or key-protection device when non-exportability must be guaranteed. If export is required, use platform-supported wrapping or backup mechanisms, encrypted with an independent protection key, limiting who may unwrap copies.
 
-Private key không được đưa vào source code, image container, file cấu hình công khai, ticket, chat hoặc log. Quyền đọc file và quyền gọi thao tác ký/giải mã cần được xem xét riêng: một ứng dụng có thể được phép yêu cầu HSM ký mà không được phép lấy private key ra ngoài.
+Private keys must never be placed in source code, container images, public config files, tickets, chats, or logs. File read permissions and permissions to invoke sign/decrypt operations must be evaluated separately: an application may be allowed to ask an HSM to sign without being allowed to extract the private key.
 
-## 5. Enrollment: CSR và xác minh danh tính
+## 5. Enrollment: CSR and Identity Verification
 
-Certificate Signing Request (CSR) thường chứa public key, subject, SAN và các thông tin yêu cầu khác. CSR được ký bằng private key tương ứng để chứng minh người yêu cầu đang nắm giữ khóa riêng. CSR không chứa private key.
+A Certificate Signing Request (CSR) typically contains the public key, subject, SAN, and other requested details. The CSR is signed with the corresponding private key to prove the requester holds the private key. A CSR does not contain the private key.
 
-Quy trình enrollment:
+Enrollment workflow:
 
-1. Tạo key pair trong môi trường đã được phê duyệt.
-2. Tạo CSR từ public key và thông tin danh tính cần chứng nhận.
-3. Gửi CSR qua cổng hoặc API của CA.
-4. Xác minh quyền kiểm soát tên miền, tổ chức, thiết bị hoặc danh tính người yêu cầu.
-5. CA kiểm tra policy, profile, thuật toán và các ràng buộc.
-6. CA chấp thuận hoặc từ chối yêu cầu và ghi lại quyết định.
+1. Generate the key pair in an approved environment.
+2. Create the CSR from the public key and identity details to be certified.
+3. Submit the CSR via the CA's portal or API.
+4. Verify domain control, organization, device, or requester identity.
+5. CA checks policy, profile, algorithm, and constraints.
+6. CA approves or rejects the request and logs the decision.
 
-Với chứng thư TLS công khai, CA có thể yêu cầu DNS challenge hoặc HTTP challenge để xác minh quyền kiểm soát tên miền. Với PKI nội bộ, quy trình có thể yêu cầu ticket, owner approval hoặc xác nhận của quản trị viên PKI.
+For public TLS certificates, the CA may require DNS or HTTP challenges to verify domain control. For internal PKIs, the workflow may require a ticket, owner approval, or confirmation from a PKI administrator.
 
-Người yêu cầu không được tự quyết định danh tính ngoài phạm vi được ủy quyền. CA phải áp dụng profile phù hợp để tránh cấp chứng thư có SAN, EKU hoặc quyền sử dụng vượt quá nhu cầu.
+Requesters must not self-assign identities beyond their authorized scope. The CA must enforce an appropriate profile to avoid issuing certificates with excessive SANs, EKUs, or usage privileges.
 
-## 6. Issuance: cấp và kiểm tra chứng thư
+## 6. Issuance: Issuing and Checking Certificates
 
-Sau khi xác minh, CA tạo chứng thư mới và ký bằng CA private key. Chứng thư thường có serial number, issuer, subject, public key, thời hạn, Key Usage, Extended Key Usage (EKU), Basic Constraints và chữ ký CA.
+After verification, the CA creates a new certificate and signs it with the CA private key. The certificate typically includes serial number, issuer, subject, public key, validity period, Key Usage, Extended Key Usage (EKU), Basic Constraints, and the CA signature.
 
-Trước khi triển khai, owner cần kiểm tra:
+Before deploying, the owner must check:
 
-- Subject và SAN đúng với dịch vụ hoặc chủ thể.
-- Public key trong chứng thư khớp với private key đã tạo.
-- Issuer và chain dẫn tới trust anchor được chấp nhận.
-- Not Before và Not After phù hợp với kế hoạch.
-- Key Usage và EKU phù hợp mục đích.
-- Thuật toán, độ dài khóa và certificate policy đáp ứng yêu cầu.
-- Serial number và fingerprint được ghi vào inventory.
+- Subject and SAN match the service or entity.
+- Public key in the certificate matches the generated private key.
+- Issuer and chain lead to an accepted trust anchor.
+- Not Before and Not After align with the plan.
+- Key Usage and EKU fit the intended purpose.
+- Algorithm, key length, and certificate policy meet requirements.
+- Serial number and fingerprint are recorded in inventory.
 
-Chứng thư được phát hành thành công không có nghĩa nó đã được triển khai đúng. Nếu chứng thư không khớp private key, ứng dụng không thể thực hiện thao tác cần thiết. Nếu chain thiếu intermediate hoặc client không tin cậy CA, kết nối có thể thất bại.
+A successfully issued certificate does not mean it has been deployed properly. If the certificate does not match the private key, the application cannot perform required operations. If the chain is missing intermediates or clients do not trust the CA, connections may fail.
 
-## 7. Provisioning và phân phối
+## 7. Provisioning and Distribution
 
-Provisioning là quá trình đưa certificate, chain và tham chiếu tới private key vào đúng dịch vụ, thiết bị hoặc người dùng. Cần bảo đảm chứng thư được gắn với đúng key handle hoặc private key, đúng môi trường và đúng endpoint.
+Provisioning is the process of delivering the certificate, chain, and reference to the private key into the right service, device, or user. Ensure the certificate is bound to the exact key handle or private key, right environment, and right endpoint.
 
-Các nguyên tắc:
+Principles:
 
-- Phân phối chứng thư công khai và chain qua kênh xác thực.
-- Không gửi private key cùng certificate cho các bên chỉ cần xác minh.
-- Nếu cần chuyển private key, dùng cơ chế export/wrapping được phê duyệt và truyền qua kênh bảo mật.
-- Giới hạn quyền đọc và sử dụng private key theo service identity.
-- Kiểm soát quyền ghi keystore, secret volume và cấu hình TLS.
-- Triển khai theo phiên bản, có kiểm tra tính toàn vẹn và khả năng rollback.
-- Với cluster, xác minh tất cả node và vùng đều dùng đúng cặp certificate/private key.
+- Distribute public certificates and chains over authenticated channels.
+- Do not send the private key along with the certificate to parties that only need to verify.
+- If moving a private key is necessary, use an approved export/wrapping mechanism and transmit over a secure channel.
+- Restrict read and usage access on the private key by service identity.
+- Control write access to keystores, secret volumes, and TLS configurations.
+- Deploy with versioning, integrity checks, and rollback capability.
+- For clusters, verify all nodes and regions use the right certificate/private key pair.
 
-Với mTLS, mỗi bên có thể cần certificate và private key riêng. Trust store của mỗi bên chứa trust anchor để xác minh chứng thư peer. Không nhầm trust store với nơi lưu private key của chính workload.
+With mTLS, each party may need its own certificate and private key. Each party's trust store holds trust anchors to verify peer certificates. Do not confuse the trust store with where the workload's own private key is stored.
 
-## 8. Active use: sử dụng private key và certificate
+## 8. Active Use: Using Private Keys and Certificates
 
-Private key chỉ nên được sử dụng cho mục đích đã được phê duyệt. Ứng dụng có thể gọi thao tác ký hoặc giải mã thông qua HSM/KMS mà không đọc key material. Mỗi lần sử dụng quan trọng cần gắn với principal, key ID, operation và audit record.
+Private keys should only be used for approved purposes. Applications can invoke signing or decryption operations via HSM/KMS without reading raw key material. Each critical usage must tie to a principal, key ID, operation, and audit record.
 
-Một số ví dụ:
+Examples:
 
-| Mục đích | Cách sử dụng private key | Vai trò certificate |
+| Purpose | Private Key Usage | Certificate Role |
 |---|---|---|
-| TLS server authentication | Ký dữ liệu handshake theo giao thức và bộ mật mã được thương lượng | Cung cấp danh tính server và public key cho client |
-| TLS client authentication | Chứng minh danh tính client trong mTLS | Cho server xác minh client certificate và chain |
-| Code signing | Ký hash của artifact hoặc gói phần mềm | Liên kết public key với publisher và chính sách ký |
-| Document signing | Ký dữ liệu tài liệu hoặc hash theo chuẩn chữ ký | Cung cấp danh tính người ký và thông tin xác minh |
-| Decryption | Thực hiện thao tác giải mã theo thuật toán | Cung cấp public key và danh tính liên quan; tùy hệ thống, certificate có thể phục vụ trao đổi khóa |
+| TLS server authentication | Signs handshake data per negotiated protocol and cipher suite | Provides server identity and public key to clients |
+| TLS client authentication | Proves client identity in mTLS | Enables server to verify client certificate and chain |
+| Code signing | Signs hash of artifact or software package | Binds public key to publisher and signing policy |
+| Document signing | Signs document data or hash per signature standard | Provides signer identity and verification details |
+| Decryption | Performs decryption operation per algorithm | Provides public key and related identity; depending on system, certificate may support key exchange |
 
-Trong TLS 1.3, certificate private key thường dùng để ký xác thực handshake. Khóa mã hóa dữ liệu phiên được thiết lập từ cơ chế trao đổi khóa, thường là ephemeral Diffie-Hellman; không nên mô tả private key của certificate như khóa trực tiếp mã hóa toàn bộ lưu lượng TLS.
+In TLS 1.3, the certificate private key is typically used to sign handshake authentication. Session data encryption keys are established from a key exchange mechanism, usually ephemeral Diffie-Hellman; do not describe a certificate's private key as directly encrypting all TLS traffic.
 
-Khi sử dụng, ứng dụng cần kiểm tra chain, hostname hoặc danh tính peer, thời hạn, mục đích và trạng thái thu hồi theo policy. Certificate hợp lệ về chữ ký không tự động cấp quyền nghiệp vụ cho chủ thể; authorization vẫn là quyết định riêng của ứng dụng.
+During active use, applications must validate chains, peer hostnames or identities, validity periods, purposes, and revocation status per policy. A certificate with a valid signature does not automatically grant business permissions to the subject; authorization remains a separate application decision.
 
-## 9. Monitoring và quản lý inventory
+## 9. Monitoring and Inventory Management
 
-Một hệ thống quản lý vòng đời cần biết chứng thư và private key đang ở đâu, ai chịu trách nhiệm và trạng thái hiện tại là gì.
+A lifecycle management system must know where certificates and private keys reside, who is accountable, and what their current status is.
 
-Inventory nên ghi:
+Inventory should record:
 
-- Certificate ID, serial number, fingerprint, issuer và chain.
-- Subject, SAN, Key Usage, EKU và certificate policy.
-- Not Before, Not After và trạng thái renewal.
-- Public key algorithm, key size/curve và fingerprint.
-- Key ID hoặc HSM object reference tương ứng với private key.
-- Vị trí lưu, môi trường, endpoint, application owner và technical owner.
-- Key generation time, cryptoperiod, lần rotation gần nhất và trạng thái export.
-- Quyền sử dụng, backup/escrow, tham chiếu dữ liệu phụ thuộc và trạng thái destruction.
+- Certificate ID, serial number, fingerprint, issuer, and chain.
+- Subject, SAN, Key Usage, EKU, and certificate policy.
+- Not Before, Not After, and renewal status.
+- Public key algorithm, key size/curve, and fingerprint.
+- Key ID or HSM object reference corresponding to the private key.
+- Storage location, environment, endpoint, application owner, and technical owner.
+- Key generation time, cryptoperiod, last rotation timestamp, and export status.
+- Usage permissions, backup/escrow, dependent data references, and destruction status.
 
-Theo dõi cả chứng thư trong inventory và chứng thư endpoint thực sự trình bày. Sự khác biệt có thể chỉ ra rollout chưa hoàn tất, node cũ chưa được cập nhật hoặc một thiết bị vẫn dùng certificate đã hết hạn.
+Monitor both certificates in inventory and certificates actually presented by endpoints. Discrepancies can indicate incomplete rollouts, un-updated legacy nodes, or a device still using an expired certificate.
 
-Thiết lập cảnh báo trước khi certificate hết hạn và theo dõi dấu hiệu private key bị sử dụng bất thường. Cảnh báo cần gắn với owner và quy trình xử lý, không chỉ tạo thông báo chung trong hệ thống giám sát.
+Configure alerts before certificates expire and monitor for anomalous private key usage. Alerts must link to an owner and remediation procedure rather than just generating generic messages in a monitoring system.
 
-## 10. Renewal và key rotation
+## 10. Renewal and Key Rotation
 
-Certificate renewal là cấp chứng thư mới để thay thế hoặc tiếp nối chứng thư hiện tại. Key rotation là thay cặp khóa hoặc chuyển sang key version mới. Hai thao tác có thể diễn ra cùng nhau nhưng không đồng nghĩa.
+Certificate renewal is issuing a new certificate to replace or succeed an existing certificate. Key rotation is replacing the key pair or switching to a new key version. The two actions can happen together but are not synonymous.
 
-| Trường hợp | Certificate | Private key |
+| Case | Certificate | Private Key |
 |---|---|---|
-| Renewal giữ key pair | Chứng thư mới được cấp cho public key hiện tại | Tiếp tục dùng private key cũ |
-| Renewal có rekey | Chứng thư mới gắn với public key mới | Tạo và triển khai private key mới |
-| Reissue | CA cấp lại chứng thư theo thay đổi hoặc lỗi | Có thể giữ hoặc thay khóa tùy nguyên nhân |
-| Compromise response | Chứng thư cũ cần được revoke theo policy | Tạo khóa mới và cô lập/hủy khóa bị lộ sau khi xử lý điều tra |
+| Renewal keeping key pair | New certificate issued for current public key | Continues using old private key |
+| Renewal with rekey | New certificate bound to new public key | Generates and deploys new private key |
+| Reissue | CA re-issues certificate due to change or error | May keep or replace key depending on cause |
+| Compromise response | Old certificate must be revoked per policy | Generates new key and isolates/destroys exposed key after investigation handling |
 
-Quy trình rotation nên gồm:
+A rotation workflow should include:
 
-1. Tạo key pair mới bằng cơ chế an toàn.
-2. Tạo CSR và yêu cầu CA cấp certificate mới.
-3. Kiểm tra public key, SAN, EKU, validity và chain.
-4. Phân phối certificate mới cùng tham chiếu private key mới.
-5. Triển khai theo đợt và kiểm thử từ client thực tế.
-6. Xác nhận mọi endpoint đã dùng key pair mới.
-7. Retire hoặc revoke certificate cũ theo tình trạng.
-8. Xử lý private key cũ theo nhu cầu giải mã, xác minh và retention.
+1. Generate a new key pair securely.
+2. Create a CSR and request the CA to issue a new certificate.
+3. Verify public key, SAN, EKU, validity, and chain.
+4. Distribute the new certificate along with the new private key reference.
+5. Roll out in stages and test from real clients.
+6. Confirm all endpoints are using the new key pair.
+7. Retire or revoke the old certificate depending on circumstances.
+8. Handle the old private key according to decryption, verification, and retention needs.
 
-Nếu có certificate pinning, thiết bị ngoại tuyến hoặc đối tác cố định fingerprint, cần phối hợp cập nhật trước khi chuyển đổi. Không xóa key pair cũ trước khi xác nhận mọi hệ thống phụ thuộc đã chuyển sang phiên bản mới hoặc có kế hoạch lưu giữ hợp lệ.
+If certificate pinning, offline devices, or fingerprint-pinned partners exist, coordinate updates prior to switching. Do not delete the old key pair before confirming all dependent systems have migrated to the new version or have a valid retention plan.
 
-## 11. Expiration, revocation và trạng thái khóa
+## 11. Expiration, Revocation, and Key States
 
-Các trạng thái sau cần được phân biệt:
+The following states must be distinguished:
 
-| Sự kiện | Ảnh hưởng đến certificate | Ảnh hưởng đến private key |
+| Event | Impact on Certificate | Impact on Private Key |
 |---|---|---|
-| Expiration | Chứng thư hết thời hạn; bên xác minh thường từ chối theo policy | Private key vẫn tồn tại và có thể vẫn thực hiện phép toán |
-| Revocation | CA công bố chứng thư không còn đáng tin cậy trước hạn | Không tự động xóa hoặc zeroize private key |
-| Disable key | Tùy nền tảng, thao tác sử dụng private key bị chặn | Key material thường vẫn còn và có thể bật lại |
-| Key compromise | Certificate cần được xem xét revoke/distrust | Private key phải được cô lập, thay thế và xử lý theo incident response |
-| Destruction | Chứng thư công khai có thể vẫn được lưu để kiểm tra lịch sử | Private key và mọi bản sao có thể phục hồi bị loại bỏ |
+| Expiration | Certificate passes validity; verifiers typically reject per policy | Private key still exists and can still perform operations |
+| Revocation | CA publishes that certificate is no longer trusted early | Does not automatically delete or zeroize the private key |
+| Disable key | Depending on platform, operations using the private key are blocked | Key material usually remains and can be re-enabled |
+| Key compromise | Certificate must be evaluated for revocation/distrust | Private key must be isolated, replaced, and handled per incident response |
+| Destruction | Public certificate may still be kept for historical auditing | Private key and all recoverable copies are eliminated |
 
-Certificate expiration không hủy private key. Revocation cũng không xóa key material. Nếu private key bị lộ, chỉ cấp chứng thư mới nhưng dùng lại public key cũ không khắc phục được rủi ro. Cần tạo cặp khóa mới và xử lý chứng thư cũ.
+Certificate expiration does not destroy the private key. Revocation also does not delete key material. If a private key is exposed, merely issuing a new certificate while reusing the old public key does not fix the risk. You must generate a new key pair and handle the old certificate.
 
-Trạng thái thu hồi có thể được phân phối qua CRL, OCSP hoặc cơ chế của nền tảng. Client phải có chính sách kiểm tra phù hợp; không phải mọi ứng dụng đều xử lý revocation giống nhau. Với CA root bị compromise, cần cập nhật trust store hoặc chính sách distrust; chỉ revoke leaf certificate có thể không đủ.
+Revocation status may be distributed via CRL, OCSP, or platform mechanisms. Clients must have appropriate checking policies; not all applications handle revocation identically. For a compromised root CA, trust stores or distrust policies must be updated; merely revoking leaf certificates may not suffice.
 
-## 12. Backup và archival private key
+## 12. Private Key Backup and Archival
 
-Không phải private key nào cũng nên được backup. Quyết định phụ thuộc mục đích:
+Not every private key should be backed up. The decision depends on purpose:
 
-- **TLS server authentication key:** thường có thể tạo key pair mới khi thay thế; backup cần cân nhắc lợi ích phục hồi với rủi ro mở rộng số bản private key.
-- **Code signing key:** backup có thể cần cho tính liên tục, nhưng phải được kiểm soát nghiêm ngặt vì có thể tạo chữ ký giả mạo.
-- **Document signing key:** cần phân biệt việc giữ bằng chứng xác minh chữ ký với việc giữ private key để ký mới.
-- **Decryption key:** có thể cần lưu giữ lâu dài để giải mã dữ liệu đã mã hóa trong quá khứ; hủy quá sớm có thể làm mất dữ liệu.
-- **CA private key:** có phạm vi ảnh hưởng lớn, cần policy backup, HSM, dual control và kế hoạch disaster recovery riêng.
+- **TLS server authentication keys:** can usually generate a new key pair on replacement; backup must weigh recovery benefit against the risk of multiplying private key copies.
+- **Code signing keys:** backups may be needed for continuity, yet must be strictly controlled since forged signatures could be created.
+- **Document signing keys:** distinguish retaining signature verification evidence from retaining private keys to create new signatures.
+- **Decryption keys:** may require long-term retention to decrypt data encrypted in the past; premature destruction causes data loss.
+- **CA private keys:** have vast impact scope and require dedicated backup, HSM, dual control, and disaster recovery plans.
 
-Nếu backup private key được cho phép:
+If private key backup is permitted:
 
-1. Chỉ tạo bản sao qua cơ chế được phê duyệt.
-2. Mã hóa hoặc wrap bằng backup key độc lập.
-3. Lưu ở miền lỗi và miền quyền hạn tách biệt.
-4. Áp dụng dual control hoặc M-of-N khi cần.
-5. Ghi inventory, owner, vị trí, phiên bản và thời hạn lưu giữ.
-6. Kiểm tra khả năng phục hồi định kỳ trong môi trường kiểm soát.
-7. Hủy backup khi hết nhu cầu, đồng thời xử lý backup wrapping key theo dependency.
+1. Create copies only through approved mechanisms.
+2. Encrypt or wrap with an independent backup key.
+3. Store in separated fault domains and privilege domains.
+4. Enforce dual control or M-of-N where required.
+5. Record inventory, owner, location, version, and retention period.
+6. Test recoverability periodically in a controlled environment.
+7. Destroy backups when no longer needed, while handling backup wrapping keys per dependencies.
 
-Archival không có nghĩa là tiếp tục cho phép sử dụng private key. Khóa được lưu để giải mã dữ liệu cũ phải có policy chỉ cho phép decrypt, giới hạn người truy cập và ghi audit. Khóa ký đã nghỉ hưu thường không nên tiếp tục có quyền ký mới.
+Archival does not mean continuing to allow general private key usage. Keys kept to decrypt legacy data must have a decrypt-only policy, restricted access, and auditing. Retired signing keys should not normally retain permission to create new signatures.
 
-Để xác minh chữ ký lịch sử, tổ chức thường cần giữ public certificate, certificate chain, trạng thái thu hồi tại thời điểm liên quan, timestamp và dữ liệu kiểm chứng. Việc xác minh chữ ký không đòi hỏi giữ private key của người ký.
+For historical signature verification, organizations typically need to keep public certificates, certificate chains, revocation status at the relevant time, timestamps, and verification evidence. Verifying signatures does not require retaining the signer's private key.
 
-## 13. Xử lý private key bị compromise
+## 13. Handling a Compromised Private Key
 
-Khi nghi ngờ private key bị lộ, cần coi đây là sự cố bảo mật. Mục tiêu là ngăn sử dụng tiếp, xác định phạm vi và thiết lập danh tính mật mã mới.
+When a private key is suspected of exposure, treat it as a security incident. The goal is to stop further use, determine scope, and establish a new cryptographic identity.
 
-1. Cô lập host, token, HSM partition hoặc tài khoản có thể đã bị xâm phạm.
-2. Chặn thao tác ký/giải mã hoặc quyền sử dụng khóa theo mức khẩn cấp.
-3. Xác định thời điểm, nguồn, bản sao và đối tượng có thể đã truy cập private key.
-4. Tìm các certificate, service, artifact, dữ liệu hoặc chữ ký phụ thuộc.
-5. Tạo key pair mới trong môi trường tin cậy.
-6. Yêu cầu CA cấp certificate mới và triển khai lên mọi endpoint.
-7. Revoke certificate cũ và cập nhật CRL/OCSP hoặc trust policy theo quy trình.
-8. Đánh giá dữ liệu đã mã hóa, chữ ký đã tạo và khả năng giả mạo trong thời gian bị lộ.
-9. Bảo toàn bằng chứng điều tra theo quyền hạn; không tiếp tục phát tán private key.
-10. Hủy key material và các bản sao bị compromise sau khi xử lý yêu cầu điều tra/lưu giữ được phê duyệt.
+1. Isolate potentially compromised hosts, tokens, HSM partitions, or accounts.
+2. Block signing/decryption operations or key usage permissions on an emergency basis.
+3. Determine timestamp, source, copies, and actors that may have accessed the private key.
+4. Locate dependent certificates, services, artifacts, data, or signatures.
+5. Generate a new key pair in a trusted environment.
+6. Request the CA to issue a new certificate and deploy it to all endpoints.
+7. Revoke the old certificate and update CRL/OCSP or trust policies per workflow.
+8. Assess encrypted data, created signatures, and impersonation risk during the exposure window.
+9. Preserve forensic evidence per authorization; do not continue spreading the private key.
+10. Destroy key material and compromised copies after completing approved investigative/retention requirements.
 
-Đối với khóa ký, kẻ tấn công có thể tạo chữ ký giả trong thời gian private key bị kiểm soát. Đối với khóa giải mã, kẻ tấn công có thể đọc ciphertext đã thu thập nếu có đủ dữ liệu cần thiết. Việc thay khóa không thể làm dữ liệu đã bị giải mã hoặc sao chép trước đó trở lại bí mật.
+For signing keys, an attacker could create forged signatures while controlling the private key. For decryption keys, an attacker could read captured ciphertexts if they possess the required data. Rotating the key cannot make previously decrypted or copied data secret again.
 
-## 14. Destruction: hủy private key đúng cách
+## 14. Destruction: Destroying Private Keys Properly
 
-Private key cần được hủy khi hết nhu cầu hợp lệ, hết thời hạn lưu giữ hoặc sau khi thay thế/ứng phó sự cố theo policy. Hủy phải bao gồm mọi bản có thể phục hồi:
+Private keys must be destroyed when valid need ends, retention expires, or following replacement/incident response per policy. Destruction must cover all recoverable copies:
 
-- Key object trong KMS/HSM hoặc thiết bị bảo vệ.
-- File keystore, bản export và bản sao trong máy chủ.
-- Backup, replica, escrow và bản lưu ngoại tuyến.
-- Cache, bộ nhớ tạm, crash dump và các tiến trình có thể còn giữ key material.
-- Bản wrapping hoặc khóa bảo vệ backup có thể mở lại private key.
+- Key objects in KMS/HSM or protective devices.
+- Keystore files, exports, and copies on servers.
+- Backups, replicas, escrow, and offline copies.
+- Caches, swap/temp memory, crash dumps, and processes that may hold key material.
+- Wrapped copies or backup protection keys capable of unwrapping the private key.
 
-Với HSM, dùng thao tác xóa object hoặc zeroization đúng phạm vi theo hướng dẫn nhà cung cấp. Không zeroize toàn bộ thiết bị hoặc security domain nếu yêu cầu chỉ liên quan đến một key object. Với KMS, phân biệt disable, pending deletion và destruction hoàn tất; một yêu cầu xóa đang chờ chưa chứng minh key material đã bị hủy.
+For HSMs, use appropriately scoped object deletion or zeroization per vendor instructions. Do not zeroize the entire device or security domain if the requirement concerns only one key object. For KMS, distinguish disabling, pending deletion, and completed destruction; a pending deletion request does not prove key material has been destroyed.
 
-Với private key trong phần mềm, xóa file thông thường không bảo đảm dữ liệu biến mất khỏi snapshot, journal, SSD hoặc backup. Dùng cơ chế sanitization của nền tảng và xử lý tất cả bản sao theo chính sách.
+For software private keys, ordinary file deletion does not guarantee data disappears from snapshots, journals, SSDs, or backups. Use platform sanitization mechanisms and handle all copies per policy.
 
-Trước khi hủy, xác nhận dữ liệu còn phụ thuộc đã được chuyển đổi hoặc hết nhu cầu, không có legal hold và không còn yêu cầu giải mã lịch sử. Sau khi hủy, lưu bằng chứng gồm key ID, phiên bản, người phê duyệt, người thực hiện, thời điểm, phạm vi bản sao và kết quả xác minh; không lưu private key trong bằng chứng.
+Before destruction, confirm dependent data has been migrated or is no longer needed, no legal hold applies, and no historical decryption requirement remains. After destruction, retain evidence including key ID, version, approver, executor, timestamp, copy scope, and verification outcome; do not store the private key in the evidence.
 
-## 15. Certificate lifecycle và private key lifecycle theo loại sử dụng
+## 15. Certificate and Private Key Lifecycles by Use Case
 
-| Loại | Certificate lifecycle | Private key lifecycle |
+| Type | Certificate Lifecycle | Private Key Lifecycle |
 |---|---|---|
-| TLS server | Cấp, triển khai, theo dõi hạn, renew/revoke | Tạo, bảo vệ, dùng để xác thực handshake, rotate và hủy |
-| mTLS workload | Cấp tự động theo workload identity, thời hạn thường ngắn, renew liên tục | Tạo và rotate theo workload; hạn chế export và thu hồi khi workload bị loại bỏ |
-| Code signing | Cấp theo publisher, kiểm tra policy, renew hoặc revoke khi cần | Giữ trong HSM/token, kiểm soát phê duyệt ký, backup rất hạn chế và hủy khi hết nhu cầu |
-| Document signing | Chứng thư liên kết người ký, có thể cần timestamp và bằng chứng dài hạn | Kiểm soát quyền ký; giữ private key chỉ khi còn nhu cầu ký hợp lệ |
-| Decryption | Chứng thư có thể hỗ trợ phân phối public key và định danh | Có thể phải archive private key để giải mã dữ liệu cũ theo retention |
-| CA | CA certificate xác định issuer và chain tin cậy | CA private key có phạm vi rất lớn; cần HSM, ceremony, backup và destruction đặc biệt |
+| TLS server | Issue, deploy, monitor expiry, renew/revoke | Generate, protect, use to authenticate handshakes, rotate, and destroy |
+| mTLS workload | Auto-issue per workload identity, usually short-lived, continuous renewal | Generate and rotate with workload; restrict export and revoke when workload decommissions |
+| Code signing | Issue per publisher, check policy, renew or revoke as needed | Hold in HSM/token, control signing approvals, very limited backups, destroy when no longer needed |
+| Document signing | Certificate binds signer, may require timestamps and long-term evidence | Control signing rights; keep private key only while valid signing need exists |
+| Decryption | Certificate may assist public key distribution and identity | May need to archive private key to decrypt old data per retention |
+| CA | CA certificate defines issuer and trust chain | CA private key has huge scope; requires HSM, ceremony, special backup and destruction |
 
-Đặc biệt, CA private key không được quản lý như private key leaf thông thường. Compromise CA key có thể làm mất niềm tin vào nhiều chứng thư đã phát hành. Việc tạo, backup, rotation, revoke và destruction của CA key cần quy trình PKI riêng, phân quyền nhiều bên và kế hoạch thay trust anchor.
+In particular, CA private keys must not be managed like ordinary leaf private keys. Compromise of a CA key can undermine trust in many issued certificates. Creation, backup, rotation, revocation, and destruction of CA keys require dedicated PKI workflows, multi-party separation of duties, and trust anchor replacement plans.
 
-## 16. Ví dụ: vòng đời chứng thư TLS của một API
+## 16. Example: TLS Certificate Lifecycle of an API
 
-Một API doanh nghiệp dùng certificate với SAN là api.example.com. Private key được tạo trong HSM và không export được.
+An enterprise API uses a certificate with SAN api.example.com. The private key is generated in an HSM and is non-exportable.
 
-1. Owner xác nhận tên miền, mục đích TLS server và thời hạn chứng thư.
-2. HSM tạo key pair; public key được dùng để tạo CSR.
-3. CA xác minh quyền kiểm soát tên miền và phát hành certificate.
-4. Nhóm vận hành kiểm tra SAN, EKU, validity, chain và public key khớp HSM key handle.
-5. Certificate và intermediate chain được triển khai lên load balancer; private key vẫn nằm trong HSM.
-6. Monitoring theo dõi expiry và endpoint thực tế.
-7. Trước hạn, hệ thống tạo key pair mới trong HSM, yêu cầu certificate mới và triển khai theo đợt.
-8. Sau khi mọi node phục vụ certificate mới, certificate cũ được retire; nếu có compromise thì revoke.
-9. Private key cũ được hủy theo policy sau khi xác nhận không còn nhu cầu hợp lệ.
-10. Inventory và audit log ghi nhận key ID cũ/mới, certificate serial, người phê duyệt và kết quả.
+1. The owner confirms domain, TLS server purpose, and certificate lifetime.
+2. The HSM generates a key pair; the public key is used to build a CSR.
+3. The CA verifies domain control and issues the certificate.
+4. Operations checks SAN, EKU, validity, chain, and verifies the public key matches the HSM key handle.
+5. The certificate and intermediate chain are deployed onto the load balancer; the private key remains inside the HSM.
+6. Monitoring tracks expiry and live endpoints.
+7. Prior to expiration, the system generates a new key pair in the HSM, requests a new certificate, and rolls it out in stages.
+8. Once all nodes serve the new certificate, the old certificate is retired; if compromised, it is revoked.
+9. The old private key is destroyed per policy after confirming no valid need remains.
+10. Inventory and audit logs record old/new key IDs, certificate serial, approvers, and outcomes.
 
-Ví dụ này cho thấy certificate có thể được phân phối tới nhiều endpoint trong khi private key không cần rời HSM. Khi rekey, cả certificate và key reference phải được cập nhật đồng bộ.
+This example shows how a certificate can be distributed across many endpoints while the private key never needs to leave the HSM. Upon rekeying, both the certificate and the key reference must be updated synchronously.
 
-## 17. Checklist quản lý vòng đời
+## 17. Lifecycle Management Checklist
 
-- [ ] Đã xác định owner, danh tính, mục đích và policy cho certificate/key pair.
-- [ ] Private key được tạo bằng CSPRNG và thuật toán được phê duyệt.
-- [ ] Đã chọn môi trường lưu phù hợp; quyền export được giới hạn.
-- [ ] CSR chỉ chứa public key và thông tin yêu cầu, không chứa private key.
-- [ ] CA đã xác minh danh tính và phát hành đúng profile.
-- [ ] Certificate khớp private key, SAN, EKU, validity và chain đều hợp lệ.
-- [ ] Certificate và key reference được triển khai đúng endpoint.
-- [ ] Quyền sử dụng private key và audit được kiểm soát.
-- [ ] Inventory và cảnh báo expiry/rotation được cập nhật.
-- [ ] Renewal/rekey được kiểm thử trên mọi endpoint và client liên quan.
-- [ ] Revocation và compromise response có runbook.
-- [ ] Backup/archival có lý do, quyền hạn, wrapping và retention rõ ràng.
-- [ ] Private key cũ được giữ hoặc hủy theo mục đích, không theo trạng thái certificate đơn thuần.
-- [ ] Destruction bao gồm backup, replica, escrow và mọi bản có thể phục hồi.
+- [ ] Defined owner, identity, purpose, and policy for the certificate/key pair.
+- [ ] Private key generated using CSPRNG and an approved algorithm.
+- [ ] Appropriate storage environment selected; export permissions restricted.
+- [ ] CSR contains only public key and request info, not the private key.
+- [ ] CA verified identity and issued per the right profile.
+- [ ] Certificate matches private key, and SAN, EKU, validity, and chain are valid.
+- [ ] Certificate and key reference deployed to the right endpoints.
+- [ ] Private key usage permissions and auditing are controlled.
+- [ ] Inventory and expiry/rotation alerts are kept up to date.
+- [ ] Renewal/rekey tested across all relevant endpoints and clients.
+- [ ] Runbooks exist for revocation and compromise response.
+- [ ] Backup/archival have clear rationale, permissions, wrapping, and retention.
+- [ ] Old private keys are retained or destroyed based on purpose, not merely certificate status.
+- [ ] Destruction covers backups, replicas, escrow, and all recoverable copies.
 
-Certificate và private key lifecycle cần được quản lý như hai luồng tài sản có liên kết. Chứng thư xác nhận danh tính và public key; private key cung cấp khả năng thực hiện thao tác mật mã. Gia hạn chứng thư không tự động thay private key, hết hạn hoặc revoke chứng thư không tự động hủy private key, và hủy private key không xóa các chứng thư công khai đã phát hành. Khi tổ chức theo dõi rõ mục đích, quyền, phiên bản, phụ thuộc, retention và bằng chứng ở từng giai đoạn, hệ thống có thể duy trì xác thực đáng tin cậy, giảm thời gian phơi nhiễm khóa và kết thúc vòng đời an toàn.
+Certificate and private key lifecycles must be managed as two coupled asset streams. The certificate attests identity and public key; the private key provides the capability to perform cryptographic operations. Renewing a certificate does not automatically replace the private key, certificate expiration or revocation does not automatically destroy the private key, and destroying the private key does not erase previously issued public certificates. When an organization tracks purpose, permissions, versions, dependencies, retention, and evidence across every stage, systems maintain trustworthy authentication, reduce key exposure windows, and end lifecycles safely.

@@ -1,185 +1,185 @@
-# Lifecycle owner: Người chịu trách nhiệm quản trị vòng đời dữ liệu từ tạo lập đến xử lý kết thúc
+# Lifecycle owner: The accountable role for governing the data lifecycle from creation to end-of-life disposal
 
-Một nền tảng đặt lịch lưu thông tin liên hệ của khách hàng để xác nhận cuộc hẹn, tạo ticket hỗ trợ, gửi sự kiện tới analytics, ghi logs và sao lưu dữ liệu. Sau khi sản phẩm được chuyển cho đội mới, retention policy vẫn ghi “90 ngày sau khi đóng ticket” nhưng không rõ **ai có trách nhiệm xác nhận ticket đã hết mục đích, ai theo dõi bản sao ở vendor, ai phê duyệt ngoại lệ, ai kiểm chứng job xóa và ai trả lời khi audit phát hiện dữ liệu quá hạn**.
+A booking platform stores customer contact details to confirm appointments, create support tickets, emit events to analytics, write logs, and take backups. After the product is handed over to a new team, the retention policy still says “90 days after ticket closure,” yet nobody knows **who is responsible for confirming the ticket’s purpose has ended, who tracks vendor copies, who approves exceptions, who verifies deletion jobs, or who answers when an audit finds overdue data**.
 
-Một hệ thống có nhiều job tự động không đồng nghĩa với một hệ thống được quản trị. **Lifecycle owner** là vai trò điều phối và chịu trách nhiệm giải trình về việc dữ liệu thuộc phạm vi của mình **được thu thập, xử lý, chia sẻ, lưu giữ, lưu trữ dài hạn và xử lý kết thúc theo mục đích/chính sách đã phê duyệt**, với bằng chứng và cơ chế chuyển giao khi thay đổi hệ thống hay tổ chức. Vai trò này **không có nghĩa một người phải tự chạy mọi lệnh xóa**, cũng **không tự trao quyền** để xem mọi dữ liệu cá nhân hoặc quyết định bất chấp nghĩa vụ lưu giữ.
+Having many automated jobs does not mean a system is governed. A **lifecycle owner** is the role responsible for coordinating and being accountable for ensuring data in scope is **collected, processed, shared, retained, archived, and disposed of according to approved purpose and policy**, backed by evidence and handover mechanisms when systems or teams change. This role **does not mean one person personally runs every delete command**, nor **does it grant automatic access** to view all personal data or override retention obligations.
 
-Bài học thuộc chương **Data lifecycle** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung vào phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ logs, bản sao và dữ liệu kiểm thử suốt vòng đời. Vai trò lifecycle owner nối các kiểm soát này thành một **chuỗi trách nhiệm có thể vận hành và kiểm chứng**.
+This lesson belongs to the **Data lifecycle** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on data classification and minimization from inventory, sensitivity labeling, purpose definition, and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data across the lifecycle. The lifecycle owner role connects these controls into an **operable and verifiable chain of accountability**.
 
-> **Lưu ý học thuật:** “Lifecycle owner” không phải tên chức danh được định nghĩa giống hệt nhau trong mọi tổ chức, luật hay framework. Một tổ chức có thể gọi là data lifecycle steward, data product owner, information asset owner hoặc giao trách nhiệm này cho data owner. Bài sử dụng **một mô hình tổ chức minh họa**: có người chịu trách nhiệm điều phối vòng đời trên mỗi asset/data product được xác định; việc phân quyền quyết định cần tuân theo cơ cấu và yêu cầu pháp lý áp dụng.
+> **Academic note:** “Lifecycle owner” is not a standardized title defined identically across every organization, law, or framework. An organization might call this role a data lifecycle steward, data product owner, or information asset owner, or assign these duties to a data owner. This lesson uses **an illustrative organizational model**: each defined asset/data product has an accountable lifecycle coordinator; decision authority must align with applicable organizational structure and legal requirements.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **ownership, accountability, stewardship, technical custody, execution và approval** trong toàn bộ vòng đời.
-- Phân biệt **lifecycle owner** với data owner, system owner, privacy/legal, security, processor/vendor, DBA, SRE và retention executor.
-- Xác định **đơn vị dữ liệu cần có owner**, bao gồm record, dataset, data product, log, export, search index, AI/RAG artifact, backup và bản vendor.
-- Lập **lifecycle inventory**, purpose/label registry, lineage, retention trigger, dữ liệu dẫn xuất, record scope và bên nhận.
-- Thiết kế **trạng thái lifecycle** từ collection/active tới retention-only, archive, hold, pending deletion và deletion verified.
-- Xây **RACI**, ownership transfer, exception/hold workflow, runbook lỗi xóa, policy YAML và ví dụ SQL, JSON, Mermaid, pseudocode/Java.
-- Đo chất lượng ownership qua các **SLO, kiểm thử quyền và tính đầy đủ của deletion evidence**.
-- Tránh trường hợp mọi nhóm “đều có trách nhiệm” nhưng **không ai chịu trách nhiệm cuối** khi dữ liệu bị giữ hoặc chia sẻ quá mục đích.
+- Explain **ownership, accountability, stewardship, technical custody, execution, and approval** across the entire lifecycle.
+- Distinguish the **lifecycle owner** from data owner, system owner, privacy/legal, security, processor/vendor, DBA, SRE, and retention executor.
+- Identify **units of data requiring an owner**, including records, datasets, data products, logs, exports, search indexes, AI/RAG artifacts, backups, and vendor copies.
+- Build a **lifecycle inventory**, purpose/label registry, lineage, retention triggers, derived data, record scope, and recipients.
+- Design **lifecycle states** from collection/active through retention-only, archive, hold, pending deletion, and deletion verified.
+- Build a **RACI**, ownership transfer, exception/hold workflow, deletion failure runbooks, YAML policies, and SQL, JSON, Mermaid, and pseudocode/Java examples.
+- Measure ownership quality through **SLOs, access tests, and deletion evidence completeness**.
+- Avoid situations where every team is “responsible” yet **no one is finally accountable** when data is retained or shared beyond purpose.
 
-## 1. Bài toán thực tế: dữ liệu vẫn tồn dù không ai còn sử dụng
+## 1. Real-world problem: data persists even when nobody uses it anymore
 
-Giả sử hệ thống đặt lịch có các thành phần:
+Consider a booking system with the following components:
 
-| Nơi lưu/xử lý | Dữ liệu | Mục đích chính | Rủi ro khi thiếu owner |
+| Storage/processing location | Data | Primary purpose | Risk without an owner |
 |---|---|---|---|
-| Booking DB | Email, giờ hẹn, status | Đặt lịch/xác nhận | Không cập nhật retention khi mục đích thay đổi |
-| Support DB | Ticket, free text | Giải quyết sự cố | Ticket đóng nhưng ghi chú vẫn được dùng rộng |
-| Event broker | Sự kiện đặt lịch | Đồng bộ nghiệp vụ | Message/DLQ tồn quá hạn |
-| Logs/traces | Mã lỗi, correlation metadata | Chẩn đoán | Raw PII lọt vào log và không được xử lý |
-| BI warehouse | Các bản sao và aggregate | Thống kê | Dataset mới có email nhưng không có người quản |
-| Search/RAG | OCR, chunks, embeddings | Tìm kiếm/hỗ trợ | Khi source xóa, index chưa được reprocess |
-| Object storage | Attachments, exports | Tài liệu hỗ trợ | File tạm không có expiry |
-| Backup/DR | Snapshot đa hệ thống | Phục hồi | Restore làm tái xuất hiện dữ liệu đã xóa |
-| Notification vendor | Recipient và delivery events | Gửi thông báo | Không biết downstream retention |
-| Test/staging | Fixtures và có thể copy production | Kiểm thử | Bản dữ liệu thật tồn lâu, thiếu kiểm soát |
+| Booking DB | Email, appointment time, status | Booking/confirmation | Retention not updated when purpose changes |
+| Support DB | Ticket, free text | Issue resolution | Ticket closed yet notes remain broadly accessible |
+| Event broker | Booking events | Business synchronization | Messages/DLQs persist past expiry |
+| Logs/traces | Error codes, correlation metadata | Diagnostics | Raw PII leaks into logs and goes unaddressed |
+| BI warehouse | Copies and aggregates | Statistics | New dataset contains email with no steward |
+| Search/RAG | OCR, chunks, embeddings | Search/support | Source deleted yet index never reprocessed |
+| Object storage | Attachments, exports | Support documents | Temporary files lack expiry |
+| Backup/DR | Multi-system snapshots | Recovery | Restores reintroduce previously deleted data |
+| Notification vendor | Recipient and delivery events | Sending notifications | Unknown downstream retention |
+| Test/staging | Fixtures and possible prod copies | Testing | Real data persists long-term without controls |
 
-Khi tất cả nhóm nghĩ “đội database sẽ lo xóa”, **chính sách có thể bị đứt tại từng điểm dữ liệu rời khỏi database**. Một lifecycle owner phải biết **dữ liệu đã đi đâu, ai chịu trách nhiệm cho mỗi bản và bằng chứng nào có thể thu được**, kể cả khi bản sao do nhóm hoặc vendor khác quản lý.
+When every team assumes “the database team will handle deletion,” **policy enforcement breaks at every point where data leaves the database**. A lifecycle owner must know **where data has gone, who owns each copy, and what evidence can be obtained**, even when copies are managed by another team or vendor.
 
-### 1.1. Phân biệt ownership và vận hành
+### 1.1. Distinguishing ownership from operations
 
-Lifecycle owner **chịu trách nhiệm bảo đảm có quyết định, người thực hiện và kiểm chứng**, nhưng:
+The lifecycle owner **is accountable for ensuring decisions, executors, and verification exist**, yet:
 
-- Không nhất thiết trực tiếp quản lý database.
-- Không tự động có quyền truy vấn plaintext nhạy cảm.
-- Không đơn phương đặt một thời hạn lưu mới trái thỏa thuận hoặc nghĩa vụ.
-- Không được tự hủy backup hoặc legal-hold records để “đạt KPI”.
-- Không thể bảo đảm xóa dữ liệu đã bị bên thứ ba sao chép nếu không có quyền kiểm chứng.
-- Không thay privacy/legal trong việc diễn giải luật cụ thể.
+- Does not necessarily manage the database directly.
+- Does not automatically get permission to query sensitive plaintext.
+- Cannot unilaterally set a new retention duration against agreements or obligations.
+- Must not destroy backups or legal-hold records just to “hit a KPI.”
+- Cannot guarantee deletion of third-party copies without verification mechanisms.
+- Does not replace privacy/legal counsel in interpreting specific laws.
 
-**Trách nhiệm giải trình không đồng nghĩa quyền kỹ thuật không giới hạn.**
+**Accountability does not mean unrestricted technical privilege.**
 
-## 2. Vòng đời dữ liệu và điểm cần quyết định
+## 2. The data lifecycle and decision points
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~mermaid
 flowchart LR
-    A["Đề xuất thu thập: purpose + scope"] --> B["Collect / Create"]
+    A["Proposed collection: purpose + scope"] --> B["Collect / Create"]
     B --> C["Classify + label + catalog"]
     C --> D["Use / Process"]
     D --> E["Share / Derive"]
     D --> F["Retain active"]
     E --> F
-    F --> G{"Purpose và retention review"}
-    G -- "Còn cần hợp lệ" --> D
-    G -- "Chỉ giữ theo nghĩa vụ" --> H["Retention-only / restricted archive"]
-    G -- "Hết điều kiện giữ" --> I["Pending disposal"]
-    H --> J{"Hold hoặc requirement?"}
-    J -- "Còn" --> H
-    J -- "Hết" --> I
-    I --> K["Delete / anonymize theo approved method"]
+    F --> G{"Purpose and retention review"}
+    G -- "Still validly needed" --> D
+    G -- "Keep only for obligation" --> H["Retention-only / restricted archive"]
+    G -- "Retention condition ended" --> I["Pending disposal"]
+    H --> J{"Hold or requirement?"}
+    J -- "Present" --> H
+    J -- "Ended" --> I
+    I --> K["Delete / anonymize per approved method"]
     K --> L["Verify source + copies + evidence"]
-    L --> M["Closed / verified hoặc partial review"]
+    L --> M["Closed / verified or partial review"]
 ~~~
 
-Đây là **chu trình quản trị**, không phải mô hình trạng thái bắt buộc của mọi sản phẩm. Một tổ chức có thể bổ sung **quarantine, restore, correction, suspension, legal hold, incident, migration**.
+This is a **governance cycle**, not a mandatory state model for every product. An organization may add **quarantine, restore, correction, suspension, legal hold, incident, or migration**.
 
-### 2.1. Những câu hỏi lifecycle owner cần trả lời theo từng giai đoạn
+### 2.1. Questions the lifecycle owner must answer at each stage
 
-| Giai đoạn | Câu hỏi quyết định | Loại bằng chứng |
+| Stage | Decision question | Type of evidence |
 |---|---|---|
-| Trước thu thập | Trường nào cần và purpose nào cho phép? | Data specification, review |
-| Collection | Có thu thập ngoài scope, SDK/log tự thu không? | API schema, sampling/contract tests |
-| Classification | Nhãn có đúng category/mức độ không? | Label policy, catalog |
-| Active processing | Ai được đọc/sửa/xuất theo purpose? | RBAC/ABAC decisions, tests |
-| Sharing | Bên nhận, data schedule và giới hạn sử dụng là gì? | Recipient register, DSA, transfer record |
-| Derived data | Có AI/RAG/BI/cache/log copy mới không? | Data lineage, DAG, inventory |
-| Retention | Trigger tính hạn từ sự kiện nào? | Policy version, source event |
-| Archive | Ai được truy cập trong retention-only? | Restricted access rules |
-| Hold | Ai có thẩm quyền mở/gỡ, phạm vi nào? | Hold case/approval |
-| Disposal | Xóa/anonymize ở đâu, theo phương án nào? | Execution manifest |
-| Verification | Bản sao/backup/vendor đã được xử lý tới đâu? | Reconciliation, restore tests, attestations |
-| Closure | Còn exceptions và unverified dependencies không? | Evidence report, owner sign-off |
+| Pre-collection | Which fields are necessary and which purposes are allowed? | Data specification, review |
+| Collection | Is out-of-scope data or automatic SDK/log data being collected? | API schema, sampling/contract tests |
+| Classification | Do labels match actual categories and sensitivity levels? | Label policy, catalog |
+| Active processing | Who may read/edit/export under each purpose? | RBAC/ABAC decisions, tests |
+| Sharing | Who are recipients, what is the data schedule, and what are usage limits? | Recipient register, DSA, transfer record |
+| Derived data | Are new AI/RAG/BI/cache/log copies created? | Data lineage, DAG, inventory |
+| Retention | Which event triggers the retention clock? | Policy version, source event |
+| Archive | Who can access data during retention-only? | Restricted access rules |
+| Hold | Who has authority to place/lift holds and in what scope? | Hold case/approval |
+| Disposal | Where and by what method will data be deleted/anonymized? | Execution manifest |
+| Verification | To what extent were copies/backups/vendors processed? | Reconciliation, restore tests, attestations |
+| Closure | Are exceptions or unverified dependencies still open? | Evidence report, owner sign-off |
 
-**Một job chạy thành công không chứng minh toàn bộ vòng đời đúng.** Ví dụ DB xóa xong nhưng full-text index, attachment, export và vendor copies chưa xử lý.
+**A single successful job run does not prove the entire lifecycle is compliant.** For instance, the primary DB may delete rows while full-text indexes, attachments, exports, and vendor copies remain untouched.
 
-## 3. Lifecycle owner khác ai?
+## 3. Who is the lifecycle owner vs. other roles?
 
-Không có một tên gọi thống nhất tuyệt đối, vì vậy doanh nghiệp phải viết **role charter** rõ ràng.
+There is no single universal job title, so enterprises must write a clear **role charter**.
 
-| Vai trò | Trách nhiệm điển hình | Không nên bị mặc định phải làm |
+| Role | Typical responsibility | Should not be expected by default to |
 |---|---|---|
-| **Data owner** | Quyết định mục đích dữ liệu, business value, data access và điều kiện sử dụng theo thẩm quyền | Tự cấu hình mọi cron xóa |
-| **Lifecycle owner** | Điều phối quyết định và bằng chứng xuyên collect–use–share–retain–delete; bảo đảm có người thực hiện | Tự làm privacy counsel hoặc DBA |
-| **Data steward** | Duy trì catalog, data quality, labels, lineage và metadata | Tự đổi retention không được phê duyệt |
-| **System/service owner** | Bảo đảm thành phần ứng dụng tuân thủ contract/lifecycle | Quyết định quyền dùng data ngoài purpose |
-| **Technical custodian/DBA** | Lưu, backup, restore, execute runbooks được duyệt | Tự kết luận dữ liệu hết nghĩa vụ giữ |
-| **Security owner** | Classification, least privilege, encryption, DLP, incident | Một mình quyết định căn cứ pháp lý |
-| **Privacy/legal/compliance** | Tư vấn, review yêu cầu pháp lý/hợp đồng/hold theo thẩm quyền | Tự sửa hệ thống storage hoặc data pipeline |
-| **Retention/policy owner** | Duy trì quy tắc, trigger, policy versions được phê duyệt | Tự chứng nhận mọi hệ thống đã xóa |
-| **Deletion executor** | Chạy xóa/ẩn danh/cleanup theo manifest và guardrails | Xóa bất cứ dữ liệu nào do mình chọn |
-| **Auditor** | Kiểm tra độc lập evidence và exceptions | Là người duy nhất thực thi các job |
-| **Vendor/processor owner** | Quản trị cam kết, bên nhận và bằng chứng xử lý ngoài tổ chức | Tuyên bố vendor đã xóa khi không có evidence |
-| **Incident lead** | Điều phối containment, assessment, remediation | Bỏ qua retention/hold khi điều tra |
+| **Data owner** | Decides data purpose, business value, data access, and usage terms within authority | Configure every deletion cron job manually |
+| **Lifecycle owner** | Coordinates decisions and evidence across collect–use–share–retain–delete; ensures executors exist | Act as privacy counsel or DBA |
+| **Data steward** | Maintains catalog, data quality, labels, lineage, and metadata | Change retention unilaterally without approval |
+| **System/service owner** | Ensures application components adhere to contracts/lifecycle | Authorize data use outside approved purpose |
+| **Technical custodian/DBA** | Stores, backs up, restores, and runs approved runbooks | Decide on their own that retention obligations have ended |
+| **Security owner** | Handles classification, least privilege, encryption, DLP, incidents | Alone decide legal retention bases |
+| **Privacy/legal/compliance** | Advises on and reviews legal/contractual/hold obligations per authority | Directly modify storage systems or data pipelines |
+| **Retention/policy owner** | Maintains approved rules, triggers, and policy versions | Self-certify that every system deleted data |
+| **Deletion executor** | Runs deletion/anonymization/cleanup per manifests and guardrails | Delete arbitrary data of their own choosing |
+| **Auditor** | Independently inspects evidence and exceptions | Be the sole executor of operational jobs |
+| **Vendor/processor owner** | Governs contractual commitments, recipients, and external processing evidence | Declare vendor deletion without evidence |
+| **Incident lead** | Coordinates containment, assessment, and remediation | Bypass retention/holds during investigations |
 
-### 3.1. Ví dụ ranh giới quyết định
+### 3.1. Example of decision boundaries
 
-**Data owner** xác định ticket cần cho mục đích hỗ trợ và phê duyệt quy tắc nghiệp vụ. **Privacy/legal** xác minh điều kiện lưu/hold áp dụng. **Lifecycle owner** bảo đảm quy tắc được đăng ký, có mapping sang tất cả bản sao, có executor, có kiểm thử và evidence. **DBA/SRE** triển khai job đúng quyền. **Auditor** xem liệu kết quả và ngoại lệ có được chứng minh.
+The **Data owner** determines that tickets are needed for support and approves business rules. **Privacy/legal** verifies applicable retention/hold conditions. The **Lifecycle owner** ensures rules are registered, mapped to all copies, assigned an executor, tested, and backed by evidence. **DBA/SRE** deploy jobs under proper permissions. The **Auditor** verifies whether outcomes and exceptions are substantiated.
 
-Một người có thể mang nhiều “mũ” trong nhóm nhỏ, nhưng phải phân biệt **trách nhiệm và approval** để tránh tự cấp quyền và tự chứng nhận trong trường hợp rủi ro cao.
+One person may wear multiple “hats” on small teams, but **execution duties and approval authority** must stay separated to avoid self-granting and self-certification in high-risk scenarios.
 
-### 3.2. Accountability không nhất thiết là một người duy nhất cho toàn tổ chức
+### 3.2. Accountability does not mean a single person for the entire company
 
-Có thể có lifecycle owner ở cấp **data product/dataset** và các owner phụ trách từng system/sink. Điều quan trọng là **trong một phạm vi và loại quyết định xác định phải biết rõ ai là người accountable cuối**, không có lỗ hổng “team A tưởng team B đang lo”.
+Organizations can assign lifecycle owners per **data product/dataset**, with technical owners for individual systems/sinks. What matters is that **within any defined scope and decision type, it is unmistakable who holds final accountability**, leaving no gap where “Team A thought Team B was handling it.”
 
-## 4. RACI và cơ chế phê duyệt
+## 4. RACI and approval mechanisms
 
-Một ma trận RACI minh họa:
+An illustrative RACI matrix:
 
-- **R – Responsible:** trực tiếp thực hiện.
-- **A – Accountable:** chịu trách nhiệm quyết định/kết quả trong scope.
-- **C – Consulted:** phải tham vấn.
-- **I – Informed:** được thông báo.
+- **R – Responsible:** executes the work directly.
+- **A – Accountable:** accountable for the decision/outcome within scope.
+- **C – Consulted:** must be consulted.
+- **I – Informed:** kept informed.
 
-| Hoạt động | Lifecycle owner | Data owner | Eng/SRE | Security | Privacy/legal | Vendor owner |
+| Activity | Lifecycle owner | Data owner | Eng/SRE | Security | Privacy/legal | Vendor owner |
 |---|---|---|---|---|---|---|
-| Kiểm kê các bản dữ liệu | **A** | C | **R** | C | I | R cho bản vendor |
-| Đặt purpose hợp lệ | C | **A/R** | C | C | C | I |
-| Gắn nhãn/phân loại | **A** điều phối | C | R | C | C | I |
-| Đề xuất retention trigger | **R** điều phối | **A** nghiệp vụ | C | C | C | C |
-| Phê duyệt retention/hold pháp lý | C | A tùy policy | I | C | **C/A theo thẩm quyền** | I |
-| Áp dụng hạn chế retention-only | **A** điều phối | C | **R** | C | C | I |
-| Chạy job deletion/cleanup | **A** cho workflow | C | **R** | C | C | R phần vendor |
-| Kiểm chứng dữ liệu dẫn xuất | **A** | I | **R** | C | C | R phần ngoài |
-| Yêu cầu vendor xử lý bản sao | **A** điều phối | C | I | C | C | **R** |
-| Review exception/coverage gap | **A** | C | R | C | C | C |
-| Đóng vòng đời asset | **A** theo charter | C | R evidence | C | C | C |
+| Inventory data copies | **A** | C | **R** | C | I | R for vendor copies |
+| Set valid purpose | C | **A/R** | C | C | C | I |
+| Label/classify data | **A** coordinates | C | R | C | C | I |
+| Propose retention trigger | **R** coordinates | **A** business | C | C | C | C |
+| Approve legal retention/hold | C | A per policy | I | C | **C/A per authority** | I |
+| Apply retention-only restriction | **A** coordinates | C | **R** | C | C | I |
+| Run deletion/cleanup jobs | **A** for workflow | C | **R** | C | C | R for vendor part |
+| Verify derived data | **A** | I | **R** | C | C | R for external part |
+| Request vendor copy disposal | **A** coordinates | C | I | C | C | **R** |
+| Review exceptions/coverage gaps | **A** | C | R | C | C | C |
+| Close asset lifecycle | **A** per charter | C | R evidence | C | C | C |
 
-**Lưu ý về RACI:** bảng minh họa cố ý tách **A theo kết quả vòng đời** với **A đối với quyết định nghiệp vụ/pháp lý**. Khi chuyển thành tài liệu tổ chức thật, cần xác định **A cuối của mỗi quyết định trong scope**, tránh cùng một ô hoạt động có hai người phê duyệt mơ hồ. Một số tổ chức có thể đặt A retention ở Records Management thay vì data owner.
+**Note on RACI:** This illustrative table intentionally separates **A for lifecycle workflow outcomes** from **A for business/legal decisions**. When adapting to a real organization, assign a **single final A per decision in scope**, avoiding ambiguous dual approvals in the same cell. Some organizations place retention A under Records Management instead of the data owner.
 
-### 4.1. Khi có xung đột
+### 4.1. When conflicts arise
 
-Nếu product team muốn giữ log lâu hơn vì tiện debug nhưng policy chỉ cho một khoảng ngắn, lifecycle owner không tự thay policy để thỏa mong muốn. Cần:
+If a product team wants to keep logs longer for debugging convenience while policy mandates a shorter window, the lifecycle owner must not unilaterally rewrite the policy to satisfy the request. Instead:
 
-1. Ghi nhu cầu và mục đích mới.
-2. Đánh giá mức dữ liệu thật sự cần; có thể chỉ giữ metrics tổng hợp.
-3. Tham vấn data owner, security/privacy và records/legal theo thẩm quyền.
-4. Cập nhật policy/version/expiry nếu được phê duyệt.
-5. Thay đổi executor và downstream phù hợp.
-6. Lưu evidence, không cho “ngoại lệ bằng email riêng” thiếu dấu vết.
+1. Document the request and proposed new purpose.
+2. Assess the minimum granularity truly required; aggregated metrics may suffice.
+3. Consult the data owner, security/privacy, and records/legal per authority.
+4. Update policy/version/expiry only if approved.
+5. Update executors and downstream dependencies accordingly.
+6. Retain evidence; never permit unlogged “private email exceptions.”
 
-## 5. Đơn vị nào cần có lifecycle owner?
+## 5. Which units need a lifecycle owner?
 
-Không nhất thiết gán một owner cho từng row, nhưng mỗi **đơn vị quản trị** phải có ownership rõ:
+You do not need an individual owner per row, but every **governance unit** needs clear ownership:
 
-- **Domain/data product:** booking events, support tickets, customer contact.
+- **Domain/data product:** booking events, support tickets, customer contacts.
 - **Dataset/table/collection:** primary contacts, support records, analytics views.
-- **Object class:** attachments, exports, reports, OCR source.
-- **Data pipeline:** ETL, CDC, event stream, queue, DLQ, BI transformations.
-- **Derived copies:** search index, RAG chunks, embeddings, materialized views.
-- **Operational copies:** logs, traces, snapshots, cache, backups, staging.
+- **Object class:** attachments, exports, reports, OCR sources.
+- **Data pipeline:** ETL, CDC, event streams, queues, DLQs, BI transformations.
+- **Derived copies:** search indexes, RAG chunks, embeddings, materialized views.
+- **Operational copies:** logs, traces, snapshots, caches, backups, staging.
 - **External transfers:** vendor exports, processor/subprocessor datasets.
-- **Policy exceptions:** legal hold, retention override, incident preservation.
-- **Decommissioned systems:** dữ liệu được migrate hoặc chuyển vào archive.
+- **Policy exceptions:** legal holds, retention overrides, incident preservation.
+- **Decommissioned systems:** migrated or archived data.
 
-### 5.1. Bản dữ liệu và bản tài sản không giống nhau
+### 5.1. Data copies and data assets are not the same thing
 
-Một **data asset** có thể tồn tại ở nhiều hệ thống với **source of truth**, bản tạm, bản sao và dữ liệu dẫn xuất. Owner có thể chịu trách nhiệm tổng thể, nhưng cần **execution owners** cho từng sink.
+A single **data asset** can exist across many systems as a **source of truth**, temporary copy, replica, and derived artifact. An overall owner holds holistic accountability, while **execution owners** govern individual sinks.
 
-Ví dụ:
+Example:
 
 ~~~text
 Booking Contact Data Product -- Lifecycle owner: Data Governance A
@@ -192,121 +192,121 @@ Booking Contact Data Product -- Lifecycle owner: Data Governance A
 └── Vendor delivery copies       -- Contract owner: Vendor Team
 ~~~
 
-**Ownership tổng thể không có nghĩa lifecycle owner có quyền root trên tất cả hệ thống.** Cần **contract, event, API và evidence** để phối hợp.
+**Holistic ownership does not grant root privileges across every system.** Coordination requires **contracts, events, APIs, and evidence**.
 
-### 5.2. Data source không phải nguồn duy nhất về lineage
+### 5.2. The primary source is not the only lineage origin
 
-Một file PDF sinh từ nhiều nguồn, hoặc một aggregate chứa dữ liệu của nhiều domain, có thể có **co-ownership** về nội dung. Phải xác định một accountable owner cho **data product đầu ra**, còn upstream owners xác nhận quyền sử dụng và xử lý phụ thuộc.
+A generated PDF or multi-domain aggregate can have **co-ownership** over its contents. Assign one accountable owner for the **output data product**, while upstream owners confirm usage rights and dependent processing.
 
-## 6. Role charter cho lifecycle owner
+## 6. Role charter for the lifecycle owner
 
-Một **role charter** nên quy định:
+A **role charter** should define:
 
-| Thuộc tính | Cần ghi |
+| Attribute | What to specify |
 |---|---|
-| Role identifier | Ví dụ `lifecycle-owner/booking-contact` |
+| Role identifier | E.g., `lifecycle-owner/booking-contact` |
 | Scope | Dataset, tenant, region, purpose, data categories |
-| Named accountable person/team | Địa chỉ liên hệ nhóm có trực được, không chỉ tên cựu nhân viên |
-| Reporting line | Sponsor và cơ chế escalation |
-| Mandate | Điều phối data inventory, state transitions, retention/deletion evidence |
-| Decision rights | Những thay đổi được duyệt, những quyết định cần approver khác |
-| Exclusions | Không tự hủy legal hold, không tự giải mã toàn bộ dữ liệu |
+| Named accountable person/team | Reachable on-duty group contact, not just an ex-employee’s name |
+| Reporting line | Sponsor and escalation mechanism |
+| Mandate | Coordinate inventory, state transitions, retention/deletion evidence |
+| Decision rights | Approved changes vs. decisions requiring other approvers |
+| Exclusions | Cannot lift legal holds or decrypt all data unilaterally |
 | Dependencies | Data owner, privacy, security, SRE, vendors, backup owners |
-| Cadence | Review định kỳ theo rủi ro, trigger theo sự kiện |
+| Cadence | Risk-based periodic reviews and event-driven triggers |
 | Required evidence | Asset register, lineage, jobs, outcomes, exceptions |
-| On-call/incident | Ai nhận khi deletion job fail hoặc data leak |
-| Handover procedure | Chuyển giao khi owner/team thay đổi |
+| On-call/incident | Who responds when deletion fails or a leak occurs |
+| Handover procedure | Transition process when owner/team changes |
 | Success criteria | Coverage, compliance evidence, remediation backlog |
 
-### 6.1. Không chỉ ghi tên người mà không có cách liên hệ
+### 6.1. Never record only a person’s name with no contact path
 
-Một asset ghi **owner = Nguyen** là thiếu bền vững. Cần stable team/role reference, deputy/escalation, tổ chức còn hiệu lực và trách nhiệm chuyển giao khi nhân sự thay đổi. Người sở hữu thực tế có thể thay đổi; ownership record phải có **effective time/version**.
+Writing **owner = Nguyen** on an asset is fragile. Maintain stable team/role references, deputies/escalation paths, valid organizational links, and mandatory handover upon staff changes. Because individual holders change, ownership records need **effective timestamps/versions**.
 
-### 6.2. Khi owner vắng mặt
+### 6.2. When an owner is absent
 
-Cần owner dự phòng hoặc escalation. Nếu không có chủ thể có thẩm quyền, áp chính sách mặc định hạn chế khi cần, không tự gia hạn giữ dữ liệu hoặc tự xóa dữ liệu có nghĩa vụ bằng phỏng đoán.
+Define backup owners or escalation paths. If no authorized owner exists, apply appropriate restrictive defaults rather than extending retention indefinitely or deleting obligated data by guesswork.
 
-## 7. Lifecycle inventory: metadata tối thiểu nhưng hữu ích
+## 7. Lifecycle inventory: minimal yet useful metadata
 
-Một bảng quản lý asset có thể có:
+An asset governance table may track:
 
-| Field | Ý nghĩa | Ví dụ giả |
+| Field | Meaning | Illustrative example |
 |---|---|---|
-| `asset_ref` | ID ổn định của data asset | `booking/contact-records` |
-| `parent_source_ref` | Nguồn lineage | `booking/appointments` |
-| `lifecycle_owner_ref` | Người/chức năng accountable | `team/data-governance` |
-| `technical_custodian_ref` | Team vận hành system | `team/booking-platform` |
-| `data_owner_ref` | Người duyệt mục đích | `team/booking-business` |
-| `purpose_refs` | Các mục đích được duyệt | `BOOKING_CONFIRMATION` |
-| `classification_ref` | Nhãn/mức dữ liệu | `CONFIDENTIAL` |
-| `data_categories` | Loại nội dung | `PERSONAL_CONTACT_EMAIL` |
-| `retention_policy_ref` | Quy tắc, không phải số ngày tùy ý | `BOOKING_CONTACT_RETENTION_V2` |
-| `retention_trigger_ref` | Sự kiện bắt đầu tính hạn | `CASE_CLOSED_VERIFIED` |
-| `state` | Trạng thái thực | `ACTIVE` |
-| `hold_refs` | Hold có thẩm quyền | `hold-case-demo-8` |
-| `copy_location_refs` | Các nơi có bản sao | `booking-db,backup,index` |
-| `vendor_recipient_refs` | Recipient được quản trị | `approved-notification-vendor` |
-| `deletion_executor_ref` | Owner thao tác kỹ thuật | `team/retention-jobs` |
-| `last_reviewed_at` | Mốc rà soát | Theo hệ thống thực |
+| `asset_ref` | Stable ID of data asset | `booking/contact-records` |
+| `parent_source_ref` | Lineage parent | `booking/appointments` |
+| `lifecycle_owner_ref` | Accountable person/function | `team/data-governance` |
+| `technical_custodian_ref` | System operating team | `team/booking-platform` |
+| `data_owner_ref` | Purpose approver | `team/booking-business` |
+| `purpose_refs` | Approved purposes | `BOOKING_CONFIRMATION` |
+| `classification_ref` | Label/sensitivity tier | `CONFIDENTIAL` |
+| `data_categories` | Content type | `PERSONAL_CONTACT_EMAIL` |
+| `retention_policy_ref` | Rule reference, not arbitrary days | `BOOKING_CONTACT_RETENTION_V2` |
+| `retention_trigger_ref` | Clock start event | `CASE_CLOSED_VERIFIED` |
+| `state` | Current state | `ACTIVE` |
+| `hold_refs` | Authorized holds | `hold-case-demo-8` |
+| `copy_location_refs` | Copy locations | `booking-db,backup,index` |
+| `vendor_recipient_refs` | Governed recipients | `approved-notification-vendor` |
+| `deletion_executor_ref` | Technical execution owner | `team/retention-jobs` |
+| `last_reviewed_at` | Last review timestamp | Per actual system |
 | `policy_version` | Revision | `3` |
-| `evidence_manifest_ref` | Kết quả xử lý | `lifecycle-job-demo-20` |
+| `evidence_manifest_ref` | Processing outcome | `lifecycle-job-demo-20` |
 
-**Metadata này cũng có thể nhạy cảm**: ID khách hàng, service map, copy locations, vendor và trạng thái hold tiết lộ cấu trúc nghiệp vụ. Không dump raw PII vào spreadsheet inventory để tiện review.
+**This metadata can itself be sensitive:** customer IDs, service maps, copy locations, vendors, and hold states reveal business architecture. Never dump raw PII into an inventory spreadsheet for review convenience.
 
-### 7.1. Inventory không chỉ là danh sách bảng DB
+### 7.1. Inventory is more than a list of DB tables
 
-Các bản cần theo dõi có thể nằm trong:
+Tracked copies can reside in:
 
-- Redis cache và session store.
-- Kafka/event broker, topic retention, dead-letter queue.
+- Redis caches and session stores.
+- Kafka/event brokers, topic retention, and dead-letter queues.
 - CDN/object versions.
-- Observability logs, traces và replay.
-- Data warehouse/BI.
-- Search index và embedding/vector store.
-- Files trong CI, test reports, crash dumps.
-- Email attachments và vendor exports.
-- Backup set/snapshot/restore staging.
-- Offsite/offline media trong phạm vi tổ chức.
+- Observability logs, traces, and replays.
+- Data warehouses/BI.
+- Search indexes and embedding/vector stores.
+- Files in CI, test reports, and crash dumps.
+- Email attachments and vendor exports.
+- Backup sets/snapshots/restore staging.
+- Organizational offsite/offline media in scope.
 
-Lifecycle owner phải biết **phạm vi đã kiểm kê** và **khoảng trống chưa chứng minh**, không tuyên bố toàn diện chỉ vì primary database đã được thống kê.
+The lifecycle owner must distinguish **inventoried scope** from **unverified blind spots**, rather than claiming full coverage simply because primary databases were cataloged.
 
-## 8. Mục đích xử lý và hạn chế thu thập là trách nhiệm xuyên suốt
+## 8. Processing purpose and collection limits apply end-to-end
 
-Một lỗi phổ biến: lifecycle owner chỉ được mời họp khi cần xóa dữ liệu. Khi ấy hàng chục bản sao đã phát sinh không kiểm soát.
+A common failure: inviting the lifecycle owner only when deletion is needed. By then, dozens of uncontrolled copies already exist.
 
-### 8.1. Review trước khi tạo field
+### 8.1. Review before creating a field
 
-Khi product đề xuất thêm trường `secondaryEmail`, cần hỏi:
+When product proposes adding `secondaryEmail`, ask:
 
-1. Dịch vụ nào thật sự cần?
-2. Mục đích nào đã được duyệt?
-3. Có thể dùng mã tham chiếu/khẳng định thay cho địa chỉ không?
-4. Có cần lưu vĩnh viễn hay chỉ trong phiên làm việc?
-5. Có nguồn khác đã chứa dữ liệu này không?
-6. Các SDK, logs, BI và event payload có tự copy field mới không?
-7. Nhãn và quyền truy cập cần thay đổi gì?
-8. Retention trigger nào gắn với field?
-9. Có deletion/correction propagation khi field đổi không?
-10. Ai là owner cho các bản dẫn xuất và bên nhận?
+1. Which services actually need it?
+2. Which approved purpose covers it?
+3. Can a reference ID or assertion replace the raw address?
+4. Does it need persistent storage or only session scope?
+5. Does another source already contain this value?
+6. Will SDKs, logs, BI, and event payloads auto-copy the new field?
+7. What labels and access controls must change?
+8. Which retention trigger binds to this field?
+9. Is there deletion/correction propagation when the field updates?
+10. Who owns derived copies and external recipients?
 
-**Ngăn bản sao mới** thường rẻ và an toàn hơn lập hàng chục deletion jobs sau đó.
+**Preventing redundant copies** is usually cheaper and safer than building dozens of cleanup jobs afterward.
 
-### 8.2. Xác định field–purpose matrix
+### 8.2. Defining a field–purpose matrix
 
-| Dữ liệu | Gửi xác nhận | BI monthly count | SRE troubleshooting | Vendor diagnostics |
+| Data | Send confirmation | BI monthly count | SRE troubleshooting | Vendor diagnostics |
 |---|---|---|---|---|
-| Email | Cần ở delivery boundary đã duyệt | Không cần | Không cần | Không cần khi chỉ sửa lỗi kỹ thuật |
-| Appointment time | Có thể cần | Bucket theo tháng | Có thể dùng window | Không cần trong nhiều case |
-| Error code | Chỉ khi xử lý lỗi | Có thể aggregate | Cần | Có thể cần |
-| Free-text notes | Chỉ khi workflow cần và có quyền | Không cần | Không cần | Không mặc định |
-| Tenant reference | Nội bộ để enforce | Aggregate/segmentation đã duyệt | Chỉ safe ref | Theo data schedule |
-| Raw auth token | Không nên đưa vào payload gửi | Không | Không | Không |
+| Email | Needed at approved delivery boundary | Not needed | Not needed | Not needed for technical bug fixes |
+| Appointment time | May be needed | Bucketed by month | Window may suffice | Unnecessary in many cases |
+| Error code | Only for error handling | Aggregatable | Needed | May be needed |
+| Free-text notes | Only when workflow requires and authorized | Not needed | Not needed | Not included by default |
+| Tenant reference | Internal enforcement | Approved aggregate/segmentation | Safe ref only | Per data schedule |
+| Raw auth token | Should not be included in payloads | No | No | No |
 
-Nếu một sink không cần email, **field omission ở nguồn** tốt hơn chờ một downstream tự masking. Lifecycle owner cần điều phối sửa data contract và kiểm thử tác động.
+If a sink does not need email, **field omission at the source** is better than waiting for a downstream consumer to mask it. The lifecycle owner must coordinate contract updates and impact testing.
 
-## 9. Data classification, labeling và sensitivity review
+## 9. Data classification, labeling, and sensitivity review
 
-Lifecycle owner phải bảo đảm data category/classification không bị mất qua transform:
+The lifecycle owner must ensure data categories/classifications are not lost across transformations:
 
 ~~~mermaid
 flowchart TD
@@ -322,41 +322,41 @@ flowchart TD
     H --> I["Owner review + evidence"]
 ~~~
 
-### 9.1. Khi dữ liệu biến đổi
+### 9.1. When data is transformed
 
-- **Masked email** không tự thành anonymous.
-- **HMAC/token** có thể vẫn liên kết được.
-- **Aggregates** vẫn có rủi ro nhóm nhỏ.
-- **Embeddings** có thể chứa dấu vết nguồn hoặc thông tin suy luận.
-- **PDF/scan** có hidden metadata hoặc OCR text.
-- **Encrypted ciphertext** vẫn có vòng đời, không thay purpose/minimization.
+- A **masked email** does not automatically become anonymous.
+- **HMAC/tokens** can remain linkable.
+- **Aggregates** still carry small-group re-identification risks.
+- **Embeddings** can retain source traces or inferable attributes.
+- **PDFs/scans** carry hidden metadata or OCR text.
+- **Encrypted ciphertext** still has a lifecycle and does not replace purpose/minimization.
 
-Phân loại lại đầu ra cần đánh giá theo **nội dung còn lại và khả năng liên kết**, không dựa vào tên file hay một bộ lọc đơn giản.
+Reclassifying outputs must evaluate **remaining content and linkability**, not filenames or naive filters.
 
-### 9.2. Unknown label
+### 9.2. Unknown labels
 
-Nếu không biết dữ liệu nhạy cảm tới đâu, không nên mặc định được export/retention dài hơn. Đánh dấu **RESTRICT_AND_REVIEW** hoặc cơ chế tương đương theo chính sách, gắn owner và thời hạn xử lý ambiguity.
+If data sensitivity is unknown, do not default to broad export or extended retention. Mark it **RESTRICT_AND_REVIEW** or an equivalent policy control, assign an owner, and set a deadline to resolve the ambiguity.
 
-## 10. Retention: quy tắc, mốc kích hoạt và trạng thái
+## 10. Retention: rules, clock triggers, and states
 
-**Retention** không chỉ là một con số ngày. Một quy tắc tối thiểu có:
+**Retention** is not just a day count. A minimal rule includes:
 
-- Đối tượng và purpose.
-- Trigger event hoặc effective date có nguồn tin cậy.
-- Duration/condition theo policy đã phê duyệt.
+- Target data and purpose.
+- Trigger event or effective date from a trusted source.
+- Approved policy duration/condition.
 - Clock/timezone/cutoff semantics.
 - Hold/exception precedence.
-- Hành động ở hạn: archive, anonymize, delete, review.
-- Phạm vi copies và processors.
-- Người duyệt thay đổi.
-- Cơ chế verify và evidence.
-- Cách xử lý lỗi, missing trigger và orphan records.
+- End-of-retention action: archive, anonymize, delete, review.
+- Scope of copies and processors.
+- Change approver.
+- Verification and evidence mechanisms.
+- Handling errors, missing triggers, and orphan records.
 
-### 10.1. Ví dụ lỗi do xác định sai trigger
+### 10.1. Example failure from choosing the wrong trigger
 
-Nếu quy định “sau khi ticket đóng” nhưng ứng dụng dùng thời điểm **ticket tạo** để tính hạn, dữ liệu có thể bị xóa khi case còn mở, hoặc giữ lâu hơn dự kiến.
+If policy states “after ticket closure” yet the application uses **ticket creation** time, data can be deleted while a case is still open or kept longer than intended.
 
-Một quy tắc logic:
+A logical rule:
 
 ~~~text
 retention_eligibility =
@@ -367,113 +367,113 @@ retention_eligibility =
     AND allPolicyInputsAreVerified
 ~~~
 
-Dòng trên chỉ mô tả điều kiện; không ấn định thời gian giữ. **Không được tự đoán retention nếu trigger chưa rõ**. Điều kiện pháp lý/nghiệp vụ phải do vai trò có thẩm quyền xác định.
+This snippet expresses conditions only; it does not set a specific duration. **Never guess retention when the trigger is unclear.** Legal/business conditions must be established by authorized roles.
 
-### 10.2. Bảng chuyển trạng thái
+### 10.2. State transition table
 
-| State | Được xử lý theo mục đích nào? | Lifecycle owner cần làm gì |
+| State | Permitted processing purpose | What the lifecycle owner must do |
 |---|---|---|
-| **DRAFT/PROPOSED** | Chưa cấp quyền sử dụng | Kiểm tra purpose, field và người chịu trách nhiệm |
-| **ACTIVE** | Purpose nghiệp vụ đã duyệt | Theo dõi label, access, sharing, copies |
-| **CLOSED_PENDING_RETENTION** | Nghiệp vụ kết thúc, chờ xác minh hạn | Xác nhận trigger/source event |
-| **RETENTION_ONLY** | Chỉ mục đích lưu giữ được phép | Bảo đảm ACL/purpose bị hạn chế |
-| **ARCHIVED_RESTRICTED** | Lưu dài hạn theo điều kiện | Quyền, encryption, restore, metadata |
-| **ON_HOLD** | Bảo toàn theo quyết định hợp lệ | Scope, approver, review/expiry |
-| **ELIGIBLE_FOR_DISPOSAL** | Đủ điều kiện xem xét xóa | Xác minh không còn obligation |
-| **PENDING_DELETION** | Đã lập manifest xử lý | Giao executor và giám sát |
-| **DELETION_PARTIAL** | Một số nơi xử lý, số khác lỗi/chưa rõ | Theo dõi backlog, không đóng |
-| **DELETION_VERIFIED** | Bằng chứng xử lý đủ trong scope định nghĩa | Ghi evidence và closure |
-| **UNKNOWN/QUARANTINED** | Không thể xác định rõ | Hạn chế, review và escalation |
+| **DRAFT/PROPOSED** | Usage not yet authorized | Check purpose, fields, and accountable owner |
+| **ACTIVE** | Approved business purpose | Monitor labels, access, sharing, and copies |
+| **CLOSED_PENDING_RETENTION** | Business workflow ended, verifying clock | Confirm trigger/source event |
+| **RETENTION_ONLY** | Retention purpose only | Ensure ACLs/purposes are restricted |
+| **ARCHIVED_RESTRICTED** | Conditional long-term storage | Govern access, encryption, restore, metadata |
+| **ON_HOLD** | Preserved under valid decision | Track scope, approver, review/expiry |
+| **ELIGIBLE_FOR_DISPOSAL** | Eligible for disposal review | Confirm no remaining obligations |
+| **PENDING_DELETION** | Disposal manifest issued | Assign executor and monitor |
+| **DELETION_PARTIAL** | Processed in some sinks, failed/unknown elsewhere | Track backlog; do not close |
+| **DELETION_VERIFIED** | Evidence sufficient within defined scope | Record evidence and closure |
+| **UNKNOWN/QUARANTINED** | Cannot determine clearly | Restrict, review, and escalate |
 
-**Không khẳng định hoàn tất xóa khi chỉ DB trả “0 rows affected”**; phải xem có đúng record scope, chính sách và downstream không.
+**Never declare deletion complete just because a DB returns “0 rows affected”;** verify record scope, policy validity, and downstream propagation.
 
-## 11. Legal hold và ngoại lệ retention
+## 11. Legal holds and retention exceptions
 
-**Legal hold / preservation requirement** có thể yêu cầu giữ dữ liệu đáng lẽ sắp xóa. Việc áp dụng tùy loại hồ sơ, phạm vi và yêu cầu có thẩm quyền. Một lifecycle owner cần **phối hợp**, không tự sáng tạo hoặc bỏ qua hold.
+A **legal hold / preservation requirement** can mandate retaining data slated for deletion. Application depends on record type, scope, and authorized direction. A lifecycle owner must **coordinate**, never invent or ignore holds.
 
-### 11.1. Quy trình hold có kiểm soát
+### 11.1. Controlled hold workflow
 
 ~~~mermaid
 flowchart TD
     A["Data approaching disposal"] --> B["Check verified hold registry"]
-    B --> C{"Có hold/obligation hiện hành?"}
-    C -- "Có" --> D["Restrict to preservation purpose"]
+    B --> C{"Active hold/obligation?"}
+    C -- "Yes" --> D["Restrict to preservation purpose"]
     D --> E["Record scope + owner + review date"]
     E --> F["Periodic hold review"]
     F --> B
-    C -- "Không" --> G["Confirm disposal eligibility"]
+    C -- "No" --> G["Confirm disposal eligibility"]
     G --> H["Approved deletion manifest"]
     H --> I["Execution + copy verification"]
 ~~~
 
-### 11.2. Thông tin hold tối thiểu
+### 11.2. Minimum hold metadata
 
 - Hold case reference.
-- Người/cơ quan có thẩm quyền theo policy.
-- Asset/record scope, tenant/period.
-- Reason category được phép lưu; không cần trích toàn bộ tài liệu mật.
-- Start/effective time và review.
-- Restriction on use/access.
-- Các copies hoặc vendor cần bảo toàn.
-- Điều kiện release.
-- Người phê duyệt release.
-- Audit event và evidence.
+- Authorized issuer/authority per policy.
+- Asset/record scope, tenant/time period.
+- Permitted reason category; no need to quote sensitive case files in full.
+- Start/effective time and review cadence.
+- Restrictions on use/access.
+- Copies or vendors requiring preservation.
+- Release condition.
+- Release approver.
+- Audit events and evidence.
 
-### 11.3. Những điều không được làm
+### 11.3. What must not be done
 
-- Không tự gỡ hold chỉ để đạt mục tiêu deletion SLA.
-- Không biến hold thành quyền truy cập toàn bộ dữ liệu cho mọi người.
-- Không tự kéo dài hold không review.
-- Không xóa dữ liệu trước khi xác minh nghĩa vụ.
-- Không dùng hold làm lý do tái sử dụng dữ liệu cho marketing/AI ngoài purpose.
+- Do not lift a hold prematurely just to meet deletion SLAs.
+- Do not turn a hold into broad data access for everyone.
+- Do not extend holds indefinitely without review.
+- Do not delete data before checking obligations.
+- Do not use a hold as justification to reuse data for marketing/AI outside purpose.
 
-Khi không chắc nghĩa vụ nào áp dụng, lifecycle owner cần đưa vào **REVIEW/RESTRICTED** với owner và quyết định có thẩm quyền, không đoán.
+When applicable obligations are uncertain, the lifecycle owner must place data under **REVIEW/RESTRICTED** with an accountable owner and authorized review, rather than guessing.
 
-## 12. Archive không phải “cứ giữ nhưng ít người biết”
+## 12. Archive does not mean “keep quietly where few people look”
 
-**Archival** là một trạng thái lưu giữ có kiểm soát. Không nên coi archive là thư mục không ai quản lý.
+**Archival** is a governed storage state. Archives must never become unmanaged folders.
 
-Một archive cần:
+An archive requires:
 
-- Purpose và retention policy rõ.
-- Owner/custodian và vị trí lưu.
-- Classification và chính sách encryption/key lifecycle.
-- Quyền hạn chế hơn active nếu chỉ để lưu nghĩa vụ.
-- Index/catalog đủ để tìm và xử lý khi đến hạn.
-- Integrity/recovery test.
-- Kiểm soát exports, restores, copies.
-- Deletion/hold semantics riêng.
-- Review định kỳ về dữ liệu còn cần giữ.
+- Clear purpose and retention policy.
+- Assigned owner/custodian and storage location.
+- Classification and encryption/key lifecycle policy.
+- Tighter access controls than active systems if held only for obligations.
+- Sufficient indexing/cataloging to locate and dispose at expiry.
+- Integrity and recovery testing.
+- Controls over exports, restores, and copies.
+- Dedicated deletion/hold semantics.
+- Periodic review of whether retained data is still necessary.
 
-### 12.1. Không “archive” chỉ bằng cách chuyển database sang bucket
+### 12.1. Do not “archive” simply by dumping a DB to a bucket
 
-Chuyển dữ liệu sang object storage mà **không có TTL/hold/owner/tracking** có thể chỉ kéo dài tồn tại dưới dạng khó kiểm tra hơn. Nếu lifecycle owner không biết cấu trúc bucket, object versions hoặc backup, việc archive có thể làm data minimization tệ hơn.
+Moving data to object storage **without TTL, holds, ownership, or tracking** merely extends existence in a harder-to-audit form. If the lifecycle owner lacks visibility into bucket structure, object versions, or backups, archiving can worsen data minimization.
 
-### 12.2. Retention-only phải hạn chế purpose
+### 12.2. Retention-only must restrict purpose
 
-Một bản ghi hỗ trợ hết nhiệm vụ chăm sóc khách hàng nhưng còn phải lưu chứng cứ **không tự được phép dùng cho phân tích hành vi hay huấn luyện AI**. ACL và processing contracts phải phản ánh trạng thái mới.
+A support record whose customer care task has ended but must remain as evidence **is not automatically authorized for behavioral analytics or AI training**. ACLs and processing contracts must reflect the updated state.
 
-## 13. Deletion: trách nhiệm từ quyết định đến bằng chứng
+## 13. Deletion: accountability from decision to evidence
 
-Deletion cần nhiều lớp:
+Deletion spans multiple layers:
 
-1. **Determine eligibility:** có hết mục đích và nghĩa vụ giữ không?
-2. **Scope:** asset/record/version nào, bản copy nào?
-3. **Approve:** ai phê duyệt quyết định theo policy?
-4. **Execute:** ai chạy deletion/crypto erasure/anonymization?
+1. **Determine eligibility:** have purpose and retention obligations ended?
+2. **Scope:** which assets/records/versions and which copies?
+3. **Approve:** who approves the decision per policy?
+4. **Execute:** who runs deletion/crypto-erasure/anonymization?
 5. **Propagate:** index, cache, DLQ, export, vendor, backup?
-6. **Verify:** mỗi bên báo kết quả gì, đã đối soát chưa?
-7. **Close/review:** hoàn thành, partial hay blocker?
-8. **Monitor relapse:** restore/CDC/ETL có tái tạo dữ liệu không?
+6. **Verify:** what did each sink report, and has it been reconciled?
+7. **Close/review:** complete, partial, or blocked?
+8. **Monitor relapse:** could restore/CDC/ETL recreate the data?
 
-### 13.1. Sơ đồ xóa có điều phối
+### 13.1. Coordinated deletion flow
 
 ~~~mermaid
 flowchart TD
     A["Approved deletion request / retention event"] --> B["Lifecycle owner validates scope and policy"]
     B --> C{"Hold/obligation conflict?"}
-    C -- "Có/không rõ" --> D["BLOCK + review"]
-    C -- "Không" --> E["Versioned deletion manifest"]
+    C -- "Yes / unclear" --> D["BLOCK + review"]
+    C -- "No" --> E["Versioned deletion manifest"]
     E --> F["Primary store executor"]
     E --> G["Cache/events/search executor"]
     E --> H["BI/RAG derived executor"]
@@ -484,64 +484,64 @@ flowchart TD
     H --> K
     I --> K
     J --> K
-    K --> L{"Evidence đủ theo scope?"}
-    L -- "Không" --> M["PARTIAL + retry/escalate"]
+    K --> L{"Evidence sufficient for scope?"}
+    L -- "No" --> M["PARTIAL + retry/escalate"]
     M --> K
-    L -- "Có" --> N["Owner sign-off + verified closure"]
+    L -- "Yes" --> N["Owner sign-off + verified closure"]
 ~~~
 
-### 13.2. Vì sao cần deletion manifest?
+### 13.2. Why a deletion manifest is necessary
 
-Một manifest nên chứa **scope, policy/trigger versions, affected systems, actions, idempotency, expected counts/checks, execution owner và trạng thái từng nơi**. Nó không cần chứa toàn bộ raw PII của các record.
+A manifest should capture **scope, policy/trigger versions, affected systems, actions, idempotency, expected counts/checks, execution owners, and per-location status**. It does not need to hold raw PII for every affected record.
 
-### 13.3. Không làm yếu bằng chứng
+### 13.3. Do not dilute evidence states
 
-- `REQUEST_ACCEPTED`: yêu cầu đã được ghi nhận.
-- `ELIGIBLE`: điều kiện xét xóa đủ theo thông tin hiện có.
-- `EXECUTED_PRIMARY`: primary báo xóa thành công.
-- `PROPAGATION_PENDING`: bản dẫn xuất còn chờ.
-- `VENDOR_ACKNOWLEDGED`: bên nhận xác nhận đã tiếp nhận yêu cầu, chưa nhất thiết xóa.
-- `VERIFIED`: đã có bằng chứng đủ trong phạm vi xác định.
-- `PARTIAL/UNKNOWN`: chưa đủ hoặc có nơi thất bại.
+- `REQUEST_ACCEPTED`: request logged.
+- `ELIGIBLE`: eligibility criteria met based on current information.
+- `EXECUTED_PRIMARY`: primary store reported deletion success.
+- `PROPAGATION_PENDING`: derived copies awaiting processing.
+- `VENDOR_ACKNOWLEDGED`: recipient confirmed receipt of request, not necessarily deletion.
+- `VERIFIED`: sufficient evidence collected within the defined scope.
+- `PARTIAL/UNKNOWN`: incomplete or failed at one or more targets.
 
-**Không chuyển vendor_acknowledged thành vendor_deleted_verified** nếu chỉ nhận email “đã nhận yêu cầu”.
+**Never promote `vendor_acknowledged` to `vendor_deleted_verified`** on the basis of a simple “request received” email.
 
-## 14. Backup, snapshots và khôi phục dữ liệu
+## 14. Backups, snapshots, and data recovery
 
-Backup phục vụ phục hồi sự cố nhưng cũng chứa bản dữ liệu mà primary đã xóa. Một lifecycle owner phải phối hợp DR owner để có **chính sách phục hồi không tái mở dữ liệu đã hết quyền**.
+Backups serve disaster recovery but also retain records deleted from primary stores. A lifecycle owner must work with the DR owner to establish a **recovery policy that does not reopen expired access or deleted data**.
 
-### 14.1. Những câu hỏi bắt buộc
+### 14.1. Mandatory questions
 
-- Backup nằm ở region/storage/vendor nào?
-- Backup retention và quyền truy cập nào đã được phê duyệt?
-- Có thể xóa từng record hay chỉ theo backup set?
-- Có key dependency và legal hold không?
-- Có test restore chứng minh backup đọc được khi cần?
-- Khi restore có **tombstone/deletion ledger** hoặc quyết định hiện hành được áp lại không?
-- Snapshot có chứa logs/raw exports/temporary files không?
-- Ai phụ trách kiểm tra khi backup set hết vòng đời?
+- Which regions, storage systems, or vendors hold backups?
+- What backup retention and access policies are approved?
+- Is per-record deletion supported, or only backup-set expiration?
+- Are there key dependencies and legal holds?
+- Do restore tests verify that backups remain readable when needed?
+- During restore, are **tombstones/deletion ledgers** or current decisions reapplied?
+- Do snapshots contain logs, raw exports, or temporary files?
+- Who verifies expiration when a backup set reaches end-of-life?
 
-### 14.2. Không tự hủy snapshot để báo tuân thủ
+### 14.2. Do not destroy snapshots to fake compliance
 
-Tùy kiến trúc, backup có thể không hỗ trợ xóa từng record ngay. Cần đánh giá và ghi rõ **giới hạn kỹ thuật, quyền truy cập hẹp, thời hạn/chính sách backup, biện pháp xử lý khi restore và căn cứ có thẩm quyền**. Không thể tự tuyên bố mọi bản sao đã được xóa tức thời nếu thực tế không có bằng chứng.
+Depending on architecture, backups may not support immediate per-record deletion. Document **technical limitations, narrow access controls, backup retention policies, restore reconciliation controls, and authorized basis**. Never claim all copies were deleted immediately without actual evidence.
 
-### 14.3. Runbook restore có chính sách hiện hành
+### 14.3. Policy-aware restore runbook
 
-Một restore có thể cần:
+A restore may require:
 
-1. Cách ly môi trường phục hồi.
-2. Đọc danh sách các quyết định deletion/correction/revocation mới hơn snapshot.
-3. Áp dụng lại theo source of truth có thẩm quyền.
-4. Kiểm tra data authorization hiện tại.
-5. Vô hiệu hóa pipeline cũ không còn purpose.
-6. Chỉ mở phục vụ sau validation và approval.
-7. Ghi evidence về restore scope.
+1. Isolating the recovery environment.
+2. Reading deletion/correction/revocation decisions newer than the snapshot.
+3. Reapplying them from authoritative sources of truth.
+4. Verifying current data authorization.
+5. Disabling legacy pipelines whose purpose has ended.
+6. Opening traffic only after validation and approval.
+7. Recording evidence of the restore scope.
 
-**Khôi phục thành công hạ tầng không đồng nghĩa đã khôi phục đúng chính sách dữ liệu.**
+**Successfully restoring infrastructure does not mean data policies have been restored accurately.**
 
-## 15. Data lineage và bản dữ liệu dẫn xuất
+## 15. Data lineage and derived data
 
-Một dữ liệu contact có thể tạo nhiều bản và dạng mới:
+A single contact datum can spawn many copies and forms:
 
 ~~~mermaid
 flowchart TD
@@ -561,86 +561,86 @@ flowchart TD
     L --> O["Recipient/subprocessor copies"]
 ~~~
 
-### 15.1. Upstream deletion không tự lan truyền
+### 15.1. Upstream deletion does not auto-propagate
 
-Nếu contact được xóa ở primary nhưng **ETL vẫn chứa raw email**, deletion propagation phải xử lý warehouse. Nếu index đã tạo từ ticket, reindex/purge phải gắn source lineage. Nếu vendor đã nhận plaintext, upstream key rotation không làm bản vendor biến mất.
+If a contact is deleted in primary storage while **ETL still holds raw email**, propagation must handle the warehouse. If an index was built from tickets, reindex/purge must follow source lineage. If a vendor received plaintext, upstream key rotation does not erase the vendor’s copy.
 
-### 15.2. Lifecycle owner cần hợp đồng với downstream
+### 15.2. Lifecycle owner needs downstream contracts
 
-Mỗi consumer nên xác định:
+Each consumer should define:
 
-- Đầu vào nào và field/purpose nào được phép.
-- Source/asset references và versioning.
-- Classification/category được kế thừa/đánh giá lại ra sao.
-- Retention và cách tính trigger.
-- Quy trình correction/deletion.
+- Permitted inputs, fields, and purposes.
+- Source/asset references and versioning.
+- How classification/categories are inherited or re-evaluated.
+- Retention rules and trigger calculations.
+- Correction/deletion handling procedures.
 - Error/retry/DLQ semantics.
-- Bản sao/backup và vendor.
-- Owner và evidence callback.
+- Copies, backups, and vendors.
+- Accountable owner and evidence callbacks.
 
-### 15.3. AI/RAG có đặc thù
+### 15.3. Specific concerns for AI/RAG
 
-OCR text, chunks, embeddings, prompt cache và model responses có thể là bản dẫn xuất. Lifecycle owner cần phối hợp AI team về:
+OCR text, chunks, embeddings, prompt caches, and model responses can all be derived copies. The lifecycle owner must coordinate with the AI team to:
 
-- Không đưa raw data không cần vào ingest/prompt.
-- Giữ source references, ACL và classification.
-- Xóa/reprocess theo source và purpose.
-- Ràng buộc bên nhận model/provider.
-- Chế độ lưu/log/training theo thỏa thuận áp dụng.
-- Kiểm soát truy cập trước retrieval và output.
-- Đánh giá những phần không thể chứng minh đã xóa.
+- Avoid feeding unnecessary raw data into ingestion/prompts.
+- Preserve source references, ACLs, and classifications.
+- Delete/reprocess by source and purpose.
+- Constrain model/provider recipients.
+- Govern retention/logging/training modes under applicable agreements.
+- Enforce access control prior to retrieval and output.
+- Assess portions where deletion cannot be verified.
 
-**Không giả định embeddings luôn ẩn danh hoặc xóa source là xóa mọi dấu vết dẫn xuất.**
+**Never assume embeddings are always anonymous or that deleting the source deletes all derived traces.**
 
-## 16. Sharing và trách nhiệm đối với bên ngoài
+## 16. Sharing and external accountability
 
-Khi dữ liệu rời môi trường tổ chức, ownership không biến mất. Điều phối cần:
+When data leaves organizational boundaries, ownership does not disappear. Coordination requires:
 
-| Chủ đề | Câu hỏi |
+| Topic | Question |
 |---|---|
-| Recipient/purpose | Bên nhận là ai, dùng dữ liệu để làm gì? |
-| Fields/records | Mức tối thiểu nào được chuyển? |
-| DSA/contract | Có giới hạn sử dụng, sharing tiếp, retention, return/delete không? |
-| Subprocessors | Có chuyển tiếp hay xử lý ở bên thứ ba nữa không? |
-| Security | Encryption, access, incident contact và audit? |
-| Lifecycle | Có thông báo correction/deletion/expiry không? |
-| Evidence | Bằng chứng nào chứng minh bên nhận đã xử lý? |
-| Change | Khi hợp đồng kết thúc hoặc vendor đổi, ai kiểm tra bản sao? |
+| Recipient/purpose | Who receives the data and for what purpose? |
+| Fields/records | What minimal subset is transferred? |
+| DSA/contract | Are usage limits, onward sharing, retention, and return/delete defined? |
+| Subprocessors | Is data passed onward to further third parties? |
+| Security | Encryption, access control, incident contact, and audit? |
+| Lifecycle | Are corrections, deletions, and expiries communicated? |
+| Evidence | What evidence proves the recipient processed the instruction? |
+| Change | When a contract ends or vendor changes, who checks copies? |
 
-### 16.1. Ngoại lệ “vendor xử lý giúp” không thay trách nhiệm
+### 16.1. Vendor processing does not replace internal accountability
 
-Một vendor có thể là executor/custodian cho một bản sao nhưng lifecycle owner nội bộ vẫn cần **biết contract owner, cơ chế gửi yêu cầu và trạng thái xử lý** trong phạm vi tổ chức chịu trách nhiệm.
+A vendor may act as executor/custodian for a copy, yet the internal lifecycle owner must still know **the contract owner, request workflow, and processing status** within organizational accountability boundaries.
 
-### 16.2. Không cho vendor nhận payload rộng để thuận tiện
+### 16.2. Do not send broad payloads to vendors for convenience
 
-Nếu vendor chỉ cần error code, việc chuyển toàn bộ ticket/email rồi yêu cầu “đừng xem” là không đủ. Owner phải phối hợp tạo **vendor-safe projection**, policy ở export gateway và evidence ở recipient.
+If a vendor only needs an error code, forwarding the entire ticket/email and asking them “not to look” is insufficient. The owner must coordinate **vendor-safe projections**, export gateway policies, and recipient evidence.
 
-### 16.3. Kết thúc hợp đồng
+### 16.3. Contract termination
 
-Cần đánh giá những bản export, backups, subprocessor copies và access tokens còn tồn. **Thu hồi link tải không đồng nghĩa thu hồi bản file đã tải**. Đánh dấu đã giải quyết từng mục theo chứng cứ thực tế và quyền hợp đồng.
+Evaluate lingering exports, backups, subprocessor copies, and access tokens. **Revoking a download link does not delete already downloaded files.** Resolve each item against actual evidence and contractual rights.
 
-## 17. Ownership transfer: khi team hoặc sản phẩm thay đổi
+## 17. Ownership transfer when teams or products change
 
-Một sự cố ownership thường xảy ra khi đổi team, hợp nhất hệ thống hoặc nhân viên rời tổ chức. Nhiều tổ chức cập nhật service owner trong dashboard nhưng không chuyển **retention, holds, vendor obligations và deletion backlog**.
+Ownership breakdowns frequently occur during team reorganizations, system mergers, or staff departures. Many organizations update a dashboard’s service owner without transferring **retention rules, holds, vendor obligations, and deletion backlogs**.
 
-### 17.1. Checklist chuyển giao
+### 17.1. Handover checklist
 
-1. Danh sách asset/data product, purpose và classification.
-2. Retention rules, triggers và effective versions.
-3. Active holds và những hạn chế quyền.
-4. Lineage, hệ thống/bản sao/vendor.
-5. Deletion jobs, schedules, failures, open exceptions.
-6. Backup/restore dependencies và DR owner.
-7. Access controls, key management, secrets/credentials ownership.
-8. Runbooks, SLOs, dashboards, alerting và escalation.
-9. Incident history còn ảnh hưởng lifecycle.
+1. Asset/data product inventory, purposes, and classifications.
+2. Retention rules, triggers, and effective versions.
+3. Active holds and access restrictions.
+4. Lineage, systems, copies, and vendors.
+5. Deletion jobs, schedules, failures, and open exceptions.
+6. Backup/restore dependencies and DR owner.
+7. Access controls, key management, and secrets/credentials ownership.
+8. Runbooks, SLOs, dashboards, alerting, and escalation.
+9. Incident history affecting lifecycle state.
 10. Approval/authority boundaries.
-11. Evidence manifests và audit contact.
-12. Ngày bắt đầu/kết thúc quyền owner cũ và owner mới.
+11. Evidence manifests and audit contacts.
+12. Start/end dates for old and new owner permissions.
 
-### 17.2. Tránh giai đoạn không ai chịu trách nhiệm
+### 17.2. Avoid unowned gaps
 
-Thiết kế **effective-dated ownership** hoặc chuyển tiếp có xác nhận:
+Design **effective-dated ownership** or confirmed handovers:
 
 ~~~text
 ASSET booking/contact:
@@ -652,15 +652,15 @@ ASSET booking/contact:
   old_owner_access_revocation = scheduled_and_verified
 ~~~
 
-Không nên cập nhật owner field trước rồi mới tìm người nhận trách nhiệm sau. **Ownership acceptance** cần minh bạch, có escalation nếu bị treo.
+Never update the owner field first and look for someone willing to accept accountability afterward. **Ownership acceptance** must be explicit, with escalation if stalled.
 
-### 17.3. Decommissioning không xóa accountability
+### 17.3. Decommissioning does not erase accountability
 
-Khi đóng hệ thống cũ, cần quyết định: migrate dữ liệu nào, archive gì, delete gì, backup giữ ra sao, ai giữ khả năng giải mã và các vendor copy đi đâu. Đóng application deployment không đủ để tuyên bố đóng vòng đời dữ liệu.
+When retiring a legacy system, decide what data to migrate, archive, or delete, how backups are retained, who retains decryption capability, and what happens to vendor copies. Shutting down an application deployment is not enough to close the data lifecycle.
 
-## 18. Chính sách lifecycle owner dưới dạng YAML
+## 18. Lifecycle owner policy in YAML
 
-Một policy **không chỉ ghi hạn lưu**, mà cần nối trách nhiệm, data scope, trigger, nghĩa vụ/hold, các bản sao và cách kiểm chứng. YAML sau là schema **minh họa cho học tập**, không phải cấu hình mặc định của Spring Boot hoặc một nền tảng data governance cụ thể.
+A policy **does more than specify retention periods**—it connects accountability, data scope, triggers, obligations/holds, copies, and verification. The YAML below is an **illustrative learning schema**, not default configuration for Spring Boot or any specific data governance platform.
 
 ~~~yaml
 policy_id: BOOKING_CONTACT_LIFECYCLE_V1
@@ -762,37 +762,37 @@ review_triggers:
   - incident_or_policy_violation
 ~~~
 
-### 18.1. Những gì YAML không tự chứng minh
+### 18.1. What YAML does not prove on its own
 
-Ngay cả khi file khai báo đầy đủ, còn phải xác minh ở runtime:
+Even when declarations are complete, runtime verification is still needed:
 
-- Owner và approver thực sự còn nhận trách nhiệm.
-- Trigger retention được tạo và tiêu thụ đúng.
-- Quyền ACTIVE đã được hạn chế khi chuyển RETENTION_ONLY.
-- Primary và downstream copies đều có executor.
-- Backup/restore áp lại các quyết định mới.
-- Vendor xác nhận/xử lý các bản nhận trước đây.
-- Job hoàn tất trong phạm vi, không chỉ cron báo success.
-- Các asset/fields mới không vượt khỏi registry.
+- Owners and approvers actively acknowledge accountability.
+- Retention triggers are emitted and consumed accurately.
+- Active permissions are restricted upon entering RETENTION_ONLY.
+- Both primary and downstream copies have functioning executors.
+- Backup/restore workflows reapply recent decisions.
+- Vendors confirm/process previously received copies.
+- Jobs complete within defined scope, beyond mere cron success exit codes.
+- New assets/fields stay governed within the registry.
 
-**Policy as code phải được nối với enforcement, monitoring và evidence**, không trở thành tài liệu không ai thực hiện.
+**Policy-as-code must connect to enforcement, monitoring, and evidence**, not sit as unexecuted documentation.
 
-### 18.2. Những phiên bản cần phân biệt
+### 18.2. Versions that must be kept distinct
 
-| Version | Mục đích |
+| Version | Purpose |
 |---|---|
-| Policy version | Quy tắc về purpose, retention và disposal |
-| Ownership version | Ai accountable tại thời điểm quyết định |
-| Source version | Trạng thái record/dataset thực |
-| Copy manifest version | Bản sao/destination nào thuộc scope |
-| Deletion execution version | Run đã thực hiện và retry |
-| Evidence version | Kết quả đối soát/kiểm chứng |
+| Policy version | Rules for purpose, retention, and disposal |
+| Ownership version | Who was accountable at decision time |
+| Source version | Actual record/dataset state |
+| Copy manifest version | Which copies/destinations were in scope |
+| Deletion execution version | Executed runs and retries |
+| Evidence version | Reconciliation/verification outcomes |
 
-Không dùng một trường chung `version=3` cho tất cả rồi suy đoán khi xảy ra lỗi.
+Never rely on one generic `version=3` for everything and guess during failure analysis.
 
-## 19. SQL: metadata registry và truy vấn governance
+## 19. SQL: metadata registry and governance queries
 
-Một mô hình metadata đơn giản với PostgreSQL:
+A simple metadata model in PostgreSQL:
 
 ~~~sql
 CREATE TABLE governed_data_asset (
@@ -835,9 +835,9 @@ CREATE TABLE lifecycle_evidence_event (
 );
 ~~~
 
-Các bảng này chỉ là **phác thảo schema**, chưa có toàn bộ constraints, audit controls, encryption/partitioning, per-record hold policy hoặc transactional outbox. Chúng không phải nơi lưu DEK plaintext, email thật hay nội dung file trong một event log.
+These tables are **schema sketches**, omitting full constraints, audit controls, encryption/partitioning, per-record hold policies, or transactional outboxes. They must never store plaintext DEKs, raw emails, or file contents inside event logs.
 
-### 19.1. Phát hiện asset chưa có review theo chính sách
+### 19.1. Finding assets overdue for policy review
 
 ~~~sql
 SELECT
@@ -851,9 +851,9 @@ WHERE last_reviewed_at IS NULL
 ORDER BY last_reviewed_at NULLS FIRST;
 ~~~
 
-Tham số `approved_review_cutoff` phải từ policy. Kết quả là **danh sách cần review**, không phải tập dữ liệu tự động đủ điều kiện xóa.
+The `:approved_review_cutoff` parameter must come from policy. The result is a **review worklist**, not a list automatically eligible for deletion.
 
-### 19.2. Bản sao chưa đủ chứng cứ
+### 19.2. Copies lacking sufficient verification evidence
 
 ~~~sql
 SELECT
@@ -867,9 +867,9 @@ WHERE verification_state IN ('UNKNOWN', 'PARTIAL', 'OWNER_MISSING')
 ORDER BY asset_ref, copy_ref;
 ~~~
 
-Đây chỉ là các bản **đã được inventory**. Nếu pipeline tạo bản mới mà không đăng ký thì query vẫn không phát hiện; lifecycle owner cần kiểm tra data catalog, deployment changes và actual sink.
+This covers only **inventoried copies**. If a pipeline creates an unregistered copy, this query will miss it; the lifecycle owner must inspect data catalogs, deployment changes, and actual sinks.
 
-### 19.3. Báo cáo backlog theo owner
+### 19.3. Backlog report by owner
 
 ~~~sql
 SELECT
@@ -881,19 +881,19 @@ GROUP BY lifecycle_owner_ref, state
 ORDER BY lifecycle_owner_ref, state;
 ~~~
 
-Một owner quản nhiều asset RETENTION_ONLY chưa chắc làm sai: có thể tồn nghĩa vụ lưu. Phải phân tích **điều kiện và evidence**, không chấm điểm bằng trạng thái thô.
+An owner holding many `RETENTION_ONLY` assets is not necessarily wrong—retention obligations may apply. Always inspect **conditions and evidence**, rather than scoring purely by raw state counts.
 
-### 19.4. Câu SQL xóa sai
+### 19.4. Incorrect deletion SQL
 
 ~~~sql
--- PHẢN VÍ DỤ: không chạy để áp retention.
+-- ANTI-PATTERN: do not run this to enforce retention.
 DELETE FROM appointments
 WHERE created_at < :arbitrary_cutoff;
 ~~~
 
-Vấn đề: `created_at` có thể không phải approved trigger, record còn ACTIVE hoặc có hold; thao tác không tính tenant/scope/dependencies và không có evidence. Cần **approved manifest, verified trigger, hold check, source version và execution owner** trước khi quyết định xóa.
+Problems: `created_at` may not be the approved trigger, records may still be ACTIVE or under hold, and the query ignores tenant/scope/dependencies and produces no evidence. **Approved manifests, verified triggers, hold checks, source versions, and execution owners** are required prior to deletion.
 
-## 20. Pseudocode: review điều kiện chuyển vòng đời
+## 20. Pseudocode: reviewing lifecycle transition conditions
 
 ~~~text
 reviewLifecycle(assetRef, recordScope, targetState):
@@ -944,22 +944,22 @@ reviewLifecycle(assetRef, recordScope, targetState):
     return submitForAuthorizedExecution(manifest)
 ~~~
 
-**Pseudocode không phải code production**. Nó cố ý chưa tự xóa dữ liệu tại bước review; còn cần approval, execution authorization, concurrency guards và verification.
+**Pseudocode is not production code.** It intentionally refrains from deleting data during the review step; approvals, execution authorization, concurrency guards, and verification remain required.
 
-### 20.1. Tại sao không tin data từ client?
+### 20.1. Why never trust client-supplied flags?
 
-Một người dùng có thể tự chọn `retentionExpired=true` hoặc `classification=PUBLIC`. Các trường này **không thể thay source of truth** từ policy registry, hold registry và verified business state. Không cho client chỉ định tenant/record scope tùy ý rồi dùng quyền executor để xóa toàn bộ.
+A user could send `retentionExpired=true` or `classification=PUBLIC`. Client inputs **must never replace authoritative sources of truth** from the policy registry, hold registry, and verified business state. Never allow clients to specify arbitrary tenant/record scopes and delete via executor privileges.
 
-### 20.2. Trigger không đồng nhất giữa các hồ sơ
+### 20.2. Triggers vary across records
 
-- Booking không thành công, booking đã hoàn tất và booking đang tranh chấp có thể có điều kiện khác nhau.
-- Ticket đóng chưa chắc hết mọi nghĩa vụ; có thể có hold hoặc yêu cầu hỗ trợ tiếp.
-- Source event có thể tới muộn hoặc bị replay.
-- Thay đổi policy có thể đòi đánh giá lại dữ liệu cũ, không tự thay đổi mọi mốc một cách mù.
+- Failed bookings, completed bookings, and disputed bookings may follow different rules.
+- A closed ticket may not end every obligation; holds or follow-up support may exist.
+- Source events may arrive late or be replayed.
+- Policy changes may require re-evaluating older records rather than shifting timestamps blindly.
 
-Lifecycle owner cần kiểm soát **semantic của trigger**, không chỉ lập lịch cron.
+The lifecycle owner must govern **trigger semantics**, not just cron schedules.
 
-## 21. Pseudocode: disposal coordinator idempotent
+## 21. Pseudocode: idempotent disposal coordinator
 
 ~~~text
 executeDisposal(manifestRef):
@@ -1008,25 +1008,25 @@ executeDisposal(manifestRef):
     return UNKNOWN_PENDING_RECONCILIATION
 ~~~
 
-### 21.1. Retry không được mở rộng scope
+### 21.1. Retries must not broaden scope
 
-Lệnh retry cần **idempotency key gắn manifest, operation và copy**, tránh:
+Retry commands need **idempotency keys bound to manifest, operation, and copy** to avoid:
 
-- Xóa nhầm record mới có ID trùng.
-- Chạy lại job với policy cũ.
-- Mở rộng recipient bằng một event bị replay.
-- Đếm nhiều lần cùng một outcome.
-- Tạo hàng loạt bản export để làm chứng cứ.
+- Deleting a new record reusing the same ID.
+- Re-running jobs against outdated policy.
+- Expanding recipients via replayed events.
+- Double-counting a single outcome.
+- Generating duplicate export artifacts as evidence.
 
-Một job trả HTTP 200 hoặc “accepted” chưa chứng minh backup/index/vendor đã xử lý.
+A job returning HTTP 200 or “accepted” does not prove backups, indexes, or vendors have completed disposal.
 
-### 21.2. Tách trách nhiệm khỏi quyền thực thi
+### 21.2. Separating accountability from execution rights
 
-Lifecycle owner có thể xem status, yêu cầu review, điều phối và ký nhận evidence theo role; **chỉ executor** có thẩm quyền giới hạn được chạy disposal thực. Những lệnh hủy không thể đảo ngược còn có thể cần phê duyệt độc lập tùy data class và risk.
+The lifecycle owner can view status, request reviews, coordinate, and sign off on evidence per role; **only limited-authority executors** run actual disposal. Irreversible actions may also require independent approval based on data class and risk.
 
-## 22. Java/Spring Boot: tách review khỏi execution
+## 22. Java/Spring Boot: separating review from execution
 
-Ví dụ Java tập trung vào **quyền, scope và status**, dùng interface giả định, chưa phải ứng dụng đầy đủ.
+This Java example focuses on **permissions, scope, and state** using illustrative interfaces, not a complete application.
 
 ~~~java
 @Service
@@ -1075,7 +1075,7 @@ public final class LifecycleReviewService {
             return ReviewResult.pending("HOLD_REVIEW_REQUIRED");
         }
 
-        // Không xóa dữ liệu trong endpoint review.
+        // Do not delete data inside the review endpoint.
         return requests.createVersionedReview(
                 actor.safeRef(),
                 asset.safeRef(),
@@ -1088,32 +1088,32 @@ public final class LifecycleReviewService {
 }
 ~~~
 
-Các thành phần là **interface minh họa**. Production cần actual authentication/authorization, hold recheck ở executor, data/tenant scope, transactional outbox hoặc tương đương, retries, approval và evidence. `owner.canCoordinate` **không phải quyền tự xóa**.
+All dependencies are **illustrative interfaces**. Production systems require real authentication/authorization, hold rechecks at execution, data/tenant scoping, transactional outbox or equivalent, retries, approvals, and evidence. `owner.canCoordinate` **is not permission to self-delete**.
 
-### 22.1. Định hình API theo quyền khác nhau
+### 22.1. Designing APIs by distinct permissions
 
 ~~~text
 POST /lifecycle/assets/{assetRef}/reviews
-  -> owner/reviewer tạo yêu cầu
+  -> owner/reviewer creates review request
 
 POST /lifecycle/reviews/{reviewRef}/approve
-  -> authority duyệt scope theo policy
+  -> authority approves scope per policy
 
 POST /lifecycle/manifests/{manifestRef}/execute
-  -> trusted executor; không cấp cho mọi owner
+  -> trusted executor; not granted to every owner
 
 GET /lifecycle/manifests/{manifestRef}
-  -> owner/auditor được phép đọc metadata
+  -> authorized owner/auditor reads metadata
 
 POST /lifecycle/assets/{assetRef}/handover
-  -> owner mới chấp nhận chuyển giao
+  -> new owner accepts handover
 ~~~
 
-Không sử dụng user-supplied ownerRef hoặc tenantId để mở quyền. API cũng cần kiểm tra version và current policy ở server.
+Never rely on user-supplied `ownerRef` or `tenantId` to authorize access. APIs must validate versions and current policy server-side.
 
-## 23. Audit/evidence: không biến sự kiện thành kho dữ liệu nhạy cảm
+## 23. Audit/evidence: never turn events into a sensitive data store
 
-Một event có thể ghi:
+An event can log:
 
 ~~~json
 {
@@ -1138,256 +1138,256 @@ Một event có thể ghi:
 }
 ~~~
 
-Nếu mới **4/6 dependencies được kiểm chứng**, không được ghi **VERIFIED** chỉ vì primary đã hoàn tất. Các references vẫn có thể là dữ liệu nhạy cảm/có khả năng liên kết nên cần quyền và retention riêng.
+If only **4/6 dependencies are verified**, never mark **VERIFIED** solely because primary deletion succeeded. Because references themselves may be sensitive or linkable, protect them with dedicated access controls and retention.
 
-### 23.1. Các trạng thái evidence nên phân biệt
+### 23.1. Evidence states to distinguish
 
-- **REQUESTED:** đã yêu cầu.
-- **APPROVED:** có quyết định được phê duyệt cho scope.
-- **EXECUTED_PRIMARY:** thao tác chính chạy thành công.
-- **COPY_PENDING:** đang chờ downstream.
-- **VENDOR_ACKNOWLEDGED:** bên nhận xác nhận đã nhận yêu cầu, chưa chứng minh xóa.
-- **VERIFIED:** đủ chứng cứ theo scope đã xác định.
-- **PARTIAL/FAILED/UNKNOWN:** còn thiếu, lỗi hoặc không thể xác minh.
-- **BLOCKED_BY_HOLD:** nghĩa vụ giữ hiện hành.
-- **EXCEPTION_REVIEW:** cần quyết định theo thẩm quyền.
+- **REQUESTED:** requested.
+- **APPROVED:** decision approved for scope.
+- **EXECUTED_PRIMARY:** primary operation completed.
+- **COPY_PENDING:** awaiting downstream processing.
+- **VENDOR_ACKNOWLEDGED:** recipient acknowledged receipt of request, not proof of deletion.
+- **VERIFIED:** sufficient evidence within the defined scope.
+- **PARTIAL/FAILED/UNKNOWN:** incomplete, failed, or unverifiable.
+- **BLOCKED_BY_HOLD:** active preservation obligation.
+- **EXCEPTION_REVIEW:** requires authorized decision.
 
-Không gửi raw email, full document, access token hoặc key material vào audit event để “làm chứng cứ”.
+Never place raw emails, full documents, access tokens, or key material into audit events “as proof.”
 
-## 24. KPI và SLO cho lifecycle owner
+## 24. KPIs and SLOs for the lifecycle owner
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation caveat |
 |---|---|---|
-| Asset có accountable owner | Không có data product “vô chủ” | Owner phải còn hoạt động, nhận trách nhiệm |
-| Tỷ lệ có retention/purpose policy | Rule coverage | Config không chứng minh thực thi |
-| Classification completeness | Nhãn/category đúng | Unknown không tự là PUBLIC |
-| Source lineage coverage | Biết nguồn và downstream | Bản sao chưa inventory có thể bị bỏ sót |
-| Số retention trigger chưa xác minh | Độ tin cậy mốc bắt đầu | Không tự xóa theo created_at |
-| Eligible deletion backlog | Lượng thật sự đủ điều kiện còn chờ | Phân biệt hold hợp lệ |
-| Verified disposal rate | Có chứng cứ hoàn tất trong scope | Primary-only không đồng nghĩa đủ |
-| Partial/unknown copy backlog | Khoảng trống cần xử lý | Có owner/escalation không? |
-| Hold review freshness | Hold có thẩm quyền và review | Không tự bỏ hold vì KPI |
-| Backup restore policy tests | Khả năng áp lại deletion/ACL | Có thử thực hay chỉ tài liệu? |
-| Vendor copy evidence | Trách nhiệm downstream | Attestation có mức chứng cứ riêng |
-| Handover completeness | Chuyển đội không mất nghĩa vụ | Có acceptance và pending items? |
-| Exceptions with expiry/reviewer | Không có ngoại lệ bị quên | Xem mức rủi ro |
-| Retention-only access violations | Data bị dùng ngoài scope | Không nhầm quyền decrypt với quyền use |
-| Data field minimization adoption | Field không cần được bỏ ở producer | Schema drift có kiểm soát? |
-| Audit data minimization | Không lưu PII thừa trong evidence | Log có raw payload hay không |
-| Restore recontamination events | Snapshot làm hồi sinh dữ liệu | Áp lại ledger/policy |
+| Assets with accountable owner | Eliminates “ownerless” data products | Owner must remain active and accountable |
+| Retention/purpose policy coverage | Rule coverage | Configuration does not prove runtime execution |
+| Classification completeness | Accurate labels/categories | Unknown never defaults to PUBLIC |
+| Source lineage coverage | Visibility into sources and downstream | Uninventoried copies may still be missed |
+| Unverified retention triggers | Reliability of start timestamps | Never auto-delete by `created_at` |
+| Eligible deletion backlog | Truly eligible items awaiting disposal | Exclude valid active holds |
+| Verified disposal rate | Completed with evidence in scope | Primary-only does not equal complete |
+| Partial/unknown copy backlog | Gaps needing resolution | Must have assigned owners/escalation |
+| Hold review freshness | Holds remain authorized and reviewed | Never drop holds to hit KPIs |
+| Backup restore policy tests | Ability to reapply deletions/ACLs | Tested in practice, not just documented |
+| Vendor copy evidence | Downstream accountability | Attestations carry distinct evidence strength |
+| Handover completeness | Team transitions retain obligations | Requires acceptance and pending-item tracking |
+| Exceptions with expiry/reviewer | Eliminates forgotten exceptions | Weight by risk level |
+| Retention-only access violations | Data used outside allowed scope | Do not confuse decrypt ability with use right |
+| Data field minimization adoption | Unneeded fields omitted at producer | Watch for schema drift |
+| Audit data minimization | No excess PII in evidence | Verify logs contain no raw payloads |
+| Restore recontamination events | Snapshots resurrecting expired data | Reapply ledgers/policies |
 
-### 24.1. Không chạy theo số lượng xóa
+### 24.1. Do not chase raw deletion counts
 
-Một KPI “xóa toàn bộ record quá N ngày” sẽ tạo rủi ro nếu N không phải policy thật, hoặc còn hold/mục đích khác. **Số lượng xóa không chứng minh tính hợp lệ của từng quyết định**. Dùng metrics theo cohort đủ điều kiện và từng trạng thái evidence.
+A KPI to “delete all records older than N days” creates risk if N is not actual policy, or if holds or secondary purposes apply. **Deletion volume does not validate decision accuracy.** Measure metrics by eligible cohorts and evidence states.
 
-### 24.2. Review theo rủi ro
+### 24.2. Review by risk
 
-Một SECRET dataset có nhiều vendors và long-lived backups cần mức chú ý khác một aggregate không còn định danh. Cần đánh giá chất lượng sở hữu theo rủi ro và độ phức tạp; không xếp hạng cá nhân bằng raw numbers.
+A SECRET dataset spanning multiple vendors and long-lived backups demands different attention than a de-identified aggregate. Evaluate ownership quality by risk and complexity rather than ranking individuals on raw counts.
 
-## 25. Quyền của lifecycle owner: đủ quản trị, không phải super-admin
+## 25. Lifecycle owner permissions: sufficient to govern, not super-admin
 
-| Permission minh họa | Role/phạm vi | Nguyên tắc |
+| Illustrative permission | Role/scope | Principle |
 |---|---|---|
-| `lifecycle:asset:read_metadata` | Owner/steward/auditor | Không tự cấp quyền đọc plaintext |
-| `lifecycle:review:request` | Owner theo asset | Chỉ gửi yêu cầu, chưa xóa |
-| `lifecycle:policy:propose` | Data owner/lifecycle owner | Cần approver theo charter |
-| `lifecycle:retention:approve` | Authority được chỉ định | Quyết định theo policy |
-| `lifecycle:hold:manage` | Preservation authority | Case và record scope cụ thể |
-| `lifecycle:deletion:execute` | Workload executor | Chỉ manifest hợp lệ và còn hiệu lực |
-| `lifecycle:deletion:verify` | Reviewer/custodian | Đủ chứng cứ, tránh self-certification |
-| `lifecycle:handover:accept` | Owner mới | Có effective date/version |
-| `lifecycle:exception:review` | Role có thẩm quyền | Có expiry/escalation |
-| `lifecycle:evidence:read` | Owner/auditor | Audit metadata, retention riêng |
+| `lifecycle:asset:read_metadata` | Owner/steward/auditor | Does not grant plaintext read access |
+| `lifecycle:review:request` | Asset owner | Requests review only, cannot delete |
+| `lifecycle:policy:propose` | Data owner/lifecycle owner | Requires charter-designated approver |
+| `lifecycle:retention:approve` | Designated authority | Decides per policy |
+| `lifecycle:hold:manage` | Preservation authority | Bound to specific cases and record scopes |
+| `lifecycle:deletion:execute` | Workload executor | Only valid, active manifests |
+| `lifecycle:deletion:verify` | Reviewer/custodian | Sufficient evidence, prevents self-certification |
+| `lifecycle:handover:accept` | New owner | Effective-dated/versioned |
+| `lifecycle:exception:review` | Authorized role | Has expiry/escalation |
+| `lifecycle:evidence:read` | Owner/auditor | Audit metadata with its own retention |
 
-Chỉ có trách nhiệm accountablity **không phải lý do cấp quyền** decrypt mọi dữ liệu hoặc delete mọi nguồn.
+Holding accountability **is not grounds to decrypt all data or delete across every source**.
 
-## 26. Multi-tenant: owner phải giới hạn từng scope
+## 26. Multi-tenant: owners must enforce per-tenant scope boundaries
 
-Một retention job xử lý nhiều tenant cần:
+A multi-tenant retention job requires:
 
-- Source tenant/record association được xác minh server-side.
-- Ownership/policy theo asset và các nghĩa vụ riêng nếu có.
-- Hold và state hiện hành theo từng scope.
-- Phân quyền executor không vượt manifest.
-- Log và evidence không tiết lộ dữ liệu tenant khác.
-- Dữ liệu aggregate dùng chung có lifecycle riêng.
-- Deletion request từ tenant không mặc định hủy toàn bộ security audit records có nghĩa vụ khác.
-- Các job retry không tự áp policy của tenant A cho tenant B.
+- Server-side verification of source tenant/record association.
+- Ownership/policy per asset and any tenant-specific obligations.
+- Current holds and states evaluated per scope.
+- Executor permissions constrained strictly to the manifest.
+- Logs and evidence isolated so one tenant never learns about another.
+- Dedicated lifecycles for shared aggregated data.
+- Ensuring a tenant deletion request does not wipe security audit records governed by separate obligations.
+- Preventing retries from applying Tenant A’s policy to Tenant B.
 
-### 26.1. Phản ví dụ bulk SQL
+### 26.1. Bulk SQL anti-pattern
 
 ~~~sql
--- KHÔNG DÙNG cho xoá vì status=CLOSED chưa đủ retention eligibility.
+-- DO NOT USE for deletion; status=CLOSED is insufficient for retention eligibility.
 DELETE FROM support_tickets
 WHERE status = 'CLOSED';
 ~~~
 
-Ngoài thiếu trigger/hold, query bỏ tenant, purpose, source version, downstream và evidence. Lifecycle owner cần phối hợp triển khai **scope-bound and versioned decisions** thay vì chỉ bổ sung một điều kiện ngày.
+Beyond omitting triggers/holds, this query ignores tenant, purpose, source version, downstream systems, and evidence. The lifecycle owner must drive **scope-bound and versioned decisions** rather than just adding a date predicate.
 
-## 27. Runbook: các sự cố lifecycle thường gặp
+## 27. Runbooks: common lifecycle incidents
 
-### 27.1. Primary xóa nhưng RAG/search vẫn trả email
+### 27.1. Primary deleted yet RAG/search still returns emails
 
-1. Hạn chế truy vấn bản dẫn xuất đang sai quyền.
-2. Xác định source asset/version và index/chunk IDs theo lineage.
-3. Kiểm tra deletion event, consumer lag, DLQ và cache.
-4. Giao search/AI owner reprocess/purge theo manifest.
-5. Verify negative retrieval trên dữ liệu canary phù hợp.
-6. Kiểm tra restore/reindex có thể tái tạo dữ liệu cũ không.
-7. Ghi `PARTIAL` tới khi xử lý bản dẫn xuất trong scope có chứng cứ.
-8. Cập nhật runbook và detection alerts.
+1. Restrict queries against the misbehaving derived copy.
+2. Identify source asset/version and chunk/index IDs via lineage.
+3. Inspect deletion events, consumer lag, DLQ, and caches.
+4. Task the search/AI owner to reprocess/purge per manifest.
+5. Run negative retrieval checks using safe canary fixtures.
+6. Verify whether restores/reindexing could reintroduce old data.
+7. Keep status as `PARTIAL` until scoped derived copies are verified.
+8. Update runbooks and detection alerts.
 
-### 27.2. Owner rời nhóm, không ai review retention
+### 27.2. Owner leaves the team, nobody reviews retention
 
-1. Ghi `OWNER_MISSING`, giới hạn thao tác mở rộng rủi ro.
-2. Escalate tới sponsor/data owner.
-3. Bổ nhiệm owner mới và handover có acceptance.
-4. Chuyển giao policy, holds, vendor/backup dependencies, open incidents.
-5. Cập nhật alert destinations và review cadence.
-6. Thu hồi quyền không còn hợp lệ của owner cũ.
-7. Không tự xóa/giữ vô hạn chỉ vì ownership bị thiếu.
+1. Record `OWNER_MISSING` and restrict risk-expanding operations.
+2. Escalate to sponsor/data owner.
+3. Appoint a new owner and require formal handover acceptance.
+4. Transfer policies, holds, vendor/backup dependencies, and open incidents.
+5. Update alert routing and review cadence.
+6. Revoke stale permissions of the departing owner.
+7. Neither delete nor retain indefinitely simply because ownership lapsed.
 
-### 27.3. DR restore làm hồi sinh dữ liệu đã xóa
+### 27.3. DR restore resurrects deleted data
 
-1. Cách ly restore, chưa mở public/API.
-2. Lấy current deletion/correction/permission ledger.
-3. Áp lại các quyết định theo source of truth và policy.
-4. Rebuild/reconcile cache, search index, BI khi cần.
-5. Test quyền, retention-only restrictions và canary.
-6. Kiểm chứng backup/key/restore consistency.
-7. Chỉ mở phục vụ sau approval.
-8. Cập nhật DR procedures và audit.
+1. Isolate the restored environment; keep public/API traffic closed.
+2. Load current deletion/correction/permission ledgers.
+3. Reapply decisions per authoritative sources of truth and policies.
+4. Rebuild/reconcile caches, search indexes, and BI where required.
+5. Verify permissions, retention-only restrictions, and canaries.
+6. Verify backup/key/restore consistency.
+7. Open serving only after approval.
+8. Update DR procedures and audit logs.
 
-### 27.4. Vendor không xác nhận xóa bản sao
+### 27.4. Vendor fails to confirm copy deletion
 
-1. Ghi `VENDOR_PENDING/UNKNOWN` chứ không phải VERIFIED.
-2. Xác định transfer IDs, scope, data schedule và subprocessors.
-3. Giao contract owner tiếp tục theo thỏa thuận.
-4. Hạn chế transfer mới nếu rủi ro và thẩm quyền cho phép.
-5. Nhờ privacy/legal đánh giá nghĩa vụ/tác động theo bối cảnh.
-6. Yêu cầu evidence/attestation và ghi mức độ đáng tin.
-7. Đưa vào exception backlog nếu chưa thể xác minh.
-8. Review vendor lifecycle design khi đóng issue.
+1. Record `VENDOR_PENDING/UNKNOWN`, never VERIFIED.
+2. Identify transfer IDs, scope, data schedules, and subprocessors.
+3. Have the contract owner follow up under contractual terms.
+4. Restrict new transfers if risk and authority allow.
+5. Have privacy/legal evaluate obligations and impact in context.
+6. Request evidence/attestations and record assurance strength.
+7. Track in exception backlog if still unverifiable.
+8. Review vendor lifecycle controls when closing the issue.
 
-### 27.5. Retention trigger sai dẫn tới xóa sớm
+### 27.5. Wrong retention trigger causes premature deletion
 
-1. Dừng job và retries.
-2. Giữ audit metadata, khoanh vùng cohort affected.
-3. Kiểm tra nghĩa vụ/khả năng restore theo thẩm quyền.
-4. Khôi phục nếu được phép, cần thiết và có phương án an toàn.
-5. Sửa trigger semantics và điều kiện eligibility.
-6. Test case còn ACTIVE, hold active, purpose thay đổi.
-7. Cập nhật approval, code, policy, canary test.
-8. Ghi postmortem và closure đúng evidence.
+1. Halt jobs and retries immediately.
+2. Preserve audit metadata and isolate affected cohorts.
+3. Assess recovery obligations/feasibility per authority.
+4. Restore if permitted, necessary, and safely executable.
+5. Fix trigger semantics and eligibility checks.
+6. Test active cases, active holds, and purpose transitions.
+7. Update approvals, code, policy, and canary tests.
+8. Document postmortem and accurate closure evidence.
 
-**Nguyên tắc chung:** lifecycle owner điều phối việc xác minh **kết quả thật và các phụ thuộc**, không thay thế quyền kỹ thuật của mọi system owner, cũng không biến UNKNOWN thành VERIFIED để đóng báo cáo.
+**General principle:** the lifecycle owner coordinates verification of **actual outcomes and dependencies**, neither usurping technical permissions of every system owner nor falsifying UNKNOWN into VERIFIED to close reports.
 
-## 28. Bộ kiểm thử Lifecycle owner theo vòng đời thực tế
+## 28. Lifecycle owner test suite for real-world lifecycles
 
-Một bài kiểm thử đúng không chỉ hỏi **job đã chạy chưa** mà phải xác minh **owner có thẩm quyền, lifecycle state hợp lệ, policy/hold đúng và mọi copy trong scope được xử lý đúng**.
+Proper tests ask more than **did the job run?**—they verify **authorized ownership, valid lifecycle state, accurate policy/holds, and proper per-copy handling in scope**.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 |---|---|---|
-| T01 | Asset mới không có owner | RESTRICT/REVIEW, không tự coi hợp lệ |
-| T02 | Owner reference trỏ người đã rời công ty | Escalate và yêu cầu reassignment |
-| T03 | Owner cũ và mới cùng thao tác trong thời gian handover | Áp effective version và scope |
-| T04 | Ownership transfer chưa có acceptance | Không tự hoàn tất chuyển giao |
-| T05 | Nhân viên không thuộc team đòi review asset | Deny |
-| T06 | Owner có quyền metadata nhưng thử đọc raw PII | Không tự có quyền |
-| T07 | Lifecycle owner gọi deletion executor trực tiếp không có manifest | Deny |
-| T08 | User tự gửi `lifecycleOwnerRef` giả | Không tin dữ liệu client |
-| T09 | Policy chưa được phê duyệt | Không dùng để xóa production |
-| T10 | Mục đích xử lý mới chưa review | Không tự mở quyền/retention |
-| T11 | API thêm field `alternateEmail` | Inventory/category/purpose review được kích hoạt |
-| T12 | Một pipeline mới tạo BI raw copy | Copy owner/retention/lineage phải đăng ký |
-| T13 | Dữ liệu nhãn UNKNOWN | Không tự coi PUBLIC |
-| T14 | Masking email một phần | Không tự đánh dấu output anonymous |
-| T15 | HMAC token được tạo | Có key/purpose/retention/lineage policy |
-| T16 | Aggregate nhóm quá nhỏ | Đánh giá rủi ro suy luận trước chia sẻ |
-| T17 | Ticket CLOSED nhưng còn purpose khác | Không đủ điều kiện disposal |
-| T18 | Retention trigger dùng `created_at` sai | Test fail; đúng event phải được xác minh |
-| T19 | Record chưa có trigger event | Không suy đoán hạn |
-| T20 | Trigger event đến muộn/replay | Idempotency và state nhất quán |
-| T21 | Case đóng rồi mở lại | Quyết định cũ bị re-evaluate |
-| T22 | Retention policy thay khi job đang chạy | Executor recheck version |
-| T23 | Active legal hold theo record | Chặn disposal và bảo vệ access |
-| T24 | Hold status UNKNOWN do registry lỗi | Không tự xóa |
-| T25 | Hold đã release nhưng còn obligation khác | Vẫn không xóa khi chưa đủ điều kiện |
-| T26 | Hold có phạm vi hẹp | Không mặc định mở quyền mọi hồ sơ |
-| T27 | Dữ liệu chuyển RETENTION_ONLY | Giới hạn processing purpose |
-| T28 | Actor cũ dùng dữ liệu archive cho marketing | Deny |
-| T29 | Archive giữ file không có TTL/owner | Review/exception, không tính verified |
-| T30 | Data eligibility chỉ theo age | Test phát hiện thiếu policy/state |
-| T31 | Bulk job dùng tenant do client gửi | Chặn cross-tenant |
-| T32 | Manifest record scope sai | Deny và không chạy deletion |
-| T33 | Manifest còn source version cũ | Block/re-evaluate |
-| T34 | Deletion job retry sau timeout | Idempotent, không xóa vượt scope |
-| T35 | Deletion job chạy song song | Không nhân đôi/hỏng state |
-| T36 | Primary DB đã xóa | Chỉ ghi primary outcome, không tự complete |
-| T37 | Cache còn record | PARTIAL cho tới khi xử lý đúng |
-| T38 | Kafka DLQ còn payload | Có xử lý theo event/retention policy |
-| T39 | CDC replays record sau xóa | Không hồi sinh dữ liệu trái quyền |
-| T40 | Search index còn chunks | Reindex/purge và xác minh |
-| T41 | OCR/embeddings đã tạo | Có lineage và disposal evaluation |
-| T42 | AI provider cache chưa có evidence | UNKNOWN/REVIEW, không claim deleted |
-| T43 | BI raw staging giữ email ngoài purpose | Review và xử lý theo policy |
-| T44 | Vendor nhận yêu cầu xóa | `ACKNOWLEDGED`, chưa tự là VERIFIED |
-| T45 | Vendor chưa báo subprocessor copy | GAP cần review |
-| T46 | File export từng tải về | Không coi thu hồi link = thu hồi file |
-| T47 | Backup chứa bản dữ liệu cũ | Kiểm tra backup policy và restore safeguards |
-| T48 | Xóa key trước khi phục hồi backup còn bắt buộc | Chặn theo dependency review |
-| T49 | Restore snapshot trước deletion | Reapply deletion/current ACL trước phục vụ |
-| T50 | Restore làm hồi sinh tài liệu đã xóa | Test fail và remediate |
-| T51 | Test/staging dùng bản production không được duyệt | Phát hiện và chuyển xử lý |
-| T52 | Dữ liệu log chứa raw PII dù primary đã xóa | Có remediation/retention riêng |
-| T53 | Một copy không có owner | Không đánh dấu full coverage |
-| T54 | Executor trả 200 nhưng verify thất bại | PARTIAL/FAILED |
-| T55 | Bảng audit chứa raw email | Test fail và giảm dữ liệu audit |
-| T56 | Policy engine unavailable | Không tự fail-open với disposal nhạy cảm |
-| T57 | Owner mới chưa nhận runbook và backlog | Handover incomplete |
-| T58 | Handover làm mất alert route | Monitoring test phát hiện |
-| T59 | Decommission application nhưng object storage còn dữ liệu | Chưa close lifecycle |
-| T60 | Đổi vendor hoặc DSA | Review recipient/retention/return obligations |
-| T61 | Người dùng yêu cầu xóa nhưng có nghĩa vụ còn hiệu lực | Review scope/obligations; không hủy bừa |
-| T62 | Một mục đích hết nhưng mục đích khác còn | Không cho dùng theo mục đích đã hết |
-| T63 | Actor có role owner giả mạo qua request | Verified IdP/ownership registry bắt lỗi |
-| T64 | Deletion logs để lộ danh sách record IDs nhạy cảm | Audit minimization phát hiện |
-| T65 | Chưa xác minh copy outside production | UNKNOWN thay vì VERIFED |
-| T66 | Cập nhật classification không propagate tới event | Downstream contract test fail |
-| T67 | Owner mới có quyền delete mọi tenant | Least privilege review fail |
-| T68 | Data quality correction tạo bản ETL mới | Data map/retention được cập nhật |
-| T69 | SLO deletion vượt hạn vì vendor pending | Alert/escalation với root cause |
-| T70 | Backup job tự tạo bản mới sau data deletion | Recontamination test phát hiện |
-| T71 | Password/key lifecycle thay đổi | Check khả năng decrypt dữ liệu bắt buộc lưu |
-| T72 | Approval/hold release hết hiệu lực | Không dựa vào cached authorization |
-| T73 | Evidence chỉ có số rows affected | Không đủ chứng minh end-to-end |
-| T74 | Anonymized output vẫn liên kết cá nhân qua context | Không tự hạ classification |
-| T75 | Dữ liệu không còn purpose nhưng vẫn trong notification retry | Review queue/TTL/deletion |
-| T76 | Data asset split/merge giữa teams | Mapping owner/policy cho output và upstream |
-| T77 | Emergency incident preservation | Phân biệt incident hold và quyền processing |
-| T78 | Bulk review có data subject identifiers | Không log raw list ngoài scope |
-| T79 | Một test pass trên DB nhưng chưa test vendor | Chỉ PASS theo phạm vi, không toàn hệ thống |
-| T80 | Source mới từ SDK chưa được inventory | Không tự gắn owner/retention mặc định |
+| T01 | New asset without owner | RESTRICT/REVIEW, not treated as valid |
+| T02 | Owner reference points to former employee | Escalate and require reassignment |
+| T03 | Old and new owners act during handover | Enforce effective version and scope |
+| T04 | Ownership transfer lacks acceptance | Transfer does not finalize |
+| T05 | Non-team employee requests asset review | Deny |
+| T06 | Owner has metadata access and attempts raw PII read | Not automatically permitted |
+| T07 | Lifecycle owner calls deletion executor without manifest | Deny |
+| T08 | User sends forged `lifecycleOwnerRef` | Untrusted client input rejected |
+| T09 | Unapproved policy | Cannot be used for production deletion |
+| T10 | Unreviewed processing purpose | Does not grant access/retention |
+| T11 | API adds `alternateEmail` field | Inventory/category/purpose review triggered |
+| T12 | New pipeline creates BI raw copy | Copy owner/retention/lineage must be registered |
+| T13 | Data labeled UNKNOWN | Does not default to PUBLIC |
+| T14 | Partially masked email | Not automatically marked anonymous |
+| T15 | HMAC token generated | Governed by key/purpose/retention/lineage policy |
+| T16 | Aggregate group too small | Inference risk assessed before sharing |
+| T17 | Ticket CLOSED yet another purpose remains | Not eligible for disposal |
+| T18 | Retention trigger misuses `created_at` | Test fails; verified event required |
+| T19 | Record lacks trigger event | Do not guess deadline |
+| T20 | Late or replayed trigger event | Idempotent and state-consistent |
+| T21 | Closed case reopened | Prior disposal decision re-evaluated |
+| T22 | Retention policy changes mid-job | Executor rechecks version |
+| T23 | Active per-record legal hold | Blocks disposal and protects access |
+| T24 | Hold status UNKNOWN due to registry outage | Do not auto-delete |
+| T25 | Hold released while another obligation remains | Still not deleted until all criteria met |
+| T26 | Narrowly scoped hold | Does not unlock broad access across records |
+| T27 | Data enters RETENTION_ONLY | Restricts processing purposes |
+| T28 | Former actor uses archive data for marketing | Deny |
+| T29 | Archive stores files without TTL/owner | Review/exception, not counted verified |
+| T30 | Eligibility checked solely by age | Test catches missing policy/state |
+| T31 | Bulk job uses client-sent tenant | Blocks cross-tenant action |
+| T32 | Manifest record scope invalid | Deny and abort deletion |
+| T33 | Manifest holds stale source version | Block/re-evaluate |
+| T34 | Deletion job retried after timeout | Idempotent, no out-of-scope deletion |
+| T35 | Concurrent deletion jobs | No duplication or state corruption |
+| T36 | Primary DB deleted | Logs primary outcome only, not auto-complete |
+| T37 | Record remains in cache | PARTIAL until properly handled |
+| T38 | Kafka DLQ still holds payload | Processed per event/retention policy |
+| T39 | CDC replays record post-deletion | Does not unlawfully resurrect data |
+| T40 | Search index retains chunks | Reindex/purge and verify |
+| T41 | OCR/embeddings exist | Covered by lineage and disposal evaluation |
+| T42 | AI provider cache lacks evidence | UNKNOWN/REVIEW, do not claim deleted |
+| T43 | BI raw staging retains unneeded email | Review and remediate per policy |
+| T44 | Vendor receives deletion request | `ACKNOWLEDGED`, not yet VERIFIED |
+| T45 | Vendor omits subprocessor copies | GAP requiring review |
+| T46 | Previously downloaded export file | Revoking link ≠ revoking downloaded file |
+| T47 | Backup holds old copies | Check backup policy and restore safeguards |
+| T48 | Key deleted before obligated backup recovery | Blocked by dependency review |
+| T49 | Snapshot from pre-deletion restored | Reapply deletions/current ACLs before serving |
+| T50 | Restore resurrects deleted documents | Test fails and requires remediation |
+| T51 | Test/staging uses unapproved prod copies | Detected and escalated |
+| T52 | Logs still hold raw PII post-primary delete | Dedicated remediation/retention |
+| T53 | One copy lacks an owner | Do not mark full coverage |
+| T54 | Executor returns 200 yet verify fails | PARTIAL/FAILED |
+| T55 | Audit table stores raw email | Test fails; minimize audit payload |
+| T56 | Policy engine unavailable | Never fail-open for sensitive disposal |
+| T57 | New owner lacks runbooks/backlog | Handover incomplete |
+| T58 | Handover drops alert routes | Monitoring test catches gap |
+| T59 | App decommissioned yet object storage holds data | Lifecycle not closed |
+| T60 | Vendor or DSA changes | Review recipient/retention/return obligations |
+| T61 | User requests deletion during active obligation | Review scope/obligations; do not wipe blindly |
+| T62 | One purpose ends while another continues | Block usage under ended purpose |
+| T63 | Forged owner role in request | Verified IdP/ownership registry rejects |
+| T64 | Deletion logs leak sensitive record ID lists | Audit minimization catches leak |
+| T65 | Copy outside production unverified | UNKNOWN rather than VERIFIED |
+| T66 | Classification update not propagated to events | Downstream contract test fails |
+| T67 | New owner can delete any tenant | Least privilege review fails |
+| T68 | Data quality fix creates new ETL copy | Data map/retention updated |
+| T69 | Deletion SLO breached due to pending vendor | Alert/escalation with root cause |
+| T70 | Backup job recreates deleted copies | Recontamination test catches issue |
+| T71 | Password/key lifecycle changes | Verify ability to decrypt retained obligations |
+| T72 | Approval/hold release expired | Do not rely on cached authorization |
+| T73 | Evidence only lists rows affected | Insufficient for end-to-end proof |
+| T74 | Anonymized output still linkable via context | Do not auto-downgrade classification |
+| T75 | No purpose left yet data remains in retry queue | Review queue/TTL/deletion |
+| T76 | Data asset split/merged across teams | Map owners/policies for output and upstream |
+| T77 | Emergency incident preservation | Separate incident hold from operational processing |
+| T78 | Bulk review involves subject identifiers | Do not log raw list out of scope |
+| T79 | DB test passes while vendor untested | PASS scoped strictly, not system-wide |
+| T80 | New SDK source not inventoried | Do not assign default owner/retention silently |
 
-### 28.1. Phân biệt test cấp độ
+### 28.1. Distinguishing test tiers
 
-**Unit tests:** state machine, eligibility rule, hold precedence, policy/version resolution.
+**Unit tests:** state machine, eligibility rules, hold precedence, policy/version resolution.
 
-**Integration tests:** source event → manifest → executor → status/evidence, và identity/record-scope authorization.
+**Integration tests:** source event → manifest → executor → status/evidence, and identity/record-scope authorization.
 
-**End-to-end tests:** test thật ở primary, cache, index, queue, BI, backup restore, vendor test sink khi có thể.
+**End-to-end tests:** real checks across primary, cache, index, queue, BI, backup restore, and vendor test sinks where possible.
 
-**Governance tests:** lifecycle owner còn hoạt động, handover, approval chain, exception review, evidence retention.
+**Governance tests:** active lifecycle owner, handover, approval chain, exception reviews, evidence retention.
 
-**Negative tests:** attempt xóa sai tenant, dùng approval cũ, bỏ qua hold, vượt manifest hoặc claim complete từ status mơ hồ.
+**Negative tests:** attempts to delete wrong tenant, reuse stale approvals, bypass holds, exceed manifests, or claim completion from ambiguous statuses.
 
-### 28.2. Dùng fixture giả lập
+### 28.2. Use synthetic fixtures
 
-Không xuất danh sách khách hàng thật vào file test hoặc ticket chỉ để kiểm chứng deletion. Dùng **synthetic IDs, email theo miền ví dụ, data subject giả và downstream test endpoints**. Với dữ liệu production nếu audit bắt buộc, cần quyền, scope và bảo vệ phù hợp; ưu tiên metadata, aggregate và test canary.
+Never export real customer lists into test files or tickets merely to verify deletion. Use **synthetic IDs, example-domain emails, mock subjects, and downstream test endpoints**. If production verification is mandated by audit, enforce proper authorization, scope, and safeguards; prefer metadata, aggregates, and safe canaries.
 
-### 28.3. Kết quả PASS phải có phạm vi
+### 28.3. PASS results must state their scope
 
-Ví dụ:
+Example:
 
 ~~~text
 Test: T40
@@ -1400,245 +1400,245 @@ Status: VERIFIED_FOR_TEST_INDEX_ONLY
 Limitations: vendor copies and backups not tested
 ~~~
 
-Không đổi **VERIFIED_FOR_TEST_INDEX_ONLY** thành **VERIFIED_ALL_COPIES** trong báo cáo tổng hợp.
+Never convert **VERIFIED_FOR_TEST_INDEX_ONLY** into **VERIFIED_ALL_COPIES** in summary reports.
 
-## 29. Tình huống xuyên suốt: Lifecycle owner của dữ liệu liên hệ đặt lịch
+## 29. End-to-end scenario: Lifecycle owner for booking contact data
 
-**Bối cảnh giả định:** Nền tảng có Spring Boot API, PostgreSQL, Redis, Kafka, BI, object storage, notification vendor, full-text search, RAG chatbot và backup/DR. Tập dữ liệu **booking/contact** chứa email để xác nhận lịch và xử lý ticket hỗ trợ. Nhãn là **CONFIDENTIAL / PERSONAL_CONTACT_EMAIL** theo taxonomy giả định.
+**Hypothetical scenario:** A platform runs Spring Boot APIs, PostgreSQL, Redis, Kafka, BI, object storage, a notification vendor, full-text search, a RAG chatbot, and backup/DR. The **booking/contact** dataset stores emails for appointment confirmations and support tickets. Its label is **CONFIDENTIAL / PERSONAL_CONTACT_EMAIL** under a hypothetical taxonomy.
 
-### 29.1. Tổ chức đã thiết kế owner nhưng vẫn có khoảng trống
+### 29.1. Ownership existed on paper, yet gaps remained
 
-Trước khi cải tiến:
+Before improvement:
 
-- Data owner là booking business team.
-- Service owner là engineering.
-- Privacy review retention đã thực hiện.
-- Cron dọn một số row cũ trong DB.
-- Kafka DLQ không có retention owner.
-- RAG index không gắn source deletion event.
-- BI raw staging giữ email nhưng chỉ cần count.
-- Vendor có contract nhưng chưa có cơ chế xóa bản đã export.
-- Backup restore chưa áp lại deletion ledger.
-- Khi nhân viên phụ trách nghỉ việc, không có owner nhận backlog.
+- The booking business team was data owner.
+- Engineering was service owner.
+- Privacy had reviewed retention.
+- A cron job deleted some old DB rows.
+- Kafka DLQ had no retention owner.
+- The RAG index did not subscribe to source deletion events.
+- BI raw staging retained emails when only counts were needed.
+- The vendor contract lacked mechanisms to delete exported copies.
+- Backup restores did not reapply the deletion ledger.
+- When the responsible engineer left, nobody picked up the backlog.
 
-**Vấn đề cốt lõi:** có nhiều người chịu trách nhiệm cục bộ, nhưng thiếu một accountable lifecycle owner điều phối **chuỗi trạng thái và các bản sao**.
+**Root problem:** local owners existed, yet no single accountable lifecycle owner coordinated **the state chain and all copies**.
 
-### 29.2. Thiết kế lại ownership
+### 29.2. Redesigning ownership
 
-| Thành phần | Accountable / Responsible theo mô hình |
+| Component | Accountable / Responsible in model |
 |---|---|
-| Data product booking/contact | Lifecycle owner accountable về workflow |
-| Purpose, allowed uses | Data owner quyết định theo thẩm quyền |
+| Data product booking/contact | Lifecycle owner accountable for workflow |
+| Purpose, allowed uses | Data owner decides within authority |
 | Classification | Data owner + security + steward review |
-| Retention rule | Retention authority/pháp lý tùy tổ chức phê duyệt |
+| Retention rule | Approved by retention/legal authority per org |
 | Primary deletion | Booking team executor |
 | Redis/Kafka | Platform/messaging executors |
 | BI staging/aggregate | Analytics custodian |
 | Search/RAG | Search/AI team executor |
 | Backup/restore | Infrastructure/DR owner |
 | Vendor copies | Vendor contract owner |
-| Evidence and escalation | Lifecycle owner điều phối, auditor kiểm tra độc lập |
+| Evidence and escalation | Lifecycle owner coordinates, auditor checks independently |
 
-### 29.3. Phân loại bản sao theo purpose
+### 29.3. Classifying copies by purpose
 
-| Bản dữ liệu | Dữ liệu nên chứa | Tình trạng vòng đời |
+| Data copy | What it should contain | Lifecycle state |
 |---|---|---|
-| Notification delivery payload | Email đúng người nhận + chi tiết cần để gửi | Short-lived theo workflow |
-| Appointment summary | ID tham chiếu, thời gian, trạng thái | Theo purpose hiển thị đã duyệt |
-| BI monthly count | Tháng và số lượng | Aggregate, review khả năng suy luận |
-| SRE telemetry | Error code, route template, latency | Không raw email |
-| Vendor diagnostic report | Error code/service version | Chỉ fields trong data schedule |
-| Support case | Nội dung cần giải quyết case | Retention theo trigger/hold |
-| RAG searchable chunk | Nội dung đã giảm PII, ACL/lineage | Reindex khi source đổi/xóa |
-| Backup snapshot | Dữ liệu theo DR policy | Restore safeguards và hạn lưu riêng |
+| Notification delivery payload | Correct recipient email + delivery details | Short-lived per workflow |
+| Appointment summary | Reference ID, timestamp, status | Per approved display purpose |
+| BI monthly count | Month and count | Aggregate, review inference risk |
+| SRE telemetry | Error code, route template, latency | No raw email |
+| Vendor diagnostic report | Error code/service version | Only data-schedule fields |
+| Support case | Content needed to resolve case | Retention per trigger/hold |
+| RAG searchable chunk | PII-minimized content, ACL/lineage | Reindex on source change/delete |
+| Backup snapshot | Data per DR policy | Restore safeguards and separate expiry |
 
-### 29.4. Một chu trình deletion hoàn chỉnh
+### 29.4. A complete deletion cycle
 
-Giả sử case đã kết thúc và đến điều kiện xem xét xử lý:
+Suppose a case closes and reaches eligibility review:
 
-1. Lifecycle owner xác nhận asset ownership và scope.
-2. Data owner/policy authority xác nhận purpose/retention rule.
-3. Source state có verified event/trigger.
-4. Hold/other obligation check không có blocker.
-5. Hệ thống lập manifest gồm primary, Redis, Kafka, BI, search, vendor và backup policy.
-6. Executors xử lý theo quyền của mình; không phát raw payload ra audit.
-7. Các hệ thống gửi per-copy outcomes.
-8. Search báo đã purged; BI báo xóa raw staging; primary báo completed.
-9. Vendor mới xác nhận nhận yêu cầu, chưa có đủ evidence.
-10. Manifest giữ **PARTIAL**, lifecycle owner escalation theo contract.
-11. Sau khi các conditions/evidence trong scope đã đủ, reviewer đóng VERIFIED.
-12. Restore tests tiếp tục đảm bảo snapshot cũ không tái mở dữ liệu trái policy.
+1. Lifecycle owner confirms asset ownership and scope.
+2. Data owner/policy authority confirms purpose/retention rule.
+3. Source state carries a verified event/trigger.
+4. Hold/obligation checks find no blocker.
+5. System generates a manifest covering primary, Redis, Kafka, BI, search, vendor, and backup policy.
+6. Executors process within their privileges; no raw payload enters audit logs.
+7. Sinks emit per-copy outcomes.
+8. Search reports purged; BI reports raw staging deleted; primary reports completed.
+9. Vendor only acknowledged receipt without full evidence.
+10. Manifest stays **PARTIAL**; lifecycle owner escalates under contract.
+11. Once scoped conditions/evidence are complete, the reviewer closes as VERIFIED.
+12. Restore tests continue verifying old snapshots do not reopen expired data.
 
-**Bước 10 là điểm quan trọng:** Owner không đổi trạng thái chỉ để dashboard xanh.
+**Step 10 is critical:** the owner never flips status just to make a dashboard green.
 
-### 29.5. Kịch bản ownership transfer giữa hai nhóm
+### 29.5. Ownership transfer scenario between two teams
 
-Một product chuyển từ Team A sang Team B. Handover packet phải gồm asset inventory, copy map, retention/hold policies, manifest pending, vendor contract, DR plan và alerts. Team B **accept** trên registry; Team A bị thu hồi quyền không còn hợp lệ; audit lưu effective ownership. Không có acceptance thì phải escalation thay vì ghi owner mới một cách hình thức.
+A product moves from Team A to Team B. The handover packet includes asset inventory, copy map, retention/hold policies, pending manifests, vendor contracts, DR plan, and alerts. Team B **accepts** in the registry; Team A’s obsolete permissions are revoked; audit logs effective ownership. Without acceptance, escalate instead of writing a nominal new owner.
 
-## 30. Những sai lầm phổ biến của Lifecycle owner
+## 30. Common mistakes made by Lifecycle owners
 
-1. **Ghi owner trên giấy nhưng không có phạm vi hay escalation.**
-2. **Nhầm data owner với DBA và giao toàn bộ deletion cho DBA.**
-3. **Coi trách nhiệm giải trình là quyền truy cập mọi plaintext.**
-4. **Đặt retention bằng một con số áp cho mọi dữ liệu.**
-5. **Không xác định event bắt đầu tính retention.**
-6. **Dùng ngày tạo khi chính sách dựa trên ngày đóng.**
-7. **Không xem purpose khác còn hiệu lực trước deletion.**
-8. **Bỏ qua legal hold vì job đến hạn.**
-9. **Giữ dữ liệu retention-only nhưng tiếp tục dùng cho marketing/AI.**
-10. **Không có owner cho queue, DLQ và cache.**
-11. **Chỉ inventory primary database, bỏ logs/BI/exports.**
-12. **Quên OCR/chunks/embeddings và AI cache.**
-13. **Cho rằng encryption hoặc key rotation là deletion.**
-14. **Cho rằng masking một phần làm dữ liệu ẩn danh.**
-15. **Không phân loại lại derived data theo nội dung thật.**
-16. **Để downstream tự suy ra retention từ source mà không có contract.**
-17. **Không kiểm soát snapshot/backup key dependencies.**
-18. **Đóng hệ thống nhưng để object storage/archive tồn không owner.**
-19. **Tự disable backup/key khi chưa kiểm tra DR/hold.**
-20. **Tin job SUCCESS = mọi bản sao đã xử lý.**
-21. **Đếm rows affected = VERIFIED end-to-end.**
-22. **Bỏ qua vendor/subprocessors và file đã tải.**
-23. **Tin thu hồi shared link là xóa mọi bản recipient.**
-24. **Không ghi trạng thái PARTIAL/UNKNOWN khi thiếu evidence.**
-25. **Gửi raw email/record dump vào audit để “chứng minh”.**
-26. **Không có cơ chế idempotency khi executor retry.**
-27. **Không recheck source version trước thao tác không thể đảo.**
-28. **Chạy bulk DELETE dựa vào tenant ID client tự khai.**
-29. **Không tách quyền review, approve, execute và verify.**
-30. **Dùng service account có quyền xóa mọi tài sản.**
-31. **Không kiểm thử restore làm tái xuất hiện dữ liệu.**
-32. **Không chuyển giao holds, backlog, alerts khi owner đổi.**
-33. **Owner nghỉ việc nhưng registry vẫn gán họ và mọi job tiếp tục.**
-34. **Không có owner cho data product aggregate nhiều nguồn.**
-35. **Thêm field/SDK/BI export mà không review lifecycle.**
-36. **KPI chỉ đo số row đã xóa, bỏ qua dữ liệu bị giữ thừa.**
-37. **So sánh owner theo volume mà không xét data risk.**
-38. **Một ngoại lệ retention không có thời hạn và reviewer.**
-39. **Cho rằng vendor đã xử lý chỉ vì trả lời đã nhận yêu cầu.**
-40. **Tự tuyên bố hoàn tất dù scope kiểm tra chỉ gồm test DB.**
-41. **Không phân quyền metadata inventory và evidence.**
-42. **Xóa record quá sớm vì sai timezone/cutoff/trigger.**
-43. **Không xử lý deletion replay/CDC hồi sinh bản cũ.**
-44. **Không cập nhật policy khi pháp lý/hợp đồng thay đổi.**
-45. **Đặt mọi nghĩa vụ lên một cá nhân mà không có nhóm/dự phòng.**
+1. **Naming an owner on paper with no scope or escalation.**
+2. **Confusing data owner with DBA and dumping all deletion onto the DBA.**
+3. **Treating accountability as permission to read all plaintext.**
+4. **Setting a single numeric retention period across all data.**
+5. **Failing to define the retention start event.**
+6. **Using creation date when policy specifies closure date.**
+7. **Failing to check other active purposes before deletion.**
+8. **Ignoring legal holds because a scheduled job ran.**
+9. **Keeping retention-only data open to marketing/AI reuse.**
+10. **Leaving queues, DLQs, and caches unowned.**
+11. **Inventorying only the primary DB while ignoring logs/BI/exports.**
+12. **Forgetting OCR/chunks/embeddings and AI caches.**
+13. **Equating encryption or key rotation with deletion.**
+14. **Assuming partial masking makes data anonymous.**
+15. **Failing to reclassify derived data by actual content.**
+16. **Letting downstream teams guess retention from source without contracts.**
+17. **Ignoring snapshot/backup key dependencies.**
+18. **Retiring an app while leaving object storage/archives unowned.**
+19. **Disabling backups/keys without checking DR or holds.**
+20. **Believing job SUCCESS = all copies processed.**
+21. **Counting rows affected = VERIFIED end-to-end.**
+22. **Overlooking vendors/subprocessors and downloaded files.**
+23. **Assuming link revocation deletes recipient copies.**
+24. **Failing to record PARTIAL/UNKNOWN when evidence is missing.**
+25. **Writing raw emails/record dumps into audit logs “as proof.”**
+26. **Lacking idempotency on executor retries.**
+27. **Not rechecking source version before irreversible operations.**
+28. **Running bulk DELETEs from client-asserted tenant IDs.**
+29. **Failing to separate review, approve, execute, and verify permissions.**
+30. **Using one service account authorized to delete every asset.**
+31. **Never testing restores for resurrected data.**
+32. **Dropping holds, backlogs, or alerts during owner handovers.**
+33. **Owner leaves yet registry and automated jobs continue under their name.**
+34. **Lacking an owner for multi-source aggregate data products.**
+35. **Adding fields/SDKs/BI exports without lifecycle review.**
+36. **Tracking KPIs on deleted row counts while ignoring over-retained data.**
+37. **Comparing owners by volume without considering data risk.**
+38. **Allowing retention exceptions without expiry or reviewer.**
+39. **Assuming vendor completed deletion upon acknowledgement.**
+40. **Declaring full completion when only a test DB was verified.**
+41. **Leaving metadata inventories and evidence unprotected.**
+42. **Deleting prematurely due to wrong timezone/cutoff/trigger.**
+43. **Allowing deletion replays/CDC to resurrect old records.**
+44. **Failing to update policies when laws/contracts change.**
+45. **Placing all duties on one individual with no team/backup.**
 
-## 31. Bài tập thực hành: thiết kế Lifecycle owner có trách nhiệm đầu-cuối
+## 31. Hands-on exercise: designing end-to-end Lifecycle ownership
 
-**Đề bài:** Một hệ thống đa tenant có booking, support, notification, analytics, logs, backup và AI/RAG. Tổ chức đang có dữ liệu quá hạn, một legal hold, nhiều bản export vendor và một thay đổi ownership. Hãy thiết kế hệ thống quản trị vòng đời cho dữ liệu **booking/contact** mà không tự thêm retention duration không được phê duyệt.
+**Prompt:** A multi-tenant system spans booking, support, notifications, analytics, logs, backups, and AI/RAG. The organization currently has overdue data, an active legal hold, multiple vendor exports, and a pending ownership change. Design lifecycle governance for **booking/contact** data without inventing unapproved retention durations.
 
-### Nhiệm vụ 1 — Xác định vai trò
+### Task 1 — Define roles
 
-Soạn role charter của lifecycle owner: phạm vi, thẩm quyền, exclusions, backup owner, cadence, trigger review và KPI. Phân biệt với data owner, retention approver, SRE, vendor owner và auditor.
+Draft a lifecycle owner role charter: scope, authority, exclusions, backup owner, cadence, review triggers, and KPIs. Distinguish it from data owner, retention approver, SRE, vendor owner, and auditor.
 
-### Nhiệm vụ 2 — Ma trận RACI
+### Task 2 — RACI matrix
 
-Xây RACI cho collection approval, classification, purpose, retention trigger, legal hold, archive, deletion, search-index purge, backup restore, vendor closure và handover. Không để quyết định có nhiều người accountable mơ hồ.
+Build a RACI for collection approval, classification, purpose, retention trigger, legal hold, archive, deletion, search-index purge, backup restore, vendor closure, and handover. Ensure no decision has ambiguous multiple A’s.
 
-### Nhiệm vụ 3 — Asset/copy inventory
+### Task 3 — Asset/copy inventory
 
-Vẽ primary DB → queue → logs → BI raw/aggregate → PDF exports → vendor → OCR/index/chunks/embeddings → backup. Đánh dấu `KNOWN`, `UNKNOWN`, `UNVERIFIED` với owner từng nơi.
+Map primary DB → queue → logs → BI raw/aggregate → PDF exports → vendor → OCR/index/chunks/embeddings → backup. Mark `KNOWN`, `UNKNOWN`, `UNVERIFIED` with an owner for each sink.
 
-### Nhiệm vụ 4 — Field-purpose matrix
+### Task 4 — Field-purpose matrix
 
-Xác định contact email, appointment time, status, free-text notes, error code cần cho các purpose xác nhận lịch, support, analytics, SRE và vendor diagnostics tới mức nào.
+Specify to what extent contact email, appointment time, status, free-text notes, and error codes are needed for booking confirmation, support, analytics, SRE, and vendor diagnostics.
 
-### Nhiệm vụ 5 — Lifecycle states
+### Task 5 — Lifecycle states
 
-Thiết kế state transition từ ACTIVE → RETENTION_ONLY/ARCHIVED → ELIGIBLE_FOR_DISPOSAL → PENDING_DELETION → VERIFIED, với trường hợp ON_HOLD và PARTIAL.
+Design state transitions from ACTIVE → RETENTION_ONLY/ARCHIVED → ELIGIBLE_FOR_DISPOSAL → PENDING_DELETION → VERIFIED, handling ON_HOLD and PARTIAL.
 
-### Nhiệm vụ 6 — Retention rules
+### Task 6 — Retention rules
 
-Viết rule theo `trigger_ref`, `approved_policy_ref`, `hold`, `purpose`, `copy_scope`; không tự chọn N ngày. Nêu cách xử lý trigger đến muộn hoặc sai.
+Write rules using `trigger_ref`, `approved_policy_ref`, `hold`, `purpose`, and `copy_scope`; do not invent N days. Explain how to handle late or erroneous triggers.
 
-### Nhiệm vụ 7 — YAML policy
+### Task 7 — YAML policy
 
-Soạn file minh họa mapping owners, categories, purpose, copy registry, deletion manifest, backup restore và review triggers. Giải thích tại sao YAML không chứng minh runtime enforcement.
+Draft an illustrative policy mapping owners, categories, purposes, copy registry, deletion manifest, backup restore, and review triggers. Explain why YAML alone does not prove runtime enforcement.
 
-### Nhiệm vụ 8 — SQL metadata
+### Task 8 — SQL metadata
 
-Viết schema hoặc truy vấn báo cáo asset không có owner, copy chưa có custodian và deletion PARTIAL. Nêu cách bảo vệ metadata khỏi lộ tenant/customer.
+Write schemas or queries reporting assets missing an owner, copies lacking a custodian, and PARTIAL deletions. Explain how to protect metadata against tenant/customer leakage.
 
-### Nhiệm vụ 9 — Deletion orchestrator
+### Task 9 — Deletion orchestrator
 
-Viết pseudocode có trusted owner/policy check, record scope, holds, source version, idempotency, per-copy outcomes và owner signoff.
+Write pseudocode incorporating trusted owner/policy checks, record scope, holds, source version, idempotency, per-copy outcomes, and owner sign-off.
 
-### Nhiệm vụ 10 — Backup/restore
+### Task 10 — Backup/restore
 
-Thiết kế test khôi phục snapshot trước khi xóa một record: cách áp deletion ledger, current ACL và điều kiện mới cho mở API.
+Design a test restoring a snapshot from prior to a record deletion: applying the deletion ledger, current ACLs, and preconditions before opening the API.
 
-### Nhiệm vụ 11 — Dữ liệu dẫn xuất AI/RAG
+### Task 11 — AI/RAG derived data
 
-Thiết kế source lineage, ACL và deletion propagation cho OCR, chunks, embeddings, prompt cache. Không tự coi embedding là anonymous.
+Design source lineage, ACLs, and deletion propagation for OCR, chunks, embeddings, and prompt caches. Never assume embeddings are anonymous.
 
-### Nhiệm vụ 12 — Vendor
+### Task 12 — Vendor
 
-Một vendor đã nhận file có email, hợp đồng kết thúc. Lập checklist xác định scope, quyền, subprocessor, yêu cầu return/delete, bằng chứng và trạng thái UNKNOWN/PARTIAL khi thiếu xác nhận.
+A vendor received files containing emails and the contract ended. Create a checklist covering scope, permissions, subprocessors, return/delete requests, evidence, and UNKNOWN/PARTIAL tracking when confirmation is missing.
 
-### Nhiệm vụ 13 — Ownership handover
+### Task 13 — Ownership handover
 
-Giả định lifecycle owner nghỉ việc. Thiết kế handover packet, thời điểm chuyển, người nhận, revocation, dashboard và escalation khi owner mới chưa accept.
+Assume the lifecycle owner leaves. Design the handover packet, transfer timing, recipient, revocation, dashboard, and escalation if the new owner has not accepted.
 
-### Nhiệm vụ 14 — Incident
+### Task 14 — Incident
 
-Chọn một trong ba sự cố: index còn dữ liệu, backup hồi sinh record, hoặc xóa sớm do sai trigger. Viết runbook containment → assessment → authorized remediation → verify → prevent recurrence.
+Pick one of three incidents: index still returning data, backup resurrecting records, or premature deletion from a bad trigger. Write a runbook for containment → assessment → authorized remediation → verify → prevent recurrence.
 
-### Nhiệm vụ 15 — Test cases
+### Task 15 — Test cases
 
-Viết ít nhất **18 tình huống kiểm thử**, bao gồm cross-tenant, active hold, unknown trigger, changed source version, new field, unknown copy, vendor ACK, backup restore, retry, owner transfer và audit minimization.
+Write at least **18 test cases**, covering cross-tenant, active hold, unknown trigger, changed source version, new field, unknown copy, vendor ACK, backup restore, retry, owner transfer, and audit minimization.
 
-### Nhiệm vụ 16 — KPI
+### Task 16 — KPIs
 
-Đề xuất cách đo asset ownership coverage, copy coverage, verified disposal, hold freshness, partial backlog, restore test và policy drift; giải thích cách tránh KPI xóa dữ liệu làm sai nghĩa vụ.
+Propose measurements for asset ownership coverage, copy coverage, verified disposal, hold freshness, partial backlog, restore tests, and policy drift; explain how to prevent deletion KPIs from violating obligations.
 
-### Gợi ý đánh giá kết quả
+### Evaluation guide
 
-- Có **một accountable owner rõ trong scope**, cùng executor/custodian cho từng bản sao.
-- Purpose và retention được **phê duyệt**, không tự suy thời hạn từ tên bảng.
-- Deletion được xét **sau** khi kiểm tra hold/other obligation.
-- Bản dữ liệu ở vendor/AI/backup có **lineage và trạng thái có thể đối soát**.
-- Output báo **PARTIAL** khi chưa đầy đủ, không tự đóng vì cron báo success.
-- Ownership handover có **acceptance** và không mất alerts/pending issues.
-- Audit chỉ ghi metadata cần thiết.
-- Restore không tái mở dữ liệu đã bị hạn chế hoặc xóa.
+- Clear **single accountable owner per scope**, alongside executors/custodians for every copy.
+- Purposes and retention rules are **approved**, not guessed from table names.
+- Deletion is evaluated **after** checking holds and other obligations.
+- Vendor/AI/backup copies have **trackable lineage and reconcilable states**.
+- Outputs report **PARTIAL** when incomplete, rather than auto-closing on cron success.
+- Ownership handovers include **acceptance** without losing alerts or pending items.
+- Audit records store only minimal required metadata.
+- Restores never reopen restricted or deleted data.
 
-## 32. Checklist nghiệm thu Lifecycle owner
+## 32. Lifecycle owner acceptance checklist
 
-- [ ] Mỗi data asset/data product có lifecycle owner đã nhận trách nhiệm.
-- [ ] Có role charter, phạm vi và thẩm quyền rõ.
-- [ ] Có sponsor/escalation và owner dự phòng.
-- [ ] Lifecycle owner khác quyền delete/admin toàn hệ thống.
-- [ ] Data owner, privacy/legal, security, SRE, vendor owner có RACI rõ.
-- [ ] Ownership có version/effective date và quy trình handover.
-- [ ] Source, derived copies, cache, log, queue, BI, backup và vendor đã được inventory.
-- [ ] Mỗi copy có custodian/recipient và retention contract khi cần.
-- [ ] Purpose/data category/classification được ghi và review.
-- [ ] Field không cần đã bị bỏ khỏi luồng downstream.
-- [ ] Thêm field/new SDK/new vendor/new AI pipeline kích hoạt review.
-- [ ] Retention rule có approved trigger và thời điểm hiệu lực.
-- [ ] Không tự chọn retention duration khi thiếu căn cứ.
-- [ ] State transitions có phân biệt ACTIVE, RETENTION_ONLY, ON_HOLD và disposal.
-- [ ] Retention-only data không mở lại quyền xử lý đã hết purpose.
-- [ ] Hold scope, authority, review/release được kiểm chứng.
-- [ ] Archive có owner, ACL, encryption và deletion semantics.
-- [ ] Deletion eligibility kiểm tra source version, purpose, hold và scope.
-- [ ] Executor dùng manifest được duyệt, quyền giới hạn và idempotency.
-- [ ] Review/approve/execute/verify phân quyền đúng.
-- [ ] Có kết quả riêng cho primary, cache, events, BI, search, AI và vendor.
-- [ ] Outcome PARTIAL/UNKNOWN không tự được tính VERIFIED.
-- [ ] Có phương án xử lý backup và restoration decisions sau snapshot.
-- [ ] Legal hold không bị tự hủy để đạt KPI.
-- [ ] AI/RAG dữ liệu dẫn xuất có lineage và policy truy cập/deletion.
-- [ ] Vendor/subprocessor có owner/contract và bằng chứng xử lý.
-- [ ] Audit không chứa raw PII, tokens, secrets hoặc full data dumps.
-- [ ] Evidence lưu theo scope và retention phù hợp.
-- [ ] KPI đo chất lượng ownership, coverage và verified outcomes.
-- [ ] Có monitoring deletion failures, orphan assets, stale owners và overdue exceptions.
-- [ ] Có runbook incident cho deletion fail, xóa sớm và restore lỗi.
-- [ ] Handover bao gồm policy, holds, backlog, alerts và quyền.
-- [ ] Decommission application đi kèm decommission dữ liệu và các copies.
-- [ ] Test có positive, negative, integration và end-to-end.
-- [ ] Kiểm chứng phân biệt test-scope PASS với production-wide verification.
-- [ ] QA chuyên môn, luật và điều kiện hợp đồng được xử lý ở bước review riêng.
+- [ ] Every data asset/product has an assigned, active lifecycle owner.
+- [ ] Role charter, scope, and authorities are clearly documented.
+- [ ] Sponsor/escalation path and backup owner exist.
+- [ ] Lifecycle owner role is separated from global system delete/admin rights.
+- [ ] Data owner, privacy/legal, security, SRE, and vendor owner have clear RACI boundaries.
+- [ ] Ownership carries versions/effective dates and a handover process.
+- [ ] Sources, derived copies, caches, logs, queues, BI, backups, and vendors are inventoried.
+- [ ] Each copy has a custodian/recipient and retention contract where needed.
+- [ ] Purposes, data categories, and classifications are documented and reviewed.
+- [ ] Unnecessary fields are removed from downstream flows.
+- [ ] New fields, SDKs, vendors, or AI pipelines trigger reviews.
+- [ ] Retention rules carry approved triggers and effective timestamps.
+- [ ] Retention durations are never invented without authoritative basis.
+- [ ] State transitions distinguish ACTIVE, RETENTION_ONLY, ON_HOLD, and disposal.
+- [ ] Retention-only data does not re-enable expired processing purposes.
+- [ ] Hold scopes, authorities, reviews, and releases are verified.
+- [ ] Archives have owners, ACLs, encryption, and deletion semantics.
+- [ ] Deletion eligibility checks source version, purpose, holds, and scope.
+- [ ] Executors use approved manifests, least privilege, and idempotency.
+- [ ] Review, approve, execute, and verify permissions are properly separated.
+- [ ] Individual outcomes are tracked across primary, cache, events, BI, search, AI, and vendor.
+- [ ] PARTIAL/UNKNOWN outcomes are never auto-promoted to VERIFIED.
+- [ ] Controls address backups and post-snapshot decisions upon restore.
+- [ ] Legal holds are never bypassed to satisfy KPIs.
+- [ ] AI/RAG derived copies carry lineage and access/deletion policies.
+- [ ] Vendors/subprocessors have owners, contracts, and processing evidence.
+- [ ] Audit records omit raw PII, tokens, secrets, and full data dumps.
+- [ ] Evidence is stored with proper scope and retention.
+- [ ] KPIs measure ownership quality, coverage, and verified outcomes.
+- [ ] Monitoring tracks deletion failures, orphan assets, stale owners, and overdue exceptions.
+- [ ] Incident runbooks exist for failed deletion, premature deletion, and faulty restores.
+- [ ] Handovers transfer policies, holds, backlogs, alerts, and permissions.
+- [ ] Application decommissioning includes data and copy decommissioning.
+- [ ] Test suites include positive, negative, integration, and end-to-end coverage.
+- [ ] Verification distinguishes test-scope PASS from production-wide verification.
+- [ ] Domain QA, legal, and contractual terms are handled in dedicated review steps.
 
-**Ghi nhớ:** *Lifecycle owner* là **người/nhóm accountable điều phối và kiểm chứng toàn bộ vòng đời dữ liệu trong một phạm vi xác định**, từ thu thập tối thiểu, phân loại, mục đích, chia sẻ và sử dụng đến retention-only, archival, hold, deletion và xử lý bản sao. Họ không tự động có quyền đọc/xóa mọi dữ liệu hay thay thế data owner, security, privacy/legal, DBA hoặc vendor. Một mô hình tốt có **RACI, owner/custodian theo asset, retention trigger được duyệt, lineage đầy đủ, deletion manifest và per-copy evidence, backup restore safeguards và ownership handover**. Chỉ gọi một vòng đời là hoàn thành khi kết quả trong **phạm vi đã xác minh** thật sự đủ, còn mọi gap phải được ghi **PARTIAL/UNKNOWN** với người chịu trách nhiệm và hành động tiếp theo.
+**Key takeaway:** A *Lifecycle owner* is the **accountable person or team coordinating and verifying the full data lifecycle within a defined scope**—from minimal collection, classification, purpose, sharing, and use through retention-only, archival, holds, deletion, and copy handling. They do not gain automatic rights to read or delete all data, nor do they replace the data owner, security, privacy/legal, DBA, or vendor. A sound model establishes **RACI, per-asset owners/custodians, approved retention triggers, complete lineage, deletion manifests with per-copy evidence, backup restore safeguards, and formal ownership handovers**. Declare a lifecycle complete only when outcomes within the **verified scope** are truly satisfied, recording any remaining gaps as **PARTIAL/UNKNOWN** with an owner and follow-up action.

@@ -1,103 +1,103 @@
-# SHA-3 – Họ hàm băm mật mã dựa trên cấu trúc sponge
+# SHA-3 – Cryptographic Hash Family Based on the Sponge Construction
 
-**SHA-3 (Secure Hash Algorithm 3)** là họ **hàm băm mật mã** được chuẩn hóa trong **NIST FIPS 202**. SHA-3 nhận dữ liệu đầu vào có độ dài tùy ý và tạo ra giá trị băm (digest) có độ dài xác định; các biến thể mở rộng SHAKE có thể tạo đầu ra với độ dài được chỉ định. SHA-3 được xây dựng trên họ thiết kế **Keccak** và cấu trúc **sponge**, khác với cấu trúc truyền thống của SHA-2.
+**SHA-3 (Secure Hash Algorithm 3)** is a family of **cryptographic hash functions** standardized in **NIST FIPS 202**. SHA-3 accepts input data of arbitrary length and produces a hash value (digest) of specified length; the extendable-output variants SHAKE can generate outputs of a requested length. SHA-3 is built on the **Keccak** design family and the **sponge** construction, which differs from the traditional design of SHA-2.
 
-Trong chương **Hash và MAC** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, hiểu SHA-3 giúp chọn đúng cơ chế kiểm tra toàn vẹn, phân biệt **hash không có khóa** với **MAC có khóa**, dùng SHA-3 cùng chữ ký số, và bảo vệ vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy. Nội dung còn liên hệ đến AES, mật mã bất đối xứng, KMS/HSM, envelope encryption, phân quyền và kiểm toán.
+In the **Hashes and MACs** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, understanding SHA-3 helps you choose the right integrity-checking mechanism, distinguish **unkeyed hashes** from **keyed MACs**, use SHA-3 with digital signatures, and protect the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation through revocation and destruction. The material also connects to AES, asymmetric cryptography, KMS/HSM, envelope encryption, access control, and auditing.
 
-> **Phân biệt ngay từ đầu:** SHA3-256 là **hàm băm công khai, không dùng khóa bí mật**. Bất kỳ ai biết dữ liệu đều có thể tính cùng digest. Vì thế SHA-3 thuần túy **không thay thế HMAC/KMAC, chữ ký số hay mã hóa dữ liệu**.
+> **Distinction upfront:** SHA3-256 is a **public hash function that uses no secret key**. Anyone who knows the data can compute the same digest. Therefore, plain SHA-3 **does not replace HMAC/KMAC, digital signatures, or data encryption**.
 
-## 1. SHA-3 giải quyết bài toán gì?
+## 1. What problem does SHA-3 solve?
 
-Hàm băm mật mã biến một thông điệp thành dấu vân tay số. Ví dụ, SHA3-256 luôn tạo ra **256 bit (32 byte)** đầu ra, bất kể dữ liệu là chuỗi vài byte hay một tệp có kích thước lớn.
+A cryptographic hash function turns a message into a digital fingerprint. For example, SHA3-256 always produces **256 bits (32 bytes)** of output, whether the data is a string of a few bytes or a large file.
 
-Một hàm băm mật mã hướng đến ba thuộc tính quan trọng:
+A cryptographic hash function aims for three important properties:
 
-| Thuộc tính | Ý nghĩa | Liên hệ thực tế |
+| Property | Meaning | Practical relevance |
 | --- | --- | --- |
-| **Kháng tiền ảnh (preimage resistance)** | Biết digest, khó tìm một thông điệp có digest đó. | Không thể coi digest như bản mã có thể giải ngược để lấy dữ liệu. |
-| **Kháng tiền ảnh thứ hai (second-preimage resistance)** | Biết thông điệp ban đầu, khó tìm thông điệp khác có cùng digest. | Chống thay tệp đã biết bằng một tệp khác có cùng giá trị băm. |
-| **Kháng va chạm (collision resistance)** | Khó tìm bất kỳ hai thông điệp khác nhau có cùng digest. | Cần cho nhiều quy trình ký và kiểm tra tính toàn vẹn. |
+| **Preimage resistance** | Given a digest, it is hard to find a message that hashes to that digest. | Digests cannot be treated as ciphertext that can be decrypted back to data. |
+| **Second-preimage resistance** | Given an initial message, it is hard to find another message with the same digest. | Prevents swapping a known file for another file with the same hash value. |
+| **Collision resistance** | It is hard to find any two distinct messages with the same digest. | Essential for many signing and integrity-checking workflows. |
 
-**Hai dữ liệu khác nhau về mặt toán học vẫn có thể cho cùng digest**, bởi đầu vào không giới hạn mà đầu ra hữu hạn. “Kháng va chạm” có nghĩa việc tìm được cặp như vậy phải có chi phí tính toán rất lớn theo mô hình an toàn dự kiến, không có nghĩa va chạm tuyệt đối không tồn tại.
+**Two distinct inputs can still mathematically yield the same digest**, because the input space is unbounded while the output space is finite. "Collision resistance" means finding such a pair must incur prohibitive computational cost under the intended security model, not that collisions strictly cannot exist.
 
-Hàm băm còn có hiệu ứng **avalanche**: một thay đổi rất nhỏ ở đầu vào thường làm digest thay đổi đáng kể. Nhưng quan sát hai digest khác nhau **không chứng minh ai** đã thay đổi dữ liệu hoặc dữ liệu vốn do ai tạo ra.
+Hash functions also exhibit the **avalanche** effect: a tiny change in the input typically causes the digest to change significantly. However, observing two different digests **does not prove who** modified the data or who originally created it.
 
-### 1.1. Băm không phải mã hóa
+### 1.1. Hashing is not encryption
 
-- **Hash:** tính digest một chiều, không dùng khóa để giải mã và khôi phục dữ liệu gốc.
-- **Encryption:** biến plaintext thành ciphertext và cần khóa tương ứng để giải mã.
-- **MAC:** kết hợp **khóa bí mật chia sẻ** với thông điệp để tạo thẻ xác thực, nhằm phát hiện sửa đổi và xác thực nguồn theo bên có khóa.
-- **Digital signature:** dùng **private key để ký**, public key để xác minh; giúp bên xác minh không cần chia sẻ khóa bí mật ký.
+- **Hash:** computes a one-way digest, using no key to decrypt and recover the original data.
+- **Encryption:** transforms plaintext into ciphertext and requires the corresponding key to decrypt.
+- **MAC:** combines a **shared secret key** with a message to produce an authentication tag, detecting tampering and authenticating origin by a key-holding party.
+- **Digital signature:** uses a **private key to sign** and a public key to verify; allows verifiers to validate without sharing a secret signing key.
 
-SHA3-256 có thể băm dữ liệu trước hoặc trong quá trình ký số theo thuật toán/giao thức phù hợp, nhưng bản thân digest **không phải chữ ký**.
+SHA3-256 can hash data before or during digital signing per the appropriate algorithm/protocol, but the digest itself **is not a signature**.
 
-## 2. Các biến thể trong FIPS 202
+## 2. Variants in FIPS 202
 
-FIPS 202 chuẩn hóa bốn hàm SHA-3 với đầu ra cố định và hai hàm **SHAKE** có đầu ra mở rộng (**XOF – Extendable-Output Function**).
+FIPS 202 standardizes four SHA-3 functions with fixed outputs and two **SHAKE** functions with extendable outputs (**XOF – Extendable-Output Function**).
 
-| Thuật toán | Đầu ra | Mức kháng va chạm lý tưởng (xấp xỉ) | Trường hợp thường gặp |
+| Algorithm | Output | Ideal collision resistance (approx.) | Common use cases |
 | --- | ---: | ---: | --- |
-| **SHA3-224** | 224 bit | 112 bit | Yêu cầu định dạng digest 224 bit. |
-| **SHA3-256** | 256 bit | 128 bit | Digest tệp, dấu vân tay, thành phần giao thức. |
-| **SHA3-384** | 384 bit | 192 bit | Giao thức/chính sách yêu cầu digest dài hơn. |
-| **SHA3-512** | 512 bit | 256 bit | Quy trình yêu cầu digest 512 bit. |
-| **SHAKE128** | Tùy chọn | Phụ thuộc độ dài xuất; mục tiêu mức an toàn đến 128 bit theo thiết kế | Lấy số byte đầu ra theo yêu cầu giao thức. |
-| **SHAKE256** | Tùy chọn | Phụ thuộc độ dài xuất; mục tiêu mức an toàn đến 256 bit theo thiết kế | Giao thức cần độ dài đầu ra linh hoạt. |
+| **SHA3-224** | 224 bits | 112 bits | Requirements calling for a 224-bit digest format. |
+| **SHA3-256** | 256 bits | 128 bits | File digests, fingerprints, protocol components. |
+| **SHA3-384** | 384 bits | 192 bits | Protocols/policies requiring longer digests. |
+| **SHA3-512** | 512 bits | 256 bits | Workflows requiring 512-bit digests. |
+| **SHAKE128** | Variable | Depends on output length; targets up to 128-bit security by design | Extracting protocol-specified output byte counts. |
+| **SHAKE256** | Variable | Depends on output length; targets up to 256-bit security by design | Protocols needing flexible output lengths. |
 
-Với một hàm băm đầu ra **n bit**, công tìm va chạm kiểu birthday attack lý tưởng thường có cấp độ **2^(n/2)**, trong khi tìm tiền ảnh lý tưởng khoảng **2^n** nếu không có giới hạn cấu trúc làm giảm mức an toàn. Đây là trực giác về độ dài digest, không phải cam kết rằng một hệ thống dùng SHA3-512 sẽ có “512 bit an toàn” trong mọi tình huống.
+For an **n-bit** output hash function, ideal birthday-attack collision work is typically on the order of **2^(n/2)**, while ideal preimage search is roughly **2^n** if no structural limits reduce security. This is intuition regarding digest length, not a guarantee that any system using SHA3-512 achieves "512-bit security" in every scenario.
 
-**SHAKE không có một digest dài cố định.** Ví dụ, SHAKE256 xuất 32 byte và SHAKE256 xuất 64 byte có quan hệ theo tính chất XOF; đầu ra dài hơn tiếp tục chuỗi byte, không phải một thuật toán băm khác. Giao thức phải quy định rõ số byte cần lấy, mã định danh thuật toán và cách sử dụng; không được đổi số byte tùy ý giữa các bên.
+**SHAKE does not have a single fixed digest length.** For example, SHAKE256 outputting 32 bytes and SHAKE256 outputting 64 bytes are related by the XOF property; the longer output continues the byte stream rather than being a different hash algorithm. Protocols must clearly specify the byte count to extract, algorithm identifier, and usage; parties must not change the byte length arbitrarily.
 
-Các thuật toán mở rộng dựa trên SHA-3 trong **NIST SP 800-185** gồm **cSHAKE**, **KMAC**, **TupleHash** và **ParallelHash**. Trong đó **KMAC** là cơ chế MAC có khóa được thiết kế cho các ứng dụng cần xác thực thông điệp; cần phân biệt với SHA3-256 không khóa.
+Extended algorithms based on SHA-3 in **NIST SP 800-185** include **cSHAKE**, **KMAC**, **TupleHash**, and **ParallelHash**. Among them, **KMAC** is a keyed MAC mechanism designed for applications needing message authentication; distinguish it from unkeyed SHA3-256.
 
-## 3. SHA-3 khác SHA-2 ở đâu?
+## 3. How does SHA-3 differ from SHA-2?
 
-SHA-2 (ví dụ SHA-256, SHA-512) và SHA-3 đều là các họ hàm băm chuẩn hóa, hiện được sử dụng rộng rãi khi triển khai đúng. SHA-3 được bổ sung để cung cấp **một cấu trúc thiết kế khác**, tăng lựa chọn và tính đa dạng thuật toán.
+SHA-2 (e.g., SHA-256, SHA-512) and SHA-3 are both standardized hash families widely used when implemented properly. SHA-3 was introduced to provide **a different underlying design structure**, increasing options and algorithmic diversity.
 
-| Tiêu chí | SHA-2 | SHA-3 |
+| Criterion | SHA-2 | SHA-3 |
 | --- | --- | --- |
-| Thiết kế nền tảng | Dựa trên hàm nén và cấu trúc băm tương ứng. | **Keccak sponge**, hấp thụ dữ liệu rồi sinh đầu ra. |
-| Ví dụ | SHA-256, SHA-384, SHA-512. | SHA3-256, SHA3-384, SHA3-512, SHAKE. |
-| Độ dài digest | Theo biến thể cố định. | SHA3-* cố định; **SHAKE** có thể xuất nhiều độ dài. |
-| Length extension cổ điển | Một số biến thể như SHA-256 dễ bị khai thác nếu dùng ngây thơ làm MAC kiểu hash(secret || message). | SHA-3 sponge không có lỗi length extension cổ điển theo kiểu đó. |
-| Dùng làm MAC | Dùng **HMAC-SHA-256** hoặc cơ chế MAC chuẩn. | Dùng **HMAC-SHA3-256** hoặc **KMAC** theo giao thức phù hợp. |
+| Underlying design | Based on compression functions and corresponding hash structure. | **Keccak sponge**, absorbing data and then squeezing output. |
+| Examples | SHA-256, SHA-384, SHA-512. | SHA3-256, SHA3-384, SHA3-512, SHAKE. |
+| Digest length | Fixed per variant. | SHA3-* are fixed; **SHAKE** supports variable output lengths. |
+| Classical length extension | Some variants like SHA-256 can be exploited if naively used as a MAC like hash(secret \|\| message). | SHA-3 sponge lacks classical length-extension vulnerabilities of that kind. |
+| Usage as a MAC | Use **HMAC-SHA-256** or a standard MAC mechanism. | Use **HMAC-SHA3-256** or **KMAC** per appropriate protocol. |
 
-**Không kết luận SHA-2 đã “bị phá” chỉ vì có SHA-3.** Lựa chọn thường phụ thuộc tiêu chuẩn bảo mật, tính tương thích giao thức, hiệu năng provider, khả năng phần cứng và yêu cầu quản lý thuật toán.
+**Do not conclude SHA-2 is "broken" just because SHA-3 exists.** Selection typically depends on security standards, protocol compatibility, provider performance, hardware capabilities, and algorithm management requirements.
 
-**Không dùng SHA3(secret || message) làm thiết kế MAC tự phát** dù SHA-3 khác SHA-2 về length extension. HMAC và KMAC có định nghĩa rõ ràng, bao gồm xử lý khóa/định dạng và giới hạn an toàn; giao thức tự sáng tạo dễ mắc lỗi khi phân tách miền, nối trường hoặc xác thực metadata.
+**Do not use SHA3(secret \|\| message) as an ad-hoc MAC design** even though SHA-3 differs from SHA-2 regarding length extension. HMAC and KMAC have precise specifications covering key/format processing and security bounds; homemade protocols easily introduce bugs in domain separation, field concatenation, or metadata validation.
 
-## 4. Cấu trúc sponge hoạt động như thế nào?
+## 4. How does the sponge construction work?
 
-SHA-3 sử dụng một **trạng thái nội bộ 1600 bit** trong Keccak-f[1600]. Trạng thái được chia logic thành:
+SHA-3 uses a **1600-bit internal state** in Keccak-f[1600]. The state is logically split into:
 
-- **Rate (r):** phần tham gia hấp thụ dữ liệu đầu vào và sinh đầu ra.
-- **Capacity (c):** phần còn lại góp vào mức an toàn của cấu trúc; với SHA-3 dùng trạng thái 1600 bit thì **r + c = 1600**.
+- **Rate (r):** the portion participating in absorbing input data and generating output.
+- **Capacity (c):** the remaining portion contributing to the construction's security level; for SHA-3's 1600-bit state, **r + c = 1600**.
 
-Thuật toán xử lý dữ liệu theo hai giai đoạn:
+The algorithm processes data in two phases:
 
-1. **Absorb:** thêm phần đệm theo chuẩn và giá trị phân tách miền, chia đầu vào thành các khối phù hợp với rate. Các khối được đưa vào trạng thái với phép XOR và hoán vị Keccak-f[1600].
-2. **Squeeze:** rút byte từ trạng thái; nếu cần thêm đầu ra thì tiếp tục hoán vị và rút dữ liệu. Các biến thể SHA3-* dừng sau đủ số bit digest; SHAKE có thể tiếp tục đến độ dài yêu cầu.
+1. **Absorb:** apply standard padding and domain-separation values, splitting the input into blocks sized to the rate. Blocks are fed into the state via XOR and the Keccak-f[1600] permutation.
+2. **Squeeze:** extract bytes from the state; if more output is needed, continue permuting and extracting data. SHA3-* variants stop once enough digest bits are obtained; SHAKE can continue up to the requested length.
 
 ~~~mermaid
 flowchart LR
-    M["Thông điệp đầu vào"] --> PAD["Padding + domain separation"]
-    PAD --> BLOCK["Chia khối theo rate r"]
+    M["Input message"] --> PAD["Padding + domain separation"]
+    PAD --> BLOCK["Split into blocks of rate r"]
     BLOCK --> ABSORB["Absorb: XOR + Keccak-f[1600]"]
-    ABSORB --> SQUEEZE["Squeeze: lấy byte đầu ra"]
-    SQUEEZE --> OUT["Digest SHA3-* hoặc đầu ra SHAKE"]
-    SQUEEZE --> MORE{"Cần thêm byte?"}
-    MORE -->|Có| PERM["Hoán vị trạng thái tiếp"]
+    ABSORB --> SQUEEZE["Squeeze: extract output bytes"]
+    SQUEEZE --> OUT["SHA3-* digest or SHAKE output"]
+    SQUEEZE --> MORE{"Need more bytes?"}
+    MORE -->|Yes| PERM["Permute state again"]
     PERM --> SQUEEZE
-    MORE -->|Không| STOP["Kết thúc"]
+    MORE -->|No| STOP["Finish"]
 ~~~
 
-Ví dụ **SHA3-256** dùng **rate 1088 bit** và **capacity 512 bit**, với đầu ra 256 bit. **SHA3-512** có rate thấp hơn và capacity cao hơn, với digest 512 bit. Không nhầm **độ dài digest** với **rate** hay **capacity**.
+For example, **SHA3-256** uses a **1088-bit rate** and **512-bit capacity**, yielding a 256-bit output. **SHA3-512** has a lower rate and higher capacity, yielding a 512-bit digest. Do not confuse **digest length** with **rate** or **capacity**.
 
-**Domain separation** rất quan trọng: cùng một hoán vị Keccak có thể được dùng trong nhiều chức năng, nhưng cách đệm và phân tách miền đảm bảo những hàm chuẩn khác nhau không bị dùng lẫn ngữ nghĩa. Vì vậy **SHA3-256 không cho cùng digest với Keccak-256 thường gặp trong một số hệ sinh thái blockchain** cho cùng đầu vào. Tránh thay một tên thuật toán bằng tên gần giống mà không kiểm tra chuẩn và test vector.
+**Domain separation** is crucial: the same Keccak permutation can serve multiple functions, but padding and domain separation ensure distinct standard functions cannot have their semantics conflated. Consequently, **SHA3-256 does not produce the same digest as Keccak-256 commonly seen in some blockchain ecosystems** for the same input. Avoid substituting an algorithm name with a similar-sounding one without verifying standards and test vectors.
 
-## 5. Ví dụ Java 17: SHA3-256 và HMAC-SHA3-256
+## 5. Java 17 example: SHA3-256 and HMAC-SHA3-256
 
-Java 17 có API **MessageDigest** cho SHA3-256 qua **Java Cryptography Architecture (JCA)**. Với provider hỗ trợ thuật toán MAC tương ứng, có thể dùng **Mac** và tên **HmacSHA3-256**.
+Java 17 provides the **MessageDigest** API for SHA3-256 via the **Java Cryptography Architecture (JCA)**. With a provider supporting the corresponding MAC algorithm, you can use **Mac** with the name **HmacSHA3-256**.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -120,23 +120,23 @@ public class Sha3Example {
     }
 
     public static void main(String[] args) throws Exception {
-        // 1. Băm không khóa: bất kỳ ai có dữ liệu cũng tính được digest.
+        // 1. Unkeyed hash: anyone with the data can compute the digest.
         byte[] message = utf8("tenant=A;order=123;amount=4200");
         MessageDigest hash = MessageDigest.getInstance("SHA3-256");
         byte[] digest = hash.digest(message);
         System.out.println("SHA3-256: " + HexFormat.of().formatHex(digest));
 
-        // 2. MAC có khóa: dùng bí mật chia sẻ, không dùng digest thường.
+        // 2. Keyed MAC: uses a shared secret, not a plain digest.
         byte[] macKey = new byte[32];
         new SecureRandom().nextBytes(macKey);
         byte[] tag = hmacSha3(macKey, message);
 
-        // Giả lập phía nhận đã lấy tag và thông điệp qua giao thức.
+        // Simulate recipient receiving the tag and message over a protocol.
         byte[] receivedTag = tag.clone();
         boolean valid = MessageDigest.isEqual(
                 hmacSha3(macKey, message), receivedTag);
 
-        // Thông điệp bị sửa mà giữ tag cũ phải xác thực thất bại.
+        // A modified message with the old tag must fail verification.
         byte[] modified = utf8("tenant=A;order=123;amount=9900");
         boolean modifiedValid = MessageDigest.isEqual(
                 hmacSha3(macKey, modified), receivedTag);
@@ -144,24 +144,24 @@ public class Sha3Example {
         System.out.println("Original HMAC valid: " + valid);       // true
         System.out.println("Modified HMAC valid: " + modifiedValid); // false
 
-        // Chỉ xóa bản sao byte[] này, không đảm bảo toàn bộ bản sao trong JVM.
+        // Clears only this byte[] copy, not guaranteed for all JVM copies.
         Arrays.fill(macKey, (byte) 0);
     }
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **MessageDigest.getInstance("SHA3-256")** tính digest không khóa; digest có thể xuất hiện công khai.
-- **Mac.getInstance("HmacSHA3-256")** khởi tạo và dùng khóa bí mật để xác thực message. Đây là **HMAC sử dụng SHA3-256**, khác với KMAC dù cùng liên quan SHA-3.
-- **MessageDigest.isEqual(...)** giúp so sánh hai chuỗi byte bằng cách tránh nhánh so sánh dừng ngay ở byte sai đầu tiên trong cách dùng thông thường. Tuy nhiên tính an toàn tổng thể còn phụ thuộc nơi khác trong luồng kiểm tra và cách xử lý đầu vào.
-- Demo cố ý giữ khóa MAC trong bộ nhớ ứng dụng; sản xuất nên lấy khóa từ hệ thống quản lý bí mật được kiểm soát hoặc dùng KMS/HSM có API MAC tương ứng. **Không log hoặc hard-code khóa**.
+- **MessageDigest.getInstance("SHA3-256")** computes an unkeyed digest; the digest can appear publicly.
+- **Mac.getInstance("HmacSHA3-256")** initializes and uses a secret key to authenticate the message. This is **HMAC using SHA3-256**, which differs from KMAC despite both relating to SHA-3.
+- **MessageDigest.isEqual(...)** compares two byte sequences while avoiding branching early on the first differing byte under typical usage. However, overall security still depends on other parts of the verification flow and input handling.
+- The demo intentionally keeps the MAC key in application memory; production systems should fetch keys from a controlled secret management system or use a KMS/HSM with a corresponding MAC API. **Never log or hard-code keys**.
 
-**Tương thích:** tên thuật toán có sẵn tùy JDK/provider và cấu hình bảo mật. Khi chọn KMAC/SHAKE, không mặc định mọi provider của Java 17 có sẵn API hoặc tên thuật toán tương ứng; hãy xác minh khả năng hỗ trợ trước khi tích hợp.
+**Compatibility:** available algorithm names depend on the JDK/provider and security configuration. When choosing KMAC/SHAKE, do not assume every Java 17 provider includes the corresponding APIs or algorithm names by default; verify support before integrating.
 
-### 5.1. Test vector SHA3-256
+### 5.1. SHA3-256 test vector
 
-Một cách kiểm tra cấu hình hoặc triển khai SHA-3 là sử dụng test vector công khai. Với dữ liệu văn bản ASCII **abc** (không có dấu xuống dòng), giá trị SHA3-256 là:
+One way to check a SHA-3 configuration or implementation is by using public test vectors. For the ASCII text **abc** (with no trailing newline), the SHA3-256 value is:
 
 ~~~text
 Input (UTF-8/ASCII): abc
@@ -169,124 +169,124 @@ SHA3-256:
 3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532
 ~~~
 
-Nếu code cho digest khác, cần kiểm tra bytes đầu vào, encoding, ký tự xuống dòng, tên thuật toán và xem có nhầm **SHA-256**, **SHA3-256** hay **Keccak-256** không.
+If your code produces a different digest, verify input bytes, encoding, line endings, algorithm name, and check whether **SHA-256**, **SHA3-256**, or **Keccak-256** was confused.
 
-## 6. SHA-3, HMAC và KMAC: chọn đúng mức xác thực
+## 6. SHA-3, HMAC, and KMAC: choosing the right authentication level
 
-Giả sử dịch vụ A truyền dữ liệu tới dịch vụ B:
+Suppose Service A transmits data to Service B:
 
-- Nếu A chỉ gửi **message + SHA3-256(message)** qua một kênh không xác thực, kẻ tấn công có thể sửa message và **tự tính lại digest**. Digest thường không chứng minh bản tin do A phát hành.
-- Nếu A và B **chia sẻ khóa MAC** và xác minh **HMAC-SHA3-256**, bên không biết khóa khó tạo tag hợp lệ cho message đã thay đổi.
-- Nếu cần bên thứ ba xác minh công khai mà không biết bí mật chung, dùng **chữ ký số** như Ed25519/RSA-PSS/ECDSA theo giao thức phù hợp.
-- Nếu cần **bảo mật nội dung**, dùng **mã hóa có xác thực** như AES-GCM hoặc giải pháp mật mã phù hợp; HMAC/SHA-3 không che giấu plaintext.
+- If A sends only **message + SHA3-256(message)** over an unauthenticated channel, an attacker can modify the message and **recompute the digest**. A plain digest does not prove the message was issued by A.
+- If A and B **share a MAC key** and verify **HMAC-SHA3-256**, a party without the key cannot easily forge a valid tag for a modified message.
+- If third parties need public verification without knowing a shared secret, use **digital signatures** such as Ed25519/RSA-PSS/ECDSA per appropriate protocol.
+- If **content confidentiality** is required, use **authenticated encryption** such as AES-GCM or an appropriate cryptographic solution; HMAC/SHA-3 does not hide plaintext.
 
-| Giải pháp | Có khóa bí mật? | Tính bí mật dữ liệu? | Ai xác minh? | Công dụng |
+| Solution | Has secret key? | Data confidentiality? | Who verifies? | Use case |
 | --- | --- | --- | --- | --- |
-| **SHA3-256** | Không | Không | Bất kỳ ai | Digest, kiểm tra dữ liệu so với digest tin cậy. |
-| **HMAC-SHA3-256** | Có, khóa chung | Không | Bên biết khóa chung | Xác thực thông điệp và tính toàn vẹn. |
-| **KMAC128/KMAC256** | Có, khóa chung | Không | Bên biết khóa chung | MAC dựa trên Keccak/cSHAKE theo SP 800-185. |
-| **Chữ ký số** | Private key để ký | Không | Người có public key đáng tin | Xác minh chữ ký số và nguồn ký. |
-| **AES-GCM** | Khóa AES đối xứng | Có | Bên có khóa AES phù hợp | Bảo mật và xác thực bản mã. |
+| **SHA3-256** | No | No | Anyone | Digests, checking data against a trusted digest. |
+| **HMAC-SHA3-256** | Yes, shared key | No | Party knowing the shared key | Message authentication and integrity. |
+| **KMAC128/KMAC256** | Yes, shared key | No | Party knowing the shared key | Keccak/cSHAKE-based MAC per SP 800-185. |
+| **Digital signature** | Private key to sign | No | Anyone with a trusted public key | Digital signature verification and signer attribution. |
+| **AES-GCM** | Symmetric AES key | Yes | Party holding the proper AES key | Confidentiality and ciphertext authentication. |
 
-**HMAC với SHA3-256 và KMAC256 không tương thích đầu ra**: đó là hai cơ chế khác nhau. Hai bên giao thức phải thống nhất **tên thuật toán, kích thước tag, định dạng thông điệp, mã định danh khóa và ngữ cảnh xác thực**.
+**HMAC with SHA3-256 and KMAC256 are not output-compatible**: they are two different mechanisms. Both protocol parties must agree on **algorithm name, tag size, message format, key identifier, and authentication context**.
 
-### 6.1. Ràng buộc ngữ cảnh và chống phát lại
+### 6.1. Context binding and replay protection
 
-Ngay cả HMAC đúng cũng **không tự ngăn replay**: một thông điệp và tag cũ có thể được gửi lại nguyên vẹn và xác minh thành công. Cần thêm **request ID, sequence number, timestamp/expiry, nonce nghiệp vụ** và trạng thái chống xử lý trùng theo chính sách.
+Even a correct HMAC **does not prevent replay on its own**: an old message and tag can be resent intact and verify successfully. You must include **request ID, sequence number, timestamp/expiry, or business nonce** and maintain duplicate-rejection state per policy.
 
-Đầu vào MAC phải có **biểu diễn chuẩn, không mơ hồ**. Ví dụ, nếu nối các trường bằng ký tự phân tách mà nội dung trường có thể chứa chính ký tự đó, hai bộ trường có thể tạo cùng chuỗi bytes. Hãy chọn định dạng canonical có quy tắc encoding rõ ràng, prefix độ dài cho các trường hoặc một định dạng cấu trúc được chuẩn hóa.
+MAC inputs must have a **canonical, unambiguous representation**. For instance, if fields are joined with a delimiter that field contents themselves might contain, two different field sets can produce the same byte string. Choose a canonical format with explicit encoding rules, length prefixes for fields, or a standardized structured format.
 
-**Không nhận tenant ID, quyền sở hữu hay key ID từ client rồi dùng tag hợp lệ làm bằng chứng phân quyền.** MAC cho biết bên tạo tag biết khóa tương ứng và bytes đã được xác thực; ứng dụng vẫn phải kiểm tra danh tính caller, quyền đối tượng và hạn sử dụng.
+**Never accept tenant ID, ownership, or key ID from a client and treat a valid tag as authorization proof.** A MAC indicates that the tag creator knew the corresponding key and the bytes are authenticated; the application must still verify caller identity, object permissions, and expiration.
 
-## 7. Vai trò SHA-3 trong hệ thống quản lý khóa
+## 7. Role of SHA-3 in key management systems
 
-Trong vòng đời khóa mật mã, SHA-3 và các biến thể có thể tham gia nhiều khâu, nhưng cần phân biệt hoạt động **không khóa** và **có khóa**.
+Across the cryptographic key lifecycle, SHA-3 and its variants can participate in several steps, though **unkeyed** and **keyed** operations must remain distinct.
 
-### 7.1. Fingerprint của public key
+### 7.1. Public key fingerprints
 
-Có thể dùng SHA3-256 tính fingerprint trên **encoding công khai có quy tắc rõ** của public key, ví dụ SPKI DER. Fingerprint là mã nhận diện giúp đối chiếu key pair và phiên bản; **nó không chứng minh khóa thuộc đúng chủ thể** nếu chưa có nguồn phân phối tin cậy hoặc cơ chế xác thực ngoài băng.
+SHA3-256 can compute fingerprints over a **well-defined public encoding** of a public key, such as SPKI DER. A fingerprint is an identifier for matching key pairs and versions; **it does not prove the key belongs to the claimed subject** without a trusted distribution source or out-of-band verification.
 
-Khi thay key pair bất đối xứng, fingerprint mới có thể được đưa vào kiểm kê để đối soát. Đối với chứng chỉ, fingerprint **của chứng chỉ** và fingerprint **của public key** là hai giá trị khác nhau vì bytes được băm khác nhau.
+When rotating asymmetric key pairs, the new fingerprint can be recorded in inventory for reconciliation. For certificates, the **certificate** fingerprint and the **public key** fingerprint are two different values because the hashed bytes differ.
 
-### 7.2. Xác thực metadata và nhật ký kiểm toán
+### 7.2. Authenticating metadata and audit logs
 
-SHA3-256 có thể hỗ trợ phát hiện thay đổi nếu **digest tham chiếu được lưu và bảo vệ bằng nguồn tin cậy**. Ví dụ, sau khi phát hành một gói phần mềm, hệ thống ký một manifest chứa digest SHA3-256 của gói. Người nhận xác minh **chữ ký manifest** rồi mới so khớp digest tệp.
+SHA3-256 can help detect changes if the **reference digest is stored and protected via a trusted source**. For example, after releasing a software package, the system signs a manifest containing the package's SHA3-256 digest. The recipient verifies the **manifest signature** before comparing the file digest.
 
-Tự lưu digest ở cùng thư mục mà kẻ tấn công được quyền sửa cả tệp lẫn digest **không đảm bảo tính xác thực**. Đối với audit log, cần cơ chế chống sửa đổi, chữ ký số hoặc MAC theo thiết kế; chỉ băm từng dòng log không ngăn người có quyền ghi thay đổi toàn bộ bản ghi.
+Storing the digest in the same directory where an attacker has write access to both the file and the digest **does not ensure authenticity**. For audit logs, tamper-evident mechanisms, digital signatures, or MACs are required by design; merely hashing each log line does not stop someone with write access from rewriting every record.
 
-### 7.3. KMS/HSM và khóa MAC
+### 7.3. KMS/HSM and MAC keys
 
-**KMS** cung cấp API/policy quản lý khóa; **HSM** có cơ chế phần cứng bảo vệ vật liệu khóa. Hệ thống có thể giữ khóa HMAC/KMAC trong môi trường được phân quyền, nhưng **không mặc định mọi KMS/HSM đều hỗ trợ HMAC-SHA3 hoặc KMAC**. Đặc tả dịch vụ quyết định thuật toán, key usage, khả năng export và API generate/verify MAC có sẵn.
+A **KMS** provides key management APIs/policies; an **HSM** provides hardware protection for key material. Systems can store HMAC/KMAC keys inside access-controlled environments, but **do not assume every KMS/HSM supports HMAC-SHA3 or KMAC**. Service specifications dictate supported algorithms, key usages, exportability, and available MAC generate/verify APIs.
 
-Một ứng dụng có quyền gọi API tạo MAC **vẫn có thể làm giả thông điệp hợp lệ theo chính sách xác thực** dù khóa không thể xuất. Bởi vậy phải bảo vệ cả **quyền sử dụng**, giới hạn tenant, mục đích, tốc độ sử dụng và theo dõi audit.
+An application authorized to call a MAC-generation API **can still forge valid messages within the authentication policy** even if the key is non-exportable. Therefore, you must also protect **usage permissions**, restrict tenants, purposes, and call rates, and monitor audits.
 
-### 7.4. SHA-3 không thay thế envelope encryption
+### 7.4. SHA-3 does not replace envelope encryption
 
-**Envelope encryption** bảo vệ dữ liệu bằng **DEK đối xứng**, thường AES-GCM, rồi bọc DEK dưới **KEK** trong KMS/HSM. SHA3-256 không mã hóa DEK và không đóng vai trò wrapping key. HMAC/KMAC có thể dùng để xác thực một số metadata hoặc giao thức nếu được thiết kế phù hợp, nhưng không thay cho cơ chế **wrap/unwrap** và mã hóa dữ liệu.
+**Envelope encryption** protects data with a **symmetric DEK**, typically AES-GCM, then wraps the DEK under a **KEK** in KMS/HSM. SHA3-256 neither encrypts the DEK nor acts as a wrapping key. HMAC/KMAC can authenticate metadata or protocol messages if designed appropriately, but they do not replace **wrap/unwrap** mechanisms and data encryption.
 
-Hệ thống cũng không nên tùy ý lấy SHA3-256(private key || text) để “sinh DEK”. Dẫn xuất khóa phải dùng **KDF chuẩn** phù hợp với loại bí mật đầu vào, ngữ cảnh, độ dài và mô hình bảo mật.
+Nor should a system arbitrarily compute SHA3-256(private key \|\| text) to "generate a DEK." Key derivation must use a **standard KDF** suited to the input secret type, context, length, and security model.
 
-## 8. Quản lý vòng đời khóa HMAC/KMAC
+## 8. HMAC/KMAC key lifecycle management
 
-Khác với SHA3-256 thuần túy, **HMAC/KMAC cần khóa bí mật**. Vì vậy khóa MAC phải có vòng đời tương tự các khóa mật mã khác.
+Unlike plain SHA3-256, **HMAC/KMAC requires a secret key**. Consequently, MAC keys must follow a lifecycle similar to other cryptographic keys.
 
-| Giai đoạn | Công việc cần làm | Rủi ro nếu thực hiện sai |
+| Stage | Required tasks | Risk if done poorly |
 | --- | --- | --- |
-| **Sinh khóa** | Tạo secret có entropy cao bằng CSPRNG/KMS/HSM; chọn độ dài phù hợp và thuật toán MAC được hỗ trợ. | Khóa yếu, đoán được hoặc sử dụng lại mật khẩu người dùng. |
-| **Cấp phát** | Gắn key ID, phiên bản, owner, dịch vụ/tenant, mục đích và chính sách sử dụng. | Dùng chung khóa giữa các tenant, môi trường hoặc chức năng không liên quan. |
-| **Lưu trữ** | Dùng kho bí mật/KMS/HSM; giới hạn export, cache, bản sao lưu và quyền đọc. | Lộ secret trong Git, log, cấu hình hoặc dump. |
-| **Sử dụng** | Hạn chế quyền generate/verify MAC; dùng canonical message, so sánh tag an toàn và chống replay. | Lạm dụng API ký MAC, vượt quyền hoặc nhận thông điệp cũ. |
-| **Xoay vòng** | Sinh khóa mới, phát hành key ID/phiên bản, chuyển phát sinh MAC mới, hỗ trợ xác minh tag cũ có thời hạn. | Gián đoạn hệ thống hoặc chấp nhận MAC cũ lâu hơn cần thiết. |
-| **Thu hồi** | Vô hiệu hóa khóa/phiên bản và cập nhật bên xác minh theo mức độ sự cố. | Kẻ tấn công còn được quyền tạo/đưa tag hợp lệ. |
-| **Hủy** | Kiểm kê hệ thống, cache, bản sao và thời hạn lưu giữ trước khi xóa vật liệu khóa. | Tag cũ không xác minh được dù vẫn có yêu cầu lưu giữ, hoặc khóa vẫn tồn dư. |
+| **Generation** | Create high-entropy secrets via CSPRNG/KMS/HSM; choose proper length and supported MAC algorithm. | Weak, guessable keys, or reusing user passwords. |
+| **Provisioning** | Assign key ID, version, owner, service/tenant, purpose, and usage policy. | Sharing keys across unrelated tenants, environments, or functions. |
+| **Storage** | Use secret store/KMS/HSM; restrict exports, caching, backups, and read permissions. | Secrets leaked in Git, logs, configs, or dumps. |
+| **Usage** | Restrict generate/verify MAC rights; use canonical messages, safe tag comparisons, and replay protection. | Abuse of MAC signing API, privilege bypass, or accepting old messages. |
+| **Rotation** | Generate new key, publish key ID/version, switch new MAC generation, support time-limited verification of old tags. | System outage or accepting old MACs longer than necessary. |
+| **Revocation** | Disable key/version and update verifiers based on incident severity. | Attackers retain ability to generate/submit valid tags. |
+| **Destruction** | Inventory systems, caches, copies, and retention periods before deleting key material. | Old tags fail verification despite retention needs, or lingering key remnants remain. |
 
-**Không dùng cùng một secret cho mọi mục đích** như HMAC, mã hóa AES và token nghiệp vụ. Nếu cần nhiều khóa, dùng các khóa độc lập hoặc **KDF chuẩn với domain separation rõ ràng**, tránh tái dùng vật liệu bí mật giữa những giao thức có tính chất khác nhau.
+**Do not reuse the same secret across all purposes** such as HMAC, AES encryption, and business tokens. When multiple keys are needed, use independent keys or a **standard KDF with explicit domain separation**, avoiding secret material reuse across protocols with differing properties.
 
-Khi xoay khóa MAC từ **M1** sang **M2**, bên gửi có thể bắt đầu dùng M2 sau khi bên nhận đã biết M2 và key ID tương ứng. Trong khoảng chuyển tiếp, bên nhận có thể chấp nhận tag của M1 cho **thông điệp còn hợp lệ** theo thời hạn. Nếu M1 lộ, cần đánh giá từ chối M1 sớm hơn, vô hiệu hóa các phiên bị ảnh hưởng và chấp nhận chi phí chuyển đổi.
+When rotating a MAC key from **M1** to **M2**, the sender can begin using M2 once the recipient knows M2 and its key ID. During the transition window, the recipient can accept M1 tags for **valid, unexpired messages**. If M1 is compromised, evaluate rejecting M1 earlier, invalidating affected sessions, and accepting the transition cost.
 
-Hủy secret M1 khác với việc ngừng dùng M1 để **tạo MAC mới**; kế hoạch lưu giữ và kiểm toán quyết định còn cần xác minh thông điệp lịch sử bằng M1 đến thời điểm nào. Với bài toán bằng chứng lâu dài hoặc xác minh công khai bởi bên thứ ba, cân nhắc **chữ ký số** và lưu bằng chứng tin cậy thay vì phụ thuộc một khóa MAC chia sẻ đã bị hủy.
+Destroying secret M1 differs from stopping M1 usage for **new MAC generation**; retention and audit plans govern how long historical messages still require M1 verification. For long-term evidentiary proof or public third-party verification, consider **digital signatures** and trusted evidence storage rather than relying on a destroyed shared MAC key.
 
-## 9. Tình huống: bảo vệ sự kiện giữa Order Service và Billing Service
+## 9. Scenario: protecting events between Order Service and Billing Service
 
-Giả sử **Order Service** tạo sự kiện đơn hàng, **Billing Service** tiếp nhận để lập hóa đơn. Hai dịch vụ cùng thuộc một miền tin cậy và được cấp khóa HMAC theo phiên bản.
+Suppose **Order Service** emits order events, and **Billing Service** consumes them for invoicing. Both services belong to a shared trust domain and are provisioned versioned HMAC keys.
 
-1. **Thiết kế khóa:** tạo khóa **MAC-ORDERS-v1** bằng CSPRNG/KMS, giới hạn quyền dùng cho đúng hai dịch vụ hoặc, khi có dịch vụ tạo MAC thay mặt, phân tách quyền generate và verify theo khả năng nền tảng.
-2. **Chuẩn hóa dữ liệu:** sự kiện gồm event ID, order ID, amount, currency, issued-at, expiry và version. Dùng định dạng canonical không mơ hồ để tất cả bên tính cùng chuỗi byte.
-3. **Tạo tag:** Order Service sử dụng HMAC-SHA3-256, thêm **key ID và algorithm ID** như phần ngữ cảnh được ràng buộc theo giao thức, gửi thông điệp cùng tag. Không gửi secret.
-4. **Xác minh:** Billing Service kiểm tra caller, nguồn key ID cho phép, thuật toán đã ghim trong cấu hình, thời hạn và việc event ID đã xử lý hay chưa; sau đó xác minh MAC trước khi ghi sổ.
-5. **Xoay vòng:** tạo MAC-ORDERS-v2, cấp phát trước cho bên xác minh rồi chuyển bên gửi sang v2. Giữ khả năng xác minh v1 trong cửa sổ đã công bố nếu chính sách cho phép.
-6. **Kiểm toán:** ghi key ID, phiên bản, danh tính dịch vụ, event ID, thời gian, kết quả xác minh và lý do từ chối; không ghi khóa, token bí mật hay thông tin thanh toán nhạy cảm.
+1. **Key design:** create key **MAC-ORDERS-v1** via CSPRNG/KMS, restricting usage to the two services—or, when a signing intermediary exists, separating generate and verify permissions as platform capabilities permit.
+2. **Data canonicalization:** events contain event ID, order ID, amount, currency, issued-at, expiry, and version. Use an unambiguous canonical format so all parties compute the exact same byte sequence.
+3. **Tag generation:** Order Service applies HMAC-SHA3-256, attaches **key ID and algorithm ID** as protocol-bound context, and sends the message with the tag. Never send the secret.
+4. **Verification:** Billing Service validates caller, allowed key ID source, pinned configured algorithm, expiration, and whether event ID was already processed; then verifies the MAC before posting to the ledger.
+5. **Rotation:** create MAC-ORDERS-v2, pre-distribute to the verifier, and switch the sender to v2. Keep v1 verification active for a published window if policy allows.
+6. **Auditing:** log key ID, version, service identity, event ID, timestamp, verification outcome, and rejection reason; never log keys, secret tokens, or sensitive payment info.
 
-**Hai giới hạn cần nhớ:** HMAC không mã hóa amount và thông tin hóa đơn; muốn bảo mật dữ liệu truyền phải có lớp truyền tải hoặc mã hóa thích hợp. Và vì **cả hai dịch vụ đều biết secret**, riêng một tag HMAC không thể chứng minh công khai dịch vụ nào đã tạo tag nếu hai bên cùng có quyền sinh MAC. Nếu cần bằng chứng người ký, dùng chữ ký số và mô hình tin cậy phù hợp.
+**Two limitations to remember:** HMAC does not encrypt the amount or billing info; protecting data in transit requires a transport layer or appropriate encryption. And because **both services know the secret**, an HMAC tag alone cannot publicly prove which service generated the tag if both hold MAC generation permissions. If signer proof is needed, use digital signatures and an appropriate trust model.
 
-## 10. Những sai lầm phổ biến
+## 10. Common mistakes
 
-| Sai lầm | Tác động | Cách phòng tránh |
+| Mistake | Impact | Prevention |
 | --- | --- | --- |
-| Dùng SHA3-256(message) như thẻ MAC | Kẻ tấn công sửa dữ liệu rồi tính lại hash. | Dùng HMAC/KMAC hoặc chữ ký số theo bài toán. |
-| Hash(secret || message) làm MAC tự chế | Thiết kế khó kiểm chứng, có thể lộ lỗi giao thức. | Chọn HMAC-SHA3/KMAC chuẩn. |
-| Nhầm SHA3-256 với Keccak-256 hoặc SHA-256 | Digest khác nhau, không thể xác minh chéo. | Ghim tên thuật toán, dùng test vector và kiểm tra encoding. |
-| Dùng digest để chứng minh chủ sở hữu public key | Có thể chấp nhận khóa giả có fingerprint tự tạo. | Xác thực nguồn key, chứng chỉ hoặc đối chiếu fingerprint qua kênh tin cậy. |
-| Dùng SHA3-256 trực tiếp để lưu mật khẩu | Không có cơ chế memory-hard/chống dò ngoại tuyến phù hợp. | Dùng Argon2id, scrypt hoặc PBKDF2 theo chính sách mật khẩu. |
-| Không xác thực các trường ngữ cảnh | Bên khác có thể tráo key ID, tenant hoặc algorithm. | Canonicalize và ràng buộc metadata, kiểm tra chính sách key usage. |
-| Chỉ kiểm MAC, không chống replay | Thông điệp cũ hợp lệ có thể được xử lý lại. | Kiểm tra expiry, event ID, sequence number và trạng thái đã xử lý. |
-| In secret MAC vào log hoặc hard-code vào mã nguồn | Bị lộ khóa, nhiều message có thể bị làm giả. | KMS/HSM/kho bí mật, giới hạn quyền, kiểm toán và xoay khóa. |
-| Chấp nhận thuật toán bất kỳ do client chỉ định | Có thể bypass xác thực hoặc thuật toán không phù hợp. | Ghìm danh sách thuật toán được phép theo giao thức và key ID. |
-| Xoay khóa nhưng quên dịch vụ xác minh | Token/sự kiện mới bị từ chối hoặc bản cũ còn được tin quá lâu. | Phân phối khóa mới trước, kế hoạch chuyển tiếp và giám sát. |
-| Dùng cùng khóa MAC cho nhiều tenant hoặc API | Sự cố một miền ảnh hưởng miền khác. | Tách khóa theo tenant, mục đích và môi trường. |
-| Chọn SHA3-512 nhưng không bảo vệ secret | Tăng kích thước digest không cứu được secret bị lộ. | Bảo vệ cả vật liệu khóa và quyền gọi MAC API. |
+| Using SHA3-256(message) as a MAC tag | Attackers alter data and recompute the hash. | Use HMAC/KMAC or digital signatures depending on the problem. |
+| Hash(secret \|\| message) as a homemade MAC | Hard-to-verify design, potential protocol flaws. | Choose standard HMAC-SHA3/KMAC. |
+| Confusing SHA3-256 with Keccak-256 or SHA-256 | Different digests, cross-verification fails. | Pin algorithm names, use test vectors, and verify encoding. |
+| Using a digest to prove public key ownership | Might accept a rogue key with a self-generated fingerprint. | Authenticate key source, certificates, or verify fingerprint via trusted channel. |
+| Using SHA3-256 directly to store passwords | Lacks memory-hardness/adequate offline guessing resistance. | Use Argon2id, scrypt, or PBKDF2 per password policy. |
+| Leaving context fields unauthenticated | Another party can swap key ID, tenant, or algorithm. | Canonicalize and bind metadata; enforce key usage policies. |
+| Checking MAC only, without replay protection | Old valid messages can be reprocessed. | Check expiry, event ID, sequence number, and processed state. |
+| Printing MAC secrets in logs or hard-coding in source | Key compromise allows forging many messages. | KMS/HSM/secret stores, access limits, audits, and key rotation. |
+| Accepting whatever algorithm the client specifies | Can bypass authentication or force inappropriate algorithms. | Pin allowed algorithm list by protocol and key ID. |
+| Rotating keys while forgetting verifier services | New tokens/events get rejected or old ones stay trusted too long. | Pre-distribute new keys, plan cutover, and monitor. |
+| Sharing the same MAC key across multiple tenants or APIs | An incident in one domain affects others. | Separate keys by tenant, purpose, and environment. |
+| Choosing SHA3-512 without protecting the secret | Larger digest size cannot save an exposed secret. | Protect both key material and MAC API call permissions. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. SHA3-256 tạo ra bao nhiêu byte digest? Tại sao digest không phải ciphertext có thể giải mã?
-2. Ba thuộc tính preimage, second-preimage và collision resistance khác nhau ở đâu?
-3. **SHA3-256** và **Keccak-256** có luôn cho cùng digest không? Vì sao phải chú ý domain separation?
-4. SHAKE khác nhóm SHA3-224/256/384/512 ở đặc điểm đầu ra nào?
-5. Nếu kẻ tấn công sửa một message và tự băm lại SHA3-256, bên nhận có cách nào nhận biết chỉ bằng digest đó không?
-6. Vì sao cần HMAC-SHA3-256 hoặc KMAC thay cho SHA3-256 thông thường để xác thực message?
-7. Một MAC hợp lệ có tự ngăn replay hoặc chứng minh quyền truy cập tenant của người gọi không?
-8. Khi khóa HMAC bị lộ, cần xử lý những điều gì trong vòng đời khóa?
-9. SHA-3 có thay thế AES-GCM, chữ ký số và KEK trong envelope encryption được không?
-10. Nếu dùng SHA3-256 làm fingerprint, còn cần cơ chế nào để tin rằng public key thuộc người nhận thật?
+1. How many digest bytes does SHA3-256 produce? Why is a digest not ciphertext that can be decrypted?
+2. How do preimage, second-preimage, and collision resistance differ?
+3. Do **SHA3-256** and **Keccak-256** always give the same digest? Why does domain separation matter?
+4. How does SHAKE differ in output characteristics from SHA3-224/256/384/512?
+5. If an attacker alters a message and recomputes SHA3-256, is there any way for the recipient to tell using only that digest?
+6. Why is HMAC-SHA3-256 or KMAC needed instead of plain SHA3-256 to authenticate messages?
+7. Does a valid MAC automatically prevent replay or prove a caller's tenant authorization?
+8. When an HMAC key is exposed, what steps must be handled in the key lifecycle?
+9. Can SHA-3 replace AES-GCM, digital signatures, and KEKs in envelope encryption?
+10. If SHA3-256 is used as a fingerprint, what else is needed to trust that a public key belongs to the real recipient?
 
-**Ghi nhớ:** **SHA-3** là một họ hàm băm mật mã mạnh với cấu trúc **Keccak sponge**, gồm các biến thể digest cố định và SHAKE có đầu ra linh hoạt. **Hash không có khóa giúp tạo dấu vân tay**, còn **HMAC/KMAC có khóa** giúp xác thực thông điệp theo mô hình bí mật chia sẻ. Hệ thống an toàn vẫn cần kết hợp mã hóa đối xứng, chữ ký số, kiểm soát truy cập, chống phát lại, KMS/HSM và quản lý vòng đời khóa có kiểm toán.
+**Remember:** **SHA-3** is a strong cryptographic hash family with the **Keccak sponge** construction, comprising fixed-digest variants and flexible-output SHAKE variants. **Unkeyed hashes create fingerprints**, whereas **keyed HMAC/KMAC** authenticates messages under a shared-secret model. Secure systems still require combining symmetric encryption, digital signatures, access control, replay protection, KMS/HSM, and audited key lifecycle management.

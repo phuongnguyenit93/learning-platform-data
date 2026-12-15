@@ -1,198 +1,198 @@
-# Logging policy theo label: Ghi nhật ký dựa trên nhãn phân loại dữ liệu
+# Label-Based Logging Policy: Logging Based on Data Classification Labels
 
-Một ứng dụng Spring Boot xử lý yêu cầu đặt hàng có thể dùng một bản ghi log để chẩn đoán lỗi thanh toán. Nếu lập trình viên in toàn bộ đối tượng request, bản log có thể chứa email, địa chỉ, token phiên, ghi chú tự do hoặc dữ liệu giao dịch mà nhóm vận hành không cần xem. Dù database nguồn đã được phân loại và mã hóa đúng, bản log vẫn tạo thêm một **bản sao dữ liệu** với quyền truy cập, thời hạn giữ và bên nhận khác.
+A Spring Boot application processing checkout requests may write a log entry to diagnose a payment failure. If a developer prints the entire request object, the log record can capture emails, addresses, session tokens, free-text notes, or transaction details that operations staff do not need to see. Even when the source database is properly classified and encrypted, the log creates an additional **data copy** with different access controls, retention periods, and recipients.
 
-**Logging policy theo label** giải quyết vấn đề bằng cách biến **nhãn phân loại và nhóm dữ liệu** thành quy tắc cụ thể về **có được ghi hay không, ghi trường nào, biến đổi ra sao, ai được xem, lưu ở đâu và khi nào phải xóa**. Chính sách cần được thực thi ở nguồn phát sinh log và các lớp tiếp nhận, thay vì chỉ hiển thị một biểu tượng nhạy cảm trong công cụ quan sát.
+A **label-based logging policy** solves this by converting **classification labels and data categories** into concrete rules on **whether logging is permitted, which fields may be written, how they are transformed, who may view them, where they are stored, and when they must be deleted**. Policy must be enforced at log producers and ingestion layers, rather than merely displaying a sensitivity badge inside an observability tool.
 
-Bài học thuộc chương **Kiểm soát theo label** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module gồm kiểm kê, phân loại, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, áp dụng masking, tối thiểu hóa thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử xuyên suốt vòng đời.
+This lesson belongs to the **Label-Based Controls** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module spans inventory, classification, sensitivity labeling, defining purpose and sharing scope, applying masking, collection minimization, retention, data deletion, and protecting logs, copies, and test data throughout the lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mối quan hệ giữa nhãn nguồn, dữ liệu phát sinh trong log và các điều kiện cho phép ghi log.
-- Thiết kế ma trận **label → hành động logging**, có xử lý an toàn khi thiếu nhãn hoặc gặp nhãn xung đột.
-- Phân biệt application log, audit log, security event, metric, trace và dữ liệu chẩn đoán chi tiết.
-- Áp dụng **field allowlist, cấu trúc hóa sự kiện, loại bỏ bí mật, masking và hạn chế ngữ cảnh** ngay tại producer.
-- Duy trì phân loại, provenance và giới hạn mục đích khi sự kiện đi qua collector, queue, dashboard, export và backup.
-- Thiết kế quyền truy cập, retention, xóa, xử lý sự cố và kiểm thử đầu-cuối cho chính sách logging.
+- Explain the relationship between source labels, derived log data, and logging permissions.
+- Design a **label -> logging action** matrix with safe handling for missing or conflicting labels.
+- Distinguish application logs, audit logs, security events, metrics, traces, and detailed diagnostics.
+- Apply **field allowlists, event structuring, secret exclusion, masking, and context limits** directly at producers.
+- Maintain classification, provenance, and purpose bounds as events flow through collectors, queues, dashboards, exports, and backups.
+- Design access control, retention, deletion, incident response, and end-to-end testing for logging policies.
 
-## 1. Tại sao logging phải phụ thuộc nhãn dữ liệu?
+## 1. Why Must Logging Depend on Data Labels?
 
-Thông thường, một dòng log được tạo vì lập trình viên cần biết chuyện gì đã xảy ra. Ví dụ, khi yêu cầu thanh toán lỗi, developer có thể ghi đối tượng request để tiện tái hiện vấn đề. Nhưng yêu cầu chẩn đoán “biết lỗi PAYMENT_TIMEOUT xảy ra” khác với yêu cầu “lưu lại toàn bộ thông tin người mua và token”.
+Normally, a log line is emitted because engineers need to know what happened. For example, when checkout fails, a developer might dump the request object to reproduce the issue easily. Yet diagnosing "PAYMENT_TIMEOUT occurred" is very different from "storing all buyer details and tokens."
 
-Nếu dữ liệu gốc là **CONFIDENTIAL** hoặc **SECRET**, việc chuyển nguyên dữ liệu đó vào log có thể làm tăng đáng kể rủi ro:
+If source data is **CONFIDENTIAL** or **SECRET**, forwarding raw values into logs significantly increases risk:
 
-- Kho log thường tập trung dữ liệu từ **nhiều dịch vụ**, khiến số người có thể truy cập lớn hơn database nguồn.
-- Dữ liệu có thể được **index, tìm kiếm, export hoặc chuyển tới vendor observability**.
-- Log đi qua **buffer, collector, retry queue, dead-letter queue, snapshot và backup**.
-- Việc xóa dữ liệu khỏi ứng dụng chính có thể **không xóa bản sao trong log**.
-- Nội dung log được sinh **trong cả đường thành công, lỗi và debug**, nơi thiếu kiểm soát dễ xảy ra nhất.
+- Log stores centralize events from **multiple services**, often giving broader access than the source database.
+- Data may be **indexed, searched, exported, or shipped to observability vendors**.
+- Logs pass through **buffers, collectors, retry queues, dead-letter queues, snapshots, and backups**.
+- Deleting records from the primary application may **leave copies lingering in logs**.
+- Logs emit across **happy paths, error paths, and debug modes**, where control gaps are most common.
 
-Ví dụ: service checkout có quyền đọc địa chỉ khách hàng để giao hàng. Nhóm SRE cần quan sát lỗi thanh toán, nhưng **không cần biết địa chỉ giao hàng**. Nếu mọi dữ liệu đã đọc đều được ghi lại, chính sách hạn chế quyền ở database bị vô hiệu hóa một phần qua con đường log.
+For example, the checkout service is authorized to read a customer's address for delivery. SREs need to observe payment errors, yet **do not need the delivery address**. Logging everything read in memory partially defeats database access restrictions via the logging path.
 
-**Nguyên tắc cốt lõi:** dữ liệu xuất hiện trong bộ nhớ của một dịch vụ **không có nghĩa** nó được phép xuất hiện trong log của dịch vụ đó.
+**Core Principle:** Data existing in a service's memory **does not mean** it is permitted to appear in that service's logs.
 
-### 1.1. Label dùng để quyết định điều gì?
+### 1.1. What Do Labels Decide?
 
-Một nhãn có thể trả lời ba nhóm câu hỏi:
+A label helps answer three sets of questions:
 
-1. **Mức bảo vệ:** tài sản hoặc trường có nhãn PUBLIC, INTERNAL, CONFIDENTIAL, SECRET hay mức tương ứng theo taxonomy?
-2. **Loại dữ liệu:** đó là email, địa chỉ, thông tin tài chính, credential, tài liệu chiến lược hay metadata vận hành?
-3. **Hạn chế xử lý:** nhóm dữ liệu này có được đưa vào log thô, có được xuất sang vendor, có cần mã hóa, masking, TTL hoặc quyền xem đặc biệt?
+1. **Protection level:** is the asset or field labeled PUBLIC, INTERNAL, CONFIDENTIAL, SECRET, or equivalent per taxonomy?
+2. **Data category:** is it email, address, financial details, credentials, strategic documents, or operational metadata?
+3. **Handling restrictions:** may this category appear raw in logs, go to vendors, or require encryption, masking, TTLs, or special view rights?
 
-Chính sách logging phải xét cả **classification level** và **data category**. Một trường access token có thể cần **không bao giờ ghi giá trị**, dù cơ chế nội bộ gọi cấp nhãn là SECRET. Ngược lại, không phải mọi thuộc tính INTERNAL đều cần bị che; một **mã lỗi ổn định** có thể là dữ liệu phù hợp để ghi.
+Logging policies must weigh both **classification level** and **data category**. Access tokens may require **never logging raw values**, regardless of whether the internal tier is called SECRET. Conversely, not every INTERNAL attribute needs masking; a **stable error code** is often appropriate to log.
 
-## 2. Phân biệt nhãn nguồn và nhãn của bản log
+## 2. Distinguishing Source Labels from Log Entry Labels
 
-Có hai nhãn liên quan nhưng không giống nhau.
+There are two related but distinct labels.
 
-**Nhãn nguồn (source label)** mô tả mức nhạy cảm của dữ liệu ban đầu: ví dụ cột customer_email có category PERSONAL_CONTACT và level CONFIDENTIAL.
+**Source label** describes the sensitivity of the original data: e.g., column `customer_email` carries category `PERSONAL_CONTACT` and level `CONFIDENTIAL`.
 
-**Nhãn sự kiện/log (event or log asset label)** mô tả mức bảo vệ của **dữ liệu thật sự được ghi ra** sau khi lọc và biến đổi. Một sự kiện chỉ chứa mã lỗi, thời lượng và mã tương quan được cấp phát an toàn có thể có mức khác với bản request gốc. Nhưng sự kiện vẫn phải được đánh giá theo **khả năng liên kết, dữ liệu còn giữ và nơi nhận**.
+**Event or log asset label** describes the protection level of **the data actually written out** after filtering and transformation. An event containing only error code, duration, and a securely issued correlation ID may carry a different level than the original request. Even so, the event must be evaluated for **linkability, retained attributes, and recipients**.
 
-| Đầu vào | Đầu ra logging | Nhận định |
+| Input | Logging Output | Assessment |
 |---|---|---|
-| Request có email, địa chỉ và mã đơn | Mã lỗi, route template, thời lượng | Có thể giảm độ nhạy cảm nếu mã tương quan không làm lộ dữ liệu khác |
-| Request có access token | Token nguyên bản trong log | Không chấp nhận chỉ vì log được mã hóa |
-| Hồ sơ người dùng CONFIDENTIAL | Account ID trong audit | Vẫn có thể liên kết tới cá nhân; cần phân loại và quyền phù hợp |
-| Tài liệu SECRET | Chuỗi “document_view_denied” và asset reference | Có thể đủ cho giám sát, nhưng reference cũng cần bảo vệ |
-| Bảng giao dịch | Chỉ số tổng số lỗi theo phút | Có thể giảm rủi ro qua tổng hợp; cần xét nhóm nhỏ |
-| Nội dung ticket | Exception message chứa toàn bộ đoạn văn | Thực chất tạo thêm bản sao dữ liệu gốc, phải ngăn |
+| Request with email, address, and order ID | Error code, route template, duration | May lower sensitivity if correlation ID reveals no extra data |
+| Request with access token | Raw token in log | Unacceptable even if log storage is encrypted |
+| CONFIDENTIAL user profile | Account ID in audit | Still linkable to an individual; needs fitting classification and access control |
+| SECRET document | `"document_view_denied"` string and asset reference | May suffice for monitoring, though the reference also needs protection |
+| Transaction table | Aggregated error counts per minute | Aggregation can reduce risk; check small groups |
+| Ticket content | Exception message containing entire text | Effectively creates a copy of source data; must be prevented |
 
-**Không tự động gán mọi log cùng level với nguồn** nếu log chỉ chứa tín hiệu tối thiểu, nhưng cũng **không tự động hạ log xuống PUBLIC** sau khi bỏ tên người. Cần đánh giá nội dung đầu ra và khả năng liên kết thực tế.
+**Do not automatically assign logs the same level as sources** when logs hold minimal signals, yet **never automatically downgrade logs to PUBLIC** just by stripping user names. Evaluate output content and real linkability.
 
-### 2.1. Khi nào cần kế thừa nhãn?
+### 2.1. When Must Labels Inherit?
 
-- **Raw copy:** nếu log chứa giá trị gốc, nhãn và hạn chế bảo vệ tương ứng phải được giữ hoặc áp dụng kiểm soát tương đương. Tốt hơn là tránh tạo raw copy.
-- **Pseudonymization:** nếu còn bảng ánh xạ hoặc có thể nối lại với người dùng, dữ liệu vẫn có thể nhạy cảm.
-- **Aggregation:** chỉ có thể cân nhắc mức thấp hơn khi kiểm tra đủ độ lớn nhóm, độ chi tiết và các nguồn khác.
-- **Derived events:** sự kiện được tạo từ dữ liệu nhạy cảm phải lưu được **loại biến đổi, purpose và nguồn**, để kiểm toán và xử lý vòng đời.
-- **Unknown source:** nếu không biết provenance hoặc nhãn, không nên mặc định cho phép ghi raw payload.
+- **Raw copies:** if logs contain original values, corresponding labels and safeguards must persist or equivalent controls must apply. Better yet, avoid raw copies.
+- **Pseudonymization:** if mapping tables remain or values link back to users, data remains sensitive.
+- **Aggregation:** lower levels may be considered only after checking group size, granularity, and auxiliary sources.
+- **Derived events:** events generated from sensitive data should track **transformation type, purpose, and origin** for auditing and lifecycle handling.
+- **Unknown source:** without known provenance or labels, never permit logging raw payloads by default.
 
-Gắn nhãn bền vững (*persistent label*) là yêu cầu quản trị; riêng log có thể áp dụng **policy ở schema producer** để loại bỏ trường cấm ngay từ đầu, tránh phải truyền nhãn theo từng byte dữ liệu.
+Persistent labels are a governance requirement; for logs specifically, **producer schema policies** can drop prohibited fields upfront instead of attaching labels to every byte.
 
-## 3. Các loại nhật ký và mục đích khác nhau
+## 3. Different Log Types and Purposes
 
-Không thể áp dụng một chính sách “log everything” hoặc một TTL chung cho mọi loại tín hiệu.
+You cannot apply a "log everything" rule or one universal TTL across all telemetry signals.
 
-| Tín hiệu | Mục đích điển hình | Dữ liệu tối thiểu nên xem xét | Rủi ro |
+| Signal | Typical Purpose | Minimal Data to Consider | Risk |
 |---|---|---|---|
-| **Application log** | Theo dõi lỗi và luồng hoạt động | Event name, service, mã lỗi, route template, request ID | In request/response body |
-| **Security event** | Phát hiện hành vi bất thường | Loại hành động, kết quả, actor reference phù hợp, thời điểm | Tập trung thông tin định danh, IP, thiết bị |
-| **Audit log** | Truy vết hành động có trách nhiệm | Actor, hành động, asset reference, kết quả, policy version | Lộ metadata cá nhân, bị sửa/xóa dấu vết |
-| **Metric** | Đo hiệu năng và lỗi | Counter, histogram, nhóm trạng thái, label hữu hạn | User ID/email trong metric label |
-| **Distributed trace** | Chẩn đoán đường đi yêu cầu | Trace/span ID, duration, operation, status | Header, query, baggage hoặc payload nhạy cảm |
-| **Crash report** | Điều tra lỗi nghiêm trọng | Error code, phiên bản, stack trace đã giảm dữ liệu | Memory dump, biến môi trường, credential |
-| **Debug capture** | Tái hiện lỗi đặc thù | Dữ liệu được xác định riêng theo mục đích | Bật diện rộng, không có thời hạn hoặc quyền kiểm soát |
-| **Access log** | Quan sát truy cập mạng/API | Route mẫu, trạng thái, nguồn truy cập được giảm chi tiết khi phù hợp | URL có token hoặc IP/ID ngoài nhu cầu |
+| **Application log** | Track errors and execution flows | Event name, service, error code, route template, request ID | Printing request/response bodies |
+| **Security event** | Detect anomalous activity | Action type, outcome, appropriate actor reference, timestamp | Concentrating identifiers, IPs, devices |
+| **Audit log** | Trace accountable actions | Actor, action, asset reference, outcome, policy version | Exposing personal metadata, tampering/deletion of trails |
+| **Metric** | Measure performance and errors | Counters, histograms, status buckets, bounded labels | User IDs/emails in metric labels |
+| **Distributed trace** | Diagnose request paths | Trace/span ID, duration, operation, status | Sensitive headers, queries, baggage, or payloads |
+| **Crash report** | Investigate severe failures | Error code, version, minimized stack trace | Memory dumps, env vars, credentials |
+| **Debug capture** | Reproduce specific bugs | Purpose-scoped targeted data | Broad activation without expiry or access limits |
+| **Access log** | Observe network/API traffic | Route pattern, status, reduced-detail source when fitting | URLs with tokens or unneeded IPs/IDs |
 
-Audit log có thể cần **tính toàn vẹn, chống sửa và quyền truy xuất** khác application log, nhưng vẫn phải tối thiểu hóa nội dung. “Cần kiểm toán” không đồng nghĩa được ghi mật khẩu hoặc toàn bộ đối tượng khách hàng.
+Audit logs may require **integrity, tamper resistance, and access controls** distinct from application logs, yet must still minimize content. "Needed for audit" never justifies logging passwords or full customer objects.
 
-### 3.1. Tách mục đích thay vì tái sử dụng tự do
+### 3.1. Separate Purposes Rather Than Free Reuse
 
-Một log được thu để chẩn đoán latency không mặc nhiên được chuyển sang xây dựng hồ sơ quảng cáo. Việc dùng lại cho mục đích mới cần đánh giá tính tương thích, điều kiện áp dụng, bên nhận và dữ liệu tối thiểu. Khi không đủ căn cứ, luồng xử lý mới phải dừng hoặc chuyển phê duyệt.
+Logs collected for latency diagnostics are not automatically approved for building ad profiles. Reuse for new purposes requires evaluating compatibility, applicable conditions, recipients, and minimal data. Without sufficient basis, halt or escalate the new flow for approval.
 
-## 4. Ma trận logging policy theo cấp phân loại
+## 4. Logging Policy Matrix by Classification Tier
 
-Mỗi tổ chức phải có taxonomy và thẩm quyền rõ ràng. Bảng sau là **một mẫu thiết kế**, không phải quy chuẩn áp dụng cho mọi hệ thống.
+Each organization needs a clear taxonomy and authority. The table below is a **design template**, not a universal mandate for every system.
 
-| Source level | Ghi giá trị thô | Thay bằng tín hiệu tối thiểu | Xuất tới vendor | Yêu cầu chung |
+| Source Level | Log Raw Value | Replace with Minimal Signal | Export to Vendor | General Requirements |
 |---|---|---|---|---|
-| **PUBLIC** | Chỉ khi phục vụ mục đích logging và đã duyệt | Ưu tiên | Theo hợp đồng/policy | Tránh dữ liệu thừa, giới hạn retention |
-| **INTERNAL** | Theo allowlist và nhu cầu | Mặc định ưu tiên | Cần người nhận được duyệt | Phân quyền, mã hóa và audit phù hợp |
-| **CONFIDENTIAL** | Mặc định không ghi raw field nhạy cảm | Cần giảm/che trường theo policy | Review người nhận, mục đích và điều kiện | Need-to-know, kiểm soát export, retention riêng |
-| **SECRET** | Không ghi secret gốc; chỉ ghi metadata sự kiện an toàn | Bắt buộc thiết kế event thay thế | Mặc định chặn truyền nội dung SECRET nếu chưa có phê duyệt và bảo vệ chuyên biệt | Bảo vệ nghiêm ngặt, xác minh schema, chống thất thoát |
-| **UNKNOWN/UNCLASSIFIED** | Không ghi raw khi chưa xác minh | Chỉ metadata vận hành đã cho phép | Không mở rộng chia sẻ | Cách ly/chuyển rà soát theo quy trình |
+| **PUBLIC** | Only if serving approved logging purpose | Preferred | Per contract/policy | Avoid excess data, bound retention |
+| **INTERNAL** | Per allowlist and necessity | Preferred by default | Approved recipients required | Fitting permissions, encryption, and audits |
+| **CONFIDENTIAL** | Do not log sensitive raw fields by default | Reduce/mask fields per policy | Review recipient, purpose, and conditions | Need-to-know, export limits, separate retention |
+| **SECRET** | Never log raw secrets; emit safe event metadata only | Mandatory replacement event design | Block shipping SECRET content by default without dedicated approval and safeguards | Strict protection, schema checks, leak prevention |
+| **UNKNOWN/UNCLASSIFIED** | Never log raw when unverified | Permitted operational metadata only | Do not expand sharing | Quarantine/route to review workflow |
 
-Hành động phải xét **category và mục đích** bên cạnh level:
+Actions must weigh **category and purpose** alongside level:
 
-- **ACCESS_TOKEN / PASSWORD / PRIVATE_KEY / OTP:** giá trị thô thuộc danh sách cấm ghi theo policy, kể cả trong log được phân quyền mạnh.
-- **PERSONAL_CONTACT / PRECISE_LOCATION / SENSITIVE_FREE_TEXT:** mặc định không ghi bản rõ vào log chẩn đoán; khi thật sự cần dữ liệu phục vụ điều tra phải dùng quy trình riêng.
-- **BUSINESS_IDENTIFIER:** có thể sử dụng một ID tham chiếu nếu cần truy vết, nhưng phải kiểm tra khả năng nối tới dữ liệu cá nhân.
-- **ERROR_CODE / ROUTE_TEMPLATE / DURATION_MS:** thường thích hợp để ghi nếu không chứa thông tin nhạy cảm và nằm trong schema đã duyệt.
-- **PAYLOAD / HTTP_HEADERS / RAW_URL / EXCEPTION_MESSAGE:** không đưa nguyên khối vào log; cần trích ra các thành phần có allowlist.
+- **ACCESS_TOKEN / PASSWORD / PRIVATE_KEY / OTP:** raw values prohibited by policy, even in tightly restricted logs.
+- **PERSONAL_CONTACT / PRECISE_LOCATION / SENSITIVE_FREE_TEXT:** never log plaintext in diagnostic logs by default; genuine investigative needs require a separate workflow.
+- **BUSINESS_IDENTIFIER:** a reference ID may be used for traceability, checking linkability to personal data.
+- **ERROR_CODE / ROUTE_TEMPLATE / DURATION_MS:** typically suitable if free of sensitive content and inside approved schemas.
+- **PAYLOAD / HTTP_HEADERS / RAW_URL / EXCEPTION_MESSAGE:** never log wholesale; extract allowlisted components only.
 
-**Cần phân biệt:** mã nguồn không biết mọi trường là PUBLIC hay INTERNAL qua kiểu dữ liệu. Các nhãn phải đến từ schema, catalog, annotation hoặc metadata được xác minh; giá trị do client tự khai không được phép quyết định nhãn thấp.
+**Distinction:** source code cannot tell PUBLIC from INTERNAL by data type alone. Labels must come from verified schemas, catalogs, annotations, or metadata; client-supplied claims must never set a lower label.
 
-### 4.1. Tại sao “mã hóa log” chưa đủ?
+### 4.1. Why "Encrypting Logs" Is Not Enough
 
-Mã hóa log khi lưu và truyền làm giảm nguy cơ bị đọc trái phép. Nó **không sửa lỗi thu thập quá mức**, không ngăn người được quyền xem log đọc payload, không tự kiểm soát vendor và không giải quyết retention kéo dài. Với secret kỹ thuật, việc đã ghi vào log có thể buộc tổ chức phải đánh giá **thu hồi/rotation** dù sau đó mã hóa hoặc xóa bản log.
+Encrypting logs at rest and in transit lowers unauthorized read risk. It **does not fix over-collection**, prevent authorized log viewers from reading payloads, govern vendors, or shorten excessive retention. For technical secrets, once logged, organizations may have to evaluate **revocation/rotation** even after encrypting or deleting log entries.
 
-## 5. Quy trình từ nhãn dữ liệu đến sự kiện được phép ghi
+## 5. Workflow from Data Labels to Permitted Log Events
 
-Một luồng nên dựa trên **schema log an toàn được thiết kế trước**, không phải chờ nhận mọi dữ liệu rồi lọc bớt về sau.
+Flows should rely on **pre-designed safe log schemas**, not collecting everything and filtering later.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng xử lý dữ liệu nguồn"] --> B["Nguồn nhãn đáng tin: schema/catalog/policy"]
-    B --> C["Xác định event và mục đích logging"]
-    C --> D["Chọn trường theo allowlist"]
-    D --> E{"Trường có thuộc loại cấm ghi?"}
-    E -- "Có" --> F["Loại bỏ hoặc thay mã sự kiện an toàn"]
-    E -- "Không" --> G["Kiểm tra classification, category, context"]
-    G --> H{"Cần biến đổi hoặc giảm chi tiết?"}
-    H -- "Có" --> I["Mask/aggregate/tokenize theo policy"]
-    H -- "Không" --> J["Ghi trường đã được duyệt"]
-    F --> K["Structured event tối thiểu"]
+    A["App processes source data"] --> B["Trusted label source: schema/catalog/policy"]
+    B --> C["Identify event and logging purpose"]
+    C --> D["Select fields via allowlist"]
+    D --> E{"Field in prohibited category?"}
+    E -- "Yes" --> F["Drop or substitute safe event code"]
+    E -- "No" --> G["Check classification, category, context"]
+    G --> H{"Need transform or granularity reduction?"}
+    H -- "Yes" --> I["Mask/aggregate/tokenize per policy"]
+    H -- "No" --> J["Write approved field"]
+    F --> K["Minimal structured event"]
     I --> K
     J --> K
-    K --> L["Validate schema lần cuối"]
-    L --> M{"Schema/policy hợp lệ?"}
-    M -- "Không" --> N["Chặn field/event; báo mã lỗi an toàn"]
-    M -- "Có" --> O["Collector và kho log có kiểm soát"]
-    O --> P["Quyền xem, export, retention và xóa"]
+    K --> L["Final schema validation"]
+    L --> M{"Schema/policy valid?"}
+    M -- "No" --> N["Drop field/event; emit safe error code"]
+    M -- "Yes" --> O["Controlled collector and log store"]
+    O --> P["View rights, export, retention, and deletion"]
 ~~~
 
-Sơ đồ cho thấy nhiều lớp bảo vệ. Tuy nhiên **chính sách loại dữ liệu nhạy cảm phải có hiệu lực trước khi dữ liệu được phát ra khỏi ứng dụng**. Collector chỉ là lớp phòng thủ bổ sung. Nếu request body đã được gửi tới vendor observability, việc filter ở dashboard đã quá muộn.
+The diagram illustrates defense in depth. Still, **sensitive data removal must take effect before data leaves the application**. Collectors act only as a secondary defense. Once request bodies reach an observability vendor, dashboard filtering arrives too late.
 
-### 5.1. Xác định event trước, không log object trước
+### 5.1. Define Events First, Not Object Dumps
 
-Thay vì gọi một hàm ghi nguyên đối tượng request, hãy đặt tên sự kiện và các trường chẩn đoán:
+Instead of passing full request objects to a logger, define event names and diagnostic fields:
 
-- **checkout_payment_timeout:** route template, error code, service version, correlation ID an toàn, duration.
-- **access_denied:** policy ID, loại hành động, resource reference, kết quả, actor reference được kiểm soát.
-- **scheduled_deletion_completed:** asset class, job ID, số record xử lý, thời gian, trạng thái, không ghi bản ghi đã xóa.
-- **customer_export_rejected:** recipient category, purpose ID, rule ID và lý do từ chối; không ghi nội dung file bị từ chối.
+- **checkout_payment_timeout:** route template, error code, service version, safe correlation ID, duration.
+- **access_denied:** policy ID, action type, resource reference, outcome, controlled actor reference.
+- **scheduled_deletion_completed:** asset class, job ID, processed record count, timestamp, status—never the deleted records.
+- **customer_export_rejected:** recipient category, purpose ID, rule ID, and rejection reason—never the rejected file contents.
 
-Tên và schema event là một phần của **data contract**. Mỗi lần thêm field vào event nên được kiểm tra tác động, vì một trường như customer_email có thể làm thay đổi phân loại và quyền của cả luồng log.
+Event names and schemas form part of the **data contract**. Every added field warrants an impact check, since adding `customer_email` can alter classification and permissions across the entire logging pipeline.
 
-## 6. Thiết kế field allowlist và cấm ghi theo category
+## 6. Designing Field Allowlists and Category Prohibitions
 
-**Field allowlist** là danh sách tên field được phép đưa vào một loại log với điều kiện cụ thể. Nó an toàn hơn quy tắc chỉ “che các từ password, token” rồi ghi mọi thứ còn lại, vì SDK và ứng dụng có thể xuất hiện những trường mới.
+A **field allowlist** lists exact fields permitted in a log type under specific conditions. It is safer than rules that merely "mask words like password or token" and log everything else, as SDKs and apps constantly introduce new fields.
 
-Ví dụ:
+Examples:
 
-| Loại event | Trường được phép | Trường không được chuyển vào |
+| Event Type | Allowed Fields | Excluded Fields |
 |---|---|---|
-| HTTP completion | service, route_template, method, status_class, duration_ms, request_id | raw_url, query, headers, cookies, body |
-| Authentication failure | event_name, failure_code, timestamp, actor_ref theo policy | password, otp, access_token, session_cookie |
-| Order processing error | order_event_ref, error_code, retry_count, duration | full_order, address, email, payment credentials |
-| Data export audit | asset_id, purpose_id, actor_id, recipient_id, policy_version, decision | nội dung export, toàn bộ danh sách khách hàng |
-| Delete job status | job_id, asset_id, affected_count, result, timestamp | record payload, token, nội dung vừa xóa |
-| DB query failure | operation name, error class, query_template_ref | SQL parameters và giá trị dữ liệu thật |
+| HTTP completion | `service`, `route_template`, `method`, `status_class`, `duration_ms`, `request_id` | `raw_url`, `query`, `headers`, `cookies`, `body` |
+| Authentication failure | `event_name`, `failure_code`, `timestamp`, policy-compliant `actor_ref` | `password`, `otp`, `access_token`, `session_cookie` |
+| Order processing error | `order_event_ref`, `error_code`, `retry_count`, `duration` | `full_order`, `address`, `email`, `payment credentials` |
+| Data export audit | `asset_id`, `purpose_id`, `actor_id`, `recipient_id`, `policy_version`, `decision` | export contents, full customer lists |
+| Delete job status | `job_id`, `asset_id`, `affected_count`, `result`, `timestamp` | record payload, tokens, deleted content |
+| DB query failure | operation name, error class, `query_template_ref` | SQL parameters and real data values |
 
-### 6.1. Trường tự do là vùng rủi ro
+### 6.1. Free-Text Fields Are High-Risk Zones
 
-Các field như message, description, notes, exception_message, sql_error và stack_context có thể chứa dữ liệu bất kỳ. Nếu một thư viện tạo thông điệp lỗi gồm giá trị đầu vào, việc log exception nguyên vẹn có thể lộ dữ liệu dù application code không gọi log request body.
+Fields such as `message`, `description`, `notes`, `exception_message`, `sql_error`, and `stack_context` can hold arbitrary values. If a library builds an error message embedding input values, logging raw exceptions can leak data even when application code never logs the request body.
 
-Một thiết kế an toàn nên:
+A safe design should:
 
-1. Chuẩn hóa **error code** và nhóm lỗi.
-2. Giảm hoặc loại bỏ dữ liệu đầu vào khỏi thông điệp trước khi log.
-3. Tách reference để điều tra trong hệ thống nguồn có quyền, thay vì sao chép payload sang log.
-4. Thử cả đường lỗi validation, API, ORM, SDK, queue và retry.
-5. Dùng chế độ debug đặc biệt chỉ nếu thật sự cần, có thẩm quyền và thời hạn giới hạn.
+1. Standardize **error codes** and error categories.
+2. Strip or omit input values from messages before logging.
+3. Provide references to investigate inside authorized source systems rather than copying payloads into logs.
+4. Test validation, API, ORM, SDK, queue, and retry error paths.
+5. Restrict special debug modes to genuine need, proper authority, and bounded windows.
 
-### 6.2. URL, headers và trace baggage
+### 6.2. URLs, Headers, and Trace Baggage
 
-- **Raw URL** có thể mang token hoặc email trong query string. Ghi route template như /orders/{orderId} thay vì URI đầy đủ.
-- **HTTP headers** có thể chứa Authorization, Cookie, Set-Cookie, API key hoặc header nội bộ nhạy cảm. Không ghi toàn bộ header map.
-- **Trace baggage và span attributes** có thể lan tới nhiều dịch vụ; không đưa email, token hoặc nội dung giao dịch vào đó.
-- **Metric labels** không nên chứa user ID, email, session ID hoặc request ID vì vừa tăng cardinality vừa tạo tập dữ liệu có thể liên kết.
-- **Crash dump và memory snapshot** có thể chứa giá trị bí mật trong bộ nhớ; cần quy trình cấp quyền và retention riêng, không coi là log thông thường.
+- **Raw URLs** can carry tokens or emails in query strings. Log route templates like `/orders/{orderId}` instead of full URIs.
+- **HTTP headers** can contain `Authorization`, `Cookie`, `Set-Cookie`, API keys, or sensitive internal headers. Never dump full header maps.
+- **Trace baggage and span attributes** propagate across services; keep emails, tokens, and transaction contents out.
+- **Metric labels** must exclude user IDs, emails, session IDs, or request IDs, which explode cardinality and create linkable datasets.
+- **Crash dumps and memory snapshots** can hold in-memory secrets; give them separate access controls and retention rather than treating them as ordinary logs.
 
-## 7. Metadata nhãn và cấu hình policy mẫu
+## 7. Label Metadata and Sample Policy Configuration
 
-Một chính sách có thể ánh xạ **data category**, mức nhạy cảm và mục đích logging sang hành động. Ví dụ YAML sau là **mô hình nội bộ minh họa**, không phải cú pháp của một bộ logging hoặc policy engine cụ thể.
+A policy can map **data category**, sensitivity tier, and logging purpose to actions. The YAML below is an **illustrative internal model**, not syntax for a specific logging tool or policy engine.
 
 ~~~yaml
 policy_id: LABEL_BASED_LOGGING_V1
@@ -270,23 +270,23 @@ governance:
   audit_policy_version: true
 ~~~
 
-**Điểm quan trọng:** một cấu hình ghi PERSONAL_CONTACT thành DROP không có nghĩa không thể ghi bất kỳ event nào có liên quan tới hành động của người dùng. Có thể ghi **mã sự kiện và tham chiếu có kiểm soát**, không ghi bản rõ email. Với audit bắt buộc liên kết tới một actor, cần chọn loại actor reference đáp ứng mục đích, quyền và retention.
+**Key point:** setting `PERSONAL_CONTACT` to `DROP` does not mean no event about user activity can be logged. You can log **event codes and controlled references** without logging plaintext emails. For audits needing actor attribution, pick an actor reference fitting purpose, permissions, and retention.
 
-### 7.1. Tách policy vào các tầng
+### 7.1. Layering the Policy
 
-Có thể tổ chức:
+Structure responsibilities across:
 
-1. **Classification registry:** xác nhận category, level, source, policy version.
-2. **Logging schema registry:** xác định sự kiện nào được tạo, trường nào được phép.
-3. **Policy decision:** chọn DROP, MASK, AGGREGATE, REFERENCE_ONLY hoặc ALLOW theo mục đích và destination.
+1. **Classification registry:** confirms category, level, source, policy version.
+2. **Logging schema registry:** defines allowed events and fields.
+3. **Policy decision:** selects DROP, MASK, AGGREGATE, REFERENCE_ONLY, or ALLOW by purpose and destination.
 4. **Policy enforcement:** SDK/logger, instrumentation, collector, query gateway, export.
-5. **Retention/lineage registry:** theo dõi nơi lưu, bản sao, TTL và yêu cầu xóa.
+5. **Retention/lineage registry:** tracks storage locations, copies, TTLs, and deletion requests.
 
-Nếu một tầng lỗi hoặc thiếu metadata, hệ thống nên **không phát raw dữ liệu nhạy cảm**. Việc không ghi chi tiết không nên làm mất toàn bộ khả năng điều tra: ghi một event lỗi an toàn với mã nguyên nhân và correlation ID có kiểm soát.
+When a layer fails or lacks metadata, the system should **never emit raw sensitive data**. Omitting sensitive details need not blind diagnostics: emit a safe failure event with cause codes and controlled correlation IDs.
 
-## 8. Ví dụ Spring Boot: logging an toàn theo hợp đồng sự kiện
+## 8. Spring Boot Example: Safe Logging via Event Contracts
 
-Spring Boot có thể sử dụng SLF4J và các công cụ quan sát khác để ghi log. Ví dụ dưới đây **không phụ thuộc vào việc log thư viện nào tự động nhận nhãn**; nó minh họa cách **chủ động tạo bản ghi chỉ có field cần thiết**, thay vì in toàn bộ request.
+Spring Boot can use SLF4J and observability tooling to emit logs. This example **does not assume any logging library auto-detects labels**; it demonstrates **deliberately constructing logs with only required fields** instead of printing entire requests.
 
 ~~~java
 import org.slf4j.Logger;
@@ -300,7 +300,7 @@ public final class CheckoutTelemetry {
             String trustedCorrelationId,
             long elapsedMillis,
             int retryCount) {
-        // Correlation ID do backend tạo và xác minh, không lấy URL thô.
+        // Correlation ID generated and verified by backend, not raw URL.
         log.warn(
             "event=checkout_payment_timeout " +
             "route=POST_/checkout " +
@@ -314,27 +314,27 @@ public final class CheckoutTelemetry {
 }
 ~~~
 
-Đoạn mã có các hạn chế cố ý: không truyền email, số thẻ, object đơn hàng, request body, token hoặc exception thô. Trong ứng dụng thật, **trustedCorrelationId** phải được cấp hoặc xác minh tại ranh giới tin cậy, có kích thước/định dạng giới hạn và không được dùng như credential.
+This snippet imposes deliberate limits: no email, card number, order object, request body, token, or raw exception. In real applications, `trustedCorrelationId` must be issued or verified at a trust boundary, bounded in size/format, and never treated as a credential.
 
-Cách viết **không an toàn** là gọi một phương thức log với toàn bộ object nghiệp vụ hoặc sử dụng biểu thức nối chuỗi dữ liệu nhạy cảm:
+**Unsafe** coding patterns pass full business objects or concatenate sensitive values into log calls:
 
 ~~~java
-// Ví dụ KHÔNG NÊN áp dụng.
+// Example to AVOID.
 log.error("Checkout failed. request={}", checkoutRequest);
 log.debug("Authorization: {}", authHeader);
 ~~~
 
-Ngay cả khi logger ở mức DEBUG bị tắt, mã nguồn kiểu này dễ bị bật lại trong sự cố hoặc được lưu bởi instrumentation khác. Không đưa raw dữ liệu vào call log nhạy cảm là cách giảm rủi ro ngay từ thiết kế.
+Even when `DEBUG` is disabled, such code is easily toggled on during incidents or captured by other instrumentation. Keeping raw data out of sensitive log calls eliminates exposure by design.
 
-### 8.1. Gợi ý kiến trúc cho logging library
+### 8.1. Architectural Hints for Logging Libraries
 
-Một thư viện logging nội bộ có thể cung cấp các hàm theo sự kiện, chẳng hạn **logHttpResult**, **logSecurityDecision**, **logDeletionJobStatus**; các hàm nhận typed fields an toàn thay vì Map tùy ý.
+An internal logging library can expose event-oriented methods like `logHttpResult`, `logSecurityDecision`, and `logDeletionJobStatus` accepting typed safe fields rather than arbitrary Maps.
 
-Đầu ra có thể dùng JSON structured logging với event_schema_version. Một lớp kiểm tra runtime so các field với schema đã phê duyệt và chặn field không nằm trong allowlist trước khi serialize.
+Outputs can use JSON structured logging with `event_schema_version`. A runtime validator compares fields against approved schemas and drops unlisted fields before serialization.
 
-**Không nên biến mọi field thành String để “dễ log”**. Khi đó thông tin về category/type đã mất, và scanner khó nhận biết secret nằm trong một chuỗi tự do.
+**Never flatten every field into a generic String for "easy logging."** Doing so erases category/type information and makes it harder for scanners to spot secrets embedded inside free-form text.
 
-## 9. Pseudocode: quyết định theo label tại producer
+## 9. Pseudocode: Producer-Side Label Decisions
 
 ~~~text
 emitLogEvent(eventType, trustedActor, candidateFields, purpose):
@@ -377,24 +377,24 @@ emitLogEvent(eventType, trustedActor, candidateFields, purpose):
     emitStructuredEvent(eventType, safeFields, loggingPolicy.version)
 ~~~
 
-Đây là pseudocode, không phải giải pháp sẵn dùng. Trong production cần thiết kế **đường lỗi của chính logger**, giới hạn dung lượng/kích thước event, an toàn đồng thời, version consistency, quyền đọc label, hiệu năng và cách không làm ngưng xử lý nghiệp vụ khi telemetry có vấn đề.
+This is pseudocode, not a drop-in solution. Production deployments must handle **logger failure paths**, event size limits, concurrency safety, version consistency, label read permissions, performance, and keeping telemetry issues from halting business workflows.
 
-Một nguyên tắc quan trọng: **không gửi candidateFields chứa giá trị nhạy cảm sang collector ngoài tổ chức chỉ để chờ quyết định**. Quyết định DROP phải xảy ra **trước ranh giới truyền dữ liệu không được phép**.
+An essential rule: **never send `candidateFields` containing sensitive values to an external collector awaiting filtering**. `DROP` decisions must execute **before data crosses an unauthorized transmission boundary**.
 
-### 9.1. Hiểu đúng “fail closed” với logging
+### 9.1. Understanding "Fail Closed" in Logging
 
-Trong bối cảnh này, fail closed trước hết là **không phát dữ liệu thô khi thiếu nhãn, thiếu policy hoặc serializer lỗi**. Tùy mức quan trọng của nghiệp vụ, hệ thống có thể:
+In this context, failing closed primarily means **emitting no raw data when labels are missing, policies are missing, or serializers fail**. Depending on business criticality, systems may:
 
-- Bỏ field nhạy cảm và ghi một event tối thiểu.
-- Cách ly event chưa xác minh trong vùng tin cậy, có quyền và TTL riêng nếu thật sự cần.
-- Chặn thao tác có rủi ro cao khi audit bắt buộc không thể được tạo một cách an toàn, theo thiết kế và yêu cầu đã duyệt.
-- Cảnh báo cho on-call bằng mã lỗi không chứa payload.
+- Drop sensitive fields and emit a minimal event.
+- Quarantine unverified events in a trusted zone with dedicated permissions and TTL if genuinely needed.
+- Block high-risk operations when mandatory audits cannot be recorded safely, per approved design and requirements.
+- Alert on-call using payload-free error codes.
 
-Không suy diễn “fail closed” luôn có nghĩa **dừng toàn bộ dịch vụ** khi kho log gián đoạn; cần đánh giá yêu cầu sẵn sàng, khả năng chịu lỗi, tính bắt buộc của audit và rủi ro bảo mật ở từng luồng.
+Do not assume "fail closed" always requires **halting the entire service** on log-store hiccups; assess availability requirements, fault tolerance, audit criticality, and security risk per flow.
 
-## 10. Structured log, correlation ID và nguy cơ liên kết dữ liệu
+## 10. Structured Logs, Correlation IDs, and Data Linkage Risks
 
-Một sự kiện có cấu trúc giúp kiểm soát trường tốt hơn log chuỗi tự do. Ví dụ JSON:
+Structured events control fields better than free-form strings. JSON example:
 
 ~~~json
 {
@@ -410,75 +410,75 @@ Một sự kiện có cấu trúc giúp kiểm soát trường tốt hơn log ch
 }
 ~~~
 
-Tất cả giá trị là **dữ liệu minh họa**.
+All values are **illustrative data**.
 
-Correlation ID có thể giúp liên hệ sự kiện từ nhiều dịch vụ mà không cần ghi email. Nhưng khi kết hợp với truy vấn ở hệ thống nguồn, correlation ID **vẫn có thể truy vết tới cá nhân**. Vì vậy cần:
+Correlation IDs help link events across services without logging emails. Yet when joined against source systems, correlation IDs **can still trace back to individuals**. Therefore:
 
-- Tạo ID không đoán được hoặc không chứa danh tính trực tiếp.
-- Tránh dùng session token, access token, số điện thoại hoặc email làm correlation ID.
-- Hạn chế quyền join log với dữ liệu nguồn.
-- Đặt retention phù hợp và kiểm soát xuất danh sách correlation ID.
-- Đảm bảo không có dữ liệu bí mật trong baggage hoặc header propagation.
+- Generate unpredictable IDs containing no direct identifiers.
+- Avoid using session tokens, access tokens, phone numbers, or emails as correlation IDs.
+- Restrict permissions to join logs with source data.
+- Set fitting retention and control exports of correlation ID lists.
+- Ensure no secrets enter baggage or header propagation.
 
-**Pseudonymization không đồng nghĩa dữ liệu vô danh.** Dữ liệu có thể liên kết được vẫn cần quản trị và bảo vệ.
+**Pseudonymization does not mean anonymous data.** Linkable data still requires governance and protection.
 
-## 11. Label-based logging qua collector, traces và metrics
+## 11. Label-Based Logging Across Collectors, Traces, and Metrics
 
-Hệ thống quan sát phân tán có nhiều lớp. Nếu nguồn phát ra dữ liệu nhạy cảm, việc lọc ở dashboard không loại bỏ dữ liệu khỏi những điểm trung gian.
+Distributed observability has multiple tiers. If producers emit sensitive data, dashboard filters cannot scrub intermediate hops.
 
 ~~~mermaid
 flowchart LR
-    A["Application với field labels"] --> B["Safe event builder + allowlist"]
-    B --> C["Telemetry collector tin cậy"]
-    C --> D["Schema validation + redaction dự phòng"]
+    A["App with field labels"] --> B["Safe event builder + allowlist"]
+    B --> C["Trusted telemetry collector"]
+    C --> D["Schema validation + backup redaction"]
     D --> E["Log backend"]
     D --> F["Trace backend"]
     D --> G["Security audit storage"]
-    E --> H["Query / dashboard theo quyền"]
+    E --> H["Permissioned query / dashboard"]
     F --> H
-    G --> I["Audit reviewer được ủy quyền"]
-    E -. "Backup / cold tier" .-> J["Bản sao có retention"]
-    C -. "Buffer / DLQ" .-> K["Queue có bảo vệ"]
-    H --> L{"Export sang bên nhận?"}
-    L -- "Không được phép" --> M["Chặn"]
-    L -- "Được phê duyệt" --> N["Chia sẻ tối thiểu + audit"]
+    G --> I["Authorized audit reviewer"]
+    E -. "Backup / cold tier" .-> J["Copies with retention"]
+    C -. "Buffer / DLQ" .-> K["Protected queue"]
+    H --> L{"Export to recipient?"}
+    L -- "Not allowed" --> M["Block"]
+    L -- "Approved" --> N["Minimal share + audit"]
 ~~~
 
-Điểm kiểm soát:
+Control points:
 
-- **Producer:** chỉ tạo event đủ dữ liệu tối thiểu, loại trường cấm tại nguồn.
-- **Collector:** xác minh schema, field mới, metadata policy, xử lý lỗi mà không in raw event.
-- **Storage:** tách log có mức nhạy cảm khác nhau khi cần, phân quyền và mã hóa.
-- **Query:** giới hạn truy cập theo nhiệm vụ, thời gian và trường; audit truy vấn/export nhạy cảm.
-- **Export:** đánh giá mục đích, recipient, hợp đồng/điều kiện liên quan và khả năng xóa ở nơi nhận.
-- **Queue/DLQ:** không để retry hoặc failed parsing khiến dữ liệu chưa lọc được giữ dưới dạng nguyên bản.
-- **Backup/restore:** giữ quyền và xử lý các lệnh xóa/retention khi khôi phục.
+- **Producer:** construct minimal events only; drop prohibited fields at source.
+- **Collector:** validate schemas, catch new fields, check policy metadata, handle errors without dumping raw events.
+- **Storage:** segregate logs of differing sensitivity where needed, enforce access controls and encryption.
+- **Query:** limit access by duty, time window, and fields; audit sensitive queries/exports.
+- **Export:** evaluate purpose, recipient, applicable contracts/conditions, and deletion capability at destination.
+- **Queue/DLQ:** prevent retries or parse failures from persisting unfiltered raw events.
+- **Backup/restore:** preserve permissions and reapply deletion/retention commands on restore.
 
-### 11.1. Metrics không miễn áp dụng policy
+### 11.1. Metrics Are Not Exempt from Policy
 
-Dù metric là số đo, các **label** như customer_id, email, session_id hoặc URL có ID làm metric trở thành dữ liệu liên kết được và tăng cardinality. Nên dùng route template, HTTP status class, region được giảm độ chi tiết và nhóm chức năng.
+Even though metrics are numeric, **labels** such as `customer_id`, `email`, `session_id`, or parameterized URLs make metrics linkable and explode cardinality. Use route templates, HTTP status classes, coarse regions, and functional groups.
 
-Ví dụ **không nên**:
+**Avoid:**
 
 ~~~text
 api_requests_total{customer_email="person@example.invalid",path="/orders/314159"}
 ~~~
 
-Ví dụ hợp lý hơn:
+**Prefer:**
 
 ~~~text
 api_requests_total{route="/orders/{orderId}",method="GET",status_class="2xx"}
 ~~~
 
-### 11.2. Sampling không hợp thức hóa dữ liệu cấm ghi
+### 11.2. Sampling Does Not Legitimize Prohibited Data
 
-Lấy mẫu 1% trace không giải quyết việc một trace chứa private key hoặc token. Cần loại trường nhạy cảm **trước sampling hoặc trước khi chúng bị lưu/truyền tại vị trí không được phép**. Tail sampling có thể cần buffer trong quá trình quyết định, nên phải xem cả vị trí tạm giữ và thời hạn của buffer.
+Sampling 1% of traces does not solve a trace carrying a private key or token. Strip sensitive fields **before sampling or before storage/transmission in unauthorized locations**. Tail sampling may require buffering during evaluation, so govern buffer locations and lifetimes as well.
 
-## 12. Audit log: vừa bảo toàn chứng cứ vừa giảm dữ liệu
+## 12. Audit Logs: Preserving Evidence While Minimizing Data
 
-Audit log khác log gỡ lỗi vì có thể cần truy vết **ai đã truy cập, sửa, xuất hoặc xóa dữ liệu**. Nhưng ngay cả audit cũng nên ghi **metadata quyết định**, không lưu bản sao nội dung của asset bị truy cập.
+Audit logs differ from debug logs because they trace **who accessed, modified, exported, or deleted data**. Even audits should record **decision metadata**, not copies of the accessed asset's content.
 
-Ví dụ một event:
+Example event:
 
 ~~~json
 {
@@ -495,224 +495,224 @@ Ví dụ một event:
 }
 ~~~
 
-Event trên không chứa email khách hàng, dữ liệu đơn hàng hay bản export bị từ chối.
+This event excludes customer emails, order records, and rejected export payloads.
 
-Audit cần thêm các yêu cầu như:
+Audits also require:
 
-1. Xác thực nguồn tạo event; tránh người dùng tự khai actor hoặc policy decision.
-2. Bảo vệ tính toàn vẹn và hạn chế việc sửa/xóa dấu vết theo chính sách.
-3. Đồng bộ thời gian và phân biệt thời điểm sự kiện với thời điểm ingest.
-4. Giới hạn quyền query, download hoặc export audit.
-5. Đặt retention theo mục đích, yêu cầu có hiệu lực và khả năng điều tra; không tự giữ vô thời hạn.
-6. Có cơ chế phát hiện audit thiếu, sự kiện bị rơi hoặc pipeline ngưng hoạt động.
+1. Authenticated event emitters; prevent users from forging actor or decision fields.
+2. Integrity protection and policy-controlled restrictions on altering/deleting trails.
+3. Time synchronization and distinguishing event time from ingest time.
+4. Restricted query, download, and export permissions on audits.
+5. Retention aligned with purpose, active requirements, and investigation needs—not kept forever by default.
+6. Detection of missing audits, dropped events, or stalled pipelines.
 
-Một chính sách audit có thể cần thời hạn khác application log. Không áp đặt một số ngày chung cho mọi luật hoặc tổ chức.
+An audit policy may require a different duration than application logs. Do not impose one universal day count across all regulations or organizations.
 
-## 13. Retention theo loại log, level và mục đích
+## 13. Retention by Log Type, Level, and Purpose
 
-**Classification level** cho biết mức bảo vệ, còn **retention** được quyết định theo mục đích, nghĩa vụ và vòng đời. Không có nguyên tắc “SECRET luôn giữ lâu nhất” hoặc “PUBLIC luôn giữ ngắn nhất”.
+**Classification level** defines protection strength, whereas **retention** follows purpose, obligations, and lifecycle. There is no rule that "SECRET always stays longest" or "PUBLIC always stays shortest."
 
-Bảng dưới chỉ là **ví dụ thiết kế vận hành**, không phải thời hạn pháp lý:
+The table below gives **illustrative operational design examples**, not legal mandates:
 
-| Asset | Mục đích | Thời hạn minh họa để đánh giá | Lưu ý |
+| Asset | Purpose | Illustrative Duration for Evaluation | Notes |
 |---|---|---|---|
-| Application log tối thiểu | Chẩn đoán lỗi gần thời gian thực | 7 ngày | Giới hạn field, quyền người xem |
-| Trace đã lọc | Phân tích request phân tán | 72 giờ | Sampling và kiểm soát baggage |
-| Metric tổng hợp | Đo xu hướng hệ thống | 90 ngày | Tránh label định danh, kiểm tra nhóm nhỏ |
-| Security event | Điều tra hành vi bất thường | Theo yêu cầu/đánh giá riêng | Phân quyền hẹp và review định kỳ |
-| Audit log | Truy vết hành động có trách nhiệm | Theo chính sách/nghĩa vụ được xác nhận | Toàn vẹn, bảo toàn có căn cứ |
-| Debug capture đặc biệt | Tái hiện một lỗi cụ thể | Rất ngắn, theo phê duyệt sự kiện | Tắt tự động và xóa sau khi hoàn tất |
+| Minimal application log | Near-real-time error diagnostics | 7 days | Limit fields and viewer access |
+| Filtered trace | Distributed request analysis | 72 hours | Sampling and baggage control |
+| Aggregated metric | System trend measurement | 90 days | Avoid identifying labels; check small groups |
+| Security event | Investigating anomalous activity | Per specific need/assessment | Narrow permissions and periodic review |
+| Audit log | Tracing accountable actions | Per confirmed policy/obligations | Integrity, justified preservation |
+| Special debug capture | Reproducing a specific bug | Very short, per incident approval | Auto-disable and delete once resolved |
 
-Trước khi áp dụng, cần xác định **mốc tính** (event time hay ingest time), vị trí lưu, bản sao, cold storage, export, ngoại lệ và chứng cứ purge.
+Before enforcing, define **anchor timestamps** (event time vs. ingest time), storage locations, copies, cold storage, exports, exceptions, and purge evidence.
 
-### 13.1. Quy tắc xóa không chỉ áp dụng ở kho chính
+### 13.1. Deletion Rules Apply Beyond the Primary Store
 
-Log có thể xuất hiện ở:
+Logs can reside in:
 
-- Structured log store và trace store.
-- Buffer, local file, container log và node rotation.
-- Queue, retry, dead-letter queue.
-- Export CSV, dashboard snapshot, incident attachment.
-- Vendor observability và các bản sao phụ thuộc.
-- Backup, cold archive và dữ liệu test.
+- Structured log stores and trace stores.
+- Buffers, local files, container logs, and node log rotations.
+- Queues, retries, dead-letter queues.
+- CSV exports, dashboard snapshots, incident attachments.
+- Observability vendors and dependent replicas.
+- Backups, cold archives, and test data.
 
-Nếu một yêu cầu xóa hợp lệ hoặc retention hết hạn, phải xác định những bản sao nào nằm trong phạm vi và cách xử lý chúng. Không khẳng định “đã xóa khỏi mọi hệ thống” chỉ vì dashboard không còn tìm ra bản ghi.
+When valid deletion requests arrive or retention expires, identify which copies fall in scope and how they are handled. Never claim "deleted from all systems" merely because a dashboard search returns nothing.
 
-### 13.2. Backup, restore và legal hold
+### 13.2. Backups, Restores, and Legal Holds
 
-Bản backup có thể không hỗ trợ xóa từng event lập tức. Cần mô tả chu kỳ hết hạn, quyền truy cập, cách hạn chế sử dụng và cách **áp dụng lại quyết định xóa khi khôi phục**. Nếu có nghĩa vụ giữ chứng cứ hoặc legal hold, phải có căn cứ, owner, phạm vi và thời hạn rà soát. Không giữ toàn bộ log vô thời hạn với lý do có thể cần điều tra.
+Backups may not support immediate per-event deletion. Document rotation cycles, access rights, usage limits, and how **deletions are reapplied on restore**. Where evidence preservation or legal holds apply, require a documented basis, owner, scope, and review deadline. Never hold all logs indefinitely just because an investigation might arise.
 
-## 14. Khi cần logging mở rộng để debug hoặc điều tra
+## 14. When Extended Logging Is Needed for Debugging or Investigation
 
-Trong sự cố khó, kỹ sư có thể đề xuất bật DEBUG hoặc raw payload capture. Cần phân biệt **mức log** (INFO/DEBUG/ERROR) với **cấp phân loại dữ liệu** (INTERNAL/CONFIDENTIAL/SECRET): hai thứ không đồng nghĩa.
+During difficult incidents, engineers may request enabling `DEBUG` or raw payload capture. Distinguish **log level** (`INFO`/`DEBUG`/`ERROR`) from **data classification level** (`INTERNAL`/`CONFIDENTIAL`/`SECRET`): the two are not synonymous.
 
-Tăng log level có thể làm phát sinh field nhạy cảm nếu code hoặc SDK thiếu an toàn. Do đó:
+Raising log levels can emit sensitive fields if code or SDKs lack safeguards. Therefore:
 
-1. Xác định lỗi cụ thể và dữ liệu tối thiểu cần để chẩn đoán.
-2. Thử **event schema mở rộng nhưng vẫn không chứa dữ liệu cấm ghi**.
-3. Chỉ cân nhắc dữ liệu nhạy cảm thật nếu có mục đích, điều kiện xử lý và quy trình phê duyệt phù hợp; ưu tiên cách kiểm chứng không cần sao chép.
-4. Giới hạn dịch vụ, người dùng, khoảng thời gian, nhóm tài khoản và destination.
-5. Bảo vệ kho nhận riêng nếu có mức nhạy cảm cao; không đẩy vào log tập trung thông thường.
-6. Thiết lập **thời hạn tự tắt**, owner và review trước/đúng hạn.
-7. Kiểm tra và xóa bản debug, export, buffer và snapshot sau khi hết mục đích theo chính sách.
-8. Ghi audit cấu hình bật/tắt mà không đưa payload vào ticket.
+1. Identify the exact failure and minimal data needed to diagnose it.
+2. Try **expanded event schemas that still exclude prohibited data**.
+3. Consider real sensitive data only with fitting purpose, processing conditions, and formal approval; prefer verification methods avoiding copies.
+4. Scope tightly by service, user, timeframe, account subset, and destination.
+5. Protect the receiving store separately for high sensitivity; never push into general central logs.
+6. Set **automatic expiration**, an owner, and pre-/on-expiry review.
+7. Verify and delete debug captures, exports, buffers, and snapshots once purpose ends per policy.
+8. Audit toggle configuration changes without pasting payloads into tickets.
 
-**Không được coi DEBUG là ngoại lệ mặc định để log credential, OTP, private key hoặc mật khẩu**. Những nhóm này nên được loại bỏ hoặc xử lý bằng cơ chế chẩn đoán không tiết lộ giá trị.
+**Never treat `DEBUG` as a default exception to log credentials, OTPs, private keys, or passwords.** Such categories must be excluded or diagnosed via mechanisms that never expose secret values.
 
-## 15. Quy trình khi phát hiện dữ liệu nhạy cảm đã lọt vào log
+## 15. Procedure When Sensitive Data Leaks into Logs
 
-Giả sử một lỗi middleware khiến access token được ghi vào trace trước khi chuyển tới vendor observability.
+Suppose a middleware bug causes access tokens to be written into traces shipped to an observability vendor.
 
-Một quy trình xử lý có trách nhiệm:
+A responsible response workflow:
 
-1. **Xác minh tín hiệu:** loại dữ liệu, tuyến phát sinh, phiên bản ứng dụng, khoảng thời gian và nơi nhận; tránh sao chép giá trị thật vào kênh điều tra.
-2. **Ngăn phát sinh tiếp:** sửa instrumentation hoặc cấu hình, chặn field tại producer; collector thêm quy tắc phòng thủ.
-3. **Giới hạn truy cập:** tạm thu hẹp quyền tới asset log liên quan và chặn export tiếp theo khi cần.
-4. **Xác định phạm vi:** log store, trace backend, buffer, DLQ, backup, dashboard, file đã tải và nhà cung cấp.
-5. **Xử lý secret:** đánh giá hiệu lực token, khả năng bị sử dụng và nhu cầu thu hồi/rotation theo runbook.
-6. **Đánh giá nghĩa vụ:** security, data owner và privacy/legal phối hợp xác minh điều kiện và trách nhiệm áp dụng; không tự kết luận pháp lý.
-7. **Xử lý bản sao:** yêu cầu purge/retention theo khả năng và nghĩa vụ, xác nhận phản hồi của bên nhận.
-8. **Hậu kiểm:** bổ sung regression tests, schema allowlist, cảnh báo phát hiện và audit việc thay đổi policy.
+1. **Verify the signal:** data category, originating path, app version, time range, and destinations; avoid copying real values into investigation channels.
+2. **Stop further emission:** fix instrumentation or config, drop the field at producer; add defensive collector rules.
+3. **Restrict access:** temporarily narrow permissions on affected log assets and block further exports as needed.
+4. **Determine scope:** log stores, trace backends, buffers, DLQs, backups, dashboards, downloaded files, and vendors.
+5. **Handle secrets:** assess token validity, potential misuse, and revocation/rotation needs per runbook.
+6. **Assess obligations:** security, data owner, and privacy/legal coordinate to verify applicable conditions and duties; do not jump to legal conclusions unilaterally.
+7. **Handle copies:** request purges/retention actions per capability and obligations; confirm vendor responses.
+8. **Follow up:** add regression tests, schema allowlists, detection alerts, and audit policy updates.
 
-**Chỉ tăng nhãn log thành SECRET hoặc che token trong giao diện không giải quyết được việc dữ liệu đã bị truyền đi.** Đồng thời, chỉ xóa một dòng log chưa chắc làm credential hết hiệu lực. Đây là lý do kiểm soát **không phát sinh dữ liệu thừa từ đầu** thường có giá trị cao nhất.
+**Merely raising a log's label to SECRET or masking tokens in the UI does not undo transmission.** Likewise, deleting a log line does not invalidate an exposed credential. Hence preventing **unnecessary data emission upfront** usually delivers the highest value.
 
-## 16. Quản trị chính sách: owner, review và thay đổi
+## 16. Policy Governance: Owners, Reviews, and Changes
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Data owner** | Xác định loại thông tin, purpose, phạm vi dữ liệu cần cho nghiệp vụ và retention phù hợp |
-| **Security owner** | Xác nhận rủi ro, hành động logging theo nhãn, quyền truy cập, xuất và ngoại lệ an ninh |
-| **Privacy/legal** | Xác định các điều kiện, nghĩa vụ và giới hạn liên quan dữ liệu cá nhân hoặc hợp đồng |
-| **Observability/platform owner** | Triển khai schema, collector, phân quyền, storage, monitoring và purge |
-| **Service engineering owner** | Chỉ phát event tối thiểu tại producer, kiểm thử instrumentation và đường lỗi |
-| **Data steward/catalog owner** | Duy trì taxonomy, provenance, version và mapping label |
-| **Incident/risk owner được ủy quyền** | Quyết định biện pháp ứng phó hoặc rủi ro còn lại trong phạm vi quyền hạn |
+| **Data owner** | Defines data categories, purpose, business-required log scope, and fitting retention |
+| **Security owner** | Validates risk, label-based logging actions, access, export, and security exceptions |
+| **Privacy/legal** | Clarifies conditions, obligations, and limits on personal or contractual data |
+| **Observability/platform owner** | Implements schemas, collectors, access controls, storage, monitoring, and purges |
+| **Service engineering owner** | Emits minimal producer events only; tests instrumentation and error paths |
+| **Data steward/catalog owner** | Maintains taxonomy, provenance, versions, and label mappings |
+| **Authorized incident/risk owner** | Decides response measures or residual risk within delegated authority |
 
-### 16.1. Thay đổi nào phải kích hoạt review?
+### 16.1. Which Changes Must Trigger a Review?
 
-- Thêm field mới vào structured log hoặc trace.
-- Thêm SDK, auto-instrumentation, crash reporter hoặc RUM.
-- Bật request/response capture, raw exception logging hoặc DEBUG trên production.
-- Đổi taxonomy, nguồn label hoặc cấu trúc data asset.
-- Chuyển log đến vendor mới, vùng lưu mới hoặc cho nhóm mới truy cập.
-- Dùng audit/security telemetry cho mục đích phân tích khác.
-- Đổi thời gian lưu, backup, cold archive hoặc cơ chế xóa.
-- Thêm khả năng export, query hàng loạt hoặc join với dữ liệu nhận diện.
-- Phát hiện credential, thông tin cá nhân hoặc dữ liệu không được duyệt trong log.
+- Adding new fields to structured logs or traces.
+- Adding SDKs, auto-instrumentation, crash reporters, or RUM.
+- Enabling request/response capture, raw exception logging, or `DEBUG` in production.
+- Changing taxonomy, label sources, or data asset structures.
+- Shipping logs to new vendors, new regions, or granting access to new teams.
+- Repurposing audit/security telemetry for different analytics.
+- Changing retention periods, backups, cold archives, or deletion mechanisms.
+- Adding export features, bulk queries, or joins with identifying data.
+- Discovering credentials, personal info, or unapproved data in logs.
 
-Với thay đổi có nguy cơ hạ bảo vệ, cần security review và kiểm chứng kỹ thuật trước khi triển khai. Chính sách phiên bản mới không được làm những log cũ tự nhiên thành ít nhạy cảm hơn.
+Changes that risk weakening safeguards require security review and technical verification before deployment. New policy versions must not automatically make older logs less sensitive.
 
-## 17. Kiểm thử label-based logging
+## 17. Testing Label-Based Logging
 
-Kiểm thử phải bao gồm **producer, collector, backend, dashboard, export và deletion**, không chỉ kiểm tra một hàm redact.
+Testing must cover **producers, collectors, backends, dashboards, exports, and deletion**, not merely unit-testing one redaction helper.
 
-| Tình huống | Dữ liệu/cách thử | Kết quả mong đợi |
+| Scenario | Test Data / Method | Expected Result |
 |---|---|---|
-| SECRET ở field nguồn | Dùng credential giả lập trong request test | Giá trị không vào application log, trace, metric hoặc error |
-| Nhãn UNKNOWN | Field mới không có metadata đáng tin | Không ghi raw, cảnh báo review |
-| Client tự khai nhãn thấp | Gửi classification=PUBLIC trong request | Không được dùng để hạ nhãn nguồn |
-| Allowlist | Thêm extra_field vào event | Field không được serialize hoặc event bị từ chối |
-| HTTP URL | Request có query chứa chuỗi thử | Chỉ route template, không query |
-| HTTP headers | Gửi Authorization/Cookie giả lập | Không ghi giá trị trong mọi tầng |
-| Request body | Gây lỗi validation chứa dữ liệu thử | Không in body hay field nhạy cảm |
-| Exception message | Exception chứa giá trị thử nhạy cảm | Log dùng mã lỗi/loại lỗi an toàn |
-| Metric cardinality | Gửi nhiều user ID giả | Metric label không chứa ID cá nhân |
-| Trace baggage | Truyền field nhạy cảm qua nhiều hop | Không forward/ghi trường cấm |
-| Collector parse error | Gửi event sai schema | Log lỗi của collector không dump payload |
-| DLQ / retry | Mô phỏng backend không sẵn sàng | Buffer/DLQ không thành kho raw dữ liệu nhạy cảm |
-| Audit | Thực hiện export bị từ chối | Ghi actor ref, asset, purpose, decision, không ghi dataset |
-| User không có quyền | Truy vấn log CONFIDENTIAL từ tài khoản thường | Bị từ chối và ghi audit phù hợp |
-| Export ra vendor mới | Đổi destination không có trong policy | Chặn hoặc chuyển review |
-| DEBUG bật tạm | Bật log level cao trong fixture | Trường cấm ghi vẫn không xuất hiện |
-| Policy version đổi | Thêm event schema V2 | Phát hiện tác động, version được ghi vào audit |
-| Nhóm dữ liệu tổng hợp | Một metric có nhóm rất nhỏ | Đánh giá nguy cơ suy luận, không tự công khai |
-| Retention hết hạn | Dữ liệu test tới hạn | Kho chính và bản sao thuộc phạm vi được xử lý |
-| Backup restore | Khôi phục snapshot có log đã xóa | Áp dụng lại retention/xóa và phân quyền |
-| Sự cố secret lộ | Mô phỏng token giả xuất hiện ở trace | Có phát hiện, chặn nguồn, quy trình khắc phục và hậu kiểm |
-| Dữ liệu test | Dựng staging và demo dashboard | Không sao chép production log nhạy cảm trái policy |
+| SECRET in source field | Use synthetic credential in test request | Value never enters app logs, traces, metrics, or errors |
+| UNKNOWN label | New field lacking trusted metadata | Raw value omitted; review alert triggered |
+| Client spoofs low label | Send `classification=PUBLIC` in request | Cannot downgrade source label |
+| Allowlist | Add `extra_field` to event | Field omitted from serialization or event rejected |
+| HTTP URL | Request with query string holding test markers | Route template logged only; no query string |
+| HTTP headers | Send synthetic `Authorization`/`Cookie` | Values never written at any tier |
+| Request body | Trigger validation error with test data | Body and sensitive fields omitted |
+| Exception message | Exception embeds sensitive test marker | Logs use safe error code/class only |
+| Metric cardinality | Send multiple synthetic user IDs | Metric labels exclude personal IDs |
+| Trace baggage | Propagate sensitive field across hops | Prohibited fields neither forwarded nor logged |
+| Collector parse error | Emit malformed schema event | Collector error logs omit payload dump |
+| DLQ / retry | Simulate unavailable backend | Buffers/DLQs do not become raw sensitive stores |
+| Audit | Execute denied export | Logs actor ref, asset, purpose, decision—not dataset |
+| Unauthorized user | Query CONFIDENTIAL logs from regular account | Denied with fitting audit |
+| Export to new vendor | Switch destination outside policy | Blocked or routed to review |
+| Temporary DEBUG enabled | Raise log level on test fixture | Prohibited fields still absent |
+| Policy version change | Introduce event schema V2 | Impact detected; version recorded in audits |
+| Aggregated group | Metric with tiny group size | Inference risk assessed; not auto-published |
+| Retention expiry | Test data reaches expiry | Primary store and in-scope copies disposed |
+| Backup restore | Restore snapshot containing deleted logs | Retention/deletion and access controls reapplied |
+| Secret leak incident | Simulate synthetic token appearing in trace | Detected, source halted, remediation and post-check verified |
+| Test data | Build staging and demo dashboards | No unauthorized copying of sensitive production logs |
 
-### 17.1. Cách viết regression test có giá trị
+### 17.1. Writing Valuable Regression Tests
 
-Nên tạo một tập **canary strings giả lập** mang tính nhận diện rõ ràng như DEMO_TOKEN_NEVER_REAL và DEMO_PERSON_CONTACT; sau đó kiểm tra ở nơi log **thực sự được nhận** (log store/trace backend/test collector), không chỉ tại memory của ứng dụng.
+Create recognizable **synthetic canary strings** such as `DEMO_TOKEN_NEVER_REAL` and `DEMO_PERSON_CONTACT`; then inspect **where logs actually land** (log store/trace backend/test collector), not only in-memory app buffers.
 
-Kiểm tra cả:
+Test across:
 
-- Mức INFO, WARN, ERROR, DEBUG.
-- Đường thành công và lỗi.
-- HTTP client, database driver, message handler, gateway, scheduler.
-- SDK tự động gắn tag và exception.
-- Collector retry, queue overflow, exporter failure.
-- Nhiều môi trường và bản release khác nhau.
+- `INFO`, `WARN`, `ERROR`, and `DEBUG` levels.
+- Happy paths and error paths.
+- HTTP clients, database drivers, message handlers, gateways, and schedulers.
+- Auto-tagging SDKs and exception handlers.
+- Collector retries, queue overflows, and exporter failures.
+- Multiple environments and releases.
 
-Không đưa token thật hoặc dữ liệu người dùng thật vào fixture. Test đỏ phải tạo lỗi có thể theo dõi nhưng không làm lộ giá trị thử trong kết quả CI công khai.
+Never put real tokens or real user data into fixtures. Failing tests must emit traceable errors without leaking test values into public CI output.
 
-## 18. Chỉ số đánh giá hiệu quả chính sách
+## 18. Metrics for Evaluating Policy Effectiveness
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ event schema có owner và purpose được phê duyệt | Mức quản trị dữ liệu logging |
-| Tỷ lệ field có category/level và nguồn nhãn đáng tin | Khả năng ra quyết định theo nhãn |
-| Số field ngoài allowlist bị phát hiện hoặc chặn | Schema drift và hiệu lực kiểm soát |
-| Số lần canary giả lọt vào collector/backend | Chất lượng kiểm thử end-to-end |
-| Số sự cố credential/PII trong log và thời gian khắc phục | Rủi ro thực tế |
-| Tỷ lệ luồng log qua vendor được rà soát | Kiểm soát bên nhận và mục đích |
-| Tỷ lệ người xem log có quyền đúng nhiệm vụ | Least privilege |
-| Tỷ lệ tài sản log có retention và bản sao được kiểm kê | Khả năng quản lý vòng đời |
-| Backlog purge, lỗi retry và số bản sao quá hạn | Hiệu lực xóa |
-| Số lần bật debug kéo dài ngoài thời hạn | Nguy cơ mở rộng thu thập |
-| Tỷ lệ release có test cho lỗi/SDK mới | Bao phủ thay đổi |
-| Tỷ lệ truy vấn/export nhạy cảm được audit | Truy vết và trách nhiệm |
+| Percentage of event schemas with approved owners and purposes | Logging governance maturity |
+| Percentage of fields with category/level and trusted label sources | Label-driven decision readiness |
+| Count of out-of-allowlist fields detected or blocked | Schema drift and control strength |
+| Count of synthetic canaries leaking into collectors/backends | End-to-end test effectiveness |
+| Count of credential/PII log incidents and time to remediate | Real-world exposure risk |
+| Percentage of vendor log flows reviewed | Recipient and purpose governance |
+| Percentage of log viewers with job-aligned permissions | Least privilege |
+| Percentage of log assets with inventoried retention and copies | Lifecycle manageability |
+| Purge backlog, retry errors, and overdue copy counts | Deletion effectiveness |
+| Count of debug captures running past expiry | Over-collection risk |
+| Percentage of releases tested for error/SDK changes | Change coverage |
+| Percentage of sensitive queries/exports audited | Traceability and accountability |
 
-Không xem “không phát hiện PII trong log” là bảo đảm an toàn tuyệt đối: bộ dò có thể chưa hỗ trợ định dạng, nguồn log hoặc hệ thống phụ. Cần kết hợp schema, kiểm thử, kiểm tra thực tế và điều tra những thay đổi bất thường.
+Never treat "no PII detected in logs" as absolute safety: detectors may miss unsupported formats, secondary sources, or subsystems. Combine schemas, tests, live verification, and anomaly investigation.
 
-## 19. Sai lầm phổ biến
+## 19. Common Mistakes
 
-1. **Gắn label rồi log nguyên payload.** Nhãn không tự ngăn sao chép dữ liệu.
-2. **Chỉ redaction tại dashboard.** Dữ liệu đã vào collector, backend và vendor.
-3. **Mã hóa log rồi cho phép ghi mọi thứ.** Mã hóa không giải quyết thu thập thừa và quyền người xem.
-4. **Đánh đồng log level DEBUG với classification level.** Bật DEBUG không được miễn chính sách về secret.
-5. **Chỉ blacklist vài tên field.** Dữ liệu nhạy cảm có thể xuất hiện ở tên khác, raw exception và object dump.
-6. **Không kiểm tra URL, headers, trace baggage.** Đây là đường đi phổ biến của token hoặc dữ liệu liên hệ.
-7. **Dùng user ID/email làm metric label.** Vừa tạo dữ liệu nhận diện vừa tăng cardinality.
-8. **Tưởng sampling giảm độ nhạy cảm.** Một bản ghi được lấy mẫu vẫn có thể chứa token.
-9. **Coi mọi audit đều cần payload gốc.** Audit chủ yếu cần sự kiện, chủ thể, hành động, asset và quyết định.
-10. **Dùng client-supplied label để cho phép ghi raw.** Người gửi có thể khai mức thấp không đáng tin.
-11. **Không bảo vệ đường lỗi của collector.** Parse error, DLQ hoặc retry có thể lưu cả event bị từ chối.
-12. **Không quản lý schema version.** SDK thêm field mới mà không có review.
-13. **Gộp retention của audit và application log.** Hai loại có mục đích và nghĩa vụ khác nhau.
-14. **Chỉ xóa tại kho log chính.** Bản sao, backup, export hoặc vendor có thể vẫn giữ.
-15. **Không liên kết việc log với mục đích.** Dùng log an ninh cho phân tích tiếp thị mà chưa đánh giá.
-16. **Đưa dữ liệu thật vào ticket khi điều tra log rò rỉ.** Tạo thêm một bản sao nhạy cảm.
-17. **Không đo quyền query/export log.** Người xem log có thể đông hơn nhóm được đọc dữ liệu gốc.
-18. **Không có fallback an toàn khi policy không sẵn sàng.** Hệ thống tự ghi raw để “không mất log”.
+1. **Labeling data, then logging full payloads.** Labels alone do not stop data replication.
+2. **Redacting only at the dashboard.** Data already entered collectors, backends, and vendors.
+3. **Encrypting logs and allowing anything to be logged.** Encryption fixes neither over-collection nor viewer over-privilege.
+4. **Equating `DEBUG` log level with classification level.** Enabling `DEBUG` never exempts secret policies.
+5. **Denylisting only a few field names.** Sensitive data surfaces under alternate names, raw exceptions, and object dumps.
+6. **Ignoring URLs, headers, and trace baggage.** Frequent vectors for tokens and contact details.
+7. **Using user IDs/emails as metric labels.** Creates identifiable datasets and explodes cardinality.
+8. **Assuming sampling lowers sensitivity.** A single sampled trace can still carry a token.
+9. **Assuming every audit needs original payloads.** Audits mainly need event, subject, action, asset, and decision.
+10. **Using client-supplied labels to allow raw logging.** Senders can forge untrusted low levels.
+11. **Leaving collector error paths unprotected.** Parse errors, DLQs, or retries can store rejected events raw.
+12. **Neglecting schema versioning.** SDK updates silently add unreviewed fields.
+13. **Merging audit and application log retention.** The two serve different purposes and obligations.
+14. **Deleting only from the primary log store.** Copies, backups, exports, or vendors may retain entries.
+15. **Detaching logging from purpose.** Using security logs for marketing analytics without review.
+16. **Pasting real data into leak investigation tickets.** Spawns yet another sensitive copy.
+17. **Failing to measure log query/export access.** Log viewers often outnumber source-database readers.
+18. **Lacking safe fallbacks when policy is unavailable.** Systems fall back to raw logging "to avoid losing logs."
 
-## 20. Bài tập thực hành: xây logging policy theo nhãn
+## 20. Lab Exercise: Building a Label-Based Logging Policy
 
-**Bối cảnh:** Nền tảng đặt lịch sử dụng Spring Boot API, PostgreSQL, gateway, message broker và công cụ observability do nhà cung cấp vận hành. Hệ thống có các asset nguồn:
+**Context:** A booking platform uses a Spring Boot API, PostgreSQL, gateway, message broker, and a vendor-operated observability tool. Source assets include:
 
-- **appointments:** appointment_id, email, phone, appointment_time, notes, status.
-- **payment_events:** transaction_ref, result_code, payment_token_ref, amount.
-- **auth_events:** actor_ref, login_result, session token chỉ dùng khi xác thực.
-- **support_attachments:** PDF/ảnh/ghi chú tự do có thể chứa dữ liệu bất ngờ.
-- **technical_metrics:** latency, error counts và route template.
+- **appointments:** `appointment_id`, `email`, `phone`, `appointment_time`, `notes`, `status`.
+- **payment_events:** `transaction_ref`, `result_code`, `payment_token_ref`, `amount`.
+- **auth_events:** `actor_ref`, `login_result`, session token used solely during authentication.
+- **support_attachments:** PDFs/images/free-text notes potentially holding unexpected data.
+- **technical_metrics:** latency, error counts, and route templates.
 
-Hiện tại API log toàn bộ request khi xảy ra lỗi, gateway ghi URL với query, traces có headers, còn một metric có label customer_id. Nhóm SRE muốn xem lỗi và độ trễ, nhóm an ninh cần truy vết truy cập dữ liệu, đối tác observability lưu telemetry trong môi trường khác.
+Currently the API logs entire requests on failure, the gateway logs full URLs with queries, traces include headers, and one metric uses a `customer_id` label. SREs need errors and latency, security needs data-access trails, and the observability vendor stores telemetry in another environment.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Lập danh mục các nguồn và **category/level sơ bộ** cho từng field liên quan; nêu điểm còn thiếu dữ liệu để xác nhận.
-2. Định nghĩa ít nhất ba mục đích logging cụ thể: chẩn đoán lỗi, đo hiệu năng và kiểm toán truy cập.
-3. Thiết kế **ma trận level + category → hành động logging** cho PUBLIC/INTERNAL/CONFIDENTIAL/SECRET/UNKNOWN; giải thích vì sao password và token phải bị loại dù ở kho log hạn chế.
-4. Viết schema cho **appointment_update_failed** và **classified_data_export_denied**, chỉ có những field tối thiểu để khắc phục hoặc kiểm toán.
-5. Viết policy YAML rút gọn cho allowlist, category cấm ghi, điểm đến, quyền đọc, policy version và retention policy reference.
-6. Đề xuất cách thay việc log request body bằng event code, route template, correlation ID và thông tin thời lượng; nêu nguy cơ liên kết của correlation ID.
-7. Vẽ pipeline từ producer đến collector, retry/DLQ, backend, dashboard, vendor, export và backup; chỉ rõ nơi enforcement và kiểm chứng.
-8. Đề xuất policy riêng cho application log, security event, audit, metric và trace. Không áp dụng một TTL chung mà không xét mục đích.
-9. Thiết kế một quy trình debug có giới hạn khi nhóm phát triển yêu cầu ghi log thêm thông tin; xác định người phê duyệt, thời hạn và điều kiện tự tắt.
-10. Viết tối thiểu mười test cho URL query, headers, body, exception, label UNKNOWN, schema mới, metric label, audit, quyền truy cập và restore.
-11. Giả lập trường hợp token thử bị gửi sang trace của vendor; trình bày các bước ngăn phát sinh, kiểm tra bản sao, đánh giá thu hồi và hậu kiểm mà không dùng credential thật.
-12. Nêu cách đánh giá hiệu quả dựa trên tỷ lệ event theo schema, sự cố PII/secret, quyền export, backlog purge và độ bao phủ regression test.
+1. Inventory sources and propose **preliminary categories/levels** for relevant fields; note missing facts needed to confirm.
+2. Define at least three concrete logging purposes: error diagnostics, performance measurement, and access auditing.
+3. Design a **level + category -> logging action matrix** for `PUBLIC`/`INTERNAL`/`CONFIDENTIAL`/`SECRET`/`UNKNOWN`; explain why passwords and tokens must be excluded even from restricted log stores.
+4. Write schemas for **appointment_update_failed** and **classified_data_export_denied** containing only minimal fields for remediation or auditing.
+5. Write a concise YAML policy covering allowlists, prohibited categories, destinations, read permissions, policy version, and retention policy reference.
+6. Propose replacing request-body logging with event codes, route templates, correlation IDs, and duration info; note correlation ID linkage risks.
+7. Diagram the pipeline from producer through collector, retry/DLQ, backend, dashboard, vendor, export, and backup; mark enforcement and verification points.
+8. Propose distinct policies for application logs, security events, audits, metrics, and traces. Never apply one shared TTL without assessing purpose.
+9. Design a bounded debug workflow when developers ask to log extra details; identify approver, expiry, and auto-disable conditions.
+10. Write at least ten tests covering URL queries, headers, bodies, exceptions, `UNKNOWN` labels, new schemas, metric labels, audits, access permissions, and restores.
+11. Simulate a synthetic token leaking into vendor traces; outline containment, copy checks, revocation evaluation, and follow-up without using real credentials.
+12. Explain how to evaluate effectiveness via schema-compliant event rates, PII/secret incidents, export permissions, purge backlogs, and regression test coverage.
 
-**Gợi ý:** Với log chẩn đoán, chỉ cần event name, route template, error code, duration, status và correlation ID an toàn. Audit có thể cần actor reference, asset, hành động và quyết định, nhưng không cần nội dung tài sản. Quy tắc label phải đến từ nguồn đáng tin; trường chưa xác định không được tự đưa vào log thô. Khi SDK/collector thay đổi, test phải kiểm tra dữ liệu đã đến backend, không chỉ kết quả của hàm lọc tại ứng dụng.
+**Guidance:** Diagnostic logs need only event name, route template, error code, duration, status, and a safe correlation ID. Audits may need actor reference, asset, action, and decision—never asset contents. Label rules must come from trusted sources; undetermined fields must never enter raw logs automatically. Whenever SDKs/collectors change, tests must inspect data arriving at the backend, not just in-app filter return values.
 
-**Ghi nhớ:** *Logging policy theo label* biến nhãn phân loại và loại dữ liệu thành **quy tắc ghi nhật ký có thể thực thi**. Kiểm soát cần bắt đầu từ producer, ưu tiên **không ghi dữ liệu không cần**, dùng schema allowlist, loại bí mật kỹ thuật, giới hạn quyền và mục đích, bảo vệ collector/bản sao, quản lý retention và xóa. Một nhãn đúng trong catalog chỉ có tác dụng khi các luồng log, trace, metric, audit và export **tuân thủ và được kiểm thử trong thực tế**.
+**Key takeaway:** *Label-based logging policy* converts classification labels and data categories into **enforceable logging rules**. Controls must begin at the producer, prioritizing **not logging unneeded data**, enforcing schema allowlists, excluding technical secrets, scoping permissions and purposes, protecting collectors/copies, and managing retention and deletion. Accurate labels in a catalog only matter when logs, traces, metrics, audits, and exports **comply and are verified in practice**.

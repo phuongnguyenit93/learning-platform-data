@@ -1,159 +1,159 @@
-# Bằng chứng phân tách nhiệm vụ trong PAM
+# Separation of Duties Evidence in PAM
 
-## 1. Từ “có hai người tham gia” đến bằng chứng có thể kiểm tra
+## 1. From "Two People Participated" to Verifiable Evidence
 
-Phân tách nhiệm vụ, hay **Separation of Duties — SoD**, là cách chia các nhiệm vụ có xung đột để một chủ thể không thể tự mình kiểm soát trọn vẹn một chuỗi hành động nhạy cảm. Trong quản lý truy cập đặc quyền (PAM), chuỗi đó có thể gồm đề nghị quyền quản trị, phê duyệt, cấp quyền, sử dụng quyền và xác nhận kết quả.
+Separation of Duties (**SoD**) is the practice of dividing conflicting tasks so that no single principal can independently control an entire sensitive action chain. In Privileged Access Management (PAM), that chain may encompass requesting administrative privileges, approving, granting, using privileges, and confirming outcomes.
 
-Hai tên tài khoản khác nhau trên ticket chưa đủ chứng minh hai người độc lập. Một người có thể sở hữu cả tài khoản thường và tài khoản quản trị; một tài khoản dịch vụ có thể được nhiều người điều khiển; người phê duyệt có thể vừa tự thêm mình vào nhóm phê duyệt trước khi bấm duyệt. Bằng chứng SoD phải giúp người kiểm tra dựng lại **ai có thể làm gì, ai thực sự đã làm gì, trên đối tượng nào và vào thời điểm nào**.
+Two different account names on a ticket are insufficient to prove two independent people. One person can own both a regular account and an administrative account; a service account may be controlled by multiple people; an approver could add themselves to the approver group right before clicking approve. SoD evidence must allow an inspector to reconstruct **who could do what, who actually did what, on which object, and at what time**.
 
-Ví dụ, kỹ sư An đề nghị quyền quản trị cơ sở dữ liệu thanh toán trong 30 phút để sửa lỗi. Bình là chủ sở hữu dịch vụ và phê duyệt yêu cầu. PAM cấp một quyền giới hạn, ghi lại phiên thao tác rồi thu hồi quyền. Chi là người rà soát phiên và đối chiếu thay đổi. Để chứng minh SoD, tổ chức cần hơn một ảnh chụp “Approved”: cần liên kết danh tính, thẩm quyền của Bình, phạm vi được duyệt, lần cấp quyền thực tế, hoạt động của An và kết quả rà soát của Chi.
+For example, engineer An requests administrative privilege on the payment database for 30 minutes to fix a bug. Binh is the service owner and approves the request. PAM grants a scoped privilege, records the session, and revokes the privilege. Chi reviews the session and reconciles the changes. To prove SoD, the organization needs more than an "Approved" screenshot: it needs identity linkage, Binh's authority, approved scope, actual grant, An's activity, and Chi's review outcome.
 
-Mục tiêu của bài học là xây dựng được một hồ sơ bằng chứng cho quá trình này, nhận diện những chỗ dễ kết luận quá mức và xử lý các trường hợp ngoại lệ. Các mã kiểm soát, tên người, mốc thời gian và thời hạn trong ví dụ đều là dữ liệu minh họa; tổ chức phải xác định yêu cầu cụ thể theo phạm vi và chính sách của mình.
+The objective of this lesson is to build an evidence record for this process, recognize common over-conclusion traps, and handle exception cases. Control IDs, person names, timestamps, and durations in examples are all illustrative data; organizations must define specific requirements per their own scope and policies.
 
-## 2. Xác định đúng điều cần chứng minh
+## 2. Defining Exactly What Needs Proof
 
-### 2.1. Năm lớp bằng chứng
+### 2.1. Five Layers of Evidence
 
-Có thể phân biệt năm lớp để tránh dùng một tài liệu thay cho tất cả các lớp còn lại:
+Five layers can be separated to avoid letting one document stand in for all others:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ bằng chứng | Chưa chứng minh được điều gì |
+| Layer | Question to Answer | Evidence Examples | What Remains Unproven |
 |---|---|---|---|
-| Thiết kế kiểm soát | Những nhiệm vụ nào phải tách, với phạm vi nào? | Chính sách, ma trận xung đột, quy trình ngoại lệ | Hệ thống đã áp dụng thiết kế đó |
-| Cấu hình thực thi | Hệ thống ngăn hoặc phát hiện xung đột bằng cách nào? | Bản xuất policy, cấu hình workflow, quyền quản trị policy | Cấu hình hiện tại đã tồn tại suốt kỳ kiểm tra |
-| Thẩm quyền và quyền hiệu lực | Ai có quyền nào tại thời điểm sự kiện? | Lịch sử membership, delegation, kích hoạt vai trò, ánh xạ danh tính | Người có quyền đã thực sự thực hiện hành động |
-| Hoạt động vận hành | Quy trình đã chạy như thế nào trong thực tế? | Nhật ký yêu cầu, quyết định, grant, phiên, thu hồi | Nhật ký đầy đủ hoặc không thể bị người vận hành sửa |
-| Giám sát và bảo vệ bằng chứng | Ai kiểm tra, xử lý sai lệch và bảo vệ hồ sơ? | Kết quả rà soát, issue, quyền kho log, lịch sử thay đổi retention | Mọi ngoại lệ đã hết rủi ro hoặc mọi hành vi đều được phát hiện |
+| Control design | Which duties must be separated, and in what scope? | Policy, conflict matrix, exception process | That the system actually implemented that design |
+| Enforcement configuration | How does the system prevent or detect conflicts? | Policy export, workflow config, policy admin permissions | That current config existed throughout the review period |
+| Authority and effective privileges | Who held which permissions at event time? | Membership history, delegation, role activation, identity mapping | That the authorized person actually executed the action |
+| Operational activity | How did the process run in practice? | Logs of requests, decisions, grants, sessions, revocations | That logs are complete or cannot be altered by operators |
+| Monitoring and evidence protection | Who checks, handles discrepancies, and protects records? | Review results, issues, log store permissions, retention change history | That all exceptions have zero residual risk or every action was detected |
 
-Một ma trận vai trò được ký duyệt là bằng chứng về thiết kế. Một bản ghi từ chối tự phê duyệt là bằng chứng hệ thống đã chặn một trường hợp cụ thể. Một tập yêu cầu đầy đủ trong cả kỳ, có lịch sử cấu hình và xử lý ngoại lệ, mới giúp đánh giá hoạt động qua thời gian.
+A signed role matrix is evidence of design. A log blocking self-approval is evidence that the system blocked one specific case. A complete set of requests across the entire period, along with configuration history and exception handling, is required to evaluate effectiveness over time.
 
-Không nên chuyển từ “mẫu này đủ bằng chứng” sang “toàn bộ hệ thống tuân thủ” nếu chưa xác định tập dữ liệu, phạm vi và cách chọn mẫu.
+Do not jump from "this sample has sufficient evidence" to "the entire system is compliant" without defining the population, scope, and sampling method.
 
-### 2.2. Phân tách quyền được giao và phân tách theo giao dịch
+### 2.2. Assigned-Duty Separation vs. Per-Transaction Separation
 
-**Phân tách tĩnh** hạn chế việc một chủ thể cùng được giao các quyền xung đột. Ví dụ, người vận hành máy chủ không đồng thời có quyền quản lý hoặc xóa kho bằng chứng của chính máy chủ đó.
+**Static separation** restricts a single principal from concurrently holding conflicting privileges. For example, a server operator does not simultaneously hold permission to manage or delete the evidence repository for that exact server.
 
-**Phân tách động** đánh giá xung đột trong một giao dịch hoặc phiên cụ thể. Một người có thể đủ điều kiện đảm nhận hai vai trò trong các tình huống khác nhau nhưng không được phê duyệt yêu cầu của chính mình.
+**Dynamic separation** evaluates conflicts within a specific transaction or session. A person may be eligible for two roles in different contexts, yet cannot approve their own request.
 
-Bằng chứng hai loại này khác nhau:
+Evidence for the two differs:
 
-- Phân tách tĩnh cần lịch sử quyền, quan hệ nhóm, quyền kế thừa, quyền ủy quyền và các đường có thể tự nâng quyền.
-- Phân tách động cần định danh yêu cầu, chủ thể đề nghị, người hưởng quyền, người quyết định, vai trò hiệu lực và thời điểm quyết định.
-- Nếu dùng cả hai, hồ sơ phải thể hiện cả hai phép kiểm tra. Một phép kiểm tra động đạt không tự động loại bỏ một xung đột tĩnh.
+- Static separation requires privilege history, group relationships, inherited rights, delegation rights, and self-escalation paths.
+- Dynamic separation requires request ID, requester, beneficiary, decision-maker, effective role, and decision timestamp.
+- When both are used, records must demonstrate both checks. Passing a dynamic check does not automatically eliminate a static conflict.
 
-“Đề nghị” cũng cần được định nghĩa rõ. Nếu trưởng nhóm gửi yêu cầu thay kỹ sư, hệ thống phải lưu cả người gửi và người sẽ nhận quyền. Chỉ so sánh người bấm gửi với người bấm duyệt có thể bỏ sót việc người hưởng quyền tự phê duyệt.
+"Requesting" also needs explicit definition. If a team lead submits a request on behalf of an engineer, the system must store both the submitter and the recipient of privilege. Comparing only the submitter against the approver can miss the beneficiary approving their own request.
 
-## 3. Chuyển chính sách thành các quy tắc có thể đối chiếu
+## 3. Translating Policy into Reconcilable Rules
 
-Trước khi thu thập log, cần diễn đạt kiểm soát đủ cụ thể để người khác có thể kiểm tra lại. “Các quyền nhạy cảm được phê duyệt độc lập” còn quá rộng. Cần làm rõ đối tượng, hành động, quan hệ xung đột, cách thực thi và cách xử lý khi thiếu dữ liệu.
+Before collecting logs, express controls concretely enough for others to re-verify. "Sensitive privileges are independently approved" is too broad. Clarify objects, actions, conflicting relationships, enforcement mechanisms, and missing-data handling.
 
-Ví dụ ma trận SoD trong một môi trường PAM:
+Example SoD matrix in a PAM environment:
 
-| Mã minh họa | Chuỗi nhiệm vụ có xung đột | Quy tắc theo phạm vi | Bằng chứng chính |
+| Illustrative ID | Conflicting Task Chain | Scoped Rule | Primary Evidence |
 |---|---|---|---|
-| SOD-PAM-01 | Hưởng quyền và phê duyệt chính yêu cầu đó | Người phê duyệt phải khác chủ thể hưởng quyền sau khi quy về danh tính gốc | Yêu cầu, ánh xạ danh tính, sự kiện quyết định |
-| SOD-PAM-02 | Quản lý nhóm approver và tự dùng thẩm quyền mới tạo | Thay đổi nhóm approver phải có phê duyệt độc lập và lịch sử áp dụng | Lịch sử nhóm, change record, quyết định liên quan |
-| SOD-PAM-03 | Vận hành hệ thống đích và quản lý bằng chứng của chính hoạt động đó | Hạn chế quyền sửa, xóa và thay đổi chính sách lưu bằng chứng của người vận hành | Quyền PAM, quyền kho log, log quản trị kho |
-| SOD-PAM-04 | Thực hiện thay đổi và tự kết luận rà soát độc lập | Người rà soát được chỉ định phải độc lập theo tiêu chí của kiểm soát | Session, kết quả thay đổi, bản ghi review |
-| SOD-PAM-05 | Tạo phiên bản triển khai và cho phép phát hành phiên bản đó | Phê duyệt phải gắn với đúng artifact và môi trường; thay đổi nội dung phải đánh giá lại | Digest artifact, phê duyệt, deployment event |
-| SOD-PAM-06 | Dùng break-glass và tự đóng việc kiểm tra sau sự kiện | Ngoại lệ phải được người có thẩm quyền độc lập rà soát trong hạn đã xác định | Sự kiện khẩn cấp, cảnh báo, review, kết quả thu hồi |
+| SOD-PAM-01 | Receiving privilege and approving that exact request | Approver must differ from beneficiary after resolving to root identity | Request, identity mapping, decision event |
+| SOD-PAM-02 | Managing approver group and using newly created authority | Approver group changes require independent approval and application history | Group history, change record, related decisions |
+| SOD-PAM-03 | Operating target system and managing its activity evidence | Restrict operators from modifying, deleting, or altering evidence retention policy | PAM permissions, log store permissions, store admin logs |
+| SOD-PAM-04 | Performing change and signing off independent review | Designated reviewer must be independent per control criteria | Session, change outcome, review record |
+| SOD-PAM-05 | Creating deployment build and authorizing release of that build | Approval must bind to exact artifact and environment; content changes require re-evaluation | Artifact digest, approval, deployment event |
+| SOD-PAM-06 | Using break-glass and closing post-event verification oneself | Exceptions must be reviewed by an independent authorized person within defined deadline | Emergency event, alert, review, revocation outcome |
 
-Đây là một thiết kế minh họa, không phải danh sách bắt buộc áp dụng nguyên trạng. Chẳng hạn, một kiểm soát có thể chỉ yêu cầu tách người duyệt với người hưởng quyền, trong khi kiểm soát khác còn yêu cầu tách người duyệt với người thực hiện. Hồ sơ phải ghi đúng yêu cầu đang áp dụng.
+This is an illustrative design, not a mandatory template to adopt verbatim. For example, one control may only require separating approver from beneficiary, while another also separates approver from executor. Records must cite the exact active requirement.
 
-Mỗi quy tắc nên có phiên bản, ngày hiệu lực, chủ sở hữu, tiêu chí ngoại lệ và nguồn dữ liệu dùng để đánh giá. Khi thay đổi chính sách giữa kỳ, sự kiện trước và sau mốc thay đổi phải được đối chiếu với đúng phiên bản.
+Each rule should carry a version, effective date, owner, exception criteria, and evaluation data sources. When policies change mid-period, events before and after the change milestone must be reconciled against the right version.
 
-## 4. Độc lập bắt đầu từ danh tính và thẩm quyền theo thời gian
+## 4. Independence Begins with Point-in-Time Identity and Authority
 
-### 4.1. Đối chiếu danh tính, không chỉ tên đăng nhập
+### 4.1. Reconcile Identities, Not Just Login Names
 
-Trong một tổ chức, cùng một người có thể xuất hiện dưới nhiều dạng:
+Within an organization, the same individual may appear under several forms:
 
-- Tài khoản làm việc thường ngày trong IdP.
-- Tài khoản quản trị riêng trong directory.
-- Tài khoản liên kết với PAM.
-- Tài khoản cloud hoặc tài khoản quản trị cục bộ.
-- Định danh của nhà thầu được hệ thống nhân sự hoặc nhà cung cấp quản lý.
+- Everyday work account in the IdP.
+- Dedicated administrative account in the directory.
+- PAM-linked account.
+- Cloud account or local administrative account.
+- Contractor identifier managed by HR or a vendor system.
 
-Bảng ánh xạ nên có một định danh chủ thể ổn định, định danh tài khoản theo từng nguồn, khoảng hiệu lực và nguồn xác nhận. Không dùng duy nhất email hoặc tên hiển thị: chúng có thể thay đổi, được tái sử dụng hoặc trùng nhau giữa các miền.
+Mapping tables should contain a stable principal ID, per-source account IDs, validity windows, and confirmation source. Do not rely solely on email or display name: they can change, be reused, or collide across domains.
 
-Một ví dụ:
+An example:
 
-| Tài khoản | Nguồn | Chủ thể gốc | Hiệu lực | Ý nghĩa khi kiểm tra |
+| Account | Source | Root Principal | Validity | Verification Meaning |
 |---|---|---|---|---|
-| an.work | IdP nội bộ | PERSON-104 | Trong kỳ kiểm tra | Tài khoản gửi yêu cầu |
-| an.admin | Directory quản trị | PERSON-104 | Trong kỳ kiểm tra | Tài khoản bấm phê duyệt |
-| binh.owner | IdP nội bộ | PERSON-208 | Trong kỳ kiểm tra | Chủ sở hữu dịch vụ |
-| svc-pam-grant | Workload identity | WORKLOAD-17 | Trong kỳ kiểm tra | Thành phần tự động cấp quyền |
+| an.work | Internal IdP | PERSON-104 | During review period | Account submitting request |
+| an.admin | Admin directory | PERSON-104 | During review period | Account clicking approve |
+| binh.owner | Internal IdP | PERSON-208 | During review period | Service owner |
+| svc-pam-grant | Workload identity | WORKLOAD-17 | During review period | Automated granting component |
 
-Nếu an.work gửi yêu cầu cho PERSON-104 và an.admin duyệt yêu cầu đó, hai account ID khác nhau vẫn quy về cùng một người. Với quy tắc cấm tự phê duyệt, đây là xung đột.
+If `an.work` submits a request for `PERSON-104` and `an.admin` approves it, two distinct account IDs still resolve to the same human. Under a rule banning self-approval, this is a conflict.
 
-Tài khoản tự động svc-pam-grant không tự tạo ra một người phê duyệt độc lập. Cần xác định workflow đã được ai phê duyệt, ai có thể sửa nó, tài khoản tự động có được tự bỏ qua quyết định hay không và log nào ghi nhận thay đổi cấu hình.
+Automated account `svc-pam-grant` does not automatically constitute an independent approver. Determine who approved the workflow, who can modify it, whether the automated account can bypass decisions, and which logs record config changes.
 
-### 4.2. Chứng minh thẩm quyền tại thời điểm quyết định
+### 4.2. Proving Authority at Decision Time
 
-Một bản xuất danh sách approver hôm nay không chứng minh người duyệt có thẩm quyền tại thời điểm tháng trước. Quyền có thể phát sinh qua nhóm lồng nhau, delegation tạm thời, vai trò JIT hoặc quyền quản trị trực tiếp.
+Exporting an approver list today does not prove the approver held authority last month. Authority can arise via nested groups, temporary delegation, JIT roles, or direct admin permissions.
 
-Đối với quyết định tại thời điểm T, cần xác định:
+For a decision at time T, determine:
 
-1. Người duyệt là chủ thể nào sau khi quy về danh tính gốc.
-2. Chủ thể đó thuộc tập được phép duyệt tài nguyên và hành động đang xét tại T hay không.
-3. Việc ủy quyền hoặc kích hoạt vai trò còn hiệu lực tại T hay không.
-4. Người đó có đường tự thay đổi phạm vi được phép duyệt hay không.
-5. Dữ liệu đủ để kết luận hay chỉ là một snapshot không có lịch sử.
+1. Which root principal the approver resolves to.
+2. Whether that principal belonged to the set authorized to approve the target resource and action at T.
+3. Whether delegation or role activation was active at T.
+4. Whether that person had a path to unilaterally expand their own approval scope.
+5. Whether data suffices to conclude or is merely a snapshot lacking history.
 
-Có thể dùng lịch sử thay đổi cùng snapshot nền để tái dựng trạng thái, hoặc dùng snapshot tại thời điểm quyết định kèm nguồn xác thực và phiên bản. Mọi khoảng trống lịch sử phải được ghi nhận. “Không tìm thấy record xung đột” không đồng nghĩa “đã chứng minh độc lập”.
+Use change history plus baseline snapshots to reconstruct state, or point-in-time snapshots accompanied by authoritative sources and versions. All history gaps must be logged. "No conflict record found" does not equal "independence proven".
 
-Nếu không ánh xạ được tài khoản, trạng thái phù hợp là **chưa đủ bằng chứng**, không tự động coi đó là hai người khác nhau.
+If an account cannot be mapped, the proper status is **insufficient evidence**, not assuming two distinct individuals.
 
-## 5. Dựng chuỗi bằng chứng xuyên suốt một lần truy cập
+## 5. Building the Evidence Chain Across an Access Event
 
-Một lần truy cập đặc quyền thường đi qua nhiều hệ thống. Không có correlation ID chung thì người kiểm tra dễ nối nhầm các quyết định hoặc phiên có cùng tên người và thời gian gần nhau.
+A privileged access event typically traverses multiple systems. Without a shared correlation ID, inspectors easily mismatch decisions or sessions sharing a name and close timestamps.
 
-Chuỗi minh họa:
+Illustrative chain:
 
 ```mermaid
 flowchart LR
-    R[Yêu cầu và phiên bản phạm vi] --> A[Quyết định của người có thẩm quyền]
-    A --> G[Grant hoặc credential lease]
-    G --> S[Phiên hay tác vụ đặc quyền]
-    S --> X[Hết hạn, thu hồi và xác nhận]
-    X --> V[Rà soát và xử lý sai lệch]
-    I[Danh tính và quyền tại thời điểm sự kiện] -. đối chiếu .-> A
-    I -. đối chiếu .-> V
+    R[Request and scope version] --> A[Authorized person decision]
+    A --> G[Grant or credential lease]
+    G --> S[Privileged session or task]
+    S --> X[Expiry, revocation, and confirmation]
+    X --> V[Review and discrepancy handling]
+    I[Point-in-time identity and permissions] -. reconcile .-> A
+    I -. reconcile .-> V
 ```
 
-### 5.1. Yêu cầu và quyết định
+### 5.1. Request and Decision
 
-Yêu cầu cần lưu người gửi, chủ thể hưởng quyền, lý do, tài nguyên, môi trường, hành động được phép, thời hạn và phiên bản nội dung. Quyết định cần lưu người quyết định, thời gian, kết quả, căn cứ thẩm quyền và phiên bản chính sách.
+Requests need submitter, beneficiary, justification, resource, environment, allowed actions, duration, and content version. Decisions need decision-maker, timestamp, outcome, authority basis, and policy version.
 
-Phê duyệt phải gắn với **đúng phạm vi đã duyệt**. Nếu sau khi duyệt, người gửi đổi tài nguyên từ máy thử nghiệm sang cơ sở dữ liệu production, quyết định cũ không tự động bao phủ nội dung mới. Có thể đóng băng phiên bản yêu cầu hoặc lưu fingerprint của các trường có ý nghĩa và yêu cầu đánh giá lại khi chúng thay đổi.
+Approvals must bind to the **exact approved scope**. If after approval the submitter alters the resource from a test server to a production database, the old decision does not automatically cover the new content. Freeze request versions or store a fingerprint of meaningful fields and mandate re-evaluation upon changes.
 
-Fingerprint chỉ hữu ích nếu hệ thống kiểm tra nó trước khi cấp quyền và có định nghĩa nhất quán về nội dung được băm. Một trường hash xuất hiện trong báo cáo nhưng không được dùng trong thực thi chỉ là dữ liệu mô tả.
+Fingerprints help only if the system verifies them before granting privilege and defines hashed content consistently. A hash field appearing in a report without enforcement during execution is merely descriptive metadata.
 
-### 5.2. Cấp quyền và sử dụng quyền
+### 5.2. Granting and Using Privilege
 
-Grant event cần liên kết về quyết định đã cho phép nó, lưu quyền cấp thực tế và tài nguyên đích. Quyền thực tế có thể rộng hơn nhãn trong ticket; vì vậy cần đối chiếu cả thao tác API hoặc cấu hình trên hệ thống đích.
+Grant events must link back to the authorizing decision, recording actual granted permissions and target resource. Actual permissions can exceed ticket labels; therefore, reconcile API calls or target system configs as well.
 
-Với JIT/JEA, bằng chứng nên thể hiện cả cửa sổ thời gian và tập thao tác được cấp. Với vault, cần biết loại truy cập: người dùng nhận credential, PAM tạo phiên thay họ hay workload nhận lease. Nếu secret đã được tiết lộ, đóng phiên PAM chưa đủ chứng minh người đó không thể tái sử dụng secret; cần bằng chứng luân chuyển, vô hiệu hóa hoặc kiểm soát khác phù hợp với cơ chế sử dụng.
+For JIT/JEA, evidence should capture both the time window and granted operation set. For vaults, clarify access type: user receives credential, PAM brokers the session on their behalf, or workload receives a lease. If a secret was disclosed, closing the PAM session is insufficient to prove the person cannot reuse the secret; provide rotation, invalidation, or other controls matching usage mechanics.
 
-Bằng chứng sử dụng có thể là session metadata, bản ghi lệnh, nhật ký quản trị tại đích hoặc sự kiện của tác vụ tự động. Session recording hỗ trợ điều tra nhưng không tự chứng minh ai có quyền sửa workflow hay ai đã phê duyệt quyền.
+Usage evidence may include session metadata, command logs, target admin logs, or automated job events. Session recordings aid investigation but do not independently prove who can edit workflows or who approved privileges.
 
-### 5.3. Kết thúc truy cập và rà soát
+### 5.3. Access Termination and Review
 
-Cần tách các sự kiện sau:
+Separate these events:
 
-- Quyền hết hạn theo lịch.
-- Lệnh thu hồi đã được gửi.
-- Hệ thống đích xác nhận quyền đã bị gỡ.
-- Phiên hoặc token đang tồn tại đã bị kết thúc hoặc xử lý theo cơ chế của hệ thống.
-- Credential có thể tái sử dụng đã được luân chuyển hoặc vô hiệu hóa nếu cần.
+- Privilege scheduled to expire.
+- Revocation command sent.
+- Target system confirms privilege removed.
+- Existing sessions or tokens terminated or handled per system mechanics.
+- Reusable credentials rotated or invalidated if needed.
 
-Không phải mọi hệ thống đều thu hồi phiên và token ngay khi xóa membership. Hồ sơ phải phản ánh cơ chế thực tế, kể cả độ trễ và giới hạn đã biết.
+Not all systems terminate active sessions and tokens immediately upon membership removal. Records must reflect actual mechanics, including delays and known limitations.
 
-Bản ghi rà soát nên có chủ thể rà soát, căn cứ độc lập, phạm vi dữ liệu đã xem, kết luận, sai lệch và liên kết hành động khắc phục. Một ô “Reviewed” thiếu người thực hiện hoặc thiếu nội dung đã xem khó hỗ trợ kết luận độc lập.
+Review records should contain reviewer identity, independent basis, inspected data scope, conclusion, discrepancies, and remediation links. A "Reviewed" checkbox missing actor or inspected content poorly supports an independent conclusion.
 
-## 6. Mô hình hóa hồ sơ bằng chứng
+## 6. Modeling an Evidence Record
 
-Dưới đây là cấu trúc minh họa cho một hồ sơ kiểm tra. Đây không phải schema của sản phẩm PAM hay cấu hình có thể triển khai trực tiếp.
+Below is an illustrative structure for an inspection record. This is not a PAM product schema or directly deployable configuration.
 
 ```yaml
 evidenceCase:
@@ -200,224 +200,224 @@ evidenceCase:
     conclusion: supported
 ```
 
-Một số lựa chọn quan trọng trong mô hình:
+Key choices in the model:
 
-- Lưu ID của tài nguyên và chủ thể thay vì chỉ lưu tên hiển thị.
-- Lưu phiên bản yêu cầu để kiểm tra điều được duyệt có trùng điều được cấp.
-- Ghi kết luận có giới hạn phạm vi, tránh nhãn “compliant” bao trùm mọi kiểm soát.
-- Trỏ tới bằng chứng thẩm quyền tại thời điểm quyết định.
-- Giữ kết quả thực thi tách khỏi kết quả đánh giá bằng chứng.
-- Dùng mã tham chiếu ổn định và vị trí truy xuất có kiểm soát; không đưa mật khẩu, private key hoặc nội dung secret vào hồ sơ.
+- Store IDs of resources and principals rather than display names alone.
+- Store request version to verify approved scope matches granted scope.
+- Record scoped conclusions, avoiding a blanket "compliant" label across all controls.
+- Point to authority evidence at decision time.
+- Keep execution outcomes separate from evidence assessment outcomes.
+- Use stable reference IDs and controlled retrieval paths; exclude passwords, private keys, or secret values from records.
 
-Thông tin chi tiết về phiên có thể nằm ở kho bằng chứng hạn chế hơn. Báo cáo tổng hợp chỉ cần tham chiếu và những trường cần cho việc kiểm tra. Nếu có bản đã che dữ liệu, cần phân biệt rõ bản gốc, bản dẫn xuất và quy tắc che dữ liệu.
+Detailed session data can reside in a more restricted evidence store. Summary reports only require references and fields needed for inspection. When redacted copies exist, clearly distinguish raw copies, derived copies, and redaction rules.
 
-## 7. Quy trình thu thập và đánh giá theo kỳ
+## 7. Periodic Collection and Evaluation Workflow
 
-### 7.1. Chốt phạm vi và tập dữ liệu gốc
+### 7.1. Lock Scope and Source Datasets
 
-Trước khi chọn các ticket để xem, xác định kỳ kiểm tra, hệ thống thuộc phạm vi, loại truy cập, policy có hiệu lực và những đường truy cập phải được bao phủ. Cần xét không chỉ giao diện PAM mà cả API, CLI, tài khoản trực tiếp trên hệ thống đích, tác vụ tự động và break-glass nếu chúng thuộc phạm vi.
+Before picking tickets to inspect, define the review period, in-scope systems, access types, active policies, and access paths to cover. Consider not just the PAM UI, but also APIs, CLIs, direct target accounts, automated tasks, and break-glass when in scope.
 
-Nếu chỉ lấy các yêu cầu được duyệt thành công, báo cáo có thể bỏ sót yêu cầu bị chặn, grant không qua yêu cầu hoặc phiên được tạo bên ngoài PAM. Vì vậy, nên đối soát từ nhiều phía: danh sách yêu cầu, grant của PAM và hoạt động quản trị tại đích.
+Pulling only successfully approved requests can omit blocked requests, unrequested grants, or sessions created outside PAM. Therefore, reconcile from multiple angles: request lists, PAM grants, and administrative activity on targets.
 
-Ghi rõ cách truy vấn và bộ lọc. Kỳ theo UTC, kỳ theo giờ địa phương và khoảng thời gian bao gồm hay loại trừ mốc kết thúc phải được thống nhất. Lưu cả event time và thời điểm thu nhận khi chúng có ý nghĩa; log đến chậm không nên bị gán nhầm sang kỳ khác chỉ vì thời điểm ingest.
+Document queries and filters. UTC versus local periods and inclusive versus exclusive end boundaries must be consistent. Store both event time and ingestion time when meaningful; late-arriving logs should not be misassigned to another period solely due to ingest time.
 
-### 7.2. Bảo toàn bản xuất và nguồn gốc
+### 7.2. Preserve Exports and Provenance
 
-Với mỗi bản xuất, lưu nguồn, thời điểm, người hoặc workload thực hiện xuất, tham số truy vấn, số lượng bản ghi, cách phân trang và lỗi hoặc giới hạn gặp phải. Ghi cả phiên bản của logic chuẩn hóa nếu dữ liệu được chuyển đổi.
+For each export, store source, timestamp, exporting person or workload, query parameters, record counts, pagination method, and any errors or limits encountered. Record normalization logic versions if data is transformed.
 
-Bản xuất cần có manifest để người khác nhận biết tập file, checksum, thời gian và phương thức tạo. Checksum hỗ trợ phát hiện thay đổi sau khi tạo bản xuất; nó không tự chứng minh dữ liệu đã đầy đủ hoặc đúng ngay tại nguồn.
+Exports require a manifest so others can identify files, checksums, timestamps, and creation methods. Checksums detect post-export changes; they do not by themselves prove data was complete or accurate at source.
 
-Nếu log bị mất trong hai giờ, phải ghi khoảng trống đó vào hồ sơ. Không chèn bản ghi suy đoán để làm chuỗi trông liền mạch. Có thể dùng nguồn độc lập để bổ sung, nhưng cần thể hiện rõ nguồn bổ sung và giới hạn của nó.
+If two hours of logs were lost, log that gap in the record. Never insert speculative records to make a sequence look continuous. Independent sources may supplement, provided supplemental sources and their limits are explicit.
 
-### 7.3. Chuẩn hóa, liên kết và kiểm tra
+### 7.3. Normalize, Link, and Check
 
-Một luồng xử lý có thể diễn đạt như sau:
+A processing flow can be expressed as:
 
 ```text
-Với mỗi grant thuộc phạm vi:
-    tìm yêu cầu và đúng phiên bản yêu cầu
-    tìm quyết định có hiệu lực trước khi grant
-    quy tài khoản về chủ thể theo thời điểm tương ứng
-    kiểm tra thẩm quyền người duyệt tại thời điểm quyết định
-    kiểm tra các cặp xung đột mà policy áp dụng
-    đối chiếu quyền được cấp với phạm vi và thời hạn được duyệt
-    nối hoạt động sử dụng, thu hồi và rà soát nếu kiểm soát yêu cầu
-    phân loại kết quả, giữ liên kết tới bản ghi nguồn
+For each grant in scope:
+    find request and exact request version
+    find decision effective prior to grant
+    resolve accounts to principals at corresponding timestamps
+    check approver authority at decision time
+    check conflicting pairs enforced by policy
+    reconcile granted privilege against approved scope and duration
+    link usage, revocation, and review activity if required by control
+    classify result, preserving links to source records
 ```
 
-Luồng này không được coi việc thiếu một liên kết là “không có vi phạm”. Cần một trạng thái riêng cho dữ liệu thiếu hoặc mâu thuẫn.
+This flow must not treat a missing link as "no violation". Maintain a dedicated state for missing or conflicting data.
 
-Đồng thời kiểm tra chiều ngược lại: có hoạt động quản trị tại đích không tìm được grant hay quyết định tương ứng hay không. Kiểm tra chỉ bắt đầu từ grant của PAM sẽ khó phát hiện truy cập nằm ngoài PAM.
+Simultaneously check the reverse direction: whether administrative activity on targets lacks a corresponding grant or decision. Checking starting solely from PAM grants misses out-of-PAM access.
 
-### 7.4. Kết luận và quản lý phát hiện
+### 7.4. Conclusions and Findings Management
 
-Có thể dùng bốn trạng thái sau:
+Four statuses can be used:
 
-| Trạng thái | Điều kiện minh họa | Cách trình bày |
+| Status | Illustrative Condition | Presentation |
 |---|---|---|
-| Được bằng chứng hỗ trợ | Đủ chuỗi, đúng policy, không thấy xung đột theo phép kiểm tra đã định nghĩa | Ghi rõ đối tượng, kỳ và giới hạn |
-| Có xung đột | Cùng chủ thể hưởng quyền và phê duyệt khi policy cấm | Nêu sự kiện, tác động, cách xử lý |
-| Ngoại lệ được phê duyệt | Có quyết định ngoại lệ đúng thẩm quyền, phạm vi và hạn hiệu lực | Báo cáo riêng cùng rủi ro còn lại |
-| Chưa đủ bằng chứng | Thiếu ánh xạ, lịch sử quyền, log hoặc liên kết | Mở việc bổ sung hoặc xử lý khoảng trống |
+| Supported by evidence | Complete chain, aligned with policy, no conflicts per defined checks | State exact subject, period, and limitations |
+| Conflict present | Same principal received privilege and approved when banned by policy | Detail event, impact, and remediation |
+| Approved exception | Exception decision with proper authority, scope, and expiration | Report separately alongside residual risk |
+| Insufficient evidence | Missing mapping, privilege history, logs, or links | Open work item to supplement or address gap |
 
-Một lần tự phê duyệt **bị chặn** khác với một lần tự phê duyệt **được cho phép và dẫn tới grant**. Cả hai nên được ghi nhận, nhưng chỉ trường hợp sau mới cho thấy kiểm soát phòng ngừa đã không chặn giao dịch đó. Nếu số lần bị chặn tăng, đây có thể là tín hiệu cần điều tra hành vi hoặc cải thiện quy trình, không phải tự động là lỗi kiểm soát.
+A **blocked** self-approval attempt differs from an **allowed** self-approval leading to a grant. Both should be logged, yet only the latter indicates preventive controls failed to block that transaction. A spike in blocked attempts may signal behavioral investigation or process improvement needs, not automatically a control failure.
 
-## 8. Bảo vệ bằng chứng cũng phải có SoD
+## 8. Protecting Evidence Requires SoD Too
 
-Người thực hiện thao tác đặc quyền mà có thể sửa hoặc xóa mọi dấu vết của chính mình sẽ làm suy yếu giá trị của hồ sơ. Do đó, kiểm tra SoD cần mở rộng đến hạ tầng bằng chứng: collector, kho lưu trữ, SIEM, khóa bảo vệ, cấu hình retention, tài khoản xuất báo cáo và quyền thay đổi workflow thu thập.
+If an operator performing privileged actions can modify or delete all their own traces, the record's value is undermined. Thus, SoD checks extend to evidence infrastructure: collectors, storage repositories, SIEM, protection keys, retention config, report export accounts, and permissions to alter collection workflows.
 
-Các lớp bảo vệ có thể gồm quyền ghi và đọc tách biệt, kho lưu trữ có cơ chế chống sửa phù hợp, quản lý thay đổi chính sách lưu giữ, giám sát hành động quản trị và quyền truy cập khẩn cấp có kiểm soát. Không nên chỉ kiểm tra quyền trong PAM rồi bỏ qua quyền quản trị cấp cao của hạ tầng cloud hoặc storage chứa log.
+Protective layers can include separated write and read rights, storage with suitable tamper-resistance, retention policy change management, admin action monitoring, and controlled emergency access. Do not inspect PAM permissions alone while ignoring top-level admin permissions on cloud infrastructure or log storage.
 
-Cần đặt những câu hỏi cụ thể:
+Ask specific questions:
 
-- Người vận hành hệ thống đích có thể xóa log tại nguồn trước khi collector nhận không?
-- Ai có quyền dừng collector hoặc sửa bộ lọc để loại bỏ một loại sự kiện?
-- Ai có quyền thay đổi thời hạn lưu hoặc xóa toàn bộ kho, nếu cơ chế lưu trữ cho phép?
-- Tài khoản xuất báo cáo có thể chỉnh sửa dữ liệu nguồn hay chỉ đọc?
-- Quyền quản lý khóa có tạo ra khả năng làm bằng chứng không thể giải mã không?
-- Hành động thay đổi quyền trên kho log có được ghi ở một nguồn độc lập thích hợp không?
+- Can target system operators delete logs at source before collectors ingest them?
+- Who holds permissions to stop collectors or alter filters to drop an event type?
+- Who holds permissions to alter retention periods or purge the entire store, if storage permits?
+- Can report export accounts edit source data or only read?
+- Do key management permissions create the ability to render evidence undecryptable?
+- Are permission changes on log stores logged to an appropriate independent source?
 
-Một kho được gọi là “immutable” vẫn cần bằng chứng về cấu hình, phạm vi bảo vệ và những quyền quản trị có thể tác động đến nó. Không nên suy ra tính chống sửa chỉ từ tên thương mại hoặc ảnh chụp một nút bật.
+A store labeled "immutable" still needs evidence of its configuration, protection scope, and administrative permissions able to affect it. Do not infer tamper resistance solely from a commercial product name or a screenshot of an enabled toggle.
 
-Bằng chứng cũng có thông tin nhạy cảm: tên tài khoản, tài nguyên, câu lệnh và dữ liệu hiện ra trong phiên. Người kiểm toán chỉ nên được cấp quyền đọc theo phạm vi cần thiết. Quy trình bàn giao cần ghi người nhận, mục đích, tập file, thời điểm và phiên bản; không chia sẻ cả vault hoặc bản ghi chứa secret để chứng minh một sự kiện phê duyệt.
+Evidence contains sensitive details too: account names, resources, commands, and session contents. Auditors should receive read access limited to necessary scope. Handoff workflows must log recipient, purpose, file set, timestamp, and version; avoid sharing an entire vault or recordings containing secrets just to prove an approval event.
 
-## 9. Các tình huống dễ tạo ra bằng chứng sai lệch
+## 9. Scenarios Prone to Producing Misleading Evidence
 
-### 9.1. Người duyệt tự tạo thẩm quyền cho mình
+### 9.1. Approver Grants Self Authority
 
-Một người có thể không tự phê duyệt yêu cầu của bản thân nhưng có quyền sửa nhóm approver để tài khoản khác do họ kiểm soát được phép duyệt. Kiểm tra ở màn hình request có thể đạt trong khi chuỗi quyền quản trị có xung đột.
+Someone might not directly approve their own request, yet hold permission to edit the approver group so another account they control can approve. Checks on the request screen may pass while the administrative permission chain contains a conflict.
 
-Hồ sơ cần nối lịch sử thay đổi nhóm, người duyệt thay đổi đó và những quyết định sử dụng quyền mới. Với nhóm lồng nhau, phải xem quyền hiệu lực thay vì chỉ membership trực tiếp. Nếu không đủ dữ liệu về người điều khiển tài khoản, ghi rõ điều chưa xác định.
+Records must join group modification history, who approved that change, and decisions utilizing the new privilege. For nested groups, inspect effective permissions rather than direct memberships alone. If data is insufficient to determine who controls an account, document what remains undetermined.
 
-### 9.2. Phê duyệt thay mặt và người hưởng quyền bị ẩn
+### 9.2. Proxy Requests and Hidden Beneficiaries
 
-Trưởng nhóm gửi yêu cầu thay An rồi An duyệt. Nếu policy cấm người hưởng quyền tự duyệt, thao tác này vẫn xung đột dù người gửi và người duyệt khác nhau.
+A team lead submits a request on behalf of An, and then An approves it. If policy forbids beneficiaries from self-approving, this remains a conflict despite submitter and approver differing.
 
-Vì vậy, lưu submittedBy, beneficiary và approver thành ba thuộc tính riêng. Với yêu cầu nhóm hoặc danh sách người hưởng quyền, phép kiểm tra phải xét từng chủ thể được hưởng quyền, không chỉ người đầu tiên.
+Therefore, store `submittedBy`, `beneficiary`, and `approver` as three separate attributes. For group requests or beneficiary lists, checks must inspect every beneficiary, not only the first person.
 
-### 9.3. Tài khoản dịch vụ và pipeline
+### 9.3. Service Accounts and Pipelines
 
-Workload không có “tính độc lập” theo cùng nghĩa với hai người. Cần xem ai có thể thay đổi code, cấu hình phê duyệt, runner, quyền lấy secret và điều kiện phát hành.
+Workloads do not possess "independence" in the same sense as two humans. Inspect who can alter code, approval configs, runners, secret retrieval rights, and release conditions.
 
-Ví dụ, pipeline chỉ triển khai artifact được duyệt theo digest có thể hỗ trợ kiểm soát. Nhưng nếu cùng người sửa code có quyền thay digest sau khi duyệt, hoặc sửa workflow để bỏ bước phê duyệt, hồ sơ “pipeline đã chạy thành công” không giải quyết xung đột đó.
+For example, a pipeline deploying only digest-approved artifacts can support controls. Yet if the same code author can swap the digest post-approval, or edit the workflow to skip approval, a "pipeline succeeded" record does not resolve that conflict.
 
-Bằng chứng phù hợp gồm phiên bản workflow, digest artifact, quyết định phát hành, lịch sử người sửa và quyền của runner tại thời điểm triển khai. Owner được gắn trên tài khoản dịch vụ là đầu mối trách nhiệm, không tự chứng minh ai đã điều khiển lần chạy cụ thể.
+Appropriate evidence includes workflow versions, artifact digests, release decisions, editor history, and runner permissions at deployment time. An owner tagged on a service account is an accountability contact, not independent proof of who triggered a specific run.
 
-### 9.4. Hậu kiểm được trình bày như phê duyệt trước
+### 9.4. Post-Hoc Review Presented as Prior Approval
 
-Một ticket được ký sau khi phiên đặc quyền đã bắt đầu có thể chứng minh đã có rà soát sau sự kiện, nhưng không chứng minh đã có phê duyệt trước. Phải so sánh thời điểm quyết định với thời điểm cấp quyền hoặc sử dụng quyền theo đúng định nghĩa kiểm soát.
+A ticket signed after a privileged session began can prove post-event review, not prior approval. Compare decision timestamps against grant or usage timestamps per the exact control definition.
 
-Cũng cần xét sai lệch đồng hồ và thứ tự xử lý sự kiện. Nếu hai nguồn lệch thời gian hoặc chỉ lưu độ chính xác thấp, ghi giới hạn và dùng thông tin thứ tự đáng tin cậy khác khi có. Không sửa timestamp để tạo thứ tự mong muốn.
+Account for clock skew and event processing order too. If two sources have skewed clocks or low precision, record the limitation and use reliable ordering info when available. Do not alter timestamps to fabricate desired ordering.
 
-### 9.5. Rà soát vòng tròn và thông đồng
+### 9.5. Circular Reviews and Collusion
 
-Hai người luân phiên duyệt cho nhau không tự động là vi phạm mọi chính sách SoD. Cần đối chiếu thẩm quyền, quan hệ xung đột và quy tắc của tổ chức. Tuy nhiên, mô hình phê duyệt qua lại tập trung hoặc chỉ một cặp người duyệt toàn bộ hoạt động nhạy cảm có thể là tín hiệu cần xem xét.
+Two people alternating approvals for each other does not automatically violate every SoD policy. Cross-check authority, conflicting relationships, and organizational rules. However, concentrated reciprocal approval patterns or one pair approving all sensitive activity can be a signal warranting review.
 
-SoD làm giảm khả năng một người hành động đơn độc; nó không loại bỏ thông đồng. Bằng chứng nên thể hiện cả cơ chế giám sát và quá trình rà soát bởi cấp hoặc chức năng phù hợp khi rủi ro yêu cầu, thay vì tuyên bố “hai người là đủ an toàn”.
+SoD reduces the risk of a single actor acting alone; it does not eliminate collusion. Evidence should reflect monitoring mechanisms and review by appropriate levels or functions when risk demands, rather than claiming "two people is secure enough".
 
-## 10. Ngoại lệ, break-glass và nhóm vận hành nhỏ
+## 10. Exceptions, Break-Glass, and Small Operations Teams
 
-Trong sự cố nghiêm trọng, quy trình có thể cho phép truy cập khẩn cấp mà không đợi phê duyệt thông thường. Đây phải là một luồng được nhận diện rõ, có điều kiện sử dụng, thẩm quyền và bằng chứng riêng.
+During severe incidents, workflows may permit emergency access without waiting for standard approval. This must be a clearly recognized flow with dedicated activation conditions, authority, and evidence.
 
-Một hồ sơ ngoại lệ có thể gồm:
+An exception record may include:
 
-1. ID ngoại lệ, sự cố hoặc thay đổi liên quan.
-2. Quy tắc SoD bị ảnh hưởng, tài nguyên và chủ thể liên quan.
-3. Lý do, khoảng thời gian, người chấp thuận và căn cứ thẩm quyền.
-4. Biện pháp bù đắp: giới hạn quyền, ghi phiên, cảnh báo độc lập hoặc giám sát phù hợp.
-5. Thời hạn và người chịu trách nhiệm rà soát sau sự kiện.
-6. Bằng chứng kết thúc quyền, xử lý credential và đóng hành động khắc phục.
+1. Exception ID, related incident or change.
+2. Affected SoD rule, resources, and principals.
+3. Justification, timeframe, approver, and authority basis.
+4. Compensating controls: privilege restriction, session recording, independent alerts, or suitable monitoring.
+5. Duration and accountable post-event reviewer.
+6. Evidence of privilege closure, credential handling, and remediation closure.
 
-Nếu chính sách cho phép dùng break-glass trước rồi rà soát sau, kết luận phải là **ngoại lệ theo luồng khẩn cấp**, không phải “đã có phê duyệt trước độc lập”. Một ngoại lệ hết hạn nhưng vẫn được dùng cần được xử lý theo thực tế, không gia hạn ngược để làm hồ sơ đạt.
+If policy permits using break-glass first with review afterward, the conclusion must be **emergency-flow exception**, not "independent prior approval present". An expired exception still in use must be handled factually, not retroactively extended to make records pass.
 
-Với đội nhỏ không đủ người tách mọi vai trò, có thể thiết kế kiểm soát bù đắp dựa trên rủi ro và thẩm quyền của tổ chức: người ngoài nhóm rà soát độc lập, cửa sổ quyền ngắn, hạn chế thao tác, giám sát bổ sung và định kỳ xem xét ngoại lệ. Các biện pháp này không tự biến một người thành hai người độc lập. Hồ sơ vẫn phải ghi rõ xung đột còn lại, người chấp nhận rủi ro và điều kiện kết thúc ngoại lệ.
+For small teams lacking headcount to separate every role, compensating controls can be designed based on organizational risk and authority: independent reviewer outside the team, short privilege windows, action restrictions, heightened monitoring, and periodic exception reviews. These measures do not automatically turn one person into two independent people. Records must still explicitly state the remaining conflict, risk acceptor, and exception closure conditions.
 
-## 11. Ví dụ xuyên suốt: chứng minh một phiên bảo trì
+## 11. End-to-End Example: Proving a Maintenance Session
 
-Giả sử kiểm soát yêu cầu người hưởng quyền không tự phê duyệt yêu cầu bảo trì production. Một kiểm soát riêng yêu cầu người thực hiện không tự ký rà soát phiên của mình. Yêu cầu REQ-0842 v2 cấp quyền bảo trì DB-PAY-01 cho PERSON-104 trong tối đa 30 phút.
+Suppose a control requires beneficiaries not to self-approve production maintenance requests. A separate control requires the performer not to sign off their own session review. Request `REQ-0842` v2 grants maintenance privilege on `DB-PAY-01` to `PERSON-104` for up to 30 minutes.
 
-| Mốc UTC | Sự kiện | Điểm cần kiểm tra |
+| UTC Milestone | Event | Points to Verify |
 |---|---|---|
-| 01:55 | PERSON-104 gửi yêu cầu v2 | Phạm vi, người hưởng quyền và phiên bản đã được cố định |
-| 02:00 | PERSON-208 phê duyệt v2 | Thẩm quyền tại 02:00, danh tính khác PERSON-104 |
-| 02:03 | PAM tạo GRANT-0291 | Quyền thực tế không vượt phạm vi v2; liên kết quyết định đúng |
-| 02:05 | PERSON-104 mở SESSION-0634 | Tài khoản sử dụng được quy về đúng chủ thể hưởng quyền |
-| 02:25 | Phiên kết thúc | Hoạt động ở đích có liên kết và không xuất hiện phạm vi ngoài duyệt |
-| 02:28 | Hệ thống đích xác nhận kết thúc quyền | Phân biệt gửi lệnh thu hồi với xác nhận; xử lý phiên, token liên quan |
-| 04:10 | PERSON-319 hoàn tất rà soát | Đủ thẩm quyền và độc lập với người thực hiện theo policy |
+| 01:55 | PERSON-104 submits request v2 | Scope, beneficiary, and version frozen |
+| 02:00 | PERSON-208 approves v2 | Authority at 02:00; identity distinct from PERSON-104 |
+| 02:03 | PAM creates GRANT-0291 | Actual privileges do not exceed v2 scope; decision link accurate |
+| 02:05 | PERSON-104 opens SESSION-0634 | Used account resolves to the right beneficiary |
+| 02:25 | Session ends | Target activities linked and no out-of-scope operations appear |
+| 02:28 | Target confirms privilege end | Distinguish sending revoke command from confirmation; handle related sessions/tokens |
+| 04:10 | PERSON-319 completes review | Sufficient authority and independent from performer per policy |
 
-Người đánh giá đi theo chuỗi thay vì chỉ xem từng ảnh chụp. Đầu tiên, họ xác nhận lịch sử danh tính của PERSON-104 và PERSON-208 trong kỳ. Tiếp đó, họ đối chiếu việc PERSON-208 được phép duyệt DB-PAY-01 tại 02:00, kể cả nguồn quyền kế thừa hoặc ủy quyền.
+Evaluators follow the chain rather than viewing isolated snapshots. First, they confirm identity histories of `PERSON-104` and `PERSON-208` during the period. Next, they reconcile that `PERSON-208` was authorized to approve `DB-PAY-01` at 02:00, including inherited or delegated authority.
 
-Họ kiểm tra quyết định trỏ tới v2 và grant cũng dựa trên v2. Nếu sau quyết định có v3 mở thêm quyền, cần xác định grant có dùng v3 hay không. Một quyết định cho v2 không đủ làm bằng chứng cho quyền tăng thêm ở v3.
+They verify the decision points to v2 and the grant also relies on v2. If a v3 expanding privileges appeared after the decision, verify whether the grant used v3. A decision for v2 is insufficient evidence for added privileges in v3.
 
-Sau đó, họ nối session với hoạt động tại đích và kiểm tra kết thúc quyền. Cuối cùng, họ xác minh PERSON-319 đã xem những bằng chứng nào và có đáp ứng điều kiện độc lập của kiểm soát rà soát hay không.
+Then, they link the session to target activity and check privilege termination. Finally, they verify which evidence `PERSON-319` inspected and whether independence criteria for the review control were met.
 
-Ba kết quả biến thể cho cùng ví dụ:
+Three outcome variants for the same example:
 
-- Nếu PERSON-208 và PERSON-104 thực chất là một người dưới hai account ID, kiểm soát cấm tự phê duyệt bị vi phạm nếu quyết định đã dẫn tới cấp quyền.
-- Nếu hai người khác nhau nhưng thiếu lịch sử thẩm quyền của PERSON-208 tại 02:00, chưa đủ bằng chứng để kết luận quyết định có thẩm quyền.
-- Nếu đủ bằng chứng độc lập, cấp quyền đúng phạm vi và rà soát đúng quy định, hồ sơ hỗ trợ kết luận cho giao dịch này. Nó không tự chứng minh mọi giao dịch trong kỳ đều đạt.
+- If `PERSON-208` and `PERSON-104` are actually one person under two account IDs, the no-self-approval control was violated if the decision led to a grant.
+- If two distinct people exist yet `PERSON-208`'s authority history at 02:00 is missing, evidence is insufficient to conclude an authorized decision.
+- If sufficient independent evidence, scoped grant, and compliant review exist, the record supports the conclusion for this transaction. It does not independently prove every transaction in the period passed.
 
-## 12. Xây dựng gói bàn giao kiểm toán có thể tái lập
+## 12. Building a Reproducible Audit Handoff Package
 
-Một gói bằng chứng hữu ích cần giúp người được cấp quyền kiểm tra lại kết luận mà không phải hỏi người lập báo cáo giải thích từng dòng.
+A useful evidence package enables authorized personnel to re-verify conclusions without asking the report author to explain every line.
 
-Có thể tổ chức các thành phần theo các nhóm sau:
+Components can be organized into these groups:
 
-| Thành phần | Nội dung |
+| Component | Contents |
 |---|---|
-| Phạm vi | Kỳ, hệ thống, loại giao dịch, tiêu chí loại trừ và policy áp dụng |
-| Thiết kế | Ma trận xung đột, chủ sở hữu kiểm soát, workflow và ngoại lệ |
-| Dữ liệu gốc | Bản xuất từ PAM, IdP, hệ thống đích và nguồn liên quan |
-| Dữ liệu theo thời gian | Lịch sử danh tính, membership, delegation, policy và quyền quản trị |
-| Kết quả đối chiếu | Liên kết request–decision–grant–activity–review và phân loại từng giao dịch |
-| Manifest | Danh sách file, checksum, nguồn, truy vấn, thời điểm và cách thu thập |
-| Phát hiện | Xung đột, dữ liệu thiếu, ngoại lệ, người xử lý, hạn và bằng chứng đóng |
-| Kết luận | Kết quả theo phạm vi đã xác định, phương pháp chọn mẫu và giới hạn |
+| Scope | Period, systems, transaction types, exclusion criteria, and applicable policies |
+| Design | Conflict matrix, control owners, workflows, and exceptions |
+| Raw data | Exports from PAM, IdP, target systems, and relevant sources |
+| Time-series data | Identity history, memberships, delegations, policies, and admin permissions |
+| Reconciliation results | Request–decision–grant–activity–review links and per-transaction classification |
+| Manifest | File list, checksums, sources, queries, timestamps, and collection methods |
+| Findings | Conflicts, missing data, exceptions, remediation owners, deadlines, and closure evidence |
+| Conclusions | Results within defined scope, sampling method, and limitations |
 
-Đường dẫn trong gói nên ổn định, tránh link cá nhân hết hạn sau vài ngày. Nếu hồ sơ có thời hạn lưu dài, cần bảo đảm người có thẩm quyền vẫn có thể đọc được định dạng, giải mã và truy xuất bản ghi liên quan trong thời gian đó.
+Package links should be stable, avoiding personal links that expire in a few days. If records have long retention terms, ensure authorized individuals can still read formats, decrypt, and retrieve relevant records throughout that term.
 
-Báo cáo có thể tổng hợp tỷ lệ, nhưng phải nêu rõ mẫu số. Ví dụ:
+Reports may aggregate percentages, provided denominators are explicit. For example:
 
 ```text
-Tỷ lệ đủ chuỗi bằng chứng =
-    số grant có đủ bằng chứng bắt buộc theo policy
-    / tổng grant thuộc phạm vi cần đánh giá
+Complete evidence chain rate =
+    grants with all policy-required evidence
+    / total in-scope grants requiring evaluation
 
-Tỷ lệ đã xác minh độc lập =
-    số quyết định xác nhận độc lập và đúng thẩm quyền
-    / tổng quyết định thuộc phạm vi cần đánh giá
+Independently verified rate =
+    decisions confirmed independent and properly authorized
+    / total in-scope decisions requiring evaluation
 ```
 
-Nếu thiếu ánh xạ danh tính, giao dịch đó vẫn nằm trong mẫu số của phạm vi ban đầu và được báo cáo là chưa đủ bằng chứng; không âm thầm loại ra để làm tăng tỷ lệ. Có thể công bố thêm tỷ lệ trên phần dữ liệu đã xác định được, nhưng phải ghi nhãn và mẫu số riêng.
+If identity mapping is missing, that transaction remains in the initial scope denominator and is reported as insufficient evidence; do not silently exclude it to boost ratios. You may publish an additional rate over resolved data, provided labels and denominators are separate.
 
-Các số lượng nên được báo cáo tách biệt: grant không có yêu cầu, quyết định thiếu lịch sử thẩm quyền, tự phê duyệt bị chặn, tự phê duyệt được thực thi, ngoại lệ đang hiệu lực, ngoại lệ quá hạn và bản ghi chưa rà soát. Một tỷ lệ tổng hợp cao có thể che khuất một xung đột nghiêm trọng trên tài nguyên nhạy cảm nhất.
+Counts should be reported separately: grants without requests, decisions lacking authority history, blocked self-approvals, executed self-approvals, active exceptions, overdue exceptions, and unreviewed records. One high aggregate percentage can conceal a severe conflict on the most sensitive asset.
 
-## 13. Tự thực hành lập kết luận từ dữ liệu thiếu
+## 13. Self-Practice: Drawing Conclusions from Incomplete Data
 
-Xét tình huống: ticket thể hiện An gửi yêu cầu và Bình phê duyệt. Grant đã được tạo, có session recording, có thông báo thu hồi. Báo cáo còn một snapshot approver được xuất cuối tháng và chữ ký “reviewed” của An.
+Consider a scenario: a ticket shows An submitted a request and Binh approved. A grant was created, session recording exists, and a revocation notice exists. The report also includes an approver snapshot exported at month-end and a "reviewed" sign-off by An.
 
-Chưa thể kết luận SoD đầy đủ, vì còn các điểm cần giải quyết:
+Full SoD compliance cannot yet be concluded because the following points remain unresolved:
 
-- Chưa có ánh xạ để chắc chắn An và Bình là hai chủ thể khác nhau.
-- Snapshot cuối tháng chưa xác nhận thẩm quyền của Bình tại thời điểm phê duyệt.
-- Chưa biết quyết định và grant có cùng phiên bản phạm vi hay không.
-- Thông báo thu hồi chưa thể hiện quyền tại đích và phiên hoặc token liên quan đã kết thúc.
-- Nếu policy yêu cầu người rà soát độc lập với người thực hiện, chữ ký của An không đáp ứng điều kiện đó.
-- Chưa có dữ liệu để đánh giá người thực hiện có thể sửa bằng chứng của chính mình hay không.
+- No mapping confirms An and Binh are two distinct principals.
+- The month-end snapshot does not confirm Binh's authority at approval time.
+- It is unknown whether decision and grant shared the same scope version.
+- The revocation notice does not show target privileges and related sessions or tokens ceased.
+- If policy requires the reviewer to be independent of the performer, An's sign-off fails that condition.
+- No data exists to evaluate whether the performer could edit their own evidence.
 
-Cách xử lý là xác định kiểm soát nào bị ảnh hưởng, bổ sung đúng nguồn và ghi trạng thái từng phần. Có thể có phần đã được hỗ trợ, phần vi phạm và phần chưa đủ dữ liệu trong cùng một hồ sơ; không cần ép mọi thứ vào một nhãn đạt hoặc không đạt thiếu giải thích.
+The approach is to identify affected controls, add the right sources, and record partial statuses. Supported parts, violations, and insufficient-data parts can coexist in one record; do not force everything into an unexplained pass or fail label.
 
-Sau khi có lịch sử danh tính, lịch sử thẩm quyền, liên kết phiên bản, xác nhận thu hồi và rà soát độc lập bổ sung, người đánh giá cập nhật kết luận với thời điểm thực hiện bổ sung. Việc rà soát bổ sung không được ghi lùi ngày để biến thành bằng chứng vốn đã tồn tại tại thời điểm ban đầu.
+After obtaining identity history, authority history, version linkage, revocation confirmation, and supplemental independent review, the evaluator updates the conclusion with the timestamp of supplemental work. Supplemental reviews must not be backdated to pose as evidence that existed initially.
 
-## 14. Những nguyên tắc cần giữ khi làm việc với bằng chứng SoD
+## 14. Principles to Uphold When Working with SoD Evidence
 
-Bằng chứng tốt bắt đầu từ quy tắc xung đột rõ ràng và danh tính có thể đối chiếu. Nó cần phản ánh trạng thái tại thời điểm sự kiện, nối quyết định với đúng phạm vi cấp quyền và cho phép đi từ báo cáo về bản ghi nguồn.
+Good evidence begins with clear conflict rules and reconcilable identities. It must reflect point-in-time state at event occurrence, bind decisions to exact grant scope, and allow tracing from reports back to source records.
 
-Phê duyệt, sử dụng quyền, thu hồi và rà soát là các sự kiện khác nhau. Chứng minh một sự kiện không thay thế được sự kiện khác. Với workload hoặc break-glass, cần diễn đạt đúng cách kiểm soát đang hoạt động thay vì gán nhãn “độc lập” chỉ vì có thêm một tài khoản.
+Approval, privilege usage, revocation, and review are distinct events. Proving one does not substitute for another. For workloads or break-glass, express accurately how the control operates rather than slapping an "independent" label merely because another account exists.
 
-Độ đầy đủ và khả năng bảo vệ bằng chứng là một phần của kết luận. Bản ghi bị thiếu phải được nhận diện; bản xuất có hash vẫn cần nguồn gốc; một mẫu đạt vẫn cần giới hạn phạm vi. Ngoại lệ phải được quản lý và trình bày riêng, cùng rủi ro và hành động còn lại.
+Evidence completeness and protection are part of the conclusion. Missing records must be identified; hashed exports still need provenance; a passing sample still carries scope limits. Exceptions must be governed and presented separately, alongside residual risk and remaining actions.
 
-### Tài liệu đối chiếu
+### Reference Material
 
-[NIST SP 800-53 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf) trình bày AC-5 về xác định nhiệm vụ cần tách và phân quyền hỗ trợ sự phân tách; AU-9 đề cập bảo vệ thông tin kiểm toán trước truy cập, sửa đổi hoặc xóa trái phép. Bài học vận dụng các ý này vào những tình huống PAM minh họa. Ma trận, mô hình hồ sơ và cách phân loại trong bài là đề xuất thực hành để học, không phải biểu mẫu bắt buộc do NIST quy định.
+[NIST SP 800-53 Revision 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf) presents AC-5 on identifying duties to separate and assigning privileges supporting separation; AU-9 addresses protecting audit information from unauthorized access, modification, or deletion. This lesson applies those ideas to illustrative PAM scenarios. Matrices, record models, and classifications here are practical study proposals, not mandatory forms prescribed by NIST.

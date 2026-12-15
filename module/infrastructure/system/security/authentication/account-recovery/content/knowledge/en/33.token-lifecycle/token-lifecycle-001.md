@@ -1,49 +1,49 @@
 # Token creation event
 
-## 1. Sự kiện tạo token đánh dấu điều gì?
+## 1. What does a token creation event mark?
 
-Trong vòng đời token khôi phục, **token creation event** là sự kiện ghi nhận máy chủ đã tạo và lưu thành công một token cùng các ràng buộc sử dụng của nó. Với mô hình có giao dịch, sự kiện chỉ được đưa ra ngoài khi giao dịch tạo token đã commit.
+In the recovery token lifecycle, a **token creation event** is an event recording that the server has successfully generated and persisted a token along with its usage constraints. In a transactional model, the event is emitted externally only after the token creation transaction has committed.
 
-Việc một người nhấn “Quên mật khẩu” mới tạo ra **yêu cầu**. Việc bộ sinh ngẫu nhiên tạo được một chuỗi mới chỉ tạo ra **vật liệu bí mật**. Cả hai chưa đủ để kết luận đã có một token khôi phục được máy chủ quản lý.
+A user clicking "Forgot password" only creates a **request**. The random generator producing a new string only creates **secret material**. Neither is sufficient to conclude that a server-managed recovery token exists.
 
-Một token cần có mục đích, tài khoản hoặc chủ thể đích, thời hạn và trạng thái vòng đời. Khi phát sự kiện quá sớm, hệ thống gửi thư hoặc xử lý rủi ro có thể hành động dựa trên một token chưa tồn tại hoặc một giao dịch sau đó bị rollback.
+A token requires a purpose, a target account or subject, an expiration time, and a lifecycle state. When an event is emitted too early, mail delivery or risk-processing systems may act on a token that does not yet exist or on a transaction that is later rolled back.
 
-Ví dụ, người dùng mất mật khẩu và yêu cầu nhận liên kết khôi phục qua kênh đã thiết lập. Nếu dịch vụ gửi email trước rồi mới lưu token, lỗi cơ sở dữ liệu có thể khiến người dùng nhận một liên kết không bao giờ dùng được. Nếu dịch vụ lưu token trước rồi mất kết nối trước khi gửi thư, token tồn tại nhưng người dùng chưa nhận được.
+For example, a user loses their password and requests a recovery link via an established channel. If the service sends the email before persisting the token, a database error can leave the user with a link that can never be used. If the service persists the token first and then loses connectivity before sending the email, the token exists, but the user has not received it.
 
-OWASP yêu cầu token đặt lại mật khẩu được sinh ngẫu nhiên an toàn, lưu bảo vệ, dùng một lần và có thời hạn phù hợp. Sự kiện tạo token cần gắn với những thuộc tính đó ngay khi token được phát hành. [Nguồn: OWASP, General Security Practices](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
+OWASP requires password reset tokens to be generated using a cryptographically secure random generator, stored securely, single-use, and given an appropriate expiration time. The token creation event must be bound to those properties as soon as the token is issued. [Source: OWASP, General Security Practices](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
 
-Bài học sử dụng mô hình token opaque có bản ghi máy chủ và giao dịch cơ sở dữ liệu. Tên sự kiện, schema và trạng thái là thiết kế minh họa, không phải giao thức bắt buộc của một tiêu chuẩn.
+This lesson uses an opaque token model backed by server-side records and database transactions. The event names, schemas, and states are an illustrative design, not a mandatory standard protocol.
 
-## 2. Phân biệt yêu cầu, sự kiện và kết quả khôi phục
+## 2. Distinguishing requests, events, and recovery outcomes
 
-| Tên minh họa | Loại | Điều nó thực sự biểu đạt |
+| Illustrative name | Type | What it actually expresses |
 | --- | --- | --- |
-| `RequestRecoveryChallenge` | Command | Có yêu cầu xin một thử thách khôi phục |
-| `RecoveryTokenCreated` | Event | Token và dữ liệu vòng đời đã được lưu thành công |
-| `SendRecoveryChallenge` | Tác vụ gửi có phạm vi riêng | Thành phần gửi được giao chuyển thử thách tới đúng kênh |
-| `RecoveryChallengeSubmittedToProvider` | Event vận chuyển | Nhà cung cấp đã tiếp nhận yêu cầu gửi theo giao thức tích hợp |
-| `RecoveryTokenConsumed` | Event | Token đã được tiêu thụ cho một thao tác được cho phép |
-| `AccountRecoveryCompleted` | Event | Toàn bộ điều kiện hoàn tất khôi phục đã được đáp ứng |
+| `RequestRecoveryChallenge` | Command | There is a request asking for a recovery challenge |
+| `RecoveryTokenCreated` | Event | The token and its lifecycle data have been persisted successfully |
+| `SendRecoveryChallenge` | Scoped delivery task | The delivery component is assigned to transmit the challenge to the right channel |
+| `RecoveryChallengeSubmittedToProvider` | Transport event | The provider has accepted the send request per the integration protocol |
+| `RecoveryTokenConsumed` | Event | The token has been consumed for an authorized operation |
+| `AccountRecoveryCompleted` | Event | All conditions for completing recovery have been satisfied |
 
-Không suy luận từ `RecoveryTokenCreated` rằng:
+Do not infer from `RecoveryTokenCreated` that:
 
-- Người yêu cầu là chủ tài khoản.
-- Email hoặc tin nhắn đã đến tay người nhận.
-- Người nhận đã kiểm soát được token.
-- Token chắc chắn còn hiệu lực tại thời điểm sự kiện được xử lý.
-- Người yêu cầu được phép bỏ MFA, thay passkey hoặc đăng nhập đầy đủ.
+- The requester is the account owner.
+- The email or message has reached the recipient.
+- The recipient has taken control of the token.
+- The token is definitely still valid at the time the event is processed.
+- The requester is permitted to bypass MFA, replace a passkey, or sign in fully.
 
-Token đặt lại mật khẩu có thể được tạo trước khi chủ tài khoản chứng minh quyền qua kênh nhận token. Điều đó phù hợp với vai trò của thử thách: bằng chứng sẽ được thu nhận ở bước sau.
+A password reset token can be created before the account owner proves control over the token delivery channel. That fits the role of a challenge: proof will be collected in a subsequent step.
 
-Ngược lại, một token cho thao tác thay MFA sau xử lý hỗ trợ có thể đòi hỏi các điều kiện xác minh trước khi được tạo. Không áp dụng một cổng cấp phát giống nhau cho mọi loại recovery token.
+Conversely, a token for an MFA replacement operation after support handling may require verification conditions to be met before it is created. Do not apply a single issuance gate to every type of recovery token.
 
-Tên sự kiện nên mô tả sự thật đã xảy ra. Một nhãn chung như `RecoverySucceeded` ngay lúc tạo token sẽ làm các dịch vụ phía sau hiểu nhầm và có thể cấp quyền quá sớm.
+Event names should describe the fact that actually occurred. A generic label like `RecoverySucceeded` at token creation time will mislead downstream services and may cause permissions to be granted prematurely.
 
-## 3. Cổng cấp phát trước khi tạo token
+## 3. Issuance gate before creating a token
 
-### 3.1. Xác định đúng chủ thể và mục đích
+### 3.1. Resolving the right subject and purpose
 
-Máy chủ cần giải quyết yêu cầu thành một phạm vi nội bộ đáng tin, chẳng hạn:
+The server needs to resolve the request into a trusted internal scope, such as:
 
 ```text
 tenant_id
@@ -53,90 +53,90 @@ tenant_id
     + delivery_channel_binding
 ```
 
-Đối với endpoint công khai, người dùng có thể cung cấp email để bắt đầu luồng. Tuy nhiên, quan hệ giữa email, tài khoản, tenant và kênh nhận phải được máy chủ xác định theo chính sách, không lấy nguyên một nhóm ID tùy ý từ body rồi phát token.
+For public endpoints, a user may supply an email address to initiate the flow. However, the relationship between the email, account, tenant, and delivery channel must be determined by the server according to policy—not by taking an arbitrary group of IDs from the request body and issuing a token.
 
-`purpose` phải thể hiện thao tác mà token sẽ hỗ trợ. `PASSWORD_RESET` và `MFA_REBIND_AUTHORIZATION` có tác động khác nhau; không coi chúng là hai tên hiển thị cho cùng một quyền.
+`purpose` must reflect the operation the token will support. `PASSWORD_RESET` and `MFA_REBIND_AUTHORIZATION` have different impacts; do not treat them as two display names for the same permission.
 
-Token cũng cần ràng buộc với phiên bản kênh phù hợp. Không để người đang khôi phục tự nhập một địa chỉ mới rồi lập tức nhận thử thách vốn phải gửi tới kênh đã thiết lập trước.
+The token must also be bound to the appropriate channel version. Do not let a user undergoing recovery enter a new address and immediately receive a challenge that was supposed to go to a previously established channel.
 
-### 3.2. Áp dụng điều kiện theo loại luồng
+### 3.2. Applying conditions by flow type
 
-Một yêu cầu cấp token có thể cần kiểm tra:
+A token issuance request may need to check:
 
-- Luồng khôi phục và purpose có được hỗ trợ cho tài khoản hay không.
-- Case còn ở trạng thái được phép cấp thử thách.
-- Bằng chứng hoặc bước xác thực trước đó có đáp ứng điều kiện của purpose.
-- Kênh nhận có hợp lệ theo chính sách hiện tại.
-- Hạn mức tạo và gửi có cho phép thao tác mới.
-- Có token hoặc tác vụ tương ứng đang được xử lý không.
+- Whether the recovery flow and purpose are supported for the account.
+- Whether the case is still in a state permitted to issue a challenge.
+- Whether prior evidence or verification steps satisfy the conditions for the purpose.
+- Whether the delivery channel is valid under current policy.
+- Whether creation and delivery rate/quota limits allow a new operation.
+- Whether a corresponding token or task is already in flight.
 
-Không yêu cầu người đã mất mọi yếu tố xác thực phải đăng nhập thông thường chỉ để bắt đầu mọi hình thức khôi phục. Đồng thời, không cho endpoint khởi tạo công khai tự có quyền phát một authorization token nhạy cảm mà chưa đủ bằng chứng.
+Do not require a user who has lost all authentication factors to sign in normally just to start any form of recovery. At the same time, do not let a public initiation endpoint unilaterally issue a sensitive authorization token without sufficient evidence.
 
-Đủ điều kiện **tạo thử thách** và đủ điều kiện **hoàn tất khôi phục** là hai trạng thái khác nhau.
+Being eligible to **create a challenge** and being eligible to **complete recovery** are two distinct states.
 
-### 3.3. Giữ phản hồi công khai không làm lộ tài khoản
+### 3.3. Keeping public responses free of account enumeration
 
-Đối với yêu cầu công khai, phản hồi nên tránh cho biết email có tài khoản hoặc token thật sự đã được tạo hay chưa. OWASP khuyến nghị thông điệp nhất quán và hạn chế khác biệt thời gian có thể dùng để dò tài khoản. [Nguồn: OWASP, Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+For public requests, responses should avoid revealing whether an account exists for an email or whether a token was actually created. OWASP recommends consistent messages and limiting timing differences that could be used for account enumeration. [Source: OWASP, Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Sự kiện nội bộ có thể chứa tham chiếu chủ thể để phục vụ vận hành, nhưng không vì vậy mà được phát tới client hoặc một kênh theo dõi công khai.
+Internal events may contain subject references for operational purposes, but they must not be exposed to clients or to a public tracking channel.
 
-## 4. Những dữ liệu cần cố định tại thời điểm tạo
+## 4. Data to freeze at creation time
 
-Một bản ghi token minh họa có thể gồm:
+An illustrative token record might include:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `token_id` | Định danh bản ghi; không phải bí mật dùng để khôi phục |
-| `token_digest` | Giá trị đối chiếu hoặc tra cứu của token entropy cao |
-| `subject_id`, `tenant_id` | Chủ thể và phạm vi tài khoản |
-| `case_id`, `purpose` | Quy trình và thao tác được token hỗ trợ |
-| `issued_at`, `expires_at` | Mốc cấp phát và thời hạn do máy chủ quản lý |
-| `status` | Trạng thái vòng đời, ví dụ `ISSUED` |
-| `generation` | Thế hệ trong phạm vi cấp phát đã định |
-| `security_epoch` | Phiên bản bảo mật dùng để nhận biết điều kiện đã thay đổi |
-| `channel_binding_ref` | Kênh nhận và phiên bản ràng buộc tương ứng |
-| `policy_version` | Chính sách đã dùng để quyết định cấp phát |
+| `token_id` | Record identifier; not the secret used for recovery |
+| `token_digest` | Verification or lookup value of the high-entropy token |
+| `subject_id`, `tenant_id` | Subject and account scope |
+| `case_id`, `purpose` | Workflow and operation supported by the token |
+| `issued_at`, `expires_at` | Server-managed issuance timestamp and expiration time |
+| `status` | Lifecycle state, e.g., `ISSUED` |
+| `generation` | Generation within the defined issuance scope |
+| `security_epoch` | Security version used to detect when conditions have changed |
+| `channel_binding_ref` | Delivery channel and its corresponding binding version |
+| `policy_version` | Policy used to make the issuance decision |
 
-Chuỗi bí mật phải được sinh bằng cơ chế mật mã phù hợp. Bản ghi chỉ có `token_id` hoặc một chuỗi sinh từ email và timestamp không tạo ra bí mật chống đoán.
+The secret string must be generated using an appropriate cryptographic mechanism. A record containing only `token_id` or a string derived from email and timestamp does not produce an unguessable secret.
 
-Trong thiết kế token entropy cao, lưu digest có thể giúp không phải giữ token thô trong bảng token. Nhưng nếu còn một hệ thống gửi thư cần token thô, các bản sao phục vụ gửi vẫn phải được bảo vệ riêng.
+In a high-entropy token design, storing a digest can avoid keeping the raw token in the token table. However, if a delivery system still needs the raw token, copies used for sending must still be protected separately.
 
-Các trường quyết định quyền nên được ghi nhận tại thời điểm tạo. Không để worker gửi thư tự chọn purpose hoặc kéo một địa chỉ mới nhất rồi thay thế kênh đã được cấp phép.
+Fields that govern authorization should be recorded at creation time. Do not let a delivery worker pick a purpose itself or fetch the latest address to replace the authorized channel.
 
-Nếu thông tin kênh thay đổi sau đó, hệ thống cần kiểm tra điều kiện hiện tại và xử lý theo chính sách. Không âm thầm gửi cùng token sang một đích khác để “sửa lỗi gửi”.
+If channel information changes afterward, the system must check current conditions and handle it according to policy. Never silently send the same token to a different destination to "fix a delivery failure."
 
-## 5. Giao dịch tạo token và bản ghi sự kiện
+## 5. Token creation transaction and event record
 
-Hai thao tác riêng lẻ “ghi database” và “phát sự kiện” có thể bị ngắt ở giữa:
+Two separate operations—"write to database" and "emit event"—can be interrupted in between:
 
-| Thứ tự | Điểm lỗi | Hậu quả |
+| Order | Failure point | Consequence |
 | --- | --- | --- |
-| Phát sự kiện rồi lưu token | Ghi token thất bại | Thành phần khác thấy một token không tồn tại |
-| Lưu token rồi phát sự kiện trực tiếp | Tiến trình chết trước khi phát | Token tồn tại nhưng sự kiện có thể bị mất |
-| Gửi thử thách rồi commit | Giao dịch rollback | Bí mật được gửi ra nhưng không có trạng thái máy chủ phù hợp |
+| Emit event, then save token | Token write fails | Other components see a token that does not exist |
+| Save token, then emit event directly | Process crashes before emitting | Token exists, but the event may be lost |
+| Send challenge, then commit | Transaction rolls back | Secret is sent out without corresponding server state |
 
-Một cách xử lý là **transactional outbox**: ghi thay đổi nghiệp vụ và bản ghi cần chuyển tiếp trong cùng giao dịch; một thành phần khác đọc các bản ghi đã commit để chuyển đi. AWS mô tả pattern này để xử lý bài toán dual write và lưu ý bên nhận phải chịu được thông điệp lặp. [Nguồn: AWS, Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+One approach is the **transactional outbox**: write the business state change and the record to be relayed in the same transaction; another component reads committed records to dispatch them. AWS describes this pattern for handling the dual-write problem and notes that consumers must tolerate duplicate messages. [Source: AWS, Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Áp dụng vào mô hình của bài, một giao dịch có thể thực hiện:
+Applied to this lesson's model, a transaction might perform:
 
-1. Kiểm tra lại trạng thái case, chính sách và quyền cấp phát.
-2. Xác định phiên bản và thế hệ token.
-3. Lưu token mới cùng các ràng buộc.
-4. Áp dụng chính sách đối với token trước đó trong cùng phạm vi.
-5. Ghi sự kiện `RecoveryTokenCreated` vào outbox.
-6. Ghi tác vụ gửi riêng được bảo vệ.
-7. Ghi kết quả idempotency của thao tác.
+1. Re-verify case state, policy, and issuance authorization.
+2. Determine the token version and generation.
+3. Persist the new token along with its bindings.
+4. Apply policy to any prior token in the same scope.
+5. Write the `RecoveryTokenCreated` event to the outbox.
+6. Write the protected, separate delivery task.
+7. Write the idempotency result of the operation.
 8. Commit.
 
-`RecoveryTokenCreated` có ý nghĩa là sự kiện của dữ liệu đã commit. Trong lúc giao dịch còn mở, đối tượng event có thể đã được tạo trong bộ nhớ hoặc bản ghi outbox đã được insert, nhưng không được bên ngoài xử lý như một sự thật bền vững.
+`RecoveryTokenCreated` represents an event about committed data. While the transaction is still open, the event object may have been constructed in memory or the outbox record may have been inserted, but it must not be processed externally as a durable fact.
 
-Nếu bất kỳ phần bắt buộc nào của giao dịch thất bại, token, sự kiện và tác vụ gửi phải cùng không được công nhận là đã phát hành. Không bắt lỗi ghi outbox rồi vẫn báo token đã được cấp đủ.
+If any mandatory part of the transaction fails, the token, event, and delivery task must all be treated as not issued. Never catch an outbox write error and still report that the token was fully issued.
 
-Outbox không làm dịch vụ gửi email tham gia vào giao dịch database. Nó tạo một công việc có thể được chuyển tiếp và khôi phục sau lỗi; không bảo đảm người dùng cuối sẽ nhận thư.
+An outbox does not make the email delivery service part of the database transaction. It creates a job that can be forwarded and recovered after failure; it does not guarantee that the end user will receive the email.
 
-## 6. Payload sự kiện không phải nơi chứa bearer secret
+## 6. Event payloads are not the place for bearer secrets
 
-Một sự kiện tạo token thường cần đủ metadata để đối chiếu, nhưng không cần chứa token thô:
+A token creation event generally needs enough metadata for correlation, without needing to contain the raw token:
 
 ```json
 {
@@ -157,68 +157,68 @@ Một sự kiện tạo token thường cần đủ metadata để đối chiế
 }
 ```
 
-Thời hạn 20 phút chỉ là dữ liệu minh họa, không phải khuyến nghị áp dụng cho mọi kênh hoặc purpose.
+The 20-minute lifetime is illustrative data only, not a recommendation for every channel or purpose.
 
-Những định danh trên vẫn là dữ liệu nội bộ, có thể liên kết tới người dùng. “Không chứa bí mật” không đồng nghĩa được công khai hoặc gửi cho mọi consumer.
+These identifiers are still internal data that can be linked to a user. "Contains no secret" does not mean public or safe to send to every consumer.
 
-Không thêm những trường sau vào sự kiện dùng chung chỉ để thuận tiện:
+Do not add the following fields to shared events merely for convenience:
 
-- `rawToken` hoặc `recoveryUrl` có chứa secret.
-- Mã OTP đầy đủ.
-- Mật khẩu hoặc thông tin MFA.
-- Dữ liệu định danh không cần thiết cho consumer.
-- Payload yêu cầu gốc chứa dữ liệu người dùng.
+- `rawToken` or a `recoveryUrl` containing the secret.
+- Full OTP codes.
+- Passwords or MFA material.
+- Identifying data unnecessary for the consumer.
+- Original request payloads containing user data.
 
-### Tách sự kiện nghiệp vụ và tác vụ gửi
+### Separating business events and delivery tasks
 
-Thành phần gửi thử thách có nhu cầu khác với hệ thống audit hoặc thống kê. Nó có thể cần quyền truy cập một envelope chứa token và đích nhận. Envelope đó nên nằm trong luồng riêng có quyền hẹp, được bảo vệ và có thời hạn lưu rõ ràng.
+The challenge delivery component has different needs from audit or analytics systems. It may require access to an envelope containing the token and destination. That envelope should reside in a separate, narrowly permissioned, protected stream with an explicit retention period.
 
-Một cách thiết kế là lưu envelope mã hóa phục vụ gửi trong cùng giao dịch, rồi chỉ cho thành phần gửi được phép giải mã. Metadata công khai nội bộ vẫn chỉ tham chiếu `token_id` và `delivery_task_id`.
+One design approach is to store an encrypted delivery envelope within the same transaction, allowing only the authorized delivery component to decrypt it. Internal shared metadata still references only `token_id` and `delivery_task_id`.
 
-Bảo vệ envelope phải gồm cả ràng buộc: ciphertext hoặc cơ chế bao gói cần được gắn với đúng token, case, purpose và kênh nhận theo thiết kế. Không để thành phần trung gian đổi đích gửi bằng một trường ngoài không được kiểm tra.
+Envelope protection must include binding: the ciphertext or wrapping mechanism must be bound to the specific token, case, purpose, and delivery channel per the design. Do not allow intermediate components to swap the delivery destination via an unverified external field.
 
-Mã hóa không xóa nhu cầu kiểm soát quyền giải mã, vòng đời khóa, bản sao hàng đợi và log. Nếu consumer nào cũng giải mã được, việc mã hóa không tạo ra ranh giới truy cập mong muốn.
+Encryption does not eliminate the need to govern decryption permissions, key lifecycles, queue copies, and logs. If every consumer can decrypt it, encryption does not establish the intended access boundary.
 
-## 7. Idempotency: retry không có nghĩa tạo token mới
+## 7. Idempotency: a retry does not mean creating a new token
 
-Người dùng nhấn nút hai lần, client timeout hoặc hệ thống chuyển tiếp yêu cầu đều có thể làm cùng thao tác được xử lý nhiều lần.
+A user double-clicking a button, a client timeout, or a request relay can cause the same operation to be processed multiple times.
 
-Nếu mỗi lần nhận request đều sinh token mới, một lỗi mạng có thể:
+If every received request generated a new token, a network glitch could:
 
-- Tạo nhiều secret còn hiệu lực.
-- Làm token vừa gửi bị thay thế ngay lập tức.
-- Gây nhiều email hoặc tin nhắn không cần thiết.
-- Làm sai số liệu cấp phát và tăng khả năng lạm dụng.
+- Create multiple valid secrets.
+- Immediately supersede a token that was just sent.
+- Trigger unnecessary emails or messages.
+- Skew issuance metrics and increase abuse surface.
 
-Cần phân biệt các định danh:
+Distinguish the following identifiers:
 
-| Định danh | Mục đích |
+| Identifier | Purpose |
 | --- | --- |
-| `request_id` | Nhận biết một yêu cầu ở lớp giao tiếp |
-| `idempotency_key` | Nhận biết cùng một thao tác cấp phát được gửi lại |
-| `token_id` | Nhận biết token thật sự được tạo |
-| `event_id` | Nhận biết một sự kiện đã ghi nhận |
-| `delivery_task_id` | Nhận biết một công việc chuyển thử thách |
+| `request_id` | Identifies a single request at the transport/communication layer |
+| `idempotency_key` | Identifies the same issuance operation being retried |
+| `token_id` | Identifies the token actually created |
+| `event_id` | Identifies a recorded event |
+| `delivery_task_id` | Identifies a challenge delivery job |
 
-Không dùng riêng một khóa do client cung cấp làm namespace chung cho mọi tài khoản. Khóa phải được ràng buộc với phạm vi chủ thể, purpose và ngữ cảnh thao tác do máy chủ xác định.
+Do not use a client-supplied key alone as a global namespace across all accounts. The key must be bound to the server-determined subject scope, purpose, and operation context.
 
-Cùng khóa và cùng nội dung hợp lệ có thể trả kết quả đã ghi nhận. Cùng khóa nhưng đổi purpose hoặc kênh nhận phải được phát hiện là xung đột, thay vì sửa bản ghi cũ hoặc tạo thêm token.
+The same key with the same valid content may return the recorded outcome. The same key with a changed purpose or delivery channel must be detected as a conflict rather than mutating the old record or creating an additional token.
 
-Retry không nên trả lại token thô qua API công khai. Kết quả giao tiếp có thể là một receipt hoặc thông báo chung theo loại endpoint.
+Retries should not return the raw token over a public API. The transport outcome can be a receipt or a generic message depending on the endpoint type.
 
-Nếu thao tác cũ đã tạo token nhưng token đã hết hạn, không tự kéo dài hạn rồi gọi đó là retry. Muốn cấp một token mới phải đi qua một quyết định cấp phát mới, với hạn mức và điều kiện hiện tại.
+If an earlier operation created a token that has since expired, do not silently extend its lifetime and call it a retry. Issuing a new token must go through a new issuance decision under current quotas and conditions.
 
-### Chống tranh chấp khi cấp phát
+### Preventing race conditions during issuance
 
-Idempotency cần được thi hành bằng ràng buộc duy nhất, giao dịch hoặc cơ chế đồng bộ phù hợp. Chỉ “đọc chưa thấy khóa” rồi “ghi mới” ở hai bước rời rạc vẫn có thể tạo hai token khi request chạy đồng thời.
+Idempotency must be enforced via unique constraints, transactions, or appropriate synchronization mechanisms. Merely "reading and not seeing the key" followed by "inserting a new record" in two separate steps can still create two tokens under concurrent requests.
 
-Trong mô hình mỗi case và purpose chỉ có một token hiện hành, việc tăng generation và thay thế token trước cũng phải cùng nằm trong ranh giới đồng bộ. Không cho hai giao dịch đều coi mình là thế hệ tiếp theo duy nhất.
+In a model where each case and purpose has only one active token, incrementing the generation and superseding the previous token must also fall within the same synchronization boundary. Never allow two transactions to both treat themselves as the sole next generation.
 
-Đây là lựa chọn chính sách của mô hình, không phải yêu cầu rằng mọi hệ thống phải vô hiệu hóa mọi token của tài khoản sau mỗi yêu cầu công khai. Nếu người lạ chỉ cần gửi “quên mật khẩu” liên tục để làm link của chủ tài khoản hết hiệu lực, thiết kế đã tạo ra một cách gây gián đoạn.
+This is a policy choice of the model, not a requirement that every system invalidate all tokens for an account upon any public request. If a stranger can repeatedly submit "forgot password" requests to invalidate the account owner's link, the design has created a denial-of-service vector.
 
-## 8. Thời gian tạo và thời gian gửi không được đánh tráo
+## 8. Creation time and delivery time must not be conflated
 
-Có ít nhất bốn mốc thời gian khác nhau:
+There are at least four distinct timestamps:
 
 ```text
 request_received_at
@@ -227,63 +227,63 @@ request_received_at
     -> consumed_at
 ```
 
-`issued_at` và `expires_at` phải do một nguồn thời gian phía máy chủ được kiểm soát xác định. Không nhận expiry tùy ý từ client.
+`issued_at` and `expires_at` must be determined by a controlled server-side time source. Never accept an arbitrary expiry from the client.
 
-Trong mô hình này, thời hạn bắt đầu từ mốc cấp phát đã lưu. Worker gửi chậm không tự đổi `issued_at` hoặc kéo `expires_at` ra sau. Nếu token hết hạn trước khi được gửi, worker không nên gửi một link vốn đã không sử dụng được; việc cấp lại cần theo chính sách.
+In this model, the lifetime starts from the stored issuance timestamp. A slow delivery worker must not alter `issued_at` or push `expires_at` forward. If a token expires before it is sent, the worker should not send a link that is already unusable; reissuance must follow policy.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 | --- | --- |
-| 09:00 | Token được tạo, hạn đến 09:20 |
-| 09:02 | Tác vụ gửi bắt đầu retry vì nhà cung cấp lỗi |
-| 09:18 | Nhà cung cấp tiếp nhận thử thách |
-| 09:21 | Người dùng trình token |
+| 09:00 | Token created, expires at 09:20 |
+| 09:02 | Delivery task begins retrying due to provider failure |
+| 09:18 | Provider accepts the challenge |
+| 09:21 | User presents the token |
 
-Ở 09:21, token đã hết hạn theo dữ liệu được cấp. Không coi nó còn 19 phút vì hệ thống mới gửi lúc 09:18.
+At 09:21, the token has expired according to its issued data. Do not treat it as having 19 minutes left simply because the system sent it at 09:18.
 
-`occurredAt` trong event mô tả thời điểm nghiệp vụ theo định nghĩa của schema; nó không nhất thiết là thời điểm broker nhận event. Nếu chọn bằng `issuedAt`, cần giữ ý nghĩa đó nhất quán, còn event chỉ được chuyển ra sau commit.
+`occurredAt` in an event describes the business timestamp as defined by the schema; it is not necessarily when the broker receives the event. If set equal to `issuedAt`, keep that meaning consistent, while still ensuring the event is dispatched only after commit.
 
-Không dùng timestamp để thay thế cơ chế thứ tự nghiệp vụ. Hai token có thể có thời gian gần nhau hoặc được xử lý ở các máy có sai lệch đồng hồ. Generation hoặc phiên bản trạng thái là dữ liệu riêng để xác định quan hệ thay thế trong phạm vi đã chọn.
+Do not use timestamps as a substitute for business ordering mechanisms. Two tokens can have close timestamps or be processed on machines with clock skew. Generation or state version is the dedicated data for determining replacement relationships within the chosen scope.
 
-## 9. Luồng tạo và chuyển tiếp tham khảo
+## 9. Reference creation and forwarding flow
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant R as Dịch vụ khôi phục
-    participant DB as Kho dữ liệu và outbox
-    participant W as Thành phần gửi
-    participant P as Nhà cung cấp kênh gửi
+    participant R as Recovery Service
+    participant DB as Data Store and Outbox
+    participant W as Delivery Component
+    participant P as Channel Provider
 
-    C->>R: Yêu cầu thử thách
-    R->>R: Giải quyết phạm vi và kiểm tra điều kiện đầu vào
-    R->>DB: Bắt đầu giao dịch cấp phát
-    R->>DB: Kiểm tra idempotency và trạng thái hiện tại
-    R->>R: Sinh secret, digest và envelope được bảo vệ
-    R->>DB: Lưu token, event và tác vụ gửi
+    C->>R: Request challenge
+    R->>R: Resolve scope and validate input conditions
+    R->>DB: Begin issuance transaction
+    R->>DB: Check idempotency and current state
+    R->>R: Generate secret, digest, and protected envelope
+    R->>DB: Persist token, event, and delivery task
     R->>DB: Commit
-    R-->>C: Phản hồi phù hợp với loại endpoint
-    W->>DB: Đọc tác vụ đã commit
-    W->>DB: Kiểm tra token và binding còn được phép gửi
-    W->>P: Gửi thử thách theo tác vụ
-    P-->>W: Kết quả tiếp nhận
-    W->>DB: Ghi trạng thái chuyển tiếp
+    R-->>C: Response appropriate to endpoint type
+    W->>DB: Read committed task
+    W->>DB: Verify token and binding are still allowed to send
+    W->>P: Send challenge per task
+    P-->>W: Acceptance result
+    W->>DB: Record forwarding status
 ```
 
-Thành phần gửi cần kiểm tra token chưa bị thu hồi, chưa bị thay thế, chưa hết hạn và vẫn gắn với đúng kênh được phép. Không chỉ tin một event đến trễ nói “đã tạo”.
+The delivery component must verify that the token has not been revoked, superseded, or expired, and remains bound to the right authorized channel. Do not blindly trust a delayed event saying "created."
 
-Tuy nhiên, kiểm tra trước khi gửi không thể bảo đảm thu hồi được một email đang trên đường tới người nhận. Tính an toàn phải tiếp tục dựa vào kiểm tra token khi sử dụng. Link đã bị thu hồi vẫn phải bị từ chối dù thư đến sau.
+However, pre-send checks cannot guarantee recall of an email already in transit to the recipient. Security must continue to rely on token checks at consumption time. A revoked link must still be rejected even if the email arrives later.
 
-Nếu nhà cung cấp đã nhận yêu cầu nhưng phản hồi bị mất, hệ thống có thể không biết thư đã được gửi hay chưa. Một khóa idempotency của nhà cung cấp, khi được hỗ trợ đúng cách, có thể giảm gửi lặp. Không tự khẳng định end-to-end “gửi đúng một lần” chỉ vì có outbox.
+If the provider accepted the request but the response was lost, the system may not know whether the message was sent. A provider idempotency key, when properly supported, can reduce duplicate sends. Do not claim end-to-end "exactly-once delivery" solely because an outbox is used.
 
-Việc gửi lại cùng thông điệp không được khiến consumer tự tạo token mới. Consumer của sự kiện tạo token chỉ thực hiện vai trò được giao, không diễn giải lại event thành command cấp thêm credential.
+Redelivering the same message must not cause a consumer to create a new token. A consumer of the token creation event only performs its assigned role; it does not reinterpret the event as a command to issue another credential.
 
-## 10. Ví dụ tổ chức hàm cấp phát
+## 10. Example organization of an issuance function
 
-Đoạn sau là **mã giả theo cú pháp Java**. Nó minh họa ranh giới giao dịch và dữ liệu, không phải API thư viện hoặc một triển khai hoàn chỉnh.
+The following snippet is **Java-like pseudocode**. It illustrates transaction and data boundaries, not a library API or a complete implementation.
 
-`ValidatedIssueCommand` là kết quả xử lý đầu vào có phạm vi nội bộ rõ ràng. Máy chủ vẫn phải kiểm tra lại trạng thái có thể thay đổi trong giao dịch, thay vì tin rằng một lần kiểm tra trước đó còn đúng mãi.
+`ValidatedIssueCommand` is the result of processing input into a clear internal scope. The server must still re-check mutable state inside the transaction rather than assuming a prior check remains true forever.
 
 ```java
 IssueReceipt createRecoveryToken(ValidatedIssueCommand command) {
@@ -345,51 +345,51 @@ IssueReceipt createRecoveryToken(ValidatedIssueCommand command) {
 }
 ```
 
-Những điều kiện của ví dụ:
+Conditions of this example:
 
-- Repository phải bảo vệ đúng phạm vi idempotency, generation, budget và trạng thái liên quan khỏi request đồng thời.
-- Nếu tạo secret, bảo vệ envelope hoặc ghi bản ghi bắt buộc thất bại, giao dịch không được commit một phần.
-- Hàm bảo vệ envelope phải dùng cơ chế và khóa được quản lý phù hợp; không tự coi Base64 là mã hóa.
-- Kết quả chỉ được trả như thành công nội bộ sau khi cơ chế giao dịch xác nhận commit.
-- Lớp HTTP vẫn chịu trách nhiệm ánh xạ sang phản hồi công khai không làm lộ tài khoản.
-- Không log `secret`, envelope đã giải mã hoặc URL có chứa token.
+- The repository must properly protect the idempotency scope, generation, budget, and related state from concurrent requests.
+- If secret generation, envelope protection, or any required record write fails, the transaction must not partially commit.
+- The envelope protection function must use appropriate mechanisms and managed keys; never treat Base64 as encryption.
+- The result is returned as an internal success only after the transaction mechanism confirms commit.
+- The HTTP layer remains responsible for mapping to a public response that does not enumerate accounts.
+- Never log `secret`, the decrypted envelope, or URLs containing the token.
 
-Nếu bước mã hóa hoặc ký phải gọi một dịch vụ bên ngoài, cần thiết kế thời hạn chờ và ranh giới giao dịch thực tế. Đoạn mã không giả định một giao dịch database có thể rollback các tác dụng bên ngoài như gửi email.
+If the encryption or signing step must call an external service, design realistic timeouts and transaction boundaries. This snippet does not assume a database transaction can roll back external side effects such as sending an email.
 
-## 11. Xử lý lỗi theo trạng thái thật
+## 11. Handling errors according to true state
 
-| Tình huống | Cách diễn giải | Hướng xử lý |
+| Scenario | Interpretation | Handling approach |
 | --- | --- | --- |
-| Bộ sinh bí mật lỗi | Chưa có token được cấp | Dừng cấp phát, không dùng giá trị dự phòng dự đoán được |
-| Lưu token thành công trong giao dịch nhưng outbox lỗi | Giao dịch chưa đủ điều kiện commit | Rollback các thay đổi liên quan |
-| Commit thành công, tiến trình chết trước khi phản hồi | Token có thể đã tồn tại | Retry dựa trên idempotency và dữ liệu đã commit |
-| Worker chưa chuyển được tác vụ | Token đã tạo nhưng chưa được chuyển tiếp | Retry tác vụ trong giới hạn, không tự gia hạn token |
-| Sự kiện đến trễ sau thu hồi | Lịch sử tạo là thật nhưng quyền hiện tại đã đổi | Không gửi hoặc kích hoạt lại dựa trên sự kiện cũ |
-| Thông báo nhận từ nhà cung cấp bị lặp | Kết quả vận chuyển lặp | Xử lý idempotent, không cộng thêm một lần tạo token |
-| Event bị phát lại để dựng projection | Đang dựng dữ liệu quan sát | Không tái gửi thử thách hoặc tái tạo secret từ lịch sử |
+| Secret generator fails | No token has been issued | Abort issuance; do not use a predictable fallback value |
+| Token saved in transaction, but outbox fails | Transaction is not eligible to commit | Roll back related changes |
+| Commit succeeds, process crashes before responding | Token may already exist | Retry based on idempotency and committed data |
+| Worker has not yet forwarded task | Token created but not yet relayed | Retry task within limits; do not auto-extend token lifetime |
+| Event arrives late after revocation | Creation history is real, but current permission has changed | Do not send or reactivate based on stale event |
+| Duplicate delivery notification from provider | Duplicate transport outcome | Process idempotently; do not count another token creation |
+| Event replayed to rebuild projection | Rebuilding observability data | Do not resend challenge or regenerate secret from history |
 
-Bản ghi sự kiện là lịch sử, còn quyền sử dụng token phụ thuộc trạng thái hiện tại. Một consumer không được ghi lại `ISSUED` đè lên `CONSUMED` hoặc `REVOKED` chỉ vì nó vừa nhận được một event tạo đến muộn.
+An event record is history, whereas permission to use a token depends on current state. A consumer must not overwrite `CONSUMED` or `REVOKED` with `ISSUED` simply because it just received a delayed creation event.
 
-Nếu event schema thay đổi, cần có `schemaVersion` và quy tắc tương thích rõ ràng. Trường không nhận biết hoặc purpose không được hỗ trợ không phải lý do để rơi về một loại token có quyền rộng hơn.
+If the event schema changes, there must be a `schemaVersion` and explicit compatibility rules. Unrecognized fields or unsupported purposes are not a reason to fall back to a broader-permission token type.
 
-Không tái tạo secret từ metadata sự kiện để phục hồi gửi thư. Nếu hệ thống không còn bản sao được bảo vệ phục vụ gửi, cần áp dụng quy trình cấp lại; không sinh ra một secret mới dưới cùng token ID rồi giữ nguyên sự kiện tạo cũ.
+Do not regenerate a secret from event metadata to recover email sending. If the system no longer holds a protected copy for delivery, follow the reissuance workflow; do not generate a new secret under the same token ID while keeping the old creation event.
 
-## 12. Truy vết việc tạo mà không mở rộng quyền truy cập
+## 12. Tracing creation without expanding access
 
-Sự kiện tạo token giúp trả lời những câu hỏi vận hành cụ thể:
+Token creation events help answer specific operational questions:
 
-- Token nào được tạo cho case và purpose nào?
-- Chính sách, kênh và phiên bản bảo mật nào đã được dùng?
-- Thao tác nào gây ra sự kiện và có phải retry không?
-- Công việc chuyển thử thách tương ứng đang ở trạng thái nào?
-- Token bị tiêu thụ, hết hạn hay thu hồi về sau?
+- Which token was created for which case and purpose?
+- Which policy, channel, and security version were used?
+- Which operation triggered the event, and was it a retry?
+- What state is the corresponding challenge delivery job in?
+- Was the token later consumed, expired, or revoked?
 
-Có thể dùng `correlationId` để nối các bước của cùng luồng và `causationId` để chỉ thao tác trực tiếp gây ra sự kiện. Không dùng token thô làm correlation ID.
+`correlationId` can be used to link steps of the same flow, and `causationId` to point to the operation that directly caused the event. Never use the raw token as a correlation ID.
 
-Hệ thống thống kê có thể đếm token thực sự được tạo theo `event_id` hoặc `token_id` phù hợp. Không đếm mọi lần client nhấn nút thành một lần cấp phát thành công, cũng không đếm mỗi lần broker chuyển lại thông điệp thành token mới.
+Analytics systems can count tokens actually created by `event_id` or `token_id` as appropriate. Do not count every client button click as a successful issuance, nor count every broker redelivery as a new token.
 
-Quyền đọc audit, quyền đọc metadata token và quyền giải mã tác vụ gửi nên được phân biệt. Một người hỗ trợ xem được lịch sử “token đã tạo” không nhất thiết cần xem secret hoặc đích nhận đầy đủ.
+Audit read access, token metadata read access, and delivery task decryption access should be separated. A support agent able to view "token created" history does not necessarily need to view the secret or the full destination.
 
-Việc tạo token cũng không nên khóa toàn bộ tài khoản hoặc vô hiệu hóa MFA chỉ vì có yêu cầu khôi phục từ bên ngoài. Các thay đổi nhạy cảm đó cần một quyết định được phép ở bước tương ứng, tránh biến endpoint tạo thử thách thành công cụ gây gián đoạn.
+Token creation should also not lock the entire account or disable MFA merely because an external recovery request was made. Those sensitive changes require an authorized decision at the appropriate step, avoiding turning the challenge creation endpoint into a denial-of-service tool.
 
-Sự kiện tạo token có giá trị khi nó ghi đúng một sự thật đã được commit, không mang bí mật vượt phạm vi và có thể được xử lý lặp an toàn. Hoàn tất khôi phục vẫn là một quyết định về sau, dựa trên token còn hợp lệ cùng toàn bộ bằng chứng và chính sách cần thiết.
+A token creation event is valuable when it accurately records a committed fact, carries no out-of-scope secrets, and can be reprocessed safely. Completing recovery remains a downstream decision, based on a still-valid token together with all required evidence and policy checks.

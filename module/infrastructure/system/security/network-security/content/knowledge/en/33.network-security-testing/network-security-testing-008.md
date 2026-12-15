@@ -1,97 +1,97 @@
-# Kiểm tra TLS và certificate endpoint: Xác minh danh tính, chuỗi tin cậy và cấu hình đường truyền
+# Testing TLS and Certificate Endpoints: Verifying Identity, Trust Chains, and Transport Configuration
 
-## 1. Vì sao một endpoint dùng HTTPS vẫn có thể không an toàn?
+## 1. Why Can an HTTPS Endpoint Still Be Insecure?
 
-Một giao diện quản trị có biểu tượng ổ khóa chưa chắc đã đáp ứng yêu cầu bảo mật mạng. Certificate có thể **hết hạn**, được cấp cho **hostname khác**, thiếu intermediate CA, dùng **khóa/thuật toán không đạt chính sách**, hoặc được trình ra từ **proxy/CDN không đúng route**. Một server có thể đàm phán TLS 1.3 thành công ở IPv4 nhưng trả certificate sai trên IPv6; frontend bảo mật đúng trong khi backend hoặc đường quản trị nội bộ chấp nhận cấu hình yếu.
+An administrative UI showing a padlock icon does not guarantee network security requirements are met. A certificate may be **expired**, issued for **another hostname**, missing an intermediate CA, using **non-compliant keys/algorithms**, or served from a **misrouted proxy/CDN**. A server might negotiate TLS 1.3 cleanly over IPv4 while serving the wrong certificate over IPv6; the frontend may be hardened while backends or internal management paths accept weak configurations.
 
-Trong chương **Kiểm thử và xác minh bảo mật mạng** thuộc module **SECURITY_NETWORK_SECURITY**, kiểm tra TLS/certificate không dừng ở thao tác xem ngày hết hạn. Đây là phép kiểm tra có hệ thống để trả lời:
+In the **Network Security Testing and Verification** chapter of the **SECURITY_NETWORK_SECURITY** module, TLS/certificate testing goes beyond checking expiration dates. It systematically answers:
 
-1. **Đúng đích không?** Client thực sự kết nối đến endpoint/network path được phép, đúng DNS/IP, port và SNI?
-2. **Đúng danh tính không?** Certificate server có khớp tên dịch vụ mong đợi theo quy tắc SAN?
-3. **Đáng tin không?** Chuỗi chứng chỉ có dẫn tới trust anchor hợp lệ với ứng dụng, theo ràng buộc CA và policy?
-4. **Còn hiệu lực không?** Thời hạn, ký số, key usages và revocation status theo chính sách có đạt?
-5. **Kênh bảo vệ đúng không?** TLS version, negotiated cipher, authentication, ALPN và khả năng chống downgrade có phù hợp?
-6. **Có nhìn đủ các lớp không?** CDN, load balancer, WAF, ingress, service mesh, API gateway, VPN hoặc mTLS có tạo các TLS segments riêng?
-7. **Kiểm thử có gây hại không?** Chỉ thực hiện handshake/request giới hạn với tài sản thuộc quyền, không quét Internet hoặc làm quá tải production.
+1. **Right destination?** Did the client actually reach an authorized endpoint/network path with the right DNS/IP, port, and SNI?
+2. **Right identity?** Does the server certificate match the expected service name via SAN rules?
+3. **Trusted?** Does the certificate chain build to a valid trust anchor for the application, respecting CA constraints and policy?
+4. **Currently valid?** Do validity dates, signatures, key usages, and revocation status satisfy policy?
+5. **Proper transport channel?** Are TLS version, negotiated cipher, authentication, ALPN, and downgrade protections compliant?
+6. **All segments covered?** Do CDNs, load balancers, WAFs, ingresses, service meshes, API gateways, VPNs, or mTLS create distinct TLS segments?
+7. **Harmless testing?** Only perform bounded handshakes/requests against owned/authorized assets—never scan the Internet or overload production.
 
-Trong thực tiễn, **TLS kiểm soát bảo mật kênh truyền** còn authorization, session management, data classification và endpoint hardening vẫn phải triển khai độc lập. Certificate đúng không chứng minh ứng dụng không có lỗ hổng, không chứng minh dữ liệu không bị lộ ở phía máy đã giải mã.
+In practice, **TLS secures the transport channel**, while authorization, session management, data classification, and endpoint hardening must still be enforced independently. A valid certificate does not prove the application lacks vulnerabilities or that data is safe once decrypted at endpoints.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, người học có thể:
+After studying this lesson, learners can:
 
-- Phân biệt HTTPS, TLS, X.509 certificate, certificate chain, CA/root trust, public/private key và TLS session keys.
-- Kiểm chứng **subjectAltName (SAN), DNS name/IP address matching, SNI và hostname verification**.
-- Kiểm tra **NotBefore/NotAfter, key usage, Extended Key Usage (EKU), Basic Constraints, signature algorithm**, path building và certificate policy.
-- Phân tích handshake TLS 1.2/1.3, certificate authentication, ephemeral key exchange, cipher suite, ALPN, resumption và mTLS.
-- Dùng **OpenSSL, curl, Java keytool, Wireshark/tshark** theo cách có kiểm soát và nhận diện giới hạn công cụ.
-- Đánh giá **OCSP/CRL, OCSP stapling, Certificate Transparency (CT), certificate rotation** mà không nhầm có/không có dữ liệu với kết quả chắc chắn.
-- Thiết kế **positive tests, negative tests, IPv4/IPv6, multi-SNI, backend/mTLS, failover và expiry monitoring**.
-- Ghi evidence có nguồn, thời gian UTC, certificate fingerprint, chain và client trust context; viết report có thể kiểm chứng.
+- Distinguish HTTPS, TLS, X.509 certificates, certificate chains, CA/root trust, public/private keys, and TLS session keys.
+- Verify **subjectAltName (SAN), DNS name/IP address matching, SNI, and hostname verification**.
+- Inspect **NotBefore/NotAfter, key usage, Extended Key Usage (EKU), Basic Constraints, signature algorithms**, path building, and certificate policies.
+- Analyze TLS 1.2/1.3 handshakes, certificate authentication, ephemeral key exchange, cipher suites, ALPN, resumption, and mTLS.
+- Use **OpenSSL, curl, Java keytool, and Wireshark/tshark** in a controlled manner while understanding tool limitations.
+- Evaluate **OCSP/CRL, OCSP stapling, Certificate Transparency (CT), and certificate rotation** without confusing missing data with definitive conclusions.
+- Design **positive tests, negative tests, IPv4/IPv6, multi-SNI, backend/mTLS, failover, and expiry monitoring**.
+- Record evidence with source, UTC timestamp, certificate fingerprint, chain, and client trust context; write verifiable reports.
 
-> **Quy tắc an toàn:** mọi tên như `api.lab.example.test`, `admin.lab.example.test`, `192.0.2.10` và `2001:db8::10` chỉ để minh họa. Những lệnh thiết lập kết nối thật bên dưới **chỉ chạy sau khi thay bằng endpoint thuộc quyền quản lý hoặc đã được phê duyệt**, với tần suất và cửa sổ kiểm thử được cho phép. Không bỏ TLS verification bằng `curl -k`, `--insecure` hoặc `verify=false` để biến bài test thành PASS. Không thu private keys, passwords, client tokens hoặc packet payload của người khác.
+> **Safety rule:** names like `api.lab.example.test`, `admin.lab.example.test`, `192.0.2.10`, and `2001:db8::10` are strictly illustrative. Commands below that open live connections **must run only after replacing targets with owned or approved endpoints**, within permitted rates and windows. Never bypass TLS verification via `curl -k`, `--insecure`, or `verify=false` to turn a test into PASS. Never collect private keys, passwords, client tokens, or third-party packet payloads.
 
-## 2. Mô hình kiểm thử: certificate validation không đồng nghĩa TCP port mở
+## 2. Testing Model: Certificate Validation Is Not an Open TCP Port
 
-Một phép thử `TCP connect` thành công chỉ cho biết có listener hoặc thành phần trung gian đã chấp nhận kết nối. Để xác minh HTTPS an toàn, client còn cần:
+A successful `TCP connect` proves only that a listener or middlebox accepted the transport connection. To verify secure HTTPS, the client also needs:
 
 ~~~mermaid
 flowchart LR
-    A["Client và trust store"] --> B["DNS / IP / route"]
-    B --> C["TCP hoặc QUIC connect"]
-    C --> D["TLS handshake và SNI"]
+    A["Client and trust store"] --> B["DNS / IP / route"]
+    B --> C["TCP or QUIC connect"]
+    C --> D["TLS handshake and SNI"]
     D --> E["Certificate chain + hostname + policy"]
     E --> F["Authenticated encrypted channel"]
-    F --> G["HTTP request và application authorization"]
+    F --> G["HTTP request and application authorization"]
     G --> H["Business outcome"]
 ~~~
 
-| Kiểm tra | Kết luận có thể đưa ra | Không chứng minh |
+| Check | Valid Conclusion | What Remains Unproven |
 |---|---|---|
-| DNS A/AAAA | Tên được resolver trả về địa chỉ theo context | IP đó là endpoint hợp lệ hoặc TLS đúng |
-| TCP/443 connect | Có kết nối transport tới host/port qua đường test | TLS handshake hoặc certificate validation đúng |
-| TLS handshake | Client/server đã đàm phán protocol/keys theo flow đó | Hostname và CA trust đã được client xác minh, nếu công cụ chưa bật validation |
-| Certificate hostname + chain | Peer certificate phù hợp với trust policy và tên đích | User có quyền ứng dụng hoặc backend sau proxy an toàn |
-| ALPN `h2` / `http/1.1` | Application protocol được đàm phán trên phiên tương ứng | Request xử lý đúng hoặc HTTP/3 hoạt động |
-| HTTPS request with verification | Client xác minh peer và nhận HTTP response | Business data đúng, không có bug trong application |
-| Synthetic business transaction | Một chức năng thực sự hoàn thành từ vantage point được chọn | Mọi users/regions/protocols đều đạt |
+| DNS A/AAAA | Resolver returned addresses for that context | That the IP is a valid endpoint or TLS is right |
+| TCP/443 connect | Transport path reaches host/port from test source | Correct TLS handshake or certificate validation |
+| TLS handshake | Client/server negotiated protocol/keys for that flow | Hostname and CA trust verified if client checks are off |
+| Certificate hostname + chain | Peer cert satisfies trust policy and target name | User app authorization or backend security behind proxy |
+| ALPN `h2` / `http/1.1` | Application protocol negotiated on the session | Correct request handling or HTTP/3 support |
+| HTTPS request with verification | Client verified peer and got HTTP response | Business logic correctness or lack of app bugs |
+| Synthetic business transaction | One workflow succeeded from the chosen vantage | All users/regions/protocols succeed |
 
-**Mọi kết luận phải đi kèm “từ đâu, tới đâu, bằng client/trust store nào, khi nào”.** Browser trên Windows có thể tin root CA doanh nghiệp đã cài, nhưng container Java dùng truststore khác có thể báo `PKIX path building failed`. Không có một trust store “chung cho cả thế giới”.
+**Every conclusion must state “from where, to where, with which client/trust store, and when.”** A Windows browser may trust a corporate root CA installed via policy, while a Java container using a different truststore throws `PKIX path building failed`. There is no single “universal” trust store.
 
-## 3. Những thành phần của TLS endpoint
+## 3. Components of a TLS Endpoint
 
-### 3.1. TLS khác HTTPS thế nào?
+### 3.1. How Does TLS Differ from HTTPS?
 
-**TLS** là giao thức bảo vệ kênh truyền, xác thực peer khi chính sách và credential được kiểm tra đúng. **HTTPS** thông thường là HTTP chạy trên TLS; HTTP/3 chạy trên QUIC sử dụng TLS 1.3 với cơ chế packet protection riêng. Một dịch vụ có thể dùng TLS cho SMTP, LDAP, database, MQTT, gRPC hoặc protocol khác chứ không chỉ HTTP.
+**TLS** protects the transport channel and authenticates peers when policies and credentials are verified properly. **HTTPS** is normally HTTP over TLS; HTTP/3 runs over QUIC using TLS 1.3 with distinct packet protection. Services can also use TLS for SMTP, LDAP, databases, MQTT, gRPC, or other protocols—not just HTTP.
 
-**Không suy `port=443` chắc chắn là HTTPS**: dịch vụ có thể dùng TCP/443/UDP/443 cho giao thức khác; một số HTTPS chạy trên port tùy chọn. Phải nhận diện protocol và **TLS termination point**.
+**Never assume `port=443` guarantees HTTPS**: TCP/443 or UDP/443 may carry another protocol, and HTTPS may run on custom ports. Identify the protocol and **TLS termination point**.
 
-### 3.2. Các khái niệm cốt lõi
+### 3.2. Core Terminology
 
-| Thuật ngữ | Vai trò trong kiểm thử |
+| Term | Role in Testing |
 |---|---|
-| **Leaf/end-entity certificate** | Xác nhận danh tính server/client cụ thể |
-| **Subject Alternative Name (SAN)** | Chứa DNS names hoặc IP addresses dùng để match service identity |
-| **Issuer / CA certificate** | CA ký certificate con trong chain; có thể là intermediate hoặc root |
-| **Trust anchor/root CA** | Nguồn tin cậy do client/application quản lý; có thể không nằm trong handshake |
-| **Public key** | Khóa công khai gắn với certificate; peer chứng minh quyền kiểm soát private key tương ứng |
-| **Private key** | Bí mật server/client dùng cho xác thực/chữ ký; không được xuất vào report |
-| **Traffic/session secrets** | Khóa bảo vệ TLS records cho phiên; khác private key chứng chỉ |
-| **SNI** | Hostname client gửi để server chọn virtual host/certificate; không thay hostname verification |
-| **ALPN** | Extension đàm phán application protocol như `h2`, `http/1.1` |
-| **mTLS** | Hai phía xác thực certificate theo chính sách; còn cần authorization theo identity |
-| **OCSP/CRL** | Cơ chế kiểm tra trạng thái thu hồi certificate theo hệ thống tin cậy |
-| **CT** | Public certificate transparency logs và các chính sách chứng minh/giám sát issuance |
+| **Leaf/end-entity certificate** | Attests the specific server or client identity |
+| **Subject Alternative Name (SAN)** | Holds DNS names or IP addresses used to match service identity |
+| **Issuer / CA certificate** | CA signing child certificates in the chain; intermediate or root |
+| **Trust anchor/root CA** | Trust root managed by client/application; may not be sent in handshake |
+| **Public key** | Public key bound to certificate; peer proves control of matching private key |
+| **Private key** | Server/client secret for auth/signing; never export into reports |
+| **Traffic/session secrets** | Keys protecting TLS records for one session; distinct from cert private key |
+| **SNI** | Hostname sent by client to select virtual host/cert; does not replace hostname verification |
+| **ALPN** | Extension negotiating application protocol like `h2`, `http/1.1` |
+| **mTLS** | Mutual certificate authentication per policy; still requires identity authorization |
+| **OCSP/CRL** | Mechanisms checking certificate revocation status within a trust system |
+| **CT** | Public Certificate Transparency logs and issuance monitoring/proof policies |
 
-### 3.3. Một certificate không tương đương một TLS session key
+### 3.3. A Certificate Is Not a TLS Session Key
 
-Certificate chứa **public key, names, issuer, usages, validity và extensions**. TLS 1.3 sử dụng ephemeral key agreement và key schedule tạo traffic secrets, do đó **private key của server certificate không tự giải mã được PCAP TLS 1.3 đã thu**. Trong TLS 1.2 ECDHE cũng có forward secrecy.
+A certificate holds **public key, names, issuer, usages, validity, and extensions**. TLS 1.3 uses ephemeral key agreement and a key schedule to derive traffic secrets, so **the server certificate's private key cannot decrypt previously captured TLS 1.3 PCAPs**. TLS 1.2 ECDHE likewise provides forward secrecy.
 
-Điều này là **bảo vệ chủ động**, không phải lỗi. Không đổi server về TLS/RSA key exchange cũ hay thuật toán yếu chỉ để dễ packet inspection. Nếu cần quan sát nội dung cho điều tra có thẩm quyền, hãy thiết kế **application logs, proxy logs hoặc session key logging trong lab được kiểm soát**.
+This is **intentional protection**, not a bug. Never downgrade servers to legacy static RSA key exchange or weak algorithms just to simplify packet inspection. Where authorized inspection is needed, design **application logs, proxy logs, or session key logging inside controlled labs**.
 
-## 4. Handshake TLS 1.2 và TLS 1.3
+## 4. TLS 1.2 and TLS 1.3 Handshakes
 
-### 4.1. Luồng TLS 1.3 đơn giản
+### 4.1. Simplified TLS 1.3 Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -99,39 +99,39 @@ sequenceDiagram
     participant S as TLS Server
     C->>S: ClientHello + SNI + offered ALPN + key share
     S->>C: ServerHello + selected key share
-    Note over C,S: Traffic secrets được thiết lập
+    Note over C,S: Traffic secrets established
     S-->>C: EncryptedExtensions + Certificate + CertificateVerify + Finished
-    C-->>S: Finished (+ client certificate nếu mTLS yêu cầu)
+    C-->>S: Finished (+ client certificate if mTLS required)
     C->>S: Encrypted application data
     S->>C: Encrypted application data
 ~~~
 
-Server chứng minh việc kiểm soát khóa riêng qua **CertificateVerify** trong TLS 1.3 certificate-based authentication; client dùng certificate chain, SAN, usages và trust policy để xác nhận đó là **đúng server**. Với TLS 1.2, quy trình khác ở các cipher suite/handshake messages; không mặc định mọi certificate đều hiển thị plaintext trong TLS 1.3 PCAP.
+The server proves control of its private key via **CertificateVerify** in TLS 1.3 certificate-based authentication; the client uses the certificate chain, SANs, usages, and trust policy to confirm it is **the right server**. In TLS 1.2, cipher suites and handshake messages differ; do not expect certificates to appear in plaintext in TLS 1.3 PCAPs.
 
-### 4.2. TLS 1.2, 1.3 và các phiên bản cũ
+### 4.2. TLS 1.2, 1.3, and Legacy Versions
 
-- **TLS 1.3**: giao thức hiện đại với key schedule, AEAD suites và cải tiến handshake; đòi hỏi endpoint/server/client hỗ trợ phù hợp.
-- **TLS 1.2**: có thể chấp nhận trong một số môi trường khi dùng cấu hình mạnh và chính sách tương thích; phải kiểm tra **cipher suite/key exchange thực**, tránh suy mọi TLS 1.2 đều yếu.
-- **TLS 1.0/1.1 và SSLv2/SSLv3**: đã lỗi thời/không nên được kích hoạt trong cấu hình Internet hiện đại; nếu môi trường legacy cần ngoại lệ, phải có phê duyệt, cô lập, kế hoạch thay thế và kiểm soát bù trừ.
+- **TLS 1.3:** modern protocol with redesigned key schedule, AEAD suites, and streamlined handshake; requires compatible endpoints/clients/servers.
+- **TLS 1.2:** acceptable in certain environments when strongly configured for compatibility; check **actual cipher suites/key exchange** rather than assuming all TLS 1.2 is weak.
+- **TLS 1.0/1.1 and SSLv2/SSLv3:** deprecated and should not be enabled on modern Internet-facing configs; legacy exceptions require formal approval, isolation, retirement plans, and compensating controls.
 
-**Không chỉ xem server quảng cáo hỗ trợ TLS 1.3:** phải kiểm tra **client thật đã đàm phán** phiên bản nào và có thể nối với endpoint hợp lệ hay không. Middlebox/proxy có thể tạo một TLS session khác giữa proxy và backend.
+**Do not merely check whether a server advertises TLS 1.3:** verify what **real clients actually negotiate** and whether valid endpoints connect. Middleboxes/proxies can terminate and originate separate TLS sessions toward backends.
 
-### 4.3. Key exchange, cipher và xác thực certificate
+### 4.3. Key Exchange, Ciphers, and Certificate Authentication
 
-| Thành phần | Ví dụ cần xem | Chú ý |
+| Component | Example to Inspect | Note |
 |---|---|---|
-| TLS version | 1.2/1.3 negotiated | Một phiên chỉ có một phiên bản được chọn |
-| Cipher suite | AEAD algorithms như AES-GCM/ChaCha20-Poly1305 | TLS 1.3 suite names **không mã hóa thông tin key exchange** như nhiều tên TLS 1.2 |
-| Key exchange group | X25519, P-256 hoặc nhóm được phê duyệt | Policy cần phù hợp khả năng của clients |
-| Certificate public key | RSA/ECDSA/EdDSA tùy support và policy | Không đồng nghĩa TLS traffic encryption key |
-| Signature algorithm | SHA-256/384-based hoặc algorithm hiện đại tương ứng | Xem yếu tố deprecated/legacy theo baseline |
-| ALPN | `h2`, `http/1.1`, protocol khác | Chỉ là đàm phán application protocol, không thay HTTP test |
+| TLS version | Negotiated 1.2/1.3 | A single session selects one version |
+| Cipher suite | AEAD suites like AES-GCM/ChaCha20-Poly1305 | TLS 1.3 suite names **do not encode key exchange** unlike many TLS 1.2 names |
+| Key exchange group | X25519, P-256, or approved groups | Policy must match supported client capabilities |
+| Certificate public key | RSA/ECDSA/EdDSA per support and policy | Distinct from TLS record traffic encryption key |
+| Signature algorithm | SHA-256/384-based or modern equivalent | Check deprecated/legacy algorithms against baseline |
+| ALPN | `h2`, `http/1.1`, other protocol | Negotiates application protocol only; does not replace HTTP checks |
 
-Không dùng “một cipher tên mạnh” để bỏ qua **hostname mismatch, untrusted root, expired certificate**. Ngược lại certificate hợp lệ không bù được khi service chỉ cho phép cấu hình transport yếu hoặc client không tuân thủ authorization.
+Never ignore **hostname mismatch, untrusted roots, or expired certificates** because of a “strong cipher name.” Conversely, a valid certificate cannot compensate for weak transport settings or broken app authorization.
 
-## 5. X.509 certificate: đọc những trường nào?
+## 5. X.509 Certificates: Which Fields Matter?
 
-### 5.1. Một certificate được mô tả qua gì?
+### 5.1. What Describes a Certificate?
 
 ~~~text
 Version, serial number
@@ -147,71 +147,71 @@ Extensions:
   subjectKeyIdentifier / authorityKeyIdentifier
   authorityInfoAccess (OCSP / CA issuers)
   cRLDistributionPoints
-  certificatePolicies / nameConstraints (nếu áp dụng)
+  certificatePolicies / nameConstraints (if applicable)
 SignatureAlgorithm and SignatureValue
 ~~~
 
-Certificate có thể là leaf, intermediate CA hoặc root; **vai trò quyết định cách đánh giá extensions**. Ví dụ CA có `basicConstraints CA:TRUE` và keyCertSign theo profile; leaf server thông thường không được cấp quyền ký certificate khác.
+A certificate may be a leaf, intermediate CA, or root; **its role governs extension evaluation**. For example, CAs carry `basicConstraints CA:TRUE` and `keyCertSign` per profile; normal server leaves must not carry CA signing authority.
 
-### 5.2. NotBefore và NotAfter
+### 5.2. NotBefore and NotAfter
 
-Certificate chỉ được xem là hợp lệ về thời gian trong **khoảng hiệu lực** theo clock của verifier:
+A certificate is temporally valid only within its **validity interval** against the verifier's clock:
 
 \[
 t_{\mathrm{NotBefore}} \leq t_{\mathrm{verification}} \leq t_{\mathrm{NotAfter}}
 \]
 
-Với cách diễn giải thực tế, expiry checks nên tính **giây UTC còn lại** và tạo cảnh báo trước hạn, xét timezone/clock skew và **kế hoạch triển khai certificate mới**. Chỉ thay certificate trên disk nhưng không reload/restart dịch vụ đúng cách có thể khiến server vẫn trình **certificate cũ**.
+In practice, expiry checks should compute **remaining UTC seconds**, trigger pre-expiry alerts, account for timezone/clock skew, and check **certificate rollout plans**. Replacing a certificate on disk without reloading/restarting the service properly leaves the server presenting the **old certificate**.
 
-### 5.3. Leaf khác intermediate và root
+### 5.3. Leaf vs. Intermediate vs. Root
 
-Một server thường gửi **leaf + các intermediate certificates cần thiết**. Root CA thường đã nằm trong trust store của client và **không nhất thiết server phải gửi root**. Một số client có thể tự lấy intermediate từ AIA hoặc cache, trong khi client khác không có cơ chế đó; vì vậy **server gửi chain thiếu** có thể làm ứng dụng thất bại ngay cả khi một browser trên máy kỹ sư vẫn vào được.
+Servers normally send **leaf + required intermediate certificates**. Root CAs reside in client trust stores and **need not be sent by the server**. Some clients fetch missing intermediates via AIA or caches while others do not; hence **an incomplete server chain** can break applications even while a desktop browser still loads the page.
 
-### 5.4. Fingerprint, serial và issuer
+### 5.4. Fingerprint, Serial, and Issuer
 
-**SHA-256 fingerprint** của certificate giúp định danh **đúng bytes của certificate** đang được trình bày. Nó hữu ích khi so endpoints/rollout và evidence. Tuy nhiên:
+A certificate's **SHA-256 fingerprint** identifies the **exact bytes of the certificate** presented. It is valuable for comparing endpoints/rollouts and evidence. However:
 
-- Certificate được gia hạn sẽ có fingerprint khác dù dùng cùng private key hoặc SAN.
-- Subject/issuer name không nhất thiết duy nhất, serial number có ngữ nghĩa theo issuer.
-- **Không xác định trust chỉ bằng fingerprint** nếu client validation cần path, constraints và policy.
-- Khi ghi report, giữ fingerprint/issuer/serial/NotAfter như metadata; **không thu server private key** để “xác minh”.
+- Renewed certificates have different fingerprints even if reusing the same key or SAN.
+- Subject/issuer names are not guaranteed unique; serial numbers are scoped to the issuer.
+- **Never base trust solely on fingerprints** when client validation requires path, constraints, and policy checks.
+- Record fingerprint/issuer/serial/NotAfter as report metadata; **never collect server private keys** to “verify.”
 
-## 6. Hostname verification: SAN, wildcard, IP và IDN
+## 6. Hostname Verification: SAN, Wildcards, IPs, and IDNs
 
-### 6.1. Vì sao chỉ có chứng chỉ được ký bởi CA là chưa đủ?
+### 6.1. Why Is a CA-Signed Certificate Alone Insufficient?
 
-Một CA có thể ký chứng chỉ cho `files.example.test`, nhưng client đang cần kết nối tới `api.example.test`. Nếu bỏ **hostname verification**, client có thể chấp nhận certificate hợp lệ của **dịch vụ khác**. Đây là một lỗi bảo mật nghiêm trọng, đặc biệt khi proxy/DNS bị cấu hình sai hoặc có tác nhân can thiệp trên mạng.
+A CA may legitimately sign a certificate for `files.example.test`, yet the client intends to reach `api.example.test`. Without **hostname verification**, the client would accept a valid certificate belonging to **another service**. That is a critical vulnerability, especially under misconfigured proxies/DNS or active network interception.
 
-Xác minh TLS server identity phải so sánh **reference identity** (hostname mà ứng dụng định kết nối, sau chuẩn hóa thích hợp) với **presented identity** trong certificate, thường là SAN `dNSName`, theo quy tắc phù hợp như RFC 9525. Không lấy tên reverse DNS của IP, `Common Name (CN)` hoặc SNI nhìn thấy làm bằng chứng thay thế nếu SAN verification chưa đạt.
+TLS server identity verification compares the **reference identity** (the normalized target hostname) against the **presented identity** in the certificate—typically SAN `dNSName`—following rules like RFC 9525. Never substitute reverse DNS of an IP, `Common Name (CN)`, or observed SNI if SAN verification fails.
 
-### 6.2. Ma trận SAN matching
+### 6.2. SAN Matching Matrix
 
-| Certificate SAN | Client reference identity | Kỳ vọng |
+| Certificate SAN | Client Reference Identity | Expectation |
 |---|---|---|
 | `DNS:api.example.test` | `api.example.test` | **MATCH** |
 | `DNS:files.example.test` | `api.example.test` | **MISMATCH** |
-| `DNS:*.example.test` | `api.example.test` | Thường **MATCH** trong phạm vi wildcard được phép |
-| `DNS:*.example.test` | `a.b.example.test` | **MISMATCH**: wildcard không phủ nhiều nhãn |
-| `DNS:*.example.test` | `example.test` | **MISMATCH**: không phủ apex |
+| `DNS:*.example.test` | `api.example.test` | Typically **MATCH** within permitted wildcard scope |
+| `DNS:*.example.test` | `a.b.example.test` | **MISMATCH**: wildcard does not span multiple labels |
+| `DNS:*.example.test` | `example.test` | **MISMATCH**: does not cover apex |
 | `DNS:api.example.test` | `api.other.test` | **MISMATCH** |
-| `IP:192.0.2.10` | URL `https://192.0.2.10/` | **MATCH** nếu IP address SAN đúng và policy hỗ trợ |
-| `DNS:192.0.2.10` | URL bằng IP literal `192.0.2.10` | Không thay thế `iPAddress` SAN theo chính sách modern client |
-| `DNS:api.example.test` | URL bằng IP literal `192.0.2.10` | **MISMATCH** nếu không có IP SAN tương ứng |
-| `DNS:api.example.test` | `API.EXAMPLE.TEST` | DNS name matching nhìn chung không phân biệt hoa/thường sau chuẩn hóa phù hợp |
+| `IP:192.0.2.10` | URL `https://192.0.2.10/` | **MATCH** if IP SAN matches and policy supports it |
+| `DNS:192.0.2.10` | Literal IP URL `192.0.2.10` | Does not substitute for `iPAddress` SAN in modern clients |
+| `DNS:api.example.test` | Literal IP URL `192.0.2.10` | **MISMATCH** without matching IP SAN |
+| `DNS:api.example.test` | `API.EXAMPLE.TEST` | DNS matching is generally case-insensitive after normalization |
 
-`*.example.test` minh họa wildcard ở **nhãn trái nhất và chỉ một nhãn**; implementation/policy có thể hạn chế wildcard thêm nữa. Với internationalized domain names, client và certificate cần tuân thủ quy tắc **IDNA/A-label/Punycode** phù hợp; không tự so byte Unicode theo cách giản đơn. Các trường hợp public suffix hoặc ký tự quốc tế có thể chịu policy CA/browser đặc biệt.
+`*.example.test` illustrates a wildcard in the **leftmost single label**; implementations/policies may further constrain wildcards. For internationalized domain names, clients and certificates must follow **IDNA/A-label/Punycode** rules rather than naive Unicode byte comparisons. Public suffixes and internationalized labels may face additional CA/browser policies.
 
-### 6.3. IP SAN và IPv6
+### 6.3. IP SANs and IPv6
 
-Khi client thực sự kết nối qua IP literal, reference identity là IP, không phải DNS name được đoán từ PTR. Trong X.509, IP SAN dùng loại `iPAddress`. Một service có cả IPv4 và IPv6 có thể tới **các địa chỉ, load balancers hoặc backends khác nhau**. Cần kiểm tra cả hai đường với **cùng hostname và SNI/validation intent**, thay vì gọi `https://IP` rồi tự kết luận hostname certificate sai.
+When connecting via an IP literal, reference identity is the IP, not a DNS name guessed from PTR. X.509 IP SANs use `iPAddress`. Dual-stack services may reach **different addresses, load balancers, or backends** over IPv4 vs. IPv6. Test both stacks using the **same hostname and SNI/validation intent** rather than calling `https://IP` and misdiagnosing a hostname failure.
 
-### 6.4. CN fallback không nên là tiêu chuẩn thiết kế mới
+### 6.4. Do Not Design Around CN Fallback
 
-Các hướng dẫn hostname validation hiện đại sử dụng **SAN** làm nguồn định danh. Không cấp certificate chỉ có `CN=api.example.test` rồi kỳ vọng mọi client hiện đại chấp nhận. Một số legacy runtime có hành vi khác; khi phát hiện, ghi **client/runtime version** và nâng chuẩn thay vì dựa vào fallback khó kiểm soát.
+Modern hostname validation relies on **SAN** as the authoritative identity source. Never issue `CN=api.example.test`-only certificates expecting modern clients to accept them. Legacy runtimes may behave differently; if encountered, record **client/runtime version** and remediate rather than relying on fragile fallbacks.
 
-### 6.5. SNI khác hostname verification
+### 6.5. SNI Is Not Hostname Verification
 
-**SNI** được client gửi trong ClientHello để server chọn virtual host/certificate; nó không chứng minh client đã xác minh cert. Ví dụ có thể có tình huống:
+**SNI** is sent by the client in ClientHello so the server picks the right virtual host/certificate; it does not prove the client validated the cert. Consider:
 
 ~~~text
 TCP destination:    192.0.2.10:443
@@ -221,135 +221,135 @@ Expected identity:  api.example.test
 Result:             hostname validation FAIL
 ~~~
 
-Ngay cả khi TLS handshake hoàn thành với công cụ không bắt lỗi, ứng dụng có **strict validation** phải từ chối certificate sai tên. Với TLS 1.3 có ECH, phần tên SNI bên trong có thể được bảo vệ; chỉ xem passive PCAP không thay cho validation từ client được phép.
+Even if a lax tool finishes the TLS handshake, applications enforcing **strict validation** must reject the misnamed certificate. With TLS 1.3 ECH, inner SNI may be encrypted; passive PCAP inspection cannot replace authorized client validation.
 
-## 7. Certificate chain: path building và trust anchor
+## 7. Certificate Chains: Path Building and Trust Anchors
 
-### 7.1. Mô hình chuỗi
+### 7.1. Chain Model
 
 ~~~mermaid
 flowchart TD
     L["Leaf: api.example.test"] --> I["Intermediate CA"]
-    I --> R["Root / trusted anchor trong client trust store"]
+    I --> R["Root / trusted anchor in client trust store"]
     L -. "Hostname, validity, EKU, keyUsage" .-> CHECK["Client path and identity validation"]
     I -. "CA:TRUE, path length, policy" .-> CHECK
     R -. "Explicit local trust decision" .-> CHECK
 ~~~
 
-Kiểm tra chain không chỉ là so chuỗi `Issuer == Subject`. Path validation còn phải xác minh **digital signatures, CA basicConstraints, keyUsage, allowed algorithms, path length, name constraints, critical extensions và trust anchor** theo policy/client implementation.
+Chain validation is more than matching `Issuer == Subject` strings. Path validation checks **digital signatures, CA basicConstraints, keyUsage, allowed algorithms, path length, name constraints, critical extensions, and trust anchor** per policy/implementation.
 
-### 7.2. Thiếu intermediate
+### 7.2. Missing Intermediates
 
-Giả sử server gửi đúng leaf nhưng **không gửi intermediate**. Một browser có thể truy cập nhờ intermediate cache hoặc AIA retrieval, trong khi container Alpine/Java app hoặc embedded client báo lỗi. Lúc này:
+Suppose a server sends the right leaf but **omits an intermediate**. A browser may succeed via cached intermediates or AIA fetching, while an Alpine/Java container or embedded client fails. In that case:
 
-1. Ghi leaf **fingerprint/SAN/issuer** từ kết nối.
-2. Ghi danh sách certificates **server thực sự gửi**, không chỉ chuỗi do local store tự xây.
-3. Xác định intermediate cần thiết có trong server handshake hay được client lấy từ nguồn khác.
-4. Kiểm tra khả năng của **nhiều client trust stores** theo thiết kế.
-5. Sửa **full chain bundle tại đúng TLS termination point** theo change control; không cài root CA tùy tiện lên client chỉ để làm lỗi biến mất.
+1. Record the leaf **fingerprint/SAN/issuer** from the live connection.
+2. Record the exact certificates **sent by the server**, not just locally reconstructed paths.
+3. Determine whether the needed intermediate arrived in the handshake or was fetched elsewhere.
+4. Test across **multiple client trust stores** per design.
+5. Fix the **full-chain bundle at the TLS termination point** via change control; never install arbitrary roots on clients just to hide errors.
 
-### 7.3. Root CA tin cậy là quyết định của client
+### 7.3. Trusted Root CAs Are a Client Decision
 
-Với public HTTPS, browser/OS thường sử dụng public trust programs; với private PKI/mTLS, tổ chức có **custom trust anchors** và policy riêng. Một certificate private CA có thể **hoàn toàn hợp lệ trong mạng nội bộ** nhưng không được public browser tin. Ngược lại, một public CA chain được tin bởi browser không có nghĩa một Java truststore cũ chắc chắn chứa root liên quan.
+For public HTTPS, browsers/OSes rely on public trust programs; for private PKI/mTLS, organizations manage **custom trust anchors** and policies. A private CA certificate may be **completely valid internally** while untrusted by public browsers. Conversely, a public CA trusted by browsers might be absent from an outdated Java truststore.
 
-**Đừng đưa một root tự ký lạ vào global trust store** để làm kiểm thử “PASS”; việc đó có thể mở rộng khả năng giả mạo nhiều host. Trong lab, cung cấp CA bundle rõ ràng cho **riêng phiên kiểm thử** hoặc ứng dụng được phê duyệt.
+**Never install an unfamiliar self-signed root into a global trust store** just to make tests “PASS”; doing so expands impersonation risk across hosts. In labs, supply an explicit CA bundle scoped to **the single test run** or approved app.
 
-### 7.4. Cross-signing và alternate paths
+### 7.4. Cross-Signing and Alternate Paths
 
-Cùng một intermediate/public key có thể xuất hiện dưới nhiều đường chain/cross-sign khác nhau. Client khác version có thể xây **alternate certification paths**, dẫn đến kết quả khác nhau khi root bị ngừng tin, hết hạn hoặc policy thay đổi.
+The same intermediate/public key can exist under multiple cross-signed chains. Different client versions can construct **alternate certification paths**, causing divergent outcomes when a root expires, is distrusted, or policy changes.
 
-Ghi **chain mà server gửi** và **đường trust chain mà client sử dụng**, nếu công cụ hỗ trợ. Không suy từ một `Issuer` duy nhất rằng mọi thiết bị đều có cùng kết quả.
+Record both the **server-sent chain** and the **client-constructed trust chain** where tools expose them. Never assume every device evaluates one `Issuer` identically.
 
-### 7.5. Name constraints và policy
+### 7.5. Name Constraints and Policies
 
-Private CA có thể áp `nameConstraints` giới hạn DNS namespaces/IP ranges hoặc **certificatePolicies** cho mục đích chuyên biệt. Một chain có signatures đúng vẫn có thể bị client từ chối nếu vi phạm **critical name constraints**, path length hoặc application policy. Cần kiểm tra theo trust profile thực tế, không coi “self-signed” là lỗi duy nhất đáng quan tâm.
+Private CAs can enforce `nameConstraints` restricting DNS namespaces/IP ranges or **certificatePolicies** for specialized purposes. A cryptographically valid chain will still fail client validation if it violates **critical name constraints**, path length, or application policies. Check against the actual trust profile rather than treating “self-signed” as the only PKI failure mode.
 
-## 8. KeyUsage, ExtendedKeyUsage, BasicConstraints và thuật toán
+## 8. KeyUsage, ExtendedKeyUsage, BasicConstraints, and Algorithms
 
-### 8.1. Server certificate dùng để làm gì?
+### 8.1. What Is a Server Certificate Permitted to Do?
 
-| Extension/thuộc tính | Ý nghĩa cần kiểm |
+| Extension/Attribute | What to Check |
 |---|---|
-| `basicConstraints` | Leaf không có khả năng CA; intermediate CA hợp lệ có `CA:TRUE` khi cần |
-| `keyUsage` | Các thao tác với public key được phép, ví dụ `digitalSignature` phù hợp TLS hiện đại |
-| `extendedKeyUsage` | Certificate dùng cho TLS server theo profile, thường `serverAuth` |
-| `subjectAltName` | DNS/IP identity so với client reference identity |
-| `signatureAlgorithm` | CA certificate signature algorithm đáp ứng security policy |
-| `SubjectPublicKeyInfo` | Thuật toán/kích cỡ/curve của public key đáp ứng baseline |
-| `nameConstraints` | Chỉ các subtrees/identities phù hợp được CA cấp |
-| `authorityInfoAccess` | URL chỉ CA issuers/OCSP theo chứng chỉ; không phải bằng chứng revocation đã được kiểm |
+| `basicConstraints` | Leaf must not have CA capability; valid intermediate CAs carry `CA:TRUE` as needed |
+| `keyUsage` | Permitted public-key operations, e.g., `digitalSignature` for modern TLS |
+| `extendedKeyUsage` | Server TLS profile usage, normally `serverAuth` |
+| `subjectAltName` | DNS/IP identity matched against client reference identity |
+| `signatureAlgorithm` | CA signature algorithm compliant with security policy |
+| `SubjectPublicKeyInfo` | Public-key algorithm/size/curve compliant with baseline |
+| `nameConstraints` | CA issued only within permitted subtrees/identities |
+| `authorityInfoAccess` | CA issuer/OCSP URLs; presence does not prove revocation was checked |
 
-Các quy tắc cụ thể phải theo **RFC 5280, TLS version, client policy và trust program**. Ví dụ TLS 1.3 certificate authentication phụ thuộc khả năng **chữ ký số**; một leaf có usages chỉ dành cho key encipherment không thể được xem là hợp lệ cho mọi handshake.
+Exact rules follow **RFC 5280, TLS version, client policy, and trust programs**. For instance, TLS 1.3 certificate authentication relies on **digital signatures**; a leaf restricted solely to key encipherment is invalid for general handshakes.
 
-### 8.2. Chữ ký certificate khác cipher suite của TLS
+### 8.2. Certificate Signatures Differ from TLS Cipher Suites
 
-`sha256WithRSAEncryption` là kiểu ký certificate; `TLS_AES_128_GCM_SHA256` là TLS 1.3 cipher suite cho record protection. **Không lấy một field thay cho field kia** khi báo cáo “encryption strength”.
+`sha256WithRSAEncryption` is the certificate's signature algorithm; `TLS_AES_128_GCM_SHA256` is the TLS 1.3 cipher suite protecting record traffic. **Never substitute one field for the other** when reporting “encryption strength.”
 
-Một server có **RSA 3072-bit certificate**, nhưng đàm phán TLS 1.3 với một ephemeral key exchange group được hỗ trợ. Key dài hạn dùng xác thực, còn traffic secrets được thương lượng theo TLS protocol. Với ECDSA/EdDSA certificates, compatibility của clients và signature schemes cũng cần xem.
+A server can hold an **RSA 3072-bit certificate** while negotiating TLS 1.3 with a supported ephemeral key-exchange group. The long-term key handles authentication, whereas traffic secrets derive per TLS protocol. With ECDSA/EdDSA certificates, verify client compatibility and signature schemes too.
 
-### 8.3. Không đặt cứng một ngưỡng cho mọi hệ thống
+### 8.3. Avoid Hardcoding One Threshold for Every System
 
-Security baseline phải dựa chuẩn/tài sản/rủi ro được phê duyệt: RSA minimum size, EC curves, SHA-1 deprecation, disallowed algorithms, legacy client requirements, FIPS profiles và crypto agility. Các thuật toán/cấu hình có thể thay đổi theo chuẩn và phiên bản. Trong báo cáo, ghi **algorithm, key size/curve, signature, client verification result và policy revision**, thay vì nói chung “mã hóa mạnh”.
+Security baselines must follow approved standards, assets, and risk models: RSA minimums, EC curves, SHA-1 deprecation, banned algorithms, legacy client constraints, FIPS profiles, and crypto agility. Standards and defaults evolve over time. In reports, state **algorithm, key size/curve, signature, client verification outcome, and policy revision** rather than vague labels like “strong encryption.”
 
-### 8.4. Public key và private key phải đi đúng cặp
+### 8.4. Public and Private Keys Must Match
 
-Nếu operator gắn **certificate mới** nhưng private key cũ không khớp, TLS server có thể không reload, handshake fail hoặc tiếp tục phục vụ old certificate. Kiểm tra qua **post-deployment handshake với hostname thật**, không yêu cầu người vận hành tải private key lên ticket. Bất kỳ kiểm tra key-pair tại server phải do chủ sở hữu hệ thống thực hiện trong quy trình được phép, tránh xuất secret ra bên ngoài.
+If an operator deploys a **new certificate** with a mismatched old private key, the TLS server may fail to reload, abort handshakes, or keep serving the old certificate. Verify via **post-deployment handshakes using the real hostname**—never ask operators to attach private keys to tickets. Any server-side key-pair checks must be executed by system owners under approved access without exporting secrets.
 
-## 9. Revocation: OCSP, CRL và stapling
+## 9. Revocation: OCSP, CRL, and Stapling
 
-### 9.1. Certificate còn hạn vẫn có thể bị thu hồi
+### 9.1. Unexpired Certificates Can Still Be Revoked
 
-Certificate có thể bị thu hồi trước `NotAfter` vì key compromise, issuance sai hoặc lý do quản trị. Trong X.509, **CRL** và **OCSP** là hai cách tra trạng thái thu hồi theo hệ PKI; cơ chế được client dùng và hành vi khi responder không sẵn sàng **khác nhau theo sản phẩm/policy**.
+A certificate can be revoked before `NotAfter` due to key compromise, misissuance, or administrative change. In X.509, **CRLs** and **OCSP** publish revocation status; how clients query them and behave when responders are unreachable **varies by product and policy**.
 
-| Cơ chế | Vai trò | Giới hạn |
+| Mechanism | Role | Limitations |
 |---|---|---|
-| **CRL** | CA công bố danh sách serial bị thu hồi | Cache/size/nextUpdate; không chắc client đã tải/kiểm tra |
-| **OCSP** | Responder trả trạng thái certificate | Network/privacy/freshness/availability, có thể bị soft-fail |
-| **OCSP stapling** | Server kèm OCSP response trong TLS handshake khi hỗ trợ | Không phải mọi server/client đều yêu cầu hoặc xử lý giống nhau |
-| **Browser-specific revocation mechanisms** | Một số browser dùng CRLite/CRLSets hoặc chính sách riêng | Khác với phép thử bằng `openssl s_client -status` |
-| **Short-lived certificates** | Giảm thời gian phơi nhiễm khi key bị lộ | Không thay thế key custody, rotation và client trust policy |
+| **CRL** | CA publishes list of revoked serials | Cache/size/nextUpdate; no guarantee clients fetch/check |
+| **OCSP** | Responder returns certificate status | Network/privacy/freshness/availability issues; prone to soft-fail |
+| **OCSP stapling** | Server embeds OCSP response in TLS handshake when supported | Not all servers/clients require or handle identically |
+| **Browser-specific revocation** | Browsers may use CRLite/CRLSets or proprietary lists | Differs from testing with `openssl s_client -status` |
+| **Short-lived certificates** | Shrinks exposure window on key compromise | Does not replace key custody, rotation, or client trust policy |
 
-### 9.2. `No OCSP response sent` có nghĩa gì?
+### 9.2. What Does `No OCSP response sent` Mean?
 
-Khi dùng `openssl s_client -status`, output có thể báo **không được gửi stapled OCSP response**. Đó là quan sát về **stapling trong phiên thử**, không tự kết luận certificate bị thu hồi hoặc mọi browser phải thất bại. Phải xem client/browser policy, CA infrastructure và yêu cầu sản phẩm.
+Running `openssl s_client -status` may report **no stapled OCSP response was sent**. That is an observation about **stapling in that handshake**, not proof the certificate is revoked or that browsers will reject it. Evaluate client/browser policy, CA infrastructure, and product requirements.
 
-### 9.3. OCSP status tốt chưa chứng minh mọi thứ
+### 9.3. A `good` OCSP Status Does Not Prove Everything
 
-Một OCSP response `good` (nếu đã kiểm tra chữ ký/timestamps đúng) chỉ hỗ trợ **không bị liệt kê revoked** theo responder ở thời điểm/semantics tương ứng; không chứng minh hostname đúng, chain đáng tin hoặc endpoint không bị xâm nhập.
+A `good` OCSP response (with verified signature/timestamps) only supports that the cert is **not listed as revoked** by that responder under its semantics; it does not prove hostname match, trusted chain, or endpoint integrity.
 
-Không tự tải hàng loạt CRL/OCSP endpoints khi không có thẩm quyền/tần suất phù hợp. Trong một số trường hợp, **OCSP responder không truy cập được** gây `unknown`/soft fail chứ không phải `revoked`. Báo cáo riêng trạng thái và client behavior.
+Do not hammer CRL/OCSP endpoints outside permitted rates. Often an **unreachable OCSP responder** causes `unknown`/soft-fail rather than `revoked`. Report responder status and client behavior separately.
 
-## 10. Certificate Transparency và issuance monitoring
+## 10. Certificate Transparency and Issuance Monitoring
 
-### 10.1. CT giải quyết câu hỏi nào?
+### 10.1. What Question Does CT Answer?
 
-**Certificate Transparency (CT)** tạo logs có thể kiểm toán việc phát hành public TLS certificates. Nó giúp phát hiện **certificate được cấp ngoài ý muốn** cho domain thuộc tổ chức hoặc hỗ trợ điều tra issuance anomalies. Các public browser/trust programs có thể có **yêu cầu SCT/CT** riêng.
+**Certificate Transparency (CT)** provides auditable logs of public TLS certificate issuance, helping detect **unintended certificates** for corporate domains and investigate issuance anomalies. Public browsers/trust programs may impose specific **SCT/CT requirements**.
 
-CT **không thay thế** hostname/path verification hay revocation. Một certificate có mặt trong CT log không đồng nghĩa được cấp đúng quyền, không chứng minh client đang kết nối đúng endpoint; và private PKI thường không thuộc cùng nghĩa vụ công bố.
+CT **does not replace** hostname/path validation or revocation. Appearing in a CT log neither proves proper issuance authorization nor proves clients reach the right endpoint; private PKIs generally operate outside public CT obligations.
 
-### 10.2. Issuance inventory và deployment inventory khác nhau
+### 10.2. Issuance Inventory vs. Deployment Inventory
 
-| Inventory | Mục đích |
+| Inventory | Purpose |
 |---|---|
-| **Issued certificate inventory** | Có những cert nào được CA cấp cho domain, key/owner/expiry/CT status? |
-| **Deployed certificate inventory** | Những cert thực sự được **serve** ở LB/CDN/ingress/API/region nào? |
-| **Trusted CA inventory** | Những trust anchors nào có trên browser, OS, Java, container và IoT? |
-| **Revoked/retired inventory** | Cert/key nào đã revoke, rollback hoặc ngừng dùng? |
+| **Issued certificate inventory** | Which certs did CAs issue for our domains, and what are their keys/owners/expiry/CT status? |
+| **Deployed certificate inventory** | Which certs are actually **served** at each LB/CDN/ingress/API/region? |
+| **Trusted CA inventory** | Which trust anchors exist across browsers, OSes, Java, containers, and IoT? |
+| **Revoked/retired inventory** | Which certs/keys were revoked, rolled back, or retired? |
 
-Một wildcard cert được CA gia hạn nhưng load balancer vùng DR chưa cập nhật là một **deployment drift**, không phải lỗi issuance. Vì vậy cần **thử handshake từ mỗi vantage/route quan trọng** và đối chiếu fingerprint với desired state.
+A wildcard cert renewed by the CA yet missed on a DR load balancer is **deployment drift**, not an issuance error. Always **probe handshakes from key vantages/routes** and reconcile served fingerprints against desired state.
 
-### 10.3. DNS CAA và ownership
+### 10.3. DNS CAA and Ownership
 
-DNS **CAA** có thể giới hạn CA được phép cấp certificate cho domain theo semantics và validation process của CA. Nó là **kiểm soát issuance policy**, không phải bước client thực thi khi TLS handshake. **DNSSEC, CAA, CT và certificate path validation** giải quyết các vấn đề khác nhau; không dùng một thứ thay cho thứ còn lại.
+DNS **CAA** restricts which CAs may issue certificates for a domain per CA validation workflows. It is an **issuance policy control**, not a client check during TLS handshakes. **DNSSEC, CAA, CT, and certificate path validation** address distinct problems; never substitute one for another.
 
-## 11. Chuẩn bị kiểm thử có kiểm soát
+## 11. Preparing Controlled Testing
 
-### 11.1. Scope và quyền
+### 11.1. Scope and Authority
 
-Trước khi thực hiện bất kỳ TLS probe nào, cần biết:
+Before sending any TLS probe, document:
 
 ~~~yaml
-# MẪU KẾ HOẠCH; chỉ dùng tên và IP lab/reserved.
+# PLANNING SAMPLE; uses lab/reserved names and IPs only.
 assessment_id: TLS-LAB-008
 owner: network-security-team
 authorized_assets:
@@ -370,22 +370,22 @@ change_approval: pending-if-production
 status: planned-not-executed
 ~~~
 
-**Đây là ví dụ ý định, không phải cấu hình hay kết quả đã được áp dụng.** Không tự quét dải IP/cổng, thử hàng loạt tên ảo, bắn nhiều handshakes/s để “đo TLS load” trên production. Certificate transparency hoặc passive inventory có thể hỗ trợ xác định scope nhưng **không tự cấp quyền active scanning**.
+**This illustrates intent, not an applied config or executed result.** Never sweep IP/port ranges, brute-force virtual hostnames, or fire high-rate handshakes to “load-test TLS” in production. CT or passive inventories help define scope but **never authorize active scanning**.
 
-### 11.2. Chọn client đáng tin và ghi version
+### 11.2. Choosing Reliable Clients and Recording Versions
 
-Ghi:
+Record:
 
-- OS/architecture, version của **OpenSSL, curl, Java/JDK, browser hoặc platform TLS stack**.
-- Trust store đang được sử dụng: system roots, application bundle, `cacerts` hay explicit `CAfile`.
-- Thời điểm UTC, client clock/NTP và nơi xuất phát (Internet, VPN, VPC, Pod).
-- DNS resolver/path và kết quả A/AAAA/route.
-- SNI/reference hostname, IP/port thực tế, proxy settings, ALPN và network family.
-- Các security policies: root trust, mTLS expected, TLS1.2 allowed, revocation hard/soft fail.
+- OS/architecture and exact version of **OpenSSL, curl, Java/JDK, browser, or platform TLS stack**.
+- Active trust store: system roots, app bundle, `cacerts`, or explicit `CAfile`.
+- UTC timestamp, client clock/NTP sync, and origin point (Internet, VPN, VPC, Pod).
+- DNS resolver/path and A/AAAA/route results.
+- SNI/reference hostname, actual IP/port, proxy settings, ALPN, and address family.
+- Security policies: root trust, mTLS expected, TLS 1.2 allowed, revocation hard/soft fail.
 
-Không suy rằng hai công cụ có hành vi giống nhau: curl có thể dùng OpenSSL, Schannel, Secure Transport hoặc thư viện khác tùy bản build; Java JSSE có provider và truststore riêng.
+Never assume two tools behave identically: `curl` may use OpenSSL, Schannel, Secure Transport, or another TLS backend depending on build; Java JSSE uses its own providers and truststore.
 
-### 11.3. Thứ tự test hạn chế rủi ro
+### 11.3. Risk-Minimized Test Sequence
 
 ~~~mermaid
 flowchart TD
@@ -398,24 +398,24 @@ flowchart TD
     G --> H["Evidence/report and approved remediation"]
 ~~~
 
-Nếu endpoint là hệ thống điều khiển/OT hoặc legacy appliance nhạy cảm với handshake, ưu tiên **config review, owner phối hợp và điều kiện vendor đã cho phép**; một lệnh tưởng chỉ đọc vẫn tạo kết nối thật.
+If the endpoint is an OT/control system or legacy appliance sensitive to handshakes, prefer **read-only config review, owner coordination, and vendor-approved checks**; even “read-only” probes establish live connections.
 
-## 12. OpenSSL: kiểm tra một TLS endpoint với xác minh nghiêm ngặt
+## 12. OpenSSL: Inspecting a TLS Endpoint with Strict Verification
 
-### 12.1. Kiểm tra version công cụ
+### 12.1. Checking Tool Version
 
 ~~~bash
-# Chạy trên máy lab/managed test workstation.
+# Run on lab/managed test workstation.
 openssl version -a
 ~~~
 
-Các tùy chọn `s_client`, `verify` và tên thuật toán có thể khác giữa OpenSSL 1.1.1, 3.x và các TLS libraries khác. **Không sao chép output của một máy thành bằng chứng cho mọi client**.
+`s_client` flags, `verify` behavior, and algorithm names vary between OpenSSL 1.1.1, 3.x, and other libraries. **Never copy one machine's output as proof for every client.**
 
-### 12.2. TLS handshake, SNI và hostname verification
+### 12.2. TLS Handshake, SNI, and Hostname Verification
 
 ~~~bash
-# CHỈ chạy sau khi thay hostname bằng endpoint lab được phép.
-# Một TCP/TLS connection thật; không sửa server configuration.
+# Run ONLY after replacing hostname with an authorized lab endpoint.
+# Opens a real TCP/TLS connection; does not alter server configuration.
 openssl s_client \
   -connect api.lab.example.test:443 \
   -servername api.lab.example.test \
@@ -425,21 +425,21 @@ openssl s_client \
   < /dev/null
 ~~~
 
-Giải thích:
+Explanation:
 
-- `-connect` chọn TCP destination host/port.
-- `-servername` gửi hostname SNI để chọn certificate đúng virtual host.
-- `-verify_hostname` yêu cầu xác minh tên server theo reference identity.
-- `-verify_return_error` làm kiểm thử dừng khi gặp lỗi certificate verification; không nhầm handshake thành công với PKI thành công.
-- `-showcerts` in certificate chain **server đã gửi**, không bảo đảm là chain client đã dùng để xây trust path.
-- Chuyển input từ `/dev/null` giúp tránh nhập dữ liệu tương tác vô ý; bản thân command vẫn **tạo kết nối**.
+- `-connect` sets TCP target host/port.
+- `-servername` sends SNI hostname to select the right virtual-host certificate.
+- `-verify_hostname` enforces server identity verification against the reference name.
+- `-verify_return_error` aborts on certificate verification errors so handshake completion is not mistaken for PKI success.
+- `-showcerts` prints the certificate chain **sent by the server**, which may differ from the chain the client builds to a trust anchor.
+- Redirecting `/dev/null` prevents accidental interactive input, though the command still **initiates a live connection**.
 
-**Chỉ thấy `Verify return code: 0 (ok)` khi không cấu hình hostname verification không đủ chứng minh hostname match.** Phải ghi chính xác command/options, trust anchor/CAfile, thời điểm và output verification. Certificate validation có thể sử dụng OpenSSL default trust store khác browser/Java.
+**Seeing `Verify return code: 0 (ok)` without hostname verification configured does not prove hostname match.** Record exact commands/options, trust anchor/CAfile, timestamp, and verification output. OpenSSL's default trust store can differ from browsers or Java.
 
-### 12.3. Yêu cầu TLS 1.3
+### 12.3. Requiring TLS 1.3
 
 ~~~bash
-# Chỉ một handshake tới endpoint lab.
+# Single handshake against lab endpoint.
 openssl s_client \
   -connect api.lab.example.test:443 \
   -servername api.lab.example.test \
@@ -450,9 +450,9 @@ openssl s_client \
   < /dev/null
 ~~~
 
-`-tls1_3` **giới hạn phép thử** vào TLS 1.3. Nếu thất bại, nguyên nhân có thể là server không hỗ trợ, policy, middlebox, thiếu cipher/signature compatibility hoặc lỗi CA/hostname; cần xem loại lỗi thay vì suy ngay “TLS 1.3 bị tắt”.
+`-tls1_3` **constrains the probe** to TLS 1.3. Failure may stem from server support, policy, middleboxes, cipher/signature incompatibility, or CA/hostname errors; read the error type before concluding “TLS 1.3 is disabled.”
 
-### 12.4. Đánh giá TLS 1.2 theo policy
+### 12.4. Evaluating TLS 1.2 Against Policy
 
 ~~~bash
 openssl s_client \
@@ -465,9 +465,9 @@ openssl s_client \
   < /dev/null
 ~~~
 
-Nếu baseline chấp nhận TLS 1.2 với cấu hình đúng, handshake PASS có thể phù hợp. Nếu baseline yêu cầu TLS 1.3-only, **TLS 1.2 handshake thành công là sai chính sách** dù bản thân certificate đúng. Không ép bật SSLv3/TLS1.0 trên server để test; đánh giá protocol legacy có thể dùng **config read-only/inventory** hoặc controlled negative test do owner phê duyệt, không tạo nhiều probes.
+If the baseline allows TLS 1.2 with compliant settings, a passing handshake aligns with policy. If the baseline mandates TLS 1.3-only, a **succeeding TLS 1.2 handshake is a policy violation** even if the certificate is valid. Never temporarily enable SSLv3/TLS 1.0 on servers just to test them; evaluate legacy protocols via **read-only config/inventory** or owner-approved controlled negative tests without excessive probing.
 
-### 12.5. ALPN và HTTP/2
+### 12.5. ALPN and HTTP/2
 
 ~~~bash
 openssl s_client \
@@ -480,9 +480,9 @@ openssl s_client \
   < /dev/null
 ~~~
 
-ALPN output cho biết protocol được chọn cho phiên TLS/TCP. **HTTP/3 qua QUIC không được kiểm thử bằng cách chỉ đặt `-alpn h3` cho một kết nối TCP.** Cần client có QUIC/HTTP3 support, UDP path và test protocol phù hợp.
+ALPN output shows the protocol selected for the TLS/TCP session. **HTTP/3 over QUIC cannot be tested merely by passing `-alpn h3` on a TCP connection.** Use a QUIC/HTTP3-capable client over UDP with proper protocol tests.
 
-### 12.6. OCSP stapling
+### 12.6. OCSP Stapling
 
 ~~~bash
 openssl s_client \
@@ -494,38 +494,38 @@ openssl s_client \
   < /dev/null
 ~~~
 
-`-status` yêu cầu xem stapled OCSP response **nếu server cung cấp**. Không thấy staple là tình huống cần đánh giá theo policy, **không tự kết luận revoked**. Khi có response, cần đánh giá chữ ký/issuer/freshness và hành vi revocation checking của client thực.
+`-status` requests any stapled OCSP response **the server chooses to send**. Absent stapling warrants policy review, **not a conclusion of revocation**. When present, check signature/issuer/freshness and live client revocation behavior.
 
-## 13. OpenSSL: kiểm tra certificate file và CA chain ngoại tuyến
+## 13. OpenSSL: Offline Inspection of Certificate Files and CA Chains
 
-### 13.1. Đọc leaf certificate không dùng private key
+### 13.1. Reading a Leaf Certificate Without Private Keys
 
-Giả sử đội vận hành đã cung cấp file **public leaf certificate** `leaf-lab.pem` được phép sử dụng:
+Suppose operations provided an authorized **public leaf certificate** file `leaf-lab.pem`:
 
 ~~~bash
-# Không cần network access, không ghi đè file.
+# Requires no network access; does not modify files.
 openssl x509 -in leaf-lab.pem -noout -subject -issuer -serial -dates
 openssl x509 -in leaf-lab.pem -noout -fingerprint -sha256
 openssl x509 -in leaf-lab.pem -noout -ext subjectAltName
 openssl x509 -in leaf-lab.pem -noout -text
 ~~~
 
-`-text` hỗ trợ xem key usages, EKU, basic constraints, AIA, CRL distribution points và public key/signature algorithm. `openssl x509` là **parser của một certificate file**, không tự chứng minh file đó chính là certificate endpoint đang phục vụ hôm nay. Đối chiếu SHA-256 fingerprint với certificate **thu từ endpoint** trong cùng kiểm thử.
+`-text` reveals key usages, EKU, basic constraints, AIA, CRL distribution points, and public-key/signature algorithms. `openssl x509` **parses a static file**, which does not prove the endpoint serves that exact certificate today. Compare its SHA-256 fingerprint against the certificate **fetched live from the endpoint** during testing.
 
-### 13.2. Kiểm tra hạn còn lại
+### 13.2. Checking Remaining Validity
 
 ~~~bash
-# 2592000 giây = 30 ngày; exit 0 nếu còn hợp lệ vượt ngưỡng.
+# 2592000 seconds = 30 days; exits 0 if valid beyond threshold.
 openssl x509 -in leaf-lab.pem -noout -checkend 2592000
 ~~~
 
-Kết quả `Certificate will expire` hoặc exit code không đạt là dấu hiệu thời hạn còn lại **không vượt ngưỡng test**. Nó không có nghĩa certificate đã hết hạn ngay tại thời điểm đó. Ghi `NotAfter`, timestamp UTC và cả **certificate rotation plan**.
+`Certificate will expire` or a non-zero exit code indicates remaining validity **falls below the test threshold**, not necessarily that it is expired right now. Record `NotAfter`, UTC timestamp, and the **certificate rotation plan**.
 
-### 13.3. Xác minh với CA bundle được phê duyệt
+### 13.3. Verifying Against an Approved CA Bundle
 
 ~~~bash
-# File roots/intermediates do chủ hệ thống lab cung cấp.
-# Không nhập private key vào các lệnh này.
+# Root/intermediate files supplied by the lab owner.
+# Never pass private keys to these commands.
 openssl verify \
   -purpose sslserver \
   -verify_hostname api.lab.example.test \
@@ -534,25 +534,25 @@ openssl verify \
   leaf-lab.pem
 ~~~
 
-`-CAfile` cung cấp trust anchors được lựa chọn cho phép thử; `-untrusted` cung cấp intermediate certificates để **xây path**, không tự biến chúng thành trusted roots. `-purpose sslserver` yêu cầu mục đích TLS server theo semantics của OpenSSL. Với private PKI, **không cài trust anchor globally để che lỗi**; cung cấp chính xác root CA theo test profile.
+`-CAfile` supplies trust anchors chosen for this test; `-untrusted` supplies intermediates for **path building** without marking them trusted roots. `-purpose sslserver` enforces TLS server purpose per OpenSSL semantics. For private PKIs, **never install trust anchors globally to hide errors**; pass the exact root CA per test profile.
 
-### 13.4. Certificate file và server đang trình có thể khác nhau
+### 13.4. On-Disk Files vs. Live Served Certificates May Differ
 
-Một deploy pipeline có thể đặt `leaf-new.pem` trên disk nhưng proxy process chưa reload, secret volume chưa update, hoặc một vùng load balancer còn dùng cert cũ. Vì vậy cần:
+A pipeline may write `leaf-new.pem` to disk while the proxy never reloaded, a secret volume failed to sync, or one LB region serves an old cert. Therefore:
 
-1. Xem cert file tại source of truth với fingerprint/hash.
-2. Xem cert đang được **serve** bằng SNI từ từng endpoint/vantage.
-3. So fingerprint, NotAfter, SAN, issuer và chain; ghi UTC.
-4. Xác nhận LB/CDN/ingress secret mapping và rollout revision.
-5. Test **failover/DR/alternate hostnames** chứ không chỉ một instance.
+1. Check the cert file at the source of truth with its fingerprint/hash.
+2. Check the cert **actually served** with SNI from each endpoint/vantage.
+3. Compare fingerprint, NotAfter, SAN, issuer, and chain; record UTC.
+4. Confirm LB/CDN/ingress secret mappings and rollout revisions.
+5. Test **failover/DR/alternate hostnames**, not just a single instance.
 
-## 14. curl: xác minh TLS và kết quả HTTPS từ góc nhìn client
+## 14. curl: Verifying TLS and HTTPS from the Client Perspective
 
-### 14.1. Client request có hostname validation
+### 14.1. Client Request with Hostname Validation
 
 ~~~bash
-# CHỈ chạy trên endpoint HTTPS lab được phê duyệt.
-# Một HTTP GET, có giới hạn connect/total timeout, xác minh TLS mặc định.
+# Run ONLY against an authorized lab HTTPS endpoint.
+# Single HTTP GET with bounded connect/total timeouts and default TLS verification.
 curl --silent --show-error \
   --output /dev/null \
   --connect-timeout 5 \
@@ -561,14 +561,14 @@ curl --silent --show-error \
   https://api.lab.example.test/health
 ~~~
 
-Mặc định curl thường **xác minh certificate chain và hostname**, nhưng trust backend/bundle còn phụ thuộc bản build/cấu hình. `ssl_verify_result=0` cần được diễn giải cùng **curl exit status, backend, SNI/hostname, HTTP response và test source**; không coi mã `0` độc lập là bằng chứng mọi bước đều đúng.
+By default `curl` generally **validates certificate chain and hostname**, though trust backends/bundles depend on build and config. Interpret `ssl_verify_result=0` alongside **curl exit status, TLS backend, SNI/hostname, HTTP response, and test source**; never treat exit code `0` alone as blanket proof.
 
-`time_appconnect` là mốc elapsed time tới khi hoàn thành handshake theo libcurl, **không nhất thiết là thời gian TLS riêng lẻ**; khi có proxy/connection reuse/protocol khác, cần đọc đúng measurement semantics.
+`time_appconnect` measures elapsed time up to handshake completion per libcurl, **not strictly isolated TLS time**; proxies, connection reuse, and other protocols change measurement semantics.
 
-### 14.2. Private CA cho đúng một phép thử
+### 14.2. Private CA Scoped to One Test
 
 ~~~bash
-# Root CA public certificate của lab được phép, không phải private key.
+# Public root CA certificate for the authorized lab, never a private key.
 curl --silent --show-error \
   --cacert trusted-root-lab.pem \
   --connect-timeout 5 \
@@ -577,12 +577,12 @@ curl --silent --show-error \
   https://api.lab.example.test/health
 ~~~
 
-Việc dùng `--cacert` để chỉ định **CA đúng của môi trường riêng** khác căn bản với `-k/--insecure`. Đừng lấy một `trusted-root-lab.pem` không rõ nguồn rồi tin tất cả server ký bởi nó; phải quản lý certificate/trust anchor origin theo policy.
+Passing `--cacert` to trust a **specific private environment CA** differs fundamentally from `-k/--insecure`. Never blindly trust an unverified `trusted-root-lab.pem`; govern trust anchor origin per policy.
 
-### 14.3. Kiểm tra đúng IP nhưng vẫn giữ hostname/SNI
+### 14.3. Pinning an IP While Preserving Hostname/SNI
 
 ~~~bash
-# Chỉ dùng IP lab đã phê duyệt: giữ URL hostname cho TLS verification.
+# Use only an approved lab IP; keep URL hostname for TLS verification.
 curl --silent --show-error \
   --resolve api.lab.example.test:443:192.0.2.10 \
   --connect-timeout 5 \
@@ -591,14 +591,14 @@ curl --silent --show-error \
   https://api.lab.example.test/health
 ~~~
 
-`--resolve` gán kết quả name resolution cho một host:port **cụ thể của phép thử**, hữu ích khi kiểm tra ingress/LB cụ thể trong rollout. TLS SNI và reference hostname vẫn dựa trên tên trong URL. Nếu dùng `https://192.0.2.10/` thay vì hostname, client có thể đòi **IP SAN**, đây là **test khác**.
+`--resolve` overrides name resolution for a **specific test host:port**, useful for checking individual ingress/LB nodes during rollouts. TLS SNI and reference hostname still come from the URL. Calling `https://192.0.2.10/` instead requires an **IP SAN**, which is a **different test**.
 
-Trong môi trường dùng HTTP proxy, VPN, DNS override hay connection reuse, `--resolve` có thể không kiểm soát được đoạn đến server cuối như người đọc tưởng; cần xác định **route thực tế** và client proxy settings.
+Behind HTTP proxies, VPNs, DNS overrides, or connection reuse, `--resolve` may not target the backend directly as assumed; confirm the **actual route** and client proxy settings.
 
-### 14.4. IPv4 và IPv6
+### 14.4. IPv4 and IPv6
 
 ~~~bash
-# Chỉ chạy nếu lab có cả A/AAAA và IPv4/IPv6 connectivity được phép.
+# Run only if the lab has both A/AAAA and authorized IPv4/IPv6 paths.
 curl -4 --silent --show-error --max-time 12 \
   --output /dev/null https://api.lab.example.test/health
 
@@ -606,11 +606,11 @@ curl -6 --silent --show-error --max-time 12 \
   --output /dev/null https://api.lab.example.test/health
 ~~~
 
-Một phép thử IPv6 fail có thể vì client không có IPv6 route, DNS thiếu AAAA, firewall chặn, server không listen hoặc certificate sai; phải tìm **failure stage**. Nếu service được thiết kế IPv4-only, IPv6 failure không tự là lỗi security SLO, nhưng vẫn cần xác nhận IPv6 không có **đường quản trị ngoài policy**.
+An IPv6 test failure could mean no client IPv6 route, missing AAAA DNS, firewall block, no IPv6 listener, or wrong certificate; pinpoint the **failure stage**. If a service is intentionally IPv4-only, IPv6 failure is not a security SLO breach, though you should still verify IPv6 does not expose an **out-of-policy management path**.
 
-### 14.5. Không dùng `-k` để sửa kết quả
+### 14.5. Never Use `-k` to Fix Failing Results
 
-Các ví dụ sau **không được dùng làm tiêu chí PASS bảo mật**:
+The following **must never serve as security PASS criteria**:
 
 ~~~text
 curl -k https://api.lab.example.test/
@@ -618,59 +618,59 @@ curl --insecure https://api.lab.example.test/
 Application option: verify_tls = false
 ~~~
 
-Những tùy chọn này bỏ qua một hoặc nhiều bước TLS certificate verification và **có thể làm request thành công qua server giả/misconfigured**. Nếu muốn nghiên cứu nguyên nhân trong lab, có thể phân tích certificate/error bằng các công cụ đã duyệt, nhưng kết quả **strict client validation** mới là chuẩn đo.
+These options skip TLS certificate validation steps and **allow requests to succeed against spoofed or misconfigured servers**. While inspecting errors in a lab using approved tools is fine for root-cause analysis, **strict client validation** remains the pass standard.
 
-## 15. Java/JSSE: vì sao browser PASS còn ứng dụng Java FAIL?
+## 15. Java/JSSE: Why Do Browsers PASS While Java Apps FAIL?
 
-### 15.1. Truststore và runtime khác nhau
+### 15.1. Divergent Truststores and Runtimes
 
-Ứng dụng Java dùng JSSE/provider và trust material theo cấu hình. Trust có thể đến từ `cacerts`, một custom `javax.net.ssl.trustStore`, container image hoặc provider đặc biệt. Browser chạy trên hệ điều hành khác có thể sử dụng trust anchors khác, tự lấy intermediate, hoặc áp certificate policy khác.
+Java apps use JSSE/security providers and configured trust material—from `cacerts`, a custom `javax.net.ssl.trustStore`, container images, or specialized providers. OS browsers may use different trust anchors, fetch intermediates automatically, or enforce different certificate policies.
 
-**“Mở được bằng Chrome” không đủ chứng minh client Java sản xuất vào được.** Cần xác minh **đúng JDK/vendor/version, truststore, URL hostname, SNI và proxy** giống ứng dụng thật.
+**“Opens in Chrome” does not prove a production Java client can connect.** Verify with the **exact JDK vendor/version, truststore, URL hostname, SNI, and proxy** used by the application.
 
-### 15.2. Xem certificate server bằng keytool
+### 15.2. Inspecting Server Certificates with `keytool`
 
 ~~~bash
-# Chỉ kết nối tới host lab được cấp phép; không tải private key.
+# Connect only to an authorized lab host; never export private keys.
 keytool -printcert \
   -sslserver api.lab.example.test:443 \
   -rfc
 ~~~
 
-`keytool -printcert -sslserver` hữu ích để **in certificate được endpoint trình bày** theo công cụ/JDK, nhưng **không thay thế end-to-end JSSE application handshake với hostname/path validation**. Nên đối chiếu với `openssl s_client` và một request thật bằng runtime/application.
+`keytool -printcert -sslserver` is useful for **printing certificates presented by the endpoint** as seen by that JDK/tool, yet **does not replace an end-to-end JSSE application handshake with hostname and path validation**. Correlate with `openssl s_client` and real application runtime tests.
 
-### 15.3. Các lỗi Java thường gặp
+### 15.3. Common Java TLS Errors
 
-| Lỗi/thông điệp | Giả thuyết cần kiểm |
+| Error/Message | Hypotheses to Test |
 |---|---|
-| `PKIX path building failed` | Trust anchor/intermediate không tìm được, policy/path validation fail |
-| `unable to find valid certification path` | Root CA không được tin, chain thiếu hoặc policy mismatch |
+| `PKIX path building failed` | Missing trust anchor/intermediate, or policy/path validation failure |
+| `unable to find valid certification path` | Root CA untrusted, incomplete chain, or policy mismatch |
 | `No subject alternative DNS name matching ... found` | SAN hostname mismatch |
-| `CertificateExpiredException` | NotAfter đã qua theo clock client |
-| `CertificateNotYetValidException` | Clock sai hoặc NotBefore ở tương lai |
-| `handshake_failure` | TLS protocol/cipher/signature/client cert/SNI incompatibility |
-| `bad_certificate` / `certificate_required` | mTLS client auth failure hoặc certificate không hợp lệ |
-| `Received fatal alert: protocol_version` | Không có TLS version tương thích theo policy |
+| `CertificateExpiredException` | `NotAfter` passed relative to client clock |
+| `CertificateNotYetValidException` | Clock skew or `NotBefore` in the future |
+| `handshake_failure` | TLS protocol/cipher/signature/client-cert/SNI mismatch |
+| `bad_certificate` / `certificate_required` | mTLS client auth failure or invalid certificate |
+| `Received fatal alert: protocol_version` | No compatible TLS version permitted by policy |
 
-Tên lỗi chỉ là **gợi ý lớp vấn đề**, không chứng minh nguyên nhân cuối cùng. Xem complete exception chain, server/client audit và trust policy trước khi sửa. Đặc biệt, `handshake_failure` không đồng nghĩa certificate hết hạn.
+Error names only **hint at the problem class**, not the definitive root cause. Inspect full exception chains, server/client logs, and trust policies before changing settings. Specifically, `handshake_failure` does not mean an expired certificate.
 
-### 15.4. Debug đúng mức
+### 15.4. Appropriately Scoped Debugging
 
-Java có TLS/JSSE debug options (chẳng hạn `javax.net.debug`) nhưng **có thể sinh log rất chi tiết về handshake, names, certs và security-sensitive context**. Chỉ bật ở lab/canary với retention/permissions được phê duyệt; không đưa toàn bộ debug output vào public ticket. Trong production, ưu tiên **structured error codes, certificate fingerprints, truststore revision và correlation IDs**.
+Java offers TLS/JSSE debug flags (e.g., `javax.net.debug`), which **emit verbose logs of handshakes, names, certs, and security-sensitive context**. Enable them only in labs/canaries under approved retention/access controls; never paste raw debug dumps into public tickets. In production, rely on **structured error codes, certificate fingerprints, truststore revisions, and correlation IDs**.
 
-### 15.5. Cách sửa có trách nhiệm
+### 15.5. Responsible Remediation
 
-- Sửa server **full chain** trước khi tùy tiện thay truststore trên hàng nghìn clients.
-- Nếu dùng private CA thật, triển khai **root/intermediate trust material được phê duyệt** theo lifecycle.
-- Sửa SAN/hostname/URL chính xác; không tắt endpoint identification trong `HttpsURLConnection`, OkHttp hoặc custom TrustManager.
-- Kiểm tra JDK crypto policy/provider không reject signature/cipher đã lỗi thời.
-- Test lại bằng **runtime thật** sau thay đổi và so với negative certificate cases.
+- Fix the server's **full chain** before altering truststores across thousands of clients.
+- For genuine private CAs, distribute **approved root/intermediate trust material** through lifecycle tooling.
+- Fix SANs/hostnames/URLs properly; never disable endpoint identification in `HttpsURLConnection`, OkHttp, or custom `TrustManager`s.
+- Check that JDK crypto policies/providers are not rejecting deprecated signatures/ciphers in use.
+- Retest with the **live application runtime** post-fix and run negative certificate cases.
 
-## 16. Mutual TLS: kiểm tra cả server và client certificate
+## 16. Mutual TLS: Checking Both Server and Client Certificates
 
-### 16.1. Server-auth TLS và mTLS
+### 16.1. Server-Auth TLS vs. mTLS
 
-Trong TLS server authentication thông thường, **client xác minh server certificate**; user/application authentication có thể diễn ra sau TLS qua OAuth, cookies hoặc cơ chế khác. Với **mutual TLS (mTLS)**, server cũng yêu cầu/xác minh **client certificate**, tạo ranh giới xác thực hai chiều. mTLS phổ biến trong API-to-API, service mesh, device fleets và network management.
+In standard server-authenticated TLS, the **client validates the server certificate**; user/app auth may follow via OAuth, cookies, or tokens. With **mutual TLS (mTLS)**, the server also requests and validates a **client certificate**, establishing bidirectional cryptographic authentication—common in API-to-API traffic, service meshes, device fleets, and network management.
 
 ~~~mermaid
 sequenceDiagram
@@ -678,32 +678,32 @@ sequenceDiagram
     participant S as Protected Server
     C->>S: ClientHello (SNI/ALPN)
     S-->>C: Server certificate
-    S-->>C: CertificateRequest (nếu yêu cầu client auth)
+    S-->>C: CertificateRequest (if client auth required)
     C->>S: Client certificate + proof of private key
-    Note over C,S: Mỗi bên xác thực peer theo chính sách riêng
+    Note over C,S: Each side validates peer per its own policy
     C->>S: Encrypted application request
     S->>C: Response / authorization decision
 ~~~
 
-**mTLS chỉ xác minh danh tính cryptographic của client theo trust policy.** Nó không tự quyết định “service A được sửa IAM hay đọc database B”; cần **authorization** theo certificate identity/SPIFFE ID/role/resource/action và kiểm toán.
+**mTLS verifies only the client's cryptographic identity under trust policy.** It does not determine whether “service A may edit IAM or read database B”; pair it with **authorization** by certificate identity/SPIFFE ID/role/resource/action and auditing.
 
-### 16.2. Những kiểm tra cần có ở mTLS
+### 16.2. Required Checks in mTLS
 
-| Phía client kiểm tra server | Phía server kiểm tra client |
+| Client Checking Server | Server Checking Client |
 |---|---|
-| Đúng hostname/SAN server, trust CA và hạn | Certificate client có chain dẫn tới CA cho phép |
-| Server key usages/EKU phù hợp | Client certificate usage/EKU phù hợp, thường clientAuth |
-| TLS protocol/cipher được phép | Client thực sự chứng minh sở hữu private key |
-| Revocation/policy theo trust profile | Identity mapping/authorization/expiry/revocation theo policy |
-| Server certificate rotation mượt | Client certificate rotation/revocation và session behavior |
+| Correct server hostname/SAN, trusted CA, and validity | Client certificate chains to an allowed CA |
+| Valid server key usages/EKU | Client certificate usage/EKU valid, typically `clientAuth` |
+| Permitted TLS protocol/cipher | Client proves possession of private key |
+| Revocation/policy per trust profile | Identity mapping/authorization/expiry/revocation per policy |
+| Smooth server certificate rotation | Client certificate rotation/revocation and session behavior |
 
-**Không đánh đồng cùng một CA với cùng quyền**: nhiều client certificates được CA cấp có thể thuộc những principals khác nhau; authorize theo **service identity** chứ không chỉ “chain signed by org CA”.
+**Never equate sharing a CA with sharing permissions**: many client certificates from one CA belong to distinct principals; authorize by **service identity**, not merely “signed by org CA.”
 
-### 16.3. Lab request có client certificate
+### 16.3. Lab Request with a Client Certificate
 
 ~~~bash
-# Chỉ trong lab được ủy quyền, với client cert/key do lab sở hữu.
-# Không sao chép private key vào chat, ticket hoặc repo.
+# Authorized lab only, using lab-owned client cert/key.
+# Never paste private keys into chat, tickets, or repos.
 curl --silent --show-error \
   --cacert trusted-server-ca-lab.pem \
   --cert client-lab.pem \
@@ -714,38 +714,38 @@ curl --silent --show-error \
   https://mtls.lab.example.test/health
 ~~~
 
-Nếu client cert/key không hợp lệ hoặc không có quyền, server có thể từ chối ở TLS handshake hoặc trả **HTTP 401/403** sau khi handshake, tùy kiến trúc. Ghi rõ điểm thất bại. Không kết luận “mTLS bật” chỉ vì server có option `client_auth` trong file cấu hình; cần test **client có/không có certificate** tại đúng listener.
+With an invalid or unauthorized client cert/key, the server may abort at the TLS handshake or return **HTTP 401/403** afterward, depending on architecture. Record the exact rejection point. Never conclude “mTLS is enabled” merely from `client_auth` in a config file; test **with and without a client certificate** on the actual listener.
 
-### 16.4. Negative tests cho mTLS
+### 16.4. Negative Tests for mTLS
 
-Trong môi trường lab:
+In a lab environment:
 
-1. **Không có client certificate:** request bị deny theo design nếu listener yêu cầu mTLS.
-2. **Client certificate từ CA không tin:** bị từ chối đúng lớp.
-3. **Client certificate hết hạn/not yet valid:** bị reject theo policy.
-4. **Certificate đúng CA nhưng không được cấp role:** TLS có thể PASS, application authorization phải DENY.
-5. **Client certificate hợp lệ đúng identity:** request hợp lệ ALLOW với logs gắn certificate identity.
-6. **Revoked client credential:** behavior phù hợp revocation/session policy, cả **phiên đang mở** khi yêu cầu.
+1. **No client certificate:** rejected as designed if the listener enforces mTLS.
+2. **Client certificate from untrusted CA:** rejected at the appropriate layer.
+3. **Expired/not-yet-valid client certificate:** rejected per policy.
+4. **Valid CA, insufficient role:** TLS may PASS, application authorization must DENY.
+5. **Valid client certificate with right identity:** permitted request returns ALLOW with logs recording certificate identity.
+6. **Revoked client credential:** behaves per revocation/session policy, including **open sessions** where required.
 
-Không tạo/chia sẻ forged certificates cho production identities để thử lừa hệ thống. Có thể dùng **test CA và test identities** được tổ chức sở hữu; certificate rotation/CRL/OCSP behavior cần xem policy runtime.
+Never forge or share certificates impersonating production identities. Use **organization-owned test CAs and test identities**; inspect runtime policies for certificate rotation and CRL/OCSP handling.
 
-### 16.5. Service mesh mTLS
+### 16.5. Service Mesh mTLS
 
-Trong Kubernetes service mesh, sidecar/ambient proxy có thể xác thực **workload identity** cho Pod-to-Pod traffic. Một Pod có thể gửi HTTP plaintext tới local sidecar, sidecar dùng mTLS đến sidecar khác, rồi target service nhận plaintext hoặc tiếp tục TLS khác tùy kiến trúc.
+In a Kubernetes service mesh, sidecars/ambient proxies authenticate **workload identities** for pod-to-pod traffic. A pod may send plaintext HTTP to its local sidecar, which uses mTLS to the peer sidecar, which may deliver plaintext or re-encrypted TLS to the target service depending on setup.
 
-Kiểm thử nên nêu:
+Testing should cover:
 
-- **Strict/permissive mTLS** mode và có fallback plaintext không?
-- Identity được cấp bởi trust domain/CA nào, thời hạn/certificate rotation?
-- Policy authorization có restrict đúng **source identity → destination/port/action**?
-- CNI NetworkPolicy, gateway ingress/egress và hostNetwork có đi vòng mesh không?
-- Metrics/audit có chứng minh **thực tế lưu lượng đi qua mTLS** hay chỉ nói policy được khai báo?
+- **Strict vs. permissive mTLS** mode and whether plaintext fallback exists.
+- Which trust domain/CA issues identities, plus lifetimes/rotation.
+- Whether authorization policies restrict exact **source identity → destination/port/action**.
+- Whether CNI NetworkPolicies, ingress/egress gateways, or `hostNetwork` bypass the mesh.
+- Whether metrics/audits prove **live traffic uses mTLS** rather than YAML intent alone.
 
-Một service mesh report “mTLS enabled” không chứng minh browser client tới public ingress có certificate đúng; đó là **TLS segment khác**.
+A service mesh reporting “mTLS enabled” does not verify public ingress certificates seen by browsers—that is a **separate TLS segment**.
 
-## 17. Nhiều TLS segments: CDN, WAF, reverse proxy, ingress và backend
+## 17. Multiple TLS Segments: CDN, WAF, Reverse Proxy, Ingress, and Backend
 
-### 17.1. Mô hình thực tế
+### 17.1. Real-World Topology
 
 ~~~mermaid
 flowchart LR
@@ -758,54 +758,54 @@ flowchart LR
     ING -. "Mesh identity and policy" .-> APP
 ~~~
 
-Với mỗi segment, cần xác định:
+For each segment, map:
 
-| Segment | Client làm validation | Reference identity | Trust policy |
+| Segment | Validating Client | Reference Identity | Trust Policy |
 |---|---|---|---|
 | A: Browser → CDN | Browser/OS | Public hostname | Browser/public CA program |
-| B: CDN → origin/LB | CDN provider/origin connector | Origin hostname/SNI theo cấu hình | Public CA/private origin CA/pinning theo sản phẩm |
+| B: CDN → origin/LB | CDN provider/origin connector | Configured origin hostname/SNI | Public CA/private origin CA/pinning per product |
 | C: LB → ingress | LB client stack | Internal service hostname | Managed CA/private trust bundle |
-| D: Mesh → service | Workload proxy | Service/workload identity, có thể URI SAN | Mesh trust domain, identity & authorization policy |
+| D: Mesh → service | Workload proxy | Service/workload identity, often URI SAN | Mesh trust domain, identity & authz policy |
 
-**Một lần chạy OpenSSL từ laptop chỉ đánh giá segment A**, trừ khi bạn có đường truy cập đã được phê duyệt vào từng segment khác. Không khẳng định “end-to-end TLS” nếu giữa các segments tồn tại plaintext hop.
+**Running OpenSSL from a laptop tests only segment A**, unless you have authorized access inside each downstream segment. Never claim “end-to-end TLS” if plaintext hops exist between segments.
 
-### 17.2. Origin không được validate là lỗ hổng ẩn
+### 17.2. Unvalidated Origins Are Hidden Vulnerabilities
 
-Một CDN có thể trình certificate public hoàn hảo cho browser nhưng kết nối origin bằng cơ chế không kiểm tra tên/trust đúng, hoặc dùng HTTP plaintext do cấu hình. Khi điều tra, kiểm tra **origin TLS mode, hostname verification, CA pinning/approved trust profile, fallback behavior và logs**.
+A CDN can present a spotless public certificate to browsers yet connect to its origin without verifying hostname/trust, or even fall back to plaintext HTTP. Inspect **origin TLS mode, hostname verification, CA pinning/approved trust profiles, fallback behavior, and logs**.
 
-Không bật `ignore certificate errors` ở edge-to-origin chỉ vì origin dùng private CA; hãy triển khai **origin CA/certificate phù hợp** và strict verification theo hướng dẫn nhà cung cấp.
+Never enable `ignore certificate errors` on edge-to-origin links because the origin uses a private CA; deploy **approved origin CAs/certificates** with strict verification per provider guidance.
 
-### 17.3. SNI và multi-tenant load balancer
+### 17.3. SNI and Multi-Tenant Load Balancers
 
-Cùng một IP/port có thể serve nhiều certificates theo SNI. Nếu `openssl s_client` không đặt SNI chính xác, tool có thể thấy default certificate và báo lỗi không đại diện cho service thật. Ngược lại, test chỉ tên `api.example.test` có thể bỏ sót `admin.example.test` trên cùng LB nhưng dùng cert khác.
+One IP/port can serve multiple certificates by SNI. Without exact SNI, `openssl s_client` may fetch a default certificate unrepresentative of the service. Conversely, testing `api.example.test` alone may miss `admin.example.test` on the same LB serving a different certificate.
 
-Cần ma trận **hostname × endpoint/IP × region × protocol × trust profile**, được giới hạn về scope và tần suất. Với hệ multi-tenant, không thử các tên của tenant khác nếu không có quyền.
+Test a scoped, rate-limited matrix of **hostname × endpoint/IP × region × protocol × trust profile**. In multi-tenant systems, never probe other tenants' hostnames without authorization.
 
-### 17.4. IPv4, IPv6 và failover drift
+### 17.4. IPv4, IPv6, and Failover Drift
 
-Một FQDN có nhiều A/AAAA records và traffic load-balanced. Một lần resolve có thể vào node A; lần sau sang node B. Trong giai đoạn certificate rotation:
+An FQDN with multiple A/AAAA records balances across nodes. One lookup hits node A; the next hits node B. During certificate rotation:
 
-- Node A trình certificate mới.
-- Node B trình certificate cũ nhưng vẫn hợp lệ.
-- DR site trình certificate đã hết hạn.
-- IPv6 frontend dùng secret bị thiếu intermediate.
+- Node A serves the new certificate.
+- Node B serves the old (still valid) certificate.
+- The DR site serves an expired certificate.
+- The IPv6 frontend mounts a secret missing an intermediate.
 
-Dashboard toàn dịch vụ có thể “xanh” nếu probe chỉ trúng node A. Chọn **điểm đo phù hợp cho từng route/vantage**, có inventory và report per-endpoint fingerprint/expiry.
+An aggregate service dashboard may stay “green” if probes only hit node A. Place **measurement points covering each critical route/vantage**, tracking per-endpoint fingerprints and expiry.
 
-### 17.5. Private endpoints và VPN
+### 17.5. Private Endpoints and VPNs
 
-VPN tunnel `UP` không chứng minh ứng dụng bên trong TLS đúng. Một endpoint dùng DNS split-horizon có thể trả IP private ở văn phòng và IP public ngoài Internet. Kiểm thử từ **mỗi context được hỗ trợ** với đúng hostname, SNI, trust store và firewall authorization. Nếu private endpoint chỉ được truy cập qua ZTNA, **không mở public port chỉ để TLS scan**.
+A VPN tunnel showing `UP` does not guarantee TLS inside works properly. Split-horizon DNS may return private IPs on-site and public IPs externally. Test from **each supported network context** with proper hostname, SNI, trust store, and firewall access. If a private endpoint is reachable only via ZTNA, **never open a public port just to scan TLS**.
 
-## 18. STARTTLS và các dịch vụ không phải HTTPS
+## 18. STARTTLS and Non-HTTPS Services
 
-### 18.1. Explicit TLS upgrade
+### 18.1. Explicit TLS Upgrades
 
-SMTP, IMAP, POP3, LDAP và một số protocol có thể bắt đầu kết nối ở dạng application protocol rồi **nâng lên TLS** thông qua STARTTLS hoặc cơ chế tương ứng. Phép thử kết nối TLS trực tiếp như `s_client -connect host:25` có thể thất bại vì **server chưa nhận ClientHello ở đầu phiên**; điều đó không tự nghĩa server không hỗ trợ TLS.
+SMTP, IMAP, POP3, LDAP, and other protocols can begin in application plaintext and **upgrade to TLS** via STARTTLS or similar commands. Direct TLS probes like `s_client -connect host:25` fail because **the server does not expect ClientHello initially**; that does not mean TLS is unsupported.
 
-### 18.2. Ví dụ SMTP STARTTLS có quyền
+### 18.2. Authorized SMTP STARTTLS Example
 
 ~~~bash
-# Chỉ với SMTP relay lab do tổ chức kiểm soát, không gửi email.
+# Only against an organization-controlled lab SMTP relay; send no emails.
 openssl s_client \
   -connect mail.lab.example.test:587 \
   -starttls smtp \
@@ -815,38 +815,38 @@ openssl s_client \
   < /dev/null
 ~~~
 
-Ở SMTP, **opportunistic STARTTLS** có thể cho phép fallback sang plaintext tùy policy. Một TLS handshake thành công **không chứng minh** ứng dụng bắt buộc encryption hoặc có chống downgrade. Với email, các chính sách bổ sung như MTA-STS/DANE (khi được triển khai đúng) có thể ảnh hưởng khả năng thực thi, nên cần test **policy/negative path** chứ không chỉ “STARTTLS advertised”.
+In SMTP, **opportunistic STARTTLS** may permit plaintext fallback depending on policy. A passing TLS handshake **does not prove** encryption is mandatory or downgrade-resistant. For mail, policies like MTA-STS/DANE (when properly deployed) affect enforcement, so test **policy and negative downgrade paths** rather than only checking “STARTTLS advertised.”
 
-### 18.3. Protocol-aware checks
+### 18.3. Protocol-Aware Checks
 
-- **LDAP StartTLS:** phân biệt `ldap://` + StartTLS với `ldaps://` implicit TLS, và kiểm tra hostname/cert đúng server.
-- **IMAP/POP3:** xác nhận implicit TLS hoặc STARTTLS được yêu cầu theo client policy.
-- **Databases:** PostgreSQL/MySQL/SQL Server có SSL/TLS modes, hostname verification và driver config riêng.
-- **MQTT/gRPC:** xác minh TLS identity, client authentication, ALPN và application authorization.
-- **Service mesh:** certificate identity có thể là `URI SAN`/SPIFFE ID, không phải DNS server hostname truyền thống; cần đúng verifier.
+- **LDAP StartTLS:** distinguish `ldap://` + StartTLS from implicit `ldaps://`, and verify server hostname/cert properly.
+- **IMAP/POP3:** verify implicit TLS or mandatory STARTTLS per client policy.
+- **Databases:** PostgreSQL/MySQL/SQL Server have distinct SSL/TLS modes, hostname verification, and driver settings.
+- **MQTT/gRPC:** verify TLS identity, client auth, ALPN, and app authorization.
+- **Service meshes:** certificate identity may be a `URI SAN`/SPIFFE ID rather than a traditional DNS server hostname; use the appropriate verifier.
 
-Không lấy một lệnh OpenSSL HTTPS áp nguyên sang protocol khác rồi diễn giải mọi lỗi handshake thành “cấu hình server yếu”.
+Never blindly copy an HTTPS OpenSSL command onto another protocol and blame any handshake error on “weak server config.”
 
-## 19. HTTP/3, QUIC và certificate validation
+## 19. HTTP/3, QUIC, and Certificate Validation
 
-HTTP/3 sử dụng **QUIC trên UDP** và TLS 1.3 handshake integration. Có thể cùng một FQDN nhưng hai listeners TCP/443 và UDP/443 đi qua khác LB/firewall/CDN paths.
+HTTP/3 uses **QUIC over UDP** with integrated TLS 1.3 handshakes. The same FQDN may route TCP/443 and UDP/443 listeners through different LB/firewall/CDN paths.
 
-### 19.1. Điều gì cần kiểm tra?
+### 19.1. What Needs Testing?
 
-| Câu hỏi | Phương pháp |
+| Question | Method |
 |---|---|
-| HTTP/3 có được client hỗ trợ và dùng thật? | Client build/runtime supporting HTTP3, protocol negotiation/response info |
-| UDP/443 có reachable? | Approved QUIC client request và network policy logs |
-| Certificate identity có hợp lệ? | TLS 1.3 identity verification của QUIC client với hostname |
-| HTTP/3 path có khác HTTP/2? | So kết quả từ cùng client vantage và FQDN |
-| Có fallback không? | Client behavior khi UDP bị chặn, không chủ động thay firewall production |
-| ECH/HTTPS DNS records ảnh hưởng gì? | Client DNS/HTTPS record policy, visible vs protected names |
+| Is HTTP/3 supported and actually used by clients? | HTTP/3-capable client build/runtime, negotiation/response info |
+| Is UDP/443 reachable? | Approved QUIC client request and network policy logs |
+| Is certificate identity valid? | QUIC client's TLS 1.3 identity check against hostname |
+| Does HTTP/3 path differ from HTTP/2? | Compare results from same client vantage and FQDN |
+| How does fallback behave? | Client behavior when UDP is blocked, without altering prod firewalls |
+| Do ECH/HTTPS DNS records affect behavior? | Client DNS/HTTPS record policy, visible vs. protected names |
 
-### 19.2. Ví dụ client có hỗ trợ HTTP/3
+### 19.2. HTTP/3-Capable Client Example
 
 ~~~bash
-# Chỉ khi curl build có HTTP/3 support và endpoint test được duyệt.
-# Nếu curl không có feature, không suy server không hỗ trợ HTTP3.
+# Only when curl build supports HTTP/3 and endpoint is authorized.
+# If curl lacks HTTP/3 support, do not conclude the server lacks HTTP/3.
 curl --http3-only \
   --silent --show-error \
   --connect-timeout 5 \
@@ -855,127 +855,127 @@ curl --http3-only \
   https://api.lab.example.test/health
 ~~~
 
-`curl --http3-only` yêu cầu HTTP/3 (nếu hỗ trợ), không thay cho strict certificate verification. `openssl s_client` trên TCP không tự kiểm thử QUIC/HTTP3 certificate path, vì transport/protocol khác. Một phép thử HTTP/3 thất bại còn có thể là **UDP firewall/NAT/MTU issue**, không chỉ certificate.
+`curl --http3-only` enforces HTTP/3 (if built in) and does not substitute for strict certificate validation. `openssl s_client` over TCP cannot test QUIC/HTTP3 certificate paths, as transport and protocol differ. HTTP/3 failures can also stem from **UDP firewall/NAT/MTU issues**, not just certificates.
 
-### 19.3. Không đồng nhất transport upgrade và identity
+### 19.3. Do Not Conflate Transport Upgrades with Identity
 
-HTTP/3 nâng hiệu năng ở một số tình huống nhưng không thay đổi nguyên tắc: **client vẫn phải xác thực đúng server identity**. QUIC Connection ID không phải chứng chỉ, không là user ID và không thay SAN/trust validation.
+HTTP/3 improves performance in certain scenarios without changing core security rules: **clients must still authenticate exact server identity**. A QUIC Connection ID is neither a certificate nor a user ID, and does not replace SAN/trust validation.
 
-## 20. Lỗi phổ biến và cách khoanh vùng theo lớp
+## 20. Common Errors and Layer-by-Layer Isolation
 
-| Triệu chứng | Khả năng cần kiểm | Dấu hiệu/bằng chứng |
+| Symptom | Possibilities to Check | Signals/Evidence |
 |---|---|---|
-| TCP connect timeout | DNS/route/ACL/VPN/LB/network issue | Route/firewall, client vantage, destination IP |
-| TCP connection refused | Không có listener, policy reject, node sai | Host listener/LB health, network logs |
-| TLS handshake thành công nhưng hostname FAIL | SAN không chứa reference name, SNI sai | Leaf SAN, chosen hostname, SNI, client validator |
-| `unable to get local issuer certificate` | Chain thiếu hoặc truststore không đủ | `-showcerts`, root/intermediate mapping |
-| `self-signed certificate` | Private CA không tin hoặc self-signed leaf ngoài policy | Trust anchor, PKI ownership |
-| `certificate has expired` | `NotAfter` qua thời điểm client | UTC clock, served cert fingerprint |
-| `certificate is not yet valid` | `NotBefore` ở tương lai hoặc client clock lệch | Cert validity và time sync |
-| `hostname mismatch` | Wrong SAN, URL hostname, proxy certificate | SAN `dNSName`/`iPAddress`, reference identity |
-| `unsupported protocol` / `protocol_version` | TLS version policy/client compatibility | Negotiated/forced version, middleboxes |
-| `no shared cipher` / `handshake_failure` | Cipher/signature/group mismatch, client cert, SNI | Client/server TLS debug theo quyền |
-| `certificate_required` | mTLS bắt buộc client certificate | Listener policy, cert issuer/identity |
-| mTLS handshake PASS nhưng HTTP 403 | Authentication succeeded, authorization deny | Service policy/RBAC, identity mapping |
-| TLS1.3 PASS, TLS1.2 FAIL | Server 1.3-only hoặc policy/stack khác | Actual config và expected baseline |
-| IPv4 PASS, IPv6 cert FAIL | LB v6 khác cert/chain/route | Per-address/region test, served fingerprint |
-| Browser PASS, Java PKIX FAIL | Truststores, AIA, runtime policies khác nhau | Java JDK/truststore/chain, actual JSSE test |
-| Node A PASS, Node B FAIL | Rotation/config drift | Fingerprints per node, deployment version |
-| Cert trên disk đúng, endpoint vẫn cũ | Reload/secret mount/ingress sync thiếu | Served cert fingerprint, reload logs |
-| OCSP stapling missing | Server không staple, option/policy khác | `-status`, client revocation policy |
-| TLS OK nhưng HTTP 502/503 | Gateway/backend outage | HTTP status, LB/ingress upstream logs |
-| HSTS warning/browser block | Security policy/history, certificate failure | Browser behavior, HSTS config |
-| QUIC fail, TCP HTTPS OK | UDP block, QUIC stack/MTU/policy | UDP path, HTTP3 feature, server logs |
-| TLS alert unknown_ca | CA không tin ở phía đang validate | mTLS direction, CA bundle |
-| Generic reset in TLS | Middlebox/IDS/IPS, server reject, app close | Network captures/firewall and TLS logs |
-| Certificate mới nhưng pinning FAIL | Client pin còn khóa/cert cũ, rotation kế hoạch sai | Pin policy, app release, approved rollout |
+| TCP connect timeout | DNS/route/ACL/VPN/LB/network issue | Routes/firewall, client vantage, target IP |
+| TCP connection refused | No listener, policy reject, wrong node | Host listener/LB health, network logs |
+| TLS handshake succeeds, hostname FAIL | SAN lacks reference name, wrong SNI | Leaf SAN, target hostname, SNI, client validator |
+| `unable to get local issuer certificate` | Incomplete chain or insufficient truststore | `-showcerts`, root/intermediate mapping |
+| `self-signed certificate` | Untrusted private CA or out-of-policy self-signed leaf | Trust anchor, PKI ownership |
+| `certificate has expired` | `NotAfter` past client clock | UTC clock, served cert fingerprint |
+| `certificate is not yet valid` | `NotBefore` in future or skewed client clock | Cert validity and time sync |
+| `hostname mismatch` | Wrong SAN, URL hostname, proxy cert | SAN `dNSName`/`iPAddress`, reference identity |
+| `unsupported protocol` / `protocol_version` | TLS version policy/client mismatch | Negotiated/forced version, middleboxes |
+| `no shared cipher` / `handshake_failure` | Cipher/signature/group mismatch, client cert, SNI | Authorized client/server TLS debug |
+| `certificate_required` | mTLS requires client certificate | Listener policy, cert issuer/identity |
+| mTLS handshake PASS, HTTP 403 | Authentication succeeded, authorization denied | Service policy/RBAC, identity mapping |
+| TLS 1.3 PASS, TLS 1.2 FAIL | Server 1.3-only or policy/stack difference | Actual config vs. expected baseline |
+| IPv4 PASS, IPv6 cert FAIL | IPv6 LB has different cert/chain/route | Per-address/region test, served fingerprint |
+| Browser PASS, Java PKIX FAIL | Different truststores, AIA, runtime policies | Java JDK/truststore/chain, live JSSE test |
+| Node A PASS, Node B FAIL | Rotation/config drift | Per-node fingerprints, deployment revision |
+| Disk cert right, endpoint serves old | Missing reload/secret mount/ingress sync | Served cert fingerprint, reload logs |
+| OCSP stapling missing | Server does not staple, different option/policy | `-status`, client revocation policy |
+| TLS OK, HTTP 502/503 | Gateway/backend outage | HTTP status, LB/ingress upstream logs |
+| HSTS warning/browser block | Security policy/history, cert failure | Browser behavior, HSTS config |
+| QUIC fail, TCP HTTPS OK | UDP blocked, QUIC stack/MTU/policy | UDP path, HTTP/3 support, server logs |
+| TLS alert `unknown_ca` | CA untrusted by validating peer | mTLS direction, CA bundle |
+| Generic reset mid-TLS | Middlebox/IDS/IPS, server reject, app close | Captures/firewall and TLS logs |
+| New cert causes pinning FAIL | Client pins old key/cert, bad rotation plan | Pin policy, app release, approved rollout |
 
-### 20.1. Chẩn đoán theo thứ tự, không mở quyền bừa bãi
+### 20.1. Diagnose in Order—Never Relax Controls Blindly
 
-1. Xác định **client, hostname, port, IP/protocol, UTC time và lỗi đúng lúc nào**.
-2. Kiểm tra DNS/routing/transport trước khi quy lỗi CA.
-3. Kiểm tra **SNI và hostname verification**.
-4. Ghi leaf fingerprint, SAN, issuer, validity và served chain.
-5. Xác minh trust anchor/truststore **của client bị lỗi**, không chỉ máy của analyst.
-6. Đọc TLS handshake version/cipher/signature/ALPN/mTLS requirements.
-7. Xác định có TLS termination/re-encryption, IPv6/DR/alternate node khác không.
-8. Kiểm tra revocation/CT/policy chỉ khi thuộc bài toán.
-9. Nếu TLS thành công nhưng app fail, chuyển sang HTTP/application/authorization.
-10. Thực hiện sửa cấu hình có review/rollback, test lại **cả ALLOW và DENY**.
+1. Capture **client, hostname, port, IP/protocol, UTC time, and exact failure stage**.
+2. Check DNS/routing/transport before blaming the CA.
+3. Check **SNI and hostname verification**.
+4. Record leaf fingerprint, SAN, issuer, validity, and served chain.
+5. Check the trust anchor/truststore **of the failing client**, not just the analyst's laptop.
+6. Inspect negotiated TLS version/cipher/signature/ALPN/mTLS settings.
+7. Check for TLS termination/re-encryption, IPv6/DR/alternate nodes.
+8. Inspect revocation/CT/policy if relevant to the case.
+9. If TLS succeeds and the app fails, move to HTTP/application/authorization.
+10. Apply reviewed fixes with rollback ready, and retest **both ALLOW and DENY**.
 
-**Không sửa bằng cách tắt certificate verification hoặc nới TLS xuống giao thức cũ**. Những cách này có thể làm lỗi biến mất nhưng đồng thời phá ranh giới bảo vệ.
+**Never fix errors by disabling certificate verification or downgrading to legacy TLS protocols.** That hides the symptom while tearing down the security boundary.
 
-## 21. Tư duy đánh giá bảo mật: TLS là một ranh giới, không phải toàn bộ kiến trúc
+## 21. Security Evaluation Mindset: TLS Is One Boundary, Not the Whole Architecture
 
-### 21.1. Threat modeling cho endpoint certificate
+### 21.1. Endpoint Certificate Threat Modeling
 
 ~~~mermaid
 flowchart TD
     C["Authorized client"] --> DNS["Resolver / network"]
     DNS --> EDGE["TLS frontend: CDN/LB/ingress"]
     EDGE --> BACK["TLS/mTLS backend"]
-    ATT["Misrouting / MITM / compromised trust"] -. "Có thể thay đổi peer" .-> DNS
+    ATT["Misrouting / MITM / compromised trust"] -. "Can change peer" .-> DNS
     ROT["Certificate rotation drift"] -. "Expired / wrong certificate" .-> EDGE
     CA["CA / key custody / policy"] -. "Trust and issuance" .-> EDGE
     AUTH["Application authorization"] -. "Role/identity enforcement" .-> BACK
     OBS["Telemetry and verification"] -. "Detect path + trust deviations" .-> EDGE
 ~~~
 
-| Rủi ro | Kết quả đáng ngại | Kiểm soát cần đánh giá |
+| Risk | Concerning Outcome | Controls to Evaluate |
 |---|---|---|
-| Hostname verification bị tắt | Client có thể chấp nhận certificate cho host khác | Strict SAN/reference identity validation |
-| Root CA lạ được thêm globally | Phạm vi CA trust bị mở rộng ngoài ý định | Truststore governance, least privilege, root inventory |
-| Private key server bị lộ | Attacker có thể giả server khi các điều kiện phù hợp | HSM/KMS/key custody, rotation/revocation, incident response |
-| Certificate thiếu intermediate | Một số clients/regions không kết nối được | Full-chain deployment, real-client testing |
-| Certificate hết hạn | Outage/TLS warning hoặc client fail closed | Monitoring, automation, rotation rehearsals |
-| TLS1.0/legacy cipher còn mở | Downgrade/legacy crypto risk theo policy | Protocol/cipher baseline và client compatibility |
-| SNI default certificate sai | Virtual host hoặc failover nhận sai danh tính | Per-SNI route/region verification |
-| CDN→origin không xác minh CA/SAN | Frontend hợp lệ nhưng upstream có trust gap | Strict origin validation và private CA profile |
-| mTLS chỉ kiểm CA, không kiểm role | Client bất kỳ có cert trong CA được vượt quyền | Service identity authorization per action |
-| IPv6 hoặc DR cert drift | Một số users mất kết nối/nhận sai cert | Coverage IPv4/IPv6/DR, dynamic inventory |
-| CT issuance bất thường | Certificate ngoài ý muốn được cấp | Issuance monitoring và CA response |
-| OCSP unavailable/misinterpreted | False fail hoặc revocation blind spot | Client policy, cached response handling, HA |
-| Session re-use/long-lived connections | Rollout chưa tác động phiên cũ | Client reconnection/restart/TTL testing |
-| Malware ở endpoint | TLS vẫn được dùng để gửi dữ liệu trái phép | EDR, egress controls, app authorization, DLP theo scope |
+| Hostname verification disabled | Client may accept a cert for another host | Strict SAN/reference identity validation |
+| Unfamiliar root CA added globally | CA trust scope expanded unintentionally | Truststore governance, least privilege, root inventory |
+| Server private key exposed | Attacker can impersonate server under suitable conditions | HSM/KMS/key custody, rotation/revocation, IR |
+| Missing intermediate certificate | Some clients/regions fail to connect | Full-chain deployment, real-client testing |
+| Expired certificate | Outage/TLS warnings or client fail-closed | Monitoring, automation, rotation drills |
+| TLS 1.0/legacy ciphers left open | Downgrade/legacy crypto exposure per policy | Protocol/cipher baseline and client compatibility |
+| Wrong SNI default certificate | Virtual hosts or failover receive wrong identity | Per-SNI route/region verification |
+| CDN→origin skips CA/SAN checks | Frontend valid while upstream has trust gap | Strict origin validation and private CA profile |
+| mTLS checks CA only, not role | Any client with org-CA cert bypasses access | Service-identity authorization per action |
+| IPv6 or DR cert drift | Subset of users lose access/get wrong cert | IPv4/IPv6/DR coverage, dynamic inventory |
+| Anomalous CT issuance | Unintended certificate issued | Issuance monitoring and CA response |
+| OCSP unavailable/misread | False failures or revocation blind spots | Client policy, cached responses, HA |
+| Session reuse/long-lived conns | Rollout does not affect open sessions | Client reconnection/restart/TTL testing |
+| Endpoint malware | TLS still carries unauthorized exfiltration | EDR, egress controls, app authz, DLP per scope |
 
-**Không kết luận “có certificate hợp lệ nên chống được mọi MITM”.** Một attacker có quyền thay truststore, nắm private key, điều khiển endpoint hoặc thông qua proxy được client tin có thể làm thay đổi threat model. TLS bảo vệ mạnh khi **danh tính và trust decision được thực thi đúng**.
+**Never conclude “valid certificate means immune to all MITM.”** An attacker able to alter truststores, access private keys, compromise endpoints, or abuse a client-trusted proxy changes the threat model. TLS protects strongly only when **identity and trust decisions are strictly enforced**.
 
-### 21.2. Bảo vệ lớp mạng hỗ trợ TLS
+### 21.2. Network Layers Supporting TLS
 
-- **Segmentation/firewall:** hạn chế ai được kết nối tới service và protocol/port nào; không thay TLS identity validation.
-- **VPN/ZTNA:** cung cấp network access policy; đường đi được cho phép vẫn cần TLS verify và app authorization.
-- **IDS/IPS/WAF:** có thể quan sát handshake/metadata hoặc plaintext tại termination được ủy quyền; không suy từ passive sensor rằng đã đọc được HTTPS body.
-- **DNS security:** giảm nguy cơ chuyển hướng DNS, nhưng client vẫn cần xác minh hostname của certificate.
-- **Cloud security groups/ingress policies:** hạn chế direct-to-origin bypass, cả IPv4 và IPv6.
-- **Endpoint hardening:** giữ truststore an toàn, ngăn malware thay CA/policy hoặc đọc private keys.
+- **Segmentation/firewalls:** restrict who can reach services and on which ports/protocols; do not replace TLS identity checks.
+- **VPN/ZTNA:** enforce network access policy; allowed paths still need TLS verification and app authorization.
+- **IDS/IPS/WAF:** inspect handshakes/metadata or plaintext at authorized termination points; never claim passive sensors inspect encrypted HTTPS bodies.
+- **DNS security:** reduces DNS redirection risk, yet clients must still verify certificate hostnames.
+- **Cloud security groups/ingress policies:** block direct-to-origin bypass over both IPv4 and IPv6.
+- **Endpoint hardening:** protect truststores and prevent malware from adding CAs or stealing private keys.
 
-### 21.3. Xác minh chính sách không lấn sang khai thác
+### 21.3. Policy Verification Without Crossing Into Exploitation
 
-Kiểm tra TLS nên ưu tiên **hợp đồng bảo mật có thể xác minh và negative test trong lab**. Không brute-force ciphers/cert keys, không quét hàng loạt host công khai, không dùng kỹ thuật ép downgrade hay TLS renegotiation stress lên production. Những bài kiểm tra cần lưu lượng bất thường phải có **môi trường tách biệt và approval cụ thể**.
+TLS checks should prioritize **verifiable security contracts and lab negative tests**. Never brute-force ciphers/cert keys, mass-scan public hosts, or run downgrade/renegotiation stress attacks against production. Tests generating abnormal traffic require an **isolated environment and explicit approval**.
 
-## 22. Giám sát chứng chỉ, thay mới và chống regression
+## 22. Certificate Monitoring, Rotation, and Anti-Regression
 
-### 22.1. Theo dõi từ phía client thay vì chỉ file trên disk
+### 22.1. Monitor from Client Perspectives, Not Disk Files Alone
 
-Một hệ thống có thể tự gia hạn certificate qua ACME/CA nhưng vẫn phục vụ certificate cũ do chưa reload proxy. Vì vậy giám sát cần **active TLS probe** từ đúng user/network vantage tới những hostname/LB paths quan trọng.
+Automation (ACME/CA) may renew a certificate on disk while an un-reloaded proxy keeps serving the expired one. Monitoring therefore needs **active TLS probes** from representative user/network vantages to critical hostnames/LB paths.
 
-### 22.2. Bộ metrics/alerts thiết yếu
+### 22.2. Essential Metrics and Alerts
 
-| Nhóm | Tín hiệu | Điều kiện đáng xem |
+| Group | Signal | Condition to Watch |
 |---|---|---|
-| **Expiry** | Served leaf `NotAfter` / số giây còn hạn | Dưới warning/critical thresholds theo rotation SLO |
-| **Hostname** | SAN match đúng FQDN/IP | Bất kỳ mismatch trên endpoint production |
-| **Chain** | Trusted path theo client profile | Bất kỳ failure đối với supported clients |
-| **Fingerprint** | Served leaf fingerprint per route | Thay đổi ngoài change window, hoặc node drift |
-| **TLS config** | Negotiated TLS version/cipher/ALPN | Version trái baseline, client compatibility fail |
-| **mTLS** | Client certificate handshake/authorization errors | Unexpected denies, expired workloads, wrong trust domain |
-| **Revocation** | OCSP/CRL data/freshness khi policy yêu cầu | Stale/missing/unknown theo chính sách, không suy revoked |
-| **Availability** | Strict HTTPS synthetic success/latency | User-visible failures hoặc handshake error surge |
-| **Coverage** | Expected probes/actual probes, zones/IP stacks | Mất telemetry/route chưa được kiểm |
+| **Expiry** | Served leaf `NotAfter` / seconds remaining | Below warning/critical thresholds per rotation SLO |
+| **Hostname** | SAN match against FQDN/IP | Any mismatch on production endpoints |
+| **Chain** | Trusted path per client profile | Any failure across supported clients |
+| **Fingerprint** | Served leaf fingerprint per route | Unplanned change outside change window, or node drift |
+| **TLS config** | Negotiated TLS version/cipher/ALPN | Out-of-baseline versions, client compatibility failures |
+| **mTLS** | Client cert handshake/authorization errors | Unexpected denies, expired workloads, wrong trust domain |
+| **Revocation** | OCSP/CRL status/freshness when required | Stale/missing/unknown per policy (do not infer revoked) |
+| **Availability** | Strict HTTPS synthetic success/latency | User-visible failures or handshake error spikes |
+| **Coverage** | Expected probes vs. actual probes, zones/IP stacks | Telemetry gaps or unmonitored routes |
 
-**Probe không chạy không đồng nghĩa TLS healthy.** Hiển thị `UNKNOWN/NO DATA` và đo availability của monitoring system riêng, không chuyển absence thành PASS.
+**A silent/stopped probe does not mean TLS is healthy.** Surface `UNKNOWN/NO DATA` and monitor probe coverage separately—never turn absent data into PASS.
 
-### 22.3. Rotation lifecycle
+### 22.3. Rotation Lifecycle
 
 ~~~mermaid
 flowchart TD
@@ -983,32 +983,32 @@ flowchart TD
     C --> V["Validate SAN/chain/EKU/key/expiry"]
     V --> ST["Stage to canary endpoint"]
     ST --> P{"Strict client validation succeeds?"}
-    P -- "Không" --> FIX["Fix chain/name/trust/config"]
+    P -- "No" --> FIX["Fix chain/name/trust/config"]
     FIX --> ST
-    P -- "Có" --> DEP["Deploy to all TLS termination points"]
+    P -- "Yes" --> DEP["Deploy to all TLS termination points"]
     DEP --> POST["Verify served fingerprint per region/SNI/IP"]
     POST --> N{"Drift or failure?"}
-    N -- "Có" --> R["Rollback within security policy and investigate"]
-    N -- "Không" --> MON["Monitor expiry and retire old credential"]
+    N -- "Yes" --> R["Rollback within security policy and investigate"]
+    N -- "No" --> MON["Monitor expiry and retire old credential"]
 ~~~
 
-Lưu ý:
+Notes:
 
-1. Certificate mới phải có **reference names/SANs** đủ cho những endpoints thực sự được hỗ trợ.
-2. Intermediate/CA chains phải đúng theo các **client trust stores** quan trọng.
-3. Backend mTLS client certificates và root rotation có thể cần **overlap trust window** để tránh outage.
-4. Key rotation/private key storage cần HSM/KMS/ACL theo rủi ro; không in private key trong logs.
-5. Thử **canary + negative tests** trước rollout; không chỉ kiểm tra một endpoint từ máy deployer.
-6. Có khả năng phục hồi nếu failover node/DR route trả old certificate.
-7. Khi certificate/key bị compromise, xem **revoke, rotate và incident escalation** theo policy, không đợi expiry.
+1. New certificates must carry **reference names/SANs** covering every supported endpoint.
+2. Intermediate/CA chains must satisfy key **client trust stores**.
+3. Backend mTLS client certificates and root rotations may need an **overlapping trust window** to prevent outages.
+4. Key rotation and private-key storage require HSM/KMS/ACLs aligned to risk; never print private keys in logs.
+5. Run **canary + negative tests** before full rollout; never test only one endpoint from the deployer's laptop.
+6. Ensure recovery if failover nodes/DR routes serve old certificates.
+7. On certificate/key compromise, execute **revocation, rotation, and incident escalation** per policy—never wait for expiry.
 
-### 22.4. Cảnh báo theo thời hạn còn lại
+### 22.4. Remaining-Validity Alerting
 
-Ví dụ tổ chức đặt warning khi còn **30 ngày** và critical khi còn **7 ngày**, song đây **không phải ngưỡng bắt buộc cho mọi hệ thống**. Với short-lived certificates, phải đặt alert phù hợp chu kỳ tự động phát hành/renew; một cert chỉ còn vài ngày có thể **bình thường** nếu tự thay vài giờ một lần. Đánh giá **khả năng renew thành công, served cert transition và time to expiry** cùng nhau.
+An organization might set warning at **30 days** and critical at **7 days**, though these are **not universal mandatory thresholds**. For short-lived certificates, align alerts to automated renewal cadences; a few days remaining can be **normal** when certificates rotate every few hours. Track **renewal success, served cert transitions, and time to expiry** together.
 
-### 22.5. Recheck sau đổi CA và truststore
+### 22.5. Rechecking After CA and Truststore Changes
 
-Thay CA root hoặc deprecate root cũ có thể làm browser PASS còn Java/embedded clients FAIL. Có thể cần staged rollout:
+Rotating a root CA or retiring an old root can leave browsers passing while Java/embedded clients fail. Staged rollouts help:
 
 ~~~text
 Before:
@@ -1027,69 +1027,69 @@ After:
   Preserve validation and change evidence
 ~~~
 
-**Giữ một root đã ngừng tin mãi mãi để tránh lỗi client không phải phương án bền vững.** Cần theo dõi các runtime chưa được nâng cấp và có kế hoạch thay thế.
+**Keeping a distrusted root forever to spare old clients is unsustainable.** Track un-upgraded runtimes and drive retirement plans.
 
-## 23. Ma trận 45 trường hợp kiểm thử TLS/certificate endpoint
+## 23. Matrix of 45 TLS/Certificate Endpoint Test Cases
 
-Ma trận này định nghĩa **phép thử cần làm** và **tiêu chí có thể kiểm chứng**, không khẳng định chúng đã chạy. Những negative tests về certificate sai/CA không tin/expired hoặc client mTLS giả định dùng **lab test CA/test certificates**; không gây lỗi lên production hay thử giả mạo người dùng/tenant khác.
+This matrix defines **tests to perform** and **verifiable criteria**, not assertions that they have run. Negative tests for wrong/untrusted/expired certs or mTLS assume **lab test CAs/test certificates**; never break production or impersonate real users/tenants.
 
-| ID | Kịch bản / mục tiêu | Cách xác minh trong phạm vi cho phép | PASS khi |
+| ID | Scenario / Objective | Verification Within Scope | PASS When |
 |---|---|---|---|
-| **ID-01** | Đúng hostname/port/asset inventory | So requested FQDN, IP, owner và TLS listener | Endpoint thuộc scope, target xác định |
-| **ID-02** | Client, truststore và thời gian rõ ràng | Lưu tool/runtime version, UTC, CA source | Có thể tái lập kết quả |
-| **ID-03** | DNS A/AAAA có mapping đúng | Resolver/route/approved endpoint records | Không gắn nhầm DNS result với certificate identity |
-| **ID-04** | SNI được gửi đúng | Explicit `-servername`, served leaf | Virtual host phù hợp reference name |
-| **ID-05** | Không dùng bypass verification | Review commands/client config | Không có `-k`, trust-all hoặc disabled verifier |
-| **SAN-01** | SAN DNS match đúng hostname | Strict client/`verify_hostname` | Valid name được chấp nhận |
-| **SAN-02** | SAN DNS sai tên | Controlled wrong-cert lab endpoint | Strict client DENY |
-| **SAN-03** | Wildcard một nhãn | `*.example.test` với `api.example.test` lab | Đúng policy match behavior |
-| **SAN-04** | Wildcard không phủ apex/nhiều nhãn | Test apex/sub-subdomain trong lab | Mismatch bị từ chối |
-| **SAN-05** | URL IP literal dùng IP SAN | Test certificate có `iPAddress` SAN | Đúng IP match policy |
-| **SAN-06** | DNS SAN không thay IP SAN | URL IP literal, certificate chỉ DNS SAN | DENY khi không có IP identity hợp lệ |
-| **SAN-07** | CN-only certificate | Test client hiện đại có strict SAN checking | Không dựa vào CN fallback ngoài policy |
-| **SAN-08** | IPv4/IPv6 có name match cùng FQDN | Dual-stack vantage, strict client | Mỗi route trả certificate hợp lệ |
-| **PKI-01** | Chuỗi server gửi đủ intermediates | `-showcerts`, chain inventory | Các client hỗ trợ xác minh được |
-| **PKI-02** | Root CA/trust anchor đúng | Public/private trust profile | Không tin root ngoài chính sách |
-| **PKI-03** | Leaf/intermediate constraints đúng | `openssl verify` + extensions review | CA/leaf roles và path constraints hợp lệ |
-| **PKI-04** | EKU/keyUsage phù hợp | Certificate parse + client TLS validation | ServerAuth/clientAuth theo vị trí và policy |
-| **PKI-05** | Certificate chưa hết hạn | UTC, `NotBefore/NotAfter`, strict client | Trong khoảng hiệu lực |
-| **PKI-06** | Cert hết hạn/not yet valid bị từ chối | Test-only certificate/time context | DENY đúng lớp, không đổi production clock |
-| **PKI-07** | Thuật toán/key length đạt baseline | Leaf/chain signature/public key inspection | Đáp ứng approved crypto policy |
-| **PKI-08** | Revocation/OCSP/CRL được diễn giải đúng | Stapling/policy/response validity | Không nhầm missing với revoked hoặc GOOD với toàn bộ trust |
-| **TLS-01** | TLS 1.3 handshake và validation | `s_client -tls1_3` với strict verification | Negotiated TLS1.3 theo baseline |
-| **TLS-02** | TLS 1.2 compatibility khi được phép | `s_client -tls1_2` với strict verification | Accept/reject theo approved policy |
-| **TLS-03** | TLS1.0/1.1/SSL bị giới hạn | Read-only config review/lab negative test | Deprecated versions không được mở trái policy |
-| **TLS-04** | Negotiated cipher/signature/group | Handshake details, policy review | Không có crypto bị cấm |
-| **TLS-05** | ALPN phù hợp ứng dụng | TLS negotiation + HTTP client check | `h2`/`http/1.1` theo design |
-| **TLS-06** | HTTP/3/QUIC kiểm thử đúng transport | Client có H3 support, UDP path | Cert trust và user request đạt theo design |
-| **TLS-07** | TLS1.3 PFS được hiểu đúng | Protocol/key agreement review | Không dùng server RSA key như universal decrypt |
-| **TLS-08** | TLS thành công nhưng app authorization riêng | HTTPS request và app response | Không gộp TLS PASS với business PASS |
-| **MTLS-01** | Có client certificate hợp lệ | Lab client cert và đúng server trust | Mutual authentication theo policy |
-| **MTLS-02** | Không có client cert | Controlled lab client không cấp cert | DENY nếu listener bắt buộc mTLS |
-| **MTLS-03** | Client cert từ CA không tin | Lab untrusted client cert | DENY theo server trust policy |
-| **MTLS-04** | Cert đúng CA nhưng role không đủ | Authorized lab identity với scope hẹp | TLS có thể PASS, app access DENY |
-| **MTLS-05** | Client cert rotation/revocation | Test-only cert lifecycle | Behavior và session handling đúng chính sách |
-| **EDGE-01** | Public edge certificate hợp lệ | Browser-like strict client from Internet vantage | SAN/chain/TLS đầy đủ |
-| **EDGE-02** | CDN→origin có strict verification | Origin connector config/log + controlled test | Không bỏ origin CA/hostname check |
-| **EDGE-03** | Ingress→backend mTLS đúng identity | Service mesh/proxy TLS + authz audit | Không cho unapproved workload |
-| **EDGE-04** | Mỗi SNI virtual host đúng cert | Approved host matrix, đúng SNI | Không serve default/wrong cert |
-| **EDGE-05** | Multi-region/DR rotation nhất quán | Fingerprint/expiry per region/route | Không node nào trả cert lỗi/trái policy |
-| **EDGE-06** | STARTTLS/implicit TLS được phân biệt | Lab SMTP/LDAP/client tests | Bắt buộc encryption theo protocol contract |
-| **OBS-01** | Served cert so với desired inventory | Fingerprint + deployment metadata | File/config và cert served khớp |
-| **OBS-02** | Expiry monitor báo trước hạn | Synthetic check, alert window | Cảnh báo theo rotation SLA/SLO |
-| **OBS-03** | No-data được phát hiện | Simulate missed probes ở lab | UNKNOWN/monitoring alert, không false PASS |
-| **OBS-04** | Audit không lộ private key | Evidence/report review | Chỉ public cert metadata và approved logs |
-| **OBS-05** | Remediation/rollback có regression test | Canary, negative/positive clients, DR | Sửa lỗi nhưng không nới trust/TLS sai policy |
+| **ID-01** | Correct hostname/port/asset inventory | Match requested FQDN, IP, owner, and TLS listener | Endpoint in scope, target unambiguous |
+| **ID-02** | Clear client, truststore, and time context | Record tool/runtime version, UTC, CA source | Results are reproducible |
+| **ID-03** | Valid DNS A/AAAA mapping | Resolver/route/approved endpoint records | DNS result not confused with cert identity |
+| **ID-04** | Correct SNI sent | Explicit `-servername`, served leaf | Virtual host matches reference name |
+| **ID-05** | No verification bypasses | Review commands/client config | No `-k`, trust-all, or disabled verifier |
+| **SAN-01** | SAN DNS matches exact hostname | Strict client/`verify_hostname` | Valid name accepted |
+| **SAN-02** | SAN DNS mismatches name | Controlled wrong-cert lab endpoint | Strict client DENY |
+| **SAN-03** | Single-label wildcard | `*.example.test` with `api.example.test` in lab | Matches policy behavior |
+| **SAN-04** | Wildcard excludes apex/multi-label | Test apex/sub-subdomain in lab | Mismatch rejected |
+| **SAN-05** | Literal IP URL uses IP SAN | Test cert with `iPAddress` SAN | Matches IP validation policy |
+| **SAN-06** | DNS SAN does not substitute IP SAN | Literal IP URL, cert with DNS SAN only | DENY without valid IP identity |
+| **SAN-07** | CN-only certificate | Modern client with strict SAN checking | No reliance on out-of-policy CN fallback |
+| **SAN-08** | IPv4/IPv6 match same FQDN | Dual-stack vantage, strict client | Both paths serve valid cert |
+| **PKI-01** | Server sends full intermediate chain | `-showcerts`, chain inventory | Supported clients validate cleanly |
+| **PKI-02** | Correct root CA/trust anchor | Public/private trust profile | Out-of-policy roots untrusted |
+| **PKI-03** | Valid leaf/intermediate constraints | `openssl verify` + extensions review | CA/leaf roles and path constraints valid |
+| **PKI-04** | Appropriate EKU/keyUsage | Certificate parse + client TLS validation | `serverAuth`/`clientAuth` per role/policy |
+| **PKI-05** | Certificate within validity window | UTC, `NotBefore/NotAfter`, strict client | Inside validity interval |
+| **PKI-06** | Expired/not-yet-valid cert rejected | Test-only cert/time context | Rejected at TLS layer; prod clock untouched |
+| **PKI-07** | Algorithms/key sizes meet baseline | Leaf/chain signature/public-key inspection | Compliant with approved crypto policy |
+| **PKI-08** | Revocation/OCSP/CRL properly interpreted | Stapling/policy/response validity | Missing staple ≠ revoked; GOOD ≠ full trust |
+| **TLS-01** | TLS 1.3 handshake and validation | `s_client -tls1_3` with strict verification | TLS 1.3 negotiated per baseline |
+| **TLS-02** | TLS 1.2 compatibility where allowed | `s_client -tls1_2` with strict verification | Accepted/rejected per approved policy |
+| **TLS-03** | TLS 1.0/1.1/SSL restricted | Read-only config review/lab negative test | Deprecated versions not open against policy |
+| **TLS-04** | Negotiated cipher/signature/group | Handshake details, policy review | No prohibited cryptography |
+| **TLS-05** | Application-appropriate ALPN | TLS negotiation + HTTP client check | `h2`/`http/1.1` per design |
+| **TLS-06** | HTTP/3/QUIC tested on right transport | H3-capable client, UDP path | Cert trust and user request succeed per design |
+| **TLS-07** | TLS 1.3 PFS understood accurately | Protocol/key agreement review | Server RSA key not treated as universal decrypt |
+| **TLS-08** | TLS success separate from app authz | HTTPS request and app response | TLS PASS not conflated with business PASS |
+| **MTLS-01** | Valid client certificate | Lab client cert and matching server trust | Mutual auth succeeds per policy |
+| **MTLS-02** | Missing client certificate | Controlled lab client with no cert | DENY if listener enforces mTLS |
+| **MTLS-03** | Client cert from untrusted CA | Lab untrusted client cert | DENY per server trust policy |
+| **MTLS-04** | Valid CA cert, insufficient role | Authorized lab identity with narrow scope | TLS may PASS; app access DENY |
+| **MTLS-05** | Client cert rotation/revocation | Test-only cert lifecycle | Behavior and sessions follow policy |
+| **EDGE-01** | Valid public edge certificate | Browser-like strict client from Internet vantage | Full SAN/chain/TLS compliance |
+| **EDGE-02** | CDN→origin uses strict verification | Origin connector config/logs + controlled test | Origin CA/hostname checks enabled |
+| **EDGE-03** | Ingress→backend mTLS right identity | Service mesh/proxy TLS + authz audit | Unapproved workloads blocked |
+| **EDGE-04** | Each SNI virtual host serves right cert | Approved host matrix, exact SNI | No default/wrong cert served |
+| **EDGE-05** | Multi-region/DR rotation consistency | Fingerprint/expiry per region/route | No node serves stale/non-compliant cert |
+| **EDGE-06** | STARTTLS vs. implicit TLS distinguished | Lab SMTP/LDAP/client tests | Encryption enforced per protocol contract |
+| **OBS-01** | Served cert matches desired inventory | Fingerprint + deployment metadata | Disk/config and served cert match |
+| **OBS-02** | Expiry monitor alerts before deadline | Synthetic check, alert window | Alerts align with rotation SLA/SLO |
+| **OBS-03** | No-data condition detected | Simulate missed probes in lab | UNKNOWN/monitoring alert, no false PASS |
+| **OBS-04** | Audits never leak private keys | Evidence/report review | Only public cert metadata and approved logs |
+| **OBS-05** | Remediation/rollback regression tested | Canary, positive/negative clients, DR | Fixes do not weaken trust/TLS policy |
 
 ### 23.1. PASS, FAIL, INCONCLUSIVE
 
-- **PASS** khi có đủ bằng chứng cho điều kiện test, gồm **đúng endpoint + đúng truststore/client + đúng kết quả**. Negative test PASS nghĩa strict client **từ chối đúng certificate/client identity trái phép**.
-- **FAIL** khi một đường được phép không kết nối do certificate sai/chain thiếu, client chấp nhận cert trái policy, mTLS cho identity không được phép qua hoặc TLS configuration lệch baseline.
-- **INCONCLUSIVE** khi DNS sai, backend down, firewall chặn trước TLS, TLS client không hỗ trợ protocol đang test, OCSP/stapling data thiếu mà chưa biết policy, certificate được quan sát từ IP/route khác hoặc không đủ logs/coverage.
+- **PASS** when evidence verifies every test condition: **right endpoint + right truststore/client + expected outcome**. A negative test PASS means a strict client **properly rejected an invalid certificate or unauthorized identity**.
+- **FAIL** when an allowed path fails due to wrong cert/missing chain, a client accepts an out-of-policy cert, mTLS admits an unauthorized identity, or TLS settings violate baseline.
+- **INCONCLUSIVE** when DNS fails, backend is down, a firewall blocks prior to TLS, the client lacks the tested protocol, OCSP/stapling policy is unknown, the cert came from another IP/route, or logs/coverage are insufficient.
 
-**Không coi timeout từ IP không được phép là TLS validation PASS**: nếu handshake chưa diễn ra, không có certificate nào được client kiểm tra. Muốn xác minh hostname deny phải dùng **endpoint lab khỏe** và chứng minh request bị từ chối tại **certificate verification**.
+**Never score a timeout from a blocked IP as TLS validation PASS**: if no handshake occurred, no certificate was validated. To prove hostname rejection, use a **healthy lab endpoint** and show the **certificate verifier rejected it**.
 
-### 23.2. Mẫu evidence cho một test
+### 23.2. Sample Evidence Record
 
 ~~~yaml
 test_id: SAN-02
@@ -1120,13 +1120,13 @@ evidence:
 result: pending-execution
 ~~~
 
-Không dùng `result: PASS` trong hồ sơ khi chưa chạy và phân tích kết quả. Không chụp hoặc lưu **server/client private key** vào ticket.
+Never populate `result: PASS` before running and analyzing the test. Never attach or store **server/client private keys** in tickets.
 
-## 24. Case study 1 — Browser truy cập được, Java service lỗi PKIX sau rotation
+## 24. Case Study 1 — Browser Connects, Java Service Fails PKIX After Rotation
 
-### 24.1. Bối cảnh giả định
+### 24.1. Hypothetical Context
 
-Một đội Platform thay certificate cho `api.lab.example.test` thông qua public CA. Họ mở browser từ máy làm việc và thấy HTTPS hoạt động, nên kết luận triển khai thành công. Tuy nhiên microservice Java chạy trong một container bắt đầu báo:
+A Platform team rotates the certificate for `api.lab.example.test` via a public CA. They open Chrome on a workstation, see HTTPS working, and declare success. However, a containerized Java microservice begins failing:
 
 ~~~text
 SSLHandshakeException
@@ -1134,7 +1134,7 @@ SSLHandshakeException
   unable to find valid certification path to requested target
 ~~~
 
-Đồng thời:
+Meanwhile:
 
 ~~~text
 Browser on managed workstation: HTTPS PASS
@@ -1146,9 +1146,9 @@ CDN/WAF status: healthy
 Server-sent intermediates: one expected intermediate missing
 ~~~
 
-Đây là **tình huống giả định dùng để đào tạo**, không phải kết quả của một hệ thống thật.
+This is a **hypothetical training scenario**, not output from a real system.
 
-### 24.2. Vì sao chỉ xem cert leaf chưa đủ?
+### 24.2. Why Inspecting Only the Leaf Is Not Enough
 
 ~~~mermaid
 flowchart LR
@@ -1160,39 +1160,39 @@ flowchart LR
     J2 -. "Different trust/cache state" .-> PASS
 ~~~
 
-Browser có thể **đã có intermediate trong cache** hoặc có khả năng tự lấy AIA, trong khi một Java runtime không có chain đầy đủ. Việc Java B PASS cũng không chứng minh server bundle đúng; có thể do truststore khác hoặc startup/connection cache.
+The browser may have **cached the intermediate** or fetched it via AIA, whereas a Java runtime lacks the complete chain. Container B passing also does not prove the server bundle is right; it may have a different truststore or connection cache state.
 
-### 24.3. Quy trình điều tra
+### 24.3. Investigation Steps
 
-1. Ghi **exact UTC window**, Java JDK vendor/version và container image revision.
-2. Chạy strict TLS test từ **cùng network/trust context** với client bị lỗi.
-3. Thu leaf/chain server trình bằng `s_client -servername ... -showcerts` trên endpoint được phép.
-4. Kiểm tra SAN, issuer, AKI/SKI và intermediate CA bundle từ source of truth.
-5. So **root CA trong Java truststore** và chain/path building behavior.
-6. Thử `openssl verify -CAfile ... -untrusted ...` với public certs được kiểm soát, ghi rõ đây là kiểm tra ngoại tuyến.
-7. Sửa **full-chain deployment trên đúng frontend**, reload/redeploy theo change control.
-8. Test **Java application thật** và browser/synthetic từ các vùng khác; giữ hostname verification.
-9. Đối chiếu fingerprints, NotAfter, OCSP/expiry monitoring; tạo regression rule cho chain coverage.
+1. Record **exact UTC window**, Java JDK vendor/version, and container image revision.
+2. Run strict TLS tests from the **same network/trust context** as the failing client.
+3. Capture the server-sent leaf/chain via `s_client -servername ... -showcerts` on an authorized endpoint.
+4. Check SAN, issuer, AKI/SKI, and the intermediate CA bundle from the source of truth.
+5. Compare **root CAs in the Java truststore** and path-building behavior.
+6. Test `openssl verify -CAfile ... -untrusted ...` against controlled public certs, noting it as offline validation.
+7. Deploy the **full-chain bundle on the right frontend**, reload/redeploy under change control.
+8. Retest the **real Java app** plus browser/synthetic probes across zones; keep hostname verification active.
+9. Reconcile fingerprints, NotAfter, and OCSP/expiry monitoring; add a regression check for chain completeness.
 
-### 24.4. Trước và sau
+### 24.4. Before and After
 
-| Điều kiện | Trước giả định | Mục tiêu sau sửa |
+| Condition | Hypothetical Before | Post-Fix Target |
 |---|---|---|
 | Browser strict HTTPS | PASS | PASS |
 | Java container A | FAIL | PASS |
 | Java container B | PASS | PASS |
 | Server sends required intermediate | Missing | Present |
-| Public/private trust anchor | Không thay bừa bãi | Được giữ đúng profile |
-| Java trust-all disable | Không dùng | Không dùng |
-| Rotation inventory | Không biết node nào được cập nhật | Served fingerprint được so từng node |
+| Public/private trust anchor | Not arbitrarily modified | Maintained per profile |
+| Java trust-all disabled | Not used | Not used |
+| Rotation inventory | Unknown which nodes updated | Served fingerprints verified per node |
 
-**Bài học:** certificate chain là một phần của **client compatibility/security**. Sửa đúng ở endpoint thay vì biến Java thành trust-all client.
+**Lesson:** the certificate chain is part of **client compatibility and security**. Fix the endpoint rather than turning Java into a trust-all client.
 
-## 25. Case study 2 — SNI và IPv6 DR endpoint trả certificate sai
+## 25. Case Study 2 — SNI and IPv6 DR Endpoint Serving the Wrong Certificate
 
-### 25.1. Bối cảnh giả định
+### 25.1. Hypothetical Context
 
-Một ứng dụng public sử dụng `api.lab.example.test` qua IPv4 và IPv6. Certificate được thay ở load balancer IPv4 primary, nhưng IPv6 frontend của disaster recovery site vẫn dùng secret cũ, có **SAN cho hostname khác**. Giám sát chỉ chạy từ probe IPv4 và báo “TLS green”.
+A public app serves `api.lab.example.test` over IPv4 and IPv6. The certificate rotates on the primary IPv4 load balancer, while the disaster recovery site's IPv6 frontend retains an old secret with a **SAN for a different hostname**. Monitoring probes only IPv4 and reports “TLS green.”
 
 ~~~text
 Client A / IPv4 / primary route:
@@ -1208,14 +1208,14 @@ Client B / IPv6 / DR route:
   Strict HTTPS client: FAIL
 ~~~
 
-Việc chain trusted **không cứu được** SAN sai. Kết quả handshake với OpenSSL thiếu `-verify_hostname` có thể trông như thành công dù client thực vẫn chặn.
+A trusted chain **does not rescue** a wrong SAN. Running OpenSSL without `-verify_hostname` can look successful even though real strict clients reject it.
 
-### 25.2. Thiết kế kiểm thử
+### 25.2. Test Design
 
 ~~~mermaid
 flowchart TD
-    DNS["FQDN api.lab.example.test"] --> A["A records IPv4"]
-    DNS --> AAAA["AAAA records IPv6"]
+    DNS["FQDN api.lab.example.test"] --> A["IPv4 A records"]
+    DNS --> AAAA["IPv6 AAAA records"]
     A --> P["Primary LB: new cert"]
     AAAA --> DR["DR LB: old cert"]
     P --> V1["Strict TLS: PASS"]
@@ -1223,41 +1223,41 @@ flowchart TD
     MON["IPv4-only health monitor"] -. "Misses IPv6" .-> V2
 ~~~
 
-Quy trình kiểm:
+Verification steps:
 
-1. Inventory A/AAAA, regions, ports, SNI routes và proxy termination points.
-2. So client `curl -4` / `curl -6` từ điểm có IPv6 thật (không suy từ lỗi không có IPv6 connectivity).
-3. Dùng `curl --resolve` để gọi **đúng frontend IP** mà vẫn giữ hostname/reference identity.
-4. Thu served leaf fingerprint, SAN, chain, notAfter, TLS protocol và response cho từng route.
-5. Xác định config/secret sync hoặc stale deployment ở DR LB.
-6. Triển khai corrected certificate/chain, tránh lộ private key qua ticket.
-7. Test lại IPv4/IPv6, SNI mặc định và chính hostname có quyền.
-8. Bổ sung monitoring **per region + IP family + relevant SNI** và dữ liệu `NO DATA`.
+1. Inventory A/AAAA records, regions, ports, SNI routes, and proxy termination points.
+2. Compare `curl -4` and `curl -6` from a vantage with real IPv6 routing (do not confuse missing IPv6 connectivity with cert errors).
+3. Use `curl --resolve` to hit **exact frontend IPs** while keeping hostname/reference identity.
+4. Collect served leaf fingerprint, SAN, chain, NotAfter, TLS protocol, and response per route.
+5. Identify config/secret sync failure or stale deployment on the DR LB.
+6. Deploy the corrected certificate/chain without exposing private keys in tickets.
+7. Retest IPv4/IPv6, default SNI, and authorized hostnames.
+8. Add monitoring **per region + IP family + relevant SNI** with `NO DATA` alerting.
 
-### 25.3. Mục tiêu kiểm thử
+### 25.3. Test Objectives
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| IPv4 primary, correct hostname | ALLOW / strict TLS PASS |
-| IPv6 DR, correct hostname | ALLOW / strict TLS PASS |
-| Hostname không nằm trong SAN | DENY bởi validator |
-| CA không nằm trong trust profile | DENY |
-| Backend không được phép truy cập trực tiếp | DENY ở network boundary |
-| Expiry/fingerprint monitor của DR | Thu được dữ liệu đúng và cảnh báo drift |
+| IPv4 primary, right hostname | ALLOW / strict TLS PASS |
+| IPv6 DR, right hostname | ALLOW / strict TLS PASS |
+| Hostname absent from SAN | DENY by validator |
+| CA outside trust profile | DENY |
+| Direct backend access (unauthorized) | DENY at network boundary |
+| DR expiry/fingerprint monitor | Captures valid data and alerts on drift |
 
-**Bài học:** **“TLS xanh” chỉ có ý nghĩa theo đúng vantage và route được đo**. Một FQDN có nhiều địa chỉ/termination points cần mức coverage tương xứng với thiết kế sản xuất.
+**Lesson:** **“TLS green” applies only to the exact vantage and route measured.** An FQDN spanning multiple addresses/termination points needs matching multi-route coverage.
 
-## 26. Case study 3 — mTLS đã xác thực nhưng service vẫn cấp quyền quá rộng
+## 26. Case Study 3 — mTLS Authenticated, Yet Service Authorizes Too Broadly
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical Context
 
-Một công ty dùng mTLS giữa hai microservices: `inventory` và `billing`. Hai workloads đều được cấp certificates bởi một internal CA. Chính sách gateway chỉ yêu cầu **certificate được ký bởi CA nội bộ**, nhưng lại không xác định **dịch vụ nào được gọi endpoint quản trị `/admin/reconcile`**.
+A company enforces mTLS between two microservices: `inventory` and `billing`. Both workloads hold certificates from an internal CA. Gateway policy requires only a **certificate signed by the internal CA**, without restricting **which service may call the admin endpoint `/admin/reconcile`**.
 
-Một workload `inventory` hợp lệ nhưng không có quyền nghiệp vụ quản trị có thể hoàn thành mTLS handshake tới `billing`, sau đó request được xử lý vì application thiếu authorization.
+A valid `inventory` workload lacking administrative privilege can complete the mTLS handshake to `billing`, and the app processes the request because it lacks authorization checks.
 
-> Đây là kịch bản đánh giá thiết kế, không phải hướng dẫn chiếm quyền. Các test chỉ áp dụng với test identities/services được cấp phép.
+> This is a design-review scenario, not privilege-escalation instructions. Tests apply only to authorized test identities/services.
 
-### 26.2. Ranh giới mTLS và authorization
+### 26.2. Boundary Between mTLS and Authorization
 
 ~~~mermaid
 flowchart LR
@@ -1268,44 +1268,44 @@ flowchart LR
     POL["Role / identity policy"] -. "Should enforce resource/action" .-> AUTH
 ~~~
 
-**Câu hỏi thứ nhất:** certificate của `inventory` có đúng trust profile và clientAuth EKU không? **Câu hỏi thứ hai:** `inventory` có quyền nghiệp vụ `admin:reconcile` không? Nếu chỉ kiểm câu thứ nhất thì policy vẫn thiếu.
+**Question one:** does `inventory`'s certificate match the trust profile and `clientAuth` EKU? **Question two:** does `inventory` hold business permission `admin:reconcile`? Checking only the first leaves an authorization gap.
 
-### 26.3. Ma trận đánh giá
+### 26.3. Evaluation Matrix
 
-| Client/test identity | mTLS expectation | App authorization expectation |
+| Client/Test Identity | mTLS Expectation | App Authorization Expectation |
 |---|---|---|
-| `billing-admin-lab` hợp lệ | PASS | ALLOW task được cấp quyền |
-| `inventory-lab` hợp lệ nhưng không có admin role | PASS | DENY sensitive action |
-| Không có client certificate | DENY ở TLS nếu listener strict mTLS | Không đến application |
-| Client cert từ untrusted CA | DENY ở TLS | Không đến application |
-| Expired client cert | DENY theo trust validation | Không đến application |
-| Client cert hợp lệ nhưng credential bị revoke | DENY/session handling theo policy | Không còn quyền ngoài ý định |
+| Valid `billing-admin-lab` | PASS | ALLOW authorized action |
+| Valid `inventory-lab` without admin role | PASS | DENY sensitive action |
+| No client certificate | DENY at TLS if listener strict mTLS | Never reaches app |
+| Client cert from untrusted CA | DENY at TLS | Never reaches app |
+| Expired client cert | DENY per trust validation | Never reaches app |
+| Valid client cert, revoked credential | DENY/session handled per policy | No unintended leftover access |
 
-### 26.4. Sửa lỗi theo defense-in-depth
+### 26.4. Defense-in-Depth Remediation
 
-1. Inventory **service identities**, CA trust domains, certificate SAN URI/DNS và rotation.
-2. Cấu hình strict mTLS ở listener đúng phạm vi, đóng plaintext fallback không được phê duyệt.
-3. Kiểm tra `serverAuth`/`clientAuth` EKU/usages của cert theo profile.
-4. Áp authorization **source identity → destination/resource/action**, không chỉ CA trust.
-5. Giới hạn network path với CNI/NetworkPolicy/firewall và kiểm tra đường bypass.
-6. Audit request decisions với workload identity và policy revision.
-7. Negative tests bảo đảm `inventory-lab` không vào admin API trong khi `billing-admin-lab` vẫn hoạt động.
-8. Kiểm thử trust/key rotation, session expiry và response khi revoked credentials theo yêu cầu.
+1. Inventory **service identities**, CA trust domains, cert SAN URI/DNS values, and rotations.
+2. Enforce strict mTLS on intended listeners and close unapproved plaintext fallbacks.
+3. Verify `serverAuth`/`clientAuth` EKU/usages against certificate profiles.
+4. Enforce authorization by **source identity → destination/resource/action**, not CA trust alone.
+5. Restrict network paths with CNI/NetworkPolicy/firewalls and check bypass routes.
+6. Audit request decisions with workload identity and policy revision.
+7. Run negative tests proving `inventory-lab` cannot call admin APIs while `billing-admin-lab` still works.
+8. Test trust/key rotation, session expiry, and revoked credential handling per requirements.
 
-### 26.5. Bài học
+### 26.5. Lesson
 
-**mTLS cung cấp cơ chế xác thực workload** và mã hóa transport, nhưng **không mặc nhiên cấp quyền mọi request**. Kiểm thử đúng phải xác minh đồng thời identity, transport và authorization tại service.
+**mTLS authenticates workloads** and encrypts transport, yet **does not implicitly authorize every request**. Proper testing verifies identity, transport, and service authorization together.
 
-## 27. Runbook kiểm thử và xác minh TLS/certificate endpoint
+## 27. Runbook for Testing and Verifying TLS/Certificate Endpoints
 
-Runbook này là một **quy trình kiểm thử có phê duyệt**, không thay tài liệu vận hành sản phẩm hoặc quy trình phát hành certificate của tổ chức. Chỉ dùng trên dịch vụ nằm trong scope, giới hạn số requests và tránh sửa production để tạo lỗi giả.
+This runbook is an **approved testing procedure**, not a replacement for product manuals or organizational certificate issuance SOPs. Run only against in-scope services, bound request rates, and avoid altering production to induce artificial errors.
 
-### Bước 1 — Xác định mục tiêu và hợp đồng bảo mật
+### Step 1 — Define Target and Security Contract
 
-Ghi:
+Document:
 
 ~~~yaml
-# Policy-as-intent mẫu, không phải file cấu hình có thể áp dụng.
+# Sample policy-as-intent, not an applicable configuration file.
 service: api.lab.example.test
 environment: isolated-authorized-lab
 owner: platform-security
@@ -1340,35 +1340,35 @@ evidence:
 execution_status: not-yet-run
 ~~~
 
-Lưu ý `tls_1_2: allowed_if_meets-approved-policy` trong YAML chỉ mô tả **chính sách kỳ vọng**, không phải boolean/syntax của một API cụ thể. Chính sách thực tế do owner xác nhận.
+Note `tls_1_2: allowed_if_meets-approved-policy` describes **intended policy**, not an API boolean/syntax. Actual policy must be confirmed by the owner.
 
-### Bước 2 — Lập inventory TLS termination points
+### Step 2 — Inventory TLS Termination Points
 
-Đối với mỗi FQDN/service:
+For each FQDN/service:
 
-| Thuộc tính | Cần ghi |
+| Attribute | What to Record |
 |---|---|
 | Service/owner | Hostname, criticality, port, application owner |
 | Name resolution | A/AAAA, split DNS, CDN/LB, VPN/private endpoint |
 | TLS termination | CDN, WAF, L4/L7 LB, ingress, proxy, sidecar, backend |
-| Expected certificate | SAN names, issuer/CA profile, fingerprint desired state, NotAfter |
+| Expected certificate | SAN names, issuer/CA profile, desired fingerprint, NotAfter |
 | Expected trust | Browser/OS, Java, container, custom private CA/mTLS |
 | Network path | IPv4/IPv6, region/AZ, failover, VPN, direct-origin access |
 | Change policy | Rotation owner, on-call, rollback/canary, exception expiry |
 
-Không test các SNI/tenants ngoài phạm vi. Chỉ phân tích đường proxy/backend khi **có quyền network/application** đến segment đó.
+Never test out-of-scope SNIs/tenants. Inspect proxy/backend legs only when holding **authorized network/application access** to those segments.
 
-### Bước 3 — Chọn vantage và công cụ
+### Step 3 — Select Vantages and Tools
 
-1. **Browser/user vantage:** strict HTTPS từ region/mạng người dùng.
-2. **Application runtime vantage:** Java/Go/.NET client, truststore/config như thực tế.
-3. **Inside-VPC/cluster vantage:** kiểm tra origin/backend/mTLS theo quyền.
-4. **IPv4/IPv6 vantage:** xác định client có route hợp lệ và dùng đúng hostname.
-5. **DR/failover vantage:** check những frontends có thể nhận traffic khi chuyển vùng.
+1. **Browser/user vantage:** strict HTTPS from user regions/networks.
+2. **Application runtime vantage:** Java/Go/.NET clients with real truststores/configs.
+3. **Inside-VPC/cluster vantage:** check origin/backend/mTLS where authorized.
+4. **IPv4/IPv6 vantages:** confirm clients have valid routes and use the right hostname.
+5. **DR/failover vantages:** check frontends serving traffic on regional failover.
 
-Khi một đường private không mở cho máy test, **không mở firewall tạm để quét**; dùng công cụ/agent đã được phê duyệt trong private network hoặc read-only config/audit.
+If a private path is closed to your workstation, **never temporarily open a firewall to scan it**; use an approved agent inside the private network or read-only config/audits.
 
-### Bước 4 — Thực hiện strict client baseline
+### Step 4 — Execute Strict Client Baseline
 
 ~~~text
 For each approved hostname and vantage:
@@ -1381,26 +1381,26 @@ For each approved hostname and vantage:
   Record exit status and whether response met contract
 ~~~
 
-Trước khi xét performance, phải chứng minh **identity/trust PASS**. Một TLS handshake fail trước khi server trả certificate có thể do **route/protocol mismatch**; không gán vào SAN mismatch khi chưa thấy cert.
+Before checking performance, prove **identity/trust PASS**. A TLS handshake failing before the server sends a certificate may indicate a **route/protocol mismatch**; do not blame SAN mismatch before seeing the certificate.
 
-### Bước 5 — Kiểm tra certificate properties và chain
+### Step 5 — Inspect Certificate Properties and Chain
 
-- Thu served leaf fingerprint, SAN, validity, issuer/serial và key/cert signature algorithms.
-- Xác định **server-sent chain**, phân biệt root trusted của client.
-- Kiểm tra EKU/keyUsage/basic constraints/name constraints theo certificate role.
-- Xác nhận revocation behavior theo client policy, ghi `OCSP stapled / absent / unknown` đúng nghĩa.
-- So certificate deployed với PKI/ACME desired inventory; xác minh mọi region/node quan trọng.
-- Kiểm tra **NotAfter** và cảnh báo trước khi certificate thành stale.
+- Record served leaf fingerprint, SAN, validity, issuer/serial, and key/cert signature algorithms.
+- Identify **server-sent chain** separately from client trust roots.
+- Check EKU/keyUsage/basicConstraints/nameConstraints per certificate role.
+- Verify revocation behavior per client policy, recording `OCSP stapled / absent / unknown` accurately.
+- Compare deployed certificates against desired PKI/ACME inventory across key regions/nodes.
+- Check **NotAfter** and pre-expiry alerting.
 
-### Bước 6 — Kiểm tra transport và protocol
+### Step 6 — Check Transport and Protocol
 
-- TLS 1.3/1.2 theo baseline, cipher suite/signature/key agreement group đúng policy.
-- ALPN của HTTP/2/1.1, HTTP/3/QUIC bằng **client riêng có support**.
-- Không có fallback TLS phiên bản deprecated ngoài exception được ký duyệt.
-- STARTTLS/implicit TLS cho mail/LDAP/database được kiểm tra **theo protocol**.
-- Với mTLS, tách **TLS server authentication, client certificate authentication và application authorization**.
+- Verify TLS 1.3/1.2 per baseline, plus compliant cipher suites/signatures/key agreement groups.
+- Verify HTTP/2/1.1 ALPN, and HTTP/3/QUIC with a **dedicated supporting client**.
+- Confirm no deprecated TLS fallback outside signed exceptions.
+- Check mail/LDAP/database STARTTLS vs. implicit TLS **per protocol**.
+- For mTLS, separate **TLS server auth, client certificate auth, and application authorization**.
 
-### Bước 7 — Positive và negative cases
+### Step 7 — Positive and Negative Cases
 
 ~~~text
 Positive examples:
@@ -1418,9 +1418,9 @@ Negative examples (isolated lab):
   Legacy TLS version -> rejected if baseline forbids
 ~~~
 
-Ghi **tại lớp nào** request bị từ chối: DNS, connect, TLS protocol, certificate path, hostname, mTLS hoặc application role. Không coi server/port đang down là một negative SAN test đã PASS.
+Record **at which layer** rejection occurred: DNS, connect, TLS protocol, certificate path, hostname, mTLS, or application role. Never count a down server/port as a passing negative SAN test.
 
-### Bước 8 — Khắc phục và triển khai theo canary
+### Step 8 — Remediation and Canary Rollout
 
 ~~~mermaid
 flowchart TD
@@ -1428,28 +1428,28 @@ flowchart TD
     D --> S["Stage corrected cert/chain/config"]
     S --> T["Run strict positive and negative lab tests"]
     T --> G{"Expected verification results?"}
-    G -- "Không" --> FIX["Fix candidate, do not disable validation"]
+    G -- "No" --> FIX["Fix candidate, do not disable validation"]
     FIX --> T
-    G -- "Có" --> C["Canary by route/client/region"]
+    G -- "Yes" --> C["Canary by route/client/region"]
     C --> O["Observe served fingerprints and handshake errors"]
     O --> P{"Regression or trust drift?"}
-    P -- "Có" --> RB["Rollback through approved process"]
-    P -- "Không" --> F["Full rollout and monitor"]
+    P -- "Yes" --> RB["Rollback through approved process"]
+    P -- "No" --> F["Full rollout and monitor"]
 ~~~
 
-Một rollback về certificate cũ **chỉ hợp lệ nếu certificate và private key cũ vẫn đáp ứng security policy**. Nếu certificate cũ bị revoked/compromised, không rollback về trạng thái không an toàn; dùng phương án phát hành/đổi route được duyệt.
+Rolling back to a prior certificate **is valid only if the old certificate and private key still satisfy security policy**. If the old certificate was revoked or compromised, never roll back to an insecure state; issue/reroute via approved procedures.
 
-### Bước 9 — Kiểm tra sau triển khai
+### Step 9 — Post-Deployment Verification
 
-1. So certificate served fingerprint/expiry/chain với expected state **từng endpoint**.
-2. Kiểm tra strict Browser/Java/SDK clients theo phạm vi hỗ trợ.
-3. Test IPv4/IPv6, public/private, primary/DR, từng SNI thuộc scope.
-4. Với mTLS, đảm bảo authorized client hoạt động và unauthorized client bị deny.
-5. Xác nhận upstream origin/backend strict verification vẫn bật.
-6. Theo dõi TLS handshake failures, client errors, certificate expiry và telemetry coverage.
-7. Đóng exception tạm, ghi change ID, responsible owner và next review date.
+1. Compare served leaf fingerprint/expiry/chain against expected state **per endpoint**.
+2. Verify strict Browser/Java/SDK clients within supported scope.
+3. Test IPv4/IPv6, public/private, primary/DR, and every in-scope SNI.
+4. For mTLS, confirm authorized clients work and unauthorized clients are denied.
+5. Confirm upstream origin/backend strict verification stays enabled.
+6. Monitor TLS handshake failures, client errors, expiry, and telemetry coverage.
+7. Close temporary exceptions; record change ID, accountable owner, and next review date.
 
-### Bước 10 — Handoff và vận hành liên tục
+### Step 10 — Handoff and Continuous Operations
 
 ~~~yaml
 assessment_id: TLS-LAB-008
@@ -1482,276 +1482,276 @@ evidence:
 result: INCONCLUSIVE_UNTIL_EXECUTED
 ~~~
 
-**Mẫu không phải kết quả thật.** Không điền fingerprint, TLS version hoặc `PASS` từ suy đoán, không lưu private key, session cookies hoặc bearer token trong báo cáo.
+**Template is not real output.** Never populate fingerprints, TLS versions, or `PASS` from guesses, and never store private keys, session cookies, or bearer tokens in reports.
 
-## 28. Bài tập thực hành và câu hỏi tự kiểm tra
+## 28. Practice Exercises and Self-Check Questions
 
-### Bài 1 — TCP 443 và TLS
+### Exercise 1 — TCP 443 and TLS
 
-Một phép thử TCP/443 thành công nhưng `curl` báo certificate verify failed. Có thể nói endpoint TLS “đạt” vì cổng mở không?
+TCP/443 succeeds, yet `curl` fails certificate verification. Can we mark the TLS endpoint “passed” because the port is open?
 
-*Đáp án:* không. TCP connect chỉ xác nhận transport; TLS chain/hostname validation là điều kiện độc lập.
+*Answer:* no. TCP connect confirms transport only; TLS chain/hostname validation is an independent requirement.
 
-### Bài 2 — SAN so với CN
+### Exercise 2 — SAN vs. CN
 
-Certificate có `CN=api.lab.example.test` nhưng không có DNS SAN phù hợp. Có nên chấp nhận vì CN trông đúng?
+A certificate has `CN=api.lab.example.test` without a matching DNS SAN. Should it be accepted because CN looks right?
 
-*Gợi ý:* không dựa CN fallback cho cấu hình mới. Cấp certificate có SAN hợp lệ, kiểm tra với client strict.
+*Hint:* never rely on CN fallback for new configs. Issue a certificate with valid SANs and verify with a strict client.
 
-### Bài 3 — Wildcard
+### Exercise 3 — Wildcards
 
-Certificate có `DNS:*.lab.example.test`. Nó có tự khớp `lab.example.test` và `a.b.lab.example.test` không?
+A certificate carries `DNS:*.lab.example.test`. Does it match `lab.example.test` and `a.b.lab.example.test`?
 
-*Đáp án:* không. Wildcard thông thường không phủ apex hoặc hai nhãn bên dưới.
+*Answer:* no. Standard wildcards cover neither the apex nor two nested sub-labels.
 
-### Bài 4 — IP address
+### Exercise 4 — IP Addresses
 
-Ứng dụng gọi `https://192.0.2.10/` và certificate chỉ có `DNS:api.lab.example.test`. Nên sửa bằng `verify=false` không?
+An app calls `https://192.0.2.10/` while the certificate contains only `DNS:api.lab.example.test`. Fix with `verify=false`?
 
-*Đáp án:* không. Dùng hostname đúng và DNS/route hợp lệ hoặc cấp IP SAN phù hợp nếu dịch vụ thực sự cần IP reference identity.
+*Answer:* no. Use the proper hostname with valid DNS/routing, or issue an appropriate IP SAN if IP reference identity is truly required.
 
-### Bài 5 — SNI
+### Exercise 5 — SNI
 
-Cùng một LB IP serve hai services theo SNI. Vì sao một lần dùng `s_client -connect IP:443` chưa đủ kiểm thử service A?
+One LB IP serves two services by SNI. Why is running `s_client -connect IP:443` alone insufficient to test service A?
 
-*Gợi ý:* có thể nhận default certificate. Phải gửi SNI đúng và kiểm hostname reference identity của service A.
+*Hint:* it may return a default certificate. Send the right SNI and verify service A's reference hostname identity.
 
-### Bài 6 — Thiếu intermediate
+### Exercise 6 — Missing Intermediates
 
-Browser kết nối được nhưng Java service báo PKIX. Nêu ba nguồn chứng cứ đầu tiên cần thu.
+Browsers connect, yet a Java service throws PKIX. Name the first three evidence sources to collect.
 
-*Gợi ý:* server-sent chain với SNI, Java JDK/truststore profile, certificate leaf/issuer/SAN và client exception chain.
+*Hint:* server-sent chain with SNI, Java JDK/truststore profile, leaf/issuer/SAN cert fields, and full client exception stack.
 
-### Bài 7 — Root tự ký
+### Exercise 7 — Self-Signed Roots
 
-Một private CA root được công ty phê duyệt ký server cert trong VPN. Public browser không tin root. Có phải server certificate chắc chắn giả?
+A company-approved private CA root signs server certs inside the VPN. Public browsers distrust it. Is the server cert necessarily forged?
 
-*Đáp án:* không. Đó có thể là private PKI hợp lệ; phải đánh giá theo approved trust policy và client có quyền. Không thêm root lạ tùy ý cho mọi user.
+*Answer:* no. It may be valid private PKI; evaluate against approved trust policy on authorized clients without installing unknown roots broadly for all users.
 
-### Bài 8 — Expiry threshold
+### Exercise 8 — Expiry Thresholds
 
-Certificate hết hạn sau 20 ngày, monitoring warning threshold là 30 ngày. Có thể nói certificate đã hết hạn chưa?
+A certificate expires in 20 days; the monitoring warning threshold is 30 days. Is the certificate expired?
 
-*Đáp án:* chưa. Nó **còn hiệu lực theo thời gian** nhưng cần cảnh báo/rotation trước khi hết hạn.
+*Answer:* no. It is **still temporally valid** while requiring warning/rotation before expiration.
 
-### Bài 9 — EKU
+### Exercise 9 — EKU
 
-Leaf certificate chỉ có usage phù hợp client authentication, không có serverAuth theo profile bắt buộc. Có thể dùng làm TLS server cert vì CA đã ký không?
+A leaf certificate carries only client-authentication usage, lacking `serverAuth` required by profile. Can it serve as a TLS server cert because a CA signed it?
 
-*Gợi ý:* không. Client/server certificate usages và EKU phải phù hợp protocol và policy.
+*Hint:* no. Client/server usages and EKUs must match protocol and policy.
 
-### Bài 10 — Cipher và signature
+### Exercise 10 — Ciphers vs. Signatures
 
-Một server dùng RSA certificate nhưng phiên TLS 1.3 báo `TLS_AES_128_GCM_SHA256`. Có thể suy RSA mã hóa trực tiếp mọi packet không?
+A server uses an RSA certificate while its TLS 1.3 session shows `TLS_AES_128_GCM_SHA256`. Does RSA encrypt every packet directly?
 
-*Đáp án:* không. Certificate public key phục vụ peer authentication, TLS record traffic dùng negotiated session secrets/AEAD.
+*Answer:* no. The certificate public key handles peer authentication; TLS records use negotiated session secrets/AEAD.
 
-### Bài 11 — Forward secrecy
+### Exercise 11 — Forward Secrecy
 
-Biết server certificate private key có đủ giải mã một PCAP TLS 1.3 từ trước không?
+Does knowing the server certificate's private key suffice to decrypt a past TLS 1.3 PCAP?
 
-*Đáp án:* không. TLS 1.3 full handshake có key agreement/key schedule, không tự suy traffic secrets từ private key certificate.
+*Answer:* no. TLS 1.3 full handshakes use ephemeral key agreement/schedules; traffic secrets do not derive from the cert private key.
 
-### Bài 12 — OCSP staple
+### Exercise 12 — OCSP Stapling
 
-`openssl s_client -status` trả `no response sent`. Có thể kết luận certificate revoked không?
+`openssl s_client -status` outputs `no response sent`. Can you conclude the certificate is revoked?
 
-*Đáp án:* không. Chỉ biết trong phiên thử không thấy OCSP staple; cần xem trust/revocation policy và các nguồn thích hợp.
+*Answer:* no. It shows only no OCSP staple was sent in that session; check trust/revocation policy and appropriate sources.
 
-### Bài 13 — Certificate Transparency
+### Exercise 13 — Certificate Transparency
 
-Certificate xuất hiện trong CT log có tự động là certificate đang dùng ở production và luôn đáng tin không?
+Does appearing in a CT log prove a certificate is actively deployed in production and always trustworthy?
 
-*Đáp án:* không. CT hỗ trợ công bố/kiểm toán issuance; không thay kiểm tra deployment, trust chain, SAN hoặc endpoint identity.
+*Answer:* no. CT supports issuance auditing/transparency; it does not replace checking deployments, trust chains, SANs, or endpoint identity.
 
-### Bài 14 — DNS CAA
+### Exercise 14 — DNS CAA
 
-Trong HTTPS handshake, browser có cần DNS CAA record để quyết định certificate issuer được chấp nhận không?
+During an HTTPS handshake, do browsers require DNS CAA records to decide which certificate issuers are accepted?
 
-*Gợi ý:* CAA chủ yếu kiểm soát quyền cấp certificate ở CA issuance workflow; không phải phép path/hostname validation tiêu chuẩn của browser trong TLS handshake.
+*Hint:* CAA governs issuance authority in CA workflows, not standard browser path/hostname validation during TLS handshakes.
 
-### Bài 15 — TLS1.2 chính sách
+### Exercise 15 — TLS 1.2 Policy
 
-Một TLS1.2 connection với strong suite đáp ứng baseline được phê duyệt. Có thể báo FAIL chỉ vì không phải TLS1.3 không?
+A TLS 1.2 connection with a strong suite meets the approved baseline. Should it be marked FAIL solely for not being TLS 1.3?
 
-*Gợi ý:* không mặc định. Kiểm tra **approved policy**, tương thích, chosen cipher/key exchange và nhu cầu dịch vụ.
+*Hint:* not by default. Check the **approved policy**, compatibility needs, chosen cipher/key exchange, and service requirements.
 
-### Bài 16 — ALPN
+### Exercise 16 — ALPN
 
-Một server đàm phán `h2` qua TCP/TLS; điều đó tự chứng minh HTTP/3 đã hoạt động không?
+A server negotiates `h2` over TCP/TLS; does that prove HTTP/3 works?
 
-*Đáp án:* không. HTTP/3 chạy qua QUIC/UDP, cần phép thử riêng.
+*Answer:* no. HTTP/3 runs over QUIC/UDP and needs dedicated testing.
 
-### Bài 17 — mTLS và authorization
+### Exercise 17 — mTLS and Authorization
 
-Workload A có client cert hợp lệ từ internal CA nhưng không có quyền gọi `/admin`. Nếu TLS handshake PASS, ứng dụng có nên trả kết quả admin không?
+Workload A holds a valid internal-CA client cert without permission to call `/admin`. If the TLS handshake passes, should the app fulfill admin requests?
 
-*Đáp án:* không. mTLS authentication và application authorization là hai lớp độc lập.
+*Answer:* no. mTLS authentication and application authorization are independent layers.
 
-### Bài 18 — mTLS không có client cert
+### Exercise 18 — mTLS Without Client Cert
 
-Một listener yêu cầu mTLS nghiêm ngặt nhưng client không gửi cert và vẫn vào được chức năng nhạy cảm. Đây là FAIL ở đâu?
+A listener requires strict mTLS, yet a client sends no cert and still reaches sensitive functions. Where is the FAIL?
 
-*Gợi ý:* kiểm tra listener/gateway có thực sự bắt client cert hay không, alternate route/plaintext fallback và native authorization; xác định chính xác điểm sai.
+*Hint:* check whether the listener/gateway actually enforces client certs, alternate routes/plaintext fallbacks, and native authorization; isolate the exact flaw.
 
-### Bài 19 — CDN→origin
+### Exercise 19 — CDN→Origin
 
-Browser thấy cert CDN hợp lệ; origin kết nối HTTP không mã hóa qua Internet. Có thể gọi toàn đường “TLS end-to-end” không?
+Browsers see a valid CDN cert; the CDN connects to the origin over unencrypted HTTP across the Internet. Is the full path “end-to-end TLS”?
 
-*Đáp án:* không. Cần đánh giá segment giữa CDN và origin, chặn direct-origin bypass và xác minh upstream TLS/trust.
+*Answer:* no. Evaluate the CDN-to-origin segment, block direct-origin bypass, and enforce upstream TLS/trust validation.
 
-### Bài 20 — Java truststore
+### Exercise 20 — Java Truststore
 
-Developer thêm một root CA không rõ nguồn vào global Java truststore để sửa PKIX. Vì sao đây là rủi ro?
+A developer adds an unknown-origin root CA to the global Java truststore to fix PKIX. Why is this risky?
 
-*Gợi ý:* trust expansion có thể cho CA đó xác nhận nhiều host ngoài ý định. Phải tìm nguyên nhân chain/CA policy và phân phối đúng approved trust material.
+*Hint:* trust expansion lets that CA sign for unintended hosts. Investigate chain/CA policy and distribute approved trust material properly.
 
-### Bài 21 — Dual stack
+### Exercise 21 — Dual Stack
 
-IPv4 strict HTTPS PASS, IPv6 timeout. Có đủ để khẳng định certificate IPv6 bị sai SAN không?
+IPv4 strict HTTPS passes; IPv6 times out. Is that proof the IPv6 certificate has a bad SAN?
 
-*Đáp án:* chưa. TLS handshake chưa xảy ra; cần phân biệt IPv6 route/DNS/listener/firewall với certificate validation.
+*Answer:* no. No TLS handshake occurred; separate IPv6 routing/DNS/listener/firewall issues from certificate validation.
 
-### Bài 22 — Monitoring no-data
+### Exercise 22 — Monitoring No-Data
 
-Probe certificate hết hạn ngừng chạy trong 24 giờ, dashboard hiện “0 certificate errors”. Đó có phải security PASS không?
+The certificate expiry probe stopped running for 24 hours; the dashboard shows “0 certificate errors.” Is that a security PASS?
 
-*Đáp án:* không. Thiếu quan sát phải hiển thị UNKNOWN và có probe coverage alert.
+*Answer:* no. Missing telemetry must surface UNKNOWN and trigger probe-coverage alerts.
 
-### Bài 23 — STARTTLS
+### Exercise 23 — STARTTLS
 
-SMTP relay hỗ trợ STARTTLS nhưng client tự động fallback plaintext khi server không quảng cáo extension. Một phép handshake thành công có đủ chứng minh mail được bảo vệ đúng policy không?
+An SMTP relay supports STARTTLS, yet the client silently falls back to plaintext when the server omits the extension. Does one passing handshake prove mail meets encryption policy?
 
-*Gợi ý:* không. Phải kiểm **client/domain transport policy** có yêu cầu TLS và ngăn downgrade khi cần.
+*Hint:* no. Verify **client/domain transport policies** requiring TLS and preventing downgrade where needed.
 
-### Bài 24 — Negative test đúng điều kiện
+### Exercise 24 — Properly Conditioned Negative Tests
 
-Một test sai SAN dùng host không chạy HTTPS, kết quả timeout, rồi ghi PASS vì client không chấp nhận cert. Sai ở đâu?
+A bad-SAN test hits a host not running HTTPS, times out, and is marked PASS because the client did not accept a cert. What is wrong?
 
-*Đáp án:* không có cert được trình; failure thuộc network/listener. Cần test lab endpoint khỏe trình cert sai tên để strict validator thực sự reject.
+*Answer:* no cert was presented; failure was network/listener level. Test a healthy lab endpoint presenting a misnamed cert so the strict validator actively rejects it.
 
-### Bài 25 — Thiết kế tổng hợp
+### Exercise 25 — Comprehensive Design
 
-Thiết kế kế hoạch TLS testing cho **public CDN, internal API Java, Kubernetes service mesh mTLS và VPN-only admin portal**. Đề xuất:
+Design a TLS testing plan for **a public CDN, an internal Java API, Kubernetes service mesh mTLS, and a VPN-only admin portal**. Propose:
 
-- Bốn phép thử **ALLOW**, sáu phép thử **DENY**.
-- Những vantage points bắt buộc (IPv4/IPv6/DR/private network).
-- Trường chứng cứ cần ghi (SNI, SAN, chain, fingerprint, truststore, TLS version, HTTP outcome).
-- Phương án rotation/rollback và chỉ số giám sát.
+- Four **ALLOW** tests and six **DENY** tests.
+- Required vantage points (IPv4/IPv6/DR/private network).
+- Evidence fields to record (SNI, SAN, chain, fingerprint, truststore, TLS version, HTTP outcome).
+- Rotation/rollback plans and monitoring metrics.
 
-*Gợi ý:* ALLOW đúng hostname/browser, Java truststore hợp lệ, workload mTLS được phép, VPN admin có quyền; DENY sai SAN, untrusted root, expired test cert, client không có mTLS, mTLS identity sai role, TLS deprecated nếu policy cấm. Với network private, **không mở public endpoint để test**; dùng test client đã được phê duyệt trong đúng trust zone.
+*Hint:* ALLOW valid hostname/browser, valid Java truststore, authorized mesh workload mTLS, authorized VPN admin; DENY wrong SAN, untrusted root, expired test cert, missing mTLS client cert, wrong-role mTLS identity, deprecated TLS if banned. For private networks, **never expose public endpoints to test**; use approved test clients inside the right trust zones.
 
-## 29. Checklist kiểm tra TLS và certificate endpoint
+## 29. TLS and Certificate Endpoint Verification Checklist
 
-### 29.1. Quyền kiểm thử và phạm vi
+### 29.1. Testing Authority and Scope
 
-- [ ] Có **asset owner, authorized hostnames/IP/ports, time window và approval** trước active probes.
-- [ ] Chỉ thực hiện handshake/benign requests có giới hạn; không quét dải IP, tenants hoặc hosts ngoài scope.
-- [ ] Xác định **client runtime, OS, truststore, proxy/VPN route và UTC time** để có thể tái lập.
-- [ ] Phân biệt public frontend, private origin, service mesh mTLS và management-plane TLS.
-- [ ] Có inventory các **TLS termination points**, SNI virtual hosts, IPv4/IPv6/regions/DR.
-- [ ] Negative tests certificate sai/expired/untrusted thực hiện trên **lab CA/test endpoints**, không làm hỏng production.
-- [ ] Không đưa private keys, client cert secrets, authorization headers hoặc session tokens vào report.
+- [ ] **Asset owner, authorized hostnames/IPs/ports, time window, and approval** documented before active probing.
+- [ ] Only bounded handshakes/benign requests executed; no out-of-scope IP sweeps, tenants, or hosts.
+- [ ] **Client runtime, OS, truststore, proxy/VPN route, and UTC time** recorded for reproducibility.
+- [ ] Public frontend, private origin, service mesh mTLS, and management-plane TLS separated.
+- [ ] **TLS termination points**, SNI virtual hosts, and IPv4/IPv6/regions/DR inventoried.
+- [ ] Wrong/expired/untrusted cert negative tests run on **lab CAs/test endpoints**, without harming production.
+- [ ] No private keys, client cert secrets, authorization headers, or session tokens in reports.
 
-### 29.2. Identity, SAN và chuỗi tin cậy
+### 29.2. Identity, SAN, and Trust Chain
 
-- [ ] Strict **hostname verification** bật và được kiểm tra với reference identity thực.
-- [ ] Certificate leaf có `subjectAltName` đúng cho **FQDN hoặc IP literal** theo cách client kết nối.
-- [ ] Wildcard không được dùng để hợp thức hóa apex/nested subdomains ngoài phạm vi.
-- [ ] Không dựa vào CN-only fallback hoặc reverse DNS thay thế SAN verification.
-- [ ] SNI gửi đúng hostname và test default-SNI route nếu nằm trong scope.
-- [ ] Server gửi **đủ intermediate chain**, path validation và trust anchor đúng profile.
-- [ ] Không thêm unknown CA vào global truststore chỉ để giải quyết test failure.
-- [ ] Ghi certificate fingerprint SHA-256, issuer, serial, SAN, `NotBefore`, `NotAfter` và chain nguồn.
-- [ ] Kiểm tra CA `basicConstraints`, `keyUsage`, `pathLen`, name constraints khi áp dụng.
-- [ ] Leaf usages/EKU và public key/signature algorithms đáp ứng TLS client/PKI policy.
-- [ ] Client clock/time sync và expiry monitoring đáng tin; có rotation plan trước hạn.
+- [ ] Strict **hostname verification** enabled and tested against actual reference identities.
+- [ ] Leaf certificate contains accurate `subjectAltName` for **FQDN or IP literal** as connected by clients.
+- [ ] Wildcards are not relied upon to cover apex or nested subdomains out of spec.
+- [ ] No reliance on CN-only fallback or reverse DNS instead of SAN verification.
+- [ ] SNI sends the right hostname, and default-SNI behavior is tested if in scope.
+- [ ] Server sends **complete intermediate chain**; path validation and trust anchors match profile.
+- [ ] No unfamiliar CA added to global truststores just to clear test failures.
+- [ ] Certificate SHA-256 fingerprint, issuer, serial, SAN, `NotBefore`, `NotAfter`, and chain source recorded.
+- [ ] CA `basicConstraints`, `keyUsage`, `pathLen`, and name constraints verified where applicable.
+- [ ] Leaf usages/EKU and public-key/signature algorithms meet TLS client/PKI policy.
+- [ ] Client clocks/time sync and expiry monitoring reliable; pre-expiry rotation plan in place.
 
-### 29.3. TLS transport và protocol
+### 29.3. TLS Transport and Protocol
 
-- [ ] Kết quả **TLS handshake được tách** khỏi TCP connect và HTTP/application success.
-- [ ] Negotiated TLS version phù hợp approved baseline, không chỉ version được advertise.
-- [ ] TLS 1.2 nếu được phép có cipher suite/key exchange không thuộc tập cấm; TLS1.3 được đánh giá riêng.
-- [ ] Các phiên bản/ciphers deprecated bị từ chối hoặc có documented exception/retirement plan.
-- [ ] Certificate signature algorithms, public-key strength và key agreement groups được đánh giá theo baseline.
-- [ ] Không coi RSA certificate private key là universal decryption key cho TLS1.3/(EC)DHE.
-- [ ] ALPN phù hợp HTTP/1.1/2; HTTP/3/QUIC test bằng UDP/QUIC-aware client khi hỗ trợ.
-- [ ] STARTTLS được test theo protocol; có policy ngăn plaintext downgrade nếu business yêu cầu.
-- [ ] HTTP/application authorization được kiểm thử **sau TLS** bằng identity hợp lệ.
-- [ ] Với mTLS: đúng serverAuth/clientAuth, CA profile, client identity, role và denied paths.
-- [ ] Với service mesh, xác minh **traffic thực tế qua proxy**, không chỉ cấu hình mTLS ở YAML.
+- [ ] **TLS handshake results separated** from TCP connect and HTTP/app success.
+- [ ] Negotiated TLS version matches approved baseline, not merely advertised versions.
+- [ ] Permitted TLS 1.2 uses non-banned cipher suites/key exchange; TLS 1.3 evaluated separately.
+- [ ] Deprecated versions/ciphers rejected or covered by documented exceptions/retirement plans.
+- [ ] Certificate signature algorithms, public-key strengths, and key-agreement groups match baseline.
+- [ ] RSA certificate private keys not treated as universal decryption keys for TLS 1.3/(EC)DHE.
+- [ ] ALPN aligns with HTTP/1.1/2; HTTP/3/QUIC tested via UDP/QUIC-aware client where supported.
+- [ ] STARTTLS tested per protocol; anti-downgrade policies verified where business requires.
+- [ ] HTTP/app authorization tested **post-TLS** with valid identities.
+- [ ] For mTLS: `serverAuth`/`clientAuth`, CA profile, client identity, role, and denied paths verified.
+- [ ] For service meshes: **live traffic over proxy** verified, not just YAML mTLS config.
 
-### 29.4. Revocation, CT, trust lifecycle
+### 29.4. Revocation, CT, and Trust Lifecycle
 
-- [ ] Revocation checking theo **client/trust program policy**, không nhầm `no staple` với `revoked`.
-- [ ] OCSP/CRL signatures, freshness, unknown và offline behavior được đánh giá khi policy yêu cầu.
-- [ ] Certificate issuance monitoring/CT có owner và phản hồi bất thường, không thay client trust test.
-- [ ] DNS CAA được hiểu là issuance policy, không dùng làm browser validation proof.
-- [ ] Client truststore/root/intermediate changes có canary và plan cho các runtime cũ.
-- [ ] Certificate rotation có kiểm tra **served cert**, không chỉ new cert on disk/config.
-- [ ] Certificate/key compromise có incident response, revocation/rotation và audit nếu cần.
-- [ ] Mọi exceptions/legacy TLS paths có owner, TTL/expiry và kế hoạch loại bỏ.
+- [ ] Revocation checking evaluated per **client/trust program policy**, never equating `no staple` with `revoked`.
+- [ ] OCSP/CRL signatures, freshness, unknown, and offline handling checked when policy requires.
+- [ ] Issuance/CT monitoring has an owner and anomaly response, without replacing client trust tests.
+- [ ] DNS CAA treated as issuance policy, not proof of browser handshake validation.
+- [ ] Client truststore/root/intermediate updates use canaries and plans for older runtimes.
+- [ ] Certificate rotation checks **live served certs**, not only files on disk/config.
+- [ ] Certificate/key compromise has incident response, revocation/rotation, and audit processes.
+- [ ] All exceptions/legacy TLS paths have owners, TTL/expiry, and retirement plans.
 
-### 29.5. Nhiều điểm kết thúc và đường mạng
+### 29.5. Multiple Endpoints and Network Paths
 
-- [ ] Public CDN/WAF/LB certificate hợp lệ từ external client vantage.
-- [ ] CDN→origin/ingress/backend certificate verification **đúng hostname/CA**, không tắt silently.
-- [ ] Internal service/mesh identity và trust domains được xác minh riêng, không suy từ edge cert.
-- [ ] FQDN nhiều A/AAAA được kiểm thử theo **IPv4/IPv6 route hỗ trợ**.
-- [ ] Failover/DR regions/alternate LB instances có served certificate fingerprint/expiry đúng.
-- [ ] Split-DNS/VPN/ZTNA/private endpoint được test từ **authorized network identity**, không mở public path.
-- [ ] CNI/NetworkPolicy/firewall chặn direct-to-origin hoặc management bypass ngoài policy.
-- [ ] Proxy/client CA interception có policy, thông báo, key custody và privacy controls phù hợp.
+- [ ] Public CDN/WAF/LB certificates valid from external client vantages.
+- [ ] CDN→origin/ingress/backend verification checks **hostname/CA strictly**, never silently disabled.
+- [ ] Internal service/mesh identities and trust domains verified independently of edge certs.
+- [ ] Multi-A/AAAA FQDNs tested across **supported IPv4/IPv6 routes**.
+- [ ] Failover/DR regions and alternate LB instances serve matching fingerprints/validity.
+- [ ] Split-DNS/VPN/ZTNA/private endpoints tested from **authorized network identities** without opening public paths.
+- [ ] CNI/NetworkPolicy/firewalls block direct-to-origin or management bypasses out of policy.
+- [ ] Proxy/client CA interception has appropriate policy, notice, key custody, and privacy controls.
 
-### 29.6. Test evidence, cảnh báo và hồi quy
+### 29.6. Test Evidence, Alerting, and Regression
 
-- [ ] Mỗi phép thử lưu command/tool version/exit code, SNI/reference identity, truststore profile, UTC và endpoint thực.
-- [ ] Có **positive test** với cert đúng và **negative tests** sai SAN, untrusted CA, expired test cert, mTLS unauthorized.
-- [ ] PASS/FAIL/INCONCLUSIVE được phân loại theo đúng lớp (network, TLS, trust, authz, application).
-- [ ] Không coi timeout/network block là bằng chứng certificate verifier đã reject.
-- [ ] Monitoring lấy **served leaf**, expiry, fingerprint, chain/trust result và TLS handshake health.
-- [ ] Có cảnh báo **no-data/probe coverage** thay vì mặc định hiển thị 0 lỗi khi collector down.
-- [ ] Sau rollback/rotation, strict Browser/Java/SDK clients và IPv4/IPv6/DR được test lại.
-- [ ] Nếu cert/key cũ đã revoked/compromised, rollback không đưa hệ thống về trạng thái nguy hiểm.
-- [ ] Những dữ liệu trong log/capture được minimization, access controlled và có retention phù hợp.
-- [ ] Report cuối cùng nêu **giới hạn test, source of truth, chủ trách nhiệm remediation và lần đánh giá tiếp theo**.
+- [ ] Every test records command/tool version/exit code, SNI/reference identity, truststore profile, UTC, and target IP.
+- [ ] Includes **positive tests** with valid certs and **negative tests** (bad SAN, untrusted CA, expired test cert, unauthorized mTLS).
+- [ ] PASS/FAIL/INCONCLUSIVE classified at the exact layer (network, TLS, trust, authz, app).
+- [ ] Timeouts/network blocks never scored as certificate-verifier rejections.
+- [ ] Monitoring tracks **served leaf**, expiry, fingerprint, chain/trust result, and handshake health.
+- [ ] **No-data/probe coverage** alerts exist rather than showing 0 errors when collectors fail.
+- [ ] Post-rollback/rotation retests cover strict Browser/Java/SDK clients and IPv4/IPv6/DR.
+- [ ] If old cert/key was revoked/compromised, rollback never restores an unsafe state.
+- [ ] Captured logs/traces follow data minimization, access control, and retention policies.
+- [ ] Final report states **test limits, sources of truth, remediation owners, and next review date**.
 
-**Kết luận:** một endpoint TLS chỉ đạt yêu cầu khi **client kết nối đúng dịch vụ, xác minh được danh tính trong SAN, xây được chain đến CA đáng tin theo policy, certificate còn hiệu lực và phiên TLS dùng cấu hình được phép**. Trong môi trường hiện đại, kết quả còn phụ thuộc **SNI, IPv4/IPv6, CDN–origin, Java truststores, mTLS và rotation giữa nhiều vùng**. Kiểm tra tốt phải đo **đường ALLOW hợp lệ lẫn đường DENY trái chính sách**, bảo vệ private keys và tránh biến “handshake thành công” hoặc “browser có ổ khóa” thành bằng chứng duy nhất.
+**Conclusion:** a TLS endpoint meets requirements only when the **client connects to the right service, validates identity in SAN, builds a trusted chain to an approved CA, holds an unexpired valid certificate, and negotiates a compliant TLS session**. In modern environments, outcomes also hinge on **SNI, IPv4/IPv6, CDN–origin hops, Java truststores, mTLS, and multi-region rotation**. Thorough verification tests both **valid ALLOW paths and out-of-policy DENY paths**, safeguards private keys, and refuses to equate “handshake completed” or “browser padlock” with complete proof.
 
-## 30. Tài liệu chuẩn và đọc thêm
+## 30. Standards and Further Reading
 
-Các tài liệu sau dùng để tra cứu sâu về giao thức, certificate validation và kiểm thử. Chọn **phiên bản tài liệu phù hợp với client/toolchain đang sử dụng**, đồng thời đối chiếu chính sách bảo mật nội bộ.
+Use these references to inspect protocol mechanics, certificate validation, and testing details. Select **document versions matching your active clients/toolchains**, and reconcile with internal security policies.
 
-### 30.1. Chuẩn TLS, X.509, certificate identity
+### 30.1. TLS, X.509, and Certificate Identity Standards
 
-- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshake, certificate authentication, traffic secrets và record protection.
-- [RFC 5246 — TLS 1.2](https://www.rfc-editor.org/rfc/rfc5246): mô hình handshake/cipher suites của TLS 1.2.
-- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): hướng dẫn thiết kế TLS/DTLS bảo mật hiện đại.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): path validation, constraints, usages, validity và revocation.
-- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): xác minh hostname/service identities bằng certificate.
-- [RFC 6066 — Transport Layer Security Extensions](https://www.rfc-editor.org/rfc/rfc6066): SNI và một số TLS extensions.
+- [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshakes, certificate authentication, traffic secrets, and record protection.
+- [RFC 5246 — TLS 1.2](https://www.rfc-editor.org/rfc/rfc5246): TLS 1.2 handshake and cipher suite model.
+- [RFC 9325 — Recommendations for Secure Use of TLS and DTLS](https://www.rfc-editor.org/rfc/rfc9325): modern secure TLS/DTLS design guidance.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): path validation, constraints, usages, validity, and revocation.
+- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): verifying hostname/service identities via certificates.
+- [RFC 6066 — Transport Layer Security Extensions](https://www.rfc-editor.org/rfc/rfc6066): SNI and TLS extensions.
 - [RFC 7301 — TLS Application-Layer Protocol Negotiation Extension](https://www.rfc-editor.org/rfc/rfc7301): ALPN.
 - [RFC 6960 — X.509 Internet Public Key Infrastructure Online Certificate Status Protocol](https://www.rfc-editor.org/rfc/rfc6960): OCSP.
-- [RFC 6962 — Certificate Transparency](https://www.rfc-editor.org/rfc/rfc6962): nền tảng CT logs và các khái niệm kiểm toán issuance.
-- [RFC 8659 — DNS Certification Authority Authorization (CAA) Resource Record](https://www.rfc-editor.org/rfc/rfc8659): DNS CAA trong kiểm soát cấp certificate.
-- [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001): QUIC TLS 1.3 handshake/key protection.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics trên QUIC.
+- [RFC 6962 — Certificate Transparency](https://www.rfc-editor.org/rfc/rfc6962): CT logs and issuance auditing concepts.
+- [RFC 8659 — DNS Certification Authority Authorization (CAA) Resource Record](https://www.rfc-editor.org/rfc/rfc8659): DNS CAA in certificate issuance control.
+- [RFC 9001 — Using TLS to Secure QUIC](https://www.rfc-editor.org/rfc/rfc9001): QUIC TLS 1.3 handshake and key protection.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics over QUIC.
 
-### 30.2. Công cụ và hướng dẫn vận hành
+### 30.2. Tools and Operational Guides
 
 - [OpenSSL — s_client manual](https://docs.openssl.org/master/man1/openssl-s_client/): SNI, hostname verification, CA, protocol, OCSP, ALPN.
-- [OpenSSL — verify manual](https://docs.openssl.org/master/man1/openssl-verify/): certificate path validation, CAfile, untrusted intermediate và policy.
-- [OpenSSL — x509 manual](https://docs.openssl.org/master/man1/openssl-x509/): certificate fields, SAN, fingerprint, validity và extensions.
-- [curl — SSL Certificates](https://curl.se/docs/sslcerts.html): CA trust backend, client-side certificate verification và `--cacert`.
-- [curl — Command line options](https://curl.se/docs/manpage.html): `--resolve`, `--http3-only`, client cert/key, TLS verification và timing.
-- [Oracle Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): Java secure socket, TLS trust/key managers, providers và debugging.
-- [Wireshark User's Guide](https://www.wireshark.org/docs/wsug_html_chunked/): TLS packet analysis, handshake visibility và protocol dissection.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): kết hợp phân đoạn mạng với mTLS/service policy.
+- [OpenSSL — verify manual](https://docs.openssl.org/master/man1/openssl-verify/): certificate path validation, CAfile, untrusted intermediates, and policy.
+- [OpenSSL — x509 manual](https://docs.openssl.org/master/man1/openssl-x509/): certificate fields, SAN, fingerprints, validity, and extensions.
+- [curl — SSL Certificates](https://curl.se/docs/sslcerts.html): CA trust backends, client-side verification, and `--cacert`.
+- [curl — Command line options](https://curl.se/docs/manpage.html): `--resolve`, `--http3-only`, client cert/key, TLS verification, and timing.
+- [Oracle Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): Java secure sockets, TLS trust/key managers, providers, and debugging.
+- [Wireshark User's Guide](https://www.wireshark.org/docs/wsug_html_chunked/): TLS packet analysis, handshake visibility, and protocol dissection.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): pairing network segmentation with mTLS/service policy.
 
-### 30.3. Hướng dẫn bảo mật và quản lý vòng đời
+### 30.3. Security and Lifecycle Guidance
 
-- [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): lựa chọn/cấu hình TLS theo yêu cầu NIST, cần so chuẩn hiện hành và phạm vi sử dụng.
-- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS configuration, certificate và application security considerations.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): private key lifecycle, storage và quyền truy cập.
-- [CISA — Zero Trust Maturity Model](https://www.cisa.gov/zero-trust-maturity-model): identity/device/workload controls bổ trợ TLS.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): điều tra và xử lý key/certificate compromise trong incident response.
+- [NIST SP 800-52 Rev. 2 — Guidelines for the Selection, Configuration, and Use of TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): NIST TLS selection/configuration criteria; verify current baselines and applicability.
+- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS config, certificates, and application security considerations.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): private key lifecycle, storage, and access controls.
+- [CISA — Zero Trust Maturity Model](https://www.cisa.gov/zero-trust-maturity-model): identity/device/workload controls complementing TLS.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): investigating and handling key/certificate compromises in incident response.

@@ -1,82 +1,82 @@
-# Reauthentication khi hành động nhạy cảm
+# Reauthentication for Sensitive Actions
 
-Một người dùng đã đăng nhập thành công không có nghĩa là mọi yêu cầu trong nhiều giờ tiếp theo đều an toàn như nhau. Khi đổi mật khẩu, xóa phương thức MFA, tạo API key có quyền cao hoặc chuyển tiền đến tài khoản mới, hệ thống thường cần **reauthentication (xác thực lại)** để có bằng chứng mới rằng đúng chủ thể hợp pháp đang thực hiện thao tác. Với hành động rủi ro cao, hệ thống còn có thể yêu cầu **step-up authentication**: nâng mức bảo đảm xác thực so với phiên hiện tại.
+A user logging in successfully does not mean every request over the next several hours is equally safe. When changing a password, removing an MFA method, creating a high-privilege API key, or transferring money to a new account, systems often need **reauthentication** to obtain fresh proof that the legitimate subject is performing the action. For high-risk operations, systems may also require **step-up authentication**: elevating authentication assurance compared to the current session.
 
-Đây là vấn đề đặc biệt quan trọng trong module **Security Token Security Fundamentals**. Một **access token** có thể hợp lệ về chữ ký, issuer, audience và thời hạn nhưng vẫn được phát hành từ phiên đăng nhập quá cũ; một **refresh token** có thể lấy access token mới mà người dùng không nhập lại yếu tố xác thực; một **bearer token** bị đánh cắp có thể bị kẻ khác dùng trong thời gian còn hiệu lực. Hệ thống phải đánh giá cả **độ tin cậy và độ mới của sự kiện xác thực**, cùng quyền thực hiện hành động cụ thể.
+This is especially critical in the **Security Token Security Fundamentals** module. An **access token** can be valid in signature, issuer, audience, and expiration yet have been issued from an overly old login session; a **refresh token** can obtain a new access token without the user re-entering authentication factors; a stolen **bearer token** can be used by someone else while unexpired. Systems must evaluate both **the trustworthiness and freshness of the authentication event**, alongside permissions to perform the specific action.
 
-Ví dụ xuyên suốt: Lan đã đăng nhập vào ứng dụng tài chính lúc 08:00. Đến 16:00, một yêu cầu đổi tài khoản nhận tiền được gửi từ phiên của Lan. Máy chủ thấy access token còn hạn nhưng chính sách yêu cầu xác thực lại trong 5 phút gần nhất bằng phương thức có mức bảo đảm cao. Yêu cầu phải được tạm dừng để Lan xác thực lại, sau đó mới được xét phân quyền và xác nhận chính giao dịch đang chờ. **Con số 5 phút chỉ là chính sách minh họa**, không phải thời hạn bắt buộc cho mọi hệ thống.
+Running example: Lan logged into a financial app at 08:00. At 16:00, a request to change the payout bank account arrives from Lan's session. The server sees an unexpired access token, yet policy requires reauthentication within the last 5 minutes using a high-assurance method. The request must be paused so Lan can reauthenticate, after which authorization and confirmation of the exact pending transaction are evaluated. **The 5-minute figure is an illustrative policy**, not a mandatory limit for every system.
 
-## 1. Authentication, reauthentication, step-up và authorization khác nhau thế nào?
+## 1. How Do Authentication, Reauthentication, Step-Up, and Authorization Differ?
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| **Authentication (AuthN)** | Chủ thể nào đang được xác thực, bằng chứng nào? | Lan đăng nhập bằng passkey |
-| **Reauthentication** | Người dùng có thể đưa ra bằng chứng xác thực **mới** trước khi tiếp tục không? | Yêu cầu dùng lại passkey khi đổi tài khoản nhận tiền |
-| **Step-up authentication** | Sự kiện xác thực hiện tại có đạt **mức bảo đảm cao hơn** mà thao tác yêu cầu không? | Phiên đăng nhập bằng mật khẩu cần thêm phương thức chống phishing cho hành động rủi ro |
-| **Authorization (AuthZ)** | Chủ thể đã xác thực có quyền làm việc này trên tài nguyên này không? | Lan có quyền sửa thông tin thanh toán của chính doanh nghiệp mình hay không? |
-| **Transaction authorization** | Người dùng đã xác nhận **đúng hành động và tham số** đang được thực thi chưa? | Xác nhận chuyển 20 triệu đồng đến số tài khoản X, tránh đổi người nhận sau bước xác thực |
+| **Authentication (AuthN)** | Which subject is being authenticated, and with what evidence? | Lan logs in with a passkey |
+| **Reauthentication** | Can the user present **fresh** authentication proof before proceeding? | Requiring passkey use again when changing payout bank account |
+| **Step-up authentication** | Does the current authentication event meet the **higher assurance level** required by the operation? | Password-based login session requires a phishing-resistant method for a risky action |
+| **Authorization (AuthZ)** | Does the authenticated subject have permission to do this on this resource? | Does Lan have permission to edit payment details for her own business? |
+| **Transaction authorization** | Has the user confirmed **the exact action and parameters** being executed? | Confirming a transfer of 20 million VND to account X, preventing recipient swaps after auth |
 
-**Reauthentication** nhấn mạnh thời điểm xác thực mới; **step-up** nhấn mạnh mức bảo đảm cần đạt. Một lần xác thực lại có thể đồng thời là step-up nếu dùng phương thức mạnh hơn. Ngược lại, yêu cầu người dùng chỉ nhập lại mật khẩu vẫn có thể chưa đủ khi chính sách đòi xác thực chống phishing.
+**Reauthentication** emphasizes fresh authentication timing; **step-up** emphasizes the assurance level to meet. A single reauthentication can simultaneously be step-up if it uses a stronger method. Conversely, merely asking the user to re-enter a password may still be insufficient when policy demands phishing-resistant authentication.
 
-Reauthentication **không tự cấp quyền mới**. Sau khi Lan xác thực lại, API vẫn phải kiểm quyền theo role, scope, chủ sở hữu, tenant và điều kiện nghiệp vụ. Nếu Lan không có quyền tạo API key quản trị, nhập đúng passkey cũng không biến Lan thành quản trị viên.
+Reauthentication **does not automatically grant new permissions**. After Lan reauthenticates, the API must still check permissions by role, scope, owner, tenant, and business rules. If Lan lacks permission to create admin API keys, entering the right passkey does not turn Lan into an administrator.
 
-## 2. Khi nào một hành động đủ nhạy cảm để yêu cầu xác thực lại?
+## 2. When Is an Action Sensitive Enough to Require Reauthentication?
 
-Chính sách nên dựa trên **mức độ thiệt hại nếu yêu cầu bị chiếm quyền** và tín hiệu rủi ro của phiên, thay vì yêu cầu xác thực lại cho tất cả thao tác. Những nhóm hành động thường đáng xem xét:
+Policies should be grounded in **potential damage if the request is hijacked** and session risk signals, rather than demanding reauthentication for every action. Categories worth considering:
 
-| Nhóm hành động | Ví dụ | Rủi ro chính | Biện pháp thường phù hợp |
+| Action category | Examples | Primary risk | Typically suitable controls |
 |---|---|---|---|
-| **Thay đổi phương thức đăng nhập** | Đổi mật khẩu, thêm/xóa passkey, tắt MFA, cập nhật số điện thoại khôi phục | Kẻ chiếm phiên có thể khóa chủ tài khoản khỏi hệ thống | Xác thực lại đủ mạnh; thông báo; bảo vệ luồng khôi phục |
-| **Thay đổi thông tin nhận tiền** | Thêm tài khoản ngân hàng, đổi địa chỉ thanh toán | Chuyển tài sản sang nơi do kẻ tấn công kiểm soát | Step-up, xác nhận thông tin đích, kiểm gian lận |
-| **Giao dịch giá trị cao** | Chuyển tiền, hoàn tiền, phê duyệt khoản chi lớn | Mất tiền, lạm dụng quyền phê duyệt | Xác thực lại và xác nhận gắn với nội dung giao dịch |
-| **Cấp quyền hoặc tạo thông tin bí mật** | Cấp role admin, tạo API key, thêm client credential, cấp consent nhạy cảm | Duy trì quyền truy cập lâu dài sau khi chiếm phiên | Step-up, phê duyệt theo chính sách, ghi audit |
-| **Trích xuất hoặc xóa dữ liệu** | Xuất dữ liệu hàng loạt, xóa tổ chức, tải bản sao dữ liệu nhạy cảm | Rò rỉ hoặc mất dữ liệu không thể đảo ngược | Xác thực lại, giới hạn phạm vi, kiểm quyền và đôi khi phê duyệt hai người |
-| **Phát hiện phiên bất thường** | Thiết bị lạ, thay đổi vị trí đáng ngờ, yêu cầu dồn dập | Token/session có thể đã bị lộ | Đánh giá rủi ro, xác thực lại, khóa hoặc thu hồi khi cần |
+| **Changing login methods** | Password change, add/remove passkey, disable MFA, update recovery phone | Session hijacker can lock the owner out of the account | Sufficiently strong reauthentication; notifications; protect recovery flows |
+| **Changing payout details** | Adding a bank account, changing billing destination | Diverting assets to attacker-controlled destination | Step-up, destination confirmation, fraud checks |
+| **High-value transactions** | Fund transfers, refunds, approving large payouts | Financial loss, abuse of approval privileges | Reauthentication and confirmation bound to transaction details |
+| **Granting privileges or creating secrets** | Granting admin role, creating API keys, adding client credentials, sensitive consent | Persisting long-term access after session compromise | Step-up, policy approval, audit logging |
+| **Extracting or deleting data** | Bulk data export, deleting organization, downloading sensitive backups | Irreversible data leak or loss | Reauthentication, scope limits, permission checks, sometimes dual approval |
+| **Anomalous session detected** | Unknown device, suspicious location shift, burst requests | Token/session may be compromised | Risk evaluation, reauthentication, lock or revoke when needed |
 
-Không có một ngưỡng thời gian hoặc danh sách hành động áp dụng giống nhau cho mọi sản phẩm. Ví dụ, hệ thống có thể yêu cầu **sự kiện xác thực trong vòng 10 phút** khi đổi mật khẩu và **xác nhận riêng từng giao dịch** khi chuyển tiền lớn. Đó là lựa chọn chính sách dựa trên rủi ro, không phải mặc định kỹ thuật của JWT, OAuth 2.0 hay OIDC.
+No single time threshold or action list fits every product. For instance, a system may require an **authentication event within 10 minutes** to change a password and **per-transaction confirmation** for large transfers. That is a risk-based policy choice, not a technical default of JWT, OAuth 2.0, or OIDC.
 
-### Quyết định dựa trên nhiều yếu tố
+### Multi-factor policy decisions
 
-Một chính sách đủ rõ nên xét ít nhất:
+A clear policy should evaluate at least:
 
-1. **Mức nhạy cảm của hành động**: đọc hồ sơ, thay quyền, rút tiền hay xóa tenant có tác động khác nhau.
-2. **Độ mới của xác thực**: sự kiện xác thực người dùng gần nhất diễn ra lúc nào, và thông tin đó có đáng tin không?
-3. **Mức bảo đảm**: phương thức xác thực vừa dùng có đáp ứng yêu cầu của hành động không?
-4. **Ngữ cảnh rủi ro**: thiết bị, phiên, dấu hiệu bị chiếm quyền, thay đổi tài khoản đích hoặc tần suất bất thường.
-5. **Quyền hiện có**: chủ thể có scope và quyền nghiệp vụ trên tài nguyên cần thao tác không?
-6. **Ràng buộc giao dịch**: người dùng có xác nhận chính tài nguyên, giá trị và người nhận của thao tác không?
+1. **Action sensitivity:** reading a profile, changing roles, withdrawing funds, or deleting a tenant have different impacts.
+2. **Authentication freshness:** when did the latest user authentication event occur, and is that timestamp trustworthy?
+3. **Assurance level:** does the authentication method just used meet the action's requirements?
+4. **Risk context:** device, session, hijacking indicators, destination account changes, or unusual frequency.
+5. **Existing permissions:** does the subject hold the scope and business permissions on the target resource?
+6. **Transaction binding:** did the user confirm the exact resource, value, and recipient of the operation?
 
-## 3. Access token mới chưa chắc có xác thực mới
+## 3. A New Access Token Does Not Mean Fresh Authentication
 
-Giả sử Lan đăng nhập lúc 08:00 và nhận access token 15 phút. Client dùng refresh token để xin access token mới ở 15:58:
+Suppose Lan logged in at 08:00 and received a 15-minute access token. The client uses a refresh token to request a new access token at 15:58:
 
 ~~~text
-08:00  Lan xác thực bằng passkey
-08:00  AS phát hành access token #1
-08:15  Access token #1 hết hạn
+08:00  Lan authenticates with passkey
+08:00  AS issues access token #1
+08:15  Access token #1 expires
 ...
-15:58  Client dùng refresh token xin access token #N
-16:00  Client yêu cầu đổi tài khoản nhận tiền
+15:58  Client uses refresh token to request access token #N
+16:00  Client requests changing payout bank account
 ~~~
 
-Nếu API chỉ nhìn thấy **iat = 15:58** và **exp = 16:13** rồi kết luận Lan vừa xác thực, đó là một sai lầm. **iat** biểu thị thời điểm token được phát hành, còn **auth_time** (nếu được issuer cung cấp đáng tin cậy theo profile thích hợp) mô tả thời điểm người dùng được xác thực. Làm mới access token thông thường **không tương đương** người dùng nhập lại bằng chứng xác thực.
+If the API sees **iat = 15:58** and **exp = 16:13** and concludes Lan just authenticated, that is a mistake. **iat** marks when the token was issued, whereas **auth_time** (when reliably supplied by the issuer per an appropriate profile) describes when the user was authenticated. Normal access token renewal **is not equivalent** to the user re-entering authentication proof.
 
-| Thông tin | Ý nghĩa chính | Có chứng minh người dùng vừa xác thực lại không? |
+| Information | Primary meaning | Does it prove the user just reauthenticated? |
 |---|---|---|
-| **iat** | Token được phát hành lúc nào | **Không** |
-| **exp** | Token hết hạn lúc nào | **Không** |
-| **nbf** | Token chưa có hiệu lực trước thời điểm nào | **Không** |
-| **auth_time** | Thời điểm diễn ra sự kiện xác thực người dùng trong ngữ cảnh OIDC | **Có thể là bằng chứng về độ mới**, sau khi kiểm tính tin cậy và ngữ nghĩa của claim |
-| **acr** | Lớp/ngữ cảnh bảo đảm xác thực theo định nghĩa của nhà cung cấp | Có thể giúp kiểm mức bảo đảm; **không tự nói xác thực vừa diễn ra** |
-| **amr** | Các phương thức xác thực đã được sử dụng theo định nghĩa của nhà cung cấp | Giúp hiểu phương thức; **không đủ để suy thời gian hoặc mọi thuộc tính bảo đảm** |
-| **scope** | Phạm vi quyền truy cập được cấp | **Không** |
-| **jti** | Định danh token khi có | **Không**; hữu ích cho kiểm chống phát lại trong một số thiết kế |
+| **iat** | When the token was issued | **No** |
+| **exp** | When the token expires | **No** |
+| **nbf** | Before when the token is not yet valid | **No** |
+| **auth_time** | When the user authentication event occurred in OIDC context | **Can be freshness evidence**, after verifying trust and claim semantics |
+| **acr** | Authentication assurance class/context per provider definition | Helps verify assurance level; **does not by itself state auth just happened** |
+| **amr** | Authentication methods used per provider definition | Helps understand methods; **insufficient to infer timing or all assurance properties** |
+| **scope** | Granted access permission scope | **No** |
+| **jti** | Token identifier when present | **No**; useful for replay checks in some designs |
 
-Trong OIDC, **auth_time** là claim của ID token với ngữ nghĩa được đặc tả; hệ thống có thể truyền ngữ cảnh xác thực tới resource server bằng **access token có profile phù hợp**, **introspection**, hoặc **bản ghi phiên từ dịch vụ danh tính**. Không được giả định mọi access token đều có **auth_time**, **acr** hoặc **amr**, cũng không cho resource API dùng **ID token** thay access token.
+In OIDC, **auth_time** is an ID token claim with specified semantics; systems may convey authentication context to resource servers via **profiled access tokens**, **introspection**, or **session records from an identity service**. Never assume every access token carries **auth_time**, **acr**, or **amr**, and never let resource APIs accept **ID tokens** in place of access tokens.
 
-### JWT minh họa: token mới, phiên xác thực cũ
+### Illustrative JWT: fresh token, stale auth session
 
-Payload sau chỉ mô tả hợp đồng giả định giữa Authorization Server và API; nó không phải một token có thể sử dụng:
+The following payload only illustrates a hypothetical contract between Authorization Server and API; it is not a usable token:
 
 ~~~json
 {
@@ -91,42 +91,42 @@ Payload sau chỉ mô tả hợp đồng giả định giữa Authorization Serv
 }
 ~~~
 
-API phải xác minh chữ ký hoặc introspection, issuer, audience, thời hạn, loại token và ngữ nghĩa claims trước khi sử dụng. Token này có thể còn hạn, nhưng **auth_time** đã cũ so với yêu cầu độ mới của hành động. **acr** chỉ có ý nghĩa nếu API và Authorization Server chia sẻ cùng cách định nghĩa và phát hành mức bảo đảm đó. Một chuỗi tự đặt như **urn:example:acr:phishing-resistant** không tạo ra bảo đảm nếu nhà cung cấp chưa thực sự thực thi chính sách tương ứng.
+The API must verify signature or introspection, issuer, audience, expiration, token type, and claim semantics before using it. This token may still be unexpired, yet **auth_time** is stale relative to the action's freshness requirement. **acr** is meaningful only if the API and Authorization Server share the same definition and issuance semantics for that assurance level. A self-coined string like **urn:example:acr:phishing-resistant** creates no assurance if the provider has not enforced the corresponding policy.
 
-## 4. Mô hình thực thi: API yêu cầu step-up
+## 4. Enforcement Model: API Demands Step-Up
 
-Xét ứng dụng web gọi **Payments API** để đổi tài khoản nhận tiền. Một cách triển khai gồm các bước:
+Consider a web app calling **Payments API** to change a payout bank account. One implementation proceeds as follows:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     actor U as Lan
-    participant App as Ứng dụng web
+    participant App as Web application
     participant API as Payments API
     participant AS as Authorization Server / IdP
-    participant DB as Kho chính sách và dữ liệu
-    U->>App: Yêu cầu đổi tài khoản nhận tiền
-    App->>API: Gửi yêu cầu với access token
-    API->>API: Xác minh token và quyền cơ bản
-    API->>DB: Kiểm chính sách độ mới và mức bảo đảm
-    DB-->>API: Yêu cầu xác thực mới và mạnh hơn
-    API-->>App: Trả challenge step-up
-    App-->>U: Chuyển đến luồng xác thực của AS
-    U->>AS: Xác thực lại theo chính sách
-    AS-->>App: Authorization code qua redirect
-    App->>AS: Đổi code với PKCE và client policy
-    AS-->>App: Token/ngữ cảnh xác thực mới
-    App->>API: Gửi lại yêu cầu đã được người dùng xác nhận
-    API->>API: Kiểm token, độ mới, mức bảo đảm và giao dịch
-    API->>DB: Kiểm quyền cuối cùng và cập nhật an toàn
-    API-->>App: Thành công hoặc từ chối
+    participant DB as Policy and data store
+    U->>App: Request to change payout bank account
+    App->>API: Send request with access token
+    API->>API: Validate token and basic permissions
+    API->>DB: Check freshness and assurance policy
+    DB-->>API: Require fresher and stronger auth
+    API-->>App: Return step-up challenge
+    App-->>U: Redirect to AS auth flow
+    U->>AS: Reauthenticate per policy
+    AS-->>App: Authorization code via redirect
+    App->>AS: Exchange code with PKCE and client policy
+    AS-->>App: New token/auth context
+    App->>API: Resubmit user-confirmed request
+    API->>API: Check token, freshness, assurance, and transaction
+    API->>DB: Final authorization check and safe update
+    API-->>App: Success or denial
 ~~~
 
-Điểm quan trọng là **resource server quyết định hành động có cần step-up hay không**, còn Authorization Server/IdP chịu trách nhiệm xác thực người dùng và phát hành bằng chứng phù hợp. Client chỉ điều hướng luồng; **client không được tự tuyên bố** xác thực đã đủ mạnh bằng một tham số hoặc cờ giao diện.
+The crucial point is that **the resource server decides whether an action needs step-up**, while the Authorization Server/IdP handles authenticating the user and issuing suitable evidence. The client merely orchestrates the flow; **the client must never self-assert** that authentication is strong enough via a parameter or UI flag.
 
-### Trả challenge bằng HTTP
+### Returning an HTTP challenge
 
-Với API dùng OAuth bearer token, một cách chuẩn hóa yêu cầu nâng xác thực là giao thức **OAuth 2.0 Step Up Authentication Challenge** (RFC 9470). Ví dụ minh họa:
+For APIs using OAuth bearer tokens, a standardized way to demand elevated authentication is the **OAuth 2.0 Step Up Authentication Challenge** protocol (RFC 9470). Illustrative example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -136,40 +136,40 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication",
 Cache-Control: no-store
 ~~~
 
-API đang nói: token đã trình bày không đáp ứng **mức bảo đảm** và/hoặc **độ mới** cần cho thao tác. **acr_values** mô tả mức yêu cầu theo hợp đồng với AS; **max_age** mô tả giới hạn tuổi sự kiện xác thực. Client cần xử lý challenge bằng một luồng được AS hỗ trợ, sau đó thử lại với token/ngữ cảnh được cấp hợp lệ.
+The API is stating: the presented token does not satisfy the **assurance level** and/or **freshness** needed for the operation. **acr_values** states the required level per AS contract; **max_age** states the authentication event age limit. The client must handle the challenge using an AS-supported flow, then retry with a validly issued token/context.
 
-Đừng nhầm các tình huống:
+Do not confuse these situations:
 
-- **401 invalid_token**: thiếu token hoặc token không hợp lệ, sai issuer/audience, hết hạn, v.v.
-- **401 insufficient_user_authentication**: cần tăng mức hoặc độ mới của xác thực cho hành động đang yêu cầu, nếu dùng cơ chế RFC 9470.
-- **403 insufficient_scope/forbidden**: token đã được chấp nhận nhưng không có quyền hành động; xác thực lại không thể thay thế việc cấp quyền đúng.
+- **401 invalid_token**: missing token or invalid token, wrong issuer/audience, expired, etc.
+- **401 insufficient_user_authentication**: higher authentication level or freshness needed for the requested action, when using RFC 9470.
+- **403 insufficient_scope/forbidden**: token accepted yet lacks permission for the action; reauthenticating cannot replace proper permission grants.
 
-API dùng session cookie có thể có cách phản hồi riêng để điều hướng người dùng. Dù dùng mã trạng thái nào, **server phải từ chối thao tác nhạy cảm cho đến khi có bằng chứng thỏa chính sách**, và không nhầm challenge xác thực với quyết định phân quyền.
+APIs using session cookies may have their own responses to route users. Regardless of status code, **the server must reject the sensitive action until policy-compliant evidence is presented**, and never confuse an auth challenge with an authorization decision.
 
-### Yêu cầu xác thực lại với OIDC
+### Requesting reauthentication with OIDC
 
-Trong một ứng dụng dùng OIDC Authorization Code Flow, client có thể gửi yêu cầu đến AS với các tham số phù hợp:
+In an application using OIDC Authorization Code Flow, the client can send parameters to the AS such as:
 
 ~~~text
 response_type = code
-scope = openid [và các scope được phép khác]
-client_id = client đã đăng ký
-redirect_uri = redirect URI đã đăng ký
-state = giá trị ngẫu nhiên chống gắn nhầm response
-nonce = giá trị ràng buộc OIDC response khi áp dụng
+scope = openid [and other permitted scopes]
+client_id = registered client
+redirect_uri = registered redirect URI
+state = random value against response swapping
+nonce = OIDC response binding value when applicable
 code_challenge_method = S256
-code_challenge = giá trị PKCE hợp lệ
+code_challenge = valid PKCE value
 max_age = 0
-acr_values = mức bảo đảm mong muốn theo hợp đồng AS
+acr_values = desired assurance level per AS contract
 ~~~
 
-**max_age=0** yêu cầu AS chủ động xác thực lại người dùng; **prompt=login** cũng có thể yêu cầu đăng nhập lại trong OIDC, tùy hành vi và hỗ trợ của nhà cung cấp. Các tham số yêu cầu **không tự bảo đảm** kết quả đạt mức mong muốn. Với OIDC, khi dùng **max_age**, client phải kiểm **auth_time** trong ID token được phát hành và các kiểm tra ID token thông thường như issuer, audience, chữ ký, nonce khi áp dụng. Nếu cần mức bảo đảm cụ thể, phải kiểm giá trị **acr** mà AS trả về và định nghĩa đã thỏa thuận.
+**max_age=0** asks the AS to actively reauthenticate the user; **prompt=login** can also request re-login in OIDC, depending on provider behavior and support. Request parameters **do not guarantee** the outcome met the desired level. In OIDC, when using **max_age**, the client must check **auth_time** in the issued ID token alongside standard ID token checks like issuer, audience, signature, and nonce when applicable. If a specific assurance level is required, check the **acr** value returned by the AS against the agreed definition.
 
-Sau đó, **API chỉ dùng bằng chứng dành cho API**: access token được phát hành lại với ngữ cảnh xác thực được kiểm chứng, thông tin introspection hoặc trạng thái phiên đáng tin cậy. Client **không gửi ID token như bearer access token** để vượt qua kiểm tra step-up.
+Afterward, **the API relies only on API-intended evidence**: a reissued access token with verified auth context, introspection info, or trusted session state. The client **must not send the ID token as a bearer access token** to pass step-up checks.
 
-## 5. Thiết kế chính sách đủ chặt
+## 5. Designing a Tight Policy
 
-Một chính sách step-up có thể được diễn đạt thành ba điều kiện độc lập:
+A step-up policy can be expressed as independent conditions:
 
 ~~~text
 ALLOW(request) =
@@ -179,7 +179,7 @@ ALLOW(request) =
     AND transaction_confirmation_if_policy_requires
 ~~~
 
-Trong đó, kiểm **acceptable_authentication_context** có thể gồm:
+Within that, checking **acceptable_authentication_context** may include:
 
 ~~~text
 authentication_time exists and is trusted
@@ -189,43 +189,43 @@ AND authentication_subject == requesting_subject
 AND authentication_context_is_bound_to_current_session_or_client
 ~~~
 
-Các giá trị trong công thức là **ngữ cảnh nội bộ đã được xác minh**, không phải header tùy ý. Cách đối chiếu mức bảo đảm cần dựa trên chính sách của IdP/AS và profile mà API hiểu. Không so sánh **acr** như một thứ tự chữ cái; các giá trị **amr** cũng không tự tương đương mức bảo đảm.
+Values in the formula represent **verified internal context**, not arbitrary headers. Comparing assurance levels must follow the IdP/AS policy and the profile the API understands. Never compare **acr** strings alphabetically; **amr** values likewise do not automatically equate to assurance levels.
 
-### Ví dụ bảng chính sách
+### Example policy table
 
-| Hành động | Độ mới minh họa | Mức xác thực | Điều kiện bổ sung |
+| Action | Illustrative freshness | Authentication level | Additional conditions |
 |---|---|---|---|
-| Xem trang hồ sơ công khai | Không cần xác thực mới | Có thể công khai | Chính sách dữ liệu công khai |
-| Đổi tên hiển thị | Phiên hợp lệ | Mức đăng nhập thông thường | Quyền sửa đúng hồ sơ |
-| Đổi mật khẩu | Trong 10 phút | Mức bảo đảm theo chính sách bảo vệ tài khoản | Xác minh quyền sở hữu tài khoản và thông báo |
-| Xóa phương thức MFA cuối cùng | Trong 5 phút | Bằng chứng mạnh, quy trình phục hồi có kiểm soát | Chống hạ cấp phương thức, thông báo |
-| Tạo API key quản trị | Trong 5 phút | Step-up theo chính sách | Role, scope, giới hạn key, audit |
-| Chuyển tiền lớn | Mới tại thời điểm chấp thuận | Mức mạnh và phù hợp rủi ro | Xác nhận gắn số tiền, tiền tệ, tài khoản nhận |
+| View public profile page | No fresh auth needed | May be public | Public data policy |
+| Change display name | Valid session | Normal login level | Permission to edit that profile |
+| Change password | Within 10 minutes | Assurance per account-protection policy | Verify ownership and notify |
+| Delete last MFA method | Within 5 minutes | Strong evidence, controlled recovery flow | Anti-downgrade, notify |
+| Create admin API key | Within 5 minutes | Step-up per policy | Role, scope, key limits, audit |
+| Large money transfer | Fresh at approval time | Strong and risk-appropriate | Confirmation bound to amount, currency, destination account |
 
-Đây là **ví dụ thiết kế**, không phải yêu cầu chuẩn hóa. Việc chọn ngưỡng thời gian và phương thức cần xét đặc thù sản phẩm, quy định áp dụng, khả năng tiếp cận của người dùng và nguy cơ phishing.
+This is a **design example**, not a standardized mandate. Choosing time thresholds and methods requires evaluating product specifics, applicable regulations, user accessibility, and phishing risk.
 
-## 6. Xác thực lại không đủ để xác nhận giao dịch
+## 6. Reauthentication Alone Is Insufficient to Confirm a Transaction
 
-Giả sử Lan dùng passkey xác thực lại lúc 16:00. Ngay sau đó, ứng dụng gửi hai yêu cầu:
+Suppose Lan reauthenticates with a passkey at 16:00. Immediately afterward, the app sends two requests:
 
-1. Chuyển **2.000.000 VND** đến tài khoản của đối tác A như Lan vừa xem.
-2. Chuyển **200.000.000 VND** đến tài khoản X do kẻ tấn công sửa tham số bằng một phiên đã bị chiếm quyền.
+1. Transfer **2,000,000 VND** to partner A's account, which Lan just reviewed.
+2. Transfer **200,000,000 VND** to account X, whose parameters an attacker altered via a compromised session.
 
-Nếu máy chủ chấp nhận bất kỳ thao tác nào chỉ vì “người dùng đã xác thực lại trong 5 phút”, yêu cầu thứ hai vẫn có thể vượt qua. Xác thực lại chứng minh **độ mới danh tính theo chính sách**; nó không tự bảo đảm người dùng đã kiểm tra **đúng số tiền và người nhận**.
+If the server accepts any action simply because "the user reauthenticated within 5 minutes," the second request can still slip through. Reauthentication proves **identity freshness per policy**; it does not guarantee the user inspected **the exact amount and recipient**.
 
-Với hành động rủi ro rất cao, nên bổ sung **transaction authorization**:
+For very high-risk actions, add **transaction authorization**:
 
-- Máy chủ tạo một **giao dịch chờ** với định danh duy nhất và giữ các tham số quan trọng: chủ thể, tenant, hành động, tài nguyên, số tiền, tiền tệ, đích nhận.
-- Ứng dụng hiển thị rõ các tham số đó cho người dùng xác nhận bằng kênh đáng tin cậy phù hợp.
-- Sau khi xác thực lại hoặc xác nhận, hệ thống lưu **bằng chứng gắn với giao dịch cụ thể**, có thời hạn ngắn và dùng một lần. Bằng chứng có thể là bản ghi phía server hoặc token được ký và kiểm chặt theo mục đích.
-- Khi thực thi, máy chủ so khớp nội dung giao dịch đang chờ với bằng chứng đã xác nhận, đánh dấu bằng chứng đã dùng **một cách nguyên tử** và kiểm lại quyền/trạng thái dữ liệu.
-- Thay đổi số tiền, người nhận hoặc quyền sở hữu sau khi xác nhận phải làm bằng chứng cũ **không còn phù hợp**; giao dịch mới cần xác nhận mới.
+- The server creates a **pending transaction** with a unique ID holding critical parameters: subject, tenant, action, resource, amount, currency, destination.
+- The application clearly displays those parameters to the user for confirmation via an appropriate trusted channel.
+- After reauthentication or confirmation, the system stores **evidence bound to the specific transaction**, short-lived and single-use. Evidence may be a server-side record or a signed token strictly scoped to purpose.
+- Upon execution, the server matches pending transaction details against confirmed evidence, marks the evidence used **atomically**, and re-checks permissions/data state.
+- Changing the amount, recipient, or ownership after confirmation must render old evidence **invalid**; the modified transaction requires fresh confirmation.
 
-Lưu ý: Một lần WebAuthn/passkey authentication thông thường ràng buộc xác thực với **origin và challenge**, nhưng **không tự động ký xác nhận các tham số chuyển tiền theo nghĩa nghiệp vụ**. Nếu cần xác nhận cụ thể số tiền/người nhận, phải xây dựng thêm cơ chế ràng buộc và hiển thị nội dung giao dịch phù hợp.
+Note: a standard WebAuthn/passkey authentication binds authentication to **origin and challenge**, yet **does not automatically sign business transfer parameters**. If specific amounts/recipients must be confirmed, build an explicit binding mechanism and display transaction details properly.
 
-## 7. Phác thảo xử lý ở backend
+## 7. Backend Processing Outline
 
-API nên chuẩn hóa việc đánh giá theo các bước: token hợp lệ → quyền trên tài nguyên → độ mới/mức bảo đảm → bằng chứng giao dịch (nếu cần) → cập nhật an toàn.
+The API should standardize evaluation in order: valid token → resource permissions → freshness/assurance level → transaction evidence (if needed) → safe update.
 
 ~~~text
 function approveSensitiveChange(request, accessToken, changeId, proof):
@@ -289,98 +289,98 @@ function approveSensitiveChange(request, accessToken, changeId, proof):
     return HTTP_200
 ~~~
 
-Đây là **mã giả về các ranh giới tin cậy**, không phải hàm có sẵn trong OAuth, OIDC hoặc thư viện Java. Các trường như **trustedSessionId**, **auth.time** và **proof** phải đến từ cơ chế đáng tin của hệ thống. Việc khóa dữ liệu, kiểm phiên bản và tiêu thụ bằng chứng cùng giao dịch giúp tránh **race condition**, **TOCTOU** (kiểm điều kiện một lần rồi dùng dữ liệu đã thay đổi) và phát lại xác nhận.
+This is **pseudocode depicting trust boundaries**, not built-in functions in OAuth, OIDC, or Java libraries. Fields such as **trustedSessionId**, **auth.time**, and **proof** must originate from trusted system mechanisms. Locking records, checking versions, and consuming proof inside the transaction prevent **race conditions**, **TOCTOU** (time-of-check to time-of-use on changed data), and confirmation replay.
 
-Nếu ứng dụng không cần xác nhận theo từng giao dịch, vẫn nên ràng buộc trạng thái step-up vào **đúng subject, tenant, phiên/client và thời hạn**, tránh một lần reauthentication ở tài khoản A vô tình nâng quyền phiên tài khoản B. Không chuyển tiếp bằng chứng step-up sang API khác nếu audience hoặc mục đích không khớp.
+Even when an app does not need per-transaction confirmation, still bind step-up state to **the exact subject, tenant, session/client, and expiration**, preventing a reauthentication on account A from accidentally elevating account B's session. Never forward step-up evidence to another API whose audience or purpose does not match.
 
-### Có nên phát hành “step-up token” riêng?
+### Should a dedicated “step-up token” be issued?
 
-Có hai hướng thường gặp:
+Two common approaches exist:
 
-| Hướng | Cách hoạt động | Điểm cần lưu ý |
+| Approach | How it works | Points to watch |
 |---|---|---|
-| **Phiên hoặc trạng thái step-up phía server** | API/backend đọc trạng thái xác thực mới từ dịch vụ tin cậy, giới hạn theo subject/session và thời gian | Cần bảo vệ phiên, đồng bộ trạng thái/thu hồi, tránh tin cờ frontend |
-| **Access token mới có ngữ cảnh xác thực phù hợp** | AS phát hành access token sau step-up; resource server kiểm chính sách theo claims đã được xác minh hoặc introspection | Cần rõ audience, loại token, auth_time, acr, thời hạn, khả năng thu hồi |
+| **Server-side step-up session or state** | API/backend reads fresh auth state from a trusted service, scoped to subject/session and time | Protect sessions, sync state/revocation, never trust frontend flags |
+| **New access token with appropriate auth context** | AS issues an access token after step-up; resource server checks policy via verified claims or introspection | Require clear audience, token type, auth_time, acr, expiry, revocation capability |
 
-Không cần mặc định sáng tạo thêm một loại JWT mới. Nếu dùng token hoặc receipt cho xác nhận giao dịch, nó phải có **mục đích riêng, thời hạn ngắn, ràng buộc tài nguyên/hành động**, kiểm chống phát lại và quy tắc thu hồi rõ ràng. Không dùng **refresh token** làm bằng chứng step-up, vì refresh token thông thường chỉ phục vụ xin access token mới và không chứng minh sự kiện xác thực người dùng vừa diễn ra.
+There is no default need to invent a brand-new JWT type. If a token or receipt is used for transaction confirmation, it must have a **dedicated purpose, short lifetime, resource/action binding**, replay prevention, and clear revocation rules. Never use a **refresh token** as step-up proof, because refresh tokens normally serve only to obtain new access tokens and do not prove a recent user authentication event.
 
-## 8. Các kiểu tấn công mà reauthentication cần tính đến
+## 8. Attack Vectors That Reauthentication Must Account For
 
-| Tình huống | Vì sao dễ bị bỏ sót | Hướng phòng vệ |
+| Scenario | Why easily missed | Mitigation direction |
 |---|---|---|
-| **Bearer access token bị đánh cắp** | Token còn hạn vẫn qua bước kiểm chữ ký | Yêu cầu sự kiện xác thực mới cho hành động nhạy cảm; giới hạn token, phát hiện bất thường, cân nhắc ràng buộc người gửi |
-| **Session cookie bị chiếm** | Đăng nhập trước đó có thể được tái sử dụng | Xác thực lại phía IdP/backend; kiểm CSRF, chống session fixation, ràng buộc trạng thái step-up với phiên |
-| **Refresh token bị lộ** | Kẻ tấn công có thể xin access token có iat mới | Bảo vệ và xoay vòng refresh token thích hợp; không coi iat là auth_time |
-| **Phishing OTP hoặc MFA fatigue** | Mã một lần/push có thể bị lừa nhập hoặc chấp thuận | Ưu tiên phương thức chống phishing như passkey/WebAuthn phù hợp; hạn chế thử nhiều lần và cảnh báo bất thường |
-| **Hạ cấp phương thức MFA** | Kẻ chiếm phiên xóa yếu tố mạnh rồi đăng nhập yếu hơn | Đòi step-up trước khi xóa/đổi MFA; bảo vệ và giám sát đường khôi phục |
-| **Front-end bỏ qua màn xác thực lại** | Nếu API chỉ dựa vào UI, kẻ tấn công gọi endpoint trực tiếp | Kiểm chính sách bắt buộc tại backend cho mọi đường vào |
-| **Đổi tham số sau xác nhận** | Bằng chứng cho thao tác A được dùng làm thao tác B | Ràng buộc confirmation proof với số tiền, đích, tài nguyên, phiên bản và thời hạn |
-| **Dùng lại bằng chứng** | Một receipt/challenge được phát lại để thực thi nhiều lần | Nonce hoặc transaction ID duy nhất, tiêu thụ nguyên tử, idempotency và TTL |
-| **OAuth token confusion** | API dùng nhầm ID token hoặc token dành cho dịch vụ khác | Kiểm issuer, audience, token purpose/profile, scope và ngữ cảnh bảo đảm |
-| **Cướp phiên sau step-up** | Phiên vừa nâng mức xác thực trở nên có giá trị hơn | Giữ cửa sổ ngắn, tránh nâng quyền toàn cục không cần thiết, giám sát và ràng buộc giao dịch |
+| **Stolen bearer access token** | Unexpired token still passes signature check | Require fresh user auth event for sensitive actions; constrain tokens, detect anomalies, consider sender binding |
+| **Hijacked session cookie** | Prior login can be reused | Reauthenticate at IdP/backend; CSRF checks, session fixation defense, bind step-up state to session |
+| **Leaked refresh token** | Attacker can obtain access tokens with fresh iat | Protect and rotate refresh tokens properly; never treat iat as auth_time |
+| **OTP phishing or MFA fatigue** | One-time codes/pushes can be phished or approved | Prefer phishing-resistant methods like passkeys/WebAuthn; rate limit attempts and alert anomalies |
+| **Downgrading MFA methods** | Session hijacker deletes strong factor then logs in weakly | Demand step-up before deleting/changing MFA; protect and monitor recovery paths |
+| **Front-end skips reauth screen** | If API relies on UI alone, attacker calls endpoint directly | Enforce mandatory policy at backend for every entry point |
+| **Modifying parameters after confirmation** | Proof for action A used for action B | Bind confirmation proof to amount, destination, resource, version, and expiry |
+| **Reusing proof** | A receipt/challenge replayed to execute multiple times | Unique nonce or transaction ID, atomic consumption, idempotency, and TTL |
+| **OAuth token confusion** | API mistakenly accepts ID token or token meant for another service | Check issuer, audience, token purpose/profile, scope, and assurance context |
+| **Session hijacking after step-up** | Newly elevated session becomes higher-value target | Keep windows short, avoid unnecessary global elevation, monitor and bind transactions |
 
-**Reauthentication không phải thuốc chữa mọi hình thức chiếm phiên.** Nếu thiết bị đang bị điều khiển hoặc ứng dụng bị XSS, kẻ tấn công có thể tiếp tục hoạt động ngay sau khi người dùng xác thực lại. Vì vậy, hành động nguy cơ cao có thể cần phương thức chống phishing, xác nhận giao dịch cụ thể, đối chiếu gian lận hoặc kênh phê duyệt độc lập theo mức rủi ro.
+**Reauthentication is not a silver bullet for every form of session hijacking.** If a device is actively controlled or the app suffers from XSS, an attacker can keep acting immediately after the user reauthenticates. Therefore, high-risk actions may require phishing-resistant methods, specific transaction confirmation, fraud checks, or out-of-band approval depending on risk level.
 
-## 9. Lưu ý trải nghiệm người dùng và khả năng phục hồi
+## 9. User Experience and Resilience Considerations
 
-Chính sách quá nghiêm có thể khiến người dùng quen bấm đồng ý mọi yêu cầu, tạo ra hiện tượng **authentication fatigue**. Hệ thống nên:
+Overly strict policies can condition users to blindly approve prompts, causing **authentication fatigue**. Systems should:
 
-1. **Giải thích lý do cụ thể** của yêu cầu xác thực lại, chẳng hạn “Xác nhận trước khi thay đổi tài khoản nhận tiền”.
-2. **Cho thấy đúng nội dung thao tác** sau khi người dùng quay lại từ IdP; không khôi phục một yêu cầu đã âm thầm thay đổi tham số.
-3. **Giữ luồng trong trạng thái chờ an toàn** khi xác thực thất bại hoặc người dùng hủy; không thực hiện thao tác trước.
-4. **Hạn chế vòng lặp redirect** nếu AS không hỗ trợ mức bảo đảm yêu cầu. Hệ thống cần phát hiện thiếu khả năng đáp ứng và trả lỗi rõ ràng.
-5. **Cung cấp đường khôi phục có kiểm soát** khi người dùng mất passkey/thiết bị MFA; không cho phép dùng quy trình khôi phục yếu để âm thầm bỏ qua chính sách của hành động nhạy cảm.
-6. **Thông báo và audit** các thay đổi bảo mật quan trọng bằng cách bảo vệ dữ liệu nhạy cảm trong log. Không ghi mật khẩu, OTP, refresh token hoặc toàn bộ bearer token.
+1. **Explain the specific reason** for reauthentication, e.g., "Confirm before changing payout bank account."
+2. **Display exact operation details** when the user returns from the IdP; never resume a request whose parameters silently changed.
+3. **Keep the flow in a safe pending state** if authentication fails or the user cancels; never execute prematurely.
+4. **Prevent redirect loops** if the AS does not support the required assurance level. Systems must detect unmet capabilities and return a clear error.
+5. **Provide controlled recovery paths** when users lose passkeys/MFA devices; never let weak recovery quietly bypass sensitive action policies.
+6. **Notify and audit** critical security changes while protecting sensitive data in logs. Never log passwords, OTPs, refresh tokens, or full bearer tokens.
 
-Với các giao dịch tài chính và thay đổi bảo mật, thông báo sau khi hoàn tất giúp phát hiện hoạt động bất thường nhưng **không thay thế** xác thực lại trước hành động.
+For financial transactions and security changes, post-completion notifications help detect anomalous activity yet **never replace** pre-action reauthentication.
 
-## 10. Kiểm thử các trường hợp quan trọng
+## 10. Testing Critical Cases
 
-Một hệ thống step-up nên có các bài kiểm thử cấp API và luồng tích hợp cho những tình huống sau:
+A step-up system should include API-level and integration-flow tests for:
 
-| Dữ kiện kiểm thử | Kết quả kỳ vọng |
+| Test case | Expected result |
 |---|---|
-| Access token còn hạn, nhưng **auth_time** quá cũ | Yêu cầu xác thực lại; **không** thực thi thay đổi |
-| Access token mới được phát hành bằng refresh token, **iat** gần hiện tại nhưng **auth_time** cũ | Vẫn yêu cầu step-up |
-| Có **auth_time** mới nhưng **acr** không đạt yêu cầu đã định | Không thực thi; yêu cầu mức bảo đảm thích hợp |
-| API không nhận được bằng chứng auth_time/acr tin cậy cần cho chính sách | Từ chối hoặc yêu cầu step-up; **không suy đoán đạt** |
-| Token có audience của một API khác hoặc là ID token | Từ chối vì mục đích token không phù hợp |
-| Người dùng xác thực lại thành công nhưng thiếu quyền trên tài nguyên | **403** hoặc từ chối tương đương; không nâng quyền nghiệp vụ |
-| Receipt gắn giao dịch A được dùng cho giao dịch B | Từ chối |
-| Receipt đã sử dụng, hết hạn, sai subject/tenant/session | Từ chối |
-| Giá trị hoặc người nhận bị đổi sau bước xác nhận | Vô hiệu bằng chứng cũ; yêu cầu xác nhận lại |
-| Hai request dùng cùng bằng chứng đến đồng thời | Tối đa một thao tác có hiệu lực theo chính sách/idempotency |
-| Người dùng hủy reauthentication hoặc provider không đáp ứng ACR | Giữ trạng thái chưa hoàn thành; không tự bỏ qua challenge |
-| Client dùng **client_credentials** nhưng gửi một user ID tự khai báo | Không coi đó là bằng chứng người dùng đã xác thực lại |
+| Access token unexpired, yet **auth_time** too old | Require reauthentication; **do not** execute change |
+| New access token issued via refresh token, recent **iat** yet old **auth_time** | Still require step-up |
+| Fresh **auth_time** yet **acr** below defined requirement | Do not execute; demand appropriate assurance level |
+| API lacks trusted auth_time/acr proof required by policy | Reject or demand step-up; **never assume passed** |
+| Token has another API's audience or is an ID token | Reject due to inappropriate token purpose |
+| User reauthenticates successfully yet lacks resource permission | **403** or equivalent denial; never elevate business privileges |
+| Receipt bound to transaction A used for transaction B | Reject |
+| Receipt already used, expired, or wrong subject/tenant/session | Reject |
+| Amount or recipient altered after confirmation | Invalidate old proof; require fresh confirmation |
+| Two concurrent requests using the same proof | At most one operation takes effect per policy/idempotency |
+| User cancels reauthentication or provider lacks ACR | Keep pending state incomplete; never bypass challenge |
+| Client uses **client_credentials** while sending a self-declared user ID | Never treat as proof the user reauthenticated |
 
-### Bài tập tình huống
+### Case-study exercise
 
-Hệ thống quản trị có endpoint **POST /admin/api-keys**. Người dùng là admin đã đăng nhập lúc 09:00. Đến 17:00, trình duyệt tự làm mới access token, tạo token có **iat=16:59** và **exp=17:14**. API kiểm chữ ký, scope **api-key:create** và thấy token còn hạn nên tạo API key quản trị ngay.
+An admin system exposes **POST /admin/api-keys**. An admin user logged in at 09:00. At 17:00, the browser refreshes the access token, yielding a token with **iat=16:59** and **exp=17:14**. The API validates the signature and **api-key:create** scope, sees the token is unexpired, and immediately creates an admin API key.
 
-**Câu hỏi 1:** Kiểm tra nào còn thiếu?
+**Question 1:** Which check is missing?
 
-**Đáp án:** API chưa đánh giá **độ mới và mức bảo đảm của lần xác thực người dùng** theo chính sách cho thao tác tạo bí mật có quyền cao. **iat=16:59** là thời điểm cấp token, không phải bằng chứng reauthentication lúc 16:59. Cần kiểm **auth_time** hoặc trạng thái tương đương từ nguồn tin cậy và yêu cầu step-up khi không đạt.
+**Answer:** The API failed to evaluate **freshness and assurance level of the user authentication** under policy for creating high-privilege secrets. **iat=16:59** is token issuance time, not proof of reauthentication at 16:59. It must check **auth_time** or equivalent state from a trusted source and demand step-up when unmet.
 
-**Câu hỏi 2:** Nếu admin xác thực lại thành công nhưng đã bị thu hồi quyền tạo API key, API có được tạo key không?
+**Question 2:** If the admin reauthenticates successfully yet had the API-key creation permission revoked, should the API create the key?
 
-**Đáp án:** Không. Reauthentication chỉ đáp ứng điều kiện xác thực; **AuthZ vẫn phải kiểm quyền hiện thời** trước khi thực hiện.
+**Answer:** No. Reauthentication satisfies only the authentication requirement; **AuthZ must still check current permissions** before execution.
 
-**Câu hỏi 3:** Nếu bằng chứng xác nhận được phát hành để tạo API key chỉ có quyền đọc, có thể đổi tham số thành key quản trị trong request cuối không?
+**Question 3:** If confirmation evidence was issued to create a read-only API key, can parameters be swapped to an admin key in the final request?
 
-**Đáp án:** Không được. API cần ràng buộc bằng chứng, nếu dùng, với **đúng mục đích, quyền, chủ thể và tham số được phê duyệt**; thay đổi phạm vi quyền phải cần quyết định xác nhận mới.
+**Answer:** No. The API must bind evidence, if used, to the **exact purpose, permissions, subject, and approved parameters**; changing privilege scope requires a new confirmation decision.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-Trước khi bật một endpoint nhạy cảm trong production, hãy trả lời:
+Before enabling a sensitive endpoint in production, answer:
 
-1. Hành động nào **bắt buộc** xác thực lại, với ngưỡng độ mới và mức bảo đảm nào theo chính sách?
-2. Dữ liệu **auth_time**, **acr** hoặc ngữ cảnh tương đương đến từ **issuer/IdP đáng tin** hay từ client tự khai báo?
-3. API có phân biệt **iat**, **exp**, refresh token và sự kiện xác thực người dùng không?
-4. Client có xử lý challenge step-up đúng chuẩn/đúng hợp đồng, kiểm OIDC response và tránh redirect loop không?
-5. API có kiểm **issuer, audience, mục đích token, scope, quyền trên tài nguyên và tenant** trước khi thực thi không?
-6. Nếu có receipt xác nhận, nó được gắn với **đúng subject/session/giao dịch**, hết hạn nhanh và chống phát lại không?
-7. Thao tác được cập nhật **nguyên tử**, kiểm lại dữ liệu trước khi ghi và có bảo vệ idempotency/race condition không?
-8. Hệ thống có ghi audit an toàn, thông báo thay đổi quan trọng và thu hồi phiên/token khi nghi ngờ bị chiếm quyền không?
-9. Người dùng mất phương thức MFA hoặc AS không hỗ trợ mức yêu cầu có đường xử lý an toàn không?
+1. Which actions **mandate** reauthentication, with which policy freshness threshold and assurance level?
+2. Does **auth_time**, **acr**, or equivalent context come from a **trusted issuer/IdP** or from client self-assertions?
+3. Does the API distinguish **iat**, **exp**, refresh tokens, and user authentication events?
+4. Does the client handle step-up challenges per standard/contract, verify OIDC responses, and prevent redirect loops?
+5. Does the API check **issuer, audience, token purpose, scope, resource permissions, and tenant** before execution?
+6. If using a confirmation receipt, is it bound to **the exact subject/session/transaction**, short-lived, and replay-protected?
+7. Is the operation updated **atomically**, re-checking data before writing, with idempotency/race-condition protection?
+8. Does the system write safe audit logs, notify on critical changes, and revoke sessions/tokens on suspected compromise?
+9. Is there a safe handling path when users lose MFA methods or the AS lacks the required level?
 
-**Ghi nhớ:** Token hợp lệ không đồng nghĩa lần xác thực người dùng đủ **mới**, đủ **mạnh**, hoặc đã xác nhận **đúng giao dịch**. Reauthentication bảo vệ hành động nhạy cảm khi được thực thi **ở server**, dựa trên ngữ cảnh xác thực đáng tin và luôn kết hợp với phân quyền trên tài nguyên, ràng buộc giao dịch và kiểm soát vòng đời token.
+**Remember:** A valid token does not mean user authentication is sufficiently **fresh**, sufficiently **strong**, or confirmed for **the exact transaction**. Reauthentication protects sensitive actions when enforced **on the server**, grounded in trustworthy authentication context, and always combined with resource authorization, transaction binding, and token lifecycle controls.

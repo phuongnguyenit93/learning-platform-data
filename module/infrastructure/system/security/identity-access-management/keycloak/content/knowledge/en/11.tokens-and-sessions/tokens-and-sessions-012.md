@@ -1,456 +1,456 @@
-# Thay đổi mật khẩu, quyền hoặc trạng thái tài khoản khi phiên còn tồn tại
+# Changing Passwords, Permissions, or Account Status While Sessions Remain Active
 
-Thông tin tài khoản có thể thay đổi trong khi người dùng vẫn còn phiên và token đã được phát hành. Quản trị viên đổi mật khẩu, thu hồi role hoặc vô hiệu hóa tài khoản không có nghĩa mọi bản sao trạng thái ở trình duyệt, ứng dụng và API đã tự cập nhật cùng lúc.
+Account information can change while a user still holds active sessions and issued tokens. An administrator changing a password, revoking a role, or disabling an account does not mean all state copies across browsers, applications, and APIs automatically update at the same time.
 
-Muốn hiểu tác động, cần tách dữ liệu hiện tại trong Keycloak với những bằng chứng đã được phát hành trước thay đổi. Sau đó xác định đường nào bị chặn ngay, đường nào cần token mới và đường nào cần một cơ chế thu hồi hoặc kiểm tra quyền bổ sung.
+To understand the impact, separate current data in Keycloak from proofs issued prior to the change. Then determine which paths are blocked immediately, which require new tokens, and which require additional revocation or authorization checks.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân tích tác động riêng của đổi credential, thay quyền và đổi trạng thái tài khoản.
-- Phân biệt đăng nhập mới, refresh, access token cũ và phiên ứng dụng.
-- Hiểu vì sao quyền trong JWT không tự đổi khi role bị thu hồi.
-- Thiết kế quy trình thay đổi thường lệ và xử lý sự cố có yêu cầu thu hồi nhanh.
-- Kiểm tra những đường self-service, khôi phục password và quản trị có hành vi khác nhau.
-- Đối soát nguồn federation, broker, offline access và credential ngoài Keycloak.
+- Analyze the distinct impacts of changing credentials, changing permissions, and changing account status.
+- Distinguish new logins, refreshes, old access tokens, and application sessions.
+- Understand why permissions inside JWTs do not automatically update when a role is revoked.
+- Design routine change workflows and incident-response workflows with fast revocation requirements.
+- Test self-service, password-recovery, and administrative paths that behave differently.
+- Reconcile federation sources, brokering, offline access, and credentials outside Keycloak.
 
-Bài học sử dụng Keycloak như nền tảng danh tính chung, không phụ thuộc ngôn ngữ hay framework. Tác động cụ thể của từng đường thay đổi credential và cơ chế logout cần được kiểm tra theo phiên bản, flow cùng cấu hình triển khai.
+This lesson uses Keycloak as a general identity platform, independent of language or framework. Exact effects of individual credential-change paths and logout mechanisms must be checked against your version, flows, and deployment configuration.
 
-## 2. Bốn lớp trạng thái cùng tồn tại
-
-```text
-Dữ liệu hiện tại tại nguồn có thẩm quyền
-  -> trạng thái người dùng, credential, role, group
-
-Phiên Keycloak
-  -> phiên SSO, phiên client, offline session nếu có
-
-Token đã phát hành
-  -> payload và thời hạn đã được ký ở một thời điểm
-
-Trạng thái ứng dụng
-  -> cookie phiên, cache quyền, dữ liệu hồ sơ đã sao chép
-```
-
-Một thay đổi ở lớp đầu không phải lệnh viết lại mọi đối tượng ở các lớp sau.
-
-Ví dụ:
+## 2. Four Coexisting State Layers
 
 ```text
-09:00  Người dùng có invoice-approver, nhận access token T1.
-09:05  Role invoice-approver bị thu hồi.
-09:06  API nhận lại T1.
+Current data at authoritative source
+  -> user status, credentials, roles, groups
+
+Keycloak sessions
+  -> SSO sessions, client sessions, offline sessions if any
+
+Issued tokens
+  -> payload and lifetimes signed at a point in time
+
+Application state
+  -> session cookies, permission caches, copied profile data
 ```
 
-T1 vẫn chứa claim đã được phát hành lúc 09:00. API sẽ quyết định theo cơ chế xác minh và chính sách của nó; payload JWT không tự thay đổi thành trạng thái 09:05.
+A change in the first layer is not a command that rewrites every object in subsequent layers.
 
-### Câu hỏi trước mỗi thao tác
-
-Thay vì chỉ hỏi “đã sửa tài khoản chưa”, hãy hỏi:
+Example:
 
 ```text
-Có còn đăng nhập mới được không?
-Có còn refresh được không?
-API có còn nhận token cũ không?
-Ứng dụng có còn session hoặc quyền cache không?
-Có đường truy cập dài hạn hoặc credential độc lập nào khác không?
+09:00  User holds invoice-approver, receives access token T1.
+09:05  Role invoice-approver is revoked.
+09:06  API receives T1 again.
 ```
 
-## 3. Ma trận tác động khái niệm
+T1 still holds the claims issued at 09:00. The API decides per its verification mechanism and policy; the JWT payload does not morph into the 09:05 state.
 
-| Thay đổi | Tác động trực tiếp cần hiểu | Điều không được tự giả định |
+### Questions before every operation
+
+Instead of asking only "was the account edited," ask:
+
+```text
+Can new logins still occur?
+Can refreshes still occur?
+Do APIs still accept old tokens?
+Does the app still retain a session or cached permissions?
+Are there other long-lived access paths or independent credentials?
+```
+
+## 3. Conceptual Impact Matrix
+
+| Change | Direct impact to understand | What must not be assumed |
 |---|---|---|
-| Đổi password | Thay credential dùng cho những lần xác thực password tiếp theo | Mọi phiên và token đều đã bị thu hồi, hoặc mọi phiên chắc chắn được giữ |
-| Xóa một OTP/passkey | Loại một phương thức xác thực | Tài khoản không còn cách đăng nhập khác |
-| Bỏ role | Đổi tập quyền được quản lý ở nguồn tương ứng | JWT cũ đã mất role |
-| Rời group | Bỏ một đường membership và quyền liên quan | Role không còn được cấp qua nguồn khác |
-| Đặt `enabled=false` | Vô hiệu hóa tài khoản trong Keycloak và chặn những hoạt động mới theo cơ chế áp dụng | API xác minh JWT cục bộ đã biết ngay |
-| Kết thúc phiên | Dừng ngữ cảnh phiên/refresh liên quan theo thao tác | Ngăn người còn credential hợp lệ đăng nhập lại |
-| Xóa người dùng | Xóa bản ghi tại phạm vi nguồn được thực hiện | Mọi dữ liệu nghiệp vụ và credential ngoài Keycloak đã biến mất |
+| Change password | Alters credential used for future password authentications | All sessions/tokens were revoked, or all sessions definitely stay alive |
+| Delete an OTP/passkey | Removes one authentication method | Account has no other login method |
+| Remove role | Alters permission set managed at corresponding source | Old JWTs lost the role |
+| Leave group | Removes one membership path and linked permissions | Role is no longer granted via another source |
+| Set `enabled=false` | Disables account in Keycloak and blocks new operations per mechanism | Local-verifying JWT APIs know immediately |
+| Terminate session | Stops associated session/refresh context per operation | Prevents someone with valid credentials from logging back in |
+| Delete user | Deletes record within source scope executed | All business data and external credentials vanished |
 
-Bảng này không thay thế kiểm tra thực tế. Đặc biệt, đổi password qua những đường khác nhau có thể có xử lý phiên khác nhau.
+This table does not replace live testing. Notably, changing passwords through different paths can handle sessions differently.
 
-## 4. Đổi mật khẩu: tách credential mới và truy cập hiện hữu
+## 4. Changing Passwords: Separating New Credentials from Existing Access
 
-Đổi password làm thay đổi credential mà người dùng sử dụng ở lần xác thực password tiếp theo. Tuy nhiên, phiên hiện tại thường không gửi password ở mỗi request; nó sử dụng cookie, access token hoặc refresh token.
+Changing a password alters the credential the user supplies on the next password authentication. However, an active session usually does not send a password on every request; it uses cookies, access tokens, or refresh tokens.
 
-Vì vậy, cần xem chính đường đổi password có thực hiện thêm hành động kết thúc phiên nào hay không.
+Thus, check whether the specific password-change path executes additional session-termination actions.
 
-### Những đường cần thử riêng
+### Paths to test separately
 
-1. Người dùng tự đổi password khi đã đăng nhập.
-2. Người dùng khôi phục password qua một luồng reset.
-3. Quản trị viên đặt lại credential.
-4. Người dùng đổi password tạm qua required action.
-5. Password được đổi tại nguồn federation hoặc hệ thống ngoài.
+1. User self-service password change while logged in.
+2. User password recovery via a reset flow.
+3. Administrator resetting credentials.
+4. User changing a temporary password via a required action.
+5. Password changed at a federation source or external system.
 
-Không kết luận “Keycloak luôn giữ mọi phiên sau đổi password” hoặc “Keycloak luôn hủy mọi phiên” mà chưa biết đường thực hiện, tùy chọn và phiên bản.
+Never conclude "Keycloak always keeps all sessions after password change" or "Keycloak always kills all sessions" without checking the exact path, options, and version.
 
-### Đổi thường lệ khác xử lý credential bị lộ
+### Routine change vs. compromised credential response
 
-Đổi thường lệ có thể có chính sách giữ phiên hiện tại và xử lý những phiên khác theo nhu cầu sản phẩm.
+Routine changes may have a policy keeping the current session while handling others per product needs.
 
-Khi có dấu hiệu password bị lộ, chỉ thay password có thể chưa đủ. Cần kiểm tra các phiên, refresh, offline access, credential khác và những thay đổi mà tác nhân đã thực hiện trước đó.
+When credential compromise is suspected, merely changing the password may be insufficient. Inspect sessions, refreshes, offline access, other credentials, and prior actions taken by the actor.
 
-Một phiên đã bị kẻ khác nắm không trở nên an toàn chỉ vì họ không còn biết password mới.
+A session already held by an attacker does not become safe merely because they no longer know the new password.
 
-## 5. Đổi password không tự là xác thực mới hoặc MFA mới
+## 5. Password Change Is Not Fresh Authentication or New MFA
 
-Một quản trị viên đặt lại password cho người dùng không chứng minh người dùng vừa xác thực. Một tác vụ provisioning thay credential cũng không tạo bằng chứng người dùng đã đồng ý với một giao dịch.
+An administrator resetting a user's password does not prove the user just authenticated. A provisioning job rotating credentials also creates no proof the user approved a transaction.
 
-Nếu ứng dụng yêu cầu độ mới hoặc mức xác thực, kiểm tra bằng chứng tương ứng theo hợp đồng OIDC và chính sách của Keycloak, thay vì gán lại thời điểm xác thực bằng thời điểm cập nhật password.
+If the application requires freshness or authentication level, check the corresponding evidence per OIDC contract and Keycloak policy instead of equating authentication timestamp with password update time.
 
-Tương tự, cập nhật credential không tự cấp role hoặc gỡ role. Những thay đổi quyền phải được quản trị riêng.
+Similarly, updating credentials does not grant or remove roles. Permission changes must be governed separately.
 
-### Các cách đăng nhập khác vẫn cần được xem xét
+### Other login methods still need review
 
-Người dùng có thể còn OTP, passkey, password khác theo hệ thống liên quan hoặc liên kết IdP bên ngoài. Thay password cục bộ không tự loại bỏ mọi cách đăng nhập khác.
+A user may still hold OTPs, passkeys, alternate passwords in linked systems, or external IdP links. Changing a local password does not automatically eliminate every other login path.
 
-Trong sự cố, cần kiểm kê credential và liên kết danh tính thật sự tồn tại, không chỉ phương thức mà người dùng thường sử dụng.
+During an incident, inventory all credentials and identity links that actually exist—not just the method the user typically uses.
 
-## 6. Thu hồi role khi phiên còn hoạt động
+## 6. Revoking Roles While Sessions Remain Active
 
-Một role có thể đến từ:
+A role can come from:
 
-- Gán trực tiếp.
-- Group và quan hệ kế thừa liên quan.
-- Composite role.
-- Mapper hoặc đồng bộ từ nguồn danh tính.
-- Một cơ chế cấp quyền ngoài Keycloak mà ứng dụng đang sử dụng.
+- Direct assignment.
+- Groups and related inheritance.
+- Composite roles.
+- Mappers or sync from an identity source.
+- An authorization mechanism outside Keycloak used by the application.
 
-Bỏ một phép gán trực tiếp không bảo đảm role hết hiệu lực nếu những nguồn khác vẫn cấp.
+Removing a direct assignment does not guarantee the role lost effect if other sources still grant it.
 
-### Ví dụ nhiều đường cấp cùng quyền
+### Example of multiple paths granting the same permission
 
 ```text
-Người dùng A
-  -> trực tiếp: billing-api:invoice-approver
+User A
+  -> direct: billing-api:invoice-approver
   -> group /finance/reviewers
       -> composite finance-reviewer
           -> billing-api:invoice-approver
 ```
 
-Muốn thu hồi quyền, phải xử lý các đường không còn hợp lệ và kiểm tra tập role có hiệu lực sau thay đổi.
+To revoke permissions, address every invalid grant path and check the effective role set afterward.
 
-### Token mới và token cũ
+### New tokens vs. old tokens
 
-Token mới được cấp theo trạng thái và cấu hình mà hệ thống nhìn thấy tại thời điểm xử lý. Nó có thể phản ánh quyền đã thay đổi sau khi nguồn và đồng bộ tương ứng được cập nhật.
+New tokens are issued based on the state and configuration visible at processing time. They can reflect changed permissions once sources and syncs update.
 
-Token cũ giữ claim trước đó. Một API chỉ xác minh JWT cục bộ có thể vẫn chấp nhận quyền cũ trong thời gian token còn hợp lệ nếu không có cơ chế thu hồi hoặc kiểm tra quyền hiện tại khác.
+Old tokens keep previous claims. An API performing only local JWT verification may continue accepting old permissions while the token remains valid unless other revocation or live permission checks exist.
 
-Không đánh giá thu hồi bằng việc chỉ nhìn danh sách role hiện tại trong Admin Console.
+Never judge revocation solely by viewing the current role list in the Admin Console.
 
-## 7. Thêm quyền trong một phiên cũng cần kiểm soát
+## 7. Adding Permissions Mid-Session Also Needs Control
 
-Rủi ro không chỉ là quyền cũ còn tồn tại. Nếu người dùng nhận một role đặc quyền mới trong khi phiên đang hoạt động, token được cấp tiếp theo có thể phản ánh quyền mới theo cấu hình.
+Risk is not limited to lingering old permissions. If a user receives a new privileged role while a session is active, subsequent issued tokens may reflect the new permission per configuration.
 
-Điều đó không tự có nghĩa người dùng vừa hoàn tất mức xác thực đủ mạnh cho quyền mới.
+That does not prove the user satisfied a strong enough authentication level for the new privilege.
 
-Ví dụ:
-
-```text
-Phiên được tạo bằng chính sách thông thường
-  -> quản trị viên cấp quyền phê duyệt nhạy cảm
-  -> refresh hoặc giao dịch mới nhận claim quyền
-  -> API cần kiểm tra thêm mức/độ mới nếu nghiệp vụ yêu cầu
-```
-
-Không dùng sự hiện diện của role mới để suy ra MFA đã được thực hiện. Quyền và ngữ cảnh xác thực là hai điều kiện riêng.
-
-Khi sửa composite hoặc group dùng chung, thay đổi có thể ảnh hưởng nhiều người đang có phiên mà không sửa từng user. Cần đánh giá phạm vi quyền hàng loạt và những client đang sử dụng chúng.
-
-## 8. Group, tenant và thuộc tính ảnh hưởng quyền
-
-Rời group hoặc tenant có thể làm thay đổi quyền, nhưng token hoặc phiên ứng dụng có thể vẫn giữ membership cũ.
-
-Một API cần tránh tình huống:
+Example:
 
 ```text
-Nguồn đã thu hồi membership tenant-a
-  -> token cũ vẫn có tenant_ids=[tenant-a]
-  -> API tiếp tục cho thao tác nhạy cảm chỉ dựa vào claim cũ
+Session created under standard policy
+  -> admin grants sensitive approval role
+  -> refresh or new transaction receives permission claim
+  -> API must check level/freshness too if business rules require
 ```
 
-Nếu yêu cầu thu hồi membership nhanh, thiết kế phải đáp ứng độ mới cần thiết bằng thời hạn token, cơ chế tra cứu quyền hiện tại hoặc cách phối hợp khác phù hợp.
+Never use the presence of a new role to infer MFA was completed. Permissions and authentication context are two separate checks.
 
-### Thuộc tính hồ sơ không phải lúc nào cũng là quyền
+When modifying shared composites or groups, changes can affect many users with active sessions without touching individual user records. Assess bulk permission scope and consuming clients.
 
-Đổi `department` hoặc `tenantId` chỉ có tác dụng phân quyền nếu ứng dụng diễn giải những giá trị đó thành quyền. Khi đó, nguồn ghi và quyền sửa thuộc tính trở thành một phần của ranh giới bảo mật.
+## 8. Groups, Tenants, and Attributes Affecting Permissions
 
-Không cho người dùng tự sửa thuộc tính đặc quyền rồi dựa vào chữ ký token để coi nó là thông tin có thẩm quyền.
+Leaving a group or tenant can alter permissions, yet tokens or app sessions may still retain old memberships.
 
-### Đổi scope khác đổi quyền
-
-Bỏ một role khỏi role scope mappings của client làm thay đổi khả năng biểu diễn role trong token của ngữ cảnh đó. Nó không tự xóa role khỏi người dùng ở mọi client.
-
-Muốn thu hồi quyền thực sự, xử lý nguồn cấp quyền; muốn giảm claim trong một token, xử lý scope và mapper. Có thể cần cả hai.
-
-## 9. Vô hiệu hóa tài khoản khi còn phiên
-
-Đặt `enabled=false` vô hiệu hóa tài khoản trong Keycloak. Những đường đăng nhập mới và refresh liên quan phải được xử lý theo trạng thái cùng cơ chế Keycloak áp dụng.
-
-Điểm cần kiểm tra là những bên chỉ giữ token cũ có thể không hỏi lại trạng thái tài khoản tại mỗi request.
+APIs must avoid scenarios like:
 
 ```text
-Keycloak: người dùng disabled
-
-API xác minh cục bộ:
-  token vẫn có chữ ký hợp lệ và chưa hết exp
-  -> có thể chưa biết trạng thái disabled nếu không có cơ chế liên quan
+Source revoked tenant-a membership
+  -> old token still carries tenant_ids=[tenant-a]
+  -> API keeps permitting sensitive actions based solely on old claims
 ```
 
-Do đó, một quy trình ngừng sử dụng thường phải phối hợp:
+If rapid membership revocation is required, design for required freshness using token lifetimes, live permission lookups, or suitable coordination.
 
-1. Chặn đăng nhập mới bằng trạng thái tài khoản hoặc nguồn có thẩm quyền.
-2. Xử lý phiên và khả năng tiếp tục refresh.
-3. Thu hồi quyền cùng những đường truy cập khác.
-4. Kiểm tra API và phiên ứng dụng theo thời gian thu hồi yêu cầu.
+### Profile attributes are not always permissions
 
-Không coi `enabled=false` là thông điệp tức thời được mọi ứng dụng tự động nhận.
+Changing `department` or `tenantId` affects authorization only if the application interprets those values as permissions. When it does, write sources and edit permissions for those attributes become part of the security boundary.
 
-## 10. Kết thúc phiên không thay vô hiệu hóa tài khoản
+Never allow users to edit privileged attributes themselves and then trust token signatures as making them authoritative.
 
-Nếu chỉ kết thúc phiên, người dùng còn credential và đủ điều kiện có thể đăng nhập lại. Nếu broker có ngữ cảnh upstream phù hợp, trải nghiệm mới thậm chí có thể ít tương tác theo chính sách.
+### Changing scopes differs from changing permissions
 
-Nếu mục tiêu là ngăn tiếp tục sử dụng, phải xử lý cả điều kiện tạo phiên mới. Nếu mục tiêu chỉ là hỗ trợ một phiên lỗi, có thể không cần vô hiệu hóa tài khoản.
+Removing a role from a client's role scope mappings changes whether the role appears in tokens for that context. It does not remove the role from the user across all clients.
 
-### Xác định đúng phạm vi
+To revoke real permissions, update grant sources; to shrink claims in one token, update scopes and mappers. Both may be necessary.
 
-| Mục tiêu | Những lớp thường cần xem |
+## 9. Disabling an Account While Sessions Exist
+
+Setting `enabled=false` disables the account in Keycloak. New logins and related refreshes must be handled per status and Keycloak's enforcement mechanism.
+
+What must be checked is that parties holding only old tokens may not re-query account status on every request.
+
+```text
+Keycloak: user disabled
+
+Local-verifying API:
+  token still has valid signature and unexpired exp
+  -> may not know disabled status without an appropriate mechanism
+```
+
+Consequently, an offboarding workflow must typically coordinate:
+
+1. Block new logins via account status or authoritative source.
+2. Terminate sessions and refresh capabilities.
+3. Revoke permissions and other access paths.
+4. Verify APIs and app sessions against required revocation timelines.
+
+Never treat `enabled=false` as an instant broadcast automatically received by every application.
+
+## 10. Ending Sessions Does Not Replace Disabling Accounts
+
+If you only end sessions, a user with valid credentials and eligibility can log right back in. If a broker holds a valid upstream context, re-login may even happen with minimal interaction per policy.
+
+If the objective is preventing continued use, address the conditions for creating new sessions as well. If the objective is simply recovering a broken session, disabling the account may be unnecessary.
+
+### Defining the right scope
+
+| Objective | Layers typically inspected |
 |---|---|
-| Sửa một phiên lỗi | Phiên mục tiêu và trạng thái ứng dụng liên quan |
-| Đổi password thường lệ | Credential, lựa chọn xử lý các phiên theo chính sách |
-| Thu hồi một quyền | Mọi nguồn cấp quyền, token và cache liên quan |
-| Tạm ngừng tài khoản | Trạng thái, phiên, refresh và API |
-| Ứng phó tài khoản bị chiếm | Credential, liên kết IdP, phiên, token, quyền và dấu hiệu thay đổi ngoài ý muốn |
-| Ngừng sử dụng | Tất cả đường truy cập thuộc phạm vi, chuyển giao và lưu giữ dữ liệu |
+| Fix one broken session | Target session and related app state |
+| Routine password change | Credentials, policy choices for handling existing sessions |
+| Revoke one permission | All grant sources, tokens, and related caches |
+| Suspend an account | Status, sessions, refreshes, and APIs |
+| Respond to account takeover | Credentials, IdP links, sessions, tokens, permissions, and signs of unintended changes |
+| Offboard a user | All in-scope access paths, handoff, and data retention |
 
-Không áp dụng một thao tác duy nhất cho mọi mục tiêu chỉ vì có một nút thuận tiện trong giao diện.
+Do not apply a single action to every goal simply because a convenient UI button exists.
 
-## 11. Xóa người dùng và tạo lại cùng email
+## 11. Deleting Users and Recreating with the Same Email
 
-Xóa tài khoản không tự xóa dữ liệu nghiệp vụ, API key ở ứng dụng hoặc mọi token mà API xác minh độc lập đang giữ.
+Deleting an account does not automatically erase business data, application API keys, or tokens held by independent-verifying APIs.
 
-Ứng dụng có thể vẫn có bản ghi chủ thể cũ trong lịch sử giao dịch, cache hoặc phiên riêng. Cần một chính sách rõ ràng để hiển thị và xử lý dữ liệu đó.
+Applications may still hold old subject records in transaction history, caches, or dedicated sessions. Define clear policies for displaying and handling that data.
 
-Nếu tạo lại tài khoản với cùng email, không tự coi đây là cùng định danh và cấp lại mọi quyền cũ. User ID và subject theo cấu hình có thể khác; email có thể được tái sử dụng hoặc chuyển cho người khác.
+If an account is recreated with the same email, never assume it is the same identity and restore old permissions automatically. User IDs and configured subjects may differ; email addresses can be recycled or reassigned.
 
-Nếu cần khôi phục liên kết nghiệp vụ, thực hiện bằng quy trình có thẩm quyền, không bằng phép nối email tự động.
+If business linkage must be restored, do so through an authoritative workflow—never via automatic email matching.
 
-### Xóa ở nguồn nào?
+### Deleting at which source?
 
-Với federation, khả năng xóa hoặc cập nhật phụ thuộc provider và chế độ cấu hình. Với broker, việc xóa bản ghi cục bộ không tự xóa tài khoản upstream, và luồng sau đó có thể tạo tài khoản mới nếu chính sách cho phép.
+With federation, deletion or update behavior depends on the provider and configuration mode. With brokering, deleting a local record does not delete the upstream account, and subsequent logins may create a new record if policy permits.
 
-Không dùng xóa tài khoản như một cách thay cho thiết kế thu hồi khi chưa biết nguồn có thể tạo lại danh tính ra sao.
+Never use user deletion as a substitute for revocation design without understanding how sources might recreate identities.
 
-## 12. Phiên ứng dụng và cache quyền
+## 12. Application Sessions and Permission Caches
 
-Một ứng dụng có thể sao chép role hoặc membership vào session phía máy chủ tại lần đăng nhập đầu. Sau đó nó không cập nhật dù token mới đã có nội dung khác.
+An application might copy roles or memberships into its server-side session at initial login and never refresh them even after newer tokens carry updated data.
 
-Ví dụ:
-
-```text
-Token mới không còn invoice-approver
-  nhưng session ứng dụng vẫn lưu isApprover=true từ trước
-```
-
-Thu hồi tại Keycloak sẽ không tự sửa mọi biến trong session đó.
-
-Cần xác định:
-
-- Ứng dụng kiểm tra quyền từ nguồn nào ở mỗi request.
-- Cache quyền có thời hạn và cơ chế vô hiệu hóa nào.
-- Khi nhận logout hoặc refresh thất bại, phiên được xử lý thế nào.
-- Token mới có cập nhật trạng thái quyền được cache không.
-- Thao tác nhạy cảm có cần kiểm tra nguồn hiện tại không.
-
-Không sửa bằng việc chỉ ẩn nút trong giao diện. API phải từ chối yêu cầu trực tiếp ngoài quyền.
-
-## 13. Introspection và kiểm tra quyền hiện tại
-
-Một kiến trúc có thể sử dụng introspection hoặc dịch vụ quyết định quyền để kiểm tra trạng thái qua backchannel. Điều này có thể hỗ trợ mục tiêu thu hồi, nhưng cần hiểu chính xác dữ liệu nào được kiểm tra và dữ liệu nào vẫn là snapshot của token.
-
-Không mặc định introspection sẽ tính lại mọi role và membership thành trạng thái mới nhất tại mỗi lần gọi. Phải kiểm tra hành vi của triển khai cùng hợp đồng API.
-
-Một kết quả token active cũng không tự đồng nghĩa đủ quyền với mọi tài nguyên. API vẫn cần audience và chính sách hành động phù hợp.
-
-### Cache tạo thêm độ trễ
-
-Nếu API cache kết quả introspection hoặc quyền, một thay đổi tại nguồn có thể chưa được áp dụng đến khi cache hết hạn hoặc bị vô hiệu hóa.
-
-Yêu cầu thu hồi phải xem toàn bộ đường đi:
+Example:
 
 ```text
-Nguồn thay đổi
-  -> đồng bộ trạng thái
-  -> phiên/token và cơ chế kiểm tra
-  -> cache tại ứng dụng/API
-  -> quyết định với tài nguyên
+New token no longer has invoice-approver
+  yet application session still stores isApprover=true from earlier
 ```
 
-Không đặt mục tiêu thu hồi nhanh hơn khả năng của đường chậm nhất mà chưa có cơ chế bổ sung.
+Revoking in Keycloak will not automatically fix variables inside that session.
 
-## 14. Offline access và credential ngoài Keycloak
+Determine:
 
-Một người dùng có thể có offline token, phiên dài hạn, API key của ứng dụng, khóa SSH hoặc credential tại hệ thống khác.
+- From which source the application checks permissions on each request.
+- Permission cache lifetimes and invalidation mechanisms.
+- How sessions behave upon logout or failed refresh.
+- Whether new tokens update cached permission state.
+- Whether sensitive operations query current authoritative state.
 
-Đổi password hoặc xóa một phiên online không nên được xem là đã thu hồi toàn bộ những đối tượng đó.
+Never fix this merely by hiding a UI button. APIs must reject unauthorized direct requests.
 
-Cần có danh mục và chủ sở hữu cho những đường truy cập dài hạn. Khi ngừng sử dụng hoặc xử lý sự cố, quyết định rõ đường nào phải bị dừng và dùng cơ chế quản trị đúng nguồn.
+## 13. Introspection and Checking Current Permissions
 
-Với service account, trạng thái của một nhân viên không tự thay thế vòng đời client và credential dịch vụ. Nếu tác vụ trước đây mượn tài khoản nhân viên, cần xem lại thiết kế để tránh phụ thuộc hoặc quyền thừa.
+An architecture may use introspection or a permission-decision service to check status via a backchannel. This can support revocation goals, provided you understand exactly which data is checked live versus what remains a token snapshot.
 
-## 15. Nguồn đồng bộ có thể ghi đè thay đổi
+Do not assume introspection recomputes every role and membership into live state on every call. Verify deployment behavior and API contracts.
 
-Một tài khoản bị vô hiệu hóa thủ công có thể được một tác vụ provisioning cũ mở lại nếu nguồn điều phối chưa phản ánh trạng thái mới hoặc sự kiện được xử lý sai thứ tự.
+An active token response also does not prove sufficient permissions for every resource. APIs still require matching audience and action policies.
 
-Tương tự, role vừa thu hồi có thể được mapper hoặc đồng bộ cấp lại.
+### Caches add extra lag
 
-Cần xác định nguồn có thẩm quyền cho:
+If an API caches introspection or permission results, a source change may not take effect until the cache expires or invalidates.
 
-| Loại dữ liệu | Ví dụ nguồn sở hữu |
+Revocation requirements must trace the entire path:
+
+```text
+Source changes
+  -> state synchronization
+  -> session/token and verification mechanism
+  -> application/API caches
+  -> resource decision
+```
+
+Never set a revocation target faster than your slowest unmitigated path.
+
+## 14. Offline Access and Credentials Outside Keycloak
+
+A user may possess offline tokens, long-lived sessions, application API keys, SSH keys, or credentials in external systems.
+
+Changing a password or deleting an online session must not be treated as revoking all of those objects.
+
+Maintain inventories and owners for long-lived access paths. During offboarding or incident response, explicitly decide which paths must stop and use the authoritative admin mechanisms at each source.
+
+For service accounts, an employee's employment status does not automatically substitute for client and service credential lifecycles. If tasks previously borrowed an employee's account, redesign to eliminate personal dependency and excess privilege.
+
+## 15. Sync Sources Can Overwrite Changes
+
+A manually disabled account may be re-enabled by an older provisioning job if the orchestrating source does not yet reflect the new state or events arrive out of order.
+
+Similarly, a just-revoked role may be re-granted by a mapper or sync job.
+
+Identify the authoritative source for:
+
+| Data type | Example owning source |
 |---|---|
-| Trạng thái làm việc | Hệ thống nhân sự |
-| Membership tenant | Hệ thống quản trị tenant |
-| Role ứng dụng | Quy trình phê duyệt quyền hoặc danh mục quản trị |
-| Credential ngoài | IdP hoặc thư mục tương ứng |
-| Trạng thái ứng phó sự cố | Quy trình điều phối có quyền ưu tiên theo thiết kế |
+| Employment status | HR system |
+| Tenant membership | Tenant management system |
+| Application roles | Access-approval workflow or admin catalog |
+| External credentials | Corresponding IdP or directory |
+| Incident-response status | Orchestration workflow with overriding authority by design |
 
-Sự kiện cần có thứ tự hoặc phiên bản phù hợp để một trạng thái cũ không vô tình đảo ngược ngừng sử dụng. Một tác vụ chạy lại phải an toàn và không tự mở lại quyền đã bị chặn.
+Events need ordering or versioning so stale states cannot accidentally reverse offboarding. Retrying a job must be safe and never re-open blocked access.
 
-Không chỉ sửa Admin Console rồi bỏ qua nguồn cấu hình tự động sẽ chạy lại sau đó.
+Never edit only the Admin Console while ignoring automated configuration sources that will run again later.
 
-## 16. Quy trình thay đổi thường lệ
+## 16. Routine Change Workflow
 
-Ví dụ người dùng chuyển đơn vị và cần thay quyền:
+For example, a user transfers departments and requires permission updates:
 
-1. Nhận yêu cầu từ nguồn có thẩm quyền.
-2. Xác định đúng user ID, realm, tenant và thời điểm hiệu lực.
-3. Tính tập quyền mới, gồm phép gán trực tiếp, group và composite.
-4. Cấp và thu hồi theo kế hoạch để tránh quyền thừa hoặc gián đoạn ngoài ý muốn.
-5. Xác định có cần kết thúc phiên, yêu cầu xác thực lại hoặc cập nhật cache không.
-6. Kiểm tra token mới và API cho phép đúng quyền mới, từ chối quyền cũ.
-7. Kiểm tra token cũ theo mục tiêu thời gian thu hồi.
-8. Ghi kết quả và đối soát sau đồng bộ.
+1. Receive request from authoritative source.
+2. Verify exact user ID, realm, tenant, and effective time.
+3. Compute new permission set, including direct assignments, groups, and composites.
+4. Grant and revoke according to plan to prevent excess privilege or unintended disruption.
+5. Decide whether to end sessions, require re-authentication, or invalidate caches.
+6. Verify new tokens and APIs allow new permissions and reject old ones.
+7. Verify old tokens against revocation latency targets.
+8. Record results and reconcile post-sync.
 
-Thứ tự chi tiết phụ thuộc mức nhạy cảm. Không giữ quyền không hợp lệ vô thời hạn chỉ vì muốn mọi màn hình luôn hoạt động trong giai đoạn chuyển đổi.
+Exact ordering depends on sensitivity. Never keep invalid privileges indefinitely merely to keep every screen working smoothly during a transition.
 
-## 17. Quy trình khi có dấu hiệu tài khoản bị xâm phạm
+## 17. Workflow When Account Compromise Is Suspected
 
-Một trình tự có thể gồm:
-
-```text
-Xác định tài khoản và phạm vi sự cố
-  -> chặn đường đăng nhập mới khi cần
-  -> kết thúc phiên và đường refresh liên quan
-  -> xử lý credential cùng liên kết danh tính bị ảnh hưởng
-  -> kiểm tra thay đổi quyền, membership và dữ liệu quan trọng
-  -> xử lý token cũ và credential ngoài hệ thống
-  -> xác minh tại các ứng dụng quan trọng
-  -> khôi phục quyền sử dụng theo quy trình có kiểm tra
-```
-
-Không chỉ đổi password rồi coi mọi phiên còn lại là của chủ tài khoản. Kẻ khác có thể đã thêm một phương thức đăng nhập, thay thông tin khôi phục hoặc tạo API key ở ứng dụng.
-
-### Không dùng thao tác quá rộng làm mặc định
-
-Đổi khóa ký toàn realm không phải công cụ thu hồi riêng một người dùng đơn giản. Các khóa cũ có thể còn được tin trong giai đoạn luân chuyển, và thay đổi ảnh hưởng nhiều client.
-
-Chọn cơ chế đúng phạm vi sự cố và xác minh tác động thực tế, thay vì thực hiện một thay đổi rộng mà chưa chắc đạt mục tiêu token mục tiêu mất hiệu lực.
-
-## 18. Kịch bản kiểm tra theo timeline
-
-Dùng realm và tài khoản thử nghiệm. Với mỗi loại thay đổi, ghi mốc và kiểm tra từng đường riêng:
+A sequence may include:
 
 ```text
-T0: Đăng nhập, lấy token và tạo phiên ứng dụng.
-T1: Thực hiện một thay đổi đã xác định.
-T2: Thử đăng nhập mới.
-T3: Thử refresh từ phiên đã tồn tại.
-T4: Gọi API bằng access token trước thay đổi.
-T5: Gọi API bằng token mới nếu còn được cấp.
-T6: Kiểm tra phiên và cache ứng dụng.
+Identify account and incident scope
+  -> block new login paths when needed
+  -> terminate related sessions and refresh paths
+  -> remediate affected credentials and identity links
+  -> audit unauthorized changes to permissions, memberships, and key data
+  -> handle old tokens and external credentials
+  -> verify at critical applications
+  -> restore access via verified recovery workflow
 ```
 
-Không tự sửa payload JWT để mô phỏng quyền đã đổi rồi bỏ qua chữ ký. Dùng token thật được phát trong môi trường thử nghiệm có kiểm soát.
+Never merely change the password and assume remaining sessions belong to the legitimate owner. An attacker may have added another login method, changed recovery details, or created application API keys.
 
-### Những thay đổi cần thử
+### Avoid overly broad actions as defaults
 
-| Thay đổi | Điểm cần quan sát |
+Rotating realm-wide signing keys is not a simple single-user revocation tool. Old keys may stay trusted during rollover, and changes affect many clients.
+
+Choose mechanisms matched to incident scope and verify real impact instead of applying sweeping changes that may not even invalidate target tokens.
+
+## 18. Timeline-Based Verification Scenarios
+
+Use a test realm and test accounts. For each change type, log timestamps and test each path separately:
+
+```text
+T0: Log in, obtain tokens, and create application session.
+T1: Apply a specific change.
+T2: Attempt a new login.
+T3: Attempt refresh from the existing session.
+T4: Call API using pre-change access token.
+T5: Call API using new token if still issuable.
+T6: Inspect application session and caches.
+```
+
+Never manually alter JWT payloads to simulate changed permissions while skipping signature checks. Use real tokens issued in a controlled test environment.
+
+### Changes to test
+
+| Change | What to observe |
 |---|---|
-| Self-service đổi password | Credential cũ/mới và chính sách xử lý phiên của đường đó |
-| Reset password qua khôi phục | Required actions, thông báo và phạm vi phiên bị tác động |
-| Admin đặt lại password | Hành vi credential, phiên và xác thực mới |
-| Bỏ role trực tiếp | Những nguồn kế thừa còn lại và token cũ |
-| Bỏ group/composite | Quyền có hiệu lực cuối cùng, không chỉ phép gán trực tiếp |
-| Cấp role đặc quyền | Mức xác thực và độ mới cần cho quyền mới |
-| Vô hiệu hóa tài khoản | Đăng nhập mới, refresh và API xác minh cục bộ |
-| Kết thúc phiên | Khả năng đăng nhập lại và ứng dụng nhận logout |
-| Thu hồi tenant membership | Truy cập tài nguyên tenant bằng token cũ và cache |
-| Nguồn ngoài đồng bộ lại | Không đảo ngược trạng thái mới ngoài ý muốn |
-| Offline access | Cơ chế thu hồi và giới hạn riêng |
+| Self-service password change | Old/new credentials and session handling policy of that path |
+| Password reset via recovery | Required actions, notifications, and affected session scope |
+| Admin password reset | Credential, session, and new-login behavior |
+| Remove direct role | Remaining inherited paths and old tokens |
+| Remove group/composite | Effective net permissions, not just direct assignments |
+| Grant privileged role | Authentication level and freshness needed for new permission |
+| Disable account | New logins, refreshes, and local-verifying APIs |
+| Terminate session | Re-login capability and app logout reception |
+| Revoke tenant membership | Tenant resource access via old tokens and caches |
+| External source re-syncs | Does not unintentionally revert new state |
+| Offline access | Separate revocation mechanisms and bounds |
 
-## 19. Xác định mục tiêu thời gian thu hồi
+## 19. Defining Revocation Time Targets
 
-Một yêu cầu như “quyền phải mất hiệu lực nhanh” cần được chuyển thành mục tiêu có thể kiểm tra cho những API quan trọng.
+A requirement like "permissions must expire quickly" must translate into testable targets for critical APIs.
 
-Cần xem:
+Evaluate:
 
-- Thời gian thay đổi tới nguồn có thẩm quyền.
-- Độ trễ federation, provisioning hoặc cache.
-- Thời hạn còn lại của token đã phát hành.
-- Cơ chế API xác minh trạng thái hoặc quyền hiện tại.
-- Phiên ứng dụng và dữ liệu quyền đã sao chép.
-- Đường offline hoặc credential độc lập.
+- Time for change to reach authoritative source.
+- Federation, provisioning, or cache lag.
+- Remaining lifetime of issued tokens.
+- API mechanisms checking current status or permissions.
+- Application sessions and copied permission data.
+- Offline paths or independent credentials.
 
-Không có một cấu hình timeout duy nhất thay thế toàn bộ phân tích này. Đo khoảng thời gian từ thay đổi tới lần cuối truy cập còn được chấp nhận theo từng đường.
+No single timeout configuration replaces this entire analysis. Measure elapsed time from change to the last accepted access across each path.
 
-Với dữ liệu ít nhạy cảm, một độ trễ được thiết kế có thể phù hợp. Với hành động đặc quyền, có thể cần cơ chế kiểm tra và thu hồi chặt hơn. Quyết định phải có chủ sở hữu nghiệp vụ và được hiện thực ở nơi thực thi.
+For low-sensitivity data, a designed lag may be acceptable. For privileged operations, tighter checks and revocation may be necessary. Decisions require business ownership and enforcement at the actual execution points.
 
-## 20. Bằng chứng và vận hành
+## 20. Evidence and Operations
 
-Một bản ghi thay đổi hữu ích trả lời:
+A useful change record answers:
 
 ```text
-Ai yêu cầu, ai thực hiện và vì sao?
-Đúng user ID, realm và phạm vi tenant nào?
-Dữ liệu/credential/quyền nào đã thay đổi?
-Phiên và những đường truy cập nào đã được xử lý?
-Đăng nhập mới, refresh, token cũ và API được kiểm tra ra sao?
-Còn bước nào lỗi hoặc đang chờ đồng bộ?
+Who requested it, who executed it, and why?
+Exact user ID, realm, and tenant scope?
+Which data/credentials/permissions changed?
+Which sessions and access paths were handled?
+How were new logins, refreshes, old tokens, and APIs tested?
+Are any steps failing or pending synchronization?
 ```
 
-Không lưu password cũ/mới, token, cookie hoặc mã khôi phục trong bằng chứng. Hạn chế dữ liệu cá nhân và chỉ cho bên phù hợp đọc metadata phiên.
+Never record old/new passwords, tokens, cookies, or recovery codes in evidence. Minimize personal data and restrict session metadata visibility to authorized roles.
 
-Tác vụ tự động cần trạng thái từng bước và khả năng chạy lại an toàn. Nếu vô hiệu hóa thành công nhưng ứng dụng chưa thu hồi API key, kết quả phải thể hiện phần chưa hoàn tất và tiếp tục xử lý, không mở lại tài khoản chỉ để đưa quy trình về trạng thái ban đầu.
+Automated workflows need per-step status and safe idempotent retries. If disabling the account succeeds yet the app fails to revoke an API key, record the incomplete step and continue remediating—never re-enable the account just to reset the workflow.
 
-## 21. Sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| Đổi password luôn hủy hoặc luôn giữ mọi phiên | Kiểm tra từng đường thay đổi và cấu hình phiên thực tế |
-| Bỏ một phép gán là chắc chắn hết role | Tìm mọi nguồn trực tiếp, group và composite |
-| JWT tự cập nhật sau khi sửa quyền | Phân biệt snapshot token với trạng thái hiện tại |
-| Vô hiệu hóa là mọi API biết ngay | Kiểm tra cơ chế xác minh và thu hồi tại API |
-| Logout ngăn người dùng tạo phiên mới | Xử lý trạng thái và credential nếu mục tiêu yêu cầu |
-| Role mới chứng minh MFA đã hoàn tất | Kiểm tra ngữ cảnh và độ mới độc lập |
-| Introspection tự tính lại mọi quyền | Kiểm tra dữ liệu và ngữ nghĩa thực tế, kể cả cache |
-| Xóa tài khoản xóa mọi dữ liệu và khóa ngoài hệ thống | Quản lý các nguồn và vòng đời riêng |
-| Tạo lại cùng email là khôi phục cùng danh tính | Dùng quy trình liên kết có thẩm quyền |
-| Sửa thủ công đủ dù có provisioning | Cập nhật nguồn và kiểm soát thứ tự sự kiện |
+| Password changes always kill or always keep all sessions | Check each change path and actual session configuration |
+| Removing one assignment definitely removes the role | Trace all direct, group, and composite sources |
+| JWTs auto-update after editing permissions | Separate token snapshots from current state |
+| Disabling means all APIs know instantly | Verify verification and revocation mechanisms at APIs |
+| Logout stops the user from creating new sessions | Handle account state and credentials if objective requires |
+| New role proves MFA completed | Verify authentication context and freshness independently |
+| Introspection recomputes all live roles | Check actual data and semantics, including caching |
+| Deleting account wipes all external data and keys | Manage external sources and lifecycles separately |
+| Recreating same email restores same identity | Use authoritative linking procedures |
+| Manual edits suffice despite provisioning | Update source and control event ordering |
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. Vì sao cùng một thay đổi có thể tác động khác nhau lên đăng nhập mới, refresh và access token cũ?
-2. Những đường đổi password nào cần được kiểm tra riêng?
-3. Tại sao thu hồi role trực tiếp chưa chắc làm role hết hiệu lực?
-4. Khi cấp role mới trong phiên cũ, điều kiện xác thực nào có thể vẫn chưa đạt?
-5. Vô hiệu hóa tài khoản khác kết thúc phiên ở mục tiêu nào?
-6. Cache quyền của ứng dụng có thể làm token mới đúng nhưng hành vi vẫn sai thế nào?
-7. Introspection có tự chứng minh mọi role đã được cập nhật về thời điểm hiện tại không?
-8. Những đường truy cập nào thường nằm ngoài một phiên online Keycloak?
-9. Một tác vụ provisioning cũ có thể đảo ngược ngừng sử dụng ra sao?
-10. Cần đo gì để biết hệ thống đã đạt mục tiêu thời gian thu hồi?
+1. Why can a single change affect new logins, refreshes, and old access tokens differently?
+2. Which password-change paths must be tested individually?
+3. Why does revoking a direct role not guarantee the role lost effect?
+4. When a new role is granted mid-session, which authentication conditions might still be unmet?
+5. How does disabling an account differ in objective from terminating a session?
+6. How can an application's permission cache produce wrong behavior even when new tokens are accurate?
+7. Does introspection automatically prove all roles reflect the current instant?
+8. Which access paths commonly exist outside an online Keycloak session?
+9. How can a stale provisioning job reverse an offboarding action?
+10. What must be measured to know the system meets revocation time targets?
 
-Khi tài khoản thay đổi trong lúc phiên còn tồn tại, hãy kiểm tra từng đường truy cập thay vì suy từ một thuộc tính mới trong Keycloak. Credential, quyền, trạng thái, phiên và token có vai trò khác nhau. Phối hợp chúng với cache và nơi thực thi của ứng dụng giúp thay đổi có hiệu lực đúng phạm vi, đúng thời gian và có bằng chứng đối soát.
+When accounts change while sessions remain active, test each access path individually rather than inferring from a single updated attribute in Keycloak. Credentials, permissions, status, sessions, and tokens play distinct roles. Aligning them with caches and application enforcement points ensures changes take effect within the right scope, within target timelines, and with auditable evidence.

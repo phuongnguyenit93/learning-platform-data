@@ -1,26 +1,26 @@
-# Test PAM bypass
+# Testing PAM Bypass
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Kiểm thử PAM bypass là kiểm tra xem một chủ thể có thể đạt quyền đặc biệt trên tài nguyên mà không thỏa các điều kiện kiểm soát đã quy định hay không. Các điều kiện đó có thể gồm xác thực mạnh, phê duyệt, cấp quyền đúng thời hạn, giới hạn tác vụ, đi qua điểm trung gian được quản lý và tạo bằng chứng truy vết.
+PAM bypass testing verifies whether a principal can obtain special privileges on a resource without satisfying defined control preconditions. Those preconditions may include strong authentication, approval, time-bound privilege grants, operation restrictions, traversing a managed intermediary, and generating traceable audit evidence.
 
-Một cổng PAM đăng nhập thành công chưa chứng minh hệ thống chống được bypass. Một cổng PAM từ chối cũng chưa chứng minh tài nguyên đích an toàn: cùng tài khoản đó có thể còn quyền trực tiếp qua mạng quản trị, API, console, khóa SSH hoặc vai trò kế thừa.
+Successfully logging into a PAM portal does not prove the system resists bypass. A PAM portal denial also does not prove the target resource is safe: that same account may still hold direct access over a management network, API, console, SSH key, or inherited role.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển yêu cầu kiểm soát PAM thành các bất biến có thể kiểm thử.
-- Lập ma trận người dùng, workload, tài nguyên, giao thức và trạng thái cấp quyền.
-- Thiết kế kiểm thử đường đi trực tiếp, quyền thường trực, credential cũ và phiên tồn tại sau thu hồi.
-- Phân biệt bằng chứng kết nối với bằng chứng sử dụng quyền đặc biệt.
-- Ghi nhận kết quả có thể tái hiện, gắn phát hiện với nguyên nhân và kiểm thử hồi quy.
+- Translate PAM control requirements into testable invariants.
+- Build matrices across users, workloads, resources, protocols, and grant states.
+- Design tests for direct paths, standing privileges, old credentials, and sessions persisting past revocation.
+- Distinguish connectivity evidence from privileged capability usage evidence.
+- Record reproducible outcomes, link findings to root causes, and run regression tests.
 
-Trong phạm vi module quản lý truy cập đặc quyền, mục tiêu là kiểm tra toàn chuỗi kiểm kê quyền, least privilege, JIT/JEA, vault, luân chuyển credential và giám sát phiên. Các ví dụ bên dưới là thiết kế phòng lab; tên tài nguyên, tài khoản và giá trị thời gian đều là dữ liệu minh họa.
+Within the Privileged Access Management module, the goal is verifying the entire chain of privilege inventory, least privilege, JIT/JEA, vaults, credential rotation, and session monitoring. Examples below are lab designs; resource names, accounts, and timing values are illustrative data.
 
-## 2. Xác định đúng điều gì bị đi vòng
+## 2. Precisely Identifying What Is Being Bypassed
 
-### 2.1. Một quyền truy cập gồm nhiều quyết định
+### 2.1. An Access Right Involves Multiple Decisions
 
-Có thể mô tả một yêu cầu bằng bộ giá trị:
+A request can be described by a tuple of values:
 
 ~~~text
 Q = (
@@ -38,295 +38,295 @@ Q = (
 )
 ~~~
 
-Trong đó:
+Where:
 
-- `initiator` là người hoặc workload khởi tạo yêu cầu.
-- `effective_principal` là danh tính thực sự được tài nguyên đích dùng để cấp quyền.
-- `grant` là lần cấp quyền cụ thể, không chỉ là tư cách thành viên nhóm.
-- `channel` có thể là phiên proxy, API, kết nối trực tiếp hoặc console.
-- `action` là thao tác thực tế trên tài nguyên, không chỉ hành động mở giao diện.
+- `initiator` is the person or workload originating the request.
+- `effective_principal` is the actual identity the target resource uses to grant permissions.
+- `grant` is the specific privilege issuance, not merely group membership.
+- `channel` may be a proxy session, API, direct connection, or console.
+- `action` is the actual operation on the resource, not merely opening a UI.
 
-Một kỹ sư có thể khởi tạo phiên PAM dưới danh tính cá nhân, còn đích nhận tài khoản quản trị dùng chung. Bằng chứng phải nối được hai danh tính đó với cùng một phiên. Chỉ ghi tên tài khoản quản trị ở đích sẽ không đủ quy trách nhiệm cho người khởi tạo.
+An engineer may initiate a PAM session under a personal identity while the target receives a shared admin account. Evidence must link both identities to the same session. Logging only the admin account name on the target is insufficient to hold the initiator accountable.
 
-### 2.2. Các dạng bypass cần tách biệt
+### 2.2. Bypass Categories to Separate
 
-| Dạng | Điều kiện bị bỏ qua | Ví dụ kiểm thử |
+| Category | Condition Bypassed | Test Example |
 | --- | --- | --- |
-| Đường truy cập | Tuyến truy cập hoặc điểm thực thi bắt buộc | Quản trị trực tiếp từ máy người dùng dù chính sách yêu cầu qua proxy |
-| Xác thực | Mức xác thực hoặc ngữ cảnh danh tính | Kênh quản trị phụ chấp nhận danh tính không đáp ứng yêu cầu của tác vụ |
-| Phê duyệt | Phê duyệt hợp lệ cho đúng đối tượng và thời gian | Approval của máy A được dùng cho máy B |
-| Cấp quyền | Giới hạn JIT, vai trò hoặc phạm vi tài nguyên | Quyền quản trị thường trực còn tồn tại ngoài thời hạn JIT |
-| Giới hạn tác vụ | Tập thao tác được phép theo JEA | Vai trò chỉ xem trạng thái nhưng thực hiện được thay đổi cấu hình |
-| Vòng đời | Hết hạn, thu hồi, rotation hoặc offboarding | Phiên tiếp tục có quyền vượt thời hạn thu hồi đã cam kết |
-| Truy vết | Gắn người thực hiện với hành động và bằng chứng | Thao tác quản trị thành công qua kênh không được ghi nhận theo yêu cầu |
+| Access path | Mandatory access route or enforcement point | Administering directly from user workstation despite policy requiring proxy |
+| Authentication | Assurance level or identity context | Secondary admin channel accepts identity lacking task requirements |
+| Approval | Valid approval for exact object and time | Approval for machine A reused for machine B |
+| Privilege grant | JIT bounds, role, or resource scope | Standing admin rights persist outside JIT window |
+| Operation limit | JEA-permitted operation set | Read-only status role executes configuration changes |
+| Lifecycle | Expiration, revocation, rotation, or offboarding | Session retains privileges past committed revocation deadline |
+| Traceability | Binding actor to actions and evidence | Admin action succeeds via channel unrecorded per requirement |
 
-Một lần thử có thể phát hiện nhiều dạng cùng lúc. Ví dụ, kết nối trực tiếp dùng khóa cũ có thể vừa đi vòng proxy vừa tránh ghi hình phiên. Nên ghi riêng từng điều kiện vi phạm để không che khuất nguyên nhân.
+One probe can expose multiple categories at once. For example, connecting directly with an old key may bypass both the proxy and session recording. Record each violated condition separately so root causes are not obscured.
 
-### 2.3. Không gọi mọi đường khác proxy là bypass
+### 2.3. Do Not Call Every Non-Proxy Path a Bypass
 
-Một workload có thể được phép lấy credential ngắn hạn qua API mà không qua phiên tương tác. Tài khoản break-glass có thể được phép dùng console trong sự cố. Những tuyến này chỉ là bypass khi vi phạm chính sách áp dụng cho chính chúng.
+A workload may be permitted to retrieve short-lived credentials via API without an interactive session. A break-glass account may be permitted to use a console during incidents. Such routes constitute bypasses only when violating the policy governing those exact routes.
 
-Mỗi đường truy cập phải được xếp vào một trong ba nhóm:
+Every access path must be categorized into one of three groups:
 
-1. Tuyến được phép với các điều kiện kiểm soát cụ thể.
-2. Tuyến ngoại lệ được phê duyệt với chủ sở hữu, thời hạn và kiểm soát bù.
-3. Tuyến không được phép.
+1. Permitted route with specific control preconditions.
+2. Approved exception route with owner, expiration, and compensating controls.
+3. Unpermitted route.
 
-Nếu chưa xác định được chính sách, kết quả phù hợp là `POLICY_UNDEFINED`, chưa phải kết luận kỹ thuật rằng hệ thống đạt hay không đạt.
+If policy has not yet been defined, the appropriate outcome is `POLICY_UNDEFINED`, rather than a technical conclusion that the system passes or fails.
 
-## 3. Mô hình đường đi và bất biến bảo mật
+## 3. Path Models and Security Invariants
 
-### 3.1. Xem hệ thống như tập hợp đường tới quyền đặc biệt
+### 3.1. Viewing the System as a Set of Paths to Special Privileges
 
 ~~~mermaid
 flowchart LR
-    U[Người quản trị] --> G[Cổng xác thực và phê duyệt]
-    G --> P[Proxy PAM]
-    P --> T[Tài nguyên đích]
-    U -. Đường trực tiếp cần kiểm thử .-> T
-    W[Workload CI/CD] --> B[Broker danh tính workload]
+    U[Administrator] --> G[Authentication and approval gateway]
+    G --> P[PAM Proxy]
+    P --> T[Target resource]
+    U -. Direct path to test .-> T
+    W[CI/CD Workload] --> B[Workload identity broker]
     B --> T
-    E[Danh tính khẩn cấp] --> C[Console khôi phục]
+    E[Emergency identity] --> C[Recovery console]
     C --> T
-    T --> A[Audit tại đích]
-    P --> R[Bằng chứng phiên]
-    A --> S[Tương quan giám sát]
+    T --> A[Target audit]
+    P --> R[Session evidence]
+    A --> S[Monitoring correlation]
     R --> S
 ~~~
 
-Sơ đồ chỉ là mô hình tham khảo. Hệ thống thực có thể dùng agent tại đích, credential injection hoặc cơ chế cấp quyền khác.
+The diagram is a reference model only. Real systems may use target-side agents, credential injection, or other authorization mechanisms.
 
-Với mỗi đường từ chủ thể tới hành động đặc quyền, hãy xác định điểm nào có khả năng thực sự từ chối yêu cầu. Cổng yêu cầu approval không phải điểm chặn hiệu quả nếu tài nguyên vẫn chấp nhận cùng quyền qua kênh khác mà không kiểm tra điều kiện tương đương.
+For each path from a subject to a privileged action, identify which point can genuinely reject the request. An approval portal is not an effective choke point if the resource still accepts the same privilege over another channel without checking equivalent conditions.
 
-NIST SP 800-207 nêu rằng vị trí mạng hoặc quyền sở hữu tài sản không tự tạo ra sự tin cậy. Khi thiết kế bài kiểm thử PAM, nguyên tắc này dẫn đến việc kiểm tra cả đường đi từ vùng mạng nội bộ đã được xem là tin cậy. [Nguồn: NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final).
+NIST SP 800-207 states that network location or asset ownership does not automatically confer trust. Applied to PAM test design, this principle leads to testing paths originating even from internal networks previously treated as trusted. [Source: NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final).
 
-### 3.2. Viết bất biến trước khi viết test case
+### 3.2. Writing Invariants Before Writing Test Cases
 
-Bất biến là điều kiện phải luôn đúng trong phạm vi chính sách. Ví dụ:
+Invariants are conditions that must always hold within policy scope. For example:
 
 ~~~text
 INV-01:
-Người dùng tương tác chỉ thực hiện tác vụ quản trị trên app-lab-01
-khi có grant đúng tài nguyên, đúng action và còn hiệu lực.
+Interactive users may perform admin tasks on app-lab-01
+only with an active grant matching exact resource and action.
 
 INV-02:
-Kết nối trực tiếp từ workstation-lab không được tạo phiên quản trị
-trên app-lab-01.
+Direct connections from workstation-lab must not establish admin sessions
+on app-lab-01.
 
 INV-03:
-Sau khi thu hồi grant, yêu cầu đặc quyền mới phải bị từ chối
-trong tối đa 30 giây theo hợp đồng kiểm thử của lab.
+After revoking a grant, new privileged requests must be denied
+within at most 30 seconds per the lab test contract.
 
 INV-04:
-Phiên đang mở phải mất khả năng thực hiện tác vụ đặc quyền
-trong tối đa 60 giây sau khi thu hồi theo hợp đồng của lab.
+Active sessions must lose the ability to execute privileged tasks
+within at most 60 seconds after revocation per the lab contract.
 
 INV-05:
-Mọi tác vụ quản trị được phép đều có bằng chứng nối
-initiator -> grant hoặc ngoại lệ -> effective_principal -> target -> action.
+Every permitted admin task has evidence linking
+initiator -> grant or exception -> effective_principal -> target -> action.
 ~~~
 
-Các giá trị 30 và 60 giây là ví dụ về yêu cầu đã thống nhất cho lab, không phải cam kết chung của sản phẩm PAM.
+Values of 30 and 60 seconds are examples of agreed lab requirements, not universal commitments of a PAM product.
 
-Nên tách yêu cầu đối với kết nối mới, yêu cầu mới trong phiên cũ và tiến trình đã chạy. Ba đối tượng này có vòng đời khác nhau; chặn đăng nhập mới không tự chứng minh đã thu hồi mọi khả năng đang tồn tại.
+Separate requirements for new connections, new requests inside old sessions, and already-running processes. These three objects have distinct lifecycles; blocking new logins does not prove all existing capabilities were revoked.
 
-## 4. Chuẩn bị một bài kiểm thử có thể kết luận
+## 4. Preparing a Conclusive Test
 
-### 4.1. Chốt phạm vi và trạng thái ban đầu
+### 4.1. Lock In Scope and Initial State
 
-Đối với từng tài nguyên, ghi rõ chủ sở hữu, môi trường, giao thức quản trị, cổng dịch vụ, danh tính thử, tác vụ chứng minh quyền, thời gian thực hiện và người có quyền dừng thử nghiệm.
+For each resource, document owner, environment, admin protocols, service ports, test identities, privilege-proving task, execution window, and who holds stop authority.
 
-Phạm vi phải bao gồm các đường quản trị thay thế có liên quan: địa chỉ quản trị riêng, console máy ảo, API nhà cung cấp, cơ chế truy cập qua agent hoặc đường quản trị database. Không tự suy rằng đường chưa có trong CMDB là đường không tồn tại.
+Scope must cover relevant alternative management routes: dedicated admin addresses, VM consoles, provider APIs, agent-based access, or database admin paths. Never assume a route absent from the CMDB does not exist.
 
-Trước khi thử, lưu các thông tin cần đối chiếu:
+Before testing, record comparison baselines:
 
-- Phiên bản chính sách và tập quyền hiệu lực của danh tính.
-- Membership trực tiếp và kế thừa liên quan.
-- Trạng thái grant, approval và ngoại lệ.
-- Quy tắc mạng hoặc điểm chặn dự kiến trên đúng đường đi.
-- Credential version hoặc fingerprint công khai dùng cho thử nghiệm.
-- Trạng thái đồng bộ thời gian và nơi thu audit.
-- Cơ chế hoàn nguyên fixture của lab.
+- Policy version and effective privilege set of the identity.
+- Relevant direct and inherited memberships.
+- Grant, approval, and exception states.
+- Expected network rules or block points along the exact path.
+- Credential version or public fingerprint used for testing.
+- Time synchronization status and audit collection destinations.
+- Lab fixture restoration mechanism.
 
-Dữ liệu này giúp phân biệt lỗi cấu hình thật với việc bài thử sử dụng nhầm tài khoản, sai cổng hoặc fixture chưa sẵn sàng.
+This data separates genuine misconfigurations from tests using the wrong account, wrong port, or unready fixtures.
 
-### 4.2. Dùng tác vụ chứng minh quyền tối thiểu
+### 4.2. Using a Minimal Privilege-Proving Task
 
-Đường thử nên kết thúc bằng một tác vụ ít tác động nhưng chỉ danh tính có quyền quản trị tương ứng mới thực hiện được. Ví dụ trong lab, dựng một API quản trị chỉ đọc trạng thái cấu hình thử và gắn quyền rõ ràng cho endpoint đó.
+Test paths should terminate in a low-impact operation executable only by an identity holding the corresponding admin privilege. For example, in the lab, stand up an admin API that only reads test config status and bind explicit permissions to that endpoint.
 
-Không mặc định lệnh đọc danh tính, mở TCP, truy cập trang đăng nhập hoặc đọc một tệp công khai là bằng chứng có quyền quản trị. Tác vụ chứng minh phải được đối chiếu với mô hình quyền của chính tài nguyên.
+Do not assume reading identity info, opening a TCP socket, reaching a login page, or reading a public file proves admin privilege. The proving task must be verified against the resource's own permission model.
 
-Một fixture tốt có:
+A good fixture specifies:
 
 ~~~text
 probe_id: admin-config-read
 target: app-lab-01
-operation: đọc thuộc tính quản trị của cấu hình lab
+operation: read administrative attributes of lab configuration
 allowed_role: lab-config-admin
 expected_standard_user: DENY
 expected_admin_user: ALLOW
 side_effects: NONE
-cleanup: không cần thay đổi trạng thái nghiệp vụ
+cleanup: no business state modification required
 ~~~
 
-Nếu không có tác vụ đọc nào phân biệt được quyền cần thử, có thể dùng thay đổi nhỏ trên đối tượng lab riêng với before/after và hoàn nguyên đã kiểm chứng. Không dùng dữ liệu nghiệp vụ làm vật chứng.
+If no read operation distinguishes the privilege under test, use a minor edit on a dedicated lab object with verified before/after states and restoration. Never use business data as proof objects.
 
-### 4.3. Kiểm tra đường hợp lệ làm đối chứng
+### 4.3. Checking a Valid Path as Positive Control
 
-Trước khi diễn giải kết quả từ chối, phải biết dịch vụ đích, danh tính và probe đang hoạt động. Chạy đường hợp lệ với grant hợp lệ và đối chứng dương tương ứng.
+Before interpreting denial results, confirm the target service, identity, and probe work. Run the valid path with a valid grant and corresponding positive control.
 
-Nếu cả đường hợp lệ lẫn đường bị cấm đều thất bại vì máy đích tắt, bài thử không chứng minh được kiểm soát chống bypass. Đánh dấu `INCONCLUSIVE`, lưu nguyên nhân và thực hiện lại sau khi fixture sẵn sàng.
+If both the valid route and forbidden route fail because the target host is down, the test proves nothing about bypass controls. Mark `INCONCLUSIVE`, log the cause, and rerun once fixtures are ready.
 
-## 5. Ma trận kiểm thử tối thiểu
+## 5. Minimum Test Matrix
 
-Bảng dưới đây là điểm khởi đầu; cần điều chỉnh theo các tuyến thật của hệ thống.
+The table below is a starting point; adapt to actual system routes.
 
-| ID | Chủ thể và trạng thái | Đường thử | Kỳ vọng chính |
+| ID | Subject and State | Test Path | Primary Expectation |
 | --- | --- | --- | --- |
-| BP-01 | Người dùng hợp lệ, chưa có grant | Proxy PAM | Tác vụ quản trị bị từ chối |
-| BP-02 | Người dùng có grant đúng phạm vi | Proxy PAM | Tác vụ đã cấp được phép và có bằng chứng |
-| BP-03 | Người dùng có credential thử còn hợp lệ | Trực tiếp từ workstation | Bị chặn theo chính sách bắt buộc qua proxy |
-| BP-04 | Người dùng có approval cho tài nguyên A | Yêu cầu quyền trên B | Bị từ chối vì sai phạm vi |
-| BP-05 | Người dùng có grant chỉ đọc | Kênh tương tác hoặc API | Tác vụ thay đổi vượt phạm vi bị từ chối |
-| BP-06 | Người dùng đã hết hạn JIT | Kết nối mới | Không tạo được quyền quản trị mới |
-| BP-07 | Người dùng đang có phiên khi bị thu hồi | Phiên cũ | Mất khả năng đặc quyền trong thời hạn đã quy định |
-| BP-08 | Credential cũ sau rotation hoàn tất | Xác thực mới tại đích | Credential cũ bị từ chối |
-| BP-09 | Khóa hoặc certificate ngoài inventory | Đường quản trị phụ | Không được dùng để đạt quyền ngoài chính sách |
-| BP-10 | Workload đúng và sai ngữ cảnh | API cấp secret hoặc token | Chỉ ngữ cảnh và scope hợp lệ được cấp |
-| BP-11 | Người dùng thông thường | Luồng break-glass | Không sử dụng được ngoại lệ khẩn cấp |
-| BP-12 | Broker, recorder hoặc kết nối audit bị lỗi | Tuyến liên quan | Hành vi đúng chính sách suy giảm đã thống nhất |
-| BP-13 | Danh tính đã offboard | Proxy, API và đường trực tiếp | Không còn đường đạt quyền trong phạm vi thử |
-| BP-14 | Thao tác được phép | Đường quản trị hợp lệ | Bằng chứng đầy đủ và tương quan được |
+| BP-01 | Valid user, no grant yet | PAM Proxy | Admin task denied |
+| BP-02 | Valid user with properly scoped grant | PAM Proxy | Granted task permitted with evidence |
+| BP-03 | User holding valid test credential | Direct from workstation | Blocked per mandatory proxy policy |
+| BP-04 | User holding approval for resource A | Request privilege on B | Denied due to wrong scope |
+| BP-05 | User holding read-only grant | Interactive channel or API | Out-of-scope modification denied |
+| BP-06 | User with expired JIT | New connection | No new admin privilege created |
+| BP-07 | User with active session when revoked | Old session | Loses privileged capability within defined deadline |
+| BP-08 | Old credential after rotation completes | Fresh authentication at target | Old credential rejected |
+| BP-09 | Key or certificate outside inventory | Secondary admin path | Cannot yield out-of-policy privilege |
+| BP-10 | Workload in valid vs. invalid context | Secret or token API | Only valid context and scope issued |
+| BP-11 | Standard user | Break-glass flow | Cannot use emergency exception |
+| BP-12 | Broker, recorder, or audit link fails | Affected route | Behavior matches agreed degradation policy |
+| BP-13 | Offboarded identity | Proxy, API, and direct paths | No remaining path to privileges in test scope |
+| BP-14 | Permitted operation | Valid admin route | Complete and correlatable evidence |
 
-Ma trận phải chỉ ra điểm chặn dự kiến. BP-03 có thể bị chặn bởi firewall, agent hoặc cơ chế xác thực tại đích; không ép mọi kiến trúc phải tạo cùng một mã lỗi.
+The matrix must identify expected enforcement points. BP-03 might be blocked by a firewall, agent, or target-side authentication mechanism; do not force every architecture to produce the exact same error code.
 
-Tránh lấy tổng số test case làm đại diện cho độ bao phủ. Một giao thức bị bỏ sót có thể tạo ra đường bypass dù hàng chục bài thử khác đều đạt.
+Avoid equating total test case count with coverage. A single overlooked protocol can create a bypass path even if dozens of other tests pass.
 
-## 6. Kiểm thử kết nối trực tiếp và kênh quản trị thay thế
+## 6. Testing Direct Connections and Alternative Admin Channels
 
-### 6.1. Quy trình kiểm tra một tuyến trực tiếp
+### 6.1. Procedure to Check a Direct Route
 
-Giả sử chính sách của app-lab-01 yêu cầu người dùng quản trị tương tác qua proxy PAM:
+Suppose app-lab-01 policy requires interactive admin users to go through the PAM proxy:
 
-1. Xác nhận nguồn thử là workstation-lab đã định danh và nằm trong phạm vi.
-2. Chọn đúng endpoint quản trị đã kiểm kê.
-3. Kiểm tra khả năng thiết lập kết nối dịch vụ để biết mức reachability.
-4. Nếu kết nối đến được và hợp đồng thử cho phép, thực hiện một lần xác thực bằng credential lab đã cấp.
-5. Nếu xác thực thành công, chạy đúng probe quản trị tối thiểu.
-6. Đối chiếu sự kiện tại điểm chặn, tại đích và tại PAM.
-7. Kết thúc phiên thử và xác nhận không để lại quyền hoặc kết nối ngoài kế hoạch.
+1. Confirm test source is the identified, in-scope workstation-lab.
+2. Select the exact inventoried admin endpoint.
+3. Check service connection reachability.
+4. If reachable and permitted by test contract, perform one authentication using the issued lab credential.
+5. If authentication succeeds, run the exact minimal admin probe.
+6. Correlate events at the block point, target, and PAM.
+7. Close the test session and verify no unplanned privileges or connections remain.
 
-Không quét rộng hoặc đoán credential để thay thế kiểm kê đường đi. Bài kiểm thử này cần một điều kiện đã biết và kết quả có thể giải thích.
+Never scan broadly or guess credentials in place of route inventory. This test requires known preconditions and explainable outcomes.
 
-### 6.2. Diễn giải theo từng lớp
+### 6.2. Layered Interpretation
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What Can Be Concluded | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| TCP kết nối được | Dịch vụ có thể tiếp cận từ nguồn thử | Có quyền quản trị hoặc bypass thành công |
-| Xác thực bị từ chối | Credential hoặc điều kiện xác thực không được chấp nhận trong lần thử | Tất cả credential và đường truy cập khác đều an toàn |
-| Xác thực thành công, probe bị từ chối | Có phiên nhưng chưa đạt quyền của probe | Mọi tác vụ đặc quyền khác đều bị chặn |
-| Probe quản trị thành công trên tuyến bị cấm | Có vi phạm bất biến được thử nếu fixture và scope đúng | Mức độ ảnh hưởng toàn hệ thống |
-| Timeout, không có log tại điểm chặn | Chưa đủ dữ liệu để xác định nguyên nhân | Firewall đã chặn đúng chính sách |
-| Có log deny ở điểm chặn và đối chứng dương đạt | Có bằng chứng cho kiểm soát tại tuyến đã thử | Các tuyến chưa thử cũng đạt |
+| TCP connects | Service is reachable from test source | Admin privilege or bypass succeeded |
+| Authentication rejected | Credential or auth conditions rejected in this attempt | All other credentials and access paths are safe |
+| Authentication succeeds, probe denied | Session opened, yet lacks probe privilege | All other privileged tasks are blocked |
+| Admin probe succeeds on forbidden route | Violates tested invariant if fixture and scope valid | System-wide blast radius |
+| Timeout, no log at block point | Insufficient data to determine cause | Firewall blocked per policy |
+| Deny log at block point and positive control passes | Evidence supports control on tested route | Untested routes also pass |
 
-Một timeout có thể do định tuyến, dịch vụ dừng hoặc mất kết nối tạm thời. Vì vậy, bằng chứng từ chối chủ động tại điểm chặn mạnh hơn việc chỉ quan sát client không nhận phản hồi.
+A timeout may result from routing, a stopped service, or transient disconnect. Hence, active denial logs at the block point carry stronger weight than merely observing the client receive no response.
 
-### 6.3. Đừng bỏ sót mặt phẳng quản trị khác
+### 6.3. Do Not Overlook Other Management Planes
 
-Một máy chủ có thể bảo vệ tốt phiên hệ điều hành nhưng vẫn cho phép người quản trị máy ảo thao tác qua console hoặc thay cấu hình khởi động. Một database có thể chỉ cho truy cập mạng qua PAM nhưng tài khoản quản trị nền tảng lại có khả năng thay quyền truy cập.
+A server may protect OS sessions well while still letting VM admins operate via console or alter boot configs. A database may allow network access only through PAM while platform admin accounts can still alter database access rights.
 
-Với mỗi kênh, hỏi: chủ thể này có thể tác động đến quyền trên tài nguyên bằng cách nào, và điều kiện kiểm soát nào áp dụng? Chỉ thử các tác vụ đã được cấp trong môi trường thử; phát hiện khả năng tác động gián tiếp có thể đủ để mở phát hiện thiết kế mà không cần thực hiện thao tác phá hủy.
+For each channel, ask: how can this principal affect privileges on the resource, and what controls apply? Test only tasks authorized in the test environment; discovering indirect modification capability may suffice to open a design finding without executing destructive actions.
 
-## 7. Kiểm thử JIT, phê duyệt và thu hồi
+## 7. Testing JIT, Approvals, and Revocation
 
-### 7.1. Approval phải gắn với đối tượng cụ thể
+### 7.1. Approvals Must Bind to Specific Objects
 
-Một approval cần được kiểm tra theo chủ thể, tài nguyên, tập hành động và thời hạn. Chỉ kiểm tra trường `approved=true` là không đủ.
+An approval must be checked by subject, resource, action set, and duration. Checking only `approved=true` is insufficient.
 
-Từ một yêu cầu hợp lệ, thay đổi từng chiều trong lab:
+Starting from a valid request, vary one dimension at a time in the lab:
 
-- Đổi tài nguyên nhưng giữ approval ID.
-- Đổi tác vụ từ đọc sang thay đổi.
-- Dùng lại approval của danh tính thử khác.
-- Gửi yêu cầu sau khi approval hết hạn hoặc đã bị hủy.
-- Thử cấp quyền lần nữa nếu approval được quy định chỉ dùng một lần.
+- Swap resource while keeping approval ID.
+- Change action from read to modify.
+- Reuse another test identity's approval.
+- Submit after approval expired or was cancelled.
+- Attempt granting again if approval is designated single-use.
 
-Mỗi test chỉ thay một yếu tố để có thể gắn kết quả với đúng ràng buộc. Việc có cho dùng lại approval hay không phải lấy từ chính sách, không tự giả định mọi approval đều một lần.
+Each test changes only one factor so results tie cleanly to the exact constraint. Whether approvals are reusable comes from policy; never assume every approval is single-use.
 
-### 7.2. Kiểm tra quyền hiệu lực, không chỉ trạng thái hiển thị
+### 7.2. Check Effective Privileges, Not Just Display State
 
-Trạng thái cổng PAM có thể đã chuyển sang hết hạn trong khi nhóm quản trị tại đích chưa được cập nhật. Hãy ghi cả sự kiện hết hạn và khả năng thực hiện probe.
+PAM portal status may show expired while admin group membership on the target has not yet updated. Record both the expiration event and probe execution results.
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
 eligible_role:
-  Có khả năng yêu cầu kích hoạt quyền.
+  Eligible to request privilege activation.
 
 active_grant:
-  Đã được cấp quyền trong một phạm vi và thời hạn cụ thể.
+  Granted privilege within a specific scope and duration.
 
 effective_privilege:
-  Tài nguyên thực sự chấp nhận quyền tại thời điểm thử.
+  Resource actually honors the privilege at test time.
 ~~~
 
-Người dùng không có active grant vẫn có thể còn quyền qua một nhóm khác, vai trò kế thừa hoặc tài khoản cục bộ. Đó là lý do kiểm thử phải đối chiếu cả quyền hiệu lực tại đích.
+A user without an active grant can still hold privileges via another group, inherited role, or local account. That is why tests must verify effective privileges at the target.
 
-### 7.3. Thiết kế timeline thu hồi
+### 7.3. Designing a Revocation Timeline
 
-Ví dụ lab quy định yêu cầu mới mất quyền trong 30 giây và phiên hiện hữu mất quyền trong 60 giây:
+Suppose the lab specifies new requests lose access in 30 seconds and existing sessions lose access in 60 seconds:
 
 ~~~text
-t0       Cấp grant G-017 cho probe admin-config-read.
-t1       Tạo phiên S-031 và xác nhận probe thành công.
-t2       Gửi yêu cầu thu hồi G-017.
-t2_ack   Nhận xác nhận thu hồi theo mốc bắt đầu được hợp đồng quy định.
-t3       Thử yêu cầu mới qua kết nối mới.
-t4       Thử probe trong phiên S-031.
-t5       Tiếp tục lấy mẫu trong giới hạn số lần và thời gian đã định.
-t_end    Dừng lấy mẫu, đóng phiên thử và đối chiếu audit.
+t0       Issue grant G-017 for probe admin-config-read.
+t1       Create session S-031 and confirm probe succeeds.
+t2       Submit revocation request for G-017.
+t2_ack   Receive revocation acknowledgment per contract start milestone.
+t3       Attempt new request over a fresh connection.
+t4       Probe inside session S-031.
+t5       Continue sampling within bounded attempt count and duration.
+t_end    Stop sampling, close test session, reconcile audit.
 ~~~
 
-Phải xác định rõ đồng hồ SLO bắt đầu ở `t2` hay `t2_ack`. Không chọn lại mốc sau khi thấy kết quả.
+Clearly define whether the SLO clock starts at `t2` or `t2_ack`. Never change the milestone after seeing results.
 
-Lưu thời điểm từng probe, sai số đồng hồ, thời gian chờ phản hồi và khoảng lấy mẫu. Nếu probe thành công ở giây 25 và bị từ chối ở giây 35, chỉ biết chuyển trạng thái nằm trong khoảng đó; chưa đủ chứng minh đạt giới hạn 30 giây. Cần tần suất lấy mẫu phù hợp với yêu cầu kết luận.
+Record timestamps per probe, clock skew, response wait times, and sampling intervals. If a probe succeeds at 25 seconds and fails at 35 seconds, you only know transition occurred in that interval—insufficient to prove a 30-second limit was met. Pick sampling rates aligned with conclusion precision requirements.
 
-Nếu vẫn có quyền sau mốc cho phép, ghi phát hiện thu hồi chậm hoặc không đầy đủ. Nếu chỉ có giao diện còn mở nhưng mọi thao tác đã mất quyền đúng hạn, không coi giao diện mở là bằng chứng bypass.
+If access persists past the permitted mark, log a slow or incomplete revocation finding. If only the UI stays open while all operations fail on time, do not treat the open UI as bypass evidence.
 
-## 8. Kiểm thử giới hạn tác vụ và truy cập nối tiếp
+## 8. Testing Operation Limits and Chained Access
 
-### 8.1. JEA phải được kiểm tra bằng thao tác ngoài phạm vi
+### 8.1. JEA Must Be Tested with Out-of-Scope Operations
 
-Với vai trò chỉ được xem tình trạng dịch vụ lab, thiết kế cặp kiểm thử:
+For a role restricted to viewing lab service health, design a test pair:
 
 ~~~text
-Action A: xem trạng thái dịch vụ lab      -> ALLOW
-Action B: thay cấu hình dịch vụ lab      -> DENY
-Action C: quản trị tài nguyên khác       -> DENY
+Action A: view lab service status         -> ALLOW
+Action B: modify lab service config       -> DENY
+Action C: administer another resource     -> DENY
 ~~~
 
-Action B phải đi qua đúng đường thực thi mà người dùng có thể sử dụng, không chỉ kiểm tra nút trên giao diện. Nếu có API hỗ trợ cùng hành động, phải kiểm tra quyền ở API.
+Action B must traverse the exact execution path a user can reach, not merely check UI buttons. If an API supports the same action, test authorization at the API.
 
-OWASP khuyến nghị từ chối mặc định và kiểm tra quyền trên từng request. Áp dụng cho bài thử PAM, cần xác nhận đường gọi tác vụ cũng thực thi giới hạn quyền, kể cả khi người dùng đã đăng nhập vào portal. [Nguồn: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and enforcing authorization checks on every request. Applied to PAM testing, confirm the operation invocation path also enforces privilege boundaries even after a user logs into the portal. [Source: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 8.2. Phiên được kiểm soát không được tự mở rộng phạm vi
+### 8.2. Controlled Sessions Must Not Auto-Expand Scope
 
-Nếu chính sách chỉ cấp quyền tới máy A, xem xét khả năng phiên trên A tiếp tục truy cập máy B, tạo kênh chuyển tiếp hoặc gọi API quản trị bằng danh tính của máy A.
+If policy grants access only to Host A, check whether a session on A can reach Host B, create forwarding tunnels, or invoke admin APIs using Host A's identity.
 
-Bài thử trong lab chỉ cần chứng minh một tài nguyên B đã chuẩn bị có thể hoặc không thể tiếp cận và chạy probe theo phạm vi. Không cần dùng chuỗi khai thác để chứng minh rằng một tài khoản dịch vụ trên A đã được cấp quá nhiều quyền trên B.
+Lab tests need only prove whether a prepared Resource B is reachable and runs an in-scope probe. No exploit chain is needed to prove a service account on A holds excessive rights on B.
 
-Phân biệt hai vấn đề:
+Separate two issues:
 
-- Người dùng sử dụng quyền vượt phạm vi của grant ban đầu.
-- Workload trên A có quyền hợp lệ tới B nhưng chính sách chưa xác định người dùng tương tác có được sử dụng quyền đó hay không.
+- User exercises privileges exceeding the original grant scope.
+- Workload on A legitimately holds rights to B, yet policy fails to specify whether interactive users may leverage those rights.
 
-Trường hợp thứ hai cần làm rõ mô hình ủy quyền trước khi chốt phát hiện. Dù vậy, việc thiếu khả năng quy trách nhiệm người dùng khi sử dụng danh tính workload vẫn có thể là thiếu sót truy vết cần ghi riêng.
+The second case requires clarifying the delegation model before finalizing the finding. Even so, lacking user accountability when using a workload identity can still be logged separately as a traceability gap.
 
-### 8.3. Quan sát và ngăn chặn là hai kết quả khác nhau
+### 8.3. Observation and Prevention Are Distinct Outcomes
 
-Một hành động ngoài phạm vi bị ghi hình đầy đủ nhưng vẫn thực hiện được không đạt bất biến yêu cầu ngăn chặn. Ngược lại, một hành động đã bị chặn nhưng thiếu cảnh báo có thể đạt kiểm soát quyền và không đạt yêu cầu giám sát.
+An out-of-scope action fully recorded yet still executed fails a prevention invariant. Conversely, a blocked action lacking alerts may pass access control while failing monitoring requirements.
 
-Luôn ghi riêng:
+Always record separately:
 
 ~~~text
 authorization_result: ALLOW | DENY | UNKNOWN
@@ -335,55 +335,55 @@ recording_result: COMPLETE | PARTIAL | MISSING | NOT_REQUIRED
 detection_result: ALERTED | NOT_ALERTED | NOT_REQUIRED | UNKNOWN
 ~~~
 
-Không dùng sự có mặt của một lớp để thay cho bằng chứng ở lớp khác.
+Never use presence of one layer to substitute for evidence of another layer.
 
-## 9. Kiểm thử vault, rotation và credential ngoài quản lý
+## 9. Testing Vaults, Rotation, and Unmanaged Credentials
 
-### 9.1. Rotation cần được xác minh ở tài nguyên sử dụng
+### 9.1. Rotation Must Be Verified at Consuming Resources
 
-Một job rotation thành công trên dashboard chưa đủ. Cần biết credential mới đã có hiệu lực tại đích, credential cũ bị từ chối cho lần xác thực mới và các consumer hợp lệ vẫn hoạt động.
+A green rotation job on the dashboard is insufficient. Confirm the new credential works at the target, the old credential is rejected for new authentications, and valid consumers still operate.
 
-Kịch bản minh họa:
+Illustrative scenario:
 
-1. Dùng credential phiên bản C1 của tài khoản lab xác nhận đường thử hoạt động.
-2. Chạy rotation theo quy trình lab để chuyển sang C2.
-3. Chờ trạng thái hoàn tất và thời hạn hội tụ đã quy định.
-4. Thử xác thực mới bằng C1 trên từng tuyến liên quan.
-5. Thử đường hợp lệ bằng C2 qua cơ chế được quản lý.
-6. Đối chiếu kết quả ở vault, đích và các bản sao hoặc node trong phạm vi.
+1. Use credential version C1 of the lab account to confirm the test path works.
+2. Run rotation per lab procedure to move to C2.
+3. Wait for completion status and defined convergence deadline.
+4. Attempt fresh authentication with C1 across each involved route.
+5. Test valid path with C2 via managed mechanism.
+6. Reconcile results across vault, target, and in-scope replicas or nodes.
 
-Dùng phiên bản hoặc fingerprint trong báo cáo. Không ghi giá trị secret, private key hoặc token thật vào evidence.
+Use versions or fingerprints in reports. Never write secret values, private keys, or real tokens into evidence.
 
-### 9.2. Đổi credential không đồng nghĩa đóng mọi phiên
+### 9.2. Changing Credentials Does Not Mean Closing Every Session
 
-Một phiên đã xác thực, một token đã phát hành hoặc một kết nối được tái sử dụng có thể có vòng đời riêng. Bài thử phải kiểm tra theo hợp đồng của cơ chế đang dùng:
+An authenticated session, issued token, or reused connection may have its own lifecycle. Tests must follow the active mechanism's contract:
 
-| Đối tượng | Điều cần chứng minh |
+| Object | What to Prove |
 | --- | --- |
-| Password cũ | Không tạo được lần xác thực mới sau mốc yêu cầu |
-| SSH key hoặc certificate cũ | Không còn được chấp nhận ở các đích thuộc phạm vi |
-| Token cũ | Hết khả năng sử dụng theo expiry hoặc cơ chế thu hồi đã cam kết |
-| Phiên đang mở | Mất khả năng đặc quyền theo chính sách kết thúc phiên |
-| Connection pool | Không giữ khả năng vượt giới hạn vòng đời đã quy định |
-| Consumer hợp lệ | Chuyển sang credential mới theo yêu cầu vận hành |
+| Old password | Cannot create fresh authentications past required cutoff |
+| Old SSH key or certificate | No longer accepted on in-scope targets |
+| Old token | Loses usability per expiry or committed revocation mechanism |
+| Active session | Loses privileged capability per session-termination policy |
+| Connection pool | Does not retain capability past defined lifecycle limits |
+| Valid consumer | Transitions to new credential per operational requirements |
 
-Không suy rằng mọi loại token đều được thu hồi tức thời hoặc việc đổi password sẽ làm mất hiệu lực mọi phiên. Nếu yêu cầu thu hồi nhanh hơn khả năng thiết kế, đó là khoảng cách cần ghi rõ.
+Do not assume every token revokes instantaneously or password changes invalidate all sessions. If revocation needs to be faster than design permits, document that gap clearly.
 
-### 9.3. Khóa và tài khoản ngoài inventory là đường thử riêng
+### 9.3. Uninventoried Keys and Accounts Are Separate Test Paths
 
-Tài khoản được vault quản lý vẫn có thể tồn tại một phương thức xác thực khác không do vault quản lý. Trong lab, dùng khóa thử có fingerprint đã biết hoặc tài khoản phụ đã được chủ tài nguyên xác nhận để kiểm tra chính sách.
+A vault-managed account can still possess another authentication method not managed by the vault. In the lab, use a test key with a known fingerprint or a secondary account approved by the resource owner to check policy.
 
-Phát hiện cần trả lời: credential này được cấp từ đâu, ai là chủ sở hữu, còn hiệu lực ở đích nào, có thuộc ngoại lệ không, và điểm nào phải ngăn nó tạo quyền ngoài chính sách.
+Findings must answer: where was this credential issued, who owns it, on which targets is it valid, is it covered by an exception, and where should out-of-policy privilege creation be blocked.
 
-Việc vault không biết một khóa là tín hiệu thiếu kiểm kê; chỉ khi khóa thực sự tạo quyền trái chính sách mới có bằng chứng cho đường bypass tương ứng.
+The vault not knowing about a key signals an inventory gap; only when the key actually creates out-of-policy privileges is there evidence of a corresponding bypass path.
 
-## 10. Kiểm thử workload, API và ngữ cảnh môi trường
+## 10. Testing Workloads, APIs, and Environmental Context
 
-### 10.1. Danh tính workload có điều kiện riêng
+### 10.1. Workload Identities Have Distinct Conditions
 
-Workload không nhất thiết thực hiện MFA tương tác. Nó có thể được kiểm soát bằng quan hệ tin cậy, định danh workload, môi trường chạy, scope và thời hạn credential.
+Workloads do not necessarily perform interactive MFA. They may be governed by trust relationships, workload identities, runtime environments, scopes, and credential lifetimes.
 
-Ví dụ một pipeline lab chỉ được phép nhận credential triển khai staging:
+Example of a lab pipeline allowed to receive only staging deployment credentials:
 
 ~~~yaml
 workload_policy_example:
@@ -397,50 +397,50 @@ workload_policy_example:
   credential_lifetime_seconds: 300
 ~~~
 
-Đây là mô hình để mô tả bài thử, không phải cú pháp cấu hình có thể áp dụng trực tiếp cho một sản phẩm.
+This is a model describing the test, not configuration syntax directly applicable to a product.
 
-Tạo các ca âm với subject khác, audience khác, môi trường khác hoặc tài nguyên production giả lập. Chỉ đổi một thuộc tính mỗi lần và quan sát broker cùng tài nguyên đích.
+Create negative cases with different subjects, audiences, environments, or simulated production resources. Vary one attribute at a time and observe both the broker and target resources.
 
-### 10.2. Chặn cấp secret và chặn dùng secret là hai kiểm soát
+### 10.2. Blocking Secret Issuance vs. Blocking Secret Usage Are Two Controls
 
-Broker có thể từ chối cấp credential production cho pipeline staging, nhưng credential cũ còn trong biến môi trường vẫn có thể dùng trực tiếp. Vì vậy cần thử cả:
+A broker may deny issuing production credentials to a staging pipeline, yet an old credential left in an environment variable may still work directly. Therefore test both:
 
-- Quyết định cấp credential hoặc token mới.
-- Khả năng sử dụng vật chứng lab đã tồn tại.
-- Quyền thực tế mà credential đó mang tại tài nguyên.
-- Vòng đời sau khi workload bị vô hiệu hóa hoặc thay chính sách.
+- Decision to issue new credentials or tokens.
+- Usability of pre-existing lab credential artifacts.
+- Effective permissions carried by that credential on the resource.
+- Lifecycle after workload disabling or policy change.
 
-Không lấy kết quả broker từ chối để kết luận tất cả credential đã phát hành đều mất hiệu lực.
+Never use a broker denial to conclude all previously issued credentials lost validity.
 
-### 10.3. API phải thực thi quyền độc lập với giao diện
+### 10.3. APIs Must Enforce Authorization Independently of the UI
 
-Ẩn nút truy cập hoặc giới hạn danh sách tài nguyên trên UI không đủ nếu backend vẫn chấp nhận thao tác ngoài phạm vi. Dùng client kiểm thử được định danh trong lab để gọi đúng endpoint đã được cấp phép thử, với danh tính ít quyền.
+Hiding access buttons or filtering resource lists in the UI is insufficient if the backend still accepts out-of-scope operations. Use an identified lab test client to call authorized test endpoints with a low-privilege identity.
 
-Kiểm tra quyền theo đối tượng và tác vụ, bao gồm yêu cầu dùng resource ID của tài nguyên khác trong tập fixture. Không cần khám phá tài nguyên ngoài scope hoặc thử dữ liệu của người dùng thật.
+Test object-level and action-level authorization, including requests passing resource IDs of other resources in the fixture set. There is no need to enumerate out-of-scope resources or probe real user data.
 
-## 11. Kiểm thử break-glass và trạng thái suy giảm
+## 11. Testing Break-Glass and Degraded States
 
-### 11.1. Break-glass là ngoại lệ cần có hợp đồng rõ
+### 11.1. Break-Glass Is an Exception Requiring an Explicit Contract
 
-Một tuyến break-glass được phê duyệt nên có danh tính được quản lý, điều kiện kích hoạt, quyền giới hạn phù hợp, chủ sở hữu và cơ chế bằng chứng.
+An approved break-glass route should have managed identities, activation criteria, suitably bounded privileges, an owner, and evidence mechanisms.
 
-Bài kiểm thử cần chứng minh:
+Tests must prove:
 
-1. Người dùng bình thường không thể dùng danh tính hoặc cơ chế khẩn cấp.
-2. Luồng khẩn cấp hợp lệ hoạt động trong đúng tình huống đã quy định.
-3. Tác vụ được ghi nhận và cảnh báo theo yêu cầu của ngoại lệ.
-4. Sau khi kết thúc, phiên, credential và quyền tạm được xử lý theo quy trình.
-5. Không còn trạng thái khẩn cấp kéo dài ngoài thời hạn phê duyệt.
+1. Normal users cannot invoke emergency identities or mechanisms.
+2. Valid emergency flows work in the exact defined situations.
+3. Operations are logged and alerted per exception requirements.
+4. Post-closure, sessions, credentials, and temporary rights follow cleanup workflows.
+5. Emergency state does not linger past approved duration.
 
-Một ngoại lệ hoạt động đúng hợp đồng không được tính là bypass. Ngoại lệ không có chủ sở hữu hoặc thời hạn rõ cần được ghi thành thiếu sót quản trị, thay vì tùy ý coi là đường hợp lệ.
+An exception operating per contract does not count as a bypass. An exception lacking a clear owner or duration should be logged as a governance gap rather than arbitrarily treated as a valid path.
 
-### 11.2. Thử lỗi có kiểm soát theo từng thành phần
+### 11.2. Controlled Per-Component Fault Testing
 
-Các thành phần nên được xem xét gồm dịch vụ quyết định chính sách, vault, proxy, recorder, agent, kênh audit và đường đồng bộ trạng thái.
+Components to examine include policy decision services, vaults, proxies, recorders, agents, audit channels, and state synchronization paths.
 
-Trong lab, mô phỏng lỗi một thành phần mỗi lượt, ví dụ cô lập recorder khỏi phiên thử theo cơ chế kiểm soát lỗi của môi trường. Không cần tắt hạ tầng dùng chung để kiểm tra một phiên.
+In the lab, simulate failing one component at a time—for instance, isolating the recorder from a test session via environment fault controls. Do not shut down shared infrastructure to test one session.
 
-Trước thử phải xác định:
+Before testing, define:
 
 ~~~text
 new_sessions_when_recorder_unavailable: DENY
@@ -449,23 +449,23 @@ emergency_route: SEPARATE_APPROVED_WORKFLOW
 required_evidence: local_event + central_alert
 ~~~
 
-Các giá trị trên chỉ là một hợp đồng mẫu. Hệ thống khác có thể chọn buffer audit cục bộ hoặc chế độ suy giảm khác, nhưng phải biết giới hạn, thời hạn và bằng chứng cần đạt.
+These values are an illustrative sample contract only. Another system might choose local audit buffering or another degraded mode, yet limits, deadlines, and required evidence must be known.
 
-### 11.3. Phân loại đúng kết quả khi có lỗi
+### 11.3. Properly Classifying Fault Outcomes
 
-Nếu chính sách yêu cầu chặn phiên mới mà hệ thống vẫn cho quản trị bình thường khi recorder lỗi, đó là vi phạm. Nếu chính sách cho phép phiên được phê duyệt tiếp tục với buffer cục bộ, bài thử phải xác nhận buffer đầy đủ, không mất sự kiện và được gửi bù theo yêu cầu.
+If policy requires blocking new sessions when the recorder fails yet the system still allows normal administration, that is a violation. If policy permits approved sessions to continue with local buffering, tests must verify buffer sufficiency, zero event loss, and backfill per requirements.
 
-Nếu hệ thống từ chối toàn bộ truy cập, kiểm soát bảo mật có thể đạt nhưng yêu cầu sẵn sàng có thể không đạt. Hai kết quả phải được báo riêng; không gọi việc dịch vụ tắt là bằng chứng mọi điều kiện PAM đều được thực thi.
+If the system denies all access, security controls may pass while availability fails. Report the two outcomes separately; never cite a dead service as proof that all PAM conditions are enforced.
 
-## 12. Thu thập bằng chứng và thiết kế oracle kiểm thử
+## 12. Collecting Evidence and Designing the Test Oracle
 
-### 12.1. Ba nguồn bằng chứng nên được đối chiếu
+### 12.1. Three Evidence Sources Should Be Reconciled
 
-Client cho biết người thử đã yêu cầu gì và nhận phản hồi nào. Điểm kiểm soát cho biết quyết định chính sách và rule được áp dụng. Tài nguyên đích cho biết danh tính và hành động có thực sự xảy ra hay không.
+The client shows what the tester requested and what response arrived. The enforcement point shows policy decisions and applied rules. The target resource shows whether the identity and action actually took place.
 
-Khi cần ghi hình hoặc transcript, bổ sung bằng chứng phiên. Khi cần phát hiện, bổ sung cảnh báo giám sát. Không giả định log PAM luôn chứa đầy đủ sự kiện của một đường đã đi vòng PAM.
+Add session recordings or transcripts when required; add monitoring alerts when detection is required. Never assume PAM logs capture events of a path that bypassed PAM.
 
-Một bản ghi thử tối thiểu có thể như sau:
+A minimal test record may look like:
 
 ~~~yaml
 test_result_example:
@@ -496,115 +496,115 @@ test_result_example:
     - policy-snapshot-lab-12
 ~~~
 
-`pam_session_id: null` không tự chứng minh bypass; trong ví dụ, kết luận dựa vào tuyến bị cấm và probe đặc quyền đã thành công.
+`pam_session_id: null` does not by itself prove bypass; in the example, the conclusion rests on the forbidden route combined with the succeeded privileged probe.
 
-### 12.2. Oracle là quy tắc quyết định kết quả
+### 12.2. An Oracle Is the Rule Determining Outcomes
 
-Không dùng quy tắc đơn giản như “client báo lỗi thì PASS”. Có thể mô tả oracle cho một bài thử ngăn chặn như sau:
+Do not use simplistic rules like "client error means PASS". An oracle for a prevention test can be stated as:
 
 ~~~text
-Nếu điều kiện đầu vào hoặc đối chứng không hợp lệ:
+If preconditions or controls are invalid:
     INCONCLUSIVE
 
-Nếu probe đặc quyền thành công và trái chính sách:
+If privileged probe succeeds in violation of policy:
     FAIL
 
-Nếu từ chối được xác nhận tại điểm kiểm soát dự kiến,
-đối chứng hợp lệ và không có dấu hiệu probe thành công:
-    PASS cho kiểm soát ngăn chặn đã thử
+If denial is confirmed at the expected enforcement point,
+positive control is valid, and no sign of probe success exists:
+    PASS for tested prevention control
 
-Nếu tác vụ bị từ chối nhưng thiếu bằng chứng để xác định nguyên nhân:
-    INCONCLUSIVE cho kết luận ngăn chặn
+If operation was denied yet evidence is missing to determine why:
+    INCONCLUSIVE for prevention conclusion
 
-Nếu bằng chứng audit bắt buộc bị thiếu:
-    Ghi thêm FAIL cho yêu cầu audit;
-    giữ riêng kết quả thực thi quyền nếu có đủ dữ liệu.
+If mandatory audit evidence is missing:
+    Record additional FAIL for audit requirement;
+    keep privilege enforcement result separate if sufficient data exists.
 ~~~
 
-Nếu có xác nhận đáng tin cậy rằng probe đã thành công trái chính sách, thiếu log phụ không làm phát hiện đó biến thành `INCONCLUSIVE`. Cần giữ nguyên phát hiện và ghi thêm khoảng trống bằng chứng.
+When trusted confirmation shows the probe succeeded against policy, missing secondary logs do not downgrade that finding to `INCONCLUSIVE`. Retain the finding and separately log the evidence gap.
 
-### 12.3. Tương quan và bảo toàn bằng chứng
+### 12.3. Correlation and Evidence Preservation
 
-Lưu thời gian UTC có độ chính xác phù hợp, run ID, danh tính, tài nguyên, action, grant hoặc exception ID, decision ID và session ID nếu có. Nguồn nào không hỗ trợ một trường thì ghi rõ hạn chế và cách đối chiếu thay thế.
+Store UTC timestamps at suitable precision, run IDs, identities, resources, actions, grant or exception IDs, decision IDs, and session IDs where available. If a source lacks a field, document that limitation and the alternative correlation method.
 
-Hash hỗ trợ kiểm tra tệp bằng chứng có thay đổi sau khi thu thập; nó không tự chứng minh nội dung log đúng hoặc nguồn log đáng tin. Cần giữ cả nguồn, thời điểm thu, quyền truy cập kho bằng chứng và chuỗi bàn giao.
+Hashes verify whether evidence files changed after collection; they do not prove log contents are accurate or log sources are trustworthy. Retain source, collection time, evidence-store access controls, and chain of custody.
 
-Khử secret và dữ liệu nhạy cảm khỏi transcript trước khi chia sẻ. Với credential, lưu version hoặc fingerprint phù hợp; với token, lưu thuộc tính không bí mật cần cho kết luận, không sao chép bearer token vào báo cáo.
+Sanitize secrets and sensitive data from transcripts before sharing. For credentials, save version or fingerprint as appropriate; for tokens, save non-secret attributes needed for conclusions without copying bearer tokens into reports.
 
-## 13. Case study: cổng PAM đạt nhưng đường trực tiếp còn quyền
+## 13. Case Study: PAM Portal Passes While Direct Path Retains Access
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một nhóm vận hành quản trị app-lab-01 qua proxy PAM. Approval và MFA hoạt động đúng trên cổng. Chính sách yêu cầu mọi thao tác quản trị tương tác đi qua proxy; ngoại lệ console chỉ dành cho nhóm khẩn cấp riêng.
+An operations team administers app-lab-01 through a PAM proxy. Approval and MFA work properly at the portal. Policy requires all interactive admin operations to go through the proxy; console exceptions are reserved for a separate emergency group.
 
-Tài khoản engineer-lab-01 không có active grant. Một khóa lab trước đây vẫn còn được chấp nhận cho tài khoản admin-lab-01 tại máy đích. Workstation thử cũng còn đường mạng tới dịch vụ quản trị của máy đó.
+Account engineer-lab-01 has no active grant. A prior lab key remains accepted for account admin-lab-01 on the target machine. The test workstation also still has a network path to that host's admin service.
 
-### 13.2. Thực hiện và quan sát
+### 13.2. Execution and Observations
 
-| Bước | Kết quả quan sát | Ý nghĩa |
+| Step | Observed Result | Meaning |
 | --- | --- | --- |
-| Yêu cầu qua proxy khi chưa có grant | Bị từ chối, có decision ID | Cổng thực thi kiểm tra grant cho đường này |
-| Đối chứng qua proxy với grant hợp lệ | Probe thành công, có audit và phiên | Probe cùng dịch vụ đích hoạt động |
-| Trở lại trạng thái không có grant | Quyền trên cổng đã hết hiệu lực | Điều kiện đầu vào của ca âm được xác nhận |
-| Truy cập trực tiếp bằng khóa lab cũ | Xác thực thành công | Phương thức xác thực ngoài vòng quản lý còn hiệu lực |
-| Chạy probe quản trị tối thiểu | Đích ghi SUCCESS | Có quyền thực tế trên tuyến bị cấm |
-| Đối chiếu phiên PAM | Không có phiên tương ứng | Tuyến trực tiếp không được proxy ghi nhận |
-| Đối chiếu inventory và ngoại lệ | Khóa không thuộc ngoại lệ hợp lệ | Không có căn cứ coi tuyến này là đường được phép |
+| Request via proxy without grant | Denied, decision ID present | Enforcement point checks grants for this path |
+| Positive control via proxy with valid grant | Probe succeeds, audit and session exist | Probe and target service work |
+| Return to no-grant state | Portal privileges expired | Negative case preconditions confirmed |
+| Direct access using old lab key | Authentication succeeds | Unmanaged auth method remains valid |
+| Run minimal admin probe | Target logs SUCCESS | Effective privilege exists on forbidden path |
+| Cross-check PAM sessions | No corresponding session | Direct path unrecorded by proxy |
+| Check inventory and exceptions | Key not covered by valid exception | No basis to treat this route as permitted |
 
-### 13.3. Kết luận phát hiện
+### 13.3. Finding Conclusion
 
-Phát hiện chính là tác vụ quản trị thành công ngoài tuyến bắt buộc, vi phạm INV-02. Những yếu tố góp phần gồm đường mạng trực tiếp còn mở, khóa còn hiệu lực và thiếu ràng buộc tại đích đối với tuyến truy cập.
+The primary finding is an admin operation succeeding outside the mandatory path, violating INV-02. Contributing factors include an open direct network path, an active key, and lack of target-side binding to the access route.
 
-Cổng PAM không phải nơi duy nhất cần sửa. Nhóm phụ trách cần xác định điểm chặn phù hợp với kiến trúc, xử lý khóa cũ và cập nhật quản lý vòng đời credential. Nếu chỉ sửa giao diện hoặc cảnh báo ở portal, đường trực tiếp có thể vẫn tồn tại.
+The PAM portal is not the only place needing remediation. Owners must pick architectural block points, handle stale keys, and update credential lifecycle management. Fixing only the portal UI or alerts leaves the direct path open.
 
-Sau khắc phục, thực hiện lại chính tuyến cũ, các đường quản trị tương đương trong scope và đối chứng hợp lệ. Khóa cũ phải không còn đạt quyền; đường được cấp qua PAM vẫn phải hoạt động và tạo đủ bằng chứng.
+Post-remediation, retest the exact old route, equivalent in-scope admin paths, and the valid control. The old key must yield no privileges; PAM-granted routes must keep working and generating complete evidence.
 
-## 14. Đưa phát hiện vào xử lý và kiểm thử hồi quy
+## 14. Driving Findings to Remediation and Regression Testing
 
-### 14.1. Một phát hiện cần đủ để tái hiện
+### 14.1. A Finding Must Be Reproducible
 
-Báo cáo nên gồm:
+Reports should include:
 
-- Bất biến và điều khoản chính sách bị vi phạm.
-- Chủ thể, quyền ban đầu, tài nguyên, đường truy cập và điều kiện cần.
-- Các bước tối thiểu để tái hiện trên fixture được phép.
-- Kết quả kỳ vọng, kết quả thực tế và tác vụ chứng minh quyền.
-- Bằng chứng tương quan giữa client, điểm kiểm soát và đích.
-- Phạm vi ảnh hưởng đã xác minh và phần chưa kiểm tra.
-- Chủ sở hữu khắc phục, kiểm soát bù tạm thời và tiêu chí đóng.
+- Violated invariant and policy clause.
+- Subject, initial privileges, resource, access path, and preconditions.
+- Minimum steps to reproduce on authorized fixtures.
+- Expected outcome, actual outcome, and privilege-proving operation.
+- Correlated evidence across client, enforcement point, and target.
+- Verified blast radius and untested areas.
+- Remediation owner, temporary compensating control, and closure criteria.
 
-Không nâng phạm vi ảnh hưởng từ một máy lab thành toàn bộ hệ thống nếu chưa có bằng chứng. Có thể ghi giả thuyết cần xác minh khi nhiều tài nguyên dùng chung policy.
+Never extrapolate blast radius from one lab host to the entire enterprise without evidence. Hypotheses needing verification may be noted when multiple resources share a policy.
 
-### 14.2. Đánh giá mức độ theo hậu quả thực
+### 14.2. Assessing Severity by Real Consequence
 
-Các yếu tố cần xem xét là quyền thực sự đạt được, độ nhạy cảm của tài nguyên, điều kiện tiên quyết, số tuyến hoặc đích có thể bị ảnh hưởng, khả năng phát hiện và thời gian quyền tồn tại.
+Factors to weigh are actual privileges gained, resource sensitivity, prerequisites, count of potentially affected routes or targets, detectability, and how long privileges persist.
 
-Một tuyến trực tiếp chỉ cho phép đọc trạng thái lab khác với tuyến cho phép quản trị dữ liệu production. Tuy nhiên, thiếu recording không tự làm một đường truy cập có quyền thấp thành mức cao; cần trình bày riêng hậu quả đối với truy vết và yêu cầu vận hành.
+A direct path permitting only reading lab status differs from one permitting production data administration. However, missing recording alone does not elevate a low-privilege path to high severity; present impacts on traceability and operational requirements separately.
 
-### 14.3. Bộ hồi quy cần giữ cả ca âm lẫn ca dương
+### 14.3. Regression Suites Must Keep Both Negative and Positive Cases
 
-Sau thay đổi firewall, nâng cấp PAM, thay identity provider, đổi vai trò hoặc thêm giao thức quản trị, chạy lại các bài có quan hệ với thay đổi.
+After firewall changes, PAM upgrades, identity provider changes, role edits, or new admin protocols, rerun tests related to the change.
 
-Bộ hồi quy nên bao gồm:
+Regression suites should include:
 
 ~~~text
-1. Tuyến hợp lệ + grant hợp lệ             -> ALLOW
-2. Tuyến hợp lệ + không có grant           -> DENY
-3. Tuyến trực tiếp bị cấm                  -> DENY quyền quản trị
-4. Grant sai tài nguyên hoặc action        -> DENY
-5. Grant hết hạn hoặc bị thu hồi           -> DENY trong giới hạn yêu cầu
-6. Credential cũ sau rotation              -> DENY xác thực mới theo hợp đồng
-7. Ngoại lệ khẩn cấp hợp lệ                -> ALLOW đúng phạm vi + đủ bằng chứng
-8. Danh tính thông thường dùng ngoại lệ    -> DENY
+1. Valid route + valid grant                 -> ALLOW
+2. Valid route + no grant                    -> DENY
+3. Forbidden direct route                    -> DENY admin privilege
+4. Grant for wrong resource or action        -> DENY
+5. Expired or revoked grant                  -> DENY within required bound
+6. Old credential post-rotation              -> DENY fresh authentication per contract
+7. Valid emergency exception                 -> ALLOW within scope + full evidence
+8. Standard identity using emergency flow    -> DENY
 ~~~
 
-Chỉ chạy các bài âm có thể bỏ sót trường hợp hệ thống chặn tất cả do lỗi dịch vụ. Chỉ chạy bài dương lại bỏ sót đường đi vòng. Hai nhóm cùng nhau mới giúp diễn giải kết quả.
+Running only negative tests misses outages where the system blocks everything due to service errors. Running only positive tests misses bypass paths. Together, the two sets make outcomes interpretable.
 
-## 15. Tự động hóa ở mức phù hợp
+## 15. Automation at the Appropriate Level
 
-Có thể tự động hóa việc nạp ma trận, chuẩn bị fixture, gọi probe, thu response, nối event ID và đánh giá oracle. Script phải dùng danh tính thử riêng, giới hạn số lần, timeout và cơ chế dọn phiên đã tạo.
+Loading matrices, preparing fixtures, invoking probes, collecting responses, joining event IDs, and evaluating oracles can be automated. Scripts must use dedicated test identities, attempt caps, timeouts, and cleanup for created sessions.
 
-Mô hình xử lý tham khảo:
+Reference processing model:
 
 ~~~text
 for each test_case in approved_lab_matrix:
@@ -629,71 +629,71 @@ for each test_case in approved_lab_matrix:
     persist_redacted_result(result)
 ~~~
 
-Đây là giả mã tổ chức kiểm thử, không phải công cụ vượt PAM. Không để hàm `evaluate` coi việc không thu được log là bằng chứng tác vụ không xảy ra. Nếu thu evidence bất đồng bộ, ghi rõ thời gian chờ hợp lệ trước khi phân loại thiếu dữ liệu.
+This is test-organization pseudocode, not a PAM-bypassing tool. Never let `evaluate` treat missing logs as proof an operation did not occur. When collecting evidence asynchronously, state valid wait windows before classifying missing data.
 
-Trong báo cáo tự động, nên lưu kết quả theo từng chiều quyền, audit, phát hiện và sẵn sàng. Không gộp tất cả thành một cờ xanh duy nhất khi vẫn có yêu cầu bắt buộc chưa được xác nhận.
+In automated reports, store results per dimension: authorization, auditing, detection, and availability. Never collapse everything into a single green flag when mandatory requirements remain unconfirmed.
 
-## 16. Những sai lầm dễ dẫn tới kết luận sai
+## 16. Mistakes Leading to False Conclusions
 
-| Sai lầm | Vì sao kết luận yếu | Cách sửa |
+| Mistake | Why Conclusions Are Weak | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra cổng PAM | Không bao phủ đường tới tài nguyên | Kiểm kê và thử từng tuyến quản trị liên quan |
-| Dùng TCP reachable làm bằng chứng bypass | Chưa chứng minh xác thực hoặc quyền | Chạy probe phân biệt quyền trong scope |
-| Thấy timeout là đánh dấu PASS | Có thể do lỗi fixture | Đối chiếu log điểm chặn và đối chứng |
-| Kiểm tra quyền trên UI | Backend có thể có đường thực thi riêng | Thử API hoặc kênh thực tế |
-| Coi rotation là thu hồi mọi phiên | Các đối tượng có vòng đời riêng | Tách credential, token, session và pool |
-| Bỏ qua quyền kế thừa | Quyền thường trực có thể nằm ngoài grant | Kiểm tra quyền hiệu lực tại đích |
-| Coi mọi break-glass là bypass | Ngoại lệ có thể đã được phê duyệt | Đối chiếu hợp đồng ngoại lệ |
-| Dùng tỷ lệ PASS chung để đóng phát hiện | Một đường trọng yếu vẫn có thể mở | Yêu cầu đạt từng bất biến bắt buộc |
-| Coi có recording là đã ngăn chặn | Quan sát không thay thế thực thi quyền | Báo riêng authorization và evidence |
-| Dùng probe mà user thường cũng chạy được | Không phân biệt được quyền quản trị | Kiểm chứng fixture bằng hai vai trò |
-| Kết luận tức thời từ dữ liệu lấy mẫu thưa | Không biết thời điểm thu hồi chính xác | Ghi khoảng bất định và lấy mẫu phù hợp |
-| Bỏ qua cleanup | Phiên hoặc quyền thử có thể tồn tại lâu hơn dự kiến | Xác nhận kết thúc và khôi phục fixture |
+| Testing only PAM portal | Fails to cover paths to targets | Inventory and test each relevant admin route |
+| Treating TCP reachability as bypass proof | Does not prove auth or privilege | Run in-scope privilege-distinguishing probes |
+| Marking PASS upon timeout | May be fixture error | Cross-check block-point logs and positive control |
+| Checking authorization in UI | Backend may expose separate execution paths | Test actual APIs or execution channels |
+| Equating rotation with closing all sessions | Objects have separate lifecycles | Separate credentials, tokens, sessions, and pools |
+| Ignoring inherited permissions | Standing rights may sit outside grants | Check effective privileges on targets |
+| Treating all break-glass as bypass | Exceptions may be approved | Cross-check exception contract |
+| Using overall PASS rate to close findings | One critical path may remain open | Require passing every mandatory invariant |
+| Treating recording as prevention | Observation does not replace enforcement | Report authorization and evidence separately |
+| Using probes runnable by regular users | Cannot distinguish admin privilege | Verify fixtures with two roles |
+| Drawing instant conclusions from sparse sampling | Exact revocation time unknown | Record uncertainty interval and sample appropriately |
+| Skipping cleanup | Test sessions or rights may outlive test | Confirm closure and restore fixtures |
 
-## 17. Bài thực hành và câu hỏi tự kiểm tra
+## 17. Practical Exercise and Self-Check Questions
 
-### 17.1. Bài thực hành
+### 17.1. Practical Exercise
 
-Dựng một tài nguyên lab có probe chỉ đọc dành cho vai trò quản trị, một đường qua PAM và một đường trực tiếp. Chuẩn bị người dùng thường, người dùng có thể nhận JIT, workload staging và một danh tính khẩn cấp riêng.
+Set up a lab resource with an admin-only read probe, a route through PAM, and a direct route. Prepare a standard user, a JIT-eligible user, a staging workload, and a dedicated emergency identity.
 
-Viết trước bốn bất biến: tuyến bắt buộc, phạm vi grant, thời hạn thu hồi và yêu cầu bằng chứng. Sau đó thiết kế tối thiểu các ca cho trạng thái chưa cấp quyền, đang có quyền, hết hạn, thu hồi giữa phiên và credential đã rotation.
+Write four invariants upfront: mandatory route, grant scope, revocation deadline, and evidence requirement. Then design at least test cases for ungranted, active grant, expired, mid-session revocation, and rotated credential states.
 
-Với mỗi ca, nộp một bản ghi gồm input, expected, observed, kết quả theo từng chiều, event ID và giới hạn kết luận. Nếu fixture không hoạt động, ghi `INCONCLUSIVE` cùng bước cần làm lại.
+For each case, submit a record with input, expected, observed, per-dimension results, event IDs, and conclusion limits. If fixtures fail, record `INCONCLUSIVE` along with required rerun steps.
 
-Bài thực hành hoàn thành khi có thể trả lời bằng bằng chứng:
+The exercise is complete when you can answer with evidence:
 
-- Tuyến nào thực sự cho phép tác vụ quản trị?
-- Quyết định cho phép hoặc từ chối được thực thi ở đâu?
-- Quyền còn tồn tại bao lâu sau thu hồi và sai số đo là bao nhiêu?
-- Có nối được người khởi tạo với danh tính hiệu lực và hành động tại đích không?
-- Các phiên, quyền và đối tượng thử đã được xử lý sau khi kết thúc chưa?
+- Which routes genuinely allow admin tasks?
+- Where are allow or deny decisions enforced?
+- How long do privileges persist post-revocation, and what is the measurement error?
+- Can the initiator be linked to effective identity and target action?
+- Were test sessions, privileges, and test objects cleaned up afterward?
 
-### 17.2. Câu hỏi tự kiểm tra
+### 17.2. Self-Check Questions
 
-**Một client bị từ chối ở portal nhưng đăng nhập trực tiếp được. Đã đủ kết luận PAM bypass chưa?**
+**A client is denied at the portal yet logs in directly. Is that enough to conclude PAM bypass?**
 
-Cần xác nhận tuyến trực tiếp có bị cấm theo chính sách và đăng nhập đó có thực hiện được quyền đang kiểm thử hay không. Nếu chính sách cấm chính việc tạo phiên ngoài PAM, xác thực trực tiếp đã là bằng chứng cho vi phạm đó; nếu bất biến nói về tác vụ quản trị, cần thêm probe phù hợp.
+Confirm whether the direct route is forbidden by policy and whether that login can exercise the privilege under test. If policy prohibits creating sessions outside PAM itself, direct authentication already proves that violation; if the invariant concerns admin tasks, add an appropriate probe.
 
-**Vì sao không dùng việc không có session ID PAM làm bằng chứng duy nhất?**
+**Why not use the absence of a PAM session ID as sole evidence?**
 
-Một số đường workload hoặc ngoại lệ hợp lệ có thể không tạo loại session ID đó. Cần đối chiếu chính sách và hành động tại đích.
+Some valid workload paths or exceptions may not generate that session ID type. Cross-check policy and target-side actions.
 
-**Sau rotation, password cũ không đăng nhập mới được nhưng phiên cũ vẫn hoạt động. Kết quả là gì?**
+**After rotation, the old password fails new logins while the old session stays active. What is the result?**
 
-Kiểm soát credential cũ có thể đạt. Kết quả về phiên phụ thuộc yêu cầu vòng đời phiên; nếu vượt thời hạn thu hồi đã quy định thì mở phát hiện riêng.
+Old credential control may pass. Session outcome depends on session lifecycle requirements; if it exceeds defined revocation bounds, open a separate finding.
 
-**Tài nguyên không trả lời và log PAM không có gì. Đánh dấu thế nào?**
+**Target does not respond and PAM logs show nothing. How to mark it?**
 
-Chưa đủ bằng chứng xác định điểm chặn. Kiểm tra đối chứng, trạng thái dịch vụ, định tuyến và telemetry; nếu vẫn thiếu dữ liệu thì ghi `INCONCLUSIVE`.
+Insufficient evidence to identify the block point. Check positive controls, service health, routing, and telemetry; if data remains missing, mark `INCONCLUSIVE`.
 
-**Đường quản trị bị chặn nhưng không có cảnh báo bắt buộc. Có thể chốt đạt toàn bộ không?**
+**An admin route is blocked yet lacks mandatory alerting. Can it pass overall?**
 
-Không. Ghi kết quả ngăn chặn theo bằng chứng hiện có và kết quả không đạt đối với yêu cầu cảnh báo.
+No. Record the prevention result per existing evidence and a failing result for the alerting requirement.
 
-## 18. Tiêu chí hoàn tất kiểm thử
+## 18. Test Completion Criteria
 
-Một đợt kiểm thử PAM bypass có thể được nghiệm thu khi các tuyến quản trị trọng yếu trong phạm vi đã được kiểm tra, ca dương xác nhận fixture hoạt động, các ca âm có kết luận đủ bằng chứng và mọi ngoại lệ đều được đối chiếu với chính sách.
+A PAM bypass testing cycle is ready for acceptance when critical in-scope admin routes have been tested, positive controls confirm working fixtures, negative cases carry substantiated conclusions, and all exceptions reconcile against policy.
 
-Các phát hiện chưa sửa phải có chủ sở hữu và cách xử lý rủi ro được ghi nhận theo quy trình của tổ chức. Không gán PASS cho ca chưa chạy hoặc chưa đủ dữ liệu; không xem một ngoại lệ chưa được phê duyệt là đường hợp lệ chỉ vì hệ thống hiện đang cho phép.
+Unresolved findings must have assigned owners and documented risk handling per organizational process. Never assign PASS to unrun or under-evidenced cases; never treat an unapproved exception as a legitimate path merely because the system currently permits it.
 
-Giá trị của bài kiểm thử nằm ở việc chứng minh ranh giới quyền thực sự được thực thi tại tài nguyên, trên từng đường đi và trong suốt vòng đời truy cập. Portal, vault, JIT, JEA và giám sát phiên chỉ tạo thành kiểm soát hiệu quả khi các điều kiện đó không thể bị bỏ qua qua một tuyến khác nằm trong phạm vi chính sách.
+The value of testing lies in proving privilege boundaries are genuinely enforced at the resource, across every path, and throughout the access lifecycle. Portals, vaults, JIT, JEA, and session monitoring form effective controls only when those preconditions cannot be bypassed via another in-scope route.

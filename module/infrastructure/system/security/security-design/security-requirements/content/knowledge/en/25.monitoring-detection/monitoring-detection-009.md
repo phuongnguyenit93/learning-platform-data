@@ -1,69 +1,69 @@
-# Correlation giữa các event
+# Correlating across events
 
-## 1. Từ những sự kiện rời rạc tới một giả thuyết cần điều tra
+## 1. From isolated events to a hypothesis needing investigation
 
-Một hệ thống ghi nhận thay đổi quyền, xác thực thành công và export dữ liệu ở ba dịch vụ khác nhau. Mỗi sự kiện riêng lẻ có thể hợp lệ. Khi cùng liên quan tới một chủ thể, đúng tenant và một khoảng thời gian ngắn, chúng có thể tạo thành một tín hiệu cần xem xét.
+A system records a privilege change, a successful authentication, and a data export across three separate services. Each event alone may be legitimate. When tied to the same principal, exact tenant, and a short timeframe, they can form a signal warranting review.
 
-**Correlation giữa các event** là quá trình liên kết những sự kiện theo một hợp đồng về định danh, quan hệ, thời gian và ngữ nghĩa để nhận diện mẫu hành vi hoặc dựng lại ngữ cảnh.
+**Event correlation** is the process of linking events under a contract of identities, relationships, timing, and semantics to recognize behavioral patterns or reconstruct context.
 
-Correlation không tự chứng minh quan hệ nhân quả, ý định của người thao tác hoặc một sự cố đã xảy ra. Nó tạo ra một kết quả có bằng chứng và giới hạn mà người hoặc hệ thống có thẩm quyền có thể kiểm chứng tiếp.
+Correlation does not prove causation, operator intent, or that an incident occurred. It produces an output with evidence and bounds that authorized people or systems can verify further.
 
-Trong chương Monitoring và detection, yêu cầu cần trả lời được: liên kết event nào, theo khóa nào, trong cửa sổ nào, tin nguồn nào, xử lý dữ liệu thiếu ra sao và cảnh báo dựa vào bằng chứng gì.
+In the Monitoring and Detection chapter, requirements must answer: which events link, by which keys, in which windows, trusting which sources, how missing data is handled, and what evidence supports alerts.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt liên kết định danh, quan hệ thực thể và tương quan theo thời gian.
-- Chọn khóa join đúng vai trò chủ thể và phạm vi tenant.
-- Đặc tả event time, dedup, dữ liệu muộn và giới hạn state.
-- Tránh biến thiếu dữ liệu hoặc một thuộc tính trùng thành kết luận chắc chắn.
-- Chuyển mẫu phát hiện thành yêu cầu, kiến trúc và tiêu chí kiểm thử có thể truy vết.
+- Distinguish identifier links, entity relationships, and temporal correlation.
+- Select join keys matching principal roles and tenant scopes.
+- Specify event time, deduplication, late data, and state bounds.
+- Avoid turning missing data or one matching attribute into certain conclusions.
+- Translate detection patterns into traceable requirements, architectures, and test criteria.
 
-## 2. Những dạng correlation thường gặp
+## 2. Common forms of correlation
 
-| Dạng liên kết | Ví dụ | Mức kết luận phù hợp |
+| Link form | Example | Appropriate conclusion level |
 |---|---|---|
-| Cùng đối tượng nghiệp vụ | Các mốc requested, materialized và delivery của một export ID | Những quan sát thuộc cùng vòng đời theo hợp đồng ID |
-| Cùng luồng thực thi | Các service span hoặc event có trace ID tin cậy | Cùng luồng được instrument, chưa chắc cùng một quyết định bảo mật |
-| Cùng chủ thể đã ánh xạ | Thay đổi quyền và hành động của một principal trong tenant | Liên quan tới cùng thực thể theo mapping đã xác minh |
-| Cùng cửa sổ thời gian | Export gần một lần thay đổi quyền | Có quan hệ thời gian theo độ chính xác được biết |
-| Tham chiếu nguồn gốc tường minh | Job được tạo từ request hoặc event có parent reference | Có liên kết do nguồn khai báo và được kiểm chứng theo hợp đồng |
-| Thuộc tính yếu trùng nhau | Cùng IP, nhóm thiết bị hoặc user agent | Có ngữ cảnh chung, không đủ để đồng nhất danh tính |
+| Same business object | Requested, materialized, and delivery milestones of one export ID | Observations belonging to the same lifecycle per ID contract |
+| Same execution flow | Service spans or events sharing a trusted trace ID | Same instrumented flow; not necessarily the same security decision |
+| Same mapped principal | Privilege change and action of one principal within a tenant | Relates to the same entity under verified mappings |
+| Same time window | Export near a privilege change | Temporally related within known clock precision |
+| Explicit origin reference | Job spawned by request or event with parent reference | Source-declared link verified under contract |
+| Shared weak attribute | Same IP, device group, or user agent | Shared context; insufficient to equate identities |
 
-Không gán cùng độ tin cậy cho mọi dạng. Hai người dùng chung địa chỉ mạng có thể không liên quan; hai request dùng cùng một token bị đánh cắp cũng không chứng minh cùng một con người đang thao tác.
+Do not assign equal confidence to all forms. Two users sharing a network address may be unrelated; two requests carrying the same stolen token also do not prove the same human is acting.
 
-Tham chiếu tường minh có giá trị khi producer và cách tạo reference được tin cậy. Người gọi tự đặt `correlationId` không làm cho các sự kiện mang giá trị đó trở thành một chuỗi đáng tin.
+Explicit references carry value when producers and generation rules are trusted. A caller setting its own `correlationId` does not turn events bearing that value into a trustworthy chain.
 
-### 2.1. Correlation ID không phải credential
+### 2.1. Correlation IDs are not credentials
 
-Correlation ID giúp đối chiếu, không cấp quyền đọc log, tải artifact hoặc thực hiện hành động. Không dùng session cookie, access token hoặc URL có chữ ký làm khóa đối chiếu.
+Correlation IDs aid reconciliation; they do not grant permissions to read logs, download artifacts, or execute actions. Never use session cookies, access tokens, or signed URLs as correlation keys.
 
-Nếu giữ ID do client gửi, coi đó là dữ liệu không tin cậy, có giới hạn và ngữ nghĩa riêng. Thành phần tin cậy cần tạo hoặc xác lập những ID dùng cho quan hệ bảo mật nội bộ.
+If client-supplied IDs are retained, treat them as untrusted data with separate bounds and semantics. Trusted components must generate or establish IDs used for internal security relationships.
 
-## 3. Chuẩn hóa ngữ nghĩa trước khi join
+## 3. Normalizing semantics before joining
 
-### 3.1. Tên event giống nhau chưa có nghĩa giống nhau
+### 3.1. Identical event names do not mean identical semantics
 
-Một service ghi `login_success` khi password đúng, service khác chỉ ghi khi toàn bộ MFA hoàn tất. Join hai loại dưới cùng một nhãn có thể tạo chuỗi xác thực sai.
+One service logs `login_success` when a password passes; another logs it only when full MFA completes. Joining both under one label can fabricate invalid authentication chains.
 
-Tương tự, `export_success` có thể nghĩa là nhận job, tạo file hoặc gửi dữ liệu xong. Rule phải dùng trạng thái thực sự cần, không chỉ chuỗi tên thuận tiện.
+Similarly, `export_success` might mean job accepted, file created, or data sent. Rules must use the exact state required rather than convenient string names.
 
-Mỗi loại event cần có:
+Each event type needs:
 
-- Sự thật mà nó đại diện và điểm phát sinh.
-- Producer hoặc ranh giới có thẩm quyền về sự thật đó.
-- Các vai trò chủ thể và đối tượng bị tác động.
-- Ý nghĩa outcome, thời gian và phép đo.
-- Schema version và cách diễn giải khi schema thay đổi.
+- The fact it represents and its point of origin.
+- The producer or boundary authoritative for that fact.
+- Principal roles and impacted targets.
+- Outcome, timing, and measurement semantics.
+- Schema version and interpretation rules when schemas change.
 
-### 3.2. Normalization không được phát minh dữ liệu
+### 3.2. Normalization must not invent data
 
-Có thể ánh xạ nhiều nguồn sang schema chung, nhưng phải giữ provenance để truy về nguồn và ngữ nghĩa gốc. Field không có không nên được điền một giá trị có vẻ hợp lệ chỉ để hoàn thành schema.
+Multiple sources can map to a common schema, but provenance must remain traceable to original sources and semantics. Missing fields must not be filled with plausible-looking values just to satisfy schemas.
 
-Ví dụ, không có tenant không có nghĩa là tenant toàn cục; không biết outcome không có nghĩa là thành công; thiếu subject không có nghĩa là service quản trị mặc định.
+For example, missing tenant does not mean global tenant; unknown outcome does not mean success; missing subject does not mean default admin service.
 
-Field suy luận nên có nguồn và trạng thái riêng. Không trộn dữ liệu được producer xác nhận với dữ liệu detector dự đoán rồi trình bày tất cả như sự thật ngang nhau.
+Inferred fields should carry distinct sources and statuses. Never mix producer-verified facts with detector-predicted values and present everything as equal truth.
 
-### 3.3. Ví dụ event thay đổi quyền
+### 3.3. Privilege-change event example
 
 ```json
 {
@@ -82,165 +82,165 @@ Field suy luận nên có nguồn và trạng thái riêng. Không trộn dữ l
 }
 ```
 
-Mọi giá trị là dữ liệu tổng hợp. `actorRef` là người cấp quyền; `targetSubjectRef` là người được cấp. Rule tìm hành động sau đó của người nhận quyền phải liên kết target với initiator của hành động, không liên kết actor quản trị với initiator.
+All values are synthetic. `actorRef` is who granted the privilege; `targetSubjectRef` is who received it. A rule searching for subsequent actions by the privilege recipient must join `targetSubjectRef` to the action's initiator—never `actorRef` to initiator.
 
-## 4. Chọn đúng khóa và đúng vai trò thực thể
+## 4. Choosing exact keys and entity roles
 
-### 4.1. Không dùng một field user chung cho mọi nghĩa
+### 4.1. Do not use one generic user field for every meaning
 
-| Vai trò | Ý nghĩa | Lỗi join điển hình |
+| Role | Meaning | Typical join mistake |
 |---|---|---|
-| Actor | Chủ thể thực hiện hành động | Nhầm với người bị thay đổi quyền |
-| Target subject | Tài khoản được tác động | Không được dùng thay principal thực thi mọi bước |
-| Initiator | Chủ thể khởi tạo yêu cầu hoặc job | Bị mất khi worker chạy dưới service account |
-| Executor | Principal thực thi kỹ thuật | Gộp mọi người dùng thành một worker |
-| Effective subject | Chủ thể mà quyền được áp dụng trong một mô hình ủy quyền | Che khuất người khởi tạo thực trong luồng impersonation |
+| Actor | Principal performing the action | Confused with whose privileges changed |
+| Target subject | Account being acted upon | Should not replace the executing principal of all steps |
+| Initiator | Principal initiating a request or job | Lost when workers run under a service account |
+| Executor | Technical executing principal | Collapses all users into one worker |
+| Effective subject | Principal whose permissions apply in delegation | Obscures true initiator in impersonation flows |
 
-Rule cần nêu rõ quan hệ field. Câu “join theo user ID” là thiếu nếu mỗi nguồn dùng từ user cho một vai trò khác nhau.
+Rules must state explicit field relationships. "Join by user ID" is underspecified if sources use "user" for different roles.
 
-### 4.2. Định danh cần namespace và phạm vi
+### 4.2. Identifiers need namespaces and scopes
 
-Một subject ID chỉ duy nhất trong một tenant hoặc issuer không nên được join toàn cục bằng chuỗi thô. Có thể cần tổ hợp tenant, namespace và định danh chuẩn hóa.
+A subject ID unique only within one tenant or issuer must not be joined globally as a raw string. Combine tenant, namespace, and normalized identifiers as needed.
 
-Nếu hệ thống đã ánh xạ về principal nội bộ, mapping phải được xác minh và có ngữ nghĩa ổn định. Không coi hai email giống nhau từ các nguồn chưa tin cậy là cùng một tài khoản.
+If the system maps to internal principals, mappings must be verified with stable semantics. Never treat two matching emails from untrusted sources as the same account.
 
-Alias, đổi tên và liên kết tài khoản có thể thay đổi theo thời gian. Correlation lịch sử cần mapping có hiệu lực tại thời điểm liên quan hoặc một reference ổn định phù hợp, không chỉ tra tên hiện tại rồi diễn giải ngược quá khứ.
+Aliases, renames, and account links can change over time. Historical correlation needs mappings active at the relevant time or appropriate stable references—not merely looking up current names to reinterpret the past.
 
-### 4.3. Các loại ID phục vụ phạm vi khác nhau
+### 4.3. Different ID types serve different scopes
 
-| ID | Phạm vi liên kết thích hợp |
+| ID | Appropriate linkage scope |
 |---|---|
-| Event ID | Một sự kiện logic trong namespace nguồn đã chốt |
-| Request ID | Một request hoặc lần xử lý theo hợp đồng của hệ thống |
-| Trace ID | Luồng instrumentation, có thể qua nhiều service |
-| Authentication ID | Một lần chấp nhận danh tính theo state machine |
-| Session reference | Một phiên theo reference không có khả năng xác thực |
-| Job hoặc operation ID | Vòng đời công việc hoặc thao tác nghiệp vụ |
-| Export ID | Các giai đoạn của một export logic |
+| Event ID | One logical event within a locked source namespace |
+| Request ID | One request or processing turn per system contract |
+| Trace ID | Instrumentation flow, potentially spanning services |
+| Authentication ID | One identity acceptance per state machine |
+| Session reference | One session by non-authenticating reference |
+| Job or operation ID | Lifecycle of a job or business operation |
+| Export ID | Stages of one logical export |
 
-Hai event có cùng request ID không nhất thiết là cùng event và không nên bị dedup thành một. Ngược lại, một job bất đồng bộ có thể liên quan request gốc dù request đã kết thúc từ lâu.
+Two events sharing a request ID are not necessarily the same event and must not be deduplicated into one. Conversely, an asynchronous job may relate to an original request long after that request returned.
 
-## 5. Viết một mẫu tương quan có thể triển khai
+## 5. Writing an implementable correlation pattern
 
-### 5.1. Tình huống minh họa
+### 5.1. Illustrative scenario
 
-| Thời điểm theo nguồn | Event | Vai trò liên quan |
+| Source timestamp | Event | Related roles |
 |---|---|---|
-| 07:00 | Cấp quyền thành công | Actor là quản trị viên, target là U17 trong tenant A |
-| 07:03 | Xác thực được ứng dụng chấp nhận | Principal là U17 trong tenant A |
-| 07:08 | Artifact export được tạo | Initiator là U17, executor là report worker, tenant A |
+| 07:00 | Privilege granted successfully | Actor is admin, target is U17 in tenant A |
+| 07:03 | Authentication accepted by app | Principal is U17 in tenant A |
+| 07:08 | Export artifact materialized | Initiator is U17, executor is report worker, tenant A |
 
-Mẫu có thể tạo candidate alert “export gần thời điểm được cấp quyền”. Event xác thực có thể được dùng làm enrichment nếu liên kết đủ căn cứ, nhưng không tự chứng minh lần export dùng đúng phiên đó chỉ vì cùng subject và gần thời gian.
+This pattern can emit a candidate alert: "export near privilege grant." Authentication events can serve as enrichment if linkage holds, yet do not prove the export used that exact session merely because subject and timestamps align.
 
-Muốn liên kết tới một phiên hoặc authentication cụ thể, cần reference thích hợp và nguồn truyền context đáng tin. Nếu chỉ có các ứng viên gần nhau, giữ mức kết luận là ứng viên.
+Linking to a specific session or authentication requires appropriate references and trusted context propagation. If only nearby candidates exist, keep conclusion level as candidate.
 
-### 5.2. Hợp đồng rule minh họa
+### 5.2. Illustrative rule contract
 
 ```text
-Mục đích:
-  Tìm export dữ liệu nhạy cảm gần một thay đổi quyền liên quan cùng subject.
+Purpose:
+  Find sensitive data exports near a privilege change involving the same subject.
 
 Event A:
-  Quyền đã được cấp và có hiệu lực theo nguồn có thẩm quyền.
+  Privilege granted and active per authoritative source.
 
 Event B:
-  Artifact export đã được tạo, không phải chỉ nhận job.
+  Export artifact materialized, not merely job accepted.
 
-Khóa liên kết:
-  A.targetSubject = B.initiator trong cùng tenant và namespace chuẩn hóa.
+Join key:
+  A.targetSubject = B.initiator within the same tenant and normalized namespace.
 
-Phạm vi:
-  Nhóm tài nguyên hoặc quyền thuộc tập mà rule quan tâm.
+Scope:
+  Resource or privilege groups within the set the rule cares about.
 
-Thời gian fixture:
-  B.occurredAt thuộc đoạn từ A.effectiveAt đến A.effectiveAt + 15 phút,
-  bao gồm hai biên theo hợp đồng của ví dụ.
+Fixture timing:
+  B.occurredAt falls within [A.effectiveAt, A.effectiveAt + 15 minutes],
+  inclusive on both bounds under this example's contract.
 
-Kết quả:
-  Candidate alert có reference A, B, revision rule và chất lượng bằng chứng.
+Result:
+  Candidate alert with references A, B, rule revision, and evidence quality.
 ```
 
-Khoảng 15 phút là giá trị fixture, không phải ngưỡng chung cho mọi sản phẩm. Cần kiểm tra ca trước biên, đúng biên và ngoài biên theo rule thực tế.
+Fifteen minutes is a fixture value, not a universal threshold for every product. Test before-boundary, on-boundary, and out-of-bounds cases against actual rules.
 
-Timestamp bằng nhau nằm trong cửa sổ của ví dụ nhưng không chứng minh thay đổi quyền thực sự xảy ra trước export. Nếu mục tiêu yêu cầu thứ tự chặt, cần độ phân giải, độ chính xác hoặc quan hệ trạng thái đủ căn cứ; không dựa vào việc hai chuỗi thời gian được sắp xếp.
+Equal timestamps fall within this example's window yet do not prove the privilege change truly preceded the export. If goals require strict ordering, need sufficient resolution, precision, or state relationships; never rely on sorting two timestamp strings.
 
-### 5.3. Cùng thời gian không có nghĩa quyền mới đã gây ra export
+### 5.3. Proximity in time does not prove the new privilege caused the export
 
-Chủ thể có thể vốn đã có quyền export từ một nguồn khác. Một thay đổi vừa xảy ra có thể không liên quan tới dữ liệu đã xuất.
+The subject may already have held export permissions from another source. A recent change might be unrelated to the exported data.
 
-Muốn kết luận mạnh hơn, cần bằng chứng về quyết định phân quyền, phạm vi quyền và policy version thực sự được sử dụng. Ngay cả khi liên kết được quyết định đó, ý định lạm dụng vẫn là câu hỏi cần điều tra riêng.
+Stronger conclusions require evidence of authorization decisions, permission scopes, and the exact policy version used. Even when linking that decision, malicious intent remains a separate investigative question.
 
-Tên alert phải phản ánh mức bằng chứng, tránh biến “gần nhau theo rule” thành “đã khai thác quyền vừa cấp”.
+Alert titles must reflect evidence levels, avoiding turning "temporally near per rule" into "abused newly granted privileges."
 
-## 6. Thời gian, dữ liệu đến muộn và đóng cửa sổ
+## 6. Timing, late data, and window closure
 
-### 6.1. Tách các loại thời gian
+### 6.1. Separating time types
 
-- `occurredAt`: thời điểm sự kiện theo hợp đồng nguồn.
-- `effectiveAt`: thời điểm thay đổi có hiệu lực nếu khác thời điểm ghi nhận.
-- `observedAt` hoặc `ingestedAt`: thời điểm tầng quan sát hoặc collector nhận.
+- `occurredAt`: event time per source contract.
+- `effectiveAt`: time when a change took effect, if different from record time.
+- `observedAt` or `ingestedAt`: time received by the observability layer or collector.
 
-Một event xảy ra trước nhưng đến sau không nên bị loại chỉ vì detector xử lý theo thứ tự mạng. Rule phải xác định đang dùng event time hay ingest time và vì sao.
+An event occurring earlier but arriving later must not be dropped merely because detectors process network arrival order. Rules must specify event time vs. ingest time and why.
 
-Nếu producer khác nhau có clock không đủ chính xác cho khoảng so sánh, cần trạng thái không chắc chắn hoặc chính sách dung sai đã chốt. Không tự cộng một khoảng tùy ý rồi coi thứ tự thực tế đã được chứng minh.
+If different producers have clocks insufficiently accurate for the comparison span, require uncertain states or defined tolerance policies. Never add arbitrary margins and claim actual order is proven.
 
-### 6.2. Watermark là quy tắc tiến độ, không phải phép biết tương lai
+### 6.2. Watermarks are progress rules, not omniscience
 
-Trong hệ thống xử lý theo event time, watermark có thể biểu diễn mức tiến độ được dùng để quyết định cửa sổ nào được coi là đủ điều kiện đóng theo policy.
+In event-time processing systems, watermarks express progress used to decide when windows qualify for closure per policy.
 
-Vẫn cần hành vi cho event đến sau giới hạn: cập nhật kết quả, tạo bản bổ sung, đưa vào đường phân tích lịch sử hoặc ghi nhận đã bỏ ngoài cửa sổ theo hợp đồng. Không được im lặng bỏ rồi tuyên bố lịch sử đầy đủ.
+Behaviors are still required for events arriving past bounds: update results, emit supplemental records, route to historical analysis, or record out-of-window drops per contract. Never silently drop and claim complete history.
 
-Với nhiều nguồn, một nguồn ngừng phát hoặc bị trễ cần được phản ánh trong chất lượng cửa sổ. Nếu chọn tiến tiếp vì timeout nguồn, phải ghi rõ trạng thái suy giảm; không biến nguồn mất kết nối thành bằng chứng không có sự kiện.
+With multiple sources, a stalled or delayed source must reflect in window quality. If advancing due to source timeout, record degraded status; never turn a disconnected source into proof of zero events.
 
-### 6.3. Replay và backfill cần chế độ rõ
+### 6.3. Replay and backfill need explicit modes
 
-Replay phải giữ thời điểm và định danh nguồn. Không biến thời điểm ingest mới thành thời điểm hành vi mới.
+Replays must retain original timestamps and source identifiers. Never turn new ingestion times into new behavior times.
 
-Chốt việc replay có được cập nhật incident hiện hữu, tạo alert lịch sử hay chỉ dùng đánh giá rule. Không để một đợt backfill tự phát hàng nghìn notification hiện tại như thể mọi hành vi vừa xảy ra.
+Specify whether replays update existing incidents, emit historical alerts, or evaluate rules only. Never let a backfill blast thousands of live notifications as if everything just occurred.
 
-State phải được giữ đủ cho cửa sổ và chính sách dữ liệu muộn đã xác định. Nếu event cần đối chiếu đã bị dọn, phải có kết quả hoặc giới hạn rõ thay vì khẳng định không tìm thấy quan hệ trong lịch sử hoàn chỉnh.
+State must be retained long enough for windows and defined late-data policies. If needed events were already purged, emit explicit outcomes or limits rather than asserting no link existed in complete history.
 
-## 7. Kiến trúc và state của correlation engine
+## 7. Architecture and state of a correlation engine
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```text
-Nguồn đã xác thực
-  -> kiểm tra schema, ngữ nghĩa và chất lượng
-  -> chuẩn hóa thực thể cùng provenance
-  -> nhận diện giao nhận trùng và xung đột định danh
-  -> partition theo scope, duy trì state cửa sổ
-  -> đánh giá quan hệ và rule
-  -> tạo bằng chứng kết quả đã giảm dữ liệu
-  -> cập nhật alert hoặc incident
-  -> giao notification và lưu phản hồi điều tra
+Authenticated sources
+  -> validate schema, semantics, and quality
+  -> normalize entities with provenance
+  -> detect duplicate deliveries and ID conflicts
+  -> partition by scope, maintain window state
+  -> evaluate relationships and rules
+  -> produce minimized evidence outputs
+  -> update alerts or incidents
+  -> deliver notifications and store triage feedback
 ```
 
-### 7.1. Dedup không được xóa các sự kiện khác nhau
+### 7.1. Deduplication must not erase distinct events
 
-Khóa dedup thường cần nguồn hoặc namespace cùng event ID theo hợp đồng. Hai producer có event ID giống nhau không mặc nhiên là cùng sự kiện.
+Deduplication keys usually require source or namespace plus event ID per contract. Identical event IDs from two producers do not automatically represent the same event.
 
-Nếu cùng định danh nguồn nhưng nội dung cốt lõi mâu thuẫn, cần phát hiện xung đột thay vì âm thầm giữ bản đầu hoặc bản cuối. Những thay đổi do normalization version hoặc enrichment hợp lệ phải có provenance riêng để không bị lẫn với thay đổi sự thật nguồn.
+If identical source IDs carry conflicting core payloads, detect conflicts rather than silently keeping first or last. Edits from normalization versions or valid enrichments must carry separate provenance so they are not confused with altered source facts.
 
-Không dùng subject ID, request ID hoặc timestamp đơn lẻ làm khóa dedup cho mọi loại event.
+Never use subject ID, request ID, or timestamp alone as dedup keys across all event types.
 
-### 7.2. Quan hệ nhiều-nhiều cần chính sách
+### 7.2. Many-to-many joins need policies
 
-Một export có thể nằm gần nhiều lần thay đổi quyền; một thay đổi quyền có thể liên quan nhiều export. Nếu join mọi cặp rồi tạo notification cho từng cặp, số kết quả và nhiễu có thể tăng mạnh.
+One export may sit near multiple privilege changes; one privilege change may relate to multiple exports. Joining every pair and notifying per pair can explode volume and noise.
 
-Chốt rule muốn giữ mọi bằng chứng phù hợp, chọn một quan hệ theo tiêu chí cụ thể hay nhóm vào cùng incident. Không tùy tiện lấy “event gần nhất” nếu nó có thể không thuộc phạm vi quyền liên quan.
+Specify whether rules retain all matching evidence, pick one relationship by concrete criteria, or group into the same incident. Never arbitrarily pick "nearest event" if it might fall outside the relevant privilege scope.
 
-Giới hạn fan-out, kích thước state và thời hạn lưu phải đi cùng tín hiệu khi giới hạn bị chạm. Cắt bớt ứng viên mà vẫn báo đã đánh giá đầy đủ là kết luận sai.
+Fan-out limits, state size limits, and retention limits must emit signals when hit. Truncating candidates while still claiming full evaluation produces wrong conclusions.
 
-### 7.3. Context bất đồng bộ và tham chiếu nguồn gốc
+### 7.3. Asynchronous context and origin references
 
-Job cần giữ các reference được phép và principal theo mô hình ủy quyền, không chỉ trace ID của worker mới. Không sao chép credential vào message để tiện correlation.
+Jobs must carry permitted references and delegated principals, not solely the new worker's trace ID. Never copy credentials into messages just for convenient correlation.
 
-Nếu dùng parent event hoặc causation reference, xác minh source, loại quan hệ và scope. Reference tự trỏ, vòng lặp hoặc liên kết tới tenant khác cần có hành vi kiểm tra phù hợp. Một field tên `causedBy` vẫn là khai báo cần được đánh giá theo nguồn, không phải chứng minh tự thân.
+When using parent events or causation references, verify sources, link types, and scopes. Self-references, cycles, or cross-tenant links need validation behavior. A field named `causedBy` remains a claim to assess by source, not self-proving fact.
 
-## 8. Ví dụ Java: join đúng target, initiator và tenant
+## 8. Java example: joining exact target, initiator, and tenant
 
-Ví dụ dùng Java 17 trở lên. Hai loại event đã được lọc đúng outcome và chuẩn hóa từ nguồn tin cậy. Helper chỉ kiểm tra một cặp trong cửa sổ, không phải toàn bộ correlation engine.
+This example uses Java 17+. Both event types are pre-filtered for outcomes and normalized from trusted sources. The helper evaluates one pair within a window, not a full correlation engine.
 
 ```java
 import java.time.Duration;
@@ -262,7 +262,7 @@ public final class PrivilegeExportCorrelation {
         INDETERMINATE
     }
 
-    // Subject reference được chuẩn hóa trong phạm vi tenant của ví dụ.
+    // Subject reference normalized within this example's tenant scope.
     public record PrincipalRef(UUID tenantRef, UUID subjectRef) {
         public PrincipalRef {
             Objects.requireNonNull(tenantRef);
@@ -316,252 +316,252 @@ public final class PrivilegeExportCorrelation {
 }
 ```
 
-Những lựa chọn quan trọng:
+Key design choices:
 
-- Target của grant được so với initiator của export, không phải actor quản trị.
-- Principal reference gồm cả tenant và subject của mô hình chuẩn hóa.
-- Cửa sổ có hai biên inclusive theo hợp đồng của ví dụ; gap bằng không được chấp nhận là cùng mốc cửa sổ.
-- Không đủ căn cứ so sánh thì trả INDETERMINATE thay vì tự coi là không khớp.
-- Không dùng IP hoặc credential làm định danh liên kết.
+- Grant's target is matched against export's initiator, not administrative actor.
+- Principal references combine normalized tenant and subject.
+- Window is inclusive on both bounds under this example's contract; zero gap counts as within boundary.
+- Insufficient basis for comparison returns `INDETERMINATE` instead of defaulting to non-match.
+- Neither IPs nor credentials are used as join keys.
 
-`EvidenceQuality.COMPARABLE` phải có tiêu chí do pipeline xác lập, bao gồm ngữ nghĩa thời gian và mapping. Không để client gửi cờ này để nâng chất lượng dữ liệu của chính nó.
+`EvidenceQuality.COMPARABLE` must follow pipeline-established criteria, including time semantics and mappings. Never let clients send this flag to upgrade their own data quality.
 
-MATCHED chỉ nói cặp đã thỏa điều kiện của helper. Nó không khẳng định quyền mới đã được sử dụng, dữ liệu đã tải hay có ý định lạm dụng. NOT_MATCHED cũng chỉ nói về cặp và cửa sổ đang kiểm tra, không nói chủ thể an toàn trong mọi ngữ cảnh.
+`MATCHED` states only that the pair satisfied the helper's conditions. It does not assert new privileges were used, data was downloaded, or abuse was intended. `NOT_MATCHED` also speaks only to the checked pair and window, not that the principal is safe in all contexts.
 
-Mẫu chưa xử lý phạm vi quyền chi tiết, event ID, dedup, clock uncertainty, watermark, nhiều ứng viên hoặc notification. Những phần đó phải nằm trong hợp đồng và kiểm thử của engine bên ngoài.
+The sample does not yet cover granular privilege scopes, event IDs, dedup, clock uncertainty, watermarks, multiple candidates, or notifications. Those must live in the external engine's contract and tests.
 
-## 9. Dữ liệu thiếu và mẫu dựa trên sự vắng mặt
+## 9. Missing data and absence-based patterns
 
-### 9.1. Không tìm thấy không có nghĩa không tồn tại
+### 9.1. Not found does not mean non-existent
 
-Một detector không thấy event MFA không thể tự kết luận người dùng đã bỏ qua MFA. Có thể event không nằm trong phạm vi thu, bị sampling, chưa đến hoặc dùng loại sự kiện khác.
+A detector seeing no MFA events cannot conclude a user bypassed MFA. Events may fall outside collection scope, be sampled, arrive late, or use another event type.
 
-Tương tự, không thấy event thu hồi quyền không chứng minh quyền vẫn còn hiệu lực. Phải xác định nguồn nào là nguồn trạng thái có thẩm quyền và quan hệ giữa nó với event stream.
+Similarly, seeing no privilege-revocation event does not prove privileges remain active. Identify the authoritative state source and its relationship to event streams.
 
-### 9.2. Điều kiện cho rule kiểm tra không có event
+### 9.2. Conditions for absence-checking rules
 
-Một rule dựa trên sự vắng mặt cần chốt:
+An absence-based rule must lock down:
 
-- Event nào được kỳ vọng và vì sao nó phải phát sinh.
-- Nguồn, phạm vi và cơ chế giao nhận có đủ bao phủ hay không.
-- Khoảng chờ, giới hạn muộn và điều kiện đóng cửa sổ.
-- Cách phân biệt mất telemetry với việc nghiệp vụ không xảy ra.
-- Phản ứng khi source không khỏe hoặc state đã hết hạn.
+- Which event is expected and why it must occur.
+- Whether sources, scopes, and delivery provide adequate coverage.
+- Wait periods, lateness limits, and window-closing conditions.
+- How to distinguish lost telemetry from business events not happening.
+- Behavior when sources are unhealthy or state expires.
 
-Nếu những điều kiện đó chưa đủ, tạo kết quả chưa xác định hoặc cảnh báo chất lượng theo hợp đồng. Không gán sự thiếu dữ liệu thành một kết luận buộc tội hoặc bảo đảm an toàn.
+If those conditions are unmet, emit undetermined results or quality alerts per contract. Never turn missing data into accusatory or safe conclusions.
 
-### 9.3. Chất lượng liên kết khác với mức rủi ro
+### 9.3. Linkage quality differs from risk level
 
-Một liên kết rất chắc theo export ID có thể chỉ mô tả công việc bình thường. Một mẫu rủi ro cao nhưng chỉ join bằng thuộc tính yếu vẫn cần ghi rõ giới hạn bằng chứng.
+A rock-solid link via export ID may describe routine work. A high-risk pattern joined solely by weak attributes must explicitly state its evidence bounds.
 
-Tách lý do khớp, mức ưu tiên và chất lượng liên kết. Không trình bày một điểm số nội bộ như xác suất tài khoản bị chiếm nếu chưa có đánh giá phù hợp để diễn giải theo cách đó.
+Separate match rationale, priority, and linkage quality. Never present an internal score as account-compromise probability without valid calibration supporting that interpretation.
 
-## 10. Kết quả correlation phải có bằng chứng và ngữ nghĩa
+## 10. Correlation outputs need evidence and semantics
 
-### 10.1. Nội dung của một kết quả
+### 10.1. Output contents
 
-| Thành phần | Nội dung cần ghi |
+| Component | What to record |
 |---|---|
-| Rule | ID, revision và mục đích |
-| Scope | Tenant, namespace và các principal reference được phép |
-| Quan hệ | Các field đã liên kết và loại quan hệ |
-| Event reference | Nguồn cùng event ID hoặc reference truy vết phù hợp |
-| Thời gian | Cửa sổ, mốc được dùng, dung sai và dữ liệu muộn nếu có |
-| Chất lượng | Mapping, nguồn thiếu và điều chưa đủ căn cứ |
-| Kết luận | Mẫu nào khớp; điều gì chưa được kết luận |
-| Xử lý | Chủ sở hữu, trạng thái và runbook tương ứng |
+| Rule | ID, revision, and purpose |
+| Scope | Tenant, namespace, and permitted principal references |
+| Relationship | Linked fields and relationship type |
+| Event references | Sources plus event IDs or traceable references |
+| Timing | Window, used timestamps, tolerances, and late data if applicable |
+| Quality | Mappings, missing sources, and unproven aspects |
+| Conclusion | Which pattern matched; what remains unproven |
+| Handling | Owner, status, and matching runbook |
 
-Giữ reference tới bằng chứng đủ để kiểm tra lại theo quyền. Không đính kèm toàn bộ request, token hoặc file export vào alert chỉ để người nhận không cần mở công cụ điều tra.
+Retain evidence references sufficient for authorized re-verification. Never attach full requests, tokens, or export files to alerts just so recipients skip opening investigation tools.
 
-### 10.2. Một chuỗi event không nhất thiết là một incident
+### 10.2. An event sequence is not automatically one incident
 
-Nhiều rule có thể dùng cùng event. Cần định nghĩa cách nhóm candidate vào alert hoặc incident, cách bổ sung bằng chứng và điều kiện chuyển cấp.
+Multiple rules may consume the same events. Define how candidates group into alerts or incidents, how evidence appends, and escalation conditions.
 
-Đừng dedup mọi kết quả có cùng subject rồi che mất một hành động mới hoặc phạm vi dữ liệu khác. Cũng không gửi lại toàn bộ chuỗi mỗi lần một event lặp được giao tới.
+Never deduplicate all results for the same subject and hide a new action or different data scope. Nor resend the full sequence each time a duplicate event arrives.
 
-Giữ lịch sử cập nhật, revision rule và lý do suppression. Việc không gửi một notification mới không nên làm biến mất bằng chứng nền.
+Keep update histories, rule revisions, and suppression reasons. Skipping a new notification should not erase underlying evidence.
 
-### 10.3. Notification là một giai đoạn riêng
+### 10.3. Notification is a separate stage
 
-Correlation matched không đồng nghĩa cảnh báo đã được giao hoặc đã có người xác nhận. Cần trạng thái giao nhận, retry và cơ chế tránh tạo nhiều incident cho cùng kết quả logic.
+Correlation matched does not mean alerts were delivered or acknowledged. Require delivery states, retries, and safeguards preventing multiple incidents per logical outcome.
 
-Replay hoặc đánh giá lại bằng rule revision mới cần policy riêng về cập nhật incident. Không sửa âm thầm lý do của alert cũ khiến người điều tra không biết nó từng được tạo theo điều kiện nào.
+Replays or re-evaluations under new rule revisions need separate policies for updating incidents. Never silently rewrite old alert reasons so investigators lose track of why they originally fired.
 
-## 11. Quyền riêng tư và ranh giới của việc liên kết
+## 11. Privacy and boundaries of linking
 
-### 11.1. Correlation tạo ra thông tin mới về hành vi
+### 11.1. Correlation creates new behavioral information
 
-Từng event có thể chỉ giữ metadata tối thiểu, nhưng khi nối lại chúng có thể tiết lộ lịch làm việc, quan hệ giữa người dùng và nhiều hệ thống hoặc chuỗi hành động nhạy cảm.
+Individual events may keep minimal metadata, yet linking them can reveal work schedules, cross-system relationships, or sensitive action sequences.
 
-Cần xác định mục đích, đối tượng được xem, thời hạn giữ state và alert. Reference giả danh vẫn có thể liên kết về con người, nhất là khi dùng chung toàn hệ thống.
+Define purpose, permitted viewers, and retention for both state and alerts. Pseudonymous references can still link back to individuals, especially when shared globally.
 
-Không mặc định băm email tạo ra dữ liệu vô danh hoặc mapping đáng tin cậy. Khả năng dò đoán, trùng ngữ nghĩa, normalization và quyền tra ngược vẫn cần xem xét. Ưu tiên reference từ registry phù hợp thay vì tự tạo một khóa toàn cục ngoài kiểm soát.
+Never assume hashing emails creates anonymous data or reliable mappings. Guessability, semantic collisions, normalization, and lookup rights still require assessment. Prefer registry-governed references over inventing uncontrolled global keys.
 
-### 11.2. Chặn liên kết và truy cập sai tenant
+### 11.2. Blocking cross-tenant links and access
 
-Engine cần giữ scope trong partition, key và truy vấn bằng chứng. Một event có cùng subject ID dạng chuỗi không cho phép nối qua tenant nếu hợp đồng không xác lập quan hệ đó.
+Engines must enforce scope across partitions, keys, and evidence queries. Identical string subject IDs must never join across tenants unless contracts explicitly define that relationship.
 
-Nếu một chức năng giám sát tập trung có quyền phân tích nhiều tenant, quyền đó cần được xác định rõ. Không có quyền tập trung thì không được mở scope chỉ để tăng số lượng kết quả.
+If a centralized monitoring role has authority to analyze across tenants, define that permission explicitly. Without centralized authority, never widen scopes just to inflate matches.
 
-API đọc alert, đồ thị quan hệ và export điều tra phải kiểm tra quyền riêng. Biết event ID hoặc correlation ID không đủ để tải lịch sử.
+APIs reading alerts, relationship graphs, and investigative exports require separate permission checks. Knowing an event ID or correlation ID is insufficient to fetch histories.
 
-### 11.3. Không đưa secret vào khóa join hoặc metric
+### 11.3. Do not put secrets in join keys or metrics
 
-Không dùng token hoặc session credential như cách “chắc chắn cùng phiên”. Dùng reference không cấp quyền từ ngữ cảnh tin cậy.
+Never use tokens or session credentials as proof of "same session." Use non-authenticating references from trusted contexts.
 
-Metric vận hành nên dùng rule ID, loại lỗi, mức ưu tiên hoặc trạng thái có tập giá trị được kiểm soát. Subject, event ID và correlation ID không phù hợp làm label tăng không giới hạn cho từng chuỗi thời gian.
+Operational metrics should use rule IDs, error types, priorities, or statuses from controlled sets. Subjects, event IDs, and correlation IDs are unsuitable as unbounded per-series labels.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable security requirement set
 
-Các mã sau là mẫu đặc tả cho dự án, chưa phải kết quả nghiệm thu của một sản phẩm.
+These IDs are sample project specifications, not acceptance outcomes of a product.
 
-| ID | Yêu cầu | Bằng chứng |
+| ID | Requirement | Evidence |
 |---|---|---|
-| COR-01 | Mỗi nguồn và event type có hợp đồng ngữ nghĩa, outcome, thời gian và thẩm quyền | Registry schema và mapping nguồn |
-| COR-02 | Rule nêu rõ vai trò entity và namespace cần liên kết | Quan hệ field và fixture actor/target/initiator |
-| COR-03 | Scope tenant được giữ trong normalization, state, join và quyền đọc | Thử ID trùng và truy cập chéo tenant |
-| COR-04 | Khóa, cửa sổ, biên, phạm vi tài nguyên và kết luận được đặc tả theo revision | Rule registry và ca biên |
-| COR-05 | Dữ liệu đến muộn, clock không đủ chính xác, replay và watermark có hành vi rõ | Fixture thời gian và lịch sử xử lý |
-| COR-06 | Dedup theo định danh nguồn phù hợp, không gộp các event khác nghĩa | Thử giao nhận lặp và xung đột event ID |
-| COR-07 | Join nhiều-nhiều, fan-out và giới hạn state không bị xử lý bằng bỏ dữ liệu im lặng | Ca tải fixture và tín hiệu giới hạn |
-| COR-08 | Dữ liệu thiếu và rule dựa trên sự vắng mặt không tự tạo kết luận chắc chắn | Ca mất nguồn, sampling và hết hạn state |
-| COR-09 | Kết quả giữ reference bằng chứng, chất lượng và mức kết luận đúng hợp đồng | Kiểm tra nội dung alert và khả năng đối soát |
-| COR-10 | Giao nhận notification, suppression và cập nhật incident tách khỏi rule matched | Thử lỗi kênh gửi, retry và diễn biến mới |
-| COR-11 | Event, state, alert và export điều tra không phát hành secret hoặc PII ngoài mục đích | Canary, schema allowlist và ma trận quyền |
-| COR-12 | Backlog, source health, mapping lỗi và state eviction có tín hiệu vận hành | Fault injection và dữ liệu quan sát |
-| COR-13 | Thay rule, mapping hoặc schema có policy cho state cũ và đánh giá lại | Thử chuyển revision và replay |
-| COR-14 | Kết quả nghiệm thu gắn với build, rule, mapping, nguồn và giới hạn bao phủ | Hồ sơ fixture cùng phần chưa kiểm chứng |
+| COR-01 | Each source and event type has a contract for semantics, outcomes, timing, and authority | Schema registry and source mappings |
+| COR-02 | Rules state entity roles and namespaces to link | Field relations and actor/target/initiator fixtures |
+| COR-03 | Tenant scope is enforced in normalization, state, joins, and read access | Duplicate-ID and cross-tenant access tests |
+| COR-04 | Keys, windows, boundaries, resource scopes, and conclusions are specified per revision | Rule registry and boundary cases |
+| COR-05 | Late data, insufficient clock precision, replays, and watermarks have explicit behaviors | Timing fixtures and processing history |
+| COR-06 | Deduplication uses appropriate source identifiers without merging distinct-meaning events | Repeat-delivery and event-ID conflict tests |
+| COR-07 | Many-to-many joins, fan-out, and state limits never handle overflow by silent drops | Load fixtures and limit signals |
+| COR-08 | Missing data and absence-based rules never fabricate certain conclusions | Source-loss, sampling, and state-expiry tests |
+| COR-09 | Outputs preserve evidence references, quality, and contracted conclusion strength | Alert payload inspection and reconciliation |
+| COR-10 | Notification delivery, suppression, and incident updates stay separate from rule matches | Channel failures, retries, and new developments |
+| COR-11 | Events, state, alerts, and investigative exports never leak secrets or excess PII | Canaries, schema allowlists, and permission matrices |
+| COR-12 | Backlogs, source health, mapping errors, and state evictions emit operational signals | Fault injection and observability data |
+| COR-13 | Changing rules, mappings, or schemas defines policies for old state and re-evaluation | Revision-switch and replay tests |
+| COR-14 | Acceptance binds to build, rules, mappings, sources, and coverage limits | Fixture dossiers and unverified items |
 
-### 12.1. Đặc tả sâu hơn cho quan hệ grant và export
+### 12.1. Detailed specification for grant-and-export correlation
 
 ```text
-Phạm vi:
-  Các event cấp quyền và materialized export thuộc nguồn được liệt kê.
+Scope:
+  Listed privilege-grant and materialized-export events.
 
-Ngữ nghĩa:
-  Grant là thay đổi đã có hiệu lực, export là artifact đã được tạo.
+Semantics:
+  Grant is an active effective change; export is a materialized artifact.
 
 Join:
-  Target subject của grant khớp initiator của export trong cùng scope.
-  Phạm vi quyền và dữ liệu đáp ứng điều kiện rule.
+  Grant target subject matches export initiator within the same scope.
+  Privilege and data scopes satisfy rule conditions.
 
-Thời gian:
-  Mốc, cửa sổ, biên và tiêu chí so sánh theo revision đã chốt.
+Timing:
+  Milestones, windows, boundaries, and comparison criteria per locked revision.
 
-Kết luận:
-  Candidate về export gần thay đổi quyền, không tự khẳng định lạm dụng.
+Conclusion:
+  Candidate regarding export near privilege change; does not assert abuse.
 
-Bằng chứng:
-  Reference hai nguồn, mapping revision, thời gian và chất lượng.
+Evidence:
+  References to both sources, mapping revision, timing, and quality.
 
-Khi chưa đủ căn cứ:
-  Giữ trạng thái không xác định hoặc chất lượng suy giảm theo hợp đồng.
+When basis is insufficient:
+  Preserve undetermined or quality-degraded state per contract.
 ```
 
-Nếu cần khẳng định chính quyền vừa cấp đã được sử dụng, phải bổ sung loại bằng chứng và rule tương ứng. Không tăng độ mạnh của câu kết luận bằng cách chỉ đổi tiêu đề alert.
+If needing to assert the newly granted privilege itself was used, add corresponding evidence types and rules. Never strengthen conclusion phrasing merely by rewriting alert titles.
 
-## 13. Kiểm thử bằng chuỗi event tổng hợp
+## 13. Testing with synthetic event sequences
 
-### 13.1. Ma trận kiểm thử minh họa
+### 13.1. Illustrative test matrix
 
-| Ca | Điều kiện kích hoạt | Điều kiện đạt |
+| Case | Trigger condition | Pass condition |
 |---|---|---|
-| TC-COR-01 | Grant target và export initiator đúng scope, trong cửa sổ | Có kết quả đúng rule cùng reference và mức kết luận |
-| TC-COR-02 | Actor quản trị trùng initiator nhưng target khác | Không join nhầm vai trò người được cấp quyền |
-| TC-COR-03 | Subject ID giống nhưng tenant hoặc namespace khác | Không tạo liên kết ngoài hợp đồng |
-| TC-COR-04 | Event đúng, trước, tại và sau các biên cửa sổ | Điều kiện thời gian đúng, không suy thứ tự chặt từ timestamp bằng nhau |
-| TC-COR-05 | Export tới trước grant trên mạng nhưng event time phù hợp | Engine xử lý theo policy thứ tự đến, không bỏ mất quan hệ hợp lệ |
-| TC-COR-06 | Event tới sau watermark hoặc replay lịch sử | Hành vi cập nhật, backfill và notification đúng hợp đồng |
-| TC-COR-07 | Giao lại event, ID trùng khác nguồn hoặc nội dung xung đột | Dedup đúng và có tín hiệu xung đột, không gộp tùy tiện |
-| TC-COR-08 | Clock hoặc mapping không đủ căn cứ | Không khẳng định thứ tự hoặc danh tính quá mức bằng chứng |
-| TC-COR-09 | Nhiều request cùng IP hoặc user agent | Không tự đồng nhất thành cùng principal |
-| TC-COR-10 | Một export có nhiều grant ứng viên | Giữ chính sách nhiều-nhiều và giới hạn fan-out đã chốt |
-| TC-COR-11 | Nguồn bị mất, sampling hoặc state cần thiết đã hết hạn | Không dùng thiếu event làm bằng chứng chắc chắn |
-| TC-COR-12 | Client giả correlation ID, subject hoặc source | Không nâng dữ liệu tự khai thành nguồn có thẩm quyền |
-| TC-COR-13 | Job qua worker dùng chung principal dịch vụ | Giữ initiator, executor và quan hệ ủy quyền đúng nghĩa |
-| TC-COR-14 | Canary trong token, request hoặc evidence URL | Không phát hành ở state, alert, metric và export bị cấm |
-| TC-COR-15 | Kênh gửi lỗi, suppression và event mới có rủi ro khác | Retry không tạo trùng giả, suppression không che bằng chứng mới cần xử lý |
-| TC-COR-16 | Thay rule, mapping revision hoặc restore state | Kết quả giữ provenance, không âm thầm diễn giải lại lịch sử |
+| TC-COR-01 | Grant target and export initiator match scope within window | Output matches exact rule with references and conclusion level |
+| TC-COR-02 | Admin actor matches initiator while target differs | Does not wrongly join grantee role |
+| TC-COR-03 | Identical subject ID across different tenants or namespaces | No out-of-contract link created |
+| TC-COR-04 | Events before, on, and after window boundaries | Timing conditions accurate; no strict ordering inferred from equal timestamps |
+| TC-COR-05 | Export arrives before grant on network while event times match | Engine handles arrival order per policy without missing valid links |
+| TC-COR-06 | Events arriving past watermark or historical replay | Updates, backfills, and notifications follow contract |
+| TC-COR-07 | Redelivered events, duplicate IDs across sources, or conflicting payloads | Accurate dedup and conflict signals without arbitrary merging |
+| TC-COR-08 | Insufficient clock or mapping basis | Does not overclaim ordering or identity beyond evidence |
+| TC-COR-09 | Multiple requests sharing IP or user agent | Not automatically equated to the same principal |
+| TC-COR-10 | One export matches multiple candidate grants | Enforces locked many-to-many policy and fan-out limits |
+| TC-COR-11 | Lost sources, sampling, or expired needed state | Never turns missing events into certain proof |
+| TC-COR-12 | Client spoofs correlation ID, subject, or source | Self-asserted data never promoted to authoritative source |
+| TC-COR-13 | Job via worker using shared service principal | Preserves initiator, executor, and delegation semantics |
+| TC-COR-14 | Canaries in tokens, requests, or evidence URLs | Never emitted in prohibited state, alerts, metrics, or exports |
+| TC-COR-15 | Channel failures, suppressions, and new risky developments | Retries create no false duplicates; suppressions do not hide new actionable evidence |
+| TC-COR-16 | Rule/mapping revision change or state restore | Outputs preserve provenance without silently reinterpreting history |
 
-### 13.2. Oracle cần nhìn cả liên kết đúng và liên kết sai
+### 13.2. Oracles must check both true links and wrong links
 
-Một bộ thử chỉ có chuỗi mong muốn MATCHED sẽ không phát hiện engine đang join mọi event gần nhau. Cần các ca cùng IP nhưng khác người, cùng actor nhưng khác target và cùng subject ID nhưng khác tenant.
+A test suite containing only expected `MATCHED` sequences fails to catch an engine joining all nearby events indiscriminately. Include cases sharing IP but different people, same actor but different targets, and identical subject IDs across tenants.
 
-Ngược lại, engine bỏ mọi event có thể không tạo liên kết sai nhưng cũng không thực hiện nhiệm vụ phát hiện. Có ca dương tính với nguồn và quan hệ được biết là đúng.
+Conversely, an engine dropping every event creates zero wrong links yet fails its detection duty. Include positive cases with known valid sources and relationships.
 
-Fixture nên ghi event ID, source, vai trò thực thể, thời điểm, thứ tự giao, schema và mapping revision. Những dữ liệu đó giúp tái hiện kết quả thay vì chỉ có một ảnh chụp alert.
+Fixtures should record event IDs, sources, entity roles, timestamps, arrival order, schemas, and mapping revisions. That enables reproducibility instead of a lone alert screenshot.
 
-### 13.3. Chứng minh nhánh lỗi và chất lượng đã được kích hoạt
+### 13.3. Proving failure and quality branches actually executed
 
-Nếu cache mapping trả kết quả hợp lệ, việc tắt registry chưa chắc đã thử được nhánh thiếu mapping. Nếu event vẫn nằm trong allowed lateness, chưa kiểm chứng hành vi late event ngoài giới hạn.
+If a mapping cache still returns valid hits, turning off the registry might not have exercised the missing-mapping branch. If events stay inside allowed lateness, out-of-bounds late-event behavior remains untested.
 
-Xác nhận cấu hình hiệu lực, state, watermark và source health trong từng ca. Những giới hạn chưa quan sát được phải được ghi riêng, không gộp vào PASS.
+Confirm active configs, state, watermarks, and source health in each test. Unobserved limitations must be recorded separately rather than lumped into PASS.
 
-Không cần dùng tài khoản hoặc secret thật. Dùng subject, tenant, nguồn và quan hệ tổng hợp; canary chống lộ không có khả năng truy cập thật.
+Real accounts or secrets are unnecessary. Use synthetic subjects, tenants, sources, and relationships; anti-leak canaries carry no real access capability.
 
-## 14. Vận hành và thay đổi rule
+## 14. Operations and rule changes
 
-### 14.1. Theo dõi khả năng nhìn thấy của engine
+### 14.1. Monitoring engine visibility
 
-Các tín hiệu có thể gồm backlog, độ trễ theo nguồn, số event không map được, xung đột schema, lượng late event, state bị dọn, fan-out bị giới hạn và notification chưa giao.
+Signals may include backlogs, per-source latency, unmapped events, schema conflicts, late-event volumes, evicted state, capped fan-outs, and undelivered notifications.
 
-Một rule không phát cảnh báo có thể do không có mẫu rủi ro, nhưng cũng có thể do nguồn ngừng phát hoặc join key đã đổi. Cần kiểm tra bằng fixture, replay được kiểm soát hoặc tín hiệu đối soát phù hợp.
+A rule firing zero alerts may reflect zero risky patterns, or stalled sources or changed join keys. Verify via fixtures, controlled replays, or appropriate reconciliation signals.
 
-Không lấy số alert thấp làm bằng chứng hệ thống an toàn hoặc detector hiệu quả. Đánh giá cần có tập ca, chất lượng nhãn và giới hạn phạm vi.
+Never take low alert counts as proof of system safety or detector effectiveness. Evaluation requires test sets, label quality, and scope bounds.
 
-### 14.2. Chuyển revision cần kế hoạch state
+### 14.2. Revision transitions require state plans
 
-Thay khóa join, cửa sổ hoặc mapping có thể làm state cũ không còn cùng ngữ nghĩa. Chốt việc migrate, tách state theo revision, chạy song song hay reset có ghi nhận khoảng trống.
+Changing join keys, windows, or mappings can break semantic compatibility with old state. Decide whether to migrate, isolate state by revision, run in parallel, or reset while recording gaps.
 
-Không dùng lại state cũ mà không kiểm tra tương thích rồi để alert mới mang ý nghĩa khác. Cũng không replay bằng rule mới và sửa kết quả cũ như thể rule đó luôn tồn tại.
+Never reuse old state without compatibility checks and let new alerts carry shifted meanings. Nor replay with new rules and overwrite old outcomes as if those rules always existed.
 
-Đánh giá lại có thể tạo kết quả lịch sử mới với provenance rõ. Quy tắc giao notification, giữ incident và thời hạn dữ liệu phải đi cùng lựa chọn đó.
+Re-evaluations can create new historical results with clear provenance. Notification rules, incident retention, and data TTLs must align with that choice.
 
-### 14.3. False positive cần dẫn tới thay đổi có căn cứ
+### 14.3. False positives must drive justified changes
 
-Nếu nhiều alert là công việc hợp lệ, xem thiếu scope, vai trò, lịch hoặc ngữ cảnh nào. Không chỉ mở rộng allowlist mọi tài khoản quản trị hoặc tăng cửa sổ tùy ý.
+If many alerts stem from legitimate work, check which scopes, roles, schedules, or contexts are missing. Do not merely allowlist all admin accounts or widen windows arbitrarily.
 
-Ngoại lệ cần điều kiện, thời hạn và chủ sở hữu. Kết quả điều tra bổ sung ngữ cảnh, nhưng không tự biến mọi hành vi tương lai của cùng subject thành an toàn.
+Exceptions need conditions, expiration, and owners. Investigation outcomes add context without automatically marking all future activity of that subject safe.
 
-## 15. Truy vết từ rủi ro tới bằng chứng nghiệm thu
+## 15. Tracing from risk to acceptance evidence
 
-Một chuỗi minh họa:
+An illustrative chain:
 
 ```text
-Rủi ro:
-  Rule join actor của event cấp quyền với initiator export,
-  nên bỏ sót người được cấp và gán nhầm quản trị viên.
+Risk:
+  Rule joins grant actor with export initiator,
+  missing the grantee and blaming administrators.
     -> COR-01, COR-02, COR-03, COR-09
-    -> schema tách actor, target, initiator và executor
-    -> normalization có nguồn cùng namespace
+    -> schema separating actor, target, initiator, and executor
+    -> sourced normalization with namespaces
     -> TC-COR-01, TC-COR-02, TC-COR-03, TC-COR-13
-    -> event logic, mapping và kết quả correlation có reference
-    -> kết luận theo build, rule và mapping đã kiểm tra
+    -> logical events, mappings, and referenced correlation outputs
+    -> conclusion tied to tested build, rules, and mappings
 ```
 
-Hồ sơ nghiệm thu cần có danh mục nguồn, schema, mapping, rule revision, thời gian, cấu hình lateness, giới hạn state, fixture và kết quả từng ca.
+Acceptance dossiers need source catalogs, schemas, mappings, rule revisions, timing, lateness configs, state limits, fixtures, and per-case outcomes.
 
-Một tiêu chí đo được có thể là:
+A measurable criterion might be:
 
-> Trong nguồn và rule đã liệt kê, các ca dương tính tạo đúng liên kết và bằng chứng; các ca sai vai trò hoặc scope không bị join; dữ liệu thiếu và thời gian không đủ căn cứ có trạng thái đúng hợp đồng; dedup, replay, notification và quyền đọc đạt policy. Phần chưa có bằng chứng được ghi riêng, không tính là PASS.
+> Across listed sources and rules, positive cases produce accurate links and evidence; wrong-role or wrong-scope cases are not joined; missing data and insufficient timing basis carry contracted statuses; dedup, replays, notifications, and read permissions meet policy. Unverified items are recorded separately and do not count as PASS.
 
-Tiêu chí này xác nhận hành vi của hệ thống trong phạm vi kiểm thử, không chứng minh mọi chuỗi event tương quan đều có cùng nguyên nhân hoặc mọi hành vi rủi ro đều đã được phát hiện.
+This confirms system behavior within test scope; it does not prove all correlated event sequences share one root cause or that all risky behaviors are detected.
 
-## 16. Thực hành đặc tả cho nền tảng đa tenant
+## 16. Specification practice for a multi-tenant platform
 
-Một nền tảng có identity service, dịch vụ quản trị quyền và report worker. Các service dùng field `user` khác nghĩa, event đến không theo thứ tự và worker chạy chung một service account. Detector hiện join theo IP trong 10 phút, rồi gửi alert “tài khoản đã lạm dụng quyền mới” nếu thấy thay đổi quyền gần export.
+A platform has an identity service, a privilege administration service, and a report worker. Services use the `user` field with different meanings, events arrive out of order, and workers share one service account. The current detector joins by IP within 10 minutes and fires an alert "account abused new privilege" whenever privilege changes appear near exports.
 
-Hãy xây dựng một đặc tả gồm:
+Create a specification containing:
 
-1. Ngữ nghĩa của từng event và nguồn có thẩm quyền về trạng thái đó.
-2. Schema tách actor, target, initiator, executor cùng tenant và namespace.
-3. Mapping định danh tin cậy và cách xử lý alias hoặc liên kết thay đổi theo thời gian.
-4. Rule có khóa join, scope, mốc thời gian, biên và mức kết luận phù hợp.
-5. Chính sách late event, clock uncertainty, watermark và replay.
-6. Dedup theo nguồn cùng event ID, cùng hành vi khi nội dung cốt lõi xung đột.
-7. Giới hạn join nhiều-nhiều, state và tín hiệu khi không còn đủ bao phủ.
-8. Alert giữ reference điều tra, không mang token hoặc payload dữ liệu nhạy cảm.
-9. Ca thử sai vai trò, trùng ID khác tenant, IP dùng chung và nguồn bị mất.
-10. Kế hoạch chuyển rule revision, nghiệm thu và ghi rõ giới hạn của kết luận.
+1. Semantics for each event and authoritative state sources.
+2. Schemas separating actor, target, initiator, and executor alongside tenant and namespace.
+3. Trusted identity mappings and handling of aliases or time-varying links.
+4. Rules with join keys, scopes, timestamps, boundaries, and appropriate conclusion levels.
+5. Policies for late events, clock uncertainty, watermarks, and replays.
+6. Deduplication by source and event ID, plus behavior when core payloads conflict.
+7. Limits on many-to-many joins, state, and signals when coverage degrades.
+8. Alerts holding investigative references without carrying tokens or sensitive payloads.
+9. Test cases for wrong roles, colliding IDs across tenants, shared IPs, and lost sources.
+10. Plans for rule-revision transitions, acceptance, and explicit conclusion limits.
 
-Hồ sơ hoàn thành cần cho người khác thấy vì sao các event được nối, nguồn nào xác nhận quan hệ, thời gian và chất lượng nào được chấp nhận, điều gì vẫn chưa biết và người có quyền sẽ kiểm chứng tiếp ở đâu.
+A finished dossier must show others why events were linked, which sources confirmed relationships, what timing and quality were accepted, what remains unknown, and where authorized reviewers should verify next.

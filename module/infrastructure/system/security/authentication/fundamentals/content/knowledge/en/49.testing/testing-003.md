@@ -1,78 +1,78 @@
-# Credential policy test (Kiểm thử chính sách credential)
+# Credential policy test
 
-> **Chương:** Testing  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Testing  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Learners learn how to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Kiểm chứng các chính sách quản lý và sử dụng credential trên toàn bộ vòng đời; kiểm tra yêu cầu tạo, lưu trữ, xác minh, enrollment, sử dụng, rotation, recovery và revocation đối với password, MFA, passkey, certificate, API key, token, session và workload identity; phát hiện policy bypass, cấu hình không nhất quán và đường fallback yếu.
+> **Focus:** Verifying credential management and usage policies across the entire lifecycle; checking creation, storage, verification, enrollment, usage, rotation, recovery, and revocation requirements for passwords, MFA, passkeys, certificates, API keys, tokens, sessions, and workload identities; detecting policy bypasses, inconsistent configurations, and weak fallback paths.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích credential policy test và phân biệt với kiểm thử một luồng login đơn lẻ.
-2. Chuyển chính sách credential thành yêu cầu có thể kiểm thử và tiêu chí chấp nhận.
-3. Xây dựng ma trận kiểm thử theo loại credential, principal, assurance level và trạng thái vòng đời.
-4. Kiểm tra password policy, password blocklist, password hashing và thay đổi verifier.
-5. Kiểm thử MFA, passkey, certificate, API key, token và session theo policy tương ứng.
-6. Xác minh credential enrollment, rotation, recovery, disable và revocation nhất quán giữa các endpoint.
-7. Phát hiện fallback yếu, policy downgrade, credential reuse, replay và privilege escalation.
-8. Thiết kế positive, negative, boundary, concurrency, resilience và regression test.
-9. Tự động hóa kiểm thử bằng fixture an toàn, API test, integration test và browser test.
-10. Đánh giá finding theo khả năng khai thác, phạm vi ảnh hưởng và mức assurance bị suy giảm.
+1. Explain credential policy testing and distinguish it from testing a single login flow.
+2. Translate credential policies into testable requirements and acceptance criteria.
+3. Build a testing matrix by credential type, principal, assurance level, and lifecycle state.
+4. Test password policies, password blocklists, password hashing, and verifier upgrades.
+5. Test MFA, passkeys, certificates, API keys, tokens, and sessions against their respective policies.
+6. Verify that credential enrollment, rotation, recovery, disabling, and revocation are consistent across endpoints.
+7. Detect weak fallbacks, policy downgrades, credential reuse, replay, and privilege escalation.
+8. Design positive, negative, boundary, concurrency, resilience, and regression tests.
+9. Automate testing using safe fixtures, API tests, integration tests, and browser tests.
+10. Assess findings based on exploitability, impact scope, and degraded assurance level.
 
-## 1. Credential policy test là gì?
+## 1. What is a credential policy test?
 
-**Credential policy test (kiểm thử chính sách credential)** là quá trình xác minh hệ thống thực thi đúng các quy tắc quy định cách credential được tạo, lưu trữ, xác minh, sử dụng, thay đổi, khôi phục và thu hồi.
+A **credential policy test** is the process of verifying that a system enforces the rules governing how credentials are created, stored, verified, used, changed, recovered, and revoked.
 
-Credential có thể là password, passkey, OTP authenticator, certificate, API key, client secret, private key, access token, refresh token hoặc session credential. Mỗi loại có vòng đời, đặc tính và rủi ro riêng. Một policy chỉ an toàn khi mọi đường đi có thể sử dụng credential đều tuân thủ quy tắc tương ứng.
+Credentials can be passwords, passkeys, OTP authenticators, certificates, API keys, client secrets, private keys, access tokens, refresh tokens, or session credentials. Each type has its own lifecycle, characteristics, and risks. A policy is only secure when every path capable of using a credential complies with its corresponding rules.
 
-Ví dụ, hệ thống quy định:
+For example, a system specifies:
 
-- Password phải đạt yêu cầu độ dài và bị từ chối nếu nằm trong blocklist.
-- Tài khoản đặc quyền phải dùng MFA phishing-resistant.
-- Passkey registration cần một phiên đã xác thực đủ assurance.
-- Client certificate phải còn hiệu lực và có identity mapping hợp lệ.
-- API key chỉ được dùng trong scope, tenant và thời hạn đã cấp.
-- Access token phải đúng issuer, audience, thời hạn và token profile.
-- Session bị revoke phải không thể tiếp tục truy cập.
-- Recovery không được trở thành đường bỏ qua MFA.
+- Passwords must meet length requirements and be rejected if on the blocklist.
+- Privileged accounts must use phishing-resistant MFA.
+- Passkey registration requires a session authenticated with sufficient assurance.
+- Client certificates must be valid and have a valid identity mapping.
+- API keys may only be used within their granted scope, tenant, and validity period.
+- Access tokens must match the issuer, audience, lifetime, and token profile.
+- Revoked sessions must not be able to continue accessing resources.
+- Recovery must not become a path to bypass MFA.
 
-Credential policy test xác minh các quy tắc đó ở cả luồng chính, endpoint phụ, API nội bộ, job nền và các tình huống lỗi.
+Credential policy testing verifies those rules across primary flows, secondary endpoints, internal APIs, background jobs, and failure scenarios.
 
-### Policy test khác login test
+### Policy testing vs. login testing
 
-Login test có thể chỉ xác minh username/password đúng thì đăng nhập thành công. Credential policy test còn kiểm tra:
+A login test might only verify that a valid username/password succeeds in logging in. Credential policy testing also checks:
 
-- Password có được tạo và lưu đúng không?
-- Credential bị compromised có bị từ chối không?
-- Enrollment/removal có cần step-up không?
-- Factor yếu có thể thay thế factor mạnh ngoài policy không?
-- Token có thể được dùng ở sai audience không?
-- Credential đã revoke có còn hoạt động ở node khác không?
-- Recovery, support và legacy endpoint có áp dụng cùng policy không?
+- Are passwords created and stored properly?
+- Are compromised credentials rejected?
+- Does enrollment/removal require step-up authentication?
+- Can a weak factor substitute for a strong factor outside policy?
+- Can a token be used for the wrong audience?
+- Do revoked credentials still work on other nodes?
+- Do recovery, support, and legacy endpoints enforce the same policy?
 
-Mục tiêu là xác minh policy được thực thi xuyên suốt hệ thống, không chỉ tại màn hình login.
+The goal is to verify that the policy is enforced system-wide, not just on the login screen.
 
-## 2. Phân biệt credential, authenticator, identity và authorization
+## 2. Distinguishing credentials, authenticators, identities, and authorization
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity** | Chủ thể được hệ thống biểu diễn. | User subject, workload principal. |
-| **Credential** | Bằng chứng hoặc vật liệu bí mật dùng để chứng minh quyền kiểm soát. | Password, private key, API key. |
-| **Authenticator** | Thiết bị/phần mềm hoặc cơ chế tạo bằng chứng xác thực. | Passkey authenticator, TOTP app, security key. |
-| **Authentication policy** | Quy định credential/factor nào được chấp nhận trong ngữ cảnh nào. | Admin cần phishing-resistant MFA. |
-| **Authentication assurance** | Mức tin cậy của quy trình xác thực theo policy/profile. | Step-up gần đây với user verification. |
-| **Authorization** | Quyết định principal được làm gì trên resource nào. | User được đọc hồ sơ thuộc tenant của mình. |
+| **Identity** | The subject represented by the system. | User subject, workload principal. |
+| **Credential** | Evidence or secret material used to prove control. | Password, private key, API key. |
+| **Authenticator** | Device/software or mechanism generating authentication evidence. | Passkey authenticator, TOTP app, security key. |
+| **Authentication policy** | Rules specifying which credentials/factors are accepted in which contexts. | Admins require phishing-resistant MFA. |
+| **Authentication assurance** | Level of confidence in the authentication process per policy/profile. | Recent step-up with user verification. |
+| **Authorization** | Decision on what a principal can do on which resources. | User can read profiles belonging to their tenant. |
 
-Một credential hợp lệ không tự cấp quyền truy cập mọi resource. Ngược lại, một user có role phù hợp vẫn không được bỏ qua yêu cầu xác thực khi credential hoặc session không đáp ứng policy.
+A valid credential does not automatically grant access to every resource. Conversely, a user with an appropriate role still cannot bypass authentication requirements when their credential or session does not satisfy the policy.
 
-### Không gộp các yếu tố khác bản chất
+### Do not conflate factors of the same nature
 
-Hai password khác nhau vẫn thuộc cùng loại factor knowledge. Password cộng với một câu hỏi bí mật không nhất thiết tạo MFA độc lập. Việc kiểm thử phải xác minh factor thực sự khác loại và độc lập theo thiết kế, không chỉ đếm số bước giao diện.
+Two different passwords still belong to the same knowledge factor type. A password plus a security question does not necessarily create independent MFA. Testing must verify that factors are genuinely of different categories and independent by design, rather than merely counting UI steps.
 
-## 3. Xác định phạm vi và tài sản kiểm thử
+## 3. Defining scope and test assets
 
-Trước khi viết test case, lập bản đồ nơi credential được tạo, xác minh, lưu, truyền và thu hồi.
+Before writing test cases, map where credentials are created, verified, stored, transmitted, and revoked.
 
 ~~~mermaid
 flowchart TD
@@ -90,533 +90,533 @@ flowchart TD
     V --> L
 ~~~
 
-### Tài sản cần xem xét
+### Assets to consider
 
-- Password verifier, salt và pepper reference.
-- Passkey credential ID, public key và authenticator metadata.
-- TOTP seed, OTP challenge state và recovery code.
-- Certificate, trust bundle, private key reference và revocation state.
-- API key verifier, key ID, scope, owner và expiry.
-- OAuth client credential, access token và refresh-token family.
-- Session identifier, session store và device binding.
-- Workload identity, service account và role mapping.
-- Recovery email/phone và support approval.
-- Policy configuration, exception, allowlist và version.
-- Audit event, policy decision và test evidence.
+- Password verifiers, salts, and pepper references.
+- Passkey credential IDs, public keys, and authenticator metadata.
+- TOTP seeds, OTP challenge states, and recovery codes.
+- Certificates, trust bundles, private key references, and revocation states.
+- API key verifiers, key IDs, scopes, owners, and expiries.
+- OAuth client credentials, access tokens, and refresh-token families.
+- Session identifiers, session stores, and device bindings.
+- Workload identities, service accounts, and role mappings.
+- Recovery emails/phones and support approvals.
+- Policy configurations, exceptions, allowlists, and versions.
+- Audit events, policy decisions, and test evidence.
 
-### Phạm vi phải ghi rõ
+### Scope to specify explicitly
 
-- Environment: local, test, staging hoặc production được phê duyệt.
-- Principal: user thường, admin, service, partner, tenant.
-- Credential type và authentication method.
-- Endpoint, API, UI, background job và legacy path.
-- Policy version, feature flag và configuration source.
-- Data classification và tác động nếu test thất bại.
+- Environment: local, test, staging, or approved production.
+- Principal: regular user, admin, service, partner, tenant.
+- Credential type and authentication method.
+- Endpoints, APIs, UI, background jobs, and legacy paths.
+- Policy version, feature flags, and configuration sources.
+- Data classification and impact if tests fail.
 
-Không chạy test phá hủy, brute force tải lớn hoặc revoke hàng loạt trên production nếu không có phê duyệt, giới hạn và kế hoạch khôi phục.
+Do not run destructive tests, high-volume brute force, or bulk revocations in production without approval, bounds, and a rollback plan.
 
-## 4. Chuyển policy thành yêu cầu có thể kiểm thử
+## 4. Translating policies into testable requirements
 
-Policy viết bằng ngôn ngữ tự nhiên thường mơ hồ. Hãy chuyển thành điều kiện, phạm vi và expected result cụ thể.
+Policies written in natural language are often ambiguous. Translate them into specific conditions, scopes, and expected results.
 
-### Ví dụ chuyển đổi
+### Conversion examples
 
-| Policy statement | Điều kiện kiểm thử | Expected result |
+| Policy statement | Test condition | Expected result |
 | --- | --- | --- |
-| Admin phải dùng phishing-resistant MFA. | Admin chỉ có password hoặc password + SMS. | Không được hoàn tất login đặc quyền; yêu cầu factor được chấp nhận. |
-| API key có expiry. | Dùng key trước và sau thời điểm hết hạn. | Trước expiry được phép theo scope; sau expiry bị từ chối. |
-| Password nằm trong blocklist bị cấm. | Đặt password test thuộc danh sách bị cấm. | Server từ chối và không lưu verifier mới. |
-| Session revoke phải có hiệu lực. | Dùng session reference sau khi revoke. | API từ chối request theo SLA. |
-| Certificate phải có đúng purpose. | Dùng certificate sai EKU hoặc SAN mapping. | Authentication bị từ chối. |
-| Recovery không bypass MFA. | Dùng recovery flow để thay factor cho admin. | Yêu cầu assurance/approval theo policy. |
+| Admins must use phishing-resistant MFA. | Admin has only password or password + SMS. | Privileged login cannot complete; an accepted factor is required. |
+| API keys have an expiry. | Use key before and after expiration timestamp. | Allowed per scope before expiry; rejected after expiry. |
+| Passwords on the blocklist are prohibited. | Set a test password belonging to the banned list. | Server rejects and does not store a new verifier. |
+| Session revocation must take effect. | Use session reference after revocation. | API rejects request within SLA. |
+| Certificates must have the right purpose. | Use certificate with wrong EKU or SAN mapping. | Authentication is rejected. |
+| Recovery must not bypass MFA. | Use recovery flow to replace factor for an admin. | Requires assurance/approval per policy. |
 
-### Mỗi policy cần các thuộc tính
+### Attributes each policy needs
 
-- Policy ID và version.
-- Principal/role/tenant áp dụng.
+- Policy ID and version.
+- Applicable principals/roles/tenants.
 - Credential type.
-- Preconditions và exception.
+- Preconditions and exceptions.
 - Enforcement point.
 - Expected deny/allow behavior.
-- Audit event cần phát sinh.
-- Owner và thời điểm hiệu lực.
-- Test ID và evidence.
-- Cách xử lý khi dependency unavailable.
+- Audit events to emit.
+- Owner and effective date.
+- Test ID and evidence.
+- Handling when dependencies are unavailable.
 
-Không chỉ kiểm thử policy engine. Cần xác minh mọi endpoint và service thật sự gọi policy đúng version.
+Do not test only the policy engine. Verify that every endpoint and service actually calls the right version of the policy.
 
-## 5. Ma trận credential policy
+## 5. Credential policy matrix
 
-Một ma trận giúp phát hiện vùng chưa có test hoặc chỉ được test qua một đường truy cập.
+A matrix helps uncover areas lacking tests or tested through only a single access path.
 
 | Credential | Create/enroll | Verify/use | Rotate/change | Revoke/recover |
 | --- | --- | --- | --- | --- |
-| Password | Strength, blocklist, confirmation. | Correct/incorrect, rate limit. | Change, history, reset. | Disable/reset và session response. |
-| TOTP/push MFA | Bind đúng account và challenge. | Valid, invalid, expired, replay. | Re-enroll, factor replacement. | Remove, recovery và audit. |
-| Passkey | Challenge, origin, RP ID, user verification. | Assertion signature và challenge. | Add/remove credential. | Revoke, lost device recovery. |
-| Certificate | Issuer, SAN, EKU, key binding. | Chain, expiry, revocation. | Renew, key rollover. | Revoke và trust update. |
-| API key/client secret | Entropy, owner, scope. | Scope, tenant, expiry. | Overlap rotation. | Revoke và usage review. |
+| Password | Strength, blocklist, confirmation. | Correct/incorrect, rate limit. | Change, history, reset. | Disable/reset and session response. |
+| TOTP/push MFA | Bind to right account and challenge. | Valid, invalid, expired, replay. | Re-enroll, factor replacement. | Remove, recovery, and audit. |
+| Passkey | Challenge, origin, RP ID, user verification. | Assertion signature and challenge. | Add/remove credential. | Revoke, lost device recovery. |
+| Certificate | Issuer, SAN, EKU, key binding. | Chain, expiry, revocation. | Renew, key rollover. | Revoke and trust update. |
+| API key/client secret | Entropy, owner, scope. | Scope, tenant, expiry. | Overlap rotation. | Revoke and usage review. |
 | Access/refresh token | Issuance policy. | Issuer, audience, scope, time. | Refresh/rotation. | Grant/session revoke. |
 | Session | Session creation and cookie policy. | Binding, timeout, access. | Rotate/renew. | Logout, revoke, global sign-out. |
 | Workload identity | Provisioning/attestation. | Principal and audience. | Certificate/token renewal. | Deprovision and deny. |
 | Recovery credential | Channel verification and issuance. | One-time and purpose-bound. | Regenerate/change channel. | Consume, expire, revoke. |
 
-## 6. Thiết kế test case và test oracle
+## 6. Test case design and test oracles
 
-Một test case cần cho biết điều kiện đầu, hành động, kết quả mong đợi và bằng chứng.
+A test case must specify initial conditions, actions, expected results, and evidence.
 
-### Cấu trúc test case
+### Test case structure
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Test ID | Định danh ổn định. |
-| Policy ID/version | Quy tắc đang kiểm tra. |
-| Principal fixture | User/service/role/tenant giả lập. |
-| Credential fixture | Credential test và trạng thái. |
-| Preconditions | Account, session, policy và dependency state. |
-| Steps | Các thao tác theo thứ tự. |
-| Expected result | Allow, deny, challenge hoặc state transition. |
-| Security invariant | Điều kiện không được vi phạm. |
-| Evidence | Response đã redact, event ID, audit reference. |
-| Cleanup | Revoke fixture, xóa session và reset state. |
+| Test ID | Stable identifier. |
+| Policy ID/version | Rule being tested. |
+| Principal fixture | Synthetic user/service/role/tenant. |
+| Credential fixture | Test credential and state. |
+| Preconditions | Account, session, policy, and dependency state. |
+| Steps | Ordered sequence of operations. |
+| Expected result | Allow, deny, challenge, or state transition. |
+| Security invariant | Condition that must not be violated. |
+| Evidence | Redacted response, event ID, audit reference. |
+| Cleanup | Revoke fixtures, delete sessions, and reset state. |
 
 ### Test oracle
 
-Test oracle là tiêu chí xác định kết quả đúng. Ví dụ, sau khi revoke API key:
+A test oracle is the criterion determining the correct outcome. For example, after revoking an API key:
 
-- API request bằng key cũ bị từ chối.
-- Key mới hoạt động theo scope đã cấp.
-- Audit ghi revoke thành công.
-- Usage counter của key cũ không tăng do request bị chặn.
-- Các replica không tiếp tục chấp nhận key cũ ngoài revocation SLA.
+- API requests using the old key are rejected.
+- The new key works within its granted scope.
+- Audit records successful revocation.
+- Usage counter of the old key does not increment from blocked requests.
+- Replicas do not continue accepting the old key beyond the revocation SLA.
 
-Chỉ kiểm tra HTTP status là chưa đủ nếu cần xác minh state, audit và downstream behavior.
+Checking only HTTP status is insufficient when state, audit, and downstream behavior must be verified.
 
-## 7. Kiểm thử password policy
+## 7. Testing password policies
 
-Password policy cần cân bằng khả năng chống đoán với khả năng sử dụng và hỗ trợ password manager.
+Password policies must balance guess resistance against usability and password manager support.
 
-### Các điều kiện nên kiểm thử
+### Conditions to test
 
-- Độ dài tối thiểu/tối đa theo policy.
-- Unicode, ký tự đặc biệt, khoảng trắng và normalization.
-- Password dài được xử lý mà không bị truncate âm thầm.
-- Blocklist chứa password phổ biến hoặc đã biết bị lộ.
-- Password mới không được trùng password hiện tại nếu policy cấm.
-- Password confirmation không tạo side channel.
-- Password reset/change yêu cầu xác minh đủ mạnh.
-- Rate limit cho password verification.
-- Account disabled/suspended không thể xác thực chỉ nhờ password đúng.
-- Password change được áp dụng nhất quán ở API, web và mobile.
+- Minimum/maximum length per policy.
+- Unicode, special characters, whitespace, and normalization.
+- Long passwords are processed without silent truncation.
+- Blocklist containing common or known breached passwords.
+- New password cannot match the current password if policy forbids it.
+- Password confirmation does not create a side channel.
+- Password reset/change requires sufficiently strong verification.
+- Rate limits for password verification.
+- Disabled/suspended accounts cannot authenticate solely with a correct password.
+- Password changes apply consistently across API, web, and mobile.
 
-### Độ dài và thành phần
+### Length and composition
 
-Không nên kiểm thử theo giả định mọi password phải có một bộ ký tự viết hoa, số và ký hiệu cố định nếu policy hiện hành không yêu cầu. Hãy xác minh yêu cầu thực tế, ưu tiên độ dài, blocklist, password manager support và chống guessing.
+Do not test under the assumption that every password must contain a fixed set of uppercase letters, digits, and symbols if current policy does not require it. Verify actual requirements, prioritizing length, blocklists, password manager support, and anti-guessing.
 
-Giới hạn tối đa phải đủ lớn để không cản passphrase hợp lệ nhưng cũng phải chống request quá dài gây tiêu thụ tài nguyên. Test các giá trị sát boundary và Unicode encoding.
+Maximum limits must be large enough not to hinder valid passphrases while protecting against overly long requests causing resource exhaustion. Test values near boundaries and Unicode encodings.
 
 ### Expiration
 
-Không mặc định password phải đổi định kỳ nếu không có dấu hiệu compromise hoặc yêu cầu policy cụ thể. Nếu tổ chức có expiration, kiểm tra cảnh báo, grace period, reset flow, session handling và khả năng tránh lockout ngoài ý muốn.
+Do not assume passwords must expire periodically unless there are signs of compromise or a specific policy requirement. If the organization enforces expiration, test warnings, grace periods, reset flows, session handling, and avoidance of unintended lockouts.
 
-## 8. Kiểm thử password verifier và lưu trữ
+## 8. Testing password verifiers and storage
 
-Password verifier cần dùng password hashing chuyên dụng, salt riêng và cấu hình phù hợp với threat model.
+Password verifiers must use dedicated password hashing, unique salts, and configurations matching the threat model.
 
-### Kiểm thử
+### Tests
 
-- Password không lưu plaintext hoặc reversible encryption.
-- Mỗi password có salt riêng.
-- Dùng password hashing phù hợp như Argon2id hoặc lựa chọn đã được tổ chức phê duyệt.
-- Cost/work factor được cấu hình và có thể nâng cấp.
-- Pepper nếu sử dụng được quản lý tách khỏi database.
-- Không ghi password hoặc verifier nhạy cảm vào log/trace.
-- Timing và error response không tiết lộ password correctness ngoài policy.
-- Password change tạo verifier mới và không làm mất account mapping.
-- Migration từ thuật toán cũ không hạ cost hoặc giữ verifier yếu vô thời hạn.
-- Backup/restore giữ được khả năng xác minh mà không lộ pepper/key.
+- Passwords are not stored in plaintext or reversible encryption.
+- Each password has a unique salt.
+- Appropriate password hashing such as Argon2id or an organization-approved choice is used.
+- Cost/work factors are configured and upgradable.
+- Pepper, if used, is managed separately from the database.
+- Sensitive passwords or verifiers are never written to logs/traces.
+- Timing and error responses do not reveal password correctness outside policy.
+- Password changes create a new verifier without breaking account mappings.
+- Migrations from legacy algorithms do not downgrade cost or retain weak verifiers indefinitely.
+- Backup/restore preserves verification capability without exposing peppers/keys.
 
-### Kiểm thử migration
+### Testing migrations
 
-Một số hệ thống nâng cấp verifier sau khi người dùng đăng nhập thành công. Test cần xác minh:
+Some systems upgrade verifiers after a user logs in successfully. Tests must verify:
 
-1. Password đúng với verifier cũ được chấp nhận.
-2. Sau xác thực, verifier được nâng cấp theo policy.
-3. Password sai không kích hoạt rehash.
-4. Hai login đồng thời không ghi đè verifier mới bằng verifier cũ.
-5. Lỗi KMS/pepper provider có behavior fail policy rõ.
+1. A correct password against the old verifier is accepted.
+2. After authentication, the verifier is upgraded per policy.
+3. A wrong password does not trigger rehashing.
+4. Two concurrent logins do not overwrite the new verifier with the old verifier.
+5. KMS/pepper provider failures follow explicit fail-policy behavior.
 
-Không tự viết thuật toán password hashing trong test harness. Dùng implementation đã được kiểm chứng và fixture riêng.
+Do not implement password hashing algorithms yourself in the test harness. Use vetted implementations and dedicated fixtures.
 
-## 9. Kiểm thử MFA policy
+## 9. Testing MFA policies
 
-MFA policy cần xác định factor được chấp nhận theo principal, transaction và risk.
+MFA policies must specify accepted factors by principal, transaction, and risk.
 
 ### Enrollment
 
-- Chỉ account đã được xác minh mới thêm factor.
-- Enrollment yêu cầu authentication context phù hợp.
-- Challenge gắn đúng user, session và transaction.
-- Factor mới không tự nâng quyền trước khi xác minh.
-- Thêm hoặc xóa factor tạo audit event.
-- Admin account không thể chọn fallback yếu hơn policy.
+- Only verified accounts may add factors.
+- Enrollment requires an appropriate authentication context.
+- Challenges bind to the right user, session, and transaction.
+- New factors do not elevate privileges before verification.
+- Adding or removing factors emits audit events.
+- Admin accounts cannot choose fallbacks weaker than policy.
 
 ### Verification
 
-- OTP đúng, sai, hết hạn và đã dùng.
-- Push approve, deny, timeout và challenge replay.
-- Number matching/context được kiểm tra nếu triển khai.
-- Giới hạn retry và resend.
-- Không chấp nhận OTP của account khác.
-- Không hoàn tất login khi factor bắt buộc thất bại.
-- Concurrent request không consume một challenge nhiều lần.
+- Correct, wrong, expired, and already-used OTPs.
+- Push approve, deny, timeout, and challenge replay.
+- Number matching/context is checked if deployed.
+- Retry and resend limits.
+- OTPs from other accounts are not accepted.
+- Login cannot complete when a required factor fails.
+- Concurrent requests cannot consume one challenge multiple times.
 
 ### Factor independence
 
-Password + security question vẫn là hai yếu tố cùng nhóm knowledge. Test policy phải xác minh factor thuộc nhóm hoặc profile được chấp nhận, thay vì chỉ đếm số màn hình.
+Password + security question are still two factors from the same knowledge category. Policy tests must verify that factors belong to accepted categories or profiles rather than just counting screens.
 
 ### Fallback
 
-- Fallback có yêu cầu assurance tương đương hoặc được policy cho phép.
-- SMS/email OTP không âm thầm thay thế phishing-resistant MFA cho admin.
-- Recovery code one-time và có thể revoke/regenerate.
-- Support override có approval, expiry và audit.
-- Không có legacy endpoint bỏ qua MFA.
+- Fallbacks require equivalent assurance or are explicitly allowed by policy.
+- SMS/email OTP does not silently replace phishing-resistant MFA for admins.
+- Recovery codes are one-time use and revocable/regenerable.
+- Support overrides have approvals, expiry, and audit trails.
+- No legacy endpoints bypass MFA.
 
-## 10. Kiểm thử passkey và WebAuthn policy
+## 10. Testing passkey and WebAuthn policies
 
-Passkey policy phải kiểm tra registration, authentication, lifecycle và account recovery.
+Passkey policies must test registration, authentication, lifecycle, and account recovery.
 
 ### Registration
 
-- Challenge mới, ngẫu nhiên và có thời hạn.
-- Origin khớp RP origin đã cấu hình.
-- RP ID hash đúng.
-- Registration gắn với đúng account đã xác thực.
-- Public key và credential ID được lưu đúng subject.
-- User verification đáp ứng policy.
-- Attestation được xử lý theo policy; không mặc định mọi attestation đều phải được tin.
-- Duplicate credential và credential format sai bị xử lý an toàn.
-- Enrollment event và notification được phát sinh.
+- Fresh, random, time-limited challenges.
+- Origin matches the configured RP origin.
+- RP ID hash is accurate.
+- Registration binds to the right authenticated account.
+- Public key and credential ID are stored for the right subject.
+- User verification satisfies policy.
+- Attestation is handled per policy; never assume all attestations must be trusted by default.
+- Duplicate credentials and invalid credential formats are handled safely.
+- Enrollment events and notifications are emitted.
 
 ### Authentication
 
-- Assertion signature hợp lệ.
-- Challenge chưa dùng và chưa hết hạn.
-- Origin/RP ID đúng.
-- Credential thuộc account hoặc discoverable flow được xử lý theo policy.
-- User presence/user verification đúng yêu cầu.
-- Assertion replay bị từ chối.
-- Credential đã revoke không được chấp nhận.
-- Credential counter được diễn giải theo loại authenticator/profile; không coi giá trị bằng 0 tự động là bằng chứng clone.
+- Valid assertion signature.
+- Unused and unexpired challenge.
+- Correct origin/RP ID.
+- Credential belongs to the account or discoverable flow is handled per policy.
+- User presence/user verification meets requirements.
+- Assertion replay is rejected.
+- Revoked credentials are rejected.
+- Credential counter is interpreted according to authenticator type/profile; do not treat a value of 0 as automatic proof of cloning.
 
 ### Policy downgrade
 
-Nếu account yêu cầu passkey hoặc phishing-resistant factor, test các đường password-only, email link, support reset và legacy login. Mọi đường fallback phải tuân thủ policy đã định nghĩa.
+If an account requires passkeys or phishing-resistant factors, test password-only, email link, support reset, and legacy login paths. All fallback paths must comply with defined policies.
 
-## 11. Kiểm thử certificate policy
+## 11. Testing certificate policies
 
-Certificate có thể xác thực workload, client hoặc người dùng tùy kiến trúc. Cần kiểm tra cả PKI validation lẫn mapping identity.
+Certificates can authenticate workloads, clients, or users depending on the architecture. Both PKI validation and identity mapping must be tested.
 
 ### Certificate validation
 
-- Chain tới CA được tin cậy.
-- Validity period và clock skew.
+- Chain to a trusted CA.
+- Validity period and clock skew.
 - Subject Alternative Name (SAN) mapping.
-- Extended Key Usage (EKU) phù hợp mục đích.
-- Key usage và key algorithm theo policy.
-- Revocation qua CRL/OCSP hoặc cơ chế trạng thái tương ứng.
-- Issuer và trust domain đúng environment.
-- Certificate không được dùng nhầm giữa staging và production.
+- Extended Key Usage (EKU) matches purpose.
+- Key usage and key algorithm comply with policy.
+- Revocation via CRL/OCSP or equivalent status mechanism.
+- Issuer and trust domain match the environment.
+- Certificates cannot be misused across staging and production.
 
 ### Lifecycle
 
-- Provisioning certificate cho đúng workload.
-- Private key được bảo vệ và không export ngoài policy.
-- Renewal trước expiry.
-- Key rotation và overlap.
-- Revoke certificate bị compromise.
-- Xác minh connection/token cũ không còn được chấp nhận theo SLA.
-- Audit ghi issuer, serial/fingerprint reference và action mà không log private key.
+- Provisioning certificates to the right workload.
+- Private keys are protected and not exported outside policy.
+- Renewal prior to expiry.
+- Key rotation and overlap.
+- Revocation of compromised certificates.
+- Verification that old connections/tokens are no longer accepted within SLA.
+- Audit records issuer, serial/fingerprint reference, and action without logging private keys.
 
 ### Negative tests
 
-Dùng certificate hết hạn, sai SAN, sai EKU, chain không tin cậy, revoked và certificate của workload khác. Expected result là từ chối ở đúng trust boundary.
+Use expired certificates, wrong SANs, wrong EKUs, untrusted chains, revoked certificates, and certificates from other workloads. Expected result is rejection at the proper trust boundary.
 
-## 12. Kiểm thử API key và client secret policy
+## 12. Testing API key and client secret policies
 
-API key thường là bearer secret; client secret cũng cần được bảo vệ như credential.
+API keys are typically bearer secrets; client secrets also require protection as credentials.
 
 ### Creation
 
-- Entropy đủ theo thiết kế.
-- Key ID tách khỏi secret value.
-- Secret chỉ hiển thị theo cơ chế an toàn.
-- Owner, purpose, environment, tenant và scope được ghi nhận.
-- Expiry/rotation policy rõ.
-- Secret verifier được lưu phù hợp, không cần lưu plaintext nếu thiết kế cho phép hash.
+- Sufficient entropy by design.
+- Key ID separated from secret value.
+- Secret displayed only via secure mechanisms.
+- Owner, purpose, environment, tenant, and scope are recorded.
+- Explicit expiry/rotation policy.
+- Secret verifier stored appropriately, avoiding plaintext if hashing is supported by design.
 
 ### Usage
 
-- Chỉ endpoint và scope đã cấp được phép.
-- Tenant/resource được kiểm tra.
-- Key hết hạn hoặc disabled bị từ chối.
-- Rate limit theo client/key.
-- Không truyền key qua URL/query string.
-- Không log secret hoặc authorization header.
-- Không chấp nhận key của environment khác.
+- Only granted endpoints and scopes are permitted.
+- Tenant/resource checks enforced.
+- Expired or disabled keys are rejected.
+- Rate limits per client/key.
+- Keys are not passed via URL/query string.
+- Secrets or authorization headers are not logged.
+- Keys from other environments are rejected.
 
-### Rotation và revoke
+### Rotation and revocation
 
-- Key mới được tạo trước khi key cũ hết hạn nếu có overlap.
-- Client chuyển sang key mới.
-- Usage của key cũ được theo dõi.
-- Revoke key cũ làm request mới bị từ chối.
-- Secret xuất hiện trong repository/log phải được coi là compromise.
-- Owner được thông báo qua kênh tin cậy khi key bị revoke.
+- New key created before old key expires if overlap is used.
+- Clients switch to the new key.
+- Usage of the old key is monitored.
+- Revoking the old key causes new requests to be rejected.
+- Any secret appearing in repositories/logs must be treated as compromised.
+- Owners are notified via trusted channels when a key is revoked.
 
-## 13. Kiểm thử access token và refresh token policy
+## 13. Testing access token and refresh token policies
 
-Token policy xác định issuer, audience, scope, thời hạn, binding và vòng đời grant.
+Token policies define issuer, audience, scope, lifetime, binding, and grant lifecycle.
 
-### Access token
+### Access tokens
 
-- Signature hoặc introspection được xác minh.
-- Issuer chính xác.
-- Audience đúng resource server.
-- Exp/nbf và clock skew theo policy.
-- Token type/profile phù hợp.
-- Scope đủ cho action nhưng không rộng quá mức.
-- Tenant/resource context được xác minh.
-- ID token không bị dùng thay access token.
-- Sender constraint được kiểm tra nếu token bound với certificate/DPoP key.
+- Signature or introspection is verified.
+- Exact issuer.
+- Audience matches the resource server.
+- `exp`/`nbf` and clock skew per policy.
+- Appropriate token type/profile.
+- Scopes sufficient for the action without over-privileging.
+- Tenant/resource context verified.
+- ID tokens cannot be used in place of access tokens.
+- Sender constraints checked if tokens are bound to a certificate/DPoP key.
 
-### Refresh token
+### Refresh tokens
 
-- Gắn đúng client/session/user theo grant.
-- Rotation hoạt động theo policy.
-- Reuse detection phát hiện token cũ đã rotate.
-- Revocation của family có hiệu lực.
-- Expiry và inactivity timeout được thực thi.
-- Client không thể refresh grant đã bị disable.
-- Token không xuất hiện trong log hoặc URL.
+- Bound to the right client/session/user per grant.
+- Rotation works per policy.
+- Reuse detection catches rotated old tokens.
+- Family revocation takes effect.
+- Expiry and inactivity timeouts are enforced.
+- Clients cannot refresh disabled grants.
+- Tokens do not appear in logs or URLs.
 
 ### Policy consistency
 
-API Gateway và resource server không được có cách hiểu khác nhau về issuer, audience hoặc scope. Test trực tiếp từng resource server và đường bypass gateway nếu kiến trúc cho phép.
+API gateways and resource servers must not interpret issuer, audience, or scopes differently. Test each resource server directly and check gateway-bypass paths if the architecture permits them.
 
-## 14. Kiểm thử session credential policy
+## 14. Testing session credential policies
 
-Session ID/cookie là credential bearer trong nhiều web application.
+Session IDs/cookies serve as bearer credentials in many web applications.
 
-### Cookie policy
+### Cookie policies
 
-- Secure chỉ gửi qua HTTPS.
-- HttpOnly hạn chế JavaScript đọc cookie.
-- SameSite phù hợp flow.
-- Domain/Path tối thiểu.
-- Prefix __Host- hoặc __Secure- nếu điều kiện sử dụng đáp ứng.
-- Không đưa session ID vào URL.
-- Không lưu raw cookie trong log/trace.
+- `Secure` sent only over HTTPS.
+- `HttpOnly` restricts JavaScript from reading cookies.
+- `SameSite` fits the flow.
+- Minimal `Domain`/`Path`.
+- `__Host-` or `__Secure-` prefixes if usage conditions are met.
+- Never place session IDs in URLs.
+- Never store raw cookies in logs/traces.
 
 ### Session lifecycle
 
-- Session ID rotate sau login và step-up phù hợp.
-- Anonymous session cũ không được dùng như authenticated session.
-- Idle timeout và absolute timeout được thực thi.
-- Logout revoke ở server-side.
-- Password reset hoặc account suspension xử lý session theo policy.
-- Session concurrency/device limit hoạt động đúng.
-- Session cũ bị từ chối sau revoke trong SLA.
-- Refresh/renew không kéo dài session vượt policy.
+- Session ID rotates after login and appropriate step-ups.
+- Old anonymous sessions cannot be used as authenticated sessions.
+- Idle timeouts and absolute timeouts are enforced.
+- Logout revokes server-side.
+- Password resets or account suspensions handle sessions per policy.
+- Session concurrency/device limits work properly.
+- Old sessions are rejected after revocation within SLA.
+- Refresh/renewal does not extend sessions past policy limits.
 
-### Boundary test
+### Boundary tests
 
-Test thời điểm ngay trước, đúng và ngay sau expiry; clock skew; nhiều request đồng thời; session store outage; node cache cũ; logout lặp và back-button behavior.
+Test right before, at, and right after expiry; clock skew; concurrent requests; session store outages; stale node caches; repeated logouts; and back-button behavior.
 
-## 15. Kiểm thử workload identity và service credential policy
+## 15. Testing workload identity and service credential policies
 
-Workload identity cần được kiểm tra như một principal riêng, không dùng chung với user identity.
+Workload identities must be tested as distinct principals, separate from user identities.
 
-### Provisioning và attestation
+### Provisioning and attestation
 
-- Workload chỉ nhận identity từ platform/provider được tin cậy.
-- Subject, namespace, service account và environment được allowlist.
-- Pod/workload giả mạo không lấy được identity.
-- Token/certificate có audience đúng service.
-- Identity của dev/staging không được chấp nhận ở production.
-- Workload decommission làm credential bị revoke.
+- Workloads only receive identities from trusted platforms/providers.
+- Subject, namespace, service account, and environment are allowlisted.
+- Spoofed pods/workloads cannot obtain identities.
+- Tokens/certificates have the target service audience.
+- Dev/staging identities are rejected in production.
+- Decommissioning a workload revokes its credentials.
 
 ### Usage
 
-- Service chỉ gọi API trong allowlist.
-- Scope không vượt nhiệm vụ.
-- Secret manager chỉ cấp secret đúng workload.
-- mTLS peer identity được xác minh.
-- Token exchange giữ subject/actor và không nâng quyền.
-- Credential rotation không tạo khoảng trống xác thực.
+- Services call only allowlisted APIs.
+- Scopes do not exceed responsibilities.
+- Secret managers issue secrets only to the right workloads.
+- mTLS peer identities are verified.
+- Token exchanges preserve subject/actor without privilege escalation.
+- Credential rotation does not leave authentication gaps.
 
-### Negative test
+### Negative tests
 
-Thử workload sai namespace, service account, issuer, audience, certificate hoặc deployment identity. API phải từ chối và phát audit event phù hợp.
+Test workloads with wrong namespaces, service accounts, issuers, audiences, certificates, or deployment identities. APIs must reject and emit appropriate audit events.
 
-## 16. Kiểm thử recovery và credential replacement
+## 16. Testing recovery and credential replacement
 
-Recovery là một phần của credential policy, không phải chức năng hỗ trợ tách biệt.
+Recovery is part of credential policy, not an isolated support function.
 
 ### Password recovery
 
-- Reset token đủ entropy, TTL ngắn và one-time.
-- Token gắn đúng account và purpose.
-- Token đã dùng/hết hạn bị từ chối.
-- Reset request không tiết lộ account existence.
-- Password mới tuân thủ policy và blocklist.
-- Session/token cũ được xử lý theo policy.
-- Notification được gửi tới channel đã xác minh.
+- Reset tokens have sufficient entropy, short TTL, and one-time use.
+- Tokens bind to the right account and purpose.
+- Used/expired tokens are rejected.
+- Reset requests do not reveal account existence.
+- New passwords comply with policy and blocklists.
+- Old sessions/tokens are handled per policy.
+- Notifications are sent to verified channels.
 
 ### MFA/passkey recovery
 
-- Recovery proof phù hợp assurance của account.
-- Không tự động bỏ MFA cho admin chỉ bằng email/phone yếu.
-- Recovery code one-time và có thể regenerate.
-- Thay đổi recovery method yêu cầu step-up/approval theo policy.
-- Support override có audit, owner và expiry.
-- Authenticator cũ được revoke khi thay thế theo policy.
-- Người dùng nhận notification qua channel đã đăng ký trước.
+- Recovery proof matches account assurance.
+- Never automatically drop MFA for admins using only weak email/phone checks.
+- Recovery codes are one-time and regenerable.
+- Changing recovery methods requires step-up/approval per policy.
+- Support overrides have audit trails, owners, and expiry.
+- Old authenticators are revoked upon replacement per policy.
+- Users receive notifications via previously registered channels.
 
-### Recovery không được là đường bypass
+### Recovery must not be a bypass path
 
-Test tất cả endpoint support, legacy, mobile và admin. Một policy mạnh ở login nhưng yếu ở helpdesk reset vẫn có thể dẫn tới account takeover.
+Test all support, legacy, mobile, and admin endpoints. A strong login policy paired with a weak helpdesk reset still leads to account takeover.
 
-## 17. Kiểm thử policy consistency và bypass
+## 17. Testing policy consistency and bypasses
 
-Một policy có thể được thực thi ở UI nhưng bị bỏ qua qua API hoặc endpoint cũ.
+A policy may be enforced in the UI yet bypassed through an API or legacy endpoint.
 
-### Các đường cần kiểm tra
+### Paths to test
 
-- Web login và mobile login.
-- API login và token endpoint.
+- Web login and mobile login.
+- API login and token endpoints.
 - Password reset/change.
 - MFA enrollment/removal.
 - Passkey registration/removal.
-- Account recovery và helpdesk.
-- SSO callback và federation linking.
-- Session refresh và logout.
-- Admin console và support API.
-- Background job, migration và service-to-service flow.
+- Account recovery and helpdesk.
+- SSO callbacks and federation linking.
+- Session refresh and logout.
+- Admin consoles and support APIs.
+- Background jobs, migrations, and service-to-service flows.
 
 ### Policy drift
 
-- Cùng principal nhưng endpoint khác nhau áp dụng factor khác nhau.
-- Feature flag khiến một replica dùng policy cũ.
-- Tenant override không được kiểm tra quyền.
-- Cache giữ policy đã bị thu hồi.
-- Legacy endpoint không gọi policy engine.
-- API gateway và backend hiểu scope khác nhau.
+- Different endpoints apply different factors to the same principal.
+- Feature flags cause one replica to enforce an old policy.
+- Tenant overrides lack authorization checks.
+- Caches retain revoked policies.
+- Legacy endpoints skip the policy engine.
+- API gateways and backends interpret scopes differently.
 
-Test nên so sánh policy decision theo cùng principal/context qua các entry point và version khác nhau.
+Tests should compare policy decisions for the same principal/context across different entry points and versions.
 
-## 18. Positive, negative, boundary và concurrency test
+## 18. Positive, negative, boundary, and concurrency tests
 
-Một bộ test đầy đủ cần nhiều lớp.
+A complete test suite requires multiple layers.
 
 ### Positive
 
-- Credential hợp lệ, đúng scope và còn hiệu lực.
-- Factor đủ assurance.
-- Certificate đúng trust domain.
-- API key đúng tenant.
-- Recovery hoàn tất theo policy.
+- Valid, correctly scoped, active credentials.
+- Factors meeting assurance requirements.
+- Certificates matching the trust domain.
+- API keys matching the tenant.
+- Recovery completing per policy.
 
 ### Negative
 
-- Credential sai, revoked, expired hoặc bị disable.
-- Issuer/audience/SAN/EKU sai.
-- Factor không đủ assurance.
-- Token replay hoặc refresh reuse.
-- Actor/tenant không khớp.
-- Legacy endpoint bỏ qua policy.
+- Wrong, revoked, expired, or disabled credentials.
+- Wrong issuer/audience/SAN/EKU.
+- Insufficient factor assurance.
+- Token replay or refresh reuse.
+- Actor/tenant mismatch.
+- Legacy endpoints bypassing policy.
 
 ### Boundary
 
-- Ngay trước/sau expiry.
-- Password đúng giới hạn độ dài.
-- Rate limit sát threshold.
-- Certificate sắp hết hạn.
+- Right before/after expiry.
+- Passwords at exact length limits.
+- Rate limits near thresholds.
+- Certificates nearing expiry.
 - Token clock skew.
-- Recovery token vừa được consume.
-- Policy version thay đổi trong lúc request.
+- Recovery token immediately after consumption.
+- Policy version changing mid-request.
 
 ### Concurrency
 
-- Hai request dùng cùng one-time OTP.
-- Hai request consume cùng recovery token.
-- Hai session rotate cùng lúc.
-- Credential bị revoke khi request đang xử lý.
-- Hai admin cùng thay đổi factor.
-- Nhiều replica reload policy đồng thời.
+- Two requests using the same one-time OTP.
+- Two requests consuming the same recovery token.
+- Two sessions rotating simultaneously.
+- Credential revoked while a request is in flight.
+- Two admins modifying factors simultaneously.
+- Multiple replicas reloading policies concurrently.
 
-Expected result phải định nghĩa rõ một hay nhiều request được phép thành công và state cuối cùng là gì.
+Expected results must clearly state whether one or multiple requests may succeed and what the final state must be.
 
-## 19. Resilience và failure-mode test
+## 19. Resilience and failure-mode tests
 
-Credential policy phải an toàn khi dependency lỗi.
+Credential policies must remain safe when dependencies fail.
 
-| Dependency | Failure scenario | Expected behavior cần định nghĩa |
+| Dependency | Failure scenario | Expected behavior to define |
 | --- | --- | --- |
-| Policy service | Timeout/unavailable. | Không âm thầm bỏ policy; fail behavior theo mức rủi ro. |
-| Secret manager | Không lấy được credential. | Không dùng secret hết hạn ngoài policy. |
-| KMS/HSM | Signing/decryption unavailable. | Không fallback sang key yếu hoặc hardcoded. |
-| IdP | Outage hoặc metadata stale. | Session hiện có và login mới theo policy rõ. |
-| Session store | Read/write lỗi. | Không tạo session giả; revoke semantics được bảo đảm. |
-| Certificate status | OCSP/CRL unavailable. | Theo policy fail mode, không mặc định accept mọi certificate. |
-| Audit pipeline | Broker/storage outage. | Durable queue/outbox cho event bắt buộc. |
-| Clock source | Clock skew. | Không chấp nhận token/challenge ngoài thời gian cho phép. |
+| Policy service | Timeout/unavailable. | Do not silently skip policy; fail behavior per risk level. |
+| Secret manager | Unable to retrieve credentials. | Do not use expired secrets outside policy. |
+| KMS/HSM | Signing/decryption unavailable. | Do not fall back to weak or hardcoded keys. |
+| IdP | Outage or stale metadata. | Explicit policy for existing sessions and new logins. |
+| Session store | Read/write errors. | Do not create fake sessions; revocation semantics preserved. |
+| Certificate status | OCSP/CRL unavailable. | Per policy fail mode; never accept all certificates by default. |
+| Audit pipeline | Broker/storage outage. | Durable queue/outbox for mandatory events. |
+| Clock source | Clock skew. | Do not accept tokens/challenges outside allowed windows. |
 
-Không dùng fail-open một cách mặc định chỉ để giữ availability. Với từng loại credential, xác định hậu quả của accept sai và deny nhầm.
+Do not default to fail-open just to preserve availability. For each credential type, evaluate the impact of false acceptance versus false rejection.
 
-## 20. Test fixtures và bảo vệ dữ liệu kiểm thử
+## 20. Test fixtures and protecting test data
 
-Test cần đủ đa dạng nhưng không dùng credential thật.
+Tests need sufficient diversity without using real credentials.
 
-### Fixture nên có
+### Recommended fixtures
 
-- User thường, admin, user suspended và deprovisioned.
-- User có password-only, MFA, passkey và nhiều factor.
-- User thuộc nhiều tenant.
-- Workload identity hợp lệ và giả lập không hợp lệ.
-- API key active, expired, revoked và scope hẹp.
-- Certificate valid, expired, revoked, wrong SAN/EKU.
-- Token đúng issuer/audience và token sai profile.
-- Session active, idle-expired, absolute-expired và revoked.
-- Recovery token active, expired, consumed và wrong-purpose.
+- Regular users, admins, suspended users, and deprovisioned users.
+- Users with password-only, MFA, passkeys, and multiple factors.
+- Multi-tenant users.
+- Valid and invalid synthetic workload identities.
+- Active, expired, revoked, and narrow-scoped API keys.
+- Valid, expired, revoked, wrong-SAN/EKU certificates.
+- Tokens with right issuer/audience and wrong profile.
+- Active, idle-expired, absolute-expired, and revoked sessions.
+- Active, expired, consumed, and wrong-purpose recovery tokens.
 
-### Bảo vệ fixture
+### Protecting fixtures
 
-- Dùng domain test và sandbox provider.
-- Không dùng password/token production.
-- Không đưa secret vào source hoặc test report.
-- Mask/redact browser storage và HTTP headers.
-- Xóa session, revoke key và reset account sau test.
-- Tách test tenant khỏi dữ liệu người dùng thật.
-- Hạn chế quyền CI runner và giữ audit log của test.
+- Use test domains and sandbox providers.
+- Never use production passwords/tokens.
+- Keep secrets out of source code or test reports.
+- Mask/redact browser storage and HTTP headers.
+- Delete sessions, revoke keys, and reset accounts after tests.
+- Isolate test tenants from real user data.
+- Restrict CI runner permissions and maintain test audit logs.
 
-## 21. Tự động hóa và kiểm thử trong CI/CD
+## 21. Automation and testing in CI/CD
 
-Credential policy nên có test ở nhiều tầng.
+Credential policies should have tests across multiple layers.
 
-| Tầng | Nội dung |
+| Layer | Content |
 | --- | --- |
 | Unit | Policy evaluator, expiry, scope mapping, verifier rules. |
-| Integration | Database, secret provider, IdP, session store và key service. |
-| API contract | Mọi endpoint thực thi cùng policy contract. |
-| Browser/mobile E2E | Enrollment, login, step-up, recovery và logout. |
-| Protocol conformance | WebAuthn, OIDC, SAML, mTLS và token profile. |
-| Security regression | Replay, bypass, downgrade, revoked credential. |
-| Resilience | Timeout, cache stale, rotation và dependency outage. |
-| Deployment validation | Policy version, secret injection và environment isolation. |
+| Integration | Databases, secret providers, IdPs, session stores, and key services. |
+| API contract | All endpoints enforce the same policy contract. |
+| Browser/mobile E2E | Enrollment, login, step-up, recovery, and logout. |
+| Protocol conformance | WebAuthn, OIDC, SAML, mTLS, and token profiles. |
+| Security regression | Replay, bypass, downgrade, revoked credentials. |
+| Resilience | Timeouts, stale caches, rotations, and dependency outages. |
+| Deployment validation | Policy versions, secret injection, and environment isolation. |
 
-### Pipeline gợi ý
+### Suggested pipeline
 
 ~~~mermaid
 flowchart TD
@@ -630,11 +630,11 @@ flowchart TD
     H --> I["Post-deploy policy verification"]
 ~~~
 
-Không chỉ chạy test khi code thay đổi. Policy configuration, issuer metadata, certificate trust bundle và feature flag cũng cần trigger regression test.
+Do not run tests only on code changes. Policy configurations, issuer metadata, certificate trust bundles, and feature flags must also trigger regression tests.
 
-## 22. Java: mô hình policy decision có thể kiểm thử
+## 22. Java: testable policy decision model
 
-Ví dụ minh họa một policy quyết định factor bắt buộc theo principal và action:
+Example illustrating a policy determining required factors by principal and action:
 
 ~~~java
 import java.util.Set;
@@ -684,9 +684,9 @@ public final class CredentialPolicy {
 }
 ~~~
 
-Đây là ví dụ đơn giản, không phải policy engine production. Hệ thống thực tế cần policy version, tenant, authentication freshness, risk context, factor binding, exception và audit. Không coi tên factor do client gửi là bằng chứng; verifiedFactors phải đến từ verifier đáng tin cậy.
+This is a simple example, not a production policy engine. Real systems require policy versions, tenants, authentication freshness, risk context, factor binding, exceptions, and auditing. Never treat client-submitted factor names as proof; `verifiedFactors` must come from a trusted verifier.
 
-### Test policy decision
+### Testing policy decisions
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -738,190 +738,190 @@ class CredentialPolicyTest {
 }
 ~~~
 
-Các test này chỉ kiểm tra logic ví dụ. Integration test phải xác minh factor được verifier phát hành sau khi kiểm tra chữ ký/challenge, không phải do caller tự tạo.
+These tests only verify the example logic. Integration tests must verify that factors are emitted by verifiers after checking signatures/challenges, not fabricated by callers.
 
-## 23. Audit và evidence cho credential policy test
+## 23. Audit and evidence for credential policy tests
 
-Mỗi test bảo mật cần lưu đủ bằng chứng để xác định policy đã được thực thi.
+Every security test must retain enough evidence to confirm the policy was enforced.
 
-### Evidence nên có
+### Evidence to collect
 
-- Test ID và policy ID/version.
+- Test ID and policy ID/version.
 - Principal fixture reference.
-- Credential type và trạng thái, không lưu secret.
-- Endpoint/service và environment.
+- Credential type and state, without storing secrets.
+- Endpoint/service and environment.
 - Request ID/correlation ID.
-- Expected/actual decision.
-- Reason code.
-- Audit event reference.
-- Policy version và configuration snapshot.
-- Timestamp và cleanup result.
+- Expected/actual decisions.
+- Reason codes.
+- Audit event references.
+- Policy version and configuration snapshot.
+- Timestamp and cleanup result.
 
-### Không lưu
+### Do not store
 
-- Password thật hoặc test password trong report chia sẻ.
-- OTP, recovery code, token, cookie và private key.
-- Raw HTTP Authorization header.
-- Secret manager response.
+- Real passwords or test passwords in shared reports.
+- OTPs, recovery codes, tokens, cookies, and private keys.
+- Raw HTTP Authorization headers.
+- Secret manager responses.
 - Full certificate private key material.
 
-Nếu cần chứng minh credential bị từ chối, lưu reference/hash an toàn hoặc fixture ID; không lưu chính credential có thể sử dụng.
+If proving a credential was rejected is necessary, store safe references/hashes or fixture IDs; never store actual usable credentials.
 
-## 24. Đánh giá finding và báo cáo
+## 24. Evaluating findings and reporting
 
-Finding cần nêu policy nào bị vi phạm, điều kiện khai thác và tác động.
+Findings must identify the violated policy, exploitation conditions, and impact.
 
-| Mức | Ví dụ |
+| Level | Example |
 | --- | --- |
-| Critical | Có thể bypass xác thực hoặc policy MFA trên nhiều account đặc quyền; credential có quyền rộng bị chấp nhận toàn hệ thống. |
-| High | Recovery bypass, revoked token/session vẫn truy cập dữ liệu nhạy cảm, workload identity bị giả mạo. |
-| Medium | Policy inconsistency ở endpoint phụ, expiry/rotation vượt SLA, rate limit yếu trong phạm vi giới hạn. |
-| Low | Audit field thiếu hoặc thông báo policy không rõ nhưng không tạo bypass trực tiếp. |
-| Informational | Cải thiện coverage, testability hoặc tài liệu policy. |
+| Critical | Authentication or MFA policy bypass across multiple privileged accounts; broad-privilege credential accepted system-wide. |
+| High | Recovery bypass, revoked token/session still accesses sensitive data, workload identity spoofed. |
+| Medium | Policy inconsistency on secondary endpoints, expiry/rotation exceeding SLA, weak rate limiting within bounded scope. |
+| Low | Missing audit fields or unclear policy messages without direct bypass. |
+| Informational | Improvements to coverage, testability, or policy documentation. |
 
-Severity cần xét principal, asset, assurance, exploitability, tenant count, dữ liệu và control bù. Không xếp mức chỉ theo tên kỹ thuật.
+Severity must factor in principal, asset, assurance, exploitability, tenant count, data sensitivity, and compensating controls. Do not rank severity solely by technical name.
 
-### Cấu trúc finding
+### Finding structure
 
-- Title và finding ID.
-- Policy ID/version bị ảnh hưởng.
+- Title and finding ID.
+- Affected policy ID/version.
 - Credential/principal type.
-- Affected endpoint/service/environment.
-- Preconditions và test fixture.
-- Steps to reproduce trong môi trường được phép.
-- Expected vs actual behavior.
-- Evidence đã redact.
-- Impact, scope và severity rationale.
-- Recommendation và owner.
+- Affected endpoints/services/environments.
+- Preconditions and test fixtures.
+- Steps to reproduce in an approved environment.
+- Expected vs. actual behavior.
+- Redacted evidence.
+- Impact, scope, and severity rationale.
+- Recommendation and owner.
 - Retest result.
 
-## 25. Ví dụ thực tế: Learning Platform
+## 25. Practical example: Learning Platform
 
-Learning Platform có học viên, giảng viên, staff admin và các service nội bộ.
+Learning Platform has learners, instructors, staff admins, and internal services.
 
-### Policy
+### Policies
 
-- Học viên dùng password kết hợp MFA hoặc passkey theo cấu hình.
-- Staff admin cần phishing-resistant MFA.
-- Password nằm trong blocklist bị từ chối.
-- API key của integration chỉ có scope đọc catalog.
-- Access token có audience riêng cho Enrollment API.
-- Session bị revoke phải bị từ chối ở mọi API node.
-- Recovery thay authenticator cần assurance và approval phù hợp.
+- Learners use passwords combined with MFA or passkeys per configuration.
+- Staff admins require phishing-resistant MFA.
+- Passwords on the blocklist are rejected.
+- Integration API keys only have catalog-read scope.
+- Access tokens have an audience specific to the Enrollment API.
+- Revoked sessions must be rejected across all API nodes.
+- Recovery replacing authenticators requires appropriate assurance and approval.
 
-### Kế hoạch test
+### Test plan
 
-1. Tạo fixture cho learner, instructor, admin và service client.
-2. Kiểm tra password length, blocklist, Unicode và password change.
-3. Kiểm tra verifier không lưu plaintext và nâng cấp hash theo policy.
-4. Thử admin login chỉ bằng password; expected deny hoặc challenge.
-5. Enroll passkey bằng challenge/origin đúng và sai.
-6. Dùng API key catalog gọi endpoint write; expected deny.
-7. Gửi token audience Learning API tới Enrollment API; expected deny.
-8. Revoke session rồi gửi request từ mọi node.
-9. Thử recovery bằng email-only cho admin; expected không bypass policy.
-10. Rotate workload certificate và xác minh certificate cũ không được dùng cho kết nối mới.
-11. Đối chiếu audit event và policy version cho từng quyết định.
-12. Chạy lại toàn bộ regression sau thay đổi policy.
+1. Create fixtures for learner, instructor, admin, and service client.
+2. Test password length, blocklist, Unicode, and password change.
+3. Verify verifiers are not stored in plaintext and hashes upgrade per policy.
+4. Attempt admin login with password only; expect deny or challenge.
+5. Enroll passkeys with valid and invalid challenges/origins.
+6. Use a catalog API key to call a write endpoint; expect deny.
+7. Send a Learning API audience token to the Enrollment API; expect deny.
+8. Revoke a session and send requests across all nodes.
+9. Attempt email-only recovery for an admin; expect no policy bypass.
+10. Rotate workload certificates and verify old certificates cannot open new connections.
+11. Cross-check audit events and policy versions for every decision.
+12. Rerun the full regression suite after policy changes.
 
-### Ví dụ finding
+### Example finding
 
-Test phát hiện Staff Console yêu cầu passkey cho admin nhưng endpoint recovery cho phép support bỏ factor chỉ bằng email xác nhận. Đây là policy bypass qua fallback. Finding cần mô tả actor, subject, recovery endpoint, assurance thiếu, tác động và test evidence. Corrective action có thể yêu cầu step-up/approval, audit và notification; retest phải chứng minh cả web, API và support path đều tuân thủ.
+Tests discovered that the Staff Console requires passkeys for admins, yet the recovery endpoint lets support remove factors with only email confirmation. This is a policy bypass via fallback. The finding must describe actor, subject, recovery endpoint, missing assurance, impact, and test evidence. Corrective action may require step-up/approval, audit, and notification; retesting must prove web, API, and support paths all comply.
 
-## 26. Test matrix tổng hợp
+## 26. Comprehensive test matrix
 
-| Nhóm | Test đại diện | Expected result |
+| Group | Representative test | Expected result |
 | --- | --- | --- |
-| Password strength | Password dưới/đúng/trên boundary. | Policy được áp dụng; không truncate âm thầm. |
-| Password blocklist | Password phổ biến/compromised fixture. | Bị từ chối. |
-| Password verifier | Kiểm tra DB fixture và log. | Không có plaintext; hash config đúng policy. |
-| Password migration | Login với verifier legacy. | Rehash chỉ sau verify thành công. |
-| MFA enrollment | Enroll từ session không đủ assurance. | Bị deny hoặc step-up. |
-| MFA verification | OTP sai/hết hạn/replay. | Bị từ chối và audit. |
-| MFA fallback | Admin chuyển sang SMS/email. | Không downgrade ngoài policy. |
-| Passkey registration | Origin/RP ID/challenge sai. | Registration bị từ chối. |
-| Passkey authentication | Assertion sai signature hoặc challenge replay. | Authentication bị từ chối. |
-| Certificate | Expired/revoked/wrong SAN/EKU. | TLS/client authentication bị từ chối. |
-| API key | Wrong scope/tenant/expiry. | Request bị từ chối. |
-| API key rotation | Dùng key cũ sau revoke. | Key cũ không mở request mới. |
-| Access token | Wrong issuer/audience/exp/type. | Resource server từ chối. |
-| Refresh token | Reuse token đã rotate. | Detection/revocation theo policy. |
-| Session | Session cũ sau logout/revoke. | Backend từ chối. |
-| Workload identity | Sai namespace/service account. | Không cấp hoặc không chấp nhận identity. |
-| Recovery | Reset/re-enroll bằng proof yếu. | Không bypass assurance. |
-| Policy consistency | Cùng context qua web/API/mobile/legacy. | Quyết định nhất quán. |
-| Concurrency | Hai request consume one-time code. | Chỉ một lần được chấp nhận. |
-| Resilience | Policy/secret provider outage. | Fail behavior đúng policy. |
-| Audit | Kiểm tra event và reason code. | Có evidence, không có secret. |
-| CI regression | Chạy test sau policy/config change. | Regression phát hiện drift. |
+| Password strength | Password below/at/above boundary. | Policy enforced; no silent truncation. |
+| Password blocklist | Common/compromised password fixture. | Rejected. |
+| Password verifier | Inspect DB fixtures and logs. | No plaintext; hash config meets policy. |
+| Password migration | Login with legacy verifier. | Rehash only after successful verification. |
+| MFA enrollment | Enroll from insufficient-assurance session. | Denied or requires step-up. |
+| MFA verification | Wrong/expired/replayed OTP. | Rejected and audited. |
+| MFA fallback | Admin switches to SMS/email. | No downgrade outside policy. |
+| Passkey registration | Wrong origin/RP ID/challenge. | Registration rejected. |
+| Passkey authentication | Assertion with wrong signature or replayed challenge. | Authentication rejected. |
+| Certificate | Expired/revoked/wrong SAN/EKU. | TLS/client authentication rejected. |
+| API key | Wrong scope/tenant/expiry. | Request rejected. |
+| API key rotation | Use old key after revocation. | Old key cannot open new requests. |
+| Access token | Wrong issuer/audience/exp/type. | Resource server rejects. |
+| Refresh token | Reuse rotated token. | Detection/revocation per policy. |
+| Session | Old session after logout/revocation. | Backend rejects. |
+| Workload identity | Wrong namespace/service account. | Identity not issued or not accepted. |
+| Recovery | Reset/re-enroll with weak proof. | Does not bypass assurance. |
+| Policy consistency | Same context across web/API/mobile/legacy. | Consistent decisions. |
+| Concurrency | Two requests consume one-time code. | Only one accepted. |
+| Resilience | Policy/secret provider outage. | Fail behavior matches policy. |
+| Audit | Inspect events and reason codes. | Evidence present, no secrets. |
+| CI regression | Run tests after policy/config change. | Regression detects drift. |
 
-## 27. Checklist credential policy test
+## 27. Credential policy test checklist
 
-- [ ] Policy có ID/version, owner và phạm vi principal/tenant rõ.
-- [ ] Có ma trận credential type × lifecycle × endpoint.
-- [ ] Password length, blocklist, Unicode và verifier được kiểm tra.
-- [ ] Password không lưu plaintext; hashing/salt/pepper theo policy.
-- [ ] MFA factor independence và phishing resistance được xác minh.
-- [ ] Enrollment/removal/step-up/fallback tuân thủ cùng policy.
-- [ ] Passkey test challenge, origin, RP ID, signature và user verification.
-- [ ] Certificate test chain, SAN, EKU, expiry, revocation và rotation.
-- [ ] API key/client secret test scope, owner, expiry, storage và revoke.
-- [ ] Token test issuer, audience, scope, time, type và sender binding.
-- [ ] Session test cookie, rotation, timeout, logout và revoke.
-- [ ] Workload identity test attestation, environment, audience và deprovision.
-- [ ] Recovery không tạo đường bypass yếu hơn login.
-- [ ] Web, API, mobile, support và legacy endpoint được so sánh policy.
-- [ ] Có positive, negative, boundary, concurrency và resilience tests.
-- [ ] Test fixtures không dùng production credential hoặc dữ liệu thật.
-- [ ] Evidence có policy version, correlation và audit reference đã redact.
-- [ ] CI/CD chạy regression khi code hoặc policy configuration thay đổi.
-- [ ] Finding có severity rationale, owner, recommendation và retest.
-- [ ] Có cleanup/revoke fixture và kiểm tra không còn credential test hoạt động.
+- [ ] Policies have clear ID/version, owner, and principal/tenant scope.
+- [ ] A credential type × lifecycle × endpoint matrix exists.
+- [ ] Password length, blocklists, Unicode, and verifiers are tested.
+- [ ] Passwords are not stored in plaintext; hashing/salt/pepper match policy.
+- [ ] MFA factor independence and phishing resistance are verified.
+- [ ] Enrollment/removal/step-up/fallback follow the same policy.
+- [ ] Passkeys test challenge, origin, RP ID, signature, and user verification.
+- [ ] Certificates test chain, SAN, EKU, expiry, revocation, and rotation.
+- [ ] API keys/client secrets test scope, owner, expiry, storage, and revocation.
+- [ ] Tokens test issuer, audience, scope, time, type, and sender binding.
+- [ ] Sessions test cookies, rotation, timeouts, logout, and revocation.
+- [ ] Workload identities test attestation, environment, audience, and deprovisioning.
+- [ ] Recovery does not create a weaker bypass path than login.
+- [ ] Policies are compared across web, API, mobile, support, and legacy endpoints.
+- [ ] Positive, negative, boundary, concurrency, and resilience tests exist.
+- [ ] Test fixtures do not use production credentials or real data.
+- [ ] Evidence contains redacted policy versions, correlations, and audit references.
+- [ ] CI/CD runs regressions when code or policy configuration changes.
+- [ ] Findings include severity rationale, owner, recommendation, and retest.
+- [ ] Fixtures are cleaned up/revoked and verified that no test credentials remain active.
 
-## 28. Tự kiểm tra
+## 28. Self-check
 
-**Câu 1.** Credential policy test khác login test như thế nào?
+**Question 1.** How does credential policy testing differ from login testing?
 
-**Đáp án:** Login test kiểm tra một luồng xác thực; credential policy test kiểm tra quy tắc tạo, lưu, verify, enroll, sử dụng, rotate, recover và revoke trên nhiều credential và entry point.
+**Answer:** Login testing verifies an authentication flow; credential policy testing verifies rules for creation, storage, verification, enrollment, usage, rotation, recovery, and revocation across multiple credentials and entry points.
 
-**Câu 2.** Vì sao cần test cùng policy qua web, API, mobile và recovery?
+**Question 2.** Why must the same policy be tested across web, API, mobile, and recovery?
 
-**Đáp án:** Vì endpoint phụ hoặc legacy path có thể bỏ qua policy của luồng chính, tạo downgrade hoặc bypass.
+**Answer:** Because secondary endpoints or legacy paths may skip the main flow's policy, creating downgrades or bypasses.
 
-**Câu 3.** Password policy có nên chỉ kiểm tra chữ hoa, số và ký hiệu không?
+**Question 3.** Should password policies only check uppercase letters, numbers, and symbols?
 
-**Đáp án:** Không. Cần theo policy thực tế, chú trọng độ dài, blocklist, chống guessing, password manager và verifier an toàn; không áp quy tắc thành phần tùy tiện nếu không có yêu cầu.
+**Answer:** No. Follow actual policy, emphasizing length, blocklists, anti-guessing, password managers, and secure verifiers; do not impose arbitrary composition rules unless required.
 
-**Câu 4.** Vì sao test password verifier cần kiểm tra cả migration?
+**Question 4.** Why must password verifier tests also cover migrations?
 
-**Đáp án:** Hệ thống có thể giữ verifier cũ hoặc nâng cấp sai. Cần xác minh rehash chỉ sau verify thành công và không hạ mức bảo vệ.
+**Answer:** Systems might retain old verifiers or upgrade incorrectly. You must verify rehashing happens only after successful verification and never lowers protection levels.
 
-**Câu 5.** Admin dùng password cộng SMS có đáp ứng policy phishing-resistant MFA không?
+**Question 5.** Does an admin using password plus SMS satisfy a phishing-resistant MFA policy?
 
-**Đáp án:** Không nếu policy yêu cầu factor phishing-resistant. Fallback yếu không được âm thầm thay thế factor bắt buộc.
+**Answer:** No, if policy requires a phishing-resistant factor. Weak fallbacks must not silently substitute for mandatory factors.
 
-**Câu 6.** Certificate còn hạn có chắc chắn được chấp nhận không?
+**Question 6.** Is an unexpired certificate guaranteed to be accepted?
 
-**Đáp án:** Không. Còn phải kiểm tra chain, issuer, SAN, EKU, key usage, revocation và mapping tới workload principal.
+**Answer:** No. Chain, issuer, SAN, EKU, key usage, revocation, and mapping to the workload principal must also be verified.
 
-**Câu 7.** Vì sao token cần audience validation ở từng resource server?
+**Question 7.** Why do tokens need audience validation at each resource server?
 
-**Đáp án:** Để token dành cho API này không bị sử dụng ở API khác, kể cả khi cùng issuer ký token.
+**Answer:** So tokens meant for one API cannot be used at another API, even when signed by the same issuer.
 
-**Câu 8.** Revoke password hoặc API key có tự động kết thúc mọi session không?
+**Question 8.** Does revoking a password or API key automatically terminate all sessions?
 
-**Đáp án:** Không nhất thiết. Cần test session, refresh token, connection đang mở và cache theo policy riêng.
+**Answer:** Not necessarily. Sessions, refresh tokens, open connections, and caches must be tested against their specific policies.
 
-**Câu 9.** Khi policy service unavailable, có nên mặc định allow để giữ availability không?
+**Question 9.** When the policy service is unavailable, should systems default to `allow` to maintain availability?
 
-**Đáp án:** Không. Fail behavior phải được xác định theo mức rủi ro và loại credential; không âm thầm bỏ kiểm soát xác thực.
+**Answer:** No. Fail behavior must be defined by risk level and credential type; never silently drop authentication controls.
 
-**Câu 10.** Điều gì chứng minh credential policy test đã thành công?
+**Question 10.** What proves that credential policy tests succeeded?
 
-**Đáp án:** Test evidence cho thấy allow/deny và state transition đúng ở mọi entry point, audit chính xác, credential cũ bị revoke theo SLA và regression được duy trì sau thay đổi.
+**Answer:** Test evidence showing accurate allow/deny decisions and state transitions across all entry points, accurate audits, old credentials revoked within SLA, and regressions maintained after changes.
 
-## Ghi nhớ
+## Key takeaways
 
-**Credential policy test** xác minh các quy tắc bảo vệ credential được thực thi xuyên suốt vòng đời và mọi entry point. Kiểm thử phải bao phủ password/verifier, MFA, passkey, certificate, API key, token, session, workload identity và recovery; đồng thời kiểm tra policy consistency, fallback, rotation, revocation và failure mode.
+**Credential policy testing** verifies that rules protecting credentials are enforced across the entire lifecycle and all entry points. Testing must cover passwords/verifiers, MFA, passkeys, certificates, API keys, tokens, sessions, workload identities, and recovery; while checking policy consistency, fallbacks, rotation, revocation, and failure modes.
 
-Chuyển mỗi policy thành testable condition, dùng fixture an toàn, bao phủ positive/negative/boundary/concurrency và kiểm tra cả audit/state ở backend. Đặc biệt chú ý đường recovery, legacy endpoint và cache có thể làm yếu policy. **Một credential policy chỉ đáng tin khi mọi cách tạo, sử dụng, thay thế và thu hồi credential đều tuân thủ cùng ranh giới bảo mật đã định nghĩa.**
+Translate each policy into testable conditions, use safe fixtures, cover positive/negative/boundary/concurrency cases, and inspect backend audits/state. Pay special attention to recovery paths, legacy endpoints, and caches that could weaken policies. **A credential policy is only trustworthy when every way of creating, using, replacing, and revoking credentials obeys the exact same defined security boundaries.**

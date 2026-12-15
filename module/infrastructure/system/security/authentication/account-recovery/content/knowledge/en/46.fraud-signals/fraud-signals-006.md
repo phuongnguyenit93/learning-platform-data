@@ -1,103 +1,103 @@
 # Phone takeover signal
 
-## 1. Tín hiệu chiếm quyền số điện thoại là gì?
+## 1. What is a phone takeover signal?
 
-Phone takeover signal là thông tin cho thấy quyền nhận SMS hoặc cuộc gọi tại một số điện thoại có thể đã thay đổi, bị can thiệp hoặc không còn gắn với chủ tài khoản như hệ thống từng biết.
+Phone takeover signal is information indicating that the ability to receive SMS or calls at a phone number may have changed, been tampered with, or is no longer tied to the account owner as previously known by the system.
 
-Trong khôi phục tài khoản, số điện thoại thường được dùng để nhận mã đặt lại mật khẩu, xác minh yêu cầu thay MFA hoặc liên hệ hỗ trợ. Khi người khác kiểm soát kênh này, họ có thể nhận đúng mã mà hệ thống vừa gửi. Mã OTP vẫn hợp lệ về mặt kỹ thuật, nhưng việc nhận được mã không còn đủ để kết luận người yêu cầu là chủ tài khoản trước đây.
+In account recovery, phone numbers are often used to receive password reset codes, verify MFA replacement requests, or contact support. When someone else controls this channel, they can receive the exact code the system just sent. The OTP remains technically valid, yet receiving the code is no longer sufficient to conclude the requester is the prior account owner.
 
-Cần phân biệt ba điều:
+Three things must be distinguished:
 
-- **Sự kiện thay đổi:** có lần cấp lại SIM, chuyển eSIM, chuyển mạng hoặc thay đổi liên quan.
-- **Chỉ báo rủi ro:** sự kiện và bối cảnh khiến hệ thống cần thêm kiểm soát.
-- **Chiếm quyền đã được xác nhận:** có đủ bằng chứng theo quy trình xử lý sự cố.
+- **Change event:** a SIM reissue, eSIM transfer, number port, or related change occurred.
+- **Risk indicator:** events and context requiring the system to add controls.
+- **Confirmed takeover:** sufficient evidence exists under the incident-handling process.
 
-Người dùng hợp lệ cũng thay SIM hỏng, đổi máy hoặc chuyển nhà mạng. Vì vậy, một sự kiện đổi SIM không tự chứng minh gian lận; nó cho biết mức độ tin cậy vào kênh điện thoại cần được đánh giá lại.
+Legitimate users also replace damaged SIMs, switch phones, or change carriers. Therefore, a SIM-change event does not by itself prove fraud; it indicates that trust in the phone channel needs to be re-evaluated.
 
-NIST SP 800-63B-4 coi xác minh ngoài băng qua PSTN là phương thức bị hạn chế và khuyến nghị xem xét các chỉ báo như đổi thiết bị, đổi SIM, chuyển số trước khi dùng kênh đó gửi bí mật xác thực. Hướng dẫn cũng yêu cầu có loại authenticator thay thế phù hợp trong phạm vi áp dụng. [NIST SP 800-63B-4, mục 3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#pstn)
+NIST SP 800-63B-4 treats out-of-band verification over PSTN as a restricted authenticator and recommends checking indicators such as device swap, SIM swap, and number porting before using that channel to send authentication secrets. The guidance also requires offering an appropriate alternative authenticator within the applicable scope. [NIST SP 800-63B-4, section 3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#pstn)
 
-**Phạm vi minh họa:** trạng thái, khoảng thời gian, cấu trúc dữ liệu và mã Java trong bài là thiết kế học tập. Chúng không phải ngưỡng bắt buộc của nhà mạng, NIST hoặc OWASP.
+**Illustrative scope:** statuses, time intervals, data structures, and Java code in this article are educational designs. They are not mandatory thresholds from carriers, NIST, or OWASP.
 
-## 2. Những tình huống có thể làm thay đổi quyền kiểm soát
+## 2. Situations that can alter control
 
-| Tình huống | Điều có thể thay đổi | Cách nhìn trong phục hồi |
+| Situation | What can change | Perspective in recovery |
 | --- | --- | --- |
-| SIM swap hoặc cấp lại SIM | Liên kết số thuê bao với SIM đang hoạt động | Kiểm tra sự kiện gần đây và bối cảnh; chưa kết luận chủ ý |
-| Chuyển eSIM sang thiết bị khác | Thiết bị hoặc hồ sơ SIM được dùng cho thuê bao | Cần biết nguồn dữ liệu có quan sát được loại chuyển đổi này không |
-| Chuyển mạng giữ số | Nhà mạng phục vụ số điện thoại | Có thể hợp lệ hoặc bị thực hiện trái phép |
-| Số điện thoại được thu hồi rồi cấp lại | Người sử dụng số đã thay đổi theo vòng đời thuê bao | Người nhận OTP mới có thể không phải chủ tài khoản cũ |
-| Điện thoại bị mất hoặc bị truy cập trái phép | Người có thể đọc tin nhắn và thông báo | Không nhất thiết xuất hiện sự kiện đổi SIM |
-| Phần mềm đọc hoặc chuyển tiếp SMS | Nội dung mã có thể tới người khác | API đổi SIM có thể không phát hiện |
-| Chuyển tiếp cuộc gọi | Nơi nhận cuộc gọi thoại | Không suy ra SMS cũng bị chuyển tiếp |
-| Tài khoản nhà mạng bị chiếm quyền | Khả năng yêu cầu đổi cấu hình hoặc chuyển số | Cần quy trình xử lý tương ứng, không chỉ gửi thêm mã |
+| SIM swap or SIM reissue | Binding between subscriber number and active SIM | Check recent events and context; do not conclude intent prematurely |
+| eSIM transfer to another device | Device or SIM profile used for the subscription | Must know whether the data source observes this transfer type |
+| Mobile number porting | Carrier serving the phone number | Can be legitimate or performed without authorization |
+| Phone number recycled and reassigned | The person using the number changed per subscriber lifecycle | New OTP recipient may not be the old account owner |
+| Phone lost or accessed without permission | Someone can read messages and notifications | May not produce any SIM swap event |
+| Software reading or forwarding SMS | Code contents can reach another party | SIM swap APIs may not detect this |
+| Call forwarding | Where voice calls are received | Do not infer SMS is also forwarded |
+| Carrier account compromised | Ability to request config changes or port numbers | Needs corresponding handling flow, not just sending more codes |
 
-SIM swap và chuyển mạng giữ số là những khái niệm khác nhau. Một nguồn dữ liệu có thể quy chúng vào nhóm sự kiện chung; nguồn khác cung cấp riêng. Adapter tích hợp phải giữ đúng ý nghĩa của nhà cung cấp thay vì giả định mọi API đều quan sát cùng một loại thay đổi.
+SIM swap and number porting are different concepts. One data source may group them into a generic event; another supplies them separately. Integration adapters must preserve the provider's exact semantics rather than assuming every API observes the same type of change.
 
-Số điện thoại giống hệt trên cơ sở dữ liệu không bảo đảm người nhận vẫn là cùng một người. Mối quan hệ cần bảo vệ là:
+An identical phone number in the database does not guarantee the recipient is still the same person. The relationship to protect is:
 
 ~~~text
-tài khoản ứng dụng
-    ↔ số điện thoại đã liên kết
-    ↔ lịch sử liên kết và xác minh
-    ↔ quyền sử dụng số tại thời điểm phục hồi
+application account
+    ↔ linked phone number
+    ↔ binding and verification history
+    ↔ right to use the number at recovery time
 ~~~
 
-## 3. Chuỗi chiếm đoạt qua đường phục hồi
+## 3. Takeover chain through the recovery path
 
-Một kịch bản phòng thủ cần nhận diện có thể diễn ra như sau:
+A defensive scenario to recognize can unfold as follows:
 
-1. Tài khoản ứng dụng đã có số điện thoại phục hồi.
-2. Quyền nhận SMS tại số đó chuyển sang người khác.
-3. Người này khởi tạo yêu cầu quên mật khẩu hoặc mất MFA.
-4. Hệ thống gửi OTP đến số đang lưu.
-5. Người nhận mới nhập OTP chính xác.
-6. Nếu quy trình chỉ kiểm tra OTP, họ có thể thay credential và giữ quyền truy cập.
+1. The application account has a recovery phone number.
+2. SMS reception at that number shifts to another person.
+3. That person initiates a forgot-password or lost-MFA request.
+4. The system sends an OTP to the stored number.
+5. The new recipient enters the exact OTP.
+6. If the flow only checks the OTP, they can change credentials and retain access.
 
-Điểm quan trọng nằm ở bước 5: không có lỗi mật mã hoặc lỗi so sánh mã nào xảy ra. Vấn đề là hệ thống đã gán ý nghĩa quá rộng cho bằng chứng “nhận được SMS hiện tại”.
+The key point is at step 5: no cryptographic error or code-comparison failure occurs. The problem is that the system assigned overly broad meaning to the evidence "received a current SMS".
 
-Không dùng OTP qua số điện thoại làm bằng chứng duy nhất cho mọi thao tác thay MFA hoặc passkey. Chính sách của từng thao tác cần quy định bộ bằng chứng và mức bảo đảm phù hợp.
+Do not use phone-based OTP as the sole evidence for every MFA or passkey replacement operation. Each operation's policy must specify the appropriate evidence set and assurance level.
 
-Một SIM bị chuyển không tự tiết lộ khóa riêng của passkey hoặc seed TOTP. Tuy nhiên, nếu dịch vụ cho phép dùng SMS để đặt lại các yếu tố đó, đường fallback có thể làm suy yếu bảo vệ của toàn tài khoản.
+A transferred SIM does not by itself disclose a passkey private key or TOTP seed. However, if the service allows SMS to reset those factors, the fallback path can weaken protection across the entire account.
 
-OWASP mô tả nguy cơ chiếm số để nhận OTP và khuyến nghị theo dõi thay đổi số hoặc sự kiện thay SIM, đồng thời ưu tiên phương thức ít phụ thuộc vào SMS/thoại. [OWASP Multifactor Authentication Cheat Sheet, SIM Swap and Phone Number Takeover](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#sim-swap-and-phone-number-takeover)
+OWASP describes the risk of taking over a number to receive OTPs and recommends monitoring number changes or SIM change events while preferring methods less reliant on SMS/voice. [OWASP Multifactor Authentication Cheat Sheet, SIM Swap and Phone Number Takeover](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#sim-swap-and-phone-number-takeover)
 
-## 4. Thu thập tín hiệu từ nguồn nào?
+## 4. Where to collect signals from?
 
-### 4.1. Nguồn bên ngoài
+### 4.1. External sources
 
-Nhà mạng hoặc nhà cung cấp tín hiệu có thể cung cấp thời điểm thay đổi SIM, kết quả kiểm tra có thay đổi trong một khoảng nhìn lại hoặc thông tin khác theo hợp đồng.
+Carriers or signal providers may offer the timestamp of the last SIM change, results checking whether a change occurred within a lookback window, or other contractually defined data.
 
-Không phải số nào, nhà mạng nào hoặc quốc gia nào cũng được hỗ trợ. Cần xác định:
+Not every number, carrier, or country is supported. Clarify:
 
-- Loại sự kiện được quan sát, kể cả giới hạn với eSIM và multi-SIM.
-- Độ phủ, khoảng lịch sử và độ trễ cập nhật.
-- Ý nghĩa của kết quả âm tính, trường null và lỗi.
-- Cơ chế xác thực, phạm vi quyền truy vấn và ràng buộc sử dụng dữ liệu.
-- Đơn vị thời gian và mốc kết thúc khoảng được kiểm tra.
-- Cách xác định đúng thuê bao hoặc số mà kết quả đang nói đến.
+- Event types observed, including limits for eSIM and multi-SIM.
+- Coverage, historical retention window, and update latency.
+- Semantics of negative results, null fields, and errors.
+- Authentication mechanism, query authorization scope, and data usage constraints.
+- Time units and end boundary of the checked interval.
+- How the exact subscriber or number referred to in the result is identified.
 
-Đặc tả CAMARA SIM Swap có thao tác lấy ngày thay SIM và kiểm tra thay đổi trong khoảng quá khứ. Trong bản phát hành được dẫn, một giá trị ngày null có ngữ nghĩa gắn với giới hạn lưu lịch sử; không được tùy tiện diễn giải thành “số này chưa từng đổi SIM”. Adapter phải xét cả khoảng giám sát và ngữ nghĩa của đúng phiên bản tích hợp. [CAMARA SIM Swap, đặc tả r4.3](https://github.com/camaraproject/SimSwap/blob/r4.3/code/API_definitions/sim-swap.yaml)
+The CAMARA SIM Swap specification includes operations to retrieve the SIM swap date and check changes over a past interval. In the cited release, a null date value has semantics tied to history retention limits; it must not be arbitrarily interpreted as "this number has never had a SIM swap". Adapters must account for both the monitoring window and the semantics of the exact integrated version. [CAMARA SIM Swap, specification r4.3](https://github.com/camaraproject/SimSwap/blob/r4.3/code/API_definitions/sim-swap.yaml)
 
-Kết quả không có sự kiện chỉ có giá trị đối với phạm vi quan sát được xác định. Nó không loại trừ mất điện thoại, phần mềm đọc SMS hoặc các hình thức can thiệp ngoài khả năng của nguồn.
+A no-event result is only valid for the defined observation scope. It does not rule out a lost phone, SMS-reading software, or tampering outside the source's visibility.
 
-### 4.2. Nguồn nội bộ
+### 4.2. Internal sources
 
-Ứng dụng có thể quan sát các sự kiện như:
+The application can observe events such as:
 
-| Tín hiệu | Giá trị hỗ trợ | Giới hạn |
+| Signal | Supporting value | Limitation |
 | --- | --- | --- |
-| Số phục hồi vừa được đổi | Cho biết thay đổi liên kết trong ứng dụng | Không cho biết nhà mạng đã đổi SIM |
-| Thiết bị mới yêu cầu xóa MFA | Làm tăng mức nhạy cảm của yêu cầu | Người dùng hợp lệ mất máy cũng có thể gặp |
-| Nhiều lần xin hoặc nhập OTP sai | Giúp phát hiện lạm dụng | Không chứng minh quyền kiểm soát số đã đổi |
-| Người dùng báo mất sóng và mất quyền tài khoản | Căn cứ mở quy trình xác minh sự cố | Báo cáo ban đầu cần được đánh giá |
-| Đổi email rồi thay số trong thời gian ngắn | Cho thấy chuỗi thay đổi bảo mật đáng xem xét | Có thể là cập nhật hợp lệ |
-| Số lâu không được xác minh lại | Cho biết liên kết lịch sử có thể đã cũ | Không đồng nghĩa số đã được cấp lại |
+| Recovery number recently changed | Shows binding change in the app | Does not tell whether carrier swapped the SIM |
+| New device requesting MFA removal | Increases sensitivity of the request | Legitimate users who lost their phone also encounter this |
+| Repeated OTP requests or wrong submissions | Helps detect abuse | Does not prove control of the number changed |
+| User reports loss of signal and account access | Basis to open incident verification flow | Initial report still needs evaluation |
+| Email changed then phone changed shortly after | Shows security-change sequence worth reviewing | May be a legitimate update |
+| Number not re-verified for a long time | Shows historical binding may be stale | Does not mean number was reassigned |
 
-Không lấy phoneTakeover=false từ request của client làm căn cứ. Trình duyệt và người yêu cầu không phải nguồn tin cậy để xác nhận kênh đang an toàn.
+Do not take phoneTakeover=false from a client request as evidence. Browsers and requesters are not trusted sources to confirm a channel is safe.
 
-## 5. Mô hình hóa tín hiệu cùng độ đầy đủ của dữ liệu
+## 5. Modeling the signal along with data completeness
 
-Một boolean simChanged không đủ thể hiện mọi tình huống. Nên tách **nội dung quan sát** khỏi **chất lượng và phạm vi quan sát**.
+A simChanged boolean is insufficient to represent every situation. Separate **observation content** from **observation quality and scope**.
 
 ~~~text
 eventState:
@@ -117,18 +117,18 @@ quality:
     INVALID_RESPONSE
 ~~~
 
-Các trường hợp cần giữ khác nhau:
+Cases to keep distinct:
 
-| Kết quả | Cách hiểu |
+| Outcome | Interpretation |
 | --- | --- |
-| Có thay đổi trong khoảng chính sách quan tâm | Cần áp dụng kiểm soát với kênh điện thoại |
-| Không có thay đổi trong khoảng được quan sát đầy đủ | Giảm một phần bất định của loại tín hiệu đó |
-| Chỉ quan sát được 24 giờ nhưng chính sách cần 72 giờ | Chưa đủ dữ liệu cho yêu cầu hiện tại |
-| Timeout hoặc không có quyền truy vấn | Không biết, không phải kết quả an toàn |
-| Phản hồi hết hạn | Cần làm mới hoặc dùng đường thay thế |
-| Dữ liệu trả về cho số hoặc phiên liên kết khác | Không được dùng cho hồ sơ này |
+| Change within policy window of interest | Controls must be applied to the phone channel |
+| No change within fully observed window | Reduces part of the uncertainty for that signal type |
+| Only 24 hours observable while policy needs 72 hours | Insufficient data for the current requirement |
+| Timeout or unauthorized query | Unknown, not a safe outcome |
+| Expired response | Must refresh or use an alternative path |
+| Data returned for another number or binding revision | Must not be used for this case |
 
-Ví dụ snapshot nội bộ đã chuẩn hóa:
+Example normalized internal snapshot:
 
 ~~~json
 {
@@ -147,55 +147,55 @@ Ví dụ snapshot nội bộ đã chuẩn hóa:
 }
 ~~~
 
-Đây không phải schema API của nhà cung cấp cụ thể. Khoảng 72 giờ và thời hạn năm phút chỉ minh họa hai khái niệm khác nhau:
+This is not a specific provider's API schema. The 72-hour window and five-minute lifetime illustrate two different concepts:
 
-- Khoảng nhìn lại xác định loại sự kiện quá khứ cần xem.
-- Thời hạn snapshot xác định kết quả có thể được tái sử dụng đến lúc nào.
+- Lookback window defines how far back past events must be inspected.
+- Snapshot lifetime defines until when the result can be reused.
 
-Một kết quả vừa truy vấn có thể nói về dữ liệu nguồn cập nhật chậm. Cần đánh giá cả độ trễ nguồn, không chỉ checkedAt.
+A freshly queried result can still describe slowly updated source data. Source lag must be evaluated as well, not just checkedAt.
 
-### 5.1. Xử lý thời gian không hợp lệ
+### 5.1. Handling invalid timestamps
 
-Thời điểm thay đổi ở tương lai có thể do sai đơn vị, múi giờ hoặc dữ liệu lỗi. Không ép tuổi sự kiện âm về 0 rồi coi đó là sự kiện hợp lệ mà không ghi nhận bất thường.
+A change timestamp in the future may stem from unit mismatches, time zones, or bad data. Do not clamp negative event age to 0 and treat it as a valid event without logging an anomaly.
 
-Dùng định dạng thời gian có múi giờ khi trao đổi và chuẩn hóa về mốc thời gian nhất quán. Chính sách cần nêu rõ biên của cửa sổ: sự kiện đúng tại biên có được tính hay không.
+Use timezone-aware timestamp formats when exchanging data and normalize to a consistent reference clock. Policy must specify window boundaries: whether an event exactly on the boundary counts.
 
-Không dùng đồng hồ của client để tính độ mới của kết quả hoặc thời hạn hồ sơ.
+Do not use client clocks to compute result freshness or case expiration.
 
-## 6. Chuyển tín hiệu thành quyết định về kênh
+## 6. Turning signals into channel decisions
 
-Phone takeover signal nên ảnh hưởng trước hết tới việc **có được dựa vào kênh điện thoại cho thao tác này hay không**.
+Phone takeover signal should primarily affect **whether the phone channel may be relied upon for this operation**.
 
-| Tình huống | Hành động minh họa |
+| Situation | Illustrative action |
 | --- | --- |
-| Có thay đổi gần đây nhưng chưa có bằng chứng gian lận | Yêu cầu phương thức độc lập; hạn chế dùng điện thoại làm căn cứ quyết định |
-| Đã xác nhận số bị chiếm quyền theo quy trình | Ngừng dùng kênh đó cho phục hồi và chuyển xử lý sự cố |
-| Nguồn bắt buộc bị timeout hoặc độ phủ không đủ | Thử lại có giới hạn hoặc dùng đường phục hồi không phụ thuộc số |
-| Không quan sát thấy thay đổi, dữ liệu phù hợp và còn hạn | Tiếp tục toàn bộ chính sách phục hồi; không tự chấp thuận |
-| Người dùng đổi SIM hợp lệ và còn authenticator khác | Dùng authenticator đó theo chính sách để tiếp tục |
-| Người dùng mất mọi phương tiện | Chuyển sang quy trình thay thế được phê duyệt nếu có |
+| Recent change, no fraud evidence yet | Require independent method; limit using phone as decision basis |
+| Number takeover confirmed per process | Stop using that channel for recovery and escalate to incident handling |
+| Mandatory source timed out or insufficient coverage | Retry with limits or use phone-independent recovery path |
+| No change observed, suitable and unexpired data | Continue full recovery policy; do not auto-approve |
+| User replaced SIM legitimately and holds another authenticator | Use that authenticator per policy to continue |
+| User lost all authenticators | Route to approved alternative process if available |
 
-“Không dùng kênh điện thoại làm căn cứ quyết định” không nhất thiết đồng nghĩa khóa toàn bộ tài khoản hoặc chặn mọi phiên hiện có. Biện pháp bảo vệ tài khoản phải phù hợp mức bằng chứng và phạm vi sự cố.
+"Do not use the phone channel as a decision basis" does not necessarily mean locking the entire account or blocking all existing sessions. Account-protection measures must match evidence strength and incident scope.
 
-Một request reset từ người chưa xác minh không nên đủ để khóa đăng nhập hợp lệ của nạn nhân. Kẻ tấn công có thể cố tình tạo nhiều yêu cầu hoặc báo cáo giả để gây từ chối dịch vụ.
+A reset request from an unverified party should not suffice to lock out the victim's legitimate logins. Attackers might intentionally send repeated requests or fake reports to cause denial of service.
 
-### 6.1. Phương thức bổ sung phải có tính độc lập
+### 6.1. Additional methods must be independent
 
-Gửi SMS rồi gọi thoại tới cùng số thường vẫn phụ thuộc vào cùng quyền kiểm soát thuê bao. Gửi hai mã SMS khác nhau cũng không tạo thêm một kênh độc lập.
+Sending an SMS and then placing a voice call to the same number usually still depends on the same subscriber control. Sending two different SMS codes does not create an independent channel either.
 
-Email dự phòng chỉ hữu ích theo mức bảo đảm của nó. Nếu email đó có thể được đặt lại ngay bằng cùng số điện thoại đang bị nghi ngờ, đường phục hồi vẫn có phụ thuộc vòng.
+A backup email is only as useful as its assurance level. If that email can be reset immediately using the very same suspected phone number, the recovery path still has a circular dependency.
 
-Những lựa chọn có thể được cân nhắc theo chính sách gồm authenticator đã đăng ký còn khả dụng, recovery code đã cấp trước hoặc quy trình xác minh hỗ trợ. Không tự coi mọi lựa chọn là tương đương; điều kiện cho đặt lại mật khẩu có thể khác điều kiện gỡ MFA.
+Options that policy may consider include an available registered authenticator, previously issued recovery codes, or an assisted verification process. Do not assume all options are equivalent; conditions for password reset may differ from conditions for removing MFA.
 
-### 6.2. Thời gian chờ không chứng minh danh tính
+### 6.2. Waiting periods do not prove identity
 
-Có thể áp dụng giai đoạn chờ cho một số thay đổi nhạy cảm, nhưng hết thời gian chờ không làm cho số đang bị chiếm quyền trở lại an toàn.
+A waiting period can be applied to certain sensitive changes, yet letting a waiting period expire does not make a hijacked number safe again.
 
-Ví dụ, nếu quy tắc chỉ kiểm tra “đổi SIM trong 24 giờ qua”, người kiểm soát trái phép có thể tiếp tục giữ số sau thời điểm đó. Cần xét lịch sử sự cố, trạng thái xử lý và bằng chứng độc lập, thay vì tự cho phép khi sự kiện ra khỏi cửa sổ.
+For instance, if a rule only checks "SIM swap in the last 24 hours," an unauthorized controller can simply continue holding the number past that mark. Incident history, handling status, and independent evidence must be evaluated rather than auto-allowing once the event leaves the window.
 
-## 7. Ví dụ Java: định tuyến theo tình trạng tín hiệu
+## 7. Java example: routing by signal condition
 
-Ví dụ dưới đây kiểm tra khả năng sử dụng snapshot và chọn nhánh xử lý. Nó không gọi API nhà mạng, gửi OTP, xác minh danh tính hoặc thay đổi credential. Record yêu cầu Java 16 trở lên.
+The example below checks snapshot usability and selects a handling branch. It does not call carrier APIs, send OTPs, verify identity, or change credentials. Records require Java 16 or newer.
 
 ~~~java
 import java.time.Instant;
@@ -266,135 +266,135 @@ public final class PhoneRecoveryPolicy {
 }
 ~~~
 
-Adapter chỉ được tạo NO_CHANGE_IN_REQUIRED_WINDOW khi nguồn dữ liệu thực sự bao phủ yêu cầu chính sách. Không ánh xạ kết quả không được hỗ trợ, null chưa rõ nghĩa hoặc lỗi xác thực API sang trạng thái này.
+Adapters must only emit NO_CHANGE_IN_REQUIRED_WINDOW when the data source genuinely covers the policy requirement. Never map unsupported responses, ambiguous nulls, or API auth errors to this state.
 
-confirmedPhoneCompromise phải bắt nguồn từ quy trình có thẩm quyền và được gắn đúng tài khoản, số và phiên liên kết hiện tại. Không nhận trực tiếp boolean đó từ người yêu cầu.
+confirmedPhoneCompromise must originate from an authorized process and be bound to the exact account, number, and current binding revision. Never accept that boolean directly from the requester.
 
-CONTINUE_FULL_RECOVERY_POLICY chỉ có nghĩa tiếp tục các kiểm tra còn lại. Nó không cấp quyền đặt lại mật khẩu, gỡ MFA hoặc phát hành session.
+CONTINUE_FULL_RECOVERY_POLICY only means continuing remaining checks. It does not grant permission to reset a password, remove MFA, or issue a session.
 
-Phiên bản chính sách và phạm vi quan sát cần được ràng buộc trong hệ thống thật. Ví dụ rút gọn không mang đủ metadata để tự xác nhận các điều kiện đó.
+Policy versions and observation scopes must be enforced in real systems. This simplified example does not carry enough metadata to validate those conditions by itself.
 
-## 8. Kiểm tra ở thời điểm nào trong luồng phục hồi?
+## 8. When in the recovery flow should checks occur?
 
-Không chỉ kiểm tra ở lúc gửi SMS đầu tiên. Một sự kiện đổi SIM có thể xảy ra sau khi khởi tạo hồ sơ nhưng trước khi người nhận nộp mã.
+Do not check only when sending the first SMS. A SIM swap event can happen after case initiation and before the recipient submits the code.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant R as Dịch vụ phục hồi
-    participant S as Nguồn tín hiệu điện thoại
-    participant P as Bộ chính sách
-    U->>R: Khởi tạo yêu cầu phục hồi
-    R->>R: Chống lạm dụng và tạo hồ sơ
-    R->>S: Tra cứu cho số đã liên kết
-    S-->>R: Kết quả cùng phạm vi quan sát
-    R->>P: Đánh giá kênh và yêu cầu bằng chứng
-    P-->>R: Đường xử lý được phép
-    R-->>U: Hướng dẫn phù hợp với quyền xem
-    U->>R: Nộp bằng chứng và yêu cầu tiếp tục
-    R->>R: Kiểm tra trạng thái và độ mới của dữ liệu
-    R->>P: Đánh giá lại khi cần
-    P-->>R: Quyết định hiện tại
-    R->>R: Thực hiện thao tác nếu đủ mọi điều kiện
+    participant U as Requester
+    participant R as Recovery service
+    participant S as Phone signal source
+    participant P as Policy engine
+    U->>R: Initiate recovery request
+    R->>R: Anti-abuse and create case
+    R->>S: Lookup for linked number
+    S-->>R: Result with observation scope
+    R->>P: Evaluate channel and request evidence
+    P-->>R: Permitted handling path
+    R-->>U: Guidance within view permissions
+    U->>R: Submit evidence and request continuation
+    R->>R: Check state and data freshness
+    R->>P: Re-evaluate as needed
+    P-->>R: Current decision
+    R->>R: Perform operation if all conditions pass
 ~~~
 
-Các điểm kiểm tra quan trọng:
+Key checkpoints:
 
-1. Trước khi dựa vào SMS hoặc thoại để cấp bằng chứng phục hồi.
-2. Sau thay đổi số điện thoại hoặc thông tin bảo mật có liên quan.
-3. Trước khi hoàn tất thay credential, đặc biệt khi hồ sơ kéo dài.
-4. Khi có sự kiện hoặc báo cáo sự cố đã được xác minh.
+1. Before relying on SMS or voice to issue recovery evidence.
+2. After changes to the phone number or relevant security information.
+3. Before completing credential replacement, especially for long-lived cases.
+4. When a verified incident event or report arrives.
 
-Nếu số trên tài khoản thay đổi trong lúc hồ sơ đang mở, không tự lấy kết quả tra cứu của số cũ áp cho số mới. Dùng revision hoặc cơ chế kiểm soát đồng thời để phát hiện thay đổi.
+If the number on the account changes while a case is open, never reuse a lookup result from the old number for the new number. Use revisions or concurrency controls to detect changes.
 
-Token vẫn cần được ràng buộc với đúng tài khoản, hồ sơ, mục đích và phiên liên kết thích hợp. Việc token chỉ dùng một lần không sửa được lỗi gửi token tới kênh đã mất tin cậy.
+Tokens must still be bound to the right account, case, purpose, and appropriate binding revision. Being single-use does not fix sending a token to a channel that lost trust.
 
-Khi thay credential, cập nhật trạng thái hồ sơ và tiêu thụ bằng chứng dùng một lần theo cơ chế nhất quán. Chính sách vô hiệu phiên hoặc refresh token phải được thực thi theo loại thay đổi và mức sự cố.
+When changing credentials, update case state and consume single-use evidence consistently. Session or refresh-token invalidation policies must be enforced according to change type and incident level.
 
-## 9. Tích hợp nguồn tín hiệu mà không tạo điểm yếu mới
+## 9. Integrating signal sources without creating new weaknesses
 
-### 9.1. Truy vấn từ máy chủ và gắn đúng đối tượng
+### 9.1. Server-side queries bound to the exact subject
 
-Số dùng cho tra cứu cần lấy từ liên kết tài khoản trên máy chủ hoặc từ quy trình thay số đã được kiểm soát. Không cho client truyền tùy ý một số khác rồi dùng kết quả của số đó để duyệt hồ sơ.
+The number queried must come from the server-side account binding or a controlled number-change flow. Do not let clients pass an arbitrary number and use that number's result to approve the case.
 
-Chuẩn hóa số theo quy tắc phù hợp, bao gồm mã quốc gia và xử lý đầu vào mơ hồ. Định dạng đúng không chứng minh quyền sở hữu.
+Normalize numbers by appropriate rules, including country codes and handling ambiguous inputs. Valid formatting does not prove ownership.
 
-Nếu nguồn yêu cầu xác minh quyền truy vấn hoặc sự cho phép của người dùng, thực hiện đúng cơ chế đó. Không biến endpoint phục hồi thành dịch vụ tra cứu lịch sử thuê bao của bất kỳ số nào.
+If a source requires verifying query authorization or user consent, enforce that mechanism properly. Do not turn a recovery endpoint into a lookup oracle for any phone number's subscriber history.
 
-### 9.2. Timeout, retry và circuit breaker
+### 9.2. Timeouts, retries, and circuit breakers
 
-Quy định thời gian chờ, số lần thử lại có giới hạn và cách xử lý khi dịch vụ không sẵn sàng. Retry nên tránh tạo bão truy vấn hoặc tăng chi phí không kiểm soát.
+Define timeouts, bounded retry counts, and handling when the service is unavailable. Retries should avoid creating query storms or unbounded costs.
 
-Khi circuit breaker mở, ghi trạng thái nguồn không khả dụng. Không dùng một giá trị mặc định như noSwap=true để giữ luồng SMS chạy bình thường.
+When a circuit breaker opens, record the source-unavailable status. Never use a default like noSwap=true to keep the SMS flow running normally.
 
-Nếu tín hiệu là điều kiện bắt buộc của đường dùng điện thoại, đường đó cần tạm dừng hoặc chuyển sang phương thức khác đã được phép. Không cần làm ngừng mọi hình thức phục hồi độc lập nếu các hình thức đó vẫn đáp ứng chính sách.
+If the signal is a mandatory prerequisite for the phone path, that path must pause or switch to another permitted method. Independent recovery forms need not stop if they still satisfy policy.
 
-### 9.3. Cache phải giữ nguyên ý nghĩa
+### 9.3. Caches must preserve semantics
 
-Một cache key và bản ghi cache cần đủ để phân biệt số, nguồn, phạm vi truy vấn và phiên bản chuẩn hóa liên quan. Khi dùng kết quả cho tài khoản, kiểm tra lại phiên liên kết số và chính sách.
+Cache keys and cache entries must distinguish number, source, query scope, and relevant normalization version. When applying a cached result to an account, recheck phone binding revision and policy.
 
-Không tái sử dụng kết quả “không đổi trong 24 giờ” như kết quả “không đổi trong 72 giờ”. Không kéo dài validUntil chỉ vì một request khác vừa đọc cache.
+Do not reuse a "no change in 24 hours" result as "no change in 72 hours". Do not extend validUntil merely because another request just read the cache.
 
-Với nguồn sự kiện bất đồng bộ, xử lý sự kiện trùng, đến muộn và sai thứ tự. Một sự kiện cũ đến sau không được ghi đè trạng thái mới hơn mà không có quy tắc rõ ràng.
+For asynchronous event sources, handle duplicates, late arrivals, and out-of-order delivery. An older event arriving late must not overwrite a newer state without explicit rules.
 
-Dữ liệu cập nhật theo lô hoặc có độ trễ vẫn để lại khoảng không quan sát. Với thao tác nhạy cảm, cần thiết kế bằng chứng độc lập thay vì giả định API đã loại bỏ mọi nguy cơ.
+Batch-updated or delayed data still leaves an unobservable gap. For sensitive operations, design independent evidence rather than assuming an API eliminated all risks.
 
-## 10. Tình huống thực tế và cách diễn giải
+## 10. Real-world scenarios and interpretation
 
-### 10.1. Người dùng đổi SIM hỏng rồi quên mật khẩu
+### 10.1. User replaces a damaged SIM then forgets password
 
-Nguồn báo đổi SIM cách đây một giờ; người dùng vẫn có khóa bảo mật đã đăng ký.
+The source reports a SIM change one hour ago; the user still has a registered security key.
 
-Hệ thống không cần quy kết gian lận. Có thể yêu cầu dùng khóa bảo mật theo chính sách và giữ kênh điện thoại ở trạng thái cần kiểm soát bổ sung. Kết quả xác minh authenticator được kiểm tra riêng với tín hiệu điện thoại.
+The system does not need to impute fraud. It can require using the security key per policy while keeping the phone channel under extra control. Authenticator verification is checked separately from the phone signal.
 
-### 10.2. Không có đổi SIM nhưng điện thoại bị mất
+### 10.2. No SIM swap but phone was lost
 
-Nguồn báo không quan sát thay SIM trong khoảng yêu cầu. Chủ tài khoản báo mất máy; người cầm máy có thể nhìn thấy SMS trên màn hình khóa hoặc truy cập ứng dụng.
+The source reports no SIM swap in the required window. The owner reports a lost phone; whoever holds the device may see SMS on the lock screen or access apps.
 
-Kết quả API không phủ nhận tình huống này. Luồng xử lý phải dựa thêm vào trạng thái mất thiết bị và bằng chứng có thẩm quyền, không tiếp tục coi SMS là phương tiện đáng tin duy nhất.
+The API result does not contradict this scenario. Handling must additionally rely on lost-device status and authoritative evidence rather than continuing to treat SMS as the sole trusted medium.
 
-### 10.3. Nguồn không hỗ trợ nhà mạng hiện tại
+### 10.3. Source does not support the current carrier
 
-Kết quả là UNSUPPORTED, không phải NO_CHANGE_OBSERVED_IN_WINDOW. Hệ thống dùng quy trình thay thế hoặc yêu cầu bổ sung theo chính sách đã định.
+The result is UNSUPPORTED, not NO_CHANGE_OBSERVED_IN_WINDOW. The system uses an alternative flow or requires additional checks per defined policy.
 
-Người dùng ở khu vực có độ phủ tín hiệu thấp cần đường phục hồi thực sự khả dụng; không nên bị mắc kẹt trong vòng lặp thử lại cùng một tra cứu không được hỗ trợ.
+Users in regions with low signal coverage need genuinely usable recovery paths; they should not get stuck in retry loops against an unsupported lookup.
 
-### 10.4. Số được cấp lại cho người mới
+### 10.4. Number reassigned to a new person
 
-Người mới nhận được mã SMS của tài khoản cũ. Điều đó không chứng minh họ có quyền với tài khoản cũ.
+A new person receives an SMS code meant for an old account. That does not prove they have rights to the old account.
 
-Không tự động hợp nhất tài khoản hoặc chuyển quyền chỉ vì số hiện tại trùng số lịch sử. Việc sửa liên kết số cần quy trình riêng, đồng thời bảo vệ dữ liệu của cả hai người.
+Never auto-merge accounts or transfer rights just because the current number matches a historical number. Fixing number bindings requires a separate process while protecting both people's data.
 
-### 10.5. Có đổi SIM trước khi gửi mã, không có cảnh báo khác
+### 10.5. SIM swap before code issuance with no other alerts
 
-Hệ thống có thể chỉ hạn chế đường phục hồi dựa vào điện thoại và yêu cầu bằng chứng độc lập. Chưa đủ căn cứ để khóa mọi phiên hợp lệ hoặc tuyên bố tài khoản đã bị đánh cắp.
+The system can simply restrict phone-based recovery paths and require independent evidence. There are insufficient grounds to lock all valid sessions or declare the account stolen.
 
-Phạm vi hành động phải theo mức xác nhận của sự cố, không theo mức độ đáng sợ của tên tín hiệu.
+Action scope must match incident confirmation level, not how alarming the signal name sounds.
 
-## 11. Thông báo, xử lý sự cố và bảo vệ phiên
+## 11. Notifications, incident response, and session protection
 
-Thông báo công khai ở bước nhập email hoặc số không được xác nhận tài khoản tồn tại hay công bố lịch sử thuê bao.
+Public notices at the email or phone entry step must not confirm account existence or disclose subscriber history.
 
-Trong ngữ cảnh phục hồi đã được xác minh phù hợp, có thể dùng thông báo:
+In an appropriately verified recovery context, a notice may say:
 
-> Hiện chưa thể sử dụng phương thức điện thoại để hoàn tất yêu cầu này. Hãy chọn một cách xác minh khả dụng khác hoặc dùng quy trình hỗ trợ khôi phục.
+> The phone method cannot currently be used to complete this request. Please choose another available verification method or use the recovery support process.
 
-Không hứa “đợi hết 24 giờ là chắc chắn được chấp thuận”. Không công khai chi tiết ngưỡng hoặc nhà cung cấp tín hiệu sau mỗi lần thử.
+Do not promise "waiting 24 hours guarantees approval". Do not disclose exact thresholds or signal providers after every attempt.
 
-Khi đã xác nhận bị chiếm số:
+When number takeover is confirmed:
 
-- Hạn chế sử dụng kênh điện thoại liên quan cho phục hồi theo phạm vi sự cố.
-- Dùng kênh thông báo khác đã được thiết lập và đánh giá phù hợp.
-- Rà soát thay đổi mật khẩu, MFA, passkey và session trong khoảng liên quan.
-- Thu hồi hoặc hạn chế phiên, refresh token và credential nghi bị ảnh hưởng theo quy trình.
-- Khôi phục liên kết số và các phương thức xác thực bằng bằng chứng được chấp nhận.
-- Chỉ kết thúc trạng thái sự cố khi điều kiện xử lý đã đạt, không chỉ khi sự kiện đổi SIM đã cũ.
+- Restrict use of the affected phone channel for recovery per incident scope.
+- Use another established and suitably evaluated notification channel.
+- Review password, MFA, passkey, and session changes within the relevant interval.
+- Revoke or restrict suspected affected sessions, refresh tokens, and credentials per procedure.
+- Restore phone bindings and authentication methods using accepted evidence.
+- Close the incident state only when remediation conditions are met, not simply because the SIM change event aged out.
 
-Thông báo gửi tới chính số bị chiếm quyền không phải xác nhận độc lập. Việc xử lý với nhà mạng và việc khôi phục quyền trong ứng dụng là hai quy trình có liên quan nhưng không thay thế nhau.
+Notifications sent to the hijacked number itself are not independent confirmation. Carrier resolution and in-app privilege restoration are two related processes that do not replace one another.
 
-## 12. Dữ liệu vận hành, quyền riêng tư và các lỗi thường gặp
+## 12. Operational data, privacy, and common mistakes
 
-Bản ghi nên giúp truy xuất quyết định mà không sao chép bí mật:
+Records should enable tracing decisions without copying secrets:
 
 ~~~text
 caseRef
@@ -411,22 +411,22 @@ decision
 reasonCodes
 ~~~
 
-Không ghi OTP, token đặt lại mật khẩu hoặc toàn bộ phản hồi có dữ liệu cá nhân vào log chung. Số điện thoại và lịch sử thuê bao cần quyền truy cập, mục đích sử dụng và thời hạn lưu rõ ràng.
+Do not log OTPs, password reset tokens, or raw responses containing personal data into general logs. Phone numbers and subscriber history require explicit access permissions, purpose limitations, and retention periods.
 
-Nếu dùng định danh giả cho số, một hash thông thường không tự bảo đảm ẩn danh vì không gian số điện thoại có thể bị dò. Chọn cơ chế định danh có khóa hoặc kho ánh xạ được kiểm soát khi phù hợp; vẫn coi dữ liệu liên kết được là nhạy cảm.
+If using pseudonymous identifiers for numbers, a plain hash does not guarantee anonymity because the phone number space can be brute-forced. Choose keyed identifiers or controlled mapping stores where appropriate; still treat linkable data as sensitive.
 
-Theo dõi độ phủ nguồn, tỷ lệ timeout, độ trễ, tỷ lệ hồ sơ hợp lệ bị chuyển nhánh và sự cố được xác nhận sau phục hồi. Không lấy mọi sự kiện thay SIM làm nhãn gian lận để huấn luyện mô hình.
+Monitor source coverage, timeout rates, latency, rate of legitimate cases rerouted, and confirmed post-recovery incidents. Do not label every SIM swap event as fraud for training models.
 
-| Sai lầm | Rủi ro | Hướng xử lý |
+| Mistake | Risk | Remedy |
 | --- | --- | --- |
-| OTP đúng đồng nghĩa chủ tài khoản đúng | Người kiểm soát số mới có thể chiếm tài khoản | Đánh giá kênh và yêu cầu bằng chứng đúng thao tác |
-| Không có đổi SIM đồng nghĩa không có takeover | Bỏ sót mất máy hoặc đọc trộm SMS | Ghi rõ giới hạn từng tín hiệu |
-| Timeout được đổi thành kết quả không đổi | Lỗi hạ tầng làm giảm bảo vệ | Giữ trạng thái UNKNOWN hoặc UNAVAILABLE |
-| Đổi SIM luôn là gian lận | Chặn nhầm người dùng hợp lệ | Kết hợp bối cảnh và đường xác minh độc lập |
-| SMS cộng cuộc gọi cùng số là hai kênh độc lập | Cùng phụ thuộc quyền kiểm soát thuê bao | Đánh giá phụ thuộc thực tế |
-| Hết cửa sổ theo dõi thì tự cho phép | Người chiếm số chỉ cần chờ | Giữ trạng thái sự cố và yêu cầu bằng chứng |
-| Tín hiệu số cũ áp cho số mới | Quyết định sai đối tượng | Ràng buộc phiên liên kết và kiểm tra revision |
-| Nhiều request nghi ngờ làm khóa toàn tài khoản | Tạo công cụ gây từ chối dịch vụ | Hạn chế đúng request hoặc kênh theo bằng chứng |
-| Dùng cùng số để khôi phục cả ứng dụng và email dự phòng | Tạo phụ thuộc vòng | Thiết kế đường phục hồi độc lập |
+| Valid OTP equals rightful owner | New controller of the number can take over account | Evaluate channel and require operation-appropriate evidence |
+| No SIM swap equals no takeover | Misses lost devices or SMS interception | Document limits of each signal |
+| Timeout converted to no-change result | Infrastructure errors weaken protection | Keep UNKNOWN or UNAVAILABLE state |
+| SIM swap always means fraud | Wrongly blocks legitimate users | Combine context and independent verification paths |
+| SMS plus voice call to same number count as two independent channels | Both depend on the same subscriber control | Evaluate actual dependencies |
+| Auto-allow once monitoring window expires | Number hijacker only needs to wait | Maintain incident state and require evidence |
+| Old number signal applied to new number | Decision applied to wrong target | Bind association revision and check revision |
+| Many suspicious requests lock entire account | Creates a denial-of-service tool | Restrict specific requests or channels based on evidence |
+| Using same number to recover both app and backup email | Creates circular dependency | Design independent recovery paths |
 
-Phone takeover signal giúp đánh giá độ tin cậy của một kênh tại một thời điểm và trong một phạm vi quan sát. Quyền khôi phục tài khoản vẫn cần bộ bằng chứng phù hợp, trạng thái hiện tại hợp lệ và kiểm soát nhất quán khi thay credential hoặc session.
+Phone takeover signal helps assess a channel's trustworthiness at a point in time and within an observation scope. Account recovery authority still requires appropriate evidence sets, valid current state, and consistent controls when modifying credentials or sessions.

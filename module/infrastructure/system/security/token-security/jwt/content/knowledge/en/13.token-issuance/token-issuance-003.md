@@ -1,56 +1,56 @@
-# Chọn issuer, audience và subject đúng ngữ cảnh
+# Choosing Issuer, Audience, and Subject in Context
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Cấp phát token. Bài viết áp dụng cho hệ thống bảo mật JWT nói chung, không phụ thuộc ngôn ngữ lập trình, thư viện hay framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Token Issuance. This article applies to JWT security systems in general, independent of programming language, library, or framework.
 
-## 1. Ba claim xác định ai phát hành, ai nhận và token nói về ai
+## 1. Three Claims Defining Who Issues, Who Receives, and Who the Token Is About
 
-Một JWT có thể mang nhiều loại thông tin, nhưng ba claim `iss`, `aud` và `sub` trả lời ba câu hỏi nền tảng:
+A JWT can carry many kinds of information, but three claims—`iss`, `aud`, and `sub`—answer three foundational questions:
 
-- **Issuer (`iss`):** Ai phát hành token và chịu trách nhiệm cho những khẳng định trong token?
-- **Audience (`aud`):** Bên nhận hoặc dịch vụ nào được phép xử lý token?
-- **Subject (`sub`):** Token đang nói về chủ thể nào?
+- **Issuer (`iss`):** Who issued the token and is accountable for the assertions inside it?
+- **Audience (`aud`):** Which recipient or service is permitted to process the token?
+- **Subject (`sub`):** Which principal is the token talking about?
 
-Ba vai trò này liên quan với nhau nhưng không thể thay thế cho nhau. Client khởi tạo yêu cầu, issuer ký token, resource server nhận access token, còn subject có thể là người dùng hoặc chính một dịch vụ. Trong một luồng delegated, client và subject thường là hai thực thể khác nhau.
+These three roles are related but not interchangeable. The client initiates the request, the issuer signs the token, the resource server receives the access token, and the subject may be a user or a service itself. In a delegated flow, the client and subject are typically two distinct entities.
 
-Ví dụ: ứng dụng bảng điều khiển (`dashboard`) yêu cầu issuer phát hành access token cho API đơn hàng (`orders-api`) thay mặt người dùng `user-84`.
+Example: a dashboard application (`dashboard`) requests the issuer to issue an access token for the orders API (`orders-api`) on behalf of user `user-84`.
 
-| Thành phần | Giá trị minh họa | Ý nghĩa |
+| Component | Illustrative Value | Meaning |
 | --- | --- | --- |
-| Client | `dashboard` | Ứng dụng gửi yêu cầu token |
-| Issuer | `https://auth.example.net` | Hệ thống xác thực/ủy quyền phát hành token |
-| Audience | `https://api.example.net/orders` | API đơn hàng được phép nhận token |
-| Subject | `user-84` | Người dùng mà token đại diện |
+| Client | `dashboard` | Application requesting the token |
+| Issuer | `https://auth.example.net` | Authentication/authorization system issuing the token |
+| Audience | `https://api.example.net/orders` | Orders API permitted to receive the token |
+| Subject | `user-84` | User represented by the token |
 
-Nếu nhầm `dashboard` thành audience, API có thể không nhận diện đúng token dành cho nó. Nếu gán `sub` thành tên client trong khi token đại diện cho người dùng, hệ thống sẽ nhầm danh tính người thực hiện với ứng dụng thay mặt họ.
+If `dashboard` is mistakenly set as the audience, the API may fail to recognize the token intended for it. If `sub` is set to the client name when the token represents a user, the system will confuse the acting human's identity with the application acting on their behalf.
 
-**Ghi chú về chuẩn:** RFC 7519 định nghĩa `iss`, `sub` và `aud` là registered claims nhưng không bắt buộc mọi JWT đều phải có cả ba. Profile hoặc giao thức cụ thể có thể quy định chúng là bắt buộc. Khi phát hành và xác minh, phải tuân theo profile của loại token đang dùng thay vì áp đặt một quy tắc giống nhau cho mọi JWT.
+**Standard note:** RFC 7519 defines `iss`, `sub`, and `aud` as registered claims but does not mandate that every JWT contain all three. Specific profiles or protocols may require them. When issuing and verifying, follow the profile of the token type in use rather than enforcing a single uniform rule across all JWTs.
 
-## 2. Chọn issuer (`iss`): xác định đúng bên phát hành
+## 2. Choosing Issuer (`iss`): Identifying the Right Issuing Party
 
-`iss` xác định principal đã phát hành JWT. Giá trị này thường là một URI định danh issuer, nhưng định dạng cụ thể phụ thuộc profile và thỏa thuận giữa issuer với bên nhận. Theo JWT, giá trị `iss` có kiểu StringOrURI và phép so sánh có phân biệt chữ hoa/chữ thường.
+`iss` identifies the principal that issued the JWT. This value is typically a URI identifying the issuer, though the exact format depends on the profile and agreement between issuer and recipient. Per JWT, `iss` has type StringOrURI and comparisons are case-sensitive.
 
-### 2.1. Chọn issuer từ cấu hình tin cậy
+### 2.1. Selecting Issuer from Trusted Configuration
 
-Issuer phải được xác định từ miền bảo mật và cấu hình phát hành mà hệ thống kiểm soát:
+The issuer must be determined from the security domain and issuance configuration controlled by the system:
 
-- Mỗi authorization server, identity provider hoặc security realm được tin cậy cần có định danh issuer rõ ràng.
-- Mỗi môi trường (development, staging, production) cần dùng cấu hình issuer phù hợp; không dùng token của môi trường thử nghiệm tại môi trường thật.
-- Nếu hệ thống có nhiều tenant hoặc nhiều IdP, duy trì danh sách issuer đã đăng ký và quy tắc ánh xạ tenant/realm tương ứng.
-- Giá trị issuer được đưa vào token phải do cấu hình phía máy chủ quyết định, không nhận trực tiếp từ query parameter, request body, header tùy ý hoặc dữ liệu do client tự khai.
+- Each trusted authorization server, identity provider, or security realm needs a clear issuer identifier.
+- Each environment (development, staging, production) must use its appropriate issuer configuration; never use test-environment tokens in production.
+- If the system has multiple tenants or multiple IdPs, maintain a list of registered issuers and corresponding tenant/realm mapping rules.
+- The issuer value placed into the token must be determined by server-side configuration, never taken directly from query parameters, request bodies, arbitrary headers, or client-supplied data.
 
-Ví dụ cấu hình:
+Configuration example:
 
-| Security realm | Issuer được cấu hình |
+| Security Realm | Configured Issuer |
 | --- | --- |
-| Khách hàng nội bộ | `https://identity.example.net/internal` |
-| Đối tác đã liên kết | `https://identity.example.net/partners` |
-| Môi trường kiểm thử | `https://identity-test.example.net` |
+| Internal customers | `https://identity.example.net/internal` |
+| Federated partners | `https://identity.example.net/partners` |
+| Test environment | `https://identity-test.example.net` |
 
-Bảng chỉ là ví dụ. Một triển khai có thể dùng một issuer chung cho nhiều tenant, hoặc dùng issuer riêng cho từng miền bảo mật. Quyết định này phải phản ánh ranh giới tin cậy, vòng đời khóa và chính sách xác thực thực tế.
+This table is only an example. A deployment may share a single issuer across multiple tenants or use separate issuers per security domain. This decision must reflect actual trust boundaries, key lifecycles, and authentication policies.
 
-### 2.2. Không để request tự chọn issuer tùy ý
+### 2.2. Do Not Let the Request Arbitrarily Choose the Issuer
 
-Giả sử request chứa:
+Suppose a request contains:
 
 ~~~json
 {
@@ -59,36 +59,36 @@ Giả sử request chứa:
 }
 ~~~
 
-Issuer không được lấy nguyên từ request để ký token. Nếu cho client chọn issuer, hệ thống có thể phát hành token dưới danh nghĩa một miền bảo mật không được phép, hoặc tạo đường dẫn khiến bên nhận tải khóa từ máy chủ không đáng tin.
+The issuer must not be copied as-is from the request to sign a token. Letting the client choose the issuer can cause the system to issue tokens on behalf of an unauthorized security domain, or create a path where recipients fetch keys from an untrusted server.
 
-Trong hệ thống đa issuer, thông tin định tuyến có thể giúp chọn một issuer **trong danh sách đã cấu hình**, nhưng vẫn phải kiểm tra quyền của client/tenant và xác minh token theo cấu hình của issuer đó. Không dùng giá trị chưa xác minh làm URL tùy ý để truy cập metadata hoặc JWKS.
+In multi-issuer systems, routing metadata may help select an issuer **from a pre-configured list**, yet client/tenant permissions must still be checked and the token verified against that issuer's configuration. Never use unverified values as arbitrary URLs to fetch metadata or JWKS.
 
-### 2.3. Issuer gắn với khóa và chính sách xác minh
+### 2.3. Issuer Is Bound to Keys and Verification Policy
 
-Issuer chịu trách nhiệm quản lý khóa ký, thuật toán được phép, metadata và vòng đời token. Bên nhận cần liên kết issuer với nguồn khóa tin cậy:
+The issuer is responsible for managing signing keys, allowed algorithms, metadata, and token lifecycles. Recipients must bind the issuer to a trusted key source:
 
-1. Cấu hình issuer và endpoint metadata/JWKS thông qua kênh quản trị đáng tin cậy.
-2. Chỉ cho phép thuật toán chữ ký phù hợp; không để header JWT tùy ý quyết định thuật toán.
-3. Khi luân chuyển khóa, hỗ trợ nhận diện khóa đang dùng và khóa cũ trong khoảng chuyển tiếp theo chính sách.
-4. Kiểm tra `iss` trong payload đã xác minh chữ ký phải khớp chính xác issuer mong đợi.
+1. Configure issuers and metadata/JWKS endpoints through trusted administrative channels.
+2. Permit only appropriate signature algorithms; never let an arbitrary JWT header dictate the algorithm.
+3. During key rotation, support recognizing both the active key and the prior key within a policy-defined transition window.
+4. Verify that `iss` in the signature-verified payload exactly matches the expected issuer.
 
-Header `kid` chỉ là định danh gợi ý để chọn khóa trong tập khóa đã tin cậy. Nó không phải bằng chứng rằng khóa thuộc issuer nào. Không biến `kid`, `jku` hoặc `x5u` do token không đáng tin cung cấp thành đường dẫn, URL hoặc lệnh tải tài nguyên tùy ý.
+The `kid` header is merely a hint identifier for selecting a key from a trusted key set. It is not proof of which issuer owns the key. Never turn `kid`, `jku`, or `x5u` supplied by an untrusted token into an arbitrary file path, URL, or resource-fetching command.
 
-## 3. Chọn audience (`aud`): chỉ định đúng bên nhận token
+## 3. Choosing Audience (`aud`): Specifying the Right Token Recipient
 
-`aud` xác định những recipient mà JWT hướng tới. Với access token, audience thường là resource server hoặc API sẽ kiểm tra token. Đây là thông tin quan trọng để ngăn token được cấp cho một dịch vụ lại bị sử dụng ở dịch vụ khác.
+`aud` identifies the recipients for which the JWT is intended. For access tokens, the audience is typically the resource server or API that validates the token. This is critical to prevent a token issued for one service from being used at another service.
 
-### 3.1. Phân biệt client và resource server
+### 3.1. Distinguishing Client and Resource Server
 
-OAuth có các vai trò khác nhau:
+OAuth defines distinct roles:
 
-- **Client:** ứng dụng yêu cầu hoặc sử dụng token để truy cập tài nguyên.
-- **Authorization server / issuer:** xác thực hoặc ủy quyền và phát hành token.
-- **Resource server:** API hoặc dịch vụ nhận access token và bảo vệ tài nguyên.
+- **Client:** the application requesting or using the token to access resources.
+- **Authorization server / issuer:** authenticates or authorizes and issues tokens.
+- **Resource server:** the API or service receiving the access token and protecting resources.
 
-Vì vậy, `aud` của access token thường xác định API đích; `client_id` nhận diện ứng dụng client. Hai giá trị có thể khác nhau và không được hoán đổi tùy tiện.
+Therefore, an access token's `aud` typically identifies the target API; `client_id` identifies the client application. The two values may differ and must not be arbitrarily swapped.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -97,170 +97,170 @@ Ví dụ:
 }
 ~~~
 
-Ở đây `dashboard` là client; `orders-api` là audience. API không nên chấp nhận token chỉ vì `client_id` khớp tên ứng dụng của nó.
+Here `dashboard` is the client; `orders-api` is the audience. The API should not accept a token merely because `client_id` matches its application name.
 
-Trong OpenID Connect, ID token có audience là client nhận kết quả xác thực (thường là client ID). Điều này khác với access token hướng tới resource server. **Không dùng ID token thay access token** chỉ vì cả hai đều có cấu trúc JWT.
+In OpenID Connect, an ID token has an audience equal to the client receiving the authentication result (typically the client ID). This differs from an access token targeted at a resource server. **Do not use an ID token in place of an access token** merely because both share the JWT structure.
 
-### 3.2. Chọn audience theo tài nguyên đích
+### 3.2. Selecting Audience by Target Resource
 
-Audience phải xác định rõ dịch vụ nhận token. Có thể dùng URI, tên định danh hoặc một chuỗi theo profile đã thống nhất. Điều cần thiết là giá trị duy nhất, ổn định và được issuer cùng resource server hiểu giống nhau.
+The audience must clearly identify the token-receiving service. It may use a URI, identifier name, or string under an agreed profile. What matters is that the value is unique, stable, and understood identically by both the issuer and the resource server.
 
-| Yêu cầu | Audience nên được quyết định như thế nào |
+| Request | How Audience Should Be Determined |
 | --- | --- |
-| Đọc đơn hàng | Chọn định danh của Orders API |
-| Gọi dịch vụ thanh toán | Chọn định danh của Payments API |
-| Gọi nhiều API trong một hệ thống | Chỉ dùng nhiều audience nếu profile và kiến trúc cho phép, mỗi API phải hiểu rõ quyền của mình |
-| Yêu cầu gửi audience tùy ý | So khớp với danh sách resource/client được phép; từ chối giá trị không được cấp |
-| Token dùng cho một ứng dụng đăng nhập | Tuân theo profile ID token, trong đó audience xác định client nhận ID token |
+| Read orders | Select the Orders API identifier |
+| Call payment service | Select the Payments API identifier |
+| Call multiple APIs in one system | Use multiple audiences only if allowed by profile and architecture; each API must clearly understand its own permissions |
+| Request sends an arbitrary audience | Match against permitted resource/client list; reject ungranted values |
+| Token used for an app login | Follow ID token profile, where audience identifies the client receiving the ID token |
 
-Không chọn audience dựa trên URL tùy ý trong request, host header chưa được tin cậy hoặc địa chỉ do người dùng nhập. Nên ánh xạ một mã tài nguyên đã đăng ký tới audience cấu hình phía máy chủ.
+Do not choose audience based on arbitrary URLs in the request, untrusted host headers, or user-entered addresses. Map a registered resource identifier to a server-configured audience.
 
-### 3.3. Một audience hay nhiều audience?
+### 3.3. Single Audience or Multiple Audiences?
 
-Theo JWT, `aud` có thể là một StringOrURI hoặc một mảng các giá trị StringOrURI. Nếu token dành cho nhiều recipient, mỗi recipient được liệt kê phải có thể nhận diện chính mình trong audience.
+Per JWT, `aud` may be a single StringOrURI or an array of StringOrURI values. If a token is meant for multiple recipients, each listed recipient must be able to recognize itself in the audience.
 
-Tuy nhiên, một access token có quá nhiều audience có thể mở rộng nơi token được chấp nhận. Thực hành tốt thường là cấp token cho **một resource server hoặc một nhóm recipient được thiết kế rõ ràng**, với scope chỉ đủ cho mục tiêu đó.
+However, an access token with too many audiences widens where the token is accepted. Best practice is typically to issue tokens for **one resource server or a clearly scoped group of recipients**, with scopes sufficient only for that target.
 
-Bên nhận phải xác minh audience của chính mình bằng quy tắc rõ ràng:
+Recipients must verify their own audience using clear rules:
 
-- Token không có `aud` trong khi profile yêu cầu → từ chối.
-- Audience không chứa định danh resource server mong đợi → từ chối.
-- Không so khớp bằng tiền tố, chuỗi con hoặc wildcard như `https://api.example.net` khớp mọi API cùng domain.
-- Nếu profile quy định nhiều audience hoặc authorized party, kiểm tra thêm các ràng buộc tương ứng; không bỏ qua chỉ vì có một audience trùng.
+- Token lacks `aud` when required by profile → reject.
+- Audience does not contain the expected resource server identifier → reject.
+- Do not match by prefix, substring, or wildcard such as `https://api.example.net` matching every API on the same domain.
+- If the profile specifies multiple audiences or an authorized party, validate those corresponding constraints as well; do not skip checks just because one audience matches.
 
-## 4. Chọn subject (`sub`): xác định đúng chủ thể được đại diện
+## 4. Choosing Subject (`sub`): Identifying the Right Represented Principal
 
-`sub` xác định chủ thể mà JWT nói tới. Trong token người dùng, subject thường là định danh người dùng. Trong token machine-to-machine, subject có thể là ứng dụng, service account hoặc workload. Subject không nhất thiết là người đã nhấn nút hoặc client đã gửi request.
+`sub` identifies the subject that the JWT refers to. In user tokens, the subject is typically a user identifier. In machine-to-machine tokens, the subject may be an application, service account, or workload. The subject is not necessarily the person who clicked a button or the client that sent the request.
 
-### 4.1. Dùng định danh ổn định trong phạm vi issuer
+### 4.1. Using a Stable Identifier Within the Issuer's Scope
 
-`sub` cần đại diện cho một principal đã được xác minh và có ngữ nghĩa ổn định theo profile. Không nên mặc định dùng email, tên hiển thị, số điện thoại hoặc username có thể thay đổi làm subject.
+`sub` should represent a verified principal with stable semantics per profile. Avoid defaulting to changeable attributes such as email, display name, phone number, or username as the subject.
 
-Với danh tính liên kết, cách định danh an toàn thường là cặp:
+For federated identities, the safe way to identify a principal is usually the pair:
 
 `(iss, sub)`
 
-Bởi vì hai issuer khác nhau có thể phát hành cùng một chuỗi `sub` cho hai chủ thể khác nhau. Ngay cả khi một hệ thống hiện tại tình cờ có subject duy nhất toàn cục, bên nhận vẫn nên hiểu subject trong namespace của issuer đã xác minh.
+Because two different issuers can emit the same `sub` string for two different principals. Even if a system currently happens to have globally unique subjects, recipients should still interpret the subject within the verified issuer's namespace.
 
-Ví dụ:
+Example:
 
-| Issuer | Subject | Danh tính được phân biệt |
+| Issuer | Subject | Distinguished Identity |
 | --- | --- | --- |
-| `https://idp-a.example` | `482` | Chủ thể 482 trong miền IdP A |
-| `https://idp-b.example` | `482` | Chủ thể 482 trong miền IdP B |
+| `https://idp-a.example` | `482` | Subject 482 in IdP A's domain |
+| `https://idp-b.example` | `482` | Subject 482 in IdP B's domain |
 
-Hai cặp trên không mặc định là cùng một người. Muốn liên kết chúng phải có quy trình account linking được xác minh và kiểm soát.
+These two pairs are not the same person by default. Linking them requires a verified and controlled account-linking process.
 
-### 4.2. Subject trong các mô hình token khác nhau
+### 4.2. Subject Across Different Token Models
 
-| Mô hình | Subject có thể đại diện cho | Điều cần xác minh |
+| Model | What Subject May Represent | What Must Be Verified |
 | --- | --- | --- |
-| Người dùng đăng nhập | Người dùng đã xác thực | Danh tính đã được ánh xạ vào namespace của issuer; tài khoản còn hoạt động |
-| Client credentials | Client application hoặc service identity | Client đã được xác thực; profile access token xác định subject là client khi client hành động thay mặt chính nó |
-| Workload / thiết bị | Workload hoặc thiết bị | Chứng thư, workload identity hoặc bằng chứng thiết bị hợp lệ; không giả mạo người dùng |
-| Delegated access | Người dùng/tài nguyên chủ thể mà client hành động thay mặt | Quyền ủy quyền hợp lệ; client/actor được biểu diễn theo profile phù hợp |
-| Token exchange | Subject theo token được đổi hoặc ngữ cảnh ủy quyền mới | Kiểm tra quan hệ delegation, actor và giới hạn quyền của token mới |
+| User login | Authenticated user | Identity mapped into issuer namespace; account still active |
+| Client credentials | Client application or service identity | Client authenticated; access token profile sets subject to the client when acting on its own behalf |
+| Workload / device | Workload or device | Valid certificate, workload identity, or device evidence; do not impersonate a user |
+| Delegated access | Subject user/resource on whose behalf the client acts | Valid delegation permission; client/actor represented per appropriate profile |
+| Token exchange | Subject per exchanged token or new delegation context | Verify delegation relationship, actor, and permission bounds of the new token |
 
-Đối với JWT access token theo RFC 9068, `sub` là claim bắt buộc. Khi client dùng client credentials để hành động thay mặt chính nó, subject xác định client application; khi client hành động thay mặt resource owner, subject xác định resource owner. `client_id` nhận diện client trong cả hai trường hợp.
+For JWT access tokens under RFC 9068, `sub` is a required claim. When a client uses client credentials to act on its own behalf, the subject identifies the client application; when a client acts on behalf of a resource owner, the subject identifies the resource owner. `client_id` identifies the client in both cases.
 
-### 4.3. Phân biệt subject với actor/client
+### 4.3. Distinguishing Subject from Actor/Client
 
-Trong luồng delegated, có thể có ba thực thể:
+In a delegated flow, three entities may exist:
 
-- **Subject:** chủ thể hoặc tài nguyên mà quyền đang được áp dụng.
-- **Client:** ứng dụng nhận grant hoặc yêu cầu token.
-- **Actor:** thực thể thực sự hành động thay mặt subject trong chuỗi delegation.
+- **Subject:** the principal or resource to which permissions apply.
+- **Client:** the application receiving the grant or requesting the token.
+- **Actor:** the entity actually acting on behalf of the subject in a delegation chain.
 
-Ví dụ, người dùng `user-84` cấp quyền cho ứng dụng `dashboard` truy cập Orders API. `sub` có thể là `user-84`, `client_id` là `dashboard`; nếu có chuỗi actor/delegation, claim chuyên biệt như `act` có thể được dùng theo profile phù hợp.
+For example, user `user-84` authorizes application `dashboard` to access the Orders API. `sub` may be `user-84`, and `client_id` is `dashboard`; if there is an actor/delegation chain, a specialized claim such as `act` may be used per the appropriate profile.
 
-Không gán `sub` thành client chỉ vì client gửi request. Cũng không gán subject thành người dùng cuối nếu bằng chứng chỉ xác thực được workload. Mỗi claim phải phản ánh đúng mô hình ủy quyền.
+Do not set `sub` to the client simply because the client sent the request. Likewise, do not set subject to an end user if the evidence only authenticates a workload. Every claim must accurately reflect the authorization model.
 
-## 5. Chọn issuer, audience và subject theo một ngữ cảnh thống nhất
+## 5. Choosing Issuer, Audience, and Subject in a Unified Context
 
-Ba claim phải nhất quán với nhau và với loại token. Một quyết định phát hành có thể được mô tả bằng bộ câu hỏi:
+All three claims must be consistent with each other and with the token type. An issuance decision can be framed by a set of questions:
 
-| Câu hỏi | Claim / cấu hình liên quan | Nguồn quyết định |
+| Question | Related Claim / Config | Decision Source |
 | --- | --- | --- |
-| Ai có thẩm quyền phát hành token này? | `iss` | Cấu hình issuer / security realm |
-| Dịch vụ nào được phép nhận token? | `aud` | Resource registry, client grant và chính sách |
-| Token đại diện cho principal nào? | `sub` | Ngữ cảnh xác thực và identity mapping |
-| Client nào đã yêu cầu token? | `client_id` hoặc claim theo profile | Client authentication / grant |
-| Token thuộc loại nào? | `typ` và profile validation | Chính sách token và giao thức |
-| Token có quyền gì? | `scope` hoặc claim quyền riêng | Policy engine / authorization decision |
+| Who has authority to issue this token? | `iss` | Issuer / security realm configuration |
+| Which service is permitted to receive the token? | `aud` | Resource registry, client grant, and policy |
+| Which principal does the token represent? | `sub` | Authentication context and identity mapping |
+| Which client requested the token? | `client_id` or profile claim | Client authentication / grant |
+| What type is the token? | `typ` and profile validation | Token policy and protocol |
+| What permissions does the token carry? | `scope` or custom permission claims | Policy engine / authorization decision |
 
-Một token hợp lệ về chữ ký vẫn có thể sai ngữ cảnh nếu:
+A token with a valid signature can still be contextually wrong if:
 
-- Issuer hợp lệ nhưng không được resource server tin cậy.
-- Audience trỏ đến API khác.
-- Subject thuộc issuer khác hoặc không phải principal đã xác thực.
-- Token loại ID token được đưa vào API đang yêu cầu access token.
-- Subject và tenant không khớp, hoặc client không có grant cho audience đó.
+- The issuer is valid but not trusted by the resource server.
+- The audience points to a different API.
+- The subject belongs to a different issuer or is not the authenticated principal.
+- An ID token is presented to an API expecting an access token.
+- Subject and tenant mismatch, or the client lacks a grant for that audience.
 
-## 6. Quy trình quyết định khi phát hành
+## 6. Issuance Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu token"] --> B["Xác định loại token và security realm"]
-    B --> C["Chọn issuer từ cấu hình tin cậy"]
-    C --> D["Xác thực client / grant / bằng chứng chủ thể"]
-    D --> E{"Có principal hợp lệ?"}
-    E -- "Không" --> X["Từ chối phát hành"]
-    E -- "Có" --> F["Ánh xạ subject đúng namespace issuer"]
-    F --> G["Chọn resource server đích"]
-    G --> H{"Client và grant được phép audience?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Tính scope và ràng buộc tenant"]
-    I --> J["Tạo iss, sub, aud và claim theo profile"]
-    J --> K["Kiểm tra type, thời hạn, khóa và claim"]
-    K --> L{"Payload phù hợp?"}
-    L -- "Không" --> X
-    L -- "Có" --> M["Ký JWT và trả qua kênh an toàn"]
+    A["Receive token request"] --> B["Determine token type and security realm"]
+    B --> C["Select issuer from trusted configuration"]
+    C --> D["Authenticate client / grant / subject evidence"]
+    D --> E{"Valid principal?"}
+    E -- "No" --> X["Reject issuance"]
+    E -- "Yes" --> F["Map subject within issuer namespace"]
+    F --> G["Select target resource server"]
+    G --> H{"Client and grant permitted for audience?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Compute scopes and tenant bindings"]
+    I --> J["Build iss, sub, aud, and profile claims"]
+    J --> K["Verify type, lifetime, key, and claims"]
+    K --> L{"Payload compliant?"}
+    L -- "No" --> X
+    L -- "Yes" --> M["Sign JWT and return via secure channel"]
 ~~~
 
-Quy trình cần được áp dụng theo từng loại token:
+The workflow should be applied per token type:
 
-1. **Xác định profile trước:** access token, ID token, token trao đổi hay JWT nội bộ có bộ quy tắc riêng. Không tạo payload rồi mới đoán nó thuộc loại token nào.
-2. **Chọn issuer:** xác định security realm/authorization server từ cấu hình và ngữ cảnh được xác minh.
-3. **Xác minh principal:** kiểm tra bằng chứng xác thực, client, grant và trạng thái; ánh xạ subject từ nguồn có thẩm quyền.
-4. **Chọn audience:** xác định resource server dựa trên tài nguyên mà client được phép truy cập; giới hạn danh sách audience.
-5. **Tính quyền:** quyết định scope/permission trong ngữ cảnh subject, client, audience, tenant và grant.
-6. **Tạo và kiểm tra claim:** sinh claim hệ thống từ cấu hình và đồng hồ tin cậy; kiểm tra payload đúng profile, không chứa dữ liệu do client tự ghi đè.
-7. **Ký token:** chỉ ký bằng khóa được issuer quản lý và thuật toán cho phép.
+1. **Determine profile first:** access tokens, ID tokens, exchanged tokens, or internal JWTs each have distinct rules. Do not build a payload first and guess which token type it is afterward.
+2. **Select issuer:** determine the security realm/authorization server from configuration and verified context.
+3. **Verify principal:** validate authentication evidence, client, grant, and status; map the subject from an authoritative source.
+4. **Select audience:** identify the resource server based on resources the client is permitted to access; minimize the audience list.
+5. **Compute permissions:** determine scopes/permissions in the context of subject, client, audience, tenant, and grant.
+6. **Build and check claims:** generate system claims from configuration and trusted clock; verify payload matches the profile and contains no client-overwritten data.
+7. **Sign token:** sign only with an issuer-managed key and an allowed algorithm.
 
-## 7. Xác minh issuer, audience và subject ở bên nhận
+## 7. Verifying Issuer, Audience, and Subject at the Recipient
 
-Bên nhận phải tự xác minh token theo cấu hình của chính nó. Không được tin ba claim chỉ vì chúng xuất hiện trong payload.
+The recipient must independently validate the token against its own configuration. Never trust the three claims merely because they appear in the payload.
 
-### 7.1. Quy tắc xác minh
+### 7.1. Verification Rules
 
-Với một API dự kiến nhận access token:
+For an API expecting an access token:
 
-- **Loại token:** kiểm tra token thuộc profile access token mà API hỗ trợ; dùng quy tắc phân biệt loại token và tránh chấp nhận ID token.
-- **Chữ ký:** xác minh chữ ký với khóa gắn với issuer tin cậy, thuật toán nằm trong allowlist và quy tắc khóa phù hợp.
-- **Issuer:** kiểm tra `iss` khớp chính xác một issuer mà API chấp nhận.
-- **Audience:** kiểm tra `aud` chứa đúng định danh API; nếu không khớp thì từ chối.
-- **Subject:** xác minh `sub` hiện diện và có định dạng/namespace phù hợp với profile; khi tra cứu chủ thể, dùng kết hợp issuer và subject.
-- **Thời gian:** xác minh `exp`, `nbf` nếu có, và xử lý clock skew trong giới hạn nhỏ được cấu hình.
-- **Quyền:** xác minh scope/permission và kiểm tra quyền trên tài nguyên cụ thể, bao gồm tenant/owner khi cần.
+- **Token type:** verify the token belongs to an access token profile supported by the API; enforce type separation rules and avoid accepting ID tokens.
+- **Signature:** verify signature with a key bound to a trusted issuer, using an allowlisted algorithm and appropriate key rules.
+- **Issuer:** check that `iss` exactly matches an issuer accepted by the API.
+- **Audience:** check that `aud` contains the exact API identifier; reject on mismatch.
+- **Subject:** verify `sub` is present and matches profile format/namespace; when looking up the principal, use the combination of issuer and subject.
+- **Timestamps:** verify `exp`, `nbf` if present, and handle clock skew within a small configured tolerance.
+- **Permissions:** verify scopes/permissions and authorize access to the specific resource, including tenant/owner checks when needed.
 
-Thứ tự kỹ thuật có thể khác tùy thư viện, nhưng mọi bước phải hoàn tất trước khi tin token. Nếu dùng `iss` chưa xác minh để chọn cấu hình khóa trong hệ thống đa issuer, chỉ được dùng nó như **chỉ mục tra cứu trong danh sách issuer đã đăng ký**; sau đó phải xác minh chữ ký và so sánh lại `iss` chính xác. Không tải metadata/JWKS từ URL tùy ý trong token.
+Technical order may vary by library, but all steps must complete before trusting the token. If unverified `iss` is used to look up key configuration in a multi-issuer system, use it strictly as a **lookup index into a pre-registered issuer list**; afterward, verify the signature and re-verify `iss` for an exact match. Never fetch metadata/JWKS from arbitrary URLs inside a token.
 
-### 7.2. Tránh nhầm lẫn giữa các loại JWT
+### 7.2. Preventing Confusion Between JWT Types
 
-Một hệ thống có thể dùng JWT cho nhiều mục đích: ID token, access token, email verification, password reset hoặc token nội bộ. Nếu các loại token dùng chung cách xác minh lỏng lẻo, một token được phát hành cho mục đích này có thể bị chấp nhận sai ở mục đích khác.
+A system may use JWTs for multiple purposes: ID tokens, access tokens, email verification, password reset, or internal tokens. If different token types share loose validation logic, a token issued for one purpose can be mistakenly accepted for another.
 
-Các biện pháp:
+Mitigations:
 
-- Dùng profile, claim và quy tắc xác minh tách biệt; chỉ chấp nhận token đúng loại.
-- Dùng header `typ` phù hợp profile khi profile quy định (ví dụ access token theo RFC 9068 sử dụng `at+jwt`).
-- Tách audience, issuer hoặc khóa khi cần để các loại token có thể được phân biệt rõ.
-- Không coi mọi JWT đã ký là bằng chứng có thể dùng cho mọi API hoặc mọi thao tác.
+- Use separate profiles, claims, and validation rules; accept only the right token type.
+- Use profile-appropriate `typ` headers when specified by the profile (for example, RFC 9068 access tokens use `at+jwt`).
+- Separate audiences, issuers, or keys when needed so token types can be clearly distinguished.
+- Never treat every signed JWT as valid evidence for any API or operation.
 
-## 8. Ví dụ thực tế
+## 8. Practical Examples
 
-### 8.1. Người dùng truy cập Orders API
+### 8.1. User Accessing the Orders API
 
-Người dùng đăng nhập qua issuer nội bộ, dashboard xin access token cho Orders API:
+A user logs in via the internal issuer, and the dashboard requests an access token for the Orders API:
 
 ~~~json
 {
@@ -274,15 +274,15 @@ Người dùng đăng nhập qua issuer nội bộ, dashboard xin access token c
 }
 ~~~
 
-- Issuer là identity/authorization server đã cấu hình.
-- Subject là người dùng đã được xác minh trong namespace của issuer.
-- Audience là Orders API, không phải dashboard.
-- Client ID xác định ứng dụng yêu cầu token.
-- Scope chỉ cho phép đọc đơn hàng; API vẫn phải kiểm tra người dùng có quyền đọc đơn hàng cụ thể hay không.
+- Issuer is the configured identity/authorization server.
+- Subject is the verified user within the issuer's namespace.
+- Audience is the Orders API, not the dashboard.
+- Client ID identifies the requesting application.
+- Scope allows only reading orders; the API must still verify whether the user has permission to read the specific order.
 
-### 8.2. Dịch vụ gọi dịch vụ
+### 8.2. Service-to-Service Call
 
-Một billing worker đã xác thực bằng workload identity yêu cầu token cho Payments API:
+A billing worker authenticated via workload identity requests a token for the Payments API:
 
 ~~~json
 {
@@ -296,19 +296,19 @@ Một billing worker đã xác thực bằng workload identity yêu cầu token 
 }
 ~~~
 
-Trong ví dụ này, subject là service identity. Không gắn tên người dùng giả định vào `sub` vì không có người dùng cuối trong luồng. Payments API phải xác minh issuer, audience, token type, thời gian và quyền của workload.
+In this example, the subject is the service identity. Do not attach a dummy username to `sub` because no end user is involved in the flow. The Payments API must verify the issuer, audience, token type, timestamps, and workload permissions.
 
-### 8.3. Token dành cho API khác
+### 8.3. Token Intended for Another API
 
-Nếu một access token có `aud` là `https://api.example.net/payments` được gửi tới Orders API, Orders API phải từ chối token dù chữ ký hợp lệ và `sub` tồn tại. Audience sai có nghĩa token không được phát hành cho resource server đó.
+If an access token with `aud` set to `https://api.example.net/payments` is sent to the Orders API, the Orders API must reject the token even if its signature is valid and `sub` exists. The wrong audience means the token was not issued for that resource server.
 
-### 8.4. Subject trùng chuỗi nhưng issuer khác
+### 8.4. Identical Subject String Under Different Issuers
 
-Hai IdP có thể cùng dùng `sub` là `12345`. Nếu hệ thống chỉ tra cứu `sub` mà bỏ qua `iss`, một tài khoản có thể bị ánh xạ nhầm sang tài khoản của miền khác. Khóa tra cứu danh tính phải bao gồm issuer và subject hoặc một định danh nội bộ đã được ánh xạ an toàn.
+Two IdPs may both use `sub` equal to `12345`. If the system looks up only `sub` while ignoring `iss`, an account may be mapped mistakenly to an account from another domain. Identity lookup keys must include both issuer and subject, or a securely mapped internal identifier.
 
-## 9. Mã giả phát hành và xác minh
+## 9. Issuance and Verification Pseudocode
 
-Mã giả sau minh họa logic độc lập công nghệ cho access token:
+The following pseudocode illustrates technology-agnostic logic for access tokens:
 
 ~~~text
 function issueAccessToken(request, verifiedContext):
@@ -353,7 +353,7 @@ function issueAccessToken(request, verifiedContext):
     return issuer.signer.sign(claims, profile.allowedAlgorithm)
 ~~~
 
-Bên nhận:
+Recipient side:
 
 ~~~text
 function validateAccessToken(token, apiConfig):
@@ -387,51 +387,50 @@ function validateAccessToken(token, apiConfig):
     )
 ~~~
 
-Đây là mô hình khái niệm. Trong triển khai thực tế, cần dùng thư viện JWT đã được kiểm chứng, tuân thủ profile chính xác, kiểm soát clock skew và xử lý lỗi an toàn. Không tự viết thuật toán mật mã hoặc tự giải mã rồi tin payload.
+This is a conceptual model. Real implementations must use vetted JWT libraries, adhere strictly to profiles, control clock skew, and handle errors safely. Never write custom cryptographic algorithms or decode and trust payloads without verification.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Lấy `iss` từ request hoặc host header | Giả mạo miền phát hành, chọn nhầm khóa | Dùng issuer cấu hình và danh sách tin cậy |
-| Không xác minh `iss` sau khi kiểm tra chữ ký | Chấp nhận token từ issuer khác | So sánh chính xác issuer theo cấu hình |
-| Bỏ qua `aud` | Token của API A bị dùng ở API B | Mỗi resource server xác minh audience của mình |
-| Dùng client ID làm audience của access token | Nhầm client với resource server | Tách `client_id` và `aud` theo vai trò |
-| Dùng email làm `sub` | Subject đổi hoặc trùng, liên kết nhầm tài khoản | Dùng định danh ổn định trong namespace issuer |
-| Chỉ tra cứu `sub` mà không xét issuer | Trộn danh tính từ các IdP | Dùng cặp `(iss, sub)` |
-| Gán service identity vào token delegated như thể là người dùng | Sai chủ thể và sai ngữ nghĩa quyền | Xác định subject, client và actor theo profile |
-| Chấp nhận mọi JWT có chữ ký hợp lệ | Token reset password/ID token bị dùng làm access token | Tách token type, audience và validation rules |
-| Dùng wildcard hoặc so khớp chuỗi con cho audience | API ngoài dự kiến chấp nhận token | So khớp định danh audience chính xác |
-| Để token có quá nhiều audience | Mở rộng bề mặt chấp nhận token | Cấp audience tối thiểu theo resource |
+| Taking `iss` from request or host header | Spoofing issuing domain, selecting wrong keys | Use configured issuer and trusted list |
+| Not verifying `iss` after signature check | Accepting tokens from another issuer | Exact comparison against configured issuer |
+| Ignoring `aud` | Token for API A used at API B | Every resource server verifies its own audience |
+| Using client ID as access token audience | Confusing client with resource server | Separate `client_id` and `aud` by role |
+| Using email as `sub` | Changing or colliding subjects, mislinked accounts | Use stable identifier within issuer namespace |
+| Looking up `sub` alone without issuer | Mixing identities across IdPs | Use the `(iss, sub)` pair |
+| Assigning service identity into delegated token as if it were a user | Wrong subject and wrong permission semantics | Specify subject, client, and actor per profile |
+| Accepting any JWT with a valid signature | Password reset/ID token used as access token | Separate token type, audience, and validation rules |
+| Using wildcards or substring matching for audience | Unintended APIs accept the token | Exact audience identifier matching |
+| Giving a token too many audiences | Expanding the token's acceptance surface | Issue minimal audience per resource |
 
-## 11. Checklist trước khi phát hành và chấp nhận JWT
+## 11. Checklist Before Issuing and Accepting JWTs
 
-**Ở issuer:**
+**At the issuer:**
 
-- [ ] Issuer lấy từ cấu hình bảo mật đã đăng ký; realm/tenant được xác minh.
-- [ ] Subject được ánh xạ từ principal đã xác thực; xác định rõ là người dùng, client hay workload.
-- [ ] Audience là resource server được client/grant cho phép.
-- [ ] Client ID, subject và actor (nếu có) không bị nhầm lẫn.
-- [ ] Loại token và profile được xác định trước khi dựng payload.
-- [ ] Claims không bị request ghi đè; thời hạn và khóa ký tuân thủ chính sách.
-- [ ] Chỉ đưa audience và quyền tối thiểu cần thiết vào token.
+- [ ] Issuer is taken from registered security configuration; realm/tenant is verified.
+- [ ] Subject is mapped from an authenticated principal; clearly identified as user, client, or workload.
+- [ ] Audience is a resource server permitted by the client/grant.
+- [ ] Client ID, subject, and actor (if any) are not confused.
+- [ ] Token type and profile are determined before constructing the payload.
+- [ ] Claims cannot be overwritten by the request; lifetime and signing key comply with policy.
+- [ ] Only the minimum necessary audience and permissions are placed in the token.
 
-**Ở resource server:**
+**At the resource server:**
 
-- [ ] Chỉ tin issuer nằm trong danh sách đã cấu hình.
-- [ ] Xác minh chữ ký, thuật toán, khóa và loại token.
-- [ ] So sánh `iss` chính xác và kiểm tra `aud` có định danh API.
-- [ ] Kiểm tra `sub` theo namespace issuer; không tra cứu subject đơn lẻ khi có nhiều issuer.
-- [ ] Xác minh thời hạn và các claim bắt buộc của profile.
-- [ ] Kiểm tra scope/permission và quyền trên tài nguyên cụ thể.
+- [ ] Trust only issuers on the configured allowlist.
+- [ ] Verify signature, algorithm, key, and token type.
+- [ ] Perform exact comparison on `iss` and verify `aud` contains the API identifier.
+- [ ] Validate `sub` within the issuer namespace; never look up bare subjects when multiple issuers exist.
+- [ ] Verify expiration and profile-required claims.
+- [ ] Verify scopes/permissions and access rights on the specific resource.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa registered claims `iss`, `sub`, `aud` và quy tắc so sánh.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh issuer/audience, phân biệt loại token và phòng chống JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token JWT, bao gồm ngữ nghĩa `iss`, `sub`, `aud` và `client_id`.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): issuer và audience của ID token, subject identifier, authorized party và xác minh ID token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): ngữ nghĩa subject token, actor token và delegation trong token exchange.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): definitions of registered claims `iss`, `sub`, `aud`, and comparison rules.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): issuer/audience validation, token type separation, and JWT confusion prevention.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile, including semantics of `iss`, `sub`, `aud`, and `client_id`.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token issuer and audience, subject identifier, authorized party, and ID token verification.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): semantics of subject token, actor token, and delegation in token exchange.
 
-**Ghi nhớ:** `iss` xác định miền phát hành đáng tin cậy; `aud` giới hạn nơi token được chấp nhận; `sub` xác định principal mà token đại diện trong namespace của issuer. Chọn đúng cả ba giúp ngăn nhầm lẫn danh tính, nhầm resource server và sử dụng JWT sai mục đích.
-
+**Remember:** `iss` identifies the trusted issuing domain; `aud` limits where the token is accepted; `sub` identifies the principal the token represents within the issuer's namespace. Choosing all three correctly prevents identity confusion, resource server confusion, and token misuse.

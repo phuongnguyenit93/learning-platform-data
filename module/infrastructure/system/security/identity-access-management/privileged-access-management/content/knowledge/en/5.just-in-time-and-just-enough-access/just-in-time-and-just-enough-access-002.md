@@ -1,81 +1,81 @@
-# Thu hồi quyền sau tác vụ
+# Post-Task Access Revocation
 
-## 1. Thu hồi là phần bắt buộc của vòng đời JIT/JEA
+## 1. Revocation is a mandatory part of the JIT/JEA lifecycle
 
-Trong PAM, cấp quyền tạm thời chỉ có ý nghĩa khi quyền được kết thúc theo đúng phạm vi và điều kiện đã thiết kế. **Thu hồi quyền sau tác vụ** là quá trình làm mất hiệu lực khả năng truy cập đặc quyền đã cấp cho một nhiệm vụ, xử lý các phiên hoặc credential liên quan và xác nhận kết quả tại những điểm thực thi.
+In PAM, granting temporary access is only meaningful when access is terminated according to the designed scope and conditions. **Post-task access revocation** is the process of invalidating the privileged access granted for a task, handling related sessions or credentials, and confirming the outcome at enforcement points.
 
-Hai nguyên tắc bổ sung cho nhau:
+The two principles complement each other:
 
-- **JIT — Just-in-Time:** quyền được kích hoạt khi cần và có giới hạn thời gian.
-- **JEA — Just Enough Administration:** khả năng quản trị được giới hạn vào nhiệm vụ cần thiết, bằng cơ chế mà nền tảng hỗ trợ.
+- **JIT — Just-in-Time:** access is activated when needed and is time-bounded.
+- **JEA — Just Enough Administration:** administrative capabilities are restricted to the necessary task using platform-supported mechanisms.
 
-JIT xác định khi nào quyền nên tồn tại. JEA giới hạn việc có thể làm trong thời gian đó. Quá trình thu hồi phải bảo đảm quyền không tiếp tục được sử dụng ngoài vòng đời đã cho phép.
+JIT determines when access should exist. JEA limits what can be done during that time. The revocation process must ensure access cannot continue to be used outside the authorized lifecycle.
 
-Một bộ đếm hết giờ trên cổng PAM chưa đủ chứng minh quyền đã hết hiệu lực. Nếu hệ thống đích vẫn chấp nhận phiên, token hoặc một vai trò được cấp trước đó, khả năng đặc quyền có thể còn tồn tại.
+An expiration timer on the PAM portal is insufficient to prove access has lost effect. If the target system still accepts sessions, tokens, or a previously granted role, privileged capability may still remain.
 
-Cần tách ba mốc:
+Three milestones must be separated:
 
-1. **Tác vụ kết thúc:** công việc nghiệp vụ hoặc vận hành đã hoàn thành, thất bại hay bị hủy.
-2. **Thu hồi được yêu cầu:** hệ thống điều phối đã phát lệnh xử lý quyền.
-3. **Thu hồi được xác nhận:** các điều kiện kết thúc truy cập đã được kiểm tra tại những lớp liên quan.
+1. **Task ended:** operational or business work completed, failed, or was canceled.
+2. **Revocation requested:** the orchestration system issued a command to process access.
+3. **Revocation confirmed:** access termination conditions have been verified at the relevant layers.
 
-Ba mốc có thể cách nhau một khoảng thời gian. Báo cáo phải phản ánh đúng khoảng đó và phần quyền còn hiệu lực, thay vì coi chúng là cùng một sự kiện.
+The three milestones may be separated by intervals of time. Reporting must accurately reflect those gaps and remaining effective access, rather than treating them as the same event.
 
-## 2. Thu hồi cái gì? Nhìn đủ các lớp truy cập
+## 2. What to revoke? Look across all access layers
 
-Một lần cấp quyền có thể tạo ra nhiều đối tượng với vòng đời khác nhau.
+A single access grant can create multiple artifacts with different lifecycles.
 
-| Lớp | Ví dụ | Điều cần xử lý khi kết thúc |
+| Layer | Example | What to handle upon termination |
 |---|---|---|
-| Điều kiện được nhận quyền | Đủ điều kiện kích hoạt một vai trò | Quyết định có giữ điều kiện cho nhiệm vụ tương lai không |
-| Quyền đã kích hoạt | Vai trò hoặc thành viên nhóm được thêm tạm thời | Kết thúc đúng lần kích hoạt và kiểm tra hiệu lực tại đích |
-| Credential | Mật khẩu được cấp, khóa, chứng thư hoặc token | Thu hồi, thay, giới hạn hoặc chờ hết hạn theo cơ chế phù hợp |
-| Phiên | Phiên SSH, phiên quản trị web hoặc kết nối cơ sở dữ liệu | Xác định có cần và có thể kết thúc phiên đang mở không |
-| Tiến trình hoặc công việc | Tiến trình con, job đang chạy, thao tác bất đồng bộ | Áp dụng chính sách kết thúc hoặc tiếp tục có kiểm soát |
-| Đường cấp lại quyền | Quyền gia hạn, quan hệ tin cậy hoặc cơ chế phát hành credential | Ngăn cấp lại ngoài nhiệm vụ được cho phép |
-| Đối tượng đặc quyền phát sinh | Credential hoặc quyền mới được tạo trong quá trình làm việc | Kiểm tra và xử lý theo phạm vi đã định, không bỏ sót đường truy cập mới |
+| Eligibility to request access | Eligibility to activate a role | Decide whether to keep eligibility for future tasks |
+| Activated permission | Temporarily added role or group membership | Terminate the specific activation and verify effectiveness at target |
+| Credential | Issued password, key, certificate, or token | Revoke, rotate, restrict, or wait for expiration per appropriate mechanism |
+| Session | SSH session, web admin session, or database connection | Determine whether open sessions must and can be terminated |
+| Process or job | Child process, running job, asynchronous operation | Apply termination policy or controlled continuation |
+| Re-issuance path | Renewal rights, trust relationship, or credential issuance mechanism | Prevent re-issuance outside the authorized task |
+| Derived privileged artifact | New credential or permission created during work | Inspect and handle within defined scope, leaving no new backdoor paths |
 
-Không phải nhiệm vụ nào cũng tạo ra mọi lớp. Tuy nhiên, thiết kế phải nêu rõ lớp nào tồn tại, ai kiểm soát và bằng chứng nào xác nhận kết quả.
+Not every task produces every layer. However, the design must state explicitly which layers exist, who controls them, and what evidence confirms the outcome.
 
-### 2.1. Điều kiện đủ để yêu cầu khác với quyền đang hoạt động
+### 2.1. Eligibility to request differs from active permission
 
-Một kỹ sư có thể tiếp tục đủ điều kiện yêu cầu vai trò bảo trì cho các nhiệm vụ sau, trong khi lần kích hoạt hiện tại đã kết thúc. Giữ điều kiện đó không nhất thiết là lỗi thu hồi, nếu phù hợp chính sách.
+An engineer may remain eligible to request a maintenance role for future tasks even while the current activation has ended. Retaining that eligibility is not necessarily a revocation failure if aligned with policy.
 
-Ngược lại, khi nhân viên đổi vị trí hoặc mất điều kiện sử dụng đặc quyền, có thể phải thu hồi cả khả năng yêu cầu quyền trong tương lai. Không nên dùng một thao tác gỡ vai trò tạm thời để thay thế toàn bộ quy trình thay đổi vòng đời danh tính.
+Conversely, when an employee changes roles or loses eligibility to use privileges, it may be necessary to revoke the ability to request access in the future as well. One should not use a temporary role removal operation to replace the entire identity lifecycle change process.
 
-### 2.2. Thu hồi theo lần cấp quyền, không tùy tiện khóa toàn bộ danh tính
+### 2.2. Revoke by grant, do not arbitrarily lock the entire identity
 
-Nếu Lan được cấp quyền khởi động lại một dịch vụ trong 30 phút, kết thúc nhiệm vụ thường cần xử lý lần cấp đó. Khóa toàn bộ danh tính làm việc của Lan có thể ảnh hưởng những quyền hợp lệ khác.
+If Lan is granted permission to restart a service for 30 minutes, ending the task normally requires handling that specific grant. Locking Lan's entire work identity can disrupt other legitimate permissions.
 
-Một tài khoản cũng có thể đồng thời nhận quyền từ nhiều nhiệm vụ, vai trò hoặc nhóm. Cần xác định quyền nào do lần cấp hiện tại tạo ra và quyền nào tồn tại độc lập. Nếu vẫn còn một đường quyền tương đương, phải ghi nhận khả năng còn lại và cơ sở của nó, không tuyên bố chủ thể đã hết mọi đặc quyền.
+An account may also simultaneously receive access from multiple tasks, roles, or groups. Identify which permissions were created by the current grant and which exist independently. If an equivalent permission path still remains, record the remaining capability and its basis rather than claiming the subject has lost all privileges.
 
-## 3. Thiết kế điều kiện kết thúc ngay khi cấp quyền
+## 3. Design termination conditions at grant time
 
-### 3.1. Những sự kiện có thể khởi động thu hồi
+### 3.1. Events that can trigger revocation
 
-| Sự kiện | Ý nghĩa | Điều cần chú ý |
+| Event | Meaning | What to watch out for |
 |---|---|---|
-| Tác vụ hoàn thành sớm | Không còn nhu cầu sử dụng lần cấp hiện tại | Có thể thu hồi trước hạn thay vì đợi hết cửa sổ |
-| Hết thời hạn | Quyền không được tiếp tục vượt thời điểm đã cho phép | Không phụ thuộc người dùng nhớ bấm kết thúc |
-| Người dùng hủy hoặc kết thúc phiên | Chủ thể không tiếp tục nhiệm vụ | Kiểm tra tác vụ nền và các phiên khác liên quan |
-| Nhiệm vụ thất bại | Công việc không đạt kết quả mong muốn | Quyền không nên tồn tại vô hạn để chờ sửa lỗi |
-| Chủ thể mất điều kiện | Tài khoản bị khóa, đổi vai trò hoặc thiết bị không còn đáp ứng chính sách | Xác định các lớp truy cập đã phát hành trước đó |
-| Phát hiện rủi ro hoặc sự cố | Cần ngăn việc sử dụng tiếp | Có thể yêu cầu kết thúc khẩn cấp và bảo toàn bằng chứng |
-| Người có trách nhiệm chấm dứt quyền | Nhu cầu hoặc quyết định cấp quyền thay đổi | Ghi nhận cơ sở quyết định và phạm vi |
+| Task completes early | Current grant is no longer needed | Can revoke ahead of schedule instead of waiting out the window |
+| Expiration | Access must not continue past the allowed time | Do not rely on the user remembering to click finish |
+| User cancels or ends session | Subject is not continuing the task | Check background tasks and other related sessions |
+| Task fails | Work did not achieve the intended outcome | Access should not linger indefinitely waiting for fixes |
+| Subject loses eligibility | Account locked, role changed, or device no longer compliant | Identify previously issued access layers |
+| Risk or incident detected | Must stop continued usage | May require emergency termination and evidence preservation |
+| Responsible party terminates access | Need or grant decision changed | Record decision basis and scope |
 
-Có thể có nhiều sự kiện cùng xảy ra. Quy trình phải xử lý được việc tác vụ hoàn thành đồng thời với hết hạn hoặc với một yêu cầu chấm dứt từ người vận hành.
+Multiple events may occur simultaneously. The workflow must handle a task completing at the same time as expiration or a termination request from an operator.
 
-### 3.2. Thời hạn phải được giới hạn bởi chính sách
+### 3.2. Duration must be bounded by policy
 
-Một yêu cầu có thể đề xuất thời lượng, nhưng thời hạn thực tế phải được hệ thống quyết định và thực thi. Việc người dùng mở phiên hoặc tạo thêm hoạt động không nên tự động kéo dài quyền nếu chính sách không cho phép.
+A request may propose a duration, but the actual deadline must be decided and enforced by the system. A user opening a session or generating further activity should not automatically extend access if policy does not permit it.
 
-Gia hạn cần được đánh giá như một quyết định có điều kiện: nhiệm vụ còn cần không, phạm vi có đổi không và thời điểm kết thúc mới là gì. Giữ cùng một mã phiên không có nghĩa có thể bỏ qua việc đánh giá lại.
+Extensions must be evaluated as conditional decisions: is the task still needed, has scope changed, and what is the new end time? Keeping the same session ID does not mean skipping re-evaluation.
 
-Nếu yêu cầu đã hết hạn trước khi kích hoạt thành công, tác vụ xử lý đến muộn không được làm quyền sống lại. Cơ chế cấp và thu hồi phải cùng kiểm tra vòng đời của lần cấp.
+If a request expired before activation succeeded, late-arriving processing must not resurrect the access. Provisioning and revocation mechanisms must both check the grant's lifecycle.
 
-### 3.3. Ví dụ một bản mô tả vòng đời
+### 3.3. Example of a lifecycle descriptor
 
-Dữ liệu sau là minh họa thiết kế, không phải cấu hình tự thực thi của sản phẩm:
+The following data is a design illustration, not an executable configuration for a product:
 
 ```json
 {
@@ -106,328 +106,328 @@ Dữ liệu sau là minh họa thiết kế, không phải cấu hình tự th�
 }
 ```
 
-Mỗi yêu cầu thu hồi trong ví dụ còn phải được ánh xạ sang khả năng thực tế của nền tảng. Một trường ghi “handle linked sessions” chỉ là yêu cầu; nó không bảo đảm mọi phiên tự kết thúc nếu chưa có cơ chế thực thi.
+Each revocation requirement in the example must also be mapped to actual platform capabilities. A field reading "handle linked sessions" is only a requirement; it does not guarantee every session terminates automatically without an enforcement mechanism.
 
-## 4. Trạng thái điều phối khác với trạng thái quyền tại đích
+## 4. Orchestration state differs from permission state at target
 
-Một quy trình rõ ràng có thể dùng các trạng thái sau:
+A clear workflow can use the following states:
 
-| Trạng thái logic | Ý nghĩa | Có thể coi quyền đã kết thúc đầy đủ chưa? |
+| Logical state | Meaning | Can access be considered fully terminated? |
 |---|---|---|
-| Đang hoạt động | Lần cấp được phép sử dụng trong phạm vi đã định | Chưa |
-| Đã yêu cầu thu hồi | Đã ghi nhận sự kiện kết thúc và yêu cầu xử lý | Chưa |
-| Đang thu hồi | Các bước tại hệ thống đích đang thực hiện | Chưa |
-| Thu hồi một phần | Một số lớp đã kết thúc, phần khác còn hiệu lực hoặc chưa xác minh | Chưa |
-| Lỗi cần xử lý | Có bước không hoàn tất, cần thử lại hoặc chuyển người phụ trách | Chưa |
-| Đã xác nhận thu hồi | Các điều kiện kết thúc đã công bố được kiểm tra đạt | Có, trong đúng phạm vi được xác nhận |
+| Active | Grant is permitted for use within defined scope | Not yet |
+| Revocation requested | Termination event recorded and processing requested | Not yet |
+| Revoking | Steps at target systems are executing | Not yet |
+| Partially revoked | Some layers ended, others remain effective or unverified | Not yet |
+| Error requiring action | A step failed to complete, needing retry or escalation | Not yet |
+| Revocation confirmed | Declared termination conditions verified as met | Yes, within the confirmed scope |
 
-**Hết hạn** là một sự kiện thời gian, không tự thay thế trạng thái đã xác nhận thu hồi. Một nền tảng có thể từ chối quyền trực tiếp theo thời hạn; nền tảng khác cần một thao tác cập nhật hoặc xử lý phiên bổ sung.
+**Expiration** is a temporal event, not an automatic substitute for the revocation-confirmed state. One platform may reject access directly based on expiration; another requires an update operation or additional session handling.
 
-Nếu chỉ có thể xác nhận quyền tạm thời đã bị gỡ nhưng token còn hiệu lực, cần ghi “thu hồi một phần” và mô tả phần còn lại. Không đổi tên trạng thái để che đi giới hạn kỹ thuật.
+If only temporary permission removal can be confirmed while a token remains valid, record "partially revoked" and describe what remains. Do not rename the state to conceal technical limitations.
 
-Một ngoại lệ được chấp nhận cũng phải được biểu diễn riêng với kết quả thu hồi đầy đủ: lý do, phạm vi còn hiệu lực, thời hạn và người nhận trách nhiệm cần được truy xuất.
+An accepted exception must also be represented separately from full revocation results: reason, remaining effective scope, expiration, and accountable owner must be traceable.
 
-## 5. Trình tự xử lý sau khi tác vụ kết thúc
+## 5. Processing sequence after a task ends
 
-### Bước 1: Xác nhận sự kiện và đúng lần cấp quyền
+### Step 1: Confirm the event and exact grant
 
-Kiểm tra nguồn gửi sự kiện, mã nhiệm vụ và mã lần cấp. Một thông báo do client tự gửi không nên có khả năng thu hồi nhầm quyền của người khác hoặc kết thúc nhiệm vụ không liên quan.
+Verify the event source, task ID, and grant ID. A client-sent message must not be able to mistakenly revoke someone else's access or terminate unrelated tasks.
 
-Ghi nhận lý do và thời điểm sự kiện. Với sự kiện đến muộn hoặc lặp lại, đối chiếu phiên bản và trạng thái hiện tại để quyết định bước tiếp theo.
+Record the reason and event timestamp. For late or duplicate events, compare against current version and state to decide the next step.
 
-### Bước 2: Ngăn việc sử dụng mới từ lần cấp đang kết thúc
+### Step 2: Prevent new usage from the terminating grant
 
-Tùy nền tảng, có thể đánh dấu lần cấp không còn được dùng để phát hành phiên hoặc credential mới, chặn gia hạn và gỡ điều kiện kích hoạt của chính nhiệm vụ đó.
+Depending on the platform, mark the grant so it can no longer issue new sessions or credentials, block renewal, and remove activation eligibility for that specific task.
 
-Điểm này giúp tránh tình huống vừa đóng một phiên thì chủ thể dùng cùng lần cấp để mở phiên khác. Tuy nhiên, nếu chủ thể có một quyền hợp lệ độc lập, phải phân biệt đường đó trong đánh giá và báo cáo.
+This prevents situations where closing one session lets the subject use the same grant to open another. However, if the subject holds an independent legitimate permission, distinguish that path in evaluation and reporting.
 
-### Bước 3: Gỡ hoặc hết hiệu lực quyền tạm thời tại đích
+### Step 3: Remove or expire temporary access at the target
 
-Thực hiện thay đổi tương ứng với cách quyền được cấp: kết thúc vai trò tạm thời, gỡ quan hệ nhóm do nhiệm vụ tạo ra, vô hiệu hóa tài khoản dùng riêng cho nhiệm vụ hoặc đóng đường truy cập đã thiết lập.
+Execute the change corresponding to how access was granted: terminate a temporary role, remove task-created group membership, disable a task-specific account, or close an established access path.
 
-Không dùng một thay đổi rộng hơn phạm vi cần thiết nếu chưa có cơ sở. Đặc biệt, không xóa quyền có sẵn của một tác vụ khác chỉ vì hai tác vụ dùng chung vai trò.
+Do not apply a broader change than necessary without basis. In particular, do not delete pre-existing permissions of another task merely because two tasks share a role.
 
-### Bước 4: Xử lý phiên, credential và tiến trình liên quan
+### Step 4: Handle related sessions, credentials, and processes
 
-Xác định các đối tượng đã phát hành hoặc tạo trong phạm vi lần cấp. Áp dụng chính sách kết thúc đã định cho từng loại và ghi lại kết quả.
+Identify artifacts issued or created within the grant's scope. Apply the defined termination policy for each type and record the outcome.
 
-Thứ tự cụ thể phụ thuộc cơ chế nền tảng và tác động. Trong tình huống sự cố, có thể ưu tiên chặn truy cập ngay; trong bảo trì bình thường, có thể cần đưa một thao tác đang xử lý về điểm kết thúc an toàn. Các lựa chọn đó cần được thiết kế trước thay vì kéo dài quyền không giới hạn khi gặp khó.
+Exact ordering depends on platform mechanisms and impact. During an incident, immediate access blocking may take priority; during routine maintenance, an in-flight operation may need to reach a safe stopping point. Such choices should be designed in advance rather than leaving access open indefinitely when difficulties arise.
 
-### Bước 5: Xác minh tại điểm thực thi
+### Step 5: Verify at the enforcement point
 
-Đọc trạng thái từ hệ thống đích và, khi phù hợp, thực hiện phép kiểm tra truy cập có kiểm soát bằng đúng ngữ cảnh cần xác minh. Kiểm tra phải nằm trong phạm vi được phép và không gây thay đổi nghiệp vụ ngoài ý muốn.
+Read state from the target system and, where appropriate, perform a controlled access check using the exact context to be verified. Checks must stay within authorized boundaries and not cause unintended business changes.
 
-Một kết quả từ chối cần được diễn giải đúng: nó có thể do quyền đã mất, do mạng lỗi hoặc do tài nguyên không hoạt động. Cần bằng chứng đủ để phân biệt, không coi mọi lỗi kết nối là thu hồi thành công.
+A denial result must be interpreted accurately: it could be due to lost permission, a network failure, or an inactive resource. Sufficient evidence is needed to distinguish these, rather than treating every connection error as successful revocation.
 
-### Bước 6: Ghi bằng chứng và xử lý phần chưa hoàn tất
+### Step 6: Record evidence and handle incomplete parts
 
-Nối yêu cầu, quyết định cấp quyền, sự kiện kết thúc, từng bước thu hồi và kết quả xác minh. Nếu một bước lỗi hoặc chưa biết, tạo việc xử lý có người chịu trách nhiệm.
+Link request, grant decision, termination event, each revocation step, and verification outcome. If a step fails or is unknown, create an action item with an accountable owner.
 
-Không coi việc gửi yêu cầu thu hồi thành công là kết quả cuối của toàn bộ quy trình.
+Do not treat successful submission of a revocation request as the final outcome of the entire workflow.
 
-## 6. Những lớp thường tiếp tục hiệu lực sau khi gỡ vai trò
+## 6. Layers that often remain effective after role removal
 
-### 6.1. Phiên tương tác và kết nối tồn tại lâu
+### 6.1. Interactive sessions and long-lived connections
 
-Một phiên SSH, shell quản trị hoặc kết nối cơ sở dữ liệu có thể đã được thiết lập khi quyền còn hiệu lực. Gỡ vai trò tại nguồn không luôn làm phiên đó bị đóng hoặc thay đổi ngay ngữ cảnh quyền của tiến trình.
+An SSH session, administrative shell, or database connection may have been established while access was valid. Removing a role at the source does not always close that session or immediately alter the process's permission context.
 
-Cần biết nền tảng có kiểm tra quyền ở mỗi hành động hay chỉ tại một số thời điểm. Nếu muốn kết thúc phiên, xác định cơ chế, phạm vi và tác động tới các tiến trình con hoặc công việc đang chạy.
+Understand whether the platform checks permissions on every action or only at certain points. If sessions must be terminated, identify the mechanism, scope, and impact on child processes or running jobs.
 
-Giao diện đóng cửa sổ không tự chứng minh phiên tại máy chủ đã kết thúc. Đường truy cập và bằng chứng tại đích mới cho biết điều gì thực sự còn tồn tại.
+Closing a UI window does not prove the session on the server has ended. Actual access paths and evidence on the target show what truly persists.
 
-### 6.2. Token và cache quyết định quyền
+### 6.2. Tokens and authorization decision caches
 
-Token có thời hạn có thể được hệ thống đích chấp nhận cho tới khi hết hạn, trừ khi có cơ chế thu hồi hoặc kiểm tra bổ sung được thực thi. Một số hệ thống còn lưu cache kết quả cấp quyền hoặc thông tin thành viên nhóm.
+Time-bounded tokens may continue to be accepted by the target system until expiration unless revocation or additional checks are enforced. Some systems also cache authorization results or group membership information.
 
-Đánh giá cần nêu rõ thời hạn token, khả năng thu hồi sớm, độ trễ cập nhật và nơi áp dụng chính sách. Không mặc định việc xóa một vai trò khiến mọi token đã phát hành lập tức vô dụng.
+Assessments must state token lifetime, early revocation capability, update propagation delay, and where policies are enforced. Do not assume deleting a role renders all already-issued tokens immediately useless.
 
-Nếu không thể thu hồi token ngay, có thể cần quyền hẹp hơn, thời hạn ngắn hơn hoặc một điểm thực thi bổ sung được thiết kế phù hợp. Điểm trung gian chỉ giúp khi đường truy cập thực sự phải đi qua nó và không có đường tương đương bỏ qua kiểm soát trong phạm vi cần bảo vệ.
+If tokens cannot be revoked immediately, shorter-lived permissions, tighter token lifetimes, or a properly designed additional enforcement point may be needed. An intermediary only helps if access paths actually must traverse it and no equivalent path bypasses the control within the protected scope.
 
-### 6.3. Credential tĩnh đã được cấp ra ngoài
+### 6.3. Static credentials issued externally
 
-Nếu người dùng từng nhận mật khẩu hoặc khóa, kết thúc phiên không làm họ quên giá trị đó. Có thể cần thay mật khẩu, gỡ khóa khỏi nơi tin cậy hoặc xử lý theo cơ chế của hệ thống đích.
+If a user previously received a password or key, ending the session does not make them forget that value. It may be necessary to rotate the password, remove the key from trusted stores, or handle it via the target system's mechanism.
 
-Luân chuyển phải xét những bên sử dụng hợp lệ khác. Với tài khoản dùng chung hoặc dịch vụ, thay credential mà không xử lý phụ thuộc có thể làm tác vụ khác thất bại.
+Rotation must account for other legitimate consumers. For shared or service accounts, changing credentials without handling dependencies can break other tasks.
 
-Xóa bản ghi trong vault không tự thu hồi credential tại đích. Vault và hệ thống xác thực phải được đối soát theo quy trình phù hợp.
+Deleting a record in a vault does not automatically revoke the credential at the target. The vault and authentication system must be reconciled via an appropriate procedure.
 
-### 6.4. Tiến trình nền và thao tác bất đồng bộ
+### 6.4. Background processes and asynchronous operations
 
-Một lệnh đã khởi chạy có thể tạo công việc tiếp tục chạy sau khi người dùng rời phiên. Cần phân biệt công việc nghiệp vụ được phép hoàn tất với tiến trình đặc quyền tồn tại ngoài vòng đời dự kiến.
+A launched command may spawn work that continues running after the user leaves the session. Distinguish authorized business work allowed to finish from privileged processes surviving beyond the intended lifecycle.
 
-Nếu cho phép một job tiếp tục, nên có mô hình thực thi riêng: danh tính dịch vụ có phạm vi, thời hạn, chủ sở hữu và bằng chứng. Không dùng việc “job đang chạy” làm lý do giữ vô hạn shell quản trị hoặc credential của người khởi tạo.
+If a job is permitted to continue, it should have a separate execution model: scoped service identity, expiration, owner, and evidence. Do not use "job is running" as a reason to keep the initiator's administrative shell or credentials open indefinitely.
 
-Thu hồi quyền không tự hoàn tác những thay đổi đã commit. Khôi phục dữ liệu, hoàn nguyên cấu hình hay xử lý tác dụng phụ là các việc riêng, cần dựa trên nhiệm vụ và quy trình thay đổi.
+Revoking access does not automatically undo already-committed changes. Data restoration, configuration rollback, or side-effect remediation are separate tasks grounded in the mission and change workflow.
 
-## 7. Làm cho quá trình thu hồi chịu được lỗi
+## 7. Making the revocation process fault-tolerant
 
-### 7.1. Không chỉ dùng bộ đếm trong một tiến trình
+### 7.1. Do not rely solely on an in-process timer
 
-Nếu việc thu hồi chỉ dựa vào một bộ đếm trong bộ nhớ của dịch vụ điều phối, khởi động lại dịch vụ có thể làm mất lịch xử lý. Trạng thái lần cấp và thời hạn cần được lưu bền vững, có cơ chế tìm lại các lần cấp đã đến hạn.
+If revocation relies only on an in-memory timer in the orchestration service, restarting the service can lose the schedule. Grant state and deadlines must be persisted durably, with mechanisms to rediscover due grants.
 
-Khi nền tảng hỗ trợ, nên có giới hạn hiệu lực được thực thi tại đích hoặc trong credential, thay vì hoàn toàn trông chờ một tác vụ dọn dẹp bên ngoài. Tuy nhiên, vẫn phải đánh giá phiên và tác vụ đã khởi chạy; một thời hạn tại một lớp không tự giới hạn mọi lớp khác.
+Where supported by the platform, validity limits should be enforced at the target or inside the credential rather than relying entirely on an external cleanup job. Still, active sessions and launched tasks must be evaluated; an expiration at one layer does not automatically limit all other layers.
 
-Có thể kết hợp hai đường:
+Two paths can be combined:
 
-- Sự kiện tác vụ hoàn thành hoặc bị hủy để thu hồi sớm.
-- Cơ chế kiểm tra thời hạn và đối soát để xử lý khi sự kiện bị mất hoặc tác vụ điều phối gặp lỗi.
+- Task completion or cancellation events for early revocation.
+- Expiration checks and reconciliation to handle lost events or orchestrator failures.
 
-### 7.2. Thử lại phải an toàn khi lặp
+### 7.2. Retries must be safe when repeated
 
-Một sự kiện kết thúc có thể được gửi nhiều lần. Một tác vụ thu hồi có thể đã hoàn thành ở đích nhưng phản hồi bị mất. Cơ chế xử lý cần chịu được việc thực hiện lại mà không gây tác động ngoài dự kiến.
+A termination event may be delivered multiple times. A revocation task may complete on the target while the response is lost. Processing must tolerate re-execution without unintended side effects.
 
-Đó là yêu cầu về **idempotency**: lặp lại cùng một yêu cầu logic vẫn hướng tới cùng trạng thái mong muốn, không nhân thêm tác dụng phụ.
+This is the requirement for **idempotency**: repeating the same logical request still converges on the desired state without multiplying side effects.
 
-Ví dụ, nếu quan hệ quyền của lần cấp đã được gỡ thì bước lặp lại có thể ghi nhận đã đạt trạng thái mong muốn. Nhưng nếu không tìm thấy đối tượng vì đích không truy cập được, không được suy luận như vậy.
+For example, if the grant's permission binding has already been removed, a retry step can record that the desired state is reached. However, if the object is not found because the target is unreachable, do not draw that conclusion.
 
-Luân chuyển credential nhiều lần liên tiếp cũng không mặc nhiên an toàn như một thao tác idempotent. Cần theo dõi phiên bản và trạng thái từng bước để tránh các bên sử dụng bị lệch bí mật.
+Rotating credentials multiple times in a row is also not inherently safe as an idempotent operation. Versions and per-step states must be tracked to avoid secret mismatches across consumers.
 
-### 7.3. Đối soát trạng thái mong muốn với trạng thái quan sát
+### 7.3. Reconciling desired state with observed state
 
 ```mermaid
 flowchart TD
-    A[Tác vụ kết thúc, hết hạn hoặc yêu cầu chấm dứt] --> B[Ghi trạng thái cần thu hồi]
-    B --> C[Tác vụ xử lý tại các điểm thực thi]
-    C --> D{Đã xác minh đủ điều kiện kết thúc?}
-    D -- Có --> E[Đánh dấu thu hồi đã xác nhận]
-    D -- Chưa --> F[Ghi phần còn lại và lỗi]
-    F --> G[Thử lại có kiểm soát hoặc chuyển xử lý]
+    A[Task ends, expires, or termination requested] --> B[Record revocation-needed state]
+    B --> C[Processing task at enforcement points]
+    C --> D{Termination conditions verified?}
+    D -- Yes --> E[Mark revocation confirmed]
+    D -- No --> F[Record remainder and error]
+    F --> G[Controlled retry or escalate]
     G --> C
-    H[Đối soát theo lịch] --> I[Tìm lần cấp quá hạn hoặc trạng thái không khớp]
+    H[Scheduled reconciliation] --> I[Find overdue grants or state mismatches]
     I --> B
-    E --> J[Lưu bằng chứng và cập nhật inventory]
+    E --> J[Store evidence and update inventory]
 ```
 
-Đối soát cần kiểm tra cả lần cấp được ghi là còn hoạt động quá hạn và trường hợp hệ thống điều phối đã đóng nhưng đích vẫn còn quyền. Chỉ quét các tác vụ lỗi trong hàng đợi có thể bỏ sót sai lệch không phát sinh lỗi rõ ràng.
+Reconciliation must check both grants recorded as overdue active and cases where the orchestrator closed them while permissions remain on the target. Scanning only failed jobs in a queue can miss discrepancies that did not raise explicit errors.
 
-### 7.4. Không thử lại vô hạn mà không có người biết
+### 7.4. Do not retry indefinitely without visibility
 
-Cần chính sách về khoảng chờ, số lần thử phù hợp, thời điểm chuyển người phụ trách và hành động khi rủi ro vượt ngưỡng. Các mốc phụ thuộc mức quan trọng của tài nguyên và khả năng nền tảng.
+Policies are needed for backoff intervals, appropriate retry counts, escalation thresholds, and actions when risk exceeds limits. Thresholds depend on resource criticality and platform capabilities.
 
-Nếu hệ thống đích mất kết nối, có thể biết lần cấp không còn được phép ở lớp điều phối nhưng chưa biết trạng thái quyền tại đích. Ghi rõ phần đã chặn và phần chưa xác minh; không đổi thành thành công chỉ để đóng hàng đợi.
+If the target system loses connectivity, we may know the grant is no longer allowed at the orchestration layer while the target permission state remains unknown. Clearly record what is blocked and what is unverified; do not flip it to success just to drain a queue.
 
-Những giới hạn hiệu lực được thiết kế trước có thể giảm thời gian quyền còn tồn tại khi mất kết nối. Khả năng đó phải được xác minh trong đúng ngữ cảnh, bao gồm token, phiên và sai lệch thời gian mà nền tảng chấp nhận.
+Pre-designed validity limits can reduce how long access persists during disconnection. That capability must be verified in the actual context, including tokens, sessions, and clock skew tolerances accepted by the platform.
 
-## 8. Nhiều tác vụ đồng thời và tranh chấp trạng thái
+## 8. Concurrent tasks and state contention
 
-### 8.1. Một chủ thể có thể có nhiều lần cấp hợp lệ
+### 8.1. A subject may hold multiple valid grants
 
-Lan có hai nhiệm vụ: kiểm tra dịch vụ A và bảo trì dịch vụ B. Nếu cả hai được ánh xạ vào một nhóm quản trị dùng chung, gỡ nhóm sau khi nhiệm vụ A kết thúc có thể làm gián đoạn B.
+Lan has two tasks: inspecting service A and maintaining service B. If both map to a shared administrative group, removing the group after task A ends could disrupt B.
 
-Thiết kế nên giảm việc dùng một quyền rộng cho các nhiệm vụ khác nhau. Khi phải chia sẻ một đối tượng quyền, cần quản lý quan hệ giữa lần cấp, quyền có sẵn và những nhiệm vụ còn hiệu lực.
+Design should minimize using one broad permission for different tasks. When a permission object must be shared, manage relationships among grants, baseline permissions, and still-active tasks.
 
-Đếm số lần cấp tại hệ thống điều phối có thể hỗ trợ, nhưng không đủ nếu hệ thống đích còn thay đổi ngoài luồng. Cần đối soát với nguồn quyền thực tế và xác định ai được phép sửa.
+Reference counting at the orchestrator can assist, but is insufficient if the target system also receives out-of-band changes. Reconcile against the actual permission source and define who is allowed to modify it.
 
-Kết quả thu hồi của A có thể là: đường cấp từ A đã kết thúc; Lan vẫn có quyền từ B trong phạm vi được phép. Không nên báo Lan đã hết mọi quyền quản trị nếu điều đó không đúng.
+Revocation output for A might be: grant path from A ended; Lan still holds access from B within authorized scope. Do not report Lan has lost all admin permissions if that is untrue.
 
-### 8.2. Gia hạn và thu hồi có thể xảy ra cùng lúc
+### 8.2. Extension and revocation may occur concurrently
 
-Một yêu cầu gia hạn có thể đến khi tác vụ hết hạn đang được xử lý. Cần cơ chế kiểm soát phiên bản hoặc thứ tự chuyển trạng thái để tránh:
+An extension request might arrive while an expiration task is already processing. Version control or state transition ordering is needed to avoid:
 
-- Tác vụ cấp quyền đến muộn làm sống lại lần cấp đã bị chấm dứt.
-- Tác vụ thu hồi cũ gỡ nhầm quyền thuộc một lần cấp mới đã được duyệt.
-- Một sự kiện lặp làm thay đổi thời hạn mà không có quyết định mới.
-- Một kết quả xác minh cũ được dùng cho trạng thái mới.
+- A late-arriving provisioning task reviving a terminated grant.
+- An old revocation task mistakenly removing permissions belonging to a newly approved grant.
+- A duplicate event altering the deadline without a new decision.
+- An old verification result being applied to a new state.
 
-Mã lần cấp, phiên bản, mã thao tác và thời điểm hiệu lực giúp phân biệt các trường hợp này. Cách thực hiện cụ thể phụ thuộc nền tảng, nhưng quy tắc cần rõ: mọi thay đổi phải khớp đúng đối tượng và vòng đời hiện tại.
+Grant IDs, versions, operation IDs, and effective timestamps help distinguish these cases. Specific implementation depends on the platform, but the rule must be clear: every change must match the exact object and current lifecycle.
 
-### 8.3. Quyền có trước nhiệm vụ
+### 8.3. Pre-existing permissions
 
-Nếu người dùng vốn đã có quyền thường trực tương đương, việc gỡ quyền JIT không làm mất quyền nền. Đây là một vấn đề thiết kế và kiểm kê, không phải lỗi có thể giải quyết bằng cách chỉ đóng lần cấp.
+If a user already had equivalent standing access beforehand, removing JIT access does not remove baseline access. This is a design and inventory issue, not a bug solvable simply by closing the grant.
 
-Trước khi tuyên bố mô hình đã giảm quyền thường trực, cần xem mọi đường cấp quyền tương đương: nhóm, vai trò, tài khoản cục bộ, credential dùng chung và quan hệ ủy quyền. Phạm vi thu hồi phải được giải thích bằng bức tranh này.
+Before claiming a model has reduced standing privilege, examine all equivalent access paths: groups, roles, local accounts, shared credentials, and delegation relationships. Revocation scope must be explained against this complete picture.
 
-## 9. Ví dụ: tác vụ hoàn tất nhưng token chưa hết hiệu lực
+## 9. Example: task finishes, but token has not expired yet
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Lan nhận lần cấp `G-271` để xem tình trạng và khởi động lại một dịch vụ sản xuất. Cửa sổ được duyệt là 09:00–09:30 UTC; tác vụ hoàn thành lúc 09:12.
+Lan receives grant `G-271` to inspect health and restart a production service. The approved window is 09:00–09:30 UTC; the task finishes at 09:12.
 
-Trong ví dụ giả định này, hệ thống có một token đã phát hành, hết hạn lúc 09:20. Đích có thể tiếp tục chấp nhận token đó theo phạm vi đã cấp và không có cơ chế thu hồi sớm được áp dụng cho đường này. Đây là đặc điểm của ví dụ, không phải mô tả chung cho mọi token.
+In this hypothetical example, the system has an issued token expiring at 09:20. The target continues accepting that token within its granted scope, and no early revocation mechanism applies to this path. This is a characteristic of the example, not a universal description of all tokens.
 
-### 9.2. Diễn biến và kết luận đúng
+### 9.2. Timeline and accurate conclusions
 
-| Thời điểm UTC | Sự kiện | Điều có thể kết luận |
+| Time UTC | Event | What can be concluded |
 |---|---|---|
-| 09:00:00 | Quyền được kích hoạt | Lần cấp bắt đầu có hiệu lực theo chính sách |
-| 09:12:00 | Tác vụ được xác nhận hoàn thành | Có căn cứ bắt đầu kết thúc quyền sớm |
-| 09:12:02 | Lần cấp không còn được dùng để mở truy cập mới | Đã chặn đường phát hành mới từ lần cấp này theo kiểm soát tương ứng |
-| 09:12:04 | Quyền tạm thời được gỡ tại đích | Quan hệ quyền đó đã được xử lý; chưa kết luận mọi token hết hiệu lực |
-| 09:12:06 | Phiên tương tác liên quan được xác nhận kết thúc | Đã xử lý phiên được định danh |
-| 09:12:08 | Xác minh cho thấy token cũ vẫn còn hiệu lực theo cơ chế của đích | Thu hồi còn một phần chưa hoàn tất |
-| 09:20:05 | Kiểm tra có kiểm soát xác nhận đích từ chối token đã hết hạn và các điều kiện khác đều đạt | Có thể kết thúc hồ sơ theo phạm vi đã xác nhận |
+| 09:00:00 | Access activated | Grant becomes effective per policy |
+| 09:12:00 | Task confirmed complete | Grounds exist to start early access termination |
+| 09:12:02 | Grant can no longer be used to open new access | New issuance paths from this grant blocked per corresponding controls |
+| 09:12:04 | Temporary permission removed at target | That permission binding processed; not yet concluded all tokens are invalid |
+| 09:12:06 | Related interactive session confirmed terminated | Identified session handled |
+| 09:12:08 | Verification shows old token remains valid per target mechanism | Revocation partially incomplete |
+| 09:20:05 | Controlled check confirms target rejects expired token and other conditions pass | Record can be closed within verified scope |
 
-Tại 09:12:08, báo cáo “đã thu hồi hoàn toàn” sẽ không đúng. Bản ghi cần chỉ ra phần còn hiệu lực, phạm vi tác động và mốc dự kiến xử lý tiếp.
+At 09:12:08, reporting "fully revoked" would be inaccurate. The record must indicate the remaining valid portion, impact scope, and expected milestone for next handling.
 
-Việc kiểm tra sau 09:20 phải xét cấu hình thời gian và nguồn bằng chứng thực tế. Chỉ nhìn thời hạn ghi trong token mà không biết đích có thực thi đúng không chưa đủ cho mọi mức yêu cầu xác minh.
+Checking after 09:20 must consider time configuration and actual evidence sources. Looking only at the expiration written inside the token without knowing whether the target enforces it properly is insufficient for all verification levels.
 
-### 9.3. Cải thiện từ khoảng trống đã phát hiện
+### 9.3. Improving from discovered gaps
 
-Nếu yêu cầu kiểm soát đòi chặn ngay sau khi hoàn thành, kiến trúc hiện tại chưa đáp ứng cho đường token này. Có thể đánh giá token ngắn hạn hơn, cơ chế kiểm tra thu hồi ở đích hoặc đường truy cập có điểm kiểm soát phù hợp.
+If control requirements demand immediate blocking upon completion, the current architecture does not meet them for this token path. Evaluate shorter-lived tokens, target-side revocation checking, or an access path with an appropriate control point.
 
-Mỗi phương án có chi phí và giới hạn. Token ngắn hạn giảm cửa sổ còn hiệu lực nhưng không làm cửa sổ bằng không. Điểm trung gian không bảo vệ đường truy cập trực tiếp nằm ngoài nó. Cơ chế thu hồi cũng cần được kiểm tra khi mất kết nối hoặc cache chưa cập nhật.
+Each option carries costs and limits. Short-lived tokens shrink the remaining validity window without reducing it to zero. An intermediary does not protect direct access paths bypassing it. Revocation mechanisms must also be tested under disconnect or stale cache conditions.
 
-Khoảng thời gian được chấp nhận phải là quyết định chính sách có căn cứ, không phải một giới hạn bị phát hiện rồi tự coi là phù hợp.
+An acceptable lingering window must be a reasoned policy decision, not an observed limitation passively treated as adequate.
 
-## 10. Thu hồi cho tài khoản dịch vụ và workload
+## 10. Revocation for service accounts and workloads
 
-### 10.1. Ràng buộc quyền với từng lần chạy
+### 10.1. Bind access to each run
 
-Với pipeline hoặc job tự động, nên liên kết lần cấp với danh tính workload, mã lần chạy, tài nguyên và thời hạn. Khi lần chạy hoàn tất hoặc thất bại, sự kiện đó có thể khởi động thu hồi.
+For automated pipelines or jobs, link grants to workload identity, run ID, resource, and expiration. When the run finishes or fails, that event can trigger revocation.
 
-Không áp nguyên xi cách đóng phiên người dùng cho mọi workload. Một job có thể có nhiều giai đoạn, tác vụ con hoặc một phần công việc được hệ thống khác tiếp nhận.
+Do not copy user session-closing behavior verbatim for every workload. A job may have multiple stages, sub-tasks, or portions handed off to another system.
 
-Cần xác định lúc nào công việc cần đặc quyền thực sự kết thúc, thành phần nào phát sự kiện và nguồn nào xác nhận. Một tiến trình worker ngừng gửi tín hiệu không luôn chứng minh tác vụ tại đích đã dừng.
+Determine when the work needing privilege truly ends, which component emits the event, and which source confirms it. A worker process stopping heartbeats does not always prove the task on the target has stopped.
 
-### 10.2. Gia hạn credential không được kéo dài quyền ngoài nhiệm vụ
+### 10.2. Credential renewal must not extend access beyond the task
 
-Một workload có thể được cấp credential ngắn hạn và có khả năng yêu cầu credential mới. Nếu không kết thúc quan hệ cấp lại, credential ngắn hạn có thể được nối tiếp liên tục.
+A workload may receive short-lived credentials and be able to request new ones. Without terminating the re-issuance relationship, short-lived credentials can be chained continuously.
 
-Do đó, quy trình cần xử lý cả lần cấp hiện tại và điều kiện phát hành mới trong phạm vi nhiệm vụ. Các quan hệ tin cậy dùng chung cho nhiều tác vụ phải được thay đổi thận trọng để không chặn những lần chạy hợp lệ khác.
+Therefore, the workflow must handle both the current grant and eligibility for new issuance within task scope. Trust relationships shared across many tasks must be modified carefully so other valid runs are not blocked.
 
-### 10.3. Thất bại và hủy không được bỏ qua dọn dẹp
+### 10.3. Failures and cancellations must not skip cleanup
 
-Nếu quyền chỉ được thu hồi khi job báo thành công, các lần thất bại, bị hủy hoặc máy chạy bị mất sẽ để lại đặc quyền. Cần một đường thu hồi độc lập dựa trên thời hạn và đối soát, bên cạnh bước kết thúc của ứng dụng.
+If access is only revoked when a job reports success, failures, cancellations, or lost runners will leave privileges behind. An independent revocation path based on expiration and reconciliation is required alongside application completion hooks.
 
-Ứng dụng có thể hỗ trợ báo hoàn tất sớm, nhưng không nên là cơ chế duy nhất bảo đảm quyền có giới hạn thời gian.
+Applications can assist with early completion reporting, but should not be the sole mechanism guaranteeing time-bounded access.
 
-## 11. JEA giảm những gì phải thu hồi, nhưng không thay thế thu hồi
+## 11. JEA reduces what must be revoked, without replacing revocation
 
-Một nhiệm vụ chỉ được phép đọc tình trạng và khởi động lại một dịch vụ tạo ra ít khả năng phát sinh đặc quyền mới hơn một shell quản trị toàn diện. Vì vậy, JEA có thể làm phạm vi kết thúc quyền dễ xác định hơn.
+A task permitted only to read health and restart a service creates fewer ways to spawn new privileges than a full administrative shell. Thus, JEA can make the scope of access termination easier to define.
 
-Tuy nhiên, phải kiểm tra chính công cụ được cho phép: tham số, chương trình con, tập tin mà nó đọc hoặc thực thi và khả năng thay đổi thành phần liên quan. Chỉ giới hạn tên lệnh chưa chắc giới hạn đúng khả năng quản trị.
+However, the permitted tool itself must be examined: parameters, subprocesses, files it reads or executes, and its ability to alter related components. Restricting command names alone does not necessarily restrict actual administrative capability.
 
-Nếu nhiệm vụ có thể tạo tài khoản, khóa hoặc quyền mới, cần xác định chúng là đầu ra nghiệp vụ được duyệt hay đối tượng tạm phải xử lý. Theo dõi theo mã nhiệm vụ và phạm vi cụ thể giúp tránh hai lỗi:
+If a task can create accounts, keys, or new permissions, determine whether they are approved business outputs or temporary objects requiring cleanup. Tracking by task ID and specific scope helps avoid two errors:
 
-- Bỏ sót một đường truy cập đặc quyền mới được tạo trong thời gian cấp quyền.
-- Xóa nhầm tài nguyên hoặc quyền hợp lệ chỉ vì chúng được tạo trong cùng cửa sổ thời gian.
+- Missing a newly created privileged access path made during the access window.
+- Accidentally deleting legitimate resources or permissions simply because they were created in the same time window.
 
-Thu hồi không phải thao tác xóa toàn bộ thay đổi của nhiệm vụ. Bản cấu hình mới, dữ liệu đã xử lý hoặc tài nguyên được phê duyệt có thể cần tiếp tục tồn tại. Quyết định hoàn nguyên phải được quản lý riêng.
+Revocation is not an operation to erase all changes made by a task. New configurations, processed data, or approved resources may need to persist. Rollback decisions must be managed separately.
 
-## 12. Bằng chứng để chứng minh quyền đã kết thúc
+## 12. Evidence to prove access has ended
 
-### 12.1. Những thông tin cần nối được
+### 12.1. Information that needs to be correlated
 
-| Nhóm | Bằng chứng hữu ích |
+| Group | Useful evidence |
 |---|---|
-| Danh tính và nhiệm vụ | Chủ thể, nguồn danh tính, mã yêu cầu và lý do |
-| Quyết định cấp | Mã lần cấp, phạm vi, thời hạn và phiên bản chính sách |
-| Quyền thực tế | Vai trò, principal, credential hoặc đường truy cập đã được kích hoạt |
-| Sự kiện kết thúc | Loại sự kiện, nguồn, thời điểm và mã tác vụ |
-| Các bước thu hồi | Đích, đối tượng, mã thao tác, lần thử, kết quả và lỗi |
-| Xác minh | Trạng thái tại đích, nguồn quan sát, thời điểm và phạm vi kiểm tra |
-| Phần còn lại | Quyền hoặc phiên còn hiệu lực, ngoại lệ và người xử lý |
+| Identity and task | Subject, identity source, request ID, and reason |
+| Grant decision | Grant ID, scope, expiration, and policy version |
+| Actual access | Roles, principals, credentials, or access paths activated |
+| Termination event | Event type, source, timestamp, and task ID |
+| Revocation steps | Target, object, operation ID, attempt, outcome, and error |
+| Verification | State at target, observation source, timestamp, and check scope |
+| Remainder | Still-effective permissions or sessions, exceptions, and owner |
 
-Mã lần cấp nên xuất hiện hoặc được liên kết đáng tin cậy trong các bản ghi liên quan. Khi một đích không biết mã đó, cần lưu ánh xạ giữa mã lần cấp và các đối tượng tại đích.
+Grant IDs should appear in or be reliably linked across related logs. When a target is unaware of that ID, store the mapping between the grant ID and target objects.
 
-Không cần ghi giá trị token, mật khẩu hay khóa riêng để chứng minh chúng đã được xử lý. Có thể dùng định danh credential hoặc tham chiếu quản lý không có khả năng xác thực.
+There is no need to log token, password, or private key values to prove they were handled. Credential identifiers or management references incapable of authenticating can be used.
 
-### 12.2. Thời gian và độ trễ
+### 12.2. Timing and latency
 
-Phân biệt thời điểm sự kiện xảy ra, thời điểm hệ thống tiếp nhận và thời điểm xác minh thành công. Đồng bộ thời gian và ghi múi giờ giúp đối chiếu; khi nguồn có sai lệch cần nêu rõ giới hạn.
+Distinguish when an event occurred, when the system received it, and when verification succeeded. Time synchronization and timezone recording aid correlation; when sources have drift, note the limitation explicitly.
 
-Ví dụ, độ trễ thu hồi nên đo từ sự kiện kết thúc có căn cứ tới lúc điều kiện kết thúc được xác nhận. Nếu chỉ đo thời gian xử lý của một tác vụ gỡ vai trò, số liệu có thể bỏ qua khoảng quyền còn hiệu lực trước hoặc sau tác vụ đó.
+For instance, revocation latency should be measured from a valid termination event to when termination conditions are confirmed. Measuring only the runtime of a role-removal job may omit time access remained valid before or after that job.
 
-### 12.3. Bảo vệ kho bằng chứng
+### 12.3. Protecting the evidence store
 
-Người có quyền trên tài nguyên không nên mặc nhiên có khả năng sửa mọi bằng chứng về hoạt động của mình. Có thể cần lưu trữ và quản trị bằng miền quyền tách biệt, bảo vệ việc truyền dữ liệu và theo dõi truy cập kho bằng chứng.
+Those with access on a resource should not implicitly have the ability to alter any evidence of their own activity. Storage and administration in a separate privilege domain, protected log transport, and access monitoring for the evidence store may be needed.
 
-Log cục bộ, ghi hình phiên và kết quả từ cổng PAM có vai trò khác nhau. Cần kết hợp nguồn phù hợp và giữ rõ nguồn gốc; không giả định một nguồn đã bao phủ mọi đường truy cập.
+Local logs, session recordings, and PAM gateway outputs serve different roles. Combine appropriate sources and preserve provenance; do not assume one source covers every access path.
 
-## 13. Ngoại lệ, sự cố và khôi phục
+## 13. Exceptions, incidents, and recovery
 
-### 13.1. Khi thu hồi thông thường không hoàn tất
+### 13.1. When normal revocation is incomplete
 
-Ngoại lệ cần mô tả điều kiện còn tồn tại, tài nguyên chịu ảnh hưởng, thời hạn dự kiến, biện pháp bổ sung và người chịu trách nhiệm. Trạng thái phải tiếp tục phản ánh sự thật kỹ thuật.
+Exceptions must describe the lingering condition, affected resources, expected duration, compensating controls, and accountable owner. Status must continue reflecting technical truth.
 
-Nếu phải giữ một tác vụ đang chạy để tránh hỏng dữ liệu, ghi rõ tác vụ nào được tiếp tục và quyền nào vẫn bị chặn. Không giữ toàn bộ quyền quản trị chỉ vì một phần công việc chưa kết thúc.
+If a running task must be kept alive to avoid data corruption, state clearly which task is allowed to continue and which permissions remain blocked. Do not retain full administrative privilege just because one piece of work has not finished.
 
-### 13.2. Khi có dấu hiệu bị lạm dụng
+### 13.2. When abuse is suspected
 
-Có thể cần ưu tiên ngăn truy cập, kết thúc phiên, xử lý credential và kiểm tra các quyền phát sinh. Đồng thời giữ bằng chứng theo quy trình ứng phó.
+Blocking access, terminating sessions, handling credentials, and checking derived permissions may take priority. Simultaneously preserve evidence per incident response procedures.
 
-Thu hồi lần cấp ban đầu không tự chứng minh môi trường đã an toàn. Nếu chủ thể đã tạo thêm tài khoản, đánh cắp bí mật hoặc thay cấu hình, cần điều tra và xử lý các tác động đó.
+Revoking the initial grant does not prove the environment is safe. If the subject created additional accounts, stole secrets, or altered configurations, those impacts must be investigated and remediated.
 
-### 13.3. Đường khẩn cấp
+### 13.3. Emergency paths
 
-Quy trình break-glass cần có vòng đời cấp và thu hồi riêng, đặc biệt khi IdP hoặc cổng PAM không khả dụng. Phải xác định ai giữ trách nhiệm, cách ghi nhận sử dụng và cách xử lý credential sau khôi phục.
+Break-glass workflows need their own grant and revocation lifecycle, especially when the IdP or PAM portal is unavailable. Define who holds responsibility, how usage is recorded, and how credentials are handled after recovery.
 
-Không nên để đường khẩn cấp trở thành quyền thường trực ngoài kiểm kê. Cũng cần bảo đảm việc thu hồi không vô tình loại bỏ mọi khả năng khôi phục hợp lệ của hệ thống.
+Do not allow emergency paths to turn into uninventoried standing access. Also ensure revocation does not accidentally eliminate all legitimate recovery capabilities of the system.
 
-## 14. Đánh giá thiết kế trước khi mở rộng
+## 14. Evaluating design before scaling
 
-Các tình huống đáng kiểm tra trong một chương trình triển khai gồm tác vụ hoàn tất sớm, hết hạn khi phiên còn mở, token không thu hồi được ngay, đích mất kết nối, bộ điều phối khởi động lại, sự kiện lặp, yêu cầu đến muộn và nhiều nhiệm vụ dùng chung đối tượng quyền.
+Scenarios worth testing in a deployment program include early task completion, expiration while sessions remain open, tokens not immediately revocable, target disconnection, orchestrator restarts, duplicate events, late requests, and multiple tasks sharing a permission object.
 
-Với mỗi tình huống, cần biết kết quả mong đợi, nguồn xác minh và ai xử lý khi khác kỳ vọng. Kiểm tra không chỉ xem giao diện có đổi trạng thái mà phải xem khả năng truy cập thực tế.
+For each scenario, know the expected outcome, verification source, and who handles deviations. Check not just whether the UI changes state, but actual access capability.
 
-Những chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ lần cấp có điều kiện kết thúc và phạm vi thu hồi rõ ràng.
-- Tỷ lệ lần cấp quá hạn còn quyền tại đích hoặc chưa được xác minh.
-- Thời gian từ sự kiện kết thúc tới kết quả xác nhận, kèm các trường hợp kéo dài.
-- Số bước thu hồi lỗi, số ngoại lệ quá hạn và thời gian xử lý.
-- Mức bao phủ của phiên, credential và đường truy cập trong quy trình.
-- Tác động vận hành do thu hồi sai phạm vi hoặc sai thời điểm.
+- Percentage of grants with explicit termination conditions and revocation scope.
+- Percentage of expired grants still holding access at targets or unverified.
+- Time from termination event to confirmed result, including long-tail cases.
+- Number of failed revocation steps, overdue exceptions, and resolution time.
+- Coverage of sessions, credentials, and access paths in the workflow.
+- Operational impact from revoking with wrong scope or timing.
 
-Mẫu số cần rõ: thu hồi đầy đủ cho những đích nào, loại credential nào và trong khoảng thời gian nào. “100% yêu cầu đã gửi thành công” không phải “100% quyền đã hết hiệu lực”.
+Denominators must be explicit: full revocation for which targets, which credential types, and over what time period. "100% of requests sent successfully" does not mean "100% of access has lost effect."
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Hết thời gian trên cổng là mọi quyền đã hết | Cần biết điểm thực thi và vòng đời từng lớp |
-| Gỡ nhóm là đóng mọi phiên | Phiên và tiến trình có thể giữ ngữ cảnh đã thiết lập |
-| Token ngắn hạn luôn thu hồi ngay được | Thời hạn và khả năng thu hồi sớm là hai thuộc tính khác nhau |
-| Đóng cửa sổ terminal là phiên đã kết thúc | Cần xác nhận tại hệ thống và đường truy cập liên quan |
-| Thu hồi là khóa toàn bộ tài khoản | Thường cần xử lý đúng lần cấp và quyền của nhiệm vụ |
-| Mọi tác vụ dùng chung vai trò có thể gỡ cùng lúc | Cần phân biệt các lần cấp hợp lệ và quyền có sẵn |
-| Retry chỉ cần gửi lại mọi bước | Một số bước có tác dụng phụ; cần quản lý trạng thái và phiên bản |
-| Job thất bại thì quyền sẽ tự biến mất | Cần đường xử lý độc lập cho thất bại, mất sự kiện và hết hạn |
-| Thu hồi quyền là hoàn nguyên mọi thay đổi | Quyền và kết quả nghiệp vụ có vòng đời khác nhau |
-| Có log gửi lệnh là đã chứng minh thu hồi | Cần kết quả và phạm vi xác minh tại điểm thực thi |
+| Timeout on the portal means all access has ended | Must understand enforcement points and each layer's lifecycle |
+| Removing a group closes all sessions | Sessions and processes may retain their established context |
+| Short-lived tokens can always be revoked immediately | Lifetime and early revocation capability are two different properties |
+| Closing a terminal window means the session ended | Must verify at the target system and relevant access paths |
+| Revocation means locking the entire account | Usually requires handling the specific grant and task permissions |
+| All tasks sharing a role can have it removed together | Must distinguish other valid grants and pre-existing permissions |
+| Retries just mean resending every step | Some steps have side effects; manage state and versions |
+| If a job fails, permissions vanish automatically | Independent handling is needed for failures, lost events, and expiration |
+| Revoking access reverts all changes | Access and business outcomes have different lifecycles |
+| Having a log of sending the command proves revocation | Outcome and verification scope at the enforcement point are required |
 
-## 16. Ghi nhớ cốt lõi
+## 16. Core takeaways
 
-Thu hồi quyền sau tác vụ là một quá trình có trạng thái, gồm **ngăn dùng mới, kết thúc quyền tại đích, xử lý phiên và credential, kiểm tra kết quả và lưu bằng chứng**. Điều kiện kết thúc phải được thiết kế ngay từ lúc cấp quyền.
+Post-task access revocation is a stateful workflow consisting of **preventing new use, terminating target access, handling sessions and credentials, verifying outcomes, and storing evidence**. Termination conditions must be designed right at grant time.
 
-JIT/JEA đạt hiệu quả khi phạm vi và thời gian được thực thi trên đường truy cập thực tế, kể cả lúc lỗi, có nhiều nhiệm vụ hoặc tác vụ kết thúc bất thường. Khi chưa thể kết thúc một lớp truy cập, phải biểu diễn đúng phần còn lại và trách nhiệm xử lý, thay vì coi lệnh thu hồi đã gửi là công việc đã hoàn tất.
+JIT/JEA is effective when scope and duration are enforced along actual access paths, including during failures, concurrent tasks, or abnormal task termination. When an access layer cannot yet be terminated, accurately represent what remains and who owns handling it, rather than treating a dispatched revocation command as job complete.

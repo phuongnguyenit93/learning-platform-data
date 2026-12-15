@@ -1,82 +1,82 @@
-# FIPS mode
+# FIPS Mode
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích FIPS 140 là tiêu chuẩn đánh giá module mật mã và hiểu ý nghĩa của approved mode trong một triển khai Java.
-- Phân biệt FIPS validation của cryptographic module với việc ứng dụng tự tuyên bố “FIPS compliant”.
-- Mô tả cách JCA provider, JCE, SecureRandom, JSSE và HSM/PKCS#11 tham gia một kiến trúc Java có yêu cầu FIPS.
-- Chọn đúng module, phiên bản, môi trường vận hành và security policy đã được validation.
-- Nhận diện algorithm/service được phép, giới hạn key size, tham số và cách dùng trong approved mode.
-- Cấu hình KeyGenerator, Cipher và SecureRandom để sử dụng provider được phê duyệt.
-- Quản lý key lifecycle, TLS, trust store, backup, audit và kiểm thử mà không vô tình đi ra ngoài cryptographic boundary.
-- Xây dựng checklist vận hành và xử lý sự cố khi module không ở approved mode hoặc provider không khả dụng.
+- Explain FIPS 140 as a cryptographic module evaluation standard and understand what approved mode means in a Java deployment.
+- Distinguish FIPS validation of a cryptographic module from an application claiming to be "FIPS compliant."
+- Describe how JCA providers, JCE, SecureRandom, JSSE, and HSM/PKCS#11 participate in a Java architecture with FIPS requirements.
+- Select the exact validated module, version, operating environment, and security policy.
+- Identify permitted algorithms/services, key size limits, parameters, and usage rules in approved mode.
+- Configure KeyGenerator, Cipher, and SecureRandom to use an approved provider.
+- Manage key lifecycle, TLS, trust stores, backups, auditing, and testing without inadvertently stepping outside the cryptographic boundary.
+- Build operational and incident-response checklists when a module leaves approved mode or a provider becomes unavailable.
 
-## 1. FIPS mode là gì?
+## 1. What Is FIPS Mode?
 
-FIPS mode là cách gọi phổ biến cho trạng thái vận hành trong đó các thao tác mật mã được thực hiện bằng module đã được đánh giá theo tiêu chuẩn FIPS 140 và chỉ sử dụng các dịch vụ, thuật toán, tham số cùng cấu hình được phép trong approved mode của module đó.
+FIPS mode is a common term for an operational state in which cryptographic operations are performed using a module evaluated against the FIPS 140 standard and only using services, algorithms, parameters, and configurations permitted in that module's approved mode.
 
-FIPS 140 xác định yêu cầu bảo mật và quy trình đánh giá đối với **cryptographic module**. Module có thể là thiết bị HSM, phần mềm mật mã, thư viện, firmware hoặc một thành phần kết hợp. Module được đánh giá có ranh giới bảo vệ (cryptographic boundary), security policy, phiên bản và môi trường vận hành cụ thể.
+FIPS 140 defines security requirements and evaluation processes for a **cryptographic module**. A module can be an HSM device, cryptographic software, library, firmware, or a combined component. An evaluated module has a defined cryptographic boundary, security policy, version, and concrete operational environment.
 
-Trong ứng dụng Java, FIPS mode thường được triển khai bằng cách cấu hình một JCA/JCE provider hoặc PKCS#11 provider kết nối tới module đã được validation. Ứng dụng phải gọi đúng provider, dùng đúng algorithm và tuân thủ security policy của module. Một số provider có chế độ approved-only riêng; một số triển khai dựa trên HSM hoặc cryptographic service đã được cấu hình ở approved mode.
+In Java applications, FIPS mode is typically implemented by configuring a JCA/JCE provider or PKCS#11 provider that connects to a validated module. The application must invoke the right provider, use approved algorithms, and obey the module's security policy. Some providers feature a dedicated approved-only mode; some deployments rely on an HSM or cryptographic service configured in approved mode.
 
-Không có một lệnh Java chuẩn duy nhất như `System.setFipsMode(true)` có thể biến mọi provider và mọi thao tác trong JVM thành FIPS approved. FIPS mode là thuộc tính của module, cấu hình và đường đi của thao tác mật mã; ứng dụng cần chứng minh rằng các hoạt động thuộc phạm vi yêu cầu đều đi qua module và dịch vụ được phê duyệt.
+There is no single standard Java command like `System.setFipsMode(true)` that turns every provider and operation in the JVM into FIPS approved. FIPS mode is a property of the module, configuration, and execution path of cryptographic operations; the application must demonstrate that all in-scope activities flow through approved modules and services.
 
-## 2. FIPS 140 đánh giá điều gì?
+## 2. What Does FIPS 140 Evaluate?
 
-FIPS 140 là tiêu chuẩn của Hoa Kỳ dành cho cryptographic modules. Phiên bản hiện hành trong hệ sinh thái validation là FIPS 140-3; các chứng nhận FIPS 140-2 cũ có thể vẫn xuất hiện trong danh sách hoặc hợp đồng tùy trạng thái chuyển tiếp, thời hạn và yêu cầu của chương trình áp dụng.
+FIPS 140 is a U.S. standard for cryptographic modules. The current standard in the validation ecosystem is FIPS 140-3; older FIPS 140-2 certifications may still appear in listings or contracts depending on transition status, expiration dates, and applicable program rules.
 
-Đánh giá không chỉ nhìn vào tên thuật toán. Tùy cấp độ và phạm vi, module còn được xem xét về:
+Evaluation examines more than algorithm names. Depending on level and scope, a module is also assessed on:
 
-- Cryptographic boundary và các thành phần nằm bên trong module.
-- Roles, services và authentication.
-- Key management, key generation, key storage, key zeroization và key entry/exit.
-- Self-tests, integrity tests và xử lý lỗi.
-- Physical security hoặc software/firmware security theo loại module.
-- Operational environment, cấu hình và hướng dẫn vận hành.
-- Bảo vệ dữ liệu nhạy cảm và trạng thái nội bộ của module.
-- Quy trình phát triển, kiểm soát thay đổi và tài liệu security policy.
+- Cryptographic boundary and which components reside inside the module.
+- Roles, services, and authentication.
+- Key management, key generation, key storage, key zeroization, and key entry/exit.
+- Self-tests, integrity tests, and error handling.
+- Physical security or software/firmware security depending on module type.
+- Operational environment, configuration, and operational guidance.
+- Protection of critical security parameters and internal module state.
+- Development processes, change control, and security policy documentation.
 
-Một module được validation không có nghĩa toàn bộ hệ thống dùng module đó tự động đạt FIPS. Ứng dụng vẫn có thể gọi thuật toán không được phép từ provider khác, lưu key ra ngoài boundary, bỏ qua self-test hoặc dùng cấu hình khác với security policy.
+A validated module does not mean every system using it automatically achieves FIPS compliance. An application can still invoke unapproved algorithms from another provider, export keys outside the boundary, skip self-tests, or run configurations deviating from the security policy.
 
-## 3. FIPS validation khác với thuật toán được chuẩn hóa
+## 3. FIPS Validation vs. Standardized Algorithms
 
-Một thuật toán có thể được mô tả trong FIPS publication hoặc NIST standard, nhưng điều đó không có nghĩa mọi implementation của thuật toán đều nằm trong module đã được validation.
+An algorithm may be described in a FIPS publication or NIST standard, yet that does not mean every implementation of the algorithm resides inside a validated module.
 
-Ví dụ:
+For example:
 
-- AES được mô tả trong FIPS 197. Một thư viện tự viết AES vẫn không tự động trở thành FIPS validated module.
-- Secure Hash Standard mô tả các hàm băm như SHA-256. Một hàm SHA-256 có trong ứng dụng không chứng minh module chứa implementation đã được validation.
-- HMAC được chuẩn hóa, nhưng module vẫn phải cung cấp implementation và dịch vụ được phép trong security policy.
-- Một HSM hỗ trợ RSA hoặc AES không đồng nghĩa mọi key size, mode, padding và thao tác trong HSM đều được phép ở approved mode.
+- AES is specified in FIPS 197. A custom-written AES library does not automatically become a FIPS-validated module.
+- The Secure Hash Standard specifies hash functions like SHA-256. Having a SHA-256 function in an application does not prove a module holds a validated implementation.
+- HMAC is standardized, yet the module must still provide an implementation and service permitted in its security policy.
+- An HSM supporting RSA or AES does not mean every key size, mode, padding, and operation inside that HSM is allowed in approved mode.
 
-Do đó cần phân biệt ba lớp:
+Accordingly, distinguish three layers:
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to answer |
 |---|---|
-| Algorithm standard | Thuật toán và cách dùng được mô tả trong tiêu chuẩn nào? |
-| Module validation | Implementation cụ thể có chứng nhận validation nào, phiên bản nào và boundary nào? |
-| System configuration | Ứng dụng có thực sự dùng đúng module, đúng service, đúng cấu hình và đúng môi trường không? |
+| Algorithm standard | In which standard are the algorithm and its usage defined? |
+| Module validation | Which validation certificate, version, and boundary cover this specific implementation? |
+| System configuration | Does the application actually use the exact module, service, configuration, and environment? |
 
-## 4. Approved mode và non-approved service
+## 4. Approved Mode and Non-Approved Services
 
-Module có thể cung cấp nhiều service nhưng không phải service nào cũng được phép trong approved mode. Một số provider có chế độ approved-only, từ chối service ngoài danh sách hoặc cung cấp service indicator để caller biết thao tác có được thực hiện trong approved mode hay không.
+A module may supply multiple services, not all of which are permitted in approved mode. Some providers offer an approved-only mode that rejects unlisted services or expose a service indicator letting callers know whether an operation ran in approved mode.
 
-Tùy module, có thể gặp các hành vi:
+Depending on the module, behaviors may include:
 
-- Từ chối algorithm không được phê duyệt.
-- Từ chối key size hoặc parameter không đạt policy.
-- Chỉ cho phép service sau khi startup self-tests hoàn tất.
-- Chuyển sang error state nếu self-test hoặc integrity check thất bại.
-- Cho phép một số service ngoài approved mode nhưng không được tính là thao tác approved.
-- Yêu cầu cấu hình riêng để bật approved-only mode.
+- Rejecting unapproved algorithms.
+- Rejecting non-compliant key sizes or parameters.
+- Allowing services only after startup self-tests pass.
+- Entering an error state if self-tests or integrity checks fail.
+- Offering certain non-approved services that do not count as approved operations.
+- Requiring explicit configuration to enable approved-only mode.
 
-Không suy ra trạng thái approved chỉ từ việc lệnh mã hóa chạy thành công. Phải kiểm tra trạng thái module, service indicator nếu có, log, cấu hình và security policy của đúng provider.
+Never infer approved status solely because an encryption call succeeded. Verify module state, service indicators if available, logs, configuration, and the exact provider's security policy.
 
-## 5. Cryptographic boundary
+## 5. Cryptographic Boundary
 
-Cryptographic boundary xác định phần cứng, phần mềm, firmware và các thành phần được xem là nằm bên trong module đã được validation. Việc một ứng dụng Java gọi API mật mã không đủ để biết thao tác có nằm trong boundary hay không.
+The cryptographic boundary defines the hardware, software, firmware, and components considered inside the validated module. An application calling a Java crypto API does not indicate whether the operation stays inside the boundary.
 
 ```mermaid
 flowchart TD
@@ -90,35 +90,35 @@ flowchart TD
     APP --> OUT[Application logic outside boundary]
 ```
 
-Nếu Java tự sinh key bằng một provider ngoài boundary rồi gửi key sang HSM, cần xác định quy trình import và nguồn key có đáp ứng security policy không. Nếu key được tạo bên trong HSM nhưng export ra JVM dưới dạng plaintext, ranh giới bảo vệ có thể bị phá vỡ đối với yêu cầu non-exportability.
+If Java generates a key via a provider outside the boundary and sends it to an HSM, verify whether the import process and key origin satisfy the security policy. If a key is generated inside the HSM yet exported to the JVM in plaintext, protection boundaries may be broken where non-exportability is required.
 
-Boundary còn liên quan đến entropy source, DRBG, key wrapping, backup, self-tests và các API dùng để đưa key vào hoặc đưa key ra module. Hãy đọc sơ đồ và security policy trong validation package, không tự suy ra boundary từ sơ đồ triển khai của ứng dụng.
+The boundary also covers entropy sources, DRBGs, key wrapping, backups, self-tests, and APIs moving keys into or out of the module. Read the boundary diagram and security policy in the validation package; never guess the boundary from an application deployment diagram.
 
-## 6. Vai trò của JCA/JCE provider
+## 6. Role of JCA/JCE Providers
 
-Java Cryptography Architecture (JCA) cung cấp API và cơ chế provider. Java Cryptography Extension (JCE) cung cấp các API như `Cipher`, `Mac`, `KeyGenerator` và `SecretKeyFactory`. Provider đăng ký implementation cho các dịch vụ đó.
+Java Cryptography Architecture (JCA) provides APIs and the provider mechanism. Java Cryptography Extension (JCE) supplies APIs such as `Cipher`, `Mac`, `KeyGenerator`, and `SecretKeyFactory`. Providers register implementations for these services.
 
-Một ứng dụng Java có thể dùng:
+A Java application may use:
 
-- `SecureRandom` để sinh randomness.
-- `KeyGenerator` để tạo symmetric key.
-- `KeyPairGenerator` để tạo public/private key pair.
-- `Cipher` để mã hóa và giải mã.
-- `Mac` để tạo và xác minh HMAC.
-- `Signature` để ký và xác minh chữ ký.
-- `MessageDigest` để tính hash.
-- `KeyStore` để truy cập key và certificate.
-- JSSE provider để thực hiện TLS.
+- `SecureRandom` for randomness generation.
+- `KeyGenerator` to create symmetric keys.
+- `KeyPairGenerator` to create public/private key pairs.
+- `Cipher` to encrypt and decrypt.
+- `Mac` to generate and verify HMACs.
+- `Signature` to sign and verify signatures.
+- `MessageDigest` to compute hashes.
+- `KeyStore` to access keys and certificates.
+- A JSSE provider to execute TLS.
 
-Trong kiến trúc FIPS, cần bảo đảm từng service thuộc phạm vi yêu cầu được cung cấp bởi provider/module phù hợp. Chọn một provider cho `Cipher` nhưng để `SecureRandom`, `Signature`, TLS hoặc key storage dùng implementation ngoài boundary có thể làm hỏng mục tiêu tổng thể.
+In a FIPS architecture, ensure every in-scope service is supplied by an appropriate provider/module. Selecting a validated provider for `Cipher` while letting `SecureRandom`, `Signature`, TLS, or key storage use implementations outside the boundary can undermine the overall objective.
 
-## 7. Provider order và lựa chọn provider tường minh
+## 7. Provider Order and Explicit Provider Selection
 
-JCA có danh sách provider và thứ tự ưu tiên. Khi gọi `getInstance(algorithm)` mà không chỉ định provider, JVM chọn implementation theo thứ tự provider và khả năng hỗ trợ.
+JCA maintains a provider list and priority order. When calling `getInstance(algorithm)` without specifying a provider, the JVM selects an implementation based on provider order and capability.
 
-Trong môi trường FIPS, dựa vào provider order mặc định có thể tạo ra hành vi không mong muốn nếu một provider thông thường đứng trước provider được phê duyệt.
+In a FIPS environment, relying on default provider order can produce unintended behavior if a standard provider precedes the approved provider.
 
-Có thể chọn provider tường minh:
+You can select a provider explicitly:
 
 ```java
 Provider provider = Security.getProvider(configuredProviderName);
@@ -130,78 +130,78 @@ KeyGenerator generator = KeyGenerator.getInstance("AES", provider);
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", provider);
 ```
 
-`configuredProviderName` phải đến từ cấu hình được kiểm soát và đối chiếu với tài liệu validation. Đoạn code chỉ chọn provider cho hai service; nó không tự chứng minh provider đang ở approved mode hoặc toàn bộ ứng dụng FIPS compliant.
+`configuredProviderName` must come from controlled configuration matched against validation documentation. This snippet only selects a provider for two services; it does not prove the provider is in approved mode or that the entire application is FIPS compliant.
 
-Không tự động fallback sang provider mặc định khi provider được yêu cầu không khả dụng. Với thao tác nhạy cảm, fail closed và báo lỗi vận hành thường an toàn hơn việc âm thầm chuyển sang implementation khác.
+Never automatically fall back to a default provider when the required provider is unavailable. For sensitive operations, failing closed and raising an operational error is safer than silently switching implementations.
 
-## 8. Module validation phải khớp phiên bản và môi trường
+## 8. Module Validation Must Match Version and Environment
 
-Một chứng nhận validation gắn với module cụ thể. Các yếu tố cần đối chiếu gồm:
+A validation certificate applies to a specific module. Elements to verify include:
 
-- Tên module và nhà cung cấp.
-- Certificate number và trạng thái validation.
-- Phiên bản phần mềm, firmware hoặc hardware revision.
-- Operational environment được liệt kê trong certificate.
-- Operating system, kiến trúc CPU hoặc HSM model được hỗ trợ.
-- Approved mode và security policy.
-- Các service, algorithm và parameter được phép.
-- Các điều kiện cài đặt, khởi động và vận hành.
+- Module name and vendor.
+- Certificate number and validation status.
+- Software version, firmware, or hardware revision.
+- Operational environments listed on the certificate.
+- Supported operating system, CPU architecture, or HSM model.
+- Approved mode and security policy.
+- Permitted services, algorithms, and parameters.
+- Installation, startup, and operational conditions.
 
-Nâng JDK, đổi native library, cập nhật firmware, đổi cấu hình provider hoặc chuyển sang cloud instance khác có thể đưa hệ thống ra ngoài môi trường được validation. Không giả định mọi phiên bản mới đều tự động nằm trong phạm vi chứng nhận cũ.
+Upgrading the JDK, changing native libraries, updating firmware, altering provider configs, or moving to another cloud instance type can move a system outside the validated environment. Never assume newer versions automatically fall under a previous certificate's scope.
 
-## 9. Thuật toán và service thường gặp trong approved mode
+## 9. Common Algorithms and Services in Approved Mode
 
-Danh sách cụ thể phụ thuộc phiên bản tiêu chuẩn, module validation, security policy và mục đích sử dụng. Bảng sau chỉ là định hướng để review; không thay thế danh sách service được phép của module:
+Exact lists depend on standard version, module validation, security policy, and intended use. The table below is a review guide only and does not replace a module's official permitted service list:
 
-| Nhóm | Ví dụ phổ biến | Điều kiện cần kiểm tra |
+| Category | Common examples | Conditions to verify |
 |---|---|---|
 | Symmetric encryption | AES | Key size, mode, IV/nonce, tag, service implementation |
-| Key wrapping | AES-KW, AES-KWP | Key size, wrapping context và policy |
-| Hash | SHA-256, SHA-384, SHA-512 | Provider, service và mục đích dùng |
-| MAC | HMAC với SHA-2 | Key size, hash, truncation và service indicator |
-| Asymmetric signature | RSA, ECDSA | Key size, curve, padding, hash và signing parameters |
-| Key agreement | ECDH, DH | Domain parameters, key size và protocol profile |
-| Random generation | DRBG | Approved construction, entropy source, reseed và module status |
-| Password-based functions | PBKDF2 | PRF, iteration count, salt và use case |
+| Key wrapping | AES-KW, AES-KWP | Key size, wrapping context, and policy |
+| Hash | SHA-256, SHA-384, SHA-512 | Provider, service, and usage purpose |
+| MAC | HMAC with SHA-2 | Key size, hash, truncation, and service indicator |
+| Asymmetric signature | RSA, ECDSA | Key size, curve, padding, hash, and signing parameters |
+| Key agreement | ECDH, DH | Domain parameters, key size, and protocol profile |
+| Random generation | DRBG | Approved construction, entropy source, reseed, and module status |
+| Password-based functions | PBKDF2 | PRF, iteration count, salt, and use case |
 
-Một số thuật toán hoặc mode có thể bị cấm, giới hạn hoặc không được cung cấp trong approved mode, dù Java provider thông thường có hỗ trợ. ChaCha20, RC4, DES hoặc các primitive lỗi thời không nên được chọn chỉ vì provider có tên algorithm tương ứng. Với thuật toán mới hoặc thuật toán có trạng thái tiêu chuẩn thay đổi, phải kiểm tra tài liệu validation hiện hành thay vì dựa vào danh sách nhớ sẵn.
+Certain algorithms or modes may be prohibited, restricted, or absent in approved mode even if standard Java providers support them. ChaCha20, RC4, DES, or obsolete primitives should not be chosen merely because a provider recognizes their names. For newer algorithms or algorithms with evolving standard statuses, consult current validation documentation rather than memorized lists.
 
-## 10. Key size, parameters và algorithm policy
+## 10. Key Size, Parameters, and Algorithm Policy
 
-FIPS mode không chỉ kiểm tra tên algorithm. Một algorithm được chấp nhận vẫn có thể bị dùng sai do key size, padding, curve, nonce, tag length hoặc protocol parameters không đạt yêu cầu.
+FIPS mode checks more than algorithm names. An accepted algorithm can still be misused due to non-compliant key sizes, padding, curves, nonces, tag lengths, or protocol parameters.
 
-Ví dụ cần kiểm tra:
+Examples to check:
 
-- AES key size và mode được module cho phép.
-- GCM nonce construction, uniqueness và tag length.
-- RSA modulus size, padding scheme và hash function.
-- ECDSA curve và hash phù hợp.
-- HMAC key size, hash và cách truncate tag.
-- DRBG strength, entropy input và reseed requirements.
-- TLS version, cipher suite, signature scheme và key exchange group.
+- AES key sizes and modes permitted by the module.
+- GCM nonce construction, uniqueness, and tag length.
+- RSA modulus size, padding scheme, and hash function.
+- Appropriate ECDSA curves and hashes.
+- HMAC key size, hash, and tag truncation rules.
+- DRBG strength, entropy input, and reseed requirements.
+- TLS version, cipher suites, signature schemes, and key exchange groups.
 
-Không nên tạo một danh sách allowlist chỉ dựa trên tên transformation. Cần đối chiếu algorithm, parameters và service combination với security policy của module.
+Do not build an allowlist solely from transformation names. Match algorithms, parameters, and service combinations against the module's security policy.
 
-## 11. SecureRandom và DRBG trong FIPS mode
+## 11. SecureRandom and DRBGs in FIPS Mode
 
-Sinh key và nonce phụ thuộc nguồn randomness. Trong kiến trúc FIPS, cần bảo đảm generator và entropy path nằm trong cấu hình đã được đánh giá hoặc được security policy cho phép.
+Key and nonce generation depend on randomness sources. In a FIPS architecture, ensure the generator and entropy path reside within an evaluated configuration or one permitted by the security policy.
 
-Các điểm cần xác minh:
+Points to verify:
 
-- DRBG construction có được module cung cấp và phê duyệt không?
-- Entropy source có đáp ứng yêu cầu của module không?
-- Startup self-tests và health tests có được thực hiện không?
-- Reseed và prediction resistance có được cấu hình theo policy không?
-- Ứng dụng có vô tình dùng `new SecureRandom()` từ provider khác không?
-- Có đường fallback sang PRNG thông thường khi provider lỗi không?
+- Is the DRBG construction supplied and approved by the module?
+- Does the entropy source satisfy module requirements?
+- Are startup self-tests and health tests executed?
+- Are reseed and prediction resistance configured per policy?
+- Does the application inadvertently call `new SecureRandom()` from another provider?
+- Is there any fallback path to a standard PRNG when the provider fails?
 
-`SecureRandom.getInstanceStrong()` không tự động có nghĩa là FIPS approved. Tên `strong` phản ánh security property của Java runtime, không thay thế validation certificate hoặc approved service indicator.
+`SecureRandom.getInstanceStrong()` does not automatically mean FIPS approved. The word `strong` reflects a Java runtime security property, not a validation certificate or approved service indicator.
 
-## 12. Key generation trong approved module
+## 12. Key Generation in an Approved Module
 
-Nếu policy yêu cầu key được tạo bên trong cryptographic boundary, hãy dùng KeyGenerator hoặc KeyPairGenerator từ provider đã được validation và cấu hình đúng. Với HSM, key có thể được tạo trực tiếp trong thiết bị và trả về dưới dạng opaque handle.
+If policy requires keys to be generated inside the cryptographic boundary, use KeyGenerator or KeyPairGenerator from a validated and properly configured provider. With an HSM, keys can be generated directly inside the device and returned as opaque handles.
 
-Ví dụ JCA:
+JCA example:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES", fipsProvider);
@@ -209,15 +209,15 @@ generator.init(256, approvedRandom);
 SecretKey dataKey = generator.generateKey();
 ```
 
-Trong ví dụ, `fipsProvider` và `approvedRandom` phải được bootstrap từ cấu hình provider đã phê duyệt. Không thể xác định approved mode chỉ bằng cách đặt biến có tên như vậy. Hãy kiểm tra module status, service indicator và security policy theo cách vendor cung cấp.
+In this example, `fipsProvider` and `approvedRandom` must be bootstrapped from approved provider configuration. Approved mode cannot be established simply by naming variables that way. Verify module status, service indicators, and security policy using vendor-provided mechanisms.
 
-Nếu `dataKey.getEncoded()` trả `null`, key có thể là opaque/non-exportable. Đây có thể là hành vi mong muốn với HSM. Không cố export raw key chỉ để kiểm tra độ dài; dùng metadata/API của provider hoặc phép toán thử được phê duyệt.
+If `dataKey.getEncoded()` returns `null`, the key may be opaque/non-exportable. That is often the desired HSM behavior. Do not attempt to export raw keys merely to check length; use provider metadata/APIs or approved test operations.
 
-## 13. AES-GCM trong approved mode
+## 13. AES-GCM in Approved Mode
 
-AES-GCM là authenticated encryption mode phổ biến. Việc dùng AES không đủ để khẳng định thao tác đạt policy; cần tuân thủ yêu cầu của module đối với nonce, tag, key size và cách sử dụng.
+AES-GCM is a common authenticated encryption mode. Using AES alone is insufficient to claim policy compliance; you must obey the module's requirements for nonces, tags, key sizes, and usage.
 
-Ví dụ minh họa sử dụng provider và SecureRandom được cấu hình từ trước:
+Example using pre-configured provider and SecureRandom:
 
 ```java
 KeyGenerator keyGenerator = KeyGenerator.getInstance("AES", fipsProvider);
@@ -234,106 +234,106 @@ cipher.updateAAD(contextBytes);
 byte[] ciphertextAndTag = cipher.doFinal(plaintext);
 ```
 
-Đây là ví dụ API, không phải cấu hình hoàn chỉnh cho mọi module. `fipsProvider` và `approvedRandom` là đối tượng đã được khởi tạo từ integration được validation; cần kiểm tra cả service indicator sau thao tác nếu provider hỗ trợ.
+This is an API example, not a complete setup for every module. `fipsProvider` and `approvedRandom` are objects initialized from a validated integration; also verify service indicators after operations if supported by the provider.
 
-Nonce GCM phải được quản lý để không lặp lại với cùng key. Khi số lượng bản mã lớn, cần nonce construction và usage limit theo policy. AAD phải được canonicalize và liên kết đúng với tenant, object hoặc purpose. Không dùng lại nonce chỉ vì key đang nằm trong HSM.
+GCM nonces must be managed so they never repeat under the same key. At high ciphertext volumes, apply nonce constructions and usage limits per policy. AAD must be canonicalized and bound accurately to tenant, object, or purpose. Never reuse a nonce merely because the key resides inside an HSM.
 
-## 14. HSM và PKCS#11
+## 14. HSMs and PKCS#11
 
-HSM thường là lựa chọn khi hệ thống cần bảo vệ key trong phần cứng, non-exportability, role separation, quorum hoặc audit thiết bị. Java có thể truy cập HSM qua PKCS#11 provider hoặc provider riêng của nhà cung cấp.
+An HSM is typically chosen when systems require hardware key protection, non-exportability, role separation, quorum, or device-level auditing. Java accesses HSMs through a PKCS#11 provider or a vendor-specific provider.
 
-Các bước tích hợp thường gồm:
+Integration steps generally include:
 
-1. Xác minh HSM model/firmware và validation certificate.
-2. Đọc security policy, xác định approved mode và operational environment.
-3. Cài provider và native library đúng phiên bản.
-4. Cấu hình slot/token, login role, session và key attributes.
-5. Tạo key trong HSM với attributes như sensitive/non-extractable nếu policy yêu cầu.
-6. Dùng JCA service được hỗ trợ để thực hiện phép toán.
-7. Kiểm tra audit, HA, backup, restore và failover.
+1. Verify HSM model/firmware and validation certificate.
+2. Read the security policy, identifying approved mode and operational environment.
+3. Install the exact versions of the provider and native library.
+4. Configure slot/token, login role, sessions, and key attributes.
+5. Generate keys inside the HSM with attributes like sensitive/non-extractable when required by policy.
+6. Use supported JCA services to execute operations.
+7. Verify auditing, HA, backup, restore, and failover.
 
-Không phải mọi thao tác PKCS#11 đều được phép trong approved mode. Một HSM có certificate FIPS nhưng chạy sai mode, firmware hoặc cấu hình có thể không đáp ứng yêu cầu.
+Not every PKCS#11 operation is permitted in approved mode. A FIPS-certified HSM running in the wrong mode, firmware, or configuration may still fail compliance requirements.
 
-## 15. KeyStore và FIPS mode
+## 15. KeyStore and FIPS Mode
 
-`KeyStore` là abstraction lưu trữ key và certificate. Tên type như JKS, PKCS12, JCEKS hoặc PKCS11 không tự nói lên rằng thao tác lưu/đọc nằm trong FIPS validated boundary.
+`KeyStore` is an abstraction for storing keys and certificates. Type names like JKS, PKCS12, JCEKS, or PKCS11 do not themselves guarantee storage/retrieval stays within a FIPS-validated boundary.
 
-Cần kiểm tra:
+Check:
 
-- KeyStore implementation do provider nào cung cấp?
-- File protection và key wrapping có dùng service được phê duyệt không?
-- Key material có rời khỏi boundary ở dạng plaintext không?
-- Password protection có đạt policy không?
-- HSM object có được tham chiếu bằng handle hay export ra file?
-- Backup và restore có nằm trong security policy không?
+- Which provider supplies the KeyStore implementation?
+- Do file protection and key wrapping use approved services?
+- Does key material leave the boundary in plaintext?
+- Does password protection meet policy?
+- Are HSM objects referenced by handle or exported to files?
+- Do backup and restore fall within the security policy?
 
-Một file PKCS12 được mã hóa bằng thuật toán phù hợp vẫn không tự làm cho toàn bộ quy trình FIPS validated. Nếu policy yêu cầu key non-exportable, file KeyStore software thường không đáp ứng mục tiêu đó.
+A PKCS12 file encrypted with an approved algorithm does not automatically make the whole process FIPS validated. If policy mandates non-exportable keys, software KeyStore files generally do not satisfy that requirement.
 
-## 16. TLS và JSSE
+## 16. TLS and JSSE
 
-Ứng dụng Java có thể dùng `Cipher` từ provider FIPS nhưng vẫn sử dụng JSSE provider mặc định cho TLS. Khi đó, handshake có thể đi qua implementation khác với module được phê duyệt.
+A Java application may call `Cipher` from a FIPS provider while still using the default JSSE provider for TLS. In that case, handshakes may flow through an implementation outside the approved module.
 
-Với yêu cầu FIPS cho TLS, cần xác minh:
+For FIPS requirements in TLS, verify:
 
-- JSSE provider có nằm trong phạm vi validation không?
-- TLS implementation dùng đúng cryptographic provider không?
-- Protocol version và cipher suites có được security policy cho phép không?
-- Certificate path validation, signature scheme và key exchange dùng service nào?
-- SecureRandom trong TLS handshake có đến từ nguồn được phê duyệt không?
-- Private key TLS có được giữ và sử dụng trong HSM theo yêu cầu không?
-- Session resumption, ticket key và key derivation có nằm trong cấu hình được phép không?
+- Is the JSSE provider within validation scope?
+- Does the TLS implementation use the right cryptographic provider?
+- Are protocol versions and cipher suites permitted by security policy?
+- Which services handle certificate path validation, signature schemes, and key exchange?
+- Does SecureRandom during the TLS handshake come from an approved source?
+- Are TLS private keys held and used inside an HSM as required?
+- Do session resumption, ticket keys, and key derivation stay within allowed configs?
 
-Chỉ cấu hình `jdk.tls.disabledAlgorithms` hoặc chỉ tắt TLS 1.0/1.1 không biến JSSE thành FIPS validated implementation. Những property đó là một phần của algorithm policy, không phải bằng chứng validation.
+Configuring `jdk.tls.disabledAlgorithms` or disabling TLS 1.0/1.1 alone does not turn JSSE into a FIPS-validated implementation. Those properties form part of algorithm policy, not validation proof.
 
-## 17. FIPS mode và các Java security properties
+## 17. FIPS Mode and Java Security Properties
 
-Java có nhiều security property để điều chỉnh provider, thuật toán bị vô hiệu hóa, certificate path và TLS. Chúng hữu ích nhưng không thay thế module validation.
+Java offers multiple security properties to govern providers, disabled algorithms, certificate paths, and TLS. While useful, they do not replace module validation.
 
-Ví dụ:
+Examples:
 
-- `security.provider.N` xác định provider và thứ tự đăng ký.
-- `jdk.tls.disabledAlgorithms` giới hạn thuật toán/protocol trong TLS.
-- `jdk.certpath.disabledAlgorithms` giới hạn thuật toán trong certificate path validation.
-- `crypto.policy` điều chỉnh giới hạn cryptographic strength của JCE trong các JDK liên quan.
+- `security.provider.N` specifies providers and registration order.
+- `jdk.tls.disabledAlgorithms` restricts algorithms/protocols in TLS.
+- `jdk.certpath.disabledAlgorithms` restricts algorithms in certificate path validation.
+- `crypto.policy` adjusts JCE cryptographic strength limits on relevant JDKs.
 
-Đặt `crypto.policy=unlimited` không bật FIPS mode. Tắt thuật toán yếu cũng không chứng minh module được validation. Các property phải được quản lý cùng cấu hình provider và security policy.
+Setting `crypto.policy=unlimited` does not enable FIPS mode. Disabling weak algorithms also does not prove module validation. Properties must be managed alongside provider configuration and security policies.
 
-Không chỉnh `java.security` tùy tiện trong runtime production. Thay đổi có thể làm provider order khác đi, khiến một số service chuyển sang implementation ngoài dự kiến hoặc gây lỗi TLS/certificate validation.
+Never edit `java.security` arbitrarily in production runtimes. Changes can shift provider order, route services to unintended implementations, or break TLS/certificate validation.
 
-## 18. FIPS mode không phải một boolean của toàn ứng dụng
+## 18. FIPS Mode Is Not an Application-Wide Boolean
 
-Một ứng dụng có thể dùng nhiều provider và nhiều subsystem. Ví dụ, `Cipher` được gọi từ provider A, `MessageDigest` từ provider B, TLS từ JSSE provider C, còn key storage nằm trong file KeyStore.
+An application can use multiple providers and subsystems. For instance, `Cipher` might come from provider A, `MessageDigest` from provider B, TLS from JSSE provider C, and key storage from a KeyStore file.
 
-Vì vậy, kiểm tra FIPS phải lập inventory theo service:
+Therefore, FIPS verification must inventory per service:
 
-| Service | Cần xác minh |
+| Service | What to verify |
 |---|---|
 | Random generation | DRBG, entropy source, reseed, approved mode |
-| Key generation | Provider, algorithm, key size, boundary và exportability |
+| Key generation | Provider, algorithm, key size, boundary, and exportability |
 | Encryption/decryption | Cipher provider, mode, padding, parameters, service indicator |
 | MAC/hash/signature | Provider, algorithm, key/curve/hash parameters |
 | Key storage/wrapping | Boundary, wrapping algorithm, key attributes, backup path |
-| TLS | JSSE provider, protocol, cipher suite, trust validation và session key handling |
-| Certificate validation | Path provider, algorithm constraints, revocation và trust store |
-| Backup/restore | Approved wrapping, role, quorum, integrity và recovery procedure |
+| TLS | JSSE provider, protocol, cipher suite, trust validation, and session key handling |
+| Certificate validation | Path provider, algorithm constraints, revocation, and trust store |
+| Backup/restore | Approved wrapping, roles, quorum, integrity, and recovery procedures |
 
-## 19. Khởi tạo provider an toàn
+## 19. Secure Provider Initialization
 
-Provider có thể được cài bằng JCA registration, cấu hình JVM, thư viện vendor hoặc PKCS#11 configuration. Quy trình cụ thể phụ thuộc sản phẩm.
+Providers can be installed via JCA registration, JVM configuration, vendor libraries, or PKCS#11 configurations. Exact procedures are product-dependent.
 
-Nguyên tắc:
+Principles:
 
-- Cài đúng phiên bản provider và native library theo security policy.
-- Kiểm tra provider đã được đăng ký và đúng tên.
-- Không tự động thêm provider không được phê duyệt ở runtime.
-- Pin provider cho các service nhạy cảm thay vì phụ thuộc thứ tự mặc định.
-- Kiểm tra provider order sau startup.
-- Lưu cấu hình đã phê duyệt trong configuration management.
-- Không log credential, PIN, token hoặc secret dùng để đăng nhập HSM.
+- Install exact versions of providers and native libraries per security policy.
+- Verify providers are registered with exact names.
+- Never dynamically add unapproved providers at runtime.
+- Pin providers for sensitive services rather than relying on default order.
+- Verify provider order after startup.
+- Store approved configurations in configuration management.
+- Never log credentials, PINs, tokens, or secrets used for HSM login.
 
-## 20. Ví dụ Java: chọn provider tường minh và fail closed
+## 20. Java Example: Explicit Provider Selection and Fail-Closed
 
-Ví dụ sau cho thấy cách yêu cầu một provider cụ thể cho key generation và encryption. Provider và SecureRandom phải được tạo từ integration đã được validation; phần bootstrap phụ thuộc nhà cung cấp nên được inject vào lớp này.
+The following example shows requiring a specific provider for key generation and encryption. The provider and SecureRandom must come from a validated integration; vendor-specific bootstrapping should be injected into this class.
 
 ```java
 import java.security.Provider;
@@ -381,267 +381,267 @@ public final class ApprovedCryptoOperations {
 }
 ```
 
-Giới hạn của ví dụ:
+Limitations of this example:
 
-- Tên provider không tự chứng minh module validation hoặc approved mode.
-- `approvedRandom` phải đến từ DRBG/service và entropy path được security policy cho phép.
-- Cần kiểm tra service indicator hoặc module status theo API vendor nếu có.
-- Key được tạo trong ví dụ chỉ tồn tại trong object; production phải lưu/giữ key theo policy, tốt nhất bằng HSM/KMS khi yêu cầu.
-- Không có xử lý nonce allocation cho workload lớn; một key dùng nhiều lần cần nonce uniqueness và usage limits.
-- Cần quản lý exception, audit, authorization, key version, backup và rotation.
+- Provider name alone does not prove module validation or approved mode.
+- `approvedRandom` must come from a DRBG/service and entropy path allowed by the security policy.
+- Check service indicators or module status via vendor APIs where available.
+- The key generated here exists only as an in-memory object; production must store/hold keys per policy, preferably in HSM/KMS where required.
+- No large-workload nonce allocation is shown; keys used repeatedly require nonce uniqueness and usage limits.
+- Exception handling, auditing, authorization, key versioning, backups, and rotation must be managed.
 
-## 21. Approved mode và key lifecycle
+## 21. Approved Mode and the Key Lifecycle
 
-FIPS mode cần được duy trì qua toàn bộ vòng đời khóa, không chỉ ở thời điểm gọi `Cipher`.
+FIPS mode must be maintained across the entire key lifecycle, not just when invoking `Cipher`.
 
-### Tạo khóa
+### Key Generation
 
-Tạo key bằng generator/service được phê duyệt. Nếu yêu cầu key non-exportable, tạo trực tiếp trong HSM và kiểm tra attributes.
+Generate keys via approved generators/services. If non-exportable keys are required, generate directly inside the HSM and verify attributes.
 
-### Lưu trữ
+### Storage
 
-Giữ key trong cryptographic boundary phù hợp. Nếu phải export hoặc wrap, chỉ dùng cơ chế và thuật toán được policy cho phép.
+Keep keys inside the proper cryptographic boundary. If export or wrapping is necessary, use only mechanisms and algorithms permitted by policy.
 
-### Sử dụng
+### Usage
 
-Gọi đúng provider/service và tham số. Không đưa raw key sang provider ngoài boundary nếu policy không cho phép.
+Invoke the exact provider/service and parameters. Never pass raw keys to a provider outside the boundary unless policy permits.
 
 ### Rotation
 
-Tạo key version mới trong approved mode, cập nhật writer/reader và giữ key cũ cho tới khi hết dependency. Rewrap hoặc re-encrypt phải dùng dịch vụ được phép.
+Generate new key versions in approved mode, update writers/readers, and retain old keys until dependencies expire. Rewrap or re-encrypt operations must use permitted services.
 
-### Backup và recovery
+### Backup and Recovery
 
-Dùng secure backup procedure của HSM/KMS, quorum và split knowledge nếu policy yêu cầu. Backup key không được tạo ra một đường export ngoài boundary trái phép.
+Use secure HSM/KMS backup procedures, quorum, and split knowledge if required by policy. Key backups must not create an unauthorized export path outside the boundary.
 
 ### Destruction
 
-Hủy key theo provider semantics, xác minh replica/backup và lưu audit evidence. Zeroization và destruction phải theo security policy của module.
+Destroy keys per provider semantics, verify replicas/backups, and preserve audit evidence. Zeroization and destruction must follow the module's security policy.
 
-## 22. Access control, roles và separation of duties
+## 22. Access Control, Roles, and Separation of Duties
 
-Module FIPS có thể cung cấp roles hoặc authentication, nhưng ứng dụng và tổ chức vẫn phải kiểm soát ai được yêu cầu từng thao tác.
+A FIPS module may offer roles or authentication, yet applications and organizations must still govern who can invoke each operation.
 
-Các vai trò thường cần tách:
+Roles typically requiring separation:
 
-- Security officer: quản lý security policy và trạng thái module.
-- Crypto officer/custodian: quản lý key ceremony, token và quorum.
-- Application operator: vận hành service nhưng không tự ý export hoặc destroy key.
-- Auditor: đọc log và bằng chứng, không có quyền thay đổi key.
-- Key owner/data owner: phê duyệt mục đích, retention và tác động dữ liệu.
+- Security officer: manages security policy and module state.
+- Crypto officer/custodian: manages key ceremonies, tokens, and quorum.
+- Application operator: runs services without arbitrary key export or destruction rights.
+- Auditor: reads logs and evidence without rights to alter keys.
+- Key owner/data owner: approves purpose, retention, and data impact.
 
-Áp dụng least privilege, dual control hoặc M-of-N approval cho thao tác nhạy cảm như tạo CA key, backup, restore, import/export và destroy. Không dùng một tài khoản quản trị dùng chung cho mọi người.
+Enforce least privilege and dual control or M-of-N approvals for sensitive tasks like CA key creation, backup, restore, import/export, and destruction. Never share a single administrative account across everyone.
 
-## 23. Self-tests và trạng thái lỗi của module
+## 23. Self-Tests and Module Error States
 
-Cryptographic module có thể thực hiện power-up self-tests, conditional self-tests, integrity checks hoặc health tests theo security policy. Nếu self-test thất bại, module có thể chuyển sang error state và từ chối một số hoặc toàn bộ cryptographic services.
+Cryptographic modules may run power-up self-tests, conditional self-tests, integrity checks, or health tests per security policy. If a self-test fails, the module may transition into an error state and block some or all cryptographic services.
 
-Ứng dụng cần:
+Applications should:
 
-- Chờ module hoàn tất startup checks trước khi nhận traffic nhạy cảm.
-- Kiểm tra module health/status bằng API hoặc công cụ vendor.
-- Không bỏ qua lỗi self-test để tiếp tục bằng provider khác.
-- Phát cảnh báo và bảo toàn log khi module vào error state.
-- Có failover sang module khác chỉ khi module dự phòng cũng đáp ứng validation và cấu hình yêu cầu.
-- Diễn tập khôi phục theo runbook, không tự reset module để xóa dấu vết lỗi.
+- Wait for module startup checks to complete before serving sensitive traffic.
+- Check module health/status using vendor APIs or tools.
+- Never ignore self-test failures and continue with another provider.
+- Alert and preserve logs when a module enters an error state.
+- Fail over to another module only if the standby module also meets validation and configuration requirements.
+- Practice recovery via runbooks; never blindly reset modules to erase failure traces.
 
-## 24. Entropy và nguồn random trong môi trường ảo hóa
+## 24. Entropy and Random Sources in Virtualized Environments
 
-Container, VM, autoscaling và snapshot có thể ảnh hưởng thời điểm khởi tạo hoặc trạng thái RNG. Nếu module dùng entropy source của hệ điều hành hoặc HSM, cần xác minh nguồn đó nằm trong phạm vi security policy.
+Containers, VMs, autoscaling, and snapshots can affect RNG initialization timing or state. If a module relies on OS or HSM entropy sources, verify those sources fall within the security policy's scope.
 
-Không seed generator bằng timestamp, process ID hoặc dữ liệu ứng dụng. Không serialize trạng thái DRBG để clone sang nhiều node. Tuân thủ hướng dẫn reseed và startup của module sau snapshot/restore.
+Never seed generators with timestamps, process IDs, or application data. Never serialize DRBG states to clone across multiple nodes. Follow module reseed and startup instructions after snapshot/restore.
 
-Khi khởi động hàng loạt, theo dõi entropy availability, thời gian khởi tạo, lỗi DRBG và hành vi khi nguồn entropy không sẵn sàng. Không fallback sang `Random` hoặc PRNG không được phê duyệt.
+During mass startups, monitor entropy availability, initialization latency, DRBG errors, and behavior when entropy is unavailable. Never fall back to `Random` or an unapproved PRNG.
 
-## 25. TLS, certificate và trust store trong hệ thống FIPS
+## 25. TLS, Certificates, and Trust Stores in FIPS Systems
 
-FIPS validation của crypto provider không tự xác minh CA hoặc hostname. Ứng dụng vẫn phải thực hiện PKIX path validation, hostname verification, purpose checking, algorithm constraints và revocation theo policy.
+FIPS validation of a crypto provider does not verify CAs or hostnames for you. Applications must still execute PKIX path validation, hostname verification, purpose checks, algorithm constraints, and revocation per policy.
 
-Trust store cần được quản lý riêng: root/intermediate nào được tin cậy, certificate nào được phép dùng, cách cập nhật trust anchor và cách thu hồi. Không thêm root certificate chỉ để làm cho TLS handshake chạy được.
+Trust stores require separate governance: which roots/intermediates are trusted, which certificates are permitted, how trust anchors update, and how revocations are enforced. Never add root certificates merely to make a TLS handshake pass.
 
-Nếu TLS private key nằm trong HSM, phải kiểm tra JSSE provider có thể gọi key handle trong module và handshake thực sự dùng đúng service. Việc key được import vào HSM không tự động chứng minh TLS stack dùng HSM.
+If TLS private keys reside in an HSM, verify the JSSE provider can invoke key handles inside the module and that handshakes actually use the right service. Importing a key into an HSM does not automatically prove the TLS stack uses the HSM.
 
-## 26. Logging và audit evidence
+## 26. Logging and Audit Evidence
 
-Audit cần chứng minh module và ứng dụng đã dùng đúng cấu hình mà không tiết lộ key material.
+Audits must prove the module and application ran the right configuration without revealing key material.
 
-Nên ghi nhận:
+Log:
 
-- Provider name/version và module identifier.
-- Validation certificate reference và operational environment.
-- Approved mode/status tại thời điểm vận hành.
-- Algorithm, key size, mode và service được gọi.
-- Key ID/version, không phải raw key bytes.
-- Actor, role, approval, request ID và timestamp.
-- Self-test, integrity check, error state và recovery event.
-- Key generation, import/export, wrapping, backup, rotation và destruction.
-- Thay đổi provider order, security property và TLS configuration.
+- Provider name/version and module identifier.
+- Validation certificate reference and operational environment.
+- Approved mode/status at operation time.
+- Algorithm, key size, mode, and invoked service.
+- Key ID/version, never raw key bytes.
+- Actor, role, approval, request ID, and timestamp.
+- Self-test, integrity check, error state, and recovery events.
+- Key generation, import/export, wrapping, backup, rotation, and destruction.
+- Changes to provider order, security properties, and TLS configuration.
 
-Không ghi PIN, password, seed, DRBG state, private key hoặc plaintext secret. Audit log cần đồng bộ thời gian, chống sửa đổi và có retention độc lập với key đang được quản lý.
+Never log PINs, passwords, seeds, DRBG states, private keys, or sensitive plaintext. Audit logs require synchronized timestamps, tamper resistance, and retention independent of the managed keys.
 
-## 27. Kiểm thử FIPS mode
+## 27. Testing FIPS Mode
 
-Kiểm thử cần xác nhận cấu hình thực tế chứ không chỉ xác nhận code chạy được.
+Testing must validate real deployment configurations rather than just verifying code compiles and runs.
 
-| Nhóm test | Kiểm tra |
+| Test category | Checks |
 |---|---|
-| Module identity | Đúng certificate, version, firmware và operational environment |
-| Startup | Self-tests hoàn tất và module ở trạng thái cho phép |
-| Provider | Đúng provider được chọn cho từng JCA service |
-| Approved service | Algorithm/parameters nằm trong security policy |
-| Negative algorithm | Service không được phép bị từ chối hoặc được nhận diện non-approved |
-| Key generation | Key được tạo trong đúng boundary và attributes đúng |
-| Random generation | DRBG/entropy path và reseed đáp ứng policy |
-| TLS | JSSE, cipher suite, protocol, key exchange và trust validation phù hợp |
-| Key lifecycle | Backup, restore, rotation, revocation và destruction được kiểm soát |
-| Failure handling | Self-test failure/provider outage không kích hoạt fallback yếu |
-| Audit | Có bằng chứng đủ để tái dựng thao tác và cấu hình |
+| Module identity | Exact certificate, version, firmware, and operational environment |
+| Startup | Self-tests pass and module is in a permitted state |
+| Provider | Exact provider selected for each JCA service |
+| Approved services | Algorithms/parameters adhere to security policy |
+| Negative algorithms | Disallowed services are rejected or marked non-approved |
+| Key generation | Keys generated inside the right boundary with correct attributes |
+| Random generation | DRBG/entropy path and reseed comply with policy |
+| TLS | JSSE, cipher suites, protocols, key exchange, and trust validation comply |
+| Key lifecycle | Backup, restore, rotation, revocation, and destruction are controlled |
+| Failure handling | Self-test failures/provider outages do not trigger weak fallbacks |
+| Audit | Evidence suffices to reconstruct operations and configurations |
 
-Không tự viết test chỉ kiểm tra `provider.getName()` rồi kết luận FIPS PASS. Provider name là một phần thông tin, không phải bằng chứng validation.
+Never write tests that check only `provider.getName()` and conclude FIPS PASS. Provider name is just one data point, not validation evidence.
 
-## 28. Các lỗi cấu hình thường gặp
+## 28. Common Configuration Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why it is dangerous | Remediation |
 |---|---|---|
-| Chỉ cài HSM đã có chứng nhận | Ứng dụng có thể không dùng HSM hoặc dùng sai mode | Kiểm tra đường đi thực tế và security policy |
-| Dùng provider mặc định | JVM có thể chọn implementation khác | Chọn provider tường minh cho service nhạy cảm |
-| Gọi `getInstanceStrong()` rồi tuyên bố FIPS | Strong không đồng nghĩa validated | Xác minh DRBG/provider/module |
-| Bật unlimited crypto policy rồi tuyên bố FIPS | Policy chỉ điều chỉnh giới hạn strength | Kiểm tra validation và approved mode riêng |
-| Dùng AES nhưng sai mode/nonce | Algorithm đúng nhưng parameters có thể vi phạm policy | Kiểm tra cả service parameters |
-| Dùng JSSE mặc định ngoài boundary | TLS có thể dùng crypto implementation khác | Cấu hình JSSE provider phù hợp và kiểm thử handshake |
-| Export key từ HSM | Có thể đưa key ra ngoài boundary | Dùng opaque handle hoặc wrapping được phép |
-| Fallback provider khi HSM lỗi | Có thể chuyển sang non-approved service | Fail closed và dùng module dự phòng được phê duyệt |
-| Nâng firmware/JDK không kiểm tra | Môi trường có thể lệch certificate validation | Quản lý thay đổi và đối chiếu validation package |
-| Bỏ qua self-test failure | Module có thể ở error state | Dừng service và xử lý theo runbook |
+| Merely installing a certified HSM | Application may bypass the HSM or use wrong mode | Verify actual execution path and security policy |
+| Using default provider | JVM may select a different implementation | Pin explicit providers for sensitive services |
+| Calling `getInstanceStrong()` and claiming FIPS | Strong does not mean validated | Verify DRBG/provider/module |
+| Enabling unlimited crypto policy and claiming FIPS | Policy only adjusts strength caps | Verify validation and approved mode separately |
+| Using AES with wrong mode/nonce | Algorithm is right, yet parameters can violate policy | Check full service parameters |
+| Using default JSSE outside boundary | TLS may run a different crypto implementation | Configure proper JSSE provider and test handshakes |
+| Exporting keys from HSM | Can move keys outside the boundary | Use opaque handles or permitted wrapping |
+| Provider fallback on HSM failure | Can switch to non-approved services | Fail closed and use approved backup modules |
+| Blindly upgrading firmware/JDK | Environment may drift outside validated cert | Manage changes and check validation package |
+| Ignoring self-test failures | Module may be in an error state | Halt service and handle per runbook |
 
-## 29. Case study: dịch vụ thanh toán Java dùng HSM
+## 29. Case Study: Java Payment Service Using an HSM
 
-Một dịch vụ thanh toán cần mã hóa dữ liệu thẻ và ký một số thông điệp nghiệp vụ. Yêu cầu tổ chức là dùng cryptographic module đã được validation, giữ KEK non-exportable và audit mọi thao tác nhạy cảm.
+A payment service must encrypt card data and sign critical business messages. Organizational policy requires a validated cryptographic module, non-exportable KEKs, and auditing of all sensitive operations.
 
-Nhóm triển khai HSM theo security policy đã được phê duyệt. Java dùng provider PKCS#11 để tạo KEK và thực hiện wrap/unwrap; ứng dụng tạo hoặc yêu cầu tạo DEK theo kiến trúc envelope encryption. TLS dùng JSSE integration đã được kiểm tra để bảo đảm private key và handshake đi qua đúng module. Provider mặc định không được dùng làm fallback cho các thao tác thuộc phạm vi FIPS.
+The team deploys an HSM per its approved security policy. Java uses a PKCS#11 provider to generate KEKs and perform wrap/unwrap; the application creates or requests DEKs under an envelope encryption architecture. TLS uses a vetted JSSE integration so private keys and handshakes traverse the right module. Default providers are disallowed as fallbacks for FIPS-scoped operations.
 
-Trước production, nhóm xác minh module certificate, firmware, HSM mode, provider version, operational environment, approved service, DRBG, TLS profile, backup/restore và audit. Họ cũng thử negative case: gọi algorithm không được phép, dùng key size sai, làm provider mất kết nối và mô phỏng self-test failure. Mọi trường hợp phải bị từ chối hoặc xử lý theo runbook đã duyệt.
+Before production, the team verifies module certificate, firmware, HSM mode, provider version, operational environment, approved services, DRBG, TLS profiles, backup/restore, and auditing. They also run negative tests: invoking disallowed algorithms, passing invalid key sizes, disconnecting the provider, and simulating self-test failures. Every case fails or triggers approved runbook handling.
 
-Khi rotation, key mới được tạo trong HSM, dữ liệu chuyển theo version và key cũ chỉ bị hủy sau khi dependency/backup được xử lý. Audit lưu key ID và operation ID nhưng không lưu raw key.
+During rotation, new keys are created inside the HSM, data transitions by version, and old keys are destroyed only after dependencies/backups are resolved. Audits capture key IDs and operation IDs without raw keys.
 
-## 30. Quản lý thay đổi và duy trì validation
+## 30. Change Management and Maintaining Validation
 
-FIPS là yêu cầu vận hành liên tục. Cần đánh giá tác động trước khi:
+FIPS is a continuous operational requirement. Assess impact before:
 
-- Nâng JDK hoặc thay vendor distribution.
-- Nâng provider, native library hoặc firmware HSM.
-- Thay hardware model, VM type hoặc operating system.
-- Đổi provider order hoặc security properties.
-- Thay algorithm, key size, mode hoặc TLS cipher suite.
-- Chuyển key từ software sang HSM hoặc ngược lại.
-- Thay backup, restore, HA hoặc DR architecture.
+- Upgrading the JDK or switching vendor distributions.
+- Upgrading providers, native libraries, or HSM firmware.
+- Changing hardware models, VM types, or operating systems.
+- Modifying provider order or security properties.
+- Changing algorithms, key sizes, modes, or TLS cipher suites.
+- Moving keys from software to HSM or vice versa.
+- Altering backup, restore, HA, or DR architectures.
 
-Change record nên chỉ ra module certificate, security policy và phần môi trường bị ảnh hưởng. Nếu thay đổi nằm ngoài operational environment được validation, cần xác minh với vendor hoặc chương trình compliance trước khi tuyên bố tiếp tục đáp ứng yêu cầu.
+Change records should reference affected module certificates, security policies, and environment components. If a change falls outside the validated operational environment, verify with the vendor or compliance program before asserting continued compliance.
 
-## 31. Checklist triển khai FIPS mode
+## 31. FIPS Mode Deployment Checklist
 
-- [ ] Xác định tiêu chuẩn và yêu cầu compliance áp dụng.
-- [ ] Chọn cryptographic module có validation phù hợp.
-- [ ] Đối chiếu certificate number, phiên bản, firmware và operational environment.
-- [ ] Đọc security policy và xác định approved mode.
-- [ ] Xác định cryptographic boundary và đường đi của từng service.
-- [ ] Cài đúng JCA/JCE/JSSE/PKCS#11 provider.
-- [ ] Pin provider cho các service nhạy cảm.
-- [ ] Xác minh DRBG, entropy source, self-tests và reseed.
-- [ ] Kiểm tra algorithm, key size, parameters và service indicator.
-- [ ] Bảo vệ key trong boundary; ưu tiên non-exportable khi policy yêu cầu.
-- [ ] Kiểm tra KeyStore, wrapping, backup và restore semantics.
-- [ ] Kiểm tra TLS/JSSE, trust store, hostname và revocation.
-- [ ] Tách roles, dual control và audit.
-- [ ] Không có fallback âm thầm sang provider non-approved.
-- [ ] Kiểm thử negative case, outage, self-test failure và failover.
-- [ ] Lưu bằng chứng validation và cấu hình đã phê duyệt.
-- [ ] Đánh giá lại khi thay JDK, provider, HSM hoặc môi trường.
+- [ ] Identify applicable standards and compliance mandates.
+- [ ] Select a cryptographic module with appropriate validation.
+- [ ] Match certificate number, version, firmware, and operational environment.
+- [ ] Read the security policy and confirm approved mode.
+- [ ] Map the cryptographic boundary and execution path of every service.
+- [ ] Install exact JCA/JCE/JSSE/PKCS#11 providers.
+- [ ] Pin providers for sensitive services.
+- [ ] Verify DRBG, entropy sources, self-tests, and reseed settings.
+- [ ] Verify algorithms, key sizes, parameters, and service indicators.
+- [ ] Protect keys inside boundary; prefer non-exportable when policy requires.
+- [ ] Verify KeyStore, wrapping, backup, and restore semantics.
+- [ ] Verify TLS/JSSE, trust stores, hostnames, and revocation.
+- [ ] Enforce role separation, dual control, and auditing.
+- [ ] Eliminate silent fallbacks to non-approved providers.
+- [ ] Test negative cases, outages, self-test failures, and failovers.
+- [ ] Retain validation evidence and approved configurations.
+- [ ] Re-evaluate whenever JDK, providers, HSMs, or environments change.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**1. FIPS 140 đánh giá điều gì?**
+**1. What does FIPS 140 evaluate?**
 
-Nó đánh giá cryptographic module theo boundary, services, key management, self-tests, roles và security requirements, không chỉ đánh giá tên thuật toán.
+It evaluates a cryptographic module across boundary, services, key management, self-tests, roles, and security requirements, not merely algorithm names.
 
-**2. Một thuật toán nằm trong FIPS publication có làm mọi implementation của nó được validation không?**
+**2. Does an algorithm appearing in a FIPS publication validate every implementation of it?**
 
-Không. Implementation cụ thể phải nằm trong cryptographic module đã được validation.
+No. The specific implementation must reside inside a validated cryptographic module.
 
-**3. FIPS mode có phải boolean chuẩn của JVM không?**
+**3. Is FIPS mode a standard JVM boolean?**
 
-Không. Nó phụ thuộc module, provider, approved mode, cấu hình và đường đi của thao tác mật mã.
+No. It depends on module, provider, approved mode, configuration, and execution path of cryptographic operations.
 
-**4. Approved mode có ý nghĩa gì?**
+**4. What does approved mode mean?**
 
-Đó là trạng thái module cung cấp các service được phép theo security policy và validation của module.
+It is the module state providing services permitted under the module's security policy and validation.
 
-**5. Vì sao phải kiểm tra cryptographic boundary?**
+**5. Why inspect the cryptographic boundary?**
 
-Để xác định key, entropy, algorithm và thao tác có thực sự nằm trong phạm vi được bảo vệ/đánh giá hay không.
+To verify whether keys, entropy, algorithms, and operations truly remain inside the protected/evaluated scope.
 
-**6. Chọn provider tường minh có đủ để chứng minh FIPS không?**
+**6. Is selecting a provider explicitly enough to prove FIPS compliance?**
 
-Không. Còn phải xác minh module certificate, version, environment, approved mode và service indicator.
+No. You must also verify module certificate, version, environment, approved mode, and service indicators.
 
-**7. `getInstanceStrong()` có đồng nghĩa FIPS approved không?**
+**7. Does `getInstanceStrong()` equate to FIPS approved?**
 
-Không. Strong là security property của Java runtime, không phải validation certificate.
+No. Strong reflects a Java runtime security property, not a validation certificate.
 
-**8. `crypto.policy=unlimited` có bật FIPS mode không?**
+**8. Does `crypto.policy=unlimited` enable FIPS mode?**
 
-Không. Nó điều chỉnh giới hạn cryptographic strength của JCE, không chứng minh module validation.
+No. It adjusts JCE cryptographic strength limits and does not prove module validation.
 
-**9. Vì sao phải kiểm tra JSSE?**
+**9. Why inspect JSSE?**
 
-Vì TLS có thể dùng provider riêng; `Cipher` FIPS không bảo đảm handshake TLS cũng đi qua module được phê duyệt.
+Because TLS may use a separate provider; a FIPS `Cipher` does not guarantee TLS handshakes traverse an approved module.
 
-**10. HSM có chứng nhận FIPS có đủ không?**
+**10. Is a FIPS-certified HSM enough on its own?**
 
-Không. Phải dùng đúng model/firmware/mode/environment và bảo đảm ứng dụng thực sự gọi HSM theo security policy.
+No. You must run the exact model/firmware/mode/environment and ensure the application actually invokes the HSM per security policy.
 
-**11. Một AES service có thể bị từ chối trong approved mode không?**
+**11. Can an AES service be rejected in approved mode?**
 
-Có. Key size, mode, nonce, tag hoặc parameters có thể không đạt policy dù algorithm là AES.
+Yes. Key size, mode, nonce, tag, or parameters can violate policy even though the algorithm is AES.
 
-**12. Vì sao không nên fallback sang provider mặc định khi HSM lỗi?**
+**12. Why avoid falling back to the default provider when an HSM fails?**
 
-Provider mặc định có thể nằm ngoài boundary hoặc không được validation; fallback âm thầm làm mất kiểm soát compliance.
+The default provider may sit outside the boundary or lack validation; silent fallback breaks compliance controls.
 
-**13. KeyStore type PKCS12 có tự động là FIPS không?**
+**13. Is KeyStore type PKCS12 automatically FIPS compliant?**
 
-Không. Cần kiểm tra provider, key protection, wrapping và boundary của thao tác lưu/đọc.
+No. Check provider, key protection, wrapping, and boundaries for storage/read operations.
 
-**14. Key non-exportable giúp gì?**
+**14. What do non-exportable keys provide?**
 
-Nó hạn chế raw key rời khỏi HSM/module, giảm nguy cơ lộ key material ngoài boundary.
+They restrict raw keys from leaving the HSM/module, lowering the risk of key material exposure outside the boundary.
 
-**15. Self-test failure nên được xử lý thế nào?**
+**15. How should self-test failures be handled?**
 
-Dừng hoặc hạn chế cryptographic service theo policy, bảo toàn audit và xử lý theo runbook; không bỏ qua hoặc chuyển sang provider yếu.
+Halt or restrict cryptographic services per policy, preserve audit logs, and follow runbooks; never ignore failures or switch to weak providers.
 
-**16. Một module validated có bảo đảm ứng dụng không gọi thuật toán yếu không?**
+**16. Does a validated module guarantee the application never calls weak algorithms?**
 
-Không. Ứng dụng có thể gọi provider khác; cần kiểm soát provider selection và kiểm thử toàn bộ service path.
+No. Applications may invoke other providers; control provider selection and test all service paths.
 
-**17. Khi nâng JDK/provider có cần đánh giá lại không?**
+**17. Must compliance be re-evaluated when upgrading JDK/providers?**
 
-Có. Phiên bản và operational environment có thể thay đổi so với phạm vi validation.
+Yes. Versions and operational environments can shift outside the validated scope.
 
-**18. FIPS validation có thay thế PKI validation không?**
+**18. Does FIPS validation replace PKI validation?**
 
-Không. Certificate path, hostname, revocation và trust policy vẫn phải được kiểm tra riêng.
+No. Certificate paths, hostnames, revocation, and trust policies must still be checked independently.
 
-**19. Audit nên lưu gì khi tạo key?**
+**19. What should audits record upon key generation?**
 
-Key ID/version, algorithm, provider/module, actor, approval, operation ID và thời điểm; không lưu raw key hoặc seed.
+Key ID/version, algorithm, provider/module, actor, approval, operation ID, and timestamp; never store raw keys or seeds.
 
-**20. Khi nào có thể tuyên bố hệ thống đáp ứng yêu cầu FIPS?**
+**20. When can a system claim to meet FIPS requirements?**
 
-Khi module, phiên bản, môi trường, approved mode, các service và cấu hình của hệ thống đã được xác minh theo yêu cầu compliance áp dụng và có bằng chứng audit.
+When modules, versions, environments, approved modes, services, and system configs are verified against applicable compliance requirements with audit evidence.
 
-## 33. Kết luận
+## 33. Conclusion
 
-FIPS mode trong Java là kết quả của việc sử dụng đúng cryptographic module đã được validation, đúng phiên bản và môi trường, đúng approved mode, cùng các service và parameters được security policy cho phép. JCA/JCE provider giúp ứng dụng định tuyến thao tác mật mã, nhưng việc chọn provider không tự tạo ra validation và không bảo đảm toàn bộ JVM nằm trong cryptographic boundary.
+FIPS mode in Java results from using the exact validated cryptographic module, exact version and environment, exact approved mode, and services/parameters permitted by security policy. JCA/JCE providers route cryptographic operations, yet selecting a provider does not create validation or guarantee the entire JVM sits inside a cryptographic boundary.
 
-Một triển khai vững chắc cần xác minh module certificate, provider, SecureRandom/DRBG, key generation, Cipher, TLS/JSSE, KeyStore/HSM, access control, self-tests, backup, rotation và audit. Khi provider hoặc module không khả dụng, hệ thống phải xử lý theo policy đã duyệt thay vì âm thầm hạ cấp. FIPS validation là thuộc tính cần được duy trì bằng cấu hình và vận hành liên tục, không phải một checkbox bật một lần trong ứng dụng.
+A robust deployment verifies module certificates, providers, SecureRandom/DRBG, key generation, Cipher, TLS/JSSE, KeyStore/HSM, access control, self-tests, backups, rotation, and audits. When providers or modules become unavailable, systems must handle errors per approved policy rather than silently downgrading. FIPS validation is an attribute sustained through continuous configuration and operations, not a one-time application checkbox.

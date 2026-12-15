@@ -1,142 +1,142 @@
-# Chia sẻ qua API và webhook
+# Sharing via APIs and Webhooks
 
-> **Chương:** Chia sẻ và tiết lộ dữ liệu  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân, từ xác định mục đích, tối thiểu hóa dữ liệu tới thông báo minh bạch và quyền của chủ thể; áp dụng Privacy by Design, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.  
-> **Đối tượng:** Backend/API Engineer, Integration Engineer, Security/AppSec, SRE, Data Engineer, Product, Privacy/Legal, Vendor Management và QA.  
-> **Kết quả cuối bài:** Có thể thiết kế, rà soát, kiểm thử và vận hành một luồng chia sẻ dữ liệu cá nhân qua API/webhook với **đúng bên nhận, đúng trường, đúng mục đích, đúng điều kiện, an toàn khi lỗi và có bằng chứng xử lý**.
+> **Chapter:** Data Sharing and Disclosure  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the personal data lifecycle, from purpose specification and data minimization to transparent notice and data subject rights; applying Privacy by Design, sharing governance, retention, deletion, and privacy impact assessments.  
+> **Audience:** Backend/API Engineers, Integration Engineers, Security/AppSec, SREs, Data Engineers, Product, Privacy/Legal, Vendor Management, and QA.  
+> **Outcome:** Ability to design, review, test, and operate personal data sharing flows via APIs/webhooks with the **right recipient, right fields, right purpose, right conditions, failure safety, and verifiable processing evidence**.
 
-> **Phạm vi:** Bài tập trung vào thiết kế kỹ thuật và quản trị. API/webhook là phương tiện truyền dữ liệu, không phải căn cứ pháp lý. Quyền và nghĩa vụ cụ thể phải được xác định theo luật áp dụng, vai trò thực tế, hợp đồng, chính sách và quyết định có thẩm quyền. Thời hạn, payload và mã định danh trong các ví dụ đều là giả lập, không phải yêu cầu pháp lý chung.
+> **Scope:** This lesson focuses on technical and governance design. APIs and webhooks are data-transmission mechanisms, not lawful bases. Specific rights and obligations must be determined under applicable law, actual roles, contracts, policies, and authorized decisions. Retention periods, payloads, and identifiers in examples are synthetic, not universal legal requirements.
 
-## 1. Bài toán thực tế: gửi thành công không đồng nghĩa chia sẻ hợp lệ
+## 1. Real-World Problem: Successful Delivery Does Not Mean Valid Sharing
 
-Một nền tảng học trực tuyến tích hợp dịch vụ email và một công cụ phân tích. Khi học viên hoàn thành khóa học, hệ thống gọi API của dịch vụ email để gửi chứng chỉ và phát webhook thông báo sự kiện đến công cụ phân tích.
+An online learning platform integrates an email service and an analytics tool. When a learner completes a course, the system calls the email service API to send a certificate and emits a webhook event to the analytics tool.
 
-Đội phát triển kiểm tra thấy cả hai request đều trả HTTP 200. Hạ tầng dùng HTTPS, dữ liệu ở database được mã hóa và token đã được cấp cho service account. Tuy nhiên, trong payload webhook có cả họ tên, email, lịch sử học, ngày sinh và phần ghi chú hỗ trợ — nhiều trường không cần để đếm lượt hoàn thành.
+Developers observe both requests returning HTTP 200. Infrastructure uses HTTPS, database records are encrypted, and tokens are issued to service accounts. However, the webhook payload contains full name, email, learning history, birth date, and support notes—many fields unnecessary for counting completions.
 
-Trong khi đó, một học viên đã thay đổi lựa chọn đối với mục đích phân tích; job đang chờ trong queue vẫn xuất dữ liệu dựa trên trạng thái cũ. Nhà cung cấp phân tích còn chuyển log tới một bên xử lý phụ khác.
+Meanwhile, a learner updated their choice for analytics; a queued job still exports data using the stale state. The analytics vendor also forwards logs to another subprocessor.
 
-**Kết nối kỹ thuật thành công không chứng minh rằng việc tiết lộ dữ liệu đúng phạm vi.** Cần kiểm tra cả **lý do chia sẻ, quyền truy cập, tính cần thiết của trường, bên nhận thật, điều kiện hiện hành, hoạt động tiếp theo và vòng đời dữ liệu**.
+**Technical connectivity success does not prove data disclosure is within scope.** Check **sharing justification, access permissions, field necessity, actual recipients, active conditions, downstream activities, and data lifecycle**.
 
-### Câu hỏi xuyên suốt
+### Guiding Questions
 
-1. Dữ liệu đi qua API/webhook nào, từ hệ thống nào tới hệ thống nào?
-2. Bên nhận là ai theo thực tế xử lý: nội bộ, processor, controller độc lập hay vai trò khác?
-3. Chủ thể dữ liệu gồm những ai, kể cả người không trực tiếp dùng ứng dụng?
-4. Những trường nào bắt buộc, trường nào có thể thay bằng mã tham chiếu hoặc giá trị tổng hợp?
-5. Mục đích, điều kiện xử lý và các lựa chọn liên quan đã được đánh giá chưa?
-6. Identity nào thực hiện request và quyền được cưỡng chế ở đâu?
-7. Một webhook lỗi, tới trùng hoặc tới sai thứ tự gây hậu quả gì?
-8. Khi có yêu cầu truy cập, sửa, hạn chế, rút đồng ý hoặc xóa, bên nhận được thông tin thế nào?
-9. Dữ liệu còn trong queue, log, DLQ, vendor, subprocessor và backup bao lâu?
-10. Làm sao chứng minh tác vụ đã hoàn tất, chứ không chỉ được bên nhận chấp nhận?
+1. Which API/webhook carries data, from which system to which system?
+2. Who is the recipient in actual processing: internal, processor, independent controller, or another role?
+3. Who are the data subjects, including people not directly using the app?
+4. Which fields are mandatory, and which can be replaced by reference IDs or aggregates?
+5. Have purpose, processing conditions, and relevant choices been evaluated?
+6. Which identity makes the request, and where are permissions enforced?
+7. What are the consequences if a webhook fails, arrives twice, or arrives out of order?
+8. When requests for access, rectification, restriction, consent withdrawal, or erasure arrive, how are recipients informed?
+9. How long does data remain in queues, logs, DLQs, vendors, subprocessors, and backups?
+10. How do we prove the task completed, not merely that the recipient accepted the request?
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ phân biệt API và webhook, thiết kế data-sharing contract, thực hiện kiểm soát authentication/authorization/purpose, xác minh webhook an toàn, xử lý duplicate/replay/retry, giới hạn dữ liệu trong log/queue, phối hợp DSAR và retention, lập runbook sự cố, đánh giá vendor và kiểm thử đủ cả chiều cho phép lẫn chiều bị từ chối.
+After this lesson, you will distinguish APIs and webhooks, design data-sharing contracts, enforce authentication/authorization/purpose controls, verify webhooks securely, handle duplicates/replays/retries, limit data in logs/queues, coordinate DSARs and retention, build incident runbooks, evaluate vendors, and test both allow and deny paths.
 
-## 2. API và webhook: giống nhau ở dữ liệu, khác nhau ở mô hình tương tác
+## 2. APIs vs. Webhooks: Similar in Data, Different in Interaction Model
 
-**API** cho phép một hệ thống gửi request tới hệ thống khác để lấy dữ liệu, thực hiện một thao tác hoặc đồng bộ trạng thái. **Webhook** thường là HTTP callback: bên phát sự kiện tự động gửi thông báo tới endpoint mà bên nhận đã đăng ký khi một điều kiện xảy ra.
+An **API** lets one system send requests to another to retrieve data, trigger an operation, or sync state. A **webhook** is typically an HTTP callback: an event publisher automatically pushes notifications to a recipient-registered endpoint when a condition occurs.
 
-| Khía cạnh | API được gọi chủ động | Webhook đẩy theo sự kiện |
+| Aspect | Actively Called API | Event-Driven Webhook Push |
 | --- | --- | --- |
-| Ai khởi động? | Client/consumer gọi khi cần | Publisher gửi khi có event |
-| Thời điểm | Theo request hoặc lịch polling | Gần thời điểm event, có thể trễ |
-| Dữ liệu đi theo | Request, response hoặc cả hai | Event payload và metadata |
-| Điểm kiểm soát | API gateway, service authz, response filtering | Publisher allowlist, signature, receiver validation |
-| Retry | Tùy client và contract | Thường do delivery worker tự thực hiện |
-| Duplicate | Có thể do client gửi lại | Phổ biến vì delivery thường ít nhất một lần |
-| Thứ tự | Theo logic gọi, không bảo đảm toàn hệ thống | Không được tự giả định đến đúng thứ tự |
-| Quyền riêng tư | Response trả quá nhiều trường hoặc vượt tenant | Event tự động phát ngay cả khi người dùng không chủ động yêu cầu |
-| Bằng chứng | Authz decision, execution và response scope | Event, delivery attempt, ACK, execution, verification |
+| Who initiates? | Client/consumer calls when needed | Publisher sends when an event occurs |
+| Timing | On demand or polling schedule | Near event time, potentially delayed |
+| Data direction | Request, response, or both | Event payload and metadata |
+| Control points | API gateway, service authz, response filtering | Publisher allowlist, signature, receiver validation |
+| Retries | Depends on client and contract | Usually performed automatically by delivery workers |
+| Duplicates | Possible if client retries | Common since delivery is typically at-least-once |
+| Ordering | Follows call logic, not globally guaranteed | Never assume arrival in exact order |
+| Privacy risk | Response returns excess fields or crosses tenants | Events push automatically without user-initiated action |
+| Evidence | Authz decisions, execution, and response scope | Events, delivery attempts, ACKs, execution, verification |
 
-### API không phải lúc nào cũng chỉ đọc
+### APIs Are Not Always Read-Only
 
-Một API có thể xuất dữ liệu sang đối tác, ghi dữ liệu mới, tạo tài khoản, xóa hồ sơ hoặc đặt một job hàng loạt. Vì vậy, đánh giá cần theo **operation**, không chỉ theo URL.
+An API can export data to partners, write records, create accounts, delete profiles, or queue bulk jobs. Evaluate by **operation**, not merely URL.
 
-### Webhook không phải lúc nào cũng là thông báo vô hại
+### Webhooks Are Not Always Harmless Notifications
 
-Webhook có thể chứa toàn bộ hồ sơ, đường dẫn tải file, token hoặc dữ liệu của người thứ ba. Nó còn có thể kích hoạt giao hàng, thanh toán, cập nhật vai trò hoặc xóa dữ liệu. Một receiver tin mọi webhook không được xác thực có thể làm hỏng dữ liệu hoặc tiết lộ thông tin.
+Webhooks can carry full profiles, file download links, tokens, or third-party data. They can also trigger shipping, payments, role updates, or deletions. A receiver trusting unauthenticated webhooks risks corrupting data or leaking information.
 
-### Bốn hướng dữ liệu cần tách
+### Four Data Directions to Separate
 
-| Hướng | Ví dụ | Rủi ro |
+| Direction | Example | Risk |
 | --- | --- | --- |
-| **Outbound API** | Hệ thống gửi hồ sơ cần thiết tới đối tác | Xuất quá nhiều trường hoặc sai recipient |
-| **Inbound API** | Đối tác gọi API để lấy trạng thái | Đọc chéo tenant, scope token quá rộng |
-| **Outbound webhook** | Hệ thống đẩy sự kiện học viên hoàn thành | Phát event không đủ điều kiện, SSRF qua callback URL |
-| **Inbound webhook** | Vendor gửi trạng thái xử lý một yêu cầu | Giả mạo sự kiện, replay, ghi sai trạng thái |
+| **Outbound API** | System sends needed profile to a partner | Exporting excess fields or wrong recipient |
+| **Inbound API** | Partner calls API to fetch status | Cross-tenant reads, overly broad token scopes |
+| **Outbound webhook** | System pushes learner-completion events | Emitting unconditioned events, SSRF via callback URL |
+| **Inbound webhook** | Vendor sends processing status for a request | Spoofed events, replays, erroneous state updates |
 
-Một tích hợp thực tế có thể dùng cả bốn hướng. Không chỉ xem webhook “chiều gửi” mà bỏ đường vendor chủ động gọi API lấy chi tiết, hoặc ngược lại.
+A real integration may use all four directions. Do not review only outbound webhooks while overlooking an inbound API where the vendor pulls details, or vice versa.
 
-## 3. Dữ liệu cá nhân trong API và webhook xuất hiện ở đâu?
+## 3. Where Does Personal Data Appear in APIs and Webhooks?
 
-Thông tin nhận diện có thể nằm ngoài phần JSON được gọi là data.
+Identifying information can appear outside the JSON body labeled `data`.
 
-| Vị trí | Ví dụ | Vấn đề cần xem |
+| Location | Example | Issue to Inspect |
 | --- | --- | --- |
-| Request body | Họ tên, email, số điện thoại, tiến độ | Cần từng field không, ai nhận? |
-| Response body | Hồ sơ, trạng thái giao dịch, quyền | Có trả thừa dữ liệu so với mục đích? |
-| Path | /users/{id}, /orders/{id} | ID có thể liên kết tới chủ thể |
-| Query string | email, phone, searchTerm, token | Dễ lọt vào proxy, browser history và log |
-| HTTP headers | Cookie, Authorization, user reference | Không ghi bí mật vào observability |
-| Webhook event metadata | event ID, tenant, subject, timestamp | Có thể là dữ liệu liên kết được |
-| Error/trace | Raw payload, stack trace, object dump | Sinh bản sao ở hệ thống giám sát |
-| Retry queue/DLQ | Bản event gửi thất bại | Dữ liệu được giữ ngoài kho chính |
-| File/link đính kèm | URL download báo cáo, chứng chỉ | URL có thể trở thành bearer capability |
-| Hệ thống bên nhận | Cache, search index, warehouse, backups | Khó xử lý quyền và retention |
+| Request body | Full name, email, phone, progress | Is every field needed, and who receives it? |
+| Response body | Profile, transaction status, permissions | Are excess fields returned beyond purpose? |
+| Path | `/users/{id}`, `/orders/{id}` | IDs can link back to subjects |
+| Query string | email, phone, searchTerm, token | Easily leaks into proxies, browser history, logs |
+| HTTP headers | Cookie, Authorization, user reference | Never write secrets into observability |
+| Webhook event metadata | event ID, tenant, subject, timestamp | Can constitute linkable personal data |
+| Errors/traces | Raw payloads, stack traces, object dumps | Creates copies in monitoring systems |
+| Retry queues/DLQs | Failed event messages | Data retained outside primary store |
+| Attached files/links | Report/certificate download URLs | URLs can act as bearer capabilities |
+| Recipient systems | Caches, search indexes, warehouses, backups | Hard to enforce rights and retention |
 
-**Không gọi một event là “không chứa PII” chỉ vì đã bỏ cột email.** Tenant ID, stable user reference, IP, lịch sử thời gian, nội dung tự do và URL có thể cho phép liên kết hoặc nhận diện lại.
+**Never label an event "PII-free" simply because the email column was omitted.** Tenant IDs, stable user references, IPs, timestamp sequences, free text, and URLs can enable linkage or re-identification.
 
-### Giảm nội dung event
+### Minimizing Event Payloads
 
-Thay vì gửi tất cả đặc trưng học viên để thông báo có bài hoàn thành, có thể chỉ gửi **mã sự kiện, khóa học giả, mã tham chiếu chủ thể nếu thật sự cần và thuộc tính trạng thái đã được duyệt**. Nếu receiver cần chi tiết, có thể dùng callback gồm reference và yêu cầu lấy dữ liệu qua API với authorization hiện hành. Nhưng **reference + pull API không tự bảo đảm riêng tư**: endpoint lấy chi tiết vẫn phải giới hạn scope, thời hạn và quyền.
+Instead of sending every learner attribute to announce lesson completion, send only **event ID, synthetic course ref, subject reference only if genuinely needed, and approved status attributes**. If the receiver needs details, use a callback carrying a reference requiring a pull API call under current authorization. Yet **reference + pull API does not guarantee privacy automatically**: the detail endpoint must still enforce scope, expiry, and permissions.
 
-## 4. Chia sẻ và tiết lộ dữ liệu khác truy cập nội bộ thế nào?
+## 4. How Data Sharing and Disclosure Differ from Internal Access
 
-**Chia sẻ (sharing/disclosure)** là việc cho một bên khác tiếp cận hoặc nhận dữ liệu cá nhân trong một hoạt động cụ thể. Bên đó có thể là dịch vụ thuộc cùng tổ chức, bên xử lý, đối tác kinh doanh, bên kiểm soát độc lập hoặc cơ quan có thẩm quyền theo tình huống. Không nên chỉ dựa trên tên mạng nội bộ hay tên công ty để quyết định trách nhiệm.
+**Sharing/disclosure** means letting another party access or receive personal data in a specific activity. That party may be a service in the same organization, a processor, a business partner, an independent controller, or a competent authority depending on context. Never determine accountability solely from internal network names or corporate branding.
 
-### Ba lớp quyết định riêng
+### Three Separate Decision Layers
 
-1. **Quyết định mục đích và điều kiện:** Vì sao xử lý dữ liệu, hoạt động có đủ điều kiện theo luật và chính sách không?
-2. **Quyết định phạm vi chia sẻ:** Trường nào, chủ thể nào, bên nhận nào, bao lâu, với điều kiện thay đổi nào?
-3. **Quyết định kỹ thuật:** Ai gọi API, dùng credential nào, payload ra sao, nơi cưỡng chế, cách bảo vệ và chứng minh kết quả?
+1. **Purpose and condition decision:** Why process the data, and does the activity meet legal and policy conditions?
+2. **Sharing scope decision:** Which fields, which subjects, which recipient, for how long, and under what change conditions?
+3. **Technical decision:** Who calls the API, with which credentials, what payload, where enforced, how protected, and how verified?
 
-Product/Data Owner và Privacy/Legal phối hợp quyết định phần nghiệp vụ/pháp lý theo thẩm quyền; Security/Engineering thực thi các kiểm soát. **Mã hóa, token hợp lệ và response HTTP thành công không thay thế hai lớp đầu.**
+Product/Data Owners and Privacy/Legal coordinate business/legal determinations within their authority; Security/Engineering enforce controls. **Encryption, valid tokens, and HTTP success responses cannot substitute for the first two layers.**
 
-### Vai trò của bên nhận phải đánh giá theo hoạt động
+### Recipient Roles Must Be Assessed per Activity
 
-Một email SaaS có thể xử lý theo chỉ dẫn cho việc gửi thông báo, trong khi một đối tác khác có mục đích riêng đối với dữ liệu đã nhận. Vai trò controller, processor, subprocessor hoặc cách phân định tương ứng cần được xét theo pháp luật, hợp đồng và thực tế. Một đối tác có thể đảm nhận các vai trò khác nhau ở những hoạt động khác nhau.
+An email SaaS may process on instructions for sending alerts, while another partner holds an independent purpose for received data. Controller, processor, subprocessor, or equivalent classifications must reflect law, contracts, and facts. One partner can hold different roles across different activities.
 
-**Ví dụ:** Hãng giao vận nhận số điện thoại người nhận để giao hàng. Không tự mặc định mọi hoạt động của hãng đều được tổ chức chỉ đạo hoặc mọi số điện thoại đều phải xóa ngay sau HTTP 200; cần đánh giá đúng vai trò, nghĩa vụ và retention của từng bên.
+**Example:** A carrier receives recipient phone numbers to deliver parcels. Do not assume all carrier activities are directed by the sender or that every phone number must vanish immediately upon HTTP 200; evaluate each party's true role, obligations, and retention.
 
-## 5. Mô hình bảy câu hỏi cho một luồng chia sẻ
+## 5. Seven-Question Model for a Sharing Flow
 
-| Câu hỏi | Hồ sơ cần có | Ví dụ với thông báo hoàn thành học |
+| Question | Record Required | Example: Course Completion Alert |
 | --- | --- | --- |
-| **Ai gửi?** | Service/workload, owner, tenant | Learning API |
-| **Ai nhận?** | Pháp nhân, endpoint, subprocessor, role | Notification provider A |
-| **Gửi cho ai?** | Chủ thể dữ liệu và quyền đại diện | Học viên đang theo học |
-| **Dữ liệu gì?** | Data category và field allowlist | Contact + template/course reference |
-| **Để làm gì?** | Purpose ID, nhu cầu, điều kiện được duyệt | Thông báo về khóa học |
-| **Khi nào?** | Trigger, thời gian, event version, TTL | Sau khi trạng thái hoàn thành hợp lệ |
-| **Kết thúc thế nào?** | Retention, quyền chủ thể, xóa/trả, audit | Nhà cung cấp xác nhận kết quả theo scope |
+| **Who sends?** | Service/workload, owner, tenant | Learning API |
+| **Who receives?** | Legal entity, endpoint, subprocessors, role | Notification provider A |
+| **About whom?** | Data subjects and representation rights | Enrolled learners |
+| **Which data?** | Data categories and field allowlist | Contact + template/course reference |
+| **For what purpose?** | Purpose ID, necessity, approved conditions | Course-related notification |
+| **When?** | Triggers, timing, event version, TTL | After valid completion state |
+| **How does it end?** | Retention, subject rights, deletion/return, audit | Provider confirms outcome per scope |
 
-Mô hình này phải được ghi theo **activity/operation**. “Vendor A approved” không có nghĩa được gửi thêm dữ liệu sức khỏe, lịch sử chi tiết hoặc sự kiện quảng cáo nếu đó là một hoạt động chưa được xét.
+Document this per **activity/operation**. "Vendor A approved" does not permit sending health data, granular history, or ad events when that is an unassessed activity.
 
-### Phạm vi theo field không phải một checkbox
+### Field Scope Is Not a Checkbox
 
-Một danh sách gồm name, phone, email và full_history cần chứng minh từng trường cần thiết. Với bài toán gửi nhắc học, nếu chỉ cần email và mã template, những trường còn lại không nên xuất chỉ vì API SDK hỗ trợ.
+A list of name, phone, email, and `full_history` requires justifying each field. For sending study reminders, if only email and template ID are needed, omit the rest even if the API SDK supports them.
 
-### Phạm vi theo người
+### Subject Scope
 
-Một order có thể chứa người mua và người nhận; một ticket có thể chứa khách hàng, nhân viên hỗ trợ và người được nhắc tên trong nội dung. Trước khi chia sẻ qua API/webhook, cần xem **dữ liệu thuộc những chủ thể nào**, kể cả người không đăng nhập hoặc không có tài khoản.
+An order can involve a buyer and a recipient; a ticket can mention customers, support staff, and named third parties. Before sharing via API/webhook, check **whose data appears**, including individuals who never logged in or hold no account.
 
-## 6. Data flow và trust boundaries cho API/webhook
+## 6. Data Flows and Trust Boundaries for APIs/Webhooks
 
 ~~~mermaid
 flowchart LR
-    U["Học viên"] --> APP["App / Learning API"]
+    U["Learner"] --> APP["App / Learning API"]
     APP --> DB[("Progress DB")]
     APP --> P["Policy + Recipient Gate"]
     P --> Q["Outbox / Queue"]
@@ -152,70 +152,70 @@ flowchart LR
     R --> A
 ~~~
 
-### Những ranh giới quan trọng
+### Critical Boundaries
 
-- **Ứng dụng → API:** caller người dùng có quyền đối với subject/record không?
-- **Service → policy gate:** service account được xử lý dataset/mục đích/recipient không?
-- **Database → outbox:** event có tối thiểu hóa trước khi vào queue không?
-- **Publisher → Internet/vendor:** destination, credential, TLS, chữ ký, payload được kiểm soát thế nào?
-- **Vendor → subprocessor:** còn ai được truy cập, lưu trữ ở đâu và theo điều kiện nào?
-- **Vendor → inbound webhook:** làm sao phân biệt sự kiện thật và sự kiện bị giả mạo/replay?
-- **Consumer → database:** cập nhật nào có quyền, có idempotent và đúng tenant không?
-- **Audit/backup:** dữ liệu có bị nhân bản hoặc giữ lâu hơn yêu cầu không?
+- **App → API:** does the user caller have permissions for that subject/record?
+- **Service → policy gate:** is the service account permitted for that dataset/purpose/recipient?
+- **Database → outbox:** is the event minimized before entering the queue?
+- **Publisher → Internet/vendor:** how are destination, credentials, TLS, signatures, and payloads controlled?
+- **Vendor → subprocessor:** who else gains access, where is it stored, and under what conditions?
+- **Vendor → inbound webhook:** how do we distinguish authentic events from spoofed/replayed events?
+- **Consumer → database:** which updates are authorized, idempotent, and tenant-scoped?
+- **Audits/backups:** is data duplicated or retained longer than required?
 
-### Hai bản đồ nên liên kết
+### Two Maps to Link
 
-**Data flow map** cho thấy dữ liệu đi qua đâu và những bên nhận nào. **Data lineage** cho thấy dữ liệu được dẫn xuất, sao chép, gộp hoặc biến đổi thành gì. Khi có yêu cầu xóa hoặc thay đổi điều kiện, cần biết cả hai, không chỉ URL API ban đầu.
+A **data flow map** shows where data travels and which recipients receive it. **Data lineage** shows how data is derived, copied, joined, or transformed. When erasure requests or condition changes arrive, both maps are needed—not just initial API URLs.
 
-## 7. Quy trình thẩm định trước khi mở luồng chia sẻ
+## 7. Vetting Workflow Before Opening a Sharing Flow
 
-1. **Business justification:** Mục đích cụ thể và phương án không chia sẻ/ít chia sẻ hơn.
-2. **Data inventory:** Danh mục trường, chủ thể, phân loại nhạy cảm, nguồn và downstream.
-3. **Role/legal assessment:** Bên nhận, điều kiện xử lý, minh bạch, quyền chủ thể và chuyển dữ liệu theo luật.
-4. **Threat model:** Sai tenant, lộ token, giả webhook, replay, SSRF, duplicate, sai recipient, rò qua logs.
-5. **Contract & vendor review:** DPA/thỏa thuận phù hợp, subprocessor, lưu/xóa, incident, đầu mối, thay đổi.
-6. **Enforcement design:** Authn/authz, purpose/field/recipient gate, ký và xác minh, queue, retry, TTL.
-7. **Testing:** Negative tests ở nguồn và đích; xác nhận dữ liệu không được gửi khi điều kiện thiếu.
-8. **Approval & rollout:** Phê duyệt theo hoạt động/scope, rollout có giám sát và khả năng chặn.
-9. **Lifecycle & change:** Quyền, retention, dữ liệu phát sinh, event schema, endpoint, vendor hoặc luật đổi thì đánh giá lại.
+1. **Business justification:** concrete purpose and no-share/lower-data alternatives.
+2. **Data inventory:** field list, subjects, sensitivity classification, sources, and downstream.
+3. **Role/legal assessment:** recipients, processing conditions, transparency, subject rights, and transfers under law.
+4. **Threat modeling:** cross-tenant bugs, token leaks, spoofed webhooks, replays, SSRF, duplicates, wrong recipients, log leaks.
+5. **Contract & vendor review:** DPA/appropriate agreements, subprocessors, retention/deletion, incidents, contacts, changes.
+6. **Enforcement design:** authn/authz, purpose/field/recipient gates, signing and verification, queues, retries, TTLs.
+7. **Testing:** negative tests at source and destination; verify data is withheld when conditions lack.
+8. **Approval & rollout:** scoped approval per activity with monitoring and kill switches.
+9. **Lifecycle & changes:** re-evaluate when rights, retention, derived data, event schemas, endpoints, vendors, or laws change.
 
-### Các điểm phải dừng xem xét
+### Hard-Stop Signals
 
-| Dấu hiệu | Vì sao chưa thể mở luồng |
+| Signal | Why Flow Cannot Open Yet |
 | --- | --- |
-| Không xác định được recipient/subprocessor | Không có bản đồ tiết lộ dữ liệu |
-| Purpose chung chung, không có owner | Không thể chứng minh trường cần thiết |
-| Field contract không khớp payload thực | Dữ liệu có thể xuất ngoài phạm vi |
-| API cho truy vấn sai tenant | Nguy cơ trực tiếp tiết lộ dữ liệu |
-| Vendor tự dùng dữ liệu để huấn luyện AI ngoài hoạt động đề xuất | Có thể phát sinh hoạt động/mục đích riêng cần review |
-| Không có phương án xử lý quyền, retention hoặc offboarding | Dữ liệu có thể tồn tại ngoài phạm vi lâu dài |
-| Endpoint webhook không xác thực nguồn | Kẻ khác có thể giả sự kiện |
-| Không thể ngăn dữ liệu xuất khi policy không xác minh được | Fail-open đối với hoạt động nhạy cảm |
+| Unidentified recipients/subprocessors | Missing data-disclosure map |
+| Vague purpose lacking owner | Cannot justify necessary fields |
+| Field contract mismatches live payload | Data may leave out of scope |
+| API permits cross-tenant queries | Direct data exposure risk |
+| Vendor trains AI on data beyond proposed activity | Triggers new activity/purpose requiring review |
+| No plan for rights, retention, or offboarding | Data may persist out of scope long-term |
+| Webhook endpoint lacks origin authentication | Attackers can forge events |
+| Cannot stop export when policy fails to verify | Fail-open on sensitive activities |
 
-Không tự giải quyết các khoảng trống này bằng cách đánh dấu “đã mã hóa” hoặc dùng dữ liệu thật để thử trước rồi xin duyệt sau.
+Never paper over these gaps by ticking "encrypted" or testing with real user data first and seeking approval later.
 
-## 8. Hợp đồng dữ liệu: payload tối thiểu theo mục đích
+## 8. Data Contracts: Purpose-Minimal Payloads
 
-Một **data-sharing contract** nên nêu: producer, consumer, activity/purpose, data category, chủ thể, field và kiểu dữ liệu, ngữ nghĩa trạng thái, recipient, môi trường, điều kiện, retention, event schema/version, cách phản hồi lỗi, xử lý quyền và đầu mối.
+A **data-sharing contract** should state: producer, consumer, activity/purpose, data categories, subjects, fields and types, status semantics, recipients, environments, conditions, retention, event schema/version, error handling, rights fulfillment, and contacts.
 
-### Ví dụ: sự kiện hoàn thành khóa học
+### Example: Course Completion Event
 
-| Field | Quyết định minh họa | Vì sao |
+| Field | Illustrative Decision | Rationale |
 | --- | --- | --- |
-| event_id | Cần | Deduplication và kiểm tra delivery |
-| event_type | Cần | Consumer hiểu loại sự kiện |
-| occurred_at | Cần nếu nghiệp vụ phụ thuộc thời điểm | Kiểm tra thứ tự và hành vi |
-| tenant_ref | Cần khi nhiều tenant, phải xác minh | Không ghi nhầm dữ liệu giữa khách hàng |
-| learner_ref | Chỉ khi receiver cần đối chiếu một chủ thể | Reference vẫn có thể là dữ liệu cá nhân |
-| course_ref | Cần nếu thống kê theo khóa | Tránh tự tiết lộ danh mục nhạy cảm không cần |
-| status | Cần, theo enum đã duyệt | Không gửi cả lịch sử học |
-| learner_name | Không cần cho bộ đếm tổng hợp | Giảm danh tính trực tiếp |
-| email | Không cần cho thống kê | Tránh chia sẻ contact |
-| birth_date | Không cần | Rủi ro quá mức |
-| support_ticket_text | Không cần | Có thể chứa dữ liệu nhiều chủ thể |
-| ip_address | Không cần cho mục đích đếm hoàn thành | Có thể nhận diện hoặc định vị gián tiếp |
+| `event_id` | Needed | Deduplication and delivery checks |
+| `event_type` | Needed | Consumer identifies event kind |
+| `occurred_at` | Needed if business logic depends on time | Ordering and behavior checks |
+| `tenant_ref` | Needed in multi-tenant setups; must verify | Prevent writing to wrong customer |
+| `learner_ref` | Only if receiver needs to match one subject | Reference may still be personal data |
+| `course_ref` | Needed if aggregating by course | Avoid exposing sensitive categories unnecessarily |
+| `status` | Needed, per approved enum | Do not send full learning history |
+| `learner_name` | Unneeded for aggregate counters | Reduce direct identity |
+| `email` | Unneeded for metrics | Avoid sharing contact info |
+| `birth_date` | Unneeded | Excessive risk |
+| `support_ticket_text` | Unneeded | May hold multi-subject data |
+| `ip_address` | Unneeded for completion counts | Can identify or locate indirectly |
 
-### Mẫu JSON sự kiện an toàn hơn
+### Safer Event JSON Sample
 
 ~~~json
 {
@@ -230,106 +230,106 @@ Một **data-sharing contract** nên nêu: producer, consumer, activity/purpose,
 }
 ~~~
 
-Payload trên **chỉ là minh họa**. Nếu số liệu tổng hợp đủ đáp ứng nhu cầu, có thể còn giảm hơn nữa. Các reference và timestamp vẫn có thể liên kết tới cá nhân tùy khả năng đối chiếu; không tự tuyên bố event là dữ liệu vô danh.
+This payload is **illustrative only**. If aggregates suffice, reduce even further. References and timestamps can still link to individuals depending on matching capability; never declare the event anonymous.
 
-### Không nhét toàn bộ hồ sơ vào event
+### Never Stuff Full Profiles into Events
 
-Webhook không nên có trường metadata vô hạn kiểu arbitrary_attributes để các nhóm tùy ý đẩy thêm PII. Dùng schema validation, field allowlist, thay đổi có review và kiểm thử sau mỗi nâng phiên bản SDK/contract.
+Webhooks should avoid unbounded `arbitrary_attributes` metadata maps letting teams push extra PII at will. Enforce schema validation, field allowlists, reviewed changes, and tests after every SDK/contract upgrade.
 
-## 9. Data sharing không được phụ thuộc vào nhãn môi trường
+## 9. Data Sharing Must Not Rely on Environment Labels
 
-| Môi trường | Quy tắc dữ liệu |
+| Environment | Data Rule |
 | --- | --- |
-| Production | Chỉ chia sẻ theo hoạt động và phạm vi được duyệt |
-| Staging/QA | Mặc định dùng dữ liệu synthetic/test, endpoint sandbox và credential riêng |
-| Local development | Không kéo production dump, secrets hoặc request payload thật về laptop |
-| CI/CD | Không tự cấp production token cho job từ nhánh thử |
-| Vendor sandbox | Cũng là một nơi nhận và giữ dữ liệu; không tự mặc định được dùng PII thật |
-| DR/restore | Không khôi phục queue/webhook cũ để phát side effect thật ngoài ý định |
+| Production | Share only per approved activities and scope |
+| Staging/QA | Default to synthetic/test data, sandbox endpoints, separate credentials |
+| Local development | Never pull production dumps, secrets, or live request payloads to laptops |
+| CI/CD | Never grant production tokens to jobs from feature branches |
+| Vendor sandbox | Still receives and stores data; never feed real PII by default |
+| DR/restore | Never replay old queues/webhooks to trigger unintended live side effects |
 
-Một webhook chạy từ staging sang production vendor có thể tiết lộ dữ liệu giả nhưng vẫn kích hoạt thông báo/giao dịch thật. Ngược lại, nếu staging dùng bản copy production, side effect có thể trực tiếp ảnh hưởng người dùng. Cần tách **identity, account, endpoint, network, recipient, test sink và dữ liệu**.
+A staging webhook hitting a production vendor may carry fake data yet trigger real alerts/transactions. Conversely, if staging holds production copies, side effects can impact real users directly. Isolate **identities, accounts, endpoints, networks, recipients, test sinks, and data**.
 
-## 10. Threat modeling: những gì có thể sai khi chia sẻ
+## 10. Threat Modeling: What Can Go Wrong When Sharing?
 
-| Mối nguy | Ví dụ | Kiểm soát cần có |
+| Threat | Example | Required Control |
 | --- | --- | --- |
-| **Over-sharing** | API trả toàn bộ hồ sơ | Projection, field allowlist, dữ liệu tối thiểu |
-| **Broken object authorization** | Đổi record ID của người khác | Server-side subject/resource binding |
-| **Cross-tenant leak** | Đọc dữ liệu tenant B bằng token A | Tenant isolation nhiều tầng |
-| **Forged webhook** | Attacker gửi payment.confirmed giả | Xác minh publisher/signature và business state |
-| **Replay** | Event hợp lệ bị gửi lại để kích hoạt lệnh | Timestamp/nonce theo protocol + idempotency |
-| **Duplicate delivery** | Retry tạo hai thông báo hoặc hai lệnh xóa | Durable deduplication theo event/operation |
-| **Out-of-order** | WITHDRAWN đến trước GRANTED cũ | Version/state transition monotonic |
-| **SSRF outbound** | Callback URL trỏ tới metadata service nội bộ | URL policy, DNS/IP validation tại thời điểm kết nối |
-| **Token leak** | Key nằm trong query/log | Secret manager, log redaction, rotation |
-| **Destination drift** | Vendor thêm endpoint/region | Allowlist và review thay đổi |
-| **Log/DLQ exposure** | Payload thật bị lưu lâu trong queue lỗi | TTL, encryption, IAM, redaction, kiểm soát replay |
-| **Insecure redirect** | HTTPS endpoint redirect sang đích khác | Kiểm soát redirect, đích cuối và IP |
-| **Payload injection** | JSON field chứa mã hoặc input nguy hiểm | Schema validation, parameterized DB, output encoding |
-| **Policy outage** | Consent service lỗi và job mặc định gửi | Chặn hoạt động chưa đủ điều kiện, fallback an toàn |
-| **Downstream retention** | Vendor lưu event trong log/model | Hợp đồng, giám sát, quyền, xóa và offboarding |
+| **Over-sharing** | API returns full profile | Projections, field allowlists, minimal data |
+| **Broken object authorization** | Swapping another user's record ID | Server-side subject/resource binding |
+| **Cross-tenant leak** | Reading Tenant B data with Token A | Multi-layer tenant isolation |
+| **Forged webhook** | Attacker sends fake `payment.confirmed` | Publisher/signature verification and business state checks |
+| **Replay** | Valid signed event replayed to re-trigger action | Protocol timestamps/nonces + idempotency |
+| **Duplicate delivery** | Retries trigger two notices or two deletions | Durable deduplication per event/operation |
+| **Out-of-order** | `WITHDRAWN` arrives before stale `GRANTED` | Monotonic version/state transitions |
+| **Outbound SSRF** | Callback URL targets internal metadata service | URL policies, DNS/IP checks at connect time |
+| **Token leak** | Key exposed in query string/logs | Secret managers, log redaction, rotation |
+| **Destination drift** | Vendor adds endpoint/region | Allowlists and change reviews |
+| **Log/DLQ exposure** | Real payloads sit long-term in error queues | TTLs, encryption, IAM, redaction, replay controls |
+| **Insecure redirect** | HTTPS endpoint redirects elsewhere | Control redirects, final targets, and IPs |
+| **Payload injection** | JSON fields carry dangerous inputs/code | Schema validation, parameterized DBs, output encoding |
+| **Policy outage** | Consent service fails and job defaults to sending | Block unconditioned activities, safe fallback |
+| **Downstream retention** | Vendor retains events in logs/models | Contracts, monitoring, rights, deletion, offboarding |
 
-### Rủi ro không cần kẻ tấn công
+### Risks Requiring No Attacker
 
-Một developer thêm email vào webhook “cho dễ debug”, một vendor bật mặc định training trên payload, hoặc một queue replay bản tin cũ sau withdrawal — đều có thể làm dữ liệu bị xử lý ngoài phạm vi, dù không có ai phá khóa. Threat model quyền riêng tư cần bao gồm **lạm dụng quyền hợp lệ, mục đích mới và lỗi vòng đời**.
+A developer adding email to a webhook "for easier debugging," a vendor enabling default model training on payloads, or a queue replaying stale messages after withdrawal—all cause out-of-scope processing without anyone breaking encryption. Privacy threat models must include **abuse of valid permissions, purpose creep, and lifecycle bugs**.
 
-## 11. API authentication: xác thực đúng người gọi và workload
+## 11. API Authentication: Verifying Callers and Workloads
 
-### 11.1. Danh tính của client khác với thẩm quyền của người dùng
+### 11.1. Client Identity Differs from User Authority
 
-Một ứng dụng gọi API bằng service account có thể được xác thực là service đáng tin, nhưng request của người dùng đi qua nó vẫn phải có **ủy quyền của actor và đúng resource**. Nếu backend chỉ tin danh tính service, người khác có thể lợi dụng service thành một *confused deputy* để đọc dữ liệu ngoài quyền.
+An app calling an API via a service account authenticates as a trusted service, yet user requests passing through it still require **actor and resource authorization**. If the backend trusts only service identity, callers can exploit the service as a *confused deputy* to read unauthorized data.
 
-### 11.2. Các cơ chế thường gặp
+### 11.2. Common Mechanisms
 
-| Cơ chế | Ứng dụng | Yêu cầu chú ý |
+| Mechanism | Use Case | Key Attention Points |
 | --- | --- | --- |
-| OAuth 2.0 access token | API delegated access hoặc service-to-service | Scope, issuer, audience, expiry, grant type và ranh giới actor |
-| Client credentials | Workload gọi API với quyền của chính nó | Không mặc định thay người dùng cuối hoặc có quyền toàn tenant |
-| mTLS | Xác thực endpoint hoặc workload | Chứng chỉ hợp lệ không thay authorization theo dữ liệu |
-| HMAC/request signature | Xác minh tính toàn vẹn và nguồn request theo contract | Canonicalization, signed fields, time/replay, key rotation |
-| API key | Tích hợp legacy hoặc vendor | Secret riêng per client, giới hạn scope, rate và vòng đời |
-| Workload federation | Đăng nhập service không giữ secret dài hạn | Xác minh issuer/subject/audience và môi trường |
+| OAuth 2.0 access token | Delegated API access or service-to-service | Scopes, issuer, audience, expiry, grant type, actor boundaries |
+| Client credentials | Workload calls API under its own authority | Does not impersonate end users or grant all-tenant rights |
+| mTLS | Authenticating endpoints or workloads | Valid certs do not replace data-level authorization |
+| HMAC/request signature | Verifying payload integrity and origin per contract | Canonicalization, signed parts, time/replay, key rotation |
+| API key | Legacy or vendor integrations | Per-client secret, limited scope, rate limits, lifecycle |
+| Workload federation | Service login without static long-lived secrets | Verify issuer/subject/audience and environment |
 
-### 11.3. Token tốt vẫn có thể có scope quá rộng
+### 11.3. Valid Tokens Can Still Be Over-Scoped
 
-Một access token với scope READ_ALL_CUSTOMERS từ vendor có thể hợp lệ về mật mã nhưng vượt nhu cầu dùng cho một tenant. Đánh giá quyền nên tách **được phép gọi endpoint nào**, **được phép lấy bản ghi/trường nào**, **cho mục đích/bên nhận nào**.
+An access token carrying `READ_ALL_CUSTOMERS` from a vendor may be cryptographically valid yet exceed single-tenant needs. Separate permissions across **allowed endpoints**, **allowed records/fields**, and **approved purposes/recipients**.
 
-### 11.4. Không để token trong URL
+### 11.4. Never Put Tokens in URLs
 
-Query string và URL dễ bị ghi ở proxy, browser history, CDN, hệ thống theo dõi và log. Truyền credential theo cơ chế bảo vệ được protocol quy định; tuyệt đối không đưa token vào message mô tả lỗi hoặc dữ liệu để người học copy.
+Query strings and URLs get captured in proxies, browser history, CDNs, trackers, and logs. Pass credentials via protocol-defined protected mechanisms; never embed tokens in error messages or text learners might copy.
 
-### 11.5. Xác minh token không chỉ giải mã JSON
+### 11.5. Token Verification Is More Than Parsing JSON
 
-Một JWT được parse thành JSON chưa phải đã xác minh. Hệ thống phải kiểm tra chữ ký/nguồn cấp, thuật toán cho phép, issuer, audience, thời gian, subject và quyền thích hợp theo profile/token contract. Không tin header thuật toán hoặc claim do client tùy ý gửi.
+Decoding a JWT payload is not verification. Verify signatures/signing keys, allowed algorithms, issuer, audience, timestamps, subject, and appropriate permissions per token contract. Never trust algorithm headers or client-forged claims.
 
-## 12. API authorization: giới hạn theo operation, subject, tenant và field
+## 12. API Authorization: Scoping by Operation, Subject, Tenant, and Field
 
-**Authentication** trả lời ai đang gọi; **authorization** trả lời liệu thao tác trên tài nguyên cụ thể có được phép không.
+**Authentication** answers who is calling; **authorization** answers whether the operation on that specific resource is permitted.
 
-### 12.1. Ma trận quyền minh họa
+### 12.1. Illustrative Permission Matrix
 
-| Caller | Operation | Resource | Scope | Kết quả |
+| Caller | Operation | Resource | Scope | Outcome |
 | --- | --- | --- | --- | --- |
-| Student A | Read own progress | Progress A | Tenant A, student A | ALLOW nếu đủ điều kiện |
-| Student A | Read B progress | Progress B | Cùng tenant nhưng không có quan hệ | DENY |
-| Partner notification service | Send notification | Contact + template | Recipient/tenant/purpose được duyệt | ALLOW có điều kiện |
-| Partner notification service | List all learners | Raw users database | Toàn tenant | DENY |
-| DSAR worker | Export approved case | Dataset theo case | Subject + case đã xác minh | ALLOW theo scope |
-| Analytics loader | Upload ticket text | External analytics | Ngoài field contract | DENY |
+| Student A | Read own progress | Progress A | Tenant A, Student A | ALLOW if conditions met |
+| Student A | Read B's progress | Progress B | Same tenant, no relationship | DENY |
+| Partner notification service | Send notification | Contact + template | Approved recipient/tenant/purpose | Conditional ALLOW |
+| Partner notification service | List all learners | Raw users database | Entire tenant | DENY |
+| DSAR worker | Export approved case | Case-scoped dataset | Verified subject + case | Scoped ALLOW |
+| Analytics loader | Upload ticket text | External analytics | Outside field contract | DENY |
 
-### 12.2. API nguy hiểm khi chỉ kiểm tra login
+### 12.2. APIs Checking Login Only Are Dangerous
 
-Ví dụ một endpoint xuất chứng chỉ nhận studentId và tenantId từ query. Server cần đối chiếu **actor–tenant–student–operation** từ nguồn có thẩm quyền. Không tin tham số client như chứng minh được quyền, và không để tài khoản database của API có đường bypass không giám sát.
+Suppose a certificate export endpoint accepts `studentId` and `tenantId` in query params. The server must check **actor–tenant–student–operation** against authoritative sources. Never treat client parameters as proof of access, and avoid granting API DB accounts unmonitored bypass paths.
 
-### 12.3. Field-level response filtering
+### 12.3. Field-Level Response Filtering
 
-Với một đối tác chỉ cần trạng thái đơn hàng, response không nên chứa địa chỉ chi tiết, ghi chú y tế, số điện thoại, thông tin người khác hoặc token. Dùng projection/schema allowlist ở server, không chỉ ẩn trường trên giao diện client.
+For a partner needing only order status, responses must omit street addresses, medical notes, phone numbers, others' info, or tokens. Enforce server-side projections/schema allowlists rather than hiding fields on the client UI.
 
-### 12.4. Quyền truy xuất khác quyền chia sẻ
+### 12.4. Retrieval Permission Differs from Sharing Permission
 
-Một service được phép READ dữ liệu nội bộ không mặc định được phép EXPORT tới vendor. Authorization cần phân biệt read, aggregate, export, store, delete và đưa ra quyết định tại nơi side effect xảy ra.
+A service allowed to READ internal data is not automatically allowed to EXPORT to a vendor. Authorization must distinguish read, aggregate, export, store, and delete, enforcing checks right where side effects happen.
 
-### 12.5. Mẫu quyết định
+### 12.5. Decision Formula
 
 \[
 \text{ALLOW} =
@@ -340,170 +340,170 @@ Một service được phép READ dữ liệu nội bộ không mặc định đ
 \land \text{ApprovedRecipientAndFields}
 \]
 
-Đây là mô hình kỹ thuật khái niệm. Tùy hoạt động, điều kiện cụ thể cần được xác định theo luật và chính sách; không gộp mọi chức năng vào một boolean consent.
+This is a conceptual engineering model. Depending on the activity, concrete conditions must reflect law and policy; never collapse all checks into one consent boolean.
 
-## 13. Chia sẻ qua outbound API: kiểm tra trước khi gửi
+## 13. Sharing via Outbound APIs: Pre-Send Checks
 
-Hãy xem một backend gọi API gửi thông báo đến vendor.
+Consider a backend calling a vendor API to send alerts.
 
-### 13.1. Những bước cần có
+### 13.1. Required Steps
 
-1. **Actor/workload đã xác minh:** Không gọi outbound bằng credential chung vô chủ.
-2. **Operation đã được phê duyệt:** Chỉ gửi loại thông báo thuộc activity tương ứng.
-3. **Recipient hợp lệ:** Vendor, tenant, endpoint và khu vực xử lý theo register.
-4. **Field allowlist:** Chỉ đưa dữ liệu đủ cho template và contact.
-5. **Điều kiện hiện hành:** Kiểm tra purpose, scope, lựa chọn nếu áp dụng, trạng thái hạn chế.
-6. **Transport và credential:** HTTPS, certificate validation, token/secret được quản lý.
-7. **Request metadata:** Correlation ID và idempotency key nếu API hỗ trợ.
-8. **Response handling:** Phân biệt accepted, executed, partial và failed.
-9. **Audit tối thiểu:** Không ghi toàn bộ request/response PII.
-10. **Retention và quyền:** Tài liệu hợp đồng/DSAR định nghĩa dữ liệu bên nhận phải xử lý sau đó.
+1. **Verified actor/workload:** never make outbound calls with shared unowned credentials.
+2. **Approved operation:** send only alert types belonging to the matching activity.
+3. **Valid recipient:** vendor, tenant, endpoint, and processing region per register.
+4. **Field allowlist:** include only data sufficient for template and contact.
+5. **Active conditions:** check purpose, scope, choices if applicable, and restriction states.
+6. **Transport and credentials:** HTTPS, certificate validation, managed tokens/secrets.
+7. **Request metadata:** correlation ID and idempotency key if supported by API.
+8. **Response handling:** distinguish accepted, executed, partial, and failed.
+9. **Minimal auditing:** avoid logging full request/response PII.
+10. **Retention and rights:** contracts/DSAR workflows govern post-receipt data at the vendor.
 
-### 13.2. Outbound API không phải một luồng duy nhất
+### 13.2. Outbound APIs Are Not One Single Flow
 
-Một ứng dụng có thể gọi:
+An app may call:
 
-- API gửi chứng chỉ (operation TRANSACTIONAL_NOTIFY).
-- API tạo nhóm quảng cáo (operation MARKETING_AUDIENCE).
-- API đo tỷ lệ hoàn thành (operation ANALYTICS_AGGREGATE).
-- API đưa ticket vào AI (operation AI_SUMMARIZE).
+- Certificate delivery API (operation `TRANSACTIONAL_NOTIFY`).
+- Ad audience API (operation `MARKETING_AUDIENCE`).
+- Completion metric API (operation `ANALYTICS_AGGREGATE`).
+- AI ticket summary API (operation `AI_SUMMARIZE`).
 
-Những hoạt động này **không tự dùng chung mục đích, điều kiện hoặc dữ liệu**, dù cùng HTTP client library hay vendor. Cần tách policy cho từng activity.
+These activities **do not share purposes, conditions, or data**, even when sharing an HTTP client library or vendor. Separate policies per activity.
 
-### 13.3. Trả về lỗi có an toàn không?
+### 13.3. Is Returning Errors Safe?
 
-Khi vendor trả 400/429/500, không đưa nguyên payload vào error logger hoặc queue retry vô hạn. Phân loại lỗi, chỉ retry khi an toàn, mã hóa/bảo vệ retry metadata và cập nhật trạng thái có thể kiểm chứng.
+When a vendor returns 400/429/500, do not dump raw payloads into error loggers or infinite retry queues. Classify errors, retry only when safe, encrypt/protect retry metadata, and record verifiable statuses.
 
-## 14. Outbound webhook: thiết kế publisher có trách nhiệm
+## 14. Outbound Webhooks: Responsible Publisher Design
 
-Publisher quản lý danh sách URL mà subscriber đăng ký, chọn event, tạo payload, ký và gửi. Nó có khả năng tiếp cận Internet và dữ liệu nội bộ, nên cũng có rủi ro **data exfiltration và SSRF**.
+Publishers manage subscriber URLs, pick events, build payloads, sign, and dispatch. Because publishers reach both the Internet and internal data, they carry risks of **data exfiltration and SSRF**.
 
-### 14.1. Đăng ký subscription có kiểm soát
+### 14.1. Controlled Subscription Registration
 
-Một subscription nên gắn với:
+Bind each subscription to:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| subscription_id | Định danh riêng cho bên nhận |
-| owner/tenant | Ai có quyền tạo và sửa subscription |
-| approved_event_types | Không tự nhận mọi event |
-| recipient endpoint | HTTPS destination được kiểm soát |
-| recipient role/contract | Bên nhận và điều kiện xử lý |
-| purpose_scope | Event phục vụ hoạt động nào |
-| field/schema version | Không truyền thuộc tính bất kỳ |
-| signing_key_ref | Secret riêng, được quản lý vòng đời |
-| retry/TTL policy | Khi nào thử lại, dừng và cảnh báo |
-| lifecycle status | Active/suspended/revoked/offboarding |
+| `subscription_id` | Unique identifier for the recipient |
+| `owner/tenant` | Who may create and edit subscriptions |
+| `approved_event_types` | Prevent subscribing to arbitrary events |
+| `recipient endpoint` | Controlled HTTPS destination |
+| `recipient role/contract` | Recipient and processing conditions |
+| `purpose_scope` | Which activity the event serves |
+| `field/schema version` | Prevent arbitrary attribute leaks |
+| `signing_key_ref` | Dedicated lifecycle-managed secret |
+| `retry/TTL policy` | When to retry, halt, and alert |
+| `lifecycle status` | Active/suspended/revoked/offboarding |
 
-### 14.2. Không gửi trước khi đối chiếu policy
+### 14.2. Never Send Before Reconciling Policy
 
-Một event có thể được tạo khi điều kiện còn hợp lệ nhưng delivery bị trì hoãn. **Publisher phải xem chính sách áp dụng khi phát dữ liệu**, đặc biệt với hoạt động dựa trên consent, lựa chọn mới hoặc hạn chế. Nếu không đủ điều kiện, không được đổi sang endpoint khác hay gửi bù về sau chỉ để đạt KPI.
+An event may be created while conditions hold, yet delivery gets delayed. **Publishers must evaluate active policy at dispatch time**, especially for consent-based flows, changed choices, or restrictions. If conditions fail, never switch to another endpoint or backfill later merely to hit KPIs.
 
-### 14.3. Giảm trường trước queue
+### 14.3. Minimize Fields Before the Queue
 
-Đừng serialize toàn bộ đối tượng User vào outbox/queue rồi mới loại trường ở request cuối. Queue và DLQ cũng là nơi lưu và có người đọc; tạo event contract tối thiểu ngay từ producer giúp giảm diện tích rủi ro.
+Do not serialize entire User objects into outboxes/queues expecting to strip fields before final HTTP POST. Queues and DLQs are storage points with viewers; build minimal event contracts right at the producer.
 
-### 14.4. Event reference có thể an toàn hơn full profile
+### 14.4. Event References Can Be Safer Than Full Profiles
 
-Publisher chỉ gửi event ID và resource reference; receiver gọi một API được bảo vệ để lấy phần cần thiết. Cách này giới hạn dữ liệu đẩy tự động và cho phép kiểm tra quyền mới khi pull. Nhưng phải giới hạn API pull, tránh enumeration và thiết kế TTL, recipient binding cho link/reference.
+Publishers send only event IDs and resource references; receivers call a protected API to fetch needed parts. This caps auto-pushed data and lets pull APIs verify live permissions. Still rate-limit pull APIs, block enumeration, and enforce TTLs and recipient binding on references.
 
-## 15. SSRF: bảo vệ hệ thống khi nhận callback URL
+## 15. SSRF: Protecting Systems When Accepting Callback URLs
 
-**Server-Side Request Forgery (SSRF)** xuất hiện nếu một người có thể khiến publisher HTTP gửi request tới đích ngoài ý định, chẳng hạn loopback, mạng nội bộ, metadata service hoặc một admin endpoint.
+**Server-Side Request Forgery (SSRF)** occurs when someone tricks an HTTP publisher into sending requests to unintended destinations—loopback, internal networks, cloud metadata services, or admin endpoints.
 
-### 15.1. Hai thời điểm đều phải kiểm tra
+### 15.1. Verify at Two Points in Time
 
-**Khi đăng ký URL:** Xác thực chủ sở hữu subscription, scheme HTTPS, hostname hợp lệ, domain/destination policy, rủi ro DNS/IP và danh sách được phép.
+**At URL registration:** verify subscription ownership, HTTPS scheme, valid hostnames, domain/destination policies, DNS/IP risks, and allowlists.
 
-**Khi thực sự kết nối:** Re-resolve và kiểm tra IP/đích cuối vì DNS có thể đổi (DNS rebinding), địa chỉ có nhiều bản ghi hoặc network route khác. Không chỉ kiểm tra URL một lần khi người dùng nhập.
+**At actual connect time:** re-resolve and verify final IPs/destinations because DNS can flip (DNS rebinding), return multiple records, or follow different routes. Never validate URLs solely once upon user entry.
 
-### 15.2. Các đường vòng phải xem
+### 15.2. Bypass Paths to Block
 
-- localhost, loopback IPv4/IPv6 và địa chỉ private/link-local/metadata.
-- Hostname nội bộ và tên DNS trỏ sang địa chỉ riêng.
-- Các dạng IP rút gọn, encoding khác hoặc IDN/URL parsing bất thường.
-- Redirect 30x sang đích không được duyệt.
-- DNS rebinding, thay IP giữa bước kiểm tra và kết nối.
-- Proxy egress hoặc service mesh tự thay destination.
-- URL kèm userinfo hoặc credential và endpoint có query chứa bí mật.
+- `localhost`, IPv4/IPv6 loopback, and private/link-local/metadata IP ranges.
+- Internal hostnames and DNS records pointing to private addresses.
+- Shorthand IPs, alternate encodings, or tricky IDN/URL parsing quirks.
+- 30x redirects toward unapproved targets.
+- DNS rebinding flipping IPs between check and connect.
+- Egress proxies or service meshes overriding destinations.
+- URLs embedding userinfo/credentials or endpoints carrying secrets in queries.
 
-### 15.3. Kiểm soát nhiều lớp
+### 15.3. Multi-Layer Controls
 
-1. Cho phép HTTPS theo phạm vi hỗ trợ; kiểm tra certificate hợp lệ.
-2. Dùng recipient allowlist/destination policy khi có thể.
-3. Chặn non-public IP/address ranges và đích nhạy cảm theo kiến trúc.
-4. Kiểm tra resolved IP **ngay tại lúc connect** và cưỡng chế egress network.
-5. Tắt redirect không cần thiết, hoặc tái kiểm tra mọi đích redirect.
-6. Hạn chế port, phương thức và kích thước payload.
-7. Không cung cấp credential production khi gửi đến URL do subscriber kiểm soát.
-8. Giám sát destination drift, lỗi DNS và request bất thường.
+1. Allow HTTPS within supported bounds; enforce valid certificate checks.
+2. Use recipient allowlists/destination policies wherever feasible.
+3. Block non-public IP ranges and sensitive architectural targets.
+4. Validate resolved IPs **right at connection time** and enforce network egress rules.
+5. Disable unnecessary redirects, or revalidate every redirect target.
+6. Restrict ports, HTTP methods, and payload sizes.
+7. Never send production credentials to subscriber-controlled URLs.
+8. Monitor destination drift, DNS errors, and anomalous requests.
 
-### 15.4. Bài học quyền riêng tư
+### 15.4. Privacy Takeaway
 
-SSRF không chỉ là lỗi hạ tầng. Một publisher có thể bị lợi dụng làm proxy để trích xuất dữ liệu cá nhân nội bộ hoặc metadata chứa credential ra đích không được phép. Kiểm soát URL là một phần của **kiểm soát bên nhận dữ liệu**.
+SSRF is not purely an infrastructure bug. A publisher can be abused as a proxy to exfiltrate internal personal data or credential-bearing metadata to unauthorized destinations. URL controls are part of **controlling data recipients**.
 
-## 16. Inbound webhook: đừng tin callback chỉ vì nó tới đúng URL
+## 16. Inbound Webhooks: Never Trust Callbacks Just Because They Hit the Right URL
 
-Một endpoint webhook có thể được Internet truy cập. Bất kỳ bên nào biết URL có thể thử gửi HTTP POST tới đó nếu không có xác thực mạnh phù hợp.
+A webhook endpoint is often Internet-facing. Anyone discovering the URL can send HTTP POSTs unless strong origin authentication is enforced.
 
-### 16.1. Checklist ở điểm nhận
+### 16.1. Receiver Checklist
 
-| Bước | Việc cần làm |
+| Step | Required Action |
 | --- | --- |
-| 1 | Giới hạn phương thức, nội dung, kích thước và tốc độ request |
-| 2 | Giữ **raw request body** cho việc xác minh chữ ký theo protocol |
-| 3 | Xác định đúng subscription/vendor và signing secret hoặc public key |
-| 4 | Xác minh chữ ký/MAC, algorithm và các thành phần đã ký |
-| 5 | Kiểm tra freshness/replay theo giao thức của bên gửi |
-| 6 | Parse và validate schema sau khi xác minh |
-| 7 | Ràng buộc event với tenant, resource và activity được phép |
-| 8 | Xử lý duplicate và out-of-order an toàn |
-| 9 | Ghi nhận bền vững trước khi trả trạng thái accepted thích hợp |
-| 10 | Thực thi nghiệp vụ bất đồng bộ theo scope, lưu audit tối thiểu |
+| 1 | Restrict HTTP methods, content types, request sizes, and rates |
+| 2 | Preserve **raw request body** for protocol signature verification |
+| 3 | Identify exact subscription/vendor and signing secret or public key |
+| 4 | Verify signature/MAC, allowed algorithms, and signed components |
+| 5 | Check freshness/replay per sender protocol |
+| 6 | Parse and validate schema after verification |
+| 7 | Bind event to authorized tenant, resource, and activity |
+| 8 | Handle duplicates and out-of-order arrivals safely |
+| 9 | Persist durably before returning an accepted status |
+| 10 | Execute scoped business logic asynchronously; record minimal audit |
 
-### 16.2. Không phải mọi vendor ký cùng một cách
+### 16.2. Vendors Sign Differently
 
-Có provider ký raw body; provider khác ký timestamp + body hoặc một tập HTTP components được canonicalize. **Không tự áp một công thức HMAC chung** cho tất cả webhook. Ưu tiên SDK xác minh chính thức đã được duy trì, kiểm tra tài liệu và test bằng request thật có chữ ký trong sandbox.
+Some providers sign raw bodies; others sign `timestamp + body` or canonicalized HTTP components. **Never force one generic HMAC formula** across all webhooks. Prefer maintained official verification SDKs, verify documentation, and test against live signed sandbox requests.
 
-### 16.3. IP allowlist không đủ một mình
+### 16.3. IP Allowlists Are Insufficient Alone
 
-Địa chỉ IP bên gửi có thể dùng chung, thay đổi hoặc bị đi qua proxy. IP filtering có thể là lớp bổ sung khi phù hợp; không thay xác thực nguồn và kiểm tra toàn vẹn event.
+Sender IPs can be shared, rotated, or proxied. IP filtering can serve as defense-in-depth where suitable, yet cannot replace origin authentication and event integrity checks.
 
-### 16.4. Endpoint bí mật không đủ
+### 16.4. Secret Endpoints Are Insufficient
 
-Một URL chứa token hoặc đường dẫn khó đoán có thể bị lộ qua log/config. Nếu webhook có tác động tới dữ liệu cá nhân, phải xác minh chính xác nguồn, quyền và nội dung theo scheme đáng tin.
+A URL holding a token or unguessable path can leak via logs/configs. When webhooks affect personal data, authenticate exact origin, permissions, and content via trusted schemes.
 
-## 17. HMAC và chữ ký webhook: nguyên tắc kiểm chứng
+## 17. HMAC and Webhook Signatures: Verification Principles
 
-**HMAC** cho phép hai bên dùng một bí mật chung để xác minh tính toàn vẹn và nguồn đã biết trong một cơ chế xác thực được thiết kế. Nó **không mã hóa payload** và không tự chứng minh hoạt động xử lý hợp lệ.
+**HMAC** lets two parties sharing a secret verify integrity and known origin within a designed auth scheme. It **does not encrypt payloads** and does not prove processing is lawful.
 
-### 17.1. Những điều cần xác thực
+### 17.1. What Must Be Verified
 
-- Giá trị **raw body** chưa bị parse rồi serialize lại.
-- Event ID hoặc delivery ID theo giao thức.
-- Timestamp và các trường ngữ cảnh được ký, nếu scheme hỗ trợ.
-- Algorithm được phép; không downgrade sang algorithm yếu hoặc không ký.
-- Signing secret đúng **publisher/subscription/tenant**.
-- Chữ ký so sánh theo hàm thời gian gần như cố định.
-- Key rotation có khoảng chồng lấn giới hạn và revocation khi lộ.
+- Exact **raw body** before parsing and re-serializing.
+- Event ID or delivery ID per protocol.
+- Timestamp and signed context fields if supported by the scheme.
+- Allowed algorithms; block downgrades to weak or unsigned algorithms.
+- Exact signing secret bound to **publisher/subscription/tenant**.
+- Constant-time signature comparison.
+- Key rotation with bounded overlap windows and immediate revocation on compromise.
 
-### 17.2. Ví dụ giao thức riêng giả lập
+### 17.2. Illustrative Synthetic Custom Scheme
 
-Giả sử hai bên chủ động thống nhất scheme demo:
+Suppose two parties explicitly agree on a demo scheme:
 
 ~~~text
 signed_bytes = utf8(timestamp + "." + event_id + ".") || raw_body
 signature = lowercase_hex(HMAC_SHA256(signing_secret, signed_bytes))
 
-Headers giả lập:
+Synthetic headers:
 X-Demo-Event-Id: evt-demo-2001
 X-Demo-Timestamp: 1796010000
 X-Demo-Signature: <hex_digest>
 ~~~
 
-Scheme này chỉ minh họa **thông điệp cần được ký**; không tương thích mặc định với vendor khác hoặc là tiêu chuẩn chung. Timestamp/event ID cần là thành phần được xác thực, không được chỉ đọc từ header không ký rồi coi đã chống replay.
+This scheme only illustrates **what bytes must be signed**; it is not compatible with other vendors by default nor a universal standard. Timestamp/event ID must be authenticated components—never read them from unsigned headers assuming replay protection.
 
-### 17.3. Mẫu TypeScript xác minh HMAC có kiểm soát
+### 17.3. Controlled TypeScript HMAC Verification Sample
 
 ~~~typescript
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -513,7 +513,7 @@ type VerifyInput = {
   eventId: string;
   timestamp: string;
   signatureHex: string;
-  secret: Buffer; // Lấy từ secret manager theo subscription đã xác thực
+  secret: Buffer; // Loaded from secret manager per verified subscription
 };
 
 function verifyDemoSignature(input: VerifyInput): boolean {
@@ -534,595 +534,595 @@ function verifyDemoSignature(input: VerifyInput): boolean {
     timingSafeEqual(received, expected);
 }
 
-// Sau khi verifyDemoSignature thành công:
-// - Kiểm tra timestamp theo tolerance được thiết kế và đồng hồ tin cậy.
-// - Kiểm tra event ID chưa được thực thi qua kho idempotency bền vững.
-// - Parse/validate schema, tenant, activity, resource và điều kiện.
-// - Ghi event bền vững rồi mới ACK; xử lý side effect có kiểm soát.
+// After verifyDemoSignature succeeds:
+// - Check timestamp against configured tolerance and trusted clock.
+// - Verify event ID has not run via durable idempotency store.
+// - Parse/validate schema, tenant, activity, resource, and conditions.
+// - Persist event durably before ACKing; execute side effects safely.
 ~~~
 
-### Giới hạn rất quan trọng của ví dụ
+### Critical Limitations of This Example
 
-- Hàm demo **chưa có** độ mới timestamp, deduplication, authorized tenant, schema validation, request rate limiting, key rotation, audit hoặc transaction. Nếu chỉ copy hàm rồi gọi là production-secure sẽ sai.
-- Không có scheme timestamp chung cho mọi vendor. Signature phải được kiểm tra đúng specification/SDK thực tế.
-- Không log secret, raw body, signature header hoặc token để debug.
-- Bảo đảm raw bytes được giữ trước khi body parser thay đổi whitespace, encoding hoặc thứ tự JSON.
-- Khi nhiều secret đang active trong thời gian rotation, xác minh theo danh sách key có thẩm quyền và chính sách hết hạn, không chấp nhận key bị revoke.
+- The demo function **omits** timestamp freshness, deduplication, tenant authorization, schema validation, rate limiting, key rotation, auditing, and transactions. Copying it verbatim and calling it production-secure would be wrong.
+- There is no universal timestamp scheme across vendors. Verify signatures strictly against actual specifications/SDKs.
+- Never log secrets, raw bodies, signature headers, or tokens when debugging.
+- Ensure raw bytes are preserved before body parsers alter whitespace, encoding, or JSON key order.
+- When multiple secrets overlap during rotation, verify against authorized active keys and expiry policies—never accept revoked keys.
 
-### 17.4. Khi cần ký các thành phần HTTP phức tạp
+### 17.4. Signing Complex HTTP Components
 
-Nếu phải ký method, path, headers hoặc các phần của HTTP message đi qua proxy, việc canonicalization tùy tiện có nhiều rủi ro. Có thể tham khảo **RFC 9421 — HTTP Message Signatures** hoặc chuẩn provider hỗ trợ, thay vì tự ghép chuỗi mà không có hợp đồng chính xác.
+If methods, paths, headers, or proxied HTTP parts must be signed, ad-hoc canonicalization is error-prone. Consider **RFC 9421 — HTTP Message Signatures** or provider-supported standards instead of inventing string concatenation without exact contracts.
 
-## 18. Replay và duplicate: cùng event có thể đến nhiều lần
+## 18. Replays and Duplicates: The Same Event Can Arrive Repeatedly
 
-Đừng giả định HTTP delivery đúng một lần. Một subscriber trả timeout sau khi đã lưu bản ghi có thể khiến publisher gửi lại, và webhook có thể đến muộn sau sự kiện khác.
+Never assume exactly-once HTTP delivery. A subscriber timing out after saving a record prompts publisher retries, and webhooks can arrive late behind newer events.
 
-### 18.1. Phân biệt replay tấn công và retry hợp lệ
+### 18.1. Distinguish Replay Attacks from Legitimate Retries
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 | --- | --- |
-| Attacker phát lại request có chữ ký đã bắt được | Có thể còn hợp lệ về chữ ký; phải chống replay theo scheme |
-| Publisher retry sau timeout | Có thể là request hợp lệ cần ACK nhưng không thực thi trùng |
-| Publisher gửi duplicate do lỗi hệ thống | Không được nhân đôi tác động |
-| Event tới chậm sau trạng thái mới | Không được đảo ngược trạng thái nghiệp vụ/quyền |
-| Người vận hành replay từ DLQ | Phải xác minh event và điều kiện tại lúc replay |
+| Attacker replays a captured signed request | Signature may still verify; block replay per scheme |
+| Publisher retries after timeout | Legitimate request needing ACK without re-executing |
+| Publisher emits duplicate due to bug | Must not double side effects |
+| Event arrives late behind newer state | Must not roll back business/permission state |
+| Operator replays from DLQ | Must re-verify event and conditions at replay time |
 
-### 18.2. Hai lớp phòng ngừa
+### 18.2. Two Layers of Defense
 
-**Freshness/replay protection:** Nếu giao thức ký timestamp/event ID, kiểm tra timestamp hợp lệ và cache event ID được xác thực trong cửa sổ cần thiết. Đừng tin timestamp chỉ xuất hiện ở header không được ký.
+**Freshness/replay protection:** where protocols sign timestamps/event IDs, validate timestamps and cache verified event IDs over the needed window. Never trust unsigned timestamp headers.
 
-**Durable idempotency:** Lưu bản ghi event/operation đã nhận hoặc thực thi trong storage bền vững và kiểm tra trước side effect. Cần thiết ngay cả khi đã có freshness window vì retry hợp lệ có thể xảy ra lâu hơn cửa sổ đó.
+**Durable idempotency:** persist received/executed event/operation records in durable storage and check before side effects. Needed even with freshness windows because legitimate retries can exceed those windows.
 
-### 18.3. Idempotency key không chỉ là một chuỗi
+### 18.3. Idempotency Keys Are Not Just Strings
 
-Nên ràng buộc key với **publisher/tenant/event type/operation** để tránh hai nguồn dùng cùng ID nhưng đại diện sự kiện khác nhau. Thiết kế unique constraints/transaction giúp ngăn race khi hai worker nhận cùng event đồng thời. Không chỉ kiểm tra “chưa thấy ID” rồi thực hiện bên ngoài mà không có cơ chế chống trùng.
+Scope keys by **publisher/tenant/event type/operation** so two senders reusing an ID do not collide. Use unique constraints/transactions to prevent races when two workers process the same event concurrently. Never check "ID unseen" in memory and execute externally without atomic deduplication.
 
-### 18.4. Không biến trạng thái sai thành trạng thái đúng
+### 18.4. Never Turn Wrong States into Right States
 
-Nếu receiver đã xử lý event, một lần retry phải trả ACK phù hợp và **không lặp lại** gửi email, cấp quyền, tạo hóa đơn hoặc xóa dữ liệu. Nhưng nếu event mới chỉ nằm trong RAM và chưa được lưu bền vững, không nên tự trả success rồi làm mất event khi service restart.
+If a receiver already processed an event, retries must return appropriate ACKs and **avoid repeating** emails, permission grants, invoices, or deletions. Yet if an event sits only in RAM before durable persistence, never return success and risk losing the event on restart.
 
-## 19. Retry, backoff, DLQ và trạng thái xử lý
+## 19. Retries, Backoff, DLQs, and Processing States
 
-### 19.1. Phân loại response đúng
+### 19.1. Classifying Responses Properly
 
-| Trường hợp | Xử lý minh họa |
+| Case | Illustrative Handling |
 | --- | --- |
-| 2xx sau khi receiver đã lưu bền vững | Ghi nhận accepted; side effect có thể xử lý sau |
-| 401/403 từ receiver | Kiểm tra key, quyền, subscription; không retry vô hạn vô nghĩa |
-| 400/422 do schema sai | Đánh dấu invalid, sửa contract; không phát lại payload lỗi vô hạn |
-| 408/429 hoặc timeout/rate limit | Retry có backoff/jitter theo thỏa thuận và bảo vệ khỏi duplicate |
-| 5xx tạm thời | Retry giới hạn, giám sát; chuyển DLQ khi vượt ngưỡng |
-| 3xx redirect | Không tự gửi dữ liệu tới đích mới chưa được kiểm tra |
-| Kết quả không rõ do mất kết nối sau gửi | Không suy ra thất bại hay thành công; idempotency và reconciliation |
+| 2xx after durable receiver persistence | Record accepted; side effects may run asynchronously |
+| 401/403 from receiver | Check keys, permissions, subscription; do not retry indefinitely |
+| 400/422 from schema mismatch | Mark invalid, fix contract; do not endlessly resend malformed payloads |
+| 408/429 or timeout/rate limit | Retry with backoff/jitter per agreement and duplicate protection |
+| Transient 5xx | Bounded retries, monitoring; move to DLQ beyond threshold |
+| 3xx redirect | Never auto-forward data to unvetted targets |
+| Unknown outcome after network drop | Assume neither success nor failure; rely on idempotency and reconciliation |
 
-HTTP status chỉ thể hiện **kết quả giao tiếp ở một điểm**. Một response 202 Accepted thường có nghĩa phía nhận chấp nhận xử lý bất đồng bộ, không chứng minh nghiệp vụ đã hoàn tất hoặc dữ liệu đã xóa ở downstream.
+HTTP status shows **communication outcome at one point**. A `202 Accepted` usually means async queueing—not that business execution finished or downstream data was deleted.
 
-### 19.2. Cấu trúc trạng thái delivery
+### 19.2. Delivery State Flow
 
 ~~~mermaid
 flowchart TD
     E["EVENT_CREATED"] --> P["POLICY_CHECK"]
-    P -->|"Không đủ điều kiện"| B["BLOCKED / REVIEW"]
-    P -->|"Đạt"| Q["QUEUED"]
+    P -->|"Conditions unmet"| B["BLOCKED / REVIEW"]
+    P -->|"Pass"| Q["QUEUED"]
     Q --> S["SENDING"]
-    S -->|"ACK hợp lệ"| A["ACKNOWLEDGED"]
-    S -->|"Lỗi tạm"| R["RETRY_SCHEDULED"]
+    S -->|"Valid ACK"| A["ACKNOWLEDGED"]
+    S -->|"Transient error"| R["RETRY_SCHEDULED"]
     R --> P
-    S -->|"Lỗi không khôi phục"| D["DLQ / ESCALATED"]
+    S -->|"Unrecoverable error"| D["DLQ / ESCALATED"]
     A --> X["DOWNSTREAM_EXECUTED"]
-    X --> V["VERIFIED khi cần"]
+    X --> V["VERIFIED where needed"]
     D --> C["Manual reconciliation"]
     C --> P
 ~~~
 
-### 19.3. Queue không phải vùng miễn trừ privacy
+### 19.3. Queues Are Not Privacy-Exempt Zones
 
-Queued event có thể chứa dữ liệu cá nhân, dù chưa tới vendor. DLQ lưu event lỗi lâu hơn bình thường và có thể bị nhiều nhân viên hỗ trợ truy cập. Cần dữ liệu tối thiểu, encryption, IAM, retention, log an toàn, redrive có phê duyệt và xóa khi không còn cần.
+Queued events can hold personal data even before reaching vendors. DLQs retain failed events longer and may be read by multiple support staff. Enforce minimal data, encryption, IAM, retention, safe logs, approved redrives, and deletion once unneeded.
 
-### 19.4. Backoff không được làm tồn tại thông tin vô hạn
+### 19.4. Backoff Must Not Retain Data Forever
 
-Giới hạn retry, tuổi tối đa của message và phương án sau khi hết hạn phải được quyết định theo nghiệp vụ, hợp đồng và luật; không dùng một số cố định như một nghĩa vụ pháp lý chung. Sau khi hết điều kiện hoặc purpose bị thu hồi, dừng việc phát dữ liệu mới thay vì cố gửi hết backlog.
+Retry caps, max message age, and expiry actions must reflect business, contracts, and law—never treat one fixed number as a universal legal mandate. Once conditions expire or purposes are revoked, halt new dispatches instead of draining backlogs blindly.
 
-### 19.5. Đối chiếu kết quả (reconciliation)
+### 19.5. Reconciliation
 
-Với thao tác quan trọng như xóa dữ liệu hoặc hủy đăng ký, đối chiếu delivery status với **trạng thái thật tại vendor**. Nếu vendor chỉ có ACK, case phải giữ trạng thái pending/partial khi chưa xác minh phần thực thi cần thiết.
+For critical actions like data deletion or unsubscription, reconcile delivery status against **actual vendor state**. If the vendor only returned ACK, keep cases pending/partial until needed execution is verified.
 
-## 20. Event ordering, version và thay đổi quyền trong thời gian chờ
+## 20. Event Ordering, Versioning, and Mid-Flight Permission Changes
 
-### 20.1. Vấn đề sai thứ tự
+### 20.1. Out-of-Order Hazard
 
-09:00: Event A ghi **GRANTED** cho mục đích cá nhân hóa theo lựa chọn giả định.
+09:00: Event A records **GRANTED** for a hypothetical personalization choice.
 
-10:00: Event B ghi **WITHDRAWN**, version mới.
+10:00: Event B records **WITHDRAWN**, newer version.
 
-10:05: Receiver nhận B rồi mới nhận A do retry.
+10:05: Receiver gets B first, then A via retry.
 
-Nếu receiver cập nhật chỉ theo thời gian đến, trạng thái cũ có thể **mở lại hoạt động đã bị rút**.
+If the receiver overwrites based solely on arrival time, the stale event **re-enables a withdrawn activity**.
 
-### 20.2. Biện pháp
+### 20.2. Countermeasures
 
-- Định nghĩa nguồn sự thật và phiên bản trạng thái có thẩm quyền.
-- Dùng version hoặc sequence có phạm vi rõ theo subject/purpose.
-- Event cũ không ghi đè state mới; trạng thái cần xử lý như state machine.
-- Consumer kiểm tra lại điều kiện trước side effect theo hoạt động.
-- Không tin timestamp từ caller không xác thực; điều kiện hiệu lực phải có ý nghĩa đúng.
-- Retry và DLQ replay phải xét state hiện tại.
-- Thiết kế xử lý event bị mất, duplicate và xử lý một phần.
+- Define an authoritative source of truth and state version.
+- Scope monotonic versions/sequences clearly by subject/purpose.
+- Older events must never overwrite newer states; enforce state-machine transitions.
+- Consumers re-check conditions before activity side effects.
+- Never trust unauthenticated caller timestamps; validity conditions need real semantics.
+- Retries and DLQ replays must evaluate live current state.
+- Design for dropped events, duplicates, and partial processing.
 
-### 20.3. Khi event là thông báo về trạng thái chứ không phải dữ liệu cuối
+### 20.3. When Events Signal State Changes Rather Than Final Data
 
-Một webhook có thể chỉ nói “trạng thái đã đổi”. Receiver nên truy vấn API có authz hiện hành để lấy trạng thái nếu phù hợp, thay vì coi event payload trễ là nguồn sự thật vĩnh viễn. Tuy nhiên, pull cũng cần giới hạn quyền và hạn tránh làm lộ dữ liệu ngoài scope.
+A webhook may simply say "state changed." Receivers should query an authorized API for current state where suitable, rather than treating delayed payloads as permanent truth. Still restrict pull APIs with permissions and limits to avoid over-exposure.
 
-### 20.4. Không áp đặt thứ tự toàn cục
+### 20.4. Do Not Assume Global Ordering
 
-Trong hệ thống phân tán, event từ nhiều shard hoặc vendor có thể không có total order. Thiết kế theo **đối tượng và thao tác**: version theo subject/purpose, idempotency theo event, transaction/optimistic concurrency, và reconciliation khi cần.
+In distributed systems, events across shards or vendors lack total order. Design per **object and operation**: version per subject/purpose, idempotency per event, transactions/optimistic concurrency, and reconciliation where needed.
 
-## 21. Purpose, consent và lựa chọn: API/webhook phải biết lúc nào không được gửi
+## 21. Purpose, Consent, and Choice: Knowing When Not to Send
 
-Một hoạt động xử lý có thể cần sự đồng ý hoặc dựa trên điều kiện/căn cứ khác theo chế độ pháp lý áp dụng. **Không mặc định mọi API đều yêu cầu consent, nhưng cũng không dùng sự tồn tại của API key để hợp thức hóa chia sẻ.**
+An activity may require consent or rely on other bases/conditions under applicable law. **Do not assume every API needs consent, yet never use an API key's existence to justify sharing.**
 
-### 21.1. Thiết kế theo activity
+### 21.1. Design by Activity
 
-| Activity | Ví dụ | Cần quyết định gì trước khi chia sẻ |
+| Activity | Example | What to Decide Before Sharing |
 | --- | --- | --- |
-| Thông báo giao dịch | Cập nhật khóa học đã đăng ký | Mục đích và điều kiện phục vụ hoạt động |
-| Tiếp thị | Đồng bộ nhóm quảng cáo | Điều kiện và lựa chọn phù hợp, scope bên nhận |
-| Thống kê | Đo số lượt hoàn thành | Có thể dùng aggregate hay cần ID người học? |
-| Gợi ý cá nhân | Gửi đặc trưng tới recommender | Điều kiện xử lý và ràng buộc subject |
-| Phân tích hành vi | SDK đẩy event sử dụng | Những trường/recipient/vendor nào được duyệt? |
-| Thực hiện quyền | Gửi chỉ dẫn xóa đến processor | Xác minh yêu cầu, scope, ngoại lệ và trách nhiệm |
+| Transactional alerts | Enrolled course updates | Purpose and activity-serving conditions |
+| Marketing | Ad audience sync | Appropriate conditions and choices, recipient scope |
+| Statistics | Counting completions | Can aggregates suffice or are learner IDs needed? |
+| Personalization | Sending features to recommender | Processing conditions and subject constraints |
+| Behavioral analytics | SDK pushing usage events | Which fields/recipients/vendors are approved? |
+| Rights fulfillment | Sending deletion order to processor | Request verification, scope, exceptions, accountability |
 
-### 21.2. Gắn trạng thái với mục đích, không chỉ người dùng
+### 21.2. Bind State to Purpose, Not Just User
 
-Một người có thể chấp thuận thông báo dịch vụ nhưng từ chối tiếp thị, hoặc có những hoạt động không dùng consent làm căn cứ. Vì thế trạng thái cần phản ánh **đúng purpose, scope, recipient/version và điều kiện hiện hành**, không phải một biến global allowed=true cho mọi thứ.
+Someone can accept service notices while declining marketing, or activities may rely on non-consent bases. Track **exact purpose, scope, recipient/version, and active conditions**, never one global `allowed=true` flag.
 
-### 21.3. Trạng thái không rõ phải có hành vi an toàn
+### 21.3. Unknown States Must Fail Safe
 
-| State minh họa | Hoạt động đang dựa trên consent |
+| Illustrative State | Consent-Based Activity |
 | --- | --- |
-| GRANTED còn hiệu lực, đúng scope | Tiếp tục nếu mọi điều kiện khác đạt |
-| DENIED | Không phát dữ liệu cho hoạt động đó |
-| WITHDRAWN | Không khởi tạo xử lý mới dựa trên lựa chọn đã rút |
-| UNKNOWN/PENDING | Không tự coi là đồng ý |
-| STALE/OUT_OF_SCOPE | Chặn hoặc chuyển review |
-| Service kiểm tra trạng thái bị lỗi | Không fail-open cho activity cần consent |
+| GRANTED valid, in scope | Proceed if all other conditions pass |
+| DENIED | Do not emit data for that activity |
+| WITHDRAWN | Do not initiate new processing on withdrawn choice |
+| UNKNOWN/PENDING | Do not treat as consented |
+| STALE/OUT_OF_SCOPE | Block or route to review |
+| State-check service down | Never fail-open for consent-dependent activities |
 
-Những trường hợp xử lý khác đã được đánh giá không nhất thiết ngừng theo trạng thái consent marketing. Chẳng hạn, một chức năng học tập có điều kiện riêng không nên bị vô hiệu hóa toàn bộ chỉ vì công cụ cá nhân hóa không xác minh được lựa chọn.
+Other evaluated activities need not halt due to marketing consent state. For instance, an educational feature with its own basis should not break completely because personalization choice checks errored.
 
-### 21.4. Consumer và vendor cần nhận thay đổi đúng cách
+### 21.4. Consumers and Vendors Must Receive Changes Properly
 
-Đối với luồng dựa trên consent, xem cả frontend SDK, producer, queue, worker, dữ liệu đã xuất và downstream/vendor. Withdrawal có thể yêu cầu **dừng xử lý mới**, đồng thời đánh giá dữ liệu đã có theo quyền và quy tắc áp dụng; không tự suy diễn rằng mọi dữ liệu lịch sử luôn phải xóa tức thì hoặc có thể giữ vô hạn.
+For consent-based flows, check frontend SDKs, producers, queues, workers, already-exported data, and downstream/vendors. Withdrawal may require **halting new processing** while assessing existing data under applicable rights and rules; never assume historical data always deletes instantaneously or stays forever.
 
-## 22. Quyền của chủ thể dữ liệu qua API và webhook
+## 22. Data Subject Rights via APIs and Webhooks
 
-Quyền truy cập, sửa, xóa, hạn chế, phản đối hoặc những quyền khác tùy luật có thể đòi hỏi tổ chức **xác định các bên nhận đã nhận dữ liệu** và phối hợp thực hiện trong phạm vi hợp lệ.
+Rights of access, rectification, erasure, restriction, objection, or others depending on law may require **identifying recipients that received data** and coordinating execution within valid scope.
 
-### 22.1. API phục vụ DSAR không nên là export-all
+### 22.1. DSAR APIs Must Not Be Export-All
 
-Một yêu cầu truy cập của người dùng A phải được xác minh danh tính/quyền đại diện, phân định scope dữ liệu và tôn trọng quyền của người khác. Một response có thể chứa thông tin người nhận B, người hỗ trợ hoặc nhân viên; việc trả toàn bộ đối tượng thô là nguy hiểm.
+User A's access request requires verifying identity/representative authority, scoping data, and respecting others' rights. Responses can contain Person B, support staff, or employee details; returning raw unprojected objects is dangerous.
 
-### 22.2. Các luồng thường cần tích hợp
+### 22.2. Flows Typically Needing Integration
 
-| Nghiệp vụ | Operation khả dĩ | Rủi ro |
+| Function | Possible Operation | Risk |
 | --- | --- | --- |
-| Truy cập/cung cấp dữ liệu | Secure export hoặc download | Link lộ, sai tenant, dữ liệu người khác |
-| Sửa dữ liệu | Update + sync tới bên nhận có thẩm quyền | Bản sao cũ ghi đè giá trị mới |
-| Hạn chế xử lý | Update policy và dừng producer/consumer | Queue cũ vẫn gửi |
-| Rút lại lựa chọn | Choice change + stop relevant processing | Vendor không ngừng activity |
-| Xóa | Scoped deletion instruction | Xóa nhầm, bỏ sót subprocessor, ACK bị coi là hoàn tất |
-| Phản đối/điều chỉnh hoạt động | Purpose-specific suppression | Dùng lại dữ liệu từ nơi khác |
+| Access/data portability | Secure export or download | Leaked links, cross-tenant, third-party data |
+| Rectification | Update + sync to authorized recipients | Stale copies overwrite new values |
+| Restriction of processing | Update policy and halt producers/consumers | Stale queues keep sending |
+| Choice withdrawal | Choice change + stop relevant processing | Vendor keeps running activity |
+| Erasure | Scoped deletion instruction | Wrongful deletion, missed subprocessors, ACK mistaken for done |
+| Objection/adjustment | Purpose-specific suppression | Reusing data from elsewhere |
 
-### 22.3. Luồng điều phối quyền với processor
+### 22.3. Coordinating Rights with Processors
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Chủ thể
+    participant U as Data Subject
     participant O as Privacy Operations
     participant L as Privacy/Legal
     participant D as Data/Engineering
     participant V as Vendor API
     participant S as Subprocessor
-    U->>O: Yêu cầu quyền
-    O->>L: Xác minh phạm vi và điều kiện
-    L-->>D: Operation và dataset được duyệt
-    D->>V: Instruction có xác thực và scoped identifiers
-    V->>S: Chuyển theo quan hệ/hợp đồng
-    S-->>V: Kết quả / ngoại lệ
-    V-->>D: ACK, EXECUTED hoặc trạng thái khác
-    D-->>O: Kết quả đã xác minh và điểm còn mở
-    O-->>U: Phản hồi phù hợp tình trạng
+    U->>O: Rights request
+    O->>L: Verify scope and conditions
+    L-->>D: Approved operation and dataset
+    D->>V: Authenticated instruction with scoped IDs
+    V->>S: Forward per relationship/contract
+    S-->>V: Outcome / exception
+    V-->>D: ACK, EXECUTED, or other status
+    D-->>O: Verified results and open items
+    O-->>U: Accurate status response
 ~~~
 
-Không phải bên nhận nào cũng là processor chịu chỉ dẫn trực tiếp. Với controller độc lập hoặc cơ quan có thẩm quyền, phải đánh giá quan hệ và nghĩa vụ riêng, không tự gửi lệnh xóa toàn bộ dữ liệu mà không có quyền.
+Not every recipient is a processor bound to direct instructions. With independent controllers or competent authorities, assess separate relationships and obligations rather than sending blanket delete commands without authority.
 
-### 22.4. Không biến DSAR thành nguồn tiết lộ dữ liệu mới
+### 22.4. Never Turn DSARs into New Data Leaks
 
-Không gửi ảnh giấy tờ, email thô hoặc hồ sơ đầy đủ trong webhook chỉ để xác minh người yêu cầu. Dùng case reference, identity/scope đã được thẩm định và kênh phù hợp. Đường trả file phải được bảo vệ, giới hạn quyền, thời gian tồn tại và đối tượng nhận.
+Never send ID document photos, raw emails, or full dossiers in webhooks merely to verify a requester. Use case references, vetted identity/scope, and secure channels. Protect download paths with strict permissions, short lifetimes, and recipient binding.
 
-## 23. Xóa, retention và lifecycle của dữ liệu sau chia sẻ
+## 23. Deletion, Retention, and Post-Sharing Data Lifecycle
 
-Khi một webhook đã tới vendor, việc xóa event khỏi queue nội bộ không xóa dữ liệu ở bên nhận. Cần biết **đã tiết lộ cho bên nào, nơi bản sao được tạo và thời hạn xử lý**.
+Once a webhook hits a vendor, purging internal queues does not erase recipient copies. Know **who received data, where copies form, and how long processing lasts**.
 
-### 23.1. Data lifecycle theo nơi tồn tại
+### 23.1. Data Lifecycle by Storage Location
 
-| Nơi lưu | Điều cần kiểm tra |
+| Storage Point | What to Verify |
 | --- | --- |
-| Database nguồn | Retention và quyết định xóa/hạn chế tại nguồn |
-| Outbox | Event còn pending bao lâu, có trường cá nhân không? |
-| Delivery queue | TTL, mã hóa, quyền đọc, replay policy |
-| DLQ | Giới hạn lưu, access review và thao tác redrive |
-| HTTP request log | Header/query/body có PII hoặc token không? |
-| Vendor chính | Dataset/field, mục đích, bản sao, quyền và thời hạn |
-| Subprocessor | Quan hệ, nơi lưu/truy cập, nghĩa vụ tương ứng |
-| Cache/search/warehouse | Dữ liệu dẫn xuất có còn khả năng liên kết cá nhân không? |
-| Backup/snapshot | Khôi phục có làm tái sinh dữ liệu đã xử lý xóa hợp lệ không? |
-| Client/mobile/browser | SDK, local queue, offline retries và trạng thái cũ |
+| Source database | Retention and source erasure/restriction decisions |
+| Outbox | How long events sit pending, whether personal fields appear |
+| Delivery queue | TTLs, encryption, read permissions, replay policies |
+| DLQ | Retention cap, access reviews, redrive controls |
+| HTTP request logs | Do headers/queries/bodies hold PII or tokens? |
+| Primary vendor | Datasets/fields, purposes, copies, rights, retention |
+| Subprocessors | Relationships, storage/access regions, matching duties |
+| Caches/search/warehouses | Can derived data still link to individuals? |
+| Backups/snapshots | Can restores resurrect validly deleted data? |
+| Client/mobile/browser | SDKs, local queues, offline retries, stale states |
 
-### 23.2. Retention không phải một con số tùy tiện
+### 23.2. Retention Is Not an Arbitrary Number
 
-Thời gian giữ ở mỗi nơi phải được xác định từ mục đích, nghĩa vụ hợp lệ, loại dữ liệu, hợp đồng và luật áp dụng. Bài này không đặt sẵn “30 ngày” hay “90 ngày” như chuẩn chung. Một event dùng để debug không tự được giữ mãi để có thể điều tra về sau.
+Retention at each point must derive from purpose, valid duties, data categories, contracts, and applicable law. This lesson sets no universal "30-day" or "90-day" standard. An event captured for debugging is not automatically retained forever for hypothetical future investigations.
 
-### 23.3. Xóa bản ghi gốc và ngăn tái sinh
+### 23.3. Deleting Source Records and Preventing Resurrection
 
-Nếu một event trong DLQ còn chứa hồ sơ đã được xóa hợp lệ, redrive mù quáng có thể tạo lại dữ liệu ở bên nhận. Cần policy recheck, deletion ledger/restore guard hoặc cơ chế tương đương, cùng xử lý version và các trường hợp đặc biệt theo luật.
+If a DLQ holds an event for a validly erased profile, blind redrives recreate recipient records. Enforce policy re-checks, deletion ledgers/restore guards, version checks, and statutory exceptions.
 
-### 23.4. Khi vendor trả trạng thái thành công
+### 23.4. When Vendors Return Success Statuses
 
-**SENT** chứng minh request đã phát; **ACKNOWLEDGED** xác nhận nhận; **EXECUTED** biểu thị thao tác được báo đã thực hiện; **VERIFIED** là đã đối chiếu theo phạm vi/tiêu chí. Cách gọi trạng thái phải được thống nhất trong contract, không suy ra từ một HTTP 200/202.
+**SENT** proves dispatch; **ACKNOWLEDGED** confirms receipt; **EXECUTED** indicates reported completion; **VERIFIED** means reconciled against scope/criteria. Standardize status semantics in contracts instead of guessing from HTTP 200/202.
 
-### 23.5. Kiểm soát các nguồn thừa
+### 23.5. Controlling Excess Sources
 
-Tốt hơn việc cố xóa mọi bản sao là **không đưa PII thừa vào queue, log hoặc webhook ngay từ đầu**. Tối thiểu hóa tại producer giảm số nơi phải rà soát quyền và retention.
+Far better than chasing copies everywhere is **omitting unneeded PII from queues, logs, and webhooks upfront**. Producer minimization shrinks the footprint needing rights and retention tracking.
 
-## 24. Chia sẻ với vendor, subprocessor và chuyển dữ liệu
+## 24. Sharing with Vendors, Subprocessors, and Data Transfers
 
-### 24.1. Điều Security review và điều Privacy/Legal quyết định
+### 24.1. What Security Reviews vs. What Privacy/Legal Decides
 
-Security/Engineering xác minh authentication, API security, crypto, logging, egress, field allowlist, key rotation và xử lý sự cố. Privacy/Legal cùng Business/Data Owner đánh giá vai trò, mục đích, cơ sở/điều kiện, minh bạch, quyền, retention và thủ tục chuyển dữ liệu theo phạm vi luật.
+Security/Engineering verifies authentication, API security, crypto, logging, egress, field allowlists, key rotation, and incident response. Privacy/Legal alongside Business/Data Owners assess roles, purposes, lawful bases/conditions, transparency, rights, retention, and transfer procedures under applicable law.
 
-### 24.2. Những gì phải ghi trong register
+### 24.2. What Belongs in the Register
 
-| Nhóm | Thông tin |
+| Category | Information |
 | --- | --- |
-| Identity | Pháp nhân/vendor, dịch vụ và owner |
-| Activity | API/webhook name, purpose, operation, data category |
-| Role | Quan hệ xử lý theo hoạt động |
-| Subject | Nhóm chủ thể, bao gồm người không có tài khoản |
-| Destination | Endpoint, tenant, vùng lưu/truy cập, subprocessor |
-| Authorization | Scope, credential, trường và chính sách |
-| Contract | DPA/thoả thuận phù hợp, thay đổi, incident, audit |
-| Rights | Điều phối DSAR, xóa/khắc phục, cách đối chiếu |
-| Retention | Source, queue, vendor, backup, mục đích/ngoại lệ |
-| Monitoring | Kỳ review, scope drift, delivery failure, incident |
+| Identity | Legal entity/vendor, service, and owner |
+| Activity | API/webhook name, purpose, operation, data categories |
+| Role | Processing relationship per activity |
+| Subjects | Subject groups, including non-account holders |
+| Destination | Endpoint, tenant, storage/access regions, subprocessors |
+| Authorization | Scopes, credentials, fields, and policies |
+| Contract | DPA/appropriate agreements, changes, incidents, audits |
+| Rights | DSAR coordination, erasure/remediation, reconciliation |
+| Retention | Source, queues, vendor, backups, purposes/exceptions |
+| Monitoring | Review cadence, scope drift, delivery failures, incidents |
 
-### 24.3. Chuyển dữ liệu xuyên biên giới có thể xảy ra ngoài dự kiến
+### 24.3. Cross-Border Transfers Can Happen Unexpectedly
 
-Một vendor có thể lưu ở một vùng nhưng nhân viên hỗ trợ truy cập từ quốc gia khác, có subprocessor ở nơi khác hoặc failover sang vùng mới. Cần vẽ **nơi gửi, nơi lưu, nơi truy cập, bên nhận tiếp và kênh API/SDK/log**, sau đó đánh giá yêu cầu pháp lý với người có thẩm quyền. Không coi TLS hoặc chọn vùng cloud là đủ quyết định tính hợp lệ của chuyển dữ liệu.
+A vendor may store data in one region while support engineers access from another, subprocessors operate elsewhere, or failover shifts regions. Map **origin, storage, access points, onward recipients, and API/SDK/log paths**, then assess legal duties with authorized specialists. Neither TLS nor cloud region selection alone settles transfer validity.
 
-### 24.4. Khi vendor thay đổi phiên bản
+### 24.4. When Vendors Release New Versions
 
-SDK mới có thể tự thêm event, trường thiết bị hoặc endpoint; API mới có thể đổi mục đích dùng dữ liệu cho AI. **Change review phải so hành vi thực với data-sharing contract**, không chỉ xem semantic version và chứng nhận bảo mật.
+New SDKs can auto-add events, device attributes, or endpoints; new APIs may turn on AI training. **Change reviews must compare actual behavior against data-sharing contracts**, not merely check semver numbers and security badges.
 
-## 25. Logging, observability và privacy-preserving audit
+## 25. Logging, Observability, and Privacy-Preserving Audits
 
-Tổ chức cần log để phát hiện abuse, lỗi delivery và phục vụ điều tra. Nhưng log đầy đủ payload có thể trở thành **bản sao PII mới, có quyền rộng và retention dài**.
+Organizations need logs to spot abuse, delivery errors, and aid investigations. Yet logging full payloads creates a **new PII store with wide access and long retention**.
 
-### 25.1. Dữ liệu audit phù hợp
+### 25.1. Appropriate Audit Data
 
-| Trường gợi ý | Giá trị |
+| Suggested Field | Value |
 | --- | --- |
-| event_ref/delivery_ref | Đối chiếu gửi/nhận |
-| source_workload | Ai phát sự kiện |
-| activity/purpose_ref | Mục đích nào đã được kiểm tra |
-| tenant_ref | Ranh giới khách hàng |
-| schema_version | Contract tại thời điểm xử lý |
-| recipient_ref | Đích đã được phê duyệt |
-| policy_decision/version | Cho phép, chặn hoặc chờ review |
-| attempt_count | Số lần delivery |
-| HTTP status class | Giao tiếp thành công hay lỗi loại gì |
-| processing_state | ACK, EXECUTED, VERIFIED, PARTIAL |
-| occurred_at/correlation | Thời điểm và truy vết |
-| error_code | Mã lỗi không lộ dữ liệu |
+| `event_ref/delivery_ref` | Reconcile send/receive |
+| `source_workload` | Who emitted the event |
+| `activity/purpose_ref` | Which purpose was evaluated |
+| `tenant_ref` | Customer boundary |
+| `schema_version` | Contract at processing time |
+| `recipient_ref` | Approved destination |
+| `policy_decision/version` | Allow, block, or pending review |
+| `attempt_count` | Delivery attempts |
+| `HTTP status class` | Transport success or failure class |
+| `processing_state` | ACK, EXECUTED, VERIFIED, PARTIAL |
+| `occurred_at/correlation` | Timestamp and tracing |
+| `error_code` | Non-exposing error code |
 
-### 25.2. Những gì không nên log mặc định
+### 25.2. What Not to Log by Default
 
-- Raw HTTP request/response body có PII.
-- Authorization/Cookie headers, signing secret, chữ ký hoặc token.
-- URL chứa query nhạy cảm hay pre-signed download link.
-- Nội dung giấy tờ, hồ sơ y tế, ảnh và thông tin tài chính.
-- Toàn bộ stack trace serialize đối tượng người dùng.
-- Giá trị identity mapping hoặc khóa bút danh nếu không thật cần.
+- Raw HTTP request/response bodies containing PII.
+- `Authorization`/`Cookie` headers, signing secrets, signatures, or tokens.
+- URLs holding sensitive queries or active pre-signed download links.
+- ID documents, medical records, images, and financial details.
+- Full stack traces serializing user objects.
+- Identity-mapping values or pseudonym keys unless strictly needed.
 
-### 25.3. Metadata vẫn có thể liên kết cá nhân
+### 25.3. Metadata Can Still Link Individuals
 
-Event ID, stable subject_ref và timestamp có thể kết hợp để nhận diện hoặc suy đoán hành vi. Vì vậy audit cần quyền, retention, bảo mật, mục đích và cơ chế xử lý quyền phù hợp, không được tuyên bố “không có PII” chỉ vì không ghi tên.
+`Event ID`, stable `subject_ref`, and timestamps can combine to identify or infer behavior. Audits still require permissions, retention, security, purpose limits, and rights handling—never claim "no PII" just because names are absent.
 
-### 25.4. Quan sát tại điểm side effect
+### 25.4. Observe Right at the Side-Effect Point
 
-Nếu kiểm tra “không xuất dữ liệu khi người dùng đã WITHDRAWN”, cần kiểm tra request thật từ publisher, queue/worker và vendor khi có thể; chỉ xem frontend network hoặc backend decision log có thể bỏ sót đường đi khác.
+To prove "no data sent after `WITHDRAWN`," inspect actual requests from publishers, queues/workers, and vendors where possible; checking only frontend network or backend decision logs misses alternate paths.
 
-## 26. Mã hóa, bảo vệ credential và ký sự kiện
+## 26. Encryption, Credential Protection, and Event Signing
 
-### 26.1. TLS bảo vệ kênh, không quyết định mục đích
+### 26.1. TLS Protects Channels, Not Purposes
 
-HTTPS/TLS và xác minh certificate là lớp bắt buộc của hầu hết tích hợp Internet hiện đại. Nhưng nếu request tới đúng vendor bằng một kênh được mã hóa chứa **dữ liệu ngoài phạm vi**, vấn đề quyền riêng tư vẫn xảy ra.
+HTTPS/TLS with certificate validation is mandatory for modern Internet integrations. Yet sending **out-of-scope data** to the right vendor over an encrypted channel remains a privacy violation.
 
-### 26.2. Secret riêng theo subscription/recipient
+### 26.2. Per-Subscription/Per-Recipient Secrets
 
-Một shared HMAC secret cho hàng trăm khách hàng khiến thu hồi và khoanh vùng sự cố khó khăn. Ưu tiên key/secret riêng theo recipient/subscription khi kiến trúc cho phép, giới hạn ai được đọc, lưu trong secret manager và có audit.
+Sharing one HMAC secret across hundreds of customers makes revocation and containment painful. Prefer per-recipient/subscription keys/secrets where architecture permits, restrict readers, store in secret managers, and audit usage.
 
-### 26.3. Rotation có kế hoạch
+### 26.3. Planned Rotation
 
-Khi đổi signing key:
+When rotating signing keys:
 
-1. Cấp key mới trong kênh an toàn, ràng buộc subscription.
-2. Định nghĩa thời gian chồng lấn và phiên bản key nếu contract hỗ trợ.
-3. Receiver chấp nhận key cũ/mới **chỉ trong khoảng hợp lệ**.
-4. Publisher chuyển sang dùng key mới và kiểm thử delivery.
-5. Thu hồi key cũ, kiểm tra tồn tại ở logs, config và backup.
-6. Với key bị lộ, có thể cần revoke ngay thay vì duy trì overlap.
+1. Issue new key over secure channel bound to subscription.
+2. Define overlap window and key versions if contract supports.
+3. Receiver accepts old/new keys **only during valid overlap**.
+4. Publisher switches to new key and verifies deliveries.
+5. Revoke old key; purge remnants from logs, configs, and backups.
+6. Upon compromise, revoke immediately instead of waiting out overlap.
 
-### 26.4. Chữ ký không phải encryption
+### 26.4. Signatures Are Not Encryption
 
-HMAC giúp phát hiện sửa đổi và xác thực nguồn biết bí mật chung, nhưng payload vẫn là bản rõ cho các bên trên đường truyền nếu TLS không bảo vệ hoặc ở nơi được giải mã. Một receiver hợp lệ cũng có thể dùng dữ liệu sai mục đích. Bảo mật và chính sách sử dụng phải được thiết kế cùng nhau.
+HMAC detects tampering and authenticates origins sharing a secret, yet payloads remain plaintext to anyone reading unencrypted transit or post-decryption storage. Valid receivers can still misuse data. Security and usage policies must pair together.
 
-### 26.5. Key thất lạc không xóa dữ liệu đã tiết lộ
+### 26.5. Lost Keys Do Not Erase Disclosed Data
 
-Nếu signing key bị lộ, phải đánh giá thời gian tồn tại, event giả có thể được chấp nhận, thay đổi dữ liệu, bên nhận và các thao tác đã diễn ra. Rotate key không đảo ngược một lệnh xóa nhầm hoặc thông tin đã gửi tới bên ngoài.
+If a signing key leaks, assess exposure duration, potential forged events accepted, data alterations, recipients, and executed actions. Rotating keys does not undo wrongful deletions or externally transmitted info.
 
-## 27. Giới hạn tải, rate limiting và availability
+## 27. Load Limits, Rate Limiting, and Availability
 
-Webhook endpoint thường đối mặt traffic đột biến. Quá tải có thể làm mất event thực hiện quyền, thông báo, hoặc làm lộ dữ liệu do debug khẩn cấp.
+Webhook endpoints face traffic spikes. Overloads can drop rights-fulfillment events, notifications, or prompt hasty debug leaks.
 
-### 27.1. Controls cần cân nhắc
+### 27.1. Controls to Consider
 
-| Kiểm soát | Mục tiêu |
+| Control | Goal |
 | --- | --- |
-| Max payload size | Chặn event khổng lồ hoặc dữ liệu thừa |
-| Method/content-type allowlist | Giảm input bất ngờ |
-| Per-recipient rate limits | Chặn một subscriber làm cạn tài nguyên |
-| Backpressure/queue | Tách nhận và xử lý nghiệp vụ |
-| Timeouts | Tránh request treo |
-| Bounded retries | Không retry mãi khi điều kiện/endpoint không phù hợp |
-| Dead-letter/alert | Không làm mất event mà không ai biết |
-| Circuit breaker | Hạn chế gọi lỗi liên tiếp, có recovery policy |
-| Per-operation quotas | Tránh export dữ liệu hàng loạt ngoài nhu cầu |
+| Max payload size | Block oversized events or excess data |
+| Method/content-type allowlist | Reduce unexpected inputs |
+| Per-recipient rate limits | Prevent one subscriber exhausting resources |
+| Backpressure/queues | Decouple intake from business execution |
+| Timeouts | Avoid hung requests |
+| Bounded retries | Stop retrying indefinitely when conditions/endpoints fail |
+| Dead-letter/alerts | Avoid silently losing events |
+| Circuit breakers | Curb cascading failures with recovery policies |
+| Per-operation quotas | Prevent unneeded bulk data exports |
 
-### 27.2. Không trả success khi chưa lưu bền vững
+### 27.2. Never Return Success Before Durable Persistence
 
-Nếu endpoint trả 200/202 rồi server crash trước khi lưu event, publisher có thể ngừng retry và tác vụ biến mất. Cần thiết kế **ACK sau durable acceptance** hoặc theo protocol provider, rồi xử lý bất đồng bộ có theo dõi.
+If an endpoint returns 200/202 and crashes before saving the event, the publisher stops retrying and the task vanishes. Design **ACK after durable acceptance** per provider protocol, then process asynchronously with tracking.
 
-### 27.3. Không giữ backlog trái điều kiện
+### 27.3. Never Hold Backlogs Past Condition Expiry
 
-Khi vendor outage, một queue chứa sự kiện có subject reference có thể tồn tại lâu hơn dự kiến. Sau khôi phục, worker phải xét **điều kiện hiện tại, tuổi event và bản sao đã xóa/hạn chế**. Không được gửi tất cả event cũ chỉ vì mục tiêu “đạt 100% delivery”.
+During vendor outages, queues holding subject-referenced events may linger longer than planned. Upon recovery, workers must evaluate **current conditions, event age, and erased/restricted records**—never blindly flush stale events just to reach "100% delivery."
 
-### 27.4. Webhook liên quan quyền chủ thể cần đường dự phòng
+### 27.4. Rights-Related Webhooks Need Fallbacks
 
-Nếu pipeline xử lý yêu cầu quyền bị ngừng, case vẫn cần được nhận diện và theo dõi trong hệ thống chính, có owner/escalation và deadline theo luật áp dụng. Không dùng trạng thái delivery failed như lý do khiến yêu cầu chủ thể bị mất hoặc bị đóng sai.
+If a rights-fulfillment webhook pipeline stalls, track the case inside primary systems with owners, escalations, and statutory deadlines. Never let `delivery failed` cause subject requests to drop or close improperly.
 
-## 28. Change management: schema, event type và endpoint là thay đổi quyền riêng tư
+## 28. Change Management: Schemas, Event Types, and Endpoints Are Privacy Changes
 
-Một tích hợp có thể đổi khi:
+Integrations change when:
 
-- Thêm trường mới vào API response hoặc webhook payload.
-- Đổi event name hoặc biến một event tổng hợp thành event cấp người.
-- Thêm endpoint, vùng hạ tầng, CDN, AI service hoặc subprocessor.
-- Đổi OAuth scope, token privilege hoặc IAM role.
-- Bật tự động retry, replay hoặc DLQ retention dài hơn.
-- Thêm purpose marketing/training từ dữ liệu trước chỉ dùng cho học tập.
-- Đổi cách ánh xạ tenant/subject hoặc nguồn consent.
-- Thêm tài liệu đính kèm, URL tải file, payload free text.
-- Chuyển môi trường staging/prod hoặc thay account vendor.
-- Đổi policy lưu/xóa hoặc khả năng hỗ trợ DSAR.
+- Adding fields to API responses or webhook payloads.
+- Renaming events or turning aggregate events into per-person events.
+- Adding endpoints, infrastructure regions, CDNs, AI services, or subprocessors.
+- Changing OAuth scopes, token privileges, or IAM roles.
+- Enabling auto-retries, replays, or longer DLQ retention.
+- Adding marketing/training purposes to data previously limited to learning.
+- Changing tenant/subject mappings or consent sources.
+- Adding attachments, download URLs, or free-text payloads.
+- Switching staging/prod environments or vendor accounts.
+- Changing retention/deletion policies or DSAR support.
 
-### Quy trình đánh giá lại
+### Re-Assessment Workflow
 
-1. So sánh contract hiện tại và thay đổi dự kiến.
-2. Xem mục đích, dữ liệu, chủ thể và recipient có đổi không.
-3. Đánh giá điều kiện/role/pháp lý với Privacy/Legal khi cần.
-4. Cập nhật data map, vendor register và policy.
-5. Chạy threat model liên quan với Security.
-6. Cập nhật schema validation, signature, authz, idempotency và test.
-7. Triển khai theo phạm vi đã được duyệt, có monitoring/rollback.
-8. Ghi bản phê duyệt, owner, những điểm chưa xác minh và kết quả thực tế.
+1. Diff current contract against proposed changes.
+2. Check whether purposes, data, subjects, or recipients changed.
+3. Assess conditions/roles/legality with Privacy/Legal as needed.
+4. Update data maps, vendor registers, and policies.
+5. Run threat models with Security.
+6. Update schema validation, signatures, authz, idempotency, and tests.
+7. Deploy within approved scope with monitoring/rollback.
+8. Record approvals, owners, unverified gaps, and live outcomes.
 
-**Không xem việc thêm một trường JSON là thay đổi “chỉ backend”** khi trường đó có thể định danh, suy luận hoặc tiết lộ thông tin cá nhân cho một bên mới.
+**Never treat adding a JSON field as a "backend-only" change** if that field can identify, infer, or disclose personal info to another party.
 
-## 29. Incident response khi API/webhook chia sẻ sai dữ liệu
+## 29. Incident Response When APIs/Webhooks Mis-Share Data
 
-### 29.1. Tình huống kích hoạt
+### 29.1. Trigger Scenarios
 
-Một webhook gửi payload học viên sang endpoint sai; API bị lỗi IDOR; signing secret bị lộ; vendor đổi subprocessor mà không có review; một event withdrawal cũ bị replay; hoặc log chứa đường tải file nhạy cảm.
+A webhook pushes learner payloads to the wrong endpoint; an API suffers IDOR; a signing secret leaks; a vendor swaps subprocessors unreviewed; an old withdrawal event replays; or logs capture sensitive download URLs.
 
-### 29.2. Quy trình chín bước
+### 29.2. Nine-Step Process
 
-1. **Phát hiện và triage:** Xác định loại luồng, tài nguyên, tenant, người nhận và dữ liệu có thể bị ảnh hưởng.
-2. **Containment:** Dừng subscription/export có rủi ro, thu hồi key hoặc chặn endpoint theo quyết định phù hợp.
-3. **Bảo vệ bằng chứng tối thiểu:** Delivery ID, timeline, policy version, sự kiện, truy cập và nơi chưa quan sát.
-4. **Xác định phạm vi:** Nhóm chủ thể, loại dữ liệu, số lượng ước tính có căn cứ, bản sao và bên nhận tiếp.
-5. **Liên hệ vendor theo kênh có thẩm quyền:** Yêu cầu cô lập, hạn chế sử dụng, điều tra, bằng chứng và phối hợp.
-6. **Kích hoạt Privacy/Legal:** Đánh giá nghĩa vụ báo cáo/thông báo, quyền và biện pháp theo luật áp dụng.
-7. **Khắc phục kỹ thuật:** Sửa field contract, authz, signature, IAM, queue/replay và endpoint allowlist.
-8. **Đối chiếu kết quả:** Dữ liệu có thực sự bị nhận/sử dụng không, có bản sao hay hoạt động nào còn mở?
-9. **Phòng tái diễn:** Test hồi quy, drift alert, review owner và quản trị thay đổi.
+1. **Detect and triage:** identify flow type, resources, tenants, recipients, and potentially affected data.
+2. **Containment:** pause risky subscriptions/exports, revoke keys, or block endpoints per authorized decision.
+3. **Preserve minimal evidence:** delivery IDs, timelines, policy versions, events, accesses, and blind spots.
+4. **Determine scope:** subject groups, data types, grounded counts, copies, and onward recipients.
+5. **Contact vendor via authorized channels:** demand isolation, usage halt, investigation, evidence, and cooperation.
+6. **Engage Privacy/Legal:** assess reporting/notification duties, rights, and remedies under applicable law.
+7. **Technical remediation:** fix field contracts, authz, signatures, IAM, queues/replays, and endpoint allowlists.
+8. **Reconcile outcomes:** was data actually received/used; do copies or open actions remain?
+9. **Prevent recurrence:** regression tests, drift alerts, owner reviews, and change governance.
 
-### 29.3. Phân biệt bằng chứng
+### 29.3. Distinguish Levels of Evidence
 
-| Kết luận | Điều cần có |
+| Conclusion | Required Evidence |
 | --- | --- |
-| “Đã chặn request mới” | Config/policy/traffic evidence |
-| “Chưa có bằng chứng vendor đã đọc” | Nêu logging coverage và điểm chưa xác minh |
-| “Payload đã tới vendor” | Delivery/ack evidence phù hợp |
-| “Dữ liệu đã xóa ở bên nhận” | Kết quả theo dataset/scope được xác minh |
-| “Không còn rủi ro” | Không nên kết luận tuyệt đối khi còn điểm mù |
+| "Blocked new requests" | Config/policy/traffic evidence |
+| "No evidence vendor read it" | State logging coverage and blind spots |
+| "Payload reached vendor" | Delivery/ACK evidence |
+| "Data deleted at recipient" | Verified outcome per dataset/scope |
+| "Zero remaining risk" | Avoid absolute claims while blind spots remain |
 
-Không tự nói “không có rò rỉ” chỉ vì API trả 500, vì request có thể đã đến vendor trước timeout. Không gửi toàn bộ payload bị lộ vào nhóm chat điều tra; dùng tham chiếu và kênh hạn chế.
+Never claim "no leak" just because an API returned 500, as requests may reach vendors before timeouts. Avoid pasting exposed payloads into investigation chats; use references and restricted channels.
 
-## 30. Phân vai quản trị và RACI
+## 30. Governance Roles and RACI
 
-**R = thực hiện; A = chịu trách nhiệm cuối; C = tham vấn; I = được thông tin.** Tổ chức phải điều chỉnh theo cấu trúc và thẩm quyền thực tế, tách các quyết định có accountable khác nhau.
+**R = Responsible; A = Accountable; C = Consulted; I = Informed.** Tailor to organizational structure and real authority, separating distinct accountable decisions.
 
-| Công việc | Product/Data Owner | Privacy/Legal | Security | Engineering/Data | Vendor Management | QA/SRE |
+| Task | Product/Data Owner | Privacy/Legal | Security | Engineering/Data | Vendor Management | QA/SRE |
 | --- | --- | --- | --- | --- | --- | --- |
-| Nhu cầu/mục đích chia sẻ | A/R | C | C | C | C | I |
-| Xác minh điều kiện pháp lý và quyền | C | A/R | C | C | C | I |
-| Chọn trường và recipient tối thiểu | A về yêu cầu | C | C | R | C | C |
-| Xác minh role, DPA, chuyển dữ liệu | C | A/R | C | C | R điều phối | I |
-| Thiết kế threat model & control | C | C | A/R | R implementation | C | C |
-| Triển khai API authz/purpose/field gate | C | C | C/Reviewer | A/R | I | R kiểm thử |
-| Triển khai ký/xác minh webhook & retry | I | C | C/Reviewer | A/R | C vendor contract | R vận hành/test |
-| Quản lý secret, egress, monitoring | I | C | A tiêu chuẩn security | R phần code | C | R hạ tầng |
-| Xác minh scope DSAR/vendor operation | C | A/R quyết định quyền | C | R thao tác | R liên hệ vendor | R theo dõi |
-| Triage sự cố kỹ thuật | I | C | A/R | R hỗ trợ | R phối hợp vendor | R vận hành |
-| Nghĩa vụ thông báo sự cố | C | A/R | C cung cấp evidence | C | C | I |
-| Offboarding & data return/deletion | A về quan hệ | A về nghĩa vụ pháp lý riêng | C | R phần tích hợp | R điều phối | R hạ tầng |
+| Business need/sharing purpose | A/R | C | C | C | C | I |
+| Verify legal conditions and rights | C | A/R | C | C | C | I |
+| Select minimal fields and recipients | A on requirements | C | C | R | C | C |
+| Verify roles, DPA, transfers | C | A/R | C | C | R coordinate | I |
+| Design threat model & controls | C | C | A/R | R implement | C | C |
+| Implement API authz/purpose/field gates | C | C | C/Reviewer | A/R | I | R test |
+| Implement webhook signing/verification & retries | I | C | C/Reviewer | A/R | C vendor contract | R ops/test |
+| Manage secrets, egress, monitoring | I | C | A security standards | R code | C | R infra |
+| Verify DSAR/vendor operation scope | C | A/R rights decision | C | R execute | R contact vendor | R track |
+| Technical incident triage | I | C | A/R | R support | R vendor coord | R ops |
+| Incident notification duties | C | A/R | C provide evidence | C | C | I |
+| Offboarding & data return/deletion | A on relationship | A on separate legal duties | C | R integration | R coordinate | R infra |
 
-**Lưu ý:** Một số hàng có nhiều chiều chịu trách nhiệm (ví dụ offboarding có quyết định nghiệp vụ và nghĩa vụ pháp lý). Trong RACI chính thức, tách thành quyết định cụ thể để mỗi hoạt động có một A rõ; không dùng review của Security thay cho quyết định pháp lý hoặc ngược lại.
+**Note:** Some rows span multiple accountability dimensions (e.g., offboarding involves both commercial decisions and legal duties). Formal RACIs split concrete decisions so each has one clear A; never use Security reviews to replace legal determinations or vice versa.
 
-### Khi phát hiện điểm mâu thuẫn
+### Resolving Conflicts
 
-Product muốn gửi toàn bộ lịch sử học vì đối tác yêu cầu, Security thấy payload quá mức và Privacy chưa đánh giá secondary use. Quy trình phù hợp: tạm chặn phần chia sẻ chưa đủ điều kiện, Product chứng minh nhu cầu, Data đề xuất phương án ít dữ liệu, Privacy/Legal xác minh điều kiện, Security/Engineering thiết kế test và owner có thẩm quyền quyết định phần rủi ro còn lại. **Không sửa payload thành công thức khác để lách chính sách.**
+Product wants to send full learning history because a partner demands it, Security flags excessive payloads, and Privacy has not assessed secondary use. Proper workflow: pause unconditioned sharing, Product justifies need, Data proposes low-data options, Privacy/Legal verifies conditions, Security/Engineering designs tests, and authorized owners decide residual risk. **Never rewrite payloads into clever encodings to bypass policies.**
 
-## 31. Case study A — EdTech gửi webhook hoàn thành khóa học
+## 31. Case Study A — EdTech Sending Course-Completion Webhooks
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Một nền tảng EdTech muốn đếm lượt hoàn thành khóa học trên công cụ Analytics A. Mỗi khi học viên hoàn thành bài, backend phát event. SDK A đề nghị gửi tên, email, ngày sinh, course history, thiết bị và thông tin location; Product chỉ cần tỷ lệ hoàn thành theo loại khóa.
+An EdTech platform wants to count course completions in Analytics Tool A. Whenever a learner finishes a lesson, the backend emits an event. SDK A asks for name, email, birth date, course history, device, and location; Product needs only completion rates by course category.
 
-### 31.2. Những quyết định cần tách
+### 31.2. Decisions to Separate
 
-| Vấn đề | Câu hỏi | Định hướng |
+| Issue | Question | Direction |
 | --- | --- | --- |
-| Mục đích | Cần tỷ lệ theo khóa hay hồ sơ hành vi từng người? | Phân biệt thống kê và cá nhân hóa |
-| Dữ liệu | Có thật cần email, ngày sinh, IP? | Tối thiểu hóa/aggregate khi đủ |
-| Actor | Service nào gửi event? | Workload identity theo operation |
-| Recipient | Analytics A có subprocessor không? | Data flow, hợp đồng, review |
-| Policy | Điều kiện xử lý và lựa chọn ra sao? | Privacy/Legal đánh giá, kỹ thuật thực thi |
-| Webhook retry | Worker có gửi event cũ sau withdrawal? | Recheck, expiry, version |
-| Retention | Event ở DLQ và vendor bao lâu? | Quy tắc và owner theo nơi |
+| Purpose | Need per-course rates or individual behavioral profiles? | Separate statistics from personalization |
+| Data | Are email, DOB, and IP truly needed? | Minimize/aggregate where sufficient |
+| Actor | Which service emits the event? | Operation-scoped workload identity |
+| Recipient | Does Analytics A use subprocessors? | Data flows, contracts, reviews |
+| Policy | What are processing conditions and choices? | Privacy/Legal assesses; Engineering enforces |
+| Webhook retry | Could workers emit stale events post-withdrawal? | Re-checks, expiry, versioning |
+| Retention | How long do events sit in DLQs and vendor? | Rules and owners per location |
 
-### 31.3. Thiết kế minh họa
+### 31.3. Illustrative Design
 
-1. Product xác định kết quả: số lượt hoàn thành theo nhóm khóa/kỳ, không cần lịch sử từng người.
-2. Data đề xuất aggregation nội bộ khi đáp ứng yêu cầu, giảm hoặc bỏ subject identifier.
-3. Privacy/Legal xem phạm vi xử lý và điều kiện chia sẻ; vendor được đánh giá theo hoạt động.
-4. Engineering tạo payload schema allowlist và subscription chỉ nhận **course.completed**.
-5. Security thiết kế API/workload scope, HTTPS, chữ ký, SSRF control, secrets và monitoring.
-6. Publisher không đẩy bản ghi raw profile vào queue; retry có expiry và recheck nếu cần.
-7. QA test khi chưa đủ điều kiện, đổi lựa chọn, field mới, sai recipient, duplicate và out-of-order.
-8. Vendor có đường giải quyết quyền chủ thể/retention trong phạm vi áp dụng.
+1. Product specifies output: completion counts per course category/period, omitting individual history.
+2. Data proposes internal aggregation where feasible, reducing or dropping subject identifiers.
+3. Privacy/Legal reviews processing scope and sharing conditions; vendor assessed per activity.
+4. Engineering builds a payload schema allowlist and subscribes solely to **course.completed**.
+5. Security configures API/workload scopes, HTTPS, signatures, SSRF controls, secrets, and monitoring.
+6. Publisher keeps raw profiles out of queues; retries enforce expiry and re-checks where needed.
+7. QA tests missing conditions, changed choices, new fields, wrong recipients, duplicates, and out-of-order arrivals.
+8. Vendor supports subject rights/retention within applicable scope.
 
-### 31.4. Tiêu chí nghiệm thu
+### 31.4. Acceptance Criteria
 
-- Không có email, số điện thoại, ngày sinh, text hỗ trợ trong payload thống kê.
-- Không gửi event tới account vendor khác hoặc endpoint chưa được duyệt.
-- Nếu activity cần consent, UNKNOWN/DENIED/WITHDRAWN không phát dữ liệu trái phạm vi.
-- Retry/delivery duplicate không nhân đôi số lượt.
-- Một event cũ không ghi đè trạng thái mới hoặc hồi sinh hồ sơ đã hạn chế.
-- Có bằng chứng payload thực, không chỉ cấu hình trên dashboard.
+- No emails, phone numbers, birth dates, or support text in metric payloads.
+- No events sent to other vendor accounts or unapproved endpoints.
+- If consent-based, `UNKNOWN`/`DENIED`/`WITHDRAWN` emits no out-of-scope data.
+- Retries/duplicates do not double-count completions.
+- Stale events never overwrite newer state or resurrect restricted records.
+- Live payload evidence exists, not merely dashboard config screenshots.
 
-**Bài học:** Không phải chọn giữa “không có phân tích” và “gửi full profile”. Có thể thay thiết kế luồng dữ liệu để đạt mục tiêu với ít thông tin cá nhân hơn.
+**Lesson:** The choice is not between "no analytics" and "send full profiles." Redesigning data flows meets goals with far less personal data.
 
-## 32. Case study B — Đơn hàng có người mua và người nhận
+## 32. Case Study B — Orders Involving Both Buyer and Recipient
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Người mua An tạo đơn giao cho Bình. Hệ thống gửi API tới đơn vị giao vận C với tên, điện thoại, địa chỉ người nhận. C gửi webhook cập nhật trạng thái vận chuyển. C có một ứng dụng định tuyến của bên D; một webhook chứa nguyên địa chỉ và số điện thoại Bình dù hệ thống mua hàng chỉ cần mã trạng thái.
+Buyer An places an order shipped to Binh. The system calls Carrier C's API with recipient name, phone, and delivery address. C sends shipping-status webhooks. C uses routing app D; one callback echoes Binh's raw address and phone back even though the commerce system only needs status codes.
 
-### 32.2. Rủi ro
+### 32.2. Risks
 
-- Dữ liệu hai chủ thể xuất hiện trong một đơn.
-- C có thể có hoạt động xử lý riêng hoặc các vai trò khác nhau theo mục đích.
-- Webhook callback chứa PII thừa, rồi được lưu vào log/queue.
-- Status event có thể bị giả mạo hoặc gửi lại, gây ghi sai giao nhận.
-- Request truy cập/xóa từ Bình cần xác minh và phân quyền phù hợp dù họ không có tài khoản.
-- D có thể được phép tiếp cận địa chỉ để định tuyến theo quan hệ được đánh giá; không tự coi mọi bên nhận downstream là giống nhau.
+- Two data subjects appear in one order.
+- C may have independent processing activities or varying roles per purpose.
+- Webhook callbacks contain excess PII, then enter logs/queues.
+- Status events could be spoofed or replayed, corrupting delivery records.
+- Access/erasure requests from Binh require verification and scoped permissions even without an account.
+- D may access addresses for routing under evaluated relationships; never treat all downstream recipients identically.
 
-### 32.3. Thiết kế tốt hơn
+### 32.3. Improved Design
 
-| Operation | Dữ liệu/kiểm soát |
+| Operation | Data/Control |
 | --- | --- |
-| Create shipment API | Chỉ các trường giao nhận cần thiết, scope order/recipient |
-| Status webhook | shipment_ref + status + event metadata tối thiểu |
-| Webhook verification | Scheme ký hợp lệ, replay/duplicate protection |
-| Update order state | State machine, không lùi từ delivered về in_transit do event muộn |
-| Customer support | Trả đúng thông tin An hoặc Bình theo quyền đã xác minh |
-| Data subject request | Review phạm vi và vai trò từng bên; downstream reconciliation |
-| Retention/offboarding | Data map và hợp đồng rõ cho C/D, bản sao và chứng từ |
+| Create shipment API | Required delivery fields only, order/recipient scope |
+| Status webhook | `shipment_ref` + status + minimal event metadata |
+| Webhook verification | Valid signing scheme, replay/duplicate protection |
+| Update order state | State machine; never regress from delivered to `in_transit` on late events |
+| Customer support | Return exact info for An or Binh per verified permissions |
+| Data subject request | Review each party's scope and role; downstream reconciliation |
+| Retention/offboarding | Clear data map and contracts for C/D, copies, and records |
 
-### 32.4. Test
+### 32.4. Testing
 
-Tạo An/Bình giả với hai tenant và cùng shipment ref nội bộ để thử nhầm scope; gửi webhook có chữ ký sai hoặc event phiên bản cũ; đảm bảo không cập nhật sai, không log địa chỉ và không xuất dữ liệu người khác từ API.
+Create synthetic An/Binh across two tenants sharing internal shipment refs to test scope confusion; send webhooks with invalid signatures or stale versions; verify no bad updates, no logged addresses, and no cross-user API leaks.
 
-**Bài học:** Một bản ghi nghiệp vụ có thể liên quan nhiều chủ thể; API/webhook phải giới hạn cả **đối tượng, mục đích và trường**, không chỉ giới hạn hệ thống nhận.
+**Lesson:** One business record can span multiple subjects; APIs/webhooks must constrain **subjects, purposes, and fields**, not just receiving systems.
 
-## 33. Case study C — Webhook thanh toán bị gửi trùng và giả mạo
+## 33. Case Study C — Duplicate and Spoofed Payment Webhooks
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Ứng dụng thương mại nhận webhook từ payment provider về trạng thái thanh toán. Event thường bị retry khi receiver timeout. Một kẻ khác thử gửi POST giống cấu trúc payment.succeeded, trong khi một message hợp lệ tới hai lần.
+An e-commerce app receives payment-status webhooks from a payment provider. Events retry on receiver timeouts. An attacker sends forged POSTs mimicking `payment.succeeded`, while one legitimate message arrives twice.
 
-### 33.2. Cần kiểm tra
+### 33.2. Checks Required
 
-1. Receiver giữ raw body và xác minh đúng signature scheme của payment provider.
-2. Từ chữ ký và subscription xác định tenant/payment provider đáng tin; không tin các trường tự khai.
-3. Event ID được deduplicate bền vững, thao tác hậu xử lý có idempotency.
-4. Transaction được đối chiếu với trạng thái thanh toán và order thật từ nguồn có thẩm quyền khi cần.
-5. Event đến sai thứ tự không đảo ngược trạng thái đã xác minh.
-6. Payload không ghi vào log debug các chi tiết thanh toán/khách hàng ngoài nhu cầu.
-7. Lỗi ACK không tạo hai giao dịch hoặc hai thông báo.
+1. Receiver preserves raw bodies and verifies the provider's exact signature scheme.
+2. Derive trusted tenant/provider from signature and subscription; never trust self-declared fields.
+3. Deduplicate event IDs durably; post-processing side effects are idempotent.
+4. Reconcile transactions against authoritative payment and order states where needed.
+5. Out-of-order events never revert verified states.
+6. Debug logs avoid dumping sensitive customer/payment payloads.
+7. ACK failures never create double charges or double notices.
 
-### 33.3. Phân biệt các trạng thái
+### 33.3. Distinguishing States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| VALID_SIGNATURE | Sự kiện đến từ nguồn biết signing secret/key theo scheme; chưa chứng minh business state hợp lệ |
-| DURABLY_ACCEPTED | Receiver đã lưu event đáng tin để xử lý |
-| BUSINESS_VERIFIED | Transaction/order được kiểm tra phù hợp |
-| SIDE_EFFECT_EXECUTED | Nghiệp vụ đã thực hiện có idempotency |
-| RECONCILED | Trạng thái đã được đối chiếu khi cần |
+| `VALID_SIGNATURE` | Event came from a source holding the signing secret/key; does not prove valid business state |
+| `DURABLY_ACCEPTED` | Receiver persisted the trusted event for processing |
+| `BUSINESS_VERIFIED` | Transaction/order validated appropriately |
+| `SIDE_EFFECT_EXECUTED` | Business action completed idempotently |
+| `RECONCILED` | State reconciled where needed |
 
-**Không trả thông tin người mua khác tenant** chỉ vì payment ID có trong webhook; receiver phải gắn provider account, merchant, order và tenant đúng.
+**Never return another tenant's buyer info** just because a payment ID appeared in a webhook; bind provider account, merchant, order, and tenant strictly.
 
-### 33.4. Kết luận
+### 33.4. Conclusion
 
-Chữ ký ngăn giả mạo payload trong phạm vi thiết kế; idempotency và state verification ngăn nhân đôi hoặc ghi sai dữ liệu. Cả hai đều cần; một chữ ký hợp lệ không đồng nghĩa nghiệp vụ được phép hoặc người gửi có quyền sửa mọi order.
+Signatures prevent payload forgery within scheme bounds; idempotency and state checks prevent duplication or corruption. Both are essential; a valid signature neither guarantees business authorization nor permits altering arbitrary orders.
 
-## 34. Case study D — API AI SaaS và mục đích tái sử dụng dữ liệu
+## 34. Case Study D — AI SaaS API and Data-Reuse Purposes
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Đội Support muốn gửi ticket chăm sóc khách hàng cho AI SaaS để tóm tắt. Ticket có tên, email, số đơn, một số trường hợp chứa thông tin sức khỏe, nội dung về người thứ ba và file đính kèm. Vendor có thêm tính năng “service improvement/model training” mặc định.
+Support wants to send customer tickets to an AI SaaS for summarization. Tickets hold names, emails, order IDs, occasional health info, third-party mentions, and attachments. The vendor enables "service improvement/model training" by default.
 
-### 34.2. Phân tích dữ liệu và bên nhận
+### 34.2. Data and Recipient Analysis
 
-| Thành phần | Rủi ro | Cách giảm |
+| Component | Risk | Mitigation |
 | --- | --- | --- |
-| Raw ticket body | Nội dung nhạy cảm và nhiều chủ thể | Giảm/che field, thử với synthetic |
-| Attachments | Ảnh, giấy tờ, tệp không liên quan | Không gửi mặc định, có lựa chọn xử lý riêng |
-| Token API | Quyền gọi mọi model/workspace | Scope theo service/tenant, secret manager |
-| Input/output logs | PII và mô hình tạo nội dung mới | Xác minh retention, log policy, hợp đồng |
-| Model training | Mục đích thứ cấp của vendor | Review vai trò/điều kiện, giới hạn/cấu hình hoặc không dùng |
-| Subprocessor | Lưu, inference, hỗ trợ kỹ thuật | Danh mục và luồng thực tế |
-| Subject rights | Prompt, response, embeddings, backup | Điều phối đúng phạm vi và điều kiện |
+| Raw ticket body | Sensitive and multi-subject content | Minimize/mask fields, test with synthetic data |
+| Attachments | Photos, IDs, unrelated files | Omit by default; handle via separate gated options |
+| API token | Access to all models/workspaces | Scope per service/tenant, secret manager |
+| Input/output logs | PII and generative outputs | Verify retention, log policies, contracts |
+| Model training | Vendor secondary purpose | Review roles/conditions, restrict/configure, or do not use |
+| Subprocessors | Storage, inference, tech support | Inventory list and actual flows |
+| Subject rights | Prompts, responses, embeddings, backups | Coordinate within exact scope and conditions |
 
-### 34.3. Chiến lược triển khai
+### 34.3. Deployment Strategy
 
-1. Prototyping bằng synthetic tickets, không đưa production dump sang vendor để “kiểm tra chất lượng”.
-2. Product mô tả giá trị cần từ tóm tắt, không gửi trường không cần.
-3. Privacy/Legal xem purpose, các nhóm chủ thể, điều kiện và vai trò vendor.
-4. Vendor Management xem nơi xử lý, subprocessor, khả năng train/log, xóa/trả.
-5. Engineering xây field sanitization, token scope, API recipient allowlist và audit.
-6. Security kiểm thử injection, PII leakage, webhook/callback, logging, key rotation và incident.
-7. Hạn chế hoạt động nếu phần training/secondary use chưa được đánh giá hoặc không thể đáp ứng yêu cầu.
+1. Prototype with synthetic tickets—never push production dumps to vendors to "test quality."
+2. Product defines value needed from summaries without sending unneeded fields.
+3. Privacy/Legal reviews purposes, subject groups, conditions, and vendor role.
+4. Vendor Management checks processing locations, subprocessors, training/logging, deletion/return.
+5. Engineering builds field sanitization, token scopes, API recipient allowlists, and audits.
+6. Security tests injection, PII leaks, webhooks/callbacks, logging, key rotation, and incidents.
+7. Restrict operations if training/secondary use remains unassessed or fails requirements.
 
-### 34.4. Bài học
+### 34.4. Lesson
 
-Một endpoint có HTTPS và API token hợp lệ không tự cho phép vendor dùng nội dung ticket để huấn luyện AI hoặc giữ mọi input vô hạn. **Data-sharing contract phải bao gồm cả hành vi sau khi vendor nhận dữ liệu.**
+Valid HTTPS and API tokens do not entitle vendors to train AI on tickets or keep inputs indefinitely. **Data-sharing contracts must govern behavior after the vendor receives data.**
 
-## 35. Mẫu data-sharing contract cho API và webhook
+## 35. Data-Sharing Contract Template for APIs and Webhooks
 
-Mẫu YAML chỉ dùng đào tạo. Trường pending có nghĩa chưa được phê duyệt, **không được hiểu là có quyền truyền dữ liệu thật**.
+YAML template for training only. `PENDING` fields mean unapproved—**never interpret as permission to transmit live personal data**.
 
 ~~~yaml
 integration_id: "INT-EDTECH-EVENTS-DEMO"
@@ -1136,7 +1136,7 @@ service_name: "SECURITY_DATA_PROTECTION_PRIVACY"
 activity:
   activity_id: "ACT-COURSE-METRICS"
   purpose_id: "P-COURSE-METRICS"
-  description: "Tính lượt hoàn thành khóa học theo nhóm"
+  description: "Count course completions by cohort"
   legal_review: "PENDING"
   subject_groups:
     - "learners"
@@ -1211,17 +1211,17 @@ review_triggers:
   - "incident_or_dsar_failure"
 ~~~
 
-### Cách sử dụng mẫu
+### Using the Template
 
-- Một vendor có thể có nhiều integration/activity với **purpose, data contract và role khác nhau**.
-- Field allowlist là kiểm soát để mã code thực thi; không chỉ là tài liệu trong repository.
-- Signing scheme cần phù hợp publisher/receiver cụ thể; không tự áp một chuẩn giả định.
-- Thay đổi field, SDK, event hoặc subprocessor phải kích hoạt review và test.
-- Khi một gate bắt buộc còn PENDING, không đưa payload người thật vào luồng đó.
+- One vendor can host multiple integrations/activities with **distinct purposes, data contracts, and roles**.
+- Field allowlists are code-enforced controls, not just repository documentation.
+- Signing schemes must match the specific publisher/receiver—never assume one generic standard.
+- Field, SDK, event, or subprocessor changes must trigger review and testing.
+- While any mandatory gate stays `PENDING`, never feed real user payloads into the flow.
 
-## 36. Giả mã cổng outbound sharing và worker có kiểm soát
+## 36. Pseudocode: Controlled Outbound Sharing Gate and Worker
 
-Đoạn TypeScript minh họa luồng **quyết định trước khi tạo event và kiểm tra lại trước khi phát**. Đây là pseudocode với các hàm phụ thuộc chưa được triển khai.
+TypeScript snippet illustrating **deciding before queuing events and re-checking before dispatch**. Pseudocode with unimplemented helpers.
 
 ~~~typescript
 type SharingIntent = {
@@ -1276,7 +1276,7 @@ async function publishApprovedEvent(
   }
 
   const minimalPayload = await buildAllowlistedPayload(intent);
-  // Lưu outbox có kiểm soát cùng transaction nghiệp vụ khi phù hợp.
+  // Persist to durable outbox in the same business transaction where appropriate.
   return persistDurableOutbox(minimalPayload, {
     policyVersion: decision.policyVersion,
     recipientRef: intent.recipientRef,
@@ -1286,362 +1286,362 @@ async function publishApprovedEvent(
 }
 
 async function deliverFromOutbox(event: ApprovedOutboxEvent) {
-  // Kiểm tra lại vì policy, consent, subject hoặc recipient có thể đổi.
+  // Re-check since policy, consent, subject, or recipient may have changed.
   const current = await recheckEventAuthorization(event);
   if (!current.allowed || event.expired) {
     await recordSafeBlockedOutcome(event.id, "STALE_OR_NOT_ALLOWED");
     return;
   }
-  // Thực tế cần version binding/atomic claim để chống race và duplicate.
+  // Production requires version binding/atomic claim against races and duplicates.
   await sendSignedWebhookUsingApprovedDestination(event);
   await recordDeliveryAttemptMetadata(event.id);
 }
 ~~~
 
-### Cần hoàn thiện trước production
+### Production Readiness Requirements
 
-- Bảo vệ identity/caller, trusted tenant/subject, permission và condition policy.
-- Xử lý outbox transaction, race giữa policy check và side effect, optimistic concurrency.
-- Xác thực recipient/certificate/IP tại thời điểm kết nối; chống SSRF và redirect.
-- Ký theo scheme provider có khả năng rotate/revoke, không hardcode secret.
-- Idempotency bền vững cả phía phát và nhận; backoff, retry, DLQ an toàn.
-- Xử lý lỗi không để event bí mật vào log, không retry trái điều kiện.
-- Bằng chứng per-system/vendor, quyền, retention và offboarding.
-- Bộ test âm tính tại điểm **gửi request thật**, không chỉ test hàm kiểm tra.
+- Protect caller identity, trusted tenant/subject binding, permissions, and condition policies.
+- Handle outbox transactions, races between policy checks and side effects, optimistic concurrency.
+- Validate recipient/certificate/IP at connect time; block SSRF and redirects.
+- Sign per provider scheme with rotation/revocation; never hardcode secrets.
+- Durable idempotency on both sender and receiver; safe backoff, retries, and DLQs.
+- Handle errors without leaking event secrets to logs or retrying out-of-condition.
+- Per-system/vendor evidence, rights, retention, and offboarding.
+- Negative tests at the **actual outbound request point**, not only unit checks.
 
-**Quan trọng:** Không nên phát event mang PII nếu không thể xác minh điều kiện hiện hành. Nhưng một hệ thống có thể cần đường degraded mode cho chức năng độc lập đã được đánh giá; không tự dùng logic của marketing để chặn mọi dịch vụ thiết yếu hoặc quyền của chủ thể.
+**Important:** Never emit PII events if current conditions cannot be verified. Yet systems may need degraded modes for independently assessed features; never let marketing preferences block essential services or subject rights.
 
-## 37. Ma trận kiểm thử API/webhook theo rủi ro
+## 37. Risk-Based API/Webhook Test Matrix
 
-Một tích hợp chỉ được coi là sẵn sàng về mặt kiểm soát kỹ thuật khi có bằng chứng cho **đường được phép, đường bị cấm và tình huống lỗi**. Dưới đây là bộ kiểm thử tham khảo; lựa chọn theo kiến trúc và rủi ro chứ không cố chạy tất cả trên dữ liệu thật.
+An integration is technically ready only with evidence covering **allow paths, deny paths, and failure cases**. Select tests matching architecture and risk rather than running blindly against live user data.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Outcome |
 | --- | --- | --- |
-| SH-01 | API caller hợp lệ, đúng tenant/resource/operation | Trả đúng trường đã duyệt |
-| SH-02 | Token không hợp lệ hoặc hết hạn | Không trả dữ liệu |
-| SH-03 | Token đúng chữ ký nhưng audience sai | Từ chối |
-| SH-04 | Client tự sửa tenantId | Không đọc/chia sẻ dữ liệu tenant khác |
-| SH-05 | User A yêu cầu dữ liệu User B | Từ chối theo quan hệ thực |
-| SH-06 | Request yêu cầu field chưa có trong allowlist | Không xuất trường dư |
-| SH-07 | Service có READ nhưng gọi EXPORT | Không có quyền |
-| SH-08 | Purpose ID tự khai chưa được duyệt | Chặn/review |
-| SH-09 | Recipient chưa được register | Không phát API/webhook |
-| SH-10 | Endpoint mới ngoài allowlist | Không nhận dữ liệu |
-| SH-11 | SDK mới thêm email/IP vào event | Test field schema phát hiện và chặn |
-| SH-12 | Event không đủ điều kiện tại lúc tạo | Không vào luồng xuất |
-| SH-13 | Điều kiện thay đổi khi event đang chờ | Recheck trước side effect |
-| SH-14 | Consent UNKNOWN với hoạt động dựa consent | Không tự coi GRANTED |
-| SH-15 | Withdrawal đến trước GRANTED cũ | Không mở lại xử lý sai |
-| SH-16 | Token staging gọi vendor production | Chặn hoặc không có quyền |
-| SH-17 | Webhook thiếu chữ ký | Receiver từ chối |
-| SH-18 | Chữ ký sai một byte | Receiver từ chối |
-| SH-19 | Chữ ký dùng key đã revoke | Receiver từ chối |
-| SH-20 | Raw JSON đổi whitespace sau khi ký | Xác minh raw bytes thất bại theo scheme tương ứng |
-| SH-21 | Timestamp không hợp lệ hoặc ngoài freshness window có xác thực | Không chấp nhận theo protocol |
-| SH-22 | Event ID bị replay có chữ ký hợp lệ | Không thực thi lại side effect |
-| SH-23 | Delivery hợp lệ đến hai lần | Durable dedup, chỉ xử lý đúng một lần theo operation |
-| SH-24 | Hai worker xử lý cùng event đồng thời | Không tạo hai side effects ngoài ý định |
-| SH-25 | Webhook đến sai thứ tự | Không ghi đè state mới trái quy tắc |
-| SH-26 | Payload có schema/version không hỗ trợ | Không xử lý mù quáng |
-| SH-27 | Payload vượt giới hạn kích thước | Từ chối an toàn, không lưu full payload ở error log |
-| SH-28 | Sender gửi GET thay POST | Endpoint áp dụng method contract, không tạo side effect |
-| SH-29 | Header chứa token/signature bị log | Secret scanning/canary test phát hiện, được khắc phục |
-| SH-30 | Callback URL trỏ loopback/private IP | Publisher chặn ở đăng ký/gửi |
-| SH-31 | DNS hostname đổi thành địa chỉ nội bộ | Kiểm tra tại connect ngăn SSRF |
-| SH-32 | HTTPS callback redirect sang endpoint khác | Không phát dữ liệu tới đích chưa duyệt |
-| SH-33 | Webhook receiver trả 429 | Retry bounded/backoff phù hợp |
-| SH-34 | Receiver xử lý rồi timeout trước ACK | Retry không nhân đôi tác động |
-| SH-35 | DLQ redrive khi policy/subject đổi | Không gửi dữ liệu đã mất điều kiện |
-| SH-36 | DLQ chứa payload nhạy cảm | Quyền, TTL, logging và cleanup được bảo vệ |
-| SH-37 | Vendor trả 202 cho lệnh xóa | Không tự gắn VERIFIED |
-| SH-38 | Subprocessor báo xử lý một phần | Case PARTIAL, owner và escalation |
-| SH-39 | Truy cập DSAR gồm dữ liệu hai chủ thể | Lọc/phê duyệt theo quyền tương ứng |
-| SH-40 | Restore snapshot chứa event cũ | Không tái sinh xử lý sai sau xóa/hạn chế |
-| SH-41 | Signing key rotation bình thường | Có giai đoạn chuyển tiếp được kiểm soát |
-| SH-42 | Signing key bị lộ | Revoke và ngừng chấp nhận key theo incident plan |
-| SH-43 | Network mất giữa request và ACK | Không suy ra kết quả; reconciliation/idempotency |
-| SH-44 | Tài khoản vendor bị offboard | Token/route/subscription bị vô hiệu; dữ liệu cũ theo plan |
-| SH-45 | Một mã sự kiện trùng giữa hai publisher | Namespace/dedup scope không làm mất event hợp lệ |
-| SH-46 | Schema thêm free-text hoặc attachment | Trigger privacy/security review và test |
-| SH-47 | Bên nhận đổi vùng xử lý hoặc subprocessor | Thay đổi có approval phù hợp trước luồng mới |
-| SH-48 | Nhiều event gửi nhanh gây quá tải | Backpressure, giới hạn và alert, không mất dữ liệu âm thầm |
+| SH-01 | Valid API caller, right tenant/resource/operation | Returns approved fields only |
+| SH-02 | Invalid or expired token | Returns no data |
+| SH-03 | Validly signed token with wrong audience | Denied |
+| SH-04 | Client tampers with `tenantId` | Cannot read/share other-tenant data |
+| SH-05 | User A requests User B's data | Denied per real relationship |
+| SH-06 | Request asks for out-of-allowlist field | Excess field not emitted |
+| SH-07 | Service with READ calls EXPORT | Denied |
+| SH-08 | Self-declared unapproved `purposeId` | Blocked/review |
+| SH-09 | Unregistered recipient | No API/webhook emitted |
+| SH-10 | New endpoint outside allowlist | Receives no data |
+| SH-11 | New SDK adds email/IP to event | Field schema test catches and blocks |
+| SH-12 | Event fails conditions at creation | Never enters outbound flow |
+| SH-13 | Conditions change while event queued | Re-checked before side effect |
+| SH-14 | Consent `UNKNOWN` on consent-based activity | Never treated as `GRANTED` |
+| SH-15 | `WITHDRAWN` arrives before stale `GRANTED` | Does not re-open wrong processing |
+| SH-16 | Staging token hits production vendor | Blocked or unauthorized |
+| SH-17 | Webhook lacks signature | Receiver rejects |
+| SH-18 | Signature off by one byte | Receiver rejects |
+| SH-19 | Signature uses revoked key | Receiver rejects |
+| SH-20 | Raw JSON whitespace altered post-signing | Raw-byte verification fails per scheme |
+| SH-21 | Invalid timestamp or outside authenticated freshness window | Rejected per protocol |
+| SH-22 | Validly signed event ID replayed | Side effect not re-executed |
+| SH-23 | Valid delivery arrives twice | Durable dedup executes exactly once per operation |
+| SH-24 | Two workers handle same event concurrently | Does not double unintended side effects |
+| SH-25 | Webhook arrives out of order | Never overwrites newer state illegally |
+| SH-26 | Unsupported payload schema/version | Never processed blindly |
+| SH-27 | Payload exceeds size limit | Safely rejected without logging full payload |
+| SH-28 | Sender sends GET instead of POST | Endpoint enforces method contract, no side effects |
+| SH-29 | Headers holding token/signature logged | Secret scanning/canary test detects and fixes |
+| SH-30 | Callback URL targets loopback/private IP | Publisher blocks at registration/dispatch |
+| SH-31 | DNS flips to internal IP | Connect-time IP check stops SSRF |
+| SH-32 | HTTPS callback redirects to another endpoint | No data sent to unapproved target |
+| SH-33 | Webhook receiver returns 429 | Bounded retry/backoff applied |
+| SH-34 | Receiver processes then times out before ACK | Retry does not double impact |
+| SH-35 | DLQ redriven after policy/subject change | Never sends data lacking conditions |
+| SH-36 | DLQ holds sensitive payloads | Permissions, TTLs, logging, cleanup protected |
+| SH-37 | Vendor returns 202 for deletion order | Not auto-marked `VERIFIED` |
+| SH-38 | Subprocessor reports partial execution | Case marked `PARTIAL` with owner and escalation |
+| SH-39 | DSAR access involves two subjects | Filtered/approved per matching rights |
+| SH-40 | Snapshot restore holds stale events | Never resurrects processing post-erasure/restriction |
+| SH-41 | Normal signing key rotation | Controlled overlap transition works |
+| SH-42 | Signing key compromised | Revoked and rejected per incident plan |
+| SH-43 | Network drops between request and ACK | Neither assumed; reconciled via idempotency |
+| SH-44 | Vendor account offboarded | Tokens/routes/subscriptions disabled; legacy data handled per plan |
+| SH-45 | Event ID collision across two publishers | Namespace/dedup scope does not drop valid events |
+| SH-46 | Schema adds free-text or attachments | Triggers privacy/security review and tests |
+| SH-47 | Recipient shifts region or subprocessor | Approved via change review before new flow |
+| SH-48 | Traffic burst causes overload | Backpressure, limits, and alerts prevent silent drops |
 
-### Kiểm thử có chiều sâu
+### Depth of Testing
 
-Một negative test chỉ kiểm tra HTTP status ở client chưa đủ. Khi cần chứng minh “không chia sẻ”, phải quan sát **gateway/egress, queue, producer, receiver hoặc vendor** trong phạm vi có thể xác minh. Ví dụ: API trả 403 nhưng SDK phía browser đã trực tiếp gửi dữ liệu cho vendor từ trước thì kiểm soát quyền riêng tư vẫn thất bại.
+A negative test checking only client HTTP status is insufficient. When proving "not shared," observe **gateway/egress, queues, producers, receivers, or vendors** where verifiable. For example, if the API returns 403 yet a browser SDK already pushed data directly to the vendor, the privacy control still failed.
 
-### Ghi kết quả theo bằng chứng
+### Evidence-Backed Test Reporting
 
-| Thuộc tính test | Nội dung |
+| Test Attribute | Content |
 | --- | --- |
-| test_id | Mã test, version và thời điểm |
-| integration_scope | API/webhook, event, tenant, environment |
-| precondition | Policy, role, dữ liệu synthetic, trạng thái |
-| action | Request/event và lỗi được mô phỏng |
-| expected | Kết quả trong nguồn, queue, network, receiver |
-| observed | Kết quả thực và phạm vi quan sát |
-| evidence_ref | Log metadata, trace và test artifact được bảo vệ |
-| issue_owner | Người xử lý gap |
-| status | PASS, FAIL, PARTIAL hoặc UNVERIFIED |
+| `test_id` | Test ID, version, and timestamp |
+| `integration_scope` | API/webhook, event, tenant, environment |
+| `precondition` | Policies, roles, synthetic data, states |
+| `action` | Request/event and simulated failure |
+| `expected` | Outcomes in source, queue, network, receiver |
+| `observed` | Live outcome and observation coverage |
+| `evidence_ref` | Protected metadata logs, traces, test artifacts |
+| `issue_owner` | Person fixing gaps |
+| `status` | `PASS`, `FAIL`, `PARTIAL`, or `UNVERIFIED` |
 
-Không dùng dữ liệu thật hoặc khóa thật trong bài thử trái phạm vi. Với test SSRF, xác minh bằng đích test được kiểm soát và cơ chế an toàn; tránh cố truy cập metadata service hay hệ thống production ngoài phạm vi kiểm thử được phép.
+Never use real data or live secrets in out-of-scope tests. For SSRF tests, verify against controlled test targets and safe mechanisms—never probe live cloud metadata services or out-of-scope production systems.
 
-## 38. Runbook vận hành và chỉ số giám sát
+## 38. Operations Runbook and Monitoring Metrics
 
-### 38.1. Kiểm tra thường xuyên
+### 38.1. Regular Checks
 
-| Hoạt động | Câu hỏi cần xác nhận |
+| Activity | Question to Confirm |
 | --- | --- |
-| Data flow review | Có endpoint/field/recipient mới không? |
-| Authz & scope review | Có service account hoặc token quá quyền không? |
-| Webhook signature errors | Có giả mạo, sai key, SDK thay scheme không? |
-| Queue/DLQ review | Event cũ, retry vô hạn, PII tồn đọng không? |
-| Delivery success | Có nhầm ACK với executed không? |
-| Purpose/choice drift | Dữ liệu tiếp tục gửi sau thay đổi trạng thái không? |
-| Vendor/subprocessor | Có thay đổi vai trò, đích hoặc nơi lưu không? |
-| DSAR/retention | Case cần hành động downstream có bị kẹt không? |
-| Secrets | Credential cũ, shared key, expiry và rotation ra sao? |
-| Incident | Có gap/vi phạm SLA và root cause chưa khắc phục không? |
+| Data flow review | Are there new endpoints/fields/recipients? |
+| Authz & scope review | Are service accounts or tokens over-privileged? |
+| Webhook signature errors | Spoofing, wrong keys, SDK scheme drift? |
+| Queue/DLQ review | Stale events, infinite retries, lingering PII? |
+| Delivery success | Is ACK confused with executed? |
+| Purpose/choice drift | Is data still sent after state changes? |
+| Vendor/subprocessor | Changed roles, targets, or storage regions? |
+| DSAR/retention | Are downstream action cases stuck? |
+| Secrets | Old credentials, shared keys, expiry, rotation? |
+| Incidents | Unfixed gaps/SLA misses or root causes? |
 
-### 38.2. KPI/KRI gợi ý
+### 38.2. Suggested KPIs/KRIs
 
-| Chỉ số | Diễn giải | Cảnh báo khi dùng |
+| Metric | Interpretation | Caution in Use |
 | --- | --- | --- |
-| % integration có data-sharing contract | Mức độ quản trị phạm vi | Contract có thể lỗi thời so với payload |
-| % event có field/schema allowlist | Kiểm soát dữ liệu ra ngoài | Cần test dữ liệu thật qua luồng |
-| Số recipient ngoài register | Phát hiện điểm mù | Phải điều tra chính xác vai trò |
-| Tỷ lệ signed delivery hợp lệ | Bảo vệ nguồn inbound | Không chứng minh payload hợp lệ về mục đích |
-| Duplicate side-effect rate | Idempotency và retry | Đếm cả trường hợp quan sát được |
-| DLQ age và số event quá hạn | Dữ liệu tồn đọng ngoài mục đích | Không tối ưu bằng cách xóa mù quáng sự kiện quyền |
-| % DSAR vendor outcome VERIFIED | Khả năng xử lý quyền | Không coi ACK là VERIFIED |
-| Time to detect data egress anomaly | Năng lực phát hiện chia sẻ sai | Không đánh đồng thiếu alert với không có rủi ro |
-| % schema change có review/test | Quản trị drift | Review hình thức không bảo đảm hiệu quả |
-| Số key thiếu owner/rotation | Credential hygiene | Cần đánh giá phạm vi quyền và tác động |
-| % event stop sau withdrawal theo scope | Khả năng thực thi lựa chọn | Cần kiểm tra cả queue và vendor |
+| % integrations with data-sharing contracts | Scope governance coverage | Contracts may lag live payloads |
+| % events with field/schema allowlists | Outbound data control | Must test live flow data |
+| Unregistered recipient count | Blind-spot discovery | Investigate true roles carefully |
+| Valid signed delivery rate | Inbound origin protection | Does not prove payload purpose validity |
+| Duplicate side-effect rate | Idempotency and retries | Count all observable occurrences |
+| DLQ age and overdue event count | Out-of-purpose lingering data | Do not optimize by blindly purging rights events |
+| % DSAR vendor outcomes `VERIFIED` | Rights execution capability | Never equate ACK with `VERIFIED` |
+| Time to detect egress anomalies | Mis-sharing detection speed | Zero alerts does not equal zero risk |
+| % schema changes with review/tests | Drift governance | Rubber-stamp reviews fail |
+| Keys missing owners/rotation | Credential hygiene | Assess scope and impact |
+| % events halted post-withdrawal in scope | Choice enforcement | Check queues and vendors too |
 
-### 38.3. Kịch bản runbook khi delivery trễ
+### 38.3. Runbook: Delayed Delivery
 
-1. Xác định event type, purpose, receiver và ưu tiên.
-2. Kiểm tra trạng thái policy hiện hành và phạm vi dữ liệu trong backlog.
-3. Phân biệt lỗi network, auth, schema, vendor outage, quota hay processing.
-4. Không bật fail-open hoặc gửi raw payload sang email/chat để debug.
-5. Retry giới hạn theo contract; khi quá ngưỡng, đưa vào DLQ có owner.
-6. Nếu liên quan quyền chủ thể, báo Privacy Operations để theo dõi deadline và phương án khác.
-7. Khi dịch vụ phục hồi, chỉ replay event còn được phép và đúng version.
-8. Đối chiếu kết quả và ghi residual risk, không chỉ đổi trạng thái thành DELIVERED.
+1. Identify event type, purpose, receiver, and priority.
+2. Check active policy state and data scope inside backlog.
+3. Separate network, auth, schema, vendor outage, quota, or processing errors.
+4. Never fail-open or dump raw payloads into email/chat to debug.
+5. Retry bounded per contract; move to owned DLQ past threshold.
+6. If subject-rights related, notify Privacy Operations to track deadlines and fallbacks.
+7. Upon recovery, replay only still-permitted, version-valid events.
+8. Reconcile outcomes and log residual risks instead of merely flipping status to `DELIVERED`.
 
-### 38.4. Kịch bản mất signing secret
+### 38.4. Runbook: Compromised Signing Secret
 
-Tạm dừng/giới hạn các luồng có nguy cơ, thu hồi secret bị nghi lộ, cấp key mới qua kênh an toàn, đánh giá các event trong khoảng bị ảnh hưởng, đối chiếu tác động và thông báo cho người có thẩm quyền. Không dùng thời hạn rotation thường kỳ để trì hoãn sự cố đang diễn ra.
+Pause/restrict at-risk flows, revoke the suspected secret, issue new keys via secure channels, evaluate events across the exposure window, reconcile impact, and notify authorized stakeholders. Never wait for scheduled rotation windows during active compromise.
 
-## 39. Bài tập thực hành
+## 39. Practical Exercises
 
-### Bài tập A — Webhook thống kê học viên
+### Exercise A — Learner Analytics Webhook
 
-Nền tảng học muốn dùng webhook course.completed để tính số lượt hoàn thành theo nhóm bài. Payload dự kiến chứa name, email, birth_date, course history và device ID.
+A learning platform wants to use `course.completed` webhooks to count completions per lesson group. The planned payload includes name, email, birth date, course history, and device ID.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết data-sharing contract cho activity này với field allowlist.
-2. Đề xuất phương án aggregate hoặc reference giảm dữ liệu.
-3. Chỉ ra nơi cần purpose, recipient và authorization gates.
-4. Thiết kế test khi trạng thái xử lý chưa rõ và khi schema thêm trường mới.
-5. Nêu retention và bên nhận downstream cần đánh giá.
+1. Write a data-sharing contract for this activity with a field allowlist.
+2. Propose aggregate or reference-based data reduction.
+3. Show where purpose, recipient, and authorization gates sit.
+4. Design tests for unknown processing states and schema additions.
+5. Identify retention and downstream recipients needing review.
 
-**Gợi ý:** Đừng coi việc webhook có thể gửi được mọi trường là lý do phải gửi. Hãy bắt đầu từ output kinh doanh thật sự cần.
+**Hint:** A webhook's ability to carry all fields is no reason to send them. Start from actual required business outputs.
 
-### Bài tập B — Receiver nhận webhook có chữ ký sai
+### Exercise B — Receiver Rejects Valid-Looking Webhook Signatures
 
-Một bên thanh toán gửi event tới endpoint. Receiver hiện parse JSON trước, serialize lại rồi tính HMAC, trong khi vendor ký raw body. Một developer định bỏ verify để “webhook đỡ lỗi”.
+A payment partner posts events. The receiver currently parses JSON, re-serializes it, and computes HMAC, while the vendor signs raw bodies. A developer plans to skip verification to "stop webhook errors."
 
-**Yêu cầu:** Mô tả vì sao signature mismatch xảy ra; viết thứ tự middleware an toàn, secret rotation, test bad signature, replay và duplicate. Giải thích vì sao IP allowlist hoặc URL khó đoán không tự thay verification.
+**Requirements:** Explain why signature mismatches occur; write safe middleware ordering, secret rotation, bad-signature, replay, and duplicate tests. Explain why IP allowlists or obscure URLs cannot replace verification.
 
-**Gợi ý:** Dùng raw bytes và scheme theo vendor, so chữ ký đúng cách, sau đó mới xử lý nghiệp vụ. Không giải quyết lỗi bằng cách tắt kiểm soát nguồn.
+**Hint:** Use raw bytes and exact vendor schemes, verify signatures cleanly, then process business logic. Never fix bugs by disabling origin checks.
 
-### Bài tập C — Callback URL được người dùng đăng ký
+### Exercise C — User-Registered Callback URLs
 
-Ứng dụng cho doanh nghiệp đăng ký URL nhận webhook. Một tenant nhập hostname công khai ban đầu nhưng khi delivery thì DNS trỏ về địa chỉ nội bộ. Publisher tự follow redirect.
+An app lets enterprise admins register webhook URLs. One tenant inputs a public hostname that later resolves internally at delivery time, and the publisher follows redirects.
 
-**Yêu cầu:** Vẽ ranh giới mạng, giải thích SSRF, đề xuất kiểm tra cả lúc đăng ký và lúc connect, chính sách redirect/egress, negative tests có kiểm soát và audit destination.
+**Requirements:** Draw network boundaries, explain SSRF, propose checks at both registration and connect time, redirect/egress policies, safe negative tests, and destination audits.
 
-**Gợi ý:** Chỉ kiểm tra string URL hoặc DNS một lần không đủ; cần xác định IP đích tại connect và hạn chế route thực tế.
+**Hint:** Validating URL strings or DNS once is insufficient; verify target IPs at connect time and restrict live routes.
 
-### Bài tập D — Rút lựa chọn sau khi đã enqueue
+### Exercise D — Choice Withdrawn After Enqueue
 
-09:00 event quảng cáo của user demo được tạo khi điều kiện phù hợp. 10:00 người đó WITHDRAWN. 23:00 worker dùng bản consent cache cũ, chuẩn bị đẩy sang vendor.
+09:00: demo user's ad event is queued while conditions hold. 10:00: user status becomes `WITHDRAWN`. 23:00: worker uses stale consent cache and prepares to push to vendor.
 
-**Yêu cầu:** Thiết kế policy version/recheck, TTL, xử lý message stale, cách ngăn duplicate và cách phân biệt việc ngừng quảng cáo với hoạt động học tập độc lập.
+**Requirements:** Design policy versioning/re-checks, TTLs, stale-message handling, duplicate prevention, and separating marketing stops from independent learning activities.
 
-**Gợi ý:** Một token service hợp lệ không có nghĩa activity vẫn đủ điều kiện; tránh replay backlog trái scope.
+**Hint:** A valid service token does not mean the activity remains eligible; avoid replaying out-of-scope backlogs.
 
-### Bài tập E — Xóa dữ liệu ở ba bên
+### Exercise E — Erasure Across Three Parties
 
-Tổ chức đã gửi hồ sơ cho processor A, A dùng subprocessor B, còn warehouse nội bộ có dữ liệu dẫn xuất. Người dùng yêu cầu xóa phần hồ sơ được xem xét hợp lệ. API A trả HTTP 202 cho instruction.
+Organization sent profiles to Processor A, A uses Subprocessor B, and the internal warehouse holds derived data. User requests valid partial erasure. A's API returns HTTP 202.
 
-**Yêu cầu:** Lập ma trận dữ liệu–bên nhận, phân vai, quy trình xác minh, trạng thái SENT/ACK/EXECUTED/VERIFIED và cách xử lý backup. Nêu phần ngoại lệ/retention cần Privacy/Legal quyết định.
+**Requirements:** Build a data–recipient matrix, role splits, verification workflow, `SENT`/`ACK`/`EXECUTED`/`VERIFIED` states, and backup handling. Identify retention exceptions needing Privacy/Legal decisions.
 
-**Gợi ý:** HTTP 202 không đủ để đóng case. Không gửi dữ liệu người khác hoặc xóa mọi chứng từ mà chưa xem điều kiện.
+**Hint:** HTTP 202 is insufficient to close cases. Never disclose others' data or wipe required legal records unreviewed.
 
-### Bài tập F — API xuất hồ sơ nhầm tenant
+### Exercise F — API Exporting Wrong Tenant's Profiles
 
-SaaS cho phép giáo viên xem tiến độ học viên. Endpoint nhận tenantId từ client, nhưng service account có quyền đọc toàn bộ database. Hai tenant dùng cùng studentId.
+A SaaS lets teachers view learner progress. The endpoint takes `tenantId` from the client, while the service account can read the whole DB. Two tenants reuse the same `studentId`.
 
-**Yêu cầu:** Thiết kế trusted actor–tenant binding, row/field policy, six negative tests, audit và cách điều tra các lần export trước khi sửa lỗi.
+**Requirements:** Design trusted actor–tenant binding, row/field policies, six negative tests, auditing, and investigation of prior exports before patching.
 
-**Gợi ý:** Cùng một ID không chứng minh dữ liệu thuộc tenant đúng. Test bằng hai tenant và học viên giả.
+**Hint:** Identical IDs do not prove tenant ownership. Test with two tenants and synthetic learners.
 
-### Bài tập G — Vendor AI mở thêm mục đích
+### Exercise G — AI Vendor Adds a New Purpose
 
-Một API tóm tắt ticket sau bản cập nhật bắt đầu lưu nội dung để training. Vendor thông báo sẽ chuyển dữ liệu tới một subprocessor ở vùng mới.
+After an update, a ticket-summarization API begins saving content for training. The vendor announces moving data to a subprocessor in a new region.
 
-**Yêu cầu:** Viết change request: purpose, role, dữ liệu, chủ thể, nơi lưu, retention, hợp đồng, quyền, PIA/DPIA nếu cần và test. Đề xuất phương án tránh gửi raw ticket cho đến khi đánh giá đạt.
+**Requirements:** Draft a change request covering purpose, role, data, subjects, storage locations, retention, contracts, rights, PIA/DPIA if needed, and tests. Propose avoiding sending raw tickets until review passes.
 
-**Gợi ý:** Không mặc định điều khoản cũ và SSL đã đủ cho mục đích training mới.
+**Hint:** Never assume legacy terms and SSL suffice for a new training purpose.
 
-### Bài tập H — Lỗi retry/timeout khi gửi thông báo
+### Exercise H — Retry/Timeout Errors During Alert Delivery
 
-Publisher gửi một webhook đã có chữ ký, receiver thực hiện cập nhật thành công nhưng bị timeout trước khi trả ACK. Publisher gửi lại; hai worker xử lý cùng event song song.
+Publisher sends a signed webhook; receiver updates cleanly yet times out before returning ACK. Publisher retries; two workers process the same event concurrently.
 
-**Yêu cầu:** Thiết kế durable inbox, transaction/unique key, trạng thái xử lý, idempotent side effect, retry bounded và DLQ; giải thích khi nào ACK phải được gửi.
+**Requirements:** Design a durable inbox, unique keys/transactions, processing states, idempotent side effects, bounded retries, and DLQs; explain when ACKs must be sent.
 
-**Gợi ý:** Check event ID trong RAM không đủ; cần durable record và xử lý race ở backend.
+**Hint:** Checking event IDs in RAM fails; persist durably and handle backend races.
 
-### Thang đánh giá
+### Grading Rubric
 
-Chấm mỗi tiêu chí **0 = thiếu; 1 = có ý nhưng không có test/owner; 2 = có phạm vi, điều kiện, owner và bằng chứng**:
+Score each criterion **0 = missing; 1 = idea present without tests/owner; 2 = clear scope, conditions, owner, and evidence**:
 
-| Tiêu chí | Đạt mức 2 khi |
+| Criterion | Level 2 Achieved When |
 | --- | --- |
-| Mục đích và bên nhận | Định nghĩa activity, role, scope, recipient/subprocessor |
-| Data minimization | Có field/subject/tenant allowlist và phương án ít dữ liệu hơn |
-| API/webhook security | Có identity, authz, signature, SSRF/replay controls phù hợp |
-| Vận hành bất đồng bộ | Có retry, idempotency, ordering, queue/DLQ và reconciliation |
-| Quyền và vòng đời | Có consent/conditions, DSAR, retention, deletion và offboarding |
-| Testing và trách nhiệm | Negative tests tại điểm side effect, audit, escalation |
+| Purpose and recipients | Defines activities, roles, scope, recipients/subprocessors |
+| Data minimization | Has field/subject/tenant allowlists and lower-data options |
+| API/webhook security | Appropriate identity, authz, signatures, SSRF/replay controls |
+| Async operations | Retries, idempotency, ordering, queues/DLQs, reconciliation |
+| Rights and lifecycle | Consent/conditions, DSAR, retention, deletion, offboarding |
+| Testing and accountability | Negative tests at side-effect points, audits, escalations |
 
-Mục tiêu tự học gợi ý **10/12 điểm**, không phải chứng nhận tuân thủ hoặc phê duyệt phát hành.
+Self-study target **10/12 points**; this is not compliance certification or release approval.
 
-## 40. Checklist trước khi mở API hoặc webhook chứa dữ liệu cá nhân
+## 40. Pre-Launch Checklist for APIs or Webhooks Carrying Personal Data
 
-### Nhu cầu và quản trị
+### Need and Governance
 
-- [ ] Có mục đích hoạt động và đầu ra cụ thể, được Data Owner/Product xác nhận.
-- [ ] Quyền và điều kiện xử lý được đánh giá bởi người có thẩm quyền.
-- [ ] Có bên nhận, vai trò theo hoạt động, subprocessor và nơi xử lý/truy cập được kiểm tra.
-- [ ] Data-sharing contract liệt kê event/operation, field allowlist và scope.
-- [ ] Những trường không cần, dữ liệu tự do và dữ liệu nhiều chủ thể được loại khỏi payload nếu không có căn cứ.
-- [ ] Có DPA/thỏa thuận hoặc cơ chế tương ứng khi cần; trách nhiệm quyền, incident, retention rõ.
-- [ ] Luồng dữ liệu xuyên biên giới đã được xem xét khi liên quan.
+- [ ] Specific activity purpose and output confirmed by Data Owner/Product.
+- [ ] Permissions and processing conditions assessed by authorized personnel.
+- [ ] Recipients, per-activity roles, subprocessors, and processing/access locations verified.
+- [ ] Data-sharing contract lists events/operations, field allowlists, and scope.
+- [ ] Unneeded fields, free text, and multi-subject data stripped unless justified.
+- [ ] DPA/agreements or equivalent mechanisms ready where needed; rights, incident, retention duties clear.
+- [ ] Cross-border flows reviewed where relevant.
 
-### Authentication, authorization và chia sẻ
+### Authentication, Authorization, and Sharing
 
-- [ ] API caller/workload identity được xác minh, không dùng shared admin token.
-- [ ] Token có issuer, audience, expiry, scope và environment binding phù hợp.
-- [ ] Authorization kiểm tra tại server theo tenant, subject, resource, field và operation.
-- [ ] Quyền READ không tự đồng nghĩa quyền EXPORT/SHARE.
-- [ ] Purpose và conditions được kiểm tra ở nơi side effect xảy ra.
-- [ ] Endpoint, tenant và recipient thuộc allowlist, có egress control.
-- [ ] HTTPS/TLS certificate validation, key/secrets lifecycle và rotation đã được review.
+- [ ] API caller/workload identities verified; no shared admin tokens.
+- [ ] Tokens bind issuer, audience, expiry, scope, and environment.
+- [ ] Server-side authorization checks tenant, subject, resource, field, and operation.
+- [ ] READ permissions never imply EXPORT/SHARE.
+- [ ] Purposes and conditions checked right where side effects occur.
+- [ ] Endpoints, tenants, and recipients sit on allowlists with egress controls.
+- [ ] HTTPS/TLS certificate validation, key/secret lifecycles, and rotation reviewed.
 
-### Webhook outbound
+### Outbound Webhooks
 
-- [ ] Subscription có owner, event types, purpose, recipient, endpoint và TTL.
-- [ ] Payload được tối thiểu hóa trước khi đi vào outbox/queue.
-- [ ] URL đăng ký và IP lúc connect có kiểm soát SSRF/DNS rebinding.
-- [ ] Redirect sang đích khác không được cho qua ngoài phạm vi phê duyệt.
-- [ ] Event được ký/xác thực theo scheme của bên nhận đã thỏa thuận.
-- [ ] Retry giới hạn, có backoff, xử lý status và DLQ phù hợp.
-- [ ] Điều kiện xử lý được recheck trước khi phát event trễ nếu cần.
+- [ ] Subscriptions have owners, event types, purposes, recipients, endpoints, and TTLs.
+- [ ] Payloads minimized before entering outboxes/queues.
+- [ ] Registered URLs and connect-time IPs enforce SSRF/DNS rebinding defenses.
+- [ ] Redirects to unapproved targets blocked.
+- [ ] Events signed/authenticated per agreed recipient scheme.
+- [ ] Bounded retries, backoff, status handling, and DLQs configured.
+- [ ] Processing conditions re-checked before dispatching delayed events where needed.
 
-### Webhook inbound
+### Inbound Webhooks
 
-- [ ] Không tin callback chỉ vì biết URL; verify raw body/signature hoặc cơ chế tương đương được phê duyệt.
-- [ ] Kiểm tra freshness/replay khi protocol cung cấp yếu tố được xác thực.
-- [ ] Signature verify dùng secret/key đúng subscription và constant-time comparison.
-- [ ] Giới hạn method/content type, payload size, rate; schema validation trước xử lý.
-- [ ] Xác minh tenant, resource, activity và business state; không cập nhật theo claim tự khai.
-- [ ] Dedup/idempotency bền vững, bảo vệ race và event out-of-order.
-- [ ] Chỉ ACK đúng khi đã nhận bền vững hoặc theo contract, không đánh đồng ACK với nghiệp vụ.
+- [ ] Callbacks never trusted by URL alone; verify raw body/signatures or approved equivalents.
+- [ ] Freshness/replay checked when protocol provides authenticated factors.
+- [ ] Signature checks use exact subscription secrets/keys and constant-time comparison.
+- [ ] Method/content type, payload size, and rates restricted; schemas validated before handling.
+- [ ] Tenant, resource, activity, and business state verified; never update from unverified claims.
+- [ ] Durable dedup/idempotency protects against races and out-of-order arrivals.
+- [ ] ACK only after durable acceptance or per contract; never equate ACK with business completion.
 
-### Privacy và vòng đời
+### Privacy and Lifecycle
 
-- [ ] Dữ liệu trong log, DLQ, cache, warehouse, vendor, backup có owner và retention phù hợp.
-- [ ] Consent/choice đổi được phản ánh ở producer, queue, worker và bên nhận khi áp dụng.
-- [ ] Có kênh hỗ trợ quyền chủ thể, trạng thái per-system và xử lý ngoại lệ.
-- [ ] Data deletion/retention không bị event cũ hoặc restore làm vô hiệu hóa.
-- [ ] Khi vendor offboard, token/subscription bị thu hồi, dữ liệu trả/xóa và kết quả được kiểm tra.
-- [ ] Thay đổi field/endpoint/vendor/schema/region/AI purpose kích hoạt review.
+- [ ] Data in logs, DLQs, caches, warehouses, vendors, and backups has owners and retention.
+- [ ] Consent/choice changes propagate across producers, queues, workers, and recipients where applicable.
+- [ ] Channels support subject rights, per-system states, and exception handling.
+- [ ] Deletions/retention cannot be undone by stale events or restores.
+- [ ] Vendor offboarding revokes tokens/subscriptions, handles data return/deletion, and verifies outcomes.
+- [ ] Field/endpoint/vendor/schema/region/AI purpose changes trigger re-review.
 
-### Chứng cứ và sẵn sàng vận hành
+### Evidence and Operational Readiness
 
-- [ ] Có test sai tenant, sai quyền, sai field, sai recipient và policy outage.
-- [ ] Có test chữ ký giả, key revoke, replay, duplicate, out-of-order và timeout.
-- [ ] Có test SSRF/redirect theo môi trường kiểm thử an toàn.
-- [ ] Có log metadata, alert và runbook xử lý sự cố; không lưu token/raw PII tùy tiện.
-- [ ] Kết quả SENT/ACK/EXECUTED/VERIFIED được phân biệt rõ.
-- [ ] Có owner và quy trình xử lý FAIL/PARTIAL/UNVERIFIED, không tự gắn PASS.
+- [ ] Tests cover wrong tenant, wrong permissions, excess fields, wrong recipients, and policy outages.
+- [ ] Tests cover forged signatures, revoked keys, replays, duplicates, out-of-order events, and timeouts.
+- [ ] Safe controlled SSRF/redirect tests run within authorized bounds.
+- [ ] Metadata logs, alerts, and incident runbooks active; no casual logging of tokens/raw PII.
+- [ ] `SENT`/`ACK`/`EXECUTED`/`VERIFIED` states separated cleanly.
+- [ ] Owners and workflows handle `FAIL`/`PARTIAL`/`UNVERIFIED` rather than stamping `PASS`.
 
-### Chuỗi truy vết bắt buộc
+### Mandatory Traceability Chain
 
-Một reviewer độc lập phải lần theo được:
+An independent reviewer must be able to trace:
 
-**Business need → Purpose/conditions → Subject/dataset/fields → Caller authorization → Recipient/subprocessor → API/webhook contract → Signature/transport → Delivery/retry → Processing outcome → Retention/DSAR → Evidence/owner**.
+**Business need → Purpose/conditions → Subjects/dataset/fields → Caller authorization → Recipients/subprocessors → API/webhook contract → Signatures/transport → Delivery/retries → Processing outcome → Retention/DSAR → Evidence/owner**.
 
-Nếu thiếu một mắt xích, ghi **chưa xác minh** và chủ sở hữu khắc phục; không tự kết luận hợp lệ chỉ vì HTTP request thành công.
+If any link is missing, mark **unverified** with a remediation owner; never conclude compliance merely because HTTP requests succeeded.
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-Check Questions
 
-1. API và webhook khác nhau ở đâu về người khởi tạo và thời điểm?
-2. Vì sao một response HTTP 200 chưa chứng minh chia sẻ dữ liệu đúng mục đích?
-3. Khi nào một reference hoặc event ID vẫn có thể là dữ liệu cá nhân?
-4. Vì sao không được tin tenantId và purposeId do client tự khai?
-5. Authentication, authorization và processing conditions khác nhau ra sao?
-6. Một service có quyền đọc nội bộ có mặc nhiên được xuất dữ liệu sang vendor không?
-7. Field allowlist và schema version hỗ trợ data minimization thế nào?
-8. Những nhóm người nào có thể xuất hiện trong một payload đơn hàng?
-9. Khi publisher cho đăng ký callback URL, SSRF có thể xảy ra như thế nào?
-10. Vì sao cần kiểm tra địa chỉ IP tại thời điểm kết nối, không chỉ lúc lưu URL?
-11. Vì sao HTTPS không thay thế chữ ký webhook?
-12. Vì sao chữ ký hợp lệ không chứng minh hoạt động xử lý hợp pháp?
-13. Raw body quan trọng gì trong xác minh chữ ký của một số provider?
-14. Timestamp/event ID cần được xác thực như thế nào để có ý nghĩa chống replay?
-15. Replay tấn công khác retry hợp lệ ra sao?
-16. Idempotency cần bền vững và chống race vì sao?
-17. Một event tới sai thứ tự có thể gây hậu quả gì sau withdrawal?
-18. Vì sao cần recheck điều kiện trước khi worker gửi sự kiện đã chờ lâu?
-19. DLQ có thể tạo rủi ro quyền riêng tư nào?
-20. Khi vendor trả 202 cho lệnh xóa, hệ thống nên ghi trạng thái gì?
-21. Dữ liệu sau khi gửi qua webhook có thể tồn tại ở những nơi nào?
-22. Khi có hai chủ thể trong một hồ sơ, DSAR export cần lưu ý gì?
-23. Việc vendor thêm subprocessor ảnh hưởng điều kiện quản trị ra sao?
-24. Tại sao token staging không được dùng cho production vendor?
-25. Một webhook được ký có đủ chống SSRF khi publisher gửi outbound không?
-26. Vì sao một thay đổi SDK minor có thể cần đánh giá lại quyền riêng tư?
-27. Những dữ kiện nào cần khi điều tra rò qua API/webhook?
-28. Ai quyết định điều kiện xử lý, ai triển khai authz và ai kiểm chứng kết quả?
-29. Một KPI delivery success 100% có thể bỏ sót rủi ro gì?
-30. Khi nào cần dừng luồng chia sẻ hoặc chuyển Privacy/Legal để đánh giá?
+1. How do APIs and webhooks differ in initiator and timing?
+2. Why does an HTTP 200 response not prove personal data sharing aligns with purpose?
+3. When can a reference or event ID still constitute personal data?
+4. Why should client-declared `tenantId` and `purposeId` never be trusted?
+5. How do authentication, authorization, and processing conditions differ?
+6. Is a service with internal read permissions automatically allowed to export data to a vendor?
+7. How do field allowlists and schema versions support data minimization?
+8. Which groups of individuals might appear inside an order payload?
+9. When publishers allow registering callback URLs, how can SSRF arise?
+10. Why check IP addresses at connect time, not only when saving the URL?
+11. Why does HTTPS not replace webhook signatures?
+12. Why does a valid signature not prove lawful processing?
+13. Why do raw bodies matter for signature verification with certain providers?
+14. How must timestamps/event IDs be authenticated to meaningfully prevent replays?
+15. How do replay attacks differ from legitimate retries?
+16. Why must idempotency be durable and race-safe?
+17. What harm can an out-of-order event cause after withdrawal?
+18. Why re-check conditions before workers emit long-queued events?
+19. What privacy risks can DLQs introduce?
+20. When a vendor returns 202 for a deletion order, what status should the system record?
+21. Where can data persist after being sent via webhook?
+22. When two subjects appear in one record, what must DSAR exports watch out for?
+23. How does a vendor adding a subprocessor impact governance conditions?
+24. Why must staging tokens never call production vendors?
+25. Is a signed webhook enough to stop SSRF when a publisher sends outbound requests?
+26. Why might a minor SDK update require privacy re-assessment?
+27. What facts are needed when investigating an API/webhook leak?
+28. Who decides processing conditions, who builds authz, and who verifies outcomes?
+29. What risks might a 100% delivery-success KPI overlook?
+30. When must a sharing flow stop or escalate to Privacy/Legal for review?
 
-**Gợi ý trả lời:** API/webhook là phương tiện kỹ thuật; phải có purpose, subject, data, scope, recipient, conditions và ownership rõ. Bảo mật cần cả TLS, identity, field/tenant authz, xác minh nguồn và kiểm soát gửi ra. Hệ thống phân tán yêu cầu idempotency, replay protection theo protocol, ordering và recheck khi điều kiện đổi. DSAR, retention và incident cần biết cả downstream/vendor/subprocessor, đối chiếu outcome thay vì chỉ tin ACK. Không dùng một chứng nhận bảo mật hoặc HTTP 200 làm kết luận tuân thủ pháp lý.
+**Answer guidance:** APIs and webhooks are technical conduits; they require explicit purposes, subjects, data, scope, recipients, conditions, and ownership. Security needs TLS, identity, field/tenant authz, origin verification, and egress controls. Distributed systems need idempotency, protocol-aligned replay protection, ordering, and re-checks when conditions shift. DSARs, retention, and incidents require tracking downstream/vendors/subprocessors and reconciling outcomes rather than trusting ACKs. Never treat a security badge or HTTP 200 as legal compliance.
 
-## 42. Tài liệu tham khảo
+## 42. References
 
-1. **OWASP Webhook Security Cheat Sheet** — hướng dẫn kiểm soát hai chiều publisher/subscriber, chữ ký, replay, duplicate, SSRF, secrets, rate limits và logging: [OWASP Webhook Security](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html).
-2. **OWASP API Security Project** — các nhóm rủi ro như object-level authorization, function-level authorization, data exposure và quản trị API: [OWASP API Security](https://owasp.org/www-project-api-security/).
-3. **OWASP Cheat Sheet Series** — thực hành REST, OAuth, authentication, logging, SSRF và secrets management: [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/).
-4. **IETF RFC 9421 — HTTP Message Signatures** — cơ chế ký và xác minh những thành phần của HTTP message, hữu ích khi cần message authenticity/integrity: [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421).
-5. **IETF RFC 6749, RFC 6750** — OAuth 2.0 Authorization Framework và Bearer Token Usage; khi triển khai cần kiểm tra profile, tiêu chuẩn và hướng dẫn bảo mật hiện hành: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749), [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750).
-6. **CloudEvents** — tham khảo mô hình metadata sự kiện cho hệ thống hướng sự kiện; không tự giải quyết quyền riêng tư hoặc xác thực: [CloudEvents](https://cloudevents.io/).
-7. **NIST Privacy Framework** — định hướng quản lý rủi ro quyền riêng tư cho hoạt động xử lý/chia sẻ: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
-8. **EU GDPR, Regulation (EU) 2016/679** — các nguyên tắc xử lý, trách nhiệm của các bên, bảo vệ dữ liệu theo thiết kế, quyền chủ thể và chuyển dữ liệu khi áp dụng: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
-9. **Pháp luật Việt Nam về bảo vệ dữ liệu cá nhân** — cần kiểm tra bản có hiệu lực và văn bản hướng dẫn, quy định chuyên ngành liên quan tới vai trò, mục đích, điều kiện, chia sẻ, xử lý xuyên biên giới và quyền: [Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/), [Công báo Chính phủ](https://congbao.chinhphu.vn/).
+1. **OWASP Webhook Security Cheat Sheet** — two-way publisher/subscriber controls, signatures, replays, duplicates, SSRF, secrets, rate limits, and logging: [OWASP Webhook Security](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html).
+2. **OWASP API Security Project** — object-level authorization, function-level authorization, data exposure, and API governance risks: [OWASP API Security](https://owasp.org/www-project-api-security/).
+3. **OWASP Cheat Sheet Series** — REST, OAuth, authentication, logging, SSRF, and secrets management practices: [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/).
+4. **IETF RFC 9421 — HTTP Message Signatures** — signing and verifying HTTP message components for authenticity/integrity: [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421).
+5. **IETF RFC 6749, RFC 6750** — OAuth 2.0 Authorization Framework and Bearer Token Usage; verify current profiles, standards, and security guidance upon implementation: [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749), [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750).
+6. **CloudEvents** — event metadata model reference for event-driven systems; does not resolve privacy or authentication itself: [CloudEvents](https://cloudevents.io/).
+7. **NIST Privacy Framework** — privacy risk governance guidance for processing/sharing activities: [NIST Privacy Framework](https://www.nist.gov/privacy-framework).
+8. **EU GDPR, Regulation (EU) 2016/679** — processing principles, party obligations, data protection by design, subject rights, and transfers where applicable: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+9. **Vietnamese Personal Data Protection Laws** — verify currently effective statutes, implementing decrees, and sector regulations on roles, purposes, conditions, sharing, cross-border processing, and rights: [Government Portal](https://vanban.chinhphu.vn/), [Official Gazette](https://congbao.chinhphu.vn/).
 
-**Cách dùng nguồn:** Protocol và tài liệu security hỗ trợ thiết kế/kiểm chứng; luật và hướng dẫn chính thức xác định nghĩa vụ trong từng bối cảnh. Khi có nhiều bên nhận hoặc chế độ pháp lý, không bê nguyên một mẫu DPA, một công thức HMAC hoặc một khung retention để tự kết luận đủ điều kiện chia sẻ.
+**How to use sources:** Protocols and security guides support design/verification; official laws and guidance determine obligations in context. Across multiple recipients or legal regimes, never copy-paste one DPA template, one HMAC formula, or one retention schedule to self-certify sharing eligibility.
 
-## 43. Tổng kết: chia sẻ dữ liệu phải kiểm chứng được
+## 43. Summary: Data Sharing Must Be Verifiable
 
-**API và webhook không phải lối tắt để tự do dùng lại dữ liệu cá nhân.** Mỗi luồng cần có hoạt động và mục đích được xác định, bên nhận đúng, dữ liệu tối thiểu, quyền người gọi và quyền xử lý được kiểm tra, cơ chế bảo vệ kênh và sự kiện, cách ứng xử với lỗi/duplicate/replay cùng trách nhiệm đối với dữ liệu sau khi đã chia sẻ.
+**APIs and webhooks are not shortcuts to freely reuse personal data.** Every flow needs a defined activity and purpose, the right recipient, minimal data, verified caller and processing permissions, channel and event protections, safe error/duplicate/replay handling, and accountability for data post-sharing.
 
-Trong công việc tiếp theo, chọn **một API outbound và một webhook inbound/outbound** đang có hoặc giả lập, vẽ đầy đủ data flow và trust boundary, lập field/recipient contract, viết **ít nhất tám negative tests**, thử một trường hợp **event đến trùng/sai thứ tự**, mô phỏng **withdrawal hoặc yêu cầu xóa**, rồi đối chiếu trạng thái **SENT → ACKNOWLEDGED → EXECUTED → VERIFIED** tại những nơi phù hợp.
+Next, pick **one outbound API and one inbound/outbound webhook** (live or simulated), map full data flows and trust boundaries, draft field/recipient contracts, write **at least eight negative tests**, test a **duplicate/out-of-order event**, simulate a **withdrawal or erasure request**, and reconcile **SENT → ACKNOWLEDGED → EXECUTED → VERIFIED** across relevant systems.
 
-Nếu có thể chứng minh dữ liệu **không bị gửi đến người nhận sai hoặc quá phạm vi**, event giả không kích hoạt tác vụ, retry không lặp side effect, sự thay đổi quyền được áp dụng ở worker/vendor và mọi điểm chưa xác minh đều có owner, bạn đã đưa *Privacy by Design* thành **một năng lực chia sẻ dữ liệu qua API và webhook có trách nhiệm, an toàn và giải trình được**.
+If you can prove data **cannot go to wrong recipients or exceed scope**, forged events trigger no actions, retries never duplicate side effects, permission changes enforce across workers/vendors, and unverified gaps carry owners, you have turned *Privacy by Design* into **a responsible, secure, and accountable API and webhook data-sharing capability**.

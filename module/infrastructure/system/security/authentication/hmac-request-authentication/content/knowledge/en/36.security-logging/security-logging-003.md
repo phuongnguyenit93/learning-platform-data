@@ -1,111 +1,111 @@
-# Log client ID an toàn trong hệ thống xác thực HTTP request bằng HMAC
+# Securely Logging Client IDs in HMAC HTTP Request Authentication Systems
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong hệ thống tích hợp máy gọi máy, client gửi HTTP request kèm chữ ký HMAC được tạo từ **shared secret** và một **canonical request** theo hợp đồng ký. Canonical request có thể bảo vệ HTTP method, URI, query, các header được chọn và body hoặc body digest. Server xác minh MAC, kiểm tra timestamp/nonce để chống replay, tra key còn hiệu lực khi rotation, rồi mới xác định client và quyết định quyền truy cập.
+In machine-to-machine integrations, clients send HTTP requests accompanied by an HMAC signature computed from a **shared secret** and a **canonical request** per the signing contract. The canonical request may protect the HTTP method, URI, query, selected headers, and body or body digest. The server verifies the MAC, checks timestamp/nonce against replay, looks up an active key during rotation, and only then identifies the client and makes access-control decisions.
 
-Khi một request thất bại hoặc xuất hiện dấu hiệu tấn công, đội vận hành cần trả lời được: **client nào đã thực hiện request, bằng chứng xác thực có hợp lệ không, endpoint nào bị gọi và kết quả phân quyền ra sao?** Vì vậy, ghi log client ID là một phần quan trọng của chương **Security logging** trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`.
+When a request fails or shows signs of attack, operations teams must answer: **which client made the request, was the authentication proof valid, which endpoint was called, and what was the authorization result?** Thus, logging the client ID is a vital part of the **Security logging** chapter in the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module.
 
-Tuy nhiên, giá trị `X-Client-Id` hoặc `X-Key-Id` do phía gọi tự khai báo **chưa chứng minh danh tính**. Ghi chúng như danh tính đã xác thực sẽ làm sai audit trail và có thể giúp kẻ tấn công tạo log giả về client khác.
+However, a self-declared `X-Client-Id` or `X-Key-Id` value from the caller **does not prove identity**. Logging it as a verified identity corrupts the audit trail and can allow attackers to forge log entries implicating another client.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt `clientId` đã xác thực với key ID, tenant ID, request ID và header do client tự khai.
-- Xác định **thời điểm an toàn** để log client ID trong luồng xác minh HMAC.
-- Thiết kế sự kiện audit có cấu trúc cho xác thực thành công, thất bại và từ chối phân quyền.
-- Tránh log secret, signature, canonical request chứa dữ liệu nhạy cảm, nonce và thông tin có thể hỗ trợ replay.
-- Tích hợp logging với Spring MVC, Spring WebFlux, MDC và Reactor Context theo vòng đời request.
-- Kiểm thử an toàn của log khi có proxy/gateway, nhiều key trong rotation, request bị sửa và nonce lặp.
+- Distinguish a verified `clientId` from a key ID, tenant ID, request ID, and client-asserted headers.
+- Identify the **safe moment** to log the client ID in the HMAC verification flow.
+- Design structured audit events for authentication success, failure, and authorization denial.
+- Avoid logging secrets, signatures, canonical requests containing sensitive data, nonces, and replay-enabling details.
+- Integrate logging with Spring MVC, Spring WebFlux, MDC, and Reactor Context following the request lifecycle.
+- Test log safety across proxies/gateways, multiple keys in rotation, tampered requests, and repeated nonces.
 
-## 2. Client ID là gì và khác Key ID như thế nào?
+## 2. What Is a Client ID and How Does It Differ from a Key ID?
 
-Đặt ví dụ: hệ thống quản lý đơn hàng cho hai đối tác gọi API bằng HMAC.
+Consider an order-management system serving two partners calling an HMAC-protected API.
 
-| Khái niệm | Ý nghĩa | Ví dụ | Được tin khi nào? |
+| Concept | Meaning | Example | When Is It Trusted? |
 | --- | --- | --- | --- |
-| `clientId` | Danh tính ứng dụng/đối tác được server đăng ký | `partner-reporting` | **Sau khi** xác minh signature và ánh xạ từ key registry đáng tin |
-| `keyId` | Mã định vị phiên bản khóa dùng để tra secret | `reporting-key-v2` | Ban đầu chỉ là **gợi ý tra cứu** do client cung cấp |
-| `tenantId` | Phạm vi dữ liệu của client | `tenant-a` | Khi lấy từ registry/policy sau xác thực |
-| `requestId` | ID dùng liên kết các log của một request | `req-73a4` | Khi do hệ thống phát sinh hoặc được gateway tin cậy chuẩn hóa |
-| `traceId` | Mã theo dõi luồng gọi qua nhiều dịch vụ | `a91f...` | Dùng để liên kết trace; **không** chứng minh danh tính |
-| `authority` | Quyền truy cập do server cấp | `ORDER_READ` | Sau khi tra chính sách của client đã xác thực |
-| `X-Client-Id` | Header ứng dụng tự khai nếu API có dùng | `partner-reporting` | Không phải danh tính đã xác thực chỉ vì header có giá trị này |
+| `clientId` | Application/partner identity registered on the server | `partner-reporting` | **After** verifying the signature and mapping from a trusted key registry |
+| `keyId` | Key version locator used to look up the secret | `reporting-key-v2` | Initially only a **lookup hint** provided by the client |
+| `tenantId` | Data isolation scope of the client | `tenant-a` | When retrieved from registry/policy post-authentication |
+| `requestId` | ID used to correlate logs of a single request | `req-73a4` | When server-generated or normalized by a trusted gateway |
+| `traceId` | Cross-service call-flow tracking ID | `a91f...` | Used to link traces; does **not** prove identity |
+| `authority` | Server-granted access permission | `ORDER_READ` | After looking up policies for the authenticated client |
+| `X-Client-Id` | Self-declared application header if used by the API | `partner-reporting` | Not an authenticated identity merely because the header holds this value |
 
-Một client có thể sở hữu **nhiều key** trong thời gian key rotation:
+A single client can own **multiple keys** during key rotation:
 
 ```text
 clientId: partner-reporting
 tenantId: tenant-a
 keys:
-  - reporting-key-v1   # Đang hết hạn hoặc đã thu hồi
-  - reporting-key-v2   # Đang hoạt động
+  - reporting-key-v1   # Expiring or revoked
+  - reporting-key-v2   # Active
 permissions:
   - ORDER_READ
 ```
 
-Hai key khác nhau vẫn có thể xác thực về **cùng một client**. Vì thế log `clientId` được server xác minh giúp điều tra hành vi xuyên các lần rotation, còn `keyId` chỉ là thông tin liên quan lifecycle của credential. Nếu cần điều tra key version, có thể ghi **mã tham chiếu key nội bộ** theo chính sách truy cập log; không nên công khai key ID hay trạng thái tồn tại của key trong response lỗi.
+Two distinct keys can still authenticate as the **same client**. Consequently, logging the server-verified `clientId` enables tracking behavior across rotations, whereas `keyId` reflects credential lifecycle metadata. If investigating key versions is necessary, you may record an **internal key reference** subject to log access policies; avoid exposing raw key IDs or key existence status in error responses.
 
-**Nguyên tắc:** một chuỗi xuất hiện trong HTTP header chưa phải là danh tính an toàn để log với nhãn `authenticated_client_id`.
+**Principle:** a string appearing in an HTTP header is never a safe identity to log under the `authenticated_client_id` label.
 
-## 3. Ranh giới tin cậy của client ID
+## 3. Trust Boundary of the Client ID
 
 ```mermaid
 flowchart TD
-    A["HTTP request + key ID + signature"] --> B["Parse HTTP và canonical request"]
-    B --> C{"HMAC, timestamp, nonce,\ntrạng thái key hợp lệ?"}
-    C -- "Không" --> X["Auth failure event\nclient_ref = unknown"]
-    C -- "Có" --> D["Registry: key → clientId, tenantId"]
-    D --> E["Authentication đã xác thực"]
-    E --> F["Log auth.success\nclient_ref đã kiểm chứng"]
-    F --> G{"Đủ authority và đúng tenant?"}
-    G -- "Không" --> H["Log authz.denied\nclient_ref đã kiểm chứng"]
-    G -- "Có" --> I["Controller / business service"]
+    A["HTTP request + key ID + signature"] --> B["Parse HTTP and canonical request"]
+    B --> C{"HMAC, timestamp, nonce,\nkey state valid?"}
+    C -- "No" --> X["Auth failure event\nclient_ref = unknown"]
+    C -- "Yes" --> D["Registry: key → clientId, tenantId"]
+    D --> E["Authenticated Authentication"]
+    E --> F["Log auth.success\nverified client_ref"]
+    F --> G{"Sufficient authority and valid tenant?"}
+    G -- "No" --> H["Log authz.denied\nverified client_ref"]
+    G -- "Yes" --> I["Controller / business service"]
 ```
 
-Với một request yêu cầu HMAC, trình tự cần tách biệt rõ:
+For an HMAC-protected request, the sequence must remain strictly separated:
 
-1. **Trước xác thực:** filter nhận key ID, signature, timestamp, nonce và canonical bytes như dữ liệu chưa đáng tin. Có thể log sự kiện nhận request bằng request ID và route ở mức đã chuẩn hóa, nhưng chưa được gắn client ID là “verified”.
-2. **Sau MAC và chống replay:** verifier xác nhận key hợp lệ và request còn thời hạn, nonce chưa được sử dụng. Registry xác định chính xác `clientId`/`tenantId` gắn với key đã xác thực.
-3. **Sau khi tạo `Authentication`:** log thành công với client reference từ principal đáng tin cậy; mới được dùng reference này để liên kết audit theo client.
-4. **Khi phân quyền:** `GrantedAuthority` và kiểm tra tenant/ownership quyết định được thao tác hay không. Nếu thiếu quyền, tạo event `authorization.denied` riêng, không ghi “HMAC signature failed”.
+1. **Pre-authentication:** the filter treats the key ID, signature, timestamp, nonce, and canonical bytes as untrusted data. You can log request receipt with a request ID and normalized route, but you must not label any client ID as "verified."
+2. **Post-MAC and anti-replay:** the verifier confirms the key is valid, the request is within freshness bounds, and the nonce is unused. The registry resolves the exact `clientId`/`tenantId` bound to the verified key.
+3. **After constructing `Authentication`:** log success with the client reference from the trusted principal; only then may this reference link per-client audits.
+4. **During authorization:** `GrantedAuthority` and tenant/ownership checks decide whether the operation is allowed. If permissions are lacking, emit a separate `authorization.denied` event—do not log "HMAC signature failed."
 
-Ví dụ, `partner-reporting` ký đúng request `POST /integrations/orders` nhưng chỉ có `ORDER_READ`. Request được xác thực thành công và ghi event `hmac.auth.success`; bước authorization tiếp theo ghi `hmac.authz.denied`, trả `403 Forbidden`. Trái lại, chữ ký sai cần ghi `hmac.auth.failure`, chưa xác lập client ID và thường trả `401 Unauthorized`.
+For example, `partner-reporting` validly signs `POST /integrations/orders` while holding only `ORDER_READ`. The request authenticates successfully and logs `hmac.auth.success`; the subsequent authorization step logs `hmac.authz.denied` and returns `403 Forbidden`. Conversely, an invalid signature must log `hmac.auth.failure`, establish no client ID, and typically return `401 Unauthorized`.
 
-## 4. Khi nào được ghi client ID vào log?
+## 4. When May Client IDs Be Logged?
 
-| Thời điểm | Có được ghi `clientId` đã xác thực? | Dữ liệu phù hợp |
+| Moment | May Verified `clientId` Be Logged? | Appropriate Data |
 | --- | --- | --- |
-| Request vừa vào gateway | Không, trừ khi gateway vừa hoàn thành một bước xác thực đáng tin | `requestId`, route, method, thời điểm |
-| Đọc `X-Key-Id` hoặc `X-Client-Id` | **Không** | Nếu thật sự cần, ghi mã tham chiếu **unverified** tách biệt, được giảm nhạy cảm |
-| Chữ ký sai hoặc thiếu credentials | Không | `client_ref=unknown`, mã lỗi nội bộ đã chuẩn hóa |
-| Timestamp quá hạn hoặc nonce replay | Chỉ khi verifier đã có bằng chứng đủ để khẳng định danh tính theo chính sách logging | Thường dùng failure event và reference hạn chế; tránh suy diễn client ID từ header |
-| HMAC, replay và trạng thái key đều hợp lệ | Có | Client reference từ kết quả xác thực; tenant reference nếu cần |
-| Xác thực thành công nhưng thiếu quyền | Có | Client reference đã xác thực và mã rule bị từ chối |
-| Controller xử lý nghiệp vụ | Có nếu thông tin được lấy từ principal đáng tin | Client reference, operation, kết quả, mã nghiệp vụ không nhạy cảm |
+| Request just entered gateway | No, unless the gateway just completed a trusted authentication step | `requestId`, route, method, timestamp |
+| Reading `X-Key-Id` or `X-Client-Id` | **No** | If truly necessary, log a separate, sanitized **unverified** reference |
+| Invalid signature or missing credentials | No | `client_ref=unknown`, normalized internal error code |
+| Expired timestamp or nonce replay | Only if the verifier has sufficient verified proof per logging policy | Typically failure event with restricted reference; avoid inferring client ID from headers |
+| HMAC, replay, and key state all valid | Yes | Client reference from verification result; tenant reference if needed |
+| Authenticated but missing permission | Yes | Verified client reference and denied rule code |
+| Controller executing business logic | Yes, if read from the trusted principal | Client reference, operation, outcome, non-sensitive business code |
 
-Không phải cứ có key ID hợp lệ trong registry là đã chứng minh request do client sở hữu key gửi. Nếu signature sai, kẻ tấn công có thể đoán key ID của một client thật rồi gửi request giả. Log “`client_id=partner-reporting` đã xác thực thất bại” từ dữ liệu key lookup có thể khiến người phân tích hiểu nhầm client đó đang trực tiếp tấn công.
+Merely finding a valid key ID in the registry does not prove the request was sent by that key's owner. If the signature is invalid, an attacker may have guessed a real client's key ID to send forged requests. Logging "`client_id=partner-reporting` failed authentication" from lookup data can mislead analysts into thinking that partner is actively attacking.
 
-Một số hệ thống cần điều tra thất bại theo key được nhắm đến. Khi ấy tạo **trường khác** như `presented_key_ref` hoặc `key_lookup_ref`, áp dụng pseudonymization/hạn chế truy cập, và đánh dấu rõ `unverified`. Không gộp nó vào trường `verified_client_ref`; không cho phép giá trị client tự khai làm nguồn sự thật của audit.
+Some systems need to investigate failures targeting specific keys. In that case, use a **distinct field** such as `presented_key_ref` or `key_lookup_ref`, apply pseudonymization/access controls, and explicitly mark it `unverified`. Never merge it into `verified_client_ref`, and never let client-asserted values serve as the audit source of truth.
 
-## 5. Thiết kế một sự kiện security log có cấu trúc
+## 5. Designing a Structured Security Log Event
 
-Log có cấu trúc giúp truy vấn theo request ID, outcome, route và loại sự kiện mà không phải parse chuỗi tự do. Ví dụ schema nội bộ:
+Structured logs allow querying by request ID, outcome, route, and event type without parsing free-form strings. Example internal schema:
 
-| Trường | Ý nghĩa | Nguồn đáng tin |
+| Field | Meaning | Trusted Source |
 | --- | --- | --- |
-| `event` | Loại sự kiện, ví dụ `hmac.auth.success` | Tên sự kiện cố định trong code |
-| `timestamp` | Thời điểm backend ghi nhận sự kiện | Clock của server |
-| `request_id` | Liên kết các bước xử lý request | Gateway đã xác thực/chuẩn hóa hoặc backend tự cấp |
-| `client_ref` | Tham chiếu client đã xác thực | Principal từ verifier + server registry |
-| `tenant_ref` | Phạm vi tenant nếu cần thiết | Registry/policy sau xác thực |
-| `route` | Tên route đã chuẩn hóa, không chứa ID tài nguyên | Cấu hình route/handler |
-| `method` | HTTP method | HTTP parser đáng tin; validate và chuẩn hóa |
-| `outcome` | `success`, `failure`, `denied` | Quyết định của auth/authz component |
-| `reason` | Mã nguyên nhân nội bộ theo allowlist | Verifier/authorization, không dùng raw exception message |
-| `status` | HTTP status thực tế nếu có | Response sau khi hoàn tất |
-| `trace_id` | Liên kết trace giữa dịch vụ | Tracing middleware; không dùng làm bằng chứng xác thực |
+| `event` | Event type, e.g., `hmac.auth.success` | Fixed event name in code |
+| `timestamp` | Time backend records the event | Server clock |
+| `request_id` | Links processing steps of one request | Gateway-validated/normalized or backend-generated |
+| `client_ref` | Verified client reference | Principal from verifier + server registry |
+| `tenant_ref` | Tenant scope if needed | Post-auth registry/policy |
+| `route` | Normalized route name without resource IDs | Route/handler config |
+| `method` | HTTP method | Trusted HTTP parser; validated and normalized |
+| `outcome` | `success`, `failure`, `denied` | Auth/authz component decision |
+| `reason` | Internal reason code from allowlist | Verifier/authorization, never raw exception messages |
+| `status` | Actual HTTP status if available | Response after completion |
+| `trace_id` | Cross-service trace correlation | Tracing middleware; not authentication proof |
 
-Ví dụ **xác thực thành công** (ID được giả lập):
+Example **authentication success** (IDs are synthetic):
 
 ```json
 {
@@ -120,7 +120,7 @@ Ví dụ **xác thực thành công** (ID được giả lập):
 }
 ```
 
-Ví dụ **không xác thực được**:
+Example **authentication failure**:
 
 ```json
 {
@@ -136,26 +136,26 @@ Ví dụ **không xác thực được**:
 }
 ```
 
-`reason=MAC_MISMATCH` là mã **nội bộ**; phản hồi HTTP gửi cho client nên dùng lỗi xác thực chung và không tiết lộ key tồn tại hay không. Một số tổ chức không muốn xuất hiện client ID thật trong log tập trung; khi đó thay `client_ref` bằng **pseudonymous reference** từ một dịch vụ mapping có kiểm soát.
+`reason=MAC_MISMATCH` is an **internal** code; HTTP responses returned to clients should use a generic authentication error and avoid disclosing whether the key exists. Some organizations forbid plaintext client IDs in centralized logs; in that case, replace `client_ref` with a **pseudonymous reference** from a controlled mapping service.
 
-Các ví dụ không log raw URI như `/orders/123456789`, vì path có thể mang ID khách hàng hoặc tài nguyên. Dùng `route=integrations.orders.read` hoặc route template `/integrations/orders/{id}`.
+The examples avoid logging raw URIs like `/orders/123456789` because paths can carry customer or resource IDs. Use `route=integrations.orders.read` or route template `/integrations/orders/{id}`.
 
-## 6. Những dữ liệu không được log khi kiểm tra HMAC
+## 6. Data That Must Not Be Logged During HMAC Verification
 
-| Dữ liệu | Vì sao cần tránh | Giá trị thay thế nếu cần giám sát |
+| Data | Why Avoid It | Safe Alternative If Monitoring Is Needed |
 | --- | --- | --- |
-| **Shared secret**, secret key bytes, secret từ vault | Lộ bí mật có thể cho phép giả mạo request | Mã phiên bản/nhóm secret nội bộ đã giảm nhạy cảm |
-| Raw `X-Signature` hoặc MAC do server tính | Bằng chứng xác thực có thể hỗ trợ điều tra ngược, lộ thông tin không cần thiết | Mã lỗi `MAC_MISMATCH`, request ID |
-| Raw `Authorization` header | Có thể chứa token/credential khác | Tên authentication scheme cố định |
-| Toàn bộ canonical request | Có thể chứa query, header, body nhạy cảm | Số lượng trường ký, route key, mã canonical contract |
-| Raw request/response body | Dữ liệu cá nhân, đơn hàng, tài chính, nội dung riêng tư | Kết quả nghiệp vụ tổng quát và mã lỗi đã chuẩn hóa |
-| Timestamp + nonce + signature đầy đủ | Làm tăng nguy cơ lộ bằng chứng có thể bị replay trong cửa sổ cho phép | `replay_rejected=true` và reason code |
-| Raw `X-Forwarded-*` hoặc `X-Client-Id` | Giá trị có thể do client giả mạo hoặc chứa input bất kỳ | Forwarded identity từ gateway tin cậy sau khi sanitize |
-| `Exception.getMessage()` và stack trace trong response | Có thể tiết lộ đường dẫn, key ID, secret hoặc policy | Error code công khai; trace nội bộ theo quy định |
+| **Shared secret**, secret key bytes, vault secrets | Key exposure allows request forgery | Sanitized internal secret version/group code |
+| Raw `X-Signature` or server-computed MAC | Authentication proof could aid reverse analysis or unnecessary disclosure | Error code `MAC_MISMATCH`, request ID |
+| Raw `Authorization` header | May contain other tokens/credentials | Fixed authentication scheme name |
+| Full canonical request | May contain sensitive queries, headers, bodies | Count of signed fields, route key, canonical contract code |
+| Raw request/response body | Personal data, order details, financial or private content | General business outcome and normalized error code |
+| Full timestamp + nonce + signature together | Increases risk of leaking replayable evidence within validity window | `replay_rejected=true` and reason code |
+| Raw `X-Forwarded-*` or `X-Client-Id` | Values may be spoofed or contain arbitrary input | Sanitized forwarded identity from trusted gateway |
+| `Exception.getMessage()` and stack traces in responses | Can expose paths, key IDs, secrets, or policies | Public error code; internal trace per policy |
 
-**Trường `clientId` bản thân cũng có thể là dữ liệu nhạy cảm**: nó có thể tiết lộ danh sách đối tác, liên kết tới một cá nhân hoặc tenant quan trọng. Chỉ ghi bản rõ khi được policy log cho phép; giới hạn retention, quyền truy cập và vị trí lưu. Với client ID dễ đoán, chỉ dùng SHA-256 trần không phải cơ chế ẩn danh mạnh vì có thể dò từ điển.
+**The `clientId` field itself can be sensitive data:** it can expose partner lists or link to individuals or high-value tenants. Log it in clear text only when permitted by log policy; enforce retention, access control, and storage placement. For predictable client IDs, bare SHA-256 is not strong anonymization because it is vulnerable to dictionary guessing.
 
-Khi cần tham chiếu ổn định mà hạn chế lộ danh tính, có thể dùng một **HMAC riêng dành cho audit pseudonymization**, với key khác hoàn toàn secret ký HTTP:
+When a stable reference is needed while limiting identity exposure, use a **dedicated HMAC for audit pseudonymization** with a key completely separate from HTTP signing secrets:
 
 ```text
 client_ref = hex(
@@ -163,43 +163,43 @@ client_ref = hex(
 )[0..23]
 ```
 
-Đây là gợi ý thiết kế, không phải yêu cầu mọi hệ thống phải tự tính hash client ID. Audit key cần được quản lý trong secret manager riêng, có kế hoạch rotation và kiểm soát truy cập; thay key sẽ thay pseudonym nếu không có phương án chuyển tiếp. Kết quả vẫn là **dữ liệu có thể liên kết các sự kiện**, không mặc nhiên trở thành dữ liệu vô danh theo pháp lý.
+This is a design suggestion, not a requirement that every system hash client IDs itself. The audit key must live in a dedicated secret manager with a rotation plan and access controls; changing the key alters pseudonyms unless a transition mechanism exists. The output remains **linkable across events**, not automatically anonymous in a legal sense.
 
-## 7. Định danh từ gateway/proxy: có thể tin đến đâu?
+## 7. Identities from Gateways/Proxies: How Far Can They Be Trusted?
 
-Giả sử gateway đứng trước Spring MVC:
+Assume a gateway sits in front of Spring MVC:
 
 ```mermaid
 flowchart LR
-    C["Client Internet"] --> G["API Gateway"]
+    C["Internet Client"] --> G["API Gateway"]
     G --> S["Spring Security\nHMAC verifier"]
     S --> L["Structured audit sink"]
-    C -. "X-Client-Id tùy ý" .-> G
+    C -. "Arbitrary X-Client-Id" .-> G
 ```
 
-Nếu backend tự xác minh HMAC, **client ID để log phải đến từ kết quả registry của backend**. Header `X-Client-Id` hoặc `X-Key-Id` ở request chỉ được xem như input cho giao thức ký/lookup; không đưa trực tiếp vào MDC với nhãn `client_id`.
+If the backend verifies HMAC itself, **the logged client ID must come from the backend's registry lookup**. Incoming `X-Client-Id` or `X-Key-Id` headers are solely protocol signing/lookup inputs; never put them straight into MDC as `client_id`.
 
-Nếu gateway **đã xác minh HMAC** trước khi chuyển request, backend chỉ có thể tin danh tính do gateway truyền nếu:
+If the gateway **already verified HMAC** before forwarding, the backend may trust the gateway-forwarded identity only if:
 
-1. Gateway loại bỏ mọi header “verified identity” do client tự gửi trước khi tạo giá trị mới.
-2. Backend chỉ nhận kết quả đó qua kênh nội bộ tin cậy (ví dụ mTLS và chính sách network/identity), hoặc kiểm tra signed internal assertion.
-3. Backend xác định rõ gateway nào được phép chứng thực thay client, thời hạn và phạm vi bằng chứng.
-4. Tầng nghiệp vụ vẫn kiểm tra authority, tenant và ownership; kết quả xác thực không đồng nghĩa toàn quyền.
+1. The gateway strips any client-supplied "verified identity" headers before setting new values.
+2. The backend accepts that result only over a trusted internal channel (e.g., mTLS with network/identity policies) or verifies a signed internal assertion.
+3. The backend explicitly defines which gateways may attest on a client's behalf, along with expiry and scope of proof.
+4. Business layers still enforce authorities, tenants, and ownership; authentication alone does not grant blanket permissions.
 
-Một `X-Verified-Client` tự xuất hiện trong request **không phải bằng chứng** ngay cả khi tên header nghe đáng tin. Tương tự, `X-Request-Id` và `traceparent` có thể do client tự gửi; hệ thống cần validate giới hạn ký tự/độ dài hoặc phát sinh ID mới ở edge để tránh giả mạo log và làm bẩn hệ thống tracing.
+An `X-Verified-Client` header appearing on a request **is not proof**, even if its name sounds authoritative. Likewise, `X-Request-Id` and `traceparent` can be forged by clients; the system must validate character/length bounds or mint fresh IDs at the edge to prevent log forgery and tracing pollution.
 
-Gateway có thể rewrite URI, `Host`, signed headers hoặc body làm HMAC ở backend không khớp. Khi điều tra phải dùng contract canonicalization đúng trust boundary; log có thể giữ tên route nội bộ và mã contract version, nhưng **không nên đổ toàn bộ canonical string** vào log production để so bằng mắt.
+Gateways can rewrite URIs, `Host`, signed headers, or bodies, causing backend HMAC verification to fail. Investigations must apply the canonicalization contract at the right trust boundary; logs can keep internal route names and contract version codes, but **must never dump the full canonical string** into production logs for visual comparison.
 
-## 8. Spring MVC: log sau khi `AuthenticationManager` xác minh
+## 8. Spring MVC: Logging After `AuthenticationManager` Verification
 
-Trong Servlet stack, `OncePerRequestFilter` thường nhận HTTP request, tạo token chưa xác thực và gọi `AuthenticationManager`/`AuthenticationProvider`. Provider dùng HMAC verifier kiểm tra signature, timestamp, nonce, trạng thái key rồi trả `Authentication` chứa principal đáng tin cậy.
+In the Servlet stack, `OncePerRequestFilter` typically receives the HTTP request, builds an unauthenticated token, and calls `AuthenticationManager`/`AuthenticationProvider`. The provider runs the HMAC verifier to check signature, timestamp, nonce, and key state, then returns an `Authentication` holding a trusted principal.
 
-Định nghĩa principal và metadata tối giản:
+Minimal principal and metadata definitions:
 
 ```java
 public record HmacPrincipal(String clientId, String tenantId) {}
 
-// Metadata do backend chuẩn hóa, không lấy trực tiếp từ header tùy ý.
+// Backend-normalized metadata, never taken directly from arbitrary headers.
 public record AuditRequestContext(
         String requestId,
         String routeKey,
@@ -215,7 +215,7 @@ public enum InternalAuthReason {
 }
 ```
 
-Một logger có cấu trúc tối giản:
+A minimal structured logger:
 
 ```java
 import org.slf4j.Logger;
@@ -239,7 +239,7 @@ public final class HmacAuditLogger {
                     "Missing verified HMAC principal");
         }
 
-        // Chỉ ánh xạ từ clientId của principal đã xác minh.
+        // Map strictly from the verified principal's clientId.
         String clientRef = clientRefs.fromVerifiedId(principal.clientId());
         LOG.info(
                 "event=hmac.auth.success request_id={} client_ref={} route={} method={}",
@@ -255,9 +255,9 @@ public final class HmacAuditLogger {
 }
 ```
 
-`ClientReferenceService` là interface ứng dụng **tự thiết kế** để trả về client ID đã chuẩn hóa hoặc pseudonym an toàn; chỉ chấp nhận ID lấy từ kết quả xác minh, kiểm soát định dạng/độ dài và escape ký tự điều khiển. `AuditRequestContext` cũng phải do phía server tạo từ ID và route đã chuẩn hóa. Logger dùng tham số `{}` thay cho ghép chuỗi; nếu hệ thống hỗ trợ JSON structured logging, nên để encoder thực hiện escape ký tự và áp dụng schema cố định.
+`ClientReferenceService` is an **application-designed** interface returning a normalized client ID or safe pseudonym; it accepts only IDs from verification results, enforces format/length bounds, and escapes control characters. `AuditRequestContext` must also be built server-side from normalized IDs and routes. The logger uses `{}` placeholders instead of string concatenation; if the system supports JSON structured logging, let the encoder escape characters and enforce a fixed schema.
 
-Ví dụ cách gọi tại **điểm sau khi authenticate thành công** trong custom filter:
+Example invocation **right after authentication succeeds** inside a custom filter:
 
 ```java
 Authentication candidate =
@@ -270,10 +270,10 @@ try {
         throw new BadCredentialsException("Invalid HMAC authentication");
     }
 } catch (AuthenticationException ex) {
-    // Không dùng ex.getMessage() làm nội dung log công khai.
+    // Do not use ex.getMessage() as public log content.
     auditLogger.authFailure(ctx, InternalAuthReason.CREDENTIALS_INVALID);
     SecurityContextHolder.clearContext();
-    entryPoint.commence(request, response, ex); // Thường 401
+    entryPoint.commence(request, response, ex); // Typically 401
     return;
 }
 
@@ -289,16 +289,16 @@ try {
 }
 ```
 
-Đây là **lõi minh họa**, không phải cả class filter. `wrappedRequest` cần giữ body có thể đọc lại nếu verifier phải đọc raw bytes; `parser`, token, audit logger và `entryPoint` là thành phần ứng dụng. Việc log `authSuccess` phải diễn ra **sau khi** cả MAC, timestamp, nonce và kiểm tra key đều đạt yêu cầu; nếu provider chưa thực hiện toàn bộ bước này thì tên event “success” sẽ gây hiểu nhầm.
+This is an **illustrative core**, not an entire filter class. `wrappedRequest` must preserve replayable body bytes if the verifier reads raw bytes; `parser`, token, audit logger, and `entryPoint` are application components. Logging `authSuccess` must occur **after** MAC, timestamp, nonce, and key checks all pass; if the provider skips any of those steps, the "success" event name becomes misleading.
 
-Nếu cần log một mã nguyên nhân chi tiết hơn `CREDENTIALS_INVALID`, phải phân loại bằng **enum nội bộ** tại điểm phát hiện lỗi, không lấy exception message chứa dữ liệu người dùng. Không ghi log trùng từ cả verifier, provider và filter cho cùng sự kiện nếu chưa có lý do thiết kế rõ ràng.
+If logging a reason more specific than `CREDENTIALS_INVALID`, classify via an **internal enum** where the failure is detected—do not pull exception messages containing user data. Avoid duplicate logging from verifier, provider, and filter for the same event unless there is an explicit architectural reason.
 
-### 8.1. Dùng MDC trong request đồng bộ
+### 8.1. Using MDC in Synchronous Requests
 
-MDC hỗ trợ thêm metadata vào những log nghiệp vụ phát sinh **trong cùng request thread**, nhưng cần xóa ngay khi request kết thúc:
+MDC enriches business logs emitted **on the same request thread** with metadata, but it must be cleared as soon as the request finishes:
 
 ```java
-// Sau khi HMAC authentication đã thành công:
+// After HMAC authentication succeeds:
 HmacPrincipal principal = (HmacPrincipal) verified.getPrincipal();
 String clientRef = clientRefs.fromVerifiedId(principal.clientId());
 
@@ -313,15 +313,15 @@ try (MDC.MDCCloseable idScope =
 }
 ```
 
-`MDC` trong SLF4J thường dựa vào ngữ cảnh thread. Dùng `try-with-resources` để tránh mang `client_ref` của request trước sang request sau khi thread trong pool được tái sử dụng. Cần kiểm tra cách log framework xử lý MDC ở ứng dụng thực; đoạn minh họa không tự giải quyết việc truyền MDC qua servlet async, `@Async` hoặc các thread pool khác.
+SLF4J's `MDC` is typically thread-bound. Use `try-with-resources` so `client_ref` from one request never leaks into a subsequent request when worker threads are reused. Verify how your real logging framework handles MDC; this snippet does not propagate MDC across async servlets, `@Async`, or separate thread pools.
 
-Không gắn `client_ref` trước khi xác minh để “tiện theo dõi”, và không đặt giá trị không kiểm soát trực tiếp từ `request.getHeader("X-Client-Id")` vào MDC.
+Do not set `client_ref` prior to verification "for convenience," and never place unvalidated values from `request.getHeader("X-Client-Id")` into MDC.
 
-## 9. Spring WebFlux: lấy client ID từ reactive authentication
+## 9. Spring WebFlux: Obtaining Client ID from Reactive Authentication
 
-WebFlux dùng `WebFilter`/`AuthenticationWebFilter` và `ReactiveAuthenticationManager`. Authentication được truyền qua Reactor `Context` thông qua `ReactiveSecurityContextHolder`; không thể giả định `SecurityContextHolder`/MDC gắn với một thread sẽ đúng trong mọi operator hoặc scheduler.
+WebFlux uses `WebFilter`/`AuthenticationWebFilter` and `ReactiveAuthenticationManager`. Authentication travels in the Reactor `Context` via `ReactiveSecurityContextHolder`; you cannot assume thread-bound `SecurityContextHolder`/MDC stays intact across operators or schedulers.
 
-Ví dụ hook để ghi **một auth result event** trong reactive chain:
+Example hook to log **one auth result event** in a reactive chain:
 
 ```java
 Mono<Authentication> authentication = reactiveManager
@@ -331,11 +331,11 @@ Mono<Authentication> authentication = reactiveManager
                 ex -> auditLogger.authFailure(
                         ctx, InternalAuthReason.CREDENTIALS_INVALID));
 
-// authentication phải được compose vào AuthenticationWebFilter hoặc WebFilter;
-// không gọi authentication.subscribe() thủ công trong filter.
+// authentication must be composed into AuthenticationWebFilter or WebFilter;
+// never call authentication.subscribe() manually inside the filter.
 ```
 
-`AuthenticationWebFilter` có các handler cho kết quả thành công/thất bại; nếu dùng chúng để ghi audit thì **không** lặp lại cùng event ở reactive manager. Nếu cần trực tiếp đọc authentication trong một reactive service:
+`AuthenticationWebFilter` provides handlers for success and failure; if you use those for auditing, **do not** emit the same event again in the reactive manager. To read authentication directly inside a reactive service:
 
 ```java
 Mono<String> verifiedClientId =
@@ -347,35 +347,35 @@ Mono<String> verifiedClientId =
                 .map(HmacPrincipal::clientId);
 ```
 
-Trong production, khi không có context hoặc principal không phải `HmacPrincipal`, phải xử lý theo policy thay vì tạo client ID dự phòng từ header. Để đưa client reference vào log bên trong reactive pipeline, có thể dùng Reactor `Context` hoặc khả năng context propagation được hỗ trợ bởi stack logging đang dùng. Không đưa thẳng client ID vào thread-local MDC rồi tin rằng nó tự được bảo toàn qua các lần đổi thread.
+In production, when context is absent or the principal is not an `HmacPrincipal`, enforce policy rather than falling back to a header-derived client ID. To propagate a client reference to logs inside a reactive pipeline, use Reactor `Context` or context propagation supported by your logging stack. Never put a client ID into thread-local MDC and assume it survives thread switches.
 
-**Chú ý số lần ghi log:** publisher reactive có thể được subscribe lại hoặc retry theo cấu hình. Cần đặt audit event tại điểm xác thực thực tế, xác định rõ semantics mỗi attempt và sử dụng `request_id`/attempt ID để tránh hiểu nhiều log thành nhiều HTTP request độc lập.
+**Watch Emission Counts:** reactive publishers may be resubscribed or retried per configuration. Place audit events at the true authentication boundary, define per-attempt semantics clearly, and use `request_id`/attempt ID so multiple log entries are not mistaken for independent HTTP requests.
 
-## 10. Ghi log lỗi HMAC, replay và key rotation
+## 10. Logging HMAC Failures, Replays, and Key Rotation
 
-| Tình huống | Auth outcome | Ghi client ID như thế nào? | HTTP thường gặp |
+| Scenario | Auth Outcome | How to Log Client ID? | Typical HTTP |
 | --- | --- | --- | --- |
-| Signature hợp lệ, key active, timestamp/nonce hợp lệ | `auth.success` | Client reference đã xác minh | Tiếp tục kiểm tra quyền |
-| Signature sai hoặc thiếu | `auth.failure` | `unknown` | `401` |
-| Timestamp quá hạn | `auth.failure` | `unknown`, trừ chính sách audit cho phép chứng cứ xác minh khác | `401` |
-| Nonce đã dùng lại | `auth.failure` | Thận trọng, có thể ghi mã tham chiếu hạn chế sau khi xác minh MAC | `401` |
-| Key không tồn tại hoặc đã thu hồi | `auth.failure` | `unknown`, không lấy client ID từ header | `401` |
-| Key cũ còn hiệu lực trong overlap rotation | `auth.success` | **Cùng client reference** nếu cùng client | Tiếp tục |
-| Chữ ký hợp lệ nhưng thiếu `ORDER_CREATE` | `authz.denied` | Client reference đã xác minh | `403` |
-| HMAC hợp lệ, truy cập chéo tenant | `authz.denied` hoặc domain denial | Client reference đã xác minh | `403`/`404` |
-| Kho key/nonce không truy cập được | `auth.infrastructure_error` | Thường `unknown`; không tuyên bố xác thực thành công | Lỗi server phù hợp, thường `503` |
+| Valid signature, active key, valid timestamp/nonce | `auth.success` | Verified client reference | Proceed to authorization |
+| Invalid or missing signature | `auth.failure` | `unknown` | `401` |
+| Expired timestamp | `auth.failure` | `unknown`, unless audit policy permits other verified proof | `401` |
+| Replayed nonce | `auth.failure` | Carefully; may log restricted ref after MAC verification | `401` |
+| Non-existent or revoked key | `auth.failure` | `unknown`, do not pull client ID from headers | `401` |
+| Old key still valid during rotation overlap | `auth.success` | **Same client reference** if same client | Proceed |
+| Valid signature but missing `ORDER_CREATE` | `authz.denied` | Verified client reference | `403` |
+| Valid HMAC, cross-tenant access | `authz.denied` or domain denial | Verified client reference | `403`/`404` |
+| Key/nonce store unreachable | `auth.infrastructure_error` | Typically `unknown`; do not claim auth success | Appropriate server error, usually `503` |
 
-Với key rotation, **đừng dùng key ID làm client ID trong log**: một lần chuyển từ `reporting-key-v1` sang `reporting-key-v2` không có nghĩa có hai client. Nếu cần điều tra key nào tạo request, ghi key reference hạn chế riêng cho sự kiện đã xác thực, với thời gian hiệu lực và chính sách retention.
+For key rotation, **do not use key ID as client ID in logs**: switching from `reporting-key-v1` to `reporting-key-v2` does not mean two different clients exist. When investigating which key signed a request, log a separate restricted key reference for verified events with appropriate validity and retention policies.
 
-Nonce store cần có thao tác đánh dấu đã dùng **nguyên tử**, cùng TTL đủ để bao phủ cửa sổ timestamp được chấp nhận; cache cục bộ mỗi server không đủ khi có nhiều instance. Logging không thay thế bước chống replay: event `nonce_replay` chỉ chứng minh hệ thống phát hiện và chặn theo chính sách, không phải bản thân việc có log đã làm request an toàn.
+The nonce store must perform **atomic** mark-as-used operations with a TTL covering the accepted timestamp window; per-instance local caches are insufficient across multiple instances. Logging does not replace anti-replay: a `nonce_replay` event only proves the system detected and blocked the replay per policy—logging itself does not secure the request.
 
-**Không làm lộ nội bộ qua response:** các reason code `MAC_MISMATCH`, `KEY_UNUSABLE`, `NONCE_REPLAY` phục vụ điều tra; response HMAC failure có thể dùng cùng mã bên ngoài như `INVALID_REQUEST_AUTHENTICATION` để tránh key enumeration.
+**Do not leak internals in responses:** reason codes like `MAC_MISMATCH`, `KEY_UNUSABLE`, and `NONCE_REPLAY` serve investigations; HMAC failure responses can return a uniform external code such as `INVALID_REQUEST_AUTHENTICATION` to prevent key enumeration.
 
-## 11. Phân biệt authentication log và authorization log
+## 11. Distinguishing Authentication Logs from Authorization Logs
 
-Trong Spring Security, `Authentication` mang principal và authorities do hệ thống cấp. HMAC hợp lệ không bảo đảm client được gọi mọi endpoint.
+In Spring Security, `Authentication` carries the principal and server-granted authorities. A valid HMAC does not entitle a client to invoke every endpoint.
 
-Một ví dụ audit cho client đã xác thực nhưng bị từ chối tạo đơn:
+Example audit for an authenticated client denied order creation:
 
 ```json
 {
@@ -390,54 +390,54 @@ Một ví dụ audit cho client đã xác thực nhưng bị từ chối tạo �
 }
 ```
 
-`required_authority` phải là tên rule từ **policy phía server**, không phản chiếu role do client tự gửi. Tùy nhu cầu bảo mật, không nhất thiết log toàn bộ danh sách authorities của principal trong mỗi request; việc đó tạo nhiều dữ liệu và có thể tiết lộ cấu hình quyền.
+`required_authority` must be the rule name from **server-side policy**, never echoing client-supplied roles. Depending on security needs, logging the principal's entire list of authorities on every request is unnecessary, verbose, and risks leaking permission configuration.
 
-Nếu request bị từ chối vì truy cập tài nguyên của tenant khác, chỉ log loại vi phạm/route và client reference đáng tin. Không cần log raw resource ID hoặc tenant ID đích nếu có khả năng lộ dữ liệu cá nhân hoặc thông tin khách hàng. Trường hợp ứng dụng cố ý trả `404` để không lộ sự tồn tại của tài nguyên, log nội bộ có thể chứa reason code riêng trong sink được kiểm soát.
+If a request is denied for accessing another tenant's resource, log only the violation category/route and the trusted client reference. Avoid logging raw target resource IDs or tenant IDs if they risk exposing personal or customer data. When an application intentionally returns `404` to hide resource existence, internal logs may carry a distinct reason code in a controlled sink.
 
-**Quy tắc phân loại:** `401` thường thuộc authentication, `403` thường thuộc authorization, còn `429` là rate limit. Lỗi hạ tầng key store/nonce store phải **fail closed** và ghi sự kiện infrastructure error tương ứng; không biến hệ thống mất kết nối với kho secret thành “client ký sai” nếu việc phân loại làm sai hướng xử lý sự cố.
+**Classification Rule:** `401` typically belongs to authentication, `403` to authorization, and `429` to rate limiting. Key store/nonce store infrastructure errors must **fail closed** and emit the corresponding infrastructure error event; do not misclassify lost connectivity to a secret store as "client signed incorrectly," which misleads incident triage.
 
-## 12. Độ tin cậy và tính toàn vẹn của audit log
+## 12. Reliability and Integrity of Audit Logs
 
-Log security là một phần của **dữ liệu có giá trị bảo mật**: kẻ tấn công có thể cố chèn chuỗi xuống dòng, tạo JSON giả hoặc làm tràn log để che dấu request.
+Security logs are **security-sensitive assets**: attackers may try to inject newlines, forge JSON, or flood logs to obscure requests.
 
-Các biện pháp thiết kế:
+Design measures:
 
-1. **Chuẩn hóa tại nguồn:** tên event và reason code lấy từ enum/allowlist; method, route và request ID có định dạng, độ dài tối đa rõ ràng.
-2. **Escape đúng định dạng:** dùng structured encoder cho JSON; nếu log text, loại bỏ/escape CR, LF, tab và ký tự điều khiển từ mọi trường có thể bị ảnh hưởng bởi input HTTP.
-3. **Không nhận danh tính từ input chưa xác thực:** `X-Client-Id`, `X-Key-Id` và `X-Forwarded-*` là dữ liệu không đáng tin ở biên Internet.
-4. **Giới hạn log volume:** rate limit, sampling có kiểm soát và aggregation cho sự kiện lặp; tránh bỏ toàn bộ log an ninh quan trọng do lưu lượng cao.
-5. **Kiểm soát sink:** hạn chế quyền đọc/ghi, retention, mã hóa khi truyền/lưu, theo dõi thay đổi và cơ chế chống xóa/sửa tùy mức độ yêu cầu audit.
-6. **Tách metric và log:** tránh đưa `clientId` hoặc nonce làm metric label có cardinality không giới hạn. Dùng tổng hợp theo route/outcome/reason; giữ client reference trong audit log có kiểm soát.
-7. **Liên kết thời gian:** đồng bộ clock giữa các node/gateway để so sánh sequence; không dùng timestamp do client tự khai như timestamp của sự kiện audit.
+1. **Normalize at the source:** draw event names and reason codes from enums/allowlists; enforce strict formats and maximum lengths on method, route, and request ID.
+2. **Escape properly:** use a structured JSON encoder; in text logs, strip/escape CR, LF, tabs, and control characters from any HTTP-influenced field.
+3. **Never accept identity from unverified input:** `X-Client-Id`, `X-Key-Id`, and `X-Forwarded-*` are untrusted at the Internet edge.
+4. **Bound log volume:** apply rate limiting, controlled sampling, and aggregation for repetitive events without dropping critical security alerts under load.
+5. **Protect the sink:** restrict read/write permissions, enforce retention, encrypt in transit and at rest, monitor modifications, and apply tamper-resistance matching audit requirements.
+6. **Separate metrics from logs:** avoid unbounded-cardinality labels like `clientId` or nonce in metrics. Aggregate by route/outcome/reason; keep client references in controlled audit logs.
+7. **Synchronize time:** synchronize clocks across nodes/gateways to compare sequences; never use client-supplied timestamps as audit event timestamps.
 
-`requestId` và `traceId` giúp liên kết sự kiện nhưng không nên coi chúng là bí mật hoặc bằng chứng đăng nhập. Nếu request ID do client cung cấp, hãy kiểm soát length/charset và khả năng collision; khi cần bảo đảm tính duy nhất, backend hoặc gateway phát sinh ID chuẩn riêng.
+`requestId` and `traceId` aid event correlation but are neither secrets nor proof of authentication. If accepting a client-supplied request ID, constrain length/charset and collision risk; when uniqueness must be guaranteed, let the backend or gateway mint its own canonical ID.
 
-Khi audit sink không khả dụng, lựa chọn fail closed hay tiếp tục phục vụ phải theo yêu cầu vận hành/compliance của ứng dụng. Dù chọn cách nào cũng phải có alert, giới hạn buffer/backpressure và chính sách chống mất event quan trọng; không được để việc ghi log bất đồng bộ không giới hạn gây hết bộ nhớ.
+When the audit sink is unavailable, whether to fail closed or continue serving depends on operational/compliance requirements. Either way, ensure alerting, bounded buffers/backpressure, and protections against losing critical events; never let unbounded async logging exhaust memory.
 
-## 13. Kiểm thử log client ID trong Spring Security
+## 13. Testing Client ID Logging in Spring Security
 
-Kiểm thử cần xác nhận **nội dung log**, **nguồn của client ID** và **side effect**. Không chỉ kiểm tra HTTP status.
+Tests must verify **log contents**, **provenance of the client ID**, and **side effects**—not just HTTP status codes.
 
-Ma trận gợi ý:
+Suggested matrix:
 
-| Ca thử | Kết quả HTTP | Điều cần assert trong audit |
+| Test Case | HTTP Result | What to Assert in Audit |
 | --- | --- | --- |
-| `partner-reporting` ký đúng GET | `200` nếu tài nguyên tồn tại | Một event `auth.success` với client reference đúng |
-| Client ký đúng POST nhưng thiếu quyền | `403` | Có `auth.success` và `authz.denied`, không có `auth.failure` |
-| Chữ ký sai nhưng header `X-Client-Id: partner-reporting` | `401` | `auth.failure` có `client_ref=unknown`, không giả mạo verified identity |
-| Key ID của client thật nhưng MAC sai | `401` | Không log key ID như client ID đã xác thực |
-| Thiếu signature hoặc sai định dạng | `401` | Reason code nội bộ, không có secret/signature |
-| Timestamp quá hạn | `401` | `auth.failure`, không thực hiện nghiệp vụ |
-| Nonce đã dùng lại | `401` | Replay failure; không tạo side effect lần hai |
-| Đổi từ key v1 sang v2 còn hiệu lực | Theo quyền client | Client reference vẫn cùng một danh tính |
-| Thu hồi key v1 | `401` với key v1 | Không ghi sự kiện auth success bằng key bị thu hồi |
-| Gateway đưa header verified identity tự khai | `401` hoặc bị gateway từ chối | Không có log khẳng định danh tính từ header giả |
-| Request chứa CR/LF trong header không nhạy cảm | Theo validation | Không tạo được nhiều bản ghi log giả |
-| Request A và B dùng cùng thread servlet | Tùy mỗi request | MDC của A không rò vào B |
-| WebFlux xử lý với đổi scheduler | Theo mỗi request | Client reference đúng subscription, không lẫn request |
-| Key/nonce store gặp lỗi | `503` hoặc lỗi server phù hợp | Infrastructure event, không tạo `auth.success` |
+| `partner-reporting` signs GET validly | `200` if resource exists | One `auth.success` event with accurate client reference |
+| Client signs POST validly but lacks authority | `403` | Both `auth.success` and `authz.denied`, no `auth.failure` |
+| Invalid signature with header `X-Client-Id: partner-reporting` | `401` | `auth.failure` with `client_ref=unknown`, no forged verified identity |
+| Real client's key ID with invalid MAC | `401` | Key ID never logged as authenticated client ID |
+| Missing or malformed signature | `401` | Internal reason code, no secrets/signatures |
+| Expired timestamp | `401` | `auth.failure`, no business execution |
+| Replayed nonce | `401` | Replay failure; no second side effect |
+| Switch from key v1 to active v2 | Per client permissions | Client reference remains the exact same identity |
+| Revoke key v1 | `401` with key v1 | No auth success event logged using revoked key |
+| Gateway receives spoofed verified-identity header | `401` or rejected by gateway | No log asserting identity from spoofed header |
+| Request contains CR/LF in non-sensitive header | Per validation | Cannot forge multiple fake log records |
+| Requests A and B share same servlet thread | Per request | A's MDC never leaks into B |
+| WebFlux switches schedulers | Per request | Client reference matches subscription, no cross-request mix-up |
+| Key/nonce store failure | `503` or appropriate server error | Infrastructure event, no `auth.success` created |
 
-Ví dụ với `MockMvc`, giả sử hệ thống test cung cấp một `CapturingAuditSink` để ghi nhận sự kiện nội bộ:
+Example with `MockMvc`, assuming the test suite provides a `CapturingAuditSink` to record internal events:
 
 ```java
 @Test
@@ -460,50 +460,50 @@ void invalidHmacNeverLogsClaimedClientAsVerified() throws Exception {
 }
 ```
 
-`CapturingAuditSink` và kiểu `event` là test helper do ứng dụng cài đặt, không phải API có sẵn của Spring Security. Thời gian test cần cố định qua `Clock` nếu verifier kiểm tra timestamp; mỗi test cần nonce store và key fixtures tách biệt. Test không dùng `@WithMockUser` để thay thế xác minh chữ ký thật.
+`CapturingAuditSink` and the `event` type are application test helpers, not built-in Spring Security APIs. Test time should be pinned via a `Clock` when the verifier checks timestamps; each test needs isolated nonce stores and key fixtures. Do not substitute `@WithMockUser` for real signature verification.
 
-Khi kiểm tra MDC, có thể gắn một appender test hoặc instrument service để quan sát `request_id`/`client_ref` trong lúc request chạy, sau đó khẳng định không còn giá trị của request trước trên thread được dùng lại. Với WebFlux, sử dụng `WebTestClient` và kiểm tra kết quả từ audit sink gắn với Reactor Context; không assert dựa trên một MDC thread-local chưa được cấu hình context propagation.
+When testing MDC, attach a test appender or instrument a service to observe `request_id`/`client_ref` during execution, then verify values from prior requests are absent on reused threads. For WebFlux, use `WebTestClient` and verify events from an audit sink bound to Reactor Context; do not assert on a thread-local MDC without configured context propagation.
 
-## 14. Bài thực hành: hai client, nhiều key và một audit sink
+## 14. Lab: Two Clients, Multiple Keys, and One Audit Sink
 
-Xây API `GET /integrations/orders/{id}` cần `ORDER_READ` và `POST /integrations/orders` cần `ORDER_CREATE`.
+Build `GET /integrations/orders/{id}` requiring `ORDER_READ` and `POST /integrations/orders` requiring `ORDER_CREATE`.
 
-Policy server:
+Server policy:
 
-- `partner-reporting`, tenant `tenant-a`, có `ORDER_READ`, hai key `reporting-v1`/`reporting-v2` trong giai đoạn rotation.
-- `partner-fulfillment`, tenant `tenant-b`, có `ORDER_READ` và `ORDER_CREATE`, một key đang hoạt động.
+- `partner-reporting`, tenant `tenant-a`, has `ORDER_READ` and two keys `reporting-v1`/`reporting-v2` in rotation.
+- `partner-fulfillment`, tenant `tenant-b`, has `ORDER_READ` and `ORDER_CREATE`, with one active key.
 
-Các bước thực hiện:
+Implementation steps:
 
-1. Xây HMAC verifier dựa trên canonical request đã thống nhất về method, path/query, signed headers và body digest. Đảm bảo timestamp/nonce được ký và nonce được claim nguyên tử.
-2. Tạo `HmacPrincipal` từ **key registry sau xác minh**. Không sử dụng `X-Client-Id` trực tiếp làm principal hoặc trường `client_ref` trong log.
-3. Định nghĩa schema event `hmac.auth.success`, `hmac.auth.failure` và `hmac.authz.denied` với reason code/route theo allowlist.
-4. Cài `ClientReferenceService` có thể trả raw client ID đã chuẩn hóa hoặc pseudonym tùy chính sách bảo mật, đồng thời giới hạn ký tự và độ dài.
-5. Ở Spring MVC, ghi audit sau authentication manager thành công và quản lý `MDC` bằng `try/finally` hoặc `MDCCloseable`. Nếu dùng WebFlux, ghi dựa trên `Authentication` của reactive chain, tránh `subscribe()` thủ công.
-6. Viết kiểm thử HMAC sai nhưng tự khai client ID của một đối tác có thật; assert `client_ref=unknown`. Test key rotation giữ cùng client reference và key bị revoke không tạo success event.
-7. Kiểm tra log không chứa shared secret, chữ ký đầy đủ, raw body hoặc canonical request; xác minh response `401` không tiết lộ thông tin nội bộ.
-8. Test qua gateway/proxy thật để kiểm tra request ID và danh tính nội bộ đã được làm sạch/đảm bảo, kể cả khi gateway rewrite path/header.
+1. Build an HMAC verifier over a canonical request agreeing on method, path/query, signed headers, and body digest. Ensure timestamp/nonce are signed and nonces are claimed atomically.
+2. Build `HmacPrincipal` from the **post-verification key registry**. Never use `X-Client-Id` directly as the principal or `client_ref` log field.
+3. Define event schemas for `hmac.auth.success`, `hmac.auth.failure`, and `hmac.authz.denied` with allowlisted reason codes and routes.
+4. Implement `ClientReferenceService` returning normalized raw client IDs or pseudonyms per security policy, enforcing character and length bounds.
+5. In Spring MVC, emit audits after authentication manager success and manage `MDC` via `try/finally` or `MDCCloseable`. In WebFlux, log based on `Authentication` in the reactive chain, avoiding manual `subscribe()`.
+6. Write tests with an invalid HMAC claiming a real partner's client ID; assert `client_ref=unknown`. Test that key rotation preserves the same client reference and revoked keys emit no success events.
+7. Verify logs contain no shared secrets, full signatures, raw bodies, or canonical requests; verify `401` responses reveal no internal details.
+8. Test through a real gateway/proxy to validate sanitized request IDs and internal identities, including when the gateway rewrites paths/headers.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Có thể ghi `X-Key-Id` vào `client_id` ngay lúc nhận request không?** Không. Key ID là dữ liệu do client khai; chưa có chứng cứ HMAC hợp lệ để xác định danh tính.
+**1. Can `X-Key-Id` be logged as `client_id` immediately upon receiving a request?** No. Key ID is client-supplied data; there is not yet valid HMAC proof establishing identity.
 
-**2. Một client xoay từ key v1 sang v2 thì log thành hai client khác nhau?** Không. Cả hai key có thể trỏ về cùng `clientId` đã xác minh từ registry; key reference là trường phụ nếu cần.
+**2. When a client rotates from key v1 to v2, should it log as two distinct clients?** No. Both keys map to the same verified `clientId` in the registry; key reference is an optional secondary field if needed.
 
-**3. Chữ ký sai nhưng request có `X-Client-Id: partner-reporting` thì audit `client_ref` là gì?** Thường là `unknown`; nếu lưu thông tin key được nhắm tới thì phải dùng trường `unverified` riêng, không mạo nhận client đã xác thực.
+**3. If the signature is wrong but the request carries `X-Client-Id: partner-reporting`, what should audit `client_ref` be?** Usually `unknown`; if recording the targeted key is needed, use a separate `unverified` field without impersonating a verified client.
 
-**4. Vì sao không ghi raw signature hoặc canonical request vào log?** Chúng có thể chứa thông tin nhạy cảm và làm lộ bằng chứng xác thực, dữ liệu cá nhân hoặc thông tin có thể hỗ trợ điều tra/tái sử dụng request.
+**4. Why avoid logging raw signatures or canonical requests?** They may contain sensitive information and expose authentication evidence, personal data, or material aiding analysis/request reuse.
 
-**5. HMAC đúng nhưng thiếu `ORDER_CREATE` thì log loại nào?** Ghi `auth.success` cho bước xác thực và `authz.denied` cho bước phân quyền; thường trả `403`.
+**5. If HMAC is valid but `ORDER_CREATE` is missing, which log type should emit?** Emit `auth.success` for authentication and `authz.denied` for authorization; typically return `403`.
 
-**6. Dùng MDC trong WebFlux có tự theo request không?** Không mặc định. Cần dùng Reactor Context hoặc cơ chế context propagation được cấu hình; đổi thread có thể làm mất hoặc lẫn MDC.
+**6. Does MDC in WebFlux automatically follow a request?** Not by default. Use Reactor Context or configured context propagation; thread switches can lose or mix up MDC.
 
-**7. Đâu là điều kiện để tin `X-Verified-Client` từ gateway?** Backend phải biết đó là giá trị do gateway đáng tin lập sau xác thực, mọi giá trị client tự gửi đã bị xóa và kênh/bằng chứng nội bộ được bảo vệ.
+**7. What conditions are required to trust `X-Verified-Client` from a gateway?** The backend must know it was set post-authentication by a trusted gateway, all client-supplied values were stripped, and the internal channel/assertion is protected.
 
-**8. Client ID đã pseudonymize bằng HMAC audit key có hoàn toàn vô danh không?** Không nhất thiết. Nó vẫn cho phép liên kết các request và có thể khôi phục bằng dữ liệu mapping hoặc khóa thích hợp; phải tuân theo chính sách truy cập, retention và bảo vệ dữ liệu.
+**8. Is a client ID pseudonymized with an HMAC audit key completely anonymous?** Not necessarily. It still allows correlating requests and may be reversed via mapping tables or the key; it must remain subject to access controls, retention, and data protection policies.
 
-## 15. Ghi nhớ
+## 15. Summary
 
-**Log client ID có giá trị khi nguồn danh tính đáng tin.** Với xác thực HTTP HMAC, chỉ ghi nhận client reference như một danh tính đã xác thực **sau** khi MAC, canonical request, timestamp/nonce và trạng thái key đều được kiểm tra; client ID phải đến từ registry/policy hoặc bằng chứng gateway nội bộ đã được bảo vệ. Request sai chữ ký không được dùng header tự khai để mạo nhận danh tính trong audit.
+**Logging client IDs is valuable only when the identity source is trustworthy.** For HTTP HMAC authentication, record a client reference as an authenticated identity **only after** MAC, canonical request, timestamp/nonce, and key state checks all pass; the client ID must come from the registry/policy or a protected internal gateway assertion. Requests with invalid signatures must never use self-asserted headers to spoof identity in audit logs.
 
-Security logging tốt còn phải phân biệt authentication với authorization, chuẩn hóa event/reason, giới hạn dữ liệu nhạy cảm, bảo vệ log trước injection và truy cập trái phép, xử lý MDC/Reactor Context đúng vòng đời, đồng thời có test qua gateway và khi key rotation/replay. Log là bằng chứng vận hành để quan sát hệ thống; **chính verifier, nonce store và policy phân quyền** mới thực thi các quyết định bảo mật.
+Sound security logging also separates authentication from authorization, normalizes events/reasons, minimizes sensitive data, defends logs against injection and unauthorized access, manages MDC/Reactor Context lifecycles properly, and includes tests through gateways as well as during key rotation and replay. Logs provide operational visibility; **the verifier, nonce store, and authorization policies** are what enforce security decisions.

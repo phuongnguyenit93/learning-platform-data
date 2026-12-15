@@ -1,89 +1,89 @@
-# Network policy cho quản trị, cache và kết nối đi ra
+# Network Policies for Admin, Cache, and Outbound Connections
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một Pod Keycloak cần nhận traffic từ proxy, giao tiếp với thành viên cluster, truy cập database và có thể gọi LDAP, SMTP hoặc IdP ngoài. Nếu cho phép mọi hướng để tránh lỗi, sự cố trong một workload khác có thể có đường tiếp cận rộng tới hệ thống danh tính. Nếu chặn quá tay, cluster, probe hoặc đăng nhập federation có thể thất bại.
+A Keycloak Pod needs to receive traffic from proxies, communicate with cluster peers, reach its database, and potentially call external LDAP, SMTP, or IdPs. Allowing all directions to avoid errors gives a compromised neighboring workload broad access to the identity system. Blocking too aggressively can break clustering, probes, or federated logins.
 
-Bài học thuộc chương **Triển khai Kubernetes**, giúp bạn:
+This lesson in the **Kubernetes Deployment** chapter helps you:
 
-- Lập ma trận nguồn–đích–cổng cho Keycloak.
-- Tách mạng công khai, quản trị, management và clustering theo khả năng thực tế.
-- Hiểu NetworkPolicy chuẩn giới hạn ở lớp nào và cách các rule cộng dồn.
-- Viết policy mẫu cho ingress, cluster traffic, DNS và database.
-- Quản lý egress tới dịch vụ ngoài, địa chỉ động và cơ chế của Operator.
-- Kiểm thử cả đường được phép lẫn đường phải bị chặn.
+- Build a source–destination–port matrix for Keycloak.
+- Separate public, admin, management, and clustering networks within actual capabilities.
+- Understand which layer standard NetworkPolicy restricts and how rules combine additively.
+- Write sample policies for ingress, cluster traffic, DNS, and database access.
+- Manage egress to external services, dynamic addresses, and Operator mechanisms.
+- Test both permitted paths and paths that must be blocked.
 
-Ví dụ dùng namespace `identity-prod` và deployment logic `learning-sso`. Các label, namespace, port và tên workload trong manifest đều là giả định đã được chuẩn hóa cho ví dụ, không phải mặc định bắt buộc của Operator. Nội dung tập trung hạ tầng bảo mật chung, độc lập ngôn ngữ/framework ứng dụng.
+Examples use namespace `identity-prod` and logical deployment `learning-sso`. Labels, namespaces, ports, and workload names in manifests are standardized illustrative assumptions rather than mandatory Operator defaults. Content focuses on general security infrastructure, independent of application language or framework.
 
-## 1. NetworkPolicy là ranh giới kết nối, không phải toàn bộ ranh giới quyền
+## 1. NetworkPolicy Is a Connectivity Boundary, Not the Entire Permission Boundary
 
-### 1.1. Phạm vi lớp mạng
+### 1.1. Network Layer Scope
 
-NetworkPolicy chuẩn mô tả kết nối theo Pod/namespace/IP và cổng/giao thức ở phạm vi được hỗ trợ. Nó không tự xác thực người dùng, giải mã HTTPS hoặc phân biệt `/admin` với endpoint OIDC trên cùng listener.
+Standard NetworkPolicies express connectivity by Pod/namespace/IP and port/protocol within supported CNI scope. They do not authenticate users, decrypt HTTPS, or distinguish `/admin` from OIDC endpoints sharing the same listener.
 
-| Yêu cầu | Lớp kiểm soát phù hợp |
+| Requirement | Appropriate Control Layer |
 |---|---|
-| Chỉ proxy được tới cổng HTTPS backend | NetworkPolicy và mạng hạ tầng |
-| Chỉ monitoring được tới metrics | NetworkPolicy, cấu hình interface và xác thực nếu dùng |
-| Chỉ người quản trị được dùng Admin API | Xác thực/MFA, role, proxy/access policy và mạng quản trị |
-| Cache traffic chỉ giữa đúng deployment | NetworkPolicy cùng bảo vệ transport/peer |
-| Chỉ gọi IdP/database được phép | Egress policy/gateway, endpoint và TLS xác minh máy chủ |
-| Chặn truy cập trái quyền tenant | Keycloak/app authorization, không chỉ network rule |
+| Only proxies reach backend HTTPS port | NetworkPolicy and infrastructure networking |
+| Only monitoring reaches metrics | NetworkPolicy, interface config, and auth if enabled |
+| Only administrators use Admin API | Auth/MFA, roles, proxy/access policy, and admin network |
+| Cache traffic stays within exact deployment | NetworkPolicy plus transport/peer protection |
+| Call only approved IdP/database | Egress policy/gateway, endpoints, and TLS server verification |
+| Block unauthorized cross-tenant access | Keycloak/app authorization, not network rules alone |
 
-Không coi một request từ Pod được phép là request đã có quyền nghiệp vụ. Không coi mở cổng 443 chỉ tới một IP là đã xác minh đúng IdP.
+Do not treat a request from an allowed Pod as business-authorized. Do not treat opening port 443 to one IP as verifying the right IdP.
 
-### 1.2. CNI phải thực thi được
+### 1.2. The CNI Must Enforce It
 
-Tạo object NetworkPolicy không bảo đảm traffic đã bị chặn nếu network plugin không hỗ trợ/thực thi cơ chế đó. Cần biết khả năng CNI, các extension và cách xử lý host networking/NAT của cluster.
+Creating a NetworkPolicy object does not guarantee traffic is blocked if the network plugin does not support or enforce that mechanism. Know your cluster's CNI capabilities, extensions, and host-networking/NAT behavior.
 
-Ngữ nghĩa chuẩn được mô tả trong [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/). Những tính năng FQDN, HTTP path hoặc host firewall của một CNI không được coi là field chuẩn dùng được ở mọi cluster.
+Standard semantics are documented in [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/). CNI-specific FQDN, HTTP path, or host firewall features must not be treated as portable standard fields across every cluster.
 
-## 2. Lập ma trận trước khi viết YAML
+## 2. Build the Matrix Before Writing YAML
 
-### 2.1. Các đường điển hình
+### 2.1. Typical Flows
 
-| Nguồn | Đích | Cổng ví dụ | Mục đích |
+| Source | Destination | Example Port | Purpose |
 |---|---|---:|---|
-| Proxy public/private được quản lý | Keycloak server | TCP 8443 | OIDC/SAML, Account Console và đường được proxy cho phép |
-| Gateway quản trị được quản lý | Keycloak server | TCP 8443 | Admin Console/API theo access policy |
-| Monitoring | Management interface | TCP 9000 | Metrics/health theo thiết kế |
-| Keycloak cùng deployment | Keycloak cùng deployment | TCP 7800, 57800 | Clustering với stack minh họa |
-| Keycloak | Database | TCP 5432 | PostgreSQL trong ví dụ |
-| Keycloak | DNS resolver | UDP/TCP 53 | Phân giải tên |
-| Keycloak | IdP ngoài | TCP 443 | HTTPS backchannel/metadata/token |
-| Keycloak | LDAP | TCP 636 hoặc cổng STARTTLS được cấu hình | Federation |
-| Keycloak | SMTP | Cổng TLS/STARTTLS đã thỏa thuận | Gửi email |
-| Thành phần cấp secret | Kho ngoài/Kubernetes API | Theo cơ chế | Cấp credential; không mặc định là traffic của Pod Keycloak |
+| Managed public/private proxy | Keycloak server | TCP 8443 | OIDC/SAML, Account Console, and proxy-allowed paths |
+| Managed admin gateway | Keycloak server | TCP 8443 | Admin Console/API per access policy |
+| Monitoring | Management interface | TCP 9000 | Metrics/health per design |
+| Keycloak in same deployment | Keycloak in same deployment | TCP 7800, 57800 | Clustering with illustrative stack |
+| Keycloak | Database | TCP 5432 | PostgreSQL in example |
+| Keycloak | DNS resolver | UDP/TCP 53 | Name resolution |
+| Keycloak | External IdP | TCP 443 | HTTPS backchannel/metadata/tokens |
+| Keycloak | LDAP | TCP 636 or configured STARTTLS port | Federation |
+| Keycloak | SMTP | Agreed TLS/STARTTLS port | Sending emails |
+| Secret provisioning component | External store / Kubernetes API | Per mechanism | Provisions credentials; not implicitly Keycloak Pod traffic |
 
-Các cổng phụ thuộc cấu hình thật. Nếu Service dùng 443 nhưng Pod nghe 8443, policy cần được đánh giá tại điểm áp dụng và theo cách CNI xử lý Service/NAT.
+Ports depend on actual configuration. If a Service uses 443 while the Pod listens on 8443, evaluate policy at the enforcement point and according to how the CNI handles Service/NAT.
 
-### 2.2. Phân biệt Pod Keycloak, Operator và controller khác
+### 2.2. Distinguish Keycloak Pods, Operator, and Other Controllers
 
-Operator có thể gọi Kubernetes API và endpoint quản lý theo chức năng của nó. Bộ đồng bộ secret có thể gọi kho ngoài. Keycloak có thể chỉ cần file/biến đã được cấp mà không tự gọi các API đó.
+The Operator may call the Kubernetes API and management endpoints for its role. Secret syncers may call external stores. Keycloak may only consume provisioned files/env vars without calling those APIs itself.
 
-Không cho mọi Pod egress tới API server hoặc Internet chỉ vì một controller trong cùng namespace cần. Xác định danh tính workload và đường nguồn thực tế.
+Do not grant every Pod egress to the API server or Internet simply because a controller in the same namespace needs it. Identify workload identities and true traffic origins.
 
-### 2.3. Tính cả đường ít chạy
+### 2.3. Include Infrequent Flows
 
-Bao phủ node mới, failover DB, email khôi phục, IdP callback/backchannel, xoay chứng thư/JWKS, audit/tracing exporter và tác vụ import/update nếu có. Một policy có thể cho login local hoạt động nhưng làm chức năng ít dùng lỗi nhiều ngày sau.
+Account for new nodes, DB failovers, recovery emails, IdP callbacks/backchannels, cert/JWKS rotation, audit/tracing exporters, and import/update jobs if present. A policy can allow local logins to work while breaking low-frequency flows days later.
 
-## 3. Hiểu cách các policy kết hợp
+## 3. Understanding How Policies Combine
 
-### 3.1. Ingress và egress là hai hướng riêng
+### 3.1. Ingress and Egress Are Independent Directions
 
-Một Pod không bị cô lập ở hướng nào thường không bị NetworkPolicy chuẩn hạn chế hướng đó. Khi policy chọn Pod và khai báo hướng tương ứng, các rule allow của những policy liên quan quyết định kết nối được phép.
+A Pod not isolated in a direction is normally unrestricted in that direction by standard NetworkPolicy. When policies select a Pod and declare that direction, the union of allow rules across matching policies defines allowed traffic.
 
-Với kết nối Pod A → Pod B, nếu cả hai phía đều bị cô lập, egress của A và ingress của B đều phải cho phép. Traffic phản hồi của kết nối được cho phép được xử lý theo ngữ nghĩa của cơ chế, không cần mở lại một dải cổng ngẫu nhiên chỉ để response quay về.
+For Pod A → Pod B, if both sides are isolated, both A's egress and B's ingress must allow it. Return traffic for an allowed connection is handled by mechanism semantics without opening arbitrary ephemeral port ranges for responses.
 
-### 3.2. Policy chuẩn cộng dồn quyền cho phép
+### 3.2. Standard Policies Are Additive
 
-Default-deny không phải rule có ưu tiên cao ghi đè allow-all. Nếu một policy khác cho phép rộng với cùng Pod/hướng, quyền đó vẫn góp vào tập kết nối được phép.
+Default-deny is not a high-priority rule that overrides allow-all. If another policy grants broad access for the same Pod/direction, that access still contributes to the allowed set.
 
-Vì vậy, trước khi thêm policy, liệt kê cả policy do Operator, nền tảng hoặc ứng dụng khác tạo. Không suy tính an ninh từ một file YAML riêng lẻ.
+Therefore, before adding policies, inventory policies created by the Operator, platform, or other apps. Never assess security from a single isolated YAML file.
 
-### 3.3. AND và OR trong selector
+### 3.3. AND vs. OR in Selectors
 
-Trong cùng một phần tử peer:
+Inside a single peer entry:
 
 ```yaml
 - namespaceSelector:
@@ -94,44 +94,44 @@ Trong cùng một phần tử peer:
       component: iam-proxy
 ```
 
-Nó chọn Pod khớp label **trong namespace được chọn**. Nếu tách namespaceSelector và podSelector thành hai phần tử khác nhau của danh sách, bạn tạo các lựa chọn OR, có thể mở rộng hơn ý định.
+This selects Pods matching the label **within the selected namespace**. Splitting `namespaceSelector` and `podSelector` into two separate list items creates an OR selection, potentially widening access beyond intent.
 
-`podSelector` đứng riêng trong peer có ngữ cảnh namespace theo rule chuẩn. `namespaceSelector: {}` chọn mọi namespace, khác việc chỉ định một namespace cụ thể. Review indentation và cấu trúc, không chỉ đọc tên label.
+A standalone `podSelector` in a peer rule uses the policy's namespace per standard semantics. `namespaceSelector: {}` selects all namespaces, unlike specifying a single namespace. Review indentation and structure, not just label names.
 
-## 4. Tách đường quản trị khỏi đường công khai
+## 4. Separating Admin Paths from Public Paths
 
-### 4.1. Chung cổng không thể tách bằng path ở NetworkPolicy chuẩn
+### 4.1. Shared Ports Cannot Be Split by Path in Standard NetworkPolicy
 
-Admin Console/API và endpoint giao thức có thể dùng chung listener Keycloak. Nếu public proxy được phép tới 8443, NetworkPolicy không tự biết request nào là `/admin`.
+Admin Console/API and protocol endpoints may share the same Keycloak listener. If the public proxy can reach 8443, NetworkPolicy cannot tell which requests target `/admin`.
 
-Hostname quản trị riêng cũng không tự chặn Admin API qua đường khác. Cần cấu hình proxy/gateway lọc route/path/host phù hợp, hạn chế mạng nguồn quản trị và giữ xác thực/phân quyền mạnh.
+A separate admin hostname alone also does not block Admin API over another path. Configure the proxy/gateway to filter routes/paths/hosts properly, restrict admin source networks, and enforce strong auth/authorization.
 
-Hướng dẫn [Keycloak: Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy) phân biệt cổng server và management, đồng thời mô tả các giới hạn của TLS termination/passthrough. Với passthrough, proxy không giải mã HTTP nên khả năng lọc path khác với proxy kết thúc TLS.
+[Keycloak: Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy) distinguishes server and management ports and details limits of TLS termination vs. passthrough. With passthrough, the proxy does not decrypt HTTP, so path-filtering capabilities differ from a TLS-terminating proxy.
 
-### 4.2. Chặn đường vòng backend
+### 4.2. Block Backend Bypass Paths
 
-Chỉ cho nguồn proxy/gateway đã được quản lý truy cập listener theo thiết kế. Không công bố thêm NodePort/LoadBalancer/direct route ngoài kiểm soát rồi coi policy ở public ingress đã đủ.
+Permit only managed proxies/gateways to reach the listener per design. Never leave extra NodePorts, LoadBalancers, or ungoverned direct routes open while assuming public ingress policies suffice.
 
-Cần xác minh forwarded headers và địa chỉ nguồn thực sau proxy/NAT. NetworkPolicy, trusted proxy settings và cấu hình làm sạch header giải quyết các phần khác nhau, phải phối hợp.
+Verify forwarded headers and real source addresses behind proxy/NAT. NetworkPolicies, trusted proxy settings, and header sanitization solve distinct problems and must work together.
 
-### 4.3. Management interface
+### 4.3. Management Interface
 
-Metrics/health thường có đối tượng truy cập hạn chế. Không đưa cổng management lên public ingress. Cho phép monitoring và những thành phần quản lý thật sự cần theo thiết kế.
+Metrics and health usually have restricted consumers. Never put the management port on public ingress. Allow monitoring and management components genuinely required by design.
 
-Probe có thể xuất phát từ node/kubelet và chịu các quy tắc/ngoại lệ host traffic của nền tảng. Không chặn rồi mở cả node CIDR theo phỏng đoán; thử đúng đường probe và đối chiếu CNI/host policy.
+Probes may originate from the node/kubelet and follow platform-specific host-traffic rules/exceptions. Do not block and then blindly allow the whole node CIDR; test the exact probe path and check CNI/host policies.
 
-## 5. Mẫu policy cho một tập Pod xác định
+## 5. Sample Policies for a Defined Pod Set
 
-Các ví dụ sau mô tả **phía Keycloak** khi bạn tự quản bộ policy. Giả sử Pod server có hai label:
+The following examples describe the **Keycloak side** when self-managing policies. Assume server Pods carry two labels:
 
 ```yaml
 app.kubernetes.io/name: keycloak
 app.kubernetes.io/instance: learning-sso
 ```
 
-Thay bằng label thật của tài nguyên triển khai. Nếu dùng Operator, xem phần riêng về policy sinh tự động trước khi áp mô hình này; một allow rộng sẵn có có thể làm kết quả khác dự kiến.
+Replace with actual deployment labels. If using the Operator, read the dedicated section on auto-generated policies first; an existing broad allow rule can alter effective results.
 
-### 5.1. Cô lập cả hai hướng cho đúng tập Pod
+### 5.1. Isolate Both Directions for the Target Pod Set
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -151,9 +151,9 @@ spec:
   egress: []
 ```
 
-Đây là điểm bắt đầu trong bộ policy đã chuẩn bị đầy đủ, không phải thay đổi nên áp một mình lên production đang chạy. Cần những allow rule phù hợp và quy trình triển khai có kiểm soát.
+This is a starting baseline inside a complete policy set, not a change to apply alone to live production. Pair it with proper allow rules and a controlled rollout.
 
-### 5.2. Cho phép proxy và gateway quản trị tới HTTPS
+### 5.2. Allow Proxy and Admin Gateway to HTTPS
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -186,9 +186,9 @@ spec:
           port: 8443
 ```
 
-Cả hai nguồn đều được tới cổng server trong policy này. Việc public gateway không được chuyển tiếp đường quản trị phải do cấu hình lớp trên thực hiện. Egress của gateway, nếu bị cô lập, cũng phải cho kết nối tới Keycloak.
+Both sources reach the server port in this policy. Ensuring the public gateway does not forward admin paths must be enforced at the upper proxy layer. Gateway egress, if isolated, must also permit connecting to Keycloak.
 
-### 5.3. Cho phép monitoring tới management
+### 5.3. Allow Monitoring to Management
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -215,17 +215,17 @@ spec:
           port: 9000
 ```
 
-Chỉ áp cổng/label theo cấu hình thật. Nếu một management client khác cần truy cập, thêm peer đủ hẹp theo mục đích, không mở mọi Pod trong mọi namespace.
+Apply ports/labels matching actual configuration. If another management client needs access, add a narrowly scoped peer for its purpose rather than opening all Pods across all namespaces.
 
-## 6. Cache/cluster traffic phải giới hạn đúng deployment
+## 6. Cache/Cluster Traffic Must Be Scoped to the Exact Deployment
 
-### 6.1. Discovery không đồng nghĩa transport đã hoạt động
+### 6.1. Discovery Does Not Mean Transport Works
 
-Trong stack `jdbc-ping` được tài liệu hiện hành mô tả, database phục vụ discovery, còn TCP giữa các instance phục vụ dữ liệu và phát hiện lỗi. Các cổng mặc định được nêu là **7800** cho truyền dữ liệu và **57800** cho failure detection. Xem [Keycloak: Configuring distributed caches — Network Ports](https://www.keycloak.org/server/caching).
+In the `jdbc-ping` stack described in current documentation, the database handles discovery while TCP between instances handles data replication and failure detection. Documented default ports are **7800** for data transport and **57800** for failure detection. See [Keycloak: Configuring distributed caches — Network Ports](https://www.keycloak.org/server/caching).
 
-Nếu đã thay cổng/stack hoặc dùng một topology khác, ma trận phải đổi tương ứng. Không mở 7800 rồi cho rằng mọi cơ chế clustering đều hoạt động.
+If ports/stacks were customized or a different topology is used, update the matrix accordingly. Do not open 7800 alone and assume all clustering functions work.
 
-### 6.2. Mẫu allow giữa các server cùng tập
+### 6.2. Sample Allow Rule Between Peers in the Same Set
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -263,19 +263,19 @@ spec:
           port: 57800
 ```
 
-Peer chỉ có Pod selector trong ví dụ cùng namespace, đồng thời dùng cả tên loại và instance để tránh chọn nhầm một triển khai Keycloak khác.
+Peers use only `podSelector` within the same namespace in this example, specifying both app name and instance labels to avoid matching another Keycloak deployment.
 
-### 6.3. Policy không thay mã hóa/peer authentication
+### 6.3. Policy Does Not Replace Encryption or Peer Authentication
 
-Giữ transport security theo cấu hình được hỗ trợ. Một Pod có label đúng có thể được tạo bởi người có quyền sửa workload/label, nên label không phải danh tính mật mã tuyệt đối.
+Keep transport security per supported configuration. A Pod with matching labels could be created by anyone authorized to modify workloads/labels, so labels are not cryptographic identity.
 
-Nếu có service mesh, xem tương tác mTLS và đường cluster theo hướng dẫn Keycloak. Đừng tắt TLS hoặc mở toàn namespace để vượt một lỗi handshake chưa xác định.
+If running a service mesh, review mTLS interactions and cluster traffic per Keycloak guidance. Never disable TLS or open an entire namespace to bypass an undiagnosed handshake error.
 
-## 7. Egress tối thiểu: DNS và database trước
+## 7. Minimal Egress: DNS and Database First
 
-### 7.1. Ví dụ cho DNS và DB chạy trong cluster
+### 7.1. Example for In-Cluster DNS and DB
 
-Giả sử DNS là những Pod `k8s-app: kube-dns` trong `kube-system`, còn DB là tập Pod được quản lý trong namespace `data`. Đây là giả định cần kiểm tra; NodeLocal DNS/host-networking có thể có đường khác.
+Assume DNS runs as `k8s-app: kube-dns` Pods in `kube-system`, and the DB is managed Pods in namespace `data`. Verify these assumptions; NodeLocal DNS or host-networking setups may use different paths.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -315,63 +315,63 @@ spec:
           port: 5432
 ```
 
-Cả UDP và TCP DNS cần được đánh giá theo resolver thực; không chỉ thử một truy vấn ngắn rồi bỏ TCP. Phía DB cũng cần ingress policy cho đúng nguồn nếu nó đang bị cô lập.
+Evaluate both UDP and TCP DNS per actual resolver behavior; do not test one short query and omit TCP. The DB side also needs an ingress policy allowing legitimate sources if isolated.
 
-### 7.2. Database ngoài cluster
+### 7.2. External Databases
 
-Với DB ngoài cluster, có thể dùng IP/CIDR được quản lý hoặc cơ chế egress phù hợp nền tảng. Phải tính endpoint writer, failover, IPv4/IPv6 và địa chỉ có thể thay đổi.
+For external DBs, use managed IP/CIDR blocks or platform-appropriate egress mechanisms. Account for writer endpoints, failovers, IPv4/IPv6, and changing addresses.
 
-Không lấy một IP DNS vừa trả về rồi hardcode vĩnh viễn mà không có quy trình cập nhật. Cũng không dùng `0.0.0.0/0` tới cổng DB như thay thế cho kiểm kê.
+Do not take a single currently resolved IP and hardcode it permanently without an update workflow. Nor use `0.0.0.0/0` to the DB port as a substitute for inventorying endpoints.
 
-`ipBlock` và Service/NAT có thể được nhìn ở những điểm khác nhau tùy CNI/hạ tầng. Dùng flow evidence để kiểm tra địa chỉ thực tại điểm policy áp dụng, không suy từ IP hiển thị ở một phía.
+`ipBlock` and Service/NAT may be evaluated at different points depending on CNI/infrastructure. Use flow evidence to verify actual addresses at the policy enforcement point rather than inferring from one side's IP view.
 
-## 8. Egress tới IdP, LDAP, SMTP và hệ thống phụ trợ
+## 8. Egress to IdP, LDAP, SMTP, and Supporting Systems
 
-### 8.1. Không phải mở 443 là xong
+### 8.1. Opening 443 Alone Is Not Enough
 
-IdP ngoài có thể dùng discovery, JWKS, token/userinfo và các endpoint khác. SMTP token-based authentication có thể cần thêm HTTPS tới nhà cung cấp token. LDAP failover có thể gồm nhiều server.
+External IdPs may use discovery, JWKS, token/userinfo, and other endpoints. Token-based SMTP auth may require additional HTTPS calls to a token provider. LDAP failover may span multiple servers.
 
-Lập danh sách theo tính năng đang bật, đúng host/port và vòng đời endpoint. Nếu có tracing, event listener hoặc kho secret API, xác định chính workload nào tạo kết nối.
+Inventory targets by enabled features, exact hosts/ports, and endpoint lifecycles. If tracing, event listeners, or external secret APIs exist, identify which exact workload initiates connections.
 
-### 8.2. NetworkPolicy chuẩn không có FQDN selector
+### 8.2. Standard NetworkPolicy Has No FQDN Selector
 
-Không thêm field tự nghĩ như `toHostnames` vào policy chuẩn. Nếu CNI hỗ trợ FQDN hoặc dùng egress gateway, đó là khả năng riêng phải được cài, cấu hình và kiểm thử theo tài liệu của giải pháp.
+Do not invent fields like `toHostnames` in standard policies. If the CNI supports FQDNs or an egress gateway is used, those are solution-specific capabilities that must be installed, configured, and tested per vendor docs.
 
-Với dịch vụ dùng IP động/CDN, cần phương án có chủ sở hữu để giữ policy đồng bộ. Một IP có thể phục vụ nhiều hostname; allow IP/443 không thay TLS hostname verification và kiểm soát URL mà Keycloak được phép dùng.
+For services behind dynamic IPs or CDNs, establish an owned mechanism to keep policies synchronized. One IP can host many hostnames; allowing IP/443 does not replace TLS hostname verification or restricting which URLs Keycloak is permitted to call.
 
-### 8.3. DNS allow không tự giới hạn được mọi đích
+### 8.3. DNS Allow Does Not Restrict All Destinations
 
-Cho Pod truy vấn DNS giúp nó phân giải tên, nhưng không có nghĩa egress chỉ tới những tên bạn muốn. Policy tới đích vẫn cần giới hạn riêng.
+Allowing a Pod to query DNS lets it resolve names, but does not ensure egress only goes to intended names. Destination policies still require separate restrictions.
 
-Nếu workload bị xâm phạm có quyền đổi cấu hình endpoint hoặc gửi dữ liệu tới một host khác trên cùng dải được mở, chỉ DNS không ngăn được. Giảm quyền cấu hình, xác minh TLS và kiểm soát egress theo nhiều lớp.
+If a compromised workload can alter endpoint configs or send data to another host on an allowed range, DNS controls alone will not stop it. Restrict config privileges, verify TLS, and layer egress controls.
 
-### 8.4. Kubernetes API và metadata endpoint
+### 8.4. Kubernetes API and Metadata Endpoints
 
-Chỉ cho Pod Keycloak gọi Kubernetes API hoặc dịch vụ identity/metadata khi có nhu cầu và cơ chế được hỗ trợ. Operator/controller cần đường riêng không phải lý do cấp cùng đường cho tất cả Pod.
+Permit Keycloak Pods to call the Kubernetes API or cloud identity/metadata services only when required and supported. Operator/controller needs are no reason to grant the same path to every Pod.
 
-Mạng policy chuẩn có giới hạn với host/node traffic theo nền tảng. Nếu yêu cầu chặn metadata hoặc bảo vệ node, xác định cơ chế CNI/host firewall/cloud policy phù hợp, không mặc định một rule Pod đã giải quyết mọi trường hợp.
+Standard network policies have platform-specific limits around host/node traffic. If blocking metadata endpoints or protecting nodes is required, identify appropriate CNI, host firewall, or cloud policies instead of assuming one Pod rule covers all cases.
 
-## 9. Khi Operator sinh NetworkPolicy
+## 9. When the Operator Generates NetworkPolicies
 
-### 9.1. Đọc policy thực tế, không chỉ CR nguồn
+### 9.1. Inspect Effective Policies, Not Only the Source CR
 
-Keycloak Operator hiện hành có chức năng tạo policy và cấu hình nguồn cho các endpoint qua `spec.networkPolicy`. Hướng dẫn lưu ý mặc định một số endpoint HTTP(S)/management có thể cho phép từ mọi nguồn. Xem [Keycloak Operator: Advanced configuration — Network Policies](https://www.keycloak.org/operator/advanced-configuration).
+Current Keycloak Operator releases can generate policies and configure endpoint sources via `spec.networkPolicy`. Docs note that by default some HTTP(S)/management endpoints may allow traffic from all sources. See [Keycloak Operator: Advanced configuration — Network Policies](https://www.keycloak.org/operator/advanced-configuration).
 
-Vì policy chuẩn cộng dồn, thêm default-deny thủ công không thu hẹp được một allow-all khác đang chọn cùng Pod. Cần thay nguồn policy rộng ở đúng chủ thể quản lý, không chỉ chồng thêm YAML.
+Because standard policies are additive, manually adding a default-deny will not narrow an existing allow-all selecting the same Pods. Change broad policies at the owning controller rather than piling on extra YAML.
 
-### 9.2. Chọn một mô hình quản lý rõ
+### 9.2. Choose One Clear Ownership Model
 
-Có thể dùng khả năng Operator để quản lý ingress policy theo field hỗ trợ và bổ sung phần cần thiết theo kiến trúc. Hoặc chọn tự quản bộ policy khi quy trình/phiên bản cho phép, xử lý policy do Operator sinh theo cách được hỗ trợ.
+You can use Operator capabilities to manage ingress policies via supported fields and add complementary rules per architecture, or self-manage the full policy set where tooling/versions allow by handling Operator-generated policies through supported settings.
 
-Đừng xóa tay object rồi để Operator tạo lại. Đừng sửa tài nguyên sinh ra rồi nghĩ thay đổi đã được phiên bản hóa. Ghi ai sở hữu policy nào và kiểm tra tổng quyền allow sau reconcile.
+Never manually delete objects only for the Operator to recreate them. Never edit generated resources expecting changes to remain versioned. Document who owns each policy and inspect combined allow rules after reconciliation.
 
-Egress thường cần phân tích riêng; không suy từ tên chức năng NetworkPolicy của Operator rằng mọi dependency đã được hạn chế đúng mục đích.
+Egress usually requires separate analysis; do not infer from the Operator's NetworkPolicy feature name that all outbound dependencies are tightly restricted.
 
-## 10. Kiểm chứng trước và sau triển khai
+## 10. Pre- and Post-Deployment Verification
 
-### 10.1. Kiểm tra selector và đường nguồn
+### 10.1. Checking Selectors and Source Paths
 
-Các lệnh chỉ đọc hữu ích:
+Useful read-only commands:
 
 ```bash
 kubectl -n identity-prod get pods -o wide --show-labels
@@ -379,93 +379,93 @@ kubectl -n identity-prod get networkpolicy
 kubectl -n identity-prod describe networkpolicy
 ```
 
-Chúng giúp xem đối tượng/ý định, chưa chứng minh CNI đã chặn đúng. Cần kiểm tra namespace labels, source Pod, Service targetPort, proxy/NAT và flow logs của hạ tầng khi có.
+These show declared objects/intent, not proof that the CNI blocks traffic accurately. Check namespace labels, source Pods, Service `targetPort`, proxy/NAT behavior, and infrastructure flow logs where available.
 
-Không dùng một Pod debug có label khác hẳn để kết luận egress của Keycloak. Nguồn thử phải mô phỏng đúng phạm vi policy, đồng thời không được cấp secret thật không cần thiết.
+Do not use a debug Pod with unrelated labels to conclude Keycloak egress works. Test sources must match policy scope while never receiving unneeded production secrets.
 
-### 10.2. Ma trận positive và negative
+### 10.2. Positive and Negative Matrix
 
-| Nguồn/thao tác thử | Kết quả mong đợi |
+| Source/Test Action | Expected Result |
 |---|---|
-| Public proxy đúng → HTTPS | Kết nối và flow được phép hoạt động |
-| Pod bất kỳ namespace khác → HTTPS backend | Bị chặn theo thiết kế |
-| Public đường dẫn quản trị | Bị chặn/giới hạn ở lớp proxy và quyền phù hợp, không chỉ policy L4 |
-| Gateway quản trị đúng | Tới được backend và vẫn phải xác thực/phân quyền |
-| Monitoring đúng → management | Được phép |
-| Pod không thuộc monitoring → management | Bị chặn theo thiết kế |
-| Peer cùng deployment → cluster ports | Membership/state hoạt động |
-| Peer deployment khác → cluster ports | Bị chặn |
-| Keycloak → DNS/DB đúng | Truy vấn/kết nối mới hoạt động với TLS đúng |
-| Keycloak → đích ngoài danh sách | Bị chặn |
-| IdP/LDAP/SMTP và failover hợp lệ | Các flow mới hoạt động |
-| Truy cập vòng qua Service/NodePort/Pod IP | Không vượt ranh giới đã thiết kế |
-| Pod mới/reconcile/rollout | Policy chọn đúng, không chỉ Pod cũ hoạt động |
+| Legitimate public proxy → HTTPS | Connection and allowed flows succeed |
+| Arbitrary Pod in another namespace → backend HTTPS | Blocked per design |
+| Public access to admin paths | Blocked/restricted at proxy and auth layers, not just L4 policy |
+| Legitimate admin gateway | Reaches backend and still enforces auth/authorization |
+| Legitimate monitoring → management | Allowed |
+| Non-monitoring Pod → management | Blocked per design |
+| Peers in same deployment → cluster ports | Membership and state sync work |
+| Peers in different deployment → cluster ports | Blocked |
+| Keycloak → legitimate DNS/DB | Queries and new connections succeed with valid TLS |
+| Keycloak → unlisted destination | Blocked |
+| Legitimate IdP/LDAP/SMTP and failover | New flows succeed |
+| Bypass attempts via Service/NodePort/Pod IP | Cannot cross designed boundaries |
+| New Pods/reconcile/rollout | Policies select properly; not only old Pods work |
 
-Đo cả việc bị chặn bởi network và bị từ chối bởi TLS/authentication. HTTP 401 không chứng minh network đã chặn; TCP timeout cũng chưa khẳng định do policy nếu DNS/routing/listener đang sai.
+Measure both network-level blocks and TLS/auth rejections. HTTP 401 does not prove the network blocked it; a TCP timeout also does not prove a policy drop if DNS, routing, or listeners are misconfigured.
 
-### 10.3. Kiểm tra kết nối mới
+### 10.3. Test New Connections
 
-Existing connection có thể có hành vi khác khi policy được cập nhật tùy implementation. Tạo kết nối mới và thử Pod mới để xác nhận boundary hiện hành.
+Existing connections may behave differently when policies update depending on implementation. Open new connections and test newly created Pods to validate current boundaries.
 
-Với pool DB hoặc HTTP, request thành công trên socket cũ không đủ. Với cluster, một membership ban đầu chưa chứng minh failure detection/rejoin sau thay đổi còn hoạt động.
+For DB or HTTP pools, succeeding on an existing socket is not enough. For clustering, initial membership does not prove failure detection and rejoin still work after policy changes.
 
-## 11. Phát hành và xử lý sự cố
+## 11. Release and Troubleshooting
 
-### 11.1. Triển khai có đường phục hồi
+### 11.1. Deploy with a Recovery Path
 
-Chuẩn bị ma trận allow trước, thử trong môi trường đại diện và xác định cách rollback qua kênh quản trị còn sử dụng được. Không áp default-deny một mình rồi mở lại mọi thứ khi login lỗi.
+Prepare the allow matrix upfront, test in a representative environment, and confirm rollback via a working management channel. Never deploy default-deny alone and then open everything up when logins fail.
 
-Nếu công cụ hỗ trợ quan sát/shadow policy, có thể dùng để tìm dependency; cần hiểu đó là tính năng riêng, không mặc định của API chuẩn. Review dữ liệu quan sát để tránh hợp thức hóa các kết nối lạm dụng đang tồn tại.
+If tooling supports policy observability or shadow mode, use it to discover dependencies—understanding those are tool-specific extensions outside the standard API. Review observed flows carefully to avoid legitimizing abusive existing connections.
 
-### 11.2. Phân loại lỗi
+### 11.2. Failure Classification
 
-| Triệu chứng | Điểm cần kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| Keycloak không start | DNS, DB egress/ingress, nguồn secret và policy được chọn |
-| Login local được, IdP ngoài lỗi | Đường HTTPS ngoài, DNS, egress gateway và TLS |
-| Cluster chỉ thấy một node | Discovery DB, data port, failure-detection port, labels và địa chỉ quảng bá |
-| Metrics mất | Nguồn monitoring, port/interface, TLS/mTLS và policy cả hai chiều |
-| Chỉ Pod mới lỗi | Label, IP/zone/route, config/secret và kết nối mới |
-| Rule deny không có tác dụng | CNI, policy allow khác, host traffic hoặc selector không khớp |
-| Admin vẫn truy cập từ public | Kiểm soát HTTP path/host chưa có hoặc đường vòng backend |
+| Keycloak fails to start | DNS, DB egress/ingress, secret sources, and applied policies |
+| Local login works, external IdP fails | Outbound HTTPS path, DNS, egress gateway, and TLS |
+| Cluster sees only one node | DB discovery, data port, failure-detection port, labels, and advertised addresses |
+| Metrics missing | Monitoring source, port/interface, TLS/mTLS, and bidirectional policy |
+| Only new Pods fail | Labels, IP/zone/route, config/secrets, and new connections |
+| Deny rule has no effect | CNI support, another allow policy, host traffic, or selector mismatch |
+| Admin still reachable publicly | Missing HTTP path/host controls or backend bypass path |
 
-Không sửa lỗi mạng bằng cách tắt TLS verification, đổi issuer hoặc bỏ xác thực. Không mở toàn Internet rồi quên thu hẹp. Nếu cần ngoại lệ khẩn cấp, đặt phạm vi, chủ sở hữu và hạn xử lý rõ trong quy trình thay đổi.
+Never fix network failures by disabling TLS verification, altering issuers, or stripping authentication. Never open the entire Internet and forget to tighten it. If emergency exceptions are needed, set explicit scope, owner, and expiration in change management.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một nhóm thêm default-deny cho Pod Keycloak nhưng vẫn thấy Pod khác gọi HTTPS được. Họ cũng gặp hiện tượng cluster không ổn định và email khôi phục lỗi. Cấu hình hiện có:
+A team adds a default-deny policy to Keycloak Pods yet observes other Pods still reaching HTTPS. They also see unstable clustering and failing recovery emails. Current setup:
 
-- Operator vẫn sinh một policy cho phép HTTPS từ mọi nguồn.
-- Chỉ mở cổng cluster 7800, bỏ cổng phát hiện lỗi của stack đang dùng.
-- DNS chỉ được thử bằng một truy vấn UDP ngắn.
-- SMTP cần một endpoint lấy token HTTPS chưa được kiểm kê.
-- Họ cho rằng hostname admin riêng đã ngăn `/admin` qua public proxy.
+- The Operator still generates a policy allowing HTTPS from all sources.
+- Only cluster port 7800 is open, omitting the active stack's failure-detection port.
+- DNS was tested using only one short UDP query.
+- SMTP relies on an uninventoried HTTPS token endpoint.
+- They assume a separate admin hostname blocks `/admin` through the public proxy.
 
-**Yêu cầu:** giải thích các khoảng trống và lập kế hoạch sửa.
+**Task:** Explain the gaps and build a remediation plan.
 
-**Hướng phân tích:**
+**Analysis Outline:**
 
-1. Policy cộng dồn nên default-deny không phủ định allow rộng của Operator. Sửa đúng nguồn quản lý và kiểm tra lại tổng policy.
-2. Đối chiếu stack/release/cổng thực; cho phép đúng peer và mọi cổng cần thiết, không mở toàn namespace chỉ để cluster lên.
-3. Kiểm tra resolver thật, TCP/UDP và đường NodeLocal nếu có; DNS thành công chưa chứng minh egress tới dịch vụ đích.
-4. Bổ sung dependency SMTP token endpoint, giới hạn đích và giữ TLS xác minh đúng.
-5. Cấu hình proxy/access policy cho đường quản trị, chặn backend bypass và thử từ nguồn không được phép. NetworkPolicy chuẩn không tự lọc `/admin` trên 8443.
-6. Thử kết nối mới, Pod mới, cluster rejoin và flow khôi phục email trước khi đóng thay đổi.
+1. Policies are additive, so default-deny does not negate the Operator's broad allow rule. Fix the owning source and re-verify effective combined policies.
+2. Check stack/release/actual ports; allow exact peers and all required ports rather than opening the entire namespace just to get clustering up.
+3. Verify actual resolvers, TCP/UDP, and NodeLocal paths if present; successful DNS does not prove egress to target services.
+4. Add the SMTP token endpoint dependency, restrict destination scope, and keep TLS verification intact.
+5. Configure proxy/access policies for admin paths, block backend bypasses, and test from unauthorized sources. Standard NetworkPolicy does not filter `/admin` on 8443.
+6. Test new connections, new Pods, cluster rejoin, and email recovery flows before closing the change.
 
-Mẫu hồ sơ policy:
+Policy dossier template:
 
 ```text
-Release, Operator/CNI và topology:
-Pod/namespace labels áp dụng:
-Ma trận nguồn-đích-port-giao thức-mục đích:
-Policy do các controller quản lý và tổng quyền allow:
+Release, Operator/CNI, and topology:
+Applicable Pod/namespace labels:
+Source-destination-port-protocol-purpose matrix:
+Controller-managed policies and effective combined allows:
 Public/admin/management route controls:
 Cluster/discovery/failure-detection paths:
-DNS, DB, IdP, LDAP, SMTP và dependency phụ trợ:
-Địa chỉ động/FQDN/egress gateway và chủ sở hữu:
-Positive/negative tests và bằng chứng CNI:
-Rollout/reconcile/failover/Pod mới:
-Ngoại lệ, rollback và ngày rà soát:
+DNS, DB, IdP, LDAP, SMTP, and auxiliary dependencies:
+Dynamic addresses/FQDN/egress gateway and owner:
+Positive/negative tests and CNI evidence:
+Rollout/reconcile/failover/new Pods:
+Exceptions, rollback, and review date:
 ```
 
-Network policy tốt tạo ranh giới kết nối có thể kiểm chứng, đồng thời giữ đủ đường cho quản trị, clustering và phụ thuộc hợp lệ. Nó hiệu quả khi đi cùng TLS, nguồn proxy đáng tin, quyền workload và kiểm soát giao thức; một manifest deny riêng lẻ không thay thế việc hiểu toàn bộ đường mạng.
+Well-designed network policies establish verifiable connectivity boundaries while preserving paths for administration, clustering, and legitimate dependencies. They work effectively alongside TLS, trusted proxy sources, workload permissions, and protocol controls; an isolated deny manifest never replaces understanding the entire network path.

@@ -1,104 +1,104 @@
-# Label conflict: Nhận diện và giải quyết xung đột nhãn dữ liệu
+# Label conflict: Identifying and Resolving Data Label Conflicts
 
-> **Chương:** Label  
-> **Phạm vi:** Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu: kiểm kê, gắn nhãn nhạy cảm, quản lý mục đích, quyền chia sẻ, masking, retention, xóa và bảo vệ log, backup, dữ liệu thử nghiệm trong toàn bộ vòng đời.
+> **Chapter:** Label  
+> **Scope:** Designing data classification and minimization policies: inventory, sensitivity labeling, purpose management, sharing permissions, masking, retention, deletion, and protecting logs, backups, and test data throughout the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **label conflict** và phân biệt xung đột nhãn thực với việc nhiều nhãn khác chiều cùng mô tả hợp lệ một tài sản.
-2. Nhận diện xung đột giữa nhãn chủ dữ liệu phê duyệt, scanner đề xuất, policy trung tâm, producer, consumer và những nhãn kế thừa qua lineage.
-3. So sánh đúng tài sản, chiều nhãn, phạm vi, taxonomy, phiên bản và thời điểm trước khi kết luận có xung đột.
-4. Đề xuất cơ chế kiểm soát tạm thời theo rủi ro mà không tự động mở quyền, hạ mức bảo vệ, kéo dài retention hoặc xóa hồ sơ cần giữ.
-5. Thiết kế finding có provenance, evidence, owner, trạng thái review và tiêu chí xác nhận đóng.
-6. Phân tích xung đột trên database, API, event, ảnh/OCR, cache, log, warehouse, backup và môi trường kiểm thử.
-7. Xây dựng policy-as-code và kiểm thử để chuyển nhãn metadata thành hành vi có thể kiểm chứng.
+1. Explain **label conflict** and distinguish real label conflicts from multiple labels on different axes validly describing the same asset.
+2. Identify conflicts among data-owner-approved labels, scanner suggestions, central policies, producers, consumers, and labels inherited through lineage.
+3. Compare the exact asset, label axis, scope, taxonomy, version, and timestamp before concluding a conflict exists.
+4. Propose risk-based interim controls without automatically opening access, lowering protection, extending retention, or deleting records that must be retained.
+5. Design findings with provenance, evidence, owner, review state, and closure verification criteria.
+6. Analyze conflicts across databases, APIs, events, images/OCR, caches, logs, warehouses, backups, and test environments.
+7. Build policy-as-code and tests to turn metadata labels into verifiable system behavior.
 
-## 1. Label conflict là gì?
+## 1. What is label conflict?
 
-**Label** là một thuộc tính quản trị được gắn vào tài sản dữ liệu. Nhãn có thể mô tả **loại dữ liệu**, **mức nhạy cảm**, **mục đích xử lý**, **người nhận**, **điều kiện lưu giữ**, **nguồn gốc** hoặc **trạng thái xác minh**.
+A **label** is a governance attribute attached to a data asset. Labels can describe **data category**, **sensitivity level**, **processing purpose**, **recipients**, **retention conditions**, **provenance**, or **verification status**.
 
-**Label conflict (xung đột nhãn)** là tình huống hai hay nhiều kết luận về **cùng một tài sản, cùng một chiều thuộc tính và cùng phạm vi so sánh có ý nghĩa** mâu thuẫn đến mức không thể đồng thời dùng để xác định chính sách nếu chưa làm rõ.
+**Label conflict** occurs when two or more assertions about **the same asset, the same attribute dimension, and the same meaningful comparison scope** contradict each other to the extent they cannot simultaneously determine policy without clarification.
 
-Ví dụ, chủ dữ liệu đã phê duyệt mức **Restricted** cho trường ảnh tài liệu nhận dạng, nhưng pipeline đồng bộ nhãn lại ghi **Internal** vào catalog của trường đó. Nếu một dịch vụ xuất dữ liệu dựa vào Internal, dữ liệu có thể được chia sẻ rộng hơn mức được phê duyệt. Đây là xung đột cần điều tra cả metadata lẫn tác động runtime.
+For example, the data owner approved **Restricted** for an identity document image field, yet a label sync job wrote **Internal** into that field's catalog entry. If an export service relies on Internal, data may be shared more broadly than approved. This is a conflict requiring investigation of both metadata and runtime impact.
 
-Ngược lại, cùng một cột có **data_category = personal.contact.phone**, **classification = Confidential**, **purpose = delivery**, **retention_policy = delivery_schedule** không tạo xung đột. Bốn nhãn giải thích bốn phương diện khác nhau.
+Conversely, a single column carrying `data_category = personal.contact.phone`, `classification = Confidential`, `purpose = delivery`, and `retention_policy = delivery_schedule` creates no conflict. Four labels explain four distinct dimensions.
 
-### 1.1. Nhãn không phải kiểm soát thực thi
+### 1.1. Labels are not runtime enforcement controls
 
-Gắn nhãn Restricted không tự mã hóa một cột, không chặn API gửi raw data, không xóa file test và không giới hạn cache TTL. Sau khi giải quyết conflict ở catalog, vẫn phải kiểm tra:
+Attaching Restricted does not encrypt a column, block APIs from sending raw data, delete test files, or cap cache TTLs. After resolving a conflict in the catalog, still check:
 
-- API/DTO có gửi trường không cần thiết không?
-- Role và quan hệ với bản ghi có được xác minh ở server không?
-- Log, trace, APM, event, DLQ, export và backup có tạo bản sao không?
-- Retention và xóa dữ liệu có thực thi đúng nguồn nghĩa vụ và mục đích không?
+- Do APIs/DTOs send unnecessary fields?
+- Are roles and record relationships verified server-side?
+- Do logs, traces, APM, events, DLQs, exports, and backups create copies?
+- Do retention and deletion execute per actual obligations and purposes?
 
-**Một nhãn đúng nhưng không có enforcement vẫn là thiết kế thiếu kiểm soát.**
+**An accurate label without enforcement remains an uncontrolled design.**
 
-## 2. Nhãn đa chiều: Đừng tạo conflict giả
+## 2. Multidimensional labels: Avoid false conflicts
 
-Trước khi so sánh, đưa mỗi label vào đúng chiều metadata.
+Before comparing, place each label on its proper metadata dimension.
 
-| Chiều | Ví dụ | Câu hỏi khi đối soát |
+| Dimension | Example | Reconciliation question |
 | --- | --- | --- |
-| **Data category** | Personal, financial, health, identity | Có thể thuộc nhiều loại cùng lúc không? |
-| **Classification level** | Public, Internal, Confidential, Restricted | Các mức có cùng taxonomy và thứ tự không? |
-| **Processing purpose** | Delivery, support, reporting | Đây là các mục đích riêng hay một mục đích bị thêm chưa duyệt? |
-| **Recipient scope** | Shipping service, assigned analyst | Những bên nhận được phép theo từng tác vụ là ai? |
-| **Retention rule** | Active task, record schedule, backup cycle | Cùng bản sao, điều kiện và mốc tính hạn chưa? |
-| **Identifiability** | Direct, pseudonymous, aggregated | Có còn khóa liên kết hoặc khả năng suy luận không? |
-| **Lineage** | Derived from source A | Bản dẫn xuất nào kế thừa thuộc tính nguồn? |
-| **Review state** | Proposed, confirmed, disputed | Giá trị là gợi ý hay quyết định đã phê duyệt? |
+| **Data category** | Personal, financial, health, identity | Can multiple categories apply concurrently? |
+| **Classification level** | Public, Internal, Confidential, Restricted | Do levels share the same taxonomy and ordering? |
+| **Processing purpose** | Delivery, support, reporting | Are these distinct purposes or an unapproved added purpose? |
+| **Recipient scope** | Shipping service, assigned analyst | Which recipients are allowed per task? |
+| **Retention rule** | Active task, record schedule, backup cycle | Same copy, condition, and expiration trigger? |
+| **Identifiability** | Direct, pseudonymous, aggregated | Are link keys or inference capabilities still present? |
+| **Lineage** | Derived from source A | Which derived copy inherits source attributes? |
+| **Review state** | Proposed, confirmed, disputed | Is the value a suggestion or an approved decision? |
 
-Một dataset sức khỏe có thể đồng thời mang nhãn **health**, **personal data** và **Restricted** mà không hề tranh chấp. Nhưng hai giá trị **Internal** và **Restricted** trong cùng chiều classification cho đúng cột và cùng thời điểm thường cần xử lý.
+A health dataset can simultaneously hold **health**, **personal data**, and **Restricted** without any dispute. Yet two values **Internal** and **Restricted** on the same classification dimension for the exact column and timestamp usually require resolution.
 
-### 2.1. Ba kiểm tra ngữ nghĩa bắt buộc
+### 2.1. Three mandatory semantic checks
 
-1. **Cùng tài sản?** Một bản ảnh gốc khác bản ảnh đã redacted, môi trường production khác staging, một cột nguồn khác view tổng hợp.
-2. **Cùng chiều?** Health data là nhóm nội dung, Restricted là mức bảo vệ; không đặt chúng cạnh nhau trong một bảng ưu tiên đơn chiều.
-3. **Cùng phạm vi và thời điểm?** Nhãn được áp cho toàn bảng hay một field, cho consumer nào, theo phiên bản nào và ở giai đoạn nào?
+1. **Same asset?** An original image differs from a redacted image, production differs from staging, a source column differs from an aggregate view.
+2. **Same dimension?** Health data is a content category, Restricted is a protection tier; do not put them head-to-head in a single-dimension precedence table.
+3. **Same scope and timestamp?** Does the label apply to the whole table or one field, for which consumer, under which version, and at which stage?
 
-Nếu câu trả lời chưa rõ, trước hết phải giải quyết **identity mapping**, **taxonomy mapping** hoặc **scope**. Không gắn nhãn conflict dựa trên chuỗi tên giống nhau.
+If answers are unclear, first resolve **identity mapping**, **taxonomy mapping**, or **scope**. Never flag conflicts based solely on matching string names.
 
-## 3. Các dạng xung đột thường gặp
+## 3. Common conflict types
 
-| Loại | Biểu hiện | Sai lầm có thể xảy ra |
+| Type | Manifestation | Possible error |
 | --- | --- | --- |
-| **Classification downgrade** | Restricted từ nguồn, Internal ở dữ liệu copy | Hạ quyền, masking hoặc bảo vệ không phù hợp |
-| **Parent–child mismatch** | Bảng Internal nhưng cột Restricted | Consumer chỉ đọc nhãn bảng và bỏ sót cột |
-| **Source–derived mismatch** | Ảnh Restricted, OCR text gắn Public | Bản text dễ tìm kiếm bị lộ |
-| **Purpose mismatch** | Địa chỉ giao hàng được gắn thêm marketing | Sử dụng sai mục đích |
-| **Recipient mismatch** | Chỉ cho shipping, nhưng analytics cũng nhận | Mở rộng phạm vi chia sẻ |
-| **Retention conflict** | Cache lấy lịch giữ của chứng từ bắt buộc | Giữ quá lâu hoặc xóa không phù hợp |
-| **Taxonomy conflict** | Sensitive ở nguồn, Restricted ở đích | Mapping ngữ nghĩa sai hoặc chưa được duyệt |
-| **Temporal conflict** | Chính sách mới khác nhãn đã lưu theo version cũ | Áp sai policy cho dữ liệu lịch sử |
-| **Environment drift** | Snapshot production thành test_only | Hạ bảo vệ dù vẫn chứa dữ liệu thật |
-| **Scanner–owner disagreement** | Scanner phát hiện PII, owner nói dữ liệu giả | Chặn nhầm hoặc bỏ sót dữ liệu cá nhân |
-| **Alias/identity conflict** | Hai đường dẫn chỉ cùng tài sản, nhãn khác nhau | Metadata bị phân mảnh và đồng bộ không đúng |
+| **Classification downgrade** | Restricted at source, Internal on copied data | Inappropriate permissions, masking, or protection drop |
+| **Parent–child mismatch** | Internal table containing Restricted column | Consumers read table label only and miss column |
+| **Source–derived mismatch** | Restricted image, OCR text marked Public | Searchable text copy gets exposed |
+| **Purpose mismatch** | Delivery address tagged with marketing | Misuse out of purpose |
+| **Recipient mismatch** | Shipping only, yet analytics also receives | Sharing scope expands |
+| **Retention conflict** | Cache adopts retention schedule of mandatory records | Retained too long or deleted improperly |
+| **Taxonomy conflict** | Sensitive at source, Restricted at target | Wrong or unapproved semantic mapping |
+| **Temporal conflict** | New policy differs from label stored under old version | Wrong policy applied to historical data |
+| **Environment drift** | Production snapshot marked `test_only` | Weakened protection while holding real data |
+| **Scanner–owner disagreement** | Scanner detects PII, owner claims mock data | False blocking or missed personal data |
+| **Alias/identity conflict** | Two paths point to same asset with different labels | Fragmented metadata and faulty syncing |
 
-Không phải mọi sai lệch bảo mật đều là label conflict. Nếu catalog ghi Confidential chính xác nhưng middleware vẫn log số điện thoại, đó là **enforcement drift**: nhãn và hành vi hệ thống không khớp. Phải sửa logger và xử lý bản sao, không chỉ đổi nhãn.
+Not every security discrepancy is a label conflict. If the catalog accurately records Confidential yet middleware still logs phone numbers, that is **enforcement drift**: labels and system behavior mismatch. Fix the logger and remediate existing log copies, not just the label.
 
-## 4. Nguồn tạo nhãn và provenance
+## 4. Label sources and provenance
 
-Các nguồn thường gặp gồm: người quản trị dữ liệu, chủ nghiệp vụ, policy registry, scanner, schema registry, service producer, công cụ lineage, ETL, nhà cung cấp cloud, import catalog và thao tác thủ công.
+Common sources include data stewards, business owners, policy registries, scanners, schema registries, producer services, lineage tools, ETL, cloud providers, catalog imports, and manual edits.
 
-Mỗi nguồn có điểm mạnh và hạn chế:
+Each source has strengths and limits:
 
-| Nguồn | Có thể cung cấp bằng chứng về | Không tự chứng minh được |
+| Source | Can provide evidence on | Cannot prove on its own |
 | --- | --- | --- |
-| Chủ dữ liệu | Mục đích, tính cần thiết, người nhận hợp lệ | Mọi bản sao kỹ thuật mới |
-| Policy đã duyệt | Taxonomy và điều kiện kiểm soát | Runtime luôn tuân thủ |
-| Data steward | Identity, nhãn và lịch sử catalog | Giá trị phát sinh trong ứng dụng |
-| Schema scanner | Trường, kiểu dữ liệu, tên đối tượng | Mục đích và dữ liệu phi cấu trúc bên trong |
-| Content scanner | Dấu hiệu PII/sensitive | Không có false positive/false negative |
-| API contract | Trường producer dự kiến gửi | Mọi đường lỗi, debug hay phiên bản cũ |
-| Runtime/egress audit | Payload/luồng đã quan sát trong phạm vi | Mọi hành vi không được ghi nhận |
-| Lineage | Nguồn–biến đổi–sink được phát hiện | Export thủ công và pipeline tùy chỉnh bị bỏ sót |
+| Data owner | Purpose, necessity, valid recipients | Every newly created technical copy |
+| Approved policy | Taxonomy and control conditions | Continuous runtime compliance |
+| Data steward | Identity, labels, and catalog history | Runtime values generated inside apps |
+| Schema scanner | Fields, data types, object names | Purpose and unstructured data inside |
+| Content scanner | Signals of PII/sensitive data | Absence of false positives/negatives |
+| API contract | Fields producer intends to send | Error paths, debug paths, or old versions |
+| Runtime/egress audit | Observed payloads/flows within scope | Unrecorded behaviors |
+| Lineage | Detected source–transform–sink paths | Manual exports and missed custom pipelines |
 
-**Nhãn được phê duyệt** và **quan sát kỹ thuật** có thể bất đồng mà cả hai nguồn vẫn cung cấp bằng chứng hữu ích. Không dùng quy tắc “owner luôn đúng”, “scanner luôn đúng” hoặc “last write wins” để loại bỏ nguồn còn lại.
+**Approved labels** and **technical observations** can disagree while both provide useful evidence. Never use "owner always wins," "scanner always wins," or "last write wins" to discard the other source.
 
-### 4.1. Mẫu dữ liệu cho một assertion
+### 4.1. Data model for an assertion
 
 ~~~yaml
 asset_id: prod/commerce/orders/recipient_phone
@@ -115,13 +115,13 @@ observed_at: "2026-01-10T08:00:00Z"
 evidence_ref: metadata-only-review
 ~~~
 
-**Assertion** là một tuyên bố có nguồn, không nhất thiết là giá trị cuối cùng. Một tài sản có thể giữ nhiều assertions để truy vết. Không đưa số điện thoại hoặc giá trị cá nhân thật vào bản ghi metadata.
+An **assertion** is a sourced claim, not necessarily the final value. An asset can keep multiple assertions for traceability. Never put phone numbers or real personal values into metadata records.
 
-## 5. Khóa identity và phạm vi phiên bản
+## 5. Identity keys and version scope
 
-Không dùng tên trường đơn lẻ làm khóa. Hai hệ thống khác nhau đều có thể có cột **email** và hai bản sao có cùng nội dung nhưng vai trò quản trị khác nhau.
+Never use a bare field name as a key. Two distinct systems can both have an `email` column, and two copies with identical contents can have different governance roles.
 
-Ví dụ định danh minh họa:
+Illustrative identifier:
 
 ~~~text
 environment / tenant / system / storage / namespace /
@@ -132,97 +132,97 @@ prod / commerce / kafka / orders / OrderCreated / recipientPhone / v3
 test / commerce / postgres / public / orders_test / recipient_phone / v5
 ~~~
 
-Đây là cấu trúc do tổ chức thiết kế, không phải chuẩn bắt buộc. Các phiên bản khác nhau có thể được ánh xạ qua migration hoặc lineage nhưng **không bị nhập làm một tài sản**.
+This structure is organization-designed, not a mandatory standard. Different versions can link via migration or lineage, yet **must not be collapsed into one asset**.
 
-Cần ghi timestamp của catalog snapshot và lần quét. Nếu một schema migration diễn ra giữa hai lần chụp, sự khác biệt có thể là **chuyển trạng thái hợp lệ**, chưa phải conflict cần chặn. Tương tự, nhãn của bản redacted không được áp ngược cho ảnh gốc.
+Record timestamps of catalog snapshots and scans. If a schema migration occurred between two snapshots, the difference may be a **valid state transition**, not a blocking conflict. Likewise, a redacted copy's label must never be pushed back onto the original image.
 
-## 6. Phân loại theo cấp hạt dữ liệu
+## 6. Classifying by data granularity
 
-Label có thể xuất hiện ở nhiều cấp:
+Labels can appear at many tiers:
 
-| Cấp | Ví dụ | Rủi ro |
+| Tier | Example | Risk |
 | --- | --- | --- |
-| Namespace/system | Toàn bộ ứng dụng đặt hàng | Nhãn tổng quát che khuất trường nhạy cảm |
-| Database/table | Bảng khách hàng | Nhiều loại thông tin khác nhau |
-| Column / JSON path | recipient_phone, identity.document | Đủ chi tiết cho field-level policy |
-| Row/record | Hồ sơ thuộc quy trình đặc biệt | Cần điều kiện bản ghi hoặc quan hệ |
-| Object/file | Ảnh, PDF, CSV | Có thể chứa nhiều nhóm dữ liệu |
-| OCR region | Vùng giấy tờ chứa định danh | Dẫn xuất text có thể giữ thông tin |
-| Event/API field | Trường trong payload theo người nhận | Người nhận/mục đích khác nguồn |
-| Derived table/model output | Tổng hợp hoặc kết quả suy luận | Có thể tái định danh hoặc tạo loại nhạy cảm mới |
+| Namespace/system | Entire ordering application | Overly broad label hides sensitive fields |
+| Database/table | Customers table | Mixed information types |
+| Column / JSON path | `recipient_phone`, `identity.document` | Granular enough for field-level policy |
+| Row/record | Profile in a special workflow | Requires record or relationship conditions |
+| Object/file | Image, PDF, CSV | May contain multiple data groups |
+| OCR region | Document region holding identifiers | Text derivative may retain information |
+| Event/API field | Payload field per recipient | Recipients/purposes differ from source |
+| Derived table/model output | Aggregate or inference result | May re-identify or introduce new sensitivity |
 
-Một tổ chức có thể chọn mức bảo vệ của container bằng mức nhạy cảm cao nhất bên trong, nhưng đó phải là **quy tắc inheritance được định nghĩa và kiểm thử**, không phải giả định mọi nhãn cấp cha luôn thắng cấp con.
+An organization may set a container's protection equal to the highest sensitivity inside, yet that must be a **defined and tested inheritance rule**, not an assumption that parent labels always override child labels.
 
-**Điều quan trọng:** không để nhãn thấp của bucket hoặc table hạ bảo vệ của cột/ảnh được đánh giá ở mức cao.
+**Crucially:** never allow a low label on a bucket or table to downgrade protection on columns or images assessed at a higher tier.
 
-## 7. Xử lý conflict về mức nhạy cảm
+## 7. Resolving conflicts on sensitivity levels
 
-Giả sử một taxonomy nội bộ có thứ tự tăng dần:
+Suppose an internal taxonomy has ascending order:
 
 ~~~text
 Public < Internal < Confidential < Restricted
 ~~~
 
-Với **cùng tài sản**, **cùng taxonomy** và **cùng chiều classification**, khi có hai assertion Confidential và Restricted, có thể áp dụng **effective protection** ở mức nghiêm ngặt hơn **trong thời gian chờ review**.
+For the **same asset**, **same taxonomy**, and **same classification dimension**, when two assertions say Confidential and Restricted, **effective protection** can apply the stricter level **while pending review**.
 
-Tuy nhiên, hãy tách ba đối tượng:
+However, separate three concepts:
 
-1. **Source assertions:** các đề xuất và lịch sử chứng cứ.
-2. **Effective protection:** các hạn chế thực sự đang được áp dụng tại runtime.
-3. **Approved label:** nhãn chính thức sau khi người có thẩm quyền xác minh.
+1. **Source assertions:** proposals and evidence history.
+2. **Effective protection:** restrictions actually enforced at runtime.
+3. **Approved label:** official label confirmed by authorized personnel.
 
-Nếu chọn Restricted tạm thời nhưng catalog vẫn còn tranh chấp, không được đóng finding. Ngược lại, khi đánh giá chứng minh dữ liệu đã được tổng hợp và giảm rủi ro phù hợp, có thể xem xét nhãn mới cho **bản dẫn xuất cụ thể** mà không thay nhãn nguồn.
+If Restricted is chosen temporarily while the catalog remains disputed, do not close the finding. Conversely, when review proves data was aggregated and risk sufficiently lowered, a new label can be considered for **that specific derived copy** without altering source labels.
 
-### 7.1. Khi không thể so sánh
+### 7.1. When values are incomparable
 
-Không có phép **max** hợp lý giữa các data categories như Health và Financial. Không có thứ tự hơn/kém giữa hai mục đích Delivery và Analytics. Nếu taxonomy nguồn dùng **Highly Confidential**, taxonomy đích dùng **Restricted**, phải có mapping được phê duyệt và version hóa. Khi chưa có, đánh dấu **TAXONOMY_MAPPING_GAP** thay vì tự suy giá trị thấp hơn.
+There is no meaningful **max** between data categories like Health and Financial. There is no higher/lower ordering between purposes Delivery and Analytics. If a source taxonomy uses **Highly Confidential** and a target uses **Restricted**, an approved, versioned mapping is needed. Until one exists, flag **TAXONOMY_MAPPING_GAP** instead of guessing a lower tier.
 
-## 8. Xung đột mục đích và phạm vi người nhận
+## 8. Purpose and recipient scope conflicts
 
-Một trường có thể được dùng cho nhiều mục đích khác nhau **nếu từng mục đích được đánh giá và phê duyệt theo điều kiện áp dụng**. Tuy nhiên, thêm nhãn **marketing** vào một cột thu thập cho giao hàng không tự hợp thức hóa sử dụng cho quảng cáo.
+A field may serve multiple purposes **if each purpose is assessed and approved under applicable conditions**. However, adding a **marketing** label to a column collected for delivery does not legitimize advertising use.
 
-### 8.1. Không hợp nhất allowlist bừa bãi
+### 8.1. Do not merge allowlists recklessly
 
-Giả sử policy A cho phép Shipping Service đọc địa chỉ để giao hàng. Policy B đề xuất Shipping Service và Analytics Service. Phép hợp nhất danh sách hai policy có thể làm rộng quyền quá mức.
+Suppose Policy A lets Shipping Service read addresses for delivery. Policy B proposes Shipping Service and Analytics Service. Taking the union of both policies can over-expand access.
 
-Trước khi cấp thêm quyền phải xác minh:
+Before granting additional access, verify:
 
-- Analytics cần **địa chỉ gốc** hay chỉ mã vùng/tập tổng hợp?
-- Mục đích phân tích có được xác định cụ thể và chấp thuận không?
-- Consumer nào, môi trường nào, đúng trạng thái công việc nào?
-- Có thể dùng projection, masking, aggregate hoặc dữ liệu giả không?
-- Retention và nơi nhận mới có kiểm soát và owner rõ không?
+- Does Analytics need **raw addresses** or only region codes/aggregates?
+- Is the analytics purpose specifically defined and approved?
+- Which consumers, environments, and exact workflow states apply?
+- Can projection, masking, aggregation, or synthetic data be used?
+- Do new retention and destinations have clear controls and owners?
 
-Khi chưa duyệt, hệ thống có thể giữ nguyên đường đã được phép và tạm hạn chế **đường mới**, theo quy trình quản trị rủi ro. Đối với chức năng cần dữ liệu để đảm bảo an toàn, hành vi khi policy chưa xác định phải được thiết kế trước để không vô tình ngắt chức năng thiết yếu.
+While unapproved, systems can keep permitted paths intact and temporarily restrict **new paths**, per risk governance. For safety-critical functions needing data, fallback behavior when policies are undetermined must be pre-designed so vital features are not unintentionally broken.
 
-### 8.2. Nhãn purpose không thay thế authorization
+### 8.2. Purpose labels do not replace authorization
 
-Client tự gửi **purpose = safety** hay **purpose = delivery** không chứng minh actor được phép xem dữ liệu. Phải suy ra quyền từ định danh tin cậy, tác vụ được duyệt, quan hệ với tài nguyên và trạng thái workflow.
+A client sending `purpose = safety` or `purpose = delivery` does not prove the actor is permitted to view data. Permissions must derive from trusted identity, approved tasks, resource relationships, and workflow state.
 
-## 9. Xung đột retention: Không chọn số ngày theo phép max/min
+## 9. Retention conflicts: Do not resolve day counts by max/min
 
-Một bản chứng từ theo nghĩa vụ được xác minh có thể cần giữ lâu hơn cache phục vụ một request. Nếu đồng bộ chung một label retention cho cả hai, có thể dẫn đến:
+A record retained under a verified obligation may need longer storage than a single-request cache. Forcing a single retention label onto both can cause:
 
-- **Giữ quá mức:** raw request, log hoặc dữ liệu test bị giữ theo lịch chứng từ dù không cần.
-- **Xóa quá sớm:** bản ghi phải giữ được xử lý theo TTL của cache hoặc file tạm.
-- **Xóa không nhất quán:** database đã xóa nhưng event, export, backup hoặc warehouse còn dữ liệu.
-- **Kéo dài không có hạn:** ngoại lệ tạm giữ không có chủ sở hữu và điều kiện gỡ bỏ.
+- **Over-retention:** raw requests, logs, or test data kept on record schedules needlessly.
+- **Premature deletion:** mandatory records purged on cache or temp-file TTLs.
+- **Inconsistent deletion:** database deleted while events, exports, backups, or warehouses still hold data.
+- **Indefinite extension:** temporary hold exceptions lacking owners and release criteria.
 
-| Tài sản | Mục đích riêng | Câu hỏi retention |
+| Asset | Distinct purpose | Retention question |
 | --- | --- | --- |
-| Kho chứng từ | Lưu hồ sơ theo nghĩa vụ đã duyệt | Loại chứng từ, mốc hạn, ngoại lệ |
-| Cache | Tăng tốc tác vụ | TTL và invalidation khi hết nhiệm vụ |
-| Application log | Chẩn đoán | Có cần giá trị gốc và trong bao lâu? |
-| Event/DLQ | Giao tiếp/retry | Payload, quyền và thời gian giữ |
-| Analytics | Thống kê | Có cần dòng cá nhân hay chỉ aggregate? |
-| Test snapshot | Kiểm thử | Vì sao phải dùng dữ liệu thật? |
-| Backup | Khôi phục | Vòng đời, khả năng restore, xử lý dữ liệu quá hạn |
+| Record store | Retain records under approved obligation | Record type, trigger, exceptions |
+| Cache | Accelerate task | TTL and invalidation when task ends |
+| Application logs | Diagnostics | Are raw values needed and for how long? |
+| Events/DLQ | Messaging/retries | Payloads, access rights, retention duration |
+| Analytics | Statistics | Are individual rows needed or aggregates only? |
+| Test snapshot | Testing | Why is real data required? |
+| Backup | Recovery | Lifecycle, restore access, expired-data handling |
 
-Không thể kết luận **max(7, 365) ngày** là đáp án đúng. Mỗi bản sao có mục đích, điều kiện và mốc tính hạn; cần chủ trách nhiệm xác minh nguồn chính sách và nghĩa vụ áp dụng. Không tự xóa hoặc kéo dài retention chỉ để giải quyết một finding metadata.
+One cannot conclude **`max(7, 365)` days** is right. Every copy has its own purpose, conditions, and expiration triggers; accountable owners must verify policy sources and obligations. Never auto-delete or auto-extend retention merely to clear a metadata finding.
 
-## 10. Nhãn dẫn xuất, lineage và khả năng liên kết
+## 10. Derived labels, lineage, and linkability
 
-Một trường Restricted có thể đi qua các bước:
+A Restricted field may flow through these stages:
 
 ~~~mermaid
 flowchart LR
@@ -234,55 +234,55 @@ flowchart LR
     A --> G[Test Snapshot]
 ~~~
 
-Ở mỗi bước, kiểm tra loại biến đổi và ý nghĩa của nhãn.
+At each step, evaluate transformation types and label meaning.
 
-| Phép biến đổi | Nguyên tắc đánh giá |
+| Transformation | Evaluation principle |
 | --- | --- |
-| Sao chép nguyên trường | Không tự hạ nhãn nguồn; kiểm tra người nhận và quyền |
-| Đổi tên field | Tên mới không thay đổi bản chất dữ liệu |
-| Join nhiều nguồn | Có thể tăng độ nhạy cảm do khả năng liên kết |
-| Hash | Có thể bị dò hoặc liên kết tùy miền dữ liệu và thiết kế |
-| Tokenization | Bảng ánh xạ và token vẫn phải được kiểm soát |
-| Masking hiển thị | Không xóa raw data trong API/DB/log |
-| OCR từ ảnh | Text là bản sao nội dung, có thể dễ tìm kiếm và lộ hơn |
-| Redaction thật sự | Chỉ hạ nhãn bản phát hành sau khi kiểm chứng pixel/layer/metadata |
-| Aggregate | Đánh giá nhóm nhỏ, khả năng suy luận trước khi hạ mức |
-| Xóa field khỏi payload | Xác minh field không còn ở **đúng payload**; các bản sao khác vẫn cần kiểm tra |
+| Verbatim field copy | Do not auto-downgrade source label; check recipients and permissions |
+| Field rename | New name does not alter data nature |
+| Join multiple sources | May raise sensitivity due to linkability |
+| Hash | May be guessed or linked depending on domain and design |
+| Tokenization | Mapping tables and tokens still require control |
+| Display masking | Does not erase raw data in APIs/DBs/logs |
+| OCR from image | Text is a content copy, often easier to search and leak |
+| Genuine redaction | Downgrade published output only after verifying pixels/layers/metadata |
+| Aggregate | Assess small groups and inference capability before downgrading |
+| Drop field from payload | Verify field is gone from **that exact payload**; other copies still need checking |
 
-Một kết quả **verified = true/false** vẫn có thể tiết lộ trạng thái sức khỏe hoặc định danh nếu gắn với hồ sơ người dùng. Không tự xem nó là Public. Dữ liệu sau phép biến đổi phải được gắn nhãn theo **nội dung, ngữ cảnh, khả năng tái nhận diện và chính sách đã duyệt**.
+A `verified = true/false` flag can still reveal health status or identity if tied to a user profile. Never automatically treat it as Public. Post-transformation data must be labeled by **content, context, re-identifiability, and approved policy**.
 
-### 10.1. Khi dữ liệu có thể được hạ nhãn
+### 10.1. When data may be downgraded
 
-Cần có tài sản dẫn xuất được định danh riêng, phép biến đổi được mô tả, dữ liệu nguồn có chủ sở hữu, đánh giá rủi ro liên kết, nơi bản gốc vẫn tồn tại và quyết định hạ nhãn được lưu. Đây không phải việc đổi một string trong catalog mà thiếu kiểm chứng đầu ra.
+Required: a separately identified derived asset, documented transformation, owned source data, linkage risk review, tracking where originals persist, and recorded downgrade approval. It is never merely editing a string in a catalog without verifying outputs.
 
-## 11. Quy trình phát hiện conflict
+## 11. Conflict detection workflow
 
-Một pipeline đối soát nên lấy thông tin từ catalog đã duyệt, schema/contract, scanner, runtime audit, policy registry và lineage.
+A reconciliation pipeline should pull from approved catalogs, schemas/contracts, scanners, runtime audits, policy registries, and lineage.
 
 ~~~mermaid
 flowchart TD
-    A[Catalog và policy đã duyệt] --> C[Chuẩn hóa định danh, scope, taxonomy]
-    B[Scanner, schema, lineage, runtime] --> C
-    C --> D{Cùng dimension và semantic scope?}
-    D -->|Không| E[Giữ nhãn riêng hoặc sửa mapping]
-    D -->|Có| F{Có mâu thuẫn thực?}
-    F -->|Không| G[Đánh dấu phù hợp, lưu bằng chứng]
-    F -->|Có| H[Tạo conflict với provenance]
-    H --> I[Bảo vệ tạm theo rủi ro]
-    I --> J[Owner và chuyên trách review]
-    J --> K{Quyết định}
-    K -->|Metadata sai| L[Sửa nhãn / taxonomy mapping]
-    K -->|Runtime sai| M[Sửa API, log, export, retention]
-    K -->|Chưa đủ| N[Thu thập bằng chứng bổ sung]
+    A[Approved catalog and policies] --> C[Normalize IDs, scopes, taxonomies]
+    B[Scanners, schemas, lineage, runtime] --> C
+    C --> D{Same dimension and semantic scope?}
+    D -->|No| E[Keep distinct labels or fix mapping]
+    D -->|Yes| F{Real contradiction?}
+    F -->|No| G[Mark consistent, save evidence]
+    F -->|Yes| H[Create conflict with provenance]
+    H --> I[Risk-based interim protection]
+    I --> J[Owner and specialist review]
+    J --> K{Decision}
+    K -->|Wrong metadata| L[Fix label / taxonomy mapping]
+    K -->|Wrong runtime| M[Fix API, logs, exports, retention]
+    K -->|Insufficient| N[Gather additional evidence]
     N --> J
-    L --> O[Re-scan và kiểm thử]
+    L --> O[Re-scan and test]
     M --> O
     O --> G
 ~~~
 
-Quy trình này gồm **đối soát và khắc phục**, không chỉ ưu tiên một nhãn. Nguồn scanner thất bại hoặc chưa hỗ trợ loại tài sản cần được ghi là **COVERAGE_GAP**, không kết luận dữ liệu vắng mặt hoặc an toàn.
+This workflow covers **reconciliation and remediation**, not merely picking one label over another. Scanner failures or unsupported asset types must be recorded as **COVERAGE_GAP**, never concluding data is absent or safe.
 
-## 12. Mẫu hồ sơ xung đột có thể kiểm toán
+## 12. Auditable conflict record template
 
 ~~~yaml
 finding_id: LABEL-DEMO-021
@@ -307,9 +307,9 @@ runtime_verification_required: true
 evidence_data_policy: metadata_only
 ~~~
 
-Ví dụ không lưu số điện thoại thật. Nếu cần mẫu nội dung để xác nhận, người được phép truy cập qua nguồn được bảo vệ và chỉ ghi kết luận/tài liệu tham chiếu. Một finding cần đủ dữ liệu để trả lời **ai đã đưa nhãn nào, từ phiên bản nào, khi nào và tại sao**.
+The example avoids storing real phone numbers. If sample values are needed for confirmation, authorized staff access protected sources and record only conclusions/references. A finding must carry enough info to answer **who asserted which label, from which version, when, and why**.
 
-### 12.1. Trạng thái finding
+### 12.1. Finding lifecycle states
 
 ~~~text
 DETECTED
@@ -322,27 +322,27 @@ DETECTED
   -> REVERIFIED
   -> CLOSED
 
-Nếu kiểm chứng thất bại: REOPENED
-Nếu thiếu chứng cứ: NEEDS_EVIDENCE
+If verification fails: REOPENED
+If evidence missing: NEEDS_EVIDENCE
 ~~~
 
-Không nên đóng finding chỉ vì xóa một label thấp khỏi catalog. Nếu log hoặc file test đã chứa dữ liệu, phải xử lý các đường và bản sao liên quan theo policy.
+Do not close a finding simply by deleting a lower label from the catalog. If logs or test files already captured data, handle affected paths and copies per policy.
 
-## 13. Quy tắc ưu tiên và kiểm soát tạm
+## 13. Precedence rules and interim controls
 
-Một chiến lược tốt tách **nhãn được phê duyệt**, **đề xuất nhãn** và **mức bảo vệ hiệu lực**.
+A solid strategy separates **approved labels**, **label proposals**, and **effective runtime protection**.
 
-| Dimension | Kiểm soát tạm có thể thích hợp | Điều không được tự làm |
+| Dimension | Potentially suitable interim control | What must not be done automatically |
 | --- | --- | --- |
-| Classification có thứ tự | Bảo vệ theo mức nghiêm ngặt hơn trong lúc review | Tự coi kết luận cuối cùng đã được duyệt |
-| Category | Giữ nhiều category có bằng chứng, yêu cầu review | Chọn một category chỉ vì tên chữ giống hơn |
-| Purpose | Không mở hoạt động mới chưa được đánh giá | Gắn mục đích mới thành hợp lệ chỉ nhờ label |
-| Recipient | Giới hạn người nhận mới hoặc yêu cầu duyệt | Union mọi danh sách allowlist |
-| Retention | Review từng bản sao, nghĩa vụ và mốc thời gian | Tự chọn thời hạn dài/ ngắn nhất |
-| Unknown/unmapped | Ghi trạng thái chưa rõ, hạn chế theo rủi ro | Đưa về Public mặc định |
-| Safety-critical workflow | Dùng đường dự phòng và thẩm quyền đã phê duyệt | Chặn không kiểm soát mọi chức năng quan trọng |
+| Ordered classification | Protect at stricter tier during review | Treat interim state as final approved decision |
+| Category | Retain multiple evidence-backed categories; require review | Pick one category simply for text similarity |
+| Purpose | Do not open unassessed new activities | Validate a new purpose just via labels |
+| Recipient | Restrict new recipients or require approval | Union all allowlists |
+| Retention | Review each copy, obligation, and timeline | Pick longest/shortest duration automatically |
+| Unknown/unmapped | Record unknown state, restrict by risk | Default to Public |
+| Safety-critical workflow | Use approved fallback paths and authority | Blindly halt vital operations |
 
-Những quy tắc này là **nguyên tắc thiết kế**, không phải tiêu chuẩn pháp lý mặc định. Việc chọn fail-open/fail-closed phải tính tới nguy cơ tiết lộ và tính sẵn sàng cần thiết của chức năng.
+These are **design principles**, not default legal mandates. Choosing fail-open vs. fail-closed must weigh disclosure risk against necessary functional availability.
 
 ### 13.1. Pseudo policy-as-code
 
@@ -382,9 +382,9 @@ evidence:
   avoid_raw_personal_values: true
 ~~~
 
-Các giá trị trong pseudo YAML chỉ minh họa, chưa phải cấu hình chạy được. Một engine cần liên kết thật với quyền truy cập, DTO, egress, log và retention. Không nên tin header mục đích do client tự đặt làm thẩm quyền.
+Values in pseudo YAML are illustrative only, not runnable configs. A real engine must bind to access rights, DTOs, egress, logs, and retention. Never trust client-supplied purpose headers as authority.
 
-## 14. Giả mã reconciliation
+## 14. Reconciliation pseudocode
 
 ~~~text
 for asset in verified_inventory_scope:
@@ -415,28 +415,28 @@ for asset in verified_inventory_scope:
         assign_review_owner(finding)
         require_runtime_reverification(finding)
 
-# Không tự phê duyệt purpose, legal basis hoặc thời hạn giữ.
-# Không tự xóa dữ liệu, mở rộng người nhận hay xóa lịch sử nhãn.
+# Never auto-approve purposes, legal bases, or retention periods.
+# Never auto-delete data, expand recipients, or erase label history.
 ~~~
 
-Triển khai thực tế cần kiểm soát race condition: nhiều scanner có thể ghi đồng thời, nhãn ở schema phiên bản cũ có thể đến muộn. Ghi version, nguồn, thời gian quan sát và idempotency key của finding để tránh lặp và ghi đè nhầm.
+Real implementations must handle race conditions: multiple scanners may write concurrently, and labels from older schema versions may arrive late. Record version, source, observation time, and finding idempotency keys to avoid duplicates and wrong overwrites.
 
-## 15. Ví dụ xuyên suốt: hệ thống giao hàng
+## 15. End-to-end example: delivery system
 
-Giả sử catalog lưu **recipient_phone** với nhãn Confidential hoặc Restricted theo policy và mục đích giao hàng. Dịch vụ tạo bản sao qua event, analytics, log và môi trường test.
+Suppose the catalog stores `recipient_phone` as Confidential or Restricted per policy and delivery purpose. Services generate copies via events, analytics, logs, and test environments.
 
-| Nơi | Khai báo hoặc kết quả phát hiện | Cách xử lý |
+| Location | Declared or detected finding | Handling |
 | --- | --- | --- |
-| Catalog nguồn | Nhãn đã được owner xác nhận | Giữ làm một nguồn bằng chứng có thẩm quyền |
-| Pipeline copy sang warehouse | Đổi thành Public do lấy nhãn cấp bảng | Mở conflict, sửa mapping, ngăn export quá mức |
-| OrderCreated event | Đánh nhãn Internal nhưng payload còn điện thoại | Kiểm tra consumer, rút gọn trường không cần |
-| Debug logger | Bản log chứa raw phone | Đây là enforcement drift; sửa logger và xử lý log tồn tại |
-| Báo cáo vùng | Chỉ cần số đơn theo khu vực | Dùng projection/tổng hợp, đánh giá nhóm nhỏ |
-| Staging snapshot | Nhãn test_only dù copy production | Không tự hạ nhãn; dùng dữ liệu giả hoặc quy trình riêng |
-| Cache vận chuyển | TTL dài hơn nhu cầu tác vụ | Sửa cache TTL sau khi xác minh mục đích và tác động |
-| Bản ghi chứng từ | Có thể có lịch giữ riêng | Không áp TTL cache vào chứng từ bắt buộc |
+| Source catalog | Owner-confirmed label | Keep as an authoritative evidence source |
+| Warehouse copy pipeline | Flipped to Public by taking table-level label | Open conflict, fix mapping, block over-export |
+| `OrderCreated` event | Marked Internal while payload carries phone | Check consumers, trim unneeded fields |
+| Debug logger | Logs contain raw phone | Enforcement drift; fix logger and remediate existing logs |
+| Regional report | Needs only order counts per region | Use projection/aggregation, check small groups |
+| Staging snapshot | Marked `test_only` despite production copy | Do not auto-downgrade; use mock data or separate flow |
+| Delivery cache | TTL longer than task need | Fix cache TTL after verifying purpose and impact |
+| Record archive | May have separate retention schedule | Do not apply cache TTL to mandatory records |
 
-### 15.1. Hợp đồng event tối thiểu
+### 15.1. Minimal event contract
 
 ~~~json
 {
@@ -447,155 +447,154 @@ Giả sử catalog lưu **recipient_phone** với nhãn Confidential hoặc Rest
 }
 ~~~
 
-Một consumer chỉ cần trạng thái không nên nhận tên, địa chỉ và số liên hệ. Mã đơn có thể liên kết với cá nhân; vẫn phải có quyền, mục đích và retention phù hợp.
+A consumer needing only status should not receive names, addresses, and contact numbers. Order IDs can still link to individuals; appropriate permissions, purpose, and retention remain required.
 
-### 15.2. Kết luận giải quyết
+### 15.2. Resolution summary
 
-Giải quyết nhãn thấp do pipeline bằng cách sửa mapping và kiểm thử downstream. Giải quyết log bằng cách chặn raw payload tại nguồn và kiểm tra bản sao. Giải quyết analytics bằng cách giảm tập trường. Giải quyết staging bằng dữ liệu test phù hợp. **Không có một thao tác duy nhất trong catalog thay thế được tất cả.**
+Fix pipeline under-labeling via mapping corrections and downstream tests. Fix logs by blocking raw payloads at the source and checking copies. Fix analytics by minimizing field sets. Fix staging via appropriate test data. **No single catalog edit replaces all of these.**
 
-## 16. Tình huống ảnh/OCR và dữ liệu dẫn xuất
+## 16. Image/OCR and derived data scenarios
 
-Một ảnh giấy tờ được phê duyệt Restricted. Hệ thống OCR tạo text, nhưng classifier ghi Public vì không tìm thấy số định danh qua regex. Ảnh có chữ viết tay và vùng nền chứa thông tin nhạy cảm, trong khi giao diện chỉ che chúng bằng lớp CSS.
+An ID image is approved as Restricted. An OCR system produces text, yet a classifier marks it Public because regex detects no ID numbers. The image contains handwriting and background regions with sensitive info, while the UI hides them only with a CSS overlay.
 
-Các vấn đề:
+Issues:
 
-1. OCR không phát hiện không chứng minh tài liệu không có dữ liệu nhạy cảm; phải tính tới false negative và nội dung phi văn bản.
-2. Bản OCR text là một tài sản riêng nhưng có lineage từ ảnh; không tự hạ nhãn nếu chưa xem khả năng suy luận/nhận diện.
-3. CSS overlay có thể không loại nội dung khỏi file mà trình duyệt tải về; cần server-side filtering và redaction thực sự đối với bản được chia sẻ.
-4. Với PDF nhiều layer/thumbnail/metadata, một ô đen trên trang không đủ chứng minh toàn bộ dữ liệu đã bị loại.
-5. Bản kết quả ngắn như **verificationStatus** có thể được đánh giá nhãn riêng, nhưng ảnh và text nguồn vẫn phải có retention và quyền riêng.
-6. Xóa ảnh gốc không tự xóa crop, OCR full text, preview, log, DLQ, backup hoặc file test.
+1. OCR detecting nothing does not prove the document lacks sensitive data; account for false negatives and non-text content.
+2. OCR text is a separate asset with lineage from the image; do not auto-downgrade without checking inference/identifiability.
+3. CSS overlays do not strip content from files downloaded by browsers; server-side filtering and real redaction are needed for shared outputs.
+4. For multi-layer/thumbnail/metadata PDFs, a black box on a page is insufficient proof that all data was removed.
+5. Short outputs like `verificationStatus` can be evaluated separately, while source images and texts still need distinct retention and access controls.
+6. Deleting the original image does not automatically delete crops, OCR full text, previews, logs, DLQs, backups, or test files.
 
-Đây vừa là **classification conflict** giữa nguồn và dẫn xuất, vừa có thể là **enforcement drift** ở đường phân phối ảnh. Phải xử lý cả hai.
+This represents both a **classification conflict** between source and derived output, and potential **enforcement drift** in image delivery. Address both.
 
-## 17. Kiểm thử label conflict ở runtime
+## 17. Testing label conflicts at runtime
 
-Một bộ test phải kiểm tra **hành vi hệ thống**, không chỉ kết quả đồng bộ metadata.
+Test suites must verify **system behavior**, not merely metadata sync outcomes.
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Scanner đề xuất Public cho field Restricted đã duyệt | Không auto downgrade; finding được review |
-| Health và Restricted cùng trên một tài sản | Hai nhãn khác chiều cùng tồn tại, không báo conflict giả |
-| Hai taxonomy chưa mapping | Finding mapping gap, không tự giả định mức |
-| Bảng Internal chứa field Restricted | Field được bảo vệ theo policy, không thừa hưởng mức thấp |
-| View được aggregate | Đánh giá liên kết và nhóm nhỏ trước khi hạ mức |
-| Thêm consumer event | Kiểm tra mục đích, người nhận và trường cần thiết |
-| Hai retention rule mâu thuẫn | Chủ có thẩm quyền xem bản sao, thời hạn, ngoại lệ |
-| Scanner không vào được bucket | Coverage gap, không đánh nhãn Public |
-| Debug logger chứa raw PII | Báo enforcement drift và sửa nguồn phát |
-| Copy production sang staging | Giữ yêu cầu bảo vệ đến khi dữ liệu được xử lý đúng quy trình |
-| Policy engine thiếu nhãn | Áp kiểm soát tạm đã duyệt, không mặc định mở rộng quyền |
-| Nhãn catalog đã sửa nhưng log cũ còn PII | Không đóng cho đến khi kiểm tra xử lý bản sao |
+| Scanner proposes Public for approved Restricted field | No auto-downgrade; finding routed for review |
+| Health and Restricted coexist on one asset | Distinct dimensions coexist, no false conflict |
+| Two unmapped taxonomies | Mapping gap finding, no arbitrary tier assumptions |
+| Internal table contains Restricted field | Field protected per policy, does not inherit low tier |
+| Aggregated view | Assess linkage and small groups before downgrading |
+| New event consumer added | Verify purpose, recipients, and required fields |
+| Two conflicting retention rules | Authorized owner inspects copies, durations, exceptions |
+| Scanner lacks bucket access | Coverage gap, never mark Public |
+| Debug logger logs raw PII | Report enforcement drift and fix source |
+| Copy production to staging | Keep protection requirements until processed per workflow |
+| Policy engine missing label | Apply approved interim controls, never expand permissions |
+| Catalog label fixed yet old logs still hold PII | Do not close until copy remediation is verified |
 
 ### 17.1. Given–When–Then
 
 ~~~text
 Given:
-  - recipient_phone đã được owner xác nhận là Confidential
-  - sync job đề xuất Public cho bản sao
-  - analytics không có mục đích nhận điện thoại
+  - recipient_phone is owner-confirmed as Confidential
+  - sync job proposes Public for the copy
+  - analytics lacks purpose to receive phone numbers
 When:
-  - reconciliation chạy và producer tạo event mới
+  - reconciliation runs and producer emits new events
 Then:
-  - lưu hai assertions cùng provenance
-  - không hạ effective protection khi chưa review
-  - analytics không nhận recipient_phone
-  - log và trace không chứa raw phone
-  - owner nhận finding để xử lý
-  - chỉ đóng sau khi re-scan và runtime test đạt
+  - store both assertions with provenance
+  - do not lower effective protection pre-review
+  - analytics does not receive recipient_phone
+  - logs and traces contain no raw phone
+  - owner receives finding for resolution
+  - close only after re-scan and runtime tests pass
 ~~~
 
-Cũng phải thử đường lỗi, timeout, retry, event schema cũ, cache stale và phục hồi backup; các nhánh đó có thể giữ dữ liệu hoặc nhãn sai sau khi đường chính được sửa.
+Also test error paths, timeouts, retries, legacy event schemas, stale caches, and backup restores; those branches can retain stale data or labels after the main path is fixed.
 
-## 18. Metric, review và evidence
+## 18. Metrics, reviews, and evidence
 
-| Chỉ số | Điều cần ghi rõ |
+| Metric | What to specify |
 | --- | --- |
-| Số conflict theo dimension | Classification, category, recipient, purpose, retention, taxonomy |
-| Mức rủi ro và tuổi finding | Ưu tiên hạ bảo vệ, mở quyền, dữ liệu nhạy cảm |
-| Tỷ lệ finding đã reverify | Không chỉ tính ticket đóng |
-| Mapping gap giữa taxonomy | Nguồn và phiên bản nào thiếu ánh xạ |
-| Nhãn chưa có owner | Tài sản nào chưa được xác nhận |
-| Drift tại API/event/log/export | Runtime sai dù catalog đã khớp |
-| Coverage của scanner | Phạm vi quét thành công, không đánh đồng trống với an toàn |
-| False positive/negative | Đánh giá trên mẫu được phép và có kiểm soát |
-| Conflicts tái diễn | Phát hiện pipeline hoặc quy trình tiếp tục tạo nhãn sai |
-| Bản sao quá hạn | Cache, DLQ, test, export và backup cần review |
+| Conflicts by dimension | Classification, category, recipient, purpose, retention, taxonomy |
+| Risk tier and finding age | Prioritize protection drops, widened access, sensitive data |
+| Percentage of findings reverified | Do not count closed tickets alone |
+| Taxonomy mapping gaps | Which sources and versions lack mappings |
+| Unowned labels | Which assets lack confirmation |
+| Drift at API/event/log/export | Runtime wrong despite matching catalog |
+| Scanner coverage | Successfully scanned scope; never equate empty with safe |
+| False positives/negatives | Evaluated on authorized, controlled samples |
+| Recurring conflicts | Detect pipelines or workflows repeatedly mislabeling |
+| Overdue copies | Caches, DLQs, tests, exports, and backups needing review |
 
-**Không có finding chưa chắc hệ thống an toàn.** Có thể scanner không quét nội dung ảnh, connector thất bại, hoặc đường export thủ công chưa vào inventory. Khi báo cáo cần có mẫu số, phạm vi, thời điểm, policy version và lỗ hổng quan sát.
+**Zero findings does not prove safety.** Scanners might skip images, connectors might fail, or manual exports might be missing from inventory. Reports must include denominators, scope, timestamps, policy versions, and observation gaps.
 
-Bằng chứng đóng tốt gồm mã finding, assertions ban đầu, quyết định/owner, thay đổi code/config/policy, kết quả test đường thực tế, trạng thái các bản sao và thời điểm xác minh. Không chép dữ liệu cá nhân vào ticket chỉ để chứng minh.
+Good closure evidence includes finding ID, initial assertions, decision/owner, code/config/policy changes, real-path test results, copy statuses, and verification timestamp. Never copy personal data into tickets just as proof.
 
-## 19. Những sai lầm cần tránh
+## 19. Mistakes to avoid
 
-**“Lấy nhãn cao nhất là kết thúc.”** Đây có thể là bảo vệ tạm theo taxonomy có thứ tự; chưa giải quyết lý do drift hay purpose/retention.
+**"Taking the highest label finishes it."** That may provide interim protection in ordered taxonomies, yet does not fix drift causes or purpose/retention.
 
-**“Bản ghi mới nhất thắng.”** Scanner cập nhật sau không đồng nghĩa có quyền phê duyệt cao hơn. Cần provenance và review.
+**"Latest record wins."** A scanner updating later does not hold higher approval authority. Provenance and review are needed.
 
-**“Mọi nhãn khác nhau đều mâu thuẫn.”** Loại dữ liệu, classification, mục đích và retention là những chiều khác nhau.
+**"Every differing label is a conflict."** Data category, classification, purpose, and retention are separate dimensions.
 
-**“Token hoặc hash là dữ liệu công khai.”** Vẫn có thể liên kết, dò ngược hoặc tái nhận diện. Phải đánh giá phép biến đổi.
+**"Tokens or hashes are public data."** Linkability, reverse lookups, or re-identification may remain. Evaluate the transformation.
 
-**“Cấp mọi người nhận xuất hiện trong các policy.”** Union allowlist có thể mở rộng quyền ngoài phê duyệt.
+**"Grant every recipient appearing in any policy."** Unioning allowlists can expand permissions beyond approval.
 
-**“Retention dài hơn luôn tốt.”** Giữ thừa có rủi ro; xóa quá sớm cũng có thể trái nghĩa vụ hợp lệ.
+**"Longer retention is always better."** Over-retention carries risk; premature deletion can also violate valid obligations.
 
-**“Sửa nhãn là sửa xong sự cố.”** API/log/file test có thể vẫn chứa dữ liệu thô. Cần kiểm chứng và xử lý bản sao.
+**"Fixing the label fixes the incident."** APIs/logs/test files may still hold raw data. Verify and remediate copies.
 
-**“Không scan thấy tức không tồn tại.”** Độ bao phủ, quyền và sai số của công cụ phải được ghi rõ.
+**"Unscanned means nonexistent."** Tool coverage, permissions, and error rates must be explicitly documented.
 
-## 20. Bài tập tình huống có hướng giải
+## 20. Guided case study exercise
 
-Một nền tảng đặt lịch chăm sóc có các trường **patientRef, appointmentTime, serviceName, observationValue, freeTextNote** và ảnh giấy tờ. Catalog gắn Restricted cho quan sát, ghi chú và ảnh, nhưng:
+A care-booking platform has fields **`patientRef`, `appointmentTime`, `serviceName`, `observationValue`, `freeTextNote`** plus document images. The catalog labels observations, notes, and images as Restricted, yet:
 
-- Warehouse gắn Internal cho **observationValue** vì cột được đặt tên **metric**.
-- Notification service nhận nguyên đối tượng lịch, kèm ghi chú sức khỏe.
-- OCR text được gắn Public do scanner không tìm thấy mẫu số định danh.
-- Báo cáo theo chuyên khoa và tháng có nhóm dữ liệu rất nhỏ.
-- Cache và chứng từ có retention khác nhau nhưng job xóa dùng chung một trường TTL.
-- Staging chứa snapshot production và nhãn **test_only**.
-- Error logger ghi cả đối tượng chứa ghi chú.
-- Có yêu cầu xóa và một nhóm hồ sơ có nghĩa vụ giữ riêng đã được xác nhận.
+- Warehouse marks `observationValue` Internal because the column is named **`metric`**.
+- Notification service receives the full appointment object, including health notes.
+- OCR text is marked Public because scanners found no ID-number pattern.
+- Reports by specialty and month contain very small groups.
+- Cache and records have differing retention, yet deletion jobs share one TTL field.
+- Staging holds a production snapshot labeled **`test_only`**.
+- Error loggers write the entire object containing notes.
+- A deletion request arrives while a subset of records has a confirmed separate retention obligation.
 
-### 20.1. Phân tích
+### 20.1. Analysis
 
-| Vấn đề | Loại | Cách xử lý |
+| Issue | Type | Resolution |
 | --- | --- | --- |
-| Warehouse Internal vs nguồn Restricted | Classification/lineage conflict | Bảo vệ tạm phù hợp, sửa mapping, review field |
-| Notification nhận ghi chú | Purpose/recipient mismatch | Dùng DTO lịch và trạng thái tối thiểu |
-| OCR text Public | Conflict do phát hiện chưa đủ | Kiểm tra pixel/OCR, giữ nhãn khi chưa đủ chứng cứ |
-| Aggregate nhóm nhỏ | Rủi ro tái định danh | Đánh giá nhóm và quyền trước khi hạ nhãn |
-| Cache/record chung TTL | Retention conflict | Tách policy và mốc hạn cho mỗi bản sao |
-| Staging test_only | Hạ nhãn theo môi trường | Dùng synthetic hoặc quy trình dữ liệu thật được duyệt |
-| Raw object trong error log | Enforcement drift | Sửa logging và đánh giá các bản log đã tạo |
-| Yêu cầu xóa có ngoại lệ giữ | Lifecycle review | Giữ đúng phần có căn cứ, xử lý các bản sao khác theo policy |
+| Warehouse Internal vs. source Restricted | Classification/lineage conflict | Appropriate interim protection, fix mapping, review field |
+| Notification receives notes | Purpose/recipient mismatch | Use minimal appointment and status DTO |
+| OCR text Public | Conflict from insufficient detection | Check pixels/OCR, keep label when evidence lacking |
+| Small-group aggregate | Re-identification risk | Assess groups and permissions before downgrading |
+| Shared TTL on cache/records | Retention conflict | Separate policies and expiration triggers per copy |
+| Staging `test_only` | Environment-based downgrade | Use synthetic data or approved real-data workflow |
+| Raw object in error log | Enforcement drift | Fix logging and assess already-created logs |
+| Deletion request with retention exception | Lifecycle review | Retain strictly substantiated portion; process other copies per policy |
 
-### 20.2. Quy trình nghiệm thu
+### 20.2. Acceptance workflow
 
-1. Chuẩn hóa asset ID và lineage giữa nguồn, warehouse, OCR, log, test và backup.
-2. Phân biệt dimension và tập assertions; không nhập category/sensitivity/purpose thành một nhãn.
-3. Đánh giá tác động, chọn biện pháp tạm cho đường xuất mới và chỉ định owner.
-4. Xác minh nguồn policy, mục đích, quyền nhận và retention của từng loại bản sao.
-5. Sửa mapping, serializer, logger, rule OCR, data test và job vòng đời.
-6. Re-scan và chạy test trên API/event/log/export/backup/test bằng dữ liệu giả; ghi phạm vi chưa kiểm tra.
-7. Chỉ đóng finding khi approved label và thực thi runtime nhất quán, evidence được lưu phù hợp.
+1. Normalize asset IDs and lineage across sources, warehouse, OCR, logs, tests, and backups.
+2. Separate dimensions and assertion sets; never merge category/sensitivity/purpose into one label.
+3. Assess impact, choose interim measures for new export paths, and assign owners.
+4. Verify policy sources, purposes, recipient rights, and retention for every copy type.
+5. Fix mappings, serializers, loggers, OCR rules, test data, and lifecycle jobs.
+6. Re-scan and run tests across APIs/events/logs/exports/backups/tests using synthetic data; note untested scope.
+7. Close findings only when approved labels and runtime enforcement align and evidence is properly stored.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Khi nào hai nhãn khác nhau không tạo xung đột?
-2. Tại sao mức bảo vệ tạm nghiêm ngặt không phải quyết định nhãn cuối?
-3. Vì sao không dùng số ngày dài nhất để giải retention conflict?
-4. Nhãn cấp bảng và cấp cột có thể xung đột ra sao?
-5. Scanner OCR không phát hiện PII có đủ chứng minh ảnh Public không?
-6. Một consumer mới có thể tạo vấn đề dù event schema không đổi như thế nào?
-7. Tại sao source owner và scanner đều cần evidence?
-8. Sự khác nhau giữa label conflict và enforcement drift ở log?
-9. Khi nào aggregate vẫn có thể tiết lộ dữ liệu cá nhân?
-10. Cần kiểm tra những gì trước khi đóng finding?
+1. When do two differing labels not constitute a conflict?
+2. Why is a strict interim protection level not the final label decision?
+3. Why should retention conflicts never be resolved by taking the longest day count?
+4. How can table-level and column-level labels conflict?
+5. Does an OCR scanner finding no PII prove an image is Public?
+6. How can a new consumer create an issue even when the event schema did not change?
+7. Why do both source owners and scanners need evidence?
+8. What is the difference between a label conflict and enforcement drift in logs?
+9. When can aggregates still disclose personal data?
+10. What must be verified before closing a finding?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Label conflict** là sự bất đồng cần giải thích giữa những assertions metadata trên **cùng tài sản, cùng chiều và ngữ cảnh so sánh phù hợp**. Giải quyết tốt không phải chỉ chọn một chuỗi nhãn: phải giữ nguồn gốc, taxonomy, phiên bản, thời điểm, chủ trách nhiệm và ảnh hưởng trên các luồng dữ liệu.
+**Label conflict** is a discrepancy needing resolution among metadata assertions on **the same asset, same dimension, and matching comparison context**. Sound resolution is not merely picking one label string: preserve provenance, taxonomy, versions, timestamps, owners, and impacts across data flows.
 
-Quy trình đáng tin cậy là **phát hiện → chuẩn hóa → phân loại xung đột → bảo vệ tạm → owner review → sửa metadata hoặc hệ thống → kiểm chứng runtime → đóng bằng chứng**. Với classification có thứ tự, mức nghiêm ngặt hơn có thể bảo vệ tạm; với purpose, recipient và retention, không tự mở quyền hay chọn thời hạn. Mục tiêu cuối cùng là **dữ liệu thật được thu thập, sử dụng, chia sẻ và lưu đúng mục đích với mức bảo vệ được chứng minh**, kể cả ở log, backup, event, export và môi trường kiểm thử.
-
+A reliable workflow is **detect → normalize → classify conflict → interim protect → owner review → fix metadata or systems → runtime verification → close with evidence**. For ordered classifications, stricter tiers can provide interim protection; for purposes, recipients, and retention, never auto-open permissions or choose durations arbitrarily. The ultimate goal is **real data collected, used, shared, and stored for approved purposes with verified protections**, including across logs, backups, events, exports, and test environments.

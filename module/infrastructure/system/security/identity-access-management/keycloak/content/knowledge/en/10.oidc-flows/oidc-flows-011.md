@@ -1,182 +1,182 @@
-# Tham số yêu cầu xác thực lại, mức xác thực và gợi ý đăng nhập
+# Parameters for Re-Authentication, Assurance Level, and Login Hints
 
-Một người dùng có phiên SSO không có nghĩa mọi thao tác tiếp theo đều có đủ độ mới hoặc mức xác thực cần thiết. Ứng dụng có thể cần xác thực lại trước khi đổi thông tin quan trọng, yêu cầu mức xác thực cao hơn khi phê duyệt giao dịch hoặc gợi ý đúng tài khoản và nhà cung cấp danh tính để giảm nhầm lẫn.
+A user having an SSO session does not mean every subsequent action has sufficient recency or assurance level. An application may need re-authentication before changing critical settings, require a higher assurance level when approving a transaction, or suggest the right account and identity provider to reduce confusion.
 
-OIDC và Keycloak có những tham số phục vụ các nhu cầu đó. Điều quan trọng là phân biệt yêu cầu chính sách với gợi ý giao diện, đồng thời kiểm tra kết quả đã xác minh thay vì cho rằng gửi một tham số là chính sách đã được đáp ứng.
+OIDC and Keycloak offer parameters for these needs. What matters is distinguishing policy requirements from UI hints, and verifying actual verified outcomes rather than assuming that sending a parameter satisfies the policy.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `prompt`, `max_age`, `auth_time`, `acr_values` và các gợi ý đăng nhập.
-- Thiết kế yêu cầu xác thực lại theo độ mới hoặc mức xác thực.
-- Hiểu quan hệ giữa ACR, AMR và chính sách xác thực thực tế.
-- Xử lý xác thực im lặng khi trình duyệt hoặc phiên không đáp ứng điều kiện.
-- Dùng `login_hint`, `kc_idp_hint` và những gợi ý khác mà không biến chúng thành bằng chứng danh tính.
-- Liên kết step-up với đúng người dùng và thao tác nghiệp vụ.
+- Distinguish `prompt`, `max_age`, `auth_time`, `acr_values`, and login hints.
+- Design re-authentication requirements by recency or assurance level.
+- Understand the relationship between ACR, AMR, and actual authentication policy.
+- Handle silent authentication when the browser or session does not satisfy conditions.
+- Use `login_hint`, `kc_idp_hint`, and other hints without turning them into identity proof.
+- Bind step-up to the right user and business operation.
 
-Bài học tập trung vào Authorization Code Flow của client OIDC tích hợp Keycloak, không phụ thuộc ngôn ngữ hay framework. Tập tham số được hỗ trợ, cách cấu hình mức xác thực và các giới hạn cần được kiểm tra trên phiên bản triển khai.
+This lesson focuses on the Authorization Code Flow of OIDC clients integrating with Keycloak, independent of language or framework. Supported parameters, assurance-level configuration, and limits must be verified on the deployed version.
 
-## 2. Bốn nhu cầu khác nhau
+## 2. Four Distinct Needs
 
-| Nhu cầu | Ví dụ | Cơ chế cần xem xét |
+| Need | Example | Mechanism to consider |
 |---|---|---|
-| Muốn người dùng tương tác xác thực lại | Trước khi thay đổi thiết lập nhạy cảm | `prompt=login` cùng chính sách xác thực và kiểm tra kết quả |
-| Muốn xác thực đủ gần thời điểm hiện tại | Chấp nhận xác thực trong vài phút gần đây | `max_age` và xác minh `auth_time` |
-| Muốn mức xác thực phù hợp | Yêu cầu một mức đã định nghĩa có MFA | `acr_values`, yêu cầu claim khi hỗ trợ và cấu hình mức xác thực |
-| Muốn giảm thao tác chọn tài khoản/IdP | Điền sẵn tên đăng nhập hoặc chọn broker | `login_hint`, `kc_idp_hint` và gợi ý tương ứng |
+| Want user to interactively re-authenticate | Before changing sensitive settings | `prompt=login` with auth policy and result verification |
+| Want authentication recent enough | Accept auth within recent minutes | `max_age` and `auth_time` verification |
+| Want appropriate assurance level | Require a defined level with MFA | `acr_values`, claim requests when supported, and assurance-level config |
+| Want to reduce account/IdP selection friction | Pre-fill username or select broker | `login_hint`, `kc_idp_hint`, and corresponding hints |
 
-Một gợi ý đúng tài khoản không bảo đảm xác thực mới. Xác thực mới không tự bảo đảm MFA. Có MFA không tự cấp quyền phê duyệt nghiệp vụ.
+A hint for the right account does not guarantee fresh authentication. Fresh authentication does not automatically guarantee MFA. Having MFA does not automatically grant business approval rights.
 
-Hãy mô tả chính sách trước khi lựa chọn tham số.
+Describe the policy before selecting parameters.
 
-## 3. Prompt: điều khiển yêu cầu tương tác
+## 3. Prompt: Controlling Interaction Requirements
 
-`prompt` cho phép client thể hiện mong muốn về tương tác tại authorization endpoint theo OIDC. Những giá trị có thể gặp gồm `login`, `none`, `consent` và `select_account`, với mức hỗ trợ cần được kiểm tra ở triển khai thực tế.
+`prompt` lets the client express its preference regarding interaction at the authorization endpoint per OIDC. Common values include `login`, `none`, `consent`, and `select_account`, with support levels to be verified on the actual deployment.
 
-| Giá trị | Ý nghĩa giao thức khái quát | Không nên suy ra |
+| Value | General protocol meaning | Do not infer |
 |---|---|---|
-| `login` | Yêu cầu xác thực lại thay vì chỉ dựa vào phiên hiện có theo cách thông thường | Luôn nhập password, luôn có MFA hoặc luôn chọn đúng người dùng cũ |
-| `none` | Không hiển thị tương tác người dùng | Được phép bỏ qua điều kiện chưa đáp ứng |
-| `consent` | Yêu cầu xử lý sự chấp thuận theo ngữ cảnh hỗ trợ | Người dùng được tự cấp quyền nghiệp vụ |
-| `select_account` | Yêu cầu trải nghiệm chọn tài khoản khi được hỗ trợ | Chứng minh tài khoản cuối cùng có cùng chủ thể với phiên ứng dụng ban đầu |
+| `login` | Request re-authentication instead of relying normally on existing session | Always asks for password, always has MFA, or always picks the exact previous user |
+| `none` | Show no user interaction | Permitted to bypass unmet conditions |
+| `consent` | Request consent handling per supported context | User is automatically granted business permissions |
+| `select_account` | Request account-selection experience when supported | Proves the final account has the same subject as the initial app session |
 
-Không kết hợp `none` với các giá trị prompt yêu cầu tương tác. Nếu một tổ hợp không hợp lệ hoặc không được hỗ trợ, xử lý lỗi theo giao thức thay vì tự nới chính sách.
+Do not combine `none` with prompt values requiring interaction. If a combination is invalid or unsupported, handle the protocol error instead of relaxing policy.
 
-### Prompt login không đồng nghĩa hỏi password
+### Prompt login does not mean asking for a password
 
-Keycloak có thể dùng những phương thức khác như OTP, passkey hoặc broker tùy cấu hình. Mục tiêu là xác thực lại theo chính sách, không nhất thiết là một loại biểu mẫu duy nhất.
+Keycloak may use other methods such as OTP, passkey, or broker depending on configuration. The goal is re-authentication per policy, not necessarily a single form type.
 
-Nếu xác thực được chuyển tới IdP bên ngoài, cách yêu cầu được thực thi hoặc chuyển tiếp còn phụ thuộc tích hợp. Không giả định `prompt=login` tại Keycloak luôn buộc nhà cung cấp bên ngoài hỏi lại password nếu chưa kiểm tra đường broker.
+If authentication delegates to an external IdP, how the request is enforced or forwarded also depends on the integration. Do not assume `prompt=login` at Keycloak always forces an external provider to ask for a password again without testing the broker path.
 
-## 4. Max age: yêu cầu độ mới của xác thực
+## 4. Max Age: Requiring Authentication Recency
 
-`max_age` thể hiện độ tuổi tối đa của lần xác thực người dùng mà client muốn chấp nhận, theo đơn vị giây trong OIDC.
+`max_age` expresses the maximum age of the user authentication the client will accept, in seconds under OIDC.
 
-Ví dụ:
+Example:
 
 ```text
 max_age=300
 ```
 
-nghĩa là client yêu cầu lần xác thực phù hợp không cũ hơn khoảng 300 giây theo điều kiện giao thức. Nếu không đáp ứng, nhà cung cấp cần thực hiện xác thực lại hoặc trả lỗi thích hợp với ngữ cảnh.
+means the client requires a suitable authentication no older than roughly 300 seconds per protocol conditions. If unmet, the provider must re-authenticate or return an error appropriate to the context.
 
-`max_age=0` thể hiện yêu cầu xác thực mới theo quy tắc OIDC. Không nên chỉ nhìn giao diện để kết luận yêu cầu đã được đáp ứng.
+`max_age=0` expresses a requirement for fresh authentication per OIDC rules. Do not look solely at the UI to conclude the requirement was satisfied.
 
-### Auth time mới là dữ liệu cần đối chiếu
+### Auth time is the data to verify
 
-Khi sử dụng `max_age`, client cần kiểm tra claim `auth_time` trong ID token theo yêu cầu giao thức. Giá trị này biểu diễn thời điểm xác thực theo NumericDate, tức thời gian dạng số giây theo quy ước của JWT/OIDC.
+When using `max_age`, the client must check the `auth_time` claim in the ID token per protocol requirements. This value represents the authentication timestamp as a NumericDate, i.e., numeric seconds per JWT/OIDC convention.
 
-Mô hình kiểm tra:
-
-```text
-Token đã được xác minh
-AND auth_time có mặt theo hợp đồng của yêu cầu
-AND thời điểm hiện tại - auth_time nằm trong giới hạn cho phép
-AND độ lệch đồng hồ được giới hạn hợp lý
-```
-
-Thư viện OIDC nên thực hiện các bước phù hợp. Không lấy một `auth_time` từ payload chưa xác minh để quyết định cho phép thao tác nhạy cảm.
-
-### Iat không thay thế auth time
-
-Một token có thể vừa được phát hành từ phiên SSO cũ:
+Verification model:
 
 ```text
-Lần xác thực: 08:00
-Token mới được phát: 10:00
+Token is verified
+AND auth_time is present per request contract
+AND current time - auth_time is within allowed limit
+AND clock skew is reasonably bounded
 ```
 
-`iat` gần 10:00 không tự chứng minh người dùng vừa xác thực lúc 10:00. Dùng nhầm thời điểm phát token làm độ mới xác thực có thể khiến chính sách luôn được coi là đạt sau mỗi lần làm mới token.
+The OIDC library should perform the appropriate steps. Do not take an `auth_time` from an unverified payload to allow a sensitive action.
 
-## 5. ACR: mức xác thực theo hợp đồng đã định nghĩa
+### Iat does not replace auth time
 
-ACR là Authentication Context Class Reference. Claim `acr` và tham số `acr_values` mô tả lớp ngữ cảnh xác thực theo những giá trị mà các bên đã thống nhất.
+A token may have just been issued from an older SSO session:
 
-Ví dụ một tổ chức có thể định nghĩa:
+```text
+Authentication time: 08:00
+New token issued:    10:00
+```
+
+An `iat` near 10:00 does not prove the user just authenticated at 10:00. Misusing token issuance time as authentication recency can make policy appear satisfied after every token refresh.
+
+## 5. ACR: Assurance Level by Defined Contract
+
+ACR stands for Authentication Context Class Reference. The `acr` claim and `acr_values` parameter describe an authentication context class using values agreed upon by the parties.
+
+For example, an organization may define:
 
 ```text
 urn:company:acr:basic
 urn:company:acr:mfa
 ```
 
-Đây là định danh minh họa do tổ chức đặt. Tên có chữ `mfa` không tự tạo ra MFA và không có nghĩa mọi sản phẩm sẽ hiểu nó giống nhau.
+These are illustrative organization-defined identifiers. Having `mfa` in the name does not create MFA on its own and does not mean every product interprets it identically.
 
-Cần có cấu hình và tài liệu liên kết:
+Linked configuration and documentation are required:
 
 ```text
-Giá trị ACR
-  -> chính sách hoặc mức xác thực
-  -> những điều kiện thực tế phải hoàn tất
-  -> thời gian và phạm vi được chấp nhận
+ACR value
+  -> policy or assurance level
+  -> actual conditions that must be completed
+  -> accepted duration and scope
 ```
 
-### Acr values là yêu cầu, không phải bằng chứng
+### Acr values is a request, not proof
 
-Client có thể gửi:
+A client can send:
 
 ```text
 acr_values=urn:company:acr:mfa
 ```
 
-hoặc một danh sách giá trị theo cú pháp được hỗ trợ. Nhưng không được gán `mfaSatisfied=true` trong phiên chỉ vì URL có tham số này.
+or a list of values per supported syntax. However, never set `mfaSatisfied=true` in the session just because the URL had that parameter.
 
-Cần kiểm tra kết quả `acr` đã được xác minh và chính sách mà issuer thực sự áp dụng. Một yêu cầu có tính ưu tiên hoặc không được triển khai hỗ trợ đầy đủ không tự bảo đảm mức mong muốn đã được đáp ứng.
+You must check the verified `acr` result and the policy the issuer actually applied. A preference-style request or one not fully supported by deployment does not guarantee the desired level was met.
 
-Nếu dùng cơ chế yêu cầu claim thiết yếu theo khả năng của OIDC và Keycloak, vẫn phải kiểm tra kết quả và hành vi từ chối khi không thể đáp ứng. Không coi cấu trúc JSON trong tham số `claims` là thay thế cho cấu hình mức xác thực tại máy chủ.
+If using essential claim requests per OIDC and Keycloak capabilities, still verify the outcome and rejection behavior when unmet. Do not treat JSON in the `claims` parameter as a substitute for server-side assurance-level configuration.
 
-## 6. Cấu hình mức xác thực trong Keycloak
+## 6. Configuring Assurance Levels in Keycloak
 
-Keycloak có những cơ chế hỗ trợ mô hình mức xác thực và step-up theo phiên bản, cấu hình flow và chính sách client.
+Keycloak provides mechanisms supporting assurance-level models and step-up depending on version, flow configuration, and client policies.
 
-Trước khi cho client yêu cầu một ACR, cần xác định:
+Before letting clients request an ACR, define:
 
-- Giá trị ACR nào được chấp nhận.
-- Chúng ánh xạ tới mức xác thực nào nếu triển khai dùng cơ chế ánh xạ đó.
-- Flow nào thực hiện những bước tương ứng.
-- Người dùng chưa có credential cần thiết được xử lý ra sao.
-- Thời gian mức xác thực được giữ và điều kiện phải thực hiện lại.
-- Client nào được phép yêu cầu hoặc có mức tối thiểu nào.
-- Kết quả nào được phát vào ID token hoặc access token theo mapper và hồ sơ token.
+- Which ACR values are accepted.
+- Which assurance levels they map to if the deployment uses that mapping mechanism.
+- Which flows execute the corresponding steps.
+- How users lacking required credentials are handled.
+- How long the assurance level holds and when it must be re-performed.
+- Which clients are allowed to request it or have a minimum level.
+- Which results are emitted into ID tokens or access tokens per mappers and token profiles.
 
-Không phát một claim `acr` cố định bằng mapper rồi xem đó là bằng chứng rằng người dùng đã hoàn tất những bước tương ứng.
+Do not emit a hardcoded `acr` claim via a mapper and treat it as proof the user completed those steps.
 
-### Mức xác thực không phải quyền nghiệp vụ
+### Assurance level is not business permission
 
-Người dùng hoàn tất một mức có MFA chưa chắc được phê duyệt hóa đơn. Họ vẫn cần role, membership tenant và điều kiện tài nguyên.
+A user completing an MFA level is not automatically allowed to approve invoices. They still need roles, tenant membership, and resource conditions.
 
-Một chính sách có thể yêu cầu:
+A policy may require:
 
 ```text
-Đúng người dùng và phiên nghiệp vụ
-AND đủ quyền phê duyệt
-AND mức xác thực đạt hợp đồng
-AND độ mới xác thực trong giới hạn
-AND hóa đơn thuộc phạm vi được phép
+Right user and business session
+AND sufficient approval permissions
+AND assurance level meets contract
+AND authentication recency within limit
+AND invoice within permitted scope
 ```
 
-ACR giải quyết một phần của biểu thức, không thay mọi phần còn lại.
+ACR satisfies one term of that expression, not all the rest.
 
-## 7. AMR khác ACR
+## 7. AMR Differs from ACR
 
-AMR là Authentication Methods References, thường dùng để mô tả các phương thức xác thực đã được sử dụng khi triển khai cung cấp claim tương ứng.
+AMR stands for Authentication Methods References, typically used to describe the authentication methods used when the deployment provides the corresponding claim.
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 |---|---|
-| ACR | Kết quả thuộc lớp ngữ cảnh xác thực nào theo hợp đồng? |
-| AMR | Những phương thức nào được báo cáo là đã dùng? |
-| Auth time | Thời điểm xác thực được báo cáo là khi nào? |
-| Role/permission | Người dùng được thực hiện hành động nào? |
+| ACR | Which authentication context class does the result belong to per contract? |
+| AMR | Which methods are reported as having been used? |
+| Auth time | When was authentication reported to have occurred? |
+| Role/permission | Which actions is the user allowed to perform? |
 
-Không giả định Keycloak luôn phát `amr` trong mọi token hoặc mọi phiên bản. Cần cấu hình và kiểm tra nguồn tạo claim nếu ứng dụng phụ thuộc nó.
+Do not assume Keycloak always emits `amr` in every token or version. Configure and verify the claim source if the application depends on it.
 
-Cũng không chỉ đếm số phần tử AMR rồi suy ra một mức bảo đảm. Hai giá trị không tự tương đương hai yếu tố độc lập; ý nghĩa phải được thỏa thuận và thực hiện đúng ở nguồn xác thực.
+Also do not just count AMR elements and infer an assurance level. Two values do not automatically equal two independent factors; their meaning must be agreed upon and properly enforced at the authentication source.
 
-Ứng dụng nên ưu tiên một hợp đồng mức xác thực rõ ràng, thay vì tự suy diễn từ tên các phương thức không được định nghĩa thống nhất.
+Applications should prefer a clear assurance-level contract rather than inferring meaning from inconsistently defined method names.
 
-## 8. Yêu cầu claim ACR khi cần thiết
+## 8. Requesting an Essential ACR Claim When Necessary
 
-Một yêu cầu OIDC có thể sử dụng tham số `claims` theo khả năng của máy chủ và client. Ví dụ khái niệm:
+An OIDC request can use the `claims` parameter depending on server and client capabilities. Conceptual example:
 
 ```json
 {
@@ -189,288 +189,288 @@ Một yêu cầu OIDC có thể sử dụng tham số `claims` theo khả năng 
 }
 ```
 
-JSON này phải được mã hóa đúng khi đưa vào yêu cầu, và triển khai phải hỗ trợ ngữ nghĩa tương ứng. Nó không tự tạo một giá trị ACR mới hay tự gắn giá trị đó với một flow.
+This JSON must be encoded properly in the request, and the deployment must support the corresponding semantics. It does not create a new ACR value or bind that value to a flow on its own.
 
-Trước khi dùng trong chính sách nhạy cảm, thử các trường hợp:
+Before using it in sensitive policies, test cases where:
 
-- Người dùng có thể đáp ứng mức yêu cầu.
-- Người dùng chưa có phương thức cần thiết.
-- Giá trị ACR không được cấu hình.
-- Người dùng hủy bước xác thực.
-- Máy chủ không thể hoàn tất mà không tương tác.
+- The user can satisfy the required level.
+- The user does not yet have the required method.
+- The ACR value is unconfigured.
+- The user cancels the authentication step.
+- The server cannot complete without interaction.
 
-Client phải từ chối việc tiếp tục nghiệp vụ nếu kết quả không đáp ứng hợp đồng. Không chỉ kiểm tra HTTP cuối cùng đã về callback thành công.
+The client must block business continuation if the result fails the contract. Do not check only whether the final HTTP redirect reached the callback successfully.
 
-## 9. Prompt none và xác thực im lặng
+## 9. Prompt None and Silent Authentication
 
-`prompt=none` yêu cầu xử lý mà không hiển thị tương tác. Nó có thể hữu ích khi client muốn kiểm tra một phiên đã có trong điều kiện phù hợp.
+`prompt=none` requests processing without showing interaction. It can be useful when a client wants to check an existing session under suitable conditions.
 
-Nếu không thể hoàn tất mà cần đăng nhập, chọn tài khoản, consent hoặc tương tác khác, máy chủ trả lỗi theo ngữ cảnh thay vì tự bỏ điều kiện.
+If it cannot complete without login, account selection, consent, or other interaction, the server returns an error per context instead of dropping conditions.
 
-Các tên lỗi như `login_required`, `interaction_required` hoặc lỗi liên quan khác có thể xuất hiện theo giao thức và triển khai. Client cần dùng SDK hoặc xử lý theo hợp đồng, không xem mọi lỗi là mất tài khoản.
+Error names like `login_required`, `interaction_required`, or related errors may appear per protocol and deployment. The client must use an SDK or handle per contract, not treat every error as a lost account.
 
-### Không lặp vô hạn trong nền
+### Do not loop endlessly in the background
 
-Nếu môi trường trình duyệt chặn cookie ở ngữ cảnh bên thứ ba hoặc iframe, xác thực im lặng có thể thất bại dù người dùng có phiên SSO trong một ngữ cảnh khác.
+If browser environments block cookies in third-party contexts or iframes, silent authentication can fail even if the user has an SSO session in another context.
 
-Không giải quyết bằng cách giảm yêu cầu xác thực hoặc polling authorization endpoint liên tục. Chuyển sang trải nghiệm tương tác được hỗ trợ khi cần, giữ dữ liệu giao dịch mới và thông báo phù hợp.
+Do not resolve this by lowering authentication requirements or polling the authorization endpoint continuously. Transition to a supported interactive experience when needed, keep transaction data fresh, and inform appropriately.
 
-`prompt=none` đi cùng một yêu cầu mức cao hoặc độ mới mà phiên hiện tại không đáp ứng có thể dẫn đến lỗi. Đây có thể là kết quả đúng của chính sách.
+`prompt=none` paired with a high level or recency that the current session does not satisfy can lead to an error. That can be the right outcome of the policy.
 
-## 10. Login hint: hỗ trợ nhập liệu, không chứng minh danh tính
+## 10. Login Hint: Input Assistance, Not Identity Proof
 
-`login_hint` cung cấp gợi ý về người dùng mà client muốn đăng nhập, chẳng hạn một username hoặc định danh được triển khai hỗ trợ.
+`login_hint` provides a hint about the user the client wants to log in, such as a username or identifier supported by the deployment.
 
-Ví dụ:
+Example:
 
 ```text
 login_hint=employee-42
 ```
 
-Gợi ý có thể giúp điền sẵn hoặc định hướng trải nghiệm. Nó không thay password, passkey, MFA hoặc việc xác minh kết quả OIDC.
+A hint can help pre-fill or guide the experience. It does not replace passwords, passkeys, MFA, or verifying the OIDC result.
 
-Người dùng cuối cùng có thể là một tài khoản khác theo flow và lựa chọn được cho phép. Ứng dụng phải dùng kết quả đã xác minh để biết ai đăng nhập.
+The final user may still turn out to be a different account per flow and allowed choices. The application must use the verified result to know who logged in.
 
-### Không đặt dữ liệu nhạy cảm trong hint
+### Do not put sensitive data in hints
 
-Tham số authorization có thể xuất hiện trong URL, log hoặc hệ thống quan sát. Không dùng login hint để chuyển mật khẩu, token hoặc dữ liệu hồ sơ không cần thiết.
+Authorization parameters can appear in URLs, logs, or observability systems. Do not use login hints to pass passwords, tokens, or unnecessary profile data.
 
-Nếu hint là email hoặc mã nhân viên, cân nhắc nhu cầu và phạm vi tiết lộ. Chỉ truyền dữ liệu phục vụ trải nghiệm thực tế.
+If a hint is an email or employee ID, weigh necessity and disclosure scope. Only pass data needed for the real UX.
 
-## 11. Kc idp hint: gợi ý tuyến đăng nhập qua broker
+## 11. Kc Idp Hint: Suggesting a Broker Login Route
 
-`kc_idp_hint` là tham số đặc thù Keycloak thường dùng để gợi ý một identity provider đã được cấu hình, thông qua alias phù hợp.
+`kc_idp_hint` is a Keycloak-specific parameter commonly used to suggest a configured identity provider via the appropriate alias.
 
-Ví dụ:
+Example:
 
 ```text
 kc_idp_hint=workforce-idp
 ```
 
-Nó có thể đưa người dùng tới tuyến đăng nhập mong muốn theo flow và cấu hình. Nhưng alias trong yêu cầu không tự chứng minh nguồn xác thực cuối cùng hoặc mức bảo đảm đạt được.
+It can route the user to the desired login path per flow and configuration. Yet an alias in the request does not prove the final authentication source or achieved assurance level.
 
-Cần kiểm tra:
+Check:
 
-- Alias có thuộc danh sách được ứng dụng và realm cho phép không.
-- Flow có thực hiện tuyến đó như mong muốn không.
-- Phiên tại IdP ngoài được tái sử dụng hay phải xác thực lại theo chính sách nào.
-- Những thuộc tính hoặc mức xác thực nào được tin cậy từ nguồn đó.
-- Ứng dụng kiểm tra bằng chứng cần thiết ở kết quả nào nếu nghiệp vụ yêu cầu nguồn cụ thể.
+- Whether the alias is in the list permitted by the app and realm.
+- Whether the flow actually executes that route as intended.
+- Whether the external IdP session is reused or must re-authenticate under some policy.
+- Which attributes or assurance levels are trusted from that source.
+- Where the app checks required proof in the result if business logic demands a specific source.
 
-Không cho người gọi tùy ý lựa chọn một nguồn ít tin cậy hơn để đáp ứng một nghiệp vụ vốn cần nguồn nội bộ, nếu đó không phải chính sách đã được thiết kế.
+Do not let callers arbitrarily choose a less-trusted source to satisfy a business action requiring an internal source, unless that is an explicitly designed policy.
 
-Issuer của token Keycloak mà ứng dụng nhận vẫn cần được xác minh đúng. Một gợi ý broker không thay việc xác minh issuer hoặc tạo ra một nguồn trust mới tự động.
+The issuer of the Keycloak token the app receives still needs proper verification. A broker hint does not replace issuer verification or automatically establish a new trust source.
 
-## 12. Những gợi ý khác và giới hạn của chúng
+## 12. Other Hints and Their Limits
 
-Các tích hợp OIDC có thể dùng những tham số như `ui_locales` hoặc `id_token_hint` theo mục đích và khả năng hỗ trợ.
+OIDC integrations may use parameters like `ui_locales` or `id_token_hint` per purpose and support.
 
-- `ui_locales` gợi ý ngôn ngữ giao diện, không thay chính sách xác thực.
-- `id_token_hint` cung cấp ngữ cảnh theo giao thức ở endpoint và luồng thích hợp; không phải một cách bỏ qua việc xác minh phiên ứng dụng.
+- `ui_locales` suggests interface language; it does not alter authentication policy.
+- `id_token_hint` supplies protocol context at appropriate endpoints and flows; it is not a way to skip verifying the application session.
 
-Không nhầm `id_token_hint` trong yêu cầu xác thực với cách nó được sử dụng ở cơ chế logout. Endpoint và điều kiện xử lý khác nhau.
+Do not confuse `id_token_hint` in an authentication request with how it is used in logout mechanisms. Endpoints and handling conditions differ.
 
-ID token là dữ liệu nhạy cảm cần được bảo vệ. Không đưa token vào URL hoặc log một cách tùy tiện ngoài cách thư viện và giao thức thực sự yêu cầu.
+ID tokens are sensitive data needing protection. Do not put tokens into URLs or logs arbitrarily outside what the library and protocol genuinely require.
 
-Mọi tham số chỉ được sử dụng từ cấu hình hoặc đầu vào đã kiểm tra. Không làm một proxy nhận toàn bộ query của người gọi rồi chuyển nguyên tới authorization endpoint bằng client có trust cao.
+All parameters must come only from configuration or validated input. Do not build a proxy taking any caller query parameters and forwarding them verbatim to the authorization endpoint using a highly trusted client.
 
-## 13. Ví dụ yêu cầu xác thực lại cho thao tác nhạy cảm
+## 13. Example Re-Authentication Request for a Sensitive Operation
 
-Giả sử ứng dụng cần người dùng có một mức MFA đã thống nhất và xác thực trong vòng 5 phút để phê duyệt một giao dịch.
+Suppose an application requires the user to have an agreed MFA level and authentication within 5 minutes to approve a transaction.
 
-Yêu cầu khái niệm:
+Conceptual request:
 
 ```text
 response_type=code
 client_id=finance-portal
 redirect_uri=https://finance.example.internal/oidc/callback
 scope=openid
-state=<gia-tri-moi-rang-buoc-giao-dich>
-nonce=<nonce-moi>
-code_challenge=<challenge-cua-giao-dich>
+state=<new-transaction-binding-value>
+nonce=<new-nonce>
+code_challenge=<transaction-challenge>
 code_challenge_method=S256
 max_age=300
 acr_values=urn:company:acr:mfa
 ```
 
-Các tham số phải được mã hóa đúng bởi thư viện. Ví dụ không khẳng định chỉ cần gửi `acr_values` là mọi realm sẽ thực hiện MFA; Keycloak phải có chính sách tương ứng và client phải kiểm tra kết quả.
+Parameters must be properly encoded by the library. The example does not claim merely sending `acr_values` makes every realm run MFA; Keycloak must have matching policy and the client must check the result.
 
-Nếu nghiệp vụ cần chủ động yêu cầu xác thực lại thay vì chấp nhận một lần đủ mới đã có, có thể xem xét `prompt=login` cùng hợp đồng kiểm tra phù hợp. Đừng thêm mọi tham số như một tập công thức mà chưa biết chúng phục vụ điều kiện nào.
+If business rules require actively forcing re-authentication rather than accepting a sufficiently recent prior auth, consider `prompt=login` with a suitable verification contract. Do not stack every parameter as a magic recipe without knowing what condition each serves.
 
-### Dữ liệu giao dịch phía ứng dụng
-
-```text
-Issuer và subject của người đang thực hiện nghiệp vụ
-Giao dịch hoặc tài nguyên cần phê duyệt
-Mức xác thực mong đợi
-Giới hạn độ mới
-State, nonce và PKCE của lần yêu cầu mới
-Thời hạn và trạng thái xử lý một lần
-```
-
-Callback phải thuộc đúng giao dịch và đúng trình duyệt. Không nâng quyền chỉ từ một query `mfa=success` do người gọi đưa vào.
-
-## 14. Step-up phải gắn với đúng người dùng
-
-Trong lúc xác thực lại, người dùng có thể đổi tài khoản, hoặc flow có thể cho phép chọn tài khoản khác.
-
-Nếu ứng dụng đang phê duyệt giao dịch dưới danh tính A nhưng kết quả mới là B, không tự gán bằng chứng của B cho phiên nghiệp vụ A.
-
-Cần xác định chính sách rõ ràng:
+### Application-side transaction data
 
 ```text
-Cùng issuer và subject mong đợi
-  -> có thể tiếp tục bước nâng mức nếu các điều kiện khác đạt
-
-Danh tính khác
-  -> từ chối bước nâng mức cho giao dịch cũ
-  -> hoặc thực hiện quy trình chuyển tài khoản riêng có chủ ý
+Issuer and subject of the user performing the business action
+Transaction or resource to approve
+Expected assurance level
+Recency limit
+State, nonce, and PKCE for the new request
+Expiration and single-use processing status
 ```
 
-`login_hint` không phải bằng chứng bảo đảm cùng người. Nó chỉ giúp trải nghiệm.
+The callback must belong to the right transaction and right browser. Never elevate privileges solely from a caller-supplied `mfa=success` query parameter.
 
-Cũng không dùng email trùng nhau để xem hai subject khác nhau là cùng tài khoản mà không có quy trình liên kết có thẩm quyền.
+## 14. Step-Up Must Be Bound to the Right User
 
-## 15. Step-up phải gắn với thời gian và thao tác
+During re-authentication, the user might switch accounts, or the flow might permit selecting another account.
 
-Không lưu một cờ:
+If the application is approving a transaction under identity A but the new result is B, never attach B's proof to business session A.
+
+Define a clear policy:
+
+```text
+Same expected issuer and subject
+  -> can proceed with step-up if other conditions pass
+
+Different identity
+  -> reject step-up for the old transaction
+  -> or run a separate intentional account-switch workflow
+```
+
+`login_hint` is not proof guaranteeing the same person. It only assists UX.
+
+Likewise, do not treat matching emails as meaning two different subjects are the same account without an authoritative linking process.
+
+## 15. Step-Up Must Be Bound to Time and Action
+
+Do not store a flag:
 
 ```text
 session.mfa = true
 ```
 
-rồi dùng vô thời hạn cho mọi thao tác của phiên.
+and reuse it indefinitely for all session actions.
 
-Cần lưu hoặc suy ra từ bằng chứng đã xác minh:
+Store or derive from verified proof:
 
-- Mức nào đã được đáp ứng theo hợp đồng.
-- Đối với chủ thể nào.
-- Thời điểm xác thực có liên quan.
-- Thời gian có thể sử dụng bằng chứng theo chính sách.
-- Giao dịch hoặc phạm vi hành động mà bằng chứng được áp dụng nếu cần.
+- Which level was met per contract.
+- For which subject.
+- Relevant authentication timestamp.
+- How long the proof remains usable per policy.
+- Which transaction or action scope the proof applies to, if needed.
 
-Một thao tác có giá trị cao có thể cần yêu cầu mới hoặc giới hạn hẹp hơn. Mức xác thực tại Keycloak và cách ứng dụng chấp nhận nó theo thời gian phải nhất quán.
+A high-value action may need a fresh request or tighter window. The assurance level at Keycloak and how the application honors it over time must align.
 
-### Không nhầm xác thực lại với xác nhận nội dung giao dịch
+### Do not confuse re-authentication with transaction-content confirmation
 
-Đăng nhập lại chứng minh một điều kiện về người dùng và ngữ cảnh xác thực. Nó không tự chứng minh người dùng đã đọc và đồng ý với số tiền, người nhận hoặc tài nguyên cụ thể.
+Logging in again proves a condition about the user and authentication context. It does not prove the user read and agreed to a specific amount, recipient, or resource.
 
-Nếu cần xác nhận giao dịch, phải có quy trình liên kết nội dung và quyết định phù hợp. Không dùng một lần MFA chung thay cho mọi bằng chứng chấp thuận nghiệp vụ.
+If transaction confirmation is needed, implement a process binding the content and decision properly. Do not substitute a generic MFA check for all business-approval evidence.
 
-## 16. API kiểm tra mức xác thực ở đâu?
+## 16. Where Do APIs Check Assurance Level?
 
-ID token phục vụ client OIDC. Nếu API cần tự kiểm tra mức hoặc độ mới, phải có một hợp đồng access token hoặc cơ chế ủy quyền đáng tin cậy cung cấp bằng chứng thích hợp.
+ID tokens serve the OIDC client. If an API must check level or recency itself, an access token contract or trusted delegation mechanism must provide appropriate evidence.
 
-Không chuyển ID token tới API như một access token chỉ vì nó có `acr` hoặc `auth_time`.
+Do not pass ID tokens to APIs as access tokens just because they carry `acr` or `auth_time`.
 
-Các câu hỏi cần giải quyết:
-
-```text
-API có nhận claim mức và độ mới trong access token không?
-Nguồn phát claim có phản ánh chính sách thật không?
-Audience có đúng API không?
-API so sánh thời gian và mức theo hợp đồng nào?
-Khi bằng chứng thiếu hoặc không đủ mới, API phản hồi thế nào để client step-up?
-```
-
-Nếu gateway hoặc backend trung gian thực hiện quyết định thay, cần ranh giới trust và cơ chế chống giả mạo rõ ràng. Một header từ trình duyệt nói `acr=mfa` không phải bằng chứng.
-
-Role vẫn phải được kiểm tra độc lập. Mức xác thực cao không tự làm người dùng thành quản trị viên hoặc mở phạm vi tenant khác.
-
-## 17. Refresh và độ mới xác thực
-
-Làm mới access token không tự tương đương với người dùng vừa xác thực lại. Token mới có thể có thời điểm phát hành mới, trong khi ngữ cảnh xác thực bắt nguồn từ phiên trước đó.
-
-Vì vậy:
-
-- Không dùng `iat` mới để kéo dài độ mới xác thực vô hạn.
-- Không tự đặt lại thời điểm xác thực trong phiên ứng dụng sau mỗi refresh.
-- Kiểm tra `auth_time`, ACR hoặc bằng chứng tương ứng theo hồ sơ token đang dùng.
-- Khi không còn đáp ứng chính sách, khởi tạo giao dịch xác thực phù hợp thay vì chỉ refresh tiếp.
-
-Token đã phát hành cũng không tự đổi khi cấu hình mức xác thực hoặc mapper thay đổi. Những bước giảm quyền hoặc xử lý sự cố cần xem token, phiên và nơi thực thi theo cơ chế thực tế.
-
-## 18. Xử lý lỗi và khả dụng
-
-Những trường hợp cần được coi là kết quả có thể xảy ra:
-
-- Người dùng hủy xác thực lại.
-- Người dùng không có phương thức để đáp ứng mức yêu cầu.
-- Phiên không đủ mới và `prompt=none` không cho tương tác.
-- ACR không được cấu hình hoặc không được hỗ trợ.
-- Broker không thực thi yêu cầu như kỳ vọng.
-- Cookie hoặc ngữ cảnh iframe không cho phép xác thực im lặng.
-- Callback hết hạn hoặc không khớp state/nonce.
-
-Không hạ yêu cầu tự động chỉ vì mức cao thất bại. Ứng dụng có thể cho người dùng quay lại thao tác thông thường, bắt đầu lại giao dịch hoặc liên hệ hỗ trợ theo quy trình, nhưng nghiệp vụ nhạy cảm phải giữ điều kiện đã đặt.
-
-Tránh vòng lặp chuyển hướng: nếu kết quả tiếp tục không đủ mức, dừng có kiểm soát và báo lỗi phù hợp thay vì yêu cầu đăng nhập lại vô hạn.
-
-## 19. Ma trận kiểm tra
-
-| Trường hợp | Điều cần xác minh |
-|---|---|
-| Phiên cũ và `max_age` ngắn | Không coi token mới là xác thực mới chỉ từ iat |
-| `max_age` được yêu cầu | Có và kiểm tra auth_time theo hợp đồng |
-| `prompt=login` | Chính sách xác thực lại thực sự được thực hiện, gồm đường broker liên quan |
-| `prompt=none`, đủ điều kiện | Hoàn tất không tương tác theo hỗ trợ |
-| `prompt=none`, cần tương tác | Trả lỗi phù hợp, không bỏ điều kiện |
-| ACR đã cấu hình, người dùng đáp ứng được | Kết quả phản ánh mức đúng |
-| ACR không thể đáp ứng | Nghiệp vụ không được cho phép bằng mức thấp hơn ngoài chính sách |
-| Người dùng đổi tài khoản giữa step-up | Không gắn bằng chứng của người khác vào giao dịch cũ |
-| Login hint sai hoặc bị đổi | Danh tính cuối cùng dựa vào kết quả đã xác minh |
-| IdP hint trỏ nguồn không được cho phép | Không mở đường trust ngoài hợp đồng |
-| Access token thiếu bằng chứng API yêu cầu | API từ chối hoặc yêu cầu step-up theo hợp đồng |
-| Refresh sau một khoảng thời gian | Không tự kéo dài độ mới xác thực |
-| Hai tab hoặc hai thao tác nhạy cảm | Bằng chứng và callback được liên kết đúng giao dịch |
-| Token cũ sau đổi policy | Hiểu thời gian và phạm vi còn được chấp nhận |
-
-Dùng môi trường và tài khoản thử nghiệm. Đánh giá cả Keycloak, IdP liên kết nếu có, client và API thực thi. Một màn hình OTP đã xuất hiện chưa đủ chứng minh mọi bước liên kết và xác minh đều đúng.
-
-## 20. Quan sát và quản trị cấu hình
-
-Với một yêu cầu nhạy cảm, bằng chứng vận hành nên cho biết:
+Questions to resolve:
 
 ```text
-Client và chính sách nghiệp vụ
-Mức cùng giới hạn độ mới được yêu cầu
-Kết quả đã xác minh có đáp ứng không
-Giai đoạn lỗi nếu bị từ chối
-Mã tương quan của giao dịch
+Does the API receive level and recency claims in the access token?
+Does the claim issuer reflect real policy?
+Is the audience right for the API?
+Under what contract does the API compare timestamps and levels?
+When proof is missing or stale, how does the API respond so the client steps up?
 ```
 
-Không ghi token, nonce, code, credential hoặc login hint có dữ liệu cá nhân vào log nguyên vẹn khi không cần. Hạn chế lưu toàn bộ authorization URL vì nó có thể chứa thông tin nhạy cảm.
+If a gateway or intermediate backend decides on its behalf, clear trust boundaries and anti-spoofing mechanisms are required. A header from a browser saying `acr=mfa` is not evidence.
 
-Mỗi giá trị ACR và chính sách độ mới cần có chủ sở hữu. Sửa flow, mapper, cấu hình broker hoặc ánh xạ mức phải được review với những client đang phụ thuộc.
+Roles must still be checked independently. High assurance level does not make a user an administrator or open another tenant's scope.
 
-Không giữ một claim ACR cũ chỉ vì ứng dụng chưa cập nhật nếu nó không còn phản ánh thực tế xác thực. Cần kế hoạch chuyển đổi hợp đồng rõ ràng.
+## 17. Refresh and Authentication Recency
 
-## 21. Sai lầm thường gặp
+Refreshing an access token is not equivalent to the user just re-authenticating. The new token may carry a new issuance timestamp while its authentication context originates from the earlier session.
 
-| Sai lầm | Cách điều chỉnh |
+Therefore:
+
+- Do not use a new `iat` to extend authentication recency indefinitely.
+- Do not reset the authentication time in the application session on every refresh.
+- Check `auth_time`, ACR, or corresponding proof per the active token profile.
+- When policy is no longer met, initiate a suitable authentication transaction instead of just refreshing again.
+
+Already-issued tokens also do not change automatically when assurance-level configurations or mappers change. Privilege reduction or incident response must consider tokens, sessions, and enforcement points via real mechanisms.
+
+## 18. Error Handling and Availability
+
+Scenarios to treat as expected possible outcomes:
+
+- User cancels re-authentication.
+- User lacks a method to meet the required level.
+- Session is not recent enough and `prompt=none` disallows interaction.
+- ACR is unconfigured or unsupported.
+- Broker does not enforce the request as expected.
+- Cookies or iframe context prevent silent authentication.
+- Callback expires or fails state/nonce checks.
+
+Do not auto-downgrade requirements just because a high level failed. The application may return the user to regular actions, restart the transaction, or direct to support per workflow, but sensitive operations must preserve required conditions.
+
+Avoid redirect loops: if results repeatedly fail the level, stop cleanly and report an appropriate error instead of prompting login endlessly.
+
+## 19. Verification Matrix
+
+| Case | What to verify |
 |---|---|
-| `prompt=login` luôn nghĩa là nhập password và MFA | Kiểm tra chính sách và kết quả thực tế |
-| Token có iat mới là xác thực đủ mới | Dùng auth_time hoặc bằng chứng đúng hợp đồng |
-| Gửi `acr_values` là đã đạt mức | Kiểm tra cấu hình máy chủ và claim đã xác minh |
-| Tên ACR có chữ mfa tự có nghĩa chuẩn chung | Định nghĩa mức và điều kiện thực thi rõ ràng |
-| Đếm AMR là biết mức bảo đảm | Dùng hợp đồng về phương thức và ngữ cảnh |
-| `login_hint` cố định người dùng cuối cùng | So sánh danh tính đã xác minh khi cần cùng chủ thể |
-| `kc_idp_hint` chứng minh nguồn đủ tin cậy | Kiểm tra tuyến, policy và bằng chứng kết quả |
-| Prompt none thất bại thì bỏ MFA | Chuyển sang tương tác phù hợp, giữ chính sách |
-| Step-up một lần có hiệu lực mãi | Gắn với độ mới, chủ thể và phạm vi thao tác |
-| ID token có acr nên dùng gọi API | Thiết kế access token hoặc kênh trust đúng cho API |
+| Old session and short `max_age` | Do not treat new token as fresh auth solely from `iat` |
+| `max_age` requested | `auth_time` present and verified per contract |
+| `prompt=login` | Re-auth policy actually runs, including relevant broker paths |
+| `prompt=none`, eligible | Completes non-interactively as supported |
+| `prompt=none`, interaction needed | Returns appropriate error, does not drop conditions |
+| Configured ACR, user qualifies | Result reflects exact level |
+| ACR cannot be satisfied | Business action not allowed at lower out-of-policy level |
+| User switches accounts during step-up | Another user's proof is not attached to old transaction |
+| Wrong or altered login hint | Final identity relies on verified result |
+| IdP hint points to disallowed source | Does not open out-of-contract trust path |
+| Access token missing API-required proof | API rejects or requests step-up per contract |
+| Refresh after an interval | Does not automatically extend authentication recency |
+| Two tabs or two sensitive operations | Proofs and callbacks bound to the right transactions |
+| Old tokens after policy change | Understand remaining acceptance window and scope |
 
-## 22. Câu hỏi tự đánh giá
+Use test environments and test accounts. Evaluate Keycloak, linked IdPs if any, the client, and the enforcing API. An OTP screen appearing is not enough to prove all binding and verification steps are right.
 
-1. Prompt login, max age và ACR giải quyết ba nhu cầu khác nhau thế nào?
-2. Vì sao iat không thay thế auth time khi kiểm tra độ mới?
-3. Một giá trị ACR cần được liên kết với những cấu hình và chính sách nào?
-4. AMR có cho phép tự suy ra mức xác thực chỉ bằng số phần tử không?
-5. Khi prompt none không thể đáp ứng, ứng dụng nên xử lý ra sao?
-6. Login hint có ngăn người dùng đổi sang tài khoản khác không?
-7. Khi step-up trả về subject khác phiên nghiệp vụ ban đầu, cần áp dụng chính sách gì?
-8. Tại sao một lần MFA chưa chắc là bằng chứng chấp thuận nội dung một giao dịch?
-9. API cần nhận bằng chứng mức xác thực qua loại token hoặc ranh giới trust nào?
-10. Làm mới token có tự gia hạn độ mới của lần xác thực không?
+## 20. Observability and Configuration Governance
 
-Các tham số xác thực giúp ứng dụng diễn đạt yêu cầu và hỗ trợ trải nghiệm, nhưng bằng chứng nằm ở kết quả đã được xác minh cùng chính sách thật sự tại nguồn. Hãy tách độ mới, mức xác thực, danh tính và quyền nghiệp vụ; gắn mỗi yêu cầu với đúng giao dịch, rồi chỉ cho tiếp tục khi mọi điều kiện cần thiết đều đạt.
+For a sensitive request, operational evidence should show:
+
+```text
+Client and business policy
+Requested level and recency limit
+Whether verified result satisfied it
+Failure stage if rejected
+Transaction correlation ID
+```
+
+Do not log full tokens, nonces, codes, credentials, or login hints containing personal data unnecessarily. Avoid storing complete authorization URLs since they can hold sensitive info.
+
+Every ACR value and recency policy needs an owner. Modifying flows, mappers, broker config, or level mappings must be reviewed with dependent clients.
+
+Do not keep an old ACR claim around just because an app has not updated if it no longer reflects authentication reality. Maintain a clear contract migration plan.
+
+## 21. Common Mistakes
+
+| Mistake | Correction |
+|---|---|
+| `prompt=login` always means password plus MFA | Check actual policy and verified result |
+| Token with recent `iat` means fresh enough auth | Use `auth_time` or right contract evidence |
+| Sending `acr_values` achieves the level | Check server config and verified claim |
+| ACR name with `mfa` carries universal meaning | Define levels and enforcement conditions clearly |
+| Counting AMR reveals assurance level | Use a contract for methods and context |
+| `login_hint` locks the final user | Compare verified identity when same subject is required |
+| `kc_idp_hint` proves a trusted source | Check routing, policy, and result evidence |
+| `prompt=none` failure leads to dropping MFA | Switch to suitable interaction while keeping policy |
+| One step-up lasts forever | Bind to recency, subject, and operation scope |
+| ID token has `acr` so use it to call APIs | Design access tokens or trust channels properly for APIs |
+
+## 22. Self-Assessment Questions
+
+1. How do `prompt=login`, `max_age`, and ACR address three different needs?
+2. Why does `iat` not replace `auth_time` when checking recency?
+3. What configurations and policies must an ACR value be linked to?
+4. Does AMR let you infer assurance level solely by counting elements?
+5. When `prompt=none` cannot be satisfied, how should the application handle it?
+6. Does `login_hint` prevent the user from switching to another account?
+7. When step-up returns a different subject than the initial business session, what policy applies?
+8. Why is one MFA check not necessarily proof of approving a transaction's contents?
+9. Through which token types or trust boundaries should an API receive assurance-level proof?
+10. Does refreshing a token automatically extend the recency of the authentication event?
+
+Authentication parameters help applications express requirements and improve UX, yet the proof lies in verified results paired with real policy at the source. Separate recency, assurance level, identity, and business permissions; bind every request to the right transaction, and allow continuation only when all required conditions are met.

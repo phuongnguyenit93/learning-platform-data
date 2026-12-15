@@ -1,130 +1,130 @@
-# Segmentation theo tenant: cô lập khách hàng trong hạ tầng mạng dùng chung
+# Tenant-Based Segmentation: Isolating Customers in Shared Network Infrastructure
 
-Một nền tảng SaaS có thể phục vụ hàng trăm doanh nghiệp trên cùng hạ tầng. Mỗi doanh nghiệp là một **tenant**: có người dùng, cấu hình, dữ liệu và quyền truy cập riêng. Nếu hệ thống phân đoạn không đúng, lỗi ở một ứng dụng, quy tắc mạng hoặc bộ định tuyến yêu cầu có thể cho phép truy cập tài nguyên của tenant khác, dù mỗi người dùng đã đăng nhập hợp lệ.
+A SaaS platform can serve hundreds of enterprises on shared infrastructure. Each enterprise is a **tenant**: with its own users, configurations, data, and access rights. If segmentation is flawed, a bug in an application, network rule, or request router can allow access to another tenant's resources even when each user authenticated validly.
 
-**Segmentation theo tenant** là cách tạo, thực thi và kiểm chứng các ranh giới để lưu lượng và quyền truy cập của tenant A không tự động mở sang tenant B. Trong module **SECURITY_NETWORK_SECURITY**, nội dung này kết nối phân đoạn mạng, firewall, VPN/ZTNA, xác thực kết nối, IDS/IPS, bảo vệ DNS và đám mây với **threat modeling** và giám sát luồng. Mục tiêu cuối cùng không chỉ là vẽ nhiều subnet mà là ngăn **truy cập chéo tenant trái phép** trên cả mạng, dịch vụ, dữ liệu và control plane.
+**Tenant-based segmentation** is the practice of creating, enforcing, and verifying boundaries so that traffic and access permissions for tenant A do not implicitly bleed into tenant B. Within the **SECURITY_NETWORK_SECURITY** module, this connects network segmentation, firewalls, VPN/ZTNA, connection authentication, IDS/IPS, DNS protection, and cloud with **threat modeling** and flow monitoring. The ultimate goal is not merely carving out more subnets, but preventing **unauthorized cross-tenant access** across network, service, data, and control planes.
 
-## 1. Tenant, ranh giới tin cậy và mục tiêu cô lập
+## 1. Tenants, Trust Boundaries, and Isolation Goals
 
-### 1.1. Tenant khác user, role và môi trường triển khai
+### 1.1. How Tenants Differ from Users, Roles, and Environments
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Tenant** | Đơn vị khách hàng hoặc miền tổ chức có tài sản và chính sách riêng | Công ty A và công ty B cùng dùng ứng dụng kế toán SaaS |
-| **User** | Một chủ thể thuộc tenant hoặc có quyền được ủy quyền | Nhân viên của công ty A |
-| **Role** | Nhóm quyền trong phạm vi xác định | `accountant`, `tenant-admin`, `platform-support` |
-| **Resource** | Đối tượng cần bảo vệ | Hóa đơn, bản sao lưu, cơ sở dữ liệu, bucket, hàng đợi |
-| **Environment** | Môi trường triển khai, có thể chứa nhiều tenant | `production`, `staging` |
-| **Security zone** | Miền áp dụng một tập kiểm soát bảo mật | Internet, edge, workload, data, management |
+| **Tenant** | Customer unit or organizational domain with its own assets and policies | Company A and Company B both use a SaaS accounting app |
+| **User** | A principal belonging to a tenant or holding delegated rights | An employee of Company A |
+| **Role** | Permission group within a defined scope | `accountant`, `tenant-admin`, `platform-support` |
+| **Resource** | Object requiring protection | Invoices, backups, databases, buckets, queues |
+| **Environment** | Deployment environment, potentially hosting multiple tenants | `production`, `staging` |
+| **Security zone** | Domain applying a uniform set of security controls | Internet, edge, workload, data, management |
 
-Một tenant có nhiều user; một user có thể được cấp quyền ở nhiều tenant. **Một role tên giống nhau ở hai tenant không có nghĩa là quyền của hai bên được gộp lại.** Hệ thống phải gắn phép kiểm tra với đồng thời **danh tính, tenant đang hoạt động, tài nguyên và thao tác**.
+One tenant has many users; one user may hold permissions across multiple tenants. **Identically named roles in two tenants never merge permissions across both.** Systems must bind every check simultaneously to **identity, active tenant, resource, and operation**.
 
-**Trust boundary** là nơi mức tin cậy hoặc quyền quản trị thay đổi. Giữa hai tenant khác nhau luôn cần xem xét ranh giới quyền, dù họ ở chung VPC, cluster, namespace hoặc cùng bảng dữ liệu. Vùng mạng riêng giúp thực thi một phần chính sách, nhưng không chứng minh ứng dụng đã kiểm tra đúng tenant.
+A **trust boundary** is where trust levels or administrative authority change. Always evaluate authorization boundaries between two distinct tenants, even if they share a VPC, cluster, namespace, or database table. Separate network domains enforce part of the policy, yet do not prove the application verified the right tenant.
 
-### 1.2. Bốn mục tiêu bảo mật của segmentation
+### 1.2. Four Security Goals of Segmentation
 
-1. **Confidentiality (bí mật):** dữ liệu, token, secret và log của tenant A không bị tenant B đọc.
-2. **Integrity (toàn vẹn):** tenant A không thể sửa cấu hình, bản ghi hoặc tài nguyên của tenant B.
-3. **Availability (sẵn sàng):** lỗi hoặc lượng tải bất thường của một tenant không dễ làm cạn tài nguyên chung khiến tenant khác ngừng hoạt động.
-4. **Accountability (truy vết):** hành động quản trị, đường truyền và yêu cầu nghiệp vụ có đủ ngữ cảnh tenant để điều tra mà không lộ dữ liệu nhạy cảm.
+1. **Confidentiality:** tenant A's data, tokens, secrets, and logs cannot be read by tenant B.
+2. **Integrity:** tenant A cannot modify tenant B's configurations, records, or resources.
+3. **Availability:** errors or abnormal load from one tenant cannot easily exhaust shared resources and take down other tenants.
+4. **Accountability:** administrative actions, network paths, and business requests carry enough tenant context for investigation without exposing sensitive data.
 
-Cách diễn đạt một yêu cầu kiểm soát tốt: **“Workload thuộc tenant A chỉ được kết nối tới những dịch vụ đã phê duyệt của tenant A; mọi yêu cầu đọc hóa đơn phải kiểm tra chủ thể có quyền trong tenant sở hữu hóa đơn.”** Câu “hai tenant nằm ở hai subnet” chưa đủ xác định quyền ở tầng dữ liệu.
+How to phrase a solid control requirement: **"Workloads belonging to tenant A may connect only to approved services of tenant A; every request to read an invoice must verify that the principal holds permission in the tenant owning that invoice."** Saying "the two tenants sit in different subnets" does not yet define data-tier authorization.
 
-## 2. Các mô hình cô lập tenant
+## 2. Tenant Isolation Models
 
-Mức cô lập cần tương ứng với độ nhạy cảm, cam kết khách hàng, nhu cầu vận hành và chi phí. Ba mô hình phổ biến:
+Isolation levels should align with data sensitivity, customer commitments, operational needs, and cost. Three common models:
 
-| Mô hình | Kiến trúc thường thấy | Ưu điểm | Giới hạn và điểm phải bảo vệ |
+| Model | Typical Architecture | Advantages | Limitations and Areas to Protect |
 |---|---|---|---|
-| **Silo / dedicated** | Một account/project/subscription, VPC, cluster hoặc bộ dịch vụ riêng cho mỗi tenant (tùy lựa chọn) | Giảm thành phần dùng chung; dễ đặt giới hạn tài nguyên/quyền độc lập | Chi phí và vận hành tăng; control plane, CI/CD, DNS hoặc giám sát chung vẫn có thể là đường chéo tenant |
-| **Pool / shared** | Nhiều tenant dùng chung API, worker, database và mạng, phân biệt bằng `tenant_id` và chính sách | Tối ưu tài nguyên, đơn giản triển khai tính năng | Phụ thuộc rất mạnh vào tenant context, phân quyền từng đối tượng, cô lập dữ liệu và quota |
-| **Bridge / hybrid** | API/gateway chung nhưng dữ liệu, worker hoặc tài nguyên nhạy cảm tách theo tenant | Cân bằng chi phí và mức bảo vệ | Routing và mapping tenant → tài nguyên là điểm nhạy cảm; thành phần chung có thể truy cập nhiều miền |
+| **Silo / dedicated** | A separate account/project/subscription, VPC, cluster, or service stack per tenant (as chosen) | Reduces shared components; easy to enforce independent resource/privilege limits | Higher cost and ops overhead; shared control plane, CI/CD, DNS, or monitoring can still bridge tenants |
+| **Pool / shared** | Multiple tenants share APIs, workers, databases, and networks, distinguished by `tenant_id` and policy | Optimizes resources, simplifies feature rollout | Heavily dependent on tenant context, object-level authorization, data isolation, and quotas |
+| **Bridge / hybrid** | Shared API/gateway, while data, workers, or sensitive assets are separated per tenant | Balances cost and protection level | Routing and tenant-to-resource mapping are sensitive points; shared components reach multiple domains |
 
-**Cô lập logic** và **cô lập hạ tầng** không phải hai trạng thái đúng/sai tuyệt đối. Một hệ thống có thể tách database theo tenant nhưng dùng chung cluster; hoặc dùng VPC riêng nhưng dùng chung IdP, hệ thống quản lý secret và cơ chế triển khai. Phải ghi rõ **những gì được tách** và **những gì vẫn chia sẻ**.
+**Logical isolation** and **infrastructure isolation** are not binary true/false states. A system may separate databases per tenant on a shared cluster, or use separate VPCs while sharing an IdP, secret manager, and deployment pipeline. Explicitly document **what is separated** and **what remains shared**.
 
-### 2.1. Các cấp độ cô lập trong một hệ thống
+### 2.1. Isolation Layers Within a System
 
-| Lớp | Kiểm soát theo tenant | Ví dụ |
+| Layer | Per-Tenant Controls | Examples |
 |---|---|---|
-| **Network** | VPC/VNet, subnet, security group, firewall, CNI NetworkPolicy, egress | Workload A không thể mở TCP tới database B |
-| **Connection/service** | mTLS/workload identity, service authorization, gateway routing | Chỉ danh tính dịch vụ A được gọi API nội bộ dành cho A |
-| **Application** | Xác minh tenant context, authorization với từng đối tượng | User thuộc A không thể yêu cầu `invoiceId` của B |
-| **Data** | Database/schema/bảng riêng; row-level security; bucket/prefix policy và key phù hợp | Truy vấn chỉ thấy những bản ghi thuộc tenant được xác thực |
-| **Compute/resources** | Quota, limit, hàng đợi, pool kết nối, autoscaling | Tenant A không làm cạn toàn bộ worker dành cho B |
-| **Control plane** | IAM/RBAC, quyền thay tag/label, deployment, secret và audit | Đội vận hành tenant A không thể sửa policy của tenant B |
+| **Network** | VPC/VNet, subnets, security groups, firewalls, CNI NetworkPolicy, egress | Workload A cannot open TCP to database B |
+| **Connection/service** | mTLS/workload identity, service authorization, gateway routing | Only service identity A can call internal API dedicated to A |
+| **Application** | Verify tenant context, per-object authorization | User in A cannot request `invoiceId` belonging to B |
+| **Data** | Separate database/schema/table; row-level security; scoped bucket/prefix policies and keys | Queries return only records belonging to the authenticated tenant |
+| **Compute/resources** | Quotas, limits, queues, connection pools, autoscaling | Tenant A cannot exhaust all workers serving B |
+| **Control plane** | IAM/RBAC, rights to edit tags/labels, deployments, secrets, and audits | Operators for tenant A cannot alter policies for tenant B |
 
-Một lỗi quan trọng là chỉ thực hiện segmentation ở một lớp, sau đó kỳ vọng các lớp còn lại tự kế thừa ranh giới đó. **Network policy không thay kiểm tra quyền nghiệp vụ; tenant ID trong dữ liệu không tự chặn kết nối mạng.**
+A major pitfall is implementing segmentation at one layer and expecting other layers to inherit that boundary automatically. **Network policies do not replace business authorization; a tenant ID in data does not block network connections.**
 
-## 3. Vẽ data flow và trust boundary theo tenant
+## 3. Diagramming Tenant Data Flows and Trust Boundaries
 
-Giả sử nền tảng hóa đơn có một gateway dùng chung và hai môi trường xử lý riêng:
+Suppose an invoicing platform has a shared gateway and two separate processing environments:
 
 ~~~mermaid
 flowchart LR
-    subgraph EXT["Internet: thiết bị khách hàng"]
-        UA["Người dùng tenant A"]
-        UB["Người dùng tenant B"]
+    subgraph EXT["Internet: customer devices"]
+        UA["Tenant A Users"]
+        UB["Tenant B Users"]
     end
-    subgraph EDGE["TB1: Vùng dùng chung - gateway và xác thực"]
+    subgraph EDGE["TB1: Shared zone - gateway and authentication"]
         G["API gateway"]
-        AUTH["Xác minh danh tính và tenant context"]
+        AUTH["Verify identity and tenant context"]
         G --> AUTH
     end
-    subgraph A["TB2A: Workload tenant A"]
+    subgraph A["TB2A: Tenant A workloads"]
         WA["Invoice API A"]
-        DA[("Kho hóa đơn A")]
-        WA -->|"TLS / quyền dữ liệu A"| DA
+        DA[("Invoice Store A")]
+        WA -->|"TLS / data auth A"| DA
     end
-    subgraph B["TB2B: Workload tenant B"]
+    subgraph B["TB2B: Tenant B workloads"]
         WB["Invoice API B"]
-        DB[("Kho hóa đơn B")]
-        WB -->|"TLS / quyền dữ liệu B"| DB
+        DB[("Invoice Store B")]
+        WB -->|"TLS / data auth B"| DB
     end
-    subgraph CTRL["TB3: Control plane dùng chung"]
+    subgraph CTRL["TB3: Shared control plane"]
         P["Policy / identity / deploy"]
-        LOG[("Log tập trung có phân quyền")]
+        LOG[("Access-controlled centralized logs")]
         P --> WA
         P --> WB
     end
 
     UA -->|"HTTPS / request"| G
     UB -->|"HTTPS / request"| G
-    AUTH -->|"Luồng đã kiểm tra dành cho A"| WA
-    AUTH -->|"Luồng đã kiểm tra dành cho B"| WB
-    WA -.->|"Event có tenant context"| LOG
-    WB -.->|"Event có tenant context"| LOG
+    AUTH -->|"Verified flow for A"| WA
+    AUTH -->|"Verified flow for B"| WB
+    WA -.->|"Event with tenant context"| LOG
+    WB -.->|"Event with tenant context"| LOG
 ~~~
 
-Sơ đồ trên **minh họa mô hình bridge**. Việc chuyển tiếp tới A/B dựa trên tenant context đã được xác minh theo chính sách; các mũi tên thể hiện đường đi hợp lệ, không ngụ ý mọi người dùng có thể gọi cả hai nhánh. Luồng trả về, DNS, backup và kết nối quản trị đã được lược bớt để dễ nhìn; chúng vẫn phải được bổ sung khi đánh giá thực tế.
+The diagram **illustrates a bridge model**. Forwarding to A/B relies on verified tenant context per policy; arrows show permitted paths and do not imply every user can call both branches. Return flows, DNS, backups, and management connections are omitted for clarity; include them in real assessments.
 
-### 3.1. Ranh giới cần xác định
+### 3.1. Boundaries to Define
 
-- **TB1 — người dùng tới gateway:** dữ liệu HTTP, tên tenant trong URL/hostname/header và cookie do client cung cấp đều phải xem là đầu vào chưa đáng tin. Gateway phải xác thực đúng ngữ cảnh trước khi chọn route nhạy cảm.
-- **TB2A/TB2B — dịch vụ của từng tenant:** traffic từ gateway tới workload cần được giới hạn theo chính sách. Tài nguyên A và B không có quyền truy cập ngang nhau chỉ vì cùng tổ chức vận hành.
-- **TB3 — hệ thống quản trị chung:** pipeline triển khai, hệ thống cấp secret, controller, log collector và nhân viên hỗ trợ có thể chạm tới nhiều tenant. Đây là **miền đặc quyền cao**, cần phân quyền, kiểm soát thay đổi và giám sát độc lập.
-- **Ranh giới dữ liệu:** dù dùng DB riêng hay DB chung, quyền truy vấn phải bị ràng buộc bởi tenant sở hữu bản ghi và vai trò người yêu cầu.
-- **Ranh giới bên thứ ba:** IdP, email provider, message broker, object storage hoặc API đối tác có thể nhận dữ liệu của nhiều tenant; cần xác định quyền và thông tin tenant được truyền đi.
+- **TB1 — users to gateway:** HTTP payloads, tenant names in URLs/hostnames/headers, and client-supplied cookies must all be treated as untrusted input. The gateway must authenticate context before selecting sensitive routes.
+- **TB2A/TB2B — per-tenant services:** traffic from gateway to workloads must be constrained by policy. Resources of A and B do not gain mutual access merely because the same organization operates them.
+- **TB3 — shared management systems:** deployment pipelines, secret issuers, controllers, log collectors, and support staff can touch multiple tenants. This is a **high-privilege domain**, requiring authorization, change control, and independent monitoring.
+- **Data boundaries:** whether using separate DBs or a shared DB, query permissions must be bound to the record's owning tenant and caller role.
+- **Third-party boundaries:** IdPs, email providers, message brokers, object storage, or partner APIs may handle multi-tenant data; define permissions and tenant context transmitted outward.
 
-Trong mô hình pooled API, một instance có thể phục vụ A và B trên cùng socket. Khi đó **không tồn tại ranh giới mạng giữa hai request đi qua cùng process**; điều kiện không rò rỉ tenant phụ thuộc trực tiếp vào authN/authZ, quản lý state và dữ liệu ở ứng dụng.
+In a pooled API model, a single instance can serve A and B on the same process. There is **no network boundary between two requests inside the same process**; preventing tenant leakage depends directly on authN/authZ, state management, and application data handling.
 
-### 3.2. Bảng kiểm kê luồng mẫu
+### 3.2. Sample Flow Inventory Table
 
-| Mã | Nguồn → đích | Dữ liệu | Kiểm soát quan trọng |
+| ID | Source → Destination | Data | Key Controls |
 |---|---|---|---|
-| F1 | Trình duyệt A → gateway | Token/cookie, yêu cầu và mã tenant đầu vào | TLS, xác minh token/session, tenant membership, rate limit |
-| F2 | Gateway → API A | Tenant context đã xác minh, thao tác nghiệp vụ | Định tuyến có kiểm soát, xác thực upstream/mTLS khi phù hợp, hạn chế đường bypass |
-| F3 | API A → DB A | Truy vấn hóa đơn của tenant A | Quyền DB tối thiểu, mạng chỉ mở luồng cần thiết, phân quyền ở API/DB |
-| F4 | API A/B → log chung | Event, request ID, tenant ID, mã trạng thái | Lọc PII/token, IAM theo nhu cầu, tách quyền truy cập log |
-| F5 | Platform operator → control plane | Thay policy, secret, cấu hình và routing | SSO/MFA, phân quyền, phê duyệt và audit |
-| F6 | Tenant workload → API bên thứ ba | Dữ liệu nghiệp vụ được phép gửi | Egress policy, xác minh đích, giới hạn dữ liệu, quota và danh tính |
+| F1 | Browser A → gateway | Token/cookie, request, and input tenant ID | TLS, token/session verification, tenant membership, rate limiting |
+| F2 | Gateway → API A | Verified tenant context, business operation | Controlled routing, upstream auth/mTLS where appropriate, prevent bypass |
+| F3 | API A → DB A | Tenant A invoice queries | Least-privilege DB account, network open only for needed flow, API/DB authz |
+| F4 | API A/B → shared logs | Event, request ID, tenant ID, status code | Redact PII/tokens, least-privilege IAM, isolate log read access |
+| F5 | Platform operator → control plane | Policy, secret, config, and routing changes | SSO/MFA, authorization, approvals, and auditing |
+| F6 | Tenant workload → third-party API | Permitted business data | Egress policy, destination verification, data minimization, quotas, identity |
 
-Khi điều tra, phải biết **tenant context được tạo ở đâu, được chứng thực và truyền qua những hop nào, nơi nào quyết định allow/deny**, và mũi tên nào có thể xuất hiện nếu một thành phần đã bị chiếm.
+During investigations, know **where tenant context is established, how it is authenticated and propagated across hops, where allow/deny decisions occur**, and what paths could emerge if a component is compromised.
 
-## 4. Tenant identity và authorization trước khi chọn route
+## 4. Tenant Identity and Authorization Before Routing
 
-### 4.1. Không tin tenant ID chỉ vì client gửi lên
+### 4.1. Never Trust a Tenant ID Merely Because the Client Sent It
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /api/tenants/tenant-b/invoices/4821 HTTP/1.1
@@ -133,36 +133,36 @@ Authorization: Bearer <redacted-token>
 X-Tenant-ID: tenant-b
 ~~~
 
-Header `X-Tenant-ID`, đường dẫn và host đều có thể bị client tự đặt. Ứng dụng phải xác minh token/session, xác định **chủ thể có thuộc tenant được chọn không**, sau đó kiểm tra quyền đối với **hóa đơn 4821**. Nếu token hợp lệ cho tenant A nhưng client yêu cầu tenant B, phải từ chối khi không có quyền rõ ràng.
+The `X-Tenant-ID` header, URL path, and `Host` can all be set freely by the client. The application must verify the token/session, confirm **whether the principal belongs to the selected tenant**, and then check permissions for **invoice 4821**. If the token is valid for tenant A while the client requests tenant B, reject unless explicit cross-tenant authority exists.
 
-Một access token được ký cũng chưa đủ nếu bên nhận bỏ qua `iss` (issuer), `aud` (audience), thời hạn, chữ ký hoặc điều kiện được phép sử dụng. Claim tenant chỉ đáng tin khi được phát hành/kiểm chứng bởi thành phần có thẩm quyền và có ngữ nghĩa rõ cho ứng dụng đích.
+A signed access token is also insufficient if the receiver ignores `iss` (issuer), `aud` (audience), expiration, signature, or permitted usage scope. Tenant claims are trustworthy only when issued/verified by an authoritative component with unambiguous semantics for the target application.
 
-**Quy tắc:** tenant ID trong URL, header hay message chỉ là **giá trị được yêu cầu**, không phải bằng chứng độc lập của quyền truy cập.
+**Rule:** a tenant ID in a URL, header, or message is only a **requested value**, never standalone proof of access rights.
 
-### 4.2. Luồng xử lý một request
+### 4.2. Request Processing Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng tenant A
+    participant U as Tenant A User
     participant G as Gateway / AuthN
     participant API as Invoice API
-    participant DB as Kho dữ liệu
+    participant DB as Data Store
     U->>G: GET /tenants/A/invoices/42
-    G->>G: Xác minh session/token và tenant membership
-    G->>API: Chuyển ngữ cảnh đã xác minh qua kênh tin cậy
-    API->>API: Kiểm tra quyền đọc invoice 42 trong tenant A
-    API->>DB: Truy vấn có phạm vi tenant A
-    DB-->>API: Kết quả theo điều kiện truy vấn/chính sách
-    API-->>U: Dữ liệu được phép hoặc lỗi phù hợp
+    G->>G: Verify session/token and tenant membership
+    G->>API: Pass verified context over trusted channel
+    API->>API: Check permission to read invoice 42 in tenant A
+    API->>DB: Query scoped to tenant A
+    DB-->>API: Results matching query filter/policy
+    API-->>U: Permitted data or appropriate error
 ~~~
 
-Sơ đồ giả định gateway đã xác minh danh tính và truyền ngữ cảnh một cách an toàn. Dịch vụ API vẫn phải **xác thực nguồn ngữ cảnh** hoặc kiểm chứng token được truyền đến; không được tin một header có thể đến từ Internet qua đường bypass.
+The diagram assumes the gateway verified identity and passed context securely. The API service must still **authenticate the context source** or validate the forwarded token; never trust a header that could arrive directly from the Internet via a bypass path.
 
-Nếu một nhân viên có quyền trên nhiều tenant, việc **chuyển tenant đang hoạt động** phải gắn với quyền được cấp và được ghi log. Không được giữ tenant context trong biến toàn cục dùng chung giữa các request, bộ nhớ thread tái sử dụng hoặc connection pool mà không cô lập vòng đời.
+If an employee holds rights across multiple tenants, **switching active tenants** must be bound to granted permissions and logged. Never store tenant context in global variables shared across requests, reused thread-local memory, or unisolated connection pools.
 
-### 4.3. Phòng thủ ở tầng dữ liệu
+### 4.3. Data-Tier Defenses
 
-Với bảng dùng chung:
+For shared tables:
 
 ~~~sql
 SELECT id, amount, status
@@ -171,52 +171,52 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :invoice_id;
 ~~~
 
-`:authorized_tenant_id` phải đến từ **ngữ cảnh đã xác thực và phân quyền**, không lấy trực tiếp từ query parameter hay header. Truy vấn cần dùng tham số có binding chuẩn để tránh SQL injection.
+`:authorized_tenant_id` must derive from the **authenticated and authorized context**, never directly from query parameters or headers. Bind parameters securely to prevent SQL injection.
 
-Có thể bổ sung **Row-Level Security (RLS)** nếu database hỗ trợ, hoặc cô lập theo schema/database. Nhưng RLS chỉ bảo vệ đúng khi role DB không có quyền bypass, chính sách áp dụng cho cả đọc và ghi, tenant context được gắn an toàn theo request/transaction và không rò rỉ qua connection pool. **Tenant filtering ở ứng dụng và RLS đều phải được kiểm thử chéo tenant.**
+**Row-Level Security (RLS)** can be added where the database supports it, or isolation via separate schemas/databases. However, RLS protects effectively only when the DB role lacks bypass rights, policies cover both reads and writes, tenant context is bound safely per request/transaction, and context cannot leak across connection pools. **Both application tenant filtering and RLS must undergo cross-tenant testing.**
 
-Trong mô hình database riêng, cần kiểm tra **mapping tenant → connection/secret/database**. Một lỗi chọn nhầm connection string vẫn có thể trả dữ liệu của tenant khác, dù mạng đã chia thành hai vùng.
+In separate-database models, inspect the **tenant → connection/secret/database mapping**. Choosing the wrong connection string can still return another tenant's data even when the network is split into two zones.
 
-## 5. Cô lập mạng theo tenant trong cloud
+## 5. Tenant-Based Network Isolation in the Cloud
 
-### 5.1. Chọn đơn vị cô lập phù hợp
+### 5.1. Selecting the Right Isolation Unit
 
-| Phương án | Phạm vi cách ly | Cách kiểm soát phổ biến | Giới hạn |
+| Option | Isolation Scope | Common Controls | Limitations |
 |---|---|---|---|
-| **Account/project/subscription riêng** | Control plane và tài nguyên thuộc đơn vị cloud khác nhau | IAM tổ chức, policy cấp cao, peering/private connectivity có chủ đích | Quản trị trung tâm và pipeline vẫn có thể có quyền liên miền |
-| **VPC/VNet riêng trong một đơn vị quản trị** | Routing và vùng mạng tách biệt | Route table, SG/NSG, firewall, endpoint riêng | Cùng account vẫn chia sẻ IAM/control plane |
-| **Subnet/security group riêng** | Chia nhóm tài nguyên và giới hạn kết nối | Default deny theo đích, chỉ mở port cho nguồn hợp lệ | Subnet riêng không tự ngăn thao tác qua API cloud hoặc ứng dụng chung |
-| **Namespace/NetworkPolicy trong cluster chung** | Nhóm Pod theo namespace/label và áp chính sách L3/L4 | CNI policy, RBAC, admission, quota | Cùng kernel/node và cluster control plane; cần kiểm tra phạm vi CNI |
-| **Không tách mạng, tách tenant ở ứng dụng/dữ liệu** | Hạ tầng pool chung | AuthN/AuthZ, RLS, quota, observability | Không chặn lateral movement chỉ bằng mạng giữa các request cùng process |
+| **Separate account/project/subscription** | Control plane and resources sit in distinct cloud units | Org IAM, top-level policies, intentional peering/private links | Central admin and CI/CD pipelines may still span domains |
+| **Separate VPC/VNet inside one admin unit** | Isolated routing and network spaces | Route tables, SG/NSG, firewalls, separate endpoints | Same account still shares IAM/control plane |
+| **Separate subnets/security groups** | Groups resources and restricts connections | Default deny at destination, open ports only to valid sources | Separate subnets do not stop cross-tenant actions via cloud APIs or shared apps |
+| **Namespaces/NetworkPolicies in a shared cluster** | Groups Pods by namespace/label with L3/L4 policies | CNI policies, RBAC, admission, quotas | Shared kernel/nodes and cluster control plane; verify CNI scope |
+| **No network split; app/data tenant isolation** | Shared pooled infrastructure | AuthN/AuthZ, RLS, quotas, observability | Network cannot block lateral interference between requests in the same process |
 
-Sử dụng **private IP**, NAT, VPN hoặc subnet riêng không tự chứng minh workload đáng tin. Nên gắn thêm danh tính workload, mTLS khi cần, IAM/quyền DB tối thiểu và kiểm soát đường quản trị.
+Using **private IPs**, NAT, VPNs, or separate subnets does not prove workloads are trustworthy. Pair with workload identities, mTLS where needed, least-privilege IAM/DB rights, and admin path controls.
 
-### 5.2. Lưu ý triển khai theo nhà cung cấp
+### 5.2. Provider Implementation Notes
 
-- **AWS:** có thể dùng account/VPC riêng, security group, network ACL, IAM và SCP theo phạm vi thích hợp. Rule SG tham chiếu security group hoặc CIDR theo khả năng nền tảng; **tag EC2 không tự biến thành điều kiện nguồn/đích cho SG rule**. IAM tag/ABAC kiểm soát API cloud, không tự chặn TCP giữa hai máy.
-- **Azure:** có thể tách subscription/resource group/VNet, áp NSG, Azure Firewall và private endpoint theo kiến trúc. Resource group chủ yếu là miền quản lý; muốn cô lập lưu lượng phải cấu hình mạng và quyền tương ứng.
-- **Google Cloud:** có thể tách project/VPC, áp firewall rule/ policy, service account và IAM. Network tag hoặc danh tính service account có thể tham gia chọn tài nguyên theo những loại rule được hỗ trợ; cần đối chiếu phiên bản và quyền sửa tag.
-- **Hybrid/on-premise:** VLAN/VRF, routing domain, firewall, ACL, VPN/ZTNA và thiết bị NAC có thể giúp phân tách kết nối của khách hàng. Kênh quản trị, DNS, hệ thống ảo hóa và backup vẫn cần quy tắc riêng.
+- **AWS:** separate accounts/VPCs, security groups, network ACLs, IAM, and SCPs per scope. SG rules reference security groups or CIDRs per platform capability; **EC2 tags do not automatically become SG source/destination selectors**. IAM tags/ABAC govern cloud APIs, not TCP traffic between two hosts.
+- **Azure:** separate subscriptions/resource groups/VNets, applying NSGs, Azure Firewall, and private endpoints per architecture. Resource groups are primarily management scopes; isolating traffic requires matching network and permission configs.
+- **Google Cloud:** separate projects/VPCs, applying firewall rules/policies, service accounts, and IAM. Network tags or service account identities can select targets in supported rule types; verify policy versions and tag-editing rights.
+- **Hybrid/on-premises:** VLANs/VRFs, routing domains, firewalls, ACLs, VPN/ZTNA, and NAC devices help separate customer connectivity. Management channels, DNS, hypervisors, and backups still need separate rules.
 
-Không có một “tenant tag” tự động tạo ra phân đoạn mạng ở mọi nền tảng. Cần xác định **ai được gán tag, ai được gắn SG/role, policy được phân phối thế nào và khi thu hồi membership thì kết nối cũ được xử lý ra sao**.
+No universal "tenant tag" automatically creates network segmentation across every platform. Determine **who can assign tags, attach SGs/roles, how policies propagate, and how existing connections are handled when membership is revoked**.
 
-### 5.3. Lưu lượng east–west và north–south
+### 5.3. East–West and North–South Traffic
 
-- **North–south:** Internet/đối tác → edge → workload tenant; xác thực tenant ở điểm vào, định tuyến đúng miền và giới hạn public endpoint.
-- **East–west:** API/worker → DB, cache, broker và các dịch vụ của tenant; dùng chính sách allow cụ thể, chặn kết nối A → B mặc định.
-- **Control plane:** CI/CD, IAM, secret manager, quản trị cluster/cloud, máy chủ logging; hạn chế quyền xuyên tenant và audit mọi thay đổi.
-- **Egress:** workload tenant → Internet, DNS, API đối tác, dịch vụ cloud; nên quản lý đích đến/loại dữ liệu/identity theo tenant, tránh đường gọi tới mạng quản trị, metadata service hoặc tài nguyên tenant khác.
+- **North–south:** Internet/partners → edge → tenant workloads; authenticate tenants at ingress, route to the right domain, and restrict public endpoints.
+- **East–west:** APIs/workers → DBs, caches, brokers, and tenant services; use explicit allow policies and block A → B by default.
+- **Control plane:** CI/CD, IAM, secret managers, cluster/cloud management, logging servers; restrict cross-tenant rights and audit every change.
+- **Egress:** tenant workloads → Internet, DNS, partner APIs, cloud services; govern destinations/data types/identities per tenant, preventing access to management nets, metadata services, or other tenants' assets.
 
-Cân nhắc **DNS** riêng hoặc policy resolver nếu tenant có tên miền/dịch vụ riêng. DNS ghi đúng tên đích không tự tạo quyền kết nối; DNSSEC hoặc DNS mã hóa không thay thế firewall, TLS và authorization.
+Consider dedicated **DNS** or resolver policies if tenants have private domains/services. DNS resolving the right destination IP does not grant connection permissions; DNSSEC or encrypted DNS does not replace firewalls, TLS, and authorization.
 
-## 6. Kubernetes: tách Namespace và NetworkPolicy theo tenant
+## 6. Kubernetes: Separating Namespaces and NetworkPolicies by Tenant
 
-Giả sử tenant A có namespace **`tenant-a`** chứa hai nhóm Pod: **`app=invoice-api`** và **`app=invoice-db`**. Tenant B có namespace **`tenant-b`**. Mục tiêu minh họa: khóa ingress/egress mặc định cho các Pod ở tenant A và chỉ mở kết nối API A → DB A trên TCP/5432.
+Suppose tenant A owns namespace **`tenant-a`** with two Pod groups: **`app=invoice-api`** and **`app=invoice-db`**. Tenant B owns namespace **`tenant-b`**. Illustrative goal: default-deny ingress/egress for Pods in tenant A and open only API A → DB A on TCP/5432.
 
-### 6.1. Chính sách mặc định và luồng cụ thể
+### 6.1. Default Policy and Specific Flow
 
 ~~~yaml
-# 1. Cô lập ingress và egress cho tất cả Pod trong tenant-a.
+# 1. Isolate ingress and egress for all Pods in tenant-a.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -230,7 +230,7 @@ spec:
   ingress: []
   egress: []
 ---
-# 2. DB A chỉ chấp nhận ingress từ invoice-api cùng namespace.
+# 2. DB A accepts ingress only from invoice-api in the same namespace.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -251,7 +251,7 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# 3. Phía API được phép mở kết nối tới DB A.
+# 3. API side is permitted to open connections to DB A.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -273,22 +273,22 @@ spec:
           port: 5432
 ~~~
 
-Đây là **ví dụ một luồng backend cụ thể**. Nếu áp dụng nguyên trạng, các luồng khác của tenant A (người dùng/gateway → API, DNS, log, cấp secret, backup, cập nhật phần mềm...) vẫn bị cô lập khi không có chính sách cho phép tương ứng. Trước khi sử dụng trong hệ thống thật, phải lập danh sách luồng hợp lệ và mở chính xác các tuyến đó.
+This is an **example of a single backend flow**. Applied verbatim, other flows in tenant A (users/gateway → API, DNS, logging, secret fetch, backups, software updates...) remain blocked unless matching allow policies are added. Before using in production, inventory legitimate flows and open those exact paths.
 
-Giải thích những điểm dễ sai:
+Common pitfalls explained:
 
-1. `podSelector: {}` ở cấp `spec` chọn **mọi Pod trong namespace có NetworkPolicy**.
-2. `podSelector` chỉ xuất hiện riêng trong một peer `from` hoặc `to` chọn **Pod trong cùng namespace với NetworkPolicy**. Vì vậy rule trên không cho phép `invoice-api` của tenant B chỉ vì tên nhãn giống nhau.
-3. Ingress và egress được đánh giá theo **hai hướng độc lập**: Pod đích phải cho phép ingress, Pod nguồn đang bị cô lập egress phải có rule egress tương ứng.
-4. Các NetworkPolicy chuẩn **cộng gộp quyền allow**; một policy khác chọn DB và mở ingress rộng vẫn có thể cho phép tenant B. Không có quy tắc deny riêng được ưu tiên trong Kubernetes NetworkPolicy chuẩn.
-5. CNI/network plugin phải **thực thi NetworkPolicy**. Chỉ tạo object YAML không chứng minh lưu lượng đã bị chặn.
+1. `podSelector: {}` at `spec` level selects **every Pod in the NetworkPolicy's namespace**.
+2. A `podSelector` appearing alone inside a `from` or `to` peer selects **Pods in the same namespace as the NetworkPolicy**. Thus, the rule above never admits `invoice-api` from tenant B simply due to matching label names.
+3. Ingress and egress are evaluated in **two independent directions**: the target Pod must permit ingress, and an egress-isolated source Pod must hold a matching egress rule.
+4. Standard NetworkPolicies **aggregate allow permissions**; another policy selecting DB and opening broad ingress can still admit tenant B. Standard Kubernetes NetworkPolicy has no higher-priority explicit deny rule.
+5. The CNI/network plugin must **enforce NetworkPolicy**. Creating YAML objects alone does not prove traffic is blocked.
 
-### 6.2. Khi thật sự cần luồng DNS
+### 6.2. Allowing DNS When Required
 
-Trong cluster điển hình, DNS chạy ở namespace **`kube-system`**. Có thể thêm một policy egress riêng cho DNS, nhưng **phải kiểm tra nhãn Pod DNS thực tế và cách CNI xử lý DNS Service**:
+In a typical cluster, DNS runs in namespace **`kube-system`**. You can add a dedicated DNS egress policy, provided you **verify actual DNS Pod labels and how the CNI handles the DNS Service**:
 
 ~~~yaml
-# Minh họa; xác minh label k8s-app=kube-dns trên cluster trước khi dùng.
+# Illustrative; verify label k8s-app=kube-dns on your cluster before use.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -313,133 +313,133 @@ spec:
           port: 53
 ~~~
 
-Trong một peer, `namespaceSelector` và `podSelector` đặt cùng mục được hiểu là **AND**: Pod DNS với nhãn mong muốn thuộc namespace kube-system. Viết hai mục `to` tách riêng sẽ tạo **OR** và có thể cho phép nhiều đích hơn dự kiến.
+Within a single peer, `namespaceSelector` and `podSelector` in the same list item evaluate as **AND**: DNS Pods with the target label inside `kube-system`. Writing two separate `to` entries creates **OR** and can allow far more targets than intended.
 
-**Lưu ý vận hành:** một số cluster dùng NodeLocal DNSCache, CoreDNS với nhãn khác, hoặc đường Service/NAT mà NetworkPolicy và CNI quan sát theo cách khác. Quy tắc minh họa cần được điều chỉnh cho triển khai thực và kiểm thử từ Pod trong tenant A. Không cho phép egress tới mọi địa chỉ chỉ để khắc phục lỗi DNS.
+**Operational note:** some clusters use NodeLocal DNSCache, CoreDNS with different labels, or Service/NAT paths observed differently by NetworkPolicy and CNI. Adapt the illustrative rule to real deployments and test from a Pod in tenant A. Never open egress to all addresses just to fix DNS errors.
 
-### 6.3. Namespace chưa phải security boundary hoàn chỉnh
+### 6.3. Namespaces Are Not Complete Security Boundaries
 
-Namespace là cơ chế nhóm tài nguyên và phạm vi RBAC. Nó không tự đặt firewall, cô lập kernel, giới hạn cluster admin hoặc bắt buộc mã hóa traffic. Để dùng namespace theo tenant, cần bổ sung:
+A namespace is a resource-grouping and RBAC-scoping mechanism. It does not automatically place firewalls, isolate kernels, constrain cluster admins, or enforce encryption. To isolate tenants via namespaces, add:
 
-- **RBAC/IAM:** tenant A không được tạo, sửa, xóa workload, policy, secret hay nhãn dùng cho bảo mật trong namespace B.
-- **Admission/pod security:** hạn chế privileged Pod, hostNetwork, hostPath, capability và quyền truy cập node theo chính sách; đánh giá nguy cơ từ workload có quyền cao.
-- **NetworkPolicy/CNI:** default deny ingress/egress trong phạm vi phù hợp và kiểm thử traffic chéo namespace.
-- **Service account và secret:** mỗi tenant/workload dùng danh tính riêng, không chia sẻ quyền cloud hoặc token mặc định quá rộng.
-- **Quota và giới hạn:** ResourceQuota, LimitRange, HPA và các cơ chế bảo vệ dịch vụ dùng chung nhằm giảm ảnh hưởng khi một tenant tạo quá nhiều Pod/kết nối.
-- **Dữ liệu và observability:** PersistentVolume, object storage, log, metric và backup cần được phân quyền tách biệt.
+- **RBAC/IAM:** tenant A must not create, modify, or delete workloads, policies, secrets, or security labels in namespace B.
+- **Admission/pod security:** restrict privileged Pods, `hostNetwork`, `hostPath`, capabilities, and node access per policy; assess risks from high-privilege workloads.
+- **NetworkPolicy/CNI:** default-deny ingress/egress where appropriate and test cross-namespace traffic.
+- **Service accounts and secrets:** give each tenant/workload distinct identities rather than sharing broad cloud permissions or default tokens.
+- **Quotas and limits:** `ResourceQuota`, `LimitRange`, HPA, and shared-service protections to limit one tenant exhausting Pods/connections.
+- **Data and observability:** PersistentVolumes, object storage, logs, metrics, and backups require separated access controls.
 
-Người có đặc quyền quản trị cluster hoặc tài nguyên node có thể vượt ranh giới namespace. Với tenant không tin cậy nhau và yêu cầu cô lập mạnh, hãy đánh giá **cluster hoặc account riêng, runtime isolation bổ sung và miền quản trị khác nhau**.
+Users with cluster-admin or node-level privileges can bypass namespace boundaries. For mutually untrusted tenants needing strong isolation, evaluate **separate clusters or accounts, additional runtime isolation, and separated management domains**.
 
-## 7. Dịch vụ dùng chung là điểm vượt ranh giới
+## 7. Shared Services Are Cross-Boundary Points
 
-Trong đa số nền tảng nhiều tenant, không thể tách tuyệt đối mọi thành phần. Những hệ thống chung cần có chính sách riêng:
+In most multi-tenant platforms, not every component can be fully duplicated. Shared systems require dedicated policies:
 
-| Thành phần chia sẻ | Nguy cơ chéo tenant | Biện pháp cần kiểm tra |
+| Shared Component | Cross-Tenant Risk | Controls to Inspect |
 |---|---|---|
-| **API gateway/ingress** | Route sai tenant, tin header giả mạo, cache trả sai kết quả | Xác thực context, routing có kiểm tra, loại bỏ header không tin cậy, cache key theo tenant |
-| **Service-to-service call** | Worker A gọi API B do mạng cho phép | mTLS/identity nếu phù hợp, policy theo endpoint, xác minh tenant context tại dịch vụ đích |
-| **Database chung** | Thiếu điều kiện tenant, RLS sai, connection pool giữ tenant trước | Phân quyền theo bản ghi, giới hạn DB role, quản lý transaction/context |
-| **Message broker/queue** | Consumer A nhận sự kiện B, topic dùng chung không phân quyền | Namespace/topic/quyền producer-consumer, tenant context được xác thực, kiểm soát dead-letter queue |
-| **Cache** | Key trùng nhau giữa tenant, dữ liệu A bị đọc bởi B | Namespacing key, phân quyền và TTL, không cache dữ liệu nhạy cảm sai phạm vi |
-| **Object storage** | Bucket/prefix policy sai, URL chia sẻ quá rộng | IAM theo tài nguyên, signed URL hạn chế thời hạn/phạm vi, kiểm tra sở hữu object |
-| **Log/metrics/traces** | Dashboard hoặc trace của B hiển thị cho người A | Tenant-aware query, IAM đọc log, redact secret và lọc dữ liệu |
-| **Backup/restore** | Khôi phục nhầm tenant hoặc lộ dữ liệu khi xuất bản sao | Mapping sở hữu backup, mã hóa, kiểm tra quyền restore và diễn tập |
-| **DNS/secrets/CI-CD** | Secret, route hoặc policy của một tenant ảnh hưởng tenant khác | Phân quyền control plane, xác minh mục tiêu triển khai, audit, kiểm soát thay đổi |
+| **API gateway/ingress** | Routing to wrong tenant, trusting forged headers, cache returning wrong data | Verify context, validate routing, strip untrusted headers, tenant-scoped cache keys |
+| **Service-to-service calls** | Worker A calls API B because network permits it | mTLS/identity where suitable, endpoint policies, verify tenant context at target service |
+| **Shared database** | Missing tenant filter, bad RLS, connection pool retaining prior tenant | Record-level authz, restricted DB roles, transaction/context management |
+| **Message broker/queue** | Consumer A receives B's events, unauthorized shared topics | Namespace/topic/producer-consumer authz, verified tenant context, dead-letter queue controls |
+| **Cache** | Key collisions across tenants, A's data read by B | Key namespacing, authz and TTLs, never cache improperly scoped sensitive data |
+| **Object storage** | Bad bucket/prefix policies, overly broad shared URLs | Resource-scoped IAM, time/scope-limited signed URLs, object ownership checks |
+| **Logs/metrics/traces** | B's dashboard or trace visible to user A | Tenant-aware queries, IAM log read controls, redact secrets and filter data |
+| **Backup/restore** | Restoring to wrong tenant or data exposure during exports | Backup ownership mapping, encryption, restore authz checks, and drills |
+| **DNS/secrets/CI-CD** | One tenant's secrets, routes, or policies affecting another | Control-plane RBAC, verify deploy targets, auditing, change control |
 
-### 7.1. Không dùng tenant context chưa xác minh làm quyền
+### 7.1. Never Use Unverified Tenant Context as Authorization
 
-Đừng truyền một header `X-Tenant-ID` từ Internet qua mọi dịch vụ rồi coi nó là chứng thực. Có thể dùng tenant context **được gateway xác minh và chuyển qua kênh nội bộ tin cậy**, hoặc token ngắn hạn có chữ ký, issuer/audience rõ ràng và quyền tương ứng. Mỗi điểm nhận cần xác định **nguồn ngữ cảnh có thể bị giả mạo hay bypass không**.
+Never forward an `X-Tenant-ID` header from the Internet across services and treat it as authentication. Pass tenant context **verified by the gateway over a trusted internal channel**, or use short-lived signed tokens with explicit issuer/audience and matching claims. Every receiver must check **whether the context source can be spoofed or bypassed**.
 
-Nếu dịch vụ A được phép gọi dịch vụ dùng chung, điều đó chỉ chứng minh quyền kết nối của A. Dịch vụ dùng chung vẫn phải kiểm tra thao tác có nằm trong tenant mà A đang đại diện hợp lệ không.
+If service A is allowed to call a shared service, that proves only A's connectivity permission. The shared service must still verify whether the operation falls within a tenant that A validly represents.
 
-### 7.2. Cô lập tài nguyên và chống noisy neighbor
+### 7.2. Resource Isolation and Preventing Noisy Neighbors
 
-**Noisy neighbor** là khi tenant sử dụng nhiều CPU, bộ nhớ, kết nối DB, dung lượng hoặc băng thông khiến tenant khác bị ảnh hưởng. Network segmentation giúp giới hạn đường kết nối nhưng chưa đủ cho khả dụng.
+A **noisy neighbor** occurs when one tenant consumes excessive CPU, memory, DB connections, storage, or bandwidth, degrading other tenants. Network segmentation limits connection paths but does not guarantee availability on its own.
 
-Cần thiết kế quota và rate limit theo tenant/identity ở API gateway, queue, worker, DB connection pool, storage và mạng khi có cơ chế phù hợp. Đối với hệ thống có SLA nghiêm ngặt, cân nhắc worker pool hoặc hạ tầng riêng cho tenant có lưu lượng lớn.
+Design per-tenant/identity quotas and rate limits at the API gateway, queues, workers, DB connection pools, storage, and network where supported. For strict SLAs, consider dedicated worker pools or infrastructure for high-volume tenants.
 
-## 8. Threat modeling các đường vượt tenant
+## 8. Threat Modeling Cross-Tenant Paths
 
-Mô hình hóa kẻ tấn công có thể là người dùng hợp lệ của tenant A, một workload A bị chiếm, người vận hành có quyền sai hoặc một yêu cầu từ Internet. Trường hợp **người dùng hợp lệ của A cố truy cập B** rất quan trọng vì quá trình xác thực ban đầu vẫn có thể thành công.
+Model adversaries as a legitimate user of tenant A, a compromised workload A, an over-privileged operator, or an Internet request. The case of a **legitimate user of A attempting to reach B** is vital because initial authentication succeeds.
 
-| ID | Điểm bị tấn công | Kịch bản | Tác động | Kiểm soát và bằng chứng |
+| ID | Attack Surface | Scenario | Impact | Controls and Evidence |
 |---|---|---|---|---|
-| T01 | API / object ID | User A thay ID hóa đơn bằng ID của B (Broken Object Level Authorization) | Lộ dữ liệu hoặc sửa bản ghi B | Kiểm tra tenant sở hữu object ở mỗi API; kiểm thử 403/404 đúng cách |
-| T02 | Gateway / routing | Header tenant giả mạo được dùng để chọn backend B | Truy cập sai miền tenant | Xác thực tenant context, không tin header ngoài, chặn bypass gateway |
-| T03 | Cluster network | NetworkPolicy có selector quá rộng hoặc tồn tại allow-all khác | A kết nối DB/Pod B | Audit toàn bộ policy, default deny, kiểm thử Pod A → Pod B bị chặn |
-| T04 | Cloud IAM | Tenant workload dùng role cloud chung quyền đọc bucket B | Lộ file hoặc thay đổi tài nguyên B | Role riêng, quyền tối thiểu, kiểm tra đường đọc object và audit IAM |
-| T05 | Shared DB | Connection pool giữ `tenant_id` của request trước | Kết quả truy vấn trộn tenant | Set/reset context theo transaction, RLS đúng quyền, test đồng thời |
-| T06 | Queue/cache | Key không có tenant hoặc quyền subscribe topic quá rộng | B nhận dữ liệu A và ngược lại | Partition/key namespace theo tenant, kiểm soát producer/consumer, test chéo |
-| T07 | Admin/control plane | Operator A sửa nhãn/policy của B hoặc CI/CD deploy nhầm | Mất ranh giới và gián đoạn diện rộng | RBAC/IAM, phê duyệt, audit, policy-as-code và bảo vệ pipeline |
-| T08 | Shared service | Tenant A tạo lượng tải lớn chiếm DB connections/worker | Tenant B không còn tài nguyên | Rate limit, quota, resource isolation, theo dõi theo tenant |
-| T09 | Egress/SSRF | Workload A được dẫn truy cập metadata cloud hay endpoint nội bộ của B | Lấy credential hoặc gọi tài nguyên liên miền | Egress policy, hạn chế metadata, kiểm tra URL/redirect, quyền IAM tối thiểu |
+| T01 | API / object ID | User A swaps invoice ID for B's ID (Broken Object Level Authorization) | Leaks or modifies B's records | Check tenant ownership per object in every API; test 403/404 properly |
+| T02 | Gateway / routing | Forged tenant header used to pick backend B | Crosses into wrong tenant domain | Verify tenant context, untrusted headers stripped, block gateway bypass |
+| T03 | Cluster network | NetworkPolicy selector overly broad or another allow-all exists | A connects to DB/Pod B | Audit all policies, default deny, test Pod A → Pod B blocked |
+| T04 | Cloud IAM | Tenant workload shares cloud role reading bucket B | Leaks files or alters B's resources | Dedicated roles, least privilege, inspect object read paths and IAM audit |
+| T05 | Shared DB | Connection pool retains previous request's `tenant_id` | Query results mix tenants | Set/reset context per transaction, strict RLS roles, concurrency tests |
+| T06 | Queue/cache | Unscoped keys or overly broad topic subscribe permissions | B gets A's messages and vice versa | Tenant-namespaced partitions/keys, producer/consumer authz, cross-tests |
+| T07 | Admin/control plane | Operator A edits B's labels/policies or CI/CD deploys to wrong target | Breaks boundaries and causes wide impact | RBAC/IAM, approvals, audits, policy-as-code, pipeline protection |
+| T08 | Shared service | Tenant A floods load, exhausting DB connections/workers | Tenant B loses service capacity | Rate limits, quotas, resource isolation, per-tenant monitoring |
+| T09 | Egress/SSRF | Workload A tricked into reaching cloud metadata or B's internal endpoint | Steals credentials or hits cross-domain assets | Egress policy, restrict metadata, URL/redirect checks, least-privilege IAM |
 
-Khi ưu tiên rủi ro, phân tích **đường khai thác cụ thể, tài sản, độ nhạy cảm, khả năng xảy ra, ảnh hưởng và kiểm soát đang có**. Không gán mức độ rủi ro chỉ từ tên công nghệ.
+When prioritizing risks, evaluate **specific exploit paths, assets, sensitivity, likelihood, impact, and existing controls**. Do not assign risk ratings purely from technology names.
 
-### 8.1. Kịch bản: chỉ cần đổi đường dẫn để đọc dữ liệu
+### 8.1. Scenario: Changing a Path Reveals Another Tenant's Data
 
-Giả sử API cho phép:
+Suppose an API exposes:
 
 ~~~http
 GET /tenants/tenant-a/invoices/100
 GET /tenants/tenant-b/invoices/991
 ~~~
 
-Người dùng A đăng nhập hợp lệ nhưng ứng dụng chỉ kiểm tra **có phiên đăng nhập**, rồi truy vấn hóa đơn theo ID mà không đối chiếu tenant. Firewall và TLS đều có thể đang hoạt động hoàn hảo, còn dữ liệu B vẫn bị lộ. Lỗi nằm ở **authorization đối tượng**, không phải chỉ ở mạng.
+User A logs in validly, yet the app checks only **for an active session** and queries the invoice by ID without matching the tenant. Both firewalls and TLS can be functioning perfectly while B's data leaks. The bug lies in **object-level authorization**, not solely the network.
 
-Biện pháp: từ session/token đã xác minh, lấy tập tenant mà chủ thể có quyền; buộc resource lookup theo tenant được phép; kiểm tra quyền trên thao tác và object; áp thêm RLS khi phù hợp. Viết kiểm thử negative với tài khoản tenant A gửi object ID thuộc B.
+Remediation: derive the principal's authorized tenants from the verified session/token; enforce resource lookups within authorized tenants; check operation and object permissions; apply RLS where suitable. Write negative tests using tenant A accounts requesting tenant B object IDs.
 
-### 8.2. Kịch bản: mạng tách nhưng control plane vẫn chung
+### 8.2. Scenario: Separate Networks, Shared Control Plane
 
-Tenant A ở VPC A, tenant B ở VPC B, nhưng một automation role có thể sửa route/firewall và gắn secret cho cả hai môi trường. Nếu role này bị chiếm, ranh giới mạng có thể bị thay đổi hoặc đường truy cập mới được tạo.
+Tenant A sits in VPC A and tenant B in VPC B, yet a single automation role can alter routes/firewalls and attach secrets for both. If that role is compromised, network boundaries can be modified or new paths opened.
 
-Biện pháp: giới hạn IAM theo phạm vi tenant, tách nhiệm vụ, dùng credential ngắn hạn, phê duyệt thay đổi nhạy cảm và theo dõi audit log. Với yêu cầu cô lập cao, đánh giá account/subscription/project riêng và quyền tổ chức có kiểm soát.
+Remediation: scope IAM per tenant, separate duties, use short-lived credentials, require approvals for sensitive edits, and monitor audit logs. For high isolation requirements, evaluate separate accounts/subscriptions/projects and controlled organizational permissions.
 
-## 9. Quy trình thiết kế và triển khai segmentation theo tenant
+## 9. Tenant-Based Segmentation Design and Deployment Workflow
 
-### Bước 1 — Xác định ràng buộc và phạm vi
+### Step 1 — Define Constraints and Scope
 
-Liệt kê các tenant, loại dữ liệu, nhu cầu tuân thủ/hợp đồng, mức cô lập được cam kết và những thành phần phải dùng chung. Phân biệt **isolation requirement** (mục tiêu) với **implementation** (subnet, namespace, database hoặc cluster cụ thể).
+List tenants, data types, compliance/contractual needs, committed isolation levels, and components that must be shared. Distinguish **isolation requirements** (goals) from **implementations** (specific subnets, namespaces, databases, or clusters).
 
-### Bước 2 — Vẽ DFD và inventory luồng
+### Step 2 — Draw DFDs and Inventory Flows
 
-Vẽ gateway, IdP, workload, DB, queue, cache, log, secret manager, DNS, backup, admin và API bên thứ ba. Với mỗi luồng ghi nguồn/đích, tenant sở hữu, dữ liệu, giao thức, cổng, identity, điểm thực thi và owner. Đánh dấu những luồng được phép **xuyên vùng**.
+Map gateways, IdPs, workloads, DBs, queues, caches, logs, secret managers, DNS, backups, admin tools, and third-party APIs. For each flow, record source/destination, owning tenant, data, protocol, port, identity, enforcement point, and owner. Flag flows permitted to **cross zones**.
 
-### Bước 3 — Xác định tenant context và quyền quản trị
+### Step 3 — Define Tenant Context and Administrative Authority
 
-Chọn nguồn tenant context đáng tin, luồng xác minh membership, cách route đến tài nguyên và cách truyền context giữa các service. Kiểm soát ai có quyền tạo tenant, đổi mapping, sửa namespace label/SG, cấp certificate, truy cập backup và đổi IAM.
+Choose trusted tenant-context sources, membership verification flows, resource routing logic, and inter-service context propagation. Control who can create tenants, change mappings, edit namespace labels/SGs, issue certificates, access backups, and change IAM.
 
-### Bước 4 — Thiết kế defense in depth
+### Step 4 — Design Defense in Depth
 
-Xây chính sách **default deny** theo phạm vi phù hợp; cho phép các đường cụ thể bằng firewall, CNI, SG/NSG, service identity và quyền ở ứng dụng/DB. Thêm quota, rate limit và chính sách log. Đảm bảo DNS, giám sát, health check, CI/CD và phương án khôi phục vẫn hoạt động.
+Establish **default deny** at appropriate scopes; open specific paths with firewalls, CNIs, SGs/NSGs, service identities, and app/DB permissions. Add quotas, rate limits, and logging policies. Ensure DNS, monitoring, health checks, CI/CD, and recovery workflows keep working.
 
-### Bước 5 — Kiểm thử positive và negative
+### Step 5 — Positive and Negative Testing
 
-Kiểm thử A → A **được phép** theo luồng nghiệp vụ và A → B **bị từ chối** ở các lớp liên quan. Kiểm tra cả trường hợp sai role, sai endpoint, sai cổng, sai tenant claim, thay tag, autoscaling, đổi IP, cache key trùng, token hết hạn và kết nối cũ sau thu hồi quyền.
+Test A → A **allowed** per business flows and A → B **denied** across relevant layers. Cover wrong roles, wrong endpoints, wrong ports, tampered tenant claims, tag edits, autoscaling, IP shifts, colliding cache keys, expired tokens, and stale connections post-revocation.
 
-### Bước 6 — Giám sát và duy trì
+### Step 6 — Monitor and Maintain
 
-Tập hợp flow log/firewall deny, authN/authZ log, CNI events, DB audit và cloud IAM audit với **tenant ID đã xác minh, request ID và dịch vụ nguồn**. Không ghi token, mật khẩu hoặc dữ liệu cá nhân không cần thiết. Rà soát drift policy và quyền admin khi thêm tenant, thay topology hoặc cập nhật phần mềm.
+Aggregate firewall/flow denies, authN/authZ logs, CNI events, DB audits, and cloud IAM audits tagged with **verified tenant ID, request ID, and source service**. Never log tokens, passwords, or unnecessary personal data. Audit policy drift and admin rights when onboarding tenants, changing topologies, or updating software.
 
-## 10. Ma trận kiểm chứng trước khi đưa vào vận hành
+## 10. Pre-Production Verification Matrix
 
-| Ca thử | Nguồn | Đích/thao tác | Kết quả kỳ vọng |
+| Test Case | Source | Destination / Operation | Expected Outcome |
 |---|---|---|---|
-| P01 | API tenant A | DB tenant A TCP/5432 | Được phép nếu đúng identity và quyền DB |
-| N01 | API tenant A | DB tenant B TCP/5432 | Bị chặn ở ranh giới mạng với mô hình có DB tách riêng |
-| N02 | User tenant A | Xem hóa đơn B qua API chung | Bị từ chối do không có quyền đối với object B |
-| N03 | Pod trong tenant B tự đặt `app=invoice-api` | DB tenant A | Bị chặn khi chính sách và quyền gán nhãn được thiết kế đúng |
-| N04 | Workload A | Bucket/secret B qua cloud API | IAM hoặc data policy từ chối |
-| N05 | User tenant A | Đọc log hoặc backup tenant B | Bị từ chối theo quyền dữ liệu/observability |
-| P02 | Tenant A tạo Pod mới đúng policy | API/DB A được phê duyệt | Vẫn hoạt động sau thay IP, không mở quyền tới B |
-| N06 | Tenant A tải lớn vượt quota | Worker/DB chung | Giới hạn theo tenant; B duy trì mức dịch vụ mục tiêu |
-| P03 | Đội vận hành có quyền thích hợp | Khôi phục tenant A | Chỉ đúng backup A, có kiểm chứng và audit |
+| P01 | Tenant A API | Tenant A DB TCP/5432 | Permitted with valid identity and DB permissions |
+| N01 | Tenant A API | Tenant B DB TCP/5432 | Blocked at network boundary when DBs are separated |
+| N02 | Tenant A User | View B's invoice via shared API | Denied due to missing authorization on object B |
+| N03 | Pod in tenant B self-labeled `app=invoice-api` | Tenant A DB | Blocked when policies and label-assignment rights are properly enforced |
+| N04 | Workload A | Bucket/secret B via cloud API | IAM or data policy denies |
+| N05 | Tenant A User | Read tenant B logs or backups | Denied by data/observability permissions |
+| P02 | Tenant A deploys new Pod matching policy | Approved A API/DB | Continues working after IP change without opening access to B |
+| N06 | Tenant A heavy load exceeding quota | Shared workers/DB | Throttled per tenant; B maintains target service level |
+| P03 | Authorized operations team | Restore tenant A | Targets only A's backup, with verification and audit |
 
-**Không thể dùng cùng một kỳ vọng kiểm tra L3/L4 cho mô hình pool hoàn toàn:** khi A và B đi qua chung một process hoặc database, phân đoạn phải được chứng minh chủ yếu bằng phép kiểm tra quyền ứng dụng, chính sách dữ liệu và quản lý state.
+**You cannot apply identical L3/L4 expectations to a fully pooled model:** when A and B share one process or database, segmentation must be proven primarily via application authorization checks, data policies, and state isolation.
 
-### 10.1. Quan sát Kubernetes bằng lệnh chỉ đọc
+### 10.1. Read-Only Kubernetes Inspection Commands
 
-Trong cluster được phép quản trị, các lệnh sau giúp đối chiếu label và NetworkPolicy với thiết kế:
+In an authorized cluster, these commands reconcile labels and NetworkPolicies with design:
 
 ~~~bash
 kubectl get namespaces --show-labels
@@ -450,41 +450,41 @@ kubectl -n tenant-b get pods --show-labels
 kubectl -n tenant-b get networkpolicies
 ~~~
 
-Việc **nhìn thấy YAML** mới chứng minh policy đã được lưu vào control plane. Để xác minh enforcement, cần kiểm tra CNI, toàn bộ rule ảnh hưởng endpoint và thực hiện các thử kết nối hợp lệ/từ chối trong môi trường được phép. Nếu không có namespace `tenant-a`/`tenant-b`, các lệnh minh họa sẽ báo không tìm thấy; không tự tạo tài nguyên trên production chỉ để chạy ví dụ.
+**Seeing YAML** proves only that policies exist in the control plane. To verify enforcement, check the CNI, review all policies affecting an endpoint, and execute positive/negative connection tests in an authorized environment. If namespaces `tenant-a`/`tenant-b` do not exist, commands return not found; never create test resources on production solely to run examples.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-**Bối cảnh:** Một dịch vụ quản lý tài liệu có ba tenant A, B, C. Gateway và API dùng chung; worker xử lý file chạy trong cùng cluster; file được lưu vào một object storage dùng chung theo prefix `tenant-a/`, `tenant-b/`, `tenant-c/`. API hiện nhận tenant ID từ header do client gửi và dùng chung một cloud role có quyền đọc mọi prefix. Mạng giữa các worker chưa có NetworkPolicy, còn log tập trung có một dashboard chung cho mọi người dùng.
+**Context:** A document management service hosts three tenants: A, B, and C. Gateway and API are shared; file-processing workers run in the same cluster; files live in shared object storage under prefixes `tenant-a/`, `tenant-b/`, `tenant-c/`. Currently, the API reads the tenant ID from a client-supplied header and uses a single shared cloud role authorized to read all prefixes. Workers lack NetworkPolicies, and centralized logs share one dashboard across all users.
 
-Hãy đánh giá:
+Evaluate:
 
-1. Có những ranh giới tin cậy nào? Các thành phần nào đang chia sẻ quyền xuyên tenant?
-2. Vì sao tách namespace sẽ giúp giảm nguy cơ nhưng **không tự sửa** lỗi chọn tenant từ header?
-3. Cần thiết kế lại mapping tenant → object storage như thế nào?
-4. Những rule ingress/egress và vai trò cloud nào cần giới hạn?
-5. Làm sao chứng minh user A, worker A và operator A không thể đọc dữ liệu B?
+1. Which trust boundaries exist? Which components share cross-tenant permissions?
+2. Why does separating namespaces reduce risk yet **fail to fix** reading the tenant from a client header?
+3. How should the tenant → object storage mapping be redesigned?
+4. Which ingress/egress rules and cloud roles need tightening?
+5. How can you prove user A, worker A, and operator A cannot read B's data?
 
-**Gợi ý đối chiếu:**
+**Comparison hints:**
 
-- Tenant context phải được **suy ra hoặc xác minh từ danh tính và quyền membership**, không tin header thô. API kiểm tra quyền theo tài nguyên, đối chiếu prefix/object với tenant đã xác minh.
-- Dùng identity/role phù hợp cho từng workload/tenant, IAM policy chỉ cho phép tài nguyên cần thiết. Nếu vẫn dùng chung role có quyền rộng, lỗi ở một worker có thể ảnh hưởng toàn bộ object storage.
-- Áp NetworkPolicy/segmentation giữa các nhóm Pod, giới hạn egress, kiểm tra secret và quyền triển khai. Kiểm tra cả metadata cloud và service account.
-- Tách quyền đọc log và dữ liệu backup theo tenant; bổ sung request ID/tenant ID đã xác minh vào telemetry, lọc token và thông tin nhạy cảm.
-- Kiểm thử âm bằng tài khoản A yêu cầu object B, worker A truy cập endpoint B, message/cache sử dụng khóa của B và user A mở dashboard B. Review quyền admin, role và nhãn để đảm bảo không bypass.
+- Tenant context must be **derived or verified from authoritative identity and membership permissions**, never raw client headers. The API checks resource permissions and validates prefixes/objects against the verified tenant.
+- Assign distinct identities/roles per workload/tenant, scoping IAM policies strictly to needed resources. Sharing one broad role lets a single worker flaw expose all object storage.
+- Apply NetworkPolicies/segmentation between Pod groups, restrict egress, and audit secrets and deployment rights. Check cloud metadata access and service accounts too.
+- Isolate log and backup read access per tenant; attach verified request ID/tenant ID to telemetry while redacting tokens and sensitive info.
+- Run negative tests: account A requesting object B, worker A probing endpoint B, messages/caches using B's keys, and user A opening dashboard B. Review admin, role, and label permissions to ensure no bypasses.
 
-## 12. Checklist thiết kế tenant segmentation
+## 12. Tenant Segmentation Design Checklist
 
-- [ ] Đã xác định tenant, tài sản, mức cô lập yêu cầu và các dịch vụ dùng chung.
-- [ ] Mọi luồng ingress, east–west, egress, quản trị, DNS, log và backup được thể hiện trong DFD khi liên quan.
-- [ ] Tenant context được xác minh từ danh tính có thẩm quyền, không dựa riêng vào URL/header do client tự đặt.
-- [ ] Các quyết định API và truy vấn dữ liệu đều gắn với tenant sở hữu tài nguyên và quyền hành động.
-- [ ] Có chính sách mạng chỉ mở các nguồn, đích, hướng và cổng cần thiết; kiểm tra cả ingress lẫn egress.
-- [ ] Nếu dùng Kubernetes, đã bảo vệ namespace, label, RBAC, service account, workload đặc quyền và CNI enforcement.
-- [ ] Nếu dùng cloud, IAM, SG/NSG/firewall, tag và quyền của control plane được đánh giá độc lập.
-- [ ] Các thành phần chung (cache, queue, log, object storage, secret, backup) có phạm vi truy cập theo tenant.
-- [ ] Có rate limit/quota và bảo vệ tài nguyên chung trước noisy neighbor.
-- [ ] Đã kiểm thử luồng hợp lệ A → A và các luồng từ chối A → B ở cả mạng, ứng dụng, dữ liệu, quản trị.
-- [ ] Audit log đủ tenant/request context để điều tra nhưng không chứa secret hoặc dữ liệu cá nhân không cần thiết.
-- [ ] Có owner, quy trình cập nhật policy và kiểm tra lại khi thêm tenant, thay role, scale, failover hoặc chuyển môi trường.
+- [ ] Tenants, assets, required isolation levels, and shared services are identified.
+- [ ] All ingress, east–west, egress, management, DNS, logging, and backup flows appear in DFDs where relevant.
+- [ ] Tenant context is verified from an authoritative identity, never solely client-supplied URLs/headers.
+- [ ] API decisions and data queries bind strictly to the resource-owning tenant and authorized actions.
+- [ ] Network policies permit only needed sources, destinations, directions, and ports; both ingress and egress checked.
+- [ ] For Kubernetes, namespaces, labels, RBAC, service accounts, privileged workloads, and CNI enforcement are secured.
+- [ ] For cloud, IAM, SGs/NSGs/firewalls, tags, and control-plane rights are assessed independently.
+- [ ] Shared components (caches, queues, logs, object storage, secrets, backups) enforce tenant-scoped access.
+- [ ] Rate limits/quotas protect shared resources against noisy neighbors.
+- [ ] Positive flows A → A and negative flows A → B are tested across network, application, data, and management tiers.
+- [ ] Audit logs carry sufficient tenant/request context for investigation without storing unnecessary secrets or PII.
+- [ ] Owners, policy-update workflows, and re-verification triggers exist for tenant onboarding, role edits, scaling, failover, or migrations.
 
-**Ghi nhớ:** Segmentation theo tenant không chỉ là tách địa chỉ IP hoặc namespace. Một kiến trúc nhiều tenant an toàn cần **đúng ranh giới mạng, đúng danh tính, đúng quyền với từng đối tượng dữ liệu, kiểm soát thành phần dùng chung và bằng chứng kiểm thử chéo tenant**. Đây là nền tảng để hạn chế lateral movement, rò rỉ dữ liệu và sự cố lan rộng trong hệ thống SaaS, cloud và mạng doanh nghiệp.
+**Remember:** Tenant-based segmentation is more than splitting IP addresses or namespaces. A secure multi-tenant architecture requires **proper network boundaries, verified identities, per-object data permissions, controlled shared components, and cross-tenant test evidence**. This forms the foundation for limiting lateral movement, data leakage, and cascading incidents in SaaS, cloud, and enterprise networks.

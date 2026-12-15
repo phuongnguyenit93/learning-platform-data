@@ -1,78 +1,78 @@
-# Inventory thiết bị mạng và phiên bản firmware
+# Network Device and Firmware Version Inventory
 
-## 1. Vì sao inventory là bước đầu của hardening?
+## 1. Why Is Inventory the First Step of Hardening?
 
-Khi quản trị an toàn mạng, không thể vá lỗ hổng hoặc kiểm tra cấu hình nếu chưa biết **đang vận hành những thiết bị nào, ở đâu, do ai quản lý và đang chạy phiên bản phần mềm/firmware nào**. Một thiết bị mạng bị bỏ sót có thể tiếp tục dùng giao thức quản trị yếu, firmware đã hết hỗ trợ hoặc cấu hình không còn phù hợp với chính sách phân đoạn.
+When managing network security, you cannot patch vulnerabilities or verify configurations without knowing **which devices are operating, where they are located, who manages them, and which software/firmware versions they are running**. An overlooked network device may continue running weak management protocols, end-of-support firmware, or configurations that no longer comply with segmentation policies.
 
-**Inventory thiết bị mạng** là danh mục tài sản có cấu trúc, được cập nhật và có nguồn chứng cứ, bao gồm thông tin nhận diện, vị trí, vai trò, chủ sở hữu, trạng thái vận hành, cấu hình phần mềm và vòng đời hỗ trợ. Trong chương **Hardening thiết bị và dịch vụ mạng**, inventory là đầu vào cho quản lý lỗ hổng, kiểm soát truy cập quản trị, chuẩn hóa cấu hình, quản lý thay đổi và xử lý sự cố.
+A **network device inventory** is a structured, up-to-date, and evidence-backed asset catalog containing identification, location, role, owner, operational status, software configuration, and support lifecycle details. Within the **Network Device and Service Hardening** chapter, inventory serves as the input for vulnerability management, administrative access control, configuration standardization, change management, and incident response.
 
-Phạm vi bài học thuộc module **SECURITY_NETWORK_SECURITY**: thiết bị đảm nhiệm routing/switching, phân đoạn, firewall, VPN, IDS/IPS, DNS, Wi-Fi, kết nối đám mây và các mặt phẳng điều khiển liên quan. Hệ thống inventory phải giúp trả lời cả câu hỏi **bảo mật** (thiết bị nào có khả năng bị ảnh hưởng bởi advisory?) lẫn câu hỏi **vận hành** (nếu nâng cấp thiết bị này, vùng mạng hoặc dịch vụ nào có thể bị gián đoạn?).
+The scope of this lesson belongs to the **SECURITY_NETWORK_SECURITY** module: devices responsible for routing/switching, segmentation, firewalls, VPNs, IDS/IPS, DNS, Wi-Fi, cloud connectivity, and related control planes. The inventory system must help answer both **security** questions (which devices are potentially affected by an advisory?) and **operational** questions (if this device is upgraded, which network zones or services might be disrupted?).
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định phạm vi thiết bị cần quản lý và những trường dữ liệu tối thiểu.
-- Phân biệt **network OS**, firmware, bootloader, BIOS/UEFI và firmware của module/line card.
-- Lập quy trình thu thập thông tin đáng tin cậy bằng nguồn thụ động và truy vấn chỉ đọc đã được phê duyệt.
-- Chuẩn hóa mã định danh, làm giàu dữ liệu, hòa giải nguồn khác nhau và phát hiện thiết bị chưa được quản lý.
-- Dùng inventory để đối chiếu bản tin bảo mật, vòng đời hỗ trợ và ưu tiên thay đổi có kiểm soát.
-- Xây dựng cơ chế đo độ phủ, độ mới và độ chính xác để inventory luôn hữu ích sau lần kiểm kê đầu tiên.
+- Define the scope of devices to manage and the minimum required data fields.
+- Distinguish between **network OS**, firmware, bootloader, BIOS/UEFI, and module/line card firmware.
+- Establish a reliable collection process using passive sources and approved read-only queries.
+- Standardize identifiers, enrich data, reconcile disparate sources, and detect unmanaged devices.
+- Use inventory to cross-reference security advisories, support lifecycles, and prioritize controlled changes.
+- Build mechanisms to measure coverage, freshness, and accuracy so the inventory remains useful after the initial audit.
 
-> **Nguyên tắc:** Inventory cần có **đối tượng rõ ràng, phiên bản đang thực sự chạy, thời điểm xác minh và nguồn chứng cứ truy vết được**. Một bảng địa chỉ IP được nhập thủ công chưa đủ để coi là inventory bảo mật.
+> **Principle:** An inventory requires **clear assets, actual running versions, verification timestamps, and traceable evidence sources**. A manually entered IP address spreadsheet is not sufficient to be considered a security inventory.
 
-## 2. Xác định chính xác đối tượng kiểm kê
+## 2. Defining the Exact Scope of Inventory Targets
 
-### 2.1. Những loại tài sản cần đưa vào
+### 2.1. Asset Types to Include
 
-| Nhóm | Ví dụ | Điều cần quan tâm |
+| Category | Examples | Key Concerns |
 | --- | --- | --- |
-| Thiết bị chuyển mạch/định tuyến | Switch access/distribution/core, router biên, thiết bị SD-WAN | Phiên bản NOS, cấu hình routing, stack/member, line card, management plane |
-| Thiết bị phòng vệ | Firewall, IDS/IPS appliance, DDoS appliance, secure gateway | Phiên bản hệ điều hành và engine, signature/database nếu được quản lý riêng, HA state |
-| Truy cập từ xa | VPN concentrator, ZTNA gateway | Phiên bản phần mềm, patch level, giao thức xác thực, giao diện quản trị |
-| Mạng không dây | Wireless controller, access point, mesh gateway | Firmware controller/AP, hardware revision, phiên bản profile triển khai |
-| Dịch vụ hạ tầng | DNS/DHCP appliance, NTP appliance, load balancer, ADC | Network OS hoặc bản phần mềm appliance, dịch vụ đang chạy, tính sẵn sàng cao |
-| Quản trị và kết nối phụ trợ | Out-of-band switch, console server, BMC của thiết bị liên quan, hệ quản lý mạng | Tài khoản quản trị, phiên bản, phụ thuộc vào đường cứu hộ |
-| Thiết bị mạng ảo/đám mây | Virtual router/firewall, cloud network appliance, gateway trong VPC/VNet | Image/build ID, template, patch level, phiên bản controller hoặc managed-service khi có |
+| Switching/routing devices | Access/distribution/core switches, edge routers, SD-WAN appliances | NOS version, routing config, stack/member, line cards, management plane |
+| Security appliances | Firewalls, IDS/IPS appliances, DDoS appliances, secure gateways | OS and engine versions, signature/database if separately managed, HA state |
+| Remote access | VPN concentrators, ZTNA gateways | Software version, patch level, authentication protocols, management interface |
+| Wireless networks | Wireless controllers, access points, mesh gateways | Controller/AP firmware, hardware revision, deployed profile version |
+| Infrastructure services | DNS/DHCP appliances, NTP appliances, load balancers, ADCs | Network OS or appliance software release, running services, high availability |
+| Management and auxiliary connectivity | Out-of-band switches, console servers, related device BMCs, network management systems | Admin accounts, versions, dependencies on recovery paths |
+| Virtual/cloud network devices | Virtual routers/firewalls, cloud network appliances, VPC/VNet gateways | Image/build ID, template, patch level, controller or managed-service version when applicable |
 
-Cần phân biệt **tài sản logic** (cluster, stack, dịch vụ firewall HA, VPC gateway) với **thành phần vật lý/ảo** (từng chassis, member, node VM, line card). Một firewall HA có thể hiển thị chung một tên dịch vụ, nhưng hai node chạy phiên bản khác nhau trong giai đoạn nâng cấp. Vì vậy danh mục phải hỗ trợ quan hệ **parent–child** và kiểm kê từng thành phần.
+It is necessary to distinguish between **logical assets** (clusters, stacks, HA firewall services, VPC gateways) and **physical/virtual components** (individual chassis, members, VM nodes, line cards). An HA firewall may appear under a single service name, yet its two nodes may run different versions during an upgrade window. Therefore, the catalog must support **parent–child** relationships and inventory each component individually.
 
-Những hệ thống do nhà cung cấp quản lý mà khách hàng **không trực tiếp biết hoặc điều khiển firmware** vẫn cần được liệt kê theo *dịch vụ, trách nhiệm, bằng chứng tuân thủ, lịch thông báo thay đổi và cam kết hỗ trợ*. Không tự đặt số firmware cho một dịch vụ được quản lý hoàn toàn.
+Vendor-managed systems where the customer **does not directly know or control the firmware** still need to be listed by *service, responsibility, compliance evidence, change notification schedule, and support commitments*. Do not fabricate firmware numbers for a fully managed service.
 
-### 2.2. Phân biệt phiên bản nào với phiên bản nào
+### 2.2. Distinguishing Between Different Versions
 
-| Khái niệm | Ý nghĩa | Cách ghi trong inventory |
+| Concept | Meaning | How to Record in Inventory |
 | --- | --- | --- |
-| **Network operating system (NOS)** | Phần mềm điều khiển routing, switching, firewall và quản trị thiết bị | Tên hệ điều hành, release, build/patch, image đang chạy |
-| **Firmware** | Mã chạy gần phần cứng hoặc trong thành phần chuyên dụng | Firmware revision theo bộ phận, bản đang hoạt động và bản cài chờ |
-| **Bootloader / ROM monitor** | Thành phần hỗ trợ khởi động, recovery và xác minh image | Phiên bản bootloader/ROMMON, trạng thái bảo vệ boot nếu có |
-| **BIOS/UEFI / BMC** | Firmware nền tảng và bộ điều khiển quản trị ngoài băng trên thiết bị phù hợp | Revision riêng, phương thức quản trị và vòng đời vá |
-| **ASIC/FPGA/CPLD/line card firmware** | Firmware gắn với dataplane hoặc module phần cứng | Module ID, slot, hardware revision, firmware revision |
-| **Signature/rule database** | Tập nội dung phát hiện của IDS/IPS hoặc cơ sở dữ liệu bảo vệ | Phiên bản và thời điểm cập nhật riêng, không nhầm với firmware |
-| **Boot image / standby image** | Tệp hoặc phân vùng dự phòng, có thể khác image đang chạy | Active slot, next-boot image, checksum/signature khi nguồn hỗ trợ |
+| **Network operating system (NOS)** | Software controlling routing, switching, firewalling, and device management | OS name, release, build/patch, running image |
+| **Firmware** | Code running close to hardware or in dedicated components | Firmware revision per component, active version and staged/pending version |
+| **Bootloader / ROM monitor** | Component supporting boot, recovery, and image verification | Bootloader/ROMMON version, boot protection status if available |
+| **BIOS/UEFI / BMC** | Platform firmware and out-of-band management controller on applicable devices | Separate revision, management method, and patching lifecycle |
+| **ASIC/FPGA/CPLD/line card firmware** | Firmware tied to the dataplane or hardware modules | Module ID, slot, hardware revision, firmware revision |
+| **Signature/rule database** | IDS/IPS detection content set or protection database | Separate version and update timestamp, not to be confused with firmware |
+| **Boot image / standby image** | Backup file or partition, which may differ from the running image | Active slot, next-boot image, checksum/signature when supported by source |
 
-Một thiết bị có thể đã **tải image mới nhưng chưa khởi động vào image đó**. Muốn đánh giá lỗ hổng cần biết **phiên bản đang chạy**; muốn lập kế hoạch thay đổi phải biết cả phiên bản đã cài chờ và khả năng rollback. Không kết luận thiết bị đã được vá chỉ vì kho cập nhật báo “download completed”.
+A device may have **downloaded a new image without having booted into it yet**. Vulnerability assessment requires knowing the **running version**; change planning requires knowing both the staged pending version and rollback capability. Never conclude a device is patched simply because the update repository reports “download completed”.
 
-## 3. Mô hình dữ liệu inventory
+## 3. Inventory Data Model
 
-Danh mục nên có một **mã tài sản nội bộ ổn định** (ví dụ asset ID/UUID) để liên kết dữ liệu thu được từ nhiều nguồn. Địa chỉ IP quản trị, hostname và MAC có thể thay đổi hoặc bị dùng chung, nên thường là **thuộc tính**, không phải khóa duy nhất toàn hệ thống. Serial number có ích để định danh thiết bị vật lý nhưng có thể thiếu, không ổn định ở máy ảo hoặc không phân biệt các module nếu nhà sản xuất định danh khác nhau.
+The catalog should have a **stable internal asset identifier** (such as an asset ID/UUID) to link data collected from multiple sources. Management IP addresses, hostnames, and MACs can change or be shared, so they are typically **attributes**, not system-wide unique keys. Serial numbers are useful for identifying physical devices, though they may be missing, unstable in virtual machines, or fail to differentiate modules if vendors use different naming conventions.
 
-### 3.1. Nhóm trường khuyến nghị
+### 3.1. Recommended Field Groups
 
-| Nhóm | Trường quan trọng | Lý do cần lưu |
+| Group | Key Fields | Reason to Store |
 | --- | --- | --- |
-| Định danh | `asset_id`, `device_type`, `vendor`, `model`, `serial`, `hardware_revision` | Phân biệt thiết bị, đối chiếu advisory và hỗ trợ nhà sản xuất |
-| Vị trí/vai trò | Site, rack, zone/VRF/VLAN, environment, criticality, business service | Đánh giá mức độ phơi lộ và tác động khi thay đổi |
-| Quản lý | Owner, technical contact, support contract, source of truth | Xác định ai chịu trách nhiệm cập nhật và xử lý |
-| Kết nối quản trị | Management IP/FQDN, management interface, OOB path, controller ID | Truy vấn bảo mật và kiểm soát đường quản trị |
-| Phiên bản | NOS name/release/build, running image, bootloader, firmware/module revisions | Đối chiếu chính xác với bản vá và ma trận hỗ trợ |
-| Chu kỳ sống | First seen, last seen, commissioned, decommissioned, EoS/EoL/EoSS dates | Nhận diện thiết bị bỏ quên và rủi ro hết hỗ trợ |
-| Chứng cứ | Source system, observed at, collection method, raw record ID, confidence | Kiểm chứng và phân xử kết quả mâu thuẫn |
-| Kiểm soát | Approved baseline, exception ID, vulnerability/advisory status, last review | Nối inventory với hardening và quản trị rủi ro |
+| Identification | `asset_id`, `device_type`, `vendor`, `model`, `serial`, `hardware_revision` | Distinguish devices, cross-reference advisories and vendor support |
+| Location/role | Site, rack, zone/VRF/VLAN, environment, criticality, business service | Assess exposure level and change impact |
+| Ownership | Owner, technical contact, support contract, source of truth | Identify who is responsible for updates and remediation |
+| Management connectivity | Management IP/FQDN, management interface, OOB path, controller ID | Security querying and management path control |
+| Versions | NOS name/release/build, running image, bootloader, firmware/module revisions | Match accurately against patches and support matrices |
+| Lifecycle | First seen, last seen, commissioned, decommissioned, EoS/EoL/EoSS dates | Detect forgotten devices and end-of-support risks |
+| Evidence | Source system, observed at, collection method, raw record ID, confidence | Verify and arbitrate conflicting results |
+| Controls | Approved baseline, exception ID, vulnerability/advisory status, last review | Connect inventory to hardening and risk governance |
 
-Không phải mọi trường đều áp dụng cho mọi loại thiết bị. Dùng **giá trị chưa biết/không áp dụng một cách tường minh**; không điền giả phiên bản hoặc serial chỉ để hoàn thành bảng. Nên quy định trường bắt buộc theo từng loại tài sản và phân quyền truy cập vì IP quản trị, sơ đồ phân đoạn và danh mục lỗ hổng đều là dữ liệu nhạy cảm.
+Not every field applies to every device type. Use **explicit unknown/not-applicable values**; do not fill in fake versions or serials just to complete a table. Define mandatory fields per asset type and enforce access control because management IPs, segmentation diagrams, and vulnerability lists are all sensitive data.
 
-### 3.2. Ví dụ một record YAML
+### 3.2. Example YAML Record
 
-Đây là mẫu dữ liệu **giả lập**, không đại diện thiết bị hoặc advisory của nhà sản xuất cụ thể:
+This is a **fictitious** data sample and does not represent any specific vendor device or advisory:
 
 ~~~yaml
 asset_id: NET-DC1-FW-001
@@ -108,50 +108,50 @@ support:
 asset_status: active
 ~~~
 
-**Chú ý:** địa chỉ `192.0.2.10` thuộc dải dành cho tài liệu; phiên bản và tên thiết bị trong mẫu là hư cấu. Tên field chỉ là gợi ý thiết kế schema. Nếu lưu inventory vào CMDB/IPAM hoặc API, nên xây dựng validation schema, định nghĩa danh sách giá trị hợp lệ và mối quan hệ giữa parent–child.
+**Note:** the address `192.0.2.10` belongs to the range reserved for documentation; the version and device name in the sample are fictitious. Field names are merely schema design suggestions. If storing inventory in a CMDB/IPAM or API, build a validation schema, define allowed value lists, and model parent–child relationships.
 
-## 4. Thu thập inventory an toàn
+## 4. Safe Inventory Collection
 
-Không nên bắt đầu bằng quét toàn bộ dải mạng với quyền cao. Trước hết phải biết phạm vi được phê duyệt, chủ sở hữu, mạng quản trị, cơ chế truy cập và đặc thù thiết bị. Thiết bị hạ tầng cũ hoặc mạng OT có thể nhạy cảm với lưu lượng truy vấn; lịch và cường độ thu thập cần được thống nhất với đơn vị vận hành.
+Do not start by scanning entire network ranges with high privileges. First, you must know the approved scope, owners, management network, access mechanisms, and device specifics. Legacy infrastructure or OT networks may be sensitive to query traffic; collection schedules and intensity must be agreed upon with operations.
 
-### 4.1. Nguồn thụ động và nguồn quản lý hiện có
+### 4.1. Passive and Existing Management Sources
 
-- **CMDB, IPAM, sơ đồ mạng, hồ sơ cấp phát và hợp đồng:** cung cấp danh mục ban đầu, vị trí, chức năng, serial và chủ sở hữu. Đây là dữ liệu quản trị, có thể đã cũ.
-- **NMS/controller/SDN/cloud inventory:** cung cấp danh sách thiết bị đã đăng ký, hình ảnh topology, trạng thái và nhiều khi cả phiên bản đang chạy.
-- **Syslog, NETCONF notifications, telemetry, AAA logs:** giúp biết thiết bị nào đã hoạt động hoặc thay đổi cấu hình/phiên bản.
-- **LLDP/CDP hoặc bảng neighbor được thu từ thiết bị đã quản lý:** phát hiện liên kết và thành phần lân cận; thông tin do neighbor công bố cần được kiểm chứng.
-- **DHCP/ARP/ND, DNS, NAC, VPN logs:** giúp phát hiện địa chỉ hoặc máy mới; không thể chỉ dựa vào những nguồn này để xác định model và firmware.
-- **Biên bản nghiệm thu, bản sao cấu hình và danh sách bảo trì:** làm dữ liệu tham chiếu, không thay thế kiểm tra phiên bản đang chạy.
+- **CMDB, IPAM, network diagrams, provisioning records, and contracts:** provide the initial list, location, function, serial, and owner. This is administrative data and may be outdated.
+- **NMS/controller/SDN/cloud inventory:** provides registered device lists, topology views, status, and often running versions.
+- **Syslog, NETCONF notifications, telemetry, AAA logs:** help identify which devices have been active or changed configurations/versions.
+- **LLDP/CDP or neighbor tables collected from managed devices:** discover links and adjacent components; neighbor-advertised details must be verified.
+- **DHCP/ARP/ND, DNS, NAC, VPN logs:** help detect new addresses or hosts; you cannot rely solely on these sources to determine model and firmware.
+- **Acceptance records, configuration backups, and maintenance lists:** serve as reference data, not a replacement for checking running versions.
 
-Một asset xuất hiện trong log nhưng chưa có trong CMDB là **ứng viên cần kiểm tra**. Không tự động nhận đó là thiết bị mạng hợp lệ; có thể là thiết bị không được quản lý, hệ thống ảo, IP dịch chuyển, địa chỉ bị tái sử dụng hoặc log giả mạo.
+An asset appearing in logs but missing from the CMDB is a **candidate for inspection**. Do not automatically assume it is a valid network device; it could be an unmanaged device, a virtual system, a moved IP, a reused address, or a spoofed log.
 
-### 4.2. Thu thập có xác thực và quyền tối thiểu
+### 4.2. Authenticated, Least-Privilege Collection
 
-| Giao diện | Phù hợp để thu | Yêu cầu an toàn |
+| Interface | Suitable for Collecting | Security Requirements |
 | --- | --- | --- |
-| **SNMPv3** | sysName, sysDescr, sysObjectID, một số trường ENTITY-MIB | Ưu tiên `authPriv`, user chỉ đọc, ACL chỉ collector, quản lý khóa bí mật |
-| **SSH CLI chỉ đọc** | Thông tin hệ thống, running image, bootloader, member/slot | Tài khoản phân quyền, log truy cập, không chạy lệnh thay đổi cấu hình |
-| **NETCONF/RESTCONF** | Operational state, software version, chassis/module metadata | TLS/SSH và xác thực phù hợp, phân quyền chỉ đọc, kiểm soát rate limit |
-| **Vendor/controller API** | Inventory theo thiết bị, cluster/stack member, firmware và trạng thái | Dùng service account giới hạn quyền, token vòng đời ngắn và audit |
-| **Cloud API** | Virtual appliance, image/build ID, resource ID, state | Quyền đọc theo resource, tách tenant/account, lưu nguồn và thời điểm |
-| **Redfish / BMC API** | Firmware của thành phần quản trị/hardware khi có | Chỉ quản trị qua mạng OOB tin cậy, hạn chế scope và credential |
+| **SNMPv3** | sysName, sysDescr, sysObjectID, selected ENTITY-MIB fields | Prefer `authPriv`, read-only user, collector-only ACL, secret management |
+| **Read-only SSH CLI** | System info, running image, bootloader, member/slot | Role-restricted account, access logging, no config-modifying commands |
+| **NETCONF/RESTCONF** | Operational state, software version, chassis/module metadata | Appropriate TLS/SSH and auth, read-only permissions, rate-limit control |
+| **Vendor/controller API** | Per-device inventory, cluster/stack members, firmware and status | Scoped service account, short-lived tokens, and auditing |
+| **Cloud API** | Virtual appliance, image/build ID, resource ID, state | Per-resource read permissions, tenant/account isolation, store source and timestamp |
+| **Redfish / BMC API** | Firmware of management/hardware components when available | Manage only over trusted OOB network, restrict scope and credentials |
 
-Một số OID SNMP thường hữu ích để bắt đầu kiểm tra các thiết bị hỗ trợ:
+Some SNMP OIDs commonly useful for starting inspections on supported devices:
 
-| Trường | OID (mã chuẩn) | Ý nghĩa/giới hạn |
+| Field | Standard OID | Meaning / Limitations |
 | --- | --- | --- |
-| sysDescr.0 | `1.3.6.1.2.1.1.1.0` | Mô tả hệ thống; có thể chứa tên release nhưng không có cấu trúc đồng nhất |
-| sysObjectID.0 | `1.3.6.1.2.1.1.2.0` | Định danh loại thiết bị theo MIB; cần ánh xạ vendor/model |
-| sysUpTime.0 | `1.3.6.1.2.1.1.3.0` | Uptime tác nhân quản lý; không nhất thiết phản ánh chính xác thời gian khởi động toàn thiết bị |
-| sysName.0 | `1.3.6.1.2.1.1.5.0` | Tên do quản trị viên đặt, không phải khóa định danh chắc chắn |
-| entPhysicalFirmwareRev | `1.3.6.1.2.1.47.1.1.1.1.8` | Firmware revision theo **index của từng thực thể** |
-| entPhysicalSoftwareRev | `1.3.6.1.2.1.47.1.1.1.1.10` | Software revision của thành phần nếu agent cung cấp |
-| entPhysicalSerialNum | `1.3.6.1.2.1.47.1.1.1.1.11` | Serial theo index, có thể trống hoặc khác serial chassis |
-| entPhysicalModelName | `1.3.6.1.2.1.47.1.1.1.1.13` | Model của thành phần; phải liên kết với entPhysicalIndex |
+| sysDescr.0 | `1.3.6.1.2.1.1.1.0` | System description; may contain release name but lacks uniform structure |
+| sysObjectID.0 | `1.3.6.1.2.1.1.2.0` | Device type identifier per MIB; requires vendor/model mapping |
+| sysUpTime.0 | `1.3.6.1.2.1.1.3.0` | Management agent uptime; does not necessarily reflect exact full-device boot time |
+| sysName.0 | `1.3.6.1.2.1.1.5.0` | Administrator-configured name, not a guaranteed unique identifier |
+| entPhysicalFirmwareRev | `1.3.6.1.2.1.47.1.1.1.1.8` | Firmware revision per **entity index** |
+| entPhysicalSoftwareRev | `1.3.6.1.2.1.47.1.1.1.1.10` | Component software revision if provided by the agent |
+| entPhysicalSerialNum | `1.3.6.1.2.1.47.1.1.1.1.11` | Serial per index; may be empty or differ from chassis serial |
+| entPhysicalModelName | `1.3.6.1.2.1.47.1.1.1.1.13` | Component model; must be correlated with entPhysicalIndex |
 
-Các trường ENTITY-MIB trên là **các cột của bảng**, không phải scalar có đuôi `.0` như sysDescr. Collector cần truy vấn bảng, đọc chỉ số tương ứng và liên kết phần tử chassis, module, PSU, line card theo cấu trúc mà agent xuất. Không giả định mọi thiết bị đều triển khai đủ MIB hoặc cập nhật chính xác.
+The ENTITY-MIB fields above are **table columns**, not scalars ending in `.0` like sysDescr. The collector must query the table, read the corresponding indices, and link chassis, modules, PSUs, and line cards according to the hierarchy exported by the agent. Do not assume all devices implement complete MIBs or update them accurately.
 
-Ví dụ lệnh kiểm tra **chỉ đọc** trên CLI của thiết bị, cú pháp tùy hãng:
+Examples of **read-only** inspection commands on device CLI (syntax varies by vendor):
 
 ~~~text
 show version
@@ -163,132 +163,132 @@ show modules
 show high-availability status
 ~~~
 
-Đây là **các ví dụ cú pháp**, không phải tập lệnh có thể chạy nguyên khối trên mọi thiết bị. Cần tra tài liệu đúng hệ điều hành và model, đánh giá trước tác động của lệnh, đặc biệt với thiết bị đang chịu tải. Dữ liệu xác thực phải được lấy từ kho bí mật và không nhúng vào script, lệnh shell lưu history hoặc tệp inventory.
+These are **syntax examples**, not a command set that can be run verbatim on every device. Always consult documentation for the exact OS and model and evaluate command impact beforehand, especially on devices under load. Authentication credentials must be fetched from a secret vault and never embedded in scripts, shell history, or inventory files.
 
-### 4.3. Luồng thu thập và hòa giải nguồn
+### 4.3. Collection and Source Reconciliation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Phạm vi và quyền được phê duyệt"] --> B["Nguồn nền: CMDB / IPAM / controller"]
-    B --> C["Nguồn bổ sung: logs, LLDP, NAC, cloud"]
-    C --> D["Thu chỉ đọc qua SNMPv3 / SSH / API"]
-    D --> E["Lưu raw evidence và thời điểm"]
-    E --> F["Chuẩn hóa asset / module / version"]
-    F --> G{"Nguồn mâu thuẫn?"}
-    G -->|"Có"| H["Đánh dấu conflict và xác minh"]
-    G -->|"Không"| I["Cập nhật inventory đã kiểm chứng"]
+    A["Approved scope and permissions"] --> B["Baseline sources: CMDB / IPAM / controller"]
+    B --> C["Additional sources: logs, LLDP, NAC, cloud"]
+    C --> D["Read-only collection via SNMPv3 / SSH / API"]
+    D --> E["Store raw evidence and timestamp"]
+    E --> F["Normalize asset / module / version"]
+    F --> G{"Sources conflict?"}
+    G -->|"Yes"| H["Flag conflict and verify"]
+    G -->|"No"| I["Update verified inventory"]
     H --> I
-    I --> J["Đối chiếu baseline, advisory, lifecycle"]
-    J --> K["Review, xử lý drift và tái kiểm tra"]
+    I --> J["Cross-check baseline, advisory, lifecycle"]
+    J --> K["Review, remediate drift, and re-verify"]
 ~~~
 
-Không nên **đè bản ghi mới lên bản cũ** khi dữ liệu mâu thuẫn nếu chưa biết nguồn nào đáng tin hơn. Ví dụ: CMDB nói firmware 7.1, controller báo 7.2 nhưng `show version` trên node HA đang chạy 7.1. Đây có thể là image 7.2 đã tải nhưng chưa active hoặc do dữ liệu controller chưa đồng bộ. Hãy lưu cả chứng cứ, timestamp và kết luận xác minh.
+Do not **overwrite old records with new ones** when data conflicts before knowing which source is more authoritative. For example: CMDB says firmware 7.1, the controller reports 7.2, but `show version` on the HA node shows 7.1 running. This could be an image 7.2 that was downloaded but not activated, or unsynchronized controller data. Store both the evidence, timestamps, and verification conclusion.
 
-## 5. Chuẩn hóa, định danh và độ tin cậy
+## 5. Normalization, Identification, and Confidence
 
-### 5.1. Quy tắc định danh
+### 5.1. Identification Rules
 
-Đề xuất dùng **asset ID nội bộ** làm khóa chính, trong khi vendor/model/serial và cloud instance ID giúp liên kết:
+It is recommended to use an **internal asset ID** as the primary key, while vendor/model/serial and cloud instance ID assist with correlation:
 
-1. **Thiết bị vật lý:** ưu tiên asset ID gắn với serial chassis và vị trí; kiểm tra trường hợp đổi mainboard làm thay đổi serial nhưng thiết bị vẫn cùng tài sản quản lý.
-2. **Stack/cluster:** biểu diễn stack/cluster như nhóm logic; giữ từng member với serial và phiên bản riêng.
-3. **Thiết bị ảo:** dùng resource ID/VM UUID kèm tenant/account và vùng triển khai; IP/hostname chỉ là thuộc tính thay đổi.
-4. **Line card/module:** dùng cặp asset ID cha + module identifier/slot, nhưng phải kiểm tra slot có thể thay module sau bảo trì.
-5. **Managed service:** inventory theo service ID, provider, trách nhiệm quản lý, version công khai hoặc status tương đương; không gán serial không có căn cứ.
+1. **Physical devices:** prioritize an asset ID bound to chassis serial and location; watch for mainboard replacements that change the serial while the device remains the same managed asset.
+2. **Stacks/clusters:** represent the stack/cluster as a logical group; maintain each member with its own serial and version.
+3. **Virtual appliances:** use resource ID/VM UUID alongside tenant/account and deployment region; IP/hostname are merely mutable attributes.
+4. **Line cards/modules:** use the pair of parent asset ID + module identifier/slot, while checking whether modules in a slot can be swapped after maintenance.
+5. **Managed services:** inventory by service ID, provider, management responsibility, published version or equivalent status; do not assign unsubstantiated serials.
 
-Các trường nhạy cảm như quản trị IP, serial, topology và trạng thái lỗ hổng cần được phân quyền phù hợp với nhu cầu công việc và chính sách lưu trữ.
+Sensitive fields such as management IPs, serials, topology, and vulnerability status must be access-controlled according to job need and retention policies.
 
-### 5.2. Chọn nguồn ưu tiên khi có xung đột
+### 5.2. Choosing Authoritative Sources During Conflicts
 
-Nguồn dữ liệu ưu tiên không luôn cố định. Với **phiên bản đang chạy**, kết quả vận hành mới thu trực tiếp qua API/CLI có xác thực và chỉ đọc thường đáng tin hơn bản khai báo CMDB cũ. Với **chủ sở hữu kinh doanh**, CMDB được phê duyệt hoặc chủ dịch vụ có thể đáng tin hơn tên hostname trên thiết bị. Với **danh tính vật lý**, serial của chassis từ inventory đã đối chiếu tem hoặc hồ sơ tiếp nhận có thể cần thiết để xử lý sai lệch.
+Source precedence is not always fixed. For the **running version**, recent operational results collected directly via authenticated read-only API/CLI are generally more trustworthy than stale CMDB entries. For **business ownership**, an approved CMDB or service owner may be more authoritative than a hostname configured on the device. For **physical identity**, a chassis serial verified against physical labels or receiving records may be needed to resolve discrepancies.
 
-Mỗi trường cần:
+Each field needs:
 
-- Giá trị chuẩn hóa, giá trị gốc và **nguồn cụ thể**.
-- Thời điểm quan sát, thời điểm dữ liệu được nhập và **độ mới**.
-- Mức tin cậy (verified, inferred, unverified, conflict).
-- Phương pháp xác minh và người/tiến trình chịu trách nhiệm.
-- Cách xử lý khi dữ liệu mâu thuẫn hoặc không còn thấy thiết bị.
+- Normalized value, raw value, and **specific source**.
+- Observation timestamp, ingestion timestamp, and **freshness**.
+- Confidence level (verified, inferred, unverified, conflict).
+- Verification method and responsible person/process.
+- Handling rules when data conflicts or the device stops responding.
 
-Không xóa thiết bị chỉ vì mất một lần poll; phân biệt **temporarily unreachable**, **decommissioned** và **unknown**. Khi nghi thiết bị không được quản lý, ưu tiên xác minh qua đội vận hành và các nguồn thụ động trước khi tác động lên mạng sản xuất.
+Do not delete a device just because it missed one poll; distinguish between **temporarily unreachable**, **decommissioned**, and **unknown**. When suspecting an unmanaged device, verify through operations teams and passive sources before taking action on the production network.
 
-## 6. Đối chiếu phiên bản firmware với bảo mật và vòng đời
+## 6. Cross-Referencing Firmware Versions with Security and Lifecycle
 
-Phiên bản inventory chỉ có giá trị khi được gắn với **model, phần cứng, tính năng đang bật và nhánh phát hành**. Một firmware “mới hơn về chuỗi ký tự” chưa chắc đã là bản sửa lỗi tương ứng hoặc được phép dùng cho model đó. Các hãng có thể sử dụng tên release train, hậu tố hotfix, patch bundle hoặc cấu trúc version không thể so sánh bằng phép sắp xếp chuỗi.
+An inventory version is only valuable when paired with **model, hardware, enabled features, and release branch**. A firmware that is “lexicographically newer” is not necessarily the right fix or approved for that model. Vendors may use release trains, hotfix suffixes, patch bundles, or version structures that cannot be compared via string sorting.
 
-### 6.1. Đánh giá rủi ro theo advisory
+### 6.1. Advisory Risk Assessment
 
-Khi có bản tin bảo mật mới:
+When a new security advisory is published:
 
-1. Xác nhận **nhà sản xuất, dòng sản phẩm, hardware revision, OS/firmware branch** của từng asset.
-2. Đọc thông tin **phiên bản bị ảnh hưởng, phiên bản đã sửa, điều kiện khai thác và điều kiện tính năng/cấu hình** trong advisory chính thức.
-3. So với **phiên bản đang chạy** chứ không chỉ image đã tải; kiểm tra cả node trong HA, stack và module nếu advisory tác động các thành phần này.
-4. Xác định mức phơi lộ: giao diện quản trị reachable từ đâu, dịch vụ bị ảnh hưởng có bật không, có phòng vệ firewall/ACL/MFA hay biện pháp bù trừ không.
-5. Kết hợp độ nghiêm trọng của lỗ hổng, khả năng khai thác, phơi lộ thực tế và độ quan trọng dịch vụ để lập thứ tự xử lý.
-6. Lưu advisory ID, ngày kiểm tra, bằng chứng, quyết định cập nhật, ngoại lệ và thời hạn kiểm tra lại.
+1. Confirm the **vendor, product line, hardware revision, and OS/firmware branch** of each asset.
+2. Read the **affected versions, fixed versions, exploitation prerequisites, and feature/configuration conditions** in the official advisory.
+3. Compare against the **running version**, not just downloaded images; check all HA nodes, stack members, and modules if the advisory impacts those components.
+4. Determine exposure: from where is the management interface reachable, is the affected service enabled, and are there firewall/ACL/MFA protections or compensating controls?
+5. Combine vulnerability severity, exploitability, actual exposure, and service criticality to prioritize remediation.
+6. Record the advisory ID, check date, evidence, update decision, exceptions, and re-evaluation deadline.
 
-**CVE** là mã định danh lỗ hổng công khai, không phải danh sách mọi lỗ hổng có thể áp dụng cho một thiết bị. CPE hoặc dữ liệu nhận diện sản phẩm có thể hỗ trợ đối chiếu tự động, nhưng sai khớp tên sản phẩm và nhánh phát hành có thể tạo false positive/false negative. Thông tin nhà sản xuất và phạm vi advisory vẫn phải được kiểm chứng trước khi kết luận **affected/fixed/not affected**.
+**CVE** is a public vulnerability identifier, not a list of every vulnerability applicable to a device. CPE or product identification data can assist automated matching, but mismatches in product names and release trains can generate false positives/false negatives. Vendor documentation and advisory scope must still be verified before concluding **affected/fixed/not affected**.
 
-**EoS / EoL / EoSS** có thể được nhà sản xuất dùng với định nghĩa khác nhau: ngừng bán, ngừng bảo trì, ngừng cập nhật bảo mật hoặc kết thúc hỗ trợ. Inventory nên lưu **tên mốc vòng đời, định nghĩa hãng, ngày áp dụng, URL tài liệu gốc và ngày xác minh**, không gộp mọi mốc thành một nhãn “hết hạn”.
+**EoS / EoL / EoSS** may be used by vendors with different definitions: end of sale, end of maintenance, end of security updates, or end of support. Inventory should store **the lifecycle milestone name, vendor definition, effective date, source document URL, and verification date**, rather than lumping every milestone under a single “expired” label.
 
-### 6.2. Ma trận tình trạng mẫu
+### 6.2. Sample Status Matrix
 
-Các tên hãng, model và phiên bản dưới đây **hoàn toàn giả lập**; bảng minh họa cách ghi nhận quyết định và độ chắc chắn, không phải khuyến nghị nâng cấp:
+The vendor names, models, and versions below are **completely fictitious**; the table illustrates how to record decisions and certainty, not upgrade recommendations:
 
-| Asset | Vai trò | Running version | Kết quả kiểm tra | Hành động |
+| Asset | Role | Running version | Inspection Result | Action |
 | --- | --- | --- | --- | --- |
-| NET-EDGE-01 | Router biên | R-8.4.2 | Advisory yêu cầu kiểm tra điều kiện tính năng | Đối chiếu feature và vendor advisory, cập nhật ticket |
-| NET-FW-02 | Firewall HA node B | F-10.1.1 | Khác node A và baseline | Kiểm tra tương thích HA, lập kế hoạch đồng bộ theo tài liệu hãng |
-| NET-WLC-01 | Wireless controller | W-6.2.0 | Phiên bản được thu trước 20 ngày | Thu lại bản đang chạy; chưa kết luận mức rủi ro |
-| NET-OOB-03 | Console server | Không xác định | Không có bằng chứng phiên bản | Kiểm tra quyền thu thập, chủ sở hữu và đường quản trị |
-| NET-AP-31 | Access point | A-4.0.5 | Có thông tin vendor EoSS cần xác minh | Kiểm tra ngày EoSS và kế hoạch thay thế/biện pháp bù trừ |
+| NET-EDGE-01 | Edge router | R-8.4.2 | Advisory requires checking feature conditions | Cross-check feature and vendor advisory, update ticket |
+| NET-FW-02 | Firewall HA node B | F-10.1.1 | Differs from node A and baseline | Check HA compatibility, plan sync per vendor docs |
+| NET-WLC-01 | Wireless controller | W-6.2.0 | Version collected 20 days ago | Re-collect running version; do not conclude risk level yet |
+| NET-OOB-03 | Console server | Unknown | No version evidence | Check collection permissions, owner, and management path |
+| NET-AP-31 | Access point | A-4.0.5 | Vendor EoSS info requires verification | Verify EoSS date and replacement/compensating control plan |
 
-Một trường hợp **không xác định** phải xuất hiện trong báo cáo là **unknown/pending review**, không bị tự động phân loại “đã an toàn”. Khi có ngoại lệ vì không thể nâng cấp ngay, cần ghi biện pháp giảm thiểu tạm thời, thời hạn, người chấp thuận và kế hoạch xử lý tiếp.
+An **unknown** case must appear in reports as **unknown/pending review**, not automatically classified as “safe”. When an exception exists because an immediate upgrade is not possible, record temporary mitigations, expiration date, approver, and follow-up remediation plan.
 
-### 6.3. Tại sao nâng cấp cần chuẩn bị?
+### 6.3. Why Do Upgrades Require Preparation?
 
-Firmware/NOS mới có thể ảnh hưởng routing, VPN, firewall policy, driver, HA, tính năng xử lý gói hoặc tương thích controller–access point. Kế hoạch thay đổi cần kiểm tra compatibility matrix, release notes, đường nâng cấp được hỗ trợ, khả năng dự phòng và rollback, nguồn image xác thực (signature/hash khi hãng hỗ trợ), bản sao cấu hình và phương pháp kiểm thử sau thay đổi.
+New firmware/NOS can affect routing, VPNs, firewall policies, drivers, HA, packet-processing features, or controller–access point compatibility. The change plan must check the compatibility matrix, release notes, supported upgrade paths, redundancy and rollback capability, authentic image sources (signature/hash when vendor-supported), configuration backups, and post-change testing methods.
 
-Nên tách hai trạng thái: **firmware compliance** theo baseline được phê duyệt và **security exposure** theo advisory/rủi ro hiện tại. Một phiên bản trùng baseline không đồng nghĩa luôn an toàn nếu vừa xuất hiện advisory mới; ngược lại, phiên bản khác baseline có thể là một hotfix được phê duyệt nhưng danh mục chưa kịp cập nhật.
+Separate two states: **firmware compliance** against the approved baseline and **security exposure** against current advisories/risks. Matching the baseline does not always mean safe if a new advisory was just published; conversely, differing from the baseline might reflect an approved hotfix that the catalog has not yet updated.
 
-## 7. Quy trình vận hành inventory
+## 7. Inventory Operational Process
 
-### 7.1. Thu thập lần đầu
+### 7.1. Initial Collection
 
-1. **Xác định phạm vi:** liệt kê site, network zone, loại thiết bị, cloud tenant, môi trường production/test và phần do đối tác quản lý.
-2. **Lập danh sách ban đầu:** hợp nhất CMDB, IPAM, sơ đồ, controller/cloud inventory và hồ sơ mua sắm.
-3. **Xác minh quyền truy cập:** được phê duyệt, có tài khoản chỉ đọc, kênh quản trị bảo vệ và giới hạn tải/rate.
-4. **Thu thập:** dùng nguồn thụ động trước, sau đó API/SSH/SNMPv3 khi thích hợp; lưu snapshot gốc và timestamp.
-5. **Chuẩn hóa:** tách version của NOS, bootloader, firmware thành phần; giữ raw version string và định danh nền tảng.
-6. **Hòa giải:** tìm asset chưa được quản lý, serial trùng, IP đã đổi, node HA chưa ghi nhận hoặc phiên bản xung đột.
-7. **Phê duyệt baseline:** chủ thiết bị kiểm tra thông tin nhận diện, vai trò, criticality, version và nguồn chứng cứ.
-8. **Thiết lập vòng lặp:** lên lịch tái thu, kiểm tra sau thay đổi và theo dõi unknown/stale/conflict.
+1. **Define scope:** list sites, network zones, device types, cloud tenants, production/test environments, and partner-managed portions.
+2. **Build initial list:** merge CMDB, IPAM, diagrams, controller/cloud inventories, and procurement records.
+3. **Verify access permissions:** approved scope, read-only accounts, protected management channels, and load/rate limits.
+4. **Collect:** use passive sources first, then API/SSH/SNMPv3 where appropriate; retain raw snapshots and timestamps.
+5. **Normalize:** separate NOS, bootloader, and component firmware versions; keep raw version strings and platform identifiers.
+6. **Reconcile:** find unmanaged assets, duplicate serials, changed IPs, unrecorded HA nodes, or conflicting versions.
+7. **Approve baseline:** asset owners verify identification details, roles, criticality, versions, and evidence sources.
+8. **Establish feedback loop:** schedule re-collection, post-change checks, and tracking of unknown/stale/conflict items.
 
-### 7.2. Duy trì inventory sau mỗi thay đổi
+### 7.2. Maintaining Inventory After Every Change
 
-Mọi hoạt động **nâng cấp, rollback, thay module, thay chassis, chuyển site, đổi cluster hoặc hủy thiết bị** phải cập nhật inventory. Có thể tích hợp change ticket với job thu thập phiên bản sau triển khai để phát hiện mismatch giữa “planned version” và “running version”. Với hệ thống dùng controller, đối chiếu cả dữ liệu controller và node thành viên sau khi thiết bị reboot.
+Every **upgrade, rollback, module swap, chassis replacement, site move, cluster change, or decommissioning** must update the inventory. Change tickets can be integrated with post-deployment version collection jobs to detect mismatches between “planned version” and “running version”. For controller-based systems, reconcile both controller data and member nodes after a device reboots.
 
-Các chu kỳ như **thu thập hằng ngày, rà soát sai lệch hằng tuần, xác minh chủ sở hữu hằng quý** chỉ là ví dụ. Tần suất thật phụ thuộc độ quan trọng, biến động môi trường, chính sách nội bộ và khả năng collector. Hệ thống lõi/biên trọng yếu hoặc vừa có advisory có thể cần xác minh sớm hơn.
+Cadences such as **daily collection, weekly drift review, quarterly owner verification** are only examples. Actual frequency depends on criticality, environmental churn, internal policy, and collector capacity. Critical core/edge systems or those with recent advisories may require earlier verification.
 
-### 7.3. Các chỉ số đánh giá inventory
+### 7.3. Inventory Evaluation Metrics
 
-| KPI | Công thức / ý nghĩa | Điều phải diễn giải |
+| KPI | Formula / Meaning | Interpretation Notes |
 | --- | --- | --- |
-| **Coverage** | Số tài sản thuộc phạm vi đã được kiểm chứng / tổng tài sản ước tính thuộc phạm vi | Mẫu số khó chính xác; phải đối chiếu nhiều nguồn để phát hiện unknown assets |
-| **Firmware completeness** | Số asset có running version đã xác minh / số asset cần theo dõi version | Tách loại không áp dụng và loại chưa có quyền thu thập |
-| **Freshness** | Tỷ lệ bản ghi có chứng cứ mới hơn ngưỡng theo chính sách | Ngưỡng phải khác nhau theo nhóm thiết bị |
-| **Conflict rate** | Số asset có field mâu thuẫn chưa giải quyết / số asset đã rà soát | Cần điều tra nguồn, tránh tự ghi đè |
-| **Unknown owner rate** | Số thiết bị chưa có người/nhóm chịu trách nhiệm / tổng asset thuộc phạm vi | Là rủi ro quản trị và phản ứng sự cố |
-| **EoSS visibility** | Tỷ lệ thiết bị có tình trạng hỗ trợ đã được đối chiếu | Không nhầm “không thấy EoSS” với “đang được hỗ trợ” |
-| **Post-change verification** | Số thay đổi có readback running version thành công / số thay đổi version | Kiểm tra bản thực sự chạy sau reboot/failover |
+| **Coverage** | Verified in-scope assets / estimated total in-scope assets | Denominator is hard to pinpoint; cross-check multiple sources to find unknown assets |
+| **Firmware completeness** | Assets with verified running version / assets requiring version tracking | Separate not-applicable types from types lacking collection permissions |
+| **Freshness** | Percentage of records with evidence newer than policy threshold | Thresholds must vary by device group |
+| **Conflict rate** | Assets with unresolved conflicting fields / reviewed assets | Requires source investigation; avoid blind overwriting |
+| **Unknown owner rate** | Devices without a responsible person or team / total in-scope assets | Governance and incident response risk |
+| **EoSS visibility** | Percentage of devices with cross-referenced support status | Do not confuse “no EoSS seen” with “actively supported” |
+| **Post-change verification** | Changes with successful running version readback / total version changes | Verify what actually runs after reboot/failover |
 
-Đặt mục tiêu đo lường dựa trên năng lực và yêu cầu tổ chức, đồng thời công khai các nhóm chưa có dữ liệu. **Coverage 100% trên CMDB** vẫn có thể bỏ sót thiết bị ngoài CMDB; vì vậy cần nguồn phát hiện độc lập.
+Set measurement targets based on organizational capacity and requirements, and explicitly report groups lacking data. **100% CMDB coverage** can still miss devices outside the CMDB; therefore, independent discovery sources are required.
 
-## 8. Ví dụ kiểm tra tình trạng từ file CSV
+## 8. Example Status Check from a CSV File
 
-Ví dụ dưới đây sử dụng **Python 3 với thư viện chuẩn** để kiểm tra các trường bắt buộc, version chưa xác minh và thông tin quá cũ. Đây là **logic rà soát dữ liệu**, không truy cập thiết bị và không tự quyết định thiết bị có lỗ hổng.
+The example below uses **Python 3 with the standard library** to check required fields, unverified versions, and stale records. This is **data review logic**; it does not access devices and does not independently determine whether a device is vulnerable.
 
-Giả sử file CSV chứa các cột:
+Suppose the CSV file contains the columns:
 
 ~~~csv
 asset_id,owner,device_type,vendor,model,running_version,observed_at
@@ -298,14 +298,14 @@ NET-WLC-01,NetOps,wireless_controller,Vendor-Example,WX100,W-6.2.0,2026-11-05T11
 NET-OOB-03,NetOps,console_server,Vendor-Example,CX100,,2026-11-28T08:00:00+07:00
 ~~~
 
-Script minh họa:
+Illustrative script:
 
 ~~~python
 import csv
 from datetime import datetime, timezone, timedelta
 
 AS_OF = datetime(2026, 11, 28, tzinfo=timezone.utc)
-MAX_AGE = timedelta(days=7)  # Ví dụ, thay bằng chính sách thực tế.
+MAX_AGE = timedelta(days=7)  # Example; replace with actual policy.
 REQUIRED = {
     "asset_id", "owner", "device_type", "vendor",
     "model", "running_version", "observed_at"
@@ -318,7 +318,7 @@ def analyze_inventory(csv_path):
         missing_columns = REQUIRED - set(reader.fieldnames or [])
         if missing_columns:
             raise ValueError(
-                "Thiếu cột: " + ", ".join(sorted(missing_columns))
+                "Missing columns: " + ", ".join(sorted(missing_columns))
             )
 
         for row in reader:
@@ -340,7 +340,7 @@ def analyze_inventory(csv_path):
             try:
                 observed_at = datetime.fromisoformat(row["observed_at"])
                 if observed_at.tzinfo is None:
-                    raise ValueError("Thiếu timezone")
+                    raise ValueError("Missing timezone")
                 observed_utc = observed_at.astimezone(timezone.utc)
                 if observed_utc > AS_OF:
                     issues.append("future_timestamp_check_clock")
@@ -355,70 +355,70 @@ def analyze_inventory(csv_path):
 analyze_inventory("network_inventory.csv")
 ~~~
 
-Kết quả kỳ vọng với **ngày đánh giá cố định 28/11/2026 UTC** là `NET-WLC-01` cần cập nhật bằng chứng do quá 7 ngày, còn `NET-OOB-03` thiếu running version. Mẫu kiểm tra này **không so sánh phiên bản theo thứ tự từ điển**, bởi việc đánh giá bản vá cần ma trận vendor/model/release train, điều kiện tính năng và advisory đã được xác minh.
+Expected output with the **fixed evaluation date 2026-11-28 UTC** is that `NET-WLC-01` needs updated evidence because it is older than 7 days, and `NET-OOB-03` is missing its running version. This check sample **does not compare versions lexicographically**, because patch evaluation requires a vendor/model/release-train matrix, feature conditions, and verified advisories.
 
-Trong triển khai thật, bổ sung kiểm tra loại thiết bị, ngày giờ sai, ID trùng với nhiều hệ thống, liên kết tới nguồn chứng cứ và logic xử lý ngoại lệ. Nếu muốn đối chiếu baseline, nên lấy **tập phiên bản được phê duyệt theo model và nhánh** từ kho chính sách, kèm ngày phê duyệt; chưa xác định chính sách thì kết quả phải là **pending review**.
+In real deployments, add checks for device type, invalid dates, duplicate IDs across multiple systems, links to evidence sources, and exception handling logic. To compare against a baseline, pull the **approved version set per model and branch** from the policy store along with the approval date; if policy is not yet defined, the result must be **pending review**.
 
-## 9. Tình huống thực hành: firmware không đồng nhất trên firewall HA
+## 9. Practical Scenario: Inconsistent Firmware on an HA Firewall
 
-**Bối cảnh.** CMDB ghi nhóm firewall tại trung tâm dữ liệu đang chạy phiên bản `F-10.1.2`. Dữ liệu controller có cùng số phiên bản, nhưng truy vấn chỉ đọc từ hai node cho thấy:
+**Context.** The CMDB records that the datacenter firewall group is running version `F-10.1.2`. Controller data shows the same version number, but read-only queries from both nodes reveal:
 
-| Đối tượng | Thông tin đang chạy | Nguồn | Quan sát |
+| Target | Running Info | Source | Observation |
 | --- | --- | --- | --- |
-| FW-Cluster-01 | F-10.1.2 | CMDB | Bản khai báo sau kế hoạch bảo trì |
-| FW-Node-A | F-10.1.2 | API quản trị node | Đang active |
-| FW-Node-B | F-10.1.1 | API quản trị node | Đang standby |
-| FW-Node-B | F-10.1.2 | Kho image chờ boot | Image có sẵn nhưng chưa active |
+| FW-Cluster-01 | F-10.1.2 | CMDB | Entry recorded after maintenance plan |
+| FW-Node-A | F-10.1.2 | Node management API | Currently active |
+| FW-Node-B | F-10.1.1 | Node management API | Currently standby |
+| FW-Node-B | F-10.1.2 | Pending boot image store | Image present but not active |
 
-Từ tình huống này, **không được gắn toàn cluster là “đã vá” chỉ vì node A đang chạy release mới**. Node B vẫn cần được đánh giá theo phiên bản đang chạy, vai trò failover và ma trận hỗ trợ nâng cấp của hãng.
+From this scenario, **do not mark the entire cluster as “patched” just because node A is running the new release**. Node B still must be evaluated by its running version, failover role, and the vendor's upgrade support matrix.
 
-Quy trình xử lý đề xuất:
+Recommended remediation workflow:
 
-1. Ghi nhận **hai tài sản node riêng** thuộc cluster; bổ sung hai trường running image và standby/next-boot image.
-2. Đối chiếu lịch sử change ticket, kết quả lần bảo trì, log reboot và tình trạng HA; đánh dấu version conflict giữa nguồn.
-3. Kiểm tra advisory áp dụng cho model, branch và tính năng có liên quan; không suy ra mức độ ảnh hưởng chỉ từ chênh lệch phiên bản.
-4. Trình nhóm vận hành/an ninh phương án xác minh và hoàn tất nâng cấp theo kế hoạch kiểm soát thay đổi, có kiểm tra tương thích HA và rollback.
-5. Sau thay đổi, đọc lại phiên bản **đang chạy trên cả hai node**, trạng thái đồng bộ, kết nối và quy tắc firewall; cập nhật inventory với timestamp và evidence ID.
+1. Record **two separate node assets** belonging to the cluster; add fields for both running image and standby/next-boot image.
+2. Cross-check change ticket history, maintenance outcomes, reboot logs, and HA state; flag the version conflict between sources.
+3. Check applicable advisories for the relevant model, branch, and features; do not infer impact solely from version differences.
+4. Submit a verification and upgrade-completion plan to the operations/security team under change control, including HA compatibility and rollback checks.
+5. After the change, read back the **running version on both nodes**, sync status, connectivity, and firewall rules; update the inventory with timestamp and evidence ID.
 
-Đầu ra mong đợi là một danh mục phản ánh **trạng thái thực tế của từng node**, cùng quyết định rủi ro, người phụ trách, hạn xử lý và chứng cứ rõ ràng.
+The expected output is a catalog reflecting the **actual state of each node**, along with risk decisions, responsible owners, deadlines, and clear evidence.
 
-## 10. Các sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Chỉ dùng bảng IP/hostname:** dễ bỏ sót thiết bị ảo, cluster member, node HA và module; cần asset ID cùng quan hệ logic–vật lý.
-- **Đồng nhất firmware với network OS:** bỏ qua bootloader, line card, BMC hoặc signature engine; cần dữ liệu theo từng thành phần.
-- **Tin vào bản khai báo CMDB cũ:** bản đã lên kế hoạch không nhất thiết là bản đang chạy; cần readback có timestamp.
-- **Coi version lớn hơn là an toàn hơn:** không xét nhánh phát hành, feature, advisory và compatibility; phải dùng ma trận hãng.
-- **Dùng SNMPv2c/community hoặc tài khoản quyền cao không cần thiết:** tăng rủi ro lộ thông tin và thay đổi ngoài ý muốn; ưu tiên kênh xác thực, mã hóa và tài khoản chỉ đọc.
-- **Tự động quét dải IP không có phạm vi kiểm soát:** có thể ảnh hưởng mạng nhạy cảm và gây nhiễu giám sát; phối hợp người phụ trách và đánh giá tải trước.
-- **Xóa thiết bị sau một lần timeout:** khiến tài sản không thấy tạm thời biến mất khỏi báo cáo; phân biệt unreachable, retired và unknown.
-- **Không lưu provenance:** khó chứng minh thông tin nào đã được dùng để quyết định thay đổi; cần giữ timestamp, source ID, raw evidence và người phê duyệt.
-- **Không kiểm tra sau nâng cấp hoặc failover:** inventory tưởng đã cập nhật trong khi node thực tế vẫn chạy bản cũ; luôn xác minh trạng thái sau thay đổi.
+- **Relying only on IP/hostname tables:** easily misses virtual appliances, cluster members, HA nodes, and modules; requires an asset ID and logical–physical relationships.
+- **Equating firmware with network OS:** overlooks bootloaders, line cards, BMCs, or signature engines; requires per-component data.
+- **Trusting stale CMDB entries:** planned versions are not necessarily running versions; requires timestamped readback.
+- **Assuming a higher version number is safer:** ignores release trains, features, advisories, and compatibility; must use vendor matrices.
+- **Using SNMPv2c/community strings or unnecessarily privileged accounts:** increases information disclosure and unintended change risks; prefer authenticated, encrypted channels and read-only accounts.
+- **Automatically scanning IP ranges without scope control:** can disrupt sensitive networks and generate monitoring noise; coordinate with owners and assess load beforehand.
+- **Deleting devices after a single timeout:** causes temporarily unseen assets to vanish from reports; distinguish unreachable, retired, and unknown.
+- **Not storing provenance:** makes it hard to prove which information supported a change decision; keep timestamps, source IDs, raw evidence, and approvers.
+- **Not verifying after upgrades or failovers:** inventory appears updated while a node actually still runs an older version; always verify state post-change.
 
-## 11. Checklist để tự đánh giá
+## 11. Self-Assessment Checklist
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to Answer |
 | --- | --- |
-| Phạm vi | Đã bao gồm router, switch, firewall, VPN, AP/controller, dịch vụ mạng, OOB và thiết bị ảo/cloud chưa? |
-| Định danh | Có asset ID ổn định, owner, vị trí, vai trò, zone và serial/resource ID phù hợp không? |
-| Phiên bản | Đã tách NOS, bootloader, firmware thành phần, running và next-boot image chưa? |
-| Chứng cứ | Có nguồn cụ thể, thời điểm quan sát, record gốc và trạng thái xác minh không? |
-| An toàn thu thập | Có phạm vi, quyền chỉ đọc, xác thực an toàn, rate limit và nhật ký truy cập không? |
-| Hòa giải | Có xử lý khác biệt giữa CMDB, controller và thiết bị thật không? |
-| Lỗ hổng | Có đối chiếu advisory theo model/feature/branch và trạng thái hỗ trợ của vendor không? |
-| Thay đổi | Sau nâng cấp/rollback/failover có readback và cập nhật bản ghi không? |
-| Độ phủ | Có cơ chế tìm thiết bị chưa quản lý và đo freshness/unknown/conflict không? |
-| Bàn giao | Có người xử lý, SLA/priority, ngoại lệ và kỳ đánh giá lại không? |
+| Scope | Does it include routers, switches, firewalls, VPNs, APs/controllers, network services, OOB, and virtual/cloud appliances? |
+| Identification | Are there stable asset IDs, owners, locations, roles, zones, and appropriate serials/resource IDs? |
+| Versions | Are NOS, bootloader, component firmware, running, and next-boot images separated? |
+| Evidence | Are there specific sources, observation timestamps, raw records, and verification statuses? |
+| Collection safety | Are there approved scope, read-only privileges, secure authentication, rate limits, and access logs? |
+| Reconciliation | Are discrepancies between CMDB, controller, and actual devices resolved? |
+| Vulnerabilities | Are advisories matched by model/feature/branch and vendor support status? |
+| Changes | After upgrades/rollbacks/failovers, is there readback and record updating? |
+| Coverage | Are there mechanisms to find unmanaged devices and measure freshness/unknown/conflict rates? |
+| Handoff | Are there assigned owners, SLAs/priorities, exceptions, and re-evaluation cycles? |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao địa chỉ IP quản trị hoặc hostname không nên là khóa duy nhất để định danh thiết bị mạng?
-2. Một firewall đã có image mới trên ổ đĩa nhưng đang chạy phiên bản cũ. Khi đối chiếu advisory cần dùng phiên bản nào?
-3. SNMPv3 có thể cung cấp những loại thông tin inventory nào? Vì sao không nên chỉ dựa trên `sysDescr`?
-4. Khi controller và CLI báo hai phiên bản khác nhau, nên cập nhật inventory theo nguyên tắc nào?
-5. Một bản vá được đánh dấu “fixed” trên một nhánh NOS. Ta cần xác minh những thông tin gì trước khi khuyến nghị áp dụng cho mọi thiết bị cùng hãng?
-6. Vì sao việc inventory đạt độ phủ 100% theo danh sách CMDB vẫn có thể bỏ sót tài sản?
-7. Nếu một node HA chưa khởi động vào image mới, inventory phải thể hiện trạng thái và mức độ chắc chắn thế nào?
+1. Why should a management IP address or hostname not be the sole unique key to identify a network device?
+2. A firewall has a new image on disk but is running an older version. Which version should be used when cross-referencing advisories?
+3. What types of inventory information can SNMPv3 provide? Why should you not rely solely on `sysDescr`?
+4. When a controller and CLI report two different versions, what principle should guide updating the inventory?
+5. A patch is marked “fixed” on one NOS branch. What details must we verify before recommending it across all devices from the same vendor?
+6. Why can an inventory achieving 100% coverage of the CMDB list still miss assets?
+7. If an HA node has not yet booted into a new image, how must the inventory represent its status and confidence level?
 
-**Gợi ý trả lời:** (1) Vì IP, hostname có thể thay đổi, dùng lại hoặc đại diện nhiều thành phần; sử dụng asset ID và identifier phù hợp. (2) Dùng **running version**, đồng thời lưu image chờ và kế hoạch chuyển đổi. (3) Có thể có model, serial, mô tả, revision theo module; nhiều MIB/agent không đầy đủ và sysDescr thiếu cấu trúc. (4) Lưu provenance của cả hai, xác minh active image, thời gian và ngữ cảnh trước khi phân xử. (5) Kiểm tra model, hardware rev, release train, feature, điều kiện ảnh hưởng và compatibility matrix. (6) CMDB có thể thiếu thiết bị ngoài quy trình hoặc chưa đăng ký; cần đối chiếu nguồn độc lập. (7) Ghi rõ running version từng node, next-boot image, nguồn, thời điểm và trạng thái review.
+**Answer hints:** (1) Because IPs and hostnames can change, be reused, or represent multiple components; use an asset ID and appropriate identifiers. (2) Use the **running version**, while also recording the staged image and transition plan. (3) It can provide model, serial, description, and per-module revisions; many MIBs/agents are incomplete and sysDescr lacks structure. (4) Store provenance for both, verify the active image, timestamps, and context before arbitrating. (5) Check model, hardware revision, release train, features, affected conditions, and compatibility matrix. (6) The CMDB may omit out-of-process or unregistered devices; reconcile with independent sources. (7) Explicitly record each node's running version, next-boot image, source, timestamp, and review status.
 
-**Ghi nhớ:** Inventory phục vụ hardening là một **nguồn dữ liệu có thể kiểm chứng và duy trì liên tục**, không phải danh sách thiết bị tạo một lần. Mỗi thiết bị, cluster và module cần được nhận diện chính xác; phiên bản phải phân biệt *đang chạy* với *đã cài hoặc dự kiến*; mọi quyết định vá lỗi, thay thế và giảm thiểu rủi ro phải dựa trên nguồn chứng cứ, tính tương thích và phạm vi ảnh hưởng thực tế.
+**Key takeaway:** Inventory for hardening is a **verifiable and continuously maintained data source**, not a one-time device list. Every device, cluster, and module must be accurately identified; versions must distinguish *running* from *staged or planned*; and all patching, replacement, and risk mitigation decisions must rely on evidence sources, compatibility, and actual impact scope.

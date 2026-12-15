@@ -1,102 +1,102 @@
-# Secure feature flag — Đặc tả yêu cầu bảo mật cho cờ tính năng
+# Secure feature flag — Security requirements specification for feature flags
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Feature flag là cơ chế quyết định hành vi của phần mềm bằng cấu hình, thường cho phép thay đổi mà không cần triển khai lại mã. Nhờ đó, nhóm phát triển có thể mở tính năng theo giai đoạn, thử nghiệm với một nhóm người dùng hoặc tạm dừng một nghiệp vụ khi có sự cố.
+A feature flag is a mechanism that decides software behavior through configuration, often enabling changes without redeploying code. This lets development teams roll out features in stages, experiment with a user group, or pause a business operation during an incident.
 
-Cơ chế này cũng tạo ra một đường điều khiển mới: người có quyền sửa flag có thể làm thay đổi hành vi production gần như ngay lập tức. Một flag đặt sai giá trị, áp dụng nhầm môi trường hoặc được đánh giá từ dữ liệu không đáng tin cậy có thể mở tính năng cho sai đối tượng, làm mất biện pháp kiểm soát hoặc kéo dài sự cố.
+This mechanism also introduces a new control plane: anyone authorized to edit flags can alter production behavior almost immediately. A misconfigured flag, one applied to the wrong environment, or one evaluated from untrusted data can expose features to the wrong audience, disable controls, or prolong an incident.
 
-Trong chương **Configuration security**, mục tiêu của bài học là chuyển các rủi ro đó thành yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng. Nội dung nối yêu cầu với mô hình đe dọa, thiết kế, phân quyền, dữ liệu, logging, phục hồi và các phép kiểm thử trong vòng đời phát triển.
+In the **Configuration security** chapter, this lesson aims to turn those risks into concrete, measurable, and verifiable security requirements. The material connects requirements to threat modeling, design, authorization, data, logging, recovery, and verification tests across the development lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt cờ phát hành, cờ thử nghiệm và cờ dừng nghiệp vụ.
-- Xác định ai được sửa flag, dữ liệu nào được dùng để đánh giá và nơi quyết định phải được thực thi.
-- Đặc tả giá trị an toàn khi thiếu cấu hình, cấu hình lỗi hoặc dịch vụ quản lý flag không truy cập được.
-- Viết tiêu chí kiểm chứng cho thay đổi cấu hình, cache, kill switch và khôi phục.
-- Quản lý vòng đời flag để giảm cấu hình thừa và tránh tái kích hoạt đường mã đã lỗi thời.
+- Distinguish release flags, experiment flags, and operational kill switches.
+- Identify who may edit flags, which data may be used for evaluation, and where decisions must be enforced.
+- Specify safe values when configuration is missing, malformed, or the flag management service is unreachable.
+- Write verification criteria for configuration changes, caching, kill switches, and recovery.
+- Manage flag lifecycles to reduce dead configuration and avoid re-activating obsolete code paths.
 
-Các ngưỡng thời gian và giá trị trong ví dụ là giả định của một hệ thống minh họa. Khi áp dụng, cần chọn lại theo rủi ro, kiến trúc và năng lực thực tế của hệ thống.
+The time thresholds and values in examples are assumptions of an illustrative system. When applying them, re-select values based on risk, architecture, and real system capabilities.
 
-## 2. Feature flag nằm ở đâu trong mô hình tin cậy?
+## 2. Where do feature flags sit in the trust model?
 
-### 2.1. Ba loại flag có mục đích khác nhau
+### 2.1. Three flag types with distinct purposes
 
-| Loại | Ví dụ | Điều cần đặc tả |
+| Type | Example | What must be specified |
 | --- | --- | --- |
-| Cờ phát hành | Bật giao diện checkout mới cho 10% khách hàng | Đối tượng, môi trường, nhánh mặc định và điều kiện tăng tỷ lệ |
-| Cờ thử nghiệm | So sánh hai cách trình bày danh sách sản phẩm | Cách phân nhóm, dữ liệu thu thập và giới hạn ảnh hưởng |
-| Cờ vận hành hoặc kill switch | Dừng tạo lệnh hoàn tiền mới | Quyền kích hoạt, độ trễ có hiệu lực, tác động với công việc đang chạy và cách mở lại |
+| Release flag | Enable new checkout UI for 10% of customers | Audience, environment, default branch, and rollout-increase conditions |
+| Experiment flag | Compare two product-list layouts | Grouping method, collected data, and blast-radius limits |
+| Operational flag or kill switch | Stop creating new refund orders | Activation authority, effective latency, impact on in-flight work, and re-enabling conditions |
 
-Một cờ phát hành không tự trở thành cơ chế phân quyền. Nếu một người dùng không được hoàn tiền, việc họ thuộc nhóm được bật giao diện hoàn tiền không tạo thêm quyền đó.
+A release flag does not itself become an authorization mechanism. If a user is not permitted to issue refunds, belonging to the group with the refund UI flag enabled does not grant that permission.
 
-Các kiểm soát nền tảng như xác thực, quyền trên tài nguyên, ràng buộc tenant, xác minh đầu vào và tính toàn vẹn giao dịch phải được thực thi độc lập. Không thiết kế một flag có thể bỏ qua những kiểm soát bắt buộc này.
+Foundational controls such as authentication, resource permissions, tenant isolation, input validation, and transaction integrity must be enforced independently. Never design a flag that can bypass these mandatory controls.
 
-Có thể dùng flag để triển khai một biện pháp tăng cường, chẳng hạn yêu cầu rà soát bổ sung cho giao dịch rủi ro cao. Khi tắt biện pháp tăng cường, các kiểm soát tối thiểu đã được phê duyệt vẫn phải tồn tại.
+A flag may be used to deploy an enhanced safeguard, such as requiring extra review for high-risk transactions. When turning off the enhanced safeguard, the approved baseline controls must still remain intact.
 
-### 2.2. Control plane và đường thực thi
+### 2.2. Control plane and execution path
 
-Hệ thống flag thường có hai phần:
+Flag systems typically have two parts:
 
-- **Control plane:** nơi tạo flag, sửa targeting rule, phê duyệt và xuất bản cấu hình.
-- **Đường đánh giá và thực thi:** nơi ứng dụng nhận cấu hình, đánh giá ngữ cảnh và quyết định cho phép một nhánh xử lý.
+- **Control plane:** where flags are created, targeting rules edited, approved, and configurations published.
+- **Evaluation and enforcement path:** where applications receive configuration, evaluate context, and decide whether to allow a code branch.
 
-Ngoài ra còn có kho cấu hình, cache, SDK, pipeline đồng bộ và hệ thống audit. Mỗi thành phần đều có thể làm kết quả khác với ý định của người vận hành.
+There are also configuration stores, caches, SDKs, sync pipelines, and audit systems. Each component can make the outcome differ from the operator's intent.
 
 ```mermaid
 flowchart LR
-    O["Người vận hành có danh tính"] --> C["Control plane: quyền và phê duyệt"]
-    C --> V["Kiểm tra schema, môi trường và phiên bản"]
-    V --> P["Xuất bản snapshot cấu hình"]
-    P --> E["SDK hoặc evaluator phía máy chủ"]
-    E --> G["Điểm kiểm soát trước hành động nghiệp vụ"]
-    U["Request người dùng"] --> A["Xác thực và phân quyền độc lập"]
+    O["Authenticated operator"] --> C["Control plane: permissions and approvals"]
+    C --> V["Validate schema, environment, and version"]
+    V --> P["Publish configuration snapshot"]
+    P --> E["Server-side SDK or evaluator"]
+    E --> G["Enforcement point before business action"]
+    U["User request"] --> A["Independent authentication and authorization"]
     A --> G
-    G --> B["Nghiệp vụ và ràng buộc dữ liệu"]
+    G --> B["Business logic and data constraints"]
     C --> L["Audit log"]
-    E --> M["Metric độ mới và lỗi đánh giá"]
+    E --> M["Freshness and evaluation-error metrics"]
     G --> L
 ```
 
-Sơ đồ cần được cụ thể hóa bằng thông tin: workload nào được đọc môi trường nào, snapshot nào đang có hiệu lực và khi nào ứng dụng phải ngừng dùng một cấu hình cũ.
+The diagram must be made concrete with specifics: which workloads may read which environments, which snapshot is active, and when an application must stop using an old configuration.
 
-### 2.3. Tài sản và đe dọa tiêu biểu
+### 2.3. Representative assets and threats
 
-| Tài sản | Đe dọa | Hậu quả |
+| Asset | Threat | Consequence |
 | --- | --- | --- |
-| Quyền sửa cấu hình production | Tài khoản quản trị bị chiếm hoặc cấp quyền quá rộng | Bật tính năng nhạy cảm, đổi targeting hoặc vô hiệu hóa biện pháp tăng cường |
-| Ngữ cảnh đánh giá | Client tự gửi tenant, role hoặc mã nhóm đặc quyền | Tính năng được mở cho sai đối tượng |
-| Bản cấu hình phân phối | Sửa, thay môi trường hoặc phát lại phiên bản cũ | Ứng dụng dùng chính sách sai dù bản cấu hình có định dạng hợp lệ |
-| Cache và fallback | Lỗi provider làm ứng dụng dùng giá trị cho phép | Tiếp tục thực hiện nghiệp vụ đã cần dừng |
-| Credential SDK | Credential phía máy chủ bị đưa vào trình duyệt | Đọc cấu hình hoặc truy cập dịch vụ vượt phạm vi |
-| Audit và telemetry | Ghi toàn bộ ngữ cảnh người dùng | Rò rỉ dữ liệu cá nhân hoặc secret |
-| Vòng đời flag | Flag hết mục đích vẫn điều khiển mã production | Tái kích hoạt nhánh chưa còn được duy trì hoặc kiểm thử |
+| Production config edit privileges | Admin account compromised or overly broad grants | Enabling sensitive features, altering targeting, or disabling enhanced controls |
+| Evaluation context | Client sends its own tenant, role, or privileged group code | Feature opened to the wrong audience |
+| Distributed config artifact | Tampering, swapping environments, or replaying an old version | App applies wrong policy despite valid config format |
+| Cache and fallback | Provider outage causes app to use a permissive value | Continuing business operations that needed to stop |
+| SDK credentials | Server-side credential exposed to the browser | Reading configurations or accessing services out of scope |
+| Audit and telemetry | Logging entire user context | Leaking personal data or secrets |
+| Flag lifecycle | Expired flags still control production code | Reactivating unmaintained or untested branches |
 
-Mô hình đe dọa cần xét cả lỗi vô ý. Nhập nhầm môi trường hoặc hiểu ngược ý nghĩa boolean cũng có thể tạo tác động tương tự hành vi tấn công.
+The threat model must also consider unintentional mistakes. Selecting the wrong environment or inverting a boolean's meaning can create impact similar to an attack.
 
-## 3. Mô tả một flag như một đối tượng bảo mật
+## 3. Describing a flag as a security object
 
-Trước khi viết điều kiện `if`, cần có hồ sơ cho flag. Một tên và một giá trị boolean là chưa đủ.
+Before writing an `if` condition, create a profile for the flag. A name and a boolean value are not enough.
 
-| Thuộc tính | Nội dung cần xác định |
+| Attribute | Content to specify |
 | --- | --- |
-| Định danh và ý nghĩa | Flag điều khiển chính xác hành vi nào, giá trị nào mang nghĩa cho phép |
-| Loại và mức ảnh hưởng | Phát hành, thử nghiệm hay vận hành; có ảnh hưởng dữ liệu hoặc tài chính không |
-| Chủ sở hữu | Nhóm nghiệp vụ, nhóm kỹ thuật và người chịu trách nhiệm khi có sự cố |
-| Phạm vi | Môi trường, dịch vụ, tenant, khu vực hoặc tập đối tượng |
-| Nguồn dữ liệu đánh giá | Thuộc tính nào đáng tin cậy, lấy từ đâu |
-| Vị trí thực thi | Backend, worker, gateway hay chỉ giao diện |
-| Giá trị khi lỗi | Thiếu flag, sai kiểu, quá hạn, timeout và chưa tải được cấu hình |
-| Độ mới | Thời gian được phép dùng snapshot và cách phát hiện hết hạn |
-| Quyền thay đổi | Ai được tạo, sửa, xuất bản, bật lại hoặc dùng quyền khẩn cấp |
-| Audit và cảnh báo | Sự kiện nào được lưu, ai nhận cảnh báo và trong bao lâu |
-| Vòng đời | Ngày đánh giá lại, điều kiện loại bỏ và cách xử lý ứng dụng cũ |
+| Identifier and meaning | Exact behavior controlled by the flag, and which value means allowed |
+| Type and impact level | Release, experiment, or operational; any data or financial impact |
+| Owner | Business team, engineering team, and incident responder |
+| Scope | Environment, service, tenant, region, or target group |
+| Evaluation data source | Which attributes are trusted and where they come from |
+| Enforcement location | Backend, worker, gateway, or UI only |
+| Failure value | Absent flag, wrong type, expired, timeout, and config not yet loaded |
+| Freshness | Allowed snapshot usage duration and expiration detection method |
+| Change permissions | Who may create, edit, publish, re-enable, or use emergency privileges |
+| Audit and alerting | Which events are stored, who receives alerts, and retention |
+| Lifecycle | Review date, removal conditions, and handling of older app versions |
 
-Ví dụ hồ sơ rút gọn:
+Abbreviated profile example:
 
 ```yaml
 key: refund_creation_allowed
-purpose: Cho phép tiếp nhận lệnh hoàn tiền mới sau khi đã kiểm tra quyền
+purpose: Allow accepting new refund orders after authorization checks
 kind: operational
 owner: payments-platform
 environment: production
@@ -107,176 +107,176 @@ maxSnapshotAgeSeconds: 30
 reviewDate: "2027-01-15"
 ```
 
-Đây là schema minh họa cho hồ sơ yêu cầu, không phải cấu hình dùng trực tiếp cho mọi sản phẩm flag. Việc ghi `maxSnapshotAgeSeconds` không tự tạo ra cơ chế hết hạn; SDK hoặc lớp bao phải thực thi và được kiểm thử.
+This is an illustrative schema for a requirement profile, not a configuration directly usable across all flag products. Writing `maxSnapshotAgeSeconds` does not automatically create an expiration mechanism; the SDK or wrapper must enforce and test it.
 
-Một flag dạng “bắt buộc rà soát bổ sung” có thể có giá trị an toàn là `true`. Vì vậy, không áp dụng quy tắc “lỗi thì trả false” cho tất cả flag. Cần xác định **hành vi an toàn**, sau đó mới chọn giá trị biểu diễn.
+A flag such as "require additional review" may have a safe value of `true`. Therefore, do not apply a blanket "return false on error" rule to all flags. Identify the **safe behavior** first, then select the representing value.
 
-## 4. Đặc tả quyền quản trị và kiểm soát thay đổi
+## 4. Specifying administrative permissions and change control
 
-### 4.1. Phân quyền theo hành động và phạm vi
+### 4.1. Permissions by action and scope
 
-Tối thiểu cần phân biệt quyền đọc, đề xuất, sửa quy tắc, xuất bản, kích hoạt khẩn cấp và quản lý credential. Phạm vi quyền cần xét môi trường và nhóm flag.
+At minimum, distinguish read, propose, edit rules, publish, emergency activation, and credential management permissions. Permission scopes must account for environments and flag groups.
 
-Ví dụ:
+Example:
 
-- Lập trình viên được đề xuất thay đổi flag production của dịch vụ mình sở hữu.
-- Người có vai trò phát hành được xuất bản thay đổi trong phạm vi đã được cấp.
-- Với flag có tác động tài chính, người đề xuất và người phê duyệt là hai danh tính khác nhau.
-- Danh tính ứng dụng chỉ được đọc hoặc đánh giá cấu hình cần thiết, không được sửa.
-- Credential môi trường thử nghiệm không được đọc hoặc sửa cấu hình production.
-- Quyền khẩn cấp phải có phạm vi hẹp, thời hạn và dấu vết sử dụng.
+- Developers may propose production flag changes for services they own.
+- Release roles may publish changes within their granted scope.
+- For flags with financial impact, proposer and approver must be two distinct identities.
+- Application identities may only read or evaluate needed configs, not edit them.
+- Test environment credentials must not read or edit production configs.
+- Emergency privileges must have narrow scope, time limits, and usage trails.
 
-Yêu cầu mẫu:
+Example requirement:
 
-> **FF-ADM-01:** Với mọi thao tác xuất bản thay đổi cho flag tác động cao ở production, control plane phải xác minh quyền theo môi trường và nhóm flag, đồng thời kiểm tra phê duyệt gắn với đúng phiên bản thay đổi. Chỉnh sửa sau phê duyệt phải làm phê duyệt cũ mất hiệu lực.
+> **FF-ADM-01:** For every publish operation on a high-impact production flag, the control plane must verify permissions by environment and flag group, and verify approval bound to the exact change version. Edits after approval must invalidate the prior approval.
 
-Tiêu chí chấp nhận gồm: người chỉ có quyền đọc không sửa được qua API; người có quyền staging không xuất bản production; người đề xuất không tự phê duyệt; nội dung đã sửa không được dùng lại phê duyệt của nội dung trước.
+Acceptance criteria include: read-only users cannot edit via API; staging-authorized users cannot publish production; proposers cannot self-approve; edited content cannot reuse approval from earlier content.
 
-Không chỉ kiểm tra nút trên giao diện. API quản trị, pipeline tự động và tài khoản dịch vụ cũng phải chịu cùng chính sách phù hợp.
+Do not check only UI buttons. Administrative APIs, automated pipelines, and service accounts must also be subject to matching policies.
 
-### 4.2. Xuất bản có phiên bản và tránh ghi đè
+### 4.2. Versioned publishing and preventing overwrites
 
-Hai người cùng sửa flag có thể vô tình ghi đè thay đổi của nhau. Yêu cầu nên quy định optimistic concurrency hoặc cơ chế tương đương: thao tác cập nhật phải khai báo phiên bản gốc; nếu cấu hình đã thay đổi, hệ thống từ chối và yêu cầu đánh giá lại.
+Two people editing a flag concurrently can accidentally overwrite each other's changes. Requirements should stipulate optimistic concurrency or an equivalent mechanism: updates must declare the base version; if configuration changed, the system rejects and requires re-evaluation.
 
-Phê duyệt cần gắn với nội dung có thể nhận diện chính xác, chẳng hạn revision hoặc digest của bản thay đổi. Bản xem trước phải thể hiện giá trị trước/sau, môi trường, targeting, dependency và nhóm đối tượng bị ảnh hưởng.
+Approvals must bind to precisely identifiable content, such as a revision or digest of the change. Previews must display before/after values, environment, targeting, dependencies, and affected target groups.
 
-Đối với một tập flag phụ thuộc nhau, có thể cần xuất bản bằng snapshot nguyên tử. Không cho phép ứng dụng nhìn thấy nửa cấu hình mới và nửa cấu hình cũ nếu trạng thái hỗn hợp có thể vi phạm yêu cầu nghiệp vụ.
+For a set of interdependent flags, atomic snapshot publishing may be necessary. Do not let applications see half new config and half old config if a mixed state could violate business requirements.
 
-### 4.3. Đường khẩn cấp
+### 4.3. Emergency path
 
-Việc dừng nhanh một nghiệp vụ và việc bật lại không nhất thiết có cùng quy trình:
+Quickly halting a business operation and re-enabling it need not share the exact same workflow:
 
-- Dừng nghiệp vụ nguy hiểm có thể được trao cho người trực vận hành trong phạm vi đã phê duyệt.
-- Bật lại cần bằng chứng nguyên nhân đã được xử lý và điều kiện phục hồi đã đạt.
-- Mọi thao tác khẩn cấp phải có danh tính, lý do, ticket hoặc mã sự cố và audit.
-- Hết hạn quyền khẩn cấp không được tự đảo trạng thái flag để mở lại nghiệp vụ.
-- Nếu control plane không truy cập được, phải có đường ứng phó thay thế phù hợp với kiến trúc, được giới hạn và diễn tập trước.
+- Halting a dangerous operation may be granted to on-call operators within approved scope.
+- Re-enabling requires evidence that the root cause is resolved and recovery conditions are met.
+- Every emergency action requires identity, reason, ticket or incident ID, and audit.
+- Emergency privilege expiration must not automatically flip flag state to reopen the operation.
+- If the control plane is unreachable, a fallback response suited to the architecture must exist, be bounded, and be drilled beforehand.
 
-Quy trình khẩn cấp phải được xác định trước sự cố. Một tài khoản quản trị dùng chung không cung cấp được trách nhiệm cá nhân đáng tin cậy.
+Emergency procedures must be defined prior to incidents. A shared admin account does not provide reliable individual accountability.
 
-## 5. Bảo vệ cấu hình, targeting và dữ liệu
+## 5. Protecting configuration, targeting, and data
 
-### 5.1. Tính toàn vẹn, nguồn gốc và độ mới
+### 5.1. Integrity, provenance, and freshness
 
-Ứng dụng phải nhận cấu hình từ nguồn được phê duyệt qua kênh có xác thực và bảo vệ đường truyền. Credential cần giới hạn theo chức năng, môi trường và workload; credential có quyền quản trị không được dùng cho SDK chỉ đọc.
+Applications must receive configuration from an approved source over an authenticated, transport-protected channel. Credentials must be scoped by function, environment, and workload; administrative credentials must not be used for read-only SDKs.
 
-Nếu kiến trúc phân phối snapshot qua cache, file hoặc kênh không được tin cậy hoàn toàn, có thể cần thêm chữ ký của snapshot. Khi đó phải đặc tả:
+If the architecture distributes snapshots via caches, files, or partially untrusted channels, snapshot signing may be needed. In that case, specify:
 
-- Nội dung được ký, định dạng và thuật toán được chấp nhận.
-- Nguồn khóa tin cậy và cách xoay vòng hoặc thu hồi.
-- Ràng buộc ứng dụng, môi trường và định danh tập cấu hình.
-- Phiên bản, thời điểm phát hành, thời điểm hết hiệu lực và chính sách chống phát lại.
-- Hành vi khi sai chữ ký, sai môi trường, quá hạn hoặc không biết khóa.
+- Signed content, format, and accepted algorithms.
+- Trusted key source and rotation/revocation method.
+- Binding to application, environment, and config set identifier.
+- Version, issuance time, expiration time, and anti-replay policy.
+- Behavior on invalid signature, wrong environment, expiration, or unknown key.
 
-Chữ ký hợp lệ chỉ chứng minh nội dung được chủ thể giữ khóa ký. Nó không tự chứng minh đây là cấu hình mới nhất. Một snapshot cũ vẫn có thể có chữ ký đúng.
+A valid signature proves only that the content came from the signing-key holder. It does not prove this is the latest configuration. An old snapshot can still have a valid signature.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> **FF-CFG-01:** Ứng dụng không được áp dụng snapshot sai nguồn, sai môi trường, sai kiểu dữ liệu hoặc vi phạm chính sách độ mới. Snapshot bị từ chối không được thay thế snapshot đang được chấp nhận; ứng dụng áp dụng chính sách fallback tương ứng khi cấu hình hiện tại không còn được phép sử dụng.
+> **FF-CFG-01:** The application must not apply snapshots with wrong source, wrong environment, wrong data type, or violating the freshness policy. Rejected snapshots must not replace the currently accepted snapshot; the application applies the corresponding fallback policy when current configuration is no longer permitted for use.
 
-Nếu dùng revision tăng dần trong cùng một chuỗi cấu hình, rollback nên được xuất bản thành revision mới chứa giá trị đã được lựa chọn lại. Không đơn giản tải một revision cũ rồi tắt kiểm tra chống phát lại.
+If using monotonically increasing revisions in one config stream, rollbacks should be published as a new revision containing the re-selected values rather than loading an old revision and turning off anti-replay checks.
 
-Với kiểm tra thời gian, cần xác định nguồn thời gian và giới hạn sai lệch đồng hồ. Tải lại cùng một snapshot hết hạn không được làm nó trở thành mới bằng cách đặt lại thời điểm nhận ở local cache. Nếu sản phẩm flag không cung cấp thuộc tính cần thiết, phải xây dựng cơ chế thay thế hoặc ghi nhận giới hạn thực tế, không tuyên bố bảo đảm chưa thể thực thi.
+For time checks, specify the time source and clock-skew limits. Reloading the same expired snapshot must not make it fresh by resetting the local cache receipt timestamp. If the flag product lacks required attributes, build an alternative mechanism or record the real limitation rather than claiming unenforceable guarantees.
 
-### 5.2. Targeting dùng ngữ cảnh đáng tin cậy
+### 5.2. Targeting using trusted context
 
-Backend phải tạo ngữ cảnh đánh giá từ danh tính và dữ liệu đã được xác minh. Không tin trực tiếp các trường client gửi lên như `tenantId`, `isAdmin`, `plan` hoặc `internalUser`.
+Backends must build evaluation context from verified identity and data. Never directly trust client-sent fields such as `tenantId`, `isAdmin`, `plan`, or `internalUser`.
 
-Yêu cầu mẫu:
+Example requirement:
 
-> **FF-CTX-01:** Khi đánh giá flag phía máy chủ theo tenant hoặc quyền sử dụng sản phẩm, tenant và gói dịch vụ phải được lấy từ ngữ cảnh xác thực và nguồn dữ liệu phía máy chủ. Giá trị tương ứng trong request không được ghi đè các thuộc tính này.
+> **FF-CTX-01:** When evaluating server-side flags by tenant or product entitlement, tenant and service plan must be taken from the authenticated context and server-side data sources. Corresponding values in the request must not override these attributes.
 
-Một người dùng có thể thuộc nhiều tenant; hệ thống vẫn phải xác minh quyền đối với tenant đang thao tác. Việc flag đã bật cho tenant không chứng minh người dùng hiện tại là thành viên hợp lệ.
+A user may belong to multiple tenants; the system must still verify permissions for the active tenant. That a flag is enabled for a tenant does not prove the current user is a valid member.
 
-Phân nhóm theo tỷ lệ phần trăm thường chỉ tạo tính ổn định cho rollout. Nếu người dùng tự chọn khóa phân nhóm, họ có thể thử nhiều giá trị để vào nhóm mong muốn. Không dùng tỷ lệ rollout làm bằng chứng cấp quyền hoặc làm cách bảo vệ một tính năng bí mật.
+Percentage rollouts typically provide stability only for gradual release. If users can choose their own bucketing key, they can try many values to enter the desired group. Never use rollout percentages as proof of authorization or to protect a secret feature.
 
-### 5.3. Client-side flag và thông tin nhạy cảm
+### 5.3. Client-side flags and sensitive information
 
-Flag phía trình duyệt hoặc ứng dụng di động có thể hỗ trợ giao diện, nhưng client nằm ngoài ranh giới tin cậy của backend. Người dùng có thể sửa local storage, request hoặc mã thực thi để bật nút.
+Browser or mobile-app flags can assist UI rendering, but clients sit outside the backend trust boundary. Users can modify local storage, requests, or executable code to toggle switches.
 
-Do đó:
+Therefore:
 
-- Backend phải tự xác thực, phân quyền và kiểm tra điều kiện nghiệp vụ cho mọi hành động nhạy cảm.
-- Credential dùng ở client chỉ được có khả năng phù hợp với việc công khai; không nhúng server secret.
-- Không đưa secret, mật khẩu, token nội bộ hoặc logic quyết định quyền nhạy cảm vào giá trị flag.
-- Chỉ phân phối metadata cần thiết; danh sách targeting có thể làm lộ khách hàng, nhóm thử nghiệm hoặc kế hoạch sản phẩm.
-- Với mobile offline, không cam kết dừng từ xa ngay lập tức nếu thiết bị không kết nối. Các tác động phía máy chủ vẫn phải chịu kiểm soát của máy chủ.
+- The backend must independently authenticate, authorize, and verify business conditions for every sensitive action.
+- Client credentials may hold only capabilities appropriate for public exposure; never embed server secrets.
+- Never place secrets, passwords, internal tokens, or sensitive authorization logic into flag values.
+- Distribute only necessary metadata; targeting lists can leak customers, test groups, or product plans.
+- For offline mobile, never promise instant remote kill when devices are disconnected. Server-side effects must still remain under server control.
 
-Đối với nhà cung cấp flag bên ngoài, cần đặc tả trường ngữ cảnh được gửi, mục đích, quyền truy cập, thời hạn lưu và cơ chế xóa. Dùng mã giả danh hoặc băm định danh không tự làm dữ liệu trở thành ẩn danh; vẫn cần đánh giá khả năng liên kết và tái nhận diện.
+For external flag providers, specify transmitted context fields, purpose, access permissions, retention, and deletion mechanisms. Using pseudonymous IDs or hashing identifiers does not automatically render data anonymous; evaluate linkability and re-identification risk.
 
-## 6. Fallback, cache và kill switch
+## 6. Fallback, cache, and kill switches
 
-### 6.1. Xác định hành vi cho từng trạng thái lỗi
+### 6.1. Defining behavior for each failure state
 
-Hành vi an toàn cần được quy định riêng cho từng flag và từng tình huống, thay vì để SDK tự chọn một default ngầm.
+Safe behavior must be specified per flag and per scenario, rather than letting an SDK choose an implicit default.
 
-| Trạng thái | Ví dụ yêu cầu cho cờ cho phép tạo hoàn tiền |
+| State | Example requirement for refund-creation flag |
 | --- | --- |
-| Ứng dụng vừa khởi động, chưa có cấu hình hợp lệ | Không tiếp nhận lệnh hoàn tiền mới |
-| Flag không tồn tại hoặc sai kiểu | Không tiếp nhận; phát tín hiệu lỗi cấu hình |
-| Provider tạm lỗi, snapshot còn trong thời hạn cho phép | Chỉ dùng snapshot nếu chính sách của flag cho phép |
-| Snapshot vượt giới hạn độ mới | Không tiếp nhận; không kéo dài tuổi cache bằng một lần đọc local |
-| Nhận snapshot sai chữ ký hoặc sai môi trường | Từ chối snapshot; chỉ tiếp tục dùng bản cũ nếu bản đó vẫn hợp lệ và còn hạn |
-| Evaluator gặp exception | Không biến lỗi thành giá trị cho phép |
-| Worker nhận lại công việc sau gián đoạn | Kiểm tra chính sách áp dụng cho công việc chờ trước khi tạo tác động mới |
+| App just started, no valid config yet | Do not accept new refund orders |
+| Flag does not exist or mistyped | Do not accept; emit config error signal |
+| Provider temporary error, snapshot within allowed lifetime | Use snapshot only if the flag's policy permits |
+| Snapshot exceeds freshness limit | Do not accept; do not extend cache age with a local read |
+| Snapshot has bad signature or wrong environment | Reject snapshot; keep old version only if still valid and unexpired |
+| Evaluator throws exception | Do not turn an error into an allow value |
+| Worker picks up work after interruption | Check policy applying to queued work before creating new side effects |
 
-Với một cờ chỉ thay đổi giao diện, tiếp tục dùng bản đã biết tốt có thể phù hợp. Với cờ dừng nghiệp vụ có tác động tài chính, tiếp tục cho phép vô thời hạn khi mất kết nối sẽ làm mất mục đích của kill switch.
+For a flag changing only UI appearance, continuing with the last known good config may fit. For an operational kill switch with financial impact, continuing to allow indefinitely on disconnect defeats the purpose of the kill switch.
 
-Yêu cầu không nên ghi “luôn dùng cấu hình tốt gần nhất” mà thiếu thời hạn và giới hạn nghiệp vụ. Tương tự, fail closed cần được định nghĩa theo hành động: chặn tác động mới nhưng vẫn cho phép quan sát, điều tra và đối soát khi phù hợp.
+Requirements should not state "always use the last known good configuration" without lifetimes and business bounds. Similarly, fail closed must be defined by action: block new side effects while still permitting observation, investigation, and reconciliation when appropriate.
 
-### 6.2. Độ trễ có hiệu lực phải đo ở nơi thực thi
+### 6.2. Effective latency must be measured at the enforcement point
 
-Giả sử yêu cầu ví dụ là:
+Suppose the example requirement is:
 
-> **FF-KILL-01:** Sau khi lệnh dừng được control plane xác nhận có hiệu lực, mọi instance đang phục vụ và còn kết nối phải ngừng chấp nhận lệnh hoàn tiền mới trong tối đa 30 giây. Instance không lấy được cấu hình mới phải ngừng chấp nhận khi cấu hình đang dùng hết giới hạn độ mới 30 giây.
+> **FF-KILL-01:** After the stop command is confirmed effective by the control plane, all serving and connected instances must stop accepting new refund orders within at most 30 seconds. Instances unable to fetch new configuration must stop accepting when their active configuration hits the 30-second freshness limit.
 
-Để yêu cầu này khả thi, phải ràng buộc cách xuất bản, độ trễ phân phối, chu kỳ polling hoặc push, cache ở các tầng và sai lệch thời gian. Không chỉ đặt polling 30 giây rồi kết luận mục tiêu 30 giây đã đạt.
+To make this requirement feasible, constrain publishing method, distribution latency, polling or push intervals, multi-layer caches, and clock skew. Do not merely set a 30-second polling interval and conclude the 30-second target is met.
 
-Cần đo thời gian từ mốc xác nhận có hiệu lực tới quyết định tại API hoặc worker. Đối với instance mất kết nối, cần kiểm tra thời điểm hết hạn thực sự. Giới hạn độ mới cũng phải bao gồm sai lệch đồng hồ và quy tắc của nguồn cấp cấu hình.
+Measure from the confirmation-effective timestamp to decisions at the API or worker. For disconnected instances, test actual expiration timing. Freshness bounds must also include clock skew and config-source rules.
 
-Dashboard hiển thị “flag đã tắt” mới phản ánh control plane. Muốn xác nhận tác động, cần quan sát revision và hành vi của các instance đang phục vụ, bao gồm tiến trình vừa scale out, vừa restart hoặc bị phân vùng mạng.
+A dashboard showing "flag disabled" reflects only the control plane. To confirm impact, observe revisions and behavior of serving instances, including recently scaled-out, restarted, or network-partitioned processes.
 
-### 6.3. Định nghĩa phạm vi của “dừng”
+### 6.3. Defining the scope of "stop"
 
-Một kill switch có thể chỉ chặn tiếp nhận request mới, hoặc còn cần chặn worker tạo tác động từ hàng đợi. Hai phạm vi này khác nhau.
+A kill switch may block only accepting new requests, or may also need to stop workers from creating side effects from queues. These two scopes differ.
 
-Đặc tả cần phân loại:
+The specification must classify:
 
-- **Request mới:** kiểm tra ở cửa vào trước khi ghi nhận thao tác được phép.
-- **Công việc đang chờ:** kiểm tra lại trước tác động nhạy cảm nếu chính sách yêu cầu dừng cả backlog.
-- **Công việc đang chạy:** xác định điểm có thể hủy và trạng thái chuyển tiếp.
-- **Tác động đã xảy ra ở hệ thống ngoài:** không giả định có thể đảo ngược bằng việc tắt flag; cần đối soát hoặc quy trình bù.
-- **Các đường khác:** batch, lịch chạy tự động, công cụ hỗ trợ và API nội bộ cũng phải tuân theo cùng phạm vi.
+- **New requests:** check at the entry gate before recording the permitted operation.
+- **Queued work:** re-check before sensitive side effects if policy requires halting the backlog.
+- **In-flight work:** identify cancellation points and transitional states.
+- **Side effects already occurred in external systems:** do not assume toggling a flag reverses them; require reconciliation or compensation workflows.
+- **Other paths:** batches, scheduled jobs, support tools, and internal APIs must obey the same scope.
 
-Có khoảng thời gian giữa lúc đánh giá flag và lúc tác động xảy ra. Nếu yêu cầu yêu cầu ngăn mọi tác động sau một mốc cắt chính xác, một lần đọc flag ở đầu request là chưa đủ. Cần cơ chế điều phối hoặc kiểm tra quyền thực thi tại điểm tác động có tính nhất quán phù hợp, đồng thời xét cả hệ thống bên ngoài.
+There is a gap between flag evaluation and when side effects occur. If requirements demand stopping all side effects past a precise cutoff, a single flag read at request start is insufficient. Design coordination or execution-permit checks at the impact point with suitable consistency, while accounting for external systems.
 
-Ví dụ thực tế hơn có thể quy định: dừng tiếp nhận trong 30 giây, dừng worker bắt đầu tác động mới trong cùng thời hạn, còn các lời gọi đã gửi được hoàn tất và đối soát. Phạm vi đó phải được người sở hữu nghiệp vụ chấp nhận trước.
+A more realistic example might specify: stop intake within 30 seconds, stop workers from starting new side effects within the same deadline, while already-dispatched calls complete and are reconciled. That scope must be accepted beforehand by the business owner.
 
-### 6.4. Đánh giá nhất quán trong một quyết định
+### 6.4. Consistent evaluation within a single decision
 
-Một thao tác không nên đọc các flag phụ thuộc từ các revision khác nhau rồi kết hợp thành trạng thái chưa từng được phê duyệt. Có thể chụp một snapshot hợp lệ tại đầu quyết định nghiệp vụ, sử dụng nhất quán và ghi revision vào audit phù hợp.
+One operation should not read interdependent flags from different revisions and combine them into an unapproved state. A valid snapshot can be captured at the start of a business decision, used consistently, and its revision logged appropriately in audit.
 
-Tuy nhiên, snapshot đầu request không được dùng để bỏ qua yêu cầu kiểm tra kill switch tại điểm tác động. Thiết kế phải phân biệt tính nhất quán của quyết định và yêu cầu thu hồi khả năng thực thi.
+However, a request-start snapshot must not be used to bypass kill-switch checks at the side-effect point. Design must distinguish decision consistency from execution-capability revocation.
 
-## 7. Mẫu đặc tả và cách thực thi
+## 7. Specification templates and implementation
 
-### 7.1. Bộ yêu cầu mẫu
+### 7.1. Sample requirements set
 
-| ID | Yêu cầu | Rủi ro | Điểm thực thi | Tiêu chí chấp nhận |
+| ID | Requirement | Risk | Enforcement point | Acceptance criteria |
 | --- | --- | --- | --- | --- |
-| FF-ADM-01 | Phân quyền và phê duyệt gắn với đúng phiên bản thay đổi | Thay đổi trái phép hoặc đổi sau phê duyệt | Control plane | API từ chối sai vai trò, sai môi trường và phê duyệt không còn khớp |
-| FF-CFG-01 | Chỉ áp dụng cấu hình đúng nguồn, môi trường, schema và độ mới | Cấu hình giả, sai môi trường, phát lại | Bộ tải cấu hình | Snapshot sai hoặc quá hạn không được đưa vào evaluator |
-| FF-CTX-01 | Dùng tenant và thuộc tính đáng tin cậy | Tráo ngữ cảnh, mở chéo tenant | Backend | Request tự khai tenant hoặc gói dịch vụ không đổi được kết quả hợp lệ |
-| FF-BASE-01 | Flag không bỏ qua kiểm soát bảo mật bắt buộc | Truy cập trái phép khi bật tính năng | Domain service | Mọi nhánh flag đều từ chối người không có quyền |
-| FF-FALL-01 | Fallback được quy định và thực thi theo từng flag | Lỗi provider làm mở nghiệp vụ | Lớp bao evaluator | Thiếu key, sai kiểu, timeout và exception đều cho hành vi đã đặc tả |
-| FF-KILL-01 | Dừng trong thời hạn và phạm vi công việc đã định nghĩa | Tác động tiếp tục sau lệnh dừng | API, worker và cache | Đo được thời gian có hiệu lực ở instance kết nối và mất kết nối |
-| FF-DATA-01 | Chỉ gửi ngữ cảnh được cho phép và không chứa secret | Lộ dữ liệu qua nhà cung cấp | SDK và pipeline telemetry | Kiểm tra payload thực tế và log không có trường cấm |
-| FF-AUD-01 | Audit đầy đủ thay đổi nhạy cảm và phát cảnh báo | Không điều tra được hoặc không phát hiện lạm dụng | Control plane và observability | Truy được ai đổi gì, revision nào và cảnh báo tới đúng nơi |
-| FF-LIFE-01 | Flag có chủ sở hữu và điều kiện loại bỏ | Nhánh cũ sống vô thời hạn | Quy trình phát triển | Danh mục flag xác định được flag quá hạn và công việc loại bỏ |
+| FF-ADM-01 | Authorization and approvals bound to exact change version | Unauthorized edits or post-approval changes | Control plane | API rejects wrong role, wrong environment, and mismatched approvals |
+| FF-CFG-01 | Apply only configs matching source, environment, schema, and freshness | Forged config, wrong environment, replay | Config loader | Invalid or expired snapshots never enter evaluator |
+| FF-CTX-01 | Use trusted tenant and attributes | Context spoofing, cross-tenant exposure | Backend | Request self-declaring tenant or plan cannot alter valid outcome |
+| FF-BASE-01 | Flags never bypass mandatory security controls | Unauthorized access when feature enabled | Domain service | Every flag branch denies unauthorized callers |
+| FF-FALL-01 | Fallbacks defined and enforced per flag | Provider outage opens business flow | Evaluator wrapper | Missing key, wrong type, timeout, and exceptions yield specified behavior |
+| FF-KILL-01 | Stop within defined deadline and work scope | Side effects continue past stop command | API, worker, and cache | Effective time measured on connected and disconnected instances |
+| FF-DATA-01 | Transmit only permitted context without secrets | Data leak via provider | SDK and telemetry pipeline | Actual payloads and logs contain no prohibited fields |
+| FF-AUD-01 | Complete audit of sensitive changes and alerting | Uninvestigable or undetected abuse | Control plane and observability | Traceable who changed what, which revision, and alerts reach right targets |
+| FF-LIFE-01 | Flags have owners and removal conditions | Old branches live indefinitely | Development process | Flag catalog identifies overdue flags and cleanup tasks |
 
-Các yêu cầu cần thêm mức ưu tiên, người chịu trách nhiệm và nơi lưu bằng chứng. Nếu có hạn chế của sản phẩm SDK hoặc nhà cung cấp, phải ghi rõ khoảng trống so với yêu cầu.
+Requirements need priority, accountable owners, and evidence storage locations. If SDK or provider product limitations exist, explicitly document gaps relative to requirements.
 
-### 7.2. Mã giả cho một nghiệp vụ nhạy cảm
+### 7.2. Pseudocode for a sensitive business operation
 
 ```text
 createRefund(request, authenticatedContext):
@@ -310,117 +310,117 @@ refundWorker(job):
     persistOutcomeAndAudit(job)
 ```
 
-Mã giả mô tả trách nhiệm, không mặc định SDK có sẵn các hàm này. Lớp bao evaluator phải thể hiện giá trị, nguồn quyết định, revision, độ mới và lý do fallback theo hợp đồng.
+Pseudocode describes responsibilities; do not assume SDKs include these functions out of the box. The evaluator wrapper must expose value, decision source, revision, freshness, and fallback reason per contract.
 
-Một lần kiểm tra ở worker vẫn có thể có khoảng hở trước lời gọi bên ngoài. Nếu yêu cầu cắt tác động chặt hơn phạm vi đã định nghĩa, cần thiết kế cơ chế cấp quyền thực thi tương ứng; không gọi một phép kiểm tra boolean thông thường là bảo đảm nguyên tử.
+A check inside the worker can still have a gap before the external call. If requirements demand cutting off side effects tighter than the defined scope, design a corresponding execution-permit mechanism; do not call an ordinary boolean check an atomic guarantee.
 
-Không ghi toàn bộ request hoặc trusted context vào log. Cũng không dựa vào flag để thay thế idempotency, khóa hoặc các ràng buộc nghiệp vụ của thao tác hoàn tiền.
+Never log full requests or trusted contexts. Nor rely on flags to replace idempotency, locking, or business constraints of refund operations.
 
-## 8. Logging, giám sát và phục hồi
+## 8. Logging, monitoring, and recovery
 
-### 8.1. Audit thay đổi cấu hình
+### 8.1. Configuration change audit
 
-Mỗi thay đổi tác động cao cần ghi tối thiểu:
+Each high-impact change must record at minimum:
 
-- Danh tính người hoặc workload, hành động và kết quả.
-- Flag, môi trường, revision gốc và revision mới.
-- Nội dung thay đổi ở dạng phù hợp với phân loại dữ liệu.
-- Người phê duyệt, lý do hoặc tham chiếu thay đổi.
-- Thời điểm yêu cầu, thời điểm xuất bản có hiệu lực và việc dùng đường khẩn cấp.
-- Mối liên kết tới hành động rollback hoặc bật lại.
+- Human or workload identity, action, and outcome.
+- Flag, environment, base revision, and new revision.
+- Change content in a form matching data classification.
+- Approver, reason, or change reference.
+- Request time, effective publish time, and emergency-path usage.
+- Links to rollback or re-enablement actions.
 
-Audit cần có quyền ghi và đọc phù hợp, bảo vệ khỏi sửa hoặc xóa trái phép, thời hạn lưu và cách truy xuất khi điều tra. Không lưu credential SDK hoặc toàn bộ danh sách người dùng nhạy cảm trong bản diff công khai cho mọi người đọc log.
+Audits need appropriate write and read permissions, protection against unauthorized modification or deletion, retention periods, and investigative retrieval methods. Do not store SDK credentials or sensitive full user lists inside diffs viewable by everyone reading logs.
 
-Yêu cầu về “không sửa được audit” cần được triển khai bằng khả năng lưu trữ và quyền cụ thể. Một file log trong cùng máy mà quản trị viên ứng dụng có thể tùy ý sửa không tự đáp ứng yêu cầu đó.
+Requirements for "immutable audit" must be implemented through concrete storage capabilities and permissions. A log file on the same machine that an application admin can freely edit does not satisfy that requirement.
 
-### 8.2. Quan sát quyết định thực tế
+### 8.2. Observing actual decisions
 
-Metric và log cần giúp trả lời:
+Metrics and logs should help answer:
 
-- Instance đang dùng revision nào, cấu hình đã bao lâu và lấy từ đâu?
-- Tỷ lệ đánh giá lỗi hoặc dùng fallback có tăng không?
-- Có instance nào vẫn cho phép nghiệp vụ sau mốc dừng dự kiến?
-- Có thay đổi targeting hoặc quyền quản trị bất thường không?
-- Sau khi bật lại, lỗi nghiệp vụ có tái xuất hiện không?
+- Which revision is each instance using, how old is the config, and where did it come from?
+- Are evaluation error rates or fallback usage increasing?
+- Is any instance still permitting business operations past the expected cutoff?
+- Are there anomalous targeting or admin permission changes?
+- After re-enabling, do business errors recur?
 
-Có thể theo dõi metric theo flag quan trọng, môi trường, dịch vụ và nhóm lý do hữu hạn. Không dùng user ID hoặc tenant ID không giới hạn làm nhãn metric; điều đó có thể làm tăng cardinality và lộ thông tin.
+Metrics can be tracked by critical flag, environment, service, and bounded reason categories. Do not use unbounded user IDs or tenant IDs as metric labels; that causes cardinality explosions and leaks information.
 
-Không cần ghi từng lần đánh giá mọi flag. Với quyết định nhạy cảm, xác định chính sách audit và lấy mẫu nếu phù hợp sao cho vẫn đáp ứng yêu cầu điều tra. Audit thay đổi cấu hình và audit tác động nghiệp vụ có mục đích khác nhau, cần liên kết bằng revision hoặc mã tương quan.
+Not every evaluation of every flag needs logging. For sensitive decisions, define audit and sampling policies if appropriate so investigation needs remain met. Configuration change audits and business-impact audits serve different purposes and should correlate via revision or correlation IDs.
 
-Ví dụ yêu cầu đo được: cảnh báo khi một instance production báo cấu hình quá hạn hoặc khi kill switch đã dừng nhưng vẫn có tác động mới vượt phạm vi được phép. Mức ngưỡng, cửa sổ và thời hạn cảnh báo phải được điền cụ thể trong đặc tả dự án.
+Example measurable requirement: alert when a production instance reports expired configuration or when a kill switch is off yet new side effects occur outside permitted scope. Thresholds, windows, and alert latencies must be filled in concretely in the project specification.
 
-### 8.3. Khôi phục và rollback
+### 8.3. Recovery and rollback
 
-Rollback giá trị flag không tự đảo ngược tác động đã xảy ra. Nhánh mới có thể đã ghi dữ liệu, đổi schema hoặc gửi thao tác sang đối tác.
+Rolling back a flag value does not automatically reverse side effects already produced. The new branch may have written data, altered schemas, or sent operations to partners.
 
-Trước khi bật lại hoặc quay về nhánh cũ, cần kiểm tra:
+Before re-enabling or reverting to an old branch, check:
 
-1. Phiên bản ứng dụng hiện tại còn hỗ trợ cấu hình dự định dùng không.
-2. Dữ liệu đã được ghi có tương thích với nhánh cũ không.
-3. Công việc đang chờ cần giữ, hủy, chuyển đổi hay chạy lại.
-4. Credential hoặc tài khoản quản trị có cần thu hồi và thay mới không.
-5. Có đối soát được các tác động chưa rõ kết quả không.
-6. Những bằng chứng nào cho thấy nguyên nhân sự cố đã được xử lý.
+1. Does the current application version still support the intended configuration?
+2. Is already-written data compatible with the old branch?
+3. Should queued tasks be kept, canceled, migrated, or retried?
+4. Do credentials or admin accounts need revocation and replacement?
+5. Can ambiguous-outcome side effects be reconciled?
+6. What evidence shows the incident's root cause has been resolved?
 
-Diễn tập phục hồi phải bao gồm trường hợp control plane lỗi, cache chưa hết hạn, instance mới khởi động và người có quyền khẩn cấp không có mặt. Những bước phụ thuộc một cá nhân cần có phương án thay thế được kiểm soát.
+Recovery drills must cover control plane outage, unexpired caches, newly starting instances, and unavailable emergency-privilege holders. Steps depending on one individual need controlled fallback options.
 
-## 9. Kiểm chứng trong vòng đời phát triển
+## 9. Verification in the development lifecycle
 
-### 9.1. Từ yêu cầu tới thiết kế
+### 9.1. From requirements to design
 
-Trong giai đoạn yêu cầu, xác định tài sản và mức thiệt hại khi mỗi flag ở sai trạng thái. Từ đó chọn cơ chế phân quyền, phê duyệt, độ mới, fallback và khả năng quan sát.
+In the requirements phase, identify assets and damage when each flag is in the wrong state. From there, choose authorization, approval, freshness, fallback, and observability mechanisms.
 
-Trong thiết kế, gắn từng yêu cầu với điểm thực thi. Ví dụ, kiểm soát sửa flag nằm ở control plane; kiểm soát chéo tenant ở backend; giới hạn cache ở SDK hoặc lớp bao; việc dừng backlog ở worker. Không gom mọi trách nhiệm vào một câu “nhà cung cấp flag đã hỗ trợ bảo mật”.
+In design, bind each requirement to its enforcement point. For instance, flag-edit controls sit in the control plane; cross-tenant controls in the backend; cache limits in the SDK or wrapper; backlog halting in workers. Never lump all responsibility into "the flag vendor already provides security."
 
-Các ngoại lệ cần có phạm vi, người chấp nhận rủi ro, thời hạn và điều kiện xem xét lại. Chẳng hạn, chưa thể bảo đảm cập nhật thiết bị offline phải được phản ánh trong cam kết vận hành.
+Exceptions need scope, risk acceptor, expiration, and review conditions. For example, inability to guarantee updates on offline devices must be reflected in operational commitments.
 
-### 9.2. Các tình huống kiểm thử có ý nghĩa
+### 9.2. Meaningful test scenarios
 
-| Tình huống | Bằng chứng cần quan sát |
+| Scenario | Evidence to observe |
 | --- | --- |
-| Người dùng bật flag ở trình duyệt và gọi thẳng API | Backend vẫn kiểm tra quyền và không chấp nhận thao tác trái phép |
-| Người có quyền staging gọi API sửa production | Thay đổi bị từ chối và có audit phù hợp |
-| Sửa targeting sau khi đã phê duyệt | Không thể xuất bản bằng phê duyệt cũ |
-| Nạp snapshot đúng chữ ký nhưng sai môi trường hoặc quá hạn | Snapshot bị từ chối; fallback đúng hợp đồng |
-| Phát lại revision cũ sau khi đã nhận revision mới | Không áp dụng trái chính sách chống phát lại |
-| Provider mất kết nối khi flag đang cho phép | Chỉ dùng cache trong giới hạn; sau đó dừng tác động đã quy định |
-| Control plane tắt flag nhưng một instance không nhận push | Polling hoặc hết hạn đưa instance về hành vi an toàn trong giới hạn |
-| Instance khởi động mới trong thời gian gián đoạn | Không dùng giá trị ngầm cho phép nghiệp vụ |
-| Hai flag phụ thuộc được cập nhật cùng lúc | Không xuất hiện trạng thái hỗn hợp trái yêu cầu |
-| Kill switch tắt khi có backlog và công việc đang chạy | Hành vi khớp phạm vi dừng, có audit và đối soát |
-| Rollback sau khi nhánh mới đã ghi dữ liệu | Dữ liệu vẫn xử lý đúng hoặc thao tác bị chặn theo kế hoạch phục hồi |
-| Telemetry gửi đến nhà cung cấp | Không có secret hoặc trường ngữ cảnh ngoài danh sách được phép |
+| User flips flag in browser and calls API directly | Backend still enforces permissions and rejects unauthorized actions |
+| Staging-authorized user calls API to edit production | Change is denied with appropriate audit |
+| Edit targeting after approval | Cannot publish using the old approval |
+| Load snapshot with valid signature yet wrong environment or expired | Snapshot rejected; fallback follows contract |
+| Replay old revision after receiving new revision | Not applied, violating anti-replay policy |
+| Provider loses connectivity while flag allows | Uses cache only within limit; then stops specified side effects |
+| Control plane disables flag yet one instance misses push | Polling or expiration brings instance to safe behavior within deadline |
+| New instance boots during outage | Does not use a value that implicitly enables the operation |
+| Two dependent flags updated together | No mixed state violating requirements appears |
+| Kill switch turns off with backlog and in-flight work | Behavior matches stop scope, with audit and reconciliation |
+| Rollback after new branch wrote data | Data still handled properly or operations blocked per recovery plan |
+| Telemetry sent to provider | No secrets or context fields outside allowlist |
 
-Không nhất thiết kiểm thử mọi tổ hợp của hàng trăm flag. Cần xác định dependency, các trạng thái nguy hiểm và nhánh tác động cao; ưu tiên các tổ hợp có thể làm thay đổi bất biến bảo mật. Những kiểm soát nền tảng phải được chứng minh ở cả nhánh bật và tắt có liên quan.
+It is unnecessary to test every combination of hundreds of flags. Identify dependencies, hazardous states, and high-impact branches; prioritize combinations that could alter security invariants. Foundational controls must be proven on both relevant enabled and disabled branches.
 
-Kiểm thử evaluator bằng mock chưa đủ để chứng minh độ trễ kill switch. Cần kiểm thử tích hợp hoặc diễn tập qua đường phân phối thật, cấu hình cache thật và tập instance đại diện. Ngược lại, một lần thao tác thủ công thành công không thay thế kiểm thử các nhánh lỗi trong mã.
+Testing evaluators with mocks is insufficient to prove kill-switch latency. Run integration tests or drills across real distribution paths, real cache configs, and a representative instance set. Conversely, one successful manual toggle does not replace testing error branches in code.
 
-### 9.3. Loại bỏ flag đúng thời điểm
+### 9.3. Retiring flags on time
 
-Flag có thể tồn tại lâu hơn đợt phát hành ban đầu. Mỗi flag cần ngày đánh giá lại hoặc điều kiện kết thúc rõ ràng.
+Flags can outlive the initial release. Every flag needs an explicit review date or end condition.
 
-Khi loại bỏ:
+When retiring:
 
-- Xác nhận nhánh đích đã ổn định và được chấp nhận.
-- Loại nhánh mã, dependency và kiểm thử không còn phù hợp.
-- Xét các phiên bản ứng dụng cũ vẫn còn đọc key, đặc biệt mobile hoặc triển khai nhiều phiên bản.
-- Cập nhật runbook, cảnh báo, quyền và tài liệu liên quan.
-- Lưu bằng chứng thay đổi cần thiết theo chính sách audit.
+- Confirm the target branch is stable and accepted.
+- Remove obsolete code branches, dependencies, and tests.
+- Account for older app versions still reading the key, especially mobile or multi-version deployments.
+- Update runbooks, alerts, permissions, and related docs.
+- Retain necessary change evidence per audit policy.
 
-Không xóa key trước rồi hy vọng mọi client có fallback đúng. Cũng không tái sử dụng key cũ cho một ý nghĩa khác vì client hoặc cache cũ có thể diễn giải theo hợp đồng trước đó.
+Never delete a key first and hope every client has the right fallback. Nor reuse an old key for a different meaning because old clients or caches may interpret it under the prior contract.
 
-## 10. Bài tập áp dụng
+## 10. Practice exercise
 
-Một nền tảng muốn mở tính năng xuất dữ liệu khách hàng theo từng tenant, đồng thời có khả năng dừng nhanh khi phát hiện xuất nhầm dữ liệu.
+A platform wants to launch a per-tenant customer data export feature while having the ability to halt rapidly if misdirected data exports are detected.
 
-Hãy xây dựng đặc tả gồm:
+Build a specification containing:
 
-1. Hồ sơ cho cờ phát hành và cờ dừng vận hành, chỉ rõ mục đích khác nhau.
-2. Sơ đồ control plane, đường đánh giá và worker xuất dữ liệu.
-3. Ít nhất năm đe dọa, gồm sửa cấu hình trái phép, giả tenant, dùng cache cũ, lộ dữ liệu qua telemetry và bật lại không an toàn.
-4. Tám yêu cầu có ID, chủ sở hữu, điểm thực thi và bằng chứng.
-5. Chính sách cho request mới, tác vụ đang chờ, tác vụ đang chạy và file đã tạo.
-6. Kịch bản kiểm chứng độ trễ dừng khi có instance mất kết nối.
-7. Điều kiện phục hồi và điều kiện loại bỏ flag phát hành.
+1. Profiles for the release flag and operational stop flag, highlighting distinct purposes.
+2. Diagram of the control plane, evaluation path, and export worker.
+3. At least five threats, including unauthorized config edits, tenant spoofing, stale cache usage, telemetry data leakage, and unsafe re-enablement.
+4. Eight requirements with IDs, owners, enforcement points, and evidence.
+5. Policies for new requests, queued tasks, in-flight tasks, and already-created files.
+6. Verification scenario for stop latency when an instance loses connectivity.
+7. Recovery conditions and release-flag retirement conditions.
 
-Đặc tả cần giải thích được vì sao một người không có quyền xuất dữ liệu vẫn bị từ chối khi flag đang bật, vì sao lỗi provider không mở nghiệp vụ ngoài ý muốn và bằng chứng nào xác nhận lệnh dừng đã có hiệu lực. Khi các câu trả lời gắn với hành vi đo được và thành phần thực thi cụ thể, feature flag mới trở thành một cơ chế cấu hình được quản lý bằng yêu cầu bảo mật.
+The specification must explain why someone lacking export permission is still denied while the flag is on, why provider outages do not unintentionally enable the operation, and what evidence confirms the stop command took effect. When answers tie to measurable behavior and concrete enforcing components, feature flags become a configuration mechanism governed by security requirements.

@@ -1,65 +1,65 @@
-# Break-glass authorization: Phân quyền khẩn cấp khi hệ thống gặp sự cố
+# Break-glass authorization: Emergency access when the authorization system fails
 
-Giả sử hệ thống quản lý tài liệu của doanh nghiệp đang bị gián đoạn: dịch vụ quản lý danh tính (IdP) không thể xác thực quản trị viên, hoặc Policy Decision Point (PDP) gặp sự cố khiến đội vận hành không thể khôi phục chính thành phần đang lỗi. Trong tình huống khẩn cấp, có thể cần một đường cấp quyền đặc biệt để thực hiện **một số hành động cứu hộ được xác định trước**. Cơ chế này được gọi là **break-glass authorization** hoặc *emergency access*.
+Suppose an enterprise document management system suffers an outage: the identity provider (IdP) cannot authenticate administrators, or the Policy Decision Point (PDP) fails in a way that prevents operations teams from recovering the failing component itself. In an emergency, a special authorization path may be required to execute **a predefined set of rescue actions**. This mechanism is called **break-glass authorization** or *emergency access*.
 
-Break-glass **không có nghĩa là “bỏ qua mọi kiểm tra quyền khi xảy ra lỗi”**. Đây là một cơ chế phân quyền thay thế **được thiết kế, phê duyệt, bảo vệ, giới hạn và kiểm toán trước khi có sự cố**, chỉ được kích hoạt khi đáp ứng điều kiện khẩn cấp. Nếu viết `catch { return true; }` khi PDP timeout, hệ thống đã tạo lỗi **fail-open**, không phải một cơ chế break-glass an toàn.
+Break-glass **does not mean "skip all permission checks when an error occurs."** It is an alternative authorization mechanism **designed, approved, protected, scoped, and audited prior to any incident**, activated only when emergency conditions are met. Writing `catch { return true; }` on PDP timeouts creates a **fail-open** vulnerability, not a safe break-glass mechanism.
 
-Bài học thuộc chương **Availability** của mô-đun `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Trọng tâm là bảo đảm khả năng khôi phục dịch vụ mà vẫn tôn trọng mô hình phân quyền theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi ở server, quản lý policy, audit và kiểm thử các đường vượt quyền.
+This lesson belongs to the **Availability** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Its focus is ensuring service recoverability while upholding the **subject–action–resource–context** authorization model, RBAC, ABAC, object-level and tenant-level permissions, server-side enforcement, policy management, auditing, and testing bypass paths.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao phải chuẩn bị sẵn đường truy cập khẩn cấp và phân biệt nó với tài khoản admin thông thường, quyền `root`, cơ chế dự phòng và fail-open.
-2. Xác định sự kiện kích hoạt, chủ thể được dùng, hành động được phép, tài nguyên, tenant, thời hạn, điều kiện xác thực, phê duyệt và nghĩa vụ kiểm toán của break-glass.
-3. Thiết kế quyền khẩn cấp theo nguyên tắc **least privilege**, **time-bound**, **just-in-time**, **separation of duties** và **explicit deny outside scope**.
-4. Đề xuất phương án xác minh danh tính/giấy phép khẩn cấp khi IdP/PDP gặp sự cố mà không biến một lỗi hạ tầng thành `Permit` cho mọi người.
-5. Thực thi, giám sát, thu hồi, diễn tập và kiểm thử cơ chế break-glass tại server, kể cả tình huống mất mạng, phát lại token hoặc quyền bị lạm dụng.
+1. Explain why emergency access paths must be prepared in advance and distinguish them from routine admin accounts, `root` privileges, normal fallbacks, and fail-open bugs.
+2. Define triggers, eligible subjects, permitted actions, resources, tenants, time bounds, authentication requirements, approvals, and audit obligations for break-glass access.
+3. Design emergency privileges following **least privilege**, **time-bound**, **just-in-time**, **separation of duties**, and **explicit deny outside scope**.
+4. Propose mechanisms to verify emergency identity and grants when the IdP/PDP is down without turning an infrastructure outage into a universal `Permit`.
+5. Enforce, monitor, revoke, drill, and test break-glass mechanisms server-side, including network partitions, token replay, and privilege abuse scenarios.
 
-## 1. Break-glass giải quyết vấn đề availability nào?
+## 1. Which availability problem does break-glass solve?
 
-Các hệ thống bảo mật thường dựa vào nhiều thành phần:
+Secure systems typically depend on multiple components:
 
-- IdP xác thực chủ thể, session và mức độ xác minh.
-- PDP đọc policy, role/ACL/ABAC và đưa ra `Permit` hoặc `Deny`.
-- PEP tại API, gateway hoặc service thực thi quyết định.
-- Secret manager, ticket/approval system và audit pipeline hỗ trợ vận hành.
+- IdP authenticating subjects, sessions, and assurance levels.
+- PDP reading policies and roles/ACLs/ABAC attributes to emit `Permit` or `Deny`.
+- PEPs at APIs, gateways, or services enforcing decisions.
+- Secret managers, ticketing/approval systems, and audit pipelines supporting operations.
 
-Khi một thành phần phụ thuộc bị lỗi, **fail closed** ngăn thao tác trái quyền nhưng cũng có thể khiến đội vận hành không thể thực hiện thao tác khôi phục. Ví dụ, đội SRE cần cập nhật cấu hình kết nối tới PDP nhưng console quản trị của chính PDP lại dựa vào PDP để quyết định quyền truy cập. Đây là một dạng phụ thuộc vòng giữa **khả năng phục hồi** và **cơ chế kiểm soát quyền**.
+When a dependency fails, **fail closed** blocks unauthorized actions—but can also block operators from executing recovery operations. For instance, SREs need to update PDP connection settings, yet the PDP's own admin console relies on that broken PDP for access decisions. This is a circular dependency between **recoverability** and **access control**.
 
-Break-glass tạo một đường khả dụng **độc lập đủ mức cần thiết** cho những hành động cứu hộ giới hạn, thay vì chuyển mọi request của người dùng sang chế độ không phân quyền.
+Break-glass provides an **acceptably independent** availability path for tightly bounded rescue actions, instead of shifting all user traffic into an unauthenticated or unauthorized mode.
 
-| Chế độ | Quyết định phân quyền | Ví dụ |
+| Mode | Authorization decision | Example |
 | --- | --- | --- |
-| **Bình thường** | Policy thường, role/ACL/ABAC, các điều kiện tenant và session | User chỉnh sửa tài liệu thuộc dự án mình |
-| **Degraded** | Dùng PDP dự phòng hoặc snapshot được tin cậy nếu policy cho phép; ngoài ra từ chối thao tác không đánh giá được | API đọc từ PDP replica có cùng policy revision hợp lệ |
-| **Break-glass** | Đường khẩn cấp riêng với danh tính, quyền hạn, điều kiện và thời hạn chặt chẽ | Operator được phép khởi động lại cụm PDP trong cửa sổ cứu hộ |
-| **Fail-open sai** | Lỗi PDP/IdP bị diễn giải thành cho phép mặc định | Bất kỳ user nào cũng có thể gọi API xóa khi PDP timeout |
+| **Normal** | Standard policies, role/ACL/ABAC rules, tenant and session checks | User edits a document belonging to their project |
+| **Degraded** | Standby PDP or trusted snapshot if policy permits; otherwise reject undecidable operations | API reads from a PDP replica holding the same valid policy revision |
+| **Break-glass** | Dedicated emergency path with strict identity, capabilities, conditions, and time bounds | Operator permitted to restart the PDP cluster within a rescue window |
+| **Broken fail-open** | PDP/IdP errors interpreted as default allow | Any user can invoke delete APIs whenever the PDP times out |
 
-**Availability không đồng nghĩa bỏ confidentiality/integrity.** Một hệ thống có thể chấp nhận tạm thời không phục vụ thao tác nghiệp vụ khi PDP chưa khôi phục, đồng thời vẫn mở **đường sửa chữa tối thiểu** cho một số nhân sự được chỉ định.
+**Availability does not mean abandoning confidentiality/integrity.** A system may temporarily refuse normal business requests until the PDP recovers while keeping a **minimal repair path** open for designated personnel.
 
-### 1.1. Điều gì không được gọi là break-glass?
+### 1.1. What must never be called break-glass?
 
-- Dùng role `super_admin` dài hạn cho mọi request mà không cần lý do hay thời hạn.
-- Tắt middleware xác thực/phân quyền trên toàn bộ API bằng một feature flag không kiểm soát.
-- Cho phép mọi người dùng vì policy engine trả `500` hoặc `Indeterminate`.
-- Giữ một mật khẩu admin dùng chung trong tài liệu nhóm hoặc code repository.
-- Tin header `X-Emergency: true` do client tự gửi.
-- Dùng token của tenant A để đọc tenant B chỉ vì hệ thống đang ở chế độ sự cố.
+- Granting a long-lived `super_admin` role to bypass justification and time bounds on routine requests.
+- Turning off authentication/authorization middleware across the entire API via an uncontrolled feature flag.
+- Allowing all users through because the policy engine returned `500` or `Indeterminate`.
+- Keeping a shared admin password in a team wiki or code repository.
+- Trusting a client-supplied `X-Emergency: true` header.
+- Using a tenant A token to read tenant B merely because the system is in incident mode.
 
-Những cách này có thể làm dịch vụ “có vẻ hoạt động”, nhưng tạo ra quyền trái phép và làm mất khả năng điều tra.
+These shortcuts may make the service "appear up," yet they grant unauthorized access and destroy forensic accountability.
 
-## 2. Threat model và nguyên tắc thiết kế
+## 2. Threat model and design principles
 
-Một thiết kế break-glass phải bắt đầu bằng **tài sản cần khôi phục**, không phải bằng mong muốn “cần toàn quyền cho nhanh”.
+A break-glass design must begin with **the assets requiring recovery**, not the desire to "grant full privileges for speed."
 
-Ví dụ SaaS nhiều tenant có:
+Consider a multi-tenant SaaS example:
 
 ```text
-Chủ thể (subject): operator:oncall_17
-Hành động (action): control_plane:pdp_restart
-Tài nguyên (resource): pdp_cluster:region_ap_southeast
-Ngữ cảnh (context):
+Subject: operator:oncall_17
+Action: control_plane:pdp_restart
+Resource: pdp_cluster:region_ap_southeast
+Context:
   - incident_id = INC-2026-041
   - emergency_mode = declared
   - max_duration = 20 minutes
@@ -67,79 +67,79 @@ Ngữ cảnh (context):
   - approval = security/on-call rule satisfied
 ```
 
-Ở tình huống này, quyền `pdp_restart` chỉ nhằm khôi phục hạ tầng. Nó **không đồng nghĩa** operator được quyền `document:export`, `role_assignment.grant` hay `tenant:owner`. Nếu cần truy cập dữ liệu nghiệp vụ để cứu hộ, phải xác định rõ resource, scope, mục đích và các ràng buộc bảo mật riêng.
+Here, `pdp_restart` exists solely to restore infrastructure. It **does not imply** the operator holds `document:export`, `role_assignment.grant`, or `tenant:owner`. If business data access is ever required for rescue, it needs distinct resource scoping, purpose binding, and separate security controls.
 
-### 2.1. Sáu nguyên tắc cốt lõi
+### 2.1. Six core principles
 
-1. **Pre-authorized, not improvised:** quyền khẩn cấp, người quản lý, điều kiện và quy trình phải được phê duyệt khi hệ thống bình thường.
-2. **Narrow scope:** chỉ những hành động cứu hộ có trong allowlist và tài nguyên/tenant đích cụ thể; không mặc định dùng wildcard.
-3. **Short-lived:** quyền có thời hạn chặt chẽ; phiên cũ không tự được gia hạn vô hạn.
-4. **Strong identity proof:** người sử dụng phải chứng minh danh tính bằng kênh đủ tin cậy, có giải pháp khi IdP chính không hoạt động.
-5. **Independent evidence:** mọi lần kích hoạt, sử dụng, thất bại và kết thúc cần lưu bằng chứng đáng tin cậy, có giám sát độc lập.
-6. **Explicit termination:** thu hồi, kết thúc incident, xoay vòng credential, phân tích sau sự cố và xác nhận quyền trở về bình thường.
+1. **Pre-authorized, not improvised:** emergency privileges, custodians, conditions, and procedures must be approved while the system is healthy.
+2. **Narrow scope:** allowlist only specific rescue actions and target resources/tenants; never default to wildcards.
+3. **Short-lived:** strict time bounds; old sessions must never auto-renew indefinitely.
+4. **Strong identity proof:** users must prove identity through trustworthy channels, with solutions ready when the primary IdP is down.
+5. **Independent evidence:** every activation, usage, failure, and termination must be durably recorded and independently monitored.
+6. **Explicit termination:** revoke grants, close incidents, rotate credentials, conduct post-incident review, and confirm permissions returned to normal.
 
-### 2.2. Tác nhân và bề mặt rủi ro
+### 2.2. Actors and risk surface
 
-| Tác nhân / điều kiện | Nguy cơ | Kiểm soát phù hợp |
+| Actor / condition | Threat | Appropriate controls |
 | --- | --- | --- |
-| Operator hợp lệ | Dùng quyền khẩn cấp ngoài nhiệm vụ | Allowlist theo action/resource, phiên ngắn, review |
-| Tài khoản operator bị chiếm | Kẻ khác kích hoạt emergency access | MFA độc lập/phishing-resistant khi khả dụng, ràng buộc thiết bị/khóa |
-| Người biết secret chung | Không phân biệt được ai thực hiện | Ưu tiên định danh cá nhân; checkout có quy trách nhiệm và xoay khóa |
-| Tenant admin | Tự tuyên bố khẩn cấp để vượt tenant | Không cho tenant chỉnh guardrail hoặc điều kiện kích hoạt nền tảng |
-| CI bot/service account | Lạm dụng quyền sửa cấu hình và mở đường dự phòng | Tách quyền deploy/activate/revoke, giới hạn credential máy |
-| IdP/PDP outage | Không đánh giá được quyền hoặc phê duyệt | Đường cứu hộ độc lập tối thiểu; deny với API nghiệp vụ |
-| Audit pipeline outage | Mất dấu vết hành động đặc quyền | Local durable spool/transactional log theo thiết kế, đồng bộ sau phục hồi |
-| Network partition | Không tới hệ thống revoke tập trung | TTL ngắn, local trusted verification, policy về cửa sổ thu hồi |
+| Legitimate operator | Using emergency access outside incident duties | Action/resource allowlists, short sessions, post-incident review |
+| Compromised operator account | Attacker triggers emergency access | Independent phishing-resistant MFA where available, device/key binding |
+| Shared secret holder | Impossible to attribute who acted | Prefer individual identities; accountable checkout and key rotation |
+| Tenant admin | Declaring fake emergencies to escape tenant isolation | Never allow tenants to alter platform guardrails or activation rules |
+| CI bot / service account | Abusing config-edit privileges to open standby paths | Separate deploy/activate/revoke duties; constrain machine credentials |
+| IdP/PDP outage | Unable to evaluate permissions or approvals | Minimal independent rescue path; deny normal business APIs |
+| Audit pipeline outage | Losing forensic trails of privileged actions | Local durable spool/transactional logs per design, synced on recovery |
+| Network partition | Unreachable central revocation authority | Short TTLs, local trusted verification, explicit revocation-window policy |
 
-## 3. Kiến trúc bình thường và đường break-glass
+## 3. Normal architecture and the break-glass path
 
 ```mermaid
 flowchart TD
-    U[User hoặc Operator] --> PEP[API / Enforcement Point]
-    PEP --> NORMAL{Đường bình thường hoạt động?}
-    NORMAL -- Có --> PDP[PDP / RBAC / ABAC]
+    U[User or Operator] --> PEP[API / Enforcement Point]
+    PEP --> NORMAL{Normal path healthy?}
+    NORMAL -- Yes --> PDP[PDP / RBAC / ABAC]
     PDP --> DEC{Permit + obligations?}
-    DEC -- Có --> ACTION[Thực thi action được phép]
-    DEC -- Không --> REJECT[Chặn / trả lỗi]
-    NORMAL -- Không --> R{Đây là action cứu hộ được allowlist?}
-    R -- Không --> REJECT
-    R -- Có --> EG[Emergency gate độc lập]
-    EG --> V{Identity + incident + grant + scope + TTL hợp lệ?}
-    V -- Không --> REJECT
-    V -- Có --> AUDIT[Durable emergency audit / recording]
-    AUDIT --> EA[Chỉ thực thi action cứu hộ đã phê duyệt]
+    DEC -- Yes --> ACTION[Execute permitted action]
+    DEC -- No --> REJECT[Block / return error]
+    NORMAL -- No --> R{Allowlisted rescue action?}
+    R -- No --> REJECT
+    R -- Yes --> EG[Independent emergency gate]
+    EG --> V{Identity + incident + grant + scope + TTL valid?}
+    V -- No --> REJECT
+    V -- Yes --> AUDIT[Durable emergency audit / recording]
+    AUDIT --> EA[Execute only approved rescue action]
 ```
 
-Sơ đồ là **mô hình kiến trúc minh họa**. Trong thực tế, đường khẩn cấp có thể là một API quản trị riêng hoặc một console phục hồi cục bộ. Điều quan trọng là **không để trạng thái “PDP không liên lạc được” tự động trở thành điều kiện đủ để vào emergency gate**: vẫn phải có điều kiện sự cố, xác minh danh tính, grant và phạm vi độc lập.
+This diagram is an **illustrative architectural model**. In practice, the emergency path may be a separate management API or a local recovery console. Crucially, **"PDP unreachable" must never automatically open the emergency gate**: independent incident conditions, identity verification, grants, and scoping still apply.
 
-### 3.1. Đường độc lập đến mức nào?
+### 3.1. How independent should the emergency path be?
 
-Nếu dự phòng vẫn dùng cùng IdP, cùng secret manager hoặc cùng database đang lỗi, đường khẩn cấp có thể **không hoạt động khi cần nhất**. Nhưng một hệ thống độc lập hoàn toàn cũng tạo thêm nơi cất bí mật và chính sách cần bảo vệ.
+If the standby path relies on the very same failing IdP, secret manager, or database, it may **fail when needed most**. Yet a completely isolated parallel stack introduces extra secrets and policies to secure.
 
-Vì vậy, xác định **failure domains**:
+Map **failure domains** explicitly:
 
-| Phụ thuộc bị gián đoạn | Giải pháp được chuẩn bị trước | Điều không nên làm |
+| Disrupted dependency | Pre-prepared solution | What never to do |
 | --- | --- | --- |
-| PDP chính không khả dụng | PEP dùng PDP dự phòng đáng tin hoặc emergency gate cho action phục hồi | `catch => Permit` |
-| IdP chính không khả dụng | Danh tính khẩn cấp được provision trước, cơ chế MFA/khóa độc lập và được quản lý | Tắt xác thực trên console |
-| Hệ thống ticket/approval lỗi | Quy trình ngoại tuyến đã phê duyệt, bằng chứng được lưu và hậu kiểm | Tin một trường `approved=true` từ client |
-| Secret manager không truy cập được | Recovery credential bảo vệ theo quy trình, vật liệu niêm phong/hardware hoặc kho dự phòng | Copy mật khẩu sang wiki dùng chung |
-| Audit trung tâm không nhận sự kiện | Ghi bền vững tại điểm cứu hộ, kèm định danh phiên và đồng bộ sau sự cố | Cho hành động trước rồi hy vọng log được |
-| Mạng bị phân vùng | TTL giới hạn và verifier có trust anchor cấu hình sẵn | Dùng token vô thời hạn vì không check revoke |
+| Primary PDP unavailable | PEP uses trusted standby PDP or emergency gate for recovery actions | `catch => Permit` |
+| Primary IdP unavailable | Pre-provisioned emergency identities with managed independent MFA/keys | Disabling authentication on the console |
+| Ticketing/approval system down | Pre-approved offline procedure with captured evidence and post-audit | Trusting a client-supplied `approved=true` field |
+| Secret manager unreachable | Recovery credentials protected by custody rules, sealed hardware/material, or standby vault | Copying passwords into a shared wiki |
+| Central audit unreachable | Durable local logging at recovery point with session IDs and post-incident sync | Allowing actions now and hoping logs arrive later |
+| Network partitioned | Bounded TTLs and verifiers with pre-configured trust anchors | Issuing infinite tokens because revocation cannot be checked |
 
-**Hai người phê duyệt** là biện pháp mạnh nhưng có thể không khả thi nếu cả nhóm đang mất liên lạc. Có thể định nghĩa một phương án fallback khẩn cấp có kiểm soát (ví dụ người trực ca có credential cá nhân được provision trước, ghi lại lý do, cảnh báo độc lập, giới hạn scope ngắn và bắt buộc review sau). Quyết định này phải được đội an ninh/pháp chế/quản trị rủi ro phê duyệt **trước** sự cố, không ứng biến lúc cấp bách.
+**Two-person approval** strengthens security, yet may block availability if both approvers depend on the same broken phone/IdP service. Good designs define an **achievable degraded quorum**, backup rosters, independent verification, strict TTLs, and mandatory post-incident audit. Decisions on degraded quorum must be approved by security/legal/risk governance **before** an incident, never improvised mid-crisis.
 
-### 3.2. Tách emergency control plane khỏi data plane
+### 3.2. Separating the emergency control plane from the data plane
 
-Một lựa chọn kiến trúc tốt là **break-glass chủ yếu cấp quyền khôi phục control plane**: kiểm tra sức khỏe, khởi động lại PDP, khôi phục kết nối policy store, chọn bundle policy được phê duyệt hoặc cô lập instance lỗi.
+A sound architectural choice is scoping **break-glass primarily to control-plane recovery**: checking health, restarting PDPs, restoring policy store connectivity, activating pre-approved policy bundles, or isolating faulty instances.
 
-Quyền khẩn cấp **đọc dữ liệu khách hàng**, **xuất báo cáo**, **tự cấp tenant owner** hoặc **xóa audit** có blast radius lớn hơn rất nhiều. Nếu thực sự cần, nên có một loại grant riêng, nhiều điều kiện hơn, scope giới hạn tới đối tượng/tenant cần cứu hộ, ràng buộc mục đích và phê duyệt bổ sung.
+Emergency permissions to **read customer data**, **export reports**, **grant tenant ownership**, or **delete audits** carry vastly larger blast radii. If ever genuinely required, they need separate grant types, stricter conditions, tight object/tenant scoping, purpose binding, and additional approvals.
 
-## 4. Thiết kế emergency policy rõ ràng
+## 4. Designing explicit emergency policies
 
-### 4.1. Mô hình quyết định
+### 4.1. Decision model
 
-Chỉ xét `Permit` khẩn cấp khi:
+Consider an emergency `Permit` only when:
 
 ```text
 trusted_emergency_identity
@@ -147,21 +147,21 @@ AND approved_emergency_entitlement
 AND active_incident_or_authorized_drill
 AND request.action IN grant.allowed_actions
 AND request.resource IN grant.allowed_resources
-AND request.tenant IN grant.allowed_tenants (nếu có)
+AND request.tenant IN grant.allowed_tenants (if applicable)
 AND now < grant.expires_at
 AND required_approval_is_valid
 AND required_obligations_can_be_enforced
 AND grant_not_revoked_under_consistency_contract
 => EMERGENCY_PERMIT
 
-Mọi trường hợp còn lại => DENY hoặc ERROR; không có side effect.
+All other cases => DENY or ERROR; zero side effects.
 ```
 
-Kiểm tra `now` theo đồng hồ tin cậy của verifier/server; không lấy thời gian do client gửi. Danh sách tài nguyên/hành động là tập **đã phê duyệt**, không phải danh sách do request đính kèm mà server tin ngay.
+Evaluate `now` using the verifier/server's trusted clock; never trust client-submitted timestamps. Allowed resource/action lists must come from **approved grants**, never client-supplied request arrays trusted blindly.
 
-### 4.2. Policy biểu diễn theo cấu trúc
+### 4.2. Structured policy representation
 
-Ví dụ một schema giả định:
+Hypothetical schema example:
 
 ```yaml
 policy_id: emergency-pdp-recovery
@@ -190,22 +190,22 @@ deny:
 on_expiry: revoke_access_and_require_new_approval
 ```
 
-Đây là **mô tả minh họa**, không phải cú pháp chung của OPA, Cedar, XACML hay một nền tảng cloud. Trong hệ thống thật, cần schema validation, semantic validation, mapping action/resource rõ ràng và kiểm tra policy revision được cấp phép. Field `eligible_principals` không tự chứng minh user có quyền: đó là điều kiện được kiểm tra trên danh tính từ nguồn tin cậy.
+This is an **illustrative description**, not universal syntax for OPA, Cedar, XACML, or any cloud platform. Production systems require schema validation, semantic validation, explicit action/resource mappings, and authorized policy revision checks. The `eligible_principals` field alone does not grant access—it is evaluated against identities from trusted sources.
 
-### 4.3. Phân loại grant theo mức nguy hiểm
+### 4.3. Classifying grants by risk tier
 
-| Cấp | Ví dụ thao tác | Hạn chế được đề xuất |
+| Tier | Example operations | Recommended restrictions |
 | --- | --- | --- |
-| **Quan sát** | Đọc health/status, kiểm tra revision đang nạp | Read-only, resource được chỉ định, audit |
-| **Khôi phục dịch vụ** | Restart PDP, chuyển sang release policy đã được phê duyệt | Cửa sổ ngắn, operator chỉ định, ràng buộc incident |
-| **Thay đổi cấu hình nhạy cảm** | Đổi endpoint IdP/PDP, đổi mapping đặc quyền | Phê duyệt chặt hơn, xác minh diff, hậu kiểm bắt buộc |
-| **Truy cập dữ liệu/tenant** | Xem dữ liệu khách hàng để phục hồi | Chỉ khi thực sự cần; scope đối tượng/tenant, che dữ liệu, recording và nghĩa vụ bổ sung |
+| **Observation** | Read health/status, inspect loaded revision | Read-only, designated resources, audited |
+| **Service recovery** | Restart PDP, switch to pre-approved policy release | Short window, designated operators, incident-bound |
+| **Sensitive config change** | Change IdP/PDP endpoints, edit privilege mappings | Stricter approval, diff verification, mandatory post-audit |
+| **Tenant/data access** | Inspect customer data for recovery | Only when strictly needed; object/tenant scoping, masking, recording, extra obligations |
 
-Không có lý do để dùng một role `emergency_super_admin` bao phủ mọi cấp nếu có thể tách thành các permission nhỏ.
+There is no reason to create an all-encompassing `emergency_super_admin` role when privileges can be split into granular permissions.
 
-## 5. Kích hoạt, sử dụng và kết thúc phiên cứu hộ
+## 5. Activating, using, and closing rescue sessions
 
-Một luồng chuẩn:
+Standard flow:
 
 ```mermaid
 sequenceDiagram
@@ -216,56 +216,56 @@ sequenceDiagram
     participant E as Emergency PEP
     participant A as Durable audit
 
-    O->>G: Yêu cầu kích hoạt, incident ID, action scope
-    G->>I: Xác minh emergency identity và proof
+    O->>G: Request activation, incident ID, action scope
+    G->>I: Verify emergency identity and proof
     I-->>G: Verified / rejected
-    G->>C: Kiểm tra incident, approval, giới hạn thời hạn
+    G->>C: Check incident, approval, duration limits
     C-->>G: Policy conditions
-    G->>A: Lưu sự kiện activation
-    G-->>O: Grant ngắn hạn có scope, audience, expiry
-    O->>E: Request cứu hộ + grant + proof
-    E->>E: Kiểm tra identity, signature, action/resource, time, revoke
-    E->>A: Lưu action attempt và metadata bắt buộc
-    E->>E: Thực thi action được allowlist
-    E->>A: Lưu kết quả thực thi
-    E-->>O: Thành công / thất bại
-    O->>G: Kết thúc phiên hoặc hệ thống tự hết hạn
-    G->>A: Lưu termination/revocation
+    G->>A: Store activation event
+    G-->>O: Short-lived grant with scope, audience, expiry
+    O->>E: Rescue request + grant + proof
+    E->>E: Verify identity, signature, action/resource, time, revocation
+    E->>A: Store action attempt and mandatory metadata
+    E->>E: Execute allowlisted action
+    E->>A: Store execution outcome
+    E-->>O: Success / failure
+    O->>G: Close session or system expires automatically
+    G->>A: Store termination/revocation
 ```
 
-### 5.1. Tại thời điểm kích hoạt
+### 5.1. At activation time
 
-1. Xác định **incident hoặc diễn tập** đã được công nhận; có ID, mức độ, người điều phối và lý do.
-2. Xác minh danh tính operator qua đường khẩn cấp đáng tin cậy. Nếu có thể, dùng khóa phần cứng/phương pháp kháng phishing và credential cá nhân.
-3. Kiểm tra operator thuộc danh sách được chuẩn bị trước và quyền phù hợp hành động/tài nguyên cần khôi phục.
-4. Xác thực approval hoặc procedure ngoại tuyến đã được phê duyệt. Kiểm tra tách nhiệm vụ khi yêu cầu.
-5. Phát **grant có hiệu lực ngắn**, audience và scope giới hạn, gắn incident và định danh operator.
-6. Lưu activation event bền vững và gửi tín hiệu cảnh báo độc lập khi khả dụng.
+1. Confirm a recognized **incident or drill** with ID, severity, coordinator, and rationale.
+2. Verify the operator's identity via a trusted emergency channel using hardware/phishing-resistant credentials and personal identities where possible.
+3. Confirm the operator is on the pre-provisioned roster and eligible for the target actions/resources.
+4. Validate approvals or pre-approved offline procedures, enforcing separation of duties where required.
+5. Issue a **short-lived grant** with restricted audience/scope bound to the incident and operator identity.
+6. Persist the activation event durably and emit independent alerts where available.
 
-Các mức thời hạn **5–20 phút** trong ví dụ chỉ để minh họa; cần đặt theo mức rủi ro, khả năng khôi phục và cam kết thu hồi của tổ chức. Grant không tự kéo dài vô hạn do hoạt động liên tục. Gia hạn phải đánh giá lại incident và điều kiện cấp quyền.
+Durations like **5–20 minutes** are illustrative only; calibrate them to organizational risk, recovery time, and revocation commitments. Grants must never auto-extend indefinitely on activity; extensions require re-evaluating the incident and authorization conditions.
 
-### 5.2. Khi thực hiện từng hành động
+### 5.2. On every action execution
 
-Một grant đã phát hành **không có nghĩa mọi request trong phiên đều được phép**. PEP phải kiểm tra:
+Having an active grant **does not mean every request in the session is authorized**. The PEP must check:
 
-- Credential và chữ ký/proof hợp lệ; issuer, audience và key được tin cậy.
-- Grant còn hạn và chưa bị revoke theo cơ chế đã thiết kế.
-- `subjectId` của operator đúng với credential ràng buộc; không bị hoán đổi.
-- `action` thuộc allowlist; `resourceId`, region, tenant nằm trong scope.
-- Ngữ cảnh incident/drill còn hợp lệ; không dùng grant diễn tập cho production.
-- Nghĩa vụ như audit, recording, masking và command allowlist có thể thực hiện.
+- Credential and signature/proof are valid; issuer, audience, and key are trusted.
+- Grant is unexpired and unrevoked under the designed consistency mechanism.
+- Operator's `subjectId` matches the bound credential; no swapping.
+- `action` is allowlisted; `resourceId`, region, and tenant are within scope.
+- Incident/drill context matches; never accept drill grants in production.
+- Obligations such as auditing, recording, masking, and command allowlists can be fulfilled.
 
-Nếu là lệnh restart cho một cụm PDP, không được dùng cùng grant để chạy shell tùy ý trên toàn bộ máy chủ. Nếu là thao tác sửa policy, vẫn phải giới hạn vào **release manifest/phiên bản đã duyệt** hoặc có một luồng phê duyệt thay đổi nhạy cảm riêng.
+A restart grant for a PDP cluster must never allow running arbitrary shells across all servers. Policy-modification grants must remain limited to **approved release manifests/versions** or require a separate sensitive-change approval flow.
 
-### 5.3. Sau khi khôi phục
+### 5.3. After recovery
 
-Đóng incident, hủy mọi grant còn hoạt động, kết thúc session và xóa cache/capability còn tồn tại theo chính sách. Credential tĩnh được dùng theo cơ chế checkout/niêm phong cần được thay hoặc xoay vòng phù hợp với thiết kế, nhất là khi vật liệu bí mật đã được mở ra cho người dùng.
+Close the incident, revoke all active grants, terminate sessions, and clear residual caches/capabilities per policy. Static credentials released under sealed-envelope/checkout workflows must be replaced or rotated accordingly, especially once secrets were exposed to humans.
 
-Đồng bộ audit từ vùng dự phòng đến kho trung tâm, đối chiếu action dự kiến với action đã thực thi, kiểm tra các thay đổi cấu hình hoặc quyền còn tồn tại và lập báo cáo hậu kiểm. Việc hệ thống hoạt động trở lại **không đồng nghĩa** trạng thái phân quyền đã được phục hồi đúng.
+Sync standby audits to central storage, reconcile intended actions against executed actions, inspect residual configuration or permission changes, and write a post-incident report. Restored service uptime **does not mean** authorization state has been safely restored.
 
-## 6. Thực thi tại server: Grant và quyết định có kiểu
+## 6. Server-side enforcement: typed grants and decisions
 
-Ví dụ TypeScript bên dưới chỉ minh họa **nguyên tắc kiểm tra**, không phải một sản phẩm hoặc giao thức emergency token hoàn chỉnh:
+The TypeScript below illustrates **verification principles**, not a complete emergency token protocol or product library:
 
 ```ts
 type EmergencyAction =
@@ -288,9 +288,9 @@ type EmergencyGrant = {
 
 type EmergencyRequest = {
   action: EmergencyAction;
-  resourceId: string; // server map sang resource authoritative
+  resourceId: string; // server maps to authoritative resource
   incidentId: string;
-  credential: string; // chỉ được trao qua kênh bảo vệ
+  credential: string; // transmitted only over protected channel
   holderProof: unknown;
 };
 
@@ -298,7 +298,7 @@ async function executeEmergencyAction(
   request: EmergencyRequest,
   connection: TrustedConnection
 ): Promise<ExecutionResult> {
-  // Không tiếp tục nếu emergency verifier thất bại/không khả dụng.
+  // Never proceed if emergency verifier fails or is unavailable.
   const verified = await emergencyVerifier.verify({
     credential: request.credential,
     holderProof: request.holderProof,
@@ -307,7 +307,7 @@ async function executeEmergencyAction(
   }); // validates issuer/signature, time, binding, schema
   const grant: EmergencyGrant = verified.grant;
 
-  // Request ID/resource luôn phải được đối chiếu với metadata server.
+  // Request IDs/resources must always resolve against server metadata.
   const resource = await inventory.requireRecoveryResource(request.resourceId);
   const now = trustedClock.now();
   const incident = await emergencyIncidents.requireTrusted(grant.incidentId);
@@ -325,13 +325,13 @@ async function executeEmergencyAction(
     throw new AuthorizationUnavailable();
   }
 
-  // Không chạy command do client tự chỉ định.
+  // Never execute arbitrary client-supplied commands.
   const operation = emergencyOperations.resolve(
     request.action, resource.type
   );
   if (!operation) throw new Forbidden();
 
-  // Ghi bền vững tối thiểu trước khi thực hiện.
+  // Persist durable record before executing side effects.
   await emergencyAudit.appendDurably({
     eventType: "emergency.action_attempted",
     grantId: grant.id,
@@ -354,38 +354,38 @@ async function executeEmergencyAction(
 }
 ```
 
-**Giải thích giới hạn của mã giả:**
+**Limitations of the pseudocode:**
 
-- `emergencyVerifier.verify` phải bảo vệ nguồn cấp credential, trust anchor, khóa ký, audience, proof và định dạng token; không đơn thuần parse JSON rồi tin claim. Các trường action/resource từ HTTP cũng phải được kiểm tra schema tại runtime; kiểu TypeScript không thay thế kiểm tra dữ liệu mạng.
-- `holderKeyId` và `holderProof` tượng trưng cho ràng buộc người nắm giữ; cách triển khai có thể dùng cơ chế chữ ký/khóa phần cứng, mTLS hoặc phương án phù hợp với hạ tầng.
-- `emergencyIncidents` và `emergencyRevocation` cũng là các phụ thuộc availability. Nếu không thể kiểm tra trực tuyến, cần một phương án **được phê duyệt trước**, chẳng hạn grant self-contained có thời hạn rất ngắn và verifier cục bộ với revocation epoch đã biết; phải ghi nhận rõ cửa sổ quyền còn hiệu lực khi bị phân vùng. Không tự bỏ qua kiểm tra trong `catch`.
-- `appendDurably` xảy ra trước side effect; nếu không thể ghi bằng chứng bắt buộc, thao tác phải bị chặn theo chính sách. Đối với kết quả sau thao tác, có thể dùng nhật ký bền vững, hàng đợi sự kiện và reconciliation để tránh mất dấu vết khi process crash.
-- Operation `execute` không chấp nhận shell command tùy ý. Nếu có bước đổi cấu hình, giới hạn trường được thay đổi, áp dụng compare-and-swap/version guard và ghi lại bản trước/sau.
-- Ví dụ chưa xử lý idempotency, request replay, đồng thời, compensating action và hết hạn khi operation chạy lâu. Production cần thiết kế chúng theo từng loại action.
+- `emergencyVerifier.verify` must validate credential provenance, trust anchors, signing keys, audience, proof-of-possession, and token schema—not merely parse JSON and trust claims. Action/resource fields from HTTP must also pass runtime schema validation; TypeScript types do not validate network payloads.
+- `holderKeyId` and `holderProof` represent sender/holder binding via hardware keys/signatures, mTLS, or infrastructure-appropriate mechanisms.
+- `emergencyIncidents` and `emergencyRevocation` are themselves availability dependencies. If online checks are impossible, rely on a **pre-approved** offline model (e.g., short-lived self-contained grants and a local verifier with a known revocation epoch) while documenting the exact offline validity window. Never skip checks in a `catch` block.
+- `appendDurably` runs before side effects; if mandatory evidence cannot be persisted, block the action per policy. For post-execution outcomes, use durable logs, event queues, and reconciliation to avoid losing records on process crashes.
+- `operation.execute` never accepts arbitrary shell strings. Configuration edits must constrain editable fields, enforce compare-and-swap/version guards, and record before/after snapshots.
+- The snippet omits idempotency, replay protection, concurrency control, compensating actions, and mid-operation expiry; production systems must address these per action type.
 
-### 6.1. Chống replay và lệnh lặp
+### 6.1. Preventing replay and repeated commands
 
-Một credential hoặc request khẩn cấp bị sao chép có thể dẫn tới lệnh restart lặp liên tục. Với action có side effect, dùng `grantId`, `requestId`, `operationId`, proof nonce và cơ chế idempotency hợp lệ; đặt giới hạn số lần thực hiện và thời hạn. Đối với **request đã được thực hiện**, không tái thực thi chỉ vì client không nhận response.
+Stolen or duplicated emergency credentials/requests could cause repeated cluster restarts. For side-effecting actions, enforce `grantId`, `requestId`, `operationId`, proof nonces, and idempotency; cap execution counts and validity windows. For **already-executed requests**, never re-execute merely because the client missed the response.
 
-Khi cần bảo vệ chống phát lại, PEP phải kiểm tra nonce/signature hoặc một cơ chế tương đương; chỉ có một token Bearer thời hạn ngắn vẫn có thể bị dùng lại trong cửa sổ hiệu lực nếu bị đánh cắp.
+When replay resistance is required, the PEP must verify nonces/signatures or equivalent proofs; a short-lived Bearer token alone can still be replayed inside its validity window if intercepted.
 
-### 6.2. Chống TOCTOU và cấp quyền kéo dài ngoài ý muốn
+### 6.2. Preventing TOCTOU and unintended privilege persistence
 
-Việc xác nhận grant lúc bắt đầu operation không giải quyết mọi trường hợp grant hết hạn hoặc incident bị đóng trong khi job dài vẫn chạy. Chính sách phải phân biệt:
+Checking a grant at operation start does not cover grant expiration or incident closure while a long-running job executes. Policies should distinguish:
 
-1. **Bắt đầu thao tác:** cần quyền còn hiệu lực tại thời điểm nhận việc.
-2. **Các bước đặc quyền tiếp theo:** có thể cần đánh giá lại grant/session hoặc một **capability giới hạn cho job cụ thể**.
-3. **Công bố kết quả/đọc dữ liệu:** phải authorize riêng nếu có dữ liệu nhạy cảm hoặc artifact phát hành.
+1. **Operation start:** requires a valid grant at submission time.
+2. **Subsequent privileged steps:** may require re-evaluating the grant/session or issuing a **job-specific scoped capability**.
+3. **Publishing outputs/reading data:** requires separate authorization if sensitive data or artifacts are produced.
 
-Không phát sinh một worker job `run_as_admin_forever` chỉ vì operator có quyền khởi tạo trong 10 phút.
+Never spawn a `run_as_admin_forever` background job simply because an operator held a 10-minute rescue grant at launch.
 
-## 7. RBAC, ABAC và tenant boundary trong tình huống khẩn cấp
+## 7. RBAC, ABAC, and tenant boundaries during emergencies
 
-Break-glass không xóa bỏ mô hình RBAC/ABAC; nó là một **quy tắc cấp quyền đặc biệt có điều kiện**, với vai trò và nguồn xác minh riêng.
+Break-glass does not abolish RBAC/ABAC; it is a **conditional special authorization rule** with dedicated roles and verification sources.
 
-### 7.1. RBAC: vai trò emergency nên tách biệt
+### 7.1. RBAC: emergency roles must be isolated
 
-Không mặc định kế thừa mọi permission của `system_admin`. Có thể định nghĩa:
+Never inherit all `system_admin` permissions by default. Instead define:
 
 ```text
 emergency_pdp_recovery:
@@ -396,125 +396,125 @@ emergency_policy_restore:
   - control_plane:read_release_manifest
   - control_plane:activate_approved_policy_release
 
-Không chứa:
+Must exclude:
   - tenant:all_data_read
   - user:impersonate
   - audit:delete
   - role_assignment:grant_platform_owner
 ```
 
-Role là giới hạn trên của loại thao tác được cấp. Actor vẫn phải chứng minh incident, thời hạn và nguồn cấp grant hợp lệ tại thời điểm dùng.
+Roles cap what actions may be requested. Actors must still prove active incident status, valid time bounds, and grant provenance at execution time.
 
-### 7.2. ABAC: ngữ cảnh sự cố là điều kiện bắt buộc
+### 7.2. ABAC: incident context is mandatory
 
-Những attribute có thể quyết định:
+Deciding attributes may include:
 
-| Thuộc tính | Nguồn tin cậy | Điều kiện |
+| Attribute | Trusted source | Condition |
 | --- | --- | --- |
-| `incident.status` | Incident record/đầu mối xác nhận ngoại tuyến đáng tin | Đang trong trạng thái được kích hoạt |
-| `actor.emergency_eligible` | Danh sách provision sẵn, IAM độc lập | Chủ thể nằm trong nhóm đủ điều kiện |
-| `auth.assurance` | Emergency verifier | Đạt mức xác minh yêu cầu |
-| `approval.scope` | Approval đã ký/được xác minh | Đúng action, resource, tenant |
-| `grant.expires_at` | Credential được xác thực | Chưa hết hạn theo đồng hồ tin cậy |
-| `resource.environment` | Inventory đã quản lý | Đúng production/staging/region |
-| `policy.revision` | Release manifest/nguồn chính sách tin cậy | Bản được phép và đủ mới |
+| `incident.status` | Incident record / trusted offline confirmation channel | Actively declared |
+| `actor.emergency_eligible` | Pre-provisioned roster, independent IAM | Subject belongs to eligible group |
+| `auth.assurance` | Emergency verifier | Meets required verification strength |
+| `approval.scope` | Signed/verified approval | Matches action, resource, tenant |
+| `grant.expires_at` | Verified credential | Unexpired per trusted clock |
+| `resource.environment` | Managed inventory | Matches production/staging/region |
+| `policy.revision` | Release manifest / trusted policy source | Approved and sufficiently fresh |
 
-Không suy diễn `incident.status=active` từ header client hoặc một flag trên giao diện. Khi attribute bắt buộc thiếu, xử lý `Indeterminate`/error và **không thực hiện**, trừ khi đã có một quy trình ngoại tuyến được phê duyệt thay thế chính xác thuộc tính đó.
+Never infer `incident.status=active` from a client header or UI flag. When a required attribute is missing, treat it as `Indeterminate`/error and **do not execute**, unless a pre-approved offline procedure explicitly substitutes for that attribute.
 
-### 7.3. Tenant isolation và dữ liệu nhạy cảm
+### 7.3. Tenant isolation and sensitive data
 
-Một operator platform có thể có nhiệm vụ khôi phục hạ tầng phục vụ nhiều tenant, nhưng điều đó không tự tạo quyền đọc báo cáo của mọi tenant. Nếu emergency grant cần truy cập tenant `t_red`, PEP phải ràng buộc tenant đích, action và resource thực.
+A platform operator responsible for multi-tenant infrastructure does not automatically gain permission to read every tenant's reports. If an emergency grant targets tenant `t_red`, the PEP must bind target tenant, action, and exact resource.
 
-Ví dụ:
+Example:
 
 ```text
 Grant: tenant=t_red, action=report:read_metadata,
        resource=report:r_17, incident=INC-2026-041
 
-Được: đọc metadata đã cho phép để chẩn đoán.
-Không được: export raw customer data,
-            đọc report:r_18,
-            chuyển sang tenant=t_blue,
-            cấp tenant_owner cho operator.
+Permitted: reading allowed metadata for diagnostics.
+Forbidden: exporting raw customer data,
+           reading report:r_18,
+           pivoting to tenant=t_blue,
+           granting tenant_owner to the operator.
 ```
 
-Các nghĩa vụ như masking, watermark, session recording và audit vẫn áp dụng. Nếu người thực thi **không** có quyền data-plane thông thường, cần xác định rõ căn cứ pháp lý/chính sách và quy trình phê duyệt của quyền khẩn cấp thay thế; không được coi mọi incident đều cho phép vượt tenant isolation.
+Obligations such as masking, watermarking, session recording, and auditing remain in force. If the operator lacks normal data-plane access, establish clear legal/policy authority and approval paths for any emergency substitute; never treat an incident as blanket permission to cross tenant boundaries.
 
-## 8. Audit, cảnh báo và bảo đảm có bằng chứng
+## 8. Auditing, alerting, and guaranteeing evidence
 
-Trong tình huống khẩn cấp, log càng quan trọng vì hành động đặc quyền có thể được thực thi ngoài luồng vận hành thường ngày.
+During emergencies, logging matters even more because privileged actions run outside normal operational paths.
 
-### 8.1. Những sự kiện nên ghi
+### 8.1. Events to record
 
-| Sự kiện | Nội dung cần lưu |
+| Event | Required fields |
 | --- | --- |
-| `emergency.activation_requested` | Actor, incident, action/resource mong muốn, kênh yêu cầu |
-| `emergency.activation_approved` | Người/hệ thống phê duyệt, scope, thời hạn, điều kiện |
-| `emergency.activation_denied` | Reason code, actor/incident tham chiếu |
+| `emergency.activation_requested` | Actor, incident, requested action/resource, request channel |
+| `emergency.activation_approved` | Approver(s)/system, scope, duration, conditions |
+| `emergency.activation_denied` | Reason code, actor/incident reference |
 | `emergency.grant_issued` | Grant ID, subject, audience, scope, expiry, policy revision |
 | `emergency.action_attempted` | Actor, incident, action/resource, request/operation ID |
-| `emergency.action_completed` | Kết quả thực tế, tài nguyên thay đổi, thời gian |
-| `emergency.action_failed` | Error code, trạng thái side effect đã/không xảy ra |
-| `emergency.grant_revoked` | Ai thu hồi, lý do, thời điểm, phạm vi |
-| `emergency.session_ended` | Kết thúc, cleanup, token/credential rotation status |
-| `emergency.review_completed` | Chủ sở hữu hậu kiểm, kết luận và action items |
+| `emergency.action_completed` | Actual outcome, modified resource, timestamp |
+| `emergency.action_failed` | Error code, whether side effects occurred |
+| `emergency.grant_revoked` | Who revoked, reason, timestamp, scope |
+| `emergency.session_ended` | Closure, cleanup, token/credential rotation status |
+| `emergency.review_completed` | Post-incident reviewer, conclusions, action items |
 
-Không ghi plaintext password, raw token, khóa ký, private key hoặc dữ liệu khách hàng vào audit. Nếu ghi command/console session, cần loại thông tin bí mật và giới hạn quyền xem theo vai trò kiểm toán. Không để chính operator đã kích hoạt break-glass có thể sửa/xóa dấu vết liên quan.
+Never log plaintext passwords, raw tokens, signing keys, private keys, or customer payloads in audits. When recording console/command sessions, scrub secrets and restrict read access to authorized auditors. Operators who activated break-glass must never be able to alter or delete related audit trails.
 
-### 8.2. “Audit unavailable” xử lý thế nào?
+### 8.2. Handling "audit unavailable"
 
-Mâu thuẫn phổ biến: break-glass được thiết kế cho lúc hạ tầng lỗi, nhưng audit trung tâm cũng có thể đang lỗi. Có một số phương án:
+A classic dilemma: break-glass is built for infrastructure failures, yet the central audit pipeline may also be down. Options include:
 
-- Ghi nhật ký tại điểm thực thi vào **local durable append-only log** hoặc thiết bị/bộ nhớ lưu bền vững được bảo vệ.
-- Ghi event vào transactional outbox cùng thay đổi cấu hình, sau đó đồng bộ tới SIEM khi kết nối hồi phục.
-- Đưa lệnh qua một recovery proxy hoặc hệ thống recording độc lập với đường lỗi chính.
-- Đối chiếu log runtime, change record, revision trước/sau và grant ID sau khi phục hồi.
+- Writing to a **local durable append-only log** or protected persistent storage at the enforcement point.
+- Writing events into a transactional outbox alongside config changes, syncing to SIEM once connectivity returns.
+- Routing commands through an independent recovery proxy/recorder isolated from the failing primary path.
+- Reconciling runtime logs, change records, before/after revisions, and grant IDs after recovery.
 
-Nếu không thể bảo đảm tối thiểu bằng chứng theo chính sách đã ban hành, **không được tự ý bỏ nghĩa vụ audit chỉ để thao tác thành công**. Mọi lựa chọn giảm mức ghi nhận để phục vụ cứu hộ phải là ngoại lệ được phê duyệt từ trước, có cơ chế bù đắp độc lập và giới hạn rõ.
+If minimum policy-mandated evidence cannot be guaranteed, **never silently drop audit obligations just to make an operation succeed**. Any decision to lower logging guarantees during rescue must be a pre-approved exception with independent compensating controls and strict bounds.
 
-### 8.3. Cảnh báo khẩn cấp
+### 8.3. Emergency alerts
 
-Các tín hiệu đáng theo dõi:
+Signals requiring active monitoring:
 
-- Break-glass được kích hoạt **ngoài incident** hoặc ngoài diễn tập đã lên kế hoạch.
-- Grant có scope bất thường, thời hạn dài, tenant/resource ngoài phạm vi đã duyệt.
-- Nhiều lần kích hoạt thất bại hoặc thử dùng credential đã hết hạn.
-- Action không nằm trong allowlist, ví dụ export dữ liệu hoặc xóa audit.
-- Operator cố dùng grant trên environment/region khác.
-- Cùng một grant được dùng đồng thời ở nhiều thiết bị hoặc phát lại proof.
-- Grant không bị hủy khi incident kết thúc hoặc secret chưa được rotation.
-- Thiếu event `action_completed` cho một `action_attempted` quá thời hạn.
+- Break-glass activated **outside** an active incident or scheduled drill.
+- Grants with anomalous scope, excessive duration, or out-of-scope tenants/resources.
+- Repeated activation failures or attempts with expired credentials.
+- Actions outside the allowlist, such as data exports or audit deletion.
+- Operator attempting to reuse a grant across environments/regions.
+- Concurrent use of one grant from multiple devices or replayed proofs.
+- Grants left active after incident closure or unrotated secrets.
+- `action_attempted` events lacking a matching `action_completed` past timeout.
 
-Lỗi alarm không có nghĩa là xâm nhập đã xảy ra. Nhưng vì đây là quyền có rủi ro cao, mọi lần sử dụng nên tạo tín hiệu chủ động cho nhóm an ninh/on-call có quyền giám sát độc lập.
+An alert does not guarantee an intrusion occurred; however, given the high privilege level, every use should notify independent security/on-call responders.
 
-## 9. Kiểm thử và diễn tập break-glass
+## 9. Testing and drilling break-glass
 
-Một đường cứu hộ **không được diễn tập** có thể thất bại đúng lúc xảy ra sự cố, ví dụ credential hết hạn, operator không biết quy trình, hệ thống ký offline không còn trust anchor hoặc audit dự phòng đã ngừng hoạt động.
+An **untested** rescue path will likely fail during a real crisis—expired credentials, unfamiliar operators, missing offline trust anchors, or broken backup audit spools.
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| IdP/PDP bình thường, không có incident | Không thể dùng break-glass chỉ để thuận tiện |
-| PDP down, operator hợp lệ có incident/grant | Chỉ action cứu hộ trong scope được thực hiện |
-| PDP down, user thường thử gửi header `X-Emergency` | Bị từ chối; không có đường bypass |
-| Wrong audience/issuer hoặc chữ ký không hợp lệ | Bị từ chối, không side effect |
-| Grant hết hạn hoặc sai subject/holder proof | Bị từ chối |
-| Operator được restart PDP A nhưng yêu cầu restart PDP B | Bị từ chối |
-| Grant control-plane được dùng để export dữ liệu tenant | Bị từ chối |
-| Incident đã đóng | Grant không còn được dùng theo hợp đồng thu hồi |
-| Revocation service tạm không có mạng | Không tự mở quyền; xử lý theo offline policy/TTL được chấp thuận |
-| Gửi lại cùng lệnh sau response timeout | Không tạo side effect lặp ngoài ý muốn |
-| Audit trung tâm lỗi, local spool còn hoạt động | Ghi bền vững local, hoàn thành theo policy và đối soát sau |
-| Không có bất kỳ kênh audit bắt buộc nào | Không thực hiện action nếu không có ngoại lệ dự phòng được phê duyệt |
-| Chính sách emergency mới thêm action không được duyệt | Validator/review/PEP từ chối |
-| Diễn tập tại staging với grant staging | Không thể dùng grant đó trên production |
-| Operator rời nhóm hoặc thiết bị bị mất | Eligibility/credential bị thu hồi hoặc rotation theo quy trình |
+| IdP/PDP healthy, no incident | Break-glass cannot be used purely for convenience |
+| PDP down, valid operator with incident/grant | Only in-scope rescue actions execute |
+| PDP down, normal user sends `X-Emergency` header | Rejected; zero bypass paths |
+| Wrong audience/issuer or invalid signature | Rejected, zero side effects |
+| Expired grant or invalid subject/holder proof | Rejected |
+| Operator granted restart on PDP A tries PDP B | Rejected |
+| Control-plane grant used to export tenant data | Rejected |
+| Incident closed | Grant unusable per revocation contract |
+| Revocation service temporarily offline | Never auto-opens; enforces approved offline policy/TTL |
+| Same command resent after response timeout | Zero unintended duplicate side effects |
+| Central audit down, local spool healthy | Persisted durably locally, completes per policy, reconciled later |
+| No mandatory audit channel available | Action blocked unless covered by pre-approved fallback exception |
+| New emergency policy adds unapproved action | Rejected by validator/review/PEP |
+| Drill run with staging grant | Staging grant unusable in production |
+| Operator leaves team or loses device | Eligibility/credentials revoked or rotated per procedure |
 
-### 9.2. Ví dụ kiểm thử giả lập
+### 9.2. Illustrative test cases
 
 ```ts
-test("PDP lỗi không mở quyền cho request nghiệp vụ", async () => {
+test("PDP failure does not open access for normal business requests", async () => {
   pdp.evaluate.mockRejectedValue(new Error("PDP_UNAVAILABLE"));
   const viewer = fixtures.projectViewer("t_red");
 
@@ -523,7 +523,7 @@ test("PDP lỗi không mở quyền cho request nghiệp vụ", async () => {
   expect(repository.deleteDocument).not.toHaveBeenCalled();
 });
 
-test("emergency grant không vượt scope tài nguyên", async () => {
+test("emergency grant cannot exceed resource scope", async () => {
   const grant = fixtures.emergencyGrant({
     subjectId: "oncall_17",
     allowedActions: ["control_plane:pdp_restart"],
@@ -539,7 +539,7 @@ test("emergency grant không vượt scope tài nguyên", async () => {
   expect(recoveryControl.restart).not.toHaveBeenCalled();
 });
 
-test("grant hết hạn không thể dùng lại", async () => {
+test("expired grant cannot be reused", async () => {
   const grant = fixtures.expiredEmergencyGrant();
   const result = await emergencyApi.tryExecute(grant, {
     action: "control_plane:pdp_restart",
@@ -551,24 +551,24 @@ test("grant hết hạn không thể dùng lại", async () => {
 });
 ```
 
-Các helper là **mã giả học thuật**. Kiểm thử tích hợp cần chứng minh thực tế điểm phục hồi hoạt động khi IdP/PDP chính bị ngắt có kiểm soát; đồng thời xác minh API nghiệp vụ vẫn không mở quyền và audit dự phòng tạo đủ bằng chứng. Không thử ngắt dịch vụ production tùy tiện để diễn tập.
+These helpers are **educational pseudocode**. Real integration tests must prove the recovery path works when the primary IdP/PDP is cleanly disrupted, while verifying business APIs remain closed and standby auditing produces complete evidence. Never arbitrarily break production services for drills.
 
-### 9.3. Lịch diễn tập và chỉ số
+### 9.3. Drill cadence and metrics
 
-Tần suất tùy mức độ quan trọng của hệ thống; có thể bắt đầu với diễn tập định kỳ và sau các thay đổi lớn về IAM, PDP, network hoặc cấu hình recovery. Mỗi lần diễn tập cần:
+Frequency depends on system criticality; start with periodic drills and repeat after major changes to IAM, PDP, networking, or recovery configs. Each drill should:
 
-1. Chọn failure mode và phạm vi môi trường.
-2. Xác nhận danh sách operator và quyền đủ điều kiện.
-3. Kiểm tra credential/khóa, approval và cách kích hoạt độc lập.
-4. Thực hiện action an toàn hoặc thao tác mô phỏng, không làm hỏng production.
-5. Đo khả năng hoàn thành, thời gian khôi phục, tỷ lệ thao tác bị từ chối và chất lượng audit.
-6. Thu hồi grant, xác nhận không còn phiên hoạt động, xoay secret nếu đã lộ và review.
+1. Select a failure mode and target environment scope.
+2. Verify the operator roster and eligible permissions.
+3. Test credentials/keys, approvals, and independent activation.
+4. Execute safe or simulated recovery actions without harming production.
+5. Measure completion rate, recovery time, denied-action rates, and audit quality.
+6. Revoke grants, confirm zero lingering sessions, rotate exposed secrets, and review.
 
-Số liệu có thể dùng: `emergency_activation_success_rate`, thời gian kích hoạt, thời gian đến hành động cứu hộ đầu tiên, `emergency_unauthorized_attempts_total`, độ trễ ghi audit, số grant còn hiệu lực sau incident và số hành động ngoài allowlist bị chặn.
+Useful metrics: `emergency_activation_success_rate`, activation time, time to first rescue action, `emergency_unauthorized_attempts_total`, audit write latency, grants lingering post-incident, and out-of-scope actions blocked.
 
-## 10. Bài tập tình huống: Khôi phục PDP khi IdP không khả dụng
+## 10. Scenario exercise: Recovering the PDP while the IdP is unavailable
 
-Một hệ thống SaaS có tenant `t_red` và `t_blue`. Lúc 02:00 UTC, IdP của tổ chức và PDP chính bị gián đoạn. Đội SRE cần khởi động lại `pdp_cluster:region_1` và chuyển sang policy release `v23` đã được phê duyệt. Họ có đường break-glass được chuẩn bị trước:
+A SaaS platform hosts tenants `t_red` and `t_blue`. At 02:00 UTC, the organization's IdP and primary PDP go down. SREs must restart `pdp_cluster:region_1` and switch to pre-approved policy release `v23`. They have a pre-prepared break-glass path:
 
 ```text
 subject: oncall_17
@@ -585,61 +585,61 @@ identity: independent emergency verification
 audit: local durable spool + later synchronization
 ```
 
-Trong lúc cứu hộ:
+During recovery:
 
-1. Operator muốn restart `pdp_cluster:region_1`.
-2. Operator dùng grant này để restart `pdp_cluster:region_2`.
-3. Một user bình thường gửi `X-Emergency: true` rồi gọi `DELETE /documents/doc_9` khi PDP đang down.
-4. Operator thử xuất báo cáo từ tenant `t_blue` để “xem hệ thống đã chạy chưa”.
-5. Incident đóng lúc 02:10 UTC nhưng grant hiển thị hết hạn lúc 02:20 UTC.
-6. Audit trung tâm lỗi; hệ thống còn một local spool bền vững; sau đó spool cũng mất khả năng ghi.
+1. Operator attempts to restart `pdp_cluster:region_1`.
+2. Operator uses the same grant to restart `pdp_cluster:region_2`.
+3. A regular user sends `X-Emergency: true` and calls `DELETE /documents/doc_9` while the PDP is down.
+4. Operator tries exporting a report from tenant `t_blue` to "verify the system is working."
+5. Incident closes at 02:10 UTC, though the grant shows expiry at 02:20 UTC.
+6. Central audit fails; a durable local spool works initially, then the spool also loses write capacity.
 
-**Câu hỏi:** Với mỗi trường hợp, giải thích hành động nào được phép, điều kiện nào phải kiểm tra, khi nào phải dừng, và cần lưu bằng chứng gì. Hãy phân biệt rõ hành động **cứu hộ control plane** và hành động **truy cập dữ liệu tenant**.
+**Question:** For each case, explain which action is permitted, which conditions must be verified, when to halt, and what evidence must be recorded. Clearly distinguish **control-plane rescue actions** from **tenant data access**.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-| Tình huống | Quyết định an toàn |
+| Case | Safe decision |
 | --- | --- |
-| 1 | Có thể `Permit` nếu identity, incident, grant, resource, time, revocation và audit bắt buộc hợp lệ. Ghi attempt/outcome và vận hành đúng allowlist. |
-| 2 | `Deny` vì region 2 ngoài `allowed_resources`, dù operator là người trực ca. |
-| 3 | `Deny`/lỗi availability cho request nghiệp vụ. Header tự khai không mở quyền; PDP down không phải lý do cho phép delete. |
-| 4 | `Deny` vì `tenant:data_export` không nằm trong emergency scope. Không dùng đặc quyền phục hồi để truy cập dữ liệu tenant. |
-| 5 | Grant phải bị thu hồi/không được dùng sau khi incident kết thúc theo hợp đồng. Cần cơ chế kiểm tra trạng thái và giới hạn độ trễ thu hồi; expiry 02:20 không bảo đảm tự thu hồi tại 02:10. |
-| 6 | Khi local spool còn ghi bền vững, có thể tiếp tục các action phù hợp policy và đồng bộ sau. Khi không còn kênh ghi bằng chứng bắt buộc, phải chặn, trừ quy trình ngoại lệ độc lập đã được phê duyệt trước với cơ chế bằng chứng bù đắp. |
+| 1 | May `Permit` if identity, incident, grant, resource, time, revocation, and mandatory audit checks pass. Record attempt/outcome and stay within allowlist. |
+| 2 | `Deny` because region 2 is outside `allowed_resources`, even though the operator is on call. |
+| 3 | `Deny`/availability error for the business request. Self-asserted headers grant nothing; PDP downtime never authorizes deletions. |
+| 4 | `Deny` because `tenant:data_export` is outside emergency scope. Never leverage recovery privileges to access tenant data. |
+| 5 | Grant must be revoked/blocked once the incident closes per contract. Enforce state checks and bounded revocation lag; a 02:20 expiry does not guarantee revocation at 02:10. |
+| 6 | While the local spool persists durably, policy-compliant actions may proceed with later sync. Once no mandatory evidence channel remains, block actions unless covered by a pre-approved independent exception with compensating evidence. |
 
-## 11. Những lỗi triển khai dễ gặp
+## 11. Common implementation pitfalls
 
-| Anti-pattern | Vì sao nguy hiểm? | Cách tiếp cận thay thế |
+| Anti-pattern | Why is it dangerous? | Alternative approach |
 | --- | --- | --- |
-| `if (pdpDown) return Permit` | Mọi caller có thể vượt quyền khi hạ tầng lỗi | Emergency gate riêng, chỉ action allowlist |
-| Tài khoản admin dùng chung không có người chịu trách nhiệm | Không biết ai thực hiện; secret dễ bị phát tán | Identity cá nhân hoặc checkout có audit/rotation |
-| Session khẩn cấp không hết hạn | Quyền cứu hộ trở thành quyền thường trực | TTL cứng, không tự gia hạn |
-| Policy emergency chứa `action=*`, `resource=*` | Blast radius rộng, khó review | Tách permission theo hành động và resource cụ thể |
-| Mọi tenant đều bị coi là một scope | Nguy cơ rò dữ liệu chéo tenant | Scope tenant tường minh và kiểm tra từng đối tượng |
-| Phụ thuộc cùng IdP/PDP đang lỗi | Đường cứu hộ không dùng được | Phương án xác minh độc lập đã được diễn tập |
-| Token Bearer bị lộ dùng lại được | Kẻ tấn công tận dụng cửa sổ cứu hộ | Sender constraint/proof, nonce, TTL, revoke |
-| Audit chỉ ghi ở SIEM chính | SIEM lỗi sẽ mất dấu vết | Local durable log/outbox/recording độc lập |
-| Bỏ qua revoke khi không có mạng | Grant bị thu hồi vẫn mở quyền | Cửa sổ validity nhỏ, offline policy đã được phê duyệt |
-| Emergency operator được phép xóa audit | Có thể che hành động đặc quyền | Tách vai trò kiểm toán, append-only, cảnh báo |
-| Không diễn tập | Quy trình hỏng trong sự cố thật | Diễn tập theo failure domain và hậu kiểm |
+| `if (pdpDown) return Permit` | Any caller can bypass authorization during outages | Dedicated emergency gate for allowlisted actions only |
+| Unaccountable shared admin account | Impossible to identify who acted; secrets leak easily | Individual identities or audited checkout with rotation |
+| Non-expiring emergency sessions | Rescue rights become standing privileges | Hard TTL, zero auto-renewal |
+| Emergency policy with `action=*`, `resource=*` | Huge blast radius, hard to audit | Split permissions by specific action and resource |
+| Treating all tenants as one scope | Risk of cross-tenant data exposure | Explicit tenant scoping and object-level checks |
+| Depending on the same failing IdP/PDP | Rescue path fails during real outages | Drilled independent verification path |
+| Replayable stolen Bearer tokens | Attackers abuse active rescue windows | Sender constraints/proofs, nonces, TTLs, revocation |
+| Auditing only to primary SIEM | Outages erase forensic records | Independent local durable logs/outboxes/recording |
+| Ignoring revocations offline | Revoked grants keep granting access | Small validity windows and approved offline policies |
+| Letting emergency operators delete audits | Enables covering up privileged abuse | Separate auditor roles, append-only stores, alerts |
+| Never drilling | Process fails during actual crises | Failure-domain drills and post-incident reviews |
 
-## 12. Checklist thiết kế và review
+## 12. Design and review checklist
 
-Trước khi đưa break-glass vào production, xác minh:
+Before deploying break-glass to production, verify:
 
-- **Failure mode:** đã xác định chính xác IdP/PDP/secret manager/audit nào có thể lỗi, và đường cứu hộ thực sự độc lập?
-- **Identity:** ai được phép kích hoạt, bằng chứng xác minh nào, credential được bảo vệ và xoay vòng ra sao?
-- **Scope:** action, resource, tenant, environment, audience có allowlist tường minh và tối thiểu?
-- **Trigger:** incident/drill, điều kiện kích hoạt, approval và quy trình ngoại tuyến đã phê duyệt trước?
-- **Expiry/revoke:** TTL cứng, quy định gia hạn, đóng phiên, xử lý phân vùng mạng và khả năng thu hồi đã được kiểm thử?
-- **Enforcement:** PEP kiểm tra từng action tại server; không có nhánh `catch => Permit` hoặc tin header client?
-- **Obligations:** audit, masking, recording, phê duyệt và yêu cầu bổ sung còn hiệu lực khi cứu hộ?
-- **Tenant isolation:** break-glass control plane không tự cấp quyền đọc/ghi dữ liệu tenant?
-- **Evidence:** activation, action, outcome, revoke, review được lưu bền vững và nhóm kiểm toán độc lập có thể đối chiếu?
-- **Resilience:** đã kiểm thử PDP/IdP/audit chính ngừng hoạt động có kiểm soát, cùng các trường hợp credential sai, replay và scope vượt quyền?
-- **Recovery:** có kế hoạch đưa policy/role/configuration về trạng thái chuẩn, thu hồi grant và xử lý các thay đổi còn tồn tại?
-- **Ownership:** ai chịu trách nhiệm cập nhật policy, vận hành khóa khẩn cấp, diễn tập và review sau sự cố?
+- **Failure modes:** exactly which IdP/PDP/secret-manager/audit failures are covered, and is the rescue path genuinely independent?
+- **Identity:** who may activate, what proof is required, and how are credentials protected and rotated?
+- **Scope:** do action, resource, tenant, environment, and audience enforce explicit minimal allowlists?
+- **Trigger:** are incidents/drills, activation conditions, approvals, and offline procedures pre-approved?
+- **Expiry/revocation:** are hard TTLs, renewal rules, session termination, network partitions, and revocation tested?
+- **Enforcement:** does the server PEP check every action with zero `catch => Permit` branches or trusted client headers?
+- **Obligations:** do auditing, masking, recording, approvals, and extra checks stay active during rescue?
+- **Tenant isolation:** does the break-glass control plane avoid implicitly granting tenant data read/write rights?
+- **Evidence:** are activation, action, outcome, revocation, and review durably recorded and reconcilable by independent auditors?
+- **Resilience:** have controlled primary PDP/IdP/audit outages been tested alongside invalid credentials, replays, and out-of-scope requests?
+- **Recovery:** is there a plan to restore standard policies/roles/configs, revoke grants, and audit remaining changes?
+- **Ownership:** who owns policy updates, emergency keys, drills, and post-incident reviews?
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Break-glass authorization** là cơ chế phân quyền khẩn cấp **được chuẩn bị trước** để bảo vệ khả năng khôi phục khi hệ thống định danh hoặc policy gặp sự cố. Nó không biến `Deny`, `Indeterminate` hay timeout thành `Permit`. Một thiết kế đúng phải xác minh **chủ thể**, giới hạn **hành động và tài nguyên/tenant**, kiểm tra **ngữ cảnh incident**, dùng **grant ngắn hạn**, thực thi ở **server**, lưu **audit bền vững**, hỗ trợ **thu hồi và hậu kiểm**. Đường cứu hộ có thể hoạt động độc lập với một thành phần đang lỗi, nhưng không vì thế mà xóa bỏ các ranh giới bảo mật. Mục tiêu cuối cùng là **phục hồi dịch vụ trong phạm vi quyền cần thiết, không tạo quyền truy cập lâu dài hoặc không thể kiểm toán**.
+**Break-glass authorization** is a **pre-prepared** emergency authorization mechanism protecting recoverability when identity or policy systems fail. It never turns `Deny`, `Indeterminate`, or timeouts into `Permit`. A sound design authenticates the **subject**, restricts **actions and resources/tenants**, checks **incident context**, issues **short-lived grants**, enforces **server-side**, persists **durable audits**, and supports **revocation and post-incident review**. While the rescue path can operate independently of failing components, it never erases security boundaries. The ultimate goal is **restoring service within the minimum required privilege scope, without creating standing or unauditable access**.

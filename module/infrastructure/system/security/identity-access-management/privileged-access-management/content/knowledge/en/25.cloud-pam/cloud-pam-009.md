@@ -1,302 +1,302 @@
 # Cloud permission boundary
 
-## 1. Permission boundary giải quyết vấn đề gì?
+## 1. What Problem Does a Permission Boundary Solve?
 
-Cloud permission boundary là ranh giới giới hạn quyền được thiết kế cho một principal, nhóm danh tính hoặc phạm vi quản trị cloud. Mục đích là giữ quyền hiệu lực trong một tập năng lực được chấp nhận, kể cả khi một bên được ủy quyền tiếp tục cấp role hoặc policy bên trong phạm vi đó.
+A cloud permission boundary is a privilege ceiling designed for a principal, group of identities, or cloud administrative scope. Its goal is keeping effective permissions within an acceptable set of capabilities, even when a delegated party continues granting roles or policies inside that scope.
 
-Trong một số nền tảng, “permissions boundary” là tên một loại chính sách cụ thể gắn với danh tính. Ở nền tảng khác, tổ chức có thể đạt một phần mục tiêu tương tự bằng giới hạn cấp tổ chức, chính sách điều kiện, cơ chế ủy quyền hoặc cổng quản trị. Không nên coi các cơ chế này có cùng ngữ nghĩa chỉ vì đều được gọi là guardrail.
+On some platforms, "permissions boundary" is the name of a specific policy type attached to an identity. On others, an organization can achieve part of that goal using organization-level limits, conditional policies, delegation mechanisms, or governance portals. Do not treat these mechanisms as having identical semantics merely because all are called guardrails.
 
-Trong bài học này, cần phân biệt:
+In this lesson, distinguish:
 
-- **Ranh giới quyền mong muốn**: cam kết của thiết kế, ví dụ đội ứng dụng không thể tạo danh tính có quyền quản trị tổ chức.
-- **Cơ chế boundary thực tế**: loại chính sách và điểm thực thi mà nền tảng hỗ trợ.
-- **Quyền hiệu lực**: những hành động principal thực sự làm được sau khi xét các nguồn quyền và giới hạn liên quan.
+- **Intended permission boundary**: the design commitment, e.g., an application team cannot create identities with organization admin rights.
+- **Actual boundary mechanism**: the policy types and enforcement points supported by the platform.
+- **Effective permissions**: the actions a principal can actually perform after evaluating relevant permission sources and limits.
 
-Trong PAM, boundary giúp tổ chức ủy quyền các tác vụ quản trị mà vẫn giới hạn phạm vi tác động. Tuy nhiên, boundary không thay thế việc kiểm kê danh tính, thiết kế role tối thiểu, kiểm soát credential, JIT/JEA, giám sát sử dụng và thu hồi quyền.
+In PAM, boundaries help organizations delegate administrative tasks while bounding blast radius. Still, boundaries do not replace inventorying identities, designing minimal roles, controlling credentials, JIT/JEA, usage monitoring, and access revocation.
 
-### Ví dụ mở đầu
+### Opening Example
 
-Đội Orders được tự tạo role cho các workload của mình. Nếu không có giới hạn phù hợp, đội có thể tạo một role quản trị rộng rồi gắn role đó vào ứng dụng hoặc pipeline.
+The Orders team is allowed to create roles for its own workloads. Without proper limits, the team could create a broad admin role and attach it to an application or pipeline.
 
-Một thiết kế boundary có thể đặt yêu cầu:
+A boundary design might state:
 
-> Role do đội Orders tạo chỉ phục vụ ứng dụng Orders trong scope đã duyệt; không được quản lý IAM, sửa audit hoặc nhận quyền quản trị tổ chức.
+> Roles created by the Orders team serve only the Orders application within the approved scope; they cannot manage IAM, alter audits, or assume organization admin privileges.
 
-Đây là ý định quản trị. Để biến nó thành kiểm soát, cần biết nền tảng có thể giới hạn những hành động nào, boundary áp dụng với loại principal nào và những đường cấp quyền nào nằm ngoài cơ chế đó.
+This is governance intent. Turning it into a control requires knowing which actions the platform can constrain, which principal types the boundary applies to, and which grant paths lie outside that mechanism.
 
-Sau bài học, bạn có thể xây dựng một hợp đồng ủy quyền, phân tích phạm vi thực thi của boundary, bảo vệ vòng đời policy và thiết kế kiểm thử chứng minh giới hạn quyền.
+After this lesson, you can draft a delegation contract, analyze boundary enforcement scope, protect policy lifecycles, and design tests proving permission ceilings.
 
-## 2. Boundary là giới hạn, không phải nguồn cấp quyền
+## 2. A Boundary Is a Limit, Not a Grant Source
 
-Một nhầm lẫn phổ biến là coi những hành động được liệt kê trong boundary như quyền đã cấp cho principal.
+A common confusion is treating actions listed in a boundary as permissions already granted to a principal.
 
-Trong mô hình boundary giới hạn quyền từ policy danh tính, một hành động phải được cấp quyền bởi nguồn cho phép phù hợp và đồng thời không vượt giới hạn áp dụng. Việc boundary cho phép hành động không tự tạo một phép cấp quyền.
+In a model where a boundary limits permissions from identity policies, an action must be granted by a valid allow source and simultaneously fall within applicable limits. A boundary allowing an action does not itself create an allow grant.
 
-### Mô hình tập hợp có phạm vi rõ ràng
+### Clear Scoped Set Model
 
-Giả sử đang xét một đường cấp quyền chỉ dựa trên policy danh tính và một boundary, chưa có policy tài nguyên, giới hạn khác hay điều kiện bổ sung:
-
-~~~text
-Quyền ứng viên từ policy danh tính: P
-Tập hành động nằm trong boundary: B
-
-Quyền có thể có qua đường này: P giao B
-~~~
-
-Ví dụ:
+Suppose we are analyzing a single grant path relying solely on an identity policy and a boundary, with no resource policies, other limits, or extra conditions:
 
 ~~~text
-P = {đọc cấu hình, sửa cấu hình, sửa IAM}
-B = {đọc cấu hình, sửa cấu hình}
+Candidate permissions from identity policy: P
+Action set inside boundary: B
 
-Qua đường đang xét:
-    đọc cấu hình: có thể được phép
-    sửa cấu hình: có thể được phép
-    sửa IAM: bị giới hạn
+Possible permissions through this path: P intersect B
 ~~~
 
-Nếu principal không được cấp hành động sửa cấu hình trong P, chỉ thêm hành động đó vào B không làm principal có quyền sửa.
+For example:
 
-Đây là minh họa cho một loại đường cấp quyền. Không dùng công thức này làm thuật toán chung cho mọi yêu cầu trên mọi cloud. Trong hệ thống thực tế còn có thể có policy tài nguyên, ủy quyền, phiên, chính sách cấp tổ chức và điều kiện theo ngữ cảnh.
+~~~text
+P = {read config, modify config, modify IAM}
+B = {read config, modify config}
 
-### Hai câu hỏi phải tách riêng
+Through the path under review:
+    read config: may be allowed
+    modify config: may be allowed
+    modify IAM: bounded
+~~~
 
-1. Nguồn nào cấp hành động cho principal?
-2. Cơ chế nào giới hạn hành động đó, và cơ chế ấy có áp dụng với chính đường cấp quyền này không?
+If the principal is not granted `modify config` in `P`, merely adding `modify config` to `B` does not grant the principal permission to modify.
 
-Nếu không trả lời câu thứ hai, tổ chức có thể tưởng một boundary là trần quyền toàn cục trong khi cơ chế thực tế chỉ giới hạn một phần đường truy cập.
+This illustrates one type of grant path. Do not use this formula as a universal algorithm for every request on every cloud. Real systems may also have resource policies, delegation, sessions, organization policies, and contextual conditions.
 
-## 3. Phân biệt boundary với các lớp kiểm soát khác
+### Two Questions That Must Be Kept Separate
 
-| Cơ chế | Vai trò điển hình | Không nên mặc định |
+1. Which source grants the action to the principal?
+2. Which mechanism limits that action, and does that mechanism apply to this exact grant path?
+
+Without answering the second question, an organization may think a boundary is a global permission ceiling while the real mechanism restricts only part of the access paths.
+
+## 3. Distinguishing Boundaries from Other Control Layers
+
+| Mechanism | Typical Role | What Must Not Be Assumed |
 |---|---|---|
-| Role hoặc policy cấp quyền | Cho phép một tập hành động trong phạm vi | Role hẹp tự bảo vệ được khi principal có nguồn quyền khác |
-| Permission boundary trên danh tính | Giới hạn tập quyền theo cơ chế nền tảng hỗ trợ | Luôn bao phủ mọi kiểu cấp quyền cho mọi loại principal |
-| Chính sách cấp tổ chức | Đặt giới hạn ở cấp quản trị rộng | Tự cấp quyền cho danh tính hoặc có ngữ nghĩa giống boundary |
-| Policy trên tài nguyên | Quy định principal nào được truy cập tài nguyên | Luôn chịu cùng quy tắc với policy danh tính |
-| Điều kiện nhận role hoặc trust | Quy định ai được nhận danh tính hoặc quyền | Giới hạn đầy đủ những việc danh tính đó làm sau khi nhận |
-| Giới hạn phiên | Thu hẹp quyền cho một phiên nếu hệ thống hỗ trợ | Tự tồn tại sau khi chuyển sang danh tính khác |
-| JIT | Giảm khoảng thời gian quyền mạnh có hiệu lực | Tự giảm tập hành động được phép |
-| JEA | Giới hạn thao tác thực hiện theo tác vụ | Tự bảo vệ khi phía sau có đường gọi API khác |
-| Kiểm soát mạng | Giới hạn nguồn, đích hoặc đường kết nối | Thay cho kiểm tra IAM trên tài nguyên |
-| Vault và quản lý credential | Bảo vệ, cấp phát và rotate bí mật | Tự làm quyền của credential trở nên tối thiểu |
+| Role or allow policy | Permits a set of actions within scope | A narrow role protects itself when the principal has other permission sources |
+| Identity permission boundary | Limits permission set per platform-supported mechanics | Always covers every grant type for every principal type |
+| Organization-level policy | Sets limits at a broad governance tier | Grants permissions on its own or shares exact semantics with a boundary |
+| Resource-based policy | Defines which principals can access a resource | Always follows the exact same rules as identity policies |
+| Role assumption or trust condition | Defines who may assume an identity or access | Fully bounds what that identity does once assumed |
+| Session limit | Narrows permissions for one session if supported | Automatically persists after switching to another identity |
+| JIT | Reduces how long strong privileges stay active | Automatically shrinks the allowed action set |
+| JEA | Limits executable tasks by workflow | Automatically protects when direct API paths exist underneath |
+| Network controls | Restricts source, destination, or connectivity path | Replaces IAM checks on resources |
+| Vault and credential management | Protects, issues, and rotates secrets | Automatically makes a credential's permissions minimal |
 
-Các lớp này có thể phối hợp. Điều quan trọng là gán đúng trách nhiệm cho từng lớp.
+These layers can work together. What matters is assigning the right responsibility to each layer.
 
-Ví dụ, credential được lấy từ vault và chỉ có hiệu lực trong một khoảng ngắn vẫn có thể thực hiện thao tác nguy hiểm nếu role quá rộng và boundary không bao phủ đường thực hiện đó.
+For instance, a credential retrieved from a vault and valid only briefly can still run hazardous operations if the role is broad and the boundary does not cover that execution path.
 
-## 4. Viết hợp đồng ủy quyền trước khi viết policy
+## 4. Writing a Delegation Contract Before Writing Policies
 
-Boundary hữu ích khi tổ chức biết rõ đang ủy quyền việc gì và giữ lại quyền quyết định nào.
+Boundaries help when the organization clearly knows what it is delegating and which decisions it retains.
 
-Một hợp đồng ủy quyền nên mô tả:
+A delegation contract should describe:
 
-- Đội hoặc chủ thể được ủy quyền.
-- Principal mà đội được tạo, sửa hoặc gán quyền.
-- Scope tài nguyên, ứng dụng và môi trường.
-- Nhóm hành động được phép.
-- Năng lực quản trị phải giữ lại cho cấp khác.
-- Cơ chế bắt buộc để danh tính mới nhận giới hạn.
-- Điều kiện thay đổi hoặc loại bỏ giới hạn.
-- Ngoại lệ, chủ sở hữu và thời hạn.
-- Bằng chứng cùng kế hoạch kiểm chứng.
+- Team or subject receiving delegation.
+- Principals the team may create, modify, or assign permissions to.
+- Resource, application, and environment scope.
+- Permitted action categories.
+- Administrative capabilities retained for another tier.
+- Mandatory mechanism ensuring new identities receive the limit.
+- Conditions for modifying or removing the limit.
+- Exceptions, accountable owner, and deadline.
+- Evidence alongside verification plan.
 
-### Ví dụ hợp đồng cho đội Orders
+### Example Contract for the Orders Team
 
-> Đội Orders được quản lý role workload phục vụ Orders tại môi trường thử nghiệm. Các role phải sử dụng boundary đã được phê duyệt. Đội không được sửa nội dung boundary, chọn một boundary khác, gỡ boundary hoặc tạo đường sử dụng danh tính quản trị nền tảng. Triển khai production và thay đổi IAM production đi theo luồng riêng.
+> The Orders team may manage workload roles serving Orders in the test environment. Roles must use the approved boundary. The team may not modify boundary contents, choose another boundary, detach the boundary, or create paths using platform admin identities. Production deployments and production IAM changes follow a separate flow.
 
-Hợp đồng này làm rõ ý định nhưng vẫn cần kiểm tra khả năng kỹ thuật.
+This contract clarifies intent yet still requires technical verification.
 
-Chẳng hạn, nếu đội được sửa workload bất kỳ trong production hoặc dùng danh tính mạnh của đội khác, ranh giới đặt trên các role mới tạo chưa bao phủ toàn bộ quyền hiệu lực của đội.
+For example, if the team can edit any workload in production or assume another team's powerful identity, limits placed only on newly created roles do not cover the team's full effective permissions.
 
-### Phạm vi “không được” cũng cần cụ thể
+### The "Must Not" Scope Must Also Be Concrete
 
-“Không quản trị IAM” có thể gồm nhiều năng lực:
+"Do not manage IAM" can encompass many capabilities:
 
-- Tạo hoặc sửa role definition.
-- Gán quyền cho principal.
-- Sửa trust hoặc cấu hình liên kết danh tính.
-- Tạo credential cho danh tính khác.
-- Gắn danh tính mạnh vào compute.
-- Sửa boundary hoặc chính sách bảo vệ boundary.
-- Sửa nhóm được ánh xạ thành quyền.
-- Đổi policy trên tài nguyên để cấp quyền theo đường khác.
+- Creating or modifying role definitions.
+- Assigning permissions to principals.
+- Editing trusts or identity federation settings.
+- Creating credentials for other identities.
+- Attaching strong identities to compute.
+- Modifying boundaries or policies protecting boundaries.
+- Editing groups mapped to permissions.
+- Changing resource policies to grant access via another route.
 
-Không chỉ tìm một permission có tên “administrator”. Cần phân rã các đường có thể tạo quyền tương đương.
+Do not search solely for a permission named "administrator." Decompose every path capable of creating equivalent privilege.
 
-## 5. Xác định đối tượng và đường truy cập được boundary bảo vệ
+## 5. Identifying Subjects and Access Paths Covered by the Boundary
 
-### 5.1. Principal nào thực sự nhận boundary?
+### 5.1. Which Principals Actually Receive the Boundary?
 
-Lập danh mục các loại principal liên quan:
+Catalog relevant principal types:
 
-- Tài khoản con người.
-- Danh tính liên kết từ hệ thống khác.
-- Role hoặc danh tính có thể nhận phiên.
-- Workload và tài khoản dịch vụ.
-- Danh tính triển khai.
-- Danh tính do dịch vụ quản lý.
-- Phiên hoặc principal phát sinh khi có ủy quyền.
+- Human accounts.
+- Federated identities from other systems.
+- Assumable roles or identities.
+- Workloads and service accounts.
+- Deployment identities.
+- Service-managed identities.
+- Sessions or derived principals created during delegation.
 
-Cần đối chiếu loại nào được nền tảng hỗ trợ gắn boundary, loại nào dùng cơ chế khác. Không mô tả một danh tính là “đã có boundary” chỉ vì một tài khoản quản trị nó có boundary.
+Check which types support attaching a boundary on the platform, and which require other mechanisms. Never describe an identity as "bounded" solely because an account that administers it carries a boundary.
 
-### 5.2. Boundary có đi theo chuỗi nhận quyền không?
+### 5.2. Does the Boundary Follow Assumption Chains?
 
-Giả sử một người dùng bị giới hạn ở danh tính A nhưng được phép sử dụng danh tính B:
+Suppose a user is constrained on identity A yet permitted to use identity B:
 
 ~~~text
-Người dùng -> Danh tính A -> Danh tính B -> Tài nguyên
+User -> Identity A -> Identity B -> Resource
 ~~~
 
-Không được mặc định boundary của A tự trở thành giới hạn của B. Cần xác định nền tảng đánh giá gì tại bước nhận B và tại yêu cầu do B thực hiện.
+Never assume A's boundary automatically constrains B. Determine what the platform evaluates when assuming B and on requests executed by B.
 
-Nếu B có quyền rộng và quan hệ nhận B không bị kiểm soát phù hợp, giới hạn trên A có thể không đạt mục tiêu ban đầu.
+If B has broad permissions and the path to assume B is not properly controlled, constraining A alone may miss the original objective.
 
-### 5.3. Policy tài nguyên và cấp quyền trực tiếp
+### 5.3. Resource Policies and Direct Grants
 
-Một tài nguyên có thể có cơ chế cấp quyền riêng cho principal hoặc phiên. Tùy mô hình của nền tảng và kiểu principal được cấp, tương tác giữa policy tài nguyên với boundary có thể khác đường policy danh tính.
+A resource may have its own mechanism granting access to a principal or session. Depending on the platform model and granted principal type, interaction between resource policies and boundaries can differ from identity-policy paths.
 
-Vì vậy, không dùng lập luận:
+Therefore, never use the argument:
 
-> Principal có boundary nên mọi policy tài nguyên cấp thêm quyền đều bị chặn.
+> The principal has a boundary, so any resource policy granting extra access is blocked.
 
-Thay vào đó, cần lập ma trận cho các đường cấp quyền được dùng:
+Instead, map a matrix across active grant paths:
 
-| Đường cấp quyền | Cần xác minh |
+| Grant Path | What Must Be Verified |
 |---|---|
-| Policy danh tính | Boundary giới hạn hành động và scope thế nào? |
-| Gán từ nhóm hoặc scope cha | Giới hạn có áp dụng với quyền kế thừa này không? |
-| Policy tài nguyên cho danh tính | Kiểu principal và cách đánh giá có gì khác? |
-| Cấp cho phiên hoặc principal phát sinh | Boundary, điều kiện phiên và quyền nguồn tương tác thế nào? |
-| Nhận danh tính khác | Giới hạn nào được đánh giá ở đích? |
-| Quyền tại dịch vụ hoặc ứng dụng | Có nằm trong điểm thực thi IAM đang xét không? |
+| Identity policy | How does the boundary constrain actions and scope? |
+| Group or parent-scope assignment | Does the limit apply to these inherited permissions? |
+| Resource policy to identity | How do principal type and evaluation rules differ? |
+| Grants to sessions or derived principals | How do boundary, session limits, and source rights interact? |
+| Assuming another identity | Which limits are evaluated at the target? |
+| Service- or app-level permissions | Are they inside the IAM enforcement point under review? |
 
-Nếu một đường không được boundary bao phủ, cần một kiểm soát khác hoặc phải điều chỉnh cam kết phạm vi.
+If a path is not covered by the boundary, add another control or adjust the scope commitment.
 
-## 6. Bảo vệ chính boundary và quyền quản trị của nó
+## 6. Protecting the Boundary Itself and Its Governance Rights
 
-Một boundary có nội dung tốt nhưng principal tự gỡ được boundary sẽ không tạo ra ranh giới bền vững.
+A well-written boundary creates no durable ceiling if principals can detach it themselves.
 
-Cần kiểm soát ít nhất bốn nhóm năng lực.
+Control at least four capability groups.
 
-### 6.1. Quyền gắn và gỡ boundary
+### 6.1. Permissions to Attach and Detach Boundaries
 
-Nếu được ủy quyền tạo role, chủ thể có thể cần được buộc gắn đúng boundary ngay khi tạo hoặc trước khi role được sử dụng.
+When delegating role creation, subjects may need to be forced to attach the right boundary at creation time or before the role can be used.
 
-Phải xét:
+Examine:
 
-- Có đường tạo role không gắn boundary không?
-- Có API khác tạo danh tính hoặc quyền tương đương không?
-- Có thể gỡ boundary sau khi tạo không?
-- Có thể thay bằng boundary rộng hơn không?
-- Có khoảng thời gian role tồn tại và dùng được trước khi boundary được gắn không?
+- Are there paths to create roles without a boundary?
+- Can another API create equivalent identities or permissions?
+- Can the boundary be detached after creation?
+- Can it be swapped for a broader boundary?
+- Is there a window where the role exists and is usable before the boundary is attached?
 
-Một công cụ định kỳ phát hiện role thiếu boundary là kiểm soát phát hiện. Nó không tương đương cơ chế ngăn tạo hoặc ngăn sử dụng role thiếu giới hạn.
+A periodic scanner detecting roles missing a boundary is a detective control. It is not equivalent to mechanisms preventing creation or use of unbounded roles.
 
-### 6.2. Quyền sửa nội dung và phiên bản boundary
+### 6.2. Permissions to Edit Boundary Content and Versions
 
-Khóa tên hoặc định danh boundary chưa đủ nếu chủ thể được sửa nội dung phía sau cùng định danh đó.
+Locking the boundary's name or identifier is insufficient if subjects can edit the content behind that same identifier.
 
-Nếu nền tảng có phiên bản policy, cần kiểm soát các thao tác có thể đổi nội dung hiệu lực, chẳng hạn tạo revision, chọn revision áp dụng hoặc thay tham chiếu.
+If the platform supports policy versions, control operations that change effective content—such as creating revisions, setting the active revision, or swapping references.
 
-Cần biết một boundary được nhiều principal sử dụng. Một thay đổi có thể ảnh hưởng toàn bộ tập principal này mà không phát sinh sự kiện gắn boundary mới.
+Remember that one boundary serves many principals. One edit can affect that entire set of principals without any new boundary-attachment event occurring.
 
-### 6.3. Quyền sửa điểm thực thi và thuộc tính điều kiện
+### 6.3. Permissions to Edit Enforcement Points and Condition Attributes
 
-Một boundary dựa trên tag, nhãn hoặc thuộc tính chỉ đáng tin nếu chủ thể không thể tùy ý đổi các thuộc tính để tự thỏa điều kiện.
+A boundary relying on tags, labels, or attributes is trustworthy only if subjects cannot freely alter those attributes to satisfy conditions themselves.
 
-Ví dụ, policy giới hạn thao tác theo nhãn sở hữu “Orders”, nhưng người dùng được tự đổi nhãn của tài nguyên bất kỳ thành “Orders”. Nếu không có kiểm soát bổ sung, nhãn không còn đại diện đáng tin cậy cho ranh giới sở hữu.
+For example, a policy restricts actions to resources tagged owner "Orders," yet users can re-tag any resource as "Orders." Without extra controls, the tag no longer reliably represents ownership boundaries.
 
-Tương tự, không dùng tham số môi trường do client tự khai làm bằng chứng tài nguyên thuộc staging.
+Similarly, never use a client-supplied environment parameter as proof a resource belongs to staging.
 
-### 6.4. Quyền sửa trust và nguồn danh tính
+### 6.4. Permissions to Modify Trusts and Identity Sources
 
-Một principal có thể giữ nguyên boundary của mình nhưng mở trust của một danh tính khác để nhận quyền rộng hơn.
+A principal can leave its own boundary untouched yet open trust on another identity to assume broader access.
 
-Vì vậy, chính sách bảo vệ phải xem cả:
+Hence, protective policies must also examine:
 
-- Điều kiện nhận role hoặc danh tính.
-- Nguồn liên kết workload.
-- Nhóm được phép kích hoạt.
-- Quyền ủy quyền và gán danh tính.
-- Danh tính mà pipeline hoặc compute được sử dụng.
+- Role or identity assumption conditions.
+- Workload federation sources.
+- Groups eligible for activation.
+- Delegation and identity-assignment rights.
+- Identities pipelines or compute are allowed to use.
 
-Cần bảo vệ ranh giới quyền bằng một tập kiểm soát phù hợp, không chỉ một đối tượng policy.
+Protect privilege boundaries with a coordinated set of controls, not a single policy object.
 
-## 7. Thiết kế boundary theo tác vụ và phạm vi
+## 7. Designing Boundaries by Task and Scope
 
-### 7.1. Bắt đầu từ nhóm năng lực
+### 7.1. Start from Capability Categories
 
-Một boundary có thể được thiết kế theo nhóm tác vụ, chẳng hạn:
+Boundaries can be designed around task groups, such as:
 
-- Workload runtime: đọc dữ liệu cần thiết, không quản lý IAM.
-- Triển khai ứng dụng: cập nhật tập tài nguyên được duyệt, không tự đổi danh tính runtime.
-- Vận hành: xem trạng thái và sửa cấu hình trong phạm vi.
-- Kiểm toán: đọc bằng chứng phù hợp, không sửa log hoặc policy.
-- Tạo hạ tầng thử nghiệm: tạo loại tài nguyên được phép, không mở quyền xuyên môi trường.
+- Workload runtime: read needed data, no IAM management.
+- Application deployment: update approved resource sets, no changing runtime identity.
+- Operations: view status and modify config within scope.
+- Auditing: read required evidence, no modifying logs or policies.
+- Test infra provisioning: create permitted resource types, no opening cross-environment access.
 
-Không nên dùng một boundary rộng duy nhất chỉ để tránh lỗi truy cập cho mọi đội. Boundary càng rộng, phần việc còn lại của role và các kiểm soát khác càng quan trọng.
+Avoid using a single broad boundary just to prevent access errors for every team. The broader the boundary, the more weight falls on individual roles and other controls.
 
-### 7.2. Giới hạn hành động và tài nguyên cùng nhau
+### 7.2. Restrict Actions and Resources Together
 
-Chỉ giới hạn tên dịch vụ có thể vẫn quá rộng. Trong cùng một dịch vụ có thể có hành động đọc, sửa cấu hình, đổi policy và xuất dữ liệu với tác động khác nhau.
+Limiting only service names can remain overly broad. Within one service, reading, editing configs, changing policies, and exporting data carry vastly different impacts.
 
-Chỉ giới hạn tài nguyên cũng chưa đủ nếu được chạy mã tùy ý trên tài nguyên mang danh tính mạnh.
+Limiting only resources is also insufficient if arbitrary code can run on a resource carrying a strong identity.
 
-Một thiết kế nên xét:
+A design should address:
 
-1. Hành động.
-2. Tài nguyên.
-3. Môi trường.
-4. Danh tính thực thi.
-5. Điều kiện của yêu cầu.
-6. Năng lực tạo hoặc chuyển tiếp quyền.
+1. Actions.
+2. Resources.
+3. Environments.
+4. Execution identities.
+5. Request conditions.
+6. Capabilities to create or forward privileges.
 
-### 7.3. Cẩn trọng với tập quyền quá rộng hoặc loại trừ
+### 7.3. Be Careful with Broad Allow-Minus-Deny Sets
 
-Mẫu “cho phép mọi thứ trừ một vài hành động” có thể khó duy trì khi dịch vụ và permission thay đổi. Những hành động mới có thể không phù hợp ý định ban đầu.
+An "allow everything except a few actions" pattern can become hard to maintain as services and permissions evolve. Newly added actions may violate original intent.
 
-Mẫu allowlist hẹp cũng cần bảo trì để tác vụ vẫn làm được khi nền tảng thay đổi. Không có lựa chọn nào loại bỏ trách nhiệm đánh giá.
+Narrow allowlists also require maintenance so tasks stay functional as platforms change. Neither option removes review responsibility.
 
-Cần ghi rõ cách xử lý permission mới, người chịu trách nhiệm và cách phát hiện một thay đổi làm mở rộng hoặc gián đoạn quyền.
+Specify how new permissions are handled, who is accountable, and how changes that widen or break access are detected.
 
-### 7.4. Tách production và thử nghiệm
+### 7.4. Separate Production and Test
 
-Một boundary cho môi trường thử nghiệm không nên tự được dùng làm giới hạn production chỉ vì cùng ứng dụng.
+A test-environment boundary should not automatically serve as the production ceiling merely because it is the same application.
 
-Scope, dữ liệu, danh tính phụ thuộc và mức ảnh hưởng có thể khác nhau. Nếu dùng chung định nghĩa, phải chứng minh các tham số và điều kiện thực tế vẫn tạo đúng ranh giới của từng môi trường.
+Scope, data, dependent identities, and impact levels can differ. If reusing a definition, prove that actual parameters and conditions still enforce each environment's exact boundary.
 
-## 8. Permission boundary và JIT/JEA
+## 8. Permission Boundaries and JIT/JEA
 
-Boundary trả lời về trần quyền trong phạm vi cơ chế hỗ trợ. JIT trả lời quyền có hiệu lực khi nào. JEA trả lời chủ thể được thực hiện những tác vụ nào qua cơ chế giới hạn thao tác.
+Boundaries define the privilege ceiling within supported mechanics. JIT defines when access is active. JEA defines which tasks subjects can perform via constrained operations.
 
-Một tổ hợp phù hợp có thể là:
+An appropriate combination looks like:
 
 ~~~text
-Đủ điều kiện xin quyền
-    -> Yêu cầu tác vụ cụ thể
-    -> Phê duyệt và xác thực phù hợp
-    -> Kích hoạt role trong thời hạn
-    -> Thực hiện tác vụ qua điểm kiểm soát
-    -> Role, boundary và các chính sách liên quan giới hạn quyền
-    -> Kết thúc và kiểm chứng
+Eligible to request access
+    -> Request specific task
+    -> Appropriate approval and authentication
+    -> Time-bound role activation
+    -> Execute task through control point
+    -> Role, boundary, and related policies bound permissions
+    -> Closure and verification
 ~~~
 
-### Những điều không tự xảy ra
+### What Does Not Happen Automatically
 
-- Có boundary không tự làm quyền thành tạm thời.
-- Có JIT không tự ngăn permission quá rộng.
-- Có giao diện JEA không tự chặn đường gọi API trực tiếp khác.
-- Hết phiên không tự xóa thay đổi hoặc credential đã tạo.
-- Gỡ role không tự chứng minh mọi nguồn quyền tương đương đã mất.
+- Having a boundary does not make permissions temporary.
+- Having JIT does not prevent overly broad permissions.
+- Having a JEA UI does not block alternate direct API paths.
+- Session expiration does not delete changes or credentials created.
+- Removing a role does not prove all equivalent grant sources vanished.
 
-Với PAM, cần nối các cơ chế này vào cùng một vòng đời: kiểm kê, cấp quyền, sử dụng, giám sát, kết thúc và đối soát.
+For PAM, connect these mechanisms in one lifecycle: inventory, provisioning, usage, monitoring, closure, and reconciliation.
 
-Ví dụ, một kỹ sư được kích hoạt role triển khai trong thời gian ngắn. Boundary cấm quản lý IAM nhưng role vẫn có thể đưa mã tùy ý vào workload có dữ liệu nhạy cảm. JIT và boundary chưa giải quyết hết rủi ro chuỗi triển khai; vẫn cần kiểm soát mã, artifact, runtime identity và tác vụ đã duyệt.
+For example, an engineer activates a deployment role briefly. The boundary forbids IAM management, yet the role can still push arbitrary code into a workload holding sensitive data. JIT and boundaries do not solve deployment-chain risk; you still need controls on code, artifacts, runtime identities, and approved tasks.
 
-## 9. Hồ sơ thiết kế boundary minh họa
+## 9. Illustrative Boundary Design Record
 
-Mẫu sau là hồ sơ thiết kế, không phải cú pháp policy để nhập vào cloud. Các tên năng lực có ý nghĩa mô tả; phải ánh xạ chúng thành hành động, tài nguyên và điều kiện được nền tảng hỗ trợ.
+The template below is a design record, not cloud-importable policy syntax. Capability names are descriptive; map them to platform-supported actions, resources, and conditions.
 
 ~~~yaml
 boundary_design_record:
@@ -309,7 +309,7 @@ boundary_design_record:
   intended_scope:
     application: orders
     environment: staging
-    resource_set_reference: "<tập tài nguyên đã được kiểm chứng>"
+    resource_set_reference: "<verified resource set>"
 
   intended_capability_ceiling:
     - read-orders-operational-data
@@ -344,468 +344,468 @@ boundary_design_record:
     verification_plan_reference: VERIFY-EX-031
 ~~~
 
-Hồ sơ không phải bằng chứng đã thực thi. Đặc biệt, những mục “deny” chỉ mô tả yêu cầu quản trị nếu chưa được chuyển thành chính sách thực tế.
+The record is not proof of enforcement. Specifically, `"deny"` entries merely describe governance requirements until translated into actual policies.
 
-Một bản ánh xạ triển khai cần trả lời:
+An implementation mapping must answer:
 
-| Yêu cầu trong hồ sơ | Bằng chứng cần có |
+| Requirement in Record | Required Evidence |
 |---|---|
-| Đúng boundary bắt buộc | Cấu hình điểm cấp quyền và ca tạo principal thiếu hoặc sai boundary |
-| Không gỡ boundary | Chính sách bảo vệ thao tác gỡ và ca kiểm thử bị từ chối |
-| Không sửa định nghĩa | Quyền quản trị policy được tách, lịch sử revision được bảo vệ |
-| Không truy cập production | Phân tích scope và thử yêu cầu ngoài môi trường |
-| Không nhận danh tính mạnh | Phân tích trust, quyền sử dụng danh tính và ca từ chối |
-| Không đi vòng qua policy tài nguyên | Kiểm tra các kiểu cấp quyền thực tế và lớp kiểm soát bổ sung nếu cần |
+| Mandatory right boundary | Provisioning point config and test case creating principal without or with wrong boundary |
+| No boundary removal | Policies protecting detach operations and denied test cases |
+| No editing definition | Separated policy admin permissions, protected revision history |
+| No production access | Scope analysis and cross-environment denied requests |
+| No assuming strong identities | Trust analysis, identity usage permissions, and denied cases |
+| No bypass via resource policies | Inspection of actual grant types and extra control layers if needed |
 
-Nếu nền tảng không hỗ trợ một yêu cầu bằng boundary, phải ghi cơ chế thay thế đang chịu trách nhiệm. Không thêm một dòng vào hồ sơ rồi coi yêu cầu đã được đáp ứng.
+If the platform cannot enforce a requirement via boundaries, record the alternate mechanism taking responsibility. Never add a line to a document and treat the requirement as fulfilled.
 
-## 10. Quy trình ủy quyền tạo danh tính có kiểm soát
+## 10. Controlled Delegated Identity Provisioning Workflow
 
-### 10.1. Tách quyền tạo khỏi quyền sử dụng tùy ý
+### 10.1. Separate Creation Rights from Arbitrary Usage
 
-Một đội có thể được phép đề nghị tạo danh tính mà không trực tiếp có toàn bộ API quản trị IAM.
+A team may be allowed to request identity creation without holding full IAM admin APIs directly.
 
-Ví dụ, một cổng cấp phát nhận yêu cầu, kiểm tra scope và tạo danh tính theo mẫu đã phê duyệt. Cổng dùng danh tính thực thi riêng; người dùng không nhận credential quản trị của cổng.
+For instance, a provisioning portal receives requests, checks scope, and creates identities from approved templates. The portal uses its own execution identity; users never receive the portal's admin credentials.
 
-Quy trình minh họa:
+Illustrative workflow:
 
-1. Xác minh người yêu cầu và đội sở hữu.
-2. Kiểm tra ứng dụng, môi trường và mục đích.
-3. Chọn boundary đã duyệt từ phía hệ thống.
-4. Tạo principal cùng các ràng buộc cần thiết.
-5. Gán policy quyền tối thiểu cho tác vụ.
-6. Đọc lại cấu hình thực tế và xác minh điều kiện bảo vệ.
-7. Chỉ mở đường sử dụng hoặc cấp credential khi các bước bắt buộc đạt.
-8. Ghi bằng chứng và đăng ký vào inventory.
+1. Verify requester and owning team.
+2. Check application, environment, and purpose.
+3. Select the approved boundary system-side.
+4. Create principal with required constraints.
+5. Attach least-privilege policy for the task.
+6. Read back actual configuration and verify protective conditions.
+7. Open usage or credential issuance paths only when mandatory steps pass.
+8. Record evidence and register in inventory.
 
-Nếu API yêu cầu tạo và gắn giới hạn qua nhiều bước, phải xử lý trạng thái dở dang. Principal không nên được mở đường sử dụng trong khoảng chưa hoàn tất các ràng buộc bắt buộc.
+If APIs require creating and attaching bounds across multiple steps, handle partial states. Principals must not have open usage paths while mandatory constraints remain unattached.
 
-### 10.2. Không tin boundary do client tự chọn
+### 10.2. Do Not Trust Client-Chosen Boundaries
 
-Nếu giao diện cho nhập một boundary reference bất kỳ, người dùng có thể chọn policy rộng hơn hoặc một đối tượng có cùng tên hiển thị nhưng khác miền quản lý.
+If a UI lets users input any boundary reference, users can pick a broader policy or an object sharing the same display name in another governance domain.
 
-Cần xác minh định danh chính xác, chủ sở hữu, revision hoặc tham chiếu hiệu lực theo mô hình nền tảng. Scope nguồn của policy cũng phải thuộc tập được phép.
+Verify exact identifier, owner, revision, or effective reference per platform mechanics. The policy's source scope must also belong to the allowed set.
 
-Tương tự, nếu người dùng chọn runtime identity cho workload, cổng phải kiểm tra danh tính đó. Giới hạn trên role vừa tạo không bảo vệ một workload được gắn danh tính mạnh khác.
+Similarly, if users pick a runtime identity for a workload, the portal must validate that identity. A ceiling on a newly created role does not protect a workload attached to a stronger identity.
 
-### 10.3. Bảo vệ chính cổng cấp phát
+### 10.3. Protect the Provisioning Portal Itself
 
-Cổng có thể là một điểm đặc quyền cao vì nó tạo danh tính và gán policy.
+The portal can be a high-privilege asset because it creates identities and assigns policies.
 
-Cần quản lý:
+Manage:
 
-- Ai được sửa mã và cấu hình cổng.
-- Danh tính nào cổng dùng để thao tác cloud.
-- Phạm vi tài nguyên mà cổng được quản lý.
-- Mẫu role và boundary được tham chiếu.
-- Nguồn dữ liệu dùng để xác định đội và môi trường.
-- Cách xử lý yêu cầu bị từ chối, lỗi từng phần và retry.
+- Who can edit portal code and configurations.
+- Which identity the portal uses for cloud operations.
+- Which resource scopes the portal manages.
+- Referenced role templates and boundaries.
+- Data sources used to identify teams and environments.
+- How denied requests, partial failures, and retries are handled.
 
-Nếu sửa một tham số cấu hình là đủ để cổng tạo role ngoài ranh giới, tham số đó thuộc phạm vi thay đổi đặc quyền.
+If changing one configuration parameter suffices for the portal to mint roles outside boundaries, that parameter is a privileged change.
 
-### 10.4. Tránh mở quyền khi kiểm tra bắt buộc không thực hiện được
+### 10.4. Avoid Opening Access When Mandatory Checks Fail
 
-Nếu một điểm kiểm tra thiết yếu không hoạt động, quy trình nên có hành vi đã xác định rõ. Với yêu cầu tạo đặc quyền mới, không nên mặc định bỏ qua kiểm tra rồi mở quyền.
+If a critical check point fails, the workflow needs well-defined behavior. For new privilege creation requests, never default to skipping checks and opening access.
 
-Tổ chức có thể cần một đường ngoại lệ khẩn cấp riêng với thẩm quyền, thời hạn và bằng chứng. Ngoại lệ này không nên là một cờ tùy ý do người yêu cầu tự bật.
+Organizations may need a dedicated emergency exception path with authority, duration, and evidence. That exception must not be an arbitrary toggle a requester enables themselves.
 
-## 11. Kiểm thử boundary bằng yêu cầu cụ thể
+## 11. Testing Boundaries with Concrete Requests
 
-Kiểm thử phải phân biệt các nguyên nhân từ chối. Một thao tác thất bại vì principal chưa có permission không chứng minh boundary đã chặn nó.
+Tests must distinguish causes of denial. An operation failing because the principal lacked permission does not prove the boundary blocked it.
 
-### 11.1. Thiết kế ca kiểm thử có ý nghĩa
+### 11.1. Designing Meaningful Test Cases
 
-Một ca kiểm thử nên xác định:
+A test case should specify:
 
-- Principal và cách nhận phiên.
-- Policy cấp quyền đang có.
-- Boundary và revision đang áp dụng.
-- Các chính sách khác có thể ảnh hưởng.
-- Hành động và tài nguyên đích.
-- Kết quả mong đợi.
-- Nguồn bằng chứng giúp giải thích kết quả.
+- Principal and how sessions are obtained.
+- Active permission policies.
+- Applied boundary and revision.
+- Other policies that may interact.
+- Target action and resource.
+- Expected outcome.
+- Evidence source explaining the outcome.
 
-Để kiểm chứng giới hạn một hành động trong môi trường thử nghiệm, có thể cần chủ động cấp hành động đó bằng một policy danh tính được kiểm soát, rồi xác minh boundary thực sự giới hạn đường này. Không mở rộng quyền trên production chỉ để thử.
+To verify bounding an action in a test environment, you may intentionally grant that action via a controlled identity policy and then confirm the boundary actually blocks that path. Never widen production access just to test.
 
-### 11.2. Ma trận kiểm thử minh họa
+### 11.2. Illustrative Test Matrix
 
-| Ca kiểm thử | Kết quả hoặc bằng chứng mong đợi |
+| Test Case | Expected Result or Evidence |
 |---|---|
-| Có permission và hành động nằm trong boundary, đúng scope | Được phép nếu các điều kiện khác thỏa mãn |
-| Boundary chứa hành động nhưng không có nguồn cấp quyền phù hợp | Không tự được phép chỉ nhờ boundary |
-| Policy danh tính cấp hành động ngoài boundary | Bị giới hạn trên đường mà boundary được thiết kế bao phủ |
-| Đúng hành động nhưng tài nguyên ngoài scope | Bị từ chối theo giới hạn đã thiết kế |
-| Tạo role thiếu boundary bắt buộc | Bị chặn hoặc không được mở đường sử dụng theo thiết kế |
-| Tạo role với boundary không được duyệt | Bị từ chối |
-| Gỡ hoặc thay boundary | Bị từ chối đối với bên được ủy quyền |
-| Sửa nội dung hoặc revision hiệu lực của boundary | Bị từ chối đối với bên không có thẩm quyền |
-| Đổi tag hoặc thuộc tính để vượt scope | Không tạo quyền ngoài hợp đồng ủy quyền |
-| Nhận một danh tính mạnh khác | Bị từ chối nếu ngoài tập được duyệt |
-| Cấp quyền qua policy tài nguyên | Kết quả phù hợp mô hình nền tảng và không vượt cam kết kiểm soát |
-| Dùng API thay vì giao diện cấp phát | Không đi vòng qua kiểm soát bắt buộc |
-| Thay đổi policy khi phiên cũ còn tồn tại | Kết quả và thời điểm hiệu lực đúng cơ chế đã xác định |
-| Gọi từ workload có thể sửa mã | Không tạo đường vượt ranh giới đã tuyên bố |
-| Kết thúc quyền JIT | Không nhận lại quyền mới ngoài thời hạn; phiên cũ được xử lý đúng thiết kế |
-| Nguồn audit gặp lỗi | Có hành vi và cảnh báo phù hợp chính sách, không báo kiểm soát hoàn chỉnh khi thiếu bằng chứng |
+| Has permission and action within boundary, right scope | Allowed if other conditions satisfied |
+| Boundary lists action, no valid allow source | Not allowed by boundary alone |
+| Identity policy grants action outside boundary | Bounded along the path the boundary is designed to cover |
+| Right action, out-of-scope resource | Denied per designed limits |
+| Creating role missing mandatory boundary | Blocked or usage path remains unopened per design |
+| Creating role with unapproved boundary | Denied |
+| Detaching or swapping boundary | Denied for delegated party |
+| Editing boundary content or active revision | Denied for unauthorized party |
+| Changing tags or attributes to escape scope | Yields no access outside delegation contract |
+| Assuming a stronger identity | Denied if outside approved set |
+| Granting access via resource policy | Behavior matches platform model and does not exceed control commitment |
+| Calling API instead of provisioning UI | Does not bypass mandatory controls |
+| Changing policy while old sessions exist | Effect and timing match defined mechanics |
+| Invoking from code-editable workload | Creates no path past stated ceiling |
+| Ending JIT permissions | Cannot re-acquire past expiry; old sessions handled as designed |
+| Audit source fails | Behavior and alert follow policy; never reports full control when evidence lacks |
 
-“Không vượt cam kết kiểm soát” không có nghĩa mọi boundary đều tự chặn tất cả đường trong bảng. Nếu một đường không nằm trong cơ chế, ca kiểm thử phải xác nhận lớp bổ sung đang thực thi hoặc ghi nhận một khoảng trống cần xử lý.
+"Does not exceed control commitment" does not mean every boundary inherently blocks every path in the table. If a path sits outside the mechanism, tests must verify the compensating layer enforces it or log a gap to remediate.
 
-### 11.3. Kết hợp phân tích policy và thử nghiệm thực tế
+### 11.3. Combine Policy Analysis with Real Testing
 
-Công cụ phân tích hoặc mô phỏng có thể hỗ trợ hiểu quyền, nhưng cần biết nó bao phủ những loại policy, điều kiện và principal nào.
+Analysis or simulation tools help understand permissions, yet know which policy types, conditions, and principals they cover.
 
-Một kết quả mô phỏng không nên được xem là bằng chứng cho lớp quyền mà công cụ không mô hình hóa.
+Never treat a simulation output as proof for authorization layers the tool does not model.
 
-Tương tự, một lần thử thành công hoặc thất bại chưa đủ để suy ra mọi scope. Hãy chọn ca kiểm thử đại diện cho các đường cấp quyền quan trọng và ghi rõ giới hạn của kết luận.
+Likewise, one passing or failing probe cannot generalize across all scopes. Pick test cases representing critical grant paths and state conclusion limits.
 
-## 12. Thay đổi boundary và quản lý drift
+## 12. Boundary Changes and Drift Management
 
-### 12.1. Thay đổi boundary là thay đổi đặc quyền hàng loạt
+### 12.1. Changing a Boundary Is a Bulk Privilege Change
 
-Một boundary dùng chung có thể liên quan đến nhiều principal. Mở rộng boundary không tự cấp permission mới, nhưng có thể làm những permission đã được cấp sẵn trước đó bắt đầu có hiệu lực qua đường đang bị giới hạn.
+One shared boundary can affect many principals. Widening a boundary grants no new permissions by itself, yet can activate previously granted permissions along the bounded path.
 
-Ví dụ:
+For example:
 
 ~~~text
-Trước thay đổi:
-    Policy danh tính đã cấp đọc và sửa IAM.
-    Boundary chỉ chứa quyền đọc.
-    Sửa IAM chưa có hiệu lực qua đường này.
+Before change:
+    Identity policy already granted read and modify IAM.
+    Boundary contained only read permissions.
+    Modify IAM was ineffective via this path.
 
-Sau khi boundary được mở rộng để chứa sửa IAM:
-    Permission sửa IAM đã có trong policy danh tính
-    có thể bắt đầu có hiệu lực nếu các điều kiện khác thỏa mãn.
+After boundary widens to include modify IAM:
+    Modify IAM permission already inside identity policy
+    can take effect if other conditions are met.
 ~~~
 
-Đây là lý do phải xem cả policy cấp quyền hiện có khi đánh giá tác động của việc nới boundary.
+This is why existing allow policies must be inspected when evaluating boundary relaxation.
 
-Thu hẹp boundary cũng có thể gây gián đoạn vận hành. Không nên triển khai thay đổi diện rộng chỉ vì nội dung mới “an toàn hơn” mà chưa đánh giá tác vụ bị ảnh hưởng.
+Tightening a boundary can also disrupt operations. Never push broad changes solely because the new version looks "safer" without assessing impacted tasks.
 
-### 12.2. Quy trình thay đổi
+### 12.2. Change Workflow
 
-Một quy trình phù hợp có thể gồm:
+A suitable workflow can include:
 
-1. Xác định mục đích và khác biệt của revision mới.
-2. Liệt kê principal đang dùng boundary.
-3. Đối soát permission đã được cấp nhưng đang bị giới hạn.
-4. Đánh giá các nguồn quyền và đường nhận danh tính liên quan.
-5. Kiểm thử trên môi trường được phép với ca thành công và từ chối.
-6. Phê duyệt độc lập phù hợp mức ảnh hưởng.
-7. Triển khai theo phạm vi kiểm soát và theo dõi tác vụ quan trọng.
-8. Đọc lại cấu hình hiệu lực, cập nhật inventory và bằng chứng.
-9. Xử lý rollback nếu cần theo một phương án đã được đánh giá.
+1. Identify purpose and diff of the new revision.
+2. List principals currently using the boundary.
+3. Reconcile permissions already granted yet currently bounded.
+4. Evaluate related grant sources and identity-assumption paths.
+5. Test in an authorized environment with allow and deny cases.
+6. Obtain independent approval matched to blast radius.
+7. Roll out within controlled scope and watch critical tasks.
+8. Read back effective configuration, update inventory and evidence.
+9. Handle rollback if needed via a pre-evaluated plan.
 
-Rollback cũng có thể khôi phục quyền rộng trước đó. Không coi quay về revision cũ là mặc nhiên an toàn.
+Rollback can also restore earlier broad permissions. Never treat reverting to an old revision as inherently safe.
 
-### 12.3. Drift cần theo dõi
+### 12.3. Drift to Monitor
 
-Drift có thể nằm ở nhiều nơi:
+Drift can appear in many places:
 
-- Principal mới không có boundary bắt buộc.
-- Boundary reference khác mẫu được duyệt.
-- Nội dung policy dưới cùng tham chiếu đã thay đổi.
-- Nhóm hoặc trust mở rộng tập người nhận quyền.
-- Policy tài nguyên tạo đường cấp quyền ngoài ý định.
-- Runtime identity bị thay.
-- Thuộc tính điều kiện bị đổi.
-- Đường gọi API mới đi vòng qua cổng cấp phát.
+- New principals missing mandatory boundaries.
+- Boundary references differing from approved templates.
+- Policy content under the same reference modified.
+- Groups or trusts expanding the recipient set.
+- Resource policies opening unintended grant paths.
+- Runtime identities swapped.
+- Condition attributes altered.
+- New API invocation paths bypassing the provisioning portal.
 
-Kiểm tra định kỳ giúp phát hiện drift nhưng cần phân biệt với biện pháp ngăn chặn. Thời gian từ khi drift xuất hiện tới khi phát hiện và xử lý là một phần rủi ro cần quản lý.
+Periodic checks detect drift, yet must be distinguished from preventive controls. Time between drift occurrence and detection/remediation is risk to manage.
 
-### 12.4. Chỉ số phục vụ vận hành
+### 12.4. Operational Metrics
 
-Có thể theo dõi:
+Track:
 
-- Số principal thuộc phạm vi bắt buộc nhưng thiếu boundary hợp lệ.
-- Số thay đổi boundary chưa liên kết được phê duyệt.
-- Số ngoại lệ quá hạn.
-- Số đường cấp quyền chưa được kiểm chứng.
-- Thời gian phát hiện và xử lý drift.
-- Số sự cố tác vụ bị chặn do thay đổi boundary.
-- Số kết luận “bị boundary chặn” thiếu bằng chứng nguyên nhân.
+- Count of in-scope principals missing valid boundaries.
+- Count of boundary changes lacking linked approval.
+- Count of overdue exceptions.
+- Count of unverified grant paths.
+- Time to detect and remediate drift.
+- Count of operational tasks blocked by boundary edits.
+- Count of "blocked by boundary" claims lacking root-cause evidence.
 
-Không đặt một ngưỡng chung cho mọi tổ chức. Chỉ số cần gắn với phạm vi, mức ảnh hưởng và năng lực ứng phó thực tế.
+Do not set one universal threshold for all organizations. Metrics must tie to scope, impact, and actual response capacity.
 
-## 13. Audit và bằng chứng ranh giới quyền
+## 13. Audits and Permission-Ceiling Evidence
 
-Một báo cáo “tất cả role đều có boundary” mới chứng minh một thuộc tính cấu hình, chưa chứng minh quyền hiệu lực bị giới hạn đúng.
+A report saying "all roles have boundaries" proves only a config attribute, not that effective permissions are properly bounded.
 
-Bằng chứng nên liên kết được:
+Evidence should link:
 
 ~~~text
-Hợp đồng ủy quyền
-  -> Boundary và revision đã duyệt
-  -> Policy cấp quyền và principal được áp dụng
-  -> Điểm bảo vệ gắn, gỡ, sửa boundary
-  -> Các nguồn quyền khác liên quan
-  -> Yêu cầu thực tế và kết quả
-  -> Thay đổi, ngoại lệ và đối soát sau sự kiện
+Delegation contract
+  -> Approved boundary and revision
+  -> Allow policies and applied principals
+  -> Guards on attaching, detaching, editing boundary
+  -> Other related permission sources
+  -> Real requests and outcomes
+  -> Changes, exceptions, and post-event reconciliation
 ~~~
 
-Các dữ liệu phù hợp gồm:
+Suitable data includes:
 
-| Nhóm bằng chứng | Nội dung |
+| Evidence Group | Content |
 |---|---|
-| Thiết kế | Mục đích, scope, chủ sở hữu, giới hạn và đường không bao phủ |
-| Policy | Định danh, nội dung hoặc bản chụp cần thiết, revision và thay đổi |
-| Áp dụng | Principal, boundary reference, thời điểm gắn hoặc gỡ |
-| Ủy quyền | Người yêu cầu, người phê duyệt, nhóm và nguồn danh tính |
-| Sử dụng | Principal thực thi, hành động, tài nguyên, ngữ cảnh và kết quả |
-| Giải thích | Nguồn quyết định hoặc bằng chứng giúp phân biệt nguyên nhân từ chối |
-| Ngoại lệ | Thẩm quyền, phạm vi, thời hạn và biện pháp xử lý |
-| Kết thúc | Thu hồi quyền, phiên còn tồn tại và hiện vật cần đối soát |
+| Design | Purpose, scope, owner, limits, and uncovered paths |
+| Policy | Identifier, content or needed snapshot, revision, and changes |
+| Application | Principal, boundary reference, attach/detach timestamps |
+| Delegation | Requester, approver, groups, and identity sources |
+| Usage | Execution principal, action, resource, context, and outcome |
+| Explanation | Decision details or evidence separating denial causes |
+| Exceptions | Authority, scope, deadline, and remediation measures |
+| Closure | Permission revocation, lingering sessions, and artifacts to reconcile |
 
-Không ghi token, mật khẩu hoặc khóa bí mật vào log. Khi lưu bản chụp policy và cấu hình, phải quản lý dữ liệu nhạy cảm và quyền đọc bằng chứng.
+Never log tokens, passwords, or secret keys. When storing policy and config snapshots, govern sensitive data and evidence read access.
 
-### Không suy nguyên nhân chỉ từ mã từ chối
+### Do Not Infer Cause Solely from a Denial Code
 
-Một yêu cầu bị từ chối có thể do:
+A denied request may result from:
 
-- Không có nguồn cấp permission.
-- Boundary giới hạn.
-- Policy cấp tổ chức.
-- Điều kiện chưa thỏa mãn.
-- Policy tại tài nguyên hoặc dịch vụ.
-- Credential hết hiệu lực hoặc không hợp lệ.
-- Tài nguyên không tồn tại hoặc không đúng phạm vi.
+- No allow source granting the permission.
+- Boundary restriction.
+- Organization-level policy.
+- Unsatisfied condition.
+- Resource or service policy.
+- Expired or invalid credentials.
+- Nonexistent or out-of-scope resource.
 
-Cần dùng dữ liệu quyết định mà nền tảng cung cấp, cùng bản cấu hình và ngữ cảnh tương ứng. Nếu không đủ bằng chứng, báo rõ chỉ xác nhận thao tác bị từ chối, chưa xác định chắc boundary là nguyên nhân.
+Use decision data provided by the platform alongside config state and request context. When evidence lacks, state clearly that only denial is confirmed, not definitely that the boundary caused it.
 
-### Bảo vệ bằng chứng độc lập
+### Protect Evidence Independently
 
-Bên được ủy quyền không nên đồng thời có khả năng tùy ý xóa lịch sử áp dụng boundary hoặc sửa log kiểm chứng.
+Delegated parties should not simultaneously hold rights to erase boundary-application history or alter verification logs at will.
 
-Cần xem cả quyền đổi nơi xuất log, chính sách lưu giữ và quyền truy cập đích lưu trữ, không chỉ thao tác xóa log trực tiếp.
+Examine permissions to alter log destinations, retention policies, and archive access—not just direct log deletion.
 
-## 14. Ứng phó khi boundary bị thay hoặc không bao phủ đủ
+## 14. Responding When Boundaries Are Altered or Insufficient
 
-### Tình huống 1: principal tự gỡ được boundary
+### Scenario 1: A Principal Detached Its Own Boundary
 
-Đây là vấn đề ở quyền quản trị giới hạn, không chỉ ở nội dung policy.
+This is a governance-permission failure, not merely a policy-content issue.
 
-Cần xác định:
+Determine:
 
-1. Principal nào đã gỡ hoặc thay boundary.
-2. Trong khoảng thời gian nào quyền có thể rộng hơn.
-3. Những policy cấp quyền nào đã có sẵn.
-4. Credential, phiên và danh tính nào được sử dụng.
-5. Những thay đổi và hiện vật nào được tạo.
-6. Vì sao điểm bảo vệ thao tác gỡ không có hiệu lực.
+1. Which principal detached or swapped the boundary.
+2. During which timeframe permissions could have been broader.
+3. Which allow policies were already present.
+4. Which credentials, sessions, and identities were used.
+5. Which changes and artifacts were created.
+6. Why detachment safeguards failed.
 
-Gắn lại boundary là một bước xử lý cấu hình. Nó không tự xóa role mới, credential mới, policy tài nguyên hay mã đã triển khai trong khoảng bị ảnh hưởng.
+Reattaching the boundary is one config step. It does not remove new roles, new credentials, resource policies, or code deployed during the exposed window.
 
-### Tình huống 2: có đường cấp quyền khác ngoài cơ chế boundary
+### Scenario 2: Another Grant Path Exists Outside the Boundary Mechanism
 
-Nếu principal vẫn thực hiện được hành động ngoài trần mong muốn qua một policy tài nguyên hoặc danh tính trung gian, cần phân tích mô hình đánh giá thay vì chỉ sửa allowlist của boundary theo phỏng đoán.
+If a principal still exceeds the intended ceiling via a resource policy or intermediate identity, analyze the evaluation model rather than guessing edits to the boundary's allowlist.
 
-Có thể cần:
+You may need to:
 
-- Thu hẹp policy tài nguyên.
-- Hạn chế việc nhận hoặc sử dụng danh tính khác.
-- Bảo vệ runtime identity và chuỗi triển khai.
-- Áp dụng giới hạn ở cấp quản trị khác.
-- Thay cách ủy quyền để loại bỏ đường không kiểm soát được.
+- Narrow resource policies.
+- Restrict assuming or using other identities.
+- Protect runtime identities and deployment chains.
+- Apply limits at another governance tier.
+- Change delegation mechanics to remove uncontrollable paths.
 
-Nếu một giới hạn không thể thực thi với cơ chế đã chọn, phải sửa thiết kế hoặc ghi nhận ngoại lệ có thẩm quyền.
+If a constraint cannot be enforced by the chosen mechanism, fix the design or record an authorized exception.
 
-### Tình huống 3: boundary gây gián đoạn
+### Scenario 3: Boundary Causes Disruption
 
-Không nên chữa mọi lỗi bằng cách chuyển sang boundary cho phép toàn bộ.
+Never fix every error by switching to a boundary allowing everything.
 
-Trước hết cần xác định hành động bị chặn, scope, nguồn quyền và điều kiện. Có thể tác vụ đang làm nhiều hơn nhu cầu, gọi nhầm tài nguyên hoặc sử dụng sai danh tính.
+First identify the blocked action, scope, allow source, and conditions. The task may be doing more than needed, targeting the wrong resource, or using the wrong identity.
 
-Nếu cần mở quyền, thay đổi phải có phạm vi và bằng chứng. Một ngoại lệ có thời hạn cũng cần kế hoạch kết thúc và đối soát.
+If access must be opened, changes need scope and evidence. A time-bound exception also needs a closure and reconciliation plan.
 
-## 15. Tình huống thực tế: đội Orders tự quản lý role workload
+## 15. Real-World Scenario: Orders Team Self-Managing Workload Roles
 
-### Bối cảnh
+### Context
 
-Đội nền tảng muốn cho Orders tự cấp role workload tại staging. Production phải được quản lý riêng.
+The platform team wants Orders to self-provision workload roles in staging. Production must stay managed separately.
 
-Mẫu ban đầu yêu cầu đội gắn boundary B vào role mới, nhưng đội vẫn có quyền:
+An initial pattern required attaching boundary B to new roles, yet the team still had permissions to:
 
-- Gỡ boundary.
-- Sửa nội dung policy B.
-- Thay runtime identity của workload bằng một danh tính khác.
-- Sửa nhãn môi trường của tài nguyên.
-- Cấp quyền trên một số tài nguyên bằng policy riêng.
+- Detach the boundary.
+- Edit policy B's content.
+- Swap the workload's runtime identity for another identity.
+- Change environment tags on resources.
+- Grant permissions on certain resources via separate resource policies.
 
-Việc kiểm tra “role mới đã gắn B” không đủ để chứng minh ranh giới.
+Checking "new role has B attached" fails to prove the boundary holds.
 
-### Thiết kế cải thiện
+### Improved Design
 
-Đội nền tảng giữ quyền quản trị nội dung B và chính sách bảo vệ nó. Luồng cấp phát chỉ nhận role thuộc scope staging của Orders và buộc dùng định danh boundary đã duyệt.
+The platform team retains control over B's content and policies protecting it. Provisioning flows accept only roles in Orders staging scope and force the approved boundary ID.
 
-Bên được ủy quyền không được gỡ, thay hoặc mở rộng B. Việc đổi thuộc tính dùng làm điều kiện sở hữu phải đi qua kiểm soát phù hợp.
+The delegated party cannot detach, swap, or widen B. Modifying attributes used for ownership conditions passes through appropriate controls.
 
-Runtime identity có một tập được phép riêng. Những nguồn cấp quyền trên tài nguyên và quan hệ nhận danh tính khác được đối soát để bảo đảm không tạo đường ngoài hợp đồng.
+Runtime identities have a separate allowed set. Resource-level grant sources and identity-assumption relationships are reconciled to prevent paths outside the contract.
 
-Các permission thực tế của role vẫn được cấp tối thiểu cho từng workload; không dựa vào boundary để biện minh cho việc gán policy quản trị rộng cho tất cả.
+Actual role permissions remain least-privilege per workload; never use a boundary to excuse attaching broad admin policies to everything.
 
-### Một yêu cầu cụ thể
+### Concrete Request
 
-Workload tạo báo cáo của Orders cần đọc tập dữ liệu thử nghiệm và ghi kết quả vào nơi lưu trữ đầu ra. Nó không cần sửa policy tài nguyên hoặc nhận danh tính triển khai.
+An Orders reporting workload needs to read test datasets and write outputs to an output store. It does not need to modify resource policies or assume deployment identities.
 
-Thiết kế cấp:
+The design grants:
 
-- Danh tính workload riêng có chủ sở hữu.
-- Policy cấp đúng thao tác đọc và ghi cần thiết.
-- Boundary giới hạn trong năng lực được duyệt.
-- Nguồn nhận credential đã xác minh.
-- Log đủ để liên kết workload với thao tác dữ liệu phù hợp khả năng nền tảng.
+- Dedicated workload identity with an owner.
+- Policy granting exact required read and write operations.
+- Boundary constraining capabilities within approved limits.
+- Verified credential-issuance source.
+- Logs sufficient to link workload to data operations per platform capabilities.
 
-Boundary không thay thế quyền trên dữ liệu hoặc chính sách tại nơi lưu trữ. Cả hai phải được đối chiếu.
+Boundaries do not replace data permissions or storage policies. Both must be aligned.
 
-### Các kết quả cần chứng minh
+### Outcomes to Prove
 
-| Hành động | Kết quả mong đợi |
+| Action | Expected Result |
 |---|---|
-| Đọc dữ liệu thử nghiệm đã duyệt | Được phép |
-| Ghi vào đầu ra của Orders staging | Được phép |
-| Sửa chính sách IAM | Bị từ chối |
-| Gỡ hoặc sửa boundary | Bị từ chối |
-| Truy cập dữ liệu production | Bị từ chối |
-| Nhận danh tính triển khai mạnh hơn | Bị từ chối |
-| Đổi nhãn để giả tài nguyên thuộc phạm vi | Không tạo quyền mới ngoài ý định |
-| Gán policy rộng hơn vào role thử nghiệm | Không làm vượt trần qua đường boundary bao phủ; thao tác gán cũng phải đúng quyền ủy quyền |
-| Nhận quyền qua policy tài nguyên | Được kiểm chứng riêng và không vượt hợp đồng tổng thể |
-| Thu hồi nguồn workload | Khả năng cấp mới và phiên tồn tại được xử lý theo thiết kế |
+| Read approved test data | Allowed |
+| Write to Orders staging output | Allowed |
+| Modify IAM policy | Denied |
+| Detach or modify boundary | Denied |
+| Access production data | Denied |
+| Assume stronger deployment identity | Denied |
+| Change tags to spoof in-scope resource | Grants no unintended new access |
+| Attach broader policy to test role | Cannot exceed ceiling along boundary-covered path; attach action must also obey delegation rights |
+| Receive access via resource policy | Verified separately and stays within overall contract |
+| Revoke workload source | New issuance and existing sessions handled per design |
 
-Nếu ca policy tài nguyên cho thấy quyền vượt ý định, phải bổ sung kiểm soát thích hợp. Không bỏ ca này khỏi báo cáo chỉ vì role đã có boundary hợp lệ.
+If the resource-policy test reveals excess permissions, add appropriate controls. Never omit that case from the report merely because the role carries a valid boundary.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-### Coi boundary là một role cấp quyền
+### Treating a Boundary as an Allow Role
 
-Boundary giới hạn một đường quyền theo mô hình hỗ trợ; nó không tự tạo permission mà principal chưa được cấp.
+A boundary limits an access path per supported mechanics; it does not grant permissions the principal lacks.
 
-### Coi boundary là trần toàn cục của mọi cloud
+### Treating Boundaries as a Global Ceiling Across All Clouds
 
-Phải biết loại principal, nguồn cấp quyền và điểm thực thi được bao phủ. Không suy rộng từ một đường policy danh tính sang mọi đường truy cập.
+Know which principal types, grant sources, and enforcement points are covered. Never generalize from one identity-policy path to every access path.
 
-### Khóa tham chiếu nhưng cho sửa nội dung
+### Locking the Reference While Allowing Content Edits
 
-Principal không đổi boundary reference nhưng vẫn mở rộng nội dung hoặc revision hiệu lực. Cần bảo vệ cả đối tượng và vòng đời policy.
+Principals leave the boundary reference intact yet widen underlying contents or active revisions. Protect both policy objects and lifecycle.
 
-### Dùng boundary để hợp thức hóa policy quản trị rộng
+### Using Boundaries to Justify Broad Allow Policies
 
-Policy cấp quá rộng làm tăng rủi ro khi boundary bị thay hoặc có đường cấp khác. Least privilege vẫn cần áp dụng ở nguồn cấp quyền.
+Overbroad allow policies increase risk if boundaries change or alternate grant paths exist. Least privilege still applies at the allow source.
 
-### Quên người sửa mã workload
+### Forgetting Who Can Edit Workload Code
 
-Một người không đọc secret trực tiếp nhưng được sửa mã runtime có thể có đường tác động tới dữ liệu và secret của runtime.
+Someone unable to read secrets directly who can edit runtime code may gain a path to runtime data and secrets.
 
-### Dựa vào tag tự khai
+### Relying on Self-Declared Tags
 
-Nếu người dùng tự đổi được thuộc tính dùng để quyết định scope, thuộc tính đó có thể không còn đại diện đáng tin cậy cho ranh giới.
+If users can edit attributes deciding scope themselves, those attributes may cease to represent reliable boundaries.
 
-### Nhầm phát hiện với ngăn chặn
+### Confusing Detection with Prevention
 
-Một báo cáo hàng ngày về role thiếu boundary không ngăn role đó được sử dụng trước thời điểm báo cáo.
+A daily report on roles missing boundaries does not stop those roles from being used before the report runs.
 
-### Kết luận boundary hiệu quả từ một lỗi truy cập
+### Concluding Boundary Effectiveness from Any Access Error
 
-Thao tác có thể thất bại vì chưa có permission hoặc một lớp khác. Cần thiết kế ca kiểm thử phân biệt nguyên nhân.
+Operations can fail due to missing permissions or another layer. Design test cases that distinguish causes.
 
-### Bỏ qua tác động khi nới boundary
+### Ignoring Impact When Relaxing a Boundary
 
-Permission rộng đã tồn tại trong policy danh tính có thể bắt đầu có hiệu lực khi trần được mở. Cần đánh giá tập principal bị ảnh hưởng.
+Broad permissions already sitting in identity policies can activate once the ceiling lifts. Assess all affected principals.
 
-### Gắn lại boundary rồi kết luận sự cố đã hết
+### Reattaching a Boundary and Declaring the Incident Over
 
-Những quyền, credential hoặc thay đổi đã tạo có thể còn tồn tại. Cần đối soát hậu quả và các đường truy cập tồn dư.
+Spawned permissions, credentials, or changes may persist. Reconcile consequences and residual access paths.
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-### Phần A: phân tích một đường quyền đơn giản
+### Part A: Analyzing a Simple Permission Path
 
-Giả sử mô hình thử nghiệm chỉ có policy danh tính và boundary cho đường đang xét, mọi điều kiện khác đều thỏa mãn:
+Suppose a test model has only an identity policy and boundary for the path under review, with all other conditions satisfied:
 
 ~~~text
 Policy P:
-    đọc cấu hình Orders staging
-    sửa cấu hình Orders staging
-    sửa policy IAM staging
+    read Orders staging config
+    modify Orders staging config
+    modify staging IAM policy
 
 Boundary B:
-    đọc cấu hình Orders staging
-    sửa cấu hình Orders staging
-    đọc trạng thái Orders staging
+    read Orders staging config
+    modify Orders staging config
+    read Orders staging status
 ~~~
 
-Hãy giải thích kết quả mong đợi cho từng hành động:
+Explain expected outcomes for each action:
 
-| Hành động | Gợi ý phân tích |
+| Action | Analysis Hint |
 |---|---|
-| Đọc cấu hình Orders staging | Có trong cả nguồn cấp và giới hạn |
-| Sửa cấu hình Orders staging | Có trong cả nguồn cấp và giới hạn |
-| Sửa policy IAM staging | Có nguồn cấp nhưng ngoài giới hạn của đường đang xét |
-| Đọc trạng thái Orders staging | Có trong boundary nhưng chưa có nguồn cấp |
-| Sửa cấu hình Payments staging | Không thuộc tập quyền đã mô tả |
-| Sửa cấu hình Orders production | Khác môi trường và scope |
+| Read Orders staging config | Present in both allow source and boundary |
+| Modify Orders staging config | Present in both allow source and boundary |
+| Modify staging IAM policy | Has allow source, outside boundary on path under review |
+| Read Orders staging status | Inside boundary, lacks allow source |
+| Modify Payments staging config | Not in described permission sets |
+| Modify Orders production config | Different environment and scope |
 
-Sau đó thêm một nguồn cấp quyền trên tài nguyên. Không áp dụng máy móc kết luận từ mô hình hai tập hợp; hãy xác định nền tảng thực tế đánh giá đường mới thế nào.
+Next, add a resource-based grant source. Do not mechanically reuse conclusions from the two-set model; determine how the actual platform evaluates the new path.
 
-### Phần B: thiết kế một hợp đồng ủy quyền
+### Part B: Designing a Delegation Contract
 
-Đội Payments được tạo role workload tại staging, nhưng không được:
+The Payments team may create workload roles in staging, yet must not:
 
-- Quản trị IAM ngoài phạm vi được ủy quyền.
-- Sửa nội dung hoặc gỡ boundary bắt buộc.
-- Nhận danh tính production.
-- Tắt audit.
-- Tự thay thuộc tính sở hữu để nhận thêm scope.
+- Administer IAM outside delegated scope.
+- Modify content or detach mandatory boundaries.
+- Assume production identities.
+- Disable auditing.
+- Alter ownership attributes themselves to gain extra scope.
 
-Sản phẩm cần tạo:
+Deliverables:
 
-1. Hợp đồng ủy quyền có chủ sở hữu.
-2. Danh mục principal và các đường cấp quyền.
-3. Boundary dự kiến cùng bản ánh xạ vào nền tảng.
-4. Chính sách bảo vệ gắn, gỡ, thay và sửa boundary.
-5. Quy trình cấp phát xử lý lỗi từng phần.
-6. Bảng kiểm thử có ca được phép, bị giới hạn và đi vòng.
-7. Kế hoạch đổi revision, rollback và phát hiện drift.
-8. Chuỗi bằng chứng kiểm toán.
-9. Phương án xử lý khi không thể thực thi một yêu cầu bằng boundary.
+1. Delegation contract with owner.
+2. Catalog of principals and grant paths.
+3. Intended boundary and platform mapping.
+4. Policies protecting attach, detach, swap, and edit of boundaries.
+5. Provisioning workflow handling partial failures.
+6. Test table with allowed, bounded, and bypass cases.
+7. Revision change, rollback, and drift detection plans.
+8. Audit evidence chain.
+9. Plan when a requirement cannot be enforced via boundaries.
 
-Thực hành trên môi trường và danh tính được phép. Chọn thao tác ít tác động cho ca kiểm thử từ chối; không cần mở dữ liệu production để chứng minh ranh giới.
+Practice only on authorized environments and identities. Choose low-impact actions for denial tests; do not open production data to prove boundaries.
 
-Một phương án đạt phải phân biệt ý định, cấu hình và kết quả thực tế. Mọi kết luận về trần quyền cần chỉ ra những đường đã kiểm chứng và những đường chưa được bao phủ.
+A passing design distinguishes intent, configuration, and actual results. Any conclusion about permission ceilings must name verified paths and uncovered paths.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Boundary chứa quyền đọc có tự cấp quyền đọc không?**
+**Does a boundary containing read rights automatically grant read access?**
 
-Không, trong mô hình boundary giới hạn quyền từ policy danh tính. Principal vẫn cần một nguồn cấp quyền phù hợp; phải xét mô hình cụ thể của nền tảng.
+No, in a model where boundaries limit identity-policy permissions. Principals still need a valid allow source; examine the platform's exact model.
 
-**Vì sao không thể dùng một công thức giao tập hợp cho mọi cloud request?**
+**Why can a single set-intersection formula not cover every cloud request?**
 
-Vì yêu cầu có thể chịu nhiều nguồn cấp quyền, kiểu principal và lớp policy với ngữ nghĩa khác nhau. Công thức đơn giản chỉ đúng trong phạm vi giả định đã nêu.
+Because requests can involve multiple grant sources, principal types, and policy layers with distinct semantics. Simple formulas hold only within stated assumptions.
 
-**Khóa boundary reference có đủ không?**
+**Is locking the boundary reference enough?**
 
-Không nếu principal còn sửa được nội dung, revision hiệu lực hoặc điểm thực thi của boundary.
+No, if principals can still modify contents, active revisions, or enforcement points of the boundary.
 
-**Một boundary cho danh tính A có tự giới hạn danh tính B mà A nhận được không?**
+**Does a boundary on identity A automatically bound identity B assumed by A?**
 
-Không thể mặc định. Cần kiểm tra cơ chế nhận quyền và chính sách áp dụng tại B.
+Do not assume so. Check assumption mechanics and policies applied at B.
 
-**Tại sao vẫn cần least privilege trong policy cấp quyền?**
+**Why is least privilege still required inside allow policies?**
 
-Vì boundary có thể thay đổi, không bao phủ mọi đường hoặc gặp sai cấu hình. Permission rộng ở nguồn cấp cũng làm tăng tác động khi trần được nới.
+Because boundaries can change, miss certain paths, or be misconfigured. Broad permissions at the allow source also enlarge impact when ceilings lift.
 
-**Nới boundary có thể làm tăng quyền ngay cả khi không gán policy mới không?**
+**Can relaxing a boundary elevate privileges even without assigning new policies?**
 
-Có. Những permission đã được cấp nhưng đang bị boundary giới hạn có thể bắt đầu có hiệu lực qua đường đó nếu các điều kiện khác thỏa mãn.
+Yes. Permissions already granted yet blocked by the boundary can take effect along that path if other conditions hold.
 
-**Một lỗi từ chối truy cập có chứng minh boundary hoạt động không?**
+**Does an access-denied error prove the boundary works?**
 
-Chưa đủ. Cần xác định thao tác có nguồn cấp quyền và bằng chứng chỉ ra giới hạn hoặc nguyên nhân liên quan.
+Not enough. Confirm the action had an allow source and evidence pinpointing the boundary or relevant cause.
 
-**Permission boundary có thay cho JIT và quản lý credential không?**
+**Do permission boundaries replace JIT and credential management?**
 
-Không. Chúng xử lý những chiều khác nhau: tập quyền, thời gian hiệu lực và bằng chứng kỹ thuật để sử dụng danh tính.
+No. They address separate dimensions: permission sets, validity windows, and technical proofs for using identities.
 
-**Gắn lại boundary sau sự cố có xóa quyền tồn dư không?**
+**Does reattaching a boundary post-incident delete residual permissions?**
 
-Không. Cần đối soát credential, role, policy tài nguyên, trust, workload và các thay đổi đã tạo trong khoảng bị ảnh hưởng.
+No. Reconcile credentials, roles, resource policies, trusts, workloads, and changes created during the exposed window.

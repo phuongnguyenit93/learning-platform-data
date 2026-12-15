@@ -1,42 +1,42 @@
-# Changed body test — Kiểm thử phát hiện thay đổi HTTP request body bằng HMAC
+# Changed body test — Testing HMAC detection of HTTP request body modifications
 
-## 1. Mục tiêu và vị trí trong Testing HMAC
+## 1. Objective and place in Testing HMAC
 
-Trong cơ chế **HMAC request authentication**, client và server cùng nắm một shared secret. Client tạo chữ ký từ một **canonical request** được hai phía thỏa thuận, có thể bao gồm HTTP method, URI, một số header và nội dung request body. Server dựng lại đúng canonical request, tính HMAC và so sánh chữ ký để xác thực request và kiểm tra tính toàn vẹn của các thành phần đã ký.
+In **HMAC request authentication**, the client and server share a secret. The client creates a signature over a **canonical request** agreed upon by both sides, which may include the HTTP method, URI, selected headers, and the request body content. The server reconstructs the exact canonical request, computes the HMAC, and compares signatures to authenticate the request and verify the integrity of all signed components.
 
-**Changed body test** kiểm tra tình huống: client ký một body ban đầu, nhưng server nhận **body có byte khác** trong khi các thành phần đã ký còn lại và chữ ký được giữ nguyên. Nếu hợp đồng ký bao gồm body, việc xác minh phải thất bại.
+A **Changed body test** verifies the case where a client signs an original body, yet the server receives a **body with different bytes** while all other signed components and the signature remain unchanged. When the signing contract covers the body, verification must fail.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Tạo được một cặp ca thử: body ban đầu với chữ ký hợp lệ và body bị sửa nhưng vẫn dùng chữ ký cũ.
-- Phân biệt thay đổi **byte** với thay đổi **ý nghĩa dữ liệu**, từ đó xác định kết quả đúng theo hợp đồng canonicalization.
-- Viết unit test kiểm tra HMAC trên body thực nhận và integration test khẳng định request bị từ chối **trước khi có side effect**.
-- Cô lập lỗi chữ ký khỏi timestamp, nonce, key rotation, proxy/gateway và các bước xác thực/phân quyền khác.
+- Construct a test pair: the original body with a valid signature, and a modified body still carrying the old signature.
+- Distinguish **byte-level** changes from **data-semantic** changes to determine the right outcome under the canonicalization contract.
+- Write unit tests checking HMAC on the received body and integration tests proving the request is rejected **before any side effects occur**.
+- Isolate signature errors from timestamp, nonce, key rotation, proxy/gateway, and other authentication/authorization steps.
 
-> HMAC chỉ bảo vệ những byte hoặc trường được đưa vào canonical request. Nếu đặc tả ký loại body ra ngoài, việc thay body không nhất thiết làm chữ ký sai; khi đó cần sửa hợp đồng ký hoặc mục tiêu kiểm thử, không thể lấy phép thử này để khẳng định HMAC bảo vệ body.
+> HMAC protects only the bytes or fields included in the canonical request. If a signing specification excludes the body, altering the body will not invalidate the signature; in that case, revise the signing contract or test objective rather than using this test to claim HMAC protects the body.
 
-## 2. Hợp đồng ký minh họa: ký digest của body
+## 2. Illustrative signing contract: signing the body digest
 
-Để có kết quả xác định, bài học sử dụng hợp đồng **minh họa**, không mặc định rằng mọi hệ thống HMAC đều giống nhau.
+To keep outcomes deterministic, this lesson uses an **illustrative** contract, without assuming every HMAC system looks identical.
 
-| Thành phần | Quy ước trong bài |
+| Component | Convention in this lesson |
 | --- | --- |
-| Thuật toán | `HmacSHA256` với shared secret là mảng byte |
-| Body được ký | Dãy byte body mà bộ xác minh dùng làm đầu vào, sau bước xử lý HTTP transfer framing; không parse rồi serialize JSON lại |
-| Body digest | `SHA-256(bodyBytes)`, biểu diễn dưới dạng hex chữ thường |
-| Canonical request | Năm dòng: `METHOD`, `PATH`, `TIMESTAMP`, `NONCE`, `BODY_SHA256_HEX` |
-| Phân cách | Ký tự LF (`\n`) giữa các dòng, không có LF cuối |
-| Chữ ký | `HMAC-SHA256(secret, UTF-8(canonicalRequest))` |
-| Header minh họa | `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature` |
-| Dạng truyền chữ ký | Hex chữ thường của toàn bộ 32 byte HMAC |
+| Algorithm | `HmacSHA256` with shared secret as a byte array |
+| Signed body | The body byte sequence consumed by the verifier as input, after HTTP transfer framing; never parse and re-serialize JSON |
+| Body digest | `SHA-256(bodyBytes)`, formatted as lowercase hex |
+| Canonical request | Five lines: `METHOD`, `PATH`, `TIMESTAMP`, `NONCE`, `BODY_SHA256_HEX` |
+| Separator | LF character (`\n`) between lines, no trailing LF |
+| Signature | `HMAC-SHA256(secret, UTF-8(canonicalRequest))` |
+| Illustrative headers | `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature` |
+| Signature wire format | Lowercase hex of all 32 HMAC bytes |
 
-Ví dụ body ban đầu (`B0`):
+Example original body (`B0`):
 
 ```json
 {"amount":100,"currency":"VND","destination":"A"}
 ```
 
-Client dùng các thành phần sau để tạo chữ ký:
+The client uses these inputs to compute the signature:
 
 ```text
 METHOD          = POST
@@ -49,56 +49,56 @@ canonicalRequest =
 POST\n/v1/payments\n1700000000\nexample-nonce-01\n<BODY_SHA256_HEX>
 ```
 
-Giá trị timestamp trên chỉ để minh họa cấu trúc; **khi chạy HTTP integration test thực tế phải dùng timestamp hiện hành** nằm trong cửa sổ chấp nhận của server. Nếu API có query string, header `Content-Type`, hash dạng Base64 hoặc chuẩn canonical URI khác, hãy lấy **đúng hợp đồng của API** làm nguồn sự thật và cập nhật cả phía ký lẫn bộ kiểm thử.
+The timestamp above is strictly structural; **live HTTP integration tests must use a current timestamp** inside the server's acceptance window. If your API includes query strings, `Content-Type` headers, Base64 hashes, or another canonical URI format, treat **your API's exact contract** as the source of truth and update both signer and tests accordingly.
 
-Sơ đồ cho ca thay đổi body:
+Flow for a modified-body case:
 
 ```mermaid
 flowchart LR
     A["Client: B0"] --> B["SHA-256(B0)"]
     B --> C["Canonical request"]
-    C --> D["HMAC với shared secret"]
-    D --> E["Gửi chữ ký của B0"]
-    F["Body bị sửa thành B1"] --> G["Server: SHA-256(B1)"]
-    G --> H["Canonical request từ B1"]
-    H --> I["Server tính HMAC"]
-    E --> J{"So sánh chữ ký"}
+    C --> D["HMAC with shared secret"]
+    D --> E["Send B0 signature"]
+    F["Body altered to B1"] --> G["Server: SHA-256(B1)"]
+    G --> H["Canonical request from B1"]
+    H --> I["Server computes HMAC"]
+    E --> J{"Compare signatures"}
     I --> J
-    J -->|Không khớp| K["Từ chối xác thực"]
+    J -->|Mismatch| K["Reject authentication"]
 ```
 
-Giả sử một thành phần thay body thành (`B1`), nhưng vẫn chuyển tiếp chữ ký được tạo từ `B0`:
+Suppose a component changes the body to (`B1`) while forwarding the signature computed from `B0`:
 
 ```json
 {"amount":900,"currency":"VND","destination":"A"}
 ```
 
-Khi `B0 != B1` theo từng byte, `SHA-256(B0)` khác `SHA-256(B1)` với xác suất áp đảo. Do đó HMAC dựa trên canonical request cũng thay đổi và chữ ký cũ không thể xác minh cho body mới. Đây là **kiểm tra tính toàn vẹn**, không phải quy tắc nghiệp vụ rằng số tiền 900 là không hợp lệ: nếu client hợp lệ chủ động ký `B1` bằng secret đúng, chữ ký cho `B1` vẫn phải được chấp nhận.
+Whenever `B0 != B1` byte-for-byte, `SHA-256(B0)` differs from `SHA-256(B1)` with overwhelming probability. Thus the canonical-request HMAC also changes and the old signature cannot verify the new body. This is an **integrity check**, not a business rule declaring 900 invalid: if a legitimate client intentionally signs `B1` with the right secret, the signature for `B1` must still be accepted.
 
-## 3. Thiết kế test sao cho không bị nhiễu
+## 3. Designing interference-free tests
 
-Một changed body test đúng phải kiểm soát cùng lúc dữ liệu ký, dữ liệu thực sự được gửi và các cơ chế bảo vệ phụ trợ.
+A proper changed body test simultaneously controls the signed data, the actually transmitted data, and auxiliary protections.
 
-1. Tạo `bodyOriginal` thành **byte array** cố định (ví dụ UTF-8), không chỉ giữ đối tượng Java/JSON chưa serialize.
-2. Tạo method, path, timestamp, nonce và key ID hợp lệ; xác định chính xác canonical request từ `bodyOriginal` rồi tính `signatureOriginal`.
-3. **Positive control:** gửi `bodyOriginal` với chữ ký tương ứng, kỳ vọng qua bước xác thực; endpoint có thể trả mã nghiệp vụ khác 2xx nếu payload không phù hợp, vì vậy nên chọn payload hợp lệ.
-4. **Negative case:** tạo một request độc lập với timestamp còn hạn, **nonce chưa từng sử dụng**; ký lại `bodyOriginal` với nonce của request đó, sau đó **chỉ thay byte body được truyền** thành `bodyChanged`; giữ nguyên chữ ký và các trường đã ký của chính request âm tính.
-5. Kỳ vọng server từ chối ở bước xác minh chữ ký (thường `401 Unauthorized` theo hợp đồng API). Khẳng định handler nghiệp vụ không được gọi, không ghi database, không phát message, không trừ tiền.
-6. **Control bổ sung:** ký chính `bodyChanged` bằng key hợp lệ và nonce mới thì bước xác minh chữ ký phải thành công; việc này giúp phân biệt lỗi HMAC với validation của endpoint.
+1. Materialize `bodyOriginal` as a fixed **byte array** (e.g., UTF-8), rather than holding only unserialized Java/JSON objects.
+2. Supply valid method, path, timestamp, nonce, and key ID; construct the exact canonical request from `bodyOriginal` and compute `signatureOriginal`.
+3. **Positive control:** send `bodyOriginal` with its matching signature, expecting authentication to pass; the endpoint might return a non-2xx business code if the payload is invalid, so pick a valid payload.
+4. **Negative case:** construct an independent request with a valid timestamp and an **unused nonce**; sign `bodyOriginal` with that request's nonce, then **change only the transmitted body bytes** to `bodyChanged`; keep the signature and all other signed fields of that negative request unchanged.
+5. Expect the server to reject at signature verification (typically `401 Unauthorized` per API contract). Confirm the business handler was never called, no database writes occurred, no messages were emitted, and no funds were debited.
+6. **Additional control:** sign `bodyChanged` itself with a valid key and fresh nonce and confirm signature verification passes; this separates HMAC checks from endpoint validation.
 
-Không nên gửi request dương tính và âm tính **với cùng nonce** tới hệ thống đang bật anti-replay. Sau request dương tính, nonce đó có thể đã bị ghi nhận; request âm tính sẽ bị chặn do replay, khiến test báo “pass” dù bộ xác minh không hề kiểm tra body. Unit test trực tiếp hàm verify có thể dùng nonce cố định vì không đi qua replay store; integration test phải dùng nonce riêng cho từng request.
+Do not send both the positive and negative requests **with the same nonce** to a system with anti-replay enabled. After the positive request, that nonce may already be recorded; the negative request would then be blocked for replay, making the test pass even if the verifier never inspects the body. Unit tests calling the verify function directly may reuse a fixed nonce because they bypass the replay store; integration tests must use a distinct nonce per request.
 
-Cũng không được làm như sau:
+Also never do the following:
 
 ```text
-Sai: sửa body B0 -> B1 -> tính chữ ký cho B1 -> gửi B1 + chữ ký mới
+Wrong: modify body B0 -> B1 -> compute signature for B1 -> send B1 + new signature
 ```
 
-Đó là một request được ký hợp lệ, không phải phép thử chống sửa đổi body. Cốt lõi của negative case là **ký `B0`, truyền `B1`, không ký lại `B1`**.
+That is a freshly signed valid request, not a body-tampering test. The essence of the negative case is **sign `B0`, send `B1`, do not re-sign `B1`**.
 
-## 4. Unit test JUnit 5: ký body gốc, xác minh trên body bị sửa
+## 4. JUnit 5 unit tests: sign original body, verify against modified body
 
-Đoạn mã sau tự chứa phần canonicalization và HMAC cho hợp đồng minh họa ở trên. Cần Java 17+ (dùng `HexFormat`) và JUnit 5. Shared secret trong test là dữ liệu giả, tuyệt đối không dùng làm khóa production.
+The code below is self-contained for canonicalization and HMAC under the illustrative contract above. Requires Java 17+ (for `HexFormat`) and JUnit 5. The shared secret in tests is dummy data and must never be used as a production key.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -189,30 +189,30 @@ class ChangedBodyTest {
 }
 ```
 
-**Giới hạn có chủ đích của unit test:** `sign()` và `verify()` dùng cùng một hàm tạo canonical request, nên test trên chứng minh tính chất toán học của hợp đồng minh họa, **chưa chứng minh** ứng dụng thực tế lấy body đúng byte, đọc body đúng thời điểm hay dùng key ID đúng cách. Cần thêm integration test qua đúng HTTP stack của dịch vụ.
+**Intentional scope limit of the unit test:** `sign()` and `verify()` invoke the same canonical builder, so this test proves the mathematical property of the illustrative contract, **not** that the real application captures exact body bytes, reads the body at the right moment, or selects keys via key ID properly. Add integration tests running through the service's actual HTTP stack.
 
-Trong production, bộ xác minh còn phải giải mã chữ ký theo định dạng chặt chẽ, chọn đúng secret dựa trên key ID/tenant, kiểm tra timestamp và nonce, và so sánh HMAC theo thời gian ít phụ thuộc vào nội dung bằng `MessageDigest.isEqual` hoặc phép so sánh constant-time tương đương. Tuyệt đối không ghi shared secret, canonical request chứa dữ liệu nhạy cảm hoặc chữ ký đầy đủ vào log.
+In production, the verifier must also decode signatures strictly per format, select the right secret by key ID/tenant, validate timestamp and nonce, and compare HMACs with minimal content-dependent timing leakage via `MessageDigest.isEqual` or an equivalent constant-time comparison. Never write shared secrets, canonical requests containing sensitive data, or full signatures to logs.
 
-## 5. HTTP integration test: xác minh dữ liệu thực nhận
+## 5. HTTP integration tests: verifying the actually received payload
 
-Một bộ test tích hợp nên kết nối qua cùng filter/interceptor/gateway thực tế mà request production đi qua. Không nên chỉ gọi service nghiệp vụ hay tự tin vào kết quả unit test ký.
+An integration suite should route through the same filters, interceptors, and gateways traversed by production requests. Do not merely invoke business services directly or rely exclusively on signing unit tests.
 
-Giả sử API `POST /v1/payments` sử dụng các header minh họa:
+Suppose `POST /v1/payments` uses these illustrative headers:
 
 ```http
 POST /v1/payments HTTP/1.1
 Content-Type: application/json; charset=utf-8
 X-Key-Id: client-test
-X-Timestamp: <thoi-gian-hien-tai>
-X-Nonce: <nonce-moi>
-X-Signature: <hex-hmac-duoc-tinh-tren-B0>
+X-Timestamp: <current-time>
+X-Nonce: <fresh-nonce>
+X-Signature: <hex-hmac-computed-over-B0>
 
 {"amount":900,"currency":"VND","destination":"A"}
 ```
 
-Trong request trên, **body thực gửi là `B1`**, còn `X-Signature` phải được tính bằng `B0`. Các giá trị trong dấu ngoặc góc `<...>` là chỗ điền fixture, không phải byte gửi thật. Chữ ký phải được sinh trong mã test bằng khóa test ứng với `client-test`.
+In this request, the **actually transmitted body is `B1`**, whereas `X-Signature` must be computed from `B0`. Values inside angle brackets `<...>` are fixture placeholders, not literal wire bytes. The signature must be generated in test code using the test key belonging to `client-test`.
 
-Có thể hiện thực bằng `MockMvc` (Spring MVC), `WebTestClient` (Spring WebFlux), hoặc HTTP client chạy qua gateway. Cách thiết kế assertion:
+This can be implemented with `MockMvc` (Spring MVC), `WebTestClient` (Spring WebFlux), or an HTTP client passing through a gateway. Assertion structure:
 
 ```text
 given:
@@ -236,74 +236,74 @@ then:
     outbound message count = 0
 ```
 
-Phải đảm bảo HTTP test client **không tự serialize lại body sau khi ký**. Khi dùng Spring client, hãy tự tạo `byte[]` từ fixture và gửi đúng byte theo phương thức có hỗ trợ byte body. Các phương thức kiểu `bodyValue(object)` có thể serialize, đổi khoảng trắng, thứ tự thuộc tính hoặc mã hóa; điều đó có thể vô tình tạo thêm thay đổi ngoài ý muốn. Với test qua proxy, nên ghi nhận digest body tại điểm nhận và điểm verify (chỉ trong môi trường test, không log body nhạy cảm) để chứng minh đã sửa đúng phần cần thử.
+Ensure the HTTP test client **does not re-serialize the body after signing**. When using Spring clients, construct `byte[]` directly from the fixture and send exact bytes using byte-capable body publishers. Methods like `bodyValue(object)` may serialize, alter whitespace, reorder fields, or change encoding, unintentionally introducing extra mutations. For tests through a proxy, record body digests at reception and verification points (in the test environment only, without logging sensitive bodies) to confirm you mutated only the intended part.
 
-Nếu endpoint có anti-replay hoặc validation trả mã trước HMAC, cần quan sát **nguyên nhân từ chối** bằng test hook, metric có mã lý do hoặc mock của verifier, không dựa riêng vào status. Một `401` vì nonce trùng, timestamp hết hạn hoặc key ID không tồn tại không chứng minh rằng body đã được bảo vệ.
+If the endpoint has anti-replay or validation checks running before HMAC, observe the **rejection cause** via a test hook, reason-coded metric, or verifier mock rather than relying solely on HTTP status. A `401` due to duplicate nonce, expired timestamp, or unknown key ID does not prove body protection.
 
-## 6. Ma trận các biến thể Changed body
+## 6. Matrix of Changed body variants
 
-Đối với hợp đồng ký **raw body bytes** ở mục 2, tạo chữ ký trên `B0` rồi thử thay đúng một yếu tố trong mỗi test. Các ca đều phải dùng header và nonce hợp lệ cho từng request.
+For the **raw body bytes** signing contract in section 2, sign `B0` and vary exactly one aspect per test. Every case must supply valid headers and a fresh nonce for that request.
 
-| Ca thử | Chỉnh sửa sau khi đã ký `B0` | Kỳ vọng |
+| Test case | Modification after signing `B0` | Expectation |
 | --- | --- | --- |
-| Control dương | Không chỉnh sửa body | Chữ ký hợp lệ |
-| Sửa giá trị | `"amount":100` → `"amount":900` | Chữ ký không khớp |
-| Thêm trường | Chèn `"admin":true` hoặc trường bất kỳ | Chữ ký không khớp |
-| Xóa trường | Bỏ `"destination"` | Chữ ký không khớp |
-| Thay whitespace | Thêm khoảng trắng/xuống dòng trong JSON | Chữ ký không khớp nếu ký raw bytes |
-| Đổi thứ tự key JSON | Đảo `amount` và `currency` | Chữ ký không khớp nếu ký raw bytes |
-| Thay Unicode bytes | Thay biểu diễn ký tự bằng chuỗi byte UTF-8 khác dù giao diện có thể nhìn giống | Chữ ký không khớp |
-| Body rỗng | Ký body không rỗng rồi truyền mảng byte rỗng | Chữ ký không khớp |
-| Thay đúng một byte | Đổi một byte trong payload nhị phân | Chữ ký không khớp |
-| Control ký lại | Truyền `B1` với chữ ký **mới được tạo cho B1** | Chữ ký hợp lệ; xử lý nghiệp vụ là bước riêng |
+| Positive control | No body modification | Valid signature |
+| Modified value | `"amount":100` → `"amount":900` | Signature mismatch |
+| Added field | Insert `"admin":true` or any field | Signature mismatch |
+| Removed field | Remove `"destination"` | Signature mismatch |
+| Whitespace change | Add spaces/newlines in JSON | Signature mismatch when signing raw bytes |
+| JSON key reordering | Swap `amount` and `currency` | Signature mismatch when signing raw bytes |
+| Unicode byte change | Substitute a different UTF-8 byte representation of visually similar characters | Signature mismatch |
+| Empty body | Sign non-empty body, send empty byte array | Signature mismatch |
+| Single-byte flip | Flip one byte in a binary payload | Signature mismatch |
+| Re-signed control | Send `B1` with a **fresh signature computed for B1** | Valid signature; business validation is separate |
 
-**Lưu ý về JSON canonicalization:** Có hệ thống định nghĩa ký JSON đã chuẩn hóa, nơi khoảng trắng và thứ tự key không làm thay đổi canonical JSON. Khi đó hai payload khác byte nhưng cho **cùng canonical JSON** có thể được chấp nhận đúng thiết kế. Test phải tuân theo chuẩn canonicalization đã công bố; không tự giả định rằng mọi thay đổi khoảng trắng đều là tấn công phải từ chối. Trường hợp ký raw bytes ở đây thì những thay đổi đó đều làm HMAC không khớp.
+**Note on JSON canonicalization:** Some systems specify signing canonicalized JSON where whitespace and key order do not change the canonical JSON. In that design, two payloads differing in raw bytes yet yielding the **exact same canonical JSON** are accepted intentionally. Tests must follow the published canonicalization standard rather than assuming every whitespace difference is an attack to reject. In the raw-bytes signing case covered here, all such changes cause an HMAC mismatch.
 
-**Lưu ý về header và URI:** Nếu thay `Content-Type`, path hoặc query mà các giá trị đó không thuộc canonical request thì HMAC không nhất thiết phát hiện. Việc bảo vệ các thành phần này cần được chỉ rõ trong hợp đồng ký; đây là tập test khác với changed body.
+**Note on headers and URI:** Modifying `Content-Type`, path, or query when those values are absent from the canonical request will not necessarily be caught by HMAC. Protecting those components must be specified in the signing contract; they belong to separate test suites from changed body.
 
-## 7. Lỗi thực tế có thể khiến test không đúng hoặc không phát hiện sửa body
+## 7. Real-world bugs that break tests or miss body tampering
 
-### 7.1. Ký body đã parse, verify body lại được serialize
+### 7.1. Signing parsed body vs. verifying re-serialized body
 
-Client ký UTF-8 raw bytes nhưng server parse JSON thành object rồi serialize theo thứ tự và whitespace khác. Kết quả có thể là **từ chối sai request hợp lệ**: request nguyên bản bị từ chối dù không bị tấn công. Ngược lại, nếu server chuẩn hóa dữ liệu theo cách không được đặc tả, một số thay đổi byte có thể được chấp nhận ngoài dự kiến.
+The client signs UTF-8 raw bytes, yet the server parses JSON into an object and re-serializes it with different key ordering and whitespace. This can cause **false rejection of valid requests**: legitimate requests fail even without tampering. Conversely, if the server normalizes data in an unspecified manner, unexpected byte changes might slip through.
 
-**Khắc phục:** định nghĩa rõ ký raw bytes hay canonical JSON; nếu ký raw bytes, digest phải lấy từ byte thực tế được xác minh, trước khi deserialize sang object; nếu ký canonical JSON, hai bên phải dùng cùng một chuẩn có định nghĩa chính xác số, Unicode, object key, null và kiểu dữ liệu.
+**Fix:** explicitly define raw-byte signing vs. canonical JSON; for raw bytes, compute the digest from the exact received bytes before object deserialization; for canonical JSON, both sides must follow an identical specification defining numbers, Unicode, object keys, nulls, and data types.
 
-### 7.2. Filter đọc sai thời điểm hoặc tiêu thụ body
+### 7.2. Filter reads at the wrong time or consumes the body
 
-Trong Spring MVC, body của `HttpServletRequest` thường là stream chỉ đọc một lần. Một wrapper chỉ cache nội dung **sau khi stream đã được đọc** có thể trả mảng rỗng nếu filter lấy cache quá sớm. Trong Spring WebFlux, body dựa trên `DataBuffer` cũng cần được đọc, giữ lại/chuyển tiếp và giải phóng buffer đúng cách.
+In Spring MVC, the `HttpServletRequest` body is typically a single-read stream. A wrapper that caches content **only after the stream is read** may return an empty array if the filter reads the cache prematurely. In Spring WebFlux, `DataBuffer`-based bodies must also be read, retained/forwarded, and released properly.
 
-**Khắc phục:** đảm bảo bộ xác minh tính digest từ đúng body đã được cung cấp cho ứng dụng, và luồng downstream nhận lại nguyên vẹn body hợp lệ. Test vừa phải bắt request thay body, vừa phải chứng minh request hợp lệ vẫn tới controller với đầy đủ byte.
+**Fix:** ensure the verifier hashes the exact body delivered to the application, and downstream handlers still receive the full valid body intact. Test both that tampered bodies are blocked and that valid bodies arrive at the controller byte-for-byte intact.
 
-### 7.3. Proxy/gateway, compression và transfer encoding
+### 7.3. Proxy/gateway, compression, and transfer encoding
 
-Proxy có thể giải nén, thay đổi content encoding hoặc chuẩn hóa payload. HTTP chunking/transfer framing cũng có thể khiến byte trên đường truyền khác byte ứng dụng đọc sau khi HTTP stack xử lý.
+Proxies may decompress, alter content encoding, or normalize payloads. HTTP chunking/transfer framing can also make bytes on the wire differ from bytes read by the app after HTTP stack decoding.
 
-**Khắc phục:** quy định **điểm đo body bytes** trong hợp đồng ký (ví dụ entity body sau transfer decoding, trước JSON parsing), xử lý `Content-Encoding` nhất quán và test qua cùng tuyến gateway thực tế. Không suy luận thất bại HMAC chỉ từ việc packet capture khác byte.
+**Fix:** define the **body-byte measurement point** in the signing contract (e.g., entity body after transfer decoding, prior to JSON parsing), handle `Content-Encoding` consistently, and test through the real gateway path. Do not infer HMAC failure solely because a packet capture shows different framing bytes.
 
-### 7.4. Replay, timestamp và key lookup che mất lỗi thực
+### 7.4. Replay, timestamp, and key lookup masking the real failure
 
-Nếu timestamp hết hạn, nonce đã dùng hoặc key ID sai, server có thể từ chối trước khi tính HMAC. Một negative test nhận `401` vì nguyên nhân này là **false pass** về mặt kiểm chứng body integrity.
+If the timestamp is expired, the nonce was reused, or the key ID is invalid, the server may reject before computing HMAC. A negative test receiving `401` for one of those reasons is a **false pass** for body integrity verification.
 
-**Khắc phục:** sử dụng timestamp đang hợp lệ, nonce mới, khóa test đang active và có chỉ báo trong test cho nhánh `SIGNATURE_MISMATCH` (chẳng hạn metric lý do từ chối không chứa bí mật hoặc spy verifier). Không dùng cùng nonce cho nhiều request được gửi qua replay store.
+**Fix:** use a valid timestamp, fresh nonce, active test key, and test-visible confirmation of the `SIGNATURE_MISMATCH` branch (such as secret-free rejection-reason metrics or a verifier spy). Never reuse a nonce across requests routed through the replay store.
 
-### 7.5. Chỉ kiểm tra HTTP status
+### 7.5. Checking only HTTP status
 
-Một bộ lọc xác thực có thể phát hiện chữ ký sai nhưng controller vẫn chạy trước khi phản hồi lỗi do vị trí filter sai, xử lý bất đồng bộ hoặc side effect đã phát sinh.
+An authentication filter might detect an invalid signature while the controller still executes prior to writing the error response due to wrong filter ordering, async execution, or premature side effects.
 
-**Khắc phục:** ngoài mã lỗi, kiểm tra không có payment record, không gọi command handler, không publish event và không có mutation ngoài ý muốn. Đặc biệt quan trọng với endpoint chuyển tiền, thanh toán hoặc thay đổi quyền.
+**Fix:** beyond checking status codes, assert zero payment records, zero command handler calls, zero published events, and zero unintended mutations. This is especially critical on transfer, payment, or privilege-changing endpoints.
 
-## 8. Tiêu chí hoàn thành và bài tập
+## 8. Completion criteria and practice exercise
 
-Một Changed body test được xem là có giá trị khi:
+A Changed body test is valid when it includes:
 
-- Có **positive control** xác thực thành công cho `B0`, bảo đảm khóa, timestamp, nonce và canonical request đúng.
-- Có **negative request** thực sự gửi `B1` với chữ ký đã sinh từ `B0`, không ký lại sau khi thay body.
-- Có bằng chứng bộ xác minh lấy digest từ body thực nhận và từ chối vì **signature mismatch** theo hợp đồng.
-- Có assertion **không xảy ra side effect** khi request thất bại xác thực.
-- Có control xác nhận `B1` được ký hợp lệ vẫn vượt qua bước HMAC, tách integrity khỏi business validation.
-- Test giữ kết quả ổn định khi chạy với nonce store, proxy/gateway, encoding và cơ chế key rotation thực tế của môi trường.
+- A **positive control** authenticating `B0` successfully, confirming key, timestamp, nonce, and canonical request are aligned.
+- A **negative request** genuinely transmitting `B1` with the signature generated from `B0`, without re-signing after modifying the body.
+- Evidence the verifier hashes the actually received body and rejects for **signature mismatch** per contract.
+- Assertions confirming **zero side effects** when authentication fails.
+- A control confirming validly signed `B1` passes HMAC, separating integrity from business validation.
+- Stable test behavior when run alongside real replay stores, proxies/gateways, encodings, and key rotation mechanisms.
 
-**Bài tập thực hành:** Mở rộng JUnit test để kiểm tra một payload chứa ký tự tiếng Việt, một body rỗng và một payload nhị phân. Sau đó tạo integration test qua Spring Security filter hoặc WebFlux `WebFilter` của dịch vụ: chặn/chỉnh một byte trong body **sau bước ký**, xác nhận bộ xác minh trả lỗi chữ ký và kiểm tra không có lệnh nghiệp vụ được thực thi. Giải thích vì sao thay JSON whitespace có thể tạo kết quả khác nhau giữa thiết kế ký raw bytes và thiết kế ký canonical JSON.
+**Practice exercise:** Extend the JUnit test to cover a payload containing Vietnamese characters, an empty body, and a binary payload. Next, write an integration test through the service's Spring Security filter or WebFlux `WebFilter`: intercept and flip one byte in the body **after signing**, verify the verifier returns a signature error, and check no business commands execute. Explain why changing JSON whitespace behaves differently under raw-bytes signing vs. canonical JSON signing.
 
-**Ghi nhớ:** Changed body test chứng minh lời cam kết “các byte body nằm trong hợp đồng ký không thể bị thay mà chữ ký cũ vẫn hợp lệ”. Để bảo vệ một request hoàn chỉnh, thiết kế còn cần timestamp/nonce chống replay, quản lý shared secret và key rotation, canonical method/URI/header nhất quán qua proxy và phân quyền sau khi xác thực thành công.
+**Takeaway:** Changed body tests verify the guarantee that "body bytes covered by the signing contract cannot be modified while keeping the old signature valid." Protecting an entire request also requires timestamp/nonce anti-replay, shared secret management and key rotation, consistent canonical method/URI/headers across proxies, and downstream authorization after authentication succeeds.

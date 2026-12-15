@@ -1,14 +1,14 @@
-# Changed query test: kiểm thử thay đổi query sau khi ký HMAC
+# Changed query test: testing query modification after HMAC signing
 
-## 1. Mục tiêu và rủi ro cần kiểm chứng
+## 1. Objectives and risks to verify
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, một HTTP request được xác thực bằng **HMAC với shared secret** và **canonical request** do client/server thỏa thuận. Dữ liệu được ký có thể gồm phương thức, URI, header và/hoặc digest của body. Server phải xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm tra đường đi qua proxy/gateway và tách **authentication** khỏi **authorization**.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, an HTTP request is authenticated via **HMAC with a shared secret** and a **canonical request** agreed upon by client and server. Signed data may include method, URI, headers, and/or body digest. The server must verify the signature, protect against replay via timestamp/nonce, manage key rotation, validate paths through proxies/gateways, and separate **authentication** from **authorization**.
 
-Chương **Testing HMAC** đưa các cam kết đó thành phép thử có khả năng phát hiện regression. Bài **Changed query test** tập trung vào câu hỏi:
+The **Testing HMAC** chapter turns these guarantees into regression-catching tests. The **Changed query test** focuses on the question:
 
-> Nếu client đã ký URL query ban đầu, nhưng query bị thay đổi trước khi tới verifier và **chữ ký không được tính lại**, hệ thống có phát hiện và từ chối request hay không?
+> If the client signs the original URL query, but the query is modified before reaching the verifier while **the signature is not recomputed**, does the system detect and reject the request?
 
-Ví dụ client dự kiến gọi:
+For example, the client intends to call:
 
 ~~~http
 POST /public/v1/payments?account=A123&mode=preview HTTP/1.1
@@ -22,7 +22,7 @@ Content-Type: application/json
 {"amount":125000,"currency":"VND"}
 ~~~
 
-Kẻ tấn công hoặc một proxy cấu hình sai thay query thành:
+An attacker or misconfigured proxy alters the query to:
 
 ~~~http
 POST /public/v1/payments?account=B999&mode=execute HTTP/1.1
@@ -32,21 +32,21 @@ X-Nonce: 4f159a74-69c8-41da-b33c-e545a83537f2
 X-Signature: <signature-for-original-query>
 ~~~
 
-Nếu hợp đồng HMAC **bảo vệ query**, verifier phải từ chối request bị thay đổi. Nếu vẫn xử lý thanh toán cho `account=B999`, có khả năng server đã bỏ query khỏi canonical string, lấy query khác với query controller xử lý, canonicalize nhập nhằng hoặc thực hiện nghiệp vụ trước khi xác minh.
+If the HMAC contract **protects the query**, the verifier must reject the altered request. If it still processes a payment for `account=B999`, the server may be omitting the query from the canonical string, extracting a different query than the controller processes, canonicalizing ambiguously, or executing business logic before verification.
 
-**Điều kiện quan trọng:** HMAC chỉ phát hiện thay đổi ở những trường **thực sự được đưa vào hợp đồng ký**. Nếu API chủ động không ký query, test không thể kỳ vọng HMAC chặn thay đổi query; khi đó hệ thống phải đánh giá lại rủi ro và ràng buộc tính toàn vẹn của các tham số có ảnh hưởng đến tài nguyên/quyền.
+**Crucial precondition:** HMAC only detects changes in fields **actually included in the signing contract**. If an API intentionally omits the query from signing, tests cannot expect HMAC to block query edits; in that case, re-evaluate the risk and enforce integrity/authorization on parameters affecting resources or privileges.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xây **test dương** cho request có query hợp lệ và **test âm** thay query nhưng giữ nguyên HMAC.
-2. Phân biệt ký **raw query** với ký **canonical query** đã chuẩn hóa; xác định kết quả đúng cho reorder/encoding/duplicate parameters.
-3. Viết Java/JUnit test vector và integration test gửi request thực sự qua gateway/proxy.
-4. Assert 401 và **không có side effect**, không chỉ nhìn response code.
-5. Bao phủ timestamp/nonce, key rotation, route mapping và authorization mà không làm nhiễu kết quả test query tampering.
+1. Build **positive tests** for valid query requests and **negative tests** that modify the query while keeping the HMAC unchanged.
+2. Distinguish signing the **raw query** from signing a normalized **canonical query**; determine expected behavior for reordering, encoding, and duplicate parameters.
+3. Write Java/JUnit test vectors and integration tests sending real requests through a gateway/proxy.
+4. Assert 401 and **zero side effects**, rather than inspecting only the response status code.
+5. Cover timestamp/nonce, key rotation, route mapping, and authorization without polluting query-tampering test outcomes.
 
-## 2. Hợp đồng canonical request là oracle của phép thử
+## 2. The canonical request contract is the test oracle
 
-Không tồn tại một chuẩn HMAC HTTP tự động áp dụng cho mọi API. Trước khi viết assertion, test phải biết **chính xác bytes nào được ký**. Ví dụ, hợp đồng minh họa `HMAC-V1` yêu cầu:
+There is no single HTTP HMAC standard automatically covering every API. Before writing assertions, tests must know **the exact bytes signed**. For example, the illustrative `HMAC-V1` contract specifies:
 
 ~~~text
 HMAC-V1
@@ -59,7 +59,7 @@ HMAC-V1
 <LOWERCASE_HEX_SHA256_OF_BODY_BYTES>
 ~~~
 
-Canonical string cho request đầu tiên:
+Canonical string for the first request:
 
 ~~~text
 HMAC-V1
@@ -69,10 +69,10 @@ account=A123&mode=preview
 partner-a-v3
 2026-11-28T03:30:00Z
 4f159a74-69c8-41da-b33c-e545a83537f2
-<64-ky-tu-hex-cua-sha256-body>
+<64-hex-chars-of-body-sha256>
 ~~~
 
-Quy trình tạo chữ ký:
+Signing process:
 
 ~~~text
 bodyDigest = lowercaseHex(SHA256(exactBodyBytes))
@@ -80,75 +80,75 @@ canonical  = UTF8(joinWithLF(signedFields, bodyDigest))
 signature  = Base64(HMAC-SHA256(sharedSecret, canonical))
 ~~~
 
-Server phải tái tạo **đúng hợp đồng** rồi so sánh MAC bằng phép so sánh byte phù hợp, chẳng hạn `MessageDigest.isEqual`. Key ID chỉ là **lookup hint** trước khi MAC được xác minh; nó chưa phải danh tính đã xác thực.
+The server must reconstruct the **exact contract** and compare MACs using an appropriate byte comparison such as `MessageDigest.isEqual`. Key ID is merely a **lookup hint** prior to MAC verification; it is not yet an authenticated identity.
 
-Khi đổi `account=A123` thành `account=B999`:
+When changing `account=A123` to `account=B999`:
 
 ~~~text
 canonicalOriginal != canonicalChanged
 HMAC(secret, canonicalOriginal) != HMAC(secret, canonicalChanged)
 ~~~
 
-Điều này đúng với xác suất áp đảo theo tính chất HMAC-SHA256. Test phải gửi `canonicalChanged` ở wire nhưng giữ lại chữ ký tính theo `canonicalOriginal` để phát hiện verifier không ràng buộc query.
+This holds with overwhelming probability by the properties of HMAC-SHA256. Tests must transmit `canonicalChanged` on the wire while keeping the signature computed from `canonicalOriginal` to detect verifiers that fail to bind the query.
 
-### 2.1. Query nào là query được ký?
+### 2.1. Which query is the signed query?
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Public raw path | Đường dẫn client nhìn thấy | `/public/v1/payments` |
-| Raw query | Các byte ký tự query trong request target, **không gồm dấu `?`** theo hợp đồng mẫu | `account=A123&mode=preview` |
-| Query parse thành map | Cấu trúc nghiệp vụ sau khi phân tích | `account -> A123`, `mode -> preview` |
-| Internal route | Đường dẫn service nhìn thấy sau rewrite | `/payments` |
-| Fragment | Chỉ tồn tại phía client, không được gửi trong HTTP request target | `#section` |
+| Public raw path | Path visible to the client | `/public/v1/payments` |
+| Raw query | Query bytes in the request target, **excluding `?`** under the sample contract | `account=A123&mode=preview` |
+| Parsed query map | Business structure after parsing | `account -> A123`, `mode -> preview` |
+| Internal route | Path seen by the service after rewrite | `/payments` |
+| Fragment | Exists client-side only, never transmitted in HTTP request target | `#section` |
 
-Nếu gateway rewrite public path thành internal path, service phải xác định signed public target từ nguồn đáng tin cậy hoặc dùng một định danh route logic được thỏa thuận. **Không lấy `X-Original-URI` hay `X-Forwarded-*` do client tự gửi làm sự thật**, vì attacker có thể điều khiển giá trị đó. Ingress phải sanitize metadata nội bộ, mỗi hop được bảo vệ và service đối chiếu route mapping.
+If a gateway rewrites the public path to an internal path, the service must obtain the signed public target from a trusted source or use an agreed logical route identifier. **Never trust client-sent `X-Original-URI` or `X-Forwarded-*` headers as truth**, since attackers control those values. Ingress must sanitize internal metadata, protect each hop, and verify route mappings in the service.
 
-### 2.2. Phân biệt hai hợp đồng query phổ biến
+### 2.2. Distinguishing two common query contracts
 
-**Hợp đồng A — ký raw query:** ký biểu diễn query gốc theo HTTP request target mà phía xác minh quan sát một cách đáng tin:
+**Contract A — sign raw query:** sign the original query representation from the HTTP request target reliably observed at verification:
 
 ~~~text
 q1 = account=A123&mode=preview
 q2 = mode=preview&account=A123
 
 q1 != q2
-=> giữ nguyên MAC của q1 để gửi q2 phải bị từ chối.
+=> reusing q1's MAC to send q2 must be rejected.
 ~~~
 
-**Hợp đồng B — ký canonical query:** parse theo quy tắc được xác định đầy đủ, chuẩn hóa encoding và thứ tự, rồi ký biểu diễn chuẩn:
+**Contract B — sign canonical query:** parse according to fully defined rules, normalize encoding and ordering, then sign the canonical representation:
 
 ~~~text
 q1 = account=A123&mode=preview
 q2 = mode=preview&account=A123
 
 canonicalQuery(q1) == canonicalQuery(q2)
-=> có thể nhận cả hai nếu cả client, verifier và handler
-   cùng diễn giải tham số và hợp đồng cho phép.
+=> both may be accepted if client, verifier, and handler
+   interpret parameters identically and the contract allows it.
 ~~~
 
-Không thể tự suy từ tên “Changed query” rằng **đổi thứ tự** luôn phải làm HMAC sai. Phép thử phải tuân theo hợp đồng. Tuy nhiên **thay đổi giá trị đã được bảo vệ** như `account=A123` → `account=B999` vẫn phải làm MAC không khớp nếu canonicalization không chủ động coi hai giá trị này là tương đương.
+Never assume solely from the name "Changed query" that **reordering** must always fail HMAC. Tests must follow the contract. However, **modifying a protected value** such as `account=A123` → `account=B999` must still cause a MAC mismatch unless canonicalization explicitly equates them.
 
-## 3. Threat model: thay query có thể thay đổi hành động
+## 3. Threat model: changing query can alter the action
 
-Query không chỉ để lọc dữ liệu. Nhiều API dùng query để quyết định tenant, resource, quyền hoặc mode xử lý:
+Queries do more than filter data. Many APIs use queries to choose tenant, resource, privilege, or execution mode:
 
-| Query | Ví dụ bị thay | Rủi ro nếu query không được ký hoặc diễn giải sai |
+| Query | Example modification | Risk if query is unsigned or misinterpreted |
 |---|---|---|
-| `account`/`tenant` | `A123` → `B999` | Gọi tài nguyên của tenant khác |
-| `mode` | `preview` → `execute` | Chuyển từ xem trước sang thao tác ghi |
-| `amount` | `100` → `1000` | Thay đổi tiền/giới hạn nghiệp vụ |
-| `redirect_uri` | Domain dự kiến → domain khác | Có thể điều hướng dữ liệu/token sai nơi tùy chức năng |
-| `includeDeleted` | `false` → `true` | Mở rộng tập dữ liệu đọc |
-| `page`/`limit` | `20` → `1000000` | Gây tải nặng; có thể vượt hạn mức |
-| `resourceId` | Một resource → resource khác | Sai ràng buộc object-level authorization |
+| `account`/`tenant` | `A123` → `B999` | Accesses another tenant's resources |
+| `mode` | `preview` → `execute` | Escalates from preview to write operation |
+| `amount` | `100` → `1000` | Alters monetary amount/business limits |
+| `redirect_uri` | Intended domain → attacker domain | May redirect data/tokens improperly depending on flow |
+| `includeDeleted` | `false` → `true` | Expands readable dataset |
+| `page`/`limit` | `20` → `1000000` | Induces heavy load; may bypass quotas |
+| `resourceId` | One resource → another resource | Breaks object-level authorization binding |
 
-Nếu một giá trị query ảnh hưởng đến nghĩa nghiệp vụ, nó phải được bảo vệ theo hợp đồng hoặc có cơ chế xác thực/authorization đủ mạnh khác; không được tin chỉ vì method và body đã được ký.
+If a query parameter influences business semantics, it must be protected by the signing contract or enforced by sufficiently strong authentication/authorization; never trust it merely because method and body are signed.
 
-Đặc biệt, **HMAC hợp lệ không phải giấy phép truy cập mọi tài nguyên**. Với query được ký mới hoàn toàn bằng secret hợp lệ, client vẫn phải bị từ chối **403 Forbidden** nếu không sở hữu resource hoặc không có authority cần thiết. Changed query test kiểm tra *tính toàn vẹn*; authorization test kiểm tra *quyền*.
+Notably, **valid HMAC is not a blank check to access any resource**. With a freshly re-signed query using a valid secret, the client must still receive **403 Forbidden** if it does not own the resource or lacks required authorities. Changed query tests verify *integrity*; authorization tests verify *permissions*.
 
-## 4. Mô hình test dương và âm đúng cách
+## 4. Proper positive and negative test structure
 
-### 4.1. Test dương: giữ nguyên query
+### 4.1. Positive test: keep query unchanged
 
 ~~~text
 Q_original = "account=A123&mode=preview"
@@ -164,9 +164,9 @@ Expected:
   expected handler is called according to API contract
 ~~~
 
-Một baseline xanh chứng minh fixture, secret, thời gian, route và chữ ký đang tương thích. Nhưng **baseline chỉ xanh chưa chứng minh query được bảo vệ**: verifier bỏ query cũng có thể tình cờ nhận request nếu signer và verifier cùng bỏ query.
+A passing baseline proves fixture, secret, clock, route, and signature align. Yet **a passing baseline alone does not prove the query is protected**: a verifier that drops the query will still accept the request if both signer and verifier omit the query.
 
-### 4.2. Test âm: ký query A, gửi query B
+### 4.2. Negative test: sign query A, send query B
 
 ~~~text
 Q_original = "account=A123&mode=preview"
@@ -175,71 +175,71 @@ S_original = HMAC(secret, canonical(method, path, Q_original, ...))
 
 send HTTP request:
   actual_query = Q_changed
-  signature    = S_original   // KHÔNG ký lại query B
+  signature    = S_original   // DO NOT re-sign query B
 
 Expected:
-  401 authentication failure theo policy API
+  401 authentication failure per API policy
   no authenticated principal, no controller side effect
   nonce is not claimed if policy claims only after valid signature
 ~~~
 
-**Lỗi thường gặp trong test:** gọi helper `signRequest()` **sau khi mutate query**. Khi đó helper tạo MAC mới đúng với query B, biến ca negative thành một request hợp lệ. Test phải cố ý giữ nguyên signature của A và thay **chỉ field đang kiểm chứng**.
+**Common test mistake:** calling `signRequest()` **after mutating the query**. Doing so produces a fresh MAC matching query B, turning the negative case into a valid request. Tests must intentionally preserve A's signature while altering **only the field under test**.
 
-### 4.3. Tránh nhiễu do timestamp và nonce
+### 4.3. Avoiding timestamp and nonce interference
 
-Nếu test dương gửi request trước rồi test âm **tái sử dụng cùng nonce**, request thứ hai có thể bị từ chối vì replay, kể cả khi verifier bỏ query khỏi canonical. Test như vậy **không chứng minh** query tampering đã được phát hiện.
+If the positive test runs first and the negative test **reuses the same nonce**, the second request can be rejected for replay even if the verifier omits the query from canonicalization. Such a test **does not prove** query tampering was detected.
 
-Giải pháp:
+Solution:
 
-1. Test âm dùng **nonce mới chưa từng claim**, nhưng chữ ký vẫn được tạo trên **Q_original** với chính nonce mới đó; sau khi ký, chỉ thay `actual_query`.
-2. Test dùng `Clock.fixed` phía server hoặc tạo timestamp hiện hành nằm trong window.
-3. Key được seed active, secret đúng, body/method/path/header không đổi, store nonce hoạt động.
-4. Với unit verifier, quan sát explicit `SIGNATURE_INVALID` hoặc spy xác nhận **không gọi nonce claim** ở ca MAC sai, nếu đó là thứ tự thiết kế.
-5. Test HTTP ngoài hệ thống có thể chỉ thấy 401 chung; kết luận query mismatch phải dựa trên fixture và quan sát có quyền, không dựa trên body lỗi công khai.
+1. The negative test uses a **fresh, unclaimed nonce**, computing the signature over **Q_original** with that fresh nonce; after signing, alter only `actual_query`.
+2. Tests use `Clock.fixed` on the server or generate current timestamps within the window.
+3. Key is seeded active, secret is valid, body/method/path/headers are unchanged, and nonce store is operational.
+4. In unit tests of the verifier, observe explicit `SIGNATURE_INVALID` or use a spy confirming **no nonce claim** occurs on an invalid MAC, if that matches the design order.
+5. External HTTP tests may observe only a generic 401; attribute query mismatch using controlled fixtures and privileged test telemetry, never via public error bodies.
 
-**Không reset nonce store production để “chữa” test.** Trong môi trường test cô lập, mỗi case nên có namespace/fixture riêng và dọn dữ liệu sau khi hoàn thành.
+**Never reset the production nonce store to "fix" a test.** In isolated test environments, give each case its own namespace/fixture and clean up afterward.
 
-## 5. Bộ biến thể query cần kiểm tra
+## 5. Query mutation variants to test
 
-Một bộ test chỉ thay `mode=preview` thành `mode=execute` là khởi đầu tốt, nhưng chưa bao phủ những lỗi canonicalization hay gặp.
+A suite that only swaps `mode=preview` to `mode=execute` is a good start, yet misses common canonicalization bugs.
 
-| Trường hợp | Query đã ký | Query gửi thực tế | Kỳ vọng nếu ký **raw query** |
+| Case | Signed query | Actual sent query | Expectation if signing **raw query** |
 |---|---|---|---|
-| Đổi giá trị | `mode=preview` | `mode=execute` | MAC sai |
-| Thêm tham số | `account=A123` | `account=A123&debug=true` | MAC sai |
-| Bỏ tham số | `account=A123&mode=preview` | `account=A123` | MAC sai |
-| Đổi tên key | `account=A123` | `accountId=A123` | MAC sai |
-| Đảo thứ tự | `a=1&b=2` | `b=2&a=1` | MAC sai trong raw mode |
-| Key lặp | `role=user` | `role=user&role=admin` | MAC sai; handler không lấy giá trị trái hợp đồng |
-| Thay encoding | `q=hello%20world` | `q=hello+world` | MAC sai nếu bytes raw khác |
-| Chữ hoa percent encoding | `path=%2Fhome` | `path=%2fhome` | MAC sai nếu raw mode giữ nguyên encoding |
-| Đổi empty value | `flag=` | `flag` | MAC sai nếu contract phân biệt |
-| Bỏ query | `x=1` | Không có query | MAC sai |
-| Dấu phân tách | `x=1%26y%3D2` | `x=1&y=2` | MAC sai; khác cấu trúc tham số |
-| Unicode encoding | `name=%C3%A9` | Biểu diễn khác cùng ký tự sau parse | MAC sai nếu wire representation khác |
-| Fragment | `x=1` | URL client thêm `#part` | Không được kỳ vọng MAC sai chỉ vì fragment, vì fragment không gửi trong request target |
+| Change value | `mode=preview` | `mode=execute` | Invalid MAC |
+| Add parameter | `account=A123` | `account=A123&debug=true` | Invalid MAC |
+| Remove parameter | `account=A123&mode=preview` | `account=A123` | Invalid MAC |
+| Rename key | `account=A123` | `accountId=A123` | Invalid MAC |
+| Reorder | `a=1&b=2` | `b=2&a=1` | Invalid MAC in raw mode |
+| Duplicate key | `role=user` | `role=user&role=admin` | Invalid MAC; handler must not pick a non-contract value |
+| Change encoding | `q=hello%20world` | `q=hello+world` | Invalid MAC if raw bytes differ |
+| Percent-encoding case | `path=%2Fhome` | `path=%2fhome` | Invalid MAC if raw mode preserves encoding |
+| Empty value difference | `flag=` | `flag` | Invalid MAC if contract distinguishes |
+| Drop query | `x=1` | No query | Invalid MAC |
+| Delimiter encoding | `x=1%26y%3D2` | `x=1&y=2` | Invalid MAC; different parameter structure |
+| Unicode encoding | `name=%C3%A9` | Alternative representation of same char after parsing | Invalid MAC if wire representation differs |
+| Fragment | `x=1` | Client URL adds `#part` | Must not expect invalid MAC solely from fragment, since fragment is not sent in request target |
 
-**Với canonical query mode**, bảng thay đổi: một số trường hợp như đảo thứ tự có thể hợp lệ nếu quy tắc sắp xếp và xử lý duplicate parameters được định nghĩa rõ. Cần xây **bảng kỳ vọng riêng** cho canonical mode; không thay đổi verifier cho qua mọi biến thể chỉ để các test raw mode xanh.
+**In canonical query mode**, the table shifts: some cases like parameter reordering may be valid if sorting and duplicate-parameter rules are clearly defined. Build a **separate expectation table** for canonical mode; never weaken the verifier to pass arbitrary variants just to make raw-mode tests green.
 
-### 5.1. Các điểm dễ nhập nhằng
+### 5.1. Common sources of ambiguity
 
-**Thứ tự tham số.** `a=1&b=2` và `b=2&a=1` thường tương đương khi handler đọc map, nhưng **khác chuỗi raw**. Nếu contract chuẩn hóa và sort theo key, hãy quy định thứ tự khi key trùng.
+**Parameter order.** `a=1&b=2` and `b=2&a=1` are typically equivalent when a handler reads a map, yet **differ as raw strings**. If the contract normalizes and sorts by key, also define ordering when keys collide.
 
-**Tham số trùng.** `role=user&role=admin` có thể được framework trả giá trị đầu tiên, giá trị cuối, danh sách hoặc lỗi; một verifier dùng `getParameter("role")` còn handler dùng danh sách có thể dẫn đến **HTTP parameter pollution**. Ưu tiên từ chối duplicate ở tham số đơn trị hoặc canonicalize **toàn bộ tập giá trị** theo quy tắc nhất quán.
+**Duplicate parameters.** `role=user&role=admin` may be read by a framework as the first value, last value, a list, or an error; a verifier calling `getParameter("role")` while the handler reads a list enables **HTTP parameter pollution**. Prefer rejecting duplicates on single-value parameters or canonicalizing the **entire value collection** consistently.
 
-**Percent encoding.** `%2F` và `/` hoặc `%20` và `+` có thể được một parser diễn giải tương đương trong một số ngữ cảnh nhưng không giống byte. Nếu chuẩn hóa, cần nêu rõ decode bao nhiêu lần, uppercase/lowercase hex, ký tự được phép và xử lý chuỗi percent-escape sai.
+**Percent encoding.** `%2F` vs. `/` or `%20` vs. `+` may be interpreted equivalently by some parsers in certain contexts yet differ byte-for-byte. If normalizing, specify decode passes, hex uppercase/lowercase, allowed characters, and handling of invalid percent-escapes.
 
-**Unicode.** Hai dạng Unicode NFC/NFD có thể hiển thị giống nhau nhưng khác byte. Nếu muốn canonical Unicode normalization, hãy áp dụng theo cùng một chuẩn đã thỏa thuận; nếu ký raw query, đừng tự động normalize ở một phía.
+**Unicode.** Unicode NFC/NFD forms look identical yet differ in bytes. If applying canonical Unicode normalization, apply the exact agreed standard on both sides; if signing raw query, never normalize implicitly on one side only.
 
-**Phân biệt query vắng mặt với query rỗng.** `/path` và `/path?` có thể có `rawQuery=null` hoặc `rawQuery=""` tùy thư viện. Hợp đồng mẫu quy `null` thành chuỗi rỗng; nếu cần phân biệt hai trường hợp, phải thêm dấu phân biệt vào canonical string và test riêng.
+**Absent query vs. empty query.** `/path` and `/path?` can yield `rawQuery=null` or `rawQuery=""` depending on the library. The sample contract maps `null` to empty string; if distinguishing the two is required, add an explicit marker to the canonical string and test it separately.
 
-**Ký tự `#`** trong URL client đánh dấu fragment, không thuộc HTTP request target. Nếu cần literal `#` trong query, phải encode phù hợp (ví dụ `%23`) và test request thực tế trên wire.
+**The `#` character** in a client URL denotes a fragment and is not part of the HTTP request target. If a literal `#` is needed in a query, encode it properly (e.g., `%23`) and test the actual wire request.
 
-**Một canonicalization sai ở cả signer và verifier.** Nếu test chỉ dùng lại helper server để ký request, cả hai cùng bỏ query và test dương vẫn xanh. Dùng test vector độc lập hoặc hardcoded expected MAC từ implementation khác để phát hiện sai contract.
+**A shared canonicalization bug in both signer and verifier.** If tests reuse the server's helper to sign requests, both may drop the query while positive tests still pass. Use independent test vectors or hardcoded expected MACs from another implementation to catch contract errors.
 
-## 6. Ví dụ Java 17+: ký query và cố ý mutate sau khi ký
+## 6. Java 17+ example: signing the query and mutating after signing
 
-Đoạn Java sau hiện thực **hợp đồng HMAC-V1 minh họa**: SHA-256 body, raw query, key ID, timestamp và nonce. Các giá trị đã phải qua validation cú pháp/độ dài theo hợp đồng trước khi đưa vào canonical string; đặc biệt không cho ký tự xuống dòng, ký tự điều khiển ở field phân tách bằng LF.
+The following Java code implements the **illustrative HMAC-V1 contract**: body SHA-256, raw query, key ID, timestamp, and nonce. Values must already pass syntax/length validation per contract before entering the canonical string; specifically forbid newlines and control characters in LF-delimited fields.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -287,7 +287,7 @@ public final class QueryHmacTestSigner {
 }
 ~~~
 
-Để kiểm tra biến đổi query tại mức thuật toán, test dưới đây tính signature trên canonical A, sau đó thay query trong canonical B:
+To test query mutation at the algorithm level, the test below computes a signature over canonical A and then mutates the query in canonical B:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -327,30 +327,30 @@ class ChangedQueryHmacUnitTest {
 }
 ~~~
 
-Test thuật toán trên xác nhận **MAC thay đổi khi đầu vào ký thay đổi**. Nó **chưa chứng minh HTTP verifier lấy query đúng**. Hai lời gọi cùng helper signer cũng chưa thay thế test vector độc lập. Một suite đáng tin cần thêm test integration bên dưới và ít nhất một vector có expected signature được tính bằng implementation độc lập.
+The algorithm test above confirms the **MAC changes when the signed input changes**. It **does not prove the HTTP verifier extracts the query properly**. Two calls to the same helper signer also do not replace an independent test vector. A trustworthy suite needs the integration tests below plus at least one vector with an expected signature computed by an independent implementation.
 
-### 6.1. Vì sao test chỉ so sánh HMAC chưa đủ?
+### 6.1. Why comparing HMACs alone is not enough
 
-Một verifier có thể có bug:
+A verifier might have this bug:
 
 ~~~java
-// SAI: bỏ query thực tế trong canonical string.
+// WRONG: drops the actual query in the canonical string.
 String canonical = method + "\n" + path + "\n" + "" + "\n" + bodyDigest;
 ~~~
 
-Test `HMAC(secret, canonicalA) != HMAC(secret, canonicalB)` vẫn pass, vì test không gọi verifier. **Changed query integration test** phải gửi HTTP request vào security chain thực sự và xác minh request bị từ chối trước controller.
+`HMAC(secret, canonicalA) != HMAC(secret, canonicalB)` still passes because the test never calls the verifier. **Changed query integration tests** must send HTTP requests into the real security chain and confirm the request is rejected before the controller.
 
-## 7. Integration test qua HTTP/gateway với chữ ký giữ nguyên
+## 7. Integration test through HTTP/gateway keeping the signature unchanged
 
-Môi trường test nên có:
+The test environment should have:
 
-- Client thực có khả năng kiểm soát **raw request target**, header và body bytes.
-- Gateway/reverse proxy thực hoặc cấu hình tương đương staging, có thể rewrite public path sang internal route.
-- Service chứa HMAC filter/verifier, key store/nonce store và Spring Security authorization như production.
-- Key test active và secret giả, clock cố định/đồng bộ, nonce namespace riêng cho các test.
-- Spy hoặc test database để xác nhận **không có side effect** ở request bị từ chối.
+- A real client capable of controlling **raw request target**, headers, and body bytes.
+- A real gateway/reverse proxy or staging-equivalent configuration capable of rewriting the public path to an internal route.
+- The service running the HMAC filter/verifier, key store/nonce store, and Spring Security authorization as in production.
+- An active test key and dummy secret, fixed/synchronized clock, and isolated nonce namespace for tests.
+- Spies or a test database to confirm **zero side effects** on rejected requests.
 
-Ví dụ endpoint ngoài là `/public/v1/payments`; gateway route đến `/payments`. Hợp đồng ký **public raw path/query**. Trong code JUnit 5 sau, `proxyBase` phải do test harness cung cấp (ví dụ cổng mapped của test proxy); không gọi thẳng service:
+For instance, the external endpoint is `/public/v1/payments`; the gateway routes to `/payments`. The contract signs **public raw path/query**. In the JUnit 5 code below, `proxyBase` must be provided by the test harness (e.g., mapped port of the test proxy); do not call the service directly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -376,7 +376,7 @@ class ChangedQueryThroughProxyIT {
 
         String path = "/public/v1/payments";
         String keyId = "partner-a-v3";
-        // Trong suite thật, lấy từ Clock được đồng bộ với verifier.
+        // In a real suite, obtain from a Clock synchronized with the verifier.
         String timestamp = Instant.now().toString();
         byte[] body = "{\"amount\":125000,\"currency\":\"VND\"}"
                 .getBytes(StandardCharsets.UTF_8);
@@ -387,7 +387,7 @@ class ChangedQueryThroughProxyIT {
         String signature = QueryHmacTestSigner.signBase64(
                 testSecret, canonical);
 
-        // Chỉ URL gửi đi dùng actualQuery; signature vẫn ký signedQuery.
+        // Only the transmitted URL uses actualQuery; signature still signs signedQuery.
         URI target = URI.create(
                 proxyBase.toString() + path + "?" + actualQuery);
         HttpRequest request = HttpRequest.newBuilder(target)
@@ -407,7 +407,7 @@ class ChangedQueryThroughProxyIT {
         String original = "account=A123&mode=preview";
         String changed = "account=B999&mode=execute";
 
-        // Nonce độc lập cho baseline, không gây replay ở ca negative.
+        // Independent nonce for baseline so it does not trigger replay on negative case.
         HttpResponse<String> baseline = send(
                 original, original, UUID.randomUUID().toString());
         assertEquals(200, baseline.statusCode());
@@ -416,24 +416,24 @@ class ChangedQueryThroughProxyIT {
                 original, changed, UUID.randomUUID().toString());
         assertEquals(401, tampered.statusCode());
 
-        // Cần thêm assertion: không có payment mới cho account B999.
-        // Và verifier reason/signature check phải phù hợp policy.
+        // Add assertion: no new payment created for account B999.
+        // And verifier reason/signature check must align with policy.
     }
 }
 ~~~
 
-`200` chỉ đúng nếu API test quy định thành công trả 200; API tạo resource có thể trả 201 hoặc mã khác. Khi chạy thực tế, fixture `account=A123` phải có quyền và body/nonce/key/timestamp đều hợp lệ. Dùng `Clock` inject/fixed hoặc time source đồng bộ để tránh test flaky vì thời gian. Trong HTTP client, `URI.create` và proxy có thể diễn giải/chuẩn hóa URI: **đối với các ca percent-encoding, duplicate query, URL bất thường, cần kiểm tra raw request target trên wire**, dùng driver có khả năng kiểm soát byte gửi nếu cần.
+`200` holds only if the test API specifies 200 on success; resource-creating APIs may return 201 or another code. In real execution, the `account=A123` fixture must hold permissions, and body/nonce/key/timestamp must all be valid. Inject/fix a `Clock` or use a synchronized time source so tests do not flake over time. In HTTP clients, `URI.create` and proxies can interpret/normalize URIs: **for percent-encoding, duplicate query, and unusual URL cases, inspect the raw request target on the wire**, using a driver capable of byte-level control when needed.
 
-### 7.1. Negative case không bị nhiễu bởi replay
+### 7.1. Negative cases must not be masked by replay
 
-Ở ví dụ trên, chữ ký cho request bị thay được tạo **trước** khi mutate URL, dùng nonce mới. Không gửi một request hợp lệ có **cùng nonce** trước đó. Trong policy lưu nonce sau khi HMAC khớp, invalid signature sẽ không làm phát sinh nonce claim. Nếu hệ thống cố tình kiểm tra thứ tự khác, cần làm rõ kỳ vọng và reason nội bộ tương ứng; mục tiêu vẫn là chứng minh **MAC không khớp vì query** chứ không phải chỉ vì replay.
+In the example above, the signature for the tampered request is computed **before** mutating the URL, using a fresh nonce. Never send a valid request with the **same nonce** beforehand. Under a policy that stores nonces after HMAC matches, an invalid signature does not trigger a nonce claim. If a system intentionally checks in another order, document the expected outcome and corresponding internal reason; the goal remains proving **MAC mismatched because of the query** rather than merely replay.
 
-### 7.2. Assert side effect, không chỉ HTTP status
+### 7.2. Assert side effects, not just HTTP status
 
-Ví dụ test dùng repository spy hoặc database test:
+Example test with a repository spy or test database:
 
 ~~~java
-// Pseudocode: nằm trong integration test có paymentRepository và publisher.
+// Pseudocode: inside an integration test with paymentRepository and publisher.
 long before = paymentRepository.count();
 
 HttpResponse<String> response = send(
@@ -446,13 +446,13 @@ assertEquals(before, paymentRepository.count());
 verifyNoInteractions(paymentEventPublisher);
 ~~~
 
-Nếu handler vẫn ghi thanh toán rồi mới trả 401, hệ thống đã thất bại ở ranh giới xác thực. Với request có side effect ngoài database, kiểm tra cả external calls, message publishing và audit nghiệp vụ. Đừng để test dương tạo dữ liệu mà test âm đếm nhầm; hãy dùng fixture/namespace riêng hoặc ghi nhận trạng thái sau baseline.
+If the handler still records a payment and only later returns 401, the system failed at the authentication boundary. For requests with external side effects beyond the database, verify external calls, message publishing, and business audits as well. Do not let positive tests insert rows that throw off negative-test counts; use separate fixtures/namespaces or capture state after the baseline.
 
-## 8. Kiểm thử query canonicalization đúng hợp đồng
+## 8. Testing query canonicalization strictly against the contract
 
-### 8.1. Raw query mode: mọi thay đổi byte đều đáng nghi
+### 8.1. Raw query mode: every byte change is suspect
 
-Trong mode này, các biến thể:
+In this mode, these variants:
 
 ~~~text
 mode=preview
@@ -463,13 +463,13 @@ mode=preview%2520
 mode=preview&debug=true
 ~~~
 
-đều khác raw query đã ký. Nếu hợp đồng thực sự ký raw query nguyên vẹn, test negative phải cho thấy **giữ signature cũ + gửi raw query khác → authentication failure**.
+all differ from the signed raw query. If the contract genuinely signs the intact raw query, negative tests must show that **keeping the old signature + sending a different raw query → authentication failure**.
 
-Lưu ý ký chuỗi query ở tầng **byte/canonical** được thỏa thuận; một API có thể coi một số URL normalization là không hợp lệ ngay từ đầu với **400**, thay vì để đến bước MAC. Test phải xác nhận request không vào nghiệp vụ và kiểm tra đúng phase/status của hợp đồng.
+Note that signing at the agreed **byte/canonical** level means an API may reject malformed URL normalizations upfront with **400** rather than reaching the MAC check. Tests must verify the request never enters business logic and check the stage/status defined by the contract.
 
-### 8.2. Canonical query mode: phân biệt đổi biểu diễn và đổi nghĩa
+### 8.2. Canonical query mode: separating representation changes from semantic changes
 
-Nếu hợp đồng quy định sort key, normalize percent-encoding và giữ mọi giá trị:
+If the contract specifies sorting keys, normalizing percent-encoding, and retaining all values:
 
 ~~~text
 Raw A:      mode=preview&account=A123
@@ -477,77 +477,77 @@ Raw B:      account=A123&mode=preview
 Canonical:  account=A123&mode=preview
 ~~~
 
-Phép thử hợp lệ có thể kỳ vọng **cùng chữ ký**, nhưng chỉ khi parser và handler cũng hiểu hai request như nhau. Ngược lại:
+Valid tests may expect **the same signature**, but only if the parser and handler interpret both requests identically. Conversely:
 
 ~~~text
 Raw C:      account=B999&mode=preview
 Canonical:  account=B999&mode=preview
 ~~~
 
-phải không khớp chữ ký A.
+must not match signature A.
 
-Định nghĩa canonical query phải trả lời đầy đủ:
+A canonical query specification must fully answer:
 
-1. Tên và giá trị được percent-decode **mấy lần**, rồi encode lại theo charset nào?
-2. Có normalize Unicode, lowercase key hoặc biến `+` thành dấu cách không?
-3. Dấu `;` có được coi là separator hay ký tự trong value?
-4. Thứ tự so sánh dựa trên Unicode code point hay byte UTF-8?
-5. Tham số **trùng key** được giữ toàn bộ, sort theo value, giữ thứ tự hay từ chối?
-6. Query rỗng và vắng mặt là cùng canonical string hay không?
-7. Tham số không biết trước có bị từ chối, được ký toàn bộ hay được loại theo allowlist?
+1. How many times are names and values percent-decoded, and under which charset are they re-encoded?
+2. Are Unicode normalization, key lowercasing, or `+` to space conversion applied?
+3. Is `;` treated as a separator or a character within a value?
+4. Is sort order based on Unicode code points or UTF-8 bytes?
+5. Are **duplicate-key** parameters all kept, sorted by value, kept in arrival order, or rejected?
+6. Do empty query and absent query share the same canonical string?
+7. Are unknown parameters rejected, all signed, or filtered via an allowlist?
 
-Không được canonicalize bằng một `Map<String, String>` làm mất key trùng, trong khi controller lại dùng `MultiValueMap` hoặc đọc query đầu/cuối khác nhau. Điều này có thể cho phép một chữ ký xác thực **một nghĩa** nhưng handler thực thi **nghĩa khác**.
+Never canonicalize using a `Map<String, String>` that drops duplicate keys while the controller uses a `MultiValueMap` or reads first/last values differently. That lets a signature authenticate **one meaning** while the handler executes **another**.
 
-### 8.3. Property-based và mutation testing
+### 8.3. Property-based and mutation testing
 
-Với tập tham số hợp lệ được tạo ngẫu nhiên, có thể xây các thuộc tính:
+Over randomly generated valid parameter sets, you can construct properties:
 
 ~~~text
-Nếu query có thay đổi ngữ nghĩa thuộc tập field được ký:
+If query has a semantic change in a signed field:
     verify(originalSignature, mutatedRequest) == false
 
-Nếu canonicalQuery(A) == canonicalQuery(B) theo hợp đồng:
-    chữ ký của A có thể hợp lệ cho B
-    VÀ server handler phải diễn giải A, B tương đương.
+If canonicalQuery(A) == canonicalQuery(B) per contract:
+    A's signature may be valid for B
+    AND server handler must interpret A and B identically.
 
-Nếu một query bị từ chối do ambiguous encoding/duplicates:
-    không có side effect.
+If a query is rejected for ambiguous encoding/duplicates:
+    zero side effects.
 ~~~
 
-Property-based test nên sinh trường hợp percent encoding, Unicode NFC/NFD, tham số rỗng, duplicate keys và các separator đặc biệt. Mutation testing có thể thử **xóa trường query khỏi canonicalizer** hoặc dùng query rỗng cố định: bộ test tốt phải thất bại khi verifier không còn ràng buộc query.
+Property-based tests should generate percent encoding, Unicode NFC/NFD, empty parameters, duplicate keys, and special separators. Mutation testing can try **removing the query field from the canonicalizer** or substituting a fixed empty query: a solid test suite must fail when the verifier stops binding the query.
 
-## 9. Gateway/proxy có thể phá Changed query test như thế nào?
+## 9. How can gateways/proxies break Changed query tests?
 
-Một đường đi phổ biến:
+A common path:
 
 ~~~mermaid
 flowchart LR
-    A[Client: ký public raw query A] --> G[Gateway / ingress]
+    A[Client: signs public raw query A] --> G[Gateway / ingress]
     G -->|Path rewrite, query preserved or transformed| S[Service]
-    S --> V{Xác minh canonical public target}
-    V -- Query không khớp --> R[401; dừng]
-    V -- Hợp lệ --> N[Nonce claim + authz]
+    S --> V{Verify canonical public target}
+    V -- Query mismatch --> R[401; stop]
+    V -- Valid --> N[Nonce claim + authz]
     N --> H[Handler]
 ~~~
 
-Những thay đổi cần test qua **proxy chạy thật**:
+Behaviors to test through a **live running proxy**:
 
-| Hành vi proxy | Điều cần xác minh |
+| Proxy behavior | What to verify |
 |---|---|
-| Rewrite path nhưng giữ raw query | Service dùng public target đúng contract; chữ ký baseline hợp lệ |
-| Reorder query tự động | Raw mode phải từ chối signature cũ; canonical mode xử lý theo hợp đồng |
-| Thêm tham số như `tracking=true` | Nếu ký toàn bộ query, signature cũ không thể còn hợp lệ |
-| Bỏ query hoặc cắt ở ký tự đặc biệt | Request bị từ chối; không thực hiện nghiệp vụ khác |
-| Decode `%2F`/`%26` trước khi forward | Không tạo khác biệt diễn giải giữa verifier và handler |
-| Dùng `X-Original-URI`/`Forwarded` không đáng tin | Client giả header không thể điều khiển canonical request |
-| HTTP/2 bên ngoài, HTTP/1.1 bên trong | Query semantics được bảo toàn theo hợp đồng |
-| WAF/proxy normalize URL | Có policy rõ; test vector qua WAF/gateway đạt kết quả mong đợi |
+| Rewrites path while preserving raw query | Service uses public target per contract; baseline signature succeeds |
+| Automatically reorders query | Raw mode rejects old signature; canonical mode handles per contract |
+| Appends parameters like `tracking=true` | If full query is signed, old signature must no longer be valid |
+| Drops query or truncates at special characters | Request is rejected; no alternate business logic runs |
+| Decodes `%2F`/`%26` before forwarding | Causes no interpretation discrepancy between verifier and handler |
+| Uses untrusted `X-Original-URI`/`Forwarded` | Client spoofing headers cannot steer the canonical request |
+| HTTP/2 externally, HTTP/1.1 internally | Query semantics are preserved per contract |
+| WAF/proxy normalizes URL | Explicit policy exists; test vectors through WAF/gateway achieve expected outcome |
 
-**Không sửa lỗi 401 bằng cách bỏ query khỏi chữ ký.** Nếu proxy bắt buộc phải thay đổi query, có thể thiết kế lại hợp đồng ký một **logical target**, quy định canonical query thống nhất, hoặc xác minh HMAC tại gateway rồi gửi assertion được bảo vệ tới service. Mọi phương án đều yêu cầu ràng buộc đúng request gốc với thao tác thực thi; không tin bất kỳ header nội bộ nào nếu client có thể giả mạo.
+**Never fix a 401 by dropping the query from the signature.** If a proxy must alter the query, either redesign the contract to sign a **logical target**, specify a unified canonical query, or verify HMAC at the gateway and pass a protected assertion to the service. Every approach requires binding the original request to the executed action; never trust any internal header if clients can spoof it.
 
-### 9.1. Kiểm thử header spoofing liên quan đến query
+### 9.1. Testing query-related header spoofing
 
-Client cố tình gửi:
+Client intentionally sends:
 
 ~~~http
 POST /public/v1/payments?account=B999 HTTP/1.1
@@ -556,116 +556,116 @@ X-Internal-Route-Id: payments.create.v1
 X-Signature: <signature-for-account-A123>
 ~~~
 
-Kỳ vọng: ingress strip/overwrite metadata nội bộ do client tự khai, service chỉ chấp nhận metadata phát hành qua kênh/hop đã được xác thực, và **không** dùng chữ ký cho account A123 để cho request business B999 qua. Ngoài HMAC, kiểm tra mapping public target ↔ route handler để tránh chữ ký của một endpoint được dùng trên endpoint khác.
+Expectation: ingress strips/overwrites client-supplied internal metadata, the service accepts metadata only over authenticated channels/hops, and **never** lets a signature for account A123 authorize a business request for B999. Beyond HMAC, check public target ↔ route handler mapping so one endpoint's signature cannot be replayed on another endpoint.
 
-## 10. HTTP status, authentication và authorization
+## 10. HTTP status, authentication, and authorization
 
-| Tình huống | Kỳ vọng theo API ví dụ |
+| Scenario | Expectation under example API |
 |---|---|
-| Query được ký bị thay nhưng giữ signature cũ | **401 Unauthorized**, không chạy handler |
-| Query/HTTP request target malformed trước khi tạo canonical | **400 Bad Request** có thể phù hợp theo parser/policy |
-| Signature đúng cho query mới nhưng client không có quyền resource | **403 Forbidden** |
-| Thiếu header chữ ký bắt buộc | **401** |
-| Key ID unknown/revoked hoặc MAC sai | **401** chung, tránh tiết lộ trạng thái key |
-| Timestamp hết hạn hoặc nonce replay | **401**; không phải kết luận query mismatch |
-| Key/nonce store lỗi, không thể xác minh | **503 Service Unavailable** theo policy; fail closed |
-| Query quá dài/truy vấn vượt giới hạn được cấu hình | **400/414/431** tùy tầng/protocol/policy; phải chặn trước nghiệp vụ |
+| Signed query altered while keeping old signature | **401 Unauthorized**, handler never runs |
+| Query/HTTP request target malformed before canonicalization | **400 Bad Request** may fit per parser/policy |
+| Valid signature for new query, client lacks resource permission | **403 Forbidden** |
+| Missing mandatory signature header | **401** |
+| Unknown/revoked key ID or invalid MAC | Generic **401**, avoid revealing key status |
+| Expired timestamp or nonce replay | **401**; do not misclassify as query mismatch |
+| Key/nonce store error, unable to verify | **503 Service Unavailable** per policy; fail closed |
+| Oversized query / exceeds configured limit | **400/414/431** depending on layer/protocol/policy; must block before business logic |
 
-Khi trả 401, HTTP yêu cầu challenge `WWW-Authenticate` phù hợp; nếu API dùng scheme `HMAC` tự định nghĩa, response có thể dùng `WWW-Authenticate: HMAC realm="signed-api"` theo hợp đồng riêng. Không trả expected canonical string, MAC kỳ vọng, shared secret, trạng thái nonce hoặc key tồn tại hay không.
+When returning 401, HTTP requires an appropriate `WWW-Authenticate` challenge; if the API uses a custom `HMAC` scheme, responses may include `WWW-Authenticate: HMAC realm="signed-api"` per its contract. Never return the expected canonical string, expected MAC, shared secret, nonce state, or whether a key exists.
 
-**Đừng gán 403 cho MAC sai chỉ vì query liên quan đến tenant.** Nếu HMAC không đúng, request chưa được xác thực. Nếu HMAC đúng nhưng client không có quyền với tenant/resource được ký, đó mới là tình huống authorization.
+**Do not return 403 for a bad MAC merely because the query mentions a tenant.** If HMAC is wrong, the request is unauthenticated. Only when HMAC passes while the client lacks rights to the signed tenant/resource is it an authorization case.
 
-Test nên quan sát error reason nội bộ được phân nhóm an toàn, như `CREDENTIAL_INVALID`, nhưng không mặc định tuyên bố “query changed” từ mọi 401: method, body, header, timestamp hoặc key cũng có thể gây mismatch.
+Tests should inspect safely grouped internal error reasons like `CREDENTIAL_INVALID`, yet never assume "query changed" from every 401: method, body, headers, timestamp, or key can also cause mismatches.
 
-## 11. Replay, key rotation và độ cô lập của test
+## 11. Replay, key rotation, and test isolation
 
-**Replay:** cùng method/path/query/body/timestamp/nonce/signature gửi lại thường vẫn có MAC hợp lệ; chống replay yêu cầu nonce được claim nguyên tử trên shared store. Changed query test không thay thế replay test. Nếu tampered request có cùng nonce với request đã thành công, từ chối có thể do replay; tách fixture để kiểm chứng đúng nguyên nhân.
+**Replay:** resending the same method/path/query/body/timestamp/nonce/signature usually still produces a valid MAC; replay protection requires atomic nonce claiming in a shared store. Changed query tests do not replace replay tests. If a tampered request reuses the same nonce as a succeeded request, rejection may come from replay; isolate fixtures to prove the exact cause.
 
-**Timestamp:** dùng `Clock.fixed` ở verifier hoặc thời gian đồng bộ giữa test client và service; thử timestamp quá cũ hay tương lai ở **bài kiểm thử freshness riêng**. Không để một timestamp hardcoded từ trước làm tất cả các ca query test vô tình trả 401.
+**Timestamp:** use `Clock.fixed` in the verifier or synchronized time between test client and service; test expired or future timestamps in a **dedicated freshness test**. Never let a hardcoded historical timestamp make every query test accidentally return 401.
 
-**Key rotation:** seed đúng key active cho happy path; kiểm tra key cũ/new theo overlap và revoke ở test chuyên trách. Key ID là lookup hint, không phải credential tự xác thực. Không đổi key/secret giữa baseline và tampering case nếu mục tiêu chỉ là query.
+**Key rotation:** seed an active key for the happy path; test old/new keys during overlap and revocation in dedicated tests. Key ID is a lookup hint, not a self-authenticating credential. Never change key/secret between baseline and tampering cases when testing only the query.
 
-**Multi-tenant:** một client ký query trỏ tới tenant khác bằng secret **hợp lệ** vẫn phải qua authorization. Changed query test với chữ ký cũ kiểm tra tính toàn vẹn; test HMAC ký lại hợp lệ cho query mới rồi nhận 403 sẽ kiểm tra tenant/resource policy riêng.
+**Multi-tenant:** a client signing a query targeting another tenant with a **valid** secret must still pass through authorization. Changed query tests with an old signature verify integrity; tests with a validly re-signed new query receiving 403 verify tenant/resource policy separately.
 
-**Retries:** nếu client tự sửa query khi retry, phải ký lại toàn bộ request theo hợp đồng, thường dùng timestamp/nonce mới. Với API ghi dữ liệu, dùng **idempotency key** tách biệt; nonce HMAC không bảo đảm idempotency của nghiệp vụ.
+**Retries:** if a client modifies the query on retry, it must re-sign the entire request per contract, typically with a fresh timestamp/nonce. For write APIs, use a separate **idempotency key**; HMAC nonces do not guarantee business idempotency.
 
-## 12. Test matrix khuyến nghị cho CI
+## 12. Recommended CI test matrix
 
-| Case | Cách tạo | Điều kiện chấp nhận |
+| Case | How constructed | Acceptance criteria |
 |---|---|---|
-| Baseline đúng | Sign Q, gửi Q, nonce mới | Thành công theo API và authz |
-| Thay value | Sign Q, gửi Q' khác value | 401, không side effect |
-| Thêm tham số | Sign Q, gửi Q + tham số | 401 trong raw mode |
-| Xóa tham số | Sign Q, gửi Q bỏ key | 401 trong raw mode |
-| Đảo thứ tự | Sign `a=1&b=2`, gửi `b=2&a=1` | Raw: 401; canonical: theo contract |
-| Query key trùng | Sign một value, gửi hai value | Không bị lấy sai giá trị do parameter pollution |
-| Query rỗng/vắng mặt | Sign theo biểu diễn được quy định | Kết quả nhất quán trên mọi HTTP stack |
-| Percent encoding | Sign `%20`, gửi `+` hoặc thay `%2F` | Raw: khác phải từ chối; canonical: theo contract |
-| Unicode normalization | Sign NFC, gửi NFD | Hành vi có tài liệu và test vector |
-| Delimiter encoding | `%26`/`%3D` ↔ `&`/`=` | Không xác minh nghĩa khác |
-| Query dài bất thường | Gửi query vượt giới hạn | Không tiêu tốn vô hạn bộ nhớ/CPU, không side effect |
-| Fragment URL | Thêm `#fragment` phía client | Không tính fragment như field gửi qua HTTP |
-| Proxy path rewrite | Gửi qua gateway, path nội bộ khác | Signed public target khớp route |
-| Proxy query rewrite | Gateway tự thêm/bớt tham số | Không silent bypass; xử lý theo hợp đồng |
-| Forged forwarded header | Client tự gửi original-target giả | Ingress/service từ chối tin metadata giả |
-| Sign đúng query mới, thiếu quyền | Re-sign Q', principal thiếu quyền | 403, không side effect |
-| Tái gửi cùng nonce | Gửi lại signed request nguyên trạng | Replay bị chặn trên mọi replica |
-| Timestamp sai | Tạo ts ngoài cửa sổ | 401, không gán nhầm query mismatch |
-| Key revoke | Ký bằng key đã revoke | 401, không gán nhầm query mismatch |
-| Key/nonce store lỗi | Inject timeout/down | Fail closed, thường 503 |
+| Valid baseline | Sign Q, send Q, fresh nonce | Succeeds per API and authz |
+| Change value | Sign Q, send Q' with different value | 401, zero side effects |
+| Add parameter | Sign Q, send Q + extra param | 401 in raw mode |
+| Remove parameter | Sign Q, send Q minus key | 401 in raw mode |
+| Reorder | Sign `a=1&b=2`, send `b=2&a=1` | Raw: 401; canonical: per contract |
+| Duplicate query key | Sign one value, send two values | Never resolves wrong value via parameter pollution |
+| Empty/absent query | Sign per specified representation | Consistent results across all HTTP stacks |
+| Percent encoding | Sign `%20`, send `+` or swap `%2F` | Raw: differing must reject; canonical: per contract |
+| Unicode normalization | Sign NFC, send NFD | Documented behavior with test vectors |
+| Delimiter encoding | `%26`/`%3D` ↔ `&`/`=` | Never authenticates an altered meaning |
+| Unusually long query | Send oversized query | Bounded memory/CPU usage, zero side effects |
+| URL fragment | Append `#fragment` client-side | Never treats fragment as transmitted HTTP field |
+| Proxy path rewrite | Send through gateway, internal path differs | Signed public target matches route |
+| Proxy query rewrite | Gateway adds/removes parameters | No silent bypass; handled per contract |
+| Forged forwarded header | Client sends fake original-target | Ingress/service refuses forged metadata |
+| Validly sign new query, lack permission | Re-sign Q', principal lacks permission | 403, zero side effects |
+| Re-send same nonce | Replay signed request verbatim | Replay blocked across all replicas |
+| Invalid timestamp | Use ts outside window | 401, not mislabeled query mismatch |
+| Revoked key | Sign with revoked key | 401, not mislabeled query mismatch |
+| Key/nonce store failure | Inject timeout/outage | Fail closed, typically 503 |
 
-**Trong CI:** tối thiểu cần unit canonicalizer, test vector HMAC độc lập, integration test qua Spring Security và một phép thử **qua gateway/proxy thật** có route rewrite. Khi thay đổi SDK, router, WAF, version canonical hoặc bộ parse query, phải chạy lại nhóm test encoding/duplicate parameters.
+**In CI:** include at minimum canonicalizer unit tests, independent HMAC test vectors, integration tests through Spring Security, and one test **through a real gateway/proxy** performing route rewrites. Whenever upgrading SDKs, routers, WAFs, canonical versions, or query parsers, rerun the encoding/duplicate-parameter group.
 
-## 13. Chẩn đoán khi Changed query test không như mong đợi
+## 13. Diagnosing unexpected Changed query test results
 
-### 13.1. Test âm bất ngờ trả 2xx
+### 13.1. Negative test unexpectedly returns 2xx
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Signer đã tính signature **trước khi** query bị đổi chưa? Có helper nào tự ký lại URL thực tế không?
-2. Verifier có thật sự đưa query vào canonical string hay đang dùng chuỗi rỗng/hằng số?
-3. Một trong các lớp có vô tình bỏ qua HMAC filter hoặc match nhầm route `permitAll` không?
-4. Verifier và handler có lấy query từ **cùng representation đáng tin** không? Có duplicate parameter hoặc decoding không nhất quán?
-5. Gateway có đưa `X-Original-URI` do client giả mạo trở lại verifier không?
-6. MAC check có kết thúc chain trước khi controller chạy hay response 2xx đã được ghi từ handler trước đó?
+1. Did the signer compute the signature **before** the query was modified? Is a helper automatically re-signing the final URL?
+2. Does the verifier actually include the query in the canonical string, or is it substituting an empty string/constant?
+3. Did one of the layers accidentally skip the HMAC filter or match a `permitAll` route?
+4. Do the verifier and handler read the query from **the same trusted representation**? Are there duplicate parameters or inconsistent decoding?
+5. Is the gateway passing client-spoofed `X-Original-URI` back into the verifier?
+6. Does a MAC failure terminate the filter chain before the controller runs, or was a 2xx response already written earlier?
 
-Nếu test đổi sang một query **tương đương** theo canonical contract (ví dụ chỉ đảo thứ tự khi hợp đồng sort), 2xx có thể **đúng**. Hãy xác nhận kỳ vọng trước khi sửa code.
+If the test swapped to an **equivalent** query under the canonical contract (e.g., parameter reordering when the contract sorts), 2xx may be **correct**. Verify expectations before changing code.
 
-### 13.2. Test dương bất ngờ trả 401
+### 13.2. Positive test unexpectedly returns 401
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- Timestamp đã hết window, nonce bị dùng lại, key ID sai trạng thái hoặc secret khác giữa test và service.
-- Client HTTP library re-encode query sau khi signer đã ký raw bytes.
-- Gateway rewrite/normalize path/query; service tạo canonical trên internal path hay query đã đổi.
-- Header ký bị proxy thêm/bớt, body bytes thay vì hash raw body bị serialize lại.
-- Verifier dùng encoding, separator, version HMAC hoặc cách xử lý query rỗng khác signer.
+- Timestamp expired, nonce already used, wrong key ID state, or secret mismatch between test and service.
+- The HTTP client library re-encoded the query after the signer signed the raw bytes.
+- Gateway rewrote/normalized path/query; service built canonical over internal path or altered query.
+- Signed headers were added/removed by a proxy, or body bytes were re-serialized instead of hashing raw body.
+- Verifier uses a different encoding, separator, HMAC version, or empty-query convention than the signer.
 
-Trong môi trường test cô lập, so sánh độ dài/digest của **canonical bytes** theo các thành phần đã được kiểm soát, không log shared secret, expected MAC, raw body tài chính hay query nhạy cảm trong production. Trace ID an toàn, route template và reason tổng quát giúp liên kết sự kiện xuyên gateway.
+In an isolated test environment, compare lengths/digests of **canonical bytes** across controlled components without ever logging shared secrets, expected MACs, sensitive financial bodies, or sensitive queries in production. Safe trace IDs, route templates, and coarse reasons help correlate events across gateways.
 
-### 13.3. Test âm trả 401 nhưng vẫn không chứng minh bảo vệ query
+### 13.3. Negative test returns 401 yet fails to prove query protection
 
-Một response 401 có thể vì secret sai, key revoked hoặc nonce replay. Hãy tạo **fixture đủ điều kiện để qua tất cả phép kiểm tra khác** và dùng spy tại verifier hoặc unit-level contract test. Khi có quyền truy cập event nội bộ, xác nhận MAC verification thất bại trên query mới; phía HTTP vẫn chỉ trả lỗi chung, không công khai thông tin giúp dò chữ ký.
+A 401 response could stem from a wrong secret, revoked key, or nonce replay. Build a **fixture qualified to pass every other check** and use a verifier spy or unit-level contract test. Where privileged access to internal events exists, verify MAC verification failed specifically on the altered query; keep HTTP responses generic without leaking signature-probing details.
 
-## 14. Checklist thực hành
+## 14. Practical checklist
 
-- [ ] Xác định raw query hay canonical query, cách xử lý query rỗng, encoding, key lặp, Unicode và phiên bản hợp đồng.
-- [ ] Tạo một golden vector được tính độc lập; xác nhận signer và verifier không cùng bỏ query.
-- [ ] Test dương ký Q gửi Q, test âm **ký Q nhưng gửi Q'** mà không ký lại.
-- [ ] Từng negative case có nonce mới, key active và timestamp hợp lệ để tránh nhiễu do replay/freshness.
-- [ ] Test HTTP đi qua đúng HMAC filter và, nếu có, gateway thật với public path/query.
-- [ ] Query đã ký ràng buộc với query được handler/authorization diễn giải; không có parameter pollution.
-- [ ] Client không thể giả `X-Original-URI` hay original query từ gateway để vượt verification.
-- [ ] 401 cho request chưa xác thực do MAC sai; 403 chỉ khi đã xác thực nhưng thiếu quyền.
-- [ ] Mọi request tampered đều không ghi database, phát event hoặc gọi downstream có side effect.
-- [ ] Nonce được claim nguyên tử **sau khi chữ ký hợp lệ**; replay test được tách khỏi changed-query test.
-- [ ] Key rotation/revoke, timestamp/window và lỗi store có test riêng; không làm nhiễu phép thử query.
-- [ ] Bộ test gồm thay value, add/remove, reorder, duplicates, percent encoding, Unicode và empty query.
-- [ ] Log/test artifact không chứa shared secret, full signature, raw query nhạy cảm hoặc body chứa PII.
-- [ ] Regression chạy lại khi nâng version gateway/proxy, HTTP client, router hoặc canonicalization library.
+- [ ] Specify raw query vs. canonical query, empty-query handling, encoding, duplicate keys, Unicode, and contract version.
+- [ ] Create an independently computed golden vector; verify signer and verifier do not both omit the query.
+- [ ] Positive test signs Q and sends Q; negative test **signs Q yet sends Q'** without re-signing.
+- [ ] Each negative case uses a fresh nonce, active key, and valid timestamp to avoid replay/freshness interference.
+- [ ] HTTP tests traverse the real HMAC filter and, where applicable, a real gateway with public path/query.
+- [ ] The signed query binds to the query interpreted by the handler/authorization; zero parameter pollution.
+- [ ] Clients cannot spoof `X-Original-URI` or gateway original queries to bypass verification.
+- [ ] 401 for unauthenticated requests with bad MAC; 403 only when authenticated yet lacking permissions.
+- [ ] All tampered requests write zero DB records, emit zero events, and trigger zero downstream side effects.
+- [ ] Nonce is claimed atomically **after valid signature**; replay tests are isolated from changed-query tests.
+- [ ] Key rotation/revocation, timestamp/window, and store failures have dedicated tests without polluting query tests.
+- [ ] Suite covers value swaps, add/remove, reorder, duplicates, percent encoding, Unicode, and empty query.
+- [ ] Logs/test artifacts contain zero shared secrets, full signatures, sensitive raw queries, or bodies containing PII.
+- [ ] Regressions rerun when upgrading gateway/proxy, HTTP client, router, or canonicalization libraries.
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Changed query test** không chỉ là bài kiểm tra “đổi một tham số thì trả 401”. Nó chứng minh rằng **query ảnh hưởng đến request thực thi được ràng buộc đúng với chữ ký HMAC**, trên cùng biểu diễn mà client và server đã ký theo hợp đồng. Test phải giữ signature cũ khi mutate query, đồng thời loại bỏ yếu tố gây nhiễu như nonce replay, timestamp hết hạn hoặc key sai.
+A **Changed query test** is more than "change a parameter and get 401." It proves that **queries influencing request execution are properly bound to the HMAC signature**, over the exact representation signed by client and server under the contract. Tests must preserve the old signature when mutating the query while eliminating confounding factors like nonce replay, expired timestamps, or wrong keys.
 
-Một triển khai đạt yêu cầu vừa từ chối request có query thay đổi ngoài hợp đồng, vừa chấp nhận những biểu diễn **thực sự tương đương nếu canonicalization cho phép**, không bị đánh lừa bởi duplicate parameters hay forwarded header giả qua proxy. Sau khi HMAC hợp lệ, authorization vẫn phải kiểm tra quyền với tài nguyên được yêu cầu; toàn bộ nhánh lỗi phải dừng trước side effect. Đó là ranh giới quan trọng nhất mà bộ kiểm thử cần bảo vệ.
+A compliant implementation both rejects out-of-contract query edits and accepts **genuinely equivalent representations when canonicalization permits**, without being fooled by duplicate parameters or forged forwarded headers across proxies. Once HMAC passes, authorization must still check permissions on the requested resource; every failure branch must halt before any side effect. That is the critical boundary the test suite must defend.

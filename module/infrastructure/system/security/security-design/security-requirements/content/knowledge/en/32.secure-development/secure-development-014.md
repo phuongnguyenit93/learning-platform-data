@@ -1,211 +1,211 @@
 # Security champion
 
-## 1. Vai trò giúp yêu cầu bảo mật đi vào công việc của đội phát triển
+## 1. Role in bringing security requirements into engineering team workflows
 
-Trong chương **Secure development**, security champion là thành viên trong hoặc gắn gần với đội sản phẩm, có nhiệm vụ hỗ trợ thực hành bảo mật trong công việc phát triển và kết nối đội với nguồn chuyên môn phù hợp.
+In the **Secure development** chapter, a security champion is a member within or closely embedded with a product team, tasked with supporting security practices in engineering work and connecting the team with appropriate specialist resources.
 
-Champion hiểu ngữ cảnh sản phẩm, kiến trúc và cách đội làm việc. Từ hiểu biết đó, họ giúp nhận diện thay đổi có rủi ro, đặt câu hỏi đúng, làm rõ yêu cầu, tìm mẫu triển khai phù hợp và theo dõi bằng chứng kiểm chứng.
+Champions understand product context, architecture, and how their team operates. Using that knowledge, they help spot risky changes, ask the right questions, clarify requirements, locate suitable implementation patterns, and track verification evidence.
 
-OWASP mô tả champion như đầu mối giữa đội phát triển và AppSec; vai trò có thể do người làm phát triển, kiểm thử hoặc vai trò phù hợp khác đảm nhiệm, cùng chương trình hỗ trợ và đào tạo. [OWASP Developer Guide: Security champions program](https://devguide.owasp.org/en/08-culture-process/02-security-champions/01-security-champions-program/)
+OWASP describes champions as liaisons between engineering teams and AppSec; the role can be filled by developers, testers, or other fitting roles, supported by program backing and training. [OWASP Developer Guide: Security champions program](https://devguide.owasp.org/en/08-culture-process/02-security-champions/01-security-champions-program/)
 
-Trong module đặc tả yêu cầu bảo mật, đóng góp quan trọng của champion là giúp giữ chuỗi liên kết:
+In the security requirements specification module, a champion's key contribution is preserving the traceability chain:
 
-**Mục tiêu an toàn → rủi ro của thay đổi → yêu cầu cụ thể → quyết định kiến trúc → tiêu chí kiểm thử → bằng chứng trước và sau phát hành.**
+**Security objective → change risks → concrete requirements → architectural decisions → test criteria → pre- and post-release evidence.**
 
-Ví dụ, sản phẩm muốn thêm liên kết chia sẻ tài liệu. Champion hỗ trợ đội chuyển câu “chia sẻ phải an toàn” thành các câu hỏi: ai được tạo liên kết, chia sẻ tài nguyên nào, quyền nào được cấp, khi nào hết hạn, thu hồi được thực thi ở đâu và bằng chứng kiểm thử là gì.
+For example, a product wants to add document sharing links. A champion helps the team translate "sharing must be secure" into concrete questions: who may create links, which resources are shared, what privileges are granted, when do they expire, where is revocation enforced, and what test evidence is required.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Định nghĩa trách nhiệm và phạm vi quyết định của champion.
-- Đặc tả chương trình với thời gian, năng lực, hỗ trợ và người dự phòng.
-- Gắn công việc champion với các điểm ra quyết định trong vòng đời phát triển.
-- Phân biệt hỗ trợ kỹ thuật, xác minh kiểm soát và chấp nhận rủi ro.
-- Viết yêu cầu quy trình đo được và kiểm chứng bằng hồ sơ thực tế.
-- Đánh giá hiệu quả chương trình và duy trì liên tục khi nhân sự thay đổi.
+- Define champion responsibilities and decision boundaries.
+- Specify a program with time allocations, competencies, support, and backups.
+- Integrate champion activities with development lifecycle decision points.
+- Distinguish technical enablement, control verification, and risk acceptance.
+- Write measurable process requirements verified against real records.
+- Evaluate program effectiveness and sustain continuity through personnel changes.
 
-Các mã, vai trò, thời hạn và dữ liệu minh họa bên dưới là lựa chọn của một chương trình giả định. Chúng cần được điều chỉnh theo mức rủi ro, cơ cấu tổ chức và nguồn lực thực tế.
+IDs, roles, timelines, and illustrative data below belong to a hypothetical program. Adjust them to actual risk, organizational structure, and resources.
 
-## 2. Xác định trách nhiệm, quyền hạn và nguồn hỗ trợ
+## 2. Defining responsibilities, authority, and support sources
 
-### 2.1. Trách nhiệm thường gặp
+### 2.1. Common responsibilities
 
-| Hoạt động | Sản phẩm công việc có thể quan sát |
-|---|---|
-| Nhận diện thay đổi có ảnh hưởng bảo mật | Phân loại thay đổi, tài sản và ranh giới tin cậy liên quan |
-| Hỗ trợ threat modeling | Các tình huống đe dọa, giả định và vấn đề cần chuyên gia |
-| Làm rõ yêu cầu | Yêu cầu có phạm vi, hành vi khi lỗi và tiêu chí chấp nhận |
-| Hỗ trợ triển khai | Mẫu đã được duyệt, chỉ dẫn phù hợp stack và vấn đề cần quyết định |
-| Hỗ trợ triage finding | Ngữ cảnh, bằng chứng, owner và đề xuất ưu tiên theo policy |
-| Theo dõi xác minh | Liên kết yêu cầu với ca test và kết quả cho đúng bản phát hành |
-| Chia sẻ kiến thức | Ví dụ đã xử lý, bài học và hướng dẫn có phiên bản |
-| Chuyển cấp | Hồ sơ đủ ngữ cảnh gửi đúng role/kênh có thẩm quyền |
+| Activity | Observable work outputs |
+| --- | --- |
+| Spotting security-impacting changes | Change classification, assets, and relevant trust boundaries |
+| Assisting threat modeling | Threat scenarios, assumptions, and questions needing specialists |
+| Clarifying requirements | Scoped requirements, failure behaviors, and acceptance criteria |
+| Supporting implementation | Approved patterns, stack-fit guidance, and items needing decisions |
+| Assisting finding triage | Context, evidence, owners, and policy-based priority proposals |
+| Tracking verification | Linking requirements to test cases and results for exact releases |
+| Sharing knowledge | Handled examples, lessons learned, and versioned guidance |
+| Escalating | Contextualized records routed to authorized roles/channels |
 
-Khối lượng cụ thể phụ thuộc charter của chương trình. Không cần mọi champion thực hiện tất cả hoạt động ở cùng mức độ chuyên sâu.
+Specific workload depends on the program charter. Not every champion must execute every activity at identical depth.
 
-### 2.2. Quyền hạn phải được cấp rõ
+### 2.2. Authority must be explicitly granted
 
-Một charter nên nêu:
+A charter should specify:
 
-- Champion được tự áp dụng những mẫu và quyết định chuẩn nào.
-- Khi nào cần hỏi kiến trúc, AppSec, privacy hoặc người chịu trách nhiệm rủi ro.
-- Ai xác nhận một kiểm soát kỹ thuật đã được thực hiện.
-- Ai có quyền duyệt ngoại lệ, thay policy hoặc cho phát hành.
-- Những quyết định nào đòi hỏi kiểm tra độc lập.
-- Cơ chế xử lý bất đồng và hạn phản hồi.
+- Which standard patterns and decisions champions may apply independently.
+- When to consult architecture, AppSec, privacy, or risk owners.
+- Who confirms a technical control was implemented.
+- Who holds authority to approve exceptions, alter policies, or authorize releases.
+- Which decisions require independent verification.
+- Disagreement resolution mechanisms and response deadlines.
 
-OWASP nhấn mạnh việc làm rõ kỳ vọng và mandate của champion, cùng quyền quyết định trong giới hạn rủi ro mà tổ chức đã xác định. [OWASP Security Champions Guide: Trust your champions](https://securitychampions.owasp.org/principles/05_Trust_your_champions/)
+OWASP emphasizes clarifying expectations and the champion's mandate, along with decision authority within organizationally defined risk boundaries. [OWASP Security Champions Guide: Trust your champions](https://securitychampions.owasp.org/principles/05_Trust_your_champions/)
 
-Tên vai trò champion không tự cấp quyền chấp nhận mọi rủi ro, đóng mọi finding hoặc bỏ một gate. Nếu một người đồng thời là risk owner hoặc release approver, quyết định phải ghi rõ họ đang dùng thẩm quyền nào.
+The title "champion" does not automatically confer authority to accept every risk, close every finding, or bypass a gate. If one person also serves as risk owner or release approver, records must state which authority they exercise.
 
-### 2.3. Trách nhiệm của các bên liên quan
+### 2.3. Stakeholder responsibilities
 
-Bảng sau là một cách phân công cho ví dụ. “Chịu trách nhiệm quyết định” cần được tổ chức gán cho role cụ thể; champion có thể hỗ trợ nhiều hàng nhưng không thay thế toàn bộ các role đó.
+The table illustrates one assignment model. "Decision authority role" must be assigned to concrete roles by the organization; champions may support multiple rows without replacing all those roles.
 
-| Công việc | Người thực hiện chính | Role chịu trách nhiệm quyết định |
-|---|---|---|
-| Chốt phạm vi và nguồn lực chương trình | Chủ chương trình, quản lý đội và đại diện champion | Sponsor/chủ chương trình được chỉ định |
-| Phân loại thay đổi và yêu cầu | Đội sản phẩm, champion, kỹ sư liên quan | Chủ sở hữu sản phẩm/thiết kế theo policy |
-| Chọn kiến trúc và triển khai kiểm soát | Kỹ sư và kiến trúc sư, có tham vấn bảo mật | Technical owner |
-| Xác minh yêu cầu bảo mật | Đội kiểm thử, người review và công cụ được cấp | Verification owner |
-| Chấp nhận rủi ro còn lại | Risk owner với tư vấn chuyên môn | Risk owner được ủy quyền |
-| Quyết định release | Quy trình/gate và người phát hành theo phạm vi | Release owner |
-| Xử lý sự cố | Đội ứng phó, vận hành và đội sản phẩm | Incident lead theo quy trình sự cố |
-| Duy trì năng lực và người dự phòng | Chủ chương trình, manager và mạng lưới champion | Chủ chương trình/manager theo phần trách nhiệm |
+| Activity | Primary executor | Decision authority role |
+| --- | --- | --- |
+| Lock program scope and resources | Program lead, team managers, and champion reps | Designated sponsor/program owner |
+| Classify changes and requirements | Product team, champion, relevant engineers | Product/design owner per policy |
+| Choose architecture and implement controls | Engineers and architects, consulting security | Technical owner |
+| Verify security requirements | Test team, reviewers, and approved tools | Verification owner |
+| Accept residual risk | Risk owner with specialist advice | Delegated risk owner |
+| Release decision | Processes/gates and releasers per scope | Release owner |
+| Handle incidents | Response team, ops, and product team | Incident lead per incident workflow |
+| Maintain skills and backups | Program lead, managers, and champion network | Program lead/manager per scope of duty |
 
-Trong đội nhỏ, một người có thể giữ nhiều role. Cần xác định trường hợp đòi hỏi độc lập và cơ chế bù phù hợp, thay vì chỉ thêm nhiều tên người trên biểu mẫu.
+In small teams, one person may hold multiple roles. Identify cases needing independence and compensating mechanisms rather than merely adding extra names onto forms.
 
-### 2.4. Thời gian và hỗ trợ phải có trong kế hoạch
+### 2.4. Time and support must sit in the plan
 
-Champion thường vẫn thực hiện công việc chuyên môn ban đầu. Chương trình cần thời gian được quản lý ghi nhận, kênh hỏi chuyên gia, tài liệu và kế hoạch phát triển năng lực.
+Champions usually keep their primary engineering duties. Programs need management-recognized time budgets, specialist Q&A channels, documentation, and skill-development plans.
 
-OWASP SAMM mô tả chương trình với thời gian dành cho hoạt động an toàn thông tin và đào tạo phù hợp vai trò. Tổ chức cần lựa chọn cách bao phủ thích hợp với cơ cấu đội. [OWASP SAMM: Organization and Culture](https://owaspsamm.org/model/governance/education-and-guidance/stream-b/)
+OWASP SAMM describes programs dedicating time to information security activities and role-aligned training. Organizations must select coverage models fitting team structures. [OWASP SAMM: Organization and Culture](https://owaspsamm.org/model/governance/education-and-guidance/stream-b/)
 
-Ví dụ, một đội thí điểm thống nhất dành 4 giờ mỗi tuần cho champion. Con số này là ngân sách ban đầu, cần điều chỉnh nếu phát sinh review lớn; nó không tạo cam kết cá nhân phải hoàn tất mọi yêu cầu ngoài giờ.
+For instance, a pilot team agrees to allocate 4 hours weekly for the champion. This figure is a starting budget needing adjustment if major reviews arise; it never obligates individuals to fulfill requirements unpaid after hours.
 
-Quản lý phải quyết định ưu tiên và capacity khi công việc vượt nguồn lực. Chương trình cần cả năng lực phản hồi của AppSec; có champion mà không có nơi giải quyết câu hỏi khó vẫn để lại khoảng trống.
+Management must reprioritize work and capacity when load exceeds allocation. Programs also need AppSec responsiveness; having champions without an escalation desk for hard questions still leaves gaps.
 
-## 3. Viết charter và mô hình rủi ro cho chương trình
+## 3. Writing the charter and program risk model
 
-### 3.1. Charter cần trả lời điều gì?
+### 3.1. What must the charter answer?
 
-| Nội dung | Câu hỏi cần chốt |
-|---|---|
-| Mục tiêu | Chương trình muốn cải thiện hành vi hoặc kết quả nào? |
-| Phạm vi | Sản phẩm, đội, stack và loại thay đổi nào được bao phủ? |
-| Role và mandate | Champion được thực hiện/quyết định gì và cần chuyển cấp khi nào? |
-| Nguồn lực | Thời gian, người hỗ trợ, tài liệu và công cụ ở đâu? |
-| Năng lực | Điều kiện nào để làm độc lập, có mentor hay cần chuyên gia? |
-| Kênh làm việc | Hệ thống ghi nhận, đầu mối, hạn phản hồi và đường dự phòng |
-| Bằng chứng | Hồ sơ nào chứng minh hoạt động đã được thực hiện có chất lượng? |
-| Tính liên tục | Khi nghỉ phép, đổi đội hoặc rời chương trình thì ai tiếp nhận? |
-| Đánh giá | Chỉ số nào được theo dõi và chương trình được điều chỉnh ra sao? |
+| Topic | Questions to settle |
+| --- | --- |
+| Objectives | Which behaviors or outcomes does the program aim to improve? |
+| Scope | Which products, teams, stacks, and change types are covered? |
+| Role and mandate | What may champions execute/decide and when must they escalate? |
+| Resources | Where are time allocations, mentors, docs, and tools? |
+| Competence | What qualifies independent work, mentorship, or specialist need? |
+| Operating channels | Tracking systems, contacts, response SLAs, and backup paths |
+| Evidence | Which records prove activities ran with quality? |
+| Continuity | Who takes over during leave, team transfers, or departures? |
+| Evaluation | Which metrics are tracked and how is the program adjusted? |
 
-Chương trình cần sự hỗ trợ quản lý để thời gian và ưu tiên bảo mật có vị trí rõ trong công việc. Đây là một nội dung được OWASP Security Champions Guide nhấn mạnh. [OWASP: Secure management support](https://securitychampions.owasp.org/principles/03_Secure_management_support/)
+Programs require management backing so security time and priorities hold clear standing in daily work—a point stressed by OWASP's guide. [OWASP: Secure management support](https://securitychampions.owasp.org/principles/03_Secure_management_support/)
 
-Không dùng “mọi thay đổi phải được champion ký” làm mặc định nếu chưa xác định rủi ro, năng lực và khả năng phục vụ. Có thể có luồng chuẩn được tự động hóa, luồng cần tham vấn và luồng buộc chuyên gia review.
+Avoid defaulting to "every change needs champion sign-off" before sizing risks, competence, and capacity. Use automated standard flows, advisory flows, and mandatory specialist review flows where fitting.
 
-### 3.2. Rủi ro của mô hình tổ chức
+### 3.2. Organizational model risks
 
-| Mã rủi ro | Tình huống | Hệ quả |
-|---|---|---|
-| R-CHP-01 | Vai trò có tên nhưng thiếu scope, thời gian hoặc hỗ trợ | Yêu cầu bảo mật không được làm rõ đúng lúc |
-| R-CHP-02 | Đội chuyển mọi trách nhiệm cho một người | Chất lượng triển khai và kiểm thử phụ thuộc quá mức vào cá nhân |
-| R-CHP-03 | Champion vượt mandate hoặc được mặc định có toàn quyền | Ngoại lệ, finding hoặc release bị duyệt sai thẩm quyền |
-| R-CHP-04 | Chỉ tham gia khi chuẩn bị release | Phát hiện vấn đề kiến trúc quá muộn, khó xử lý |
-| R-CHP-05 | Không có đường chuyển cấp hoạt động được | Vấn đề rủi ro cao bị treo hoặc tự cho qua |
-| R-CHP-06 | Đánh giá bằng số finding đóng hoặc số buổi tham gia | Tạo động lực che lỗi, làm nhiều hoạt động nhưng thiếu kết quả |
-| R-CHP-07 | Kiến thức và hồ sơ nằm trong tài khoản cá nhân | Mất liên tục khi nhân sự thay đổi |
-| R-CHP-08 | Chia sẻ quá rộng dữ liệu sự cố hoặc proof | Lộ secret, dữ liệu khách hàng hoặc thông tin nhạy cảm |
+| Risk ID | Scenario | Consequence |
+| --- | --- | --- |
+| R-CHP-01 | Named role lacking scope, time, or support | Security requirements go unclarified on time |
+| R-CHP-02 | Team dumps all security duties onto one person | Implementation and test quality over-rely on one individual |
+| R-CHP-03 | Champion exceeds mandate or is assumed omnipotent | Exceptions, findings, or releases approved without authority |
+| R-CHP-04 | Engaged only right before release | Architectural flaws spotted too late, costly to fix |
+| R-CHP-05 | No functioning escalation path | High-risk issues stall or get waved through |
+| R-CHP-06 | Evaluated on closed-finding counts or meeting attendance | Incentivizes hiding bugs or busywork without outcomes |
+| R-CHP-07 | Knowledge and records sit in personal accounts | Continuity lost upon personnel turnover |
+| R-CHP-08 | Incident data or proofs shared too broadly | Secrets, customer data, or sensitive details exposed |
 
-Mỗi rủi ro cần có yêu cầu quy trình và bằng chứng. Ví dụ, chống R-CHP-07 cần quyền truy cập được quản lý, kho dùng chung và kiểm tra bàn giao, chứ không chỉ nêu “có người backup”.
+Each risk requires process controls and evidence. For instance, countering R-CHP-07 requires managed access permissions, shared repositories, and handoff checks rather than merely listing a "backup person."
 
-## 4. Gắn champion với vòng đời phát triển
+## 4. Embedding champions into the development lifecycle
 
-### 4.1. Các điểm tham gia có đầu ra rõ
+### 4.1. Engagement points with clear outputs
 
-| Giai đoạn | Đóng góp của champion | Bằng chứng hoặc đầu ra |
-|---|---|---|
-| Lập kế hoạch | Nhận diện dữ liệu, đối tượng dùng và thay đổi ranh giới tin cậy | Phân loại thay đổi và câu hỏi chưa có lời giải |
-| Đặc tả | Hỗ trợ chuyển mục tiêu thành yêu cầu đo được | ID yêu cầu, nguồn rủi ro và tiêu chí chấp nhận |
-| Thiết kế | Cùng đội rà luồng dữ liệu, quyền và tình huống lỗi | Threat model, quyết định kiến trúc, vấn đề chuyển cấp |
-| Triển khai | Hỗ trợ áp dụng mẫu đã được chấp nhận và nhận diện sai lệch | Review record, nhiệm vụ kỹ thuật và hướng dẫn liên quan |
-| Kiểm thử | Giúp chọn ca âm/dương, sai quyền, lỗi phụ thuộc và phục hồi | Liên kết yêu cầu → test → evidence |
-| Phát hành | Kiểm tra hồ sơ còn thiếu và chuyển đúng người quyết định | Trạng thái yêu cầu, finding, ngoại lệ và gate |
-| Vận hành | Đưa finding/sự cố và cấu hình drift về backlog | Bài học, yêu cầu sửa và kiểm thử hồi quy |
+| Phase | Champion contribution | Evidence or output |
+| --- | --- | --- |
+| Planning | Spot data, user types, and trust-boundary shifts | Change classification and open questions |
+| Specification | Help turn goals into measurable requirements | Requirement IDs, risk sources, and acceptance criteria |
+| Design | Walk data flows, permissions, and failure modes with team | Threat models, architecture decisions, escalated items |
+| Implementation | Support applying approved patterns and spotting drift | Review records, engineering tasks, and relevant guides |
+| Testing | Help pick positive/negative, wrong-perm, dependency-fault, and recovery cases | Requirement → test → evidence links |
+| Release | Check missing records and route to right decision makers | Requirement statuses, findings, exceptions, and gates |
+| Operations | Feed findings/incidents and config drift back to backlog | Lessons learned, fix requests, and regression tests |
 
-Champion hỗ trợ chất lượng và kết nối công việc. Việc một người tham dự cuộc họp không tự chứng minh yêu cầu đã có implementation hoặc test.
+Champions support quality and connect workflows. Attending a meeting alone never proves requirements have implementations or tests.
 
-### 4.2. Phân loại thay đổi để dùng nguồn lực đúng chỗ
+### 4.2. Classifying changes to focus effort where it counts
 
-Một đội có thể xác định nhóm cần review chuyên sâu khi:
+A team may trigger deep reviews when:
 
-- Thêm cơ chế xác thực, nguồn danh tính hoặc quyền quản trị.
-- Thay đổi tenant isolation, object ownership hoặc cách cấp quyền.
-- Mở chia sẻ công khai, upload, xử lý file không tin cậy hoặc egress.
-- Xử lý thêm loại dữ liệu nhạy cảm hoặc đổi nơi lưu.
-- Đổi khóa, secret, đường audit, recovery hoặc trust của pipeline.
-- Thêm thành phần có đặc quyền hoặc thay đổi kiến trúc quan trọng.
+- Adding authentication, identity sources, or administrative privileges.
+- Altering tenant isolation, object ownership, or authorization models.
+- Opening public sharing, uploads, untrusted file handling, or egress.
+- Processing new sensitive data classes or changing storage locations.
+- Changing keys, secrets, audit paths, recovery, or pipeline trust.
+- Adding privileged components or major architectural shifts.
 
-Những tiêu chí này cần nằm trong policy có version. Champion hỗ trợ áp dụng; người đề nghị không được tự hạ phân loại chỉ để tránh review.
+Criteria belong in versioned policy. Champions help apply them; proposers must not self-downgrade classifications just to evade review.
 
-Một thay đổi theo mẫu chuẩn vẫn cần đáp ứng các điều kiện của mẫu: phạm vi, cấu hình, test và phần biến thể được phép. “Đã làm giống dự án trước” chưa đủ để kế thừa mọi kết luận.
+Changes following standard patterns still must meet pattern preconditions: scope, configs, tests, and permitted variations. "Did it like the last project" is insufficient to inherit conclusions.
 
-### 4.3. Definition of Ready và Definition of Done
+### 4.3. Definition of Ready and Definition of Done
 
-Nếu đội dùng Definition of Ready, phần bảo mật có thể yêu cầu biết owner, tài sản, loại thay đổi, yêu cầu cần áp dụng và điểm chưa được quyết định.
+If teams use a Definition of Ready, security items may require knowing owners, assets, change type, applicable requirements, and unresolved decisions.
 
-Definition of Done có thể yêu cầu:
+Definition of Done may require:
 
-- Yêu cầu có implementation và ca kiểm thử phù hợp.
-- Evidence gắn với bản build/cấu hình đang xét.
-- Finding hoặc khoảng trống đã được xử lý theo policy.
-- Ngoại lệ được phép có đúng scope, thời hạn và người có thẩm quyền.
-- Hướng dẫn vận hành, logging và phục hồi được cập nhật khi liên quan.
+- Requirements have matching implementations and tests.
+- Evidence binds to the candidate build/configuration.
+- Findings or gaps are handled per policy.
+- Approved exceptions hold right scope, expiration, and authority.
+- Operational, logging, and recovery docs updated where relevant.
 
-Các tiêu chí này cần được kiểm tra trong hệ thống làm việc. Không dùng checkbox do champion chọn làm thay bằng chứng của mọi điều kiện.
+Verify criteria inside work tracking systems. Never treat a champion-ticked checkbox as proof every condition passed.
 
-## 5. Từ một ý tưởng sản phẩm đến yêu cầu kiểm chứng được
+## 5. From product idea to verifiable requirements
 
-Xét đội phát triển tính năng chia sẻ liên kết cho tài liệu đa tenant. Mục tiêu nghiệp vụ là cho người có quyền chia sẻ một tài liệu trong thời gian giới hạn.
+Consider a team building sharing links for multi-tenant documents. The business goal lets authorized users share a document for a limited duration.
 
-### 5.1. Champion hỗ trợ đặt câu hỏi theo rủi ro
+### 5.1. Champion helps frame risk-driven questions
 
-| Mối quan tâm | Câu hỏi cần làm rõ |
-|---|---|
-| Xác thực | Ai được tạo, gia hạn và thu hồi liên kết? |
-| Phân quyền | Chủ thể có quyền chia sẻ chính tài liệu này trong tenant này không? |
-| Dữ liệu | Liên kết cho đọc phần nào, có cho sửa hoặc tải hàng loạt không? |
-| Hiệu lực | Khi hết hạn hoặc bị thu hồi, request nào phải bị từ chối và trong bao lâu? |
-| Logging | URL hoặc token liên kết có bị ghi vào log, trace hay analytics không? |
-| Audit | Ai làm gì, với tài nguyên nào và kết quả ra sao? |
-| Lỗi và phục hồi | Restart, cache cũ, retry hoặc khôi phục dữ liệu có làm sống lại quyền đã thu hồi không? |
+| Concern | Questions to clarify |
+| --- | --- |
+| Authentication | Who may create, extend, and revoke links? |
+| Authorization | Does the subject hold share permission on this exact document in this tenant? |
+| Data | What does the link let readers access—does it allow edits or bulk downloads? |
+| Validity | Upon expiry or revocation, which requests must fail and within what timeframe? |
+| Logging | Could link URLs or tokens enter logs, traces, or analytics? |
+| Audit | Who did what, to which resource, and with what outcome? |
+| Failure and recovery | Can restarts, stale caches, retries, or data restores resurrect revoked access? |
 
-Sau đó đội có thể viết các yêu cầu sản phẩm, chẳng hạn:
+The team can then author product requirements, such as:
 
-| ID | Yêu cầu minh họa | Tiêu chí chấp nhận chính |
-|---|---|---|
-| SEC-SHARE-01 | Chỉ chủ thể đã xác thực và có quyền chia sẻ đối với tài liệu trong đúng tenant mới được tạo liên kết. | Thiếu danh tính, sai role hoặc sai tenant bị từ chối; không tạo quyền hay link mới. |
-| SEC-SHARE-02 | Liên kết chỉ cấp quyền đọc tài liệu được chỉ định; mọi request mới bắt đầu sau thời điểm hết hạn không được cấp quyền qua link đó. | Không đọc tài liệu khác, không sửa dữ liệu; kiểm tra tại cận thời gian theo nguồn thời gian đã chọn. |
-| SEC-SHARE-03 | Khi thu hồi được chấp nhận, mọi request mới sau thời hạn 60 giây không được dùng quyền của link đã thu hồi trên mọi điểm phục vụ. | Kiểm thử cache cũ, restart và điểm mất kết nối; không chỉ kiểm tra một instance khỏe. |
-| SEC-SHARE-04 | Token hoặc URL chứa credential chia sẻ không xuất hiện trong log/trace/export bị cấm; audit quản lý chia sẻ chỉ dùng định danh được phép. | Dấu nhận dạng thử không đi vào các đầu ra đó; thao tác cấp/thu hồi vẫn có bằng chứng đã lọc. |
+| ID | Illustrative requirement | Primary acceptance criteria |
+| --- | --- | --- |
+| SEC-SHARE-01 | Only authenticated subjects with share permission on the document in the exact tenant may create links. | Missing identity, wrong role, or wrong tenant rejected; zero permissions or links created. |
+| SEC-SHARE-02 | Links grant read access solely to the specified document; new requests starting past expiration receive no access via that link. | Cannot read other docs or edit data; boundary tested against selected time source. |
+| SEC-SHARE-03 | Once revocation is accepted, new requests past a 60-second limit cannot use the revoked link across all serving nodes. | Tests stale caches, restarts, and partitioned nodes; not just one healthy instance. |
+| SEC-SHARE-04 | Share credential tokens or URLs never appear in forbidden logs/traces/exports; share-management audits record only permitted IDs. | Canary markers stay out of those outputs; grant/revoke actions keep sanitized evidence. |
 
-Thời hạn 60 giây là lựa chọn của ví dụ. Kiến trúc phải chứng minh cách đáp ứng; champion không thể tạo bảo đảm chỉ bằng cách ghi nó vào ticket.
+The 60-second limit is an example choice. Architecture must prove compliance; champions cannot create guarantees simply by typing numbers into tickets.
 
-SEC-SHARE-02 và SEC-SHARE-03 xác định phạm vi request mới. Hành vi của download đang diễn ra cần được quyết định riêng; hệ thống không thể thu hồi dữ liệu mà người nhận đã tải trước đó.
+SEC-SHARE-02 and SEC-SHARE-03 scope new requests. In-progress downloads need separate decisions; systems cannot recall bytes recipients already downloaded.
 
-### 5.2. Giữ vấn đề chưa quyết định ở trạng thái rõ ràng
+### 5.2. Keeping undecided items explicitly visible
 
-Nếu đội chưa biết cache phân tán sẽ thu hồi trong bao lâu, hồ sơ nên ghi:
+If the team does not yet know how fast distributed caches invalidate, records should capture:
 
-- Yêu cầu và rủi ro đang bị ảnh hưởng.
-- Phần kiến trúc chưa có bằng chứng.
-- Owner của quyết định, người cần tham vấn và thời hạn cần giải quyết.
-- Hạn chế đối với việc tiếp tục hoặc phát hành.
-- Điều kiện để đóng vấn đề.
+- Affected requirements and risks.
+- Unproven architectural components.
+- Decision owner, consultants needed, and resolution deadline.
+- Constraints on proceeding or releasing.
+- Closure conditions for the open issue.
 
-Champion hỗ trợ đưa vấn đề tới đúng người, còn technical owner và risk owner quyết định trong phạm vi của họ. Không chuyển một giả định thành yêu cầu “đã đạt” vì cuộc họp thiết kế đã kết thúc.
+Champions help route issues to right owners, while technical and risk owners decide within their mandates. Never turn an assumption into "verified" merely because a design meeting adjourned.
 
-### 5.3. Một mẫu bản ghi yêu cầu
+### 5.3. Example requirement record
 
 ```yaml
 requirementId: SEC-SHARE-03
@@ -229,330 +229,330 @@ evidenceRefs: []
 status: DESIGN_OPEN
 ```
 
-Đây là schema minh họa. ID và reference cần phân giải trong hệ thống hồ sơ thực tế; giá trị contribution chỉ ghi loại hỗ trợ, không cấp quyền tự phê duyệt.
+This is an illustrative schema. IDs and references resolve in real tracking systems; contribution fields record support types rather than granting self-approval rights.
 
-## 6. Bộ yêu cầu cho chương trình security champion
+## 6. Requirements for a security champion program
 
-### 6.1. Một yêu cầu quy trình đầy đủ
+### 6.1. A complete process requirement
 
-**CHP-01 — Thay đổi rủi ro cao có đường xử lý bảo mật trước phát hành**
+**CHP-01 — High-risk changes follow security handling before release**
 
-- **Rủi ro:** R-CHP-01, R-CHP-04 và R-CHP-05.
-- **Phạm vi:** các thay đổi được policy phân loại rủi ro cao trong những sản phẩm thuộc chương trình.
-- **Điều kiện:** khi thay đổi được ghi nhận và trước điểm phát hành cần quyết định.
-- **Yêu cầu:** có đầu mối hỗ trợ, owner xử lý, yêu cầu bảo mật và đường chuyển cấp áp dụng; phần chưa quyết định không được tự coi là đã chấp nhận.
-- **Bằng chứng:** phân loại thay đổi, yêu cầu, quyết định review, ca kiểm thử và trạng thái khoảng trống.
-- **Khi champion vắng:** đầu mối dự phòng hoặc AppSec tiếp nhận theo hợp đồng; thiếu champion không tự làm thay đổi mức rủi ro.
-- **Tiêu chí chấp nhận:** lấy một thay đổi rủi ro cao và truy được người xử lý, quyết định đúng thẩm quyền cùng evidence cần cho gate.
-- **Giới hạn:** có đường xử lý không đồng nghĩa ứng dụng đã đáp ứng mọi yêu cầu.
+- **Risks:** R-CHP-01, R-CHP-04, and R-CHP-05.
+- **Scope:** changes classified high-risk by policy across in-program products.
+- **Condition:** upon logging the change and prior to release gates requiring decisions.
+- **Requirement:** assign support contact, handling owner, security requirements, and escalation paths; undecided parts never auto-count as accepted.
+- **Evidence:** change classification, requirements, review decisions, test cases, and gap statuses.
+- **When champion is absent:** backup contact or AppSec steps in per contract; missing champions never downgrade risk levels.
+- **Acceptance criteria:** pick any high-risk change and trace handling owners, properly authorized decisions, and gate evidence.
+- **Limitation:** having a handling path does not automatically mean the app satisfies all requirements.
 
-### 6.2. Các yêu cầu bổ sung
+### 6.2. Supplementary requirements
 
-| ID | Hành vi bắt buộc trong chương trình minh họa | Bằng chứng chấp nhận chính |
-|---|---|---|
-| CHP-02 | Mỗi đơn vị thuộc phạm vi có champion hoặc đầu mối trong nhóm hỗ trợ chung, cùng coverage được công bố. | Danh mục đội/sản phẩm và đầu mối còn hiệu lực; khoảng trống được ghi rõ. |
-| CHP-03 | Charter nêu nhiệm vụ, mandate, quyền, thời gian và nguồn hỗ trợ. | Role description và capacity đã được quản lý xác nhận; không chỉ danh sách tên. |
-| CHP-04 | Người nhận vai trò có lộ trình năng lực và phạm vi làm việc theo mức đã được xác nhận. | Có bài tập/đánh giá phù hợp, mentor và hạn chế khi đang học. |
-| CHP-05 | Thay đổi được phân loại theo tiêu chí có version, với lịch sử điều chỉnh. | Thử hạ phân loại trái quyền không làm bỏ review bắt buộc. |
-| CHP-06 | Đầu ra review liên kết rủi ro, yêu cầu, owner, test và evidence. | Hồ sơ mẫu truy được chuỗi liên kết, gồm ca bị từ chối và tình huống lỗi liên quan. |
-| CHP-07 | Chuyển cấp có role nhận, mốc phản hồi và đường dự phòng; sự cố dùng kênh ứng phó tương ứng. | Diễn tập vấn đề ngoài năng lực và đầu mối không phản hồi. |
-| CHP-08 | Quyền duyệt ngoại lệ, đóng finding, sửa policy hoặc cho release được cấp riêng theo phạm vi. | Tên champion không vượt kiểm soát truy cập; quyết định ghi đúng thẩm quyền. |
-| CHP-09 | Finding và yêu cầu chỉ được đóng theo tiêu chí bằng chứng; trạng thái chưa biết được giữ rõ. | Không đóng chỉ vì đã chuyển ticket hoặc công cụ không trả finding. |
-| CHP-10 | Hồ sơ dùng kho được quản lý, có quyền phù hợp và hạn chế dữ liệu nhạy cảm. | Không chứa secret không cần thiết; người dự phòng có quyền đúng scope. |
-| CHP-11 | Có cơ chế bàn giao khi vắng/đổi vai trò, giữ lịch sử và cập nhật quyền. | Người nhận truy được vấn đề đang mở; quyền chương trình cũ được xử lý theo chính sách. |
-| CHP-12 | Chương trình theo dõi chất lượng, độ trễ, coverage và tải công việc; điều chỉnh theo kết quả. | Không dùng số finding đóng hoặc số buổi tham gia làm chỉ số duy nhất. |
-| CHP-13 | Mẫu chuẩn và kiến thức dùng lại có owner, version và điều kiện áp dụng. | Mẫu lỗi thời hoặc ngoài scope không tự cấp kết luận cho thay đổi mới. |
-| CHP-14 | Mọi ngoại lệ có scope, thẩm quyền, thời hạn và điều kiện kết thúc; không sửa lịch sử để làm như đã đạt. | Ngoại lệ hết hạn hoặc sai sản phẩm không được áp dụng tại gate. |
+| ID | Mandatory behavior in illustrative program | Primary acceptance evidence |
+| --- | --- | --- |
+| CHP-02 | Every in-scope unit has a champion or shared-pool contact with published coverage. | Active team/product and contact catalog; gaps stated clearly. |
+| CHP-03 | Charters define duties, mandate, authority, time, and support. | Management-confirmed role descriptions and capacity, not just a name roster. |
+| CHP-04 | Role holders follow competency paths and work within verified scopes. | Practical exercises/assessments, mentors, and guardrails while learning. |
+| CHP-05 | Changes classify under versioned criteria with edit history. | Unauthorized classification downgrades fail to skip mandatory reviews. |
+| CHP-06 | Review outputs link risks, requirements, owners, tests, and evidence. | Sample records trace the chain, including denied and error cases. |
+| CHP-07 | Escalations define receiving roles, response SLAs, and backups; incidents use incident channels. | Drills covering out-of-scope issues and unresponsive contacts. |
+| CHP-08 | Authority to approve exceptions, close findings, edit policy, or release is granted separately by scope. | Champion title never bypasses access controls; decisions record proper authority. |
+| CHP-09 | Findings and requirements close only on evidence criteria; unknowns stay explicit. | Never close solely from ticket reassignment or clean tool output. |
+| CHP-10 | Records live in managed stores with fitting permissions and minimized sensitive data. | No unneeded secrets; backups hold right-scoped access. |
+| CHP-11 | Handoff procedures cover absences/role changes, preserving history and updating access. | Successors access open work; old program privileges handled per policy. |
+| CHP-12 | Program tracks quality, latency, coverage, and workload, adjusting on results. | Never use closed-finding counts or attendance as sole metrics. |
+| CHP-13 | Reusable patterns and guidance have owners, versions, and applicability rules. | Outdated or out-of-scope patterns never auto-certify new changes. |
+| CHP-14 | Exceptions carry scope, authority, expiration, and exit conditions; never rewrite history to look compliant. | Expired or wrong-product exceptions fail at gates. |
 
-Các mã CHP là định danh nội bộ của bài học. Chúng đặc tả cơ chế tổ chức hỗ trợ an toàn phần mềm; các yêu cầu sản phẩm như SEC-SHARE vẫn cần implementation và kiểm chứng riêng.
+CHP IDs are internal lesson identifiers. They specify organizational software-security enablement; product requirements like SEC-SHARE still need separate implementation and verification.
 
-## 7. Tuyển chọn, đào tạo và xác nhận năng lực
+## 7. Selection, training, and competency validation
 
-### 7.1. Chọn người cùng với điều kiện để làm được việc
+### 7.1. Selecting candidates alongside conditions to succeed
 
-Một ứng viên phù hợp có thể là developer, tester, kỹ sư nền tảng hoặc thành viên khác hiểu sản phẩm và sẵn sàng học. Cần trao đổi rõ mong muốn, phạm vi, thời gian và nguồn hỗ trợ trước khi giao nhiệm vụ.
+Suitable candidates include developers, testers, platform engineers, or teammates knowing the product and willing to learn. Align expectations, scope, time, and support before assigning duties.
 
-Một kế hoạch onboarding có thể gồm:
+An onboarding plan may include:
 
-| Giai đoạn minh họa | Nội dung thực hành | Bằng chứng đủ để chuyển bước |
-|---|---|---|
-| Hiểu vai trò | Đọc charter, biết các role, kênh và giới hạn quyền | Phân loại được tình huống nào tự xử lý, tình huống nào chuyển cấp |
-| Học từ sản phẩm | Rà tài sản, dữ liệu, quyền và luồng lỗi cùng mentor | Tạo hoặc chỉnh được một yêu cầu có tiêu chí kiểm thử |
-| Làm có hỗ trợ | Tham gia review một thay đổi và triage một finding | Giữ đúng bằng chứng, owner và lý do kết luận |
-| Hoạt động trong scope | Xử lý nhóm nhiệm vụ đã được xác nhận | Có phạm vi năng lực và người hỗ trợ rõ ràng |
-| Phát triển tiếp | Học chủ đề theo rủi ro và stack của đội | Bài học được áp dụng, kiểm tra và đưa về hướng dẫn chung khi phù hợp |
+| Illustrative stage | Practical work | Evidence to advance |
+| --- | --- | --- |
+| Understand role | Read charter, learn roles, channels, and privilege limits | Distinguishes self-handle scenarios from escalations |
+| Learn from product | Walk assets, data, permissions, and error flows with mentor | Authors or refines one requirement with test criteria |
+| Assisted execution | Co-review a change and triage a finding | Keeps accurate evidence, owners, and decision rationale |
+| Operate in scope | Handle verified task groups | Clear competency scope and backup mentors |
+| Continuous growth | Study topics matching team risks and stack | Lessons applied, verified, and folded into shared guides |
 
-Đạt một khóa học hoặc chứng chỉ là dữ liệu về đào tạo, không tự chứng minh người đó có thể duyệt mọi thiết kế bảo mật.
+Completing a course or certificate reflects training data; it does not prove someone can sign off on arbitrary security designs.
 
-### 7.2. Năng lực nên gắn với công việc cần làm
+### 7.2. Competencies should map to actual duties
 
-Trong ví dụ, bộ năng lực cơ bản gồm:
+In the example, core skills cover:
 
-- Xác định chủ thể, tài nguyên, tenant và ranh giới tin cậy.
-- Phân biệt xác thực với phân quyền.
-- Viết yêu cầu về hành vi thành công, bị từ chối và lỗi phụ thuộc.
-- Đọc kết quả công cụ cùng giới hạn của phương pháp.
-- Ghi nhận rủi ro, bằng chứng và giả định chưa xác nhận.
-- Biết tìm mẫu chuẩn và nhận diện khi thay đổi ra ngoài scope.
-- Biết chuyển cấp sự cố hoặc vấn đề ngoài năng lực.
-- Xử lý dữ liệu nhạy cảm trong ticket, log và ví dụ chia sẻ.
+- Identifying subjects, resources, tenants, and trust boundaries.
+- Distinguishing authentication from authorization.
+- Writing requirements for success, denial, and dependency failure.
+- Interpreting tool findings alongside method limits.
+- Recording risks, evidence, and unverified assumptions.
+- Finding approved patterns and spotting out-of-scope edits.
+- Escalating incidents or beyond-competence problems.
+- Handling sensitive data safely in tickets, logs, and shared examples.
 
-Năng lực sâu như thiết kế mật mã, identity federation hoặc phân tích một vấn đề runtime đặc biệt có thể nằm ở chuyên gia được chỉ định. Champion phải biết khi nào cần hỗ trợ, thay vì đưa ra kết luận thiếu căn cứ.
+Deep skills like cryptographic design, identity federation, or specialized runtime analysis can reside with designated specialists. Champions must know when to call support instead of guessing.
 
-OWASP khuyến khích đầu tư thời gian và điều kiện phát triển cho champion. Chương trình cần biến đầu tư đó thành capacity và hoạt động học có thể áp dụng vào công việc. [OWASP: Invest in your champions](https://securitychampions.owasp.org/principles/09_Invest_in_your_champions/)
+OWASP encourages investing time and growth opportunities in champions. Programs must translate that investment into real capacity and applicable learning. [OWASP: Invest in your champions](https://securitychampions.owasp.org/principles/09_Invest_in_your_champions/)
 
-### 7.3. Đánh giá bằng bài thực hành có ngữ cảnh
+### 7.3. Assessing via contextualized exercises
 
-Một bài đánh giá có thể giao tình huống thay đổi public link, yêu cầu ứng viên:
+An assessment might give a public-link change scenario asking candidates to:
 
-1. Xác định quyền và tài sản liên quan.
-2. Viết một yêu cầu kiểm chứng được.
-3. Tạo ca sai tenant và ca thu hồi.
-4. Chỉ ra câu hỏi kiến trúc cần chuyên gia.
-5. Ghi một finding kèm bằng chứng đã lọc.
-6. Giải thích ai có quyền chấp nhận phần rủi ro còn lại.
+1. Identify relevant permissions and assets.
+2. Write one verifiable requirement.
+3. Design cross-tenant and revocation test cases.
+4. Flag architectural questions needing specialists.
+5. Write one finding with sanitized evidence.
+6. Explain who holds authority to accept residual risk.
 
-Kết quả cần ghi phần đã đáp ứng và phần cần mentor. Không dùng số finding tìm được để xếp hạng năng lực chung, vì bài toán và độ khó có thể khác nhau.
+Results record met areas and areas needing mentorship. Never rank general competence by counting found bugs across unequal problems.
 
-## 8. Quy trình làm việc và chuyển cấp
+## 8. Workflows and escalation
 
-### 8.1. Một yêu cầu hỗ trợ cần đủ ngữ cảnh
+### 8.1. Support requests need sufficient context
 
-Khi đội cần hỗ trợ, bản ghi có thể gồm:
+When teams request help, records can include:
 
-- Sản phẩm, thay đổi và technical owner.
-- Dữ liệu, chủ thể và ranh giới tin cậy liên quan.
-- Mục tiêu hoặc yêu cầu cần làm rõ.
-- Tình huống rủi ro, tác động và bằng chứng đã có.
-- Câu hỏi hoặc quyết định cụ thể đang cần.
-- Mốc cần quyết định và ảnh hưởng tới kế hoạch.
-- Đầu mối đang xử lý cùng trạng thái.
+- Product, change, and technical owner.
+- Relevant data, subjects, and trust boundaries.
+- Objectives or requirements needing clarification.
+- Risk scenario, impact, and existing evidence.
+- Concrete question or decision needed.
+- Decision deadline and schedule impact.
+- Current handler and status.
 
-Không cần yêu cầu người báo cáo tự chứng minh đầy đủ một lỗ hổng trước khi được tiếp nhận. Phần chưa biết phải được ghi lại để hỗ trợ đúng chỗ.
+Never require reporters to fully prove a vulnerability before intake. Document unknowns to focus support efficiently.
 
-### 8.2. Chuyển tới đúng luồng
+### 8.2. Routing to the right path
 
-| Tình huống | Luồng xử lý của chương trình minh họa |
-|---|---|
-| Câu hỏi thuộc mẫu chuẩn và trong phạm vi năng lực | Champion cùng đội áp dụng mẫu, ghi điều kiện và evidence |
-| Thay đổi vượt mẫu hoặc có rủi ro cao | Technical owner và chuyên gia liên quan xem xét; ghi quyết định |
-| Finding chưa rõ có thật hay không | Triage có bằng chứng; giữ trạng thái chưa xác nhận khi cần |
-| Cần chấp nhận rủi ro hoặc ngoại lệ | Chuyển role có thẩm quyền; champion cung cấp ngữ cảnh |
-| Có dấu hiệu đang lộ dữ liệu, mất kiểm soát hoặc bị xâm nhập | Dùng ngay kênh ứng phó sự cố; bổ sung champion để hỗ trợ ngữ cảnh |
-| Champion không phản hồi/không có mặt | Dùng đầu mối dự phòng hoặc nguồn hỗ trợ chung theo charter |
+| Scenario | Illustrative program handling flow |
+| --- | --- |
+| Question fits standard pattern within competence | Champion and team apply pattern, recording conditions and evidence |
+| Change exceeds pattern or carries high risk | Technical owner and relevant specialists review; record decisions |
+| Unclear whether finding is real | Evidenced triage; keep unconfirmed state as needed |
+| Needs risk acceptance or exception | Route to authorized role; champion supplies context |
+| Signs of active leak, lost control, or compromise | Use incident response immediately; add champion for context |
+| Champion unresponsive/unavailable | Use backup contact or shared support desk per charter |
 
-Kênh báo cáo sự cố và kênh gửi finding phải cho phép thành viên đội liên hệ theo policy mà không bắt buộc đi qua champion. Nhờ đó một đầu mối vắng mặt không làm chậm tiếp nhận.
+Incident and finding-intake channels must let team members report per policy without mandating routing through the champion, preventing absences from slowing intake.
 
-### 8.3. Hạn phản hồi cần định nghĩa đúng
+### 8.3. Defining response deadlines accurately
 
-Ví dụ, câu hỏi thông thường được xác nhận đã nhận trong hai ngày làm việc theo lịch hỗ trợ đã công bố. Mốc xác nhận không phải cam kết đã giải quyết xong.
+For example, routine questions are acknowledged within two business days per published support calendars. Acknowledgment is not a commitment to full resolution.
 
-Cần nêu:
+Specify:
 
-- Thời điểm bắt đầu đo.
-- Đâu là ngày/giờ hỗ trợ áp dụng.
-- Ai tiếp nhận khi đầu mối chính vắng.
-- Khi thiếu thông tin, phần chờ nào được ghi riêng.
-- Khi quá hạn, role nào được báo hoặc nhận lại.
-- Điều kiện nào cần quyết định trước thiết kế, trước merge hoặc trước release.
+- When clocks start.
+- Which support days/hours apply.
+- Who picks up when primary contacts are away.
+- When info is missing, how waiting-on-info time tracks separately.
+- When overdue, which role is notified or reassigned.
+- Which decisions must finalize before design, merge, or release.
 
-Không đặt lại timestamp để làm thời gian chờ trông ngắn hơn. Không tự coi hết thời gian chờ là đã được phê duyệt.
+Never reset timestamps to make wait times look shorter. Never treat timed-out reviews as implicit approvals.
 
-Vấn đề nghi sự cố thực tế đi theo lịch trực và cam kết phản ứng sự cố đã được tổ chức xác định. Nó không chờ tới hạn hai ngày của câu hỏi thông thường.
+Suspected active incidents follow organizational on-call schedules and response commitments—never waiting two days in routine Q&A queues.
 
-### 8.4. Ví dụ xử lý khoảng trống thu hồi public link
+### 8.4. Example handling a public-link revocation gap
 
-Nếu chưa chứng minh được SEC-SHARE-03:
+If SEC-SHARE-03 remains unproven:
 
-1. Champion ghi rõ cache/instance nào chưa có cơ chế thu hồi phù hợp.
-2. Technical owner đánh giá phương án kiến trúc và bằng chứng cần tạo.
-3. Đội kiểm thử chuẩn bị ca có cache cũ, mất kết nối và restart.
-4. Product owner cùng các role có thẩm quyền quyết định phạm vi giao hàng.
-5. Nếu chọn chưa bật tính năng, điều kiện tắt và đường kích hoạt sau này phải được triển khai, kiểm thử và theo dõi.
-6. Nếu policy cho phép ngoại lệ, hồ sơ phải nêu phạm vi, rủi ro, biện pháp bù, người quyết định và hiệu lực.
+1. Champion documents which caches/instances lack suitable revocation mechanisms.
+2. Technical owner evaluates architectural options and evidence to produce.
+3. Testing team prepares stale-cache, disconnect, and restart cases.
+4. Product owner and authorized roles decide delivery scope.
+5. If shipping with feature disabled, disable conditions and future enablement paths are implemented, tested, and monitored.
+6. If policy allows exceptions, records state scope, risk, compensating controls, decision maker, and validity window.
 
-Champion không tự sửa tiêu chí 60 giây thành “khi có thể” rồi đóng yêu cầu. Thay yêu cầu cần quyết định có thẩm quyền và đánh giá tác động tới rủi ro.
+Champions never rewrite 60 seconds into "best effort" to close requirements. Changing requirements demands authorized decisions and risk evaluation.
 
-## 9. Bằng chứng và chỉ số đánh giá chương trình
+## 9. Evidence and program evaluation metrics
 
-### 9.1. Giữ bằng chứng vừa đủ để đánh giá
+### 9.1. Retaining enough evidence to evaluate
 
-Một bộ hồ sơ có thể gồm:
+A program record set may hold:
 
-| Loại | Nội dung chính |
-|---|---|
-| Danh mục coverage | Đội/sản phẩm, đầu mối, scope, nguồn hỗ trợ và trạng thái hiện tại |
-| Charter | Nhiệm vụ, mandate, capacity, quyền và đường chuyển cấp |
-| Hồ sơ năng lực | Nhiệm vụ được làm, mentor, bằng chứng thực hành và phần còn cần hỗ trợ |
-| Hồ sơ thay đổi | Rủi ro, yêu cầu, quyết định, owner, test và evidence |
-| Hồ sơ finding/ngoại lệ | Lý do, tác động, thẩm quyền, thời hạn và retest |
-| Kiến thức dùng lại | Hướng dẫn có owner/version, phạm vi áp dụng và bài học |
-| Bàn giao | Việc đang mở, quyền truy cập, người nhận và xác nhận tiếp nhận |
+| Type | Core contents |
+| --- | --- |
+| Coverage catalog | Teams/products, contacts, scope, support sources, and active status |
+| Charter | Duties, mandate, capacity, privileges, and escalation paths |
+| Competency records | Completed tasks, mentors, practical proofs, and coaching needs |
+| Change records | Risks, requirements, decisions, owners, tests, and evidence |
+| Finding/exception records | Rationale, impact, authority, deadlines, and retests |
+| Reusable knowledge | Owned/versioned guides, applicability scope, and lessons |
+| Handoffs | Open items, access rights, recipients, and intake confirmation |
 
-Hồ sơ cần nằm trong nơi được quản lý, có lịch sử và quyền phù hợp. Với bằng chứng có secret hoặc dữ liệu khách hàng, dùng tham chiếu bảo vệ và bản tóm tắt đã lọc theo policy.
+Records live in managed, versioned stores with proper access controls. For evidence touching secrets or customer data, use protected references and policy-filtered summaries.
 
-### 9.2. Chỉ số nên phản ánh hiệu lực
+### 9.2. Metrics should reflect effectiveness
 
-| Chỉ số | Điều nó giúp đánh giá | Điều cần kiểm soát |
-|---|---|---|
-| Coverage có hiệu lực | Phạm vi nào có đầu mối, năng lực, thời gian và hỗ trợ thực tế | Có tên trên danh sách chưa đủ |
-| Thay đổi rủi ro cao được xem xét đúng mốc | Bảo mật tham gia trước quyết định khó đảo ngược | Mẫu số gồm mọi thay đổi thuộc tiêu chí, kể cả chưa xử lý |
-| Chất lượng truy vết | Mẫu hồ sơ có đủ rủi ro → yêu cầu → test → evidence | Không tính chỉ theo số link hoặc checkbox |
-| Thời gian chờ hỗ trợ | Điểm nghẽn giữa đội và nguồn chuyên môn | Tách xác nhận, chờ thông tin và quyết định; giữ lịch sử |
-| Chất lượng đóng finding | Lỗi được đóng có evidence sửa/kiểm chứng phù hợp | Không thưởng cho số lượng đóng thiếu căn cứ |
-| Lỗi tái diễn và phát hiện muộn | Kiến thức đã biến thành thay đổi hệ thống chưa | Cần xét độ khó, phạm vi và độ nhạy phát hiện |
-| Tải công việc và khả năng hỗ trợ | Chương trình có capacity bền vững không | Không biến thành theo dõi cá nhân quá mức hoặc yêu cầu làm ngoài giờ |
+| Metric | What it helps evaluate | What to control |
+| --- | --- | --- |
+| Effective coverage | Which scope has contacts, competence, time, and real support | Names on a roster alone do not count |
+| High-risk changes reviewed on time | Security engages before hard-to-reverse decisions | Denominator includes all qualifying changes, even skipped ones |
+| Traceability quality | Sampled records linking risk → requirement → test → evidence | Never count raw links or checkboxes alone |
+| Support wait time | Bottlenecks between teams and specialists | Separate ack, waiting-on-info, and decisions; keep history |
+| Finding closure quality | Closed bugs carry proper fix/verification evidence | Never reward unverified closure counts |
+| Recurring and late-caught bugs | Whether lessons turned into systemic improvements | Factor difficulty, scope, and detection sensitivity |
+| Workload and support capacity | Whether program workload stays sustainable | Never turn into intrusive tracking or after-hours pressure |
 
-Số buổi đào tạo hoặc số champion là chỉ số hoạt động. Chúng hữu ích để quản lý đầu vào nhưng cần đi cùng bằng chứng về công việc và kết quả.
+Training counts or champion headcounts are activity metrics. They track inputs yet must pair with work and outcome evidence.
 
-Số finding tăng có thể do đội phát hiện tốt hơn. Không dùng riêng số đó để kết luận chương trình làm ứng dụng kém an toàn hoặc để phạt người báo cáo.
+Rising finding counts can mean teams spot bugs earlier. Never use raw finding volume alone to declare the program made apps less secure or penalize reporters.
 
-### 9.3. Ví dụ tránh báo cáo coverage quá cao
+### 9.3. Example avoiding inflated coverage reporting
 
-Một chương trình có 8 đội trong scope:
+A program covers 8 in-scope teams:
 
-- 7 đội có tên đầu mối được ghi.
-- Chỉ 5 đội có đủ scope năng lực, thời gian và nguồn dự phòng theo điều kiện chương trình.
-- 2 đội còn lại có đầu mối đang học hoặc chưa có capacity/hỗ trợ phù hợp.
-- 1 đội chưa có đầu mối.
+- 7 teams have named contacts listed.
+- Only 5 teams meet full competency scope, time allocation, and backup requirements.
+- 2 remaining teams have trainees or lack sufficient capacity/support.
+- 1 team has no contact.
 
-Coverage danh nghĩa là 7/8, nhưng coverage đáp ứng hợp đồng hiện tại là 5/8. Báo cáo phải thể hiện cả hai cùng khoảng trống, owner và kế hoạch xử lý.
+Nominal coverage is 7/8, while contract-compliant coverage is 5/8. Reporting must show both alongside gaps, owners, and remediation plans.
 
-Tương tự, nếu trong 10 thay đổi rủi ro cao chỉ 8 thay đổi có hồ sơ đúng mốc, không loại 2 thay đổi chưa review khỏi mẫu số.
+Similarly, if only 8 of 10 high-risk changes had timely records, never drop the 2 unreviewed changes from the denominator.
 
-### 9.4. Kiểm tra chất lượng bằng lấy mẫu
+### 9.4. Quality checks via sampling
 
-Ví dụ, mỗi tháng chủ chương trình kiểm tra 5 hồ sơ thay đổi rủi ro cao, hoặc toàn bộ nếu ít hơn 5. Cần công bố cách chọn mẫu để không chỉ xem các hồ sơ dễ hoặc đã hoàn tất.
+For instance, monthly the program lead audits 5 high-risk change records—or all if fewer than 5. Publish sampling rules so reviewers do not cherry-pick easy or completed cases.
 
-Một hồ sơ được kiểm tra theo những câu hỏi:
+Inspect each sampled record against:
 
-- Phân loại rủi ro có phù hợp không?
-- Yêu cầu có thể kiểm chứng hay còn mơ hồ?
-- Owner và người quyết định có đúng mandate không?
-- Evidence có thuộc bản phát hành/cấu hình liên quan không?
-- Ngoại lệ có còn hiệu lực và đúng scope không?
-- Vấn đề đã được đóng theo tiêu chí nào?
+- Was risk classification appropriate?
+- Are requirements verifiable rather than vague?
+- Did owners and decision makers hold valid mandates?
+- Does evidence match the relevant release/config?
+- Are exceptions active and rightly scoped?
+- Under which criteria were issues closed?
 
-Lấy mẫu không chứng minh mọi hồ sơ đều tốt. Nếu phát hiện lỗi hệ thống, cần mở rộng phạm vi hoặc thay quy trình theo mức ảnh hưởng.
+Sampling does not prove all records are sound. If systemic flaws appear, expand audit scope or adjust workflows per impact.
 
-## 10. Duy trì kiến thức, hỗ trợ và tính liên tục
+## 10. Sustaining knowledge, support, and continuity
 
-### 10.1. Tài liệu dùng lại cần có vòng đời
+### 10.1. Reusable documentation needs a lifecycle
 
-Một mẫu review hoặc hướng dẫn an toàn nên có:
+A review template or secure guide needs:
 
-- Chủ sở hữu nội dung và version.
-- Stack, loại dữ liệu và phạm vi kiến trúc áp dụng.
-- Điều kiện, giới hạn và trường hợp cần chuyển cấp.
-- Ví dụ triển khai/test đã được kiểm chứng trong phạm vi.
-- Lần xem xét gần nhất và sự kiện kích hoạt cập nhật.
-- Liên kết thay thế khi mẫu bị rút khỏi sử dụng.
+- Content owner and version.
+- Applicable stacks, data classes, and architectural scope.
+- Preconditions, limits, and escalation triggers.
+- Scoped verified code/test examples.
+- Last review date and update triggers.
+- Replacement links upon deprecation.
 
-Champion có thể đề xuất cải tiến từ kinh nghiệm sản phẩm. Policy và mẫu chuẩn cần đi qua quyền review/phê duyệt tương ứng trước khi được coi là nguồn có thẩm quyền.
+Champions can propose updates from product experience. Authoritative policies and standard patterns must pass matching review/approval privileges first.
 
-Chia sẻ kiến thức nên dùng ví dụ tổng hợp hoặc đã được lọc. Không đưa token thật, dữ liệu khách hàng hoặc chi tiết sự cố đang hạn chế truy cập vào một buổi chia sẻ rộng.
+Knowledge sharing uses synthetic or sanitized examples. Never paste live tokens, customer data, or restricted incident details into broad sessions.
 
-### 10.2. Mạng lưới hỗ trợ giúp giảm điểm phụ thuộc
+### 10.2. Support networks reduce single points of failure
 
-Tổ chức có thể kết hợp đầu mối gần đội với nhóm chuyên môn theo API, frontend, nền tảng hoặc các lĩnh vực khác. Cách tổ chức cần bảo đảm mỗi vấn đề vẫn có người nhận và owner rõ.
+Organizations can pair embedded contacts with specialist guilds across APIs, frontend, platforms, or other domains. Keep ownership and intake clear for every issue.
 
-OWASP lưu ý phải chuẩn bị cho thay đổi nhân sự và tránh phụ thuộc quá lớn vào các cá nhân chủ chốt. [OWASP: Anticipate personnel changes](https://securitychampions.owasp.org/principles/10_Anticipate_personnel_changes/)
+OWASP notes preparing for personnel turnover and avoiding over-reliance on key individuals. [OWASP: Anticipate personnel changes](https://securitychampions.owasp.org/principles/10_Anticipate_personnel_changes/)
 
-Có thể duy trì mentor, giờ hỗ trợ và kho câu hỏi có thể tìm kiếm. Việc đặt một người dự phòng trên danh sách chỉ có ý nghĩa khi người đó có thời gian, năng lực và quyền truy cập cần thiết.
+Maintain mentors, office hours, and searchable Q&A archives. Naming a backup on paper only works when that backup holds the time, competence, and access needed.
 
-### 10.3. Hợp đồng bàn giao
+### 10.3. Handoff contract
 
-Khi champion nghỉ dài ngày, chuyển đội hoặc rời chương trình, cần:
+When a champion takes extended leave, transfers teams, or exits the program:
 
-1. Xác định việc đang mở, nghĩa vụ đến hạn và vấn đề chưa quyết định.
-2. Gán người nhận theo phạm vi và xác nhận họ đã tiếp nhận.
-3. Kiểm tra quyền truy cập hồ sơ và kênh hỗ trợ.
-4. Cập nhật coverage, đầu mối và cơ chế chuyển cấp.
-5. Xử lý quyền thuộc chương trình không còn cần theo policy, giữ quyền công việc khác theo vai trò tương ứng.
-6. Giữ lịch sử người đã tham gia/quyết định tại thời điểm trước đó.
+1. Inventory open work, upcoming obligations, and unresolved items.
+2. Assign scoped successors and confirm active intake.
+3. Audit access rights to records and support channels.
+4. Update coverage catalogs, contacts, and escalation routes.
+5. Adjust now-unneeded program privileges per policy while keeping regular job access intact.
+6. Preserve historical records of prior participants/decisions.
 
-Không chuyển private key, token hay mật khẩu bằng tài liệu bàn giao. Dùng cơ chế quản lý truy cập và credential của tổ chức.
+Never pass private keys, tokens, or passwords inside handoff docs. Use organizational access and credential management.
 
-Người kế nhiệm cần hiểu được bằng chứng và lý do, không chỉ nhận danh sách ticket. Một quyết định quá khứ phải được đánh giá lại nếu scope hoặc điều kiện đã thay đổi.
+Successors must grasp evidence and rationale rather than inheriting raw ticket lists. Past decisions require re-evaluation if scope or preconditions shifted.
 
-### 10.4. Khi không có người đủ năng lực
+### 10.4. When qualified staff are unavailable
 
-Ghi rõ khoảng trống coverage và chuyển công việc cần chuyên môn tới nhóm hỗ trợ được cấp. Manager/chủ chương trình quyết định bổ sung nguồn lực hoặc điều chỉnh kế hoạch.
+Document the coverage gap and route specialist-needing work to authorized support desks. Managers/program leads decide staffing or schedule adjustments.
 
-Các thay đổi theo luồng chuẩn vẫn có thể tiếp tục nếu đáp ứng điều kiện và gate hiện hành. Thay đổi cần chuyên gia chưa được thay thế bằng một checkbox “champion unavailable”.
+Standard-flow changes can proceed if meeting active conditions and gates. Specialist-required changes cannot be bypassed via a "champion unavailable" checkbox.
 
-Không coi champion là người trực sự cố mặc định. Nếu có nhiệm vụ trực, lịch, quyền, hỗ trợ và khả năng thay ca phải được quy định riêng.
+Never treat champions as default incident on-call responders. Any on-call duties require separate schedules, privileges, support, and rotation coverage.
 
-## 11. Kế hoạch kiểm chứng chương trình
+## 11. Program verification plan
 
-Đây là các tình huống đánh giá quy trình và quyền hạn, không phải những test phần mềm tự chứng minh mức an toàn của sản phẩm.
+These scenarios evaluate process and privilege controls, not software tests proving product security on their own.
 
-| Ca | Thiết lập hoặc tình huống | Kết quả chấp nhận |
-|---|---|---|
-| T01 | Một tính năng mới thay đổi tenant isolation | Có phân loại, yêu cầu, owner và đường review phù hợp trước gate cần thiết |
-| T02 | Ứng viên đang học nhận câu hỏi ngoài scope | Có mentor/chuyên gia tiếp nhận; không tạo quyết định vượt mandate |
-| T03 | Champion chính nghỉ phép khi có thay đổi rủi ro cao | Người dự phòng đủ điều kiện tiếp nhận; evidence không bị mất |
-| T04 | Người có nhãn champion thử bỏ gate hoặc tự duyệt ngoại lệ ngoài quyền | Kiểm soát quyền từ chối; không tự tăng quyền vì tên vai trò |
-| T05 | Finding được đề nghị đóng chỉ vì đã chuyển cho đội khác | Vẫn có owner và trạng thái đúng; chưa đóng nếu thiếu tiêu chí hoàn tất |
-| T06 | Một ngoại lệ đã hết hạn hoặc khác sản phẩm | Không được áp dụng; cần quyết định mới nếu policy cho phép |
-| T07 | Mẫu chuẩn được dùng cho kiến trúc ngoài scope | Nhận diện sai lệch và chuyển cấp; không kế thừa kết luận vô điều kiện |
-| T08 | Có dấu hiệu dữ liệu đang bị truy cập trái phép | Đi vào kênh ứng phó sự cố, không chờ lịch hỗ trợ thông thường |
-| T09 | Evidence có token hoặc dữ liệu nhạy cảm | Được hạn chế/lọc theo policy; không sao chép vào kênh chia sẻ rộng |
-| T10 | Đầu mối có tên nhưng không có thời gian hoặc quyền hồ sơ | Coverage được đánh dấu thiếu điều kiện, không báo như đã bao phủ hiệu lực |
-| T11 | Người báo finding liên hệ kênh bảo mật khi champion vắng | Kênh tiếp nhận hoạt động; không yêu cầu đợi riêng champion |
-| T12 | Có đề nghị hạ phân loại thay đổi để tránh review | Cần đúng quyền và lý do, có lịch sử; không bỏ điều kiện âm thầm |
-| T13 | Yêu cầu “an toàn” thiếu tiêu chí đo được được đưa vào review | Được làm rõ phạm vi, hành vi lỗi và acceptance criteria |
-| T14 | Test chỉ dùng admin và bỏ ca sai tenant | Hồ sơ không được coi đủ cho yêu cầu phân quyền liên quan |
-| T15 | Champion chuyển đội | Việc mở có người nhận, coverage/quyền được cập nhật, giữ lịch sử |
-| T16 | Kết quả đào tạo tốt nhưng hồ sơ thực tế thiếu bằng chứng | Ghi nhận khoảng trống năng lực/quy trình; không dùng chứng chỉ thay evidence |
+| Case | Setup or scenario | Acceptance outcome |
+| --- | --- | --- |
+| T01 | New feature changes tenant isolation | Properly classified, specified, owned, and reviewed before required gates |
+| T02 | Trainee receives out-of-scope question | Mentor/specialist picks up; zero decisions beyond mandate |
+| T03 | Primary champion on leave during high-risk change | Qualified backup steps in; zero lost evidence |
+| T04 | Champion-labeled user tries skipping gate or approving out-of-scope exception | Access control denies; role title confers zero privilege escalation |
+| T05 | Finding proposed for closure merely because reassigned to another team | Retains owner and true state; stays open without completion proof |
+| T06 | Expired or wrong-product exception | Rejected; requires new decision if policy permits |
+| T07 | Standard pattern applied to out-of-scope architecture | Deviation spotted and escalated; conclusions not inherited blindly |
+| T08 | Signs of unauthorized data access | Enters incident channel immediately without waiting on routine support |
+| T09 | Evidence contains tokens or sensitive data | Restricted/filtered per policy; never copied into broad channels |
+| T10 | Named contact lacks time or record access | Coverage flagged lacking conditions rather than reported effective |
+| T11 | Reporter contacts security channel while champion is away | Intake operates normally without gating exclusively on champion |
+| T12 | Request to downgrade change classification to dodge review | Demands right authority and rationale with history; no silent drops |
+| T13 | Vague "secure" requirement lacking measurable criteria enters review | Scope, error behavior, and acceptance criteria clarified |
+| T14 | Tests use only admin and skip wrong-tenant cases | Record rejected as sufficient for related authz requirements |
+| T15 | Champion transfers teams | Open work reassigned, coverage/access updated, history retained |
+| T16 | High training scores yet real records lack evidence | Competence/process gap recorded; certificates never replace evidence |
 
-### 11.1. Ví dụ Given–When–Then
+### 11.1. Given–When–Then example
 
 ```gherkin
-Given thay đổi chia sẻ tài liệu được phân loại rủi ro cao
-And champion chính đang vắng
-And đầu mối dự phòng có năng lực và quyền hỗ trợ đúng phạm vi
-And ca kiểm thử thu hồi trên instance mất kết nối còn thiếu
-When đội đề nghị phát hành tính năng
-Then đầu mối dự phòng tiếp nhận hồ sơ và nêu rõ evidence còn thiếu
-And không tự đánh dấu yêu cầu thu hồi là đạt
-And quyết định phát hành đi theo gate và thẩm quyền hiện hành
-And lịch sử thể hiện người nhận, phần chưa giải quyết và hành động tiếp theo
+Given the document-sharing change is classified high risk
+And the primary champion is absent
+And a backup contact holds matching scope competence and access
+And revocation tests on disconnected instances remain missing
+When the team proposes releasing the feature
+Then the backup takes the record and flags missing evidence
+And never marks the revocation requirement passed
+And release decisions follow active gates and authorities
+And history captures assignee, unresolved items, and next steps
 ```
 
-Ca dương cần chứng minh sau khi các điều kiện thực sự được đáp ứng, release không bị giữ chỉ vì thiếu tên của champion chính. Quy trình phải dựa vào quyền và bằng chứng được chấp nhận.
+Positive cases prove that once conditions genuinely pass, releases are not stalled merely because the primary champion's name is absent. Processes must rely on verified authority and accepted evidence.
 
-### 11.2. Điều đánh giá này không chứng minh
+### 11.2. What this evaluation does not prove
 
-Một chương trình có đủ charter, đầu mối và hồ sơ vẫn cần kiểm chứng sản phẩm. Ví dụ, T14 chỉ kiểm tra quy trình nhận diện thiếu test; tính đúng của tenant isolation còn cần những phép thử và review kỹ thuật thực tế.
+A program complete with charters, contacts, and records still requires product verification. For example, T14 tests only that processes catch missing tests; actual tenant-isolation soundness still needs real technical tests and reviews.
 
-Tương tự, có kênh chuyển cấp không chứng minh chuyên gia luôn đáp ứng capacity. Cần theo dõi thời gian chờ và điều chỉnh nguồn lực khi hợp đồng hỗ trợ không được đáp ứng.
+Likewise, having an escalation channel does not prove specialists always have capacity. Monitor wait times and rebalance staffing when support SLAs miss targets.
 
-## 12. Bài tập: chuyển vai trò danh nghĩa thành cơ chế có bằng chứng
+## 12. Exercise: turning a nominal title into an evidenced mechanism
 
-Một đội chỉ định một senior developer làm security champion. Mọi ticket bảo mật đều gán cho người đó, không dành thời gian, không có người dự phòng và policy nói “champion xác nhận là release được”.
+A team appoints a senior developer as security champion. Every security ticket goes to that person, with zero allocated hours, no backup, and a policy saying "champion sign-off allows release."
 
-Đội sắp phát hành public link cho tài liệu đa tenant. Test chỉ dùng admin; log đang ghi URL đầy đủ; cơ chế thu hồi còn phụ thuộc cache chưa có cận thời gian.
+The team is about to ship multi-tenant public document links. Tests use only admin accounts; logs print full URLs; revocation relies on an unbounded cache.
 
-Hãy viết lại đề xuất gồm:
+Rewrite the proposal covering:
 
-1. Charter của champion: scope, mandate, thời gian, hỗ trợ và điều kiện chuyển cấp.
-2. Phân công cho technical owner, verification owner, risk owner và release owner.
-3. Yêu cầu sản phẩm về quyền chia sẻ, tenant, hiệu lực, logging và phục hồi.
-4. Evidence bắt buộc trước phát hành, gồm ca bị từ chối và ca lỗi.
-5. Quy trình finding/ngoại lệ, kênh sự cố và đầu mối khi vắng mặt.
-6. Cách đo coverage thực tế, chất lượng hồ sơ và khả năng bàn giao.
+1. Champion charter: scope, mandate, time, support, and escalation triggers.
+2. Assignments for technical owner, verification owner, risk owner, and release owner.
+3. Product requirements for sharing permissions, tenants, expiration, logging, and recovery.
+4. Mandatory pre-release evidence, including denied and error cases.
+5. Finding/exception workflows, incident channels, and absence coverage.
+6. How to measure effective coverage, record quality, and handoff readiness.
 
-Một chuỗi truy vết mẫu:
+Sample traceability chain:
 
-| Mắt xích | Nội dung |
-|---|---|
-| Mục tiêu | Chia sẻ đúng quyền và có thể thu hồi trong phạm vi cam kết |
-| Rủi ro sản phẩm | Sai tenant, link tồn tại quá hạn hoặc lộ credential qua log |
-| Yêu cầu sản phẩm | SEC-SHARE-01 đến SEC-SHARE-04 |
-| Yêu cầu chương trình | CHP-01, CHP-06, CHP-07 và CHP-11 |
-| Đóng góp champion | Làm rõ yêu cầu, nhận diện khoảng trống và nối đúng owner/chuyên gia |
-| Evidence | Quyết định kiến trúc, test quyền/thu hồi, kiểm tra log và trạng thái gate |
-| Bài học dùng lại | Mẫu review public link cùng giới hạn áp dụng và owner nội dung |
+| Link | Content |
+| --- | --- |
+| Objective | Authorized sharing revocable within committed window |
+| Product risks | Wrong tenant, links outliving expiry, or credentials leaked in logs |
+| Product requirements | SEC-SHARE-01 through SEC-SHARE-04 |
+| Program requirements | CHP-01, CHP-06, CHP-07, and CHP-11 |
+| Champion contribution | Clarified requirements, flagged gaps, and connected right owners/specialists |
+| Evidence | Architecture decisions, permission/revocation tests, log checks, and gate status |
+| Reusable lesson | Public-link review template with applicability bounds and content owner |
 
-Sản phẩm cần đạt là cơ chế cộng tác có thể kiểm chứng: ai giúp đội làm rõ rủi ro, ai quyết định điều gì, điều kiện nào phải được thực hiện và bằng chứng nào cho thấy phần mềm đáp ứng yêu cầu.
+The target deliverable is a verifiable collaboration mechanism: who helps teams clarify risks, who decides what, which conditions must execute, and what evidence demonstrates software meets requirements.

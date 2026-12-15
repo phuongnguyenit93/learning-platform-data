@@ -1,207 +1,207 @@
-# Application elevation trong Endpoint PAM
+# Application elevation in Endpoint PAM
 
-## 1. Bài toán: tác vụ cần quyền cao, người dùng không cần quyền quản trị thường trực
+## 1. The problem: tasks require high privileges, users do not need standing admin
 
-Một kỹ sư hỗ trợ cần cài bản cập nhật của phần mềm đo đạc trên máy trạm. Tài khoản làm việc hằng ngày của họ là tài khoản tiêu chuẩn. Trình cập nhật phải ghi vào thư mục cài đặt được bảo vệ và thay đổi một dịch vụ cục bộ, nên tác vụ không chạy được với quyền hiện tại.
+A support engineer needs to install an update for measurement software on a workstation. Their daily work account is a standard user account. The updater must write to a protected installation directory and modify a local service, so the task cannot run under current privileges.
 
-Nếu thêm kỹ sư vào nhóm quản trị viên cục bộ, tổ chức đã cấp quyền rộng hơn yêu cầu: từ việc cập nhật một ứng dụng thành khả năng thay đổi nhiều thành phần của máy. Nếu chia sẻ mật khẩu quản trị để người dùng tự nhập, tổ chức lại phải giải quyết vấn đề lộ credential, luân chuyển mật khẩu và truy trách nhiệm.
+If the engineer is added to the local administrators group, the organization grants broader privileges than required: turning updating a single application into the ability to change many components of the machine. If an administrative password is shared for the user to enter manually, the organization then has to solve credential exposure, password rotation, and accountability.
 
-**Application elevation** là cơ chế cho phép một ứng dụng hoặc một lần thực thi được xác định chạy với quyền cao hơn quyền thông thường, theo chính sách được kiểm soát. Trong Endpoint PAM, mục tiêu là cấp đủ quyền cho tác vụ được phép, trong thời gian và phạm vi phù hợp, đồng thời giữ tài khoản làm việc hằng ngày ở quyền tiêu chuẩn.
+**Application elevation** is a mechanism that allows an identified application or a specific execution to run with higher privileges than normal, under controlled policy. In Endpoint PAM, the goal is to grant enough privileges for an authorized task, for an appropriate duration and scope, while keeping the daily work account at standard privileges.
 
-Điểm phải nhớ: hệ điều hành trao quyền cho tiến trình, không hiểu ý định kinh doanh của người bấm nút. Chính sách “cho ứng dụng này chạy nâng quyền” chỉ an toàn khi tổ chức biết ứng dụng có thể làm gì, nhận đầu vào nào và tạo ra những tiến trình nào.
+A key point to remember: the operating system grants privileges to a process; it does not understand the business intent of the person clicking the button. A policy stating "allow this application to run elevated" is only safe when the organization knows what the application can do, what inputs it accepts, and what processes it spawns.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nâng quyền theo ứng dụng với cấp quyền quản trị thường trực hoặc chỉ hiện hộp thoại xác nhận.
-- Xác định một ứng dụng bằng nhiều thuộc tính tin cậy thay vì chỉ dựa vào tên hoặc đường dẫn.
-- Thiết kế chính sách cho ứng dụng, tham số, nguồn khởi chạy và tiến trình con.
-- Xử lý các đường vòng như script, plugin, DLL, tệp cấu hình và trình cập nhật.
-- Xây dựng quy trình yêu cầu, phê duyệt, thực thi, ghi nhận và thu hồi quyền nâng cao.
+- Distinguish application-based elevation from standing administrative privileges or merely displaying a confirmation prompt.
+- Identify an application using multiple trust attributes rather than relying only on name or path.
+- Design policies for applications, parameters, launch sources, and child processes.
+- Address bypass vectors such as scripts, plugins, DLLs, configuration files, and updaters.
+- Build workflows for requesting, approving, executing, logging, and revoking elevated privileges.
 
-## 2. Application elevation nằm ở đâu trong PAM?
+## 2. Where does application elevation fit in PAM?
 
-PAM quản lý quyền đặc biệt đối với tài khoản, dịch vụ và hạ tầng nhạy cảm. Endpoint PAM áp dụng tư duy đó cho máy trạm hoặc máy chủ đầu cuối: giảm quyền quản trị thường trực, kiểm soát thao tác cần đặc quyền và ghi bằng chứng đủ để điều tra.
+PAM manages special privileges for sensitive accounts, services, and infrastructure. Endpoint PAM applies that mindset to workstations or endpoint servers: reducing standing administrative privileges, controlling operations requiring privilege, and recording sufficient evidence for investigation.
 
-Application elevation là một công cụ để thực hiện least privilege, nhưng không tự tạo ra least privilege. Nếu chính sách cho phép nâng quyền mọi trình thông dịch lệnh, phạm vi thực tế có thể gần với cấp quyền quản trị đầy đủ.
+Application elevation is a tool for implementing least privilege, but it does not create least privilege by itself. If a policy allows elevating any command interpreter, the effective scope can approach full administrative privileges.
 
-| Cơ chế | Đối tượng được cấp thêm quyền | Câu hỏi cần kiểm soát |
+| Mechanism | Subject granted extra privileges | Control questions to ask |
 |---|---|---|
-| Thành viên nhóm quản trị cục bộ | Tài khoản và các phiên/tiến trình sử dụng quyền đó | Vì sao người này cần quyền rộng và kéo dài như vậy? |
-| JIT cho vai trò quản trị cục bộ | Tài khoản hoặc phiên trong một khoảng thời gian | Trong cửa sổ JIT, những tác vụ nào còn có thể thực hiện? |
-| Application elevation | Một tiến trình hoặc một cây thực thi theo chính sách | Binary nào, đầu vào nào, tiến trình con nào được phép? |
-| Broker thực hiện tác vụ hẹp | Thành phần đặc quyền thực hiện một thao tác được định nghĩa | Ai được yêu cầu, trên tài nguyên nào, với tham số nào? |
-| Vault credential | Bí mật dùng để xác thực hoặc chạy tác vụ | Credential được cung cấp, sử dụng và luân chuyển ra sao? |
+| Local administrators group membership | Account and sessions/processes using those privileges | Why does this person need privileges so broad and long-lived? |
+| JIT for local admin role | Account or session for a period of time | Within the JIT window, what other tasks can be performed? |
+| Application elevation | A process or execution tree under policy | Which binary, which inputs, and which child processes are allowed? |
+| Broker executing narrow tasks | Privileged component performing a defined operation | Who may request it, on which resources, and with which parameters? |
+| Credential vault | Secret used to authenticate or run tasks | How is the credential supplied, used, and rotated? |
 
-Các cơ chế có thể kết hợp. Chẳng hạn, hệ thống chỉ cho kỹ sư hỗ trợ yêu cầu nâng quyền trình cập nhật trong ca trực; broker thực thi mà không cung cấp mật khẩu quản trị cho kỹ sư; mọi lần thực thi được liên kết với yêu cầu hỗ trợ.
+Mechanisms can be combined. For instance, the system only allows support engineers to request elevation for the updater during their shift; a broker executes it without revealing the admin password to the engineer; every execution is linked to a support ticket.
 
-Tuy nhiên, không phải giải pháp nào cũng có broker, chế độ chạy không lộ credential, giới hạn tham số hoặc khả năng kiểm soát tiến trình con. Khi thiết kế, phải phân biệt **yêu cầu kiểm soát** với **khả năng thực tế của sản phẩm và hệ điều hành**.
+However, not every solution includes a broker, credential-less execution mode, parameter restrictions, or child-process control. When designing, distinguish **control requirements** from **actual capabilities of the product and operating system**.
 
-## 3. Mô hình quyền: danh tính, tiến trình và tài nguyên
+## 3. Privilege model: identity, process, and resource
 
-Một quyết định nâng quyền có ít nhất ba chủ thể cần tách rõ:
+An elevation decision has at least three distinct entities to separate:
 
-1. **Người yêu cầu**: người đăng nhập, danh tính doanh nghiệp, nhóm nghiệp vụ và trạng thái xác thực của họ.
-2. **Danh tính/ngữ cảnh thực thi**: tài khoản, token hoặc tập quyền mà tiến trình thực sự sử dụng.
-3. **Tiến trình và tài nguyên đích**: chương trình được chạy, hành động được yêu cầu và tài nguyên bị thay đổi.
+1. **Requester**: the logged-on user, enterprise identity, business group, and authentication state.
+2. **Execution identity/context**: the account, token, or privilege set the process actually uses.
+3. **Process and target resource**: the program executed, the action requested, and the resource modified.
 
-Người yêu cầu và danh tính thực thi có thể khác nhau. Một tiến trình do dịch vụ quản lý tạo ra không nhất thiết chạy dưới danh tính người đang ngồi trước màn hình. Vì vậy, log chỉ ghi tài khoản thực thi là chưa đủ để truy trách nhiệm.
+The requester and the execution identity may differ. A process spawned by a management service does not necessarily run under the identity of the person sitting in front of the screen. Therefore, logs recording only the execution account are insufficient for accountability.
 
-Trên Windows, một hộp thoại UAC không tương đương một hệ thống chính sách Endpoint PAM. Tùy loại tài khoản và cấu hình, trải nghiệm có thể là xác nhận nâng quyền hoặc yêu cầu credential. Bản thân việc người dùng chấp nhận hộp thoại không chứng minh rằng ứng dụng, tham số và mục đích đã được tổ chức phê duyệt.
+On Windows, a UAC dialog is not equivalent to an Endpoint PAM policy system. Depending on account type and configuration, the experience may be an elevation consent prompt or a credential prompt. A user accepting a dialog does not by itself prove the application, parameters, and purpose were approved by the organization.
 
-Tương tự, “chạy với quyền quản trị cục bộ” không tự cấp mọi quyền trên cơ sở dữ liệu, dịch vụ đám mây hay tài nguyên mạng. Quyền truy cập từ xa còn phụ thuộc danh tính thực thi, credential sẵn có, cơ chế xác thực và chính sách của tài nguyên đích. Dù vậy, quyền cục bộ cao có thể làm tăng khả năng tiếp cận dữ liệu hoặc bí mật trên endpoint; không được xem đó là rủi ro chỉ giới hạn ở một cửa sổ ứng dụng.
+Similarly, "running with local administrative privileges" does not automatically grant all permissions on databases, cloud services, or network resources. Remote access also depends on execution identity, available credentials, authentication mechanisms, and target resource policies. Even so, high local privileges can increase access to data or secrets on the endpoint; it must not be viewed as a risk confined to a single application window.
 
-### 3.1. Nâng quyền ứng dụng không phải sandbox
+### 3.1. Application elevation is not a sandbox
 
-Nếu một trình chỉnh sửa văn bản chạy với quyền cao và cho phép mở, sửa, lưu tệp tùy ý, người dùng có thể tác động đến nhiều tệp được bảo vệ. Việc giao diện chỉ có vài nút không làm giảm quyền của tiến trình.
+If a text editor runs with high privileges and allows opening, editing, and saving arbitrary files, the user can affect many protected files. Having only a few buttons in the UI does not reduce the process's privileges.
 
-Nếu một ứng dụng cho phép tải plugin hoặc gọi chương trình ngoài, mã được tải hay chương trình được gọi có thể sử dụng ngữ cảnh đặc quyền, tùy cách tạo tiến trình và thực thi. Phải kiểm tra hành vi thực tế thay vì suy ra từ giao diện.
+If an application allows loading plugins or invoking external programs, the loaded code or invoked program may use the privileged context depending on how processes and execution are created. Actual behavior must be tested rather than inferred from the UI.
 
-Do đó, phạm vi quyền hiệu lực được quyết định bởi tổ hợp:
+Thus, effective privilege scope is determined by the combination:
 
-> Quyền tiến trình + chức năng có thể gọi + đầu vào có thể kiểm soát + mã phụ thuộc + hành vi tạo tiến trình con.
+> Process privileges + callable functions + controllable inputs + dependent code + child-process creation behavior.
 
-Tổ chức càng khó thu hẹp tổ hợp này, càng nên xem xét một broker chỉ làm tác vụ cụ thể, gói triển khai được quản trị hoặc một quy trình hỗ trợ khác.
+The harder it is for an organization to narrow this combination, the more it should consider a single-task broker, managed deployment packages, or a different support workflow.
 
-## 4. Luồng yêu cầu và thực thi
+## 4. Request and execution flow
 
-Một luồng tham khảo cho việc cập nhật ứng dụng nội bộ:
+A reference flow for updating an internal application:
 
 ```mermaid
 sequenceDiagram
-    actor User as Kỹ sư hỗ trợ
-    participant Agent as Agent Endpoint PAM
-    participant Policy as Bộ quyết định chính sách
-    participant Approver as Người phê duyệt
-    participant Broker as Thành phần thực thi đặc quyền
-    participant Audit as Kho bằng chứng
-    User->>Agent: Yêu cầu chạy trình cập nhật và cung cấp lý do
-    Agent->>Policy: Danh tính, thiết bị, ứng dụng, tham số, ngữ cảnh
-    Policy->>Policy: Kiểm tra chính sách và điều kiện
-    alt Cần phê duyệt
-        Policy->>Approver: Yêu cầu gắn với ứng dụng và tác vụ cụ thể
-        Approver-->>Policy: Chấp thuận có thời hạn hoặc từ chối
+    actor User as Support engineer
+    participant Agent as Endpoint PAM Agent
+    participant Policy as Policy decision engine
+    participant Approver as Approver
+    participant Broker as Privileged execution component
+    participant Audit as Evidence store
+    User->>Agent: Request to run updater and provide reason
+    Agent->>Policy: Identity, device, application, parameters, context
+    Policy->>Policy: Evaluate policy and conditions
+    alt Approval required
+        Policy->>Approver: Request bound to specific application and task
+        Approver-->>Policy: Time-bound approval or denial
     end
-    alt Được phép
-        Policy-->>Agent: Quyết định và phạm vi cho phép
-        Agent->>Broker: Yêu cầu thực thi ràng buộc theo quyết định
-        Broker->>Broker: Xác minh lại đối tượng trước khi chạy
-        Broker->>Audit: Ghi bằng chứng bắt đầu thực thi
-        Broker-->>User: Chạy tác vụ trong ngữ cảnh được phép
-        Broker->>Audit: Kết quả và thay đổi được quan sát
-    else Không được phép
-        Policy-->>Agent: Từ chối kèm mã nguyên nhân
-        Agent-->>User: Thông báo và hướng xử lý
-        Agent->>Audit: Ghi sự kiện từ chối
+    alt Allowed
+        Policy-->>Agent: Decision and allowed scope
+        Agent->>Broker: Execution request bound to decision
+        Broker->>Broker: Re-verify target before running
+        Broker->>Audit: Record execution start evidence
+        Broker-->>User: Run task in allowed context
+        Broker->>Audit: Outcome and observed changes
+    else Denied
+        Policy-->>Agent: Deny with reason code
+        Agent-->>User: Notification and guidance
+        Agent->>Audit: Record denial event
     end
 ```
 
-Đây là mô hình chức năng, không phải sơ đồ triển khai bắt buộc của một sản phẩm. Bộ quyết định và broker có thể được tổ chức khác nhau, nhưng cần giữ các nguyên tắc:
+This is a functional model, not a mandatory deployment diagram for a specific product. The decision engine and broker may be organized differently, but the following principles should be maintained:
 
-- Yêu cầu phải được ràng buộc với đối tượng sẽ chạy, không chỉ với một chuỗi tên hiển thị.
-- Phê duyệt phải gắn với phạm vi cụ thể; một phiếu hỗ trợ hợp lệ không cho phép mọi ứng dụng.
-- Cần kiểm tra lại tại thời điểm thực thi để giảm nguy cơ đổi tệp sau lúc đánh giá.
-- Ghi nhận quyết định cho phép chưa chứng minh tiến trình đã chạy hoặc tác vụ đã thành công.
+- The request must be bound to the object that will run, not just a display name string.
+- Approval must be tied to a specific scope; one valid support ticket does not authorize every application.
+- Re-verification at execution time is required to reduce the risk of file substitution after evaluation.
+- Recording an allow decision does not prove the process ran or the task succeeded.
 
-## 5. Nhận diện ứng dụng: tên tệp chỉ là điểm bắt đầu
+## 5. Identifying applications: file name is only the starting point
 
-Giả sử tổ chức muốn cho phép `DeviceUpdater.exe`. Chính sách chỉ so khớp tên này có thể cho phép một tệp hoàn toàn khác được đổi tên. Chính sách chỉ so khớp đường dẫn cũng có thể gặp vấn đề nếu người dùng ghi được vào thư mục đó.
+Suppose an organization wants to allow `DeviceUpdater.exe`. A policy matching only this name could allow a completely different file that was renamed. A policy matching only path could also have issues if users can write to that directory.
 
-### 5.1. Các thuộc tính thường phải xét
+### 5.1. Attributes that usually need consideration
 
-| Thuộc tính | Giá trị kiểm soát | Giới hạn cần nhớ |
+| Attribute | Control value | Limitations to remember |
 |---|---|---|
-| Hash nội dung | Ràng buộc với một phiên bản tệp cụ thể | Thay đổi tệp hợp lệ cũng làm đổi hash; cần quy trình cập nhật |
-| Chữ ký và nhà phát hành | Kiểm tra nguồn gốc và tính toàn vẹn theo cơ chế ký | Mã có chữ ký vẫn có thể có chức năng nguy hiểm hoặc lỗ hổng |
-| Sản phẩm/tên binary/phiên bản | Thu hẹp phạm vi của rule theo publisher | Metadata riêng lẻ không đủ chứng minh tính tin cậy |
-| Đường dẫn chuẩn hóa | Xác định vị trí triển khai mong đợi | Phải xét quyền ghi, liên kết và cách phân giải đường dẫn |
-| Nguồn gói cài đặt | Liên kết với kênh phân phối đã quản lý | Nhãn nguồn trong yêu cầu không thay thế xác minh gói thực tế |
-| Tham số và tài nguyên đích | Giới hạn hành động mà ứng dụng được phép làm | Phải hiểu cách ứng dụng phân tích và diễn giải đầu vào |
-| Tiến trình cha và chuỗi khởi chạy | Bổ sung ngữ cảnh thực thi | Tên tiến trình cha không phải bằng chứng duy nhất để cho phép |
+| Content hash | Binds to a specific file version | Legitimate file changes also change the hash; requires an update workflow |
+| Signature and publisher | Verifies origin and integrity under signing mechanism | Signed code can still have dangerous features or vulnerabilities |
+| Product/binary name/version | Narrows rule scope within a publisher | Metadata alone is insufficient to prove trustworthiness |
+| Normalized path | Identifies expected deployment location | Must consider write permissions, links, and path resolution |
+| Installer package source | Links to a managed distribution channel | Source labels in requests do not replace actual package verification |
+| Parameters and target resources | Limits actions the application may perform | Must understand how the application parses and interprets inputs |
+| Parent process and launch chain | Adds execution context | Parent process name is not sole proof to allow |
 
-Không có thuộc tính nào là câu trả lời cho mọi trường hợp. Một công cụ nhỏ ít thay đổi có thể phù hợp với rule theo hash. Một sản phẩm cập nhật thường xuyên có thể cần rule kết hợp publisher, sản phẩm, phiên bản đã kiểm thử và đường dẫn được bảo vệ.
+No single attribute is the answer for every case. A small tool that rarely changes may fit a hash rule. A frequently updated product may need a rule combining publisher, product, tested versions, and a protected path.
 
-Không nên dùng “mọi tệp có chữ ký của nhà cung cấp A”. Cùng nhà cung cấp có thể phát hành trình thông dịch, công cụ quản trị và tiện ích cho phép thực thi mã tùy ý. Cần ràng buộc đúng ứng dụng và đúng hành vi.
+Avoid using "any file signed by Vendor A." The same vendor may release interpreters, administrative tools, and utilities allowing arbitrary code execution. Bind to the exact application and exact behavior.
 
-### 5.2. Quyền ghi và chuỗi cung ứng mã thực thi
+### 5.2. Write permissions and the executable supply chain
 
-Kiểm tra thư mục chứa binary chưa đủ nếu ứng dụng tải DLL, script, plugin, tệp cấu hình hoặc gói cập nhật từ nơi người dùng có thể sửa. Một tệp thực thi được bảo vệ vẫn có thể nạp nội dung ít tin cậy hơn vào cùng tiến trình đặc quyền.
+Checking the directory containing the binary is not enough if the application loads DLLs, scripts, plugins, configuration files, or update packages from locations users can modify. A protected executable can still load less trusted content into the same privileged process.
 
-Khi đánh giá ứng dụng, cần trả lời:
+When assessing an application, answer:
 
-- Ai được sửa binary, thư mục cha và vị trí mà đường dẫn trỏ đến?
-- Ứng dụng tìm thư viện, plugin và cấu hình ở đâu?
-- Người dùng có điều khiển thư mục làm việc hoặc biến môi trường ảnh hưởng đến việc tìm mã không?
-- Gói cập nhật được kiểm tra tính toàn vẹn và nguồn gốc ở bước nào?
-- Có chức năng chọn một tệp script, một gói hoặc một chương trình tùy ý để chạy không?
+- Who can modify the binary, parent directories, and targets pointed to by paths?
+- Where does the application search for libraries, plugins, and configurations?
+- Can the user control the working directory or environment variables affecting code lookup?
+- At which step are update packages verified for integrity and origin?
+- Is there a feature to select an arbitrary script, package, or program to run?
 
-Nếu các câu trả lời cho thấy người dùng có thể đưa mã tùy ý vào tiến trình đặc quyền, rule nâng quyền phải được thiết kế lại. Chỉ thêm một dòng yêu cầu phê duyệt không giải quyết được ranh giới tin cậy đó.
+If the answers show that a user can introduce arbitrary code into the privileged process, the elevation rule must be redesigned. Simply adding an approval step does not resolve that trust boundary.
 
-## 6. Tham số, tệp đầu vào và nguy cơ thay đổi sau khi kiểm tra
+## 6. Parameters, input files, and post-check modification risks
 
-### 6.1. Cùng binary, hành động khác nhau
+### 6.1. Same binary, different actions
 
-Một trình cài đặt có thể hỗ trợ cả “cập nhật gói đã quản lý” và “chạy hành động từ gói do người dùng cung cấp”. Nếu rule chỉ nhận diện binary, cả hai hành động đều có thể được nâng quyền.
+An installer may support both "update managed package" and "run action from user-supplied package." If the rule only identifies the binary, both actions can be elevated.
 
-Vì vậy, chính sách nên mô tả hành động được phép bằng cấu trúc rõ ràng. Ví dụ: chỉ cho phép cập nhật sản phẩm `DeviceTool`, từ gói đã duyệt trong kho triển khai được bảo vệ, không nhận đường dẫn gói tùy ý từ thư mục tải xuống.
+Therefore, policy should describe allowed actions with clear structure. For example: only allow updating product `DeviceTool`, from an approved package in a protected deployment repository, without accepting arbitrary package paths from the downloads folder.
 
-Tránh coi việc so khớp chuỗi command line là đủ trong mọi tình huống. Dấu nháy, khoảng trắng, cách chuẩn hóa đường dẫn, tham số lặp lại, tệp phản hồi và thứ tự ưu tiên có thể làm ứng dụng hiểu đầu vào khác với bộ lọc chính sách. Bộ kiểm soát phải phù hợp với ngữ nghĩa của chương trình đích.
+Avoid treating command-line string matching as sufficient in all situations. Quotes, whitespace, path normalization, repeated parameters, response files, and precedence rules can cause the application to interpret inputs differently from the policy filter. Controls must match the semantics of the target program.
 
-Nếu sản phẩm PAM chỉ có bộ lọc tham số hạn chế, không nên giả định nó thực hiện một bộ phân tích cú pháp hoàn chỉnh. Có thể cần dùng gói triển khai cố định hoặc broker nhận các tham số đã định kiểu.
+If a PAM product only has limited parameter filtering, do not assume it performs full parsing. Fixed deployment packages or a broker accepting typed parameters may be needed.
 
-### 6.2. Ràng buộc phê duyệt với đối tượng thực tế
+### 6.2. Binding approval to the actual object
 
-Ví dụ, người dùng yêu cầu nâng quyền `C:\Deploy\DeviceUpdater.exe`, hệ thống kiểm tra hash rồi chờ người quản lý duyệt. Trong lúc chờ, tệp bị thay thế. Nếu thành phần thực thi chỉ mở lại đường dẫn và chạy mà không xác minh đối tượng, quyết định ban đầu không còn ràng buộc với mã sẽ chạy.
+For example, a user requests elevation for `C:\Deploy\DeviceUpdater.exe`, the system checks the hash, and waits for manager approval. While waiting, the file is replaced. If the execution component simply re-opens the path and runs without verifying the object, the initial decision no longer binds to the code being run.
 
-Đây là vấn đề **time-of-check/time-of-use**: đối tượng có thể thay đổi giữa lúc kiểm tra và lúc sử dụng. Kiểm tra lại hash trước khi chạy giúp giảm nguy cơ nhưng tự nó chưa bảo đảm xử lý hết mọi cuộc đua. Cơ chế bảo vệ cần phù hợp với hệ điều hành và sản phẩm: bảo vệ quyền ghi, quản lý vòng đời tệp/gói, xác minh sát thời điểm thực thi và sử dụng phương thức ràng buộc đối tượng đáng tin cậy khi được hỗ trợ.
+This is the **time-of-check/time-of-use** problem: an object can change between check time and use time. Re-checking the hash before running reduces risk, though by itself it does not guarantee eliminating all race conditions. Protection mechanisms must fit the OS and product: protecting write permissions, managing file/package lifecycle, verifying close to execution time, and using reliable object-binding methods when supported.
 
-Cần áp dụng cùng tư duy cho gói cài đặt, script và tệp đầu vào có thể thay đổi hành vi. Không chỉ bảo vệ tên đường dẫn trong biểu mẫu yêu cầu.
+Apply the same thinking to installer packages, scripts, and input files that can alter behavior. Do not protect only the path string in the request form.
 
-## 7. Tiến trình con, shell và thành phần mở rộng
+## 7. Child processes, shells, and extensions
 
-Nâng quyền cho một ứng dụng có thể mở rộng thành nâng quyền cho cả chuỗi thực thi nếu ứng dụng tạo tiến trình con trong ngữ cảnh đặc quyền. Tuy nhiên, không được mặc định mọi tiến trình con đều kế thừa cùng quyền hoặc sản phẩm PAM sẽ tự chặn chúng. Cần kiểm tra từng cơ chế khởi chạy và khả năng kiểm soát của giải pháp.
+Elevating one application can expand into elevating an entire execution chain if the application spawns child processes in the privileged context. However, do not assume every child process inherits the same privileges or that the PAM product will automatically block them. Test each launch mechanism and the solution's control capabilities.
 
-### 7.1. Những ứng dụng cần đánh giá kỹ
+### 7.1. Applications requiring careful evaluation
 
-- Shell và trình thông dịch có khả năng thực thi lệnh hoặc script tùy ý.
-- Trình chỉnh sửa hỗ trợ chạy tác vụ, terminal tích hợp hoặc plugin.
-- Trình quản lý tệp có chức năng mở chương trình ngoài.
-- Trình cài đặt cho phép chạy custom action từ gói do người dùng chọn.
-- Công cụ phát triển nhận mã nguồn, build script hoặc cấu hình từ dự án chưa tin cậy.
-- Công cụ quản trị có chức năng tải extension hoặc gọi tiện ích hệ thống.
+- Shells and interpreters capable of executing arbitrary commands or scripts.
+- Editors supporting task runners, integrated terminals, or plugins.
+- File managers with functionality to open external programs.
+- Installers allowing custom actions from user-selected packages.
+- Development tools taking source code, build scripts, or configurations from untrusted projects.
+- Administrative tools with functionality to load extensions or invoke system utilities.
 
-Các công cụ này không nhất thiết bị cấm trong mọi môi trường, nhưng phạm vi quyền của chúng thường rộng hơn tên tác vụ ban đầu. Một nhu cầu hợp lệ phải được chuyển thành rule có ranh giới thực thi và bằng chứng phù hợp.
+These tools are not necessarily prohibited in all environments, but their privilege scope is often broader than the initial task name. A legitimate need must be translated into a rule with clear execution boundaries and appropriate evidence.
 
-### 7.2. Kiểm soát cây tiến trình
+### 7.2. Controlling the process tree
 
-Một chính sách có thể yêu cầu ứng dụng chỉ được tạo một helper cụ thể từ vị trí được bảo vệ. Nếu helper cần đặc quyền riêng, phải xác định rõ nó được cho phép bởi rule nào. Nếu sản phẩm không thể giới hạn cây tiến trình ở mức cần thiết, phải coi đó là khoảng trống thiết kế.
+A policy may require the application to only spawn a specific helper from a protected location. If the helper needs its own privileges, clarify which rule permits it. If the product cannot restrict the process tree to the required level, treat that as a design gap.
 
-Ngăn khởi chạy một shell đã biết cũng chưa đủ để hạn chế mọi hành vi nguy hiểm. Ứng dụng có thể tự sửa tệp, nạp mã trong cùng tiến trình hoặc sử dụng một đường thực thi khác. Chính sách tiến trình con phải đi cùng đánh giá chức năng, đầu vào và phụ thuộc.
+Preventing launch of a known shell is also insufficient to restrict all dangerous behavior. An application can modify files itself, load code in-process, or use another execution path. Child-process policy must go hand in hand with assessing features, inputs, and dependencies.
 
-Trên máy có nhiều phiên đăng nhập, cần kiểm tra ứng dụng hiện giao diện ở phiên nào và ai có thể tương tác. Không để một quyết định của người A vô tình tạo cửa sổ đặc quyền mà người B có thể điều khiển.
+On machines with multiple logon sessions, check which session the application displays its UI in and who can interact with it. Do not allow Person A's decision to unintentionally create a privileged window controllable by Person B.
 
-## 8. Thiết kế chính sách theo tác vụ
+## 8. Task-based policy design
 
-Một rule tốt bắt đầu từ nhu cầu nghiệp vụ: “kỹ sư nhóm hỗ trợ thiết bị cập nhật phần mềm đo đạc đã được duyệt trên nhóm máy phòng thí nghiệm”. Sau đó mới chuyển nhu cầu thành điều kiện kỹ thuật.
+A good rule starts from a business need: "device support engineers update approved measurement software on lab workstations." Only then is the need translated into technical conditions.
 
-### 8.1. Các chiều cần xác định
+### 8.1. Dimensions to define
 
-| Chiều chính sách | Ví dụ yêu cầu |
+| Policy dimension | Requirement example |
 |---|---|
-| Người yêu cầu | Thành viên nhóm hỗ trợ thiết bị còn hiệu lực |
-| Endpoint | Máy thuộc nhóm phòng thí nghiệm, đáp ứng điều kiện quản lý đã định |
-| Ứng dụng | Binary và gói cập nhật đã duyệt, được nhận diện đủ chặt |
-| Hành động | Cập nhật đúng sản phẩm; không nhận mã hoặc gói tùy ý |
-| Ngữ cảnh | Có phiếu công việc, trong khoảng thời gian được phép |
-| Phê duyệt | Tự động cho tình huống rủi ro thấp, duyệt thủ công cho ngoại lệ đã định |
-| Phạm vi hiệu lực | Một lần chạy hoặc số lần hữu hạn, thời hạn rõ ràng |
-| Bằng chứng | Quyết định, thực thi, danh tính, phiên bản rule và kết quả |
-| Kết thúc | Xử lý hết hạn, tiến trình đang chạy và những thay đổi để lại |
+| Requester | Active member of the device support group |
+| Endpoint | Machine in lab group meeting defined management conditions |
+| Application | Approved binary and update package, tightly identified |
+| Action | Update exact product; reject arbitrary code or packages |
+| Context | Associated work ticket, within permitted time window |
+| Approval | Automatic for low-risk scenarios, manual approval for defined exceptions |
+| Validity scope | Single run or finite count, explicit expiration |
+| Evidence | Decision, execution, identity, rule version, and outcome |
+| Termination | Handling expiration, running processes, and residual changes |
 
-MFA hoặc xác thực lại có thể là điều kiện cho yêu cầu nhạy cảm. Nó củng cố niềm tin vào người yêu cầu, nhưng không chứng minh binary và đầu vào là an toàn.
+MFA or re-authentication can be a condition for sensitive requests. It strengthens confidence in the requester, but it does not prove the binary and inputs are safe.
 
-### 8.2. Ví dụ mô tả chính sách
+### 8.2. Policy specification example
 
-Khối dưới đây là **mã giả mô tả yêu cầu**, không phải cú pháp của một sản phẩm PAM và không thể dùng trực tiếp để triển khai:
+The block below is **pseudocode describing requirements**, not syntax for a PAM product, and cannot be used directly for deployment:
 
 ```yaml
 policy_id: lab-device-updater
@@ -231,90 +231,90 @@ evidence:
   protect_sensitive_arguments: true
 ```
 
-Giá trị `validity_minutes: 15` chỉ minh họa thời hạn cho phép khởi chạy. Hết thời hạn không có nghĩa một tiến trình đã chạy sẽ bị chấm dứt hoặc một dịch vụ đã cài sẽ bị gỡ. Cần định nghĩa ba vòng đời riêng:
+The `validity_minutes: 15` value only illustrates the allowed launch window. Expiration does not mean a running process will be terminated or an installed service removed. Three separate lifecycles must be defined:
 
-1. **Vòng đời quyết định**: quyết định còn được dùng để bắt đầu bao nhiêu lần và đến khi nào?
-2. **Vòng đời tiến trình**: tiến trình được chạy bao lâu; quá hạn thì cảnh báo, dừng có kiểm soát hay xử lý thế nào?
-3. **Vòng đời thay đổi**: tệp, dịch vụ, lịch tác vụ và cấu hình được tạo ra tồn tại bao lâu, thuộc ai và được quản lý tiếp ra sao?
+1. **Decision lifecycle**: how many times and until when can the decision be used to start?
+2. **Process lifecycle**: how long may the process run; if overdue, does it alert, gracefully stop, or handle otherwise?
+3. **Change lifecycle**: how long do created files, services, scheduled tasks, and configurations persist, who owns them, and how are they managed afterward?
 
-Không đặt tên một quyền cấp là “JIT” rồi giả định cả ba vòng đời đều được giải quyết.
+Do not label a grant "JIT" and assume all three lifecycles are resolved.
 
-## 9. Hai tình huống thiết kế
+## 9. Two design scenarios
 
-### 9.1. Cập nhật ứng dụng có thể chuẩn hóa
+### 9.1. Application updates that can be standardized
 
-**Yêu cầu:** nhóm hỗ trợ cần cập nhật phần mềm thiết bị, không cần sử dụng công cụ quản trị tương tác.
+**Requirement:** support team needs to update device software without using interactive administrative tools.
 
-**Phương án:** đóng gói bản cập nhật từ nguồn đã duyệt; triển khai gói vào vị trí được bảo vệ; rule chỉ cho phép đúng tác vụ cập nhật; kiểm tra helper, nguồn cấu hình và dịch vụ liên quan; liên kết mỗi lần chạy với phiếu công việc.
+**Approach:** package the update from an approved source; deploy the package into a protected location; rule permits only the exact update task; inspect helpers, configuration sources, and related services; link each run to a work ticket.
 
-**Bằng chứng cần có:** định danh gói, phiên bản trước/sau nếu công cụ thu thập được, người yêu cầu, endpoint, thời gian, revision chính sách, tiến trình thực thi và kết quả xác minh sau cập nhật.
+**Required evidence:** package identifier, before/after versions if the tool collects them, requester, endpoint, timestamp, policy revision, executing process, and post-update verification result.
 
-Mã thoát bằng không là một tín hiệu, không phải bằng chứng đầy đủ rằng máy đã ở trạng thái mong muốn. Có thể cần kiểm tra phiên bản ứng dụng hoặc trạng thái dịch vụ. Nếu hệ thống yêu cầu khởi động lại, trạng thái tác vụ phải thể hiện điều đó thay vì báo hoàn tất quá sớm.
+An exit code of zero is one signal, not complete proof that the machine is in the desired state. Checking application version or service status may be required. If the system requires a reboot, task status must reflect that rather than reporting completion prematurely.
 
-Nếu tổ chức có công cụ quản lý triển khai gói phù hợp, có thể sử dụng nó để xử lý cập nhật mà người dùng không cần trực tiếp nâng quyền. Application elevation không phải lựa chọn mặc định cho mọi yêu cầu cài đặt.
+If the organization has a suitable package deployment management tool, it can be used to handle updates without users directly requesting elevation. Application elevation is not the default choice for every installation request.
 
-### 9.2. Công cụ phát triển có đầu vào tùy ý
+### 9.2. Development tools with arbitrary input
 
-**Yêu cầu:** lập trình viên muốn chạy toàn bộ môi trường phát triển với quyền cao để một dự án sửa được cấu hình hệ thống.
+**Requirement:** developers want to run the entire development environment with high privileges so a project can modify system configuration.
 
-**Đánh giá:** môi trường phát triển có thể chạy build script, extension và terminal. Nội dung dự án là đầu vào có thể thực thi mã. Nâng quyền cả môi trường có thể trao quyền rộng cho mọi mã mà dự án hoặc extension đưa vào.
+**Assessment:** a development environment can run build scripts, extensions, and terminals. Project contents are code-executable input. Elevating the entire environment can grant broad privileges to any code brought in by the project or extensions.
 
-**Thiết kế lại tác vụ:** tách thao tác cần quyền cao thành hành động hẹp, chẳng hạn cập nhật một cấu hình đã định bằng broker kiểm tra giá trị và tài nguyên đích; giữ quá trình biên dịch và chạy mã dự án ở quyền tiêu chuẩn. Với thao tác không thể thu hẹp, có thể cần môi trường thử nghiệm được quản lý riêng và quy trình ngoại lệ có thời hạn.
+**Task redesign:** extract the privileged operation into a narrow action, such as updating a defined configuration via a broker that validates values and target resources; keep compiling and running project code at standard privileges. For operations that cannot be narrowed, a separately managed test environment and time-bound exception workflow may be needed.
 
-Điểm quyết định không phải chức danh người yêu cầu mà là phạm vi thực thi. Một công cụ đáng tin trong tay người dùng hợp lệ vẫn có thể chạy đầu vào chưa được kiểm soát.
+The decision point is not the requester's job title, but execution scope. A trusted tool in the hands of a legitimate user can still run uncontrolled input.
 
-## 10. Chế độ phê duyệt và ngoại lệ
+## 10. Approval modes and exceptions
 
-Có thể tổ chức các yêu cầu thành ba luồng:
+Requests can be organized into three flows:
 
-- **Tác vụ đã chuẩn hóa:** rule được chủ ứng dụng và đội endpoint duyệt trước; người dùng đủ điều kiện được thực thi trong phạm vi xác định.
-- **Tác vụ cần xem xét:** người duyệt nhận thông tin kỹ thuật đủ để đánh giá binary, đầu vào và tác động; phê duyệt cho một phạm vi và thời hạn cụ thể.
-- **Tác vụ bị từ chối:** có đường liên hệ hỗ trợ và mã nguyên nhân; không biến việc nhập lý do thành quyền tự phê duyệt.
+- **Standardized tasks:** rules pre-approved by application owners and endpoint team; eligible users execute within a defined scope.
+- **Tasks requiring review:** approvers receive enough technical information to assess binary, inputs, and impact; approval is granted for a specific scope and duration.
+- **Denied tasks:** provide a support contact path and reason code; do not turn entering a reason into self-approval.
 
-Một phê duyệt có giá trị cần cho người duyệt biết họ đang chấp thuận điều gì. Chỉ hiển thị “người dùng cần admin để làm việc” sẽ tạo quyết định khó kiểm chứng. Biểu mẫu nên thể hiện ứng dụng, tác vụ, thiết bị, nguồn gói và phạm vi quyền theo cách có thể hiểu được.
+A meaningful approval needs to show approvers what they are accepting. Displaying only "user needs admin to work" produces decisions that are hard to audit. The form should clearly show the application, task, device, package source, and privilege scope in an understandable way.
 
-Ngoại lệ phải có owner, lý do, thời hạn, tiêu chí đóng và lịch rà soát. Không biến rule theo hash tạm thời thành một rule publisher rộng chỉ vì bản cập nhật làm hash cũ không còn khớp.
+Exceptions must have an owner, reason, expiration, closure criteria, and review schedule. Do not turn a temporary hash rule into a broad publisher rule simply because an update makes the old hash no longer match.
 
-Nếu nền tảng cho phép nhiều rule cùng khớp, phải hiểu thứ tự ưu tiên và cách xử lý xung đột. Một rule hẹp không có ý nghĩa khi rule khác cho phép mọi ứng dụng trong cùng nhóm người dùng. Hành vi này cần được kiểm thử theo sản phẩm thực tế.
+If the platform allows multiple rules to match simultaneously, understand rule precedence and conflict handling. A narrow rule is meaningless when another rule permits all applications for the same user group. This behavior must be tested on the actual product.
 
-## 11. Mất kết nối, hết hạn và thu hồi
+## 11. Connectivity loss, expiration, and revocation
 
-### 11.1. Endpoint không liên lạc được với bộ điều khiển
+### 11.1. Endpoint cannot reach the controller
 
-Thiết kế phải xác định rõ tác vụ nào được dùng chính sách đã lưu cục bộ và tác vụ nào bắt buộc có phê duyệt trực tuyến. Nếu cho phép offline, cần ràng buộc thời hạn, phạm vi và tính toàn vẹn của quyết định theo khả năng của sản phẩm.
+The design must explicitly define which tasks may use locally cached policy and which require online approval. If offline mode is allowed, bind duration, scope, and decision integrity according to product capabilities.
 
-Không được suy diễn “máy mất mạng” thành “cho người dùng quyền quản trị tạm thời”. Một yêu cầu mới chưa được duyệt phải đi theo quy tắc đã xác định cho trạng thái offline, kèm cách hỗ trợ khi người dùng bị chặn.
+Do not interpret "machine offline" as "give user temporary admin privileges." A new unapproved request must follow the rules defined for offline state, along with a support path when the user is blocked.
 
-Quyền đã thu hồi trên hệ thống trung tâm có thể chưa được endpoint offline nhận ngay. Đây là giới hạn vận hành cần được ghi nhận trong thiết kế, không phải một trạng thái đồng bộ tức thời mặc định.
+Privileges revoked on the central system may not immediately reach an offline endpoint. This is an operational limitation to document in the design, not an assumed instant synchronization state.
 
-### 11.2. Thu hồi có nhiều mức
+### 11.2. Multi-level revocation
 
-| Hành động | Tác dụng trực tiếp | Điều không tự được bảo đảm |
+| Action | Direct effect | What is not automatically guaranteed |
 |---|---|---|
-| Vô hiệu hóa rule | Ngăn quyết định cho phép mới khi thay đổi có hiệu lực | Không tự dừng mọi tiến trình đã chạy |
-| Hủy phê duyệt chưa dùng | Ngăn lần khởi chạy được ràng buộc với phê duyệt đó | Không hoàn tác tác vụ đã thực thi |
-| Dừng tiến trình | Chấm dứt thực thi đang diễn ra nếu thao tác thành công | Không tự xóa persistence hoặc phục hồi dữ liệu |
-| Hoàn tác thay đổi | Khôi phục những thay đổi đã được xác định | Không bảo đảm có thể hoàn tác an toàn mọi tác động |
-| Luân chuyển credential | Thay bí mật đã được dùng hoặc nghi bị lộ | Không thay thế điều tra những hành động đã xảy ra |
+| Disable rule | Prevents new allow decisions once change takes effect | Does not automatically stop all running processes |
+| Cancel unused approval | Prevents launches bound to that approval | Does not undo already-executed tasks |
+| Terminate process | Stops ongoing execution if operation succeeds | Does not automatically remove persistence or restore data |
+| Roll back changes | Restores identified changes | Does not guarantee safely reverting all impacts |
+| Rotate credentials | Replaces secrets already used or suspected compromised | Does not replace investigating actions that already occurred |
 
-Khi một ứng dụng nâng quyền bị nghi xâm phạm, cần phối hợp Endpoint PAM với công cụ giám sát endpoint và quy trình ứng phó sự cố. Quyết định cách ly, dừng tiến trình hay phục hồi phải xét tác động nghiệp vụ và mức độ bằng chứng hiện có.
+When an elevated application is suspected of compromise, coordinate Endpoint PAM with endpoint monitoring tools and incident response procedures. Decisions to isolate, terminate processes, or recover must weigh business impact and available evidence.
 
-## 12. Audit: nối được người yêu cầu với tác vụ thực tế
+## 12. Audit: linking the requester to the actual task
 
-Một chuỗi bằng chứng hữu ích phải trả lời được: ai yêu cầu, chính sách nào cho phép, ứng dụng nào thực sự chạy, quyền nào được sử dụng và kết quả quan sát được là gì.
+A useful evidence chain must answer: who requested, which policy permitted, which application actually ran, which privileges were used, and what outcome was observed.
 
-Các trường thường cần thiết gồm:
+Commonly needed fields include:
 
-- Mã yêu cầu và mã quyết định để nối yêu cầu, phê duyệt và lần thực thi.
-- Danh tính người yêu cầu, người duyệt nếu có và danh tính thực thi.
-- Định danh endpoint và phiên đăng nhập liên quan.
-- Thuộc tính ứng dụng đã kiểm chứng: hash, thông tin chữ ký hoặc phiên bản theo cơ chế triển khai.
-- Tác vụ được phép, revision chính sách và lý do cho phép/từ chối.
-- Thời gian yêu cầu, quyết định, bắt đầu, kết thúc và thời gian hệ thống nhận sự kiện.
-- Định danh tiến trình và quan hệ cha/con khi thu thập được; không dùng PID đơn lẻ làm khóa lâu dài vì PID có thể được tái sử dụng.
-- Kết quả tác vụ, lỗi và trạng thái xác minh sau thực thi.
+- Request ID and decision ID to correlate request, approval, and execution.
+- Requester identity, approver identity (if any), and execution identity.
+- Endpoint identifier and related logon session.
+- Verified application attributes: hash, signature information, or version per deployment mechanism.
+- Permitted task, policy revision, and allow/deny reason.
+- Request, decision, start, end, and system ingestion timestamps.
+- Process identifier and parent/child relationship when collected; do not use a single PID as a long-term key because PIDs can be reused.
+- Task outcome, errors, and post-execution verification status.
 
-Ví dụ sự kiện dưới đây minh họa cấu trúc, không phải schema bắt buộc của một nền tảng:
+The event example below illustrates structure, not a mandatory schema for a platform:
 
 ```json
 {
@@ -334,118 +334,118 @@ Ví dụ sự kiện dưới đây minh họa cấu trúc, không phải schema 
 }
 ```
 
-Không ghi mật khẩu, access token hay toàn bộ biến môi trường vào audit log. Command line, đường dẫn và lý do người dùng nhập cũng có thể chứa dữ liệu nhạy cảm. Cần chọn dữ liệu đủ để điều tra, có quy tắc che thông tin và phân quyền truy cập bằng chứng.
+Do not log passwords, access tokens, or full environment variables in audit logs. Command lines, paths, and user-entered reasons can also contain sensitive data. Select sufficient data for investigation, with masking rules and access controls on evidence.
 
-Nếu không gửi được sự kiện ngay, có thể cần bộ đệm cục bộ được bảo vệ và cơ chế chuyển tiếp lại theo khả năng hệ thống. Phải phân biệt thời gian sự kiện xảy ra với thời gian thu nhận, đồng thời giám sát khoảng trống telemetry. Không giả định log cục bộ chống được mọi hình thức can thiệp chỉ vì agent chạy bằng quyền cao.
+If events cannot be transmitted immediately, a protected local buffer and forwarding mechanism may be needed per system capabilities. Distinguish event occurrence time from ingestion time, and monitor telemetry gaps. Do not assume local logs are immune to all tampering merely because the agent runs with high privileges.
 
-Ghi hình phiên hoặc session recording, nếu có, có thể bổ sung ngữ cảnh. Nó không thay thế bằng chứng về binary, policy và ngữ cảnh thực thi; cũng không phải khả năng mặc định của mọi giải pháp Application elevation.
+Session recording, if available, can add context. It does not replace evidence about the binary, policy, and execution context; nor is it a default capability of every Application elevation solution.
 
-## 13. Triển khai và kiểm thử trong môi trường lab
+## 13. Deployment and testing in a lab environment
 
-Không nên bắt đầu bằng việc gỡ quyền quản trị của toàn bộ người dùng rồi chờ yêu cầu phát sinh. Trước tiên cần hiểu các tác vụ đang phụ thuộc quyền cao và phân loại chúng thành: có thể sửa quyền tài nguyên, có thể triển khai tập trung, có thể nâng quyền hẹp hoặc phải xử lý theo ngoại lệ.
+Do not start by removing administrative privileges from all users and waiting for tickets to arrive. First understand tasks currently relying on high privileges and classify them into: fixable resource permissions, centrally deployable, narrowly elevatable, or requiring exceptions.
 
-### 13.1. Kế hoạch thực hành
+### 13.1. Practice plan
 
-Sử dụng máy ảo thử nghiệm có snapshot, tài khoản tiêu chuẩn và một ứng dụng thử nghiệm không chứa dữ liệu thật. Mục tiêu là kiểm tra ranh giới của rule, không thử nghiệm trên máy sản xuất.
+Use a test VM with snapshots, a standard account, and a test application containing no real data. The goal is to test rule boundaries, not experiment on production machines.
 
-1. Xác định một tác vụ cụ thể cần đặc quyền và ghi tiêu chí thành công quan sát được.
-2. Liệt kê binary, gói, cấu hình, thư viện, helper và tài nguyên mà tác vụ sử dụng.
-3. Tạo chính sách hẹp bằng tính năng thực tế của giải pháp đang dùng.
-4. Chạy tình huống được phép và xác nhận tài khoản hằng ngày vẫn là tài khoản tiêu chuẩn.
-5. Kiểm thử các biến thể đầu vào và nguồn khởi chạy có thể vượt phạm vi.
-6. Kiểm tra log có nối được yêu cầu, quyết định, thực thi và kết quả.
-7. Thu hồi rule, kiểm tra lần chạy mới và cách xử lý tiến trình/thay đổi đã tồn tại.
-8. Ghi các giới hạn sản phẩm chưa đáp ứng và quyết định xử lý trước khi mở rộng triển khai.
+1. Identify a specific task needing privilege and record observable success criteria.
+2. List binaries, packages, configurations, libraries, helpers, and resources the task uses.
+3. Create a narrow policy using the actual features of the solution in use.
+4. Run the allowed scenario and confirm the daily account remains a standard account.
+5. Test input variants and launch sources that could exceed scope.
+6. Verify logs correlate request, decision, execution, and outcome.
+7. Revoke the rule, check new runs, and observe handling of existing processes/changes.
+8. Document unmet product limitations and mitigation decisions before expanding rollout.
 
-### 13.2. Ma trận tình huống
+### 13.2. Scenario matrix
 
-| Tình huống lab | Kỳ vọng thiết kế |
+| Lab scenario | Design expectation |
 |---|---|
-| Người và thiết bị đủ điều kiện, ứng dụng và gói đúng | Chạy đúng tác vụ, sinh đủ bằng chứng |
-| Tệp khác được đổi thành tên ứng dụng cho phép | Không được cấp quyền chỉ nhờ tên tệp |
-| Binary đúng nhưng gói đầu vào chưa được duyệt | Từ chối hoặc đi theo luồng xét duyệt đã định |
-| Chạy từ vị trí người dùng có quyền sửa | Không được tin cậy chỉ vì đường dẫn trông quen thuộc |
-| Thay đối tượng sau khi phê duyệt | Cơ chế ràng buộc/kiểm tra ngăn đối tượng khác dùng quyết định cũ |
-| Ứng dụng gọi helper ngoài phạm vi | Hành vi được chặn hoặc được phát hiện là khoảng trống cần xử lý |
-| Dùng lại quyết định chỉ cho phép một lần | Không tạo thêm lần thực thi ngoài phạm vi |
-| Phê duyệt hết hạn trước khi khởi chạy | Không cho bắt đầu tác vụ bằng quyết định hết hạn |
-| Rule bị vô hiệu hóa khi tiến trình đang chạy | Hành vi phù hợp thiết kế vòng đời đã công bố |
-| Mất kết nối hoặc không gửi được log | Đi đúng chính sách offline và cơ chế lưu/chuyển tiếp bằng chứng |
+| Eligible user and device, exact application and package | Runs exact task, generates complete evidence |
+| Different file renamed to allowed application name | Not granted privilege based on filename alone |
+| Correct binary but unapproved input package | Denied or routed through defined review workflow |
+| Run from user-modifiable location | Not trusted simply because the path looks familiar |
+| Object swapped after approval | Binding/verification mechanism prevents another object from using the old decision |
+| Application invokes out-of-scope helper | Behavior is blocked or identified as a gap to address |
+| Reuse a single-use decision | Does not allow extra out-of-scope executions |
+| Approval expires before launch | Prevents starting task with expired decision |
+| Rule disabled while process is running | Behavior matches published lifecycle design |
+| Connectivity lost or unable to ship logs | Follows offline policy and evidence buffering/forwarding mechanism |
 
-Không xem một tình huống bị chặn là bằng chứng rằng mọi đường thực thi khác cũng bị chặn. Kiểm thử phải xuất phát từ chức năng và đầu vào của ứng dụng, đồng thời ghi rõ phạm vi đã quan sát.
+Do not treat one blocked scenario as proof that all other execution paths are also blocked. Testing must start from the application's features and inputs, while explicitly recording observed scope.
 
-## 14. Vận hành sau khi triển khai
+## 14. Post-deployment operations
 
-Application elevation cần được bảo trì như một tập chính sách an ninh có owner, không phải một danh sách cho phép bất biến.
+Application elevation needs to be maintained as a security policy set with owners, not an immutable allowlist.
 
-Khi ứng dụng có bản cập nhật, cần đánh giá lại định danh binary, nguồn gói, helper và hành vi mới. Một thay đổi từ trình cập nhật đơn giản sang trình chạy script có thể làm thay đổi toàn bộ phạm vi rủi ro dù tên sản phẩm giữ nguyên.
+When an application is updated, re-evaluate binary identity, package sources, helpers, and new behaviors. A change from a simple updater to a script runner can alter the entire risk scope even though the product name stays the same.
 
-Đội vận hành nên theo dõi những tín hiệu gắn với hành động cụ thể:
+Operations teams should track signals tied to concrete actions:
 
-| Chỉ số/tín hiệu | Cách sử dụng |
+| Metric/signal | How to use |
 |---|---|
-| Số tài khoản còn quyền quản trị thường trực | Theo dõi mục tiêu giảm quyền nền, kèm các ngoại lệ có owner |
-| Số lần nâng quyền theo ứng dụng và nhóm người dùng | Phát hiện nhu cầu tăng đột biến hoặc rule bị dùng ngoài dự kiến |
-| Tỷ lệ từ chối và nguyên nhân | Phân biệt bảo vệ đúng với quy trình gây gián đoạn công việc |
-| Số rule rộng hoặc ngoại lệ hết hạn | Ưu tiên thu hẹp và dọn quyền tồn đọng |
-| Tỷ lệ lần chạy có chuỗi bằng chứng đầy đủ | Phát hiện khoảng trống audit và lỗi đồng bộ |
-| Thời gian đáp ứng yêu cầu hợp lệ | Đánh giá khả năng hỗ trợ nghiệp vụ của quy trình |
-| Phiên bản rule thực tế trên endpoint | Phát hiện thiết bị chưa nhận thay đổi hoặc còn chính sách cũ |
+| Accounts retaining standing admin privileges | Track background privilege-reduction goal alongside owned exceptions |
+| Elevation count by application and user group | Detect spikes in demand or rules used unexpectedly |
+| Denial rate and reasons | Distinguish effective protection from workflow disruption |
+| Broad rules or expired exceptions | Prioritize narrowing and cleaning up leftover privileges |
+| Runs with a complete evidence chain | Detect audit gaps and sync failures |
+| Response time for valid requests | Evaluate business supportability of the workflow |
+| Actual rule version on endpoints | Detect devices missing updates or holding legacy policies |
 
-Tỷ lệ cho phép cao không tự chứng minh hệ thống tốt; có thể rule quá rộng. Tỷ lệ từ chối cao cũng không tự chứng minh hệ thống an toàn; có thể người dùng bị buộc tìm đường vòng. Cần đọc số liệu cùng nhu cầu nghiệp vụ và bằng chứng thực thi.
+A high allow rate does not automatically prove the system is good; rules may be too broad. A high denial rate also does not automatically prove the system is secure; users may be forced to find workarounds. Read metrics alongside business needs and execution evidence.
 
-Phân công trách nhiệm tối thiểu: chủ ứng dụng xác nhận hành vi hợp lệ; đội endpoint triển khai và quan sát; đội an ninh đánh giá ranh giới quyền; người quản lý nghiệp vụ xác nhận nhu cầu; bộ phận audit có quyền đọc bằng chứng phù hợp. Không để người yêu cầu tự tạo và tự duyệt một ngoại lệ nhạy cảm nếu mô hình kiểm soát yêu cầu phân tách trách nhiệm.
+Minimum separation of duties: application owners confirm valid behavior; the endpoint team deploys and observes; the security team reviews privilege boundaries; business managers confirm need; audit has appropriate read access to evidence. Do not let requesters create and self-approve sensitive exceptions when the control model requires separation of duties.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-### Chỉ kiểm tra ứng dụng có chữ ký
+### Checking only whether an application is signed
 
-Chữ ký là một phần của định danh tin cậy, không phải giấy phép cho mọi chức năng. Thu hẹp theo sản phẩm, phiên bản, vị trí, đầu vào và tác vụ; đánh giá cả tính năng mở rộng.
+A signature is one part of trusted identification, not permission for all features. Narrow by product, version, location, inputs, and task; evaluate extensibility features as well.
 
-### Cho phép mọi thứ trong một thư mục
+### Allowing everything in a directory
 
-Nếu người dùng ghi được vào thư mục hoặc một vị trí mà ứng dụng dùng để nạp mã, rule có thể trở thành đường đưa mã tùy ý vào ngữ cảnh đặc quyền. Đánh giá quyền ghi trên toàn bộ chuỗi phụ thuộc.
+If users can write to the directory or a location the application uses to load code, the rule can become a path to run arbitrary code in a privileged context. Assess write permissions across the entire dependency chain.
 
-### Duyệt một shell để xử lý mọi yêu cầu hỗ trợ
+### Approving a shell to handle all support requests
 
-Một shell nâng quyền có thể thực hiện nhiều hành động ngoài tác vụ đã duyệt. Tách các thao tác lặp lại thành tác vụ hẹp; nếu cần phiên quản trị rộng, quản lý nó đúng với phạm vi đó và quy trình tương ứng.
+An elevated shell can perform many actions beyond the approved task. Break repetitive operations into narrow tasks; if a broad administrative session is needed, manage it at that scope with the corresponding workflow.
 
-### Coi lý do người dùng nhập là phê duyệt
+### Treating user-entered justification as approval
 
-Lý do phục vụ giải trình, không chứng minh tính đúng đắn kỹ thuật. Quyết định còn phải dựa trên danh tính, thiết bị, ứng dụng, đầu vào và điều kiện chính sách.
+Justification serves accountability, not technical correctness. Decisions must also rely on identity, device, application, inputs, and policy conditions.
 
-### Đánh đồng hết hạn với hoàn tác
+### Equating expiration with rollback
 
-Phê duyệt hết hạn có thể chỉ ngăn lần khởi chạy tiếp theo. Dịch vụ, tệp và cấu hình đã tạo vẫn có thể tồn tại. Quản lý riêng vòng đời quyết định, tiến trình và thay đổi.
+Approval expiration may only block subsequent launches. Services, files, and configurations already created may still persist. Manage decision, process, and change lifecycles separately.
 
-### Dùng tài khoản dịch vụ quá mạnh cho broker
+### Using an overly powerful service account for the broker
 
-Không nên mặc định mọi tác vụ đều cần danh tính có quyền lớn nhất. Chọn cơ chế thực thi và quyền phù hợp với yêu cầu cũng như khả năng nền tảng; bảo vệ IPC/API của broker, xác thực bên gọi và kiểm tra đầu vào. Một broker nhận tùy ý đường dẫn chương trình để chạy đặc quyền là một ranh giới kiểm soát rất yếu.
+Do not assume every task needs the highest-privileged identity. Choose an execution mechanism and privilege level suited to the requirement and platform capabilities; protect broker IPC/API, authenticate callers, and validate inputs. A broker accepting arbitrary program paths to run privileged is a very weak control boundary.
 
-### Chỉ ghi quyết định cho phép
+### Logging only the allow decision
 
-Quyết định có thể không được sử dụng, tác vụ có thể thất bại hoặc sinh ra thay đổi kéo dài. Nối sự kiện quyết định với lần thực thi và kết quả quan sát được.
+A decision may never be used, a task may fail, or it may produce lasting changes. Correlate decision events with executions and observed outcomes.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Vì sao không thể kết luận một rule an toàn chỉ vì binary có chữ ký hợp lệ?**
+**1. Why can't you conclude a rule is safe simply because the binary has a valid signature?**
 
-Vì chữ ký không giới hạn chức năng của ứng dụng. Binary có thể nhận script, plugin, gói cài đặt hoặc tham số cho phép thực hiện hành động rộng. Cần kiểm tra hành vi và chuỗi đầu vào/phụ thuộc trong ngữ cảnh đặc quyền.
+Because a signature does not restrict an application's functionality. A binary may accept scripts, plugins, installer packages, or parameters enabling broad actions. Behavior and the input/dependency chain must be checked in the privileged context.
 
-**2. Một phê duyệt cho phép khởi chạy trong 15 phút có bảo đảm tác vụ dừng sau 15 phút không?**
+**2. Does an approval permitting launch within 15 minutes guarantee the task stops after 15 minutes?**
 
-Không. Thời hạn khởi chạy, thời gian sống của tiến trình và thời gian tồn tại của thay đổi là ba vấn đề riêng. Chính sách phải định nghĩa từng vấn đề và kiểm tra khả năng thực thi của sản phẩm.
+No. Launch window, process lifetime, and change persistence are three separate issues. Policy must define each one and verify the product's enforcement capabilities.
 
-**3. Người dùng tiêu chuẩn có thể thay binary ở đường dẫn đã được duyệt. Phần nào của thiết kế đang có vấn đề?**
+**3. A standard user can replace the binary at an approved path. Which part of the design is flawed?**
 
-Đường dẫn đang được dùng như một định danh tin cậy trong khi đối tượng tại đó có thể bị thay đổi. Cần bảo vệ quyền ghi, xác minh nội dung và ràng buộc quyết định với đối tượng thực sự chạy, kể cả khoảng thời gian giữa kiểm tra và thực thi.
+The path is being used as a trusted identifier while the object there can be altered. Protect write permissions, verify content, and bind the decision to the object actually executed, including the gap between check and execution.
 
-**4. Vì sao log cần cả người yêu cầu và danh tính thực thi?**
+**4. Why do logs need both the requester and the execution identity?**
 
-Vì broker hoặc dịch vụ có thể chạy tác vụ dưới danh tính khác. Chỉ ghi tài khoản đặc quyền sẽ không đủ biết người nào đã yêu cầu và cơ chế nào cho phép hành động đó.
+Because a broker or service may run the task under a different identity. Recording only the privileged account is insufficient to know who requested it and which mechanism permitted that action.
 
-**5. Khi ứng dụng cần quyền cao chỉ để sửa một cấu hình cố định, hướng thiết kế nào nên được xem xét?**
+**5. When an application needs high privileges only to edit a fixed configuration, which design direction should be considered?**
 
-Tách thao tác sửa cấu hình thành tác vụ hẹp với tài nguyên và đầu vào được kiểm tra. Cách này có thể giảm nhu cầu nâng quyền cả ứng dụng đa năng, nhưng vẫn phải đánh giá ranh giới broker và quyền thực thi.
+Extract the configuration edit into a narrow task with validated resources and inputs. This approach can reduce the need to elevate an entire general-purpose application, though broker boundaries and execution privileges must still be evaluated.
 
-Application elevation đạt mục tiêu khi một nhu cầu nghiệp vụ cụ thể được chuyển thành quyền thực thi có ranh giới rõ, có bằng chứng và có cách kết thúc. Tiêu chuẩn đánh giá là người dùng hoàn thành đúng tác vụ cần thiết mà tài khoản hằng ngày vẫn giữ quyền tiêu chuẩn, và tổ chức giải thích được mọi lần sử dụng đặc quyền.
+Application elevation achieves its goal when a specific business need is translated into execution privilege with clear boundaries, evidence, and termination. The benchmark is that users complete the exact required task while their daily account retains standard privileges, and the organization can explain every use of elevated privilege.

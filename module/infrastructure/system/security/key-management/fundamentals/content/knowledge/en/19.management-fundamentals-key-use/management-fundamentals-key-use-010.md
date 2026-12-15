@@ -1,96 +1,96 @@
-# Tách key theo môi trường – Cô lập khóa mật mã giữa development, testing, staging và production
+# Key Separation by Environment – Isolating Cryptographic Keys Across Development, Testing, Staging, and Production
 
-**Tách key theo môi trường** là nguyên tắc **không chia sẻ cùng vật liệu khóa mật mã hoặc quyền sử dụng khóa vượt qua các ranh giới môi trường không được tin cậy tương đương nhau**. Thông thường, môi trường **development, testing, staging và production** phải có **khóa, danh tính workload, IAM policy, key registry, secret management, bản sao lưu và đường kiểm toán** được phân tách theo mức độ rủi ro. Khóa ở môi trường ít được bảo vệ hơn **không được trở thành đường truy cập dữ liệu hoặc giả mạo danh tính của production**.
+**Key separation by environment** is the principle of **not sharing the same cryptographic key material or key usage permissions across environment boundaries that do not carry equivalent trust**. Typically, **development, testing, staging, and production** environments must have **keys, workload identities, IAM policies, key registries, secret management, backups, and audit trails** separated according to their risk levels. Keys in less-protected environments **must not become a path to access production data or spoof production identities**.
 
-Trong chương **Key use** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, phân tách môi trường không chỉ là đặt tên khóa `dev` và `prod` khác nhau. Nó là một **ranh giới bảo mật có hiệu lực ở nơi gọi phép toán mật mã**, liên kết với vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, KMS/HSM, mật mã đối xứng, bất đối xứng, chữ ký số, envelope encryption, kiểm soát truy cập và kiểm toán.
+In the **Key use** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, environment separation is not just about naming keys `dev` and `prod` differently. It is a **security boundary enforced where cryptographic operations are invoked**, linked to the lifecycle of **generation → provisioning → storage → usage → rotation → revocation → destruction**, KMS/HSM, symmetric and asymmetric cryptography, digital signatures, envelope encryption, access control, and auditing.
 
-> **Nguyên tắc:** **Một lần compromise ở development không được mặc nhiên cho phép Decrypt, Unwrap, Sign hay thay key policy của production.** Muốn đạt điều đó cần **key material độc lập + identity độc lập + quyền thực thi độc lập + dữ liệu/trust đúng môi trường**. Đổi alias, thêm tag `env=prod`, hoặc dùng hai biến cấu hình khác nhau **không đủ** nếu cuối cùng chúng cùng tham chiếu một secret hoặc một principal có quyền trên cả hai phía.
+> **Principle:** **A compromise in development must not inherently permit Decrypt, Unwrap, Sign, or modifying key policies in production.** Achieving this requires **independent key material + independent identities + independent execution permissions + environment-correct data/trust**. Changing an alias, adding an `env=prod` tag, or using two different configuration variables **is not sufficient** if they ultimately reference the same secret or the same principal with permissions on both sides.
 
-## 1. Môi trường là gì trong quản lý khóa?
+## 1. What is an environment in key management?
 
-“Môi trường” có thể chỉ **dev, test, staging, production**, nhưng trong kiến trúc bảo mật cần phân biệt ba khái niệm:
+An “environment” can refer to **dev, test, staging, production**, but in security architecture three concepts must be distinguished:
 
-- **Deployment environment:** nơi triển khai một workload, chẳng hạn cluster development hoặc account production.
-- **Cryptographic security domain (miền tin cậy mật mã):** tập hợp tài nguyên và principal được phép dùng **một họ khóa** theo một chính sách và mức bảo vệ nhất định.
-- **Data/tenant boundary:** phạm vi dữ liệu của khách hàng, loại dữ liệu hoặc đơn vị nghiệp vụ; đây là ranh giới **khác với** môi trường triển khai.
+- **Deployment environment:** where a workload is deployed, such as a development cluster or a production account.
+- **Cryptographic security domain:** the set of resources and principals permitted to use **a family of keys** under a defined policy and protection level.
+- **Data/tenant boundary:** the scope of customer data, data classification, or business unit; this is a boundary **distinct from** the deployment environment.
 
-Một account cloud, region, cluster Kubernetes hay namespace **không tự tương đương** với một security domain. Có thể có nhiều miền trong cùng account; cũng có thể có **production và production-DR** ở hai region nhưng cùng thuộc **một miền phục hồi production được phê duyệt**.
+A cloud account, region, Kubernetes cluster, or namespace **does not automatically equate** to a security domain. Multiple domains can exist within the same account; conversely, **production and production-DR** in two regions can belong to **one approved production recovery domain**.
 
-### 1.1. Mục tiêu khi tách key
+### 1.1. Goals of key separation
 
-1. **Giới hạn blast radius:** quyền truy cập hoặc vật liệu khóa bị lộ ở dev không dẫn tới decrypt dữ liệu production.
-2. **Ngăn giả mạo danh tính:** khóa ký thử nghiệm không được các verifier production tin như production signer.
-3. **Ngăn nhầm cấu hình:** workload staging không thể gọi nhầm KMS key/secret của production.
-4. **Đơn giản hóa rotation:** có thể xoay khóa hoặc thử migration ở staging mà không thay material/trust của production.
-5. **Bảo vệ dữ liệu thực:** dữ liệu production không được giải mã trong môi trường ít được bảo vệ chỉ để debug.
-6. **Tách quyền vận hành:** developer/test automation không cần quyền `Decrypt`, `Sign` hoặc `ChangeKeyPolicy` trên production.
-7. **Kiểm soát audit:** hoạt động production có owner, approval, monitoring và retention tương ứng với độ nhạy cảm.
-8. **Phục hồi đáng tin:** key versions trong backup/DR phải được khôi phục đúng miền, không biến DR thành cửa hậu để lộ khóa.
+1. **Limit blast radius:** leaked permissions or key material in dev do not lead to decrypting production data.
+2. **Prevent identity spoofing:** testing signing keys are not trusted by production verifiers as production signers.
+3. **Prevent misconfiguration:** staging workloads cannot accidentally call production KMS keys/secrets.
+4. **Simplify rotation:** keys can be rotated or migrations tested in staging without altering production material/trust.
+5. **Protect real data:** production data is not decrypted in less-protected environments merely for debugging.
+6. **Separate operational permissions:** developers/test automation do not need `Decrypt`, `Sign`, or `ChangeKeyPolicy` permissions in production.
+7. **Control auditing:** production operations have owners, approvals, monitoring, and retention aligned with their sensitivity.
+8. **Enable reliable recovery:** key versions in backup/DR must be restored to the correct domain without turning DR into a backdoor for key exposure.
 
-### 1.2. Ví dụ có và không có cô lập
+### 1.2. Examples with and without isolation
 
-| Thành phần | Thiết kế sai | Thiết kế có phân tách |
+| Component | Flawed design | Separated design |
 | --- | --- | --- |
-| **AES DEK** | Cùng `AES_KEY` hard-code cho dev/staging/prod. | Mỗi security domain có nguồn sinh DEK và key lifecycle riêng. |
-| **KMS KEK** | `billing-kek` dùng chung tất cả môi trường. | KEK độc lập theo prod vs non-prod; key references được duyệt cho từng miền. |
-| **Signing key** | Private key ký event dùng ở staging cũng ký production. | Signer key độc lập và verifier trust khác nhau. |
-| **HMAC/PSK** | Token staging được prod chấp nhận vì cùng secret. | Secret, issuer/audience và acceptance policy tách biệt. |
-| **KMS credential** | CI dev runner có quyền `kms:*` cả production. | Workload identity ngắn hạn, IAM chỉ trên tài nguyên được phép. |
-| **Backup** | Snapshot production và KEK copy sang staging để test. | Dữ liệu giả/được khử nhạy cảm và mã hóa lại bằng khóa non-prod. |
-| **Audit** | Chung log có secrets của mọi môi trường, quyền xem rộng. | Audit có phân quyền, scope, retention và correlation được bảo vệ. |
+| **AES DEK** | Same hard-coded `AES_KEY` across dev/staging/prod. | Each security domain has its own DEK generation source and key lifecycle. |
+| **KMS KEK** | `billing-kek` shared across all environments. | Independent KEKs for prod vs non-prod; key references approved per domain. |
+| **Signing key** | Event-signing private key used in staging also signs production. | Independent signer keys and separate verifier trust. |
+| **HMAC/PSK** | Staging tokens accepted by prod because of shared secret. | Separate secrets, issuer/audience, and acceptance policies. |
+| **KMS credential** | CI dev runner holds `kms:*` permissions including production. | Short-lived workload identities with IAM restricted only to allowed resources. |
+| **Backup** | Production snapshot and KEK copied to staging for testing. | Synthetic/sanitized data re-encrypted with non-prod keys. |
+| **Audit** | Shared logs containing secrets from all environments, overly broad read access. | Access-controlled audit with protected scope, retention, and correlation. |
 
-**Tách về logic** có thể là bước đầu, nhưng với production có rủi ro cao, thường cần **tách tài khoản/dự án KMS, role, service identity và khả năng quản trị**. Mức tách cụ thể phải dựa vào threat model và khả năng nền tảng.
+**Logical separation** can be a starting point, but for high-risk production systems, **separate KMS accounts/projects, roles, service identities, and administrative capabilities** are often required. The exact level of separation must be based on the threat model and platform capabilities.
 
-## 2. Threat model: tại sao một key dùng chung giữa các môi trường nguy hiểm?
+## 2. Threat model: why sharing a key across environments is dangerous
 
-Hãy giả sử một developer được phép chạy code tùy ý trong dev. Nếu dev và prod cùng có **HMAC secret** hoặc cùng được cấp quyền KMS Sign, developer có thể tạo token hoặc chữ ký **được production coi là hợp lệ**. Từ đây, một lỗi cô lập môi trường trở thành lỗi xác thực và phân quyền thực tế.
+Suppose a developer is allowed to run arbitrary code in dev. If dev and prod share an **HMAC secret** or both hold KMS Sign permissions, the developer can forge tokens or signatures **accepted as valid by production**. At that point, an environment isolation failure becomes an actual authentication and authorization failure.
 
 ~~~mermaid
 flowchart TD
-    DEV["Development: CI, debug, test fixtures"] --> BAD["Dùng chung key material hoặc principal"]
-    STAGE["Staging: pre-release và test automation"] --> BAD
-    BAD --> PROD["Production: dữ liệu thật, thanh toán, chữ ký"]
-    BAD --> LOSS["Rủi ro: giải mã dữ liệu / giả mạo chữ ký / token / phá key"]
-    DEV --> ID1["Workload identity dev"]
-    ID1 --> K1["KMS/KEK/Signer dev"]
-    STAGE --> ID2["Workload identity staging"]
-    ID2 --> K2["KMS/KEK/Signer staging"]
-    PROD --> ID3["Workload identity prod"]
-    ID3 --> K3["KMS/KEK/Signer prod"]
+    DEV["Development: CI, debug, test fixtures"] --> BAD["Shared key material or principal"]
+    STAGE["Staging: pre-release and test automation"] --> BAD
+    BAD --> PROD["Production: real data, payments, signatures"]
+    BAD --> LOSS["Risk: data decryption / signature or token forgery / key destruction"]
+    DEV --> ID1["Dev workload identity"]
+    ID1 --> K1["Dev KMS/KEK/Signer"]
+    STAGE --> ID2["Staging workload identity"]
+    ID2 --> K2["Staging KMS/KEK/Signer"]
+    PROD --> ID3["Prod workload identity"]
+    ID3 --> K3["Prod KMS/KEK/Signer"]
 ~~~
 
-Các nhánh riêng ở dưới chỉ an toàn khi **KMS và IAM thực sự từ chối** principal dev/staging dùng production key, không chỉ khi ứng dụng có câu lệnh `if (env == "prod")`.
+The separate branches at the bottom are only safe when **KMS and IAM actually deny** dev/staging principals from using production keys, not merely when the application has an `if (env == "prod")` statement.
 
-### 2.1. Các đường tấn công cần kiểm soát
+### 2.1. Attack paths to control
 
-| Mối đe dọa | Điều có thể xảy ra | Biện pháp |
+| Threat | What can happen | Countermeasure |
 | --- | --- | --- |
-| **Lộ khóa non-prod** | Shared KEK/DEK giúp giải mã ciphertext prod. | Key material độc lập, KMS/IAM scope và data-key separation. |
-| **Signer confusion** | Chữ ký staging được Ledger production chấp nhận. | Signer/issuer/trust registry/audience riêng, không chỉ đổi `kid`. |
-| **Token/MAC confusion** | JWT/HMAC token dev được API prod xác thực. | Secret độc lập + xác minh issuer, audience, algorithm, environment. |
-| **CI credential pivot** | Runner test có thể gọi KMS prod. | Phân biệt IAM role/account, hạn chế OIDC trust conditions và network. |
-| **Config/key alias injection** | Một request hoặc deployment chỉ sang key production. | Approved registry từ nguồn tin cậy, kiểm tra canonical resource IDs. |
-| **Snapshot dữ liệu thật** | Staging nhận ciphertext, wrapped DEK hoặc plaintext prod. | Chỉ cấp dữ liệu đã được phê duyệt, sanitization/re-encryption đúng cách. |
-| **Recovery bypass** | HSM/DR backup được mở từ nhóm có quyền non-prod. | Recovery domain, quorum và quyền độc lập. |
-| **Cross-env administration** | Key admin dev sửa policy hoặc schedule deletion của prod. | Tách quyền quản trị, approval và audit ngoài miền prod. |
-| **Metadata rollback** | Restore cấu hình non-prod làm prod trỏ về key cũ. | Signed/approved registry, phiên bản và state chống rollback. |
-| **Debug/observability leak** | Dev đọc log chứa production DEK hoặc KMS token. | Không log secret, giới hạn audit/log access và export. |
+| **Non-prod key exposure** | Shared KEK/DEK enables decrypting prod ciphertext. | Independent key material, KMS/IAM scoping, and data-key separation. |
+| **Signer confusion** | Staging signatures accepted by production Ledger. | Separate signer/issuer/trust registry/audience, not just changing `kid`. |
+| **Token/MAC confusion** | Dev JWT/HMAC tokens authenticated by prod APIs. | Independent secrets + verifying issuer, audience, algorithm, environment. |
+| **CI credential pivot** | Test runner can call prod KMS. | Separate IAM roles/accounts, restricted OIDC trust conditions and network. |
+| **Config/key alias injection** | A request or deployment points to a production key. | Approved registry from a trusted source, verifying canonical resource IDs. |
+| **Real data snapshots** | Staging receives prod ciphertext, wrapped DEKs, or plaintext. | Only provision approved data with proper sanitization/re-encryption. |
+| **Recovery bypass** | HSM/DR backups unlocked by a group with non-prod permissions. | Independent recovery domain, quorum, and permissions. |
+| **Cross-env administration** | Dev key admin modifies policy or schedules deletion of prod key. | Separate admin permissions, approvals, and auditing outside prod domain. |
+| **Metadata rollback** | Restoring non-prod config points prod back to an old key. | Signed/approved registry, versioning, and anti-rollback state. |
+| **Debug/observability leak** | Dev reads logs containing production DEKs or KMS tokens. | Never log secrets; restrict audit/log access and exports. |
 
-### 2.2. Phân tách không chỉ bảo vệ tính bí mật
+### 2.2. Separation protects more than confidentiality
 
-Các hậu quả quan trọng còn gồm:
+Other critical consequences include:
 
-- **Integrity:** attacker có quyền ký ở test tạo event hợp lệ dưới trust của prod.
-- **Authenticity:** certificate/JWKS/trust store của staging gắn nhầm với issuer prod.
-- **Availability:** người có quyền ở dev vô tình hoặc cố ý `DisableKey`/`ScheduleDeletion` prod.
-- **Recoverability:** thao tác rotation ở staging làm thay material của KEK còn cần cho backup prod.
-- **Auditability:** tất cả thao tác dùng chung principal, không xác định được môi trường nào đã gọi Sign/Decrypt.
+- **Integrity:** an attacker with signing rights in test generates valid events under prod's trust.
+- **Authenticity:** staging certificates/JWKS/trust stores mistakenly bound to the prod issuer.
+- **Availability:** someone with dev permissions accidentally or maliciously calls `DisableKey`/`ScheduleDeletion` on prod.
+- **Recoverability:** rotation in staging replaces KEK material still needed for prod backups.
+- **Auditability:** all operations share one principal, making it impossible to identify which environment called Sign/Decrypt.
 
-Vì vậy “tách key” cần đồng thời tách **đường quản trị và đường sử dụng khóa**.
+Therefore, “key separation” must separate both **key administration paths and key usage paths**.
 
-## 3. Chọn ranh giới tách: môi trường, tenant và purpose
+## 3. Choosing separation boundaries: environment, tenant, and purpose
 
-Một hệ thống có thể có:
+A system may have:
 
 ~~~text
 security-domain: production
@@ -98,7 +98,7 @@ security-domain: production
   service: Billing
   tenant: A/B/C
   KEK: billing-production-kek
-  DEK: theo invoice hoặc partition
+  DEK: per invoice or partition
   purpose: DATA_ENCRYPTION
 
 security-domain: staging
@@ -106,229 +106,229 @@ security-domain: staging
   service: Billing
   tenant: synthetic/test
   KEK: billing-staging-kek
-  DEK: chỉ dữ liệu thử
+  DEK: test data only
   purpose: DATA_ENCRYPTION
 
 security-domain: production-dr
   account/region: recovery zone
-  membership: production recovery trust domain, theo approval
-  KEK/replica/re-wrap: tùy provider và DR plan
+  membership: production recovery trust domain, subject to approval
+  KEK/replica/re-wrap: depends on provider and DR plan
 ~~~
 
-Ví dụ này phân biệt **môi trường triển khai** với **miền mật mã**. Production-DR có thể được phép dùng khóa production thông qua replication/provider-native key relationship **nếu được thiết kế như một phần miền production**, có IAM/DR/quorum và kiểm toán tương đương. Không được gắn nhãn DR để đưa production secret vào một lab staging không có kiểm soát.
+This example distinguishes **deployment environment** from **cryptographic domain**. Production-DR may be permitted to use production keys via replication/provider-native key relationships **if designed as part of the production domain**, with equivalent IAM/DR/quorum and auditing. Never label an uncontrolled staging lab as DR to move production secrets into it.
 
-### 3.1. Tách đến mức nào là đủ?
+### 3.1. How much separation is enough?
 
-| Phạm vi | Khi nào cân nhắc | Điều phải bảo vệ |
+| Scope | When to consider | What must be protected |
 | --- | --- | --- |
-| **Khác DEK theo object/partition** | Hạn chế tác động khi DEK lộ; key usage/nonce budgets. | DEK lineage, wrapped DEK, ciphertext metadata. |
-| **Khác KEK theo môi trường** | Mặc định hợp lý giữa dev/test/staging và production. | KMS identities, policy, key usage, account/project. |
-| **Khác KEK theo tenant** | Dữ liệu nhiều khách hàng hoặc yêu cầu isolation mạnh. | Tenant mapping, least privilege và chi phí vận hành. |
-| **Khác signer theo môi trường** | Event, JWT, release signing hoặc mTLS. | Trust anchor, issuer/audience, rotation/revocation. |
-| **Khác CA/trust root theo môi trường** | Tránh chứng chỉ test được tin ở prod. | PKI namespace, certificate policies, issuance/approval. |
-| **Tách KMS account/project/admin** | Production có yêu cầu nghiêm ngặt. | Đường leo thang IAM, backup/DR và audit quyền quản trị. |
-| **Production recovery domain** | RTO/RPO yêu cầu đọc được dữ liệu prod khi disaster. | Quan hệ backup/replication có chủ đích và thử nghiệm. |
+| **Different DEK per object/partition** | Limit exposure if a DEK leaks; key usage/nonce budgets. | DEK lineage, wrapped DEK, ciphertext metadata. |
+| **Different KEK per environment** | Reasonable default between dev/test/staging and production. | KMS identities, policies, key usage, account/project. |
+| **Different KEK per tenant** | Multi-customer data or strong isolation requirements. | Tenant mapping, least privilege, and operational cost. |
+| **Different signer per environment** | Events, JWTs, release signing, or mTLS. | Trust anchors, issuer/audience, rotation/revocation. |
+| **Different CA/trust root per environment** | Prevent test certificates from being trusted in prod. | PKI namespaces, certificate policies, issuance/approval. |
+| **Separate KMS account/project/admin** | Strict production requirements. | IAM escalation paths, backup/DR, and admin privilege audits. |
+| **Production recovery domain** | RTO/RPO requires decrypting prod data during disasters. | Intentional, tested backup/replication relationships. |
 
-**Không có định mức một-key-mỗi-env đúng cho tất cả.** Bài toán là xác định **đường mà key ở miền kém tin cậy có thể cấp quyền trên dữ liệu/danh tính thuộc miền nhạy cảm hơn**, rồi chặn bằng cơ chế thực thi.
+**There is no one-size-fits-all quota of one key per env.** The problem is identifying **paths by which a key in a less-trusted domain could grant access to data/identities in a more sensitive domain**, and blocking them with enforcement mechanisms.
 
-### 3.2. Một region hay namespace không tự tạo key isolation
+### 3.2. A region or namespace does not automatically create key isolation
 
-Hai workload ở namespace khác nhau vẫn có thể dùng cùng IAM principal hoặc cùng KMS key. Hai key objects ở hai region có thể là **replica cùng vật liệu khóa** nếu provider hỗ trợ; tên khác nhau không chứng minh entropy độc lập.
+Two workloads in different namespaces can still use the same IAM principal or the same KMS key. Two key objects in different regions can be **replicas sharing the same key material** if supported by the provider; different names do not prove independent entropy.
 
-Muốn xác nhận tách key cần kiểm tra **origin, canonical key IDs, phiên bản, IAM principals, key policy, grants, key usage và quan hệ replication/backup**. Với key non-exportable, không cần xuất key bytes để “so sánh khóa”; dùng **metadata có thẩm quyền và kiến trúc provisioning đã được xác minh**.
+Confirming key separation requires inspecting **origin, canonical key IDs, versions, IAM principals, key policies, grants, key usage, and replication/backup relationships**. For non-exportable keys, you do not export key bytes to “compare keys”; use **authoritative metadata and verified provisioning architecture**.
 
-## 4. Tách vật liệu khóa theo từng loại
+## 4. Separating key material by key type
 
-### 4.1. DEK dùng AES-GCM
+### 4.1. DEKs using AES-GCM
 
-**DEK** là khóa trực tiếp mã hóa dữ liệu. Môi trường dev và production không nên có cùng plaintext DEK, kể cả khi:
+A **DEK** is the key that directly encrypts data. Dev and production environments should not share the same plaintext DEK, even when:
 
-- Cả hai cùng dùng thuật toán `AES-256-GCM`.
-- Cùng tên biến `BILLING_DEK`.
-- Cùng tên alias `current-data-key`.
-- Cùng dữ liệu test trông giống dữ liệu thật.
+- Both use `AES-256-GCM`.
+- Both share the variable name `BILLING_DEK`.
+- Both share the alias `current-data-key`.
+- Test data looks like real data.
 
-Nếu dùng **data-key caching**, phải tách cache theo cryptographic domain, tenant/purpose và hạn sử dụng; không truyền cached DEK từ pod prod sang worker staging. Mỗi DEK có giới hạn sử dụng và **nonce uniqueness** riêng; không khởi động lại một bộ nonce counter rồi dùng lại cùng key.
+If **data-key caching** is used, caches must be separated by cryptographic domain, tenant/purpose, and expiration; never pass a cached DEK from a prod pod to a staging worker. Each DEK has its own usage limit and **nonce uniqueness** requirement; never restart a nonce counter and reuse the same key.
 
-**Sử dụng khác key material không tự chữa lỗi AEAD**. AES-GCM vẫn cần nonce không lặp theo cùng DEK, tag verification, AAD đúng và chính sách giới hạn dữ liệu theo key.
+**Using different key material does not automatically fix AEAD bugs.** AES-GCM still requires non-repeating nonces under the same DEK, tag verification, proper AAD, and per-key data-volume limit policies.
 
-### 4.2. KEK và root/master key của KMS
+### 4.2. KEKs and KMS root/master keys
 
-**KEK** dùng để wrap/unwrap DEK. Nếu staging và production cùng dùng KEK, một principal staging có quyền KMS `DecryptDataKey` rộng có thể mở DEK của production nếu có wrapped blob và không có context/policy ngăn chặn.
+A **KEK** wraps/unwraps DEKs. If staging and production share a KEK, a staging principal with broad KMS `DecryptDataKey` permission can unwrap production DEKs if it obtains wrapped blobs and lacks blocking context/policies.
 
-Khuyến nghị theo mục tiêu:
+Goal-oriented recommendations:
 
-1. Sinh KEK **độc lập** trong miền quản lý riêng hoặc security boundary được phê duyệt.
-2. Chỉ cấp `GenerateDataKey`, `Wrap`, `DecryptDataKey`, `Unwrap` cho workload đúng purpose/miền.
-3. Không cấp mặc định quyền `ChangeKeyPolicy`, `ExportKey` hoặc `ScheduleDeletion` cho application/CI.
-4. Tách **KMS administrators** của production khỏi quyền chỉnh khóa test.
-5. Kiểm tra **provider-native replication**: chỉ dùng chung key material trong các recovery zones thuộc **miền production được phê duyệt**, không với staging.
-6. Key inventory phải ghi **domain, owner, material origin, key ID/version, predecessor, usage và dependencies**.
+1. Generate KEKs **independently** within separate management domains or approved security boundaries.
+2. Grant `GenerateDataKey`, `Wrap`, `DecryptDataKey`, `Unwrap` only to workloads for the right purpose/domain.
+3. Do not grant `ChangeKeyPolicy`, `ExportKey`, or `ScheduleDeletion` by default to applications/CI.
+4. Separate production **KMS administrators** from permissions to modify test keys.
+5. Inspect **provider-native replication**: share key material only across recovery zones within an **approved production domain**, never with staging.
+6. Key inventory must record **domain, owner, material origin, key ID/version, predecessor, usage, and dependencies**.
 
-**Key alias/tag không thay ranh giới KMS.** Một KMS policy cho phép principal dev dùng key prod vẫn là lỗi dù alias hiển thị `prod-only`.
+**Key aliases/tags do not replace KMS boundaries.** A KMS policy allowing a dev principal to use a prod key remains a flaw even if the alias says `prod-only`.
 
-### 4.3. Private signing key và verifier trust
+### 4.3. Private signing keys and verifier trust
 
-Nếu Payment Service ký sự kiện bằng **Ed25519**, private signing key production phải tách với staging/dev. Những người có quyền tạo dữ liệu test không được tạo chữ ký mà Ledger production chấp nhận như sự kiện thanh toán thật.
+If Payment Service signs events using **Ed25519**, the production private signing key must be separated from staging/dev. Those authorized to generate test data must not be able to produce signatures accepted by the production Ledger as real payment events.
 
 ~~~mermaid
 flowchart LR
     STAGESIGN["Staging signer S-stage"] --> STAGETRUST["Ledger staging trust registry"]
     PRODSIGN["Production signer S-prod"] --> PRODTRUST["Ledger production trust registry"]
-    STAGESIGN -. "PHẢI BỊ TỪ CHỐI" .-> PRODTRUST
-    PRODSIGN -. "KHÔNG TỰ CHO PHÉP" .-> STAGETRUST
+    STAGESIGN -. "MUST BE REJECTED" .-> PRODTRUST
+    PRODSIGN -. "NOT AUTOMATICALLY ALLOWED" .-> STAGETRUST
 ~~~
 
-Verifier cần kiểm:
+Verifiers must check:
 
-- **Trusted issuer** và **key ID** từ registry/JWKS/PKI đã xác thực.
-- **Audience, environment, tenant và purpose**, không chỉ signature toán học.
-- **Algorithm/key usage** đúng; không chấp nhận key do request tự khai.
-- **Revocation và version** tại thời điểm xử lý.
-- **Event ID, replay/idempotency** đối với giao dịch nghiệp vụ.
+- **Trusted issuer** and **key ID** from an authenticated registry/JWKS/PKI.
+- **Audience, environment, tenant, and purpose**, not just the mathematical signature.
+- Proper **algorithm/key usage**; never accept keys self-declared by the request.
+- **Revocation and version** at processing time.
+- **Event ID and replay/idempotency** for business transactions.
 
-**Public key không phải secret**, nhưng trust binding giữa public key và môi trường cần chính xác. Một public key stage có thể công khai mà vẫn **không được** là trust anchor của prod.
+**A public key is not a secret**, but the trust binding between a public key and an environment must be accurate. A staging public key can be public while still **never** serving as a prod trust anchor.
 
-### 4.4. HMAC/JWT signing secret, PSK, pepper và session keys
+### 4.4. HMAC/JWT signing secrets, PSKs, peppers, and session keys
 
-Nếu một `HS256` JWT signing secret được dùng cho mọi môi trường, token do môi trường dev phát hành có thể xác thực thành công ở production khi verifier bỏ qua issuer/audience/claims. Vì vậy:
+If an `HS256` JWT signing secret is shared across all environments, tokens issued by dev can authenticate successfully in production if verifiers omit issuer/audience/claims checks. Therefore:
 
-- Dùng **HMAC/PSK secrets riêng** theo môi trường và purpose.
-- Gắn `iss`, `aud`, thời hạn, tenant/workload identity vào token/protocol và **xác minh đầy đủ**.
-- Không để staging có quyền tạo production session hoặc thay JWT trust config.
-- Với **password pepper**, xem nó là secret trong secret manager/KMS theo policy; đừng dùng cùng pepper production trong test logs hoặc fixtures.
-- Với **session keys**, dùng TLS/AKE chuẩn; session secrets do giao thức dẫn xuất theo phiên, không hard-code “test-session-key” dùng lại ở prod.
+- Use **separate HMAC/PSK secrets** per environment and purpose.
+- Bind `iss`, `aud`, expiration, and tenant/workload identity into tokens/protocols and **verify all of them**.
+- Do not let staging create production sessions or modify JWT trust configs.
+- For **password peppers**, treat them as secrets in a secret manager/KMS under policy; never put production peppers in test logs or fixtures.
+- For **session keys**, use standard TLS/AKE; session secrets are derived per session by the protocol, never hard-code a “test-session-key” reused in prod.
 
-Nếu dùng JWT chữ ký bất đối xứng, **production private signing key** cũng phải tách khỏi staging và consumer trust phải kiểm issuer. Thay algorithm từ HMAC sang bất đối xứng **không tự giải quyết** lỗi trộn môi trường nếu chính sách verifier sai.
+If asymmetric JWT signing is used, the **production private signing key** must also be separated from staging, and consumer trust must check the issuer. Switching from HMAC to asymmetric algorithms **does not automatically solve** environment mixing if verifier policies are wrong.
 
-### 4.5. mTLS certificates và PKI roots
+### 4.5. mTLS certificates and PKI roots
 
-- Môi trường có thể dùng **CA hoặc policy/namespace cấp chứng chỉ riêng**.
-- Production server/client phải xác minh đúng **service identity, certificate chain, key usage và trust domain**.
-- Nếu nhiều môi trường dùng chung CA, cần chính sách identity namespace, SAN/SPIFFE ID, issuance quyền hạn và verifier restrictions đủ chặt.
-- Không đưa private key mTLS production vào development image để test.
-- Không tắt hostname/certificate validation để staging nói chuyện với production KMS.
+- Environments can use **separate CAs or certificate issuance policies/namespaces**.
+- Production servers/clients must properly verify **service identity, certificate chain, key usage, and trust domain**.
+- If multiple environments share a CA, strict identity namespaces, SAN/SPIFFE IDs, issuance permissions, and verifier restrictions are required.
+- Never embed production mTLS private keys in development images for testing.
+- Never disable hostname/certificate validation so staging can talk to production KMS.
 
-**mTLS xác thực workload**, không thay authorization trên từng key/tenant. Một client có chứng chỉ hợp lệ nhưng từ **môi trường staging** vẫn không nên được cấp Decrypt production chỉ vì chain tin cậy.
+**mTLS authenticates workloads**; it does not replace authorization per key/tenant. A client with a valid certificate from the **staging environment** should still be denied production Decrypt even if the certificate chain is trusted.
 
-## 5. KMS/HSM: cấu trúc cô lập hiệu quả
+## 5. KMS/HSM: effective isolation architecture
 
-Một mô hình tham khảo:
+A reference model:
 
 ~~~mermaid
 flowchart TB
-    subgraph NONPROD["Miền non-production"]
-      DEV["Dev/test workloads"] --> IDDEV["Identity non-prod"]
-      STAGE["Staging workloads"] --> IDSTG["Identity staging"]
+    subgraph NONPROD["Non-production domain"]
+      DEV["Dev/test workloads"] --> IDDEV["Non-prod identity"]
+      STAGE["Staging workloads"] --> IDSTG["Staging identity"]
       IDDEV --> KMSTEST["KMS test keys"]
       IDSTG --> KMSSTG["KMS staging keys"]
     end
-    subgraph PRODUCTION["Miền production"]
-      PROD["Production workloads"] --> IDPROD["Identity production"]
+    subgraph PRODUCTION["Production domain"]
+      PROD["Production workloads"] --> IDPROD["Production identity"]
       IDPROD --> KMSPROD["KMS prod KEK / Signer"]
-      KMSPROD --> AUDITPROD["Audit độc lập / SOC"]
+      KMSPROD --> AUDITPROD["Independent audit / SOC"]
     end
     IDDEV -. "DENY" .-> KMSPROD
     IDSTG -. "DENY" .-> KMSPROD
-    IDPROD -. "DENY theo mặc định" .-> KMSSTG
+    IDPROD -. "DENY by default" .-> KMSSTG
 ~~~
 
-### 5.1. Các lớp bảo vệ
+### 5.1. Layers of defense
 
-| Lớp | Điều cần triển khai | Điều lớp đó **không** thay thế |
+| Layer | What to implement | What that layer does **not** replace |
 | --- | --- | --- |
-| **Cloud account/project** | Tách principal, administrative boundary và quota khi phù hợp. | IAM policy sai vẫn có thể cấp quyền cross-account. |
-| **Workload identity** | Identity ngắn hạn, gắn đúng account/namespace/service. | Không tự xác định user cuối có được đọc dữ liệu không. |
-| **KMS key policy / IAM** | Resource + action + principal + context/conditions có hỗ trợ. | Không sửa lỗi plaintext DEK từng bị lộ trong app. |
-| **HSM key custody** | Non-exportable/secure import, quyền Sign/Unwrap theo policy. | API Sign/Decrypt vẫn có thể bị lạm dụng nếu caller được cấp quá rộng. |
-| **Approved key registry** | Mapping logical purpose/env → canonical key ID và metadata. | Registry label không thay KMS IAM thực thi. |
-| **Data authorization** | Kiểm user/tenant/object trước KMS và DB. | Không thay bảo vệ raw key trong RAM/log. |
-| **Audit & monitoring** | Detect cross-env operations và privileged changes. | Audit không tự chặn tác vụ đang diễn ra. |
-| **CI/CD policy** | Promotion rõ, không truyền secret xuyên môi trường. | Không thay runtime IAM hoặc DR kiểm thử. |
+| **Cloud account/project** | Separate principals, administrative boundaries, and quotas where appropriate. | Misconfigured IAM policies can still grant cross-account permissions. |
+| **Workload identity** | Short-lived identities bound to the right account/namespace/service. | Does not automatically determine whether an end user may read data. |
+| **KMS key policy / IAM** | Resource + action + principal + context/conditions where supported. | Does not fix plaintext DEKs leaked inside the app. |
+| **HSM key custody** | Non-exportable/secure import, Sign/Unwrap permissions per policy. | Sign/Decrypt APIs can still be abused if callers have overly broad access. |
+| **Approved key registry** | Maps logical purpose/env → canonical key ID and metadata. | Registry labels do not replace KMS IAM enforcement. |
+| **Data authorization** | Check user/tenant/object before KMS and DB. | Does not replace protecting raw keys in RAM/logs. |
+| **Audit & monitoring** | Detect cross-env operations and privileged changes. | Auditing does not automatically block operations in flight. |
+| **CI/CD policy** | Explicit promotion without passing secrets across environments. | Does not replace runtime IAM or DR testing. |
 
-### 5.2. KMS key references: tên khác chưa chắc khóa khác
+### 5.2. KMS key references: different names do not guarantee different keys
 
-Ví dụ cấu hình minh họa:
+Illustrative config example:
 
 ~~~properties
-# Tham chiếu key, không phải raw key material.
+# Key references, not raw key material.
 dev.billing.kekRef=kms://nonprod/dev/billing/kek
 staging.billing.kekRef=kms://nonprod/staging/billing/kek
 prod.billing.kekRef=kms://production/billing/kek
 ~~~
 
-Những chuỗi trên chỉ là **logical references giả**, không phải URI KMS chuẩn của một provider. Trong hệ thống thật, registry phải lưu **canonical provider key ID, account/project, key usage, state, owner và approved environment/domain**; kiểm tra chúng với nguồn có thẩm quyền.
+These strings are only **placeholder logical references**, not standard KMS URIs of any provider. In a real system, the registry must store **canonical provider key ID, account/project, key usage, state, owner, and approved environment/domain**; verify them against an authoritative source.
 
-Không cho **request body, header hoặc biến cấu hình do user thao túng** tự chọn arbitrary KMS endpoint hoặc key ID. Một “prod-looking alias” trong account test cũng không được coi là production key hợp lệ.
+Never let **request bodies, headers, or user-manipulable config variables** freely choose an arbitrary KMS endpoint or key ID. A “prod-looking alias” in a test account must likewise never be treated as a valid production key.
 
-### 5.3. Tách quyền dùng khóa và quyền quản trị khóa
+### 5.3. Separating key usage permissions from key administration permissions
 
-Một IAM principal **production application** có thể cần `GenerateDataKey`/`DecryptDataKey` trên KEK thuộc Billing-prod, nhưng không được `ScheduleDeletion`, sửa grants hoặc export private signing key.
+A **production application** IAM principal may need `GenerateDataKey`/`DecryptDataKey` on Billing-prod's KEK, but must not call `ScheduleDeletion`, edit grants, or export private signing keys.
 
-Một **developer** có thể tạo và xoay key dev/test nhưng không có quyền đổi key policy prod. Một **production security approver** có thể phê duyệt rotation nhưng không mặc định có quyền giải mã toàn bộ dữ liệu khách hàng.
+A **developer** may create and rotate dev/test keys without permission to alter prod key policies. A **production security approver** may approve rotations without automatically holding permission to decrypt all customer data.
 
-Khi HSM hỗ trợ quorum/dual control cho recovery hoặc key import, thiết kế phải dùng **cơ chế thật của sản phẩm**. Hai lần click từ cùng identity không thay thế phê duyệt độc lập.
+Where an HSM supports quorum/dual control for recovery or key import, the design must use the **product's real enforcement mechanism**. Clicking twice from the same identity does not replace independent approval.
 
-## 6. Key inventory và lineage theo môi trường
+## 6. Key inventory and lineage by environment
 
-Để chứng minh key separation, inventory nên theo dõi:
+To prove key separation, the inventory should track:
 
-| Trường | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| **Key family/ID/version** | Định danh khóa và thế hệ vật liệu khóa. |
-| **Cryptographic domain** | Production, non-prod, staging hoặc production recovery domain đã định nghĩa. |
-| **Cloud account/project/region** | Nơi quản lý key; không tự chứng minh material isolation. |
-| **Owner và purpose** | Ai chịu trách nhiệm và key được phép dùng cho gì. |
+| **Key family/ID/version** | Identifies the key and key material generation. |
+| **Cryptographic domain** | Defined production, non-prod, staging, or production recovery domain. |
+| **Cloud account/project/region** | Where the key is managed; does not by itself prove material isolation. |
+| **Owner and purpose** | Who is accountable and what the key is permitted to do. |
 | **Algorithm/key usage** | AES-GCM DEK, wrap KEK, Ed25519 Sign, HMAC... |
-| **Material origin** | Sinh trong KMS/HSM, BYOK/import, replicated hoặc recovery source. |
-| **Custody/exportability** | Non-exportable, key import policy và backup path. |
-| **IAM principals / policy version** | Actor nào được phép dùng và quản trị key. |
-| **Predecessor/successor** | Quan hệ key rotation; không nhầm với relation wrap. |
-| **WRAPS / ENCRYPTS / SIGNS** | Dependency graph tới DEK, dataset, events, artifacts. |
-| **Backup/DR dependencies** | Snapshot nào cần material version nào. |
-| **Status/cryptoperiod** | Active, retired, disabled, pending deletion và thời điểm. |
+| **Material origin** | Generated in KMS/HSM, BYOK/import, replicated, or recovery source. |
+| **Custody/exportability** | Non-exportable, key import policy, and backup path. |
+| **IAM principals / policy version** | Which actors may use and administer the key. |
+| **Predecessor/successor** | Key rotation relationship; do not confuse with wrapping relationships. |
+| **WRAPS / ENCRYPTS / SIGNS** | Dependency graph to DEKs, datasets, events, artifacts. |
+| **Backup/DR dependencies** | Which snapshots require which material versions. |
+| **Status/cryptoperiod** | Active, retired, disabled, pending deletion, and timestamps. |
 
-### 6.1. Key names, tags và alias không phải bằng chứng độc lập
+### 6.1. Key names, tags, and aliases are not proof of independence
 
-Một key được gắn tag `environment=prod` vẫn có thể là imported material vốn đã dùng ở staging. Hai key objects khác ID có thể **chứa cùng bytes** nếu tổ chức import key giống nhau vào hai miền.
+A key tagged `environment=prod` can still hold imported material previously used in staging. Two key objects with different IDs can **contain identical bytes** if an organization imports the same key into two domains.
 
-Để phân tách thật:
+For genuine separation:
 
-1. Sinh key **riêng** từ nguồn entropy tin cậy trong từng domain theo policy.
-2. Không copy raw secret/seed hoặc key backup từ prod sang non-prod.
-3. Kiểm soát quyền tạo/import/replicate key, tránh người quản trị non-prod thao tác trên prod material.
-4. Kiểm tra canonical identifiers và metadata provider, không dùng tag một mình để cấp quyền.
-5. Theo dõi mọi **đường replication, BYOK, migration và secure backup** có thể làm key đi qua domain.
+1. Generate keys **separately** from trusted entropy sources within each domain per policy.
+2. Never copy raw secrets/seeds or key backups from prod to non-prod.
+3. Control key creation/import/replication permissions so non-prod admins cannot operate on prod material.
+4. Inspect canonical identifiers and provider metadata; never grant permissions from tags alone.
+5. Track all **replication, BYOK, migration, and secure backup paths** that could carry keys across domains.
 
-**Không xuất private key hoặc KEK để so sánh hai môi trường có trùng bytes hay không.** Kiểm bằng provenance, provisioning records, provider semantics và audit.
+**Never export private keys or KEKs to compare whether two environments have identical bytes.** Verify through provenance, provisioning records, provider semantics, and audits.
 
-## 7. Envelope encryption và tách DEK/KEK xuyên môi trường
+## 7. Envelope encryption and DEK/KEK separation across environments
 
-Một mô hình thường dùng:
+A common model:
 
 ~~~mermaid
 sequenceDiagram
     participant App as Billing production
-    participant IAM as IAM/KMS policy production
+    participant IAM as Production IAM/KMS policy
     participant KMS as Production KMS
     participant DB as Production DB
-    App->>IAM: Identity production + approved keyRef
-    IAM->>KMS: GenerateDataKey(KEK-prod, context prod)
-    KMS-->>App: DEK tạm + wrapped DEK prod
-    Note over App: AES-GCM, nonce mới, AAD gắn domain/tenant/object
+    App->>IAM: Production identity + approved keyRef
+    IAM->>KMS: GenerateDataKey(KEK-prod, prod context)
+    KMS-->>App: Ephemeral DEK + prod wrapped DEK
+    Note over App: AES-GCM, fresh nonce, AAD bound to domain/tenant/object
     App->>DB: Ciphertext/tag + nonce + wrapped DEK + keyRef/version
-    DB-->>App: Record được cấp quyền
-    App->>IAM: DecryptDataKey/Unwrap theo context
-    IAM->>KMS: Chỉ resource/operation được phép
-    KMS-->>App: DEK tạm nếu policy cho phép
-    Note over App: Verify tag trước khi dùng plaintext
+    DB-->>App: Authorized record
+    App->>IAM: DecryptDataKey/Unwrap with context
+    IAM->>KMS: Only permitted resource/operation
+    KMS-->>App: Ephemeral DEK if policy allows
+    Note over App: Verify tag before using plaintext
 ~~~
 
-Một môi trường staging riêng phải gọi **KMS staging** và dùng **wrapped DEK staging**, không lấy plaintext DEK hoặc KEK của production để dùng thử.
+A separate staging environment must call **staging KMS** and use **staging wrapped DEKs**, never fetching production plaintext DEKs or KEKs for testing.
 
-### 7.1. AAD và encryption context giúp giữ đúng domain
+### 7.1. AAD and encryption context help preserve the domain
 
-Ví dụ AAD của dữ liệu Billing:
+Example Billing data AAD:
 
 ~~~text
 format         = "billing-aead-v1"
@@ -338,7 +338,7 @@ object         = "invoice-123"
 purpose        = "billing-invoice"
 ~~~
 
-Ví dụ KMS encryption context khi bọc DEK:
+Example KMS encryption context when wrapping a DEK:
 
 ~~~text
 securityDomain = "production"
@@ -347,19 +347,19 @@ object         = "invoice-123"
 purpose        = "billing-dek-wrap-v1"
 ~~~
 
-**AES-GCM AAD** xác thực metadata cùng ciphertext nếu các bytes AAD ở lúc decrypt trùng lúc encrypt. **KMS encryption context** có thể ràng buộc thao tác wrap/unwrap theo khả năng provider, đồng thời có thể xuất hiện trong audit nên không được coi là secret.
+**AES-GCM AAD** authenticates metadata alongside ciphertext if the AAD bytes at decryption match those at encryption. **KMS encryption context** can bind wrap/unwrap operations per provider capabilities, and since it may appear in audit logs, it must not be treated as secret.
 
-Nhưng cần hiểu đúng:
+However, understand its limits:
 
-- **AAD/context không thay IAM và application authorization.** Nếu cùng principal có quyền prod và kẻ tấn công kiểm soát được context, họ vẫn có thể gọi sai thao tác.
-- Gắn **domain ổn định** vào AAD giúp phát hiện việc chuyển ciphertext giữa môi trường có domain khác mà không làm lại encryption.
-- Nếu mục tiêu là **khôi phục production ở production-DR**, domain trong AAD thường nên là **cryptographic domain production**, không nhất thiết là region hoặc tên cluster vật lý.
-- Không gắn một thuộc tính **dễ thay** như alias current hoặc vùng đang chạy vào AAD nếu migration dự kiến không re-encrypt; đổi AAD sẽ làm GCM tag fail.
-- Nếu thay domain khi đưa dữ liệu vào staging, cần **decrypt theo quyền trong prod → sanitize → re-encrypt dưới key staging với AAD staging**, không sửa metadata rồi mong tag vẫn hợp lệ.
+- **AAD/context does not replace IAM and application authorization.** If the same principal has prod permissions and an attacker controls the context, they can still invoke the wrong operation.
+- Binding a **stable domain** into AAD helps detect moving ciphertext between environments of different domains without re-encryption.
+- If the goal is **production recovery in production-DR**, the domain in AAD should usually be the **production cryptographic domain**, not necessarily a region or physical cluster name.
+- Do not bind a **mutable** attribute like `current` alias or running zone into AAD if migration is expected without re-encryption; changing AAD causes the GCM tag to fail.
+- To change domains when bringing data into staging, you must **decrypt under prod authorization → sanitize → re-encrypt under staging keys with staging AAD**, never edit metadata and expect the tag to remain valid.
 
-### 7.2. Lưu metadata theo domain
+### 7.2. Storing domain-bound metadata
 
-Một record minh họa:
+An illustrative record:
 
 ~~~yaml
 schemaVersion: "billing-envelope-v1"
@@ -374,25 +374,25 @@ ciphertextWithTag: "<encoded-ciphertext-tag>"
 wrappedDek: "<encoded-kms-data-key>"
 ~~~
 
-Dữ liệu giả này **không chứa key rõ**. Một số provider mã hóa metadata key vào blob và không công khai material version; hãy dùng đúng SDK/format thực tế. **Key ID/version, nonce/tag, AAD schema, wrapped DEK và ciphertext phải nhất quán** để khôi phục hoặc rotate.
+This dummy data **contains no plaintext keys**. Some providers encode key metadata inside the opaque blob without exposing a material version; follow your actual SDK/format. **Key ID/version, nonce/tag, AAD schema, wrapped DEK, and ciphertext must stay consistent** for recovery or rotation.
 
-### 7.3. Nếu một bản ghi prod được copy sang staging thì sao?
+### 7.3. What if a prod record is copied into staging?
 
-Nếu staging không có quyền unwrap KEK-prod và không có plaintext DEK, việc copy blob **không tự cho staging khả năng giải mã**. Đó là một lớp phòng vệ hữu ích, **không đồng nghĩa bản copy được phép**: ciphertext có thể chứa metadata nhạy cảm, còn môi trường staging có nguy cơ bị cấp nhầm quyền sau này.
+If staging has no permission to unwrap `KEK-prod` and no plaintext DEK, copying the blob **does not automatically give staging the ability to decrypt it**. That is a useful defensive layer, **not a license to allow the copy**: ciphertext can still leak sensitive metadata, and staging could later be misconfigured with excessive permissions.
 
-Vì vậy data governance vẫn phải kiểm soát **data movement**, retention và mục đích; **“không decrypt được” không phải giấy phép tự do đưa dữ liệu production sang test**.
+Therefore, data governance must still control **data movement**, retention, and purpose; **“cannot decrypt” is not free permission to copy production data into test**.
 
-## 8. Java 17: kiểm tra miền khóa trước khi mã hóa/giải mã
+## 8. Java 17: checking the key domain before encryption/decryption
 
-Ví dụ sau mô phỏng **đường tích hợp KMS** với các lớp độc lập:
+The following example simulates a **KMS integration path** with independent layers:
 
-- `TrustedRuntime`: cung cấp **environment, cryptographic domain và workload identity** đã được xác thực từ nền tảng triển khai (không lấy từ request body hoặc một biến `ENV` tự khai).
-- `ApprovedRegistry`: ánh xạ domain + purpose tới **key reference/canonical key ID/account** đã được duyệt.
-- `KmsPort`: SDK adapter truy cập KMS, lấy metadata có thẩm quyền, tạo/giải bọc DEK. **KMS IAM vẫn phải thực thi quyền tại API thật**.
-- `DataAuthorization`: kiểm tra principal có quyền với đúng tenant/object.
-- `EnvironmentBoundEnvelopeService`: chỉ dùng một key object nếu khớp domain, canonical identity, account và usage; dùng AES-GCM với AAD chứa domain ổn định.
+- `TrustedRuntime`: supplies **environment, cryptographic domain, and workload identity** attested by the deployment platform (never taken from request bodies or a self-declared `ENV` variable).
+- `ApprovedRegistry`: maps domain + purpose to an approved **key reference/canonical key ID/account**.
+- `KmsPort`: SDK adapter accessing KMS, fetching authoritative metadata, and generating/unwrapping DEKs. **KMS IAM must still enforce permissions at the real API.**
+- `DataAuthorization`: verifies the principal is authorized for the right tenant/object.
+- `EnvironmentBoundEnvelopeService`: uses a key object only if it matches domain, canonical identity, account, and usage; applies AES-GCM with AAD containing the stable domain.
 
-> **Phạm vi của code:** Minh họa nguyên tắc **không hard-code raw secret, không tin client chọn môi trường, chặn sai canonical key, kiểm tra app authorization và dùng KMS**. Đây **không phải SDK production**. Chỉ có interfaces cho hệ danh tính và KMS, vì mỗi provider có semantics/IAM/version khác nhau. Đừng triển khai interface bằng một secret cố định trong code.
+> **Scope of this code:** Illustrates the principles of **no hard-coded raw secrets, never trusting clients to pick environments, blocking canonical key mismatches, enforcing app authorization, and using KMS**. This is **not a production SDK**. Only interfaces exist for identity and KMS because semantics/IAM/versioning differ by provider. Never implement these interfaces with a fixed secret in code.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -416,8 +416,8 @@ public final class EnvironmentBoundEnvelopeService {
 
     enum Environment { DEV, TEST, STAGING, PRODUCTION }
 
-    // Nguồn identity phải dựa vào attestation/service identity
-    // của nền tảng; các field không do HTTP client tự đặt.
+    // Identity source must rely on platform attestation/service identity;
+    // fields must never be set by the HTTP client.
     record RuntimeIdentity(
             Environment environment,
             String cryptographicDomain,
@@ -469,14 +469,14 @@ public final class EnvironmentBoundEnvelopeService {
     }
 
     interface DataAuthorization {
-        // Quyền principal + object/tenant phải dựa trên
-        // session/workload identity đã xác thực.
+        // Principal + object/tenant permissions must be based on
+        // an authenticated session/workload identity.
         void requireAllowed(String workloadId, String tenant,
                             String objectId, String operation);
     }
 
-    // Record chứa byte[] không tự deep immutable:
-    // production phải defensive-copy ở mọi trust boundary.
+    // A record holding byte[] is not deeply immutable:
+    // production must defensively copy across every trust boundary.
     record EncryptedRecord(
             String domain, String tenant, String objectId,
             String keyRef, byte[] wrappedDek, byte[] nonce,
@@ -521,8 +521,8 @@ public final class EnvironmentBoundEnvelopeService {
             throw new SecurityException("Unapproved environment key");
         }
 
-        // Đối chiếu canonical identity/account do provider trả về,
-        // không chỉ kiểm tra alias hay tag env tự khai.
+        // Cross-check canonical identity/account returned by the provider,
+        // not merely checking an alias or self-declared env tag.
         ProviderKeyMetadata meta = kms.describeKey(binding.keyRef());
         if (meta == null || !meta.enabled()
                 || !binding.canonicalKeyId().equals(
@@ -550,8 +550,8 @@ public final class EnvironmentBoundEnvelopeService {
             throws Exception {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(buffer);
-        // Domain ở đây phải ổn định qua các region/DR thuộc
-        // cùng miền production theo thiết kế đã phê duyệt.
+        // Domain here must stay stable across regions/DR belonging
+        // to the same production domain per the approved design.
         for (String field : new String[] {
                 FORMAT, domain, PURPOSE, tenant, objectId }) {
             byte[] b = field.getBytes(StandardCharsets.UTF_8);
@@ -591,8 +591,8 @@ public final class EnvironmentBoundEnvelopeService {
                 throw new SecurityException("Invalid KMS data key");
             }
 
-            // Một DEK mới cho mỗi object-encryption trong demo;
-            // provider/adapter phải thực sự bảo đảm điều này.
+            // Fresh DEK per object encryption in this demo;
+            // the provider/adapter must genuinely guarantee this.
             byte[] nonce = new byte[NONCE_BYTES];
             RANDOM.nextBytes(nonce);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -608,8 +608,8 @@ public final class EnvironmentBoundEnvelopeService {
                     binding.keyRef(), generated.wrappedDek().clone(),
                     nonce, ciphertextWithTag);
         } finally {
-            // Giảm thời gian giữ key trên mảng này; JVM/provider
-            // có thể giữ các bản sao không xóa được tuyệt đối.
+            // Reduce key retention time in this array; JVM/provider
+            // may retain copies that cannot be erased absolutely.
             if (dek != null) Arrays.fill(dek, (byte) 0);
         }
     }
@@ -637,8 +637,8 @@ public final class EnvironmentBoundEnvelopeService {
             throw new SecurityException("Wrong data domain or format");
         }
 
-        // Registry cho phép predecessor/version cũ còn hợp lệ
-        // trong cùng domain, không tự fallback sang key của prod.
+        // Registry allows older valid predecessors/versions within
+        // the same domain without ever falling back to a prod key.
         ApprovedBinding binding = registry.approvedForDecrypt(
                 id.environment(), id.cryptographicDomain(),
                 record.keyRef());
@@ -660,7 +660,7 @@ public final class EnvironmentBoundEnvelopeService {
                     new GCMParameterSpec(TAG_BITS, record.nonce()));
             cipher.updateAAD(aad(
                     id.cryptographicDomain(), tenant, objectId));
-            // doFinal phải xác minh tag trước khi trả plaintext.
+            // doFinal must verify the tag before returning plaintext.
             return cipher.doFinal(record.ciphertextWithTag());
         } finally {
             if (dek != null) Arrays.fill(dek, (byte) 0);
@@ -669,97 +669,97 @@ public final class EnvironmentBoundEnvelopeService {
 }
 ~~~
 
-### 8.1. Code bảo vệ điều gì?
+### 8.1. What does the code protect?
 
-1. **Không hard-code raw key:** ứng dụng không chứa DEK/KEK/private key cố định.
-2. **Không cho client tự chọn env:** `TrustedRuntime` là **nguồn identity được xác thực từ platform**, không lấy từ URL/header hoặc `ENV=production` do caller tự khai.
-3. **Key registry có thẩm quyền:** tham chiếu đang active và các key predecessor được phép Decrypt do chính sách server-side cung cấp.
-4. **Canonical KMS validation:** kiểm key ID/account/algorithm/usage/enablement từ provider, không chỉ alias/tag.
-5. **IAM thực thi ở KMS:** ứng dụng không thể tự cấp quyền bằng việc thay biến Java; SDK/KMS phải từ chối service identity không có quyền.
-6. **Application authorization:** workload vẫn phải có quyền đối với tenant/object **trước** khi gọi KMS.
-7. **Context và AAD cùng domain:** bản mã production được ràng buộc với **domain production ổn định**, không mang sang staging rồi tự decrypt.
-8. **Fail closed:** key reference/metadata/tenant/domain sai, GCM tag sai, IAM AccessDenied hoặc KMS lỗi không có fallback hard-coded.
-9. **Key hygiene:** DEK rõ tồn tại tạm trong RAM, không log, cố gắng zero mảng sau thao tác.
-10. **Old-key read có policy:** migration/rotation vẫn có thể đọc ciphertext cũ bằng **approved predecessors**, không phải chọn mọi KEK.
+1. **No hard-coded raw keys:** the application holds no fixed DEK/KEK/private key.
+2. **No client-chosen environments:** `TrustedRuntime` is a **platform-verified identity source**, never read from URLs/headers or caller-supplied `ENV=production`.
+3. **Authoritative key registry:** active key references and Decrypt-eligible predecessors come from server-side policy.
+4. **Canonical KMS validation:** verifies key ID/account/algorithm/usage/enablement from the provider, not just alias/tag.
+5. **IAM enforced at KMS:** the application cannot grant itself access by altering Java variables; SDK/KMS must reject unauthorized service identities.
+6. **Application authorization:** the workload must still be authorized for the tenant/object **before** calling KMS.
+7. **Domain-bound context and AAD:** production ciphertext is bound to a **stable production domain**, preventing trivial cross-environment decryption in staging.
+8. **Fail closed:** wrong key reference/metadata/tenant/domain, bad GCM tag, IAM AccessDenied, or KMS errors never fall back to hard-coded secrets.
+9. **Key hygiene:** plaintext DEKs live briefly in RAM, are never logged, and arrays are zeroized after operations.
+10. **Policy-governed old-key reads:** migrations/rotations can still read legacy ciphertext using **approved predecessors**, rather than accepting arbitrary KEKs.
 
-### 8.2. Code **chưa** đủ cho production
+### 8.2. Why the code is **not** enough for production
 
-- `TrustedRuntime` phải được triển khai bằng **trusted service identity/attestation hoặc cơ chế platform đáng tin**. Một `System.getenv("ENV")` có thể bị cấu hình sai, không phải chứng cứ chống attacker.
-- `ApprovedRegistry` cần **integrity, phân quyền, source of truth và version**, đồng thời tách quyền sửa policy khỏi developer non-prod.
-- `KmsPort` phải dùng SDK provider, xác minh KMS endpoint, IAM auth, key metadata và encryption context semantics. Không phải provider nào trả keyRef/algorithm như interface minh họa.
-- Tên `AES-256` là **giá trị contract giả định** giữa adapter và ứng dụng; metadata KMS thật có thể dùng tên/loại khác, cần map chính xác.
-- Nếu bản ghi dùng **material version** hoặc format khác theo provider, cần lưu/đọc đúng key version; không tin `current alias` thay lịch sử.
-- `DataAuthorization` không biết user cuối chỉ từ workload ID; **implementation thật** cần user/session/tenant permission được xác thực ở lớp API.
-- Các `record` chứa `byte[]` **không deep immutable**. Cần defensive copies, giới hạn input size, transaction và persistence an toàn.
-- `Arrays.fill` không bảo đảm xóa mọi bản sao plaintext DEK trong JCE/JVM hoặc crash dump.
-- Nonce ngẫu nhiên 96 bit là minh họa phù hợp khi **KMS sinh DEK mới cho từng lần encrypt**. Khi cache/reuse DEK, phải quản lý **nonce uniqueness và key usage budgets**.
-- Không có rate limiting, retry/backoff, timeout, circuit breaker, DR/key inventory integration, audit pipeline hoặc complete unit/integration tests.
-- **Không chạy hoặc thay thế KMS bằng fake production credentials** để kiểm tra demo; mục tiêu là thấy nơi phải enforce domain, không tuyên bố code là protocol production.
+- `TrustedRuntime` must be backed by **trusted service identity/attestation or a reliable platform mechanism**. A `System.getenv("ENV")` can be misconfigured and is not proof against an attacker.
+- `ApprovedRegistry` needs **integrity, access control, a source of truth, and versioning**, with policy modification rights separated from non-prod developers.
+- `KmsPort` must use the provider SDK and verify the KMS endpoint, IAM auth, key metadata, and encryption context semantics. Not every provider returns `keyRef`/`algorithm` exactly as in this illustrative interface.
+- The string `AES-256` is an **assumed contract value** between adapter and app; real KMS metadata may use different names/types that must be mapped accurately.
+- If records use **material versions** or provider-specific formats, the exact key version must be stored/read; never rely on a `current alias` instead of history.
+- `DataAuthorization` does not know the end user from a workload ID alone; a **real implementation** needs user/session/tenant permissions verified at the API layer.
+- `record` types containing `byte[]` are **not deeply immutable**. Defensive copies, input size limits, transactions, and safe persistence are needed.
+- `Arrays.fill` does not guarantee clearing all copies of plaintext DEKs inside JCE/JVM or crash dumps.
+- A random 96-bit nonce is an appropriate illustration when **KMS generates a fresh DEK for every encryption**. When caching/reusing DEKs, **nonce uniqueness and key usage budgets** must be managed.
+- Missing rate limiting, retry/backoff, timeouts, circuit breakers, DR/key inventory integration, audit pipelines, and complete unit/integration tests.
+- **Do not run or mock KMS with fake production credentials** to test the demo; the goal is to see where domain enforcement must sit, not to claim the code is a production protocol.
 
-## 9. Chính sách IAM và quyền điều hành theo môi trường
+## 9. IAM policies and operational permissions by environment
 
-Một thiết kế cần bảo đảm hai điều độc lập:
+A design must guarantee two independent properties:
 
-1. **Identity dev/staging không gọi được `Decrypt`, `Unwrap`, `Sign` trên production key**.
-2. **Dữ liệu/ứng dụng production không tin token, chữ ký hoặc key material phát hành từ non-prod**, kể cả khi attacker có access vật lý tới non-prod key.
+1. **Dev/staging identities cannot call `Decrypt`, `Unwrap`, or `Sign` on production keys.**
+2. **Production data/applications do not trust tokens, signatures, or key material issued from non-prod**, even if an attacker has physical access to non-prod keys.
 
-### 9.1. Ma trận quyền ví dụ
+### 9.1. Example permission matrix
 
-| Principal | Key non-prod | Key production | Hành động quản trị prod |
+| Principal | Non-prod keys | Production keys | Prod admin actions |
 | --- | --- | --- | --- |
-| **developer-dev** | Được làm thử nghiệm theo policy. | **Deny**. | **Deny**. |
-| **test-runner** | Được dùng key test trên dữ liệu giả. | **Deny**. | **Deny**. |
-| **staging-service** | Chỉ key staging/approved usage. | **Deny** theo mặc định. | **Deny**. |
-| **production-billing** | Không cần theo mặc định. | GenerateDataKey/DecryptDataKey đúng Billing KEK. | **Deny** Delete/ChangePolicy/Export. |
-| **production-payment** | Không cần theo mặc định. | Sign đúng Payment signing key. | **Deny** KeyDeletion/Export. |
-| **production-security-operator** | Theo nhiệm vụ riêng. | Quản trị key lifecycle có phê duyệt. | Chỉ trong scope và workflow. |
-| **DR-recovery-workload** | Không mặc định. | Quyền phục hồi **giới hạn cho miền production** khi có sự cố. | Không cấp vô hạn. |
-| **auditor/SOC** | Đọc audit đã lọc theo quyền. | Đọc audit đã lọc theo quyền. | Không có quyền dùng raw key/Sign/Decrypt. |
+| **developer-dev** | Allowed for experimentation per policy. | **Deny**. | **Deny**. |
+| **test-runner** | Allowed for test keys on synthetic data. | **Deny**. | **Deny**. |
+| **staging-service** | Only staging keys / approved usage. | **Deny** by default. | **Deny**. |
+| **production-billing** | Not needed by default. | GenerateDataKey/DecryptDataKey on Billing KEK only. | **Deny** Delete/ChangePolicy/Export. |
+| **production-payment** | Not needed by default. | Sign on Payment signing key only. | **Deny** KeyDeletion/Export. |
+| **production-security-operator** | Separate assignment. | Approved key lifecycle administration. | Strictly within scope and workflow. |
+| **DR-recovery-workload** | Not by default. | Recovery permissions **scoped to production domain** during incidents. | Not unlimited. |
+| **auditor/SOC** | Read filtered audit logs per permissions. | Read filtered audit logs per permissions. | No permission to use raw keys/Sign/Decrypt. |
 
-**Deny phải được hiện thực bằng policy thật**, không phải chỉ là ô bảng. Một principal có quyền **tạo grants, assume role, sửa IAM policy hoặc key policy** vẫn có thể leo thang quyền gián tiếp; review phải xét **đường leo thang**, không chỉ các API crypto trực tiếp.
+**Denies must be enforced via real policies**, not merely drawn in a table cell. A principal with permission to **create grants, assume roles, edit IAM policies, or alter key policies** can still escalate privileges indirectly; reviews must evaluate **escalation paths**, not only direct crypto APIs.
 
-### 9.2. CI/CD OIDC và environment promotion
+### 9.2. CI/CD OIDC and environment promotion
 
-Pipeline deployment thường dùng **OIDC/federated workload identity** hoặc hệ tương đương để nhận credential ngắn hạn. Tuy nhiên:
+Deployment pipelines commonly use **OIDC/federated workload identity** or an equivalent system to obtain short-lived credentials. However:
 
-- Role production cần ràng buộc **repo, branch/tag, workflow/job, protected environment hoặc provenance** theo khả năng nền tảng.
-- PR từ untrusted fork không được nhận token có thể gọi production KMS.
-- Pipeline test không được in secret hoặc copy KMS response vào artifacts.
-- Promotion phải chuyển **code và cấu hình đã phê duyệt**, **không copy raw key material** từ staging sang prod.
-- Khi deploy prod, runtime phải dùng **production service account** và registry production.
-- Một job staging **không được tự chọn `env=prod`** và được platform cấp production role chỉ vì tham số đó.
-- Chỉnh quyền deployment/assume-role cần review độc lập; kiểm audit cả những lần không được cấp credential.
+- Production roles must be constrained by **repo, branch/tag, workflow/job, protected environment, or provenance** as supported by the platform.
+- PRs from untrusted forks must never receive tokens capable of calling production KMS.
+- Test pipelines must never print secrets or copy KMS responses into build artifacts.
+- Promotion must advance **approved code and configuration**, **never copying raw key material** from staging to prod.
+- When deploying to prod, the runtime must use the **production service account** and production registry.
+- A staging job **must not self-select `env=prod`** and be issued a production role solely because of that parameter.
+- Changes to deployment/assume-role permissions require independent review; audit failed credential issuance attempts as well.
 
-**Một service chạy cùng binary ở staging và production vẫn an toàn hơn khi nó được cấp identity/key reference theo môi trường**, thay vì đóng cả hai secret vào cùng image rồi dùng cờ để chọn.
+**Even when a service runs the exact same binary in staging and production, it is safer when given environment-specific identities/key references**, rather than bundling both secrets into one image and toggling with a flag.
 
-### 9.3. Secret manager và environment variables
+### 9.3. Secret managers and environment variables
 
-Secret manager có thể dùng KMS để bảo vệ secret at rest, nhưng **cùng secret value** được lưu dưới hai tên ở dev/prod vẫn là **bí mật dùng chung**. Tách folder/path trong secret manager chưa đủ nếu value, policy hoặc quyền đọc vẫn trùng.
+A secret manager may use KMS to protect secrets at rest, but **the same secret value** stored under two names in dev and prod is still a **shared secret**. Separating folders/paths in a secret manager is insufficient if the underlying value, policy, or read permissions overlap.
 
-Environment variables chỉ là **cơ chế truyền cấu hình**, không phải nơi chứng minh security domain. Không in `System.getenv()` toàn bộ khi startup; không đưa raw KEK/DEK/private key vào image, Dockerfile, Helm chart hoặc log.
+Environment variables are merely a **configuration delivery mechanism**, never proof of a security domain. Do not dump all of `System.getenv()` on startup; never bake raw KEKs/DEKs/private keys into images, Dockerfiles, Helm charts, or logs.
 
-## 10. Thiết lập môi trường bằng Infrastructure as Code
+## 10. Provisioning environments via Infrastructure as Code
 
-### 10.1. Policy-as-code cần kiểm gì?
+### 10.1. What policy-as-code should check
 
-Một linter/reviewer cho IaC có thể phát hiện:
+An IaC linter/reviewer can catch:
 
-- Role dev/staging được cấp `kms:Decrypt`, `kms:Sign`, `kms:CreateGrant` trên production key.
-- Key policy production chứa `Principal=*` hoặc scope quá rộng không có lý do.
-- KMS grants/provisioning có `env=dev` nhưng resource account là prod.
-- Cấu hình container được inject secret prod vào test runner.
-- Tag và canonical key IDs không khớp registry đã duyệt.
-- Shared recovery password/seed hoặc imported key material được nhân bản qua môi trường.
-- Staging JWKS URL trỏ tới prod issuer hoặc production verifier tin stage signing key.
-- Backup restore job có quyền decrypt prod rồi export plaintext vào test bucket.
-- Các đoạn code fallback khi KMS lỗi sang key mặc định hard-coded.
+- Dev/staging roles granted `kms:Decrypt`, `kms:Sign`, or `kms:CreateGrant` on production keys.
+- Production key policies containing `Principal=*` or unjustifiably broad scopes.
+- KMS grants/provisioning marked `env=dev` while targeting a prod resource account.
+- Container specs injecting prod secrets into test runners.
+- Tags and canonical key IDs diverging from the approved registry.
+- Shared recovery passwords/seeds or imported key material duplicated across environments.
+- Staging JWKS URLs pointing to the prod issuer, or production verifiers trusting staging signing keys.
+- Backup restore jobs authorized to decrypt prod and export plaintext into a test bucket.
+- Application code falling back to a hard-coded default key when KMS errors occur.
 
-**Policy-as-code không thay kiểm runtime.** IAM và KMS phải từ chối trực tiếp; scanner/linter không thấy mọi kiểu assume-role chain hoặc quyền cấp sau deploy.
+**Policy-as-code does not replace runtime checks.** IAM and KMS must enforce denials directly; scanners/linters cannot see every assume-role chain or post-deploy permission grant.
 
-### 10.2. Cấu hình deployment theo hướng reference
+### 10.2. Reference-oriented deployment configuration
 
 ~~~yaml
-# Minh họa: config chứa key reference, KHÔNG chứa raw key.
+# Illustration: config holds key references, NEVER raw keys.
 application: "billing-service"
 deploymentEnvironment: "staging"
 cryptographicDomain: "staging"
@@ -770,199 +770,199 @@ crypto:
   envelopeSchema: "billing-envelope-v1"
 ~~~
 
-Một file cấu hình như vậy giúp người vận hành nhìn mapping, nhưng **không có quyền quyết định độc lập** rằng ứng dụng được dùng key nào. `allowedKmsAccountRef` và domain phải được kiểm với **trusted platform identity và registry có thẩm quyền**, đồng thời được KMS IAM thực thi.
+Such a configuration file helps operators inspect mappings, yet **does not hold independent authority** to decide which keys an application may use. `allowedKmsAccountRef` and the domain must be verified against **trusted platform identity and an authoritative registry**, while enforced by KMS IAM.
 
-**Không ghi raw cloud credentials hoặc DEK/KEK** vào YAML, kể cả khi repository là private.
+**Never store raw cloud credentials or DEKs/KEKs** in YAML, even in private repositories.
 
-## 11. Dữ liệu production trong staging: trường hợp dễ phá vỡ key isolation
+## 11. Production data in staging: where key isolation often breaks
 
-Đôi khi cần tái hiện một lỗi production ở staging. Việc đưa **production database snapshot** vào staging có thể kéo theo ciphertext, wrapped DEK, PII và metadata tenant.
+Sometimes a production bug needs to be reproduced in staging. Moving a **production database snapshot** into staging can bring along ciphertext, wrapped DEKs, PII, and tenant metadata.
 
-### 11.1. Quy tắc mặc định
+### 11.1. Default rules
 
-**Không cấp KEK/DEK production cho staging chỉ để đọc bản snapshot đó.** Các lựa chọn an toàn hơn, tùy phân loại dữ liệu và chính sách:
+**Never grant staging access to production KEKs/DEKs just to read that snapshot.** Safer options, depending on data classification and policy, include:
 
-1. Dùng **synthetic data/test fixtures** để tái hiện lỗi.
-2. Trích xuất **đúng phần dữ liệu tối thiểu** đã được phép, khử nhạy cảm theo quy trình được đánh giá.
-3. Nếu bắt buộc chuyển dữ liệu, thực hiện thao tác trong **miền production có kiểm soát**: decrypt theo quyền, sanitize/mask/tokenize phù hợp, kiểm chất lượng kết quả và **re-encrypt bằng DEK/KEK staging độc lập**.
-4. Không đưa raw production key, KMS credential hoặc recovery shares vào staging.
-5. Ghi audit **nguồn dữ liệu, phê duyệt, tập record, mục đích, thời gian lưu và người nhận**.
-6. Kiểm tra staging không thể gọi production KMS, kể cả sau job migration.
-7. Dọn dữ liệu thử nghiệm theo retention và bảo vệ những trường vẫn có thể tái định danh.
+1. Use **synthetic data/test fixtures** to reproduce the bug.
+2. Extract only the **minimum approved subset** of data and sanitize it via an audited workflow.
+3. If data transfer is mandatory, execute it inside the **controlled production domain**: decrypt under authorization, sanitize/mask/tokenize appropriately, verify output quality, and **re-encrypt with independent staging DEKs/KEKs**.
+4. Never send raw production keys, KMS credentials, or recovery shares to staging.
+5. Audit **data origin, approvals, record set, purpose, retention period, and recipients**.
+6. Verify staging cannot call production KMS, even after migration jobs run.
+7. Purge test data per retention and protect fields that remain re-identifiable.
 
-**Pseudonymization/tokenization không mặc định đồng nghĩa dữ liệu đã trở thành vô hại**. Nếu vẫn có thể liên kết danh tính hoặc dữ liệu nhạy cảm, phải áp chính sách bảo vệ tương ứng.
+**Pseudonymization/tokenization does not automatically render data harmless.** If identities or sensitive attributes can still be linked, corresponding protections must apply.
 
-### 11.2. Vì sao không chỉ “re-wrap DEK production sang KEK staging”?
+### 11.2. Why not simply “re-wrap the production DEK under the staging KEK”?
 
-Nếu **giữ nguyên DEK production** và chỉ re-wrap nó dưới KEK staging, staging có thể giải mã **mọi ciphertext từng được bảo vệ bởi DEK đó** nếu có dữ liệu tương ứng. Điều này làm **cùng raw DEK** tồn tại trong hai security domains.
+If you **keep the production DEK** and only re-wrap it under a staging KEK, staging can decrypt **every ciphertext previously protected by that DEK** if it obtains the corresponding data. This causes the **exact same raw DEK** to exist across two security domains.
 
-Nếu mục tiêu là **tách key material thật**, cần **sinh DEK staging mới và re-encrypt dữ liệu đã được phép**, sau khi xử lý privacy requirements. Re-wrap phù hợp với migration/DR **trong cùng hoặc giữa các miền đã được phê duyệt theo threat model**, không phải giải pháp mặc định để chuyển dữ liệu production sang môi trường kém tin cậy.
+If the goal is **true key material separation**, you must **generate a new staging DEK and re-encrypt the approved data**, after handling privacy requirements. Re-wrapping fits migrations/DR **within or between domains approved under the threat model**, not moving production data into a lower-trust environment by default.
 
-### 11.3. Bảo đảm không tự bật lại production trust khi restore
+### 11.3. Ensuring restores do not re-enable production trust
 
-Một bản snapshot còn chứa:
+A snapshot may also contain:
 
-- Key references và wrapped DEK production.
-- IAM role/policy/secret manager paths cũ.
-- JWT issuer/JWKS settings và private key test hay production.
-- Trust stores/certificate mappings đã revoked.
-- Database rows chứa dữ liệu khách hàng.
+- Production key references and wrapped DEKs.
+- Old IAM roles/policies/secret manager paths.
+- JWT issuer/JWKS settings and test or production private keys.
+- Revoked trust stores/certificate mappings.
+- Database rows holding customer data.
 
-Khi restore vào staging phải **loại bỏ/ghi đè các cấu hình quyền và trust không phù hợp**, đồng thời đối chiếu với current revocation state. Không để backup cũ tự khôi phục một public key đã bị thu hồi hay re-enable production service account ở môi trường khác.
+When restoring into staging, **strip/override inappropriate permission and trust configurations**, and reconcile against current revocation state. Never let an old backup re-enable a revoked public key or production service account in another environment.
 
-## 12. Production DR: ngoại lệ có chủ đích, không phải staging
+## 12. Production DR: an intentional exception, not staging
 
-Một điểm tinh tế: **production DR không nhất thiết cần key material hoàn toàn độc lập với production primary**. Nếu DR phải phục hồi ciphertext production mà không re-encrypt toàn bộ, nó cần **đường unwrap/restore hợp lệ** đối với DEK production.
+A subtle point: **production DR does not necessarily require key material completely independent from production primary**. If DR must recover production ciphertext without re-encrypting everything, it needs a **valid unwrap/restore path** for production DEKs.
 
-Có một số chiến lược tùy provider:
+Several strategies exist depending on provider:
 
-| Chiến lược DR | Cách tiếp cận | Rủi ro/cần kiểm |
+| DR strategy | Approach | Risks / checks needed |
 | --- | --- | --- |
-| **Provider-managed multi-region key/replica** | Cùng hoặc có quan hệ material được provider hỗ trợ giữa vùng production. | Quản trị replica, IAM, revocation propagation, failure domain. |
-| **Secure HSM backup/restore** | Key material phục hồi qua cơ chế native/quorum, không export raw cho ứng dụng. | Bảo vệ recovery tokens, backup độc lập, thử restore. |
-| **Re-wrap DEK sang DR KEK** | Có thêm wrapped DEK dưới KEK ở vùng phục hồi đã phê duyệt. | Cùng DEK có nhiều wrapping paths; audit và crypto-shredding phải xét tất cả. |
-| **Re-encrypt ở DR bằng DEK khác** | Tách key material mạnh hơn nhưng thay ciphertext. | Chi phí migration, nhất quán snapshot và RPO/RTO. |
-| **Key recovery từ secure escrow** | Một phương án phục hồi đặc biệt được quản lý riêng. | Quorum, access, tamper evidence, key destruction. |
+| **Provider-managed multi-region key/replica** | Shared or provider-linked material across production regions. | Replica governance, IAM, revocation propagation, failure domains. |
+| **Secure HSM backup/restore** | Key material restored via native/quorum mechanisms without raw export to apps. | Protecting recovery tokens, independent backups, restore testing. |
+| **Re-wrap DEK to DR KEK** | Additional wrapped DEK under a KEK in the approved recovery region. | Same DEK has multiple wrapping paths; audits and crypto-shredding must cover all. |
+| **Re-encrypt in DR with another DEK** | Stronger material separation, but changes ciphertext. | Migration cost, snapshot consistency, and RPO/RTO. |
+| **Key recovery from secure escrow** | Specialized recovery option managed separately. | Quorum, access control, tamper evidence, key destruction. |
 
-**Điểm chung:** DR là **một phần security domain production được quản trị tương đương**, không phải một account test tự gọi production KMS. Các quyết định chia sẻ material trong DR phải được phê duyệt rõ và phản ánh trong **key inventory, backup catalog, RPO/RTO và runbook**.
+**Common thread:** DR is **part of the equivalently governed production security domain**, not a test account calling production KMS at will. Material-sharing decisions for DR must be explicitly approved and documented in the **key inventory, backup catalog, RPO/RTO, and runbooks**.
 
-### 12.1. RPO/RTO và key-version coverage
+### 12.1. RPO/RTO and key-version coverage
 
-Một snapshot dữ liệu có **wrapped DEK dưới KEK v4**, nhưng DR chỉ có vật liệu v3, có thể không giải mã được. Ngược lại, một snapshot cũ dùng v3 vẫn cần đường recovery theo retention ngay cả khi production active key đã là v4.
+A data snapshot holding a **wrapped DEK under KEK v4**, when DR only holds v3 material, may fail to decrypt. Conversely, an older snapshot using v3 still needs a recovery path per retention even after production's active key moves to v4.
 
-Trong drill cần kiểm:
+Drills should verify:
 
-1. Data snapshot và key metadata cùng điểm phục hồi tương thích.
-2. Wrapped DEK, encryption context, AAD, nonce/tag có đầy đủ và đúng.
-3. IAM/identity của DR chỉ có quyền đã được phê duyệt.
-4. Key/trust đã bị revoked ở thời điểm hiện tại không bị bật lại từ snapshot cũ.
-5. Có thể decrypt và verify AEAD tag của dữ liệu đại diện.
-6. Khi kết thúc DR, session/grants tạm được thu hồi theo chính sách.
+1. Data snapshots and key metadata align at compatible recovery points.
+2. Wrapped DEKs, encryption context, AAD, and nonces/tags are complete and valid.
+3. DR IAM/identities possess only approved permissions.
+4. Keys/trust revoked in the present are not resurrected from old snapshots.
+5. Representative records decrypt and pass AEAD tag verification.
+6. Upon DR completion, temporary sessions/grants are revoked per policy.
 
-**KMS replication không tự là backup chống xóa nhầm**: hành động xóa hoặc thay policy có thể lan theo replica tùy sản phẩm. Cần xem **failure domain và recovery options**.
+**KMS replication is not automatically a backup against accidental deletion**: deletions or policy changes can propagate across replicas depending on the product. Evaluate **failure domains and recovery options**.
 
-## 13. Key rotation khi đã tách môi trường
+## 13. Key rotation with separated environments
 
-### 13.1. Rotation độc lập theo domain
+### 13.1. Independent rotation per domain
 
-Một kế hoạch có thể cho staging thử **KEK v2 → v3**, kiểm tra migration rồi mới đề xuất một kế hoạch khác cho production. Nhưng **không lấy KEK staging v3 làm KEK production v3**; chỉ **quy trình/học được từ thử nghiệm** được chuyển sang production.
+A rollout plan may let staging test **KEK v2 → v3**, validate migration, and then propose a separate plan for production. However, **never promote staging KEK v3 to become production KEK v3**; only **the procedure and lessons learned** move to production.
 
 ~~~text
 Staging:
   KEK-stage-v2 -> KEK-stage-v3
-  DEK-stage-* -> wrapped dưới stage-v3
-  ciphertext staging -> giữ nguyên nếu chỉ re-wrap
+  DEK-stage-* -> wrapped under stage-v3
+  staging ciphertext -> kept unchanged if re-wrap only
 
 Production:
   KEK-prod-v7 -> KEK-prod-v8
-  DEK-prod-* -> wrapped dưới prod-v8
-  ciphertext prod -> xử lý theo policy production
+  DEK-prod-* -> wrapped under prod-v8
+  production ciphertext -> handled per production policy
 ~~~
 
-**Các số version không cần trùng**. Mỗi domain có cryptoperiod, owner, audit và dependency graph riêng.
+**Version numbers do not need to match.** Each domain maintains its own cryptoperiod, owner, audit, and dependency graph.
 
-### 13.2. Re-wrap không phải rotate DEK
+### 13.2. Re-wrapping is not rotating DEKs
 
-- **KEK rotation** thay khóa bảo vệ DEK.
-- **Re-wrap DEK** giữ nguyên DEK, thay wrapped blob dưới KEK mới.
-- **DEK rotation** sinh DEK mới; dữ liệu cũ cần kế hoạch **re-encrypt** nếu muốn chuyển bảo vệ sang DEK mới.
-- Nếu DEK đã bị lộ từ staging/prod, re-wrap dưới KEK khác **không làm ciphertext cũ bí mật trở lại**.
-- Nếu signing private key production bị lộ, phải **rotate signer và cập nhật verifier trust**, không chỉ đổi key alias.
+- **KEK rotation** replaces the key protecting DEKs.
+- **DEK re-wrapping** keeps the same DEK while updating the wrapped blob under a new KEK.
+- **DEK rotation** generates a new DEK; old data requires a **re-encryption** plan to migrate protection to the new DEK.
+- If a DEK leaked from staging/prod, re-wrapping it under another KEK **does not restore confidentiality to old ciphertext**.
+- If a production signing private key leaked, you must **rotate the signer and update verifier trust**, not merely swap a key alias.
 
-Không tự dùng một quy trình rotation giống nhau cho **AES DEK, KMS KEK, Ed25519 private signer, HMAC secret và mTLS credential**. Mỗi loại có consumer, usage và hậu quả khác nhau.
+Do not blindly apply one identical rotation procedure to **AES DEKs, KMS KEKs, Ed25519 private signers, HMAC secrets, and mTLS credentials**. Each has distinct consumers, usages, and failure modes.
 
-### 13.3. Read compatibility không mở cửa cho cross-env
+### 13.3. Read compatibility must not open cross-env doors
 
-Khi production rotate KEK v7 → v8, app production có thể cần đọc dữ liệu cũ dùng v7 theo policy, trong khi new writes dùng v8.
+When production rotates KEK v7 → v8, production apps may still need to read older v7 data under policy while new writes use v8.
 
-Điều này **không có nghĩa app staging được đọc v7**. Một registry có thể cho production các **approved predecessors**, nhưng chỉ trong **cùng cryptographic domain**, với quyền thực thi KMS vẫn giới hạn đúng principal.
+This **does not mean staging apps may read v7**. A registry may grant production **approved predecessors**, strictly within the **same cryptographic domain**, with KMS execution permissions still scoped to the right principal.
 
-## 14. Nếu phát hiện đã dùng chung key giữa staging và prod?
+## 14. What if key reuse between staging and prod is discovered?
 
-Đây là sự cố cần phân loại, không chỉ là “dọn lại config”. Giả sử một DEK hoặc private signing key đã vô tình được sử dụng cả ở staging và production.
+This is an incident requiring triage, not mere “config cleanup.” Suppose a DEK or private signing key was accidentally used in both staging and production.
 
 ~~~mermaid
 flowchart TD
-    FIND["Phát hiện cross-env key reuse"] --> SCOPE["Xác minh loại key, material origin, nơi dùng, thời gian"]
-    SCOPE --> CONTAIN["Chặn cấp mới và thu hồi quyền sai"]
-    CONTAIN --> DATA{"Secret/key material đã có thể lộ ở non-prod?"}
-    DATA -->|Có| ROTATE["Đánh giá rotate DEK/KEK/Signer/PSK theo loại"]
-    DATA -->|Chưa rõ| INVEST["Điều tra KMS audit, artifacts, credentials, logs"]
+    FIND["Detect cross-env key reuse"] --> SCOPE["Verify key type, material origin, where used, timeframe"]
+    SCOPE --> CONTAIN["Block new issuance and revoke flawed permissions"]
+    CONTAIN --> DATA{"Could secret/key material have leaked in non-prod?"}
+    DATA -->|Yes| ROTATE["Evaluate rotating DEK/KEK/Signer/PSK by type"]
+    DATA -->|Unclear| INVEST["Investigate KMS audits, artifacts, credentials, logs"]
     INVEST --> ROTATE
-    ROTATE --> MIGRATE["Migration rewrap/re-encrypt/trust update đúng trường hợp"]
+    ROTATE --> MIGRATE["Execute appropriate rewrap/re-encrypt/trust update migration"]
     MIGRATE --> VERIFY["Verify IAM, data, signatures, backups, negative tests"]
-    VERIFY --> REVIEW["Hậu kiểm và loại bỏ shared-key paths"]
+    VERIFY --> REVIEW["Postmortem and eliminate shared-key paths"]
 ~~~
 
-### 14.1. Ma trận phản ứng
+### 14.1. Response matrix
 
-| Phát hiện | Việc cần làm | Điều không đủ |
+| Finding | Required action | What is insufficient |
 | --- | --- | --- |
-| **DEK rõ giống nhau ở dev/prod** | Xác định dữ liệu, new DEK và re-encrypt khi cần; kiểm tra cipher/nonce usage. | Đổi env variable rồi giữ ciphertext cũ. |
-| **KEK material dùng chung** | Tạo KEK độc lập, kiểm wrapped DEK và quyền unwrap; đánh giá DEK bị lộ. | Chỉ đổi alias hoặc rewrap nếu DEK đã compromised. |
-| **Private signing key dùng chung** | Tạo prod signer mới trong KMS/HSM, cập nhật trust và xem chữ ký đã phát hành. | Chỉ xóa private key ở staging. |
-| **HMAC/PSK giống nhau** | Rotate secret, giới hạn token/session acceptance và kiểm issuer/audience. | Giữ verifier prod chấp nhận secret cũ vô hạn. |
-| **KMS IAM dev dùng được prod key** | Thu hồi IAM/grants/session; điều tra Sign/Decrypt usage và material exposure. | Giả định không có rủi ro vì key non-exportable. |
-| **Public key stage nằm trong prod trust registry** | Xóa/sửa binding theo current policy, kiểm event đã được Verify và anti-rollback. | Chỉ thay `kid` mà bỏ trust state cũ. |
-| **Production ciphertext ở staging** | Xác định data governance, wrapped DEK/context và khả năng decrypt; cô lập bản copy. | Giả định ciphertext luôn vô hại. |
-| **DR key dùng chung có chủ đích** | Xác nhận DR thuộc production trust domain và được phép, audit/quorum đầy đủ. | Coi mọi replication giống lỗi staging-prod. |
+| **Same raw DEK in dev/prod** | Scope affected data, issue new DEKs, re-encrypt as needed; check cipher/nonce usage. | Renaming an env variable while keeping old ciphertext. |
+| **Shared KEK material** | Provision independent KEKs, inspect wrapped DEKs and unwrap permissions; assess DEK exposure. | Only renaming an alias or re-wrapping if DEKs are already compromised. |
+| **Shared private signing key** | Generate a new prod signer in KMS/HSM, update trust, and audit issued signatures. | Only deleting the private key in staging. |
+| **Identical HMAC/PSK** | Rotate secret, bound token/session acceptance, and check issuer/audience. | Keeping prod verifiers accepting the old secret indefinitely. |
+| **Dev KMS IAM can use prod key** | Revoke IAM/grants/sessions; investigate Sign/Decrypt usage and material exposure. | Assuming zero risk because the key is non-exportable. |
+| **Staging public key in prod trust registry** | Remove/fix binding per current policy, audit verified events, enforce anti-rollback. | Only changing `kid` while leaving old trust state active. |
+| **Production ciphertext in staging** | Assess data governance, wrapped DEK/context, and decryption capability; quarantine copies. | Assuming ciphertext is always harmless. |
+| **Intentional DR shared key** | Confirm DR belongs to prod trust domain with approval, full audits/quorum. | Treating all replication like a staging-prod breach. |
 
-### 14.2. Không thể “làm người nhận quên key”
+### 14.2. You cannot “make recipients unsee a key”
 
-Nếu raw DEK/KEK/private key đã được copy vào một môi trường người khác có quyền đọc, việc đổi quyền truy cập **không làm vật liệu đã sao chép mất đi**. Cần đánh giá **khóa mới, dữ liệu/chữ ký cũ, logs/artifacts/backups, phạm vi lưu plaintext và khả năng đã bị truy cập**.
+If a raw DEK/KEK/private key was copied into an environment readable by others, revoking access afterward **does not erase already-copied material**. You must evaluate **new keys, historical data/signatures, logs/artifacts/backups, plaintext exposure scope, and likely access**.
 
-**Một lần Sign/Decrypt từ principal không được phép** phải được điều tra ngay cả khi key **non-exportable**. Quyền sử dụng API có thể đủ để tạo chữ ký giả hoặc lấy plaintext DEK.
+**Even a single unauthorized Sign/Decrypt call** must be investigated even if the key is **non-exportable**. API usage permission alone can be enough to forge signatures or unwrap plaintext DEKs.
 
-### 14.3. Giữ khả năng phục hồi sau sự cố
+### 14.3. Preserving recoverability after an incident
 
-Khi rotate/disable vì compromise, tránh hủy production KEK khi **backup hoặc encrypted records** vẫn phụ thuộc vào nó. Việc xử lý phải cân bằng **containment** và **availability**, có phê duyệt của Security/data owner/incident commander.
+When rotating/disabling after compromise, avoid destroying a production KEK while **backups or encrypted records** still depend on it. Response must balance **containment** and **availability**, approved by Security/data owners/incident command.
 
-Sau khi phục hồi, cần đối chiếu **active keys, old-key read policy, revocation, IAM, data inventory, log retention và key destruction evidence**.
+After recovery, reconcile **active keys, old-key read policies, revocations, IAM, data inventory, log retention, and key destruction evidence**.
 
-## 15. Kiểm thử tách key giữa các môi trường
+## 15. Testing environment key separation
 
-Một bài test “dev có key ID khác prod” **chưa đủ**. Phải test hành vi **bị từ chối**.
+A test checking “dev has a different key ID than prod” **is insufficient**. You must test **denial behavior**.
 
-| Kiểm thử | Kết quả an toàn mong đợi |
+| Test case | Expected secure outcome |
 | --- | --- |
-| **Dev principal gọi production KMS Decrypt** | KMS/IAM từ chối độc lập với application config. |
-| **Staging principal gọi prod Sign** | Không có quyền ký bằng prod signer. |
-| **Prod JWT verifier nhận token do dev issuer ký** | Từ chối theo issuer/audience/key trust. |
-| **Ledger prod Verify event bằng public key staging** | Từ chối dù chữ ký hợp lệ toán học dưới key staging. |
-| **Dev role chỉnh prod key policy/grant** | IAM/administrative boundary từ chối. |
-| **Client gửi `env=prod` trong request** | Không thay trusted runtime environment hoặc KMS principal. |
-| **Ứng dụng staging trỏ config sang prod key alias** | Provider resource/key binding check và IAM từ chối. |
-| **Tag của key bị sửa `env=prod`** | Không đổi được canonical resource/approval/IAM. |
-| **Ciphertext prod được gửi vào staging** | Authorization/domain/context hoặc unwrap từ chối; không trả plaintext. |
-| **GCM AAD domain bị sửa** | Tag verification thất bại; không bỏ qua lỗi. |
-| **Dùng sai tenant với key trong cùng prod** | App authorization/KMS context từ chối theo khả năng. |
-| **KMS AccessDenied hoặc timeout** | Không fallback sang hard-coded shared secret. |
-| **Key đã disabled/revoked** | Không tạo encryption/signature mới trái policy. |
-| **Prod new writes khi rotate** | Chỉ dùng active KEK mới; dữ liệu cũ có read compatibility đúng domain. |
-| **Staging data migration** | Có data approval/sanitization, DEK mới và KEK staging độc lập. |
-| **Production DR restore** | Decrypt đúng dữ liệu, quyền DR hạn chế, current revocation không bị rollback. |
-| **CI job từ fork không đáng tin** | Không được nhận credential để gọi prod KMS. |
-| **Audit access** | Dev không đọc được key material hoặc audit nhạy cảm của prod. |
-| **KMS response/log scan** | Không có raw DEK/KEK/private key, token hoặc secret trong log. |
-| **Rollback deployment** | Không mở lại trust/key version đã compromise. |
+| **Dev principal calls production KMS Decrypt** | KMS/IAM denies independently of application config. |
+| **Staging principal calls prod Sign** | Denied permission to sign with prod signer. |
+| **Prod JWT verifier receives token signed by dev issuer** | Rejected on issuer/audience/key trust. |
+| **Prod Ledger verifies event with staging public key** | Rejected even if mathematically valid under staging key. |
+| **Dev role edits prod key policy/grant** | IAM/administrative boundary denies. |
+| **Client sends `env=prod` in request** | Does not alter trusted runtime environment or KMS principal. |
+| **Staging app points config to prod key alias** | Provider resource/key binding check and IAM reject it. |
+| **Key tag modified to `env=prod`** | Does not alter canonical resource/approval/IAM. |
+| **Prod ciphertext submitted to staging** | Authorization/domain/context or unwrap fails; no plaintext returned. |
+| **GCM AAD domain altered** | Tag verification fails; error is not swallowed. |
+| **Wrong tenant used with key inside prod** | App authorization/KMS context denies per capability. |
+| **KMS AccessDenied or timeout** | No fallback to a hard-coded shared secret. |
+| **Disabled/revoked key** | No new encryption/signatures created outside policy. |
+| **Prod new writes during rotation** | Only new active KEK used; legacy data retains domain-scoped read compatibility. |
+| **Staging data migration** | Data approval/sanitization, new DEKs, and independent staging KEK. |
+| **Production DR restore** | Decrypts authorized data, restricted DR permissions, current revocations not rolled back. |
+| **CI job from untrusted fork** | Receives no credentials able to call prod KMS. |
+| **Audit access** | Dev cannot read prod key material or sensitive prod audits. |
+| **KMS response/log scan** | No raw DEKs/KEKs/private keys, tokens, or secrets in logs. |
+| **Deployment rollback** | Does not re-open compromised trust/key versions. |
 
-### 15.1. Kiểm tra runtime và provider IAM thật
+### 15.1. Testing runtime and real provider IAM
 
-Unit test cho Java policy gate giúp phát hiện cấu hình sai ở application. Nhưng cần **integration tests hoặc kiểm tra policy có kiểm soát** với **principal dev/staging thật** để xác minh provider KMS **từ chối** operation production.
+Unit tests on Java policy gates catch application misconfigurations. However, you need **integration tests or controlled policy checks** with **real dev/staging principals** to verify that provider KMS **rejects** production operations.
 
-**Không dùng production data/key trong test nếu không được cho phép.** Test negative permissions nên dùng key test có policy tương ứng hoặc cơ chế xác nhận IAM được phê duyệt; tránh vô ý tạo audit hoặc thao tác production ngoài phạm vi.
+**Do not use production data/keys in unauthorized tests.** Negative permission tests should target appropriately scoped test keys or approved IAM validation tools, avoiding unintended production audits or out-of-scope operations.
 
-### 15.2. Phân biệt unit test và dữ liệu cryptographic test
+### 15.2. Distinguishing unit tests from cryptographic test data
 
-Một **test vector cố định** để xác minh AES/HMAC/Ed25519 implementation có thể hợp lệ trong unit test **nếu chỉ là key thử nghiệm, không được sử dụng ở production**, và không bị đóng gói làm fallback.
+A **fixed test vector** verifying AES/HMAC/Ed25519 implementations is valid in unit tests **provided it is strictly a test-only key, never used in production**, and never shipped as a fallback.
 
-Với integration tests về environment isolation, quan trọng hơn là **hai miền có identity/key policy khác nhau**, không phải dùng cùng một khóa cố định rồi đổi tên `dev` và `prod`.
+For environment isolation integration tests, what matters is **two domains having distinct identities/key policies**, not reusing one fixed key under renamed `dev` and `prod` labels.
 
-## 16. Audit, metric và bằng chứng thực thi
+## 16. Auditing, metrics, and enforcement evidence
 
-Để điều tra cross-env access, cần audit cả **provider KMS** và **ứng dụng**.
+To investigate cross-env access, both **provider KMS** and **application** audits are needed.
 
-### 16.1. Mẫu event được lọc
+### 16.1. Filtered event sample
 
 ~~~json
 {
@@ -979,32 +979,32 @@ Với integration tests về environment isolation, quan trọng hơn là **hai 
 }
 ~~~
 
-**Đây là event minh họa, không phải log thật.** KeyRef, accountRef và workloadRef là metadata cần kiểm soát quyền xem. Không log raw DEK/KEK, private key, seed, wrapped key blob lớn, token, plaintext hoặc KMS response chưa được lọc.
+**This is an illustrative event, not a real log.** `KeyRef`, `accountRef`, and `workloadRef` are metadata requiring read-access controls. Never log raw DEKs/KEKs, private keys, seeds, large wrapped key blobs, tokens, plaintext, or unfiltered KMS responses.
 
-### 16.2. Các chỉ số và cảnh báo
+### 16.2. Metrics and alerts
 
-- Số lần **principal non-prod gọi key resource thuộc production**.
-- Thay đổi **key policy, IAM grants, assume-role trust** ảnh hưởng production.
-- Tỷ lệ KMS `AccessDenied` sau deployment/rotation.
-- **Signer production** bị dùng từ workload hoặc workflow ngoài danh sách được phép.
-- Issuer/JWKS trust changes cho phép **stage public key** ở prod.
-- Data restoration hoặc export liên quan **production ciphertext vào non-prod**.
-- Tỷ lệ new writes còn dùng **retired KEK** trong mỗi domain.
-- Backup/DR restore failures do thiếu key version hoặc context.
-- Khóa giống nhau về **provenance/import source** trong các domains không được phép chia sẻ.
-- Mọi lần dùng **break-glass** để cấp quyền cross-domain và việc thu hồi sau đó.
+- Count of **non-prod principals invoking production key resources**.
+- Changes to **key policies, IAM grants, and assume-role trust** affecting production.
+- Rate of KMS `AccessDenied` after deployment/rotation.
+- **Production signer** invoked from a workload or workflow outside the allowlist.
+- Issuer/JWKS trust changes enabling **staging public keys** in prod.
+- Data restorations or exports involving **production ciphertext into non-prod**.
+- Share of new writes still using a **retired KEK** per domain.
+- Backup/DR restore failures caused by missing key versions or context.
+- Keys with matching **provenance/import source** across domains forbidden to share.
+- Every use of **break-glass** cross-domain access and its subsequent revocation.
 
-**Cảnh báo không tự chứng minh hành vi xấu**: ví dụ một job DR đã được phê duyệt có thể có quyền đặc biệt hợp lệ. Audit nên gắn **incident/change ID, approval và scope** để phân loại chính xác.
+**Alerts do not automatically prove malice**: an approved DR drill can legitimately exercise special permissions. Audits should attach **incident/change ID, approval, and scope** for accurate triage.
 
-## 17. Tình huống thực tế: Billing, Payment và Ledger
+## 17. Real-world scenario: Billing, Payment, and Ledger
 
-Giả sử nền tảng có ba dịch vụ:
+Suppose a platform has three services:
 
-- **Billing Service:** mã hóa hóa đơn bằng AES-256-GCM; DEK được KMS sinh và bọc dưới KEK theo domain.
-- **Payment Service:** ký payment event bằng private key Ed25519 trong KMS/HSM.
-- **Ledger Service:** Verify chữ ký bằng public key từ trust registry và kiểm tra quyền giao dịch.
+- **Billing Service:** encrypts invoices with AES-256-GCM; DEKs are generated by KMS and wrapped under a domain KEK.
+- **Payment Service:** signs payment events using an Ed25519 private key in KMS/HSM.
+- **Ledger Service:** verifies signatures with public keys from a trust registry and enforces transaction authorization.
 
-### 17.1. Thiết kế sai
+### 17.1. Flawed design
 
 ~~~text
 Shared config repository:
@@ -1017,120 +1017,120 @@ CI:
   staging restores prod DB snapshot as-is
 ~~~
 
-Tất cả chuỗi chỉ là **placeholder giả để minh họa**, không phải secret hoặc endpoint thật.
+All strings are **dummy placeholders for illustration**, not real secrets or endpoints.
 
-Lỗi được nối chuỗi:
+Compounding failures:
 
-1. Dev lộ AES key cố định → có thể decrypt production ciphertext dùng cùng DEK.
-2. Staging signer private key bị lộ → production Ledger có thể chấp nhận event giả nếu trust sai.
-3. CI role non-prod có thể sửa hoặc gọi production KMS.
-4. Dữ liệu thật trong staging có thể bị đọc bởi người có quyền non-prod.
-5. Khi xuất hiện sự cố, không thể biết rõ môi trường nào đã tạo chữ ký hoặc thay secret.
+1. Dev leaks the static AES key → attacker can decrypt production ciphertext encrypted with the same DEK.
+2. Staging signer private key leaks → production Ledger can accept forged events if trust is misconfigured.
+3. Non-prod CI role can modify or call production KMS.
+4. Real data in staging can be read by personnel with non-prod permissions.
+5. During an incident, it is impossible to tell which environment issued a signature or rotated a secret.
 
-### 17.2. Kiến trúc cải thiện
+### 17.2. Improved architecture
 
-1. Billing-dev và Billing-staging dùng **KEK/DEK độc lập**, production dùng key family production.
-2. KMS production chỉ chấp nhận **production workload identity** với đúng operations.
-3. Database production chứa ciphertext/wrapped DEK, AAD/context gắn **production cryptographic domain, tenant, object**.
-4. Payment signer production không xuất private key khỏi KMS/HSM; stage/dev có signer key độc lập.
-5. Ledger production chỉ tin **production issuer và public-key registry** theo policy; key stage không được chấp nhận.
-6. CI/CD promotion chuyển code/config được duyệt, không copy raw secret hoặc credential production vào test.
-7. Staging dùng **synthetic data**, hoặc một pipeline sanitization được phê duyệt và **re-encrypt bằng DEK staging**.
-8. Production DR giữ đường phục hồi keys/data theo provider-native mechanism và quorum, **trong miền production**.
-9. Key inventory theo dõi account, domain, owner, key version, successor và WRAPS/ENCRYPTS/SIGNS dependencies.
-10. Auditors/SOC theo dõi cross-domain AccessDenied và policy changes, không ghi secret vào log.
+1. Billing-dev and Billing-staging use **independent KEKs/DEKs**; production uses the production key family.
+2. Production KMS accepts only **production workload identities** for permitted operations.
+3. Production databases store ciphertext/wrapped DEKs with AAD/context bound to the **production cryptographic domain, tenant, and object**.
+4. Production Payment signers never export private keys from KMS/HSM; stage/dev have independent signer keys.
+5. Production Ledger trusts only the **production issuer and public-key registry** per policy; staging keys are rejected.
+6. CI/CD promotion moves approved code/config without copying raw secrets or production credentials into tests.
+7. Staging uses **synthetic data**, or an approved sanitization pipeline that **re-encrypts under staging DEKs**.
+8. Production DR maintains key/data recovery via provider-native mechanisms and quorum **inside the production domain**.
+9. Key inventory tracks accounts, domains, owners, key versions, successors, and WRAPS/ENCRYPTS/SIGNS dependencies.
+10. Auditors/SOC monitor cross-domain AccessDenied events and policy changes without logging secrets.
 
-### 17.3. Rollout khi đang có một key production cũ dùng chung
+### 17.3. Rollout when an old production key is shared
 
-Nếu đã phát hiện shared key, không thể chỉ “đổi tên alias”:
+Once key sharing is discovered, merely “renaming an alias” is insufficient:
 
-- Security phân loại raw key/credential nào đã lộ và bên nào có quyền truy cập.
-- Thu hồi quyền non-prod dùng production key, loại bỏ shared-key distribution path.
-- Sinh key successor theo từng domain và kiểm owner/usage/IAM.
-- Với **DEK đã lộ**, đánh giá **re-encrypt dữ liệu**. Với **KEK compromise**, kiểm wrapped DEKs và dữ liệu phụ thuộc. Với **signing key**, cập nhật cả signer và verifier trust.
-- Migrate từng nhóm dữ liệu/workloads, bảo vệ consistency/CAS và khả năng đọc lịch sử theo policy.
-- Đối soát logs, archives, snapshots và DR, không xóa KEK khi còn ciphertext cần khôi phục.
-- Thử negative tests dev→prod và staging→prod; chỉ đóng sự cố khi residual risk đã được đánh giá.
+- Security classifies which raw keys/credentials were exposed and who had access.
+- Revoke non-prod permissions to use production keys; eliminate shared-key distribution paths.
+- Provision domain-specific successor keys and verify owners/usage/IAM.
+- For an **exposed DEK**, evaluate **re-encrypting data**. For **KEK compromise**, inspect wrapped DEKs and dependent datasets. For a **signing key**, update both the signer and verifier trust.
+- Migrate data/workloads in batches while preserving consistency/CAS and policy-governed historical reads.
+- Reconcile logs, archives, snapshots, and DR without deleting KEKs still needed to recover ciphertext.
+- Run dev→prod and staging→prod negative tests; close the incident only after residual risk is assessed.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đổi tên `dev-kek` thành `prod-kek` | Cùng material hoặc policy vẫn dùng chung. | Sinh key độc lập và đối chiếu canonical IDs/provenance. |
-| Cùng secret HMAC/JWT cho mọi env | Token thử nghiệm có thể hợp lệ tại prod. | Secret, issuer, audience, trust tách biệt. |
-| Cùng private signer giữa staging và prod | Staging có thể ký như production. | Signer riêng và verifier trust policy riêng. |
-| Cấp `kms:*` cho CI runner | Runner có thể Decrypt/Sign/Delete production. | Scoped OIDC role, identity và key policy. |
-| Tin `ENV=prod` từ user request | Client chọn miền KMS đặc quyền hơn. | Trusted runtime identity và IAM tại KMS. |
-| Dựa duy nhất vào tag `env=prod` | Tag bị sửa hoặc không được policy thực thi. | Canonical key/resource/account binding và KMS enforcement. |
-| Dùng cùng imported key bytes ở hai KMS objects | Có hai ID nhưng vẫn là một bí mật. | Key generation/provenance độc lập, kiểm import paths. |
-| Coi khác region là độc lập vật liệu | Replicated key có thể cùng material theo provider. | Kiểm replication semantics và trust domain. |
-| Đưa production DB snapshot vào staging | Rò ciphertext/PII, có thể cả key/credential. | Synthetic/sanitized data và re-encrypt under staging keys. |
-| Re-wrap DEK production dưới KEK staging | Cùng raw DEK tồn tại ở hai domains. | Tạo DEK staging mới và re-encrypt nếu chuyển miền thật. |
-| Đưa `prodKeyRef` vào image staging như fallback | Misconfiguration hoặc attack chuyển KMS. | Approved registry + IAM deny, không fallback. |
-| Cache plaintext DEK qua môi trường | Key lộ trong RAM/cache non-prod. | Cache riêng, TTL/usage limits, xóa và audit theo policy. |
-| Lấy key ID từ body request chưa xác thực | Caller có thể chọn key của tenant/môi trường khác. | Server-side mapping và authorization. |
-| Không tách production key admin với developer | Dev có thể tự mở quyền prod dù app role bị deny. | Separation of duties và review IAM escalation. |
-| Test JWT bằng staging key trên prod API | Vô tình trộn trust và acceptance rules. | Test môi trường riêng, negative validation. |
-| Dùng test CA được mọi production client tin | Test cert có thể giả mạo workload prod. | Tách CA/policy namespace và service identity restrictions. |
-| Bỏ qua AES-GCM nonce/tag khi migration | Lộ thông tin hoặc mất integrity. | AEAD đúng, AAD ổn định và verify tag. |
-| Restore backup IAM/trust cũ vào prod | Tái bật key/role đã revoked. | Reconcile với current security state. |
-| Coi DR là một môi trường staging | Mất đường recovery hoặc mở rộng production secret vào lab. | Tách DR production trust domain rõ ràng. |
-| Xóa KEK cũ trước dependency scan | Mất khả năng giải mã ciphertext/archive. | Inventory, retention và DR drill trước destruction. |
-| Log raw key vì muốn so sánh env | Secret rò qua log/CI/APM. | Provenance, canonical metadata, no-secret audit. |
-| Không test các thao tác phải bị từ chối | Một IAM misconfiguration có thể tồn tại lâu. | Negative integration tests và policy review. |
-| Rotate KEK nhưng DEK đã lộ vẫn giữ nguyên | Ciphertext cũ còn nguy cơ giải mã. | Đánh giá DEK rotation/re-encryption. |
-| Chỉ bảo vệ key nhưng không kiểm user tenant | Cross-tenant data exposure trong cùng prod env. | KMS IAM + application authorization + context/AAD. |
+| Only renaming `dev-kek` to `prod-kek` | Underlying material or policies remain shared. | Generate independent keys and verify canonical IDs/provenance. |
+| Sharing one HMAC/JWT secret across all envs | Test tokens validate in prod. | Separate secrets, issuers, audiences, and trust. |
+| Sharing private signer between staging and prod | Staging can sign as production. | Dedicated signers and dedicated verifier trust policies. |
+| Granting `kms:*` to CI runners | Runners can Decrypt/Sign/Delete in production. | Scoped OIDC roles, identities, and key policies. |
+| Trusting `ENV=prod` from user requests | Clients choose a higher-privilege KMS domain. | Trusted runtime identity and IAM at KMS. |
+| Relying solely on `env=prod` tag | Tags can be edited or unenforced by policy. | Canonical key/resource/account binding and KMS enforcement. |
+| Importing identical key bytes into two KMS objects | Two IDs still hold one shared secret. | Independent key generation/provenance; audit import paths. |
+| Assuming different regions mean independent material | Replicated keys can share material per provider. | Verify replication semantics and trust domains. |
+| Copying production DB snapshots into staging | Leaks ciphertext/PII and potentially keys/credentials. | Synthetic/sanitized data re-encrypted under staging keys. |
+| Re-wrapping production DEKs under staging KEKs | Same raw DEK exists in two domains. | Generate fresh staging DEKs and re-encrypt for true domain transfer. |
+| Shipping `prodKeyRef` in staging image as fallback | Misconfiguration or attack pivots KMS calls. | Approved registry + IAM deny, zero fallback. |
+| Caching plaintext DEKs across environments | Keys leak in non-prod RAM/caches. | Separate caches, TTL/usage limits, wipe and audit per policy. |
+| Reading key IDs from unauthenticated request bodies | Callers pick keys of another tenant/environment. | Server-side mapping and authorization. |
+| Failing to separate prod key admins from developers | Devs can grant themselves prod access despite app denials. | Separation of duties and IAM escalation review. |
+| Testing staging-signed JWTs against prod APIs | Accidentally mixes trust and acceptance rules. | Isolated test environments and negative validation. |
+| Using a test CA trusted by all production clients | Test certs can spoof prod workloads. | Separate CAs/policy namespaces and service identity restrictions. |
+| Ignoring AES-GCM nonces/tags during migration | Information leakage or loss of integrity. | Proper AEAD, stable AAD, and tag verification. |
+| Restoring old IAM/trust backups into prod | Re-enables revoked keys/roles. | Reconcile against current security state. |
+| Treating DR like a staging environment | Breaks recovery paths or exposes production secrets in labs. | Clearly define the production DR trust domain. |
+| Deleting old KEKs before dependency scans | Permanently loses ability to decrypt ciphertext/archives. | Inventory, retention checks, and DR drills before destruction. |
+| Logging raw keys to compare environments | Secrets leak through logs/CI/APM. | Provenance, canonical metadata, secret-free audits. |
+| Skipping tests for operations that must fail | An IAM misconfiguration persists undetected. | Negative integration tests and policy reviews. |
+| Rotating the KEK while leaving exposed DEKs unchanged | Old ciphertext remains decryptable. | Evaluate DEK rotation/re-encryption. |
+| Protecting keys without checking user tenants | Cross-tenant data exposure inside the same prod env. | KMS IAM + application authorization + context/AAD. |
 
-## 19. Checklist thiết kế key separation
+## 19. Key separation design checklist
 
-1. **Environment model:** có phân biệt deployment environment, security domain và tenant boundary không?
-2. **Key inventory:** key objects/versions có metadata domain, account, owner, purpose và material origin không?
-3. **Key material:** dev/test/staging có thực sự dùng bytes khóa độc lập với production không?
-4. **KMS/HSM:** production key custody, IAM, grants và admin roles có tách khỏi non-prod không?
-5. **Identity:** workload lấy danh tính được xác thực từ platform, không chọn qua request/env tự khai?
-6. **Registry:** key references có đến từ source of truth đã phê duyệt, đối chiếu canonical IDs và account không?
-7. **DEK/KEK:** DEK và KEK có tách theo domain/purpose và có encryption context đúng không?
-8. **AEAD:** AES-GCM nonce/tag và AAD domain/tenant/object có được thực hiện đúng, không phụ thuộc field dễ thay không?
-9. **Signing keys:** production private signer không có bản copy ở staging/dev, verifier trust không chấp nhận key test?
-10. **HMAC/PSK:** secrets và issuer/audience/token acceptance policies có tách theo môi trường không?
-11. **mTLS/PKI:** production kiểm service identity/trust root/CA policy, không tin nhầm test cert?
-12. **IAM policy:** dev/staging có bị deny trực tiếp khi gọi KMS production không? Quyền assume-role và CreateGrant đã được xét chưa?
-13. **CI/CD:** runner non-prod không có credential/role production; promotion không copy secret?
-14. **Config:** app không hard-code key material hoặc fallback key; key reference là metadata được bảo vệ?
-15. **Staging data:** có dùng dữ liệu giả/sanitized và re-encrypt dưới staging DEK khi chuyển dữ liệu hợp lệ không?
-16. **DR:** production-DR có được định nghĩa rõ là cùng miền phục hồi hoặc domain được phê duyệt, bảo vệ theo RPO/RTO không?
-17. **Version/rotation:** mỗi domain có key successors riêng, hỗ trợ read compatibility đúng domain và không dùng `current` thay history?
-18. **Revocation:** compromised dev key có thể bị revoke mà không ảnh hưởng production không?
-19. **Backup/destruction:** snapshot, archive, wrapped DEK và key versions được đối soát trước hủy không?
-20. **Audit:** có cảnh báo cross-env Sign/Decrypt/Grant nhưng không ghi raw keys/credentials không?
-21. **Testing:** đã kiểm các test deny dev→prod, staging→prod, sai tenant, sai AAD và trust rollback chưa?
-22. **Governance:** người chịu trách nhiệm key policy, emergency access, rotation, data movement và DR có được xác định không?
+1. **Environment model:** Are deployment environment, security domain, and tenant boundary clearly distinguished?
+2. **Key inventory:** Do key objects/versions record domain, account, owner, purpose, and material origin metadata?
+3. **Key material:** Do dev/test/staging genuinely use key bytes independent from production?
+4. **KMS/HSM:** Are production key custody, IAM, grants, and admin roles separated from non-prod?
+5. **Identity:** Do workloads obtain platform-verified identities rather than self-declared requests/env vars?
+6. **Registry:** Do key references come from an approved source of truth cross-checked against canonical IDs and accounts?
+7. **DEK/KEK:** Are DEKs and KEKs separated by domain/purpose with accurate encryption context?
+8. **AEAD:** Are AES-GCM nonces/tags and domain/tenant/object AAD applied cleanly without depending on mutable fields?
+9. **Signing keys:** Are production private signers absent from staging/dev, and do verifier trusts reject test keys?
+10. **HMAC/PSK:** Are secrets and issuer/audience/token acceptance policies separated by environment?
+11. **mTLS/PKI:** Does production check service identity/trust root/CA policy without trusting test certs?
+12. **IAM policy:** Are dev/staging directly denied when calling production KMS? Have `AssumeRole` and `CreateGrant` permissions been reviewed?
+13. **CI/CD:** Do non-prod runners lack production credentials/roles, and does promotion avoid copying secrets?
+14. **Config:** Do apps avoid hard-coding key material or fallback keys, treating key references as protected metadata?
+15. **Staging data:** Are synthetic/sanitized datasets re-encrypted under staging DEKs when valid transfers occur?
+16. **DR:** Is production-DR explicitly defined as the same recovery domain or an approved domain protected per RPO/RTO?
+17. **Version/rotation:** Does each domain have its own key successors, domain-scoped read compatibility, and avoid substituting `current` for history?
+18. **Revocation:** Can a compromised dev key be revoked without impacting production?
+19. **Backup/destruction:** Are snapshots, archives, wrapped DEKs, and key versions reconciled before destruction?
+20. **Audit:** Are cross-env Sign/Decrypt/Grant attempts alerted without logging raw keys/credentials?
+21. **Testing:** Have deny tests for dev→prod, staging→prod, wrong tenant, wrong AAD, and trust rollback been verified?
+22. **Governance:** Are owners designated for key policy, emergency access, rotation, data movement, and DR?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. “Tách key theo môi trường” khác “đặt hai alias key khác nhau” ở điểm nào?
-2. Vì sao cùng một key material trong hai KMS objects khác ID vẫn nguy hiểm?
-3. Deployment environment, cryptographic security domain và tenant khác nhau như thế nào?
-4. Có nên coi **production-DR** là một bản staging bình thường và luôn tạo key không đọc được dữ liệu prod không? Vì sao?
-5. Khi một dev principal có quyền `kms:Decrypt` trên prod KEK, việc key non-exportable có bảo vệ mọi dữ liệu không?
-6. Một public key staging vô hại về bí mật có thể gây lỗi gì nếu Ledger production tin nó?
-7. Vì sao cần tách HMAC/JWT signing secret bên cạnh kiểm issuer/audience?
-8. mTLS có tự ngăn service staging gọi KMS prod nếu các policy IAM cho phép không?
-9. Hai bản mã dùng KEK khác nhau nhưng cùng raw DEK có thực sự tách key material không?
-10. AES-GCM AAD chứa domain có thay KMS IAM và application authorization không?
-11. Tại sao không nên dùng region/alias current làm AAD nếu hệ thống cần DR/rotation mà không re-encrypt?
-12. Nếu staging sao chép production ciphertext/wrapped DEK nhưng không có quyền unwrap, còn rủi ro gì?
-13. Muốn đưa dữ liệu production đã được phép sang staging và vẫn tách DEK, cần pipeline thế nào?
-14. Nếu chỉ re-wrap production DEK dưới staging KEK, điều gì vẫn được chia sẻ?
-15. Tại sao `System.getenv("ENV")` không đủ để chứng minh runtime đang ở miền tin cậy production?
-16. KMS provider metadata và registry cùng cần được kiểm ở bước nào?
-17. Vì sao reviewer phải xét quyền `CreateGrant`, `ChangeKeyPolicy`, `AssumeRole` chứ không chỉ `Decrypt`?
-18. Trong CI/CD, điều kiện OIDC/federation nào có thể giúp ngăn runner từ fork nhận production credential?
-19. Khi production rotate KEK v7→v8, staging có cần dùng cùng v8 không?
-20. Vì sao re-wrap không đủ khi plaintext DEK đã bị lộ từ dev?
-21. Khi DR restore snapshot cũ, phải kiểm tra key version và revocation state nào?
-22. Những negative tests nào chứng minh tách key **có hiệu lực ở KMS**, không chỉ trong code?
-23. Key inventory cần ghi những mối quan hệ WRAPS/ENCRYPTS/SIGNS nào để đánh giá compromise?
-24. Vì sao audit cần ghi canonical key ref và operation nhưng tránh raw key material?
+1. How does “key separation by environment” differ from “giving keys two different aliases”?
+2. Why is sharing the same key material across two KMS objects with different IDs still dangerous?
+3. How do deployment environment, cryptographic security domain, and tenant differ?
+4. Should **production-DR** be treated as an ordinary staging setup that always generates keys unable to read prod data? Why or why not?
+5. When a dev principal has `kms:Decrypt` permission on a prod KEK, does a non-exportable key still protect all data?
+6. What failure can a confidentiality-harmless staging public key cause if trusted by production Ledger?
+7. Why must HMAC/JWT signing secrets be separated in addition to checking issuer/audience?
+8. Does mTLS automatically stop a staging service from calling prod KMS if IAM policies allow it?
+9. Do two ciphertexts under different KEKs but the same raw DEK truly achieve key material separation?
+10. Does AES-GCM AAD containing the domain replace KMS IAM and application authorization?
+11. Why should regions or a `current` alias not be used in AAD if the system needs DR/rotation without re-encryption?
+12. If staging copies production ciphertext/wrapped DEKs without unwrap permission, what risks remain?
+13. To move approved production data into staging while keeping DEKs separate, what pipeline is required?
+14. If you only re-wrap a production DEK under a staging KEK, what remains shared?
+15. Why is `System.getenv("ENV")` insufficient to prove a runtime operates in the production trust domain?
+16. At which step should both KMS provider metadata and the registry be checked?
+17. Why must reviewers check `CreateGrant`, `ChangeKeyPolicy`, and `AssumeRole` permissions, not just `Decrypt`?
+18. In CI/CD, what OIDC/federation conditions help block runners from forks from obtaining production credentials?
+19. When production rotates KEK v7→v8, does staging need to adopt v8 too?
+20. Why is re-wrapping insufficient once a plaintext DEK has leaked from dev?
+21. When DR restores an old snapshot, which key version and revocation states must be verified?
+22. What negative tests prove key separation is **enforced at KMS**, not only in application code?
+23. Which WRAPS/ENCRYPTS/SIGNS relationships must a key inventory record to evaluate compromise?
+24. Why should audits log canonical key references and operations while avoiding raw key material?
 
-**Ghi nhớ:** **Tách key theo môi trường** là xây dựng **ranh giới sử dụng và quản trị khóa có hiệu lực**, không chỉ là đặt tên hay phân thư mục cấu hình. Mỗi miền dev/test/staging/production cần **key material độc lập theo chính sách, workload identity và IAM riêng, KEK/DEK và signing/MAC keys đúng purpose, trust registry chính xác, application authorization và audit**. **Production-DR** có thể chia sẻ đường phục hồi mật mã theo thiết kế được phê duyệt, nhưng **staging không phải DR**. Khi dữ liệu hoặc key đã vượt ranh giới sai, phải đánh giá **raw key exposure, rotation, re-encryption, trust update, backup và ảnh hưởng lịch sử**, không chỉ thu hồi một alias hay role. Mục tiêu cuối là **một sự cố ở môi trường ít tin cậy không làm mất tính bí mật, toàn vẹn, xác thực hoặc khả năng phục hồi của production**.
+**Remember:** **Key separation by environment** means building **enforceable boundaries around key usage and administration**, not merely naming keys or splitting config folders. Each dev/test/staging/production domain requires **policy-driven independent key material, distinct workload identities and IAM, purpose-appropriate KEKs/DEKs and signing/MAC keys, accurate trust registries, application authorization, and audits**. **Production-DR** may share cryptographic recovery paths under an approved design, but **staging is not DR**. Once data or keys cross an improper boundary, evaluate **raw key exposure, rotation, re-encryption, trust updates, backups, and historical impact**, rather than merely revoking an alias or role. The ultimate goal is that **an incident in a lower-trust environment never compromises the confidentiality, integrity, authenticity, or recoverability of production**.

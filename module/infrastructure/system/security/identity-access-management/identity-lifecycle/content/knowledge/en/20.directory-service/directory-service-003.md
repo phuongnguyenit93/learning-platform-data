@@ -1,66 +1,66 @@
-# Group directory trong quản lý vòng đời danh tính IAM
+# Group Directory in IAM Identity Lifecycle Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **Group directory** là gì, vai trò của nhóm trong dịch vụ thư mục và phân biệt **group**, **group membership**, **role**, **entitlement** cùng **account**.
-2. Mô tả cách biểu diễn nhóm ở **LDAP**, **Active Directory (AD)** và các **cloud identity directory/IdP**, bao gồm identifier, attribute, member, cấu trúc lồng nhau và nhóm động.
-3. Đọc được ví dụ **LDAP DN, LDIF, LDAP search**, hiểu sự khác nhau giữa `member`, `memberOf`, `uniqueMember`, `memberUid` và SCIM `Group.members`.
-4. Thiết kế chính sách cấp nhóm theo nguồn nhân sự, identity lifecycle **Joiner–Mover–Leaver**, nhóm cơ sở, RBAC/ABAC, least privilege và phân tách nhiệm vụ (SoD).
-5. Phân tích quyền hiệu lực do **nested group**, group-to-role mapping, SSO claim, đồng bộ SCIM và app-local role tạo ra.
-6. Đối soát **desired membership** với **actual membership**, xử lý đổi tên/di chuyển group, replication delay, lỗi connector, membership ngoài luồng và account mồ côi.
-7. Thiết lập ownership, review, audit và cơ chế thu hồi nhằm ngăn **privilege accumulation** và **residual access** trong hệ sinh thái IAM.
+1. Explain what a **Group directory** is, the role of groups in a directory service, and distinguish **group**, **group membership**, **role**, **entitlement**, and **account**.
+2. Describe how groups are represented in **LDAP**, **Active Directory (AD)**, and **cloud identity directories/IdPs**, including identifiers, attributes, members, nested structures, and dynamic groups.
+3. Read examples of **LDAP DN, LDIF, and LDAP search**, and understand the differences among `member`, `memberOf`, `uniqueMember`, `memberUid`, and SCIM `Group.members`.
+4. Design group assignment policies based on HR sources, the **Joiner–Mover–Leaver (JML)** identity lifecycle, birthright groups, RBAC/ABAC, least privilege, and Separation of Duties (SoD).
+5. Analyze effective permissions produced by **nested groups**, group-to-role mappings, SSO claims, SCIM synchronization, and app-local roles.
+6. Reconcile **desired membership** against **actual membership**, handling group renames/moves, replication delays, connector failures, out-of-band memberships, and orphaned accounts.
+7. Establish ownership, reviews, auditing, and revocation mechanisms to prevent **privilege accumulation** and **residual access** in an IAM ecosystem.
 
-## 1. Group directory là gì?
+## 1. What Is a Group Directory?
 
-**Directory service** là hệ thống lưu và truy vấn các đối tượng được tổ chức quản lý như người dùng, account, máy tính, nhóm, thiết bị hoặc một số đối tượng dịch vụ. Trong kiến trúc IAM, **Group directory** là phần mô hình và hoạt động quản lý **nhóm cùng quan hệ thành viên** trong một dịch vụ thư mục.
+A **directory service** stores and queries organization-managed objects such as users, accounts, computers, groups, devices, or certain service objects. In an IAM architecture, the **Group directory** is the modeling and operational part managing **groups and membership relationships** within a directory service.
 
-Một group có thể đại diện cho:
+A group may represent:
 
-- Một tập người dùng có cùng điều kiện, ví dụ nhân viên đang hoạt động.
-- Một tập account cần được gán vào ứng dụng hoặc có quyền dùng tài nguyên.
-- Một vai trò nghiệp vụ hay kỹ thuật được ánh xạ sang entitlement.
-- Một danh sách nhận thông báo, **không nhất thiết mang quyền bảo mật**.
-- Một nhóm tập hợp các nhóm con, khi nền tảng hỗ trợ **nested membership**.
+- A set of users meeting a common condition, such as active employees.
+- A set of accounts needing assignment to an application or permission to use a resource.
+- A business or technical role mapped to entitlements.
+- A distribution list for notifications, **not necessarily carrying security permissions**.
+- A parent group aggregating child groups, when the platform supports **nested membership**.
 
-Ví dụ: một nhân viên thuộc group `GRP-EMPLOYEE-ACTIVE` và `GRP-HR-PORTAL-USERS`. Group thứ nhất có thể dùng để xác định phân loại nhân sự; group thứ hai được IAM liên kết tới quyền mở ứng dụng cổng nhân sự.
+For example, an employee belongs to `GRP-EMPLOYEE-ACTIVE` and `GRP-HR-PORTAL-USERS`. The first group may classify workforce status; the second is linked by IAM to permission to open the HR portal application.
 
-**Tên group không chứng minh group an toàn.** Nhóm có tên “staff” nhưng bị ánh xạ vào ứng dụng nhạy cảm có thể cấp quyền rất rộng. Muốn kiểm soát đúng phải biết **group nào, thành viên nào, nguồn membership nào, ánh xạ sang quyền gì, hiệu lực đến khi nào**.
+**A group's name does not prove the group is safe.** A group named "staff" mapped to a sensitive application could grant very broad permissions. Proper control requires knowing **which group, which members, what membership source, what permissions it maps to, and until when it is valid**.
 
-### 1.1. Group, identity, account và entitlement là các lớp khác nhau
+### 1.1. Group, Identity, Account, and Entitlement Are Different Layers
 
-| Khái niệm | Ý nghĩa trong IAM | Ví dụ minh họa |
+| Concept | Meaning in IAM | Illustrative example |
 |---|---|---|
-| **Identity** | Thực thể được quản trị xuyên nhiều hệ thống | `identityId=IDN-2401` |
-| **Directory account** | Bản ghi principal trong directory | `uid=lan,ou=people,dc=example,dc=org` |
-| **Group object** | Đối tượng chứa định danh, loại, chính sách và quan hệ thành viên | `cn=hr-portal-users,ou=groups,dc=example,dc=org` |
-| **Membership** | Quan hệ account hoặc group thuộc group khác | Lan là member của `hr-portal-users` |
-| **Role** | Tập trách nhiệm/quyền theo RBAC | `EmployeeSelfServiceReader` |
-| **Entitlement** | Quyền cụ thể ở ứng dụng/tài nguyên | `hr.profile.read_own` |
-| **Effective permission** | Quyền có hiệu lực sau xét nhóm, role, rule và ngữ cảnh | Được đọc hồ sơ nhân sự của chính mình |
-| **Birthright access** | Quyền cơ sở được tự động cấp khi đủ điều kiện | Đọc cẩm nang nhân viên |
+| **Identity** | Governed entity across multiple systems | `identityId=IDN-2401` |
+| **Directory account** | Principal record in the directory | `uid=lan,ou=people,dc=example,dc=org` |
+| **Group object** | Object holding identifier, type, policy, and membership relationships | `cn=hr-portal-users,ou=groups,dc=example,dc=org` |
+| **Membership** | Relationship where an account or group belongs to another group | Lan is a member of `hr-portal-users` |
+| **Role** | Set of responsibilities/permissions under RBAC | `EmployeeSelfServiceReader` |
+| **Entitlement** | Specific permission in an application/resource | `hr.profile.read_own` |
+| **Effective permission** | Resulting permission after evaluating groups, roles, rules, and context | Allowed to read own HR profile |
+| **Birthright access** | Baseline permissions automatically granted when eligible | Reading the employee handbook |
 
-Không phải directory nào cũng tự quyết định authorization. Directory có thể chỉ là nguồn **nhận diện account và group**; IdP, gateway hoặc ứng dụng mới áp dụng mapping để cấp quyền thực tế.
+Not every directory decides authorization directly. A directory may simply be the source **identifying accounts and groups**; the IdP, gateway, or application applies mappings to grant actual access.
 
-### 1.2. Lợi ích của việc quản lý group tập trung
+### 1.2. Benefits of Centralized Group Management
 
-Quản lý nhóm giúp giảm việc gán permission đơn lẻ cho hàng nghìn người. Khi chính sách thay đổi, IAM có thể cập nhật thành viên hoặc mapping nhóm thay vì sửa từng account.
+Group management reduces the need to assign individual permissions to thousands of people. When policy changes, IAM can update group membership or group mappings rather than editing every account.
 
-Tuy nhiên, càng dùng group làm công cụ cấp quyền thì **blast radius** của một sai sót càng lớn: thêm một account vào group sai hoặc thêm quyền mới cho group rộng có thể ảnh hưởng nhiều hệ thống cùng lúc. Vì vậy group directory cần **owner, policy, audit và cơ chế đối soát**.
+However, the more groups are used as an authorization mechanism, the larger the **blast radius** of a mistake: adding an account to the wrong group or adding a new permission to a broad group can affect many systems at once. Therefore, a group directory requires **owners, policies, auditing, and reconciliation**.
 
-## 2. Group directory nằm ở đâu trong kiến trúc IAM?
+## 2. Where Does the Group Directory Sit in an IAM Architecture?
 
-Một hệ thống tổ chức có thể dùng LDAP directory, Microsoft Active Directory, cloud IdP và nhiều ứng dụng có group local. Chúng không phải luôn dùng chung một kho dữ liệu hoặc cùng một định danh.
+An enterprise system may use an LDAP directory, Microsoft Active Directory, a cloud IdP, and multiple applications with local groups. They do not always share the same data store or identifiers.
 
 ```mermaid
 flowchart TD
-    HR["HRIS / Nguồn nhân sự<br/>workerType, department, status"]
+    HR["HRIS / HR Source<br/>workerType, department, status"]
     IAM["IAM / IGA<br/>desired groups, policy, approval"]
     DIR["Directory service<br/>LDAP / AD / Cloud directory"]
     IDP["IdP / SSO<br/>authentication, group claims"]
     SCIM["SCIM / Provisioning connector"]
-    APP["Ứng dụng SaaS / App-local groups"]
+    APP["SaaS apps / App-local groups"]
     AUD["Audit / Reconciliation"]
     HR --> IAM
     IAM -->|"Provision / deprovision"| DIR
@@ -73,27 +73,27 @@ flowchart TD
     IAM --> AUD
 ```
 
-Sơ đồ chỉ là một mô hình minh họa. Có tổ chức dùng **AD làm nguồn nhóm chính** rồi đồng bộ lên cloud IdP; có tổ chức dùng cloud directory làm nguồn trực tiếp; có tổ chức để ứng dụng tự duy trì group.
+This diagram is only an illustrative model. Some organizations use **AD as the primary group source** and sync up to a cloud IdP; others use a cloud directory directly as the source; others allow applications to maintain their own groups.
 
-Cần xác định rõ cho từng nhóm:
+For each group, you must clearly define:
 
-1. **Source of truth**: bên nào có quyền quyết định sự tồn tại và membership?
-2. **Execution point**: membership được ghi tại directory nào?
-3. **Synchronization path**: dữ liệu đi qua đồng bộ directory, connector, SCIM hay claim SSO?
-4. **Authorization point**: bên nào thực thi quyền với request thật?
-5. **Reconciliation point**: hệ thống nào được đọc lại để chứng minh kết quả?
+1. **Source of truth**: who holds authority over its existence and membership?
+2. **Execution point**: in which directory is membership written?
+3. **Synchronization path**: does data flow via directory sync, connectors, SCIM, or SSO claims?
+4. **Authorization point**: who enforces permissions on real requests?
+5. **Reconciliation point**: which systems are read back to prove the outcome?
 
-Nếu HR đổi phòng ban thành công nhưng directory hoặc ứng dụng vẫn giữ nhóm cũ, quyền truy cập tồn dư vẫn có thể tồn tại.
+If HR updates a department successfully, but the directory or application retains the old group, residual access can still persist.
 
-## 3. Nhóm trong LDAP directory
+## 3. Groups in an LDAP Directory
 
-**LDAP (Lightweight Directory Access Protocol)** cung cấp cách truy vấn và sửa các bản ghi directory theo schema. Một bản ghi có **Distinguished Name (DN)** và tập attribute. DN xác định vị trí tên trong cây directory; tên có thể thay đổi nếu object bị rename/move.
+**LDAP (Lightweight Directory Access Protocol)** provides a way to query and modify directory records according to a schema. A record has a **Distinguished Name (DN)** and a set of attributes. The DN identifies the named location in the directory tree; this name can change if the object is renamed or moved.
 
-### 3.1. Group `groupOfNames`
+### 3.1. `groupOfNames` Groups
 
-Một kiểu nhóm LDAP quen thuộc là object class `groupOfNames`, chứa thuộc tính `member` trỏ đến DN của thành viên.
+A familiar LDAP group type is the `groupOfNames` object class, containing the `member` attribute pointing to member DNs.
 
-Ví dụ LDIF:
+LDIF example:
 
 ```ldif
 dn: cn=hr-portal-users,ou=groups,dc=example,dc=org
@@ -105,24 +105,24 @@ member: uid=an,ou=people,dc=example,dc=org
 description: Users eligible for the HR portal
 ```
 
-Đây là ví dụ **directory thử nghiệm**, không phải dữ liệu thật. Với schema `groupOfNames` chuẩn, `member` là thuộc tính bắt buộc; khả năng tạo group hoàn toàn rỗng phụ thuộc object class/chiến lược directory và không nên mặc định giống nhau trên mọi server.
+This is a **test directory** example, not real data. Under standard `groupOfNames` schemas, `member` is a required attribute; the ability to create a completely empty group depends on the object class/directory strategy and should not be assumed uniform across servers.
 
-### 3.2. Các kiểu thành viên khác
+### 3.2. Other Membership Types
 
-| Object class/attribute | Kiểu tham chiếu | Điều cần nhớ |
+| Object class/attribute | Reference type | Key takeaways |
 |---|---|---|
-| `groupOfNames` / `member` | DN của user hoặc đối tượng được schema cho phép | Group giữ tham chiếu DN |
-| `groupOfUniqueNames` / `uniqueMember` | DN, có thể kèm unique identifier theo schema | Khác tên attribute `member` |
-| `posixGroup` / `memberUid` | Giá trị UID/tên thành viên theo schema POSIX | Không mặc định là DN |
-| `memberOf` | Thuộc tính quan hệ ngược nếu directory triển khai | Không phải mọi LDAP server đều tự cung cấp |
-| AD `group` / `member` | Danh sách DN của thành viên | Có ngữ nghĩa AD riêng, gồm scope/type |
-| SCIM `Group.members` | ID resource thành viên ở SCIM target | Không sao chép trực tiếp LDAP DN làm ID nếu không có mapping |
+| `groupOfNames` / `member` | DN of user or schema-allowed object | The group holds DN references |
+| `groupOfUniqueNames` / `uniqueMember` | DN, optionally with a unique identifier per schema | Differs from the `member` attribute name |
+| `posixGroup` / `memberUid` | UID/member name string per POSIX schema | Not DNs by default |
+| `memberOf` | Reverse-relationship attribute if implemented by the directory | Not automatically provided by every LDAP server |
+| AD `group` / `member` | List of member DNs | Has AD-specific semantics, including scope/type |
+| SCIM `Group.members` | Member resource ID at the SCIM target | Never copy raw LDAP DNs as IDs without mapping |
 
-**Không được giả định mọi LDAP group đều có `memberOf` được cập nhật tự động**. Một số hệ thống thực hiện backlink hoặc plugin, số khác yêu cầu tìm group chứa DN của user. Trong Active Directory, `memberOf` cũng có các ngoại lệ đáng chú ý như **primary group**.
+**Do not assume every LDAP group automatically updates `memberOf`.** Some systems use backlinks or plugins, while others require searching for groups containing the user's DN. In Active Directory, `memberOf` also has notable exceptions such as **primary group**.
 
-### 3.3. Truy vấn group và thành viên
+### 3.3. Querying Groups and Members
 
-Ví dụ truy vấn LDAP một group theo CN:
+Example LDAP query for a group by CN:
 
 ```bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org \
@@ -130,7 +130,7 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org \
   "(cn=hr-portal-users)" dn cn member description
 ```
 
-Ví dụ tìm các group có member DN cụ thể:
+Example finding groups containing a specific member DN:
 
 ```bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org \
@@ -138,83 +138,83 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org \
   "(member=uid=lan,ou=people,dc=example,dc=org)" dn cn
 ```
 
-Đây là **lệnh minh họa để hiểu cấu trúc**, không dùng cho production nếu chưa kiểm tra endpoint, quyền truy vấn, schema, TLS và cấu hình xác thực thực tế. Trong môi trường thật nên dùng **bind có bảo vệ, giới hạn quyền và secret management**, không truyền password trên command line hoặc log.
+These are **illustrative commands to understand structure**, not for production use without verifying endpoints, query permissions, schema, TLS, and actual authentication configurations. Real environments should use **protected binds, scoped permissions, and secret management**, never passing passwords on the command line or in logs.
 
-Nếu xây filter động từ dữ liệu người dùng, phải **escape theo quy tắc LDAP filter**, không ghép chuỗi thô. Escape DN và escape LDAP filter là **hai thao tác khác nhau**.
+If building filters dynamically from user input, **escape according to LDAP filter rules** rather than concatenating raw strings. DN escaping and LDAP filter escaping are **two different operations**.
 
-### 3.4. DN, CN và ID ổn định
+### 3.4. DN, CN, and Stable IDs
 
-Một group có thể đổi `cn` hoặc di chuyển giữa các OU; DN vì thế thay đổi. Trong một số hệ thống, các object có identifier bền hơn:
+A group may change its `cn` or move between OUs, causing its DN to change. In some systems, objects have more durable identifiers:
 
-- **AD `objectGUID`** thường ổn định cho đối tượng trong vòng đời của nó.
-- Một số LDAP server cung cấp **`entryUUID`** hoặc thuộc tính riêng.
-- Cloud directory có thể cung cấp **object ID** do nền tảng phát hành.
-- SCIM Group có **`id`** riêng tại service provider đích.
+- **AD `objectGUID`** is typically stable for an object across its lifecycle.
+- Some LDAP servers provide **`entryUUID`** or a vendor-specific attribute.
+- Cloud directories may provide a platform-issued **object ID**.
+- SCIM Groups have their own **`id`** at the target service provider.
 
-Một mapping nên giữ **ID chuẩn nội bộ + ID thật của từng hệ thống**. Không sử dụng chỉ `displayName` hoặc `cn` để xác định group cần cấp/gỡ trong môi trường nhiều tenant và nhiều thư mục.
+Mappings should keep an **internal canonical ID + the real ID in each system**. Do not rely solely on `displayName` or `cn` to identify groups to grant or remove in multi-tenant, multi-directory environments.
 
-## 4. Group trong Active Directory
+## 4. Groups in Active Directory
 
-**Microsoft Active Directory Domain Services (AD DS)** lưu group như một đối tượng directory với loại, phạm vi và các attribute như `member`, `memberOf`, `groupType` và identifier riêng.
+**Microsoft Active Directory Domain Services (AD DS)** stores groups as directory objects with types, scopes, and attributes such as `member`, `memberOf`, `groupType`, and specific identifiers.
 
-### 4.1. Security group và distribution group
+### 4.1. Security Groups vs. Distribution Groups
 
-| Loại | Mục đích điển hình | Lưu ý IAM |
+| Type | Typical purpose | IAM notes |
 |---|---|---|
-| **Security group** | Có thể được dùng trong danh sách kiểm soát truy cập, ủy quyền và các cơ chế liên quan | Membership có thể tác động trực tiếp đến quyền |
-| **Distribution group** | Nhóm phân phối thông tin, ví dụ email | Không nên coi mọi distribution group là security entitlement |
-| **Nhóm từ cloud IdP** | App assignment, conditional access, phân loại hoặc phân quyền | Ngữ nghĩa phụ thuộc nền tảng và mapping |
-| **Nhóm ứng dụng** | Quyền/role cục bộ của SaaS hoặc ứng dụng | Có thể không tương ứng một–một với AD group |
+| **Security group** | Used in access control lists, delegation, and related mechanisms | Membership can directly impact permissions |
+| **Distribution group** | Information distribution lists, e.g., email | Should not treat every distribution group as a security entitlement |
+| **Cloud IdP group** | App assignment, conditional access, classification, or authorization | Semantics depend on platform and mapping |
+| **Application group** | Local roles/permissions within a SaaS or application | May not map one-to-one with AD groups |
 
-Không được cấp quyền nhạy cảm dựa trên **tên nghe giống nhóm bảo mật**. Hãy kiểm tra loại đối tượng và quan hệ thực tế với ACL, role hoặc app assignment.
+Do not grant sensitive permissions based on **names that merely sound like security groups**. Verify the object type and its actual relationship with ACLs, roles, or app assignments.
 
-### 4.2. Group scope trong AD DS
+### 4.2. Group Scopes in AD DS
 
-AD DS hỗ trợ các scope phổ biến:
+AD DS supports common scopes:
 
-- **Global group**: thường dùng để gom principal theo phạm vi domain phù hợp, rồi cấp quyền qua group khác.
-- **Domain local group**: thường dùng để gán quyền với tài nguyên trong domain tương ứng theo các quy tắc AD.
-- **Universal group**: dùng khi cần phạm vi rộng hơn trong forest theo điều kiện topology và thành viên được phép.
+- **Global group**: typically used to collect principals within a suitable domain scope, then grant permissions via other groups.
+- **Domain local group**: typically used to assign permissions to resources within the corresponding domain per AD rules.
+- **Universal group**: used when broader scope across a forest is needed, subject to topology and allowed members.
 
-Quy tắc **ai được làm thành viên, group nào có thể lồng vào group nào và tài nguyên thuộc scope nào** phụ thuộc loại domain, forest và các giới hạn AD cụ thể. Khi xây policy thực tế cần kiểm tra tài liệu sản phẩm và cấu hình forest; không thể suy scope chỉ từ tiền tố trong tên group.
+Rules governing **who can be a member, which groups can nest inside which groups, and which resources are in scope** depend on domain/forest functional levels and specific AD constraints. When building real policies, consult product documentation and forest configuration; scope cannot be inferred solely from a prefix in the group name.
 
-### 4.3. Direct membership, nested membership và primary group
+### 4.3. Direct Membership, Nested Membership, and Primary Group
 
-Trong AD, khi user được thêm vào group, thuộc tính `member` của group chứa liên kết tới user; thuộc tính `memberOf` của user thường biểu diễn **membership trực tiếp**, không tự trả toàn bộ chuỗi group lồng nhau.
+In AD, when a user is added to a group, the group's `member` attribute links to the user; the user's `memberOf` attribute typically reflects **direct memberships**, rather than automatically returning the entire chain of nested groups.
 
-Hai trường hợp quan trọng:
+Two important cases:
 
-1. **Nested group**: user thuộc Group A, Group A thuộc Group B; quyền của Group B có thể có hiệu lực tùy ứng dụng và group scope.
-2. **Primary group**: cơ chế primary group của AD không được thể hiện như membership thông thường qua `memberOf`. Vì vậy chỉ liệt kê `memberOf` có thể **không đầy đủ** khi cần đánh giá tất cả group liên quan.
+1. **Nested group**: user belongs to Group A, Group A belongs to Group B; Group B's permissions may take effect depending on the application and group scope.
+2. **Primary group**: AD's primary group mechanism is not represented as normal membership via `memberOf`. Thus, listing only `memberOf` may be **incomplete** when evaluating all relevant groups.
 
-Không suy ra quyền thực tế chỉ bằng một câu truy vấn `memberOf` rồi bỏ qua nested groups, group scope, primary group, local group và cách ứng dụng xử lý group.
+Do not derive effective permissions from a single `memberOf` query while ignoring nested groups, group scope, primary group, local groups, and how applications process groups.
 
-### 4.4. Group và token đăng nhập
+### 4.4. Groups and Logon Tokens
 
-Trong một số môi trường AD/Kerberos/Windows, thông tin group/authorization có thể được đưa vào **logon token** hoặc dữ liệu nhận dạng dùng cho xác thực/ủy quyền. Nếu người dùng bị gỡ khỏi group trong directory nhưng vẫn giữ logon session đã tồn tại, quyền quan sát trong phiên có thể chưa đổi ngay.
+In certain AD/Kerberos/Windows environments, group/authorization information may be embedded into a **logon token** or identity data used for authentication/authorization. If a user is removed from a group in the directory while retaining an existing logon session, permissions observed in that session may not change immediately.
 
-Đây là một ví dụ về **stale authorization**. Biện pháp có thể gồm yêu cầu đăng nhập lại, làm mới ticket/token hoặc cơ chế kiểm tra quyền hiện hành theo từng hệ thống. **Directory membership đã cập nhật không chứng minh mọi session đều mất quyền lập tức.**
+This is an example of **stale authorization**. Mitigations may include requiring re-authentication, refreshing tickets/tokens, or performing live permission checks per system. **Updated directory membership does not prove all sessions lose permissions immediately.**
 
-## 5. Cloud directory, IdP group và SCIM Group
+## 5. Cloud Directory, IdP Groups, and SCIM Groups
 
-Cloud identity directory hoặc IdP có thể quản lý group dùng cho application assignment, conditional access, quyền truy cập SaaS hoặc phân loại identity. Dữ liệu có thể được đồng bộ từ on-prem AD/LDAP hoặc được tạo trực tiếp trong cloud.
+A cloud identity directory or IdP may manage groups used for application assignment, conditional access, SaaS access, or identity classification. Data may be synced from on-prem AD/LDAP or created directly in the cloud.
 
-### 5.1. Quyết định ai là owner của membership
+### 5.1. Deciding Who Owns Membership
 
-Ví dụ doanh nghiệp có group:
+For example, an enterprise has these groups:
 
-- `GRP-STAFF-ACTIVE`: do HR/IAM policy quản lý, dựa trên quan hệ nhân sự hợp lệ.
-- `GRP-PROJECT-A`: do người quản lý dự án/phê duyệt nghiệp vụ quản lý.
-- `GRP-CLOUD-ADMIN-JIT`: do PAM/JIT policy quản lý.
-- `GRP-APP-CRM-USERS`: được provisioning sang ứng dụng CRM qua connector.
+- `GRP-STAFF-ACTIVE`: managed by HR/IAM policy, based on valid workforce relationships.
+- `GRP-PROJECT-A`: managed by project managers/business approvers.
+- `GRP-CLOUD-ADMIN-JIT`: managed by PAM/JIT policy.
+- `GRP-APP-CRM-USERS`: provisioned to the CRM application via a connector.
 
-Không nên để một thao tác thủ công ở cloud IdP ghi đè membership có nguồn gốc từ HR/IGA mà không có quyết định có thẩm quyền. Ngược lại, không được tự động xóa nhóm do workflow dự án đang sở hữu chỉ vì nó không thuộc danh sách nhóm cơ sở của HR.
+A manual operation in the cloud IdP should not overwrite HR/IGA-sourced membership without authoritative approval. Conversely, do not automatically delete a group owned by a project workflow simply because it is absent from HR's birthright group list.
 
-### 5.2. SCIM Group là resource ở hệ thống đích
+### 5.2. A SCIM Group Is a Resource in the Target System
 
-**SCIM 2.0** cung cấp mô hình tài nguyên `User` và `Group` để hỗ trợ provisioning. Trong một Group có thể có `members` chứa tham chiếu tới các resource trong **SCIM service provider**.
+**SCIM 2.0** defines `User` and `Group` resource models for provisioning. A Group may include `members` referencing resources within the **SCIM service provider**.
 
-Ví dụ Group resource rút gọn:
+Abbreviated Group resource example:
 
 ```json
 {
@@ -233,16 +233,16 @@ Ví dụ Group resource rút gọn:
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `id` của Group do hệ thống SCIM đích định nghĩa.
-- `members[].value` tham chiếu **User/Group resource ID ở SCIM server đích**, không phải LDAP DN hay HR personId.
-- `displayName` là tên hiển thị, không phải khóa ổn định để đồng bộ.
-- Group membership có thể được quản lý qua `PATCH`, nhưng năng lực của từng service provider cần được kiểm tra.
+- The Group's `id` is defined by the target SCIM system.
+- `members[].value` references the **User/Group resource ID on the target SCIM server**, not an LDAP DN or HR personId.
+- `displayName` is a display name, not a stable key for synchronization.
+- Group membership can be managed via `PATCH`, though each service provider's capabilities must be verified.
 
-### 5.3. Ví dụ cập nhật membership qua SCIM
+### 5.3. Updating Membership via SCIM Example
 
-Yêu cầu thêm một user vào Group SCIM khi đích hỗ trợ `PATCH`:
+Request to add a user to a SCIM Group when the target supports `PATCH`:
 
 ```http
 PATCH /scim/v2/Groups/scim-group-401
@@ -265,25 +265,25 @@ Content-Type: application/scim+json
 }
 ```
 
-Sau khi gửi, connector cần kiểm tra phản hồi, **GET Group hoặc API quyền tương đương** để xác minh trạng thái. HTTP 2xx ở provisioning layer không luôn có nghĩa quyền ứng dụng đã có hiệu lực. Một số app giữ role local, mapping riêng hoặc đồng bộ bất đồng bộ.
+After sending, the connector must check the response and **GET the Group or an equivalent permission API** to verify state. HTTP 2xx at the provisioning layer does not always mean application permissions have taken effect. Some apps retain local roles, custom mappings, or asynchronous sync.
 
-### 5.4. SSO claims khác với provisioning groups
+### 5.4. SSO Claims Differ from Provisioning Groups
 
-| Cơ chế | Truyền tải | Thời điểm | Điều cần kiểm chứng |
+| Mechanism | Transport | Timing | What to verify |
 |---|---|---|---|
-| **SAML group attribute/claim** | Assertion do IdP phát cho SP | Khi giao dịch SSO diễn ra | SP nhận claim nào, có bị giới hạn/cắt bớt không |
-| **OIDC group claim** | ID token/userinfo/claim phù hợp theo cấu hình | Theo flow và cơ chế phát claim | Claim nguồn đáng tin, audience và tuổi dữ liệu |
-| **SCIM Group provisioning** | API quản trị User/Group tại đích | Theo đồng bộ hoặc event | App group/membership thực tế có đúng không |
-| **App-local role** | Cơ sở dữ liệu hoặc policy của app | Runtime/đồng bộ riêng | Effective authorization thật |
-| **Directory group** | LDAP/AD/cloud directory | Khi truy vấn hoặc đồng bộ | Membership trực tiếp/gián tiếp và độ tươi |
+| **SAML group attribute/claim** | Assertion issued by IdP to SP | During SSO transaction | Which claims the SP receives, and whether truncated/capped |
+| **OIDC group claim** | ID token/userinfo/appropriate claim per config | Per flow and claim issuance mechanism | Trusted claim source, audience, and data age |
+| **SCIM Group provisioning** | User/Group management API at target | On sync or event | Whether actual app group/membership matches |
+| **App-local role** | App's database or policy | Runtime/separate sync | True effective authorization |
+| **Directory group** | LDAP/AD/cloud directory | On query or sync | Direct/indirect membership and freshness |
 
-**SSO là cách xác thực liên thông; SCIM là cơ chế quản lý account/group; directory là nơi lưu/tra cứu đối tượng; ứng dụng là nơi thực thi quyền.** Các lớp này liên quan nhưng không thay thế nhau.
+**SSO is federated authentication; SCIM is account/group provisioning; the directory stores/serves objects; and the application enforces permissions.** These layers relate to one another but do not replace one another.
 
-## 6. Membership trực tiếp, lồng nhau và quyền hiệu lực
+## 6. Direct Membership, Nested Membership, and Effective Permissions
 
-### 6.1. Nhóm lồng nhau
+### 6.1. Nested Groups
 
-Trong nhiều directory, một group có thể là thành viên của group khác:
+In many directories, one group can be a member of another group:
 
 ```mermaid
 flowchart LR
@@ -298,22 +298,22 @@ flowchart LR
     C --> R
 ```
 
-Lan không nhất thiết có membership trực tiếp trong `crm-readers`, nhưng quyền truy cập CRM **có thể** phát sinh qua chuỗi lồng nhau nếu directory, IdP và CRM đều hỗ trợ/ánh xạ như vậy.
+Lan does not necessarily have direct membership in `crm-readers`, yet CRM access **may** arise through the nested chain if the directory, IdP, and CRM all support and map it that way.
 
-Cần kiểm tra:
+Check:
 
-- Có bao nhiêu tầng nesting?
-- Group scope có cho phép chuỗi đó không?
-- Công cụ nào tính transitive membership?
-- Có vòng lặp group không?
-- Một app có thực sự mở rộng nested groups hay chỉ đọc direct members?
-- Có thể đánh giá **effective permissions** thay vì chỉ kiểm tra tên group không?
+- How many levels of nesting exist?
+- Does group scope permit that chain?
+- Which component evaluates transitive membership?
+- Are there group cycles?
+- Does an app actually expand nested groups or read only direct members?
+- Can **effective permissions** be evaluated rather than merely checking group names?
 
-Không kết luận ứng dụng luôn hỗ trợ group lồng nhau chỉ vì AD/LDAP có cấu trúc đó.
+Do not conclude an application always supports nested groups just because AD/LDAP allows that structure.
 
-### 6.2. Thuật toán duyệt graph membership
+### 6.2. Graph Traversal Algorithm for Membership
 
-Có thể mô hình hóa các group thành đồ thị có hướng. Một BFS/DFS cần tập `visited` để tránh vòng lặp và giới hạn tài nguyên:
+Groups can be modeled as a directed graph. A BFS/DFS needs a `visited` set to prevent loops and bound resources:
 
 ```text
 function resolveEffectiveGroups(principal, directory):
@@ -336,27 +336,27 @@ function resolveEffectiveGroups(principal, directory):
     return visited
 ```
 
-Pseudocode cho thấy cách tính **group ancestor closure**, không phải thuật toán chuẩn áp dụng nguyên vẹn mọi AD/LDAP. Triển khai thật phải xử lý group scope, primary group, cross-domain links, dynamic rules, quyền đọc và chu kỳ/giới hạn, đồng thời không để dữ liệu directory bất thường gây DoS.
+This pseudocode illustrates computing **group ancestor closure**, not a universal algorithm applying verbatim to all AD/LDAP deployments. Real implementations must account for group scopes, primary groups, cross-domain links, dynamic rules, read permissions, and cycle/depth limits, while ensuring malformed directory data cannot cause DoS.
 
-### 6.3. Group ngoài luồng và quyền kế thừa không mong muốn
+### 6.3. Out-of-Band Groups and Unintended Inherited Permissions
 
-Ví dụ `employees-active` là nhóm cơ sở theo HR. Sau này một quản trị viên vô tình thêm `employees-active` vào group `finance-exporters`. Một nhân viên mới có thể được nhận quyền xuất dữ liệu dù chưa từng được phê duyệt nghiệp vụ.
+Suppose `employees-active` is a baseline group driven by HR. Later, an administrator accidentally adds `employees-active` into the `finance-exporters` group. A new employee could receive data export privileges without ever receiving business approval.
 
-Vì vậy, cần giám sát **cả thay đổi membership của người dùng** và **thay đổi quan hệ group-to-group/group-to-role**. Quyền kế thừa có thể xuất hiện mà không cần cập nhật từng user.
+Therefore, monitor **both user membership changes** and **group-to-group/group-to-role relationship changes**. Inherited permissions can appear without modifying individual users.
 
-## 7. Nhóm tĩnh, nhóm động và tiêu chí đủ điều kiện
+## 7. Static Groups, Dynamic Groups, and Eligibility Criteria
 
-### 7.1. Static group
+### 7.1. Static Groups
 
-**Static group** chứa membership được thêm/bớt trực tiếp bởi admin, IAM workflow hoặc connector. Nhóm không nhất thiết được gán thủ công; policy engine có thể tự động điều phối thay đổi lên static group.
+A **static group** contains memberships added or removed directly by an admin, IAM workflow, or connector. The group does not have to be maintained manually; a policy engine can automatically orchestrate updates to a static group.
 
-Ưu điểm: kiểm soát được membership qua API, dễ gắn approval và audit. Nhược điểm: nếu event bị mất hoặc connector lỗi, membership có thể stale và cần reconciliation.
+Pros: membership is controllable via API, easy to tie to approvals and audits. Cons: if events are lost or connectors fail, membership can go stale and require reconciliation.
 
-### 7.2. Dynamic group
+### 7.2. Dynamic Groups
 
-**Dynamic group** xác định thành viên dựa trên các điều kiện thuộc tính, chẳng hạn account active, worker type, department hoặc location. Engine của nền tảng tính membership theo rule và thời điểm đồng bộ riêng.
+A **dynamic group** determines members from attribute conditions, such as active account, worker type, department, or location. The platform's engine computes membership according to its own rules and evaluation cadence.
 
-Ví dụ logic minh họa:
+Illustrative logic example:
 
 ```text
 eligibleForEmployeeGroup(identity, hr, now) =
@@ -367,28 +367,28 @@ eligibleForEmployeeGroup(identity, hr, now) =
     AND (hr.effectiveEnd is null OR now < hr.effectiveEnd)
 ```
 
-Điều kiện trên chỉ là **pseudocode**, không phải cú pháp của AD, LDAP hay cloud IdP. Khả năng dùng dynamic groups và tập thuộc tính được hỗ trợ tùy sản phẩm.
+The condition above is **pseudocode**, not AD, LDAP, or cloud IdP syntax. Dynamic group support and available attributes depend on the product.
 
-**Không coi thuộc tính người dùng tự sửa được là nguồn cấp quyền đáng tin.** Nếu một group tài chính dựa trên `department`, thuộc tính đó phải được đồng bộ từ HR source of truth hoặc nguồn được phê duyệt.
+**Never treat user-editable attributes as trusted authorization sources.** If a finance group relies on `department`, that attribute must sync from the HR source of truth or an approved source.
 
-### 7.3. Birthright khác role nghiệp vụ và đặc quyền
+### 7.3. Birthright vs. Business Roles vs. Privileged Access
 
-| Nhóm | Đối tượng | Chính sách |
+| Group | Audience | Policy |
 |---|---|---|
-| **Birthright** | Người có quan hệ nhân sự hợp lệ, cần quyền cơ sở | Tự động khi đủ điều kiện, thu hồi khi mất điều kiện |
-| **Department group** | Người thuộc đơn vị được HR xác nhận | Có thể tự động, nhưng phải giới hạn quyền nghiệp vụ |
-| **Application role group** | Người cần một chức năng rõ | Theo role/job function và owner/phê duyệt |
-| **Privileged/PAM group** | Người được ủy quyền quản trị nhạy cảm | MFA mạnh, JIT, giới hạn thời gian, SoD và audit |
-| **Project group** | Người tham gia dự án tạm thời | Sponsor/owner, mục tiêu, expiry và review |
-| **Workload group** | Service principal hoặc thiết bị chuyên dụng | Vòng đời và quyền riêng cho non-human identity |
+| **Birthright** | People with valid HR relationships needing baseline access | Automatic when eligible; revoked when eligibility ends |
+| **Department group** | People in an HR-confirmed unit | Can be automated, but must constrain business privileges |
+| **Application role group** | People needing a specific function | Tied to role/job function and owner/approval |
+| **Privileged/PAM group** | People delegated sensitive admin rights | Strong MFA, JIT, time-bound, SoD, and audit |
+| **Project group** | Temporary project participants | Sponsor/owner, purpose, expiry, and review |
+| **Workload group** | Service principals or dedicated devices | Dedicated lifecycle and permissions for non-human identities |
 
-Một người thuộc Department Finance **không tự động** có quyền duyệt thanh toán. Nhóm đơn vị có thể giúp xác định phạm vi, nhưng entitlement nhạy cảm vẫn cần role, SoD, approval và điều kiện bổ sung.
+Belonging to Department Finance **does not automatically** grant payment approval rights. A department group can help scope access, but sensitive entitlements still require roles, SoD, approvals, and additional checks.
 
-## 8. Group directory trong Joiner–Mover–Leaver
+## 8. Group Directory in Joiner–Mover–Leaver
 
-### 8.1. Joiner: cấp nhóm mặc định đúng điều kiện
+### 8.1. Joiner: Assigning Baseline Groups Under Proper Conditions
 
-Khi người mới gia nhập, HRIS gửi event đáng tin; IAM tạo/liên kết identity với account rồi tính nhóm phải có.
+When a new person joins, HRIS sends a trusted event; IAM creates/links the identity to an account and evaluates which groups are required.
 
 ```mermaid
 sequenceDiagram
@@ -401,71 +401,71 @@ sequenceDiagram
 
     HR->>IAM: Joiner + personId + role + effectiveAt
     IAM->>IAM: Proofing, account correlation, eligibility
-    IAM->>DIR: Tạo/link account và gán group hợp lệ
-    DIR-->>IAM: Kết quả directory
-    IAM->>IDP: Đồng bộ group hoặc cập nhật entitlement
-    IAM->>APP: SCIM/connector khi cần
-    APP-->>IAM: Kết quả provisioning
-    IAM->>DIR: Đọc lại direct/effective membership
-    IAM->>APP: Đọc lại account/role đích
-    IAM->>AUD: Ghi policy version, decision và trạng thái
+    IAM->>DIR: Create/link account and assign valid groups
+    DIR-->>IAM: Directory result
+    IAM->>IDP: Sync groups or update entitlements
+    IAM->>APP: SCIM/connector when needed
+    APP-->>IAM: Provisioning result
+    IAM->>DIR: Read back direct/effective membership
+    IAM->>APP: Read back target account/role
+    IAM->>AUD: Record policy version, decision, and state
 ```
 
-Ví dụ người dùng Lan là nhân viên active đã qua proofing:
+For example, user Lan is a verified active employee:
 
-- Có thể đủ điều kiện vào `employees-active`.
-- Có thể đủ điều kiện vào `employee-self-service`.
-- Có thể cần vào `crm-readers` nếu được gán nhiệm vụ tương ứng.
-- **Không** tự được vào `domain-admins` chỉ vì account đã tạo trong cùng directory.
+- Eligible for `employees-active`.
+- Eligible for `employee-self-service`.
+- May need `crm-readers` if assigned the corresponding duty.
+- **Not** automatically added to `domain-admins` simply because the account was created in the same directory.
 
-Nếu ngày bắt đầu còn ở tương lai, IAM có thể pre-provision account nhưng giữ quyền truy cập ở trạng thái chờ; **account có mặt trong directory không đồng nghĩa được phép truy cập ngay**.
+If the start date is still in the future, IAM may pre-provision the account while holding access in a pending state; **account presence in the directory does not mean immediate access is allowed**.
 
-### 8.2. Mover: tính lại membership và quyền liên đới
+### 8.2. Mover: Recalculating Membership and Associated Permissions
 
-Khi Lan chuyển từ Sales sang Finance, quyền cũ phải được đánh giá lại.
+When Lan transfers from Sales to Finance, old permissions must be re-evaluated.
 
 ```text
-Trước Mover:
+Before Mover:
     employees-active
     sales-team
     crm-readers
 
-Sau Mover, theo policy minh họa:
+After Mover, per illustrative policy:
     employees-active
     finance-team
     expense-readers
 
-Cần gỡ khi không còn hợp lệ:
+To remove when no longer valid:
     sales-team
     crm-readers
 ```
 
-Chỉ thêm group mới mà giữ group cũ sẽ gây **privilege accumulation**. Nhưng cũng không được xóa mù các nhóm mà workflow khác sở hữu. Cần xác định **source/owner của từng membership**, phê duyệt ngoại lệ, thời gian hiệu lực và nhóm nào đã từng cấp qua dự án khác.
+Only adding new groups while keeping old ones causes **privilege accumulation**. However, one must also avoid blindly deleting groups owned by other workflows. You must track the **source/owner of each membership**, approved exceptions, validity periods, and groups granted by separate projects.
 
-### 8.3. Leaver: chặn truy cập, gỡ nhóm, đối soát
+### 8.3. Leaver: Block Access, Remove Groups, Reconcile
 
-Khi nguồn HR/contractor xác nhận Leaver có hiệu lực, IAM cần:
+When HR/contractor sources confirm an effective Leaver:
 
-1. Disable account/SSO theo chính sách.
-2. Gỡ các membership và entitlement không còn hợp lệ trong directory và ứng dụng.
-3. Thu hồi account local, API key, session, token, credential và đường đăng nhập độc lập khi liên quan.
-4. Xử lý group có gán quyền đặc quyền, nested group và quyền trực tiếp.
-5. Đọc lại trạng thái directory/app, xử lý replication delay và stale cache.
-6. Giữ audit/retention theo chính sách, không re-enable chỉ vì account record vẫn tồn tại.
+1. Disable the account/SSO per policy.
+2. Remove memberships and entitlements that are no longer valid in the directory and applications.
+3. Revoke local accounts, API keys, sessions, tokens, credentials, and independent login paths where applicable.
+4. Handle privileged groups, nested groups, and direct permissions.
+5. Read back directory/app state, accounting for replication delays and stale caches.
+6. Retain audit/records per retention policy; do not re-enable merely because the account record still exists.
 
-**Xóa khỏi một group không tương đương deprovisioning hoàn tất**. Một Leaver có thể vẫn có account local hoặc token không phụ thuộc directory.
+**Removing from a group is not equivalent to complete deprovisioning.** A Leaver may still hold a local account or directory-independent tokens.
 
-### 8.4. Rehire: không khôi phục nguyên snapshot cũ
+### 8.4. Rehire: Do Not Restore the Old Snapshot Verbatim
 
-Khi một người quay lại, IAM phải kiểm tra identity/account correlation, proofing và quan hệ nhân sự mới. Một group cũ có thể giữ quyền không còn hợp lệ, nên không được tự tái sử dụng tất cả membership trước đây.
+When a former worker returns, IAM must verify identity/account correlation, proofing, and the new HR relationship. An old group might retain no-longer-valid permissions, so prior memberships must not be automatically reused.
 
-Hãy tính lại **desired groups theo policy hiện hành**, xử lý credential/session cũ và đọc lại effective entitlement sau khi kích hoạt theo quy trình.
+Recalculate **desired groups under current policy**, handle legacy credentials/sessions, and read back effective entitlements after activation per workflow.
 
-## 9. Group directory và RBAC/ABAC
+## 9. Group Directory and RBAC/ABAC
 
-### 9.1. RBAC: từ nhóm tới role
+### 9.1. RBAC: From Group to Role
 
-Directory group có thể được dùng làm đầu vào để gán một role:
+A directory group can serve as input to assign a role:
 
 ```text
 Directory Group: grp-hr-self-service
@@ -473,11 +473,11 @@ Directory Group: grp-hr-self-service
     → Application permission: employee.profile.read_own
 ```
 
-Một chính sách tốt giữ rõ **ranh giới group-to-role**, và cập nhật mapping phải được review như thay đổi quyền bảo mật, không chỉ là sửa tên nhóm.
+Good policy keeps clear **group-to-role boundaries**, and mapping updates must be reviewed like security permission changes, not merely as group name edits.
 
-### 9.2. ABAC: nhóm không đủ cho mọi quyết định
+### 9.2. ABAC: Groups Alone Are Insufficient for All Decisions
 
-Ví dụ ứng dụng nhân sự cần cho nhân viên xem hồ sơ của **chính mình**, không được xem hồ sơ người khác chỉ vì cùng nhóm:
+For example, an HR application needs to let employees view **their own** profile, without viewing others' profiles just for being in the same group:
 
 ```text
 ALLOW(subject, action, resource) WHEN
@@ -489,19 +489,19 @@ ALLOW(subject, action, resource) WHEN
     AND request.context.meetsSecurityPolicy
 ```
 
-Đây là pseudocode. **Group membership là một thuộc tính của quyết định authorization**, còn ABAC giới hạn theo resource, môi trường, thời điểm và các điều kiện khác.
+This is pseudocode. **Group membership is one attribute in the authorization decision**, while ABAC constrains by resource, environment, time, and other conditions.
 
 ### 9.3. Separation of Duties (SoD)
 
-Nếu group `expense-requesters` và `expense-approvers` cho phép cùng một người tạo và duyệt khoản chi của chính mình, có thể phát sinh xung đột SoD. Tùy quy trình nghiệp vụ, chính sách cần phát hiện và ngăn hoặc kiểm soát ngoại lệ.
+If the groups `expense-requesters` and `expense-approvers` allow the same person to submit and approve their own expenses, an SoD conflict arises. Depending on business workflows, policy must detect and block or control exceptions.
 
-Vì vậy phải đánh giá **effective roles từ cả group lồng nhau và gán trực tiếp**, không chỉ hai tên group hiển thị trong màn hình quản trị.
+Thus, one must evaluate **effective roles across both nested groups and direct grants**, not just two group names shown in an admin UI.
 
-## 10. Danh mục và ownership của group
+## 10. Group Catalog and Ownership
 
-Một group cần metadata quản trị tách khỏi directory object nếu nền tảng không lưu đủ.
+A group needs governance metadata stored separately from the directory object if the platform does not retain enough detail.
 
-Ví dụ bản ghi catalog **minh họa**:
+Illustrative catalog record example:
 
 ```json
 {
@@ -527,38 +527,38 @@ Ví dụ bản ghi catalog **minh họa**:
 }
 ```
 
-Schema trên không phải chuẩn LDAP/SCIM. Mỗi nhóm nên có:
+This schema is not an LDAP/SCIM standard. Each group should have:
 
-- **Business owner** giải thích mục đích và đối tượng đủ điều kiện.
-- **Technical owner** vận hành directory/connector.
-- **Nguồn membership**: HR rule, IGA request, PAM hay quản trị thủ công.
-- **Đường mapping quyền** và mức độ nhạy cảm.
-- **Ngày hiệu lực/expiry** với nhóm tạm thời.
-- **Chu kỳ access review**, approval và SoD.
-- **Trạng thái group**: active, đang thay thế, retire.
-- **Định danh ổn định** ở từng directory/ứng dụng.
+- A **business owner** explaining its purpose and eligible audience.
+- A **technical owner** operating the directory/connector.
+- A **membership source**: HR rule, IGA request, PAM, or manual administration.
+- **Permission mapping paths** and sensitivity level.
+- **Effective/expiry dates** for temporary groups.
+- **Access review cadence**, approvals, and SoD rules.
+- **Group state**: active, being replaced, retired.
+- **Stable identifiers** in each directory/application.
 
-Không nên giữ group không có owner, không biết đang cấp quyền gì nhưng vẫn được dùng rộng rãi trong hệ thống.
+Do not leave ownerless groups with unknown permission grants widely active in the system.
 
-## 11. Provisioning nhóm và thành viên an toàn
+## 11. Safe Group and Membership Provisioning
 
-### 11.1. Các hành động quản lý
+### 11.1. Management Actions
 
-Một hệ thống quản trị directory thường cần:
+A directory management system typically needs to:
 
-- Tạo group có ID, loại, phạm vi, owner và metadata rõ.
-- Đổi tên/mô tả group nhưng giữ mapping đúng.
-- Thêm/bớt member trực tiếp theo policy.
-- Quản lý nested group với kiểm soát vòng lặp/scope.
-- Đồng bộ group tới IdP/ứng dụng.
-- Đánh dấu deprecate/retire và gỡ mapping quyền theo quy trình.
-- Kiểm toán người/luồng nào đã thay đổi membership.
+- Create groups with clear IDs, types, scopes, owners, and metadata.
+- Rename/update group descriptions while preserving mappings.
+- Add/remove direct members per policy.
+- Manage nested groups with cycle/scope controls.
+- Sync groups to the IdP/applications.
+- Mark groups deprecated/retired and remove permission mappings cleanly.
+- Audit which person or workflow modified membership.
 
-**Không coi thay đổi group là thao tác vô hại.** Thêm một group vào group đặc quyền có thể cấp quyền cho toàn bộ thành viên của group con.
+**Do not treat group changes as harmless.** Adding one group into a privileged group can grant permissions to every member of the child group.
 
-### 11.2. Ví dụ thay đổi LDAP membership
+### 11.2. LDAP Membership Modification Example
 
-Ví dụ LDIF mô tả việc thêm một DN vào group thử nghiệm:
+LDIF example showing adding a DN to a test group:
 
 ```ldif
 dn: cn=hr-portal-users,ou=groups,dc=example,dc=org
@@ -567,7 +567,7 @@ add: member
 member: uid=binh,ou=people,dc=example,dc=org
 ```
 
-Ví dụ gỡ member:
+Example removing a member:
 
 ```ldif
 dn: cn=hr-portal-users,ou=groups,dc=example,dc=org
@@ -576,11 +576,11 @@ delete: member
 member: uid=binh,ou=people,dc=example,dc=org
 ```
 
-Không chạy các thao tác này trong production nếu chưa xác minh đúng DN, owner, policy, quyền connector và hiệu lực. Trong hệ thống khác, thay đổi có thể qua API/PowerShell/SCIM hoặc dynamic rule, không phải LDIF.
+Do not execute these operations in production without verifying the exact DN, owner, policy, connector permissions, and effective state. In other systems, changes may happen via API/PowerShell/SCIM or dynamic rules rather than LDIF.
 
-### 11.3. Idempotency và kiểm tra trạng thái trước ghi
+### 11.3. Idempotency and Pre-Write State Checks
 
-Nếu Joiner event được xử lý nhiều lần, hệ thống không nên tạo nhiều group trùng tên hoặc gán member lặp vô hạn. Workflow nên dựa trên **desired vs actual** và identifier ổn định:
+If a Joiner event is processed multiple times, the system must not create duplicate same-named groups or repeatedly fail adding the same member. Workflows should rely on **desired vs. actual** state and stable identifiers:
 
 ```text
 desired = evaluateAuthorizedMembership(identity, groupPolicy)
@@ -596,91 +596,91 @@ readBackDirectoryMembership()
 reconcileTargetApplicationEntitlement()
 ```
 
-Pseudocode bỏ qua exception để làm rõ logic. Trước khi gỡ member, phải kiểm tra workflow này **có sở hữu membership đó** hay không. Khi dữ liệu nguồn mơ hồ hoặc thiếu, không nên tự động xóa quyền hợp lệ của workflow khác.
+This pseudocode omits exception handling to clarify logic. Before removing a member, verify that this workflow **owns that membership**. When source data is ambiguous or missing, do not automatically delete valid permissions managed by another workflow.
 
-## 12. Đồng bộ, replication, cache và consistency
+## 12. Synchronization, Replication, Caching, and Consistency
 
-Directory service không nhất thiết phản ánh mọi thay đổi tức thời ở tất cả node, miền và ứng dụng.
+A directory service does not necessarily reflect every change instantaneously across all nodes, domains, and applications.
 
-### 12.1. Những nguồn trễ thường gặp
+### 12.1. Common Sources of Latency
 
-- **AD replication:** thay đổi ở một domain controller cần được nhân bản theo topology và lịch.
-- **LDAP replication:** replica có thể trễ hoặc tạm mất kết nối.
-- **Hybrid sync:** group trên AD được đồng bộ sang cloud IdP theo chu kỳ/sự kiện.
-- **SCIM provisioning:** connector có thể xếp hàng và ứng dụng xử lý bất đồng bộ.
-- **Token/session cache:** group claim hoặc role đã được đưa vào SAML/OIDC token hay app session.
-- **Authorization cache:** ứng dụng hoặc gateway giữ danh sách quyền riêng.
-- **Dynamic group evaluation:** rule cần thời gian để tính lại thành viên.
+- **AD replication:** changes on one domain controller must replicate according to topology and schedule.
+- **LDAP replication:** replicas may lag or temporarily disconnect.
+- **Hybrid sync:** AD groups are synced to a cloud IdP on a schedule or event basis.
+- **SCIM provisioning:** connectors may queue updates and applications may process them asynchronously.
+- **Token/session caches:** group claims or roles already embedded in SAML/OIDC tokens or app sessions.
+- **Authorization caches:** applications or gateways maintain their own cached permission lists.
+- **Dynamic group evaluation:** rules require time to recalculate membership.
 
-Những độ trễ này ảnh hưởng **cả cấp quyền mới (Joiner)** lẫn **thu hồi quyền cũ (Mover/Leaver)**. SLA nên quy định theo rủi ro và hệ thống.
+These latencies affect **both granting new access (Joiner)** and **revoking old access (Mover/Leaver)**. SLAs should be defined according to risk and system.
 
-### 12.2. Ví dụ sự kiện Mover bị trễ
+### 12.2. Delayed Mover Event Example
 
 ```text
-09:00  HR cập nhật Lan từ Sales sang Finance.
-09:01  IAM tính desired groups mới.
-09:02  LDAP/AD chính gỡ sales-team.
-09:03  Một replica vẫn trả Lan thuộc sales-team.
-09:05  Cloud IdP mới nhận thay đổi.
-09:07  Ứng dụng vẫn giữ token cũ có sales-reader.
-09:08  Reconciliation phát hiện stale authorization.
-09:10  App session/token được xử lý theo chính sách.
+09:00  HR updates Lan from Sales to Finance.
+09:01  IAM computes new desired groups.
+09:02  Primary LDAP/AD removes sales-team.
+09:03  A replica still returns Lan in sales-team.
+09:05  Cloud IdP receives the change.
+09:07  Application still holds old token with sales-reader.
+09:08  Reconciliation detects stale authorization.
+09:10  App session/token is handled per policy.
 ```
 
-Các mốc chỉ minh họa. **Không coi bước 09:02 là đã thu hồi quyền ở mọi nơi**. Nếu role nhạy cảm, cần cơ chế revoke hoặc policy check ở runtime để giảm thời gian tồn dư.
+Timestamps are illustrative only. **Do not treat step 09:02 as access revoked everywhere.** For sensitive roles, revocation or runtime policy checks are needed to shrink the residual window.
 
-### 12.3. “Đã ghi thành công” khác “đã có hiệu lực”
+### 12.3. "Written Successfully" Differs from "In Effect"
 
-Nên phân biệt:
+Distinguish between:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `REQUESTED` | IAM gửi yêu cầu |
-| `APPLIED_TO_DIRECTORY` | Directory chấp nhận thay đổi |
-| `REPLICATED_OR_SYNCED` | Các node/IdP thuộc phạm vi được xác nhận đã cập nhật |
-| `APPLIED_TO_TARGET` | App/SCIM connector xử lý membership |
-| `EFFECTIVE_ACCESS_VERIFIED` | Quyền thật ở ứng dụng đích phù hợp policy |
-| `RETRYABLE_ERROR` | Lỗi tạm thời cần retry |
-| `REVIEW_REQUIRED` | Mapping/owner/policy mơ hồ |
-| `EXCEPTION_OPEN` | Chưa hoàn tất trong SLA, có owner giảm rủi ro |
+| `REQUESTED` | IAM sent the request |
+| `APPLIED_TO_DIRECTORY` | Directory accepted the change |
+| `REPLICATED_OR_SYNCED` | In-scope nodes/IdP confirmed updated |
+| `APPLIED_TO_TARGET` | App/SCIM connector processed membership |
+| `EFFECTIVE_ACCESS_VERIFIED` | Actual permissions at target app match policy |
+| `RETRYABLE_ERROR` | Transient error needing retry |
+| `REVIEW_REQUIRED` | Ambiguous mapping/owner/policy |
+| `EXCEPTION_OPEN` | Incomplete within SLA, assigned an owner to mitigate risk |
 
-Đây là các **trạng thái workflow minh họa**, không phải thuộc tính chuẩn của LDAP hoặc SCIM.
+These are **illustrative workflow states**, not standard LDAP or SCIM attributes.
 
-## 13. Reconciliation nhóm: so sánh desired và actual
+## 13. Group Reconciliation: Comparing Desired vs. Actual
 
-Một trong những việc quan trọng nhất của IAM là định kỳ so sánh membership theo policy với membership thực tế ở directory và ứng dụng.
+One of IAM's most critical tasks is periodically comparing policy-defined membership against actual membership in directories and applications.
 
-### 13.1. Những điều phải đối soát
+### 13.1. What Must Be Reconciled
 
-1. **Group có tồn tại ở directory mong muốn không?**
-2. **Group có đúng loại, scope, owner và trạng thái không?**
-3. **Nhóm có đúng direct members không?**
-4. **Nested groups có sinh effective members ngoài ý muốn không?**
-5. **Group-to-role mapping có bị sửa mà không review không?**
-6. **Đồng bộ IdP/SCIM có giữ đúng ID và trạng thái không?**
-7. **Leaver và người đổi role có còn quyền cũ không?**
-8. **Những membership thủ công có chủ sở hữu, lý do và hạn không?**
-9. **Service account có được đưa vào group người dùng sai policy không?**
-10. **Có group không owner hoặc không còn ứng dụng dùng nhưng vẫn active không?**
+1. **Does the group exist in the expected directory?**
+2. **Does the group have the correct type, scope, owner, and status?**
+3. **Does the group have the right direct members?**
+4. **Do nested groups produce unintended effective members?**
+5. **Was any group-to-role mapping altered without review?**
+6. **Does IdP/SCIM sync maintain matching IDs and statuses?**
+7. **Do Leavers or role-changers still hold old permissions?**
+8. **Do manual memberships have owners, justifications, and expirations?**
+9. **Were any service accounts placed into human groups against policy?**
+10. **Are there ownerless or unused groups still active?**
 
-### 13.2. Phân loại sai lệch
+### 13.2. Classifying Discrepancies
 
-| Sai lệch | Ý nghĩa | Hành động phù hợp |
+| Discrepancy | Meaning | Appropriate action |
 |---|---|---|
-| **MISSING_GROUP** | Group được policy yêu cầu nhưng không tồn tại ở đích | Xác minh mapping và provisioning |
-| **MISSING_MEMBERSHIP** | User đủ điều kiện nhưng chưa được gán | Reprovision theo policy khi chắc mapping |
-| **EXCESS_MEMBERSHIP** | Account không đủ điều kiện vẫn nằm trong group | Điều tra, thu hồi và đánh giá quyền tồn dư |
-| **UNLINKED_GROUP** | Có group ở đích nhưng chưa map catalog | Review owner, không tự tạo group trùng |
-| **ORPHAN_GROUP** | Group không còn owner/nhu cầu hợp lệ | Đánh giá tác động trước retire |
-| **WRONG_GROUP_TYPE** | Distribution/security hoặc scope không đúng mục đích | Thay đổi có phê duyệt và kiểm tra quyền |
-| **NESTED_PRIVILEGE_DRIFT** | Quyền rộng do quan hệ group-to-group | Phân tích graph, cắt đường quyền bất thường |
-| **TARGET_MAPPING_DRIFT** | App role mapping khác catalog được duyệt | Sửa mapping, readback |
-| **STALE_SYNC** | Directory và ứng dụng chưa đồng bộ | Theo dõi SLA và retry |
-| **INVENTORY_UNKNOWN** | Không đọc đủ do API lỗi, thiếu quyền hoặc thiếu trang | Sửa collector, không kết luận membership sai |
+| **MISSING_GROUP** | Group required by policy does not exist at target | Verify mapping and provisioning |
+| **MISSING_MEMBERSHIP** | Eligible user is not yet assigned | Reprovision per policy once mapping is certain |
+| **EXCESS_MEMBERSHIP** | Ineligible account remains in group | Investigate, revoke, and assess residual access |
+| **UNLINKED_GROUP** | Group exists at target without catalog mapping | Review owner; do not auto-create duplicate groups |
+| **ORPHAN_GROUP** | Group lacks valid owner/need | Assess impact before retiring |
+| **WRONG_GROUP_TYPE** | Distribution/security or scope mismatch for purpose | Approved change and permission check |
+| **NESTED_PRIVILEGE_DRIFT** | Broad access via group-to-group nesting | Analyze graph; sever anomalous permission paths |
+| **TARGET_MAPPING_DRIFT** | App role mapping differs from approved catalog | Fix mapping and read back |
+| **STALE_SYNC** | Directory and application out of sync | Monitor SLA and retry |
+| **INVENTORY_UNKNOWN** | Incomplete read due to API failure, missing permissions, or partial paging | Fix collector; do not falsely conclude membership errors |
 
-**Không được coi API tìm không thấy member là bằng chứng đã gỡ thành công** nếu truy vấn chưa đủ quyền, chưa phân trang hết hoặc chỉ đọc một replica stale.
+**Never treat an API failing to return a member as proof of successful removal** if the query lacked permissions, did not finish pagination, or hit a stale replica.
 
-### 13.3. Pseudocode đối soát an toàn
+### 13.3. Safe Reconciliation Pseudocode
 
 ```text
 function reconcileManagedGroup(groupId, now):
@@ -712,98 +712,98 @@ function reconcileManagedGroup(groupId, now):
     writeAuditAndExceptions()
 ```
 
-Pseudocode chỉ thể hiện cách làm, không phải code sản phẩm. Trong hệ thống thật cần transaction, event version, xử lý concurrency, rate limiting, group nesting, rollback và phê duyệt thay đổi rủi ro cao.
+This pseudocode illustrates the approach, not production code. Real systems require transactions, event versions, concurrency handling, rate limiting, group nesting handling, rollback, and approvals for high-risk changes.
 
-### 13.4. Chống tạo lại quyền từ sự kiện cũ
+### 13.4. Preventing Stale Events from Re-Creating Access
 
-Nếu event Joiner cũ đến sau Leaver, IAM có thể vô tình thêm lại user vào nhóm mặc định. Cần kiểm tra **source version** và lifecycle state mới nhất ngay trước khi ghi membership. Với event đến muộn, hệ thống phải bỏ qua hoặc tính lại desired state, không áp dụng lại quyền từ snapshot cũ.
+If an old Joiner event arrives after a Leaver event, IAM could accidentally re-add the user to default groups. Check the **source version** and latest lifecycle state right before writing membership. For late-arriving events, ignore them or recompute desired state rather than re-applying permissions from an old snapshot.
 
-## 14. Các tình huống ngoại lệ
+## 14. Edge Cases and Exceptions
 
-### 14.1. Đổi tên hoặc di chuyển group
+### 14.1. Renaming or Moving a Group
 
-Một group có thể đổi `cn` hoặc DN; job chỉ dựa trên tên có thể tưởng group cũ đã mất và tạo group mới, làm trùng mapping hoặc bỏ sót membership.
+A group may change its `cn` or DN; name-only jobs might assume the old group vanished and create a new one, duplicating mappings or dropping memberships.
 
-Giải pháp: dùng **identifier ổn định**, quản lý rename/move event và đối soát tên/ID. Nếu nền tảng không có ID đủ ổn định, cần chiến lược correlation và chuyển đổi có kiểm soát.
+Solution: use **stable identifiers**, handle rename/move events, and reconcile both name and ID. If a platform lacks sufficiently stable IDs, establish a controlled correlation and migration strategy.
 
-### 14.2. Xóa group có thành viên hoặc mapping quyền
+### 14.2. Deleting a Group with Members or Permission Mappings
 
-Xóa group đang cấp quyền cho nhiều ứng dụng có thể gây gián đoạn lớn. Trước khi retire:
+Deleting a group granting permissions across many applications can cause major outages. Before retiring:
 
-- Xác định group owner và lý do.
-- Liệt kê direct/effective members, nested parents và role mapping.
-- Phân loại quyền còn cần thiết.
-- Lập kế hoạch chuyển sang group thay thế nếu có.
-- Gỡ mapping, chặn cấp mới, xử lý session/token có quyền cũ.
-- Kiểm tra không còn phụ thuộc và lưu audit theo policy.
-- Chỉ xóa object khi retention và change approval cho phép.
+- Identify the group owner and rationale.
+- List direct/effective members, nested parents, and role mappings.
+- Classify permissions that are still needed.
+- Plan migration to a replacement group if applicable.
+- Remove mappings, block new assignments, and handle sessions/tokens holding old rights.
+- Verify zero remaining dependencies and archive audits per policy.
+- Delete the object only when retention and change approval allow.
 
-Không nên xóa group chỉ vì tên có tiền tố `old-`.
+Never delete a group solely because its name starts with `old-`.
 
-### 14.3. Nested cycle
+### 14.3. Nested Cycles
 
-Một directory có thể có hoặc ngăn các vòng lặp group tùy sản phẩm. Thuật toán reconciliation cần giới hạn độ sâu, tập visited và alert khi gặp cấu trúc bất thường, tránh tính group membership vô hạn.
+A directory may allow or forbid group cycles depending on the product. Reconciliation algorithms need depth limits, a `visited` set, and alerts when encountering anomalous structures to avoid infinite group membership evaluation.
 
-### 14.4. Group được tạo thủ công ngoài IAM
+### 14.4. Manually Created Groups Outside IAM
 
-Ứng dụng có thể tồn tại một group local do admin tạo. Nếu IAM không biết group đó, nó có thể mang role nhạy cảm chưa được review.
+An application may contain a local group created by an admin. If IAM is unaware of it, it may carry unreviewed sensitive roles.
 
-Cần import inventory, xác định owner và nguồn hợp lệ, rồi đưa vào catalog hoặc kế hoạch retire; không tự gán tất cả group ngoài luồng cho một identity tùy ý.
+Import into inventory, identify owner and valid source, and bring it into the catalog or retirement plan; do not arbitrarily assign all out-of-band groups to random identities.
 
-### 14.5. Account disabled và membership còn trong directory
+### 14.5. Disabled Accounts Retaining Directory Membership
 
-Nhiều hệ thống giữ membership trong account đã bị disabled để bảo toàn metadata hoặc hỗ trợ audit. Điều đó không tự chứng minh account có thể đăng nhập; ngược lại, **nếu account được re-enable**, các quyền cũ có thể trở lại.
+Many systems retain memberships on disabled accounts to preserve metadata or aid auditing. That alone does not prove the account can log in; conversely, **if the account is re-enabled**, old permissions could return.
 
-Vì vậy Leaver cần chính sách rõ về giữ/gỡ group, bảo toàn audit và **rehire recertification**.
+Therefore, Leaver procedures require clear policies on retaining/removing groups, audit preservation, and **rehire recertification**.
 
-### 14.6. Group kích thước lớn
+### 14.6. Large Groups
 
-Nhóm có hàng chục nghìn thành viên có thể ảnh hưởng hiệu năng LDAP search, token chứa quá nhiều claim, provisioning batch và tốc độ đối soát.
+Groups with tens of thousands of members can impact LDAP search performance, bloat tokens with excessive claims, slow provisioning batches, and strain reconciliation.
 
-Cần thiết kế pagination/ranged retrieval theo năng lực sản phẩm, truy vấn tối ưu có chỉ mục, rate limiting và không giả định API trả toàn bộ danh sách trong một response. **Không bỏ bớt thành viên một cách âm thầm** rồi đánh dấu snapshot hoàn chỉnh.
+Design pagination/ranged retrieval per product capability, indexed queries, and rate limiting, and never assume an API returns the entire list in one response. **Never silently truncate members** and mark a snapshot as complete.
 
-## 15. Quản trị bảo mật cho Group directory
+## 15. Security Governance for the Group Directory
 
-### 15.1. Least privilege của tài khoản quản trị directory
+### 15.1. Least Privilege for Directory Administration Accounts
 
-Connector hoặc người vận hành không nên có quyền sửa tất cả group nếu chỉ cần quản lý một nhóm ứng dụng.
+Connectors or operators should not have permission to edit all groups if they only manage one application's groups.
 
-Một mô hình phân quyền phù hợp:
+A suitable authorization model:
 
-| Chủ thể | Quyền hợp lý | Không nên mặc định |
+| Subject | Reasonable permissions | Should not get by default |
 |---|---|---|
-| **HR source connector** | Cung cấp dữ liệu nhân sự đã được xác minh | Sửa trực tiếp group quản trị domain |
-| **IAM/IGA policy engine** | Tính desired access và điều phối trong phạm vi sở hữu | Tự cấp quyền ngoài policy |
-| **Provisioning connector** | Đọc/ghi các group được ủy quyền | Toàn quyền directory không giới hạn |
-| **Group business owner** | Duyệt mục đích và thành viên theo policy | Thay cấu hình bảo mật toàn directory |
-| **Directory admin** | Quản trị schema, group structure và sự cố | Bỏ qua approval của quyền nghiệp vụ nhạy cảm |
-| **Auditor** | Đọc log, membership snapshot, evidence | Tự sửa membership trong quá trình review |
-| **PAM operator** | Cấp/thu hồi quyền đặc biệt theo workflow | Duy trì quyền đặc biệt vô thời hạn |
+| **HR source connector** | Provide verified HR data | Directly editing domain admin groups |
+| **IAM/IGA policy engine** | Compute desired access and orchestrate within ownership scope | Self-granting permissions outside policy |
+| **Provisioning connector** | Read/write delegated groups | Unrestricted directory-wide permissions |
+| **Group business owner** | Approve purpose and members per policy | Changing directory-wide security settings |
+| **Directory admin** | Manage schemas, group structures, and incidents | Bypassing approvals for sensitive business permissions |
+| **Auditor** | Read logs, membership snapshots, evidence | Editing memberships during reviews |
+| **PAM operator** | Grant/revoke privileged access per workflow | Maintaining standing indefinite privileges |
 
-Dù dùng LDAP bind, AD delegated permissions hay API cloud, cần giới hạn **scope, credential, thời gian và hành động**. Log thay đổi phải cho thấy ai hoặc service principal nào đã thực thi.
+Whether using LDAP bind, AD delegated permissions, or cloud APIs, restrict **scope, credentials, duration, and actions**. Change logs must show which person or service principal executed the action.
 
-### 15.2. Tránh privilege escalation qua group
+### 15.2. Preventing Privilege Escalation via Groups
 
-Một số đường cấp quyền sai thường gặp:
+Common misconfigurations:
 
-- Người dùng tự sửa thuộc tính `department` rồi vào dynamic admin group.
-- Account cấp phát tự động bị thêm vào nhóm “all-admins”.
-- Một group có tên cơ sở được lồng vào group đặc quyền.
-- Connector có quyền ghi group ngoài phạm vi khiến lỗi workflow làm thay đổi phân quyền lớn.
-- Quản trị viên sửa group-to-role mapping của SaaS mà không được Security review.
-- Role cũ vẫn tồn tại trong token hoặc session sau khi gỡ group.
+- Users edit their own `department` attribute and fall into a dynamic admin group.
+- Auto-provisioned accounts are added to an "all-admins" group.
+- A baseline-named group is nested inside a privileged group.
+- An overly privileged connector suffers a workflow bug and alters broad access.
+- An admin edits a SaaS group-to-role mapping without Security review.
+- Old roles persist in tokens or sessions after group removal.
 
-Kiểm soát cần có: authoritative attributes, SoD, approval thay đổi mapping, giới hạn quyền connector, phát hiện drift, step-up/PAM cho quyền cao và readback quyền ở đích.
+Required controls: authoritative attributes, SoD, mapping change approvals, scoped connector privileges, drift detection, step-up/PAM for high privileges, and target readback.
 
-### 15.3. Dữ liệu thư mục và quyền riêng tư
+### 15.3. Directory Data and Privacy
 
-Directory thường chứa thuộc tính nhân sự và liên hệ. Không nên phát mọi attribute vào SAML/OIDC group claim, API response hoặc audit cho tất cả ứng dụng. Áp dụng **data minimization**: chỉ truyền identifier/group cần thiết cho mục đích authorization, bảo vệ các trường nhạy cảm và định nghĩa retention cho snapshot.
+Directories often hold HR and contact attributes. Do not emit every attribute into SAML/OIDC group claims, API responses, or audits for all applications. Apply **data minimization**: transmit only the identifiers/groups needed for authorization, protect sensitive fields, and define snapshot retention.
 
-Tương tự, connector đọc group không nên có quyền đọc toàn bộ thông tin HR nếu không cần.
+Likewise, a group-reading connector should not have permission to read all HR data unnecessarily.
 
-## 16. Audit và đo chất lượng Group directory
+## 16. Auditing and Measuring Group Directory Quality
 
-Ví dụ sự kiện kiểm toán khi gỡ thành viên:
+Audit event example upon member removal:
 
 ```json
 {
@@ -825,108 +825,108 @@ Ví dụ sự kiện kiểm toán khi gỡ thành viên:
 }
 ```
 
-Đây là schema minh họa. Không đưa password, access token, private key hoặc dữ liệu HR không liên quan vào log.
+This is an illustrative schema. Do not include passwords, access tokens, private keys, or unrelated HR data in logs.
 
-### 16.1. Các chỉ số vận hành
+### 16.1. Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Group ownership coverage** | Tỷ lệ nhóm có business owner và technical owner |
-| **Membership accuracy** | Tỷ lệ membership direct khớp với desired policy |
-| **Excess membership count** | Số account nằm trong group ngoài điều kiện hợp lệ |
-| **Missing membership count** | Số account đủ điều kiện nhưng chưa được thêm |
-| **Nested privilege anomaly count** | Số đường quyền không mong muốn qua nesting |
-| **Orphan/unlinked group count** | Nhóm thiếu mapping, owner hoặc nhu cầu |
-| **Joiner group provisioning latency** | Từ mốc đủ điều kiện tới khi membership được readback |
-| **Mover/Leaver revocation latency** | Từ lúc mất điều kiện tới khi quyền được xác minh thu hồi |
-| **Directory-to-app sync lag** | Độ trễ từ directory đến target |
-| **Reconciliation exception age** | Thời gian sai lệch membership chưa khắc phục |
-| **Group review completion rate** | Tỷ lệ review quyền hoàn tất trong chu kỳ |
-| **Unauthorized membership change incidents** | Thay đổi membership/mapping không qua nguồn được duyệt |
+| **Group ownership coverage** | Proportion of groups with both a business owner and technical owner |
+| **Membership accuracy** | Proportion of direct memberships matching desired policy |
+| **Excess membership count** | Accounts in groups outside valid conditions |
+| **Missing membership count** | Eligible accounts not yet added |
+| **Nested privilege anomaly count** | Unintended permission paths via nesting |
+| **Orphan/unlinked group count** | Groups lacking mapping, owner, or valid need |
+| **Joiner group provisioning latency** | From eligibility milestone until membership is read back |
+| **Mover/Leaver revocation latency** | From loss of eligibility until permissions are verified revoked |
+| **Directory-to-app sync lag** | Latency from directory to target |
+| **Reconciliation exception age** | Duration membership discrepancies remain unresolved |
+| **Group review completion rate** | Proportion of access reviews completed within cycle |
+| **Unauthorized membership change incidents** | Membership/mapping changes outside approved sources |
 
-KPI cần chỉ rõ hệ thống, tenant, mẫu số, snapshot timestamp, độ đầy đủ và định nghĩa `VERIFIED`. **Ghi thành công ở directory không đồng nghĩa application permission đã thay đổi**.
+KPIs must specify the system, tenant, denominator, snapshot timestamp, completeness, and definition of `VERIFIED`. **Writing successfully to the directory does not mean application permissions have changed.**
 
-### 16.2. Cảnh báo ưu tiên cao
+### 16.2. High-Priority Alerts
 
-- Account Leaver vẫn thuộc group cho truy cập production.
-- Group mặc định mới được lồng vào nhóm có đặc quyền.
-- Một tài khoản lạ được thêm vào group quản trị.
-- Directory và app có membership lệch vượt thời hạn đồng bộ.
-- Số thành viên nhóm tài chính tăng đột biến sau thay đổi rule.
-- Connector provisioning lỗi hàng loạt hoặc thiếu quyền đọc.
-- Group owner bị vô hiệu nhưng nhóm còn role cao không ai chịu trách nhiệm.
-- App token vẫn mang role cũ sau Mover trong luồng nhạy cảm.
+- A Leaver account remains in a group granting production access.
+- A new baseline group is nested inside a privileged group.
+- An unfamiliar account is added to an administrative group.
+- Directory and application memberships diverge beyond the sync SLA.
+- Finance group membership spikes suddenly after a rule change.
+- Provisioning connectors fail in bulk or lack read permissions.
+- A group owner is disabled while the group still holds high roles with no accountable owner.
+- App tokens still carry old roles after a Mover in sensitive flows.
 
-Cảnh báo nên gắn với owner, mức độ rủi ro và runbook xử lý. Với hệ thống không cung cấp log/readback đầy đủ, ghi rõ giới hạn thay vì tự báo “an toàn”.
+Alerts should link to an owner, risk severity, and remediation runbook. For systems lacking full logs/readback, document the limitation rather than falsely reporting "secure."
 
-## 17. Bài tập tình huống: group lồng nhau gây quyền vượt mức
+## 17. Case Study Exercise: Nested Groups Causing Excessive Privileges
 
-**Bối cảnh:** Tổ chức dùng AD nội bộ, đồng bộ lên IdP và cung cấp group cho CRM. Người dùng Lan thuộc group `sales-team`. Một quản trị viên thêm `sales-team` làm thành viên của `all-staff`. Trước đây `all-staff` chỉ có quyền đọc wiki, nhưng sau đó một dự án khác vô tình ánh xạ `all-staff` vào role `crm-export-full`.
+**Scenario:** An organization uses on-prem AD, syncs to an IdP, and supplies groups to a CRM. User Lan belongs to `sales-team`. An administrator adds `sales-team` as a member of `all-staff`. Previously `all-staff` only had wiki read access, but later another project accidentally mapped `all-staff` to the `crm-export-full` role.
 
-Trong tuần đó:
+That week:
 
-- Lan được Mover từ Sales sang Finance.
-- IAM gỡ membership trực tiếp `sales-team` khỏi Lan.
-- Một replica AD chưa nhận thay đổi.
-- Ứng dụng CRM giữ session có claim role cũ.
-- Nhân viên nhà thầu An vừa hết hạn hợp đồng nhưng account app local vẫn còn active.
+- Lan undergoes a Mover from Sales to Finance.
+- IAM removes Lan's direct membership in `sales-team`.
+- One AD replica has not received the change yet.
+- The CRM application holds a session with old role claims.
+- Contractor An's contract just expired, but a local app account remains active.
 
-### 17.1. Câu hỏi
+### 17.1. Questions
 
-1. Group nào thực sự là nguồn tạo quyền `crm-export-full` không mong muốn?
-2. Vì sao chỉ nhìn group trực tiếp của Lan có thể bỏ sót rủi ro?
-3. Sự khác nhau giữa sai lệch directory, sai lệch app role và token/session cũ là gì?
-4. Với Mover của Lan, những bước nào cần có ngoài gỡ `sales-team`?
-5. Nhà thầu An có thể được xử lý chỉ bằng cách gỡ một group AD không?
-6. Những thay đổi nào cần review/approval để tránh lặp lại?
-7. Bằng chứng nào cho thấy quyền đã được thu hồi thật?
+1. Which group is actually the source creating the unintended `crm-export-full` privilege?
+2. Why would inspecting only Lan's direct groups miss the risk?
+3. What is the difference between directory drift, app role drift, and stale tokens/sessions?
+4. For Lan's Mover, what steps are needed besides removing `sales-team`?
+5. Can contractor An be handled solely by removing an AD group?
+6. Which changes require review/approval to prevent recurrence?
+7. What evidence demonstrates that permissions were truly revoked?
 
-### 17.2. Hướng giải
+### 17.2. Solution Walkthrough
 
-**Bước 1 — Truy vết đường quyền.** Nhóm `sales-team` có thể gián tiếp mang quyền từ `all-staff`; mapping `all-staff → crm-export-full` là một nguyên nhân quan trọng của việc mở rộng quyền sai. Cần kiểm tra direct và transitive membership cùng toàn bộ mapping tới CRM.
+**Step 1 — Trace the permission path.** The `sales-team` group can indirectly carry permissions from `all-staff`; the `all-staff → crm-export-full` mapping is a major root cause of the improper privilege expansion. Both direct and transitive memberships plus all mappings to the CRM must be inspected.
 
-**Bước 2 — Kiểm tra nhiều lớp.** AD chính đã đổi nhưng replica có thể stale. Cloud IdP cần thời gian đồng bộ, còn CRM session có thể giữ claim cũ. Không thể coi gỡ user trên AD là đủ bằng chứng quyền tại CRM đã mất.
+**Step 2 — Check multiple layers.** Primary AD changed, yet a replica may be stale. Cloud IdP needs sync time, and the CRM session may retain old claims. Removing the user in AD cannot be treated as sufficient proof that CRM permissions are gone.
 
-**Bước 3 — Xử lý Mover.** Tính lại desired groups theo vị trí mới, gỡ nhóm Sales không còn hợp lệ, xử lý app-local entitlement và session/token cần thu hồi. Cấp nhóm Finance theo approval và SoD, không sao chép role Sales.
+**Step 3 — Handle the Mover.** Recompute desired groups for the new role, remove invalid Sales groups, address app-local entitlements, and handle revocable sessions/tokens. Grant Finance groups per approval and SoD without copying Sales roles.
 
-**Bước 4 — Xử lý Leaver nhà thầu.** Xác nhận nguồn hợp đồng và ngày hiệu lực; disable account app local, thu hồi phiên/token/role và mọi đường login liên quan. Gỡ group directory chỉ là một phần.
+**Step 4 — Handle the contractor Leaver.** Confirm the contract source and effective date; disable the app-local account, revoke sessions/tokens/roles, and block all related login paths. Removing the directory group is only one piece.
 
-**Bước 5 — Sửa governance.** Có owner và review cho group-to-role mapping, kiểm tra tác động của nested group trước khi thay đổi, giới hạn quyền connector, cảnh báo quyền lớn được thêm vào group rộng và thực hiện reconciliation định kỳ.
+**Step 5 — Fix governance.** Enforce owners and reviews for group-to-role mappings, evaluate nested-group impact before changes, restrict connector permissions, alert when broad groups receive elevated permissions, and run periodic reconciliation.
 
-**Bước 6 — Readback.** Kiểm tra membership ở directory và IdP, quyền thực tế tại CRM, sự hết hiệu lực của session/token liên quan và audit các ngoại lệ còn mở.
+**Step 6 — Readback.** Verify membership in the directory and IdP, actual permissions in the CRM, invalidation of relevant sessions/tokens, and audit open exceptions.
 
-### 17.3. Câu hỏi đúng/sai
+### 17.3. True/False Questions
 
-1. “Group directory là một tập quan hệ thành viên, không nhất thiết tự thực thi authorization.”
-2. “Mọi LDAP server chuẩn đều tự tính thuộc tính `memberOf` cho user.”
-3. “`groupOfNames` thường dùng `member` với giá trị DN.”
-4. “`posixGroup`/`memberUid` nhất thiết lưu DN của user.”
-5. “SCIM `Group.members[].value` được hiểu theo ID tài nguyên ở SCIM target.”
-6. “Một thay đổi group-to-role có thể cấp quyền cho cả group rộng dù không sửa từng user.”
-7. “Group nesting được mọi SaaS mở rộng giống Active Directory.”
-8. “Khi Mover, chỉ cần thêm group mới; group cũ nên giữ để khỏi gián đoạn.”
-9. “Gỡ user khỏi group ở directory chứng minh mọi app session đã mất role cũ.”
-10. “Group bị đổi tên có thể giữ cùng một định danh object ổn định.”
-11. “Directory snapshot chưa phân trang hết đủ cơ sở để kết luận tất cả member vắng mặt.”
-12. “Leaver cần xử lý account, session, credential và quyền app local ngoài group directory.”
-13. “Một service account nên mặc định thuộc group nhân viên để dễ quản trị.”
-14. “Nên dùng ID ổn định và owner để đối soát group giữa AD, IdP và SCIM.”
-15. “Quyền của nhóm có thể bị ảnh hưởng bởi nested group và mapping quyền tại ứng dụng.”
+1. "A group directory stores membership relationships and does not necessarily enforce authorization itself."
+2. "Every standard LDAP server automatically computes the `memberOf` attribute for users."
+3. "`groupOfNames` typically uses `member` with DN values."
+4. "`posixGroup`/`memberUid` always stores user DNs."
+5. "SCIM `Group.members[].value` is interpreted as the resource ID at the SCIM target."
+6. "A single group-to-role change can grant permissions to an entire broad group without editing individual users."
+7. "Group nesting is expanded identically to Active Directory by every SaaS app."
+8. "On Mover, you only need to add new groups; old groups should be kept to avoid disruption."
+9. "Removing a user from a group in the directory proves every app session has lost the old role."
+10. "A renamed group can retain the same stable object identifier."
+11. "An incompletely paginated directory snapshot is sufficient basis to conclude all members are absent."
+12. "Leaver must handle accounts, sessions, credentials, and app-local permissions beyond directory groups."
+13. "A service account should belong to employee groups by default for easier management."
+14. "Stable IDs and owners should be used to reconcile groups across AD, IdP, and SCIM."
+15. "A group's effective rights can be affected by nested groups and permission mappings at the application."
 
-**Đáp án:** 1 Đúng; 2 Sai; 3 Đúng; 4 Sai; 5 Đúng; 6 Đúng; 7 Sai; 8 Sai; 9 Sai; 10 Đúng; 11 Sai; 12 Đúng; 13 Sai; 14 Đúng; 15 Đúng.
+**Answers:** 1 True; 2 False; 3 True; 4 False; 5 True; 6 True; 7 False; 8 False; 9 False; 10 True; 11 False; 12 True; 13 False; 14 True; 15 True.
 
-## 18. Những nguyên tắc cần ghi nhớ
+## 18. Key Principles to Remember
 
-1. **Group directory lưu nhóm và membership; ứng dụng và chính sách quyết định quyền thực tế.**
-2. **Group, role, entitlement, identity và account khác nhau**; một group có thể chỉ phân loại hoặc tạo quyền trực tiếp/gián tiếp.
-3. **LDAP có nhiều object class/attribute nhóm**, trong khi AD, cloud IdP và SCIM có cách biểu diễn và ngữ nghĩa riêng.
-4. **Định danh ổn định quan trọng hơn tên hiển thị/DN** để tránh gán nhầm hoặc tạo trùng khi đổi tên, chuyển OU hoặc đồng bộ nhiều tenant.
-5. **Nested group có thể mở rộng quyền lớn**; phải đánh giá effective membership và group-to-role mappings.
-6. **Static/dynamic group đều cần dữ liệu có thẩm quyền**, owner, điều kiện mất quyền và readback.
-7. **Joiner cấp nhóm khi đủ điều kiện; Mover tính lại và gỡ quyền cũ; Leaver chặn account/phiên/quyền liên quan** chứ không chỉ xóa membership.
-8. **SSO group claim, SCIM Group provisioning và application roles là các lớp khác nhau**, có thể đồng bộ trễ hoặc giữ cache cũ.
-9. **Least privilege, SoD, quyền connector, approval và review** phải áp dụng cả khi sửa group member lẫn group-to-role/nesting.
-10. **Reconciliation desired-versus-actual, event version và retry idempotent** giúp chống group drift, cấp nhầm và tạo lại quyền sau Leaver.
-11. **Audit và bằng chứng quyền thực tế** mới xác nhận đã thu hồi thành công, không chỉ kết quả API directory.
+1. **The group directory stores groups and memberships; applications and policies decide actual permissions.**
+2. **Groups, roles, entitlements, identities, and accounts are distinct**; a group may merely classify or grant direct/indirect permissions.
+3. **LDAP has multiple group object classes/attributes**, while AD, cloud IdPs, and SCIM have their own representations and semantics.
+4. **Stable identifiers matter more than display names/DNs** to avoid misassignment or duplication upon renames, OU moves, or multi-tenant sync.
+5. **Nested groups can broadly expand privileges**; evaluate effective memberships and group-to-role mappings.
+6. **Both static and dynamic groups require authoritative data**, owners, eligibility-loss conditions, and readback.
+7. **Joiner grants groups when eligible; Mover recalculates and removes old rights; Leaver blocks accounts/sessions/permissions**, not merely deleting memberships.
+8. **SSO group claims, SCIM Group provisioning, and application roles are separate layers** that may lag or retain stale caches.
+9. **Least privilege, SoD, connector permissions, approvals, and reviews** apply both when editing group members and when editing group-to-role/nesting links.
+10. **Desired-versus-actual reconciliation, event versioning, and idempotent retries** prevent group drift, mis-grants, and post-Leaver re-provisioning.
+11. **Audits and effective-permission evidence** confirm revocation succeeded—not merely directory API responses.
 
-Quản trị **Group directory** tốt giúp tổ chức biến các thay đổi nhân sự thành quyền truy cập nhất quán mà vẫn kiểm soát được rủi ro. Khi được tích hợp với HRIS, Identity Lifecycle, IdP, SSO, SCIM, RBAC/ABAC và quy trình kiểm toán, group trở thành cơ chế cấp và thu hồi quyền có thể truy vết, giảm quyền tồn dư xuyên suốt **Joiner–Mover–Leaver**.
+Strong **Group directory** governance helps organizations translate workforce changes into consistent access permissions while controlling risk. Integrated with HRIS, Identity Lifecycle, IdP, SSO, SCIM, RBAC/ABAC, and auditing, groups become a traceable mechanism for granting and revoking access, minimizing residual permissions across **Joiner–Mover–Leaver**.

@@ -1,141 +1,141 @@
 # Automated certificate renewal
 
-Automated certificate renewal là quy trình tự động phát hiện chứng thư sắp hết hạn, tạo yêu cầu cấp mới, xác minh chứng thư được cấp, triển khai đến các hệ thống sử dụng và kiểm tra dịch vụ sau khi thay thế. Mục tiêu là duy trì chuỗi tin cậy và tính sẵn sàng mà không phụ thuộc vào thao tác thủ công vào phút cuối.
+Automated certificate renewal is the process of automatically detecting expiring certificates, creating issuance requests, verifying issued certificates, deploying them to consuming systems, and checking services after replacement. The goal is to maintain the chain of trust and availability without relying on last-minute manual intervention.
 
-Trong quản lý khóa mật mã, chứng thư số liên kết danh tính với khóa công khai. Chứng thư hết hạn có thể khiến kết nối TLS, xác thực dịch vụ, chữ ký hoặc quy trình tích hợp bị từ chối. Việc gia hạn vì vậy phải phối hợp giữa vòng đời chứng thư, bảo vệ khóa riêng, CA, hệ thống triển khai và giám sát. Một quy trình chỉ xin được chứng thư mới nhưng không triển khai hoặc không kiểm tra nó vẫn có thể dẫn đến gián đoạn.
+In cryptographic key management, a digital certificate binds an identity to a public key. An expired certificate can cause TLS connections, service authentication, signatures, or integration workflows to be rejected. Renewal must therefore coordinate between certificate lifecycle, private key protection, the CA, deployment systems, and monitoring. A process that only obtains a new certificate without deploying or verifying it can still lead to an outage.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vòng đời chứng thư và lý do cần tự động gia hạn.
-- Phân biệt gia hạn chứng thư, cấp lại chứng thư và xoay vòng khóa riêng.
-- Mô tả vai trò của CA, CSR, private key, public key và ACME.
-- Thiết kế chu trình tự động từ phát hiện hết hạn đến triển khai và xác minh.
-- Bảo vệ khóa riêng trong quá trình tạo CSR, cấp phát và triển khai chứng thư.
-- Xử lý nhiều node, nhiều môi trường, lỗi CA, DNS, challenge và triển khai.
-- Thiết lập giám sát, cảnh báo, audit và quy trình khôi phục khi renewal thất bại.
+- Explain the certificate lifecycle and why automated renewal is necessary.
+- Distinguish certificate renewal, certificate reissuance, and private key rotation.
+- Describe the roles of the CA, CSR, private key, public key, and ACME.
+- Design an automated cycle from expiry detection to deployment and verification.
+- Protect the private key during CSR generation, issuance, and certificate deployment.
+- Handle multiple nodes, multiple environments, and failures in CA, DNS, challenges, and deployment.
+- Establish monitoring, alerting, auditing, and recovery procedures when renewal fails.
 
-## 2. Chứng thư số và thời hạn hiệu lực
+## 2. Digital certificates and validity period
 
-Chứng thư số X.509 là cấu trúc dữ liệu được CA ký để liên kết một public key với danh tính hoặc các tên được phép sử dụng. Với chứng thư TLS máy chủ, các trường thường quan trọng gồm:
+An X.509 digital certificate is a data structure signed by a CA to bind a public key to an identity or permitted names. For server TLS certificates, the commonly important fields include:
 
-- Subject và Subject Alternative Name (SAN): danh tính hoặc tên DNS/IP mà chứng thư áp dụng.
-- Public key và thuật toán: khóa công khai cùng thuật toán tương ứng.
-- Issuer: CA đã phát hành chứng thư.
-- Serial number: số sê-ri do CA cấp.
-- Not Before và Not After: thời điểm bắt đầu và kết thúc hiệu lực.
-- Key Usage và Extended Key Usage (EKU): mục đích sử dụng được cho phép.
-- Chữ ký của CA: bằng chứng chứng thư được phát hành trong chuỗi tin cậy.
+- Subject and Subject Alternative Name (SAN): the identity or DNS names/IPs to which the certificate applies.
+- Public key and algorithm: the public key along with its corresponding algorithm.
+- Issuer: the CA that issued the certificate.
+- Serial number: the serial number assigned by the CA.
+- Not Before and Not After: the start and end timestamps of validity.
+- Key Usage and Extended Key Usage (EKU): the permitted usages.
+- CA signature: proof that the certificate was issued within the chain of trust.
 
-Khi thời điểm hiện tại vượt quá Not After, client tuân thủ kiểm tra chứng thư sẽ từ chối chứng thư đã hết hạn. Một chứng thư sắp hết hạn vì thế là tín hiệu cần xử lý trước khi dịch vụ bị ảnh hưởng.
+When the current time passes Not After, clients enforcing certificate checks will reject the expired certificate. An expiring certificate is therefore a signal requiring action before services are impacted.
 
-Chứng thư và khóa riêng có quan hệ mật thiết nhưng là hai tài sản khác nhau. Chứng thư thường có thể phân phối công khai; khóa riêng phải được bảo vệ. CA nhận CSR và phát hành chứng thư chứa public key, nhưng không cần nhận private key của máy chủ.
+A certificate and its private key are closely related but are two separate assets. The certificate can usually be distributed publicly; the private key must be protected. The CA receives a CSR and issues a certificate containing the public key, but it does not need to receive the server's private key.
 
-## 3. Vì sao cần tự động gia hạn?
+## 3. Why automate renewal?
 
-Gia hạn thủ công có thể phù hợp với một số chứng thư nội bộ ít thay đổi, nhưng khó duy trì khi có hàng trăm dịch vụ, nhiều vùng triển khai và chứng thư có thời hạn ngắn. Các lỗi vận hành thường gặp gồm quên ngày hết hạn, không biết owner, CSR sai SAN, chứng thư mới không được phân phối đến mọi node hoặc dịch vụ không reload sau khi file thay đổi.
+Manual renewal may work for a few rarely changing internal certificates, but it is hard to sustain when there are hundreds of services, multiple deployment regions, and short-lived certificates. Common operational errors include forgetting expiry dates, not knowing the owner, CSRs with wrong SANs, new certificates not being distributed to all nodes, or services not reloading after files change.
 
-Tự động renewal mang lại:
+Automated renewal provides:
 
-1. Giảm nguy cơ chứng thư hết hạn gây gián đoạn kết nối.
-2. Giảm thao tác lặp lại và lỗi do con người.
-3. Tạo quy trình nhất quán cho phát hành, kiểm tra, triển khai và audit.
-4. Hỗ trợ chứng thư thời hạn ngắn mà không cần tăng gánh nặng vận hành thủ công.
-5. Tạo dữ liệu quan sát về trạng thái chứng thư, thời gian renewal và lỗi.
-6. Kết hợp việc cấp chứng thư với xoay vòng khóa riêng theo chính sách.
+1. Reduced risk of expired certificates causing connection outages.
+2. Reduced repetitive work and human error.
+3. A consistent workflow for issuance, verification, deployment, and auditing.
+4. Support for short-lived certificates without increasing manual operational burden.
+5. Observable data on certificate status, renewal timing, and failures.
+6. Integration of certificate issuance with policy-driven private key rotation.
 
-Tự động hóa không loại bỏ nhu cầu quản trị. Owner, CA, chính sách SAN, quyền cấp chứng thư, lịch triển khai và cơ chế khẩn cấp vẫn cần được xác định rõ.
+Automation does not eliminate governance needs. Owners, CAs, SAN policies, certificate issuance permissions, deployment schedules, and emergency mechanisms must still be clearly defined.
 
-## 4. Phân biệt renewal, reissue và key rotation
+## 4. Distinguishing renewal, reissue, and key rotation
 
-Ba hoạt động này thường diễn ra gần nhau nhưng không đồng nghĩa:
+These three operations often occur close together but are not synonymous:
 
-| Hoạt động | Điều thay đổi | Ví dụ |
+| Operation | What changes | Example |
 |---|---|---|
-| Renewal | Cấp chứng thư mới để tiếp tục sử dụng danh tính và dịch vụ; có thể giữ hoặc thay key pair tùy policy | Chứng thư TLS mới có Not After mới |
-| Reissue | CA phát hành lại chứng thư, thường do thay đổi SAN, thông tin hoặc lỗi trong chứng thư cũ | Thêm tên api.example.test vào SAN |
-| Key rotation | Thay key pair, tức tạo private key và public key mới | Sinh RSA/ECDSA key pair mới rồi gửi CSR mới |
+| Renewal | Issues a new certificate to continue using the identity and service; may keep or replace the key pair depending on policy | New TLS certificate with a new Not After |
+| Reissue | CA re-issues a certificate, usually due to changes in SAN, details, or errors in the old certificate | Adding `api.example.test` to SAN |
+| Key rotation | Replaces the key pair, i.e., creates a new private key and public key | Generating a new RSA/ECDSA key pair and submitting a new CSR |
 
-Một quy trình renewal có thể giữ nguyên key pair hoặc tạo key pair mới. Việc giữ khóa cũ giảm thay đổi đối với một số hệ thống nhưng kéo dài thời gian sử dụng của cùng private key. Tạo khóa mới giúp giới hạn thời gian phơi lộ của key pair và hỗ trợ thay thế khi có nghi ngờ rủi ro. Lựa chọn phải theo chính sách bảo mật, khả năng tương thích và hướng dẫn của CA.
+A renewal workflow can retain the same key pair or generate a new key pair. Retaining the old key reduces changes for some systems but extends the usage duration of the same private key. Generating a new key limits the exposure window of a key pair and supports replacement when risk is suspected. The choice must follow security policy, compatibility, and CA guidance.
 
-Không giả định mỗi lần renewal đều tự động xoay vòng private key. Cần cấu hình rõ hành vi này và kiểm tra chứng thư mới có public key tương ứng với key pair dự kiến hay không.
+Do not assume every renewal automatically rotates the private key. You must explicitly configure this behavior and verify whether the new certificate has the public key corresponding to the intended key pair.
 
-## 5. Thành phần trong quy trình tự động
+## 5. Components in an automated workflow
 
-Một hệ thống automated certificate renewal thường có các thành phần:
+An automated certificate renewal system typically has the following components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Certificate inventory | Lưu certificate ID, SAN, issuer, expiry, owner, environment và endpoint sử dụng |
-| Renewal scheduler | Kiểm tra ngày hết hạn và quyết định khi nào bắt đầu renewal |
-| ACME client hoặc enrollment agent | Tạo order, thực hiện challenge, gửi CSR và nhận chứng thư |
-| CA | Xác minh quyền kiểm soát tên hoặc danh tính, ký và phát hành chứng thư |
-| Key provider | Tạo, lưu và sử dụng private key; có thể là file bảo vệ, KMS hoặc HSM |
-| Secret/certificate store | Lưu chứng thư, chain và private key theo quyền truy cập phù hợp |
-| Deployment controller | Phân phối chứng thư đến workload, proxy, ingress hoặc máy chủ |
-| Reload/restart controller | Kích hoạt chứng thư mới trong tiến trình đang phục vụ |
-| Health checker | Kiểm tra chứng thư đang được trình ra và dịch vụ còn hoạt động |
-| Audit and monitoring | Ghi nhận thay đổi, cảnh báo lỗi và theo dõi hạn dùng |
+| Certificate inventory | Stores certificate ID, SAN, issuer, expiry, owner, environment, and consuming endpoints |
+| Renewal scheduler | Checks expiry dates and decides when to start renewal |
+| ACME client or enrollment agent | Creates orders, completes challenges, submits CSRs, and retrieves certificates |
+| CA | Verifies control over names or identity, signs, and issues certificates |
+| Key provider | Generates, stores, and uses private keys; may be a protected file, KMS, or HSM |
+| Secret/certificate store | Stores certificates, chains, and private keys with appropriate access permissions |
+| Deployment controller | Distributes certificates to workloads, proxies, ingresses, or servers |
+| Reload/restart controller | Activates the new certificate in running processes |
+| Health checker | Verifies the presented certificate and confirms the service still operates |
+| Audit and monitoring | Records changes, alerts on errors, and tracks lifetimes |
 
-Không phải hệ thống nào cũng cần một dịch vụ riêng cho từng thành phần. Một ACME client có thể đảm nhiệm scheduler và enrollment; nền tảng orchestration có thể đảm nhiệm phân phối và reload. Điều quan trọng là mỗi bước có owner, trạng thái và bằng chứng hoàn tất.
+Not every system needs a separate service for each component. An ACME client can handle scheduling and enrollment; an orchestration platform can handle distribution and reloading. What matters is that each step has an owner, state, and completion evidence.
 
-## 6. ACME và các phương thức xác minh
+## 6. ACME and verification methods
 
-ACME (Automatic Certificate Management Environment) là giao thức tự động hóa việc yêu cầu và quản lý chứng thư giữa ACME client và CA hỗ trợ giao thức này. Một client tạo order cho các identifier, chứng minh quyền kiểm soát theo challenge, gửi CSR và nhận chứng thư khi order được hoàn tất.
+ACME (Automatic Certificate Management Environment) is a protocol for automating certificate requests and management between an ACME client and a supporting CA. A client creates an order for identifiers, proves control via a challenge, submits a CSR, and downloads the certificate once the order completes.
 
-Các challenge ACME phổ biến:
+Common ACME challenges:
 
 ### 6.1. HTTP-01
 
-CA yêu cầu client đặt một token tại đường dẫn well-known trên HTTP của tên miền. CA truy cập endpoint đó để xác minh quyền kiểm soát tên.
+The CA asks the client to place a token at a well-known HTTP path on the domain. The CA accesses that endpoint to verify control over the name.
 
-Phù hợp với website hoặc dịch vụ có thể phục vụ challenge qua cổng 80. Cần đảm bảo load balancer, reverse proxy và firewall chuyển request challenge đến đúng ACME client. Nếu có nhiều node, mọi node hoặc một điểm điều phối chung phải phục vụ cùng nội dung challenge theo yêu cầu của CA.
+Suitable for websites or services able to serve challenges over port 80. Ensure load balancers, reverse proxies, and firewalls route challenge requests to the right ACME client. With multiple nodes, every node or a shared coordinator must serve the exact challenge content expected by the CA.
 
 ### 6.2. DNS-01
 
-ACME client tạo TXT record dưới tên challenge của domain. CA truy vấn DNS để xác minh quyền kiểm soát.
+The ACME client creates a TXT record under the domain's challenge name. The CA queries DNS to verify control.
 
-Phương thức này hữu ích khi cấp wildcard certificate hoặc khi dịch vụ không thể nhận HTTP challenge từ Internet. Credential API của DNS provider rất nhạy cảm vì có thể cho phép thay đổi bản ghi DNS. Nên giới hạn quyền vào zone và loại record cần thiết, dùng credential riêng, thời hạn ngắn nếu hỗ trợ và lưu trong secret manager.
+This method is useful when issuing wildcard certificates or when a service cannot receive HTTP challenges from the Internet. DNS provider API credentials are highly sensitive because they allow modifying DNS records. Scope permissions to the required zone and record type, use dedicated short-lived credentials if supported, and store them in a secret manager.
 
-DNS propagation có thể mất thời gian. Client cần chờ record có thể được resolver của CA quan sát thay vì chỉ kiểm tra từ một máy nội bộ.
+DNS propagation can take time. The client must wait until the record is observable by the CA's resolvers rather than checking only from an internal machine.
 
 ### 6.3. TLS-ALPN-01
 
-CA xác minh challenge qua TLS trên cổng 443 bằng ALPN protocol được quy định. Phương thức này phù hợp với một số môi trường có thể điều khiển điểm kết thúc TLS. Cần kiểm tra proxy, load balancer và TLS termination không làm mất challenge trước khi CA xác minh.
+The CA verifies the challenge over TLS on port 443 using a specified ALPN protocol. This method fits environments where the TLS termination point can be controlled. Verify that proxies, load balancers, and TLS termination do not strip the challenge before CA verification.
 
-### 6.4. Chọn challenge
+### 6.4. Choosing a challenge
 
-Chọn phương thức dựa trên topology, quyền kiểm soát DNS, khả năng mở cổng, yêu cầu wildcard và rủi ro credential. Không cấp quyền DNS rộng chỉ để đơn giản hóa renewal nếu có thể dùng một zone hoặc record scope hẹp hơn.
+Choose a method based on topology, DNS control, port accessibility, wildcard requirements, and credential risk. Do not grant broad DNS permissions merely to simplify renewal if a narrower zone or record scope can be used.
 
-ACME là một giao thức cụ thể. Với CA nội bộ hoặc PKI doanh nghiệp, enrollment có thể dùng EST, SCEP, API riêng hoặc quy trình cấp chứng thư khác. Các nguyên tắc về xác minh danh tính, bảo vệ private key, kiểm tra chứng thư và triển khai vẫn tương tự.
+ACME is one specific protocol. With internal CAs or enterprise PKI, enrollment may use EST, SCEP, custom APIs, or other issuance workflows. The principles around identity verification, private key protection, certificate validation, and deployment remain similar.
 
-## 7. Quy trình renewal từ đầu đến cuối
+## 7. End-to-end renewal workflow
 
-Một quy trình tự động thường gồm các bước sau:
+An automated workflow typically consists of these steps:
 
-1. Đọc inventory và kiểm tra thời hạn của chứng thư đang sử dụng.
-2. Xác định chứng thư đủ điều kiện renewal theo ngưỡng và policy.
-3. Kiểm tra owner, SAN, issuer, environment và trạng thái dịch vụ.
-4. Tạo hoặc chọn key pair theo chính sách; private key phải được giữ trong nơi bảo vệ.
-5. Tạo CSR chứa public key và danh tính/SAN được phê duyệt.
-6. Tạo certificate order và hoàn thành challenge để chứng minh quyền kiểm soát identifier.
-7. CA xác minh và phát hành chứng thư.
-8. Kiểm tra chứng thư mới: chain, SAN, thời hạn, EKU, Key Usage, thuật toán và public key.
-9. Đóng gói leaf certificate cùng intermediate chain theo định dạng mà server yêu cầu.
-10. Phân phối artifact đến các node hoặc workload bằng cơ chế bảo mật.
-11. Kích hoạt cấu hình mới bằng reload hoặc rolling deployment.
-12. Kết nối tới endpoint và xác minh chứng thư thực sự được trình ra.
-13. Cập nhật inventory, trạng thái renewal và audit record.
-14. Theo dõi health check và cảnh báo nếu một node vẫn dùng chứng thư cũ.
+1. Read the inventory and check the lifetime of active certificates.
+2. Identify certificates eligible for renewal based on thresholds and policy.
+3. Verify owner, SAN, issuer, environment, and service state.
+4. Generate or select a key pair per policy; the private key must remain protected.
+5. Create a CSR containing the public key and approved identity/SANs.
+6. Create a certificate order and complete the challenge to prove identifier control.
+7. The CA verifies and issues the certificate.
+8. Validate the new certificate: chain, SAN, validity, EKU, Key Usage, algorithm, and public key.
+9. Package the leaf certificate with the intermediate chain in the format required by the server.
+10. Distribute artifacts to nodes or workloads via a secure mechanism.
+11. Activate the new configuration via reload or rolling deployment.
+12. Connect to endpoints and verify the certificate actually being presented.
+13. Update inventory, renewal status, and audit records.
+14. Monitor health checks and alert if any node still serves the old certificate.
 
-Renewal chỉ được xem là hoàn tất khi chứng thư mới đã được triển khai và các endpoint cần thiết đã trình đúng chứng thư. Việc CA trả về chứng thư thành công mới chỉ hoàn thành bước cấp phát.
+Renewal is only considered complete when the new certificate is deployed and required endpoints present the correct certificate. The CA returning a new certificate only completes the issuance step.
 
-## 8. Thời điểm bắt đầu renewal
+## 8. When to start renewal
 
-Không nên đợi đến sát Not After mới bắt đầu. Quy trình cần có khoảng đệm để xử lý CA chậm, DNS propagation, lỗi mạng, phê duyệt hoặc triển khai nhiều vùng.
+Do not wait until right before Not After to begin. The workflow needs a buffer to handle slow CAs, DNS propagation, network errors, approvals, or multi-region deployments.
 
-Một cách đơn giản là bắt đầu renewal khi thời gian còn lại nhỏ hơn một ngưỡng:
+A simple approach is starting renewal when remaining lifetime drops below a threshold:
 
 ~~~text
 remaining = certificate.notAfter - currentTime
@@ -144,131 +144,131 @@ if remaining <= renewalWindow:
     startRenewal()
 ~~~
 
-renewalWindow cần được chọn theo thời hạn chứng thư, tốc độ cấp của CA, lịch triển khai, khả năng retry và mức độ quan trọng của dịch vụ. Với chứng thư thời hạn ngắn, có thể dùng tỷ lệ của lifetime thay vì một số ngày cố định. Cần kiểm tra policy hiện hành của CA vì thời hạn chứng thư và yêu cầu renewal có thể thay đổi.
+`renewalWindow` should be chosen based on certificate lifetime, CA issuance speed, deployment schedule, retry capacity, and service criticality. For short-lived certificates, a percentage of the lifetime can be used instead of a fixed number of days. Check current CA policies because certificate lifetimes and renewal requirements may change.
 
-Để tránh nhiều node cùng gửi yêu cầu một lúc, dùng jitter trong lịch chạy. Scheduler cần idempotent: nhiều lần kiểm tra cùng một chứng thư không tạo ra nhiều order hoặc nhiều lần deploy không cần thiết.
+To avoid many nodes sending requests simultaneously, add jitter to the schedule. The scheduler must be idempotent: checking the same certificate multiple times should not create duplicate orders or unnecessary deployments.
 
-Đối với chứng thư đã có order đang xử lý, scheduler nên tiếp tục theo dõi trạng thái order thay vì tạo order mới liên tục. Cần có lock hoặc cơ chế điều phối để tránh hai controller đồng thời thay đổi cùng một certificate resource.
+For certificates with an in-progress order, the scheduler should continue tracking the existing order state rather than continuously creating new orders. Locking or coordination is needed to prevent two controllers from modifying the same certificate resource concurrently.
 
-## 9. Tạo CSR và bảo vệ private key
+## 9. Generating CSRs and protecting the private key
 
-CSR (Certificate Signing Request) chứa public key và thông tin danh tính mà requester muốn CA chứng nhận. CSR được ký bằng private key tương ứng để chứng minh requester nắm giữ khóa.
+A CSR (Certificate Signing Request) contains the public key and identity information the requester wants the CA to certify. The CSR is signed with the corresponding private key to prove the requester possesses the key.
 
-Quy trình đúng:
+Proper procedure:
 
-1. Tạo key pair trong file bảo vệ, KMS hoặc HSM theo yêu cầu.
-2. Giữ private key trong ranh giới bảo vệ và giới hạn quyền truy cập.
-3. Tạo CSR chứa public key, subject và SAN đã được policy cho phép.
-4. Ký CSR bằng private key tương ứng.
-5. Gửi CSR đến CA qua kênh được bảo vệ.
-6. Nhận chứng thư chứa public key tương ứng.
+1. Generate the key pair in a protected file, KMS, or HSM as required.
+2. Keep the private key within the protection boundary and restrict access permissions.
+3. Generate the CSR containing the public key, subject, and policy-permitted SANs.
+4. Sign the CSR with the corresponding private key.
+5. Send the CSR to the CA over a protected channel.
+6. Receive the certificate containing the matching public key.
 
-Private key không cần và không nên được gửi đến CA. Chỉ CSR và thông tin cần thiết để cấp chứng thư được gửi. Nếu dùng HSM hoặc KMS có khả năng tạo và giữ khóa không exportable, CSR có thể được ký thông qua thao tác ký của thiết bị theo tích hợp được hỗ trợ.
+The private key does not need to be—and should not be—sent to the CA. Only the CSR and information required for issuance are sent. When using an HSM or KMS capable of generating and holding non-exportable keys, the CSR can be signed through the device's signing operation via supported integration.
 
-### 9.1. Có nên tái sử dụng private key?
+### 9.1. Should private keys be reused?
 
-Tái sử dụng private key trong nhiều lần renewal có thể giảm thay đổi cấu hình nhưng làm tăng thời gian khóa tồn tại. Nếu private key bị lộ, tất cả chứng thư còn dựa trên key pair đó đều có thể bị ảnh hưởng.
+Reusing a private key across multiple renewals can reduce configuration changes but increases how long the key exists. If the private key is exposed, every certificate still relying on that key pair could be affected.
 
-Tạo key pair mới khi renewal giúp thực hiện key rotation cùng lúc. Cần kiểm tra:
+Generating a new key pair at renewal performs key rotation simultaneously. Check:
 
-- Dịch vụ có hỗ trợ thay key pair mà không gián đoạn không?
-- Có consumer hoặc pinning policy phụ thuộc public key cũ không?
-- Chứng thư client hoặc mTLS có cần cập nhật ở cả hai phía không?
-- HSM/KMS có hỗ trợ tạo, ký CSR và sử dụng khóa mới theo policy không?
-- Có cần giữ chứng thư và khóa cũ trong thời gian chuyển tiếp để tương thích không?
+- Does the service support changing key pairs without disruption?
+- Are there consumers or pinning policies relying on the old public key?
+- Do client certificates or mTLS need updates on both sides?
+- Does the HSM/KMS support generating, signing CSRs, and using the new key per policy?
+- Must the old certificate and key be kept during a transition window for compatibility?
 
-Nếu nghi ngờ private key bị lộ, không chỉ renewal bình thường. Cần tạo key pair mới, cấp chứng thư mới, thu hồi hoặc vô hiệu hóa chứng thư cũ theo quy trình sự cố và đánh giá nơi khóa cũ đã được sử dụng.
+If private key exposure is suspected, do not merely perform normal renewal. Generate a new key pair, issue a new certificate, revoke or disable the old certificate per incident workflow, and assess where the old key was used.
 
-## 10. Xác minh chứng thư trước khi triển khai
+## 10. Verifying the certificate before deployment
 
-Không nên triển khai ngay file mà CA vừa trả về. Hệ thống cần xác minh chứng thư theo policy mong đợi:
+Do not immediately deploy whatever file the CA returns. The system must validate the certificate against expected policy:
 
-- SAN chứa đúng toàn bộ DNS name hoặc IP được yêu cầu, không thừa tên ngoài phạm vi.
-- Issuer thuộc CA hoặc trust chain được phê duyệt.
-- Chữ ký của certificate chain hợp lệ và intermediate chain đầy đủ.
-- Not Before và Not After phù hợp; đồng hồ hệ thống được đồng bộ.
-- Key Usage và EKU phù hợp vai trò, ví dụ serverAuth hoặc clientAuth.
-- Thuật toán và kích thước khóa đáp ứng policy hiện hành.
-- Public key trong certificate khớp với private key mà workload sẽ sử dụng.
-- Certificate không bị thu hồi theo cơ chế kiểm tra áp dụng.
-- Basic Constraints và các extension liên quan phù hợp với loại chứng thư.
+- SAN contains exact required DNS names or IPs, with no extra out-of-scope names.
+- Issuer belongs to an approved CA or trust chain.
+- Certificate chain signatures are valid and the intermediate chain is complete.
+- Not Before and Not After are valid; system clocks are synchronized.
+- Key Usage and EKU match the role, e.g., `serverAuth` or `clientAuth`.
+- Algorithm and key size satisfy current policy.
+- The public key in the certificate matches the private key the workload will use.
+- The certificate is not revoked per applicable checking mechanisms.
+- Basic Constraints and relevant extensions match the certificate type.
 
-Kiểm tra key pair có thể thực hiện bằng cách so sánh public key lấy từ certificate với public key suy ra từ private key, hoặc ký và xác minh một challenge kiểm thử theo cơ chế phù hợp. Không cần xuất private key khỏi HSM chỉ để kiểm tra sự khớp này.
+Key pair matching can be verified by comparing the public key extracted from the certificate against the public key derived from the private key, or by signing and verifying a test challenge via an appropriate mechanism. There is no need to export the private key from an HSM just to verify this match.
 
-Nếu bất kỳ kiểm tra bắt buộc nào thất bại, đánh dấu issuance là không hợp lệ, giữ chứng thư đang hoạt động và phát cảnh báo. Không ghi đè chứng thư hiện tại bằng artifact chưa được xác minh.
+If any mandatory check fails, mark the issuance invalid, keep the active certificate in place, and trigger an alert. Do not overwrite the current certificate with an unverified artifact.
 
-## 11. Triển khai chứng thư đến dịch vụ
+## 11. Deploying certificates to services
 
-Chứng thư mới cần được phân phối đến đúng nơi kết thúc TLS hoặc thực hiện xác thực. Ví dụ:
+The new certificate must be distributed to the exact place terminating TLS or performing authentication. Examples:
 
-- Web server hoặc reverse proxy.
-- Load balancer hoặc API gateway.
-- Kubernetes Ingress hoặc service mesh.
-- Client dùng mTLS.
-- Agent hoặc workload kết nối PKI nội bộ.
+- Web servers or reverse proxies.
+- Load balancers or API gateways.
+- Kubernetes Ingress or service meshes.
+- Clients using mTLS.
+- Agents or workloads connecting to internal PKI.
 
-Private key và certificate chain phải được triển khai như một bộ nhất quán. Không ghép chứng thư mới với private key cũ. Phân quyền đọc private key cần giới hạn cho tiến trình thực sự cần sử dụng.
+The private key and certificate chain must be deployed as a consistent set. Never pair a new certificate with an old private key. Read permissions for the private key must be restricted to the process that actually needs to use it.
 
-Một phương thức triển khai an toàn:
+A safe deployment method:
 
-1. Ghi chứng thư và private key mới vào thư mục phiên bản riêng hoặc secret store version mới.
-2. Kiểm tra file permission, owner, định dạng và sự khớp giữa certificate với key.
-3. Cập nhật tham chiếu cấu hình đến bộ artifact mới bằng thao tác nguyên tử khi nền tảng hỗ trợ.
-4. Reload hoặc rolling restart theo cơ chế của dịch vụ.
-5. Kiểm tra process đã nạp certificate mới và không có lỗi TLS.
-6. Chỉ sau khi health check thành công mới đánh dấu deployment là active.
+1. Write the new certificate and private key to a versioned directory or a new secret store version.
+2. Check file permissions, ownership, format, and the match between certificate and key.
+3. Update configuration references to the new artifact set using an atomic operation where supported by the platform.
+4. Reload or perform a rolling restart according to the service's mechanism.
+5. Verify the process has loaded the new certificate and there are no TLS errors.
+6. Mark the deployment active only after health checks succeed.
 
-Không ghi private key vào log hoặc in nội dung secret khi chẩn đoán. Nếu dùng container, không đóng gói private key vào image vì image có thể được sao chép rộng và tồn tại lâu hơn vòng đời chứng thư.
+Do not write private keys to logs or print secret contents during diagnostics. When using containers, do not bake private keys into images because images can be widely copied and outlive the certificate lifecycle.
 
-## 12. Triển khai trên nhiều node và nhiều vùng
+## 12. Multi-node and multi-region deployment
 
-Một chứng thư có thể được dùng bởi nhiều node, nhiều load balancer hoặc nhiều vùng. Việc cập nhật chỉ một node không đảm bảo toàn bộ dịch vụ đã renewal.
+A certificate may be used by multiple nodes, load balancers, or regions. Updating a single node does not guarantee the entire service has renewed.
 
-Hệ thống nên duy trì inventory mapping giữa certificate, endpoint, node và workload. Deployment controller cần:
+The system should maintain an inventory mapping between certificates, endpoints, nodes, and workloads. The deployment controller should:
 
-- Phân phối cùng phiên bản certificate đến tất cả target được đăng ký.
-- Theo dõi trạng thái từng target: pending, delivered, activated, verified hoặc failed.
-- Dùng rolling update hoặc chiến lược canary nếu dịch vụ cần tính sẵn sàng cao.
-- Kiểm tra chứng thư được trình ra từ từng endpoint hoặc từng vùng.
-- Cảnh báo khi một node không nhận được artifact hoặc vẫn trình chứng thư cũ.
-- Tránh deploy đồng thời vào toàn bộ hệ thống nếu có thể gây gián đoạn.
+- Distribute the same certificate version to all registered targets.
+- Track the status of each target: pending, delivered, activated, verified, or failed.
+- Use rolling updates or canary strategies if the service requires high availability.
+- Check the certificate presented by each endpoint or region.
+- Alert when a node fails to receive the artifact or continues presenting the old certificate.
+- Avoid deploying simultaneously across the entire fleet if it risks an outage.
 
-Với TLS termination tại load balancer, cần kiểm tra chứng thư ở load balancer thực sự phục vụ traffic. Việc cập nhật secret trong Kubernetes hoặc file trên backend không có nghĩa chứng thư đang được trình ra ở điểm kết thúc TLS đã thay đổi.
+When TLS terminates at a load balancer, check the certificate at the load balancer actually serving traffic. Updating a Kubernetes secret or a file on the backend does not mean the certificate presented at the TLS termination point has changed.
 
-## 13. Reload, restart và xác minh sau triển khai
+## 13. Reload, restart, and post-deployment verification
 
-Nhiều dịch vụ không tự đọc lại file certificate khi file thay đổi. Một số hỗ trợ reload graceful; số khác cần restart hoặc thay pod. Automation phải biết cơ chế của từng consumer.
+Many services do not automatically reread certificate files when files change. Some support graceful reloads; others require restarts or pod replacements. Automation must know each consumer's mechanism.
 
-Sau khi kích hoạt, kiểm tra:
+After activation, verify:
 
-1. Tiến trình đã nạp đúng certificate fingerprint hoặc serial number mới.
-2. Endpoint trình đúng SAN, issuer và thời hạn.
-3. Chain được client xác minh thành công.
-4. TLS handshake hoặc mTLS handshake hoạt động.
-5. Health check, request nghiệp vụ và metric lỗi vẫn bình thường.
-6. Tất cả replica và vùng đã cập nhật.
+1. Processes have loaded the expected new certificate fingerprint or serial number.
+2. Endpoints present the right SAN, issuer, and validity period.
+3. The chain is successfully verified by clients.
+4. TLS or mTLS handshakes succeed.
+5. Health checks, business requests, and error metrics remain normal.
+6. All replicas and regions are updated.
 
-Có thể kiểm tra endpoint bằng TLS client hoặc công cụ giám sát chứng thư. Cần kiểm tra từ góc nhìn client thực tế, bởi một chứng thư đúng trong file nhưng cấu hình SNI hoặc load balancer sai vẫn có thể khiến client nhận chứng thư khác.
+Endpoints can be checked using a TLS client or certificate monitoring tools. Verify from a real client's perspective, because a valid certificate on disk paired with misconfigured SNI or load balancer settings can still cause clients to receive a different certificate.
 
-## 14. Máy trạng thái của renewal workflow
+## 14. Renewal workflow state machine
 
-Quản lý trạng thái giúp tránh đánh dấu hoàn tất quá sớm và hỗ trợ retry có kiểm soát.
+State management prevents premature completion and supports controlled retries.
 
-| Trạng thái | Ý nghĩa | Bước tiếp theo |
+| State | Meaning | Next step |
 |---|---|---|
-| Active | Chứng thư hiện tại đang được sử dụng | Theo dõi expiry |
-| RenewalDue | Đã đến ngưỡng cần renewal | Kiểm tra policy và tạo order |
-| OrderPending | CA đang chờ challenge hoặc xử lý | Tiếp tục xác minh challenge |
-| Issued | CA đã phát hành chứng thư | Kiểm tra chain và nội dung |
-| Validated | Chứng thư mới vượt qua kiểm tra | Chuẩn bị triển khai |
-| Deploying | Đang phân phối và kích hoạt | Theo dõi từng target |
-| Verifying | Đang kiểm tra endpoint và health | Đánh dấu active khi tất cả điều kiện đạt |
-| ActiveNew | Chứng thư mới đang hoạt động | Lưu audit và theo dõi |
-| RetryableFailure | Lỗi có thể thử lại | Retry theo backoff và giới hạn |
-| Blocked | Lỗi policy hoặc cần can thiệp | Gửi cảnh báo cho owner |
-| RevocationPending | Đang xử lý thu hồi chứng thư cũ | Theo dõi kết quả CA |
+| Active | Current certificate is in use | Monitor expiry |
+| RenewalDue | Renewal threshold reached | Check policy and create order |
+| OrderPending | CA is awaiting challenge or processing | Continue verifying challenge |
+| Issued | CA has issued the certificate | Check chain and contents |
+| Validated | New certificate passed checks | Prepare deployment |
+| Deploying | Distributing and activating | Track each target |
+| Verifying | Checking endpoints and health | Mark active when all conditions pass |
+| ActiveNew | New certificate is operational | Record audit and monitor |
+| RetryableFailure | Error can be retried | Retry with backoff and bounds |
+| Blocked | Policy error or intervention required | Alert owner |
+| RevocationPending | Processing revocation of old certificate | Track CA outcome |
 
-Workflow nên lưu trạng thái bền vững. Nếu controller restart giữa chừng, nó phải tiếp tục từ trạng thái đã ghi thay vì tạo order hoặc deploy lại một cách mù quáng.
+The workflow should persist state durably. If the controller restarts mid-way, it must resume from the recorded state rather than blindly creating duplicate orders or redeploying.
 
 ~~~mermaid
 flowchart TD
@@ -286,140 +286,140 @@ flowchart TD
     J -- Yes --> L[Mark active and audit]
 ~~~
 
-## 15. Retry, backoff và xử lý lỗi
+## 15. Retries, backoff, and error handling
 
-Renewal có thể thất bại do DNS propagation, HTTP challenge không truy cập được, CA rate limit, API outage, CSR sai, SAN không hợp lệ, hết quyền DNS, secret store lỗi hoặc dịch vụ không reload được.
+Renewal can fail due to DNS propagation, unreachable HTTP challenges, CA rate limits, API outages, malformed CSRs, invalid SANs, expired DNS permissions, secret store errors, or services failing to reload.
 
-Phân loại lỗi trước khi retry:
+Classify errors before retrying:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Examples | Handling approach |
 |---|---|---|
-| Tạm thời | Timeout, DNS propagation, CA unavailable | Retry với exponential backoff và jitter |
-| Cấu hình | SAN sai, challenge path sai, chain thiếu | Dừng retry tự động vô hạn; báo owner sửa cấu hình |
-| Quyền truy cập | DNS API token hết hạn, IAM deny | Cảnh báo owner, kiểm tra scope và credential |
-| Giới hạn CA | Rate limit, quota | Tôn trọng Retry-After hoặc policy của CA; tránh tạo order liên tục |
-| Triển khai | File permission sai, secret store lỗi, node offline | Retry theo target, giữ phiên bản đang hoạt động |
-| Xác minh | Endpoint trình certificate cũ hoặc handshake lỗi | Không hoàn tất workflow; rollback hoặc giữ chứng thư hiện tại |
+| Transient | Timeout, DNS propagation, CA unavailable | Retry with exponential backoff and jitter |
+| Configuration | Wrong SAN, wrong challenge path, missing chain | Stop infinite automatic retries; notify owner to fix config |
+| Permissions | Expired DNS API token, IAM deny | Alert owner, check scope and credentials |
+| CA limits | Rate limit, quota | Honor `Retry-After` or CA policy; avoid creating continuous orders |
+| Deployment | Wrong file permissions, secret store error, offline node | Retry per target, keep active version |
+| Verification | Endpoint presents old certificate or handshake error | Do not complete workflow; roll back or keep current certificate |
 
-Exponential backoff có thể tăng khoảng chờ theo từng lần thất bại nhưng cần giới hạn thời gian và số lần thử. Với lỗi cấu hình hoặc authorization, retry lặp lại thường không giúp ích và có thể làm tăng rate limit hoặc tạo tải không cần thiết.
+Exponential backoff can increase wait intervals on consecutive failures, but requires time and attempt limits. For configuration or authorization errors, repeated retries usually do not help and can trigger rate limits or generate unnecessary load.
 
-Đặt cảnh báo theo thời gian còn lại trước expiry. Nếu renewal vẫn thất bại khi đã vào vùng nguy cơ, nâng mức ưu tiên và kích hoạt runbook khẩn cấp.
+Set alerts based on remaining time before expiry. If renewal continues failing into the danger zone, escalate severity and trigger the emergency runbook.
 
-## 16. Idempotency và tránh renewal trùng lặp
+## 16. Idempotency and avoiding duplicate renewals
 
-Automation cần an toàn khi được chạy lại. Một scheduler có thể chạy mỗi giờ, controller có thể restart và nhiều replica có thể cùng quan sát một chứng thư.
+Automation must be safe when re-run. A scheduler may run hourly, controllers may restart, and multiple replicas may observe the same certificate.
 
-Các biện pháp:
+Countermeasures:
 
-- Dùng certificate ID hoặc resource ID ổn định làm khóa điều phối.
-- Lưu order ID hiện hành để tiếp tục một order đang xử lý.
-- Dùng lock phân tán hoặc leader election để chỉ một controller xử lý một certificate tại một thời điểm.
-- Kiểm tra trạng thái hiện tại trước mỗi mutation.
-- Chỉ tạo CSR mới khi policy hoặc trạng thái yêu cầu.
-- So sánh fingerprint/version để tránh deploy lại artifact đã active.
-- Ghi nhận attempt ID và kết quả từng bước.
+- Use a stable certificate ID or resource ID as the coordination key.
+- Persist the current order ID to resume an in-flight order.
+- Use distributed locks or leader election so only one controller handles a certificate at a time.
+- Check current state before every mutation.
+- Generate a new CSR only when policy or state requires it.
+- Compare fingerprints/versions to avoid redeploying an already active artifact.
+- Record attempt IDs and per-step outcomes.
 
-Idempotency không có nghĩa là bỏ qua kiểm tra. Mỗi lần retry vẫn cần xác minh trạng thái CA, certificate store và deployment target để phát hiện tiến trình đã thay đổi bên ngoài workflow.
+Idempotency does not mean skipping checks. Each retry must still verify the state of the CA, certificate store, and deployment targets to detect progress that changed outside the workflow.
 
-## 17. Chứng thư client và mTLS
+## 17. Client certificates and mTLS
 
-Với mutual TLS, cả client và server đều trình chứng thư để xác thực lẫn nhau. Vì vậy, renewal phải phối hợp cả hai phía:
+With mutual TLS, both client and server present certificates to mutually authenticate. Therefore, renewal must coordinate both sides:
 
-- Client nhận certificate mới và private key tương ứng.
-- Server trust store hoặc policy cần chấp nhận issuer/chain mới nếu CA hoặc intermediate thay đổi.
-- Nếu có certificate pinning, cần cập nhật pin theo kế hoạch tương thích.
-- Các replica client và server cần có thời gian chuyển tiếp để tránh một phía chỉ chấp nhận chứng thư cũ.
-- Kiểm tra EKU clientAuth/serverAuth và danh tính SAN phù hợp.
+- The client receives the new certificate and corresponding private key.
+- The server trust store or policy must accept the new issuer/chain if the CA or intermediate changes.
+- If certificate pinning is used, pins must be updated under a compatible plan.
+- Client and server replicas need a transition window so neither side rejects the old certificate prematurely.
+- Verify appropriate `clientAuth`/`serverAuth` EKUs and SAN identities.
 
-Không thu hồi chứng thư client cũ ngay sau khi phát hành mới nếu hệ thống chưa xác minh toàn bộ consumer đã chuyển đổi, trừ khi xử lý sự cố đòi hỏi thu hồi khẩn cấp. Cần thiết kế overlap có thời hạn và có theo dõi.
+Do not revoke the old client certificate immediately after issuing the new one unless the system has verified all consumers have switched, or an incident requires emergency revocation. Design a time-bounded, monitored overlap.
 
-## 18. Quản lý trust chain và thay đổi CA
+## 18. Managing trust chains and CA changes
 
-Renewal có thể giữ nguyên issuer hoặc chuyển sang intermediate CA khác. Khi chain thay đổi, client cần tin cậy đúng root/intermediate và server phải gửi đủ intermediate certificate theo yêu cầu của giao thức.
+Renewal may keep the same issuer or switch to a different intermediate CA. When the chain changes, clients must trust the right root/intermediate, and servers must send complete intermediate certificates as required by the protocol.
 
-Trước khi triển khai:
+Before deploying:
 
-- Xác minh issuer nằm trong danh sách CA được phê duyệt.
-- Kiểm tra chain xây dựng được đến trust anchor mong muốn.
-- Đánh giá thay đổi intermediate hoặc root và khả năng tương thích với client cũ.
-- Không thêm root certificate mới vào trust store chỉ vì chứng thư mới không được xác minh; phải xác minh nguồn và kế hoạch chuyển đổi CA.
-- Theo dõi thời hạn của cả intermediate và root certificate, không chỉ leaf certificate.
+- Verify the issuer is in the approved CA list.
+- Confirm the chain builds up to the intended trust anchor.
+- Assess intermediate or root changes and compatibility with legacy clients.
+- Do not add a new root certificate to a trust store simply because a new certificate failed verification; verify the source and CA transition plan.
+- Monitor expiration dates of both intermediate and root certificates, not only leaf certificates.
 
-Root CA thường có vòng đời dài và quy trình thay đổi đặc biệt. Tự động gia hạn leaf certificate không thay thế kế hoạch quản lý vòng đời CA.
+Root CAs typically have long lifetimes and specialized change workflows. Automated leaf certificate renewal does not replace CA lifecycle management planning.
 
-## 19. Thu hồi và xử lý private key bị lộ
+## 19. Revocation and handling exposed private keys
 
-Renewal thông thường không tự động thu hồi chứng thư cũ. Sau khi chuyển đổi, có thể giữ chứng thư cũ đến khi hết hạn nếu policy và rủi ro cho phép. Nếu chứng thư hoặc private key bị lộ, cần đánh giá thu hồi ngay.
+Normal renewal does not automatically revoke the old certificate. After transitioning, the old certificate can remain until expiry if policy and risk permit. If a certificate or private key is exposed, assess immediate revocation.
 
-Quy trình ứng phó:
+Response procedure:
 
-1. Xác định certificate serial, issuer, SAN, owner và các endpoint đang dùng.
-2. Nếu private key có thể bị lộ, tạo key pair mới trong ranh giới bảo vệ.
-3. Yêu cầu CA cấp chứng thư mới với public key mới.
-4. Triển khai và xác minh chứng thư mới trên toàn bộ consumer.
-5. Yêu cầu CA thu hồi chứng thư cũ theo cơ chế hỗ trợ.
-6. Kiểm tra trạng thái thu hồi qua OCSP, CRL hoặc cơ chế tương đương mà client thực sự sử dụng.
-7. Tìm nguồn rò rỉ và rà soát nơi private key cũ từng được lưu hoặc sao chép.
-8. Bảo toàn audit log, ghi nhận thời điểm phát hiện, thay thế và thu hồi.
+1. Identify certificate serial, issuer, SAN, owner, and consuming endpoints.
+2. If the private key may be exposed, generate a new key pair within the protection boundary.
+3. Request the CA to issue a new certificate with the new public key.
+4. Deploy and verify the new certificate across all consumers.
+5. Request the CA to revoke the old certificate using a supported mechanism.
+6. Verify revocation status via OCSP, CRL, or equivalent mechanism actually used by clients.
+7. Find the leak source and audit wherever the old private key was stored or copied.
+8. Preserve audit logs, recording detection, replacement, and revocation timestamps.
 
-Thu hồi có thể không có hiệu lực tức thời ở mọi client do cache OCSP/CRL hoặc khác biệt trong chính sách kiểm tra. Cần hiểu cách client kiểm tra revocation và mức độ phụ thuộc của hệ thống vào cơ chế đó.
+Revocation may not take effect immediately across all clients due to OCSP/CRL caching or differences in checking policies. Understand how clients check revocation and the system's reliance on that mechanism.
 
-## 20. Bảo vệ credential của automation
+## 20. Protecting automation credentials
 
-ACME account key, DNS provider token, credential của secret manager và quyền triển khai chứng thư đều có thể mở rộng quyền của automation. Nếu bị lộ, kẻ tấn công có thể xin chứng thư cho tên miền được kiểm soát, thay đổi DNS hoặc thay private key đang dùng.
+ACME account keys, DNS provider tokens, secret manager credentials, and certificate deployment permissions all expand automation privileges. If compromised, an attacker could request certificates for controlled domains, modify DNS, or swap active private keys.
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-- Dùng danh tính riêng cho mỗi automation controller hoặc môi trường.
-- Giới hạn DNS token vào zone và hành động cần thiết; không dùng tài khoản DNS quản trị toàn tổ chức.
-- Lưu ACME account key và provider credential trong secret manager.
-- Ưu tiên workload identity hoặc credential ngắn hạn thay cho secret dài hạn.
-- Không đưa private key, DNS token hoặc ACME account key vào source code, image hay log.
-- Phân biệt quyền tạo order, quyền đọc certificate store và quyền triển khai.
-- Rà soát quyền của automation khi service ngừng hoạt động hoặc thay owner.
-- Ghi audit cho việc đọc secret, tạo order, thay đổi DNS và triển khai certificate.
+- Use separate identities per automation controller or environment.
+- Restrict DNS tokens to required zones and actions; never use an organization-wide DNS admin account.
+- Store ACME account keys and provider credentials in a secret manager.
+- Prefer workload identity or short-lived credentials over long-lived secrets.
+- Never place private keys, DNS tokens, or ACME account keys into source code, images, or logs.
+- Separate permissions for creating orders, reading certificate stores, and deploying.
+- Review automation permissions when a service is decommissioned or changes owners.
+- Audit secret reads, order creation, DNS changes, and certificate deployments.
 
-ACME account key dùng để xác thực account với ACME server; nó khác với private key của chứng thư máy chủ. Bảo vệ và xoay vòng hai loại khóa theo vai trò riêng.
+An ACME account key authenticates the account with the ACME server; it is distinct from a server certificate's private key. Protect and rotate both key types according to their separate roles.
 
-## 21. Giám sát và cảnh báo
+## 21. Monitoring and alerting
 
-Monitoring nên theo dõi cả thời hạn chứng thư lẫn trạng thái workflow:
+Monitoring should track both certificate lifetimes and workflow state:
 
-| Metric hoặc tín hiệu | Ý nghĩa | Cảnh báo khi |
+| Metric or signal | Meaning | Alert when |
 |---|---|---|
-| Certificate remaining lifetime | Thời gian còn lại đến Not After | Vào ngưỡng renewal nhưng chưa có order |
-| Renewal success rate | Tỷ lệ renewal thành công | Giảm dưới mục tiêu vận hành |
-| Order age | Thời gian order ở trạng thái pending | Vượt thời gian dự kiến |
-| Challenge failure | Challenge không được CA xác minh | Lặp lại hoặc còn ít thời gian trước expiry |
-| Deployment coverage | Số target đã nhận và kích hoạt certificate mới | Có node chưa cập nhật |
-| Endpoint certificate fingerprint | Chứng thư thực sự đang được trình ra | Khác fingerprint dự kiến sau cutover |
-| TLS handshake failure | Lỗi kết nối sau triển khai | Tăng đột biến hoặc vượt ngưỡng |
-| Certificate inventory drift | Chứng thư thực tế khác inventory | Xuất hiện certificate không có owner hoặc chưa đăng ký |
-| Private key rotation status | Key pair mới đã được tạo và sử dụng đúng chưa | Renewal policy yêu cầu rotation nhưng key cũ vẫn được dùng |
+| Certificate remaining lifetime | Time remaining until Not After | Enters renewal window without an active order |
+| Renewal success rate | Percentage of successful renewals | Drops below operational target |
+| Order age | Time an order stays pending | Exceeds expected duration |
+| Challenge failure | Challenge fails CA verification | Repeats or little time remains before expiry |
+| Deployment coverage | Targets that received and activated the new certificate | Any node remains un-updated |
+| Endpoint certificate fingerprint | Certificate actually being presented | Differs from expected fingerprint after cutover |
+| TLS handshake failure | Connection errors post-deployment | Spikes or crosses threshold |
+| Certificate inventory drift | Actual certificates differ from inventory | Unowned or unregistered certificate appears |
+| Private key rotation status | Whether new key pair was created and used properly | Renewal policy requires rotation but old key remains in use |
 
-Mỗi cảnh báo cần chỉ rõ certificate ID, SAN, owner, environment, thời gian còn lại và bước xử lý. Tránh chỉ gửi thông báo chung chung như “certificate renewal failed”.
+Each alert must specify certificate ID, SAN, owner, environment, remaining lifetime, and remediation steps. Avoid sending generic notifications like "certificate renewal failed."
 
-## 22. Audit trail cho automated renewal
+## 22. Audit trail for automated renewal
 
-Audit trail cần trả lời ai hoặc automation nào đã yêu cầu cấp chứng thư, CA nào đã phát hành, key pair/version nào được sử dụng, chứng thư được triển khai đến đâu và ai phê duyệt ngoại lệ.
+The audit trail must answer who or which automation requested the certificate, which CA issued it, which key pair/version was used, where the certificate was deployed, and who approved exceptions.
 
-Các trường có thể lưu:
+Fields that can be recorded:
 
-- Certificate ID, serial number, issuer, SAN fingerprint và certificate fingerprint.
-- Owner, service, environment và danh sách deployment target.
-- ACME account hoặc enrollment identity ID, không ghi account secret.
-- Order ID, challenge type và kết quả xác minh.
-- CSR fingerprint hoặc request ID; không ghi private key.
-- Thời điểm tạo, phát hành, validate, deploy, reload, verify và revoke.
-- Key version hoặc key provider reference.
-- Người hoặc workload thực hiện, approval ID và change ticket.
-- Kết quả từng bước, error code và retry count.
+- Certificate ID, serial number, issuer, SAN fingerprint, and certificate fingerprint.
+- Owner, service, environment, and list of deployment targets.
+- ACME account or enrollment identity ID, without logging account secrets.
+- Order ID, challenge type, and verification outcome.
+- CSR fingerprint or request ID; do not log private keys.
+- Timestamps for creation, issuance, validation, deployment, reload, verification, and revocation.
+- Key version or key provider reference.
+- Executing human or workload, approval ID, and change ticket.
+- Step outcomes, error codes, and retry counts.
 
-Không ghi nội dung private key hoặc credential của DNS provider vào audit log. Audit store cần có kiểm soát truy cập, bảo vệ toàn vẹn và retention phù hợp.
+Do not record private key contents or DNS provider credentials in audit logs. The audit store requires access controls, integrity protection, and appropriate retention.
 
-## 23. Ví dụ cấu hình renewal tổng quát
+## 23. Example general renewal configuration
 
-Một cấu hình minh họa có thể mô tả chính sách và target:
+An illustrative configuration can describe policies and targets:
 
 ~~~yaml
 certificate:
@@ -452,65 +452,65 @@ deployment:
   verify_after_reload: true
 ~~~
 
-Đây là cấu hình khái niệm, không phải schema dùng trực tiếp cho một ACME client hoặc nền tảng cụ thể. Tên trường, cú pháp thời hạn và khả năng tạo CSR trong HSM phụ thuộc công cụ triển khai.
+This is a conceptual configuration, not a schema used directly by a specific ACME client or platform. Field names, duration syntax, and HSM CSR generation capabilities depend on the implementation tool.
 
-## 24. Kiểm thử và diễn tập
+## 24. Testing and drills
 
-Không nên chỉ kiểm tra automation khi chứng thư production sắp hết hạn. Cần kiểm thử định kỳ bằng CA staging hoặc PKI test để tránh tiêu thụ quota production và giảm nguy cơ làm gián đoạn dịch vụ.
+Do not test automation only when production certificates are about to expire. Regularly test using a staging CA or test PKI to avoid consuming production quotas and reduce service outage risk.
 
-Các tình huống nên diễn tập:
+Scenarios to drill:
 
-- Renewal thành công với key pair mới.
-- Renewal giữ nguyên key pair khi policy cho phép.
-- DNS challenge chậm hoặc TXT record sai.
-- HTTP challenge không đến được ACME client.
-- CA timeout, rate limit hoặc order pending kéo dài.
-- Chứng thư trả về sai SAN, thiếu intermediate hoặc sai EKU.
-- Secret store không khả dụng.
-- Một node offline trong lúc triển khai.
-- Reload thất bại hoặc endpoint tiếp tục trình chứng thư cũ.
-- Một phía mTLS cập nhật trước phía còn lại.
-- Controller restart giữa các trạng thái.
-- Private key bị nghi ngờ lộ và cần emergency reissue/revocation.
+- Successful renewal with a new key pair.
+- Renewal keeping the same key pair when policy allows.
+- Slow DNS challenges or incorrect TXT records.
+- HTTP challenges unreachable by the ACME client.
+- CA timeouts, rate limits, or prolonged pending orders.
+- Returned certificate having wrong SAN, missing intermediate, or wrong EKU.
+- Unavailable secret store.
+- A node offline during deployment.
+- Failed reload or endpoints continuing to serve the old certificate.
+- One mTLS side updating before the other.
+- Controller restarting between states.
+- Suspected private key exposure requiring emergency reissue/revocation.
 
-Sau mỗi lần diễn tập, xác nhận alert đến đúng owner, workflow có thể tiếp tục hoặc rollback và audit trail lưu đủ bằng chứng.
+After each drill, confirm alerts reach the right owner, the workflow can resume or roll back, and the audit trail captures sufficient evidence.
 
-## 25. Những sai lầm thường gặp
+## 25. Common mistakes
 
-- Chỉ tự động xin chứng thư mà không tự động triển khai và xác minh endpoint.
-- Đợi đến gần Not After mới bắt đầu renewal.
-- Không kiểm tra SAN, EKU, issuer, chain hoặc public key tương ứng.
-- Ghi đè chứng thư đang hoạt động trước khi chứng thư mới được xác minh.
-- Tạo key pair mới nhưng triển khai nhầm private key cũ.
-- Tái sử dụng private key vô thời hạn mà không có policy rotation.
-- Cấp DNS API token có quyền thay đổi toàn bộ tài khoản.
-- Để ACME account key và certificate private key trong cùng nơi mà không có phân quyền.
-- Tạo nhiều order trùng lặp khi controller retry hoặc chạy song song.
-- Chỉ kiểm tra một node trong khi dịch vụ có nhiều replica hoặc vùng.
-- Bỏ qua reload, health check và xác minh SNI từ phía client.
-- Thu hồi chứng thư cũ trước khi consumer chuyển đổi, hoặc không thu hồi khi private key đã bị lộ.
-- Không theo dõi hạn dùng của intermediate CA và root CA.
+- Automating certificate requests without automating deployment and endpoint verification.
+- Waiting until close to Not After to begin renewal.
+- Failing to validate SAN, EKU, issuer, chain, or matching public key.
+- Overwriting the active certificate before the new certificate is verified.
+- Generating a new key pair but accidentally deploying the old private key.
+- Reusing private keys indefinitely without a rotation policy.
+- Granting DNS API tokens permission to modify the entire account.
+- Storing ACME account keys and certificate private keys together without access separation.
+- Creating duplicate orders when controllers retry or run concurrently.
+- Checking only one node when a service has multiple replicas or regions.
+- Skipping reloads, health checks, and client-side SNI verification.
+- Revoking old certificates before consumers switch, or failing to revoke when private keys are exposed.
+- Failing to monitor expiration dates of intermediate CAs and root CAs.
 
-## 26. Checklist vận hành
+## 26. Operations checklist
 
-- [ ] Có inventory chứng thư với SAN, issuer, expiry, owner và target sử dụng.
-- [ ] Có ngưỡng renewal đủ sớm và có jitter để tránh dồn tải.
-- [ ] Renewal workflow có trạng thái bền vững và idempotent.
-- [ ] ACME hoặc enrollment protocol được cấu hình với challenge phù hợp.
-- [ ] Credential DNS và ACME account được bảo vệ và giới hạn quyền.
-- [ ] CSR chứa đúng danh tính và SAN đã được phê duyệt.
-- [ ] Private key được giữ trong file bảo vệ, KMS hoặc HSM theo policy.
-- [ ] Policy xác định rõ renewal có xoay vòng private key hay không.
-- [ ] Chứng thư mới được kiểm tra chain, SAN, validity, EKU, Key Usage và key pair.
-- [ ] Certificate chain và private key được phân phối an toàn, nhất quán.
-- [ ] Có reload hoặc rolling deployment cho tất cả consumer.
-- [ ] Xác minh chứng thư thực tế đang được trình ra từ từng endpoint.
-- [ ] Có retry/backoff cho lỗi tạm thời và dừng có kiểm soát với lỗi cấu hình.
-- [ ] Có cảnh báo khi renewal thất bại hoặc còn ít thời gian trước expiry.
-- [ ] Có quy trình emergency reissue và revocation khi private key bị lộ.
-- [ ] Có audit trail cho order, challenge, issuance, validation, deployment và revocation.
-- [ ] Đã diễn tập renewal, rollback và lỗi CA/DNS/endpoint trên môi trường test.
+- [ ] Certificate inventory exists with SAN, issuer, expiry, owner, and consuming targets.
+- [ ] Renewal threshold is early enough and includes jitter to avoid load spikes.
+- [ ] Renewal workflow has durable state and is idempotent.
+- [ ] ACME or enrollment protocol is configured with an appropriate challenge.
+- [ ] DNS and ACME account credentials are protected and least-privileged.
+- [ ] CSR contains the exact approved identity and SANs.
+- [ ] Private key is kept in a protected file, KMS, or HSM per policy.
+- [ ] Policy explicitly specifies whether renewal rotates the private key.
+- [ ] New certificate is checked for chain, SAN, validity, EKU, Key Usage, and key pair match.
+- [ ] Certificate chain and private key are distributed securely and consistently.
+- [ ] Reload or rolling deployment covers all consumers.
+- [ ] Actual certificate presented from each endpoint is verified.
+- [ ] Retries/backoff handle transient errors and halt cleanly on configuration errors.
+- [ ] Alerts exist for failed renewals or insufficient remaining lifetime before expiry.
+- [ ] Emergency reissue and revocation workflows exist for exposed private keys.
+- [ ] Audit trail covers orders, challenges, issuance, validation, deployment, and revocation.
+- [ ] Renewal, rollback, and CA/DNS/endpoint failures have been drilled in a test environment.
 
-## Kết luận
+## Conclusion
 
-Automated certificate renewal là quy trình quản lý liên tục từ phát hiện chứng thư sắp hết hạn, xác minh quyền cấp, tạo CSR, nhận chứng thư, kiểm tra nội dung đến triển khai và xác minh endpoint. Tự động hóa chỉ đáng tin cậy khi private key được bảo vệ, challenge được giới hạn đúng quyền, chứng thư mới được kiểm tra trước khi kích hoạt và mọi node đều được xác nhận đã chuyển đổi. Cần phân biệt renewal với key rotation, xử lý lỗi bằng retry có kiểm soát, theo dõi hạn dùng và duy trì audit trail. Với KMS/HSM, private key có thể được tạo và giữ trong ranh giới bảo vệ trong khi ACME hoặc enrollment agent chỉ gửi CSR và nhận chứng thư. Quy trình hoàn chỉnh giúp giảm nguy cơ hết hạn, hỗ trợ thay khóa theo policy và duy trì khả năng xác thực an toàn cho các dịch vụ.
+Automated certificate renewal is a continuous management process running from detecting expiring certificates, verifying issuance permissions, creating CSRs, receiving certificates, and checking contents to deploying and verifying endpoints. Automation is only trustworthy when private keys are protected, challenges are properly scoped, new certificates are verified before activation, and every node is confirmed to have switched. Distinguish renewal from key rotation, handle errors with controlled retries, monitor lifetimes, and maintain an audit trail. With a KMS/HSM, private keys can be generated and kept inside the protection boundary while ACME or an enrollment agent only sends CSRs and receives certificates. A complete workflow reduces expiration risk, supports policy-driven key replacement, and maintains secure authentication for services.

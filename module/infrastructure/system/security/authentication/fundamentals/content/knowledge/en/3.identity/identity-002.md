@@ -1,153 +1,153 @@
-# Subject và principal
+# Subject and principal
 
-> **Chương:** Identity  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** nghiên cứu xác thực danh tính từ credential, mật khẩu, MFA, passkey, chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Để thiết kế luồng xác thực an toàn, trước tiên cần biết **ai là thực thể đang hành động (subject)** và **danh tính nào được hệ thống tin cậy để biểu diễn thực thể đó (principal)**.
+> **Chapter:** Identity  
+> **Scope:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** examines identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. To design secure authentication flows, we must first know **who the acting entity is (subject)** and **which identity the system trusts to represent that entity (principal)**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **subject** và **principal**, nêu được điểm chung, điểm khác và lý do thuật ngữ đôi khi được dùng khác nhau giữa các công nghệ.
-2. Phân biệt con người, tài khoản, danh tính số, credential, authenticator, principal, role và permission.
-3. Mô tả quá trình xác thực tạo ra một **security context** có principal đáng tin, sau đó được dùng để kiểm tra quyền.
-4. Hiểu ý nghĩa của claim **sub (subject)** trong OpenID Connect (OIDC)/JWT, vì sao cần kết hợp với **iss (issuer)** và vì sao không dùng email hoặc tên hiển thị làm khóa danh tính mặc định.
-5. Xác định đúng chủ thể hành động trong hệ thống nhiều tenant, tài khoản dịch vụ, liên kết tài khoản và thao tác **on behalf of**.
-6. Phát hiện các lỗi như tin vào userId do client gửi, nhầm service principal với người dùng cuối, nhầm xác thực thành phân quyền hoặc hợp nhất nhầm hai danh tính.
+1. Explain **subject** and **principal**, noting what they share, how they differ, and why the terms are sometimes used differently across technologies.
+2. Distinguish between a human person, account, digital identity, credential, authenticator, principal, role, and permission.
+3. Describe how authentication produces a **security context** containing a trusted principal, which is then used for authorization checks.
+4. Understand the meaning of the **sub (subject)** claim in OpenID Connect (OIDC)/JWT, why it must be paired with **iss (issuer)**, and why email or display name must not be used as the default identity key.
+5. Correctly identify the acting subject in multi-tenant systems, service accounts, account linking, and **on-behalf-of** operations.
+6. Spot flaws such as trusting client-sent `userId`, confusing a service principal with an end user, conflating authentication with authorization, or erroneously merging two identities.
 
-## 2. Subject và principal: hai góc nhìn về danh tính
+## 2. Subject and principal: two perspectives on identity
 
-Trong mô hình bảo mật tổng quát:
+In a general security model:
 
-- **Subject (chủ thể):** thực thể mà một hành động hoặc một phát biểu về danh tính liên quan đến. Subject có thể là **người dùng**, **tiến trình**, **dịch vụ**, **thiết bị** hoặc **ứng dụng**. Trong kiểm soát truy cập, subject là bên yêu cầu thao tác; trong một phát biểu danh tính, subject là bên mà phát biểu đó nói đến.
-- **Principal (định danh bảo mật/chủ thể được biểu diễn):** một biểu diễn danh tính mà thành phần bảo mật sử dụng để nhận biết chủ thể trong ngữ cảnh nhất định. Principal thường mang định danh ổn định, nguồn cấp danh tính, loại thực thể và đôi khi các thuộc tính xác thực liên quan. Trong nhiều framework, principal là đối tượng được đặt vào ngữ cảnh bảo mật sau khi chứng minh danh tính.
+- **Subject:** the entity that an action or an identity statement pertains to. A subject may be a **user**, **process**, **service**, **device**, or **application**. In access control, the subject is the party requesting an operation; in an identity statement, the subject is the party the statement describes.
+- **Principal:** an identity representation that security components use to recognize a subject in a given context. A principal typically carries a stable identifier, identity source, entity type, and sometimes related authentication attributes. In many frameworks, the principal is the object placed into the security context after proving identity.
 
-Đây là **quy ước khái niệm để tư duy**, không phải định nghĩa giống hệt trong mọi API. Có hệ thống dùng hai từ gần như đồng nghĩa; có hệ thống dùng *subject* cho đối tượng chứa nhiều principal; có giao thức dùng *subject identifier* làm claim mang định danh. Luôn đọc ý nghĩa của thuật ngữ **trong chính ngữ cảnh đang xét**.
+These are **conceptual conventions for reasoning**, not identical definitions across every API. Some systems use the two words almost synonymously; some use *subject* for an object holding multiple principals; some protocols use *subject identifier* as the claim carrying the identifier. Always read each term's meaning **within the exact context under consideration**.
 
-### Một ví dụ trực quan
+### An intuitive example
 
-An đăng nhập vào một ứng dụng quản lý tài liệu bằng passkey qua nhà cung cấp danh tính (Identity Provider — IdP). Trong trường hợp này:
+An logs into a document management application using a passkey via an Identity Provider (IdP). In this scenario:
 
-| Khái niệm | Ví dụ | Điều cần nhớ |
+| Concept | Example | Key point to remember |
 |---|---|---|
-| **Con người** | An, một người sử dụng hệ thống | Một con người có thể sở hữu nhiều tài khoản/danh tính số |
-| **Subject ở góc nhìn nghiệp vụ** | An là người đang yêu cầu xem tài liệu | Là thực thể thực hiện hành động trong tình huống đang xét |
-| **Danh tính tại IdP** | Cặp (issuer, subject identifier) do IdP cấp | Mỗi IdP có không gian định danh riêng |
-| **Principal tại ứng dụng** | Bản ghi đã xác thực đại diện cho danh tính của An trong request | Do thành phần bảo mật tạo ra từ bằng chứng đã được xác minh |
-| **Tài khoản ứng dụng** | Account A-104, liên kết với danh tính IdP | Là thực thể quản lý hồ sơ, dữ liệu và quan hệ trong ứng dụng |
-| **Credential/authenticator** | Passkey trên thiết bị của An | Dùng để chứng minh quyền kiểm soát danh tính khi xác thực |
-| **Role/permission** | MEMBER, document:read | Mô tả quyền, không phải bản thân danh tính |
-| **Resource** | Tài liệu DOC-12 thuộc tenant T1 | Đối tượng mà quyết định phân quyền áp dụng |
+| **Person** | An, a human user of the system | One person may own multiple accounts/digital identities |
+| **Business-level subject** | An as the person requesting to view a document | The entity performing the action in the scenario under review |
+| **Identity at the IdP** | Pair `(issuer, subject identifier)` issued by the IdP | Each IdP has its own identifier namespace |
+| **Principal at the application** | Verified record representing An's identity in the request | Created by security components from verified evidence |
+| **Application account** | Account A-104, linked to the IdP identity | Entity managing profile, data, and relationships in the application |
+| **Credential/authenticator** | Passkey on An's device | Used to prove control of the identity during authentication |
+| **Role/permission** | `MEMBER`, `document:read` | Describes permissions, not the identity itself |
+| **Resource** | Document DOC-12 in tenant T1 | Target object to which authorization decisions apply |
 
-Từ bảng trên, không thể kết luận “An đã đăng nhập nên An có quyền xem mọi tài liệu”. Đăng nhập cho ứng dụng biết **principal nào đang được xác thực**; kiểm tra quyền còn cần biết tài liệu thuộc ai, ở tenant nào và chính sách cho phép điều gì.
+From the table above, we cannot conclude "An is logged in, therefore An can view all documents." Logging in tells the application **which principal is authenticated**; checking permissions also requires knowing who owns the document, which tenant it belongs to, and what policy allows.
 
-## 3. Các thuật ngữ dễ bị trộn lẫn
+## 3. Commonly confused terms
 
-### 3.1. Identity khác account
+### 3.1. Identity is different from account
 
-**Identity (danh tính số)** là tập các định danh và thuộc tính dùng để nhận biết một thực thể trong miền tin cậy cụ thể. **Account (tài khoản)** là bản ghi được hệ thống quản lý, thường gắn với trạng thái tài khoản, dữ liệu nghiệp vụ, quan hệ và chính sách.
+**Identity (digital identity)** is the set of identifiers and attributes used to recognize an entity within a specific trust domain. **Account** is a system-managed record, typically associated with account state, business data, relationships, and policies.
 
-Một tài khoản có thể liên kết nhiều cách đăng nhập (mật khẩu, passkey, đăng nhập doanh nghiệp), và một người có thể có nhiều tài khoản ở nhiều hệ thống. Quan hệ giữa “một người”, “một tài khoản” và “một danh tính từ IdP” **không tự động là một-một**.
+An account may be linked to multiple login methods (password, passkey, enterprise login), and one person may have multiple accounts across systems. The relationship among "one person," "one account," and "one IdP identity" **is not automatically one-to-one**.
 
-Ví dụ, tài khoản nội bộ A-104 có thể được liên kết sau một quy trình an toàn với hai danh tính bên ngoài:
+For example, internal account A-104 can be linked via a secure workflow to two external identities:
 
 ~~~text
-Ứng dụng: account_id = A-104
+Application: account_id = A-104
    ├── issuer = https://login.company-a.example
-   │   subject = 00u8d3...    (đăng nhập doanh nghiệp)
+   │   subject = 00u8d3...    (enterprise login)
    └── issuer = https://login.partner-b.example
-       subject = a93f21...    (đăng nhập đối tác)
+       subject = a93f21...    (partner login)
 ~~~
 
-Việc liên kết này chỉ hợp lệ sau khi hệ thống xác minh người đang thao tác thực sự kiểm soát **cả các danh tính cần liên kết** theo chính sách. Không được tự hợp nhất chỉ vì hai hồ sơ có cùng email.
+This linking is valid only after the system verifies that the acting user actually controls **both identities being linked** according to policy. Do not auto-merge merely because two profiles share an email address.
 
-### 3.2. Credential và authenticator không phải principal
+### 3.2. Credentials and authenticators are not principals
 
-- **Credential** là dữ liệu/bằng chứng được dùng trong xác thực theo một cơ chế xác định, chẳng hạn mật khẩu, khóa/cert hoặc credential WebAuthn.
-- **Authenticator** là phương tiện giúp tạo ra bằng chứng xác thực hoặc kiểm soát credential: khóa bảo mật, ứng dụng xác thực, thiết bị chứa passkey, v.v.
-- **Principal** là biểu diễn danh tính sau khi yêu cầu đã được kiểm tra bởi thành phần tin cậy; principal **không phải mật khẩu**, OTP hoặc private key.
+- **Credential** is data/evidence used in authentication under a defined mechanism, such as a password, key/certificate, or WebAuthn credential.
+- **Authenticator** is the means that produces authentication evidence or controls a credential: security key, authenticator app, device holding a passkey, etc.
+- **Principal** is the identity representation after a request has been verified by a trusted component; a principal is **not a password**, OTP, or private key.
 
-Khi người dùng đổi mật khẩu, thêm passkey hay chuyển thiết bị, danh tính ứng dụng thường vẫn có thể là cùng một principal/account. Ngược lại, việc có được credential bị đánh cắp không biến kẻ tấn công thành chủ tài khoản ngoài đời: hệ thống có thể **nhận lầm** kẻ tấn công là principal của nạn nhân, và đó là thất bại của bước xác thực.
+When a user changes a password, adds a passkey, or switches devices, the application identity can usually remain the same principal/account. Conversely, obtaining stolen credentials does not make an attacker the real-world account owner: the system may **mistake** the attacker for the victim's principal, which is an authentication failure.
 
-### 3.3. Principal, role và permission không đồng nghĩa
+### 3.3. Principal, role, and permission are not synonymous
 
-Principal trả lời **“ai?”**; role và permission giúp trả lời **“được làm gì?”**:
+Principal answers **"who?"**; role and permission help answer **"what can they do?"**:
 
 ~~~text
 principal = (issuer="https://idp.example", subject="u-7d4")
-role trong tenant T1 = EDITOR
-quyền khả dụng = document:read, document:update
-quy tắc đối tượng = chỉ sửa tài liệu có quyền chỉnh sửa tại tenant T1
+role in tenant T1 = EDITOR
+available permissions = document:read, document:update
+object rule = only edit documents with edit permission in tenant T1
 ~~~
 
-Không nên nhét “ADMIN” hoặc email vào vị trí định danh duy nhất của principal. Vai trò có thể thay đổi, trùng nhau ở nhiều tenant hoặc bị thu hồi. Quyết định phân quyền phải xét hành động, tài nguyên và ngữ cảnh bên cạnh danh tính đã xác thực.
+Do not put `"ADMIN"` or an email address in the slot for a principal's unique identifier. Roles can change, overlap across tenants, or be revoked. Authorization decisions must consider action, resource, and context alongside the authenticated identity.
 
-## 4. Một subject có thể có nhiều principal — tùy hệ thống
+## 4. One subject can have multiple principals — depending on the system
 
-Một người có thể dùng nhiều danh tính:
+One person may use multiple identities:
 
-- Danh tính doanh nghiệp để truy cập ứng dụng nội bộ.
-- Danh tính cá nhân để mua hàng.
-- Danh tính cộng tác viên tại tổ chức khác.
+- Corporate identity to access internal applications.
+- Personal identity for shopping.
+- Collaborator identity at another organization.
 
-Các danh tính đó **không mặc nhiên liên kết** chỉ vì cùng một con người. Một tiến trình cũng có thể chạy bằng tài khoản hệ điều hành, sử dụng workload identity để gọi dịch vụ và mang theo thông tin người dùng đang được phục vụ. Mỗi danh tính thuộc một **miền tin cậy** và có mục đích khác nhau.
+Those identities are **not automatically linked** merely because they belong to the same human. A process can also run under an OS account, use a workload identity to call a service, and carry info about the end user being served. Each identity belongs to a **trust domain** and serves a distinct purpose.
 
-### Khi đọc tài liệu Java, OIDC hay Spring Security
+### Reading Java, OIDC, or Spring Security documentation
 
-| Ngữ cảnh | Cách dùng thuật ngữ |
+| Context | Terminology usage |
 |---|---|
-| **Mô hình kiểm soát truy cập** | Subject thường là thực thể thực hiện yêu cầu; chính sách đánh giá subject, action, resource và environment |
-| **OIDC** | Claim **sub** là định danh của subject mà issuer phát biểu; cặp **iss + sub** xác định subject trong không gian định danh phù hợp |
-| **JWT** | Claim **sub** chỉ là một trường định danh tùy ngữ cảnh token; cần xác minh toàn bộ token và hiểu token được phát hành cho mục đích gì |
-| **Java** — `java.security.Principal` | Một interface biểu diễn một định danh; `getName()` trả tên của principal |
-| **JAAS** — `javax.security.auth.Subject` | `Subject` có thể tập hợp **nhiều Principal**, public credentials và private credentials thuộc cùng subject |
-| **Spring Security** | `Authentication.getPrincipal()` cung cấp principal theo cơ chế xác thực đang dùng, có thể là `UserDetails`, `Jwt`, tên định danh hoặc một đối tượng tùy biến |
+| **Access control models** | Subject is usually the entity making the request; policy evaluates subject, action, resource, and environment |
+| **OIDC** | Claim **`sub`** is the subject identifier asserted by the issuer; the pair **`iss + sub`** identifies the subject in the appropriate namespace |
+| **JWT** | Claim **`sub`** is just an identifier field depending on token context; the whole token must be verified and its intended purpose understood |
+| **Java** — `java.security.Principal` | An interface representing an identity; `getName()` returns the principal's name |
+| **JAAS** — `javax.security.auth.Subject` | `Subject` can aggregate **multiple Principals**, public credentials, and private credentials belonging to the same subject |
+| **Spring Security** | `Authentication.getPrincipal()` provides the principal according to the active authentication mechanism, such as `UserDetails`, `Jwt`, an identifier name, or a custom object |
 
-Vì vậy không nên diễn giải cứng nhắc rằng “subject luôn là một con người còn principal luôn là username”. Cả hai đều có thể biểu diễn workload hoặc danh tính không phải con người. Với JAAS, subject là một đối tượng chứa tập principal; với OIDC, **subject** thường được thấy ở dạng giá trị claim `sub`.
+Therefore, do not rigidly interpret "subject is always a human and principal is always a username." Both can represent workloads or non-human identities. In JAAS, a subject is an object containing a set of principals; in OIDC, **subject** usually appears as the value of the `sub` claim.
 
-## 5. Từ bằng chứng xác thực đến trusted principal
+## 5. From authentication evidence to a trusted principal
 
-Một principal chỉ nên được xem là **đáng tin trong request hiện tại** sau khi hệ thống hoàn tất các bước kiểm tra phù hợp. Xem ví dụ ứng dụng dùng OIDC:
+A principal should only be considered **trusted for the current request** after the system completes appropriate verification steps. Consider an application using OIDC:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant IdP as Identity Provider
-    participant App as Ứng dụng / API
-    participant Account as Kho liên kết danh tính
-    participant Policy as Bộ kiểm tra quyền
+    participant App as Application / API
+    participant Account as Identity link store
+    participant Policy as Policy checker
 
-    User->>Browser: Yêu cầu đăng nhập
-    Browser->>IdP: Khởi động luồng đăng nhập
-    User->>IdP: Chứng minh danh tính bằng authenticator
-    IdP-->>Browser: Kết quả đăng nhập theo giao thức
-    Browser->>App: Hoàn tất luồng hoặc gửi access token
-    App->>App: Xác minh giao thức, token/phiên và các ràng buộc
-    App->>Account: Ánh xạ danh tính tin cậy (iss, sub)
-    Account-->>App: Principal/tài khoản ứng dụng tương ứng
+    User->>Browser: Request login
+    Browser->>IdP: Initiate login flow
+    User->>IdP: Prove identity with authenticator
+    IdP-->>Browser: Protocol login result
+    Browser->>App: Complete flow or send access token
+    App->>App: Verify protocol, token/session, and constraints
+    App->>Account: Map trusted identity (iss, sub)
+    Account-->>App: Corresponding application principal/account
     App->>Policy: Subject/principal + action + resource + context
-    Policy-->>App: PERMIT hoặc DENY
-    App-->>Browser: Kết quả theo quyết định quyền
+    Policy-->>App: PERMIT or DENY
+    App-->>Browser: Result per authorization decision
 ~~~
 
-Sơ đồ là mô hình khái niệm; ở các luồng OIDC thực tế còn có redirect, `state`, `nonce`, PKCE và những kiểm tra riêng theo loại client/luồng. Có ứng dụng xác thực tại server rồi tạo session cookie; có API đóng vai trò OAuth resource server và kiểm tra access token. Hai kiểu này tạo security context bằng cách khác nhau nhưng phải chung nguyên tắc: **không lấy danh tính được tin cậy trực tiếp từ dữ liệu do client tùy ý khai**.
+The diagram is a conceptual model; real OIDC flows also involve redirects, `state`, `nonce`, PKCE, and checks specific to client/flow type. Some applications authenticate on the server and create a session cookie; some APIs act as an OAuth resource server and validate access tokens. Both approaches build the security context differently, yet share the same rule: **never derive a trusted identity directly from arbitrary client-asserted data**.
 
-### Các bước quan trọng
+### Key steps
 
-1. **Thu nhận bằng chứng:** mật khẩu, passkey, MFA, chứng chỉ, phiên hoặc token đến từ luồng được thiết kế cụ thể.
-2. **Kiểm tra tính hợp lệ và nguồn tin:** xác minh credential/challenge, giao thức hoặc token; với token cần đánh giá chữ ký/thuật toán cho phép, issuer, audience, thời hạn, loại token và các ràng buộc cần thiết.
-3. **Xây dựng security context:** tạo hoặc lấy ra principal đã xác thực và thông tin đáng tin phục vụ request.
-4. **Ánh xạ vào mô hình ứng dụng:** tìm tài khoản nội bộ hoặc tạo tài khoản qua quy trình đã kiểm soát; kiểm tra trạng thái khóa, thành viên tổ chức, liên kết danh tính và các thuộc tính liên quan.
-5. **Kiểm tra authorization:** đánh giá principal cùng hành động, tài nguyên, tenant và chính sách; xác thực thành công **không đồng nghĩa** thao tác được phép.
+1. **Collect evidence:** password, passkey, MFA, certificate, session, or token arriving from a designed flow.
+2. **Validate authenticity and trust source:** verify credential/challenge, protocol, or token; for tokens, evaluate signature/allowed algorithms, issuer, audience, expiration, token type, and required constraints.
+3. **Build the security context:** construct or retrieve the authenticated principal and trusted information for the request.
+4. **Map to the application model:** look up the internal account or create one via a controlled flow; check lock state, organization membership, identity links, and relevant attributes.
+5. **Check authorization:** evaluate the principal together with action, resource, tenant, and policy; successful authentication **does not imply** the operation is permitted.
 
-Một username, email, userId, role hay tenantId gửi qua body, query, cookie tự tạo hoặc header không được xác minh chỉ là **dữ liệu đầu vào**, không phải principal đáng tin. Nếu có proxy/gateway truyền identity header, backend chỉ nên tin khi ranh giới mạng và cơ chế xác thực giữa các dịch vụ bảo đảm header do gateway đáng tin tạo ra và client không thể tự chèn/ghi đè.
+A username, email, userId, role, or tenantId sent via body, query, self-crafted cookie, or unverified header is merely **input data**, not a trusted principal. If a proxy/gateway forwards identity headers, the backend should trust them only when network boundaries and inter-service authentication guarantee that the gateway created the headers and clients cannot inject or overwrite them.
 
-## 6. Subject identifier trong OIDC, JWT và hệ thống nhiều IdP
+## 6. Subject identifiers in OIDC, JWT, and multi-IdP systems
 
-Trong OIDC, `sub` là định danh subject do issuer cung cấp. Nó thường được thiết kế để ổn định trong phạm vi issuer và không được gán lại cho chủ thể khác theo quy tắc của giao thức. Tuy nhiên, **không gian định danh phụ thuộc issuer**; hai IdP có thể phát cùng giá trị `sub` cho hai người khác nhau.
+In OIDC, `sub` is the subject identifier provided by the issuer. It is typically designed to be stable within the issuer's scope and not reassigned to another subject per protocol rules. However, **the identifier namespace depends on the issuer**; two IdPs may issue the same `sub` value for two different people.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -158,59 +158,59 @@ Ví dụ:
 }
 ~~~
 
-Nếu một token từ `https://login.partner-b.example` cũng có `sub = "user-0182"`, hai subject đó không nhất thiết là một. Do vậy, ứng dụng đa IdP thường xác định danh tính ngoài bằng khóa tổng hợp **(issuer, subject)** rồi ánh xạ vào accountId nội bộ:
+If a token from `https://login.partner-b.example` also has `sub = "user-0182"`, the two subjects are not necessarily the same. Therefore, multi-IdP applications typically identify external identities using the composite key **(issuer, subject)** and map it to an internal `accountId`:
 
 ~~~text
 external_identity_key = (verified_issuer, verified_subject)
 internal_account_id   = lookup_link(external_identity_key)
 ~~~
 
-Các lưu ý thực tế:
+Practical notes:
 
-- **Đọc `sub` trong payload chưa chứng minh token hợp lệ.** JWT có thể bị sửa nếu không xác minh chữ ký và các điều kiện của token. Không tự coi `sub` đáng tin chỉ vì có ba phần phân tách bằng dấu chấm.
-- **`iss`, `aud` và mục đích token quan trọng.** API phải kiểm tra access token đúng issuer, dành cho chính API, chưa hết hạn và đáp ứng các chính sách khác. **OIDC ID token** nhằm truyền thông tin xác thực đến client nhận token; không dùng nó thay access token để gọi API.
-- **`sub` không mặc nhiên là người thật.** Trong một số loại access token, subject có thể liên quan đến ứng dụng/tài khoản dịch vụ; phải hiểu cách issuer định nghĩa subject cho loại token đó.
-- **`sub` có thể là pairwise identifier.** Một IdP có thể cấp subject khác nhau theo nhóm ứng dụng (sector) để hạn chế khả năng theo dõi chéo; không giả định một người luôn có cùng `sub` ở mọi ứng dụng.
-- **Email không phải định danh an toàn để tự nối tài khoản.** Email có thể đổi, được tái sử dụng, chưa được xác minh hoặc xuất hiện trùng giữa các nguồn. `email_verified` giúp hiểu một thuộc tính email trong ngữ cảnh issuer, nhưng không tự chứng minh hai danh tính ở hai issuer là cùng một chủ thể.
-- **Định danh từ IdP và accountId nội bộ là hai khóa khác nhau.** Thiết kế rõ việc liên kết, hủy liên kết, thay IdP, chuyển tenant và khôi phục tài khoản, thay vì ngầm giả định chúng là một.
+- **Reading `sub` from the payload does not prove the token is valid.** A JWT can be forged if its signature and token constraints are not verified. Do not trust `sub` simply because there are three dot-separated segments.
+- **`iss`, `aud`, and token purpose matter.** An API must verify that an access token came from the right issuer, is intended for that API, has not expired, and satisfies other policies. An **OIDC ID token** conveys authentication information to the receiving client; do not use it in place of an access token to call APIs.
+- **`sub` does not automatically represent a human.** In some types of access tokens, the subject may refer to an application/service account; understand how the issuer defines `sub` for that token type.
+- **`sub` may be a pairwise identifier.** An IdP may issue different subjects per application group (sector) to limit cross-app tracking; do not assume one person always has the same `sub` across all applications.
+- **Email is not a safe identifier for auto-merging accounts.** Emails can change, be recycled, be unverified, or collide across sources. `email_verified` clarifies an email attribute within the issuer's context, but does not prove two identities at two issuers belong to the same subject.
+- **IdP identifier and internal `accountId` are two separate keys.** Design linking, unlinking, IdP changes, tenant transfers, and account recovery explicitly rather than assuming they are identical.
 
-Một cách lưu liên kết danh tính:
+One way to store identity links:
 
 | issuer | subject | account_id | verified_at |
 |---|---|---|---|
-| `https://login.company-a.example` | `user-0182` | `A-104` | Thời điểm liên kết đã kiểm tra |
-| `https://login.partner-b.example` | `p-667` | `A-104` | Thời điểm liên kết đã kiểm tra |
+| `https://login.company-a.example` | `user-0182` | `A-104` | Timestamp when link was verified |
+| `https://login.partner-b.example` | `p-667` | `A-104` | Timestamp when link was verified |
 
-Trong cơ sở dữ liệu thực, cần ràng buộc duy nhất trên cặp **(issuer, subject)** và xây dựng quy trình quản lý thay đổi liên kết; bảng này chỉ minh họa mô hình dữ liệu.
+In a real database, enforce a unique constraint on **(issuer, subject)** and build a workflow to manage link changes; this table only illustrates the data model.
 
-## 7. Phân biệt subject, actor và người được đại diện
+## 7. Distinguishing subject, actor, and represented party
 
-Trong hệ thống phân tán, câu “ai gọi API?” có thể có **nhiều tầng danh tính**:
+In distributed systems, the question "who is calling the API?" may involve **multiple identity layers**:
 
-1. **Người dùng cuối:** An yêu cầu tạo báo cáo trong ứng dụng web.
-2. **Ứng dụng khách:** Frontend hoặc backend của ứng dụng gửi request.
-3. **Workload/service:** Dịch vụ báo cáo gọi dịch vụ lưu trữ bằng danh tính máy của chính nó.
-4. **Chủ thể được ủy quyền:** Một dịch vụ thực hiện tác vụ *on behalf of* An với phạm vi đã được cấp.
+1. **End user:** An requests report generation in the web app.
+2. **Client application:** The app's frontend or backend sends the request.
+3. **Workload/service:** The reporting service calls the storage service using its own machine identity.
+4. **Delegated subject:** A service executes a task *on behalf of* An within granted scopes.
 
-| Tình huống | Danh tính cần phân biệt | Rủi ro nếu nhầm |
+| Scenario | Identities to distinguish | Risk if conflated |
 |---|---|---|
-| An gọi API trực tiếp bằng phiên | Principal đại diện An | Dùng principal sai tài khoản, truy cập dữ liệu không thuộc An |
-| Worker chạy tác vụ định kỳ không có người dùng trực tiếp | Service principal của worker | Gán nhầm quyền người dùng hoặc cho phép tác vụ không có quy tắc riêng |
-| Dịch vụ báo cáo gọi dịch vụ tài liệu thay An | Service principal **và** ngữ cảnh ủy quyền của An, nếu giao thức/chính sách yêu cầu | **Confused deputy**: dịch vụ có quyền rộng làm thay việc An không được phép |
-| Nhân viên hỗ trợ được quyền truy cập hỗ trợ khách hàng | Danh tính nhân viên, khách hàng bị tác động và lý do/phiên hỗ trợ | Không thể truy vết ai thực hiện hành động; cấp quyền vượt phạm vi hỗ trợ |
-| Admin chọn thao tác “xem dưới góc người dùng” | Actor gốc là admin, subject đích là người dùng được mô phỏng | Nhật ký ghi nhầm người dùng là tác nhân thực sự |
+| An calls API directly with a session | Principal representing An | Using wrong account principal, accessing data not belonging to An |
+| Worker runs scheduled task without a direct user | Worker's service principal | Wrongly assigning user privileges or running tasks without dedicated rules |
+| Reporting service calls document service on An's behalf | Service principal **and** An's delegation context, if protocol/policy requires | **Confused deputy**: broad-privilege service performs actions An is not permitted to take |
+| Support staff granted access to assist a customer | Staff identity, affected customer, and support reason/session | Cannot trace who performed the action; granting access beyond support scope |
+| Admin chooses "view as user" | Original actor is admin, target subject is impersonated user | Audit logs mistakenly record the user as the actual actor |
 
-Không được thay nguyên principal của dịch vụ bằng một header `X-User-Id` do caller tự gửi rồi coi đó là quyền của người dùng. Với ủy quyền giữa các dịch vụ, hệ thống cần cơ chế được xác minh để chuyển thông tin người dùng, phạm vi được ủy quyền và danh tính dịch vụ thực hiện; việc truyền tiếp access token, dùng token exchange hoặc cơ chế delegation nào phải phù hợp thiết kế và phạm vi tin cậy.
+Do not replace the service's principal with a caller-supplied `X-User-Id` header and treat it as user authority. For inter-service delegation, the system needs a verified mechanism to propagate user identity, delegated scopes, and the executing service identity; whether to pass access tokens, use token exchange, or adopt another delegation pattern must match the architecture and trust boundaries.
 
-**Audit log nên phân biệt:** actor thực hiện, chủ thể/khách hàng được tác động, danh tính service, hành động, tài nguyên, tenant, kết quả và correlation ID. Tránh ghi mật khẩu, private key, access token hoặc session secret vào log.
+**Audit logs should distinguish:** acting actor, affected subject/customer, service identity, action, resource, tenant, outcome, and correlation ID. Avoid logging passwords, private keys, access tokens, or session secrets.
 
-## 8. Ví dụ Java và Spring Security: dùng principal từ security context
+## 8. Java and Spring Security example: using principal from security context
 
-Giả sử API đọc tài liệu được bảo vệ bằng **JWT access token** từ một IdP đã được cấu hình tin cậy. Ví dụ Spring Security sau minh họa cách lấy principal đã được xác minh. Các lớp `DocumentService`, `DocumentView` và `ExternalIdentity` là lớp minh họa của ứng dụng.
+Suppose a document-reading API is protected by a **JWT access token** from a configured trusted IdP. The following Spring Security example illustrates retrieving the verified principal. `DocumentService`, `DocumentView`, and `ExternalIdentity` are illustrative application classes.
 
 ~~~java
-// Cấu hình minh họa: ứng dụng đóng vai OAuth2 Resource Server.
-// Cần cấu hình issuer, bộ xác minh JWT và audience phù hợp với API.
+// Illustrative configuration: application acts as an OAuth2 Resource Server.
+// Must configure issuer, JWT decoder/verifier, and audience appropriate for the API.
 @Bean
 SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
     return http
@@ -236,8 +236,8 @@ class DocumentController {
     DocumentView read(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable UUID id) {
-        // Spring Security đã xác minh token theo Resource Server config.
-        // Bảo đảm config chấp nhận đúng issuer và audience dành cho API.
+        // Spring Security has verified the token per Resource Server config.
+        // Ensure config accepts the right issuer and audience intended for this API.
         ExternalIdentity identity = new ExternalIdentity(
             jwt.getIssuer().toString(),
             jwt.getSubject()
@@ -247,20 +247,20 @@ class DocumentController {
 }
 ~~~
 
-Phần quan trọng ở tầng dịch vụ (mã giả Java):
+Key logic in the service layer (Java pseudocode):
 
 ~~~java
 DocumentView readAs(ExternalIdentity identity, UUID documentId) {
-    // 1. Tra danh tính bên ngoài đã được xác minh.
+    // 1. Look up the verified external identity.
     Account account = accounts.findByExternalIdentity(
         identity.issuer(), identity.subject()
     ).orElseThrow(AccessDeniedException::new);
 
-    // 2. Chỉ tìm tài nguyên thuộc phạm vi tenant có hiệu lực của account.
+    // 2. Locate resource only within the account's active tenant scope.
     Document document = documents.findById(documentId)
         .orElseThrow(ResourceNotFoundException::new);
 
-    // 3. Quyết định quyền cho hành động và đối tượng cụ thể.
+    // 3. Decide permission for the specific action and object.
     if (!policy.canRead(account, document)) {
         throw new AccessDeniedException("Access denied");
     }
@@ -268,108 +268,108 @@ DocumentView readAs(ExternalIdentity identity, UUID documentId) {
 }
 ~~~
 
-Ví dụ không định nghĩa toàn bộ model, dependency và exception; mục tiêu là cho thấy ranh giới trách nhiệm. `Account` phải có trạng thái và tư cách thành viên tenant hợp lệ; `policy.canRead` phải xét cả tenant và quan hệ với tài liệu. Với truy vấn danh sách, nên lọc theo quyền ngay từ tầng dữ liệu để tránh lộ bản ghi. Khi cần che giấu sự tồn tại tài nguyên, chính sách có thể dùng phản hồi 404 thay 403 một cách nhất quán.
+The example omits full models, dependencies, and exceptions; the goal is to show responsibility boundaries. `Account` must have valid status and tenant membership; `policy.canRead` must evaluate both tenant and relationship to the document. For list queries, filter by permissions at the data layer to avoid leaking records. When hiding resource existence, policy may consistently return 404 instead of 403.
 
-**Tại sao mã này không nhận `userId` từ URL hoặc body?** Vì client không có quyền chọn mình là ai; backend rút danh tính từ security context đã xác minh. `jwt.getSubject()` chỉ an toàn trong bối cảnh pipeline xác thực đúng. Nếu tự đọc payload bằng Base64 hoặc `JWT.decode(...)` mà chưa verify, `sub` là dữ liệu chưa đáng tin.
+**Why doesn't this code accept `userId` from the URL or body?** Because the client has no authority to choose who it is; the backend extracts the identity from the verified security context. `jwt.getSubject()` is safe only within a properly configured verification pipeline. Decoding a payload manually via Base64 or `JWT.decode(...)` without verification leaves `sub` untrusted.
 
-### Lưu ý riêng về Java `Principal` và JAAS `Subject`
+### Specific note on Java `Principal` and JAAS `Subject`
 
 ~~~java
-// API Java SE: một Principal biểu diễn một định danh.
+// Java SE API: a Principal represents an identifier.
 Principal principal = () -> "account:A-104";
 String principalName = principal.getName();
 
-// API JAAS: một Subject có thể chứa nhiều principal.
+// JAAS API: a Subject can hold multiple principals.
 Subject subject = new Subject();
 subject.getPrincipals().add(principal);
 ~~~
 
-Đoạn này chỉ mô tả cách các kiểu dữ liệu liên hệ với nhau. **Tự tạo `Principal` hoặc `Subject` không tương đương xác thực thành công**; một đối tượng Java được khởi tạo thủ công chưa có bằng chứng nào được kiểm chứng. Việc thiết lập security context tin cậy phải do cơ chế xác thực phù hợp chịu trách nhiệm.
+This snippet only illustrates how the types relate. **Constructing a `Principal` or `Subject` directly is not equivalent to successful authentication**; a manually instantiated Java object carries no verified evidence. Establishing a trusted security context must be handled by the appropriate authentication mechanism.
 
-## 9. Subject và principal qua vòng đời danh tính
+## 9. Subject and principal across the identity lifecycle
 
-Hai thuật ngữ tiếp tục hữu ích sau khi đăng nhập:
+Both terms remain useful after login:
 
-| Giai đoạn | Vấn đề danh tính cần giải quyết |
+| Stage | Identity problem to solve |
 |---|---|
-| **Đăng ký và cấp tài khoản** | Xác định account/subject trong ứng dụng; phân biệt tạo tài khoản với thẩm định danh tính con người ngoài đời |
-| **Đăng nhập bằng mật khẩu, MFA, passkey hoặc chứng chỉ** | Chứng minh quyền kiểm soát authenticator/credential gắn với danh tính mong đợi; chống phishing, guessing và replay |
-| **Cấp phiên/token** | Gắn những yêu cầu sau với principal đã xác thực, kiểm tra hiệu lực, ràng buộc và giới hạn phiên/token |
-| **Đăng nhập liên kết / federation** | Ánh xạ subject do IdP phát hành vào account nội bộ theo chính sách, tránh nhầm issuer và chủ thể |
-| **Liên kết và hủy liên kết danh tính** | Xác minh quyền kiểm soát trước khi thay quan hệ giữa external identity và account; ngăn account takeover |
-| **Phân quyền / chuyển tenant** | Kiểm tra principal tại tenant đang hoạt động cùng chính sách, đối tượng và hành động hiện tại |
-| **Khôi phục tài khoản** | Kiểm tra lại quyền kiểm soát danh tính bằng quy trình đủ tin cậy; ngăn khôi phục sai vào account của người khác |
-| **Thu hồi / khóa tài khoản** | Quy định khi nào security context, phiên và token đã cấp không còn được chấp nhận |
+| **Registration and provisioning** | Establish account/subject in the application; distinguish account creation from real-world human proofing |
+| **Login via password, MFA, passkey, or certificate** | Prove control of the authenticator/credential bound to the expected identity; defend against phishing, guessing, and replay |
+| **Issuing sessions/tokens** | Bind subsequent requests to the authenticated principal; check validity, bindings, and session/token limits |
+| **Federated login / federation** | Map IdP-issued subject to internal account by policy, avoiding issuer and subject confusion |
+| **Identity linking and unlinking** | Verify control before modifying the relationship between external identity and account; prevent account takeover |
+| **Authorization / tenant switching** | Evaluate principal in the active tenant against current policy, object, and action |
+| **Account recovery** | Re-verify identity control through a sufficiently trusted workflow; prevent wrongful recovery into someone else's account |
+| **Revocation / account locking** | Define when issued security contexts, sessions, and tokens cease to be accepted |
 
-Ví dụ, đổi phương thức đăng nhập từ mật khẩu sang passkey **không cần đổi accountId**. Nhưng nếu liên kết tài khoản sai, kẻ tấn công có thể thêm cách đăng nhập của họ vào một account hợp lệ và tiếp tục đăng nhập dù người dùng thật đã đổi mật khẩu. Vì vậy cơ chế account linking và recovery phải kiểm tra **chủ thể đang thao tác** và quy trình chứng minh quyền kiểm soát phù hợp.
+For example, switching login methods from password to passkey **does not require changing `accountId`**. However, if account linking is flawed, an attacker could attach their own login method to a legitimate account and continue logging in even after the real user changes their password. Therefore, account linking and recovery mechanisms must verify the **acting subject** and enforce proper proof of control.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Cách làm sai | Hậu quả | Thiết kế đúng |
+| Bad practice | Consequence | Proper design |
 |---|---|---|
-| Gán principal từ `X-User-Id` hoặc `userId` trong body do client gửi | Giả mạo danh tính, truy cập ngang tài khoản | Lấy principal từ security context sau xác thực; kiểm tra dữ liệu do client gửi theo chính sách |
-| Dùng email làm khóa duy nhất giữa mọi IdP | Nhầm/hợp nhất sai account, chiếm tài khoản qua email bị tái sử dụng | Dùng `(verified issuer, subject)` và quy trình linking có xác minh |
-| Đọc JWT `sub` nhưng không xác minh token | Tin vào subject tùy ý do kẻ tấn công viết | Xác minh token và mục đích sử dụng theo cấu hình tin cậy |
-| Xem service principal là bằng chứng người dùng cuối đã đồng ý | Dịch vụ trở thành tác nhân có quyền rộng làm thay người dùng | Quản lý riêng service identity, user identity và delegation |
-| Xem `role = ADMIN` là một loại danh tính | Role thay đổi có thể gây lẫn quyền và lỗi multi-tenant | Tách định danh chủ thể khỏi các thuộc tính quyền |
-| Chỉ check `isAuthenticated()` rồi cho sửa mọi tài nguyên | Broken Object Level Authorization/IDOR | Kiểm tra authorization tại mỗi hành động và đối tượng |
-| Dùng display name/email để ghi audit | Khó truy vết khi trùng tên, đổi tên hoặc chuyển IdP | Ghi định danh ổn định có namespace, actor, resource, thời gian và kết quả |
-| Tin mọi thông tin identity header từ reverse proxy | Header spoofing và leo thang quyền | Xác định rõ trusted proxy, xóa/ghi đè header không đáng tin và bảo vệ kết nối nội bộ |
-| Cache role/quyền suốt đời session bất kể thay đổi | Người bị thu hồi quyền vẫn có thể thao tác | Thiết kế cách làm mới quyết định quyền và chiến lược thu hồi phù hợp |
+| Setting principal from client-sent `X-User-Id` or body `userId` | Identity spoofing, horizontal account access | Obtain principal from security context after authentication; validate client input against policy |
+| Using email as unique key across all IdPs | Wrong account matching/merging, account takeover via recycled email | Use `(verified issuer, subject)` and a verified linking flow |
+| Reading JWT `sub` without verifying the token | Trusting an arbitrary subject crafted by an attacker | Verify token signature, claims, and intended use against trusted config |
+| Treating a service principal as proof of end-user consent | Service becomes a broad-privilege agent acting improperly for users | Separately manage service identity, user identity, and delegation |
+| Treating `role = ADMIN` as an identity type | Role changes cause permission confusion and multi-tenant bugs | Separate subject identity from authorization attributes |
+| Checking only `isAuthenticated()` and allowing edits on any resource | Broken Object Level Authorization / IDOR | Check authorization per action and target object |
+| Using display name/email in audit logs | Hard to trace on name collisions, renames, or IdP changes | Log stable namespaced identifier, actor, resource, timestamp, and outcome |
+| Trusting all identity headers from a reverse proxy | Header spoofing and privilege escalation | Explicitly define trusted proxies, strip/overwrite untrusted headers, and secure internal links |
+| Caching roles/permissions for the entire session regardless of changes | Revoked users can still operate | Design permission refresh and appropriate revocation strategies |
 
-Đăng nhập bằng **MFA hay passkey chống phishing** có thể tăng độ tin cậy của kết quả AuthN, nhưng **không làm biến mất lỗi AuthZ hoặc lỗi liên kết danh tính**. Tương tự, token ký số đúng vẫn có thể bị sử dụng sai nếu bỏ qua audience, tenant, quyền cấp đối tượng hoặc sự khác nhau giữa client và người dùng cuối.
+Logging in with **MFA or phishing-resistant passkeys** increases confidence in the AuthN result, yet **does not eliminate AuthZ flaws or identity-linking bugs**. Likewise, a validly signed token can still be misused if audience, tenant, object-level permissions, or client-vs-end-user distinctions are ignored.
 
-## 11. Ma trận kiểm thử identity → principal → quyền
+## 11. Test matrix: identity → principal → authorization
 
-Giả sử tài liệu D-1 thuộc account A-104 trong tenant T1; tài liệu D-2 thuộc account B-205 trong tenant T2. Mục tiêu là kiểm tra cả danh tính được chọn và phạm vi truy cập:
+Suppose document D-1 belongs to account A-104 in tenant T1; document D-2 belongs to account B-205 in tenant T2. The goal is to verify both the resolved identity and access scope:
 
-| Kiểm thử | Principal/bằng chứng | Kết quả mong đợi |
+| Test case | Principal/evidence | Expected result |
 |---|---|---|
-| Đăng nhập hợp lệ, truy cập D-1 | Subject đã xác minh, ánh xạ A-104, có quyền read ở T1 | Cho phép đọc những trường được cấp quyền |
-| Cùng người dùng đổi URL sang D-2 | Vẫn là A-104, không có quyền với T2 | Từ chối; không lộ dữ liệu T2 |
-| Client gửi `userId=B-205` để đọc D-2 | Principal thật vẫn là A-104 | Không chuyển danh tính theo tham số tự khai |
-| JWT có `sub` đúng nhưng sai `iss` | Không có identity tin cậy từ issuer được chấp nhận | Từ chối token hoặc từ chối ánh xạ tùy cấu hình |
-| JWT được ký nhưng `aud` dành cho API khác | Token không dành cho API hiện tại | Từ chối xác thực |
-| Hai IdP cùng phát `sub="42"` | Hai khóa `(iss, sub)` khác nhau | Không tự hợp nhất hai tài khoản |
-| Worker có service token hợp lệ nhưng không có ủy quyền của An | Danh tính service, không có quyền đại diện An | Từ chối thao tác phụ thuộc quyền của An |
-| Nhân viên bị xóa khỏi tenant T1 sau khi đăng nhập | Principal vẫn có thể nhận diện nhân viên | Quyền tenant mới phải có hiệu lực theo chiến lược thu hồi |
-| Người dùng khôi phục tài khoản | Bằng chứng recovery đạt/chưa đạt yêu cầu | Chỉ gắn lại authenticator cho đúng account sau xác minh |
+| Valid login, access D-1 | Verified subject mapped to A-104, has read permission in T1 | Allow reading authorized fields |
+| Same user changes URL to D-2 | Still A-104, has no permission in T2 | Deny; do not leak T2 data |
+| Client sends `userId=B-205` to read D-2 | True principal remains A-104 | Do not switch identity based on self-asserted parameter |
+| JWT has valid `sub` but wrong `iss` | No trusted identity from accepted issuer | Reject token or reject mapping per configuration |
+| Signed JWT has `aud` meant for another API | Token is not intended for current API | Reject authentication |
+| Two IdPs both issue `sub="42"` | Two distinct `(iss, sub)` keys | Do not auto-merge the two accounts |
+| Worker has valid service token without An's delegation | Service identity, no authority to act for An | Deny operation requiring An's permissions |
+| Employee removed from tenant T1 after login | Principal may still identify the employee | Updated tenant permissions take effect per revocation strategy |
+| User recovers account | Recovery evidence meets/fails requirements | Re-bind authenticator only to the right account after verification |
 
-Khi triển khai test tự động, đo cả **response** lẫn **tác động thực tế**: database có bị sửa không, export có chứa dữ liệu tenant khác không, log có ghi đúng actor không và token/credential có bị lộ không.
+When implementing automated tests, assert both **HTTP responses** and **actual side effects**: was the database modified, did an export contain another tenant's data, did audit logs record the true actor, and were tokens/credentials leaked?
 
-## 12. Bài tập tình huống
+## 12. Scenario exercise
 
-Một công ty triển khai nền tảng đa tenant. API nhận:
+A company runs a multi-tenant platform. An API receives:
 
 ~~~http
 GET /api/tenants/T2/reports/R-50
-Authorization: Bearer <access-token-của-An>
+Authorization: Bearer <An's-access-token>
 X-User-Id: admin
 ~~~
 
-Token hợp lệ, xác thực được principal của An; An là thành viên tenant T1. Trong khi đó, R-50 thuộc tenant T2. Backend đang lấy `X-User-Id` làm actor để tra quyền và bỏ qua thông tin tenant thực tế.
+The token is valid and authenticates An's principal; An is a member of tenant T1. Meanwhile, R-50 belongs to tenant T2. The backend currently uses `X-User-Id` as the actor for permission lookup and ignores the actual tenant information.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Subject/actor thật của request là ai? Principal nào phải được sử dụng?
-2. Vì sao `X-User-Id: admin` không thể dùng làm căn cứ xác thực?
-3. Tại sao access token hợp lệ chưa đủ để trả R-50?
-4. Cần kiểm tra những điều kiện nào trước khi trả báo cáo?
+1. Who is the real subject/actor of the request? Which principal must be used?
+2. Why cannot `X-User-Id: admin` be used as authentication evidence?
+3. Why is a valid access token not enough to return R-50?
+4. What conditions must be checked before returning the report?
 
-**Gợi ý lời giải:**
+**Suggested answers:**
 
-1. Actor trong ngữ cảnh người dùng là An; API phải lấy principal do lớp xác thực tạo ra từ token đã được xác minh. Nếu có thêm service trung gian, cần phân biệt service actor và user được đại diện.
-2. Header do client kiểm soát là dữ liệu chưa đáng tin. Kẻ tấn công có thể thay thành bất kỳ tên nào; không được dùng nó để thay đổi principal.
-3. Token hợp lệ chỉ giúp xác lập danh tính/ngữ cảnh xác thực và phạm vi token. AuthZ vẫn phải xét quyền của An đối với tenant T2 và báo cáo R-50.
-4. Kiểm tra token đúng issuer/audience/thời hạn; ánh xạ danh tính đúng account; tư cách thành viên tenant T2; quyền report:read; quan hệ với R-50; trạng thái báo cáo và các điều kiện nghiệp vụ khác. Thiếu một điều kiện cần thiết thì từ chối.
+1. In the user context, the actor is An; the API must take the principal created by the authentication layer from the verified token. If an intermediate service is involved, distinguish the service actor from the represented user.
+2. Client-controlled headers are untrusted input. An attacker can change them to any name; they must never alter the principal.
+3. A valid token only establishes identity/authentication context and token scope. AuthZ must still evaluate An's permissions on tenant T2 and report R-50.
+4. Verify token issuer/audience/expiration; map identity to the right account; verify membership in tenant T2; check `report:read` permission; check relationship to R-50; verify report status and other business conditions. Deny if any required condition fails.
 
-## 13. Ghi nhớ trọng tâm
+## 13. Key takeaways
 
-- **Subject** là thực thể được nói đến hoặc đang hành động trong ngữ cảnh; **principal** là biểu diễn danh tính được thành phần bảo mật sử dụng. Ý nghĩa chính xác phụ thuộc mô hình, giao thức và framework.
-- **Principal khác credential và quyền.** Mật khẩu, MFA, passkey, chứng chỉ giúp xác thực; role và permission giúp quyết định hành động được phép.
-- **Không mặc định đồng nhất con người, account, external identity và principal.** Một con người có thể có nhiều danh tính, một account có thể liên kết nhiều IdP, còn service cũng có principal riêng.
-- **OIDC/JWT `sub` phải được hiểu cùng issuer và ngữ cảnh token.** Chỉ tin claim sau khi giao thức/token được xác minh; không dùng email để tự hợp nhất danh tính.
-- **Mọi kiểm tra quyền dùng principal từ nguồn tin cậy**, sau đó áp dụng chính sách cho hành động, đối tượng và tenant cụ thể. Header hoặc ID do client tự khai không tạo ra danh tính đáng tin.
-- **Khi có hệ thống trung gian hoặc ủy quyền**, phân biệt actor thực hiện với người được đại diện để tránh confused deputy và để nhật ký có khả năng truy vết.
+- **Subject** is the entity referenced or acting in a context; **principal** is the identity representation used by security components. Exact semantics depend on the model, protocol, and framework.
+- **Principals are distinct from credentials and permissions.** Passwords, MFA, passkeys, and certificates establish authentication; roles and permissions govern allowed actions.
+- **Do not assume human, account, external identity, and principal are identical.** One person can have multiple identities, one account can link multiple IdPs, and services have their own principals.
+- **OIDC/JWT `sub` must be interpreted alongside issuer and token context.** Trust claims only after protocol/token verification; never use email to auto-merge identities.
+- **All permission checks use a principal from a trusted source**, then apply policy for the specific action, object, and tenant. Client-asserted headers or IDs never create a trusted identity.
+- **When intermediaries or delegation exist**, distinguish the executing actor from the represented party to prevent confused deputy flaws and preserve traceable audit logs.
 
-Nắm chắc subject và principal giúp thiết kế đúng ranh giới tin cậy xuyên suốt đăng nhập, duy trì phiên, dùng token, liên kết danh tính và khôi phục tài khoản; đồng thời tránh việc một cơ chế xác thực mạnh bị vô hiệu hóa bởi ánh xạ danh tính hoặc phân quyền sai.
+Mastering subject and principal establishes sound trust boundaries across login, session management, token usage, identity linking, and account recovery—and prevents strong authentication mechanisms from being undermined by broken identity mapping or authorization.

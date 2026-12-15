@@ -1,200 +1,200 @@
-# Random token
+# Random Token
 
-## 1. Random token là gì?
+## 1. What Is a Random Token?
 
-**Random token (mã thông báo ngẫu nhiên)** là một giá trị được tạo từ nguồn ngẫu nhiên đủ mạnh để người không có quyền **không thể dự đoán hoặc đoán trúng một cách khả thi**. Trong nhiều hệ thống, token hoạt động như một **bearer credential**: ai sở hữu token hợp lệ có thể thực hiện một thao tác hoặc truy cập một tài nguyên trong phạm vi mà token được cấp.
+A **random token** is a value generated from a sufficiently strong random source so that unauthorized parties **cannot feasibly predict or guess it**. In many systems, a token acts as a **bearer credential**: anyone holding a valid token can perform an action or access a resource within the scope granted to that token.
 
-Một số ví dụ quen thuộc:
+Common examples:
 
-- **Session token:** đại diện một phiên đã xác thực; trình duyệt gửi lại để chứng minh quyền truy cập phiên.
-- **Password-reset token:** cho phép đặt lại mật khẩu trong thời gian ngắn, thường chỉ được sử dụng một lần.
-- **Email-verification token:** chứng minh người dùng kiểm soát địa chỉ email nhận được liên kết xác minh.
-- **API key dạng opaque:** cho ứng dụng hoặc tích hợp bên ngoài truy cập một tập API được cho phép.
-- **Refresh token hoặc authorization code dạng opaque:** tham gia luồng cấp lại hoặc trao đổi quyền truy cập, với các ràng buộc riêng của giao thức.
-- **CSRF token, OAuth state hoặc nonce:** ràng buộc một request với phiên/luồng đã bắt đầu, hạn chế một số kiểu giả mạo hoặc phát lại.
+- **Session token:** represents an authenticated session; the browser sends it back to prove session access rights.
+- **Password-reset token:** permits resetting a password within a short window, normally usable only once.
+- **Email-verification token:** proves the user controls the email address that received the verification link.
+- **Opaque API key:** grants an external application or integration access to an allowed set of APIs.
+- **Opaque refresh token or authorization code:** participates in access re-issuance or exchange flows with protocol-specific constraints.
+- **CSRF token, OAuth state, or nonce:** binds a request to an initiated session/flow, mitigating certain classes of forgery or replay.
 
-**“Ngẫu nhiên” không đủ nếu token bị lộ, không có thời hạn, không gắn với đúng mục đích hoặc có quyền quá rộng.** Việc bảo vệ token cần đi cùng tạo bằng nguồn mật mã, phân phối an toàn, lưu trữ có kiểm soát, kiểm tra phạm vi/quyền, xoay vòng, thu hồi và kiểm toán.
+**"Random" is not enough if a token is leaked, lacks an expiration, is not bound to the right purpose, or has overly broad permissions.** Protecting tokens requires combining cryptographic generation, secure delivery, controlled storage, scope/permission checks, rotation, revocation, and auditing.
 
-Bài học thuộc chương **Secure randomness** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Nó kết nối **CSPRNG**, mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption và toàn bộ vòng đời khóa từ tạo đến hủy. Token có thể là một bí mật truy cập, nhưng **không nên đồng nhất mọi token với khóa AES, DEK, KEK hoặc private signing key**.
+This lesson belongs to the **Secure randomness** chapter of module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. It connects **CSPRNGs**, symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, and the full key lifecycle from creation to destruction. A token can be an access secret, yet **not every token should be conflated with an AES key, DEK, KEK, or private signing key**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **độ dài biểu diễn** với **entropy thực** của random token.
-2. Sử dụng **`SecureRandom` trong Java** để tạo token mạnh và mã hóa bằng Base64url.
-3. Nhận diện token an toàn và không an toàn: `Random`, timestamp, UUID, chuỗi có thể suy đoán.
-4. Thiết kế lưu token dưới dạng hash, kiểm tra mục đích, thời hạn và **tiêu thụ một lần nguyên tử**.
-5. Phân biệt token opaque ngẫu nhiên với **JWT có chữ ký** và mã OTP ngắn.
-6. Lập kế hoạch **rotation, revocation, logging, incident response**, kể cả khi KMS/HSM tham gia bảo vệ secret.
-7. Kiểm thử một luồng password reset hoặc API key từ phát hành đến thu hồi.
+1. Distinguish **representation length** from **actual entropy** of a random token.
+2. Use **`SecureRandom` in Java** to create strong tokens and encode them with Base64url.
+3. Recognize secure vs. insecure tokens: `Random`, timestamps, UUIDs, guessable strings.
+4. Design hashed token storage, verify purpose and expiration, and enforce **atomic one-time consumption**.
+5. Distinguish opaque random tokens from **signed JWTs** and short OTP codes.
+6. Plan **rotation, revocation, logging, and incident response**, including when KMS/HSM participates in secret protection.
+7. Test a password reset or API key flow from issuance through revocation.
 
-## 2. Token ngẫu nhiên giải quyết nguy cơ gì?
+## 2. What Threats Do Random Tokens Mitigate?
 
-Xét một URL đặt lại mật khẩu:
+Consider a password-reset URL:
 
 ```text
 https://accounts.example/reset?token=...
 ```
 
-Nếu token là chuỗi tăng dần `100001`, `100002`, hoặc được tạo từ email và thời gian hiện tại, kẻ tấn công có thể dự đoán những giá trị chưa được sử dụng. Nếu token được tạo bằng **nguồn ngẫu nhiên mật mã an toàn**, kẻ tấn công thiếu token thật phải thử trong không gian giá trị cực lớn.
+If tokens are sequential strings like `100001`, `100002`, or built from email and current time, an attacker can predict unused values. If tokens are generated using a **cryptographically secure random source**, an attacker lacking the real token must search an astronomically large value space.
 
-Về mặt khả năng kiểm soát truy cập, token này là **một năng lực được trao tạm thời**. Sự an toàn của nó phụ thuộc vào hai nhóm điều kiện:
+In terms of access control, this token is a **temporarily delegated capability**. Its security depends on two sets of conditions:
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Category | Question | Example |
 | --- | --- | --- |
-| **Không thể đoán** | Giá trị có được sinh độc lập bằng CSPRNG, đủ entropy không? | 32 byte ngẫu nhiên cho reset token. |
-| **Không thể lạm dụng** | Token được phát cho ai, dùng việc gì, hết hạn khi nào, đã bị thu hồi/tiêu thụ chưa? | Chỉ đặt lại mật khẩu của đúng tài khoản, trong 15 phút, một lần. |
+| **Unguessable** | Was the value independently generated via CSPRNG with sufficient entropy? | 32 random bytes for a reset token. |
+| **Unabusable** | To whom was the token issued, for what purpose, when does it expire, and has it been revoked/consumed? | Resets only the exact target account's password, within 15 minutes, once. |
 
-**Một token rất dài vẫn không an toàn** nếu bên tạo lấy `SHA-256(email + timestamp)` rồi coi digest 256 bit là 256 bit entropy. Hàm băm không thể tự tạo entropy vượt quá đầu vào dễ đoán.
+**A very long token is still insecure** if the issuer computes `SHA-256(email + timestamp)` and treats the 256-bit digest as 256 bits of entropy. A hash function cannot create entropy beyond a guessable input.
 
-### 2.1. Online guessing và lộ token là hai rủi ro khác nhau
+### 2.1. Online Guessing and Token Leakage Are Two Distinct Risks
 
-- **Đoán token qua API:** đối thủ gửi nhiều token ứng viên tới hệ thống. Cần entropy cao, giới hạn tần suất, phát hiện hành vi bất thường và kiểm tra quyền.
-- **Token bị rò rỉ trực tiếp:** token xuất hiện trong log, URL, lịch sử trình duyệt, email, cấu hình, ảnh chụp màn hình hoặc thiết bị bị xâm nhập. Entropy cao **không ngăn người đã nhìn thấy token thật sử dụng nó**; cần hạn dùng ngắn, phạm vi hẹp, biện pháp chống lộ và khả năng thu hồi.
+- **Guessing tokens via API:** an adversary submits many candidate tokens to the system. Requires high entropy, rate limiting, anomaly detection, and authorization checks.
+- **Direct token leakage:** the token appears in logs, URLs, browser history, email, config files, screenshots, or a compromised device. High entropy **does not stop someone who already saw the real token from using it**; requires short lifetimes, narrow scopes, anti-leakage controls, and revocation capabilities.
 
-Đây là lý do **kích thước token** và **vòng đời token** phải được thiết kế cùng nhau.
+That is why **token size** and **token lifecycle** must be designed together.
 
-## 3. CSPRNG, entropy và độ dài token
+## 3. CSPRNG, Entropy, and Token Length
 
-**CSPRNG (Cryptographically Secure Pseudorandom Number Generator)** là bộ sinh giả ngẫu nhiên được thiết kế để đầu ra khó dự đoán đối với đối thủ không biết trạng thái bí mật bên trong. CSPRNG thường nhận hạt giống từ nguồn entropy của hệ điều hành, rồi tạo ra chuỗi bytes phù hợp mục đích mật mã.
+A **CSPRNG (Cryptographically Secure Pseudorandom Number Generator)** is a pseudorandom generator designed so outputs are hard to predict for an adversary who does not know the internal secret state. A CSPRNG typically receives its seed from an operating system entropy source, then produces byte sequences suitable for cryptography.
 
-Trong Java, API tiêu biểu là **`java.security.SecureRandom`**. Các lời gọi như `nextBytes(byte[])` lấy bytes từ cơ chế ngẫu nhiên của provider được chọn. Với JDK hiện đại và cấu hình nền tảng phù hợp, dùng `new SecureRandom()` là cách thông dụng để yêu cầu CSPRNG.
+In Java, the standard API is **`java.security.SecureRandom`**. Calls like `nextBytes(byte[])` draw bytes from the selected provider's random mechanism. With a modern JDK and proper platform configuration, `new SecureRandom()` is the standard way to request a CSPRNG.
 
-Ngược lại, các hàm như `Math.random()` và `java.util.Random` được thiết kế cho mô phỏng/tác vụ thông thường, **không phù hợp để tạo bearer credential cần chống dự đoán**.
+Conversely, functions like `Math.random()` and `java.util.Random` are meant for simulations/ordinary tasks and **are unsuitable for creating bearer credentials needing unpredictability**.
 
-### 3.1. Entropy không phải số ký tự
+### 3.1. Entropy Is Not Character Count
 
-Nếu token là **\(n\) bit được sinh đồng đều và khó đoán**, xác suất đoán đúng bằng một lần thử lý tưởng là:
+If a token consists of **\(n\) uniformly and unpredictably generated bits**, the ideal probability of guessing it in a single attempt is:
 
 \[
 P_{\text{success, one guess}} = \frac{1}{2^n}
 \]
 
-Nếu một kẻ tấn công thực hiện \(q\) lần thử độc lập trong không gian lớn, xác suất trúng gần đúng là:
+If an attacker makes \(q\) independent attempts within a large space, the approximate success probability is:
 
 \[
 P_{\text{success, q guesses}} \approx \frac{q}{2^n}
 \]
 
-Ví dụ với token 128 bit và \(10^9\) lần thử, xác suất lý tưởng xấp xỉ \(2.94\times10^{-30}\). Các công thức này **giả định entropy thực đủ mạnh**, token chưa bị lộ và hệ thống không có lỗi logic cho phép bỏ qua kiểm tra.
+For example, with a 128-bit token and \(10^9\) guesses, the ideal probability is roughly \(2.94\times10^{-30}\). These formulas **assume sufficiently strong actual entropy**, no token leakage, and no logic flaws allowing check bypasses.
 
-| Nguồn token | Mức entropy lý thuyết | Biểu diễn ví dụ | Nhận xét |
+| Token source | Theoretical entropy | Example representation | Notes |
 | --- | ---: | --- | --- |
-| **16 byte CSPRNG** | 128 bit | 22 ký tự Base64url không padding | Thường đủ lớn cho nhiều token dùng đúng phạm vi. |
-| **32 byte CSPRNG** | 256 bit | 43 ký tự Base64url không padding | Lựa chọn minh họa tốt cho nhiều bearer token. |
-| **32 byte CSPRNG** | 256 bit | 64 ký tự hex | Cùng entropy với dòng trên, chỉ dài ký tự hơn. |
-| **Mã số 6 chữ số** | Dưới 20 bit | `004271` | Không thể dựa vào entropy để chống brute force ngoại tuyến; cần hạn dùng/rate limit. |
-| **UUIDv4 sinh đúng chuẩn** | Khoảng 122 bit ngẫu nhiên | UUID có dấu gạch nối | Có thể thích hợp trong vài trường hợp; phải xác minh cách sinh và chính sách. |
-| **Email + timestamp đem hash** | Không xác định, thường dễ đoán | Digest hex rất dài | Hash không biến dữ liệu dự đoán được thành secret mạnh. |
+| **16-byte CSPRNG** | 128 bits | 22 unpadded Base64url chars | Often large enough for many properly scoped tokens. |
+| **32-byte CSPRNG** | 256 bits | 43 unpadded Base64url chars | Good illustrative choice for many bearer tokens. |
+| **32-byte CSPRNG** | 256 bits | 64 hex chars | Identical entropy to row above, just longer string. |
+| **6-digit numeric code** | Under 20 bits | `004271` | Cannot rely on entropy against offline brute force; needs expiry/rate limits. |
+| **Properly generated UUIDv4** | ~122 random bits | Hyphenated UUID | May fit certain cases; verify generation method and policy. |
+| **Hashed email + timestamp** | Unspecified, often guessable | Very long hex digest | Hashing does not turn predictable data into a strong secret. |
 
-Một chuỗi Base64url 43 ký tự chỉ hàm ý 256 bit entropy khi nó **thực sự mã hóa 32 byte ngẫu nhiên độc lập**; không thể chỉ đếm độ dài để kết luận an toàn.
+A 43-character Base64url string implies 256 bits of entropy only when it **actually encodes 32 independent random bytes**; never count string length alone to declare safety.
 
-### 3.2. Vì sao Base64url thường hợp với token?
+### 3.2. Why Does Base64url Often Suit Tokens?
 
-Bộ mã hóa Base64url sử dụng `A-Z`, `a-z`, `0-9`, `-` và `_`. Khi bỏ padding, output thuận tiện cho URL, HTTP header, JSON và cookie hơn Base64 thông thường vốn có thể chứa `+`, `/` hoặc `=`.
+Base64url encoding uses `A-Z`, `a-z`, `0-9`, `-`, and `_`. Without padding, the output works more smoothly in URLs, HTTP headers, JSON, and cookies than standard Base64, which can include `+`, `/`, or `=`.
 
 ```text
-32 byte ngẫu nhiên = 256 bit
-Base64url (không padding) = 43 ký tự
-Hex encoding             = 64 ký tự
-Entropy                   = không đổi khi chỉ đổi encoding
+32 random bytes = 256 bits
+Base64url (unpadded) = 43 characters
+Hex encoding         = 64 characters
+Entropy              = unchanged when only changing encoding
 ```
 
-**Encoding khác encryption và hashing:** Base64url chỉ chuyển biểu diễn bytes, không giấu thông tin. Ai nhìn thấy chuỗi Base64url có thể giải mã để lấy các bytes gốc, rồi dùng token nếu hệ thống chấp nhận.
+**Encoding differs from encryption and hashing:** Base64url merely transforms byte representation without hiding information. Anyone seeing the Base64url string can decode the original bytes and use the token if the system accepts it.
 
-### 3.3. Ngẫu nhiên mạnh chưa bảo đảm không trùng
+### 3.3. Strong Randomness Does Not Guarantee Zero Collisions
 
-Nếu các token được sinh độc lập đồng đều trong không gian \(2^n\), xác suất xảy ra ít nhất một va chạm sau \(q\) lần cấp phát, khi xác suất còn nhỏ, gần đúng là:
+If tokens are generated independently and uniformly over a \(2^n\) space, the probability of at least one collision after \(q\) issuances, when small, is approximately:
 
 \[
 P_{\text{collision}} \approx \frac{q(q-1)}{2^{n+1}}
 \]
 
-Với 128 hoặc 256 bit và quy mô cấp phát thông thường, xác suất va chạm rất thấp; tuy vậy, **ứng dụng vẫn nên ràng buộc unique** ở cơ sở dữ liệu theo định danh hoặc digest token, và tạo lại nếu gặp xung đột. Tính duy nhất là một thuộc tính cần thực thi; tính ngẫu nhiên mạnh chỉ giúp xung đột hiếm gặp.
+With 128 or 256 bits at typical issuance scales, collision probability is tiny; nevertheless, **applications should still enforce uniqueness constraints** in the database on identifiers or token digests and regenerate on conflict. Uniqueness is an invariant to enforce; strong randomness simply makes conflicts rare.
 
-Không dùng key ID tăng dần hoặc database sequence làm **phần secret của bearer token**. Có thể dùng ID công khai để tra cứu bản ghi, nhưng quyền truy cập phải dựa vào secret ngẫu nhiên riêng.
+Never use an auto-incrementing key ID or database sequence as **the secret portion of a bearer token**. A public ID can be used to look up a record, yet authorization must rely on a separate random secret.
 
-## 4. Những cách tạo token không an toàn
+## 4. Insecure Ways to Create Tokens
 
-| Cách làm | Vấn đề | Hướng thay thế |
+| Practice | Issue | Alternative |
 | --- | --- | --- |
-| `new Random().nextLong()` | PRNG thông thường không được thiết kế chống dự đoán. | `SecureRandom.nextBytes`. |
-| `Math.random()` rồi ghép ký tự | Không bảo đảm tính bảo mật mật mã. | Sinh bytes trực tiếp từ CSPRNG. |
-| `System.currentTimeMillis()` + user ID | Đầu vào có thể đoán hoặc liệt kê. | Token độc lập từ CSPRNG. |
-| Hash email + thời gian + chuỗi cố định | Digest dài nhưng entropy đầu vào thấp. | Sinh secret ngẫu nhiên thật rồi encode. |
-| Sử dụng UUID bất kỳ mà không biết version/cách sinh | UUID không mặc nhiên là secret; một số biến thể chứa thời gian hoặc định danh. | CSPRNG đủ bytes; UUIDv4 chỉ dùng khi đã thẩm định phù hợp. |
-| Dùng password hoặc PIN người dùng làm API token | Có thể đoán, dùng lại ở nhiều nơi và khó thu hồi độc lập. | Sinh token độc lập, gắn phạm vi và thời hạn. |
-| Tự tạo `SecureRandom` với seed hằng có thể đoán | Có thể làm suy yếu trạng thái ngẫu nhiên tùy provider/triển khai. | Để API sử dụng entropy hệ điều hành, không tạo seed đoán được. |
-| Sinh secret trên client không đáng tin cậy rồi server chấp nhận không kiểm soát | Không chứng minh token được cấp bởi hệ thống. | Server phát hành hoặc dùng protocol có cơ chế phát hành/kiểm chứng rõ ràng. |
+| `new Random().nextLong()` | Ordinary PRNG not designed against prediction. | `SecureRandom.nextBytes`. |
+| `Math.random()` then joining characters | No cryptographic security guarantee. | Generate bytes directly from a CSPRNG. |
+| `System.currentTimeMillis()` + user ID | Input can be guessed or enumerated. | Independent tokens from a CSPRNG. |
+| Hashing email + time + static string | Long digest yet low input entropy. | Generate genuine random secrets and encode. |
+| Any UUID without checking version/source | UUID is not automatically a secret; variants may embed time or IDs. | CSPRNG with enough bytes; UUIDv4 only after vetting suitability. |
+| Using user password or PIN as API token | Guessable, reused across sites, hard to revoke independently. | Generate independent scoped tokens with expiration. |
+| Creating `SecureRandom` with a guessable constant seed | Can weaken random state depending on provider/implementation. | Let the API use OS entropy; never supply predictable seeds. |
+| Generating secret on untrusted client then server blindly accepts | Does not prove token was issued by the system. | Server-issued or protocols with explicit issuance/verification. |
 
-### 4.1. Có nên tự “seed” SecureRandom từ thời gian không?
+### 4.1. Should You Manually "Seed" SecureRandom from Time?
 
-Không. Ứng dụng thường nên để JDK/provider và hệ điều hành xử lý nguồn entropy. Không tự lấy timestamp, PID, MAC address hoặc chuỗi do người dùng cung cấp để làm seed chính. Nếu hệ thống chạy trong môi trường đặc biệt (boot rất sớm, thiết bị nhúng, môi trường FIPS, HSM), phải đánh giá **nguồn entropy thực tế của nền tảng** theo tiêu chuẩn áp dụng.
+No. Applications should generally let the JDK/provider and OS handle entropy sources. Do not take timestamps, PIDs, MAC addresses, or user-supplied strings as primary seeds. If a system runs in a specialized environment (very early boot, embedded devices, FIPS mode, HSM), evaluate **the platform's actual entropy source** per applicable standards.
 
-Việc gọi `setSeed` có thể có hành vi phụ thuộc provider; không được giả định rằng tự truyền một seed yếu sẽ tạo ra entropy tốt. Cũng không cần “tái seed sau mỗi request” bằng một giá trị thời gian do ứng dụng tạo.
+Calling `setSeed` can exhibit provider-dependent behavior; never assume supplying a weak seed yields good entropy. There is also no need to "reseed on every request" with an application-supplied timestamp.
 
-### 4.2. UUID có dùng làm token được không?
+### 4.2. Can UUIDs Be Used as Tokens?
 
-**UUIDv4** sinh bằng nguồn ngẫu nhiên an toàn có khoảng **122 bit ngẫu nhiên** vì một số bit dành cho version/variant; nó có thể đáp ứng một số yêu cầu về entropy. Nhưng “UUID” nói chung là **định dạng nhận dạng**, không phải chứng nhận nguồn ngẫu nhiên. Các biến thể UUID có thể gắn timestamp hoặc thuộc tính khác, và chất lượng nguồn sinh phụ thuộc thư viện.
+**UUIDv4** generated with a secure random source has roughly **122 random bits** because several bits are reserved for version/variant; it may meet certain entropy needs. However, "UUID" in general is an **identifier format**, not a guarantee of random quality. Other UUID variants embed timestamps or other fields, and source quality depends on the library.
 
-Đối với bearer secret thông thường, việc tự sinh **16–32 byte bằng CSPRNG** rồi Base64url là cách dễ kiểm soát entropy và định dạng. Nếu ứng dụng đã dùng UUIDv4, cần đánh giá nguồn sinh, bối cảnh sử dụng, hạn dùng và các quyền đi kèm, tránh kết luận mọi UUID đều không an toàn hoặc mọi UUID đều đủ an toàn.
+For standard bearer secrets, generating **16–32 bytes via CSPRNG** and Base64url-encoding makes entropy and formatting straightforward to control. If an application already uses UUIDv4, evaluate its generation source, usage context, lifetime, and attached permissions—avoid asserting all UUIDs are unsafe or all UUIDs are strong enough.
 
-## 5. Token được phát hành, kiểm tra và thu hồi thế nào?
+## 5. How Are Tokens Issued, Verified, and Revoked?
 
-Một random token thường có **hai phần mô hình**:
+A random token typically has a **two-part model**:
 
-1. **Secret value:** chuỗi chỉ người có quyền sở hữu phải biết.
-2. **Server-side grant/session record:** bản ghi cho biết token nào được phép làm gì, cho chủ thể nào, trong thời gian nào và đã bị thu hồi/tiêu thụ chưa.
+1. **Secret value:** string known only to the authorized holder.
+2. **Server-side grant/session record:** record specifying what the token may do, for which principal, during what timeframe, and whether it was revoked/consumed.
 
-Ví dụ luồng phát hành/reset:
+Example issuance/reset flow:
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu hợp lệ"] --> B["Kiểm tra quyền và mục đích"]
+    A["Valid request"] --> B["Verify permission and purpose"]
     B --> C["CSPRNG: 32 bytes"]
-    C --> D["Base64url token gửi tới chủ thể được phép"]
-    C --> E["Hash token để lưu server-side"]
+    C --> D["Base64url token sent to authorized principal"]
+    C --> E["Hash token for server-side storage"]
     E --> F[("DB: hash + account + purpose + expiresAt")]
-    D --> G["Client gửi token khi sử dụng"]
-    G --> H["Hash token nhận được"]
-    H --> I["Tìm grant + kiểm tra mục đích, hạn, trạng thái"]
-    I --> J{"Hợp lệ?"}
-    J -- "Không" --> K["Từ chối"]
-    J -- "Có" --> L["Thực hiện thao tác / tiêu thụ một lần"]
+    D --> G["Client submits token on use"]
+    G --> H["Hash received token"]
+    H --> I["Find grant + check purpose, expiry, status"]
+    I --> J{"Valid?"}
+    J -- "No" --> K["Reject"]
+    J -- "Yes" --> L["Perform action / consume once"]
 ```
 
-Tùy loại token, bản ghi có thể chứa:
+Depending on token type, the record may store:
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `token_hash` hoặc `secret_digest` | Dùng tra cứu hoặc kiểm tra secret | Không lưu raw bearer token nếu không cần. |
-| `token_id` | ID công khai phục vụ tra cứu/kiểm toán | Không được thay thế cho secret xác thực. |
-| `subject_id` | Tài khoản, khách hàng hoặc dịch vụ mà grant thuộc về | Không tự tin `subject_id` do caller gửi khi đổi quyền. |
-| `purpose` | `password_reset`, `email_verify`, `api_access`, v.v. | Không dùng token reset cho mục đích khác. |
-| `scope` / `audience` | Tài nguyên và thao tác được phép | Nguyên tắc đặc quyền tối thiểu. |
-| `created_at`, `expires_at` | Giới hạn thời gian sử dụng | Dùng nguồn giờ và chính sách xác minh nhất quán. |
-| `consumed_at` | Dấu đã sử dụng cho token một lần | Kiểm tra và ghi nhận **nguyên tử**. |
-| `revoked_at` | Dấu thu hồi thủ công hoặc tự động | Không tiếp tục chấp nhận token đã thu hồi. |
-| `issuer`, `environment`, `key_version` | Phạm vi phát hành, version khi có cơ chế ký/MAC | Không tạo trường không cần thiết nếu mô hình không dùng. |
+| `token_hash` or `secret_digest` | Used to look up or verify secret | Avoid storing raw bearer tokens when unnecessary. |
+| `token_id` | Public ID for lookup/auditing | Must never substitute for authenticating the secret. |
+| `subject_id` | Account, customer, or service the grant belongs to | Never blindly trust caller-supplied `subject_id` when changing privileges. |
+| `purpose` | `password_reset`, `email_verify`, `api_access`, etc. | Prevent reset tokens from being used for other purposes. |
+| `scope` / `audience` | Allowed resources and actions | Principle of least privilege. |
+| `created_at`, `expires_at` | Usage time bounds | Use consistent clock sources and verification policies. |
+| `consumed_at` | Usage timestamp for single-use tokens | Check and record **atomically**. |
+| `revoked_at` | Manual or automatic revocation timestamp | Never accept revoked tokens. |
+| `issuer`, `environment`, `key_version` | Issuance scope, version if signing/MAC is used | Avoid unnecessary fields if unused by the model. |
 
-**Token ngẫu nhiên không tự mang các claim đáng tin cậy.** Các điều kiện `purpose`, `scope`, `subject` và `expires_at` cần được kiểm tra từ bản ghi do server kiểm soát hoặc cơ chế xác thực có thẩm quyền.
+**Random tokens do not inherently carry trusted claims.** `purpose`, `scope`, `subject`, and `expires_at` must be verified against a server-controlled record or authoritative validation mechanism.
 
-### 5.1. Chính sách vòng đời tùy loại token
+### 5.1. Lifecycle Policies by Token Type
 
-| Loại token | Đặc điểm sử dụng | Chính sách cần thiết |
+| Token type | Usage traits | Required policies |
 | --- | --- | --- |
-| **Session ID** | Tồn tại theo phiên đăng nhập | Rotate khi đăng nhập hoặc thay đổi đặc quyền; cookie an toàn, idle/absolute timeout và logout/revocation. |
-| **Password reset** | Quyền nhạy cảm, thường dùng một lần | Hết hạn ngắn, gắn tài khoản, không tiết lộ tài khoản tồn tại, tiêu thụ nguyên tử. |
-| **Email verification** | Chứng minh người nhận kiểm soát email | Gắn email/chủ thể/phiên yêu cầu, hết hạn và tiêu thụ theo chính sách. |
-| **API key** | Truy cập máy–máy, có thể kéo dài | Phạm vi hẹp, owner, show-once, hạn dùng, rotate overlap, revoke và audit. |
-| **Opaque access/refresh token** | Tham gia protocol xác thực/ủy quyền | Tuân thủ protocol, sender constraint/rotation và chống replay khi áp dụng. |
-| **CSRF token / OAuth state / nonce** | Gắn request với phiên/flow | Gắn ngữ cảnh, lưu/phát qua kênh đúng, hạn ngắn; không thay thế xác thực. |
-| **Mã OTP 6 chữ số** | Dễ người dùng nhập, entropy thấp | Giới hạn thử, hết hạn rất ngắn, chống replay; không đánh đồng với token 128/256 bit. |
+| **Session ID** | Lives for an authenticated session | Rotate on login or privilege elevation; secure cookies, idle/absolute timeouts, logout/revocation. |
+| **Password reset** | High-privilege, typically single-use | Short expiry, bound to account, avoid account enumeration, atomic consumption. |
+| **Email verification** | Proves recipient controls email | Bind email/subject/request session, expiry, and consumption per policy. |
+| **API key** | Machine-to-machine access, often long-lived | Narrow scope, owner, show-once, expiry, overlap rotation, revocation, and auditing. |
+| **Opaque access/refresh token** | Participates in auth/authz protocols | Follow protocol, sender constraint/rotation, and replay protection where applicable. |
+| **CSRF token / OAuth state / nonce** | Binds request to session/flow | Bind context, issue/deliver via proper channel, short expiry; does not replace authentication. |
+| **6-digit OTP** | Easy user entry, low entropy | Attempt limits, very short expiry, anti-replay; never equate with 128/256-bit tokens. |
 
-Các thời hạn cụ thể phải theo rủi ro và giao thức. Ví dụ **15 phút cho password-reset token** hoặc **30 ngày cho API key thử nghiệm** là lựa chọn minh họa, không phải giá trị bắt buộc cho mọi tổ chức.
+Exact lifetimes depend on risk and protocol. For instance, **15 minutes for a password-reset token** or **30 days for a trial API key** are illustrative choices, not mandatory constants for every organization.
 
-## 6. Ví dụ Java 17: tạo random token bằng SecureRandom
+## 6. Java 17 Example: Creating Random Tokens with SecureRandom
 
-Java có sẵn `SecureRandom` và `Base64` trong thư viện chuẩn. Ví dụ sau tạo **32 byte ngẫu nhiên**, mã hóa thành Base64url không padding, rồi tạo **SHA-256 digest** cho bản ghi server-side.
+Java includes `SecureRandom` and `Base64` in its standard library. The example below creates **32 random bytes**, encodes them to unpadded Base64url, and computes a **SHA-256 digest** for the server-side record.
 
 ```java
 import java.security.MessageDigest;
@@ -227,7 +227,7 @@ public final class RandomTokenDemo {
     }
 
     static String digestSubmittedToken(String token) throws Exception {
-        // 32 bytes random -> 43 Base64url chars (không padding).
+        // 32 random bytes -> 43 Base64url chars (unpadded).
         if (token == null || token.length() != 43
                 || !token.matches("[A-Za-z0-9_-]{43}")) {
             return null;
@@ -244,7 +244,7 @@ public final class RandomTokenDemo {
             if (raw.length != TOKEN_BYTES) {
                 return null;
             }
-            // Canonical encoding: tránh chấp nhận nhiều chuỗi cho cùng bytes.
+            // Canonical encoding: avoid accepting multiple strings for the same bytes.
             String canonical = Base64.getUrlEncoder()
                     .withoutPadding().encodeToString(raw);
             if (!canonical.equals(token)) {
@@ -263,52 +263,52 @@ public final class RandomTokenDemo {
         IssuedToken issued = issueToken();
         String digestReceived = digestSubmittedToken(issued.value());
 
-        // Chỉ in thông tin không phải secret trong ví dụ.
+        // Print only non-secret info in the example.
         System.out.println("Length: " + issued.value().length()); // 43
         System.out.println("Digest matches: "
                 + issued.digestHex().equals(digestReceived)); // true
-        // Production: không log issued.value(), kể cả chỉ một phần dài.
+        // Production: never log issued.value(), even a long prefix.
     }
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `SecureRandom.nextBytes()` cung cấp bytes từ cơ chế ngẫu nhiên mật mã của provider, không phải `java.util.Random`.
-2. **32 byte** cho tối đa 256 bit entropy nếu nguồn được triển khai an toàn.
-3. **Base64url không padding** tạo chuỗi thuận tiện khi truyền. Encoding không làm tăng entropy.
-4. Hàm `digestSubmittedToken` kiểm tra định dạng/độ dài và decode về bytes, phù hợp với cách tính digest lúc phát hành.
-5. **SHA-256 digest** dùng để lưu/tra cứu token bí mật vốn đã có entropy cao; nó khác bài toán **password hashing** với mật khẩu có thể đoán.
-6. Chỉ giữ `IssuedToken.value()` ở nơi cần trao cho chủ thể hợp lệ. Chuỗi `String` đã tạo trong JVM **không có bảo đảm xóa sạch mọi bản sao trong bộ nhớ**; `Arrays.fill` chỉ dọn mảng `raw` mà ứng dụng kiểm soát.
-7. `String.equals` trên digest hex trong `main` dùng để **minh họa khớp digest**, chưa phải bộ xác minh production có kiểm soát thời gian chạy hoặc giao thức đăng nhập.
+1. `SecureRandom.nextBytes()` supplies bytes from the provider's cryptographic random mechanism, not `java.util.Random`.
+2. **32 bytes** offer up to 256 bits of entropy if the source is securely deployed.
+3. **Unpadded Base64url** produces a transport-friendly string. Encoding adds no entropy.
+4. `digestSubmittedToken` checks format/length and decodes to bytes, matching how the digest was computed at issuance.
+5. **SHA-256 digest** is used to store/look up a secret token that already possesses high entropy; this differs from **password hashing** for guessable user passwords.
+6. Keep `IssuedToken.value()` only where needed to hand to the valid principal. A created JVM `String` **has no guarantee of immediate memory erasure**; `Arrays.fill` wipes only the application-controlled `raw` array.
+7. `String.equals` on hex digests in `main` serves to **illustrate digest matching**, not a production verifier with timing controls or login protocols.
 
-### 6.1. Vì sao không lưu token plaintext?
+### 6.1. Why Not Store Plaintext Tokens?
 
-Giả sử database của hệ thống reset mật khẩu bị lộ. Nếu DB chứa **raw reset tokens còn hiệu lực**, kẻ tấn công có thể sử dụng trực tiếp chúng. Nếu chỉ lưu digest SHA-256 của những token được sinh ngẫu nhiên đủ mạnh, việc lấy lại token gốc từ digest thường không khả thi.
+Suppose the password-reset database is breached. If the DB holds **active raw reset tokens**, an attacker can use them directly. If only SHA-256 digests of sufficiently strong random tokens are stored, recovering raw tokens from digests is generally infeasible.
 
 ```text
-Cấp phát:
+Issuance:
   token = Base64url(CSPRNG(32 bytes))
   digest = SHA-256(decoded token bytes)
-  DB lưu digest, account_id, purpose, expires_at, consumed_at
+  DB stores digest, account_id, purpose, expires_at, consumed_at
 
-Sử dụng:
-  raw token từ user -> validate format -> decode -> SHA-256
-  tra cứu digest -> kiểm tra purpose/subject/expiry/revocation
-  thực hiện thao tác theo giao dịch nguyên tử
+Usage:
+  raw token from user -> validate format -> decode -> SHA-256
+  look up digest -> check purpose/subject/expiry/revocation
+  execute action inside atomic transaction
 ```
 
-**Tại sao SHA-256 đủ cho token mạnh nhưng không đủ cho password?**
+**Why is SHA-256 sufficient for strong tokens yet insufficient for passwords?**
 
-- Token ngẫu nhiên **32 byte** không có danh sách từ điển nhỏ để thử.
-- Mật khẩu do người dùng chọn thường có entropy thấp; SHA-256 tính quá nhanh, hỗ trợ offline cracking.
-- Vì vậy, password nên dùng **Argon2id/scrypt hoặc password KDF được phê duyệt**, còn token entropy cao thường có thể lưu bằng **digest mật mã** theo mô hình đã đánh giá.
+- A **32-byte** random token has no small dictionary list to enumerate.
+- User-chosen passwords usually have low entropy; SHA-256 computes too fast, aiding offline cracking.
+- Thus, passwords should use **Argon2id/scrypt or an approved password KDF**, whereas high-entropy tokens can often be stored via **cryptographic digests** under an evaluated model.
 
-Không áp dụng nhận xét này cho **mã OTP 6 chữ số**, PIN hoặc token có không gian nhỏ. Digest SHA-256 đơn thuần của mã ngắn có thể bị brute force rất nhanh nếu DB bị lấy. Với mã ngắn cần hạn dùng, giới hạn thử/khóa sau số lần sai, và cân nhắc **keyed HMAC/pepper do KMS bảo vệ** theo sơ đồ phù hợp.
+Do not apply this rule to **6-digit OTPs**, PINs, or small-space tokens. Plain SHA-256 digests of short codes can be brute-forced very quickly if the DB leaks. Short codes require short expiry, attempt limits/lockouts, and consideration of **KMS-protected keyed HMAC/pepper** under an appropriate scheme.
 
-### 6.2. Mẫu xác minh token theo hash
+### 6.2. Hashed Token Verification Pattern
 
-Một luồng production thường dùng digest làm **khóa tra cứu có chỉ mục** trong database. Sau khi tìm đúng bản ghi, kiểm tra trạng thái, subject và scope, rồi thực hiện thao tác tương ứng. Với hệ thống chỉ kiểm tra một digest ứng viên với digest đã biết trong bộ nhớ, có thể dùng:
+A production flow typically uses the digest as an **indexed lookup key** in the database. After locating the record, verify state, subject, and scope, then execute the operation. When comparing a candidate digest against a known digest in memory, use:
 
 ```java
 import java.security.MessageDigest;
@@ -322,57 +322,57 @@ boolean sameDigest(byte[] storedDigest, byte[] computedDigest) {
 }
 ```
 
-`MessageDigest.isEqual()` thích hợp cho so sánh digest bytes có độ dài kiểm soát, nhưng **không khiến toàn bộ endpoint constant-time**. Thời gian parse, truy vấn DB, trạng thái token, network và trả lỗi vẫn có thể khác nhau. Thực hiện rate limit, kiểm tra quyền và trả lỗi thống nhất ở mức phù hợp với threat model.
+`MessageDigest.isEqual()` is suited for fixed-length digest byte comparisons, yet **does not make the entire endpoint constant-time**. Parsing, DB queries, token status checks, network latency, and error responses can still vary. Enforce rate limiting, permission checks, and uniform error responses appropriate to the threat model.
 
-### 6.3. Mỗi lần tạo token cần mới và độc lập
+### 6.3. Every Newly Created Token Must Be Fresh and Independent
 
-Không tái sử dụng token sau logout/reset hoặc phát lại một token cũ cho cùng tài khoản. Khi cần phát hành mới, lấy bytes mới từ CSPRNG; không tạo token tiếp theo bằng cách tăng số, nối timestamp hoặc thay một vài ký tự của token cũ.
+Never reuse a token after logout/reset or reissue an older token for the same account. When issuing anew, draw fresh bytes from the CSPRNG; never derive the next token by incrementing a number, appending a timestamp, or tweaking a few characters of an old token.
 
-Một số hệ thống dùng **public token ID + secret ngẫu nhiên** để tìm bản ghi nhanh, ví dụ cấu trúc:
+Some systems use a **public token ID + random secret** for fast record lookup, such as:
 
 ```text
 ak_live_<public-id>.<random-secret-base64url>
 ```
 
-Đây chỉ là định dạng minh họa. `ak_live` và public ID giúp định tuyến, **không phải phần bí mật**; xác thực vẫn dựa trên secret ngẫu nhiên và phạm vi grant. Khi lưu, chỉ hash phần secret hoặc toàn token theo định dạng được chuẩn hóa, và ràng buộc public ID với đúng bản ghi/quyền.
+This is purely an illustrative format. `ak_live` and the public ID aid routing and **are not the secret portion**; authentication still relies on the random secret and grant scope. When storing, hash only the secret portion or the canonicalized full token, and bind the public ID strictly to the corresponding record/permissions.
 
-## 7. Password-reset token: sử dụng đúng một lần
+## 7. Password-Reset Tokens: Strictly Single-Use
 
-Reset password là kịch bản có rủi ro cao: người có token hợp lệ có thể thay mật khẩu của tài khoản mục tiêu. Luồng cần xác minh **cả bí mật token lẫn trạng thái grant**.
+Password reset is high-risk: anyone holding a valid token can change the target account's password. The flow must verify **both the token secret and the grant state**.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Auth service
     participant D as Database
     participant E as Email provider
-    U->>A: Yêu cầu đặt lại mật khẩu
-    A->>A: Phản hồi chung, hạn chế dò tài khoản
-    A->>A: Sinh token bằng CSPRNG, tính digest
-    A->>D: Lưu digest + account + purpose + hạn dùng
-    A->>E: Gửi link chứa raw token qua kênh phù hợp
-    E-->>U: Email đặt lại mật khẩu
-    U->>A: Gửi token + mật khẩu mới
-    A->>D: Tiêu thụ grant còn hiệu lực (nguyên tử)
-    D-->>A: Account ID hợp lệ hoặc không có grant
-    A->>A: Hash mật khẩu mới bằng password KDF
-    A->>D: Cập nhật password, xử lý phiên cũ theo policy
-    A-->>U: Kết quả thao tác
+    U->>A: Request password reset
+    A->>A: Generic response, limit account enumeration
+    A->>A: Generate token with CSPRNG, compute digest
+    A->>D: Store digest + account + purpose + expiry
+    A->>E: Send link containing raw token via proper channel
+    E-->>U: Password reset email
+    U->>A: Submit token + new password
+    A->>D: Consume still-valid grant (atomic)
+    D-->>A: Valid Account ID or no grant
+    A->>A: Hash new password with password KDF
+    A->>D: Update password, handle old sessions per policy
+    A-->>U: Operation result
 ```
 
-### 7.1. Tại sao phải “atomic one-time use”?
+### 7.1. Why Must "Atomic One-Time Use" Be Enforced?
 
-Nếu hệ thống làm theo hai bước tách biệt:
+If a system performs two separate steps:
 
 ```text
 SELECT token WHERE consumed_at IS NULL
-... một request khác đi qua cùng lúc ...
+... another request arrives concurrently ...
 UPDATE token SET consumed_at = now()
 ```
 
-hai request có thể cùng nhìn thấy trạng thái chưa dùng và đều tiếp tục đặt lại mật khẩu. Đây là **race condition** dẫn tới phát lại hoặc thao tác trùng.
+two requests can both observe the unconsumed state and both proceed to reset the password. That is a **race condition** leading to replay or duplicate operations.
 
-Cần có giao dịch/cơ chế cập nhật điều kiện **nguyên tử**, ví dụ pseudocode SQL theo kiểu PostgreSQL:
+An **atomic** conditional update/transaction is required, e.g., PostgreSQL-style SQL pseudocode:
 
 ```sql
 BEGIN;
@@ -386,90 +386,90 @@ WHERE token_digest = :computed_digest
   AND expires_at > CURRENT_TIMESTAMP
 RETURNING account_id;
 
--- Chỉ nếu UPDATE trả đúng một account_id hợp lệ:
--- kiểm tra chính sách, ghi password hash mới, vô hiệu phiên nếu cần
--- trong một transaction/luồng nhất quán theo thiết kế.
+-- Only if UPDATE returns exactly one valid account_id:
+-- check policy, write new password hash, invalidate sessions if required
+-- within a consistent transaction/flow by design.
 
 COMMIT;
 ```
 
-Ví dụ trên mô tả **ý tưởng transaction**, không phải đoạn SQL đã có đủ xử lý lỗi trong mọi database. Nếu cập nhật mật khẩu và đánh dấu token nằm trong **cùng DB**, nên quản lý cùng một transaction để tránh tiêu thụ token mà password chưa đổi. Nếu thao tác nằm ở nhiều dịch vụ, cần thiết kế giao dịch phân tán hoặc mô hình nhất quán có kiểm soát.
+The example shows the **transaction concept**, not SQL with full error handling for every database. If updating the password and marking the token live in **the same DB**, wrap them in one transaction so a token is never consumed without updating the password. Across multiple services, design a distributed saga or controlled consistency model.
 
-Không lấy `account_id` từ một tham số request chưa xác thực rồi tự quyết định tài khoản được đặt lại. Nên dùng **account ID ràng buộc trong bản ghi grant hợp lệ** làm nguồn quyết định.
+Never read `account_id` from an unauthenticated request parameter to decide which account gets reset. Rely on **the account ID bound inside the valid grant record** as the authoritative source.
 
-### 7.2. Các yêu cầu bảo vệ luồng reset
+### 7.2. Protections for the Reset Flow
 
-- **Hạn dùng ngắn:** ví dụ 10–20 phút theo chính sách; server dùng đồng hồ nhất quán để kiểm tra.
-- **Chỉ một lần:** lưu `consumed_at` và xử lý xung đột đồng thời đúng cách.
-- **Gắn mục đích và tài khoản:** token reset không thể dùng để xác minh email hoặc đổi tài khoản khác.
-- **Hạn chế phát hành:** rate limit theo địa chỉ, tài khoản và tín hiệu rủi ro; không dùng phản hồi để tiết lộ user tồn tại.
-- **Thông báo sự kiện:** gửi thông báo phù hợp khi reset được yêu cầu/hoàn thành, không đính kèm token trong log.
-- **Vô hiệu hóa token cũ khi cần:** khi phát hành mới, thay đổi email, logout hoặc sự cố bảo mật theo chính sách.
-- **Không thay thế MFA/biện pháp khác:** quy trình reset và phục hồi tài khoản phải đánh giá nguy cơ chiếm quyền, không chỉ độ mạnh token.
+- **Short expiration:** e.g., 10–20 minutes per policy; servers use a consistent clock for validation.
+- **Strictly once:** record `consumed_at` and handle concurrent conflicts properly.
+- **Bind purpose and account:** a reset token cannot verify an email or modify another account.
+- **Limit issuance:** rate-limit by address, account, and risk signals; never leak user existence via responses.
+- **Event notifications:** send appropriate alerts when a reset is requested/completed without attaching tokens in logs.
+- **Invalidate prior tokens when needed:** on new issuance, email change, logout, or security incidents per policy.
+- **Do not replace MFA/other controls:** account reset and recovery flows must assess hijacking risks beyond token strength alone.
 
-### 7.3. Token trong URL có thể bị lộ ở đâu?
+### 7.3. Where Can Tokens in URLs Leak?
 
-Token reset thường xuất hiện trong link email. Các nguồn rò rỉ đáng lưu ý gồm:
+Reset tokens commonly appear in email links. Notable leakage channels include:
 
-- **Log truy cập** của web server, reverse proxy, CDN hoặc hệ thống giám sát có lưu full URL/query.
-- **Browser history**, bookmark, ảnh chụp màn hình, clipboard, công cụ hỗ trợ người dùng.
-- **Referer header** khi trang reset tải tài nguyên bên thứ ba hoặc điều hướng không có chính sách phù hợp.
-- **Analytics/tracking** và crash report thu thập URL.
-- Dịch vụ kiểm tra link trong email, trình quét an toàn, hoặc hệ thống preview có thể **truy cập link trước người dùng**.
+- **Access logs** on web servers, reverse proxies, CDNs, or monitoring systems recording full URLs/queries.
+- **Browser history**, bookmarks, screenshots, clipboards, and user-support tools.
+- **`Referer` headers** when the reset page loads third-party assets or navigates without appropriate policies.
+- **Analytics/tracking** and crash reports capturing URLs.
+- Email link-checking services, security scanners, or preview engines that **fetch links before the user does**.
 
-Nên làm trang reset **không thực hiện thay đổi nhạy cảm chỉ bằng GET**, mà yêu cầu một bước xác nhận/POST sau khi người dùng mở link. Cấu hình **`Referrer-Policy` phù hợp**, tránh tài nguyên bên thứ ba trên trang nhạy cảm, xóa token khỏi URL phía client sau khi xử lý an toàn nếu phù hợp và redaction log từ ingress đến ứng dụng.
+Design the reset page so **GET never executes sensitive changes**, requiring a confirmation/POST step once opened. Configure an appropriate **`Referrer-Policy`**, avoid third-party scripts/assets on sensitive pages, strip tokens from client-side URLs after safe handling where applicable, and redact logs from ingress through application layers.
 
-Việc lưu token dạng hash trong DB **không chống được việc lộ raw token trên đường truyền hoặc ở browser**. Cần phòng vệ ở cả cấp giao thức và vận hành.
+Hashing tokens in the DB **does not stop raw token leakage in transit or in the browser**. Defenses are required at both protocol and operational layers.
 
-## 8. Session token và cookie an toàn
+## 8. Session Tokens and Secure Cookies
 
-Một session token thường được cấp **sau khi xác thực thành công**. Token hoạt động như một ID không thể đoán, còn server quản lý thông tin phiên, chủ sở hữu, quyền và thời gian sống.
+A session token is typically issued **after successful authentication**. The token acts as an unguessable ID while the server manages session metadata, owner, permissions, and lifetime.
 
-Các yêu cầu thường gặp:
+Common requirements:
 
-1. Tạo **session ID mới** bằng CSPRNG khi đăng nhập.
-2. Đặt cookie với các thuộc tính phù hợp: **`Secure`**, **`HttpOnly`**, **`SameSite`**, phạm vi `Path`/`Domain` tối thiểu; cân nhắc cookie tiền tố `__Host-` theo điều kiện hỗ trợ.
-3. Có **idle timeout**, thời hạn tuyệt đối, logout/revoke và phương án hủy tất cả phiên khi sự cố.
-4. **Rotate session ID** khi đăng nhập hoặc nâng quyền để giảm rủi ro session fixation; không duy trì ID do client đặt từ trước khi xác thực.
-5. Chống session hijacking bằng TLS, kiểm soát XSS, CSRF và bảo vệ thiết bị/điểm cuối tùy môi trường.
-6. Hạn chế ghi session ID vào log, URL và sự kiện analytics.
+1. Generate a **fresh session ID** via CSPRNG on login.
+2. Set cookies with appropriate attributes: **`Secure`**, **`HttpOnly`**, **`SameSite`**, minimal `Path`/`Domain` scope; consider the `__Host-` prefix where supported.
+3. Enforce **idle timeouts**, absolute lifetimes, logout/revocation, and a way to terminate all sessions during incidents.
+4. **Rotate session IDs** on login or privilege escalation to mitigate session fixation; never retain a client-supplied pre-auth ID.
+5. Defend against session hijacking via TLS, XSS controls, CSRF protections, and endpoint hardening per environment.
+6. Avoid recording session IDs in logs, URLs, and analytics events.
 
-**`HttpOnly` không làm XSS vô hại**: script độc hại có thể vẫn gửi request nhân danh người dùng trong một số tình huống dù không đọc được cookie. **`SameSite` giảm một số nguy cơ CSRF nhưng không thay thế đầy đủ kiểm soát CSRF** khi threat model và luồng ứng dụng yêu cầu.
+**`HttpOnly` does not make XSS harmless**: malicious scripts can still issue requests on the user's behalf in some cases without reading the cookie. **`SameSite` reduces certain CSRF risks yet does not replace full CSRF controls** when threat models and app flows require them.
 
-### 8.1. Token truy cập Bearer khác token ràng buộc người gửi
+### 8.1. Bearer Tokens vs. Sender-Constrained Tokens
 
-Một bearer token thuần được chấp nhận từ **bất cứ chủ thể nào trình ra đúng secret** theo chính sách. Trong một số giao thức, token có thể được **ràng buộc với khóa hoặc kênh của người gửi** (ví dụ một proof-of-possession mechanism) để giảm khả năng sử dụng khi chỉ lộ token.
+A pure bearer token is accepted from **any party presenting the valid secret** per policy. In certain protocols, tokens can be **bound to a sender's key or channel** (e.g., a proof-of-possession mechanism) to reduce usability if the token alone leaks.
 
-Đây là một thiết kế khác, đòi hỏi xác minh bổ sung và hỗ trợ giao thức. Không được mặc định một token tạo bằng CSPRNG đã tự ràng buộc với thiết bị/IP/certificate. Việc ràng buộc IP có thể gây lỗi với mạng di động, NAT hoặc proxy và không phải giải pháp xác minh sở hữu mật mã phổ quát.
+That is a distinct design requiring additional verification and protocol support. Never assume a CSPRNG-generated token is automatically bound to a device/IP/certificate. IP binding can break across mobile networks, NAT, or proxies and is not a universal cryptographic proof of possession.
 
-## 9. Opaque random token và JWT có chữ ký
+## 9. Opaque Random Tokens vs. Signed JWTs
 
-Hai mô hình thường gặp:
+Two common patterns:
 
-| Thuộc tính | **Opaque random token** | **JWT/JWS có chữ ký** |
+| Property | **Opaque random token** | **Signed JWT / JWS** |
 | --- | --- | --- |
-| Dạng | Giá trị ngẫu nhiên không mang claim đọc được | Cấu trúc header.payload.signature theo giao thức |
-| Xác minh | Thường tra cứu server-side grant/session hoặc introspection | Xác minh chữ ký/MAC và các claims theo key, issuer, audience |
-| Revocation | Có thể thu hồi ngay qua trạng thái server-side | Tùy thiết kế: denylist, introspection, hạn ngắn, key revocation |
-| Quyền/phạm vi | Tra từ bản ghi do server kiểm soát | Claim được bảo vệ bởi chữ ký, nhưng vẫn phải kiểm tra |
-| Rủi ro trọng tâm | Lộ bearer secret, lookup sai, quên kiểm tra trạng thái | Lộ signing key, algorithm confusion, claim/issuer validation sai |
-| Quan hệ với CSPRNG | Token thường cần entropy cao | JWT không cần toàn bộ chuỗi có entropy ngẫu nhiên; nhưng các nonce/`jti`/secret liên quan vẫn phải theo yêu cầu giao thức |
+| Form | Random value carrying no readable claims | Structured `header.payload.signature` per protocol |
+| Verification | Typically server-side grant/session lookup or introspection | Verify signature/MAC and claims against key, issuer, audience |
+| Revocation | Immediate via server-side state | Design-dependent: denylist, introspection, short TTL, key revocation |
+| Permissions/scope | Looked up from server-controlled record | Claims protected by signature, yet still must be validated |
+| Primary risk | Bearer secret leakage, flawed lookup, forgetting status checks | Signing key compromise, algorithm confusion, bad claim/issuer validation |
+| Relationship to CSPRNG | Token generally needs high entropy | JWT does not need the entire string to be random entropy; yet related nonces/`jti`/secrets must meet protocol specs |
 
-**JWT có chữ ký không phải “chuỗi token ngẫu nhiên dài”.** JWS bảo vệ tính toàn vẹn và nguồn phát hành của các claim qua chữ ký số hoặc MAC; payload JWT ký thường **không được mã hóa**. Nếu chứa dữ liệu nhạy cảm, cần phân tích nguy cơ lộ thông tin hoặc dùng thiết kế mã hóa/giao thức phù hợp.
+**A signed JWT is not a "long random token string."** JWS protects claim integrity and issuer authenticity via digital signature or MAC; signed JWT payloads are normally **unencrypted**. If they hold sensitive data, assess information disclosure risks or use encryption/suitable protocol designs.
 
-Một JWT hợp lệ về chữ ký vẫn có thể sai `iss`, `aud`, `exp`, `nbf`, scope, tenant hoặc trạng thái thu hồi. Nếu private signing key bị compromise, kẻ tấn công có thể phát hành JWT giả với chữ ký toán học hợp lệ; rotation đơn thuần không đủ nếu verifier vẫn tin khóa cũ.
+A cryptographically valid JWT signature can still fail `iss`, `aud`, `exp`, `nbf`, scope, tenant, or revocation checks. If the private signing key is compromised, an attacker can mint forged JWTs with mathematically valid signatures; rotation alone is insufficient while verifiers still trust the old key.
 
-### 9.1. Random `jti` không tự tạo cơ chế revoke
+### 9.1. A Random `jti` Does Not Automatically Create Revocation
 
-`jti` là định danh JWT, có thể được sinh ngẫu nhiên để hỗ trợ quản lý replay hoặc thu hồi. Nhưng **chỉ có trường `jti` trong token không tự ngăn phát lại**. Hệ thống phải lưu trạng thái token đã sử dụng, token bị thu hồi hoặc xử lý các điều kiện tương ứng theo protocol.
+`jti` is a JWT identifier that can be randomly generated to aid replay or revocation tracking. However, **merely having a `jti` field in a token does not stop replay**. The system must store consumed/revoked token state or enforce equivalent protocol checks.
 
-Tương tự, OAuth `state`, OpenID Connect `nonce` và PKCE `code_verifier` cần tuân thủ **ràng buộc và độ dài/entropy được giao thức quy định**. Không mặc định một chuỗi token 32 byte có thể dùng thay mọi tham số giao thức mà không xem định dạng, phương thức kiểm tra và nơi lưu giữ ở hai đầu.
+Similarly, OAuth `state`, OpenID Connect `nonce`, and PKCE `code_verifier` must follow **the constraints and length/entropy specified by each protocol**. Never assume a single 32-byte token string fits every protocol parameter without checking format, validation logic, and storage on both ends.
 
-## 10. Mã OTP ngắn: vẫn dùng CSPRNG, nhưng phải kiểm soát thử
+## 10. Short OTP Codes: Still Use CSPRNG, Yet Enforce Attempt Controls
 
-Nhiều giao diện yêu cầu mã 6 chữ số dễ nhập. Không gian `000000`–`999999` chỉ có **1.000.000 khả năng**, tương đương khoảng **19,93 bit** nếu sinh đồng đều.
+Many UIs require easy-to-type 6-digit codes. The space `000000`–`999999` has only **1,000,000 possibilities**, roughly **19.93 bits** if uniform.
 
-Java có thể sinh mã số ngẫu nhiên đồng đều bằng:
+Java can generate uniform random digits using:
 
 ```java
 import java.security.SecureRandom;
@@ -481,127 +481,127 @@ String code = String.format(
 );
 ```
 
-`nextInt(bound)` của CSPRNG dùng cách sinh số nguyên nằm trong giới hạn được định nghĩa bởi API, tránh tự lấy một byte ngẫu nhiên rồi modulo 10 sai cách gây lệch phân phối. Nhưng **dù dùng SecureRandom, mã 6 số vẫn dễ brute force nếu không giới hạn số lần thử**.
+CSPRNG's `nextInt(bound)` generates integers within the API's defined bounds, avoiding naive random-byte modulo 10 bias. Yet **even with `SecureRandom`, a 6-digit code is trivial to brute-force without attempt limits**.
 
-Các kiểm soát quan trọng:
+Critical controls:
 
-- Hạn rất ngắn và **giới hạn tổng số lần thử** cho từng mã/account/luồng, không chỉ theo IP.
-- Ràng buộc mã với **mục đích, chủ thể, phiên yêu cầu, kênh và trạng thái tiêu thụ**.
-- Không tiết lộ mã qua log, URL hay nội dung lỗi.
-- Không lưu mã ngắn bằng **SHA-256 không khóa** như một phương án chống database breach; cân nhắc keyed HMAC/pepper được bảo vệ và chính sách reset phù hợp.
-- Khi mã đã dùng hoặc phát lại ngoài ngữ cảnh, phải từ chối.
-- Với TOTP/HOTP theo tiêu chuẩn, dùng thư viện đúng giao thức, quản lý shared secret, time step/counter và chống replay theo thiết kế riêng.
+- Very short expiry and **strict total attempt limits** per code/account/flow, not merely per IP.
+- Bind the code to **purpose, subject, request session, channel, and consumption state**.
+- Never expose codes in logs, URLs, or error payloads.
+- Do not store short codes using **unkeyed SHA-256** expecting DB-breach resistance; consider protected keyed HMAC/pepper and proper reset policies.
+- Reject codes that are already spent or replayed out of context.
+- For standard TOTP/HOTP, use protocol-compliant libraries, managing shared secrets, time steps/counters, and anti-replay per their own designs.
 
-**OTP 6 số và token reset 256 bit là hai lớp credential khác nhau.** Không được lấy chính sách giới hạn thử của token 256 bit để áp cho OTP ngắn.
+**A 6-digit OTP and a 256-bit reset token are two different credential classes.** Never apply 256-bit token retry policies to short OTPs.
 
-## 11. KMS/HSM và quản lý secret liên quan đến random token
+## 11. KMS/HSM and Managing Secrets Related to Random Tokens
 
-Cần phân biệt **random token**, **khóa mật mã** và **secret phục vụ bảo vệ token**:
+Distinguish **random tokens**, **cryptographic keys**, and **secrets used to protect tokens**:
 
-| Đối tượng | Vai trò | Cách quản lý gợi ý |
+| Object | Role | Recommended management |
 | --- | --- | --- |
-| **Opaque random token** | Bearer secret cấp cho người dùng/dịch vụ | Sinh bằng CSPRNG; truyền qua TLS; hạn dùng/phạm vi/thu hồi; hash khi lưu nếu phù hợp. |
-| **MAC/HMAC key** | Xác thực thông điệp hoặc tạo digest có khóa theo thiết kế | Sinh và lưu trong KMS/HSM/secret manager được phê duyệt; quản lý version, IAM, audit. |
-| **Private signing key** | Ký JWT/JWS hoặc hiện vật số | Hạn chế export, chỉ cấp quyền `Sign`; xoay và thu hồi trust khi compromise. |
-| **DEK** | Mã hóa dữ liệu bằng AES-GCM hoặc AEAD | Sinh ngẫu nhiên; bảo vệ nonce; có thể dùng envelope encryption. |
-| **KEK** | Bao bọc DEK trong mô hình envelope encryption | Quản lý KMS/HSM, quyền `Encrypt/Decrypt`/wrap/unwrap và vòng đời. |
-| **Password / pepper** | Bí mật đầu vào người dùng hoặc secret bổ trợ password hashing | Password KDF phù hợp, tách pepper khỏi DB, có rotation/recovery. |
+| **Opaque random token** | Bearer secret issued to users/services | Generate with CSPRNG; send via TLS; expiry/scope/revocation; hash when storing if appropriate. |
+| **MAC/HMAC key** | Message authentication or keyed digests per design | Generate and store in approved KMS/HSM/secret manager; versioning, IAM, auditing. |
+| **Private signing key** | Signs JWTs/JWS or digital artifacts | Restrict export, grant only `Sign`; rotate and revoke trust on compromise. |
+| **DEK** | Encrypts data via AES-GCM or AEAD | Randomly generated; protect nonces; optionally use envelope encryption. |
+| **KEK** | Wraps DEKs in envelope encryption | Managed in KMS/HSM; `Encrypt`/`Decrypt`/wrap/unwrap rights and lifecycle. |
+| **Password / pepper** | User-supplied secret or auxiliary password-hashing secret | Appropriate password KDF; keep pepper outside DB with rotation/recovery. |
 
-KMS/HSM có thể cung cấp API sinh bytes ngẫu nhiên, HMAC hoặc khóa không thể xuất tùy sản phẩm. Tuy nhiên, **không phải token nào cũng cần KMS cho mỗi lần sinh**; Java `SecureRandom` với môi trường OS/entropy đáng tin cậy có thể phù hợp cho opaque bearer token. Quyết định phụ thuộc threat model, yêu cầu tuân thủ, độ trễ và mô hình vận hành.
+KMS/HSM can provide APIs for random bytes, HMAC, or non-exportable keys depending on product. However, **not every token needs a KMS call per generation**; Java `SecureRandom` with a trusted OS/entropy environment can fit opaque bearer tokens. The choice depends on threat model, compliance, latency, and operations.
 
-### 11.1. Khi nào dùng digest không khóa, khi nào dùng HMAC?
+### 11.1. When to Use Unkeyed Digests vs. HMAC?
 
-Với **token 256 bit ngẫu nhiên đồng đều**, digest `SHA-256(token)` thường đủ để tránh lưu token plaintext. Nếu DB bị lộ, không gian brute force của token vẫn rất lớn.
+For a **uniform 256-bit random token**, a `SHA-256(token)` digest is usually sufficient to avoid storing plaintext tokens. Even if the DB leaks, the token's brute-force search space remains huge.
 
-Trong một số thiết kế, `HMAC(serverSecret, token)` có thể thêm một **ranh giới bí mật** do server quản lý, với điều kiện secret tách khỏi DB và có key version/khả năng khôi phục. Nhưng việc thêm HMAC cũng tạo thêm nghĩa vụ bảo vệ secret, rotation, KMS availability và xử lý bản ghi cũ. Không tự coi HMAC là bắt buộc cho mọi random token entropy cao.
+In some designs, `HMAC(serverSecret, token)` adds a **server-managed secret boundary**, provided the secret is kept separate from the DB with key versioning and recovery. Yet adding HMAC also introduces secret protection, rotation, KMS availability, and legacy-record migration obligations. Do not treat HMAC as mandatory for every high-entropy random token.
 
-Với **OTP ngắn hoặc giá trị đoán được**, digest không khóa **không đủ** để bảo vệ trước brute force ngoại tuyến nếu database bị lộ. Khi ấy keyed verification, hạn dùng ngắn và giới hạn thử là những yếu tố quan trọng hơn.
+For **short OTPs or guessable values**, unkeyed digests are **insufficient** against offline brute force if the database leaks. There, keyed verification, short expiration, and attempt limits matter far more.
 
-### 11.2. Không lưu bearer token bằng reversible encryption một cách tùy tiện
+### 11.2. Do Not Store Bearer Tokens with Reversible Encryption Arbitrarily
 
-Nếu hệ thống chỉ cần **xác minh token được trình lên**, việc lưu `hash(token)` thường làm giảm hậu quả khi DB bị lộ so với lưu raw token hoặc ciphertext có thể giải mã. Nếu nghiệp vụ thật sự cần **lấy lại secret** (ví dụ một tích hợp phải gửi API key tới nhà cung cấp khác), phải quản lý đây là **secret có thể giải mã** qua KMS/envelope encryption, với IAM, audit và tiêu chí sử dụng rõ ràng.
+If the system only needs to **verify a presented token**, storing `hash(token)` typically reduces DB-breach impact compared to raw tokens or decryptable ciphertext. If business logic genuinely needs to **retrieve the secret** (e.g., an integration sending an API key to a third-party provider), govern it as a **decryptable secret** via KMS/envelope encryption with explicit IAM, auditing, and usage rules.
 
-Không trộn hai yêu cầu: **verifier không cần lấy lại token** thì thường nên dùng hash, còn **secret phải sử dụng để gọi hệ thống khác** có thể cần kho secret được kiểm soát. Mã hóa reversible không thay thế được việc hạn chế quyền truy cập.
+Do not mix the two needs: **verifiers that never retrieve tokens** normally belong as hashes, whereas **secrets needed to call external systems** need a controlled secret vault. Reversible encryption never substitutes for restricting access rights.
 
-## 12. Token rotation, revocation và ứng cứu khi bị lộ
+## 12. Token Rotation, Revocation, and Breach Response
 
-Token có **vòng đời riêng**, dù nó không phải key material của một thuật toán AES hoặc chữ ký số.
+Tokens have **their own lifecycle**, even though they are not key material for AES or digital signatures.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Issued: CSPRNG + phát hành có quyền
-    Issued --> Active: Gắn chủ thể, scope, hạn dùng
-    Active --> Consumed: Dùng một lần thành công
-    Active --> Expired: Quá thời hạn
-    Active --> Revoked: Thu hồi thủ công / sự cố
-    Active --> Rotated: Phát hành token mới
-    Rotated --> Revoked: Kết thúc hỗ trợ token cũ
+    [*] --> Issued: CSPRNG + authorized issuance
+    Issued --> Active: Bind subject, scope, expiry
+    Active --> Consumed: Single-use success
+    Active --> Expired: Past expiration
+    Active --> Revoked: Manual / incident revocation
+    Active --> Rotated: New token issued
+    Rotated --> Revoked: End support for old token
     Consumed --> [*]
     Expired --> [*]
     Revoked --> [*]
 ```
 
-Các trạng thái trên là mô hình khái niệm; hệ thống thực có thể dùng trạng thái khác. Điều quan trọng là **điều kiện chấp nhận token** phải được thực thi server-side, chứ không chỉ ghi vào tài liệu.
+These states are a conceptual model; real systems may define different statuses. What matters is that **token acceptance rules** are enforced server-side, not merely documented.
 
-### 12.1. Rotation theo từng loại
+### 12.1. Rotation by Token Type
 
-- **Session token:** phát hành ID mới sau đăng nhập, nâng quyền hoặc mốc chính sách; vô hiệu hóa ID cũ, đảm bảo không có session fixation.
-- **Password-reset token:** mỗi request hợp lệ sinh token mới; hết hạn và tiêu thụ một lần, có thể hủy token trước đó tùy chính sách.
-- **API key:** cho phép cấp key mới trước khi thu hồi key cũ để tích hợp chuyển đổi có kiểm soát; theo dõi sử dụng của từng key ID.
-- **Refresh token:** cần tuân thủ giao thức; rotation và phát hiện reuse có thể là một phần quan trọng để giảm replay.
-- **CSRF/OAuth state:** token gắn với phiên hoặc luồng, kết thúc khi luồng hoàn tất hoặc hết hạn.
+- **Session tokens:** issue fresh IDs after login, privilege elevation, or policy checkpoints; invalidate old IDs to prevent session fixation.
+- **Password-reset tokens:** each valid request generates a new token; expires and consumes once, optionally invalidating prior tokens per policy.
+- **API keys:** allow issuing a new key before revoking the old key for controlled partner cutover; monitor usage by separate **key ID**.
+- **Refresh tokens:** follow protocol rules; rotation and reuse detection can be crucial to mitigate replay.
+- **CSRF/OAuth state:** tokens bound to session or flow, ending when the flow completes or expires.
 
-**Rotation không thu hồi được raw token đã bị lộ nếu server vẫn tiếp tục chấp nhận token cũ.** Khi có sự cố, cần xác định các bản sao, thời hạn chồng lấn, điều kiện thu hồi và hành động nghiệp vụ đã xảy ra.
+**Rotation does not revoke a leaked raw token if the server continues accepting the old token.** During an incident, check copies, overlap windows, revocation criteria, and business actions already taken.
 
-### 12.2. Quy trình ứng cứu token compromise
+### 12.2. Token Compromise Response Workflow
 
-1. Xác định **loại token, chủ thể, phạm vi quyền, thời hạn, thời điểm có thể bị lộ và kênh rò rỉ**.
-2. Thu hồi token hoặc phiên bị ảnh hưởng; với API key có thể cần phối hợp đối tác để tránh gián đoạn ngoài ý muốn.
-3. Kiểm tra log sử dụng ở mức metadata: key ID/subject, timestamp, nguồn, route, kết quả và correlation ID.
-4. Rà soát những thao tác đã được thực hiện bằng token: đọc dữ liệu, thay đổi quyền, giao dịch hoặc cấp token mới.
-5. Phát hành token thay thế từ CSPRNG và truyền qua kênh được bảo vệ.
-6. Khắc phục nguồn rò rỉ: URL/query logging, analytics, CI secrets, browser storage, leak từ proxy hoặc quyền quản trị.
-7. Ghi lại bằng chứng, quy trình thông báo và kiểm thử việc **token cũ bị từ chối** ở mọi dịch vụ nhận token.
+1. Identify **token type, principal, permission scope, expiry, suspected compromise time, and leakage channel**.
+2. Revoke affected tokens or sessions; for API keys, coordinate with partners where needed to avoid unintended outages.
+3. Inspect metadata-level usage logs: key ID/subject, timestamps, source, routes, outcomes, and correlation IDs.
+4. Audit actions already executed using the token: data reads, permission changes, transactions, or issuance of further tokens.
+5. Issue replacement tokens from CSPRNG and deliver over protected channels.
+6. Remediate the leak source: URL/query logging, analytics, CI secrets, browser storage, proxy leaks, or admin access.
+7. Document evidence, notification steps, and verify **the old token is rejected** across all receiving services.
 
-Nếu **private signing key** của hệ thống JWT bị lộ, phạm vi ứng cứu rộng hơn một opaque token đơn lẻ: cần xử lý **key trust**, JWT giả có thể được ký, JWKS cache và token đã phát hành.
+If a JWT system's **private signing key** is compromised, response scope exceeds a single opaque token: address **key trust**, potentially forged JWTs, JWKS caches, and already-issued tokens.
 
-## 13. Kiểm soát truy cập và kiểm toán
+## 13. Access Control and Auditing
 
-Dù token là secret ngẫu nhiên, quyền mà nó mang theo vẫn cần chính sách **least privilege**.
+Even when a token is a random secret, the privileges it carries still require **least privilege**.
 
-| Chủ thể | Quyền phù hợp | Bằng chứng/kiểm soát |
+| Role | Appropriate permissions | Evidence / controls |
 | --- | --- | --- |
-| **Token issuer** | Chỉ cấp các loại/scope token được phê duyệt | Audit phát hành, owner, policy, giới hạn tần suất. |
-| **Token verifier** | Kiểm tra digest/trạng thái/mục đích và quyền nghiệp vụ | Không thể tự ý cấp token mới hoặc mở rộng scope. |
-| **Key/secret admin** | Quản lý HMAC/signing/KEK khi hệ thống có dùng | Không mặc nhiên được xem hoặc phát hành bearer tokens cho người dùng. |
-| **Incident responder** | Thu hồi hoặc vô hiệu hóa khẩn cấp theo quy trình | Quyền khẩn cấp có hạn, cảnh báo và hậu kiểm. |
-| **Auditor** | Xem metadata sự kiện và lịch sử thay đổi | Không cần nhận raw token, password hoặc private key. |
+| **Token issuer** | Issue only approved token types/scopes | Issuance audit, owner, policy, rate limits. |
+| **Token verifier** | Check digest/state/purpose and business authorization | Cannot arbitrarily mint new tokens or widen scopes. |
+| **Key/secret admin** | Manage HMAC/signing/KEKs if used by system | Not automatically allowed to view or issue user bearer tokens. |
+| **Incident responder** | Emergency revocation or invalidation per procedure | Time-bound emergency access, alerts, and post-incident review. |
+| **Auditor** | View event metadata and change history | Never receives raw tokens, passwords, or private keys. |
 
-Log nên gồm **event type, token ID công khai hoặc fingerprint an toàn, chủ thể, mục đích, scope, trạng thái, thời điểm, mã yêu cầu và kết quả**, không gồm raw secret. Một fingerprint dùng để correlating logs cũng phải được đánh giá về khả năng suy diễn hoặc bị sử dụng để định danh người dùng ngoài phạm vi cho phép.
+Logs should include **event type, public token ID or safe fingerprint, subject, purpose, scope, status, timestamp, request ID, and outcome**, without raw secrets. Even a fingerprint used for log correlation must be assessed for inferability or unauthorized user tracking.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ phát hành và xác minh token theo loại, mục đích và môi trường.
-- Số token đã hết hạn nhưng còn request sử dụng; số lượt thử token không tồn tại.
-- Số password reset đã yêu cầu/thành công/thất bại theo metadata an toàn.
-- Số API key quá thời hạn hoặc không còn owner nhưng vẫn active.
-- Số token bị thu hồi sau sự cố, độ trễ áp dụng revoke tới các verifier.
-- Độ trễ của cơ chế lưu trạng thái và tỷ lệ lỗi khi hai request cùng tiêu thụ một token.
+- Token issuance and verification rates by type, purpose, and environment.
+- Expired tokens still receiving requests; attempts with nonexistent tokens.
+- Password resets requested/succeeded/failed by safe metadata.
+- API keys past expiration or lacking active owners yet still active.
+- Revoked token counts after incidents and revocation propagation latency across verifiers.
+- State-store latency and conflict rates when two requests race to consume one token.
 
-### 13.1. Audit không được trở thành nơi làm lộ token
+### 13.1. Audit Logs Must Never Leak Tokens
 
-Một hệ thống ghi log `Authorization: Bearer ...`, full query string chứa reset token, hoặc body chứa OTP có thể tự tạo ra một kho credential thứ hai mà nhiều nhân sự đọc được. Cần thực hiện **redaction tại nhiều tầng**: API gateway, reverse proxy, load balancer, application logs, tracing, analytics, hỗ trợ khách hàng và crash reports.
+A system logging `Authorization: Bearer ...`, full query strings with reset tokens, or bodies holding OTPs builds a secondary credential store readable by many staff. Apply **multi-layer redaction**: API gateways, reverse proxies, load balancers, app logs, tracing, analytics, customer support tools, and crash reports.
 
-Với những token phải gửi qua email, cần kiểm tra chính sách giữ nội dung email, hệ thống hỗ trợ, link scanners và nơi token có thể xuất hiện trong URL. CSPRNG tốt không bù đắp được việc token được sao chép vào kho log không kiểm soát.
+For emailed tokens, review email retention policies, support ticketing tools, link scanners, and URL exposure points. A strong CSPRNG cannot compensate for tokens copied into uncontrolled logs.
 
-## 14. Case study: API key cho đối tác tích hợp
+## 14. Case Study: API Keys for Partner Integrations
 
-Giả sử hệ thống `billing-prod` cấp API key cho đối tác `partner-A` để đọc trạng thái hóa đơn và tạo yêu cầu thanh toán trong phạm vi một tenant.
+Suppose `billing-prod` issues an API key to `partner-A` to read invoice status and create payment requests within a single tenant.
 
-Một thiết kế an toàn có thể gồm:
+A secure design could look like:
 
 ```text
-Hiển thị một lần:
+Displayed once:
   ak_live_<public-key-id>.<secret-32-random-bytes-in-Base64url>
 
 Database:
@@ -614,88 +614,88 @@ Database:
   created_at, expires_at, revoked_at, last_used_at
 
 Request:
-  Xác định public_key_id từ API key
-  Kiểm tra secret digest theo đúng định dạng
-  Kiểm tra trạng thái, tenant, scope, rate limit
-  Ghi audit metadata và xử lý theo policy
+  Extract public_key_id from API key
+  Verify secret digest in exact canonical format
+  Verify status, tenant, scope, rate limit
+  Write audit metadata and process per policy
 ```
 
-**Đừng dùng prefix `ak_live` để quyết định tất cả quyền.** Đây chỉ là gợi ý định dạng/môi trường; quyền thực sự phải lấy từ grant server-side và ràng buộc với ID đã được xác minh.
+**Do not use the `ak_live` prefix to decide all permissions.** It is only a format/environment hint; real permissions must come from the server-side grant bound to the verified ID.
 
-### 14.1. Rotation không gián đoạn
+### 14.1. Zero-Downtime Rotation
 
-1. Đối tác yêu cầu hoặc hệ thống lên lịch đổi key.
-2. Dịch vụ cấp **key B mới** với quyền không vượt scope được duyệt, cho đối tác xem secret mới đúng một lần.
-3. Bên tích hợp triển khai key B, kiểm tra hoạt động và theo dõi mức sử dụng của key A.
-4. Trong giai đoạn chồng lấn được phê duyệt, cả hai key có thể hoạt động nhưng được log theo **key ID riêng**.
-5. Đến hạn hoặc khi phát hiện key B ổn định, **thu hồi key A**.
-6. Kiểm tra rằng request mang key A bị từ chối ở mọi gateway/instance, kể cả cache.
-7. Rà soát quyền, thời hạn, owner và ứng dụng không dùng key sau rotation.
+1. Partner requests or system schedules key rotation.
+2. Service issues **new key B** with scope not exceeding approved bounds, displaying the new secret to the partner exactly once.
+3. Integrator deploys key B, verifies operation, and monitors key A usage.
+4. During an approved overlap window, both keys work yet are logged under **distinct key IDs**.
+5. At deadline or once key B stabilizes, **revoke key A**.
+6. Verify requests carrying key A are rejected across all gateways/instances, including caches.
+7. Review permissions, lifetimes, owners, and unused keys after rotation.
 
-Nếu key A bị lộ, không mặc nhiên giữ giai đoạn chồng lấn như rotation định kỳ; cần cân nhắc **thu hồi ngay** theo mức độ ảnh hưởng.
+If key A is compromised, do not blindly preserve the routine rotation overlap window; consider **immediate revocation** based on impact.
 
-### 14.2. Khi database API key bị lộ
+### 14.2. When the API Key Database Leaks
 
-Nếu DB chỉ chứa digest của **secret 256 bit ngẫu nhiên**, kẻ tấn công thường không thể từ digest tìm ra secret thực tế bằng cách brute force. Tuy nhiên, DB có thể còn chứa owner, tenant, scope, lịch sử sử dụng và những dữ liệu nhạy cảm khác; đội bảo mật vẫn phải đánh giá toàn bộ sự cố và **đường truy cập cấp phát key**.
+If the DB holds only digests of **256-bit random secrets**, attackers generally cannot brute-force the digests back to raw secrets. However, the DB may still contain owners, tenants, scopes, usage history, and other sensitive data; security teams must still assess the full breach and **key provisioning pathways**.
 
-Nếu log hoặc hệ thống gửi thông báo lại lưu **raw secret**, đối thủ có thể sử dụng ngay, bất kể digest DB được bảo vệ tốt. Việc ứng cứu cần xét đồng thời database, log, IAM, kênh phân phối và phạm vi token đang hoạt động.
+If logs or notification systems stored **raw secrets**, adversaries can use them immediately regardless of DB digest protection. Incident response must examine databases, logs, IAM, delivery channels, and active token scopes together.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Dùng `Math.random()` hoặc `Random` cho bearer token | Giá trị có thể bị dự đoán trong mô hình tấn công. | Dùng `SecureRandom.nextBytes`. |
-| Tạo token bằng `SHA-256(email + timestamp)` | Digest 256 bit nhưng entropy đầu vào thấp. | Sinh secret ngẫu nhiên độc lập. |
-| Cho rằng Base64 hay hex là mã hóa bí mật | Token dễ dàng giải mã biểu diễn. | Bảo vệ bearer secret như mật khẩu truy cập. |
-| Cho rằng mọi UUID đều là secret mạnh | Version và nguồn sinh có thể không đạt yêu cầu. | Dùng CSPRNG, kiểm tra UUIDv4 nếu lựa chọn. |
-| Lưu raw reset token trong DB/log | Lộ DB hoặc log dẫn đến chiếm quyền đặt lại mật khẩu. | Hash token trong DB; redaction log. |
-| Chỉ kiểm tra secret mà không kiểm tra `purpose` | Token một mục đích có thể bị lạm dụng cho mục đích khác. | Gắn purpose/subject/scope và xác minh server-side. |
-| Không tiêu thụ token reset nguyên tử | Hai request cùng dùng token một lần. | Giao dịch hoặc atomic conditional update. |
-| Token có entropy cao nhưng tồn tại vĩnh viễn | Một lần lộ có thể gây ảnh hưởng kéo dài. | Expiry, rotation, revoke, audit. |
-| Dùng SHA-256 không khóa lưu OTP 6 số | Dễ thử toàn bộ không gian OTP nếu DB bị lộ. | Hạn dùng/rate limit; keyed verifier bảo vệ riêng khi phù hợp. |
-| Đưa token qua URL và lưu query vào logs | Token bị rò rỉ dù CSPRNG mạnh. | Referrer policy, log redaction, POST xác nhận. |
-| Dùng `kid` hoặc token ID như quyền xác thực | ID công khai có thể đoán/tra cứu. | Quyền dựa trên secret/cryptographic validation và grant. |
-| Nghĩ JWT ký thì payload đã được giấu | JWS payload thường đọc được. | Không bỏ thông tin mật vào JWT nếu chưa có bảo vệ phù hợp. |
-| Xoay key mới nhưng vẫn nhận key bị lộ | Token cũ còn sử dụng được. | Chặn/thu hồi theo sự cố và kiểm tra cache. |
-| Ghi token đầy đủ để “debug” | Log trở thành kho credential dễ lộ. | Log metadata, request ID và fingerprint đã được đánh giá. |
+| Using `Math.random()` or `Random` for bearer tokens | Values can be predicted under attack models. | Use `SecureRandom.nextBytes`. |
+| Creating tokens via `SHA-256(email + timestamp)` | 256-bit digest yet low input entropy. | Generate independent random secrets. |
+| Thinking Base64 or hex is secret encryption | Token representation is trivially decoded. | Protect bearer secrets like access passwords. |
+| Assuming all UUIDs are strong secrets | Version and generation source may fall short. | Use CSPRNG; validate UUIDv4 if chosen. |
+| Storing raw reset tokens in DB/logs | DB or log breach enables password-reset hijack. | Hash tokens in DB; redact logs. |
+| Checking only the secret without verifying `purpose` | Single-purpose tokens misused for other actions. | Bind purpose/subject/scope and verify server-side. |
+| Non-atomic reset token consumption | Two concurrent requests both spend one-time token. | Transaction or atomic conditional update. |
+| High-entropy tokens that live forever | A single leak causes prolonged exposure. | Expiry, rotation, revocation, auditing. |
+| Storing 6-digit OTPs with unkeyed SHA-256 | Entire OTP space brute-forced quickly if DB leaks. | Expiry/rate limits; separately protected keyed verifier where appropriate. |
+| Passing tokens in URLs and logging query strings | Token leaked despite strong CSPRNG. | Referrer policy, log redaction, POST confirmation. |
+| Treating `kid` or token ID as authentication | Public IDs can be guessed/looked up. | Authorization relies on secret/crypto validation and grants. |
+| Thinking signed JWT hides its payload | JWS payloads are normally readable. | Omit confidential data from JWT unless protected appropriately. |
+| Rotating to a new key while still accepting compromised key | Old tokens still work. | Block/revoke per incident and flush caches. |
+| Printing full tokens to "debug" | Logs become an easily exposed credential store. | Log metadata, request IDs, and evaluated fingerprints. |
 
-## 16. Ma trận kiểm thử Random token
+## 16. Random Token Test Matrix
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected outcome |
 | --- | --- |
-| Tạo nhiều token từ CSPRNG | Độ dài/format đúng; không trùng trong mẫu kiểm thử thông thường, có unique constraint khi lưu. |
-| Token mới có 32 byte dữ liệu | Base64url không padding dài **43 ký tự**. |
-| Thay một ký tự của token | Bị từ chối, không map sang grant hợp lệ. |
-| Dùng token sai loại/purpose | Bị từ chối dù chuỗi tồn tại ở loại khác. |
-| Dùng token sai subject/tenant/scope | Bị từ chối theo quyền server-side. |
-| Token quá hạn | Bị từ chối theo đồng hồ/policy của server. |
-| Token bị revoke | Bị từ chối ở mọi gateway/instance/cache liên quan. |
-| Password reset token dùng hai request đồng thời | Tối đa một request được tiêu thụ thành công; không có race ghi password. |
-| Reset token được mở bằng link scanner | GET không tự thay mật khẩu hoặc tiêu thụ grant ngoài ý muốn. |
-| Mã OTP sai quá giới hạn thử | Bị chặn theo account/flow, không mở đường brute force. |
-| API key sau rotation | Key mới hoạt động; key cũ hết quyền đúng thời điểm. |
-| Token trong URL/header/body bị log | Không có raw secret trong proxy/access/tracing/analytics. |
-| JWT có chữ ký đúng nhưng sai `aud`/`exp` | Bị từ chối theo chính sách JWT. |
-| Database chỉ chứa token digest bị đọc trái phép | Không có raw bearer secret trong bảng hoặc backup liên quan. |
-| Kiểm thử định dạng Base64url sai | Từ chối gọn, giới hạn input và không có lỗi nội bộ lộ secret. |
-| Khôi phục backup/session store | Trạng thái revoke, consumed và expiry không bị mất nhất quán. |
+| Generate many tokens from CSPRNG | Valid length/format; no collisions in ordinary test samples; unique constraint on storage. |
+| New 32-byte token | Unpadded Base64url string is **43 characters** long. |
+| Flip one character in token | Rejected; maps to no valid grant. |
+| Submit token with wrong type/purpose | Rejected even if string exists under another purpose. |
+| Submit token with wrong subject/tenant/scope | Rejected by server-side authorization. |
+| Expired token | Rejected per server clock/policy. |
+| Revoked token | Rejected across all relevant gateways/instances/caches. |
+| Two concurrent password-reset requests with same token | At most one request consumes successfully; no password-write race. |
+| Reset link opened by email link scanner | GET neither changes password nor prematurely consumes grant. |
+| Wrong OTP beyond attempt threshold | Blocked per account/flow; brute force prevented. |
+| API key after rotation | New key works; old key loses rights on schedule. |
+| Token in URL/header/body vs. logs | No raw secret in proxy/access/tracing/analytics logs. |
+| Validly signed JWT with wrong `aud`/`exp` | Rejected per JWT policy. |
+| Unauthorized read of DB holding only token digests | Zero raw bearer secrets in tables or backups. |
+| Malformed Base64url input | Cleanly rejected, input bounded, no internal error leaking secrets. |
+| Backup/session store restore | Revoked, consumed, and expiry states remain consistent. |
 
-## 17. Checklist thiết kế random token cho production
+## 17. Production Random Token Design Checklist
 
-Hãy trả lời các câu hỏi trước khi triển khai:
+Answer these questions before deployment:
 
-1. **Mục đích:** token là session ID, reset link, API key, CSRF/OAuth state, JWT claim hay OTP? Mỗi loại có quyền và mô hình đe dọa phù hợp chưa?
-2. **Nguồn ngẫu nhiên:** giá trị có được sinh bằng CSPRNG đáng tin cậy, không dùng seed dễ đoán, `Random`, `Math.random` hay timestamp không?
-3. **Entropy:** số byte ngẫu nhiên đủ lớn cho số lần đoán và thời gian sống dự kiến chưa? Có phân biệt entropy với độ dài Base64/hex?
-4. **Định dạng:** truyền bằng Base64url/hex hay theo giao thức? Có giới hạn, kiểm tra và canonical encoding chưa?
-5. **Lưu trữ:** chỉ cần verify thì đã lưu digest thay vì raw token chưa? Nếu phải lưu secret có thể khôi phục, đã dùng secret manager/KMS/envelope encryption đúng quyền chưa?
-6. **Ràng buộc:** token có gắn `purpose`, subject, tenant, scope, audience hoặc giao dịch theo chính sách không?
-7. **Thời hạn và one-time:** có expiry, consumed/revoked status và thao tác tiêu thụ nguyên tử với request đồng thời không?
-8. **Phân phối:** có dùng TLS, cookie an toàn, hạn chế token ở URL và log, kiểm soát link scanners/referrer/tracking không?
-9. **Đặc quyền:** token có cấp đúng quyền tối thiểu và không bị mở rộng bởi metadata do client tự chọn không?
-10. **Rotation:** có tạo token mới độc lập, chuyển tiếp có kiểm soát, thu hồi token cũ và kiểm tra tất cả verifier/cache không?
-11. **Sự cố:** khi DB, token, service account hoặc signing key bị lộ, có phân biệt phạm vi và runbook khắc phục tương ứng không?
-12. **Kiểm toán:** có thể truy vết phát hành/sử dụng/thu hồi qua metadata mà không log raw secret không?
-13. **Kiểm thử:** đã thử token sai, hết hạn, sai scope, replay, race, CSRF, cross-tenant, data breach, cache và giới hạn tốc độ chưa?
+1. **Purpose:** Is the token a session ID, reset link, API key, CSRF/OAuth state, JWT claim, or OTP? Does each have tailored permissions and threat modeling?
+2. **Random source:** Are values generated via a trusted CSPRNG without predictable seeds, `Random`, `Math.random`, or timestamps?
+3. **Entropy:** Is byte count large enough for guessing bounds and expected lifetime? Do you distinguish entropy from Base64/hex string length?
+4. **Format:** Transmitted as Base64url/hex or per protocol? Are length limits, validation, and canonical encoding enforced?
+5. **Storage:** If only verification is needed, are digests stored instead of raw tokens? If recoverable secrets are required, are secret managers/KMS/envelope encryption used with proper permissions?
+6. **Bindings:** Is the token bound to `purpose`, subject, tenant, scope, audience, or transaction per policy?
+7. **Expiry and one-time use:** Are expiration, consumed/revoked states, and atomic consumption under concurrency enforced?
+8. **Delivery:** Are TLS, secure cookies, minimizing tokens in URLs/logs, and link-scanner/referrer/tracking defenses applied?
+9. **Least privilege:** Does the token grant minimum privileges and resist expansion via client-chosen metadata?
+10. **Rotation:** Are new tokens generated independently with controlled cutover, old token revocation, and verification across all verifiers/caches?
+11. **Incidents:** If the DB, token, service account, or signing key leaks, are impact scopes distinguished with matching remediation runbooks?
+12. **Auditing:** Can issuance/usage/revocation be traced via metadata without logging raw secrets?
+13. **Testing:** Have invalid tokens, expired tokens, wrong scopes, replay, races, CSRF, cross-tenant attempts, data breaches, caches, and rate limits been tested?
 
-**Ghi nhớ:** Một **random token an toàn** bắt đầu từ **entropy thực của CSPRNG** nhưng chỉ hoàn chỉnh khi được **cấp đúng mục đích, bảo vệ khi truyền/lưu, xác minh đầy đủ quyền và trạng thái, có hạn dùng, có khả năng thu hồi và có thể kiểm toán**. Trong hệ thống quản lý khóa, hãy phân biệt bearer token với DEK/KEK, MAC secret và private signing key; mỗi loại có vòng đời, cơ chế bảo vệ và phương án ứng cứu riêng.
+**Takeaway:** A **secure random token** starts with **genuine CSPRNG entropy**, yet is only complete when **issued for the right purpose, protected in transit and storage, thoroughly verified for permissions and status, time-bounded, revocable, and auditable**. Within key management systems, distinguish bearer tokens from DEKs/KEKs, MAC secrets, and private signing keys; each has its own lifecycle, protections, and incident response procedures.

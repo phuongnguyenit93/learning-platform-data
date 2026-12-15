@@ -1,97 +1,97 @@
-# Hợp đồng lỗi cho API khôi phục tài khoản (Recovery API error contract)
+# Recovery API error contract
 
-## 1. Phản hồi lỗi cũng là một phần của ranh giới bảo mật
+## 1. Error responses are part of the security boundary
 
-API khôi phục phải giúp client biết nên làm gì tiếp theo: sửa dữ liệu, chờ, bắt đầu lại hay hỏi trạng thái giao dịch. Đồng thời, nó không được trở thành công cụ dò tài khoản, kiểm tra token hoặc khám phá các yếu tố xác thực của người khác.
+A recovery API must help the client know what to do next: fix input, wait, restart, or query transaction status. At the same time, it must not become a tool for enumerating accounts, probing tokens, or discovering another user's authentication factors.
 
-Xét hai phản hồi từ endpoint yêu cầu khôi phục:
+Consider two responses from a recovery request endpoint:
 
 ```json
 {
   "code": "USER_NOT_FOUND",
-  "message": "Không tìm thấy tài khoản với email này."
+  "message": "No account found with this email."
 }
 ```
 
 ```json
 {
   "code": "EMAIL_SENT",
-  "message": "Đã gửi liên kết khôi phục."
+  "message": "Recovery link sent."
 }
 ```
 
-Dù không trả mật khẩu, hai phản hồi đã cho người gọi phân biệt email có tài khoản hay không. Đổi riêng thông điệp trên giao diện không giải quyết được nếu HTTP status, mã lỗi hoặc header vẫn khác nhau.
+Even without returning a password, these two responses already allow the caller to distinguish whether an email has an account. Changing the UI message alone does not solve this if the HTTP status, error code, or headers still differ.
 
-Một **error contract** cần xác định đồng thời:
+An **error contract** must simultaneously define:
 
-- Ý nghĩa của HTTP status và cấu trúc body.
-- Định danh lỗi ổn định để client xử lý bằng máy.
-- Thông tin được phép tiết lộ ở từng mức quyền.
-- Hành vi retry, trạng thái giao dịch và tác động đã có.
-- Cách liên hệ với log nội bộ mà không trả bí mật ra ngoài.
+- The semantics of HTTP status codes and body structure.
+- Stable error identifiers for machine processing by clients.
+- Information permitted to be disclosed at each authorization level.
+- Retry behavior, transaction state, and effects already applied.
+- How to correlate with internal logs without leaking secrets externally.
 
-Hợp đồng này áp dụng cho reset mật khẩu, khôi phục MFA, đăng ký lại passkey và các bước xác minh danh tính liên quan. Tên lỗi cụ thể có thể khác nhau, nhưng không được tự mở rộng quyền chỉ để trả một thông báo hữu ích hơn.
+This contract applies to password reset, MFA recovery, passkey re-enrollment, and related identity verification steps. Specific error names may differ, but permissions must never be expanded merely to return a more helpful message.
 
-## 2. Tách nguyên nhân nội bộ khỏi lỗi công khai
+## 2. Separating internal causes from public errors
 
-Nhiều nguyên nhân kỹ thuật có thể cần cùng một phản hồi ở phía ngoài:
+Multiple technical causes may require the exact same external response:
 
-| Nguyên nhân nội bộ | Phản hồi công khai có thể dùng | Điều cần giữ kín |
+| Internal cause | Public response that may be used | What must remain confidential |
 | --- | --- | --- |
-| Email không có tài khoản | Yêu cầu đã được tiếp nhận theo chính sách chung | Tài khoản có tồn tại hay không |
-| Tài khoản không đủ điều kiện nhận email recovery | Cùng phản hồi tiếp nhận chung | Trạng thái khóa, phương thức đăng nhập |
-| Token không tồn tại, hết hạn, đã dùng hoặc bị thu hồi | Không thể tiếp tục bằng liên kết hoặc phiên hiện tại | Chi tiết vòng đời token trước khi có quyền biết |
-| Mã xác minh sai | Bằng chứng không được chấp nhận | Mã đúng, giá trị mong đợi, bằng chứng nào gần đúng |
-| Lỗi cơ sở dữ liệu không dự kiến | Lỗi dịch vụ chung | SQL, tên bảng, stack trace, thông tin hạ tầng |
-| Không có quyền với giao dịch được chỉ định | Phản hồi không tiết lộ sự tồn tại của giao dịch | Chủ sở hữu, tiến độ, tài khoản liên quan |
+| Email has no account | Request accepted under generic policy | Whether the account exists |
+| Account is ineligible to receive recovery email | Same generic acceptance response | Lock status, sign-in methods |
+| Token does not exist, expired, already used, or revoked | Cannot continue with the current link or session | Token lifecycle details before authorization to know |
+| Verification code is wrong | Evidence not accepted | Correct code, expected value, which evidence was close |
+| Unexpected database error | Generic service error | SQL, table names, stack traces, infrastructure details |
+| Not authorized for the specified transaction | Response not disclosing existence of the transaction | Owner, progress, associated account |
 
-Nhật ký nội bộ có thể cần phân biệt TOKEN_EXPIRED, TOKEN_REVOKED hoặc TOKEN_ALREADY_USED để điều tra. Không cần đưa các lý do ấy vào body công khai chỉ để phục vụ người vận hành.
+Internal logs may need to distinguish `TOKEN_EXPIRED`, `TOKEN_REVOKED`, or `TOKEN_ALREADY_USED` for investigation. There is no need to put those reasons in the public body solely for operators.
 
-Mức chi tiết được phép phụ thuộc **quyền đã được xác minh**, không phụ thuộc việc client có cookie hoặc biết một ID. Sau khi xác minh một recovery session giới hạn, có thể trả hướng xử lý cụ thể hơn cho đúng giao dịch, nhưng vẫn không tiết lộ yếu tố khác ngoài phạm vi quyền đó.
+The permitted level of detail depends on **verified authorization**, not on whether the client holds a cookie or knows an ID. Once a restricted recovery session is verified, more specific recovery guidance can be returned for that exact transaction, while still not disclosing other factors outside that permission scope.
 
-## 3. Chọn một định dạng lỗi có cấu trúc
+## 3. Choosing a structured error format
 
-RFC 9457 định nghĩa Problem Details cho HTTP API, với media type JSON tương ứng là `application/problem+json`. Nó thay thế RFC 7807. Định danh `type` nhận diện loại vấn đề; `status`, khi có, phải khớp HTTP status mà server phát sinh; `title` và `detail` phục vụ con người. Client không nên phân tích câu chữ trong `detail` để quyết định nghiệp vụ. [Nguồn: RFC 9457, mục 3.1](https://www.rfc-editor.org/rfc/rfc9457.html#section-3.1).
+RFC 9457 defines Problem Details for HTTP APIs, with the corresponding JSON media type `application/problem+json`. It obsoletes RFC 7807. The `type` identifier identifies the problem type; `status`, when present, must match the HTTP status generated by the server; `title` and `detail` are for humans. Clients should not parse the wording of `detail` to drive business logic. [Source: RFC 9457, Section 3.1](https://www.rfc-editor.org/rfc/rfc9457.html#section-3.1).
 
-Ví dụ sau dùng tên miền và mã định danh minh họa:
+The following example uses an illustrative domain and identifiers:
 
 ```http
 HTTP/1.1 400 Bad Request
 Content-Type: application/problem+json
 Cache-Control: no-store
-Content-Language: vi
+Content-Language: en
 ```
 
 ```json
 {
   "type": "https://accounts.example.test/problems/recovery-cannot-continue",
-  "title": "Không thể tiếp tục khôi phục",
+  "title": "Cannot continue recovery",
   "status": 400,
-  "detail": "Liên kết hoặc phiên khôi phục không còn dùng được. Hãy yêu cầu liên kết mới.",
+  "detail": "The recovery link or session can no longer be used. Please request a new link.",
   "instance": "urn:uuid:6e11a925-4a34-42ae-918f-96057f8d220d",
   "code": "RECOVERY_CANNOT_CONTINUE",
   "nextAction": "RESTART_FLOW"
 }
 ```
 
-Trong hợp đồng minh họa này, `code` và `nextAction` là extension do ứng dụng định nghĩa. `code` là bí danh ổn định của `type`, không được có ý nghĩa mâu thuẫn với `type`. Một thư viện Problem Details dùng `type` làm định danh chính; ứng dụng có thể ánh xạ sang enum nội bộ.
+In this illustrative contract, `code` and `nextAction` are application-defined extensions. `code` is a stable alias for `type` and must not contradict `type` in meaning. A Problem Details library uses `type` as the primary identifier; the application may map it to an internal enum.
 
-Địa chỉ `type` có thể trỏ tới tài liệu công khai về loại lỗi. Không tạo một type URI mới cho mỗi người dùng hoặc mỗi nguyên nhân nhạy cảm. `instance` nhận diện lần xuất hiện lỗi, không chứa email, token, URL gốc hoặc recovery session.
+The `type` URI can point to public documentation about the problem type. Do not generate a new type URI per user or per sensitive cause. `instance` identifies the error occurrence and must not contain emails, tokens, original URLs, or recovery sessions.
 
-## 4. Hợp đồng trường dữ liệu
+## 4. Field contract
 
-| Trường | Vai trò | Quy tắc đề xuất |
+| Field | Role | Recommended rule |
 | --- | --- | --- |
-| `type` | Định danh loại lỗi | URI ổn định, không chứa thông tin giao dịch |
-| `title` | Tóm tắt cho con người | Có thể bản địa hóa; không dùng làm khóa xử lý |
-| `status` | Bản sao HTTP status | Số nguyên, khớp phản hồi phát ra |
-| `detail` | Hướng dẫn an toàn cho lần lỗi | Không chứa exception hoặc đầu vào bí mật |
-| `instance` | Đối chiếu lần lỗi | ID ngẫu nhiên hoặc URI tham chiếu an toàn |
-| `code` | Bí danh loại lỗi cho ứng dụng | Tập giá trị ổn định, ánh xạ rõ tới type |
-| `nextAction` | Hướng xử lý có giới hạn | Enum được công bố; không phải lệnh thực thi tùy ý |
-| `violations` | Lỗi từng trường khi được phép | Chỉ tên trường và mã vi phạm, không lặp lại giá trị |
+| `type` | Problem type identifier | Stable URI containing no transaction data |
+| `title` | Human-readable summary | May be localized; do not use as a handling key |
+| `status` | Copy of HTTP status | Integer matching the emitted response |
+| `detail` | Safe guidance for the occurrence | Contains no exceptions or secret inputs |
+| `instance` | Error occurrence correlation | Random ID or safe reference URI |
+| `code` | Application problem alias | Stable value set mapped clearly to `type` |
+| `nextAction` | Bounded guidance | Published enum; not an arbitrary execution command |
+| `violations` | Per-field errors when permitted | Field name and violation code only; do not echo values |
 
-Một tập `nextAction` nhỏ có thể gồm:
+A small `nextAction` set might include:
 
 ```text
 FIX_INPUT
@@ -101,35 +101,35 @@ RESTART_FLOW
 CONTACT_SUPPORT
 ```
 
-Các giá trị này hướng dẫn trải nghiệm. Chúng không cấp quyền bỏ qua một bước, tự mở khóa tài khoản hoặc tự gửi lại một thao tác thay đổi thông tin xác thực.
+These values guide the user experience. They do not grant permission to skip a step, unlock an account automatically, or automatically replay a credential-changing operation.
 
-Không nên dùng một cờ `retryable: true` nếu chưa định nghĩa rõ retry thao tác nào, khi nào và có cần khóa chống thực hiện trùng hay không. “Có thể thử lại sau” không đồng nghĩa “an toàn để tự gửi lại POST vừa rồi”.
+Do not use a `retryable: true` flag without defining which operation to retry, when, and whether duplicate-execution protection is required. “May try again later” does not mean “safe to automatically resend the previous POST.”
 
-## 5. Ánh xạ HTTP status theo endpoint và mức tiết lộ
+## 5. Mapping HTTP status codes by endpoint and disclosure level
 
-Bảng sau là một thiết kế minh họa, không phải yêu cầu dùng cùng một mã cho mọi hệ thống:
+The following table is an illustrative design, not a requirement to use identical codes across every system:
 
-| Tình huống | HTTP status | Code công khai minh họa | Hướng xử lý |
+| Scenario | HTTP status | Illustrative public code | Guidance |
 | --- | --- | --- | --- |
-| JSON hỏng hoặc thiếu trường bắt buộc | 400 | INVALID_REQUEST | Sửa cấu trúc request |
-| Liên kết hoặc phiên recovery không thể tiếp tục | 400 | RECOVERY_CANNOT_CONTINUE | Bắt đầu lại |
-| Bằng chứng không được chấp nhận | 400 | PROOF_NOT_ACCEPTED | Làm theo chính sách bước hiện tại |
-| Phiên có quyền nhưng hành động không được phép | 403 | RECOVERY_ACTION_NOT_ALLOWED | Dừng hoặc đồng bộ trạng thái |
-| Trạng thái đã đổi trong một giao dịch mà caller được phép biết | 409 | RECOVERY_STATE_CHANGED | Hỏi lại trạng thái |
-| Dữ liệu hợp lệ về cấu trúc nhưng vi phạm chính sách đã công khai | 422 | INPUT_NOT_ACCEPTED | Sửa trường được chỉ rõ |
-| Vượt giới hạn request được công khai | 429 | RECOVERY_RATE_LIMITED | Chờ theo hướng dẫn |
-| Lỗi không dự kiến | 500 | INTERNAL_ERROR | Giữ kết quả là chưa rõ nếu đã gửi hành động |
-| Dịch vụ tạm không tiếp nhận được | 503 | RECOVERY_TEMPORARILY_UNAVAILABLE | Thử lại có kiểm soát |
+| Malformed JSON or missing required field | 400 | INVALID_REQUEST | Fix request structure |
+| Recovery link or session cannot continue | 400 | RECOVERY_CANNOT_CONTINUE | Restart flow |
+| Evidence not accepted | 400 | PROOF_NOT_ACCEPTED | Follow current step policy |
+| Session has authority but action is not permitted | 403 | RECOVERY_ACTION_NOT_ALLOWED | Stop or synchronize state |
+| State changed in a transaction the caller is authorized to know | 409 | RECOVERY_STATE_CHANGED | Re-query state |
+| Structurally valid input violating published policy | 422 | INPUT_NOT_ACCEPTED | Fix specified field |
+| Published request limit exceeded | 429 | RECOVERY_RATE_LIMITED | Wait per guidance |
+| Unexpected error | 500 | INTERNAL_ERROR | Treat outcome as unknown if an action was sent |
+| Service temporarily unable to accept requests | 503 | RECOVERY_TEMPORARILY_UNAVAILABLE | Retry under control |
 
-Không dùng 404 cho email không có tài khoản nhưng 202 cho email có tài khoản. Tương tự, nếu chủ ý gộp các token không thể dùng, không phân biệt chúng qua 400, 409 và 410 ở endpoint công khai.
+Do not return 404 for an email without an account while returning 202 for an email with an account. Similarly, if intentionally grouping unusable tokens together, do not distinguish them across 400, 409, and 410 on a public endpoint.
 
-401 chỉ phù hợp khi endpoint yêu cầu cơ chế HTTP authentication tương ứng. Server phát 401 phải có `WWW-Authenticate` chứa challenge thích hợp; không chọn 401 cho mọi token recovery sai rồi để client tự đăng xuất phiên chính. [Nguồn: RFC 9110, mục 11.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-11.6.1).
+401 is appropriate only when the endpoint requires the corresponding HTTP authentication scheme. A server emitting 401 must include `WWW-Authenticate` with an appropriate challenge; do not pick 401 for every bad recovery token and have the client log out the primary session. [Source: RFC 9110, Section 11.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-11.6.1).
 
-Có thể dùng 404 để che sự tồn tại của một tài nguyên giao dịch đối với caller không có quyền, nhưng cách áp dụng phải nhất quán. Một ID hợp lệ của người khác không được tạo body hoặc thời gian phản hồi dễ phân biệt với ID không tồn tại.
+404 may be used to conceal the existence of a transaction resource from an unauthorized caller, but it must be applied consistently. A valid ID belonging to someone else must not produce a body or response time easily distinguishable from a non-existent ID.
 
-## 6. Endpoint yêu cầu recovery: tiếp nhận không có nghĩa đã gửi thư
+## 6. Recovery request endpoint: acceptance does not mean a message was sent
 
-Với endpoint khởi tạo, một lựa chọn là phản hồi đồng nhất cho các định danh có cú pháp hợp lệ:
+For the initiation endpoint, one option is a uniform response for syntactically valid identifiers:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -140,28 +140,28 @@ Cache-Control: no-store
 ```json
 {
   "code": "RECOVERY_REQUEST_ACCEPTED",
-  "message": "Nếu thông tin phù hợp với tài khoản có thể khôi phục, hướng dẫn sẽ được gửi qua kênh đã đăng ký."
+  "message": "If the information matches a recoverable account, instructions will be sent through the registered channel."
 }
 ```
 
-Đây là phản hồi tiếp nhận, không phải Problem Details và không khẳng định email tồn tại hoặc thư đã được giao. RFC 9110 mô tả 202 là đã chấp nhận xử lý nhưng chưa hoàn tất; yêu cầu có thể không được thực hiện ở giai đoạn xử lý sau. [Nguồn: RFC 9110, mục 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
+This is an acceptance response, not Problem Details, and does not assert that the email exists or that a message was delivered. RFC 9110 describes 202 as accepted for processing while processing is not yet complete; the request might be disallowed when processing actually occurs. [Source: RFC 9110, Section 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
 
-Cần giữ nhất quán cả status, schema, header và đường xử lý. Một `operationId`, trạng thái “delivered” hoặc URL theo dõi chỉ xuất hiện cho tài khoản có thật cũng có thể phá vỡ lớp che thông tin này.
+Status, schema, headers, and processing paths must all stay consistent. An `operationId`, a “delivered” status, or a tracking URL appearing only for real accounts can also break this information-hiding layer.
 
-OWASP khuyến nghị thông điệp và thời gian phản hồi nhất quán giữa tài khoản tồn tại và không tồn tại. Xử lý bất đồng bộ giúp tránh chờ gửi thư theo nhánh tài khoản, nhưng bản thân việc dùng queue không bảo đảm hết khác biệt thời gian. Không thay thiết kế bằng một khoảng sleep cố định làm cạn tài nguyên. [Nguồn: OWASP Forgot Password — Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP recommends consistent messages and response times between existing and non-existing accounts. Asynchronous processing avoids waiting for mail delivery on account-dependent branches, though using a queue alone does not guarantee zero timing differences. Do not replace proper design with a fixed sleep that exhausts resources. [Source: OWASP Forgot Password — Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Nếu hệ thống biết toàn bộ dịch vụ đang không thể tiếp nhận yêu cầu, có thể trả 503 theo một điều kiện chung không phụ thuộc định danh. Ngược lại, trả “mail provider failed” chỉ cho email tồn tại sẽ làm lộ thông tin. Lỗi xử lý phía sau cần được theo dõi nội bộ, không biến endpoint công khai thành API dò khả năng gửi thư của từng tài khoản.
+If the system knows the entire service is unable to accept requests, it may return 503 under a generic condition independent of the identifier. Conversely, returning “mail provider failed” only for existing emails leaks information. Downstream processing errors must be monitored internally rather than turning the public endpoint into an API to probe email deliverability per account.
 
-## 7. Lỗi xác minh và lỗi dữ liệu cần có thứ tự xử lý rõ
+## 7. Verification errors and input errors need a clear processing order
 
-Sau khi một phiên đã được cấp quyền đặt mật khẩu mới, phản hồi về chính sách mật khẩu có thể hữu ích:
+Once a session has been authorized to set a new password, password-policy feedback can be helpful:
 
 ```json
 {
   "type": "https://accounts.example.test/problems/recovery-input-not-accepted",
-  "title": "Dữ liệu chưa đáp ứng yêu cầu",
+  "title": "Input does not meet requirements",
   "status": 422,
-  "detail": "Hãy điều chỉnh trường được chỉ rõ.",
+  "detail": "Please adjust the specified field.",
   "instance": "urn:uuid:084d7b85-08d6-42dc-8e6a-19a73df22fd4",
   "code": "INPUT_NOT_ACCEPTED",
   "nextAction": "FIX_INPUT",
@@ -174,19 +174,19 @@ Sau khi một phiên đã được cấp quyền đặt mật khẩu mới, ph�
 }
 ```
 
-Không trả lại mật khẩu bị từ chối, hash của nó hoặc chi tiết kiểm tra có khả năng nhận diện dữ liệu người dùng. Các trường trong `violations` lấy từ tập tên đã định nghĩa, không sao chép tùy ý tên thuộc tính độc hại trong request.
+Do not echo back the rejected password, its hash, or check details that could identify user data. Fields in `violations` come from a defined name set rather than arbitrarily copying malicious property names from the request.
 
-Endpoint cần kiểm tra quyền trước khi tiết lộ dữ liệu riêng của tài khoản. Có thể từ chối JSON hỏng trước khi tra session, nhưng thông tin như lịch sử mật khẩu, yếu tố MFA đã đăng ký hoặc credential ID thuộc tài khoản nào chỉ được xử lý và tiết lộ trong phạm vi thích hợp.
+The endpoint must check authorization before revealing account-specific data. Malformed JSON can be rejected before looking up the session, but information such as password history, enrolled MFA factors, or which account owns a credential ID must only be processed and disclosed within the proper scope.
 
-Lỗi nhập liệu có thể sửa không nên tự tiêu thụ token thành công. Ngược lại, một lần nhập recovery code sai có thể phải tăng bộ đếm thất bại theo chính sách chống đoán. Hợp đồng cần phân biệt các tác động đó; “request lỗi” không đồng nghĩa “máy chủ không thay đổi bất kỳ trạng thái nào”.
+Correctable input errors should not consume a valid token on their own. Conversely, submitting an incorrect recovery code may need to increment a failure counter under anti-guessing policy. The contract must distinguish these effects; “error request” does not mean “the server changed no state at all.”
 
-Với MFA hoặc passkey, tránh lỗi công khai như “credential này thuộc tài khoản khác” khi caller chưa có quyền biết. Lỗi challenge không hợp lệ cũng không được tự hạ xuống một phương thức xác minh yếu hơn.
+For MFA or passkeys, avoid public errors like “this credential belongs to another account” when the caller is not authorized to know. Invalid challenge errors must also never fall back to a weaker verification method.
 
-## 8. Giới hạn request và Retry-After
+## 8. Request limits and Retry-After
 
-429 biểu diễn tình huống gửi quá nhiều request; phản hồi có thể kèm `Retry-After`. RFC 6585 không buộc một thuật toán hoặc một cách nhận diện caller cụ thể. [Nguồn: RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+429 represents sending too many requests; the response may include `Retry-After`. RFC 6585 does not mandate a specific algorithm or caller identification method. [Source: RFC 6585, Section 4](https://httpwg.org/specs/rfc6585.html#section-4).
 
-Ví dụ, giá trị 60 dưới đây chỉ minh họa số giây cần chờ:
+For example, the value 60 below only illustrates the number of seconds to wait:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -198,64 +198,64 @@ Retry-After: 60
 ```json
 {
   "type": "https://accounts.example.test/problems/recovery-rate-limited",
-  "title": "Cần chờ trước khi tiếp tục",
+  "title": "Please wait before continuing",
   "status": 429,
-  "detail": "Hãy chờ rồi thực hiện lại thao tác được hướng dẫn.",
+  "detail": "Please wait and then repeat the instructed action.",
   "instance": "urn:uuid:0f1281cf-b7a7-4d30-86d6-e627b5dd0f31",
   "code": "RECOVERY_RATE_LIMITED",
   "nextAction": "WAIT"
 }
 ```
 
-Ở endpoint yêu cầu recovery công khai, giới hạn có thể áp dụng theo caller, mạng hoặc định danh đầu vào đã chuẩn hóa, với cùng chính sách cho định danh có thật và không có thật. Không chỉ tạo bộ đếm hoặc header giới hạn khi tìm được tài khoản.
+On the public recovery request endpoint, limits can be applied per caller, network, or normalized input identifier under the same policy for both real and non-existent identifiers. Do not create counters or rate-limit headers only when an account is found.
 
-Một biện pháp chặn gửi thư theo tài khoản có thể được giữ ở xử lý nội bộ trong khi phản hồi công khai vẫn đồng nhất. Thiết kế không nên biến việc người lạ gửi nhiều yêu cầu thành khóa đăng nhập của nạn nhân.
+An account-level mail-sending throttle can be kept in internal processing while the public response stays uniform. The design should not turn excessive requests from a stranger into a sign-in lockout for the victim.
 
-Client cần tuân thủ thời gian chờ, có ngân sách retry và tránh gửi dồn từ nhiều tab. `Retry-After` không cấp phép thử lại vô hạn và không xác nhận rằng POST trước đó chưa có tác động.
+Clients must respect the wait duration, maintain a retry budget, and avoid bursts across multiple tabs. `Retry-After` does not grant permission for unlimited retries and does not confirm that the preceding POST had no effect.
 
-## 9. Timeout và 5xx: kết quả có thể chưa xác định
+## 9. Timeouts and 5xx: outcomes may be indeterminate
 
-Giả sử server đã đổi mật khẩu và commit, nhưng kết nối đứt trước khi client nhận phản hồi. Client chỉ thấy lỗi mạng. Trường hợp này khác với một request bị từ chối trước khi xử lý.
+Suppose the server has changed the password and committed, but the connection drops before the client receives the response. The client only sees a network error. This case differs from a request rejected before processing.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Recovery API
-    participant D as Kho trạng thái
-    C->>A: POST thay đổi có quyền
-    A->>D: Commit thay đổi và trạng thái hoàn tất
-    D-->>A: Thành công
-    Note over A,C: Phản hồi bị mất
-    C->>A: Hỏi trạng thái trong đúng ngữ cảnh được cấp quyền
-    A-->>C: Kết quả giao dịch được phép xem
+    participant D as State store
+    C->>A: Authorized modifying POST
+    A->>D: Commit change and completion state
+    D-->>A: Success
+    Note over A,C: Response lost
+    C->>A: Query status within authorized context
+    A-->>C: Permitted transaction outcome
 ```
 
-Không diễn giải mọi timeout, 500 hoặc 503 thành “chắc chắn chưa thực hiện”. Hướng xử lý có thể là:
+Do not interpret every timeout, 500, or 503 as “definitely not executed.” Handling options include:
 
-- Đọc trạng thái qua endpoint an toàn gắn với đúng giao dịch và quyền.
-- Retry cùng thao tác qua cơ chế idempotency đã được thiết kế.
-- Hướng dẫn người dùng kiểm tra hoặc bắt đầu lại theo kết quả được xác nhận.
+- Reading status via a safe endpoint bound to the exact transaction and authorization.
+- Retrying the same operation through a designed idempotency mechanism.
+- Guiding the user to verify or restart based on the confirmed outcome.
 
-Khóa idempotency cần gắn với đúng ngữ cảnh và nội dung hành động theo thiết kế, không được tạo từ raw token hoặc mật khẩu rồi đưa ra log hoặc URL. Khóa này không thay thế quyền truy cập.
+Idempotency keys must be bound to the proper context and action content per design, and must not be derived from raw tokens or passwords and exposed in logs or URLs. These keys do not replace access control.
 
-Sau khi thay đổi thông tin xác thực đã commit, lỗi gửi email thông báo không nên bị trình bày như thể thay đổi chắc chắn chưa diễn ra. Tách trạng thái thay đổi chính khỏi công việc gửi thông báo phía sau, đồng thời duy trì các yêu cầu session và bảo mật của giao dịch.
+Once a credential change has committed, a failure to send the notification email must not be presented as if the change definitely did not occur. Separate primary change state from downstream notification work while preserving the transaction's session and security requirements.
 
-## 10. Tập trung ánh xạ lỗi, không serialize exception
+## 10. Centralize error mapping; do not serialize exceptions
 
-Một kiến trúc xử lý lỗi có thể tách thành ba lớp:
+An error-handling architecture can be separated into three layers:
 
 ```text
-Lỗi miền nội bộ
-    -> chính sách tiết lộ theo endpoint và quyền
-    -> danh mục lỗi công khai
-    -> serializer Problem Details
+Internal domain failure
+    -> disclosure policy by endpoint and authorization
+    -> public problem catalog
+    -> Problem Details serializer
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 handleFailure(internalFailure, requestContext):
-    occurrenceId = tạo ID ngẫu nhiên phía server
+    occurrenceId = generate server-side random ID
 
     publicProblem = errorPolicy.map(
         failureClass = internalFailure.classification,
@@ -263,56 +263,56 @@ handleFailure(internalFailure, requestContext):
         endpointKind = requestContext.endpointKind
     )
 
-    ghi audit tối giản:
+    write minimal audit:
         occurrenceId
         endpointKind
-        internalReason theo enum
-        kết quả chuyển trạng thái nếu đã biết
+        internalReason as enum
+        state transition outcome if known
 
-    trả response:
-        HTTP status từ publicProblem
+    return response:
+        HTTP status from publicProblem
         Content-Type: application/problem+json
         Cache-Control: no-store
-        body chỉ gồm các trường được phép
+        body containing only permitted fields
 ```
 
-Không dùng `exception.getMessage()`, raw request, DTO chứa token hoặc toàn bộ đối tượng session để tạo body. Một lỗi kiểm tra dữ liệu có thể giữ nguyên giá trị đầu vào trong exception; log exception không chọn lọc cũng có thể làm lộ bí mật.
+Do not use `exception.getMessage()`, raw requests, token-bearing DTOs, or full session objects to construct the body. A validation exception may retain input values inside the exception; unfiltered exception logging can also leak secrets.
 
-OWASP khuyến nghị xử lý lỗi không dự kiến bằng phản hồi chung cho client, giữ thông tin phục vụ điều tra ở phía máy chủ thay vì phơi bày chi tiết triển khai. Phần log nội bộ vẫn cần được lọc dữ liệu nhạy cảm. [Nguồn: OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
+OWASP recommends handling unexpected errors with a generic client response while keeping investigative details server-side rather than exposing implementation internals. Internal logs still require filtering of sensitive data. [Source: OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
 
-ID lần lỗi phải do server tạo hoặc được kiểm soát chặt. Biết ID không tự cho phép tải log; mọi giao diện hỗ trợ hoặc tra cứu vẫn cần xác thực, phân quyền và giới hạn dữ liệu.
+Occurrence IDs must be server-generated or strictly controlled. Knowing an ID does not automatically authorize fetching logs; any support or lookup interface still requires authentication, authorization, and data minimization.
 
-## 11. Toàn bộ đường phản hồi phải tuân theo chính sách
+## 11. The entire response path must obey policy
 
-Body của controller chưa phải toàn bộ hợp đồng. API gateway, WAF, authentication filter, bộ giải mã JSON và reverse proxy có thể tạo lỗi trước khi request tới controller.
+The controller body is not the whole contract. API gateways, WAFs, authentication filters, JSON decoders, and reverse proxies can produce errors before a request ever reaches the controller.
 
-Các lớp do dịch vụ kiểm soát cần thống nhất những điểm thiết yếu:
+Service-controlled layers must align on essential points:
 
-- Status có ý nghĩa và không phụ thuộc sự tồn tại của tài khoản ngoài chính sách.
-- Không có raw token trong `Location`, URL lỗi hoặc header chẩn đoán.
-- Không cache phản hồi recovery nhạy cảm.
-- Không tự redirect API sang trang đăng nhập HTML rồi để client hiểu nhầm là JSON thành công.
-- Chính sách CORS và credential được áp dụng nhất quán cho lỗi thuộc origin được phép, không mở wildcard để làm “lỗi dễ đọc”.
-- Fallback cho lỗi không dự kiến không hiện stack trace hoặc trang debug.
+- Status codes are meaningful and do not depend on account existence outside policy.
+- No raw tokens appear in `Location`, error URLs, or diagnostic headers.
+- Sensitive recovery responses are never cached.
+- APIs do not redirect to an HTML login page that a client might misinterpret as JSON success.
+- CORS and credential policies are applied consistently to errors for permitted origins, without opening wildcards to make “errors easier to read.”
+- Fallbacks for unexpected errors do not expose stack traces or debug pages.
 
-Một client vẫn phải chịu được phản hồi rỗng, HTML từ tầng ngoài hoặc body không đúng schema khi hạ tầng gặp sự cố. Khi không phân tích được, client dùng thông báo chung và giữ kết quả hành động ở trạng thái chưa rõ; không tự dựng một code thành công.
+Clients must still tolerate empty responses, outer-tier HTML, or non-conforming bodies during infrastructure outages. When unable to parse, the client displays a generic message and treats the operation outcome as indeterminate; it must never fabricate a success code.
 
-## 12. Hành vi client và tính ổn định của contract
+## 12. Client behavior and contract stability
 
-Client nên phân loại theo HTTP status và định danh lỗi đã công bố, với fallback an toàn khi gặp type hoặc code chưa biết. Không so sánh câu `detail`, không lấy thông báo từ server làm HTML và không tự thực thi URL hoặc hành động tùy ý trong response.
+Clients should classify errors by HTTP status and published error identifiers, with a safe fallback for unknown types or codes. Do not compare `detail` strings, do not treat server messages as HTML, and do not automatically execute arbitrary URLs or actions from responses.
 
-Ví dụ ánh xạ:
+Mapping example:
 
-| Hướng xử lý đã công bố | Hành vi client |
+| Published guidance | Client behavior |
 | --- | --- |
-| FIX_INPUT | Hiển thị lỗi của trường được phép, giữ dữ liệu không nhạy cảm cần thiết |
-| WAIT | Hiển thị thời gian chờ phù hợp, tránh vòng lặp retry |
-| REFRESH_STATE | Hỏi lại trạng thái trong phiên hợp lệ |
-| RESTART_FLOW | Giải thích và đưa về bước bắt đầu được định nghĩa sẵn |
-| CONTACT_SUPPORT | Hiển thị kênh hỗ trợ cố định và mã lần lỗi |
+| FIX_INPUT | Display permitted field error; retain necessary non-sensitive data |
+| WAIT | Display appropriate wait duration; avoid retry loops |
+| REFRESH_STATE | Re-query state within a valid session |
+| RESTART_FLOW | Explain and return to a predefined starting step |
+| CONTACT_SUPPORT | Display a fixed support channel and the occurrence ID |
 
-Không tự điền lại mật khẩu, mã khôi phục hoặc token vào URL điều hướng. Khi gửi thông tin cho hỗ trợ, mã lần lỗi thường đủ để đối chiếu; không yêu cầu người dùng chụp toàn bộ URL có token.
+Do not pre-fill passwords, recovery codes, or tokens back into navigation URLs. When contacting support, the occurrence ID is usually enough for correlation; do not ask users to screenshot full URLs containing tokens.
 
-Bản địa hóa có thể thay `title` và `detail` theo ngôn ngữ, còn `type` và ý nghĩa `code` cần giữ ổn định. Thêm trường tùy chọn cần tương thích với client cũ; thay ý nghĩa một code hiện có có thể làm client retry hoặc bỏ bước sai.
+Localization may vary `title` and `detail` by language, while `type` and the semantics of `code` must remain stable. Adding optional fields must stay compatible with older clients; changing the meaning of an existing code can cause clients to retry or skip steps incorrectly.
 
-Một hợp đồng lỗi hữu ích cho recovery vừa cho người dùng đường tiếp tục rõ ràng, vừa giới hạn thông tin mà người gọi chưa có quyền biết. Khả năng giải thích nguyên nhân kỹ thuật thuộc kênh vận hành có kiểm soát; quyền thay đổi tài khoản vẫn nằm ở chính sách và giao dịch phía máy chủ.
+A useful recovery error contract gives users a clear path forward while restricting information the caller is not yet authorized to know. Technical root-cause explanations belong in controlled operational channels; authority to modify accounts remains in server-side policies and transactions.

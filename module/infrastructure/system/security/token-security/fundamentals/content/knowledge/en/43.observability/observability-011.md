@@ -1,125 +1,125 @@
-# Alert token theft indicators
+# Alert: Token Theft Indicators
 
-Token theft thường không xuất hiện dưới dạng một lỗi xác thực rõ ràng. Kẻ tấn công có thể dùng access token hợp lệ bị đánh cắp để gọi API, vì chữ ký, thời hạn và issuer của token vẫn đúng. Hệ thống cần quan sát cách token được sử dụng, phát hiện các dấu hiệu bất thường, liên kết sự kiện giữa Authorization Server và Resource Server, rồi cảnh báo theo mức độ rủi ro.
+Token theft rarely manifests as an obvious authentication error. An attacker can call APIs using a stolen valid access token because its signature, expiration, and issuer remain intact. Systems must observe how tokens are used, detect abnormal signals, correlate events between the Authorization Server and Resource Servers, and alert according to risk severity.
 
-Bài học thuộc chương **Observability** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Mục tiêu là xây dựng telemetry đủ để phát hiện token theft và replay, đặc biệt với JWT, opaque access token và refresh token trong OAuth 2.0/OIDC, đồng thời bảo vệ bí mật và dữ liệu người dùng trong log, metric và trace.
+This lesson belongs to the **Observability** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its goal is to build telemetry capable of detecting token theft and replay—especially for JWTs, opaque access tokens, and refresh tokens in OAuth 2.0/OIDC—while protecting secrets and user data across logs, metrics, and traces.
 
-## 1. Vì sao cần phát hiện token theft?
+## 1. Why Detect Token Theft?
 
-Access token dạng Bearer cho phép bên giữ token sử dụng token theo phạm vi đã cấp. Nếu token bị lộ qua log, browser storage, thiết bị bị xâm nhập, proxy hoặc malware, kẻ tấn công có thể gửi lại token cho API cho đến khi token hết hạn, bị thu hồi hoặc bị chặn bởi một cơ chế ràng buộc bổ sung.
+Bearer access tokens allow whoever possesses the token to use it within its granted scope. If a token leaks via logs, browser storage, a compromised device, a proxy, or malware, an attacker can replay the token to APIs until it expires, is revoked, or is blocked by an additional binding mechanism.
 
-Một số tình huống thường gặp:
+Common scenarios include:
 
-- Kẻ tấn công lấy access token từ thiết bị hoặc bộ nhớ trình duyệt rồi gọi API từ một mạng khác.
-- Refresh token bị đánh cắp và được sử dụng để xin access token mới.
-- Một token bị phát lại đồng thời từ nhiều địa điểm hoặc nhiều thiết bị.
-- Token đã bị thu hồi nhưng một Resource Server vẫn chấp nhận do cache hoặc đồng bộ trạng thái chậm.
-- Một client/service vốn chỉ gọi một nhóm API bắt đầu truy cập endpoint hoặc phạm vi dữ liệu bất thường.
+- An attacker extracts an access token from a device or browser memory and calls APIs from a different network.
+- A refresh token is stolen and used to obtain new access tokens.
+- A single token is replayed concurrently from multiple locations or devices.
+- A revoked token continues to be accepted by a Resource Server due to caching or slow state synchronization.
+- A client/service that normally calls a narrow set of APIs suddenly accesses unusual endpoints or data scopes.
 
-**Không có một chỉ báo đơn lẻ nào luôn chứng minh token đã bị đánh cắp.** Địa chỉ IP thay đổi có thể do mạng di động, VPN, NAT hoặc roaming; user-agent có thể thay đổi sau khi cập nhật trình duyệt; một người dùng có thể làm việc từ nhiều thiết bị. Hệ thống nên kết hợp nhiều tín hiệu, baseline hành vi, mức độ nhạy cảm của hành động và thông tin xác thực bổ sung trước khi khóa tài khoản hoặc thu hồi phiên.
+**No single indicator alone always proves a token was stolen.** IP address changes can happen due to mobile networks, VPNs, NAT, or roaming; user-agents change after browser updates; a user may work from multiple devices. Systems should combine multiple signals, behavioral baselines, action sensitivity, and additional verification before locking accounts or terminating sessions.
 
-## 2. Phân biệt sự kiện, chỉ báo và kết luận
+## 2. Distinguishing Events, Indicators, and Conclusions
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Security event | Một sự kiện đã xảy ra và được ghi nhận | Access token được dùng tại `orders-api` |
-| Indicator | Dấu hiệu có thể liên quan đến tấn công | Cùng token xuất hiện từ hai khu vực địa lý xa trong khoảng thời gian ngắn |
-| Correlation | Kết hợp nhiều sự kiện theo chủ thể/token/client/thời gian | Refresh token reuse đi cùng access token mới từ ASN lạ |
-| Alert | Thông báo cần người hoặc hệ thống xử lý | Nghi ngờ refresh token family bị compromise |
-| Incident | Sự cố đã được điều tra và xác nhận theo quy trình | Credential bị lộ và được dùng trái phép |
+| Security event | An event that occurred and was recorded | Access token used at `orders-api` |
+| Indicator | A signal potentially linked to an attack | Same token appears from two distant geographic regions within a short window |
+| Correlation | Combining multiple events by principal/token/client/time | Refresh token reuse paired with new access token used from an unfamiliar ASN |
+| Alert | Notification requiring human or automated action | Suspected compromise of a refresh token family |
+| Incident | An event investigated and confirmed per procedure | Credential exposed and used without authorization |
 
-Alert nên diễn đạt mức độ chắc chắn: **nghi ngờ**, **rủi ro cao** hoặc **đã xác nhận**. Không đổi tên một anomaly thành “token stolen” khi chưa có bằng chứng. Cách đặt tên đúng giúp đội vận hành tránh phản ứng quá mức với các thay đổi hành vi hợp lệ.
+Alerts should express confidence level: **suspected**, **high risk**, or **confirmed**. Do not label an anomaly “token stolen” without evidence. Accurate naming helps operations teams avoid overreacting to legitimate behavioral shifts.
 
-## 3. Những chỉ báo token theft và replay
+## 3. Indicators of Token Theft and Replay
 
-### 3.1. Một token được sử dụng từ nhiều vị trí không tương thích
+### 3.1. Single Token Used from Incompatible Locations
 
-Nếu cùng một token fingerprint xuất hiện ở hai khu vực địa lý rất xa trong khoảng thời gian không thể di chuyển hợp lý, đó là tín hiệu đáng chú ý. Ví dụ, một token được dùng tại Việt Nam rồi vài phút sau được dùng tại một quốc gia khác.
+If the same token fingerprint appears in two distant geographic regions within a physically implausible travel window, it is a notable signal. For example, a token used in Vietnam and minutes later used in another country.
 
-Để giảm false positive:
+To reduce false positives:
 
-- So sánh thời gian, khoảng cách, ASN và loại mạng thay vì chỉ dựa vào country code.
-- Tính đến VPN doanh nghiệp, Secure Web Gateway, mobile carrier NAT và proxy tập trung.
-- Xem xét cùng token có được sử dụng đồng thời hay chỉ là hai request kế tiếp sau khi người dùng chuyển mạng.
-- Kết hợp với thiết bị, client ID, DPoP/mTLS binding và hành động được thực hiện.
+- Compare time, distance, ASN, and network type rather than relying solely on country codes.
+- Account for corporate VPNs, Secure Web Gateways, mobile carrier NAT, and centralized proxies.
+- Check whether the same token is used concurrently versus sequentially after a network transition.
+- Combine with device context, client ID, DPoP/mTLS binding, and the action performed.
 
-### 3.2. Sử dụng đồng thời hoặc tăng đột biến
+### 3.2. Concurrent Usage or Sudden Spikes
 
-Một token thường có nhịp sử dụng tương đối ổn định. Các dấu hiệu bất thường gồm:
+A token typically exhibits a relatively steady usage cadence. Abnormal signs include:
 
-- Số request đồng thời tăng mạnh so với baseline của chủ thể hoặc client.
-- Token xuất hiện trên nhiều thiết bị hoặc user-agent khác nhau trong một cửa sổ ngắn.
-- Tốc độ gọi API tăng đột ngột, đặc biệt với endpoint export, download hoặc truy cập dữ liệu nhạy cảm.
-- Cùng token được dùng để truy cập nhiều tenant hoặc nhiều nhóm tài nguyên vốn không thuộc hành vi thông thường.
+- Concurrent request count surging sharply above the principal's or client's baseline.
+- A token appearing across multiple distinct devices or user-agents within a short window.
+- API call rates jumping abruptly, especially on export, download, or sensitive data endpoints.
+- The same token being used across multiple tenants or resource groups outside normal patterns.
 
-Burst traffic có thể do retry, batch job hoặc lỗi client. Cần đối chiếu request ID, retry pattern, client identity và lịch triển khai trước khi kết luận.
+Traffic bursts can stem from retries, batch jobs, or client bugs. Cross-check request IDs, retry patterns, client identity, and deployment schedules before drawing conclusions.
 
-### 3.3. Refresh token reuse sau rotation
+### 3.3. Refresh Token Reuse After Rotation
 
-Với refresh token rotation, Authorization Server phát hành refresh token mới và vô hiệu hóa token cũ sau mỗi lần sử dụng thành công. Nếu token cũ được gửi lại sau khi đã xoay vòng, đây là dấu hiệu mạnh cho thấy token có thể đã bị sao chép hoặc client có lỗi lưu trữ/đồng bộ.
+With refresh token rotation, the Authorization Server issues a new refresh token and invalidates the old one after each successful use. If an old token is resent after rotation, it is a strong indicator that the token may have been copied or that the client has a storage/synchronization bug.
 
-Khi phát hiện reuse:
+When reuse is detected:
 
-1. Ghi nhận refresh token family, client ID, subject, thời điểm và kết quả kiểm tra.
-2. Đánh giá chính sách rotation và grace period (nếu hệ thống có hỗ trợ) để phân biệt retry hợp lệ với replay.
-3. Áp dụng chính sách của Authorization Server, thường là vô hiệu hóa token family liên quan và yêu cầu xác thực lại.
-4. Phát cảnh báo có độ ưu tiên cao nếu reuse đi cùng IP/ASN/device bất thường hoặc có access token mới được sử dụng.
+1. Record the refresh token family, client ID, subject, timestamp, and verification result.
+2. Evaluate rotation policy and grace periods (if supported) to distinguish legitimate retries from replay.
+3. Apply Authorization Server policy, typically revoking the affected token family and requiring re-authentication.
+4. Emit a high-priority alert if reuse coincides with an unusual IP/ASN/device or usage of a newly minted access token.
 
-Không ghi refresh token nguyên văn vào log. Việc nhận diện reuse phải dựa trên trạng thái token family hoặc fingerprint bảo vệ bằng HMAC, không dựa vào việc lưu bearer credential dạng rõ.
+Never log raw refresh tokens. Reuse detection must rely on token family state or an HMAC-protected fingerprint, never on storing bearer credentials in plaintext.
 
-### 3.4. Token tiếp tục hoạt động sau khi bị thu hồi
+### 3.4. Token Continues Working After Revocation
 
-Một access token bị sử dụng thành công sau thời điểm thu hồi có thể chỉ ra:
+An access token successfully used after its revocation timestamp can indicate:
 
-- Resource Server chưa kiểm tra trạng thái thu hồi hoặc chưa nhận được cập nhật.
-- Cache introspection hoặc authorization quá lâu.
-- Đồng hồ giữa các thành phần lệch nhau.
-- Token bị đánh cắp và đang được sử dụng trước khi trạng thái thu hồi có hiệu lực.
-- Một API hoặc gateway đang bỏ qua middleware xác minh chung.
+- A Resource Server has not checked revocation status or received the update.
+- Introspection or authorization caching is held too long.
+- Clock skew exists between components.
+- A stolen token is being used before revocation takes effect.
+- An API or gateway is bypassing shared verification middleware.
 
-Đây vừa là tín hiệu bảo mật vừa là tín hiệu lỗi kiến trúc. Cần đối chiếu thời điểm revoke, propagation delay, cache TTL và log xác thực ở từng Resource Server.
+This is both a security signal and an architectural defect signal. Compare revocation timestamp, propagation delay, cache TTL, and verification logs across each Resource Server.
 
-### 3.5. Bất thường về scope, audience hoặc loại token
+### 3.5. Anomalies in Scope, Audience, or Token Type
 
-Các request bị từ chối vì sai audience, sai loại token, scope không hợp lệ hoặc issuer không được tin cậy có thể cho thấy client bị cấu hình sai, token confusion hoặc hành vi dò quét. Nếu một client vốn chỉ dùng `orders:read` liên tục thử các scope quản trị hoặc gửi ID token/refresh token tới Resource Server, nên tạo cảnh báo theo tần suất và nguồn phát.
+Requests rejected for wrong audience, wrong token type, invalid scope, or untrusted issuer can signal client misconfiguration, token confusion, or probing. If a client that normally uses only `orders:read` repeatedly attempts administrative scopes or sends ID tokens/refresh tokens to a Resource Server, alert based on frequency and origin.
 
-Token validation failure không tự động chứng minh token theft. Nhưng nếu có thêm dấu hiệu truy cập nhiều endpoint, nhiều tenant hoặc nhiều subject, mức rủi ro tăng lên.
+Token validation failures do not automatically prove token theft. However, combined with probing across multiple endpoints, tenants, or subjects, risk increases.
 
-### 3.6. Proof-of-possession không khớp
+### 3.6. Proof-of-Possession Mismatches
 
-Với DPoP hoặc certificate-bound access token, API có thể kiểm tra proof hoặc chứng thư gắn với token. Các sự kiện đáng chú ý gồm:
+With DPoP or certificate-bound access tokens, APIs can verify the proof or certificate bound to the token. Notable events include:
 
-- Thumbprint chứng thư mTLS không khớp claim confirmation trong token.
-- DPoP proof dùng key khác với key đã ràng buộc access token.
-- DPoP proof bị replay, sai nonce hoặc sai HTTP method/URI theo chính sách.
-- Một token bị gửi từ nhiều key khác nhau trong thời gian ngắn.
+- mTLS certificate thumbprint does not match the confirmation claim in the token.
+- DPoP proof is signed by a different key than the one bound to the access token.
+- DPoP proof is replayed, has an invalid nonce, or mismatches HTTP method/URI per policy.
+- A single token is presented from multiple distinct keys within a short interval.
 
-Các lỗi này có thể là lỗi client hoặc clock/nonce synchronization. Tuy vậy, nếu lặp lại từ nhiều nguồn hoặc đi cùng hành vi đáng ngờ, cần cảnh báo có mức độ ưu tiên cao.
+These errors can be caused by client bugs or clock/nonce synchronization issues. Nevertheless, if repeated across sources or paired with suspicious activity, raise a high-priority alert.
 
-## 4. Thiết kế security event cho token
+## 4. Designing Token Security Events
 
-Muốn correlation chính xác, các thành phần phải phát ra sự kiện có schema nhất quán. Một event có thể chứa:
+Accurate correlation requires components to emit events with a consistent schema. An event may contain:
 
-| Field | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 | --- | --- | --- |
-| `event_time` | Thời điểm sự kiện theo UTC | Đồng bộ clock giữa các dịch vụ |
-| `event_name` | Loại sự kiện | Ví dụ `token.accepted`, `token.rejected`, `refresh.reuse_detected` |
-| `service.name` | Dịch vụ phát sự kiện | Tên service ổn định |
-| `issuer_id` | Issuer đã xác minh | Dùng định danh cấu hình, tránh tin issuer tùy ý từ token lỗi |
-| `subject_ref` | Tham chiếu subject | Pseudonymize nếu không cần user ID trực tiếp |
-| `client_id` | OAuth client hoặc service client | Không ghi client secret |
-| `token_fingerprint` | Liên kết các lần dùng cùng token | HMAC fingerprint, không ghi token thô |
-| `jti` | Định danh JWT nếu có | Chỉ ghi nếu issuer bảo đảm không chứa dữ liệu nhạy cảm; kiểm soát quyền truy cập |
-| `audience` | Resource server dự định nhận token | Chuẩn hóa giá trị |
-| `scope_set` | Quyền được cấp/được yêu cầu | Chỉ ghi scope cần thiết; tránh log claim nhạy cảm |
-| `auth_result` | Kết quả xác thực | `accepted`, `rejected`, `revoked`, `introspection_error` |
-| `reason_code` | Lý do chuẩn hóa | `expired`, `bad_audience`, `revoked`, `proof_mismatch` |
-| `source_ip` / `asn` | Ngữ cảnh nguồn | Bảo vệ như dữ liệu nhạy cảm; cân nhắc retention và masking |
-| `device_ref` | Tham chiếu thiết bị | Không dùng raw fingerprint có thể nhận diện người dùng nếu không cần |
-| `request_id` | Liên kết request giữa gateway và service | Tránh dùng token làm request ID |
-| `tenant_ref` | Tenant được ủy quyền | Chỉ ghi tenant đã được xác minh theo policy |
+| `event_time` | Event timestamp in UTC | Synchronize clocks across services |
+| `event_name` | Event type | E.g., `token.accepted`, `token.rejected`, `refresh.reuse_detected` |
+| `service.name` | Emitting service | Stable service name |
+| `issuer_id` | Verified issuer | Use configured identifier; avoid trusting arbitrary issuers from invalid tokens |
+| `subject_ref` | Subject reference | Pseudonymize if direct user ID is not required |
+| `client_id` | OAuth client or service client | Never log client secret |
+| `token_fingerprint` | Links usages of the same token | HMAC fingerprint; never log raw token |
+| `jti` | JWT identifier if present | Log only if issuer guarantees no sensitive data; enforce access controls |
+| `audience` | Intended resource server | Normalized value |
+| `scope_set` | Granted/requested permissions | Log only needed scopes; avoid sensitive claims |
+| `auth_result` | Verification result | `accepted`, `rejected`, `revoked`, `introspection_error` |
+| `reason_code` | Standardized reason | `expired`, `bad_audience`, `revoked`, `proof_mismatch` |
+| `source_ip` / `asn` | Origin context | Protect as sensitive data; consider retention and masking |
+| `device_ref` | Device reference | Avoid raw identifying device fingerprints if unnecessary |
+| `request_id` | Links request between gateway and service | Never use token as request ID |
+| `tenant_ref` | Authorized tenant | Log only policy-verified tenant |
 
-Ví dụ event đã loại bỏ bí mật:
+Example event with secrets stripped:
 
 ~~~json
 {
@@ -141,72 +141,72 @@ Ví dụ event đã loại bỏ bí mật:
 }
 ~~~
 
-Địa chỉ IP và ASN trong ví dụ là dữ liệu minh họa. Trong môi trường thật, cần xác định nguồn IP đáng tin cậy tại ingress/proxy và chỉ tin header forwarding do proxy được quản lý ghi vào. Không lấy `X-Forwarded-For` do client tự gửi làm bằng chứng nguồn IP.
+IP addresses and ASNs in this example are illustrative data. In production, establish the trusted client IP at ingress/proxy and trust forwarding headers only when written by managed proxies. Never treat client-supplied `X-Forwarded-For` headers as proof of source IP.
 
-## 5. Bảo vệ log, metric và trace
+## 5. Protecting Logs, Metrics, and Traces
 
-**Không ghi raw access token, refresh token, ID token, authorization code, client secret, private key hoặc toàn bộ Authorization header.** Token thường là bearer credential; log có thể được sao chép sang nhiều hệ thống, lưu lâu và được nhiều người truy cập.
+**Never log raw access tokens, refresh tokens, ID tokens, authorization codes, client secrets, private keys, or full `Authorization` headers.** Tokens are typically bearer credentials; logs can be replicated across many systems, retained for long periods, and accessed by many readers.
 
-Để liên kết các sự kiện mà không lưu token:
+To correlate events without storing tokens:
 
-- Dùng HMAC-SHA-256 với khóa riêng cho telemetry để tạo fingerprint ổn định trong phạm vi cần correlation.
-- Lưu `key_version` hoặc prefix phiên bản để hỗ trợ xoay khóa HMAC.
-- Không dùng plain SHA-256 làm lựa chọn mặc định nếu muốn tránh tạo fingerprint có thể liên kết qua nhiều hệ thống; HMAC giúp kiểm soát khả năng tạo fingerprint.
-- Phân quyền truy cập log, mã hóa dữ liệu lưu trữ, đặt retention theo mục đích điều tra và audit truy cập.
-- Che hoặc pseudonymize subject, IP, device identifier và tenant identifier khi không cần giá trị gốc.
+- Use HMAC-SHA-256 with a telemetry-dedicated key to generate a fingerprint stable within the needed correlation scope.
+- Record `key_version` or a version prefix to support HMAC key rotation.
+- Do not use plain SHA-256 by default if you want to avoid producing cross-system linkable fingerprints; HMAC restricts who can compute fingerprints.
+- Enforce log access controls, encrypt data at rest, set retention aligned with investigative needs, and audit access.
+- Mask or pseudonymize subjects, IPs, device identifiers, and tenant identifiers when raw values are unnecessary.
 
-Metrics nên dùng label có cardinality thấp, chẳng hạn service, kết quả, reason code, grant type hoặc audience đã chuẩn hóa. Không đưa token fingerprint, user ID, IP, `jti`, request ID hoặc device ID vào metric labels vì số lượng giá trị có thể tăng không giới hạn và làm hệ thống metrics quá tải.
+Metrics should use low-cardinality labels such as service, outcome, reason code, grant type, or normalized audience. Never put token fingerprints, user IDs, IPs, `jti`, request IDs, or device IDs into metric labels because unbounded cardinality can overload the metrics system.
 
-Trace có thể ghi span event như `token.validation` hoặc `authorization.decision`, nhưng không thêm bearer token vào span attribute, baggage hoặc exception message. Trace ID giúp nối các thành phần của một request; token fingerprint chỉ nên xuất hiện trong security event có kiểm soát nếu thực sự cần correlation.
+Traces can emit span events like `token.validation` or `authorization.decision`, but never attach bearer tokens to span attributes, baggage, or exception messages. Trace IDs connect components within a single request; token fingerprints belong only in access-controlled security events when correlation is genuinely needed.
 
-## 6. Tạo baseline và risk score
+## 6. Establishing Baselines and Risk Scoring
 
-Baseline mô tả hành vi thông thường của subject, client hoặc service trong một khoảng thời gian. Có thể theo dõi:
+Baselines describe normal behavior for a subject, client, or service over time. You can track:
 
-- Số request thành công theo phút/giờ và nhóm API.
-- Tập ASN/khu vực thường dùng, có xét VPN và mạng di động.
-- Số thiết bị hoặc user-agent thường gặp.
-- Tần suất refresh token và thời điểm sử dụng.
-- Phạm vi audience, scope, tenant và hành động nghiệp vụ.
-- Tỷ lệ lỗi xác thực, lỗi authorization và proof-of-possession failure.
+- Successful requests per minute/hour and per API group.
+- Typical ASNs/regions, accounting for VPNs and mobile networks.
+- Typical device or user-agent counts.
+- Refresh token frequency and usage timing.
+- Scope of audiences, scopes, tenants, and business actions.
+- Authentication error, authorization denial, and proof-of-possession failure rates.
 
-Không nên tạo baseline chỉ từ một vài request đầu tiên. Dùng thời gian quan sát đủ dài, loại bỏ giai đoạn triển khai hoặc sự cố, và cập nhật có kiểm soát để kẻ tấn công không dễ làm lệch baseline.
+Do not build a baseline from just the first few requests. Observe over a sufficiently long period, exclude deployment or incident windows, and update under controls so attackers cannot easily poison the baseline.
 
-Một mô hình risk score đơn giản có thể cộng điểm theo chỉ báo:
+A simple risk-scoring model can accumulate points across indicators:
 
-| Chỉ báo | Điểm minh họa | Lý do |
+| Indicator | Illustrative Score | Rationale |
 | --- | ---: | --- |
-| Cùng token fingerprint ở hai khu vực không thể di chuyển trong thời gian ngắn | +40 | Dấu hiệu replay mạnh |
-| Refresh token cũ bị dùng lại sau rotation | +50 | Có thể là token family compromise |
-| Proof-of-possession hoặc certificate binding mismatch | +40 | Credential không đi cùng khóa được ràng buộc |
-| ASN/thiết bị mới so với baseline | +10 | Dấu hiệu yếu, dễ false positive |
-| Tốc độ gọi API tăng bất thường | +15 | Có thể là automation hoặc replay |
-| Token bị dùng sau khi revoke | +40 | Có thể có replay hoặc propagation failure |
+| Same token fingerprint in two regions impossible to travel between quickly | +40 | Strong replay signal |
+| Old refresh token reused after rotation | +50 | Likely token family compromise |
+| Proof-of-possession or certificate binding mismatch | +40 | Credential presented without bound key |
+| New ASN/device compared to baseline | +10 | Weak signal, prone to false positives |
+| Abnormal spike in API call rate | +15 | Possible automation or replay |
+| Token used after revocation | +40 | Possible replay or propagation failure |
 
-Điểm số chỉ là ví dụ minh họa, cần hiệu chỉnh theo dữ liệu thật. Một hệ thống có thể dùng mức:
+Scores are illustrative examples and must be calibrated against real data. A system might define tiers:
 
-- **Low:** ghi nhận và tiếp tục theo dõi.
-- **Medium:** tăng giám sát, yêu cầu xác thực bổ sung hoặc step-up authentication.
-- **High:** thu hồi token family/phiên theo policy, chặn request rủi ro và mở incident.
-- **Critical:** có nhiều bằng chứng compromise hoặc truy cập dữ liệu nhạy cảm; kích hoạt quy trình ứng phó sự cố.
+- **Low:** record and continue monitoring.
+- **Medium:** increase monitoring, require additional verification or step-up authentication.
+- **High:** revoke token family/session per policy, block risky requests, and open an incident.
+- **Critical:** multiple compromise signals or unauthorized access to sensitive data; trigger full incident response.
 
-Một số chỉ báo mạnh như refresh token reuse hoặc binding mismatch có thể kích hoạt hành động bảo vệ ngay theo policy, không nhất thiết phải chờ tổng điểm. Cần tách ngưỡng tạo alert khỏi ngưỡng tự động thu hồi để tránh false positive gây khóa hàng loạt người dùng.
+Strong indicators such as refresh token reuse or binding mismatches can trigger protective actions immediately under policy without waiting for a cumulative score. Separate alerting thresholds from automated revocation thresholds to avoid false positives locking out large numbers of users.
 
-## 7. Quy tắc cảnh báo thực tế
+## 7. Practical Alerting Rules
 
-Các quy tắc nên có cửa sổ thời gian, ngưỡng, nhóm đối tượng và điều kiện loại trừ rõ ràng. Ví dụ:
+Rules should define explicit time windows, thresholds, target groupings, and exclusion conditions. For example:
 
-| Alert | Điều kiện gợi ý | Ưu tiên |
+| Alert | Suggested Condition | Priority |
 | --- | --- | --- |
-| `TOKEN_REPLAY_GEO` | Một fingerprint được chấp nhận từ hai vùng xa trong cửa sổ ngắn, vận tốc di chuyển không hợp lý và không thuộc egress VPN đã biết | High |
-| `REFRESH_TOKEN_REUSE` | Refresh token đã bị rotate/revoke nhưng xuất hiện lại | High/Critical |
-| `TOKEN_BINDING_MISMATCH` | DPoP key hoặc certificate thumbprint không khớp token binding | High |
-| `REVOKED_TOKEN_ACCEPTED` | Resource Server chấp nhận token sau thời điểm revoke đã được xác nhận | High |
-| `TOKEN_USAGE_SPIKE` | Request rate hoặc số endpoint khác biệt lớn so với baseline | Medium |
-| `UNUSUAL_SCOPE_PROBING` | Client liên tục thử scope/endpoint ngoài profile được cấp | Medium |
-| `AUTH_FAILURE_BURST` | Nhiều token validation failure từ một client/IP/ASN trong cửa sổ ngắn | Medium |
+| `TOKEN_REPLAY_GEO` | Same fingerprint accepted from two distant regions in a short window with implausible travel speed and outside known corporate VPN egress | High |
+| `REFRESH_TOKEN_REUSE` | Rotated/revoked refresh token reappears | High/Critical |
+| `TOKEN_BINDING_MISMATCH` | DPoP key or certificate thumbprint does not match token binding | High |
+| `REVOKED_TOKEN_ACCEPTED` | Resource Server accepts token after confirmed revocation time | High |
+| `TOKEN_USAGE_SPIKE` | Request rate or distinct endpoint count deviates sharply from baseline | Medium |
+| `UNUSUAL_SCOPE_PROBING` | Client repeatedly probes scopes/endpoints outside its granted profile | Medium |
+| `AUTH_FAILURE_BURST` | Multiple token validation failures from one client/IP/ASN within a short window | Medium |
 
-Ví dụ logic correlation giả mã:
+Illustrative correlation pseudocode:
 
 ~~~text
 WINDOW = 5 minutes
@@ -224,22 +224,22 @@ for each refresh_token_family:
         apply_refresh_family_policy(refresh_token_family)
 ~~~
 
-Logic này mô tả cách correlation, không phải query chạy trực tiếp trên một SIEM cụ thể. Khi triển khai, cần dùng event time thay vì thời điểm ingest để xử lý log đến trễ; chuẩn hóa timezone; xử lý duplicate; giới hạn alert lặp; và giữ evidence để điều tra.
+This logic describes correlation semantics rather than a runnable query for a specific SIEM. When implementing, use event time rather than ingest time to handle late-arriving logs; normalize timezones; handle duplicates; deduplicate/suppress alert storms; and preserve evidence for investigation.
 
-## 8. Dashboard quan sát token security
+## 8. Token Security Observability Dashboards
 
-Dashboard nên giúp đội vận hành trả lời ba câu hỏi: token đang được sử dụng thế nào, có dấu hiệu bị lạm dụng không, và hệ thống xác minh/thu hồi có hoạt động đúng không.
+Dashboards should help operations answer three questions: how are tokens being used, are there signs of abuse, and are verification/revocation controls working properly?
 
-Các nhóm panel hữu ích:
+Useful panel groups:
 
-1. **Token validation:** số lần accepted/rejected theo service, issuer và reason code.
-2. **Token lifecycle:** access token issuance, refresh success/failure, rotation, revoke và reuse detection.
-3. **Anomaly:** token fingerprint đa vùng, thiết bị mới, ASN mới, request spike, proof mismatch.
-4. **Authorization:** scope denial, tenant mismatch, truy cập tài nguyên nhạy cảm bị từ chối.
-5. **Control health:** introspection latency/error, JWKS refresh, clock skew, revoke propagation delay, certificate/DPoP validation failures.
-6. **Response:** alert theo severity, thời gian phát hiện, thời gian thu hồi và số incident đang mở.
+1. **Token validation:** accepted/rejected counts by service, issuer, and reason code.
+2. **Token lifecycle:** access token issuance, refresh success/failure, rotation, revocation, and reuse detections.
+3. **Anomalies:** multi-region token fingerprints, new devices, new ASNs, request spikes, proof mismatches.
+4. **Authorization:** scope denials, tenant mismatches, denied access to sensitive resources.
+5. **Control health:** introspection latency/errors, JWKS refreshes, clock skew, revocation propagation delay, certificate/DPoP validation failures.
+6. **Response:** alerts by severity, time to detect, time to revoke, and open incidents.
 
-Metric ví dụ:
+Example metrics:
 
 ~~~text
 token_validation_total{service="orders-api",result="rejected",reason="expired"}
@@ -249,70 +249,70 @@ token_binding_failure_total{method="mtls"}
 token_introspection_duration_seconds{result="success"}
 ~~~
 
-Các metric trên chỉ dùng nhãn có số lượng giá trị giới hạn. Không thêm token, subject, địa chỉ IP hoặc tenant ID làm label. Dashboard cần phân quyền vì ngay cả metadata đã pseudonymize vẫn có thể tiết lộ thói quen truy cập và mối quan hệ giữa các tài khoản.
+These metrics use only bounded-value labels. Never add tokens, subjects, IP addresses, or tenant IDs as labels. Restrict dashboard access because even pseudonymized metadata can expose access habits and relationships between accounts.
 
-## 9. Quy trình xử lý khi phát hiện token nghi bị đánh cắp
+## 9. Response Workflow Upon Suspected Token Theft
 
-Khi alert được tạo, quy trình phản ứng cần có bước xác minh và containment theo mức rủi ro:
+When an alert fires, the response workflow must include verification and risk-proportional containment:
 
-1. **Xác minh tín hiệu:** kiểm tra event gốc, request ID, token fingerprint, subject/client tham chiếu, thời gian, ASN, thiết bị và các rule loại trừ.
-2. **Đánh giá phạm vi:** xác định token, token family, client, subject, tenant, API và dữ liệu đã truy cập.
-3. **Ngăn chặn:** thu hồi token hoặc refresh token family theo policy; chặn request hoặc client bị compromise; yêu cầu xác thực lại/step-up khi phù hợp.
-4. **Kiểm tra propagation:** xác minh Resource Server, gateway và cache đã nhận trạng thái thu hồi; kiểm tra không còn node chấp nhận token.
-5. **Bảo toàn evidence:** lưu security event, audit record, correlation ID và thời điểm hành động; không sao chép token nguyên văn vào ticket.
-6. **Khôi phục:** đổi credential hoặc secret có liên quan nếu bị lộ, kiểm tra thiết bị/client, khôi phục quyền sau khi xác minh an toàn.
-7. **Học từ sự cố:** xác định token lộ ở đâu, khoảng thời gian tồn tại, điểm thiếu telemetry và cải thiện policy/alert.
+1. **Verify the signal:** inspect source events, request IDs, token fingerprint, subject/client references, timestamps, ASNs, devices, and exclusion rules.
+2. **Assess blast radius:** identify affected tokens, token families, clients, subjects, tenants, APIs, and accessed data.
+3. **Contain:** revoke the token or refresh token family per policy; block compromised requests or clients; require re-authentication/step-up where appropriate.
+4. **Verify propagation:** confirm Resource Servers, gateways, and caches received the revocation state; verify no node still accepts the token.
+5. **Preserve evidence:** retain security events, audit records, correlation IDs, and action timestamps; never copy raw tokens into tickets.
+6. **Recover:** rotate exposed credentials or secrets, inspect affected devices/clients, and restore access after verifying safety.
+7. **Learn from the incident:** identify where the token leaked, exposure duration, observability gaps, and improve policies/alerts.
 
-Không phải mọi anomaly đều cần khóa tài khoản. Với dấu hiệu yếu, có thể tăng giám sát hoặc yêu cầu step-up. Với refresh token reuse, proof mismatch có độ tin cậy cao hoặc truy cập dữ liệu nhạy cảm trái phép, hành động containment cần nhanh hơn và theo policy đã thống nhất.
+Not every anomaly requires locking an account. For weak signals, increase monitoring or prompt step-up authentication. For refresh token reuse, high-confidence proof mismatches, or unauthorized sensitive data access, containment must act faster per agreed policy.
 
-## 10. Kiểm thử alert trước khi đưa vào production
+## 10. Testing Alerts Before Production Rollout
 
-Alert rule phải được kiểm thử bằng event fixture hoặc môi trường tích hợp để xác nhận cả trường hợp phát hiện và không phát hiện:
+Alert rules must be tested with event fixtures or in an integration environment to confirm both detection and non-detection cases:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Cùng token dùng từ hai khu vực không tương thích trong vài phút | Alert replay địa lý |
-| Người dùng chuyển từ Wi-Fi sang mobile network, vùng vẫn gần và không có tín hiệu khác | Không tạo alert high chỉ vì IP đổi |
-| Refresh token cũ được dùng lại sau rotation | Alert refresh reuse và policy token family được thực thi |
-| Hai request retry hợp lệ trong grace period đã định nghĩa | Không gắn nhãn compromise nếu policy xác nhận retry hợp lệ |
-| DPoP key hoặc mTLS certificate không khớp token binding | Alert binding mismatch |
-| Token bị revoke nhưng API vẫn chấp nhận do cache quá hạn | Alert revoke propagation/control failure |
-| Client có burst do batch job đã đăng ký | Rule nhận diện workload hợp lệ hoặc giảm mức cảnh báo |
-| Scope probing lặp lại từ client lạ | Alert unusual scope probing |
-| Log pipeline nhận Authorization header | Bộ lọc phải redact trước khi lưu |
-| Metric chứa token fingerprint hoặc user ID | Kiểm tra phải thất bại; label không được có dữ liệu cardinality cao |
+| Same token used from two incompatible regions within minutes | Geo replay alert fires |
+| User switches from Wi-Fi to mobile network nearby with no other signals | Do not fire high alert solely on IP change |
+| Old refresh token reused after rotation | Refresh reuse alert fires and token family policy executes |
+| Two legitimate retries within defined grace period | Do not label as compromise if policy confirms valid retry |
+| DPoP key or mTLS certificate mismatches token binding | Binding mismatch alert fires |
+| Revoked token still accepted by API due to expired cache policy | Revocation propagation/control failure alert fires |
+| Client bursts due to registered batch job | Rule recognizes legitimate workload or lowers severity |
+| Repeated scope probing from unfamiliar client | Unusual scope probing alert fires |
+| Log pipeline receives `Authorization` header | Filter redacts before storage |
+| Metric contains token fingerprint or user ID | Check must fail; labels must never hold high-cardinality data |
 
-Nên chạy rule ở chế độ observe-only trước khi tự động khóa hoặc revoke diện rộng. Đo precision, recall, false positive, thời gian phát hiện và tác động lên người dùng. Sau khi hiệu chỉnh, triển khai theo từng nhóm client/service và giữ cơ chế rollback.
+Run rules in observe-only mode before enabling automated broad lockouts or revocations. Measure precision, recall, false positives, detection latency, and user impact. After tuning, roll out incrementally by client/service group while keeping a rollback mechanism ready.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Resource Server và Authorization Server phát security event nhất quán.
-- [ ] Event có timestamp, service, subject/client reference, kết quả và reason code.
-- [ ] Có token fingerprint HMAC để correlation khi thực sự cần.
-- [ ] Không log raw access token, refresh token, ID token hoặc Authorization header.
-- [ ] Metric labels có cardinality thấp; không chứa token/user/IP/request ID.
-- [ ] Có rule refresh token reuse và policy xử lý token family.
-- [ ] Có rule phát hiện cùng token từ vị trí/thiết bị không tương thích.
-- [ ] Có rule cho DPoP/mTLS binding mismatch nếu hệ thống sử dụng proof-of-possession.
-- [ ] Theo dõi revoke propagation, introspection và cache behavior.
-- [ ] Có baseline theo client/service/subject và xử lý VPN, NAT, mobile network.
-- [ ] Alert nêu rõ mức độ chắc chắn, severity, evidence và owner xử lý.
-- [ ] Có playbook xác minh, containment, revoke, kiểm tra propagation và khôi phục.
-- [ ] Đã kiểm thử false positive, duplicate event, log đến trễ và alert storm.
-- [ ] Có retention, access control và audit cho dữ liệu observability.
+- [ ] Resource Servers and Authorization Server emit consistent security events.
+- [ ] Events include timestamp, service, subject/client reference, outcome, and reason code.
+- [ ] HMAC token fingerprints are available for correlation only when genuinely required.
+- [ ] Never log raw access tokens, refresh tokens, ID tokens, or `Authorization` headers.
+- [ ] Metric labels have low cardinality; no tokens/users/IPs/request IDs.
+- [ ] Refresh token reuse rules and token family handling policies are in place.
+- [ ] Rules detect the same token across incompatible locations/devices.
+- [ ] Rules cover DPoP/mTLS binding mismatches if proof-of-possession is used.
+- [ ] Revocation propagation, introspection, and cache behavior are monitored.
+- [ ] Baselines exist per client/service/subject and account for VPNs, NAT, and mobile networks.
+- [ ] Alerts specify confidence level, severity, evidence, and owning responder.
+- [ ] Playbooks cover verification, containment, revocation, propagation checks, and recovery.
+- [ ] Tested against false positives, duplicate events, late logs, and alert storms.
+- [ ] Retention, access controls, and auditing exist for observability data.
 
-## 12. Tình huống tổng hợp
+## 12. Composite Scenario
 
-Một người dùng đăng nhập từ laptop và nhận access token. Trong vài phút, cùng token fingerprint được chấp nhận tại `orders-api` từ mạng văn phòng ở Việt Nam và một ASN lạ ở khu vực cách xa. Cùng thời điểm, số request export hóa đơn tăng mạnh. Hệ thống cũng ghi nhận refresh token cũ của cùng token family được gửi lại sau khi đã rotation.
+A user signs in from a laptop and receives an access token. Within minutes, the same token fingerprint is accepted at `orders-api` from a corporate office network in Vietnam and from an unfamiliar ASN in a distant region. Simultaneously, invoice export requests surge. The system also detects an old refresh token from the same token family being replayed after rotation.
 
-Không nên chỉ dựa vào IP khác để kết luận. Nhưng ba tín hiệu kết hợp — cùng token ở hai vùng không tương thích, hành vi export tăng đột biến và refresh token reuse — tạo mức rủi ro cao. Hệ thống cần phát alert, kiểm tra event liên quan, thu hồi token family theo policy, xác minh revoke đã lan đến Resource Server và điều tra các dữ liệu đã được truy cập.
+A differing IP alone should not trigger a conclusion. Yet three signals combined—the same token across two incompatible regions, an invoice-export spike, and refresh token reuse—represent high risk. The system should fire an alert, inspect correlated events, revoke the token family per policy, verify revocation propagated to Resource Servers, and investigate what data was accessed.
 
-**Điều cần nhớ:** observability không thể tự ngăn token bị đánh cắp. Nó giúp hệ thống phát hiện dấu hiệu sử dụng bất thường, rút ngắn thời gian phát hiện, cung cấp evidence và kích hoạt phản ứng phù hợp. Chất lượng phát hiện phụ thuộc vào event an toàn, correlation đáng tin cậy, baseline phù hợp và quy trình xử lý đã được kiểm thử.
+**Key point:** observability cannot by itself prevent tokens from being stolen. It enables systems to detect abnormal usage signals, shorten time to detect, supply evidence, and trigger appropriate responses. Detection quality depends on safe events, reliable correlation, sound baselines, and tested response procedures.
 
-## 13. Tài liệu chuẩn tham khảo
+## 13. Reference Standards
 
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): khuyến nghị bảo mật OAuth 2.0, gồm bảo vệ refresh token và phát hiện reuse trong rotation.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449.html): ràng buộc proof với khóa client và cơ chế phát hiện proof replay.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705.html): certificate-bound access token và mTLS.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): metadata trạng thái token cho Resource Server.
-- [OpenTelemetry Specification](https://opentelemetry.io/docs/specs/): mô hình telemetry cho metrics, traces và logs.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): OAuth 2.0 security recommendations, including refresh token protection and rotation reuse detection.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449.html): binding proofs to client keys and proof replay detection.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705.html): certificate-bound access tokens and mTLS.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): token status metadata for Resource Servers.
+- [OpenTelemetry Specification](https://opentelemetry.io/docs/specs/): telemetry model for metrics, traces, and logs.

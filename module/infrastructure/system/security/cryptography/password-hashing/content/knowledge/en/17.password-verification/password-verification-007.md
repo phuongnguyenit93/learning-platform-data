@@ -1,174 +1,174 @@
-# Thông báo lỗi xác minh mật khẩu: an toàn, rõ ràng và không làm lộ tài khoản
+# Password verification error messages: safe, clear, and without leaking accounts
 
-Một màn hình đăng nhập cần trả lời người dùng khi không thể tiếp tục xác thực. Nhưng **cách diễn đạt lỗi** có thể vô tình tiết lộ thông tin: tài khoản có tồn tại không, mật khẩu đã đúng chưa, tài khoản đang bị khóa hay chưa, hệ thống dùng loại password hash nào. Những khác biệt đó có thể bị tự động khai thác để **dò danh sách tài khoản** (*account enumeration*), lựa chọn mục tiêu thử mật khẩu hoặc thu thập thông tin về hệ thống.
+A login screen must respond to users when authentication cannot continue. Yet **how an error is phrased** can inadvertently disclose information: whether an account exists, whether the password was right, whether the account is locked, or which password hash type the system uses. Those differences can be automatically exploited to **enumerate account lists** (*account enumeration*), pick password-guessing targets, or gather intelligence about the system.
 
-Mục tiêu không phải là giấu mọi vấn đề sau một câu “Có lỗi xảy ra”. Hệ thống phải vừa **tránh tiết lộ chi tiết nhạy cảm**, vừa **phân biệt đúng lỗi do thông tin đăng nhập không khớp với sự cố hạ tầng** để người dùng và đội vận hành có hướng xử lý phù hợp.
+The goal is not hiding every issue behind "An error occurred." The system must simultaneously **avoid leaking sensitive details** and **accurately separate credential mismatches from infrastructure outages** so users and operations teams know how to act.
 
-Trong module password hashing, xác minh mật khẩu thường gồm: đọc bản ghi, xác định thuật toán và tham số, chạy Argon2id/bcrypt/scrypt/PBKDF2 với salt tương ứng, so khớp kết quả, kiểm tra trạng thái tài khoản, sau đó xử lý MFA, phiên đăng nhập và nâng cấp hash nếu cần. Bài này tập trung vào **đường báo lỗi** của quy trình đó, không nhầm báo lỗi với biện pháp chống dò đoán ngoại tuyến.
+In the password hashing module, password verification typically involves reading a record, identifying the algorithm and parameters, running Argon2id/bcrypt/scrypt/PBKDF2 with the matching salt, comparing the output, checking account status, and then handling MFA, login sessions, and hash upgrades if needed. This lesson focuses on the **error-reporting path** of that workflow—do not confuse error messaging with defenses against offline guessing.
 
-## 1. Vì sao thông báo lỗi cũng là một phần của bảo mật?
+## 1. Why are error messages also part of security?
 
-Hãy so sánh ba thông báo thường gặp:
+Compare three common messages:
 
-| Thông báo khi đăng nhập thất bại | Người dùng hiểu gì? | Đối thủ có thể học được gì? |
+| Message on failed login | What does the user learn? | What can an attacker learn? |
 | --- | --- | --- |
-| “Email này không tồn tại.” | Định danh vừa nhập không có tài khoản | Có thể kiểm tra hàng loạt email thuộc hệ thống |
-| “Mật khẩu của tài khoản này không đúng.” | Tài khoản tồn tại và mật khẩu sai | Xác nhận tài khoản là mục tiêu có thật |
-| **“Email hoặc mật khẩu không đúng.”** | Thông tin đăng nhập chưa được chấp nhận | Không khẳng định riêng định danh hay mật khẩu nào sai |
+| "This email does not exist." | Entered identifier has no account | Can probe bulk email lists against the system |
+| "The password for this account is incorrect." | Account exists and password is wrong | Confirms the account is a real target |
+| **"Incorrect email or password."** | Credentials were not accepted | Does not confirm separately whether identifier or password is wrong |
 
-Ví dụ, một bot có một danh sách địa chỉ email từ nguồn công khai. Nếu ứng dụng trả “Email không tồn tại” với địa chỉ A nhưng trả “Mật khẩu sai” với địa chỉ B, bot có thể thu được danh sách tài khoản hợp lệ mà chưa cần biết mật khẩu nào. Sau đó, danh sách đó có thể được dùng cho credential stuffing, lừa đảo cá nhân hóa hoặc tấn công vào quy trình khôi phục tài khoản.
+For example, a bot holds a list of email addresses from public leaks. If the application returns "Email does not exist" for address A yet "Wrong password" for address B, the bot can harvest a list of valid accounts without knowing any passwords. That list can then fuel credential stuffing, targeted phishing, or attacks on account recovery flows.
 
-**Nguyên tắc:** Với các lý do mà người gửi yêu cầu chưa được xác thực không có quyền phân biệt, **trả thông điệp và hành vi bên ngoài nhất quán**. Cụ thể, không nên để người dùng chưa được xác thực biết liệu **định danh không tồn tại** hay **mật khẩu không khớp**.
+**Principle:** For causes an unauthenticated caller has no right to distinguish, **return consistent external messages and behavior**. Specifically, do not let an unauthenticated caller know whether the **identifier does not exist** or the **password did not match**.
 
-Tuy nhiên, tính nhất quán không chỉ nằm ở văn bản. HTTP status, cấu trúc JSON, thời gian phản hồi, cookie, thông báo email, hành vi CAPTCHA và khả năng đặt lại mật khẩu cũng có thể làm lộ sự khác biệt.
+Consistency does not end at text, however. HTTP status codes, JSON structure, response timing, cookies, email notifications, CAPTCHA behavior, and password reset flows can also expose differences.
 
-## 2. Phân loại lỗi trước khi chọn thông báo
+## 2. Classify errors before choosing a message
 
-Trong nội bộ, hệ thống cần biết chính xác lý do xử lý thất bại để bảo trì và điều tra. Phía người dùng chỉ nên thấy **mức thông tin tối thiểu để hành động**.
+Internally, the system needs the exact failure reason for maintenance and investigation. Users should see only the **minimum information needed to act**.
 
-| Trường hợp nội bộ | Ý nghĩa | Phản hồi bên ngoài phù hợp |
+| Internal case | Meaning | Appropriate external response |
 | --- | --- | --- |
-| Tài khoản không tồn tại | Không tìm được định danh | **Lỗi đăng nhập chung**, không xác nhận tài khoản |
-| Mật khẩu ứng viên không khớp hash | Không xác minh được bí mật | **Cùng lỗi đăng nhập chung** |
-| Tài khoản bị vô hiệu hóa hoặc không được phép đăng nhập | Chính sách tài khoản ngăn truy cập | Khi chưa xác thực, thường dùng thông báo chung; hướng dẫn hỗ trợ qua kênh độc lập |
-| Tạm hạn chế thử đăng nhập do nhiều yêu cầu | Hệ thống đang điều tiết lưu lượng | **Thông báo thử lại sau**; không nói tài khoản nào bị khóa nếu điều đó tiết lộ sự tồn tại |
-| CSDL hoặc secret manager không sẵn sàng | Không thể hoàn tất việc kiểm tra | **Lỗi dịch vụ tạm thời**, không nói mật khẩu sai |
-| Dữ liệu hash hỏng hoặc định dạng chưa hỗ trợ | Bản ghi hoặc quy trình xác minh gặp lỗi | **Lỗi dịch vụ/khôi phục có kiểm soát**, ghi nhận nội bộ; không tiết lộ thuật toán/hash |
-| Request thiếu trường hoặc quá kích thước được phép | Đầu vào không hợp lệ theo giao thức chung | **Lỗi dữ liệu đầu vào**; có thể nêu ràng buộc công khai không tiết lộ trạng thái tài khoản |
-| Mật khẩu đúng nhưng chưa hoàn thành MFA | Xác thực mới đạt một phần | Chuyển sang bước xác minh bổ sung phù hợp, **chưa cấp phiên đăng nhập hoàn chỉnh** |
-| Mã MFA sai hoặc hết hạn | Yếu tố bổ sung chưa được xác minh | Thông báo chung cho bước MFA, có hướng dẫn thử lại an toàn |
+| Account does not exist | Identifier not found | **Generic login error**, without confirming account |
+| Candidate password mismatches hash | Secret could not be verified | **Same generic login error** |
+| Account disabled or disallowed from signing in | Account policy blocks access | When unauthenticated, typically use generic message; direct to support via independent channel |
+| Temporarily throttled due to excessive requests | System is rate-limiting traffic | **Try again later message**; do not name which account is locked if that reveals existence |
+| DB or secret manager unavailable | Cannot complete the check | **Temporary service error**, never say wrong password |
+| Corrupted hash or unsupported format | Record or verification step failed | **Controlled service/recovery error**, logged internally; never expose algorithm/hash |
+| Request missing field or exceeds allowed size | Invalid input under global protocol | **Input validation error**; may state public constraints without revealing account state |
+| Password right, MFA incomplete | Authentication only partially done | Advance to appropriate extra verification step, **do not issue full login session** |
+| MFA code wrong or expired | Secondary factor failed verification | Generic MFA-step message with safe retry guidance |
 
-**Không đánh đồng lỗi hệ thống với sai mật khẩu.** Nếu không lấy được pepper từ secret manager, thư viện xác minh báo lỗi bất thường hoặc CSDL timeout, ứng dụng không có đủ bằng chứng để khẳng định mật khẩu sai. Trả “Sai mật khẩu” trong mọi sự cố khiến người dùng liên tục thử lại, tạo thêm tải và che giấu lỗi vận hành.
+**Never equate system failures with wrong passwords.** If a pepper cannot be fetched from the secret manager, the verification library throws an unexpected fault, or the DB times out, the application has no proof the password is wrong. Returning "Wrong password" on every outage drives users to retry endlessly, adds load, and masks operational failures.
 
-## 3. Mẫu thông báo đăng nhập không khớp
+## 3. Sample credential-mismatch messages
 
-Một thông báo tiếng Việt ngắn, dễ hiểu:
+A brief, clear English message:
 
-> **Không thể đăng nhập. Vui lòng kiểm tra email hoặc mật khẩu và thử lại.**
+> **Unable to sign in. Please check your email or password and try again.**
 
-Nếu ứng dụng chấp nhận username, số điện thoại hoặc một loại định danh khác, hãy viết khớp với giao diện:
+If the application accepts usernames, phone numbers, or another identifier type, match the UI wording:
 
-> **Thông tin đăng nhập không đúng. Vui lòng kiểm tra và thử lại.**
+> **Incorrect login credentials. Please check and try again.**
 
-Thông điệp chung này áp dụng khi tài khoản không tồn tại hoặc mật khẩu sai. Với một số trạng thái tài khoản nhạy cảm chưa thể tiết lộ, cũng có thể dùng cùng thông điệp tùy chính sách và luồng hỗ trợ.
+This generic phrasing applies when an account does not exist or the password is wrong. For certain sensitive account states that should not be exposed, the same message may also be used depending on policy and support workflows.
 
-### Những câu nên tránh ở giai đoạn chưa xác thực
+### Phrases to avoid prior to authentication
 
-- “Không tìm thấy email này trong hệ thống.”
-- “Tài khoản này có tồn tại nhưng bạn nhập sai mật khẩu.”
-- “Bạn đã nhập đúng mật khẩu, nhưng tài khoản đang bị đình chỉ.” nếu việc tiết lộ trạng thái không được phép.
-- “Hash của bạn đã quá cũ, thuật toán đang dùng là bcrypt với cost 10.”
-- “Secret pepper-v3 không thể đọc từ KMS.”
-- “Thư viện Argon2 báo chuỗi PHC không hợp lệ ở user 1582.”
+- "This email was not found in our system."
+- "This account exists, but you entered the wrong password."
+- "You entered the right password, but your account is suspended." (if status disclosure is disallowed).
+- "Your hash is too old; the current algorithm is bcrypt cost 10."
+- "Secret pepper-v3 could not be read from KMS."
+- "Argon2 library reported an invalid PHC string for user 1582."
 
-Những chi tiết cuối là thông tin vận hành hoặc thông tin về bản ghi xác thực. Người dùng cuối không cần chúng để sửa lỗi, còn kẻ tấn công có thể dùng chúng để tìm hiểu công nghệ và cấu trúc hệ thống.
+Those latter items are operational details or credential metadata. End users do not need them to fix an error, whereas attackers can use them to map system technology and structure.
 
-### Giữ trải nghiệm sử dụng hữu ích
+### Keeping the user experience helpful
 
-Đặt liên kết **“Quên mật khẩu?”**, hỗ trợ phương pháp xác thực thay thế đã được cấp phép hoặc hướng dẫn liên hệ hỗ trợ chung. Không tự động xác nhận rằng địa chỉ email tồn tại khi người dùng bấm liên kết khôi phục.
+Provide a **"Forgot password?"** link, supported alternative authentication methods, or general support guidance. Never confirm automatically that an email address exists when a user clicks a recovery link.
 
-Một biểu mẫu đăng nhập tốt vẫn có thể thông báo các điều kiện không nhạy cảm, ví dụ “Bạn chưa nhập mật khẩu” hoặc “Dữ liệu vượt giới hạn độ dài được hỗ trợ”. Nhưng những quy tắc này phải **áp dụng giống nhau cho mọi định danh**, không tiết lộ việc tài khoản có trong CSDL hay không.
+A good login form can still communicate non-sensitive constraints, such as "Password cannot be empty" or "Input exceeds supported length limit." Yet those rules must **apply identically to every identifier**, never revealing whether an account sits in the DB.
 
-## 4. Mã lỗi API và HTTP status nên thiết kế thế nào?
+## 4. Designing API error codes and HTTP status codes
 
-API nên có **mã lỗi máy có thể hiểu** ổn định và thông báo hiển thị đã được kiểm soát. Không để frontend dựa vào chuỗi lỗi gốc của CSDL hoặc thư viện mật mã.
+APIs should return stable **machine-readable error codes** and controlled display messages. Never let a frontend rely on raw database or cryptographic library error strings.
 
-| Nhóm tình huống | HTTP status thường hợp lý | Mã lỗi công khai ví dụ | Thông điệp người dùng |
+| Scenario group | Typical sensible HTTP status | Example public error code | User message |
 | --- | --- | --- | --- |
-| Không xác thực được định danh/mật khẩu | **401 Unauthorized** | `AUTH_FAILED` | “Thông tin đăng nhập không đúng.” |
-| Request không hợp lệ về cấu trúc hoặc vượt giới hạn công khai | **400 Bad Request** | `INVALID_REQUEST` | “Dữ liệu đăng nhập không hợp lệ.” |
-| Quá nhiều yêu cầu, bị rate limit | **429 Too Many Requests** | `TRY_LATER` | “Có quá nhiều lần thử. Vui lòng thử lại sau.” |
-| Dịch vụ xác minh tạm thời không hoạt động | **503 Service Unavailable** (khi phù hợp) | `AUTH_UNAVAILABLE` | “Tạm thời chưa thể đăng nhập. Vui lòng thử lại sau.” |
-| Cần hoàn thành bước MFA sau khi mật khẩu đã hợp lệ | Theo giao thức MFA của hệ thống, chưa tạo phiên đầy đủ | `MFA_REQUIRED` hoặc trạng thái bước kế tiếp | “Vui lòng hoàn thành bước xác minh bổ sung.” |
+| Identifier/password failed authentication | **401 Unauthorized** | `AUTH_FAILED` | "Incorrect login credentials." |
+| Structurally invalid request or exceeds public limits | **400 Bad Request** | `INVALID_REQUEST` | "Invalid login request data." |
+| Too many requests, rate limited | **429 Too Many Requests** | `TRY_LATER` | "Too many attempts. Please try again later." |
+| Verification service temporarily unavailable | **503 Service Unavailable** (when appropriate) | `AUTH_UNAVAILABLE` | "Temporarily unable to sign in. Please try again later." |
+| MFA step required after password validated | Per system MFA protocol, no full session yet | `MFA_REQUIRED` or next-step state | "Please complete the additional verification step." |
 
-Đây là **gợi ý thiết kế**, không phải quy định rằng mọi sản phẩm phải trả đúng một status cho mọi tình huống. Một số nền tảng có chuẩn phản hồi riêng. Điều cốt yếu là **các nguyên nhân nhạy cảm như “tài khoản không tồn tại” và “mật khẩu sai” không được phân biệt được qua API**.
+These are **design suggestions**, not a mandate that every product must return the exact same status in every situation. Some platforms use distinct response conventions. What matters is that **sensitive causes like "account does not exist" and "wrong password" cannot be distinguished via the API**.
 
-### Ví dụ JSON cho đăng nhập không hợp lệ
+### Example JSON for invalid login
 
 ```json
 {
   "code": "AUTH_FAILED",
-  "message": "Thông tin đăng nhập không đúng.",
+  "message": "Incorrect login credentials.",
   "request_id": "req_7f82e"
 }
 ```
 
-Trong kịch bản này, **cả định danh không tồn tại và mật khẩu sai đều nhận cùng HTTP status, mã lỗi, định dạng JSON và thông điệp**. `request_id` là mã tương quan phi bí mật, không chứa email, user ID hay nội dung mật khẩu; hệ thống có thể dùng để hỗ trợ điều tra mà không đưa log nội bộ tới client.
+In this scenario, **both non-existent identifiers and wrong passwords receive the exact same HTTP status, error code, JSON shape, and message**. `request_id` is a non-secret correlation ID containing no email, user ID, or password content; support teams can use it for troubleshooting without exposing internal logs to the client.
 
-### Ví dụ cho sự cố dịch vụ
+### Example for service outage
 
 ```json
 {
   "code": "AUTH_UNAVAILABLE",
-  "message": "Tạm thời chưa thể đăng nhập. Vui lòng thử lại sau.",
+  "message": "Temporarily unable to sign in. Please try again later.",
   "request_id": "req_0da61"
 }
 ```
 
-Lỗi này có thể phản ánh CSDL mất kết nối, xác minh gặp sự cố thư viện hoặc không thể đọc pepper. **Không trả thành công, không bỏ qua hash/pepper và không tự đổi sang thuật toán yếu hơn** khi gặp lỗi này.
+This error may reflect a DB disconnect, library verification failure, or unreachable pepper. **Never return success, drop hash/pepper checks, or downgrade to a weaker algorithm** when encountering this fault.
 
-### Rate limit không đồng nghĩa mật khẩu sai
+### Rate limiting does not mean wrong password
 
-Khi áp dụng giới hạn lượt thử, có thể sử dụng `429` và header `Retry-After` nếu chính sách cho phép. Nhưng phải cân nhắc **cách tính rate limit và thông tin rò rỉ**: nếu chỉ địa chỉ email đang tồn tại mới bị giới hạn theo tài khoản, còn email không tồn tại luôn được thử vô hạn, sự khác nhau có thể tiết lộ sự tồn tại tài khoản.
+When throttling attempts, `429` and a `Retry-After` header can be used if policy permits. Still, check **how rate limits are keyed and what they leak**: if only existing email addresses get throttled per account while non-existent emails can be probed endlessly, the discrepancy leaks account existence.
 
-Thiết kế điều tiết nên áp dụng các nguyên tắc nhất quán cho định danh đã chuẩn hóa, kết hợp địa chỉ nguồn, thiết bị, tín hiệu rủi ro và ngưỡng toàn hệ thống. Không đặt một chính sách khóa tài khoản có thể bị lợi dụng để chặn lâu dài người dùng hợp lệ.
+Throttling designs should apply consistent rules to normalized identifiers, combining source address, device, risk signals, and global thresholds. Avoid lockout policies that attackers can abuse to permanently block legitimate users.
 
-## 5. Account enumeration còn đi qua những kênh nào?
+## 5. What other channels can leak account enumeration?
 
-Ngay cả khi thông điệp màn hình đã thống nhất, những dấu hiệu khác có thể để lộ thông tin.
+Even with unified on-screen text, other signals can give away information.
 
-| Kênh quan sát | Ví dụ rò rỉ | Cách phòng ngừa |
+| Observation channel | Example leak | Mitigation |
 | --- | --- | --- |
-| **HTTP status/JSON** | Không tồn tại → 404; mật khẩu sai → 401 | Dùng cùng biểu diễn cho các nguyên nhân cần che giấu |
-| **Thời gian phản hồi** | Không tìm thấy user trả ngay, user thật phải chạy Argon2id | Dùng đường xử lý tương đương khi thích hợp, benchmark và kiểm thử chênh lệch |
-| **Kích thước phản hồi, header, cookie** | Chỉ user có thật mới nhận header hoặc cookie đặc biệt | Kiểm tra tổng thể phản hồi, không chỉ câu chữ |
-| **CAPTCHA/khóa tài khoản** | CAPTCHA chỉ xuất hiện nếu email có tài khoản | Thiết kế chính sách đánh giá rủi ro không làm lộ trạng thái tài khoản |
-| **Quên mật khẩu** | “Đã gửi email” khác “không tìm thấy người dùng” | Phản hồi chung: nếu tài khoản phù hợp tồn tại, hướng dẫn sẽ được gửi |
-| **Đăng ký tài khoản** | “Email này đã đăng ký” | Cân nhắc chính sách chống enumeration phù hợp nhu cầu UX và rủi ro sản phẩm |
-| **Email/SMS xác nhận** | API trả ngay chỉ với tài khoản tồn tại; email khác loại nội dung | Bảo vệ thông tin qua kênh được kiểm soát, tránh khác biệt API nhạy cảm |
-| **MFA** | Chỉ sau mật khẩu đúng mới xuất hiện trạng thái yêu cầu MFA | Phân biệt rõ bước MFA là bước xác thực tiếp theo, không lộ thông tin ở bước mật khẩu sai |
+| **HTTP status/JSON** | Non-existent → 404; wrong password → 401 | Use identical representation for causes that must stay hidden |
+| **Response time** | User missing returns immediately; real user runs Argon2id | Run an equivalent path where appropriate, benchmark, and test discrepancies |
+| **Response size, headers, cookies** | Only real users receive a special header or cookie | Inspect the entire response, not just message text |
+| **CAPTCHA/account lockout** | CAPTCHA appears only when email has an account | Design risk-scoring policies that do not disclose account state |
+| **Forgot password** | "Email sent" differs from "user not found" | Generic response: if a matching account exists, instructions will be sent |
+| **Account registration** | "This email is already registered" | Weigh anti-enumeration policy against UX needs and product risk |
+| **Confirmation email/SMS** | API returns fast only for real accounts; emails differ | Protect channel info cleanly, avoid sensitive API discrepancies |
+| **MFA** | MFA prompt appears only after a valid password | Clearly treat MFA as a subsequent step without leaking info on wrong passwords |
 
-**Không có một kỹ thuật duy nhất bảo đảm “thời gian không thể phân biệt hoàn toàn”** trên hệ thống phân tán với CSDL, queue và nhiều phiên bản hash. Mục tiêu thực tế là tránh các nhánh xử lý khác biệt rõ ràng, giảm rò rỉ có thể khai thác, đo đạc và áp dụng rate limiting cùng giám sát.
+**No single technique guarantees "completely indistinguishable timing"** across a distributed system with databases, queues, and multiple hash versions. The practical goal is eliminating glaringly distinct branches, reducing exploitable leaks, measuring latency, and pairing with rate limiting and monitoring.
 
-### Dummy hash cho định danh không tồn tại
+### Dummy hashes for non-existent identifiers
 
-Với password hashing chậm, một kỹ thuật giảm chênh lệch thời gian là **dùng một password verifier giả đã được tạo trước** cho các định danh không tồn tại. Khi đó, cả request đến tài khoản thật và không tồn tại đều phải chạy một phép kiểm tra KDF.
+With slow password hashing, one way to narrow timing gaps is **verifying against a pre-generated dummy password verifier** for non-existent identifiers. Both real and non-existent account requests then execute a KDF check.
 
-- Dummy verifier phải ở **định dạng hợp lệ** và có chi phí đại diện.
-- Sinh verifier giả **một lần khi khởi tạo/chuẩn bị**, không sinh hash mới cho mỗi request không tìm thấy tài khoản.
-- Tuyệt đối không coi việc dummy verify khớp là xác thực thành công cho tài khoản không tồn tại.
-- Đặt rate limiting và giới hạn tác vụ KDF trước hoặc xung quanh đường này; nếu không, đối thủ có thể dùng tên ngẫu nhiên để ép máy chủ chạy KDF liên tục.
-- Khi CSDL chứa nhiều tham số/thuật toán legacy, chênh lệch thời gian vẫn có thể tồn tại. Dummy verifier **không phải bằng chứng bảo đảm chống timing attack tuyệt đối**.
+- The dummy verifier must have a **valid format** and representative cost.
+- Generate the dummy verifier **once at startup/provisioning**, never generating a fresh hash on every missing-account request.
+- Never treat a dummy verification match as successful authentication for a non-existent account.
+- Place rate limits and KDF concurrency caps before or around this path; otherwise attackers can send random names to force continuous KDF execution.
+- When a DB holds multiple legacy parameters/algorithms, timing differences can still remain. A dummy verifier is **not absolute proof against timing attacks**.
 
-Việc dùng dummy hash cũng không thay thế **so sánh an toàn** của thư viện, chính sách che giấu trạng thái tài khoản và kiểm soát số lượt thử.
+Using a dummy hash also does not replace the library's **safe comparison**, account-status concealment policies, or attempt throttling.
 
-## 6. Lỗi thư viện password hashing phải được xử lý riêng
+## 6. Password hashing library errors must be handled separately
 
-Các thư viện thường phân biệt **mật khẩu không khớp** với **bản ghi không hợp lệ** hoặc **lỗi khi tính toán**.
+Libraries usually separate **password mismatch** from **invalid records** or **execution errors**.
 
-Ví dụ với thư viện `argon2-cffi`:
+Example with `argon2-cffi`:
 
-- `VerifyMismatchError`: ứng viên không khớp với verifier được lưu, nếu đường xử lý được thực thi hợp lệ.
-- `InvalidHashError`: chuỗi hash không hợp lệ theo định dạng mà thư viện chấp nhận.
-- `VerificationError`: một lỗi khác phát sinh khi xác minh; tùy nguyên nhân có thể cần điều tra.
+- `VerifyMismatchError`: candidate failed to match the stored verifier when verification ran properly.
+- `InvalidHashError`: hash string is invalid under the library's accepted format.
+- `VerificationError`: another error occurred during verification; depending on cause, may need investigation.
 
-**Không nên bắt tất cả exception rồi coi chúng đều là “sai mật khẩu”.** Một verifier bị hỏng, thiếu metadata hoặc một lỗi native có thể yêu cầu sửa dữ liệu, khôi phục có kiểm soát hoặc xử lý sự cố. Cũng không được đưa nguyên nội dung exception cho người dùng.
+**Never catch every exception and treat all of them as "wrong password."** A corrupted verifier, missing metadata, or native fault may require data repair, controlled recovery, or incident handling. Nor should raw exception text ever reach users.
 
-| Kết quả xử lý nội bộ | Quyết định nghiệp vụ | Hành động vận hành |
+| Internal outcome | Business decision | Operational action |
 | --- | --- | --- |
-| Verify thành công; account có quyền truy cập | Chuyển sang MFA hoặc cấp phiên theo policy | Có thể xem xét rehash sau khi xác minh đúng |
-| `VerifyMismatchError` | Từ chối với thông báo lỗi thông tin đăng nhập chung | Ghi metric đăng nhập thất bại đã lọc bí mật |
-| Không tìm được account | Từ chối với **cùng** thông báo chung | Có thể dùng dummy verifier theo thiết kế |
-| Chuỗi hash sai format hoặc chưa hỗ trợ | Không xác minh được; không giả định mật khẩu sai | Ghi cảnh báo nội bộ, điều tra parser/migration; báo lỗi dịch vụ chung |
-| Không đọc được pepper | Không xác minh được; **không bỏ pepper** | Báo lỗi dịch vụ, kiểm tra secret manager, quyền và cache hợp lệ |
-| CSDL timeout hoặc lỗi hạ tầng KDF | Không có kết luận về mật khẩu | Báo lỗi dịch vụ, quan sát SLO, áp dụng cơ chế phục hồi |
-| Tài khoản chưa đủ điều kiện đăng nhập | Từ chối theo policy, tránh lộ trạng thái khi chưa xác thực | Hướng dẫn liên hệ hỗ trợ hoặc quy trình xử lý riêng |
+| Verify succeeded; account allowed access | Proceed to MFA or issue session per policy | Optionally evaluate rehash after valid verify |
+| `VerifyMismatchError` | Reject with generic invalid-credentials message | Record secret-scrubbed failed-login metric |
+| Account not found | Reject with the **same** generic message | Optionally run dummy verifier per design |
+| Hash malformed or unsupported | Cannot verify; do not assume password wrong | Log internal alert, check parser/migration; return generic service error |
+| Cannot read pepper | Cannot verify; **never drop pepper** | Return service error, check secret manager, permissions, and valid cache |
+| DB timeout or KDF infra fault | No conclusion about password | Return service error, watch SLOs, apply recovery mechanism |
+| Account ineligible to log in | Deny per policy, avoid pre-auth status leakage | Point to support or separate handling workflow |
 
-Nếu phiên bản thư viện hoặc ngôn ngữ triển khai sử dụng tên exception khác, cần xem tài liệu của **đúng phiên bản** đang dùng. Không giả định cùng một tên hàm có hành vi y hệt giữa Argon2id, bcrypt, scrypt và PBKDF2.
+If your library version or language uses different exception names, consult the documentation for your **exact version**. Never assume identically named functions behave identically across Argon2id, bcrypt, scrypt, and PBKDF2.
 
-## 7. Ví dụ Python: phân loại kết quả xác minh mà không lộ trạng thái tài khoản
+## 7. Python example: classifying verification outcomes without leaking account state
 
-Ví dụ sau minh họa phần lõi xác minh với `argon2-cffi`. Nó trả về một **kết quả nghiệp vụ nội bộ**; tầng API chịu trách nhiệm chuyển kết quả sang HTTP status và thông báo công khai. Ví dụ **không** triển khai kết nối CSDL, rate limiting, MFA hay phát hành phiên.
+The example below illustrates verification core logic with `argon2-cffi`. It returns an **internal business outcome**; the API layer maps outcomes to HTTP status codes and public messages. This example **does not** implement DB connections, rate limiting, MFA, or session issuance.
 
 ```python
 import secrets
@@ -198,12 +198,12 @@ class Account:
 hasher = PasswordHasher(
     type=Type.ID,
     time_cost=3,
-    memory_cost=65536,  # KiB: ví dụ 64 MiB; cần benchmark
+    memory_cost=65536,  # KiB: 64 MiB example; needs benchmarking
     parallelism=1,
 )
 
-# Tạo một verifier hợp lệ duy nhất trước khi nhận request.
-# Không log mật khẩu giả, không hash lại cho mỗi tài khoản vắng mặt.
+# Generate one valid verifier prior to serving requests.
+# Never log dummy password or re-hash per missing account.
 dummy_verifier = hasher.hash(secrets.token_urlsafe(32))
 
 
@@ -211,9 +211,9 @@ def check_password(
     account: Account | None,
     candidate: str,
 ) -> VerifyResult:
-    # Lớp API phải kiểm tra kiểu/giới hạn input và rate limit trước hàm này.
-    # Kể cả tài khoản bị vô hiệu hóa, vẫn cố gắng thực hiện đường
-    # xác minh đại diện trước khi trả kết quả chung.
+    # API layer must enforce input types/limits and rate limits first.
+    # Even for disabled accounts, attempt a representative verification
+    # path before returning a generic result.
     encoded_hash = (
         account.password_hash
         if account is not None
@@ -225,127 +225,127 @@ def check_password(
     except VerifyMismatchError:
         matched = False
     except (InvalidHashError, VerificationError):
-        # Hash hỏng hoặc lỗi thư viện; KHÔNG coi là nhập sai mật khẩu.
-        # Tầng trên ghi lỗi nội bộ theo request_id, không ghi bí mật.
+        # Corrupted hash or library fault; DO NOT treat as wrong password.
+        # Upper layer logs internal error by request_id without secrets.
         return VerifyResult.AUTH_UNAVAILABLE
 
     if account is None or not account.login_allowed or not matched:
         return VerifyResult.AUTH_FAILED
 
-    # Chỉ hợp lệ ở bước kiểm tra mật khẩu.
-    # Chưa được coi là phiên đăng nhập thành công nếu còn yêu cầu MFA.
+    # Valid only at the password verification step.
+    # Must not be treated as a completed login session if MFA is required.
     return VerifyResult.PASSWORD_VALID
 
 
-# Mô phỏng một tài khoản thử nghiệm và một định danh không tồn tại.
-stored = hasher.hash("Passphrase thử nghiệm có dấu")
+# Simulate a test account and a non-existent identifier.
+stored = hasher.hash("Test passphrase with accents")
 known = Account(password_hash=stored, login_allowed=True)
 
-assert check_password(known, "Passphrase thử nghiệm có dấu") == (
+assert check_password(known, "Test passphrase with accents") == (
     VerifyResult.PASSWORD_VALID
 )
-assert check_password(known, "Sai mật khẩu") == VerifyResult.AUTH_FAILED
-assert check_password(None, "Sai mật khẩu") == VerifyResult.AUTH_FAILED
+assert check_password(known, "Wrong password") == VerifyResult.AUTH_FAILED
+assert check_password(None, "Wrong password") == VerifyResult.AUTH_FAILED
 ```
 
-**Vì sao ví dụ dùng dummy verifier?** Khi tài khoản không tồn tại, ứng dụng vẫn thực hiện một phép Argon2id tương tự thay vì trả kết quả ngay. Sau đó, nó **luôn** trả `AUTH_FAILED` vì không có tài khoản hợp lệ. Điều này giảm một nguồn chênh lệch thời gian nhưng không loại bỏ mọi khác biệt do truy vấn CSDL, cache, hash legacy hoặc hạ tầng.
+**Why does the example use a dummy verifier?** When an account does not exist, the application still runs a comparable Argon2id operation instead of returning immediately. Afterwards, it **always** returns `AUTH_FAILED` because no valid account exists. This removes one timing disparity source, though it cannot eliminate all differences from DB lookups, caches, legacy hashes, or infrastructure.
 
-**Không nhầm lỗi hash hỏng với mật khẩu sai.** Nếu `encoded_hash` tồn tại nhưng không đúng định dạng, hàm trả `AUTH_UNAVAILABLE` để tầng API ghi cảnh báo và trả thông báo dịch vụ không thể xử lý. Trong hệ thống thật, lỗi CSDL cũng phải được phân loại tương tự tại tầng lưu trữ. Những lỗi vận hành này không được tự động chuyển thành đăng nhập thành công hoặc bỏ qua bước KDF.
+**Never confuse corrupted hashes with wrong passwords.** If `encoded_hash` exists yet is malformed, the function returns `AUTH_UNAVAILABLE` so the API layer logs an alert and returns a service-unavailable message. In real systems, DB faults must be classified similarly at the storage layer. Operational faults must never auto-convert into successful logins or bypass KDF steps.
 
-### Chuyển kết quả sang phản hồi API
+### Mapping outcomes to API responses
 
 ```python
 def public_response(result: VerifyResult) -> tuple[int, dict]:
     if result == VerifyResult.AUTH_FAILED:
         return 401, {
             "code": "AUTH_FAILED",
-            "message": "Thông tin đăng nhập không đúng.",
+            "message": "Incorrect login credentials.",
         }
     if result == VerifyResult.AUTH_UNAVAILABLE:
         return 503, {
             "code": "AUTH_UNAVAILABLE",
-            "message": "Tạm thời chưa thể đăng nhập. Vui lòng thử lại sau.",
+            "message": "Temporarily unable to sign in. Please try again later.",
         }
 
-    # PASSWORD_VALID chỉ cho phép bước xác thực tiếp theo.
-    # Nếu MFA được yêu cầu, chưa cấp session/token đầy đủ.
+    # PASSWORD_VALID only permits proceeding to the next auth step.
+    # If MFA is required, do not issue a full session/token yet.
     return 200, {"code": "PASSWORD_VERIFIED"}
 ```
 
-Mẫu `public_response` để **minh họa phân loại**, không phải bộ xử lý HTTP hoàn chỉnh. Trong sản phẩm thật, quá nhiều yêu cầu cần được chặn theo rate limit; dữ liệu đầu vào quá lớn cần được từ chối trước KDF; yêu cầu có MFA phải có state và token thử thách giới hạn quyền, thời hạn và số lượt thử. Không trả `PASSWORD_VERIFIED` một cách công khai nếu thiết kế ứng dụng không cần tiết lộ trạng thái của bước này; thông thường frontend chỉ cần chuyển sang giao diện MFA an toàn.
+This `public_response` snippet **illustrates classification**, not a full HTTP handler. In production, excess requests must be throttled via rate limits, oversized inputs rejected before KDF, and MFA requirements enforced via scoped challenge state/tokens bounded by permissions, lifetime, and attempts. Avoid publicly returning `PASSWORD_VERIFIED` if the design does not need to expose this step's status; typically the frontend transitions directly into a secure MFA challenge UI.
 
-### Lưu ý khi dùng Argon2id, bcrypt, scrypt và PBKDF2
+### Notes for Argon2id, bcrypt, scrypt, and PBKDF2
 
-Với Argon2id, thư viện thường đọc tham số và salt từ chuỗi hash tự mô tả. Với bcrypt, phải lưu ý giới hạn **72 byte đầu vào** phổ biến trong nhiều triển khai, không được cắt ngầm mật khẩu. Với scrypt hoặc PBKDF2 dùng định dạng tự quản lý, ứng dụng cần xác minh `N/r/p` hoặc iterations/PRF, salt, chiều dài digest và phiên bản chính sách **trước khi chạy KDF**.
+With Argon2id, libraries typically read parameters and salts from self-describing hash strings. With bcrypt, account for the common **72-byte input limit** across many implementations and never silently truncate passwords. With self-managed scrypt or PBKDF2 formats, verify `N/r/p` or iterations/PRF, salt, digest length, and policy version **before executing the KDF**.
 
-Một bản ghi bị sửa thành `iterations=2_000_000_000` hoặc `memory_cost` cực lớn có thể gây quá tải khi xác minh. Validation và hạn chế công suất phải nằm trong thiết kế xác thực; thông báo lỗi công khai không thay thế kiểm soát tài nguyên.
+A record tampered to `iterations=2_000_000_000` or massive `memory_cost` can overload verification. Validation and capacity caps must live inside authentication design; public error messages never substitute for resource controls.
 
-## 8. Lỗi đầu vào: khi nào có thể hướng dẫn cụ thể?
+## 8. Input errors: when is specific guidance safe?
 
-**Lỗi cú pháp không liên quan trạng thái tài khoản** có thể được hướng dẫn rõ hơn để người dùng sửa:
+**Syntax errors unrelated to account state** can offer clearer guidance so users can fix typos:
 
-- Trường định danh hoặc mật khẩu đang để trống.
-- Request không đúng JSON/schema bắt buộc.
-- Dữ liệu vượt kích thước tối đa được công bố.
-- Mật khẩu chứa chuỗi không thể xử lý theo chính sách encoding của dịch vụ, nếu kiểm tra này **không phụ thuộc vào tài khoản**.
+- Identifier or password field is empty.
+- Request violates required JSON/schema shape.
+- Data exceeds published maximum size.
+- Password contains sequences unprocessable under the service's encoding policy, provided the check is **account-independent**.
 
-Ví dụ, “Mật khẩu vượt giới hạn kích thước cho phép” có thể an toàn nếu cùng một giới hạn được áp dụng trước khi tra cứu bất kỳ tài khoản nào. Nhưng không nên nói “Tài khoản này đang dùng bcrypt nên mật khẩu của bạn dài quá 72 byte”, vì thông điệp đó có thể tiết lộ thuật toán của một tài khoản cụ thể.
+For instance, "Password exceeds allowed length limit" is safe if the same limit applies before looking up any account. Conversely, never say "This account uses bcrypt so your password exceeds 72 bytes," as that message exposes a specific account's algorithm.
 
-### Unicode và tính nhất quán
+### Unicode and consistency
 
-Một mật khẩu có dấu tiếng Việt có thể có nhiều biểu diễn Unicode: ký tự dựng sẵn và chuỗi ký tự kết hợp. Ứng dụng cần xác định rõ chính sách như **UTF-8 nguyên bản** hoặc **NFC trước UTF-8**, và dùng cùng chính sách khi đăng ký và xác minh cho từng bản ghi.
+A password with diacritics can have multiple Unicode representations: precomposed characters and combining sequences. Applications must explicitly specify policies such as **raw UTF-8** or **NFC before UTF-8**, applying the exact same policy at registration and verification for each record.
 
-Nếu hai thiết bị gửi byte khác nhau, kết quả verify có thể không khớp. Tuy nhiên, **đừng tự động chuyển chữ thường, xóa dấu, trim khoảng trắng hoặc thử hàng loạt phép biến đổi** để làm mật khẩu “dễ khớp hơn”. Các thao tác đó thay đổi ý nghĩa của bí mật và có thể tạo những mật khẩu khác nhau cùng mở khóa một tài khoản.
+If two devices submit different bytes, verification can mismatch. Even so, **never automatically lowercase, strip accents, trim spaces, or try a battery of transformations** to make passwords "easier to match." Those edits alter the secret's meaning and can allow distinct passwords to unlock one account.
 
-Đừng âm thầm cắt mật khẩu quá dài để vừa giới hạn thư viện. Với bcrypt, 72 là **byte**, không phải 72 ký tự Unicode; phải hiểu và kiểm soát hành vi cắt/từ chối của phiên bản thư viện trước khi triển khai.
+Never silently truncate oversized passwords to fit library bounds. With bcrypt, 72 is **bytes**, not 72 Unicode characters; understand and control your library version's truncation/rejection behavior before deploying.
 
-## 9. Thông báo lỗi khi có MFA và khôi phục tài khoản
+## 9. Error messages during MFA and account recovery
 
-Xác thực mật khẩu và hoàn tất đăng nhập không phải lúc nào cũng là cùng một bước. Hệ thống có thể cần OTP, passkey, thiết bị tin cậy hoặc bước phê duyệt bổ sung.
+Password verification and completing login are not always a single step. Systems may require OTPs, passkeys, trusted devices, or extra approval.
 
-### Chỉ chuyển MFA sau khi bước mật khẩu hợp lệ
+### Advance to MFA only after the password step is valid
 
-Nếu bước mật khẩu thất bại, giữ phản hồi chung như các tình huống không tồn tại tài khoản. Nếu mật khẩu đã được xác minh và người dùng có quyền tiếp tục, dịch vụ có thể gửi **thử thách MFA** thông qua giao thức đã thiết kế.
+If the password step fails, return the same generic response as non-existent accounts. Once the password is verified and the user is eligible to continue, the service can issue an **MFA challenge** via the designed protocol.
 
-- Không cấp access token đầy đủ chỉ vì password verify thành công khi policy còn yêu cầu MFA.
-- Token hoặc state dành cho MFA phải **giới hạn phạm vi**, thời gian sống và lượt thử.
-- Thông báo “Mã xác minh không hợp lệ hoặc đã hết hạn” có thể hữu ích nhưng không nên phân biệt quá chi tiết các trạng thái nhạy cảm hoặc số lượng mã hợp lệ.
-- Khi dịch vụ MFA không hoạt động, không tự động bỏ qua yếu tố thứ hai; báo lỗi tạm thời và cung cấp phương thức dự phòng đã được thiết kế.
+- Never issue a full access token solely on password verify success when policy requires MFA.
+- MFA tokens or state must be **strictly scoped**, short-lived, and attempt-limited.
+- "Verification code invalid or expired" can be helpful without leaking overly granular sensitive states or valid code counts.
+- When the MFA service is down, never automatically bypass the second factor; report a temporary outage and provide designed fallback methods.
 
-### Quên mật khẩu mà không xác nhận email
+### Forgot password without confirming email existence
 
-Một phản hồi phù hợp cho biểu mẫu khôi phục:
+An appropriate response for a recovery form:
 
-> **Nếu thông tin phù hợp với một tài khoản, chúng tôi sẽ gửi hướng dẫn khôi phục qua kênh đã đăng ký.**
+> **If the information matches an account, we will send recovery instructions via your registered channel.**
 
-Ở đây hệ thống không xác nhận địa chỉ vừa nhập thuộc tài khoản nào. Email hoặc hướng dẫn thật chỉ được gửi khi phù hợp và theo quy trình an toàn. Cần bảo vệ token đặt lại mật khẩu: đủ ngẫu nhiên, thời hạn hợp lý, dùng một lần, giới hạn thử đoán và tránh đưa token vào log hoặc đường truyền không an toàn.
+Here the system does not confirm whether the entered address belongs to an account. Actual emails or instructions go out only when valid and via a secure workflow. Protect password reset tokens: sufficient entropy, sensible expiry, single use, guessing rate limits, and never put tokens into logs or insecure transports.
 
-**Không sử dụng lỗi đăng nhập chung để che giấu lỗi khôi phục nghiêm trọng** một cách vĩnh viễn. Nếu hệ thống gửi email/OTP bị lỗi trên diện rộng, đội vận hành cần phát hiện và sửa; người dùng có thể được thông báo dịch vụ tạm thời không sẵn sàng mà không bị lộ thông tin tài khoản.
+**Never use generic login errors to permanently mask severe recovery outages.** If email/OTP delivery fails system-wide, operations must detect and fix it; users can be told the service is temporarily unavailable without leaking account details.
 
-## 10. Logging nội bộ và phản hồi bên ngoài phải tách biệt
+## 10. Internal logging and external responses must stay separate
 
-Người dùng thấy thông báo chung, nhưng hệ thống vẫn cần đủ dữ liệu để phân tích sự cố, giám sát tấn công và cải thiện luồng xác thực. Điều này đòi hỏi **hai lớp thông tin khác nhau**.
+Users see generic messages, while the system still needs rich signals for incident triage, attack monitoring, and auth flow tuning. This demands **two distinct information layers**.
 
-### Lớp bên ngoài: tối thiểu, ổn định và có thể hỗ trợ
+### External layer: minimal, stable, and support-friendly
 
-Nên bao gồm mã lỗi công khai, thông báo đã được rà soát theo ngôn ngữ sản phẩm và tùy chọn `request_id` không chứa dữ liệu nhạy cảm. Không kèm stack trace, chi tiết SQL, pepper ID, hash string, salt hay tham số của tài khoản cụ thể.
+Include public error codes, product-reviewed messages, and an optional non-sensitive `request_id`. Never include stack traces, SQL details, pepper IDs, hash strings, salts, or account-specific parameters.
 
-### Lớp nội bộ: có phân loại nhưng không chứa bí mật
+### Internal layer: classified yet free of secrets
 
-Có thể ghi:
+You may log:
 
-| Trường/sự kiện nội bộ | Tác dụng | Lưu ý |
+| Internal field/event | Purpose | Notes |
 | --- | --- | --- |
-| `request_id` và timestamp | Liên kết log, trace và báo cáo hỗ trợ | Tránh đưa email, password hay secret vào ID |
-| `outcome`: invalid credentials, throttled, unavailable | Phân loại chất lượng dịch vụ/tấn công | Chỉ nhân sự/hệ thống được phép truy cập |
-| `reason_code` ở mức kỹ thuật | Ví dụ `DB_TIMEOUT`, `PEPPER_UNAVAILABLE`, `HASH_FORMAT_INVALID` | Không gửi nguyên reason code ra client |
-| Thời gian DB lookup, KDF và queue | Phân tích SLO và timing discrepancy | Không gắn kèm mật khẩu |
-| Tín hiệu nguy cơ/rate-limit theo chính sách | Nhận diện brute force/credential stuffing | Bảo vệ dữ liệu cá nhân, quyền truy cập và thời hạn lưu |
-| Số lượng lỗi theo phiên bản verifier hoặc dịch vụ | Phát hiện rollout/migration lỗi | Không cần log toàn bộ hash hoặc salt |
+| `request_id` and timestamp | Correlate logs, traces, and support tickets | Keep email, password, and secrets out of IDs |
+| `outcome`: invalid credentials, throttled, unavailable | Classify service quality / attacks | Restricted to authorized staff/systems |
+| Technical `reason_code` | E.g., `DB_TIMEOUT`, `PEPPER_UNAVAILABLE`, `HASH_FORMAT_INVALID` | Never send raw reason codes to clients |
+| DB lookup, KDF, and queue durations | Analyze SLOs and timing discrepancies | Never attach passwords |
+| Policy risk/rate-limit signals | Spot brute force / credential stuffing | Protect personal data, access rights, and retention |
+| Error counts by verifier or service version | Catch broken rollouts/migrations | Never log full hashes or salts |
 
-**Không ghi** mật khẩu ứng viên (kể cả sai), mật khẩu đã chuẩn hóa, HMAC pepper trung gian, khóa secret manager, session token, reset token, verifier đầy đủ hay request body đăng nhập. Việc log nguyên body khi HTTP 401 là một đường rò rỉ rất phổ biến nếu hệ thống quan sát chưa được cấu hình lọc.
+**Never log** candidate passwords (even wrong ones), normalized passwords, intermediate HMAC peppers, secret manager keys, session tokens, reset tokens, full verifiers, or login request bodies. Logging raw bodies on HTTP 401 is a very common leak path when observability pipelines lack filtering.
 
-### Ví dụ log có cấu trúc, không chứa bí mật
+### Example structured, secret-free log
 
 ```json
 {
@@ -358,157 +358,157 @@ Có thể ghi:
 }
 ```
 
-Đây chỉ là dữ liệu giả để mô tả schema. Log nội bộ vẫn cần phân quyền truy cập, chính sách lưu giữ và bảo vệ khi xuất sang hệ thống giám sát. Nếu muốn theo dõi số lần thử của một tài khoản, cân nhắc sử dụng định danh nội bộ được kiểm soát thay cho việc ghi trực tiếp email trong mọi log.
+This is purely mock data illustrating schema. Internal logs still require access controls, retention policies, and protection when exported to monitoring tools. To track attempts against an account, consider controlled internal identifiers rather than logging raw emails everywhere.
 
-## 11. Đảm bảo thông báo lỗi không làm tăng rủi ro từ chối dịch vụ
+## 11. Ensuring error handling does not increase Denial-of-Service risk
 
-Khi dùng Argon2id hoặc scrypt, một lượt verify có thể tiêu tốn hàng chục MiB RAM. Nếu một đối thủ gửi nhiều yêu cầu với định danh ngẫu nhiên, hệ thống dùng dummy hash sẽ chạy KDF nhiều lần. Đây là đánh đổi rõ ràng:
+With Argon2id or scrypt, one verify call can take tens of MiB of RAM. If an adversary sends floods of requests with random identifiers, a dummy-hash system runs the KDF repeatedly. The trade-off is clear:
 
-**Đường kiểm tra đồng đều giúp hạn chế enumeration, nhưng nếu không có rate limiting và kiểm soát đồng thời thì có thể trở thành mục tiêu DoS.**
+**Uniform checking paths curb enumeration, yet without rate limiting and concurrency controls they become a DoS target.**
 
-Một kiến trúc cơ bản:
+A foundational architecture:
 
 ```mermaid
 flowchart TD
-    A[Request đăng nhập] --> B[Kiểm tra schema và kích thước chung]
-    B --> C[Rate limiting và tín hiệu rủi ro]
-    C --> D{Được phép xử lý?}
-    D -->|Không| E[429: Thử lại sau]
-    D -->|Có| F[Đọc bản ghi theo định danh]
-    F --> G{Có bản ghi?}
-    G -->|Có| H[Chọn verifier của tài khoản]
-    G -->|Không| I[Chọn dummy verifier đã chuẩn bị]
-    H --> J[Kiểm soát số KDF chạy đồng thời]
+    A[Login request] --> B[Validate global schema and sizes]
+    B --> C[Rate limiting and risk signals]
+    C --> D{Allowed to proceed?}
+    D -->|No| E[429: Try again later]
+    D -->|Yes| F[Fetch record by identifier]
+    F --> G{Record found?}
+    G -->|Yes| H[Select account's verifier]
+    G -->|No| I[Select pre-generated dummy verifier]
+    H --> J[Cap concurrent KDF executions]
     I --> J
-    J --> K[Verify với thư viện phù hợp]
-    K --> L{Hợp lệ và account được phép?}
-    L -->|Không| M[401: Thông tin đăng nhập không đúng]
-    L -->|Có| N[MFA hoặc hoàn tất xác thực]
-    O[Lỗi DB, KDF, secret manager] -.-> P[503: Dịch vụ tạm thời không sẵn sàng]
+    J --> K[Verify with proper library]
+    K --> L{Valid and account allowed?}
+    L -->|No| M[401: Incorrect login credentials]
+    L -->|Yes| N[MFA or complete authentication]
+    O[DB, KDF, secret manager error] -.-> P[503: Service temporarily unavailable]
 ```
 
-Nếu số lượt KDF chạy đồng thời vượt năng lực RAM, yêu cầu có thể bị xếp hàng hữu hạn hoặc trả lỗi tải theo thiết kế. **Không tự giảm chi phí password hashing theo từng request hoặc bỏ pepper khi hệ thống quá tải.**
+If concurrent KDF executions exceed RAM capacity, requests can enter a bounded queue or fail fast per design. **Never dynamically cut password hashing cost per request or drop peppers under overload.**
 
-### Kiểm tra dưới tải thực tế
+### Testing under realistic load
 
-Khi đánh giá luồng lỗi, cần kiểm thử cả các trường hợp người dùng thật và bot:
+When evaluating failure paths, test both real-user and bot traffic:
 
-- Hàng trăm định danh không tồn tại với mật khẩu ngẫu nhiên.
-- Nhiều lượt sai mật khẩu trên tài khoản thật.
-- Một số lượt đúng mật khẩu và yêu cầu MFA.
-- Hash cũ dùng tham số khác so với hash mới.
-- Lỗi truy cập CSDL, KMS/secret manager, thư viện hashing.
-- Burst lưu lượng và giới hạn CPU/RAM của container.
+- Hundreds of non-existent identifiers with random passwords.
+- Repeated wrong passwords against real accounts.
+- Valid passwords requiring MFA.
+- Legacy hashes with different cost parameters from new hashes.
+- DB, KMS/secret manager, and hashing library failures.
+- Traffic bursts against container CPU/RAM limits.
 
-Đo p95/p99 toàn API, queue wait, số verify đang chạy, peak memory, CPU throttling, số lỗi 429/503 và tỷ lệ phát hiện hành vi bất thường. Nếu không thiết kế trước, nỗ lực “làm đồng đều thời gian” có thể khiến hệ thống đắt đỏ tới mức không thể vận hành.
+Measure API-wide p95/p99, queue waits, active verifications, peak memory, CPU throttling, 429/503 counts, and anomaly detection rates. Without upfront capacity design, efforts to "equalize timing" can render the service too expensive to keep running.
 
-## 12. Bảng kiểm thử bảo mật cho thông báo xác minh
+## 12. Security test matrix for verification messaging
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Expected result |
 | --- | --- |
-| Email chưa từng đăng ký và mật khẩu tùy ý | `401 AUTH_FAILED`, không xác nhận email tồn tại |
-| Email có tài khoản, sai mật khẩu | **Cùng** status, code, message và cấu trúc phản hồi như trường hợp trên |
-| Khác biệt về chữ hoa/thường hoặc Unicode của mật khẩu | Không tự sửa mật khẩu ngoài policy, verify đúng bản ghi |
-| Tài khoản không được phép đăng nhập | Không tiết lộ trạng thái nhạy cảm cho người chưa xác thực |
-| Hash Argon2id hỏng hoặc parser báo lỗi | Không trả “mật khẩu sai” như thể verify thành công; báo lỗi dịch vụ, ghi reason nội bộ |
-| Pepper không truy cập được | Không bỏ pepper, không fail-open; báo lỗi dịch vụ |
-| Request mật khẩu vượt byte limit chung | Từ chối đầu vào có kiểm soát, không cắt ngầm; không phụ thuộc email có tồn tại |
-| Định danh không tồn tại, có dummy verifier | Vẫn chạy đường KDF đại diện; không thể xác thực thành công |
-| Vượt rate limit | Điều tiết nhất quán; không làm lộ việc tài khoản có trong CSDL |
-| Tài khoản đúng mật khẩu nhưng cần MFA | Chỉ cấp quyền hoàn chỉnh khi MFA hoàn tất |
-| Mã MFA sai/hết hạn | Thông báo MFA phù hợp; token thử thách bị giới hạn |
-| Quên mật khẩu với email có/không tồn tại | Phản hồi chung không tiết lộ tài khoản qua API |
-| Thử nhiều lần với tài khoản và hash khác cost | Quan sát độ trễ; không kết luận chỉ dựa vào câu chữ |
-| Quan sát log ở các lỗi 401/429/503 | Không có mật khẩu, token, salt, hash đầy đủ hoặc pepper |
-| Sau nâng cấu hình Argon2id | Chỉ rehash sau xác minh đúng, không xảy ra khi sai mật khẩu |
+| Unregistered email and arbitrary password | `401 AUTH_FAILED`, no confirmation of email existence |
+| Existing email, wrong password | **Identical** status, code, message, and response shape as above |
+| Case or Unicode differences in password | Password not altered outside policy; verifies accurately against record |
+| Account disallowed from signing in | Sensitive status not leaked to unauthenticated caller |
+| Corrupted Argon2id hash or parser error | Never returns "wrong password" as if verified; returns service error, logs internal reason |
+| Pepper unreachable | Never skips pepper, never fails open; returns service error |
+| Password request exceeding global byte limit | Controlled rejection without silent truncation; independent of email existence |
+| Non-existent identifier with dummy verifier | Still executes representative KDF path; can never authenticate |
+| Rate limit exceeded | Throttles consistently; does not reveal whether account exists in DB |
+| Right password on MFA-enabled account | Full privileges granted only after MFA completes |
+| Wrong/expired MFA code | Appropriate MFA error; challenge token strictly bounded |
+| Forgot password with existing/non-existing email | Generic response without revealing account via API |
+| Repeated probes across accounts and differing hash costs | Observe latency distributions; do not inspect text alone |
+| Inspect logs across 401/429/503 responses | No passwords, tokens, salts, full hashes, or peppers present |
+| After raising Argon2id parameters | Rehash runs only after valid verification, never on wrong password |
 
-### Phương pháp kiểm thử enumeration
+### Enumeration testing methodology
 
-Tạo bộ định danh thử nghiệm có cả tài khoản tồn tại và không tồn tại, dùng **mật khẩu sai cố định để so sánh các đường xử lý**. Quan sát status, body, header, cookie, kích thước, thời gian và dấu hiệu rate limiting qua nhiều mẫu trong cùng điều kiện. Không chỉ so sánh một request đơn lẻ vì thời gian bị ảnh hưởng bởi mạng, cache, CSDL và tài nguyên chia sẻ.
+Build a test set containing both existing and non-existent accounts using a **fixed wrong password to compare execution paths**. Inspect status, body, headers, cookies, payload size, timing, and rate-limit behavior across many samples under identical conditions. Never evaluate a single request alone, since timings fluctuate with network, cache, DB, and shared resources.
 
-Nếu chênh lệch được phát hiện, điều tra theo từng lớp (lookup, KDF, policy, response, queue). Không che lỗi bằng cách thêm `sleep()` ngẫu nhiên vào mọi request: cách đó có thể tăng tài nguyên bị giữ và không giải quyết nguyên nhân rò rỉ một cách đáng tin cậy.
+If discrepancies appear, inspect layer by layer (lookup, KDF, policy, response, queue). Never mask leaks by adding random `sleep()` calls to every request: that ties up resources longer without reliably fixing the underlying leak.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý phù hợp |
+| Mistake | Risk | Appropriate fix |
 | --- | --- | --- |
-| Trả “Không tìm thấy tài khoản” và “Sai mật khẩu” khác nhau | Dò danh sách tài khoản | Dùng cùng lỗi chung cho các nguyên nhân nhạy cảm |
-| Gửi stack trace Argon2id/bcrypt cho client | Lộ công nghệ, metadata và lỗi nội bộ | Map lỗi thư viện sang mã dịch vụ chung; log kỹ thuật ở kênh hạn chế |
-| Bắt mọi exception thành `AUTH_FAILED` | Che lỗi DB/pepper/hash hỏng, khiến người dùng thử liên tục | Phân biệt mismatch hợp lệ và lỗi xác minh không sẵn sàng |
-| Khi KDF lỗi, bỏ hash/pepper hoặc chấp nhận đăng nhập | Fail-open, có thể dẫn tới chiếm tài khoản | Fail-closed, có thông báo tạm thời không sẵn sàng |
-| Không tồn tại user thì trả ngay, user thật chạy KDF | Lộ tồn tại tài khoản qua thời gian | Cân nhắc dummy verifier và đo đạc; giới hạn tải |
-| Tạo dummy hash mới cho mỗi tên không có tài khoản | Tăng chi phí và cơ hội DoS | Dùng verifier giả được chuẩn bị trước, kiểm soát KDF concurrency |
-| Dùng 429 chỉ cho tài khoản đã tồn tại | Lộ trạng thái qua rate limit | Thiết kế key/chính sách điều tiết tránh tiết lộ tài khoản |
-| Ghi request body khi login thất bại | Lộ mật khẩu và dữ liệu nhạy cảm | Lọc log body, token và các giá trị bí mật ở mọi trạng thái |
-| Báo “Mật khẩu đúng” khi chưa hoàn thành MFA | Lộ bước xác thực và gây hiểu nhầm | Chuyển sang bước MFA được ràng buộc, chưa cấp phiên đầy đủ |
-| Tự trim/lowercase/xóa dấu khi mật khẩu sai | Tăng số chuỗi được chấp nhận, làm sai chính sách | Xử lý Unicode đúng phiên bản, không sửa tùy tiện |
-| Tự cắt mật khẩu quá giới hạn bcrypt | Nhiều mật khẩu khác nhau có thể xác minh như nhau | Ràng buộc đầu vào rõ ràng, kiểm tra hành vi thư viện |
-| Trả “Chúng tôi đã gửi email reset” chỉ khi tài khoản tồn tại | Enumeration qua luồng khôi phục | Dùng phản hồi khôi phục chung và kênh bảo mật phù hợp |
-| Thay đổi giao diện lỗi nhưng không kiểm tra cookie/header | Rò rỉ tồn tại tài khoản ở lớp khác | Test toàn bộ phản hồi, kể cả timing và side effects |
+| Returning "Account not found" vs "Wrong password" differently | Account list enumeration | Use the same generic error for sensitive causes |
+| Sending Argon2id/bcrypt stack traces to clients | Leaks stack, metadata, and internal faults | Map library errors to generic service codes; log tech details restrictedly |
+| Catching all exceptions into `AUTH_FAILED` | Hides DB/pepper/corrupt-hash outages, pushing users to retry | Separate valid mismatches from verification-unavailable errors |
+| Skipping hash/pepper or accepting login on KDF failure | Fail-open leading to account takeover | Fail closed with temporary unavailability message |
+| Returning immediately on missing users while running KDF on real ones | Leaks account existence via timing | Consider precomputed dummy verifier, benchmark, and cap load |
+| Generating a fresh dummy hash per missing account | Amplifies cost and DoS exposure | Use a precomputed dummy verifier and bound KDF concurrency |
+| Applying 429 only to existing accounts | Leaks account state via rate limits | Design throttling keys/policies avoiding account disclosure |
+| Logging request bodies on failed logins | Leaks passwords and sensitive data | Scrub request bodies, tokens, and secrets across all outcomes |
+| Reporting "Password correct" before MFA finishes | Leaks auth stage and causes confusion | Advance to bound MFA step without issuing full session |
+| Auto-trimming/lowercasing/stripping accents on wrong passwords | Expands accepted strings and violates policy | Apply versioned Unicode handling, never mutate ad hoc |
+| Silently truncating passwords past bcrypt limit | Distinct passwords can verify identically | Enforce clear input bounds and verify library behavior |
+| Returning "Reset email sent" only when account exists | Enumeration via recovery flow | Use generic recovery messaging and protected channels |
+| Updating error text without checking cookies/headers | Account existence leaks at other layers | Test the full response including timing and side effects |
 
-## 14. Tình huống tự đánh giá
+## 14. Self-assessment scenarios
 
-### Tình huống A — Thông báo đẹp nhưng vẫn làm lộ email
+### Scenario A — Clean message yet email still leaks
 
-Hai trường hợp đăng nhập sai đều hiển thị “Thông tin đăng nhập không đúng”. Tuy nhiên, email không tồn tại trả HTTP 404, còn email có thật trả HTTP 401.
+Both failed login cases display "Incorrect login credentials." However, non-existent emails return HTTP 404 while real emails return HTTP 401.
 
-**Câu hỏi:** Có chống được account enumeration chưa?
+**Question:** Is account enumeration prevented?
 
-**Gợi ý trả lời:** Chưa. Đối thủ có thể đọc HTTP status mà không cần giao diện. Nên thống nhất status, mã lỗi và biểu diễn phản hồi cho những nguyên nhân cần che giấu, đồng thời kiểm tra header, cookie và độ trễ.
+**Suggested answer:** No. Attackers read HTTP status codes without needing the UI. Unify status codes, error codes, and response shapes for hidden causes, and verify headers, cookies, and latency as well.
 
-### Tình huống B — Secret manager không hoạt động
+### Scenario B — Secret manager outage
 
-Máy chủ không lấy được pepper khi xác minh và trả “Sai mật khẩu” cho mọi người dùng.
+The server cannot fetch the pepper during verification and returns "Wrong password" to everyone.
 
-**Câu hỏi:** Vì sao thông báo này chưa đúng?
+**Question:** Why is this message inaccurate?
 
-**Gợi ý trả lời:** Hệ thống **không thể xác minh** nên không thể kết luận mật khẩu sai. Cần trả lỗi dịch vụ tạm thời, không bỏ pepper hoặc dùng verifier khác; ghi nhận sự cố nội bộ và phục hồi theo kế hoạch.
+**Suggested answer:** The system **could not verify**, so it cannot conclude passwords are wrong. Return a temporary service-unavailable error without dropping the pepper or swapping verifiers; log the internal incident and recover per plan.
 
-### Tình huống C — Dummy hash gây tải bất thường
+### Scenario C — Dummy hash causes abnormal load
 
-Sau khi thêm dummy verifier, bot gửi hàng chục nghìn username ngẫu nhiên mỗi phút. CPU/RAM xác thực tăng cao.
+After adding a dummy verifier, bots send tens of thousands of random usernames per minute, spiking auth CPU/RAM.
 
-**Câu hỏi:** Có nên xóa dummy verifier để giải quyết ngay?
+**Question:** Should you remove the dummy verifier immediately?
 
-**Gợi ý trả lời:** Cần giải quyết bài toán công suất và rate limiting đồng thời. Có thể điều chỉnh kiến trúc theo threat model, nhưng bỏ dummy mà trả ngay khi tài khoản không tồn tại có thể làm lộ timing. Giới hạn số phép KDF đồng thời, hàng đợi và lưu lượng đầu vào; đo lại trên tải đại diện.
+**Suggested answer:** Solve capacity and rate limiting simultaneously. Architecture can be tuned per threat model, yet removing dummy work to return instantly on missing accounts opens timing leaks. Cap concurrent KDFs, queues, and inbound traffic, then re-benchmark under representative load.
 
-### Tình huống D — Hash legacy bị lỗi
+### Scenario D — Corrupted legacy hash
 
-Một người dùng có verifier bcrypt legacy bị hỏng khi chuyển dữ liệu. Backend bắt tất cả lỗi thư viện rồi phản hồi “Mật khẩu không đúng”.
+A user's legacy bcrypt verifier was corrupted during a migration. The backend catches all library errors and responds "Incorrect password."
 
-**Câu hỏi:** Tại sao đội hỗ trợ không thể chẩn đoán?
+**Question:** Why can't support teams diagnose this?
 
-**Gợi ý trả lời:** Bản ghi hỏng là lỗi dữ liệu hoặc migration, khác với mật khẩu sai. Backend phải phân loại và ghi reason kỹ thuật an toàn để xử lý, không trả stack trace cho client, đồng thời cung cấp đường khôi phục/đặt lại mật khẩu khi cần.
+**Suggested answer:** A corrupted record is a data or migration fault, distinct from a wrong password. The backend must classify and log a safe technical reason code without returning stack traces to clients, while offering a recovery/password-reset path when needed.
 
-### Tình huống E — Đã đúng mật khẩu nhưng chưa MFA
+### Scenario E — Password valid yet MFA incomplete
 
-API gửi mã xác minh bổ sung rồi lập tức cấp access token đầy đủ trước khi người dùng nhập OTP.
+The API sends an extra verification code and immediately issues a full access token before the user enters the OTP.
 
-**Câu hỏi:** Vấn đề nằm ở thông báo hay logic?
+**Question:** Is the bug in messaging or logic?
 
-**Gợi ý trả lời:** Lỗi chính nằm ở **logic xác thực**. Thông báo “Cần xác minh bổ sung” phải đi cùng state quyền hạn hạn chế; chỉ cấp phiên đầy đủ sau khi MFA đạt yêu cầu.
+**Suggested answer:** The core flaw is in **authentication logic**. "Additional verification required" must accompany tightly restricted state; issue full sessions only after MFA succeeds.
 
-### Tình huống F — Khôi phục tài khoản
+### Scenario F — Account recovery
 
-API `/forgot-password` trả “Email không tồn tại” trong 50 ms, nhưng trả “Hướng dẫn đã gửi” sau 400 ms với email có thật.
+`/forgot-password` returns "Email does not exist" in 50 ms, yet returns "Instructions sent" after 400 ms for real emails.
 
-**Câu hỏi:** Chỉ sửa câu chữ có đủ không?
+**Question:** Is changing only the text sufficient?
 
-**Gợi ý trả lời:** Không. Cần thiết kế phản hồi chung và xem xét cả side effect/thời gian, xử lý email bất đồng bộ hoặc cơ chế phù hợp, chống abuse và kiểm thử bằng nhiều mẫu. Không hứa có thể triệt tiêu mọi tín hiệu thời gian chỉ nhờ thêm một độ trễ cố định.
+**Suggested answer:** No. Design generic responses and also inspect side effects/timing—using asynchronous email dispatch or suitable patterns—apply anti-abuse controls, and test across many samples. Never promise to erase all timing signals merely by adding a fixed delay.
 
-## 15. Checklist cho code review và vận hành
+## 15. Code review and operations checklist
 
-1. **Thông báo chung:** tài khoản không tồn tại và sai mật khẩu dùng cùng phản hồi bên ngoài, không tiết lộ trạng thái nhạy cảm trước xác thực.
-2. **Phân loại nội bộ:** tách mismatch khỏi lỗi CSDL, KMS/secret manager, hash hỏng, format cũ và sự cố thư viện.
-3. **Hợp đồng API:** mã lỗi ổn định, HTTP status phù hợp, message dễ hiểu và request ID không chứa dữ liệu nhạy cảm.
-4. **Không fail-open:** khi không thể xác minh, không chấp nhận đăng nhập, không bỏ pepper, không chuyển sang SHA-256/hash yếu.
-5. **Bảo vệ đường xác minh:** dùng thư viện chuyên dụng Argon2id/scrypt/bcrypt/PBKDF2 đúng tham số/salt; không tự so sánh dữ liệu mật mã tùy tiện.
-6. **Chống enumeration đa kênh:** kiểm tra status, JSON, header, cookie, timing, CAPTCHA, rate limiting và luồng khôi phục.
-7. **Giới hạn tải:** request validation chung, rate limiting, hàng đợi hữu hạn và số phép KDF đồng thời phù hợp tài nguyên.
-8. **Đầu vào nhất quán:** cho phép Unicode theo policy; không trim/casefold/cắt ngầm; kiểm soát byte limit và định dạng bản ghi trước KDF.
-9. **MFA và phiên:** không coi password verify thành công là hoàn thành đăng nhập nếu còn yếu tố bắt buộc.
-10. **Log có chọn lọc:** chỉ ghi thông tin cần điều tra, không log password, pepper, hash đầy đủ, token, request body hay dữ liệu bí mật khác.
-11. **Kiểm thử tự động:** cả lỗi mật khẩu, tài khoản vắng mặt, hash hỏng, secret manager mất kết nối, rate limit, MFA và account recovery.
-12. **Theo dõi rollout:** khi đổi thuật toán/tham số, kiểm tra lỗi verify, tỷ lệ hash legacy, p95/p99, bộ nhớ và sự khác biệt giữa các replica.
+1. **Generic messaging:** missing accounts and wrong passwords share identical external responses without leaking sensitive pre-auth states.
+2. **Internal classification:** separate mismatches from DB, KMS/secret manager, corrupted hash, legacy format, and library faults.
+3. **API contract:** stable error codes, appropriate HTTP statuses, clear user text, and non-sensitive request IDs.
+4. **No fail-open:** when unable to verify, never accept login, never drop peppers, never downgrade to SHA-256/weak hashes.
+5. **Protected verify path:** use dedicated Argon2id/scrypt/bcrypt/PBKDF2 libraries with exact parameters/salts; never compare cryptographic data ad hoc.
+6. **Multi-channel anti-enumeration:** audit status codes, JSON, headers, cookies, timing, CAPTCHA, rate limits, and recovery flows.
+7. **Load bounds:** global request validation, rate limiting, bounded queues, and resource-appropriate concurrent KDF caps.
+8. **Consistent inputs:** handle Unicode per policy; never silently trim/casefold/truncate; bound bytes and validate record formats before KDF.
+9. **MFA and sessions:** never treat password match as completed login if required factors remain.
+10. **Selective logging:** record only investigation essentials; never log passwords, peppers, full hashes, tokens, request bodies, or other secrets.
+11. **Automated testing:** cover wrong passwords, missing accounts, broken hashes, secret manager outages, rate limits, MFA, and account recovery.
+12. **Rollout monitoring:** when changing algorithms/parameters, monitor verify errors, legacy hash ratios, p95/p99, memory, and per-replica differences.
 
-**Thông báo lỗi xác minh tốt phải nói đủ để người dùng biết bước tiếp theo, nhưng không nói quá mức về tài khoản hoặc hạ tầng.** Đối với trường hợp định danh không tồn tại hay mật khẩu không khớp, hãy dùng lỗi chung và kiểm tra cả những khác biệt phi ngôn ngữ. Với lỗi KDF, dữ liệu hash hay secret manager, hãy từ chối an toàn, thông báo dịch vụ tạm thời không thể xử lý và ghi sự kiện nội bộ đã lọc bí mật. Kết hợp cách báo lỗi này với password hashing có salt và work factor phù hợp, rate limiting, MFA, bảo vệ backup và kiểm thử toàn bộ luồng đăng nhập sẽ giảm được cả nguy cơ lộ thông tin lẫn sự cố vận hành.
+**Good verification error messages tell users enough to know their next step without oversharing about accounts or infrastructure.** When an identifier does not exist or a password mismatches, return a generic error and inspect non-textual differences too. When KDF, hash data, or secret manager errors occur, fail closed, report temporary service unavailability, and log scrubbed internal events. Combining sound error reporting with salted, properly costed password hashing, rate limiting, MFA, backup protection, and end-to-end login testing reduces both information leakage and operational incidents.

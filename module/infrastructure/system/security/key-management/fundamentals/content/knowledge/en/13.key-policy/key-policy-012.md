@@ -1,185 +1,185 @@
-# Policy exception — Ngoại lệ chính sách quản lý khóa mật mã
+# Policy exception — Cryptographic key management policy exceptions
 
-> **Chương:** Key policy  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key policy  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understanding the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation through revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key-protection systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **policy exception** là gì trong quản lý khóa mật mã, vì sao ngoại lệ chỉ được xem xét khi có lý do chính đáng và không làm biến mất rủi ro.
-2. Phân biệt **ngoại lệ chính sách**, **ngoại lệ tạm thời**, **risk acceptance**, **thay đổi chính sách chung**, **sự cố vi phạm** và **quyền break-glass khẩn cấp**.
-3. Mô tả hồ sơ ngoại lệ chứa **khóa/tài sản áp dụng, yêu cầu bị lệch, lý do, threat model, blast radius, biện pháp bù đắp, chủ sở hữu, phê duyệt, thời hạn và kế hoạch khắc phục**.
-4. Đánh giá các ví dụ: chưa thể rotate KEK, dùng thuật toán legacy chỉ để giải mã, private key chưa ở HSM, key material exportable, một trường hợp kiểm kê thiếu owner hoặc service phải chuyển dần sang mTLS.
-5. Thiết kế quy trình **đề xuất → phân tích rủi ro → phê duyệt → thực thi giới hạn → giám sát → hết hạn/đóng ngoại lệ**, theo nguyên tắc quyền tối thiểu và separation of duties.
-6. Phân biệt **quyết định phê duyệt ngoại lệ** với **kiểm soát kỹ thuật thực tế** tại KMS/HSM/IAM/CI/CD; không coi một ticket là cơ chế bảo vệ khóa.
-7. Phác thảo **YAML/JSON, Java rule validation và SQL** để quản lý ngoại lệ, kiểm tra thời hạn, phát hiện ngoại lệ mồ côi và tạo bằng chứng kiểm toán.
-8. Liên hệ policy exception với **cryptoperiod, rotation/rewrap/re-encrypt, backup/DR, incident response, BYOK/HYOK, key inventory và audit**.
+1. Explain what a **policy exception** is in cryptographic key management, why exceptions require valid justification, and why they never erase risk.
+2. Distinguish **policy exception**, **temporary exception**, **risk acceptance**, **general policy change**, **violation incident**, and **emergency break-glass access**.
+3. Describe an exception record covering **target key/asset, deviated requirement, rationale, threat model, blast radius, compensating controls, owner, approval, expiration, and remediation plan**.
+4. Evaluate real cases: delayed KEK rotation, legacy algorithms kept decrypt-only, private keys outside HSMs, exportable key material, missing inventory owners, or phased mTLS migration.
+5. Design a workflow **proposal -> risk analysis -> approval -> scoped enforcement -> monitoring -> expiry/closure** grounded in least privilege and separation of duties.
+6. Distinguish **exception approval decisions** from **actual technical controls** in KMS/HSM/IAM/CI/CD; never treat a ticket as key protection.
+7. Sketch **YAML/JSON, Java rule validation, and SQL** to govern exceptions, enforce expirations, catch orphaned exceptions, and generate audit evidence.
+8. Connect policy exceptions to **cryptoperiods, rotation/rewrap/re-encrypt, backup/DR, incident response, BYOK/HYOK, key inventory, and auditing**.
 
-## 2. Policy exception là gì?
+## 2. What is a policy exception?
 
-**Policy exception** là một **quyết định có kiểm soát, được phê duyệt bởi người có thẩm quyền**, cho phép một đối tượng/phạm vi **lệch khỏi một yêu cầu chính sách cụ thể** trong thời gian và điều kiện xác định. Ngoại lệ tồn tại để quản lý một bất tương thích thực tế, không phải để xóa bỏ tiêu chuẩn bảo mật.
+A **policy exception** is a **controlled decision, approved by authorized authority**, permitting a specific target/scope to **deviate from a specific policy requirement** for a defined duration and under explicit conditions. Exceptions exist to manage real-world incompatibilities, not to abolish security standards.
 
-Ví dụ chính sách của tổ chức yêu cầu: “Mọi KEK production phải có owner, được bảo vệ trong KMS/HSM được phê duyệt, có kế hoạch rotation và không được export nguyên liệu khóa.” Một hệ thống legacy chưa thể chuyển KEK sang KMS ngay vì còn phải nâng cấp thư viện, hệ thống có thể đề xuất một **ngoại lệ tạm thời** cho phần yêu cầu *lưu KEK trong KMS*.
+For example, an organization's policy requires: "All production KEKs must have an owner, be protected inside an approved KMS/HSM, have a rotation plan, and disallow raw key material export." A legacy system cannot migrate its KEK to KMS right away pending library upgrades, so it proposes a **temporary exception** specifically for *storing the KEK in KMS*.
 
-Nhưng quyết định này phải trả lời rõ:
+That decision must explicitly answer:
 
-- **Khóa nào**, môi trường nào và dữ liệu nào bị ảnh hưởng?
-- Yêu cầu nào đang bị lệch và **tại sao**?
-- Rủi ro mới là gì; ai sẽ gánh hậu quả?
-- Có **biện pháp bù đắp** nào có thể kiểm chứng?
-- Ai có thẩm quyền **chấp nhận rủi ro còn lại**?
-- Bao giờ phải khắc phục; ai chịu trách nhiệm?
-- Nếu ngoại lệ hết hạn mà chưa khắc phục, **hệ thống sẽ làm gì**?
+- **Which key**, environment, and data are affected?
+- Which requirement is deviated from and **why**?
+- What new risks arise, and who bears the consequences?
+- What verifiable **compensating controls** are in place?
+- Who holds authority to **accept residual risk**?
+- When must remediation complete, and who is accountable?
+- If the exception expires unfixed, **what will the system do?**
 
-**Ngoại lệ đã được phê duyệt không khiến cấu hình yếu trở nên mạnh.** Nó chỉ ghi nhận một quyết định quản trị có phạm vi, rủi ro còn lại và các nghĩa vụ kiểm soát.
+**An approved exception does not turn a weak configuration into a strong one.** It merely records a governed decision with bounded scope, residual risk, and control obligations.
 
-### 2.1. Một ví dụ ngắn
+### 2.1. A short example
 
 ```text
-Yêu cầu chuẩn:
-  KEK production phải ở KMS/HSM được duyệt.
+Standard requirement:
+  Production KEKs must reside in an approved KMS/HSM.
 
-Thực trạng:
-  LegacyArchive giữ KEK trong protected keystore trên một VM.
-  Chưa tích hợp được KMS vì ứng dụng không hỗ trợ API wrap/unwrap.
+Reality:
+  LegacyArchive stores its KEK in a protected keystore on a VM.
+  KMS integration is pending because the app lacks wrap/unwrap API support.
 
-Ngoại lệ được đề xuất:
+Proposed exception:
   EXC-KEY-2026-041
-  Chỉ áp dụng LegacyArchive production, đúng KEK version đã kiểm kê.
-  Không cho phép tạo workload mới dựa vào cách giữ khóa cũ.
-  Có rà soát quyền, không export KEK, kiểm soát truy cập host.
-  Có phát hiện/ghi audit, backup được bảo vệ và restore test.
-  Hạn hoàn tất migration do owner phê duyệt theo policy.
-  Nếu quá hạn: chặn triển khai thay đổi mở rộng; escalation.
+  Applies only to LegacyArchive production, exact inventoried KEK version.
+  Forbids onboarding new workloads onto the legacy key-storage pattern.
+  Requires permission review, no KEK export, host access restrictions.
+  Requires detection/auditing, protected backups, and restore testing.
+  Migration deadline approved by owner per policy.
+  If overdue: block scope-expanding deployments; escalate.
 ```
 
-Đây là **ví dụ học tập**. Việc protected keystore trên VM có đủ điều kiện làm biện pháp bù đắp hay không phụ thuộc **threat model, hạ tầng thực và chính sách**, không phải cứ điền vào mẫu là hợp lệ.
+This is an **educational example**. Whether a VM protected keystore qualifies as an acceptable compensating control depends on **threat model, real infrastructure, and policy**, not merely filling out a form.
 
-### 2.2. Khác với “đã chấp nhận rủi ro, khỏi cần làm gì”
+### 2.2. Different from "risk accepted, nothing left to do"
 
-Một ngoại lệ được quản trị đúng phải tạo ra:
+Properly governed exceptions produce:
 
-1. **Bằng chứng** vì sao không thể tuân thủ ngay.
-2. **Quyền quyết định** của đúng cấp quản lý rủi ro và chủ sở hữu dữ liệu/khóa.
-3. **Rào chắn kỹ thuật** và điều kiện sử dụng cụ thể.
-4. **Chủ sở hữu thực thi** biện pháp bù đắp và phương án kết thúc.
-5. **Thời điểm xem xét lại** và điều kiện thu hồi ngoại lệ.
-6. **Audit trail** để chứng minh quyết định từng có hiệu lực trong đúng phạm vi.
+1. **Evidence** why immediate compliance isn't feasible.
+2. **Decision authority** from the right risk management tier and data/key owners.
+3. **Technical guardrails** and concrete usage constraints.
+4. **Accountable execution owner** for compensating controls and exit milestones.
+5. **Review cadence** and early-revocation conditions.
+6. **Audit trail** proving the decision applied strictly within scope and timeframe.
 
-Nếu chỉ có một comment như `// security exception approved` trong code, tổ chức chưa có cơ chế quản trị ngoại lệ đáng tin.
+A comment like `// security exception approved` in code is not trustworthy exception governance.
 
-## 3. Vì sao ngoại lệ xuất hiện trong quản lý khóa?
+## 3. Why do exceptions arise in key management?
 
-Một chương trình quản lý khóa đủ chặt có thể gặp những ràng buộc thực tế:
+Even rigorous key management programs hit practical constraints:
 
-- Hệ thống **legacy** cần thời gian để thay thuật toán hoặc định dạng ciphertext.
-- Thiết bị **IoT/hardware** không hỗ trợ ngay đường cong, key size hoặc HSM API mới.
-- Khóa phục vụ **giải mã dữ liệu lịch sử** chưa thể hủy vì retention/backup.
-- Đối tác bên ngoài còn dùng **chứng thư/chữ ký/key transport profile cũ** trong hợp đồng.
-- Việc **rotation đồng loạt** có thể gây gián đoạn dịch vụ nếu chưa kiểm thử restore.
-- Một KMS/HSM region chưa hỗ trợ đúng mode/thuật toán hoặc khả năng import/unwrap.
-- Trạng thái **owner/dependency inventory** chưa đầy đủ cần được khắc phục theo kế hoạch.
-- Sự cố nhà cung cấp khiến phải vận hành **chế độ dự phòng đã thiết kế và được giới hạn**.
+- **Legacy** systems need time to change algorithms or ciphertext formats.
+- **IoT/hardware** devices lack immediate support for newer curves, key sizes, or HSM APIs.
+- Keys needed for **historical data decryption** cannot be destroyed due to retention/backups.
+- External partners still mandate **older certificate/signature/key-transport profiles** under contract.
+- **Mass rotation** risks outages without prior restore testing.
+- A KMS/HSM region temporarily lacks a desired mode/algorithm or import/unwrap feature.
+- Incomplete **owner/dependency inventory** requires planned discovery and remediation.
+- Vendor outages require operating a **pre-designed, bounded contingency mode**.
 
-Những hoàn cảnh này có thể **giải thích nhu cầu xin ngoại lệ**. Chúng **không tự bảo đảm** ngoại lệ đáng được chấp thuận.
+These constraints can **justify requesting an exception**. They **do not automatically guarantee** approval.
 
-### 3.1. Ngoại lệ không phải lựa chọn mặc định
+### 3.1. Exceptions are never the default path
 
-Nếu một team có thể áp dụng API được phê duyệt mà không làm ảnh hưởng đáng kể, việc đề xuất ngoại lệ chỉ vì “dễ code hơn” thường không có cơ sở. Bên đề xuất phải làm rõ:
+If a team can adopt an approved API without major impact, requesting an exception simply because "it's easier to code" lacks merit. Requesters must clarify:
 
-- Đã xem xét giải pháp **tuân thủ tiêu chuẩn** nào?
-- Vì sao không thể triển khai ngay, dựa trên bằng chứng gì?
-- Chi phí, rủi ro vận hành và thời gian khắc phục thực tế?
-- Có thể **giảm phạm vi** ngoại lệ chỉ cho dữ liệu lịch sử, không cho tạo khóa/ciphertext mới?
-- Có cơ chế kiểm soát thay thế nào làm giảm xác suất/tác động tấn công?
-- Nếu không chấp thuận, phương án an toàn nhất là gì?
+- Which **policy-compliant** solutions were evaluated?
+- Why can't they ship immediately, backed by evidence?
+- What are the real costs, operational risks, and remediation timelines?
+- Can the exception be **narrowed** to historical data only, forbidding new keys/ciphertexts?
+- What alternate controls cut attack likelihood or impact?
+- If denied, what is the safest fallback plan?
 
-### 3.2. Ngoại lệ không thể vượt qua mọi ranh giới
+### 3.2. Exceptions cannot override every boundary
 
-Một quy trình nội bộ **không thể dùng để hợp thức hóa** hành vi trái luật, trái hợp đồng bắt buộc hoặc phá bỏ những yêu cầu kiểm soát mà tổ chức đã xác định là **không được miễn trừ**.
+An internal workflow **cannot legalize** violating laws, mandatory contracts, or requirements the organization designated **non-waivable**.
 
-Ví dụ, nếu quy định áp dụng **bắt buộc** key material nằm trong HSM được thẩm định cho một loại giao dịch, một người quản trị ứng dụng không thể tự ký ticket để bỏ qua yêu cầu đó. Cần chuyển lên **pháp chế, compliance, risk authority và cấp phê duyệt phù hợp**; có trường hợp **không thể phê duyệt** và hệ thống phải ngừng tác vụ liên quan.
+For instance, if binding regulations **mandate** keeping key material inside validated HSMs for certain transactions, an application manager cannot sign a ticket waiving that rule. Escalate to **legal, compliance, and risk authorities**; in some cases **no exception is possible** and the affected workflow must halt.
 
-**Risk acceptance là một quyết định quản trị, không phải quyền tạo ngoại lệ ngoài thẩm quyền.**
+**Risk acceptance is a governance decision, not a license to grant waivers beyond one's authority.**
 
-## 4. Phân biệt exception, deviation, waiver, change và break-glass
+## 4. Distinguishing exception, deviation, waiver, change, and break-glass
 
-| Khái niệm | Ý nghĩa | Ví dụ | Điều cần tránh |
+| Concept | Meaning | Example | Pitfall to avoid |
 | --- | --- | --- | --- |
-| **Policy exception** | Lệch một yêu cầu cụ thể, có phạm vi/thời hạn/phê duyệt | KEK legacy chưa đạt HSM requirement trong 60 ngày | Không dùng làm “miễn trừ mọi chính sách” |
-| **Risk acceptance** | Chủ thể có thẩm quyền chấp nhận **residual risk** | Chấp nhận rủi ro còn lại sau kiểm soát bù đắp | Không đồng nghĩa hệ thống được miễn mọi điều kiện |
-| **Temporary deviation** | Mô tả trạng thái thực tế lệch chuẩn trong một khoảng | Rotation trễ có kế hoạch | Có deviation chưa có nghĩa đã được duyệt |
-| **Waiver** | Thuật ngữ miễn áp dụng một điều kiện trong phạm vi nào đó | Một yêu cầu không áp dụng cho thiết bị đặc thù | Định nghĩa cụ thể tùy tổ chức; không mặc định vĩnh viễn |
-| **Policy change** | Sửa tiêu chuẩn áp dụng rộng hơn về sau | Thay chuẩn algorithm/cryptoperiod cho lớp hệ thống | Không dùng exception lặp lại để né sửa policy |
-| **Incident / violation** | Hành vi sai hoặc sự cố đã xảy ra | Private key bị lộ, export trái phép | Không duyệt exception hồi tố để xóa dấu vết sự cố |
-| **Break-glass** | Quyền/đường vận hành khẩn cấp có kiểm soát | Quyền tạm thời để khôi phục dịch vụ | Không biến thành grant thường trực |
-| **Exception closure** | Ngoại lệ kết thúc sau khi đã khắc phục/xác minh | Chuyển KEK lên KMS, restore test đạt | Không đóng chỉ vì hết hạn trên giấy |
+| **Policy exception** | Scoped, time-bound, approved deviation from a rule | Legacy KEK misses HSM requirement for 60 days | Never use as "blanket policy exemption" |
+| **Risk acceptance** | Authorized party accepts **residual risk** | Accepting remaining risk after compensating controls | Does not excuse ignoring conditions |
+| **Temporary deviation** | Describes an observed gap during a window | Planned rotation delay | Having a deviation doesn't mean it's approved |
+| **Waiver** | Term exempting a requirement in a specific context | Requirement waived for specialized hardware | Exact definition varies by org; never assume permanent |
+| **Policy change** | Updating standards broadly going forward | Changing algorithm/cryptoperiod standard for a system class | Don't abuse repeated exceptions to dodge policy updates |
+| **Incident / violation** | Unauthorized behavior or breach that already happened | Private key leaked, unauthorized export | Never approve retroactive exceptions to erase violations |
+| **Break-glass** | Controlled emergency privilege/path | Temporary access to restore service | Never turn into a permanent grant |
+| **Exception closure** | Closing after remediation and verification | KEK moved to KMS, restore test passed | Don't close merely because ticket expired on paper |
 
-**Tên gọi** có thể khác theo GRC hoặc hệ thống ticketing. Điều cốt lõi là quy trình phân biệt **phát hiện sai lệch**, **phê duyệt trước**, **thực thi điều kiện**, **điều tra vi phạm** và **đóng bằng bằng chứng**.
+**Names** vary across GRC tools and ticketing systems. What matters is distinguishing **gap detection**, **pre-approval**, **control enforcement**, **violation investigation**, and **evidence-based closure**.
 
-### 4.1. Không tự động cho phép “ngoại lệ hồi tố”
+### 4.1. Never auto-grant "retroactive exceptions"
 
-Nếu nhóm đã export private key production trái policy vào một file plaintext, yêu cầu một ngoại lệ sau đó **không làm sự kiện đã xảy ra biến mất**. Đây có thể là sự cố cần điều tra:
+If a team already exported a production private key into a plaintext file against policy, requesting an exception afterward **does not erase what happened**. That may be an incident requiring investigation:
 
-- Key có bị đọc hoặc sao chép bởi người không được phép?
-- Có cần rotate/revoke key, re-encrypt hoặc đánh giá chữ ký?
-- Ai có quyền truy cập file/log/backup chứa key?
-- Có phải kích hoạt incident response hoặc thông báo theo quy định?
+- Was the key read or copied by unauthorized people?
+- Must the key rotate/revoke, data re-encrypt, or signatures be audited?
+- Who had access to files/logs/backups holding the key?
+- Must incident response or regulatory notification trigger?
 
-Chỉ sau khi xử lý sự cố, tổ chức mới có thể đánh giá **một phương án vận hành tiếp theo**; nếu phải lệch policy, cần xét yêu cầu ngoại lệ riêng và không che giấu sự cố đã xảy ra.
+Only after handling the incident can the organization evaluate a **forward-looking operating plan**; if any deviation persists, review an explicit exception separately without burying the prior breach.
 
-## 5. Các nguyên tắc quản trị ngoại lệ an toàn
+## 5. Principles for safe exception governance
 
-### 5.1. Ngoại lệ phải cụ thể, tối thiểu và có hạn
+### 5.1. Exceptions must be specific, minimal, and time-bound
 
-Một ngoại lệ phải giới hạn:
+An exception must constrain:
 
-- **Đối tượng:** key resource/version, key family, certificate/key handle, service, tenant hoặc data asset.
-- **Hoạt động:** chỉ `Decrypt` lịch sử, `Verify` chữ ký cũ, hoặc loại thao tác được phép; không tự bao gồm `Encrypt`/`Sign` mới.
-- **Môi trường:** production/staging, account, region và trust domain.
-- **Thuật toán/profile:** trường nào được lệch và cấu hình nào được dùng.
-- **Thời gian:** `effectiveFrom`, `expiresAt`, kỳ review và điều kiện chấm dứt sớm.
-- **Quyền:** principal và workload được phép, giới hạn số lượng/tần suất nếu phù hợp.
+- **Target:** key resource/version, key family, certificate/key handle, service, tenant, or data asset.
+- **Operations:** e.g., historical `Decrypt` or old-signature `Verify` only; never implicitly allow new `Encrypt`/`Sign`.
+- **Environment:** production/staging, account, region, and trust domain.
+- **Algorithm/profile:** exact deviated clause and permitted configuration.
+- **Timeframe:** `effectiveFrom`, `expiresAt`, review cadence, and early-termination triggers.
+- **Principals:** permitted identities and workloads, plus rate/volume limits where relevant.
 
-“Cho toàn công ty dùng khóa yếu khi cần” là **không đủ phạm vi** để điều hành ngoại lệ.
+"Allow the whole company to use weak keys as needed" is **far too broad** to govern an exception.
 
-### 5.2. Có owner và approver chịu trách nhiệm
+### 5.2. Accountable owners and approvers
 
-- **Requester:** đề xuất, cung cấp sự thật và phương án khắc phục.
-- **Key owner:** chịu trách nhiệm lifecycle và khả năng tác động đến khóa.
-- **Data/application owner:** đánh giá dữ liệu, khách hàng, availability và phụ thuộc.
-- **Security/crypto architect:** phân tích threat model, những biện pháp bảo vệ còn có hiệu lực.
-- **Risk/compliance authority:** xác nhận mức rủi ro có được chấp nhận và điều kiện tuân thủ.
-- **KMS/HSM custodian:** triển khai kiểm soát trong giới hạn quyền, không tự phê duyệt miễn trừ.
+- **Requester:** submits request, facts, and remediation plan.
+- **Key owner:** accountable for lifecycle and key-level impact.
+- **Data/application owner:** assesses data, customers, availability, and dependencies.
+- **Security/crypto architect:** analyzes threat model and active protective boundaries.
+- **Risk/compliance authority:** decides whether residual risk is acceptable within compliance bounds.
+- **KMS/HSM custodian:** implements controls within permissions; never self-approves waivers.
 
-Các vai trò không nhất thiết là sáu người khác nhau trong mọi hệ thống; tuy nhiên **không được để requester tự cấp quyền, tự phê duyệt ngoại lệ nhạy cảm và tự xác nhận đã khắc phục** mà không có kiểm soát độc lập.
+These roles need not be six separate individuals in small orgs; however, **requesters must never grant their own access, self-approve high-risk exceptions, and self-attest closure** without independent oversight.
 
-### 5.3. Biện pháp bù đắp phải kiểm chứng được
+### 5.3. Compensating controls must be verifiable
 
-“Bảo mật tăng cường”, “chúng tôi sẽ chú ý”, “đội vận hành theo dõi” **không đủ** nếu không định nghĩa:
+"Heightened security," "we'll be careful," or "ops will monitor" **fail** unless they specify:
 
-- Kiểm soát **cụ thể** là gì.
-- **Ai** vận hành.
-- Bằng chứng và **cách kiểm thử**.
-- Tần suất hoặc **điều kiện kích hoạt**.
-- Phản ứng nếu kiểm soát lỗi hoặc bị vô hiệu hóa.
+- What **concrete** control operates.
+- **Who** runs it.
+- Evidence and **how it is tested**.
+- Cadence or **trigger conditions**.
+- Response if the control fails or turns off.
 
-Ví dụ: với ngoại lệ rotation trễ, có thể yêu cầu **chặn cấp quyền mới**, chỉ cho decrypt dữ liệu lịch sử qua KMS/IAM scope hẹp, cảnh báo dùng key cũ cho `Encrypt` và kiểm thử restore trước ngày cutover.
+For instance, a delayed-rotation exception may mandate **blocking new grants**, scoping historical decrypt to narrow KMS/IAM principals, alerting on any `Encrypt` calls to the old key, and passing restore tests before cutover.
 
-### 5.4. Fail closed khi ngoài phạm vi
+### 5.4. Fail closed outside approved scope
 
-Một approval `KEY-EXC-42` cho `archive-prod-key-v1` không cho phép tự động sử dụng trên `archive-prod-key-v2` hoặc `payments-master-key`.
+Approval `KEY-EXC-42` for `archive-prod-key-v1` never authorizes `archive-prod-key-v2` or `payments-master-key`.
 
-Nếu request có key ID, operation, principal, environment hoặc thời gian **không khớp**, hệ thống phải áp dụng **chính sách gốc**, thường là từ chối tác vụ không tuân thủ. Không fallback sang “có ngoại lệ gần giống” để hoàn tất request.
+If a request's key ID, operation, principal, environment, or timestamp **does not match**, apply the **baseline policy**—typically denying non-compliant operations. Never fall back to "close enough exception" matching.
 
-### 5.5. Ngoại lệ không được trở thành mặc định lâu dài
+### 5.5. Exceptions must not become permanent defaults
 
-Tổ chức cần giới hạn **số lần gia hạn**, mức thẩm quyền tăng dần khi kéo dài và yêu cầu bằng chứng tiến độ migration. Nếu cùng một loại ngoại lệ lặp lại trên nhiều hệ thống, có thể đó là **vấn đề kiến trúc/chính sách cần sửa**, không phải chuỗi ticket độc lập.
+Cap **renewal counts**, escalate approval authority on extensions, and require migration progress proof. If the same exception repeats across teams, that signals an **architecture or policy issue to fix**, not endless standalone tickets.
 
-## 6. Cấu trúc policy: baseline, hard requirements và exceptions
+## 6. Policy structure: baseline, hard requirements, and exceptions
 
-Một hệ thống có nhiều tầng chính sách:
+Policy spans multiple tiers:
 
 ```mermaid
 flowchart TD
@@ -188,50 +188,50 @@ flowchart TD
     C --> D["Application / tenant / environment rules"]
     D --> E["KMS/HSM/IAM technical enforcement"]
     D --> F["Requested policy exception"]
-    F --> G{"Có quyền và điều kiện phê duyệt?"}
-    G -->|"Không"| H["Reject / remediation / escalation"]
-    G -->|"Có"| I["Approved scoped exception + controls"]
+    F --> G{"Authority and approval conditions met?"}
+    G -->|"No"| H["Reject / remediation / escalation"]
+    G -->|"Yes"| I["Approved scoped exception + controls"]
     I --> J["Enforce and monitor within scope"]
-    J --> K["Expire, remediate or formally review"]
+    J --> K["Expire, remediate, or formally review"]
 ```
 
-Những yêu cầu có thể được phân lớp:
+Requirements can be tiered:
 
-| Lớp | Ví dụ | Khả năng miễn trừ |
+| Tier | Example | Exemption eligibility |
 | --- | --- | --- |
-| **Legal/contractual** | Dữ liệu phải được bảo vệ theo quy định bắt buộc | Không thể tự miễn bằng quyết định nội bộ |
-| **Cryptographic hard gate** | Không chấp nhận plaintext private key qua log; không dùng export trái phép | Có thể bị xem là không thể cấp ngoại lệ |
-| **Organization baseline** | KMS/HSM requirement, cryptoperiod, minimum key size | Chỉ đánh giá theo cơ chế risk exception được ủy quyền |
-| **Operational standard** | Trường metadata inventory, lịch review, key tags | Có thể có phương án bù đắp và thời hạn khắc phục |
-| **Technical implementation** | KMS key policy, CI/CD gate, workload IAM | Phải đồng bộ với quyết định được duyệt và có kiểm toán |
+| **Legal/contractual** | Data must follow mandatory regulatory protections | Cannot be waived by internal decision alone |
+| **Cryptographic hard gate** | Never log plaintext private keys; forbid unauthorized exports | May be designated non-waivable |
+| **Organization baseline** | KMS/HSM requirements, cryptoperiods, minimum key sizes | Assessed via authorized risk exception workflow |
+| **Operational standard** | Inventory metadata fields, review cadences, key tags | Eligible for compensating plans and remediation deadlines |
+| **Technical implementation** | KMS key policies, CI/CD gates, workload IAM | Must align with approved decisions and audit |
 
-**Không gọi một điều kiện “hard gate” rồi vẫn mở nút phê duyệt vô điều kiện.** Nếu có lộ trình miễn trừ, phải định nghĩa rõ ai có thẩm quyền và điều kiện tối thiểu; nếu thực sự không được miễn, cần đưa hệ thống về cấu hình phù hợp hoặc ngừng chức năng liên quan.
+**Never label a rule a "hard gate" while leaving an unconditional override button.** If an exemption path exists, specify who holds authority and minimum conditions; if truly non-waivable, bring the system into compliance or shut down the feature.
 
-### 6.1. Ghi đúng policy requirement ID
+### 6.1. Cite exact policy requirement IDs
 
-Một ngoại lệ tốt trỏ tới **policy version và requirement ID**, ví dụ:
+A solid exception references **policy version and requirement ID**, e.g.:
 
 ```text
 policyRef: KEY-MGMT-v3
 requirementId: KM-ROT-04
 requirementText:
-  "Production KEK phải được kiểm tra cryptoperiod định kỳ
-   và chuyển sang khóa mới trong thời hạn được duyệt."
+  "Production KEKs must undergo periodic cryptoperiod review
+   and rotate to fresh keys within approved deadlines."
 ```
 
-Tránh ghi “ngoại lệ với policy bảo mật” mà không xác định điều khoản. Khi policy đổi version, phải biết ngoại lệ đang dựa trên **điều kiện nào**, có còn áp dụng hay cần xem xét lại.
+Avoid writing "exception to security policy" without citing the exact clause. When policy versions change, you must know **which requirement** each exception relies on and whether it needs re-review.
 
-### 6.2. Một exception có thể lệch nhiều điều kiện không?
+### 6.2. Can one exception cover multiple deviations?
 
-Có thể xảy ra nhưng **thường nên tách** để tránh một approval quá rộng. Ví dụ vừa thiếu HSM, vừa key exportable, vừa không có owner, vừa rotation quá hạn là **nhiều loại rủi ro**; có thể cần nhiều findings và kiểm soát riêng.
+It happens, yet **splitting them is usually safer** to avoid overly broad approvals. Lacking an HSM, having an exportable key, missing an owner, and overdue rotation are **distinct risks** needing separate findings and controls.
 
-Nếu tổ chức dùng một record cho nhiều điều khoản, phải lưu rõ **từng requirement ID, impact, control, owner, deadline và approval**, không gộp dưới chữ “exception approved”.
+If one record bundles multiple clauses, explicitly record **each requirement ID, impact, control, owner, deadline, and approval** instead of rubber-stamping "exception approved."
 
-## 7. Xác định phạm vi chính xác cho ngoại lệ
+## 7. Scoping exceptions accurately
 
-### 7.1. Scope ở nhiều tầng
+### 7.1. Multi-layered scope
 
-Có thể cần mô tả:
+You may need to specify:
 
 ```text
 organization / business domain
@@ -246,263 +246,262 @@ start time / expiration time
 approval and compensating controls
 ```
 
-Không phải mọi trường đều bắt buộc với mọi loại khóa; tuy nhiên **bất kỳ trường nào quyết định mức rủi ro** đều phải đủ chính xác để ngăn áp dụng ngoài ý muốn.
+Not every field applies to every key; yet **every field that bounds risk** must be precise enough to prevent unintended use.
 
-### 7.2. Alias không đủ để định danh khóa lịch sử
+### 7.2. Aliases alone cannot identify historical keys
 
-Một alias `billing-kek-prod` có thể chuyển từ key version `v1` sang `v2`. Nếu ngoại lệ cho phép **dùng v1 chỉ để decrypt**, nhưng enforcement chỉ kiểm tra alias, ngoại lệ có thể:
+Alias `billing-kek-prod` can switch from `v1` to `v2`. If an exception grants **decrypt-only on v1** yet enforcement checks only the alias, the exception could:
 
-- Không còn áp dụng đúng v1 sau khi alias chuyển.
-- Vô tình áp dụng cho v2.
-- Bỏ sót bản backup vẫn cần unwrap với v1.
+- Stop matching v1 once the alias moves.
+- Accidentally permit v2.
+- Miss backups still unwrapping with v1.
 
-Cần ghi **concrete key resource/ID và version khi provider có semantics phù hợp**, cùng thông tin alias chỉ như tham chiếu tiện sử dụng.
+Record **concrete key resource/ID and version per provider semantics**, treating aliases purely as convenience references.
 
-### 7.3. Scope cũng gồm chủ thể và dữ liệu
+### 7.3. Scope includes actors and data
 
-Một ngoại lệ cho `archive-reader` không áp dụng cho mọi workload có thể gọi KMS. Một ngoại lệ cho dữ liệu `archive-before-2024` không tự cho phép tạo ciphertext mới bằng thuật toán legacy.
+An exception for `archive-reader` does not apply to every workload touching KMS. An exception for `archive-before-2024` data does not permit creating new ciphertexts with legacy algorithms.
 
-Đối với multi-tenant, phải biết:
+For multi-tenant systems, confirm:
 
-- Tenant nào đã đồng ý/phụ thuộc ngoại lệ?
-- Key được chia sẻ giữa nhiều tenant không?
-- Có khách hàng hoặc hợp đồng cấm ngoại lệ trong phạm vi họ không?
-- Ai xác định tác động tới việc xóa dữ liệu, backup và quyền truy cập?
+- Which tenants agreed to or depend on the exception?
+- Are keys shared across tenants?
+- Do customer contracts forbid exceptions in their scope?
+- Who assesses impact on deletion, backups, and access?
 
-**Không nhập `tenantId` do client tự khai báo làm bằng chứng phạm vi**. Nó phải được ràng buộc với authenticated identity và authorization policy.
+**Never trust client-declared `tenantId` as scope proof.** Bind it to authenticated identity and authorization policies.
 
-## 8. Các nhóm ngoại lệ trong vòng đời khóa
+## 8. Exception categories across the key lifecycle
 
-| Loại ngoại lệ | Tình huống minh họa | Rủi ro cốt lõi | Hướng giới hạn |
+| Exception category | Illustrative scenario | Core risk | Scoping direction |
 | --- | --- | --- | --- |
-| **Algorithm/profile** | Chữ ký lịch sử dùng SHA-1 phải verify trong migration | Không phù hợp policy thuật toán mới | Verify-only, pinned issuer, cutoff, không ký mới |
-| **Key strength** | Một thiết bị cũ chỉ có RSA key size thấp hơn baseline | Biên an toàn thấp hơn và có thể bị tấn công | Chặn use mới khi có thể, giảm dữ liệu, sunset |
-| **Key storage** | Private key chưa chuyển vào HSM | Key exposure từ OS/disk/backup/memory | Host hardening, ACL, monitoring, migration |
-| **Exportability** | Một ứng dụng phải xuất DEK dưới dạng rõ tại runtime | Tăng blast radius khi workload bị chiếm | Không export KEK, scope hẹp, memory/log controls |
-| **Rotation/cryptoperiod** | KEK quá kỳ rotation vì chưa test restore | Key sống lâu, quyền tích lũy | Decrypt-only nếu phù hợp, freeze new grants, plan |
-| **Inventory metadata** | Thiếu dependency mapping cho key version cũ | Không biết blast radius/backup | Temporary owner, discovery, không hủy |
-| **Access control** | Workload cần grant tạm thời qua đợt chuyển hệ thống | Abuse hoặc cross-tenant decrypt | Scoped principal, TTL, access review |
-| **Backup/DR** | Legacy backup cần giữ private key cũ | Khóa cũ tồn tại lâu, quản trị khó | Archive access, dual control, restore tests |
-| **Provider compatibility** | KMS chưa hỗ trợ profile wrap mong muốn | Dùng phương án bảo vệ thay thế | Đánh giá kỹ threat model và API được duyệt |
-| **Certificate/PKI** | Client cũ chưa nhận CA mới | Có nguy cơ tin sai peer hoặc downtime | Controlled overlap, không trust-all, deadline |
+| **Algorithm/profile** | Legacy SHA-1 signatures verified during migration | Fails current algorithm baseline | Verify-only, pinned issuer, cutoff, no new signing |
+| **Key strength** | Legacy device supports only lower RSA key size | Narrower security margin | Block new use where possible, limit data, sunset |
+| **Key storage** | Private key not yet migrated to HSM | Exposure via OS/disk/backup/memory | Host hardening, ACLs, monitoring, migration |
+| **Exportability** | App requires runtime plaintext DEK export | Larger blast radius on workload breach | Never export KEK, narrow scope, memory/log controls |
+| **Rotation/cryptoperiod** | KEK overdue due to incomplete restore tests | Long-lived key, accumulated access | Decrypt-only if suitable, freeze new grants, plan |
+| **Inventory metadata** | Missing dependency map for old key version | Unknown blast radius/backups | Temporary owner, discovery, block destruction |
+| **Access control** | Workload needs temporary grant during migration | Abuse or cross-tenant decrypt | Scoped principal, TTL, access review |
+| **Backup/DR** | Legacy backups need old private key retained | Old keys linger; governance burden | Archival access, dual control, restore tests |
+| **Provider compatibility** | KMS lacks desired wrapping profile | Alternate protection path | Thorough threat model and approved APIs |
+| **Certificate/PKI** | Legacy client lacks new CA root | Trust mismatch or outage | Controlled overlap, never trust-all, deadline |
 
-### 8.1. Ngoại lệ “legacy decrypt-only” thường ít rủi ro hơn “legacy encrypt-new”
+### 8.1. "Legacy decrypt-only" carries lower risk than "legacy encrypt-new"
 
-Giả sử có dữ liệu lịch sử dùng một thuật toán đã bị loại khỏi baseline. Nếu mục đích là **đọc lại dữ liệu để chuyển đổi**, ngoại lệ có thể giới hạn:
+Suppose historical data uses a deprecated algorithm. When **reading to migrate**, narrow the exception to:
 
-- Chỉ **Decrypt/Verify** lịch sử.
-- Chỉ đúng key versions và dataset đã xác định.
-- Không cho **Encrypt/Sign mới** theo profile cũ.
-- Mọi lần dùng được audit và giới hạn principal.
-- Dữ liệu sau đọc được **mã hóa lại bằng thuật toán hợp lệ** khi có thể.
-- Có deadline, kế hoạch xóa phụ thuộc và kiểm tra backup.
+- Historical **Decrypt/Verify** only.
+- Specific key versions and datasets.
+- Zero new **Encrypt/Sign** under the old profile.
+- Audited access and tight principal limits.
+- **Re-encrypting** read data under a compliant algorithm where feasible.
+- Deadlines, dependency purge plans, and backup checks.
 
-Điều này **không biến thuật toán cũ thành an toàn**; rủi ro vẫn phụ thuộc kiểu primitive, dữ liệu, thời gian bảo vệ và khả năng attacker đã truy cập ciphertext.
+This **does not make the old algorithm safe**; residual risk still depends on primitive, data, protection duration, and whether attackers already captured ciphertexts.
 
-### 8.2. Không ngoại lệ mơ hồ cho “password SHA-256”
+### 8.2. No vague exceptions for "SHA-256 passwords"
 
-Một legacy hệ thống lưu password bằng `SHA256(password)` có rủi ro offline cracking. Việc thêm salt hoặc “cho phép thêm một năm” **không tự biến SHA-256 trực tiếp thành password KDF phù hợp**.
+A legacy system storing passwords with `SHA256(password)` faces offline cracking. Adding salt or "allowing another year" **does not turn raw SHA-256 into a valid password KDF**.
 
-Nếu phải vận hành trong giai đoạn chuyển:
+During transition:
 
-- Giới hạn dịch vụ và người dùng liên quan.
-- Thêm rate limit, MFA khi phù hợp và kiểm soát credential abuse.
-- Chuyển dần sang **Argon2id/scrypt/bcrypt/PBKDF2** theo lựa chọn đã được đánh giá.
-- Xem xét reset password hoặc migration-on-login phù hợp threat model.
-- Đánh giá nguy cơ nếu database verifier đã bị lộ.
+- Restrict affected services and users.
+- Add rate limits, MFA where appropriate, and credential-abuse monitoring.
+- Migrate toward **Argon2id/scrypt/bcrypt/PBKDF2** per evaluated design.
+- Consider password resets or migration-on-login matching the threat model.
+- Assess exposure if the verifier table already leaked.
 
-Ngoại lệ cho password storage có thể liên quan nhưng phải theo **policy mật khẩu** riêng; không ghi nó như “key rotation exception” để giảm nhẹ trách nhiệm.
+Password storage exceptions relate to key policy yet must follow **password policy**; never disguise them as "key rotation exceptions" to downplay severity.
 
-## 9. Đánh giá rủi ro trước khi chấp thuận
+## 9. Risk assessment prior to approval
 
-Ngoại lệ là một quyết định **chấp nhận rủi ro còn lại** sau khi đã thử giải pháp tuân thủ và biện pháp giảm thiểu. Hồ sơ phải chứa threat model và tác động phù hợp quy mô.
+An exception is a **residual risk acceptance decision** after exhausting compliant alternatives and mitigations. Records require threat modeling and proportional impact analysis.
 
-### 9.1. Các thành phần đánh giá
+### 9.1. Assessment components
 
-1. **Asset:** khóa nào, đang bảo vệ dữ liệu/chữ ký nào, mức classification.
-2. **Exposure:** nguyên liệu khóa tồn tại ở đâu; có thể export/read/Sign/Decrypt không.
-3. **Threat actor:** insider, compromised workload, cloud admin, đối tác, attacker mạng, device theft.
-4. **Attack path:** kẻ tấn công cần quyền gì để lộ/decrypt/forge/modify dữ liệu?
-5. **Blast radius:** một object, một tenant, toàn bộ KEK family, CA root hay signing pipeline.
-6. **Likelihood:** dựa trên quyền hiện có, lịch sử sự cố, mức tiếp xúc và kiểm soát kỹ thuật.
-7. **Impact:** confidentiality, integrity, availability, pháp lý, compliance, trust.
-8. **Residual risk:** tác động/xác suất sau khi thực hiện các biện pháp bù đắp.
-9. **Time window:** thời gian ngoại lệ càng dài có thể tạo thêm cơ hội khai thác và drift.
-10. **Dependencies:** backup/DR, các phiên bản khóa cũ, hợp đồng, đối tác và điều kiện thu hồi.
+1. **Asset:** which key, protecting which data/signatures, at what classification.
+2. **Exposure:** where key material lives; whether it can be exported/read/Signed/Decrypted.
+3. **Threat actor:** insider, compromised workload, cloud admin, partner, network attacker, device theft.
+4. **Attack path:** what permissions let an attacker leak/decrypt/forge/alter data?
+5. **Blast radius:** single object, single tenant, full KEK family, root CA, or signing pipeline.
+6. **Likelihood:** existing permissions, incident history, exposure surface, technical controls.
+7. **Impact:** confidentiality, integrity, availability, legal, compliance, trust.
+8. **Residual risk:** likelihood/impact remaining after compensating controls apply.
+9. **Time window:** longer exceptions invite exploitation and configuration drift.
+10. **Dependencies:** backup/DR, older key versions, contracts, partners, and revocation conditions.
 
-**Không trình bày một điểm rủi ro số học duy nhất như bằng chứng mật mã.** Mô hình xếp hạng nội bộ hữu ích để nhất quán quyết định, nhưng kết luận phải có phân tích tình huống cụ thể.
+**Never present a single numerical risk score as cryptographic proof.** Internal scoring models aid consistency, yet conclusions demand concrete scenario analysis.
 
-### 9.2. Ví dụ thang đánh giá minh họa
+### 9.2. Illustrative rating scale
 
-| Thành phần | Thấp | Trung bình | Cao |
+| Dimension | Low | Medium | High |
 | --- | --- | --- | --- |
-| **Key scope** | Khóa test cô lập | Key của một service production | Root/KEK chung nhiều tenant |
-| **Operation** | Verify-only | Decrypt dữ liệu lịch sử có ACL | Export private key hoặc Sign không hạn chế |
-| **Exposure** | HSM với policy chặt | Encrypted keystore host giới hạn | File key readable trên nhiều máy |
-| **Data impact** | Dữ liệu giả không nhạy cảm | Dữ liệu nội bộ | Tài chính/sức khỏe/PII nhạy cảm |
-| **Duration** | Ngắn và có plan | Có milestone đáng tin | Không có ngày kết thúc |
-| **Compensating controls** | Đã thử và đo hiệu lực | Một phần chưa đo | Chỉ dựa vào lời cam kết |
+| **Key scope** | Isolated test key | Single production service key | Shared multi-tenant Root/KEK |
+| **Operation** | Verify-only | Historical data Decrypt with ACLs | Private key export or unrestricted Sign |
+| **Exposure** | HSM with tight policy | Host-restricted encrypted keystore | Readable key file on multiple hosts |
+| **Data impact** | Non-sensitive synthetic data | Internal data | Sensitive financial/health/PII |
+| **Duration** | Short with concrete plan | Credible milestones | Open-ended / no end date |
+| **Compensating controls** | Tested and measured effective | Partially unmeasured | Promises only |
 
-Bảng **không phải tiêu chuẩn chấm điểm chính thức**. Mức phê duyệt cần được quyết định bằng risk matrix do tổ chức và các nghĩa vụ áp dụng ban hành.
+This table **is not a formal scoring standard**. Approval tiers must follow the organization's risk matrix and compliance mandates.
 
-### 9.3. Không “bù” được mọi điểm yếu bằng logging
+### 9.3. Logging cannot "compensate" for every weakness
 
-Nếu private signing key đã lộ ra ngoài, việc bật audit không thể khiến attacker **mất khả năng ký** bằng bản sao private key mà họ giữ. Khi đó cần **revoke/rotate** và điều tra chữ ký, không đề xuất logging là biện pháp đủ để cho phép tiếp tục dùng khóa bị lộ.
+If a private signing key already leaked externally, turning on audits cannot stop attackers from **signing with their copy**. Trigger **revoke/rotate** and signature audits instead of proposing logging as justification to keep using a leaked key.
 
-Tương tự, nếu AES-GCM đã dùng lại cùng key+nonce nhiều lần, chỉ ghi log nhiều hơn không phục hồi được những thuộc tính mật mã đã mất. Cần điều tra ciphertext, thay key và đánh giá re-encrypt phù hợp.
+Likewise, if AES-GCM reused `(key, nonce)` repeatedly, logging more does not recover lost cryptographic guarantees. Audit ciphertexts, rotate keys, and evaluate re-encryption.
 
-## 10. Biện pháp bù đắp: thay rủi ro bằng kiểm soát có hiệu quả
+## 10. Compensating controls: replacing risk with effective controls
 
-**Compensating control** là kiểm soát khác được thiết kế để giảm rủi ro khi yêu cầu gốc chưa thể thực hiện. Nó cần phù hợp với **đường tấn công cụ thể**, không chỉ là biện pháp chung chung.
+A **compensating control** is an alternate safeguard designed to reduce risk while the baseline requirement isn't yet met. It must address the **specific attack path**, not rely on generic assurances.
 
-### 10.1. Ví dụ theo loại ngoại lệ
+### 10.1. Examples by exception type
 
-| Yêu cầu chưa đáp ứng | Biện pháp bù đắp có thể cân nhắc | Giới hạn |
+| Unmet requirement | Possible compensating controls | Limitations |
 | --- | --- | --- |
-| KEK chưa đặt trong HSM | Host hardening, disk encryption, strict ACL, cấm export/log, mTLS, monitoring | Không cung cấp đầy đủ assurance/isolated boundary của HSM |
-| Rotation KEK chậm | Chặn Encrypt/Wrap mới nếu phù hợp, review grants, monitor usage, hạn chế scope | Không loại bỏ rủi ro key cũ đã bị lộ |
-| Legacy verification key | Verify-only, pinned issuer/key, giới hạn nguồn dữ liệu/time, lưu bằng chứng lịch sử | Thuật toán cũ vẫn có yếu điểm |
-| Thiếu owner/dependency | Temporary accountable owner, discovery, audit, freeze destructive change | Không chứng minh completeness trước khi điều tra xong |
-| Grant `Decrypt` rộng | Tách IAM principal, scoped context, approval, rate limit, log/alert | Nếu workload vẫn có quyền rộng thực tế, residual risk còn lớn |
-| PSK không thể rotate ngay | Tách thiết bị/nhóm, network isolation, re-auth monitoring, lịch nâng cấp | PSK bị lộ vẫn có thể bị dùng ngoài kênh nếu không bị chặn |
-| HSM API chưa hỗ trợ | Đánh giá alternate provider, code review, protection boundary và cryptoperiod | Không được gọi alternate provider là HSM đã thẩm định nếu không đúng |
-| Không thể hủy key cũ vì backup | Decrypt-only, locked archival role, dual control, restore test | Key cũ vẫn là tài sản cần bảo vệ |
+| KEK not yet in HSM | Host hardening, disk encryption, strict ACLs, block export/logs, mTLS, monitoring | Lacks full hardware assurance/isolation boundary of an HSM |
+| Delayed KEK rotation | Block new Encrypt/Wrap if viable, review grants, monitor use, narrow scope | Does not cure an already-compromised old key |
+| Legacy verification key | Verify-only, pinned issuer/key, bound data sources/time, keep historical proof | Deprecated algorithm retains underlying weaknesses |
+| Missing owner/dependencies | Temporary accountable owner, discovery, auditing, freeze deletions | Cannot prove completeness until discovery finishes |
+| Broad `Decrypt` grant | Split IAM principals, scoped context, approvals, rate limits, alerts | Large residual risk remains while workload keeps broad rights |
+| PSK unable to rotate immediately | Segment devices/groups, network isolation, re-auth monitoring, upgrade schedule | Exposed PSK still usable off-channel if unblocked |
+| HSM API unsupported | Evaluate alternate provider, code review, protection boundary, tight cryptoperiod | Never claim an unvalidated alternate is a validated HSM |
+| Cannot destroy old key due to backups | Decrypt-only, locked archival role, dual control, restore drills | Old key remains a sensitive asset needing protection |
 
-### 10.2. Xác định bằng chứng kiểm tra
+### 10.2. Define verification evidence
 
-Thay vì “Có kiểm soát quyền chặt”, cần chỉ ra:
+Instead of "Tight access controls exist," specify:
 
 ```text
 controlId: CTRL-KEY-ACCESS-17
 description:
-  Chỉ workload archive-reader-v2 được gọi KMS Decrypt với key-v1.
+  Only workload archive-reader-v2 may call KMS Decrypt on key-v1.
 enforcement:
-  IAM key policy, workload identity và application object authorization.
+  IAM key policy, workload identity, and app object authorization.
 test:
-  Negative test từ 3 workload không được phép phải bị từ chối.
-  Positive test chỉ trên tập dữ liệu archive theo policy.
+  Negative tests from 3 unauthorized workloads must fail.
+  Positive tests limited to archive datasets per policy.
 monitoring:
-  Alert khi có thay đổi grant hoặc Decrypt ngoài cửa sổ công việc.
+  Alert on any grant change or Decrypt outside scheduled job windows.
 owner:
   Platform Security + Archive Owner.
 evidence:
-  Link tới policy export không chứa secret, test run, audit review.
+  Links to secret-free policy export, test runs, audit reviews.
 ```
 
-**Không coi `Denied` trong một lần test là bằng chứng tất cả đường truy cập đều bị chặn.** Cần kiểm tra role inheritance, break-glass, cross-account grants, service accounts và cloud admin capabilities theo ranh giới tin cậy.
+**Do not treat one `Denied` test result as proving every access path is blocked.** Check role inheritance, break-glass accounts, cross-account grants, service accounts, and cloud admin capabilities across trust boundaries.
 
-### 10.3. Kiểm soát giảm exposure và kiểm soát giảm impact
+### 10.3. Exposure-reducing vs. impact-reducing controls
 
-Hai nhóm này khác nhau:
+These two groups differ:
 
-- **Giảm likelihood:** IAM scope hẹp, network segmentation, HSM, hardening, time-limited credential, detection.
-- **Giảm impact:** per-tenant DEK/KEK, giới hạn data scope, tách signing key theo service, rotation nhanh, kill switch, incident plan.
+- **Reduce likelihood:** tight IAM scopes, network segmentation, HSMs, hardening, short-lived credentials, detection.
+- **Reduce impact:** per-tenant DEKs/KEKs, bounded data scopes, per-service signing keys, fast rotation, kill switches, incident plans.
 
-Một ngoại lệ không nên để **một KEK dùng chung vô hạn** chỉ vì truy cập KEK đang được log. Có thể cần thay kiến trúc để giảm **blast radius**.
+An exception should never preserve a **shared KEK indefinitely** solely because KEK access is logged. Architectural refactoring may be needed to shrink **blast radius**.
 
-### 10.4. Khi không có bù đắp thực sự
+### 10.4. When no real compensation exists
 
-Nếu rủi ro vượt ngưỡng có thể chấp nhận và không có kỹ thuật giảm thiểu thích hợp, cần **từ chối ngoại lệ, cô lập chức năng, ngừng tạo dữ liệu mới hoặc đổi kiến trúc**.
+If residual risk exceeds acceptable thresholds with no adequate technical mitigation, **reject the exception, isolate the feature, halt new data creation, or redesign the architecture**.
 
-Không dùng câu “business need outweighs risk” như một công thức thay cho phân tích và thẩm quyền quản lý rủi ro.
+Never treat "business need outweighs risk" as a magic formula replacing risk analysis and proper authority.
 
+## 11. Who requests, approves, and executes?
 
-## 11. Ai yêu cầu, ai phê duyệt và ai thực thi?
+Organizations need an **exception approval matrix** scaled by risk tier, data classification, purpose, and key type. A KMS admin understands the platform yet lacks authority to accept business or legal risk unilaterally.
 
-Một tổ chức cần **ma trận thẩm quyền phê duyệt ngoại lệ** theo mức rủi ro, data classification, mục đích và loại khóa. KMS admin có thể hiểu nền tảng nhưng không tự có thẩm quyền chấp nhận rủi ro kinh doanh hoặc pháp lý.
-
-| Vai trò | Trách nhiệm | Không nên tự có |
+| Role | Responsibility | Must not unilaterally hold |
 | --- | --- | --- |
-| **Requester / application owner** | Mô tả nhu cầu, giải pháp tuân thủ đã thử, kế hoạch migration | Quyền tự phê duyệt |
-| **Key owner** | Xác nhận key inventory, scope, cryptoperiod, blast radius | Quyền export/decrypt không giới hạn |
-| **Data owner** | Đánh giá dữ liệu, retention, khách hàng, hậu quả | Quyền thay IAM/KMS policy |
-| **Security/crypto reviewer** | Review threat model, thuật toán, compensating controls | Quyền chấp nhận mọi rủi ro kinh doanh |
-| **Risk/compliance authority** | Phê duyệt residual risk trong thẩm quyền và giới hạn tuân thủ | Khả năng làm primitive yếu trở nên an toàn |
-| **KMS/HSM custodian** | Áp dụng cấu hình/grant, kiểm thử và audit theo thay đổi được duyệt | Quyền tự miễn chính sách |
-| **SOC/auditor** | Giám sát, phát hiện drift, kiểm tra evidence | Quyền che hoặc xóa sự cố |
-| **Incident commander** | Điều phối quyền break-glass khi khẩn cấp | Quyền giữ đặc quyền vô thời hạn |
+| **Requester / application owner** | Documents need, compliant options tried, migration plan | Self-approval rights |
+| **Key owner** | Confirms inventory, scope, cryptoperiod, blast radius | Unrestricted export/decrypt rights |
+| **Data owner** | Assesses data, retention, customers, impact | IAM/KMS policy edit rights |
+| **Security/crypto reviewer** | Reviews threat model, algorithms, compensating controls | Authority to accept arbitrary business risk |
+| **Risk/compliance authority** | Accepts residual risk within charter and compliance limits | Ability to make weak primitives secure |
+| **KMS/HSM custodian** | Applies configs/grants, tests, and audits approved changes | Authority to self-waive policy |
+| **SOC/auditor** | Monitors, detects drift, checks evidence | Rights to hide or delete incidents |
+| **Incident commander** | Coordinates break-glass privileges during emergencies | Indefinite elevated privileges |
 
-### 11.1. RACI minh họa
+### 11.1. Illustrative RACI
 
-| Hoạt động | Requester | Key owner | Security | Risk authority | Custodian | SOC/Audit |
+| Activity | Requester | Key owner | Security | Risk authority | Custodian | SOC/Audit |
 | --- | --- | --- | --- | --- | --- | --- |
-| Đề xuất ngoại lệ và roadmap | **R** | C | C | I | C | I |
-| Xác định key scope và dependencies | R | **A** | C | I | R | I |
-| Threat model, kiểm tra controls | C | C | **A/R** | C | C | I |
-| Quyết định residual risk acceptance | I | C | C | **A/R** | I | I |
-| Áp dụng thay đổi IAM/KMS/HSM | I | C | C | I | **A/R** | I |
-| Theo dõi drift và vi phạm | I | C | C | I | R | **A/R** |
-| Xác nhận hết ngoại lệ và khắc phục | R | **A** | C | C | R | I |
+| Propose exception and roadmap | **R** | C | C | I | C | I |
+| Define key scope and dependencies | R | **A** | C | I | R | I |
+| Threat model, validate controls | C | C | **A/R** | C | C | I |
+| Accept residual risk | I | C | C | **A/R** | I | I |
+| Apply IAM/KMS/HSM changes | I | C | C | I | **A/R** | I |
+| Monitor drift and violations | I | C | C | I | R | **A/R** |
+| Confirm closure and remediation | R | **A** | C | C | R | I |
 
-Đây là một **mẫu trách nhiệm**, không phải RACI bắt buộc cho mọi doanh nghiệp. Tổ chức cần một đầu mối **A — Accountable** rõ cho từng quyết định; đặc biệt với CA root key, master KEK hoặc khóa ký tài chính có thể cần dual control/quorum và cấp phê duyệt cao hơn.
+This is an **example responsibility matrix**, not mandatory for all enterprises. Define one clear **A — Accountable** party per decision; root CAs, master KEKs, or financial signing keys may require dual control/quorum and executive sign-off.
 
-### 11.2. Điều kiện phê duyệt
+### 11.2. Approval conditions
 
-1. **Requester và approver** phải được phân tách phù hợp với mức rủi ro.
-2. **Key owner** biết phạm vi và đồng ý trách nhiệm, kể cả khi risk authority phê duyệt cuối.
-3. Người duyệt có **authority đúng risk tier**; trưởng nhóm không tự cấp ngoại lệ cho master key toàn tổ chức.
-4. Ngoại lệ liên quan khách hàng/đối tác phải kiểm tra **hợp đồng, thông báo và thẩm quyền**.
-5. Đổi scope, algorithm, owner, key version hoặc expiry có thể phải **tái phê duyệt**.
-6. Ngoại lệ từng được duyệt **không tự tạo pre-approval** cho lần gia hạn.
+1. **Requester and approver** must be separated according to risk tier.
+2. **Key owner** acknowledges scope and accountability even when risk authority signs last.
+3. Approvers must hold **authority matching the risk tier**; a team lead cannot waive policy for an enterprise master key.
+4. Customer/partner-facing exceptions require checking **contracts, notices, and consent**.
+5. Changing scope, algorithm, owner, key version, or expiry typically mandates **re-approval**.
+6. Past approvals **never pre-approve** renewals.
 
-### 11.3. Owner chuyển bộ phận hoặc nghỉ việc
+### 11.3. When an owner changes teams or leaves
 
-Một exception record nên có `ownerTeamId`, người liên hệ, người dự phòng, escalation path và audit history. Khi owner thay đổi cần **bàn giao cả residual risk, deadline, controls và migration work**, không chỉ sửa một ô email. Đồng thời rà KMS grants, break-glass accounts và người có quyền phê duyệt.
+Exception records should track `ownerTeamId`, primary contact, backup contact, escalation path, and audit history. On owner handoff, **transfer residual risk, deadlines, controls, and migration tasks**, not just an email field. Also review KMS grants, break-glass accounts, and approval privileges.
 
-## 12. Vòng đời của policy exception
+## 12. Policy exception lifecycle
 
-Một quy trình đầy đủ có các trạng thái có ý nghĩa khác nhau:
+A complete workflow tracks meaningful state transitions:
 
 ```text
 DRAFT
  -> SUBMITTED
  -> UNDER_REVIEW
  -> APPROVED / REJECTED
- -> ACTIVE (sau khi controls được xác minh)
+ -> ACTIVE (once controls are verified)
  -> REMEDIATION_IN_PROGRESS
  -> RESOLVED / EXPIRED / REVOKED
- -> CLOSED (bằng chứng và sign-off)
+ -> CLOSED (evidenced and signed off)
 ```
 
-- **APPROVED:** quyết định cho phép lệch theo điều kiện đã ban hành.
-- **ACTIVE:** đang trong thời hạn hiệu lực, controls đã được kích hoạt/kiểm tra.
-- **EXPIRED:** quá hạn, không còn là căn cứ cho phép hoạt động ngoài baseline.
-- **REVOKED:** bị thu hồi sớm vì control failure, incident hoặc thay đổi rủi ro.
-- **RESOLVED:** đã trở về baseline hoặc hoàn tất phương án kết thúc.
-- **CLOSED:** đã kiểm chứng và lưu hồ sơ kiểm toán.
+- **APPROVED:** decision permitting deviation under issued terms.
+- **ACTIVE:** within validity window, controls deployed and verified.
+- **EXPIRED:** past deadline; no longer valid authority for out-of-baseline operations.
+- **REVOKED:** terminated early due to control failure, incident, or shifting risk.
+- **RESOLVED:** returned to baseline or exit plan completed.
+- **CLOSED:** verified and archived for audit.
 
-### 12.1. Sơ đồ workflow
+### 12.1. Workflow diagram
 
 ```mermaid
 flowchart TD
-    A["Đề xuất ngoại lệ và tài liệu"] --> B["Kiểm tra scope, requirement ID và giải pháp tuân thủ"]
+    A["Exception proposal and docs"] --> B["Check scope, requirement ID, and compliant options"]
     B --> C["Security review: threat model, controls, residual risk"]
-    C --> D{"Legal/compliance/hard gate cho phép?"}
-    D -->|"Không"| X["Reject / redesign"]
-    D -->|"Có"| E["Risk authority quyết định"]
+    C --> D{"Allowed by legal/compliance/hard gates?"}
+    D -->|"No"| X["Reject / redesign"]
+    D -->|"Yes"| E["Risk authority decision"]
     E --> F{"Approved?"}
-    F -->|"Không"| X
-    F -->|"Có"| G["Custodian cấu hình giới hạn"]
-    G --> H["Kiểm thử controls và ghi evidence"]
-    H --> I["ACTIVE: thời hạn, monitoring, review"]
-    I --> J{"Đạt exit criteria?"}
-    J -->|"Có"| K["Về baseline và kiểm chứng"]
-    J -->|"Chưa"| L{"Hết hạn hoặc control failure?"}
-    L -->|"Không"| M["Review định kỳ / theo sự kiện"]
+    F -->|"No"| X
+    F -->|"Yes"| G["Custodian configures bounded limits"]
+    G --> H["Test controls and record evidence"]
+    H --> I["ACTIVE: window, monitoring, reviews"]
+    I --> J{"Exit criteria met?"}
+    J -->|"Yes"| K["Return to baseline and verify"]
+    J -->|"No"| L{"Expired or control failure?"}
+    L -->|"No"| M["Periodic / event-driven review"]
     M --> I
-    L -->|"Có"| N["Expire/revoke, escalation và containment"]
-    N --> O["Khắc phục hoặc xin quyết định mới"]
+    L -->|"Yes"| N["Expire/revoke, escalate, and contain"]
+    N --> O["Remediate or seek new decision"]
     O --> K
-    K --> P["CLOSE và lưu lịch sử"]
+    K --> P["CLOSE and preserve history"]
 ```
 
-### 12.2. Quyết định phê duyệt khác kích hoạt KMS
+### 12.2. Approval decision vs. KMS activation
 
-Ticket được duyệt **không tự tạo quyền `Decrypt`** nếu IAM/KMS vẫn từ chối. Ngược lại, KMS admin có thể cấp quyền kỹ thuật dù ticket chưa được duyệt; **việc grant thành công không có nghĩa đã chấp nhận rủi ro**.
+An approved ticket **does not grant `Decrypt` access** while IAM/KMS still denies it. Conversely, a KMS admin can technically grant access without an approved ticket; **a successful grant does not imply risk acceptance**.
 
-Vì vậy cần đồng bộ **decision plane** (GRC/ticket/registry) với **enforcement plane** (KMS/HSM/IAM/CI/CD) và observation plane (audit/monitoring).
+Synchronize the **decision plane** (GRC/tickets/registry), **enforcement plane** (KMS/HSM/IAM/CI/CD), and **observation plane** (auditing/monitoring).
 
-### 12.3. Những mốc thời gian khác nhau
+### 12.3. Distinct lifecycle timestamps
 
 ```text
 requestedAt
@@ -517,34 +516,34 @@ lastControlVerifiedAt
 closedAt
 ```
 
-Không backdate approval để che thời gian thực tế vi phạm. Một ngoại lệ có thể được duyệt trước nhưng chỉ **ACTIVE** sau khi triển khai và thử controls đạt.
+Never backdate approvals to mask past violations. An exception can be approved ahead of time and transition to **ACTIVE** only after controls deploy and pass testing.
 
-## 13. Metadata bắt buộc cho hồ sơ ngoại lệ
+## 13. Mandatory metadata for exception records
 
-| Nhóm | Trường gợi ý | Vì sao cần |
+| Group | Suggested fields | Why needed |
 | --- | --- | --- |
-| **Identity** | `exceptionId`, `schemaVersion`, `status` | Phân biệt các quyết định và revision |
-| **Policy** | `policyRef`, `policyVersion`, `requirementIds` | Biết chính xác điều khoản bị lệch |
-| **Scope** | `keyResourceIds`, `keyVersions`, `services`, `tenantScope` | Không cho miễn trừ ngoài đối tượng |
-| **Operations** | `allowedOperations`, `algorithmProfile` | Chỉ cho phép Decrypt/Verify khi được duyệt |
-| **Ownership** | `requesterId`, `keyOwnerTeamId`, `dataOwnerId`, `custodianId` | Accountability và escalation |
-| **Risk** | `riskTier`, `threatModelRef`, `residualRiskRef` | Bằng chứng chấp nhận rủi ro |
-| **Controls** | `compensatingControls`, `testEvidenceRefs`, `monitoringRefs` | Kiểm chứng việc giảm rủi ro |
-| **Approval** | `approvedBy`, `approvedAt`, `approvalScope` | Người và thẩm quyền ra quyết định |
-| **Validity** | `effectiveFrom`, `expiresAt`, `reviewDueAt` | Hạn áp dụng và kiểm tra |
-| **Exit** | `remediationPlanRef`, `milestones`, `exitCriteria` | Trách nhiệm hoàn thành |
-| **Audit** | `changeHistoryRef`, `incidentRefs`, `revisions` | Truy vết và kiểm toán |
-| **Dependencies** | `dataAssets`, `backupRefs`, `keyInventoryRefs` | Phạm vi ảnh hưởng khi hủy/rotation |
+| **Identity** | `exceptionId`, `schemaVersion`, `status` | Distinguishes decisions and revisions |
+| **Policy** | `policyRef`, `policyVersion`, `requirementIds` | Pinpoints deviated clauses |
+| **Scope** | `keyResourceIds`, `keyVersions`, `services`, `tenantScope` | Blocks applying waivers out of scope |
+| **Operations** | `allowedOperations`, `algorithmProfile` | Limits to approved ops like Decrypt/Verify |
+| **Ownership** | `requesterId`, `keyOwnerTeamId`, `dataOwnerId`, `custodianId` | Accountability and escalation |
+| **Risk** | `riskTier`, `threatModelRef`, `residualRiskRef` | Proof of risk acceptance |
+| **Controls** | `compensatingControls`, `testEvidenceRefs`, `monitoringRefs` | Verifies risk mitigation |
+| **Approval** | `approvedBy`, `approvedAt`, `approvalScope` | Approver identity and authority |
+| **Validity** | `effectiveFrom`, `expiresAt`, `reviewDueAt` | Enforcement window and review schedule |
+| **Exit** | `remediationPlanRef`, `milestones`, `exitCriteria` | Completion accountability |
+| **Audit** | `changeHistoryRef`, `incidentRefs`, `revisions` | Traceability and auditing |
+| **Dependencies** | `dataAssets`, `backupRefs`, `keyInventoryRefs` | Impact scope on rotation/destruction |
 
-### 13.1. Scope phải đúng cấp khóa
+### 13.1. Scope must target the key version level
 
-Một alias `billing-kek-prod` có thể chuyển đích từ v1 sang v2. Ngoại lệ cho v1 decrypt-only **không tự áp dụng** cho v2. Nên dùng canonical key identity theo provider/account/region/resource/version nếu API có semantics phù hợp.
+Alias `billing-kek-prod` can repoint from v1 to v2. A v1 decrypt-only exception **must not apply** to v2. Use canonical key identity across provider/account/region/resource/version where API semantics support it.
 
-Với provider **không expose version** giống cách quản trị trên, cần mô tả identity riêng theo khả năng thực, không dựng version giả từ timestamp.
+When a provider **does not expose versions** in that manner, identify the key accurately per actual capabilities without inventing fake timestamp-based versions.
 
-### 13.2. Hồ sơ không chứa vật liệu khóa
+### 13.2. Records must never hold key material
 
-Không đặt các giá trị sau trong ticket/GRC/SQL inventory:
+Never place values like these in tickets, GRC tools, or SQL inventories:
 
 ```text
 privateKeyPem
@@ -558,11 +557,11 @@ apiTokenRaw
 backupKeySecretShares
 ```
 
-Hồ sơ giữ **tham chiếu và đường dẫn evidence kiểm soát quyền**, không đính kèm raw key.
+Records store **references and links to control verification evidence**, never raw keys.
 
-## 14. YAML: ngoại lệ decrypt-only cho khóa legacy
+## 14. YAML: decrypt-only exception for a legacy key
 
-Đoạn sau là **dữ liệu minh họa** về hồ sơ quản trị, không phải định dạng nhập trực tiếp vào một KMS.
+The snippet below is **illustrative governance data**, not a direct import format for any KMS.
 
 ```yaml
 schemaVersion: 1
@@ -632,20 +631,20 @@ exit:
   closureEvidenceRef: null
 ```
 
-### 14.1. YAML không tự thực thi kiểm soát
+### 14.1. YAML alone does not enforce controls
 
-- `forbiddenOperations` chỉ là metadata; phải có **KMS IAM/key policy** tương ứng.
-- `status: ACTIVE` chưa chứng minh control thực tế hoạt động.
-- `approvalTicketRef` phải được xác minh trong registry đã tin cậy.
-- `expiresAt` không tự thu hồi grant nếu thiếu automation/runbook.
-- `tenantScope` phải gắn với authenticated identity/authorization.
-- `riskDecisionRef` không miễn ràng buộc pháp luật hoặc hard gates.
+- `forbiddenOperations` is only metadata; matching **KMS IAM/key policies** are required.
+- `status: ACTIVE` does not prove controls actually work.
+- `approvalTicketRef` must be verified against a trusted registry.
+- `expiresAt` does not automatically revoke grants without automation/runbooks.
+- `tenantScope` must bind to authenticated identities/authorization.
+- `riskDecisionRef` cannot waive statutory laws or hard gates.
 
-Khi key version, owner, scope hoặc data classification thay đổi, cần **revision mới/tái phê duyệt** phù hợp và không ghi đè mất lịch sử quyết định.
+Whenever key version, owner, scope, or data classification changes, issue a **new revision/re-approval** without overwriting historical decisions.
 
-## 15. Java: kiểm tra phạm vi ngoại lệ trước một thao tác sử dụng khóa
+## 15. Java: checking exception scope prior to key usage
 
-Mã Java 17 dưới đây là **ví dụ policy evaluator**. Nó không triển khai AES/RSA/KMS, không tự cấp quyền runtime và không xác minh được bằng chứng bên ngoài; các record phải được nạp từ **registry được kiểm soát và xác thực**.
+The Java 17 code below is an **illustrative policy evaluator**. It implements no AES/RSA/KMS crypto, grants no runtime permissions, and cannot verify external evidence; records must be loaded from a **controlled, authenticated registry**.
 
 ```java
 import java.time.Instant;
@@ -736,20 +735,20 @@ public final class KeyPolicyExceptionEvaluator {
             return false;
         }
 
-        // Cửa sổ hợp lệ là [effectiveFrom, expiresAt).
+        // Valid window is [effectiveFrom, expiresAt).
         if (now.isBefore(exception.effectiveFrom())
                 || !now.isBefore(exception.expiresAt())) {
             return false;
         }
 
-        // Đây chỉ kiểm tra evidence có mặt; production còn
-        // phải verify control effectiveness, freshness và drift.
+        // Checks only presence of evidence; production must also
+        // verify control effectiveness, freshness, and drift.
         if (exception.controlVerifiedAt() == null
                 || exception.controlVerifiedAt().isAfter(now)) {
             return false;
         }
 
-        // So khớp chính xác. Không wildcard, alias/prefix hoặc fallback.
+        // Exact matching only. No wildcards, alias/prefix matching, or fallbacks.
         return exception.key().equals(request.key())
                 && exception.environment().equals(request.environment())
                 && exception.serviceIdentity()
@@ -766,47 +765,47 @@ public final class KeyPolicyExceptionEvaluator {
 }
 ```
 
-### 15.1. Kết quả và giới hạn của ví dụ
+### 15.1. Results and limits of the example
 
-- Đúng key resource/version, environment, authenticated service, requirement và operation mới được xem xét.
-- Chỉ `ACTIVE`, được xác minh approval và trong thời hạn mới có thể áp dụng ngoại lệ.
-- `now == expiresAt` phải trả `false`.
-- Bằng chứng có timestamp không tự chứng minh **biện pháp bù đắp còn hoạt động**; thực tế phải kiểm tra đủ và liên tục.
-- Chưa kiểm tra **tenant/data scope, policy version, key state, emergency authority, residual risk và hard requirements**.
-- Hàm trả `false` nghĩa là **không có ngoại lệ hợp lệ**; phải áp dụng **baseline policy** chứ không tự chấp nhận request.
-- Một kết quả `true` cũng **không thay** IAM/KMS/HSM authorization hoặc application object authorization.
+- Only matching key resource/version, environment, authenticated service, requirement, and operation qualify.
+- Only `ACTIVE`, approval-verified, in-window exceptions apply.
+- `now == expiresAt` returns `false`.
+- A timestamp on evidence does not prove **compensating controls remain effective**; verify continuously.
+- Omits **tenant/data scope, policy version, key state, emergency authority, residual risk, and hard requirements**.
+- Returning `false` means **no valid exception applies**; enforce **baseline policy** rather than auto-permitting the request.
+- Returning `true` **does not replace** IAM/KMS/HSM authorization or application object authorization.
 
-### 15.2. Anti-pattern cần tránh
+### 15.2. Anti-patterns to avoid
 
 ```java
-// NGUY HIỂM: chỉ cần client gửi exceptionId là bỏ qua policy.
+// DANGEROUS: client sends an exceptionId and skips policy.
 // if (request.hasExceptionId()) return true;
 
-// NGUY HIỂM: thử mọi ngoại lệ cho đến khi tìm được một cái "gần giống".
+// DANGEROUS: scanning exceptions for anything "close enough".
 // if (keyId.startsWith(exception.keyPrefix())) allow();
 ```
 
 ### 15.3. Negative tests
 
-| Điều kiện | Kết quả |
+| Condition | Result |
 | --- | --- |
-| Đúng key/version/service/operation, còn hạn, controls được kiểm chứng | Có thể chấp nhận ngoại lệ, vẫn áp dụng IAM và policy khác |
-| `APPROVED` nhưng chưa `ACTIVE` | Không cho qua ngoại lệ |
-| `EXPIRED` hoặc `REVOKED` | Không cho |
-| Khác material version dù cùng alias | Không cho |
-| Chỉ duyệt `DECRYPT`, request `ENCRYPT` | Không cho |
-| Service identity hoặc environment khác | Không cho |
-| Requirement khác | Không cho |
-| Timestamp bằng `expiresAt` | Không cho |
-| Approval chưa được xác minh | Không cho |
-| Không có control evidence | Không cho |
+| Exact key/version/service/operation, unexpired, verified controls | Exception eligible; IAM and other policies still apply |
+| `APPROVED` but not yet `ACTIVE` | Denied by exception evaluator |
+| `EXPIRED` or `REVOKED` | Denied |
+| Different material version under same alias | Denied |
+| Approved for `DECRYPT`, request asks `ENCRYPT` | Denied |
+| Different service identity or environment | Denied |
+| Different requirement | Denied |
+| Timestamp equals `expiresAt` | Denied |
+| Approval unverified | Denied |
+| Missing control evidence | Denied |
 
-## 16. SQL: tìm ngoại lệ quá hạn, mồ côi và thiếu evidence
+## 16. SQL: finding expired, orphaned, and unverified exceptions
 
-Một bảng GRC có thể lưu metadata của ngoại lệ, còn key inventory giữ canonical key identity và team directory giữ owner. Không bao giờ đưa plaintext secret vào bảng ngoại lệ.
+A GRC table can store exception metadata while the key inventory holds canonical key identities and the team directory holds owners. Never put plaintext secrets into exception tables.
 
 ```sql
--- PostgreSQL-style SQL, chỉ minh họa schema.
+-- PostgreSQL-style SQL, schema illustration only.
 CREATE TABLE key_policy_exception (
     exception_id        VARCHAR(128) PRIMARY KEY,
     policy_ref          VARCHAR(255) NOT NULL,
@@ -834,7 +833,7 @@ CREATE TABLE organization_team (
 );
 ```
 
-### 16.1. Ngoại lệ còn ACTIVE nhưng quá hạn
+### 16.1. Exceptions still ACTIVE past expiry
 
 ```sql
 SELECT
@@ -850,9 +849,9 @@ WHERE status = 'ACTIVE'
 ORDER BY expires_at;
 ```
 
-Kết quả tạo finding và escalation; **không tự xóa key**. Nếu quyền còn tồn tại, cần containment theo runbook và quyết định mới của đúng thẩm quyền, **không mặc định gia hạn**.
+Matches raise findings and escalations; **never auto-delete keys**. If permissions persist, contain per runbook and obtain fresh authoritative decisions rather than **defaulting to renewal**.
 
-### 16.2. Ngoại lệ có owner không còn hợp lệ
+### 16.2. Exceptions with invalid owners
 
 ```sql
 SELECT e.exception_id, e.owner_team_id, e.provider_key_id
@@ -863,9 +862,9 @@ WHERE e.status IN ('APPROVED', 'ACTIVE')
   AND (t.team_id IS NULL OR t.is_active = FALSE);
 ```
 
-Tạo finding `EXCEPTION_OWNERLESS` và giao temporary accountable owner theo policy, xác minh lại risk acceptance khi chuyển chủ sở hữu.
+Raises `EXCEPTION_OWNERLESS`, assigning a temporary accountable owner per policy and revalidating risk acceptance upon ownership handoff.
 
-### 16.3. Thiếu kiểm chứng controls
+### 16.3. Missing control verification
 
 ```sql
 SELECT exception_id, owner_team_id,
@@ -879,9 +878,9 @@ WHERE status = 'ACTIVE'
   );
 ```
 
-Truy vấn chỉ phát hiện **dấu hiệu thiếu thời gian kiểm chứng**, không thể chứng minh chất lượng evidence; cần liên kết với control test results.
+This query spots **missing check timestamps** without proving evidence quality; join against actual control test results.
 
-### 16.4. Nhiều ngoại lệ cho cùng requirement
+### 16.4. Many exceptions on the same requirement
 
 ```sql
 SELECT requirement_id, COUNT(*) AS active_count
@@ -892,162 +891,161 @@ HAVING COUNT(*) > 5
 ORDER BY active_count DESC;
 ```
 
-Ngưỡng `5` là ví dụ để mở review: nhiều ngoại lệ cùng điều khoản có thể do policy chưa phù hợp, nợ kỹ thuật hoặc lạm dụng workflow. Cần phân tích thay vì tự đổi baseline.
+Threshold `5` is an example review trigger: clustered exceptions on one clause may signal misaligned policy, technical debt, or workflow abuse. Analyze root causes instead of weakening baselines automatically.
 
-## 17. Enforcement qua KMS/HSM/IAM và policy-as-code
+## 17. Enforcement via KMS/HSM/IAM and policy-as-code
 
-Một hệ thống vững nên có ba lớp tách biệt:
+A robust system separates three layers:
 
-1. **Governance:** GRC workflow, risk acceptance, scope, hạn, owner và approval.
-2. **Enforcement:** IAM/KMS/HSM/CI/CD/ứng dụng áp dụng quyết định thành quyền hoặc từ chối tương ứng.
-3. **Observation:** audit logs, metrics, evidence và phát hiện drift.
+1. **Governance:** GRC workflows, risk acceptance, scope, deadlines, owners, and approvals.
+2. **Enforcement:** IAM/KMS/HSM/CI/CD/applications translating decisions into allowed or denied actions.
+3. **Observation:** audit logs, metrics, evidence, and drift detection.
 
-### 17.1. Luồng policy runtime
+### 17.1. Runtime policy flow
 
 ```mermaid
 flowchart TD
     A["Request: actor + key + operation + context"] --> B["Authenticate + application authorization"]
     B --> C["Load baseline + canonical key identity"]
-    C --> D{"Baseline cho phép?"}
-    D -->|"Có"| G["KMS/HSM/IAM checks"]
-    D -->|"Không"| E["Tra trusted exception registry"]
-    E --> F{"Đúng scope/hạn/controls, không vi phạm hard gate?"}
-    F -->|"Không"| X["Deny + audit + signal"]
-    F -->|"Có"| G
-    G --> H{"Provider và key usage cho phép?"}
-    H -->|"Không"| X
-    H -->|"Có"| I["Operation + log + exception monitoring"]
+    C --> D{"Baseline permits?"}
+    D -->|"Yes"| G["KMS/HSM/IAM checks"]
+    D -->|"No"| E["Query trusted exception registry"]
+    E --> F{"Scope/window/controls match, no hard-gate breach?"}
+    F -->|"No"| X["Deny + audit + signal"]
+    F -->|"Yes"| G
+    G --> H{"Provider and key usage permit?"}
+    H -->|"No"| X
+    H -->|"Yes"| I["Operation + log + exception monitoring"]
 ```
 
-**Một policy exception không thể biến thuật toán không được provider hỗ trợ thành khả dụng.** Nếu HSM không hỗ trợ profile cần thiết, phải đổi thiết kế/thiết bị hoặc dùng phương án được phê duyệt, không đổi tên thuật toán.
+**A policy exception cannot make an unsupported provider algorithm work.** If an HSM lacks the required profile, change the design/hardware or adopt an approved alternative—never rename algorithms.
 
-### 17.2. Các điểm kiểm soát hữu ích
+### 17.2. Useful enforcement checkpoints
 
-- **IaC lint/validation:** không tạo key ngoài baseline nếu không có approval phù hợp.
-- **Grant workflow:** yêu cầu exception ID hợp lệ trước khi cấp quyền tạm thời.
-- **Key rotation pipeline:** cho phép decrypt-only key cũ, chặn encrypt mới bằng key đó.
-- **Certificate issuing process:** không phát hành key/cert ngoài profile trừ khi được phép trong phạm vi.
-- **Runtime KMS wrapper:** validate workload identity và object scope trước khi unwrap.
-- **Continuous drift monitoring:** cảnh báo khi grants, key state hoặc operations không khớp ngoại lệ đã duyệt.
+- **IaC lint/validation:** block creating out-of-baseline keys without valid approvals.
+- **Grant workflows:** require valid exception IDs before issuing temporary grants.
+- **Key rotation pipelines:** allow decrypt-only on old keys while blocking new encryptions.
+- **Certificate issuance:** prevent issuing out-of-profile keys/certs unless explicitly scoped.
+- **Runtime KMS wrappers:** validate workload identity and object scope prior to unwrap.
+- **Continuous drift monitoring:** alert when grants, key states, or operations diverge from approved exceptions.
 
-Không tin một file `exceptions.yaml` từ pull request hoặc một header `X-Policy-Exception` do client gửi là bằng chứng được phê duyệt.
+Never trust an `exceptions.yaml` file in a pull request or a client-sent `X-Policy-Exception` header as approved proof.
 
-### 17.3. Expiry phải gắn với hành động thực tế
+### 17.3. Expiry must trigger real enforcement actions
 
-Đến hạn ngoại lệ, có thể cần:
+Upon exception expiry, actions may include:
 
-- Thu hồi temporary grants/cấu hình bypass.
-- Chặn **use mới ngoài policy**, đồng thời bảo đảm không phá dữ liệu còn cần decrypt/verify.
-- Điều phối migration jobs, retry và rollback theo runbook.
-- Kiểm tra IAM caches, service sessions, cross-account roles và break-glass.
-- Cảnh báo nếu vẫn còn hoạt động trái phạm vi.
-- Lưu evidence thu hồi và sign-off.
+- Revoking temporary grants/bypass configurations.
+- Blocking **new out-of-policy uses** while keeping retained data decryptable/verifiable safely.
+- Orchestrating migration jobs, retries, and runbook-governed rollbacks.
+- Auditing IAM caches, service sessions, cross-account roles, and break-glass accounts.
+- Alerting on ongoing out-of-scope operations.
+- Archiving revocation evidence and sign-off.
 
-Không dựa vào **một cronjob duy nhất** rồi khẳng định mọi quyền đã bị thu hồi. Phải đo trên các enforcement paths thực tế.
+Never rely on **one single cronjob** and assume all rights vanished. Measure actual enforcement paths.
 
-### 17.4. Quyền nguy hiểm cần hạn chế riêng
+### 17.4. Restrict dangerous operations individually
 
-`Sign` có thể tạo chữ ký hợp lệ dù private key non-exportable; `Decrypt/Unwrap` có thể trả DEK plaintext; `Export` có thể phát tán bí mật rất khó thu hồi; `Delete/Destroy` có thể làm dữ liệu không khôi phục được.
+`Sign` creates valid signatures even on non-exportable keys; `Decrypt/Unwrap` can return plaintext DEKs; `Export` spreads hard-to-recall secrets; `Delete/Destroy` can destroy data availability.
 
-Do đó ngoại lệ về **metadata hoặc rotation** không tự cho phép bất kỳ quyền nào ở trên. Mỗi operation phải có scope, approver và kiểm soát riêng.
+Therefore, an exception for **metadata or rotation** never implicitly authorizes any operation above. Every operation requires distinct scope, approvers, and controls.
 
-## 18. Thời hạn, renewal và thu hồi ngoại lệ trước hạn
+## 18. Duration, renewal, and early revocation
 
-Không có một số ngày áp dụng cho mọi ngoại lệ. Cửa sổ hiệu lực phụ thuộc risk tier, dữ liệu, khả năng migration, nghĩa vụ tuân thủ và hiệu quả controls. **Không để ngoại lệ tạm thời thành vô hạn**.
+No single day count fits all exceptions. Validity windows depend on risk tier, data, migration feasibility, compliance duties, and control strength. **Never let temporary exceptions turn indefinite.**
 
-### 18.1. Gia hạn phải là quyết định mới
+### 18.1. Renewal must be a fresh decision
 
-1. Requester cung cấp **tiến độ và nguyên nhân chậm** có bằng chứng.
-2. Owner kiểm tra key scope, dependencies và controls.
-3. Security đánh giá threat landscape, thuật toán, sự cố và dữ liệu.
-4. Risk authority quyết định có tiếp tục chấp nhận residual risk hay không.
-5. Nếu duyệt, tạo revision/approval/deadline mới.
-6. Nếu từ chối, thực hiện containment, migration hoặc dừng tác vụ theo quy trình.
+1. Requester presents evidenced **progress and delay reasons**.
+2. Owner re-verifies key scope, dependencies, and controls.
+3. Security reassesses threat landscape, algorithms, incidents, and data.
+4. Risk authority decides whether to continue accepting residual risk.
+5. If approved, create a new revision/approval/deadline.
+6. If rejected, execute containment, migration, or feature shutdown per process.
 
-**Không backdate** approval để lấp khoảng thời gian vượt hạn.
+**Never backdate** approvals to paper over expired gaps.
 
-### 18.2. Trigger thu hồi sớm
+### 18.2. Early revocation triggers
 
-- Có bằng chứng private key/PSK/DEK bị lộ.
-- Phát hiện lỗ hổng thuật toán khiến residual risk không còn chấp nhận được.
-- Phạm vi dữ liệu hoặc tenant thay đổi.
-- Owner thay đổi mà chưa tiếp nhận trách nhiệm.
-- Compensating control thất bại hoặc audit bị vô hiệu hóa.
-- IAM grant lan rộng, workload bị compromise.
-- Nghĩa vụ pháp lý/hợp đồng thay đổi.
-- Migration hoàn tất, ngoại lệ không còn cần.
+- Evidence that a private key/PSK/DEK leaked.
+- Newly discovered algorithmic flaw making residual risk unacceptable.
+- Data scope or tenant boundaries changed.
+- Owner departed without confirmed handoff.
+- Compensating control failed or auditing disabled.
+- IAM grants widened or workload compromised.
+- Legal/contractual duties changed.
+- Migration finished and exception is no longer needed.
 
-Thu hồi ngoại lệ **không tự động nghĩa là xóa key ngay**: với key cũ còn cần giải mã/verify và backup, phải kiểm soát đường use phù hợp để tránh mất dữ liệu.
+Revoking an exception **does not automatically mean deleting the key right away**: older keys still needed for historical decrypt/verify and backups must stay protected under scoped access to avoid data loss.
 
-## 19. Các trường hợp kỹ thuật thường gặp
+## 19. Common technical scenarios
 
-### 19.1. KEK quá hạn nhưng backup còn phụ thuộc
+### 19.1. Overdue KEK while backups still depend on it
 
-`ArchiveKEK-v1` đã hết thời hạn **wrap mới**, nhưng nhiều object và backup còn chứa DEK được bọc dưới v1. Phương án tạm thời có thể:
+`ArchiveKEK-v1` passed its **new-wrap** deadline, yet many objects and backups hold DEKs wrapped under v1. Temporary scoping may:
 
-- Cho phép `Decrypt/Unwrap` lịch sử.
-- Chặn `Encrypt/Wrap` mới bằng v1.
-- Chỉ cấp quyền cho workload/tenant/dataset đã xác định.
-- Có lịch rewrap và **restore test**.
-- Cảnh báo nếu xuất hiện ciphertext mới tham chiếu v1.
-- Đóng ngoại lệ sau khi đối soát cả active DB và backup/snapshot.
+- Allow historical `Decrypt/Unwrap`.
+- Block new `Encrypt/Wrap` under v1.
+- Restrict access to specific workloads/tenants/datasets.
+- Schedule rewrapping and **restore tests**.
+- Alert if any new ciphertext references v1.
+- Close the exception only after reconciling both live DB and backups/snapshots.
 
-**Rewrap không thay DEK.** Nếu DEK đã lộ, cần đánh giá thay DEK/re-encrypt, không chỉ đổi KEK.
+**Rewrap does not change the DEK.** If the DEK leaked, evaluate DEK replacement/re-encryption rather than just swapping KEKs.
 
-### 19.2. Khóa ký cũ và xác minh chữ ký lịch sử
+### 19.2. Old signing keys and historical signature checks
 
-Một khóa RSA có thể không còn được phép **Sign mới**, nhưng public verification key/chứng thư vẫn cần để verify chữ ký cũ. Trong nhiều trường hợp **không cần giữ private key chỉ để Verify**.
+An RSA key may lose permission to **Sign new items**, yet its public verification key/certificate stays needed to verify past signatures. In most cases, **you do not need to keep the private key solely to Verify**.
 
-Ngoại lệ nếu có phải tách signing operation, verification operation và retention evidence; không dùng lý do “xác minh lịch sử” để giữ private key ngoài policy vô thời hạn.
+Any exception must separate signing operations, verification operations, and evidence retention; never invoke "historical verification" as an excuse to hold private keys past policy indefinitely.
 
-### 19.3. Thuật toán legacy chỉ cho giải mã
+### 19.3. Legacy algorithms kept decrypt-only
 
-Nếu file cũ dùng mode đã bị loại khỏi baseline:
+When old files use a deprecated mode:
 
-1. Chạy decrypt/verify trong môi trường chuyển đổi có quyền hẹp.
-2. Không mã hóa dữ liệu mới bằng thuật toán cũ.
-3. Kiểm soát input integrity, format và object scope khi có thể.
-4. Re-encrypt với AEAD/DEK mới theo phương án được duyệt.
-5. Giữ evidence và backup plan.
-6. Không tuyên bố re-encrypt hôm nay làm những bản sao cũ mà attacker đã lấy trước đây trở nên bí mật.
+1. Run decrypt/verify inside a tightly scoped migration environment.
+2. Never encrypt new data under the old algorithm.
+3. Enforce input integrity, format, and object scope checks where possible.
+4. Re-encrypt under approved AEAD/DEKs per plan.
+5. Retain evidence and backup plans.
+6. Never claim re-encrypting today restores secrecy to old copies an attacker already captured.
 
-### 19.4. HSM chưa hỗ trợ RSA-PSS/curve mới
+### 19.4. HSM lacks support for newer RSA-PSS/curves
 
-Không đổi `RSASSA-PSS` thành `SHA256withRSA` PKCS#1 v1.5 rồi ghi “tương đương”; không xuất private key ra plaintext để vượt API. Cần đánh giá thiết bị mới, provider khác và tính tương thích profile, rồi mới xem liệu ngoại lệ hẹp nào có thể được phê duyệt.
+Never substitute `SHA256withRSA` PKCS#1 v1.5 for `RSASSA-PSS` and call them "equivalent"; never export plaintext private keys to bypass API limits. Assess newer hardware, alternate providers, and profile compatibility before deciding whether any narrow exception is defensible.
 
-### 19.5. Hiểu đúng giới hạn các primitive
+### 19.5. Understand primitive limitations accurately
 
-- **HPKE Base** không tự xác thực Sender.
-- **TLS/mTLS** xác thực đầu kênh nhưng không thay quyền truy cập dữ liệu.
-- **HSM non-exportable** không ngăn workload có quyền `Sign`/`Decrypt` bị lạm dụng.
-- **AES-GCM** yêu cầu tránh nonce reuse với cùng key; rotation exception không cho phép dùng lại key+nonce.
-- **Password SHA-256 trực tiếp** không thành password KDF chỉ nhờ có ngoại lệ và salt.
+- **HPKE Base** does not authenticate the Sender.
+- **TLS/mTLS** authenticates transport peers without replacing data-access authorization.
+- **Non-exportable HSM keys** do not stop compromised workloads from abusing `Sign`/`Decrypt` rights.
+- **AES-GCM** forbids nonce reuse under the same key; rotation exceptions never permit repeating `(key, nonce)`.
+- **Direct password SHA-256** never becomes a proper password KDF via an exception and a salt.
 
-Phải mô tả **thuộc tính thực sự thiếu** và con đường tấn công, không chỉ ghi “đã bật encryption nên rủi ro thấp”.
+Describe **exact missing security properties** and attack paths, rather than writing "encryption is on so risk is low."
 
+## 20. Emergency exceptions and break-glass
 
-## 20. Ngoại lệ khẩn cấp và break-glass
+**Break-glass** is a controlled emergency access mechanism when routine workflows cannot respond fast enough to a severe incident. It **differs from scheduled policy exceptions**.
 
-**Break-glass** là một cơ chế truy cập khẩn cấp có kiểm soát, dùng khi quy trình bình thường không đáp ứng kịp một sự cố nghiêm trọng. Nó **khác với policy exception định kỳ**.
+A valid example: during a KMS region outage, incident responders need **temporary permission to use a replica key in a standby region** per an approved runbook. Still, verify key material and ciphertext compatibility; **identical aliases do not guarantee identical keys**.
 
-Một ví dụ hợp lý là trong sự cố KMS region bị gián đoạn, một nhóm incident responder có thể cần **quyền tạm thời dùng key replica ở region dự phòng** theo runbook đã được phê duyệt. Nhưng phải kiểm tra key material và ciphertext có thực sự tương thích; **alias giống nhau không bảo đảm cùng khóa**.
+### 20.1. Guardrails for emergency access
 
-### 20.1. Các guardrails cho emergency access
+- **Explicit trigger:** incident severity, real impact, why normal paths cannot handle it.
+- **Authority:** incident commander plus approver/dual control per risk tier.
+- **Least privilege:** narrow principal, key ID/version, operations, tenant/data scope.
+- **Very short duration** or appropriate revocation/quorum controls.
+- **Mandatory logging/alerts:** who activated, why, what was accessed, when it ended.
+- **No secret export** unless under extremely restricted, pre-approved procedures.
+- **Post-incident review:** root cause, verify zero leftover temporary grants, audit unusual data access.
+- **Separated recovery paths:** one individual must never fabricate an incident, grant themselves access, and wipe audits.
 
-- **Trigger rõ:** incident severity, tác động thực tế, lý do phải xử lý ngoài đường thường.
-- **Thẩm quyền:** incident commander và approver/dual control theo mức rủi ro.
-- **Quyền tối thiểu:** principal, key ID/version, operations, tenant/data scope.
-- **Thời hạn rất ngắn** hoặc cơ chế thu hồi/quorum phù hợp.
-- **Logging/alert bắt buộc:** ai kích hoạt, vì sao, truy cập những gì, khi nào kết thúc.
-- **Không xuất bí mật** trừ khi đã có quy trình và thẩm quyền cực kỳ hạn chế phù hợp.
-- **Hậu kiểm:** tìm nguyên nhân, xác minh không còn grant tạm, đánh giá dữ liệu có bị truy cập bất thường.
-- **Tách đường khôi phục:** không để một người vừa tạo sự cố giả, vừa cấp quyền, vừa xóa audit.
+### 20.2. Never wait until after an incident to file a ticket "legalizing" it
 
-### 20.2. Không chờ hết sự cố mới lập ticket để “hợp thức hóa”
+Emergencies can permit **expedited approval with post-event review and evidence** under pre-established policy. Never use retroactive tickets to whitewash unauthorized acts.
 
-Trong tình huống khẩn cấp, quy trình có thể cho phép **phê duyệt nhanh, bằng chứng và review sau** theo chính sách được chuẩn bị từ trước. Nhưng không được dùng ticket hồi tố để che thao tác trái phép đã xảy ra.
-
-Nếu có thể chuẩn bị từ trước, thiết kế:
+Pre-build where feasible:
 
 ```text
 pre-approved emergency runbook
@@ -1059,89 +1057,89 @@ automatic alert to security
 post-incident independent review
 ```
 
-**Cấp quyền khẩn cấp không nhất thiết là một ngoại lệ thuật toán.** Đừng đổi mật mã sang mode yếu hoặc bỏ certificate validation chỉ vì mạng/KMS gặp sự cố nếu điều đó không có căn cứ bảo mật và thẩm quyền.
+**Emergency access is not automatically an algorithmic exception.** Never downgrade cryptography to weak modes or strip certificate validation during network/KMS outages without sound security rationale and authority.
 
-### 20.3. Khi phải ngừng chức năng
+### 20.3. When a function must stop
 
-Một hệ thống phải có phương án **fail closed**. Ví dụ HSM giữ private signing key bị mất khả năng truy cập, fallback sang private key plaintext trong image không phải phương án DR an toàn.
+Systems must support **fail closed**. If an HSM holding a signing private key goes unreachable, falling back to a plaintext private key inside a container image is not a safe DR plan.
 
-Nếu không có đường khôi phục hợp lệ, có thể phải **tạm dừng phát hành chữ ký/giải mã** thay vì tạo một ngoại lệ vô hạn gây mất kiểm soát bí mật.
+When no compliant recovery path exists, **pause signing/decryption** rather than inventing an unbounded exception that destroys secret control.
 
-## 21. Multi-cloud, nhiều tenant, BYOK và bên thứ ba
+## 21. Multi-cloud, multi-tenant, BYOK, and third parties
 
-### 21.1. Multi-cloud không có cùng semantics về key
+### 21.1. Multi-cloud platforms lack identical key semantics
 
-Một ngoại lệ cho phép API `Decrypt` ở provider A không thể được áp nguyên xi tới provider B nếu:
+An exception permitting `Decrypt` on provider A cannot copy-paste onto provider B if:
 
-- Key state/version khác nhau.
-- IAM, grants và key policy đánh giá principal khác nhau.
-- HSM/KMS có khả năng export/import, wrap/unwrap khác.
-- Region/replication/availability khác.
-- Audit logs và cơ chế revoke/disable có độ trễ khác.
+- Key states/versions behave differently.
+- IAM, grants, and key policies evaluate principals differently.
+- HSM/KMS export/import and wrap/unwrap capabilities differ.
+- Region/replication/availability models differ.
+- Audit log delays and revoke/disable propagation differ.
 
-Trong registry ngoại lệ cần lưu **provider, account/project, region và resource ID chính xác** cùng mục đích. Thiết kế abstraction có thể chung ở lớp governance, nhưng enforcement phải **theo khả năng nền tảng thật**.
+Exception registries must record **provider, account/project, region, and exact resource ID** alongside purpose. Governance abstractions can be unified, yet enforcement must **respect real platform behavior**.
 
-### 21.2. Ngoại lệ trong mô hình multi-tenant
+### 21.2. Exceptions in multi-tenant environments
 
-Một key dùng chung cho nhiều tenant có **blast radius lớn hơn** key per-tenant. Nếu team xin trì hoãn rotation của master KEK dùng cho 500 tenant, phạm vi không thể ghi “chỉ ảnh hưởng service X” khi service X quản lý dữ liệu của tất cả tenant đó.
+A key shared across tenants carries a **larger blast radius** than per-tenant keys. If a team asks to delay rotating a master KEK serving 500 tenants, scope cannot state "impacts only service X" when service X handles all 500 tenants' data.
 
-Cần:
+Ensure you:
 
-1. Liệt kê **tenant và data classes** phụ thuộc key.
-2. Kiểm tra chính sách riêng của khách hàng/hợp đồng.
-3. Phân tích khả năng cô lập một tenant hoặc tách key scope.
-4. Xác định ai chấp nhận rủi ro khi ảnh hưởng nhiều đối tác.
-5. Thông báo phù hợp nếu có nghĩa vụ.
-6. Lập lộ trình giảm phạm vi key, ví dụ per-tenant KEK/DEK.
+1. List all dependent **tenants and data classes**.
+2. Review customer-specific policies and contracts.
+3. Analyze isolating individual tenants or narrowing key scopes.
+4. Identify who holds authority to accept cross-partner risk.
+5. Notify parties where obligations require.
+6. Plan scope reduction, e.g., moving toward per-tenant KEKs/DEKs.
 
-Không cho phép tenant A dùng exception ID của tenant B chỉ vì hai bên dùng chung KMS account.
+Never let tenant A use tenant B's exception ID simply because both share one KMS account.
 
-### 21.3. BYOK, CMEK, HYOK và trách nhiệm chia sẻ
+### 21.3. BYOK, CMEK, HYOK, and shared responsibility
 
-Trong mô hình khách hàng quản lý khóa, tổ chức cung cấp dịch vụ có thể **không có quyền rotate hoặc export key material**. Tuy nhiên ứng dụng vẫn phụ thuộc key availability, quyền unwrap và retention.
+Under customer-managed keys, the service provider may **lack authority to rotate or export key material**. Yet the application still relies on key availability, unwrap permissions, and retention.
 
-Hồ sơ ngoại lệ có thể cần:
+Exception records may need:
 
-- External key reference và owner/contact phía khách hàng.
-- Internal accountable owner cho tác động tới sản phẩm.
-- Điều khoản hợp đồng và communication plan.
-- Điều kiện gián đoạn nếu khách hàng revoke/disable key.
-- Phân tích backup/DR và retention.
-- Bằng chứng rằng service không tự vượt quyền khách hàng.
+- External key reference and customer-side owner/contact.
+- Internal accountable owner for product impact.
+- Contract clauses and communication plans.
+- Outage behavior if the customer revokes/disables the key.
+- Backup/DR and retention analysis.
+- Proof the service cannot unilaterally bypass customer controls.
 
-Một ticket nội bộ **không thể cấp quyền** sử dụng khóa mà khách hàng không cho phép. Cần phối hợp theo trách nhiệm và thỏa thuận thực tế.
+An internal ticket **cannot grant permission** to use a key the customer disallowed. Coordinate within real shared-responsibility bounds.
 
-### 21.4. Đối tác yêu cầu profile legacy
+### 21.4. Partners mandating legacy profiles
 
-Ví dụ đối tác chỉ chấp nhận một định dạng chữ ký đã bị loại khỏi baseline. Có thể cần đường tích hợp chuyển tiếp:
+Suppose a partner accepts only a deprecated signature format. A transitional integration path might:
 
-- Chỉ định đúng partner, endpoint và loại thông điệp.
-- Tách signing/verification key và policy khỏi dịch vụ khác.
-- Dùng protocol/algorithm được hỗ trợ và đánh giá cụ thể, **không gắn nhãn sai scheme**.
-- Giới hạn dữ liệu nhạy cảm và thời gian tồn tại.
-- Có hợp đồng migration, deadline, negative tests và audit.
-- Nếu yêu cầu không thể miễn hoặc rủi ro quá cao, dừng tích hợp hoặc thiết kế phương án khác.
+- Scope strictly to that partner, endpoint, and message type.
+- Isolate signing/verification keys and policies from other services.
+- Use evaluated, supported protocols/algorithms—**never mislabel schemes**.
+- Limit sensitive data and persistence duration.
+- Enforce migration contracts, deadlines, negative tests, and auditing.
+- If non-waivable or too risky, halt integration or redesign.
 
-## 22. Monitoring, audit và các chỉ số hiệu quả
+## 22. Monitoring, auditing, and effectiveness metrics
 
-Ngoại lệ chỉ có giá trị khi tổ chức có thể chứng minh **điều kiện vẫn được đáp ứng** trong thời gian hiệu lực.
+Exceptions hold value only while the organization proves **conditions stay met** throughout validity.
 
-### 22.1. Những sự kiện cần theo dõi
+### 22.1. Events to monitor
 
-- Tạo, submit, approve, reject, activate, revoke, extend và close ngoại lệ.
-- Thay đổi owner, policy version, scope, key ID/version và risk tier.
-- Cấp/sửa/xóa grant, key policy, KMS/HSM access role.
-- Hoạt động `Sign`, `Decrypt`, `Unwrap`, `Encrypt` theo khả năng provider.
-- Key state thay đổi: enabled, disabled, pending deletion, destroyed.
-- Control tests bị lỗi hoặc quá hạn.
-- Runtime operation xảy ra ngoài danh sách operation được duyệt.
-- Key resource bị chuyển alias/version và ngoại lệ không còn khớp.
-- Application/dependency thay đổi khiến blast radius rộng hơn.
-- Incident, security finding hoặc vulnerability mới ảnh hưởng residual risk.
+- Exception creation, submission, approval, rejection, activation, revocation, extension, and closure.
+- Edits to owner, policy version, scope, key ID/version, and risk tier.
+- Grant, key policy, and KMS/HSM role additions/changes/removals.
+- `Sign`, `Decrypt`, `Unwrap`, `Encrypt` activity per provider capabilities.
+- Key state transitions: enabled, disabled, pending deletion, destroyed.
+- Failed or overdue control tests.
+- Runtime operations outside approved operation lists.
+- Alias/version shifts breaking alignment with the exception.
+- App/dependency changes expanding blast radius.
+- New incidents, findings, or vulnerabilities affecting residual risk.
 
-### 22.2. Log gì và không log gì?
+### 22.2. What to log and what never to log
 
-**Nên log metadata đã được kiểm soát:**
+**Log controlled metadata:**
 
 ```text
 timestamp
@@ -1157,326 +1155,326 @@ correlationId
 change or incident ticket reference
 ```
 
-**Không log:** private key, KEK/DEK plaintext, PSK, pepper, seed, HSM PIN, bearer token hoặc dữ liệu nhạy cảm của tài liệu. Kể cả ciphertext và object ID cũng có thể là thông tin nhạy cảm tùy data policy; chỉ giữ lượng đủ phục vụ điều tra.
+**Never log:** private keys, plaintext KEKs/DEKs, PSKs, peppers, seeds, HSM PINs, bearer tokens, or sensitive document contents. Even ciphertexts and object IDs can be sensitive under data policy; retain only what investigations require.
 
-### 22.3. Chỉ số quản trị
+### 22.3. Governance metrics
 
-| Chỉ số | Mục tiêu |
+| Metric | Goal |
 | --- | --- |
-| **Active exceptions by risk tier** | Biết phân bố residual risk |
-| **Exceptions expiring soon** | Phát hiện sớm deadline và công việc chưa hoàn tất |
-| **Expired still in use** | Kiểm soát quyền hoạt động sau khi hết hạn |
-| **Compensating-control pass rate** | Đo hiệu lực kiểm soát thay thế |
-| **Median / maximum exception age** | Phát hiện lệch tạm thời trở thành thường trực |
-| **Extensions per exception** | Theo dõi ngoại lệ bị gia hạn lặp lại |
-| **Unowned exceptions** | Bảo đảm accountability |
-| **Legacy-key usages after cutoff** | Phát hiện write/sign mới ngoài scope |
-| **Policy drift remediation time** | Đo khả năng phát hiện và sửa sai |
-| **Closure evidence coverage** | Đóng ngoại lệ bằng bằng chứng, không chỉ click trạng thái |
+| **Active exceptions by risk tier** | Track distribution of residual risk |
+| **Exceptions expiring soon** | Spot approaching deadlines and stalled remediation early |
+| **Expired still in use** | Catch active permissions lingering past expiry |
+| **Compensating-control pass rate** | Measure effectiveness of alternate safeguards |
+| **Median / maximum exception age** | Spot temporary deviations turning permanent |
+| **Extensions per exception** | Track repeatedly renewed exceptions |
+| **Unowned exceptions** | Enforce accountability |
+| **Legacy-key usages after cutoff** | Detect out-of-scope new writes/signatures |
+| **Policy drift remediation time** | Measure detection and cleanup speed |
+| **Closure evidence coverage** | Close via verified evidence, not status clicks |
 
-Một KPI “100% ngoại lệ được phê duyệt” **không tốt** nếu các approvals không đúng cấp, controls không hoạt động hoặc đa số ngoại lệ đã quá hạn.
+A KPI like "100% exceptions approved" **is harmful** if approvers lacked authority, controls failed, or most exceptions are overdue.
 
-### 22.4. Continuous monitoring không đồng nghĩa luôn cần realtime
+### 22.4. Continuous monitoring does not always mean real-time
 
-Một số control phù hợp **kiểm tra liên tục hoặc gần realtime**: grant thay đổi, use key ngoài scope, break-glass. Những kiểm soát khác có thể kiểm tra định kỳ theo risk: owner attestation, restore test, exception portfolio review.
+Some controls fit **continuous or near-real-time checks**: grant changes, out-of-scope key calls, break-glass. Others suit periodic risk-based checks: owner attestations, restore drills, exception portfolio reviews.
 
-Cadence cần xuất phát từ **threat model, năng lực nền tảng và yêu cầu tuân thủ**, không dùng một tần suất chung cho mọi loại key.
+Cadence should derive from **threat model, platform capability, and compliance rules**, rather than forcing one interval everywhere.
 
-## 23. Exit strategy: đưa hệ thống về baseline
+## 23. Exit strategy: returning to baseline
 
-Một exception nên có **điều kiện kết thúc đo được** ngay khi đề xuất. “Sẽ sửa khi có thời gian” không phải exit plan.
+Every exception needs **measurable exit criteria** at proposal time. "Will fix when time permits" is not an exit plan.
 
-### 23.1. Các loại exit criteria
+### 23.1. Types of exit criteria
 
-- **Kỹ thuật:** key đã chuyển sang HSM/KMS; chỉ còn thuật toán được phép dùng cho use mới.
-- **Dữ liệu:** ciphertext/wrapped DEKs đã được migrate, không còn active references tới key cũ.
-- **Quyền:** temporary grants, admin accounts hoặc legacy principal đã thu hồi.
-- **Khôi phục:** restore/verify dữ liệu lịch sử và DR test thành công.
-- **Theo dõi:** không có use ngoài policy trong cửa sổ kiểm chứng đã định.
-- **Governance:** owner, security/risk và data owner ký xác nhận theo RACI; evidence được lưu.
-- **Sự cố:** không còn finding mở liên quan tới scope, hoặc có quyết định xử lý phù hợp.
+- **Technical:** keys moved to HSM/KMS; only approved algorithms handle new uses.
+- **Data:** ciphertexts/wrapped DEKs migrated; zero active references to old keys.
+- **Permissions:** temporary grants, admin accounts, and legacy principals revoked.
+- **Recovery:** historical restores/verifications and DR drills succeed.
+- **Observation:** zero out-of-policy uses during a defined verification window.
+- **Governance:** owner, security/risk, and data owner sign off per RACI; evidence archived.
+- **Findings:** zero open scope-related findings, or formally dispositioned.
 
-### 23.2. Rewrap và re-encrypt không thay thế nhau
+### 23.2. Rewrap and re-encrypt are not interchangeable
 
-| Thao tác | Cần khi nào? | Không giải quyết được |
+| Action | When needed? | What it cannot fix |
 | --- | --- | --- |
-| **Rotate KEK** | Thay key bao DEK cho use mới | Dữ liệu cũ có thể vẫn cần KEK cũ |
-| **Rewrap DEK** | Giữ DEK, thay lớp bao dưới KEK mới | Không làm DEK đã lộ trở lại bí mật |
-| **Re-encrypt với DEK mới** | DEK yếu/bị lộ hoặc thay mô hình mã hóa dữ liệu | Không tự thu hồi bản sao plaintext/ciphertext kẻ tấn công đã lấy |
-| **Revoke signing key** | Ngừng chấp nhận/chuyển sang key ký mới theo trust policy | Cần xem xét chữ ký và bằng chứng lịch sử |
-| **Destroy key** | Hủy khả năng sử dụng khi không còn dependency hợp lệ | Không xóa mọi backup/key copy khác ngoài hệ thống |
+| **Rotate KEK** | Replace DEK-wrapping key for new uses | Old data may still require old KEK |
+| **Rewrap DEK** | Keep DEK, update wrapper under new KEK | Cannot restore secrecy to a leaked DEK |
+| **Re-encrypt with new DEK** | DEK weak/leaked or changing data encryption model | Cannot recall plaintext/ciphertext copies already stolen |
+| **Revoke signing key** | Stop trusting/cut over to new signing key per trust policy | Still requires handling historical signatures and evidence |
+| **Destroy key** | Eliminate usage once valid dependencies clear | Does not erase external backups or copies |
 
-**Không đóng ngoại lệ rotation** chỉ vì alias đã trỏ sang key mới. Cần kiểm kê **actual key material versions và dependencies**.
+**Never close a rotation exception** merely because an alias moved to a new key. Inventory **actual key material versions and dependencies**.
 
-### 23.3. Lộ trình theo mốc
+### 23.3. Milestone roadmap
 
 ```mermaid
 flowchart LR
-    A["T0: Approved exception"] --> B["M1: Giảm grants và chặn use mới"]
-    B --> C["M2: Deploy implementation theo baseline"]
-    C --> D["M3: Rewrap/re-encrypt/rotate theo scope"]
+    A["T0: Approved exception"] --> B["M1: Narrow grants & block new writes"]
+    B --> C["M2: Deploy baseline-compliant build"]
+    C --> D["M3: Rewrap/re-encrypt/rotate within scope"]
     D --> E["M4: Restore + negative tests"]
     E --> F["M5: Revoke temporary paths"]
     F --> G["M6: Owner/Security sign-off, close"]
 ```
 
-Các mốc phải có **người chịu trách nhiệm, dữ liệu đo tiến độ và phương án rollback**. Nếu việc di chuyển thất bại, không tự động gia hạn quyền hoặc bật fallback yếu; cần đánh giá sự cố, rủi ro và quyết định mới.
+Each milestone needs **accountable owners, progress metrics, and rollback plans**. If migration fails, never auto-extend permissions or turn on weak fallbacks; assess the failure, risk, and fresh decisions.
 
-### 23.4. Kiểm chứng đóng ngoại lệ
+### 23.4. Verifying exception closure
 
-Hồ sơ đóng cần trả lời:
+Closure records must answer:
 
-1. Requirement bị lệch đã đạt baseline chưa?
-2. Key ID/version, IAM grants và algorithm profile hiện tại được xác minh bằng **nguồn có thẩm quyền** chưa?
-3. Có còn ciphertext, backup, tenant hoặc service ngoài phạm vi đã chuyển?
-4. Hoạt động legacy có thực sự dừng hay chỉ đổi tên alias?
-5. Log/audit có thể kiểm tra lịch sử quyết định và thao tác không?
-6. Nếu còn residual risk, đã có hồ sơ/điều kiện mới hợp lệ hay chưa?
+1. Does the deviated requirement now satisfy baseline?
+2. Were current key ID/version, IAM grants, and algorithm profile verified from **authoritative sources**?
+3. Did any out-of-scope ciphertexts, backups, tenants, or services miss migration?
+4. Did legacy activity actually halt, or was only an alias renamed?
+5. Can logs/audits trace the full decision and action history?
+6. If any residual risk remains, is it covered by a new valid record/condition?
 
-**Không xóa lịch sử ngoại lệ** sau khi đóng; retention của hồ sơ cần theo chính sách quản trị/audit.
+**Never delete exception history** after closure; retain records per governance/audit schedules.
 
-## 24. Case study: trì hoãn rotation KEK của hệ thống Archive
+## 24. Case study: delaying KEK rotation in an Archive system
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một nền tảng lưu trữ hóa đơn dùng envelope encryption:
+An invoice archive platform uses envelope encryption:
 
-- Mỗi hóa đơn được mã hóa bằng **DEK AES-256** qua AES-GCM.
-- DEK được bọc bằng một **KEK** trong KMS.
-- KEK `archive-kek-v1` sắp hết cryptoperiod được phép cho **wrap mới**.
-- Đội Archive đang chuyển sang `archive-kek-v2`, nhưng **một số backup và batch job** còn dùng v1.
-- Migration chưa có kiểm thử khôi phục đủ cho dữ liệu nhiều năm.
+- Each invoice is encrypted with an **AES-256 DEK** under AES-GCM.
+- DEKs are wrapped by a KMS **KEK**.
+- KEK `archive-kek-v1` is nearing its cryptoperiod cutoff for **new wraps**.
+- Archive team is migrating to `archive-kek-v2`, yet **some backups and batch jobs** still reference v1.
+- Migration lacks sufficient multi-year restore test coverage.
 
-Đội Archive muốn “gia hạn dùng v1 mọi thao tác thêm sáu tháng”. Đây là một đề xuất **quá rộng**.
+Archive team asks to "extend v1 for all operations for six more months." That proposal is **far too broad**.
 
-### 24.2. Threat model và đánh giá phạm vi
+### 24.2. Threat model and scope analysis
 
-**Rủi ro nếu ngừng v1 ngay:** không giải bọc được DEK lịch sử, mất khả năng đọc hóa đơn và backup, ảnh hưởng retention.
+**Risk of halting v1 immediately:** historical DEKs cannot unwrap, locking out invoices and backups and breaking retention.
 
-**Rủi ro nếu giữ v1 cho use mới:** tăng thời gian tồn tại key, tích lũy ciphertext phụ thuộc v1 và mở rộng blast radius khi key bị lộ.
+**Risk of keeping v1 for new writes:** prolongs key lifetime, piles up v1-dependent ciphertexts, widens blast radius if compromised.
 
-**Rủi ro nếu grants rộng:** workload bị chiếm quyền có thể unwrap hàng loạt DEK, dù KMS key không export.
+**Risk of broad grants:** compromised workloads can bulk-unwrap DEKs despite non-exportability.
 
-**Phạm vi đúng hơn:**
+**Properly narrowed scope:**
 
-- Chỉ `archive-kek-v1` concrete resource/version.
-- Chỉ `Decrypt/Unwrap` dữ liệu lịch sử được xác định.
-- Không cho `Encrypt/Wrap` mới hoặc cấp grant rộng.
-- Giới hạn authorized workloads, data scope, tenant và account/region.
-- Có audit, cảnh báo, time window và exit milestones.
+- Exact `archive-kek-v1` resource/version only.
+- Historical `Decrypt/Unwrap` on identified datasets only.
+- Zero new `Encrypt/Wrap` or broad grants.
+- Restricted to authorized workloads, data scopes, tenants, and accounts/regions.
+- Auditing, alerts, time window, and exit milestones included.
 
-### 24.3. Quyết định theo vai trò
+### 24.3. Role-based decisions
 
-- **Archive owner** liệt kê phụ thuộc, backup, tiến độ rewrap và acceptance criteria.
-- **Data owner** xác nhận thời hạn lưu và khả năng restore.
-- **Security** đánh giá threat model, permissions và compensating controls.
-- **Risk authority** phê duyệt residual risk trong phạm vi được phép.
-- **KMS custodian** cấu hình grants/guardrails và test.
-- **SOC** giám sát `Decrypt/Unwrap` và cảnh báo use ngoài scope.
+- **Archive owner** enumerates dependencies, backups, rewrap progress, and acceptance criteria.
+- **Data owner** confirms retention horizon and restore expectations.
+- **Security** evaluates threat model, permissions, and compensating controls.
+- **Risk authority** approves residual risk within charter.
+- **KMS custodian** configures grants/guardrails and runs tests.
+- **SOC** monitors `Decrypt/Unwrap` and alerts on out-of-scope use.
 
-### 24.4. Các biện pháp bù đắp
+### 24.4. Compensating controls
 
-| Control | Cách thực hiện | Bằng chứng |
+| Control | Implementation | Evidence |
 | --- | --- | --- |
-| **No-new-wrap** | Từ chối mọi request Wrap/Encrypt mới dưới v1 | Negative tests và logs |
-| **Workload restriction** | Chỉ archive-migration/approved-reader principals | KMS grants + service auth tests |
-| **Object authorization** | Kiểm tra tenant/object trước khi KMS Decrypt | Integration tests, audit |
-| **Usage visibility** | Alert mọi `Encrypt` v1, grant change, unwrap burst | Dashboard + alert test |
-| **Migration tracking** | Đếm wrapped DEK references còn dùng v1 | Dependency reconciliation |
-| **Restore validation** | Khôi phục backup ở các mốc thời gian | DR evidence |
-| **Expiry handling** | Event trước hạn và containment khi hết hạn | Runbook + access revocation test |
+| **No-new-wrap** | Reject all new Wrap/Encrypt calls under v1 | Negative tests and logs |
+| **Workload restriction** | Permit only archive-migration/approved-reader principals | KMS grants + service auth tests |
+| **Object authorization** | Verify tenant/object before KMS Decrypt | Integration tests, audits |
+| **Usage visibility** | Alert on any v1 `Encrypt`, grant change, or unwrap spike | Dashboards + alert tests |
+| **Migration tracking** | Count wrapped DEK refs still on v1 | Dependency reconciliation |
+| **Restore validation** | Restore backups across time horizons | DR evidence |
+| **Expiry handling** | Pre-expiry events and containment on expiry | Runbook + access revocation tests |
 
-### 24.5. Điều gì có thể xảy ra nếu làm sai?
+### 24.5. What goes wrong if mishandled?
 
-**Lỗi A — Xóa KEK v1 khi alias sang v2.** Backup cũ không còn khả năng unwrap nếu không có đường khôi phục key hợp lệ. Vì vậy phải đối soát **version/dependencies** trước khi hủy.
+**Error A — Deleting KEK v1 once alias points to v2.** Old backups can no longer unwrap without a valid recovery key path. Always reconcile **versions/dependencies** before destruction.
 
-**Lỗi B — Cho phép Encrypt mới dưới v1 trong cả thời gian ngoại lệ.** Lượng ciphertext phụ thuộc v1 tăng thêm, migration không bao giờ kết thúc đúng kế hoạch.
+**Error B — Allowing new Encrypts under v1 throughout the exception.** v1-dependent ciphertexts keep growing, so migration never finishes on schedule.
 
-**Lỗi C — Phê duyệt nhưng IAM grant không được giới hạn.** Ngoại lệ trên giấy hẹp nhưng một workload khác vẫn có thể `Decrypt`; controls không thực sự đạt.
+**Error C — Approving ticket without narrowing IAM grants.** Exception looks tight on paper while other workloads can still `Decrypt`; controls never actually enforced.
 
-**Lỗi D — DEK đã bị lộ từ trước.** Chỉ rewrap DEK sang v2 không sửa được rủi ro plaintext DEK cũ; cần đánh giá thay DEK và re-encrypt.
+**Error D — DEK previously leaked.** Rewrapping DEKs to v2 does not remediate exposure of the old plaintext DEK; evaluate DEK replacement and re-encryption.
 
-### 24.6. Điều kiện đóng
+### 24.6. Closure criteria
 
-Sau migration:
+Post-migration:
 
-1. Không còn active ciphertext mới dưới v1.
-2. Những dữ liệu còn tham chiếu v1 đều có quyết định retention/backup hợp lệ.
-3. Rewrap/re-encrypt evidence đã được đối soát.
-4. Restore/rollback test đạt.
-5. Các temporary grants đã thu hồi.
-6. Risk/owner/security xác nhận controls không cần ngoại lệ nữa.
-7. Inventory, runbooks và audit được cập nhật.
+1. Zero active new ciphertexts under v1.
+2. Any remaining v1-referencing data has valid retention/backup disposition.
+3. Rewrap/re-encrypt evidence reconciled.
+4. Restore/rollback tests pass.
+5. Temporary grants revoked.
+6. Risk/owner/security confirm controls no longer need the exception.
+7. Inventory, runbooks, and audits updated.
 
-**Kết luận của case:** một ngoại lệ tốt giúp hệ thống **giảm rủi ro dần và có đường quay về chính sách**, không cho phép nợ kỹ thuật tăng vô hạn.
+**Case conclusion:** a good exception helps systems **ratchet risk down cleanly back to policy**, never letting technical debt grow unchecked.
 
-## 25. Những sai lầm cần tránh
+## 25. Mistakes to avoid
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng exception để bỏ mọi kiểm soát | Rủi ro không có ranh giới | Requirement IDs, scope và hard gates |
-| Ticket được duyệt nhưng không áp dụng IAM | Quyền thực tế lệch quyết định | Đồng bộ governance và enforcement |
-| KMS grant có sẵn nên xem là đã được duyệt | Bỏ qua risk authority | Approval tách khỏi execution |
-| Ngoại lệ không có expiry | Bypass trở thành mặc định | Time window và review phù hợp |
-| Tự động gia hạn | Không còn risk reassessment | Renewal có phê duyệt mới |
-| Chỉ ghi “business need” | Không có threat model | Đánh giá alternatives và residual risk |
-| Bù đắp bằng “đã bật logging” | Không ngăn key đã bị lộ hoặc nonce reuse | Controls theo attack path cụ thể |
-| Phê duyệt cho alias, không key version | Áp nhầm scope sau rotation | Canonical key identity |
-| Dùng wildcard service/account/tenant | Vượt phạm vi đã chấp nhận | Explicit allowlist, deny-by-default |
-| Cho `Decrypt` thì tự cho cả `Encrypt` | Thêm ciphertext mới dùng key legacy | Scope theo operation |
-| Export private key để “tiện migration” | Lộ key ngoài security boundary | HSM/KMS API phù hợp, key policy |
-| Tắt cert validation khi PKI lỗi | MITM, sai peer | Sửa trust/identity đúng chuẩn |
-| Fallback mật mã yếu khi API lỗi | Downgrade không được kiểm soát | Fail closed hoặc DR chuẩn |
-| Xóa key cũ ngay khi hết hạn | Mất dữ liệu backup | Dependencies + restore test |
-| Rewrap là đủ sau khi DEK lộ | DEK cũ vẫn giải mã được | Đánh giá re-encrypt với DEK mới |
-| Một approver tự duyệt ngoại lệ của mình | Xung đột lợi ích | Separation of duties |
-| Cứu outage bằng grant vĩnh viễn | Quyền nguy hiểm tồn tại sau sự cố | Break-glass TTL + hậu kiểm |
-| Sửa decision history khi scope đổi | Mất traceability | Revision mới và audit |
-| Ngoại lệ hết hạn vẫn tiếp tục use | Vi phạm policy, tăng exposure | Expiry handling và containment |
-| Xóa hồ sơ sau khi đóng | Mất bằng chứng kiểm toán | Retention và lịch sử bất biến phù hợp |
-| Chỉ kiểm tra happy path | Bypass qua account/region khác | Negative tests và drift monitoring |
+| Using exceptions to drop all controls | Unbounded risk | Requirement IDs, narrow scope, hard gates |
+| Ticket approved yet IAM never updated | Real permissions diverge from decision | Sync governance and enforcement |
+| Existing KMS grant treated as approval | Bypasses risk authority | Separate approval from execution |
+| Exceptions without expiry | Bypasses turn permanent | Time windows and periodic reviews |
+| Automatic renewals | Eliminates risk reassessment | Require fresh approval for extensions |
+| Writing only "business need" | No threat model | Evaluate alternatives and residual risk |
+| Compensating with "logging enabled" | Fails against leaked keys or nonce reuse | Tailor controls to specific attack paths |
+| Approving on alias instead of key version | Scope drifts after rotation | Canonical key identity |
+| Using wildcard services/accounts/tenants | Exceeds accepted scope | Explicit allowlists, deny-by-default |
+| Granting `Decrypt` automatically includes `Encrypt` | Creates more legacy ciphertexts | Scope by exact operation |
+| Exporting private keys for "easy migration" | Exposes keys outside security boundary | Use proper HSM/KMS APIs and policies |
+| Turning off cert validation on PKI errors | MITM, peer spoofing | Fix trust/identity properly |
+| Weak crypto fallback on API failures | Uncontrolled downgrade | Fail closed or standard DR |
+| Deleting old key right at expiry | Backup data loss | Dependencies + restore tests |
+| Assuming rewrap suffices after DEK leak | Old DEK still decrypts data | Evaluate re-encrypt with fresh DEK |
+| Approver self-approving own exception | Conflict of interest | Separation of duties |
+| Fixing outages with permanent grants | Risky privileges linger post-incident | Break-glass TTL + post-review |
+| Editing decision history on scope changes | Breaks traceability | New revision and audit |
+| Expired exceptions still actively used | Policy breach, widening exposure | Expiry enforcement and containment |
+| Deleting records upon closure | Loses audit evidence | Retention and immutable history |
+| Testing only happy paths | Bypasses across accounts/regions missed | Negative tests and drift monitoring |
 
-## 26. Checklist phê duyệt và vận hành ngoại lệ
+## 26. Exception approval and operation checklist
 
-| Câu hỏi | Bằng chứng tối thiểu |
+| Question | Minimum evidence |
 | --- | --- |
-| **Đúng policy?** | Policy version và requirement ID |
-| **Có giải pháp tuân thủ ngay không?** | Alternatives và phân tích lý do không khả thi |
-| **Scope đã đủ hẹp?** | Key ID/version, operation, service, environment, tenant |
-| **Owner và custodian đã xác nhận?** | Team directory, RACI và escalation |
-| **Biết dữ liệu/backup phụ thuộc?** | Key inventory và dependency graph |
-| **Threat model cụ thể?** | Attack paths, likelihood, impact, blast radius |
-| **Có quyền phê duyệt?** | Authorized risk approver và approval reference |
-| **Có ràng buộc không thể miễn?** | Legal/compliance/contract/hard-gate review |
-| **Controls có hiệu lực?** | IAM/KMS config, negative tests, audit evidence |
-| **Không lưu raw key trong hồ sơ?** | Schema/attachment review |
-| **Có thời hạn và review?** | Effective/expiry/review timestamps |
-| **Có exit criteria?** | Migration milestones và owner |
-| **Có kế hoạch khi control failure?** | Escalation/containment/incident runbook |
-| **Có chống drift?** | Monitoring grant/algorithm/use ngoài scope |
-| **Có xử lý khi quá hạn?** | Revocation/expiry enforcement test |
-| **Có hỗ trợ lịch sử/DR?** | Restore tests, retention/old key inventory |
-| **Renewal có tái đánh giá?** | Decision revision, risk evidence mới |
-| **Closure có bằng chứng?** | Baseline restored, grants removed, owner sign-off |
-| **Có kiểm thử cross-cloud/tenant?** | Negative tests cho scopes không được phép |
-| **Có audit trail?** | Actor, action, reason, timestamps, approvals |
+| **Matches policy?** | Policy version and requirement ID |
+| **No immediate compliant path?** | Evaluated alternatives and feasibility rationale |
+| **Scope tight enough?** | Key ID/version, operation, service, environment, tenant |
+| **Owner and custodian confirmed?** | Team directory, RACI, escalation |
+| **Dependent data/backups known?** | Key inventory and dependency graph |
+| **Concrete threat model?** | Attack paths, likelihood, impact, blast radius |
+| **Authorized approver?** | Authorized risk approver and approval ref |
+| **No non-waivable breaches?** | Legal/compliance/contract/hard-gate review |
+| **Controls actually working?** | IAM/KMS configs, negative tests, audit evidence |
+| **Zero raw keys in records?** | Schema/attachment review |
+| **Bounded time and reviews?** | Effective/expiry/review timestamps |
+| **Clear exit criteria?** | Migration milestones and owner |
+| **Control-failure plan ready?** | Escalation/containment/incident runbook |
+| **Anti-drift active?** | Monitoring grants/algorithms/out-of-scope use |
+| **Overdue handling tested?** | Revocation/expiry enforcement tests |
+| **History/DR covered?** | Restore tests, retention/old-key inventory |
+| **Renewals re-evaluated?** | Decision revision, fresh risk evidence |
+| **Evidenced closure?** | Baseline restored, grants stripped, owner sign-off |
+| **Cross-cloud/tenant tested?** | Negative tests for disallowed scopes |
+| **Audit trail intact?** | Actor, action, reason, timestamps, approvals |
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-check exercises
 
-**Câu 1.** Một nhóm chưa rotate KEK đúng hạn và ghi comment `// exception approved`. Đã đủ điều kiện ngoại lệ chưa?
+**Q1.** A team misses KEK rotation and puts `// exception approved` in code. Does that qualify as an exception?
 
-**Gợi ý:** Chưa. Cần requirement ID, scope, risk review, authorized approval, controls, expiry, exit plan và audit.
+**Hint:** No. Needs requirement ID, scope, risk review, authorized approval, controls, expiry, exit plan, and audit.
 
-**Câu 2.** Ticket cho phép `Decrypt` bằng key v1, nhưng workload yêu cầu `Encrypt` bằng v1. Có được phép không?
+**Q2.** A ticket permits `Decrypt` on key v1, yet the workload calls `Encrypt` on v1. Is that permitted?
 
-**Gợi ý:** Không. Scope operation khác; ngoại lệ không cho phép dùng key cũ để tạo ciphertext mới.
+**Hint:** No. Operation scope differs; exceptions must not let old keys create new ciphertexts.
 
-**Câu 3.** Key alias đã chuyển từ v1 sang v2, ngoại lệ chỉ ghi alias. Vấn đề gì xảy ra?
+**Q3.** A key alias moved from v1 to v2 while the exception listed only the alias. What goes wrong?
 
-**Gợi ý:** Dễ áp nhầm phạm vi. Dùng canonical resource ID/key material version phù hợp semantics provider.
+**Hint:** Scope misapplication. Use canonical resource ID/material version matching provider semantics.
 
-**Câu 4.** Security analyst thấy API Decrypt thành công nên cho rằng ngoại lệ đã được phê duyệt. Đúng không?
+**Q4.** A security analyst sees Decrypt API calls succeeding and assumes the exception was approved. Correct?
 
-**Gợi ý:** Không. Khả năng thực hiện là enforcement; approval là quyết định governance riêng.
+**Hint:** No. Technical ability is enforcement; approval is a separate governance decision.
 
-**Câu 5.** Một ngoại lệ hết hạn hôm qua, nhưng KMS grant vẫn tồn tại. Hệ thống nên làm gì?
+**Q5.** An exception expired yesterday, yet the KMS grant remains. What should happen?
 
-**Gợi ý:** Xem như ngoại lệ không còn hiệu lực; containment/thu hồi quyền theo runbook, log/escalation, không tự gia hạn.
+**Hint:** Treat the exception as invalid; contain/revoke permissions per runbook, log/escalate—never auto-renew.
 
-**Câu 6.** Có thể dùng monitoring làm biện pháp bù đắp nếu private key ký số đã bị attacker sao chép không?
+**Q6.** Can monitoring serve as a compensating control if a signing private key was copied by an attacker?
 
-**Gợi ý:** Không đủ. Kẻ giữ key có thể ký ngoài hệ thống monitoring; cần revoke/rotate, đánh giá chữ ký và phạm vi sự cố.
+**Hint:** Insufficient. The key holder can sign outside monitoring; revoke/rotate, audit signatures, and scope the incident.
 
-**Câu 7.** Một team muốn ngoại lệ export KEK để debug lỗi unwrap. Đâu là câu hỏi an ninh đầu tiên?
+**Q7.** A team requests an exception to export a KEK to debug unwrap errors. What is the first security question?
 
-**Gợi ý:** Có phương án chẩn đoán không cần export không? Export làm tăng blast radius; phải xem hard gates, thẩm quyền, môi trường và rủi ro.
+**Hint:** Can we diagnose without exporting? Export enlarges blast radius; check hard gates, authority, environment, and risk.
 
-**Câu 8.** Một khách hàng BYOK đã revoke key, nhưng nhà cung cấp có ticket ngoại lệ nội bộ cho phép continue decrypt. Ticket có làm KMS cấp quyền lại không?
+**Q8.** A BYOK customer revoked their key, yet the provider holds an internal exception ticket allowing decryption. Does the ticket make KMS restore access?
 
-**Gợi ý:** Không. Quyền của khách hàng, hợp đồng và key availability là các ranh giới riêng; cần xử lý theo shared responsibility.
+**Hint:** No. Customer authority, contracts, and key availability are distinct boundaries; operate within shared responsibility.
 
-**Câu 9.** Một ngoại lệ được phê duyệt cho staging. Có thể áp sang production vì cùng ứng dụng không?
+**Q9.** An exception was approved for staging. Can it apply to production since it's the same app?
 
-**Gợi ý:** Không. Environment là thành phần scope; rủi ro production khác.
+**Hint:** No. Environment bounds scope; production carries different risk.
 
-**Câu 10.** Vì sao ngoại lệ không nên tự động gia hạn theo cronjob?
+**Q10.** Why shouldn't cronjobs automatically renew exceptions?
 
-**Gợi ý:** Risk, threat landscape, data scope, controls và tiến độ có thể thay đổi. Gia hạn là quyết định mới cần authority.
+**Hint:** Risks, threats, data scopes, controls, and progress change. Renewal is a fresh decision requiring authority.
 
-**Câu 11.** Một service có mTLS nhưng có thể gọi KMS Decrypt cho mọi tenant. Ngoại lệ mạng có đủ bảo vệ dữ liệu không?
+**Q11.** A service uses mTLS yet can call KMS Decrypt for every tenant. Does a network exception protect data adequately?
 
-**Gợi ý:** Không. mTLS xác thực peer, không thay object/tenant authorization và IAM scope.
+**Hint:** No. mTLS authenticates transport peers without replacing object/tenant authorization and IAM scoping.
 
-**Câu 12.** Vì sao rewrap DEK không giải quyết được DEK plaintext đã lộ?
+**Q12.** Why doesn't rewrapping a DEK fix an exposed plaintext DEK?
 
-**Gợi ý:** Rewrap chỉ thay key bọc. Attacker giữ DEK cũ vẫn có thể giải mã dữ liệu đã dùng DEK đó.
+**Hint:** Rewrapping only changes the wrapping key. Attackers holding the old DEK can still decrypt data encrypted under it.
 
-**Câu 13.** Một backup còn wrapped DEK dùng KEK cũ. Có nên hủy KEK ngay khi exception hết hạn?
+**Q13.** A backup holds DEKs wrapped by an old KEK. Should the KEK be destroyed immediately when the exception expires?
 
-**Gợi ý:** Không nếu sẽ mất khả năng restore. Cần containment và phương án migration/retention theo thẩm quyền, không mặc định destroy.
+**Hint:** Not if doing so breaks restores. Contain access and execute migration/retention per authority instead of blind destruction.
 
-**Câu 14.** Một policy exception có status `ACTIVE` trong YAML, nhưng audit kiểm tra thất bại. Có thể tin status không?
+**Q14.** A policy exception YAML shows `ACTIVE`, yet control checks failed. Can the status be trusted?
 
-**Gợi ý:** Không. Status không chứng minh compensating controls hoạt động; cần kiểm thử và evidence.
+**Hint:** No. Status does not prove compensating controls work; verify via tests and evidence.
 
-**Câu 15.** Khi nào nên thay đổi baseline policy thay vì liên tục tạo exception?
+**Q15.** When should baseline policy change instead of issuing repeated exceptions?
 
-**Gợi ý:** Khi một vấn đề có tính hệ thống, tiêu chuẩn không còn phù hợp threat model/công nghệ và được governance review đầy đủ. Không thay chỉ để che nợ kỹ thuật.
+**Hint:** When an issue is systemic, the standard no longer fits threat models/technology, and full governance review approves—never merely to mask technical debt.
 
-**Câu 16.** Root CA signing key thiếu HSM, owner xin ngoại lệ bằng quyền quản lý dự án. Có thể chấp nhận trực tiếp không?
+**Q16.** A Root CA signing key lacks an HSM, and its owner approves an exception using project-manager authority. Acceptable?
 
-**Gợi ý:** Không. Phải xem yêu cầu không được miễn, ảnh hưởng trust toàn tổ chức, thẩm quyền cao hơn và phương án bảo vệ thích hợp.
+**Hint:** No. Check non-waivable mandates, enterprise trust impact, higher approval tiers, and proper safeguards.
 
-**Câu 17.** Một ngoại lệ giúp giải mã file legacy dùng thuật toán cũ. Có thể dùng cùng scheme để mã hóa file mới không?
+**Q17.** An exception permits decrypting legacy files under an old algorithm. Can the same scheme encrypt new files?
 
-**Gợi ý:** Không nếu scope chỉ decrypt-only; migration phải giảm phụ thuộc legacy và tránh tạo thêm ciphertext yếu.
+**Hint:** No if scoped decrypt-only; migration must shrink legacy dependencies and avoid minting more weak ciphertexts.
 
-**Câu 18.** Trong Java evaluator, vì sao `now == expiresAt` phải từ chối?
+**Q18.** In the Java evaluator, why must `now == expiresAt` reject?
 
-**Gợi ý:** Cửa sổ hiệu lực `[effectiveFrom, expiresAt)` loại thời điểm hết hạn; không có “gia hạn ngầm”.
+**Hint:** The validity interval `[effectiveFrom, expiresAt)` excludes the end timestamp; no implicit grace extension applies.
 
-**Câu 19.** Nếu requester thay đổi danh sách tenant sau khi approval đã cấp, cần xử lý gì?
+**Q19.** If a requester edits the tenant list after approval was granted, what is required?
 
-**Gợi ý:** Scope thay đổi làm thay residual risk và blast radius; cần revision/tái phê duyệt, không chỉnh âm thầm.
+**Hint:** Scope edits alter residual risk and blast radius; create a revision and re-approve rather than mutating quietly.
 
-**Câu 20.** Một grant tạm được dùng khi incident, sau khi ổn định cần làm gì?
+**Q20.** Once an emergency incident grant stabilizes an outage, what must happen next?
 
-**Gợi ý:** Thu hồi grant, kiểm tra audit, rà truy cập, hậu kiểm break-glass, khắc phục nguyên nhân và xác nhận không còn đường quyền tạm.
+**Hint:** Revoke the grant, audit logs, review access, complete break-glass post-review, fix root cause, and confirm no temporary path lingers.
 
-**Câu 21.** Một ngoại lệ được đóng sau khi alias đổi sang key mới. Điều gì cần xác minh thêm?
+**Q21.** An exception closes after an alias switches to a new key. What else must be checked?
 
-**Gợi ý:** Key resource/version cũ, wrapped DEK, backup, grants và restore. Alias chuyển đích không chứng minh dependencies đã hết.
+**Hint:** Old key resource/version, wrapped DEKs, backups, grants, and restores. Repointing an alias does not prove dependencies cleared.
 
-**Câu 22.** Vì sao không thể gọi `RSA-PSS` và `SHA256withRSA` là hai tên tương đương trong một ngoại lệ?
+**Q22.** Why can't `RSA-PSS` and `SHA256withRSA` be treated as interchangeable labels inside an exception?
 
-**Gợi ý:** RSA-PSS và RSASSA-PKCS1-v1_5 là scheme khác nhau; profile phải được ghi nhận chính xác và kiểm tra theo giao thức.
+**Hint:** RSA-PSS and RSASSA-PKCS1-v1_5 are distinct schemes; profiles must be recorded accurately and enforced per protocol.
 
-## 28. Ghi nhớ
+## 28. Key takeaways
 
-1. **Policy exception là một quyết định chấp nhận lệch yêu cầu theo phạm vi và thời gian**, không phải cách biến rủi ro thành an toàn hoặc thay luật/chuẩn bắt buộc.
-2. **Ngoại lệ cần gắn requirement ID, key resource/version, operation, workload, environment, tenant và purpose** để không áp dụng nhầm ngoài scope.
-3. **Approval khác enforcement.** Ticket không cấp quyền KMS và KMS grant không chứng minh đã có phê duyệt hợp lệ.
-4. **Compensating controls phải đo được và liên quan đường tấn công.** Logging không khắc phục key lộ, thuật toán yếu hoặc nonce reuse.
-5. **Risk authority và key owner có trách nhiệm khác nhau**, cần RACI, separation of duties và cấp phê duyệt theo blast radius.
-6. **Ngoại lệ tạm thời phải có expiry, review và exit criteria**. Renewal cần quyết định mới; hết hạn phải kích hoạt containment phù hợp, không tự động destroy khóa còn được backup sử dụng.
-7. **Chỉ cho use legacy trong phạm vi tối thiểu** như decrypt-only/verify-only nếu chính sách cho phép, hạn chế phát sinh dữ liệu/chữ ký mới ngoài baseline.
-8. **KMS/HSM, IAM và crypto inventory là nơi thực thi/quan sát**; phải kiểm tra key versions, phụ thuộc DEK/KEK, tenant scope, backup/DR và audit trước khi đóng ngoại lệ.
-9. **Rotation, rewrap, re-encrypt và revocation có hiệu ứng khác nhau**. Đổi KEK không xóa rủi ro khi DEK cũ đã bị lộ; xóa key cũ không đồng nghĩa dữ liệu được xóa an toàn.
-10. **Mục tiêu cuối cùng của một ngoại lệ là giảm và chấm dứt trạng thái lệch policy**, có bằng chứng kiểm toán — không phải duy trì workaround vô hạn.
+1. **A policy exception is a scoped, time-bound decision accepting deviation**, never a way to make risks disappear or override mandatory laws/standards.
+2. **Exceptions must bind requirement ID, key resource/version, operation, workload, environment, tenant, and purpose** to prevent scope creep.
+3. **Approval differs from enforcement.** Tickets do not grant KMS rights, and KMS grants do not prove governance approval.
+4. **Compensating controls must be measurable and target real attack paths.** Logging does not cure leaked keys, weak algorithms, or nonce reuse.
+5. **Risk authority and key owners hold distinct duties**, requiring RACI, separation of duties, and risk-tier-matched approvals.
+6. **Temporary exceptions require expiry, reviews, and exit criteria.** Renewals demand fresh decisions; expiry triggers containment rather than blindly destroying backup-critical keys.
+7. **Keep legacy usage minimal**, such as decrypt-only/verify-only where permitted, blocking new out-of-baseline data/signatures.
+8. **KMS/HSM, IAM, and crypto inventories are where enforcement and observation live**; verify key versions, DEK/KEK dependencies, tenant scopes, backup/DR, and auditing before closure.
+9. **Rotation, rewrap, re-encrypt, and revocation produce different effects.** Replacing a KEK does not eliminate risk from a leaked DEK; deleting keys does not guarantee safe data deletion.
+10. **The ultimate goal of an exception is shrinking and ending non-compliance** with audit proof—never sustaining permanent workarounds.
 
-### Tài liệu tham khảo
+### References
 
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** phân loại khóa, key usage, cryptoperiod, rotation, key lifecycle.
-- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** trách nhiệm, chính sách và vận hành hệ thống quản lý khóa.
-- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** CKMS, policy, chức năng và quản trị khóa.
-- **NIST SP 800-53 — Security and Privacy Controls:** các nhóm kiểm soát risk assessment, access control, audit, configuration, incident response và contingency.
-- **NIST Risk Management Framework (SP 800-37):** các bước quản lý và chấp nhận rủi ro trong hệ thống được áp dụng.
-- **ISO/IEC 27001 và ISO/IEC 27002:** quản lý rủi ro, quản trị chính sách, quyền và kiểm soát vận hành theo phạm vi tổ chức.
-- **OWASP Key Management Cheat Sheet:** sinh, phân phối, lưu, sử dụng, rotation, revocation, backup và destruction của khóa.
-- **OWASP Cryptographic Storage Cheat Sheet:** DEK/KEK, bảo vệ ciphertext, key separation và thuật toán phù hợp.
-- **NIST SP 800-38D — GCM:** yêu cầu IV/nonce và các giới hạn vận hành AES-GCM.
-- **RFC 8017 — PKCS #1:** RSAES-OAEP, RSASSA-PSS và khác biệt giữa các scheme RSA.
-- **RFC 9180 — Hybrid Public Key Encryption:** các mode HPKE và thuộc tính bảo mật/giới hạn của chúng.
-- **Tài liệu chính thức KMS/HSM/IAM của provider đang sử dụng:** key state, key material versions, grants, exportability, audit, rotation và API thực tế.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key classification, key usage, cryptoperiods, rotation, key lifecycles.
+- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** responsibilities, policies, and operating key management systems.
+- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** CKMS, policies, functions, and key governance.
+- **NIST SP 800-53 — Security and Privacy Controls:** risk assessment, access control, auditing, configuration, incident response, and contingency control families.
+- **NIST Risk Management Framework (SP 800-37):** managing and accepting risk across deployed systems.
+- **ISO/IEC 27001 and ISO/IEC 27002:** risk management, policy governance, access rights, and operational controls at organizational scope.
+- **OWASP Key Management Cheat Sheet:** key generation, distribution, storage, usage, rotation, revocation, backups, and destruction.
+- **OWASP Cryptographic Storage Cheat Sheet:** DEKs/KEKs, protecting ciphertexts, key separation, and suitable algorithms.
+- **NIST SP 800-38D — GCM:** IV/nonce requirements and AES-GCM operational limits.
+- **RFC 8017 — PKCS #1:** RSAES-OAEP, RSASSA-PSS, and differences across RSA schemes.
+- **RFC 9180 — Hybrid Public Key Encryption:** HPKE modes and their security properties/limitations.
+- **Official KMS/HSM/IAM documentation for your active provider:** key states, key material versions, grants, exportability, auditing, rotation, and real APIs.
 
-**Lưu ý:** những ID, ngày, risk tiers và ví dụ YAML/SQL/Java trong bài mang tính minh họa. Việc phê duyệt ngoại lệ phải tuân **chính sách, phân loại dữ liệu, thẩm quyền quản lý rủi ro, luật/hợp đồng và khả năng của hệ thống thực tế**. Bài hoàn tất phạm vi kiến thức nền; QA chuyên môn và kiểm thử theo sản phẩm sẽ thuộc giai đoạn tiếp theo.
+**Note:** IDs, dates, risk tiers, and YAML/SQL/Java examples in this lesson are illustrative. Approving real exceptions must follow **your organization's policies, data classification, risk authority, laws/contracts, and live system capabilities**. This completes the foundational knowledge scope; domain QA and product-specific testing belong to the next phase.

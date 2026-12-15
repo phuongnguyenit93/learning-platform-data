@@ -1,148 +1,148 @@
-# Short code and sender policy — Chính sách đầu số và người gửi trong khôi phục tài khoản
+# Short code and sender policy — Sender identity and routing policy in account recovery
 
-## 1. Vì sao đầu số gửi là một phần của thiết kế khôi phục?
+## 1. Why is the sending identity part of recovery design?
 
-Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, hệ thống có thể gửi mã khôi phục qua SMS hoặc đọc mã bằng cuộc gọi tự động. Người dùng thường nhìn tên người gửi hoặc số gọi đến để quyết định có đọc và làm theo hướng dẫn hay không. Vì vậy, việc chọn danh tính gửi ảnh hưởng đồng thời đến khả năng nhận mã, mức độ nhận diện thương hiệu và nguy cơ bị giả mạo.
+When users lose their password, MFA, passkey, or authentication device, the system may send a recovery code via SMS or read it via an automated voice call. Users often inspect the sender name or incoming caller ID to decide whether to read and follow instructions. Thus, choosing the sending identity simultaneously affects code deliverability, brand recognition, and spoofing risk.
 
-**Sender policy** là tập quy tắc xác định hệ thống được dùng danh tính gửi nào, với nhà cung cấp nào, tới thị trường nào và cho mục đích nào. Chính sách còn quy định cách thay đổi sender, chuyển tuyến khi lỗi và dừng gửi khi không còn tuyến đáp ứng điều kiện.
+A **Sender policy** is the set of rules defining which sending identity the system may use, with which provider, to which market, and for what purpose. The policy also governs how senders are rotated, how traffic fails over on errors, and when sending stops if no eligible route remains.
 
-Một chính sách đầy đủ phải trả lời được những câu hỏi cụ thể: sender đã được cấp quyền chưa, có hỗ trợ quốc gia đích không, được phép gửi nội dung khôi phục không và tuyến dự phòng có giữ nguyên các điều kiện đó không?
+A complete policy must answer concrete questions: is the sender authorized, does it support the destination country, is it permitted to carry recovery content, and do backup routes preserve those same conditions?
 
-Bài học tập trung vào đầu số ngắn, tên người gửi và số hiển thị cuộc gọi trong luồng khôi phục. Sau bài học, người học có thể thiết kế danh mục sender, lựa chọn tuyến gửi ở phía máy chủ và giải thích vì sao một tên thương hiệu quen thuộc không đủ để chứng minh người dùng hoặc người gửi là đáng tin cậy.
+This lesson focuses on short codes, sender IDs, and voice caller IDs in recovery flows. After this lesson, learners can design a sender inventory, select sending routes server-side, and explain why a familiar brand name is insufficient to prove either the user or the sender is trustworthy.
 
-## 2. Short code không phải là mã OTP
+## 2. A short code is not an OTP code
 
-**Short code** là đầu số ngắn dùng làm địa chỉ gửi hoặc nhận tin nhắn trong phạm vi được cấp. **OTP** là bí mật dùng một lần nằm trong nội dung tin nhắn hoặc được đọc qua cuộc gọi.
+A **Short code** is a short number used as an address to send or receive messages within an allocated scope. An **OTP** is a one-time secret inside the message body or spoken during a call.
 
-Ví dụ dưới đây chỉ minh họa cách hiển thị; đầu số và mã không đại diện cho tài nguyên gửi thật:
+The example below illustrates display only; the number and code do not represent real sending resources:
 
 ```text
-Người gửi: 12345
-Nội dung: HocTaiKhoan: Ma khoi phuc cua ban la 482193.
+Sender: 12345
+Body: HocTaiKhoan: Ma khoi phuc cua ban la 482193.
 ```
 
-Ở đây, `12345` là short code, còn `482193` là mã OTP. Người dùng nhập mã OTP vào luồng khôi phục, không nhập đầu số gửi để xác minh danh tính.
+Here, `12345` is the short code, while `482193` is the OTP. The user enters the OTP into the recovery flow, not the sending short code, to verify identity.
 
-Short code thường phục vụ lưu lượng nhắn tin của ứng dụng. Độ dài và khả năng hoạt động phụ thuộc thị trường; không xây dựng một bộ kiểm tra toàn cầu với giả định mọi short code đều có đúng một độ dài. Định nghĩa của nhà cung cấp cũng cần được đọc trong phạm vi sản phẩm của họ. [Twilio: What is an SMS Short Code?](https://www.twilio.com/docs/glossary/what-is-a-short-code).
+Short codes typically serve application messaging traffic. Lengths and capabilities depend on the market; do not build a global validator assuming every short code has the exact same length. Provider definitions must also be read within their specific product scope. [Twilio: What is an SMS Short Code?](https://www.twilio.com/docs/glossary/what-is-a-short-code).
 
-Đối với short code do Twilio cấp, tài liệu nhà cung cấp nêu rõ việc cấp được thực hiện theo từng quốc gia. Không suy ra một đầu số đã dùng tại thị trường A sẽ gửi được tới thị trường B. [Twilio: Can Short Codes Be Used Internationally?](https://help.twilio.com/articles/223182328).
+For Twilio-provisioned short codes, provider documentation states provisioning is country-specific. Do not assume a short code used in market A can send to market B. [Twilio: Can Short Codes Be Used Internationally?](https://help.twilio.com/articles/223182328).
 
-Đầu số ngắn cũng không phải số điện thoại quốc tế thông thường. Hệ thống cần lưu loại sender và phạm vi thị trường cùng với giá trị đầu số, thay vì tự thêm dấu `+` rồi xử lý như số đích ở định dạng quốc tế.
+A short code is also not a standard international phone number. The system must store sender type and market scope alongside the sender value rather than prepending a `+` and treating it like an international destination number.
 
-## 3. Phân biệt các loại danh tính gửi
+## 3. Distinguish sender identity types
 
-| Loại danh tính | Người dùng có thể nhìn thấy | Điểm cần kiểm tra trong chính sách |
+| Identity type | What users may see | Policy checks required |
 |---|---|---|
-| Short code | Một đầu số ngắn | Thị trường được cấp, quyền sử dụng, loại nội dung, năng lực gửi và nhận |
-| Long code | Một số điện thoại thông thường | Quyền sử dụng số, khả năng nhắn tin ứng dụng và yêu cầu đăng ký tại thị trường đích |
-| Toll-free sender | Một số thuộc dải số miễn cước ở thị trường tương ứng | Khả năng gửi SMS, xác minh cần thiết và phạm vi hỗ trợ |
-| Alphanumeric sender ID | Tên chữ hoặc chữ kết hợp số, ví dụ tên thương hiệu | Quốc gia hỗ trợ, tên được phê duyệt, khả năng nhận phản hồi |
-| Voice caller ID | Số hoặc tên hiển thị khi có cuộc gọi | Quyền dùng số gọi ra, khả năng hiển thị và yêu cầu của tuyến thoại |
+| Short code | A short numeric code | Provisioned market, usage authorization, content type, send/receive capability |
+| Long code | A standard phone number | Number authorization, A2P messaging capability, and registration requirements in destination market |
+| Toll-free sender | A number from a market's toll-free range | SMS capability, required verification, and supported scope |
+| Alphanumeric sender ID | Text or alphanumeric name, e.g., brand name | Supported countries, pre-approved name, inability to receive replies |
+| Voice caller ID | Number or name displayed on incoming calls | Outbound calling authorization, caller ID display capability, and voice route requirements |
 
-Không phải mọi loại sender đều có mặt tại mọi thị trường. Một số có thể chỉ gửi, một số có thể nhận phản hồi; các khả năng đó còn tùy nhà cung cấp và cấu hình cụ thể. Không gán `supportsReply=true` chỉ vì sender nhìn giống một số điện thoại.
+Not every sender type is available in every market. Some are one-way only, while others accept replies; capabilities also depend on the provider and specific configuration. Never set `supportsReply=true` merely because a sender looks like a phone number.
 
-Alphanumeric sender ID trong dịch vụ SMS của Twilio là kênh một chiều: người nhận không trả lời trực tiếp được. Một số quốc gia yêu cầu đăng ký trước khi dùng. Vì vậy, một luồng cần nhận phản hồi không thể mặc nhiên sử dụng tên chữ thay cho đầu số hai chiều. [Twilio: Alphanumeric Sender IDs](https://www.twilio.com/docs/numbers-and-senders/alphanumeric-senders).
+Alphanumeric sender IDs in Twilio's SMS service are one-way channels: recipients cannot reply directly. Some countries require pre-registration before use. Therefore, a flow requiring inbound replies cannot silently substitute an alphanumeric name for a two-way number. [Twilio: Alphanumeric Sender IDs](https://www.twilio.com/docs/numbers-and-senders/alphanumeric-senders).
 
-Một số điện thoại có thể hỗ trợ cả SMS và voice, nhưng hệ thống phải kiểm tra từng năng lực và quyền sử dụng. Không lấy short code hoặc tên chữ trong cấu hình SMS rồi truyền nguyên giá trị đó sang trường caller ID của cuộc gọi.
+A phone number may support both SMS and voice, yet the system must check each capability and authorization separately. Never take a short code or alphanumeric name from SMS config and pass it directly into a voice call's caller ID field.
 
-## 4. Ranh giới tin cậy: nhận diện không thay thế xác minh
+## 4. Trust boundary: recognition does not replace verification
 
-Tên thương hiệu nhất quán giúp người dùng nhận diện thông điệp. Tuy nhiên, danh tính xuất hiện trên màn hình có thể bị ảnh hưởng bởi tuyến mạng, danh bạ trên thiết bị, bộ lọc hoặc hành vi giả mạo. Số gọi đến và giọng nói quen thuộc cũng không đủ chứng minh một cuộc gọi thực sự đến từ đội hỗ trợ.
+Consistent branding helps users recognize messages. However, the identity shown on screen can be altered by network routing, device contacts, filtering, or spoofing. An incoming number and a familiar voice are also insufficient to prove a call actually came from support.
 
-Cần tách ba loại bằng chứng:
+Three kinds of evidence must be separated:
 
-| Bằng chứng | Có thể hỗ trợ điều gì? | Không đủ để kết luận điều gì? |
+| Evidence | What can it support? | What is it insufficient to conclude? |
 |---|---|---|
-| Sender hiển thị đúng tên quen thuộc | Người dùng dễ nhận diện thông điệp | Nội dung chắc chắn hợp lệ hoặc người gọi đáng tin |
-| Nhà cung cấp báo đã gửi hoặc đã phát | Quan sát trạng thái truyền tin | Chủ tài khoản đã đọc hoặc đã xác minh mã |
-| Người yêu cầu nhập đúng OTP còn hạn trong đúng luồng | Bằng chứng kiểm soát kênh tại thời điểm đó, theo các giả định của chính sách | Người đó mặc nhiên được gỡ MFA, đổi passkey hoặc có toàn quyền tài khoản |
+| Sender displays expected familiar name | Helps user recognize the message | Content is definitely legitimate or caller is trustworthy |
+| Provider reports sent or delivered | Observing transmission status | Account owner read or verified the code |
+| Requester enters valid active OTP in right flow | Evidence of channel control at that time, per policy assumptions | Person automatically gets MFA removed, passkey changed, or full account access |
 
-Short code chuyên dụng và tên chữ đã đăng ký cải thiện quản trị danh tính gửi. Chúng không biến SMS thành cơ chế chống lừa đảo bằng mật mã và không loại bỏ việc đánh cắp mã qua social engineering.
+Dedicated short codes and registered alphanumeric IDs improve sender governance. They do not make SMS cryptographically phishing-resistant or eliminate code theft via social engineering.
 
-NIST xếp xác minh ngoài băng qua PSTN, bao gồm SMS và voice, vào nhóm bị hạn chế trong phạm vi hướng dẫn xác thực của chuẩn. Tài liệu cũng khuyến nghị xem xét tín hiệu đổi SIM, đổi thiết bị và chuyển mạng giữ số. Đây là cơ sở để đánh giá rủi ro kênh, không phải kết luận mọi luồng khôi phục qua điện thoại đều bị cấm. [NIST SP 800-63B-4, mục 3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#authentication-using-the-public-switched-telephone-network).
+NIST classifies out-of-band verification over PSTN, including SMS and voice, as restricted within its authentication guidance. The document also recommends evaluating SIM change, device change, and number porting signals. This provides a basis for channel risk assessment rather than concluding all phone recovery flows are banned. [NIST SP 800-63B-4, section 3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html#authentication-using-the-public-switched-telephone-network).
 
-Nếu người dùng nhận SMS và cuộc gọi trên cùng một số, hai cách chuyển mã vẫn phụ thuộc phần lớn vào cùng kênh điện thoại. Không đếm chúng thành hai bằng chứng độc lập chỉ vì một bên là tin nhắn và bên kia là âm thanh.
+If a user receives SMS and voice calls on the same number, both delivery methods still largely depend on the same phone channel. Do not count them as two independent pieces of evidence simply because one is text and the other is audio.
 
-## 5. Xây dựng danh mục sender có chủ sở hữu
+## 5. Build an owned sender inventory
 
-Thay vì rải chuỗi `from` trong mã nguồn, hệ thống nên có danh mục sender do máy chủ quản lý. Mỗi mục đại diện cho tài nguyên gửi cùng phạm vi được phép sử dụng.
+Instead of scattering `from` strings across source code, the system should maintain a server-managed sender inventory. Each entry represents a sending resource and its permitted usage scope.
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `senderRef` | Định danh nội bộ ổn định, không phải bí mật |
-| `senderType` | Phân biệt short code, long code, tên chữ và caller ID thoại |
-| `providerRef`, `providerAccountRef` | Nhà cung cấp và tài khoản thực sự được cấp quyền |
-| `senderValueRef` | Tham chiếu đến giá trị sender trong cấu hình vận hành |
-| `destinationMarkets` | Các thị trường đích được phép dùng |
-| `capabilities` | Gửi SMS, nhận SMS, gọi thoại hoặc các năng lực đã xác nhận |
-| `approvedPurposes` | Mục đích được phê duyệt, chẳng hạn khôi phục tài khoản |
-| `approvalState`, `approvalEvidenceRef` | Trạng thái và bằng chứng quyền sử dụng hoặc đăng ký cần thiết |
-| `effectiveFrom`, `effectiveUntil` | Khoảng hiệu lực của chính sách nội bộ hoặc quyền có hạn |
-| `templateRefs` | Các mẫu nội dung được phép đi qua sender |
-| `owner`, `policyVersion` | Nhóm chịu trách nhiệm và phiên bản thay đổi |
-| `operationalState` | Có đang hoạt động, bị tạm dừng hay đã thu hồi không |
+| `senderRef` | Stable internal identifier, not a secret |
+| `senderType` | Distinguishes short code, long code, alphanumeric ID, and voice caller ID |
+| `providerRef`, `providerAccountRef` | The actual authorized provider and account |
+| `senderValueRef` | Reference to the sender value in operational configuration |
+| `destinationMarkets` | Permitted destination markets |
+| `capabilities` | Send SMS, receive SMS, voice call, or other confirmed capabilities |
+| `approvedPurposes` | Approved purposes, such as account recovery |
+| `approvalState`, `approvalEvidenceRef` | Status and evidence of usage rights or required registration |
+| `effectiveFrom`, `effectiveUntil` | Validity window of internal policy or time-bound rights |
+| `templateRefs` | Message templates permitted through this sender |
+| `owner`, `policyVersion` | Responsible team and change version |
+| `operationalState` | Whether active, suspended, or retired |
 
-Không phải mọi sender đều có một giấy đăng ký với ngày hết hạn cố định. `approvalState` biểu diễn kết luận nội bộ rằng các điều kiện áp dụng đã được đáp ứng; phải lưu cơ sở cho kết luận đó. Giá trị “không cần đăng ký trước” cũng cần được xác nhận theo tài liệu hiện hành và phạm vi hợp đồng, thay vì mặc định mọi sender đều đã hợp lệ.
+Not every sender has a registration certificate with a fixed expiration date. `approvalState` represents the internal determination that applicable conditions are satisfied; the basis for that determination must be recorded. A "no pre-registration required" status must also be confirmed against current documentation and contract scope rather than assuming all senders are valid by default.
 
-Trạng thái vòng đời có thể được mô hình hóa như sau:
+Lifecycle states can be modeled as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_REVIEW: Thu thập quyền sử dụng và phạm vi
-    PENDING_REVIEW --> ACTIVE: Đủ điều kiện và đã kiểm chứng
-    ACTIVE --> SUSPENDED: Sự cố hoặc thay đổi điều kiện
-    SUSPENDED --> ACTIVE: Tái xác nhận điều kiện
-    ACTIVE --> RETIRED: Ngừng sử dụng tài nguyên
-    SUSPENDED --> RETIRED: Thu hồi hoặc chấm dứt
+    DRAFT --> PENDING_REVIEW: Gather usage rights and scope
+    PENDING_REVIEW --> ACTIVE: Eligible and verified
+    ACTIVE --> SUSPENDED: Incident or condition change
+    SUSPENDED --> ACTIVE: Re-confirm conditions
+    ACTIVE --> RETIRED: Decommission resource
+    SUSPENDED --> RETIRED: Revoked or terminated
 ```
 
-Trước mỗi lần gửi, chỉ chọn mục đang `ACTIVE` và còn đáp ứng phạm vi phê duyệt. Không gửi qua một sender đang chờ xác nhận chỉ để thử xem nhà mạng có chấp nhận hay không.
+Before each send, select only entries that are `ACTIVE` and within approved scope. Never send through a sender pending confirmation just to test whether carriers accept it.
 
-Với short code chuyên dụng, cần xác định rõ tổ chức và chương trình nào chịu trách nhiệm. Với tài nguyên dùng chung, cần hiểu giới hạn của nhà cung cấp về nhận diện, định tuyến phản hồi và tách biệt khách hàng. Khả năng tồn tại hoặc được phép dùng chung phải được xác nhận tại thị trường cụ thể; không giả định mô hình này luôn được hỗ trợ.
+For dedicated short codes, clearly designate which organization and program owns them. For shared resources, understand provider limits around brand recognition, reply routing, and tenant isolation. Availability or permission for shared usage must be confirmed in the specific market; never assume this model is universally supported.
 
-## 6. Chọn sender ở phía máy chủ
+## 6. Server-side sender selection
 
-Người dùng có thể chọn một kênh khôi phục được hệ thống cho phép, nhưng không được tự chỉ định `from`, caller ID, provider account hoặc tuyến gửi. Tài khoản đích, số nhận và trạng thái kênh phải lấy từ hồ sơ khôi phục mà máy chủ đã xác lập.
+Users may pick an allowed recovery channel, but they must never specify `from`, caller ID, provider account, or sending route. Destination account, receiving number, and channel status must come from the server-established recovery record.
 
-Số nhận có thể được lưu ở định dạng quốc tế chuẩn hóa, thường là E.164. Việc phân tích số giúp xác định kế hoạch đánh số và thị trường đích; ngôn ngữ giao diện, quốc gia của IP hoặc vị trí đang roaming không tự thay đổi quốc gia của số nhận. Với mã quốc gia dùng chung hoặc phạm vi chưa xác định đủ rõ, cần dữ liệu phân tích phù hợp thay vì chỉ kiểm tra tiền tố bằng chuỗi.
+Receiving numbers can be stored in normalized international format, typically E.164. Number parsing determines the numbering plan and destination market; UI language, IP country, or roaming location do not change the destination number's home country. For shared country codes or ambiguous ranges, use proper parsing data rather than naive string prefix checks.
 
-Một thứ tự lựa chọn tuyến có thể là:
+A route selection sequence might look like:
 
 ```text
 selectSender(recoveryFlow, requestedChannel):
-    xác minh người gọi được thao tác trên đúng recoveryFlow
-    lấy số nhận đã được ràng buộc từ hồ sơ máy chủ
-    kiểm tra kênh còn đủ điều kiện dùng cho mục đích khôi phục
-    xác định thị trường đích bằng dữ liệu số điện thoại phù hợp
+    verify caller is authorized for this recoveryFlow
+    load bound destination number from server record
+    verify channel remains eligible for recovery purpose
+    determine destination market using appropriate phone number data
 
-    lấy danh sách tuyến trong chính sách đã được phê duyệt
-    chỉ giữ các tuyến:
-        đang ACTIVE và còn hiệu lực
-        hỗ trợ thị trường đích
-        hỗ trợ requestedChannel
-        có quyền dùng sender trên đúng providerAccount
-        được phép gửi nội dung ACCOUNT_RECOVERY
-        hỗ trợ mẫu nội dung và ngôn ngữ đã chọn
-        không vi phạm hạn mức và giới hạn chi phí
+    fetch approved routes from policy
+    keep only routes that:
+        are ACTIVE and currently effective
+        support the destination market
+        support requestedChannel
+        are authorized to use the sender on the exact providerAccount
+        are permitted for ACCOUNT_RECOVERY content
+        support the selected template and locale
+        do not violate quotas or cost limits
 
-    nếu danh sách rỗng:
-        trả trạng thái không có tuyến phù hợp
-        hướng dẫn phương án khôi phục khác theo chính sách
+    if list is empty:
+        return no eligible route status
+        guide toward alternative recovery method per policy
 
-    chọn theo độ sẵn sàng, khả năng giao và ưu tiên vận hành
-    trả kế hoạch gửi gồm senderRef và policyVersion
+    rank by availability, deliverability, and operational priority
+    return dispatch plan containing senderRef and policyVersion
 ```
 
-Bộ lọc điều kiện phải chạy trước bước tối ưu chi phí hoặc tỷ lệ giao tin. Một tuyến rẻ nhưng chưa được phép dùng không trở thành tuyến hợp lệ chỉ vì tuyến chính đang lỗi.
+Eligibility filtering must execute before cost or delivery-rate optimization. A cheap but unauthorized route does not become valid just because the primary route is failing.
 
-Nhà cung cấp có thể tự chọn sender trong một pool. Ví dụ, Twilio Messaging Service có quy tắc tự chọn alphanumeric sender hoặc short code phù hợp với quốc gia. Vì vậy, cần kiểm soát cả danh sách tài nguyên trong pool và hành vi chọn tự động, thay vì chỉ kiểm tra chuỗi sender mà ứng dụng dự định dùng. [Twilio: Alphanumeric Sender IDs in Messaging Services](https://www.twilio.com/docs/messaging/services/alphanumeric-sender-ids-in-messaging-services).
+Providers may auto-select senders from a pool. For example, Twilio Messaging Services have rules to auto-pick an alphanumeric sender or short code matching a country. Therefore, control both the resource list in the pool and automatic selection behavior rather than checking only the sender string the application intends to use. [Twilio: Alphanumeric Sender IDs in Messaging Services](https://www.twilio.com/docs/messaging/services/alphanumeric-sender-ids-in-messaging-services).
 
-Nếu không thể giới hạn pool theo chính sách khôi phục, nên dùng cấu hình hoặc service gửi tách biệt để mọi lựa chọn tự động đều nằm trong tập đã phê duyệt. Tách biệt logic không có nghĩa là buộc phải mua một đầu số riêng cho mọi mục đích; yêu cầu cốt lõi là kiểm soát được phạm vi sử dụng thực tế.
+If a pool cannot be constrained to recovery policy, use a separate sending configuration or service so all automatic choices remain within the approved set. Logical separation does not require buying a separate short code for every purpose; the core requirement is controlling actual usage scope.
 
-## 7. Ví dụ cấu hình chính sách có thể kiểm tra được
+## 7. Auditable policy configuration example
 
-Ví dụ sau là mô hình nội bộ giả định. `MARKET_A` là nhãn thị trường minh họa, không phải mã quốc gia thật. Các giá trị tham chiếu phải được thay bằng tài nguyên đã xác nhận trước khi triển khai.
+The following example is a hypothetical internal model. `MARKET_A` is an illustrative market label, not a real country code. Reference values must be replaced with verified resources prior to deployment.
 
 ```yaml
 policyId: recovery-sender-policy
@@ -184,58 +184,58 @@ constraints:
   allowAutomaticVoiceEscalation: false
 ```
 
-Dòng `approvalState: APPROVED` chỉ là dữ liệu cấu hình, không tự tạo quyền sử dụng sender ở nhà cung cấp. Quy trình vận hành phải đối chiếu `approvalEvidenceRef` với tài nguyên và phạm vi thực tế. Cả hai tuyến trong ví dụ chỉ hợp lệ nếu thị trường giả định thực sự hỗ trợ chúng và từng nhà cung cấp đã cấp quyền tương ứng.
+The line `approvalState: APPROVED` is configuration data only; it does not grant sender permissions at the provider. Operational processes must reconcile `approvalEvidenceRef` against actual resources and scope. Both example routes are valid only if the hypothetical market genuinely supports them and each provider granted corresponding authorization.
 
-Chính sách cần được kiểm tra khi thay đổi và khi nạp vào hệ thống: tuyến dự phòng có tồn tại không, có cùng mục đích không, có tạo vòng lặp không và mọi sender trong pool có nằm trong phạm vi cho phép không? Việc cập nhật cấu hình cần để lại phiên bản và người chịu trách nhiệm.
+Policies must be validated on change and on load: do fallback routes exist, share the same purpose, avoid loops, and do all pool senders stay within allowed scope? Configuration updates must record a version and accountable owner.
 
-Nếu một job chờ trong hàng đợi đủ lâu để chính sách hoặc trạng thái phê duyệt thay đổi, kiểm tra lại ngay trước dispatch. Không tiếp tục gửi chỉ vì job từng được chấp nhận khi sender còn hoạt động. Lưu cả phiên bản lúc lập kế hoạch và kết quả kiểm tra lúc gửi để giải thích được quyết định sau này.
+If a queued job waits long enough for policy or approval state to change, re-check immediately before dispatch. Never proceed solely because the job was accepted while the sender was still active. Log both the planned policy version and the dispatch-time check result to explain decisions later.
 
-## 8. Quy tắc riêng cho voice recovery
+## 8. Rules specific to voice recovery
 
-Một cuộc gọi đọc OTP cần số gọi ra hoặc caller ID đáp ứng điều kiện của nhà cung cấp và thị trường. Chẳng hạn, API gọi điện của Twilio yêu cầu số dùng làm caller ID phải là số Twilio hoặc outgoing caller ID đã xác minh cho tài khoản tương ứng. Đây là điều kiện của sản phẩm đó, không phải quy tắc dùng mọi tên chữ SMS làm danh tính cuộc gọi. [Twilio Call Resource, tham số From](https://www.twilio.com/docs/voice/api/call-resource).
+A call reading an OTP requires an outbound number or caller ID meeting provider and market conditions. For instance, Twilio's Calls API requires the `From` caller ID to be a Twilio number or a verified outgoing caller ID on that account. That is a requirement of that product, not a rule allowing any SMS alphanumeric ID to serve as a voice identity. [Twilio Call Resource, From parameter](https://www.twilio.com/docs/voice/api/call-resource).
 
-Chính sách thoại nên xác định rõ:
+Voice policy should clearly define:
 
-- Tập số gọi ra được phép dùng và khả năng hiển thị đã kiểm chứng.
-- Ngôn ngữ, giọng đọc, tốc độ và số lần đọc lại tối đa.
-- Giới hạn thời lượng, số lượt gọi và ngân sách chi phí.
-- Cách xử lý không bắt máy, voicemail, chuyển tiếp cuộc gọi và số dùng chung.
-- Quy định ghi âm, chép lời và lưu dữ liệu có chứa mã.
+- Permitted outbound numbers and verified display capabilities.
+- Language, voice profile, speaking rate, and maximum replay count.
+- Limits on duration, call attempts, and cost budget.
+- Handling for no answer, voicemail, call forwarding, and shared numbers.
+- Rules for recording, transcription, and storing data containing codes.
 
-Kịch bản minh họa:
+Illustrative script:
 
-> Đây là cuộc gọi tự động của HocTaiKhoan về yêu cầu khôi phục vừa thực hiện. Mã của bạn là 4, 8, 2, 1, 9, 3. Chỉ nhập mã vào ứng dụng hoặc trang khôi phục chính thức đang mở. Không đọc mã cho người khác.
+> This is an automated call from HocTaiKhoan regarding your recent recovery request. Your code is 4, 8, 2, 1, 9, 3. Enter the code only in the official app or recovery page currently open. Do not read this code to anyone else.
 
-Không đưa mật khẩu, toàn bộ email hoặc thông tin tài khoản nhạy cảm vào lời chào. Nếu cuộc gọi bị chuyển vào voicemail, mã có thể trở thành dữ liệu được lưu ở một hệ thống khác. Chính sách phải quyết định có chấp nhận rủi ro đó không; khả năng nhận biết máy trả lời tự động không bảo đảm chính xác tuyệt đối.
+Do not include passwords, full email addresses, or sensitive account info in the greeting. If the call routes to voicemail, the code can become persisted data in another system. Policy must decide whether that risk is acceptable; answering machine detection is not 100% accurate.
 
-Nếu dùng bước bấm phím để bắt đầu nghe mã, thao tác đó chỉ cho biết có tương tác với cuộc gọi. Nó không tự chứng minh danh tính chủ tài khoản. Cũng không chuyển quyền khôi phục dựa trên việc cuộc gọi đã kết nối hoặc hoàn thành.
+If a keypress step precedes reading the code, that action only shows call interaction occurred. It does not prove the account owner's identity. Also never transfer recovery authority based on a call connecting or completing.
 
-Voice có thể hỗ trợ người dùng không nhận được SMS, nhưng không nên tự động gọi liên tục sau mọi lỗi gửi. Người dùng cần được biết và lựa chọn khi chuyển kênh theo chính sách, đồng thời vẫn chịu các hạn mức chung của luồng.
+Voice can assist users who do not receive SMS, but systems should not automatically place repeated calls after every send failure. Users must be informed and actively opt into switching channels per policy while remaining subject to flow-wide quotas.
 
-## 9. Chính sách nội dung phải nhất quán với sender
+## 9. Content policy must align with the sender
 
-Nội dung nên nhận diện ứng dụng, nêu mục đích khôi phục, cung cấp mã và nhắc không chia sẻ. Không pha thông điệp quảng cáo vào mẫu khôi phục đã được phê duyệt cho mục đích bảo mật.
+Content should identify the application, state the recovery purpose, provide the code, and warn against sharing. Never mix promotional messages into templates approved for security purposes.
 
-Ví dụ minh họa một SMS không dấu:
+Illustrative example of an unaccented SMS:
 
 ```text
 HocTaiKhoan: Ma khoi phuc la 482193, hieu luc toi da 5 phut.
 Chi nhap ma tren ung dung/trang khoi phuc chinh thuc. Khong chia se ma.
 ```
 
-Mã thật được sinh riêng cho thử thách; giá trị trên chỉ phục vụ minh họa. Nếu hệ thống dùng hạn tuyệt đối hoặc thời gian chờ hàng đợi đáng kể, thông báo phải phản ánh đúng cách tính hạn. Cụm “tối đa năm phút” không có nghĩa tin nhắn tới muộn sẽ được gia hạn thêm năm phút.
+Real codes are generated per challenge; the value above is purely illustrative. If the system uses an absolute deadline or substantial queue wait times, messaging must reflect how expiration is calculated. The phrase "valid up to five minutes" does not mean late messages gain an extra five minutes.
 
-Tên hiển thị và mẫu nội dung phải phù hợp hồ sơ được phê duyệt. Không đổi tên thương hiệu bằng dữ liệu do người yêu cầu nhập vào. Trong hệ thống nhiều tổ chức, thương hiệu cũng phải được lấy từ cấu hình của đúng tenant đã xác lập, tránh gửi thông điệp của tổ chức này bằng sender của tổ chức khác.
+Display names and templates must match approved profiles. Never alter brand names using requester-supplied input. In multi-tenant systems, branding must also come from the established tenant's configuration, avoiding sending one organization's message using another's sender.
 
-Ưu tiên hướng dẫn nhập mã tại trang hoặc ứng dụng chính thức mà người dùng đang mở. Nếu có liên kết, chỉ dùng miền do hệ thống kiểm soát và thuộc chính sách được duyệt; không ghép URL từ tham số tùy ý hoặc dùng một miền rút gọn không rõ nguồn gốc.
+Prefer instructing users to enter the code on the official page or app they already have open. If links are included, use only system-controlled domains covered by approved policy; never construct URLs from arbitrary parameters or use obscure URL shorteners.
 
-Tiếng Việt có dấu có thể làm thay đổi cách mã hóa và số phân đoạn SMS tùy nội dung cùng nhà cung cấp. Cần kiểm tra mẫu thực tế sau khi nội suy, vì nhiều phân đoạn ảnh hưởng chi phí, độ trễ và việc người dùng nhìn thấy đầy đủ hướng dẫn. Đổi sang không dấu là một lựa chọn sản phẩm cần cân nhắc khả năng đọc, không phải quy tắc bắt buộc cho mọi thị trường.
+Vietnamese diacritics can alter character encoding and SMS segment counts depending on content and provider. Test actual rendered templates after interpolation, because extra segments affect cost, latency, and whether users see complete instructions. Switching to unaccented text is a product choice weighing readability, not a mandatory rule for all markets.
 
-Với sender một chiều, không hướng dẫn người dùng trả lời trực tiếp để được hỗ trợ hoặc hủy nhận tin. Chẳng hạn, tài liệu Twilio yêu cầu cơ chế opt-out khác cho alphanumeric sender vì người nhận không thể gửi `STOP` tới tên chữ. Chính sách phải triển khai cơ chế phù hợp với kênh và các yêu cầu áp dụng. [Twilio: Alphanumeric Sender IDs](https://www.twilio.com/docs/numbers-and-senders/alphanumeric-senders).
+For one-way senders, never instruct users to reply directly for support or opt-out. For example, Twilio documentation requires a different opt-out mechanism for alphanumeric senders because recipients cannot text `STOP` to an alphanumeric name. Policy must implement mechanisms fitting the channel and applicable requirements. [Twilio: Alphanumeric Sender IDs](https://www.twilio.com/docs/numbers-and-senders/alphanumeric-senders).
 
-## 10. Ràng buộc yêu cầu gửi với đúng luồng khôi phục
+## 10. Bind send requests to the exact recovery flow
 
-Một API có thể nhận yêu cầu như sau sau khi đã xác lập luồng:
+An API might accept a request like this once a flow is established:
 
 ```json
 {
@@ -245,11 +245,11 @@ Một API có thể nhận yêu cầu như sau sau khi đã xác lập luồng:
 }
 ```
 
-Đây là mẫu thông điệp ứng dụng, không phải API gửi SMS trực tiếp. Máy chủ còn phải xác minh credential ràng buộc luồng, chẳng hạn cookie hoặc token bí mật được bảo vệ. `recoveryFlowId` công khai không tự cấp quyền gửi.
+This is an application message pattern, not a direct SMS-sending API. The server must also verify the flow-binding credential, such as a protected cookie or secret token. A public `recoveryFlowId` alone does not grant permission to send.
 
-Máy chủ lấy số nhận, tenant, mục đích và mẫu từ dữ liệu đáng tin cậy. Không nhận một số điện thoại mới rồi coi việc gửi thành công tới số đó là bằng chứng khôi phục tài khoản cũ. Quy trình thay kênh khôi phục cần xác minh và phê duyệt riêng theo mức rủi ro.
+The server pulls destination number, tenant, purpose, and template from trusted records. Never accept a new phone number and treat successful delivery to that number as recovery proof for an old account. Changing recovery channels requires separate verification and approval scaled to risk.
 
-Kế hoạch gửi nên ràng buộc:
+A dispatch plan should bind:
 
 ```text
 dispatchId
@@ -262,13 +262,13 @@ templateRef + locale
 expiresAt + idempotencyKey
 ```
 
-Không cần gửi toàn bộ dữ liệu này cho trình duyệt. Mục đích của ràng buộc là tránh job của luồng này bị gửi bằng sender hoặc số nhận của luồng khác, và cho phép đối chiếu callback đúng tài khoản nhà cung cấp.
+There is no need to send all of this data to the browser. This binding prevents a job from one flow from using another flow's sender or destination, and enables reconciling callbacks against the exact provider account.
 
-Trước khi gọi nhà cung cấp, kiểm tra lại thử thách còn hiệu lực, chưa bị dùng hoặc thay thế và kênh nhận vẫn đáp ứng chính sách. Khi retry cùng một yêu cầu gửi, không tạo vô hạn thử thách mới hoặc đặt lại hạn của mã. Idempotency key phải được ràng buộc với luồng và nội dung yêu cầu; cùng khóa nhưng đổi kênh hoặc payload không được âm thầm trở thành một lần gửi khác.
+Before calling the provider, re-verify the challenge is active, unconsumed, and not superseded, and that the destination channel still meets policy. On retries of the same send request, do not spawn unlimited new challenges or reset code expiration. Idempotency keys must be bound to the flow and request payload; reusing the same key while changing channel or payload must never silently execute a different send.
 
-## 11. Phân biệt trạng thái giao tin với trạng thái khôi phục
+## 11. Separate delivery status from recovery status
 
-Các trạng thái gửi có thể bao gồm:
+Sending states may include:
 
 ```text
 PLANNED → SUBMITTED → ACCEPTED → DELIVERED
@@ -276,90 +276,90 @@ PLANNED → SUBMITTED → ACCEPTED → DELIVERED
             └───────────────→ UNKNOWN
 ```
 
-Tên và ý nghĩa chính xác tùy nhà cung cấp. Ứng dụng nên giữ mã trạng thái gốc và ánh xạ sang mô hình nội bộ thay vì giả định mọi nhà cung cấp đều có cùng một chuỗi sự kiện.
+Exact names and semantics depend on the provider. Applications should retain raw status codes and map them to an internal model rather than assuming every provider shares one event sequence.
 
-`ACCEPTED` thường chỉ cho biết một bên đã nhận tác vụ. `DELIVERED` là tín hiệu giao tin theo khả năng của tuyến. Không trạng thái nào tự chuyển OTP sang `VERIFIED`, cấp session hoặc cho phép đổi mật khẩu. Tương tự, một cuộc gọi `COMPLETED` không chứng minh người nghe là chủ tài khoản.
+`ACCEPTED` usually only indicates a party took the job. `DELIVERED` is a delivery signal within the route's capability. Neither state transitions the OTP to `VERIFIED`, issues a session, or permits changing a password. Likewise, a `COMPLETED` call does not prove the listener is the account owner.
 
-Callback từ nhà cung cấp là dữ liệu đi vào từ bên ngoài. Cần xác thực theo cơ chế chính thức của nhà cung cấp trước khi dùng. Ví dụ, Twilio cung cấp chữ ký request và khuyến nghị dùng thư viện hỗ trợ để kiểm tra thay vì tự tái tạo thuật toán. [Twilio Security: Validating Requests](https://www.twilio.com/docs/usage/security).
+Provider callbacks are external inbound data. Authenticate them via the provider's official mechanism before use. For instance, Twilio provides request signatures and recommends using their helper libraries for validation rather than re-implementing the algorithm manually. [Twilio Security: Validating Requests](https://www.twilio.com/docs/usage/security).
 
-Ngoài kiểm tra chữ ký, bộ xử lý cần đối chiếu provider account, mã thông điệp hoặc cuộc gọi và `dispatchId` đã lưu. Xử lý sự kiện lặp theo cách idempotent, quản lý sự kiện đến không đúng thứ tự và không cho callback làm sống lại thử thách đã hết hạn. Không mặc định mọi cơ chế chữ ký đều tích hợp timestamp chống phát lại; kiểm tra tính mới và chống xử lý lặp theo đúng khả năng sự kiện.
+Beyond signature validation, the handler must reconcile provider account, message or call ID, and stored `dispatchId`. Handle duplicate events idempotently, manage out-of-order events, and prevent callbacks from reviving expired challenges. Never assume every signature mechanism includes built-in replay timestamps; verify freshness and deduplicate within event capabilities.
 
-Nếu đi qua proxy, cấu hình xác thực callback cần dùng đúng URL và dữ liệu mà cơ chế chữ ký yêu cầu. Không tin trực tiếp các header chuyển tiếp do bên ngoài gửi vào mà thiếu cấu hình proxy đáng tin cậy.
+Behind a proxy, callback authentication config must use the exact URL and data required by the signature scheme. Never blindly trust externally supplied forwarding headers without a trusted proxy configuration.
 
-Nên phân biệt sender dự định dùng với sender thực tế do nhà cung cấp báo lại khi API có cung cấp thông tin đó. Nếu tuyến mạng hoặc pool làm thay đổi danh tính hiển thị ngoài phạm vi đã chấp nhận, cần điều tra hoặc tạm dừng tuyến. Việc API chấp nhận `from` không bảo đảm mọi thiết bị sẽ hiển thị cùng một tên.
+Distinguish the intended sender from the actual sender reported back by the provider when the API surfaces it. If network routes or pools alter the displayed identity outside acceptable bounds, investigate or pause the route. API acceptance of `from` does not guarantee every device renders the same name.
 
-## 12. Tuyến dự phòng phải giữ nguyên điều kiện an toàn
+## 12. Backup routes must preserve safety conditions
 
-Một tình huống phổ biến là sender chính bị chặn hoặc chưa được phê duyệt, rồi ứng dụng tự thử bất kỳ số nào còn gửi được. Cách xử lý đó làm mất ý nghĩa của sender policy.
+A common failure mode occurs when a primary sender is blocked or unapproved and the application tries any remaining sender that can still send. That approach defeats the sender policy.
 
-Một tuyến dự phòng chỉ được dùng nếu nó độc lập đáp ứng các điều kiện về thị trường, quyền sử dụng, mục đích, nội dung và kênh nhận. Nếu lỗi là sender chưa đăng ký hoặc bị hạn chế, không đổi sang một sender ngẫu nhiên để vượt qua giới hạn đó.
+A backup route may be used only if it independently satisfies market, authorization, purpose, content, and receiving-channel conditions. If an error indicates an unregistered or restricted sender, never rotate to a random sender to bypass that restriction.
 
-| Sự cố | Cách xử lý theo chính sách |
+| Incident | Policy-compliant handling |
 |---|---|
-| Nhà cung cấp từ chối rõ ràng vì không đủ quyền dùng sender | Dừng tuyến và kiểm tra hồ sơ; chỉ chọn tuyến khác đã được phê duyệt |
-| Hết hạn mức gửi của sender | Xếp hàng trong thời gian còn hiệu lực hoặc dùng tuyến được phép; không liên tục xoay đầu số để vượt hạn mức |
-| Request timeout, không rõ đã được nhận chưa | Ghi nhận trạng thái chưa xác định, đối chiếu trạng thái hoặc retry theo cơ chế idempotency được hỗ trợ |
-| SMS thất bại nhưng voice có thể dùng | Đánh giá lại điều kiện kênh và cho người dùng chọn chuyển khi phù hợp |
-| Không có tuyến đủ điều kiện | Thông báo không thể gửi và cung cấp phương án khôi phục khác theo chính sách |
+| Provider explicitly rejects for lacking sender authorization | Pause route and inspect records; select only another approved route |
+| Sender send quota exhausted | Queue within remaining validity or use an authorized route; do not rotate numbers continuously to evade limits |
+| Request times out, receipt unclear | Record unknown status, reconcile status, or retry via supported idempotency |
+| SMS fails while voice is eligible | Re-evaluate channel eligibility and let user opt to switch when appropriate |
+| No eligible route available | Inform user sending failed and offer alternative recovery methods per policy |
 
-Timeout cần được xử lý riêng: nhà cung cấp có thể đã gửi tin dù ứng dụng không nhận được phản hồi. Đổi nhà cung cấp ngay và sinh thêm mã có thể khiến người dùng nhận nhiều mã không còn đồng bộ. Khi nhà cung cấp không hỗ trợ chống gửi lặp hoặc đối chiếu đầy đủ, thiết kế cần chấp nhận và quản lý độ bất định đó, thay vì tuyên bố mỗi request chỉ tạo một SMS thực tế.
+Timeouts need special care: the provider may have sent the message even though the app received no response. Immediately switching providers and generating a new code can leave users receiving multiple out-of-sync codes. When a provider lacks deduplication or full reconciliation, designs must acknowledge and manage that uncertainty rather than claiming every request produces exactly one real SMS.
 
-Nếu người dùng chủ động yêu cầu mã mới hoặc chuyển kênh, phải định nghĩa rõ mã cũ còn hợp lệ không. Một lựa chọn là cấp thử thách mới và thu hồi thử thách trước trong cùng luồng. Thao tác này cần nguyên tử với xác minh mã, không đặt lại ngân sách chống đoán và không kéo dài luồng vô hạn.
+If the user explicitly requests a new code or switches channels, define clearly whether the old code stays valid. One option issues a new challenge and revokes the prior one within the same flow. This must be atomic with code verification, preserve guessing budgets, and avoid extending the flow indefinitely.
 
-Khi đổi sender hoặc nhà cung cấp nhưng giữ cùng thử thách để thử lại một tác vụ gửi, hạn OTP vẫn giữ nguyên. Đổi hạ tầng chuyển tin không tự tạo thêm thời gian hiệu lực cho bí mật.
+When rotating senders or providers while keeping the same challenge to retry delivery, the OTP expiration stays unchanged. Switching delivery infrastructure does not mint extra validity time for the secret.
 
-## 13. Chống lạm dụng và bảo vệ dữ liệu vận hành
+## 13. Abuse prevention and operational data protection
 
-SMS recovery có thể bị lợi dụng để tạo lượng tin nhắn tốn phí, còn voice recovery có thể bị dùng để gọi lặp hoặc gọi tới đích chi phí cao. Chính sách sender nên kết hợp kiểm soát lạm dụng trước khi dispatch, thay vì chỉ dựa vào hóa đơn sau sự cố.
+SMS recovery can be abused to generate costly message volume, while voice recovery can be exploited for repeated calls or high-cost destinations. Sender policies should integrate pre-dispatch abuse controls instead of relying on post-incident billing surprises.
 
-Các giới hạn cần có phạm vi phù hợp: theo luồng, tài khoản, số nhận, nguồn yêu cầu và thị trường hoặc tuyến chi phí. Nhiều tài khoản có thể dùng chung một số hợp lệ, nên hạn mức theo số nhận cần được thiết kế để tránh chặn nhầm, đồng thời vẫn phát hiện hành vi tạo tài khoản hàng loạt.
+Limits need appropriate scopes: per flow, account, recipient number, request source, and market or cost route. Multiple valid accounts may share one number, so recipient limits must avoid false lockouts while still catching bulk account creation abuse.
 
-Một ngân sách gửi nguyên tử giúp hai request đồng thời không cùng vượt qua số lượt còn lại. Các tuyến dự phòng và kênh voice phải dùng ngân sách chung thích hợp; nếu mỗi tuyến có bộ đếm hoàn toàn tách biệt, kẻ tấn công có thể chuyển tuyến để tăng số lượt gửi.
+An atomic send budget prevents two concurrent requests from simultaneously consuming the last remaining attempt. Backup routes and voice channels must share appropriate budgets; if each route had completely isolated counters, attackers could switch routes to multiply send counts.
 
-Các biện pháp vận hành có thể gồm danh sách thị trường được phục vụ, giới hạn chi phí trong khoảng thời gian, ngưỡng bất thường và cơ chế tạm dừng tuyến. Khi tăng cường kiểm tra, cần giữ phản hồi công khai tránh tiết lộ tài khoản có tồn tại hay không và không tự khóa đăng nhập toàn tài khoản chỉ vì một người lạ yêu cầu gửi mã.
+Operational safeguards may include allowlisted markets, windowed cost caps, anomaly thresholds, and route circuit breakers. When tightening checks, keep public responses from revealing account existence and avoid auto-locking account login merely because a stranger requested codes.
 
-Thông tin cần ghi log gồm `dispatchId`, `senderRef`, `routeId`, phiên bản chính sách, trạng thái nhà cung cấp, độ trễ và mã lỗi đã chuẩn hóa. Không ghi OTP, token của luồng khôi phục hoặc toàn bộ nội dung có bí mật. Số nhận nên được che hoặc thay bằng định danh có kiểm soát; một hash thường của số điện thoại không bảo đảm ẩn danh vì không gian giá trị có thể bị dò.
+Logs should record `dispatchId`, `senderRef`, `routeId`, policy version, provider status, latency, and normalized error codes. Never log OTPs, recovery flow tokens, or full payloads containing secrets. Recipient numbers should be masked or replaced with controlled identifiers; an unkeyed hash of a phone number does not ensure anonymity since the value space can be enumerated.
 
-Thông tin xác thực nhà cung cấp cần được quản lý như bí mật, giới hạn quyền và tách môi trường thử nghiệm với vận hành. Nếu bật ghi âm hoặc chép lời cuộc gọi chứa mã, phải quản lý dữ liệu đó như dữ liệu nhạy cảm; không để tính năng quan sát vô tình trở thành kho OTP.
+Provider credentials must be managed as secrets with least privilege and separation between test and production environments. If call recording or transcription is enabled for calls carrying codes, govern that data as sensitive; never let observability features accidentally become an OTP archive.
 
-## 14. Tình huống thiết kế và tiêu chí kiểm chứng
+## 14. Design scenarios and verification criteria
 
-### Tình huống 1: Một short code được dùng cho mọi quốc gia
+### Scenario 1: One short code used for every country
 
-Nhóm vận hành có short code đang hoạt động tại thị trường A. Ứng dụng mở đăng ký cho thị trường B và tiếp tục dùng đầu số đó vì giá trị cấu hình không đổi.
+An operations team has an active short code in market A. The application launches registration in market B and continues using that short code because the configuration value stayed static.
 
-Vấn đề là hệ thống thiếu điều kiện theo thị trường. Việc người dùng chọn tiếng Việt hoặc đang dùng IP tại thị trường A không làm số nhận của họ trở thành số thuộc thị trường A.
+The issue is lacking market-based eligibility checks. A user selecting Vietnamese or using an IP in market A does not make their destination number belong to market A.
 
-Cách xử lý là xác định thị trường theo số nhận, tra danh mục tài nguyên đã cấp và chỉ lập kế hoạch gửi nếu có tuyến phù hợp. Khi chưa có tuyến, hệ thống cần giữ trạng thái không thể gửi qua kênh đó, thay vì thêm dấu `+` vào short code hoặc thử một đầu số không được quản lý.
+The fix is resolving the market from the destination number, checking the provisioned resource inventory, and planning dispatch only when a fitting route exists. When no route exists, keep the channel unavailable rather than prepending `+` to the short code or trying an unmanaged number.
 
-### Tình huống 2: Tin nhắn mang đúng tên thương hiệu yêu cầu đọc lại mã
+### Scenario 2: Correctly branded message asks to read back the code
 
-Người dùng nhận một tin nhắn hoặc cuộc gọi mang danh tính quen thuộc, yêu cầu đọc OTP cho “nhân viên hỗ trợ”. Nếu quy trình đào tạo nói chỉ cần kiểm tra tên người gửi, họ có thể cung cấp mã cho kẻ tấn công.
+A user receives a text or call bearing a familiar identity asking them to read the OTP to "support staff". If training says merely to check the sender name, they may hand the code to an attacker.
 
-Chính sách nội dung cần nhất quán: mã được nhập tại luồng khôi phục chính thức, nhân viên không yêu cầu người dùng đọc mã. Backend vẫn xác minh đúng luồng, mục đích, hạn và ngân sách thử. Sender đáng nhớ chỉ hỗ trợ nhận diện; nó không thay thế các kiểm tra đó.
+Content policy must stay consistent: codes are entered solely in the official recovery flow, and staff never ask users to read codes aloud. The backend still validates flow, purpose, expiration, and attempt budgets. A memorable sender only aids recognition; it never replaces those checks.
 
-### Tình huống 3: Sender bị tạm dừng khi job đang chờ gửi
+### Scenario 3: Sender is suspended while a job sits in the queue
 
-Một tác vụ được lập lúc 10:00 bằng sender đang `ACTIVE`. Lúc 10:01, sender bị tạm dừng vì phát hiện cấu hình sai. Worker lấy job lúc 10:02.
+A job is planned at 10:00 using an `ACTIVE` sender. At 10:01, the sender is suspended due to a detected misconfiguration. A worker picks up the job at 10:02.
 
-Nếu chỉ kiểm tra tại thời điểm lập kế hoạch, job sẽ tiếp tục sử dụng sender đã bị dừng. Thiết kế cần kiểm tra lại quyền gửi tại dispatch. Nếu chuyển sang tuyến dự phòng đã được phê duyệt, ghi lại tuyến mới cùng phiên bản chính sách áp dụng; nếu không có tuyến phù hợp, dừng tác vụ và giữ nguyên các giới hạn của luồng.
+If checked only at planning time, the job proceeds using the suspended sender. The design must re-check sending authorization at dispatch time. If failing over to an approved backup route, record the new route and applicable policy version; if no route fits, halt the job while preserving flow limits.
 
-### Các tiêu chí hành vi cần kiểm chứng
+### Behavior criteria to verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Request tự truyền `from` hoặc provider account | Bị từ chối theo schema hoặc không được dùng để chọn tuyến |
-| Sender có quyền tại nhà cung cấp A nhưng gửi qua tài khoản B | Không được chọn nếu tài khoản B chưa có quyền tương ứng |
-| Short code hợp lệ ở một thị trường nhưng đích thuộc thị trường khác | Không được chọn ngoài phạm vi đã xác nhận |
-| Luồng cần nhận SMS phản hồi nhưng sender chỉ gửi một chiều | Không dùng sender đó cho tương tác hai chiều |
-| Tên chữ trong pool khiến nhà cung cấp tự chọn sender ngoài chính sách | Cấu hình pool không được chấp nhận cho luồng khôi phục |
-| Sender bị tạm dừng trong khi job chờ hàng đợi | Không tiếp tục dispatch qua sender đó |
-| Webhook giả mạo báo đã giao tin | Không thay đổi trạng thái theo sự kiện chưa xác thực |
-| Webhook hợp lệ báo `DELIVERED` | Chỉ cập nhật trạng thái gửi, không cấp quyền khôi phục |
-| Callback được gửi lại nhiều lần | Không nhân đôi tác động nghiệp vụ |
-| Timeout không rõ trạng thái gửi | Không tự động tạo vô hạn mã hoặc tin nhắn mới |
-| Chuyển từ SMS sang voice trên cùng số nhận | Không coi là thêm một yếu tố độc lập |
-| Mọi tuyến đủ điều kiện đều không sẵn sàng | Chuyển sang phương án được phép, không tự chọn sender ngoài danh mục |
-| OTP xác minh thành công qua tuyến hợp lệ | Chỉ cấp quyền đi tiếp theo mục đích và mức rủi ro đã xác định |
+| Request supplies `from` or provider account directly | Rejected by schema or ignored for route selection |
+| Sender authorized on provider A but sent via account B | Not selected unless account B holds corresponding authorization |
+| Short code valid in one market used for another market | Not selected outside confirmed scope |
+| Flow requires inbound SMS replies but sender is one-way | Excluded from two-way interaction |
+| Alphanumeric ID in pool causes provider to pick unapproved sender | Pool configuration rejected for recovery flows |
+| Sender suspended while job awaits queue processing | Dispatch aborted on that sender |
+| Spoofed webhook reports message delivered | No state transition from unauthenticated event |
+| Valid webhook reports `DELIVERED` | Updates delivery state only; grants no recovery authority |
+| Duplicate callbacks arrive | No duplicated business side effects |
+| Timeout leaves delivery status unclear | Does not spawn unlimited new codes or messages |
+| Switching from SMS to voice on same number | Not treated as adding an independent factor |
+| All eligible routes unavailable | Fall back to permitted alternative method; never pick an unlisted sender |
+| OTP verified successfully via valid route | Grants continuation authority strictly per defined purpose and risk |
 
-Sau khi khôi phục hoàn tất, hệ thống vẫn cần xử lý session và yếu tố xác thực theo mức rủi ro, vô hiệu thử thách hoặc quyền khôi phục còn tồn tại theo chính sách và gửi thông báo bảo mật phù hợp. Một sender đã được quản lý tốt giúp chuyển bằng chứng đến đúng kênh; quyết định phục hồi quyền kiểm soát tài khoản vẫn thuộc về chính sách xác minh của toàn luồng.
+After recovery completes, the system still must handle sessions and authenticators according to risk, invalidate leftover challenges or recovery grants per policy, and send appropriate security alerts. A well-governed sender delivers evidence to the right channel; authority to restore account control still belongs to the verification policy of the entire flow.

@@ -1,185 +1,185 @@
-# Alternative verification method — Phương thức xác minh thay thế
+# Alternative verification method
 
-## 1. Vì sao khôi phục tài khoản cần nhiều con đường xác minh?
+## 1. Why does account recovery need multiple verification paths?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, khôi phục tài khoản là quá trình giúp đúng chủ tài khoản lấy lại khả năng truy cập khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Một luồng chỉ hoạt động với một loại giác quan, một thiết bị hay một thao tác nhập liệu có thể khiến người dùng hợp lệ bị mắc kẹt.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, account recovery is the process that helps the legitimate account owner regain access when they lose their password, MFA, passkey, or authentication device. A flow that works with only one sense, one device, or one input method can leave valid users stuck.
 
-Ví dụ, người khiếm thị có thể không sử dụng được bước chụp ảnh theo hướng dẫn chỉ xuất hiện trên màn hình. Người khiếm thính không thể hoàn tất cuộc gọi chỉ đọc mã bằng giọng nói. Người bị hạn chế vận động có thể gặp khó khăn với thao tác nhập sáu ô riêng lẻ trong thời gian ngắn. Người mất điện thoại có thể đồng thời mất ứng dụng tạo mã, SIM và passkey lưu trên thiết bị đó.
+For example, a blind user may be unable to complete a photo-capture step following instructions that appear only on screen. A deaf user cannot complete a phone call that reads a code only by voice. A user with motor impairments may struggle to type into six separate boxes within a short time. Someone who lost their phone may simultaneously lose their authenticator app, SIM, and passkeys stored on that device.
 
-**Phương thức xác minh thay thế** là một con đường khác, được chính sách khôi phục chấp nhận, để chứng minh quyền kiểm soát tài khoản trong tình huống phương thức ban đầu không dùng được. Con đường này phải vừa khả dụng với người dùng, vừa cung cấp đủ bằng chứng cho hành động đang yêu cầu.
+An **alternative verification method** is another path, accepted by recovery policy, to prove control over an account when the original method cannot be used. This path must be both usable by the person and provide sufficient evidence for the requested action.
 
-Mục tiêu không phải cung cấp thật nhiều nút dự phòng. Mục tiêu là tạo các đường khôi phục có thể hoàn tất, với yêu cầu bằng chứng và quyền cấp ra được thiết kế rõ ràng. Nếu một nút “Tôi không dùng được cách này” dẫn thẳng tới đặt lại MFA mà không cần bằng chứng phù hợp, nó trở thành đường chiếm đoạt tài khoản.
+The goal is not to provide as many fallback buttons as possible. The goal is to create completable recovery paths with clearly designed evidence requirements and granted permissions. If an "I cannot use this method" button leads straight to resetting MFA without appropriate evidence, it becomes an account takeover path.
 
-Sau bài này, người học cần có khả năng phân biệt thay đổi cách tương tác với thay đổi bằng chứng xác minh; chọn phương thức thay thế theo rủi ro và khả năng tiếp cận; thiết kế token, trạng thái và quyền khôi phục; xử lý xác minh có nhân viên hỗ trợ; và kiểm thử cả trải nghiệm lẫn các đường lạm dụng.
+After this lesson, learners should be able to distinguish changing interaction methods from changing verification evidence; select alternative methods based on risk and accessibility; design tokens, state, and recovery authorization; handle staff-assisted verification; and test both usability and abuse paths.
 
-## 2. Phân biệt hỗ trợ tương tác và thay thế bằng chứng
+## 2. Distinguishing interaction support from evidence substitution
 
-Hai nhu cầu thường bị gộp thành một, nhưng có tác động bảo mật khác nhau.
+Two needs are often conflated into one, yet they have different security impacts.
 
-| Nhu cầu | Ví dụ | Bằng chứng có thay đổi không? | Cách xử lý |
+| Need | Example | Does the evidence change? | How to handle |
 | --- | --- | --- | --- |
-| Thay cách nhập cùng một bằng chứng | Cho dán mã dự phòng, nhập bằng bàn phím hoặc công nghệ hỗ trợ | Không | Giữ nguyên quy tắc kiểm tra và giới hạn thử mã |
-| Thay cách trình bày | Đọc hướng dẫn bằng trình đọc màn hình, phóng to chữ | Không | Cung cấp cấu trúc nội dung và trạng thái tương đương |
-| Thay phương thức chứng minh | Dùng khóa bảo mật đã đăng ký thay vì ứng dụng tạo OTP bị mất | Có | Đánh giá phương thức mới theo chính sách và hành động |
-| Chuyển sang xử lý có hỗ trợ | Người dùng không còn phương thức tự phục vụ khả dụng | Có thể có | Mở hồ sơ xử lý, xác định bằng chứng và thẩm quyền riêng |
+| Changing how the same evidence is entered | Allowing pasting backup codes, entering via keyboard or assistive tech | No | Keep validation rules and code attempt limits unchanged |
+| Changing presentation | Reading instructions with a screen reader, enlarging text | No | Provide equivalent content structure and status |
+| Changing proof method | Using a registered security key instead of a lost OTP app | Yes | Evaluate the new method against policy and requested action |
+| Escalating to assisted processing | User has no usable self-service method left | Possibly yes | Open a case, define evidence and separate authorization |
 
-Việc cho phép dán một mã hợp lệ không làm mã đó bớt ngẫu nhiên hay mất tính dùng một lần. Ngược lại, thay mã dự phòng bằng ngày sinh là thay đổi hẳn chất lượng bằng chứng: ngày sinh có thể đã công khai hoặc bị lộ.
+Allowing a valid code to be pasted does not make that code less random or remove its single-use property. Conversely, replacing a backup code with a date of birth fundamentally changes evidence quality: a date of birth may already be public or leaked.
 
-Không nên yêu cầu người dùng khai báo chẩn đoán, xuất trình giấy chứng nhận khuyết tật hoặc giải thích tình trạng sức khỏe để được dùng một giao diện dễ tiếp cận. Những thông tin đó không chứng minh quyền sở hữu tài khoản. Đồng thời, lời khai “tôi cần hỗ trợ tiếp cận” cũng không phải căn cứ bỏ qua xác minh.
+Users should not be required to disclose diagnoses, present disability certificates, or explain medical conditions just to use an accessible interface. That information does not prove account ownership. Likewise, stating "I need accessibility support" is not grounds to skip verification.
 
-Một nguyên tắc hữu ích là: **khả năng tiếp cận quyết định cách người dùng tương tác; chính sách bằng chứng quyết định quyền hệ thống có thể cấp**.
+A useful principle is: **accessibility determines how users interact; evidence policy determines what permissions the system can grant**.
 
-## 3. Chọn phương thức dựa trên thứ người dùng thực sự còn giữ
+## 3. Choosing methods based on what the user actually still holds
 
-Không thể thiết kế phương thức thay thế chỉ bằng tên kênh “email”, “SMS” hay “hỗ trợ”. Cần xác định kênh được thiết lập lúc nào, còn đáng tin cậy không, có phụ thuộc vào yếu tố bị mất hay bị nghi xâm phạm không, và đủ cho hành động nào.
+Alternative methods cannot be designed solely around channel names like "email," "SMS," or "support." You must determine when the channel was set up, whether it remains trustworthy, whether it depends on the lost or suspected compromised factor, and what actions it suffices for.
 
-| Phương thức | Điều kiện cần xem xét | Lợi ích tiếp cận có thể có | Giới hạn bảo mật |
+| Method | Conditions to evaluate | Potential accessibility benefits | Security limitations |
 | --- | --- | --- | --- |
-| Mã khôi phục đã phát hành trước | Mã chưa dùng, còn hiệu lực và thuộc đúng tài khoản | Có thể lưu trong trình quản lý mật khẩu, cho dán và nhập bằng công nghệ hỗ trợ | Mã là bí mật mang quyền sử dụng; người đánh cắp được mã có thể sử dụng |
-| Khóa bảo mật hoặc passkey khác đã đăng ký | Người dùng còn kiểm soát authenticator phù hợp; đáp ứng yêu cầu xác minh của luồng | Có thể tránh nhập OTP hoặc nghe điện thoại | Không phải mọi thiết bị đều dễ thao tác; một số passkey có chung miền đồng bộ hoặc phụ thuộc thiết bị bị mất |
-| Email khôi phục đã xác minh trước | Hòm thư còn truy cập được, không bị nghi xâm phạm; chính sách cho phép | Hỗ trợ nhiều thiết bị và trình đọc màn hình nếu nội dung được soạn đúng | Kiểm soát email không tự động tương đương với mọi mức xác thực của tài khoản |
-| SMS hoặc cuộc gọi đã thiết lập trước | Người dùng còn kiểm soát số; rủi ro chuyển SIM, chuyển tiếp và kênh phải được đánh giá | Có thể hữu ích cho một số người không dùng ứng dụng xác thực | Không khả dụng với mọi người; email và SMS cùng nằm trên điện thoại bị mất có thể cùng thất bại |
-| Thiết bị hoặc phiên đã có | Có bằng chứng bổ sung phù hợp, phiên còn đủ độ tin cậy và chính sách cho phép | Giảm thao tác chuyển thiết bị trong một số tình huống | Cookie phiên bị đánh cắp không được trở thành cách tự động thay toàn bộ yếu tố xác thực |
-| Xác minh danh tính có hỗ trợ | Có quy trình và bằng chứng phù hợp với cách tài khoản được thiết lập, cùng cơ chế rà soát | Cho phép xử lý trường hợp không hoàn tất được tự phục vụ | Tốn thời gian, có rủi ro giả mạo và thiên lệch; không đảm bảo lúc nào cũng khôi phục được |
+| Previously issued recovery code | Code is unused, still valid, and belongs to the right account | Can be stored in a password manager, pasted, and entered with assistive tech | Code is a bearer secret; anyone who steals the code can use it |
+| Another registered security key or passkey | User still controls an appropriate authenticator; meets flow verification requirements | Can avoid typing OTPs or listening to phone calls | Not all devices are easy to operate; some passkeys share a sync domain or depend on the lost device |
+| Previously verified recovery email | Mailbox is still accessible and not suspected of compromise; permitted by policy | Supports many devices and screen readers if content is authored properly | Controlling email does not automatically equal every account authentication level |
+| Previously configured SMS or voice call | User still controls the number; SIM swap, forwarding, and channel risks must be evaluated | May help some users who do not use authenticator apps | Not usable for everyone; email and SMS on the same lost phone may fail together |
+| Existing device or session | Appropriate additional evidence exists, session remains sufficiently trusted, and policy permits | Reduces device-switching steps in some scenarios | A stolen session cookie must not become a way to automatically replace all authentication factors |
+| Assisted identity verification | Defined workflow and evidence aligned with how the account was set up, plus review controls | Allows handling cases that cannot finish via self-service | Time-consuming, carries impersonation and bias risks; cannot guarantee recovery in every case |
 
-Đây là bảng phân tích thiết kế, không phải danh sách các phương thức mà hệ thống nào cũng phải bật. Một tài khoản rủi ro thấp và một tài khoản có quyền quản trị có thể cần chính sách khác nhau. Không được mặc định rằng mọi phương thức trong bảng đều đủ để thay MFA hay chuyển quyền truy cập.
+This is a design analysis table, not a list of methods every system must enable. A low-risk account and an account with administrative privileges may require different policies. Never assume every method in the table is sufficient to replace MFA or transfer access.
 
-### 3.1. Hai kênh chưa chắc là hai nguồn bằng chứng độc lập
+### 3.1. Two channels are not necessarily two independent evidence sources
 
-Giả sử cả email khôi phục và mã SMS đều được đọc trên điện thoại vừa mất. Đối với người dùng, đó là hai mục trong giao diện nhưng không phải hai đường dự phòng thực sự khả dụng. Nếu điện thoại đã bị mở khóa bởi người khác, cả hai kênh cũng có thể cùng bị xâm phạm.
+Suppose both recovery email and SMS codes are read on the phone that was just lost. To the user, those are two items in the UI, but not two truly usable fallback paths. If the phone was unlocked by someone else, both channels may also be compromised together.
 
-Tương tự, passkey trên hai thiết bị có thể phụ thuộc cùng một tài khoản đồng bộ. Điều đó không tự làm chúng không hợp lệ, nhưng cần được xem xét khi đánh giá giả định “mất một nơi vẫn còn nơi khác”.
+Similarly, passkeys on two devices may depend on the same sync account. That does not automatically make them invalid, though it must be considered when evaluating the assumption "lose one place, still have another."
 
-Khi hướng dẫn thiết lập trước, hãy giúp người dùng hiểu sự phụ thuộc này. Ví dụ: lưu mã dự phòng ở nơi có thể truy cập độc lập với thiết bị chính, hoặc đăng ký thêm một authenticator phù hợp với khả năng sử dụng của họ.
+When guiding prior setup, help users understand this dependency. For example: store backup codes somewhere accessible independently of the primary device, or register an additional authenticator suited to their usability needs.
 
-### 3.2. Không dùng kênh mới khai báo để chứng minh chính nó
+### 3.2. Do not use a newly declared channel to prove itself
 
-Người đang yêu cầu khôi phục có thể nhập một địa chỉ email mới để nhận thông tin về hồ sơ. Việc họ nhận được thư tại địa chỉ đó chỉ chứng minh họ kiểm soát địa chỉ mới, không chứng minh tài khoản cũ thuộc về họ.
+A person requesting recovery may enter a new email address to receive updates about their case. Receiving mail at that address only proves they control the new address, not that the old account belongs to them.
 
-Vì vậy phải tách hai khái niệm:
+Therefore, two concepts must be separated:
 
-- Kênh liên lạc với người nộp yêu cầu, dùng cho trao đổi về hồ sơ theo phạm vi cho phép.
-- Kênh hoặc yếu tố đã được chấp nhận làm bằng chứng khôi phục tài khoản.
+- Communication channel with the requester, used for case correspondence within permitted scope.
+- Channel or factor already accepted as account recovery evidence.
 
-Đổi kênh khôi phục, đăng ký authenticator mới và thay MFA là các hành động nhạy cảm. Chúng cần được phép bởi kết quả xác minh thích hợp; không được tự trở thành bước “chuẩn bị” trước xác minh.
+Changing recovery channels, registering new authenticators, and replacing MFA are sensitive actions. They must be authorized by appropriate verification results; they must not become "preparation" steps prior to verification.
 
-## 4. Thiết kế bộ chọn phương thức dễ tiếp cận và kín thông tin
+## 4. Designing an accessible and discreet method selector
 
-Một màn hình có thể bắt đầu bằng yêu cầu đơn giản: “Chọn cách bạn có thể sử dụng để tiếp tục”. Tên phương thức cần rõ nghĩa, kèm mô tả ngắn về thứ cần có, chẳng hạn “Dùng mã khôi phục đã lưu” hoặc “Dùng khóa bảo mật đã đăng ký”.
+A screen can begin with a simple prompt: "Choose a way you can use to continue." Method names need clear meaning alongside a short description of what is required, such as "Use a saved recovery code" or "Use a registered security key."
 
-Các lựa chọn cần thao tác được bằng bàn phím; có tên truy cập rõ ràng; có thứ tự focus hợp lý; và không dựa riêng vào màu sắc, biểu tượng, âm thanh hay thao tác kéo thả. Tránh yêu cầu người dùng ghi nhớ một chuỗi dài từ màn hình trước khi họ có thể tiếp tục.
+Options must be keyboard-operable, have clear accessible names, follow logical focus order, and not rely solely on color, icons, sound, or drag-and-drop gestures. Avoid requiring users to memorize a long string from an earlier screen before they can continue.
 
-Tuy nhiên, bộ chọn phương thức còn có ràng buộc về bí mật tài khoản. Nếu chỉ cần nhập email bất kỳ mà hệ thống trả về “Tài khoản này có hai khóa bảo mật và số điện thoại kết thúc bằng 1234”, giao diện đã cung cấp thêm dữ liệu cho kẻ dò tài khoản.
+However, the method selector also has account secrecy constraints. If simply entering any email causes the system to return "This account has two security keys and a phone number ending in 1234," the UI has provided extra data to an account enumerator.
 
-Thiết kế nên phân biệt hai thời điểm:
+The design should distinguish two phases:
 
-1. **Trước khi có bằng chứng phù hợp:** trình bày lựa chọn chung và phản hồi trung tính theo chính sách, hạn chế tiết lộ tài khoản có tồn tại hoặc đã cấu hình yếu tố nào.
-2. **Trong một giao dịch đã được phép tiết lộ thông tin cần thiết:** có thể hiển thị thông tin che một phần để người dùng nhận diện kênh, với phạm vi tối thiểu.
+1. **Before appropriate evidence exists:** present generic options and neutral responses per policy, limiting disclosure of whether the account exists or which factors are configured.
+2. **Within a transaction authorized to disclose needed info:** partially masked details can be shown so the user recognizes the channel, kept to minimal scope.
 
-Địa chỉ đã che vẫn có thể là dữ liệu nhạy cảm. Che một phần không thay thế việc kiểm tra quyền xem. Cả nội dung phản hồi, mã lỗi, API liệt kê phương thức, hành vi chuyển trang và chênh lệch thời gian xử lý đều cần được xem xét đối với nguy cơ dò tài khoản.
+Masked addresses can still be sensitive data. Partial masking does not replace authorization checks on viewing. Response bodies, error codes, method-listing APIs, redirect behavior, and processing time differences all need review for account enumeration risk.
 
-Ví dụ thông báo cho bước yêu cầu liên kết:
+Example message for the link-request step:
 
-> Nếu thông tin phù hợp với tài khoản và phương thức khôi phục được hỗ trợ, bạn sẽ nhận được hướng dẫn. Bạn cũng có thể chọn một cách khác để tiếp tục.
+> If the information matches an account and supported recovery method, you will receive instructions. You can also choose another way to continue.
 
-Thông báo này vẫn phải được công nghệ hỗ trợ nhận biết. “Trung tính” không có nghĩa là âm thầm không báo gì, khiến người dùng không biết thao tác đã được tiếp nhận.
+This announcement must still be perceivable by assistive technologies. "Neutral" does not mean staying silent with no feedback, leaving users unsure whether their action was received.
 
-Không đưa toàn bộ chính sách bảo mật vào giao diện. Người dùng cần biết họ cần gì, thao tác tiếp theo là gì, lựa chọn nào còn có thể thử, và khi nào cần liên hệ hỗ trợ.
+Do not dump the entire security policy into the UI. Users need to know what is required, what the next step is, which options remain to try, and when to contact support.
 
-## 5. Giữ chính sách xác minh ở phía máy chủ
+## 5. Keeping verification policy on the server side
 
-Ẩn một lựa chọn trên giao diện không phải là kiểm soát quyền. Kẻ tấn công có thể gọi trực tiếp API để yêu cầu email, đổi phương thức, nộp bằng chứng hoặc hoàn tất đặt lại MFA.
+Hiding an option in the UI is not access control. An attacker can call APIs directly to request emails, switch methods, submit evidence, or complete an MFA reset.
 
-Ở mỗi thao tác nhạy cảm, máy chủ cần xác định lại ít nhất những điều sau:
+On every sensitive operation, the server must re-verify at least the following:
 
-- Giao dịch thuộc đúng tài khoản và tenant, nếu hệ thống có nhiều tenant.
-- Phương thức có đủ điều kiện trong trạng thái hiện tại và có được thiết lập hợp lệ không.
-- Bằng chứng có hợp lệ, còn hiệu lực, chưa tiêu thụ và gắn với đúng mục đích không.
-- Hành động người dùng muốn thực hiện có được phép bởi mức bằng chứng đã đạt không.
-- Có dấu hiệu làm thay đổi rủi ro hoặc yêu cầu rà soát hay không.
-- Hạn mức thử, gửi lại và tạo hồ sơ có đang cho phép tiếp tục không.
+- The transaction belongs to the right account and tenant, if the system is multi-tenant.
+- The method is eligible in the current state and is validly configured.
+- The evidence is valid, unexpired, unconsumed, and bound to the right purpose.
+- The action the user wants to perform is permitted by the evidence level achieved.
+- Whether there are signals changing risk or requiring review.
+- Whether attempt, resend, and case-creation quotas allow continuing.
 
-Người dùng có thể đổi phương thức vì không thao tác được, nhưng việc đổi đó không được xóa lịch sử thử hoặc tăng vô hạn ngân sách thử mã. Giới hạn chỉ theo IP cũng chưa đủ: nhiều người có thể dùng chung mạng, còn một kẻ tấn công có thể đổi IP.
+A user may switch methods because they cannot operate one, yet that switch must not erase attempt history or infinitely increase the code-guessing budget. Rate-limiting by IP alone is insufficient: many people can share a network, while an attacker can rotate IPs.
 
-Một hệ thống có thể kết hợp hạn mức theo tài khoản, giao dịch, loại hành động và nguồn truy cập. Cần tránh khóa tài khoản lâu dài chỉ vì người ngoài liên tục tạo yêu cầu khôi phục. Phản hồi nên giúp chủ tài khoản tìm đường tiếp tục mà không cung cấp thông tin hữu ích để dò mã.
+A system can combine quotas by account, transaction, action type, and access source. Avoid locking accounts long-term simply because outsiders repeatedly initiate recovery requests. Responses should help the account owner find a way forward without providing information useful for brute-forcing codes.
 
-Các tín hiệu như thiết bị quen thuộc hoặc vị trí quen thuộc có thể hỗ trợ đánh giá. Chúng không tự chứng minh danh tính: cookie có thể bị đánh cắp, thiết bị có thể dùng chung và địa chỉ mạng có thể thay đổi vì lý do hợp lệ.
+Signals such as a familiar device or familiar location can assist evaluation. They do not prove identity on their own: cookies can be stolen, devices can be shared, and network addresses can change for legitimate reasons.
 
-## 6. Mô hình hóa giao dịch khôi phục và quyền được cấp
+## 6. Modeling recovery transactions and granted permissions
 
-Tách việc nộp yêu cầu, xác minh bằng chứng và thay đổi thông tin xác thực giúp hệ thống tránh cấp quyền quá sớm.
+Separating request submission, evidence verification, and credential changes helps the system avoid granting permissions too early.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> AwaitingEvidence: Chọn phương thức hợp lệ
-    AwaitingEvidence --> AwaitingEvidence: Đổi cách hoặc thử lại trong hạn mức
-    AwaitingEvidence --> ReviewRequired: Cần rà soát theo chính sách
-    AwaitingEvidence --> Verified: Bằng chứng được chấp nhận
-    ReviewRequired --> Verified: Hồ sơ được duyệt đúng thẩm quyền
-    ReviewRequired --> Closed: Từ chối hoặc hủy hồ sơ
-    Verified --> Completed: Thực hiện hành động được phép một lần
-    Requested --> Closed: Hết hạn hoặc hủy
-    AwaitingEvidence --> Closed: Hết hạn hoặc hủy
-    Verified --> Closed: Quyền khôi phục hết hạn hoặc bị thu hồi
+    Requested --> AwaitingEvidence: Choose valid method
+    AwaitingEvidence --> AwaitingEvidence: Switch method or retry within quota
+    AwaitingEvidence --> ReviewRequired: Policy requires review
+    AwaitingEvidence --> Verified: Evidence accepted
+    ReviewRequired --> Verified: Case approved with proper authority
+    ReviewRequired --> Closed: Rejected or case cancelled
+    Verified --> Completed: Execute permitted action once
+    Requested --> Closed: Expired or cancelled
+    AwaitingEvidence --> Closed: Expired or cancelled
+    Verified --> Closed: Recovery grant expired or revoked
     Completed --> [*]
     Closed --> [*]
 ```
 
-`Verified` không nhất thiết đồng nghĩa với “được đăng nhập đầy đủ”. Nó có thể chỉ cho phép đặt lại mật khẩu, đăng ký một yếu tố thay thế hoặc tiếp tục một bước xác minh khác. Chính sách phải quy định rõ bằng chứng nào dẫn tới quyền nào.
+`Verified` does not necessarily mean "fully signed in." It may only authorize resetting a password, registering a replacement factor, or proceeding to another verification step. Policy must specify clearly which evidence leads to which permission.
 
-Có thể biểu diễn quyền khôi phục ngắn hạn bằng các thuộc tính khái niệm:
+Short-lived recovery authorization can be represented by conceptual attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `accountId`, `tenantId` | Chủ thể và phạm vi tài khoản được phép tác động |
-| `attemptId` | Giao dịch đã tạo ra quyền |
-| `allowedAction` | Hành động cụ thể, ví dụ `RESET_PASSWORD` hoặc `REPLACE_MFA` |
-| `evidencePolicy` | Chính sách bằng chứng đã được đáp ứng, do máy chủ xác định |
-| `expiresAt` | Thời điểm quyền hết hiệu lực |
-| `consumedAt` hoặc trạng thái tương đương | Cơ sở thực thi quyền dùng một lần |
+| `accountId`, `tenantId` | Subject and account scope permitted to be modified |
+| `attemptId` | Transaction that created the grant |
+| `allowedAction` | Specific action, e.g. `RESET_PASSWORD` or `REPLACE_MFA` |
+| `evidencePolicy` | Evidence policy satisfied, determined by the server |
+| `expiresAt` | Timestamp when the grant expires |
+| `consumedAt` or equivalent state | Basis for enforcing single-use authorization |
 
-Các thuộc tính này là mô hình thiết kế, không bắt buộc phải gửi hết xuống trình duyệt. Nếu dùng token tự chứa, chữ ký bảo vệ tính toàn vẹn nhưng không tự tạo ra tính dùng một lần. Vẫn cần cơ chế phía máy chủ để phát hiện token đã bị tiêu thụ hoặc thu hồi.
+These attributes are a design model and do not all need to be sent to the browser. If using self-contained tokens, a signature protects integrity but does not automatically create single-use behavior. A server-side mechanism is still needed to detect tokens that have been consumed or revoked.
 
-Không tin `accountId`, `allowedAction` hay mức xác minh do phía máy khách tự khai báo. Máy chủ phải lấy chúng từ trạng thái đáng tin cậy hoặc kiểm tra chúng với trạng thái đó. Một quyền dành cho đặt lại mật khẩu không được dùng để xóa MFA chỉ vì hai endpoint nhận cùng kiểu token.
+Do not trust `accountId`, `allowedAction`, or verification levels declared by the client. The server must derive them from trusted state or verify them against that state. A grant issued for resetting a password must not be usable to remove MFA simply because two endpoints accept the same token type.
 
-## 7. Token một lần, thời gian và thao tác nhập liệu
+## 7. Single-use tokens, timing, and input handling
 
-### 7.1. Thiết kế token và mã khôi phục
+### 7.1. Designing recovery tokens and codes
 
-Token khôi phục cần được tạo bằng nguồn ngẫu nhiên mật mã và có đủ độ khó đoán cho mục đích sử dụng. Không dẫn xuất token từ email, thời gian hiện tại, số thứ tự hồ sơ hoặc một mã nhận diện công khai.
+Recovery tokens must be generated from a cryptographic random source with sufficient unpredictability for their purpose. Do not derive tokens from email addresses, current time, case sequence numbers, or a public identifier.
 
-Token ngẫu nhiên có entropy cao có thể được lưu dưới dạng giá trị băm hoặc cấu trúc kiểm tra thích hợp để giảm hậu quả khi dữ liệu lưu trữ bị lộ. Mã ngắn do con người nhập có không gian giá trị nhỏ hơn nhiều: chỉ băm mã không làm mã chống được việc thử toàn bộ nếu dữ liệu bị lộ. Cần cơ chế bảo vệ bí mật phía máy chủ phù hợp, giới hạn thử, thời hạn và ràng buộc giao dịch.
+High-entropy random tokens can be stored as hashes or suitable verification structures to reduce impact if stored data is exposed. Short human-entered codes have a much smaller value space: hashing codes alone does not protect them from exhaustive guessing if stored data is leaked. Appropriate server-side secret protection, attempt limits, lifetimes, and transaction binding are required.
 
-Không ghi token, OTP, mã dự phòng, liên kết khôi phục đầy đủ hoặc nội dung giấy tờ vào log vận hành. Trang nhận liên kết cần hạn chế bên thứ ba và nguy cơ rò bí mật qua URL, lịch sử truy cập, telemetry hoặc thông tin giới thiệu trang.
+Do not write tokens, OTPs, backup codes, full recovery links, or document contents into operational logs. Pages receiving links must restrict third parties and risks of leaking secrets via URLs, browsing history, telemetry, or referrer headers.
 
-Một lượt quét liên kết tự động của hệ thống email không nên tự thực hiện thay đổi thông tin xác thực. Hành động nhạy cảm cần một bước chủ ý và kiểm tra thích hợp; liên kết có chứa bí mật không được coi như lệnh thay MFA ngay khi có yêu cầu GET.
+An automated link scan by an email system should not automatically execute credential changes. Sensitive actions require an intentional step and appropriate checks; links containing secrets must not be treated as immediate MFA-change commands upon a GET request.
 
-### 7.2. Cho phép thao tác phù hợp với công nghệ hỗ trợ
+### 7.2. Supporting assistive-technology-friendly input
 
-Đối với mã người dùng phải nhập:
+For codes the user must enter:
 
-- Cho phép dán từ trình quản lý mật khẩu hoặc nguồn lưu trữ hợp lệ.
-- Cân nhắc một ô nhập có nhãn rõ ràng thay vì nhiều ô tự nhảy focus.
-- Mô tả định dạng trước khi nhập; thông báo lỗi bằng văn bản và liên kết lỗi với ô nhập.
-- Chỉ chuẩn hóa khoảng trắng hoặc dấu phân cách theo định dạng đã định nghĩa; không tự bỏ ký tự tùy ý hoặc đổi hoa thường khi mã phân biệt chúng.
-- Không dùng bàn phím ảo bắt buộc hay thao tác chuột đặc biệt khiến công nghệ hỗ trợ không hoạt động.
+- Allow pasting from password managers or valid storage sources.
+- Consider a single clearly labeled input field rather than multiple fields that auto-jump focus.
+- Describe format before entry; announce errors in text and associate errors with the input field.
+- Only normalize whitespace or separators per a defined format; do not strip arbitrary characters or alter casing when codes are case-sensitive.
+- Do not enforce mandatory virtual keyboards or special mouse gestures that break assistive technologies.
 
-Thông báo “Mã không hợp lệ hoặc đã hết hạn” có thể vừa trung tính vừa đủ giúp người dùng biết cần thử lại hoặc xin mã mới. Không cần thông báo chi tiết rằng mã có tồn tại nhưng thuộc tài khoản khác.
+A message like "Code is invalid or has expired" can be both neutral and sufficient to let users know to try again or request a new code. There is no need to disclose details such as the code existing for a different account.
 
-### 7.3. Tách thời gian đọc hướng dẫn khỏi hiệu lực bằng chứng
+### 7.3. Separating reading time from evidence validity
 
-Một người dùng cần thêm thời gian đọc nội dung không nhất thiết cần token có hiệu lực lâu hơn. Có thể cho họ đọc hướng dẫn trước khi tạo challenge, cảnh báo trước khi hết thời gian, xin mã mới hoặc quay lại chọn phương thức khác.
+A user who needs extra time to read content does not necessarily need a longer-lived token. You can let them read instructions before generating the challenge, warn before time runs out, request a new code, or go back to choose another method.
 
-Ví dụ, một hệ thống minh họa cho mã hiệu lực năm phút. Con số này là lựa chọn sản phẩm của ví dụ, không phải giá trị mặc định bắt buộc. Khi người dùng xin mã mới, hệ thống phải áp dụng quy tắc rõ ràng cho mã cũ và ngân sách thử; gửi lại không được tự động gia hạn vô hạn hay xóa bộ đếm.
+For example, an illustrative system gives codes a five-minute lifetime. That number is a product choice in the example, not a mandatory default. When a user requests a new code, the system must apply clear rules to old codes and attempt budgets; resending must not automatically extend infinitely or reset counters.
 
-Một thiết kế có thể chỉ chấp nhận mã mới nhất của cùng challenge. Thiết kế khác có thể quản lý nhiều challenge còn hiệu lực, nhưng phải kiểm soát số lượng, thời hạn và cách tiêu thụ. Trong cả hai trường hợp, giao diện cần nói rõ mã nào nên dùng để tránh người dùng thử nhầm nhiều lần.
+One design may accept only the newest code for the same challenge. Another design may manage multiple active challenges, though it must control count, lifetime, and consumption. In both cases, the UI needs to state clearly which code to use to prevent users from repeatedly trying the wrong one.
 
-## 8. Hoàn tất khôi phục mà không tạo cửa sổ chiếm đoạt
+## 8. Completing recovery without creating a takeover window
 
-Kiểm tra mã hợp lệ rồi đánh dấu đã dùng bằng hai thao tác rời rạc có thể tạo lỗi đồng thời. Hai yêu cầu đến gần nhau đều có thể thấy token “chưa dùng” và cùng thực hiện thay đổi.
+Checking whether a code is valid and then marking it used in two separate operations can create a concurrency flaw. Two requests arriving close together could both see the token as "unused" and both apply changes.
 
-Mã giả dưới đây diễn tả ranh giới cần bảo vệ; không phải mã triển khai hoàn chỉnh:
+The pseudocode below expresses the boundary to protect; it is not complete implementation code:
 
 ```text
 completeRecovery(recoverySecret, requestedAction, replacement):
@@ -204,106 +204,106 @@ completeRecovery(recoverySecret, requestedAction, replacement):
     return nextPermittedStep()
 ```
 
-Việc tiêu thụ quyền và thay đổi trạng thái tài khoản phải có tính nguyên tử thích hợp. Khi các thành phần nằm ở nhiều dịch vụ, không thể giả định một transaction cục bộ bảo vệ tất cả. Cần thiết kế idempotency, thứ tự chuyển trạng thái và khả năng phục hồi tương ứng; đồng thời bảo đảm retry không tạo thêm thay đổi có hiệu lực.
+Grant consumption and account state changes must have appropriate atomicity. When components span multiple services, a single local transaction cannot be assumed to protect everything. Idempotency, state transition ordering, and recovery handling must be designed accordingly, ensuring retries do not produce additional effective changes.
 
-Nếu dùng phiên bản bảo mật của tài khoản để thu hồi phiên, các thành phần chấp nhận phiên phải kiểm tra hoặc thực thi phiên bản đó theo thiết kế. Chỉ tăng một con số trong cơ sở dữ liệu không tự làm access token cũ ngừng hoạt động ở mọi nơi.
+If using an account security version to revoke sessions, components accepting sessions must check or enforce that version per design. Simply incrementing a number in the database does not automatically make old access tokens stop working everywhere.
 
-Sau khôi phục, hệ thống còn phải quyết định:
+After recovery, the system must also decide:
 
-- Những phiên, refresh token, thiết bị tin cậy và quyền khôi phục nào cần bị vô hiệu hóa theo loại sự cố.
-- Yếu tố cũ nào đã bị mất hoặc nghi xâm phạm và phải được thu hồi.
-- Có cần đăng nhập lại với thông tin mới hoặc xác minh thêm trước khi thao tác nhạy cảm không.
-- Cách thông báo thay đổi tới kênh đã thiết lập, cùng đường báo cáo hành động trái phép.
+- Which sessions, refresh tokens, trusted devices, and recovery grants must be invalidated based on incident type.
+- Which old factors were lost or suspected of compromise and must be revoked.
+- Whether signing in again with new credentials or extra verification is required before sensitive actions.
+- How to notify established channels of changes, along with a path to report unauthorized actions.
 
-Nếu cho phép đăng ký authenticator mới, cần hoàn tất kiểm tra đăng ký theo giao thức của authenticator đó trước khi coi nó có thể sử dụng. Không đánh dấu thiết bị “đã xác minh” chỉ vì người dùng nhập một tên hiển thị.
+If allowing new authenticator registration, complete registration checks per that authenticator's protocol before considering it usable. Do not mark a device "verified" merely because the user entered a display name.
 
-Quyền khôi phục chưa hoàn tất không nên cho phép đổi email, xóa cảnh báo, tạo khóa API hoặc truy cập dữ liệu riêng tư ngoài phạm vi cần thiết. Điều này đặc biệt quan trọng khi đang có thời gian chờ hoặc chờ rà soát.
+Incomplete recovery grants should not allow changing email, deleting alerts, creating API keys, or accessing private data beyond necessary scope. This is especially important during wait periods or pending reviews.
 
-## 9. Thiết kế xác minh có nhân viên hỗ trợ
+## 9. Designing staff-assisted verification
 
-Hỗ trợ là phương thức thay thế hữu ích khi tự phục vụ không khả dụng, nhưng cần một quy trình riêng để tránh mỗi nhân viên tự quyết định chất lượng bằng chứng.
+Support is a useful alternative when self-service is unavailable, yet it needs its own workflow to avoid each agent deciding evidence quality ad hoc.
 
-### 9.1. Bằng chứng phải liên quan đến tài khoản
+### 9.1. Evidence must relate to the account
 
-Một tài khoản bí danh chỉ đăng ký bằng email có thể không có mối liên hệ đã xác lập với tên pháp lý trên giấy tờ. Nhận được ảnh giấy tờ từ người yêu cầu không tự tạo ra mối liên hệ đó.
+A pseudonymous account registered solely with an email may have no established link to a legal name on an ID document. Receiving a document photo from a requester does not create that link on its own.
 
-Tương tự, ngày sinh, địa chỉ, câu hỏi bí mật và các thông tin cá nhân dễ thu thập không nên được xem là bằng chứng mạnh chỉ vì người dùng trả lời chính xác. Chi tiết giao dịch có thể hỗ trợ một quy trình đã định nghĩa, nhưng cần xét khả năng thông tin bị chia sẻ, bị lộ hoặc thuộc người khác.
+Similarly, date of birth, address, security questions, and easily harvested personal details should not be treated as strong evidence simply because the requester answers correctly. Transaction details can assist a defined process, but you must consider the possibility of shared, leaked, or third-party information.
 
-Một quy trình có hỗ trợ phải quy định trước loại bằng chứng được chấp nhận, cách kiểm tra, mức quyền có thể cấp và trường hợp không thể kết luận. Không có đủ bằng chứng có thể dẫn tới việc không khôi phục được; nhân viên không được giải quyết khoảng trống đó bằng cách yêu cầu một thông tin tùy hứng.
+An assisted workflow must predefine acceptable evidence types, verification steps, grantable permission levels, and inconclusive outcomes. Insufficient evidence may result in not being able to recover the account; staff must not bridge that gap by asking for arbitrary information.
 
-### 9.2. Hỗ trợ tiếp cận trong quá trình rà soát
+### 9.2. Accessible support during review
 
-Không bắt buộc mọi hồ sơ phải qua cuộc gọi thoại hoặc video trực tiếp nếu có thể xây dựng phương thức khác đạt mục tiêu xác minh. Có thể cung cấp trao đổi văn bản, đặt lịch với thời gian phù hợp, hướng dẫn theo từng bước hoặc hỗ trợ phiên dịch theo chính sách.
+Not every case must go through live voice or video calls if alternative methods can achieve the verification goal. Text-based communication, scheduled appointments with suitable time allowances, step-by-step guidance, or interpreter support can be offered per policy.
 
-Người hỗ trợ, người phiên dịch hoặc người đi cùng có thể giúp người dùng hiểu và thao tác. Họ không tự trở thành chủ tài khoản hay người được quyền đọc dữ liệu. Nếu có cơ chế đại diện hợp pháp hoặc ủy quyền, phải áp dụng chính sách riêng cho cơ chế đó.
+Supporters, interpreters, or companions can help the user understand and operate controls. They do not automatically become account owners or authorized to read account data. If legal representation or delegation mechanisms exist, a separate policy must apply to them.
 
-Chỉ thu thập dữ liệu cần thiết qua kênh được bảo vệ, giới hạn quyền xem và thời gian lưu. Tránh đưa ảnh giấy tờ, tình trạng sức khỏe hoặc bí mật khôi phục vào hệ thống ticket chung chỉ để thuận tiện.
+Collect only necessary data over protected channels, limiting viewing permissions and retention duration. Avoid putting document photos, health conditions, or recovery secrets into general ticketing systems solely for convenience.
 
-### 9.3. Giới hạn thẩm quyền nhân viên
+### 9.3. Limits on staff authority
 
-Nhân viên không nên yêu cầu người dùng gửi mật khẩu hiện tại, mã dự phòng còn dùng được hoặc mã xác thực đang có hiệu lực vào cuộc trò chuyện. Nếu quy trình yêu cầu nhập bằng chứng bí mật, nên dùng thành phần xác minh chuyên biệt có khả năng kiểm soát việc lộ bí mật.
+Staff should not ask users to send current passwords, active backup codes, or valid verification codes into chat. If the process requires entering secret proof, use a dedicated verification component capable of controlling secret exposure.
 
-Những hồ sơ nhạy cảm có thể cần người rà soát thứ hai, thời gian chờ hoặc hạn chế tạm thời đối với hành động giá trị cao. Các biện pháp này bổ sung cho bằng chứng, không thay thế bằng chứng. Chờ lâu không làm một người yêu cầu chưa được xác minh trở thành chủ tài khoản.
+Sensitive cases may require a second reviewer, a waiting period, or temporary restrictions on high-value actions. These measures supplement evidence; they do not replace evidence. Waiting longer does not turn an unverified requester into the account owner.
 
-Nhật ký cần ghi người thực hiện, quyết định, loại bằng chứng đã kiểm tra, lý do và các thay đổi được phép, nhưng không sao chép bí mật hoặc tài liệu gốc vào log. Thông báo cho chủ tài khoản cần đủ để phát hiện hành động trái phép, không làm lộ thêm thông tin cho người đang nộp yêu cầu chưa xác minh.
+Logs should record the actor, decision, evidence types checked, rationale, and permitted changes, without copying secrets or raw documents into logs. Notifications to the account owner must suffice to detect unauthorized actions without leaking extra information to an unverified requester.
 
-## 10. Tình huống xuyên suốt: mất điện thoại, không thể nhận cuộc gọi
+## 10. End-to-end scenario: lost phone, unable to take voice calls
 
-Lan dùng một nền tảng học tập có tài khoản giảng viên. Cô bị mất điện thoại chứa ứng dụng OTP và SIM. Cô cũng không thể sử dụng cuộc gọi thoại. Trước đó, cô đã đăng ký thêm một khóa bảo mật và lưu mã dự phòng trong trình quản lý mật khẩu trên máy tính cá nhân.
+Lan uses a learning platform with an instructor account. She lost her phone containing her OTP app and SIM. She also cannot use voice calls. Previously, she registered an additional security key and saved backup codes in a password manager on her personal computer.
 
-Một luồng phù hợp có thể diễn ra như sau:
+An appropriate flow might unfold as follows:
 
-1. Lan mở trang khôi phục bằng bàn phím và công nghệ hỗ trợ. Hướng dẫn giải thích các phương thức chung, không yêu cầu khai báo tình trạng sức khỏe.
-2. Cô chọn “Dùng khóa bảo mật đã đăng ký”. Máy chủ kiểm tra bằng chứng từ khóa và chính sách cho hành động thay yếu tố bị mất; giao diện không tự quyết định cô đã đủ quyền.
-3. Nếu thao tác với khóa không khả dụng trên thiết bị hiện tại, cô quay lại chọn mã khôi phục. Việc đổi phương thức giữ nguyên giao dịch và các giới hạn phù hợp.
-4. Lan dán một mã dự phòng. Máy chủ xác minh mã thuộc đúng tài khoản, chưa dùng, còn được chấp nhận; rồi cấp quyền giới hạn để thay yếu tố bị mất theo chính sách.
-5. Cô đăng ký và hoàn tất xác minh một authenticator mới. Hệ thống thu hồi yếu tố cũ theo phạm vi sự cố, xử lý các phiên cần thu hồi và tiêu thụ quyền khôi phục.
-6. Hệ thống gửi cảnh báo về thay đổi, hướng dẫn lưu phương án dự phòng mới và đưa Lan tới bước đăng nhập hoặc bước tiếp theo được chính sách cho phép.
+1. Lan opens the recovery page using a keyboard and assistive technology. Instructions explain general methods without asking her to declare a medical condition.
+2. She selects "Use a registered security key." The server checks evidence from the key and policy for replacing the lost factor; the UI does not decide on its own that she has enough authorization.
+3. If operating the key is unavailable on the current device, she goes back and chooses recovery codes. Switching methods preserves the transaction and appropriate limits.
+4. Lan pastes a backup code. The server verifies the code belongs to the right account, is unused, and is still accepted; it then issues a limited grant to replace the lost factor per policy.
+5. She registers and completes verification for a new authenticator. The system revokes the old factor per incident scope, handles sessions requiring revocation, and consumes the recovery grant.
+6. The system sends an alert about the change, guides her to save new backup options, and takes Lan to sign in or the next policy-permitted step.
 
-Nếu Lan không còn khóa hay mã dự phòng và email cũng chỉ truy cập được trên điện thoại đã mất, giao diện cần cho phép mở hồ sơ có hỗ trợ. Hồ sơ đó không được cấp quyền quản trị chỉ vì cô cung cấp một email mới hoặc giải thích tình huống rất thuyết phục.
+If Lan no longer has a key or backup codes and her email is also accessible only on the lost phone, the UI should allow opening an assisted case. That case must not grant administrative access simply because she provides a new email or explains her situation convincingly.
 
-Nếu email khôi phục còn truy cập độc lập, máy chủ vẫn phải xác định nó đủ cho hành động nào. Có thể chính sách cho phép khôi phục một phần hoặc yêu cầu rà soát trước khi thay MFA của tài khoản giảng viên có quyền nhạy cảm. Đây là quyết định về bằng chứng và rủi ro, không phải hình phạt cho việc sử dụng một phương thức dễ tiếp cận hơn.
+If recovery email is still independently accessible, the server must still determine what actions it suffices for. Policy might allow partial recovery or require review before replacing MFA on an instructor account with sensitive privileges. This is a decision about evidence and risk, not a penalty for using a more accessible method.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design direction |
 | --- | --- | --- |
-| Chỉ cung cấp OTP thoại làm dự phòng | Người không nghe được hoặc không còn SIM bị mắc kẹt | Có các đường xác minh khác phù hợp và phương án hỗ trợ |
-| Mọi phương thức dự phòng phụ thuộc cùng thiết bị | Mất một thiết bị làm mất toàn bộ đường khôi phục | Phân tích phụ thuộc ngay khi thiết lập phương án dự phòng |
-| Nút hỗ trợ bỏ qua MFA | Kẻ tấn công dùng câu chuyện khó khăn để lấy quyền | Giữ chính sách bằng chứng tại mọi endpoint và quy trình nhân viên |
-| Cho thêm email mới trước xác minh rồi gửi quyền reset vào đó | Người nộp yêu cầu tự tạo nguồn bằng chứng | Phân biệt kênh liên lạc mới với bằng chứng đã được chấp nhận |
-| Chặn dán mã hoặc bắt tự chép nhanh | Tăng rào cản cho người dùng công nghệ hỗ trợ | Cho dán và cải thiện nhập liệu, giữ kiểm soát phía máy chủ |
-| Đổi phương thức làm mất bộ đếm thử | Có thể thử vượt hạn mức qua nhiều đường | Áp dụng ngân sách thử và đánh giá rủi ro xuyên phương thức |
-| Chỉ ẩn nút không đủ điều kiện ở giao diện | API vẫn chấp nhận phương thức trái chính sách | Xác minh điều kiện và quyền tại máy chủ |
-| Kiểm tra và tiêu thụ token tách rời | Hai yêu cầu cùng sử dụng một quyền | Đồng bộ hóa việc tiêu thụ và thay đổi trạng thái |
-| Reset xong nhưng phiên bị đánh cắp vẫn hoạt động | Kẻ xâm nhập giữ quyền truy cập | Thực thi chính sách phiên và thu hồi theo loại sự cố |
-| Thu thập giấy tờ cho mọi trường hợp | Tăng rủi ro riêng tư, vẫn có thể không liên kết được tài khoản | Thu thập có mục đích và dùng bằng chứng phù hợp mô hình tài khoản |
+| Offering only voice OTP as backup | Users who cannot hear or lost their SIM get stuck | Provide other suitable verification paths and support options |
+| All backup methods depend on the same device | Losing one device loses every recovery path | Analyze dependencies when backup options are configured |
+| Support button bypasses MFA | Attackers use hardship stories to gain access | Enforce evidence policy at every endpoint and staff workflow |
+| Letting a new email be added pre-verification then sending reset links there | Requester creates their own proof source | Separate new contact channels from accepted evidence |
+| Blocking code paste or forcing rapid manual copying | Raises barriers for assistive technology users | Allow pasting and improve input handling while keeping server controls |
+| Switching methods resets attempt counters | Attackers can guess beyond quotas across multiple paths | Apply cross-method attempt budgets and risk evaluation |
+| Only hiding ineligible buttons in the UI | APIs still accept policy-violating methods | Verify eligibility and permissions on the server |
+| Separating token check and token consumption | Two requests use one grant concurrently | Synchronize consumption and state transitions |
+| Reset finishes yet stolen sessions remain active | Intruder retains access | Enforce session policy and revoke based on incident type |
+| Collecting ID documents for every case | Increases privacy risk and may still fail to link to account | Collect purposefully and use evidence suited to the account model |
 
-## 12. Kiểm thử phương thức thay thế
+## 12. Testing alternative methods
 
-Kiểm thử cần chứng minh hai việc: người dùng hợp lệ có thể hoàn tất luồng bằng cách họ sử dụng được, và người không đủ bằng chứng không thể lấy quyền thông qua cách đó.
+Testing must demonstrate two things: legitimate users can complete the flow in a way they can use, and someone lacking sufficient evidence cannot gain access through that path.
 
-| Nhóm kiểm thử | Tình huống | Kết quả cần quan sát |
+| Test group | Scenario | Observable outcome required |
 | --- | --- | --- |
-| Bàn phím và công nghệ hỗ trợ | Chọn phương thức, nhập sai mã, đổi cách và hoàn tất chỉ bằng bàn phím | Focus hợp lý, điều khiển có tên rõ ràng, lỗi và trạng thái được nhận biết |
-| Nhập liệu | Dán mã đúng, mã có dấu phân cách được cho phép, mã sai định dạng | Mã hợp lệ được xử lý; chuẩn hóa không biến chuỗi sai thành bằng chứng khác |
-| Thời gian | Đọc hướng dẫn chậm, token hết hạn, xin mã mới | Có đường tiếp tục rõ ràng; token hết hạn bị từ chối ở máy chủ |
-| Dò tài khoản | Dùng định danh tồn tại và không tồn tại trước xác minh | Không tiết lộ trái chính sách qua API hoặc giao diện |
-| Đổi phương thức | Thử sai rồi chuyển giữa OTP, mã dự phòng và hỗ trợ | Giới hạn thử và lịch sử rủi ro không bị xóa |
-| Ràng buộc quyền | Dùng quyền đặt lại mật khẩu để gọi endpoint thay MFA | Máy chủ từ chối hành động ngoài phạm vi |
-| Ràng buộc chủ thể | Dùng token của tài khoản hoặc tenant khác | Máy chủ từ chối, không sửa trạng thái bên không liên quan |
-| Dùng lại và đồng thời | Gửi hai yêu cầu hoàn tất với cùng token | Tối đa một thay đổi có hiệu lực; retry không tạo quyền mới |
-| Phiên sau khôi phục | Sử dụng phiên cũ sau khi chính sách yêu cầu thu hồi | Các thành phần liên quan thực thi việc thu hồi theo thiết kế |
-| Hỗ trợ thủ công | Cung cấp email mới, câu chuyện khẩn cấp hoặc giấy tờ không liên kết tài khoản | Nhân viên không cấp quyền khi chưa đủ bằng chứng |
+| Keyboard and assistive tech | Choose method, enter wrong code, switch method, and complete via keyboard only | Logical focus, clearly named controls, errors and statuses perceived |
+| Input handling | Paste valid code, code with allowed separators, malformed code | Valid code processed; normalization does not turn invalid string into different evidence |
+| Timing | Read instructions slowly, token expires, request new code | Clear continuation path; expired tokens rejected by server |
+| Account enumeration | Use existing and nonexistent identifiers before verification | No policy-violating disclosure via API or UI |
+| Method switching | Fail attempts then switch among OTP, backup code, and support | Attempt limits and risk history are not cleared |
+| Scope binding | Use password reset grant to call MFA replacement endpoint | Server rejects out-of-scope action |
+| Subject binding | Use token from another account or tenant | Server rejects without modifying unrelated state |
+| Reuse and concurrency | Send two completion requests with the same token | At most one effective change; retries do not create new grants |
+| Post-recovery sessions | Use old session after policy requires revocation | Relevant components enforce revocation per design |
+| Manual support | Provide new email, urgent story, or unlinked document | Staff do not grant access without sufficient evidence |
 
-Kiểm tra tự động có thể phát hiện một số lỗi nhãn, cấu trúc hoặc trạng thái. Đánh giá thực tế với bàn phím, trình đọc màn hình và người dùng có nhu cầu khác nhau vẫn cần thiết để nhận ra những điểm gây mắc kẹt mà công cụ không phản ánh.
+Automated checks can catch some label, structure, or state bugs. Real-world evaluation with keyboards, screen readers, and users with diverse needs remains necessary to uncover sticking points tools do not reflect.
 
-Về vận hành, có thể theo dõi tỷ lệ hoàn tất, tỷ lệ đổi phương thức, thời gian xử lý hồ sơ, số lần mã hết hạn và tỷ lệ yêu cầu bị xác định là lạm dụng. Khi phân tích, cần xét khác biệt giữa nhóm phương thức và bối cảnh sử dụng; không tối ưu tỷ lệ hoàn tất bằng cách âm thầm giảm yêu cầu xác minh. Dữ liệu đo lường không cần chứa bí mật khôi phục hoặc hồ sơ sức khỏe của người dùng.
+Operationally, you can monitor completion rates, method-switching rates, case handling times, code expiration counts, and rates of requests flagged as abuse. When analyzing, account for differences across method groups and usage contexts; do not optimize completion rates by quietly lowering verification requirements. Telemetry data does not need to contain recovery secrets or user health records.
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Thiết kế hai con đường khôi phục cho một nền tảng học tập: một con đường tự phục vụ dành cho người còn mã dự phòng, và một con đường có hỗ trợ dành cho người không còn phương thức đã đăng ký nào khả dụng.
+Design two recovery paths for a learning platform: a self-service path for someone who still has backup codes, and an assisted path for someone who has no registered methods remaining.
 
-Với mỗi con đường, hãy xác định bằng chứng được kiểm tra, điều kiện phương thức đủ tư cách, hành động tối đa được cấp, cách dùng một lần, điểm hết hạn và xử lý các phiên cũ. Sau đó mô tả cách một người dùng bàn phím hoặc trình đọc màn hình hoàn tất các bước, bao gồm trường hợp nhập sai và cần đổi phương thức.
+For each path, identify the evidence checked, method eligibility conditions, maximum granted action, single-use enforcement, expiration points, and handling of old sessions. Then describe how a keyboard or screen reader user completes the steps, including entering an incorrect code and needing to switch methods.
 
-Cuối cùng, thử phản biện thiết kế bằng ba yêu cầu của người không có quyền: nhập email mới để nhận liên kết reset, đổi phương thức liên tục sau khi thử sai, và gửi đồng thời hai yêu cầu hoàn tất. Một thiết kế đạt mục tiêu phải giải thích được cả cách giúp chủ tài khoản tiếp tục lẫn lý do các yêu cầu này không tạo ra quyền trái phép.
+Finally, challenge the design with three unauthorized requests: entering a new email to receive a reset link, switching methods repeatedly after failed attempts, and sending two completion requests concurrently. A sound design must explain both how it helps the account owner proceed and why these requests do not produce unauthorized access.

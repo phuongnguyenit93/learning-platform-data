@@ -1,188 +1,188 @@
-# Certificate validation
+# Certificate Validation
 
-## 1. HTTPS cần xác minh đúng đối tác
+## 1. HTTPS requires verifying the right peer
 
-Một kết nối có mã hóa chưa đủ để chứng minh client đang trao đổi với đúng dịch vụ. Nếu client chấp nhận mọi chứng thư mà phía bên kia gửi tới, kẻ trung gian có thể cung cấp chứng thư của mình và nhận dữ liệu qua một kênh vẫn có mã hóa.
+An encrypted connection alone is insufficient to prove the client is communicating with the intended service. If the client accepts any certificate presented by the other side, an intermediary can present its own certificate and receive data over a channel that is still encrypted.
 
-Certificate validation là quá trình đánh giá chứng thư và các điều kiện tin cậy để quyết định có chấp nhận danh tính của bên kia trong kết nối hay không. Đối với HTTP client sử dụng HTTPS, cần phân biệt hai câu hỏi: chứng thư có đáp ứng chính sách tin cậy không, và danh tính được chứng thư trình bày có khớp với dịch vụ mà client định gọi không?
+Certificate validation is the process of evaluating a certificate and trust conditions to decide whether to accept the other party's identity in a connection. For HTTP clients using HTTPS, two questions must be separated: does the certificate satisfy trust policy, and does the identity presented by the certificate match the service the client intends to call?
 
-Trong module yêu cầu bảo mật, mục tiêu là chuyển câu “dùng HTTPS” thành nghĩa vụ có thể kiểm chứng: client nào xác minh, dùng nguồn tin cậy nào, tên nào được dùng để đối chiếu, xử lý lỗi ra sao và bằng chứng nào chứng minh các trường hợp sai bị từ chối.
+In the security requirements module, the goal is to translate "use HTTPS" into verifiable obligations: which client verifies, which trust source is used, which name is matched against, how errors are handled, and what evidence proves invalid cases are rejected.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt xác minh chứng thư, xác minh hostname và thiết lập kênh TLS.
-- Xác định reference identity, trust anchor và các ranh giới kết nối trong kiến trúc HTTP.
-- Đặc tả hành vi với chứng thư sai tên, hết hạn, không được tin cậy hoặc có trạng thái thu hồi không đáp ứng chính sách.
-- Tránh các cách khắc phục sự cố bằng cách vô hiệu hóa kiểm tra.
-- Xây dựng tiêu chí nghiệm thu, kế hoạch thay chứng thư và quy trình phục hồi an toàn.
+- Distinguish certificate validation, hostname verification, and TLS channel establishment.
+- Identify reference identity, trust anchors, and connection boundaries in HTTP architecture.
+- Specify behavior for certificates with wrong names, expired validity, untrusted chains, or non-compliant revocation status.
+- Avoid troubleshooting methods that disable checks.
+- Build acceptance criteria, certificate replacement plans, and safe recovery procedures.
 
-## 2. Mô hình đe dọa và tài sản cần bảo vệ
+## 2. Threat model and assets to protect
 
-Giả sử dịch vụ học tập gọi API thông báo để gửi thông tin đăng ký khóa học. Request chứa credential của dịch vụ và dữ liệu người học. Dịch vụ gọi qua HTTPS nhưng cấu hình client chấp nhận mọi chứng thư vì môi trường thử nghiệm từng dùng CA riêng.
+Suppose the learning service calls the notification API to send course enrollment information. The request contains service credentials and learner data. The service calls over HTTPS, but client configuration accepts all certificates because the test environment previously used a private CA.
 
-Khi cấu hình đó đi vào môi trường vận hành, người kiểm soát một điểm trên đường mạng hoặc một đích bị chuyển hướng có thể trình bày chứng thư không hợp lệ mà client vẫn tiếp tục. Tài sản bị đe dọa gồm credential, dữ liệu cá nhân, tính toàn vẹn của phản hồi và các hành động client thực hiện dựa trên phản hồi đó.
+When that configuration enters operations, an actor controlling a point on the network path or a redirected target can present an invalid certificate and the client will still proceed. Threatened assets include credentials, personal data, response integrity, and actions the client executes based on that response.
 
-Các tình huống cần đưa vào mô hình gồm:
+Scenarios that must be included in the model:
 
-- Chứng thư có chuỗi tin cậy hợp lệ nhưng cấp cho một tên dịch vụ khác.
-- Chứng thư đúng tên nhưng không dẫn đến trust anchor được client chấp thuận.
-- Chứng thư hoặc điều kiện chứng thực không còn hợp lệ theo thời gian và chính sách.
-- Proxy hoặc service mesh tạo thêm một chặng TLS mà không có chủ sở hữu kiểm tra rõ ràng.
-- Client thay đổi đích sau redirect hoặc failover nhưng dùng lại giả định tin cậy của đích trước.
-- Một bản sửa vận hành bật chế độ bỏ kiểm tra rồi không được gỡ bỏ.
+- A certificate with a valid trust chain but issued for a different service name.
+- A certificate with the right name but not chaining to a client-approved trust anchor.
+- A certificate or authentication conditions no longer valid by time and policy.
+- A proxy or service mesh adding another TLS hop without a clear verification owner.
+- A client changing targets after redirect or failover while reusing trust assumptions from the previous target.
+- An operational hotfix enabling skip-verification mode that is never removed.
 
-Xác minh chứng thư bảo vệ danh tính của đầu nối TLS trong mô hình đã chọn. Nó không chứng minh ứng dụng phía bên kia không có lỗ hổng, nội dung trả về đúng nghiệp vụ hoặc người gọi có quyền thực hiện mọi chức năng.
+Certificate validation protects the identity of the TLS endpoint in the chosen model. It does not prove the application on the other side has no vulnerabilities, that returned content is business-valid, or that the caller is authorized to perform every action.
 
-## 3. Chuỗi tin cậy và danh tính endpoint là hai lớp khác nhau
+## 3. Trust chain and endpoint identity are two separate layers
 
-### 3.1. Chuỗi chứng thư
+### 3.1. Certificate chain
 
-Một mô hình đơn giản gồm chứng thư dịch vụ, một hoặc nhiều chứng thư CA trung gian và trust anchor đã được client cấu hình tin cậy. Việc server gửi kèm một chứng thư tự ký không khiến nó tự trở thành trust anchor.
+A simple model includes the service certificate, one or more intermediate CA certificates, and a trust anchor configured as trusted by the client. The server sending along a self-signed certificate does not automatically make it a trust anchor.
 
-Theo mô hình PKIX, việc đánh giá đường chứng thực không chỉ là đọc tên issuer. Nó bao gồm chữ ký, thời hạn, ràng buộc và mục đích sử dụng phù hợp; trust anchor là đầu vào của chính sách tin cậy. [RFC 5280 về chứng thư và kiểm tra đường chứng thực](https://www.rfc-editor.org/rfc/rfc5280.html).
+Under the PKIX model, evaluating a certification path is not merely reading the issuer name. It includes signatures, validity periods, constraints, and appropriate key usages; the trust anchor is an input to trust policy. [RFC 5280 on certificates and certification path validation](https://www.rfc-editor.org/rfc/rfc5280.html).
 
-Không nên tự thay validator bằng vài phép so sánh `issuer == subject` hoặc một kiểm tra `notAfter`. Đặc tả yêu cầu kết quả đúng theo chính sách; cơ chế thực hiện nên là thành phần xác minh chuẩn của nền tảng được cấu hình và kiểm thử phù hợp.
+Do not replace the validator with a few `issuer == subject` comparisons or a single `notAfter` check. Specify the required policy outcome; the execution mechanism should be the platform's standard verification component properly configured and tested.
 
-### 3.2. Danh tính dịch vụ mà client dự định gọi
+### 3.2. Service identity the client intends to call
 
-Client phải có một reference identity: danh tính dịch vụ mà ứng dụng định kết nối. Với HTTPS thông thường, điểm bắt đầu là host của URL đích đã được ứng dụng chấp thuận, không phải tên mà chứng thư tự khai rồi yêu cầu client tin theo.
+The client must have a reference identity: the service identity the application intends to connect to. With standard HTTPS, the starting point is the host of the target URL approved by the application, not a name the certificate self-declares and asks the client to trust.
 
-RFC 9525 quy định đối chiếu DNS qua SAN `dNSName`, không dùng Common Name làm danh tính thay thế; IP dùng SAN `iPAddress`. Wildcard chỉ là toàn bộ nhãn trái nhất và khớp một nhãn. Ví dụ `*.learning.example` khớp `api.learning.example`, không khớp `learning.example` hay `a.api.learning.example`. [RFC 9525, quy tắc xác minh danh tính dịch vụ](https://www.rfc-editor.org/rfc/rfc9525.html#section-6).
+RFC 9525 specifies matching DNS via SAN `dNSName`, not using Common Name as a fallback identity; IP uses SAN `iPAddress`. Wildcards are restricted to the entire leftmost label and match a single label. For example, `*.learning.example` matches `api.learning.example`, not `learning.example` or `a.api.learning.example`. [RFC 9525, service identity verification rules](https://www.rfc-editor.org/rfc/rfc9525.html#section-6).
 
-Một hệ thống có yêu cầu chặt hơn có thể hạn chế wildcard hoặc yêu cầu tập tên rất cụ thể. Đây là lựa chọn chính sách của hệ thống, cần được nêu rõ và kiểm thử, không suy ra từ việc chứng thư đã được CA cấp.
+A system with stricter requirements may restrict wildcards or require a very specific set of names. This is a system policy choice, which must be explicitly stated and tested, not inferred from the fact that a CA issued the certificate.
 
-### 3.3. Kết hợp hai quyết định
+### 3.3. Combining the two decisions
 
-| Chuỗi tin cậy | Danh tính endpoint | Quyết định theo chính sách HTTPS minh họa |
+| Trust chain | Endpoint identity | Decision under illustrative HTTPS policy |
 | --- | --- | --- |
-| Đạt | Khớp | Tiếp tục các kiểm tra còn lại và handshake |
-| Đạt | Không khớp | Từ chối |
-| Không đạt | Khớp | Từ chối |
-| Không xác minh được | Chưa xác định | Không coi là kết nối đã được xác thực |
+| Valid | Matches | Proceed with remaining checks and handshake |
+| Valid | Mismatch | Reject |
+| Invalid | Matches | Reject |
+| Unverifiable | Undetermined | Do not treat as an authenticated connection |
 
-Không được cho phép một điều kiện bù trừ điều kiện kia. “Chứng thư do CA nổi tiếng cấp” không sửa được lỗi sai endpoint. “Tên trông đúng” không sửa được lỗi không có nguồn tin cậy phù hợp.
+One condition must not compensate for the other. "Certificate issued by a well-known CA" does not fix a wrong-endpoint error. "Name looks right" does not fix the lack of an appropriate trust source.
 
-## 4. Xác định danh tính tham chiếu đúng từ đầu
+## 4. Determining the right reference identity from the start
 
-### 4.1. URL, DNS, SNI và HTTP Host có vai trò khác nhau
+### 4.1. URL, DNS, SNI, and HTTP Host have different roles
 
-Ứng dụng có thể định gọi `https://api.learning.example`. DNS giúp tìm địa chỉ để kết nối; SNI hỗ trợ server chọn cấu hình hoặc chứng thư cho tên dịch vụ; HTTP Host hoặc authority tham gia định tuyến ở lớp HTTP. Không thành phần nào trong số này tự thay thế quyết định xác minh danh tính của chứng thư.
+An application may intend to call `https://api.learning.example`. DNS helps find the address to connect to; SNI helps the server select a configuration or certificate for the service name; HTTP Host or authority participates in routing at the HTTP layer. None of these components on their own replace the certificate identity verification decision.
 
-SNI truyền tên dịch vụ trong bước thiết lập TLS để server có thể chọn dịch vụ phù hợp. Nó không phải kết quả xác minh rằng server đáng tin cậy. [RFC 6066, Server Name Indication](https://www.rfc-editor.org/rfc/rfc6066.html#section-3).
+SNI conveys the service name during TLS setup so the server can choose the appropriate service. It is not a verification result proving the server is trustworthy. [RFC 6066, Server Name Indication](https://www.rfc-editor.org/rfc/rfc6066.html#section-3).
 
-Không đổi reference identity thành một tên tùy ý lấy từ chứng thư chỉ để làm phép đối chiếu thành công. Cũng không sửa HTTP Host rồi coi rằng hostname verification đã được thay đổi đúng; lớp HTTP và lớp xác thực TLS cần được thiết kế nhất quán.
+Do not change the reference identity to an arbitrary name taken from the certificate just to make the match succeed. Nor should you modify HTTP Host and assume hostname verification has been properly updated; the HTTP layer and TLS authentication layer need consistent design.
 
-### 4.2. Gọi bằng địa chỉ IP
+### 4.2. Calling by IP address
 
-Nếu chức năng được cấu hình gọi một IP thay vì DNS name, yêu cầu cấp và chấp nhận chứng thư phải phù hợp với danh tính IP đó. Không nên sửa bằng cách tắt hostname verification chỉ vì chứng thư hiện có được cấp cho một DNS name.
+If a feature is configured to call an IP instead of a DNS name, certificate issuance and acceptance requirements must match that IP identity. Do not fix this by disabling hostname verification simply because the existing certificate was issued for a DNS name.
 
-Một lựa chọn khác là cấu hình ứng dụng dùng tên dịch vụ ổn định, đồng thời để hạ tầng giải quyết việc tên đó đi tới địa chỉ nào. Quyết định này cần phù hợp với routing, SNI, failover và kiểm soát đích được phép của hệ thống.
+Another option is configuring the application to use a stable service name while letting infrastructure resolve where that name routes. This decision must align with routing, SNI, failover, and the system's allowed-destination controls.
 
-### 4.3. Redirect và failover
+### 4.3. Redirects and failover
 
-Một phản hồi redirect có thể đưa client tới một authority khác. Chứng thư hợp lệ của đích ban đầu không chứng minh đích mới được phép. Mỗi kết nối mới phải đáp ứng chính sách xác minh của nó; việc đích đó có được phép gọi hay nhận credential là một quyết định bổ sung.
+A redirect response can send the client to a different authority. A valid certificate on the initial target does not prove the new target is allowed. Each new connection must satisfy its verification policy; whether that target is authorized to be called or receive credentials is an additional decision.
 
-Yêu cầu cho client tích hợp có thể chọn không tự theo redirect, hoặc chỉ theo trong một phạm vi đích đã định nghĩa. Không tự chuyển từ HTTPS sang HTTP để tiếp tục nghiệp vụ khi có lỗi xác minh.
+Requirements for integration clients may choose not to follow redirects automatically, or only follow within a defined target scope. Do not automatically switch from HTTPS to HTTP to continue business logic upon a verification error.
 
-Failover cũng cần được thiết kế trước: endpoint dự phòng có danh tính, trust policy và quyền nhận dữ liệu nào? Không lấy một địa chỉ dự phòng ngoài danh mục chỉ vì endpoint chính đang gặp lỗi chứng thư.
+Failover must also be designed upfront: what identity, trust policy, and data-receiving permissions does the backup endpoint have? Do not pick an uncatalogued backup address just because the primary endpoint is experiencing a certificate error.
 
-## 5. Chính sách tin cậy phải có nguồn và phạm vi
+## 5. Trust policy must have a source and scope
 
-### 5.1. Public CA và private CA
+### 5.1. Public CA and private CA
 
-Một HTTP client gọi dịch vụ Internet có thể dùng nguồn trust anchor được nền tảng quản lý theo chính sách của tổ chức. Client gọi dịch vụ nội bộ có thể cần một tập CA riêng. Cả hai đều cần nguồn cấp phát đáng tin cậy và quy trình thay đổi.
+An HTTP client calling Internet services can use a platform-managed trust anchor source per organizational policy. Clients calling internal services may need a separate CA set. Both require a trustworthy provisioning source and a change process.
 
-Không tải trust anchor từ chính kết nối chưa được xác minh rồi tự thêm vào để kết nối thành công. Quy trình thiết lập niềm tin ban đầu phải có kênh quản trị hoặc cơ chế xác thực phù hợp.
+Do not fetch a trust anchor from the unverified connection itself and automatically add it to make the connection succeed. Initial trust establishment must use an administrative channel or appropriate authentication mechanism.
 
-Private CA không có nghĩa không cần kiểm tra tên, thời hạn hoặc mục đích. “Nội bộ” mô tả môi trường; nó không tự chứng minh bất kỳ chứng thư nào trong mạng đều có quyền đại diện mọi dịch vụ.
+Private CA does not mean skipping checks for name, validity period, or purpose. "Internal" describes the environment; it does not prove that any certificate inside the network has the right to represent every service.
 
-### 5.2. Truststore và keystore không cùng mục đích
+### 5.2. Truststore and keystore do not share the same purpose
 
-Trong ngữ cảnh cấu hình Java, trust material dùng để quyết định tin đối tác; key material dùng khi một bên phải trình bày danh tính và chứng minh quyền sử dụng khóa riêng tương ứng. Một định dạng tệp có thể chứa nhiều loại entry, nhưng vai trò của dữ liệu trong cấu hình vẫn cần phân biệt.
+In Java configuration context, trust material is used to decide whether to trust a peer; key material is used when a side must present an identity and prove possession of the corresponding private key. One file format can contain multiple entry types, but the roles of the data in configuration must still be separated.
 
-Yêu cầu nên chỉ rõ thành phần nào nạp trust material, ai được thay đổi, áp dụng cho client nào và cách triển khai tới các instance. Không thay truststore toàn tiến trình để sửa một tích hợp mà không đánh giá các kết nối khác bị ảnh hưởng.
+Requirements should specify which component loads trust material, who is allowed to modify it, which clients it applies to, and how it is deployed across instances. Do not replace the process-wide truststore to fix one integration without evaluating other affected connections.
 
-### 5.3. Giới hạn phạm vi tin cậy
+### 5.3. Limiting trust scope
 
-Thêm một CA có thể mở rộng tập chứng thư mà client chấp nhận. Vì vậy, thay đổi truststore là thay đổi chính sách bảo mật, không chỉ là thao tác sao chép tệp.
+Adding a CA expands the set of certificates a client accepts. Therefore, changing a truststore is a security policy change, not merely a file copy operation.
 
-Nếu một tích hợp chỉ cần tin một PKI nội bộ cụ thể, có thể cấp cấu hình client riêng thay vì đưa mọi CA phát triển vào nguồn tin cậy dùng chung. Phạm vi lựa chọn tùy kiến trúc, nhưng phải có owner và bằng chứng rằng nó không mở rộng ngoài chủ đích.
+If an integration only needs to trust one specific internal PKI, a dedicated client configuration can be provisioned rather than putting all development CAs into the shared trust source. Scoping choices depend on architecture, but must have an owner and evidence that they do not broaden trust unintentionally.
 
-### 5.4. Môi trường phát triển và thử nghiệm
+### 5.4. Development and testing environments
 
-Môi trường thử nghiệm có thể dùng CA thử nghiệm và chứng thư được cấp đúng tên trong môi trường đó. Cách này giữ cơ chế xác minh hoạt động, giúp phát hiện lỗi cấu hình trước khi triển khai.
+Testing environments can use a test CA and certificates issued for the exact names in that environment. This keeps verification mechanisms active and helps detect configuration errors before deployment.
 
-Không nên dùng “trust all trong dev” làm con đường cấu hình duy nhất. Nếu cơ chế production khác hoàn toàn môi trường thử nghiệm, bằng chứng từ test có thể không phản ánh hành vi thực của client khi triển khai.
+Do not use "trust all in dev" as the sole configuration path. If the production mechanism differs completely from the test environment, test evidence may not reflect actual client behavior once deployed.
 
-## 6. Thời gian, thu hồi và khả năng xác minh
+## 6. Time, revocation, and verifiability
 
-### 6.1. Thời gian là đầu vào bảo mật
+### 6.1. Time is a security input
 
-Chứng thư có khoảng thời gian hiệu lực; client cần nguồn thời gian đủ tin cậy cho chính sách của mình. Đồng hồ lệch có thể làm chứng thư hợp lệ bị từ chối hoặc làm một trạng thái thời gian không đúng được chấp nhận.
+Certificates have a validity period; clients need a sufficiently reliable time source for their policy. Clock skew can cause valid certificates to be rejected or an invalid temporal state to be accepted.
 
-Yêu cầu vận hành cần xác định cách đồng bộ, phát hiện sai lệch và xử lý lỗi thời gian. Không sửa sự cố đồng hồ bằng cách vô hiệu hóa kiểm tra hiệu lực chứng thư.
+Operational requirements must define synchronization, drift detection, and time error handling. Do not fix clock incidents by disabling certificate validity checks.
 
-Các ngưỡng cảnh báo sắp hết hạn là lựa chọn vận hành. Nên chọn chúng dựa trên thời gian cấp lại, triển khai và rollback, không dựa trên một con số mặc định chưa có owner.
+Upcoming expiration alert thresholds are an operational choice. They should be chosen based on re-issuance, deployment, and rollback times, not an arbitrary default number with no owner.
 
-### 6.2. Thu hồi không được suy ra từ một handshake thành công
+### 6.2. Revocation cannot be inferred from a successful handshake
 
-OCSP là cơ chế hỏi trạng thái chứng thư, có các kết quả như `good`, `revoked` và `unknown`; nó có quy tắc riêng về nguồn trả lời và thời gian của thông tin trạng thái. `unknown` không có nghĩa chứng thư đã được xác nhận không bị thu hồi. [RFC 6960 về OCSP](https://www.rfc-editor.org/rfc/rfc6960.html).
+OCSP is a mechanism for querying certificate status, returning results such as `good`, `revoked`, and `unknown`; it has specific rules regarding responder source and status freshness. `unknown` does not mean the certificate is confirmed unrevoked. [RFC 6960 on OCSP](https://www.rfc-editor.org/rfc/rfc6960.html).
 
-Hệ thống cần chọn chính sách thu hồi phù hợp với client và PKI thực tế: cơ chế nào được sử dụng, độ mới tối đa, timeout, cache và hành vi khi không có thông tin đáp ứng yêu cầu. Không viết “có OCSP” mà không biết client có yêu cầu, kiểm tra và xử lý kết quả theo chính sách hay không.
+Systems need a revocation policy matching actual clients and PKI: which mechanism is used, maximum freshness, timeout, caching, and behavior when qualifying information is unavailable. Do not write "has OCSP" without knowing whether the client requests, checks, and handles results per policy.
 
-### 6.3. Hard fail và soft fail phải được quyết định có chủ đích
+### 6.3. Hard fail and soft fail must be decided intentionally
 
-Nếu chính sách yêu cầu không tiếp tục khi không xác minh được trạng thái thu hồi, cần tính tới tính sẵn sàng của nguồn trạng thái và hành vi khi mạng gián đoạn. Nếu chấp nhận một số trường hợp không có thông tin mới, phải nêu rõ điều kiện và phần rủi ro còn lại.
+If policy requires halting when revocation status cannot be verified, availability of the status source and behavior during network disruption must be factored in. If certain cases without fresh information are accepted, the conditions and remaining risk must be explicitly stated.
 
-Không đồng nhất soft fail vì không liên lạc được nguồn trạng thái với việc chấp nhận một kết quả đã xác minh là bị thu hồi. Đây là hai tình huống khác nhau và cần các ca nghiệm thu riêng.
+Do not equate soft fail due to an unreachable status source with accepting a result verified as revoked. These are two different scenarios requiring separate acceptance test cases.
 
-### 6.4. Cache, kết nối tái sử dụng và thời điểm thay đổi chính sách
+### 6.4. Caching, connection reuse, and policy change timing
 
-Không nên giả định mọi HTTP request đều thực hiện một lần xác minh chứng thư hoàn toàn mới. Client có thể dùng pool kết nối hoặc tái sử dụng trạng thái TLS theo thiết kế.
+Do not assume every HTTP request performs a brand new certificate verification. Clients may use connection pools or TLS session resumption by design.
 
-Nếu yêu cầu thu hồi, thay truststore hoặc đổi chính sách phải có hiệu lực trong một khoảng thời gian cụ thể, cần xác định cách xử lý kết nối đang mở, session, cache và các instance chưa cập nhật. Việc thay một tệp cấu hình chưa tự chứng minh mọi kết nối hiện có đã được đánh giá lại.
+If revocations, truststore changes, or policy updates must take effect within a specific timeframe, how open connections, sessions, caches, and un-updated instances are handled must be defined. Updating a configuration file does not prove existing connections have been re-evaluated.
 
-## 7. Kiến trúc nhiều chặng phải chỉ rõ ai xác minh ai
+## 7. Multi-hop architectures must specify who verifies whom
 
-### 7.1. TLS termination tạo ra ranh giới mới
+### 7.1. TLS termination creates a new boundary
 
-Một trang có HTTPS ở trình duyệt không chứng minh mọi chặng từ edge tới backend hoặc từ backend tới dịch vụ tích hợp đều được xác thực. Nếu TLS kết thúc ở một thành phần trung gian, kết nối kế tiếp là một quan hệ tin cậy riêng.
+Having HTTPS in the browser does not prove every hop from edge to backend or from backend to integrated services is authenticated. If TLS terminates at an intermediate component, the subsequent connection is a separate trust relationship.
 
-| Chặng minh họa | Bên thực hiện xác minh đối tác | Danh tính đích cần xác định | Nguồn tin cậy cần quản lý |
+| Illustrative hop | Peer verifier | Target identity to identify | Trust source to manage |
 | --- | --- | --- | --- |
-| Trình duyệt tới edge | Trình duyệt | Tên website người dùng truy cập | Chính sách trust của môi trường trình duyệt |
-| Edge tới dịch vụ học tập bằng TLS | HTTP client tại edge | Tên dịch vụ backend đã cấu hình | Trust policy cho kết nối backend |
-| Dịch vụ học tập tới API thông báo | HTTP client của dịch vụ học tập | Endpoint tích hợp đã chấp thuận | Trust policy của client tích hợp |
+| Browser to edge | Browser | Website name user accesses | Browser environment trust policy |
+| Edge to learning service over TLS | HTTP client at edge | Configured backend service name | Trust policy for backend connection |
+| Learning service to notification API | Learning service HTTP client | Approved integration endpoint | Integration client trust policy |
 
-Nếu một chặng không dùng TLS theo quyết định kiến trúc, phải mô tả ranh giới bảo vệ và rủi ro của chặng đó riêng. Không gắn nhãn “end-to-end HTTPS” cho toàn luồng chỉ dựa vào chứng thư ở edge.
+If a hop does not use TLS by architectural decision, its protection boundary and risks must be documented separately. Do not attach the "end-to-end HTTPS" label to the whole flow based solely on the edge certificate.
 
-### 7.2. TLS inspection và proxy doanh nghiệp
+### 7.2. TLS inspection and enterprise proxies
 
-Một proxy có thể kết thúc TLS rồi trình bày chứng thư do PKI của tổ chức cấp. Khi client tin PKI đó, đối tác được xác thực trực tiếp trên chặng client là proxy theo mô hình triển khai, không phải một kênh không bị chấm dứt tới server gốc.
+A proxy may terminate TLS and present a certificate issued by the organization's PKI. When the client trusts that PKI, the peer directly authenticated on the client hop is the proxy per the deployment model, not an unterminated channel to the origin server.
 
-Nếu tổ chức sử dụng mô hình này, cần đặc tả rõ phạm vi, loại dữ liệu được phép đi qua, quyền của proxy và cách proxy xác minh upstream. Không thêm CA của một công cụ chặn bắt vào mọi môi trường chỉ để một phiên chẩn đoán hoạt động.
+If an organization uses this model, scope, allowed data types, proxy permissions, and how the proxy verifies upstream must be explicitly specified. Do not add an interception tool's CA to all environments just to make a diagnostic session work.
 
-### 7.3. mTLS vẫn cần phân quyền ứng dụng
+### 7.3. mTLS still requires application authorization
 
-Trong mTLS, server còn xác minh chứng thư của client theo chính sách danh tính client. Quy tắc ánh xạ danh tính và quyền của client cần được định nghĩa riêng; không lấy nguyên quy tắc so hostname của server để áp dụng tùy tiện cho mọi chứng thư client.
+In mTLS, the server also verifies the client's certificate against client identity policy. Rules mapping client identity and permissions must be defined separately; do not copy server hostname matching rules indiscriminately for all client certificates.
 
-Một client có chứng thư hợp lệ không mặc nhiên được phép gọi mọi chức năng. Sau xác thực kênh và danh tính, ứng dụng vẫn cần phân quyền chức năng, đối tượng và phạm vi nghiệp vụ.
+A client with a valid certificate is not implicitly permitted to invoke every function. After channel and identity authentication, the application still needs function, object, and business scope authorization.
 
-### 7.4. Certificate pinning là một quyết định bổ sung
+### 7.4. Certificate pinning is an additional decision
 
-Nếu mô hình đe dọa yêu cầu giới hạn thêm tập khóa hoặc chứng thư được chấp nhận, có thể đánh giá pinning. Cần nêu rõ pin gì, áp dụng cho đích nào, cơ chế phân phối, backup, thay khóa và phục hồi khi lệch cấu hình.
+If the threat model requires further restricting the set of accepted keys or certificates, pinning can be evaluated. What is pinned, which targets it applies to, distribution mechanisms, backups, key rotation, and recovery from configuration drift must be clearly stated.
 
-Không thêm một phép so fingerprint rồi bỏ toàn bộ kiểm tra chuỗi và danh tính mà không có mô hình tin cậy tương đương đã được xác định. Cũng không tự học pin từ kết nối đầu tiên chưa được xác minh nếu hợp đồng không cho phép kiểu thiết lập niềm tin đó.
+Do not add a fingerprint comparison and skip all chain and identity checks without an explicitly defined equivalent trust model. Nor should you auto-learn a pin from the first unverified connection if the contract does not permit trust-on-first-use establishment.
 
-Một pin quá cứng và thiếu quy trình thay đổi có thể làm gián đoạn dịch vụ. Yêu cầu bảo mật phải bao gồm cả vòng đời, không chỉ điều kiện so khớp ở thời điểm viết mã.
+An overly rigid pin lacking a change process can cause service outages. Security requirements must cover the full lifecycle, not just matching conditions at coding time.
 
-## 8. Ví dụ với Java HTTP client
+## 8. Java HTTP client examples
 
-### 8.1. Dùng cơ chế nền tảng, giữ kiểm tra danh tính
+### 8.1. Use platform mechanisms, retain identity checks
 
-Java `HttpClient.Builder` cho phép cấu hình `SSLContext`, tham số TLS và chính sách redirect. Khi không cung cấp context riêng, client dùng default context. Đây là các điểm cấu hình cần kiểm soát trong thiết kế client. [Java HttpClient.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
+Java `HttpClient.Builder` allows configuring `SSLContext`, TLS parameters, and redirect policies. When no custom context is provided, the client uses the default context. These are configuration points to control in client design. [Java HttpClient.Builder](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import java.net.URI;
@@ -219,17 +219,17 @@ public final class NotificationHealthClient {
 }
 ```
 
-Địa chỉ trong ví dụ là tên minh họa, không phải dịch vụ cần gọi thật. Các timeout là giá trị ví dụ, cần thay bằng ngân sách thời gian của sản phẩm. Đoạn mã không cấu hình đầy đủ chính sách thu hồi, private CA, thuật toán hoặc vòng đời kết nối.
+The address in the example is an illustrative name, not a real service to call. Timeouts are example values and must be replaced with the product's time budget. The snippet does not fully configure revocation policies, private CAs, algorithms, or connection lifecycles.
 
-`setEndpointIdentificationAlgorithm` chọn cơ chế xác minh endpoint trong handshake khi thuật toán được đặt phù hợp. Nó không phải nơi nạp trust anchor. [Java SSLParameters, endpoint identification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLParameters.html#setEndpointIdentificationAlgorithm(java.lang.String)).
+`setEndpointIdentificationAlgorithm` selects the endpoint verification mechanism during handshake when the algorithm is set appropriately. It is not where trust anchors are loaded. [Java SSLParameters, endpoint identification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLParameters.html#setEndpointIdentificationAlgorithm(java.lang.String)).
 
-Không suy ra ví dụ này tự chứng minh mọi điều kiện của profile chứng thư đã chọn. Nếu yêu cầu SAN-only hoặc chính sách thu hồi chặt hơn hành vi của runtime, phải xác minh hỗ trợ của đúng phiên bản và provider, cấu hình cơ chế phù hợp và có ca nghiệm thu riêng. Tên thuật toán `HTTPS` không phải lời cam kết tự động về mọi phiên bản tiêu chuẩn danh tính dịch vụ.
+Do not infer that this example automatically proves all conditions of the chosen certificate profile. If SAN-only or stricter revocation policies than runtime behavior are required, support in the exact version and provider must be verified, appropriate mechanisms configured, and dedicated acceptance cases written. The algorithm name `HTTPS` is not an automatic guarantee of every service identity standard revision.
 
-### 8.2. Raw TLS socket cần chú ý riêng
+### 8.2. Raw TLS sockets require special attention
 
-Tài liệu JSSE phân biệt rõ việc dùng `SSLSocket` hoặc `SSLEngine` trực tiếp: các lớp này không tự bảo đảm tên host khớp thông tin danh tính nếu ứng dụng không bật hoặc thực hiện endpoint identification phù hợp. [Hướng dẫn JSSE về kiểm tra endpoint](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html).
+JSSE documentation clearly distinguishes using `SSLSocket` or `SSLEngine` directly: these classes do not automatically guarantee the hostname matches identity information unless the application enables or performs appropriate endpoint identification. [JSSE guide on endpoint identification](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html).
 
-Ví dụ một phần cấu hình, với `socket` đã được tạo đúng đích từ context đã quản lý:
+Partial configuration example, with `socket` already created for the right target from a managed context:
 
 ```java
 SSLParameters parameters = socket.getSSLParameters();
@@ -238,226 +238,226 @@ socket.setSSLParameters(parameters);
 socket.startHandshake();
 ```
 
-Đây không phải một HTTP client hoàn chỉnh. Khi chức năng là HTTP, nên chọn client HTTP phù hợp để không tự triển khai thêm parsing, redirect và các quy tắc giao thức không cần thiết.
+This is not a complete HTTP client. When the function is HTTP, an appropriate HTTP client should be chosen instead of re-implementing parsing, redirects, and protocol rules unnecessarily.
 
-### 8.3. Private CA phải được cấp qua trust material phù hợp
+### 8.3. Private CAs must be provisioned via appropriate trust material
 
-Nếu API nội bộ dùng private CA, hướng thiết kế là chuẩn bị trust material đúng nguồn, tạo context có trust manager chuẩn theo chính sách và gắn nó vào client cần sử dụng. Không thay trust manager bằng một callback luôn chấp nhận chứng thư.
+If an internal API uses a private CA, the design approach is preparing properly sourced trust material, creating a context with a standard trust manager per policy, and attaching it to the client that needs it. Do not replace the trust manager with a callback that always accepts certificates.
 
-Việc nạp trust material cần có lỗi khởi động hoặc lỗi cấu hình rõ ràng khi thiếu, sai định dạng hoặc sai nguồn. Không bắt lỗi nạp truststore rồi lùi về chế độ bỏ kiểm tra.
+Loading trust material must produce clear startup or configuration errors when missing, malformed, or improperly sourced. Do not catch truststore loading errors and fall back to skip-verification mode.
 
-Trong cùng tiến trình có nhiều tích hợp, cần tránh thay cấu hình mặc định toàn cục ngoài chủ đích. Một cấu hình client riêng giúp thể hiện phạm vi, nhưng vẫn cần kiểm soát cách client đó được cấp phát và dùng lại.
+Within the same process having multiple integrations, avoid unintentionally changing global defaults. A dedicated client configuration helps express scope, but how that client is instantiated and reused still needs control.
 
-## 9. Đặc tả yêu cầu bảo mật có thể kiểm chứng
+## 9. Specifying verifiable security requirements
 
-### 9.1. Viết rõ chủ thể, đích và điều kiện
+### 9.1. Explicitly state subject, target, and conditions
 
-Yêu cầu yếu:
+Weak requirement:
 
-> Mọi API phải dùng SSL và certificate hợp lệ.
+> Every API must use SSL and a valid certificate.
 
-Câu này không xác định ai kiểm tra, tin CA nào, so tên gì, chặng kết nối nào được bao phủ hoặc xử lý ra sao khi cơ chế kiểm tra không đưa ra kết quả.
+This sentence does not specify who verifies, which CAs are trusted, which name is matched, which connection segments are covered, or how failures are handled when the checking mechanism yields no result.
 
-Yêu cầu rõ hơn:
+Clearer requirement:
 
-> HTTP client của dịch vụ học tập chỉ được gửi credential và dữ liệu nghiệp vụ tới endpoint thông báo sau khi xác minh thành công danh tính TLS theo profile đã chọn. Profile phải xác định reference identity, nguồn trust anchor, điều kiện hiệu lực, chính sách thu hồi và ràng buộc của nền tảng. Mọi lỗi không đáp ứng profile phải ngăn gửi request nghiệp vụ tới đối tác chưa được xác thực; không tự tắt kiểm tra hoặc chuyển sang HTTP.
+> The learning service's HTTP client must only send credentials and business data to the notification endpoint after successfully verifying TLS identity according to the chosen profile. The profile must define the reference identity, trust anchor source, validity conditions, revocation policy, and platform constraints. Any failure to meet the profile must prevent sending business requests to the unauthenticated peer; checks must not be automatically disabled or switched to HTTP.
 
-Để yêu cầu có thể thực thi, profile phải là cấu hình và tiêu chí có owner, không phải một tên gọi trống.
+For a requirement to be executable, the profile must be an owned configuration and set of criteria, not an empty label.
 
-### 9.2. Bộ yêu cầu minh họa
+### 9.2. Illustrative requirement set
 
-| Mã | Yêu cầu | Bằng chứng dự kiến |
+| ID | Requirement | Expected evidence |
 | --- | --- | --- |
-| CV-01 | Mỗi kết nối HTTP outbound có dữ liệu thuộc phạm vi phải có owner, đích được phép và profile xác minh | Danh mục client, endpoint và cấu hình |
-| CV-02 | Reference identity phải đến từ đích đã được chấp thuận, không tự suy từ chứng thư do peer gửi | Kiểm thử sai danh tính và cấu hình đích |
-| CV-03 | Client phải thực thi xác minh chuỗi và danh tính bằng cơ chế chuẩn đáp ứng profile | Ca chứng thư không tin cậy và sai endpoint |
-| CV-04 | Trust material phải có nguồn quản trị đã xác minh, phạm vi và quy trình thay đổi | Hồ sơ phân phối, quyền thay đổi và readback cấu hình |
-| CV-05 | Không có đường fallback bỏ kiểm tra hoặc chuyển sang HTTP khi xác minh thất bại | Kiểm thử lỗi và kiểm tra nhánh xử lý |
-| CV-06 | Hành vi thu hồi, timeout và độ mới phải được định nghĩa; kết quả bị thu hồi không được coi là đạt | Ca revoked, unknown, dữ liệu cũ và nguồn trạng thái không sẵn sàng |
-| CV-07 | Redirect và failover phải tuân thủ chính sách đích và xác minh trên từng kết nối mới | Ca đổi authority và endpoint dự phòng |
-| CV-08 | Thay trust policy phải có giới hạn hiệu lực được công bố cho instance, pool và trạng thái TLS | Kiểm thử cập nhật và thời gian hội tụ |
-| CV-09 | Thay chứng thư hoặc CA phải có kế hoạch triển khai và rollback vẫn giữ kiểm tra | Diễn tập rotation với client thực |
-| CV-10 | Lỗi xác minh phải quan sát được mà không ghi bí mật hoặc dữ liệu không cần thiết | Schema log, metric và kiểm tra quyền truy cập |
-| CV-11 | Mỗi chặng TLS qua proxy, edge hoặc mesh phải có trách nhiệm xác minh rõ | Bản đồ kết nối và bằng chứng từng chặng |
-| CV-12 | Khi cần trạng thái thu hồi từ mạng, hoạt động truy vấn phải có giới hạn tài nguyên và đích phù hợp | Cấu hình egress, timeout và thử nghiệm lỗi trong môi trường kiểm soát |
+| CV-01 | Every outbound HTTP connection with in-scope data must have an owner, allowed target, and verification profile | Client, endpoint, and configuration catalog |
+| CV-02 | Reference identity must come from an approved target, not inferred from the certificate sent by the peer | Wrong-identity tests and target configuration |
+| CV-03 | Client must enforce chain and identity verification using a standard profile-compliant mechanism | Untrusted certificate and wrong-endpoint cases |
+| CV-04 | Trust material must have a verified governance source, scope, and change process | Distribution records, change permissions, and configuration readback |
+| CV-05 | No fallback path disables checks or switches to HTTP on verification failure | Failure testing and error-branch inspection |
+| CV-06 | Revocation behavior, timeout, and freshness must be defined; revoked results must not pass | Revoked, unknown, stale data, and unavailable status source cases |
+| CV-07 | Redirects and failover must follow target policy and verify on each new connection | Authority change and backup endpoint cases |
+| CV-08 | Trust policy updates must have published effective bounds across instances, pools, and TLS state | Update tests and convergence timing |
+| CV-09 | Certificate or CA rotation must have rollout and rollback plans preserving verification | Rotation drills with real clients |
+| CV-10 | Verification errors must be observable without logging secrets or unnecessary data | Log schema, metrics, and access control checks |
+| CV-11 | Every TLS hop through proxies, edge, or mesh must have clear verification responsibility | Connection map and per-hop evidence |
+| CV-12 | When network revocation status is needed, queries must have bounded resources and appropriate targets | Egress config, timeouts, and controlled failure tests |
 
-Các mã trên chỉ minh họa cách tổ chức đặc tả. Profile, giới hạn thời gian và độ bao phủ cần được xác định cho hệ thống thực tế.
+These IDs only illustrate how to structure a specification. Profiles, time limits, and coverage must be defined for the actual system.
 
-### 9.3. Truy vết từ tài sản tới bằng chứng
+### 9.3. Traceability from asset to evidence
 
 ```text
-Tài sản: credential tích hợp và dữ liệu người học
+Asset: integration credentials and learner data
     ↓
-Mối đe dọa: client gửi request tới peer có chứng thư sai danh tính
+Threat: client sends request to peer with wrong-identity certificate
     ↓
-Yêu cầu: CV-02, CV-03 và CV-05
+Requirements: CV-02, CV-03, and CV-05
     ↓
-Thiết kế: client quản lý tập trung theo profile; không override bỏ kiểm tra
+Design: centrally managed client per profile; no skip-check override
     ↓
-Bằng chứng: peer có chuỗi được tin nhưng sai endpoint bị từ chối;
-không nhận được credential hoặc HTTP body nghiệp vụ
+Evidence: peer with trusted chain but wrong endpoint is rejected;
+no credentials or business HTTP body received
 ```
 
-Một ca chứng thư sai tên đặc biệt hữu ích vì nó tách hostname verification khỏi việc tin CA. Nếu test chỉ dùng một chứng thư tự ký không tin cậy, client có thể thất bại ở bước chuỗi mà chưa chứng minh đã kiểm tra danh tính đích.
+A wrong-name certificate case is particularly useful because it separates hostname verification from trusting a CA. If tests only use an untrusted self-signed certificate, the client might fail at the chain step without proving it checked the target identity.
 
-## 10. Tiêu chí nghiệm thu và dữ liệu thử
+## 10. Acceptance criteria and test data
 
-Phần này mô tả bằng chứng cần có khi triển khai yêu cầu, không tuyên bố một hệ thống đã được kiểm thử chỉ vì tài liệu có danh sách ca thử.
+This section describes evidence needed when implementing requirements, not a claim that a system has already been tested just because the document lists test cases.
 
-### 10.1. Dùng client thật trong môi trường kiểm soát
+### 10.1. Use real clients in a controlled environment
 
-Cần thực hiện bằng HTTP client và cấu hình gần với triển khai thực: runtime, provider, truststore, proxy, container và cơ chế nạp cấu hình tương ứng.
+Testing must use an HTTP client and configuration close to actual deployment: corresponding runtime, provider, truststore, proxy, container, and configuration loading mechanism.
 
-Một công cụ dòng lệnh xác minh thành công không chứng minh ứng dụng Java dùng cùng truststore hoặc cùng chính sách. Ngược lại, một trình duyệt tin CA nội bộ không chứng minh một JVM trong container cũng tin CA đó.
+A command-line tool verifying successfully does not prove the Java application uses the same truststore or policy. Conversely, a browser trusting an internal CA does not prove a JVM in a container trusts that CA.
 
-Tạo dữ liệu thử có chủ đích: CA thử nghiệm, chứng thư đúng tên, sai tên, hết hạn hoặc các tình huống chính sách khác. Không sử dụng credential thật và không can thiệp hạ tầng ngoài phạm vi thử nghiệm.
+Purposefully create test data: test CAs, certificates with matching names, mismatched names, expired dates, or other policy scenarios. Do not use real credentials and do not interfere with infrastructure outside test scope.
 
-### 10.2. Ma trận trường hợp
+### 10.2. Case matrix
 
-| Trường hợp | Thiết lập | Kết quả theo profile minh họa |
+| Case | Setup | Result under illustrative profile |
 | --- | --- | --- |
-| Hợp lệ | Endpoint và dữ liệu chứng thực đáp ứng toàn bộ profile | Cho phép request nghiệp vụ |
-| Sai endpoint | Chuỗi được tin nhưng chứng thư không đại diện đích | Từ chối, không gửi credential hoặc body nghiệp vụ |
-| Không có nguồn tin cậy | Đúng tên nhưng không tới trust anchor được chấp thuận | Từ chối |
-| Hết hạn hoặc chưa có hiệu lực | Thời gian thử được kiểm soát và điều kiện tương ứng | Không chấp nhận ngoài profile |
-| Thiếu thành phần xây dựng đường | Không có đường chứng thực hợp lệ trong môi trường thử cô lập | Từ chối thay vì bỏ kiểm tra |
-| Mục đích hoặc ràng buộc không phù hợp | Chứng thư được tạo để vi phạm điều kiện profile | Từ chối theo cơ chế xác minh |
-| SAN-only | Chỉ có Common Name phù hợp nhưng không đạt yêu cầu SAN của profile | Không dùng fallback ngoài chính sách đã chọn |
-| Wildcard ngoài phạm vi | Tên đích không thuộc tập được profile cho phép | Từ chối |
-| Thu hồi | Nguồn trạng thái được xác minh báo bị thu hồi | Không chấp nhận chứng thư đó |
-| Không có thông tin trạng thái đạt yêu cầu | Timeout, unknown hoặc thông tin quá cũ | Thực hiện đúng chính sách đã công bố |
-| Redirect | Đích mới không được chấp thuận hoặc không đạt profile | Không gửi dữ liệu tới đích trái chính sách |
-| Rotation | Chứng thư hoặc CA mới được triển khai theo kế hoạch | Client tiếp tục xác minh đúng; không cần trust-all |
-| Lỗi nạp trust material | Thiếu hoặc sai cấu hình | Báo lỗi và không fallback sang bỏ kiểm tra |
-| Nhiều instance | Một số instance còn cấu hình cũ | Phát hiện và xử lý trong giới hạn hội tụ đã chọn |
+| Valid | Endpoint and authentication data meet full profile | Business request permitted |
+| Wrong endpoint | Trusted chain but certificate does not represent target | Reject, send no credentials or business body |
+| Untrusted source | Right name but does not chain to approved trust anchor | Reject |
+| Expired or not yet valid | Controlled test time and corresponding condition | Do not accept outside profile |
+| Missing path-building component | No valid certification path in isolated test environment | Reject rather than skipping checks |
+| Inappropriate usage or constraints | Certificate created to violate profile conditions | Reject per verification mechanism |
+| SAN-only | Only matching Common Name, failing profile SAN requirement | Do not fall back outside chosen policy |
+| Out-of-scope wildcard | Target name outside profile-allowed set | Reject |
+| Revoked | Verified status source reports revoked | Do not accept that certificate |
+| Qualifying status unavailable | Timeout, unknown, or overly stale info | Execute published policy properly |
+| Redirect | New target unapproved or non-compliant with profile | Do not send data to out-of-policy target |
+| Rotation | New certificate or CA deployed per plan | Client continues verifying properly; no trust-all needed |
+| Trust material load error | Missing or malformed config | Report error and do not fall back to skip checks |
+| Multiple instances | Some instances still have old configuration | Detect and remediate within chosen convergence bounds |
 
-Test thiếu intermediate cần kiểm soát các nguồn bổ sung hoặc cache của validator. Nếu client đã có intermediate cần thiết, việc server không gửi nó chưa chắc tạo ra tình huống không xây được đường. Cần thiết lập test đúng thuộc tính đang kiểm chứng.
+Missing-intermediate tests need to control auxiliary sources or validator caches. If the client already has the required intermediate, the server omitting it may not produce a path-building failure. Tests must be set up for the exact property being verified.
 
-### 10.3. Kiểm tra không gửi dữ liệu trước khi đạt điều kiện
+### 10.3. Verify no data is sent before conditions are met
 
-Không chỉ quan sát exception ở client. Peer thử nghiệm phải được quan sát để xác nhận nó không nhận HTTP request nghiệp vụ có credential hoặc body thuộc phạm vi khi xác minh thất bại.
+Do not only observe exceptions on the client. The test peer must be observed to confirm it receives no business HTTP requests carrying credentials or in-scope bodies when verification fails.
 
-Bằng chứng này không yêu cầu không có byte mạng nào. Việc thiết lập TCP và trao đổi TLS có thể đã xảy ra. Điều cần chứng minh là dữ liệu ứng dụng thuộc phạm vi không được chuyển tới peer chưa đáp ứng điều kiện xác thực đã định nghĩa.
+This evidence does not require zero network bytes. TCP establishment and TLS exchange may have occurred. What must be proven is that in-scope application data is not transmitted to a peer that has not satisfied defined authentication conditions.
 
-Nếu sản phẩm dùng các cơ chế tiếp tục phiên hoặc tối ưu gửi dữ liệu đặc biệt, cần đưa chúng vào mô hình riêng. Một ca kết nối mới không tự chứng minh mọi đường tái sử dụng trạng thái đều tuân thủ cùng thời điểm áp dụng chính sách.
+If the product uses session resumption or special data-sending optimizations, incorporate them into a separate model. A fresh connection case does not automatically prove all state-reuse paths follow the same policy effective timing.
 
-### 10.4. Kiểm tra các nhánh xử lý lỗi
+### 10.4. Check error-handling branches
 
-Cần đi tới nhánh timeout, lỗi đọc truststore, lỗi nguồn trạng thái và lỗi handshake. Xác nhận rằng các nhánh này không tạo một client khác có cấu hình nới lỏng để retry.
+Timeout, truststore read error, status source error, and handshake error branches must be exercised. Confirm these branches do not instantiate another client with relaxed configuration to retry.
 
-Retry có thể hữu ích với lỗi tạm thời theo chính sách, nhưng không sửa được chứng thư sai danh tính. Vòng retry cần giới hạn và giữ cùng yêu cầu xác minh; không tăng mức chấp nhận mỗi lần thất bại.
+Retries may help transient errors per policy, but cannot fix a wrong-identity certificate. Retry loops need limits and must retain the same verification requirements; do not relax acceptance on each failure.
 
-### 10.5. Những bằng chứng chưa đủ
+### 10.5. Insufficient evidence
 
-- URL bắt đầu bằng `https://` chưa chứng minh client có xác minh đúng.
-- Handshake hoàn tất chưa chứng minh đáp ứng mọi điều kiện profile bổ sung.
-- Có truststore chưa chứng minh đúng truststore đã được nạp bởi client đang chạy.
-- Một endpoint hợp lệ hoạt động chưa chứng minh endpoint sai bị từ chối.
-- Kiểm tra bằng công cụ khác chưa chứng minh hành vi của runtime ứng dụng.
-- Một chứng thư mới đã cài ở server chưa chứng minh mọi instance client kết nối được.
+- A URL starting with `https://` does not prove the client verifies properly.
+- A completed handshake does not prove all additional profile conditions are met.
+- Having a truststore does not prove the exact truststore is loaded by the running client.
+- One valid endpoint working does not prove invalid endpoints are rejected.
+- Checking with another tool does not prove application runtime behavior.
+- A new certificate installed on the server does not prove all client instances can connect.
 
-Bằng chứng nên ghi reference identity, phiên bản cấu hình, runtime/provider, tập trust material, proxy liên quan và trạng thái kết nối mới hay tái sử dụng. Không cần ghi bí mật để có khả năng truy vết.
+Evidence should record reference identity, configuration version, runtime/provider, trust material set, involved proxies, and whether connections are fresh or reused. Secrets need not be logged for traceability.
 
-## 11. Vận hành và vòng đời chứng thư
+## 11. Operations and certificate lifecycle
 
-### 11.1. Kiểm kê từ phía consumer
+### 11.1. Inventory from the consumer side
 
-Một dịch vụ có thể dùng client trong nhiều thư viện: gọi API, tải tài liệu, gửi webhook, health check hoặc tác vụ nền. Chỉ kiểm kê chứng thư ở ingress không bao phủ các kết nối outbound.
+A service may use clients across multiple libraries: calling APIs, downloading documents, sending webhooks, health checks, or background jobs. Inventorying certificates only at ingress fails to cover outbound connections.
 
-Mỗi consumer cần owner, endpoint, nguồn trust và profile. Nếu một thư viện tự tạo client khác, phải đưa hành vi đó vào danh mục và bằng chứng nghiệm thu.
+Each consumer needs an owner, endpoint, trust source, and profile. If a library creates its own separate client, that behavior must enter the catalog and acceptance evidence.
 
-### 11.2. Chuẩn bị thay chứng thư và CA
+### 11.2. Preparing certificate and CA rotation
 
-Một kế hoạch rotation có thể gồm:
+A rotation plan may include:
 
-1. Kiểm tra tên và mục đích của chứng thư mới so với các consumer thật.
-2. Xác nhận trust material cần thiết đã có hoặc được phân phối an toàn.
-3. Thử nghiệm trên các runtime và tuyến proxy đang hỗ trợ.
-4. Triển khai theo phạm vi có kiểm soát, quan sát lỗi handshake và lỗi nghiệp vụ.
-5. Hoàn tất chuyển đổi, xử lý pool hoặc trạng thái cũ theo chính sách.
-6. Thu hồi hoặc gỡ cấu hình cũ khi không còn cần, theo vòng đời đã phê duyệt.
+1. Check names and purposes of the new certificate against real consumers.
+2. Confirm required trust material is present or securely distributed.
+3. Test on supported runtimes and proxy paths.
+4. Roll out in controlled scope, monitoring handshake and business errors.
+5. Complete cutover, handling old pools or state per policy.
+6. Revoke or remove old configuration when no longer needed, per approved lifecycle.
 
-Khoảng chồng lấn giữa cấu hình cũ và mới phải có mục đích và thời hạn. Rollback không được hiểu là bật trust-all hoặc chấp nhận mọi hostname.
+Overlap windows between old and new configurations must have purpose and expiration. Rollback must not mean enabling trust-all or accepting any hostname.
 
-### 11.3. Quan sát lỗi mà không làm lộ bí mật
+### 11.3. Observing errors without exposing secrets
 
-Log có thể ghi client, endpoint được rút gọn theo chính sách, loại lỗi xác minh, phiên bản trust policy và correlation ID. Những trường chứng thư phục vụ chẩn đoán cần được giới hạn theo độ nhạy, vì tên nội bộ hoặc danh tính cũng có thể là dữ liệu không nên phát tán.
+Logs may record the client, policy-redacted endpoint, verification error type, trust policy version, and correlation ID. Certificate fields used for diagnostics must be restricted by sensitivity, as internal names or identities may also be data not meant for broad distribution.
 
-Không ghi private key, token, mật khẩu truststore hoặc toàn bộ payload nghiệp vụ chỉ để giải thích một lỗi TLS. Quyền xem log và thời hạn lưu cần được quản lý.
+Do not log private keys, tokens, truststore passwords, or full business payloads just to explain a TLS error. Log access rights and retention periods must be managed.
 
-### 11.4. Xử lý sự cố
+### 11.4. Incident handling
 
-Khi kết nối thất bại, điều tra theo thứ tự có bằng chứng: đích cấu hình, danh tính tham chiếu, thời gian, trust material thực tế, chuỗi được trình bày, profile runtime và tuyến proxy.
+When connections fail, investigate in evidence-based order: configured target, reference identity, time, actual trust material, presented chain, runtime profile, and proxy path.
 
-Nếu phát hiện chứng thư hoặc CA bị ảnh hưởng, cần đánh giá những consumer tin nó và thời điểm chính sách mới có hiệu lực. Không giới hạn xử lý ở server cấp chứng thư mà bỏ các client, pool và cấu hình phân phối.
+If a compromised certificate or CA is discovered, evaluate consumers trusting it and when the new policy takes effect. Do not limit remediation to the certificate-issuing server while overlooking clients, pools, and distribution configs.
 
-Khả năng tiếp tục nghiệp vụ nên dựa vào endpoint dự phòng đã được chấp thuận hoặc hàng đợi có chính sách, thay vì hạ mức xác thực của kết nối đang lỗi.
+Business continuity should rely on approved backup endpoints or policy-compliant queues, rather than downgrading authentication on the failing connection.
 
-## 12. Các sai lầm cần nhận diện
+## 12. Mistakes to recognize
 
-### 12.1. Trust manager luôn chấp nhận
+### 12.1. Always-accept trust manager
 
-Callback trả thành công với mọi chuỗi làm mất quyết định tin cậy mà ứng dụng cần. Nó không phải giải pháp dài hạn cho private CA hoặc lỗi triển khai.
+A callback returning success for every chain eliminates the trust decision the application needs. It is not a long-term solution for private CAs or deployment errors.
 
-### 12.2. Hostname verifier luôn trả true
+### 12.2. Hostname verifier always returning true
 
-Cách này cho phép chứng thư không đại diện endpoint vẫn được chấp nhận nếu các lớp khác cho phép. Nó làm mất ranh giới giữa tin một CA và xác nhận đúng dịch vụ.
+This allows a certificate not representing the endpoint to still be accepted if other layers permit. It erases the boundary between trusting a CA and confirming the right service.
 
-### 12.3. Tự sửa tên đích để khớp chứng thư nhận được
+### 12.3. Adjusting target name to match the received certificate
 
-Nếu client dùng dữ liệu do peer chưa được xác minh cung cấp để chọn reference identity, phép kiểm tra có thể trở thành tự xác nhận. Đích phải đến từ ý định và cấu hình được chấp thuận của ứng dụng.
+If the client uses data supplied by an unverified peer to pick the reference identity, the check can become self-validating. Targets must come from application intent and approved configuration.
 
-### 12.4. Import mọi chứng thư gặp lỗi
+### 12.4. Importing every certificate that fails
 
-Không phải lỗi nào cũng do thiếu CA, và không phải mọi chứng thư thu thập được đều nên được tin. Cần xác định nguồn gốc và vai trò trước khi thay trust policy.
+Not every error is caused by a missing CA, and not every collected certificate should be trusted. Origin and role must be determined before modifying trust policy.
 
-### 12.5. Kiểm tra ngày hết hạn là đủ
+### 12.5. Checking expiration date alone is sufficient
 
-Một chứng thư còn hạn vẫn có thể sai danh tính, sai ràng buộc hoặc không được tin. Cần cơ chế xác minh đầy đủ theo profile, không một kiểm tra đơn lẻ thay toàn bộ chính sách.
+An unexpired certificate can still have the wrong identity, wrong constraints, or be untrusted. A full profile-compliant verification mechanism is needed; no single check replaces the entire policy.
 
-### 12.6. Mọi lỗi đều xử lý bằng retry
+### 12.6. Handling every error with retries
 
-Sai tên hoặc sai nguồn tin cậy không tự biến mất sau nhiều lần thử. Retry không giới hạn còn có thể gây tải và che khuất sự cố cấu hình. Hành vi lỗi cần phân loại và có giới hạn.
+Wrong names or wrong trust sources do not disappear after multiple attempts. Unbounded retries can also add load and mask configuration incidents. Error behaviors must be categorized and bounded.
 
-## 13. Mẫu đặc tả cho một HTTP client tích hợp
+## 13. Sample specification for an integration HTTP client
 
 ```text
 ID: SEC-HTTP-NOTIFICATION-CERTIFICATE-VALIDATION
 
-Tài sản:
-Credential tích hợp, dữ liệu người học và tính toàn vẹn của phản hồi.
+Assets:
+Integration credentials, learner data, and response integrity.
 
-Phạm vi:
-Mọi lời gọi HTTPS của client thông báo, gồm tác vụ nền, health check,
-redirect hoặc failover được sản phẩm cho phép.
+Scope:
+All HTTPS calls of the notification client, including background jobs,
+health checks, redirects, or failover permitted by the product.
 
-Danh tính và nguồn tin cậy:
-Endpoint lấy từ cấu hình đã chấp thuận. Reference identity được xác định
-trước khi nhận chứng thư. Trust material có nguồn quản trị đã xác minh
-và chỉ áp dụng trong phạm vi client được giao.
+Identity and trust source:
+Endpoints come from approved configuration. Reference identity is
+determined before receiving a certificate. Trust material has a
+verified governance source and applies only within the assigned client scope.
 
-Điều kiện chấp nhận:
-Chuỗi và danh tính đáp ứng profile đã chọn, gồm điều kiện hiệu lực,
-ràng buộc sử dụng, thuật toán và chính sách thu hồi tương ứng.
-Các điều kiện bổ sung như SAN-only phải được thực thi và kiểm thử rõ.
+Acceptance conditions:
+Chain and identity meet the chosen profile, including validity conditions,
+usage constraints, algorithms, and corresponding revocation policy.
+Additional conditions such as SAN-only must be enforced and explicitly tested.
 
-Hành vi lỗi:
-Không gửi credential hoặc HTTP body nghiệp vụ tới peer không đạt.
-Không tắt kiểm tra, không đổi reference identity theo chứng thư nhận được,
-không chuyển sang HTTP và không fallback sang client nới lỏng.
+Failure behavior:
+Do not send credentials or business HTTP bodies to non-compliant peers.
+Do not disable checks, change reference identity based on received certificates,
+switch to HTTP, or fall back to a relaxed client.
 
-Thay đổi và thời gian hiệu lực:
-Quy định cách cập nhật trust material, xử lý pool/session và các instance.
-Có ngưỡng cảnh báo, kế hoạch rotation và rollback vẫn giữ xác minh.
+Changes and effective timing:
+Define how trust material updates, pools/sessions, and instances are handled.
+Have alert thresholds, rotation plans, and rollbacks that retain verification.
 
-Bằng chứng nghiệm thu:
-Client thật chấp nhận chứng thư đạt profile; từ chối sai endpoint,
-không tin cậy và các trường hợp vi phạm profile. Kiểm tra nhánh lỗi,
-dữ liệu ứng dụng không bị gửi, redirect, rotation và cập nhật cấu hình.
+Acceptance evidence:
+Real client accepts profile-compliant certificates; rejects wrong endpoints,
+untrusted chains, and profile violations. Test error branches, confirm no
+application data sent, redirects, rotation, and configuration updates.
 
-Chủ sở hữu:
-Nhóm tích hợp quản lý client và endpoint; nhóm nền tảng quản lý cơ chế
-và trust material; nhóm vận hành quản lý triển khai, cảnh báo và phục hồi.
+Owners:
+Integration team manages client and endpoints; platform team manages
+mechanism and trust material; operations team manages rollout, alerts, and recovery.
 ```
 
-Certificate validation giúp ràng buộc một kênh được mã hóa với đúng danh tính mà ứng dụng dự định tin cậy. Một yêu cầu có thể kiểm chứng phải nêu rõ nguồn niềm tin, reference identity, profile chấp nhận, thời điểm áp dụng và hành vi khi lỗi; đồng thời giữ được các bảo đảm đó qua proxy, thay chứng thư và sự cố vận hành.
+Certificate validation binds an encrypted channel to the exact identity the application intends to trust. A testable requirement must clearly state the trust source, reference identity, acceptance profile, enforcement timing, and failure behavior; while preserving those assurances across proxies, certificate rotations, and operational incidents.

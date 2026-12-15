@@ -1,44 +1,44 @@
 # Deletion completion rate
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Định nghĩa **Deletion completion rate** (tỷ lệ yêu cầu xóa được hoàn tất) bằng **đơn vị đếm, tập yêu cầu đủ điều kiện, phạm vi target, tiêu chí xác minh và mốc thời gian**; không nhầm số request, job và số bản sao.
-- Phân biệt **request received, validated, eligible, scheduled, dispatched, acknowledged, executed, verified, partially completed, legally held, exception, unknown, failed và closed-with-scope**.
-- Xây metric contract cho các phép đo **end-to-end verified deletion rate**, **on-time completion**, **active-serving suppression**, **per-target verification**, **backup pending**, **processor acknowledgment** và **coverage**.
-- Thiết lập **denominator ổn định theo cohort** và timestamp cutoff; phân biệt yêu cầu đến hạn, mới nhận, bị hold được áp đúng quy tắc, bị từ chối hợp lệ và trùng lặp.
-- Vẽ **lineage/copy graph** bao gồm database, object versions, logs, caches, CDN, search/analytics, RAG/AI artifacts, queues/DLQ/CDC, snapshots, backup/DR, dev/test và processor/subprocessor.
-- Đặt **completion criteria và evidence methods** theo từng target mà không khẳng định physical overwrite hoặc model unlearning khi không có bằng chứng.
-- Tính tỷ lệ, thời gian hoàn tất, độ trễ, p50/p95, backlog, failure/reopen và **UNKNOWN/PENDING** với mẫu số, độ phủ và cảnh báo rõ ràng.
-- Thiết kế **event/state model, YAML contract, JSON Schema, SQL/PostgreSQL và Python aggregation/tests**, có xử lý dedup, time-valid joins, out-of-order events, retries, tombstones và restore gate.
-- Kiểm soát **retention, purpose, legal hold, statutory obligations, processor contracts, data-subject rights và khả năng phục hồi** theo chính sách/luật áp dụng.
-- Triển khai dashboard, audit metadata-only, cảnh báo, synthetic canary, fault injection, test matrix và một case study có dữ liệu số nhất quán.
-- Tách **kết quả đã được xác minh trong phạm vi** với **những bản sao/hệ nhận không thể kiểm trực tiếp**, tránh biến thiếu quan sát thành “đã xóa”.
+- Define **Deletion completion rate** (the ratio of deletion requests completed) with explicit **counting units, eligible request sets, target scopes, verification criteria, and time boundaries**; avoid confusing requests, jobs, and copies.
+- Distinguish **request received, validated, eligible, scheduled, dispatched, acknowledged, executed, verified, partially completed, legally held, exception, unknown, failed, and closed-with-scope**.
+- Build metric contracts covering **end-to-end verified deletion rate**, **on-time completion**, **active-serving suppression**, **per-target verification**, **backup pending**, **processor acknowledgment**, and **coverage**.
+- Establish **stable cohort denominators** and timestamp cutoffs; separate due requests, newly received requests, properly governed legal holds, validly denied requests, and duplicates.
+- Map a **lineage/copy graph** spanning databases, object versions, logs, caches, CDNs, search/analytics, RAG/AI artifacts, queues/DLQ/CDC, snapshots, backups/DR, dev/test, and processors/subprocessors.
+- Define **completion criteria and evidence methods** per target without claiming physical overwrite or model unlearning without proof.
+- Compute rates, completion times, latencies, p50/p95, backlogs, failure/reopen rates, and **UNKNOWN/PENDING** alongside denominators, coverage, and clear caveats.
+- Design **event/state models, YAML contracts, JSON Schemas, SQL/PostgreSQL queries, and Python aggregation/tests**, handling deduplication, time-valid joins, out-of-order events, retries, tombstones, and restore gates.
+- Govern **retention, purpose, legal holds, statutory obligations, processor contracts, data-subject rights, and recoverability** under applicable policy and law.
+- Implement dashboards, metadata-only audits, alerting, synthetic canaries, fault injection, test matrices, and a numerically consistent case study.
+- Separate **verified results within scope** from **copies/recipients beyond direct inspection**, avoiding treating lack of visibility as “deleted”.
 
-Bài thuộc chương **Metrics** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, có phạm vi thiết kế chính sách phân loại và tối thiểu hóa dữ liệu: kiểm kê, gắn nhãn nhạy cảm, xác định mục đích/phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa và bảo vệ logs/bản sao/test data trên toàn vòng đời. Chỉ số xóa hoàn tất không đơn thuần là một biểu đồ vận hành: nó phản ánh mức độ tổ chức **thực thi được quyết định lifecycle trên những nơi dữ liệu đã lan truyền**, trong giới hạn các nghĩa vụ giữ hợp lệ và khả năng kiểm chứng.
+This lesson belongs to the **Metrics** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, whose scope covers designing data classification and minimization policies across inventorying, sensitivity labeling, purpose/sharing boundaries, masking, collection limitation, retention, deletion, and protecting logs/copies/test data throughout the lifecycle. Deletion completion rate is not just an operational chart: it reflects how reliably an organization **enforces lifecycle decisions everywhere data has propagated**, within valid retention obligations and verifiability boundaries.
 
-> **Luận điểm trung tâm:** `DELETE job success`, `HTTP 202 Accepted`, `source row deleted`, `processor ACK` và `all copies verified erased` là năm kết luận khác nhau. Một báo cáo tốt phải nêu rõ **đang đo kết luận nào**.
+> **Core thesis:** `DELETE job success`, `HTTP 202 Accepted`, `source row deleted`, `processor ACK`, and `all copies verified erased` are five different conclusions. A sound report must state **which conclusion it is measuring**.
 
-## 1. Deletion completion rate là gì?
+## 1. What is deletion completion rate?
 
-**Deletion completion rate (DCR)** là tỷ lệ đơn vị nghĩa vụ xóa đã đạt **định nghĩa hoàn thành và bằng chứng cần thiết** trong một tập đủ điều kiện được xác định. Một metric phù hợp phải trả lời:
+**Deletion completion rate (DCR)** is the proportion of deletion obligation units that have satisfied **the required completion definition and evidence** within a specified eligible population. A proper metric must answer:
 
-1. **Xóa cái gì?** Một record, tài liệu, subject, tenant, workflow hay yêu cầu gồm nhiều targets?
-2. **Vì sao?** Hết purpose, hết retention, yêu cầu xóa có căn cứ, offboarding, correction hoặc incident response?
-3. **Ở đâu?** Active DB, files, derived data, caches, logs, queue, backup, processor/subprocessor?
-4. **Khi nào?** Received, due, executed, verified, snapshot/as-of và cohort boundaries.
-5. **Hoàn thành theo tiêu chí nào?** Không còn serving, xóa active target, crypto-erasure, deletion attestation hay physical erase trong phạm vi xác minh?
-6. **Ai xác nhận?** Source owner, target owner, vendor, independent verifier?
-7. **Điều gì chưa biết?** Backup immutable, processor lower tiers, stale receipts, missing IAM/monitoring, unknown copies.
+1. **Delete what?** One record, document, subject, tenant, workflow, or multi-target request?
+2. **Why?** Purpose ended, retention expired, substantiated erasure request, offboarding, correction, or incident response?
+3. **Where?** Active DBs, files, derived data, caches, logs, queues, backups, processors/subprocessors?
+4. **When?** Received, due, executed, verified, snapshot/as-of, and cohort boundaries.
+5. **Under what completion criteria?** No longer serving, active target removed, crypto-erasure, deletion attestation, or physical erasure within verified scope?
+6. **Who confirms?** Source owner, target owner, vendor, independent verifier?
+7. **What remains unknown?** Immutable backups, lower-tier subprocessors, stale receipts, missing IAM/monitoring, unknown copies.
 
-Một định nghĩa vận hành được khuyến nghị: **tỷ lệ các yêu cầu xóa đủ điều kiện trong cùng cohort đã thỏa toàn bộ target obligations bắt buộc, có evidence hợp lệ và được ghi nhận completion theo phạm vi policy tại thời điểm đánh giá**.
+A recommended operational definition: **the proportion of eligible deletion requests within the same cohort that have satisfied all mandatory target obligations, carry valid evidence, and recorded policy-scoped completion by the evaluation timestamp**.
 
-Không có một DCR duy nhất dùng được cho mọi tổ chức. Cần công bố **phiên bản định nghĩa** (metric contract) và báo các metric bổ sung để tránh che lấp incomplete targets.
+No single DCR fits every organization. Publish a **versioned definition** (metric contract) alongside supporting metrics so incomplete targets are never masked.
 
-## 2. Tại sao đếm `DELETE API` là sai?
+## 2. Why counting `DELETE API` calls is wrong
 
-Ví dụ một request xóa hồ sơ đã qua:
+Consider how a single profile deletion request flows:
 
 ```text
 Client requests delete
@@ -52,44 +52,44 @@ Client requests delete
   -> Backup snapshot remains under finite retention
 ```
 
-Nếu chỉ đếm `2xx responses`, dashboard có thể báo 100% dù dữ liệu vẫn còn trong kết quả tìm kiếm, retries hoặc nơi vendor. Nếu chỉ đếm `DELETE FROM table`, còn có MVCC/WAL, replicas, object versions và historical copies. **Đơn vị DCR nên gắn với request obligation và target-specific verification**, không phải một lệnh.
+Counting only `2xx responses` lets a dashboard report 100% even while data stays in search results, retries, or vendor systems. Counting only `DELETE FROM table` ignores MVCC/WAL, replicas, object versions, and historical copies. **DCR units must bind to request obligations and target-specific verification**, not a single command.
 
-### Không đồng nhất “không thể thấy” với “đã xóa”
+### Never equate “cannot see” with “deleted”
 
-Khi không có quyền xem backup/vendor storage, phải dùng **UNKNOWN/PENDING** kèm owner và phương thức attestation hoặc nghĩa vụ chờ expiry. Đừng mặc định pass vì không query được records.
+When lacking inspection rights over backups/vendor storage, use **UNKNOWN/PENDING** with an owner and attestation method or expiry tracking. Never auto-pass merely because records cannot be queried.
 
-## 3. Đơn vị đo: request, subject, asset, target hay copy?
+## 3. Unit of count: request, subject, asset, target, or copy?
 
-| Đơn vị | Phù hợp cho | Bẫy thường gặp |
+| Unit | Appropriate for | Common pitfall |
 | --- | --- | --- |
-| **Deletion request** | DCR end-to-end theo business obligation | Một request gồm nhiều targets |
-| **Subject** | Đánh giá thực hiện quyền của chủ thể | Một subject có nhiều requests/purposes |
-| **Asset/record** | Đo data asset lifecycle | Một asset có versions/replicas |
-| **Target** | Mức độ hoàn tất của từng system/recipient | Dễ bị target dễ xóa lấn át target khó |
-| **Copy/version** | Object versions, cache, backup, index | Không có identity/copy inventory đầy đủ |
-| **Deletion operation/job** | Kỹ thuật, retry throughput | Retry không phải request mới |
-| **Processor acknowledgment** | Follow-up bên nhận | ACK không phải verified actual target |
-| **Case/incident** | Governance điều phối | Một case có thể bao nhiều requests |
-| **Subject-right outcome** | Compliance review theo điều kiện luật | Không phải tất cả requests đều phải được xóa |
+| **Deletion request** | End-to-end DCR per business obligation | One request spans many targets |
+| **Subject** | Measuring fulfillment of data subject rights | One subject has multiple requests/purposes |
+| **Asset/record** | Measuring data asset lifecycle | One asset has versions/replicas |
+| **Target** | Per-system/recipient completion level | Easy targets mask hard targets |
+| **Copy/version** | Object versions, caches, backups, indexes | Lacks complete identity/copy inventory |
+| **Deletion operation/job** | Engineering, retry throughput | Retries are not new requests |
+| **Processor acknowledgment** | External recipient follow-up | ACK does not verify actual targets |
+| **Case/incident** | Governance coordination | One case can span multiple requests |
+| **Subject-right outcome** | Compliance review under legal terms | Not all requests require deletion |
 
-Ví dụ: Một request có 8 targets, 7 verified và 1 pending. **Per-target rate** là \(7/8=87{,}5\%\), nhưng **end-to-end request completion = 0/1** theo policy yêu cầu đủ cả 8. Nếu target cuối là backup được giữ hợp lệ, một metric **active-data completion** có thể = 1/1 theo scope đã duyệt, còn **all-copies-erased** vẫn không được tuyên bố.
+Example: One request has 8 targets, 7 verified and 1 pending. The **per-target rate** is \(7/8=87.5\%\), yet **end-to-end request completion = 0/1** when policy requires all 8. If the last target is a validly retained backup, an **active-data completion** metric might read 1/1 under approved scope while **all-copies-erased** still cannot be claimed.
 
-## 4. Phân biệt quyết định xóa với thực thi xóa
+## 4. Separating deletion decisions from deletion execution
 
-Một request có thể kết thúc về mặt workflow mà **không được xóa** nếu:
+A request may conclude cleanly in workflow terms **without deleting data** if:
 
-- Người yêu cầu không có quyền/identity không xác minh được.
-- Không xác định được subject, record hoặc đúng mục đích.
-- Yêu cầu trùng lặp với cùng phạm vi đã được xử lý.
-- Retention obligation hoặc legal hold hợp lệ giới hạn khả năng xóa ngay.
-- Dữ liệu không còn được tổ chức xử lý/không có bản đích, được xác minh.
-- Một căn cứ từ chối/đáp ứng thay thế được privacy/legal đánh giá theo luật áp dụng.
-- Request chỉ áp một category/purpose, không áp mọi records của người đó.
-- Yêu cầu là **correction/restriction**, không phải deletion.
+- The requester lacks authority or identity verification failed.
+- Subject, record, or exact purpose cannot be identified.
+- The request duplicates an identical scope already processed.
+- A valid retention obligation or legal hold restricts immediate deletion.
+- The data is no longer processed by the organization / no target copy exists, verified.
+- An alternate refusal/fulfillment basis was evaluated by privacy/legal under applicable law.
+- The request covers only one category/purpose, not all records of that person.
+- The request asks for **correction/restriction** rather than deletion.
 
-**Outcome của request không phải lúc nào cũng là data deletion success.** Nếu metric muốn đo nghĩa vụ phản hồi data subject, cần metric riêng như **DSR outcome resolution rate**, không tự nhập `DENIED_VALIDLY` vào numerator “data deleted”.
+**Request outcome does not always mean data deletion success.** If measuring data subject response duties, use a separate metric such as **DSR outcome resolution rate**; never feed `DENIED_VALIDLY` into a “data deleted” numerator.
 
-### Tách record chính sách
+### Separate policy records
 
 ```text
 Request adjudication:
@@ -100,38 +100,38 @@ Eligible deletion:
 
 Legitimate hold/exception:
   HOLD_REVIEW → RESTRICTED_PENDING_EXPIRY
-  hoặc DECISION_NOT_TO_DELETE_WITH_BASIS
+  or DECISION_NOT_TO_DELETE_WITH_BASIS
 
 Request response:
   RESPONDED/COMMUNICATED (separate)
 ```
 
-Hai luồng có thể chạy song song và có nghĩa vụ thời gian khác nhau.
+Both tracks can run concurrently with distinct statutory/policy clocks.
 
-## 5. Metric contract phải đóng đinh trước khi tính
+## 5. Metric contracts must be locked down before computing
 
-Một metric contract nên có:
+A metric contract should include:
 
 - `metric_id`, version, owner/approver.
-- Business question và unit (distinct requestRef).
+- Business question and unit (distinct `requestRef`).
 - Cohort selection rule, deadline/maturity semantics.
-- Eligible denominator predicate và exclusion/exception policy.
-- Scope of mandatory targets, snapshot/copy classification, processor/subprocessor rules.
-- Decision/evidence definition của `VERIFIED_COMPLETE`.
-- Partial, pending, failed, unknown, hold semantics.
-- Retry/idempotency và dedup key.
-- Created/received/eligible/due/completed/verified times.
-- Allowed evidence source và freshness.
-- Source assets, subject/tenant, purpose, retention, hold metadata refs.
-- Policy version binding theo time window.
-- Data source coverage, expected system inventory và reconciliation rule.
-- Aggregation window/timezone/as-of cutoff.
-- Correction/reopen/backfill method.
-- SLO, alert thresholds và owner escalation.
-- Data minimization/PII protection cho chính metrics.
-- Reporting caveats và những target **chưa được quan sát**.
+- Eligible denominator predicate and exclusion/exception policy.
+- Scope of mandatory targets, snapshot/copy classifications, processor/subprocessor rules.
+- Decision/evidence definition of `VERIFIED_COMPLETE`.
+- Semantics for partial, pending, failed, unknown, and hold states.
+- Retry/idempotency and dedup keys.
+- Created/received/eligible/due/completed/verified timestamps.
+- Permitted evidence sources and freshness.
+- Metadata refs for source assets, subjects/tenants, purposes, retention, and holds.
+- Policy version bindings over time windows.
+- Data source coverage, expected system inventory, and reconciliation rules.
+- Aggregation windows/timezone/as-of cutoffs.
+- Correction/reopen/backfill procedures.
+- SLOs, alert thresholds, and owner escalations.
+- Data minimization/PII protection for the metrics themselves.
+- Reporting caveats and **unobserved targets**.
 
-### Ví dụ định nghĩa ngắn
+### Short illustrative definition
 
 ```text
 Metric: deletion_completion_rate_due_cohort_v1
@@ -145,47 +145,47 @@ Unknown: remains in denominator as incomplete
 Version: current metric contract v1, history immutable
 ```
 
-Đây là mô hình cho **on-time verified completion rate**; metric overall completion có tiêu chí thời gian khác, không dùng cùng tên rồi so sánh sai.
+This models **on-time verified completion rate**; an overall completion metric has different time semantics—never give them the same name and compare blindly.
 
-## 6. Cohort: mẫu số ổn định theo nhóm yêu cầu
+## 6. Cohorts: stabilizing the denominator by request group
 
-Một cohort có thể chọn theo:
+A cohort can select by:
 
-1. **Received cohort:** requests được nhận trong một tuần/tháng.
-2. **Eligibility-decided cohort:** requests được xác định đủ điều kiện trong kỳ.
-3. **Due-date cohort:** requests có `due_at` trong kỳ.
-4. **Matured cohort:** requests đã đủ thời gian theo SLA để đánh giá.
-5. **Incident/offboarding cohort:** requests theo một chương trình xóa cụ thể.
-6. **Target cohort:** targets đến hạn trong kỳ, không giống request-level cohort.
+1. **Received cohort:** requests received in a week/month.
+2. **Eligibility-decided cohort:** requests determined eligible in the period.
+3. **Due-date cohort:** requests with `due_at` inside the period.
+4. **Matured cohort:** requests old enough against SLA to evaluate.
+5. **Incident/offboarding cohort:** requests tied to a specific deletion program.
+6. **Target cohort:** targets falling due in the period, distinct from request-level cohorts.
 
-### Vì sao nên dùng due-date cohort cho on-time rate?
+### Why use a due-date cohort for on-time rates?
 
-Nếu dùng tất cả requests vừa nhận hôm nay làm denominator, đa số chưa đến hạn nên tỷ lệ thấp không có ý nghĩa. Nếu chỉ dùng requests đã xử lý xong, tỷ lệ luôn gần 100% và che backlog. **Due-date cohort** có cơ sở so sánh các nghĩa vụ đã đến hạn trong cùng kỳ.
+Using all requests received today in the denominator includes mostly un-matured items, yielding an artificially low percentage. Using only finished requests yields ~100% and hides backlogs. **Due-date cohorts** compare obligations maturing due within the same window cleanly.
 
-Một request có thể có multiple target due dates; deadline request end-to-end phải được xác định theo policy/legal/contract, **không lấy max(target deadlines) tự động** nếu có nghĩa vụ báo trước đó.
+One request may carry multiple target due dates; end-to-end request deadlines must come from policy/law/contract rather than taking `max(target deadlines)` automatically when an earlier obligation governs.
 
-## 7. Điều kiện eligible và excluded phải tách
+## 7. Eligible vs excluded conditions must stay separate
 
-| Trạng thái quyết định | Có trong eligible deletion denominator? | Ghi chú |
+| Decision state | In eligible deletion denominator? | Notes |
 | --- | --- | --- |
-| `ELIGIBLE` | Có, theo cohort | Phải xóa đúng scope |
-| `ELIGIBLE_OVERDUE` | Có | Không được bỏ vì trễ |
-| `PENDING_EXECUTION` | Có khi đã eligible | Chưa hoàn thành |
-| `PARTIALLY_VERIFIED` | Có | Không coi request-level complete |
-| `VERIFICATION_UNKNOWN` | Có nếu eligible | Giữ incomplete |
-| `IDENTITY_NOT_VERIFIED` | Chưa quyết định | Theo dõi intake/adjudication riêng |
-| `DUPLICATE_SAME_OBLIGATION` | Không tạo request mới | Link canonical request |
-| `LEGITIMATE_HOLD` | Tùy policy/legal clock; nhóm riêng | Không nói data erased |
-| `VALIDLY_DENIED` | Không trong deletion rate | Nhưng phải theo dõi response |
-| `OUT_OF_SCOPE` | Không trong rate nếu evidence/decision hợp lệ | Không auto mark success |
-| `NOT_FOUND_WITH_EVIDENCE` | Quyết định riêng | Cần chứng minh source/scope, không đếm “xóa bytes” |
-| `UNCLASSIFIED_REQUEST` | Chưa đưa vào rate chính | Báo queue/age riêng |
+| `ELIGIBLE` | Yes, per cohort | Must delete within scope |
+| `ELIGIBLE_OVERDUE` | Yes | Never drop because overdue |
+| `PENDING_EXECUTION` | Yes once eligible | Not yet complete |
+| `PARTIALLY_VERIFIED` | Yes | Not complete at request level |
+| `VERIFICATION_UNKNOWN` | Yes if eligible | Remains incomplete |
+| `IDENTITY_NOT_VERIFIED` | Undecided | Track intake/adjudication separately |
+| `DUPLICATE_SAME_OBLIGATION` | Does not mint a new request | Link to canonical request |
+| `LEGITIMATE_HOLD` | Depends on policy/legal clock; separate bucket | Never say data erased |
+| `VALIDLY_DENIED` | Excluded from deletion rate | Still track response handling |
+| `OUT_OF_SCOPE` | Excluded if evidence/decision valid | Never auto-mark success |
+| `NOT_FOUND_WITH_EVIDENCE` | Separate decision | Requires source/scope proof; do not count “bytes deleted” |
+| `UNCLASSIFIED_REQUEST` | Not yet in primary rate | Report queue/age separately |
 
-**Exclusions là nơi dễ “làm đẹp” metric.** Bất cứ request nào bị loại phải có `reasonCode`, decision authority, version/date và số lượng hiển thị riêng. Không tự loại incomplete requests bằng cách đổi status thành exception.
+**Exclusions are the easiest place to “game” metrics.** Any excluded request requires a `reasonCode`, decision authority, version/date, and separate volume reporting. Never hide incomplete requests by re-labeling them as exceptions.
 
-## 8. Công thức: tỷ lệ hoàn tất theo request
+## 8. Formula: request-level completion rate
 
-Đặt \(C\) là một cohort gồm các deletion requests **đã đủ điều kiện** theo contract, \(T\) là snapshot time, và \(V(r,T)\) đúng khi request \(r\) thỏa **tất cả mandatory completion criteria** trong scope và evidence có hiệu lực không muộn hơn \(T\).
+Let \(C\) be a cohort of deletion requests **determined eligible** under contract, \(T\) be the snapshot time, and \(V(r,T)\) hold true when request \(r\) satisfies **all mandatory completion criteria** in scope with valid evidence no later than \(T\).
 
 \[
 \operatorname{DCR}_{\mathrm{verified}}(C,T)
@@ -194,7 +194,7 @@ Một request có thể có multiple target due dates; deadline request end-to-e
 {|C|}.
 \]
 
-Với cohort request **đến hạn trong tháng**:
+For the cohort of requests **due during the month**:
 
 \[
 \operatorname{DCR}_{\mathrm{on\mbox{-}time}}(C)
@@ -203,64 +203,64 @@ Với cohort request **đến hạn trong tháng**:
 {|C|}.
 \]
 
-### Cách hiểu
+### Interpretation
 
-- DCR verified tại \(T\): trong cohort đã chọn, bao nhiêu requests verified hoàn thành **tính đến T**, kể cả hoàn thành trễ.
-- DCR on-time: bao nhiêu requests hoàn thành **không muộn hơn due_at** theo policy.
-- Một request hoàn thành trễ có thể cải thiện overall eventual completion nhưng **không làm thay đổi on-time outcome lịch sử**, trừ khi due date được sửa theo quy tắc có authority.
-- DCR per-target sử dụng \(Q\) là tập target obligations hợp lệ, với tử số verified targets; nó có **đơn vị và mục đích khác**.
-- Không chia cho 0 và rồi báo 100%; khi cohort rỗng, ghi `N/A / NO_ELIGIBLE_REQUESTS`.
+- Verified DCR at \(T\): among the selected cohort, how many requests are verified complete **as of T**, including late completions.
+- On-time DCR: how many requests completed **no later than `due_at`** under policy.
+- A late completion raises overall eventual completion without altering historical **on-time outcomes**, unless `due_at` was modified under authorized rules.
+- Per-target DCR uses \(Q\) as the set of valid target obligations with verified targets in the numerator; it serves a **different unit and purpose**.
+- Never divide by 0 and report 100%; when the cohort is empty, report `N/A / NO_ELIGIBLE_REQUESTS`.
 
-### Cần ghi số học cùng coverage
+### Report numbers alongside coverage
 
-Một DCR 95% có thể đánh lừa nếu chỉ map được 50% processors. Ghi **target inventory completeness, verified method coverage và unresolved recipients** bên cạnh.
+A 95% DCR can mislead if only 50% of processors are mapped. Report **target inventory completeness, verified method coverage, and unresolved recipients** alongside the rate.
 
-## 9. All-target completion và active-data completion
+## 9. All-target completion vs active-data completion
 
-Đối với một request, bắt buộc định nghĩa target group:
+For a given request, categorize target groups explicitly:
 
-- `ACTIVE_SERVING_TARGETS`: DB current rows, active object versions, search/index, cache, API-visible content.
+- `ACTIVE_SERVING_TARGETS`: current DB rows, active object versions, search/indexes, caches, API-visible content.
 - `DOWNSTREAM_ACTIVE`: analytics, event consumers, derived OCR/RAG/AI artifacts.
-- `EXTERNAL_PROCESSORS`: vendors, partners, subprocessors theo approved data flows.
-- `LOGS_AND_DIAGNOSTICS`: restricted logs và historical traces theo retention/exception.
+- `EXTERNAL_PROCESSORS`: vendors, partners, subprocessors under approved data flows.
+- `LOGS_AND_DIAGNOSTICS`: restricted logs and historical traces under retention/exceptions.
 - `BACKUP_AND_DR`: snapshots, immutable backups, disaster recovery replicas.
-- `RETRY_AND_REPLAY`: queues, DLQ, CDC/outbox và delayed jobs.
+- `RETRY_AND_REPLAY`: queues, DLQs, CDC/outbox, and delayed jobs.
 - `TEST_AND_EXPORT`: dev/test/BI/manual exports/copies.
-- `EVIDENCE_HOLD`: forensic/audit materials được giữ hợp lệ.
+- `EVIDENCE_HOLD`: legitimately preserved forensic/audit materials.
 
-**Active-serving suppression rate** có thể đạt 100% khi tất cả API/search/cache read paths bị chặn; **request-level deletion completion** theo toàn bộ required targets có thể vẫn chưa đạt. Cũng có thể policy coi một backup không thể xóa chọn lọc là **controlled pending expiry** với restricted serving, finite retention và restore gate: được đóng **một scope đáp ứng chính sách** nếu legal/privacy/owner cho phép, nhưng **không gọi physical deletion completed ở backup**.
+**Active-serving suppression rate** may reach 100% once every API/search/cache read path blocks access, while **request-level deletion completion** across all required targets remains incomplete. Policy may also treat a backup incapable of selective deletion as **controlled pending expiry** with restricted serving, finite retention, and restore gates: closing a **policy-scoped target** when permitted by legal/privacy/owners, yet **never calling it physical deletion completed on the backup**.
 
-### Đặt tên metric thật rõ
+### Name metrics unmistakably
 
 - `active_data_deletion_verified_rate`
 - `all_required_targets_completion_rate`
 - `backup_expiry_reconciliation_rate`
 - `processor_ack_completion_rate`
-- `verified_physical_erasure_rate` (chỉ nếu evidence thực đủ)
+- `verified_physical_erasure_rate` (only with real supporting evidence)
 - `deletion_request_on_time_rate`
 
-Không đặt tất cả là `deletion_completion_rate` rồi mỗi team tự giải thích.
+Never name them all `deletion_completion_rate` and let each team interpret it differently.
 
-## 10. Điều gì được coi là một target bắt buộc?
+## 10. What qualifies as a mandatory target?
 
-Một target nghĩa vụ xóa phải có ít nhất:
+A deletion obligation target must carry at minimum:
 
-- `requestRef` / `sourceAssetRef` / `subjectScopeRef` / `tenantRef` có quyền.
-- `targetRef` và `copyType`.
-- `processor/service/account/region` nếu bên ngoài.
-- `operation` (DELETE/RESTRICT/RETURN/CRYPTO_ERASE/EXPIRE/QUARANTINE).
+- Authorized `requestRef` / `sourceAssetRef` / `subjectScopeRef` / `tenantRef`.
+- `targetRef` and `copyType`.
+- `processor/service/account/region` if external.
+- `operation` (`DELETE`/`RESTRICT`/`RETURN`/`CRYPTO_ERASE`/`EXPIRE`/`QUARANTINE`).
 - `policyRef` / `purposeRef` / `holdRef`.
-- `requiredForScope` và điều kiện kết thúc cụ thể.
+- `requiredForScope` and exact completion criteria.
 - `ownerRef` / `nextAction` / `dueAt`.
 - `sourceRevision`/tombstone sequence.
-- `executionState` và `verificationState` tách riêng.
+- Separate `executionState` and `verificationState`.
 - `evidenceMethod`, `evidenceRef`, `verifiedAt`.
-- `visibilityLimitations`/`retentionExpiry` khi có.
-- `copyDiscoveryProvenance` để biết target xuất phát từ đâu.
+- `visibilityLimitations`/`retentionExpiry` where applicable.
+- `copyDiscoveryProvenance` showing where the target originated.
 
-**Một target không có ID không nên bị coi như không tồn tại.** Khi lineage chỉ ra “có thể tồn tại vendor backup” mà chưa biết target cụ thể, tạo **UNKNOWN_TARGET_SCOPE** có owner và không tự đóng.
+**A target lacking an ID must not be treated as nonexistent.** When lineage indicates “vendor backups may exist” without a concrete target ID, create an **`UNKNOWN_TARGET_SCOPE`** with an owner and keep it open.
 
-## 11. Thứ tự trạng thái: request, execution, verification
+## 11. State sequence: request, execution, and verification
 
 ```mermaid
 stateDiagram-v2
@@ -288,44 +288,44 @@ stateDiagram-v2
   VERIFIED_COMPLETE --> [*]
 ```
 
-**Sơ đồ chỉ mô tả các trạng thái chính**, không quy định một workflow pháp lý duy nhất. Notice/response, retention/hold và audit có thể chạy song song. Tình trạng “mở lại” sau completion cần **versioned correction/reconciliation**, không sửa lịch sử để xóa lần PASS trước đó.
+**This diagram illustrates primary states**, not one universal legal workflow. Notices/responses, retention/holds, and audits may run concurrently. Reopening after completion requires **versioned correction/reconciliation**, never overwriting history to erase a prior PASS.
 
-### Chỉ số từ state machine
+### State-to-metric mapping
 
-| State | Request completion numerator? | Action |
+| State | Counts in completion numerator? | Action |
 | --- | --- | --- |
-| `RECEIVED` | Không | Verify scope/identity |
-| `ELIGIBLE` | Không | Resolve mandatory targets |
-| `DISPATCHED` | Không | Track delivery/retry |
-| `ACKNOWLEDGED` | Không | Kiểm processing semantics |
-| `VERIFYING` | Không | Verify all required targets |
-| `PARTIAL` | Không | Owner cho target chưa xong |
-| `FAILED` | Không | Retry/escalate |
-| `VERIFIED_COMPLETE` | Có, nếu evidence/scope còn hiệu lực | Record completion timestamp |
-| `REOPENED` | Không trong current snapshot nếu completion invalidated | Preserve previous history |
-| `RESTRICTED_ON_HOLD` | Không là deleted | Hold separate policy group |
-| `REJECTED_WITH_BASIS` | Không | Track resolution separately |
+| `RECEIVED` | No | Verify scope/identity |
+| `ELIGIBLE` | No | Resolve mandatory targets |
+| `DISPATCHED` | No | Track delivery/retries |
+| `ACKNOWLEDGED` | No | Check processing semantics |
+| `VERIFYING` | No | Verify all required targets |
+| `PARTIAL` | No | Assign owners for unfinished targets |
+| `FAILED` | No | Retry/escalate |
+| `VERIFIED_COMPLETE` | Yes, if evidence/scope still valid | Record completion timestamp |
+| `REOPENED` | No in current snapshot if completion invalidated | Preserve prior history |
+| `RESTRICTED_ON_HOLD` | Not counted as deleted | Separate hold policy bucket |
+| `REJECTED_WITH_BASIS` | No | Track resolution separately |
 
-## 12. HTTP ACK, processor attestations và verification
+## 12. HTTP ACKs, processor attestations, and verification
 
-| Sự kiện/bằng chứng | Chứng minh điều gì | Không chứng minh |
+| Event/evidence | What it proves | What it does NOT prove |
 | --- | --- | --- |
-| `POST /delete 202` | Request accepted theo API contract | Đã xóa hết |
-| Queue message delivered | Worker nhận message | Worker xử lý thành công |
-| Job status `SUCCESS` | Operation success theo service | Target đã absent tại read paths |
-| DB row not found | Query/source scope không thấy row | WAL/backup/version khác không còn |
-| Object delete marker | Current read semantics đổi | Old object versions đã purge |
-| Cache invalidate requested | Lệnh invalidation gửi | Edge caches đã đồng bộ |
-| Search reindex completed | Index job chạy | Mọi shards/query paths không trả dữ liệu |
-| Vendor `ACK_RECEIVED` | Vendor nhận yêu cầu | Vendor/subprocessor đã hoàn tất |
-| Vendor completion attestation | Vendor xác nhận target/scope | Direct physical check ở internal backups |
-| Cryptographic erasure evidence | Key bị hủy theo method/scope | Mọi independent plaintext copies biến mất |
-| Verified read denial | Đường phục vụ kiểm đã bị chặn | Historical copy đã bị xóa vật lý |
-| Backup expiry evidence | Snapshot hết retention ở target được kiểm | Mọi bản backup khác đã xóa |
+| `POST /delete 202` | Request accepted per API contract | Everything deleted |
+| Queue message delivered | Worker received message | Worker succeeded |
+| Job status `SUCCESS` | Operation succeeded per service | Target absent on all read paths |
+| DB row not found | Query/source scope sees no row | WAL/backups/other versions gone |
+| Object delete marker | Current read semantics changed | Old object versions purged |
+| Cache invalidate requested | Invalidation command sent | Edge caches synchronized |
+| Search reindex completed | Index job ran | All shards/query paths clear |
+| Vendor `ACK_RECEIVED` | Vendor received request | Vendor/subprocessor completed |
+| Vendor completion attestation | Vendor confirms scoped target | Direct physical check in internal backups |
+| Cryptographic erasure evidence | Key destroyed per method/scope | Independent plaintext copies vanished |
+| Verified read denial | Tested serving path blocked | Historical copies physically erased |
+| Backup expiry evidence | Snapshot past retention on checked target | All other backups gone |
 
-**Evidence được chọn theo target và mức assurance đã được duyệt.** Tổ chức có thể chấp nhận processor contractual attestation để hoàn tất một nghĩa vụ theo phạm vi; phải lưu **nguồn, điều kiện, giới hạn**, không “nâng cấp” nó thành direct physical verification.
+**Evidence is selected per target and approved assurance level.** Organizations may accept contractual processor attestations to satisfy a scoped obligation; record **source, conditions, and limits** without “upgrading” them to direct physical verification.
 
-## 13. Data map và copy lineage quyết định completeness
+## 13. Data maps and copy lineage govern completeness
 
 ```mermaid
 flowchart TD
@@ -350,43 +350,43 @@ flowchart TD
   VER --> RATE["Cohort completion and unknown coverage"]
 ```
 
-Mọi edge phải mang **processing activity, purpose, category/classification, source revision, recipient và retention**. Không có edge không đồng nghĩa không có copy; shadow SaaS, manual exports và vendor internal backup có thể làm danh mục thiếu. Tỷ lệ hoàn tất cần đi kèm **copy inventory coverage**.
+Every edge should carry **processing activity, purpose, category/classification, source revision, recipient, and retention**. Absence of a mapped edge does not guarantee no copy exists; shadow SaaS, manual exports, and internal vendor backups leave blind spots. Always pair completion rates with **copy inventory coverage**.
 
-## 14. Legal hold, retention và ngoại lệ
+## 14. Legal holds, retention, and exceptions
 
-Một request có thể yêu cầu xóa nhưng một phần dữ liệu phải giữ theo nghĩa vụ hợp lệ. Cần đánh giá:
+A deletion request may cover data partially retained under valid obligations. Evaluate:
 
-- Hold source/ref, authority và áp dụng lên asset/record nào.
-- Phạm vi fields/categories cần giữ, không mặc định toàn customer profile.
-- Reason, valid start/end/review dates.
-- Quyền truy cập trong thời gian giữ và purpose restrictions.
-- Có được serving/business processing hay chỉ forensic/compliance storage?
-- Retention bắt buộc của logs/financial records (nếu áp dụng).
-- Backup immutable expiry và restore limitations.
-- Quyết định khi hold released, retry/xóa thế nào.
-- Giao tiếp với người yêu cầu theo quy định/hợp đồng.
-- Quyết định loại khỏi denominator **chỉ khi metric contract định nghĩa hợp lệ**.
+- Hold source/ref, authority, and exact applicable assets/records.
+- Exact fields/categories held—do not freeze the entire profile by default.
+- Rationale, valid start/end/review dates.
+- Access permissions during holds and purpose limits.
+- Allowed only in forensic/compliance storage vs ordinary serving/business processing?
+- Statutory log/financial retention obligations (where applicable).
+- Immutable backup expiry and restore restrictions.
+- Retry/deletion workflow once holds release.
+- Requester communication per regulation/contract.
+- Denominator exclusion **only when explicitly defined in the metric contract**.
 
-### Hai cách báo khác nhau
+### Two distinct reporting views
 
-1. **Strict deletion completion:** hold giữ dữ liệu → chưa xóa, không tính completed; theo dõi hold cohort riêng.
-2. **Obligation disposition rate:** request có decision hợp lệ “restricted-on-hold” có thể được coi là **resolved outcome**, nhưng đây không phải tỷ lệ data deleted.
+1. **Strict deletion completion:** hold retains data → undeleted, not counted complete; track the hold cohort separately.
+2. **Obligation disposition rate:** requests with valid “restricted-on-hold” decisions count as a **resolved outcome**, yet this is not a data-erased rate.
 
-Không tự gộp `RESTRICTED_ON_HOLD` vào `VERIFIED_DELETED` để đạt KPI đẹp.
+Never collapse `RESTRICTED_ON_HOLD` into `VERIFIED_DELETED` to polish KPIs.
 
-## 15. Backup, immutable snapshots và restore
+## 15. Backups, immutable snapshots, and restores
 
-Backup có thể không hỗ trợ selective deletion ngay. Một giải pháp được duyệt có thể dùng:
+Backups often do not support immediate selective deletion. An approved approach may combine:
 
-- Finite backup retention/expiry và hạn chế access.
-- Controlled backup keys và encryption.
-- Restrict ordinary restore/use ngoài recovery purpose.
-- **Restore gate** áp current deletion ledger, classification, retention, hold trước serving.
-- Reconciliation of old snapshots, replicas, object versions.
-- Incident/DSR evidence về copy scope, review/expiry time.
-- Completion criteria riêng giữa **active serving suppressed** và **backup physical expiry**.
+- Finite backup retention/expiry and strict access controls.
+- Controlled backup keys and encryption.
+- Blocking ordinary restores/uses outside disaster recovery.
+- **Restore gates** enforcing current deletion ledgers, classification, retention, and holds prior to serving.
+- Reconciliation of old snapshots, replicas, and object versions.
+- Incident/DSR evidence detailing copy scope, reviews, and expiry timestamps.
+- Distinct criteria separating **active serving suppressed** from **backup physical expiry**.
 
-### Không nói “mọi bytes đã xóa” nếu backup còn
+### Never say “all bytes erased” while backups remain
 
 ```text
 Request DEL-104:
@@ -403,26 +403,26 @@ Possible policy-scoped result:
   overall policy-completion = depends on approved contract
 ```
 
-**“Depends on policy” không có nghĩa tùy tiện.** Điều kiện cần có: contract đã duyệt, legal/retention rationale, restricted access, restore protections, expiry và evidence. Nếu policy yêu cầu physical expiry ngay, request vẫn incomplete.
+**“Depends on policy” does not mean arbitrary.** It demands an approved contract, legal/retention basis, restricted access, restore guards, expiry dates, and evidence. If policy mandates immediate physical expiry, the request stays incomplete.
 
-## 16. Reintroduction và “đã xóa rồi lại xuất hiện”
+## 16. Reintroduction and “deleted then reappeared”
 
-Dữ liệu có thể tái xuất hiện từ:
+Data can resurface via:
 
-- CDC event trễ chứa record cũ.
-- Queue retry hoặc dead-letter replay.
-- Backup restore vào production.
-- Cache warmup từ stale snapshot.
-- Search/analytics reindex từ source không cập nhật.
-- Processor replay hoặc webhook trả dữ liệu về.
-- Offboarding data returned làm import lại.
-- Old client synchronization conflict.
-- Failed dedup/idempotency trong delete job.
-- Data catalog/inventory không cập nhật source revision.
+- Delayed CDC events carrying stale records.
+- Queue retries or dead-letter replays.
+- Backup restores into production.
+- Cache warmups from stale snapshots.
+- Search/analytics reindexing from un-updated sources.
+- Processor replays or inbound webhooks returning data.
+- Offboarding exports re-imported inadvertently.
+- Old client sync conflicts.
+- Missing dedup/idempotency in delete jobs.
+- Catalogs/inventories failing to track source revisions.
 
-### Bất biến bảo vệ
+### Protective invariant
 
-**Delete tombstone/source revision mới phải thắng những sự kiện cũ.** Ví dụ:
+**Newer delete tombstones/source revisions must beat older events.** For example:
 
 ```text
 Revision 11: CREATE DOC-104
@@ -433,30 +433,30 @@ Replay of revision 11 after 12:
   deletion status = remains subject to target verification
 ```
 
-Nếu dữ liệu tái xuất hiện sau khi báo complete, ghi **REOPENED / REGRESSION** và điều chỉnh current metric; giữ lịch sử completion từng được báo và lý do sửa, không âm thầm xóa evidence.
+If data reappears after reporting completion, log **REOPENED / REGRESSION** and adjust current metrics; preserve previously reported completion history and correction rationale rather than quietly erasing evidence.
 
-## 17. Số lượng requests không bằng số người hay số bản sao
+## 17. Request count does not equal subjects or copies
 
-Một data subject có thể gửi ba yêu cầu về cùng hồ sơ. Một request có thể xóa 50 assets; một backup chứa nhiều triệu records; một vendor giữ nhiều derived artifacts.
+One data subject may submit three requests for the same record. One request may delete 50 assets; one backup holds millions of records; one vendor retains multiple derived artifacts.
 
-### Các count khác nhau
+### Distinct counts
 
-- `requests_received`: mọi request messages đến.
-- `canonical_requests`: dedup nghĩa vụ.
-- `eligible_requests_due`: mẫu số due-date cohort.
-- `requests_verified_complete`: tử số theo scope.
-- `targets_total_required`: số target obligations.
-- `targets_verified`: đã đạt bằng chứng cho target.
-- `subject_scope_count`: số người theo phương pháp riêng.
-- `assets_deleted`: số tài sản, có thể nhiều per request.
-- `copies_known_remaining`: các bản cần theo dõi.
-- `unknown_target_reach`: gaps/visibility.
+- `requests_received`: all inbound request messages.
+- `canonical_requests`: deduplicated obligations.
+- `eligible_requests_due`: due-date cohort denominator.
+- `requests_verified_complete`: scoped numerator.
+- `targets_total_required`: target obligation count.
+- `targets_verified`: targets meeting evidence rules.
+- `subject_scope_count`: individual count under a dedicated methodology.
+- `assets_deleted`: asset count, potentially many per request.
+- `copies_known_remaining`: tracked residual copies.
+- `unknown_target_reach`: visibility gaps.
 
-**Không nhân số request với số targets để ước lượng số subjects**, cũng không chia target success count cho request count.
+**Never multiply requests by targets to estimate subjects**, nor divide target successes by request counts.
 
-## 18. Thời gian: received, due, executed, verified và closed
+## 18. Timing: received, due, executed, verified, and closed
 
-Một timeline minh họa:
+Illustrative timeline:
 
 ```text
 T0 = request received
@@ -472,33 +472,33 @@ T9 = backup expiry/reconciliation event, if applicable
 T10 = case administrative closure and future review
 ```
 
-**Completion timestamp** dùng cho numerator phải là mốc **đủ tất cả criteria** theo contract, không phải T3/T4/T5. **Response time** có thể có nghĩa vụ riêng; không coi T8 luôn bằng T7. Với backup controlled pending expiry, T9 có thể sau scoped active completion hoặc bắt buộc trước strict full completion tùy nghĩa vụ.
+The **completion timestamp** used in the numerator must be **T7 (all criteria met)** under contract, not T3/T4/T5. **Response timeliness** carries its own obligation; never assume T8 equals T7. For controlled backup pending expiry, T9 may occur after scoped active completion or before strict full completion depending on obligations.
 
-### Các đồng hồ cần ghi
+### Clocks to record
 
-- `received_at`: tiếp nhận.
-- `eligible_at`: được xác định đủ điều kiện.
-- `due_at`: deadline được policy/luật/hợp đồng xác nhận.
+- `received_at`: receipt timestamp.
+- `eligible_at`: eligibility determination.
+- `due_at`: policy/statutory/contractual deadline.
 - `dispatched_at`.
 - `last_target_execution_at`.
 - `verified_complete_at`.
 - `response_sent_at`.
-- `reopened_at` và `reverified_at`.
+- `reopened_at` and `reverified_at`.
 - `hold_started_at`, `hold_ended_at`.
 - `last_evidence_refresh_at`.
 
-Mọi timestamp nên có timezone, source, provenance. Không dùng database update timestamp như legal-awareness/contract deadline mặc định.
+Every timestamp requires timezone, source, and provenance. Never default database row update times into legal/contract deadlines.
 
-## 19. On-time rate khác overall completion rate
+## 19. On-time rate differs from overall completion rate
 
-Giả sử cùng cohort **10 eligible requests đã đến hạn trong tháng**:
+Consider a cohort of **10 eligible requests due during the month**:
 
-- 6 requests verified complete **trước hoặc đúng hạn**.
-- 2 requests verified complete **sau hạn**, trước snapshot báo cáo.
-- 1 request vẫn pending.
-- 1 request vẫn unknown target verification.
+- 6 requests verified complete **before or at `due_at`**.
+- 2 requests verified complete **after `due_at`**, prior to report snapshot.
+- 1 request still pending.
+- 1 request with unknown target verification.
 
-Khi đó:
+Then:
 
 \[
 \operatorname{OnTimeDCR} = \frac{6}{10} = 60\%.
@@ -509,9 +509,9 @@ Khi đó:
 \frac{6+2}{10} = 80\%.
 \]
 
-**Cả hai đều có thể đúng**, nhưng chúng trả lời hai câu hỏi khác nhau. Nếu báo “80% đáp ứng đúng hạn” sẽ sai; nếu báo “60% đã hoàn tất” mà không nêu snapshot và late completions cũng gây hiểu nhầm.
+**Both figures are accurate**, yet they answer different questions. Reporting “80% met SLA on time” is wrong; reporting “60% completed” without noting snapshot cutoff and late completions misleads.
 
-### Cần báo thêm
+### Report alongside
 
 - `late_verified_requests = 2`.
 - `pending_requests = 1`.
@@ -519,71 +519,71 @@ Khi đó:
 - `cohort_size = 10`.
 - `on_time_completed = 6`.
 - `verified_as_of_snapshot = 8`.
-- `late_completion_minutes/hours` theo rule tương ứng.
-- `scope/target_count` và data coverage.
+- `late_completion_minutes/hours` per rule.
+- `scope/target_count` and data coverage.
 
-Nếu một trong hai requests còn pending thực tế được hoàn tất nhưng event đến trễ, sửa báo cáo theo **audit correction có provenance**; không bịa timestamp hoặc thay ngày deadline tùy tiện.
+If one pending request actually finished earlier with delayed telemetry, issue a **provenanced audit correction** rather than fabricating timestamps or shifting deadlines arbitrarily.
 
-## 20. SLA, deadline và thay đổi điều kiện đủ
+## 20. SLAs, deadlines, and changing eligibility
 
-Một deadline có thể đến từ:
+Deadlines originate from:
 
-- Privacy/data subject request obligations của luật áp dụng.
-- Internal retention/deletion service policy.
-- Processor/contractual deletion terms.
-- Incident containment/remediation requirement.
-- Offboarding hoặc migration plan.
-- Backup retention/immutable expiry.
-- Data classification/purpose-specific rule.
+- Applicable privacy/data-subject-right statutory timelines.
+- Internal retention/deletion service policies.
+- Processor/contractual deletion clauses.
+- Incident containment/remediation mandates.
+- Offboarding or migration plans.
+- Backup retention/immutable expiry schedules.
+- Classification/purpose-specific rules.
 
-**Không có một hạn xóa chung cho mọi dữ liệu, mọi jurisdiction và mọi service.** Contract phải ghi `deadline_policy_ref` và quy tắc time/cutoff được phê duyệt.
+**There is no universal deletion deadline for all data, jurisdictions, and services.** Contracts must cite `deadline_policy_ref` and approved clock/cutoff rules.
 
-### Pausing clock là quyết định được kiểm
+### Pausing clocks is a governed decision
 
-Một hold hợp lệ có thể dừng hoặc thay đổi nghĩa vụ xóa, tùy chính sách/luật. Hệ thống không được tự:
+Valid holds may pause or alter deletion obligations under policy/law. Systems must never automatically:
 
-- Pause clock chỉ vì worker chưa xử lý.
-- Đổi `due_at` khi thấy sắp trễ.
-- Exclude request vì vendor chậm trả ACK.
-- Gán `LEGAL_HOLD` khi chưa có căn cứ/authority.
-- Dùng một backup immutable làm lý do giữ active data phục vụ tự do.
-- Tự coi default retention dài là quyền phủ quyết deletion request.
+- Pause clocks merely because workers are backed up.
+- Shift `due_at` when a deadline approaches.
+- Exclude requests because vendors reply slowly.
+- Apply `LEGAL_HOLD` without legal basis/authority.
+- Cite immutable backups to keep serving active data freely.
+- Treat long default retention as overriding valid deletion requests.
 
-Phải giữ **original due date, revised due date, reason, authority, effective time và audit trail**. On-time metrics có thể cần **original-deadline SLA view** và **legally adjusted-deadline view** riêng để không che operations delay.
+Preserve **original due date, revised due date, reason, authority, effective timestamp, and audit trail**. On-time reporting may separate **original-deadline SLA views** from **legally adjusted-deadline views** so operational delays never hide.
 
-## 21. Tổng hợp target-specific state lên request-level outcome
+## 21. Rolling target states up to request-level outcomes
 
-Một request có thể có các targets:
+A request's targets might look like:
 
 | Target | Operation | Verification | Required? |
 | --- | --- | --- | --- |
-| Primary database | Executed | Verified absent at authoritative read paths | Có |
-| Object storage current | Delete marker | Current read denial verified; versions review separate | Có |
-| Search index | Remove job complete | Query negative across relevant shards | Có |
-| Cache/CDN | Invalidate requested | One edge still serving | Có |
-| Kafka DLQ | Tombstone emitted | Old replay still possible | Có |
-| Processor active storage | API 202 accepted | Vendor completion ACK pending | Có |
-| Processor subprocessor | Unknown | No attestation | Có hoặc unknown obligation |
-| Backup immutable | Controlled until expiry | Restore gate tested, expiry pending | Theo scope |
+| Primary database | Executed | Verified absent at authoritative read paths | Yes |
+| Object storage current | Delete marker | Current read denial verified; versions separate | Yes |
+| Search index | Remove job complete | Negative query across relevant shards | Yes |
+| Cache/CDN | Invalidate requested | One edge still serving | Yes |
+| Kafka DLQ | Tombstone emitted | Old replay still possible | Yes |
+| Processor active storage | API 202 accepted | Vendor completion ACK pending | Yes |
+| Processor subprocessor | Unknown | No attestation | Yes or unknown obligation |
+| Backup immutable | Controlled until expiry | Restore gate tested, expiry pending | Scope-dependent |
 | Audit evidence | Restricted held | Retention/hold review | Policy obligation |
 
-### Aggregation rule
+### Aggregation rules
 
-Một **end-to-end verified** request chỉ hoàn thành nếu:
+An **end-to-end verified** request is complete only if:
 
-1. Eligibility và required target set được xác lập bằng inventory/lineage có quyền.
-2. Mọi mandatory targets có final outcomes thỏa policy contract, không còn PENDING/FAILED/UNKNOWN.
-3. Evidence đáp ứng type/method/freshness/identity/version của target.
-4. Không có active serving/replay path trái policy.
-5. Exceptions/holds được review, không bị dùng làm generic “deleted”.
-6. Completion decision do authority xác nhận, event history preserved.
-7. New copy discovery sau đó có reconciliation/reopen semantics.
+1. Eligibility and required targets are established via authoritative inventory/lineage.
+2. Every mandatory target holds final outcomes meeting policy contract, with zero PENDING/FAILED/UNKNOWN.
+3. Evidence satisfies target type/method/freshness/identity/version rules.
+4. No active serving/replay path violates policy.
+5. Exceptions/holds are reviewed separately rather than marked generically “deleted”.
+6. Completion is confirmed by authority with preserved event history.
+7. Subsequent copy discoveries trigger reconciliation/reopen semantics.
 
-Nếu target set chưa chắc đầy đủ, có thể cần `COPY_SCOPE_UNKNOWN` và request **không được tự tính verified complete** theo strict metric.
+If target completeness is uncertain, assign `COPY_SCOPE_UNKNOWN` and **withhold verified completion** under strict metrics.
 
-## 22. Metric hierarchy: tránh một KPI che nhiều tầng
+## 22. Metric hierarchy: avoid one KPI masking multiple layers
 
-Đề xuất một cây chỉ số:
+Suggested metric tree:
 
 ```text
 Deletion Lifecycle Metrics
@@ -619,32 +619,32 @@ Deletion Lifecycle Metrics
       └── notification_or_response_pending
 ```
 
-Các chỉ số có **đơn vị/denominator khác nhau**. Ví dụ tỷ lệ target đã xong cao không chứng minh tỷ lệ request hoàn tất cao nếu mỗi request còn một backup/processor chưa xử lý.
+Metrics carry **different units and denominators**. High per-target completion never proves high request completion if every request has one unresolved backup/processor target.
 
-## 23. Các nguồn dữ liệu làm mẫu số và tử số
+## 23. Data sources feeding denominators and numerators
 
-| Nguồn | Sự thật có thể cung cấp | Giới hạn |
+| Source | Facts provided | Limitation |
 | --- | --- | --- |
-| DSR/request intake | Canonical request, received, identity status | Không xác minh target data |
-| Policy/legal registry | Eligibility, purpose, retention, hold, deadline | Không chứng minh execution |
-| Data asset catalog | Source asset/category, owner/classification | Có thể thiếu shadow copies |
-| Data flow/copy lineage | Downstream target mapping | Có thể stale/missing vendor internal |
-| Orchestrator/outbox | Command dispatched, retries | ACK không phải target verified |
-| DB audit/change feed | Tombstone/source revision | WAL/backup không tự xóa |
-| Object/version inventory | Generation, delete marker, retention | CDN edge và replicas có thể khác |
-| Search/cache checks | Negative serving result | Chỉ trong query/edge đã test |
-| Broker/DLQ monitoring | Replay/retention state | Hidden retry queues |
-| Processor APIs/contracts | Receipt/completion attestation | External visibility limits |
-| Backup/DR platform | Snapshot expiry, restore constraints | Selective delete không luôn khả thi |
-| Incident/forensic records | Exposure, hold, correction | Dữ liệu cần restricted access |
-| Verification service | Method/result/time/evidence | Coverage và trust quan trọng |
-| Metrics warehouse | Cohort, snapshots, trends | Có thể chậm, duplicate, stale |
+| DSR/request intake | Canonical requests, received time, identity status | Does not verify target data |
+| Policy/legal registry | Eligibility, purpose, retention, hold, deadline | Does not prove execution |
+| Data asset catalog | Source asset/category, owner/classification | May miss shadow copies |
+| Data flow/copy lineage | Downstream target mappings | May lag/miss vendor internals |
+| Orchestrator/outbox | Commands dispatched, retries | ACK does not verify target |
+| DB audit/change feed | Tombstones/source revisions | WAL/backups remain unpurged |
+| Object/version inventory | Generations, delete markers, retention | CDN edges and replicas differ |
+| Search/cache checks | Negative serving probes | Covers only tested queries/edges |
+| Broker/DLQ monitoring | Replay/retention states | Hidden retry queues |
+| Processor APIs/contracts | Receipts/completion attestations | External visibility limits |
+| Backup/DR platform | Snapshot expiries, restore constraints | Selective deletes often unsupported |
+| Incident/forensic records | Exposures, holds, corrections | Strictly restricted access |
+| Verification service | Methods/results/timestamps/evidence | Coverage and trust critical |
+| Metrics warehouse | Cohorts, snapshots, trends | Can lag, duplicate, go stale |
 
-**Không dùng bảng job statuses làm duy nhất source of truth cho verified completion**. Cần chứng cứ target layer và policy decision source.
+**Never use a job-status table as the sole source of truth for verified completion.** Target-layer evidence and policy-decision provenance are mandatory.
 
-## 24. PostgreSQL: metadata schema cho request, target, evidence
+## 24. PostgreSQL: metadata schema for requests, targets, and evidence
 
-Schema dưới đây chỉ minh họa; cần bổ sung access controls, versioned relationships, immutable audit và lifecycle trong production.
+The schema below is illustrative; production requires access controls, versioned relations, immutable auditing, and lifecycle management.
 
 ```sql
 CREATE TABLE deletion_requests (
@@ -719,22 +719,22 @@ CREATE TABLE deletion_request_hold_history (
 );
 ```
 
-### Giới hạn thiết kế
+### Design limitations
 
-- `canonical_request_ref` cần authoritative dedup registry, không tự là đủ để chống duplicate.
-- Completion event là **append-only** trong ý định; DB permissions/constraints phải thực thi.
-- Hold effective history cần gắn legal/contract decision, không để worker update tùy ý.
-- Target identity/version/tenant/processor/copy lineage phải được bảo vệ.
-- `required_for_scope` không thể do client request tự sửa.
-- `target_state` current dễ mất history; cần event log/versioning.
-- Foreign keys không chứng minh target discovery đủ.
-- Một target có thể có nhiều evidence theo thời gian, phải chọn authoritative latest.
-- Data retention/evidence restrictions cho chính bảng.
-- Partitioning/index/query latency và audit integrity tùy quy mô.
+- `canonical_request_ref` requires an authoritative dedup registry and cannot prevent duplicates alone.
+- Completion events are intended **append-only**; DB permissions/triggers must enforce this.
+- Hold history must bind to legal/contract decisions rather than arbitrary worker updates.
+- Target identity/version/tenant/processor/copy lineage must be protected.
+- `required_for_scope` must never be client-modifiable.
+- Mutable `target_state` loses history; retain event logs/versions.
+- Foreign keys do not guarantee complete target discovery.
+- One target can accumulate multiple evidence rows over time; select authoritative latest.
+- Enforce data retention/access guards on the metric tables themselves.
+- Add partitioning, indexes, latency controls, and audit integrity at scale.
 
-## 25. SQL: tính tỷ lệ đúng hạn từ authoritative completion facts
+## 25. SQL: computing on-time rates from authoritative completion facts
 
-Giả sử hệ đã có bảng derived facts (được xây từ events, kiểm identity/policy/evidence):
+Assume a derived effective-facts table built from validated events, identity, policy, and evidence:
 
 ```sql
 CREATE TABLE deletion_request_effective_facts (
@@ -749,7 +749,7 @@ CREATE TABLE deletion_request_effective_facts (
 );
 ```
 
-Query một **due-date cohort November 2026**, tại snapshot report sau kỳ, chỉ lấy các facts đủ điều kiện đã được tái dựng đúng:
+Querying a **November 2026 due-date cohort** at a post-period report snapshot over properly reconstructed eligible facts:
 
 ```sql
 WITH cohort AS (
@@ -778,26 +778,26 @@ SELECT
 FROM cohort;
 ```
 
-### Cảnh báo về tính đúng của query
+### Query correctness caveats
 
-1. `facts_as_of <= cutoff` trên current table **không đủ xây snapshot as-of** nếu row sau cutoff ghi đè row cũ; production phải dùng **temporal facts/history** hoặc materialized snapshot immutable.
-2. `required_targets_complete` chỉ đáng tin khi được **authorized workflow/verification** xác nhận; không tin `job_status`.
-3. `verified_complete_at` phải có provenance, không dùng backdated timestamp tùy ý.
-4. Những requests có hold được xử lý eligibility theo **cohort policy đã được review**; không tự loại retroactively.
-5. Query không kiểm DSR response timeliness, cần metric khác.
-6. Không bao gồm requests nhận mới nhưng chưa đến hạn; cần backlog/intake metric.
-7. Không tự coi missing target rows là complete; copy inventory coverage phải được validate trước facts.
-8. DCR on-time và verified-as-of nên chia đúng denominator `eligible_due_requests`; xử lý zero bằng `N/A`.
-9. `completion_evidence_ref` chưa được kiểm trong query; factual ETL phải validate references/expiry.
-10. Data subject scope vẫn cần tách tenant-level authority và restricted access.
+1. Filtering `facts_as_of <= cutoff` on a mutable current table **cannot reconstruct exact as-of snapshots** if later updates overwrite rows; production requires **temporal facts/history** or immutable snapshots.
+2. `required_targets_complete` is trustworthy only when set by **authorized verification workflows**, never `job_status`.
+3. `verified_complete_at` requires provenance rather than arbitrary backdated timestamps.
+4. Held requests follow **reviewed cohort policy** for eligibility; never drop them retroactively.
+5. This query does not measure DSR response timeliness; use a separate metric.
+6. Newly received requests not yet due are excluded; track intake/backlogs separately.
+7. Missing target rows never imply completion; validate copy inventory coverage upstream.
+8. Divide both on-time and verified-as-of counts by `eligible_due_requests`, returning `N/A` on zero.
+9. `completion_evidence_ref` validity/freshness must be checked by the upstream ETL.
+10. Data subject scoping still demands tenant-level authorization and restricted access.
 
-### Vì sao không dùng `COUNT(*) WHERE status='DELETED'`?
+### Why avoid `COUNT(*) WHERE status='DELETED'`?
 
-Một request có thể chuyển `VERIFIED_COMPLETE → REOPENED` do phát hiện stale RAG copy. Nếu chỉ đọc current status, lịch sử on-time mất nghĩa và correction không được giải thích. DCR nên dựa **versioned decisions**, giữ metric snapshot history và ghi reopen/corrections riêng.
+A request can transition `VERIFIED_COMPLETE → REOPENED` upon discovering a stale RAG copy. Reading mutable current status destroys on-time history and masks corrections. Derive DCR from **versioned decisions**, preserving snapshot history and logging reopens/corrections separately.
 
-## 26. Python: hàm tính metric theo canonical requests
+## 26. Python: calculating canonical request metrics
 
-Mã thuần Python sau tính **on-time DCR** và **verified-by-snapshot DCR** trên dữ liệu metadata đã kiểm, không làm I/O và không tự suy legal eligibility.
+This pure Python function computes **on-time DCR** and **verified-by-snapshot DCR** over pre-verified metadata without I/O or guessing legal eligibility.
 
 ```python
 from dataclasses import dataclass
@@ -893,21 +893,21 @@ assert result.eventual_rate == 2 / 3
 assert result.on_time_rate == 1 / 3
 ```
 
-### Giới hạn quan trọng
+### Critical limitations
 
-- Input `eligible` đã được **decision authority** xác định theo contract; một caller tự gắn True là không đủ.
-- Một request `reopened_at` sau snapshot không ảnh hưởng snapshot lịch sử; mã mẫu không chứa full reverify history và **không đủ cho arbitrary historical backfill**.
-- Nếu request được reopen rồi reverify, cần versioned completion episodes, không chỉ một boolean/timestamp.
-- `pending_or_unknown` cố ý gộp cho logic đơn giản; production dashboard phải tách hai states.
-- Chưa kiểm target inventory completeness/evidence validity; caller phải cung cấp **trusted effective facts**.
-- Không có legal holds with pauses; phải xử lý trong cohort selection.
-- Một due date khác timezone được Python so sánh nếu aware; vẫn cần time/source provenance.
-- Không tái sử dụng Python sample làm quyền quyết định xóa hoặc metric compliance final.
-- Không xử lý zero denominator thành 100%; dùng `None / N/A`.
+- Input `eligible` must come from a **decision authority** under contract; caller-supplied `True` alone is untrusted.
+- A `reopened_at` after snapshot does not affect historical snapshots; this sample omits full re-verification history and **is insufficient for arbitrary historical backfills**.
+- Requests reopened and re-verified require versioned completion episodes, not single booleans/timestamps.
+- `pending_or_unknown` merges both states here for brevity; production dashboards must separate them.
+- Target inventory completeness and evidence validity are assumed upstream; callers must pass **trusted effective facts**.
+- Legal hold pauses are absent here and must be handled during cohort selection.
+- Timezone-aware Python comparison still requires upstream time/source provenance.
+- Never use this sample directly for deletion authority or final compliance assertions.
+- Never convert zero denominators to 100%; return `None / N/A`.
 
-## 27. Python unit tests cho cohort, deadline và dedup
+## 27. Python unit tests for cohorts, deadlines, and deduplication
 
-Tiếp tục các definitions ở mục trước:
+Continuing from the definitions above:
 
 ```python
 def fact(ref, done=None, eligible=True, complete=True,
@@ -966,20 +966,20 @@ for test in (
     test()
 ```
 
-### Học gì từ tests?
+### Lessons from these tests
 
-- Dù job trễ hoàn tất, **on-time rate không được tăng**.
-- Một missing mandatory target không được tính complete.
-- Một pending/unknown eligible request **vẫn ở denominator**.
-- Hold được loại **chỉ nếu định nghĩa eligibility cho phép và decision đã được kiểm**; test không chứng minh legal basis.
-- Duplicate cùng canonicalRef phải resolve ở intake/ETL, không tăng tử/mẫu.
-- Reopened có thể khiến current verified giảm, lịch sử cần audit correction.
+- Late job completions must never inflate **on-time rates**.
+- One incomplete mandatory target withholds completion.
+- Pending/unknown eligible requests **remain in the denominator**.
+- Holds drop out **only when eligibility definitions permit and decisions are verified**; tests do not establish legal basis.
+- Duplicates sharing `canonicalRef` must resolve at intake/ETL without inflating numerator or denominator.
+- Reopens reduce current verified counts while history keeps audit corrections.
 
-Không đọc production hồ sơ để chạy các tests này; dùng synthetic facts.
+Never read production records to run these tests; use synthetic facts.
 
-## 28. JSON Schema cho deletion target verification event
+## 28. JSON Schema for deletion target verification events
 
-Một payload metadata-only hỗ trợ event validation:
+A metadata-only payload supporting event validation:
 
 ```json
 {
@@ -1029,23 +1029,23 @@ Một payload metadata-only hỗ trợ event validation:
 }
 ```
 
-### JSON Schema kiểm được gì và không?
+### What JSON Schema checks vs misses
 
-- Kiểm structure, enum, required fields nếu validator thực chạy.
-- Không kiểm vendor attestation có thật hoặc signer hợp lệ.
-- Không kiểm `VERIFIED_WITH_SCOPE` có correct method.
-- Không xác định sourceRevision đã obsolete hoặc tombstone có hiệu lực.
-- Không kiểm actor có quyền đổi verification state.
-- Không xác định target completeness và legal hold.
-- Không đảm bảo `verifiedAt` là thời điểm thực (client có thể giả).
-- Không bắt buộc evidenceRef cho verified theo các conditional rules; production nên bổ sung.
-- `format: date-time` behavior tùy validator.
-- Không có raw payload giúp giảm exposure nhưng refs vẫn nhạy cảm.
-- Mọi client events phải được **authentication, authorization, idempotency và provenance validation** trước aggregation.
+- Validates structure, enums, and required fields if validation runs.
+- Does not prove vendor attestations are authentic or signed validly.
+- Does not verify `VERIFIED_WITH_SCOPE` used an approved method.
+- Does not establish `sourceRevision` obsolescence or active tombstones.
+- Does not verify actor authority to alter verification states.
+- Does not check target completeness or legal holds.
+- Does not verify `verifiedAt` accuracy (clients could spoof timestamps).
+- Does not conditionally enforce `evidenceRef` when verified; add rules in production.
+- `format: date-time` validation varies by validator.
+- Omitting raw payloads lowers exposure, yet refs remain sensitive.
+- All inbound events require **authentication, authorization, idempotency, and provenance validation** prior to aggregation.
 
-## 29. YAML metric policy đề xuất
+## 29. Proposed YAML metric policy
 
-Ví dụ là **specification cần review**, không phải engine tự áp:
+This example is a **reviewable specification**, not a self-enforcing engine:
 
 ```yaml
 deletion_completion_metric:
@@ -1119,15 +1119,15 @@ deletion_completion_metric:
       - service-owner
 ```
 
-Giải thích:
+Explanation:
 
-- `state: DRAFT_FOR_REVIEW` và `approval_ref: null`: **chưa được phê duyệt**.
-- `required_or_unknown` không phải “có thể bỏ qua”; cần **UNKNOWN, owner, next action**.
-- `policy_scoped_reconciliation` không tự cho phép loại backups khỏi mọi metric; phải công bố scope/expiry/hold.
-- `SLA_policy_ref` chỉ đến deadline/clock rules được duyệt, không tự ấn định thời hạn chung.
-- `external_request_outcome_not_equivalent_to_deletion` bảo vệ khỏi tính denied/duplicate vào completion.
+- `state: DRAFT_FOR_REVIEW` and `approval_ref: null`: **not yet approved**.
+- `required_or_unknown` never means “optional”; track **UNKNOWN, owner, and next action**.
+- `policy_scoped_reconciliation` does not silently waive backups across all metrics; disclose scope/expiry/holds.
+- `SLA_policy_ref` points to approved deadline/clock policies rather than hardcoding universal limits.
+- `external_request_outcome_not_equivalent_to_deletion` prevents counting denials/duplicates as completed deletions.
 
-## 30. Manifest YAML cho một request synthetic
+## 30. YAML manifest for a synthetic request
 
 ```yaml
 deletion_request_manifest:
@@ -1186,24 +1186,24 @@ deletion_request_manifest:
     next_action_ref: RETRY-DLQ-AND-PROCESSOR-VERIFY
 ```
 
-**Đây là dữ liệu giả để học**, không là bằng chứng một request thật. Đặc biệt, một `vendor receipt` trong metadata không được coi là target `VERIFIED_WITH_SCOPE`; khi DLQ và processor chưa xong, numerator request vẫn = 0 dù ba target đầu đã đạt.
+**These are synthetic educational values**, not real request proof. Specifically, a `vendor receipt` does not upgrade the target to `VERIFIED_WITH_SCOPE`; while DLQ and processor remain unfinished, the request numerator stays 0 despite the first three targets passing.
 
-## 31. Processor, subprocessor và deletion SLA
+## 31. Processors, subprocessors, and deletion SLAs
 
-Khi data đã được chuyển cho bên thứ ba, cần phân biệt:
+Once data transfers to a third party, distinguish:
 
-1. **Processor notice sent**: yêu cầu đã được gửi theo kênh/hợp đồng.
-2. **Request received/accepted**: processor xác nhận tiếp nhận.
-3. **Processor completed declared scope**: họ khẳng định một số targets đã xử lý.
-4. **Subprocessor cascade**: các bên thứ cấp nhận data và trạng thái ra sao.
-5. **Vendor backups/logs**: retention và khả năng selective erasure.
-6. **Contractual attestation**: câu chữ/đối tượng/thời điểm/phạm vi.
-7. **Customer-side verification**: những gì tổ chức quan sát trực tiếp.
-8. **Limitations**: những bản không có quyền kiểm, legal hold/backup expiry.
-9. **Post-deletion prevention**: routing/retry/replay không tạo data mới.
-10. **Offboarding**: revoke credentials và deletion/return evidence.
+1. **Processor notice sent**: request transmitted per channel/contract.
+2. **Request received/accepted**: processor confirms receipt.
+3. **Processor completed declared scope**: processor asserts specified targets are handled.
+4. **Subprocessor cascade**: downstream recipients and their statuses.
+5. **Vendor backups/logs**: retention schedules and selective erasure support.
+6. **Contractual attestation**: wording, target, timestamp, and scope.
+7. **Customer-side verification**: what the organization directly observes.
+8. **Limitations**: areas lacking inspection rights, legal holds, backup expiry.
+9. **Post-deletion prevention**: routing/retries/replays cannot recreate data.
+10. **Offboarding**: credential revocation and deletion/return evidence.
 
-### Metric riêng
+### Separate metrics
 
 ```text
 processor_request_ack_rate
@@ -1217,88 +1217,88 @@ processor_verified_scope_rate
     processor targets required for metric scope
 ```
 
-Ba tỷ lệ này khác nhau. Không thể lấy `processor_request_ack_rate` để báo “100% dữ liệu đã xóa ở vendor”.
+These three rates differ. Never use `processor_request_ack_rate` to claim “100% of vendor data is erased”.
 
-### Không tự đặt universal processor deadline
+### Avoid imposing a single universal processor deadline
 
-Hạn có thể theo contracts, loại service, mục đích, regulation và data storage semantics. Một portal vendor có ghi “job complete in 30 days” chưa chắc bao gồm backups/subprocessors. Lưu **product/tier/account/contract version** tại thời điểm yêu cầu.
+Deadlines depend on contracts, service types, purposes, regulations, and storage architectures. A vendor portal saying “job complete in 30 days” may omit backups/subprocessors. Record **product/tier/account/contract version** at request time.
 
-## 32. Logs, audit và retention của chính bằng chứng xóa
+## 32. Logs, auditing, and retention of deletion evidence itself
 
-Xóa dữ liệu phục vụ nghiệp vụ không có nghĩa phải **xóa toàn bộ bằng chứng rằng xóa đã được yêu cầu và thực hiện**. Nhưng evidence cũng không được giữ vô hạn không mục đích.
+Deleting operational data does not mean **erasing all proof that deletion was requested and executed**. Equally, evidence should not persist forever without purpose.
 
-### Nên lưu
+### What to retain
 
-- Opaque requestRef, sourceAssetRef, targetRef và sourceRevision.
+- Opaque `requestRef`, `sourceAssetRef`, `targetRef`, and `sourceRevision`.
 - Policy/eligibility/hold decision refs.
-- Operation/verification state và reason.
-- Verified time, actor/service identity, evidenceMethod.
-- Processor attestation ref và scope limitations.
-- Case owner, due date và next action.
-- Aggregate counts và metric version.
+- Operation/verification states and reasons.
+- Verification timestamp, actor/service identity, `evidenceMethod`.
+- Processor attestation refs and scope limitations.
+- Case owner, due date, and next action.
+- Aggregate counts and metric versions.
 
-### Không đưa vào general metrics
+### Keep out of general metrics
 
-- Raw hồ sơ/ảnh giấy tờ, địa chỉ, email, phone.
+- Raw records/document images, addresses, emails, phone numbers.
 - Access tokens, signed URLs/cookies.
 - Full OCR text, prompts, SQL bind parameters.
 - Incident forensic dumps.
-- Arbitrary serialized entity/debug messages.
-- Sensitive backup keys hoặc vendor credentials.
+- Arbitrary serialized entities/debug messages.
+- Sensitive backup keys or vendor credentials.
 
-### Cẩn trọng với pseudonymization
+### Caution with pseudonymization
 
-Hash subject IDs vẫn có thể linkable nếu input nhỏ hoặc cùng salt. Dùng stable opaque refs được quản lý, access-controlled lookup tách biệt và retention theo purpose. Metrics warehouse/dashboard không cần trực tiếp biết người bị xóa là ai để tính numerator/denominator.
+Hashed subject IDs remain linkable over small inputs or shared salts. Use managed opaque refs with separate access-controlled lookups and purpose-bound retention. Metric warehouses do not need to identify deleted individuals to compute numerators/denominators.
 
-## 33. Target verification methods và độ tin cậy
+## 33. Target verification methods and reliability
 
-| Target | Method ví dụ | Giới hạn |
+| Target | Example method | Limitation |
 | --- | --- | --- |
-| Database active | Authorized readback + tombstone/revision check | WAL/MVCC/backups ngoài scope |
+| Database active | Authorized readback + tombstone/revision check | WAL/MVCC/backups outside scope |
 | Object storage | Version-aware inventory/list+get denial | Replication/CDN/external downloads |
 | Cache/CDN | Expiry/invalidation + scoped negative reads | Edge/location coverage |
-| Search index | Query negative + shard/alias verification | Snapshot/rebuild/retry |
-| Kafka/DLQ | Topic retention/replay guard + tombstone check | Consumer local copies |
-| Analytics export | Asset copy inventory + access/expiry verification | Manually downloaded files |
+| Search index | Negative queries + shard/alias checks | Snapshots/rebuilds/retries |
+| Kafka/DLQ | Topic retention/replay guard + tombstone checks | Consumer local copies |
+| Analytics export | Asset copy inventory + access/expiry checks | Manually downloaded files |
 | AI/RAG embeddings | Source lineage/index removal + retrieval tests | Provider eval/log/model artifacts |
-| Processor active | Authenticated completion attestation + available tests | Provider internal visibility |
+| Processor active | Authenticated completion attestation + available checks | Internal provider visibility |
 | Subprocessor | Cascaded evidence/contractual attestation | Lower-tier unknowns |
-| Backup immutable | Expiry/restore gate/restricted use evidence | Physical erasure pending |
+| Backup immutable | Expiry/restore gate/restricted-use evidence | Physical erasure pending |
 | Crypto-erasure | Key-destruction evidence + isolation assumptions | Other plaintext/key backups |
 | Dev/test | Sanitized synthetic environment + copy purge verification | Shadow copies/backups |
 
-### Assurance không đồng nhất
+### Assurance is heterogeneous
 
-Một `readback not found` không phải proof mọi media overwritten. Một vendor `attested` không phải customer-side direct disk inspection. Một `key destroyed` có ý nghĩa theo design: các independent copies có plaintext/other keys phải được xét. Ghi đúng **scope, method, signer, confidence và caveats**.
+A `readback not found` does not prove every storage block was overwritten. A vendor `attested` event is not direct disk inspection. A `key destroyed` claim depends on architectural isolation: any independent plaintext or alternate-key copies must be accounted for. Document **scope, method, signer, confidence, and caveats**.
 
-## 34. Độ phủ và các target chưa kiểm chứng
+## 34. Coverage and unverified targets
 
-Một DCR cao có thể do target manifest thiếu. Cần metric quality:
+A high DCR may stem from an incomplete target manifest. Track quality metrics:
 
-- `request_discovery_coverage`: requests từ mọi channels được ingest?
-- `canonical_dedup_accuracy`: duplicate mapping đúng?
-- `eligible_cohort_coverage`: quyết định eligibility đầy đủ?
-- `mandatory_target_manifest_coverage`: mọi paths/recipients đã map?
-- `processor_subprocessor_coverage`: cascade hiện tại có đủ?
-- `backup_snapshot_coverage`: versions/regions/retention được xét?
-- `verification_method_coverage`: target có evidence thật?
-- `unknown_target_count`: không có nguồn kiểm.
-- `stale_evidence_count`: evidence cũ không áp state hiện tại.
-- `unregistered_copy_target_count`: phát hiện copy sau khi tính.
-- `reopen_after_complete_count`: data tái xuất hiện.
-- `metric_snapshot_revision_count`: corrections/backfill.
+- `request_discovery_coverage`: are requests ingested from every channel?
+- `canonical_dedup_accuracy`: are duplicates mapped accurately?
+- `eligible_cohort_coverage`: are eligibility determinations complete?
+- `mandatory_target_manifest_coverage`: are all paths/recipients mapped?
+- `processor_subprocessor_coverage`: is the downstream cascade complete?
+- `backup_snapshot_coverage`: are versions/regions/retention accounted for?
+- `verification_method_coverage`: do targets hold real evidence?
+- `unknown_target_count`: targets lacking inspection sources.
+- `stale_evidence_count`: outdated evidence inapplicable to current state.
+- `unregistered_copy_target_count`: copies discovered post-calculation.
+- `reopen_after_complete_count`: instances where data resurfaced.
+- `metric_snapshot_revision_count`: corrections/backfills.
 
-### Ví dụ diễn giải
+### Illustrative interpretation
 
-Cohort DCR = **100% (6/6 eligible requests)** nhưng chỉ biết 3/5 downstream processors và chưa inventory backups. Đây có thể là **100% theo phạm vi hiện kiểm**, **không phải 100% all copies deleted**. Nếu contract yêu cầu target coverage đủ, metric strict phải **không xác nhận completion** hoặc báo metric invalid/incomplete cho đến khi gap được xử lý.
+Cohort DCR = **100% (6/6 eligible requests)** while tracking only 3 of 5 downstream processors and omitting backup inventories. That shows **100% within currently inspected scope**, **not 100% all copies deleted**. Under strict target-coverage contracts, withhold completion confirmation or flag the metric invalid/incomplete until gaps close.
 
-### Chênh lệch do thiếu dữ liệu
+### Distortion from missing data
 
-Nếu ETL không lấy được target rows trong ngày, **không cho request tự thành complete vì JOIN trả 0 target**. Quy tắc should be **no validated target manifest → no verified request completion**.
+If ETL drops target rows on a given day, **never let requests auto-complete just because a JOIN returned 0 targets**. Enforce **no validated target manifest → no verified request completion**.
 
-## 35. Data freshness, event time và backfill
+## 35. Data freshness, event time, and backfills
 
-Một event có thể xuất hiện muộn:
+An event can arrive late:
 
 ```text
 09:00  Request DEL-A becomes eligible
@@ -1309,231 +1309,231 @@ Một event có thể xuất hiện muộn:
 11:00  Dashboard recomputes metric
 ```
 
-Nếu `verified_at` được ghi từ evidence và compliance requirements cho phép, báo cáo cần nêu **observed_at vs effective_at vs recorded_at**, cách sử dụng khi đánh giá on-time và policy cụ thể về retroactive correction. Không cho vendor tự backdate để né SLA.
+If `verified_at` reflects evidence time under compliant rules, report **observed_at vs effective_at vs recorded_at**, explain which governs on-time evaluation, and state retroactive correction rules. Never let vendors backdate timestamps to evade SLAs.
 
-### Bất biến ingestion
+### Ingestion invariants
 
-- Event IDs/idempotency keys ổn định; retry không tạo request mới.
-- State transitions được validate bởi trusted workflow.
-- Source revision/tombstone sequence không cho stale events thắng.
-- Late events không được xóa audit history.
-- Metric snapshots immutable/versioned; corrections có reason.
-- Mọi completion/evidence timestamps có source/timezone.
-- Deadline changes cần authority/historical view.
-- Unknown/missing source và ETL errors vẫn được báo.
-- Reopened events phải cập nhật current completion theo scope.
-- Không trộn cumulative event counts với cohort outcome rate.
+- Stable event IDs/idempotency keys; retries never mint new requests.
+- State transitions validated by trusted workflows.
+- Source revisions/tombstone sequences reject stale events.
+- Late events never delete audit history.
+- Metric snapshots remain immutable/versioned; corrections carry reasons.
+- Every completion/evidence timestamp records source and timezone.
+- Deadline adjustments require authority and historical views.
+- Unknown/missing sources and ETL failures remain surfaced.
+- Reopened events update current completion per scope.
+- Never mix cumulative event counts with cohort outcome rates.
 
 ### Temporal correctness
 
-Một SQL join chỉ lấy `latest_current_state` rồi lọc theo historical reporting month có thể **reconstruct sai**. Cần effective-dated facts/decision history và freeze snapshots với watermark/cutoff.
+Joining `latest_current_state` filtered by a past reporting month can **reconstruct history wrongly**. Maintain effective-dated facts/decision histories and freeze snapshots with watermarks/cutoffs.
 
-## 36. Dashboard: số hoàn tất phải đi cùng việc còn tồn đọng
+## 36. Dashboards: completion numbers paired with backlog
 
-Một dashboard vận hành nên có những panel tối thiểu:
+Minimum operational dashboard panels:
 
-| Panel | Đơn vị | Cần đọc kèm |
+| Panel | Unit | Read alongside |
 | --- | --- | --- |
 | `on_time_verified_completion_rate` | % canonical requests | Due cohort, numerator/denominator |
-| `verified_completion_as_of_snapshot` | % canonical requests | Time cutoff và policy scope |
+| `verified_completion_as_of_snapshot` | % canonical requests | Snapshot cutoff and policy scope |
 | `eligible_requests_due` | Requests | Cohort basis, exclusions/holds |
-| `late_verified_count` | Requests | Hoàn tất nhưng trễ hạn |
+| `late_verified_count` | Requests | Verified past deadline |
 | `pending_request_count` | Requests | Age/owner/next action |
 | `unknown_verification_count` | Requests | Evidence/source gaps |
-| `partial_completion_count` | Requests | Mandatory target còn thiếu |
-| `hold_and_valid_denial_count` | Requests | Được tách khỏi “deleted” |
-| `active_serving_suppression_rate` | % targets/requests | Không bằng all-copy erased |
-| `processor_target_attestation_coverage` | % processor targets | Evidence method/contract |
+| `partial_completion_count` | Requests | Missing mandatory targets |
+| `hold_and_valid_denial_count` | Requests | Kept distinct from “deleted” |
+| `active_serving_suppression_rate` | % targets/requests | Not equal to all-copies erased |
+| `processor_target_attestation_coverage` | % processor targets | Evidence methods/contracts |
 | `backup_pending_expiry_count` | Targets/copies | Expiry/restricted restore |
-| `verified_target_completion_rate` | % mandatory targets | Không thay request DCR |
-| `reopened_after_completion` | Requests/episodes | Regression, late discovery |
-| `p50_p95_time_to_verify` | Time | Population/completed-only bias |
-| `overdue_by_priority_and_owner` | Counts | Sensitivity/risk-tier |
+| `verified_target_completion_rate` | % mandatory targets | Does not replace request DCR |
+| `reopened_after_completion` | Requests/episodes | Regressions, late discoveries |
+| `p50_p95_time_to_verify` | Duration | Completed-only population bias |
+| `overdue_by_priority_and_owner` | Counts | Sensitivity/risk tiers |
 | `manifest_coverage` | % requests/assets | Unknown copy targets |
 | `evidence_freshness_gap` | Counts | Last checked timestamp |
-| `dedup_or_cohort_corrections` | Events | Metric version/source issues |
-| `notification_response_pending` | Requests | Separate legal/customer service |
-| `backup_restore_regression_findings` | Cases | Current ledger gate |
+| `dedup_or_cohort_corrections` | Events | Metric version/source errors |
+| `notification_response_pending` | Requests | Separate legal/customer ops |
+| `backup_restore_regression_findings` | Cases | Current ledger gate checks |
 
-### Ví dụ báo cáo
+### Sample reporting statement
 
-> Cohort các yêu cầu **đủ điều kiện và đến hạn trong tháng 11** có 10 requests. Đến snapshot 05/12, 7 requests đã đạt tiêu chí xác minh theo phạm vi chính sách; 4 trong số đó hoàn tất đúng hạn. Còn 3 chưa đủ bằng chứng, và 1 request có hold hợp lệ được báo riêng, không gộp vào “deleted”.
+> The **eligible November due-date cohort** contains 10 requests. By the Dec 5 snapshot, 7 requests met policy-scoped verification criteria; 4 of those finished on time. Three lack complete evidence, and 1 valid hold request is reported separately rather than included under “deleted”.
 
-Một câu như vậy trung thực hơn dòng duy nhất **“Deletion success 70%”** mà không phân biệt on-time, hold và target coverage.
+This statement is far more honest than a single **“Deletion success 70%”** tile obscuring deadlines, holds, and target coverage.
 
-## 37. Cảnh báo và SLO: ưu tiên rủi ro hơn chỉ số đẹp
+## 37. Alerting and SLOs: prioritize risk over pretty numbers
 
-Một tổ chức có thể cần cảnh báo khi:
+Trigger alerts when:
 
-- Request đủ điều kiện sắp/đã quá `due_at`.
-- Target `UNKNOWN` không có owner hoặc quá thời gian triage.
-- Processor ACK received nhưng không có completion evidence.
-- Backup expiry/restore gate chưa được đối soát.
-- Một target `FAILED` nhiều retries hoặc dead-letter tồn đọng.
-- Một request bị đánh `VERIFIED_COMPLETE` dù thiếu mandatory target.
-- Legal hold không có decision authority hoặc quá ngày review.
-- Class RESTRICTED còn active serving sau deletion instruction.
-- Old version/cache/search vẫn trả dữ liệu đã tombstoned.
-- Reclassification/retention rule đổi khiến request target map stale.
-- Vendor change/subprocessor mở rộng đường data flow.
-- Metric ETL mất source hoặc không lấy đủ rows.
-- Tỷ lệ DCR tăng bất thường sau khi số exclusions tăng.
-- Reopen/correction tăng sau backup restore.
-- Chuyển production data sang dev/test làm nảy sinh copy chưa nằm trong manifest.
-- Incident containment cần revoke ngay, không chờ cohort report.
+- Eligible requests approach or pass `due_at`.
+- `UNKNOWN` targets lack owners or exceed triage thresholds.
+- Processor ACK arrives without completion evidence.
+- Backup expiry/restore gates remain unreconciled.
+- A target hits `FAILED` after multiple retries or builds DLQ backlogs.
+- A request is marked `VERIFIED_COMPLETE` despite missing mandatory targets.
+- Legal holds lack decision authority or pass review dates.
+- RESTRICTED data continues active serving post-deletion instruction.
+- Stale object versions/caches/search indexes serve tombstoned records.
+- Reclassification/retention updates invalidate request target maps.
+- Vendor changes/subprocessors expand data flow boundaries.
+- Metric ETL loses sources or drops rows.
+- DCR jumps suspiciously right after exclusions rise.
+- Reopens/corrections rise following a backup restore.
+- Copying production data into dev/test creates unmanifested copies.
+- Incident containment demands immediate revocation without waiting for cohort reports.
 
-### Tách response và deletion SLO
+### Separate response vs deletion SLOs
 
-**Thời gian phản hồi một yêu cầu** và **thời gian physical erasure mọi backup** có thể có nghĩa vụ khác nhau. SLA cần gắn exact activity/copy/mục đích/contract; không dùng một “xóa trong 30 ngày” mặc định cho mọi dữ liệu.
+**Time to respond to a request** and **time until every backup physically expires** can follow distinct obligations. Bind SLAs to exact activities, copies, purposes, and contracts rather than hardcoding a blanket “delete within 30 days” across all data.
 
-### Không tạo động lực gian lận
+### Avoid perverse incentives
 
-Nếu chỉ thưởng khi DCR vượt 99%, team có thể:
+Rewarding teams purely for exceeding 99% DCR encourages:
 
-- Mark ACK là verified.
-- Loại tất cả cases khó bằng exception.
-- Tự đóng Unknown.
-- Không discovery thêm vendor copies.
-- Sửa due date sau khi trễ.
-- Xóa các requests khỏi cohort.
+- Marking ACKs as verified.
+- Excluding hard cases via exceptions.
+- Auto-closing Unknowns.
+- Skipping downstream vendor copy discovery.
+- Extending due dates post-deadline.
+- Stripping overdue requests from cohorts.
 
-Giám sát **quality/coverage, excluded reasons, pending age và reopen** để không biến KPI thành động lực che giấu.
+Monitor **quality/coverage, exclusion rationales, pending ages, and reopens** so KPIs never incentivize concealment.
 
-## 38. Xếp ưu tiên theo classification, không chỉ request age
+## 38. Prioritize by classification, not request age alone
 
-Một request về dữ liệu nhạy cảm có thể đòi hỏi kiểm soát nhanh:
+Sensitive data deletion failures may demand immediate containment:
 
-| Tình huống | Ưu tiên điều tra | Lưu ý |
+| Situation | Investigation priority | Notes |
 | --- | --- | --- |
-| Live credential vẫn trong log sau delete | Cao, cần secret containment | Deletion + revoke, không đợi batch |
-| Identity image còn public CDN | Cao, security incident review | Public exposure count liên quan |
-| Contact trong email/SMS processor | Theo sensitivity, purpose, contract | Processor ACK không phải delete |
-| Temporary test file synthetic | Theo test/security policy | Không mặc định personal data breach |
-| RAG embedding derived từ restricted source | Cần lineage/serving kiểm | Không tự “anonymous” |
-| Backup immutable bị giữ hợp lệ | Control access, restore/expiry | Tách physical pending |
-| Log evidence đang legal hold | Restrict, review authority | Không xóa trái preservation obligation |
-| Aggregated metrics không còn linkable | Đánh giá semantic/reidentification | Không gán xóa vô điều kiện |
+| Live credential remains in logs post-delete | High; needs secret containment | Delete + revoke without waiting for batches |
+| Identity image remains on public CDN | High; security incident review | Ties to public exposure count |
+| Contact inside email/SMS processor | Per sensitivity, purpose, contract | Processor ACK is not deletion |
+| Synthetic temporary test file | Per test/security policy | Not automatically a personal data breach |
+| RAG embedding from restricted source | Needs lineage/serving checks | Not automatically “anonymous” |
+| Validly retained immutable backup | Access controls, restore/expiry | Track physical pending separately |
+| Log evidence under legal hold | Restrict, review authority | Never delete in breach of preservation |
+| Unlinkable aggregated metrics | Review semantics/re-identification | Do not delete unconditionally |
 
-**Mức classification không tự quyết lý do xóa hợp lệ.** Eligibility cần purpose/retention/rights/contract; classification giúp chọn protection/priority/verification. Một asset `RESTRICTED` còn legal hold không được xóa bất chấp authority; ngược lại, một asset `INTERNAL` hết purpose có thể vẫn phải xóa.
+**Classification alone does not determine deletion eligibility.** Eligibility depends on purpose, retention, rights, and contracts; classification guides protection, priority, and verification rigor. A `RESTRICTED` asset under legal hold must not be purged improperly; conversely, an `INTERNAL` asset past its purpose may still require deletion.
 
-## 39. Fault injection cho deletion pipeline
+## 39. Fault injection for the deletion pipeline
 
-Đừng chỉ chạy happy-path unit tests. Thử các lỗi có thể khiến DCR sai:
+Never stop at happy-path unit tests. Inject faults known to corrupt DCR:
 
-| Lỗi | Expected |
+| Fault | Expected behavior |
 | --- | --- |
-| Queue event gửi trùng | Một canonical obligation, idempotent |
-| Worker timeout sau khi DB đã xóa | Retry-safe, không tạo false complete |
-| DB transaction rollback | Không phát completion event sai |
-| Object delete marker nhưng versions còn | Separate target status |
-| Search reindex job 200 nhưng query vẫn thấy doc | Verification FAIL/PENDING |
-| Redis cache service unavailable | UNKNOWN/retry, không auto verified |
-| CDN edge một region còn old copy | Mandatory path open nếu trong scope |
-| Kafka DLQ replay tạo lại record | Reopened/reconcile |
-| Vendor API 202 rồi im lặng | ACK_PENDING/UNKNOWN |
-| Vendor response sai contract/account | Reject mismatched evidence |
-| Subprocessor đổi sau manifest | Re-discover, adjust mandatory targets |
-| Backup restore dùng snapshot trước tombstone | Restore gate deny |
-| Legal hold đến giữa workflow | Re-evaluate eligibility/permissions |
-| Legal hold released | Requeue eligible work với audit |
-| Date-time thiếu timezone | Reject/fix source, không suy |
-| Source policy upgrade làm target set đổi | Version-aware re-evaluation |
-| Metric job chỉ load half of targets | Coverage gap, no false completion |
-| Completion event đến trước operation event | Causal validation/out-of-order queue |
-| Late delete verification arrives after snapshot | Audited correction/time semantics |
-| Reviewer không có quyền set VERIFIED | Authorization deny |
-| Client tự ghi due_at xa hơn | Reject mass assignment |
-| Processor receipt không có requestRef | Reconcile/UNKNOWN |
-| Evidence vault bị mất quyền truy cập | UNKNOWN evidence, not deleted |
-| Retry command tạo copy vào temp log | Incident/remediation |
-| Test pipeline dùng production PII | Reject; use synthetic data |
+| Duplicate queue event | Single canonical obligation, idempotent |
+| Worker timeout after DB delete | Retry-safe, no false completion |
+| DB transaction rollback | No spurious completion event |
+| Object delete marker leaving old versions | Separate target states tracked |
+| Search reindex returns 200 while query finds doc | Verification FAIL/PENDING |
+| Redis cache unavailable | UNKNOWN/retry, never auto-verified |
+| CDN edge in one region serves stale copy | Mandatory path remains open if in scope |
+| Kafka DLQ replay recreates record | Reopened/reconcile |
+| Vendor API returns 202 then stays silent | `ACK_PENDING`/UNKNOWN |
+| Vendor response mismatches contract/account | Reject mismatched evidence |
+| Subprocessor added post-manifest | Re-discover, update mandatory targets |
+| Backup restore uses pre-tombstone snapshot | Restore gate denies serving |
+| Legal hold arrives mid-workflow | Re-evaluate eligibility/permissions |
+| Legal hold released | Requeue eligible deletion with audit |
+| Timestamp missing timezone | Reject/fix at source, never guess |
+| Policy upgrade expands target set | Version-aware re-evaluation |
+| Metric job ingests half of targets | Coverage gap, no false completion |
+| Completion event arrives before execution event | Causal check / out-of-order queue |
+| Late verification arrives post-snapshot | Audited correction / time semantics |
+| Unauthorized reviewer sets VERIFIED | Authorization denied |
+| Client pushes `due_at` into future | Reject mass assignment |
+| Processor receipt lacks `requestRef` | Reconcile/UNKNOWN |
+| Evidence vault loses read access | UNKNOWN evidence, not deleted |
+| Retry writes payload into temp log | Incident/remediation |
+| Test pipeline pulls production PII | Reject; enforce synthetic data |
 
-### Tư duy kiểm thử
+### Testing mindset
 
-Một pipeline “thành công” khi vừa **đạt dữ liệu đúng trạng thái**, vừa **không làm phát sinh bản sao mới**, vừa **không tính sai metric** trong các lỗi/nhánh bất thường.
+A pipeline only “succeeds” when it **reaches the right target data states**, **spawns zero new unauthorized copies**, and **reports accurate metrics** across fault and edge branches.
 
-## 40. Test matrix đầy đủ cho Deletion completion rate
+## 40. Comprehensive test matrix for Deletion completion rate
 
-| ID | Kịch bản | Expected outcome |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| DCR-001 | Request received, chưa verify | Không numerator |
-| DCR-002 | API 202 Accepted | Không numerator |
-| DCR-003 | Operation job SUCCESS, target chưa verify | Không numerator |
-| DCR-004 | Đã verify 4/5 mandatory targets | Request incomplete |
+| DCR-001 | Request received, unverified | Not in numerator |
+| DCR-002 | API 202 Accepted | Not in numerator |
+| DCR-003 | Operation job SUCCESS, target unverified | Not in numerator |
+| DCR-004 | Verified 4/5 mandatory targets | Request incomplete |
 | DCR-005 | 5/5 mandatory targets verified | Complete if scope/evidence valid |
 | DCR-006 | One target UNKNOWN | Incomplete |
-| DCR-007 | One target FAILED | Incomplete và escalate |
-| DCR-008 | No target rows vì inventory lỗi | Không auto complete |
-| DCR-009 | Duplicate same request | Canonical dedup, no denominator inflation |
-| DCR-010 | Two independent requests cùng subject | Theo distinct obligations |
-| DCR-011 | Request received hôm nay, due next month | Không ở due cohort tháng này |
-| DCR-012 | Eligible overdue request | Giữ denominator |
+| DCR-007 | One target FAILED | Incomplete and escalate |
+| DCR-008 | Zero target rows due to inventory error | No auto-complete |
+| DCR-009 | Duplicate identical request | Canonical dedup, no denominator inflation |
+| DCR-010 | Two independent requests for same subject | Per distinct obligations |
+| DCR-011 | Request received today, due next month | Excluded from this month's due cohort |
+| DCR-012 | Eligible overdue request | Retained in denominator |
 | DCR-013 | Late verified completion | Eventual yes, on-time no |
 | DCR-014 | Zero eligible cohort | DCR N/A, not 100% |
-| DCR-015 | Validly denied request | Response metric, not deleted numerator |
-| DCR-016 | Legal hold valid, eligibility paused | Hold cohort separately per policy |
-| DCR-017 | Worker tự gán legal hold | Reject unauthorized state |
+| DCR-015 | Validly denied request | Response metric, not deletion numerator |
+| DCR-016 | Valid legal hold, eligibility paused | Separate hold cohort per policy |
+| DCR-017 | Worker self-assigns legal hold | Reject unauthorized transition |
 | DCR-018 | Hold expired/released | Resume review/workflow |
-| DCR-019 | Backdated due date without approval | Preserve original; review |
-| DCR-020 | Deadline luật/hợp đồng khác | Rule-specific clock, no hardcoded global |
-| DCR-021 | Primary DB row absent | DB-specific evidence only |
-| DCR-022 | MVCC/WAL vẫn có old pages | Không claim physical erase |
-| DCR-023 | Object current delete marker | Version-aware check pending |
-| DCR-024 | Object v2 còn readable | Required target unresolved |
+| DCR-019 | Unapproved backdated due date | Preserve original; review |
+| DCR-020 | Differing legal/contractual deadlines | Rule-specific clock, no global constant |
+| DCR-021 | Primary DB row absent | DB-scoped evidence only |
+| DCR-022 | MVCC/WAL retains old pages | Do not claim physical erasure |
+| DCR-023 | Object current delete marker | Version-aware checks pending |
+| DCR-024 | Object v2 still readable | Required target unresolved |
 | DCR-025 | CDN invalidation requested | Not verified |
-| DCR-026 | CDN verified denied at tested edges | Scope-specific pass |
-| DCR-027 | Search index still returns chunk | Request not complete if required |
-| DCR-028 | RAG vector from deleted source still retrieved | Reclassification/deletion fail |
+| DCR-026 | CDN verified denied across tested edges | Scope-specific pass |
+| DCR-027 | Search index still returns chunk | Incomplete if mandatory |
+| DCR-028 | RAG vector from deleted source still retrieves | Reclassification/deletion failure |
 | DCR-029 | Analytics export cached externally | Copy target pending |
-| DCR-030 | Kafka DLQ old event remains | Replay prevention required |
-| DCR-031 | CDC v11 arrives after tombstone v12 | No resurrection |
-| DCR-032 | Duplicate deletion event | Idempotent target processing |
-| DCR-033 | Processor receives request via 202 | Only accepted |
-| DCR-034 | Processor ACK_COMPLETE without scope | Verification/evidence review |
+| DCR-030 | Old event lingers in Kafka DLQ | Replay prevention needed |
+| DCR-031 | CDC v11 arrives post-tombstone v12 | No resurrection |
+| DCR-032 | Duplicate deletion event | Idempotent target handling |
+| DCR-033 | Processor accepts request via 202 | Accepted only |
+| DCR-034 | Processor `ACK_COMPLETE` without scope | Verification/evidence review |
 | DCR-035 | Processor attestation covers exact active target | Accepted within defined assurance |
-| DCR-036 | Subprocessor missing from manifest | Inventory coverage fail |
-| DCR-037 | Vendor backup unknown | Separate pending/unknown |
-| DCR-038 | Immutable backup controlled pending expiry | Not physical erase |
-| DCR-039 | Restore backup before current deletion ledger | Block serving |
-| DCR-040 | Restored record reappears after completion | Reopen/correct metric |
-| DCR-041 | Forensic evidence on authorized hold | Restrict and review, not auto delete |
-| DCR-042 | Production data copied to QA for test | Security finding/copy cleanup |
-| DCR-043 | Metrics log raw email/identity | No-raw data governance fail |
-| DCR-044 | Hash of user email used as metrics label | Linkability assessment |
-| DCR-045 | Same processor target in two systems | Scope-aware dedup, not collapse blindly |
-| DCR-046 | Vendor response for wrong tenant | Reject evidence |
+| DCR-036 | Subprocessor absent from manifest | Inventory coverage fail |
+| DCR-037 | Vendor backups unknown | Separate pending/unknown |
+| DCR-038 | Immutable backup controlled pending expiry | Not physical erasure |
+| DCR-039 | Restored backup predates deletion ledger | Block serving |
+| DCR-040 | Restored record reappears post-completion | Reopen/correct metric |
+| DCR-041 | Forensic evidence under authorized hold | Restrict and review, never auto-delete |
+| DCR-042 | Production data copied to QA for tests | Security finding/copy cleanup |
+| DCR-043 | Metrics log raw emails/identities | No-raw data governance failure |
+| DCR-044 | User email hash used as metric label | Linkability assessment |
+| DCR-045 | Same processor target in two systems | Scope-aware dedup, avoid blind collapse |
+| DCR-046 | Vendor reply for wrong tenant | Reject evidence |
 | DCR-047 | Target evidence expired | Reverify/review |
-| DCR-048 | Verification time after due date | Not on-time |
-| DCR-049 | Event ingested late but source timely | Follow approved correction clock semantics |
-| DCR-050 | Current state overwrites historical snapshot | Temporal correctness fail |
-| DCR-051 | Scanner loses IAM right | UNKNOWN/coverage, not zero backlog |
-| DCR-052 | Unregistered archive discovered | Scope remediation/reopen |
-| DCR-053 | Partial target success 90%, requests 70% | Report units separately |
-| DCR-054 | Completion report only includes successful jobs | Denominator selection bias |
-| DCR-055 | Request status CLOSED but notification pending | Separate DSR response metric |
-| DCR-056 | Tenant scope changed after request | Reauthorize/re-evaluate targets |
-| DCR-057 | Policy revision raises classification | Review effect on restrictions/copies |
-| DCR-058 | Source asset no longer present in catalog | Validate no data/copies, not blind pass |
-| DCR-059 | Processor contract expired during execution | Escalate/reconcile access and obligations |
-| DCR-060 | SLA increased retroactively to hide delay | History and authority test fail |
+| DCR-048 | Verification timestamp post-deadline | Not on-time |
+| DCR-049 | Event ingested late though source timely | Apply approved correction clock semantics |
+| DCR-050 | Mutable current state overwrites historical snapshot | Temporal correctness failure |
+| DCR-051 | Scanner loses IAM privileges | UNKNOWN/coverage gap, not zero backlog |
+| DCR-052 | Unregistered archive uncovered | Scope remediation/reopen |
+| DCR-053 | Partial target success 90%, request 70% | Report units separately |
+| DCR-054 | Completion report filters only successful jobs | Denominator selection bias |
+| DCR-055 | Request CLOSED while notification pending | Separate DSR response metric |
+| DCR-056 | Tenant scope shifted mid-request | Reauthorize/re-evaluate targets |
+| DCR-057 | Policy update raises classification | Review impact on restrictions/copies |
+| DCR-058 | Source asset absent from catalog | Verify zero data/copies, no blind pass |
+| DCR-059 | Processor contract expires mid-execution | Escalate/reconcile access & obligations |
+| DCR-060 | SLA raised retroactively to hide lateness | History & authority check fail |
 | DCR-061 | Synthetic canary absent only in primary DB | Insufficient all-target evidence |
-| DCR-062 | Synthetic canary absent in approved test sinks | Scoped verification only |
-| DCR-063 | Physical key destroyed but independent plaintext copy exists | All-copies claim invalid |
-| DCR-064 | Canceled/unverified request silently removed | Intake/eligibility integrity fail |
-| DCR-065 | Unreviewed exception automatically marked resolved | Exclusion governance fail |
-| DCR-066 | Reopen after reported success | Preserve history, current metric corrected |
-| DCR-067 | Count completed jobs instead of canonical requests | Unit mismatch fail |
-| DCR-068 | Fresh due-date cohort with many requests not yet due | Cohort membership test |
-| DCR-069 | On-time and eventual rates identical by accident | Verify timestamps/definition |
+| DCR-062 | Synthetic canary absent across approved test sinks | Scoped verification only |
+| DCR-063 | Key destroyed while independent plaintext copy exists | All-copies claim invalid |
+| DCR-064 | Canceled/unverified request quietly purged | Intake/eligibility integrity failure |
+| DCR-065 | Unreviewed exception auto-closed | Exclusion governance failure |
+| DCR-066 | Reopen after reported completion | Preserve history, adjust current metric |
+| DCR-067 | Counting completed jobs instead of canonical requests | Unit mismatch fail |
+| DCR-068 | Due-date cohort includes future un-matured requests | Cohort membership test fail |
+| DCR-069 | On-time and eventual rates accidentally match | Audit timestamps/definitions |
 | DCR-070 | 100% DCR with 30% copy inventory coverage | No all-copies claim |
 
-### Chọn coverage theo rủi ro
+### Selecting risk-based test coverage
 
-Một test plan thực không nhất thiết chạy mọi tổ hợp data category × copy type × region × vendor × time. Nên chọn **paths có hậu quả cao**, kiểm các invariant cốt lõi (no resurrection, no false completion, no unauthorized purge), ghi coverage gap, và ưu tiên negative tests cho những trạng thái dễ đánh nhầm như ACK/backup/hold.
+Practical test suites need not exercise every Cartesian product of `data category × copy type × region × vendor × time`. Focus on **high-consequence paths**, verify core invariants (no resurrection, no false completion, no unauthorized purge), expose coverage gaps, and prioritize negative tests around commonly confused states like ACKs, backups, and holds.
 
-## 41. Synthetic canary: thử xóa mà không dùng dữ liệu người thật
+## 41. Synthetic canaries: testing deletion without real people's data
 
-Tạo tài sản giả:
+Create synthetic assets:
 
 ```json
 {
@@ -1587,71 +1587,71 @@ THEN case moves REOPENED/RECONCILING
  AND current DCR and copy coverage are updated without deleting history
 ```
 
-### Những giới hạn cần ghi
+### Limitations to document
 
-- Canary chỉ thử những sinks có thể quan sát; không chứng minh vendor backups thật đã xóa.
-- Exact-marker search có thể bỏ sót encoded/hashed/derived data.
-- Synthetic paths có thể đơn giản hơn production; ghi coverage boundary.
-- Không đưa raw production data hoặc credential thật vào test.
-- Backup restore test phải ở isolated/quarantine, không mở public API.
-- External processors chỉ được dùng test account/contract/flow đã được phép.
-- Cleanup synthetic test copies sau test theo policy, kể cả logs/DLQ.
+- Canaries probe only observable sinks; they never prove real vendor backups were wiped.
+- Exact-marker searches can miss encoded/hashed/derived copies.
+- Synthetic paths may be simpler than production; state the coverage boundary.
+- Keep raw production data and live secrets out of testing.
+- Isolate backup restore tests in quarantine without opening public APIs.
+- Invoke external processors solely via authorized test accounts/contracts/flows.
+- Purge synthetic test copies post-test per policy, including logs/DLQs.
 
-## 42. Kiểm thử toàn vẹn metrics khi dữ liệu quan sát không đầy đủ
+## 42. Testing metric integrity under incomplete observations
 
-Giả sử pipeline nhận được 9 trong 10 target receipts; người vận hành không thể đơn giản tính **9/9 = 100%** và ghi “all deletion done”.
+Suppose the pipeline receives 9 out of 10 expected target receipts; operators cannot compute **9/9 = 100%** and proclaim “all deletions finished”.
 
-### Nguyên tắc
+### Principles
 
-- **Expected target population** phải bắt nguồn từ approved inventory/lineage, không là “những targets đang có receipts”.
+- **Expected target population** derives from approved inventories/lineage, never “whichever targets returned receipts”.
 - Distinguish `DISCOVERED`, `EXPECTED`, `REQUIRED`, `NOT_APPLICABLE_WITH_BASIS`.
-- Nếu thiếu record, ghi missing target với owner.
-- Đặt source freshness và target evidence validity.
-- Không dùng inner join làm mất unresolved requests.
-- Định nghĩa error budgets và detection SLO cho scanner/ETL.
-- Có reconciliation giữa request ledger, copy inventory, processor registry, backup catalog, active APIs.
-- Evidence unavailable không là implicit deletion.
-- Missing classifier/subject scope phải gây REVIEW/UNKNOWN, không default safe.
-- Report count corrections khi mới phát hiện targets.
+- Log missing records with owners.
+- Enforce source freshness and target evidence validity rules.
+- Never use inner joins that drop unresolved requests.
+- Set error budgets and detection SLOs for scanners/ETLs.
+- Reconcile across request ledgers, copy inventories, processor registries, backup catalogs, and active APIs.
+- Missing evidence is never implicit deletion.
+- Missing classifications/subject scopes trigger `REVIEW/UNKNOWN`, never default safe.
+- Report count adjustments whenever new targets emerge.
 
 ### SQL anti-pattern
 
 ```sql
--- SAI: chỉ đếm target đã có evidence VERIFIED;
--- nếu thiếu target record, nó biến mất khỏi mẫu số.
+-- WRONG: counts only targets already holding VERIFIED evidence;
+-- missing target records disappear silently from the denominator.
 SELECT COUNT(*)
 FROM deletion_target_evidence
 WHERE evidence_state = 'VERIFIED_WITH_SCOPE';
 ```
 
-Query trên là **verified evidence event count**, không phải deletion completion rate. Đếm unique requests đủ điều kiện theo authoritative registry rồi dùng **NOT EXISTS unresolved mandatory target** sau khi **target manifest completeness được chứng thực**; nếu manifest trống/thiếu thì request không hoàn thành.
+That query returns a **verified evidence event count**, not a deletion completion rate. Count unique eligible requests from the authoritative registry and require **NOT EXISTS unresolved mandatory target** only after **target manifest completeness is verified**; if the manifest is empty or missing, the request cannot complete.
 
-## 43. Test incident response khi xóa không hoàn tất
+## 43. Incident response when deletion fails to finish
 
-Một lỗi xóa có thể trở thành sự cố bảo mật/quyền riêng tư nếu dữ liệu vẫn có thể bị phục vụ hoặc chia sẻ ngoài mục đích.
+An incomplete deletion becomes a security/privacy incident if data continues serving or leaking beyond its authorized purpose.
 
 ### Runbook
 
-1. Xác định request/target refs và classification/purpose.
-2. Đánh giá còn active/public/processor read path không.
-3. Contain unsafe serving và uncontrolled egress bằng quyền được duyệt.
-4. Kiểm source revision và delete tombstone.
-5. Xác định missing derived copies từ search, AI/RAG, analytics, logs, exports.
-6. Kiểm queue/DLQ/CDN/backups, old versions, cross-region replicas.
-7. Liên hệ processor/subprocessor theo contracts; không gửi raw PII vào ticket.
-8. Đánh giá legal hold/retention/incident forensic obligations.
-9. Nếu đã lộ/tiếp tục xử lý trái phép, gọi privacy/legal review notifications theo luật áp dụng.
-10. Re-run deletion targets/restore reconciliation với idempotency.
-11. Thu scoped evidence và ghi CONFIRMED/PENDING/UNKNOWN.
-12. Điều chỉnh current DCR/metrics qua versioned correction.
-13. Kiểm positive/negative synthetic tests trước reopening flow.
-14. Post-incident review và cập nhật inventory/ownership.
+1. Identify request/target refs alongside classification and purpose.
+2. Check whether active/public/processor read paths remain live.
+3. Contain unsafe serving and uncontrolled egress using authorized controls.
+4. Check source revision and delete tombstone.
+5. Locate missing derived copies across search, AI/RAG, analytics, logs, and exports.
+6. Check queues/DLQs/CDNs/backups, old versions, and cross-region replicas.
+7. Engage processors/subprocessors per contract without putting raw PII in tickets.
+8. Evaluate legal holds, retention, and forensic preservation obligations.
+9. If unauthorized exposure or processing continued, escalate to privacy/legal for statutory review/notifications.
+10. Re-run deletion targets and restore reconciliations idempotently.
+11. Gather scoped evidence and mark `CONFIRMED`/`PENDING`/`UNKNOWN`.
+12. Adjust current DCR/metrics via versioned corrections.
+13. Pass positive/negative synthetic tests prior to reopening normal flows.
+14. Hold post-incident review and update inventories/ownership.
 
-**Sửa một job không xóa historical recipient copy.** Incident closure phải tách current serving suppression và downstream data reconciliation.
+**Fixing a job does not erase historical recipient copies.** Incident closure must separate current serving suppression from downstream data reconciliation.
 
-## 44. Java/Spring Boot: kiểm quyền trước khi nhận completion event
+## 44. Java/Spring Boot: verifying authorization before accepting completion events
 
-Trong một hệ Spring Boot, một processor có thể gửi callback “completed”. Callback là **thông tin đầu vào**, không phải quyền trực tiếp tăng numerator.
+In a Spring Boot system, a processor may send a “completed” callback. Callbacks are **inbound claims**, not authority to increment numerators directly.
 
 ```java
 package example.deletionmetrics;
@@ -1677,7 +1677,7 @@ public record CompletionReviewResult(
 ) {}
 ```
 
-Service boundary minh họa:
+Illustrative service boundary:
 
 ```java
 package example.deletionmetrics;
@@ -1735,94 +1735,94 @@ public final class DeletionCallbackIntake {
 }
 ```
 
-### Giới hạn
+### Limitations
 
-Các interfaces và implementation là **minh họa, chưa biên dịch độc lập**. Production cần:
+These interfaces and classes are **illustrative and not standalone-compilable**. Production requires:
 
-- Authenticated/mTLS/signed webhook identity, replay protection.
-- Binding processorRef với đúng relationship/service/account.
-- No arbitrary target IDs, cross-tenant source revision validation.
-- Idempotency/duplicate callbacks, late versions and concurrency.
-- Integrity, provenance, content and expiration of evidence.
-- No client mass assignment of `VERIFIED_COMPLETE`, `due_at` hay hold.
-- Nonblocking but durable queues, outbox/transaction handling.
-- Restricted audit metadata, no raw data/credentials.
-- Reviewer/verification workflow có authority và test coverage.
-- Failure behavior không tự làm numerator tăng.
+- Authenticated/mTLS/signed webhook identities and anti-replay protection.
+- Binding `processorRef` to exact relationship/service/account scope.
+- Rejecting arbitrary target IDs and cross-tenant source revisions.
+- Idempotency for duplicate callbacks, late revisions, and concurrency.
+- Verification of evidence integrity, provenance, content, and expiration.
+- Blocking client mass assignment of `VERIFIED_COMPLETE`, `due_at`, or holds.
+- Durable non-blocking queues, outbox/transaction handling.
+- Restricted audit metadata containing zero raw data/credentials.
+- Authorized reviewer/verification workflows with test coverage.
+- Ensuring failure paths never increment the numerator.
 
-**Callback ACK được nhận thành công chưa phải dữ liệu đã được kiểm xóa.**
+**Receiving a callback ACK cleanly does not prove data deletion was verified.**
 
-## 45. Postmortem và cải tiến DCR
+## 45. Postmortems and improving DCR
 
-Khi tỷ lệ không đạt, phân loại nguyên nhân thay vì chỉ thúc worker chạy nhanh:
+When rates fall short, classify root causes instead of just telling workers to run faster:
 
-| Root cause | Cải tiến khả thi |
+| Root cause | Actionable improvement |
 | --- | --- |
-| Target inventory thiếu | Discover copy paths từ data map/egress/backup |
-| Processor ACK trễ | Contract contact/cadence/alerts |
-| Retention/hold không rõ | Authorized policy decision registry |
-| Object versioning | Version-aware deletion/verification |
-| Queue replay tạo bản lại | Tombstone/source revision guard |
-| Search/RAG chưa index xóa | Source lineage + retrieval negative tests |
-| Backup restore gây hồi sinh | Quarantine + current ledger gate |
-| Token/role quá quyền | Least privilege, expiry, offboarding |
-| Metrics mất nguồn | Coverage/freshness/ETL alerts |
-| DCR quá cao giả | Review denominator/exclusions/evidence |
-| Hàng đợi review bị quá tải | Risk-based routing, staffing, bounded SLA |
-| Log chứa PII | No-raw telemetry design |
-| Dev/test dùng bản production | Synthetic-only QA and copy cleanup |
-| Model/processor change | Change review + target manifest update |
-| Incident closure quá sớm | Per-target verification and residual risk tracking |
+| Incomplete target inventory | Discover copy paths via data maps/egress/backups |
+| Slow processor ACKs | Contract contacts/cadences/alerts |
+| Unclear retention/hold rules | Authorized policy decision registry |
+| Object versioning | Version-aware deletion and verification |
+| Queue replays resurrecting data | Tombstone/source-revision guards |
+| Search/RAG index not purged | Source lineage + negative retrieval tests |
+| Backup restores resurrecting data | Quarantine + current ledger gates |
+| Overprivileged tokens/roles | Least privilege, expiry, offboarding |
+| Metrics pipeline lost sources | Coverage/freshness/ETL alerts |
+| Artificially inflated DCR | Audit denominators/exclusions/evidence |
+| Overloaded review queues | Risk-based routing, staffing, bounded SLAs |
+| PII inside logs | No-raw telemetry architecture |
+| Production copies in dev/test | Synthetic-only QA and copy cleanup |
+| Model/processor changes | Change reviews + target manifest updates |
+| Premature incident closures | Per-target verification and residual tracking |
 
-Mỗi hành động PIR nên có owner, deadline, test/acceptance criterion, status và evidenceRef. **Không nên chỉ ghi “đã nhắc nhở đội vận hành”** khi root cause là thiếu IAM control, inventory, schema hoặc replay protection.
+Every PIR action requires an owner, deadline, acceptance test/criterion, status, and `evidenceRef`. **Never settle for “reminded operations team”** when root causes stem from missing IAM controls, inventories, schemas, or replay guards.
 
-## 46. Bài tập tính số: cohort deletion requests giả lập
+## 46. Calculation exercise: simulated deletion request cohort
 
-### Bối cảnh
+### Context
 
-Một nền tảng xử lý identity verification, customer contact, OCR, notification, RAG và analytics có các hệ:
+A platform processing identity verification, customer contacts, OCR, notifications, RAG, and analytics comprises:
 
-- **A — Request intake:** canonicalization và identity check.
-- **B — Policy/retention/legal hold:** eligibility, due times.
-- **C — Source database và object store:** rows, versions, source revision.
+- **A — Request intake:** canonicalization and identity checks.
+- **B — Policy/retention/legal holds:** eligibility and due dates.
+- **C — Source database and object store:** rows, versions, source revisions.
 - **D — Cache/search/RAG:** derived serving copies.
-- **E — Kafka/CDC/DLQ:** delayed/replay messages.
-- **F — OCR processor/subprocessor:** external file/temporary logs.
+- **E — Kafka/CDC/DLQ:** delayed/replayed messages.
+- **F — OCR processor/subprocessor:** external files and temporary logs.
 - **G — Email/SMS processor:** contact data for notifications.
-- **H — Analytics warehouse:** exports/derived features.
-- **I — Backup/DR:** snapshots/restore gate.
+- **H — Analytics warehouse:** exports and derived features.
+- **I — Backup/DR:** snapshots and restore gates.
 - **J — Dev/test:** synthetic fixtures only.
 - **K — Evidence/verification ledger:** evidence, state versions, owners.
 - **L — Metrics dashboard:** cohort and target coverage.
 
-Mọi refs và timestamps bên dưới **đều giả định**, không phải dữ liệu một hệ thực.
+All refs and timestamps below **are hypothetical**, not real system data.
 
-### Cohort cần tính
+### Target cohort to evaluate
 
-Chọn **các canonical eligible deletion requests có effective due date trong tháng 11/2026 (UTC)**, snapshot báo cáo 05/12/2026 00:00 UTC. Hold hợp lệ trong trường hợp ví dụ làm request chưa đủ điều kiện xóa theo contract, nên báo separate hold cohort.
+Select **canonical eligible deletion requests with effective due dates in November 2026 (UTC)** at a report snapshot of December 5, 2026 00:00 UTC. Valid holds in this model render requests ineligible under the contract and belong in a separate hold cohort.
 
-| Input | Eligibility / due_at (UTC) | Verified_complete_at (UTC) | Kết quả |
+| Input | Eligibility / `due_at` (UTC) | `verified_complete_at` (UTC) | Result |
 | --- | --- | --- | --- |
 | **R01** | Eligible, 10/11 | 09/11 | Verified on time |
 | **R02** | Eligible, 11/11 | 12/11 | Verified late |
-| **R03** | Eligible, 12/11 | Chưa; search still serving | Partial |
+| **R03** | Eligible, 12/11 | Not yet; search still serving | Partial |
 | **R04** | Eligible, 13/11 | 13/11 | Verified on time |
-| **R05** | Authorized hold, 14/11 prospective | Không | Hold separate; not deleted |
-| **R06** | Eligible, 15/11 | Chưa; processor unknown | Unknown |
-| **R07** | Duplicate của R01 | Không | Dedup canonical R01 |
-| **R08** | Validly denied, outside applicable scope | Không | Request disposition, not deleted |
+| **R05** | Authorized hold, 14/11 prospective | None | Separate hold; not deleted |
+| **R06** | Eligible, 15/11 | Not yet; processor unknown | Unknown |
+| **R07** | Duplicate of R01 | None | Deduplicated to canonical R01 |
+| **R08** | Validly denied, outside scope | None | Request disposition, not deleted |
 | **R09** | Eligible, 16/11 | 16/11 | Verified on time |
 | **R10** | Eligible, 17/11 | 20/11 | Verified late |
-| **R11** | Eligible, 18/11 | Chưa; mandatory backup target pending | Partial |
+| **R11** | Eligible, 18/11 | Not yet; mandatory backup pending | Partial |
 | **R12** | Eligible, 19/11 | 18/11 | Verified on time |
-| **R13** | Eligible, due 15/12 | Chưa đến hạn | Không thuộc cohort tháng 11 |
+| **R13** | Eligible, due 15/12 | Not yet due | Outside November cohort |
 | **R14** | Eligible, 25/11 | 01/12 | Verified late |
 
-Giả định `verified_complete_at` là timestamp đã được kiểm đủ mandatory targets theo policy, không phải job finished. Những ngày chỉ có DD/MM đều ở năm 2026 và múi giờ UTC. Các targets backup có thể được xử lý theo điều kiện scope khác nhau, nhưng R11 **được xác định bắt buộc** nên chưa completed.
+Assume `verified_complete_at` records when all mandatory targets met policy criteria, not job completion. All `DD/MM` dates refer to 2026 UTC. Backup targets vary across scope policies, yet R11's backup is **designated mandatory**, so R11 remains incomplete.
 
-### Bài toán 1 — Xác định denominator
+### Problem 1 — Determine denominator
 
-Cohort đủ điều kiện và đến hạn:
+Eligible due cohort:
 
 ```text
 R01, R02, R03, R04, R06,
@@ -1830,11 +1830,11 @@ R09, R10, R11, R12, R14
 = 10 canonical requests.
 ```
 
-Không đếm R05 (hold đã được phê duyệt và có điều kiện loại được xác nhận trong mô hình), R07 (duplicate), R08 (valid denial), R13 (due tháng 12). Không coi các trường hợp đó là đã xóa; báo số riêng.
+Exclude R05 (approved hold satisfying exclusion criteria in this model), R07 (duplicate), R08 (valid denial), and R13 (due December). None are counted as deleted; report their counts separately.
 
-### Bài toán 2 — Tử số verified as-of snapshot
+### Problem 2 — Numerator verified as-of snapshot
 
-Verified complete trước snapshot:
+Verified complete prior to snapshot:
 
 ```text
 R01, R02, R04, R09, R10, R12, R14 = 7.
@@ -1845,9 +1845,9 @@ R01, R02, R04, R09, R10, R12, R14 = 7.
 =\frac{7}{10}=70\%.
 \]
 
-### Bài toán 3 — Tử số on-time
+### Problem 3 — On-time numerator
 
-Verified không muộn hơn due_at:
+Verified no later than `due_at`:
 
 ```text
 R01, R04, R09, R12 = 4.
@@ -1858,13 +1858,13 @@ R01, R04, R09, R12 = 4.
 =\frac{4}{10}=40\%.
 \]
 
-Ba requests hoàn thành sau hạn: R02, R10, R14. Ba requests chưa hoàn thành: R03, R06, R11.
+Three completed late: R02, R10, R14. Three remain incomplete: R03, R06, R11.
 
-### Bài toán 4 — Request-level vs target-level rate
+### Problem 4 — Request-level vs target-level rate
 
-Giả sử mỗi trong 10 requests eligible có **đúng 3 mandatory target obligations**. Bảy requests verified đều có 3/3 verified. Ba requests chưa complete có 2/3 verified.
+Suppose each of the 10 eligible requests carries **exactly 3 mandatory target obligations**. All 7 verified requests hold 3/3 verified targets. All 3 incomplete requests hold 2/3 verified targets.
 
-Khi đó:
+Then:
 
 \[
 \operatorname{TargetVerifiedRate}
@@ -1872,50 +1872,50 @@ Khi đó:
 =\frac{27}{30}=90\%.
 \]
 
-Nhưng DCR end-to-end as-of snapshot **vẫn = 70%**; không dùng `90% target success` thay `70% request completion`.
+Yet end-to-end DCR as-of snapshot **remains 70%**; never substitute `90% target success` for `70% request completion`.
 
-### Bài toán 5 — Reopen sau snapshot
+### Problem 5 — Post-snapshot reopen
 
-Giả sử ngày 06/12, phát hiện một RAG index mandatory bị bỏ sót thuộc R04: đây là target **chưa được xác minh** nên tại snapshot mới R04 phải **REOPENED/RECONCILING**. Nếu các điều kiện của metric đòi target đó, current verified count chuyển từ 7 xuống 6:
+Suppose on Dec 6 an omitted mandatory RAG index belonging to R04 is discovered: because that target is **unverified**, at the new snapshot R04 transitions to **REOPENED/RECONCILING**. Since metric rules require that target, current verified count drops from 7 to 6:
 
 \[
 \frac{6}{10}=60\%.
 \]
 
-**Đây là thay đổi theo scope/evidence mới**, không làm giả rằng ngày 13/11 chưa từng có completion decision. Cần giữ report version cũ, correction reason, event times và separate original on-time view. Khi tái tính historical strict completeness có thể phải chú thích outcome R04 cũ không còn đủ bằng chứng; không tùy tiện sửa mọi timestamp hay xóa audit.
+**This change stems from new scope/evidence**, not pretending no completion decision existed on Nov 13. Preserve the prior report version, correction reason, event timestamps, and separate original on-time view. When recomputing historical strict completeness, annotate that the earlier R04 outcome lacked full evidence rather than overwriting timestamps or deleting audit trails.
 
-## 47. Bài thực hành: thiết kế hệ đo DCR end-to-end
+## 47. Practice workshop: designing end-to-end DCR measurement
 
-Từ bối cảnh mục 46, người học thực hiện:
+From section 46's context, learners design:
 
-1. Viết **metric contract** cho on-time và verified-as-of.
-2. Tạo bảng metadata canonical requests, eligibility/hold decisions.
-3. Vẽ copy graph A→C/D/E/F/G/H/I/J.
-4. Chọn mandatory targets cho identity document và contact data theo purpose.
-5. Ghi source classification, sourceRevision và tombstone.
-6. Phân biệt active serving suppression với backup physical expiry.
-7. Định nghĩa processor ACK và accepted attestation methods.
-8. Tạo SQL event tables và truy vấn due-date cohort.
-9. Chạy logic aggregation bằng synthetic fixtures (trong bài chỉ thiết kế, không cần production data).
-10. Kiểm request-level vs per-target metrics.
-11. Thiết kế hold review và legitimate refusal paths.
-12. Viết dashboard gồm numerator, denominator, backlog, excluded/unknown.
-13. Bổ sung negative tests cho duplicate/out-of-order/missing target.
-14. Thiết kế restore-gate test ở isolated environment.
-15. Lập runbook khi RAG reintroduces old data.
-16. Kiểm processor subprocessor/backup scope.
-17. Thiết kế audit refs, privacy-safe metrics và evidence access controls.
-18. Viết báo cáo case R04 reopened theo event/version semantics.
-19. Xây 5 alerts theo severity/overdue/evidence gaps.
-20. Đưa ra change-management/CI regression plan.
+1. Write **metric contracts** for on-time and verified-as-of DCR.
+2. Design metadata tables for canonical requests and eligibility/hold decisions.
+3. Draw the copy graph A→C/D/E/F/G/H/I/J.
+4. Select mandatory targets for identity documents and contact data by purpose.
+5. Track source classifications, `sourceRevision`, and tombstones.
+6. Separate active-serving suppression from backup physical expiry.
+7. Define processor ACKs vs accepted attestation methods.
+8. Write SQL event schemas and due-date cohort queries.
+9. Run aggregation logic over synthetic fixtures (design only; no production data).
+10. Verify request-level vs per-target metrics.
+11. Design hold reviews and legitimate refusal workflows.
+12. Sketch dashboards presenting numerator, denominator, backlog, exclusions, and unknowns.
+13. Add negative tests for duplicates, out-of-order events, and missing targets.
+14. Design isolated restore-gate tests.
+15. Write a runbook for RAG reintroducing old data.
+16. Inspect processor subprocessor/backup coverage.
+17. Design audit refs, privacy-safe metrics, and evidence access controls.
+18. Draft the R04 reopen report preserving event/version semantics.
+19. Define 5 alerts keyed by severity, overdue deadlines, and evidence gaps.
+20. Outline a change-management/CI regression plan.
 
-### Hướng giải rút gọn
+### Concise reference solutions
 
-| Yêu cầu | Hướng giải |
+| Requirement | Solution |
 | --- | --- |
 | Unit | Canonical eligible deletion request |
-| Cohort | Due trong tháng 11/2026 UTC |
-| Numerator on-time | 4 |
+| Cohort | Due during Nov 2026 UTC |
+| On-time numerator | 4 |
 | Denominator | 10 |
 | On-time rate | 40% |
 | Verified as-of numerator | 7 |
@@ -1926,13 +1926,13 @@ Từ bối cảnh mục 46, người học thực hiện:
 | Duplicate | 1 alias of R01, not a new obligation |
 | Validly denied | 1 separate outcome |
 | Future due | R13, separate backlog |
-| Per-target rate | 27/30=90% under given assumptions |
-| Backup | Policy-scoped, never auto physical erase |
-| Vendor | ACK≠complete; scope/attestation/visibility |
-| R04 discovery | Reopen and preserve versioned metrics history |
-| Audit | No raw PII, versioned evidence, actor and timestamp |
+| Per-target rate | 27/30 = 90% under stated assumptions |
+| Backups | Policy-scoped, never auto-claimed physically erased |
+| Vendors | ACK ≠ complete; scope/attestation/visibility |
+| R04 discovery | Reopen and preserve versioned metric history |
+| Auditing | No raw PII, versioned evidence, actor and timestamps |
 
-### Báo cáo giả lập
+### Simulated report
 
 ```text
 Metric: DELETION-DUE-COHORT-V1
@@ -1968,161 +1968,161 @@ No claim that:
   - source/target inventory has complete coverage
 ```
 
-Đây là báo cáo **dữ liệu tổng hợp giả lập**, không phải kết quả vận hành của một tổ chức thật.
+This is a **simulated synthetic report**, not operational results from a real organization.
 
-## 48. Danh sách câu hỏi kiểm toán trước khi công bố tỷ lệ
+## 48. Pre-publication audit checklist for deletion rates
 
-Trước khi báo KPI cho ban điều hành, cần hỏi:
+Before presenting KPIs to leadership, ask:
 
-- Đơn vị có phải canonical request?
-- Cohort được xác định theo due hay received?
-- Denominator có giữ overdue/pending/unknown?
-- Requests trùng có được dedup bằng authority?
-- Legal holds/exclusions có reason/owner/approval?
-- Validly denied requests có được báo trong metric riêng?
-- Completion đã xác minh theo mandatory targets?
-- Target set dựa trên data lineage hiện hành?
-- Có source revisions và tombstone/replay protection?
-- Backup/immutable semantics có trong scope?
-- Processor/subprocessor attestation có đúng product/contract/account?
-- Có unknown targets hoặc shadow SaaS/test exports?
-- Không có target rows có được coi là finding thay PASS?
-- Evidence methods/signer/time có đủ?
-- Timestamps được chuẩn hóa và deadlines approved?
-- DCR on-time có tách eventual/late?
-- Có versioned snapshots/backfill corrections/reopen?
-- Phân vùng tenant/subject quyền truy cập đúng?
-- Metrics warehouse/log có vô tình giữ raw PII?
-- Dashboard có quality/coverage panels?
-- Có actions/owners cho overdue/unknown?
-- Có lưu target test coverage/negative results?
-- Business continuity và restore gate đã thử?
-- Metric version thay đổi có được annotation?
-- Chỉ số có tránh khuyến khích hạ chuẩn hoàn thành?
+- Is the unit a canonical request?
+- Is the cohort defined by due date or received date?
+- Does the denominator retain overdue, pending, and unknown requests?
+- Are duplicates deduplicated by authority?
+- Do legal holds/exclusions carry reasons, owners, and approvals?
+- Are validly denied requests tracked in a separate metric?
+- Is completion verified per mandatory target?
+- Does the target set match current data lineage?
+- Are source revisions and tombstone/replay guards active?
+- Are backup/immutable semantics explicitly scoped?
+- Do processor/subprocessor attestations match exact products, contracts, and accounts?
+- Are unknown targets or shadow SaaS/test exports surfaced?
+- Do missing target rows fail verification instead of auto-passing?
+- Are evidence methods, signers, and timestamps complete?
+- Are timestamps normalized and deadlines approved?
+- Is on-time DCR separated from eventual/late completion?
+- Are versioned snapshots, backfill corrections, and reopens supported?
+- Are tenant/subject permissions partitioned properly?
+- Are metric warehouses/logs free of accidental raw PII?
+- Do dashboards include quality and coverage panels?
+- Do overdue/unknown items have assigned actions and owners?
+- Are target test coverage and negative test results retained?
+- Have business continuity and restore gates been tested?
+- Are metric version updates annotated?
+- Does the metric avoid incentivizing lowered completion standards?
 
-Nếu thiếu những điều cốt lõi, cần công bố **limitation** hoặc trì hoãn khẳng định compliance full-scope, không ép một con số không có chứng cứ.
+If core prerequisites fail, publish explicit **limitations** or withhold full-scope compliance claims rather than presenting unverified numbers.
 
-## 49. Những lỗi thiết kế Deletion completion rate thường gặp
+## 49. Common Deletion completion rate design mistakes
 
-1. **Lấy HTTP 202 làm deleted**, nhầm acceptance và completion.
-2. **Lấy job SUCCESS làm all copies verified**, không kiểm target.
-3. **Lấy DELETE FROM DB làm physical erasure**, bỏ WAL/backup.
-4. **Object delete marker coi xóa mọi versions**, sai semantics.
-5. **Cache invalidate requested coi cache không còn**, bỏ edge verification.
-6. **Search job finished coi không còn output**, thiếu negative query.
-7. **Kafka tombstone không kiểm DLQ replay**, dữ liệu sống lại.
-8. **Source revision cũ ghi đè tombstone mới**, thiếu ordering guard.
-9. **Vendor ACK received coi vendor/subprocessor xóa hết**, overclaim.
-10. **Một vendor completed flag đại diện mọi product tiers**, sai scope.
-11. **Không inventory shadow processors**, tỷ lệ cao giả.
-12. **Không xét AI/RAG derived artifacts**, thiếu lineage.
-13. **Không xét exports/test copies**, data còn ngoài production.
-14. **Không kiểm logs/telemetry retention**, hidden copies.
-15. **Backup immutable được coi physical purged**, sai evidence.
-16. **Không có restore gate**, hồi sinh dữ liệu đã xóa.
-17. **Một request 8 targets xong 7 được tính complete**, sai unit.
-18. **Đếm operations/retries thay canonical requests**, phình mẫu.
-19. **Đếm per-target rate rồi gọi request DCR**, làm đẹp số.
-20. **Chỉ lấy requests đã đóng vào denominator**, tỷ lệ luôn cao.
-21. **Loại pending vì chưa đến bước cuối**, che backlog.
-22. **Không phân biệt received vs due cohort**, so thời gian sai.
-23. **Tính on-time từ job dispatched**, sai mốc.
-24. **Không lưu original due dates**, khó phát hiện trễ.
-25. **Tự lùi deadline khi vendor chậm**, metric manipulation.
-26. **Legal hold không có authority nhưng loại khỏi rate**, sai.
-27. **Valid denial được tính data deleted**, đánh tráo outcome.
-28. **Not-found không evidence được tính erased**, quá tin cậy.
-29. **Unknown target không vào denominator**, che incompleteness.
-30. **Không có target manifest mà dùng NOT EXISTS để complete**, vacuous truth.
-31. **Missing ETL rows khiến request count giảm**, false improvement.
-32. **Current status ghi đè history**, không đo được on-time.
-33. **Late event làm reopen giả**, nhầm event/ingest time.
-34. **Backdate verification để qua deadline**, sai integrity.
-35. **Hết hạn evidence vẫn là verified vĩnh viễn**, thiếu freshness.
-36. **Không test permission của verification service**, false negative.
-37. **Test canary với dữ liệu người thật**, tạo privacy incident.
-38. **Metrics dashboard chứa email/document ID**, tạo data lake mới.
-39. **Hash subject ID coi anonymous**, bỏ linkability.
-40. **Không báo mẫu số/cohort**, tỷ lệ không kiểm chứng.
-41. **Không báo exclusions và holds**, KPI thiếu minh bạch.
-42. **Không báo SLA/late count**, eventual completion che delay.
-43. **Không báo target/copy coverage**, tỷ lệ 100% giả.
-44. **Không có owner cho PENDING/UNKNOWN**, requests treo mãi.
-45. **Không ghi processor contract revision**, attestation sai phạm vi.
-46. **Dùng một global deletion deadline**, bỏ jurisdiction/purpose.
-47. **Restore success được coi privacy restore safe**, nhầm.
-48. **Không tách active suppression với physical erase**, overclaim.
-49. **Không có re-open/correction process**, incident regression bị giấu.
-50. **Chỉ tối ưu số jobs/giây**, không cải thiện target completeness.
-51. **PIR chỉ nhắc nhở, không sửa policy/guardrails**, lỗi lặp lại.
-52. **Nói Markdown readback đồng nghĩa Content QA/publish**, nhầm nhiệm vụ.
+1. **Treating HTTP 202 as deleted**, confusing acceptance with completion.
+2. **Treating job `SUCCESS` as all copies verified**, skipping target checks.
+3. **Treating `DELETE FROM DB` as physical erasure**, ignoring WAL/backups.
+4. **Treating object delete markers as purging all versions**, misunderstanding semantics.
+5. **Treating requested cache invalidation as empty caches**, skipping edge verification.
+6. **Treating finished search jobs as purged output**, omitting negative queries.
+7. **Emitting Kafka tombstones without DLQ replay guards**, letting data resurrect.
+8. **Letting old source revisions overwrite newer tombstones**, lacking ordering guards.
+9. **Treating vendor ACK received as full processor/subprocessor erasure**, overclaiming.
+10. **Letting one vendor `completed` flag cover every product tier**, mis-scoping.
+11. **Leaving shadow processors uninventoried**, creating artificially high rates.
+12. **Ignoring AI/RAG derived artifacts**, losing lineage.
+13. **Ignoring exports/test copies**, leaving copies outside production.
+14. **Ignoring logs/telemetry retention**, leaving hidden copies.
+15. **Treating immutable backups as physically purged**, misrepresenting evidence.
+16. **Lacking restore gates**, resurrecting deleted data.
+17. **Counting a request with 7/8 targets done as complete**, breaking unit rules.
+18. **Counting jobs/retries instead of canonical requests**, inflating populations.
+19. **Calling per-target success rates request DCR**, flattering metrics.
+20. **Including only closed requests in the denominator**, pinning rates near 100%.
+21. **Excluding pending requests still mid-flight**, hiding backlogs.
+22. **Conflating received vs due cohorts**, skewing time comparisons.
+23. **Measuring on-time from job dispatch**, wrong milestone.
+24. **Dropping original due dates**, concealing lateness.
+25. **Pushing deadlines back when vendors lag**, manipulating metrics.
+26. **Excluding unapproved legal holds from rates**, invalid gating.
+27. **Counting valid denials as data deleted**, falsifying outcomes.
+28. **Counting un-evidenced not-found checks as erased**, unwarranted optimism.
+29. **Dropping unknown targets from denominators**, hiding incompleteness.
+30. **Using `NOT EXISTS` over an empty target manifest**, vacuous truth.
+31. **Letting missing ETL rows shrink counts**, fake improvement.
+32. **Letting current mutable status overwrite history**, erasing on-time accuracy.
+33. **Letting late events trigger false reopens**, confusing event vs ingest time.
+34. **Backdating verification to meet deadlines**, violating integrity.
+35. **Treating expired evidence as verified forever**, lacking freshness.
+36. **Failing to test verification service permissions**, creating false negatives.
+37. **Using real people's data for test canaries**, sparking privacy incidents.
+38. **Storing emails/document IDs in metric dashboards**, creating new data lakes.
+39. **Treating hashed subject IDs as anonymous**, ignoring linkability.
+40. **Omitting denominators/cohorts from reports**, leaving percentages unverifiable.
+41. **Omitting exclusions and holds**, hiding governance context.
+42. **Omitting SLA/late counts**, hiding delays inside eventual totals.
+43. **Omitting target/copy coverage**, projecting fake 100% metrics.
+44. **Leaving PENDING/UNKNOWN ownerless**, stalling requests indefinitely.
+45. **Omitting processor contract revisions**, mis-scoping attestations.
+46. **Hardcoding one global deletion deadline**, ignoring jurisdictions/purposes.
+47. **Equating restore success with privacy-safe restores**, overlooking ledgers.
+48. **Failing to separate active suppression from physical erasure**, overclaiming.
+49. **Lacking reopen/correction workflows**, burying regressions.
+50. **Optimizing jobs/second alone**, neglecting target completeness.
+51. **Writing PIRs that only “remind teams” without fixing policy/guardrails**, inviting recurrence.
+52. **Treating Markdown readback as full domain QA/publication sign-off**, confusing stages.
 
-## 50. Câu hỏi tự kiểm tra
+## 50. Self-check questions
 
-1. Deletion completion rate có thể được định nghĩa theo distinct canonical requests không?
-2. Một request có 7/8 target verified có thể được gọi 100% end-to-end complete không?
-3. HTTP 202 Accepted có chứng minh backend/processor đã xóa mọi bản sao không?
-4. Eventual completion rate và on-time completion rate có thể khác nhau không?
-5. Cohort due-date giúp so sánh nghĩa vụ đến hạn rõ hơn all-received snapshot không?
-6. Một request đang trễ hạn có nên biến mất khỏi denominator không?
-7. Một legal hold hợp lệ có tự là physical deletion không?
-8. Legal hold cần thẩm quyền, scope và review date không?
-9. Coi validly denied request là “deleted” có chính xác không?
-10. Tỷ lệ per-target success có thể lớn hơn request-level DCR không?
-11. SQL không thấy target row có tự chứng minh data không có copies không?
-12. Một delete marker trên object có luôn purge noncurrent versions không?
-13. Search index đã return no results trong test có chứng minh backup physical erased không?
-14. Vendor ACK_RECEIVED có đồng nghĩa target verified complete không?
-15. Processor attestation có thể được chấp nhận theo assurance scope có giới hạn không?
-16. Một backup immutable có thể còn hợp lệ theo retention/hold dù active data đã restricted không?
-17. Restore từ backup cũ có cần current deletion ledger/tombstone không?
-18. Stale CDC replay có thể tái tạo dữ liệu đã xóa không?
-19. Reopened case có cần history và correction event không?
-20. Tỷ lệ DCR cao có tự chứng minh copy inventory đầy đủ không?
-21. Missing processor evidence có nên tự coi completed vì không nhìn thấy không?
-22. Nên ghi due date và verified time từ nguồn có thẩm quyền không?
-23. Một request nhận hôm nay nhưng đến hạn tháng sau có thuộc due cohort tháng này không?
-24. Zero eligible cohort có nên báo 100% compliance deletion không?
-25. Log/telemetry, AI/RAG, DLQ và dev/test có thể là deletion targets không?
-26. Có nên dùng raw production documents làm synthetic canary không?
-27. Một job thử xóa chỉ nguồn chính đã đủ kiểm end-to-end không?
-28. Nên báo backlog, unknowns, holds, target coverage và SLA cùng DCR không?
-29. On-time DCR=40%, eventual verified=70% có mâu thuẫn không nếu đúng cohort không?
-30. Bài Markdown đã ghi và readback PASS có đồng nghĩa QA chuyên môn/publish không?
+1. Can deletion completion rate be defined over distinct canonical requests?
+2. Can a request with 7/8 targets verified be called 100% end-to-end complete?
+3. Does HTTP 202 Accepted prove backends/processors erased every copy?
+4. Can eventual completion rate and on-time completion rate differ?
+5. Does a due-date cohort compare maturing obligations more clearly than an all-received snapshot?
+6. Should an overdue request vanish from the denominator?
+7. Does a valid legal hold automatically equal physical deletion?
+8. Does a legal hold require authority, scope, and a review date?
+9. Is treating a validly denied request as “deleted” accurate?
+10. Can per-target success rates exceed request-level DCR?
+11. Does a SQL query returning no row prove zero copies remain elsewhere?
+12. Does an object delete marker always purge noncurrent versions?
+13. Does a search index returning zero hits in testing prove backups are physically erased?
+14. Does vendor `ACK_RECEIVED` equal target verified complete?
+15. Can a processor attestation be accepted within a bounded assurance scope?
+16. Can an immutable backup remain valid under retention/holds even after active data is restricted?
+17. Must restores from old backups enforce current deletion ledgers/tombstones?
+18. Can stale CDC replays resurrect deleted data?
+19. Does a reopened case require preserved history and correction events?
+20. Does a high DCR automatically prove copy inventory completeness?
+21. Should missing processor evidence be marked complete simply because nothing is visible?
+22. Must due dates and verified timestamps come from authoritative sources?
+23. Does a request received today and due next month belong in this month's due cohort?
+24. Should an empty eligible cohort report 100% deletion compliance?
+25. Can logs/telemetry, AI/RAG, DLQs, and dev/test act as deletion targets?
+26. Should raw production documents be used as synthetic canaries?
+27. Does testing deletion solely on the primary store establish end-to-end verification?
+28. Should backlogs, unknowns, holds, target coverage, and SLAs appear alongside DCR?
+29. Are 40% on-time DCR and 70% eventual verified contradictory within the same cohort?
+30. Does writing and reading back a Markdown lesson equal formal academic QA/publication approval?
 
-**Đáp án:** Câu **1, 4, 5, 8, 10, 15–19, 22, 25, 28 và 29** là **có**. Các câu **2, 3, 6, 7, 9, 11–14, 20, 21, 23, 24, 26, 27 và 30** là **không**.
+**Answers:** Questions **1, 4, 5, 8, 10, 15–19, 22, 25, 28, and 29** are **yes**. Questions **2, 3, 6, 7, 9, 11–14, 20, 21, 23, 24, 26, 27, and 30** are **no**.
 
-Ở câu 13, kết quả search negative là bằng chứng **theo search serving path đã thử**, không chứng minh physical erasure của backup. Ở câu 16, backup pending không có nghĩa được dùng cho processing bình thường. Ở câu 29, hai tỷ lệ dùng **hai điều kiện tử số khác nhau**.
+In question 13, a negative search probe is evidence **only along the tested search serving path**, never proof of physical backup erasure. In question 16, pending backups cannot be tapped freely for ordinary processing. In question 29, the two rates apply **different numerator conditions**.
 
-## Thuật ngữ nhanh
+## Quick glossary
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| **Deletion completion rate (DCR)** | Tỷ lệ đơn vị yêu cầu đủ điều kiện đạt completion criteria |
-| **Canonical request** | Một nghĩa vụ xóa duy nhất sau dedup |
-| **Cohort** | Tập requests theo quy tắc chọn và time window |
-| **Due-date cohort** | Requests có deadline trong kỳ |
-| **Eligible** | Đủ điều kiện xóa sau adjudication hợp lệ |
-| **Denominator** | Số eligible canonical obligations trong cohort |
-| **Numerator** | Số obligations đủ evidence completion theo contract |
-| **On-time DCR** | Hoàn tất được xác minh không muộn hơn due_at |
-| **Verified as-of DCR** | Hoàn tất được xác minh tính tới snapshot |
-| **Target obligation** | Mỗi bản/đường dữ liệu bắt buộc xử lý |
-| **Partial completion** | Một phần targets xong, request chưa đạt đủ |
-| **Processor ACK** | Xác nhận bên nhận, không tự là target verification |
-| **Scoped attestation** | Xác nhận có phạm vi/phương pháp/giới hạn |
-| **Copy inventory/lineage** | Đồ thị dữ liệu active/derived/backup/recipient |
-| **Legal hold** | Giữ dữ liệu theo nghĩa vụ và thẩm quyền có scope |
-| **Controlled pending expiry** | Backup/copy còn được giới hạn tới hạn expiry |
-| **Restore gate** | Kiểm current deletion/classification/hold trước serving |
-| **Tombstone** | Dấu mốc phiên bản nguồn đã xóa, chống replay |
-| **Reopened** | Case cần xác minh lại do copy/regression mới |
-| **Unknown** | Thiếu evidence/visibility, không được tự PASS |
-| **Metric contract** | Định nghĩa unit/cohort/criteria/version/scope |
-| **Evidence freshness** | Độ mới và hiệu lực của bằng chứng xác minh |
-| **Late event/backfill** | Dữ liệu sự kiện tới sau, cần time semantics |
-| **Synthetic canary** | Dữ liệu giả để kiểm đường xóa mà không lộ dữ liệu thật |
+| **Deletion completion rate (DCR)** | Proportion of eligible request units meeting completion criteria |
+| **Canonical request** | Single unique deletion obligation post-deduplication |
+| **Cohort** | Set of requests selected by defined rules and time windows |
+| **Due-date cohort** | Requests carrying deadlines inside the reporting period |
+| **Eligible** | Qualified for deletion following valid adjudication |
+| **Denominator** | Eligible canonical obligations inside the cohort |
+| **Numerator** | Obligations satisfying contractual completion evidence |
+| **On-time DCR** | Completion verified no later than `due_at` |
+| **Verified as-of DCR** | Completion verified as of the report snapshot |
+| **Target obligation** | Individual copy/path mandated for remediation |
+| **Partial completion** | Subset of targets finished while request stays incomplete |
+| **Processor ACK** | External receipt confirmation, not target verification |
+| **Scoped attestation** | Confirmation bounded by explicit scope, method, and limits |
+| **Copy inventory/lineage** | Graph spanning active, derived, backup, and recipient copies |
+| **Legal hold** | Governed data preservation backed by scoped authority |
+| **Controlled pending expiry** | Retained backup/copy guarded strictly until expiration |
+| **Restore gate** | Enforcing current deletion/classification/hold rules prior to serving |
+| **Tombstone** | Source revision deletion marker defeating replays |
+| **Reopened** | Case requiring re-verification after new copies/regressions |
+| **Unknown** | Missing evidence/visibility; never auto-marked PASS |
+| **Metric contract** | Specification locking unit, cohort, criteria, version, and scope |
+| **Evidence freshness** | Currency and validity of verification proof |
+| **Late event/backfill** | Delayed telemetry requiring explicit time semantics |
+| **Synthetic canary** | Fake identifiable data validating deletion paths safely |
 
-## Ghi nhớ
+## Key takeaways
 
-**Deletion completion rate không phải tỷ lệ API DELETE trả thành công.** Một metric có ý nghĩa phải ghi rõ **canonical request, cohort và thời điểm chốt, điều kiện eligible/hold, mandatory target set, evidence method và scope**. Đếm **đủ điều kiện đã đến hạn** trong denominator, giữ pending/unknown/overdue, tách valid denial, duplicate và hold được phê duyệt; **không dùng những ngoại lệ để làm đẹp KPI**. Tách **on-time DCR** với **verified-by-snapshot DCR**, và **per-target success** với **end-to-end request completion**. Dữ liệu đã xóa ở primary DB vẫn có thể tồn tại tại **object versions, search/cache/CDN, queue/DLQ/CDC, logs, AI/RAG, analytics, dev/test, processor/subprocessor và backup**. ACK, job success, delete marker hay một kết quả readback không tự chứng minh mọi bản sao đã bị xóa vật lý. Với backup/hold hợp lệ, ghi **controlled pending expiry và restore gate**; không công bố all-copies-erased nếu chưa đủ bằng chứng. Bảo vệ evidence bằng opaque references và metadata tối thiểu, kiểm đúng policy/version/source revision, xử lý late events/reopen không xóa lịch sử, và dùng **synthetic canary** thay data production để test. Một dashboard tốt phải cho thấy **numerator, denominator, due cohort, late/pending/unknown, owner, copy coverage, processor acknowledgment và thời gian xử lý**. Mục tiêu không phải làm tỷ lệ đẹp, mà là **chứng minh nghĩa vụ xóa đã được thực hiện trong phạm vi nào và còn bản sao/điều kiện gì cần tiếp tục quản lý**.
+**Deletion completion rate is not the rate of successful `DELETE` API responses.** A meaningful metric locks down **canonical requests, cohorts and cutoffs, eligibility/hold criteria, mandatory target sets, evidence methods, and scope**. Keep **all eligible due obligations** in the denominator—retaining pending, unknown, and overdue items—while reporting valid denials, duplicates, and approved holds separately; **never use exclusions to flatter KPIs**. Separate **on-time DCR** from **verified-by-snapshot DCR**, and **per-target success** from **end-to-end request completion**. Records purged from a primary DB can linger in **object versions, search/caches/CDNs, queues/DLQs/CDC, logs, AI/RAG, analytics, dev/test, processors/subprocessors, and backups**. ACKs, job successes, delete markers, and isolated readbacks do not prove all copies are physically gone. For valid backups/holds, track **controlled pending expiry and restore gates** rather than asserting all-copies-erased without proof. Protect evidence using opaque refs and minimal metadata, validate policies/versions/source revisions, handle late events and reopens without wiping history, and test with **synthetic canaries** instead of production data. Strong dashboards expose **numerators, denominators, due cohorts, late/pending/unknown counts, owners, copy coverage, processor acknowledgments, and elapsed durations**. The aim is not inflating percentages, but **proving where deletion obligations succeeded and what copies or conditions remain under governance**.

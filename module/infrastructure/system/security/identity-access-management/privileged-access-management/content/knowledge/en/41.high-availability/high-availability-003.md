@@ -1,232 +1,232 @@
-# Session proxy failover
+# Session Proxy Failover
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong hệ thống Privileged Access Management (PAM), session proxy là thành phần trung gian thiết lập và kiểm soát phiên truy cập đặc quyền đến máy chủ, cơ sở dữ liệu hoặc thiết bị quản trị. Proxy có thể mở kết nối đích bằng credential lấy từ vault, áp dụng chính sách phiên, ghi hình hoặc ghi lệnh, và cung cấp dữ liệu cho giám sát.
+In a Privileged Access Management (PAM) system, the session proxy is the intermediary component that establishes and controls privileged access sessions to servers, databases, or management devices. The proxy may open the target connection using credentials retrieved from the vault, enforce session policies, record video or commands, and supply data for monitoring.
 
-**Session proxy failover** là quá trình chuyển khả năng phục vụ từ proxy bị lỗi sang proxy còn khỏe. Mục tiêu không chỉ là mở lại một cổng SSH/RDP. Hệ thống phải tiếp tục xác định đúng người dùng, quyền được cấp, tài khoản đích và bằng chứng của hoạt động quản trị.
+**Session proxy failover** is the process of transferring serving capability from a failed proxy to a healthy proxy. The goal is not merely reopening an SSH/RDP port. The system must continue accurately identifying the user, granted permissions, target account, and evidence of administrative activity.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt khôi phục khả năng mở phiên mới, tái kết nối và di chuyển một phiên đang chạy.
-- Thiết kế cân bằng tải, kiểm tra sức khỏe và thu hồi quyền phục vụ của proxy cũ.
-- Xác định trạng thái nào cần chia sẻ và dữ liệu nhạy cảm nào không nên sao chép tùy tiện.
-- Xử lý các khoảng trống về ghi phiên, quyền JIT/JEA, credential và lệnh có kết quả chưa xác định.
-- Xây dựng kịch bản kiểm thử failover có tiêu chí nghiệm thu cụ thể.
+- Distinguish recovering the ability to open new sessions, reconnecting, and migrating a running session.
+- Design load balancing, health checking, and revocation of the old proxy's serving authority.
+- Identify which state needs to be shared and which sensitive data should not be copied indiscriminately.
+- Handle gaps in session recording, JIT/JEA privileges, credentials, and commands with uncertain outcomes.
+- Build failover test scenarios with concrete acceptance criteria.
 
-Bài học trình bày kiến trúc và hành vi tổng quát. Khả năng nối lại phiên, thời gian phục hồi và cơ chế clustering thực tế phụ thuộc sản phẩm, phiên bản, giao thức và cách triển khai; không được suy ra chỉ từ nhãn “HA”.
+This lesson presents general architecture and behavior. Actual session resumption capability, recovery time, and clustering mechanisms depend on product, version, protocol, and deployment; they must not be inferred solely from an "HA" label.
 
-## 2. Proxy là một điểm kiểm soát, không chỉ là điểm chuyển tiếp
+## 2. A Proxy Is a Control Point, Not Just a Forwarding Hop
 
-Một đường truy cập điển hình gồm:
+A typical access path includes:
 
 ```mermaid
 flowchart LR
-    U[Người quản trị] --> E[Điểm vào hoặc cân bằng tải]
+    U[Administrator] --> E[Entry point or load balancer]
     E --> A[Session proxy A]
     E --> B[Session proxy B]
-    A --> T[Hệ thống đích]
+    A --> T[Target system]
     B --> T
-    A --> P[Chính sách và cấp quyền]
+    A --> P[Policy and authorization]
     B --> P
     A --> V[Vault]
     B --> V
-    A --> R[Kho bản ghi và audit]
+    A --> R[Recording and audit store]
     B --> R
 ```
 
-Sơ đồ thể hiện các quan hệ logic, không yêu cầu mọi thành phần dùng chung một mạng hoặc một loại kết nối.
+The diagram depicts logical relationships and does not require all components to share one network or one connection type.
 
-Proxy thường giữ hai phía của một phiên:
+The proxy usually holds both sides of a session:
 
-1. Kết nối từ người dùng đến proxy.
-2. Kết nối từ proxy đến hệ thống đích.
+1. The connection from the user to the proxy.
+2. The connection from the proxy to the target system.
 
-Kết nối phía đích có thể dùng danh tính đặc quyền khác với danh tính đăng nhập của người dùng. Vì vậy, một phiên phục hồi phải giữ được liên kết “ai đã dùng quyền gì, trên tài khoản đích nào, theo phê duyệt nào”.
+The target-side connection may use a privileged identity different from the user's login identity. Therefore, a recovered session must preserve the binding of "who used what privilege, on which target account, under which approval."
 
-Nếu proxy A dừng đột ngột, proxy B không tự nhiên có được socket, trạng thái mã hóa, bộ đệm giao thức, ngữ cảnh xác thực và vị trí ghi phiên của A. Một bộ cân bằng tải khỏe chỉ chứng minh có đường cho kết nối mới; nó không chứng minh phiên cũ đã được bảo toàn.
+If proxy A stops abruptly, proxy B does not automatically possess A's sockets, encryption state, protocol buffers, authentication context, and session recording position. A healthy load balancer only proves there is a path for new connections; it does not prove old sessions were preserved.
 
-### 2.1. Ba kết quả cần tách riêng
+### 2.1. Three Outcomes to Keep Separate
 
-| Kết quả | Điều được phục hồi | Điều chưa được chứng minh |
+| Outcome | What Is Recovered | What Is Not Yet Proven |
 |---|---|---|
-| Phiên mới đi qua proxy B | Người dùng có thể tạo kết nối mới khi A lỗi | Phiên đang chạy trên A còn nguyên |
-| Người dùng kết nối lại qua B | Một transport mới được tạo sau khi kiểm tra quyền | Transport cũ đã được di chuyển hoặc thao tác cũ chưa chạy |
-| Phiên đang chạy tiếp tục trên B | Trạng thái phiên được chuyển theo cơ chế có hỗ trợ | Toàn bộ audit và quyền thu hồi đều đúng nếu chưa kiểm thử |
+| New session goes through proxy B | Users can create new connections when A fails | Running sessions on A remain intact |
+| User reconnects through B | A new transport is created after authorization checks | Old transport was migrated or old operations did not run |
+| Running session continues on B | Session state is transferred via a supported mechanism | All audit and revocation controls work properly if untested |
 
-“Người dùng vào lại được sau 20 giây” là một quan sát có ích, nhưng cần nói rõ họ đã mở phiên mới, nối lại phiên trên hệ thống đích hay tiếp tục đúng phiên ở lớp proxy.
+"The user got back in after 20 seconds" is a useful observation, but it must specify whether they opened a new session, reattached to a session on the target system, or continued the exact proxy-layer session.
 
-### 2.2. Các định danh không nên đánh đồng
+### 2.2. Identifiers That Must Not Be Conflated
 
-Một mô hình dễ vận hành có ít nhất các định danh sau:
+An operable model has at least the following identifiers:
 
-- `access_request_id`: yêu cầu truy cập hoặc phê duyệt.
-- `grant_id`: quyền thực thi đã cấp, có phạm vi và hạn sử dụng.
-- `logical_session_id`: hoạt động truy cập được theo dõi ở mức nghiệp vụ.
-- `connection_id`: một lần kết nối cụ thể qua một proxy.
-- `target_session_id`: phiên mà hệ thống đích quản lý, nếu có thể xác định.
-- `recording_segment_id`: một đoạn bản ghi do một nguồn tạo ra.
+- `access_request_id`: the access request or approval.
+- `grant_id`: the issued execution grant, with scope and expiration.
+- `logical_session_id`: the access activity tracked at the business level.
+- `connection_id`: a specific connection instance through a proxy.
+- `target_session_id`: the session managed by the target system, if identifiable.
+- `recording_segment_id`: a recording segment produced by a single source.
 
-Một lần kết nối lại có thể giữ liên hệ với logical session cũ nhưng phải có connection ID mới. Không tái sử dụng định danh chỉ để làm báo cáo trông như chưa từng gián đoạn.
+A reconnection may stay linked to the old logical session yet must receive a new connection ID. Do not reuse identifiers simply to make reports look uninterrupted.
 
-## 3. Hiểu đúng giới hạn của từng giao thức
+## 3. Understanding Protocol Boundaries Correctly
 
 ### 3.1. SSH
 
-Khi một SSH proxy kết thúc cả hai phía kết nối, mất proxy thường làm mất transport đang được proxy giữ. Proxy khác không thể nhận tiếp luồng SSH chỉ nhờ có cùng địa chỉ IP hoặc cùng cấu hình.
+When an SSH proxy terminates both sides of a connection, losing the proxy usually terminates the transports held by the proxy. Another proxy cannot take over the SSH stream merely by sharing the same IP address or configuration.
 
-Trên máy đích, một shell tương tác có thể kết thúc khi kết nối đóng, nhưng tác vụ đã khởi động có thể vẫn chạy tùy cách tạo tiến trình và cấu hình môi trường. Không được coi “proxy đã chết” là bằng chứng “mọi lệnh đặc quyền đã dừng”.
+On the target machine, an interactive shell may terminate when the connection closes, yet launched tasks may keep running depending on how processes were spawned and environment configuration. "Proxy died" must not be taken as proof that "all privileged commands stopped."
 
-Công cụ giữ phiên trên máy đích có thể giúp người dùng quay lại một môi trường làm việc. Tuy nhiên:
+Session-persistence tools on the target machine can help users return to a workspace. However:
 
-- Đây là duy trì phiên ở hệ thống đích, không phải tự động chuyển transport của proxy.
-- Lần truy cập trở lại vẫn phải qua PAM và được kiểm tra quyền.
-- Cần xác định hoạt động diễn ra trong khoảng mất kết nối được ghi nhận bằng nguồn nào.
-- Không dùng cách này để tạo một kênh quản trị trực tiếp nằm ngoài kiểm soát.
+- That is session persistence on the target system, not automatic proxy transport migration.
+- Returning access must still pass through PAM and undergo authorization checks.
+- It must be determined which source records activity occurring during the disconnection window.
+- Do not use this to create a direct administrative channel outside control.
 
 ### 3.2. RDP
 
-Một phiên desktop có thể vẫn tồn tại trên máy đích sau khi người dùng mất kết nối. Một kết nối RDP mới đôi khi có thể quay lại phiên đó nếu máy đích, danh tính, broker và chính sách cho phép.
+A desktop session may remain alive on the target machine after the user loses connectivity. A new RDP connection can sometimes reattach to that session if the target machine, identity, broker, and policy permit.
 
-Cần kiểm chứng riêng:
+Verify separately:
 
-- Người dùng có được nối vào đúng phiên đích cũ hay bị tạo phiên mới?
-- Proxy B có chứng minh được quyền truy cập hiện tại không?
-- Phần bản ghi trước và sau kết nối lại liên kết bằng thông tin nào?
-- Những tác vụ chạy trên desktop trong thời gian mất proxy có còn bằng chứng kiểm toán không?
+- Is the user reattached to the exact old target session, or given a new session?
+- Can proxy B prove current access authorization?
+- Which information links recording segments before and after reconnection?
+- Do tasks running on the desktop while the proxy was down still have audit evidence?
 
-Không cam kết khả năng reattach cho mọi kiến trúc RDP.
+Do not promise reattach capability for every RDP architecture.
 
-### 3.3. Cơ sở dữ liệu và giao diện quản trị khác
+### 3.3. Databases and Other Management Interfaces
 
-Mất proxy có thể làm phía người dùng không nhận được phản hồi, trong khi phía đích đã nhận câu lệnh. Trạng thái giao dịch và hành vi hủy phụ thuộc giao thức, ứng dụng và máy chủ.
+Losing the proxy can prevent the user side from receiving a response while the target side already received the statement. Transaction state and rollback/abort behavior depend on protocol, application, and server.
 
-Ví dụ, người quản trị gửi thao tác thay đổi cấu hình, proxy lỗi trước khi trả kết quả. Có ba khả năng:
+For example, an administrator sends a configuration change, and the proxy fails before returning the result. There are three possibilities:
 
-1. Hệ thống đích chưa nhận thao tác.
-2. Hệ thống đích nhận nhưng chưa hoàn tất.
-3. Hệ thống đích đã hoàn tất nhưng phản hồi bị mất.
+1. The target system never received the operation.
+2. The target system received it but did not finish.
+3. The target system finished, but the response was lost.
 
-Vì vậy, failover không được tự động gửi lại mọi thao tác ghi. “Không thấy thành công” không đồng nghĩa “chưa thực hiện”.
+Therefore, failover must not automatically resend all write operations. "No success observed" does not mean "not executed."
 
-## 4. Xác định hợp đồng phục hồi trước khi chọn topology
+## 4. Defining the Recovery Contract Before Choosing Topology
 
-Với mỗi loại phiên, đội vận hành nên ghi rõ:
+For each session type, the operations team should document:
 
-| Câu hỏi | Ví dụ câu trả lời cần có |
+| Question | Example Answer Needed |
 |---|---|
-| Khi mất một proxy, phiên đang chạy ra sao? | Ngắt kết nối; phải xác minh kết quả thao tác trước khi nối lại |
-| Khi nào có thể mở phiên mới? | Sau khi điểm vào loại proxy lỗi và proxy còn lại vượt readiness |
-| Có nối lại phiên đích được không? | Chỉ với nhóm RDP đã kiểm thử và còn quyền hợp lệ |
-| Khi mất ghi phiên, có được tiếp tục không? | Theo chính sách của nhóm tài nguyên; phiên bắt buộc ghi phải bị chặn hoặc dừng khi không đáp ứng |
-| Ai có thể cưỡng chế dừng phiên cũ? | Bộ điều phối và cơ chế cô lập đường truy cập có quyền đã kiểm chứng |
-| Quyền JIT hết hạn giữa lúc phục hồi xử lý thế nào? | Không tạo quyền mới từ phê duyệt cũ đã hết hạn |
-| Có khoảng hoạt động không quan sát được không? | Báo rõ trong audit và chuyển xử lý theo quy trình |
+| When one proxy is lost, what happens to running sessions? | Disconnected; operation outcomes must be verified before reconnecting |
+| When can new sessions open? | After entry point removes failed proxy and remaining proxy passes readiness |
+| Can existing target sessions be reattached? | Only for tested RDP groups with still-valid grants |
+| If session recording is lost, can sessions continue? | Per resource group policy; mandatory-recorded sessions must be blocked or stopped when unmet |
+| Who can force-terminate old sessions? | Orchestrator and access-path isolation mechanism with verified privileges |
+| How are JIT grants expiring during recovery handled? | Do not create new grants from expired old approvals |
+| Can there be unobservable activity gaps? | Explicitly report in audit and route to procedural handling |
 
-Hợp đồng này là đầu vào cho thiết kế. Nếu một nhóm tài nguyên đòi hỏi không mất phiên và không mất bằng chứng, cần xác minh sản phẩm hỗ trợ cả hai điều kiện; thêm proxy đơn thuần không đủ.
+This contract is an input to design. If a resource group requires zero session loss and zero evidence loss, verify the product supports both conditions; merely adding proxies is not enough.
 
-## 5. Topology và phân phối tải
+## 5. Topology and Load Distribution
 
-### 5.1. Active–passive
+### 5.1. Active–Passive
 
-Một proxy phục vụ, proxy dự phòng sẵn sàng tiếp quản vai trò.
+One proxy serves, while a standby proxy is ready to take over the role.
 
-Ưu điểm là đường phục vụ và chủ sở hữu tương đối rõ. Tuy nhiên, proxy dự phòng phải được kiểm tra thường xuyên; một node không nhận tải nhiều tháng có thể có cấu hình, certificate hoặc đường mạng sai mà chưa ai phát hiện.
+The advantage is relatively clear serving paths and ownership. However, the standby proxy must be tested regularly; a node receiving no traffic for months may have misconfigurations, expired certificates, or broken network paths nobody noticed.
 
-Chuyển vai trò phải xét cả khả năng truy cập hệ thống đích và tình trạng các phụ thuộc. “Tiến trình còn chạy” không đủ để nhận quyền phục vụ.
+Role transition must account for target system reachability and dependency health. "Process still running" is insufficient to assume serving authority.
 
-### 5.2. Active–active
+### 5.2. Active–Active
 
-Nhiều proxy đồng thời nhận phiên mới. Một phiên cụ thể vẫn thường gắn với node đã thiết lập nó.
+Multiple proxies accept new sessions concurrently. A specific session typically remains bound to the node that established it.
 
-Khi A lỗi, B có thể nhận thêm phiên mới nhưng chưa chắc nhận được phiên đang chạy trên A. Cần tách hai khái niệm:
+When A fails, B can accept more new sessions but is not guaranteed to take over sessions running on A. Separate two concepts:
 
-- Cụm có nhiều node phục vụ.
-- Một phiên có khả năng chuyển trạng thái giữa các node.
+- The cluster has multiple serving nodes.
+- A session can transfer state between nodes.
 
-Active–active chỉ khẳng định điều thứ nhất nếu không có bằng chứng khác.
+Active–active asserts only the first point unless backed by other evidence.
 
-### 5.3. Session affinity
+### 5.3. Session Affinity
 
-Affinity hoặc sticky routing đưa các yêu cầu liên quan đến cùng một proxy. Điều này có ích khi control request hoặc phiên cần trạng thái tại node.
+Affinity or sticky routing sends related requests to the same proxy. This helps when control requests or sessions need node-local state.
 
-Affinity không phải cơ chế cấp quyền, cũng không giải quyết mất node. Khi node bị loại khỏi pool, client phải có cách chuyển sang node khỏe. Nếu cookie hoặc token định tuyến vẫn trỏ cứng đến node chết, cụm có thể còn năng lực nhưng người dùng vẫn không vào được.
+Affinity is not an authorization mechanism, nor does it solve node loss. When a node is removed from the pool, clients must have a way to move to a healthy node. If routing cookies or tokens stay pinned to a dead node, the cluster may have spare capacity yet users still cannot get in.
 
-Cần kiểm tra:
+Verify:
 
-- Affinity hết hiệu lực hoặc bị bỏ qua khi node không sẵn sàng.
-- Token dùng để tiếp tục phiên được bảo vệ, có hạn và ràng buộc với danh tính.
-- Proxy mới kiểm tra quyền thay vì tin token định tuyến.
-- Cân bằng tải chỉ đổi đường cho kết nối mới; luồng TCP đang mở không được giả định là sẽ chuyển theo.
+- Affinity expires or is bypassed when a node is unavailable.
+- Tokens used to resume sessions are protected, bounded in lifetime, and bound to identity.
+- The new proxy verifies authorization instead of trusting routing tokens.
+- Load balancers only reroute new connections; open TCP streams must not be assumed to move along.
 
-### 5.4. Dự phòng năng lực
+### 5.4. Capacity Reserve
 
-Giả sử tải cao điểm cần 120 phiên đồng thời. Mỗi proxy đã được đo an toàn ở 80 phiên với chế độ ghi phiên thực tế.
+Suppose peak load requires 120 concurrent sessions. Each proxy has been safely measured at 80 sessions with realistic session recording enabled.
 
-Hai proxy có tổng năng lực 160 phiên khi bình thường, nhưng chỉ còn 80 phiên khi mất một node. Cụm này chưa đáp ứng yêu cầu chịu mất một node ở tải cao điểm.
+Two proxies have a combined capacity of 160 sessions normally, but only 80 sessions remain when one node is lost. This cluster does not yet satisfy surviving a single-node loss at peak load.
 
-Năng lực dự phòng cần tính cả:
+Capacity reserve must also account for:
 
-- CPU cho mã hóa và xử lý giao thức.
-- Băng thông hai phía và đường đẩy bản ghi.
-- Bộ nhớ, file descriptor và giới hạn kết nối.
-- Dung lượng bộ đệm ghi phiên.
-- Tải xác thực, cấp credential và kiểm tra quyền khi nhiều người cùng kết nối lại.
-- Các giới hạn của vault, bộ điều phối và hệ thống đích.
+- CPU for encryption and protocol processing.
+- Bidirectional bandwidth and recording upload paths.
+- Memory, file descriptors, and connection limits.
+- Session recording buffer capacity.
+- Authentication, credential issuance, and authorization check bursts when many users reconnect simultaneously.
+- Limits of the vault, orchestrator, and target systems.
 
-Đặt giới hạn tiếp nhận rõ ràng. Quá tải có kiểm soát tốt hơn việc nhận phiên rồi mất ghi hình hoặc mất khả năng dừng phiên.
+Set clear admission limits. Controlled overload is better than admitting sessions and losing recordings or the ability to terminate sessions.
 
-## 6. Phát hiện lỗi: liveness, readiness và health end-to-end
+## 6. Failure Detection: Liveness, Readiness, and End-to-End Health
 
 ### 6.1. Liveness
 
-Liveness trả lời: tiến trình có còn hoạt động đủ để không cần khởi động lại không?
+Liveness answers: is the process alive enough not to require a restart?
 
-Một HTTP endpoint trả 200 có thể chỉ chứng minh vòng lặp web còn đáp ứng. Nó không chứng minh proxy mở được phiên SSH, lấy được credential hoặc ghi được audit.
+An HTTP endpoint returning 200 may only prove the web loop still responds. It does not prove the proxy can open SSH sessions, retrieve credentials, or write audit logs.
 
 ### 6.2. Readiness
 
-Readiness trả lời: node có thể nhận loại phiên mới được yêu cầu với đầy đủ kiểm soát không?
+Readiness answers: can the node accept requested new session types with full controls in place?
 
-Các kiểm tra có thể gồm:
+Checks may include:
 
-- Cấu hình và phiên bản chính sách phù hợp.
-- Certificate và danh tính node hợp lệ.
-- Đường truy cập hệ thống đích hoặc connector tương ứng.
-- Khả năng xác minh grant và trạng thái thu hồi.
-- Khả năng lấy credential theo chính sách.
-- Khả năng tạo bản ghi hoặc đệm trong giới hạn được phép.
-- Dung lượng và năng lực còn lại.
+- Valid configuration and policy version.
+- Valid node identity and certificates.
+- Reachability to target systems or corresponding connectors.
+- Ability to verify grants and revocation status.
+- Ability to retrieve credentials per policy.
+- Ability to record or buffer within permitted bounds.
+- Remaining capacity and headroom.
 
-Không nhất thiết một phụ thuộc lỗi sẽ làm toàn bộ node mất readiness cho mọi tài nguyên. Ví dụ, lỗi một connector riêng có thể chỉ ảnh hưởng nhóm đích đó. Ngược lại, mất khả năng kiểm tra quyền có thể phải chặn toàn bộ phiên mới cần kiểm tra trực tuyến.
+One failed dependency does not necessarily strip readiness across all resources on a node. For example, one failed connector might affect only that target group. Conversely, losing authorization verification may have to block all new sessions requiring online checks.
 
-Readiness cần phản ánh chính sách được phê duyệt, không âm thầm bỏ kiểm tra để giữ node màu xanh.
+Readiness must reflect approved policy, not silently skip checks to keep the node green.
 
-### 6.3. Kiểm tra từ góc nhìn người dùng
+### 6.3. Testing from the User's Perspective
 
-Nên có một synthetic test qua chính điểm vào người dùng sử dụng, đến tài nguyên thử nghiệm và xác minh dấu vết audit. Tài khoản thử phải có quyền tối thiểu và không dùng tài khoản quản trị production chỉ để kiểm tra sức khỏe.
+There should be a synthetic test passing through the exact entry point users use, reaching a test resource, and verifying audit trails. Test accounts must have least privilege and never use production administrative accounts purely for health checks.
 
-Synthetic test giúp phát hiện những lỗi mà health endpoint cục bộ không nhìn thấy, như:
+Synthetic tests catch issues local health endpoints miss, such as:
 
-- Cân bằng tải chọn sai backend hoặc sai cổng.
-- Certificate đúng tại node nhưng sai tên khi đi qua điểm vào.
-- Đường proxy đến đích bị firewall chặn.
-- Phiên mở được nhưng bản ghi không đến kho lưu trữ.
-- Truy vấn audit không liên kết được người dùng với phiên.
+- Load balancer selecting the wrong backend or port.
+- Certificate valid at the node but mismatched hostname through the entry point.
+- Proxy-to-target path blocked by a firewall.
+- Session opens, yet recordings fail to reach the storage repository.
+- Audit queries failing to correlate the user with the session.
 
-### 6.4. Ngưỡng phát hiện lỗi
+### 6.4. Failure Detection Thresholds
 
-Timeout và số lần kiểm tra thất bại cần cân bằng tốc độ chuyển tải với nguy cơ dao động. Một lần phản hồi chậm không nhất thiết là node chết.
+Timeouts and failed-check counts must balance switchover speed against oscillation risk. One slow response does not necessarily mean a dead node.
 
-Các giá trị phải xuất phát từ độ trễ đo được và mục tiêu phục hồi. Nếu cấu hình quá nhạy, cụm có thể liên tục loại và đưa node trở lại, làm tăng số phiên ngắt. Nếu quá chậm, nhiều người tiếp tục được đưa đến proxy lỗi.
+Values must derive from measured latency and recovery objectives. If configured too sensitively, the cluster may flap nodes in and out of service, increasing dropped sessions. If too slow, many users keep being routed to a failing proxy.
 
-Theo dõi cả false positive, số lần thay đổi trạng thái và thời gian ổn định sau phục hồi.
+Track false positives, state flip counts, and stabilization time after recovery.
 
-## 7. Trạng thái dùng chung và quyền sở hữu phiên
+## 7. Shared State and Session Ownership
 
-### 7.1. Trạng thái cần bảo toàn
+### 7.1. State to Preserve
 
-Một mô hình logic có thể lưu:
+A logical model might store:
 
 ```yaml
 logical_session:
@@ -245,157 +245,157 @@ logical_session:
   recording_required: true
 ```
 
-Đây là dữ liệu minh họa, không phải cấu hình của sản phẩm cụ thể. Các ID không chứa password, token đăng nhập hoặc private key.
+This is illustrative data, not a specific product's configuration. IDs contain no passwords, login tokens, or private keys.
 
-Ngoài các trường trên, có thể cần trạng thái thu hồi, thông tin segment ghi phiên, khả năng tiếp tục, trạng thái thao tác chưa xác định và lịch sử thay đổi chủ sở hữu.
+Beyond the fields above, revocation status, recording segment info, resumability, uncertain operation status, and ownership transition history may be needed.
 
-Không lưu credential dạng rõ trong kho trạng thái chỉ vì nhiều proxy cùng cần truy cập. Proxy phục hồi nên lấy quyền truy cập credential theo cơ chế của vault và chính sách tương ứng.
+Do not store plaintext credentials in the shared state store merely because multiple proxies need access. The recovery proxy should obtain credential access via vault mechanisms and corresponding policies.
 
-### 7.2. Đồng bộ metadata không bằng đồng bộ transport
+### 7.2. Syncing Metadata Does Not Equal Syncing Transport
 
-Kho trạng thái dùng chung giúp B biết A từng giữ phiên nào. Nó không cung cấp tự động:
+A shared state store lets B know which sessions A held. It does not automatically provide:
 
-- Khóa và trạng thái giao thức đang nằm trong bộ nhớ A.
-- Socket phía người dùng và phía đích.
-- Nội dung chưa flush của bản ghi.
-- Kết quả cuối của lệnh vừa được gửi.
-- Khả năng tiếp tục một phiên đích cụ thể.
+- Protocol keys and state residing in A's memory.
+- User-side and target-side sockets.
+- Unflushed recording buffers.
+- Final outcome of a recently sent command.
+- Ability to resume a specific target session.
 
-Bản thiết kế phải nêu rõ phạm vi sao chép trạng thái và những gì không thể khôi phục.
+Design documents must state the scope of state replication and what cannot be recovered.
 
-### 7.3. Lease và epoch
+### 7.3. Leases and Epochs
 
-Một cơ chế điều phối có thể cấp lease cho chủ sở hữu phiên hoặc một vai trò. Mỗi lần chuyển quyền sở hữu tăng một epoch.
+A coordination mechanism can grant a lease to a session owner or role. Each ownership transfer increments an epoch.
 
-Ví dụ:
+For example:
 
-- A đang giữ epoch 11.
-- A mất khả năng gia hạn lease.
-- Bộ điều phối xác lập quyền mới cho B ở epoch 12.
-- Các thành phần có hỗ trợ kiểm tra epoch từ chối thao tác của chủ sở hữu cũ.
+- A holds epoch 11.
+- A loses ability to renew the lease.
+- The orchestrator establishes new ownership for B at epoch 12.
+- Components supporting epoch checks reject operations from the old owner.
 
-Lease cần có cách xử lý hết hạn, độ trễ và khởi động lại. Không để một proxy tiếp tục nhận phiên vô hạn sau khi mất khả năng chứng minh quyền phục vụ.
+Leases need handling for expiration, clock skew/latency, and restarts. Never let a proxy keep accepting sessions indefinitely after losing the ability to prove serving authority.
 
-Tuy nhiên, **epoch trong cơ sở dữ liệu không tự chặn được kết nối SSH/RDP mà A đã mở đến máy đích**. Máy đích thông thường không biết epoch của PAM.
+However, **an epoch in a database does not by itself block an SSH/RDP connection that A already opened to a target machine.** Target machines ordinarily do not know PAM epochs.
 
-Do đó, cần xác định điểm nào thực sự cưỡng chế fencing: cơ chế cluster của sản phẩm, gateway có kiểm tra quyền sở hữu, cô lập node hoặc đường mạng có kiểm soát, hay cơ chế hủy phiên đích đã được kiểm thử. Không mô tả một bản ghi lease như bằng chứng rằng chủ sở hữu cũ đã bị vô hiệu hóa.
+Therefore, identify where fencing is actually enforced: product cluster mechanisms, gateways checking ownership, controlled node or network-path isolation, or tested target-session termination mechanisms. Do not describe a lease record as proof that the old owner has been disabled.
 
-## 8. Split-brain và fencing
+## 8. Split-Brain and Fencing
 
-Split-brain xảy ra khi nhiều node cùng tin rằng mình có quyền điều khiển cùng một vai trò hoặc phiên.
+Split-brain occurs when multiple nodes simultaneously believe they hold authority to control the same role or session.
 
-Ví dụ, A vẫn nói chuyện được với máy đích nhưng không đến được bộ điều phối. B thấy A mất heartbeat và được cấp vai trò thay thế. Nếu A tiếp tục nhận yêu cầu từ một đường mạng khác, cả hai có thể thực hiện hoạt động đặc quyền.
+For instance, A can still talk to the target machine but cannot reach the orchestrator. B sees A miss heartbeats and receives the replacement role. If A continues accepting requests over another network path, both may perform privileged activities.
 
-Các hậu quả gồm:
+Consequences include:
 
-- Hai phiên dùng cùng một quyền chỉ được phép sử dụng một lần.
-- Các chính sách thu hồi hoặc dừng phiên chỉ đến một phía.
-- Credential bị checkout hoặc rotate theo hai luồng xung đột.
-- Audit có hai nguồn cùng tự nhận là chủ sở hữu duy nhất.
-- Một phiên tiếp tục làm việc sau khi người vận hành tin rằng đã chuyển sang B.
+- Two sessions using a single one-time-use grant.
+- Revocation or session-termination policies reaching only one side.
+- Credentials checked out or rotated in two conflicting flows.
+- Audit having two sources each claiming sole ownership.
+- A session continuing to work after operators believe it moved to B.
 
-Một thiết kế hợp lệ cần trả lời:
+A valid design must answer:
 
-1. Ai quyết định quyền sở hữu khi có phân vùng mạng?
-2. Thành phần nào ngăn node cũ tiếp tục hành động?
-3. Làm sao biết fencing đã thành công?
-4. Có được nhận phiên mới trước khi xác minh fencing không?
-5. Nếu không thể fencing, trạng thái an toàn cho loại tài nguyên đó là gì?
+1. Who decides ownership during a network partition?
+2. Which component stops the old node from continuing to act?
+3. How is fencing success known?
+4. Can new sessions be accepted before verifying fencing?
+5. If fencing is impossible, what is the safe state for that resource class?
 
-Không mặc định restart A là fencing thành công. Nếu lệnh restart chưa đến được A, hoặc A khởi động lại và tái gia nhập với trạng thái cũ, nguy cơ vẫn còn.
+Do not assume restarting A equals successful fencing. If the restart command never reaches A, or A reboots and rejoins with stale state, the risk remains.
 
-Với phiên mà việc có hai bên điều khiển là không chấp nhận được, quy trình phục hồi phải chờ bằng chứng cô lập hoặc thu hồi có hiệu lực. Cụm có thể chọn giảm khả dụng để giữ điều kiện an toàn đó.
+For sessions where dual control is unacceptable, recovery procedures must wait for evidence of effective isolation or revocation. The cluster may choose reduced availability to uphold that safety condition.
 
-## 9. Trình tự failover cho một lần kết nối lại
+## 9. Failover Sequence for a Reconnection
 
-Một luồng phục hồi có kiểm soát có thể diễn ra như sau:
+A controlled recovery flow might proceed as follows:
 
-1. Hệ thống quan sát phát hiện A lỗi hoặc không còn đáp ứng điều kiện phục vụ.
-2. Điểm vào ngừng đưa phiên mới đến A.
-3. Bộ điều phối đánh dấu các phiên liên quan là gián đoạn hoặc đang xác minh, không giả định đã kết thúc hoàn toàn.
-4. Cơ chế fencing xử lý quyền phục vụ cũ theo yêu cầu của loại phiên.
-5. Người dùng kết nối lại qua B bằng đường truy cập chính thức.
-6. B xác minh danh tính, trạng thái thu hồi, grant, phạm vi JIT/JEA và thời hạn hiện tại.
-7. B xác định khả năng reattach hoặc tạo phiên mới, đồng thời xử lý thao tác có kết quả chưa rõ.
-8. B lấy credential theo quyền của mình; không dựa vào bản secret sao chép tùy tiện từ A.
-9. B tạo connection ID và segment ghi phiên mới, liên kết với lịch sử trước đó.
-10. Chỉ khi các điều kiện bắt buộc đạt yêu cầu, B mở hoặc nối lại kết nối đích.
-11. Hệ thống xác minh audit, bản ghi và trạng thái cuối của A, sau đó mới đóng sự kiện vận hành.
+1. Observability detects A failed or no longer meets serving conditions.
+2. The entry point stops routing new sessions to A.
+3. The orchestrator marks affected sessions as interrupted or verifying, without assuming clean termination.
+4. Fencing handles old serving authority as required by the session type.
+5. The user reconnects through B via the official access path.
+6. B verifies identity, revocation state, grant, JIT/JEA scope, and current expiration.
+7. B determines reattach eligibility or creates a new session, while handling operations with uncertain outcomes.
+8. B retrieves credentials under its own authority; it does not rely on secrets copied arbitrarily from A.
+9. B creates a new connection ID and recording segment, linking them to prior history.
+10. Only when mandatory conditions pass does B open or reattach the target connection.
+11. The system verifies audit, recordings, and A's final state before closing the operational event.
 
-Trình tự thực tế có thể khác theo sản phẩm, nhưng các điều kiện cấp quyền và bằng chứng không được biến mất giữa bước “đổi proxy” và bước “cho người dùng vào”.
+Actual sequences vary by product, yet authorization conditions and evidence must never vanish between "switch proxy" and "let user in."
 
-### 9.1. Không kéo dài quyền JIT bằng failover
+### 9.1. Do Not Extend JIT Grants via Failover
 
-Giả sử quyền JIT hết hạn lúc 10:20. A lỗi lúc 10:19:50, người dùng đến B lúc 10:20:10.
+Suppose a JIT grant expires at 10:20. A fails at 10:19:50, and the user arrives at B at 10:20:10.
 
-B không được coi “phiên cũ bắt đầu trước 10:20” là lý do đủ để tạo phiên mới sau khi quyền hết hạn. Hệ thống phải áp dụng hợp đồng đã định nghĩa: kết thúc, yêu cầu cấp quyền mới hoặc xử lý quy tắc tiếp tục phiên đã được phê duyệt.
+B must not treat "the old session started before 10:20" as sufficient grounds to create a new session after expiration. The system must enforce the defined contract: terminate, require a new grant, or apply approved session-continuation rules.
 
-Quyền tiếp tục một phiên đang chạy và quyền mở một phiên mới có thể khác nhau. Cần ghi rõ trong chính sách, không để cơ chế reconnect tự quyết định.
+Permission to continue a running session and permission to open a new session may differ. Document this in policy rather than letting reconnect logic decide.
 
-### 9.2. Không mở rộng JEA khi đổi proxy
+### 9.2. Do Not Expand JEA When Switching Proxies
 
-Nếu quyền cũ chỉ cho phép một tập thao tác hoặc vai trò hạn chế, B phải áp dụng cùng phạm vi phù hợp. Không đưa người dùng vào tài khoản có shell đầy đủ chỉ vì bộ lọc lệnh hoặc profile JEA tại B chưa được cấu hình.
+If the old grant permitted only a restricted command set or role, B must enforce the same appropriate scope. Do not drop the user into a full shell account merely because command filters or JEA profiles on B are unconfigured.
 
-Failover thành công về kết nối nhưng mở rộng quyền là một thất bại về kiểm soát truy cập.
+Failover that succeeds in connectivity while expanding privileges is an access-control failure.
 
-### 9.3. Thu hồi và dừng phiên
+### 9.3. Revocation and Session Termination
 
-Nếu người dùng bị thu hồi quyền trong lúc A lỗi, B phải nhận biết trước khi chấp nhận kết nối lại. Đồng thời, cần xác minh điều gì xảy ra với phiên còn tồn tại trên máy đích.
+If the user's access was revoked while A was down, B must recognize that before accepting reconnection. At the same time, verify what happens to any session still alive on the target machine.
 
-Các trạng thái “đã chặn kết nối mới”, “đã yêu cầu ngắt phiên” và “đã xác nhận phiên đích kết thúc” cần được báo cáo riêng. Một lệnh hủy chưa có xác nhận không đủ để đóng sự kiện.
+States "new connections blocked," "termination requested," and "target session termination confirmed" must be reported separately. An unconfirmed termination command is insufficient to close the event.
 
-## 10. Credential và phụ thuộc khi chuyển proxy
+## 10. Credentials and Dependencies When Switching Proxies
 
-### 10.1. Danh tính của từng proxy
+### 10.1. Per-Proxy Identity
 
-Mỗi proxy cần danh tính máy hoặc workload identity để giao tiếp với vault, policy service và kho bản ghi. Quyền của proxy phải giới hạn theo nhiệm vụ.
+Each proxy needs a machine or workload identity to communicate with the vault, policy service, and recording store. Proxy permissions must be scoped to its role.
 
-Không sao chép cùng một private key không có kiểm soát sang mọi node chỉ để đơn giản hóa failover. Nếu sản phẩm yêu cầu một bí mật cấp cụm, cần quản lý nó như thành phần của thiết kế sản phẩm: phân phối an toàn, bảo vệ, xoay vòng và kiểm tra khả năng thu hồi node.
+Do not copy the same private key uncontrollably to every node merely to simplify failover. If a product requires a cluster-wide secret, manage it as part of product design: secure distribution, protection, rotation, and node-revocation testing.
 
-### 10.2. Không để credential lease cũ sống ngoài kiểm soát
+### 10.2. Do Not Leave Old Credential Leases Uncontrolled
 
-Nếu A đã checkout credential trước khi lỗi, cần biết:
+If A checked out a credential before failing, determine:
 
-- Lease của A còn hiệu lực bao lâu?
-- B có được checkout đồng thời không?
-- Vault có hỗ trợ chuyển hoặc hủy checkout không?
-- Ai chịu trách nhiệm trả credential khi A không thể báo hoàn tất?
-- Hệ thống đích có tiếp tục chấp nhận credential đó sau khi thu hồi ở vault không?
+- How long is A's lease still valid?
+- Is B allowed concurrent checkout?
+- Does the vault support transferring or canceling a checkout?
+- Who is responsible for checking in the credential when A cannot report completion?
+- Does the target system still accept that credential after vault revocation?
 
-Thu hồi quyền lấy secret từ vault không nhất thiết làm credential đã được hệ thống đích chấp nhận mất hiệu lực. Tương tự, đổi password không bảo đảm ngắt một phiên đã xác thực.
+Revoking secret-read access in the vault does not necessarily invalidate a credential already accepted by the target system. Likewise, changing a password does not guarantee disconnecting an already-authenticated session.
 
-### 10.3. Rotate có chọn lọc
+### 10.3. Selective Rotation
 
-Không rotate hàng loạt mọi credential chỉ vì một proxy mất heartbeat. Nếu nhiều phiên hoặc dịch vụ đang dùng chung tài khoản, thao tác này có thể làm rộng sự cố.
+Do not bulk-rotate every credential simply because one proxy missed heartbeats. If multiple sessions or services share an account, such an action can widen the outage.
 
-Quyết định rotate dựa trên tình trạng lộ lọt, chính sách checkout, loại credential và ảnh hưởng đã biết. Có thể cần thu hồi token, certificate ngắn hạn hoặc khóa liên quan; mỗi loại có cơ chế hiệu lực riêng.
+Base rotation decisions on compromise status, checkout policies, credential type, and known impact. Revoking short-lived tokens, short-lived certificates, or associated keys may be required; each type has distinct validity mechanics.
 
-Nếu việc rotate được yêu cầu, theo dõi riêng trạng thái tại vault, trạng thái tại hệ thống đích và các phiên còn đang hoạt động.
+If rotation is required, track state in the vault, state on the target system, and still-active sessions separately.
 
-### 10.4. Phụ thuộc dùng chung vẫn có thể làm cả cụm dừng
+### 10.4. Shared Dependencies Can Still Halt the Whole Cluster
 
-Nhiều proxy không loại bỏ điểm lỗi chung tại:
+Multiple proxies do not eliminate common points of failure at:
 
-- Identity provider hoặc dịch vụ MFA.
-- Policy service và kho grant.
-- Vault hoặc dịch vụ cấp certificate.
-- DNS, cân bằng tải, mạng đến hệ thống đích.
-- Kho trạng thái dùng chung.
-- Kho bản ghi, khóa mã hóa hoặc dịch vụ quản lý khóa.
+- Identity providers or MFA services.
+- Policy service and grant store.
+- Vault or certificate issuance service.
+- DNS, load balancers, networks to target systems.
+- Shared state stores.
+- Recording stores, encryption keys, or key management services.
 
-Cần kiểm tra đường phụ thuộc thực tế. B không thể phục hồi truy cập nếu mọi kết nối mới vẫn phải qua một thành phần A duy nhất.
+Verify actual dependency paths. B cannot restore access if every new connection still has to pass through a single component A.
 
-## 11. Bảo toàn audit và recording
+## 11. Preserving Audit and Recording
 
-### 11.1. Mất phiên và mất bằng chứng là hai sự cố khác nhau
+### 11.1. Session Loss and Evidence Loss Are Separate Incidents
 
-Người dùng có thể mở lại phiên thành công nhưng phần cuối bản ghi của A chưa được lưu. Ngược lại, bản ghi có thể đầy đủ nhưng thao tác đang chạy vẫn chưa xác định kết quả.
+A user may reopen a session successfully while the tail of A's recording was never saved. Conversely, recordings may be intact while an in-flight operation still has an uncertain outcome.
 
-Báo cáo failover cần nói rõ cả hai. Không suy ra “recording complete” chỉ vì phiên mới có video.
+Failover reports must address both explicitly. Do not infer "recording complete" solely because the new session has video.
 
-### 11.2. Phân đoạn bản ghi có thể truy vết
+### 11.2. Traceable Recording Segmentation
 
-Nên có thông tin để liên kết các segment trước và sau failover:
+Include metadata linking segments before and after failover:
 
 ```yaml
 recording_segment:
@@ -410,195 +410,195 @@ recording_segment:
   recovery_reason: PROXY_UNAVAILABLE
 ```
 
-`previous_segment_id` thể hiện quan hệ, không khẳng định chuỗi trước đó đầy đủ. Nếu không biết chính xác đoạn mất, phải ghi trạng thái chưa xác định thay vì đặt thời lượng mất bằng không.
+`previous_segment_id` expresses a relationship; it does not assert the preceding chain is complete. If the exact lost interval is unknown, record an unknown state rather than setting lost duration to zero.
 
-Dữ liệu kiểm toán nên thể hiện:
+Audit data should capture:
 
-- Danh tính người dùng và tài khoản đích.
-- Yêu cầu, grant, phiên và từng connection liên quan.
-- Proxy phục vụ, phiên bản chính sách và sự kiện đổi chủ sở hữu.
-- Thời điểm phát hiện, fencing, reconnect và kết thúc.
-- Tình trạng lưu bản ghi, khoảng trống và hành động khắc phục.
-- Kết quả thu hồi, dừng phiên hoặc kiểm tra lệnh chưa xác định.
+- User identity and target account.
+- Request, grant, session, and every involved connection.
+- Serving proxy, policy version, and ownership-change events.
+- Timestamps for detection, fencing, reconnection, and completion.
+- Recording persistence status, gaps, and remediation actions.
+- Outcomes of revocation, session termination, or uncertain-command verification.
 
-### 11.3. Bộ đệm cục bộ
+### 11.3. Local Buffering
 
-Bộ đệm có thể giảm ảnh hưởng khi kho ghi phiên tạm thời không đến được. Nhưng phải định nghĩa:
+Buffering can reduce impact when the recording store is temporarily unreachable. Define:
 
-- Giới hạn dung lượng và khoảng thời gian được phép đệm.
-- Mã hóa và bảo vệ khóa.
-- Xác nhận segment đã được lưu bền vững.
-- Hành vi khi hết dung lượng hoặc mất node.
-- Thứ tự gửi lại, phát hiện trùng và kiểm tra toàn vẹn.
-- Quy trình thu hồi dữ liệu khi node quay lại.
+- Capacity limits and maximum permitted buffering duration.
+- Encryption and key protection.
+- Confirmation that segments are durably persisted.
+- Behavior when capacity runs out or a node fails.
+- Resend ordering, deduplication, and integrity verification.
+- Data recovery procedures when the node returns.
 
-Bản ghi chỉ nằm trong bộ nhớ không phải bằng chứng đã lưu bền vững. Bản ghi trên đĩa A cũng chưa chắc sẵn sàng nếu A mất hoàn toàn cùng ổ đĩa.
+Recordings held only in memory are not durably persisted evidence. Recordings on A's disk may also be unavailable if A is completely lost along with its disk.
 
-Với tài nguyên bắt buộc ghi liên tục, hết khả năng ghi hoặc đệm phải dẫn đến hành vi đã được phê duyệt, như không nhận phiên mới hoặc dừng phiên có kiểm soát. Không chuyển sang truy cập không ghi chỉ để giữ dịch vụ “available”.
+For resources requiring continuous recording, exhausting write or buffer capacity must lead to approved behavior, such as refusing new sessions or terminating sessions in a controlled manner. Do not fall back to unrecorded access just to keep the service "available."
 
-### 11.4. Thứ tự và sự kiện trùng
+### 11.4. Ordering and Duplicate Events
 
-Sau phục hồi, sự kiện của A có thể đến muộn hoặc bị gửi lại. Nên có event ID ổn định, ID nguồn và số thứ tự trong nguồn hoặc segment để nhận diện trùng.
+After recovery, events from A may arrive late or be retransmitted. Use stable event IDs, source IDs, and per-source or per-segment sequence numbers to detect duplicates.
 
-Không dùng timestamp đồng hồ tường làm bằng chứng duy nhất cho thứ tự tuyệt đối giữa các node. Đồng bộ thời gian giúp đối chiếu, nhưng vẫn cần định danh, quan hệ nhân quả và dấu mốc điều phối.
+Do not use wall-clock timestamps as sole proof of absolute ordering across nodes. Time synchronization aids correlation, yet identifiers, causal links, and coordination markers are still needed.
 
-Nếu có checksum hoặc chữ ký cho segment, cần kiểm tra chúng theo cơ chế lưu trữ tương ứng. Một checksum không tự chứng minh không có segment bị thiếu.
+If segments have checksums or signatures, verify them per the corresponding storage mechanism. A checksum alone does not prove no segment is missing.
 
-## 12. Retry và thao tác có kết quả chưa xác định
+## 12. Retries and Operations with Uncertain Outcomes
 
-Failover thường khiến client retry. Các yêu cầu điều khiển có thể thiết kế idempotent, nhưng lệnh bên trong phiên không vì thế mà idempotent.
+Failover frequently triggers client retries. Control requests can be designed to be idempotent, yet commands inside a session do not thereby become idempotent.
 
-Ví dụ, API tạo session có thể dùng `idempotency_key` để tránh tạo hai session khi phản hồi bị mất. Khóa đó phải gắn với người dùng, yêu cầu và nội dung phù hợp; cùng khóa nhưng nội dung khác phải bị xử lý rõ ràng.
+For example, a session-creation API may use an `idempotency_key` to avoid creating two sessions when a response is lost. That key must be bound to the user, request, and appropriate payload; the same key with a different payload must be handled explicitly.
 
-Ngược lại, các thao tác sau cần kiểm tra kết quả tại đích trước khi chạy lại:
+Conversely, operations like the following require verifying target state before re-running:
 
-- Thay đổi cấu hình mạng có thể làm mất đường quản trị.
-- Khởi động một đợt triển khai.
-- Tạo tài khoản hoặc cấp vai trò.
-- Thực hiện lệnh thay đổi dữ liệu.
-- Rotate credential của một dịch vụ.
+- Network configuration changes that could sever management access.
+- Triggering a deployment.
+- Creating accounts or assigning roles.
+- Executing data-mutating commands.
+- Rotating a service credential.
 
-Một quy trình xử lý kết quả chưa rõ gồm:
+A workflow for uncertain outcomes includes:
 
-1. Ghi nhận thao tác cuối cùng đã biết và mức chắc chắn của bằng chứng.
-2. Xác minh trạng thái qua hệ thống đích hoặc nguồn có thẩm quyền.
-3. Liên kết kết quả kiểm tra với phiên bị gián đoạn.
-4. Chỉ thực hiện lại khi đã biết việc lặp là an toàn hoặc được quy trình nghiệp vụ cho phép.
+1. Record the last known operation and level of evidence certainty.
+2. Verify state via the target system or authoritative source.
+3. Link verification results to the interrupted session.
+4. Re-execute only when repetition is known safe or permitted by business procedure.
 
-Không thể suy ra “exactly once” chỉ từ một cụm proxy HA. Bảo đảm đó, nếu cần, phải đến từ giao thức và cơ chế xử lý thao tác cụ thể.
+"Exactly once" cannot be inferred merely from an HA proxy cluster. That guarantee, if needed, must come from protocol and operation-specific handling.
 
-## 13. Drain và tái gia nhập cụm
+## 13. Draining and Rejoining the Cluster
 
-### 13.1. Drain cho bảo trì có kế hoạch
+### 13.1. Draining for Planned Maintenance
 
-Để nâng cấp hoặc bảo trì một proxy:
+To upgrade or maintain a proxy:
 
-1. Ngừng nhận phiên mới trên node.
-2. Giữ các phiên hiện có nếu node vẫn đáp ứng đầy đủ điều kiện kiểm soát.
-3. Theo dõi phiên còn lại, thời hạn drain và khả năng kết thúc an toàn.
-4. Flush bản ghi và xác minh dữ liệu đã được tiếp nhận.
-5. Thu hồi vai trò hoặc đưa node ra khỏi cụm theo cơ chế hỗ trợ.
-6. Thực hiện bảo trì và kiểm tra readiness trước khi nhận tải trở lại.
+1. Stop accepting new sessions on the node.
+2. Keep existing sessions if the node still satisfies all control conditions.
+3. Monitor remaining sessions, drain deadline, and safe termination capability.
+4. Flush recordings and verify data ingestion.
+5. Revoke role or remove node from cluster via supported mechanisms.
+6. Perform maintenance and verify readiness before accepting traffic again.
 
-Không cắt phiên đang chạy chỉ để làm deployment nhanh hơn nếu hợp đồng vận hành cho phép drain. Ngược lại, drain không phải lý do giữ một node đang mất khả năng kiểm soát phiên.
+Do not sever running sessions just to finish deployment faster if the operational contract permits draining. Conversely, draining is no excuse to keep a node that has lost session control capability.
 
-### 13.2. Node cũ quay lại
+### 13.2. Old Node Returns
 
-A trở lại sau khi B đã phục vụ không được tự nhận tiếp mọi quyền cũ.
+When A returns after B has taken over serving, A must not automatically reclaim all old privileges.
 
-Trước khi tái gia nhập, cần:
+Before rejoining:
 
-- Xác minh danh tính node, cấu hình và phiên bản phù hợp.
-- Đồng bộ trạng thái quyền sở hữu và thu hồi.
-- Không tái sử dụng lease hoặc token đã hết hiệu lực.
-- Gửi nốt bản ghi cũ theo quy trình có kiểm tra trùng và toàn vẹn.
-- Đối chiếu các phiên chưa có trạng thái kết thúc rõ.
-- Vượt kiểm tra sức khỏe và nhận vai trò mới qua bộ điều phối.
+- Verify node identity, configuration, and appropriate versions.
+- Synchronize ownership and revocation state.
+- Do not reuse expired leases or tokens.
+- Ship remaining old recordings via procedures with deduplication and integrity checks.
+- Reconcile sessions lacking clear termination status.
+- Pass health checks and receive a new role through the orchestrator.
 
-Không xóa bộ đệm cũ trước khi xác nhận đã thu hồi dữ liệu cần thiết. Việc dọn bản ghi phải theo chính sách lưu giữ, không là một bước “làm sạch node” tự phát.
+Do not wipe old buffers before confirming required data recovery. Recording cleanup must follow retention policy, not an ad-hoc "clean the node" step.
 
-### 13.3. Tránh failback dao động
+### 13.3. Avoiding Failback Oscillation
 
-Không nhất thiết chuyển tải ngay về A khi nó vừa lên. Có thể cần khoảng ổn định, kiểm tra phụ thuộc, giới hạn tốc độ nhận phiên và theo dõi lỗi.
+Traffic need not move back to A the instant it comes online. Stabilization periods, dependency checks, session admission rate limiting, and error monitoring may be needed.
 
-Failback là một thay đổi vận hành riêng. Đừng tạo thêm lần gián đoạn chỉ để trở lại phân bố tải ban đầu.
+Failback is a separate operational change. Do not cause another interruption merely to return to the initial load distribution.
 
-## 14. Đo phục hồi bằng các chỉ số đúng
+## 14. Measuring Recovery with the Right Metrics
 
-Tách các mốc:
+Separate the milestones:
 
-- `t0`: lỗi bắt đầu.
-- `t1`: hệ thống phát hiện lỗi.
-- `t2`: điểm vào ngừng gửi phiên mới đến node lỗi.
-- `t3`: các điều kiện kiểm soát cho phục hồi đã đạt.
-- `t4`: phiên mới hoặc kết nối lại đầu tiên thành công.
-- `t5`: audit và trạng thái phiên cũ đã được đối chiếu.
+- `t0`: failure begins.
+- `t1`: system detects failure.
+- `t2`: entry point stops routing new sessions to the failed node.
+- `t3`: recovery control conditions are satisfied.
+- `t4`: first new session or reconnection succeeds.
+- `t5`: audit and old session states are reconciled.
 
-Từ đó có thể đo thời gian phát hiện, thời gian loại backend và thời gian phục hồi truy cập. Thời gian đến `t5` thể hiện hoàn tất xử lý bằng chứng; nó có thể dài hơn thời gian người dùng vào lại được.
+From these, detection time, backend removal time, and access recovery time can be measured. Time to `t5` reflects completion of evidence processing; it may exceed the time until users can get back in.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ mở phiên mới thành công khi mất một node | Khả năng phục vụ sau lỗi |
-| Số phiên đang chạy bị gián đoạn | Ảnh hưởng thực tế đến người dùng |
-| Thời gian kết nối lại p95/p99 | Trải nghiệm phục hồi, kể cả đuôi chậm |
-| Số thao tác có kết quả chưa xác định | Khối lượng cần đối chiếu tại đích |
-| Số phiên thiếu hoặc mất recording | Mức bảo toàn bằng chứng |
-| Độ trễ thu hồi và số phiên chưa xác nhận kết thúc | Hiệu lực kiểm soát sau lỗi |
-| Tỷ lệ lỗi vault/policy khi reconnect đồng loạt | Áp lực lên phụ thuộc |
-| Số lần fencing thất bại hoặc chủ sở hữu xung đột | Rủi ro split-brain |
+| New-session success rate on single-node loss | Post-failure serving capability |
+| Number of running sessions interrupted | Actual user impact |
+| Reconnection time p95/p99 | Recovery experience, including slow tail |
+| Count of operations with uncertain outcomes | Target reconciliation workload |
+| Sessions with missing or lost recordings | Evidence preservation level |
+| Revocation lag and unconfirmed terminated sessions | Control effectiveness after failure |
+| Vault/policy error rate during reconnect spike | Pressure on dependencies |
+| Fencing failures or conflicting ownership count | Split-brain risk |
 
-RTO nên gắn với một hành vi cụ thể, chẳng hạn mở phiên mới vào nhóm máy chủ thử nghiệm. Không lấy RTO đó làm cam kết rằng mọi phiên đang chạy không bị mất.
+RTO should bind to a concrete behavior, such as opening a new session to a test server group. Do not treat that RTO as a promise that no running sessions are dropped.
 
-RPO cho recording là lượng bằng chứng có thể mất theo thiết kế và failure domain. Không suy ra RPO bằng không chỉ từ việc có kho lưu trữ tập trung; phần dữ liệu chưa được gửi hoặc xác nhận vẫn cần được tính.
+RPO for recordings is the amount of evidence that can be lost by design and fault domain. Do not infer zero RPO solely from having a central repository; unsent or unacknowledged buffered data must still be counted.
 
-## 15. Tình huống minh họa
+## 15. Illustrative Scenario
 
-Một đội vận hành có hai proxy A và B. Người quản trị đang qua A để thay đổi cấu hình một máy chủ thử nghiệm. Phiên bắt buộc ghi lệnh và quyền JIT còn hiệu lực đến 10:20.
+An operations team has two proxies A and B. An administrator is connected through A to modify configuration on a test server. The session requires command recording, and the JIT grant is valid until 10:20.
 
-Diễn biến quan sát được:
+Observed timeline:
 
-| Thời điểm | Sự kiện | Cách diễn giải |
+| Time | Event | Interpretation |
 |---|---|---|
-| 10:12:00 | Người dùng gửi lệnh thay đổi | Chưa thể kết luận kết quả chỉ từ phía client |
-| 10:12:02 | A mất kết nối với control plane, vẫn có thể đến máy đích | Có nguy cơ phân vùng mạng, không phải chắc chắn A đã tắt |
-| 10:12:08 | Điểm vào ngừng chọn A | Chỉ bảo đảm đường nhận phiên mới qua điểm vào đó |
-| 10:12:12 | Cơ chế cô lập A được xác minh | Đạt điều kiện phục hồi theo thiết kế của bài thử |
-| 10:12:17 | Người dùng kết nối B, quyền được kiểm tra lại | Tạo connection và segment mới |
-| 10:12:25 | Trạng thái cấu hình tại đích được xác minh | Có cơ sở quyết định không chạy lại lệnh |
-| 10:14:00 | Bản ghi cuối của A được đối chiếu | Nếu thiếu dữ liệu, báo khoảng trống thay vì ghép giả thành liên tục |
+| 10:12:00 | User sends change command | Outcome cannot be concluded from client side alone |
+| 10:12:02 | A loses connectivity to control plane, still reaches target | Network partition risk, not certainty that A stopped |
+| 10:12:08 | Entry point stops selecting A | Guarantees only new-session routing through that entry point |
+| 10:12:12 | A's isolation mechanism verified | Recovery condition met per test design |
+| 10:12:17 | User connects to B, permissions rechecked | New connection and new segment created |
+| 10:12:25 | Target configuration state verified | Basis for deciding not to re-run the command |
+| 10:14:00 | Tail of A's recording reconciled | If data is missing, report gap instead of fabricating continuity |
 
-Kết quả vận hành cần ghi:
+Operational outcomes to record:
 
-- Truy cập được khôi phục qua B.
-- Transport cũ không được tuyên bố đã chuyển nguyên vẹn.
-- Lệnh cuối đã được xác minh tại đích trước mọi hành động lặp.
-- Quyền của người dùng được kiểm tra lại và không mở rộng.
-- Tình trạng recording được báo độc lập với kết quả kết nối.
-- A chỉ tái gia nhập sau khi hoàn tất kiểm tra quyền sở hữu và dữ liệu tồn.
+- Access restored via B.
+- Old transport is not claimed to have migrated intact.
+- Final command verified on target before any repeated action.
+- User permissions re-evaluated and not expanded.
+- Recording status reported independently of connection outcome.
+- A rejoins only after ownership and backlog checks complete.
 
-Các mốc là ví dụ cho một lần thử, không phải thông số mặc định hay cam kết của hệ thống PAM.
+Timestamps are examples for one test, not default specifications or guarantees of a PAM system.
 
-## 16. Bài thực hành thiết kế và kiểm thử
+## 16. Design and Testing Lab
 
-Thực hiện trong môi trường thử nghiệm được giao quyền, với tài khoản và dữ liệu giả lập. Các bước dưới đây là kế hoạch kiểm thử; bài học không khẳng định đã thực hiện chúng.
+Execute in an authorized test environment using simulated accounts and data. The steps below form a test plan; the lesson does not claim they have already been executed.
 
-### 16.1. Chuẩn bị
+### 16.1. Preparation
 
-Tạo hai proxy thử nghiệm, một điểm vào, một tài nguyên SSH hoặc RDP và đường ghi audit. Cấu hình người dùng thử với quyền hạn chế, một grant có thời hạn và yêu cầu recording rõ ràng.
+Set up two test proxies, an entry point, an SSH or RDP target resource, and an audit recording path. Configure a test user with limited privileges, a time-bounded grant, and explicit recording requirements.
 
-Ghi lại hành vi dự kiến cho phiên mới, phiên đang chạy, việc thu hồi và mất ghi phiên. Chuẩn bị cách quan sát trạng thái tại máy đích mà không cần mở một đường quản trị vượt kiểm soát.
+Document expected behavior for new sessions, running sessions, revocation, and recording loss. Prepare a way to observe target-machine state without opening an uncontrolled administrative bypass.
 
-### 16.2. Ma trận thử nghiệm
+### 16.2. Test Matrix
 
-| Lỗi được tạo | Cần quan sát | Tiêu chí đạt |
+| Injected Fault | What to Observe | Pass Criteria |
 |---|---|---|
-| Dừng tiến trình proxy A | Phiên cũ, backend và khả năng mở phiên mới | B phục vụ đúng quyền; phiên cũ có trạng thái rõ |
-| A mất đường đến control plane nhưng còn đến đích | Lease, fencing và hoạt động tại đích | Không có quyền điều khiển đồng thời trái chính sách |
-| A mất đường đến kho bản ghi | Bộ đệm, cảnh báo và hành vi phiên | Không vượt giới hạn ghi/đệm được phê duyệt |
-| Vault không đáp ứng khi người dùng reconnect | Retry và admission | Không dùng credential ngoài chính sách hoặc lặp vô hạn |
-| Grant hết hạn trước lúc đến B | Quyết định cấp quyền | Không mở phiên mới bằng grant đã hết hạn |
-| Người dùng bị thu hồi khi A lỗi | Kết nối mới và phiên đích cũ | Chặn phục hồi và ghi đúng mức xác nhận kết thúc |
-| Tải reconnect tăng đột biến | Năng lực B và phụ thuộc | Giới hạn tải hoạt động, không bỏ kiểm soát bắt buộc |
-| A quay lại sau failover | Epoch, bản ghi tồn và readiness | Không nhận lại quyền cũ hoặc tạo audit trùng không kiểm soát |
+| Stop proxy A process | Old sessions, backend, new session opening | B serves with proper permissions; old sessions have clear status |
+| A loses path to control plane while reaching target | Lease, fencing, target activity | No out-of-policy dual control |
+| A loses path to recording store | Buffer, alerts, session behavior | Approved recording/buffering limits are not exceeded |
+| Vault unresponsive during user reconnect | Retries and admission | No out-of-policy credentials or infinite retry loops |
+| Grant expires before reaching B | Authorization decision | New session is not opened with expired grant |
+| User revoked while A is down | New connections and old target session | Recovery blocked and termination confirmation level accurately logged |
+| Reconnect surge load | B's capacity and dependencies | Load limiting works without bypassing mandatory controls |
+| A returns after failover | Epoch, remaining recordings, readiness | Does not reclaim old ownership or create uncontrolled duplicate audit |
 
-Với mỗi trường hợp, thu thập thời gian, ID liên quan, sự kiện điểm vào, quyết định policy, kết quả fencing, trạng thái hệ thống đích và tình trạng bản ghi.
+For each case, collect timestamps, relevant IDs, entry-point events, policy decisions, fencing outcomes, target system state, and recording status.
 
-### 16.3. Kiểm tra thao tác có kết quả chưa rõ
+### 16.3. Testing Operations with Uncertain Outcomes
 
-Chọn một thao tác giả lập có trạng thái quan sát được ở đích, chẳng hạn tạo một dấu mốc thử nghiệm có ID duy nhất. Tạo lỗi sau khi gửi thao tác nhưng trước khi phía người dùng nhận phản hồi.
+Choose a simulated operation with observable state on the target, such as creating a test marker with a unique ID. Inject failure after sending the operation but before the user side receives the response.
 
-Sau khi qua B:
+After switching through B:
 
-1. Xác minh dấu mốc tại đích.
-2. Ghi rõ thao tác đã thực hiện, chưa thực hiện hoặc vẫn chưa xác định.
-3. Không thực hiện lại chỉ vì client báo lỗi.
-4. Kiểm tra liên kết giữa kết quả xác minh và phiên trước failover.
+1. Verify the marker on the target.
+2. Record whether the operation executed, did not execute, or remains unknown.
+3. Do not re-execute merely because the client reported an error.
+4. Check linkage between the verification result and the pre-failover session.
 
-### 16.4. Bằng chứng nghiệm thu
+### 16.4. Acceptance Evidence
 
-Một báo cáo có ích cần có kết quả thực tế đối chiếu với hợp đồng phục hồi, không chỉ ảnh chụp “proxy B xanh”.
+A useful report requires actual results compared against the recovery contract, not just a screenshot of "proxy B green."
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 Test case: partition-control-plane
@@ -613,31 +613,31 @@ Recovery objective met: yes / no
 Outstanding actions: ...
 ```
 
-Chỉ điền kết quả sau khi có bằng chứng. Trạng thái `unknown` là thông tin cần xử lý, không phải lỗi báo cáo phải che đi.
+Fill in results only after gathering evidence. Status `unknown` is actionable information, not a report defect to hide.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Cho rằng load balancer chuyển được socket đang chạy | Cam kết sai về tính liên tục của phiên | Kiểm chứng theo giao thức và cơ chế sản phẩm |
-| Chỉ kiểm tra process hoặc cổng TCP | Node nhận tải nhưng không kiểm soát được phiên | Readiness theo quyền, recording và đường đến đích |
-| Dùng grant cũ để reconnect vô thời hạn | Quyền JIT bị kéo dài ngoài phê duyệt | Kiểm tra hạn, phạm vi và thu hồi tại thời điểm phục hồi |
-| Coi lease là fencing cho mọi hệ thống đích | Proxy cũ vẫn có thể điều khiển đích | Xác định điểm cưỡng chế thực tế và bằng chứng cô lập |
-| Tự động lặp mọi lệnh khi mất phản hồi | Thao tác đặc quyền bị thực hiện hai lần | Đối chiếu trạng thái đích và xử lý idempotency đúng lớp |
-| Chỉ dự phòng proxy, bỏ qua vault và kho audit | Lỗi phụ thuộc làm cả cụm mất dịch vụ | Kiểm tra failure domain và phụ thuộc chung |
-| Ghi “recording complete” khi chưa nhận segment cuối | Che mất khoảng trống bằng chứng | Theo dõi segment, xác nhận lưu và trạng thái incomplete |
-| Tự động failback ngay khi A khởi động | Dao động tải, thêm gián đoạn | Kiểm tra ổn định và tái gia nhập có điều phối |
-| Mở đường truy cập trực tiếp để chữa lỗi PAM | Mất least privilege và giám sát | Dùng quy trình khẩn cấp được cấp quyền, có ghi nhận và hậu kiểm |
+| Assuming a load balancer moves active sockets | False promise about session continuity | Verify by protocol and product mechanism |
+| Checking only process or TCP port | Node takes traffic without being able to control sessions | Base readiness on permissions, recording, and target path |
+| Using old grants to reconnect indefinitely | JIT privileges extended beyond approval | Check expiration, scope, and revocation at recovery time |
+| Treating lease as fencing for all targets | Old proxy can still control target | Identify actual enforcement point and isolation evidence |
+| Auto-repeating all commands on lost response | Privileged operations executed twice | Reconcile target state and handle idempotency at the right layer |
+| Making only proxies redundant, ignoring vault and audit | Shared dependency outage takes down entire cluster | Inspect fault domains and shared dependencies |
+| Marking "recording complete" before receiving tail segment | Hides evidence gaps | Track segments, storage acks, and incomplete status |
+| Auto-failback as soon as A boots | Load oscillation, extra disruption | Verify stability and coordinate re-entry |
+| Opening direct access bypasses to fix PAM outages | Loss of least privilege and monitoring | Use authorized emergency procedures with logging and post-review |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao hai proxy active–active chưa chứng minh một phiên SSH đang chạy có thể chuyển nguyên vẹn?
-2. Nếu A mất control plane nhưng vẫn đến được máy đích, bước nào ngăn A tiếp tục hành động sau khi B nhận vai trò?
-3. Người dùng reconnect sau khi grant JIT hết hạn cần được xử lý theo điều kiện nào?
-4. Khi client không nhận được phản hồi của lệnh thay đổi, phải thu thập bằng chứng gì trước khi chạy lại?
-5. Một segment bản ghi trên đĩa A nhưng chưa đến kho tập trung được tính thế nào trong RPO?
-6. Làm sao phân biệt đã chặn phiên mới với đã kết thúc phiên đích?
-7. Tại sao readiness của một proxy cần xét recording và policy, thay vì chỉ kiểm tra cổng?
-8. Khi A quay lại, điều gì chứng minh nó không dùng lại quyền sở hữu cũ?
+1. Why do two active–active proxies not prove a running SSH session can migrate intact?
+2. If A loses the control plane while still reaching the target machine, what step stops A from continuing actions after B assumes the role?
+3. Under what conditions must a user reconnecting after JIT grant expiration be handled?
+4. When a client receives no response for a mutating command, what evidence must be gathered before re-running it?
+5. How is a recording segment on A's disk that has not reached the central store counted in RPO?
+6. How do you distinguish "new sessions blocked" from "target session terminated"?
+7. Why must a proxy's readiness evaluate recording and policy rather than checking only the port?
+8. When A returns, what proves it does not reuse stale ownership?
 
-Session proxy failover đạt yêu cầu khi khả năng truy cập được phục hồi theo hợp đồng đã định nghĩa, quyền đặc quyền vẫn được kiểm soát và trạng thái bằng chứng được báo trung thực. Việc mở lại một kết nối chỉ là một phần của kết quả đó.
+Session proxy failover meets requirements when access is restored per the defined contract, privileged permissions remain controlled, and evidence status is reported honestly. Reopening a connection is only one part of that outcome.

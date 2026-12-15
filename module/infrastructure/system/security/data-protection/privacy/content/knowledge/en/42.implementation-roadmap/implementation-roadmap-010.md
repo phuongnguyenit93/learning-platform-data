@@ -1,197 +1,197 @@
-# Bài tập tổng hợp Data Protection Privacy
+# Data Protection Privacy Capstone Exercise
 
-Bài tập này yêu cầu thiết kế và chứng minh một phương án bảo vệ quyền riêng tư cho một luồng xử lý dữ liệu hoàn chỉnh. Người học cần nối mục đích nghiệp vụ với dữ liệu được thu, cách sử dụng, thông báo, quyền truy cập, chia sẻ, lưu giữ, xóa và quyền của cá nhân.
+This exercise requires designing and demonstrating a privacy protection solution for an end-to-end data processing flow. Learners must connect business purposes with collected data, usage, notices, access controls, sharing, retention, deletion, and individual rights.
 
-Sản phẩm cuối cùng không phải một danh sách công cụ bảo mật. Đó là một hồ sơ quyết định có thể được người làm sản phẩm, kỹ thuật và vận hành cùng sử dụng để triển khai, kiểm tra và theo dõi rủi ro còn lại.
+The final deliverable is not a list of security tools. It is a decision record usable by product, engineering, and operations teams together to implement, test, and monitor residual risk.
 
-Toàn bộ tổ chức, tài khoản và dữ liệu trong đề là giả lập. Không đưa dữ liệu cá nhân thật vào bản nộp, môi trường thực hành hoặc công cụ kiểm thử. Các thời hạn vận hành do người học đề xuất là lựa chọn thiết kế cho tình huống, không phải thời hạn pháp lý chung.
+All organizations, accounts, and data in this prompt are synthetic. Never put real personal data into submissions, practice environments, or test tools. Operational timelines proposed by learners are design choices for the scenario, not universal legal deadlines.
 
-## 1. Mục tiêu và cách thực hiện
+## 1. Objectives and Execution Format
 
-Sau bài tập, người học cần chứng minh được khả năng:
+Upon completion, learners must demonstrate the ability to:
 
-- Phân biệt mục đích chính với mục đích bổ sung và xác định dữ liệu tối thiểu cho từng mục đích.
-- Tìm rủi ro đối với cá nhân, kể cả khi không có truy cập trái phép.
-- Áp dụng Privacy by Design vào API, báo cáo, sự kiện và tác vụ nền.
-- Thiết kế thông báo, lựa chọn và việc thực hiện quyền gắn với xử lý thực tế.
-- Đề xuất và kiểm chứng cơ chế lưu giữ, xóa và quản lý bản sao.
-- Sàng lọc nhu cầu đánh giá tác động quyền riêng tư, ghi nhận quyết định và rủi ro còn lại.
+- Distinguish primary purposes from secondary purposes and define minimal data for each.
+- Identify risks to individuals, even without unauthorized access.
+- Apply Privacy by Design to APIs, reports, events, and background jobs.
+- Design notices, choices, and rights fulfillment tied to actual processing.
+- Propose and verify retention, deletion, and copy-management mechanisms.
+- Screen for privacy impact assessment needs, record decisions, and track residual risk.
 
-Có thể thực hiện cá nhân hoặc theo nhóm. Nếu làm theo nhóm, nên phân vai sản phẩm, kỹ thuật, vận hành và người phản biện để kiểm tra các giả định từ nhiều góc nhìn. Đây là một hình thức tổ chức bài tập; một người vẫn có thể lần lượt đóng các vai.
+This can be done individually or in groups. If working in groups, assign product, engineering, operations, and challenger roles to test assumptions from multiple perspectives. That is one exercise format; a single learner can still step through each role sequentially.
 
-Không cần xây dựng một ứng dụng hoàn chỉnh. Bản thiết kế, mô hình dữ liệu tối thiểu và các phép kiểm chứng có thể được thể hiện bằng tài liệu, sơ đồ, mã giả hoặc một chương trình nhỏ. Nếu triển khai mã, cần làm rõ phần nào chạy được và phần nào mới là đề xuất.
+Building a full application is not required. Designs, minimal data models, and verification tests may be presented via documentation, diagrams, pseudocode, or a small program. If writing code, clearly distinguish what is runnable from what is proposed design.
 
-## 2. Bối cảnh: nền tảng học tập LearnBridge
+## 2. Context: LearnBridge Learning Platform
 
-LearnBridge là một nền tảng giả lập cung cấp khóa học cho người dùng thuộc các tổ chức đối tác. Hai tổ chức trong bài tập là `ORG-A` và `ORG-B`. Mỗi người học thuộc một tổ chức trong phạm vi tình huống này.
+LearnBridge is a simulated platform providing courses to users belonging to partner organizations. The two organizations in this exercise are `ORG-A` and `ORG-B`. Each learner belongs to one organization within this scenario.
 
-Các chức năng đang có:
+Existing features:
 
-1. Người học đăng nhập, tham gia khóa học và xem tiến độ của mình.
-2. Nền tảng gửi thông báo cần thiết để vận hành khóa học qua một nhà cung cấp gửi thư.
-3. Nhân viên hỗ trợ xử lý yêu cầu khi người học gặp lỗi.
-4. Hệ thống ghi sự kiện sử dụng để vận hành và phân tích mức sử dụng dịch vụ.
+1. Learners log in, take courses, and view their own progress.
+2. The platform sends notifications necessary for course operations through an email delivery provider.
+3. Support staff handle tickets when learners encounter errors.
+4. The system records usage events for operations and service-usage analytics.
 
-Sản phẩm sắp bổ sung:
+Upcoming additions:
 
-- Báo cáo tiến độ hằng tuần cho người phụ trách đào tạo của mỗi đối tác.
-- Gợi ý khóa học bổ sung dựa trên hành vi học.
-- Chức năng tiếp nhận và theo dõi yêu cầu xem, sửa hoặc xóa dữ liệu của cá nhân.
+- Weekly progress reports for each partner's training coordinator.
+- Supplemental course recommendations based on learning behavior.
+- Intake and tracking for individual requests to access, rectify, or delete data.
 
-Trong bản thiết kế ban đầu, nhóm sản phẩm dự định dùng cùng một bản ghi hồ sơ đầy đủ cho tất cả các chức năng. Báo cáo đối tác sẽ được gửi dưới dạng tệp, còn sự kiện học tập được sao chép vào kho phân tích. Chưa có danh mục thời hạn lưu thống nhất.
+In the initial design, the product team plans to reuse the same full profile record across all functions. Partner reports will be emailed as files, and learning events copied into an analytics warehouse. There is no unified retention schedule yet.
 
-### 2.1. Các điều kiện nghiệp vụ đã biết
+### 2.1. Known Business Conditions
 
-| Điều kiện | Nội dung |
+| Condition | Content |
 | --- | --- |
-| Mục đích xem tiến độ | Người học cần biết mình đã hoàn thành phần nào để tiếp tục học |
-| Mục đích báo cáo chương trình | Đối tác cần biết mức sử dụng và tỷ lệ hoàn thành chương trình đã tài trợ |
-| Hỗ trợ cá nhân | Có thể cần xem dữ liệu cụ thể khi có yêu cầu hỗ trợ được xác minh |
-| Thông báo vận hành | Gửi nội dung liên quan trực tiếp đến việc sử dụng khóa học |
-| Gợi ý bổ sung | Là tính năng riêng; cần đánh giá dữ liệu, điều kiện xử lý và lựa chọn thích hợp |
-| Phân quyền | Người phụ trách `ORG-A` không được xem dữ liệu của `ORG-B` |
-| Quyền của cá nhân | Phải có cách tiếp nhận, xác minh phù hợp và điều phối yêu cầu đến nơi liên quan |
-| Phụ thuộc bên ngoài | Có nhà cung cấp gửi thư và hệ thống nhận báo cáo của đối tác |
+| Viewing progress purpose | Learners need to see what they completed to continue studying |
+| Program reporting purpose | Partners need usage levels and completion rates for sponsored programs |
+| Individual support | May need to view specific data upon a verified support request |
+| Operational notifications | Send content directly tied to course usage |
+| Supplemental recommendations | Separate feature; requires assessing data, processing conditions, and suitable choices |
+| Authorization | `ORG-A` coordinators must not view `ORG-B` data |
+| Individual rights | Must have appropriate intake, verification, and routing to relevant stores |
+| External dependencies | Email delivery provider and partner systems receiving reports |
 
-Đề chưa xác định luật, khu vực hoạt động hoặc vai trò pháp lý cuối cùng của các bên. Người học phải ghi các thông tin cần làm rõ và người cần quyết định, thay vì tự khẳng định một cơ sở xử lý hoặc vai trò áp dụng cho mọi luồng. Những điểm chưa rõ không ngăn việc thiết kế các biện pháp giảm dữ liệu và giới hạn truy cập ngay từ đầu.
+The prompt does not lock down jurisdiction, operating region, or final legal roles of the parties. Learners must document information needing clarification and who must decide, rather than asserting a single processing basis or role for all flows. Unresolved questions do not prevent designing data minimization and access boundaries upfront.
 
-### 2.2. Danh mục dữ liệu ban đầu
+### 2.2. Initial Data Catalog
 
-| Nhóm dữ liệu | Trường dự kiến | Vấn đề cần xem xét |
+| Data group | Planned fields | Questions to examine |
 | --- | --- | --- |
-| Tài khoản | `learnerId`, `organizationId`, tên hiển thị, địa chỉ liên hệ | Trường nào cần cho đăng nhập, hiển thị và gửi thông báo? |
-| Tiến độ | `courseId`, trạng thái hoàn thành, điểm kiểm tra, thời điểm cập nhật | Ai cần xem từng trường và mức chi tiết nào? |
-| Hành vi | Thời điểm mở bài, thời lượng, thiết bị, địa chỉ mạng | Có cần thu toàn bộ cho từng mục đích không? |
-| Hỗ trợ | Nội dung yêu cầu và ghi chú của nhân viên | Người dùng có thể tự đưa thêm dữ liệu ngoài dự kiến không? |
-| Lựa chọn | Trạng thái của từng lựa chọn, phiên bản thông tin liên quan, thời điểm thay đổi | Có đủ để áp dụng và giải thích lựa chọn không? |
-| Báo cáo | Bản xuất theo kỳ, người tạo, người nhận | Có thể tổng hợp hoặc loại bớt định danh không? |
-| Vận hành | Log, trace, hàng đợi lỗi, bản sao lưu | Các bản sao này có mục đích và thời hạn riêng không? |
+| Account | `learnerId`, `organizationId`, display name, contact address | Which fields are needed for login, display, and notifications? |
+| Progress | `courseId`, completion status, quiz score, updated timestamp | Who needs to see each field and at what granularity? |
+| Behavior | Lesson open timestamp, duration, device, network address | Is full collection needed for every purpose? |
+| Support | Request content and staff notes | Could users input unexpected extra data? |
+| Choices | State per choice, related notice version, change timestamp | Enough to enforce and explain choices? |
+| Reports | Periodic exports, creator, recipients | Can data be aggregated or stripped of identifiers? |
+| Operations | Logs, traces, error queues, backups | Do these copies have their own purposes and retention limits? |
 
-Mã tài khoản hoặc tổ chức không tự làm dữ liệu trở thành ẩn danh. Trong hệ thống thực tế, nếu có thể liên kết chúng với cá nhân thì cần tiếp tục quản lý rủi ro liên quan.
+Account or organization IDs do not automatically anonymize data. In real systems, if they can link to an individual, related risks must continue to be managed.
 
-## 3. Những điểm yếu được cài vào đề
+## 3. Planted Weaknesses in the Scenario
 
-Nhóm phát triển cung cấp mô tả hiện trạng sau. Đây là các giả thiết của bài tập, không phải hướng dẫn triển khai:
+Engineering provided the following current-state description. These are exercise assumptions, not implementation guidance:
 
 ```text
 GET /learners/{learnerId}/progress
-    trả về toàn bộ hồ sơ cộng với tiến độ;
-    chỉ kiểm tra người gọi đã đăng nhập.
+    returns the full profile plus progress;
+    only checks whether the caller is logged in.
 
 POST /reports/weekly
-    tạo tệp chứa tên, liên hệ, điểm và lịch sử từng lần mở bài;
-    gửi tệp theo danh sách người nhận cấu hình trong tác vụ.
+    generates a file with name, contact info, scores, and timestamped lesson opens;
+    emails the file to a recipient list configured in the job.
 
-Sự kiện LearningActivity
-    sao chép toàn bộ hồ sơ người học vào payload;
-    nhiều consumer có thể đọc cùng topic.
+LearningActivity event
+    copies the entire learner profile into the payload;
+    multiple consumers can read the same topic.
 
-Log hỗ trợ
-    ghi toàn bộ request và response để dễ tìm lỗi.
+Support logs
+    log entire requests and responses for easier debugging.
 
-Xóa tài khoản
-    đặt accounts.deleted = true;
-    chưa có bước xử lý kho phân tích, cache hoặc bản xuất.
+Account deletion
+    sets accounts.deleted = true;
+    no steps yet for analytics warehouse, caches, or exports.
 
-Khôi phục
-    bản sao lưu có thể đưa dữ liệu cũ trở lại;
-    chưa có bước đối chiếu với các quyết định sửa hoặc xóa.
+Restore
+    backups can bring old data back;
+    no reconciliation step yet for rectification or deletion decisions.
 ```
 
-Không mặc định rằng mọi điểm yếu có cùng mức rủi ro. Người học cần phân tích ai có thể bị ảnh hưởng, dữ liệu nào và hậu quả nào có thể xảy ra. Một điểm kỹ thuật nhỏ có thể gây hậu quả lớn nếu nó mở toàn bộ hồ sơ cho người ngoài phạm vi.
+Do not assume every weakness carries the same risk level. Learners must analyze who could be affected, what data is involved, and what harm might occur. A small technical flaw can have major consequences if it opens an entire profile to unauthorized viewers.
 
-## 4. Bộ dữ liệu giả lập tối thiểu
+## 4. Minimum Synthetic Dataset
 
-Tạo bộ dữ liệu có ít nhất các chủ thể sau. Các mã chỉ dùng để thực hành, không gắn với người thật.
+Create a dataset with at least the following subjects. IDs are for practice only and do not correspond to real people.
 
-| Mã | Tổ chức | Vai trò trong phép thử |
+| ID | Organization | Role in tests |
 | --- | --- | --- |
-| `U-101` | `ORG-A` | Người học có dữ liệu tiến độ và một yêu cầu hỗ trợ |
-| `U-102` | `ORG-A` | Người học đã tắt tính năng gợi ý bổ sung |
-| `U-201` | `ORG-B` | Người học dùng để kiểm tra truy cập chéo tổ chức |
-| `M-A` | `ORG-A` | Người phụ trách đào tạo của đối tác A |
-| `M-B` | `ORG-B` | Người phụ trách đào tạo của đối tác B |
-| `S-01` | Nội bộ | Nhân viên hỗ trợ có phạm vi nhiệm vụ được giới hạn |
+| `U-101` | `ORG-A` | Learner with progress data and one support ticket |
+| `U-102` | `ORG-A` | Learner who turned off supplemental recommendations |
+| `U-201` | `ORG-B` | Learner used to test cross-organization access |
+| `M-A` | `ORG-A` | Training coordinator for partner A |
+| `M-B` | `ORG-B` | Training coordinator for partner B |
+| `S-01` | Internal | Support staff with restricted task scope |
 
-Bổ sung các tình huống dữ liệu:
+Add data scenarios:
 
-- Một nhóm báo cáo chỉ có một người hoàn thành trong kỳ.
-- Một bản ghi đã hết thời hạn lưu do người học đề xuất.
-- Một yêu cầu xóa đã hoàn tất ở cơ sở dữ liệu chính nhưng chưa xử lý ở kho tìm kiếm hoặc phân tích.
-- Một tác vụ gợi ý được đưa vào hàng đợi trước khi `U-102` thay đổi lựa chọn.
-- Một bản sao lưu tạo trước yêu cầu xóa của `U-101`.
-- Một bản ghi log lỗi chứa payload giả lập quá rộng.
+- One report group with only a single completer in the period.
+- One record past the learner-proposed retention period.
+- One deletion request completed in the primary database but not yet handled in search or analytics.
+- One recommendation job queued before `U-102` changed their choice.
+- One backup created prior to `U-101`'s deletion request.
+- One error log entry containing an overly broad synthetic payload.
 
-Nếu dùng tên hoặc địa chỉ liên hệ giả, đánh dấu rõ đó là dữ liệu tổng hợp. Không cần tạo số điện thoại, giấy tờ hoặc thông tin nhạy cảm giống dữ liệu thật để làm bài. Chỉ tạo các trường phục vụ phép thử.
+If using fake names or contacts, mark them clearly as synthetic data. Do not invent realistic phone numbers, IDs, or sensitive info to complete the exercise. Create only fields needed for tests.
 
-## 5. Nhiệm vụ A — Chốt mục đích và giảm dữ liệu
+## 5. Task A — Lock Purposes and Minimize Data
 
-Lập một bảng cho từng hoạt động, tối thiểu gồm: xem tiến độ cá nhân, báo cáo chương trình, hỗ trợ, thông báo vận hành, gợi ý bổ sung và giám sát kỹ thuật.
+Build a table per activity, at minimum covering: viewing personal progress, program reporting, support, operational notifications, supplemental recommendations, and technical monitoring.
 
-| Hoạt động | Kết quả cần đạt | Dữ liệu tối thiểu | Không cần thu hoặc chia sẻ | Người nhận |
+| Activity | Target outcome | Minimal data | Do not collect or share | Recipients |
 | --- | --- | --- | --- | --- |
-| Xem tiến độ cá nhân | Người học tiếp tục đúng phần đang học | Điền theo phân tích | Điền theo phân tích | Người học có quyền |
-| Báo cáo chương trình | Đánh giá mức sử dụng chương trình | Điền theo phân tích | Điền theo phân tích | Người phụ trách đúng đối tác |
-| Hỗ trợ | Giải quyết một vấn đề xác định | Điền theo phân tích | Điền theo phân tích | Nhân viên theo nhiệm vụ |
+| View personal progress | Learner resumes right section | Fill per analysis | Fill per analysis | Authorized learner |
+| Program reporting | Assess program usage | Fill per analysis | Fill per analysis | Correct partner coordinator |
+| Support | Resolve a specific issue | Fill per analysis | Fill per analysis | Task-assigned staff |
 
-Cần trả lời thêm:
+Also answer:
 
-1. Mục đích nào có thể đạt được bằng dữ liệu tổng hợp hoặc ít chi tiết hơn?
-2. Trường nào đang được dùng vì tiện triển khai chứ chưa có nhu cầu rõ?
-3. Dữ liệu nào phát sinh hoặc suy luận dù không được người dùng trực tiếp nhập?
-4. Nếu đổi mục đích sử dụng, cần điểm xem xét và quyết định nào trước khi mở luồng mới?
-5. Thông tin nào còn thiếu để xác định điều kiện xử lý và trách nhiệm giữa các bên?
+1. Which purposes can be met with aggregated or less granular data?
+2. Which fields are used out of implementation convenience without a clear need?
+3. Which data is generated or inferred without direct user input?
+4. If usage purpose changes, what review point and decisions are needed before opening a new flow?
+5. What information is missing to determine processing conditions and cross-party responsibilities?
 
-**Đầu ra A:** bảng mục đích – dữ liệu và nhật ký giả định. Mỗi giả định phải có lý do, tác động nếu sai và người hoặc nguồn cần xác minh. Không tự dùng một lựa chọn đồng ý chung cho mọi hoạt động để đóng toàn bộ câu hỏi về điều kiện xử lý.
+**Deliverable A:** purpose–data table and assumption log. Each assumption needs a rationale, impact if wrong, and person or source to verify. Do not use one blanket consent option across all activities to close all questions about processing conditions.
 
-## 6. Nhiệm vụ B — Vẽ luồng và kiểm kê bản sao
+## 6. Task B — Map Flows and Inventory Copies
 
-Vẽ một sơ đồ từ người học đến các nơi lưu hoặc nhận dữ liệu. Sơ đồ phải thể hiện:
+Draw a diagram from learners to data stores and recipients. The diagram must show:
 
-- Ứng dụng chính, cơ sở dữ liệu và cache.
-- Hàng đợi hoặc cơ chế sự kiện.
-- Kho phân tích, báo cáo và tệp tạm.
-- Log, hệ thống theo dõi lỗi và công cụ hỗ trợ.
-- Nhà cung cấp gửi thư và đối tác nhận báo cáo.
-- Bản sao lưu và đường khôi phục.
+- Primary application, database, and caches.
+- Queues or event mechanisms.
+- Analytics warehouse, reports, and temporary files.
+- Logs, error-tracking systems, and support tools.
+- Email delivery provider and report-receiving partners.
+- Backups and restore paths.
 
-Với mỗi mũi tên, ghi dữ liệu hoặc nhóm trường, mục đích và bên chịu trách nhiệm vận hành. Với mỗi nơi lưu, ghi định danh dùng để tìm dữ liệu của một người và cơ chế cập nhật hoặc xóa liên quan.
+On each arrow, label data or field groups, purpose, and operationally accountable party. For each store, record the identifier used to locate an individual's data and related update/deletion mechanisms.
 
-Nếu không biết dữ liệu có được sao chép tiếp ở phía người nhận hay không, phải ghi đó là điểm cần làm rõ. Không để sơ đồ kết thúc ở chữ “bên thứ ba” mà không có mô tả trách nhiệm.
+If unsure whether data is copied onward by a recipient, flag it as an open clarification item. Never end a diagram at the label "third party" without describing responsibilities.
 
-**Đầu ra B:** sơ đồ và danh mục nơi lưu. Người khác phải có thể dùng chúng để đi theo một yêu cầu sửa hoặc xóa mà không phải đoán các hệ thống phụ.
+**Deliverable B:** diagram and store catalog. Others must be able to follow a rectification or deletion request through them without guessing auxiliary systems.
 
-## 7. Nhiệm vụ C — Đánh giá rủi ro và chọn biện pháp
+## 7. Task C — Assess Risks and Choose Mitigations
 
-Viết ít nhất sáu kịch bản rủi ro. Tối thiểu hai kịch bản phải không bắt nguồn từ truy cập trái phép, chẳng hạn dùng đúng quyền nhưng chia sẻ quá chi tiết hoặc giữ dữ liệu quá lâu.
+Write at least six risk scenarios. At least two must not stem from unauthorized access—such as authorized sharing that is overly granular or over-retaining data.
 
-Mẫu diễn đạt:
+Phrasing pattern:
 
-> Do **nguyên nhân**, trong **luồng xử lý**, **sự kiện** có thể xảy ra với **nhóm người**, dẫn đến **tổn hại cụ thể**.
+> Due to **cause**, during **processing flow**, **event** may occur to **affected group**, leading to **specific harm**.
 
-Sử dụng cấu trúc:
+Use this structure:
 
-| Mã | Kịch bản tổn hại | Hậu quả | Khả năng | Biện pháp hiện có | Độ tin cậy |
+| ID | Harm scenario | Consequence | Likelihood | Existing measures | Confidence |
 | --- | --- | --- | --- | --- | --- |
-| R-01 | Điền theo phân tích | Nêu mức và lý do | Nêu mức và lý do | Chỉ ghi biện pháp có thật trong đề hoặc đã đề xuất rõ | Nêu phần còn thiếu bằng chứng |
+| R-01 | Fill per analysis | State level and rationale | State level and rationale | List only measures actually in prompt or clearly proposed | State missing evidence |
 
-Phải giải thích thang đánh giá mà mình dùng. Không cần một công thức số học nếu chưa có cơ sở; quan trọng là đánh giá nhất quán và không bỏ qua hậu quả nghiêm trọng chỉ vì tần suất chưa rõ.
+Explain the rating scale you use. A numeric formula without justification is unnecessary; consistency matters, as does not ignoring severe consequences simply because frequency is unclear.
 
-Với mỗi rủi ro, chọn hướng xử lý: bỏ hoặc thu hẹp hoạt động, giảm rủi ro bằng thay đổi thiết kế, làm rõ trách nhiệm với bên liên quan, hoặc đưa phần còn lại đến người có thẩm quyền quyết định. Mỗi rủi ro cần ít nhất một biện pháp tác động vào nguyên nhân.
+For each risk, choose a treatment path: drop or narrow the activity, reduce risk via design changes, clarify responsibilities with stakeholders, or escalate remaining risk to an authorized decision-maker. Every risk needs at least one measure acting on its root cause.
 
-**Đầu ra C:** sổ rủi ro và kế hoạch xử lý có người phụ trách, thứ tự ưu tiên, tiêu chí nghiệm thu và rủi ro còn lại dự kiến. Phân biệt rõ mức hiện tại với mức dự kiến sau biện pháp; chưa kiểm chứng thì chưa khẳng định đã giảm.
+**Deliverable C:** risk register and treatment plan with owners, priorities, acceptance criteria, and expected residual risk. Clearly distinguish current levels from projected post-mitigation levels; unverified measures do not prove reduction yet.
 
-## 8. Nhiệm vụ D — Thiết kế lại hợp đồng dữ liệu và truy cập
+## 8. Task D — Redesign Data Contracts and Access Control
 
-Đề xuất đầu vào, đầu ra và kiểm tra quyền cho ba luồng:
+Propose inputs, outputs, and authorization checks for three flows:
 
-1. Người học đọc tiến độ của chính mình.
-2. Người phụ trách xem báo cáo của đúng tổ chức.
-3. Nhân viên hỗ trợ xem dữ liệu cần thiết cho một yêu cầu cụ thể.
+1. Learner reading their own progress.
+2. Coordinator viewing reports for the right organization.
+3. Support staff viewing data required for a specific ticket.
 
-Không chỉ mô tả tên vai trò. Hãy chỉ ra cách liên kết người gọi với đối tượng dữ liệu, phạm vi tổ chức và thao tác được phép. Các luồng chạy nền hoặc xuất tệp cũng cần chính sách tương ứng.
+Do not merely name roles. Show how callers link to target objects, organization scope, and allowed operations. Background jobs or file exports also need matching policies.
 
-Một cấu trúc đầu ra minh họa cho màn hình tiến độ:
+Illustrative output structure for the progress screen:
 
 ```json
 {
@@ -201,183 +201,183 @@ Một cấu trúc đầu ra minh họa cho màn hình tiến độ:
 }
 ```
 
-Đây là ví dụ về giới hạn đầu ra, không phải hợp đồng bắt buộc cho mọi hệ thống. Nếu màn hình cần thêm trường, hãy giải thích mục đích. Không đưa hồ sơ đầy đủ vào response chỉ vì đối tượng lưu trữ đã có sẵn.
+This illustrates output minimization, not a mandatory schema for all systems. If the screen needs more fields, justify the purpose. Do not dump the full profile into responses simply because the stored object has it.
 
-Đối với báo cáo đối tác, phải quyết định:
+For partner reports, decide:
 
-- Khi nào chỉ cần số liệu tổng hợp và khi nào thực sự cần mức cá nhân.
-- Nhóm nhỏ, bộ lọc và so sánh giữa các kỳ có thể làm lộ cá nhân như thế nào.
-- Ai được tạo, tải và chuyển tiếp kết quả; có giới hạn thời gian nào.
-- Dữ liệu đã xuất trước đó được quản lý ra sao.
+- When aggregate metrics suffice versus when individual-level detail is truly needed.
+- How small groups, filters, and period-over-period comparisons can expose individuals.
+- Who can generate, download, and forward outputs, and what time limits apply.
+- How previously exported data is governed.
 
-Đối với sự kiện, đề xuất payload riêng cho từng mục đích hoặc một cách giới hạn phù hợp. Tránh sao chép nguyên entity người học sang mọi consumer.
+For events, propose purpose-specific payloads or an appropriate minimization approach. Avoid copying the entire learner entity to every consumer.
 
-**Đầu ra D:** hợp đồng dữ liệu, ma trận quyền và mã giả cho một luồng kiểm tra quyền. Phải có ít nhất một ca bị từ chối ở cùng vai trò nhưng khác phạm vi dữ liệu.
+**Deliverable D:** data contracts, permission matrix, and pseudocode for one authorization check flow. Include at least one denied case with the same role but different data scope.
 
-## 9. Nhiệm vụ E — Thông báo, lựa chọn và quyền của cá nhân
+## 9. Task E — Notices, Choices, and Individual Rights
 
-Soạn một thông báo ngắn cho người học về báo cáo đối tác. Thông báo cần phản ánh thiết kế thực tế: dữ liệu nào, dùng để làm gì, ai nhận, cách tìm thông tin lưu giữ và kênh gửi yêu cầu hoặc thắc mắc. Không hứa “không chia sẻ dữ liệu” nếu vẫn có nhà cung cấp hoặc đối tác nhận thông tin.
+Draft a short notice to learners about partner reporting. The notice must reflect actual design: what data, for what purpose, who receives it, how to find retention info, and channels for requests or questions. Never promise "we do not share data" if vendors or partners still receive information.
 
-Thiết kế riêng việc quản lý lựa chọn cho tính năng gợi ý bổ sung nếu phương án của người học sử dụng lựa chọn đó. Cần thể hiện:
+Separately design choice management for supplemental recommendations if your solution uses choice for it. Must show:
 
-- Nội dung và phạm vi của lựa chọn, không gộp với thông báo vận hành bắt buộc cho dịch vụ.
-- Mặc định, thời điểm đưa ra lựa chọn và cách thay đổi.
-- Trạng thái phía máy chủ và cách truyền thay đổi đến các nơi xử lý.
-- Cách xử lý một tác vụ đang chờ khi lựa chọn thay đổi.
-- Bằng chứng cần giữ để giải thích trạng thái, với phạm vi và thời hạn phù hợp.
+- Choice wording and scope, unbundled from mandatory service-operation notices.
+- Default state, timing of presentation, and how to change it.
+- Server-side state and how updates propagate to processing points.
+- Handling queued jobs when a choice changes.
+- Evidence retained to explain state, with appropriate scope and retention.
 
-Tiếp theo, thiết kế quy trình tiếp nhận yêu cầu xem, sửa hoặc xóa dữ liệu:
+Next, design the intake workflow for access, rectification, or deletion requests:
 
 ```text
-Tiếp nhận -> Xác minh phù hợp -> Xác định phạm vi
-          -> Thực hiện tại các hệ thống liên quan
-          -> Kiểm chứng / xử lý ngoại lệ -> Phản hồi
+Intake -> Appropriate verification -> Scope determination
+       -> Execute across relevant systems
+       -> Verify / handle exceptions -> Respond
 ```
 
-Bổ sung trạng thái thất bại, thử lại và phần đang chờ bên nhận. Không đánh dấu hoàn tất chỉ vì lệnh xóa ở một bảng đã trả về thành công. Việc xác minh danh tính phải tương xứng; không mặc định yêu cầu thêm giấy tờ nhạy cảm cho mọi yêu cầu.
+Add failure states, retries, and pending recipient actions. Never mark complete just because deletion on one table returned success. Identity verification must be proportionate; do not demand sensitive ID documents for every request by default.
 
-**Đầu ra E:** bản thông báo, thiết kế lựa chọn và sơ đồ xử lý yêu cầu. Ghi các câu hỏi về thời hạn hoặc ngoại lệ cần được xác định theo quy tắc áp dụng, thay vì tự đặt chúng thành nghĩa vụ pháp lý chung.
+**Deliverable E:** draft notice, choice design, and request-handling workflow diagram. Document open questions regarding deadlines or exceptions to be determined under applicable rules, rather than inventing universal legal obligations.
 
-## 10. Nhiệm vụ F — Lưu giữ, xóa và khôi phục
+## 10. Task F — Retention, Deletion, and Recovery
 
-Đề xuất ma trận lưu giữ cho tối thiểu sáu nhóm: tài khoản, tiến độ, hành vi thô, báo cáo, hồ sơ hỗ trợ và log. Thêm hàng cho bản sao lưu và dữ liệu điều phối yêu cầu nếu cần.
+Propose a retention matrix for at least six categories: accounts, progress, raw behavior, reports, support records, and logs. Add rows for backups and request-orchestration data if needed.
 
-| Nhóm dữ liệu | Mục đích còn cần | Mốc bắt đầu tính | Thời hạn hoặc điều kiện kết thúc | Cơ chế thực thi | Ngoại lệ |
+| Data group | Remaining needed purpose | Clock start trigger | Duration or termination condition | Enforcement mechanism | Exceptions |
 | --- | --- | --- | --- | --- | --- |
-| Hành vi thô | Điền theo phân tích | Điền theo phân tích | Đề xuất và giải thích | Tác vụ hoặc cơ chế cụ thể | Phạm vi và người quyết định |
+| Raw behavior | Fill per analysis | Fill per analysis | Propose and explain | Specific job or mechanism | Scope and decision-maker |
 
-Nếu đưa ra số ngày hoặc tháng, giải thích vì sao khoảng thời gian đó cần cho mục đích của tình huống. Không dùng một con số chung cho mọi dữ liệu chỉ để dễ cấu hình.
+If proposing days or months, explain why that duration fits the scenario's purpose. Never pick one universal number for all data merely for configuration ease.
 
-Thiết kế luồng xóa cho `U-101`, bao gồm:
+Design the deletion flow for `U-101`, covering:
 
-1. Dữ liệu đang phục vụ, cache và chỉ mục.
-2. Kho phân tích và các tập dữ liệu dẫn xuất còn liên quan đến cá nhân.
-3. Sự kiện hoặc tác vụ chưa xử lý.
-4. Bản xuất và trách nhiệm phối hợp với bên nhận.
-5. Trường hợp cần giữ một phần theo căn cứ phù hợp: phạm vi, hạn chế sử dụng và xem lại.
-6. Bản sao lưu và bước áp lại quyết định khi khôi phục.
+1. Live data, caches, and indexes.
+2. Analytics warehouse and derived datasets still relatable to individuals.
+3. Unprocessed events or queued jobs.
+4. Exports and coordination duties with recipients.
+5. Cases needing partial retention under valid bases: scope, use restrictions, and reviews.
+6. Backups and steps reapplying decisions upon restore.
 
-Giải thích khác nhau giữa xóa mềm, xóa khỏi hệ thống đang phục vụ, thay định danh và dữ liệu không còn khả năng nhận diện theo đánh giá phù hợp. Không coi chúng là cùng một thao tác.
+Explain the difference between soft deletion, live-system deletion, identifier replacement, and data no longer identifiable under appropriate assessment. Do not treat them as identical operations.
 
-**Đầu ra F:** ma trận lưu giữ, luồng xóa có xử lý lỗi và kịch bản khôi phục. Mọi dấu vết dùng để chứng minh xóa cũng phải có phạm vi dữ liệu, quyền đọc và thời hạn của chính nó.
+**Deliverable F:** retention matrix, error-handling deletion flow, and recovery scenario. Any trace used to prove deletion must itself have bounded data scope, read permissions, and its own retention.
 
-## 11. Nhiệm vụ G — Sàng lọc và phác thảo đánh giá tác động quyền riêng tư
+## 11. Task G — Screening and Drafting a Privacy Impact Assessment
 
-Thực hiện một lượt sàng lọc cho thiết kế dự kiến. Cần cân nhắc ít nhất:
+Conduct a screening pass for the planned design. Weigh at least:
 
-- Mức độ theo dõi hành vi và khả năng liên kết theo thời gian.
-- Việc chia sẻ dữ liệu học tập trong quan hệ giữa người học và tổ chức tài trợ.
-- Độ chi tiết, số người, thời gian xử lý và khả năng suy luận.
-- Tính năng gợi ý và việc sử dụng dữ liệu ngoài chức năng cốt lõi.
-- Khả năng lựa chọn, thực hiện quyền và khắc phục của cá nhân.
-- Dữ liệu hoặc trường hợp đặc biệt mà đề chưa làm rõ.
+- Level of behavioral tracking and cross-time linkability.
+- Sharing learning data within the learner–sponsor relationship.
+- Granularity, user count, processing duration, and inference potential.
+- Recommendation feature and using data outside core functionality.
+- Individual choice, rights execution, and remediation capability.
+- Special data or edge cases left open by the prompt.
 
-Kết luận cần nêu: có đủ thông tin để quyết định chưa, cần đánh giá sâu phần nào và ai phải tham gia. Các tiêu chí nội bộ không thay thế việc xác định khi nào đánh giá hoặc bước xem xét khác là bắt buộc theo quy tắc áp dụng.
+Conclusions must state: is there enough info to decide, which parts need deep assessment, and who must participate. Internal criteria do not replace determining when an assessment or other step is mandatory under applicable rules.
 
-Phác thảo hồ sơ đánh giá tác động gồm: mô tả xử lý, tính cần thiết và mức phù hợp, các phương án ít dùng dữ liệu hơn, tổn hại có thể xảy ra, biện pháp, tham vấn thích hợp, rủi ro còn lại và quyết định. Không cần giả vờ đã tham vấn người dùng hoặc chuyên gia; ghi kế hoạch tham vấn nếu chưa thực hiện.
+Draft an impact assessment covering: processing description, necessity and proportionality, less data-intensive alternatives, potential harms, mitigations, appropriate consultation, residual risk, and decision. Do not pretend users or experts were consulted; state a consultation plan if not yet done.
 
-**Đầu ra G:** kết quả sàng lọc và bản phác thảo đánh giá có các câu hỏi còn mở. Những câu hỏi ảnh hưởng điều kiện mở xử lý phải trở thành điểm cần quyết định trước khi phát hành phạm vi đó.
+**Deliverable G:** screening result and draft assessment with open questions. Questions affecting conditions to launch processing must become pre-release decision gates for that scope.
 
-## 12. Nhiệm vụ H — Chứng minh bằng các tình huống kiểm tra
+## 12. Task H — Prove with Test Scenarios
 
-Xây dựng kế hoạch kiểm chứng với đầu vào, thao tác, kết quả mong đợi và bằng chứng. Tối thiểu có các ca sau:
+Build a verification plan with inputs, actions, expected outcomes, and evidence. Include at least these cases:
 
-| Mã | Tình huống | Điều cần chứng minh |
+| ID | Scenario | What to prove |
 | --- | --- | --- |
-| T-01 | `U-101` yêu cầu dữ liệu của `U-201` | Không được đọc dữ liệu ngoài phạm vi; không lộ thêm thông tin trong lỗi |
-| T-02 | `M-A` đổi tham số tổ chức sang `ORG-B` | Phạm vi được kiểm soát phía máy chủ, không phụ thuộc giá trị do người gọi gửi |
-| T-03 | Entity được bổ sung một trường hồ sơ | API và sự kiện hiện tại không tự mở rộng đầu ra |
-| T-04 | Request lỗi có payload nhiều trường | Log, trace và công cụ báo lỗi không nhận toàn bộ payload ngoài thiết kế |
-| T-05 | `U-102` thay đổi lựa chọn trong khi job đang chờ | Tác vụ thực hiện theo quy tắc đã xác định cho điều kiện hiện tại |
-| T-06 | Báo cáo chỉ có một người trong một nhóm | Có kiểm soát nguy cơ suy luận và đánh giá các bộ lọc, so sánh liên quan |
-| T-07 | Xóa thất bại ở kho phân tích | Phát hiện lỗi, thử lại và không phản hồi hoàn tất sai |
-| T-08 | Bản ghi vừa hết hạn và tác vụ chạy lại | Kết quả đúng ở biên thời gian; chạy lại không tạo lỗi ngoài dự kiến |
-| T-09 | Khôi phục bản sao lưu trước yêu cầu xóa | Dữ liệu cần loại bỏ không bị đưa trở lại sử dụng trái với quyết định |
-| T-10 | Thu hồi quyền của `M-A` trước lúc tải báo cáo | Quyền truy cập kết quả được xử lý theo thiết kế tại thời điểm phù hợp |
+| T-01 | `U-101` requests `U-201`'s data | Cannot read out-of-scope data; errors leak no extra info |
+| T-02 | `M-A` swaps organization parameter to `ORG-B` | Scope is enforced server-side regardless of caller-supplied values |
+| T-03 | A profile field is added to the entity | Existing APIs and events do not automatically expand outputs |
+| T-04 | Failing request carries a multi-field payload | Logs, traces, and error trackers do not capture out-of-design payloads |
+| T-05 | `U-102` changes choice while job is queued | Job executes per defined rule for current state |
+| T-06 | Report group has only one person | Inference risk controlled across relevant filters and comparisons |
+| T-07 | Deletion fails in analytics warehouse | Failure detected, retried, and not falsely reported complete |
+| T-08 | Record just passed expiration and job re-runs | Boundary timing accurate; re-run causes no unexpected errors |
+| T-09 | Restoring backup predating deletion request | Removed data is not returned to use against the decision |
+| T-10 | `M-A`'s permissions revoked before downloading report | Output access handled per design at the appropriate time |
 
-Không bắt buộc mọi ca đều là kiểm thử tự động. Kiểm tra cấu hình, diễn tập vận hành hoặc rà soát đầu ra có thể phù hợp, nhưng phải nêu giới hạn. Phân biệt rõ **đã chạy**, **mới thiết kế** và **chưa thể chạy**. Không dùng dữ liệu thật để khiến bằng chứng trông thuyết phục hơn.
+Not every case must be an automated test. Config checks, operational drills, or output reviews can suit, provided limits are stated. Distinguish **executed**, **designed only**, and **unable to run yet**. Never use real data to make evidence look more convincing.
 
-**Đầu ra H:** kế hoạch, kết quả thực hiện nếu có, các lỗi và giới hạn. Bằng chứng chỉ cần đủ để xác minh, tránh tạo thêm một bản sao dữ liệu không cần thiết.
+**Deliverable H:** plan, execution results if any, defects, and limitations. Evidence should be just enough to verify, avoiding creating an unnecessary data copy.
 
-## 13. Nhiệm vụ I — Lộ trình và quyết định phát hành
+## 13. Task I — Roadmap and Release Decision
 
-Tạo một lộ trình theo phụ thuộc thay vì chỉ liệt kê việc theo mức độ dễ làm. Phân biệt:
+Create a dependency-driven roadmap rather than listing tasks by ease. Distinguish:
 
-- Điều kiện cần trước khi xử lý hoặc chia sẻ dữ liệu trong phạm vi dự kiến.
-- Biện pháp có thể triển khai sau nhưng phải có lý do, chủ sở hữu và giới hạn tạm thời phù hợp.
-- Các giả định hoặc nghĩa vụ chưa rõ cần người có thẩm quyền xác định.
-- Cơ chế theo dõi sau triển khai và tín hiệu phải đánh giá lại.
+- Prerequisites before processing or sharing data in planned scope.
+- Measures deferrable with proper rationale, owner, and interim limits.
+- Unclear assumptions or obligations needing an authorized decision.
+- Post-deployment monitoring and reassessment signals.
 
-Mẫu:
+Template:
 
-| Công việc | Rủi ro liên quan | Phụ thuộc | Người phụ trách | Nghiệm thu | Điều kiện mở xử lý |
+| Task | Linked risks | Dependencies | Owner | Acceptance | Launch gate condition |
 | --- | --- | --- | --- | --- | --- |
-| Tách đầu ra báo cáo đối tác | Mã rủi ro tương ứng | Chốt mục đích và trường cần thiết | Vai trò cụ thể | Bằng chứng cụ thể | Phạm vi nào chỉ mở sau khi đạt |
+| Separate partner report output | Corresponding risk IDs | Lock purpose & required fields | Specific role | Specific evidence | Which scope opens only after passing |
 
-Bổ sung một quyết định giả lập: phát hành, thu hẹp phạm vi hoặc tạm chưa phát hành. Quyết định phải dựa trên kết quả và giới hạn, không dựa vào việc đã hoàn thành bao nhiêu phần trăm checklist.
+Add a simulated decision: ship, narrow scope, or hold release. Decisions must rest on outcomes and limits, not on what percentage of a checklist is done.
 
-**Đầu ra I:** lộ trình, rủi ro còn lại và bản ghi quyết định. Ghi người cần phê duyệt trong thực tế; bài tập không phải một quyết định cho phép xử lý dữ liệu thật.
+**Deliverable I:** roadmap, residual risk, and decision record. Name who would approve in practice; this exercise is not an authorization to process real data.
 
-## 14. Gợi ý hướng giải và điểm cần phản biện
+## 14. Solution Hints and Critique Points
 
-Phần này dùng để đối chiếu sau khi đã tự phân tích. Có thể có nhiều phương án đạt yêu cầu nếu giải thích được mục đích, rủi ro và bằng chứng.
+Use this section to cross-check after completing your own analysis. Multiple solutions can succeed if purposes, risks, and evidence are well explained.
 
-### 14.1. Một hướng giảm dữ liệu hợp lý
+### 14.1. A Sound Data Minimization Direction
 
-Màn hình tiến độ cá nhân có thể chỉ cần trạng thái khóa học và số phần hoàn thành. Dữ liệu liên hệ phục vụ gửi thông báo không cần xuất hiện trong mọi response tiến độ.
+The personal progress screen may only need course status and completed-unit counts. Contact data for notifications does not need to appear in every progress response.
 
-Báo cáo chương trình nên bắt đầu từ câu hỏi liệu tổng số người tham gia và tỷ lệ hoàn thành có đủ hay không. Nếu có nhu cầu hỗ trợ một người cụ thể, có thể thiết kế một luồng riêng với quyền và mục đích rõ, thay vì gửi danh sách chi tiết cho mọi người phụ trách.
+Program reporting should start by asking whether total participants and completion rates suffice. If supporting a specific individual is needed, design a separate flow with clear permissions and purpose rather than sending detailed lists to all coordinators.
 
-Không nên coi việc ẩn tên là đã giải quyết xong báo cáo nhóm nhỏ. Người nhận có thể biết danh sách thành viên và suy ra cá nhân từ thay đổi giữa các kỳ. Cần thử các tổ hợp bộ lọc, giới hạn chi tiết hoặc lựa chọn cách trình bày khác phù hợp với bối cảnh; không có một ngưỡng nhóm duy nhất bảo đảm mọi báo cáo đều an toàn.
+Do not assume hiding names solves small-group reporting. Recipients may know group rosters and infer individuals from period-over-period shifts. Test filter combinations, limit granularity, or choose different presentations suited to context; no single group threshold guarantees safety for all reports.
 
-### 14.2. Một hướng kiểm soát kiến trúc
+### 14.2. A Sound Architectural Control Direction
 
-Tách DTO hoặc hợp đồng dữ liệu theo mục đích giúp tránh việc thêm cột vào entity rồi vô tình chia sẻ rộng hơn. Kiểm tra quyền phải có ở phía máy chủ và bao gồm đối tượng, tổ chức, thao tác và hoàn cảnh liên quan. Tác vụ nền không nên dựa mãi vào quyền tại thời điểm tạo nếu thiết kế yêu cầu kiểm tra lại trước khi chạy hoặc giao kết quả.
+Separating DTOs or data contracts by purpose prevents adding entity columns from accidentally broadening sharing. Authorization must happen server-side covering objects, organizations, actions, and context. Background jobs should not rely indefinitely on permissions from creation time if design requires re-checking before running or delivering results.
 
-Payload sự kiện cần được thiết kế cho consumer. Nếu consumer chỉ cần biết tiến độ đã thay đổi, không nhất thiết đưa toàn bộ hồ sơ vào sự kiện. Nếu chỉ gửi mã tham chiếu rồi để consumer tra cứu, vẫn phải kiểm soát quyền tra cứu và tính cần thiết của dữ liệu mà consumer lấy thêm.
+Event payloads must be tailored to consumers. If a consumer only needs to know progress changed, avoid stuffing the full profile into the event. If sending only a reference ID for consumers to look up, still govern lookup permissions and necessity of retrieved fields.
 
-### 14.3. Một hướng xử lý yêu cầu và bản sao
+### 14.3. A Sound Request and Copy Handling Direction
 
-Yêu cầu xóa nên có cơ chế theo dõi từng nơi cần xử lý, phân biệt thành công, thất bại và ngoại lệ. Tác vụ cần chịu được việc chạy lại; nếu một nơi lỗi, cần phát hiện và tiếp tục xử lý theo quy trình thay vì báo hoàn tất cho toàn bộ yêu cầu.
+Deletion requests should track each store needing action, distinguishing success, failure, and exceptions. Jobs must be idempotent; if one store fails, detect and continue handling per process rather than reporting completion for the whole request.
 
-Bản sao lưu cần được xem xét theo cách sử dụng và vòng đời thực tế. Nếu chưa xóa riêng từng bản ghi trong backup, thiết kế phải giải thích hạn chế truy cập, thời điểm loại bỏ và bước ngăn tái đưa dữ liệu đã có quyết định xóa trở lại sử dụng sau khôi phục. Không thể chỉ nói “backup không nằm trong phạm vi”.
+Backups must be evaluated by real usage and lifecycle. If individual records cannot be deleted inside backups yet, designs must specify access restrictions, expiration timing, and steps blocking reintroduction of deleted data post-restore. You cannot merely declare "backups are out of scope."
 
-### 14.4. Một hướng minh bạch và ra quyết định
+### 14.4. A Sound Transparency and Decision Direction
 
-Thông báo phải mô tả luồng đã thiết kế và có thể kiểm chứng. Việc dùng lựa chọn cho gợi ý bổ sung cần tách khỏi xử lý cần thiết để vận hành khóa học; đồng thời vẫn phải xác định điều kiện xử lý phù hợp cho từng mục đích theo bối cảnh.
+Notices must describe the designed, verifiable flow. Using choices for supplemental recommendations must be separated from processing needed to run courses, while still defining suitable processing conditions per purpose in context.
 
-Nếu còn lỗi truy cập chéo tổ chức hoặc chưa kiểm soát được báo cáo chứa hồ sơ quá rộng, phương án hợp lý có thể là giữ tính năng ở môi trường giả lập, bỏ phần chia sẻ chi tiết hoặc thu hẹp phạm vi phát hành. Một kế hoạch sẽ sửa về sau không tự làm rủi ro hiện tại trở nên chấp nhận được.
+If cross-organization bugs persist or overly broad profile reports remain uncontrolled, reasonable options are keeping features in synthetic environments, dropping detailed sharing, or narrowing launch scope. A plan to fix later does not make current risk acceptable.
 
-## 15. Rubric đánh giá
+## 15. Evaluation Rubric
 
-Có thể dùng thang sau để phản hồi bài làm. Điểm số hỗ trợ so sánh chất lượng bài tập, không thay thế điều kiện an toàn của một hệ thống thật.
+Use this scale for submission feedback. Scores help compare exercise quality and do not replace safety criteria for a real system.
 
-| Tiêu chí | Điểm tối đa | Dấu hiệu đạt tốt |
+| Criterion | Max points | Signs of strong work |
 | --- | --- | --- |
-| Mục đích và giảm dữ liệu | 15 | Phân biệt mục đích, giải thích từng nhóm dữ liệu và loại được phần không cần |
-| Luồng và bản sao | 10 | Bao gồm hệ thống phụ, bên nhận, backup và cách tìm dữ liệu liên quan |
-| Phân tích rủi ro | 15 | Mô tả tổn hại với con người, đánh giá có lý do và không chỉ nói về rò rỉ |
-| Thiết kế truy cập và chia sẻ | 15 | Quyền theo đối tượng/phạm vi; đầu ra tối thiểu; xử lý nhóm nhỏ và bản xuất |
-| Minh bạch, lựa chọn và quyền | 15 | Nội dung khớp hành vi; có điều phối yêu cầu, lỗi và xác minh phù hợp |
-| Lưu giữ, xóa và khôi phục | 10 | Có cơ chế thực thi, ngoại lệ cụ thể và thử tình huống khôi phục |
-| Kiểm chứng | 10 | Có ca thất bại, bằng chứng và phân biệt rõ phần đã chạy với phần đề xuất |
-| Đánh giá tác động và quyết định | 10 | Ghi giả định, rủi ro còn lại, trách nhiệm và điều kiện phát hành |
-| **Tổng** | **100** | |
+| Purpose and minimization | 15 | Separates purposes, justifies every data group, and drops unnecessary parts |
+| Flows and copies | 10 | Includes secondary systems, recipients, backups, and record lookup paths |
+| Risk analysis | 15 | Describes human harm, gives reasoned ratings, and goes beyond leakage |
+| Access and sharing design | 15 | Object/scope permissions; minimal outputs; handles small groups and exports |
+| Transparency, choice, and rights | 15 | Content matches behavior; orchestrates requests, errors, and proportionate verification |
+| Retention, deletion, and recovery | 10 | Has enforcement, specific exceptions, and tests restore scenarios |
+| Verification | 10 | Includes failure cases, evidence, and distinguishes run vs. proposed |
+| Impact assessment and decision | 10 | Documents assumptions, residual risk, accountability, and release gates |
+| **Total** | **100** | |
 
-Dù tổng điểm cao, bài cần bổ sung nếu còn một trong các thiếu sót cốt lõi: chưa xác định mục đích, cho phép truy cập chéo phạm vi, không có cách xử lý yêu cầu của cá nhân trong phạm vi bài, hoặc tuyên bố đã xóa trong khi bỏ qua các bản sao đã biết. Những thiếu sót này phải trở thành hành động cụ thể, không được bù bằng chất lượng trình bày.
+Even with a high total score, submissions need revision if any core gap remains: undefined purposes, cross-scope access allowed, no path to handle individual requests in scope, or claiming deletion while ignoring known copies. Those gaps must become concrete actions rather than being offset by polished presentation.
 
-## 16. Checklist tự kiểm trước khi nộp
+## 16. Pre-Submission Self-Check
 
-- Tôi đã dùng hoàn toàn dữ liệu giả lập và không đưa dữ liệu thật vào bằng chứng.
-- Mỗi dữ liệu được giữ hoặc chia sẻ đều nối được với một mục đích cụ thể.
-- Tôi đã phân biệt bảo mật với quyền riêng tư và có rủi ro ngoài truy cập trái phép.
-- Sơ đồ bao gồm log, hàng đợi, kho phân tích, bên nhận và bản sao lưu.
-- Biện pháp tác động vào nguyên nhân, không chỉ bổ sung mã hóa hoặc thông báo.
-- Quyền truy cập được kiểm tra ở phía máy chủ theo phạm vi và đối tượng.
-- Tôi không gọi dữ liệu thay tên bằng mã là ẩn danh nếu chưa có cơ sở đánh giá.
-- Lựa chọn và yêu cầu của cá nhân có hiệu lực ở các luồng liên quan.
-- Lưu giữ và xóa có cách thực thi, phát hiện lỗi, thử lại và xử lý khôi phục.
-- Tôi đã ghi rõ phần đã kiểm chứng, phần chưa biết và người cần quyết định.
-- Lộ trình có điều kiện mở xử lý và tín hiệu phải đánh giá lại.
+- I used solely synthetic data and put no real data in evidence.
+- Every retained or shared data item links to a specific purpose.
+- I distinguished security from privacy and included risks beyond unauthorized access.
+- Diagrams cover logs, queues, analytics warehouses, recipients, and backups.
+- Measures act on root causes, not merely adding encryption or notices.
+- Access permissions are enforced server-side by scope and object.
+- I did not call coded data anonymous without an evaluation basis.
+- Individual choices and rights take effect across relevant flows.
+- Retention and deletion include execution, failure detection, retries, and restore handling.
+- I clearly separated verified items, unknowns, and needed decision-makers.
+- The roadmap defines launch conditions and reassessment signals.
 
-Một bài làm hoàn chỉnh cho thấy đường đi từ nhu cầu nghiệp vụ đến dữ liệu tối thiểu, từ tổn hại có thể xảy ra đến biện pháp có bằng chứng, và từ quyết định phát hành đến trách nhiệm theo dõi lâu dài. Đó là năng lực cần có để bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân.
+A complete submission demonstrates the path from business need to minimal data, from potential harm to evidenced controls, and from release decisions to long-term monitoring accountability. That is the capability needed to protect privacy throughout the personal data lifecycle.

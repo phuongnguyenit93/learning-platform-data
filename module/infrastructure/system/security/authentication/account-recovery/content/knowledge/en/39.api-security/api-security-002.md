@@ -1,50 +1,50 @@
-# Recovery API authentication: Xác thực cho API khôi phục tài khoản
+# Recovery API authentication
 
-API khôi phục tài khoản phải phục vụ người dùng không còn sử dụng được một phần hoặc toàn bộ phương thức đăng nhập thông thường. Nếu mọi endpoint đều yêu cầu đăng nhập trước, người dùng có thể không còn đường khôi phục. Nếu mọi endpoint đều được xem là công khai, kẻ tấn công có thể lợi dụng chúng để đổi mật khẩu hoặc thay yếu tố xác thực.
+An account recovery API must serve users who can no longer use some or all of their normal sign-in methods. If every endpoint required signing in first, users might have no path to recover. If every endpoint were treated as public, attackers could exploit them to change passwords or replace authentication factors.
 
-Cách giải quyết là chia hành trình thành các mức tin cậy rõ ràng. Một yêu cầu bắt đầu khôi phục chưa chứng minh quyền sở hữu tài khoản. Bằng chứng khôi phục hợp lệ có thể tạo ra quyền giới hạn cho một giao dịch; quyền đó cũng chưa đồng nghĩa với một phiên đăng nhập toàn quyền.
+The solution is to divide the journey into explicit trust levels. A request to start recovery does not prove account ownership. Valid recovery evidence can produce limited authority for a single transaction; nor does that authority equal a full login session.
 
-Bài học này trình bày cách xác thực và cấp quyền cho API khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, với trọng tâm là không để quyền vượt quá bằng chứng đã kiểm tra.
+This lesson presents how to authenticate and authorize APIs for password, MFA, passkey, or authenticator device recovery, with a focus on never letting permissions exceed the verified evidence.
 
-## 1. Phân biệt định danh, xác thực và cấp quyền
+## 1. Distinguishing identification, authentication, and authorization
 
-Ba khái niệm cần được tách rõ trong mã máy chủ:
+Three concepts must be kept separate in server code:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Định danh tài khoản | Yêu cầu đang nhắc tới tài khoản nào? | Người gọi nhập địa chỉ email |
-| Xác minh bằng chứng khôi phục | Người gọi đã trình bày bằng chứng hợp lệ nào? | Token dùng một lần, mã dự phòng, yếu tố còn sử dụng được |
-| Cấp quyền cho thao tác | Bằng chứng đó cho phép làm việc gì trong giao dịch này? | Đặt mật khẩu mới, nhưng chưa được xóa MFA |
+| Account identification | Which account does the request refer to? | Caller enters an email address |
+| Recovery evidence verification | What valid evidence has the caller presented? | Single-use token, backup code, still-usable factor |
+| Operation authorization | What does that evidence permit in this transaction? | Setting a new password, but not removing MFA |
 
-Địa chỉ email, tên người dùng và ID tài khoản là dữ liệu định danh; chỉ biết chúng không chứng minh quyền khôi phục. Tương tự, một requestId khó đoán có thể giúp định vị giao dịch mà không nên được mặc nhiên xem là bằng chứng đủ để đổi yếu tố xác thực.
+Email addresses, usernames, and account IDs are identifying data; merely knowing them does not prove recovery authority. Likewise, an unpredictable `requestId` can help locate a transaction without being implicitly treated as sufficient proof to change authentication factors.
 
-Trong một số thiết kế, mã giao dịch đồng thời là một capability bí mật. Khi chọn cách đó, phải công khai trong thiết kế rằng nó là thông tin xác thực và bảo vệ tương ứng. Không vừa gọi một giá trị là “chỉ để tra cứu”, vừa cho phép người giữ nó thực hiện thao tác nhạy cảm.
+In some designs, a transaction identifier simultaneously serves as a secret capability. When choosing that approach, the design must explicitly declare that it is an authentication credential and protect it accordingly. Do not call a value “lookup-only” while allowing anyone holding it to perform sensitive operations.
 
-Khôi phục cũng cần được phân biệt với việc thay một yếu tố khi người dùng vẫn xác thực được bằng phương thức khác. NIST mô tả các phương thức và yêu cầu khôi phục theo bối cảnh bảo đảm danh tính, không coi mọi tình huống mất yếu tố là một quy trình giống nhau. Xem [NIST SP 800-63B: Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html).
+Recovery must also be distinguished from replacing a factor while the user can still authenticate with another method. NIST describes recovery methods and requirements in the context of identity assurance, rather than treating every lost-factor scenario as an identical workflow. See [NIST SP 800-63B: Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-## 2. Chia API theo mức tin cậy
+## 2. Partitioning the API by trust level
 
-Bảng dưới là một hợp đồng API minh họa. Tên đường dẫn và phạm vi quyền là lựa chọn thiết kế của bài học, không phải tên endpoint bắt buộc của một tiêu chuẩn.
+The table below is an illustrative API contract. Path names and permission scopes are design choices of this lesson, not mandatory endpoint names from a standard.
 
-| Endpoint minh họa | Thông tin người gọi cần có | Quyền được thực hiện |
+| Illustrative endpoint | Information caller must hold | Permitted authority |
 | --- | --- | --- |
-| POST /recovery/requests | Có thể chưa đăng nhập; cung cấp định danh và mục đích được hỗ trợ | Đề nghị bắt đầu khôi phục |
-| POST /recovery/proofs | Mã giao dịch cùng bằng chứng mà máy chủ yêu cầu | Trình bày bằng chứng để máy chủ kiểm tra |
-| GET /recovery/session | Credential khôi phục hợp lệ | Đọc trạng thái tối thiểu của chính phiên khôi phục |
-| POST /recovery/password | Credential có quyền đặt mật khẩu của đúng giao dịch | Đặt mật khẩu mới |
-| POST /recovery/authenticators/options | Credential có quyền đăng ký lại yếu tố tương ứng | Nhận challenge hoặc dữ liệu bắt đầu đăng ký |
-| POST /recovery/authenticators/finish | Credential, kết quả đăng ký và điều kiện bổ sung | Hoàn tất việc gắn yếu tố đã được cấp quyền |
-| POST /recovery/cancel | Quyền hủy giao dịch tương ứng | Chấm dứt phiên hoặc giao dịch khôi phục |
+| POST /recovery/requests | May be unauthenticated; provides identifier and supported purpose | Propose starting recovery |
+| POST /recovery/proofs | Transaction ID together with server-required evidence | Submit evidence for server verification |
+| GET /recovery/session | Valid recovery credential | Read minimal state of that recovery session |
+| POST /recovery/password | Credential with password-setting permission for the exact transaction | Set a new password |
+| POST /recovery/authenticators/options | Credential with permission to re-enroll the corresponding factor | Obtain registration challenge or initiation data |
+| POST /recovery/authenticators/finish | Credential, registration result, and additional conditions | Complete binding of the authorized factor |
+| POST /recovery/cancel | Permission to cancel the corresponding transaction | Terminate the recovery session or transaction |
 
-Endpoint trình bày bằng chứng có thể chưa có credential khôi phục vì đó là nơi credential được hình thành. Tuy nhiên, máy chủ vẫn phải kiểm tra bằng chứng, trạng thái, số lần thử và các điều kiện liên quan trước khi cấp quyền.
+The evidence-submission endpoint may not yet receive a recovery credential because that is where the credential is created. Even so, the server must still verify the evidence, state, attempt count, and related conditions before granting authority.
 
-Ngược lại, endpoint thay đổi tài khoản không được chỉ dựa vào việc người gọi biết email hoặc requestId. Mỗi yêu cầu không công khai phải có kiểm soát truy cập tại endpoint; gateway không thay thế toàn bộ quyết định này. Đây cũng là nguyên tắc được nêu trong [OWASP: REST Security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#access-control).
+Conversely, account-changing endpoints must not rely solely on the caller knowing an email or `requestId`. Every non-public request must enforce access control at the endpoint; the gateway does not replace all of these decisions. This principle is also stated in [OWASP: REST Security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#access-control).
 
-“Không yêu cầu đăng nhập thông thường” và “không cần bằng chứng” là hai trạng thái khác nhau. Một controller có thể được cấu hình cho phép người chưa đăng nhập đi vào để trình bày token, nhưng tầng xử lý vẫn phải xác thực token trước khi làm bất cứ việc nhạy cảm nào.
+“No normal login required” and “no evidence required” are two different states. A controller may be configured to allow unauthenticated callers to reach the token submission route, but the handler layer must still authenticate the token before doing anything sensitive.
 
-## 3. Không cấp quyền ngay khi khởi tạo yêu cầu
+## 3. Do not grant authority upon request initiation
 
-Ví dụ người dùng bắt đầu luồng đặt lại mật khẩu:
+For example, a user starts a password reset flow:
 
 ~~~http
 POST /recovery/requests HTTP/1.1
@@ -52,12 +52,12 @@ Host: accounts.example.com
 Content-Type: application/json
 
 {
-  "identifier": "nguoidung@example.com",
+  "identifier": "user@example.com",
   "purpose": "PASSWORD_RESET"
 }
 ~~~
 
-Phản hồi bên ngoài có thể là:
+The external response may be:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -65,48 +65,48 @@ Cache-Control: no-store
 Content-Type: application/json
 
 {
-  "message": "Nếu yêu cầu phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký."
+  "message": "If the request matches, instructions will be sent through the registered channel."
 }
 ~~~
 
-Mã 202 trong ví dụ chỉ thể hiện yêu cầu đã được tiếp nhận theo hợp đồng công khai. Nó không xác nhận tài khoản tồn tại, không xác nhận email thuộc người gọi và không có nghĩa tài khoản đã bị thay đổi.
+The 202 status code in the example only indicates that the request has been accepted under the public contract. It does not confirm that the account exists, does not confirm that the email belongs to the caller, and does not mean the account has been modified.
 
-Cần nhất quán cả nội dung, hình dạng phản hồi và cách xử lý thời gian để giảm khả năng dò tài khoản. Không trả thêm “đã bật MFA”, địa chỉ khôi phục đầy đủ hoặc trạng thái đặc biệt chỉ khi tài khoản tồn tại. Nếu thiết kế trả một mã theo dõi cho client, cũng phải xem xét hành vi đó ở cả trường hợp tài khoản có và không có.
+Content, response shape, and timing behavior must all be consistent to reduce account enumeration. Do not additionally return “MFA enabled”, a full recovery address, or a special status only when an account exists. If the design returns a tracking ID to the client, its behavior must also be evaluated for both existing and non-existing accounts.
 
-OWASP khuyến nghị phản hồi nhất quán và token khôi phục được sinh an toàn, đủ khó đoán, có thời hạn và chỉ dùng một lần. Xem [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends consistent responses and recovery tokens that are securely generated, sufficiently unpredictable, time-limited, and single-use. See [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Tại thời điểm này, máy chủ chưa nên:
+At this stage, the server must not yet:
 
-- Tạo một phiên đăng nhập đầy đủ cho người gọi.
-- Cấp credential cho phép đổi mật khẩu chỉ vì email đúng định dạng.
-- Xóa MFA hoặc thay địa chỉ khôi phục.
-- Khóa tài khoản chỉ vì nhận một yêu cầu khôi phục.
-- Gửi bằng chứng đến một địa chỉ mới do người gọi tùy ý nhập mà chưa có cơ sở xác minh.
+- Create a full login session for the caller.
+- Issue a credential permitting a password change merely because the email is well-formed.
+- Remove MFA or change the recovery address.
+- Lock the account merely because a recovery request was received.
+- Send evidence to a new address arbitrarily entered by the caller without a verified basis.
 
-Rate limit, CAPTCHA và đánh giá rủi ro có thể hạn chế lạm dụng bước khởi tạo. Chúng không xác thực quyền sở hữu tài khoản.
+Rate limits, CAPTCHA, and risk scoring can constrain abuse at the initiation step. They do not authenticate account ownership.
 
-## 4. Trao đổi bằng chứng lấy quyền khôi phục giới hạn
+## 4. Exchanging evidence for scoped recovery authority
 
-Một mô hình dễ kiểm soát là dùng bằng chứng ban đầu để tạo một phiên khôi phục riêng.
+A controllable model uses initial evidence to create a dedicated recovery session.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Requested: Tiếp nhận yêu cầu
-    Requested --> ProofPending: Chuẩn bị phương thức xác minh
-    ProofPending --> Authorized: Đủ bằng chứng theo chính sách
-    ProofPending --> Denied: Hết hạn hoặc vượt điều kiện
-    Authorized --> Completed: Thao tác đúng quyền thành công
-    Authorized --> Cancelled: Hủy hoặc thu hồi
-    Authorized --> Expired: Hết thời hạn
+    [*] --> Requested: Request accepted
+    Requested --> ProofPending: Verification method prepared
+    ProofPending --> Authorized: Sufficient evidence per policy
+    ProofPending --> Denied: Expired or conditions exceeded
+    Authorized --> Completed: Authorized operation succeeded
+    Authorized --> Cancelled: Cancelled or revoked
+    Authorized --> Expired: Time limit expired
     Completed --> [*]
     Cancelled --> [*]
     Expired --> [*]
     Denied --> [*]
 ~~~
 
-Đây là mô hình trạng thái minh họa. Một hệ thống có thể cần nhiều bước xác minh hoặc thời gian chờ; không được chuyển sang Authorized chỉ vì giao diện đã hiển thị thành công.
+This is an illustrative state model. A system may require multiple verification steps or waiting periods; it must not transition to Authorized merely because the UI displayed a success screen.
 
-Ví dụ trình bày bằng chứng:
+Example of submitting evidence:
 
 ~~~http
 POST /recovery/proofs HTTP/1.1
@@ -114,15 +114,15 @@ Host: accounts.example.com
 Content-Type: application/json
 
 {
-  "requestId": "REQUEST_ID_MINH_HOA",
+  "requestId": "EXAMPLE_REQUEST_ID",
   "proofType": "ISSUED_RECOVERY_TOKEN",
-  "proof": "RECOVERY_TOKEN_MINH_HOA"
+  "proof": "EXAMPLE_RECOVERY_TOKEN"
 }
 ~~~
 
-Các chuỗi trên chỉ là ký hiệu minh họa. Máy chủ phải tìm giao dịch, kiểm tra phương thức đang được phép và xác minh bằng chứng gắn với giao dịch đó.
+The strings above are illustrative placeholders only. The server must look up the transaction, check the permitted method, and verify the evidence bound to that transaction.
 
-Nếu bằng chứng đủ cho mục đích được yêu cầu, máy chủ tạo một credential mới. Credential khôi phục này nên được gắn với:
+If the evidence is sufficient for the requested purpose, the server creates a new credential. This recovery credential should be bound to:
 
 ~~~yaml
 credentialType: RECOVERY_SESSION
@@ -136,58 +136,58 @@ proofContext: server-verified-evidence
 state: ACTIVE
 ~~~
 
-Đây là mô hình dữ liệu bên trong máy chủ, không phải nội dung client được quyền tự khai báo để được tin cậy.
+This is an internal server-side data model, not content the client is allowed to self-assert to be trusted.
 
-### Những ràng buộc quan trọng
+### Critical bindings
 
-AccountId phải lấy từ bản ghi giao dịch hoặc nguồn đã xác minh. Permission và purpose phải do chính sách máy chủ quyết định. Client không được biến một quyền đặt mật khẩu thành quyền xóa MFA bằng cách đổi một field JSON.
+`AccountId` must come from the transaction record or a verified source. Permissions and purpose must be decided by server policy. A client must not turn a password-setting permission into an MFA-removal permission by changing a JSON field.
 
-Bằng chứng ban đầu và credential của phiên là hai bí mật có vòng đời riêng. Khi trao đổi một token dùng một lần, việc đánh dấu đã dùng và tạo phiên phải được kiểm soát đồng thời để hai người giữ cùng token không tạo ra hai phiên độc lập.
+Initial evidence and the session credential are two secrets with separate lifecycles. When exchanging a single-use token, marking it consumed and creating the session must be concurrency-controlled so that two holders of the same token cannot create two independent sessions.
 
-Sau khi tạo phiên thành công, không tiếp tục chấp nhận token cũ như một phương án xác thực thay thế cho mọi endpoint.
+After a session is successfully created, do not continue accepting the old token as an alternative authentication mechanism across all endpoints.
 
-## 5. Chọn cơ chế mang credential
+## 5. Choosing a credential transport mechanism
 
-### Cookie cho ứng dụng trình duyệt
+### Cookies for browser applications
 
-Một ứng dụng web có thể dùng cookie phiên khôi phục riêng, do máy chủ phát hành, với Secure, HttpOnly và SameSite phù hợp. Không tái sử dụng cookie đó như cookie đăng nhập toàn quyền.
+A web application may use a dedicated, server-issued recovery session cookie with `Secure`, `HttpOnly`, and an appropriate `SameSite` attribute. Do not reuse that cookie as a full login cookie.
 
-Khi trình duyệt tự gửi cookie, endpoint thay đổi trạng thái cần cơ chế chống CSRF phù hợp. SameSite là một lớp hỗ trợ; không nên xem nó là toàn bộ thiết kế chống CSRF. Hướng dẫn của [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) trình bày các cơ chế như token chống CSRF và kiểm tra nguồn yêu cầu.
+When the browser automatically sends cookies, state-changing endpoints need appropriate CSRF protection. `SameSite` is a supporting layer; it should not be treated as the entire CSRF defense. The [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) guide covers mechanisms such as anti-CSRF tokens and origin verification.
 
-Phiên khôi phục mới cần có giá trị do máy chủ sinh, tránh dùng lại một session ID do client chọn. Nếu người dùng đồng thời đang đăng nhập tài khoản A nhưng khôi phục tài khoản B, máy chủ phải áp dụng ràng buộc giao dịch rõ ràng hoặc yêu cầu tách hành trình; không âm thầm lấy tài khoản của cookie đăng nhập làm đích khôi phục.
+A new recovery session needs a server-generated value, avoiding reuse of a client-chosen session ID. If a user is currently signed into account A while recovering account B, the server must enforce explicit transaction binding or require separating the journeys; it must not silently take the login cookie's account as the recovery target.
 
-### Bearer token trong Authorization
+### Bearer tokens in Authorization
 
-API dành cho một client chủ động quản lý credential có thể chọn gửi token theo dạng:
+An API intended for a client that actively manages credentials may choose to send the token as follows:
 
 ~~~http
 POST /recovery/password HTTP/1.1
 Host: accounts.example.com
-Authorization: Bearer RECOVERY_SESSION_MINH_HOA
+Authorization: Bearer EXAMPLE_RECOVERY_SESSION
 Content-Type: application/json
 
 {
-  "newPassword": "MAT_KHAU_MOI_MINH_HOA"
+  "newPassword": "EXAMPLE_NEW_PASSWORD"
 }
 ~~~
 
-Body không cần một accountId để quyết định tài khoản được đổi mật khẩu. Máy chủ lấy đích thao tác từ credential đã được xác thực và giao dịch gắn với nó.
+The body does not need an `accountId` to decide which account gets its password changed. The server derives the operation target from the authenticated credential and its associated transaction.
 
-Bearer có đặc điểm là người giữ token có thể sử dụng quyền liên quan, nên token phải được bảo vệ khi truyền và lưu. RFC 6750 mô tả cơ chế này và cách dùng Authorization header trong bối cảnh OAuth. Ví dụ ở đây minh họa cách mang credential, không khẳng định toàn bộ luồng khôi phục là một giao thức OAuth. Xem [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html).
+Bearer tokens have the property that whoever possesses the token can exercise its associated authority, so the token must be protected in transit and at rest. RFC 6750 describes this mechanism and using the `Authorization` header in an OAuth context. The example here illustrates credential transport and does not claim the entire recovery flow is an OAuth protocol. See [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html).
 
-Không đưa credential của phiên vào query để tiện gọi API. Không ghi Authorization vào access log hoặc công cụ theo dõi lỗi. HTTPS phải được dùng xuyên suốt các điểm xử lý credential hợp lệ.
+Do not place the session credential in the query string for API convenience. Do not log the `Authorization` header in access logs or error-tracking tools. HTTPS must be used across all points handling valid credentials.
 
-### Không nhận credential mơ hồ
+### Do not accept ambiguous credentials
 
-Với mỗi endpoint, xác định chính xác loại credential được chấp nhận. Nếu dùng nhiều cơ chế cho các client khác nhau, cần quy tắc giải quyết rõ khi một yêu cầu mang cả cookie và Authorization; có thể từ chối tổ hợp không được hỗ trợ.
+For each endpoint, define the exact credential type accepted. If multiple mechanisms are used for different clients, establish a clear resolution rule when a request carries both a cookie and `Authorization`; unsupported combinations may be rejected.
 
-Không thử lần lượt “token khôi phục không hợp lệ thì dùng cookie đăng nhập”, hoặc ngược lại, nếu điều đó làm người gọi được chuyển sang quyền khác ngoài hợp đồng của endpoint.
+Do not sequentially fall back from “recovery token invalid, try login cookie,” or vice versa, if doing so switches the caller to a different authority outside the endpoint's contract.
 
-CORS không chứng minh danh tính người gọi. API key nhúng trong ứng dụng web hoặc mobile cũng không chứng minh người sử dụng là chủ tài khoản đang khôi phục.
+CORS does not prove the caller's identity. An API key embedded in a web or mobile app also does not prove that the user is the owner of the account being recovered.
 
-## 6. Xác thực credential rồi mới cấp quyền cho hành động
+## 6. Authenticate the credential before authorizing the action
 
-Một trình xử lý endpoint có thể được mô tả bằng mã giả:
+An endpoint handler can be described in pseudocode:
 
 ~~~text
 handlePasswordReset(request):
@@ -219,94 +219,93 @@ handlePasswordReset(request):
     return minimalSuccessResponse()
 ~~~
 
-Đây là mã giả về thứ tự kiểm soát, không phải một implementation hoàn chỉnh.
+This is pseudocode illustrating control order, not a complete implementation.
 
-Một bước kiểm tra ở đầu request có thể bị lỗi thời trước khi ghi dữ liệu. Vì vậy, khi hoàn tất phải kiểm tra lại điều kiện dùng một lần trong cùng cơ chế giao dịch hoặc điều phối nguyên tử phù hợp.
+A check performed at the start of a request may become stale before data is written. Therefore, upon completion, single-use conditions must be re-verified within the same transaction or appropriate atomic coordination mechanism.
 
-### Không tin các cờ xác minh do client gửi
+### Do not trust verification flags sent by the client
 
-Các field sau không tạo ra quyền, ngay cả khi client gửi đúng kiểu:
+The following fields do not grant authority, even if the client sends the expected types:
 
 ~~~json
 {
   "verified": true,
   "mfaPassed": true,
-  "accountId": "TAI_KHOAN_DICH",
+  "accountId": "TARGET_ACCOUNT",
   "allowedAction": "REMOVE_ALL_AUTHENTICATORS"
 }
 ~~~
 
-Máy chủ có thể từ chối các field ngoài hợp đồng. Nó không được lấy chúng làm nguồn chuẩn cho trạng thái xác minh, tài khoản đích hoặc quyền được cấp.
+The server may reject out-of-contract fields. It must not use them as the source of truth for verification state, target account, or granted permissions.
 
-### Không suy rộng bằng chứng sang thao tác khác
+### Do not extrapolate evidence to other operations
 
-Một token đã đủ để đặt mật khẩu mới chưa chắc đủ để:
+A token sufficient to set a new password is not necessarily sufficient to:
 
-- Xóa yếu tố MFA đang tồn tại.
-- Đăng ký một passkey thay thế.
-- Đổi email hoặc số điện thoại khôi phục.
-- Tắt cảnh báo bảo mật.
-- Cấp phiên đăng nhập có quyền thực hiện mọi hành động.
+- Remove an existing MFA factor.
+- Register a replacement passkey.
+- Change the recovery email or phone number.
+- Disable security alerts.
+- Issue a login session authorized to perform arbitrary actions.
 
-Nếu muốn cho phép những thao tác này, chính sách phải xác định thêm bằng chứng và điều kiện cần thiết. “Đã qua API khôi phục” không phải một mức bảo đảm đủ rõ để làm căn cứ phân quyền.
+If these operations are to be allowed, policy must specify the additional evidence and conditions required. “Passed the recovery API” is not a clear enough assurance level to serve as an authorization basis.
 
-## 7. Token opaque và JWT cần những kiểm soát khác nhau
+## 7. Opaque tokens and JWTs require different controls
 
-### Credential opaque
+### Opaque credentials
 
-Một token opaque là chuỗi ngẫu nhiên không mang ý nghĩa nghiệp vụ mà client cần giải mã. Máy chủ tra cứu bản ghi để lấy tài khoản, giao dịch, quyền và trạng thái.
+An opaque token is a random string carrying no business meaning for the client to decode. The server looks up the record to obtain the account, transaction, permissions, and state.
 
-Cách này hỗ trợ thu hồi và dùng một lần tương đối trực tiếp, nhưng cần kho trạng thái khả dụng và cơ chế xử lý đồng thời đúng. Với token ngẫu nhiên có entropy cao, có thể lưu giá trị băm phù hợp để hạn chế lộ token gốc từ cơ sở dữ liệu. Mã OTP ngắn có đặc tính đoán khác; không được suy ra rằng băm là đủ thay cho giới hạn số lần thử.
+This approach supports revocation and single-use relatively directly, but requires an available state store and proper concurrency handling. For high-entropy random tokens, an appropriate hash can be stored to limit exposure of the raw token from the database. Short OTP codes have different guessing properties; one must not infer that hashing suffices in place of attempt limits.
 
-Kho trạng thái không khả dụng thì endpoint nhạy cảm không được tự chuyển sang chấp nhận token mà chưa kiểm tra. Hệ thống cần trả lỗi có kiểm soát và giữ nguyên tài khoản.
+If the state store is unavailable, sensitive endpoints must not fall back to accepting tokens without verification. The system must return a controlled error and leave the account unchanged.
 
-### Credential JWT
+### JWT credentials
 
-Nếu chọn JWT, chữ ký đúng chỉ chứng minh token phù hợp với quy tắc mật mã đã kiểm tra. Máy chủ còn phải áp dụng đúng thuật toán cho phép, issuer, audience, thời hạn, loại token và các ràng buộc giao dịch liên quan.
+If JWTs are chosen, a valid signature only proves the token conforms to the checked cryptographic rules. The server must also enforce the allowed algorithm, issuer, audience, expiration, token type, and relevant transaction bindings.
 
-Cần có quy tắc xác thực tách biệt giữa token đăng nhập và token khôi phục để tránh dùng một loại token ở nơi nhận loại khác. RFC 8725 bàn về audience, explicit typing và các quy tắc xác thực loại trừ nhau cho những loại JWT khác nhau. Xem [RFC 8725: JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12).
+Separate validation rules are needed between login tokens and recovery tokens to prevent one token type from being accepted where the other is expected. RFC 8725 discusses audience, explicit typing, and mutually exclusive validation rules for different JWT types. See [RFC 8725: JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12).
 
-Exp còn hạn không có nghĩa token chưa được dùng. Jti không tự tạo cơ chế chống phát lại nếu máy chủ không theo dõi việc tiêu thụ hoặc không có một cơ chế trạng thái tương đương.
+An unexpired `exp` does not mean the token has not been used. A `jti` does not automatically provide replay protection if the server does not track consumption or have an equivalent stateful mechanism.
 
-Không dùng trường claim do client tự gửi trong body để ghi đè claim đã xác thực, và không chọn khóa hay thuật toán chỉ theo dữ liệu không tin cậy trong token.
+Do not use claim fields submitted by the client in the body to override verified claims, and do not select keys or algorithms solely from untrusted data in the token.
 
-## 8. Phản hồi lỗi và khả năng gọi lại
+## 8. Error responses and retryability
 
-API cần cung cấp đủ thông tin để client xử lý, đồng thời tránh trở thành kênh dò tài khoản hoặc bằng chứng.
+The API must provide enough information for the client to proceed while avoiding becoming a channel for enumerating accounts or probing evidence.
 
-| Tình huống | Hành vi phản hồi minh họa |
+| Scenario | Illustrative response behavior |
 | --- | --- |
-| Khởi tạo yêu cầu với định danh có hoặc không có tài khoản | Phản hồi công khai nhất quán |
-| Thiếu hoặc credential khôi phục không hợp lệ | Lỗi xác thực chung, không trả token hay chi tiết nội bộ |
-| Credential hợp lệ nhưng thiếu quyền cho thao tác | Từ chối cấp quyền; không tự nâng scope |
-| Mật khẩu mới không đáp ứng chính sách | Thông báo phù hợp sau khi người gọi đã qua kiểm soát cần thiết |
-| Vượt giới hạn thử bằng chứng | Dừng thử tiếp theo chính sách và trả phản hồi hạn chế lạm dụng |
-| Giao dịch đã hoàn tất hoặc bị thu hồi | Không cho thực hiện thay đổi lần hai |
-| Dịch vụ kiểm tra trạng thái lỗi | Không thay đổi tài khoản; trả lỗi tạm thời có kiểm soát |
+| Request initiated with an identifier that does or does not have an account | Consistent public response |
+| Missing or invalid recovery credential | Generic authentication error; do not return tokens or internal details |
+| Valid credential lacking permission for the operation | Deny authorization; do not auto-escalate scope |
+| New password fails policy | Appropriate message after the caller has passed required controls |
+| Evidence attempt limit exceeded | Stop further attempts per policy and return anti-abuse response |
+| Transaction already completed or revoked | Do not allow executing the change a second time |
+| State-checking service failure | Do not modify the account; return a controlled temporary error |
 
-Với endpoint bảo vệ bằng HTTP authentication, các mã như 401 cho credential thiếu hoặc không hợp lệ và 403 cho trường hợp không được cấp quyền cần được dùng nhất quán theo hợp đồng. Đừng áp dụng máy móc một mã lỗi vào mọi bước của hành trình, nhất là endpoint công khai cần chống dò tài khoản.
+For endpoints protected by HTTP authentication, status codes such as 401 for missing or invalid credentials and 403 for unauthorized requests should be used consistently per the contract. Do not mechanically apply one error code to every step of the journey, especially public endpoints requiring anti-enumeration.
 
-Không đưa lý do chi tiết như “tài khoản tồn tại nhưng chưa bật MFA” vào phản hồi cho người chưa có quyền biết trạng thái đó. Bản ghi vận hành nội bộ có thể chứa phân loại lỗi và ID tương quan không phải bí mật; không cần chứa token, mật khẩu hoặc mã dự phòng.
+Do not put detailed reasons such as “account exists but MFA is not enabled” into responses for callers not authorized to know that state. Internal operational logs may include error classifications and non-secret correlation IDs; they must not contain tokens, passwords, or backup codes.
 
-### Mất phản hồi sau khi thay đổi thành công
+### Lost response after a successful change
 
-Client có thể gửi yêu cầu đổi mật khẩu, máy chủ đã hoàn tất nhưng kết nối bị ngắt trước khi nhận phản hồi. Nếu client gửi lại cùng credential, cơ chế dùng một lần phải tiếp tục có hiệu lực.
+A client may send a password-change request that the server completes, only for the connection to drop before the response arrives. If the client resends the same credential, single-use enforcement must remain in effect.
 
-Có thể thiết kế cơ chế idempotency hoặc một quyền đọc kết quả tối thiểu riêng. Các cơ chế này vẫn phải ràng buộc với giao dịch và không cho thực hiện thay đổi lần hai. Không kích hoạt lại credential đã tiêu thụ để làm cho thao tác gọi lại “dễ thành công”.
+An idempotency mechanism or a separate minimal result-reading permission may be designed. These mechanisms must still be bound to the transaction and must not permit a second modification. Do not reactivate a consumed credential just to make retries “succeed easily.”
 
-Nếu không có kênh xác nhận an toàn, giao diện có thể hướng dẫn người dùng thử đăng nhập thông thường hoặc bắt đầu lại theo luồng được cho phép.
+If no safe confirmation channel is available, the UI can guide the user to try signing in normally or restart through the permitted flow.
 
-## 9. Xác thực dịch vụ không thay thế bằng chứng người dùng
+## 9. Service authentication does not replace user evidence
 
-Trong kiến trúc nhiều dịch vụ, gateway hoặc backend ứng dụng có thể gọi dịch vụ khôi phục bằng mTLS hay credential của workload. Điều đó trả lời câu hỏi dịch vụ nào đang gọi, không tự trả lời người dùng nào đã chứng minh quyền khôi phục.
+In a multi-service architecture, an API gateway or application backend may call the recovery service using mTLS or workload credentials. That answers which service is calling, not which user has proven recovery authority.
 
-Dịch vụ thực hiện thay đổi cần nhận được ngữ cảnh giao dịch đã được bảo vệ tính toàn vẹn và có thể kiểm chứng nguồn. Không tin một header như X-Account-Id hoặc X-Recovery-Verified nếu bất kỳ client bên ngoài nào cũng có thể gửi nó đến đường vào.
+The service executing the change must receive a transaction context whose integrity is protected and whose origin can be verified. Do not trust a header such as `X-Account-Id` or `X-Recovery-Verified` if any external client can send it to the ingress.
 
-Credential workload nên có phạm vi chức năng phù hợp. Tránh thiết kế một API key mà chỉ cần biết nó và accountId là có thể đổi mật khẩu cho mọi tài khoản, rồi dựa hoàn toàn vào giao diện để giữ an toàn.
+Workload credentials should have an appropriate functional scope. Avoid designing an API key where merely knowing it and an `accountId` allows resetting the password for any account, relying entirely on the UI for safety.
 
-Nếu có nhân viên hỗ trợ tham gia, danh tính nhân viên, quyền thực hiện nghiệp vụ và bằng chứng của người yêu cầu vẫn là các yếu tố riêng. Một nhân viên đã đăng nhập không làm mọi yêu cầu khôi phục mà họ nhận được trở thành hợp lệ.
+If a support agent is involved, the agent's identity, operational permission, and the requester's evidence remain distinct elements. An authenticated agent does not make every recovery request they receive valid.
 
-Sau khi khôi phục thành công, hệ thống cần chấm dứt quyền khôi phục đã dùng, áp dụng chính sách đối với các phiên hoặc yếu tố có nguy cơ và thông báo qua kênh phù hợp. Không tự cấp một phiên đăng nhập đầy đủ chỉ để rút ngắn trải nghiệm.
+After recovery completes, the system must terminate the used recovery authority, enforce policy on at-risk sessions or factors, and notify through an appropriate channel. Do not automatically issue a full login session merely to shortcut the user experience.
 
-Thiết kế đúng cho API khôi phục cho phép người dùng bắt đầu khi chưa đăng nhập, nhưng chỉ cho phép thay đổi tài khoản sau khi máy chủ đã xác minh đủ bằng chứng và cấp đúng quyền cho đúng giao dịch.
-
+A sound recovery API design allows users to begin while unauthenticated, but permits account changes only after the server has verified sufficient evidence and issued the exact authorization for the exact transaction.

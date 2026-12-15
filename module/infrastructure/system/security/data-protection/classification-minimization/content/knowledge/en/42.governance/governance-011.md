@@ -1,41 +1,41 @@
-# Control mapping: Ánh xạ yêu cầu bảo vệ dữ liệu tới kiểm soát, thực thi và bằng chứng
+# Control mapping: Mapping data protection requirements to controls, enforcement, and evidence
 
-> **Chương:** Governance  
-> **Chủ đề:** Control mapping  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Governance  
+> **Topic:** Control mapping  
+> **Module:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Design data classification and minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scope. Learners apply masking, collection limitation, retention, data deletion, and protection for logs, copies, and test data across the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **control mapping** trong quản trị phân loại và tối thiểu hóa dữ liệu, phân biệt requirement, control objective, control design, implementation, test và evidence.
-2. Xây dựng đường truy vết **nghĩa vụ/quy định/chính sách → mục đích xử lý → tài sản/field/bản sao → threat/risk → controls → enforcement points → test → evidence → owner**.
-3. Tạo **control catalog và mapping matrix nhiều-nhiều**, thể hiện phạm vi, phiên bản, người chịu trách nhiệm, kỳ review, coverage và external dependencies.
-4. Phân biệt **preventive, detective, corrective, recovery** controls; phân biệt việc tồn tại control với hoạt động thực sự, hiệu quả và mức bao phủ được chứng minh.
-5. Ánh xạ controls cho **data inventory, sensitivity labels, field/row/precision/frequency minimization, IAM, masking, encryption, purpose-based sharing và retention**.
-6. Bao phủ **API, Spring Boot, SQL, SDK, object storage, CDC, Kafka, logs/APM, DLP, SaaS, OCR, AI/RAG, non-production và backups**.
-7. Lựa chọn **test oracle, synthetic fixtures, probes tại boundary và evidence metadata tối thiểu** phù hợp với từng loại control.
-8. Phát hiện **unmapped requirement, orphan control, duplicate/conflicting mapping, hidden data path, stale evidence, policy drift, failed control và false assurance**.
-9. Thiết kế **YAML policy-as-code, PostgreSQL control/evidence ledger, Java 17 policy evaluator và JUnit negative tests** ở mức minh họa.
-10. Tổ chức lifecycle review, change-impact analysis, exception/risk acceptance, incident remediation và validation sau restore/replay.
-11. Đo **coverage theo risk và actual effectiveness**, không dùng tỷ lệ “đã map” để tuyên bố tất cả dữ liệu đã an toàn.
-12. Vận dụng một **case study logistics đa tenant** có ma trận kiểm thử end-to-end, bảng mapping, checklist nghiệm thu và trạng thái UNKNOWN/PARTIAL khi thiếu chứng cứ.
+1. Explain **control mapping** in data classification and minimization governance, distinguishing requirements, control objectives, control design, implementation, testing, and evidence.
+2. Construct a traceability path: **obligation/regulation/policy → processing purpose → asset/field/copy → threat/risk → controls → enforcement points → tests → evidence → owner**.
+3. Create a **control catalog and many-to-many mapping matrix**, capturing scope, version, accountable owner, review period, coverage, and external dependencies.
+4. Distinguish **preventive, detective, corrective, and recovery** controls; distinguish control existence from actual operation, effectiveness, and proven coverage.
+5. Map controls for **data inventory, sensitivity labels, field/row/precision/frequency minimization, IAM, masking, encryption, purpose-based sharing, and retention**.
+6. Cover **APIs, Spring Boot, SQL, SDKs, object storage, CDC, Kafka, logs/APM, DLP, SaaS, OCR, AI/RAG, non-production, and backups**.
+7. Select appropriate **test oracles, synthetic fixtures, boundary probes, and minimal evidence metadata** for each control type.
+8. Detect **unmapped requirements, orphan controls, duplicate/conflicting mappings, hidden data paths, stale evidence, policy drift, failed controls, and false assurance**.
+9. Design illustrative **YAML policy-as-code, PostgreSQL control/evidence ledgers, a Java 17 policy evaluator, and JUnit negative tests**.
+10. Organize lifecycle reviews, change-impact analysis, exception/risk acceptance, incident remediation, and post-restore/post-replay validation.
+11. Measure **coverage by risk and actual effectiveness**, avoiding using the percentage “mapped” to claim all data is safe.
+12. Apply a **multi-tenant logistics case study** featuring an end-to-end test matrix, mapping table, acceptance checklist, and `UNKNOWN`/`PARTIAL` states when proof is missing.
 
-## 1. Control mapping là gì?
+## 1. What is control mapping?
 
-**Control mapping** là quá trình liên kết một yêu cầu quản trị/rủi ro/điều kiện xử lý với những **biện pháp kiểm soát được thiết kế và triển khai ở các hệ thống cụ thể**, rồi chỉ ra **phép kiểm thử và bằng chứng nào chứng minh** các biện pháp đó có tác dụng trong phạm vi xác định.
+**Control mapping** is the process of linking a governance requirement, risk, or processing condition to **controls designed and implemented across concrete systems**, and specifying **which tests and evidence prove** those measures operate effectively within a defined scope.
 
-Không thể chỉ lập bảng như “PII → encryption” rồi coi đã hoàn tất. Nếu ứng dụng mã hóa database nhưng gửi toàn bộ recipientPhone tới analytics vendor, đường truyền đó vẫn có thể vượt mục đích. Mapping cần trả lời:
+You cannot simply write a table row like “PII → encryption” and call it complete. If an application encrypts its database yet sends full `recipientPhone` values to an analytics vendor, that data transfer may still exceed the approved purpose. Mapping must answer:
 
-- **Tại sao phải có control?** Requirement, classification, purpose, threat hoặc risk nào?
-- **Control bảo vệ cái gì?** Asset, field, record, process, data copy, recipient và khoảng thời gian nào?
-- **Control thực thi ở đâu?** UI, SDK, API, Spring Boot service, database, broker, storage, SaaS hay recovery gate?
-- **Ai chịu trách nhiệm?** Data owner ra quyết định, custodian triển khai, verifier kiểm tra, reviewer phê duyệt ngoại lệ?
-- **Control được xác minh thế nào?** Unit/integration/end-to-end, effective IAM probe, object permissions, actual emitted bytes, restore test?
-- **Bằng chứng có giới hạn gì?** Môi trường, phiên bản, coverage, thời điểm, sampling, dữ liệu không quan sát được?
-- **Điều gì xảy ra khi không đạt?** Fail behavior, escalation, remediation, compensating control và re-test?
+- **Why is the control needed?** Which requirement, classification, purpose, threat, or risk drives it?
+- **What does the control protect?** Which asset, field, record, process, data copy, recipient, and time period?
+- **Where is the control enforced?** UI, SDK, API, Spring Boot service, database, broker, storage, SaaS, or recovery gate?
+- **Who is accountable?** Which data owner makes decisions, which custodian implements them, which verifier checks them, and which reviewer approves exceptions?
+- **How is the control verified?** Unit/integration/end-to-end tests, effective IAM probes, object permissions, actual emitted bytes, or restore drills?
+- **What are the evidence limitations?** Environment, version, coverage, timestamp, sampling, and unobservable data paths?
+- **What happens on failure?** Fail behavior, escalation, remediation, compensating controls, and retesting?
 
-### 1.1. Một mapping chưa đủ nếu chỉ chứa tên sản phẩm
+### 1.1. A mapping containing only a product name is insufficient
 
 ~~~text
 Weak mapping:
@@ -56,84 +56,84 @@ Useful mapping:
   Result: VERIFIED for status webhook V2 only
 ~~~
 
-Một cloud DLP product không chứng minh được những đường không đi qua product đó. Control mapping phải mô tả **scope thực**, không suy sản phẩm có khả năng bao phủ mọi nơi.
+A cloud DLP product cannot prove anything about paths that bypass that product. Control mapping must state the **actual scope**, rather than assuming a product covers everywhere.
 
-### 1.2. Control mapping là bản đồ, không phải chứng chỉ
+### 1.2. Control mapping is a map, not a certificate
 
-Một mapping hoàn chỉnh là **thiết kế và kế hoạch assurance**; nó chưa phải bằng chứng rằng control chạy đúng. Cần đi tiếp đến **deployment/runtime/effective outcome**. Không dùng nhãn MAPPED như từ đồng nghĩa VERIFIED.
+A complete mapping is a **design and assurance plan**; it is not yet proof that the control runs properly. You must proceed to **deployment/runtime/effective outcomes**. Do not treat `MAPPED` as a synonym for `VERIFIED`.
 
-### 1.3. Vai trò trong module
+### 1.3. Role in the module
 
-Control mapping nối các nội dung **classification → minimization → masking → purpose/access/sharing → logging và bản sao → retention/deletion → testing/governance** thành một hệ có thể kiểm chứng. Nó giúp phát hiện “kiểm soát đúng về mặt tài liệu nhưng sai ở một replica hay recipient”.
+Control mapping connects **classification → minimization → masking → purpose/access/sharing → logging and copies → retention/deletion → testing/governance** into a verifiable system. It exposes “controls that look right on paper yet fail in a replica or recipient.”
 
-## 2. Những khái niệm phải tách rời trong một bản mapping
+## 2. Concepts that must be separated in a mapping
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ hư cấu |
+| Concept | Question it answers | Fictional example |
 | --- | --- | --- |
-| Requirement/obligation | Cần thỏa điều kiện gì? | Không gửi dữ liệu liên hệ vào status analytics |
-| Control objective | Kết quả mong muốn nào? | Chỉ phát data fields cần cho trạng thái |
-| Risk/threat | Nếu không làm sẽ sai ở đâu? | SDK/producer gửi raw contact cho vendor |
-| Control design | Biện pháp nào được chọn? | Allowlist DTO + schema reject + vendor scope |
-| Control implementation | Biện pháp đã cấu hình ở đâu? | Order service producer V2 |
-| Enforcement point | Thời điểm dữ liệu bị chặn/hạn | Trước serializer/HTTP send |
-| Test/assertion | Kiểm chứng bằng cách nào? | Unknown property FAIL, denied sink nhận 0 bytes |
-| Evidence | Kết quả quan sát cùng scope/version | CI runRef, destination test receipt |
-| Owner | Ai chịu trách nhiệm quyết định/rủi ro? | Logistics data owner |
-| Custodian | Ai triển khai/vận hành? | API/platform team |
-| Exception | Trường hợp nào được phép khác chuẩn? | Case-specific recipient grant có hạn |
-| Gap | Phần yêu cầu chưa có control/evidence | Offline mobile queue chưa test |
-| Residual risk | Nguy cơ còn lại sau kiểm soát | SaaS historical copy chưa xác minh |
+| Requirement/obligation | What condition must be satisfied? | Do not send contact data to status analytics |
+| Control objective | What desired outcome? | Emit only fields needed for status |
+| Risk/threat | Where could failure occur if omitted? | SDK/producer sends raw contacts to vendor |
+| Control design | Which safeguard is chosen? | Allowlist DTO + schema reject + vendor scope |
+| Control implementation | Where is the safeguard configured? | Order service producer V2 |
+| Enforcement point | When is data blocked/restricted? | Before serializer/HTTP send |
+| Test/assertion | How is it verified? | Unknown property FAILs, denied sink receives 0 bytes |
+| Evidence | Observed result with scope/version | CI runRef, destination test receipt |
+| Owner | Who owns the decision/risk? | Logistics data owner |
+| Custodian | Who implements/operates it? | API/platform team |
+| Exception | When is deviation permitted? | Time-bound case-specific recipient grant |
+| Gap | Uncovered requirement/control/evidence | Offline mobile queue untested |
+| Residual risk | Remaining risk after controls | SaaS historical copies unverified |
 
-### 2.1. Requirement khác risk
+### 2.1. Requirement differs from risk
 
-Một requirement có thể xuất phát từ **policy, contract, applicable law hoặc business rule**; một risk là tình huống gây hại có thể xảy ra. Chúng liên hệ nhiều-nhiều: một rule bảo vệ nhiều threats, một threat có thể cần nhiều controls. Không đặt tên control như thể đó là chính requirement.
+A requirement may originate from **policy, contract, applicable law, or business rules**; a risk is a harmful scenario that could occur. Their relationship is many-to-many: one rule mitigates multiple threats, and one threat may require multiple controls. Do not name a control as if it were the requirement itself.
 
-### 2.2. Objective khác implementation
+### 2.2. Objective differs from implementation
 
-**Không để wrong tenant đọc dữ liệu** là objective. **Row-level security, authenticated tenant mapping và service authorization** là các implementation có thể góp phần. Một công cụ RLS không thay được API-level checks nếu connection/session tenant context sai.
+**Preventing wrong-tenant data reads** is an objective. **Row-level security, authenticated tenant mapping, and service authorization** are implementations that can contribute. An RLS policy cannot replace API-level checks if the connection/session tenant context is wrong.
 
-### 2.3. Implementation khác effective enforcement
+### 2.3. Implementation differs from effective enforcement
 
-Một YAML rule đã merge nhưng không được áp ở runtime là **IMPLEMENTATION_CONFIGURED hoặc NOT_VERIFIED**, không phải PASSED. Cần test effective request/response, actual DB grants, network deliveries và exception paths.
+A merged YAML rule not applied at runtime is **IMPLEMENTATION_CONFIGURED or NOT_VERIFIED**, not PASSED. You must test effective requests/responses, actual DB grants, network deliveries, and exception paths.
 
-### 2.4. Evidence phải có phạm vi
+### 2.4. Evidence must be scoped
 
-“DLP test PASS” không cho biết chạy trên email hay Kafka, file nào, engine version nào. Một evidence tốt có **controlRef, testCaseRef, targetRef, environment, version, observation window, result và method**.
+“DLP test PASS” does not say whether it ran on email or Kafka, which files, or which engine version. Good evidence includes **controlRef, testCaseRef, targetRef, environment, version, observation window, result, and method**.
 
-## 3. Vì sao control mapping phải gắn với data lifecycle?
+## 3. Why must control mapping be tied to the data lifecycle?
 
-Nếu mapping chỉ ghi “database encrypted”, người học bỏ qua hành vi **thu thập quá mức** và **các bản sao sinh sau source**. Vòng đời cần thể hiện ít nhất:
+If a mapping merely says “database encrypted,” learners overlook **over-collection** and **downstream copies created after the source**. The lifecycle must represent at least:
 
-| Giai đoạn | Risk phổ biến | Control objective |
+| Stage | Common risk | Control objective |
 | --- | --- | --- |
-| Inventory | Không biết dữ liệu/copies tồn tại | Discover and assign owner |
-| Classification | Dữ liệu Restricted gắn Public | Correct labels and conflict handling |
-| Collection | Thu field/precision/frequency thừa | Collect minimum necessary |
-| Ingest/API | Unknown nested PII đi qua | Reject/discard unapproved fields |
-| Storage | Raw data quá rộng, lưu vô hạn | Limit, protect and lifecycle-control |
+| Inventory | Unaware data/copies exist | Discover and assign owner |
+| Classification | Restricted data labeled Public | Correct labels and conflict handling |
+| Collection | Collecting excess fields/precision/frequency | Collect minimum necessary |
+| Ingest/API | Unknown nested PII passes through | Reject/discard unapproved fields |
+| Storage | Overbroad raw data kept indefinitely | Limit, protect, and lifecycle-control |
 | Access | Cross-tenant/overprivileged reads | Enforce role/purpose/row limits |
-| Transformation | Joins/derived data gây linkability | Evaluate classification and minimization |
-| Sharing | Vendor nhận full entity | Recipient-specific field/row contracts |
-| Monitoring | Logs/alerts chứa PII/tokens | Metadata-only safe telemetry |
-| Nonprod | Production clone bị copy sang CI | Synthetic or approved transformed fixtures |
-| Retention | Copy và hold không đúng | Per-target lifecycle controls |
-| Deletion/rights | Source xóa nhưng index/vendor còn | Propagate/reconcile and verify |
-| Backup/restore | Old data/permissions hồi sinh | Reapply current decisions before serving |
-| Incident | Không rõ ai/target nào bị ảnh hưởng | Ownership, traceability and evidence |
+| Transformation | Joins/derived data create linkability | Evaluate classification and minimization |
+| Sharing | Vendor receives full entity | Recipient-specific field/row contracts |
+| Monitoring | Logs/alerts contain PII/tokens | Metadata-only safe telemetry |
+| Nonprod | Production clone copied to CI | Synthetic or approved transformed fixtures |
+| Retention | Copies and holds handled inconsistently | Per-target lifecycle controls |
+| Deletion/rights | Source deleted yet index/vendor remains | Propagate/reconcile and verify |
+| Backup/restore | Old data/permissions resurrected | Reapply current decisions before serving |
+| Incident | Unclear who/which targets were affected | Ownership, traceability, and evidence |
 
-### 3.1. Mapping theo data path chứ không chỉ application
+### 3.1. Map by data path, not just application
 
-Một API có thể tạo **request logs, events, DLQ, analytics và vendor payload**. Cùng source field đi qua nhiều path cần **mapping riêng hoặc một mapping có danh sách targets và evidence tương ứng**. Một PASS ở REST response không bao phủ Kafka key.
+An API may emit **request logs, events, DLQs, analytics, and vendor payloads**. The same source field traversing multiple paths requires **separate mappings or a single mapping listing all targets and corresponding evidence**. A PASS on a REST response does not cover a Kafka key.
 
-### 3.2. Chủ dữ liệu và bản sao dẫn xuất
+### 3.2. Data owners and derived copies
 
-Data owner của Shipment quyết định category/processing scope; BI/search/AI consumer owners chịu trách nhiệm paths phát sinh trong quyền của họ. Mapping gắn **source lineage, derived assetRef, target owner/custodian và deletion/retention obligations**, tránh “bản sao của team khác” không ai xử lý.
+The Shipment data owner decides categories/processing scope; BI/search/AI consumer owners are accountable for paths generated under their authority. Mapping attaches **source lineage, derived assetRef, target owner/custodian, and deletion/retention obligations**, preventing “another team’s copy” from going unmanaged.
 
-### 3.3. Kiểm soát không tự chuyển từ source sang copy
+### 3.3. Controls do not automatically propagate from source to copy
 
-Source được masking trong UI không làm raw PDF/CSV hoặc LLM prompt tự masked. Source database được mã hóa không chứng minh browser cache không chứa contact. Mapping cần xác định **control propagation và independent destination verification**.
+Masking a source in the UI does not make raw PDFs/CSVs or LLM prompts automatically masked. An encrypted source database does not prove browser caches omit contact details. Mapping must specify **control propagation and independent destination verification**.
 
-## 4. Kiến trúc truy vết: Requirement → Control → Evidence
+## 4. Traceability architecture: Requirement → Control → Evidence
 
 ~~~mermaid
 flowchart TD
@@ -154,139 +154,139 @@ flowchart TD
     K --> C
 ~~~
 
-### 4.1. Relationship nhiều-nhiều
+### 4.1. Many-to-many relationships
 
-- Một requirement **data minimization** có thể map tới **producer DTO, schema validation, IAM, log redaction và DLP**.
-- Một control **service authorization** có thể hỗ trợ **access limitation, data subject access, tenant isolation và secure exports**.
-- Một kỹ thuật **encryption** có thể dùng ở primary DB, backup và transport, nhưng **key scopes, implementations, tests và evidence** khác nhau.
-- Một proof **API returns no phone** không xác minh CDC, APM hoặc mobile offline queue.
+- A **data minimization** requirement may map to **producer DTOs, schema validation, IAM, log redaction, and DLP**.
+- A **service authorization** control may support **access limitation, data subject access, tenant isolation, and secure exports**.
+- An **encryption** technique may apply across primary DBs, backups, and transport, yet **key scopes, implementations, tests, and evidence** differ.
+- Proof that **an API returns no phone** does not verify CDC, APM, or mobile offline queues.
 
-Vì vậy catalog thường cần **nhiều bảng/edges** chứ không chỉ một cột controlId trên requirement.
+Therefore a catalog typically requires **multiple tables/edges** rather than a single `controlId` column on each requirement.
 
-### 4.2. Lớp mục tiêu và lớp kỹ thuật
+### 4.2. Objective layer vs. technical layer
 
-**Control objective** nên đủ ổn định để không đổi mỗi khi dịch vụ nâng version. **Implementation mapping** mang deploymentRef, SDK/library/config version và supported environment. **Evidence record** mang timestamp và test method. Nếu gộp, mỗi deploy sẽ khiến governance policy bị sửa vô lý.
+A **control objective** should remain stable enough not to change on every service version bump. An **implementation mapping** carries `deploymentRef`, SDK/library/config versions, and supported environments. An **evidence record** carries timestamps and test methods. Merging them causes every deployment to trigger spurious governance policy edits.
 
-### 4.3. Tách design effectiveness và operating effectiveness
+### 4.3. Separate design effectiveness and operating effectiveness
 
-Một rule nhìn hợp lý trên giấy là **design candidate**. Nó có thể chưa chạy, hoặc chạy sai trên retry path. Bản mapping cần trường riêng cho **DESIGNED, IMPLEMENTED, EFFECTIVE_VERIFIED, PARTIAL, UNKNOWN** theo target.
+A rule that looks reasonable on paper is a **design candidate**. It might not be running, or might fail on retry paths. Mappings need distinct tracking across **DESIGNED, IMPLEMENTED, EFFECTIVE_VERIFIED, PARTIAL, and UNKNOWN** per target.
 
-## 5. Xác định scope: Data, hành động, actor và ranh giới
+## 5. Defining scope: data, actions, actors, and boundaries
 
-Một mapping có giá trị phải đủ cụ thể để tester quyết định PASS/FAIL. Scope chỉ ghi “PII” hoặc “Internal apps” thường không đủ.
+A useful mapping must be specific enough for a tester to determine PASS/FAIL. A scope stating only “PII” or “Internal apps” is rarely sufficient.
 
 ### 5.1. Scope matrix
 
-| Chiều | Các giá trị cần làm rõ |
+| Dimension | Values to clarify |
 | --- | --- |
-| Subject/tenant | User/account/tenant/case được xác thực |
+| Subject/tenant | Authenticated user/account/tenant/case |
 | Asset | DB table/view, object, event, document, derived index |
 | Data category | Contact, location, identity, secret, document, analytics |
 | Field | Exact/nested path, header/key, metadata, attachment |
 | Purpose | Fulfillment, support, security, BI, marketing, AI |
 | Action | Collect, read, export, transform, share, retain, delete |
-| Actor | Role/workload/recipient identity và delegate |
+| Actor | Role/workload/recipient identity and delegate |
 | Destination | Internal service, vendor account/project, region |
-| Precision | Exact address vs zone; exact timestamp vs bucket |
+| Precision | Exact address vs. zone; exact timestamp vs. bucket |
 | Frequency | Per change, periodic, continuous sampling |
 | Record count/time | Assigned records, bounded history, bulk |
 | Lifecycle | Source, cache, outbox, logs, backup, restore |
 | Version | Schema/policy/SDK/connector/model/runtime version |
 | Exceptional context | Hold, emergency, scoped grant, system unavailable |
 
-### 5.2. Hai ví dụ scope không tương đương
+### 5.2. Two non-equivalent scopes
 
-- **Approved:** Courier được phân công đọc contact của các đơn đang giao trong giới hạn phiên làm việc.
-- **Không suy ra:** Mọi mobile SDK, bất kỳ courier, BI dashboard hoặc partner status webhook được lấy toàn bộ contact lịch sử.
+- **Approved:** Assigned courier reads contact details of currently assigned deliveries within an active session.
+- **Does not follow:** Every mobile SDK, any courier, BI dashboards, or partner status webhooks may retrieve all historical contacts.
 
-Cùng một field, quyết định có thể khác nhau theo **purpose, actor, recipient, time, precision và row scope**.
+Even for the same field, decisions differ by **purpose, actor, recipient, time, precision, and row scope**.
 
-### 5.3. Client-supplied scope không phải authority
+### 5.3. Client-supplied scope is not authoritative
 
-Nếu API nhận tenantRef hoặc purposeRef trong JSON, đó chỉ là **claim**. Kiểm soát phải xác minh **authenticated principal, authoritative assignments, current data owner decisions và effective grants**. Test với hai tenants có cùng local orderRef để tìm lỗi thiếu tenant predicate.
+If an API accepts `tenantRef` or `purposeRef` in JSON, that is merely a **claim**. Controls must verify **authenticated principals, authoritative assignments, current data owner decisions, and effective grants**. Test with two tenants sharing the same local `orderRef` to uncover missing tenant predicates.
 
-### 5.4. Scope chưa biết là một trạng thái
+### 5.4. Unknown scope is an explicit state
 
-Unknown processor, unknown source field hoặc unscannable document không nên mặc định Public/ALLOW. Mapping cần **UNMAPPED/UNKNOWN_WITH_OWNER**, safe fallback theo risk policy và review.
+An unknown processor, unknown source field, or unscannable document must not default to `Public`/`ALLOW`. Mappings need **UNMAPPED/UNKNOWN_WITH_OWNER**, safe fallback behavior per risk policy, and review.
 
-## 6. Từ yêu cầu pháp lý/chính sách tới kiểm soát có thể test
+## 6. From legal/policy requirements to testable controls
 
-Yêu cầu xuất phát từ **regulation, contract, nội quy, chính sách bảo mật hoặc data-use agreement**. Bài không tự khẳng định một điều khoản cụ thể có hiệu lực cho mọi tổ chức hay một thời hạn xử lý pháp lý chung.
+Requirements stem from **regulations, contracts, internal charters, security policies, or data-use agreements**. This lesson does not assert that a specific statutory provision or universal response deadline applies to every organization.
 
-### 6.1. Chuẩn hóa requirement
+### 6.1. Standardizing requirements
 
-| Metadata | Tác dụng |
+| Metadata | Role |
 | --- | --- |
-| requirementRef | Stable ID, không chứa dữ liệu cá nhân |
-| requirementSourceRef | Policy/contract/regulation/version đã được thẩm định |
-| applicabilityScope | Vai trò xử lý, khu vực, data category, purpose |
-| obligationText/summary | Điều phải đạt, không tự diễn giải vượt thẩm quyền |
-| responsibleAuthorityRef | Legal/privacy/owner có thẩm quyền xác nhận |
-| effectiveTime/reviewTrigger | Khi nào có hiệu lực/cần cập nhật |
-| evidenceExpectation | Loại bằng chứng mong muốn |
-| linkedControlObjectiveRefs | Các mục tiêu kiểm soát đáp ứng yêu cầu |
-| exceptionRules | Có cho phép ngoại lệ? Ai quyết định? |
-| testingFrequencyPolicyRef | Khi nào phải kiểm tra lại |
+| `requirementRef` | Stable ID containing no personal data |
+| `requirementSourceRef` | Vetted policy/contract/regulation/version |
+| `applicabilityScope` | Processing role, region, data category, purpose |
+| `obligationText/summary` | Outcome required without overstepping interpretive authority |
+| `responsibleAuthorityRef` | Authorized legal/privacy/owner sign-off |
+| `effectiveTime/reviewTrigger` | When effective / when update is triggered |
+| `evidenceExpectation` | Expected type of evidence |
+| `linkedControlObjectiveRefs` | Control objectives satisfying the requirement |
+| `exceptionRules` | Are exceptions permitted? Who decides? |
+| `testingFrequencyPolicyRef` | Re-testing cadence |
 
-### 6.2. Chuyển câu mơ hồ thành assertion
+### 6.2. Turning vague statements into assertions
 
-“Chỉ giữ dữ liệu cần thiết” quá rộng để test trực tiếp. Tách thành:
+“Keep only necessary data” is too broad to test directly. Break it down into:
 
-1. **Status partner only gets status fields**, không có recipientPhone và deliveryAddress.
-2. **Analytics event** chỉ thu event type/screenRef/latencyBand theo approved purpose.
-3. **Support agent** chỉ truy vấn case được phân công, không bulk tenant export.
-4. **Log collector** không nhận raw Authorization token hoặc request body.
-5. **Retention job** xử lý đúng data targets và chỉ giữ exception có scope.
-6. **Restore gate** reapply current deletion/consent decisions trước serving.
+1. **Status partners receive only status fields**, without `recipientPhone` or `deliveryAddress`.
+2. **Analytics events** collect only event type/`screenRef`/latency band per approved purpose.
+3. **Support agents** query only assigned cases, with no bulk tenant export.
+4. **Log collectors** never receive raw Authorization tokens or request bodies.
+5. **Retention jobs** process defined data targets and preserve only scoped exceptions.
+6. **Restore gates** reapply current deletion/consent decisions before serving.
 
-Mỗi assertion có **expected input/output, negative test và evidence point**.
+Each assertion defines **expected input/output, negative tests, and evidence points**.
 
-### 6.3. Không thay văn bản nguồn bằng thuật ngữ rút gọn tùy ý
+### 6.3. Do not substitute arbitrary shorthand for source texts
 
-Một requirement về subject rights có thể có điều kiện/exemption khác rule nội bộ cho delete. Mapping nên chứa **sourceRef và documented interpretation/approval**, không ngầm biến “erase upon request” thành “always hard delete all backups immediately”.
+A data subject rights requirement may carry conditions and exemptions differing from internal deletion rules. Mappings should reference **`sourceRef` and documented interpretation/approval**, never silently translating “erase upon request” into “always hard-delete all backups immediately.”
 
-### 6.4. Một requirement có thể cần multi-layer controls
+### 6.4. One requirement may require multi-layer controls
 
-Để “không chia sẻ contact cho analytics vendor”, producer DTO, network egress policy, SDK config và vendor contract đóng các vai trò khác nhau. Chỉ một control **DLP alert** có thể là detective chứ không ngăn data đã phát; design phải xác định **điểm prevention trước egress**.
+To prevent sharing contacts with an analytics vendor, producer DTOs, network egress policies, SDK configurations, and vendor contracts play distinct roles. Relying solely on a **DLP alert** is detective and does not block data already emitted; designs must establish **preventive controls prior to egress**.
 
-## 7. Từ threat model tới control objective
+## 7. From threat models to control objectives
 
-Control mapping có giá trị khi bao phủ những failure modes thực tế, không chỉ đối chiếu tên control với tên policy.
+Control mapping has real value when it addresses actual failure modes rather than simply matching control names to policy names.
 
-| Threat/failure mode | Data path | Control objective | Test ý nghĩa |
+| Threat/failure mode | Data path | Control objective | Meaningful test |
 | --- | --- | --- | --- |
-| Missing tenant predicate | API/SQL | Không cross-tenant read | Same local ID A/B, B denied |
-| SDK autocapture | Mobile/web analytics | Không thu raw form state | Inspect actual network bytes |
+| Missing tenant predicate | API/SQL | No cross-tenant reads | Same local ID in A/B; B denied |
+| SDK autocapture | Mobile/web analytics | Collect no raw form state | Inspect actual network bytes |
 | DTO serializes full entity | Partner webhook | Allowed fields only | Unknown/nested keys rejected |
-| CSV SELECT * | BI export | Row/field subset theo purpose | Actual file/hidden sheet inspection |
+| CSV `SELECT *` | BI export | Row/field subset per purpose | Actual file/hidden sheet inspection |
 | Raw Kafka key/header | Event pipeline | Minimal event payload | Inspect topic key/header/body |
 | APM records auth header | Logs | No credentials in telemetry | Synthetic fake token absent in sink |
 | OCR carries hidden PII | Document/search | Derived labels and ACLs | Text-layer/OCR extraction checks |
 | AI tool retrieves all tenants | RAG | Minimal authorized context | Cross-tenant tool negative test |
-| Vendor auto-sync all contacts | SaaS | Recipient-specific sharing | Field mapping plus vendor sink |
-| Search copy survives delete | Index/derived | Correct lifecycle propagation | Effective query after deletion |
-| Restore old contact | Backup/DR | No resurrection | Restore plus decision replay |
-| Scanner unavailable | DLP/file path | Defined safe failure | Explicit UNKNOWN not CLEAN |
+| Vendor auto-syncs all contacts | SaaS | Recipient-specific sharing | Field mapping plus vendor sink |
+| Search copy survives delete | Index/derived | Proper lifecycle propagation | Effective query after deletion |
+| Restore resurrects old contact | Backup/DR | No resurrection | Restore plus decision replay |
+| Scanner unavailable | DLP/file path | Defined safe failure | Explicit UNKNOWN, never CLEAN |
 | Stale owner approval | Governance | Valid scoped authority | Expired assignment denied |
 | Missing processor inventory | Vendor | Complete recipient accountability | Unknown state/escalation |
 
-### 7.1. Nguồn threat không chỉ là tấn công
+### 7.1. Threats are not solely malicious attacks
 
-Nhiều lỗi là **configuration drift, human error, default SDK behavior, retries, bulk exports và thiếu ownership**, không phải người tấn công có chủ đích. Vì thế cần controls phòng ngừa, phát hiện và khắc phục thay vì chỉ kiểm thử security penetration.
+Many failures stem from **configuration drift, human error, SDK defaults, retries, bulk exports, and missing ownership**, not intentional attackers. Controls must therefore span prevention, detection, and remediation rather than relying solely on security penetration tests.
 
-### 7.2. Threat mapping phải có coverage thật
+### 7.2. Threat mapping needs real coverage
 
-Một threat “PII leaked via logs” có thể cần controls tại **app logging, gateway, APM agent, log pipeline, SIEM alerts, external processors**, không gộp là “log masking enabled” khi chỉ code path chính được test.
+A threat like “PII leaked via logs” may require controls across **application logging, gateways, APM agents, log pipelines, SIEM alerts, and external processors**—never summarized as “log masking enabled” when only the main code path was tested.
 
-### 7.3. Residual risk được ghi riêng
+### 7.3. Record residual risk separately
 
-Nếu encryption bảo vệ dữ liệu at rest nhưng user có quyền excessive bulk export, đó là **residual access/exfiltration risk** khác. Đừng đánh dấu risk CLOSED chỉ vì một control liên quan có PASS.
+If encryption protects data at rest while users hold excessive bulk export permissions, that remains a separate **residual access/exfiltration risk**. Never mark a risk CLOSED simply because one related control passed.
 
-## 8. Data inventory và lineage là cơ sở của control mapping
+## 8. Data inventory and lineage as the foundation of control mapping
 
-Không có inventory thì khó biết phải map control tới những đâu. Data catalog nên ghi **asset, category, subject linkage, purpose, source, downstream copies, owner, processor, classification, retention**, nhưng không cần lưu raw contents để lập mapping.
+Without inventory, it is hard to know where controls must be mapped. A data catalog should record **assets, categories, subject linkage, purposes, sources, downstream copies, owners, processors, classifications, and retention**, without needing to store raw contents to build the mapping.
 
-### 8.1. Graph lineage minh họa
+### 8.1. Illustrative lineage graph
 
 ~~~mermaid
 flowchart LR
@@ -308,45 +308,45 @@ flowchart LR
     L --> J
 ~~~
 
-### 8.2. Mapping mỗi edge quan trọng
+### 8.2. Map every critical edge
 
-Một edge **source DB → Kafka** có schema, key/header, ACL, retention và subscriber rules riêng. Edge **Kafka → BI** có aggregation, access và join risk. Edge **source → backup** cần retention/restore reconciliation. Mapping một control at source không tự phủ toàn graph.
+A **source DB → Kafka** edge has its own schema, key/headers, ACLs, retention, and subscriber rules. A **Kafka → BI** edge brings aggregation, access, and join risks. A **source → backup** edge requires retention/restore reconciliation. Mapping a control only at the source does not automatically cover the entire graph.
 
-### 8.3. Phát hiện shadow copies
+### 8.3. Detecting shadow copies
 
-Những nơi dễ bỏ sót gồm **exception traces, DLQ/retry tables, SQL query logs, object versions, file temp, CI artifacts, browser SDK, email attachments, model evaluation corpora và vendor subprocessor caches**. Monitoring và inventory reconciliation cần đưa copy mới vào mapping.
+Commonly overlooked locations include **exception traces, DLQ/retry tables, SQL query logs, object versions, temp files, CI artifacts, browser SDKs, email attachments, model evaluation corpora, and vendor subprocessor caches**. Monitoring and inventory reconciliation must pull new copies into the mapping.
 
-### 8.4. Khi data graph thay đổi
+### 8.4. When the data graph changes
 
-Một new consumer/topic/region phải trigger **mapping review, owner assignment, recipient/field contract update, effective tests và evidence refresh**. Nếu graph mở rộng nhưng coverage report vẫn 100%, denominator đã stale.
+Adding a new consumer, topic, or region must trigger **mapping review, owner assignment, recipient/field contract updates, effective tests, and evidence refresh**. If the graph expands while coverage remains 100%, the denominator has gone stale.
 
-## 9. Thiết kế control catalog và mapping record có phiên bản
+## 9. Designing a versioned control catalog and mapping record
 
-Một control catalog nên đủ thống nhất để các team **dùng chung khái niệm**, nhưng implementation phải gắn từng hệ thống, không chỉ một dòng “encryption = yes”. Phân biệt **control definition, objective-to-control mapping, implementation binding và evidence**.
+A control catalog should be consistent enough for teams to share **a common vocabulary**, while implementations attach to concrete systems rather than a row reading “encryption = yes.” Separate **control definitions, objective-to-control mappings, implementation bindings, and evidence**.
 
-### 9.1. Các thực thể cốt lõi
+### 9.1. Core entities
 
-| Entity | Trường quan trọng | Ghi chú |
+| Entity | Key fields | Notes |
 | --- | --- | --- |
-| Requirement | requirementRef, sourceRef, applicability, version | Đã được thẩm định theo policy/luật/hợp đồng |
-| ControlObjective | objectiveRef, desiredOutcome, successCriteria | Không lệ thuộc một vendor |
-| Control | controlRef, type, design, failureBehavior | Định nghĩa biện pháp |
-| Asset | assetRef, owner, classification, purpose, lineage | Sources và copies |
-| ControlMapping | mappingRef, requirementRef, assetRef, objectiveRef, controlRef | Many-to-many có scope |
-| Implementation | implementationRef, system/boundary, configVersion, custodian | Deployment cụ thể |
-| TestCase | testCaseRef, fixtureRef, expectedResult, testType | Oracle độc lập |
-| Evidence | evidenceRef, method, observedAt, scope, result | Không lưu raw PII |
-| Exception | exceptionRef, scope, reason, authority, expiry | Không mở rộng vô hạn |
-| Review | reviewRef, trigger, owner, decisionVersion | Governance lifecycle |
-| Finding | findingRef, risk, gap, remediationOwner, state | Liên kết test/retest |
+| Requirement | `requirementRef`, `sourceRef`, applicability, version | Vetted against policy/law/contract |
+| ControlObjective | `objectiveRef`, `desiredOutcome`, `successCriteria` | Independent of a single vendor |
+| Control | `controlRef`, `type`, `design`, `failureBehavior` | Definition of the safeguard |
+| Asset | `assetRef`, owner, classification, purpose, lineage | Sources and copies |
+| ControlMapping | `mappingRef`, `requirementRef`, `assetRef`, `objectiveRef`, `controlRef` | Scoped many-to-many |
+| Implementation | `implementationRef`, system/boundary, `configVersion`, custodian | Concrete deployment |
+| TestCase | `testCaseRef`, `fixtureRef`, `expectedResult`, `testType` | Independent oracle |
+| Evidence | `evidenceRef`, method, `observedAt`, scope, result | Stores no raw PII |
+| Exception | `exceptionRef`, scope, reason, authority, expiry | Not open-ended |
+| Review | `reviewRef`, trigger, owner, `decisionVersion` | Governance lifecycle |
+| Finding | `findingRef`, risk, gap, `remediationOwner`, state | Linked to tests/retests |
 
-### 9.2. One mapping = một ý nghĩa đủ kiểm tra
+### 9.2. One mapping = one verifiable unit
 
-Mapping cho **STATUS-API-V2** cần exact field set, tenant boundaries, source service và test sink. Nếu dùng một mappingRef cho cả status API, email support và AI vendor, trạng thái PASS khó diễn giải vì ba paths có requirements khác nhau.
+A mapping for **STATUS-API-V2** needs exact field sets, tenant boundaries, source services, and test sinks. Sharing a single `mappingRef` across the status API, support email, and an AI vendor makes PASS states uninterpretable because those three paths have different requirements.
 
-### 9.3. Stable ID không chứa raw identity
+### 9.3. Stable IDs without raw identity
 
-Dùng control IDs như **CTRL-MIN-API-001, CTRL-AUTH-TENANT-002, CTRL-LOG-003**; không tạo ID từ email, phone, customer name hoặc raw orderRef. IDs có thể vẫn tiết lộ cấu trúc data flow, nên catalog cần ACL, retention và change history.
+Use control IDs such as **CTRL-MIN-API-001, CTRL-AUTH-TENANT-002, CTRL-LOG-003**; never construct IDs from emails, phone numbers, customer names, or raw `orderRef` values. IDs can still reveal data flow topology, so the catalog itself requires ACLs, retention, and change history.
 
 ### 9.4. Minimum viable mapping record
 
@@ -380,103 +380,103 @@ reviewTriggers:
   - PURPOSE_CHANGE
 ~~~
 
-Đây là **hồ sơ minh họa**, không phải cấu hình của phần mềm có thật. Liệt kê implementationRefs không chứng minh deployments tồn tại hoặc các tests đã chạy.
+This is an **illustrative record**, not a real software configuration. Listing `implementationRefs` does not prove deployments exist or tests were run.
 
-## 10. Ma trận mẫu: Requirement ↔ Control ↔ Implementation ↔ Evidence
+## 10. Sample matrix: Requirement ↔ Control ↔ Implementation ↔ Evidence
 
-Bảng sau cho thấy một requirement có thể cần **nhiều controls**, mỗi control có evidence scope khác nhau.
+The table below shows how a requirement may demand **multiple controls**, each with its own evidence scope.
 
-| Requirement/objective | Control design | Enforcement boundary | Test/evidence kỳ vọng |
+| Requirement/objective | Control design | Enforcement boundary | Expected test/evidence |
 | --- | --- | --- | --- |
-| Không thu contact ngoài purpose | Form/SDK field allowlist | Trước client event send | Synthetic UI + network payload |
-| Không serialize extra fields | Strict DTO and schema | API producer/gateway | Unknown/nested JSON rejected |
-| Tenant isolation | Trusted tenant auth + row predicate | App/DB | A/B same localRef negative test |
-| Giới hạn quyền support | Case assignment ABAC | Service query/export | Unassigned case denied |
-| Restricted label propagated | Metadata/tag/derived-review policy | Files/events/index | Tag/content conflict tests |
-| Sensitive display reduced | Role-bound masking/view | API/UI/SQL projection | Actual output and permission probe |
-| Storage confidentiality | Encryption+key isolation | DB/object/backup | Key policy and decrypt-denial test |
-| Partner only gets necessary fields | Recipient-specific contract | Webhook and broker | Test sink bytes/key/header |
+| Collect no contacts outside purpose | Form/SDK field allowlist | Before client event send | Synthetic UI + network payload |
+| Do not serialize extra fields | Strict DTO and schema | API producer/gateway | Unknown/nested JSON rejected |
+| Tenant isolation | Trusted tenant auth + row predicate | App/DB | A/B same `localRef` negative test |
+| Limit support permissions | Case assignment ABAC | Service query/export | Unassigned case denied |
+| Propagate Restricted labels | Metadata/tag/derived-review policy | Files/events/index | Tag/content conflict tests |
+| Reduce sensitive display | Role-bound masking/view | API/UI/SQL projection | Actual output and permission probe |
+| Storage confidentiality | Encryption + key isolation | DB/object/backup | Key policy and decrypt-denial test |
+| Partner gets only needed fields | Recipient-specific contract | Webhook and broker | Test sink bytes/key/header |
 | Raw tokens absent from telemetry | Log middleware/redaction | App/agent/APM | Synthetic fake token absent |
 | No overbroad AI context | Retrieval filtering/tool IAM | Tool→prompt boundary | Wrong-tenant and field tests |
 | Retention/hold respected | Per-target lifecycle policy | DB/object/vendor/backup | Expiry/hold/disposition evidence |
 | Deletion does not resurrect | Current-decision restore/replay gate | Rebuild/consumer/DR | Restore/replay regression |
 | Nonprod not fed raw production | Synthetic fixture gates | CI/test imports | Provenance and artifact scans |
 | Data subject export secure | Verified identity and field subset | Export generator/delivery | Actual file bytes + recipient denial |
-| Unknown vendor copy tracked | Recipient inventory/evidence | Contract and processing workflow | Processor status and limitations |
+| Track unknown vendor copies | Recipient inventory/evidence | Contract and processing workflow | Processor status and limitations |
 
-### 10.1. Không đánh dấu một control thay toàn bộ yêu cầu
+### 10.1. Do not let one control stand in for an entire requirement
 
-Một yêu cầu “protect customer contact” có thể được encryption at rest, nhưng vẫn thiếu minimization/outbound restriction. Nếu mapping ghi **REQ-PROTECT-CONTACT = SATISFIED** chỉ vì CTRL-ENCRYPT-DB PASS, đó là **false completeness**.
+A requirement to “protect customer contact” might have encryption at rest while still lacking minimization and outbound restrictions. Marking **REQ-PROTECT-CONTACT = SATISFIED** merely because `CTRL-ENCRYPT-DB` passed is **false completeness**.
 
-### 10.2. Nhiều controls cùng objective không tự là defense-in-depth
+### 10.2. Multiple controls for one objective do not guarantee defense-in-depth
 
-Ba tools đều dùng cùng unsafe serializer có thể cùng fail trước nested JSON; diversity bề ngoài không bảo đảm độc lập. Đánh giá **common-mode failure, placement và bypass paths**.
+Three tools relying on the same unsafe serializer can fail together on nested JSON; superficial diversity does not assure independence. Evaluate **common-mode failure, placement, and bypass paths**.
 
-### 10.3. Risk priority ảnh hưởng assurance depth
+### 10.3. Risk priority shapes assurance depth
 
-Một token/credential hoặc bulk export nhạy cảm thường cần **negative E2E tests/independent verification** mạnh hơn public catalog. Nhưng không tự đặt thang điểm phổ quát: dùng **risk assessment policyRef và owner approval**.
+A sensitive credential or bulk export path typically demands stronger **negative E2E tests/independent verification** than a public catalog. Avoid inventing universal numeric scores: use **risk assessment `policyRef` and owner approval**.
 
-## 11. Classification và control selection
+## 11. Classification and control selection
 
-Classification giúp lựa chọn baseline **encryption, logging, sharing, masking, retention review**, nhưng purpose/actor/recipient/record scope quyết định quyền cụ thể.
+Classification informs baseline **encryption, logging, sharing, masking, and retention reviews**, while purpose, actor, recipient, and record scope determine exact permissions.
 
-### 11.1. Matrix minh họa, không phải chuẩn chung
+### 11.1. Illustrative matrix, not a universal standard
 
-| Category/label | Controls cần xét | Không được suy |
+| Category/label | Controls to consider | Invalid inference |
 | --- | --- | --- |
-| Public | Integrity/change controls, authorized publication | Không cần retention/ownership |
-| Internal | Role access, audit, safe sharing | Mọi employee đều cần đọc |
-| Confidential | Least privilege, masking, scoped export, egress review | Encryption alone đủ |
-| Restricted | Stronger authorization, explicit recipients, review and evidence | Không thể có legitimate access |
-| Unknown/Unclassified | Default review/restrict theo policy | No match = Public |
+| Public | Integrity/change controls, authorized publication | Needs no retention or ownership |
+| Internal | Role access, audit, safe sharing | Every employee needs read access |
+| Confidential | Least privilege, masking, scoped export, egress review | Encryption alone suffices |
+| Restricted | Stronger authorization, explicit recipients, review and evidence | Legitimate access is impossible |
+| Unknown/Unclassified | Default review/restrict per policy | No match = Public |
 
-Nhãn phải khớp **classification taxonomy của tổ chức**, không mặc định tất cả dùng bốn levels.
+Labels must match the **organization’s classification taxonomy**; never assume everyone uses four levels.
 
-### 11.2. Label propagation và inference
+### 11.2. Label propagation and inference
 
-Copy PDF sang OCR text, CSV, vector chunk hoặc Kafka event có thể **mất tag và tạo data mới**. Mapping cần **source inheritance, transformed-data review, metadata integrity và effective access**, không hạ classification chỉ vì pseudonymized.
+Copying a PDF into OCR text, CSV, vector chunks, or Kafka events can **strip tags and generate new data copies**. Mappings need **source inheritance, transformed-data review, metadata integrity, and effective access**, never downgrading classification solely because data was pseudonymized.
 
 ### 11.3. Label conflicts
 
-Metadata Public nhưng secret detector hoặc field catalog báo Restricted tạo **CONFLICT_REVIEW**, áp safe handling trong khi đánh giá. Test các nhánh conflict, stale tags, invalid label và changed taxonomy.
+Metadata stating `Public` while a secret detector or field catalog flags `Restricted` triggers **CONFLICT_REVIEW**, enforcing safe handling during evaluation. Test conflict branches, stale tags, invalid labels, and taxonomy updates.
 
-### 11.4. Label không tự quyết định retention
+### 11.4. Labels do not decide retention on their own
 
-Classification mô tả sensitivity, không tự định **lawful hold, retention period hay right to erase**. Mapping nối tới **purpose/lifecycle policyRef** và chỉ thực thi khi điều kiện được xác nhận.
+Classification describes sensitivity, not **lawful holds, retention periods, or erasure rights**. Mappings link to **purpose/lifecycle `policyRef`** and act only once conditions are verified.
 
-## 12. Collection và frontend SDK control mapping
+## 12. Collection and frontend SDK control mapping
 
-Thu thập thừa có thể xảy ra **trước backend**: autocapture, session replay, crash reporting, browser tags, GPS, pre-filled forms và offline mobile queues.
+Over-collection can happen **before the backend**: autocapture, session replay, crash reporting, browser tags, GPS, pre-filled forms, and offline mobile queues.
 
-| Requirement | Điểm kiểm soát | Test khả thi |
+| Requirement | Control point | Viable test |
 | --- | --- | --- |
-| Đo latency màn status | SDK fixed event allowlist | Inspect emitted body/header/query |
-| Không thu raw form state | Disable autocapture/session replay input | Synthetic marker absent at sink |
-| Chỉ cần coarse zone | Transform before egress | Exact GPS không rời client |
-| Không gửi token trong analytics | URL/header sanitization | Fake token absent in APM/network |
-| Không flush event hết purpose | Current purpose/consent guard | Offline V1 replay |
-| SDK upgrade không tự mở full capture | Config pinning and review | Versioned integration tests |
-| Không gửi domain chưa approved | Destination egress policy | Denied sink gets zero bytes |
+| Measure status screen latency | Fixed SDK event allowlist | Inspect emitted body/header/query |
+| Collect no raw form state | Disable autocapture/session replay inputs | Synthetic marker absent at sink |
+| Coarse zone only | Transform before egress | Exact GPS never leaves client |
+| No tokens in analytics | URL/header sanitization | Fake token absent in APM/network |
+| Do not flush expired-purpose events | Current purpose/consent guard | Offline V1 replay |
+| SDK upgrade never enables full capture | Config pinning and review | Versioned integration tests |
+| No unapproved domains | Destination egress policy | Denied sink receives zero bytes |
 
-### 12.1. Field allowlist và content scanning khác nhau
+### 12.1. Field allowlist differs from content scanning
 
-Schema có thể từ chối field recipientPhone nhưng free text chứa phone vẫn lọt nếu field được allow. Ưu tiên **loại free text khi không cần**, DLP kiểm tra các đường không thể loại bỏ hoàn toàn.
+A schema may reject `recipientPhone`, yet free text carrying a phone number can still slip through if that field is allowed. Prefer **omitting free text when unnecessary**, using DLP where free text cannot be eliminated entirely.
 
 ### 12.2. Test actual emitted bytes
 
-UI unit test chỉ biết event object ở code; SDK có thể thêm device IDs sau đó. E2E quan sát **network bytes/destination**, kể cả batch flush, retry, offline queue. Không dùng production PII làm marker.
+UI unit tests only inspect in-code event objects; an SDK might attach device IDs afterward. E2E checks observe **actual network bytes and destinations**, including batch flushes, retries, and offline queues. Never use production PII as markers.
 
-### 12.3. Scope phiên bản và môi trường
+### 12.3. Version and environment scope
 
-Sandbox PASS không tự chứng minh remote config production giống. Evidence cần **SDK version, environment, feature flags, supported OS/channels, destination và observation window**. Unknown channels ghi rõ coverage.
+Sandbox PASS does not prove remote production configuration matches. Evidence requires **SDK version, environment, feature flags, supported OS/channels, destinations, and observation windows**. Unknown channels must explicitly declare coverage limits.
 
-### 12.4. Data owner chịu trách nhiệm cho quyết định nào?
+### 12.4. What decisions is the data owner accountable for?
 
-Business owner xác nhận field/precision/purpose, mobile team triển khai cấu hình, security/privacy đánh giá risk theo policy, verifier xem actual network. Không bắt một owner biết mọi SDK internals nhưng cũng không cho phép approval chỉ dựa mô tả tính năng.
+Business owners confirm fields, precision, and purpose; mobile teams implement configurations; security/privacy assess risk under policy; verifiers inspect actual network emissions. Do not force owners to understand every SDK internal, yet never grant approvals based solely on marketing/feature descriptions.
 
-## 13. API, Spring Boot và schema validation control mapping
+## 13. API, Spring Boot, and schema validation control mapping
 
-Một API/worker có thể đưa dữ liệu thừa vào **request, persistence, response, outbound webhook và error logs**. “OpenAPI schema valid” chỉ là một phần.
+An API or worker can leak excess data across **requests, persistence, responses, outbound webhooks, and error logs**. “Valid OpenAPI schema” is only one piece.
 
 ~~~mermaid
 flowchart LR
@@ -491,66 +491,66 @@ flowchart LR
     H --> E
 ~~~
 
-### 13.1. Mapping từng control
+### 13.1. Mapping each control
 
-- **Unknown fields:** reject hoặc controlled omission; không cho Map raw tuỳ ý.
-- **Nested extras:** detect debug.customFields.phone ngoài contract.
-- **Missing purpose:** authenticated user không tự bypass.
-- **Tenant spoof:** client tenantRef không là authority.
-- **Overfetch:** ORM eager join/select-all cần review.
-- **Response leakage:** không serialize CustomerEntity đầy đủ.
-- **Outbound egress:** event/webhook theo recipient allowlist.
-- **Error path:** exception/SQL bind/request body không chứa PII.
-- **Streaming/multipart:** kiểm tra parser capabilities, body/headers.
-- **Retry:** old payload/decision version không được phát lại ngoài scope.
+- **Unknown fields:** reject or controlled omission; disallow arbitrary raw `Map` payloads.
+- **Nested extras:** catch `debug.customFields.phone` outside the contract.
+- **Missing purpose:** authenticated callers must not bypass purpose checks.
+- **Tenant spoofing:** client `tenantRef` is never authoritative.
+- **Overfetch:** review ORM eager joins and select-all queries.
+- **Response leakage:** never serialize full `CustomerEntity` objects.
+- **Outbound egress:** enforce recipient allowlists on events/webhooks.
+- **Error paths:** ensure exceptions, SQL binds, and request bodies omit PII.
+- **Streaming/multipart:** check parser capabilities, bodies, and headers.
+- **Retries:** stale payloads or decision versions must not replay out of scope.
 
-### 13.2. Schema đúng không chứng minh authorization
+### 13.2. Valid schema does not prove authorization
 
-JSON Schema enforce shape nhưng không biết A có quyền order B hay không. Mapping cần **ABAC/tenant control và field contract**, mỗi cái có evidence riêng.
+JSON Schema enforces shape, not whether tenant A may read tenant B’s order. Mappings require both **ABAC/tenant controls and field contracts**, each with separate evidence.
 
-### 13.3. Kiểm soát đặt sai thời điểm
+### 13.3. Controls placed at the wrong stage
 
-Nếu unknown property bị reject **sau khi gateway log raw body**, API chưa chấp nhận nhưng log vẫn thu. Test **pre-validation intermediaries và copies**, không chỉ HTTP 4xx.
+If an unknown property is rejected **after a gateway logs the raw body**, the API rejected the call yet telemetry still captured it. Test **pre-validation intermediaries and copies**, not just HTTP 4xx status codes.
 
-### 13.4. Không map toàn bộ bằng một interceptor
+### 13.4. Do not map the entire system via one interceptor
 
-Spring Web filter có thể sanitize một số requests nhưng background Kafka consumer, batch worker hoặc direct SQL job không đi qua filter. Asset-flow inventory phải xác định **mọi entry/egress boundary**.
+A Spring Web filter may sanitize HTTP requests while background Kafka consumers, batch workers, or direct SQL jobs bypass it. Asset-flow inventory must identify **every ingress and egress boundary**.
 
-## 14. Database, warehouse và row/column controls
+## 14. Database, warehouse, and row/column controls
 
-Data minimization tại DB gồm **projection, trusted tenant filters, column/row access, role grants, bulk limits và retention**; encryption không tự thay business-purpose restrictions.
+Database minimization covers **projections, trusted tenant filters, column/row access, role grants, bulk limits, and retention**; encryption never replaces business-purpose restrictions.
 
 | Objective | Control | Effective test |
 | --- | --- | --- |
-| Support chỉ thấy assigned case | ABAC query mapping | Unassigned case denied |
-| Tenant A không đọc B | RLS/trusted tenant predicate | A/B same localRef negative |
-| Analytics không đọc phone | Aggregation view/column grants | Reporting role SELECT base phone denied |
-| Schema thêm field không tự export | Explicit projection | Schema change regression |
-| Không bulk export ngoài scope | Bounded query/export grants | Over-limit deny and audit |
-| SQL logs không ghi contacts | Param logging sanitation | Fake marker absent |
-| Historical retention đúng | Lifecycle jobs and holds | Per-target evidence |
-| Replica giữ cùng permission | Replica IAM/classification review | Effective replica role probe |
-| Backup restore không mở data cũ | Current-decision restore gate | Restore drill |
+| Support sees only assigned cases | ABAC query mapping | Unassigned case denied |
+| Tenant A cannot read B | RLS/trusted tenant predicate | A/B same `localRef` negative test |
+| Analytics cannot read phone | Aggregation view/column grants | Reporting role SELECT base phone denied |
+| Added schema field not auto-exported | Explicit projections | Schema-change regression |
+| No out-of-scope bulk exports | Bounded query/export grants | Over-limit deny and audit |
+| SQL logs omit contacts | Parameter logging sanitization | Fake marker absent |
+| Historical retention enforced | Lifecycle jobs and holds | Per-target evidence |
+| Replicas keep equivalent permissions | Replica IAM/classification review | Effective replica role probe |
+| Backup restore avoids exposing old data | Current-decision restore gate | Restore drill |
 
-### 14.1. RLS và pooled context
+### 14.1. RLS and pooled context
 
-Connection pool giữ tenant context cũ có thể làm RLS sai. Test **transaction/session reset, authenticated principal binding, concurrent tenant access và async worker context**.
+Connection pools retaining stale tenant contexts can break RLS. Test **transaction/session resets, authenticated principal binding, concurrent tenant access, and async worker context**.
 
-### 14.2. View không xóa dữ liệu gốc
+### 14.2. Views do not erase underlying data
 
-View trả zone giảm dữ liệu với consumer, nhưng base table vẫn lưu exact address. Mapping tách **consumer minimization** khỏi **source retention/storage minimization**.
+A view returning coarse zones shrinks consumer exposure, while the base table still holds exact addresses. Mappings distinguish **consumer minimization** from **source retention/storage minimization**.
 
-### 14.3. Test bằng actual role
+### 14.3. Test with actual workload roles
 
-DBA có quyền đọc tất cả không phản ánh quyền service/reporting role. Test với **actual workload identity**, và đánh giá control scan dùng superuser có tạo exposure mới không.
+A DBA able to read everything does not reflect service or reporting permissions. Test with the **actual workload identity**, and evaluate whether superuser control scans introduce new exposure.
 
-### 14.4. Tính đúng của SQL và dữ liệu trả về
+### 14.4. SQL correctness vs. returned data
 
-Một WHERE tenant_id = :tenant_id không an toàn nếu :tenant_id lấy từ client. Test **trusted context, resource ownership và actual result rows**, không chỉ kiểm tra string SQL chứa tenant predicate.
+`WHERE tenant_id = :tenant_id` is unsafe if `:tenant_id` comes from the client. Test **trusted context, resource ownership, and actual returned rows**, not just whether the SQL string contains a tenant predicate.
 
-## 15. IAM, ABAC, purpose và tenant isolation
+## 15. IAM, ABAC, purpose, and tenant isolation
 
-IAM/ABAC quyết định ai làm gì trên asset nào. Governance purpose cần **resource/operation/recipient granularity**, không chỉ gán role “trusted employee”.
+IAM/ABAC governs who can perform which operation on which asset. Purpose governance requires **resource/operation/recipient granularity**, not just assigning a “trusted employee” role.
 
 ### 15.1. Attribute fixture
 
@@ -568,129 +568,129 @@ authorizationContext:
   expectedDecision: ALLOW
 ~~~
 
-Đây là fixture giả. **verifiedResourceTenantRef và assignedCaseRef phải đến từ trusted source**, không client-supplied JSON.
+This is a synthetic fixture. **`verifiedResourceTenantRef` and `assignedCaseRef` must come from trusted sources**, never client-supplied JSON.
 
 ### 15.2. Negative controls
 
-- A yêu cầu resource localRef trùng với B: DENY.
-- Case assignment hết hạn: DENY.
-- Role Support nhưng purpose analytics không hợp lệ: DENY.
-- Service account status không được đọc full contact.
-- Export lớn hơn approved row scope: BLOCK/REVIEW theo policy.
-- Download link bị chia sẻ cho actor khác: effective deny.
-- Client tự gửi purpose/tenant flags không được làm authority.
-- Break-glass có actor/scope/expiry/audit và post-review.
+- Tenant A requesting a resource whose `localRef` matches tenant B: DENY.
+- Expired case assignment: DENY.
+- Support role using analytics purpose: DENY.
+- Status service account must not read full contacts.
+- Export exceeding approved row scope: BLOCK/REVIEW per policy.
+- Download link shared with another actor: effective deny.
+- Client-supplied purpose/tenant flags ignored as authority.
+- Break-glass requires actor/scope/expiry/audit and post-review.
 
-### 15.3. Mapping theo operation
+### 15.3. Mapping by operation
 
-READ masked khác **BULK_EXPORT, DELETE, SHARE_EXTERNAL, TRAIN_AI**. Một permission “access database” quá rộng để chứng minh mỗi operation hợp lệ.
+Reading masked values differs from **BULK_EXPORT, DELETE, SHARE_EXTERNAL, and TRAIN_AI**. A coarse “access database” permission is too broad to verify each operation safely.
 
-### 15.4. Revocation phải kiểm tra hiệu lực
+### 15.4. Revocation must be verified for effective enforcement
 
-Role revoke nhưng token/Redis cache còn dùng được là failure. Evidence là **effective denied access after revocation**, không chỉ admin API trả success.
+Revoking a role while tokens or Redis caches still grant access is a failure. Evidence means **effective denied access post-revocation**, not merely an admin API returning HTTP 200.
 
-## 16. Masking, redaction, tokenization và giảm độ chi tiết
+## 16. Masking, redaction, tokenization, and granularity reduction
 
-Masking giảm phơi lộ UI/report nhưng không tự thay **thu thập tối thiểu, authorization và deletion**.
+Masking limits UI/report exposure yet never replaces **minimal collection, authorization, and deletion**.
 
-| Control | Objective | Rủi ro/caveat |
+| Control | Objective | Risk/caveat |
 | --- | --- | --- |
-| UI masking | Ẩn một phần giá trị | Network/DOM/API có raw không? |
-| SQL masked view | Role-bound projection | Privileged query bypass? |
-| Redaction | Loại nội dung khỏi output | Hidden PDF/CSV metadata còn? |
-| Tokenization | Thay identifier bằng token | Mapping vault và linkage |
-| Pseudonymization | Giảm direct identification | Có thể reidentify |
-| Aggregation | Report nhóm | Small-cell/differencing |
-| Coarse location/time | Giảm precision | Raw exact vẫn được thu? |
-| Encryption | Confidentiality under key | Recipient decrypt sai purpose? |
-| Data omission | Không thu/serialize field | Downstream collector khác còn thu? |
+| UI masking | Hide part of a value | Do network/DOM/API carry raw values? |
+| SQL masked view | Role-bound projection | Privileged query bypasses? |
+| Redaction | Strip content from output | Hidden PDF/CSV metadata left? |
+| Tokenization | Replace identifier with token | Mapping vault and linkage |
+| Pseudonymization | Reduce direct identification | Possible re-identification |
+| Aggregation | Group-level reporting | Small-cell/differencing attacks |
+| Coarse location/time | Reduce precision | Is raw exact still collected? |
+| Encryption | Confidentiality under a key | Might recipient decrypt out-of-purpose? |
+| Data omission | Never collect/serialize field | Do other collectors still capture it? |
 
-### 16.1. Chọn control đúng objective
+### 16.1. Pick controls matching the objective
 
-Nếu mục tiêu là status analytics không nhận phone, **omit phone tại producer** mạnh hơn encrypt phone rồi gửi analytics. Encryption chỉ bảo vệ dữ liệu trong các ranh giới được thiết kế, không xác định business necessity.
+If the objective is preventing status analytics from receiving phone numbers, **omitting phone at the producer** is stronger than encrypting phone and sending it anyway. Encryption protects data within key boundaries, not business necessity.
 
-### 16.2. Test output và derivatives
+### 16.2. Test outputs and derivatives
 
-- UI masked nhưng API raw: FAIL API boundary.
-- PDF bị che nhưng text layer còn marker: FAIL redaction.
-- XLSX hidden sheet chứa phone: FAIL export.
-- Event token link được qua mapping vault vendor: đánh giá linkability.
-- Aggregate nhóm quá nhỏ: inference review.
-- Log middleware redacts sau khi APM capture: FAIL telemetry.
-- HTTP response omit contact nhưng Kafka vẫn gửi raw: mapping cho Kafka chưa pass.
+- UI masked yet API raw: FAIL at API boundary.
+- PDF visually redacted yet text layer holds marker: FAIL redaction.
+- XLSX hidden sheet holds phone: FAIL export.
+- Event tokens linkable via vendor mapping vault: assess linkability.
+- Aggregate groups too small: inference review.
+- Log middleware redacts after APM capture: FAIL telemetry.
+- HTTP response omits contacts yet Kafka still sends raw: Kafka mapping has not passed.
 
-### 16.3. Audience khác, controls khác
+### 16.3. Different audiences need different controls
 
-Courier được phân công có thể cần phone, support tier 1 thấy masked và analytics chỉ nhận status aggregates. Không dùng **global display mask** thay access/purpose-specific projection.
+Assigned couriers may need phone numbers, tier-1 support sees masked values, and analytics receives status aggregates. Never substitute a **global display mask** for access- and purpose-specific projections.
 
-### 16.4. Evidence phải thể hiện không sinh thêm copies
+### 16.4. Evidence must prove no extra copies were generated
 
-Một redaction engine có thể tạo temporary raw files; audit/log có thể lưu raw match. Test **scanner temp, ACL, TTL và downstream recipients**, không chỉ output final.
+A redaction engine might write temporary raw files; audit logs might capture raw matches. Test **scanner temp dirs, ACLs, TTLs, and downstream recipients**, not just the final output.
 
-## 17. Mapping encryption, key management và confidentiality boundaries
+## 17. Mapping encryption, key management, and confidentiality boundaries
 
-Encryption bảo vệ tính bí mật **trong phạm vi khóa, người có quyền giải mã, transport và storage**. Nó không xác định data có cần được thu, được giữ bao lâu hoặc recipient có được quyền biết nội dung hay không.
+Encryption protects confidentiality **within the boundary of keys, decrypt permissions, transport, and storage**. It does not decide whether data should be collected, how long it should be kept, or whether a recipient is entitled to know the content.
 
-### 17.1. Tách encryption use cases
+### 17.1. Separate encryption use cases
 
-| Boundary | Objective | Control và test |
+| Boundary | Objective | Control and test |
 | --- | --- | --- |
-| App→DB | Không lộ dữ liệu trên đường truyền | TLS config, certificate/endpoint validation trong lab |
-| DB storage | Bảo vệ media/snapshot at rest | Storage encryption state, key policy |
-| Object store | File/attachments hạn quyền | Object KMS, ACL, access probe |
-| Backup/DR | Backup và replica theo security baseline | Cross-region key grants/recovery drill |
-| Application-level fields | Bảo vệ selected fields trước persistence | Trusted decrypt path, role separation |
-| App→partner | Authenticated encrypted channel | mTLS/signing/recipient authorization khi áp dụng |
-| Key management | Giới hạn decrypt và rotation | Key grants, rotation/revoke behavior |
-| Crypto-erasure | Ngăn decrypt theo phạm vi key | Key/backup/plaintext-copy inventory |
+| App→DB | Protect data in transit | TLS config, lab cert/endpoint checks |
+| DB storage | Protect media/snapshots at rest | Storage encryption state, key policy |
+| Object store | Restrict file/attachment access | Object KMS, ACL, access probes |
+| Backup/DR | Meet security baseline across replicas | Cross-region key grants/recovery drill |
+| Application-level fields | Protect selected fields before persistence | Trusted decrypt path, role separation |
+| App→partner | Authenticated encrypted channel | mTLS/signing/recipient authorization where applicable |
+| Key management | Limit decryption and rotation | Key grants, rotation/revocation behavior |
+| Crypto-erasure | Prevent decryption by key scope | Key/backup/plaintext-copy inventory |
 
-### 17.2. Đừng coi encrypted là minimized
+### 17.2. Never equate encrypted with minimized
 
-Dữ liệu Restricted được encrypt rồi gửi tới analytics vendor vẫn có thể **vượt purpose** nếu vendor có decrypt access. Mapping phải có **field necessity + recipient policy + encryption controls**, không gộp vào một trạng thái PROTECTED.
+Restricted data encrypted and sent to an analytics vendor still **exceeds purpose** if that vendor holds decrypt access. Mappings require **field necessity + recipient policy + encryption controls**, never collapsing into a single `PROTECTED` state.
 
-### 17.3. Key scope và data scope
+### 17.3. Key scope vs. data scope
 
-Một KMS key dùng chung cho nhiều tenants có thể làm **crypto-erasure per subject** không khả thi. Không kết luận xóa đã hoàn tất nếu có **plaintext exports, cache, vendor copies hoặc backup encryption layers** khác. Review key hierarchy và effective permissions.
+A single KMS key shared across multiple tenants makes **per-subject crypto-erasure** infeasible. Never declare deletion complete while **plaintext exports, caches, vendor copies, or backups encrypted under other layers** persist. Review key hierarchies and effective permissions.
 
-### 17.4. Test encryption đúng tầng
+### 17.4. Test encryption at the right layer
 
-Một config ghi encryption enabled không chứng minh **actual backup key permissions, test role decrypt denial hoặc expired token cannot access object**. Evidence gắn deployment/keyRef, data category, environment và role; tránh chụp raw secrets/key material vào report.
+A config flag stating `encryption: enabled` does not prove **actual backup key permissions, service role decrypt denial, or that expired tokens cannot fetch objects**. Evidence ties deployment/`keyRef`, data category, environment, and role—without capturing raw secrets or key material in reports.
 
-## 18. Mapping third-party sharing và recipient controls
+## 18. Mapping third-party sharing and recipient controls
 
-Một vendor đã ký hợp đồng không tự có quyền nhận mọi field. Mapping cần **recipient-scoped data contract, identity/project/region, purpose, retention, onward processors, security baseline và offboarding**.
+A signed vendor contract does not grant blanket rights to every field. Mappings require **recipient-scoped data contracts, identities/projects/regions, purposes, retention, onward processors, security baselines, and offboarding**.
 
-### 18.1. Các control objectives
+### 18.1. Control objectives
 
 | Objective | Control implementation | Test/evidence |
 | --- | --- | --- |
-| Gửi đúng recipient account | Authenticated egress route/destination allowlist | Denied destination blocked |
-| Chỉ gửi fields cần cho purpose | Strict projection/event schema | Sink payload/headers/keys inspect |
-| Chỉ gửi records được phép | Tenant/assignment authorization | A/B negative cross-tenant |
-| Dữ liệu không dùng cho purpose khác | Contract/data-use governance + technical scope khi có | Processor scope review |
-| New vendor/subprocessor phải được duyệt | Vendor inventory/change gate | New recipient triggers REVIEW |
-| Links/files không public ngoài ý định | Object/URL permissions and expiry | Anonymous access denied |
-| Không giữ quá lifecycle | Retention/cleanup decision per processor | Evidence of disposition and exceptions |
-| Termination không còn access | Credential/share revocation | Effective download/API deny |
-| Historical copies có trạng thái rõ | Processor evidence/attestation ledger | ACK vs APPLIED vs VERIFIED |
+| Send to correct recipient account | Authenticated egress route/destination allowlist | Denied destination blocked |
+| Send only fields needed for purpose | Strict projection/event schema | Sink payload/headers/keys inspected |
+| Send only authorized records | Tenant/assignment authorization | A/B negative cross-tenant tests |
+| No secondary out-of-purpose use | Contract/data-use governance + technical scopes | Processor scope review |
+| Approve new vendors/subprocessors | Vendor inventory/change gate | New recipient triggers REVIEW |
+| Prevent unintended public links/files | Object/URL permissions and expiry | Anonymous access denied |
+| Retain no longer than lifecycle | Per-processor retention/cleanup decisions | Disposition evidence and exceptions |
+| Revoke access upon termination | Credential/share revocation | Effective download/API deny |
+| Track historical copy states | Processor evidence/attestation ledger | ACK vs. APPLIED vs. VERIFIED |
 
-### 18.2. Contract là một thành phần, không phải enforcement
+### 18.2. Contracts are one element, not enforcement
 
-Hợp đồng có thể hạn dùng dữ liệu, nhưng payload đã gửi raw phone sang sai project vẫn là exposure cần xử lý. Test **actual test sink behavior**, not only vendor API 200 hoặc contract signed.
+Contracts may restrict usage, yet sending raw phone numbers to the wrong vendor project remains an exposure to remediate. Test **actual test sink behavior**, not merely vendor API 200 responses or signed contracts.
 
-### 18.3. Onward transfer và hidden recipients
+### 18.3. Onward transfers and hidden recipients
 
-SDK có thể gửi **device analytics, crash logs, session replay** tới subprocessors ngoài connector chính. Mapping phải liệt kê **direct/indirect recipients và data categories**, còn gaps ghi UNKNOWN chứ không suy “không thấy thì không có”.
+SDKs may emit **device analytics, crash logs, and session replays** to subprocessors outside the primary connector. Mappings must list **direct and indirect recipients and data categories**, recording gaps as `UNKNOWN` instead of assuming “unseen means absent.”
 
-### 18.4. Không dùng dữ liệu thật để kiểm tra DLP
+### 18.4. Never use real personal data to test DLP
 
-Thử nhãn Restricted/phone patterns bằng **synthetic fixtures hoặc vendor-approved test samples**, no-live contacts, isolated accounts và egress restrictions. Production data cần approval riêng và không thuộc routine tests.
+Test Restricted labels or phone patterns using **synthetic fixtures or vendor-approved test samples**, with zero live contacts, isolated accounts, and egress restrictions. Real production data requires separate formal approval and does not belong in routine tests.
 
-## 19. Mapping events, Kafka-like brokers, CDC và asynchronous flows
+## 19. Mapping events, Kafka-like brokers, CDC, and async flows
 
-Event brokers nhân bản data nhanh qua **key, headers, payload, retries, DLQ, compacted topics, mirrors, consumers và warehouse sinks**. Mapping phải biết data được tiếp nhận và lưu ở đâu, không chỉ schema của producer chính.
+Event brokers rapidly replicate data across **keys, headers, payloads, retries, DLQs, compacted topics, mirrors, consumers, and warehouse sinks**. Mappings must trace where data is ingested and stored, not just the primary producer schema.
 
-### 19.1. Control map cho status event
+### 19.1. Control map for status events
 
 ~~~mermaid
 flowchart TD
@@ -712,48 +712,48 @@ flowchart TD
 
 | Target | Control | Test |
 | --- | --- | --- |
-| Producer DTO | Explicit allowed field set | Extra recipientPhone causes FAIL |
+| Producer DTO | Explicit allowed field set | Extra `recipientPhone` triggers FAIL |
 | Kafka key/header | Minimal non-PII routing refs | Fake token/phone marker absent |
 | Topic ACL | Producer/consumer role grants | Unauthorized subscriber DENY |
 | Schema registry | Version compatibility + privacy review | New optional PII triggers gate |
 | CDC raw lane | Restricted access/field projection | Status consumer cannot read raw lane |
-| Retry/DLQ | Limited payload, retention, ACL | Error does not dump raw event |
-| Replay | Current policy/consent/deletion lookup | Old V1 cannot resurrect banned field |
-| Mirror/cross-region | Classification/encryption/recipient mapping | Permissions and lifecycle parity |
-| BI consumer | Aggregated projection and no bulk raw | Query/warehouse role tests |
+| Retry/DLQ | Bounded payload, retention, ACL | Errors never dump raw events |
+| Replay | Current policy/consent/deletion lookup | Old V1 cannot resurrect banned fields |
+| Mirror/cross-region | Classification/encryption/recipient mapping | Permission and lifecycle parity |
+| BI consumer | Aggregated projection, no bulk raw | Query/warehouse role tests |
 
-### 19.3. Backward-compatible không đồng nghĩa privacy-compatible
+### 19.3. Backward-compatible does not mean privacy-compatible
 
-Một optional contact field có thể không phá parser cũ nhưng lại mở rộng **what recipients can learn**. Control mapping phải liên kết schema diffs với **purpose/field/recipient approval**, không chỉ semver.
+An optional contact field might not break older parsers while widening **what recipients can learn**. Control mappings must tie schema diffs to **purpose/field/recipient approvals**, not merely semver checks.
 
-### 19.4. ACK và retry
+### 19.4. ACKs and retries
 
-Một broker ACK nghĩa producer đã giao theo protocol, không chứng minh recipient/consumer sử dụng đúng. Worker có thể retry old payload sau policy update; cần **re-project/recheck current decision** và idempotency. Không cho kết quả QUEUED thay VERIFIED.
+A broker ACK confirms protocol delivery by the producer, not compliant use by consumers/recipients. Workers retrying older payloads after policy updates need **re-projection/current decision rechecks** and idempotency. Never substitute `QUEUED` for `VERIFIED`.
 
-### 19.5. DLQ là data target
+### 19.5. DLQs are data targets
 
-Khi exception text và original event bị đưa vào DLQ, chúng trở thành bản sao có **owner, sensitivity, access, retention và disposal**. Test dead-letter không ghi raw PII vào log hoặc dashboard.
+When exception text and original events land in a DLQ, they become copies requiring an **owner, sensitivity label, access control, retention, and disposal**. Test that dead-letter handling never writes raw PII into logs or dashboards.
 
-## 20. Mapping logs, telemetry, monitoring và DLP
+## 20. Mapping logs, telemetry, monitoring, and DLP
 
-Một security/compliance platform có thể thu thập dữ liệu nhạy cảm khi quét dữ liệu nhạy cảm. Control mapping cần **giảm thông tin lưu ở quan sát**, không tạo kho PII mới.
+A security or compliance platform can accumulate sensitive data while scanning sensitive data. Control mapping must **minimize data held in observability**, avoiding creation of a new PII warehouse.
 
 ### 20.1. Log control matrix
 
-| Điều cần tránh | Control | Cách kiểm chứng |
+| Anti-pattern to avoid | Control | Verification method |
 | --- | --- | --- |
-| Raw request/response body | Safe event logging and boundary redaction | Synthetic marker absent in logs |
-| Authorization/JWT/cookie | Header allowlist and secret scrub | Fake secret absent in APM |
-| Phone/email/orderRef ở metrics labels | Low-cardinality categorization | Metrics schema/config inspect |
+| Raw request/response bodies | Safe event logging and boundary redaction | Synthetic marker absent in logs |
+| Authorization/JWT/cookies | Header allowlist and secret scrubbing | Fake secret absent in APM |
+| Phone/email/`orderRef` in metric labels | Low-cardinality categorization | Metrics schema/config inspection |
 | Full SQL bind params | Parameter logging policy | Synthetic query not emitted raw |
-| Raw DLP matched excerpts | Alert metadata-only template | Alert sink has ruleCode not value |
+| Raw DLP matched excerpts | Metadata-only alert template | Alert sink holds `ruleCode`, not value |
 | AI prompt/completion logging | Provider/agent log config and DTO | Synthetic secret not duplicated |
-| Sensitive exception stack | Safe error code and traceRef | Error path integration test |
-| Deep debug capture bật nhầm | Feature/role/timebound controls | No uncontrolled full capture |
-| PII ở third-party telemetry | Vendor/egress data policy | Network destination verification |
-| Logs giữ quá policy | Retention and hold decisions | Per-target expiry/copy evidence |
+| Sensitive exception stacks | Safe error codes and `traceRef` | Error path integration test |
+| Accidental deep debug capture | Feature/role/timebound controls | No uncontrolled full capture |
+| PII in third-party telemetry | Vendor/egress data policy | Network destination verification |
+| Logs retained beyond policy | Retention and hold decisions | Per-target expiry/copy evidence |
 
-### 20.2. Có thể quan sát đủ mà không giữ raw
+### 20.2. Sufficient observability without storing raw values
 
 ~~~json
 {
@@ -767,109 +767,109 @@ Một security/compliance platform có thể thu thập dữ liệu nhạy cảm
 }
 ~~~
 
-Đây là event hư cấu. Tránh lưu raw value, customerRef hoặc unique orderRef trong labels; các refs vẫn cần phân quyền và retention.
+This is a fictional event. Avoid storing raw values, `customerRef`, or unique `orderRef` values in labels; even refs require access controls and retention.
 
-### 20.3. Detector coverage và fail modes
+### 20.3. Detector coverage and failure modes
 
-DLP không scan được file mã hóa hoặc nested format thì nên trả **UNSCANNABLE/UNKNOWN**, không “CLEAN”. Zero alerts khi scanner offline không chứng minh zero PII. Mapping chứa **scanner health, coverage, sampling, unsupported formats và escalation**.
+If DLP cannot scan encrypted files or nested archives, it should return **UNSCANNABLE/UNKNOWN**, never “CLEAN.” Zero alerts while a scanner is offline proves zero nothing about PII absence. Mappings include **scanner health, coverage, sampling, unsupported formats, and escalation**.
 
-### 20.4. Phân biệt detection và prevention
+### 20.4. Distinguish detection from prevention
 
-DLP detector MATCH nhưng SMTP test sink vẫn nhận MIME bytes = **enforcement FAIL**, dù alert dashboard có dòng Blocked. Mapping ghi **test cases cho actual delivery outcome**, không chỉ pattern match.
+A DLP detector firing `MATCH` while an SMTP test sink still receives MIME bytes is an **enforcement FAIL**, even if the alert dashboard displays “Blocked.” Mappings record **tests on actual delivery outcomes**, not just pattern matches.
 
-### 20.5. Logging trong incident cần decision riêng
+### 20.5. Incident logging requires a distinct decision
 
-Forensic logging tạm thời có thể cần thiết, nhưng phải có **scope, justification, approved audience, restricted vault, TTL/hold và review**; không bật raw capture vô hạn cho toàn production.
+Temporary forensic logging may be justified, yet demands **scope, rationale, approved audience, restricted vault storage, TTL/hold, and review**; never enable raw production capture indefinitely.
 
-## 21. Mapping AI, RAG, OCR, unstructured data và derived copies
+## 21. Mapping AI, RAG, OCR, unstructured data, and derived copies
 
-AI/RAG dễ làm xuất hiện bản sao ở **prompt/context, vector embeddings, tool outputs, OCR extracts, evaluation corpora và provider logs**. Control mapping phải bao phủ **ngữ cảnh đầu vào trước model**, không chỉ kiểm tra output.
+AI/RAG pipelines readily create copies in **prompts/contexts, vector embeddings, tool outputs, OCR extracts, evaluation corpora, and provider logs**. Control mapping must govern **inputs before they reach the model**, not only check model outputs.
 
-### 21.1. Control map theo ranh giới
+### 21.1. Boundary control map
 
 | Data path | Objective | Controls/evidence |
 | --- | --- | --- |
-| Source→OCR | Chỉ trích xuất cần thiết | Data category review, discard raw when unnecessary |
-| OCR→search | Nhãn/ACL đi theo derived text | Test query permissions and delete |
-| Search→RAG retriever | Chỉ đúng tenant/case/docs | Scoped retrieval and negative probe |
-| Tool→prompt | Không đưa full profile khi chỉ cần status | Field/row context projection |
+| Source→OCR | Extract only what is necessary | Data category review, discard raw if unneeded |
+| OCR→search | Labels/ACLs follow derived text | Test query permissions and deletes |
+| Search→RAG retriever | Only authorized tenant/case/docs | Scoped retrieval and negative probes |
+| Tool→prompt | Omit full profiles when status suffices | Field/row context projection |
 | Prompt→provider | Approved recipient and purpose | Network/API payload tests, contract |
-| Model output→user | Không lộ dữ liệu người khác | Authorization and output DLP |
-| Embeddings/chunks | Linkability/lifecycle governed | Index ACL, per-subject delete checks |
-| Evaluation/training | Không dùng raw production mặc định | Synthetic fixture/provenance review |
-| Telemetry/caches | Prompt text không log raw | Safe logging and provider retention |
+| Model output→user | Prevent leaking others’ data | Authorization and output DLP |
+| Embeddings/chunks | Govern linkability/lifecycle | Index ACLs, per-subject delete checks |
+| Evaluation/training | No default use of raw production data | Synthetic fixture/provenance review |
+| Telemetry/caches | Prompts not logged raw | Safe logging and provider retention |
 
-### 21.2. Prompt instruction không thay control
+### 21.2. Prompt instructions do not replace controls
 
-Dặn model “đừng trả số điện thoại” không ngăn **số điện thoại đã vào prompt hoặc provider logs**. Test **tool boundary và outbound data flow**, không chỉ xem câu trả lời của model.
+Telling a model “do not output phone numbers” does not stop **phone numbers from entering prompts or provider logs**. Test **tool boundaries and outbound data flows**, not just model answers.
 
-### 21.3. Không tự coi embeddings là anonymous
+### 21.3. Never assume embeddings are anonymous
 
-Embeddings có thể còn liên hệ với source và chứa metadata/links; classification, sharing và deletion cần đánh giá. Một token/hash cũng có thể linkable nếu mapping vault còn tồn tại.
+Embeddings can remain linked to sources and retain metadata/identifiers; classification, sharing, and deletion still require assessment. Tokens or hashes also remain linkable while a mapping vault exists.
 
-### 21.4. OCR hidden layer và binary metadata
+### 21.4. OCR hidden layers and binary metadata
 
-File PDF nhìn đã redact nhưng text layer/annotation có marker, hoặc ảnh có EXIF location. Mapping yêu cầu **content/metadata validation** theo format và ghi rõ unsupported scanner capabilities.
+A visually redacted PDF may keep markers in its text layer or annotations, and images can keep EXIF coordinates. Mappings require **content/metadata validation** per format and explicit reporting of unsupported scanner capabilities.
 
-### 21.5. Provider change và model version
+### 21.5. Provider changes and model versions
 
-Đổi model/AI vendor/region/tool integration làm thay đổi recipients và data handling, cần **owner, security/privacy và processor review theo charter**, evidence mới và rollback plan. Không reuse approval cũ ngoài scope.
+Changing models, AI vendors, regions, or tool integrations changes recipients and data handling, demanding **owner, security/privacy, and processor review per charter**, fresh evidence, and a rollback plan. Never reuse prior approvals out of scope.
 
-## 22. Mapping non-production, development và testing data
+## 22. Mapping non-production, development, and testing data
 
-Non-production có thể chứa **snapshot từ production, CI artifacts, seed datasets, screenshots, test PDFs, monitoring logs và model evaluation examples**. Labels và lifecycle không biến mất khi copy sang test project.
+Non-production environments may hold **production snapshots, CI artifacts, seed datasets, screenshots, test PDFs, monitoring logs, and model evaluation sets**. Labels and lifecycle obligations do not vanish when data is copied into a test project.
 
 ### 22.1. Test data controls
 
 | Requirement | Control | Verification |
 | --- | --- | --- |
-| Không dùng production PII cho routine tests | Synthetic fixture generator/source gate | Data provenance assertion |
-| Không import database clone vô hạn | Approval and restricted sandbox | Environment import logs |
-| Dữ liệu biến đổi không re-identify dễ | Risk assessment/mapping separation | Test linkability under scope |
-| Test sink không gửi live recipients | Isolated SMTP/HTTP/network egress | No-forward effective probe |
-| CI artifacts không chứa raw secrets | Artifact/log minimization | Fake token/PII marker checks |
-| Test accounts/roles không dùng production grants | Environment identity isolation | Cross-env access denied |
-| QA datasets có retention | Ephemeral cleanup/owner | Per-target disposal evidence |
-| Synthetic still classified where appropriate | Fixture metadata/categorization | Role and storage controls |
+| No production PII in routine tests | Synthetic fixture generator/source gate | Data provenance assertion |
+| No unrestricted DB clone imports | Approval and restricted sandbox | Environment import logs |
+| Transformed data resists trivial re-ID | Risk assessment/mapping separation | Scoped linkability testing |
+| Test sinks never email live recipients | Isolated SMTP/HTTP/network egress | No-forward effective probes |
+| CI artifacts hold no raw secrets | Artifact/log minimization | Fake token/PII marker checks |
+| Test accounts lack prod grants | Environment identity isolation | Cross-env access denied |
+| QA datasets have retention | Ephemeral cleanup/owner | Per-target disposal evidence |
+| Synthetic labeled where needed | Fixture metadata/categorization | Role and storage controls |
 
-### 22.2. Không nhầm pseudonymization với anonymization
+### 22.2. Never confuse pseudonymization with anonymization
 
-Thay tên bằng random code mà vẫn giữ **exact address, order history, device IDs** có thể link các records. Nếu buộc dùng data sản xuất dưới scope được duyệt, phải có controls **minimization, approval, restricted access, transformed copy/retention verification**; bài này ưu tiên synthetic.
+Replacing names with random IDs while retaining **exact addresses, order history, and device IDs** allows record linkage. If production data must be used under approved scope, enforce **minimization, approval, restricted access, and transformed-copy/retention verification**; this module strongly favors synthetic data.
 
-### 22.3. Test lifecycle của chính tests
+### 22.3. Lifecycle of the tests themselves
 
-Fixture tồn tại sau CI trong object buckets, email sink, quarantine, snapshot hoặc logs cần cleanup. Một suite kiểm tra deletion mà giữ raw test payload vĩnh viễn là thiết kế thiếu nhất quán.
+Fixtures left behind after CI in object buckets, email sinks, quarantines, snapshots, or logs need cleanup. A test suite validating deletion while preserving raw test payloads forever is inconsistent by design.
 
 ### 22.4. Environment-specific evidence
 
-PASS của local mock chỉ nói unit logic, không chứng minh cloud IAM hoặc external vendor. Nêu rõ **unit/integration/staging/effective production monitoring** và giới hạn riêng; không tự tạo live egress để chứng minh production DLP.
+Passing a local mock tests unit logic, not cloud IAM or external vendors. Clearly distinguish **unit/integration/staging/effective production monitoring** and their limits; never emit live production data externally to test production DLP.
 
-## 23. Mapping retention, hold, correction, deletion và data subject flows
+## 23. Mapping retention, holds, correction, deletion, and data subject flows
 
-Retention và data subject rights cần **per-target quyết định theo rule áp dụng**, không gộp vào một Boolean delete=true. Không tự đưa hạn pháp lý hoặc nghĩa vụ xóa mọi backup ngay lập tức.
+Retention and data subject rights require **per-target decisions under applicable rules**, never collapsed into a single boolean `delete=true`. Do not invent statutory timeframes or assume all backups must be purged immediately.
 
-### 23.1. Control objectives và mappings
+### 23.1. Control objectives and mappings
 
-| Mục tiêu | Controls | Test |
+| Objective | Controls | Test |
 | --- | --- | --- |
-| Data giữ đúng purpose và policy | Per-category retention decision | Trigger/age/version test |
-| Exception được giữ có giới hạn | Hold/retention exception ledger | Correct asset, reason, access, review |
-| Không dùng data đã restrict cho purpose cấm | Purpose-bound authorization | Analytics/AI job denied |
-| Correction cập nhật đúng data | Authoritative source + derived reconciliation | Cache/search/vendor consistency |
-| Xóa đúng subject/tenant | Verified identity + scoped target plan | Same localRef A/B negative |
-| Không xóa protected evidence mù | Applicable exception decision | Preserved narrow copy, no broad access |
-| Không hồi sinh data từ stream | Replay guard/current decision | V1 event after deletion rejected |
-| Vendor tasks có evidence trung thực | Processor request and callback ledger | ACK vs APPLIED vs VERIFIED |
-| Data access export không lộ subject khác | Field/row projection + secure delivery | Actual export bytes/recipient deny |
-| Restore tôn trọng quyết định hiện hành | Restore reconciliation gate | Effective serving after restore |
+| Keep data strictly per purpose/policy | Per-category retention decisions | Trigger/age/version tests |
+| Scope retained exceptions | Hold/retention exception ledger | Right asset, reason, access, review |
+| Prevent restricted data use for banned purposes | Purpose-bound authorization | Analytics/AI jobs denied |
+| Propagate corrections accurately | Authoritative source + derived reconciliation | Cache/search/vendor consistency |
+| Delete right subject/tenant | Verified identity + scoped target plan | Same `localRef` A/B negative test |
+| Avoid blindly erasing protected evidence | Applicable exception decisions | Narrow preserved copy, no broad access |
+| Prevent stream resurrection | Replay guard/current decision check | V1 event post-deletion rejected |
+| Report vendor task states honestly | Processor request and callback ledger | ACK vs. APPLIED vs. VERIFIED |
+| Access exports omit other subjects | Field/row projection + secure delivery | Actual export bytes/recipient deny |
+| Restores honor current decisions | Restore reconciliation gate | Effective serving post-restore |
 
-### 23.2. Data subject flow và control mapping
+### 23.2. Data subject workflows and control mapping
 
-Một request có thể đi qua **identity, policy applicability, subject resolution, field decisions, source/derived copies, processor tasks và secure response**. Mapping nêu actor/owner cho từng control. **Identity verified** không chứng minh **all targets deleted**, giống như **export created** không chứng minh đã gửi đúng người.
+A request flows through **identity verification, policy applicability, subject resolution, field decisions, source/derived copies, processor tasks, and secure delivery**. Mappings name actors/owners per control. **Identity verified** does not prove **all targets deleted**, just as **export generated** does not prove it reached the rightful recipient.
 
-### 23.3. Hold có thể ưu tiên hơn một số operations, không mọi purpose
+### 23.3. Holds override certain operations, not all purposes
 
-Một invoice phải được bảo toàn theo quyết định có thẩm quyền có thể không được xóa tại một thời điểm, nhưng marketing/AI use liên quan vẫn có thể phải hạn. Test **asset/field/purpose-specific hold**, không global preserve toàn account.
+An invoice preserved under valid authority might not be deleted at a given time, yet marketing or AI training uses of it may still have to stop. Test **asset/field/purpose-specific holds**, not blanket account preservation.
 
 ### 23.4. Per-target status
 
@@ -886,31 +886,31 @@ Approved scoped request:
 Overall result: PARTIAL with owner/evidence limits.
 ~~~
 
-Vendor ACK hoặc HTTP 202 chưa đủ để nói copies được dispose. State **PARTIAL/UNKNOWN** có giá trị quản trị và phải dẫn tới next action.
+Vendor ACKs or HTTP 202 responses do not prove copies were disposed. `PARTIAL`/`UNKNOWN` states carry governance value and must drive follow-up actions.
 
-### 23.5. Control mapping không thể quyết định quyền pháp lý thay người có thẩm quyền
+### 23.5. Control mapping cannot make legal determinations for authorized authorities
 
-Applicability, lawful holds, obligations và response deadlines cần **legal/privacy/records-approved policyRefs**. Một control matrix kỹ thuật không thay legal interpretation hoặc contractual decision.
+Applicability, lawful holds, obligations, and deadlines demand **legal/privacy/records-approved `policyRefs`**. A technical control matrix cannot replace legal interpretation or contractual decisions.
 
-## 24. Mapping backups, replicas, restore và business continuity
+## 24. Mapping backups, replicas, restores, and business continuity
 
-Backup/replica là nơi dễ mất nhãn, IAM hoặc current deletion decisions. Cần một mục mapping riêng cho **replication path, destination account/region, key/access policies, retention và restore**.
+Backups and replicas easily lose tags, IAM restrictions, or current deletion decisions. Dedicated mapping entries must cover **replication paths, destination accounts/regions, key/access policies, retention, and restores**.
 
 ### 24.1. Backup control matrix
 
 | Risk | Control | Evidence/test |
 | --- | --- | --- |
-| Backup không encrypt/khác key scope | KMS/key policy and encrypted backup | Key/decrypt role probes |
-| Cross-region replica gửi ngoài approval | Destination region/account allowlist | Replication config + effective target |
-| Restore mở lại data đã deleted | Current-decision reconciliation before serving | Synthetic restoration drill |
-| Snapshot tạo IAM grants cũ | Reapply permissions and audit | Unauthorized actor denied |
-| Replica classification mất tag | Label/metadata propagation | Tag and content category checks |
-| Retention expired nhưng versions còn | Per-target lifecycle reconciliation | Object versions inventory |
-| Backup hold xung đột deletion | Scoped decision and access restrictions | Exception/evidence report |
-| DR runbook bỏ qua verification | Release gate before traffic | Verified restoration state |
+| Unencrypted backup / wrong key scope | KMS/key policies and encrypted backups | Key/decrypt role probes |
+| Cross-region replica sent unapproved | Destination region/account allowlist | Replication config + effective target |
+| Restore revives deleted data | Current-decision reconciliation pre-serving | Synthetic restoration drill |
+| Snapshot revives stale IAM grants | Reapply permissions and audit | Unauthorized actor denied |
+| Replica loses classification tag | Label/metadata propagation | Tag and content category checks |
+| Expired retention yet versions persist | Per-target lifecycle reconciliation | Object versions inventory |
+| Backup hold conflicts with deletion | Scoped decisions and access controls | Exception/evidence report |
+| DR runbook skips verification | Release gate prior to traffic | Verified restoration state |
 | Third-party backup status unknown | Processor/custodian evidence | UNKNOWN and escalation |
 
-### 24.2. Restore gate theo policy hiện hành
+### 24.2. Restore gate enforcing current policies
 
 ~~~mermaid
 flowchart TD
@@ -923,69 +923,69 @@ flowchart TD
     F -->|No| H[Isolate affected targets and escalate]
 ~~~
 
-### 24.3. Không suy backup deletion từ source deletion
+### 24.3. Do not infer backup deletion from source deletion
 
-Một API DELETE trên PostgreSQL không xóa ngay object snapshot, vendor archive hoặc downloaded CSV. Mapping cần **method, policy, target, verification capability và timeline rule**, giữ trạng thái UNKNOWN nếu không thể xác nhận.
+An API DELETE in PostgreSQL does not immediately purge object snapshots, vendor archives, or downloaded CSVs. Mappings specify **method, policy, target, verification capability, and timeline rules**, keeping `UNKNOWN` whenever unconfirmed.
 
-### 24.4. Restoration evidence khác backup existence
+### 24.4. Restoration evidence differs from backup existence
 
-Backup job SUCCESS chứng minh một backup được tạo theo scope, không chứng minh có thể restore đúng privacy state. Test restore có **current policy, tenant/role checks, key control, historical log/queue reconciliation và serving gate**.
+A backup job returning `SUCCESS` proves a snapshot was created within scope, not that it restores safely with privacy state intact. Restore drills validate **current policies, tenant/role checks, key controls, historical log/queue reconciliation, and serving gates**.
 
-### 24.5. RTO/RPO không thay security/privacy controls
+### 24.5. RTO/RPO do not waive security/privacy controls
 
-Recovery objectives phục vụ availability, nhưng không miễn việc hạn quyền hoặc ngăn data resurrection. Khi conflict business continuity, dùng **approved risk decisions/compensating controls**, không tự mở toàn bộ data sau restore.
+Recovery targets serve availability, not an exemption to weaken access control or resurrect erased data. When business continuity conflicts arise, record **approved risk decisions and compensating controls**, never opening full historical data post-restore by default.
 
-## 25. Phân loại preventive, detective, corrective và recovery controls
+## 25. Classifying preventive, detective, corrective, and recovery controls
 
-Mapping cần thể hiện **control làm giảm khả năng xảy ra lỗi**, chỉ **phát hiện**, **khắc phục** hay giúp **phục hồi sau sự cố**. Không lấy control detective làm bằng chứng một nguy cơ đã bị ngăn từ đầu.
+Mappings must clarify whether a control **reduces error likelihood**, only **detects**, **remediates**, or aids **post-incident recovery**. Never present a detective control as proof that an exposure was prevented.
 
-### 25.1. Phân loại theo chức năng
+### 25.1. Functional classification
 
-| Control family | Ví dụ | Điều nó có thể chứng minh | Không tự chứng minh |
+| Control family | Examples | What it can prove | What it cannot prove alone |
 | --- | --- | --- | --- |
-| Preventive | Typed DTO, ABAC, field allowlist, egress deny | Unauthorized action có thể bị chặn trước boundary | Không có copies lịch sử |
-| Detective | DLP scan, schema drift alert, SIEM rule | Quan sát match/rule violation trong coverage | Bytes chưa rời hệ thống |
-| Corrective | Revoke grant, reproject event, sanitize logs | Một lỗi/đường processing được sửa | Vendor archive đã sạch |
-| Recovery | Restore policy reconciliation, incident runbook | Tái lập safe state sau lỗi | Mọi snapshot đều đã kiểm tra |
-| Compensating | Manual two-person approval khi control chính unavailable | Một risk được hạn trong scope thay thế | Primary control đã được sửa |
-| Deterrent/administrative | Training, approved SOP, owner sign-off | Tăng khả năng vận hành có kỷ luật | Actual runtime enforce |
-| Monitoring/assurance | Control probes, evidence review, audits | Chứng minh trạng thái trong observation scope | Continuous protection khi chưa có live coverage |
+| Preventive | Typed DTO, ABAC, field allowlist, egress deny | Unauthorized action blockable pre-boundary | Absence of historical copies |
+| Detective | DLP scan, schema drift alert, SIEM rule | Match/violation observed within coverage | Bytes never left the system |
+| Corrective | Revoke grant, reproject event, sanitize logs | One bug/processing path fixed | Vendor archives are clean |
+| Recovery | Restore policy reconciliation, incident runbook | Safe state restored post-incident | Every snapshot was verified |
+| Compensating | Two-person manual review during outage | Risk bounded under interim scope | Primary control repaired |
+| Deterrent/administrative | Training, approved SOP, owner sign-off | Raises disciplined operation likelihood | Actual runtime enforcement |
+| Monitoring/assurance | Control probes, evidence review, audits | Proves state within observation scope | Continuous coverage where blind spots exist |
 
-### 25.2. Minh họa với partner webhook
+### 25.2. Partner webhook illustration
 
-**Preventive:** producer DTO chỉ có status, gateway allowlist, recipient authentication. **Detective:** scan payload và alert unknown fields. **Corrective:** chặn route, xóa extra field, đánh giá vendor copy. **Recovery:** replay/reconcile đúng policy, restore từ snapshot nếu cần và không resurrect data bị xóa.
+**Preventive:** status-only producer DTO, gateway allowlist, recipient auth. **Detective:** payload scan alerting unknown fields. **Corrective:** disable route, drop extra fields, assess vendor copies. **Recovery:** replay/reconcile under current policy, restore snapshot if needed without resurrecting deleted data.
 
-Một alert của scanner **không thay preventive DTO**; một hotfix mới **không xóa lịch sử đã gửi**.
+A scanner alert **never replaces a preventive DTO**; a new hotfix **never erases bytes already emitted**.
 
-### 25.3. Không có yêu cầu mọi objective cần mọi loại control
+### 25.3. Not every objective needs every control type
 
-Mức defense-in-depth phụ thuộc **risk, expected impact, cost, latency, criticality và current safeguards**. Một field Public ít linkable có thể không cần cùng review như Restricted ID. Risk owner cần lập luận và evidence thay vì máy móc đếm tools.
+Defense-in-depth depends on **risk, expected impact, cost, latency, criticality, and existing safeguards**. A low-linkage Public field need not undergo the same scrutiny as Restricted IDs. Risk owners supply rationale and evidence rather than mechanically counting tools.
 
 ### 25.4. Common-mode failure
 
-Nếu schema validation, DLP và logging đều dựa vào một serializer bỏ qua nested fields, ba controls có thể cùng miss. Test **independent observer tại recipient, negative nested fixtures và alternate transport paths** để giảm false assurance.
+If schema validation, DLP, and logging all depend on a serializer that skips nested fields, all three can miss together. Test **independent sink observers, nested negative fixtures, and alternate transport paths** to guard against false assurance.
 
-## 26. Coverage matrix và cách tính control gap
+## 26. Coverage matrix and calculating control gaps
 
-“Mapped 100%” có thể sai nếu denominator chỉ gồm những assets đã biết. Mỗi mapping có thể thiếu **implementation, test, evidence, owner hoặc actual data path**. Nên đo từng lớp.
+“100% mapped” is misleading if the denominator includes only known assets. Each mapping may still lack **implementation, tests, evidence, ownership, or actual paths**. Measure each dimension separately.
 
-### 26.1. Những trạng thái độc lập
+### 26.1. Independent status dimensions
 
-| Dimension | State values minh họa | Ý nghĩa |
+| Dimension | Illustrative states | Meaning |
 | --- | --- | --- |
-| Requirement coverage | LINKED / UNMAPPED / NOT_APPLICABLE_REVIEWED | Có mapping đúng applicability? |
-| Asset coverage | INVENTORIED / PARTIAL / UNKNOWN | Có thấy sources/copies? |
-| Control design | DRAFT / APPROVED / REJECTED | Design được duyệt? |
-| Implementation | NOT_STARTED / DEPLOYED / STALE | Control hiện diện? |
-| Verification | NOT_TESTED / PASS / FAIL / UNSUPPORTED | Effective test result |
-| Evidence freshness | CURRENT / EXPIRED / UNKNOWN | Kết quả còn phù hợp? |
-| Target lifecycle | APPLIED / VERIFIED / PENDING / EXCEPTION | Corrective/delete outcome |
-| Exception | NONE / ACTIVE_SCOPED / EXPIRED / IN_DISPUTE | Quyền chấp nhận risk |
-| Residual risk | REVIEWED / OPEN / UNKNOWN | Rủi ro còn lại |
+| Requirement coverage | LINKED / UNMAPPED / NOT_APPLICABLE_REVIEWED | Mapped per applicability? |
+| Asset coverage | INVENTORIED / PARTIAL / UNKNOWN | Sources/copies discovered? |
+| Control design | DRAFT / APPROVED / REJECTED | Design approved? |
+| Implementation | NOT_STARTED / DEPLOYED / STALE | Control present? |
+| Verification | NOT_TESTED / PASS / FAIL / UNSUPPORTED | Effective test outcome |
+| Evidence freshness | CURRENT / EXPIRED / UNKNOWN | Still valid? |
+| Target lifecycle | APPLIED / VERIFIED / PENDING / EXCEPTION | Corrective/deletion status |
+| Exception | NONE / ACTIVE_SCOPED / EXPIRED / IN_DISPUTE | Risk acceptance validity |
+| Residual risk | REVIEWED / OPEN / UNKNOWN | Remaining risk |
 
-Không tạo một Boolean protected=true từ các cột này mà không định nghĩa **pass criteria và dependency**.
+Never synthesize a single boolean `protected=true` across these columns without explicit **pass criteria and dependency rules**.
 
-### 26.2. Coverage theo nhóm có ý nghĩa
+### 26.2. Meaningful grouped coverage
 
 ~~~text
 Known requirements R = {R1, R2, ..., Rn}
@@ -1001,69 +1001,69 @@ Coverage questions:
   6. Shadow/unknown paths are called out, not assumed absent?
 ~~~
 
-Nếu cần tỷ lệ, có thể dùng **đếm mapping applicable và verified / tổng applicable đã biết** theo category. Nhưng phải công bố **known-scope denominator và inventory confidence**, không gọi nó là tỷ lệ bảo vệ toàn doanh nghiệp.
+When reporting percentages, state **applicable verified mappings / known applicable mappings** per category, disclosing the **known-scope denominator and inventory confidence** rather than labeling it an enterprise protection rate.
 
 ### 26.3. Finding classes
 
-- **UNMAPPED_REQUIREMENT:** Rule có hiệu lực nhưng không có control objective/mapping.
-- **UNOWNED_ASSET:** Asset/copy tồn tại nhưng owner trống.
-- **ORPHAN_CONTROL:** Tool/config tồn tại nhưng không có objective/approved purpose rõ.
-- **IMPLEMENTATION_MISSING:** Mapping có design nhưng không triển khai.
-- **TEST_MISSING:** Deploy có thật nhưng không có test oracle.
-- **EVIDENCE_STALE:** Test PASS trên schema/engine cũ.
-- **INEFFECTIVE_CONTROL:** Unit decision PASS nhưng target nhận data không được phép.
-- **CONFLICTING_CONTROLS:** Một layer ALLOW, layer khác DENY không có precedence rõ.
-- **UNKNOWN_RECIPIENT:** SDK/vendor/subprocessor mới chưa nằm trong inventory.
-- **EXCEPTION_EXPIRED:** Risk acceptance hết hạn.
-- **UNVERIFIED_COPY:** Source đã sửa/xóa nhưng derived/backup/vendor chưa xác minh.
+- **UNMAPPED_REQUIREMENT:** Effective rule lacks a control objective/mapping.
+- **UNOWNED_ASSET:** Asset/copy exists with empty owner.
+- **ORPHAN_CONTROL:** Tool/config exists without a clear objective or approved purpose.
+- **IMPLEMENTATION_MISSING:** Mapping is designed yet unimplemented.
+- **TEST_MISSING:** Deployed in reality yet lacks a test oracle.
+- **EVIDENCE_STALE:** Tests passed on older schemas/engines.
+- **INEFFECTIVE_CONTROL:** Unit logic passed yet disallowed bytes reached the target.
+- **CONFLICTING_CONTROLS:** One layer ALLOWs while another DENYs without clear precedence.
+- **UNKNOWN_RECIPIENT:** New SDK/vendor/subprocessor absent from inventory.
+- **EXCEPTION_EXPIRED:** Risk acceptance has lapsed.
+- **UNVERIFIED_COPY:** Source modified/deleted while derived/backup/vendor copies remain unverified.
 
-### 26.4. Những số đo tránh gây hiểu lầm
+### 26.4. Misleading metrics to avoid
 
-Đừng cộng **số DLP rules, số IAM roles và số encrypted buckets** rồi coi là assurance score. Một encrypted database với 100 policies nhưng một public export có thể vẫn là gap nghiêm trọng. Ưu tiên **risk-weighted findings, actual control outcomes và unresolved exposure**.
+Do not sum **DLP rule counts, IAM roles, and encrypted buckets** into an assurance score. An encrypted database with 100 policies alongside one public export can remain a severe exposure. Prioritize **risk-weighted findings, actual control outcomes, and unresolved exposures**.
 
-### 26.5. Coverage phải tự mở rộng khi asset graph thay đổi
+### 26.5. Coverage must expand dynamically as the asset graph grows
 
-Khi thêm event consumer/region/SDK plugin, **new path chưa mapping** phải làm coverage state chuyển REVIEW/PARTIAL. Không giữ 100% từ snapshot inventory cũ.
+Whenever a new event consumer, region, or SDK plugin appears, the **unmapped path** must drop coverage to `REVIEW`/`PARTIAL` rather than preserving 100% from a stale snapshot.
 
-## 27. Test oracle và evidence cho control mapping
+## 27. Test oracles and evidence for control mapping
 
-Một test oracle cho biết **kết quả nào đúng**, độc lập với hệ thống đang được thử. Kết quả “control enabled” không đủ để chứng minh hạn data use.
+A test oracle defines **expected correctness** independently of the system under test. Reporting “control enabled” does not prove data usage was actually bounded.
 
-### 27.1. Evidence hierarchy minh họa
+### 27.1. Illustrative evidence hierarchy
 
-| Evidence source | Mạnh ở điểm nào | Giới hạn |
+| Evidence source | Strength | Limitation |
 | --- | --- | --- |
-| Design approval | Scope/risk/authority được duyệt | Chưa vận hành |
-| Policy-as-code lint | Syntax/fields hợp lệ | Không biết source purpose đúng |
-| Unit test | Function quyết định đúng fixture | Không chứng minh transport |
-| Integration test | Adapter/component thực phản ứng đúng | Có thể chưa cover toàn pipeline |
-| Independent sink probe | Recipient có nhận bytes hay không | Chỉ đúng sink/time/channel |
-| IAM/DB effective access probe | Actor/role bị deny theo scope | Cache/alternate routes còn |
-| DLP/monitoring alert | Detector quan sát vi phạm | Scanner may sample/false-negative |
-| Storage lifecycle audit | Target báo dispose/retention | Other copies chưa verified |
-| Backup restore drill | Gate/reconciliation trong test | Snapshot/region khác chưa cover |
-| Vendor confirmation | Thông tin theo agreement và scope vendor | Không tự là independent proof mọi backup |
-| Production-safe metrics | Trends/drift/coverage theo runtime | Không nên chứa raw PII, sampling |
+| Design approval | Scope/risk/authority vetted | Not yet operating |
+| Policy-as-code lint | Valid syntax/fields | Unaware of true source purpose |
+| Unit test | Function evaluates fixtures properly | Does not prove transport |
+| Integration test | Real adapters/components respond properly | May omit full pipeline |
+| Independent sink probe | Shows whether recipient received bytes | Specific to sink/time/channel |
+| IAM/DB effective access probe | Actor/role denied within scope | Caches/alternate paths may remain |
+| DLP/monitoring alert | Detector observes violations | Scanners may sample/have false negatives |
+| Storage lifecycle audit | Target reports disposal/retention | Other copies unverified |
+| Backup restore drill | Gate/reconciliation in lab | Other snapshots/regions uncovered |
+| Vendor confirmation | Info per vendor contract/scope | Not independent proof across all backups |
+| Production-safe metrics | Runtime trends/drift/coverage | Must omit raw PII; subject to sampling |
 
-### 27.2. Synthetic fixtures phải có ground truth
+### 27.2. Synthetic fixtures must have ground truth
 
-Dùng **SYN-TENANT-A, SYN-TENANT-B cùng local orderRef, fake token marker, synthetic Restricted PDF, status event extra field và unapproved test recipient**. Không dùng phone thật, production JWT, khách thật hoặc live email address để thử DLP/rights.
+Use **SYN-TENANT-A, SYN-TENANT-B sharing local `orderRef`, fake token markers, synthetic Restricted PDFs, status events with extra fields, and unapproved test recipients**. Never use real phone numbers, production JWTs, real customers, or live emails to test DLP or rights flows.
 
-### 27.3. Negative test thường quan trọng hơn “normal path PASS”
+### 27.3. Negative tests often outweigh “happy-path PASS”
 
-Một API cho phép A đọc record A là điều kiện cần nhưng **A không đọc record B trùng ID** mới phát hiện lỗ hổng tenant. Tương tự email policy phải kiểm tra **To/Cc/Bcc/group alias**, object ACL kiểm tra anonymous read, DLP kiểm tra encrypted/unsupported file trả UNKNOWN.
+Proving A can read A is necessary, yet **proving A cannot read B’s matching ID** uncovers tenant isolation flaws. Likewise, email policies must test **To/Cc/Bcc/group aliases**, object ACLs must test anonymous reads, and DLP must confirm encrypted/unsupported files yield `UNKNOWN`.
 
-### 27.4. Chỉ thử được gì thì tuyên bố nấy
+### 27.4. Claim only what was actually tested
 
-Một test scanner ở sandbox không chứng minh **real SaaS remote config**, một DB permission probe không chứng minh **API cache**, một DELETE source row không chứng minh **vendor copies**. Mapping lưu **assuranceScope, environment, version, method, observedAt và limitations**.
+A sandbox scanner test does not prove **live SaaS remote configurations**, a DB permission probe does not prove **API caches**, and a source DELETE does not prove **vendor copies**. Record **`assuranceScope`, environment, version, method, `observedAt`, and limitations**.
 
-### 27.5. Test evidence không nên là raw data copy
+### 27.5. Test evidence must not become a raw data dump
 
-Một screenshot, SQL output hoặc raw HTTP body có thể lộ PII. Dùng **caseRef, fieldCategory, safe action, count/band, evidenceRef, synthetic hash**. Nếu cần forensic raw content, lưu restricted vault với ACL, purpose và retention, không đính kèm vào ticket chung.
+Screenshots, SQL outputs, and raw HTTP bodies can leak PII. Record **`caseRef`, `fieldCategory`, safe action, counts/bands, `evidenceRef`, and synthetic hashes**. When raw forensic content is unavoidable, store it in a restricted vault with ACLs, purpose, and retention—never attached to general tickets.
 
-## 28. YAML policy-as-code: Control mapping contract
+## 28. YAML policy-as-code: control mapping contract
 
-Pseudo YAML này minh họa cách mô tả **mapping rule, technical controls, tests, ownership và failures**. Nó không phải config native của Spring Security, AWS, Kafka hay một công cụ GRC.
+This pseudo-YAML illustrates how to model **mapping rules, technical controls, tests, ownership, and failures**. It is not native syntax for Spring Security, AWS, Kafka, or any GRC tool.
 
 ~~~yaml
 policy_id: classification_minimization_control_mapping
@@ -1169,27 +1169,27 @@ assurance:
     - BACKUP_RESTORE
 ~~~
 
-### 28.1. Schema YAML cần được kiểm thử, không chỉ đọc
+### 28.1. YAML schemas must be tested, not just read
 
-Một implementation có thể dùng JSON Schema hoặc typed config để validate IDs, enum values, referenced controls, required tests và **referential integrity**. Nhưng nếu policy registry chỉ là documentation, cần mapping tới **actual deployed config và runtime evidence**.
+Implementations can use JSON Schema or typed configs to validate IDs, enums, referenced controls, required tests, and **referential integrity**. However, if the policy registry is merely documentation, it must be mapped onto **actual deployed configs and runtime evidence**.
 
-### 28.2. Một mapping chưa có test không được VERIFIED
+### 28.2. An untested mapping cannot become VERIFIED
 
-Trong YAML, một control có **test_case_refs** nhưng chưa có **test result evidence** vẫn là DESIGNED/PLANNED. Không tự chuyển state khi CI tạo test case nhưng chưa chạy trên implementation version tương ứng.
+In YAML, a control listing **`test_case_refs`** without **test result evidence** remains `DESIGNED`/`PLANNED`. Never flip state automatically when CI defines a test case without executing it against the matching implementation version.
 
-### 28.3. Người quyết định và người triển khai khác nhau
+### 28.3. Decision-makers and implementers differ
 
-Data owner duyệt purpose/fields, custodian đặt DTO/IAM/Kafka config, QA/security kiểm chứng. Yêu cầu approval chain phải theo charter; YAML không tự cấp quyền admin cho user có roleRef do client điền.
+Data owners approve purposes/fields, custodians configure DTOs/IAM/Kafka, and QA/security verify. Approval chains follow the governance charter; YAML does not magically confer admin authority to any caller passing a `roleRef`.
 
-### 28.4. Pseudo configuration không áp mọi công cụ
+### 28.4. Pseudo-configuration does not apply literally to every tool
 
-Không coi các enum giả như restrict_pending_review là literal option của vendor DLP/cloud policy. Team phải viết adapter/translator rõ ràng và test **correct mapping semantics**.
+Do not assume synthetic enums like `restrict_pending_review` are literal vendor DLP or cloud policy flags. Teams must write explicit adapters/translators and test **proper mapping semantics**.
 
-## 29. PostgreSQL: Lưu control mapping, targets và evidence an toàn
+## 29. PostgreSQL: storing control mappings, targets, and evidence safely
 
-Một registry có thể dùng PostgreSQL để quản lý **requirements, controls, mappings và verification outcomes** mà không lưu raw personal data. SQL dưới đây là **thiết kế minh họa**, cần hardening/authorization/migrations khi sử dụng thực.
+A registry can use PostgreSQL to manage **requirements, controls, mappings, and verification outcomes** without storing raw personal data. The SQL below is an **illustrative design**, requiring hardening, authorization, and migrations for real use.
 
-### 29.1. Definition và mapping
+### 29.1. Definitions and mappings
 
 ~~~sql
 CREATE TABLE governance_control (
@@ -1238,7 +1238,7 @@ CREATE TABLE governance_control_evidence (
 );
 ~~~
 
-### 29.2. Phát hiện mappings thiếu implementation
+### 29.2. Detecting mappings lacking implementations
 
 ~~~sql
 SELECT mapping_ref, requirement_ref, asset_ref,
@@ -1252,9 +1252,9 @@ WHERE implementation_ref IS NULL
 ORDER BY owner_ref, asset_ref, mapping_ref;
 ~~~
 
-Query này chỉ tìm **mappings đã tồn tại nhưng thiếu implementation**. Nó **không** phát hiện requirement không có mapping hoặc shadow asset chưa catalog. Phải đối chiếu với **requirement registry và inventory graph** để tìm unmapped/orphan.
+This query finds only **existing mappings lacking implementation**. It does **not** catch unmapped requirements or uncataloged shadow assets. Reconcile against the **requirement registry and inventory graph** to detect unmapped/orphan items.
 
-### 29.3. Phát hiện mapping chưa có evidence
+### 29.3. Detecting mappings lacking evidence
 
 ~~~sql
 SELECT m.mapping_ref, m.requirement_ref,
@@ -1270,19 +1270,19 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Ở đây **scope_version** mô tả phạm vi dữ liệu/purpose, còn **implementation_version** là phiên bản triển khai cần khớp với evidence. Query mới chỉ sàng lọc sự tồn tại của PASS cùng version; sản phẩm thật vẫn phải kiểm tra **freshness, environment, test method, target coverage và negative cases**. Một record PASS có thể stale hoặc không đúng môi trường mà query chưa bắt được.
+Here **`scope_version`** describes data/purpose scope while **`implementation_version`** tracks the deployed version matching the evidence. This query only screens for a PASS matching version; production systems must still verify **freshness, environment, test methods, target coverage, and negative cases**. A PASS record may be stale or from the wrong environment without this query catching it.
 
-### 29.4. Query không tự chứng minh hiệu lực
+### 29.4. Queries do not prove effectiveness on their own
 
-Row mappingState=VERIFIED hoặc evidence PASS có thể bị ghi sai. Ứng dụng thật cần **test provenance, trusted writers, immutable history/versioning, evidence validation**, và role restrictions. Đừng cấp direct INSERT quyền rộng cho mọi owner hoặc CI job.
+Rows with `mappingState=VERIFIED` or evidence `PASS` could be recorded improperly. Real systems require **test provenance, trusted writers, immutable history/versioning, evidence validation**, and strict role restrictions. Never grant broad direct `INSERT` access to every owner or CI job.
 
-### 29.5. Không lưu dữ liệu nhạy cảm trong evidence ledger
+### 29.5. Never store sensitive data in the evidence ledger
 
-Các refs có thể linkable và tiết lộ data flows. Dùng **ACL, encrypted storage, retention, access audit, scoped read APIs**. Tránh cột rawPayload, matchedText, documentBytes, customerEmail, jwtToken trong bảng.
+Refs themselves can be linkable and reveal data flows. Enforce **ACLs, encrypted storage, retention, access auditing, and scoped read APIs**. Avoid columns like `rawPayload`, `matchedText`, `documentBytes`, `customerEmail`, or `jwtToken`.
 
-## 30. Java 17: Đánh giá trạng thái mapping có điều kiện
+## 30. Java 17: conditional evaluation of mapping state
 
-Ví dụ Java dưới đây mô hình hóa yêu cầu **scope đã được duyệt, implementation hiện hành và evidence khớp version**. Đây **không phải policy engine hoàn chỉnh**, cũng không tự triển khai controls vào Spring Boot/cloud.
+The Java example below models **approved scope, active implementation, and version-matched evidence**. It is **not a complete policy engine**, nor does it deploy controls into Spring Boot or the cloud.
 
 ### 30.1. Domain records
 
@@ -1331,7 +1331,7 @@ record MappingAssessment(
         String reasonCode) {}
 ~~~
 
-### 30.2. Hàm đánh giá giản lược
+### 30.2. Simplified evaluation function
 
 ~~~java
 import java.time.Instant;
@@ -1398,21 +1398,21 @@ public final class ControlMappingEvaluator {
 }
 ~~~
 
-### 30.3. Điểm làm rõ của ví dụ
+### 30.3. Key nuances of the example
 
-Hàm này cố tình kiểm **binding, target, implementation version** và yêu cầu observer độc lập trước khi VERIFIED_FOR_SCOPE. Tuy vậy, nó **chưa** kiểm freshness/expiry, expected test suite completeness, environment, operation, recipient, multi-control dependencies, exception, owner charter hay authentic evidence signing.
+This method explicitly checks **binding, target, and implementation version**, requiring an independent observer before `VERIFIED_FOR_SCOPE`. Even so, it **does not yet** verify freshness/expiry, expected test suite completeness, environment, operation, recipient, multi-control dependencies, exceptions, owner charter authority, or cryptographic evidence signing.
 
-### 30.4. Scope/version matching không tự đủ
+### 30.4. Scope/version matching alone is insufficient
 
-Trong sản phẩm thật, một PASS từ môi trường sandbox không tự là PASS cho production deployment; **evidence.environment và deployment identities** cần được so. Bài giữ ví dụ ngắn để làm rõ logic nhưng không tuyên bố production-ready.
+In production, a PASS from sandbox cannot stand in for production deployment; **`evidence.environment` and deployment identities** must match. The example stays brief to illustrate the logic without claiming production readiness.
 
-### 30.5. Không thể dùng client-supplied ownerApproved
+### 30.5. Never trust client-supplied `ownerApproved`
 
-Boolean ownerApproved và currentAssignment trong record phải được cung cấp bởi **trusted governance/identity services**; nếu client điền true trong JSON thì không có giá trị authority. Tầng API cần authz, transaction, ownerRef/version, audit và anti-replay.
+The booleans `ownerApproved` and `currentAssignment` must be supplied by **trusted governance/identity services**; a client sending `true` in JSON holds zero authority. The API layer needs authz, transactions, `ownerRef`/version checks, audit logs, and anti-replay protection.
 
-## 31. JUnit: Kiểm thử mapping thiếu, sai và quá hạn scope
+## 31. JUnit: testing missing, mismatched, and out-of-scope mappings
 
-Các unit tests minh họa sử dụng JUnit Jupiter, Java records ở mục 30. Chúng không chạy deployment thật, nhưng giúp bảo vệ logic **không gọi VERIFIED khi chỉ có approval/ACK hoặc evidence từ version/target khác**.
+These illustrative JUnit Jupiter tests exercise the Java records from section 30. They do not run real deployments, yet guard against **declaring `VERIFIED` based solely on an approval/ACK or evidence from another version/target**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1528,25 +1528,25 @@ class ControlMappingEvaluatorTest {
 }
 ~~~
 
-### 31.1. Unit tests không là whole-system tests
+### 31.1. Unit tests are not whole-system tests
 
-Các tests không quan sát actual webhook payload, Kafka key/header hoặc DB authorization. Cần E2E **independent sink observer, negative tenant tests, SDK/trace checks và vendor copy status**.
+These tests do not inspect actual webhook payloads, Kafka keys/headers, or DB authorization. E2E testing requires **independent sink observers, negative tenant tests, SDK/trace checks, and vendor copy status**.
 
-### 31.2. Gắn test case với requirement
+### 31.2. Link test cases to requirements
 
-Mỗi assertion nên map tới **controlRef/objectiveRef/requirementRef và targetRef**; nếu test mới không có applicable mapping hoặc mapping không có test, CI cần report gap. Không dựa test class name chung để suy coverage.
+Every assertion should map to **`controlRef`/`objectiveRef`/`requirementRef` and `targetRef`**; if a new test lacks an applicable mapping or a mapping lacks tests, CI should report a gap. Never infer coverage solely from generic test class names.
 
-### 31.3. Test cả expected ALLOW
+### 31.3. Test expected ALLOW paths too
 
-Một policy quá chặt có thể gây gián đoạn legitimate workflows. Thêm positive tests cho **approved courier/contact case** và **public status data recipient**; không chỉ chặn mọi dữ liệu có label Restricted.
+Overly rigid policies break legitimate workflows. Include positive tests for **assigned courier contact reads** and **public status partner fields**; do not blindly block all data carrying a Restricted label.
 
-### 31.4. Không chạy build trong STEP 4
+### 31.4. Do not run builds in STEP 4
 
-Các ví dụ là tài liệu lý giải, không phải commit code. Hướng dẫn worker **chưa chạy Java/Gradle/Python hoặc STEP6 Content QA**, và không thay đổi file dự án ngoài cặp được giao.
+These examples are explanatory documentation, not committed source code. Note that builds/QA tools (**Java/Gradle/Python or STEP6 Content QA**) are not executed during this step, and no project files outside the assigned file pairs are modified.
 
-## 32. CI/CD automation và phát hiện control mapping drift
+## 32. CI/CD automation and detecting control mapping drift
 
-Mỗi thay đổi source code, schema, SDK config, policy, vendor hoặc infrastructure có thể làm mapping không còn đúng. Một automation tốt **đề xuất affected controls/tests** và không auto-approve scope nhạy cảm.
+Any change to source code, schemas, SDK configs, policies, vendors, or infrastructure can invalidate a mapping. Solid automation **surfaces affected controls/tests** without auto-approving sensitive scope changes.
 
 ~~~mermaid
 flowchart TD
@@ -1563,90 +1563,90 @@ flowchart TD
     K --> L[Update evidence and owner review]
 ~~~
 
-### 32.1. CI triggers nên có
+### 32.1. Recommended CI triggers
 
-- New field hoặc nested property, đặc biệt raw PII.
-- Schema backward-compatible nhưng purpose/recipient không duyệt.
-- New read model/DB view/SELECT * hoặc RLS change.
-- OAuth scope, IAM role, bucket ACL hoặc object share đổi.
-- Analytics SDK/autocapture/session replay upgrade.
-- Kafka CDC topic, DLQ, key/header or consumer change.
-- New AI retrieval tool/model/provider/region.
-- Logging/APM configuration bật body capture.
-- Retention/hold/backup/recovery pipeline đổi.
-- Owner assignment/delegation hoặc risk policy thay đổi.
-- Data subject deletion/restriction behavior hoặc vendor integration change.
+- New fields or nested properties, especially raw PII.
+- Backward-compatible schema additions lacking purpose/recipient approval.
+- New read models, DB views, `SELECT *` queries, or RLS updates.
+- Changes to OAuth scopes, IAM roles, bucket ACLs, or object shares.
+- Analytics SDK, autocapture, or session replay upgrades.
+- Kafka CDC topic, DLQ, key/header, or consumer changes.
+- New AI retrieval tools, models, providers, or regions.
+- Logging/APM configurations enabling body capture.
+- Retention/hold/backup/recovery pipeline changes.
+- Owner assignment/delegation or risk policy changes.
+- Data subject deletion/restriction or vendor integration updates.
 
-### 32.2. Reference check trong CI
+### 32.2. Reference checks in CI
 
-Một linter có thể phát hiện **mapping trỏ tới missing asset/control, duplicate IDs, unknown enum, expired exception, evidence version mismatch và unapproved recipient**. Nhưng **linter không biết actual field data** khi code bypass gateway; cần integration test phù hợp.
+A linter can catch **mappings pointing to missing assets/controls, duplicate IDs, unknown enums, expired exceptions, evidence version mismatches, and unapproved recipients**. However, **linters cannot see actual runtime payloads** when code bypasses gateways; integration tests remain necessary.
 
-### 32.3. Release gate có risk tier
+### 32.3. Risk-tiered release gates
 
-Một critical data export path sai tenant phải **chặn release/containment**. Một low-risk metadata typo có thể được review theo quy trình. Decision rules phải theo **approved severity/risk policy**, không một threshold bịa đặt cho mọi tổ chức.
+A critical data export leaking across tenants must **block release or trigger containment**. A low-risk metadata typo can follow standard review. Decision gates follow an **approved severity/risk policy**, not an arbitrary threshold invented identically for every organization.
 
-### 32.4. Safe rollout và rollback
+### 32.4. Safe rollouts and rollbacks
 
-Canary dùng **synthetic data/test sinks** và privacy-safe monitoring. Rollback code/SDK cũ có thể mở lại autocapture hoặc old retention behavior; mapping phải bao gồm **rollback test và current policy reconciliation**, không chỉ deploy forward.
+Canaries should use **synthetic data and test sinks** alongside privacy-safe monitoring. Rolling back to older code or SDKs can re-enable autocapture or legacy retention behavior; mappings must cover **rollback tests and current policy reconciliation**, not just forward deployments.
 
 ### 32.5. Evidence freshness
 
-Một test PASS trên impl V2 không đủ cho V3 nếu behavior/recipient/flag đổi. Hệ thống nên đánh dấu **REVIEW_REQUIRED** khi observed/version mismatch hoặc evidence vượt thời điểm review, thay vì tái dùng vô hạn.
+A PASS on implementation V2 cannot cover V3 when behavior, recipients, or flags change. Systems should transition to **`REVIEW_REQUIRED`** upon version mismatch or expired review windows rather than reusing evidence indefinitely.
 
-## 33. Monitoring, KPIs/KRIs và báo cáo control effectiveness
+## 33. Monitoring, KPIs/KRIs, and reporting control effectiveness
 
-Governance cần đo **requirements/paths đã phủ, controls đang chạy, những negative tests thực sự pass và khoảng trống cần xử lý**. Đếm số mapping rows hoặc số công cụ bảo mật không đủ.
+Governance must measure **covered requirements/paths, active operating controls, actually passing negative tests, and remaining gaps**. Counting mapping rows or deployed security tools is insufficient.
 
-### 33.1. Các chỉ số gợi ý
+### 33.1. Suggested metrics
 
-| Metric | Diễn giải | Caveat |
+| Metric | Interpretation | Caveat |
 | --- | --- | --- |
-| Applicable requirements mapped | Requirements đã có mapping trong known inventory | Denominator có thể thiếu luật/contract mới |
-| Assets/copies with owner | Ownership coverage | Shadow assets chưa phát hiện |
-| Material paths with required controls | Mapping theo path/purpose | Paths mới có thể chưa catalog |
-| High-risk controls with current tests | Assurance readiness | Test quality/coverage khác nhau |
-| Effective controls passing at boundary | Operating effectiveness | Sampling/window/version giới hạn |
-| Evidence stale/expired count | Rủi ro dùng proof cũ | Cần SLA theo risk |
+| Applicable requirements mapped | Requirements mapped within known inventory | Denominator may omit new laws/contracts |
+| Assets/copies with owner | Ownership coverage | Undiscovered shadow assets |
+| Material paths with required controls | Path/purpose mapping coverage | New paths may lack catalog entries |
+| High-risk controls with current tests | Assurance readiness | Test quality/coverage varies |
+| Effective controls passing at boundary | Operating effectiveness | Sampling/window/version limits |
+| Evidence stale/expired count | Risk of relying on outdated proof | Needs risk-based SLAs |
 | Unmapped new fields and recipients | Drift backlog | Discovery may be incomplete |
 | Exceptions expiring or past review | Risk governance | Some exceptions intentionally scoped |
-| Wrong-tenant negative test failures | Authorization regression | Lab fixtures không exhaustive |
-| DLP detector coverage and false negatives | Blind-spot risk | Ground truth có hạn |
-| Actual external egress violations | Unapproved data movement | Count không phản ánh impact hết |
-| Raw PII logging findings | Excess telemetry | Log scanner có thể miss hidden formats |
-| Deletion/correction target unresolved | Lifecycle debt | Vendor backup evidence giới hạn |
-| Restore reconciliation failures | Data resurrection exposure | Test snapshots khác nhau |
-| Time to contain failed control | Incident response | Phụ thuộc severity/criticality |
-| Reopened mappings after deployment | Drift and audit quality | Reopen có thể là phát hiện tốt |
-| Unknown recipients/processors | External visibility | Zero có thể do inventory yếu |
-| Findings closed with retest evidence | Remediation quality | Need independent observer |
+| Wrong-tenant negative test failures | Authorization regression | Lab fixtures are not exhaustive |
+| DLP detector coverage and false negatives | Blind-spot risk | Limited ground truth |
+| Actual external egress violations | Unapproved data movement | Counts do not capture full impact |
+| Raw PII logging findings | Excess telemetry | Log scanners can miss encoded/hidden formats |
+| Deletion/correction targets unresolved | Lifecycle debt | Vendor backup proof is bounded |
+| Restore reconciliation failures | Data resurrection exposure | Test snapshots vary |
+| Time to contain failed control | Incident responsiveness | Depends on severity/criticality |
+| Reopened mappings post-deployment | Drift and audit quality | Reopening may reflect healthy detection |
+| Unknown recipients/processors | External visibility | Zero might indicate weak discovery |
+| Findings closed with retest evidence | Remediation quality | Requires independent observer |
 
-### 33.2. Không chấm điểm chỉ dựa số control
+### 33.2. Never score solely by control count
 
-Một ứng dụng có 20 rules nhưng quên **cross-tenant authorization** có thể nguy hiểm hơn ứng dụng có 5 controls hiệu lực cao. Severity/criticality và **data exposure potential** phải ảnh hưởng ưu tiên. Không phát minh một enterprise-wide “compliance score” từ số rows.
+An application boasting 20 rules while missing **cross-tenant authorization** can be far riskier than one with 5 strong effective controls. Severity, criticality, and **exposure potential** must drive priority. Do not invent an enterprise-wide “compliance score” from row counts.
 
-### 33.3. Monitoring không tạo data hoard
+### 33.3. Monitoring must not hoard sensitive data
 
-Metric labels nên là **service, objectiveRef, controlCategory, outcome, environment, timeframe, version**; tránh raw customerId, email, phone, token hoặc document path nhạy cảm. Alert chỉ chứa **safe findingRef/evidenceRef và runbook link hạn quyền**.
+Metric labels should stay bounded to **service, `objectiveRef`, `controlCategory`, outcome, environment, timeframe, and version**; avoid raw `customerId`, email, phone, tokens, or sensitive document paths. Alerts should contain only **safe `findingRef`/`evidenceRef` pointers and access-controlled runbook links**.
 
-### 33.4. Coverage confidence phải hiện cùng status
+### 33.4. Coverage confidence must accompany status
 
-Một dashboard có thể báo 98% PASS trong các test đã chạy, nhưng scanner bỏ qua encrypted PDFs hoặc agent chưa hỗ trợ BYOD. Report cần **supported formats, sampled fraction, unscanned volume, unowned assets và unknown recipients**, không auto biến zero alert thành proof an toàn.
+A dashboard reporting 98% PASS across executed tests while scanners skip encrypted PDFs or agents ignore BYOD endpoints is incomplete. Reports must state **supported formats, sampled fraction, unscanned volume, unowned assets, and unknown recipients**, never turning zero alerts into proof of safety.
 
-### 33.5. Khi nào báo cáo control mapping phải được xem lại?
+### 33.5. When must a control mapping report be revisited?
 
-- Sau incident/near miss hoặc DLP finding.
-- Sau thay đổi mục đích, classification, schema, IAM, SDK, vendor.
-- Khi source/derived copy mới xuất hiện.
-- Khi quy định/hợp đồng được cập nhật theo owner phê duyệt.
-- Khi evidence stale, test environment thay đổi hoặc production version drift.
-- Sau restore, replay, retention exception, subject deletion.
-- Khi owner/delegation/custodian chuyển người.
+- After an incident, near miss, or DLP finding.
+- After changes to purpose, classification, schema, IAM, SDKs, or vendors.
+- Whenever a new source or derived copy appears.
+- When regulations/contracts update under owner approval.
+- When evidence expires, test environments shift, or production versions drift.
+- Following restores, replays, retention exceptions, or subject deletions.
+- When owners, delegates, or custodians change roles.
 
-## 34. Quản lý exceptions, compensating controls và risk acceptance
+## 34. Managing exceptions, compensating controls, and risk acceptance
 
-Một số biện pháp chưa thể áp đủ vì legacy system, availability requirement, vendor limitation hoặc lawful preservation. Mapping cần ghi **exception có thẩm quyền, phạm vi, hiệu lực và remediation plan**, không tự sửa control state thành PASS.
+Some controls cannot yet be fully enforced due to legacy systems, availability constraints, vendor limits, or lawful preservation. Mappings must record **authorized, scoped, time-bound exceptions and remediation plans**, never flipping control state to PASS.
 
-### 34.1. Exception record minh họa
+### 34.1. Illustrative exception record
 
 ~~~yaml
 exceptionRef: SYN-MAP-EXCEPTION-041
@@ -1672,36 +1672,36 @@ remediationRef: REPLACE-LEGACY-EXPORTER
 verificationState: PENDING
 ~~~
 
-Null expiresAt trong ví dụ này cố tình đi với **TIMEBOUND_APPROVAL_REQUIRED** để biểu thị **bản ghi chưa đủ điều kiện có hiệu lực**, không phải cho phép ngoại lệ vĩnh viễn. Hệ thống thực cần validator ngăn ACTIVE khi thiếu expiry theo risk policy.
+Setting `expiresAt` to `null` alongside **`TIMEBOUND_APPROVAL_REQUIRED`** intentionally marks **a record not yet eligible for activation**, rather than granting an indefinite exception. Production validators must block `ACTIVE` status without a valid expiry under risk policy.
 
-### 34.2. Conditions cần kiểm tra
+### 34.2. Conditions to verify
 
-- Ai có thẩm quyền và có **conflict of interest**?
-- Exception áp cho đúng **asset/field/purpose/actor/recipient/time**?
-- Có **compensating controls** ở boundary còn quan sát được?
-- Có expiration/review trigger, remediation owner và reason không?
-- Có ngăn dùng exception của A cho B hoặc use case khác?
-- Có cách revoke khẩn cấp khi findings tăng không?
-- Evidence của compensating control có được test độc lập không?
-- Sau expiry, default policy có hiệu lực lại không?
+- Who holds approval authority, and are there any **conflicts of interest**?
+- Does the exception specify exact **asset/field/purpose/actor/recipient/time**?
+- Are **compensating controls** operating at observable boundaries?
+- Are expiry/review triggers, remediation owner, and justification present?
+- Can an exception for A be abused for B or other use cases?
+- Is emergency revocation possible if findings spike?
+- Is compensating control evidence independently tested?
+- Upon expiry, do default restrictions automatically resume?
 
-### 34.3. Risk acceptance không xóa finding
+### 34.3. Risk acceptance does not erase findings
 
-Một risk accepted có thể còn tồn tại và cần management reporting; không nên xóa **UNKNOWN data copies, failed tests hoặc stale policy** khỏi dashboard. Phân biệt **ACTIVE_EXCEPTION** với **VERIFIED_CONTROL**.
+An accepted risk still exists and warrants management visibility; never scrub **`UNKNOWN` data copies, failed tests, or stale policies** from dashboards. Distinguish **`ACTIVE_EXCEPTION`** from **`VERIFIED_CONTROL`**.
 
-### 34.4. Legal/retention hold không phải ngoại lệ truy cập vô hạn
+### 34.4. Legal/retention holds are not unlimited access exceptions
 
-Một protected invoice có thể được giữ cho purpose được duyệt nhưng không tự cho phép marketing, AI training hoặc bulk export sử dụng nó. Mapping tách **preserve** và **serve/share/process**.
+A protected invoice retained under valid authority may remain undeleted, yet marketing, AI training, and bulk exports must still be blocked from using it. Mappings separate **preserve** from **serve/share/process**.
 
-### 34.5. Compensating control phải giảm đúng risk
+### 34.5. Compensating controls must address the actual risk
 
-Nếu risk là **full PII gửi vendor**, việc thêm alert email cho owner không thay chặn egress. Có thể cần **manual review, destination isolation, limited field projection và bounded approval**. Chọn control thay thế theo risk assessment chứ không chỉ để điền cột “compensating=true”.
+If the risk is **full PII sent to a vendor**, emailing an owner alert does not replace blocking egress. Effective alternatives might combine **manual review, destination isolation, bounded field projections, and narrow time-bound approvals**. Select compensating controls via risk assessment, not to check a `compensating=true` box.
 
-## 35. Lifecycle quản trị mapping: Review, retirement và handover
+## 35. Mapping governance lifecycle: review, retirement, and handover
 
-Một control mapping chỉ đúng trong **scope/version/time**. Nó cần quy trình từ đề xuất đến hết vòng đời, không phải workbook tĩnh.
+A control mapping is valid only within its **scope/version/time**. It requires an end-to-end lifecycle workflow rather than a static spreadsheet.
 
-### 35.1. State machine quản trị
+### 35.1. Governance state machine
 
 ~~~mermaid
 flowchart TD
@@ -1723,62 +1723,62 @@ flowchart TD
     I --> M[RETIRED_WITH_DISPOSITION]
 ~~~
 
-### 35.2. Review triggers phải có nguồn
+### 35.2. Review triggers must have grounded sources
 
-Nếu SDK V4 thêm collector mới, mapping đòi **asset/path coverage review**. Nếu source data classification thay đổi, cần kiểm tra **recipient, IAM, masking, retention**. Nếu owner chuyển việc, pending approvals và delegation phải được revalidated. Không auto-renew review timestamp chỉ vì cron job chạy.
+If SDK V4 introduces a new collector, mapping demands **asset/path coverage review**. If source classification changes, review **recipients, IAM, masking, and retention**. When an owner changes roles, revalidate pending approvals and delegations. Never auto-renew review timestamps simply because a cron job ran.
 
-### 35.3. Handover giữa data owner và custodian
+### 35.3. Handover between data owner and custodian
 
-Một mapping có thể có **business data owner, technical custodian, assurance owner và exception reviewer**. Khi giao lại, cần handover **active controls, implementations, failed tests, external dependencies, exceptions, unresolved copies, upcoming review triggers**; không chỉ sửa ownerRef.
+A mapping may involve a **business data owner, technical custodian, assurance owner, and exception reviewer**. Handover must transfer **active controls, implementations, failed tests, external dependencies, exceptions, unresolved copies, and upcoming review triggers**—not merely overwrite `ownerRef`.
 
-### 35.4. Retire không phải xóa evidence bừa bãi
+### 35.4. Retirement does not mean recklessly deleting evidence
 
-Khi một API/vender integration bị shutdown, cần verify **egress stops, grants revoked, temp data/exports lifecycle và historical copies** theo policy. Không xóa decision ledger ngay để dashboard trông sạch; cũng không giữ dữ liệu nhạy cảm vô hạn vì mục đích audit.
+When an API or vendor integration shuts down, verify **egress stops, grants are revoked, and temp files/exports/historical copies follow lifecycle policy**. Never wipe decision ledgers just to make dashboards look tidy, yet never hold sensitive raw payloads indefinitely under an audit excuse.
 
-### 35.5. Control dependencies và thứ tự rollout
+### 35.5. Control dependencies and rollout sequencing
 
-Nếu một new policy dựa vào field tags nhưng tag propagation chưa chạy ở Kafka, việc bật enforcement có thể block nhầm hoặc bỏ sót. Mapping nên ghi **prerequisite controls, rollout/rollback plan, migration, shadow tests và safe failure behavior**.
+If a new policy depends on field tags while Kafka tag propagation is not yet live, enabling enforcement prematurely can cause false blocks or silent misses. Mappings should capture **prerequisite controls, rollout/rollback plans, migrations, shadow tests, and safe failure behaviors**.
 
-## 36. Playbook khi control mapping sai hoặc control không hiệu lực
+## 36. Playbook when control mappings fail or controls prove ineffective
 
-Một control có thể **được map đúng nhưng không triển khai**, **được triển khai nhưng sai vùng áp dụng**, hoặc **đã có evidence cũ nhưng runtime đổi**. Phân loại lỗi trước khi khắc phục.
+A control may be **properly mapped yet undeployed**, **deployed with the wrong scope**, or **backed by old evidence after runtime drift**. Classify the failure before fixing it.
 
-### 36.1. Các loại failure
+### 36.1. Failure taxonomy
 
-| Finding | Ví dụ | Next action |
+| Finding | Example | Next action |
 | --- | --- | --- |
-| Design gap | Không có objective cho raw prompt logs | Policy/owner review |
-| Mapping gap | New Kafka consumer chưa có mapping | Inventory/mapping update |
-| Ownership gap | Backup copy không có custodian | Assign and restrict |
-| Implementation gap | Policy YAML có nhưng gateway không load | Deployment/config fix |
-| Operating failure | Gateway trả BLOCK nhưng sink nhận bytes | Contain/repair adapter |
-| Evidence gap | Không có independent E2E test | Add test/verification |
-| Freshness gap | Test trên SDK V2, production V3 | Rerun effective tests |
-| Policy conflict | Owner allow, security deny | Resolve precedence/escalate |
-| Privacy leak in evidence | DLP alert chứa raw phone | Minimize/restrict logs |
-| Lifecycle gap | Source deleted, search copy vẫn trả | Per-target remediation |
-| Vendor gap | Processor ACK, backup unknown | Evidence limits and follow-up |
-| Recovery gap | Restore làm sống old consent | Restore gate fix |
+| Design gap | No objective for raw prompt logs | Policy/owner review |
+| Mapping gap | New Kafka consumer unmapped | Inventory/mapping update |
+| Ownership gap | Backup copy lacks a custodian | Assign and restrict |
+| Implementation gap | Policy YAML merged, gateway never loaded it | Deployment/config fix |
+| Operating failure | Gateway logs BLOCK yet sink gets bytes | Contain/repair adapter |
+| Evidence gap | No independent E2E test | Add test/verification |
+| Freshness gap | Tested on SDK V2, running V3 in prod | Rerun effective tests |
+| Policy conflict | Owner allows while security denies | Resolve precedence/escalate |
+| Privacy leak in evidence | DLP alert contains raw phone | Minimize/restrict logs |
+| Lifecycle gap | Source deleted, search copy still served | Per-target remediation |
+| Vendor gap | Processor ACK only, backups unknown | Scope limitations and follow-up |
+| Recovery gap | Restore revives old consent | Fix restore gate |
 
-### 36.2. Trình tự incident/remediation
+### 36.2. Incident and remediation sequence
 
-1. **Định danh affected requirement/control/asset/purpose/recipient** theo mappingRef.
-2. **Đánh giá data exposure thực** (chỉ synthetic defect hay production risk).
-3. **Contain unsafe path**: block new egress, revoke grant, pause scanner bypass, isolate restore traffic.
-4. **Không tạo exposure mới khi điều tra**: metadata-only ticket, restricted raw evidence khi cần.
-5. **Xác minh root cause**: policy design, catalog stale, auth context, serializer, SDK, collector, vendor.
-6. **Đánh giá control dependencies**: cùng serializer/agent có thể ảnh hưởng paths khác.
-7. **Xác định actual recipients/copies**: DB, API, broker/DLQ, logs, SaaS, backups, AI index.
-8. **Phân công decision owner và technical remediation owner**; bổ sung legal/privacy reviews khi áp dụng.
-9. **Sửa đúng boundary**: minimize producer, tighten IAM/schema, change logging, update lifecycle.
-10. **Chạy negative/positive regression** bằng synthetic fixtures và independent observations.
-11. **Đối soát lịch sử**: provider archives, replay, search, restore, target dispositions.
-12. **Cập nhật mapping/evidence** đúng implementation version và time window.
-13. **Báo cáo residual PARTIAL/UNKNOWN** và remediation backlog có owner.
-14. **Review governance gap**: tại sao new path không được map/kiểm tra trước.
-15. **Không đóng chỉ vì alert biến mất**; kiểm tra collector coverage và effect.
+1. **Identify affected requirements/controls/assets/purposes/recipients** via `mappingRef`.
+2. **Assess real exposure** (synthetic defect only vs. real production risk).
+3. **Contain unsafe paths:** block outbound egress, revoke grants, halt bypasses, isolate restore traffic.
+4. **Avoid new exposure during investigation:** use metadata-only tickets and restricted raw vaults where necessary.
+5. **Determine root cause:** policy design, stale catalog, auth context, serializer, SDK, collector, or vendor.
+6. **Evaluate dependencies:** shared serializers/agents may impact other paths.
+7. **Locate actual recipients/copies:** DBs, APIs, brokers/DLQs, logs, SaaS, backups, and AI indexes.
+8. **Assign decision and technical remediation owners**; involve legal/privacy reviews where applicable.
+9. **Fix at the right boundary:** minimize at producer, tighten IAM/schemas, fix logging, update lifecycle jobs.
+10. **Run negative/positive regression** using synthetic fixtures and independent observers.
+11. **Reconcile historical artifacts:** provider archives, replay queues, search, restores, target dispositions.
+12. **Update mapping/evidence** bound to the exact implementation version and time window.
+13. **Report residual `PARTIAL`/`UNKNOWN`** states and owned remediation backlog.
+14. **Review the governance gap:** why the new path escaped prior mapping/testing.
+15. **Never close merely because alerts stop;** verify collector health and actual enforcement.
 
-### 36.3. Một finding record an toàn
+### 36.3. A safe finding record
 
 ~~~json
 {
@@ -1797,17 +1797,17 @@ Một control có thể **được map đúng nhưng không triển khai**, **đ
 }
 ~~~
 
-Đây là **dữ liệu giả định**. Không đặt raw phone, document bytes hoặc bearer token trong ticket/Slack/CI report.
+This is **synthetic example data**. Never place raw phone numbers, document bytes, or bearer tokens into tickets, Slack, or CI reports.
 
-### 36.4. Đừng suy nghĩa vụ pháp lý chỉ từ một finding
+### 36.4. Never infer legal obligations from a finding alone
 
-Thông báo, hạn xử lý và ngưỡng incident phải do **chính sách pháp lý/hợp đồng áp dụng và authority được giao** xác định. Một synthetic test FAIL khác một verified real-world data disclosure; cần đánh giá source, scope và evidence.
+Notifications, deadlines, and incident thresholds depend on **applicable legal/contractual policies and designated authorities**. A synthetic test failure differs from a verified real-world data disclosure; evaluate source, scope, and evidence carefully.
 
-## 37. Case study: Ánh xạ kiểm soát cho “Status Intelligence” của hệ thống giao vận
+## 37. Case study: Control mapping for a logistics platform’s “Status Intelligence”
 
-### 37.1. Hệ thống giả định
+### 37.1. Simulated system
 
-Nền tảng Spring Boot đa tenant xử lý **Shipment, Customer, DeliveryProof, courier assignment**. Có REST status API, mobile SDK, Kafka/CDC, BI, support SaaS, AI assistant, APM và backups.
+A multi-tenant Spring Boot platform manages **Shipment, Customer, DeliveryProof, and courier assignments**. It includes a REST status API, mobile SDK, Kafka/CDC, BI, support SaaS, an AI assistant, APM, and backups.
 
 ~~~text
 Operational source:
@@ -1826,37 +1826,37 @@ Approved use cases:
     zone + statusCategory + timeBucket + counts
 ~~~
 
-Trước khi mapping, data engineer định gửi **full OrderEntity** vào analytics SaaS “để dùng dần”. DLP nhận diện contact nhưng chưa chắc ngăn được; APM còn chụp request body.
+Prior to mapping, a data engineer planned to stream the **full `OrderEntity`** to analytics SaaS “for future flexibility.” DLP detects phone numbers yet does not block them; APM also captures request bodies.
 
-### 37.2. Requirement và data contract
+### 37.2. Requirements and data contracts
 
 | RequirementRef | Objective | Scope |
 | --- | --- | --- |
-| REQ-OWN-001 | Assigned tenant/resource reads only | Courier/support access |
-| REQ-MIN-002 | Only needed status fields to partner | Status webhook |
-| REQ-MIN-003 | Analytics gets aggregates, no raw contact | BI vendor |
+| REQ-OWN-001 | Read assigned tenant/resource only | Courier/support access |
+| REQ-MIN-002 | Only needed status fields sent to partner | Status webhook |
+| REQ-MIN-003 | Analytics gets aggregates, no raw contacts | BI vendor |
 | REQ-LABEL-004 | Sensitive labels follow source/derived | PDF/OCR/search |
 | REQ-LOG-005 | No raw phone/tokens in logs | API/APM/DLP |
-| REQ-RET-006 | Lifecycle per source and derived target | DB/BI/vendor |
+| REQ-RET-006 | Per-target lifecycle across source/derived | DB/BI/vendor |
 | REQ-DEL-007 | Deletion/restriction propagates | Cache/search/Kafka/SaaS |
-| REQ-DR-008 | Restore respects current decisions | DR restore |
+| REQ-DR-008 | Restore honors current decisions | DR restore |
 | REQ-QA-009 | Nonprod uses synthetic data | CI/staging |
 
 ### 37.3. Control mapping table
 
 | Req | Preventive | Detective/recovery | Evidence |
 | --- | --- | --- | --- |
-| OWN-001 | ABAC tenant+assignment; DB role | Cross-tenant alarm | A/B same orderRef test |
-| MIN-002 | DTO/event field allowlist; gateway schema | Unknown field alert | Test sink body/key/header |
-| MIN-003 | Aggregation view; no raw column grants | Query/export drift check | BI role cannot read phone |
+| OWN-001 | ABAC tenant+assignment; DB roles | Cross-tenant alarms | A/B same `orderRef` test |
+| MIN-002 | DTO/event field allowlist; gateway schema | Unknown field alerts | Test sink body/key/header |
+| MIN-003 | Aggregation views; no raw column grants | Query/export drift checks | BI role cannot read phone |
 | LABEL-004 | Metadata/lineage label mapping | Conflict scanner | PDF OCR/index tag checks |
 | LOG-005 | Safe logger/header scrub | DLP scan/collector health | Synthetic marker absent |
-| RET-006 | Retention/hold workflows | Target lifecycle audit | Per-copy evidence |
+| RET-006 | Retention/hold workflows | Target lifecycle audits | Per-copy evidence |
 | DEL-007 | Current-decision replay gate | Async reconciliation | Deleted contact not rehydrated |
-| DR-008 | Restore serving gate | Recovery drill | Restored API denies stale data |
-| QA-009 | Synthetic fixture/provenance controls | Artifact/egress scan | No production seed/live sink |
+| DR-008 | Restore serving gate | Recovery drills | Restored API denies stale data |
+| QA-009 | Synthetic fixture/provenance controls | Artifact/egress scans | No prod seeds/live sinks |
 
-### 37.4. Data graph và ranh giới
+### 37.4. Data graph and boundaries
 
 ~~~mermaid
 flowchart TD
@@ -1878,7 +1878,7 @@ flowchart TD
     M[Current lifecycle decisions] --> K
 ~~~
 
-### 37.5. Bộ fixture synthetic
+### 37.5. Synthetic fixture suite
 
 ~~~yaml
 fixtureSetRef: SYN-STATUS-CTRL-MAP-V4
@@ -1906,15 +1906,15 @@ sinks:
 noLiveRecipients: true
 ~~~
 
-Không dùng số phone thật, JWT production hoặc tài liệu khách hàng. Nếu test content DLP yêu cầu pattern có format, dùng **test marker theo rule/vendor test mode** và network isolation.
+Never use real phone numbers, production JWTs, or customer documents. If DLP content detection requires formatted patterns, use **rule/vendor test-mode markers** under network isolation.
 
-### 37.6. Một thay đổi gây drift
+### 37.6. A change introducing drift
 
-SDK V3 bật autocapture, gửi **deliveryNote** từ form state tới analytics SaaS; pipeline BI vẫn chỉ sinh aggregate. Bởi vậy control mapping **REQ-MIN-003 → BI view** PASS nhưng **SDK new egress path** UNMAPPED, và kết luận “analytics không nhận raw data” là sai.
+SDK V3 enables autocapture, sending `deliveryNote` from form state to analytics SaaS; meanwhile, the BI pipeline still produces only aggregates. Consequently, **`REQ-MIN-003 → BI view`** passes, yet the **new SDK egress path** is `UNMAPPED`, making the claim “analytics receives no raw data” false.
 
-Quy trình xử lý: phát hiện destination/field drift → containment SDK → mapping bổ sung collector/recipient → phê duyệt purpose/field scope → sửa cấu hình → synthetic network test → đối soát APM/vendor historical copies → cập nhật trạng thái có giới hạn.
+Remediation sequence: detect destination/field drift → contain SDK capture → map collector/recipient → approve purpose/field scope → fix config → run synthetic network tests → reconcile historical APM/vendor copies → update scoped status.
 
-### 37.7. Bảng kết quả giả định
+### 37.7. Simulated outcome summary
 
 ~~~json
 {
@@ -1950,105 +1950,105 @@ Quy trình xử lý: phát hiện destination/field drift → containment SDK �
 }
 ~~~
 
-Đây là **case giả định**: future new egress có thể đã được sửa, nhưng không tuyên bố **historical copies** đều sạch.
+This is a **simulated case**: future new egress may be fixed, without claiming **historical copies** are all clean.
 
-### 37.8. Câu hỏi thực hành
+### 37.8. Practice questions
 
-1. Vì sao encrypted DB không chứng minh raw contact không đến analytics vendor?
-2. Một schema backwards-compatible thêm recipientPhone có cần data owner review không?
-3. Vì sao RLS PASS ở DB không bảo đảm mobile SDK không leak?
-4. Khi nào DLP detector PASS nhưng preventive objective FAIL?
-5. Control mapping cần riêng cho Kafka key/header và DLQ không?
-6. Một PDF visible redacted nhưng text layer còn marker cần rule gì?
-7. Vì sao pseudonymous token có thể vẫn là subject-related data?
-8. Ai phê duyệt purpose mới và ai kiểm tra actual bytes?
-9. Đo coverage thế nào khi shadow recipient chưa catalog?
-10. Khi nào old evidence sau SDK upgrade phải chuyển REVIEW_REQUIRED?
-11. Nếu vendor chỉ trả 202, trạng thái nào đúng?
-12. Vì sao một restore PASS về availability chưa là privacy-reconciled?
-13. Exception có thể ACTIVE khi chưa có expiry theo policy bắt buộc không?
-14. Làm sao tránh biến governance evidence thành kho raw PII?
-15. Vì sao unit test policy không đủ để tuyên bố recipient sink bị chặn?
-16. Một control orphan không gắn objective có tác hại gì?
-17. Cách tìm unmapped requirement khác việc tìm mapped control thiếu implementation thế nào?
-18. Nếu negative test wrong tenant FAIL, có thể giữ release với owner sign-off đơn giản không?
+1. Why doesn’t an encrypted DB prove raw contacts never reach the analytics vendor?
+2. Does a backward-compatible schema adding `recipientPhone` require data owner review?
+3. Why doesn’t passing DB RLS guarantee the mobile SDK cannot leak?
+4. When does a DLP detector pass while the preventive objective fails?
+5. Do Kafka keys/headers and DLQs require their own control mappings?
+6. What rule applies when a visibly redacted PDF keeps markers in its text layer?
+7. Why can a pseudonymous token still count as subject-related data?
+8. Who approves new purposes and who inspects actual emitted bytes?
+9. How do you express coverage when shadow recipients are uncataloged?
+10. When must older evidence transition to `REVIEW_REQUIRED` after an SDK upgrade?
+11. If a vendor returns only HTTP 202, which status applies?
+12. Why isn’t an availability-passing restore automatically privacy-reconciled?
+13. Can an exception go `ACTIVE` without an expiry when policy mandates time bounds?
+14. How do you prevent governance evidence from becoming a raw PII warehouse?
+15. Why isn’t a unit policy test sufficient to claim a recipient sink is blocked?
+16. What harm comes from an orphan control unlinked to any objective?
+17. How does finding unmapped requirements differ from finding mapped controls lacking implementation?
+18. If a cross-tenant negative test fails, can release proceed on a casual owner sign-off?
 
-## 38. Ma trận kiểm thử end-to-end cho Control mapping
+## 38. End-to-end test matrix for control mapping
 
 | Test scenario | Expected mapping/control result |
 | --- | --- |
-| Applicable requirement không có control objective | UNMAPPED_REQUIREMENT |
-| Requirement có control nhưng không asset/path scope | REVIEW_REQUIRED |
-| New API field không có owner/purpose | Block/review data collection |
-| New Kafka consumer không có mapping | Inventory/coverage gap |
-| Data owner assignment hết hạn | Review authority |
-| Control catalog duplicate ID | Lint/reject ambiguous definitions |
-| Control implementationRef thiếu | IMPLEMENTATION_MISSING |
-| TestCaseRef tồn tại nhưng chưa chạy | PENDING_VERIFICATION |
-| Evidence PASS nhưng khác implementationVersion | EVIDENCE_STALE/REVIEW_REQUIRED |
-| Evidence đúng version nhưng wrong target | No claim for expected target |
-| Evidence unit PASS nhưng E2E delivery FAIL | Operating effectiveness FAIL |
-| Scanner unavailable nhưng result CLEAN | Error handling FAIL |
-| Zero alerts khi collector offline | Coverage alarm, no all-clear |
-| Public label nhưng nested token synthetic | Classification conflict review |
-| Restricted label được copy sang PDF/CSV | Propagation/effective access check |
-| User A request same local orderRef as B | Tenant isolation DENY |
-| User B reuse requestRef of A | Unauthorized access DENY |
-| Client sets tenantRef in JSON | Trusted tenant mapping required |
-| Support role reads unrelated case | ABAC DENY |
+| Applicable requirement lacks control objective | `UNMAPPED_REQUIREMENT` |
+| Requirement has control without asset/path scope | `REVIEW_REQUIRED` |
+| New API field lacks owner/purpose | Block/review data collection |
+| New Kafka consumer lacks mapping | Inventory/coverage gap |
+| Data owner assignment expired | Review authority |
+| Duplicate ID in control catalog | Lint/reject ambiguous definitions |
+| Missing control `implementationRef` | `IMPLEMENTATION_MISSING` |
+| `testCaseRef` exists yet unexecuted | `PENDING_VERIFICATION` |
+| Evidence PASS yet wrong `implementationVersion` | `EVIDENCE_STALE`/`REVIEW_REQUIRED` |
+| Evidence right version yet wrong target | No claim for expected target |
+| Unit evidence PASS yet E2E delivery FAIL | Operating effectiveness FAIL |
+| Scanner unavailable yet outputs CLEAN | Error handling FAIL |
+| Zero alerts while collector offline | Coverage alarm, no all-clear |
+| Public label yet nested synthetic token | Classification conflict review |
+| Restricted label copied to PDF/CSV | Propagation/effective access check |
+| User A requests same local `orderRef` as B | Tenant isolation DENY |
+| User B reuses A’s `requestRef` | Unauthorized access DENY |
+| Client sets `tenantRef` in JSON | Trusted tenant mapping required |
+| Support role reads unassigned case | ABAC DENY |
 | Export role can SELECT base phone | Least-privilege FAIL |
-| ORM SELECT * after field addition | Field scope drift |
-| Status API DTO contains recipientPhone | Contract FAIL |
-| HTTP 4xx but gateway logged raw body | Telemetry control FAIL |
-| Mobile SDK auto captures free text | Collection minimization FAIL |
-| Mobile offline queue flushes old data after consent withdrawal | Current purpose gate required |
-| Analytics SDK new destination | Recipient mapping REVIEW_REQUIRED |
-| Session replay records input values | Mask/collection controls FAIL |
+| ORM `SELECT *` after field addition | Field scope drift |
+| Status API DTO includes `recipientPhone` | Contract FAIL |
+| HTTP 4xx yet gateway logged raw body | Telemetry control FAIL |
+| Mobile SDK autocaptures free text | Collection minimization FAIL |
+| Mobile offline queue flushes stale post-withdrawal data | Current purpose gate required |
+| Analytics SDK adds new destination | Recipient mapping `REVIEW_REQUIRED` |
+| Session replay records input values | Masking/collection controls FAIL |
 | Status webhook sends contact to denied sink | Egress enforcement FAIL |
-| Gateway says BLOCK but test sink receives | Enforced block not verified |
+| Gateway logs BLOCK yet test sink receives | Enforced block unverified |
 | Unknown nested JSON property | Schema reject/review |
-| Kafka key contains synthetic phone | Contract/key policy FAIL |
+| Kafka key holds synthetic phone | Contract/key policy FAIL |
 | Kafka DLQ holds raw rejected event | Copy/retention finding |
 | CDC before/after sent to status consumer | Recipient scope FAIL |
-| Replayed V1 event reintroduces deleted contact | Lifecycle/replay control FAIL |
+| Replayed V1 event resurrects deleted contact | Lifecycle/replay control FAIL |
 | BI query aggregates zone counts | Minimal output check |
 | BI role can access raw source table | Data access mapping gap |
-| Small-cell analytics can infer person | Linkability review |
-| Object storage public-read on Restricted PDF | Effective access FAIL |
-| Signed URL revoked but old download exists | Copy target separate |
-| PDF redaction visible but text layer has marker | Content validation FAIL |
-| OCR index retains source text after deletion | Derived copy unresolved |
+| Small-cell analytics enables inference | Linkability review |
+| Object storage allows public-read on Restricted PDF | Effective access FAIL |
+| Signed URL revoked yet prior download persists | Separate copy target |
+| PDF visually redacted yet text layer keeps marker | Content validation FAIL |
+| OCR index retains source text post-deletion | Unresolved derived copy |
 | AI tool retrieves unrelated tenant docs | Tool IAM/row scope FAIL |
-| AI output safe but prompt contains raw phone | Input minimization FAIL |
+| AI output safe yet prompt carries raw phone | Input minimization FAIL |
 | Prompt/completion logged in APM | Logging/privacy FAIL |
-| Embedding labeled anonymous without assessment | Classification REVIEW_REQUIRED |
+| Embedding marked anonymous without assessment | Classification `REVIEW_REQUIRED` |
 | SaaS vendor switches subprocessor | Recipient/contract review |
-| Processor ACK accepted without verification | Target status PENDING/UNKNOWN |
-| External OAuth grant revoked but still usable | Effective access FAIL |
-| Backup snapshot lacks approved region/key restrictions | Backup control FAIL |
-| Backup restore opens old data before reconciliation | Restore gate FAIL |
-| Legal hold on invoice extended to marketing copies | Exception scope FAIL |
+| Processor ACK accepted without verification | Target status `PENDING`/`UNKNOWN` |
+| Revoked external OAuth grant still works | Effective access FAIL |
+| Backup snapshot lacks approved region/key bounds | Backup control FAIL |
+| Backup restore serves old data pre-reconciliation | Restore gate FAIL |
+| Invoice legal hold extended to marketing copies | Exception scope FAIL |
 | Retention job deletes only primary row | Incomplete per-target scope |
-| User DELETE request with wrong subject mapping | Identity/tenant control FAIL |
-| Data subject export has B records | Field/row isolation FAIL |
-| Response says all deleted while copies pending | Assurance reporting FAIL |
+| User DELETE request has wrong subject mapping | Identity/tenant control FAIL |
+| Data subject export contains B records | Field/row isolation FAIL |
+| Response claims all deleted while copies pending | Assurance reporting FAIL |
 | Test fixtures use production PII | Test governance FAIL |
 | Test SMTP sink forwards to real inbox | Sandbox egress FAIL |
 | DLP alert contains raw matched text | Evidence minimization FAIL |
-| Metrics labels include customer email | Monitoring control FAIL |
+| Metric labels include customer email | Monitoring control FAIL |
 | Owner signs approval after delegation expiry | Authorization/SoD FAIL |
-| Policy linter runs but runtime config never deployed | Implementation evidence missing |
-| Two controls share same failing serializer | Common-mode assurance review |
-| Risk accepted but no expiry per policy | Exception invalid |
-| Exception expiry not restoring default restrictions | Policy enforcement FAIL |
-| CI only checks schema syntax, not purpose | Control objective incomplete |
+| Policy linter runs yet runtime config never deployed | Missing implementation evidence |
+| Two controls rely on same failing serializer | Common-mode assurance review |
+| Risk accepted without policy-mandated expiry | Invalid exception |
+| Expired exception fails to restore default blocks | Policy enforcement FAIL |
+| CI checks schema syntax only, not purpose | Incomplete control objective |
 | Policy rollback re-enables legacy SDK | Rollback regression FAIL |
-| A new derived data copy appears after 100% report | Denominator/coverage refresh |
+| New derived copy emerges after 100% report | Denominator/coverage refresh |
 | Source field classification changes | Downstream mapping review |
-| All known tests PASS but vendor unknown | Overall PARTIAL/UNKNOWN |
-| Historical vendor deletion only ACK | Do not assert universal erasure |
+| All known tests PASS yet vendor status unknown | Overall `PARTIAL`/`UNKNOWN` |
+| Historical vendor deletion has only ACK | Do not claim universal erasure |
 
-### 38.1. Given–When–Then: requirement không có effective control
+### 38.1. Given–When–Then: requirement lacking an effective control
 
 ~~~text
 Given:
@@ -2063,7 +2063,7 @@ Then:
   - Catalog APPROVED status does not override observation
 ~~~
 
-### 38.2. Given–When–Then: evidence khác target
+### 38.2. Given–When–Then: evidence covering the wrong target
 
 ~~~text
 Given:
@@ -2091,7 +2091,7 @@ Then:
   - Coverage report marks unsupported format explicitly
 ~~~
 
-### 38.4. Given–When–Then: deletion và restore
+### 38.4. Given–When–Then: deletion and restore
 
 ~~~text
 Given:
@@ -2106,60 +2106,51 @@ Then:
   - Historical backups/copies retain scoped lifecycle status
 ~~~
 
-## 39. Checklist triển khai Control mapping
+## 39. Control mapping implementation checklist
 
-- **Requirements:** SourceRef, applicability/version và authorized interpretation.
-- **Objectives:** Desired outcome và explicit pass criteria.
-- **Assets:** Inventory có domain, fields, owners và copy targets.
-- **Classification:** Data categories, labels, conflicts và propagation.
-- **Purpose:** Collector/consumer có purposeRef; không thu thừa.
-- **Scope:** Actor, tenant, record, field, operation, precision, frequency, time.
-- **Recipients:** Internal/external vendors, projects, subprocessors, regions.
-- **Threats:** Failure modes thực tế, cả human/config/SDK drift.
-- **Control types:** Preventive, detective, corrective, recovery không bị nhầm.
-- **Control IDs:** Stable identifiers, không raw PII.
-- **Mapping records:** Many-to-many requirements/assets/controls/implementations.
-- **Implementation:** Enforcement boundary cụ thể, config/runtime version.
-- **Ownership:** Data owner, custodian, assurance owner, escalation.
-- **Authority:** Role/delegation/required approvals có scope và expiry.
-- **API:** Strict DTO/schema, nested fields, auth, no overfetch.
-- **Database:** Actual service role, tenant predicates, SQL views/RLS.
-- **SDK/mobile:** Autocapture, location precision, offline retry, egress.
-- **Masking:** Output bytes, hidden content, mapping vault/linkability.
-- **Encryption:** Key grants, decrypt paths, backups và recipient authorization.
-- **Sharing:** Recipient-specific contract, actual test sink bytes.
-- **Messaging:** Kafka key/header/body, CDC, DLQ, retry/replay.
-- **Logs/DLP:** No raw tokens/PII in APM/alerts, scanner coverage.
+- **Requirements:** `sourceRef`, applicability/version, and authorized interpretation.
+- **Objectives:** Desired outcomes and explicit pass criteria.
+- **Assets:** Inventory with domains, fields, owners, and copy targets.
+- **Classification:** Data categories, labels, conflicts, and propagation.
+- **Purpose:** Collectors/consumers carry `purposeRef`; zero over-collection.
+- **Scope:** Actor, tenant, record, field, operation, precision, frequency, and time.
+- **Recipients:** Internal/external vendors, projects, subprocessors, and regions.
+- **Threats:** Realistic failure modes, including human/config/SDK drift.
+- **Control types:** Never conflate preventive, detective, corrective, and recovery controls.
+- **Control IDs:** Stable identifiers with no raw PII.
+- **Mapping records:** Many-to-many links across requirements, assets, controls, and implementations.
+- **Implementation:** Specific enforcement boundaries with config/runtime versions.
+- **Ownership:** Data owner, custodian, assurance owner, and escalation paths.
+- **Authority:** Scoped, time-bound roles, delegations, and approvals.
+- **API:** Strict DTOs/schemas, nested fields, auth, no overfetch.
+- **Database:** Actual service roles, tenant predicates, SQL views/RLS.
+- **SDK/mobile:** Autocapture, location precision, offline retries, egress.
+- **Masking:** Output bytes, hidden content, mapping vaults/linkability.
+- **Encryption:** Key grants, decrypt paths, backups, and recipient authorization.
+- **Sharing:** Recipient-specific contracts and actual test sink bytes.
+- **Messaging:** Kafka keys/headers/bodies, CDC, DLQs, retries/replays.
+- **Logs/DLP:** Zero raw tokens/PII in APM/alerts, explicit scanner coverage.
 - **AI/OCR:** Input context, tool permissions, derived indexes, provider logs.
 - **Nonprod:** Synthetic fixtures, no live recipients, artifact cleanup.
-- **Retention:** Scoped hold/exception and per-target disposition.
+- **Retention:** Scoped holds/exceptions and per-target disposition.
 - **Data subject rights:** Identity, field/row scope, processor outcomes.
-- **Backup/restore:** Current decision reconciliation trước serving.
-- **Test oracle:** Independent expected results, negative cases.
-- **Evidence:** Environment, target, method, version, time và limitations.
-- **Coverage:** Report mapped/designed/deployed/verified separately.
-- **Unknown:** Unscanned and unseen paths được ghi rõ, không mặc định PASS.
-- **Gap:** Unmapped, orphan, stale, missing test và failed controls.
-- **CI/CD:** Schema, SDK, vendor, policy, IAM, lifecycle changes trigger review.
-- **Exceptions:** Risk, scope, expiry, authority, compensating controls.
-- **Incidents:** Containment, actual copies, per-target re-test và owner.
+- **Backup/restore:** Current decision reconciliation before serving.
+- **Test oracle:** Independent expected results and negative cases.
+- **Evidence:** Environment, target, method, version, time, and limitations.
+- **Coverage:** Report mapped, designed, deployed, and verified separately.
+- **Unknowns:** Unscanned and unobservable paths recorded explicitly, never defaulted to PASS.
+- **Gaps:** Track unmapped, orphan, stale, untested, and failed controls.
+- **CI/CD:** Schema, SDK, vendor, policy, IAM, and lifecycle changes trigger reviews.
+- **Exceptions:** Risk, scope, expiry, authority, and compensating controls.
+- **Incidents:** Containment, actual copies, per-target retesting, and owners.
 - **Monitoring:** Coverage confidence, evidence freshness, drift/failed controls.
-- **Retirement:** Revoke grants, dispose copies, retain minimal audit.
-- **Closure:** VERIFIED chỉ với scope thực đã chứng minh.
+- **Retirement:** Revoke grants, dispose copies, keep minimal audit metadata.
+- **Closure:** `VERIFIED` strictly within actually proven scope.
 
-## 40. Tổng kết
+## 40. Summary
 
-**Control mapping** là quá trình biến một yêu cầu bảo vệ dữ liệu thành **chuỗi liên kết có thể kiểm chứng**: yêu cầu/chính sách và mục đích → data asset, classification, field/record path và recipient → threat/risk → control objective → biện pháp và enforcement point → implementation version → test oracle → evidence/coverage → owner, exception và lifecycle review.
+**Control mapping** turns a data protection requirement into a **verifiable chain**: requirement/policy and purpose → data asset, classification, field/record path, and recipient → threat/risk → control objective → safeguards and enforcement points → implementation version → test oracle → evidence/coverage → owners, exceptions, and lifecycle reviews.
 
-Trong mô-đun phân loại và tối thiểu hóa, mapping không thể dừng ở “PII được mã hóa” hoặc “DLP được bật”. Cần chứng minh **dữ liệu nào được thu, độ chi tiết nào thực sự cần, ai được đọc/chia sẻ, những bản sao nào tồn tại, retention và deletion hoạt động tới đâu, và những phép kiểm thử âm tính nào bắt được sai tenant hoặc egress thừa**. Mỗi control đóng vai trò khác nhau: preventive chặn trước boundary, detective quan sát, corrective xử lý, recovery bảo đảm khôi phục không mở lại dữ liệu đã bị hạn.
+In classification and minimization, mapping cannot stop at “PII encrypted” or “DLP enabled.” It must substantiate **which data is collected, what precision is genuinely required, who can read/share it, which copies exist, how far retention and deletion actually propagate, and which negative tests catch wrong-tenant access or excess egress**. Each control type plays a distinct role: preventive blocks before the boundary, detective observes, corrective repairs, and recovery ensures restoration does not resurrect restricted data.
 
-Một policy file, owner approval, CI PASS, scanner alert hay vendor ACK **không tự chứng minh mọi đường dữ liệu đã an toàn**. Khi mapping thiếu asset/recipient, test sai phiên bản, DLP không scan được file, legacy vendor copy chưa xác minh hoặc backup chưa thực hiện restore reconciliation, trạng thái phù hợp là **UNMAPPED, REVIEW_REQUIRED, PENDING, PARTIAL hoặc UNKNOWN**, kèm owner và bước tiếp theo. Control mapping tốt giúp governance trở thành hệ vận hành dựa vào **phạm vi và bằng chứng**, thay vì một bảng đánh dấu tuân thủ không thể kiểm chứng.
-
-
-
-
-
-
-
-
-
+A policy file, owner approval, CI PASS, scanner alert, or vendor ACK **never on its own proves all data paths are safe**. Whenever a mapping misses an asset/recipient, tests the wrong version, encounters files DLP cannot scan, leaves legacy vendor copies unverified, or lacks backup restore reconciliation, the honest status is **`UNMAPPED`, `REVIEW_REQUIRED`, `PENDING`, `PARTIAL`, or `UNKNOWN`**, complete with an owner and next step. Sound control mapping turns governance into an operational discipline anchored in **scope and evidence**, rather than an unverifiable compliance checkbox.

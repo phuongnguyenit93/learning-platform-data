@@ -1,25 +1,25 @@
-# Test đổi mật khẩu: kiểm thử chức năng và bảo mật cho password change
+# Testing Password Change: Functional and Security Testing for Password Change Flows
 
-## 1. Mục tiêu của chức năng đổi mật khẩu
+## 1. Goal of the Password Change Feature
 
-**Đổi mật khẩu (password change)** là luồng đã xác thực, cho phép người dùng thay password hiện tại bằng một bí mật mới. Hệ thống phải xác minh người yêu cầu có quyền thay đổi credential, kiểm tra password mới theo policy, tạo password verifier bằng KDF được phê duyệt và cập nhật trạng thái xác thực một cách nhất quán.
+**Password change** is an authenticated workflow allowing users to replace their current password with a new secret. The system must verify the requester is authorized to update the credential, validate the new password against policy, generate a password verifier using an approved KDF, and update authentication state consistently.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, chức năng này liên quan trực tiếp đến:
+Within the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, this feature connects directly to:
 
-- **Argon2id, bcrypt, scrypt hoặc PBKDF2** để tạo và xác minh password verifier.
-- **Salt ngẫu nhiên riêng** cho mỗi verifier mới.
-- **Work factor** được benchmark và lưu trong định dạng hash.
-- Unicode normalization/encoding và giới hạn đầu vào của thư viện.
-- Pepper (nếu sử dụng) được quản lý ngoài database.
-- Nâng cấp verifier legacy và thu hồi session/token sau khi thay password.
+- **Argon2id, bcrypt, scrypt, or PBKDF2** for creating and verifying password verifiers.
+- **Unique random salts** for every new verifier.
+- **Work factors** benchmarked and persisted in the hash format.
+- Unicode normalization/encoding and library input limits.
+- Peppers (if used) managed outside the database.
+- Upgrading legacy verifiers and revoking sessions/tokens after changing the password.
 
-Một chức năng đổi password có thể trả HTTP 200 nhưng vẫn không an toàn nếu nó lưu plaintext, bỏ qua current password, ghi đè một lần reset vừa diễn ra hoặc để session cũ tiếp tục truy cập trái policy. Vì vậy, kiểm thử phải xác nhận **hành vi quan sát được và trạng thái bảo mật cuối cùng**, không chỉ kiểm tra response thành công.
+A password-change endpoint can return HTTP 200 yet still be insecure if it stores plaintext, skips verifying the current password, overwrites a just-completed reset, or leaves old sessions active contrary to policy. Therefore, testing must confirm **observable behavior and final security state**, not just a success response.
 
-> **Nguyên tắc:** Chỉ đổi credential sau khi xác minh quyền yêu cầu; chỉ lưu verifier mới được tạo bằng policy hiện hành; khi có lỗi phải giữ trạng thái nhất quán; và áp dụng session revocation theo chính sách đã công bố.
+> **Principle:** Only change a credential after verifying authorization; only store a new verifier generated under the active policy; keep state consistent on failures; and enforce session revocation according to published policy.
 
-## 2. Phạm vi và ranh giới của bài kiểm thử
+## 2. Scope and Boundaries of the Test Suite
 
-Một bài test password change nên xem xét toàn bộ đường đi:
+A password-change test suite should cover the entire path:
 
 ~~~mermaid
 flowchart TD
@@ -41,37 +41,37 @@ flowchart TD
     M --> N["Return success"]
 ~~~
 
-### Trong phạm vi
+### In Scope
 
-- API/UI đổi password cho account đã đăng nhập.
-- Xác minh password hiện tại, re-authentication hoặc step-up.
-- Kiểm tra password mới và chính sách breached-password.
-- Tạo, lưu và xác minh password verifier.
-- Race condition giữa password change, reset và rehash.
-- Session, refresh token, JWT và thông báo bảo mật.
-- Rate limit, CSRF, replay, error handling và audit.
-- Khả năng hoạt động với verifier legacy còn được hỗ trợ.
+- API/UI password change for logged-in accounts.
+- Verification of current password, re-authentication, or step-up.
+- New password checks and breached-password policies.
+- Generating, storing, and verifying password verifiers.
+- Race conditions across password change, reset, and rehash.
+- Sessions, refresh tokens, JWTs, and security notifications.
+- Rate limits, CSRF, replay, error handling, and auditing.
+- Interoperability with still-supported legacy verifiers.
 
-Password reset không có session hợp lệ, đăng ký tài khoản và MFA enrollment là các luồng riêng. Tuy vậy, cần kiểm thử tương tác của chúng với password change vì reset/change có thể xảy ra đồng thời và cùng sửa credential.
+Unauthenticated password resets, account registration, and MFA enrollment are separate workflows. Still, test their interactions with password change because resets/changes can run concurrently and mutate the same credential.
 
-## 3. Phân biệt unit, integration, API và end-to-end test
+## 3. Distinguishing Unit, Integration, API, and End-to-End Tests
 
-| Loại test | Thành phần | Ví dụ |
+| Test Type | Component | Examples |
 | --- | --- | --- |
-| **Unit test** | Hàm validation, policy, password encoder adapter | Password mới đạt/không đạt policy; needs-rehash |
-| **Integration test** | KDF thật, repository, transaction, session store | Hash mới verify được; CAS không ghi đè |
-| **API/contract test** | HTTP endpoint, auth middleware, schema | Thiếu current password, CSRF sai, response lỗi chung |
-| **End-to-end test** | Trình duyệt và các dịch vụ cần thiết | Người dùng đổi password rồi đăng nhập lại bằng password mới |
-| **Security regression test** | Abuse và race condition | IDOR, replay, brute force, stale session |
-| **Operational test** | Timeout, retry, dependency outage | DB commit không rõ, session revoke backlog |
+| **Unit test** | Validation functions, policies, password encoder adapters | New password passes/fails policy; `needs_rehash` |
+| **Integration test** | Real KDF, repositories, transactions, session stores | New hash verifies; CAS prevents overwrites |
+| **API/contract test** | HTTP endpoints, auth middleware, schemas | Missing current password, bad CSRF, generic errors |
+| **End-to-end test** | Browser and required services | User changes password then logs back in with new password |
+| **Security regression test** | Abuse and race conditions | IDOR, replay, brute force, stale sessions |
+| **Operational test** | Timeouts, retries, dependency outages | Indeterminate DB commit, session revocation backlog |
 
-Không mock toàn bộ KDF trong mọi test. Unit test có thể mock adapter để kiểm tra nhánh logic, nhưng cần integration test với **thư viện password hashing thật** để xác minh format, salt, cost, encoding và hành vi verify.
+Never mock the KDF in every test. Unit tests may mock adapters to check control flow, but integration tests with **real password-hashing libraries** are required to verify format, salt, cost, encoding, and verification behavior.
 
-Ngược lại, không cần chạy KDF cost production cho hàng nghìn lần trong unit suite. Dùng test parameters có kiểm soát trong integration test, đồng thời có một tập kiểm thử cấu hình gần production để phát hiện sai lệch hiệu năng và compatibility.
+Conversely, you do not need thousands of production-cost KDF calls inside the unit suite. Use controlled test parameters in integration tests alongside a dedicated suite running near-production configs to catch performance and compatibility drift.
 
-## 4. Xác định hợp đồng API trước khi viết test
+## 4. Defining the API Contract Before Writing Tests
 
-Ví dụ một endpoint:
+Example endpoint:
 
 ~~~http
 POST /v1/me/password
@@ -85,94 +85,94 @@ X-CSRF-Token: <csrf-token-if-cookie-auth>
 }
 ~~~
 
-Đây là ví dụ hợp đồng, không bắt buộc mọi ứng dụng dùng cùng đường dẫn hoặc token scheme. Hợp đồng cần xác định:
+This is an example contract; applications need not use the exact path or token scheme. The contract should specify:
 
-- Account được lấy từ **session/identity đã xác minh**, không tin user ID do client gửi.
-- Có cần current password, MFA hoặc step-up theo risk không?
-- Quy tắc password mới, giới hạn byte và Unicode policy.
-- HTTP status/error code cho success, validation, re-auth, rate limit và dependency failure.
-- Session nào bị revoke hoặc giữ lại sau khi đổi?
-- Có yêu cầu notification, audit và idempotency không?
-- Response có tiết lộ account tồn tại, password đúng/sai hoặc policy nội bộ quá chi tiết không?
+- Account is derived from the **verified session/identity**, never trusting client-supplied user IDs.
+- Whether current password, MFA, or risk-based step-up is required.
+- New password rules, byte limits, and Unicode policy.
+- HTTP statuses/error codes for success, validation, re-auth, rate limits, and dependency failures.
+- Which sessions are revoked or retained after the change.
+- Requirements for notifications, audits, and idempotency.
+- Whether responses avoid disclosing account existence, password correctness, or overly granular internal policies.
 
-Nếu endpoint cho phép body chứa user ID, backend phải bỏ qua hoặc xác minh chặt rằng nó trùng với principal đã xác thực. Test thay user ID sang account khác phải **không thể đổi password của nạn nhân**. Đây là kiểm thử IDOR/authorization, không chỉ validation.
+If an endpoint accepts a user ID in the body, the backend must ignore it or strictly enforce it matches the authenticated principal. Tests changing the user ID to another account must **never alter a victim's password**. This is an IDOR/authorization test, not just input validation.
 
-## 5. Bộ dữ liệu test an toàn
+## 5. Safe Test Datasets
 
-Tạo account và credential giả trong database test riêng:
+Create synthetic accounts and credentials in an isolated test database:
 
-| Fixture | Mục đích |
+| Fixture | Purpose |
 | --- | --- |
-| Account active, verifier hiện hành | Happy path |
-| Account có verifier bcrypt/PBKDF2 legacy | Kiểm tra tương thích và nâng cấp |
-| Account bị locked/disabled/suspended | Kiểm tra state policy |
-| Account có nhiều session | Kiểm tra revocation |
-| Account có MFA bật | Kiểm tra step-up |
-| Account không có MFA | Kiểm tra policy fallback |
-| Hai account khác nhau | Kiểm tra IDOR/cross-account |
-| Account có reset đang diễn ra | Kiểm tra race với password reset |
-| Password test bị denylist | Kiểm tra breached/common password |
+| Active account, current verifier | Happy path |
+| Account with legacy bcrypt/PBKDF2 verifier | Compatibility and upgrade testing |
+| Locked/disabled/suspended account | State policy checks |
+| Account with multiple sessions | Revocation checks |
+| Account with MFA enabled | Step-up checks |
+| Account without MFA | Fallback policy checks |
+| Two distinct accounts | IDOR/cross-account checks |
+| Account with active reset in progress | Race with password reset |
+| Denylisted test password | Breached/common password checks |
 
-**Không dùng password thật của nhân viên hoặc người dùng**, không copy verifier production vào fixture và không đưa bí mật test vào log/CI artifact. Dùng secret giả chỉ trong môi trường test, với quyền database và retention giới hạn.
+**Never use real employee or customer passwords**, never copy production verifiers into fixtures, and never put test secrets into logs/CI artifacts. Use synthetic secrets strictly in test environments with restricted database access and retention.
 
-Chọn password test có chủ đích: đủ dài, Unicode, ký tự đặc biệt, quá ngắn, trong denylist giả lập, giống current password, nhiều byte UTF-8 hơn số ký tự hiển thị, gần giới hạn input và vượt giới hạn rõ ràng.
+Choose test passwords purposefully: long enough, Unicode, special characters, too short, on a simulated denylist, matching current password, more UTF-8 bytes than visible characters, near input bounds, and clearly beyond bounds.
 
-Không ghi literal password vào tên test, assertion message, snapshot hoặc report công khai. Có thể dùng fixture tạo runtime và redaction cho test output.
+Avoid placing literal passwords in test names, assertion messages, snapshots, or public reports. Use runtime-generated fixtures and test-output redaction where helpful.
 
-## 6. Happy path: đổi password thành công
+## 6. Happy Path: Successful Password Change
 
-**Given:** người dùng đã đăng nhập, account active, current password hợp lệ và password mới đạt policy.
+**Given:** an authenticated user, an active account, a valid current password, and a policy-compliant new password.
 
-**When:** gửi request đổi password hợp lệ.
+**When:** a valid password-change request is submitted.
 
-**Then:** hệ thống phải:
+**Then:** the system must:
 
-1. Xác minh principal và current password/step-up.
-2. Kiểm tra password mới theo policy.
-3. Tạo verifier mới bằng writer KDF policy.
-4. Dùng **salt mới ngẫu nhiên** cho verifier mới.
-5. Lưu scheme/version/cost/salt/derived key trong format được hỗ trợ.
-6. Cập nhật credential revision và auth version theo session policy.
-7. Thu hồi hoặc giữ session theo thiết kế.
-8. Ghi audit event không chứa bí mật.
-9. Trả response thành công không chứa verifier.
+1. Verify the principal and current password/step-up proof.
+2. Validate the new password against policy.
+3. Generate a new verifier under the writer KDF policy.
+4. Use a **fresh random salt** for the new verifier.
+5. Persist scheme/version/cost/salt/derived key in a supported format.
+6. Increment credential revision and auth version per session policy.
+7. Revoke or preserve sessions per design.
+8. Emit a secret-free audit event.
+9. Return a success response containing no verifier.
 
-### Những assertion quan trọng
+### Key Assertions
 
-- Password mới verify thành công với verifier vừa lưu.
-- Password cũ không còn verify thành công với verifier mới.
-- Verifier mới khác verifier cũ.
-- Salt mới khác salt cũ trong fixture test.
-- Database không lưu password plaintext.
-- Response không chứa password, salt, derived key hoặc full encoded hash.
-- Audit event được tạo đúng một lần cho một lần commit thành công.
+- The new password verifies against the newly stored verifier.
+- The old password no longer verifies against the new verifier.
+- The new verifier differs from the old verifier.
+- The new salt differs from the old salt in the test fixture.
+- The database contains no plaintext password.
+- The response contains no password, salt, derived key, or full encoded hash.
+- Exactly one audit event is created per committed change.
 
-**Không chỉ assert HTTP 200.** Cần đọc trạng thái authoritative trong database test và xác minh bằng API password verifier.
+**Never assert only HTTP 200.** Read authoritative state back from the test database and verify using the password verifier API.
 
-## 7. Current password sai hoặc thiếu
+## 7. Wrong or Missing Current Password
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Current password sai | Từ chối, không thay verifier |
-| Thiếu current password khi policy yêu cầu | Validation/re-auth failure |
-| Current password là chuỗi rỗng | Từ chối |
-| Current password sai encoding | Từ chối an toàn, không crash |
-| Current password vượt giới hạn input | Từ chối trước KDF theo policy |
-| Session không còn hợp lệ | Từ chối trước khi thay credential |
-| Account đã disabled/suspended | Không cho thay đổi theo luồng thường |
-| Step-up/MFA bắt buộc nhưng chưa hoàn tất | Không commit password mới |
+| Wrong current password | Rejected, verifier unchanged |
+| Missing current password when policy requires it | Validation/re-auth failure |
+| Current password is empty string | Rejected |
+| Current password has invalid encoding | Safely rejected, no crash |
+| Current password exceeds input limit | Rejected before KDF per policy |
+| Session no longer valid | Rejected before modifying credential |
+| Account disabled/suspended | Disallowed via regular flow |
+| Mandatory step-up/MFA incomplete | New password not committed |
 
-Khi current password sai:
+When the current password is wrong:
 
-- password verifier phải giữ nguyên.
-- verifier revision và auth version không tăng.
-- Không revoke session như thể password đã đổi thành công, trừ policy bảo vệ riêng sau nhiều lần thất bại.
-- Không gửi thông báo “password đã đổi”.
-- Có event thất bại đã redact và rate limit.
+- The password verifier must remain unchanged.
+- Verifier revision and auth version do not increment.
+- Sessions are not revoked as if the password changed, unless a separate protective policy triggers after repeated failures.
+- No "password changed" notification is sent.
+- A redacted failure event and rate-limit update are recorded.
 
-### Kiểm tra không có side effect
+### Testing for Zero Side Effects
 
-Một test tốt chụp trạng thái trước request, gửi request sai, rồi so sánh sau request:
+A solid test snapshots state before the request, sends the invalid request, and compares afterward:
 
 ~~~text
 before = {
@@ -192,76 +192,76 @@ assert after.auth_version == before.auth_version
 assert after.credential_state == before.credential_state
 ~~~
 
-Nếu hệ thống cố tình tăng counter chống brute force, hãy assert riêng counter đó và bảo đảm nó không bị nhầm là password change.
+If the system intentionally increments a brute-force counter, assert that counter specifically and confirm it is not conflated with a password change.
 
-## 8. Kiểm thử password policy của mật khẩu mới
+## 8. Testing Password Policy on the New Password
 
-Password policy có thể bao gồm độ dài tối thiểu/tối đa, denylist, password reuse, Unicode handling và giới hạn input. Test nên xác minh **cả ranh giới hợp lệ và không hợp lệ**.
+Password policy may cover min/max length, denylists, password reuse, Unicode handling, and input limits. Tests should cover **both valid and invalid boundaries**.
 
-| Input test | Assertion |
+| Test Input | Assertion |
 | --- | --- |
-| Đúng ngưỡng tối thiểu | Hợp lệ nếu các điều kiện khác đạt |
-| Dưới ngưỡng tối thiểu | Từ chối |
-| Đúng ngưỡng tối đa | Xử lý theo policy |
-| Vượt ngưỡng tối đa | Từ chối có kiểm soát, không truncate |
-| Password phổ biến/bị breach | Từ chối nếu policy denylist yêu cầu |
-| Password mới trùng current | Từ chối nếu policy cấm reuse |
-| Password có khoảng trắng đầu/cuối | Không tự trim trừ khi policy được định nghĩa |
-| Password Unicode | Encoding/normalization nhất quán |
-| Password có NUL/control character | Xử lý theo contract, không cắt ngầm |
-| Password quá nhiều byte UTF-8 | Từ chối theo byte limit đã công bố |
+| Exact minimum threshold | Valid if other conditions pass |
+| Below minimum threshold | Rejected |
+| Exact maximum threshold | Handled per policy |
+| Above maximum threshold | Controlled rejection, no truncation |
+| Common/breached password | Rejected if denylist policy requires |
+| New password matches current | Rejected if reuse is disallowed |
+| Password with leading/trailing whitespace | Not trimmed unless policy specifies |
+| Unicode password | Consistent encoding/normalization |
+| Password with NUL/control characters | Handled per contract, no silent truncation |
+| Password with too many UTF-8 bytes | Rejected per published byte limit |
 
-Không giả định “mật khẩu phải có chữ hoa, số và ký tự đặc biệt” là quy tắc bắt buộc cho mọi sản phẩm. Test phải phản ánh **policy được tổ chức chọn**, không tự bịa một policy riêng trong test.
+Do not assume "passwords must include uppercase, numbers, and special characters" is a universal rule for all products. Tests must reflect **the organization's chosen policy**, not an invented test-only policy.
 
-### Không âm thầm sửa mật khẩu đầu vào
+### Never Silently Modify Input Passwords
 
-Không tự lowercase, trim, cắt chuỗi hoặc normalize password mà không có quy tắc versioned. Nếu ứng dụng sử dụng Unicode normalization, quy tắc phải áp dụng nhất quán cho registration, login, change và reset; test các chuỗi có dạng Unicode tương đương để xác minh hành vi.
+Never automatically lowercase, trim, truncate, or normalize passwords without versioned rules. If the application applies Unicode normalization, apply it consistently across registration, login, change, and reset; test Unicode-equivalent strings to verify behavior.
 
-## 9. Unicode, encoding và byte length
+## 9. Unicode, Encoding, and Byte Length
 
-Một password hiển thị một số ký tự có thể có số byte UTF-8 khác nhau. Ví dụ một chữ cái có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc ký tự gốc cộng combining mark.
+A password displaying a certain character count can have a different UTF-8 byte count. For example, an accented letter may be represented as a single precomposed code point or a base letter plus a combining mark.
 
-Test cần xác minh:
+Tests must verify:
 
-- Input đi qua HTTP parser và backend không bị đổi encoding.
-- Quy tắc normalization (nếu có) được version hóa và áp dụng nhất quán.
-- Mật khẩu mới được hash từ đúng byte sequence theo policy.
-- Login bằng biểu diễn được policy hỗ trợ sẽ verify như mong đợi.
-- Không truncate theo số byte rồi vô tình biến hai password khác nhau thành cùng một chuỗi.
-- Error response không echo password hoặc raw bytes.
+- Inputs traverse the HTTP parser and backend without encoding corruption.
+- Normalization rules (if any) are versioned and consistently applied.
+- New passwords are hashed from the exact byte sequence defined by policy.
+- Logging in with policy-supported representations verifies as expected.
+- No byte-based truncation accidentally makes two distinct passwords equivalent.
+- Error responses never echo passwords or raw bytes.
 
-### bcrypt và giới hạn input
+### bcrypt and Input Limits
 
-Một số triển khai bcrypt có giới hạn xử lý password ở **72 byte**; hành vi với input dài có thể khác nhau theo thư viện/version (từ từ chối tới cắt ngầm hoặc quy tắc tương thích riêng). Test cần:
+Some bcrypt implementations cap password processing at **72 bytes**; behavior on longer inputs varies by library/version (from rejection to silent truncation or custom compatibility rules). Tests must:
 
-1. Xác định behavior chính xác của thư viện đang dùng.
-2. Test ở ranh giới 71/72/73 byte UTF-8 và các chuỗi đa byte.
-3. Không cho phép silent truncation tạo ra password tương đương ngoài ý muốn.
-4. Nếu migration khỏi bcrypt, giữ compatibility policy được thẩm định cho verifier cũ.
+1. Establish the exact behavior of the library in use.
+2. Test around the 71/72/73-byte UTF-8 boundaries and multi-byte sequences.
+3. Never permit silent truncation creating unintended password collisions.
+4. When migrating off bcrypt, preserve vetted compatibility policies for old verifiers.
 
-Không áp giới hạn 72 byte cho Argon2id, scrypt hay PBKDF2 theo kiểu suy diễn; mỗi implementation có giới hạn riêng và phải kiểm tra tài liệu thư viện.
+Never extrapolate the 72-byte limit onto Argon2id, scrypt, or PBKDF2; each implementation has its own limits that must be verified against library documentation.
 
-## 10. Kiểm thử password KDF và verifier mới
+## 10. Testing the KDF and New Verifier
 
-Test password change cần chứng minh verifier mới được tạo đúng, chứ không chỉ có một chuỗi trông giống hash.
+Password-change tests must prove the new verifier was generated properly, not merely that a hash-like string exists.
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Outcome |
 | --- | --- |
-| Scheme | Đúng writer policy được cấu hình |
-| Version/format | Parser của hệ thống đọc lại được |
-| Salt | Salt mới được sinh bằng CSPRNG và có độ dài theo policy |
-| Work factor | Đúng cost hiện hành, nằm trong allowlist |
-| Derived key | Verify được password mới |
-| Current password | Không còn verify với verifier mới |
-| Hai lần đổi cùng password | Salt/verifier khác nhau theo lần tạo |
-| Pepper (nếu có) | Không xuất hiện trong DB/log; key lookup đúng version |
-| Error khi KDF hash | Không lưu hash rỗng/plaintext; không báo thành công |
+| Scheme | Matches configured writer policy |
+| Version/format | Readable by the system's parser |
+| Salt | Fresh CSPRNG salt matching policy length |
+| Work factor | Matches current cost, within allowlist |
+| Derived key | Verifies the new password |
+| Current password | No longer verifies against the new verifier |
+| Two changes to same password | Salts/verifiers differ across creations |
+| Pepper (if used) | Absent from DB/logs; key lookup uses exact version |
+| Error during KDF hash | Never stores empty hash/plaintext; never reports success |
 
-### Không assert hash có chuỗi cố định
+### Never Assert a Fixed Hash String
 
-Do salt ngẫu nhiên, hai lần hash cùng password thường tạo verifier khác nhau. Test không nên so sánh với một hash hardcode, trừ khi đang kiểm tra parser/known vector của primitive trong một test mật mã riêng.
+Because salts are random, hashing the same password twice usually produces different verifiers. Tests should not compare against a hardcoded hash, except when testing primitive parsers/known test vectors in dedicated cryptographic tests.
 
-Đối với chức năng, assertion phù hợp là:
+For functional tests, the proper assertions are:
 
 ~~~python
 new_verifier = password_hasher.hash(new_password)
@@ -270,117 +270,117 @@ assert not password_hasher.verify(new_verifier, old_password)
 assert new_verifier != old_verifier
 ~~~
 
-Tên API trong ví dụ là pseudocode; dùng đúng thư viện encoder của ứng dụng. **Không tự viết password KDF** để làm test pass.
+API names here are pseudocode; use the application's actual encoder library. **Never implement a custom password KDF** to make tests pass.
 
-## 11. Kiểm thử nâng cấp verifier legacy khi đổi password
+## 11. Testing Legacy Verifier Upgrades During Password Change
 
-Người dùng có thể đang dùng verifier legacy, nhưng khi họ đặt password mới, hệ thống nên tạo verifier bằng writer policy hiện hành.
+A user may have a legacy verifier, yet when setting a new password the system should mint the new verifier under the active writer policy.
 
-Fixture có thể gồm bcrypt cost cũ còn được hỗ trợ, PBKDF2 iteration count cũ, scrypt parameter set cũ, Argon2id parameter set thấp hơn target và format không còn trong allowlist.
+Fixtures may include older supported bcrypt costs, older PBKDF2 iteration counts, older scrypt parameter sets, lower-than-target Argon2id parameter sets, and formats removed from the allowlist.
 
-Khi password change thành công:
+On a successful password change:
 
-- Password mới phải dùng **scheme/cost writer hiện hành**.
-- Không cần giữ thuật toán legacy chỉ vì verifier cũ dùng nó.
-- Không được chỉ sửa metadata cost trong DB.
-- Nếu password hiện tại không thể verify vì format đã bị loại bỏ, dùng recovery/reset được xác minh; không fallback sang hash nhanh.
-- Nếu writer KDF không khả dụng, không commit password plaintext hoặc hash không hợp lệ.
+- The new password must use the **current writer scheme/cost**.
+- There is no reason to retain the legacy algorithm just because the old verifier used it.
+- Never merely edit cost metadata in the DB.
+- If the current password cannot verify because its format was retired, require verified recovery/reset; never fall back to a fast hash.
+- If the writer KDF is unavailable, never commit plaintext passwords or invalid hashes.
 
-### Phân biệt rehash và password change
+### Distinguishing Rehash from Password Change
 
-Password change thay bí mật người dùng chọn. Opportunistic rehash sau login giữ nguyên bí mật nhưng thay cách lưu. Cả hai cần CAS, song session policy và audit reason có thể khác nhau.
+Password change replaces the user-chosen secret. Opportunistic rehash on login keeps the secret unchanged while upgrading storage. Both need CAS, though session policies and audit reasons may differ.
 
-Không được để rehash request chạy chậm ghi đè password mới vừa được đổi. Ngược lại, password change cũng không được ghi đè một reset mới hơn.
+Never let a slow rehash overwrite a newly changed password. Conversely, a password change must never overwrite a newer reset.
 
-## 12. Kiểm thử current password và new password giống nhau
+## 12. Testing When Current Password and New Password Match
 
-Nếu policy cấm tái sử dụng password hiện tại, test:
+If policy disallows reusing the current password, test:
 
-- New password đúng bằng current password → từ chối.
-- New password khác về chữ hoa/thường → xử lý theo exact password bytes, không tự case-fold.
-- New password chỉ khác khoảng trắng → theo policy, không tự trim.
-- New password Unicode tương đương sau normalization → theo normalization policy version.
-- New password giống một password trong history nếu sản phẩm có policy history → từ chối theo đúng phạm vi history.
+- New password identical to current password → rejected.
+- New password differing in case → handled per exact password bytes, no automatic case-folding.
+- New password differing only by whitespace → per policy, no automatic trimming.
+- New password Unicode-equivalent post-normalization → per normalization policy version.
+- New password matching an entry in password history if enforced → rejected strictly within history scope.
 
-Password history không phải yêu cầu phổ quát cho mọi sản phẩm. Nếu áp dụng, cần lưu verifier theo cách an toàn và hiểu rằng kiểm tra reuse phải có plaintext mới vừa được người dùng gửi; không lưu danh sách password plaintext để so sánh.
+Password history is not a universal requirement for every product. If enforced, store verifiers securely and understand that reuse checks require the newly submitted plaintext password; never store plaintext password lists for comparison.
 
-## 13. Authorization: người dùng chỉ đổi được password của chính mình
+## 13. Authorization: Users May Only Change Their Own Passwords
 
-Kiểm thử các trường hợp:
+Test these cases:
 
-1. User A gọi endpoint với session của A → chỉ credential A có thể đổi.
-2. User A gửi user ID của B trong body → không được đổi B.
-3. User A sửa path parameter thành B → bị từ chối.
-4. Session hết hạn/revoked → không được đổi password.
-5. Access token của account disabled/suspended → không được dùng luồng thường.
-6. Support/admin không được đổi password người khác nếu không qua quy trình delegated reset được phê duyệt.
+1. User A calls the endpoint with A's session → only A's credential can change.
+2. User A supplies B's user ID in the body → must not change B.
+3. User A alters a path parameter to B → rejected.
+4. Expired/revoked session → cannot change password.
+5. Access token of a disabled/suspended account → barred from regular flow.
+6. Support/admin cannot change someone else's password except through an approved delegated reset workflow.
 
-Nếu có chức năng admin reset, đó là **một quyền nghiệp vụ riêng**, cần audit actor, reason, approval và thông báo cho chủ tài khoản. Không tái sử dụng endpoint “đổi password của tôi” bằng cách cho phép client chọn account ID.
+If an admin reset feature exists, it is **a distinct business privilege** requiring actor, reason, approval audits, and notification to the account owner. Never reuse the "change my password" endpoint by letting clients pick an arbitrary account ID.
 
-## 14. Re-authentication, MFA và step-up
+## 14. Re-Authentication, MFA, and Step-Up
 
-Tùy mức rủi ro, password change có thể yêu cầu current password, MFA, passkey hoặc re-authentication gần đây. Test phải khớp chính sách:
+Depending on risk, password change may require the current password, MFA, a passkey, or recent re-authentication. Tests must match policy:
 
-| Trạng thái | Kết quả mong đợi |
+| State | Expected Outcome |
 | --- | --- |
-| Current password hợp lệ, không cần step-up theo policy | Được tiếp tục |
-| Current password sai | Từ chối |
-| MFA bắt buộc nhưng thiếu challenge | Không commit |
-| MFA sai hoặc hết hạn | Không commit; ghi event phù hợp |
-| Step-up thành công nhưng session đã bị revoke | Từ chối |
-| Re-authentication quá cũ | Yêu cầu xác minh lại |
-| Account có risk flag/high-risk change | Yêu cầu step-up theo policy |
+| Valid current password, no step-up required by policy | Allowed to proceed |
+| Wrong current password | Rejected |
+| MFA required but challenge missing | Not committed |
+| MFA wrong or expired | Not committed; appropriate event logged |
+| Step-up succeeded but session was revoked | Rejected |
+| Re-authentication too stale | Requires fresh verification |
+| Account has risk flag/high-risk change | Requires step-up per policy |
 
-Không log OTP, seed, recovery code hoặc private key. Chỉ ghi factor type, challenge ID và outcome.
+Never log OTPs, seeds, recovery codes, or private keys. Log only factor type, challenge ID, and outcome.
 
-## 15. CSRF, replay và request integrity
+## 15. CSRF, Replay, and Request Integrity
 
-Nếu endpoint dùng cookie session, cần kiểm thử CSRF:
+If the endpoint relies on cookie sessions, test CSRF:
 
-- Thiếu CSRF token → từ chối.
-- CSRF token không hợp lệ → từ chối.
-- Origin/Referer không được chấp nhận theo policy → từ chối.
-- SameSite cookie không thay thế mọi kiểm tra CSRF trong mọi kiến trúc.
+- Missing CSRF token → rejected.
+- Invalid CSRF token → rejected.
+- Disallowed `Origin`/`Referer` per policy → rejected.
+- `SameSite` cookies do not replace CSRF checks in every architecture.
 
-Nếu dùng bearer token trong Authorization header, threat model khác nhưng vẫn phải bảo vệ XSS, token storage và origin. Không áp CSRF test máy móc mà bỏ qua cơ chế xác thực thực tế.
+If using bearer tokens in the `Authorization` header, the threat model differs, yet you must still guard against XSS, unsafe token storage, and origin abuse. Do not mechanically apply cookie CSRF tests while ignoring the real auth mechanism.
 
 ### Replay
 
-Password change không nên cho phép một request cũ bị replay vô hạn. Xác định cách hệ thống xử lý:
+Password change must not allow an old request to be replayed indefinitely. Verify how the system enforces this:
 
-- Session/auth version thay đổi sau khi password đổi.
-- Re-auth proof/challenge có TTL và purpose binding.
-- Request retry sau timeout không tạo nhiều audit event hoặc gửi nhiều notification.
-- Idempotency key (nếu có) được ràng buộc với principal và payload digest an toàn, không lưu plaintext password.
+- Session/auth version changes once the password updates.
+- Re-auth proofs/challenges carry TTLs and purpose bindings.
+- Retrying a request after a timeout does not emit duplicate audit events or notifications.
+- Idempotency keys (if used) bind to the principal and a safe payload digest, without storing plaintext passwords.
 
-Không lưu password mới trong idempotency store hoặc event queue để hỗ trợ retry. Nếu client không biết commit có thành công hay không, phải đọc trạng thái authoritative hoặc dùng protocol trả kết quả phù hợp, không thử gửi password qua log.
+Never store new passwords in idempotency stores or event queues to support retries. If a client does not know whether a commit succeeded, inspect authoritative state or use an appropriate status protocol—never log passwords to trace retries.
 
-## 16. Rate limiting và brute-force protection
+## 16. Rate Limiting and Brute-Force Protection
 
-Password change có thể bị lạm dụng để thử current password hoặc gây tải KDF. Cần test limiter ở các chiều phù hợp:
+Password change can be abused to guess current passwords or burn KDF capacity. Test limiters across appropriate dimensions:
 
-- Account/principal đã pseudonymized.
-- IP/source từ proxy chain đáng tin.
-- Cặp account-source.
-- Tenant và toàn hệ thống.
-- MFA challenge và recovery path liên quan.
+- Pseudonymized account/principal.
+- IP/source from trusted proxy chains.
+- Account-source pairs.
+- Tenant and global system limits.
+- Related MFA challenges and recovery paths.
 
-Test:
+Tests:
 
-- Vượt quota current-password failures → bị throttle theo policy.
-- Request bị rate limit **trước KDF** không bị tính là password mismatch.
-- Retry sau thời gian quota phù hợp được xử lý lại.
-- Một IP chung NAT không khiến mọi người dùng hợp lệ bị khóa vô thời hạn.
-- Không thể thay đổi X-Forwarded-For tự gửi để né limiter.
-- Rate limit không tiết lộ account existence.
+- Exceeding current-password failure quota → throttled per policy.
+- Requests rate-limited **before the KDF** are not counted as password mismatches.
+- Retrying after the appropriate cooldown window works again.
+- Shared NAT IPs do not permanently lock out legitimate users.
+- Client-spoofed `X-Forwarded-For` headers cannot bypass limiters.
+- Rate limits do not disclose account existence.
 
-Không đặt một ngưỡng cố định trong bài test như chuẩn toàn cầu. Dùng cấu hình policy của ứng dụng và kiểm thử boundary trước/sau ngưỡng.
+Do not hardcode one universal threshold in tests. Use the application's policy config and test boundaries before and after the threshold.
 
-## 17. Transaction, CAS và cập nhật credential
+## 17. Transactions, CAS, and Credential Updates
 
-Một password change thường cập nhật nhiều trường: password verifier, verifier revision, auth version, password changed timestamp, credential state và audit/outbox event.
+A password change commonly updates several fields: password verifier, verifier revision, auth version, password changed timestamp, credential state, and audit/outbox events.
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 UPDATE identity.credentials
@@ -395,99 +395,99 @@ WHERE user_id = :authenticated_user_id
   AND credential_state = 'ACTIVE';
 ~~~
 
-Đây là pseudocode; schema và transaction thực tế có thể khác. Ứng dụng phải kiểm tra row count. Nếu 0 dòng, credential đã đổi, account state thay đổi hoặc request cũ không còn hợp lệ.
+This is pseudocode; real schemas and transactions may vary. The application must check the affected row count. If 0 rows, the credential changed, account state changed, or the request is stale.
 
-### Vì sao CAS quan trọng?
+### Why Does CAS Matter?
 
 ~~~text
-T0: Password change đọc verifier revision=12 và auth_version=5.
-T1: Một luồng password reset hoàn tất, ghi verifier mới,
-    revision=13 và auth_version=6.
-T2: Password change cũ đã verify current password, tạo verifier mới.
-T3: UPDATE không có CAS có thể ghi đè password reset vừa xong.
+T0: Password change reads verifier revision=12 and auth_version=5.
+T1: A password reset completes, writing a new verifier,
+    revision=13 and auth_version=6.
+T2: The in-flight password change verified the current password and built a new verifier.
+T3: An UPDATE without CAS would overwrite the just-completed password reset.
 ~~~
 
-Test race phải xác minh password reset mới hơn không bị ghi đè bởi request password change cũ. Nếu CAS conflict, không retry write mù; đọc lại state và yêu cầu xác thực lại nếu cần.
+Race tests must prove a newer password reset cannot be overwritten by an older password-change request. On a CAS conflict, never blindly retry the write; re-read state and require re-authentication if needed.
 
-## 18. Session revocation sau khi đổi password
+## 18. Session Revocation After Changing Password
 
-Policy cần xác định:
+Policy must specify:
 
-- Thu hồi **tất cả session** hay giữ session vừa thực hiện password change?
-- Refresh token family nào bị revoke?
-- Có gửi thông báo bảo mật tới các session/thiết bị khác không?
-- Access JWT tự chứa còn hiệu lực tới khi nào?
-- Có tăng auth version hoặc dùng introspection/denylist không?
+- Revoke **all sessions** or keep the session performing the password change?
+- Which refresh token families are revoked?
+- Are security notifications sent to other sessions/devices?
+- How long do self-contained access JWTs stay valid?
+- Is auth version incremented or are introspection/denylists checked?
 
-Test nên đăng nhập trên browser A và browser B, đổi password thành công trên A, rồi kiểm tra B bị revoke hoặc buộc re-auth theo policy. Kiểm tra refresh token cũ không cấp token mới; kiểm tra access JWT cũ theo TTL/introspection/revocation design thực tế.
+Tests should sign in on Browser A and Browser B, change the password on A, and verify B is revoked or forced to re-authenticate per policy. Confirm old refresh tokens cannot mint new tokens; test old access JWTs against the actual TTL/introspection/revocation design.
 
-**Không giả định xóa refresh token làm JWT access token đang phát hành mất hiệu lực ngay.** Nếu resource server không kiểm tra auth version hoặc revocation, access token tự chứa có thể còn dùng được tới expiry.
+**Never assume deleting refresh tokens immediately invalidates issued JWT access tokens.** If resource servers do not check auth versions or revocation lists, self-contained access tokens can remain valid until expiry.
 
-## 19. Audit và notification
+## 19. Audits and Notifications
 
-Sau password change thành công, hệ thống có thể tạo event như credential.password_changed. Event nên chứa account reference có kiểm soát, thời điểm, request ID, service, actor type, outcome, policy version, session revocation result hoặc outbox event ID.
+After a successful password change, the system may emit an event such as `credential.password_changed`. Events should include a controlled account reference, timestamp, request ID, service, actor type, outcome, policy version, session revocation outcome, or outbox event ID.
 
-Không ghi current/new password, full password verifier, salt, derived key, pepper, reset token, access/refresh token, MFA OTP hoặc request body đầy đủ.
+Never record current/new passwords, full password verifiers, salts, derived keys, peppers, reset tokens, access/refresh tokens, MFA OTPs, or full request bodies.
 
-### Test audit
+### Audit Tests
 
-- Thành công → có đúng một event sau commit.
-- Current password sai → không có event password_changed.
-- DB rollback → không có audit event thành công giả.
-- Notification failure → credential state vẫn nhất quán; event được retry theo thiết kế.
-- Retry cùng request → không gửi nhiều notification nếu operation đã commit.
+- Success → exactly one event after commit.
+- Wrong current password → no `password_changed` event.
+- DB rollback → no false success audit event.
+- Notification failure → credential state remains consistent; event retried per design.
+- Retrying same request → no duplicate notifications if operation already committed.
 
-Thông báo nên gửi tới kênh đã đăng ký phù hợp, không chứa password hoặc verifier. Nếu email notification service lỗi, không rollback password change đã commit chỉ vì email không gửi được; cần durable event/outbox và alert.
+Notifications should go to the appropriate registered channel without passwords or verifiers. If the email service fails, do not roll back a committed password change just because an email failed to send; rely on durable events/outboxes and alerts.
 
-## 20. Lỗi dependency và fail-closed behavior
+## 20. Dependency Failures and Fail-Closed Behavior
 
-| Dependency/lỗi | Hành vi mong đợi |
+| Dependency/Failure | Expected Behavior |
 | --- | --- |
-| KDF verify không khả dụng | Không xác nhận current password; không đổi credential |
-| KDF hash new password lỗi | Không lưu plaintext/hash rỗng; không báo success |
-| DB lookup timeout | Không đổi password |
-| DB commit rollback | Credential giữ trạng thái cũ |
-| Commit outcome không rõ do timeout | Đọc lại authoritative state trước retry |
-| Session store lỗi | Theo policy fail closed/đánh dấu revoke pending; không báo đã revoke hoàn tất |
-| KMS/pepper unavailable | Không fallback bỏ pepper; không đổi credential nếu pipeline cần key |
-| Breached-password service lỗi | Theo policy rõ: fail closed hoặc degraded mode đã phê duyệt; không âm thầm bỏ kiểm tra |
-| Audit/outbox write lỗi | Nếu audit bắt buộc cùng transaction thì rollback; nếu outbox được thiết kế, đảm bảo commit nguyên tử |
-| Notification provider lỗi | Giữ trạng thái credential đã commit và retry notification an toàn |
+| KDF verify unavailable | Cannot validate current password; credential unchanged |
+| KDF hash of new password fails | Never store plaintext/empty hash; never report success |
+| DB lookup timeout | Password unchanged |
+| DB commit rollback | Credential remains in old state |
+| Indeterminate commit outcome on timeout | Re-read authoritative state before retrying |
+| Session store error | Fail closed/mark revocation pending per policy; never report revocation complete |
+| KMS/pepper unavailable | Never fall back by dropping pepper; do not change credential if pipeline needs key |
+| Breached-password service error | Follow explicit policy: fail closed or approved degraded mode; never silently skip check |
+| Audit/outbox write error | If audit is transactionally mandatory, roll back; if outbox is designed, ensure atomic commit |
+| Notification provider error | Preserve committed credential state and safely retry notification |
 
-Không phân loại lỗi hạ tầng thành “current password sai”. Response công khai có thể chung để tránh enumeration, nhưng telemetry nội bộ cần error class riêng.
+Never classify infrastructure failures as "wrong current password". Public responses may stay generic to prevent enumeration, yet internal telemetry needs distinct error classes.
 
-## 21. Timing và thông tin rò rỉ
+## 21. Timing and Information Leakage
 
-Không nên viết test yêu cầu mọi response mất chính xác cùng số mili giây. Timing phụ thuộc DB, CPU, KDF, queue và network; assertion tuyệt đối dễ flaky.
+Do not write tests demanding every response finish in the exact same millisecond. Latency varies with DB, CPU, KDF, queues, and network; absolute assertions are flaky.
 
-Thay vào đó, kiểm thử:
+Instead, verify:
 
-- Không trả response khác nhau để lộ account existence.
-- Không bỏ qua KDF ở nhánh dễ làm lộ thông tin rõ rệt nếu threat model yêu cầu dummy verification.
-- Không có khác biệt lớn do lỗi ứng dụng như trả sớm trước khi kiểm tra session ở một nhánh.
-- KDF cost/format ngoài allowlist bị từ chối trước khi tiêu tốn tài nguyên không giới hạn.
-- Không dùng delay ngẫu nhiên như biện pháp duy nhất chống timing.
+- Responses do not vary to reveal account existence.
+- KDF is not skipped in branches that visibly expose info if the threat model requires dummy verification.
+- No gross discrepancies arise from application bugs like early returns before session checks in one branch.
+- Out-of-allowlist KDF costs/formats are rejected before consuming unbounded resources.
+- Random delays are never used as the sole defense against timing leaks.
 
-Đối với password change đã xác thực, endpoint vẫn cần hạn chế tiết lộ trạng thái account khác. Không cho phép user A dùng phản hồi lỗi để suy ra verifier hoặc trạng thái của user B.
+For authenticated password changes, endpoints still need to restrict leaking other accounts' states. User A must never use error responses to infer User B's verifier or status.
 
-## 22. Kiểm thử thông báo lỗi và response contract
+## 22. Testing Error Messages and Response Contracts
 
-| Trường hợp | Ví dụ response contract | Điều không được lộ |
+| Case | Example Response Contract | What Must Not Leak |
 | --- | --- | --- |
-| Thành công | 200 hoặc 204 | Verifier, salt, password |
-| Current password sai | Error code chung cho xác minh thất bại | Account khác có tồn tại hay không |
-| Password mới không đạt policy | 400 với mã/field phù hợp | Danh sách mật khẩu nội bộ nhạy cảm |
-| Re-auth/MFA cần thiết | 403/challenge contract đã định nghĩa | MFA seed/OTP |
-| CSRF thất bại | 403 | Cookie/session token |
-| Rate limit | 429 và retry policy nếu phù hợp | Trạng thái account |
-| Dependency unavailable | 5xx phù hợp | Stack trace, SQL params, secret |
-| CAS conflict | Response yêu cầu xác thực lại/thử lại an toàn | Verifier hoặc auth version nội bộ |
+| Success | 200 or 204 | Verifier, salt, password |
+| Wrong current password | Generic verification failure code | Whether another account exists |
+| New password fails policy | 400 with appropriate code/field | Sensitive internal password lists |
+| Re-auth/MFA required | Defined 403/challenge contract | MFA seed/OTP |
+| CSRF failure | 403 | Cookie/session token |
+| Rate limit | 429 and retry policy if applicable | Account state |
+| Dependency unavailable | Appropriate 5xx | Stack trace, SQL params, secrets |
+| CAS conflict | Response requiring safe re-auth/retry | Internal verifier or auth version |
 
-Không echo nguyên văn password mới trong validation response. Không trả raw exception hoặc câu SQL. Test response headers/cookies cũng phải bảo đảm không vô tình gửi credential mới hoặc session cũ sai policy.
+Never echo the new password verbatim in validation responses. Never return raw exceptions or SQL statements. Also check response headers/cookies to ensure no new credentials or invalid old sessions leak.
 
-## 23. Python minh họa: unit test cho policy và password change service
+## 23. Python Illustration: Unit Tests for Policy and Password-Change Service
 
-Ví dụ dùng pytest và các interface giả định. Nó minh họa **hợp đồng kiểm thử**, không phải thư viện hashing tự triển khai. Trong dự án thật, inject encoder/hasher đã được phê duyệt.
+This example uses pytest and hypothetical interfaces. It illustrates a **testing contract**, not a custom hashing library. In real projects, inject an approved encoder/hasher.
 
 ~~~python
 from dataclasses import dataclass
@@ -630,14 +630,14 @@ def test_cas_conflict_does_not_report_success(
         raise AssertionError("Expected CAS conflict")
 ~~~
 
-### Giới hạn của ví dụ
+### Limitations of This Example
 
-- fake_hasher, fake_repository, fixture và policy là test doubles, không phải production implementations.
-- Không chứng minh được format Argon2id/bcrypt/scrypt/PBKDF2; cần integration test với thư viện thật.
-- Chưa bao gồm MFA, CSRF, session revocation, audit/outbox hoặc DB isolation.
-- Không chạy mã trong bước soạn bài; test suite thật phải được thực hiện ở môi trường dự án được phép.
+- `fake_hasher`, `fake_repository`, fixtures, and policies are test doubles, not production implementations.
+- Does not validate Argon2id/bcrypt/scrypt/PBKDF2 formats; integration tests with real libraries are required.
+- Does not yet cover MFA, CSRF, session revocation, audit/outbox, or DB isolation.
+- Code was not executed during lesson authoring; real test suites must execute in an authorized project environment.
 
-## 24. API integration test: kiểm tra trạng thái authoritative
+## 24. API Integration Test: Verifying Authoritative State
 
 Pseudo-test:
 
@@ -676,156 +676,156 @@ def test_password_change_end_to_end(client, db, session_factory):
     assert_no_secret_in_audit_or_response(user.id)
 ~~~
 
-Đây là pseudocode cho test framework của ứng dụng. Test cần dùng DB tạm, thư viện hash thật và session store test; không chạy trên production hoặc tài khoản người dùng thật.
+This is pseudocode for an application test framework. Real tests need an ephemeral DB, real hash library, and test session store; never run against production or real user accounts.
 
-## 25. Kiểm thử concurrency và retry
+## 25. Testing Concurrency and Retries
 
-Các request có thể chạy đồng thời:
+Requests may run concurrently:
 
-- Hai lần password change từ hai browser.
-- Password change và password reset.
-- Password change và opportunistic rehash khi login.
-- Password change và admin disable/suspend.
-- Password change và session revocation worker.
+- Two password changes from two browsers.
+- Password change and password reset.
+- Password change and opportunistic login rehash.
+- Password change and admin disable/suspend.
+- Password change and session revocation worker.
 
-| Race | Kết quả cần bảo đảm |
+| Race | Guarantee to Enforce |
 | --- | --- |
-| Hai change cùng verifier revision | Tối đa một CAS commit; request còn lại xử lý conflict |
-| Change cạnh tranh với reset | Không ghi đè password reset mới hơn |
-| Change cạnh tranh với rehash | Không mất update; đọc lại và xác thực phù hợp |
-| Change cạnh tranh với disable | Không kích hoạt lại account disabled |
-| Commit thành công nhưng client timeout | Retry không tạo trạng thái credential không nhất quán |
-| Outbox consumer chạy lặp | Revoke/notification idempotent |
-| Session store chậm | Không báo revocation hoàn tất khi chưa xác nhận |
+| Two changes on same verifier revision | At most one CAS commit; the other handles conflict |
+| Change racing with reset | Never overwrites a newer password reset |
+| Change racing with rehash | No lost update; re-reads and authenticates properly |
+| Change racing with disable | Never reactivates a disabled account |
+| Commit succeeded but client timed out | Retry leaves no inconsistent credential state |
+| Outbox consumer runs repeatedly | Revocation/notifications are idempotent |
+| Slow session store | Never reports revocation complete before confirmation |
 
-### Cách kiểm thử
+### How to Test
 
-1. Tạo account test và đọc credential revision ban đầu.
-2. Dùng barrier để hai request cùng đọc cùng revision.
-3. Cho hai request tiếp tục ghi gần như đồng thời.
-4. Kiểm tra chỉ update hợp lệ được commit theo CAS.
-5. Xác minh password cuối cùng là password của operation đã commit, không phải hash stale.
-6. Kiểm tra auth version/session state và audit/outbox event.
+1. Create a test account and read the initial credential revision.
+2. Use a barrier so both requests read the same revision.
+3. Let both proceed to write nearly simultaneously.
+4. Check that only the valid update commits via CAS.
+5. Verify the final password matches the committed operation, not a stale hash.
+6. Verify auth version/session state and audit/outbox events.
 
-Không dùng sleep ngẫu nhiên để giả lập race nếu có thể dùng barrier/latch và transaction control; test cần tái lập được.
+Never use random `sleep` calls to simulate races when barriers/latches and transaction controls are available; tests must be reproducible.
 
-## 26. Kiểm thử session, notification và audit end-to-end
+## 26. End-to-End Testing of Sessions, Notifications, and Audits
 
-Một password change thành công thường kéo theo các tác động phụ. Cần xác định chính sách và test:
+A successful password change typically triggers side effects. Define policy and test:
 
-| Thành phần | Assertion |
+| Component | Assertion |
 | --- | --- |
-| Session hiện tại | Giữ hoặc buộc đăng nhập lại đúng policy |
-| Session thiết bị khác | Revoke/expire theo policy |
-| Refresh token family | Token cũ không cấp session mới |
-| Access JWT | Hành vi đúng với TTL/introspection/version check |
-| Trusted device | Giữ/revoke theo risk policy |
-| Audit | Event thành công sau commit, không có secret |
-| Notification | Gửi tới kênh phù hợp, không chứa password/hash |
-| Outbox | Có thể retry, không mất event hoặc tạo duplicate side effect |
-| Rate limit counter | Cập nhật đúng, không bị reset trái phép |
-| Password history | Cập nhật theo policy, không lưu plaintext |
+| Current session | Kept or forced to re-login strictly per policy |
+| Other device sessions | Revoked/expired per policy |
+| Refresh token family | Old tokens cannot mint new sessions |
+| Access JWT | Behavior matches actual TTL/introspection/version check |
+| Trusted devices | Kept/revoked per risk policy |
+| Audit | Success event emitted post-commit, secret-free |
+| Notification | Delivered to proper channel, no password/hash |
+| Outbox | Retryable, no dropped events or duplicate side effects |
+| Rate-limit counter | Updated properly, never reset improperly |
+| Password history | Updated per policy, no plaintext stored |
 
-Nếu session store hoặc notification provider nằm ngoài DB, test cả tình huống **DB commit thành công nhưng dependency phụ lỗi**. Hệ thống cần trạng thái pending/retry có quan sát, không trả lời sai rằng mọi side effect đã hoàn tất.
+If the session store or notification provider lives outside the DB, also test **DB commit succeeding while auxiliary dependencies fail**. The system needs observable pending/retry state rather than falsely reporting all side effects succeeded.
 
-## 27. Test automation, CI và dữ liệu kiểm thử
+## 27. Test Automation, CI, and Test Data
 
-Một pipeline kiểm thử có thể chia:
+A testing pipeline can be structured as:
 
-1. **Pull request:** unit tests policy, validation, authorization và mock KDF adapter.
-2. **Integration stage:** chạy KDF thật, DB migrations, repository, CAS và outbox.
-3. **API security stage:** CSRF, IDOR, rate limit, response contract và redaction.
-4. **End-to-end stage:** browser/session, password change, login lại và revoke session.
-5. **Scheduled suite:** legacy verifier matrix, dependency outage, concurrency và performance.
+1. **Pull request:** unit tests for policies, validation, authorization, and mocked KDF adapters.
+2. **Integration stage:** real KDF, DB migrations, repositories, CAS, and outboxes.
+3. **API security stage:** CSRF, IDOR, rate limits, response contracts, and redaction.
+4. **End-to-end stage:** browser/session, password change, re-login, and session revocation.
+5. **Scheduled suite:** legacy verifier matrix, dependency outages, concurrency, and performance.
 
-### Quản lý fixture
+### Fixture Management
 
-- Dùng password giả và database riêng cho CI.
-- Không export production verifier để làm test vector.
-- Không ghi secrets vào test report, snapshot hoặc failed assertion.
-- Xóa dữ liệu test sau job hoặc dùng database ephemeral.
-- Kiểm soát quyền artifact và retention.
-- Cấu hình test KDF cost đủ để phát hiện behavior nhưng không làm CI quá tải.
-- Có benchmark riêng; không biến performance test thành unit test flaky.
+- Use synthetic passwords and isolated CI databases.
+- Never export production verifiers as test vectors.
+- Never write secrets into test reports, snapshots, or assertion failures.
+- Clean up test data after jobs or use ephemeral databases.
+- Restrict artifact access and retention.
+- Configure test KDF costs high enough to validate behavior without overloading CI.
+- Keep benchmarks separate; never turn performance checks into flaky unit tests.
 
-Test runner có thể in object/fixture khi assertion lỗi. Đảm bảo repr của credential/request đã redact password, verifier và token. Tắt capture body nhạy cảm trong HTTP client/debug log.
+Test runners may print objects/fixtures on assertion failures. Ensure `__repr__` on credential/request objects redacts passwords, verifiers, and tokens. Disable sensitive body capture in HTTP clients/debug logs.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-**“API trả 200 là đổi password thành công.”** Chưa đủ. Phải verify verifier mới, password cũ thất bại và session state đúng.
+**"The API returned 200 so password change succeeded."** Insufficient. You must verify the new verifier, confirm the old password fails, and inspect session state.
 
-**“Chỉ test password policy, không cần test KDF.”** Sai. Format, salt, cost, Unicode và thư viện thật có thể lỗi dù validation đúng.
+**"Test password policy only; no need to test KDF."** Wrong. Formatting, salts, costs, Unicode, and real libraries can fail even when validation passes.
 
-**“Hash mới phải bằng chuỗi hash mẫu cố định.”** Sai. Salt ngẫu nhiên khiến verifier thay đổi giữa các lần tạo.
+**"New hash must equal a fixed sample hash."** Wrong. Random salts make verifiers differ across creations.
 
-**“Current password sai nhưng vẫn có thể update hash rồi báo lỗi sau.”** Sai. Không được ghi credential mới khi proof không hợp lệ.
+**"Wrong current password, yet update the hash anyway and error later."** Wrong. Never write new credentials when proof fails.
 
-**“Có thể tin user ID trong request body.”** Sai. Account phải lấy từ principal đã xác thực; test IDOR.
+**"We can trust the user ID in the request body."** Wrong. Accounts must come from the authenticated principal; test IDOR.
 
-**“Chỉ cần xóa refresh token là mọi JWT cũ bị revoke ngay.”** Sai nếu access JWT tự chứa chưa hết hạn và resource server không kiểm tra revocation.
+**"Deleting the refresh token immediately revokes all existing JWTs."** Wrong if self-contained access JWTs are unexpired and resource servers skip revocation checks.
 
-**“Đổi password và rehash là cùng một thao tác.”** Sai. Rehash giữ nguyên bí mật; password change thay bí mật và thường tăng auth version.
+**"Password change and rehash are the same operation."** Wrong. Rehash keeps the same secret; password change replaces the secret and usually increments auth version.
 
-**“Có thể sửa iterations/cost trong DB để nâng hash.”** Sai. Phải tạo verifier mới từ password hợp lệ với salt mới.
+**"Edit iterations/cost in the DB to upgrade a hash."** Wrong. You must derive a new verifier from a valid password with a fresh salt.
 
-**“bcrypt luôn xử lý password dài giống nhau ở mọi thư viện.”** Sai. Cần test giới hạn byte và behavior của implementation/version.
+**"bcrypt handles long passwords identically across all libraries."** Wrong. Test byte limits and exact implementation/version behavior.
 
-**“Trim/lowercase password là tiện ích vô hại.”** Sai. Nó có thể thay đổi bí mật người dùng; normalization phải có policy nhất quán và version.
+**"Trimming/lowercasing passwords is a harmless convenience."** Wrong. It alters user secrets; normalization needs a consistent, versioned policy.
 
-**“Race condition hiếm nên không cần test.”** Sai. Reset/change/rehash đồng thời có thể làm password mới bị ghi đè.
+**"Race conditions are rare so no tests needed."** Wrong. Concurrent reset/change/rehash can overwrite a newer password.
 
-**“Notification lỗi thì rollback password đã đổi.”** Không mặc định. Dùng outbox/retry và báo trạng thái chính xác.
+**"If notification fails, roll back the changed password."** Not by default. Use an outbox/retries and report state accurately.
 
-**“Có thể log password để debug test.”** Tuyệt đối không; fixture test cũng có thể bị sao chép vào CI artifact.
+**"Logging passwords helps debug tests."** Never; even test fixtures can leak into CI artifacts.
 
-**“Timing test phải assert đúng 100 ms.”** Sai. Thời gian thay đổi theo môi trường; kiểm thử behavior và phân bố, không hardcode latency tuyệt đối.
+**"Timing tests must assert exactly 100 ms."** Wrong. Latency varies by environment; test behavior and distributions, never hardcode absolute latency.
 
-## 29. Checklist kiểm thử chức năng đổi mật khẩu
+## 29. Password-Change Functional Testing Checklist
 
-- [ ] Xác định API contract, principal, re-authentication và session policy.
-- [ ] Happy path đổi password thành công và xác minh verifier mới bằng thư viện thật.
-- [ ] Password cũ không còn verify; password mới verify được.
-- [ ] Verifier mới có salt mới, scheme/cost theo writer policy và format đọc lại được.
-- [ ] Current password sai/thiếu không thay đổi verifier, revision, auth version hoặc state.
-- [ ] Password mới bị policy/denylist từ chối không gây side effect.
-- [ ] Test ranh giới độ dài, byte length, Unicode, normalization và input không hợp lệ.
-- [ ] Kiểm tra behavior password dài của bcrypt implementation nếu còn dùng.
-- [ ] Không tự trim, lowercase, truncate hoặc thay đổi password ngoài policy.
-- [ ] Kiểm tra legacy verifier: verify theo metadata cũ, writer mới cho password mới.
-- [ ] Unsupported scheme/cost fail closed; không fallback sang hash nhanh.
-- [ ] Test IDOR: user A không đổi được password user B.
-- [ ] Test session expiry/revocation, account disabled/suspended và MFA step-up.
-- [ ] Test CSRF theo authentication mechanism, replay và rate limit.
-- [ ] Test CAS với hai change, reset, rehash và disable đồng thời.
-- [ ] Test commit timeout/unknown outcome và đọc lại trạng thái authoritative.
-- [ ] Test session/refresh/JWT revocation đúng với thiết kế thật.
-- [ ] Test audit/outbox/notification đúng sau commit, idempotent khi retry.
-- [ ] Test KDF, DB, KMS, session store và notification dependency failures.
-- [ ] Response/log/trace/metric không chứa password, verifier, pepper, OTP hoặc token.
-- [ ] Test rate-limited được phân biệt với invalid_credentials.
-- [ ] Dùng test database, secret fixture giả và CI artifact có retention/access control.
-- [ ] Kiểm thử integration KDF thật; không chỉ mock encoder.
-- [ ] Có regression test cho bug bảo mật và race condition đã từng xảy ra.
+- [ ] Define API contract, principal resolution, re-authentication, and session policy.
+- [ ] Happy path updates password and verifies the new verifier with the real library.
+- [ ] Old password no longer verifies; new password verifies.
+- [ ] New verifier has a fresh salt, matches writer policy scheme/cost, and parses back cleanly.
+- [ ] Wrong/missing current password leaves verifier, revision, auth version, and state intact.
+- [ ] Policy/denylist-rejected new passwords cause zero side effects.
+- [ ] Test length boundaries, byte lengths, Unicode, normalization, and invalid inputs.
+- [ ] Test long-password behavior of the bcrypt implementation if still supported.
+- [ ] Never arbitrarily trim, lowercase, truncate, or alter passwords outside policy.
+- [ ] Test legacy verifiers: verify via legacy metadata, write new passwords with current writer.
+- [ ] Unsupported schemes/costs fail closed; never fall back to fast hashes.
+- [ ] Test IDOR: User A cannot change User B's password.
+- [ ] Test expired/revoked sessions, disabled/suspended accounts, and MFA step-up.
+- [ ] Test CSRF per auth mechanism, replay, and rate limits.
+- [ ] Test CAS across concurrent changes, resets, rehashes, and disables.
+- [ ] Test commit timeouts/indeterminate outcomes by re-reading authoritative state.
+- [ ] Test session/refresh/JWT revocation matching the actual design.
+- [ ] Test post-commit audit/outbox/notification correctness and idempotent retries.
+- [ ] Test KDF, DB, KMS, session store, and notification dependency failures.
+- [ ] Responses/logs/traces/metrics contain no passwords, verifiers, peppers, OTPs, or tokens.
+- [ ] Rate-limited responses are distinguished from `invalid_credentials`.
+- [ ] Use test databases, synthetic secret fixtures, and access/retention-controlled CI artifacts.
+- [ ] Test real KDF integration; do not only mock encoders.
+- [ ] Maintain regression tests for past security bugs and race conditions.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. **Mục tiêu chính của test đổi password là gì?** Xác minh quyền thay đổi, policy, KDF/verifier, transaction và session side effects.
-2. **Vì sao không chỉ assert HTTP 200?** Response có thể thành công dù hash sai, password cũ còn dùng được hoặc session chưa revoke.
-3. **Current password sai phải để lại trạng thái nào?** Verifier, credential revision, auth version và state giữ nguyên.
-4. **Tại sao cần KDF thật trong integration test?** Để kiểm tra format, salt, cost, encoding và verify behavior thực.
-5. **Vì sao không so sánh hash với chuỗi cố định?** Salt ngẫu nhiên làm mỗi verifier mới khác nhau.
-6. **Password mới nên dùng salt nào?** Salt mới ngẫu nhiên riêng cho verifier mới.
-7. **Có thể rehash verifier cũ mà không có password không?** Không; cần password hợp lệ vừa được xác minh hoặc reset có thẩm quyền.
-8. **Tại sao phải kiểm tra bcrypt theo byte length?** Một số implementation giới hạn input ở 72 byte và có behavior khác nhau với password dài.
-9. **Tại sao không tự trim hoặc lowercase password?** Nó làm thay đổi bí mật và có thể tạo khác biệt giữa registration/login/change.
-10. **IDOR test cho password change kiểm tra điều gì?** User không thể thay credential account khác bằng cách sửa user ID/path.
-11. **CAS bảo vệ điều gì?** Không để change/rehash cũ ghi đè reset/password change mới hơn.
-12. **Xóa refresh token có revoke ngay access JWT không?** Không nhất thiết; phụ thuộc TTL và cơ chế introspection/revocation.
-13. **Notification service lỗi sau DB commit thì sao?** Giữ credential commit nhất quán và retry notification qua outbox, không báo sai.
-14. **Rate limit trước KDF có được tính là password sai không?** Không; password chưa được xác minh.
-15. **KDF hoặc DB lỗi có được cấp session tạm không?** Không; fail closed với credential change.
-16. **Có nên log current/new password để debug test không?** Không; cả fixture test cũng cần được redact.
-17. **Timing test nên assert gì?** Không để lộ trạng thái/secret qua nhánh rõ rệt; tránh khẳng định thời gian tuyệt đối.
-18. **Khi nào cần test session ở browser thứ hai?** Khi policy yêu cầu revoke hoặc re-auth các phiên khác sau khi đổi password.
+1. **What is the primary goal of password-change tests?** Verify authorization, policy, KDF/verifier, transactions, and session side effects.
+2. **Why not just assert HTTP 200?** Responses can succeed while hashes are wrong, old passwords still work, or sessions remain unrevoked.
+3. **What state must a wrong current password leave behind?** Verifier, credential revision, auth version, and state remain untouched.
+4. **Why is a real KDF needed in integration tests?** To test real formatting, salting, costs, encoding, and verification behavior.
+5. **Why not compare hashes against a fixed string?** Random salts make every new verifier distinct.
+6. **Which salt should a new password use?** A fresh, unique random salt for the new verifier.
+7. **Can an old verifier be rehashed without the password?** No; it requires a freshly verified valid password or an authorized reset.
+8. **Why test bcrypt by byte length?** Some implementations cap inputs at 72 bytes and handle longer passwords differently.
+9. **Why not automatically trim or lowercase passwords?** It alters secrets and creates mismatches across registration/login/change.
+10. **What does an IDOR test for password change check?** Users cannot change another account's credential by altering user IDs/paths.
+11. **What does CAS protect against?** Preventing stale changes/rehashes from overwriting newer resets/password changes.
+12. **Does deleting refresh tokens immediately revoke access JWTs?** Not necessarily; it depends on TTL and introspection/revocation mechanisms.
+13. **What if the notification service fails after DB commit?** Keep the committed credential consistent and retry notification via outbox, without falsely reporting failure.
+14. **Should pre-KDF rate limits count as wrong passwords?** No; the password was never verified.
+15. **Can KDF or DB errors issue temporary sessions?** No; fail closed on credential changes.
+16. **Should current/new passwords be logged to debug tests?** No; even test fixtures must be redacted.
+17. **What should timing tests assert?** Avoid revealing state/secrets via obvious branches; avoid absolute latency assertions.
+18. **When must tests check sessions in a second browser?** Whenever policy mandates revoking or re-authenticating other sessions after a password change.
 
-**Ghi nhớ:** Test đổi mật khẩu phải xác minh **quyền yêu cầu, current password/step-up, password policy, KDF và trạng thái sau commit**. Password mới phải được hash bằng writer policy với **salt mới**, password cũ không còn verify, còn mọi lỗi xác minh hoặc validation phải giữ credential nguyên trạng. Dùng **CAS/transaction** để chống race với reset và rehash; kiểm tra session/refresh/JWT revocation, audit, notification, CSRF và rate limit. Kết hợp unit, integration với KDF thật, API và end-to-end test; tuyệt đối không đưa password, verifier hoặc token vào log và CI artifact.
+**Key takeaway:** Password-change tests must verify **authorization, current password/step-up, password policy, KDF execution, and post-commit state**. New passwords must be hashed under writer policy with a **fresh salt**, old passwords must stop verifying, and any verification or validation failure must leave credentials untouched. Use **CAS/transactions** to prevent races with resets and rehashes; test session/refresh/JWT revocation, audits, notifications, CSRF, and rate limits. Combine unit, real-KDF integration, API, and end-to-end tests; never put passwords, verifiers, or tokens into logs and CI artifacts.

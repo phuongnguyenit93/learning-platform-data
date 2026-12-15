@@ -1,330 +1,329 @@
-# Theo dõi thay đổi yêu cầu bảo mật
+# Tracking Security Requirement Changes
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Yêu cầu bảo mật tiếp tục thay đổi khi sản phẩm thêm chức năng, mô hình đe dọa được cập nhật, kiến trúc chuyển dịch hoặc kiểm thử phát hiện giả định không còn đúng. Nếu nhóm chỉ sửa câu chữ trong tài liệu hiện tại, người triển khai và người đánh giá có thể không biết điều gì đã thay đổi, tại sao thay đổi và bản phát hành nào đã đáp ứng.
+Security requirements keep evolving as products add features, threat models update, architectures shift, or tests expose invalid assumptions. If teams merely overwrite phrasing in current documents, implementers and assessors cannot tell what changed, why it changed, or which releases satisfy it.
 
-**Theo dõi thay đổi yêu cầu bảo mật** là duy trì lịch sử có thể truy vết từ yêu cầu cũ tới yêu cầu mới, cùng lý do, tác động, quyết định phê duyệt, công việc triển khai và bằng chứng xác minh tương ứng.
+**Tracking security requirement changes** means maintaining a traceable history from old requirements to new ones, alongside rationale, impacts, approval decisions, implementation work, and matching verification evidence.
 
-Trong module Security Requirements, quá trình này giữ cho các yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi tiếp tục liên kết với rủi ro, kiến trúc và tiêu chí kiểm thử trong vòng đời phát triển.
+In the Security Requirements module, this process keeps authentication, authorization, data, logging, and recovery requirements linked to risks, architecture, and test criteria across the development lifecycle.
 
-Học xong bài này, bạn có thể:
+After finishing this lesson, you can:
 
-- Quản lý định danh, phiên bản và phạm vi có hiệu lực của yêu cầu.
-- Phân biệt thay đổi câu chữ với thay đổi nghĩa bảo vệ.
-- Lập hồ sơ thay đổi và phân tích tác động tới các thành phần liên quan.
-- Xác định bằng chứng nào còn phù hợp, bằng chứng nào cần bổ sung hoặc thực hiện lại.
-- Đối chiếu yêu cầu đã phê duyệt với từng bản phát hành đang hoạt động.
-- Xử lý đổi phạm vi, tách–gộp yêu cầu, quay lui triển khai và thay đổi khẩn cấp mà vẫn giữ lịch sử.
+- Manage requirement identifiers, versions, and effective scopes.
+- Distinguish editorial edits from changes in protective meaning.
+- Build change records and analyze impact on related components.
+- Determine which evidence stays valid and which needs adding or re-running.
+- Reconcile approved requirements against live releases.
+- Handle scope changes, splits/merges, deployment rollbacks, and emergency changes while preserving history.
 
-Mã định danh, trạng thái, thời hạn và cấu trúc hồ sơ trong bài đều là ví dụ nội bộ. Tổ chức cần xác định quy ước phù hợp thay vì coi chúng là một tiêu chuẩn bắt buộc.
+Identifiers, statuses, deadlines, and record structures in this lesson are internal examples. Organizations must define suitable conventions rather than treating them as a mandatory standard.
 
-## 2. Vì sao chỉ lưu bản mới nhất là chưa đủ?
+## 2. Why Storing Only the Latest Version Is Insufficient
 
-Giả sử một yêu cầu ban đầu quy định:
+Suppose an initial requirement states:
 
-> Người dùng có quyền xuất hồ sơ được phép tạo tác vụ xuất dữ liệu của tenant mình.
+> Users holding export permission may create data export jobs for their own tenant.
 
-Sau đó, nhóm phát hiện người dùng có thể bị thu hồi quyền khi tác vụ vẫn đang chờ. Yêu cầu được bổ sung để worker kiểm tra quyền tại thời điểm thực thi và hệ thống kiểm tra quyền khi bắt đầu tải tệp.
+Later, the team discovers users can lose permission while a job stays queued. The requirement is expanded so the worker checks permissions at execution time and the system checks permissions when starting file downloads.
 
-Nếu chỉ thay đoạn văn cũ bằng đoạn mới:
+If you simply replace the old paragraph with the new one:
 
-- Nhóm API có thể nghĩ phần kiểm tra khi tạo tác vụ đã đủ.
-- Nhóm worker không biết mình cần thay đổi.
-- Kết quả kiểm thử cũ vẫn hiện màu xanh dù chưa kiểm tra tình huống thu hồi quyền.
-- Bản phát hành đang chạy không được phân biệt với bản dự kiến đáp ứng yêu cầu mới.
-- Người phê duyệt không biết rủi ro nào dẫn đến thay đổi.
+- The API team might think checking at job creation still suffices.
+- The worker team might not know they need changes.
+- Old test results stay green despite never testing permission revocation.
+- Running releases are indistinguishable from releases intended to meet the new requirement.
+- Approvers lose sight of which risk drove the change.
 
-Một lịch sử hữu ích cần nối được chuỗi:
+A useful history must connect this chain:
 
 ```text
-Nguồn thay đổi / phát hiện mới
+Change source / new finding
              |
              v
-Rủi ro và giả định bị ảnh hưởng
+Affected risks and assumptions
              |
              v
-Yêu cầu cũ -> nội dung khác biệt -> yêu cầu mới
+Old requirement -> diff -> new requirement
              |
              v
-Thiết kế + công việc triển khai + kiểm thử
+Design + implementation tasks + tests
              |
              v
-Bằng chứng theo phiên bản + quyết định phát hành
+Versioned evidence + release decisions
              |
              v
-Trạng thái thực tế trên các môi trường
+Actual status across environments
 ```
 
-Theo dõi thay đổi không chỉ để biết “ai đã sửa dòng này”. Nó phải giúp xác định ý nghĩa bảo mật của việc sửa và những phần cần làm tiếp theo.
+Change tracking is not just knowing "who edited this line." It must establish the security meaning of the edit and what follow-up work is required.
 
-## 3. Đối tượng nào cần được quản lý phiên bản?
+## 3. Which Artifacts Need Version Management?
 
-### 3.1. Định danh yêu cầu và phiên bản yêu cầu
+### 3.1. Requirement Identifiers and Requirement Revisions
 
-Một yêu cầu nên có định danh ổn định, ví dụ `SEC-REQ-017`. Nội dung của nó có thể có nhiều phiên bản: `rev-1`, `rev-2`, `rev-3`.
+A requirement needs a stable ID, such as `SEC-REQ-017`. Its content can have multiple revisions: `rev-1`, `rev-2`, `rev-3`.
 
-- **Định danh** trả lời: đang nói tới yêu cầu nào?
-- **Phiên bản** trả lời: đang nói tới nội dung yêu cầu ở thời điểm nào?
-- **Phạm vi có hiệu lực** trả lời: nội dung đó áp dụng cho thành phần, môi trường và mốc nào?
+- **Identifier** answers: which requirement are we referring to?
+- **Revision** answers: which exact requirement content at which point in time?
+- **Effective scope** answers: which components, environments, and milestones does that content apply to?
 
-Không tái sử dụng mã của một yêu cầu đã ngừng áp dụng cho một mục đích khác. Nếu làm vậy, kết quả kiểm thử hoặc quyết định cũ có thể bị liên kết nhầm.
+Never reuse a retired requirement's ID for another purpose. Doing so risks mis-linking old test results or past decisions.
 
-Không bắt buộc dùng cách đánh số giống phiên bản phần mềm. Điều quan trọng là quy ước rõ ràng, không sửa âm thầm nội dung đã được phê duyệt và có thể truy xuất phiên bản cũ.
+Using software semantic-versioning schemes is optional. What matters is clear conventions, no silent edits to approved content, and retrievable historical revisions.
 
-### 3.2. Phân biệt các loại phiên bản
+### 3.2. Distinguishing Version Types
 
-| Đối tượng | Ví dụ | Ý nghĩa |
-|---|---|---|
-| Phiên bản một yêu cầu | SEC-REQ-017 rev-2 | Nội dung cụ thể của một yêu cầu. |
-| Mốc tập yêu cầu đã duyệt | REQ-BASE-2026-11-A | Danh sách chính xác các yêu cầu và phiên bản được chọn cho một phạm vi. |
-| Phiên bản thiết kế | DEC-AUTHZ-08 rev-3 | Quyết định kiến trúc được dùng để đáp ứng yêu cầu. |
-| Bản xây dựng hoặc phát hành | build-218, release-12 | Đơn vị triển khai phần mềm cụ thể. |
-| Lần xác minh | VERIFY-017-06 | Hoạt động kiểm thử hoặc rà soát trên phạm vi xác định. |
-| Cấu hình môi trường | prod-config-42 | Cấu hình có thể ảnh hưởng tới hiệu lực kiểm soát khi vận hành. |
+| Artifact | Example | Meaning |
+| --- | --- | --- |
+| Requirement revision | SEC-REQ-017 rev-2 | Concrete content of a single requirement. |
+| Approved requirement baseline | REQ-BASE-2026-11-A | Exact list of requirements and revisions selected for a scope. |
+| Design revision | DEC-AUTHZ-08 rev-3 | Architectural decision used to fulfill requirements. |
+| Software build or release | build-218, release-12 | Concrete deployable software unit. |
+| Verification run | VERIFY-017-06 | Testing or review activity across a defined scope. |
+| Environment configuration | prod-config-42 | Configuration affecting runtime control effectiveness. |
 
-Một commit chứa thay đổi tài liệu không tự chứng minh ứng dụng đã triển khai nội dung mới. Một bản build chứa mã sửa cũng chưa chứng minh cấu hình đích và mọi đường truy cập đã đáp ứng.
+A commit containing doc edits does not prove the app deployed the new behavior. A build containing code fixes also does not prove target configs and all access paths comply.
 
-Trong bài này, **mốc tập yêu cầu đã duyệt** là ảnh chụp một tập yêu cầu cùng phiên bản tại một thời điểm cho một phạm vi cụ thể. Khái niệm này khác với **control baseline**, vốn là tập kiểm soát nền dùng làm đầu vào lựa chọn và đặc tả yêu cầu.
+In this lesson, an **approved requirement baseline** is a snapshot of requirements and revisions at a point in time for a specific scope. This differs from a **control baseline**, which is a foundational control set used as input to select and specify requirements.
 
-### 3.3. Tài liệu hiện tại và lịch sử quyết định
+### 3.3. Current Documents vs. Decision History
 
-Có thể cung cấp một bản đọc hiện tại để người dùng dễ tra cứu. Tuy nhiên, cần giữ khả năng truy xuất:
+You can provide a current-state view for easy lookup. Still, preserve access to:
 
-- Nội dung từng phiên bản đã phê duyệt.
-- Phần khác biệt giữa các phiên bản.
-- Lý do và nguồn thay đổi.
-- Người đề xuất, rà soát và quyết định.
-- Mốc có hiệu lực và các trường hợp ngoại lệ.
-- Bằng chứng xác minh đúng phiên bản.
+- Content of every approved revision.
+- Meaningful diffs across revisions.
+- Change reasons and sources.
+- Proposers, reviewers, and decision-makers.
+- Effective milestones and exception cases.
+- Revision-matched verification evidence.
 
-Không nên bắt người đọc tự suy luận toàn bộ quyết định từ hàng trăm commit sửa dấu câu.
+Do not force readers to reconstruct entire decisions from hundreds of punctuation commits.
 
-## 4. Phân loại thay đổi trước khi đánh giá tác động
+## 4. Classifying Changes Before Impact Analysis
 
-### 4.1. Thay đổi biên tập
+### 4.1. Editorial Changes
 
-Sửa lỗi chính tả, chuẩn hóa thuật ngữ hoặc cải thiện trình bày có thể không thay đổi nghĩa của yêu cầu.
+Fixing typos, standardizing terminology, or formatting tweaks may leave requirement meaning unchanged.
 
-Ví dụ:
+Example:
 
-> “tài khoản quản tri” → “tài khoản quản trị”.
+> "administator account" → "administrator account".
 
-Vẫn cần có lịch sử, nhưng mức rà soát và xác minh có thể nhẹ hơn nếu người rà soát xác nhận hành vi yêu cầu không đổi.
+History is still needed, yet review and verification can be lighter if reviewers confirm required behavior did not shift.
 
-### 4.2. Thay đổi nghĩa hoặc phạm vi bảo vệ
+### 4.2. Changes in Meaning or Protection Scope
 
-Các thay đổi sau có thể ảnh hưởng trực tiếp tới triển khai và bằng chứng:
+The following edits can directly affect implementation and evidence:
 
-- Đổi “nên” thành “phải”.
-- Thêm hoặc bỏ một nhóm người dùng, endpoint, worker hay môi trường.
-- Đổi thời hạn phiên, độ trễ thu hồi quyền hoặc thời hạn lưu dữ liệu.
-- Đổi nguồn danh tính được tin cậy.
-- Thêm hành vi phải có khi phụ thuộc bị lỗi.
-- Đổi tiêu chí chấp nhận hoặc phương pháp chứng minh.
-- Thêm hoặc bỏ một ngoại lệ.
-- Thay đổi giả định về vị trí thực thi kiểm soát.
+- Changing "should" to "must."
+- Adding or dropping a user group, endpoint, worker, or environment.
+- Altering session lifetimes, revocation latency, or data retention periods.
+- Changing trusted identity sources.
+- Adding mandatory behavior when dependencies fail.
+- Changing acceptance criteria or proof methods.
+- Adding or removing an exception.
+- Shifting assumptions about where controls execute.
 
-Ví dụ, sửa “mọi API” thành “mọi API công khai” có thể thu hẹp phạm vi bảo vệ. Không được coi đó là chỉnh câu cho rõ nếu API nội bộ vẫn có khả năng bị truy cập bởi chủ thể không đáng tin cậy.
+For example, editing "all APIs" to "all public APIs" can shrink protection scope. Do not treat that as clarifying prose if internal APIs remain reachable by untrusted actors.
 
-### 4.3. Thay đổi kỹ thuật nhưng có thể giữ nguyên yêu cầu
+### 4.3. Technical Changes Keeping Requirements Intact
 
-Một dịch vụ chuyển từ một cơ chế thực thi quyền sang cơ chế khác có thể vẫn giữ cùng hành vi bắt buộc. Dù câu chữ yêu cầu không đổi, nhóm vẫn phải đánh giá lại thiết kế, tích hợp và bằng chứng.
+A service migrating from one authorization enforcement mechanism to another may keep the same mandatory behavior. Even if requirement wording stays unchanged, the team must still re-assess design, integration, and evidence.
 
-Ngược lại, một yêu cầu đổi nội dung chưa chắc cần sửa mã nếu triển khai hiện tại đã đáp ứng. Kết luận đó phải có bằng chứng cho phạm vi mới.
+Conversely, revised requirement text does not always force code changes if current implementation already satisfies it. That conclusion requires evidence for the new scope.
 
-Vì vậy cần phân biệt:
+Therefore distinguish:
 
-- **Thay đổi yêu cầu:** điều hệ thống phải đáp ứng thay đổi.
-- **Thay đổi cách đáp ứng:** thiết kế, mã hoặc cấu hình thay đổi.
-- **Thay đổi căn cứ đánh giá:** thông tin về rủi ro hoặc bằng chứng thay đổi.
+- **Requirement change:** what the system must meet changes.
+- **Fulfillment change:** design, code, or config changes.
+- **Assessment basis change:** risk info or evidence changes.
 
-Cả ba đều có thể kích hoạt rà soát quan hệ truy vết.
+All three can trigger reviewing traceability links.
 
-## 5. Hồ sơ thay đổi tối thiểu
+## 5. Minimum Change Record
 
-Một hồ sơ thay đổi nên đủ để người không tham gia cuộc họp vẫn hiểu quyết định:
+A change record should let someone absent from meetings understand the decision:
 
-| Trường | Nội dung cần ghi |
-|---|---|
-| Mã thay đổi | Định danh duy nhất, ví dụ CR-042. |
-| Đối tượng và phiên bản | Yêu cầu, tập yêu cầu hoặc thiết kế liên quan. |
-| Nội dung trước và sau | Phần thay đổi có ý nghĩa, không chỉ tên file. |
-| Nguồn và lý do | Threat modeling, sự cố, yêu cầu nghiệp vụ, kiểm thử hoặc nghĩa vụ đã xác nhận. |
-| Rủi ro liên quan | Kịch bản nào xuất hiện, tăng, giảm hoặc chưa được xử lý. |
-| Phạm vi | Dịch vụ, luồng dữ liệu, nhóm chủ thể, môi trường và bản phát hành. |
-| Phân tích tác động | Kiến trúc, dữ liệu, mã, cấu hình, vận hành, kiểm thử và bằng chứng. |
-| Quyết định | Chấp thuận, yêu cầu bổ sung, từ chối hoặc thay thế bằng phương án khác. |
-| Trách nhiệm | Chủ thay đổi, nhóm thực hiện, người xác minh và người quyết định rủi ro khi cần. |
-| Điều kiện có hiệu lực | Mốc áp dụng, cách chuyển đổi, ngoại lệ và điều kiện phát hành. |
-| Liên kết thực hiện | Công việc, quyết định thiết kế, kiểm thử, bằng chứng và bản triển khai. |
-| Điều kiện đóng | Các kết quả cần đạt trước khi kết luận thay đổi đã hoàn tất. |
+| Field | Content to Record |
+| --- | --- |
+| Change ID | Unique identifier, e.g., CR-042. |
+| Target and revisions | Related requirement, baseline, or design. |
+| Before and after | Meaningful delta, not just filenames. |
+| Source and rationale | Threat modeling, incident, business request, test, or confirmed obligation. |
+| Related risks | Which scenarios appear, rise, drop, or stay unaddressed. |
+| Scope | Services, data flows, subject groups, environments, and releases. |
+| Impact analysis | Architecture, data, code, config, operations, tests, and evidence. |
+| Decision | Approved, changes requested, rejected, or superseded by alternative. |
+| Accountability | Change owner, implementers, verifiers, and risk decision-maker if needed. |
+| Effective conditions | Target milestone, migration plan, exceptions, and release gates. |
+| Execution links | Tasks, design decisions, tests, evidence, and deployments. |
+| Closure conditions | Outcomes required before concluding the change is complete. |
 
-“Khách hàng muốn an toàn hơn” là lý do quá rộng. Nên ghi cụ thể rằng chức năng được mở cho nhiều tenant, quyền có thể bị thu hồi trong khi tác vụ đang chờ và cơ chế cũ chưa bao phủ thời điểm thực thi.
+"Customer wants better security" is too broad a reason. Record specifically that the feature opened to multiple tenants, permissions can revoke while jobs wait, and the old mechanism missed execution time.
 
-Nếu nguồn thay đổi là nghĩa vụ bên ngoài, cần người phụ trách xác nhận nội dung, phạm vi và mốc áp dụng. Không tự suy ra rằng một nhãn “compliance” có cùng nghĩa cho mọi hệ thống.
+If driven by an external obligation, have the owner confirm content, scope, and effective dates. Never assume a "compliance" label carries identical meaning across every system.
 
-## 6. Phân tích tác động theo chuỗi truy vết
+## 6. Impact Analysis Along the Traceability Chain
 
-Phân tích tác động bắt đầu từ thay đổi về hành vi và phạm vi, sau đó đi qua các liên kết. Không chỉ tìm kiếm mã yêu cầu rồi mặc định mọi nơi không nhắc mã đều không bị ảnh hưởng.
+Impact analysis starts from changed behavior and scope, then walks linked artifacts. Do not just grep for requirement IDs and assume places omitting the ID are unaffected.
 
-### 6.1. Những câu hỏi cần trả lời
+### 6.1. Questions to Answer
 
-1. Tài sản, chủ thể và kịch bản đe dọa nào thay đổi?
-2. Ranh giới tin cậy hoặc giả định kiến trúc nào không còn đúng?
-3. Thành phần nào thực thi kiểm soát và thành phần nào có thể đi vòng?
-4. Dữ liệu, phiên, token, tác vụ hoặc tệp đã tồn tại có bị ảnh hưởng không?
-5. Kiểm soát dùng chung và nhà cung cấp có hỗ trợ hành vi mới không?
-6. Kiểm thử nào giữ nguyên, kiểm thử nào cần sửa hoặc thêm?
-7. Bằng chứng nào vẫn phù hợp với phạm vi cũ, bằng chứng nào chưa đủ cho phạm vi mới?
-8. Chuyển đổi và quay lui có tạo ra khoảng thời gian thiếu bảo vệ không?
-9. Ai cần biết, phê duyệt hoặc thực hiện thay đổi?
+1. Which assets, subjects, and threat scenarios change?
+2. Which trust boundaries or architectural assumptions no longer hold?
+3. Which components enforce controls and which could bypass them?
+4. Are existing data, sessions, tokens, jobs, or files affected?
+5. Do shared controls and suppliers support the new behavior?
+6. Which tests stay valid, which need edits, and which must be added?
+7. Which evidence stays valid for the old scope and which is insufficient for the new scope?
+8. Do migration and rollback create unprotected windows?
+9. Who needs to know, approve, or implement the change?
 
-### 6.2. Ma trận tác động minh họa
+### 6.2. Illustrative Impact Matrix
 
-| Nhóm yêu cầu thay đổi | Các đối tượng thường cần xem xét |
-|---|---|
-| Xác thực | Nhà cung cấp danh tính, loại token, khóa xác minh, phiên đang tồn tại, luồng phục hồi tài khoản và đường đăng nhập dự phòng. |
-| Phân quyền | Ma trận quyền, nguồn tenant, cache quyền, API, worker, tác vụ chờ, tệp xuất và đường tải dữ liệu. |
-| Dữ liệu | Luồng truyền, cơ sở dữ liệu, kho tệp, snapshot, bản sao lưu, dữ liệu tạm, quyền dùng khóa và vòng đời xóa. |
-| Logging | Thành phần phát sinh sự kiện, schema sự kiện, nơi thu thập, quyền đọc, thời hạn lưu, truy vấn điều tra và cảnh báo. |
-| Phục hồi | Tần suất sao lưu, tính dùng được của bản sao, khóa và cấu hình cần khôi phục, phụ thuộc dịch vụ, kịch bản diễn tập và phép đo. |
+| Changed Requirement Domain | Artifacts Often Needing Inspection |
+| --- | --- |
+| Authentication | Identity providers, token types, verification keys, active sessions, account recovery flows, and fallback logins. |
+| Authorization | Permission matrices, tenant sources, permission caches, APIs, workers, queued jobs, exports, and download paths. |
+| Data | Transit paths, databases, file stores, snapshots, backups, temp data, key usage rights, and deletion lifecycles. |
+| Logging | Event emitters, event schemas, collectors, read rights, retention periods, investigative queries, and alerts. |
+| Recovery | Backup frequency, copy usability, keys and configs to restore, service dependencies, drill scenarios, and metrics. |
 
-Không phải mọi thay đổi đều tác động tới tất cả đối tượng. Với những phần không bị ảnh hưởng, ghi căn cứ đủ rõ để người rà soát hiểu vì sao.
+Not every change impacts all artifacts. For unaffected items, record clear rationale so reviewers see why.
 
-### 6.3. Chú ý trạng thái đã tồn tại
+### 6.3. Watching Pre-Existing State
 
-Một yêu cầu mới có thể được triển khai đúng cho yêu cầu tạo mới nhưng vẫn để lại lối đi qua trạng thái cũ:
+A new requirement can work properly for newly created requests while leaving old paths open through existing state:
 
-- Phiên cấp trước khi đổi chính sách vẫn truy cập được.
-- Worker xử lý tác vụ cũ bằng snapshot quyền đã lỗi thời.
-- Liên kết tải tệp đã phát hành vẫn hoạt động ngoài đường kiểm tra mới.
-- Bản sao lưu cũ chưa đáp ứng cơ chế bảo vệ dữ liệu được yêu cầu.
-- Quy tắc thu thập log mới không xử lý dữ liệu nhạy cảm đã ghi từ trước.
+- Sessions issued before policy change still grant access.
+- Workers process queued jobs using stale permission snapshots.
+- Already-issued download links keep working outside new check paths.
+- Older backups fail newly required data-protection mechanisms.
+- New log rules do not scrub sensitive data logged previously.
 
-Hồ sơ thay đổi cần quyết định giữ, chuyển đổi, thu hồi hoặc loại bỏ từng loại trạng thái liên quan. Không mặc định rằng triển khai mã mới đã xử lý hết dữ liệu và quyền truy cập đang tồn tại.
+Change records must decide whether to retain, migrate, revoke, or purge each existing state type. Never assume deploying new code handles all live data and existing access rights.
 
-## 7. Quy trình theo dõi thay đổi từ đề xuất tới đóng
+## 7. End-to-End Change Tracking Workflow
 
-### Bước 1: Tiếp nhận và định danh
+### Step 1: Intake and Identify
 
-Tạo mã thay đổi, liên kết nguồn phát hiện và xác định chủ sở hữu. Ghi phiên bản yêu cầu hiện tại trước khi chỉnh sửa.
+Create change ID, link discovery source, and assign owner. Record current requirement revision before editing.
 
-### Bước 2: Mô tả khác biệt và phân loại
+### Step 2: Describe Diff and Classify
 
-Viết rõ hành vi trước và sau. Xác định thay đổi biên tập, thay đổi nghĩa, thay đổi phạm vi hay thay đổi cách đáp ứng. Phân loại là đầu vào cho mức rà soát, không phải cách né kiểm tra.
+Write clear before/after behavior. Classify as editorial, meaning change, scope change, or fulfillment change. Classification informs review rigor, not a shortcut to skip checks.
 
-### Bước 3: Phân tích tác động và rủi ro
+### Step 3: Analyze Impact and Risk
 
-Rà soát chuỗi từ tài sản, đe dọa và yêu cầu tới thiết kế, triển khai, kiểm thử và vận hành. Ghi cả phần chưa biết; khi cần, làm khảo sát có thời hạn trước khi cam kết phương án.
+Walk from assets, threats, and requirements through design, implementation, testing, and operations. Record unknowns; run time-boxed spikes before committing approaches when needed.
 
-### Bước 4: Quyết định và xác định mốc áp dụng
+### Step 4: Decide and Set Effective Milestones
 
-Người có thẩm quyền quyết định nội dung mới, phạm vi, điều kiện chuyển đổi và phần rủi ro còn lại. Nội dung được phê duyệt không có nghĩa mọi môi trường đã đáp ứng.
+Authorized persons decide new content, scope, migration rules, and residual risk. Approved content does not mean all environments comply yet.
 
-### Bước 5: Tạo phiên bản và cập nhật liên kết
+### Step 5: Create Revision and Update Links
 
-Lưu phiên bản mới của yêu cầu, cập nhật các quan hệ thiết kế–kiểm thử–bản phát hành. Giữ phiên bản cũ để tra cứu. Nếu tập yêu cầu đã được chốt cho một bản phát hành, tạo mốc mới hoặc ghi thay đổi có kiểm soát theo quy ước.
+Save new requirement revision and update design–test–release links. Preserve old revisions for lookup. If a release baseline was locked, create a new baseline or log a controlled change per convention.
 
-### Bước 6: Triển khai và xác minh
+### Step 6: Implement and Verify
 
-Thực hiện thay đổi ở mã, cấu hình và quy trình liên quan. Xác minh cả hành vi mới, các đường thay thế và khả năng hồi quy ở hành vi cũ cần được giữ.
+Apply changes across code, configs, and procedures. Verify new behavior, alternate paths, and regression on preserved behaviors.
 
-### Bước 7: Đối chiếu với trạng thái triển khai thực tế
+### Step 7: Reconcile Against Actual Deployment State
 
-Ghi bản nào đã triển khai, cấu hình nào đang bật và phạm vi nào còn dùng cơ chế cũ. Khi triển khai từng phần, không gộp mọi môi trường vào một trạng thái “đã xong”.
+Record which builds deployed, which configs are active, and which scopes still run old mechanisms. During partial rollouts, never merge all environments into a single "done" state.
 
-### Bước 8: Đóng theo điều kiện đã xác định
+### Step 8: Close per Defined Conditions
 
-Chỉ đóng khi kết quả cần đạt trong phạm vi thay đổi đã được chứng minh, các phần tồn đọng có chủ sở hữu và quyết định hợp lệ, thông tin liên quan đã cập nhật.
+Close only when target outcomes in change scope are proven, remaining items have owners and valid decisions, and linked records are updated.
 
-Thay đổi bị từ chối hoặc bị thay thế vẫn cần được giữ lịch sử cùng lý do. Không xóa hồ sơ chỉ vì nó không đi tới triển khai.
+Rejected or superseded changes still keep history and reasons. Never delete records merely because they did not deploy.
 
+## 8. Running Example: Permission Revocation for Data Export
 
-## 8. Ví dụ xuyên suốt: thu hồi quyền đối với chức năng xuất dữ liệu
+### 8.1. Initial Requirement and New Finding
 
-### 8.1. Yêu cầu ban đầu và phát hiện mới
+A profile service has a job-creation API, queue-processing worker, and file download path.
 
-Dịch vụ hồ sơ có API tạo tác vụ xuất dữ liệu, worker xử lý hàng đợi và đường tải tệp.
+Revision `SEC-REQ-017 rev-1` specifies:
 
-Phiên bản `SEC-REQ-017 rev-1` quy định:
+> Only users holding profile export permission within their tenant may create export jobs.
 
-> Chỉ người dùng có quyền xuất hồ sơ trong tenant của mình mới được tạo tác vụ xuất.
+Old tests proved the condition at job creation. Later, threat modeling adds a scenario:
 
-Kiểm thử cũ đã chứng minh điều kiện khi tạo tác vụ. Sau đó, threat modeling bổ sung kịch bản:
+> A user creates a job while authorized, loses permission while queued, yet the worker still exports data using permissions captured at job creation. The user keeps downloading files via the issued link.
 
-> Người dùng tạo tác vụ khi còn quyền, bị thu hồi quyền trong lúc chờ, nhưng worker vẫn xuất dữ liệu theo thông tin quyền chụp lúc tạo tác vụ. Người dùng tiếp tục tải tệp bằng liên kết đã phát hành.
+Change source is recorded as `RISK-REVOKE-04`, with change proposal `CR-042`.
 
-Nguồn thay đổi được ghi là `RISK-REVOKE-04`, với hồ sơ đề xuất `CR-042`.
+Key point: old evidence is not necessarily wrong. It proved a narrower scope than what the system now needs to protect.
 
-Điểm quan trọng: bằng chứng cũ không nhất thiết sai. Nó chứng minh một phạm vi hẹp hơn điều hệ thống hiện cần bảo vệ.
+### 8.2. New Revision Content
 
-### 8.2. Nội dung phiên bản mới
+Revision `SEC-REQ-017 rev-2` adds:
 
-Phiên bản `SEC-REQ-017 rev-2` bổ sung:
+1. Check permissions by subject, action, tenant, and resource at job creation.
+2. Worker checks requester's permissions before reading data to export and before publishing results.
+3. Each download start must check permissions per applied policy.
+4. Permission decisions must reflect revocation within at most 60 seconds from successful recording of the revocation event at the authoritative permission source.
+5. Absent valid permitting grounds per policy, the operation must be denied.
+6. Maintain no alternate download path permitting bypassing the committed revocation limit.
 
-1. Kiểm tra quyền theo chủ thể, hành động, tenant và tài nguyên khi tạo tác vụ.
-2. Worker kiểm tra quyền của chủ thể yêu cầu trước khi đọc dữ liệu để xuất và trước khi công bố kết quả.
-3. Mỗi lần bắt đầu tải tệp phải được kiểm tra quyền theo chính sách được áp dụng.
-4. Quyết định quyền phải phản ánh việc thu hồi trong tối đa 60 giây từ lúc nguồn quản lý quyền có thẩm quyền ghi nhận thành công sự kiện thu hồi.
-5. Nếu không có căn cứ hợp lệ để cho phép theo chính sách, thao tác phải bị từ chối.
-6. Không duy trì đường tải thay thế cho phép vượt quá giới hạn thu hồi đã cam kết.
+The 60-second limit is an example design assumption to evaluate against sync latency, cache, and download mechanisms. It does not mean instant revocation everywhere.
 
-Giới hạn 60 giây là giả định thiết kế trong ví dụ, phải được đánh giá với độ trễ đồng bộ, cache và cơ chế tải. Nó không có nghĩa quyền bị thu hồi tức thời ở mọi nơi.
+Scope here covers decisions for new operations at stated check points, including starting a download. The requirement does not claim recalling already-transferred data or instantly cutting an already-started valid download stream. If needed, specify that scope and mechanism separately.
 
-Phạm vi ở đây là quyết định cho các thao tác mới tại những điểm kiểm tra đã nêu, gồm lúc bắt đầu một lần tải. Yêu cầu chưa khẳng định sẽ thu hồi được dữ liệu đã chuyển hoặc dừng ngay một luồng tải đã bắt đầu hợp lệ. Nếu cần hành vi đó, phải đặc tả thêm phạm vi và cơ chế tương ứng.
+Clarifying bounds avoids claiming broader protection than architecture can prove.
 
-Việc làm rõ giới hạn giúp tránh tuyên bố bảo vệ rộng hơn điều kiến trúc có thể chứng minh.
+### 8.3. Security-Significant Differences
 
-### 8.3. Khác biệt có ý nghĩa bảo mật
+| Aspect | rev-1 | rev-2 |
+| --- | --- | --- |
+| Check timing | At job creation | Job creation, worker pre-read and pre-publish, download start. |
+| Permissions used | Permissions at job creation | Permissions reflecting revocation within defined limit. |
+| Queued job state | Not fully specified | Do not trust permission snapshots over mandatory checks. |
+| Download path | Not clearly covered | No bypass paths exceeding revocation limit. |
+| Test focus | Valid and denied job creation | Adds revocation, caches, old jobs, and download paths. |
 
-| Nội dung | rev-1 | rev-2 |
-|---|---|---|
-| Thời điểm kiểm tra | Khi tạo tác vụ | Tạo tác vụ, worker trước khi đọc và công bố, bắt đầu tải. |
-| Quyền được dùng | Quyền tại lúc tạo tác vụ | Quyền phản ánh thu hồi trong giới hạn đã quy định. |
-| Trạng thái tác vụ chờ | Chưa được đặc tả đầy đủ | Không tin snapshot quyền thay cho kiểm tra bắt buộc. |
-| Đường tải tệp | Chưa bao phủ rõ | Không được tạo đường đi vòng vượt giới hạn thu hồi. |
-| Kiểm thử trọng tâm | Tạo tác vụ hợp lệ và bị từ chối | Thêm thu hồi quyền, cache, tác vụ cũ và đường tải. |
+This alters meaning and scope, so it cannot be treated as terminology cleanup.
 
-Đây là thay đổi nghĩa và phạm vi, nên không thể xử lý như sửa thuật ngữ.
+### 8.4. Impact Analysis
 
-### 8.4. Phân tích tác động
+| Component or State | Work to Consider |
+| --- | --- |
+| Job creation API | Retain existing checks; bind identity, tenant, and data scope in job payload. |
+| Queue and worker | Do not rely solely on roles stored in job; add check points and handle denied jobs. |
+| Permission source and cache | Prove revocation propagation meets 60-second limit; check disconnects or stale data. |
+| File store and download path | Block direct downloads skipping checks; evaluate all capability-bearing links. |
+| Queued jobs | Define re-checking at execution and how denied results are logged. |
+| Existing files, issued links | Block old access paths or plan migration before claiming rev-2 compliance. |
+| Audit | Correlate revocation events, permission decisions, and jobs without logging tokens or secret links. |
+| Testing | Add timing checks, stale-state checks, multi-enforcement-point tests, and fault cases. |
 
-| Thành phần hoặc trạng thái | Công việc cần xem xét |
-|---|---|
-| API tạo tác vụ | Giữ kiểm tra quyền hiện có; ràng buộc danh tính, tenant và phạm vi dữ liệu trong tác vụ. |
-| Hàng đợi và worker | Không dùng vai trò lưu trong tác vụ làm căn cứ duy nhất; thêm điểm kiểm tra và xử lý tác vụ không còn được phép. |
-| Nguồn quyền và cache | Chứng minh thời gian phản ánh thu hồi đáp ứng giới hạn 60 giây; xem xét khi mất kết nối hoặc dữ liệu quá cũ. |
-| Kho tệp và đường tải | Ngăn tải trực tiếp bỏ qua kiểm tra; đánh giá mọi liên kết có thể mang quyền truy cập. |
-| Tác vụ đang chờ | Xác định cách kiểm tra lại khi thực thi và cách ghi kết quả bị từ chối. |
-| Tệp, liên kết đã phát hành | Chặn đường truy cập cũ hoặc có kế hoạch chuyển đổi trước khi tuyên bố đáp ứng rev-2. |
-| Audit | Liên kết sự kiện thu hồi, quyết định quyền và tác vụ mà không ghi token hoặc liên kết bí mật. |
-| Kiểm thử | Thêm kiểm tra theo thời gian, trạng thái cũ, nhiều điểm thực thi và tình huống lỗi. |
+A capability-bearing download link can keep working without re-querying the permission system. Shortening link TTL alone does not prove the 60-second limit; check actual TTLs, issuance timing, and alternative paths.
 
-Một liên kết tải mang quyền truy cập có thể tiếp tục hoạt động mà không hỏi lại hệ thống quyền. Chỉ rút ngắn thời hạn liên kết không tự chứng minh giới hạn thu hồi 60 giây; cần kiểm tra thời hạn thực tế, thời điểm phát hành và khả năng có đường truy cập khác.
+Likewise, hiding the export button or halting new job creation does not invalidate existing files and links.
 
-Tương tự, tắt nút xuất hoặc ngừng tạo tác vụ mới không tự vô hiệu hóa tệp và liên kết đã tồn tại.
+### 8.5. New Test Criteria
 
-### 8.5. Tiêu chí kiểm thử mới
+Add cases:
 
-Có thể bổ sung các ca:
+- **TC-017-01:** Valid subject creates and completes a job in the right tenant.
+- **TC-017-02:** Subject swapping resource ID to another tenant is denied.
+- **TC-017-03:** Permission revoked before worker starts; once past revocation limit, worker reads no data for that job.
+- **TC-017-04:** Permission revoked mid-processing; at result-publishing past revocation limit, results are not published to the unauthorized subject.
+- **TC-017-05:** New download started more than 60 seconds post-revocation must be denied.
+- **TC-017-06:** Jobs created under old revision still pass mandatory checks when processed under rev-2 scope.
+- **TC-017-07:** Direct download paths and old links cannot bypass new policy after cutover is declared complete.
+- **TC-017-08:** Absent a valid permission decision, operations must not silently allow via stale snapshots.
 
-- **TC-017-01:** Chủ thể hợp lệ tạo và hoàn tất tác vụ đúng tenant.
-- **TC-017-02:** Chủ thể đổi mã tài nguyên sang tenant khác bị từ chối.
-- **TC-017-03:** Thu hồi quyền trước khi worker bắt đầu; tại thời điểm vượt giới hạn thu hồi, worker không được đọc dữ liệu để tạo kết quả mới cho tác vụ đó.
-- **TC-017-04:** Thu hồi quyền khi worker đang xử lý; tại điểm công bố kết quả sau giới hạn thu hồi, kết quả không được công bố cho chủ thể đã mất quyền.
-- **TC-017-05:** Bắt đầu lần tải mới sau thời điểm thu hồi quá 60 giây phải bị từ chối.
-- **TC-017-06:** Tác vụ tạo theo phiên bản cũ vẫn đi qua các điểm kiểm tra bắt buộc khi được xử lý trong phạm vi rev-2.
-- **TC-017-07:** Đường tải trực tiếp và liên kết cũ không vượt được chính sách mới sau khi chuyển đổi được tuyên bố hoàn tất.
-- **TC-017-08:** Khi không có quyết định quyền hợp lệ, thao tác không được âm thầm dùng snapshot cũ để cho phép.
+Measurements must correlate revocation timestamps at the permission source with decision timestamps at components. When spanning clocks across systems, account for clock skew and suitable measurement methods.
 
-Phép đo cần liên kết được thời điểm nguồn quyền ghi nhận thu hồi với thời điểm ra quyết định tại các thành phần. Nếu dùng đồng hồ của nhiều hệ thống, phải xem xét sai lệch thời gian và cách đo phù hợp.
+These cases feed the verification plan; they are not yet passing evidence.
 
-Các ca trên là đầu vào cho kế hoạch xác minh, chưa phải bằng chứng đã đạt.
+### 8.6. Compact Change Record
 
-### 8.6. Hồ sơ thay đổi rút gọn
-
-Ví dụ cấu trúc dưới đây là nội dung tài liệu, không phải cấu hình thực thi của hệ thống:
+This structure illustrates documentation content, not live system config:
 
 ```yaml
 change_id: CR-042
@@ -334,14 +333,14 @@ to_revision: rev-2
 change_type: SECURITY_SEMANTICS_AND_SCOPE
 source:
   risk_id: RISK-REVOKE-04
-  activity: Threat modeling luồng xuất dữ liệu
-reason: Quyền có thể bị thu hồi khi tác vụ và liên kết tải còn tồn tại
+  activity: Export flow threat modeling
+reason: Permissions can revoke while jobs and download links still exist
 affected_scope:
-  - API tạo tác vụ
-  - Worker xuất dữ liệu
-  - Dịch vụ tải tệp
-  - Cache quyền
-  - Tác vụ và liên kết đã tồn tại
+  - Job creation API
+  - Export worker
+  - File download service
+  - Permission cache
+  - Existing jobs and links
 target_release: release-11
 verification_refs:
   - TC-017-01
@@ -357,164 +356,163 @@ delivery_state: IMPLEMENTING
 evidence_state: PENDING
 ```
 
-Trạng thái APPROVED chỉ nói nội dung thay đổi đã được chấp thuận. IMPLEMENTING và PENDING cho thấy hệ thống chưa được xác nhận đáp ứng phiên bản mới.
+APPROVED means only that the change content is accepted. IMPLEMENTING and PENDING show the system is not yet confirmed compliant with the new revision.
 
-## 9. Quản lý bằng chứng khi yêu cầu thay đổi
+## 9. Managing Evidence When Requirements Change
 
-### 9.1. Bằng chứng phải được hiểu trong đúng ngữ cảnh
+### 9.1. Evidence Must Be Interpreted in Exact Context
 
-Một kết quả xác minh cần chỉ ra:
+A verification result must show:
 
-- Yêu cầu và phiên bản được đánh giá.
-- Bản phần mềm hoặc tài liệu thiết kế được kiểm tra.
-- Môi trường, cấu hình và các phụ thuộc liên quan.
-- Phương pháp, ca kiểm thử và dữ liệu thử.
-- Thời điểm, kết quả, giới hạn và người thực hiện hoặc rà soát.
+- Requirement and revision evaluated.
+- Software build or design document inspected.
+- Environment, configuration, and relevant dependencies.
+- Method, test cases, and test data.
+- Timestamp, outcomes, limits, and executor or reviewer.
 
-Không chỉ gắn một tệp có tên “security-test-pass” vào mọi phiên bản yêu cầu.
+Never attach a single file named "security-test-pass" to every requirement revision.
 
-### 9.2. Quyết định giữ, bổ sung hay làm lại
+### 9.2. Deciding to Keep, Supplement, or Redo
 
-| Loại bằng chứng | Cách xem xét sau thay đổi |
-|---|---|
-| Bằng chứng rev-1 kiểm tra quyền khi tạo tác vụ | Giữ làm lịch sử cho phạm vi đã kiểm tra; không dùng một mình để chứng minh rev-2. |
-| Bảng mô hình quyền không thay đổi nội dung | Có thể dùng lại nếu phân tích tác động xác nhận vẫn phù hợp; ghi căn cứ và phần cần kiểm tra bổ sung. |
-| Kiểm thử trên bản build cũ | Có giá trị cho bản đó; muốn dùng hỗ trợ đánh giá bản mới phải xác định phần bất biến và lý do chấp nhận. |
-| Kiểm thử worker chưa có ca thu hồi quyền | Cần bổ sung ca phù hợp, không chỉ đổi nhãn phiên bản trên báo cáo cũ. |
-| Cấu hình cache đã thay đổi | Xem lại bằng chứng về độ trễ thu hồi và hành vi khi lỗi. |
-| Diễn tập phục hồi | Đánh giá lại khi mục tiêu, dữ liệu, khóa hoặc kiến trúc phục hồi thay đổi. |
+| Evidence Type | How to Review After Change |
+| --- | --- |
+| rev-1 evidence checking job-creation permissions | Keep as history for tested scope; do not use alone to prove rev-2. |
+| Unchanged permission model table | Reusable if impact analysis confirms still valid; log rationale and extra checks needed. |
+| Tests on old build | Valid for that build; using for new builds requires identifying invariants and acceptance basis. |
+| Worker tests lacking revocation cases | Must add suitable cases, not just relabel revision on old report. |
+| Changed cache config | Re-examine revocation latency and failure behavior evidence. |
+| Recovery drills | Re-evaluate when targets, data, keys, or recovery architecture change. |
 
-Không cần hủy mọi bằng chứng cũ sau mỗi lần sửa chính tả. Cũng không được mặc định bằng chứng vẫn còn đủ chỉ vì tên yêu cầu giữ nguyên.
+Do not discard all old evidence after every typo fix. Equally, never assume evidence stays sufficient merely because the requirement ID stayed constant.
 
-Phạm vi xác minh lại phải được chọn theo tác động và phụ thuộc. Với một cơ chế quyền dùng chung, thay đổi nhỏ ở thư viện có thể ảnh hưởng nhiều luồng, nên không thể chỉ kiểm thử endpoint vừa sửa.
+Re-verification scope must follow impacts and dependencies. In shared permission libraries, a small change can affect many flows, prohibiting testing only the just-edited endpoint.
 
-### 9.3. Trạng thái bằng chứng là một chiều riêng
+### 9.3. Evidence Status as a Separate Dimension
 
-Có thể dùng các trạng thái như:
+Statuses can include:
 
-- Phù hợp cho phiên bản và phạm vi đang xét.
-- Chưa đủ cho phần yêu cầu mới.
-- Cần đánh giá lại do thay đổi phụ thuộc.
-- Đã được thay thế cho đánh giá hiện tại nhưng vẫn giữ lịch sử.
-- Không đạt.
+- Valid for revision and scope under review.
+- Insufficient for new requirement parts.
+- Needs re-evaluation due to dependency changes.
+- Superseded for current assessment while keeping history.
+- Failing.
 
-Một kết quả PASS cũ không bị viết lại thành FAIL chỉ vì yêu cầu mới có thêm tiêu chí. Cần giữ kết quả lịch sử và ghi rõ nó chưa chứng minh tiêu chí mới. Nếu phát hiện bằng chứng cũ thực sự sai hoặc bị tạo không đúng, phải ghi việc đính chính và lý do thay vì sửa âm thầm.
+An old PASS is never rewritten to FAIL just because a new revision added criteria. Keep historical results and note they do not prove new criteria. If old evidence is found genuinely wrong or misgenerated, log a correction and reason rather than silently altering it.
 
-## 10. Đối chiếu yêu cầu với bản phát hành và môi trường
+## 10. Reconciling Requirements Against Releases and Environments
 
-Tại một thời điểm, nhiều phiên bản phần mềm có thể cùng hoạt động. Theo dõi thay đổi phải biểu diễn được thực tế đó.
+At any point, multiple software versions may run concurrently. Change tracking must represent that reality.
 
-| Phạm vi | Phiên bản yêu cầu được đối chiếu | Trạng thái cần hiển thị |
-|---|---|---|
-| Production release-10 trước chuyển đổi | SEC-REQ-017 rev-1 | Bằng chứng cũ chỉ bao phủ rev-1; rủi ro mới được ghi nhận và có quyết định xử lý. |
-| Staging release-11 | SEC-REQ-017 rev-2 | Đang xác minh các tiêu chí mới và trạng thái chuyển đổi. |
-| Production sau khi chuyển đổi thành công | SEC-REQ-017 rev-2 | Gắn bằng chứng của bản và cấu hình thực tế, không chỉ kết quả staging. |
-| Thành phần chưa chuyển đổi | Phiên bản và giới hạn thực tế | Ghi thiếu hụt, phạm vi bị khóa hoặc ngoại lệ còn hiệu lực. |
+| Scope | Reconciled Requirement Revision | Status to Display |
+| --- | --- | --- |
+| Production release-10 pre-cutover | SEC-REQ-017 rev-1 | Old evidence covers only rev-1; new risk logged with handling decision. |
+| Staging release-11 | SEC-REQ-017 rev-2 | Verifying new criteria and migration states. |
+| Production post-successful cutover | SEC-REQ-017 rev-2 | Bound to actual build and config evidence, not just staging results. |
+| Unmigrated components | Actual version and limits | Record gaps, locked scope, or active exceptions. |
 
-Thời điểm yêu cầu mới phải có hiệu lực là quyết định riêng cần được xác định từ rủi ro và ràng buộc áp dụng. Không tự động coi tất cả bản đang chạy đều không đáp ứng ngay lúc một bản dự thảo được tạo; cũng không dùng ngày phát hành dự kiến để trì hoãn một rủi ro cần xử lý sớm hơn.
+When a new requirement must take effect is a distinct decision based on risk and applicable constraints. Never mark all running builds non-compliant the instant a draft opens; nor use future release dates to delay a risk needing earlier mitigation.
 
-Nếu nhóm tạm ngừng chức năng xuất trên release-10, cần kiểm tra cả đường tạo tác vụ, worker và liên kết đã tồn tại. Nếu liên kết cũ vẫn đọc được dữ liệu, chưa thể kết luận toàn bộ rủi ro đã được loại bằng việc tắt chức năng.
+If temporarily disabling exports on release-10, check job intake, worker, and existing links. If old links still read data, disabling the feature alone has not eliminated the risk.
 
-### 10.1. Triển khai từng phần
+### 10.1. Partial Rollouts
 
-Khi API và worker được cập nhật ở các thời điểm khác nhau, phải kiểm tra:
+When API and worker update at different times, verify:
 
-- Thành phần mới có tương thích với trạng thái hoặc thông điệp cũ không.
-- Thành phần cũ có bỏ qua trường hoặc quy tắc mới không.
-- Có khoảng thời gian nào một đường truy cập không được kiểm soát không.
-- Cần thứ tự triển khai, chuyển đổi dữ liệu hoặc khóa chức năng nào.
-- Khi nào có đủ bằng chứng để tuyên bố cả luồng đáp ứng.
+- New components stay compatible with old state or messages.
+- Old components do not ignore new fields or rules.
+- Whether any window leaves an access path unchecked.
+- Required deployment order, data migrations, or feature locks.
+- When sufficient evidence exists to declare the whole flow compliant.
 
-Trạng thái “đã triển khai 80% instance” chưa nói được 20% còn lại có tiếp nhận lưu lượng hoặc tác vụ nhạy cảm hay không.
+"Deployed to 80% of instances" does not tell whether the remaining 20% handle sensitive traffic or jobs.
 
-### 10.2. Quay lui triển khai
+### 10.2. Deployment Rollbacks
 
-Quay lui mã không tự quay lui quyết định về yêu cầu bảo mật.
+Rolling back code does not roll back security requirement decisions.
 
-Nếu phiên bản mới đã đặt ra điều kiện cần đạt mà bản cũ không đáp ứng, kế hoạch quay lui phải có phương án bảo vệ: khóa chức năng bị ảnh hưởng, duy trì lớp kiểm soát độc lập hoặc sử dụng phương án khác được quyết định đúng thẩm quyền.
+If the new release introduced a mandatory gate the old code lacks, rollback plans need protective measures: locking affected features, maintaining independent control layers, or using other properly authorized measures.
 
-Không xóa phiên bản yêu cầu mới để làm cho một bản quay lui trông như đã đáp ứng. Hồ sơ cần thể hiện chính xác trạng thái, lý do và phần rủi ro còn lại.
+Never delete a new requirement revision to make a rolled-back build look compliant. Records must accurately show state, rationale, and residual risk.
 
-## 11. Tách các chiều trạng thái để tránh báo cáo sai
+## 11. Separating Status Dimensions to Avoid Misreporting
 
-Một nhãn “Done” dễ che khuất nhiều bước khác nhau.
+A single "Done" label easily hides distinct steps.
 
-| Chiều trạng thái | Ví dụ | Câu hỏi được trả lời |
-|---|---|---|
-| Quyết định thay đổi | Proposed, Approved, Rejected, Superseded | Có đồng ý với nội dung đề xuất không? |
-| Triển khai | Planned, Implementing, Deployed | Phần thay đổi kỹ thuật đã tới đâu? |
-| Xác minh | Pending, Passed, Failed, Partial | Đã có bằng chứng đủ cho phạm vi chưa? |
-| Áp dụng | Future scope, Effective, Retired | Yêu cầu áp dụng cho phạm vi và mốc nào? |
-| Ngoại lệ | Không có, còn hiệu lực, hết hạn | Có phần chưa đạt được chấp nhận theo điều kiện nào không? |
+| Status Dimension | Examples | Question Answered |
+| --- | --- | --- |
+| Change decision | Proposed, Approved, Rejected, Superseded | Do we agree with the proposed content? |
+| Implementation | Planned, Implementing, Deployed | How far along is technical work? |
+| Verification | Pending, Passed, Failed, Partial | Does sufficient evidence exist for scope? |
+| Applicability | Future scope, Effective, Retired | To which scope and milestone does it apply? |
+| Exceptions | None, Active, Expired | Are unmet parts accepted under conditions? |
 
-Tên trạng thái có thể khác, nhưng cần định nghĩa và quy tắc chuyển trạng thái rõ ràng.
+Status names may differ, but definitions and transition rules must be clear.
 
-Ví dụ, một thay đổi có thể Approved, Deployed ở staging, Passed một phần và chưa Effective cho production. Đưa tất cả thành “Done” sẽ khiến người vận hành hiểu nhầm rằng production đã được bảo vệ.
+For example, a change might be Approved, Deployed to staging, Partially Passed, and not yet Effective in production. Collapsing all into "Done" misleads operations into thinking production is protected.
 
-Điều kiện đóng hồ sơ thay đổi phải chỉ rõ phạm vi. Nếu chỉ đóng phần đặc tả, cần ghi như vậy và tiếp tục liên kết tới công việc triển khai còn mở; không báo hoàn tất toàn bộ thay đổi bảo mật.
+Change-record closure conditions must state scope. Closing only the specification portion requires saying so while linking open implementation tasks—never report the entire security change complete.
 
+## 12. Splitting, Merging, Superseding, and Retiring Requirements
 
-## 12. Tách, gộp, thay thế và ngừng áp dụng yêu cầu
+### 12.1. Splitting an Overly Broad Requirement
 
-### 12.1. Tách một yêu cầu quá rộng
+Suppose SEC-REQ-030 asks to "log audit events for all sensitive operations," which is too broad to build and test. The team splits it into:
 
-Giả sử SEC-REQ-030 yêu cầu “ghi audit cho mọi thao tác nhạy cảm”, nhưng phạm vi phát triển và kiểm thử quá rộng. Nhóm tách thành:
+- SEC-REQ-031: audit permission changes.
+- SEC-REQ-032: audit data exports.
+- SEC-REQ-033: audit security config changes.
 
-- SEC-REQ-031: audit thay đổi quyền.
-- SEC-REQ-032: audit xuất dữ liệu.
-- SEC-REQ-033: audit thay đổi cấu hình bảo mật.
+Preserve links from each new requirement back to the original, while remapping risks, designs, tests, and evidence. Do not merely mark the original superseded and abandon old trace links.
 
-Cần giữ liên kết từ mỗi yêu cầu mới tới yêu cầu gốc, đồng thời ánh xạ lại rủi ro, thiết kế, kiểm thử và bằng chứng. Không chỉ đánh dấu yêu cầu gốc đã được thay thế rồi bỏ qua các đường truy vết cũ.
+Superseding may apply only to new requirement sets. Older releases still keep links to the SEC-REQ-030 revision they were evaluated against.
 
-Việc thay thế có thể chỉ áp dụng cho tập yêu cầu mới. Các bản phát hành cũ vẫn cần giữ quan hệ với phiên bản SEC-REQ-030 mà chúng từng được đánh giá.
+### 12.2. Merging Duplicate Requirements
 
-### 12.2. Gộp yêu cầu trùng lặp
+When merging, check easily lost differences:
 
-Khi gộp, cần kiểm tra các khác biệt dễ bị mất:
+- Scope and target subjects.
+- Numeric thresholds or deadlines.
+- Failure behavior.
+- Obligation sources and accountable owners.
+- Test criteria.
 
-- Phạm vi và đối tượng áp dụng.
-- Ngưỡng số hoặc thời hạn.
-- Hành vi khi lỗi.
-- Nguồn nghĩa vụ và người chịu trách nhiệm.
-- Tiêu chí kiểm thử.
+Two requirements both mentioning "strong authentication" are not duplicates if one covers administrators and the other covers machine accounts.
 
-Hai yêu cầu cùng có chữ “xác thực mạnh” chưa chắc trùng nếu một yêu cầu áp dụng cho quản trị viên và một yêu cầu áp dụng cho tài khoản máy.
+Keep old IDs as references to the superseding requirement. Do not transfer all evidence to the merged requirement without assessing coverage.
 
-Giữ mã yêu cầu cũ dưới dạng tham chiếu tới yêu cầu thay thế. Không chuyển toàn bộ bằng chứng sang yêu cầu mới nếu chưa đánh giá mức bao phủ.
+### 12.3. Retiring Requirements
 
-### 12.3. Ngừng áp dụng
+A requirement ceases applying when the related feature or asset genuinely leaves scope. Grounds, milestones, and evidence are needed.
 
-Một yêu cầu có thể không còn áp dụng khi chức năng hoặc tài sản liên quan thực sự được loại khỏi phạm vi. Cần có căn cứ, mốc và bằng chứng.
+For instance, retiring the data-export UI does not retire file-protection requirements if storage still holds downloadable files. Likewise, dropping a primary database does not erase requirements on retained backups and archived data.
 
-Ví dụ, ngừng giao diện xuất dữ liệu chưa đủ để ngừng yêu cầu bảo vệ tệp nếu kho vẫn chứa tệp tải được. Tương tự, bỏ cơ sở dữ liệu chính không tự làm mất yêu cầu đối với bản sao lưu và dữ liệu còn lưu giữ.
+Retiring for current scope does not mean erasing history. If the feature reopens, determine applicable requirement versions before permitting operation.
 
-Ngừng áp dụng cho phạm vi hiện tại không có nghĩa xóa lịch sử. Nếu chức năng được mở lại, phải xác định phiên bản yêu cầu áp dụng trước khi cho phép hoạt động.
+## 13. Emergency Changes and Post-Incident Recording
 
-## 13. Thay đổi khẩn cấp và ghi nhận sau sự cố
+During an incident or active exploit, teams may need to lock endpoints, revoke sessions, or block an access path before finishing full paperwork.
 
-Khi có sự cố hoặc đường khai thác đang hoạt động, nhóm có thể cần khóa endpoint, thu hồi phiên hoặc chặn một đường truy cập trước khi hoàn tất hồ sơ đầy đủ.
+Emergency change workflows should allow swift action under defined authority while capturing at minimum:
 
-Quy trình thay đổi khẩn cấp nên cho phép xử lý nhanh theo thẩm quyền đã xác định, đồng thời giữ tối thiểu:
+- Timestamp, executor, and action scope.
+- Risk or event driving the action.
+- Code, config, or access permissions altered.
+- How containment effect was verified.
+- Business impact, limits, and next steps.
 
-- Thời điểm, người thực hiện và phạm vi hành động.
-- Rủi ro hoặc sự kiện dẫn đến hành động.
-- Mã, cấu hình hoặc quyền truy cập đã thay đổi.
-- Cách xác minh tác dụng ngăn chặn.
-- Tác động nghiệp vụ, giới hạn và phương án tiếp theo.
+Once stabilized, complete impact analysis, requirement revisions, regression testing, and long-term decisions. Temporary measures must never silently become official design.
 
-Sau khi tình hình ổn định, cần hoàn thiện phân tích tác động, phiên bản yêu cầu, kiểm thử hồi quy và quyết định dài hạn. Hành động tạm thời không được âm thầm trở thành thiết kế chính thức.
+For example, temporarily disabling exports stops new jobs, yet existing download links need separate assessment. Containment evidence must reflect exact controlled portions.
 
-Ví dụ, tạm khóa xuất dữ liệu có thể ngăn tạo thêm tác vụ, nhưng cần đánh giá riêng các liên kết tải đã tồn tại. Bằng chứng ngăn chặn phải phản ánh đúng phần đã kiểm soát.
+Never fabricate history as though an emergency change were fully pre-reviewed. Record true sequence of events, decision-makers, and subsequent post-hoc review.
 
-Không tạo lịch sử giả như thể một thay đổi khẩn cấp đã được rà soát đầy đủ từ trước. Ghi đúng thứ tự sự kiện, người quyết định và phần rà soát bổ sung sau đó.
+## 14. Tooling Support and Protecting History Integrity
 
-## 14. Công cụ hỗ trợ và bảo vệ tính toàn vẹn lịch sử
+Version control, issue trackers, test management tools, and release records can work together. Everything does not have to sit inside one tool.
 
-Có thể kết hợp kho quản lý phiên bản, công cụ quản lý công việc, hệ thống quản lý kiểm thử và hồ sơ phát hành. Không bắt buộc mọi thông tin nằm trong một công cụ.
+### 14.1. Linking Conventions
 
-### 14.1. Quy ước liên kết
-
-Một cách tổ chức hữu ích:
+A helpful structure:
 
 ```text
 CR-042
@@ -524,115 +522,114 @@ CR-042
   -> WORK-API-18 / WORK-WORKER-09 / WORK-DOWNLOAD-12
   -> TC-017-01 ... TC-017-08
   -> VERIFY-017-06
-  -> release-11 + cấu hình triển khai tương ứng
+  -> release-11 + corresponding deployment config
 ```
 
-Các mã là ví dụ. Giá trị nằm ở khả năng đi từ một đối tượng tới đối tượng liên quan theo cả hai chiều.
+IDs are illustrative. Value lies in traversing bidirectionally from one artifact to related ones.
 
-Liên kết cần trỏ tới phiên bản cụ thể khi đối tượng có thể thay đổi. Một đường dẫn luôn mở “bản mới nhất” sẽ không đủ để biết nội dung được phê duyệt tại một mốc cũ.
+Links must point to concrete revisions whenever artifacts evolve. A link always opening "latest" cannot establish what was approved at an earlier milestone.
 
-### 14.2. Kiểm tra tự động có ích
+### 14.2. Useful Automated Checks
 
-Có thể tự động phát hiện:
+Automation can catch:
 
-- Yêu cầu đã duyệt nhưng thiếu chủ sở hữu hoặc phiên bản.
-- Thay đổi nghĩa chưa có hồ sơ quyết định.
-- Liên kết kiểm thử trỏ tới yêu cầu không còn tồn tại.
-- Bản phát hành chưa gắn tập yêu cầu và cấu hình cần đối chiếu.
-- Thay đổi ở thành phần dùng chung chưa có đánh giá tác động.
-- Ngoại lệ hết hạn hoặc thiếu bằng chứng đóng.
-- Yêu cầu đã thay thế nhưng vẫn có công việc đang triển khai theo nội dung cũ.
+- Approved requirements missing owners or revisions.
+- Meaning changes lacking decision records.
+- Test links pointing to nonexistent requirements.
+- Releases missing reconciled requirement sets and configs.
+- Changes in shared components lacking impact assessments.
+- Expired exceptions or missing closure evidence.
+- Superseded requirements still having active implementation tasks against old text.
 
-Các kiểm tra này giúp phát hiện thiếu hồ sơ. Chúng không tự chứng minh nội dung yêu cầu đúng hoặc hệ thống đã an toàn.
+These checks spot missing records. They do not prove requirement content is right or the system is secure.
 
-Nếu dùng quy tắc cảnh báo khi mã thay đổi chạm vào vùng thực thi quyền, cảnh báo nên dẫn tới đánh giá tác động. Không tự động kết luận mọi thay đổi trong vùng đó đều làm mất hiệu lực toàn bộ bằng chứng.
+If alerting when code edits touch authorization regions, alerts should trigger impact reviews. Do not assume every edit in that region invalidates all evidence automatically.
 
-### 14.3. Quyền sửa và lịch sử quyết định
+### 14.3. Edit Permissions and Decision History
 
-Cần quản lý ai được đề xuất, phê duyệt và sửa thông tin quyết định. Với thay đổi quan trọng, vai trò thực hiện và rà soát nên được phân công theo quy trình và mức rủi ro.
+Control who can propose, approve, and edit decision records. For major changes, separate execution and review roles per process and risk level.
 
-Lịch sử đã phê duyệt cần được bảo vệ khỏi sửa hoặc xóa tùy tiện. Khi có sai sót, ghi đính chính có liên kết tới bản cũ, lý do và người thực hiện; không thay thế âm thầm để người đọc không nhận ra.
+Approved history must be protected against arbitrary edits or deletion. On errors, add a linked erratum citing old version, reason, and author; never overwrite silently so readers miss the change.
 
-Hồ sơ có thể chứa thông tin nhạy cảm về kiến trúc hoặc điểm yếu. Chỉ lưu dữ liệu cần thiết, kiểm soát quyền truy cập và dùng thời hạn lưu phù hợp. Không đưa mật khẩu, token, khóa bí mật hay dữ liệu khách hàng thật vào diff hoặc bằng chứng nếu không có nhu cầu và cơ chế xử lý phù hợp.
+Records can contain sensitive info on architecture or weaknesses. Store only needed data, control access permissions, and enforce proper retention. Never paste passwords, tokens, secret keys, or live customer data into diffs or evidence absent genuine need and proper handling.
 
-Mục tiêu là lịch sử có thể tin cậy và sử dụng được, không phải lưu mọi chi tiết vô thời hạn.
+The goal is trustworthy, usable history—not storing every detail indefinitely.
 
-## 15. Đánh giá chất lượng theo dõi thay đổi
+## 15. Evaluating Change-Tracking Quality
 
-Có thể theo dõi các dấu hiệu:
+Useful indicators to watch:
 
-- Thay đổi đã phê duyệt nhưng chưa có phân tích tác động đủ phạm vi.
-- Yêu cầu mới chưa được gắn với thiết kế và kế hoạch xác minh.
-- Bản phát hành đang chạy chưa xác định được tập yêu cầu được áp dụng.
-- Bằng chứng được dùng cho phiên bản mới nhưng chưa có quyết định về mức phù hợp.
-- Thành phần dùng chung đã đổi nhưng hệ thống phụ thuộc chưa được rà soát.
-- Hồ sơ đóng trong khi phần triển khai hoặc xác minh còn tồn đọng không có quyết định.
-- Yêu cầu bị ngừng áp dụng nhưng trạng thái, tệp hoặc quyền truy cập liên quan vẫn tồn tại.
+- Approved changes lacking full-scope impact analysis.
+- New requirements unlinked to designs and verification plans.
+- Running releases lacking identified applicable requirement sets.
+- Evidence reused for a new revision without suitability decisions.
+- Shared components modified without reviewing dependent systems.
+- Records closed while implementation or verification items stay open without decisions.
+- Retired requirements whose related state, files, or access rights persist.
 
-Các chỉ dấu phải gắn với mức rủi ro và phạm vi. Số hồ sơ thay đổi nhiều không tự chứng minh chất lượng quản lý tốt; có thể chỉ phản ánh quy trình chia việc hoặc số lần chỉnh sửa tài liệu.
+Read indicators alongside risk and scope. High counts of change records do not prove strong management; they may reflect task-splitting habits or document churn.
 
-Một phép kiểm tra thực tế hữu ích là chọn ngẫu nhiên một yêu cầu trong production và trả lời:
+A practical spot check is picking a random production requirement and answering:
 
-> Phiên bản nào đang áp dụng, vì sao nội dung đó được chọn, thành phần nào thực thi và bằng chứng nào cho thấy bản triển khai hiện tại đáp ứng?
+> Which revision currently applies, why was it chosen, which components enforce it, and what evidence shows the current deployment complies?
 
-Nếu cần hỏi lại nhiều người để ghép lịch sử hoặc chỉ tìm thấy bản tài liệu mới nhất, chuỗi truy vết còn thiếu.
+If assembling history requires asking multiple people or only the latest doc is findable, the trace chain has gaps.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
-|---|---|---|
-| Chỉ lưu bản hiện tại | Không tái dựng được quyết định và phạm vi cũ | Giữ phiên bản đã duyệt, diff và nguồn thay đổi. |
-| Coi mọi chỉnh sửa là biên tập | Thay đổi nghĩa không được đánh giá tác động | So sánh hành vi, đối tượng, ngưỡng và điều kiện lỗi trước–sau. |
-| Dùng commit làm toàn bộ hồ sơ | Có lịch sử chữ nhưng thiếu lý do và quyết định rủi ro | Liên kết commit với hồ sơ thay đổi và yêu cầu. |
-| Chỉ kiểm tra thành phần vừa sửa | Bỏ sót đường đi vòng và phụ thuộc dùng chung | Phân tích theo luồng dữ liệu và điểm thực thi kiểm soát. |
-| Đổi nhãn báo cáo cũ sang phiên bản mới | Bằng chứng không thực sự bao phủ tiêu chí mới | Đánh giá lại mức phù hợp và bổ sung xác minh. |
-| Gộp Approved, Deployed và Passed | Người đọc hiểu nhầm hệ thống đã đáp ứng | Tách trạng thái quyết định, triển khai, xác minh và hiệu lực. |
-| Bỏ qua tác vụ, phiên và liên kết cũ | Kiểm soát mới bị đi vòng qua trạng thái tồn tại | Có kế hoạch chuyển đổi, thu hồi hoặc chặn phù hợp. |
-| Quay lui mã rồi xóa yêu cầu mới | Che giấu phần rủi ro chưa được đáp ứng | Giữ yêu cầu và ghi quyết định bảo vệ khi quay lui. |
-| Xóa yêu cầu đã thay thế | Mất liên kết với bản phát hành và bằng chứng cũ | Giữ tham chiếu thay thế và phạm vi lịch sử. |
-| Đóng hồ sơ khi chưa kiểm tra môi trường đích | Kết quả trong tài liệu khác trạng thái vận hành | Đối chiếu bản, cấu hình và bằng chứng thực tế. |
+| Mistake | Consequence | Correction |
+| --- | --- | --- |
+| Saving only current version | Cannot reconstruct old decisions and scopes | Keep approved revisions, diffs, and change sources. |
+| Treating all edits as editorial | Semantic changes skip impact analysis | Compare before/after behavior, targets, thresholds, and fault cases. |
+| Using commits as entire history | Has text diffs but lacks rationale and risk decisions | Link commits to change records and requirements. |
+| Testing only just-edited component | Misses bypass paths and shared dependencies | Analyze across data flows and control enforcement points. |
+| Relabeling old reports to new revisions | Evidence fails to cover new criteria | Re-assess suitability and supplement verification. |
+| Collapsing Approved, Deployed, and Passed | Readers mistakenly think system complies | Separate decision, implementation, verification, and effective statuses. |
+| Ignoring existing jobs, sessions, and links | New controls bypassed via live state | Plan migration, revocation, or blocking properly. |
+| Deleting new requirements on rollback | Hides unmet risk | Keep requirements and log protective decisions during rollback. |
+| Deleting superseded requirements | Breaks links to old releases and evidence | Keep superseding references and historical scope. |
+| Closing records without checking target env | Doc outcomes diverge from live operations | Reconcile builds, configs, and real evidence. |
 
-## 17. Bài tập thực hành: thay đổi mục tiêu phục hồi
+## 17. Practice Exercise: Changing Recovery Objectives
 
-Một dịch vụ đang áp dụng SEC-REQ-040 rev-1:
+A service applies SEC-REQ-040 rev-1:
 
-> Trong kịch bản mất cơ sở dữ liệu chính, điểm dữ liệu khôi phục cách thời điểm sự cố không quá 24 giờ.
+> In a primary database loss scenario, the recovery data point is at most 24 hours prior to the incident timestamp.
 
-Dịch vụ có sao lưu hằng ngày và báo cáo diễn tập của một bản phát hành cũ. Sau thay đổi nghiệp vụ, người có thẩm quyền phê duyệt mục tiêu mới: RPO 1 giờ cho phạm vi dữ liệu xác định, có hiệu lực tại một mốc chuyển đổi được lập kế hoạch.
+The service has daily backups and a drill report from an old release. Following business changes, an authorized person approves a new goal: 1-hour RPO for defined data scope, effective at a planned cutover milestone.
 
-RPO là mục tiêu mức mất dữ liệu chấp nhận được biểu diễn theo thời gian. Đổi từ 24 giờ xuống 1 giờ là thay đổi nghĩa và tham số bảo vệ, không phải cập nhật câu chữ.
+RPO is the acceptable data-loss target expressed in time. Changing from 24 hours to 1 hour alters protective meaning and parameters, not mere wording.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tạo mã thay đổi và mô tả rõ nội dung trước–sau.
-2. Liệt kê nguồn quyết định, dữ liệu thuộc phạm vi, mốc áp dụng và giả định cần xác nhận.
-3. Phân tích tác động tới cơ chế sao lưu, thời gian hoàn tất, bản sao lỗi, quyền bảo vệ bản sao và khả năng sử dụng khóa khi phục hồi.
-4. Xác định bằng chứng cũ vẫn chứng minh được điều gì và phần chưa chứng minh mục tiêu mới.
-5. Đề xuất tiêu chí xác minh cho RPO 1 giờ, gồm cách đo điểm dữ liệu khôi phục và kịch bản kiểm tra.
-6. Lập kế hoạch chuyển đổi, liên kết tới bản triển khai và xác định điều kiện đóng hồ sơ.
-7. Giả sử cấu hình sao lưu được đổi thành mỗi giờ nhưng một lần sao lưu thất bại: giải thích vì sao chưa thể kết luận mục tiêu đã đạt.
-8. Giả sử phải quay lui cấu hình: ghi trạng thái thực tế, rủi ro và quyết định cần có trước khi tiếp tục hoạt động.
+1. Create a change ID and clearly describe before/after content.
+2. List decision sources, scoped data, effective milestone, and assumptions needing confirmation.
+3. Analyze impact on backup mechanisms, completion times, failed backups, copy access rights, and key usability during recovery.
+4. Determine what old evidence still proves and what fails to prove the new goal.
+5. Propose verification criteria for 1-hour RPO, including how to measure recovery data points and test scenarios.
+6. Plan cutover, link to deployments, and define closure conditions.
+7. Suppose backup schedules change to hourly yet one backup fails: explain why goal attainment cannot be concluded.
+8. Suppose a config rollback is required: record real state, risks, and decisions needed before continuing operations.
 
-### Gợi ý đánh giá
+### Evaluation Hints
 
-- Cần giữ SEC-REQ-040 rev-1 cùng bằng chứng lịch sử, tạo phiên bản mới cho nội dung đã đổi.
-- Lịch sao lưu mỗi giờ không tự chứng minh RPO 1 giờ: độ trễ, lần lỗi và tính dùng được của bản sao đều ảnh hưởng điểm khôi phục.
-- Bằng chứng diễn tập cũ có thể hỗ trợ hiểu quy trình nhưng chưa đủ chứng minh mục tiêu mới trên bản và cấu hình mới.
-- Cần xác minh dữ liệu phục hồi thực tế, không chỉ trạng thái “backup thành công”.
-- Phạm vi dữ liệu, khóa và các phụ thuộc phải khớp với điều hệ thống cần phục hồi.
-- Trước khi công bố chuyển đổi hoàn tất, phải có bằng chứng phù hợp với mục tiêu, bản triển khai và môi trường được xét.
-- Nếu quay lui làm mất khả năng đáp ứng mục tiêu đang có hiệu lực, không thể giải quyết bằng cách đổi lại phiên bản trên giấy.
+- Retain SEC-REQ-040 rev-1 with historical evidence; create a new revision for edited content.
+- Hourly backup schedules do not prove 1-hour RPO: latency, failures, and backup usability all affect recovery points.
+- Old drill evidence aids understanding the workflow yet cannot prove new targets on new builds and configs.
+- Verify real recovered data, not just "backup succeeded" statuses.
+- Data scope, keys, and dependencies must match what the system needs to restore.
+- Before declaring cutover complete, obtain evidence matching the goal, deployment build, and environment.
+- If rollback breaks compliance with effective goals, it cannot be solved by flipping versions back on paper.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Định danh yêu cầu khác phiên bản yêu cầu như thế nào?
-2. Một mốc tập yêu cầu đã duyệt khác phiên bản phần mềm ở điểm nào?
-3. Khi nào sửa một từ có thể trở thành thay đổi nghĩa bảo mật?
-4. Vì sao thay đổi kiến trúc có thể đòi hỏi xác minh lại dù câu chữ yêu cầu giữ nguyên?
-5. Tại sao bằng chứng PASS của phiên bản cũ có thể vẫn đúng nhưng chưa đủ cho phiên bản mới?
-6. Những trạng thái tồn tại nào cần xem xét khi đổi yêu cầu thu hồi quyền?
-7. Làm sao biểu diễn việc staging đã đạt nhưng production chưa chuyển đổi?
-8. Cần giữ những liên kết nào khi tách hoặc gộp yêu cầu?
-9. Vì sao quay lui triển khai không tự quay lui yêu cầu đã có hiệu lực?
-10. Điều kiện đóng hồ sơ thay đổi cần phân biệt với điều kiện phê duyệt nội dung ra sao?
-
+1. How does a requirement identifier differ from a requirement revision?
+2. How does an approved requirement baseline differ from a software release version?
+3. When can changing one word alter security meaning?
+4. Why can architectural changes demand re-verification even when requirement wording stays unchanged?
+5. Why can PASS evidence from an old revision remain accurate yet insufficient for a new revision?
+6. Which existing states need attention when updating a permission-revocation requirement?
+7. How do you represent staging passing while production has not yet cut over?
+8. Which links must stay intact when splitting or merging requirements?
+9. Why does a deployment rollback not roll back an effective requirement?
+10. How must change-record closure conditions differ from content approval conditions?

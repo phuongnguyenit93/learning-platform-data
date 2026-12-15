@@ -1,396 +1,396 @@
 # Admin page
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các trang quản trị và giao diện vận hành thuộc attack surface của ứng dụng web.
-- Phân biệt trang quản trị, API quản trị, chức năng hỗ trợ và giao diện của nhà cung cấp.
-- Đánh giá mức độ phơi lộ, xác thực, phân quyền, phiên đăng nhập và ranh giới mạng.
-- Khám phá và kiểm kê giao diện quản trị bằng nguồn dữ liệu được phép.
-- Nhận diện đường tấn công có thể dẫn từ tài khoản hoặc trang quản trị tới dữ liệu và hệ thống quan trọng.
-- Đề xuất biện pháp gia cố, giám sát và quản lý vòng đời phù hợp.
-- Xác minh thay đổi bảo mật trong phạm vi được phê duyệt.
+- Identify administrative pages and operational interfaces belonging to a web application's attack surface.
+- Distinguish administrative pages, administrative APIs, support functions, and vendor interfaces.
+- Assess exposure levels, authentication, authorization, login sessions, and network boundaries.
+- Discover and inventory administrative interfaces using authorized data sources.
+- Identify attack paths that could lead from an administrative account or page to critical data and systems.
+- Propose appropriate hardening, monitoring, and lifecycle management measures.
+- Verify security changes within an approved scope.
 
-## 1. Admin page là gì?
+## 1. What is an admin page?
 
-**Admin page (trang quản trị)** là giao diện web cho phép người dùng có quyền phù hợp quản lý cấu hình, tài khoản, dữ liệu, nội dung hoặc hoạt động vận hành của một ứng dụng hay nền tảng.
+An **admin page** is a web interface that enables users with appropriate privileges to manage configurations, accounts, data, content, or operational activities of an application or platform.
 
-Trang quản trị thường cung cấp các chức năng có tác động lớn hơn giao diện người dùng thông thường, chẳng hạn:
+Administrative pages typically provide functions with higher impact than standard user interfaces, such as:
 
-- Tạo, khóa, xóa hoặc phân quyền tài khoản.
-- Thay đổi cấu hình ứng dụng và tích hợp.
-- Xem, xuất hoặc chỉnh sửa dữ liệu khách hàng.
-- Quản lý đơn hàng, giao dịch, nội dung hoặc hồ sơ.
-- Quản lý API key, webhook, token và kết nối bên thứ ba.
-- Xem log, báo cáo, thông tin vận hành và trạng thái hệ thống.
-- Khởi chạy tác vụ, triển khai hoặc thực hiện thao tác hỗ trợ.
+- Creating, locking, deleting, or assigning permissions to accounts.
+- Modifying application and integration configurations.
+- Viewing, exporting, or editing customer data.
+- Managing orders, transactions, content, or profiles.
+- Managing API keys, webhooks, tokens, and third-party connections.
+- Viewing logs, reports, operational information, and system status.
+- Launching jobs, deployments, or performing support actions.
 
-Admin page có thể nằm tại một đường dẫn riêng, một hostname riêng, một cổng quản trị nội bộ hoặc một nền tảng SaaS. Một số giao diện được tích hợp trực tiếp vào ứng dụng chính; một số khác chạy trên hệ thống quản trị tách biệt.
+An admin page may reside at a separate path, a dedicated hostname, an internal administrative port, or a SaaS platform. Some interfaces are embedded directly into the main application; others run on an isolated administrative system.
 
-Trang quản trị là một phần quan trọng của web attack surface vì nó tập trung quyền và chức năng nhạy cảm. Nếu bị truy cập trái phép, tác động có thể lan từ một tài khoản tới nhiều người dùng, dữ liệu hoặc dịch vụ phía sau.
+Administrative pages are a critical part of the web attack surface because they concentrate high privileges and sensitive functions. If accessed without authorization, impact can propagate from a single account to numerous users, data stores, or downstream services.
 
-## 2. Phân biệt các thành phần quản trị
+## 2. Distinguishing administrative components
 
-Không nên chỉ tìm một URL có chữ admin. Chức năng quản trị có thể được phân tán qua nhiều giao diện và endpoint.
+Do not look solely for URLs containing the word "admin." Administrative functions can be distributed across multiple interfaces and endpoints.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Admin page | Giao diện web cho người quản trị | Bảng điều khiển quản lý người dùng |
-| Admin API | Endpoint thực hiện thao tác quản trị | API thay đổi vai trò hoặc cấu hình |
-| Back-office application | Ứng dụng nội bộ hỗ trợ nghiệp vụ | Hệ thống xử lý yêu cầu khách hàng |
-| CMS administration | Giao diện quản lý nội dung | Trang quản trị bài viết và media |
-| Identity administration | Giao diện quản lý danh tính và quyền | Bảng điều khiển SSO/IAM |
-| Cloud management console | Giao diện quản trị tài nguyên cloud | Portal quản lý subscription |
-| Vendor administration | Tenant hoặc console do nhà cung cấp vận hành | Bảng điều khiển SaaS |
-| Support tooling | Công cụ hỗ trợ người dùng và vận hành | Giao diện tra cứu, xử lý tài khoản |
+| Admin page | Web interface for administrators | User management console |
+| Admin API | Endpoint performing administrative actions | API modifying roles or configuration |
+| Back-office application | Internal application supporting business workflows | Customer request processing system |
+| CMS administration | Content management interface | Article and media management page |
+| Identity administration | Identity and permission management interface | SSO/IAM console |
+| Cloud management console | Cloud resource administration interface | Subscription management portal |
+| Vendor administration | Tenant or console operated by a vendor | SaaS control panel |
+| Support tooling | Tools supporting users and operations | Account lookup and handling interface |
 
-Một ứng dụng có thể không có trang quản trị riêng nhưng vẫn có API quản trị hoặc chức năng nhạy cảm trong giao diện chính. Ngược lại, một trang có tên hoặc đường dẫn chứa admin có thể chỉ là trang đăng nhập thông thường hoặc tài liệu công khai.
+An application might lack a separate admin page yet still expose admin APIs or sensitive functions within the main interface. Conversely, a page whose name or path contains "admin" may merely be a regular login page or public documentation.
 
-Vì vậy, inventory cần mô tả chức năng, owner, danh tính sử dụng, endpoint và quyền thực tế thay vì phân loại chỉ theo tên URL.
+Therefore, the inventory must describe functionality, owner, identities used, endpoints, and actual permissions rather than classifying solely by URL name.
 
-## 3. Vì sao admin page là tài sản quan trọng?
+## 3. Why are admin pages critical assets?
 
-### 3.1. Tập trung quyền có tác động lớn
+### 3.1. Concentration of high-impact privileges
 
-Tài khoản quản trị có thể thay đổi cấu hình, tạo tài khoản, cấp quyền, xuất dữ liệu hoặc vô hiệu hóa dịch vụ. Một lỗi xác thực hoặc phân quyền tại giao diện này có thể gây tác động lớn hơn lỗi ở một trang nội dung thông thường.
+Administrative accounts can change configurations, create accounts, grant permissions, export data, or disable services. An authentication or authorization flaw on this interface can cause far greater impact than a flaw on a normal content page.
 
-### 3.2. Truy cập dữ liệu nhạy cảm
+### 3.2. Access to sensitive data
 
-Giao diện quản trị thường có khả năng tìm kiếm, xem, xuất hoặc sửa dữ liệu của nhiều người dùng. Cần đánh giá cả dữ liệu hiển thị, file export, lịch sử thao tác, bản sao lưu và chức năng hỗ trợ.
+Administrative interfaces often provide capabilities to search, view, export, or modify data across many users. Displayed data, export files, operation history, backups, and support functions must all be evaluated.
 
-### 3.3. Có thể mở đường tới hệ thống khác
+### 3.3. Potential pivot path to other systems
 
-Admin page thường kết nối với identity provider, database, payment service, email gateway, cloud API hoặc hệ thống triển khai. Nếu tài khoản hoặc phiên quản trị bị chiếm, kẻ tấn công có thể tìm cách sử dụng quyền tích hợp để đi tiếp.
+Admin pages frequently connect to identity providers, databases, payment services, email gateways, cloud APIs, or deployment systems. If an administrative account or session is compromised, an attacker may attempt to leverage integration privileges to move further.
 
-### 3.4. Ít người dùng nhưng tác động cao
+### 3.4. Few users, high impact
 
-Số lượng người dùng quản trị thường nhỏ, nhưng quyền của họ có phạm vi rộng. Không nên đánh giá mức độ quan trọng chỉ dựa trên lưu lượng truy cập hoặc số lượng người đăng nhập.
+The number of administrative users is usually small, but their permissions have broad scope. Importance should not be judged solely by traffic volume or login counts.
 
-### 3.5. Dễ bị bỏ sót trong kiểm kê
+### 3.5. Easily overlooked in inventories
 
-Trang quản trị có thể chỉ được sử dụng trong nội bộ, được bật trong môi trường staging, do nhà cung cấp triển khai hoặc xuất hiện dưới hostname khác. Nếu chỉ kiểm tra trang chủ và luồng người dùng công khai, inventory có thể thiếu các điểm vào quan trọng này.
+Admin pages may only be used internally, enabled in staging environments, deployed by vendors, or exposed under different hostnames. Checking only the home page and public user flows leaves an inventory missing these critical entry points.
 
-## 4. Các dạng admin page thường gặp
+## 4. Common types of admin pages
 
-### 4.1. Quản trị ứng dụng
+### 4.1. Application administration
 
-Quản lý cấu hình, người dùng, vai trò, nội dung, workflow, tích hợp và tác vụ nền. Đây thường là giao diện gắn trực tiếp với ứng dụng nghiệp vụ.
+Manages configurations, users, roles, content, workflows, integrations, and background tasks. This is typically the interface tied directly to the business application.
 
-### 4.2. Quản trị CMS và nội dung
+### 4.2. CMS and content administration
 
-Quản lý trang, bài viết, hình ảnh, tài liệu và nội dung hiển thị. Quyền publish có thể ảnh hưởng tới thông tin công khai, danh tiếng hoặc nội dung mà người dùng tin cậy.
+Manages pages, articles, images, documents, and displayed content. Publishing privileges can affect public information, reputation, or content trusted by users.
 
-### 4.3. Quản trị tài khoản và danh tính
+### 4.3. Account and identity administration
 
-Quản lý người dùng, nhóm, MFA, SSO, ứng dụng OAuth, phiên đăng nhập và quyền đặc biệt. Đây là giao diện có thể ảnh hưởng tới khả năng truy cập nhiều hệ thống.
+Manages users, groups, MFA, SSO, OAuth applications, login sessions, and special privileges. This interface can impact access across multiple systems.
 
-### 4.4. Quản trị API và tích hợp
+### 4.4. API and integration administration
 
-Quản lý API key, client, webhook, callback, quota, quyền tích hợp và secret. Cần xác định ai có thể tạo hoặc thu hồi credential, cũng như hệ thống nào sử dụng credential đó.
+Manages API keys, clients, webhooks, callbacks, quotas, integration permissions, and secrets. Identify who can create or revoke credentials, as well as which systems consume them.
 
-### 4.5. Quản trị vận hành
+### 4.5. Operational administration
 
-Hiển thị log, trạng thái dịch vụ, job, queue, cấu hình runtime và chức năng hỗ trợ. Một dashboard tưởng như chỉ đọc vẫn có thể tiết lộ thông tin kiến trúc hoặc dữ liệu nhạy cảm.
+Displays logs, service status, jobs, queues, runtime configurations, and support functions. Even an ostensibly read-only dashboard can disclose architectural details or sensitive data.
 
-### 4.6. Quản trị cloud và nền tảng
+### 4.6. Cloud and platform administration
 
-Quản lý tài nguyên cloud, cluster, container, network, secret, deployment và policy. Các console này thường có quyền vượt ra ngoài một ứng dụng đơn lẻ.
+Manages cloud resources, clusters, containers, networks, secrets, deployments, and policies. These consoles typically hold privileges extending beyond a single application.
 
-### 4.7. Giao diện quản trị của nhà cung cấp
+### 4.7. Vendor administrative interfaces
 
-Một tổ chức có thể dùng console của SaaS, CDN, WAF, DNS, email hoặc nền tảng hỗ trợ. Cần kiểm kê tenant, owner, vai trò, tích hợp và quyền được cấp. Việc sử dụng dịch vụ không tự động cấp quyền kiểm thử hạ tầng của nhà cung cấp.
+An organization may use consoles for SaaS, CDN, WAF, DNS, email, or support platforms. Inventory tenants, owners, roles, integrations, and granted permissions. Using a service does not automatically grant permission to test the vendor's infrastructure.
 
-## 5. Xác định vị trí và phạm vi admin page
+## 5. Identifying location and scope of admin pages
 
-Trang quản trị có thể được triển khai theo nhiều mô hình:
+Admin pages can be deployed under several models:
 
-- Cùng hostname với ứng dụng, sử dụng một route riêng.
-- Hostname quản trị riêng.
-- Subdomain dành cho nhân viên hoặc vận hành.
-- Chỉ truy cập qua VPN, private network hoặc ZTNA.
-- Được bảo vệ bởi reverse proxy, WAF hoặc identity-aware gateway.
-- Nằm trong tenant SaaS hoặc cloud management console.
+- Same hostname as the application, using a separate route.
+- Dedicated administrative hostname.
+- Subdomain for staff or operations.
+- Accessible only via VPN, private network, or ZTNA.
+- Protected by a reverse proxy, WAF, or identity-aware gateway.
+- Located inside a SaaS tenant or cloud management console.
 
-Các tên như /admin, /manage, /console hoặc admin.example.com chỉ là ví dụ thường gặp. Không nên suy luận rằng một đường dẫn cụ thể chắc chắn tồn tại hoặc việc đổi tên đường dẫn đã tạo ra biện pháp bảo vệ.
+Names like `/admin`, `/manage`, `/console`, or `admin.example.com` are only common examples. Do not assume a specific path necessarily exists, nor that renaming a path constitutes a protective control.
 
-### 5.1. Định danh từng giao diện
+### 5.1. Identifying each interface
 
-Mỗi giao diện cần có:
+Each interface should record:
 
-- Tên sản phẩm và chức năng quản trị.
-- Hostname, URL gốc và môi trường.
-- Các nhóm người dùng và vai trò được phép.
-- Owner nghiệp vụ và owner kỹ thuật.
-- API hoặc dịch vụ phía sau.
-- Loại dữ liệu có thể xem hoặc thay đổi.
-- Phương thức truy cập mạng và cơ chế xác thực.
-- Trạng thái phạm vi kiểm thử.
+- Product name and administrative function.
+- Hostname, base URL, and environment.
+- Permitted user groups and roles.
+- Business owner and technical owner.
+- Backend APIs or services.
+- Types of data viewable or modifiable.
+- Network access method and authentication mechanism.
+- Testing scope status.
 
-### 5.2. Phân biệt môi trường
+### 5.2. Distinguishing environments
 
-Production, staging, development và demo có thể có giao diện quản trị giống nhau nhưng dữ liệu, quyền và cấu hình khác nhau.
+Production, staging, development, and demo may share similar admin interfaces while having different data, permissions, and configurations.
 
-Không giả định trang quản trị staging ít rủi ro. Môi trường thử nghiệm có thể chứa bản sao dữ liệu production, credential dùng chung hoặc kết nối tới dịch vụ thật.
+Do not assume a staging admin page carries low risk. Test environments may contain copies of production data, shared credentials, or connections to real services.
 
-### 5.3. Xác định chủ sở hữu và quyền kiểm soát
+### 5.3. Identifying owners and control boundaries
 
-Một hostname quản trị có thể trỏ tới CDN hoặc nền tảng do nhà cung cấp quản lý. Cần xác định tenant, cấu hình thuộc tổ chức và lớp hạ tầng do nhà cung cấp chịu trách nhiệm.
+An administrative hostname may point to a CDN or vendor-managed platform. Distinguish the tenant, organization-owned configurations, and infrastructure layers for which the vendor is responsible.
 
-Nếu chưa xác minh được owner hoặc quyền kiểm thử, ghi trạng thái unknown và chuyển người điều phối xác nhận.
+If the owner or testing permission has not been verified, mark the status as unknown and escalate to the coordinator for confirmation.
 
-## 6. Khám phá admin page có kiểm soát
+## 6. Controlled discovery of admin pages
 
-Mục tiêu của discovery là tìm và xác minh các giao diện quản trị thuộc phạm vi được phép. Nên ưu tiên nguồn inventory và cấu hình nội bộ trước.
+The goal of discovery is to find and verify administrative interfaces within permitted scope. Prioritize internal inventories and configurations first.
 
-### 6.1. Nguồn dữ liệu nội bộ
+### 6.1. Internal data sources
 
-Có thể sử dụng:
+You can use:
 
-- CMDB và danh mục ứng dụng.
-- Danh sách hostname, DNS và chứng thư do tổ chức quản lý.
-- API catalog và tài liệu kiến trúc.
-- Cấu hình reverse proxy, ingress và load balancer.
-- Cloud inventory và danh sách endpoint.
-- Sơ đồ IAM, SSO và OAuth application.
-- WAF, gateway và access policy.
-- Repository, route manifest và tài liệu triển khai.
-- Danh mục SaaS và hồ sơ nhà cung cấp.
-- Log truy cập và telemetry được phép sử dụng.
+- CMDB and application catalogs.
+- Lists of organization-managed hostnames, DNS records, and certificates.
+- API catalogs and architecture documentation.
+- Reverse proxy, ingress, and load balancer configurations.
+- Cloud inventories and endpoint lists.
+- IAM, SSO, and OAuth application diagrams.
+- WAF, gateway, and access policies.
+- Repositories, route manifests, and deployment documentation.
+- SaaS catalogs and vendor records.
+- Permitted access logs and telemetry.
 
-Các nguồn này giúp xác định giao diện, owner và đường truy cập mà không cần thử các đường dẫn tùy ý trên hệ thống bên ngoài.
+These sources help identify interfaces, owners, and access paths without probing arbitrary paths on external systems.
 
-### 6.2. Quan sát bên ngoài
+### 6.2. External observation
 
-Với tài sản đã được phê duyệt, có thể xác minh hostname, trang đăng nhập, chứng thư TLS, header HTTP và trạng thái endpoint ở mức ít xâm lấn.
+For approved assets, you can verify hostnames, login pages, TLS certificates, HTTP headers, and endpoint status with low-intrusiveness checks.
 
-Mọi tương tác chủ động phải tuân thủ phạm vi, thời gian, giới hạn tốc độ và điều kiện dừng. Không dò tìm hàng loạt đường dẫn, thử thông tin xác thực hoặc thực hiện thao tác thay đổi dữ liệu khi chưa có ủy quyền tương ứng.
+All active interaction must obey scope, schedule windows, rate limits, and stop conditions. Do not perform bulk path brute-forcing, credential guessing, or data-modifying actions without explicit authorization.
 
-### 6.3. Xác minh chức năng quản trị
+### 6.3. Verifying administrative functionality
 
-Khi được phép truy cập bằng tài khoản thử nghiệm, xác định:
+When permitted access with test accounts, identify:
 
-- Chức năng nào chỉ đọc và chức năng nào làm thay đổi trạng thái.
-- Vai trò nào được phép sử dụng từng chức năng.
-- Dữ liệu nào hiển thị hoặc có thể xuất.
-- API nào được gọi từ giao diện.
-- Có yêu cầu xác thực lại cho thao tác nhạy cảm không.
-- Có ghi nhận người thực hiện và kết quả thao tác không.
+- Which functions are read-only and which alter state.
+- Which roles are permitted to use each function.
+- What data is displayed or exportable.
+- Which APIs are invoked from the UI.
+- Whether re-authentication is required for sensitive operations.
+- Whether the actor and action outcome are logged.
 
-Không dùng tài khoản thật của người dùng hoặc nhân viên nếu chưa được cho phép. Ưu tiên tài khoản kiểm thử có quyền và dữ liệu được kiểm soát.
+Do not use real user or employee accounts without authorization. Prefer test accounts with controlled permissions and data.
 
-## 7. Xác thực cho admin page
+## 7. Authentication for admin pages
 
-### 7.1. MFA và xác thực mạnh
+### 7.1. MFA and strong authentication
 
-Tài khoản quản trị cần có xác thực đa yếu tố phù hợp với mức độ quan trọng. Với quyền đặc biệt, nên ưu tiên phương thức chống phishing khi nền tảng hỗ trợ.
+Administrative accounts require multi-factor authentication commensurate with their criticality. For elevated privileges, prefer phishing-resistant methods where supported by the platform.
 
-Cần kiểm tra:
+Verify:
 
-- MFA có bắt buộc với mọi tài khoản quản trị không?
-- Có đường đăng nhập thay thế bỏ qua MFA không?
-- Quy trình khôi phục tài khoản có mức bảo vệ tương đương không?
-- Việc thay đổi MFA có cần xác minh bổ sung không?
-- Có cảnh báo khi thêm phương thức xác thực mới không?
+- Is MFA mandatory for all administrative accounts?
+- Are there alternative login paths that bypass MFA?
+- Does account recovery have equivalent protection?
+- Does modifying MFA require additional verification?
+- Are alerts generated when a new authentication method is added?
 
-Chỉ bật MFA ở trang đăng nhập là chưa đủ nếu luồng khôi phục, hỗ trợ hoặc đăng nhập qua API có mức bảo vệ yếu hơn.
+Enabling MFA on the login page alone is insufficient if recovery, support, or API login flows have weaker protections.
 
-### 7.2. Tài khoản quản trị riêng
+### 7.2. Dedicated administrative accounts
 
-Nên tách tài khoản dùng cho công việc hàng ngày khỏi tài khoản có quyền quản trị. Tài khoản đặc quyền chỉ nên được sử dụng khi cần thực hiện nhiệm vụ quản trị.
+Separate accounts used for daily work from accounts holding administrative privileges. Privileged accounts should be used only when performing administrative tasks.
 
-Cách tổ chức này giảm khả năng một sự cố trên email hoặc ứng dụng thông thường ảnh hưởng trực tiếp tới quyền quản trị.
+This separation reduces the likelihood that an incident on email or routine applications directly compromises administrative privileges.
 
-### 7.3. Quản lý vòng đời tài khoản
+### 7.3. Account lifecycle management
 
-- Cấp quyền theo yêu cầu có phê duyệt.
-- Gắn owner và mục đích cho từng tài khoản.
-- Rà soát quyền định kỳ.
-- Thu hồi quyền khi nhân sự chuyển vai trò hoặc rời tổ chức.
-- Giới hạn tài khoản nhà thầu theo thời gian và nhiệm vụ.
-- Có quy trình quản lý tài khoản khẩn cấp và kiểm tra sau khi sử dụng.
+- Grant privileges based on approved requests.
+- Assign an owner and purpose to each account.
+- Review permissions periodically.
+- Revoke privileges when personnel change roles or leave the organization.
+- Constrain contractor accounts by time and assignment.
+- Maintain procedures for break-glass accounts and post-use audits.
 
-### 7.4. Chống thử đăng nhập và lạm dụng xác thực
+### 7.4. Defending against login guessing and authentication abuse
 
-Áp dụng giới hạn tốc độ, phát hiện hành vi bất thường, bảo vệ chống credential stuffing và cảnh báo đăng nhập từ bối cảnh đáng ngờ.
+Apply rate limiting, anomalous behavior detection, credential-stuffing defenses, and alerts on logins from suspicious contexts.
 
-Không nên dựa vào một biện pháp khóa tài khoản cứng có thể bị lạm dụng để gây từ chối dịch vụ. Thiết kế cần cân bằng giữa bảo vệ tài khoản và khả năng hỗ trợ người dùng hợp lệ.
+Avoid relying on rigid account lockouts that can be abused to cause denial of service. Designs must balance account protection with the ability to support legitimate users.
 
-## 8. Phân quyền trong giao diện và admin API
+## 8. Authorization in the UI and admin APIs
 
-Xác thực cho biết người dùng là ai. Phân quyền xác định người đó được làm gì trên tài nguyên nào.
+Authentication establishes who the user is. Authorization determines what that user may do on which resources.
 
-### 8.1. RBAC và quyền theo nhiệm vụ
+### 8.1. RBAC and duty-based permissions
 
-RBAC (Role-Based Access Control) gán quyền thông qua vai trò. Ví dụ:
+RBAC (Role-Based Access Control) assigns permissions via roles. For example:
 
-- Viewer: xem thông tin được phép.
-- Operator: thực hiện thao tác vận hành giới hạn.
-- Content editor: tạo và sửa nội dung.
-- Administrator: quản lý cấu hình hoặc tài khoản trong phạm vi được giao.
-- Security administrator: quản lý chính sách và kiểm soát bảo mật.
+- Viewer: views permitted information.
+- Operator: performs bounded operational actions.
+- Content editor: creates and edits content.
+- Administrator: manages configurations or accounts within an assigned scope.
+- Security administrator: manages security policies and controls.
 
-Vai trò cần được thiết kế theo nhiệm vụ thực tế. Tránh tạo một vai trò quản trị toàn quyền cho mọi người chỉ vì thuận tiện.
+Roles must be designed around real job duties. Avoid creating a single full-admin role for everyone purely for convenience.
 
-### 8.2. Phân quyền theo thuộc tính và ngữ cảnh
+### 8.2. Attribute- and context-based authorization
 
-ABAC (Attribute-Based Access Control) có thể xét thêm phòng ban, tenant, môi trường, loại dữ liệu, thời gian hoặc trạng thái yêu cầu.
+ABAC (Attribute-Based Access Control) can additionally evaluate department, tenant, environment, data type, time, or request state.
 
-Ví dụ, một nhân viên hỗ trợ chỉ được xem hồ sơ khách hàng thuộc hàng đợi được giao; một operator chỉ được thay đổi cấu hình trong môi trường được phụ trách.
+For instance, a support agent may view only customer profiles in an assigned queue; an operator may modify configurations only in the environment they oversee.
 
-### 8.3. Kiểm tra ở phía máy chủ
+### 8.3. Server-side checks
 
-Ẩn nút hoặc menu trên giao diện không phải là biện pháp phân quyền. Backend phải kiểm tra quyền cho mỗi yêu cầu, kể cả khi người dùng gọi API trực tiếp hoặc gửi một request không xuất phát từ giao diện thông thường.
+Hiding buttons or menus in the UI is not an authorization control. The backend must verify permissions on every request, even if a user calls the API directly or sends a request originating outside the normal UI.
 
-Cần kiểm tra cả:
+Check all of the following:
 
-- Quyền truy cập chức năng.
-- Quyền trên từng đối tượng và bản ghi.
-- Quyền theo tenant hoặc tổ chức.
-- Quyền đọc, sửa, xóa, xuất và phê duyệt.
-- Quyền thực hiện hành động nhạy cảm hoặc hàng loạt.
+- Function-level access permissions.
+- Object- and record-level permissions.
+- Tenant- or organization-level permissions.
+- Read, edit, delete, export, and approval permissions.
+- Permissions to execute sensitive or bulk actions.
 
-### 8.4. Tách nhiệm vụ và phê duyệt
+### 8.4. Separation of duties and approvals
 
-Một số hành động có tác động lớn nên yêu cầu phê duyệt thứ hai hoặc tách người khởi tạo và người phê duyệt. Ví dụ: thay đổi tài khoản quản trị cấp cao, xuất tập dữ liệu lớn hoặc thay đổi cấu hình bảo mật trọng yếu.
+High-impact actions should require secondary approval or separation between initiator and approver. Examples include modifying senior administrative accounts, exporting large datasets, or altering critical security configurations.
 
-Cần lưu lý do, người phê duyệt, thời điểm và kết quả để có thể kiểm tra lại.
+Log the justification, approver, timestamp, and outcome for auditability.
 
-## 9. Bảo vệ phiên đăng nhập và thao tác nhạy cảm
+## 9. Protecting login sessions and sensitive operations
 
-### 9.1. Cookie và session
+### 9.1. Cookies and sessions
 
-Phiên quản trị cần được bảo vệ bằng các thuộc tính cookie phù hợp:
+Administrative sessions must be protected with appropriate cookie attributes:
 
-- Secure để cookie chỉ được gửi qua HTTPS.
-- HttpOnly để JavaScript phía trình duyệt không đọc trực tiếp cookie.
-- SameSite phù hợp với luồng đăng nhập và tích hợp.
-- Thời hạn phiên hợp lý và cơ chế hết hạn khi không hoạt động.
-- Thu hồi phiên khi đăng xuất, khóa tài khoản hoặc thay đổi quyền quan trọng.
+- Secure so cookies are sent only over HTTPS.
+- HttpOnly so browser-side JavaScript cannot read cookies directly.
+- SameSite aligned with login and integration flows.
+- Reasonable session lifetimes and idle expiration mechanisms.
+- Session revocation upon logout, account lock, or major permission changes.
 
-Cần xem xét cả access token, refresh token, session storage và cơ chế đồng bộ phiên giữa nhiều ứng dụng.
+Also examine access tokens, refresh tokens, session storage, and session synchronization mechanisms across multiple applications.
 
-### 9.2. Xác thực lại cho hành động nhạy cảm
+### 9.2. Re-authentication for sensitive actions
 
-Các hành động như đổi email quản trị, tạo API key, thay đổi MFA, xuất dữ liệu lớn hoặc cấp quyền đặc biệt có thể yêu cầu xác thực lại hoặc xác nhận bổ sung.
+Actions such as changing an admin email, creating API keys, modifying MFA, exporting large datasets, or granting special privileges may require re-authentication or additional confirmation.
 
-### 9.3. CSRF và nguồn yêu cầu
+### 9.3. CSRF and request origin
 
-Nếu ứng dụng sử dụng cookie để xác thực, cần bảo vệ các thao tác thay đổi trạng thái khỏi CSRF (Cross-Site Request Forgery). Có thể kết hợp CSRF token, SameSite cookie, kiểm tra Origin/Referer và thiết kế API phù hợp.
+If the application uses cookies for authentication, protect state-changing operations against CSRF (Cross-Site Request Forgery). Combine CSRF tokens, SameSite cookies, Origin/Referer checks, and appropriate API design.
 
-Không dùng GET cho thao tác thay đổi dữ liệu. Các thao tác tạo, sửa, xóa và phê duyệt cần dùng phương thức và kiểm soát phù hợp.
+Do not use GET for data-modifying operations. Creation, modification, deletion, and approval operations must use appropriate methods and controls.
 
-### 9.4. Đăng xuất và thu hồi phiên
+### 9.4. Logout and session revocation
 
-Đăng xuất phải vô hiệu hóa phiên theo thiết kế. Khi tài khoản bị khóa, quyền bị thu hồi hoặc có dấu hiệu xâm phạm, cần có khả năng thu hồi phiên và token đang hoạt động.
+Logout must invalidate the session as designed. When an account is locked, privileges are revoked, or compromise is suspected, there must be a capability to revoke active sessions and tokens.
 
-## 10. Ranh giới mạng và kiến trúc truy cập
+## 10. Network boundaries and access architecture
 
-Admin page có thể được bảo vệ bằng nhiều lớp kiểm soát. Lựa chọn phụ thuộc vào nhu cầu vận hành, vị trí người quản trị và kiến trúc ứng dụng.
+Admin pages can be protected with multiple layers of controls. Choices depend on operational needs, administrator locations, and application architecture.
 
-### 10.1. Giới hạn nguồn truy cập
+### 10.1. Restricting access sources
 
-Có thể giới hạn giao diện quản trị theo VPN, private network, ZTNA hoặc danh sách nguồn được phép. Cần quản lý danh sách này theo quy trình thay đổi và tránh để rule tạm thời tồn tại vô thời hạn.
+Administrative interfaces can be restricted by VPN, private networks, ZTNA, or allowlists of permitted sources. Manage such lists under change control and avoid leaving temporary rules in place indefinitely.
 
-### 10.2. Reverse proxy và identity-aware gateway
+### 10.2. Reverse proxies and identity-aware gateways
 
-Một gateway có thể xác minh danh tính, thiết bị và ngữ cảnh trước khi cho phép truy cập admin page. Backend vẫn cần kiểm tra xác thực và phân quyền riêng; gateway không thay thế kiểm soát trong ứng dụng.
+A gateway can verify identity, device posture, and context before permitting access to an admin page. The backend must still perform its own authentication and authorization checks; a gateway does not replace in-application controls.
 
-### 10.3. Tách mặt quản trị khỏi mặt người dùng
+### 10.3. Separating the admin plane from the user plane
 
-Tùy kiến trúc, có thể dùng hostname, network segment, gateway hoặc service riêng cho giao diện quản trị. Việc tách cần đi kèm policy, logging và kiểm soát backend. Chỉ đổi sang một subdomain khó đoán không tạo ra ranh giới bảo mật.
+Depending on architecture, dedicated hostnames, network segments, gateways, or services can be used for administrative interfaces. Separation must be accompanied by policies, logging, and backend controls. Merely switching to a hard-to-guess subdomain does not create a security boundary.
 
-### 10.4. TLS và header bảo mật
+### 10.4. TLS and security headers
 
-Sử dụng HTTPS với cấu hình TLS phù hợp. Xem xét các header như:
+Use HTTPS with an appropriate TLS configuration. Consider headers such as:
 
-- Content-Security-Policy (CSP) để giới hạn nguồn nội dung được tải.
-- Strict-Transport-Security (HSTS) khi điều kiện triển khai phù hợp.
-- X-Content-Type-Options để hạn chế MIME sniffing.
-- Referrer-Policy để kiểm soát thông tin referrer.
-- Frame-ancestors trong CSP để hạn chế nhúng giao diện vào frame không được phép.
+- Content-Security-Policy (CSP) to restrict loaded content sources.
+- Strict-Transport-Security (HSTS) when deployment conditions are appropriate.
+- X-Content-Type-Options to mitigate MIME sniffing.
+- Referrer-Policy to control referrer information.
+- Frame-ancestors in CSP to restrict framing of the interface by unauthorized sites.
 
-Header phải được cấu hình và kiểm thử theo chức năng ứng dụng. Một header có mặt không tự động chứng minh toàn bộ giao diện an toàn.
+Headers must be configured and tested according to application functionality. The presence of a header does not automatically prove the entire interface is secure.
 
-### 10.5. WAF và bảo vệ lớp ứng dụng
+### 10.5. WAF and application-layer protection
 
-WAF có thể giúp lọc một số request độc hại và hỗ trợ phát hiện mẫu tấn công. Tuy nhiên, WAF không thay thế kiểm tra quyền ở backend, quản lý phiên, bảo vệ dữ liệu hoặc cập nhật ứng dụng.
+A WAF can help filter certain malicious requests and support attack pattern detection. However, a WAF does not replace backend permission checks, session management, data protection, or application patching.
 
-## 11. Dữ liệu và chức năng nhạy cảm trong admin page
+## 11. Sensitive data and functions inside admin pages
 
-Một giao diện quản trị có thể hiển thị dữ liệu mà người dùng thông thường không được xem. Cần áp dụng phân loại dữ liệu và giới hạn quyền theo nhu cầu công việc.
+An admin interface can display data that regular users are not allowed to see. Apply data classification and scope permissions on a need-to-know basis.
 
-### 11.1. Giới hạn dữ liệu hiển thị
+### 11.1. Limiting displayed data
 
-- Chỉ hiển thị trường cần thiết cho nhiệm vụ.
-- Che hoặc ẩn thông tin xác thực và dữ liệu nhạy cảm.
-- Hạn chế tìm kiếm trên phạm vi toàn hệ thống.
-- Kiểm tra quyền trước khi xem hồ sơ hoặc file.
-- Giới hạn chức năng export và download.
-- Đặt thời hạn lưu giữ cho file export và báo cáo.
+- Display only fields necessary for the task.
+- Mask or redact credentials and sensitive data.
+- Restrict system-wide searches.
+- Verify permissions before viewing profiles or files.
+- Constrain export and download functions.
+- Set retention limits for export files and reports.
 
-### 11.2. Quản lý thao tác hàng loạt
+### 11.2. Managing bulk operations
 
-Các chức năng bulk update, import, export, khóa tài khoản hoặc xóa dữ liệu có thể gây tác động trên diện rộng.
+Bulk update, import, export, account lock, or data deletion functions can cause widespread impact.
 
-Nên có xác nhận, xem trước phạm vi thay đổi, giới hạn số lượng, khả năng rollback phù hợp và log chi tiết. Với hành động không thể hoàn tác, cần quy trình phê duyệt riêng.
+Include confirmation, scope preview, count limits, appropriate rollback capability, and detailed logging. Irreversible actions require a dedicated approval workflow.
 
-### 11.3. Upload và xử lý tệp
+### 11.3. File upload and handling
 
-Nếu admin page cho phép tải tệp lên, cần xác thực loại tệp, giới hạn kích thước, kiểm tra nội dung, lưu trữ ở vị trí phù hợp và ngăn thực thi ngoài ý muốn. Quyền tải lên và quyền xem hoặc tải xuống tệp cần được kiểm tra riêng.
+If an admin page permits file uploads, validate file types, limit sizes, inspect content, store in an appropriate location, and prevent unintended execution. Upload permissions and file view/download permissions must be checked separately.
 
-### 11.4. Bí mật và credential
+### 11.4. Secrets and credentials
 
-Không hiển thị lại secret đầy đủ sau khi tạo nếu không cần thiết. Ưu tiên secret manager, quyền tối thiểu, thời hạn và khả năng xoay vòng. Log không được ghi token, mật khẩu hoặc nội dung nhạy cảm.
+Do not re-display full secrets after creation unless necessary. Prefer a secret manager, least privilege, expiration, and rotation capabilities. Logs must never record tokens, passwords, or sensitive content.
 
-## 12. Ghi log, giám sát và cảnh báo
+## 12. Logging, monitoring, and alerting
 
-Admin page cần có audit trail đủ để trả lời ai đã làm gì, trên tài sản nào, khi nào và kết quả ra sao.
+Admin pages require an audit trail sufficient to answer who did what, on which asset, when, and with what outcome.
 
-### 12.1. Sự kiện cần ghi nhận
+### 12.1. Events to record
 
-- Đăng nhập thành công và thất bại.
-- MFA được thêm, xóa hoặc thay đổi.
-- Tạo, sửa, khóa và xóa tài khoản.
-- Cấp, thu hồi hoặc thay đổi vai trò.
-- Tạo, sử dụng và thu hồi API key hoặc token.
-- Thay đổi cấu hình, tích hợp và chính sách.
-- Xem hoặc xuất dữ liệu nhạy cảm.
-- Thao tác hàng loạt và hành động khẩn cấp.
-- Thay đổi hostname, network rule hoặc cấu hình truy cập quản trị.
+- Successful and failed logins.
+- MFA additions, removals, or modifications.
+- Account creation, modification, locking, and deletion.
+- Role grants, revocations, or changes.
+- API key or token creation, usage, and revocation.
+- Configuration, integration, and policy changes.
+- Viewing or exporting sensitive data.
+- Bulk actions and emergency operations.
+- Changes to hostnames, network rules, or administrative access configurations.
 
-### 12.2. Chất lượng audit log
+### 12.2. Audit log quality
 
-Log nên có actor ID, vai trò, session hoặc request ID, đối tượng, hành động, thời điểm, nguồn truy cập và kết quả. Đồng bộ thời gian và bảo vệ log khỏi sửa đổi trái phép.
+Logs should capture actor ID, role, session or request ID, target object, action, timestamp, access source, and outcome. Synchronize clocks and protect logs against unauthorized modification.
 
-Không ghi secret hoặc dữ liệu nhạy cảm đầy đủ vào log. Chỉ lưu những thông tin cần thiết để điều tra và đáp ứng chính sách lưu giữ.
+Do not write full secrets or sensitive data into logs. Retain only the information needed for investigation and compliance with retention policies.
 
-### 12.3. Cảnh báo có giá trị
+### 12.3. Actionable alerts
 
-Một số hành vi cần xem xét cảnh báo:
+Behaviors to consider alerting on:
 
-- Đăng nhập quản trị từ vị trí hoặc thiết bị bất thường.
-- Nhiều lần xác thực thất bại hoặc dấu hiệu credential stuffing.
-- Tạo tài khoản quản trị mới.
-- Thay đổi MFA hoặc quy trình khôi phục.
-- Xuất dữ liệu lớn bất thường.
-- Tạo API key hoặc tích hợp mới có quyền rộng.
-- Tắt log, thay đổi policy hoặc xóa audit trail.
-- Sử dụng tài khoản khẩn cấp ngoài quy trình.
+- Admin logins from unusual locations or devices.
+- Multiple failed authentication attempts or signs of credential stuffing.
+- Creation of a new admin account.
+- Changes to MFA or recovery flows.
+- Unusually large data exports.
+- Creation of new API keys or integrations with broad privileges.
+- Disabling logging, altering policies, or deleting audit trails.
+- Out-of-process use of break-glass accounts.
 
-Cảnh báo cần có người tiếp nhận, mức độ ưu tiên và quy trình điều tra. Tránh tạo quá nhiều cảnh báo không có owner.
+Alerts must have an assigned responder, priority level, and investigation runbook. Avoid generating excessive alerts with no owner.
 
-## 13. Các đường tấn công cần xem xét
+## 13. Attack paths to consider
 
-Khi threat model admin page, hãy xem xét chuỗi điểm vào, danh tính, quyền và hệ thống phía sau.
+When threat modeling an admin page, trace chains of entry points, identities, permissions, and downstream systems.
 
 ~~~mermaid
 flowchart TD
-    A[Internet hoặc mạng nội bộ] --> B[Gateway / WAF]
+    A[Internet or internal network] --> B[Gateway / WAF]
     B --> C[Admin page]
     C --> D[Identity provider]
     C --> E[Admin API]
-    E --> F[Role và policy engine]
+    E --> F[Role and policy engine]
     E --> G[Application database]
     E --> H[Cloud / SaaS integration]
     F --> I[Privileged action]
@@ -400,208 +400,207 @@ flowchart TD
     E --> J
 ~~~
 
-Sơ đồ là mô hình khái niệm. Kiến trúc thực tế cần được xác minh từ tài liệu và cấu hình của hệ thống.
+This diagram is a conceptual model. Actual architecture must be verified from system documentation and configurations.
 
-Các câu hỏi threat modeling:
+Threat modeling questions:
 
-1. Ai có thể tiếp cận trang quản trị và qua đường mạng nào?
-2. Có luồng đăng nhập hoặc khôi phục nào yếu hơn luồng chính không?
-3. Backend có kiểm tra quyền trên mọi endpoint và đối tượng không?
-4. Một tài khoản hỗ trợ bị chiếm có thể truy cập dữ liệu hoặc quyền nào?
-5. Admin API có thể gọi tới dịch vụ và tenant nào?
-6. Có thể xuất dữ liệu lớn hoặc tạo credential mới không?
-7. Log có ghi nhận đầy đủ hành động nhạy cảm không?
-8. Có cách thu hồi phiên, token và quyền nhanh chóng không?
+1. Who can reach the admin page and via which network paths?
+2. Are there login or recovery flows weaker than the primary flow?
+3. Does the backend enforce permissions across every endpoint and object?
+4. What data or privileges could a compromised support account access?
+5. Which services and tenants can admin APIs invoke?
+6. Can large datasets be exported or new credentials created?
+7. Do logs adequately capture sensitive actions?
+8. Can sessions, tokens, and privileges be revoked rapidly?
 
-### 13.1. Tình huống cần mô phỏng
+### 13.1. Scenarios to simulate
 
-- Tài khoản quản trị bị lộ thông tin xác thực.
-- Tài khoản hỗ trợ có quyền vượt quá nhiệm vụ.
-- Phiên đăng nhập còn hiệu lực sau khi thu hồi quyền.
-- Admin API thiếu kiểm tra quyền trên đối tượng.
-- Tích hợp OAuth được cấp quyền rộng hơn nhu cầu.
-- Chức năng export làm lộ dữ liệu ngoài phạm vi.
-- Một thay đổi cấu hình làm giao diện quản trị mở ra Internet.
-- Audit log bị tắt hoặc không gửi về hệ thống tập trung.
+- Exposed credentials of an administrative account.
+- Support account holding privileges beyond job duties.
+- Login session remaining valid after permission revocation.
+- Admin API missing object-level permission checks.
+- OAuth integration granted broader permissions than needed.
+- Export function leaking out-of-scope data.
+- Configuration change exposing an admin interface to the Internet.
+- Audit logging disabled or failing to ship to central collection.
 
-Chỉ mô phỏng bằng tài khoản, dữ liệu và môi trường kiểm thử được phê duyệt. Không thử trên tài khoản thật hoặc thực hiện thao tác phá hủy dữ liệu.
+Simulate only with approved accounts, data, and test environments. Do not test against real accounts or perform destructive data actions.
 
-## 14. Gia cố admin page
+## 14. Hardening admin pages
 
-Một chương trình gia cố nên kết hợp kiểm soát danh tính, ứng dụng, mạng, dữ liệu và vận hành.
+A hardening program should combine identity, application, network, data, and operational controls.
 
-### 14.1. Kiểm soát danh tính
+### 14.1. Identity controls
 
-- Bắt buộc MFA phù hợp cho tài khoản quản trị.
-- Ưu tiên xác thực chống phishing cho quyền đặc biệt.
-- Dùng tài khoản quản trị riêng.
-- Áp dụng least privilege và rà soát quyền định kỳ.
-- Quản lý tài khoản khẩn cấp có kiểm soát.
-- Thu hồi phiên và token khi cần.
+- Enforce appropriate MFA for administrative accounts.
+- Prefer phishing-resistant authentication for elevated privileges.
+- Use dedicated administrative accounts.
+- Apply least privilege and conduct periodic access reviews.
+- Manage break-glass accounts under strict oversight.
+- Revoke sessions and tokens when needed.
 
-### 14.2. Kiểm soát ứng dụng
+### 14.2. Application controls
 
-- Kiểm tra phân quyền ở backend trên từng request.
-- Bảo vệ session, CSRF và các thao tác thay đổi trạng thái.
-- Xác thực đầu vào và kiểm soát output.
-- Giới hạn chức năng export, upload và bulk action.
-- Cập nhật framework, thư viện và plugin.
-- Tắt debug, endpoint thử nghiệm và chức năng không cần thiết.
-- Kiểm thử bảo mật trước khi phát hành thay đổi quan trọng.
+- Enforce backend authorization on every request.
+- Protect sessions, CSRF, and state-changing operations.
+- Validate inputs and control outputs.
+- Limit export, upload, and bulk actions.
+- Keep frameworks, libraries, and plugins patched.
+- Disable debug modes, test endpoints, and unnecessary features.
+- Perform security testing before releasing major changes.
 
-### 14.3. Kiểm soát mạng
+### 14.3. Network controls
 
-- Giới hạn nguồn truy cập khi phù hợp.
-- Dùng VPN, private network hoặc ZTNA theo kiến trúc.
-- Tách vùng quản trị và vùng người dùng.
-- Giới hạn kết nối backend theo nhu cầu.
-- Rà soát firewall, security group và gateway rule.
-- Theo dõi thay đổi exposure và cấu hình DNS.
+- Restrict access sources where appropriate.
+- Use VPN, private networks, or ZTNA according to architecture.
+- Segregate the admin plane from the user plane.
+- Restrict backend connectivity based on need.
+- Review firewalls, security groups, and gateway rules.
+- Monitor exposure changes and DNS configurations.
 
-### 14.4. Kiểm soát dữ liệu và secret
+### 14.4. Data and secret controls
 
-- Phân loại dữ liệu quản trị có thể xem.
-- Che thông tin nhạy cảm.
-- Lưu secret trong hệ thống quản lý chuyên dụng.
-- Giới hạn và theo dõi export.
-- Mã hóa dữ liệu theo yêu cầu.
-- Kiểm soát lưu giữ và xóa file tạm.
+- Classify data visible to administrators.
+- Mask sensitive information.
+- Store secrets in dedicated secret management systems.
+- Restrict and monitor exports.
+- Encrypt data per requirements.
+- Control retention and deletion of temporary files.
 
-### 14.5. Kiểm soát vận hành
+### 14.5. Operational controls
 
-- Gửi audit log về hệ thống tập trung.
-- Thiết lập cảnh báo và đầu mối xử lý.
-- Có quy trình phê duyệt thao tác đặc quyền.
-- Rà soát định kỳ tài khoản và hostname.
-- Kiểm thử khôi phục và thu hồi quyền.
-- Quản lý thay đổi và ngoại lệ có thời hạn.
+- Ship audit logs to a centralized system.
+- Establish alerts and response contacts.
+- Maintain approval workflows for privileged operations.
+- Periodically review accounts and hostnames.
+- Test recovery and privilege revocation procedures.
+- Manage changes and time-bound exceptions.
 
-## 15. Quản lý vòng đời admin page
+## 15. Admin page lifecycle management
 
-Admin page cần được quản lý từ lúc thiết kế tới khi ngừng sử dụng.
+Admin pages must be managed from design through retirement.
 
-### 15.1. Trước khi triển khai
+### 15.1. Before deployment
 
-- Xác định nhu cầu và người dùng quản trị.
-- Ghi owner, hostname, môi trường và dữ liệu.
-- Thiết kế vai trò, quyền và MFA.
-- Xác định ranh giới mạng và kết nối backend.
-- Định nghĩa log, cảnh báo và quy trình hỗ trợ.
-- Kiểm tra bảo mật trong môi trường được phê duyệt.
+- Define the business need and administrative users.
+- Document owner, hostname, environment, and data.
+- Design roles, permissions, and MFA.
+- Define network boundaries and backend connections.
+- Define logs, alerts, and support procedures.
+- Perform security checks in an approved environment.
 
-### 15.2. Trong vận hành
+### 15.2. During operations
 
-- Rà soát tài khoản và quyền theo lịch.
-- Theo dõi hostname, endpoint và exposure.
-- Vá lỗi ứng dụng, plugin và thư viện.
-- Giám sát đăng nhập và thao tác nhạy cảm.
-- Kiểm tra tài khoản nhà thầu và quyền tạm thời.
-- Đánh giá lại khi thêm chức năng hoặc tích hợp.
+- Review accounts and permissions on a schedule.
+- Monitor hostnames, endpoints, and exposure.
+- Patch application, plugin, and library vulnerabilities.
+- Monitor logins and sensitive actions.
+- Review contractor accounts and temporary privileges.
+- Re-assess when adding new features or integrations.
 
-### 15.3. Khi kết thúc
+### 15.3. At decommissioning
 
-- Xác nhận không còn quy trình phụ thuộc.
-- Thu hồi hostname, endpoint và DNS record.
-- Thu hồi tài khoản, token và chứng thư.
-- Xử lý dữ liệu và file export theo chính sách.
-- Gỡ firewall rule và quyền truy cập.
-- Cập nhật inventory và lưu bằng chứng thu hồi.
+- Confirm no dependent workflows remain.
+- Decommission hostnames, endpoints, and DNS records.
+- Revoke accounts, tokens, and certificates.
+- Dispose of data and export files per policy.
+- Remove firewall rules and access permissions.
+- Update the inventory and archive decommissioning evidence.
 
-Không nên để trang quản trị cũ tồn tại chỉ vì URL không được liên kết từ giao diện chính. Cần kiểm kê và xác minh trạng thái thực tế.
+Do not leave legacy admin pages running simply because their URLs are unlinked from the main UI. Inventory and verify actual state.
 
-## 16. Xử lý khi phát hiện admin page không rõ owner
+## 16. Handling an admin page with an unknown owner
 
-Khi phát hiện một giao diện quản trị mới hoặc chưa được ghi nhận:
+When discovering a new or unrecorded administrative interface:
 
-1. Ghi hostname, URL, nguồn phát hiện và thời điểm.
-2. Đánh dấu trạng thái unknown nếu chưa xác minh owner hoặc phạm vi.
-3. Đối chiếu DNS, cloud inventory, CMDB, repository và hồ sơ nhà cung cấp.
-4. Không thử đăng nhập hoặc thực hiện thao tác quản trị nếu chưa được phép.
-5. Thông báo người điều phối và owner có khả năng liên quan.
-6. Xác minh môi trường, dữ liệu, danh tính và các dịch vụ phụ thuộc.
-7. Đánh giá exposure và criticality dựa trên bằng chứng được phép.
-8. Quyết định đăng ký, gia cố, thu hồi hoặc chuyển sang quy trình xử lý sự cố.
-9. Kiểm tra lại sau khi khắc phục và cập nhật inventory.
+1. Record the hostname, URL, discovery source, and timestamp.
+2. Mark status as unknown if owner or scope has not been verified.
+3. Cross-reference DNS, cloud inventory, CMDB, repositories, and vendor records.
+4. Do not attempt to log in or perform administrative actions without authorization.
+5. Notify the coordinator and likely owners.
+6. Verify environment, data, identities, and dependent services.
+7. Assess exposure and criticality based on permitted evidence.
+8. Decide whether to register, harden, retire, or escalate to incident response.
+9. Re-verify after remediation and update the inventory.
 
-Nếu trang quản trị đang công khai ngoài dự kiến hoặc có dấu hiệu bị truy cập trái phép, báo ngay theo quy trình ứng phó sự cố. Không tự ý tắt dịch vụ hoặc thay đổi cấu hình khi chưa có thẩm quyền và đánh giá tác động.
+If an administrative page is unexpectedly public or shows signs of unauthorized access, report immediately via the incident response process. Do not unilaterally shut down services or alter configurations without authority and impact assessment.
 
-## 17. Ví dụ thực tế: trang quản trị CMS bị phơi lộ ngoài dự kiến
+## 17. Practical example: CMS admin page exposed unexpectedly
 
-Một nhóm vận hành sử dụng CMS để cập nhật nội dung website. Trang quản trị được triển khai trên hostname riêng, nhưng sau một lần thay đổi CDN, policy giới hạn nguồn truy cập không còn được áp dụng. Trang đăng nhập hiện có thể truy cập từ Internet.
+An operations team uses a CMS to update website content. The admin page is deployed on a separate hostname, but after a CDN change, the source-restriction policy is no longer enforced. The login page is now reachable from the Internet.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. **Phát hiện:** inventory và kiểm tra cấu hình được phép cho thấy hostname quản trị có thể truy cập công khai.
-2. **Xác minh:** đối chiếu hostname với CMDB, CDN configuration và owner của CMS.
-3. **Đánh giá:** xác định loại tài khoản, MFA, quyền publish, dữ liệu quản trị và các tích hợp.
-4. **Giảm exposure:** owner khôi phục policy truy cập quản trị theo kiến trúc đã phê duyệt.
-5. **Rà soát danh tính:** kiểm tra tài khoản quản trị, phiên đang hoạt động và quyền nhà thầu.
-6. **Kiểm tra log:** rà soát đăng nhập, thay đổi nội dung, tài khoản và cấu hình trong khoảng thời gian phơi lộ.
-7. **Xác minh khắc phục:** kiểm tra lại từ nguồn mạng phù hợp để xác nhận policy có hiệu lực.
-8. **Ngăn tái diễn:** thêm kiểm tra policy quản trị vào quy trình thay đổi CDN và cảnh báo khi exposure thay đổi.
+1. **Detection:** inventory and authorized configuration checks reveal the admin hostname is publicly reachable.
+2. **Verification:** cross-check the hostname against the CMDB, CDN configuration, and CMS owner.
+3. **Assessment:** determine account types, MFA, publishing rights, managed data, and integrations.
+4. **Exposure reduction:** the owner restores the administrative access policy per approved architecture.
+5. **Identity review:** inspect admin accounts, active sessions, and contractor permissions.
+6. **Log review:** review logins, content changes, accounts, and configurations during the exposure window.
+7. **Remediation verification:** test again from appropriate network sources to confirm the policy is effective.
+8. **Recurrence prevention:** add admin policy checks to CDN change procedures and alert on exposure changes.
 
-Ví dụ này cho thấy một trang quản trị có thể thay đổi mức độ phơi lộ khi hạ tầng phía trước thay đổi, dù mã nguồn ứng dụng không đổi.
+This example demonstrates that an admin page can change exposure when upstream infrastructure changes, even when application source code remains unchanged.
 
-## 18. Checklist rà soát admin page
+## 18. Admin page review checklist
 
-- [ ] Admin page và admin API đã được kiểm kê đầy đủ.
-- [ ] Hostname, môi trường, owner và trạng thái phạm vi đã được xác nhận.
-- [ ] Chức năng và loại dữ liệu quản trị đã được mô tả.
-- [ ] Luồng truy cập mạng và các dịch vụ phụ thuộc đã được lập bản đồ.
-- [ ] MFA được áp dụng cho tài khoản quản trị theo yêu cầu.
-- [ ] Tài khoản đặc quyền được tách và quản lý riêng.
-- [ ] Quyền được cấp theo nhiệm vụ và nguyên tắc tối thiểu.
-- [ ] Backend kiểm tra quyền trên mọi endpoint và đối tượng.
-- [ ] Session, cookie, CSRF và đăng xuất được bảo vệ.
-- [ ] Thao tác nhạy cảm có xác thực lại hoặc phê duyệt phù hợp.
-- [ ] Export, upload và bulk action được giới hạn.
-- [ ] Secret và token không bị hiển thị hoặc ghi vào log.
-- [ ] TLS và header bảo mật được cấu hình phù hợp.
-- [ ] Ranh giới mạng và policy gateway được kiểm tra.
-- [ ] Audit log ghi nhận đầy đủ thao tác quản trị.
-- [ ] Cảnh báo có owner và quy trình xử lý.
-- [ ] Tài khoản cũ, nhà thầu và quyền tạm thời được rà soát.
-- [ ] Có quy trình thu hồi admin page và tài nguyên liên quan.
-- [ ] Thay đổi exposure được theo dõi và xác minh.
+- [ ] Admin pages and admin APIs are fully inventoried.
+- [ ] Hostname, environment, owner, and scope status are confirmed.
+- [ ] Administrative functions and data types are described.
+- [ ] Network access flows and dependent services are mapped.
+- [ ] MFA is enforced on administrative accounts as required.
+- [ ] Privileged accounts are separated and managed distinctly.
+- [ ] Permissions are granted per job duties and least-privilege principles.
+- [ ] The backend verifies permissions across every endpoint and object.
+- [ ] Sessions, cookies, CSRF, and logout are protected.
+- [ ] Sensitive operations have re-authentication or appropriate approvals.
+- [ ] Exports, uploads, and bulk actions are constrained.
+- [ ] Secrets and tokens are neither displayed nor written to logs.
+- [ ] TLS and security headers are configured appropriately.
+- [ ] Network boundaries and gateway policies are verified.
+- [ ] Audit logs capture administrative actions completely.
+- [ ] Alerts have owners and handling runbooks.
+- [ ] Legacy accounts, contractors, and temporary privileges are reviewed.
+- [ ] Processes exist to decommission admin pages and related resources.
+- [ ] Exposure changes are monitored and verified.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-**Chỉ đổi URL quản trị thành đường dẫn khó đoán:** điều này không thay thế xác thực, phân quyền hoặc giới hạn truy cập.
+**Merely changing the admin URL to an unguessable path:** this does not replace authentication, authorization, or access restrictions.
 
-**Chỉ bảo vệ giao diện mà bỏ qua admin API:** backend vẫn có thể bị gọi trực tiếp. Mọi endpoint phải kiểm tra quyền.
+**Protecting only the UI while ignoring admin APIs:** the backend can still be invoked directly. Every endpoint must enforce permissions.
 
-**Cho mọi nhân viên IT quyền admin toàn hệ thống:** quyền cần theo nhiệm vụ và phạm vi trách nhiệm.
+**Granting all IT staff global admin rights:** permissions must match duties and scope of responsibility.
 
-**Chỉ bật MFA cho luồng đăng nhập chính:** cần xem cả khôi phục tài khoản, API, SSO và đường hỗ trợ.
+**Enabling MFA only on the primary login flow:** account recovery, APIs, SSO, and support paths must also be reviewed.
 
-**Tin rằng VPN hoặc WAF đủ bảo vệ:** ứng dụng vẫn cần kiểm tra danh tính, quyền và dữ liệu ở backend.
+**Believing VPN or WAF alone suffices:** the application still needs backend identity, permission, and data checks.
 
-**Không ghi audit log:** thiếu log khiến việc xác định ai đã thay đổi cấu hình hoặc xuất dữ liệu trở nên khó khăn.
+**Not recording audit logs:** lack of logs makes it difficult to determine who modified configurations or exported data.
 
-**Để tài khoản nhà thầu tồn tại vô thời hạn:** quyền tạm thời cần owner, thời hạn và cơ chế thu hồi.
+**Leaving contractor accounts active indefinitely:** temporary privileges require owners, expirations, and revocation mechanisms.
 
-**Bỏ qua staging và demo:** các môi trường này có thể chứa dữ liệu thật, credential hoặc kết nối production.
+**Ignoring staging and demo:** these environments may contain real data, credentials, or production connections.
 
-**Không kiểm tra sau thay đổi hạ tầng:** CDN, reverse proxy hoặc firewall có thể làm thay đổi exposure dù ứng dụng không thay đổi.
+**Failing to re-check after infrastructure changes:** CDNs, reverse proxies, or firewalls can alter exposure even when the application does not change.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Admin page là điểm vào có quyền cao trong web attack surface. Quản lý hiệu quả cần kiểm kê cả giao diện và API quản trị, xác định owner, dữ liệu, môi trường, đường truy cập và các phụ thuộc phía sau.
+Admin pages are high-privilege entry points in the web attack surface. Effective management requires inventorying both administrative UIs and APIs, identifying owners, data, environments, access paths, and backend dependencies.
 
-Các biện pháp trọng tâm gồm xác thực mạnh, MFA, phân quyền ở backend, quản lý phiên, giới hạn mạng, bảo vệ dữ liệu, audit log và rà soát vòng đời. Mọi discovery và kiểm thử cần nằm trong phạm vi được phép. Khi kiến trúc hoặc exposure thay đổi, inventory và kiểm soát phải được cập nhật để giữ cho giao diện quản trị luôn có người chịu trách nhiệm.
+Core measures include strong authentication, MFA, backend authorization, session management, network restrictions, data protection, audit logging, and lifecycle reviews. All discovery and testing must remain within authorized scope. Whenever architecture or exposure changes, inventories and controls must be updated so administrative interfaces always remain accountable.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Admin page:** giao diện web dành cho người có quyền quản trị.
-- **Admin API:** endpoint thực hiện chức năng quản trị ở backend.
-- **Back-office:** ứng dụng hỗ trợ quy trình vận hành và nghiệp vụ nội bộ.
-- **MFA:** xác thực đa yếu tố.
-- **RBAC:** kiểm soát truy cập dựa trên vai trò.
-- **ABAC:** kiểm soát truy cập dựa trên thuộc tính và ngữ cảnh.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết cho nhiệm vụ.
-- **CSRF:** giả mạo yêu cầu từ một phiên người dùng đã xác thực.
-- **ZTNA:** truy cập mạng theo mô hình zero trust, dựa trên danh tính và ngữ cảnh.
-- **Audit trail:** chuỗi ghi nhận người thực hiện, hành động, thời điểm và kết quả.
-- **Break-glass account:** tài khoản khẩn cấp được quản lý và giám sát đặc biệt.
-- **Exposure:** mức độ và cách thức một tài sản có thể được tiếp cận.
-
+- **Admin page:** a web interface intended for users with administrative privileges.
+- **Admin API:** an endpoint executing administrative functions in the backend.
+- **Back-office:** an application supporting internal operational and business workflows.
+- **MFA:** multi-factor authentication.
+- **RBAC:** role-based access control.
+- **ABAC:** attribute- and context-based access control.
+- **Least privilege:** granting only the minimum permissions necessary for a task.
+- **CSRF:** forging requests from an authenticated user's session.
+- **ZTNA:** zero trust network access, based on identity and context.
+- **Audit trail:** a sequential record of actor, action, timestamp, and outcome.
+- **Break-glass account:** an emergency account subject to special management and monitoring.
+- **Exposure:** the extent and manner in which an asset can be reached.

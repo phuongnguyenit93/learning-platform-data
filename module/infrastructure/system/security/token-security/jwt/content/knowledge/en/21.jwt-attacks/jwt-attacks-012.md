@@ -1,108 +1,108 @@
-# Payload quá lớn, lồng sâu và làm cạn tài nguyên xác minh
+# Oversized Payloads, Deep Nesting, and Verification Resource Exhaustion
 
-## 1. JWT có thể trở thành đầu vào gây cạn tài nguyên
+## 1. JWTs Can Become Inputs That Exhaust Resources
 
-JWT thường được gửi trong mỗi request để resource server xác minh danh tính và quyền. Quá trình xử lý token có thể bao gồm đọc header, giải mã Base64url, parse JSON, tra cứu khóa, xác minh chữ ký hoặc giải mã JWE, giải nén nội dung và kiểm tra claims.
+JWTs are typically sent on every request for resource servers to verify identity and permissions. Token processing can include reading headers, Base64url decoding, JSON parsing, key lookup, signature verification or JWE decryption, decompression, and claim validation.
 
-Mỗi bước đều tiêu thụ CPU, bộ nhớ, I/O hoặc tài nguyên dùng chung. Nếu hệ thống không đặt giới hạn, attacker có thể gửi token được thiết kế để khiến server:
+Every step consumes CPU, memory, I/O, or shared resources. Without limits, an attacker can craft tokens designed to force the server to:
 
-- Cấp phát buffer rất lớn khi giải mã Base64url.
-- Parse payload JSON chứa hàng triệu phần tử hoặc cấu trúc lồng rất sâu.
-- Thực hiện nhiều thao tác xác minh chữ ký hoặc thử nhiều khóa.
-- Tải JWKS liên tục bằng cách gửi kid ngẫu nhiên.
-- Xử lý JWE có nhiều recipient hoặc JWS JSON Serialization có nhiều signature.
-- Giải nén payload có tỷ lệ nén bất thường và kích thước sau giải nén rất lớn.
-- Đệ quy xử lý nhiều lớp nested JWT.
-- Ghi log hoặc tạo trace chứa token rất lớn, làm tăng dung lượng lưu trữ và chi phí xử lý.
+- Allocate huge buffers during Base64url decoding.
+- Parse JSON payloads with millions of elements or extreme nesting depth.
+- Perform many signature verifications or try numerous keys.
+- Continuously fetch JWKS by sending random `kid` values.
+- Process JWEs with many recipients or JWS JSON Serializations with many signatures.
+- Decompress payloads with extreme compression ratios and huge uncompressed sizes.
+- Recursively unwrap many layers of nested JWTs.
+- Log or trace oversized tokens, inflating storage and processing overhead.
 
-Đây là nhóm rủi ro **resource exhaustion / denial of service (DoS)**. Token không nhất thiết phải có chữ ký hợp lệ mới gây tốn tài nguyên: việc kiểm tra kích thước, phân đoạn, Base64url và JSON đã có thể tiêu thụ tài nguyên trước khi server xác minh được chữ ký.
+This is the **resource exhaustion / denial of service (DoS)** risk class. A token does not even need a valid signature to consume resources: size checks, segmentation, Base64url decoding, and JSON parsing can burn resources before the server ever verifies a signature.
 
-Bài học này thuộc chương **Tấn công JWT** của học phần **Security - JSON Web Token (JWT)** (SECURITY_TOKEN_SECURITY_JWT). Nội dung tập trung vào giới hạn tài nguyên và xử lý token an toàn theo chuẩn JWT/JOSE nói chung, không phụ thuộc Java hoặc Spring Security.
+This lesson belongs to the **JWT Attacks** chapter of the **Security - JSON Web Token (JWT)** module (`SECURITY_TOKEN_SECURITY_JWT`). It focuses on resource limits and safe token handling under general JWT/JOSE standards, independent of Java or Spring Security.
 
-## 2. Những giai đoạn xử lý có thể bị khai thác
+## 2. Processing Stages That Can Be Exploited
 
-Một luồng xác minh token thường có các giai đoạn sau:
+A token verification flow typically includes the following stages:
 
 ```mermaid
 flowchart TD
-    A[HTTP request nhận token] --> B[Kiểm tra kích thước và cấu trúc]
-    B --> C[Base64url decode và parse header]
-    C --> D[Chọn khóa từ trust store]
-    D --> E[Verify JWS hoặc decrypt JWE]
-    E --> F[Giải nén nếu profile cho phép]
-    F --> G[Parse payload và validate claims]
+    A[HTTP request receives token] --> B[Check size and structure]
+    B --> C[Base64url decode and parse header]
+    C --> D[Select key from trust store]
+    D --> E[Verify JWS or decrypt JWE]
+    E --> F[Decompress if profile allows]
+    F --> G[Parse payload and validate claims]
     G --> H[Authorization]
-    B -->|Vượt giới hạn| X[Từ chối sớm]
-    C -->|Sai định dạng hoặc quá sâu| X
-    D -->|Key lookup bất thường| X
-    E -->|Sai chữ ký hoặc tag| X
-    F -->|Vượt ngân sách giải nén| X
-    G -->|Claims vượt giới hạn| X
+    B -->|Exceeds limit| X[Reject early]
+    C -->|Malformed or too deep| X
+    D -->|Anomalous key lookup| X
+    E -->|Invalid signature or tag| X
+    F -->|Exceeds decompression budget| X
+    G -->|Claims exceed limits| X
 ```
 
-Các giới hạn cấu trúc phải được áp dụng trước những bước có thể tạo ra chi phí lớn. Sau khi token vượt qua xác minh mật mã, ứng dụng mới được tin claims và sử dụng chúng cho authorization.
+Structural bounds must apply before expensive steps. Only after the token passes cryptographic verification may the application trust claims and use them for authorization.
 
-Cần phân biệt hai việc:
+Distinguish two phases:
 
-- **Kiểm tra giới hạn đầu vào trước xác minh:** chỉ kiểm tra số byte, số phần, độ dài segment, độ sâu cấu trúc và các giới hạn parser. Những kiểm tra này không làm token trở nên đáng tin.
-- **Kiểm tra nội dung sau xác minh:** dùng claims đã được xác thực để kiểm tra issuer, audience, tenant, thời hạn, scope và quyền.
+- **Pre-verification input bounds:** check byte counts, segment counts, segment lengths, structural depth, and parser bounds only. Passing these checks does not make the token trustworthy.
+- **Post-verification content checks:** use authenticated claims to check issuer, audience, tenant, expiration, scopes, and permissions.
 
-Không lấy claim chưa xác minh làm căn cứ tăng quota, bỏ qua rate limit hoặc cấp thêm tài nguyên cho request.
+Never use unverified claims to raise quotas, bypass rate limits, or grant extra resources to a request.
 
-## 3. Payload quá lớn
+## 3. Oversized Payloads
 
-### 3.1. Vì sao token lớn gây tốn tài nguyên?
+### 3.1. Why Do Large Tokens Burn Resources?
 
-JWT Compact dùng Base64url để biểu diễn các phần. Với JWS, payload thường được Base64url-encode; với JWE, ciphertext cũng được biểu diễn theo cách tương tự. Kích thước token truyền trên mạng lớn hơn dữ liệu nhị phân ban đầu, sau đó server có thể tạo thêm nhiều bản sao trong quá trình decode và parse.
+Compact JWTs use Base64url encoding for segments. In JWS, the payload is Base64url-encoded; in JWE, ciphertext is encoded similarly. Wire sizes exceed original binary data, and the server may allocate multiple copies during decoding and parsing.
 
-Một token lớn có thể gây chi phí ở nhiều nơi:
+An oversized token imposes cost across multiple layers:
 
-- Reverse proxy và web server phải nhận, lưu buffer và chuyển tiếp header.
-- Middleware phải tách token thành các segment.
-- Base64url decoder cấp phát bộ nhớ cho dữ liệu nhị phân.
-- JSON parser tạo string, map, list và object.
-- Thư viện mật mã cấp phát buffer cho input và output.
-- Log, tracing và exception handler có thể sao chép token thêm lần nữa.
+- Reverse proxies and web servers receive, buffer, and forward headers.
+- Middleware splits the token into segments.
+- Base64url decoders allocate memory for binary buffers.
+- JSON parsers allocate strings, maps, lists, and objects.
+- Cryptographic libraries allocate input and output buffers.
+- Logs, tracing, and exception handlers may copy the token again.
 
-Không nên chỉ đặt giới hạn ở tầng JSON parser. Khi parser bắt đầu chạy, server có thể đã nhận và buffer một lượng dữ liệu lớn.
+Do not place limits solely at the JSON parser layer. By the time the parser runs, the server may already have buffered huge inputs.
 
-### 3.2. Giới hạn kích thước ở nhiều tầng
+### 3.2. Size Limits Across Multiple Layers
 
-Nên xác định giới hạn tổng thể và giới hạn riêng cho từng phần:
+Define both overall and per-segment limits:
 
-| Vị trí | Giới hạn cần cân nhắc | Mục tiêu |
+| Location | Limit to consider | Goal |
 | --- | --- | --- |
-| HTTP request | Tổng header, cookie và body | Chặn request quá lớn từ sớm |
-| Authorization header/cookie | Độ dài token tối đa | Tránh token phình to trong mỗi request |
-| JWT Compact | Tổng byte và số segment | Từ chối cấu trúc bất thường |
-| Từng segment | Protected header, payload/ciphertext, signature/tag, encrypted key | Ngăn một phần riêng lẻ chiếm quá nhiều bộ nhớ |
-| JSON parser | Độ sâu, số member, số phần tử, độ dài string/number | Giới hạn cấu trúc phức tạp |
-| Claims | Số lượng và kích thước claim, role, group, scope | Tránh token mang quá nhiều dữ liệu |
-| JWE JSON Serialization | Số recipient và kích thước header từng recipient | Giới hạn công việc quản lý khóa |
+| HTTP request | Total headers, cookies, and body | Block oversized requests early |
+| `Authorization` header/cookie | Maximum token length | Prevent bloated tokens on every request |
+| Compact JWT | Total bytes and segment count | Reject malformed structures |
+| Individual segments | Protected header, payload/ciphertext, signature/tag, encrypted key | Prevent any single segment from hogging memory |
+| JSON parser | Depth, member count, array count, string/number length | Cap structural complexity |
+| Claims | Count and size of claims, roles, groups, scopes | Avoid bloated token payloads |
+| JWE JSON Serialization | Recipient count and per-recipient header size | Cap key-management work |
 
-Các con số cụ thể phải dựa trên profile, hạ tầng và nhu cầu thực tế. Không có một giới hạn byte phù hợp cho mọi JWT. Hãy đặt ngưỡng đủ cho token hợp lệ lớn nhất của hệ thống, có biên an toàn và được kiểm thử trên toàn đường đi qua proxy, gateway và service.
+Exact numbers depend on profiles, infrastructure, and real-world needs. No single byte cap fits all JWTs. Set thresholds accommodating your largest legitimate token with safety margin, and test across the full path through proxies, gateways, and services.
 
-Ví dụ, nếu access token chỉ cần iss, sub, aud, thời hạn, tenant, scope và một số metadata nhỏ, một payload chứa hàng nghìn group hoặc toàn bộ hồ sơ người dùng là dấu hiệu thiết kế cần xem lại.
+For instance, if an access token needs only `iss`, `sub`, `aud`, timestamps, tenant, scope, and minor metadata, a payload embedding thousands of groups or full user profiles is a design smell worth revisiting.
 
-### 3.3. Chọn nơi lưu dữ liệu lớn phù hợp
+### 3.3. Store Large Data in the Right Place
 
-JWT được gửi lặp lại trong nhiều request. Đưa danh sách quyền lớn, hàng trăm tenant, thông tin hồ sơ, cấu hình hoặc dữ liệu nghiệp vụ vào token sẽ làm mọi request đắt hơn.
+JWTs travel repeatedly on requests. Stuffing large permission lists, hundreds of tenants, profiles, configs, or business data into tokens makes every request heavier.
 
-Thay vì nhúng toàn bộ dữ liệu:
+Instead of embedding everything:
 
-- Chỉ giữ các claims cần thiết để ra quyết định tại resource server.
-- Dùng scope gọn và có quy ước rõ.
-- Dùng resource reference hoặc API tra cứu khi dữ liệu lớn hoặc thay đổi thường xuyên.
-- Dùng opaque token và introspection nếu cần quyền kiểm soát trạng thái tập trung.
-- Không biến JWT thành một bản sao database hoặc session profile.
+- Keep only claims needed by resource servers to make decisions.
+- Use concise, well-defined scopes.
+- Use resource references or lookup APIs for large or fast-changing data.
+- Consider opaque tokens with introspection when centralized state control is required.
+- Never turn JWTs into database replicas or full session profiles.
 
-Reference trong token vẫn phải được kiểm tra quyền truy cập. Việc thay dữ liệu lớn bằng ID không tự giải quyết IDOR/BOLA.
+References inside tokens still require access control checks. Replacing large payloads with IDs does not by itself resolve IDOR/BOLA.
 
-## 4. JSON lồng sâu và cấu trúc phức tạp
+## 4. Deeply Nested JSON and Complex Structures
 
-### 4.1. Deep nesting
+### 4.1. Deep Nesting
 
-JSON cho phép object và array lồng nhau. Một payload có thể được tạo với nhiều lớp như:
+JSON permits nested objects and arrays. Payloads can be crafted with many layers:
 
 ```json
 {
@@ -120,36 +120,36 @@ JSON cho phép object và array lồng nhau. Một payload có thể được t�
 }
 ```
 
-Cấu trúc này có thể khiến parser đệ quy dùng nhiều stack hoặc CPU. Nếu parser không giới hạn độ sâu, dữ liệu lồng sâu có thể gây stack overflow, parser failure hoặc tiêu thụ tài nguyên kéo dài.
+Such structures can drive recursive parsers into heavy stack or CPU usage. Without depth limits, deep nesting can cause stack overflows, parser crashes, or prolonged resource consumption.
 
-Cần cấu hình:
+Configure limits on:
 
-- Độ sâu JSON tối đa.
-- Số object member tối đa.
-- Số phần tử array tối đa.
-- Độ dài tối đa của tên field và string.
-- Độ dài và phạm vi numeric value.
-- Thời gian xử lý hoặc ngân sách parse nếu thư viện hỗ trợ.
+- Maximum JSON nesting depth.
+- Maximum object member count.
+- Maximum array item count.
+- Maximum field name and string length.
+- Maximum numeric length and range.
+- Parsing time or budget if supported by the library.
 
-Nếu thư viện JSON không hỗ trợ giới hạn cần thiết, hãy chọn parser khác hoặc đặt một lớp kiểm tra giới hạn trước khi parse đầy đủ. Không tự viết parser JSON đơn giản để thay thế parser chuẩn.
+If a JSON library lacks necessary bounds, switch parsers or enforce pre-parse structural limits. Never replace standard parsers with hand-rolled simple JSON parsers.
 
-### 4.2. Nhiều claim hoặc array rất lớn
+### 4.2. Excessive Claims or Huge Arrays
 
-Một claim groups có thể chứa hàng chục nghìn phần tử; permissions có thể chứa một chuỗi dài; custom claim có thể chứa object phức tạp.
+A `groups` claim might hold tens of thousands of entries; `permissions` might carry a massive string; custom claims might contain complex objects.
 
-Dù JSON hợp lệ, dữ liệu đó có thể làm:
+Even as valid JSON, this data can:
 
-- Tăng thời gian parse và kiểm tra policy.
-- Tạo nhiều truy vấn database khi map từng group sang quyền.
-- Tăng bộ nhớ cache nếu claims được lưu cùng session.
-- Tăng kích thước log và audit.
-- Làm chậm mọi request sử dụng token.
+- Slow down parsing and policy evaluation.
+- Trigger floods of database lookups when mapping each group to permissions.
+- Bloat caches when claims are stored alongside sessions.
+- Swell logs and audit trails.
+- Slow down every request presenting the token.
 
-Giới hạn số lượng phần tử và tổng kích thước claims theo profile. Với danh sách quyền lớn, cân nhắc policy service hoặc tra cứu quyền theo nhu cầu.
+Cap element counts and total claim sizes per profile. For huge permission sets, consider policy services or on-demand permission lookups.
 
-### 4.3. Duplicate JSON member names
+### 4.3. Duplicate JSON Member Names
 
-JSON parser có thể xử lý tên member trùng lặp theo cách khác nhau. Ví dụ:
+JSON parsers may handle duplicate member names differently. For example:
 
 ```json
 {
@@ -158,166 +158,166 @@ JSON parser có thể xử lý tên member trùng lặp theo cách khác nhau. V
 }
 ```
 
-Một parser có thể giữ giá trị cuối, parser khác có thể giữ giá trị đầu hoặc từ chối. Nếu gateway và resource server diễn giải khác nhau, attacker có thể tạo ra sự bất đồng về claims hoặc header.
+One parser may keep the last value, while another keeps the first or rejects. If a gateway and resource server diverge, an attacker can induce claim or header disagreements.
 
-RFC 7519 yêu cầu parser JWT xử lý tên claim trùng lặp theo cách xác định: từ chối hoặc dùng giá trị xuất hiện cuối cùng theo quy tắc JSON được nêu trong RFC. Trong profile bảo mật, từ chối duplicate names thường giúp tránh khác biệt giữa các thành phần.
+RFC 7519 requires JWT parsers to handle duplicate claim names deterministically: reject or use the last lexical occurrence per the RFC's JSON rules. In security profiles, rejecting duplicate names avoids cross-component discrepancies.
 
-Hãy thống nhất parser và policy trên toàn hệ thống. Không để gateway kiểm tra một tenant trong khi service downstream dùng tenant khác từ cùng payload.
+Standardize parsers and policies system-wide. Never let a gateway authorize one tenant while a downstream service reads a different tenant from the same payload.
 
-## 5. Nested JWT và giới hạn độ sâu
+## 5. Nested JWTs and Depth Limits
 
-### 5.1. Nested JWT hợp lệ có thể cần thiết
+### 5.1. Valid Nested JWTs May Be Needed
 
-Một nested JWT là JWT được đặt bên trong một JWT khác. Ví dụ thường gặp:
+A nested JWT wraps one JWT inside another. Common pattern:
 
-1. Issuer ký claims thành JWS.
-2. Issuer mã hóa JWS thành JWE.
-3. Recipient giải mã JWE rồi xác minh JWS bên trong.
+1. Issuer signs claims into a JWS.
+2. Issuer encrypts the JWS into a JWE.
+3. Recipient decrypts the JWE and verifies the inner JWS.
 
-Mô hình này kết hợp confidentiality của JWE và xác thực nguồn của JWS.
+This combines JWE confidentiality with JWS origin authentication.
 
-### 5.2. Không xử lý đệ quy không giới hạn
+### 5.2. Never Recurse Without Bounds
 
-Nếu ứng dụng tự động parse nội dung sau mỗi lần decode/decrypt và tiếp tục khi thấy một chuỗi có hình dạng JWT, attacker có thể tạo nhiều lớp lồng nhau. Mỗi lớp có thể kích hoạt thêm parsing, key lookup, cryptographic verification hoặc decryption.
+If an application automatically keeps parsing whenever decoded/decrypted output looks like a JWT, an attacker can stack many nested layers. Every layer triggers additional parsing, key lookup, cryptographic verification, or decryption.
 
-Các biện pháp:
+Mitigations:
 
-- Chỉ chấp nhận nesting theo profile đã định nghĩa.
-- Đặt max_nesting_depth nhỏ và rõ ràng; nếu profile chỉ cần JWE chứa một JWS thì không chấp nhận thêm lớp tùy ý.
-- Kiểm tra cty và loại nội dung theo hợp đồng, nhưng không coi header chưa xác minh là bằng chứng tin cậy.
-- Không tự động thử nhiều cách parse hoặc nhiều loại token cho đến khi một cách thành công.
-- Giới hạn tổng số thao tác mật mã trên một request.
-- Từ chối token vượt độ sâu trước khi tiếp tục đệ quy.
+- Permit nesting strictly according to defined profiles.
+- Set a small, explicit `max_nesting_depth`; if a profile allows only a JWE wrapping one JWS, disallow arbitrary extra layers.
+- Check `cty` and content types against the contract without treating unverified headers as trust proof.
+- Never auto-retry multiple parse modes or token types until one succeeds.
+- Cap total cryptographic operations per request.
+- Reject tokens exceeding depth before recursing further.
 
-### 5.3. cty không phải lệnh đệ quy
+### 5.3. `cty` Is Not a Recursion Command
 
-Header cty có thể mô tả loại nội dung, chẳng hạn JWT cho nested JWT. Tuy nhiên, giá trị cty không cho phép token tự yêu cầu server xử lý độ sâu bất kỳ.
+The `cty` header describes content type, such as `JWT` for nested JWTs. However, `cty` does not entitle a token to demand arbitrary recursion depth from the server.
 
-Ứng dụng phải xác định trước endpoint đang chấp nhận profile nào. Nếu endpoint chỉ chấp nhận access token JWS, không tự chuyển sang chế độ nested JWE vì header đề nghị. Nếu endpoint chấp nhận nested JWT, quy định chính xác thứ tự và số lớp được phép.
+The application must decide beforehand which profile an endpoint accepts. If an endpoint accepts only JWS access tokens, never switch to nested JWE mode because a header suggested it. If an endpoint accepts nested JWTs, specify the exact layer order and count permitted.
 
-## 6. JWE compression và decompression bomb
+## 6. JWE Compression and Decompression Bombs
 
-### 6.1. Compression có thể làm dữ liệu sau giải nén rất lớn
+### 6.1. Compression Can Expand Into Huge Data
 
-JWE hỗ trợ tham số header zip để chỉ định nén plaintext trước khi mã hóa. Khi giải mã, recipient khôi phục plaintext đã nén rồi giải nén để lấy nội dung ban đầu.
+JWE supports the `zip` header parameter to compress plaintext before encryption. Upon decryption, the recipient recovers compressed plaintext and decompresses it to obtain the original content.
 
-Một payload nhỏ sau nén có thể mở rộng thành dữ liệu rất lớn. Nếu server giải nén mà không giới hạn output, attacker có thể tạo tình huống decompression bomb làm tăng mạnh CPU và bộ nhớ.
+A tiny compressed payload can expand into enormous output. If the server decompresses without output limits, attackers can trigger decompression bombs spiking CPU and memory.
 
-Đặc biệt, với public-key encryption, bất kỳ ai có public key của recipient có thể tạo một JWE mới cho recipient. Vì vậy, việc JWE có authentication tag hợp lệ không có nghĩa payload là đáng tin về kích thước hoặc độ phức tạp.
+Notably, under public-key encryption, anyone holding the recipient's public key can craft a fresh JWE targeting that recipient. Thus a valid JWE authentication tag does not guarantee the payload is safe in size or complexity.
 
-### 6.2. Xác thực trước, giải nén sau
+### 6.2. Authenticate First, Decompress Second
 
-Với JWE dùng authenticated encryption, recipient phải xác minh authentication tag thành công trước khi sử dụng plaintext. Không đưa plaintext chưa được xác thực vào parser hoặc decompressor.
+For authenticated-encryption JWEs, recipients must verify the authentication tag successfully before touching plaintext. Never feed unauthenticated plaintext into parsers or decompressors.
 
-Sau khi xác thực thành công, vẫn phải giới hạn:
+Even after authentication succeeds, still cap:
 
-- Kích thước tối đa sau giải nén.
-- Tỷ lệ giữa dữ liệu sau giải nén và dữ liệu nén.
-- Thời gian CPU cho decompression.
-- Bộ nhớ và số lượng buffer.
-- Độ sâu JSON sau giải nén.
+- Maximum decompressed size.
+- Ratio between decompressed and compressed sizes.
+- CPU time spent decompressing.
+- Memory and buffer allocations.
+- JSON depth after decompression.
 
-Nếu thư viện tự giải nén bên trong và không cho cấu hình output limit phù hợp, không bật chấp nhận zip cho dữ liệu không tin cậy hoặc chọn thư viện/API có kiểm soát tài nguyên tốt hơn.
+If a library decompresses internally without exposing output limits, disable `zip` support on untrusted input or pick a library/API with proper resource controls.
 
-### 6.3. Chỉ chấp nhận compression theo profile
+### 6.3. Accept Compression Only per Profile
 
-- Chỉ cho phép thuật toán nén đã được profile quy định.
-- zip trong JWE phải nằm trong protected header theo RFC 7516.
-- Không để token tự chọn cơ chế nén ngoài allowlist.
-- Tránh nén dữ liệu có secret cùng dữ liệu do attacker kiểm soát nếu mô hình có thể tạo side-channel từ kích thước nén.
-- Không dùng compression như cách giải quyết token quá lớn; hãy giảm claims hoặc chuyển dữ liệu sang API riêng.
+- Allow only compression algorithms explicitly specified by the profile.
+- In JWE, `zip` must reside in the protected header per RFC 7516.
+- Never let tokens pick non-allowlisted compression schemes.
+- Avoid compressing secrets alongside attacker-controlled data where compression ratios can leak size side-channels.
+- Never use compression as a workaround for oversized tokens; trim claims or move large data to dedicated APIs.
 
-## 7. JWE nhiều recipient và JWS JSON Serialization
+## 7. Multi-Recipient JWE and JWS JSON Serialization
 
-JWE JSON General Serialization có thể chứa nhiều recipient entries. JWS JSON Serialization có thể chứa nhiều signature entries. Đây là các tính năng hợp lệ của JOSE nhưng cũng làm tăng công việc parse và xử lý.
+JWE JSON General Serialization can hold multiple recipient entries. JWS JSON Serialization can hold multiple signature entries. These are valid JOSE features that also expand parsing and verification workload.
 
-Một attacker có thể gửi JSON Serialization với:
+An attacker can submit JSON Serialization containing:
 
-- Mảng recipients rất lớn.
-- Nhiều header riêng cho recipient.
-- Encrypted key có kích thước lớn.
-- Nhiều signature entries.
-- Protected/unprotected header phức tạp.
-- Các giá trị lặp hoặc dữ liệu không nhất quán.
+- Massive `recipients` arrays.
+- Many per-recipient headers.
+- Oversized encrypted keys.
+- Many signature entries.
+- Complex protected/unprotected headers.
+- Repeated or inconsistent fields.
 
-Nếu ứng dụng chỉ cần một recipient hoặc một chữ ký, nên từ chối cấu trúc nhiều recipient/signature. Nếu cần hỗ trợ, đặt giới hạn số lượng và kích thước mỗi entry. Không thử lần lượt mọi recipient key hoặc mọi signature algorithm mà không có ngân sách.
+If the application needs only one recipient or one signature, reject multi-recipient/multi-signature structures. When support is required, cap entry counts and per-entry sizes. Never iterate across unbounded recipient keys or signature algorithms without a budget.
 
-Đặc biệt, không để recipient entry do token cung cấp kích hoạt tải khóa từ URL tùy ý. Key resolution phải dùng trust store và JWKS endpoint đã cấu hình cho issuer/recipient.
+In particular, never let token-supplied recipient entries trigger key fetches from arbitrary URLs. Key resolution must use trust stores and JWKS endpoints configured for the issuer/recipient.
 
-## 8. Key lookup và chi phí xác minh chữ ký
+## 8. Key Lookup and Signature Verification Cost
 
-### 8.1. kid ngẫu nhiên có thể gây key-fetch storm
+### 8.1. Random `kid` Values Can Cause Key-Fetch Storms
 
-Một số verifier tải JWKS khi gặp kid chưa có trong cache. Nếu mỗi token chứa một kid ngẫu nhiên khác nhau và mỗi lần đều kích hoạt fetch, attacker có thể gây lượng lớn outbound request tới identity provider.
+Some verifiers fetch JWKS whenever encountering a `kid` absent from cache. If every token carries a different random `kid` and each triggers a fetch, an attacker can flood the identity provider with outbound requests.
 
-Cách phòng tránh:
+Mitigations:
 
-- Chỉ dùng JWKS URI được cấu hình tin cậy theo issuer.
-- Không lấy jku hoặc x5u từ token làm URL để tải khóa tùy ý.
-- Cache JWKS và đặt TTL hợp lý.
-- Gộp các lần refresh đồng thời (single-flight) để một đợt token lạ không tạo nhiều fetch giống nhau.
-- Có negative cache ngắn hạn cho kid không tồn tại.
-- Rate limit việc refresh key set và giới hạn thời gian chờ mạng.
-- Khi key service lỗi, áp dụng policy rõ ràng; không thử nguồn khóa không tin cậy làm fallback.
+- Use only trusted JWKS URIs configured per issuer.
+- Never use `jku` or `x5u` from tokens to fetch arbitrary keys.
+- Cache JWKS with appropriate TTLs.
+- Coalesce concurrent refreshes (single-flight) so waves of unknown `kid` values trigger at most one fetch.
+- Keep short negative caches for non-existent `kid` values.
+- Rate-limit key-set refreshes and cap network timeouts.
+- When key services fail, follow explicit policy; never fall back to untrusted key sources.
 
-### 8.2. Không thử mọi thuật toán và mọi khóa
+### 8.2. Never Try Every Algorithm and Every Key
 
-Một verifier không nên thử từng thuật toán hoặc toàn bộ key set cho đến khi tìm được cách xác minh thành công.
+A verifier must never loop through algorithms or entire key sets until one verifies successfully.
 
-Hãy:
+Instead:
 
-- Cấu hình allowlist thuật toán theo issuer và token profile.
-- Ràng buộc key type, key use và thuật toán với nhau.
-- Dùng kid để chọn trong key set đã tin cậy; kiểm tra key metadata.
-- Giới hạn số khóa ứng viên khi profile cho phép nhiều khóa.
-- Không fallback sang none, HMAC hoặc thuật toán khác khi verify thất bại.
-- Không lặp lại phép xác minh đắt tiền nhiều lần trong cùng request.
+- Configure algorithm allowlists per issuer and token profile.
+- Bind key type, key use, and algorithm together.
+- Use `kid` to select from the trusted key set; validate key metadata.
+- Bound candidate keys when profiles allow multiple keys.
+- Never fall back to `none`, HMAC, or other algorithms on verification failure.
+- Never repeat expensive verification checks multiple times within one request.
 
-Một chữ ký sai vẫn có thể tốn CPU. Vì vậy, cần giới hạn kích thước đầu vào, rate limit và concurrency ngay cả khi mọi token đều bị từ chối.
+Invalid signatures still burn CPU. Therefore, enforce input size bounds, rate limits, and concurrency caps even when every incoming token is rejected.
 
-### 8.3. Giới hạn thời gian và concurrency
+### 8.3. Timeouts and Concurrency Limits
 
-- Đặt timeout cho key retrieval và các thao tác phụ thuộc mạng.
-- Giới hạn số request đang đồng thời ở bước xác minh.
-- Dùng queue/bulkhead để một đợt token xấu không chiếm toàn bộ worker.
-- Rate limit trước xác thực theo IP/connection hoặc nguồn có thể quan sát đáng tin.
-- Sau xác thực, áp dụng quota theo principal, client và tenant.
-- Không cho phép một request chưa xác minh tự khai tenant để nhận quota riêng.
+- Set timeouts on key retrieval and network-dependent calls.
+- Cap concurrent verifications in flight.
+- Use queues/bulkheads so floods of bad tokens do not starve all workers.
+- Enforce pre-authentication rate limits by IP/connection or reliably observed sources.
+- Post-authentication, enforce quotas per principal, client, and tenant.
+- Never let an unverified request claim a tenant ID to obtain isolated quota.
 
-## 9. Giới hạn tài nguyên theo từng tầng
+## 9. Resource Limits by Layer
 
-Một policy thực tế cần quy định ngân sách cho từng bước:
+A practical policy defines budgets per stage:
 
-| Tầng | Ngân sách/giới hạn | Hành vi khi vượt |
+| Layer | Budget / limit | Behavior when exceeded |
 | --- | --- | --- |
-| Proxy/API gateway | Tổng request/header size, tốc độ request, connection | Từ chối trước khi chuyển tiếp |
-| Token parser | Tổng token bytes, segment count/length, JSON depth | Từ chối token |
-| JOSE processor | Thuật toán, số recipient/signature, nesting depth | Từ chối token không đúng profile |
-| Key resolver | Số lần lookup, timeout, refresh rate | Từ chối hoặc dùng key cache còn hợp lệ theo policy |
-| Crypto worker | CPU time, concurrency, queue length | Từ chối/giới hạn tải |
-| Decompressor | Output bytes, compression ratio, CPU time | Dừng giải nén và từ chối |
-| Claims validator | Claim count, array length, string length | Từ chối claims vượt profile |
-| Authorization/data access | Số truy vấn, fan-out, timeout | Hủy thao tác vượt ngân sách |
+| Proxy / API gateway | Total request/header size, request rate, connections | Reject before forwarding |
+| Token parser | Total token bytes, segment count/lengths, JSON depth | Reject token |
+| JOSE processor | Algorithms, recipient/signature count, nesting depth | Reject non-compliant token |
+| Key resolver | Lookup count, timeouts, refresh rate | Reject or use valid cached key per policy |
+| Crypto worker | CPU time, concurrency, queue length | Reject / shed load |
+| Decompressor | Output bytes, compression ratio, CPU time | Abort decompression and reject |
+| Claims validator | Claim count, array length, string length | Reject oversized claims |
+| Authorization / data access | Query count, fan-out, timeouts | Cancel over-budget operations |
 
-Giới hạn cần phối hợp. Ví dụ, giới hạn token 32 KB không đủ nếu JSON parser vẫn cho phép độ sâu hàng chục nghìn; giới hạn JSON depth cũng không đủ nếu server cho phép hàng nghìn lần verify đồng thời.
+Limits must align end-to-end. A 32 KB token limit helps little if the JSON parser allows nesting depths of tens of thousands; a JSON depth cap helps little if the server permits thousands of concurrent verifications.
 
-## 10. Xử lý lỗi và phản hồi HTTP
+## 10. Error Handling and HTTP Responses
 
-Từ chối token vượt giới hạn ngay tại tầng phù hợp:
+Reject over-limit tokens at the earliest appropriate layer:
 
-- Request/header quá lớn có thể bị proxy hoặc server từ chối bằng 413 Content Too Large hoặc 431 Request Header Fields Too Large, tùy vị trí và loại giới hạn.
-- Token sai cấu trúc, chữ ký không hợp lệ hoặc claims không đạt policy thường được xử lý như lỗi xác thực theo hợp đồng API.
-- Không trả stack trace, parser internals, key-store details hoặc nội dung token cho client.
-- Không thử tiếp các thuật toán hoặc key source khác sau khi đã xác định token vi phạm policy.
-- Hủy buffer và tác vụ đang chạy khi có thể; không tiếp tục parse phần còn lại sau khi vượt ngân sách.
+- Oversized requests/headers can be rejected by proxies or servers with `413 Content Too Large` or `431 Request Header Fields Too Large`, depending on placement and limit type.
+- Malformed tokens, invalid signatures, or policy-violating claims are normally handled as authentication errors per API contract.
+- Never return stack traces, parser internals, key-store details, or token contents to clients.
+- Never keep trying other algorithms or key sources once a token violates policy.
+- Cancel buffers and in-flight work when possible; stop parsing remaining data once budgets are exceeded.
 
-Thông báo bên ngoài nên đủ tổng quát để tránh biến endpoint thành oracle. Nội bộ có thể phân loại lỗi như token_too_large, json_depth_exceeded, unknown_kid, signature_invalid, decompression_limit_exceeded và ghi metric mà không lưu token.
+External error messages should remain generic to avoid turning endpoints into oracles. Internally, categorize rejections like `token_too_large`, `json_depth_exceeded`, `unknown_kid`, `signature_invalid`, or `decompression_limit_exceeded` and emit metrics without storing tokens.
 
-Không ghi token đầy đủ vào log. Nếu cần liên kết sự kiện, dùng request ID hoặc fingerprint/hash một chiều đã được thiết kế phù hợp, không dùng bearer token thô làm log field.
+Never log full tokens. If correlation is required, use request IDs or properly designed one-way fingerprints/hashes—never raw bearer tokens as log fields.
 
-## 11. Ví dụ policy giới hạn token
+## 11. Example Token Limit Policy
 
-Đây là cấu hình minh họa, không phải thông số bắt buộc của JWT hoặc mặc định của thư viện:
+This is an illustrative configuration, not a mandatory JWT specification or library default:
 
 ```yaml
 jwt:
@@ -358,82 +358,82 @@ jwt:
     max_decompression_ratio: 20
 ```
 
-Các giá trị trên chỉ giúp minh họa cách biểu diễn policy. Hệ thống phải đo token hợp lệ thực tế, kiểm tra giới hạn của proxy và thư viện, rồi chọn ngưỡng phù hợp. Không sao chép nguyên các con số này vào production mà chưa kiểm thử tải.
+These numbers illustrate policy structure only. Measure your real legitimate tokens, check proxy and library limits, and calibrate thresholds before load testing. Never copy these values straight into production without load testing.
 
-## 12. Kiểm thử khả năng chống resource exhaustion
+## 12. Testing Resilience Against Resource Exhaustion
 
-Không chỉ kiểm thử token hợp lệ. Cần kiểm thử đầu vào cực trị và hành vi khi tải tăng.
+Test not only valid tokens, but extreme inputs and behavior under load.
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test case | What to verify |
 | --- | --- |
-| Token lớn hơn giới hạn | Bị từ chối trước khi decode/parse tốn kém |
-| Một segment vượt giới hạn | Không cấp phát buffer không cần thiết |
-| JSON lồng sâu | Parser từ chối trong giới hạn cấu hình |
-| Array/claim có quá nhiều phần tử | Bị từ chối mà không tạo object graph khổng lồ |
-| JSON có duplicate member names | Bị từ chối hoặc xử lý thống nhất theo profile |
-| Nested JWT vượt độ sâu | Không tiếp tục đệ quy |
-| JWE có payload nén mở rộng lớn | Decompressor dừng tại output limit |
-| JWE có quá nhiều recipients | Bị từ chối trước khi thử nhiều khóa |
-| JWS JSON có nhiều signatures | Bị giới hạn theo profile |
-| Token chứa kid ngẫu nhiên liên tục | Không tạo JWKS fetch storm |
-| Chữ ký sai trên token kích thước lớn | CPU và concurrency vẫn trong ngân sách |
-| Nhiều request đồng thời | Queue, timeout và rate limit giữ dịch vụ ổn định |
-| Parser hoặc key service timeout | Request kết thúc có kiểm soát, không treo worker |
-| Log/trace khi token lỗi | Không chứa token hoặc payload nhạy cảm |
+| Token larger than limit | Rejected before expensive decode/parse |
+| Single segment over limit | No unnecessary buffer allocation |
+| Deeply nested JSON | Parser rejects within configured depth |
+| Over-large array/claim | Rejected without building massive object graphs |
+| JSON with duplicate member names | Rejected or handled consistently per profile |
+| Nested JWT exceeding max depth | Recursion halts immediately |
+| JWE compressed payload expanding heavily | Decompressor stops at output limit |
+| JWE with excessive recipients | Rejected before trying multiple keys |
+| JWS JSON with many signatures | Bounded per profile |
+| Continuous random `kid` values | No JWKS fetch storm |
+| Invalid signature on max-sized token | CPU and concurrency remain within budget |
+| High concurrent request burst | Queues, timeouts, and rate limits keep service stable |
+| Parser or key-service timeout | Requests terminate cleanly without hanging workers |
+| Logs/traces on malformed tokens | Contain no raw tokens or sensitive payloads |
 
-Nên dùng fuzzing cho parser/JOSE boundary, property-based tests cho giới hạn cấu trúc và load tests cho CPU, bộ nhớ, outbound key lookup và concurrency. Thử nghiệm phải chạy trong môi trường kiểm soát với dữ liệu giả, không gửi payload DoS vào hệ thống production.
+Use fuzzing on parser/JOSE boundaries, property-based tests on structural limits, and load tests measuring CPU, memory, outbound key lookups, and concurrency. Run tests in controlled environments with synthetic data—never fire DoS payloads at production.
 
-### 12.1. Các metric nên theo dõi
+### 12.1. Metrics to Monitor
 
-- Số token bị từ chối theo lý do và endpoint.
-- Phân phối kích thước token và từng segment.
-- Thời gian parse, verify, decrypt và decompress.
-- Tỷ lệ token có kid không tồn tại.
-- Số lần JWKS refresh và số lần cache hit/miss.
-- Queue length, concurrency và timeout của crypto worker.
-- Bộ nhớ sử dụng và số lần parser/decompressor chạm giới hạn.
-- Tỷ lệ lỗi xác thực theo client/IP/tenant sau khi các định danh đó đã được xác minh.
+- Token rejections broken down by reason and endpoint.
+- Distribution of token sizes and per-segment sizes.
+- Latency of parsing, verification, decryption, and decompression.
+- Rate of unknown `kid` tokens.
+- JWKS refresh counts and cache hit/miss ratios.
+- Crypto worker queue lengths, concurrency, and timeouts.
+- Memory usage and parser/decompressor limit hits.
+- Auth failure rates by client/IP/tenant once those identifiers are verified.
 
-Metric không nên chứa token, claims cá nhân hoặc dữ liệu tenant nhạy cảm. Tránh gắn token hoặc user ID duy nhất vào label vì có thể tạo cardinality không giới hạn.
+Metrics must not embed tokens, personal claims, or sensitive tenant data. Avoid high-cardinality labels like raw tokens or unique user IDs.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-- Chỉ giới hạn kích thước ở frontend nhưng không giới hạn tại gateway/service.
-- Parse toàn bộ payload trước khi kiểm tra tổng token size.
-- Cho phép JSON lồng sâu không giới hạn.
-- Tự động giải nén mọi JWE mà không có output limit.
-- Cho phép token chọn jku/x5u và kích hoạt request mạng tùy ý.
-- Thử nhiều thuật toán hoặc mọi khóa khi verify thất bại.
-- Xử lý đệ quy nested JWT không có max depth.
-- Cho phép recipients/signatures không giới hạn trong JSON Serialization.
-- Đưa toàn bộ profile, nhóm quyền hoặc dữ liệu nghiệp vụ lớn vào JWT.
-- Log token hoặc payload khi parser/crypto thất bại.
-- Chỉ rate limit sau xác thực, khiến endpoint parse/verify trở thành điểm DoS trước authentication.
-- Trả stack trace hoặc chi tiết parser/crypto cho caller.
+- Capping sizes only at the frontend while leaving gateways/services unbounded.
+- Parsing full payloads before checking total token size.
+- Allowing unbounded JSON nesting.
+- Automatically decompressing all JWEs without output limits.
+- Letting tokens supply `jku`/`x5u` and trigger arbitrary outbound requests.
+- Trying multiple algorithms or all keys upon verification failure.
+- Recursing into nested JWTs without a `max_depth`.
+- Allowing unbounded recipients/signatures in JSON Serialization.
+- Stuffing full user profiles, permission lists, or large business payloads into JWTs.
+- Logging tokens or payloads when parsers/crypto fail.
+- Rate-limiting only post-authentication, turning parse/verify into a pre-auth DoS target.
+- Returning stack traces or parser/crypto details to callers.
 
-## 14. Checklist bảo vệ tài nguyên xác minh JWT
+## 14. JWT Verification Resource Protection Checklist
 
-- [ ] Đã đặt giới hạn tổng byte cho HTTP request và JWT trước khi decode.
-- [ ] Đã đặt giới hạn riêng cho header, payload/ciphertext, signature/tag và encrypted key.
-- [ ] JSON parser có giới hạn depth, member count, array size và string length.
-- [ ] Duplicate JSON member names được xử lý nhất quán; ưu tiên từ chối trong profile bảo mật.
-- [ ] Claims có kích thước và số lượng phù hợp; không nhúng dữ liệu nghiệp vụ lớn.
-- [ ] Nested JWT có loại và độ sâu được cho phép rõ ràng.
-- [ ] JWE compression bị tắt nếu không cần; nếu bật, có output/ratio/time limit.
-- [ ] Authentication tag được xác minh trước khi sử dụng plaintext hoặc giải nén.
-- [ ] Số recipient và signature entries trong JOSE JSON Serialization bị giới hạn.
-- [ ] Thuật toán và key type nằm trong allowlist cấu hình.
-- [ ] JWKS chỉ được lấy từ nguồn tin cậy; kid không tạo fetch storm.
-- [ ] Có timeout, negative cache, concurrency limit và rate limit cho key lookup.
-- [ ] Crypto verification có ngân sách CPU, queue và concurrency.
-- [ ] Có rate limit trước xác thực và quota sau xác thực.
-- [ ] Lỗi vượt giới hạn được từ chối sớm, không tiếp tục xử lý hoặc fallback.
-- [ ] Log, trace và metric không lưu token hoặc claims nhạy cảm.
-- [ ] Có fuzz test, boundary test và load test cho các trường hợp cực trị.
+- [ ] Total byte limits enforced on HTTP requests and JWTs prior to decoding.
+- [ ] Per-segment limits enforced on header, payload/ciphertext, signature/tag, and encrypted key.
+- [ ] JSON parser enforces depth, member count, array size, and string length bounds.
+- [ ] Duplicate JSON member names handled consistently; prefer rejection in security profiles.
+- [ ] Claims remain concise and bounded; large business data excluded.
+- [ ] Nested JWT types and max depths explicitly bounded.
+- [ ] JWE compression disabled when unnecessary; if enabled, output/ratio/time caps enforced.
+- [ ] Authentication tags verified prior to reading plaintext or decompressing.
+- [ ] Recipient and signature entry counts capped in JOSE JSON Serialization.
+- [ ] Algorithms and key types restricted by configured allowlists.
+- [ ] JWKS fetched solely from trusted sources; `kid` cannot trigger fetch storms.
+- [ ] Timeouts, negative caching, concurrency caps, and rate limits protect key lookups.
+- [ ] Cryptographic verification enforces CPU, queue, and concurrency budgets.
+- [ ] Pre-auth rate limits and post-auth quotas enforced.
+- [ ] Over-limit inputs fail fast with no continued processing or fallback.
+- [ ] Logs, traces, and metrics exclude tokens and sensitive claims.
+- [ ] Fuzz tests, boundary tests, and load tests cover extreme inputs.
 
-**Kết luận:** JWT có thể bị lợi dụng làm đầu vào gây cạn CPU, bộ nhớ, I/O và tài nguyên mạng ngay cả khi token cuối cùng không hợp lệ. Hệ thống cần giới hạn kích thước trước decode, giới hạn cấu trúc JSON và độ sâu nested, kiểm soát số recipient/signature, khóa nguồn JWKS, allowlist thuật toán và đặt ngân sách cho verify/decrypt/decompress. Với JWE compression, phải xác thực tag trước khi sử dụng plaintext và giới hạn kích thước sau giải nén. Rate limit, concurrency control, log an toàn và kiểm thử cực trị giúp duy trì dịch vụ ổn định khi nhận token độc hại.
+**Conclusion:** JWTs can be abused as resource-exhaustion vectors burning CPU, memory, I/O, and network capacity even when tokens are invalid. Systems must cap sizes prior to decoding, bound JSON complexity and nesting depth, restrict recipient/signature counts, lock down JWKS sources, allowlist algorithms, and budget verify/decrypt/decompress work. For JWE compression, authenticate tags before touching plaintext and cap decompressed sizes. Rate limits, concurrency controls, safe logging, and boundary testing keep services resilient under malicious tokens.
 
-### Tài liệu tiêu chuẩn và hướng dẫn
+### Standards and Guidelines
 
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)

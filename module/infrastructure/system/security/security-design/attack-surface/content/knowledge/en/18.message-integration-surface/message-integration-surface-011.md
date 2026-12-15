@@ -1,552 +1,552 @@
 # Third-party API
 
-Third-party API là giao diện lập trình do một tổ chức bên ngoài cung cấp hoặc vận hành, được ứng dụng sử dụng để trao đổi dữ liệu hay yêu cầu thực hiện một chức năng. Ví dụ gồm cổng thanh toán, dịch vụ định danh, nền tảng gửi email/SMS, bản đồ, vận chuyển, phân tích dữ liệu, lưu trữ, kiểm tra gian lận và API của đối tác kinh doanh. Tích hợp có thể là ứng dụng nội bộ chủ động gọi API của nhà cung cấp, hoặc nhà cung cấp gọi webhook/API callback do tổ chức công bố.
+A third-party API is a programming interface provided or operated by an external organization that an application uses to exchange data or request functionality. Examples include payment gateways, identity services, email/SMS platforms, maps, shipping, data analytics, storage, fraud detection, and business partner APIs. Integrations may involve internal applications actively calling a provider's API, or providers invoking webhooks/callback APIs exposed by the organization.
 
-Trong message và integration attack surface, mỗi tích hợp tạo thêm một ranh giới tin cậy. Ứng dụng có thể gửi dữ liệu nội bộ ra ngoài, nhận dữ liệu do bên thứ ba kiểm soát, cấp credential cho nhà cung cấp hoặc cho phép hệ thống bên ngoài kích hoạt hành động trong môi trường của mình. API có TLS và token hợp lệ vẫn có thể trả dữ liệu sai, bị compromise, thay đổi hành vi hoặc ngừng hoạt động. Vì vậy, cần kiểm soát cả request đi ra, response đi vào, webhook đi vào và vòng đời của đối tác.
+Within the message and integration attack surface, every integration introduces an additional trust boundary. An application may transmit internal data externally, ingest third-party-controlled data, issue credentials to providers, or let external systems trigger actions inside its environment. Even APIs protected by TLS and valid tokens can return malformed data, suffer compromises, change behavior, or experience outages. Consequently, controls must span outbound requests, inbound responses, inbound webhooks, and the partner lifecycle.
 
-Quản lý Third-party API an toàn cần kiểm kê nhà cung cấp và endpoint, xác định mục đích và dữ liệu trao đổi, giới hạn danh tính và quyền, kiểm soát network egress, xác minh response và webhook, xử lý lỗi có giới hạn, bảo vệ log/secret, theo dõi thay đổi hợp đồng API và chuẩn bị quy trình thu hồi tích hợp khi có sự cố.
+Secure third-party API management requires inventorying providers and endpoints, defining purposes and exchanged data, constraining identities and permissions, controlling network egress, verifying responses and webhooks, bounding error handling, protecting logs/secrets, tracking API contract changes, and preparing revocation workflows for incidents.
 
-## 1. Các mô hình tích hợp phổ biến
+## 1. Common integration models
 
-Third-party API có thể tham gia vào hệ thống theo nhiều cách:
+Third-party APIs can integrate into systems in several ways:
 
-| Mô hình | Luồng chính | Rủi ro cần kiểm soát |
+| Model | Primary flow | Risks to control |
 |---|---|---|
-| Outbound request | Ứng dụng gọi API của nhà cung cấp | Lộ credential/dữ liệu, SSRF, response độc hại |
-| Inbound webhook | Nhà cung cấp gọi endpoint của tổ chức | Giả mạo request, replay, payload độc hại |
-| Bidirectional integration | Hai bên gọi API của nhau | Quyền hai chiều và trách nhiệm xử lý không rõ |
-| API gateway/aggregator | Một dịch vụ trung gian gọi nhiều nhà cung cấp | Tập trung credential và dữ liệu, blast radius lớn |
-| SDK/client library | Ứng dụng dùng thư viện do nhà cung cấp phát hành | Supply-chain risk, dependency và telemetry |
-| Embedded/managed integration | Nền tảng SaaS kết nối trực tiếp tới hệ thống nội bộ | Quyền delegated, token dài hạn và data sharing |
-| Batch/file API | Trao đổi file qua API hoặc storage endpoint | File độc hại, dữ liệu thừa và xử lý bất đồng bộ |
+| Outbound request | Application calls the provider's API | Credential/data exposure, SSRF, malicious responses |
+| Inbound webhook | Provider invokes the organization's endpoint | Forged requests, replays, malicious payloads |
+| Bidirectional integration | Both parties invoke each other's APIs | Unclear bidirectional privileges and handling duties |
+| API gateway/aggregator | An intermediary service calls multiple providers | Concentrated credentials and data; large blast radius |
+| SDK/client library | Application embeds provider-published libraries | Supply-chain risk, dependencies, and telemetry |
+| Embedded/managed integration | SaaS platform connects directly to internal systems | Delegated rights, long-lived tokens, and data sharing |
+| Batch/file API | Files exchanged via APIs or storage endpoints | Malicious files, excessive data, and async processing |
 
-Một tích hợp có thể dùng nhiều mô hình cùng lúc. Ví dụ, ứng dụng gửi request tạo giao dịch, sau đó nhà cung cấp gửi webhook thông báo kết quả. Cần mô hình hóa toàn bộ vòng đời thay vì chỉ kiểm tra request outbound đầu tiên.
+A single integration often combines multiple models. For instance, an application sends a request to initiate a transaction, and the provider later emits a webhook reporting the outcome. Model the entire lifecycle rather than auditing only the initial outbound call.
 
-## 2. Inventory và ownership của tích hợp
+## 2. Integration inventory and ownership
 
-Mỗi tích hợp cần có hồ sơ giúp xác định ai chịu trách nhiệm, endpoint nào được dùng và dữ liệu nào rời khỏi hoặc đi vào tổ chức.
+Every integration needs a record establishing accountability, which endpoints are used, and what data leaves or enters the organization.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Integration ID | Định danh duy nhất |
-| Provider | Tên nhà cung cấp và dịch vụ |
-| Business owner | Nhóm nghiệp vụ chịu trách nhiệm |
-| Technical owner | Nhóm kỹ thuật vận hành tích hợp |
-| Purpose | Mục đích và chức năng được sử dụng |
-| API base URL | Hostname, môi trường và API version |
-| Direction | Outbound, inbound webhook hoặc hai chiều |
-| Identity | OAuth client, API key, mTLS certificate hoặc workload identity |
-| Scopes/permissions | Quyền và tài nguyên được truy cập |
-| Data exchanged | Request, response, webhook và phân loại dữ liệu |
-| Network path | Egress proxy, firewall, DNS và ingress gateway |
-| Dependencies | SDK, gateway, queue, secret manager và downstream |
-| Contract | SLA, rate limit, retention và điều khoản hỗ trợ |
-| Lifecycle | Ngày bắt đầu, review, expiry và quy trình offboarding |
-| Evidence | Approval, test, security review và audit reference |
-
-Inventory cần bao gồm cả tích hợp do developer tự thêm bằng SDK, automation, low-code tool hoặc SaaS connector. Nếu chỉ dựa vào danh sách procurement, có thể bỏ sót API key được tạo trực tiếp, endpoint thử nghiệm hoặc webhook cũ.
-
-## 3. Threat model và trust boundary
-
-Xác định các actor và tài sản trước khi thiết kế tích hợp:
-
-- Ứng dụng hoặc workload nội bộ gọi API.
-- Nhà cung cấp và hệ thống vận hành của họ.
-- Nhân viên hoặc quản trị viên có quyền cấu hình tích hợp.
-- CI/CD và secret manager giữ credential.
-- API gateway, proxy hoặc adapter trung gian.
-- Người dùng cuối có thể kích hoạt request hoặc cung cấp dữ liệu.
-- Attacker kiểm soát endpoint, DNS, SDK, credential hoặc tài khoản đối tác.
-
-Các kịch bản cần đánh giá:
-
-- API key hoặc OAuth client secret bị lộ trong source, log hoặc pipeline.
-- Credential có quyền quá rộng cho phép truy cập dữ liệu ngoài mục đích.
-- Response của nhà cung cấp chứa dữ liệu sai định dạng hoặc nội dung độc hại.
-- DNS, redirect hoặc URL đầu vào khiến ứng dụng gửi request tới mạng nội bộ.
-- Webhook giả mạo hoặc replay làm thay đổi trạng thái giao dịch.
-- Nhà cung cấp bị compromise và phát tán dữ liệu hoặc lệnh độc hại.
-- API version thay đổi làm client xử lý sai hoặc bỏ qua kiểm tra.
-- Retry storm gây quá tải hệ thống của tổ chức hoặc nhà cung cấp.
-- Tích hợp ngừng hoạt động nhưng credential và quyền vẫn còn hiệu lực.
-- Dữ liệu cá nhân được gửi vượt mục đích hoặc retention đã phê duyệt.
+| Integration ID | Unique identifier |
+| Provider | Vendor and service name |
+| Business owner | Accountable business team |
+| Technical owner | Engineering team operating the integration |
+| Purpose | Business purpose and utilized capabilities |
+| API base URL | Hostname, environment, and API version |
+| Direction | Outbound, inbound webhook, or bidirectional |
+| Identity | OAuth client, API key, mTLS certificate, or workload identity |
+| Scopes/permissions | Granted scopes and accessible resources |
+| Data exchanged | Requests, responses, webhooks, and data classification |
+| Network path | Egress proxies, firewalls, DNS, and ingress gateways |
+| Dependencies | SDKs, gateways, queues, secret managers, and downstream |
+| Contract | SLAs, rate limits, retention, and support terms |
+| Lifecycle | Start date, review schedule, expiry, and offboarding process |
+| Evidence | Approvals, tests, security reviews, and audit references |
+
+The inventory must capture integrations added directly by developers via SDKs, automation, low-code tools, or SaaS connectors. Relying solely on procurement lists risks missing directly provisioned API keys, test endpoints, or legacy webhooks.
+
+## 3. Threat model and trust boundaries
+
+Identify actors and assets prior to designing an integration:
+
+- Internal applications or workloads invoking the API.
+- The provider and its operational systems.
+- Staff or administrators authorized to configure the integration.
+- CI/CD pipelines and secret managers holding credentials.
+- Intermediary API gateways, proxies, or adapters.
+- End users capable of triggering requests or supplying data.
+- Attackers controlling endpoints, DNS, SDKs, credentials, or partner accounts.
+
+Scenarios to evaluate:
+
+- API keys or OAuth client secrets exposed in source code, logs, or pipelines.
+- Overly broad credentials permitting access to data beyond intended purpose.
+- Provider responses returning malformed data or malicious content.
+- DNS, redirects, or input URLs causing the app to send requests to internal networks.
+- Forged or replayed webhooks altering transaction states.
+- Provider compromises distributing malicious payloads or directives.
+- API version shifts causing clients to misprocess data or bypass checks.
+- Retry storms overloading internal systems or the provider.
+- Retired integrations leaving active credentials and permissions behind.
+- Personal data sent beyond approved purposes or retention limits.
 
-Với mỗi kịch bản, ghi nguồn, đích, identity, dữ liệu, quyền, tác động, khả năng phát hiện và biện pháp giảm thiểu. Không giả định bên thứ ba đáng tin cậy chỉ vì đã qua procurement hoặc có chứng chỉ bảo mật.
+For each scenario, document source, destination, identity, data, privileges, impact, detection capability, and mitigations. Never assume a third party is trustworthy merely because it cleared procurement or holds security certifications.
 
-## 4. Xác minh nhà cung cấp và phạm vi dịch vụ
-
-Trước khi tích hợp, xác định chính xác pháp nhân, sản phẩm, môi trường và endpoint chính thức. Nhà cung cấp có thể có nhiều API host cho production, sandbox, region hoặc sản phẩm khác nhau.
-
-Cần làm rõ:
-
-- Tên pháp nhân và đơn vị vận hành dịch vụ.
-- API hostname và tài liệu chính thức.
-- Môi trường sandbox/test và production.
-- Khu vực lưu trữ và xử lý dữ liệu.
-- Subprocessor hoặc dịch vụ phụ thuộc.
-- Quy trình thông báo sự cố và thay đổi bảo mật.
-- SLA, rate limit, support channel và maintenance window.
-- Chính sách retention, export và xóa dữ liệu.
-- Cơ chế xác thực, rotation và thu hồi credential.
-- Quy trình ngừng dịch vụ và chuyển đổi nhà cung cấp.
+## 4. Verifying the provider and service scope
+
+Before integrating, confirm the exact legal entity, product, environment, and official endpoints. Providers frequently operate distinct API hosts across production, sandboxes, regions, and products.
+
+Clarify:
+
+- Legal entity name and operating unit.
+- Official API hostnames and documentation.
+- Sandbox/test vs. production environments.
+- Data storage and processing regions.
+- Subprocessors or dependent services.
+- Incident notification and security-change processes.
+- SLAs, rate limits, support channels, and maintenance windows.
+- Data retention, export, and deletion policies.
+- Credential authentication, rotation, and revocation mechanisms.
+- Service deprecation and vendor transition procedures.
 
-Không dùng endpoint lấy từ email, ticket hoặc tài liệu không xác minh nếu nó có thể nhận credential hoặc dữ liệu production. Quản lý allowlist hostname và certificate theo nguồn chính thức, có review khi nhà cung cấp thay đổi.
+Never adopt endpoints from emails, tickets, or unverified docs if they can receive production credentials or data. Maintain hostname and certificate allowlists from official sources, reviewing whenever providers make changes.
 
-## 5. Authentication và lựa chọn credential
-
-Cơ chế xác thực cần phù hợp với loại tích hợp và khả năng của nhà cung cấp:
-
-- **OAuth 2.0 client credentials:** phù hợp cho service-to-service khi client đại diện cho ứng dụng, không phải người dùng.
-- **OAuth authorization code:** phù hợp khi ứng dụng cần quyền delegated thay mặt người dùng; nên dùng PKCE cho public client theo mô hình hỗ trợ.
-- **API key:** thường xác định ứng dụng hoặc project; cần scope, rotation và hạn chế quyền.
-- **mTLS:** xác thực client bằng certificate ở tầng kết nối.
-- **HMAC request signing:** xác minh tính toàn vẹn và nguồn request theo secret dùng chung.
-- **Workload identity/federation:** trao đổi danh tính workload lấy credential ngắn hạn khi nhà cung cấp hỗ trợ.
+## 5. Authentication and credential selection
+
+Authentication mechanisms must fit the integration pattern and provider capabilities:
+
+- **OAuth 2.0 client credentials:** suitable for service-to-service calls where the client represents an application rather than a user.
+- **OAuth authorization code:** suitable when the app needs delegated rights on behalf of a user; use PKCE for public clients per supported models.
+- **API keys:** typically identify an app or project; enforce scopes, rotation, and permission limits.
+- **mTLS:** authenticates clients via certificates at the connection layer.
+- **HMAC request signing:** verifies request integrity and origin using a shared secret.
+- **Workload identity/federation:** exchanges workload identities for short-lived credentials where supported by the provider.
 
-Không chọn cơ chế chỉ vì dễ triển khai. Cần xem credential đại diện cho ai, có thể truy cập resource nào, thời hạn bao lâu, cách thu hồi và có thể giới hạn theo môi trường hoặc network không.
+Do not pick a mechanism solely for convenience. Assess whom the credential represents, which resources it accesses, its lifespan, revocation mechanics, and whether it can be constrained by environment or network.
 
-Tách credential production khỏi sandbox, developer và CI. Không dùng API key cá nhân của nhân viên cho tích hợp chạy lâu dài. Mỗi ứng dụng hoặc môi trường nên có client identity riêng để dễ thu hồi và điều tra.
+Separate production credentials from sandbox, developer, and CI credentials. Never use personal employee API keys for long-lived integrations. Every application or environment should hold its own client identity to ease revocation and investigation.
 
-## 6. OAuth scope, audience và token lifecycle
+## 6. OAuth scopes, audiences, and token lifecycles
 
-Với OAuth, cần giới hạn quyền theo scope và audience phù hợp. Scope xác định loại quyền được cấp; audience xác định resource server hoặc API dự kiến nhận token. Token được phát hành cho một API không nên được chấp nhận ở API khác chỉ vì cùng issuer.
+For OAuth, constrain permissions using appropriate scopes and audiences. Scopes define granted permissions; audiences identify the intended resource server or API. Tokens issued for one API must not be accepted by another API merely because they share an issuer.
 
-Cần kiểm tra:
+Verify:
 
-- Authorization server/issuer được tin cậy.
-- Client ID và phương thức xác thực client.
-- Scope chỉ gồm quyền tích hợp cần thiết.
-- Audience khớp API đích.
-- Thời hạn access token ngắn phù hợp.
-- Refresh token được bảo vệ và chỉ cấp khi cần.
-- Token cache không chia sẻ sai giữa user, tenant hoặc môi trường.
-- Quy trình revoke, rotate secret và xử lý client bị compromise.
-- Claim và chữ ký được xác minh theo metadata chính thức.
+- Trusted authorization server/issuer.
+- Client ID and client authentication method.
+- Scopes limited strictly to required integration permissions.
+- Audience matching the target API.
+- Appropriately short access token lifetimes.
+- Refresh tokens protected and issued only when needed.
+- Token caches never shared improperly across users, tenants, or environments.
+- Revocation, secret rotation, and compromised-client workflows.
+- Claims and signatures verified against official metadata.
 
-Không tự giải mã JWT rồi tin claim mà không xác minh chữ ký, issuer, audience, expiry và các điều kiện cần thiết. Không đưa access token vào URL query string vì URL có thể xuất hiện trong log, browser history hoặc referrer.
+Never decode a JWT and trust its claims without verifying signature, issuer, audience, expiry, and required conditions. Never pass access tokens in URL query strings, as URLs appear in logs, browser histories, and referrers.
 
-## 7. Lưu trữ và xoay vòng API key/secret
+## 7. Storing and rotating API keys and secrets
 
-API key, client secret, private key và HMAC secret là credential có thể cấp quyền truy cập hệ thống bên ngoài. Cần bảo vệ chúng như dữ liệu nhạy cảm.
+API keys, client secrets, private keys, and HMAC secrets grant access to external systems. Protect them as sensitive data.
 
-Các biện pháp:
+Controls:
 
-- Lưu trong secret manager hoặc kho credential được kiểm soát.
-- Chỉ workload cần thiết mới được đọc secret.
-- Không hardcode trong source, Dockerfile, image, config public hoặc notebook.
-- Không commit vào Git kể cả repository private.
-- Không in credential trong log, exception hoặc telemetry.
-- Tránh truyền secret qua command line nếu có thể bị ghi vào process listing.
-- Dùng credential riêng cho từng integration và environment.
-- Xoay vòng định kỳ hoặc theo policy; hỗ trợ overlap ngắn khi chuyển key.
-- Thu hồi ngay khi nghi ngờ lộ hoặc khi tích hợp kết thúc.
-- Kiểm tra backup, cache và CI artifact có chứa secret cũ không.
+- Store in secret managers or controlled credential vaults.
+- Allow only required workloads to read secrets.
+- Never hardcode in source code, Dockerfiles, images, public configs, or notebooks.
+- Never commit to Git, even in private repositories.
+- Never print credentials in logs, exceptions, or telemetry.
+- Avoid passing secrets via command-line arguments visible in process listings.
+- Provision unique credentials per integration and environment.
+- Rotate periodically or per policy; support short overlap periods during key switches.
+- Revoke immediately on suspected leaks or integration termination.
+- Audit backups, caches, and CI artifacts for lingering old secrets.
 
-Rotation cần có quy trình vận hành: tạo credential mới, cập nhật secret store, xác minh request thành công, thu hồi credential cũ và kiểm tra log. Không để hai key cùng hoạt động vô thời hạn nếu không có lý do.
+Rotations require operational discipline: mint new credentials, update secret stores, confirm successful requests, revoke old credentials, and check logs. Never leave two keys active indefinitely without justification.
 
-## 8. TLS, certificate và endpoint validation
+## 8. TLS, certificates, and endpoint validation
 
-Outbound API cần dùng HTTPS/TLS và xác minh certificate chain cùng hostname. Không bỏ qua lỗi certificate, dùng chế độ insecure hoặc tự chấp nhận mọi certificate trong production.
+Outbound APIs must use HTTPS/TLS with certificate chain and hostname verification enabled. Never ignore certificate errors, enable insecure modes, or trust arbitrary certificates in production.
 
-Cần:
+Requirements:
 
-- Dùng hostname chính thức và kiểm tra certificate.
-- Duy trì trust store và quy trình CA rotation.
-- Theo dõi certificate expiry và thay đổi endpoint.
-- Dùng mTLS nếu nhà cung cấp yêu cầu hoặc mô hình threat phù hợp.
-- Bảo vệ private key của client certificate.
-- Kiểm tra redirect và không chuyển credential sang host khác.
-- Hạn chế TLS version/cipher theo baseline được hỗ trợ.
-- Xác minh TLS ở mọi hop nếu có proxy hoặc gateway.
-- Không giả định TLS chấm dứt tại proxy đồng nghĩa traffic nội bộ sau proxy đã được bảo vệ.
+- Use official hostnames and validate certificates.
+- Maintain trust stores and CA rotation workflows.
+- Monitor certificate expirations and endpoint changes.
+- Use mTLS if required by the provider or threat model.
+- Protect client certificate private keys.
+- Inspect redirects and never forward credentials to other hosts.
+- Constrain TLS versions/ciphers per supported baselines.
+- Verify TLS across every hop when proxies or gateways are involved.
+- Never assume TLS termination at a proxy means downstream internal traffic is protected.
 
-TLS bảo vệ kênh truyền tới endpoint đã xác minh. Nó không xác nhận response đúng về nghiệp vụ, không bảo đảm nhà cung cấp xử lý dữ liệu đúng mục đích và không thay thế authorization.
+TLS protects transport to a verified endpoint. It does not validate business correctness of responses, ensure proper provider data handling, or replace authorization.
 
-## 9. Network egress và kiểm soát đích outbound
+## 9. Network egress and outbound destination control
 
-Ứng dụng gọi third-party API thường cần egress ra Internet hoặc mạng đối tác. Nếu mọi workload được phép kết nối tới mọi địa chỉ, một lỗi SSRF hoặc credential compromise có thể tạo đường truy cập rộng.
+Applications calling third-party APIs need egress to the Internet or partner networks. Allowing every workload to connect everywhere lets SSRF bugs or compromised credentials open broad outbound paths.
 
-Thiết kế nên:
+Designs should:
 
-- Chỉ cho phép workload cần tích hợp có egress.
-- Dùng egress proxy hoặc gateway tập trung khi phù hợp.
-- Allowlist hostname/domain và port của nhà cung cấp theo nhu cầu.
-- Theo dõi DNS resolution và thay đổi địa chỉ IP.
-- Hạn chế truy cập tới loopback, link-local, private network và cloud metadata endpoint.
-- Không cho service có dữ liệu nhạy cảm gọi URL tùy ý từ request người dùng.
-- Ghi nhận destination, identity và integration ID.
-- Rà soát IPv4/IPv6, proxy bypass và đường egress trực tiếp.
-- Tách egress production khỏi development và sandbox.
+- Grant egress only to workloads requiring the integration.
+- Use centralized egress proxies or gateways where suitable.
+- Allowlist provider hostnames/domains and required ports.
+- Monitor DNS resolution and IP address changes.
+- Block access to loopback, link-local, private networks, and cloud metadata endpoints.
+- Prevent services holding sensitive data from calling arbitrary user-supplied URLs.
+- Log destinations, identities, and integration IDs.
+- Audit IPv4/IPv6, proxy bypasses, and direct egress paths.
+- Separate production egress from development and sandbox egress.
 
-Allowlist IP tĩnh có thể không phù hợp với nhà cung cấp dùng CDN hoặc dải IP thay đổi. Khi đó, dùng proxy/FQDN-aware control nếu có, kết hợp xác minh TLS hostname và quản lý cập nhật endpoint theo nguồn chính thức. Không mở toàn bộ dải cloud provider chỉ để tránh phải cập nhật allowlist.
+Static IP allowlists can break for providers behind CDNs or dynamic IPs. In those cases, pair proxy/FQDN-aware controls with TLS hostname verification and update endpoints from official feeds. Never allowlist entire cloud provider IP ranges just to avoid maintaining allowlists.
 
-## 10. SSRF, redirect và URL manipulation
+## 10. SSRF, redirects, and URL manipulation
 
-Nếu ứng dụng nhận URL từ người dùng hoặc message rồi dùng URL đó để gọi third-party API, attacker có thể lợi dụng request để truy cập dịch vụ nội bộ hoặc metadata endpoint.
+If an application accepts URLs from users or messages to call third-party APIs, attackers can abuse those requests to reach internal services or metadata endpoints.
 
-Các kiểm soát:
+Controls:
 
-- Ưu tiên chọn provider/endpoint từ cấu hình tin cậy, không nhận base URL tùy ý.
-- Parse URL bằng thư viện chuẩn, không kiểm tra bằng substring.
-- Allowlist scheme, hostname, port và path cần thiết.
-- Chặn loopback, link-local, private IP và metadata endpoint nếu không có use case.
-- Kiểm tra DNS resolution và địa chỉ thực tế trước kết nối.
-- Xử lý DNS rebinding và thay đổi IP trong thời gian kết nối theo khả năng của HTTP client/proxy.
-- Tắt redirect hoặc giới hạn redirect; kiểm tra lại host ở mỗi bước.
-- Không chuyển Authorization header hoặc client credential sang host khác.
-- Đặt timeout, response size limit và giới hạn số redirect.
-- Giới hạn egress ở tầng network để có defense in depth.
+- Prefer selecting providers/endpoints from trusted configs rather than accepting arbitrary base URLs.
+- Parse URLs with standard libraries; never validate via substring checks.
+- Allowlist required schemes, hostnames, ports, and paths.
+- Block loopback, link-local, private IPs, and metadata endpoints unless a valid use case exists.
+- Inspect DNS resolution and resolved IPs prior to connecting.
+- Mitigate DNS rebinding and mid-connection IP shifts within HTTP client/proxy capabilities.
+- Disable redirects or limit redirects, re-validating hosts at every step.
+- Never forward `Authorization` headers or client credentials across hosts.
+- Enforce timeouts, response size limits, and redirect caps.
+- Enforce network-layer egress controls for defense in depth.
 
-Không coi URL có hostname hợp lệ ban đầu là an toàn nếu client tự động theo redirect sang địa chỉ khác. Cần kiểm tra đích cuối và bảo đảm credential không bị chuyển tiếp.
+Do not assume an initially valid hostname stays safe if the client follows redirects automatically. Validate final destinations and prevent credential forwarding.
 
-## 11. Request construction và data minimization
+## 11. Request construction and data minimization
 
-Chỉ gửi trường dữ liệu cần thiết cho chức năng đã phê duyệt. Mỗi request cần có schema, mục đích và phân loại dữ liệu rõ ràng.
+Transmit only fields necessary for the approved capability. Each request requires an explicit schema, purpose, and data classification.
 
-Cần rà soát:
+Review:
 
-- Có gửi PII, payment data, credential hoặc dữ liệu nội bộ không cần thiết không?
-- Có thể dùng reference/tokenized ID thay cho dữ liệu đầy đủ không?
-- Query parameter có chứa secret hoặc dữ liệu cá nhân không?
-- Header có chứa thông tin nội bộ, hostname hoặc user identity không cần thiết không?
-- Request body có chứa field debug hoặc metadata thừa không?
-- Có giới hạn kích thước và số lượng record không?
-- Có xác minh consent, purpose và tenant trước khi gửi không?
-- Có mã hóa hoặc tokenization ở tầng ứng dụng khi cần không?
+- Are unnecessary PII, payment details, credentials, or internal data sent?
+- Can reference/tokenized IDs replace full records?
+- Do query parameters carry secrets or personal data?
+- Do headers carry unneeded internal details, hostnames, or user identities?
+- Do request bodies carry debug fields or extraneous metadata?
+- Are request sizes and record counts capped?
+- Are consent, purpose, and tenant checked prior to sending?
+- Is application-layer encryption or tokenization applied when needed?
 
-Data minimization giảm tác động khi nhà cung cấp, log hoặc API credential bị compromise. Không gửi toàn bộ object nội bộ chỉ vì API có thể nhận nó. Chỉ ánh xạ field được phép qua adapter và review schema khi provider thêm trường mới.
+Data minimization limits impact if the provider, logs, or API credentials are compromised. Never ship whole internal objects simply because the API accepts them. Map permitted fields through an adapter and review schemas whenever providers add new fields.
 
-## 12. Response validation và xử lý dữ liệu trả về
+## 12. Response validation and handling returned data
 
-Response từ third-party API là input không đáng tin cậy. Provider có thể bị compromise, trả lỗi sai định dạng, thay đổi schema hoặc phản hồi dữ liệu do một nguồn khác kiểm soát.
+Responses from third-party APIs are untrusted input. Providers can be compromised, emit malformed errors, change schemas, or echo data controlled by another party.
 
-Cần:
+Requirements:
 
-- Xác minh HTTP status và Content-Type.
-- Giới hạn response size, nesting depth và số phần tử.
-- Parse bằng thư viện được cập nhật.
-- Validate schema, kiểu dữ liệu, range và business invariant.
-- Xử lý field thiếu, field lạ và API version khác.
-- Không tin ID, tenant, role hoặc trạng thái chỉ vì provider trả về.
-- Không dùng response trực tiếp trong SQL, shell, template, file path hoặc URL.
-- Xác minh chữ ký hoặc checksum nếu giao thức cung cấp.
-- Không hiển thị error body nguyên vẹn cho người dùng.
-- Lưu provider request ID để hỗ trợ điều tra mà không ghi payload nhạy cảm.
+- Verify HTTP status and `Content-Type`.
+- Cap response size, nesting depth, and element counts.
+- Parse using maintained libraries.
+- Validate schemas, data types, ranges, and business invariants.
+- Handle missing fields, unknown fields, and differing API versions.
+- Never trust IDs, tenants, roles, or statuses merely because the provider returned them.
+- Never pass responses directly into SQL, shells, templates, file paths, or URLs.
+- Verify signatures or checksums if provided by the protocol.
+- Never expose raw provider error bodies to end users.
+- Retain provider request IDs for troubleshooting without logging sensitive payloads.
 
-Một HTTP 200 chỉ cho biết request được xử lý ở tầng giao thức. Nó không chứng minh dữ liệu đúng, giao dịch đã hoàn tất hoặc trạng thái nghiệp vụ hợp lệ. Cần kiểm tra business status và đối soát khi hành động có tác động tài chính hoặc dữ liệu quan trọng.
+An HTTP 200 confirms only protocol-level handling. It does not prove data accuracy, transaction completion, or valid business state. Verify business status and reconcile actions involving financial or critical data impacts.
 
-## 13. Webhook inbound và xác minh chữ ký
+## 13. Inbound webhooks and signature verification
 
-Webhook là request do nhà cung cấp gửi tới endpoint của tổ chức khi một sự kiện xảy ra. Endpoint webhook cần xác minh nguồn request trước khi thực hiện side effect.
+Webhooks are requests pushed by providers to organizational endpoints when events occur. Webhook endpoints must authenticate request origin before executing side effects.
 
-Các biện pháp:
+Controls:
 
-- Dùng HTTPS và endpoint riêng cho từng integration khi phù hợp.
-- Xác minh chữ ký HMAC hoặc chữ ký bất đối xứng theo tài liệu provider.
-- Tính chữ ký trên đúng raw request body và canonicalization được quy định.
-- Dùng constant-time comparison khi so sánh MAC.
-- Xác minh timestamp và giới hạn thời gian chấp nhận để giảm replay.
-- Dùng event ID để deduplicate.
-- Xác minh account/merchant/tenant reference theo dữ liệu đã đăng ký.
-- Không tin IP source đơn lẻ nếu provider không cam kết và duy trì dải IP.
-- Trả response nhanh sau khi xác minh và đưa xử lý nặng vào queue an toàn.
-- Không thực hiện hành động nghiệp vụ trước khi xác minh chữ ký.
+- Enforce HTTPS and dedicated endpoints per integration where appropriate.
+- Verify HMAC or asymmetric signatures per provider documentation.
+- Compute signatures over exact raw request bodies and specified canonicalization.
+- Compare MACs using constant-time functions.
+- Validate timestamps and enforce acceptance windows to curb replays.
+- Deduplicate via event IDs.
+- Cross-check account/merchant/tenant references against registered records.
+- Never trust source IP alone unless the provider commits to and maintains fixed IP ranges.
+- Respond quickly post-verification and offload heavy work to secure queues.
+- Execute zero business actions before signature verification completes.
 
-Nếu provider dùng shared secret, cần quản lý key version và rotation. Nếu dùng public key hoặc certificate, xác minh issuer, key ID và quy trình thay key. Khi hỗ trợ nhiều provider, không dùng một secret chung cho mọi webhook.
+When providers use shared secrets, manage key versions and rotation. When using public keys or certificates, check issuers, key IDs, and key-rollover processes. Across multiple providers, never share one secret across all webhooks.
 
-## 14. Chống replay và xử lý webhook trùng
+## 14. Replay protection and handling duplicate webhooks
 
-Webhook có thể được gửi lại do timeout, retry của provider hoặc hành vi replay độc hại. Consumer webhook cần thiết kế idempotent.
+Webhooks can be redelivered due to timeouts, provider retries, or malicious replays. Webhook consumers must be designed idempotently.
 
-Cần:
+Requirements:
 
-- Xác minh timestamp hoặc nonce theo giao thức.
-- Dùng event ID duy nhất và lưu trạng thái đã xử lý.
-- Đặt unique constraint cho event key phù hợp.
-- Không chỉ dựa vào thứ tự nhận webhook.
-- Xác minh trạng thái giao dịch qua API chính thức khi event quan trọng.
-- Ghi nhận duplicate mà không thực hiện side effect lần nữa.
-- Có retention cho deduplication record phù hợp với retry window.
-- Xử lý event đến muộn và event trạng thái cũ.
-- Đối soát giao dịch định kỳ với provider nếu nghiệp vụ yêu cầu.
+- Validate timestamps or nonces per protocol.
+- Track unique event IDs and processed state.
+- Enforce unique constraints on appropriate event keys.
+- Never rely solely on webhook arrival order.
+- Verify transaction statuses via official APIs for critical events.
+- Record duplicates without re-executing side effects.
+- Retain deduplication records long enough to span retry windows.
+- Handle late-arriving and stale-status events.
+- Reconcile transactions periodically with the provider if required by business logic.
 
-Không giả định provider chỉ gửi một lần hoặc gửi theo đúng thứ tự. Ví dụ, webhook payment có thể đến lặp hoặc trạng thái cập nhật có thể đến sau trạng thái hoàn tất. Cần dùng state machine và version/sequence khi có thể.
+Never assume a provider sends events only once or in strict order. For instance, payment webhooks may arrive duplicated or an update may trail a completion event. Use state machines and versions/sequences whenever feasible.
 
-## 15. Rate limit, timeout và retry
+## 15. Rate limits, timeouts, and retries
 
-Third-party API thường có quota, rate limit và giới hạn concurrency. Client cần xử lý các giới hạn này để không gây quá tải hoặc tạo lỗi dây chuyền.
+Third-party APIs impose quotas, rate limits, and concurrency caps. Clients must respect these bounds to prevent overload or cascading outages.
 
-Nguyên tắc:
+Principles:
 
-- Đặt connect timeout, read timeout và overall deadline.
-- Tôn trọng HTTP 429 và Retry-After nếu có.
-- Dùng exponential backoff với jitter cho lỗi tạm thời.
-- Giới hạn số lần retry và tổng thời gian.
-- Chỉ retry method/operation có thể retry an toàn.
-- Dùng idempotency key cho thao tác tạo giao dịch nếu provider hỗ trợ.
-- Không retry lỗi validation, authentication hoặc authorization như lỗi transient.
-- Dùng circuit breaker và bulkhead để cô lập provider lỗi.
-- Giới hạn concurrency và queue depth.
-- Theo dõi quota theo client, tenant và provider.
+- Configure connect timeouts, read timeouts, and overall deadlines.
+- Honor HTTP `429` and `Retry-After` headers when present.
+- Use exponential backoff with jitter for transient errors.
+- Cap retry attempts and total duration.
+- Retry only operations safe to retry.
+- Pass idempotency keys on mutating/creation calls when supported by the provider.
+- Never retry validation, authentication, or authorization errors as transient failures.
+- Use circuit breakers and bulkheads to isolate failing providers.
+- Cap concurrency and queue depth.
+- Track quotas per client, tenant, and provider.
 
-Retry một POST không có idempotency có thể tạo giao dịch trùng nếu provider đã xử lý request nhưng response bị mất. Với thao tác quan trọng, cần dùng idempotency key, query trạng thái hoặc reconciliation thay vì gửi lại mù quáng.
+Retrying a `POST` without idempotency can create duplicate transactions if the provider processed the request before the response dropped. For critical operations, rely on idempotency keys, status queries, or reconciliation rather than blind retries.
 
-## 16. Pagination, batch và response size
+## 16. Pagination, batches, and response sizes
 
-API list hoặc export có thể trả lượng dữ liệu lớn. Consumer cần giới hạn số trang, page size, thời gian và tổng dung lượng.
+List or export APIs can return massive datasets. Consumers must bound page counts, page sizes, durations, and total bytes.
 
-Cần:
+Requirements:
 
-- Dùng page size theo giới hạn provider.
-- Kiểm tra cursor/next link trước khi gọi tiếp.
-- Giới hạn số trang và overall deadline.
-- Xác minh next URL thuộc hostname được phép.
-- Tránh tải toàn bộ dữ liệu vào memory.
-- Xử lý checkpoint để tiếp tục an toàn khi job bị gián đoạn.
-- Deduplicate record giữa các trang hoặc batch.
-- Giới hạn kích thước file và số record.
-- Kiểm tra compression ratio để tránh decompression bomb.
-- Không lưu export vào storage public hoặc vị trí không được bảo vệ.
+- Use provider-bounded page sizes.
+- Validate cursors/next links prior to subsequent calls.
+- Cap total pages and overall deadlines.
+- Confirm next URLs belong to permitted hostnames.
+- Avoid buffering entire datasets in memory.
+- Persist checkpoints to resume safely after job interruptions.
+- Deduplicate records across pages or batches.
+- Cap file sizes and record counts.
+- Check compression ratios to guard against decompression bombs.
+- Never save exports to public or unprotected storage.
 
-Nếu provider trả next link trong response, không tự động gọi URL tùy ý. Parse và xác minh host/path, hoặc chỉ dùng cursor token với base URL được cấu hình.
+If providers return `next` links in responses, never follow arbitrary URLs blindly. Parse and verify host/path, or combine cursor tokens exclusively with configured base URLs.
 
-## 17. API versioning và contract management
+## 17. API versioning and contract management
 
-Third-party API có thể thay đổi endpoint, schema, authentication, field semantics hoặc deprecate phiên bản. Thay đổi nhỏ ở provider có thể làm client xử lý sai hoặc vô tình mở rộng dữ liệu.
+Third-party APIs may alter endpoints, schemas, authentication, field semantics, or deprecate versions. Minor provider shifts can cause client misinterpretation or inadvertent data expansion.
 
-Cần quản lý:
+Manage:
 
-- API version và ngày sunset.
-- OpenAPI/schema hoặc contract reference.
-- Changelog và kênh thông báo thay đổi.
-- Compatibility test trong sandbox.
-- Quy tắc xử lý field mới hoặc không biết.
-- Version pin trong SDK/client library.
-- Rollback hoặc fallback strategy.
-- Owner theo dõi thông báo provider.
-- Thời hạn cập nhật trước khi version bị ngừng.
+- API versions and sunset dates.
+- OpenAPI/schemas or contract references.
+- Changelogs and change-notification channels.
+- Compatibility testing in sandboxes.
+- Rules for handling new or unknown fields.
+- Version pinning in SDKs/client libraries.
+- Rollback or fallback strategies.
+- Owners monitoring provider announcements.
+- Update deadlines ahead of version retirement.
 
-Không tự động chấp nhận mọi thay đổi schema mà không review. Field mới có thể chứa dữ liệu nhạy cảm, trạng thái mới hoặc thay đổi ý nghĩa của trường hiện tại. Contract test nên phát hiện thay đổi không tương thích trước khi deploy.
+Never auto-accept schema changes without review. New fields may introduce sensitive data, alter states, or shift semantics of existing fields. Contract tests should catch breaking changes prior to deployment.
 
-## 18. SDK và supply-chain risk
+## 18. SDK and supply-chain risks
 
-SDK giúp tích hợp nhanh nhưng cũng thêm dependency và code chạy với quyền của ứng dụng. SDK có thể chứa lỗ hổng, telemetry ngoài dự kiến, dependency bắc cầu hoặc cơ chế tự động gửi dữ liệu.
+SDKs speed up integration yet introduce dependencies and third-party code running with application privileges. SDKs may harbor vulnerabilities, unintended telemetry, transitive dependencies, or automatic data collection.
 
-Trước khi dùng SDK:
+Before adopting an SDK:
 
-- Xác minh nguồn phát hành và repository chính thức.
-- Kiểm tra maintainer, release cadence và security advisory.
-- Pin version và quản lý lockfile.
-- Scan dependency trực tiếp và bắc cầu.
-- Review permission, network destination và telemetry.
-- Tránh tải executable hoặc plugin động ngoài pipeline kiểm soát.
-- Kiểm tra cách SDK lưu token, retry và log request.
-- Theo dõi thay đổi license và dependency.
-- Có khả năng thay SDK bằng HTTP client hoặc adapter khi cần.
+- Verify the official publisher and repository.
+- Review maintainers, release cadence, and security advisories.
+- Pin versions and maintain lockfiles.
+- Scan direct and transitive dependencies.
+- Review permissions, network destinations, and telemetry.
+- Avoid dynamic downloads of executables or plugins outside controlled pipelines.
+- Inspect how the SDK stores tokens, retries, and logs requests.
+- Track license and dependency changes.
+- Retain the ability to swap the SDK for a plain HTTP client or adapter if necessary.
 
-Không giả định SDK chính thức luôn an toàn. Cần đánh giá đúng package name, namespace và nguồn phân phối để tránh dependency confusion hoặc package giả mạo.
+Never assume an "official" SDK is automatically safe. Verify exact package names, namespaces, and registries to prevent dependency confusion or typosquatting.
 
-## 19. API gateway, adapter và cô lập tích hợp
+## 19. API gateways, adapters, and isolating integrations
 
-Một adapter hoặc integration service riêng có thể cô lập logic third-party khỏi domain application. Adapter chịu trách nhiệm xác thực provider, ánh xạ schema, chuẩn hóa lỗi, giới hạn dữ liệu và áp dụng retry.
+A dedicated adapter or integration service isolates third-party logic from the core domain application. The adapter handles provider authentication, schema mapping, error normalization, data minimization, and retries.
 
-Thiết kế nên:
+Designs should:
 
-- Dùng interface nội bộ ổn định, không để domain model phụ thuộc trực tiếp provider schema.
-- Lưu credential trong secret manager và chỉ adapter được đọc.
-- Giới hạn network egress của adapter tới provider cần thiết.
-- Đặt timeout, rate limit, circuit breaker và request size limit.
-- Chuẩn hóa error code và provider request ID.
-- Không truyền provider response thô tới client.
-- Tách queue và worker theo provider nếu cần isolation.
-- Ghi audit integration ID và business correlation ID.
-- Có feature flag để tắt tích hợp khi provider gặp sự cố.
-- Tránh adapter trở thành proxy tùy ý tới mọi URL.
+- Expose stable internal interfaces rather than coupling domain models to provider schemas.
+- Store credentials in secret managers accessible solely to the adapter.
+- Restrict adapter network egress exclusively to required providers.
+- Enforce timeouts, rate limits, circuit breakers, and request size caps.
+- Normalize error codes and capture provider request IDs.
+- Never forward raw provider responses to end clients.
+- Separate queues and workers per provider when isolation is warranted.
+- Log integration IDs and business correlation IDs.
+- Provide feature flags to disable integrations during provider incidents.
+- Prevent adapters from acting as open proxies to arbitrary URLs.
 
-API gateway có thể áp dụng authentication, quota và logging, nhưng không thay thế validation nghiệp vụ hoặc quyền ở service đích. Cần hiểu nơi nào thực thi từng kiểm soát để tránh khoảng trống giữa gateway và adapter.
+API gateways enforce authentication, quotas, and logging, yet they do not replace business validation or target-service authorization. Understand where each control runs to avoid gaps between gateway and adapter.
 
-## 20. Logging, privacy và observability
+## 20. Logging, privacy, and observability
 
-Log tích hợp giúp điều tra lỗi và theo dõi provider, nhưng request/response thường chứa dữ liệu nhạy cảm.
+Integration logs help troubleshoot errors and monitor providers, yet requests/responses routinely contain sensitive data.
 
-Nên ghi:
+Log:
 
-- Integration ID và provider.
-- Endpoint path đã chuẩn hóa, không gồm secret query.
-- HTTP method và status.
-- Latency, retry count và timeout.
-- Provider request/correlation ID.
-- Principal hoặc workload identity đã được xác minh.
-- Kết quả xác thực webhook và chữ ký.
-- API version và schema version.
-- Data classification hoặc loại nghiệp vụ.
-- Error category và outcome.
+- Integration ID and provider.
+- Normalized endpoint paths excluding secret query strings.
+- HTTP methods and status codes.
+- Latency, retry counts, and timeouts.
+- Provider request/correlation IDs.
+- Verified principal or workload identity.
+- Webhook authentication and signature verification outcomes.
+- API version and schema version.
+- Data classification or business operation type.
+- Error categories and outcomes.
 
-Không ghi mặc định:
+Never log by default:
 
-- Authorization header, API key, access/refresh token.
-- Cookie, private key hoặc HMAC secret.
-- Payment data hoặc PII đầy đủ.
-- Webhook signature nếu có thể tái sử dụng.
-- Full request/response body.
-- URL query có token hoặc dữ liệu cá nhân.
+- `Authorization` headers, API keys, or access/refresh tokens.
+- Cookies, private keys, or HMAC secrets.
+- Payment details or full PII.
+- Reusable webhook signatures.
+- Full request/response bodies.
+- URL query parameters containing tokens or personal data.
 
-Redact trước khi log, không chỉ che khi hiển thị dashboard. Cần xác định retention, quyền truy cập log, vùng lưu trữ và cách xử lý yêu cầu xóa dữ liệu. Metrics nên tránh label có high cardinality như user ID, token hoặc toàn bộ URL.
+Redact prior to logging rather than masking only in dashboard UIs. Define retention, log access controls, storage regions, and data-deletion handling. Avoid high-cardinality metric labels like user IDs, tokens, or full URLs.
 
-## 21. Availability, fallback và business continuity
+## 21. Availability, fallbacks, and business continuity
 
-Third-party API có thể chậm, gián đoạn, giới hạn quota hoặc ngừng dịch vụ. Tích hợp cần xác định hành vi khi provider không khả dụng.
+Third-party APIs can slow down, fail, hit quota limits, or shut down. Integrations must define behavior during provider outages.
 
-Cần làm rõ:
+Clarify:
 
-- Chức năng nào có thể tiếp tục hoạt động khi provider lỗi?
-- Có thể queue request để xử lý sau hay không?
-- Dữ liệu nào cần cache và trong bao lâu?
-- Fallback có làm giảm tính chính xác hoặc tăng rủi ro không?
-- Khi nào cần fail closed thay vì dùng dữ liệu cũ?
-- Có provider dự phòng hoặc quy trình thủ công không?
-- Làm sao đối soát request đã gửi nhưng chưa nhận response?
-- Ai quyết định bật/tắt tích hợp và thông báo người dùng?
+- Which capabilities can continue functioning when the provider fails?
+- Can requests be queued for deferred processing?
+- Which data may be cached and for how long?
+- Do fallbacks reduce accuracy or elevate risk?
+- When must the system fail closed rather than relying on stale data?
+- Are backup providers or manual fallback procedures available?
+- How are in-flight requests with unknown outcomes reconciled?
+- Who decides to toggle integrations and notify users?
 
-Không dùng stale response cho quyết định nhạy cảm như quyền truy cập, trạng thái thanh toán hoặc xác minh danh tính nếu nghiệp vụ không cho phép. Fallback cần được review như một nhánh logic bảo mật riêng.
+Never use stale responses for sensitive decisions like access control, payment status, or identity verification unless explicitly permitted by business policy. Review fallbacks as dedicated security logic branches.
 
-## 22. Kiểm thử bảo mật tích hợp
+## 22. Integration security testing
 
-Kiểm thử nên bao phủ cả client request, provider response, webhook và vận hành credential.
+Testing should span outbound client requests, provider responses, webhooks, and credential lifecycle management.
 
-Các nhóm kiểm tra:
+Test categories:
 
-1. **Endpoint allowlist:** client chỉ gọi hostname và path đã được phê duyệt.
-2. **TLS:** xác minh certificate, hostname và redirect.
-3. **Authentication:** token sai, hết hạn, sai audience hoặc credential bị thu hồi bị từ chối.
-4. **Authorization:** scope và quyền provider chỉ đủ cho mục đích tích hợp.
-5. **Secret handling:** credential không xuất hiện trong source, image, log hoặc artifact.
-6. **SSRF:** URL/redirect/DNS không thể dẫn tới metadata hoặc mạng nội bộ ngoài phạm vi.
-7. **Request minimization:** chỉ field cần thiết được gửi đi.
-8. **Response validation:** status, Content-Type, schema, size và business invariant được kiểm tra.
-9. **Webhook signature:** payload bị sửa hoặc signature sai bị từ chối.
-10. **Replay/duplicate:** event lặp hoặc timestamp cũ không tạo side effect trùng.
-11. **Retry/idempotency:** timeout sau khi provider đã xử lý không tạo giao dịch trùng.
-12. **Rate limit:** 429, Retry-After và quota được xử lý đúng.
-13. **Pagination:** next link ngoài host allowlist bị từ chối.
-14. **Version compatibility:** thay đổi schema/API được phát hiện trước release.
-15. **Failure mode:** timeout, 5xx, DNS failure và provider outage không làm sập hệ thống nội bộ.
-16. **Logging:** token và payload nhạy cảm được redact.
-17. **Offboarding:** credential và webhook cũ bị thu hồi khi tích hợp ngừng.
-
-Dùng sandbox hoặc mock server với dữ liệu giả. Không thử tải dữ liệu lớn, gửi giao dịch thật hoặc gây tải lên endpoint production của nhà cung cấp nếu chưa có phạm vi và phê duyệt rõ ràng.
-
-## 23. Vendor lifecycle và offboarding
-
-Tích hợp cần được rà soát trong suốt vòng đời, không chỉ ở thời điểm onboarding.
-
-Các mốc cần review:
-
-- Thay đổi mục đích hoặc loại dữ liệu được gửi.
-- Thêm scope, endpoint, webhook hoặc SDK.
-- Chuyển region hoặc thay subprocessor.
-- Thay đổi authentication, certificate hoặc API version.
-- Provider thông báo incident hoặc security advisory.
-- SLA hoặc quota thay đổi.
-- Tích hợp không còn được sử dụng.
-- Hợp đồng hết hạn hoặc tổ chức đổi nhà cung cấp.
-
-Khi offboarding:
-
-1. Dừng request và webhook theo kế hoạch.
-2. Thu hồi OAuth client, API key, certificate và webhook secret.
-3. Xóa hoặc vô hiệu hóa subscription, callback và allowlist.
-4. Gỡ quyền egress/ingress không còn cần.
-5. Xóa token cache và credential khỏi secret store, CI và runtime.
-6. Xác nhận dữ liệu đã được export hoặc xóa theo thỏa thuận.
-7. Xóa SDK/config nếu không còn sử dụng.
-8. Giữ audit evidence và cập nhật inventory.
-9. Kiểm tra không còn retry queue hoặc scheduled job gọi provider.
-10. Theo dõi traffic sau khi tắt để phát hiện client còn sót.
-
-Không chỉ xóa API key khỏi ứng dụng. Webhook, IP allowlist, OAuth grant, provider-side service account và bản sao dữ liệu có thể vẫn còn hiệu lực.
-
-## 24. Incident response khi provider hoặc tích hợp bị compromise
-
-Khi phát hiện provider bị compromise, credential bị lộ hoặc dữ liệu trao đổi bất thường, cần giới hạn luồng và xác định phạm vi ảnh hưởng.
-
-Quy trình tham khảo:
-
-1. Xác định integration ID, provider, endpoint, credential và workload liên quan.
-2. Bảo toàn log request/response metadata, webhook event, audit và provider notice.
-3. Tạm dừng hoặc giới hạn tích hợp nếu tiếp tục trao đổi có thể gây hại.
-4. Thu hồi hoặc rotate credential, certificate và webhook secret.
-5. Chặn endpoint hoặc scope bị ảnh hưởng theo policy.
-6. Xác định dữ liệu đã gửi, nhận, truy cập hoặc lưu tại provider.
-7. Kiểm tra webhook giả mạo, replay, response bất thường và side effect.
-8. Đối soát giao dịch hoặc trạng thái nghiệp vụ với nguồn dữ liệu đáng tin cậy.
-9. Khôi phục từ credential và endpoint đã xác minh.
-10. Thực hiện nghĩa vụ thông báo theo hợp đồng và quy định áp dụng.
-11. Cập nhật threat model, vendor review và monitoring.
-12. Xác nhận traffic và quyền cũ đã được thu hồi.
-
-Không giả định provider sẽ phát hiện và thông báo đầy đủ mọi sự cố. Tổ chức cần telemetry riêng để phát hiện thay đổi volume, destination, response pattern và quyền sử dụng credential.
-
-## 25. Chỉ số quản lý Third-party API
-
-Có thể theo dõi:
-
-- **Tỷ lệ tích hợp có owner và inventory:** đo mức độ quản lý.
-- **Tỷ lệ tích hợp có security review:** theo mức nhạy cảm và quyền được cấp.
-- **Tỷ lệ credential riêng và ngắn hạn:** giảm secret dùng chung.
-- **Số scope/API key có quyền vượt mục đích:** theo dõi least privilege.
-- **Tỷ lệ outbound endpoint nằm trong allowlist:** đo kiểm soát egress.
-- **Tỷ lệ webhook xác minh chữ ký và chống replay:** đo bảo vệ inbound.
-- **Tỷ lệ request/response có schema validation:** giảm dữ liệu sai định dạng.
-- **Số request bị timeout, 429 và 5xx:** theo dõi độ ổn định provider.
-- **Tỷ lệ operation có idempotency/reconciliation:** giảm side effect trùng.
-- **Tỷ lệ log đã redact:** giảm lộ credential và dữ liệu cá nhân.
-- **Số tích hợp dùng API/SDK sắp sunset:** hỗ trợ lifecycle.
-- **Thời gian thu hồi credential khi incident/offboarding:** đo khả năng phản ứng.
-
-Không nên đánh giá tích hợp chỉ bằng uptime của provider hoặc số lỗi HTTP. Cần kết hợp tính đúng đắn nghiệp vụ, quyền, dữ liệu, khả năng phục hồi và mức độ kiểm soát vòng đời.
-
-## 26. Sai lầm thường gặp
-
-- **Tin nhà cung cấp vì có hợp đồng:** bỏ qua response, credential và thay đổi vận hành.
-- **Dùng API key cá nhân:** khó quản lý và thu hồi khi nhân sự rời tổ chức.
-- **Cấp scope rộng:** credential bị lộ có thể truy cập nhiều dữ liệu hơn mục đích.
-- **Dùng chung credential giữa sandbox và production:** tăng phạm vi ảnh hưởng.
-- **Bỏ qua TLS validation:** cho phép kết nối tới endpoint giả mạo.
-- **Cho URL tùy ý:** tạo đường SSRF hoặc chuyển credential qua redirect.
-- **Tin HTTP 200:** không kiểm tra schema và trạng thái nghiệp vụ.
-- **Tin webhook chỉ vì IP nguồn:** bỏ qua chữ ký và replay.
-- **Retry mọi request:** có thể tạo giao dịch hoặc side effect trùng.
-- **Không tôn trọng rate limit:** làm provider từ chối hoặc khóa client.
-- **Ghi toàn bộ payload:** lộ token và dữ liệu nhạy cảm qua log.
-- **Dùng SDK không pin version:** mở rộng supply-chain risk.
-- **Không kiểm soát pagination link:** gọi host ngoài dự kiến.
-- **Quên offboarding:** credential và webhook cũ vẫn hoạt động.
-- **Không đối soát sau sự cố:** trạng thái nội bộ có thể khác trạng thái provider.
-
-## 27. Checklist thực hành
-
-Khi thiết kế hoặc rà soát Third-party API, hãy kiểm tra:
-
-- [ ] Mỗi tích hợp có provider, owner, purpose, environment và inventory không?
-- [ ] Endpoint production/sandbox đã được xác minh từ nguồn chính thức chưa?
-- [ ] Đã mô hình hóa outbound request, inbound webhook và luồng dữ liệu hai chiều chưa?
-- [ ] Credential riêng cho từng ứng dụng/môi trường và được cấp least privilege không?
-- [ ] OAuth scope, audience, issuer, expiry và refresh token được xác minh không?
-- [ ] API key, client secret và private key được lưu trong secret manager và có rotation không?
-- [ ] TLS certificate và hostname được xác minh ở mọi hop không?
-- [ ] Egress chỉ tới hostname/port cần thiết và có kiểm soát DNS/IPv6 không?
-- [ ] URL, redirect và pagination link được kiểm tra để chống SSRF không?
-- [ ] Request chỉ gửi dữ liệu tối thiểu theo mục đích được phê duyệt không?
-- [ ] Response được kiểm tra status, Content-Type, schema, size và business invariant không?
-- [ ] Webhook xác minh chữ ký, timestamp, event ID và tenant/account context không?
-- [ ] Duplicate event và retry được xử lý idempotent không?
-- [ ] Timeout, backoff, Retry-After, circuit breaker và concurrency limit được cấu hình không?
-- [ ] SDK/dependency có nguồn chính thức, version pin và vulnerability review không?
-- [ ] Log/trace redact token, PII, payment data và payload nhạy cảm không?
-- [ ] API version, changelog, sunset và contract test có owner theo dõi không?
-- [ ] Có fallback và reconciliation cho provider outage hoặc response không xác định không?
-- [ ] Có quy trình offboarding để thu hồi key, webhook, grant và network rule không?
-- [ ] Có incident playbook để tạm dừng tích hợp, rotate credential và đánh giá dữ liệu không?
-
-Third-party API mở rộng năng lực ứng dụng nhưng đồng thời mở rộng ranh giới tin cậy, đường truyền dữ liệu và số danh tính có quyền truy cập. Khi tích hợp được kiểm kê, endpoint được xác minh, credential và scope được giới hạn, egress/SSRF được kiểm soát, response và webhook được xác thực, retry có idempotency, dữ liệu được tối thiểu hóa và vòng đời nhà cung cấp được quản lý, tổ chức có thể giảm nguy cơ lộ dữ liệu, giả mạo sự kiện và phụ thuộc không kiểm soát vào hệ thống bên ngoài.
+1. **Endpoint allowlists:** clients reach only approved hostnames and paths.
+2. **TLS:** verify certificates, hostnames, and redirects.
+3. **Authentication:** invalid, expired, wrong-audience, or revoked credentials are rejected.
+4. **Authorization:** provider scopes/permissions match minimum integration needs.
+5. **Secret handling:** credentials absent from source, images, logs, and artifacts.
+6. **SSRF:** URLs/redirects/DNS cannot reach metadata or unauthorized internal networks.
+7. **Request minimization:** only required fields are transmitted.
+8. **Response validation:** status, `Content-Type`, schema, size, and business invariants are checked.
+9. **Webhook signatures:** tampered payloads or invalid signatures are rejected.
+10. **Replay/duplicates:** repeated events or stale timestamps trigger zero duplicate side effects.
+11. **Retry/idempotency:** timeouts after provider processing create no duplicate transactions.
+12. **Rate limits:** `429`, `Retry-After`, and quotas are handled properly.
+13. **Pagination:** out-of-allowlist next links are rejected.
+14. **Version compatibility:** schema/API shifts are caught prior to release.
+15. **Failure modes:** timeouts, `5xx`, DNS failures, and provider outages do not crash internal systems.
+16. **Logging:** tokens and sensitive payloads are redacted.
+17. **Offboarding:** old credentials and webhooks are revoked when integrations end.
+
+Use sandboxes or mock servers with synthetic data. Never scrape large datasets, submit real transactions, or load-test provider production endpoints without explicit scope and approval.
+
+## 23. Vendor lifecycles and offboarding
+
+Integrations require ongoing governance throughout their lifecycle, not solely at onboarding.
+
+Review triggers:
+
+- Changes in purpose or transmitted data categories.
+- Added scopes, endpoints, webhooks, or SDKs.
+- Region migrations or subprocessor changes.
+- Authentication, certificate, or API version updates.
+- Provider incident notices or security advisories.
+- SLA or quota changes.
+- Unused integrations.
+- Contract expirations or vendor replacements.
+
+Offboarding steps:
+
+1. Stop requests and webhooks per plan.
+2. Revoke OAuth clients, API keys, certificates, and webhook secrets.
+3. Delete or disable subscriptions, callbacks, and allowlists.
+4. Remove obsolete egress/ingress rules.
+5. Purge token caches and credentials from secret stores, CI, and runtimes.
+6. Confirm data export or deletion per contractual terms.
+7. Remove unused SDKs/configs.
+8. Retain audit evidence and update the inventory.
+9. Verify no lingering retry queues or scheduled jobs call the provider.
+10. Monitor traffic post-shutdown to catch stray clients.
+
+Do not stop at removing the API key from application config. Webhooks, IP allowlists, OAuth grants, provider-side service accounts, and data copies may remain active.
+
+## 24. Incident response for provider or integration compromise
+
+When a compromised provider, leaked credential, or anomalous data exchange is detected, contain flows and bound impact.
+
+Reference workflow:
+
+1. Identify integration ID, provider, endpoints, credentials, and involved workloads.
+2. Preserve request/response metadata logs, webhook events, audits, and provider notices.
+3. Pause or throttle the integration if continued exchange poses harm.
+4. Revoke or rotate credentials, certificates, and webhook secrets.
+5. Block affected endpoints or scopes per policy.
+6. Determine what data was sent, received, accessed, or stored at the provider.
+7. Inspect for spoofed webhooks, replays, anomalous responses, and side effects.
+8. Reconcile transactions or business states against trusted internal data sources.
+9. Recover using verified credentials and endpoints.
+10. Fulfill notification obligations per contracts and regulations.
+11. Update threat models, vendor reviews, and monitoring.
+12. Confirm stale traffic and old permissions are fully revoked.
+
+Never assume a provider will detect and report every incident. Maintain independent telemetry tracking shifts in volume, destinations, response patterns, and credential usage.
+
+## 25. Third-party API management metrics
+
+Track:
+
+- **Percentage of integrations with owners and inventory entries:** measures governance coverage.
+- **Percentage of integrations with security reviews:** weighted by sensitivity and granted privileges.
+- **Percentage of dedicated, short-lived credentials:** curbs shared secrets.
+- **Count of scopes/API keys exceeding purpose:** tracks least privilege.
+- **Percentage of outbound endpoints on allowlists:** measures egress control.
+- **Percentage of webhooks enforcing signatures and anti-replay:** measures inbound protection.
+- **Percentage of requests/responses with schema validation:** reduces malformed data exposure.
+- **Counts of timed-out, `429`, and `5xx` requests:** tracks provider stability.
+- **Percentage of operations supporting idempotency/reconciliation:** curbs duplicate side effects.
+- **Percentage of redacted logs:** limits credential and PII leaks.
+- **Count of integrations on sunsetting APIs/SDKs:** supports lifecycle hygiene.
+- **Time to revoke credentials on incidents/offboarding:** measures responsiveness.
+
+Do not evaluate integrations solely by provider uptime or HTTP error counts. Combine business correctness, permissions, data protection, resilience, and lifecycle governance.
+
+## 26. Common mistakes
+
+- **Trusting providers based on contracts alone:** overlooks responses, credentials, and operational shifts.
+- **Using personal API keys:** impedes lifecycle tracking and revocation when staff depart.
+- **Granting broad scopes:** leaked credentials access more data than intended.
+- **Sharing credentials across sandbox and production:** enlarges blast radius.
+- **Skipping TLS validation:** allows connections to spoofed endpoints.
+- **Accepting arbitrary URLs:** opens SSRF or forwards credentials across redirects.
+- **Trusting HTTP 200 blindly:** skips schema and business state verification.
+- **Trusting webhooks solely by source IP:** misses signatures and replays.
+- **Retrying every request:** creates duplicate transactions or side effects.
+- **Ignoring rate limits:** leads providers to throttle or suspend clients.
+- **Logging full payloads:** leaks tokens and sensitive data via logs.
+- **Using unpinned SDKs:** widens supply-chain risk.
+- **Leaving pagination links unchecked:** calls unexpected external hosts.
+- **Skipping offboarding:** leaves legacy credentials and webhooks active.
+- **Skipping post-incident reconciliation:** internal state diverges from provider state.
+
+## 27. Practical checklist
+
+When designing or reviewing a third-party API integration, verify:
+
+- [ ] Does every integration have a provider, owner, purpose, environment, and inventory record?
+- [ ] Are production/sandbox endpoints verified from official sources?
+- [ ] Are outbound requests, inbound webhooks, and bidirectional flows modeled?
+- [ ] Are credentials unique per app/environment and scoped to least privilege?
+- [ ] Are OAuth scopes, audiences, issuers, expirations, and refresh tokens verified?
+- [ ] Are API keys, client secrets, and private keys stored in secret managers with rotation?
+- [ ] Are TLS certificates and hostnames verified across every hop?
+- [ ] Is egress restricted to needed hostnames/ports with DNS/IPv6 controlled?
+- [ ] Are URLs, redirects, and pagination links checked against SSRF?
+- [ ] Do requests transmit minimal data matching approved purposes?
+- [ ] Are responses checked for status, `Content-Type`, schema, size, and business invariants?
+- [ ] Do webhooks verify signatures, timestamps, event IDs, and tenant/account context?
+- [ ] Are duplicate events and retries handled idempotently?
+- [ ] Are timeouts, backoff, `Retry-After`, circuit breakers, and concurrency limits configured?
+- [ ] Do SDKs/dependencies come from official sources with pinned versions and vulnerability reviews?
+- [ ] Do logs/traces redact tokens, PII, payment details, and sensitive payloads?
+- [ ] Do owners track API versions, changelogs, sunsets, and contract tests?
+- [ ] Do fallbacks and reconciliation exist for provider outages or indeterminate responses?
+- [ ] Is there an offboarding workflow to revoke keys, webhooks, grants, and network rules?
+- [ ] Is there an incident playbook to pause integrations, rotate credentials, and assess data impact?
+
+Third-party APIs extend application capabilities while expanding trust boundaries, data egress paths, and external identities holding access. When integrations are inventoried, endpoints verified, credentials and scopes restricted, egress/SSRF controlled, responses and webhooks authenticated, retries made idempotent, data minimized, and vendor lifecycles governed, organizations mitigate data exposure, event spoofing, and uncontrolled reliance on external systems.

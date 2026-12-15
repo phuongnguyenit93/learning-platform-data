@@ -1,87 +1,87 @@
-# Resource requests, limits và kế hoạch số bản sao
+# Resource Requests, Limits, and Replica Planning
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Kubernetes có thể tạo lại Pod Keycloak khi một Pod lỗi, nhưng không tự bảo đảm còn đủ năng lực phục vụ trong lúc chờ phục hồi. Requests quá thấp có thể làm việc bố trí tài nguyên không phản ánh tải thật. Limits quá chặt có thể gây throttling hoặc hết bộ nhớ. Số replica đủ cho ngày thường vẫn có thể thiếu khi mất node hoặc zone.
+Kubernetes can recreate a Keycloak Pod when one fails, but does not by itself guarantee enough serving capacity while waiting for recovery. Requests set too low can cause scheduling to misrepresent real load. Limits set too tight can trigger CPU throttling or out-of-memory kills. A replica count sufficient for normal days can still fall short when a node or zone is lost.
 
-Bài học thuộc chương **Triển khai Kubernetes**, giúp bạn:
+This lesson in the **Kubernetes Deployment** chapter helps you:
 
-- Phân biệt requests, limits và mức sử dụng thực.
-- Chọn CPU/memory từ hỗn hợp tải, cold start và mục tiêu latency.
-- Tính số bản sao cho trạng thái bình thường, N-1, mất zone và bảo trì.
-- Kết hợp số replica với topology spread, PDB, rollout và ngân sách phụ thuộc.
-- Dùng HPA theo khả năng Keycloak Operator mà không tạo hai bên cùng điều khiển replicas.
-- Kiểm chứng kế hoạch bằng scheduling, tải, failover và phục hồi.
+- Distinguish requests, limits, and actual usage.
+- Select CPU/memory from workload mix, cold starts, and latency targets.
+- Calculate replica counts for steady state, N-1, zone loss, and maintenance.
+- Coordinate replica counts with topology spread, PDBs, rollouts, and dependency budgets.
+- Use HPA in line with Keycloak Operator capabilities without two controllers fighting over replicas.
+- Verify plans through scheduling, load, failover, and recovery tests.
 
-Các ví dụ minh họa Keycloak phục vụ portal, API và client máy của nền tảng học tập. Nội dung tập trung hạ tầng bảo mật chung, không đi vào tuning riêng của ngôn ngữ/framework. Mọi giá trị số là giả định để phân tích, không phải sizing mặc định của Keycloak.
+Examples illustrate Keycloak serving portals, APIs, and machine clients for the learning platform. Content focuses on general security infrastructure without delving into language- or framework-specific tuning. All numeric figures are illustrative assumptions for analysis, not default Keycloak sizing.
 
-## 1. Requests và limits trả lời những câu hỏi khác nhau
+## 1. Requests and Limits Answer Different Questions
 
-### 1.1. Bảng ý nghĩa
+### 1.1. Meaning Table
 
-| Khái niệm | Vai trò | Không nên hiểu là |
+| Concept | Role | Must Not Be Interpreted As |
 |---|---|---|
-| CPU request | Đầu vào cho scheduling và cấp chia CPU theo cơ chế nền tảng | Luôn tiêu đúng lượng CPU đó hoặc luôn có thể tăng tới limit |
-| CPU limit | Ràng buộc mức CPU được dùng theo cơ chế cưỡng chế | Tài nguyên đã được dành sẵn trên node |
-| Memory request | Đầu vào bố trí tài nguyên và quản lý theo cơ chế Kubernetes | Trần memory hoặc bằng mức dùng lúc rảnh |
-| Memory limit | Giới hạn memory của phạm vi được cấu hình | Cơ chế tự tối ưu cache và hàng đợi |
-| Actual usage | Tài nguyên quan sát tại một thời điểm/khoảng đo | Chỉ số đủ để quyết định mọi tình huống tương lai |
+| CPU request | Input for scheduling and CPU share allocation per platform mechanism | Always consuming that exact CPU or always able to burst to limit |
+| CPU limit | Hard cap on CPU usage enforced by runtime controls | Resources pre-reserved exclusively on the node |
+| Memory request | Input for placement and management per Kubernetes mechanisms | A memory ceiling or idle consumption |
+| Memory limit | Memory cap on the configured scope | An auto-tuning mechanism for caches and queues |
+| Actual usage | Resource consumption observed at a point or interval | Sufficient metric on its own to size all future scenarios |
 
-Kubernetes mô tả cách scheduler dùng requests và cách CPU/memory limits được áp dụng trong [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+Kubernetes details how the scheduler uses requests and how CPU/memory limits are enforced in [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-CPU có thể bị throttling khi chạm giới hạn. Với memory, vượt giới hạn có thể dẫn tới xử lý hết bộ nhớ và kết thúc container; không có cơ chế “chạy chậm hơn một cách an toàn” tương đương cho mọi tình huống.
+CPU gets throttled when hitting its limit. For memory, exceeding the limit can trigger OOM handling and terminate the container; there is no equivalent "safely run slower" degradation across all situations.
 
-### 1.2. Đơn vị và lỗi dễ gặp
+### 1.2. Units and Common Mistakes
 
 ```text
-1000m CPU = 1 CPU theo đơn vị Kubernetes
-500m CPU  = 0,5 CPU
-Mi/Gi     = đơn vị bộ nhớ nhị phân
-M/G       = đơn vị thập phân, không cùng giá trị Mi/Gi
+1000m CPU = 1 CPU in Kubernetes units
+500m CPU  = 0.5 CPU
+Mi/Gi     = binary memory units
+M/G       = decimal units, not equal to Mi/Gi
 ```
 
-Chỉ dùng đơn vị đúng và rõ. Không nhầm `m` của CPU với đơn vị memory. Kiểm tra object sau admission vì LimitRange, policy hoặc controller có thể thêm/chỉnh mặc định.
+Use exact, unambiguous units. Never confuse CPU `m` with memory units. Inspect objects after admission because LimitRanges, policies, or controllers may inject or adjust defaults.
 
-### 1.3. Tính toàn Pod, không chỉ container Keycloak
+### 1.3. Account for the Whole Pod, Not Just the Keycloak Container
 
-Sidecar proxy, agent secret, logging và các container khác cũng dùng tài nguyên. Cần tính cả Pod/node theo cách nền tảng áp dụng, cùng overhead và workload khác.
+Proxy sidecars, secret agents, logging containers, and other containers also consume resources. Account for the entire Pod/node per platform model, alongside Pod overhead and neighboring workloads.
 
-Không nhìn một khối `resources` của container chính rồi kết luận node đã có đủ chỗ. Một Pod có thể Pending vì tổng requests, affinity, taint hoặc quota, dù dashboard node còn nhiều tài nguyên dùng thực.
+Do not inspect only the main container's `resources` block and conclude the node has room. A Pod can stay Pending due to total requests, affinity, taints, or quotas even when node dashboards show spare actual utilization.
 
-## 2. Chọn tài nguyên từ tải và SLO
+## 2. Selecting Resources from Load and SLOs
 
-### 2.1. Hỗn hợp thao tác quyết định chi phí
+### 2.1. Operation Mix Drives Cost
 
-| Loại tải | Điểm cần đo |
+| Load Type | What to Measure |
 |---|---|
-| Password login | CPU và chi phí xác minh credential theo chính sách |
-| Refresh token | Tần suất, dữ liệu phiên, pool và database |
-| Client credentials | Client authentication, token và kết nối |
-| SSO hiện hữu | Đọc trạng thái và cấu hình giao thức |
-| LDAP/IdP ngoài | Độ trễ phụ thuộc, kết nối và request chờ |
-| Quản trị/đồng bộ | Query/transaction, số đối tượng và tải ghi |
-| Cold start/cold cache | CPU, memory và đỉnh truy cập database |
-| Mất node/zone | Tải dồn sang Pod còn lại và recovery |
+| Password login | CPU and credential-verification cost under configured policies |
+| Refresh token | Frequency, session state, pools, and database impact |
+| Client credentials | Client authentication, token issuance, and connections |
+| Existing SSO | State reads and protocol handling |
+| External LDAP/IdP | Dependency latency, connections, and queued requests |
+| Admin/sync operations | Queries/transactions, object counts, and write load |
+| Cold start/cold cache | CPU, memory, and database access spikes |
+| Node/zone loss | Load shift onto surviving Pods and recovery |
 
-Không sizing chỉ từ số tài khoản trong realm. Không dùng một benchmark grant type để đại diện cho mọi luồng đăng nhập.
+Do not size solely from user account counts in a realm. Do not use a single grant-type benchmark to represent all login flows.
 
-### 2.2. Đo steady state và đỉnh
+### 2.2. Measuring Steady State and Peaks
 
-CPU request cần phản ánh nhu cầu đã được chọn cho bố trí/tải, còn CPU headroom phải phù hợp khả năng node thật. Nếu kế hoạch cần burst lên limit nhưng tất cả workload trên node cùng burst, tài nguyên đó có thể không tồn tại như dự kiến.
+CPU requests should reflect capacity planned for placement and load, while CPU headroom must match real node capacity. If a plan relies on bursting to limits while all co-located workloads burst simultaneously, that burst capacity may not exist.
 
-Memory phải bao phủ chi phí nền, cache/state, request đang xử lý/chờ, buffer/kết nối và các đỉnh đã biết. Không lấy một snapshot lúc hệ thống rảnh làm memory limit sát nút.
+Memory must cover baseline overhead, caches/state, in-flight/queued requests, buffers/connections, and known spikes. Never take an idle snapshot as a tight memory limit.
 
-Hướng dẫn [Keycloak: Concepts for sizing CPU and memory resources](https://www.keycloak.org/high-availability/single-cluster/concepts-memory-and-cpu-sizing) cung cấp điểm xuất phát có giả định tải cụ thể. Cần thử lại trên artifact, chính sách credential và topology của mình.
+Keycloak's [Concepts for sizing CPU and memory resources](https://www.keycloak.org/high-availability/single-cluster/concepts-memory-and-cpu-sizing) guide offers a starting point with specific load assumptions. Re-test on your own artifacts, credential policies, and topology.
 
-### 2.3. Không lấy giảm bảo mật làm tuning
+### 2.3. Never Trade Away Security as Tuning
 
-Giữ TLS, MFA, chính sách password và kiểm tra giao thức trong phép đo đại diện. Nếu tắt chúng khi thử, số capacity không còn mô tả cấu hình production dự kiến.
+Keep TLS, MFA, password policies, and protocol checks active in representative benchmarks. Disabling them during tests invalidates sizing for the intended production setup.
 
-Nếu cần giới hạn tải, dùng admission/rate limit, queue hữu hạn và chính sách client phù hợp. Không đổi sang chấp nhận token chưa xác minh hoặc bỏ bước xác thực để đáp ứng latency.
+To bound load, apply admission/rate limiting, bounded queues, and appropriate client policies. Never switch to accepting unverified tokens or skipping authentication checks to meet latency targets.
 
-## 3. Ví dụ resources qua Keycloak Operator
+## 3. Example `resources` via Keycloak Operator
 
-Operator cho phép cấu hình tài nguyên container chính qua `spec.resources` và số instance qua `spec.instances`. Ví dụ phần CR:
+The Operator exposes main container resources via `spec.resources` and instance count via `spec.instances`. CR excerpt:
 
 ```yaml
 apiVersion: k8s.keycloak.org/v2beta1
@@ -100,139 +100,139 @@ spec:
       memory: 3Gi
 ```
 
-Đây là phần cấu hình minh họa, chưa bao gồm database, TLS và các trường cần thiết khác. `apiVersion` và field phải khớp CRD đã cài. Xem [Keycloak Operator: Advanced configuration](https://www.keycloak.org/operator/advanced-configuration).
+This snippet is illustrative and omits database, TLS, and other required fields. `apiVersion` and fields must match installed CRDs. See [Keycloak Operator: Advanced configuration](https://www.keycloak.org/operator/advanced-configuration).
 
-Bộ số trên thể hiện request/limit khác nhau, không chứng minh 1 CPU/2 Gi đủ cho tải của bạn. Capacity được dùng trong kế hoạch phải được đo dưới điều kiện tài nguyên có thể đáp ứng khi hệ thống cạnh tranh, không chỉ khi node rảnh và Pod được burst tới 3 CPU.
+These numbers illustrate requests differing from limits, not proof that 1 CPU / 2 Gi suffices for your load. Planned capacity must be measured under resource contention rather than on an idle node where the Pod bursts freely to 3 CPU.
 
-Nếu dùng Operator, sửa CR/nguồn được quản lý thay vì chỉnh trực tiếp tài nguyên nó sinh ra. Với Pod tự quản, khối resources thuộc container trong Pod template theo schema Kubernetes; không sao chép nguyên CR sang StatefulSet rồi mong controller hiểu.
+With the Operator, edit the CR or managed source rather than editing generated resources directly. For self-managed Pods, the `resources` block sits on containers in the Pod template per Kubernetes schema; never copy CR syntax into a StatefulSet expecting the controller to understand it.
 
-## 4. Số replica cho tải bình thường và N-1
+## 4. Replica Count for Normal Load and N-1
 
-### 4.1. Dùng năng lực bền vững đã đo
+### 4.1. Use Measured Sustainable Capacity
 
-Đặt:
+Let:
 
-- `lambda_peak`: tốc độ tới ở đỉnh cần phục vụ cho hỗn hợp đã định.
-- `c_safe`: năng lực bền vững mỗi Pod vẫn đáp ứng SLO trong điều kiện được kiểm chứng.
-- `N`: số Pod đủ khỏe/ready có thể thực sự nhận tải.
+- `lambda_peak`: required peak arrival rate for the defined operation mix.
+- `c_safe`: measured sustainable capacity per Pod still meeting SLOs under verified conditions.
+- `N`: number of healthy/ready Pods actively able to serve traffic.
 
-Điều kiện đơn giản cho trạng thái bình thường:
+Basic normal-state condition:
 
 ```text
 N × c_safe >= lambda_peak
 ```
 
-Nó giả định phân phối tải đủ đều và phụ thuộc chung chưa là nút thắt. Không dùng throughput cực đại ngay trước khi hệ thống sập làm `c_safe`.
+This assumes reasonably balanced load distribution and that shared dependencies are not yet bottlenecks. Never use peak throughput right before collapse as `c_safe`.
 
-### 4.2. Tính chịu mất một Pod
+### 4.2. Accounting for Losing One Pod
 
-Nếu cam kết tiếp tục phục vụ khi mất một Pod mà chưa có Pod thay thế:
+If committed to serving without interruption when one Pod is lost before a replacement is ready:
 
 ```text
 (N - 1) × c_safe >= lambda_peak
 ```
 
-Ví dụ giả định mỗi Pod đã được đo phục vụ an toàn 120 thao tác/giây và đỉnh là 300 thao tác/giây:
+Illustrative example assuming each Pod safely serves 120 ops/s and peak demand is 300 ops/s:
 
-| Số Pod | Bình thường | Còn lại sau mất một Pod | Đánh giá theo giả định |
+| Pod Count | Normal | Remaining After Losing 1 Pod | Assessment Under Assumptions |
 |---:|---:|---:|---|
-| 3 | 360 | 240 | Đủ bình thường, thiếu cho N-1 |
-| 4 | 480 | 360 | Đủ cho cả hai phép tính |
+| 3 | 360 | 240 | Enough normally; short for N-1 |
+| 4 | 480 | 360 | Satisfies both equations |
 
-Kết quả 4 là một điểm lập kế hoạch trong ví dụ, không phải số replica tối ưu chung. Phải thử latency, pool, cache và database khi tải thực dồn vào ba Pod còn lại.
+The result of 4 is a planning point within this example, not a universal optimal replica count. Test latency, pools, caches, and database behavior when real load shifts onto the three remaining Pods.
 
-### 4.3. HPA không thay dự phòng tức thời
+### 4.3. HPA Does Not Replace Immediate Redundancy
 
-HPA cần quan sát metric, quyết định, tạo Pod, chờ scheduling/startup/readiness và làm nóng. Nếu sự cố cần phản ứng ngay, số Pod tối thiểu đang chạy phải đủ theo mục tiêu đã chọn.
+HPA takes time to observe metrics, decide, create a Pod, schedule, pass startup/readiness, and warm up. If incidents require immediate resilience, minimum running replicas must already meet the target.
 
-Đừng coi Pod Pending hoặc vừa tạo nhưng chưa ready là capacity đã có. Cũng không giả định autoscaler node sẽ luôn thêm máy đủ nhanh và đúng zone trong sự cố.
+Do not count Pending or newly created unready Pods as available capacity. Nor assume a node autoscaler will always provision machines quickly enough in the needed zone during an incident.
 
-## 5. Failure domain: mất node hoặc zone có thể mất nhiều Pod
+## 5. Failure Domains: Losing a Node or Zone Can Lose Multiple Pods
 
 ```mermaid
 flowchart TB
     L[Load balancer] --> A[Zone A: K1, K2]
     L --> B[Zone B: K3]
     L --> C[Zone C: K4]
-    A --> D[Database HA theo kiến trúc]
+    A --> D[HA Database per architecture]
     B --> D
     C --> D
 ```
 
-Trong sơ đồ bốn Pod phân bố 2-1-1, mất zone A làm mất hai Pod. Với capacity giả định 120 mỗi Pod, chỉ còn 240, không đáp ứng đỉnh 300 của ví dụ trước.
+In this 2-1-1 placement of four Pods, losing Zone A removes two Pods. At an assumed capacity of 120 per Pod, only 240 remains—short of the 300 peak in the prior example.
 
-### 5.1. Công thức theo miền lỗi lớn nhất
-
-```text
-(N - số Pod mất trong failure domain cần chịu) × c_safe >= lambda_peak
-```
-
-Nếu năm Pod phân bố 2-2-1 trên ba zone và mất một zone có tối đa hai Pod, còn ba Pod, tương ứng 360 theo giả định. Nhưng còn phải có database, ingress, network và nguồn bí mật chịu được lỗi đó.
-
-Không chỉ phân bố replica rồi gọi là đa zone HA. Nếu database writer không có phương án phục hồi, mọi Pod còn sống có thể cùng mất khả năng phục vụ.
-
-### 5.2. Anti-affinity và topology spread
-
-Kubernetes có thể dùng affinity/anti-affinity và topology spread để kiểm soát phân bố. Hard constraint giúp giữ ranh giới nhưng có thể làm Pod Pending khi không đủ node/zone; soft constraint linh hoạt hơn nhưng không bảo đảm cách ly mong muốn.
-
-Cần kiểm tra label selector, nhãn topology, node đủ điều kiện và sự phân bố thực. Xem [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/).
-
-Operator có field scheduling và một số mặc định theo phiên bản. Dùng field hỗ trợ, xem tài nguyên sinh ra và kiểm tra thực tế, không mặc định mọi bản Operator có cùng policy.
-
-### 5.3. Mạng liên zone vẫn phải đạt yêu cầu
-
-Trải Pod qua zone không được làm vi phạm yêu cầu độ trễ/network của topology Keycloak và database. Tách failure domain cần đi cùng điều kiện nhất quán, replication và thời gian phục hồi của kiến trúc được hỗ trợ.
-
-## 6. Số replica tối đa bị ràng buộc bởi database và hạ tầng
-
-### 6.1. Tính ngân sách kết nối toàn cụm
+### 5.1. Formula by Largest Failure Domain
 
 ```text
-Kết nối DB dự kiến tối đa
-= tổng pool max của mọi Pod có thể cùng tồn tại
-+ job/công cụ khác
-+ dự phòng quản trị/phục hồi
+(N - max Pods lost in required failure domain) × c_safe >= lambda_peak
 ```
 
-Ví dụ HPA max 6 Pod, rollout có thể thêm 1 Pod và pool max 25:
+If five Pods sit 2-2-1 across three zones and one zone holding up to two Pods is lost, three Pods remain, yielding 360 under the assumptions. Yet the database, ingress, network, and secret sources must also survive that failure.
+
+Simply spreading replicas does not constitute multi-zone HA. If the database writer lacks a recovery path, all surviving Pods can still lose ability to serve.
+
+### 5.2. Anti-Affinity and Topology Spread
+
+Kubernetes supports affinity/anti-affinity and topology spread constraints to control placement. Hard constraints enforce separation but can leave Pods Pending when nodes/zones lack capacity; soft constraints offer flexibility without hard isolation guarantees.
+
+Verify label selectors, topology keys, eligible nodes, and actual placement. See [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/).
+
+The Operator provides scheduling fields and certain version-dependent defaults. Use supported fields, inspect generated resources, and verify actual placement rather than assuming all Operator releases enforce the same policy.
+
+### 5.3. Inter-Zone Networking Must Still Meet Requirements
+
+Spreading Pods across zones must not violate latency or network requirements of the Keycloak and database topology. Separating failure domains must pair with consistency, replication, and recovery constraints of the supported architecture.
+
+## 6. Maximum Replicas Are Bounded by Database and Infrastructure
+
+### 6.1. Cluster-Wide Connection Budgeting
 
 ```text
-7 × 25 = 175 kết nối, trước job và phần dự phòng
+Maximum expected DB connections
+= sum of max pools across all concurrently existing Pods
++ other jobs/tools
++ admin/recovery reserve
 ```
 
-Nếu database chỉ dành được 150 cho phạm vi này, phải điều chỉnh số Pod/pool hoặc capacity phụ thuộc, không đợi tới lúc rollout mới xử lý.
-
-Tính cả Pod đang terminating còn giữ kết nối nếu cơ chế rollout có thể làm chúng tồn tại cùng Pod mới. Không xem desired replicas cộng một con số surge là cận chắc chắn trong mọi controller/kịch bản.
-
-### 6.2. Ngân sách CPU/memory cho scheduler
-
-Với 4 Pod, mỗi Pod request 1 CPU và 2 Gi theo ví dụ:
+Example with HPA max 6 Pods, +1 Pod during rollout, and pool max 25:
 
 ```text
-Requests container Keycloak: 4 CPU và 8 Gi tổng
+7 × 25 = 175 connections, before jobs and reserve
 ```
 
-Đó chưa gồm sidecar, Pod overhead, hệ thống node và các workload khác. Với rollout/scale-out, cần chỗ cho trạng thái đồng thời cao nhất theo kế hoạch.
+If the database allocates only 150 connections for this scope, adjust Pod/pool counts or dependency capacity rather than discovering the limit during a rollout.
 
-Tổng node allocatable đủ trên giấy vẫn chưa đủ nếu tài nguyên bị phân mảnh hoặc hard affinity/taint làm các Pod không đặt được vào node còn chỗ. Cần kiểm tra chỗ trống theo từng failure domain.
+Include terminating Pods still holding connections if rollout behavior allows them to overlap with new Pods. Do not treat desired replicas plus a single surge count as an exact ceiling across all controllers and scenarios.
 
-### 6.3. Quota và policy
+### 6.2. CPU/Memory Budget for Scheduling
 
-ResourceQuota, LimitRange, admission và policy bảo mật có thể ảnh hưởng giá trị cuối cùng hoặc ngăn tạo Pod. Kiểm tra namespace và tài nguyên đã được chấp nhận, không chỉ manifest nguồn.
+With 4 Pods, each requesting 1 CPU and 2 Gi per example:
 
-Giới hạn max replicas nên gắn với DB, outbound service, network và khả năng node pool. Thêm Pod có thể làm nhiều kết nối/đồng bộ hơn mà throughput không tăng nếu phụ thuộc đã bão hòa.
+```text
+Keycloak container requests: 4 CPU and 8 Gi total
+```
 
-## 7. PDB và kế hoạch bảo trì
+That excludes sidecars, Pod overhead, node system reservations, and co-located workloads. Account for the highest concurrent footprint during rollouts and scale-outs.
 
-### 7.1. PDB điều khiển loại gián đoạn nào?
+Adequate aggregate allocatable capacity on paper still fails if resources are fragmented or hard affinity/taints prevent scheduling on nodes with space. Verify headroom per failure domain.
 
-PodDisruptionBudget giúp giới hạn những voluntary eviction sử dụng cơ chế tương ứng, chẳng hạn trong quy trình drain. Nó không ngăn máy chủ crash, OOM hoặc mất zone, và không tự tạo capacity mới.
+### 6.3. Quotas and Policies
 
-Các thay đổi rollout của controller cũng có cơ chế riêng; không coi PDB là bộ điều khiển chung cho mọi lần Pod bị dừng. Xem [Kubernetes: Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
+ResourceQuotas, LimitRanges, admission webhooks, and security policies can alter effective values or block Pod creation. Inspect the namespace and admitted resources, not just source manifests.
 
-### 7.2. Ví dụ theo số Pod còn cần
+Cap `maxReplicas` in alignment with DB, outbound services, networking, and node pool limits. Adding Pods can increase connections and synchronization overhead without lifting throughput once dependencies saturate.
 
-Với bốn Pod và yêu cầu ít nhất ba ready để phục vụ theo tải đã đo, một PDB có thể chọn `minAvailable: 3`. Đây mới là ý định; phải dùng selector đúng tập server Pod và xem controller/Operator có quản lý PDB tương ứng không.
+## 7. PDBs and Maintenance Planning
+
+### 7.1. Which Disruptions Does a PDB Control?
+
+PodDisruptionBudgets help limit voluntary evictions processed through the eviction mechanism, such as during node drains. They do not prevent server crashes, OOMs, or zone outages, and they do not create capacity.
+
+Controller rollout updates also follow their own rules; do not treat a PDB as a universal guard for every Pod stop. See [Kubernetes: Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
+
+### 7.2. Example Based on Required Remaining Pods
+
+With four Pods and at least three ready Pods needed to serve measured load, a PDB might specify `minAvailable: 3`. This expresses intent; match the exact selector to the server Pods and verify whether the controller/Operator manages its own PDB.
 
 ```yaml
 apiVersion: policy/v1
@@ -247,25 +247,25 @@ spec:
       app.kubernetes.io/name: learning-sso-server
 ```
 
-Label trên là minh họa, không phải cam kết label mặc định của Operator. Nó phải khớp Pod thật được quản lý; không tạo một PDB có selector sai hoặc trùng controller rồi coi đã được bảo vệ.
+The label above is illustrative, not a guaranteed Operator default label. It must match actual managed Pods; never create a PDB with a wrong selector or duplicate controller PDB and assume protection is in place.
 
-PDB đếm Pod, không đo throughput. Ba ready có thể vẫn thiếu nếu Pod bị throttling hoặc database chậm. Ngược lại, đặt `minAvailable` bằng toàn bộ replicas có thể chặn bảo trì mà không tạo khả năng chịu lỗi cao hơn.
+PDBs count Pods, not throughput. Three ready Pods can still be insufficient if throttled or behind a slow database. Conversely, setting `minAvailable` equal to total replicas can block maintenance without improving fault tolerance.
 
-### 7.3. Drain, readiness và graceful shutdown
+### 7.3. Drain, Readiness, and Graceful Shutdown
 
-Để dừng có kiểm soát, cần ngừng nhận request mới, cho load balancer cập nhật và drain theo cơ chế Keycloak/proxy hỗ trợ. Ngân sách termination phải khớp các khoảng chờ của quy trình.
+For controlled stops, stop routing new requests, allow load balancers to update, and drain per Keycloak/proxy mechanisms. Termination budgets must cover those wait intervals.
 
-Nếu Pod bị kill trước khi drain xong, kết quả rollout có thể giống crash. Nếu Pod mới được đánh ready quá sớm, traffic có thể tới trước khi nó sẵn sàng phục vụ phụ thuộc cần thiết.
+Killing Pods before drain finishes makes rollouts look like crashes. Marking new Pods ready too early routes traffic before dependencies are ready.
 
-Thử bảo trì một node và đo login/refresh, không chỉ kiểm tra lệnh drain kết thúc.
+Practice draining a node while measuring logins and refreshes rather than merely checking that the drain command exited.
 
-## 8. HPA: chọn tín hiệu và một chủ thể sở hữu scale
+## 8. HPA: Choosing Signals and a Single Scaling Owner
 
-### 8.1. Nhắm đúng tài nguyên của Operator
+### 8.1. Target the Correct Operator Resource
 
-Hướng dẫn Keycloak hiện hành hỗ trợ HPA nhắm vào Keycloak CR có khả năng scale, thay vì tự ý điều khiển replica của tài nguyên do Operator sinh ra. Cần xác nhận CRD/release cài đặt có khả năng đó. Xem [Keycloak: Scaling](https://www.keycloak.org/getting-started/getting-started-scaling-and-tuning).
+Current Keycloak guidance supports targeting a scalable Keycloak CR with HPA rather than independently adjusting replicas on Operator-generated resources. Confirm your installed CRD/release supports scaling. See [Keycloak: Scaling](https://www.keycloak.org/getting-started/getting-started-scaling-and-tuning).
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -292,126 +292,126 @@ spec:
       stabilizationWindowSeconds: 300
 ```
 
-Các giá trị 4, 6, 70 và 300 chỉ để minh họa. Chúng cần xuất phát từ phép tính capacity, startup time, phụ thuộc và tải biến động.
+Values `4`, `6`, `70`, and `300` are illustrative. Derive them from capacity math, startup time, dependencies, and load variability.
 
-### 8.2. CPU utilization phụ thuộc requests
+### 8.2. CPU Utilization Depends on Requests
 
-Với CPU utilization theo request, cùng mức dùng 500m có thể tương đương:
+With request-based CPU utilization, the same 500m usage yields:
 
 ```text
-Request 1000m -> khoảng 50%
-Request  500m -> khoảng 100%
+Request 1000m -> ~50%
+Request  500m -> ~100%
 ```
 
-Vì vậy, đổi CPU request có thể làm HPA quyết định khác dù workload chưa đổi. Không giảm request chỉ để làm scheduler đặt được Pod rồi ngạc nhiên vì autoscaler scale mạnh.
+Thus changing CPU requests shifts HPA scaling decisions even when the workload has not changed. Do not lower requests just to fit Pods onto nodes and then be surprised when the autoscaler scales aggressively.
 
-Cơ chế HPA còn xử lý metric thiếu, Pod chưa ready và các quy tắc ổn định/scale. Đối chiếu [Kubernetes: Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/) thay vì dùng một công thức tỷ lệ đơn giản như bảo đảm chính xác.
+HPA also handles missing metrics, unready Pods, and stabilization rules. Refer to [Kubernetes: Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/) rather than treating a simple ratio formula as exact.
 
-### 8.3. CPU không nhìn thấy mọi nút thắt
+### 8.3. CPU Misses Many Bottlenecks
 
-Nếu Keycloak chờ database/LDAP, CPU có thể không cao nhưng latency và queue vẫn xấu. Cần quan sát SLO, active/queued requests, pool và phụ thuộc; custom metrics nếu dùng phải có ý nghĩa và được tích hợp đúng.
+If Keycloak stalls waiting on database or LDAP, CPU may stay modest while latency and queues spike. Monitor SLOs, active/queued requests, pools, and dependencies; if using custom metrics, ensure they are meaningful and properly integrated.
 
-Memory tăng không luôn được giải quyết tốt bằng thêm Pod. Nó có thể đến từ queue, cache, payload hoặc cấu hình của từng Pod; scale-out còn tạo thêm overhead. Chẩn đoán nguyên nhân trước.
+Rising memory is not always solved by adding Pods. It can stem from queues, caches, payloads, or per-Pod settings; scaling out also adds cluster overhead. Diagnose the cause first.
 
-### 8.4. Tránh hai bên cùng đặt replicas
+### 8.4. Avoid Two Owners Setting Replicas
 
-Nếu HPA quản lý scale, GitOps/controller khác không nên liên tục ép `spec.instances` về một số cố định khác. Cấu hình quyền sở hữu trường/ignore rule phù hợp công cụ và chính sách, không để hai vòng reconcile đánh nhau.
+When HPA manages scaling, GitOps or another controller must not continuously reset `spec.instances` to a static count. Configure field ownership or ignore rules per tooling and policy so two reconciliation loops do not fight.
 
-Scale-down cần giữ khả năng cluster/state theo release và thời gian drain, tránh Pod ra/vào liên tục theo nhiễu metric. Đặt min replicas dựa trên HA cần ngay, không chỉ tải trung bình ban đêm.
+Scale-down must respect cluster/state handling per release and drain durations, avoiding Pod churn on noisy metrics. Base `minReplicas` on immediate HA needs rather than overnight average load.
 
-## 9. Vertical scaling và thay đổi resources
+## 9. Vertical Scaling and Changing Resources
 
-### 9.1. Khi nào tăng tài nguyên mỗi Pod?
+### 9.1. When to Increase Resources per Pod?
 
-Có thể cân nhắc khi CPU/memory của Pod là nút thắt và phụ thuộc còn khả năng. Thay resource có thể cần rollout/restart theo nền tảng và phương thức được hỗ trợ; đánh giá ảnh hưởng như một thay đổi vận hành.
+Consider when Pod CPU/memory is the bottleneck and dependencies still have headroom. Changing resources may require rollouts/restarts per platform and supported methods; treat the impact as an operational change.
 
-Không để công cụ tự điều chỉnh và restart nhiều Pod cùng lúc mà không hiểu tác động tới phiên, request và capacity. Theo dõi cả rollout, scheduling và quá trình làm nóng.
+Do not allow automated tools to resize and restart multiple Pods concurrently without understanding effects on sessions, requests, and capacity. Monitor rollouts, scheduling, and warm-up.
 
-### 9.2. Khi nào tăng số Pod?
+### 9.2. When to Increase Pod Count?
 
-Thử khi có nhu cầu thêm throughput/HA và hệ thống có thể scale ngang trong topology đã chọn. Cần ngân sách DB, cluster network, secret, storage/tác vụ và node phù hợp.
+Evaluate when needing greater throughput or HA and the chosen topology scales horizontally. Verify database, cluster network, secrets, storage/tasks, and node budgets.
 
-Không giả định throughput luôn tăng tuyến tính theo replicas. Overhead giao tiếp, phân phối tải, cache và datastore có thể giới hạn mức tăng.
+Never assume throughput scales linearly with replicas. Communication overhead, load balancing, caches, and datastore contention can cap gains.
 
-### 9.3. Một lựa chọn có thể thay đổi lựa chọn kia
+### 9.3. One Choice Constrains the Other
 
-Pod lớn hơn cần node có khoảng trống lớn hơn; Pod nhỏ hơn nhiều hơn làm tăng số kết nối và overhead. Chọn đồng thời requests/limits/replicas/placement, không tối ưu từng thứ độc lập.
+Larger Pods require larger contiguous node headroom; more smaller Pods raise connection counts and overhead. Choose requests, limits, replicas, and placement jointly rather than optimizing each independently.
 
-Có thể đặt những cấu hình khác nhau cho môi trường, nhưng giữ bằng chứng tải đại diện và không mang secret hoặc dữ liệu production sang nơi thử chỉ để benchmark.
+Different environments can use different sizing, while keeping representative load evidence and never copying production secrets or data to test environments just for benchmarking.
 
-## 10. Kế hoạch đo và nghiệm thu
+## 10. Measurement and Acceptance Plan
 
-### 10.1. Các trạng thái bắt buộc cân nhắc
+### 10.1. Mandatory Conditions to Evaluate
 
-| Trạng thái | Mục tiêu kiểm chứng |
+| Condition | Verification Goal |
 |---|---|
-| Tải bình thường | SLO đạt với phân bổ dự kiến, không dựa vào may mắn node rảnh |
-| Đỉnh hợp lệ | CPU/memory/queue/pool trong ngưỡng đã chọn |
-| Burst ngắn | Không OOM/retry storm, từ chối có kiểm soát nếu cần |
-| Cold start/cold cache | Pod mới đủ tài nguyên, readiness đúng và DB không bị sốc |
-| Mất một Pod/node | Pod còn lại đạt mục tiêu theo N-1/failure domain |
-| Mất zone nếu cam kết | Còn capacity và phụ thuộc đúng topology |
-| Rolling update/secret rollout | Có chỗ schedule, pool budget đúng, drain an toàn |
-| HPA scale-up/down | Không oscillation, không xung đột Operator/GitOps |
-| Thiếu node/quota | Cảnh báo Pending và giới hạn phục hồi rõ |
-| Phụ thuộc chậm | CPU thấp không che lỗi latency/queue |
+| Normal load | SLOs met under planned placement without relying on lucky idle nodes |
+| Valid peak | CPU/memory/queues/pools stay within chosen thresholds |
+| Short burst | No OOM or retry storm; controlled rejection if needed |
+| Cold start/cold cache | New Pods have sufficient resources, accurate readiness, and do not shock DB |
+| Loss of one Pod/node | Remaining Pods meet targets per N-1/failure domain |
+| Zone loss if committed | Remaining capacity and dependencies match topology |
+| Rolling update/secret rollout | Scheduling headroom exists, pool budget holds, drains cleanly |
+| HPA scale-up/down | No oscillation; no Operator/GitOps conflict |
+| Node/quota exhaustion | Pending alerts and clear recovery limits |
+| Slow dependency | Low CPU does not mask latency/queue failures |
 
-Thử nghiệm phải trong phạm vi được phép, dùng dữ liệu thử và điểm dừng rõ. Không gây outage production tùy ý chỉ vì PDB đã tồn tại.
+Test within authorized scope using synthetic/test data and explicit stop conditions. Never cause arbitrary production outages just because a PDB exists.
 
-### 10.2. Metric cần theo dõi
+### 10.2. Metrics to Track
 
-- SLO login, token/refresh và error/timeout theo flow.
-- CPU usage/throttling, memory thực, OOM và restart.
-- Desired/current/ready/available replicas theo controller thực tế.
-- Pending reason, scheduling event, quota và phân bố node/zone.
-- HPA current/desired và tính sẵn có của metric.
-- DB active/available/waiter, commit latency và giới hạn kết nối.
-- Queue, cold cache/reconnect và thời gian phục hồi sau burst/failure.
+- Login, token/refresh SLOs, and errors/timeouts by flow.
+- CPU usage/throttling, actual memory, OOMs, and restarts.
+- Desired/current/ready/available replicas per actual controller.
+- Pending reasons, scheduling events, quotas, and node/zone distribution.
+- HPA current/desired replicas and metric availability.
+- DB active/available/waiters, commit latency, and connection limits.
+- Queues, cold cache/reconnects, and recovery time after bursts/failures.
 
-Không đưa token, email hoặc user ID vào label metrics. Đối chiếu tên metric và khả năng thu thập theo release/công cụ đang dùng.
+Never put tokens, emails, or user IDs into metric labels. Check exact metric names and scrape support for your release and tooling.
 
-### 10.3. Phân biệt đạt tài nguyên và đạt dịch vụ
+### 10.3. Distinguishing Resource Health from Service Health
 
-CPU dưới limit không chứng minh login nhanh. Pod ready không chứng minh mọi flow IdP hoạt động. Memory không OOM chưa chứng minh còn headroom cho failover.
+CPU below limit does not prove fast logins. Ready Pods do not prove every IdP flow works. Absence of OOMs does not prove failover headroom remains.
 
-Nghiệm thu cần cả dữ liệu tài nguyên lẫn kết quả người dùng. Ghi giới hạn đã biết và trạng thái nào chưa được thử.
+Acceptance requires both resource telemetry and user-facing results. Document known limits and untested states.
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercise
 
-Một nhóm có ba Pod Keycloak. Mỗi Pod được đo đạt 120 thao tác/giây trong SLO với tài nguyên bảo đảm theo kế hoạch; đỉnh là 300 thao tác/giây. Họ đặt:
+A team runs three Keycloak Pods. Each Pod was measured at 120 ops/s within SLOs under planned guaranteed resources; peak load is 300 ops/s. Their configuration sets:
 
-- CPU request rất thấp nhưng limit cao.
-- Memory limit chỉ nhỉnh hơn mức dùng khi rảnh.
-- Ba Pod có thể cùng nằm trên một node.
-- HPA min 2, max 8; DB pool max 30 mỗi Pod.
-- Database dành được 220 kết nối, còn job/công cụ cần 20.
+- Very low CPU request with a high limit.
+- Memory limit barely above idle consumption.
+- All three Pods allowed on a single node.
+- HPA min 2, max 8; DB pool max 30 per Pod.
+- Database allocates 220 connections, with other jobs/tools needing 20.
 
-**Yêu cầu:** đánh giá khả năng chịu lỗi và lập lại ngân sách.
+**Task:** Assess fault tolerance and rebuild the budgets.
 
-**Hướng phân tích:**
+**Analysis Outline:**
 
-1. Ba Pod đủ tải bình thường theo giả định, nhưng mất một chỉ còn 240, thiếu đỉnh 300. N-1 cần ít nhất bốn Pod trong mô hình đơn giản.
-2. HPA min 2 càng không đủ cho yêu cầu tức thời. Autoscaling có độ trễ và không thay headroom sẵn có.
-3. CPU request thấp không phản ánh điều kiện đã dùng đo capacity; cần thử cạnh tranh tài nguyên và đặt request có lý do.
-4. Memory phải đo burst/cold start/failover; mức rảnh không đủ chọn limit.
-5. Phân bố Pod phải theo node/zone được chọn, tránh mất một node kéo theo mọi instance.
-6. Max 8 Pod tạo `8 × 30 + 20 = 260` kết nối trước rollout/terminating reserve, vượt 220. Cần giảm pool/max replicas, tăng ngân sách hoặc thay sizing dựa trên đo, không tự tăng DB limit nếu DB không đủ sức.
-7. Nếu cam kết mất zone, tính theo số Pod có thể mất trong zone lớn nhất và khả năng database/ingress còn lại.
+1. Three Pods cover normal load under assumptions, yet losing one leaves 240—below the 300 peak. N-1 requires at least four Pods in the simple model.
+2. HPA min 2 is even further from handling immediate loss. Autoscaling lags and cannot replace standing headroom.
+3. Low CPU requests do not reflect the conditions used to measure capacity; test under resource contention and set justified requests.
+4. Memory must be measured across bursts, cold starts, and failovers; idle usage cannot size limits.
+5. Pod placement must spread across chosen nodes/zones so one node failure does not take down all instances.
+6. Max 8 Pods yields `8 × 30 + 20 = 260` connections before rollout/terminating reserve, exceeding 220. Reduce pool/max replicas, expand budget, or resize based on measurements—never raise DB limits blindly if the DB lacks capacity.
+7. If committing to survive a zone outage, size against the maximum Pods in the largest zone and surviving database/ingress capacity.
 
-Mẫu kế hoạch capacity:
+Capacity plan template:
 
 ```text
-Release/Operator/CRD và topology:
-Hỗn hợp tải, peak, burst và SLO:
-Capacity an toàn mỗi Pod và điều kiện đo:
-CPU/memory requests/limits, sidecar và overhead:
-Replicas bình thường/min/max:
-N-1, node/zone failure và số Pod còn lại:
-Placement/affinity/spread và chỗ schedule theo domain:
-PDB, drain, rollout và Pod terminating:
-Ngân sách DB/outbound/cluster cho đỉnh đồng thời:
-HPA target, signals, stabilization và chủ thể sở hữu scale:
-Kết quả kiểm thử và điều kiện phải đánh giá lại:
+Release/Operator/CRD and topology:
+Workload mix, peak, burst, and SLOs:
+Safe capacity per Pod and measurement conditions:
+CPU/memory requests/limits, sidecars, and overhead:
+Replicas normal/min/max:
+N-1, node/zone failure, and surviving Pods:
+Placement/affinity/spread and scheduling headroom per domain:
+PDB, drain, rollout, and terminating Pods:
+DB/outbound/cluster budget at peak concurrency:
+HPA target, signals, stabilization, and scaling owner:
+Test results and re-evaluation triggers:
 ```
 
-Kế hoạch tốt đặt requests, limits và số replica trong cùng một bài toán: có thể bố trí đủ tài nguyên, phục vụ tải hợp lệ và giữ năng lực cần thiết khi bảo trì hoặc có lỗi. Kubernetes cung cấp cơ chế điều phối; bằng chứng capacity, failure domain và phụ thuộc mới cho biết dịch vụ danh tính đạt mức sẵn sàng nào.
+A sound plan solves requests, limits, and replicas as one system: sufficient resources can be scheduled, legitimate load is served, and required capacity persists through maintenance or failures. Kubernetes supplies orchestration primitives; capacity, failure-domain, and dependency evidence establishes what level of availability the identity service truly achieves.

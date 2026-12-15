@@ -1,336 +1,336 @@
-# Per device rate limit — Giới hạn tần suất theo thiết bị trong khôi phục tài khoản
+# Per device rate limit
 
-Một trình duyệt có thể liên tục yêu cầu gửi email khôi phục cho nhiều tài khoản, thử nhiều mã hoặc tạo hàng loạt phiên khôi phục. Giới hạn theo tài khoản chỉ nhìn thấy từng tài khoản riêng lẻ; giới hạn theo IP có thể gom nhiều người dùng thật vào cùng một nhóm. Giới hạn theo thiết bị bổ sung một góc nhìn khác về nguồn tạo yêu cầu.
+A single browser can repeatedly request recovery emails for many accounts, try multiple codes, or create batches of recovery sessions. Account-based limits only see each account individually; IP-based limits can lump many legitimate users into the same group. Device-based limits add another perspective on the request source.
 
-**Per device rate limit** là giới hạn số lượng hoặc tốc độ thực hiện một loại thao tác dựa trên định danh thiết bị mà hệ thống quan sát được. Trong ứng dụng web, định danh đó thường đại diện cho một hồ sơ trình duyệt hoặc một lần cài đặt, chứ không phải một máy vật lý được xác định chắc chắn.
+**Per device rate limit** limits the count or rate of an operation type based on a device identifier observed by the system. In web applications, that identifier typically represents a browser profile or an app installation, rather than a definitively proven physical machine.
 
-Bài học áp dụng cơ chế này vào khôi phục mật khẩu, MFA, passkey và thiết bị xác thực. Các giá trị hạn mức, định dạng cookie và cấu trúc dữ liệu dưới đây là ví dụ thiết kế; chúng cần được điều chỉnh theo rủi ro và hành vi sử dụng của dịch vụ.
+This lesson applies the mechanism to password, MFA, passkey, and authenticator recovery. The quota values, cookie formats, and data structures below are design examples; they must be tuned to the service's risks and usage patterns.
 
-## 1. Xác định đúng đối tượng bị giới hạn
+## 1. Identifying the limited entity accurately
 
-Một người có thể dùng nhiều thiết bị, một máy có nhiều hồ sơ trình duyệt và nhiều người có thể dùng chung một máy. Do đó:
+One person can use multiple devices, one machine can have multiple browser profiles, and multiple people can share one machine. Therefore:
 
 ```text
-deviceId quan sát được
-    ≠ một người dùng duy nhất
-    ≠ một tài khoản
-    ≠ một máy vật lý được chứng minh
+observed deviceId
+    ≠ a single user
+    ≠ an account
+    ≠ a proven physical machine
 ```
 
-Cơ chế giúp trả lời câu hỏi: “Nguồn đang mang định danh này đã dùng bao nhiêu ngân sách thao tác?”. Nó không tự trả lời: “Đây có phải chính chủ?” hoặc “Thiết bị này đáng tin đến mức nào?”.
+The mechanism helps answer: "How much operation budget has the source carrying this identifier used?". It does not answer: "Is this the account owner?" or "How trustworthy is this device?".
 
-| Tình huống | Kết quả quan sát có thể xảy ra |
+| Scenario | Possible observed outcome |
 | --- | --- |
-| Hai tab cùng hồ sơ trình duyệt | Thường dùng chung cookie và hạn mức |
-| Cùng máy mở cửa sổ riêng tư | Có thể xuất hiện như định danh mới |
-| Người dùng xóa dữ liệu website | Định danh cũ có thể biến mất |
-| Cookie bị sao chép sang client khác | Hai client có thể dùng cùng định danh |
-| Nhiều người dùng chung máy tại quầy | Hạn mức có thể được dùng chung |
-| Ứng dụng bị gỡ và cài lại | Định danh lần cài có thể thay đổi |
+| Two tabs in the same browser profile | Usually share the cookie and quota |
+| Opening a private window on the same machine | May appear as a new identifier |
+| User clears website data | Old identifier may disappear |
+| Cookie copied to another client | Two clients may share the same identifier |
+| Multiple users sharing a kiosk machine | Quota may be shared |
+| App uninstalled and reinstalled | Installation identifier may change |
 
-Nếu tài liệu vận hành gọi mọi định danh mới là “thiết bị mới”, đội hỗ trợ có thể suy luận sai về gian lận hoặc đánh giá quá cao độ chính xác của cơ chế.
+If operational documentation labels every new identifier as a "new device," support teams may draw wrong conclusions about fraud or overestimate the precision of the mechanism.
 
-## 2. Chọn thao tác và đơn vị ngân sách
+## 2. Selecting operations and budget units
 
-Không nên áp dụng một con số duy nhất cho mọi endpoint khôi phục. Chi phí và hậu quả của từng bước khác nhau.
+Do not apply a single number across all recovery endpoints. The cost and impact of each step differ.
 
-| Nhóm thao tác | Tài nguyên hoặc rủi ro cần kiểm soát | Đơn vị minh họa |
+| Operation group | Resource or risk to control | Illustrative unit |
 | --- | --- | --- |
-| Bắt đầu yêu cầu khôi phục | Tạo hồ sơ và lạm dụng nhiều tài khoản | Yêu cầu được tiếp nhận |
-| Gửi hoặc gửi lại thông điệp | Chi phí nhà cung cấp và làm phiền người nhận | Lần cho phép gửi |
-| Kiểm tra OTP hoặc recovery code | Dò mã và tải xác minh | Lần thử xác minh |
-| Đổi bằng chứng thành recovery session | Tạo quyền trung gian | Lần thử chuyển quyền |
-| Hoàn tất thay credential | Tải xử lý và tác động nhạy cảm | Lần thử thao tác hoàn tất |
-| Xem trang hướng dẫn | Tải phục vụ giao diện | Request phục vụ nội dung |
+| Start recovery request | Case creation and multi-account abuse | Admitted request |
+| Send or resend message | Provider cost and recipient annoyance | Permitted send |
+| Verify OTP or recovery code | Code guessing and verification load | Verification attempt |
+| Exchange evidence for recovery session | Intermediate privilege issuance | Privilege-exchange attempt |
+| Complete credential change | Processing load and sensitive impact | Completion attempt |
+| View instruction page | UI serving load | Content-serving request |
 
-Hạn mức gửi SMS không thay thế ngân sách thử OTP. Hạn mức thử OTP theo thiết bị cũng không thay thế giới hạn theo challenge hoặc tài khoản: kẻ tấn công có thể đổi định danh để tiếp tục thử.
+An SMS-sending limit does not replace an OTP-attempt budget. Nor does a per-device OTP-attempt limit replace challenge or account limits: an attacker can rotate identifiers to keep trying.
 
-Cần nói rõ bộ đếm đếm request, operation hay tác động thực tế. Ví dụ:
+Clarify whether counters measure requests, operations, or actual side effects. For example:
 
-- Hai request retry có thể cùng bị tính vào ngân sách lưu lượng.
-- Chúng vẫn chỉ được tạo một lần gửi thông điệp nếu cùng operation idempotent.
-- Một request bị từ chối trước khi gọi nhà cung cấp không được ghi nhận thành một SMS đã gửi.
+- Two retry requests may both count against traffic budgets.
+- They still must trigger at most one message send if sharing an idempotent operation.
+- A request rejected before calling the provider must not be recorded as an SMS sent.
 
-Sự tách biệt này giúp tránh vừa tính sai chi phí vừa tạo thêm đường lạm dụng khi tự động hoàn lại ngân sách.
+This separation avoids both miscounting costs and opening abuse paths through automatic budget refunds.
 
-## 3. Chọn nguồn định danh
+## 3. Selecting the identifier source
 
-| Cách nhận diện | Lợi ích | Giới hạn |
+| Identification method | Benefits | Limitations |
 | --- | --- | --- |
-| Header device ID do client tự chọn | Dễ tích hợp | Dễ thay giá trị để có bucket mới |
-| Cookie ngẫu nhiên do máy chủ phát hành | Ổn định tương đối trong một hồ sơ trình duyệt | Có thể bị xóa hoặc sao chép |
-| Định danh lần cài ứng dụng | Hỗ trợ liên kết nhiều request của cùng lần cài | Cài lại hoặc thay đổi môi trường có thể tạo ID mới |
-| Fingerprint trình duyệt | Bổ sung tín hiệu tương quan | Có sai số, thay đổi theo môi trường và ảnh hưởng quyền riêng tư |
-| Bằng chứng thiết bị được xác thực trong một hệ sinh thái | Có thể tăng độ tin cậy trong phạm vi đã thiết kế | Không tự chứng minh chủ tài khoản hoặc bảo đảm một người một thiết bị |
+| Client-chosen device ID header | Easy to integrate | Easy to rotate values to get a fresh bucket |
+| Server-issued random cookie | Relatively stable within a browser profile | Can be deleted or copied |
+| App installation identifier | Helps correlate requests from the same install | Reinstall or environment change may create a new ID |
+| Browser fingerprinting | Adds correlation signals | Has error margins, shifts over time, and impacts privacy |
+| Attested device evidence in an ecosystem | Can raise confidence within designed scope | Does not prove account ownership or guarantee one-person-one-device |
 
-Không dùng trực tiếp `X-Device-Id` tùy ý làm khóa rồi cấp toàn bộ ngân sách mỗi khi giá trị thay đổi.
+Do not use an arbitrary `X-Device-Id` directly as a key and grant a full budget every time the value changes.
 
-Với web, một thiết kế tương đối đơn giản là máy chủ phát hành một mã ngẫu nhiên có thời hạn, kèm cơ chế kiểm tra nguồn phát hành. Khi không có bằng chứng đáng tin cậy về ID, request được xem là nguồn chưa được nhận diện thay vì được hưởng đặc quyền.
+For the web, a relatively simple design is having the server issue a random identifier with an expiration, paired with issuer verification. When no trustworthy ID evidence is present, the request is treated as an unrecognized source rather than granted privileges.
 
-Fingerprint nên được coi là tín hiệu hỗ trợ. Không khóa tài khoản chỉ vì fingerprint thay đổi sau một bản cập nhật trình duyệt hoặc vì nhiều người có cấu hình giống nhau.
+Fingerprinting should be treated as a supporting signal. Do not lock accounts merely because a fingerprint changes after a browser update or because many users share similar configurations.
 
-## 4. Cookie thiết bị do máy chủ phát hành
+## 4. Server-issued device cookies
 
-Một định dạng minh họa:
+An illustrative format:
 
 ```text
 version.randomDeviceId.expiresAt.authenticationTag
 ```
 
-Trong đó:
+Where:
 
-- `randomDeviceId` được máy chủ sinh ngẫu nhiên với độ khó đoán phù hợp.
-- `expiresAt` giới hạn thời gian chấp nhận định danh.
-- `authenticationTag` là MAC trên các trường đã chuẩn hóa, dùng khóa phía máy chủ.
-- `version` giúp diễn giải định dạng và quản lý thay đổi.
+- `randomDeviceId` is randomly generated by the server with suitable unpredictability.
+- `expiresAt` bounds how long the identifier is accepted.
+- `authenticationTag` is a MAC over the canonicalized fields using a server-side key.
+- `version` supports format interpretation and change management.
 
-MAC giúp phát hiện việc sửa ID hoặc thời hạn. Nó không ngăn người gọi xóa cookie, xin ID mới hoặc sao chép cả cookie hợp lệ.
+The MAC detects tampering with the ID or expiration. It does not prevent callers from deleting the cookie, requesting a new ID, or copying the entire valid cookie.
 
-Ví dụ header, với giá trị cookie được viết tắt:
+Example header, with the cookie value abbreviated:
 
 ```http
 Set-Cookie: __Host-recovery-device=v1.device-id.expiry.mac; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400
 ```
 
-Thời hạn một ngày chỉ dùng minh họa. Máy chủ phải kiểm tra thời hạn trong giá trị đã xác thực; thuộc tính Max-Age ở trình duyệt không thay thế việc kiểm tra phía máy chủ.
+The one-day lifetime is illustrative only. The server must verify expiration inside the authenticated value; the browser `Max-Age` attribute does not replace server-side checks.
 
-Theo tài liệu Set-Cookie, tiền tố `__Host-` yêu cầu Secure, Path=/ và không có Domain trên trình duyệt hỗ trợ. HttpOnly hạn chế JavaScript đọc cookie; SameSite ảnh hưởng các tình huống gửi cookie qua ngữ cảnh khác site. Xem [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+Per Set-Cookie documentation, the `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute in supporting browsers. `HttpOnly` restricts JavaScript from reading the cookie; `SameSite` affects cross-site cookie transmission scenarios. See [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-Các thuộc tính trình duyệt không áp dụng như một rào cản tuyệt đối với client HTTP do kẻ tấn công tự điều khiển. Định danh này vẫn không phải credential đăng nhập và không được dùng để bỏ qua bước xác minh tài khoản.
+Browser attributes do not act as an absolute barrier against HTTP clients controlled directly by an attacker. This identifier is still not a login credential and must not be used to bypass account verification steps.
 
-### Luồng kiểm tra cookie
-
-```text
-Nhận cookie với giới hạn độ dài.
-Kiểm tra định dạng và phiên bản được hỗ trợ.
-Xác thực MAC và thời hạn bằng quy tắc phía máy chủ.
-Nếu hợp lệ: lấy deviceId đã được máy chủ phát hành.
-Nếu thiếu hoặc không hợp lệ: chuyển sang nhánh nguồn chưa nhận diện.
-Áp dụng các hạn mức thích hợp trước khi thực hiện tác động.
-```
-
-Không tạo key trong kho limiter cho mọi chuỗi cookie tùy ý trước khi kiểm tra. Nếu không, kẻ tấn công có thể làm số key tăng không giới hạn bằng dữ liệu rác.
-
-## 5. Thiết bị chưa nhận diện và việc cấp ID mới
-
-Một lỗi thiết kế phổ biến là:
+### Cookie verification flow
 
 ```text
-Không có cookie
-    → tạo deviceId mới
-    → cấp bucket đầy
-    → cho phép gửi thông điệp
+Receive cookie with length bounds.
+Check format and supported version.
+Verify MAC and expiration using server-side rules.
+If valid: extract server-issued deviceId.
+If missing or invalid: route to unrecognized-source branch.
+Apply appropriate limits before executing side effects.
 ```
 
-Nếu mỗi lần xóa cookie đều nhận một bucket đầy, giới hạn thiết bị có thể bị né gần như tức thời.
+Do not create keys in the limiter store for arbitrary cookie strings before validation. Otherwise, attackers can grow key counts unboundedly using junk data.
 
-Nhánh nguồn chưa nhận diện cần có kiểm soát riêng, chẳng hạn:
+## 5. Unrecognized devices and issuing new IDs
 
-- Ngân sách tiếp nhận ở gateway hoặc nguồn mạng được xác lập tin cậy.
-- Hạn mức theo tài khoản đích và challenge.
-- Kiểm soát tốc độ cấp định danh hoặc mở quy trình mới.
-- Ngân sách toàn cục cho tài nguyên gửi thông điệp.
-- Bước kiểm tra bổ sung theo rủi ro khi cần.
-
-Việc cấp cookie mới không phải một sự kiện xác minh danh tính. Không gán trạng thái “đáng tin” chỉ vì cookie có chữ ký hợp lệ hoặc đã tồn tại một khoảng thời gian.
-
-Cũng không nên chặn vĩnh viễn mọi người chưa có cookie. Người mất thiết bị chính, đổi trình duyệt hoặc dùng một máy khác chính là nhóm cần khôi phục. Họ cần một lối tiếp tục có giới hạn và phù hợp rủi ro.
-
-Không gom toàn bộ người chưa có cookie trên toàn hệ thống vào một bucket nhỏ duy nhất. Một nguồn lạm dụng có thể làm tất cả người dùng mới bị từ chối.
-
-## 6. Phối hợp với các chiều hạn mức khác
-
-Một quyết định tiếp nhận minh họa:
+A common design mistake is:
 
 ```text
-Cho phép thao tác khi:
-    Ngân sách nguồn hoặc thiết bị phù hợp còn đủ
-    VÀ ngân sách tài khoản đích phù hợp còn đủ
-    VÀ ngân sách challenge còn đủ nếu có
-    VÀ ngân sách dịch vụ hoặc nhà cung cấp còn đủ
-    VÀ các điều kiện xác minh nghiệp vụ được đáp ứng
+No cookie
+    → create new deviceId
+    → grant full bucket
+    → allow sending message
 ```
 
-Hạn mức theo từng chiều giải quyết các kiểu lạm dụng khác nhau:
+If deleting cookies always grants a full bucket, device limits can be bypassed almost instantaneously.
 
-| Mẫu lưu lượng | Chiều hữu ích |
+The unrecognized-source branch needs its own controls, such as:
+
+- Admission budgets at the gateway or reliably resolved network source.
+- Limits by target account and challenge.
+- Controls on identifier issuance rate or new flow starts.
+- Global budget for messaging resources.
+- Risk-based additional checks when needed.
+
+Issuing a new cookie is not an identity verification event. Do not mark a device as "trusted" merely because its cookie has a valid signature or has existed for some period.
+
+Nor should everyone without a cookie be permanently blocked. People who lost their primary device, switched browsers, or borrowed another machine are the exact group needing recovery. They need a bounded, risk-appropriate path to proceed.
+
+Do not lump all cookie-less users across the entire system into a single tiny bucket. One abusive source could cause all new users to be denied.
+
+## 6. Coordinating with other rate-limit dimensions
+
+An illustrative admission decision:
+
+```text
+Allow operation when:
+    appropriate source or device budget is sufficient
+    AND appropriate target account budget is sufficient
+    AND challenge budget is sufficient if applicable
+    AND service or provider budget is sufficient
+    AND business verification conditions are met
+```
+
+Limits along each dimension address different abuse patterns:
+
+| Traffic pattern | Useful dimensions |
 | --- | --- |
-| Một deviceId thử nhiều tài khoản | Device và nguồn |
-| Nhiều deviceId nhắm một tài khoản | Tài khoản và challenge |
-| Nhiều định danh mới liên tục xuất hiện | Cấp ID, nguồn và ngân sách toàn cục |
-| Một thiết bị dùng nhiều kênh gửi | Device cùng nhóm thao tác liên quan |
-| Nhiều người dùng chung NAT | Device giúp phân biệt thêm, bên cạnh giới hạn nguồn được điều chỉnh phù hợp |
-| Một cookie bị sao chép rộng rãi | Device có thể gom lưu lượng, nhưng cần điều tra nguồn và tài khoản liên quan |
+| One deviceId tries many accounts | Device and source |
+| Many deviceIds target one account | Account and challenge |
+| Many new identifiers appear continuously | ID issuance, source, and global budget |
+| One device uses multiple delivery channels | Device with related operation groups |
+| Many users behind shared NAT | Device helps differentiate further alongside tuned source limits |
+| One cookie copied widely | Device aggregates traffic, but source and related accounts still need investigation |
 
-OWASP khuyến nghị chống gửi yêu cầu khôi phục tự động quá mức, bao gồm giới hạn theo tài khoản để hạn chế làm ngập kênh nhận. Vì vậy, thêm chiều thiết bị không có nghĩa bỏ chiều tài khoản. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends preventing excessive automated recovery requests, including per-account limits to curb flooding delivery channels. Adding the device dimension does not mean dropping the account dimension. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Không lấy IP trực tiếp từ một header forwarding mà mọi client đều có thể tự gửi. Chuỗi proxy phải xác định trường nào được tin cậy; nếu không, chiều nguồn mạng cũng dễ bị giả.
+Do not read IPs directly from a forwarding header that any client can supply. The proxy chain must establish which fields are trusted; otherwise, the network source dimension is also easily spoofed.
 
-### Hạn mức thiết bị và độ an toàn của mã
+### Device limits and code security
 
-Giả sử mỗi deviceId được phép thử b lần. Nếu một bên có thể tạo m deviceId, họ có thể tìm cách thực hiện tới m × b lần thử nếu không có giới hạn bổ sung.
+Suppose each `deviceId` is allowed `b` attempts. If an actor can create `m` `deviceId`s, they can attempt up to `m × b` tries unless additional limits exist.
 
-Do đó, ngân sách thử mã bắt buộc phải được kiểm soát tại phạm vi bằng chứng hoặc tài khoản phù hợp. Device chỉ bổ sung khả năng phát hiện và giảm lưu lượng từ một nguồn quan sát được.
+Therefore, code-attempt budgets must be enforced at the appropriate evidence or account scope. Device limits only add detection capability and throttle traffic from an observed source.
 
-## 7. Thiết kế khóa bộ đếm
+## 7. Designing counter keys
 
-Một khóa bucket minh họa:
+An illustrative bucket key:
 
 ```text
 recovery:rl:v1:tenant:<tenantRef>:device:<deviceRef>:operation:<operationClass>
 ```
 
-Trong đó:
+Where:
 
-- `tenantRef` được máy chủ xác lập, không phải một tenant bất kỳ do client chọn.
-- `deviceRef` được suy ra từ ID hợp lệ, có thể dùng HMAC với khóa quản lý riêng.
-- `operationClass` thuộc một tập cố định, chẳng hạn START, SEND hoặc VERIFY.
-- `v1` là phiên bản mô hình key được quản lý.
+- `tenantRef` is server-established, not an arbitrary tenant chosen by the client.
+- `deviceRef` is derived from a valid ID, optionally using HMAC with a separately managed key.
+- `operationClass` belongs to a fixed set, such as `START`, `SEND`, or `VERIFY`.
+- `v1` is the managed key-model version.
 
-HMAC của ID hỗ trợ hạn chế việc lộ trực tiếp một định danh qua key hoặc log. Nó không xóa mọi rủi ro liên kết dữ liệu; người có quyền truy cập kết quả vẫn có thể tương quan các hoạt động.
+HMACing the ID helps limit direct exposure of an identifier in keys or logs. It does not eliminate all data-linkability risks; anyone with access to the outputs can still correlate activity.
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
 device:<D>:operation:VERIFY
-    Giới hạn tổng các lần thử từ D qua nhiều tài khoản.
+    Limits total attempts from D across multiple accounts.
 
 device:<D>:account:<A>:operation:VERIFY
-    Giới hạn cặp D và A.
+    Limits the pair D and A.
 ```
 
-Nếu chỉ có key theo cặp thiết bị–tài khoản, một thiết bị vẫn có thể chuyển qua nhiều tài khoản. Nếu chỉ có key tổng theo thiết bị, nhiều thiết bị vẫn có thể cùng nhắm một tài khoản.
+With only a device–account pair key, one device can still rotate through many accounts. With only a per-device total key, many devices can still converge on one account.
 
-Không đưa URL tùy ý, User-Agent nguyên văn hoặc toàn bộ payload vào key. Tập operation cần hữu hạn; các trường đầu vào phải có giới hạn và cách chuẩn hóa được kiểm soát.
+Do not include arbitrary URLs, raw User-Agents, or full payloads in keys. The operation set must be finite; input fields must be bounded with controlled normalization.
 
-### Đổi phiên bản và khóa HMAC
+### Versioning and HMAC key rotation
 
-Đổi prefix hoặc khóa suy ra deviceRef có thể làm hệ thống nhìn bucket cũ như chưa tồn tại. Nếu rollout không có chiến lược chuyển tiếp, mỗi lần thay cấu hình có thể vô tình cấp thêm một đợt ngân sách.
+Changing prefixes or keys used to derive `deviceRef` can make the system treat old buckets as non-existent. If a rollout lacks a transition strategy, every configuration change can accidentally grant another round of budget.
 
-Cần xác định thời gian hỗ trợ định dạng cũ, cách giữ hiệu lực hạn mức trong giai đoạn chuyển đổi và giới hạn phát sinh khi bắt buộc cắt sang phiên bản mới.
+Define support windows for legacy formats, how quota enforcement is preserved during transitions, and limits on bursts created when cutting over to a new version.
 
-## 8. Chọn thuật toán: ví dụ token bucket
+## 8. Choosing an algorithm: token bucket example
 
-Token bucket cho phép một lượng burst hữu hạn, sau đó nạp lại ngân sách theo tốc độ đã định. Tài liệu Redis minh họa thuật toán này cho limiter phân tán. Xem [Redis — Token bucket rate limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/redis-py/).
+A token bucket permits a bounded burst and then refills budget at a defined rate. Redis documentation illustrates this algorithm for distributed limiters. See [Redis — Token bucket rate limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/redis-py/).
 
-Ký hiệu:
+Notation:
 
-- B: sức chứa tối đa của bucket.
-- r: số token được nạp mỗi giây.
-- x: số token đang có ở lần cập nhật trước.
-- dt: khoảng thời gian hợp lệ đã trôi qua.
-- c: chi phí của request, với 0 < c <= B.
+- B: maximum capacity of the bucket.
+- r: tokens refilled per second.
+- x: tokens available at the previous update.
+- dt: valid elapsed time.
+- c: cost of the request, with 0 < c <= B.
 
-Cách tính:
+Calculation:
 
 ```text
 available = min(B, x + r × dt)
 
-Nếu available >= c:
-    cho phép
+If available >= c:
+    allow
     remaining = available - c
-Ngược lại:
-    từ chối
+Else:
+    deny
     remaining = available
-    thời gian chờ ước tính = (c - available) / r
+    estimated wait time = (c - available) / r
 ```
 
-Ví dụ hoàn toàn minh họa: B = 5, r = 1/60 token mỗi giây và c = 1. Sau khi dùng hết bucket, cần khoảng 60 giây để có thêm một lượt; cần khoảng 5 phút không có tiêu thụ mới để nạp lại đầy.
+Purely illustrative example: B = 5, r = 1/60 tokens per second, and c = 1. After draining the bucket, roughly 60 seconds are needed for one more attempt; roughly 5 minutes without new consumption are needed to refill completely.
 
-Trong mô hình lý tưởng, một bucket đã đầy không cho vượt quá B + r × T đơn vị chi phí trong khoảng T giây. Đây là thuộc tính của một bucket được duy trì đúng, không phải cam kết cho mọi người dùng khi họ có thể tạo nhiều định danh.
+In an ideal model, a full bucket never permits more than B + r × T cost units over T seconds. This is a property of a properly maintained bucket, not a guarantee across users when they can mint multiple identifiers.
 
-| Thuật toán | Đặc điểm cần xét |
+| Algorithm | Characteristics to consider |
 | --- | --- |
-| Fixed window | Đơn giản, nhưng có thể dồn hai đợt gần ranh giới cửa sổ |
-| Sliding window | Phản ánh khoảng thời gian trượt, đổi lại cần quản lý dữ liệu phù hợp |
-| Token bucket | Cho burst có kiểm soát và tốc độ dài hạn |
-| Leaky bucket | Hướng tới làm đều nhịp, cần cân nhắc độ trễ hoặc hàng đợi |
+| Fixed window | Simple, but can concentrate two bursts near window boundaries |
+| Sliding window | Reflects a rolling time interval, at the cost of suitable data management |
+| Token bucket | Provides controlled bursts and a long-term rate |
+| Leaky bucket | Aims to smooth cadence, requiring attention to latency or queues |
 
-Không dùng hàng đợi không giới hạn để “làm mượt” yêu cầu khôi phục. Yêu cầu gửi thông điệp có thể trở nên lỗi thời trong lúc chờ hoặc làm tiêu tốn tài nguyên dù người dùng không còn cần.
+Do not use unbounded queues to "smooth" recovery requests. Message-send requests can go stale while queued or consume resources when the user no longer needs them.
 
-## 9. Cập nhật bucket phải nguyên tử
+## 9. Bucket updates must be atomic
 
-Một cách sai ở nhiều instance:
+An incorrect multi-instance pattern:
 
 ```text
-A đọc còn 1 token.
-B đọc còn 1 token.
-A cho phép và ghi còn 0.
-B cũng cho phép và ghi còn 0.
+A reads 1 token remaining.
+B reads 1 token remaining.
+A allows and writes 0 remaining.
+B also allows and writes 0 remaining.
 ```
 
-Để xử lý đúng, bước đọc, nạp lại, quyết định và ghi phải được phối hợp như một phép thao tác nguyên tử trên trạng thái chuẩn.
+To handle this properly, reading, refilling, deciding, and writing must be coordinated as an atomic operation on authoritative state.
 
-Mã giả cho một bucket:
+Pseudocode for a single bucket:
 
 ```text
 consume(bucketKey, capacity, refillRate, cost):
-    kiểm tra tham số từ cấu hình phía máy chủ
+    validate parameters from server-side configuration
 
-    trong thao tác nguyên tử của kho limiter:
-        now = thời gian do hạ tầng tin cậy cung cấp
-        state = đọc bucket hoặc trạng thái khởi tạo hợp lệ
+    within atomic limiter-store operation:
+        now = time provided by trusted infrastructure
+        state = read bucket or valid initial state
         effectiveNow = max(now, state.lastUpdatedAt)
         elapsed = effectiveNow - state.lastUpdatedAt
         available = min(capacity, state.tokens + elapsed * refillRate)
 
         allowed = available >= cost
-        remaining = available - cost nếu allowed, ngược lại available
+        remaining = available - cost if allowed, else available
 
-        lưu remaining và effectiveNow
-        đặt thời gian hết hạn phù hợp với thời gian nạp lại và chính sách
-        trả allowed cùng thời gian chờ ước tính
+        store remaining and effectiveNow
+        set expiration aligned with refill time and policy
+        return allowed and estimated wait time
 ```
 
-Mã giả chưa bao gồm cách cấp định danh, xử lý mất dữ liệu hoặc tính nhất quán giữa nhiều bucket. Những phần đó vẫn cần quyết định riêng.
+The pseudocode does not yet cover issuing identifiers, handling data loss, or consistency across multiple buckets. Those parts still require separate decisions.
 
-Redis bảo đảm script Lua thực thi nguyên tử tại server; script cũng chặn hoạt động khác trong thời gian chạy, nên logic limiter phải ngắn và có giới hạn. Xem [Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Redis guarantees Lua scripts execute atomically on the server; scripts also block other operations while running, so limiter logic must be short and bounded. See [Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Tính nguyên tử không đồng nghĩa script được rollback như transaction cơ sở dữ liệu khi xảy ra lỗi sau một phần ghi. Các tham số và loại dữ liệu cần được kiểm soát trước các thao tác có tác động.
+Atomicity does not mean a script rolls back like a database transaction if an error occurs after partial writes. Parameters and data types must be validated before mutating operations.
 
-### Nhiều chiều không tự thành một transaction
+### Multiple dimensions do not automatically form one transaction
 
-Một script cập nhật bucket thiết bị không tự làm bucket tài khoản hoặc ngân sách nhà cung cấp trở nên nguyên tử cùng nó. Redis Cluster còn giới hạn thao tác nhiều key theo hash slot. Xem [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+A script updating a device bucket does not make the account bucket or provider budget atomic alongside it. Redis Cluster also restricts multi-key operations by hash slot. See [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
-Một thiết kế đơn giản có thể tiêu thụ các ngân sách tiếp nhận theo thứ tự và chỉ thực hiện tác động khi mọi điều kiện đạt. Nếu một bước sau từ chối, một số ngân sách trước đã bị tính; cần ghi rõ đây là ngữ nghĩa đếm lượt thử, không phải đếm lần gửi thành công.
+A simple design can consume admission budgets sequentially and only execute side effects when all conditions pass. If a later step rejects, earlier budgets will already have been charged; document clearly that this uses attempt-counting semantics, not successful-send counting.
 
-Không hoàn lại token một cách tùy tiện sau lỗi. Việc hoàn lại thiếu phối hợp có thể làm bucket vượt sức chứa hoặc bị lợi dụng để tái tạo ngân sách. Với ngân sách cần reservation và xác nhận chi phí thực tế, phải có mô hình riêng cho việc giữ chỗ, hoàn tất và hủy.
+Do not refund tokens arbitrarily after errors. Uncoordinated refunds can push a bucket past capacity or be exploited to regenerate budget. For budgets requiring reservation and actual-cost confirmation, design an explicit model for reserving, committing, and canceling.
 
-## 10. TTL, số lượng key và sự cố kho trạng thái
+## 10. TTL, key cardinality, and state-store failures
 
-Limiter cũng là một tài nguyên cần bảo vệ.
+The limiter itself is a resource that needs protection.
 
-### TTL phải phù hợp thuật toán
+### TTL must match the algorithm
 
-Với token bucket, xóa trạng thái khi bucket chưa thể nạp đầy sẽ làm request sau được khởi tạo với ngân sách mới quá sớm. TTL cần đủ dài theo thời gian nạp lại và chính sách, có xét cách xử lý đồng hồ và dữ liệu.
+For a token bucket, deleting state before the bucket can refill fully causes subsequent requests to initialize with fresh budget too early. TTL must be long enough relative to refill duration and policy, accounting for clock and data handling.
 
-Không gia hạn hiệu lực của device cookie chỉ vì bucket được truy cập, trừ khi đó là một chính sách đã được thiết kế. Vòng đời định danh và vòng đời bộ đếm là hai việc khác nhau.
+Do not extend the validity of a device cookie simply because its bucket was accessed, unless that is an explicitly designed policy. Identifier lifecycle and counter lifecycle are two different concerns.
 
-Nếu backend clock bất thường, không lấy thời gian client để bù. Cần phát hiện sai lệch, giữ cách tính thận trọng và có chính sách vận hành phù hợp.
+If backend clocks behave abnormally, do not compensate with client time. Detect skew, calculate conservatively, and maintain appropriate operational procedures.
 
-### Số lượng định danh phải có giới hạn
+### Identifier counts must be bounded
 
-Dù cookie có MAC, một bên vẫn có thể xin nhiều cookie do máy chủ phát hành. Chỉ kiểm tra chữ ký không giải quyết được việc số key tăng.
+Even when cookies carry a MAC, an actor can request many server-issued cookies. Signature verification alone does not solve key growth.
 
-Cần xét tốc độ cấp ID, thời gian lưu key, ngân sách bộ nhớ, số operation class và năng lực xử lý khi nhiều định danh mới xuất hiện.
+Consider ID issuance rate, key retention time, memory budgets, number of operation classes, and processing capacity when many new identifiers appear.
 
-Không đưa một key toàn cục cố định vào cùng mọi bucket để ép tất cả vào một shard chỉ nhằm có transaction dễ viết. Cách đó có thể tạo điểm nóng; kiến trúc nhiều chiều cần cân nhắc cả tính nhất quán và khả năng chịu tải.
+Do not inject a fixed global key alongside every bucket just to force all keys into one shard for easy transactions. That can create hotspots; multi-dimensional architectures must balance consistency and throughput.
 
-### Mất dữ liệu và timeout
+### Data loss and timeouts
 
-Nếu kho limiter bị xóa, restart mất trạng thái, eviction hoặc failover làm mất một số lần ghi, bucket có thể được khởi tạo lại. Thuộc tính giới hạn khi đó có một khoảng sai lệch; không nên mô tả nó như giới hạn tuyệt đối không thể vượt.
+If the limiter store is wiped, restarts losing state, or loses recent writes due to eviction or failover, buckets can be reinitialized. Rate limits then carry a margin of error; do not describe them as absolute, unbreakable bounds.
 
-Timeout không cho biết chắc thao tác đã tiêu thụ ngân sách hay chưa. Retry mù có thể tính hai lần. Cần lựa chọn rõ giữa cách đếm lượt thử thận trọng và một cơ chế deduplicate riêng cho request của limiter.
+A timeout does not confirm whether an operation consumed budget. Blind retries can double-charge. Choose explicitly between conservative attempt counting and a dedicated deduplication mechanism for limiter requests.
 
-Với thao tác nhạy cảm như thử mã hoặc gửi thông điệp có chi phí, không chuyển tự động sang “cho phép tất cả” khi kho limiter lỗi. Có thể hạn chế tạm thời thao tác đó và cung cấp hướng dẫn hoặc lối tiếp tục được kiểm soát.
+For sensitive operations like code attempts or costly message sends, do not automatically fail open to "allow all" when the limiter store fails. Temporarily restrict those operations and provide guidance or a controlled continuation path.
 
-Một limiter cục bộ dự phòng có thể giảm tải, nhưng n instance với ngân sách độc lập có thể cho tổng ngân sách lớn hơn dự kiến. Dự phòng cần một giới hạn và thời gian áp dụng rõ ràng, trong khi các bất biến nghiệp vụ vẫn được thực thi.
+A local fallback limiter can shed load, but `n` instances with independent budgets can grant a total budget larger than intended. Fallbacks require explicit bounds and time limits while business invariants remain enforced.
 
-## 11. Phản hồi HTTP và trải nghiệm người dùng
+## 11. HTTP responses and user experience
 
-RFC 6585 định nghĩa 429 Too Many Requests và cho phép dùng Retry-After để chỉ thời gian chờ trước khi thử lại. Xem [RFC 6585, mục 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+RFC 6585 defines `429 Too Many Requests` and permits `Retry-After` to indicate how long to wait before retrying. See [RFC 6585, section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Ví dụ khi giới hạn dựa trên nguồn hoặc thiết bị và phản hồi không tiết lộ tài khoản tồn tại:
+Example when limiting by source or device and the response does not reveal account existence:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -340,42 +340,42 @@ Content-Type: application/json
 
 {
   "code": "RECOVERY_RATE_LIMITED",
-  "message": "Bạn đã thao tác nhiều lần. Hãy chờ trước khi thử lại."
+  "message": "You have performed too many actions. Please wait before trying again."
 }
 ```
 
-Con số 60 chỉ là ví dụ. Nếu còn nhiều hạn mức khác, thời gian chờ của bucket thiết bị không bảo đảm request kế tiếp sẽ thành công.
+The number 60 is an example only. When other quotas also apply, the device bucket's wait time does not guarantee the next request will succeed.
 
-Không trả số lần thử OTP còn lại của một tài khoản chưa được xác minh cho bất kỳ người gọi nào. Không để khác biệt mã HTTP hoặc thời gian chờ trở thành cách dò tài khoản có tồn tại hay đang nhận yêu cầu khôi phục.
+Never return remaining OTP attempts for an unverified account to any caller. Do not let differences in HTTP status codes or wait times become a way to probe whether an account exists or has active recovery requests.
 
-Ở endpoint bắt đầu khôi phục, dịch vụ có thể dùng phản hồi tiếp nhận tổng quát cho các tình huống tài khoản đích khác nhau, trong khi việc gửi được điều phối nội bộ. Nội dung không nên khẳng định thư chắc chắn đã gửi nếu thực tế mới chỉ tiếp nhận yêu cầu.
+At the recovery-initiation endpoint, the service can use a generic intake response across different target-account states while delivery is coordinated internally. Messaging should not state that an email was definitely sent if the request was only queued or queued-dropped.
 
-Giao diện có thể vô hiệu hóa nút gửi lại trong thời gian chờ và hiển thị bước tiếp tục. Máy chủ vẫn phải thực thi hạn mức; đồng hồ đếm ngược trên trình duyệt chỉ hỗ trợ trải nghiệm.
+The UI can disable the resend button during the wait interval and show next steps. The server must still enforce limits; browser countdown timers only assist the user experience.
 
-Không hướng dẫn người dùng xóa cookie hoặc đổi thiết bị để vượt hạn mức. Cần có lối hỗ trợ chính thức cho người bị chặn nhầm mà vẫn giữ các điều kiện xác minh.
+Do not instruct users to clear cookies or switch devices to bypass limits. Provide an official support path for falsely blocked users while preserving verification requirements.
 
-## 12. Công bằng và quyền riêng tư
+## 12. Fairness and privacy
 
-Người dùng đang khôi phục thường xuất hiện trên thiết bị mới hoặc môi trường không quen. Một chính sách chỉ ưu ái thiết bị từng dùng có thể khiến nhóm cần hỗ trợ nhất không còn đường tiếp tục.
+Users in recovery often appear on a new device or unfamiliar environment. A policy that favors only previously used devices can block the very group that needs help most.
 
-Các tình huống cần xét:
+Scenarios to consider:
 
-- Máy dùng chung cho nhiều người trong gia đình hoặc điểm hỗ trợ.
-- Trình duyệt tự xóa dữ liệu hoặc chặn lưu trữ.
-- Người dùng chuyển từ ứng dụng sang web để khôi phục.
-- Nhiều người ở sau cùng NAT hoặc proxy doanh nghiệp.
-- Thiết bị bị mất chính là nơi giữ định danh trước đó.
-- Người dùng cần công cụ trợ năng hoặc thao tác chậm, dễ gửi lại.
+- Shared computers for families or support kiosks.
+- Browsers that auto-clear data or block storage.
+- Users switching from mobile app to web to recover.
+- Many people behind the same NAT or corporate proxy.
+- The lost device being the exact one that held the prior identifier.
+- Users needing assistive tools or acting slowly, making accidental retries more likely.
 
-Thiết kế có thể phân biệt trạng thái nhận diện và điều chỉnh bước bổ sung, nhưng không coi thiếu cookie là dấu hiệu đủ để kết luận gian lận.
+Designs can distinguish recognition states and adjust additional checks, but must not treat a missing cookie as sufficient evidence of fraud.
 
-Chỉ thu tín hiệu thiết bị phục vụ mục đích cụ thể. Không mở rộng fingerprint vô hạn để cố đạt một định danh vật lý duy nhất. Cần quy định thời gian lưu, quyền truy cập và cách xoay định danh phù hợp.
+Collect device signals only for specific purposes. Do not expand fingerprinting indefinitely to chase a unique physical identifier. Define retention periods, access controls, and appropriate identifier rotation.
 
-Định danh thiết bị không nên được dùng làm nhãn công khai hoặc cơ sở duy nhất để tiết lộ lịch sử các tài khoản đã dùng trên một máy.
+Device identifiers should not be used as public labels or as the sole basis to expose the history of accounts used on a machine.
 
-## 13. Quan sát và điều chỉnh chính sách
+## 13. Observability and policy tuning
 
-Một sự kiện nội bộ minh họa:
+An illustrative internal event:
 
 ```json
 {
@@ -392,49 +392,49 @@ Một sự kiện nội bộ minh họa:
 }
 ```
 
-Không ghi cookie thô, token khôi phục, OTP hoặc URL chứa bí mật. DeviceRef dù đã được biến đổi vẫn có thể liên kết hoạt động, nên cần hạn chế truy cập và thời gian lưu.
+Do not log raw cookies, recovery tokens, OTPs, or URLs containing secrets. Even transformed `deviceRef` values can link activities, so access and retention must be restricted.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ từ chối theo operation và lớp thiết bị | Chính sách ảnh hưởng bước nào |
-| Tỷ lệ request thiếu hoặc sai cookie | Thay đổi môi trường hoặc chiến dịch né định danh |
-| Số ID mới và số key hoạt động | Khả năng tăng cardinality hoặc chi phí lưu trữ |
-| Tỷ lệ khôi phục hợp lệ hoàn tất | Tác động tới người dùng thật |
-| Thời gian chờ và số lần liên hệ hỗ trợ | Mức bế tắc do giới hạn |
-| Lỗi, timeout và chế độ dự phòng của limiter | Độ tin cậy của quyết định |
-| Số lần gửi thực tế và chi phí nhà cung cấp | Hiệu quả bảo vệ tài nguyên |
+| Denial rate by operation and device class | Which steps the policy affects |
+| Rate of requests missing or carrying invalid cookies | Environment shifts or identifier-evasion campaigns |
+| New ID count and active key count | Risk of cardinality growth or storage cost |
+| Legitimate recovery completion rate | Impact on real users |
+| Wait durations and support contact volume | Level of user friction caused by limits |
+| Limiter errors, timeouts, and fallback mode | Reliability of decisions |
+| Actual sends and provider cost | Resource-protection effectiveness |
 
-Không đưa từng deviceRef vào label metric không giới hạn. Có thể dùng log hạn chế quyền cho điều tra và metric tổng hợp cho vận hành.
+Do not put individual `deviceRef` values into unbounded metric labels. Use access-restricted logs for investigations and aggregate metrics for operations.
 
-Đặt phiên bản chính sách trong sự kiện để đối chiếu thay đổi. Khi điều chỉnh hạn mức, cần xét hành vi của bucket đang tồn tại, thay vì vô tình cấp lại toàn bộ ngân sách.
+Include the policy version in events to correlate changes. When adjusting thresholds, examine how existing buckets behave rather than inadvertently re-granting full budgets.
 
-## 14. Ví dụ áp dụng và giới hạn cần nhớ
+## 14. Application examples and limits to remember
 
-### Một thiết bị gửi tới nhiều tài khoản
+### One device sending to many accounts
 
-Một deviceId tạo yêu cầu cho nhiều email. Bucket tổng của thiết bị giúp giảm tốc nguồn này dù mỗi tài khoản chỉ nhận một yêu cầu. Ngân sách gửi theo tài khoản và nhà cung cấp tiếp tục bảo vệ người nhận và chi phí.
+A `deviceId` submits requests for many emails. The device-wide aggregate bucket slows down this source even though each account receives only one request. Per-account and provider send budgets continue protecting recipients and costs.
 
-### Nhiều định danh nhắm một OTP
+### Multiple identifiers targeting one OTP
 
-Kẻ tấn công thay cookie sau mỗi nhóm lần thử. Bucket theo thiết bị riêng lẻ có thể không nhận ra cùng một nguồn vật lý. Giới hạn theo challenge hoặc tài khoản vẫn phải ngăn tổng số lần thử tăng không kiểm soát.
+An attacker swaps cookies after every batch of attempts. Per-device buckets alone may not recognize the same physical source. Challenge or account limits must still prevent total attempts from growing unchecked.
 
-### Người dùng thật đổi trình duyệt
+### Legitimate user switching browsers
 
-Người dùng mất điện thoại và dùng trình duyệt mới trên máy mượn. Hệ thống tiếp nhận theo nhánh chưa nhận diện, với ngân sách nguồn và tài khoản phù hợp. Các bước xác minh quyết định quyền khôi phục; việc không có cookie cũ không tự đóng mọi lối tiếp tục.
+A user loses their phone and uses a new browser on a borrowed machine. The system admits them via the unrecognized-source branch with appropriate source and account budgets. Verification steps determine recovery authorization; lacking an old cookie does not automatically close every continuation path.
 
-### Cookie bị sao chép
+### Copied cookie
 
-Hai client dùng cùng cookie hợp lệ có thể cùng tiêu thụ một bucket. MAC không phát hiện việc sao chép nguyên vẹn. Hệ thống vẫn cần bảo vệ session, bằng chứng khôi phục và đánh giá tín hiệu khác khi có dấu hiệu lạm dụng.
+Two clients using the same valid cookie can consume the same bucket. A MAC does not detect verbatim copying. The system still needs to protect sessions, recovery evidence, and evaluate other signals when abuse appears.
 
-Cơ chế đạt mục đích khi giới hạn được lưu lượng từ một định danh quan sát được, phối hợp với các chiều khác và giữ lối tiếp tục cho người dùng hợp lệ. **Device ID là một khóa điều phối ngân sách; bằng chứng và chính sách khôi phục mới quyết định quyền thay đổi tài khoản.**
+The mechanism achieves its purpose when it bounds traffic from an observed identifier, coordinates with other dimensions, and preserves continuation paths for legitimate users. **A Device ID is a budget-coordination key; recovery evidence and policy are what decide account-modification authority.**
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): hạn chế lạm dụng yêu cầu khôi phục và kênh nhận.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): thuộc tính và tiền tố cookie.
-- [Redis — Token bucket rate limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/redis-py/): mô hình bucket và phối hợp trạng thái dùng chung.
-- [Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/): tính nguyên tử và phạm vi thực thi script.
-- [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): giới hạn nhiều key và đặc tính lưu trữ phân tán.
-- [RFC 6585, mục 4 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): phản hồi rate limiting.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): curbing recovery request abuse and recipient-channel flooding.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): cookie attributes and prefixes.
+- [Redis — Token bucket rate limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/redis-py/): bucket model and shared-state coordination.
+- [Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/): atomicity and script execution scope.
+- [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): multi-key limitations and distributed storage behavior.
+- [RFC 6585, section 4 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4): rate-limiting responses.

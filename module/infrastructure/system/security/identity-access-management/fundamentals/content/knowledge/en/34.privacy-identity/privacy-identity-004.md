@@ -1,153 +1,153 @@
-# Consent cho attribute
+# Consent for Attributes
 
-## 1. Consent đang cho phép điều gì?
+## 1. What Is Consent Permitting?
 
-Trong IAM, **attribute** là thuộc tính mô tả một danh tính hoặc ngữ cảnh liên quan: tên hiển thị, email, đơn vị công tác, nhóm, trạng thái xác minh hay các dữ liệu khác mà hệ thống quản lý.
+In IAM, an **attribute** is a property describing an identity or related context: display name, email, organizational unit, groups, verification status, or other data managed by the system.
 
-**Consent cho attribute** là việc ghi nhận lựa chọn của chủ thể về một phạm vi chia sẻ hoặc sử dụng thuộc tính đã được trình bày rõ trong một luồng có yêu cầu đồng ý. Chẳng hạn, người dùng đồng ý để ứng dụng đặt lịch nhận tên hiển thị và email phục vụ gửi xác nhận, nhưng không chia sẻ số điện thoại cho mục đích nhắc lịch tùy chọn.
+**Consent for attributes** is recording a subject's choice regarding a scope of attribute sharing or usage clearly presented in a flow requiring consent. For example, a user agrees for a scheduling app to receive their display name and email to send confirmations, while declining to share their phone number for optional schedule reminders.
 
-Một lựa chọn có ý nghĩa cần gắn với những câu hỏi cụ thể: thuộc tính nào, bên nhận nào, mục đích nào và phạm vi hiệu lực nào. Nút “Tôi đồng ý” chung chung không tự cung cấp đủ ngữ cảnh để hệ thống quyết định được phép phát hành dữ liệu gì.
+A meaningful choice must be tied to specific questions: which attributes, which recipient, which purpose, and what validity scope. A generic "I agree" button does not by itself supply enough context for the system to decide which data may be released.
 
-Bài này xem consent từ góc độ thiết kế kỹ thuật IAM. Việc một hoạt động xử lý dữ liệu có cần consent hay được thực hiện theo cơ sở nào phải do chính sách áp dụng xác định; không thể suy ra chỉ từ việc giao diện có một hộp chọn.
+This lesson looks at consent from an IAM technical design perspective. Whether a data processing activity requires consent or on what basis it is performed must be determined by applicable policy; it cannot be inferred merely from whether the UI shows a checkbox.
 
-## 2. Phân biệt consent, xác thực và phân quyền
+## 2. Distinguishing Consent, Authentication, and Authorization
 
-Ba khái niệm có liên hệ nhưng không thay thế cho nhau:
+Three related concepts that do not substitute for one another:
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| Xác thực | Chủ thể đang tương tác là ai theo mức bảo đảm yêu cầu? | Người dùng hoàn tất đăng nhập và MFA |
-| Phân quyền | Chủ thể hoặc ứng dụng được thực hiện hành động nào trong ngữ cảnh này? | Client được phép yêu cầu một nhóm claim cho đúng API |
-| Consent thuộc tính | Chủ thể đã đồng ý với phạm vi chia sẻ được yêu cầu trong luồng này chưa? | Đồng ý chia sẻ email cho ứng dụng đặt lịch để gửi xác nhận |
+| Authentication | Who is the interacting subject at the required assurance level? | User completes login and MFA |
+| Authorization | Which actions may the subject or application perform in this context? | Client is allowed to request a set of claims for a specific API |
+| Attribute consent | Has the subject agreed to the sharing scope requested in this flow? | Agreeing to share email with the scheduling app to send confirmations |
 
-Người dùng đăng nhập thành công không có nghĩa mọi ứng dụng được nhận toàn bộ hồ sơ. Người dùng chọn đồng ý cũng không thể cấp cho một ứng dụng quyền mà chính sách IAM cấm, hoặc cho phép ứng dụng đọc hồ sơ của người khác.
+A user signing in successfully does not mean every application may receive their entire profile. A user clicking agree also cannot grant an application permissions prohibited by IAM policy, or allow an application to read someone else's profile.
 
-Ví dụ, một client chỉ được đăng ký nhận tên hiển thị và email. Nếu client yêu cầu thêm nhóm đặc quyền nội bộ, việc người dùng bấm chấp nhận không làm thuộc tính đó trở thành dữ liệu được phép phát hành.
+For example, a client is registered to receive only display name and email. If the client requests internal privileged groups as well, the user clicking accept does not make that attribute permitted for release.
 
-Tương tự, một hệ thống nội bộ có thể cần thuộc tính đơn vị công tác để thực thi chính sách truy cập. IAM có thể sử dụng thuộc tính đó bên trong điểm quyết định mà không cần phát hành giá trị cho ứng dụng. “Cần để quyết định quyền” và “cần chia sẻ cho bên nhận” là hai nhu cầu khác nhau.
+Similarly, an internal system may need an organizational unit attribute to enforce access policy. IAM can use that attribute inside the decision point without releasing the value to the application. "Needed for a permission decision" and "needed to be shared with a recipient" are two distinct needs.
 
-## 3. Xác định đơn vị của một lựa chọn đồng ý
+## 3. Defining the Unit of a Consent Choice
 
-Không nên chỉ lưu một cờ `consent=true` trên tài khoản. Cờ này không cho biết người dùng đã đồng ý với ứng dụng nào hoặc với dữ liệu nào.
+Do not merely store a single `consent=true` flag on the account. That flag does not tell you which application or which data the user agreed to.
 
-Một đơn vị consent có thể được mô hình hóa theo tổ hợp:
+A consent unit can be modeled as a combination of:
 
 ```text
-Chủ thể
-  + tenant hoặc phạm vi danh tính
-  + ứng dụng/bên nhận đã xác minh
-  + mục đích đã đăng ký
-  + tập thuộc tính được mô tả rõ
-  + phiên bản phạm vi và thông báo liên quan
-  + thời gian và trạng thái hiệu lực
+Subject
+  + tenant or identity scope
+  + verified application/recipient
+  + registered purpose
+  + explicitly described attribute set
+  + version of scope and related notice
+  + timestamp and validity status
 ```
 
-Các thành phần cần được hiểu đúng:
+Components that must be properly understood:
 
-| Thành phần | Lý do cần lưu rõ |
+| Component | Why It Must Be Stored Explicitly |
 | --- | --- |
-| Chủ thể | Tránh áp dụng lựa chọn của người này cho người khác |
-| Tenant, issuer hoặc namespace phù hợp | Tránh nhầm các định danh giống nhau ở những miền danh tính khác nhau |
-| Client và bên nhận | Tránh dùng consent của ứng dụng A cho ứng dụng B |
-| Mục đích | Phân biệt gửi xác nhận đặt lịch với quảng bá dịch vụ |
-| Tập thuộc tính | Cho phép thực thi đúng các trường đã được chấp nhận |
-| Phiên bản | Phát hiện phạm vi hoặc nội dung giải thích đã thay đổi |
-| Trạng thái và thời điểm | Phân biệt đang hiệu lực, hết hạn hoặc đã bị thu hồi |
+| Subject | Prevent applying one person's choice to another person |
+| Tenant, issuer, or appropriate namespace | Avoid confusing identical identifiers across different identity domains |
+| Client and recipient | Prevent using consent for app A on app B |
+| Purpose | Distinguish sending booking confirmations from service promotions |
+| Attribute set | Enable enforcing the exact accepted fields |
+| Version | Detect when scope or explanation text has changed |
+| Status and timestamp | Distinguish active, expired, or revoked grants |
 
-Tên hiển thị của ứng dụng có thể đổi; định danh client phải được quản lý ổn định theo hợp đồng hệ thống. Danh tính chủ thể cũng không nên chỉ được nhận biết bằng email, vì email có thể thay đổi hoặc được cấp lại.
+An application's display name can change; the client identifier must be stably managed under system contracts. The subject's identity should also not be identified solely by email, since email can change or be reassigned.
 
-## 4. Giảm dữ liệu trước khi hỏi consent
+## 4. Minimizing Data Before Asking for Consent
 
-Consent không nên trở thành lý do để yêu cầu toàn bộ dữ liệu rồi giao người dùng tự cân nhắc. Trước khi hiển thị lựa chọn, ứng dụng và IAM cần xác định dữ liệu tối thiểu phục vụ chức năng.
+Consent should not become an excuse to request all data and leave the user to weigh it themselves. Before displaying choices, the application and IAM must determine the minimal data serving the feature.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Nhu cầu chức năng | Dữ liệu có thể cân nhắc | Câu hỏi thiết kế |
+| Functional Need | Data to Consider | Design Question |
 | --- | --- | --- |
-| Hiển thị lời chào | Tên hiển thị | Có cần tên pháp lý đầy đủ không? |
-| Gửi xác nhận | Email được phép dùng trong ngữ cảnh này | Có cần số điện thoại hoặc địa chỉ nhà không? |
-| Kiểm tra một điều kiện tuổi | Kết quả xác minh điều kiện từ nguồn phù hợp | Có cần gửi ngày sinh đầy đủ không? |
-| Áp dụng giá theo tư cách thành viên | Trạng thái thành viên liên quan | Có cần danh sách mọi nhóm của người dùng không? |
+| Displaying greeting | Display name | Is full legal name needed? |
+| Sending confirmation | Email permitted in this context | Are phone number or home address needed? |
+| Checking an age condition | Condition verification result from appropriate source | Is sending full date of birth needed? |
+| Applying member pricing | Relevant membership status | Is a list of all user groups needed? |
 
-Một thuộc tính suy dẫn như “đạt điều kiện tuổi” có thể giảm dữ liệu được chia sẻ so với ngày sinh. Tuy nhiên, thuộc tính suy dẫn vẫn có thể liên quan tới cá nhân; nó cần nguồn tin cậy, định nghĩa và kiểm soát phát hành phù hợp. Không biến một giá trị do client tự khai thành bằng chứng xác minh.
+A derived attribute such as "meets age condition" can reduce shared data compared to date of birth. However, derived attributes can still relate to an individual; they require a trusted source, clear definition, and proper release controls. Do not turn a client-asserted value into verification evidence.
 
-Nên tách phần dữ liệu cần cho chức năng đang được yêu cầu với lựa chọn bổ sung. Chẳng hạn, nhắc lịch qua SMS có thể là tùy chọn riêng; từ chối số điện thoại không nên vô tình làm hỏng chức năng gửi xác nhận qua email vốn không dùng số điện thoại.
+Separate the data required for the requested feature from optional choices. For instance, SMS schedule reminders can be a separate option; declining a phone number should not accidentally break email confirmations that do not use the phone number.
 
-Nếu ứng dụng thực sự không thể thực hiện chức năng khi thiếu một thuộc tính, giao diện cần giải thích rõ hậu quả của việc từ chối. Không mô tả một lựa chọn là tùy chọn trong khi hệ thống vẫn buộc chia sẻ để tiếp tục cùng chức năng.
+If an application genuinely cannot perform a feature without an attribute, the UI should clearly explain the consequence of declining. Do not describe an option as optional while the system still forces sharing to proceed with the same feature.
 
-## 5. Thiết kế màn hình đồng ý đủ cụ thể
+## 5. Designing a Sufficiently Specific Consent Screen
 
-Một màn hình minh họa có thể trình bày:
+An illustrative screen might present:
 
 ```text
-Ứng dụng: Cổng đặt lịch A
+Application: Scheduling Portal A
 
-Chức năng: Đặt lịch và nhận xác nhận
+Feature: Book appointments and receive confirmations
 
-Thông tin được yêu cầu:
-- Tên hiển thị: hiển thị người đặt lịch.
-- Email: gửi xác nhận và thay đổi liên quan tới lịch đã đặt.
+Information requested:
+- Display name: display who booked the appointment.
+- Email: send confirmations and changes related to your booked schedule.
 
-Tùy chọn bổ sung:
-[ ] Chia sẻ số điện thoại để nhận nhắc lịch qua SMS.
+Additional option:
+[ ] Share phone number to receive schedule reminders via SMS.
 
-Bạn có thể xem và thu hồi lựa chọn chia sẻ trong phần quản lý tài khoản.
+You can view and revoke sharing choices in your account settings.
 
-[Từ chối] [Đồng ý với phạm vi đã chọn]
+[Decline] [Agree to Selected Scope]
 ```
 
-Nội dung thực tế còn cần mô tả bên nhận, thời hạn hoặc điều kiện hiệu lực theo thiết kế và chính sách của tổ chức. Nếu dữ liệu được chuyển sang hệ thống khác để thực hiện chức năng, phần giải thích phải phản ánh đúng luồng dữ liệu đã phê duyệt.
+Actual content also needs to describe the recipient, duration, or validity conditions per organizational design and policy. If data is forwarded to another system to perform the feature, the explanation must accurately reflect the approved data flow.
 
-Nên dùng tên thuộc tính mà người dùng hiểu được, kèm mục đích cụ thể. Chỉ hiển thị chuỗi kỹ thuật như `profile.read.extended` thường không đủ để giải thích nhóm dữ liệu bên trong.
+Use attribute names users can understand, paired with a specific purpose. Showing only technical strings like `profile.read.extended` is usually insufficient to explain the underlying data group.
 
-Các lựa chọn tùy chọn nên cho phép người dùng chủ động chọn, với hành vi từ chối rõ ràng. Việc có thể thu hồi cũng phải tương ứng với chức năng thực sự ở backend; một đường dẫn không có khả năng thay đổi trạng thái không giải quyết được yêu cầu đó.
+Optional choices should let users actively opt in, with clear decline behavior. The ability to revoke must also correspond to real backend functionality; a link incapable of changing state does not satisfy that requirement.
 
-Nếu hệ thống có người đại diện thực hiện lựa chọn, cần mô hình hóa riêng chủ thể dữ liệu và người thực hiện hành động, cùng cơ chế xác minh thẩm quyền đại diện theo chính sách. Không tự coi một phiên quản trị là quyền chấp nhận mọi lựa chọn thay người dùng.
+If a system allows a representative to make choices on someone's behalf, model the data subject and the acting person separately, along with a mechanism to verify representative authority per policy. Do not treat an administrative session as blanket authority to accept every choice on a user's behalf.
 
-## 6. Consent trong luồng SSO và phát hành claim
+## 6. Consent in SSO Flows and Claim Issuance
 
-Một luồng minh họa gồm các bước:
+An illustrative flow consists of these steps:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng yêu cầu một tập thuộc tính] --> B[IAM kiểm tra client và chính sách phát hành]
-    B --> C[Xác định chủ thể và ngữ cảnh giao dịch]
-    C --> D[Đánh giá phạm vi consent theo chính sách]
-    D --> E{Đã có lựa chọn còn phù hợp?}
-    E -->|Chưa có hoặc phạm vi thay đổi| F[Trình bày và ghi nhận lựa chọn]
-    E -->|Có| G[Lập tập claim được phát hành]
+    A[Application requests an attribute set] --> B[IAM checks client and release policy]
+    B --> C[Identify subject and transaction context]
+    C --> D[Evaluate consent scope per policy]
+    D --> E{Valid prior choice exists?}
+    E -->|No or scope changed| F[Present and record choice]
+    E -->|Yes| G[Build claim set to release]
     F --> G
-    G --> H[Phát hành cho đúng bên nhận hoặc kết thúc theo kết quả]
+    G --> H[Issue to right recipient or terminate per outcome]
 ```
 
-Thứ tự chi tiết phụ thuộc giao thức và kiến trúc. Điểm bắt buộc ở mức thiết kế là backend quyết định tập dữ liệu được phát hành từ các nguồn có thẩm quyền; không lấy danh sách checkbox từ trình duyệt làm quyền phát hành cuối cùng.
+Detailed ordering depends on protocol and architecture. The mandatory design point is that the backend determines the released dataset from authoritative sources; never take a list of checkboxes from the browser as final release authorization.
 
-Tập claim cuối có thể được hiểu là giao của nhiều giới hạn:
+The final claim set can be understood as the intersection of multiple boundaries:
 
 ```text
-Tập dữ liệu được phát hành
-  = dữ liệu được yêu cầu cho chức năng
-  ∩ dữ liệu client được phép nhận
-  ∩ dữ liệu chính sách cho phép phát hành trong ngữ cảnh
-  ∩ dữ liệu thuộc phạm vi đồng ý đang hiệu lực, khi chính sách yêu cầu consent
-  ∩ dữ liệu thực sự có và đạt điều kiện về nguồn, chất lượng
+Released dataset
+  = data requested for the feature
+  ∩ data the client is permitted to receive
+  ∩ data policy permits releasing in context
+  ∩ data within active consent scope, when policy requires consent
+  ∩ data that actually exists and meets source/quality conditions
 ```
 
-Điều kiện “khi chính sách yêu cầu consent” phải được xác định phía server. Client không được tự gửi một cờ “không cần consent” để bỏ qua đánh giá.
+The condition "when policy requires consent" must be determined server-side. A client must never send a "no consent needed" flag to bypass evaluation.
 
-### Scope không luôn tương đương một thuộc tính
+### Scope Does Not Always Equal One Attribute
 
-Trong OAuth/OIDC, ứng dụng có thể yêu cầu scope hoặc claim theo cơ chế mà triển khai hỗ trợ. Một scope có thể đại diện một nhóm dữ liệu hoặc một quyền truy cập, không nhất thiết tương ứng một trường hồ sơ.
+In OAuth/OIDC, applications can request scopes or claims according to mechanisms supported by the implementation. A scope can represent a group of data or an access permission, not necessarily a single profile field.
 
-Nếu giao diện cho người dùng chọn từng thuộc tính nhưng backend chỉ xử lý một scope rất rộng, hệ thống cần cơ chế giới hạn phát hành tương ứng. Không được hiển thị lựa chọn từng trường rồi gửi nguyên cả nhóm dữ liệu bất kể lựa chọn.
+If the UI lets users select individual attributes while the backend handles only a very broad scope, the system needs corresponding release-restriction mechanisms. Do not display per-field choices and then send the entire data group regardless of selection.
 
-Token ký số cũng không mặc định giữ bí mật nội dung claim. Cần đánh giá ai nhận token và ai có thể đọc dữ liệu trong nó. Tránh thêm thuộc tính vào token chỉ vì thuận tiện, đặc biệt khi dữ liệu không cần cho bên nhận hoặc khó thu hồi sau phát hành.
+Signed tokens also do not inherently keep claim contents confidential. Evaluate who receives the token and who can read the data inside it. Avoid adding attributes to tokens solely for convenience, especially when the recipient does not need the data or it is hard to revoke after issuance.
 
-Consent ở IdP cho một ứng dụng cũng không tự cho phép ứng dụng chuyển dữ liệu sang bất kỳ bên thứ ba nào. Phạm vi bên nhận và mục đích cần được mô tả, quản lý và thực thi theo đúng luồng đã xác định.
+Consent at the IdP for one application also does not automatically permit the application to forward data to arbitrary third parties. Recipient scope and purpose must be described, governed, and enforced according to the defined flow.
 
-## 7. Lưu bằng chứng mà không sao chép hồ sơ
+## 7. Storing Evidence Without Copying Profiles
 
-Một bản ghi minh họa có thể như sau. Tên trường do hệ thống tự định nghĩa; các ID và thời hạn chỉ phục vụ ví dụ:
+An illustrative record could look like this. Field names are system-defined; IDs and expirations are for example only:
 
 ```json
 {
@@ -167,15 +167,15 @@ Một bản ghi minh họa có thể như sau. Tên trường do hệ thống t�
 }
 ```
 
-Bản ghi này lưu phạm vi lựa chọn, không cần sao chép email hay số điện thoại thực tế vào cùng bản ghi. Nếu cần giải thích sau này người dùng đã nhìn thấy nội dung nào, có thể lưu tham chiếu tới phiên bản thông báo được quản lý và nội dung phiên bản tương ứng theo chính sách lưu giữ.
+This record stores the choice scope; it does not need to copy the actual email or phone number into the same record. If you later need to explain what the user saw, you can store a reference to a managed notice version and retain the corresponding version content per retention policy.
 
-Không nên giả định một bản ghi có dấu thời gian đã tự chứng minh tính hợp lệ của toàn bộ quy trình. Backend còn phải bảo đảm lựa chọn được gắn với đúng phiên, đúng client, đúng tập thuộc tính được trình bày và đúng ngữ cảnh xác thực.
+Do not assume a timestamped record alone proves the validity of the entire workflow. The backend must also ensure the choice is bound to the right session, right client, right presented attribute set, and right authentication context.
 
-Các thay đổi trạng thái như tạo mới, thay đổi phạm vi và thu hồi nên có lịch sử đủ để đối soát. Cơ chế bảo vệ audit cần ngăn sửa trái phép và giới hạn người có thể xem. Lưu audit cũng phải có mục đích và thời hạn; không giữ mọi dữ liệu chi tiết vô thời hạn chỉ vì gọi đó là bằng chứng consent.
+State changes such as creation, scope modification, and revocation should have sufficient history for reconciliation. Audit safeguards must prevent unauthorized tampering and restrict who can view records. Audit storage must also have a purpose and retention limit; do not keep all detailed data indefinitely merely by calling it consent evidence.
 
-## 8. Thực thi lựa chọn ở backend
+## 8. Enforcing Choices on the Backend
 
-Một mẫu xử lý ở mức ý tưởng:
+A conceptual processing pattern:
 
 ```text
 releaseAttributes(authenticatedTransaction, registeredClient, requestedFields):
@@ -196,74 +196,74 @@ releaseAttributes(authenticatedTransaction, registeredClient, requestedFields):
     return projectTrustedIdentityData(subject, eligibleFields)
 ```
 
-Đây là mã giả mô tả trách nhiệm, không phải một thư viện hoàn chỉnh. Hệ thống thực tế phải xử lý rõ các trường hợp không có grant, grant hết hiệu lực hoặc thiếu thuộc tính mà chức năng cần. Không để một giá trị `null` vô tình trở thành “cho phép mọi trường”.
+This is pseudocode describing responsibilities, not a complete library. Production systems must explicitly handle missing grants, expired grants, or missing attributes needed by the feature. Never let a `null` value accidentally become "allow all fields."
 
-Chủ thể được lấy từ giao dịch đã xác thực, không từ một `user_id` tùy ý do trình duyệt gửi. Client, redirect đích và mục đích phải gắn với cấu hình và giao dịch đã được xác minh theo giao thức. Tập thuộc tính nhận từ client là yêu cầu cần kiểm tra, không phải danh sách đã được cấp quyền.
+The subject is obtained from the authenticated transaction, not from an arbitrary `user_id` sent by the browser. The client, target redirect, and purpose must be bound to protocol-verified configuration and transactions. The attribute set received from the client is a request to validate, not a pre-authorized list.
 
-Ở tầng xuất dữ liệu, dùng phép chiếu theo danh sách cho phép rõ ràng. Trả nguyên đối tượng hồ sơ rồi chỉ ẩn trường trên giao diện không ngăn dữ liệu đi tới client. Tương tự, bảo vệ token phát hành nhưng để endpoint hồ sơ trả mọi thuộc tính vẫn làm mất ý nghĩa của giới hạn consent.
+At the data egress layer, project using an explicit allowlist. Returning the entire profile object and only hiding fields in the UI does not prevent data from reaching the client. Likewise, protecting issued tokens while letting a profile endpoint return all attributes defeats the purpose of consent limits.
 
-API nghiệp vụ còn phải kiểm tra quyền truy cập độc lập. Consent cho email của chính người dùng không cho phép ứng dụng đọc email của các tài khoản khác hoặc truy cập chức năng quản trị.
+Business APIs must also enforce access control independently. Consent for a user's own email does not permit the application to read other accounts' emails or access administrative features.
 
-### Bảo vệ thao tác ghi nhận lựa chọn
+### Protecting Choice Recording Operations
 
-Request chấp nhận hoặc thu hồi cần được bảo vệ khỏi giả mạo thao tác, gắn với đúng phiên và giao dịch. Backend không được tin một form tự tạo có thể khai client khác, mục đích khác hoặc phiên bản thông báo khác.
+Accept or revoke requests must be protected against forged actions and bound to the exact session and transaction. The backend must not trust a crafted form claiming a different client, different purpose, or different notice version.
 
-Cần kiểm tra phạm vi lựa chọn đã trình bày với phạm vi được ghi nhận. Nếu tập dữ liệu thay đổi trong khi màn hình còn mở, hệ thống phải xử lý theo cơ chế phiên bản thay vì âm thầm ghi nhận cho phạm vi mới.
+Verify the presented choice scope against the recorded scope. If the dataset changes while the screen is open, handle it through versioning mechanisms instead of silently recording consent for the new scope.
 
-Các biện pháp bảo vệ giao diện và phiên như chống giả mạo request, kiểm soát nhúng trang và xử lý đầu vào cần phù hợp với kiến trúc. Tuy nhiên, những biện pháp đó không thay cho kiểm tra phát hành dữ liệu phía server.
+UI and session protections such as anti-CSRF, framing controls, and input handling should match the architecture. However, those measures do not substitute for server-side data release checks.
 
-## 9. Thay đổi phạm vi và yêu cầu lựa chọn lại
+## 9. Scope Changes and Re-Prompting Choices
 
-Một grant cho tên hiển thị và email để gửi xác nhận không bao gồm số điện thoại cho quảng bá dịch vụ. Khi ứng dụng mở rộng nhu cầu, cần đánh giá lại sự tương thích của grant hiện có.
+A grant for display name and email to send confirmations does not include phone number for service promotions. When an application expands its needs, re-evaluate compatibility with existing grants.
 
-| Thay đổi | Cách đánh giá |
+| Change | How to Evaluate |
 | --- | --- |
-| Thêm thuộc tính | Không tự mở rộng tập đã chấp nhận; xem xét yêu cầu lựa chọn mới |
-| Thêm mục đích | Đánh giá như một phạm vi mới thay vì dùng lại grant theo tên client |
-| Thêm hoặc thay bên nhận | Kiểm tra lại ranh giới chia sẻ đã trình bày |
-| Thay đổi cách diễn đạt nhưng không đổi phạm vi | Quản lý phiên bản và đánh giá theo quy tắc của hệ thống |
-| Người dùng đổi email | Kiểm tra ngữ nghĩa grant, trạng thái xác minh và chính sách phát hành giá trị hiện tại |
-| Liên kết hoặc hợp nhất tài khoản | Đối soát chủ thể và phạm vi, không sao chép grant chỉ vì email giống nhau |
+| Adding attributes | Do not auto-expand accepted set; consider requesting a new choice |
+| Adding purpose | Evaluate as a new scope instead of reusing grant by client name |
+| Adding or changing recipients | Re-verify presented sharing boundaries |
+| Wording changes without scope change | Manage versioning and evaluate per system rules |
+| User changes email | Check grant semantics, verification status, and current-value release policy |
+| Account linking or merging | Reconcile subjects and scopes; do not copy grants just because emails match |
 
-Không phải mọi thay đổi phiên bản giao diện đều làm consent cũ mất hiệu lực, và cũng không phải mọi thay đổi dữ liệu đều được consent cũ bao phủ. Hệ thống cần quy tắc đánh giá phạm vi thực chất thay vì chỉ so sánh một số phiên bản chung.
+Not every UI version change invalidates prior consent, and not every data change is covered by prior consent. The system needs substantive scope-evaluation rules rather than merely comparing a single generic version number.
 
-Nếu cần hỏi lại, nên giải thích phần thay đổi để người dùng hiểu mình đang lựa chọn điều gì. Không âm thầm biến thao tác đăng nhập thông thường thành đồng ý với mục đích mới.
+When re-prompting is necessary, explain what changed so users understand what they are choosing. Do not silently turn a normal login action into agreement to a new purpose.
 
-## 10. Thu hồi và giới hạn sau khi dữ liệu đã phát hành
+## 10. Revocation and Limits After Data Has Already Been Released
 
-Thu hồi cần thay đổi trạng thái thực thi, không chỉ xóa dấu chọn trên màn hình. Sau khi thu hồi, các lần phát hành dữ liệu mới trong phạm vi grant đó phải được đánh giá lại theo chính sách.
+Revocation must change enforcement state, not just clear a checkbox on screen. After revocation, new data releases under that grant must be re-evaluated according to policy.
 
-Một quy trình kỹ thuật có thể gồm:
+A technical workflow can include:
 
-1. Xác minh chủ thể hoặc thẩm quyền thực hiện thao tác.
-2. Đánh dấu grant hết hiệu lực và ghi nhận sự kiện thay đổi.
-3. Làm mất hiệu lực cache consent và các bản quyết định liên quan theo thiết kế.
-4. Xử lý token hoặc quyền truy cập chịu tác động bằng cơ chế mà hệ thống hỗ trợ.
-5. Thông báo hoặc điều phối thay đổi với bên nhận khi luồng chia sẻ yêu cầu điều đó.
-6. Xác minh việc phát hành mới thực sự dừng trong thời hạn cam kết của hệ thống.
+1. Verify the subject or authority executing the operation.
+2. Mark the grant inactive and record the change event.
+3. Invalidate consent caches and related decision records per design.
+4. Handle affected tokens or access rights through mechanisms supported by the system.
+5. Notify or coordinate the change with the recipient when required by the sharing flow.
+6. Verify that new releases actually stop within the system's committed timeframe.
 
-Token tự chứa đã phát hành có thể vẫn vượt qua kiểm tra chữ ký và thời hạn sau khi grant bị thu hồi. Nếu API chỉ kiểm tra các điều kiện đó, nó không tự biết trạng thái consent mới. Thiết kế cần lựa chọn cơ chế thích hợp như kiểm tra trạng thái liên quan, thu hồi theo khả năng triển khai hoặc giới hạn thời gian tồn tại, đồng thời hiểu rõ khoảng trễ còn lại.
+Already-issued self-contained tokens may still pass signature and expiration checks after a grant is revoked. If an API checks only those conditions, it will not automatically know the new consent state. The design must choose suitable mechanisms such as relevant state checks, revocation where supported, or bounded lifetimes, while understanding any remaining lag.
 
-Dữ liệu đã được bên nhận đọc hoặc sao chép cũng không thể bị “thu hồi ngược” chỉ bằng việc đổi trạng thái grant tại IAM. Việc ngừng sử dụng, xóa hay lưu tiếp dữ liệu đã nhận phụ thuộc luồng xử lý và chính sách áp dụng tại bên nhận; cần có quy trình phối hợp rõ ràng nếu chức năng yêu cầu.
+Data already read or copied by a recipient also cannot be "retroactively pulled back" solely by changing grant status at IAM. Stopping use, deleting, or continuing retention of received data depends on workflows and applicable policies at the recipient; clear coordination procedures are required if the feature demands it.
 
-Thu hồi consent cũng không tự đồng nghĩa xóa tài khoản, xóa mọi bản audit hoặc thu hồi tất cả quyền không liên quan. Mỗi hành động có phạm vi riêng cần được xác định để tránh xóa nhầm hoặc tiếp tục xử lý ngoài ý muốn.
+Revoking consent also does not automatically mean deleting the account, deleting all audit logs, or revoking all unrelated permissions. Each action has its own defined scope to prevent accidental deletion or unintended continued processing.
 
-## 11. Ví dụ hoàn chỉnh và những lỗi cần tránh
+## 11. Complete Example and Mistakes to Avoid
 
-Ứng dụng đặt lịch yêu cầu tên hiển thị và email để gửi xác nhận; số điện thoại dành cho nhắc lịch tùy chọn. Người dùng chấp nhận hai thuộc tính đầu và từ chối số điện thoại.
+A scheduling application requests display name and email for sending confirmations; phone number is for optional reminders. The user accepts the first two attributes and declines phone number.
 
-Kết quả đúng ở mức thiết kế là backend chỉ phát hành những thuộc tính thuộc tập được cho phép và được chấp nhận trong luồng này. Endpoint hồ sơ, token và tác vụ xuất dữ liệu đều phải giữ cùng giới hạn có liên quan. Chức năng SMS không được kích hoạt bằng một nguồn số điện thoại khác chỉ để bỏ qua lựa chọn đã ghi nhận.
+The design-correct outcome is that the backend releases only attributes belonging to the allowed and accepted set in this flow. Profile endpoints, tokens, and data export jobs must all preserve the same relevant boundary. The SMS feature must not be activated using another source of phone numbers just to bypass the recorded choice.
 
-Nếu ứng dụng bổ sung mục đích quảng bá, grant cho xác nhận đặt lịch không tự bao phủ mục đích mới. Nếu người dùng thu hồi lựa chọn chia sẻ email, hệ thống phải giải thích tác động tới các chức năng phụ thuộc và xử lý những lần phát hành sau theo trạng thái mới.
+If the application adds a promotional purpose, the grant for booking confirmations does not automatically cover the new purpose. If the user revokes email sharing, the system must explain the impact on dependent features and process subsequent releases according to the new state.
 
-| Lỗi thiết kế | Hệ quả |
+| Design Mistake | Consequence |
 | --- | --- |
-| Lưu một cờ consent chung trên tài khoản | Không phân biệt ứng dụng, mục đích và thuộc tính |
-| Đồng nhất đăng nhập SSO với chấp nhận mọi dữ liệu | Mở rộng chia sẻ ngoài phạm vi đã được lựa chọn |
-| Chỉ lọc trường ở giao diện | Dữ liệu vẫn đi tới client hoặc endpoint khác |
-| Cho phép checkbox cấp vượt chính sách client | Consent bị dùng như đường mở rộng đặc quyền |
-| Chỉ kiểm tra consent lúc tạo token rồi quên thay đổi trạng thái | Thu hồi không ảnh hưởng thực tế tới truy cập trong khoảng còn hiệu lực |
-| Ghi cả hồ sơ vào bản ghi consent | Tạo thêm bản sao dữ liệu không cần thiết |
-| Dùng email để nối grant giữa các tài khoản | Có thể áp dụng nhầm lựa chọn sang chủ thể khác |
+| Storing one generic consent flag on the account | Cannot distinguish applications, purposes, and attributes |
+| Equating SSO sign-in with accepting all data | Expands sharing beyond the chosen scope |
+| Filtering fields only in the UI | Data still reaches the client or other endpoints |
+| Letting checkboxes grant beyond client policy | Consent becomes a privilege-escalation path |
+| Checking consent only at token creation and forgetting state changes | Revocation has no real effect on access during the remaining validity window |
+| Writing the full profile into the consent record | Creates unnecessary copies of data |
+| Using email to link grants across accounts | Can misapply choices to another subject |
 
-Consent cho attribute được thực thi tốt khi lựa chọn của chủ thể gắn được với một phạm vi chia sẻ cụ thể và được giữ nhất quán ở mọi điểm phát hành liên quan. Giao diện giải thích, dữ liệu grant, chính sách client và cơ chế thu hồi cần cùng biểu đạt một phạm vi đó.
+Consent for attributes is well-enforced when a subject's choice binds to a specific sharing scope and stays consistent across every relevant release point. Notice UI, grant data, client policy, and revocation mechanisms must all express that exact same scope.

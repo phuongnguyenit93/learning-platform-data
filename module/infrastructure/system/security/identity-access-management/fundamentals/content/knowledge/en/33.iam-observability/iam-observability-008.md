@@ -1,55 +1,55 @@
 # Directory latency
 
-## 1. Độ trễ directory trong IAM là gì?
+## 1. What is directory latency in IAM?
 
-Trong IAM, **directory** là dịch vụ lưu trữ và tra cứu danh tính, chẳng hạn một thư mục LDAP, hệ thống directory doanh nghiệp hoặc dịch vụ kho danh tính mà nền tảng xác thực truy cập. Directory latency là thời gian cần để hoàn thành một tương tác đã xác định với dịch vụ đó.
+In IAM, a **directory** is a service that stores and looks up identity data, such as an LDAP directory, an enterprise directory system, or an identity store service accessed by the authentication platform. Directory latency is the time required to complete a defined interaction with that service.
 
-Directory có thể cung cấp thông tin tài khoản, trạng thái hoạt động, thuộc tính tổ chức, nhóm và các dữ liệu cần cho quyết định truy cập. Vì vậy, độ trễ directory có thể ảnh hưởng trực tiếp tới thời gian đăng nhập, cấp phiên, ánh xạ thuộc tính hoặc kiểm tra quyền.
+A directory can provide account info, active status, organizational attributes, groups, and data needed for access decisions. Therefore, directory latency can directly affect login times, session issuance, attribute mapping, or authorization checks.
 
-Ví dụ, người dùng nhập thông tin xác thực vào một ứng dụng. Dịch vụ IAM cần tìm tài khoản, xác minh thông tin đăng nhập và lấy nhóm phục vụ phân quyền. Nếu bước lấy nhóm kéo dài, người dùng vẫn cảm nhận đăng nhập chậm ngay cả khi bước xác minh thông tin đăng nhập rất nhanh.
+For example, a user enters credentials into an application. The IAM service needs to find the account, verify the credentials, and fetch groups for authorization. If the group-fetching step drags on, the user still experiences a slow login even if the credential-verification step is very fast.
 
-Điểm quan trọng đầu tiên là xác định **đang đo tương tác nào và từ vị trí nào**. Thời gian tìm kiếm do directory server ghi nhận và thời gian IAM client phải đợi kết quả không phải cùng một phép đo.
+The first key point is defining **which interaction is being measured and from which location**. The search time logged by the directory server and the time the IAM client waits for the result are not the same measurement.
 
-## 2. Các phạm vi độ trễ cần phân biệt
+## 2. Latency scopes to distinguish
 
-Một hành trình đăng nhập có thể chứa nhiều lớp thời gian:
+A single login journey can contain multiple layers of time:
 
-| Phạm vi đo | Điểm bắt đầu và kết thúc minh họa | Câu hỏi được trả lời |
+| Measurement scope | Illustrative start and end points | Question answered |
 | --- | --- | --- |
-| Đăng nhập đầu cuối | IAM nhận giao dịch đến khi có kết quả theo hợp đồng luồng | Người dùng hoặc ứng dụng phải chờ bao lâu? |
-| Tra cứu danh tính logic | Bắt đầu lấy dữ liệu danh tính đến khi có đủ dữ liệu hoặc kết thúc lỗi | Phụ thuộc directory đóng góp bao nhiêu vào giao dịch? |
-| Chờ connection pool | Xin kết nối đến khi được cấp kết nối hoặc hết hạn chờ | Client có bị nghẽn tài nguyên kết nối không? |
-| Thiết lập kết nối | Bắt đầu thiết lập đến khi kết nối sẵn sàng theo định nghĩa đo | DNS, mạng hoặc bắt tay bảo mật có đóng góp độ trễ không? |
-| Thao tác directory tại client | Gửi thao tác đến khi nhận kết quả kết thúc hoặc timeout | Một lần gọi directory mất bao lâu từ phía IAM? |
-| Xử lý tại server | Server tiếp nhận thao tác đến khi hoàn tất xử lý theo log của server | Directory có xử lý truy vấn chậm không? |
+| End-to-end login | IAM receives transaction until outcome per flow contract | How long must the user or application wait? |
+| Logical identity lookup | Start fetching identity data until sufficient data or error end | How much does the directory dependency contribute to the transaction? |
+| Connection pool wait | Request connection until granted or wait timeout | Is the client bottlenecked on connection resources? |
+| Connection setup | Start establishing until connection ready per measurement definition | Are DNS, network, or security handshakes adding latency? |
+| Client-side directory operation | Send operation until terminal result or timeout | How long does one directory call take from IAM's side? |
+| Server-side processing | Server receives operation until processing finishes per server logs | Is the directory processing queries slowly? |
 
-Không mặc định metric có tên `directory_duration` bao gồm mọi hàng trong bảng. Một thư viện có thể bắt đầu đồng hồ sau khi lấy kết nối; thư viện khác có thể tính cả thời gian chờ pool. Cần mô tả rõ ranh giới để người đọc không kết luận sai.
+Do not assume a metric named `directory_duration` includes every row in the table. One library may start the timer after acquiring a connection; another may include pool wait time. Document boundaries clearly so readers do not draw wrong conclusions.
 
-Một phép đo từ client thường có thể bao gồm truyền request, chờ server và nhận response. Thời gian client lớn hơn thời gian xử lý tại server chưa đủ để kết luận server báo sai: phần chênh lệch có thể nằm trên đường mạng, hàng đợi hoặc phía client.
+A client-side measurement typically includes transmitting the request, waiting for the server, and receiving the response. Client time exceeding server processing time is not enough to conclude the server is reporting inaccurately: the difference may lie on the network, in queues, or on the client side.
 
-### Đồng hồ đo và dấu thời gian
+### Clocks and timestamps
 
-Đo thời lượng trong cùng một tiến trình nên dùng đồng hồ đơn điệu, tức đồng hồ phục vụ tính khoảng thời gian và không bị điều chỉnh như giờ hệ thống. Không lấy hiệu thời gian tuyệt đối giữa hai máy để tính độ trễ nếu chưa kiểm soát sai lệch đồng hồ.
+Measure durations within a single process using a monotonic clock—a clock meant for measuring elapsed intervals that is not shifted like system wall-clock time. Do not subtract absolute timestamps between two machines to compute latency without controlling clock skew.
 
-Trace phân tán giúp liên kết các bước; thời lượng cục bộ của từng span vẫn cần được đo nhất quán. Đồng bộ thời gian hỗ trợ đối chiếu log, nhưng không thay thế việc định nghĩa đúng điểm bắt đầu và kết thúc.
+Distributed traces link steps together; local span durations still need consistent measurement. Time synchronization helps correlate logs, but does not replace defining start and end points properly.
 
-## 3. Tách theo loại thao tác và kết quả
+## 3. Separating by operation type and outcome
 
-Các thao tác directory phục vụ những mục đích khác nhau và có phân bố độ trễ khác nhau.
+Directory operations serve different purposes and have different latency distributions.
 
-| Loại thao tác | Vai trò trong luồng IAM | Điểm cần quan sát |
+| Operation type | Role in IAM flow | Points to observe |
 | --- | --- | --- |
-| Bind hoặc xác minh thông tin xác thực theo cơ chế tích hợp | Thiết lập ngữ cảnh xác thực hoặc kiểm tra thông tin đăng nhập | Tách bind của tài khoản dịch vụ với xác minh người dùng nếu có thể |
-| Search tài khoản | Tìm bản ghi danh tính và thuộc tính cần dùng | Phạm vi tìm kiếm, bộ lọc, số thuộc tính, số kết quả |
-| Search nhóm hoặc membership | Thu thập nhóm để ánh xạ quyền | Nhóm lồng nhau, số lượt truy vấn, giới hạn mở rộng |
-| Modify hoặc cập nhật thuộc tính | Phục vụ quản lý vòng đời danh tính | Độ trễ ghi, kết quả ghi và xác nhận đồng bộ |
-| Thao tác duy trì hoặc kiểm tra kết nối | Hỗ trợ vận hành connection pool | Tách khỏi truy vấn nghiệp vụ để tránh làm đẹp số liệu giả |
+| Bind or credential verification per integration mechanism | Establish authentication context or verify login credentials | Separate service-account binds from user verifications if possible |
+| Account search | Locate identity record and needed attributes | Search scope, filters, attribute count, result count |
+| Group or membership search | Collect groups for permission mapping | Nested groups, query counts, expansion limits |
+| Attribute modify or update | Support identity lifecycle management | Write latency, write outcome, and sync confirmation |
+| Connection keepalive or health check | Support connection pool operations | Separate from business queries to avoid artificially improving figures |
 
-Các tên thao tác này minh họa những kiểu tương tác có thể có. Hệ thống thực tế có thể dùng API thay cho LDAP hoặc có cách xác minh khác. Nên giữ cùng nguyên tắc quan sát: phân loại theo mục đích có ý nghĩa và có tập giá trị hữu hạn.
+These operation names illustrate possible interaction types. Real systems may use APIs instead of LDAP or have different verification mechanisms. Keep the same observability principle: classify by meaningful intent with a bounded set of values.
 
-Một truy vấn trả về “không tìm thấy tài khoản” có thể là thao tác directory hoàn tất bình thường, dù giao dịch đăng nhập bị từ chối. Tương tự, thông tin xác thực không hợp lệ là một kết quả khác với mất kết nối hoặc timeout. Nếu gom tất cả thành một nhãn `error`, đội vận hành khó phân biệt lỗi hạ tầng với kết quả nghiệp vụ dự kiến.
+A query returning “account not found” can be a normally completed directory operation, even if the login transaction is rejected. Likewise, invalid credentials are a different outcome from lost connectivity or timeouts. Lumping all of them into a single `error` label makes it hard for operations to separate infrastructure failures from expected business outcomes.
 
-Có thể dùng nhóm kết quả minh họa như:
+An illustrative outcome set could be:
 
 ```text
 success
@@ -61,97 +61,97 @@ server_error
 cancelled
 ```
 
-Không áp dụng máy móc mọi kết quả cho mọi thao tác. Quan trọng là ghi nhận đủ kết quả và mô tả rõ kết quả nào được xem là lỗi phụ thuộc trong từng báo cáo.
+Do not mechanically apply every outcome to every operation. What matters is recording outcomes accurately and stating clearly which outcomes count as dependency errors in each report.
 
-## 4. Một lần gọi khác với một lần lấy danh tính hoàn chỉnh
+## 4. One call vs. one complete identity lookup
 
-Một lần tra cứu danh tính logic có thể tạo nhiều lần gọi vật lý:
+A single logical identity lookup can trigger multiple physical calls:
 
 ```text
-Tra cứu danh tính logic
-  → tìm tài khoản
-  → lấy nhóm trực tiếp
-  → mở rộng nhóm lồng nhau
-  → đọc trang kết quả tiếp theo
-  → tổng hợp dữ liệu để áp dụng chính sách
+Logical identity lookup
+  → find account
+  → fetch direct groups
+  → expand nested groups
+  → read next page of results
+  → aggregate data to apply policy
 ```
 
-Nếu chỉ đo từng request directory, tất cả request có thể tương đối nhanh nhưng tổng hành trình vẫn chậm do số lượng request lớn. Ví dụ, một lần đăng nhập cần 30 truy vấn tuần tự, mỗi truy vấn 40 ms. Chỉ riêng thời gian chờ truy vấn đã xấp xỉ 1,2 giây, chưa tính xử lý ứng dụng.
+If you only measure individual directory requests, every request may look relatively fast while the overall journey remains slow due to the high number of requests. For example, one login requires 30 sequential queries at 40 ms each. Query wait time alone is roughly 1.2 seconds, excluding application processing.
 
-Với tìm kiếm phân trang, cần phân biệt thời gian từng trang với thời gian hoàn tất tập kết quả cần dùng. Trả về trang đầu nhanh không có nghĩa bước lấy dữ liệu danh tính đã hoàn thành.
+For paginated searches, distinguish per-page time from the time to complete the entire needed result set. Returning the first page quickly does not mean the identity-fetching step is finished.
 
-Retry cũng tạo khác biệt. Giả sử ba lần thử mất lần lượt 250 ms, 250 ms và 200 ms; giữa chúng có hai khoảng chờ 100 ms. Thời lượng của yêu cầu logic là khoảng 900 ms, dù không lần thử nào vượt 250 ms.
+Retries also make a difference. Suppose three attempts take 250 ms, 250 ms, and 200 ms, with two 100 ms backoffs between them. The duration of the logical request is about 900 ms, even though no single attempt exceeded 250 ms.
 
-Vì vậy, nên có hai góc nhìn:
+Therefore, maintain two perspectives:
 
-- **Theo lần thử:** dùng để phát hiện lỗi kết nối, server chậm và tải thực tế lên directory.
-- **Theo yêu cầu logic:** bao gồm các lần thử và khoảng chờ liên quan, dùng để hiểu tác động tới giao dịch IAM.
+- **Per attempt:** used to detect connection errors, slow servers, and actual load on the directory.
+- **Per logical request:** includes related attempts and wait intervals, used to understand impact on the IAM transaction.
 
-Nếu một thao tác yêu cầu dữ liệu từ nhiều nguồn song song, thời gian đầu cuối phụ thuộc đường thực thi quyết định lúc nào có đủ kết quả. Không cộng mọi thời lượng span song song để suy ra thời gian người dùng chờ.
+If an operation requests data from multiple sources in parallel, end-to-end time depends on the execution path that determines when sufficient data is available. Do not sum all parallel span durations to infer how long the user waited.
 
-## 5. Đọc phân bố độ trễ thay vì chỉ nhìn trung bình
+## 5. Reading latency distributions instead of averages alone
 
-Thời gian trung bình có thể che giấu một nhóm nhỏ truy vấn rất chậm. Trong IAM, nhóm này có thể bao gồm những người thuộc nhiều nhóm, một ứng dụng có bộ lọc rộng hoặc một vị trí địa lý xa directory.
+Averages can hide a small group of very slow queries. In IAM, that group might include users belonging to many groups, an application with broad filters, or a geographic location far from the directory.
 
-Các đại lượng bổ sung nhau:
+Complementary quantities:
 
-| Đại lượng | Ý nghĩa sử dụng |
+| Quantity | Operational meaning |
 | --- | --- |
-| Số lượng thao tác | Cho biết mẫu đo có đủ lớn và lưu lượng có thay đổi không |
-| Trung bình | Cho biết chi phí thời gian bình quân của tập mẫu |
-| p50 | Mô tả vùng giữa của phân bố |
-| p95, p99 | Giúp quan sát phần đuôi chậm của phân bố |
-| Timeout và lỗi kết nối | Cho thấy những thao tác không nhận được kết quả bình thường |
-| Số yêu cầu đang xử lý | Giúp phát hiện tích tụ hoặc tắc nghẽn trước khi hoàn tất |
+| Operation count | Shows whether sample size is large enough and traffic changed |
+| Average | Shows the mean time cost of the sample set |
+| p50 | Describes the middle region of the distribution |
+| p95, p99 | Helps observe the slow tail of the distribution |
+| Timeouts and connection errors | Shows operations that did not receive normal results |
+| In-flight requests | Helps detect queuing or bottlenecks before completion |
 
-Ví dụ minh họa có 1.000 thao tác: 950 thao tác mất 20 ms, còn 50 thao tác mất 2.000 ms. Trung bình là:
+An illustrative example has 1,000 operations: 950 take 20 ms, while 50 take 2,000 ms. The average is:
 
 ```text
-(950 × 20 + 50 × 2.000) / 1.000 = 119 ms
+(950 × 20 + 50 × 2,000) / 1,000 = 119 ms
 ```
 
-Con số 119 ms không mô tả tốt trải nghiệm của 50 thao tác chậm. Biểu đồ phân bố hoặc percentile phần đuôi giúp thấy sự khác biệt đó. Giá trị percentile cụ thể còn phụ thuộc cách tính hoặc ước lượng, đặc biệt khi dùng histogram.
+The figure 119 ms poorly describes the experience of the 50 slow operations. Distribution charts or tail percentiles reveal that difference. Specific percentile values also depend on calculation or estimation methods, especially when using histograms.
 
-Không cộng `p95(pool_wait)` với `p95(search)` để suy ra `p95(login)`. Các mẫu ở percentile 95 của từng bước có thể thuộc những giao dịch khác nhau. Muốn biết percentile của đăng nhập, phải đo trực tiếp thời lượng đăng nhập.
+Do not add `p95(pool_wait)` to `p95(search)` to infer `p95(login)`. Samples at the 95th percentile of each step may belong to different transactions. To know the login percentile, measure login duration directly.
 
-Khi tổng hợp nhiều instance, không lấy trung bình các p95. Cần tổng hợp phân bố tương thích trước rồi tính percentile, hoặc tính từ dữ liệu giao dịch thích hợp.
+When aggregating across instances, do not average p95s. Aggregate compatible distributions first and then compute percentiles, or compute from appropriate transaction data.
 
-## 6. Timeout, thao tác đang chờ và lỗi bị bỏ sót
+## 6. Timeouts, pending operations, and missed errors
 
-Metric chỉ ghi các truy vấn thành công dễ tạo ra dashboard gây hiểu nhầm. Nếu những truy vấn chậm nhất đều timeout rồi bị bỏ khỏi histogram, p95 thành công có thể giảm trong khi người dùng gặp nhiều lỗi hơn.
+Metrics recording only successful queries easily produce misleading dashboards. If the slowest queries all time out and are omitted from the histogram, success p95 can drop while users face more errors.
 
-Nên ghi thời lượng kết thúc theo từng nhóm kết quả, bao gồm timeout và hủy khi có thể. Với timeout, thời lượng này là khoảng thời gian client đã chờ đến khi kết thúc lần gọi; không phải thời gian directory thực sự hoàn thành xử lý phía server.
+Record terminal duration by outcome group, including timeouts and cancellations where possible. For timeouts, this duration is how long the client waited until terminating the call; it is not when the directory actually finished server-side processing.
 
-Các thao tác chưa kết thúc chưa xuất hiện trong histogram thời lượng hoàn tất. Khi directory bị treo, cần xem thêm số thao tác đang xử lý, yêu cầu chờ pool và thời gian chờ hiện tại nếu có. Không nên chờ histogram hoàn tất phản ánh toàn bộ sự cố.
+Unfinished operations do not yet appear in completion-duration histograms. When a directory hangs, also watch in-flight operations, pool-pending requests, and current wait age if available. Do not wait for completion histograms to reflect the full outage.
 
-Timeout ngắn hơn không đồng nghĩa directory nhanh hơn. Nó chỉ có thể làm client chờ ít hơn trước khi trả lỗi. Một thay đổi timeout cần được đánh giá cùng tỷ lệ thành công, số retry và thời gian của yêu cầu logic.
+A shorter timeout does not mean a faster directory. It may only make the client wait less before returning an error. Any timeout change must be evaluated alongside success rate, retry counts, and logical request duration.
 
-Trong luồng IAM, quyết định khi directory không phản hồi phải tuân theo chính sách xác thực và phân quyền đã thiết kế. Không tự diễn giải lỗi phụ thuộc thành tài khoản hợp lệ, bỏ qua kiểm tra quyền hoặc kéo dài quyền truy cập chỉ để cải thiện số liệu độ trễ.
+In IAM flows, decisions when the directory is unresponsive must follow designed authentication and authorization policies. Never treat dependency errors as valid accounts, skip permission checks, or extend access just to improve latency numbers.
 
-## 7. Bộ metric và truy vấn minh họa
+## 7. Illustrative metric set and queries
 
-Một thiết kế metric có thể gồm:
+A metric design may include:
 
 ```text
 iam_directory_operation_duration_seconds
-  Histogram thời lượng một lần gọi, có operation và outcome.
+  Histogram of single-call duration, with operation and outcome.
 
 iam_directory_lookup_duration_seconds
-  Histogram thời lượng lấy danh tính logic, gồm các lần thử liên quan.
+  Histogram of logical identity lookup duration, including related attempts.
 
 iam_directory_pool_wait_duration_seconds
-  Histogram thời lượng xin kết nối đến khi được cấp hoặc kết thúc lỗi.
+  Histogram of time requesting a connection until granted or erroring.
 
 iam_directory_inflight_operations
-  Gauge số thao tác đang thực hiện tại client.
+  Gauge of operations currently executing on the client.
 
 iam_directory_pool_pending_requests
-  Gauge số yêu cầu đang chờ kết nối.
+  Gauge of requests waiting for a connection.
 ```
 
-Đây là tên minh họa do ứng dụng định nghĩa, không phải metric mặc định của mọi sản phẩm IAM. Đơn vị `seconds` cần được giữ thống nhất; giao diện có thể chuyển sang ms để dễ đọc.
+These are illustrative application-defined names, not default metrics of every IAM product. Keep the `seconds` unit consistent; the UI can convert to ms for readability.
 
-Giả sử dùng histogram Prometheus dạng classic, có các chuỗi `_bucket`, `_sum` và `_count`. Truy vấn p95 theo loại thao tác trên cửa sổ 5 phút có thể viết:
+Assuming a classic Prometheus histogram with `_bucket`, `_sum`, and `_count` series, a p95 query by operation type over a 5-minute window can be written as:
 
 ```promql
 histogram_quantile(
@@ -162,9 +162,9 @@ histogram_quantile(
 )
 ```
 
-Truy vấn này gộp các outcome vào cùng phân bố và trả kết quả theo giây. Có thể lọc theo một outcome để điều tra, nhưng nên đặt tên dashboard rõ ràng, chẳng hạn “p95 search thành công”, đồng thời hiển thị lỗi và timeout cạnh đó.
+This query combines outcomes into the same distribution and returns seconds. You can filter to one outcome for investigation, but label the dashboard clearly—such as “successful search p95”—and display errors and timeouts beside it.
 
-Độ trễ trung bình theo operation:
+Average latency by operation:
 
 ```promql
 sum by (operation) (
@@ -176,7 +176,7 @@ sum by (operation) (
 )
 ```
 
-Tỷ lệ các lần gọi kết thúc do timeout:
+Proportion of calls ending in timeout:
 
 ```promql
 sum(rate(iam_directory_operation_duration_seconds_count{
@@ -186,78 +186,78 @@ sum(rate(iam_directory_operation_duration_seconds_count{
 sum(rate(iam_directory_operation_duration_seconds_count[5m]))
 ```
 
-Tử số và mẫu số cần cùng phạm vi ứng dụng, môi trường, directory và operation khi áp dụng bộ lọc. Khi mẫu số bằng 0, hiển thị trạng thái không có mẫu thay vì kết luận tỷ lệ bằng 0. Khi không thu thập được metric, hiển thị thiếu telemetry thay vì coi directory đang khỏe.
+Numerator and denominator must share the same application, environment, directory, and operation scope when filters apply. When the denominator is 0, display a no-sample state instead of concluding the rate is 0. When metrics fail to collect, display missing telemetry rather than treating the directory as healthy.
 
-Các instance được gộp phải sử dụng cấu hình bucket tương thích. Histogram cần có bucket đủ phân giải quanh mức độ trễ quan tâm; cấu hình quá thưa có thể làm percentile ít hữu ích cho điều tra. Chọn cửa sổ và điều kiện số mẫu tối thiểu phù hợp với lưu lượng thực tế.
+Aggregated instances must use compatible bucket configurations. Histograms need enough bucket resolution around latency levels of interest; overly sparse buckets make percentiles less useful for investigation. Choose windows and minimum sample conditions suited to actual traffic.
 
-### Giới hạn nhãn và dữ liệu nhạy cảm
+### Bounding labels and sensitive data
 
-Các nhãn có thể hữu ích gồm môi trường, directory được đặt tên cấu hình sẵn, operation và outcome. Tập giá trị nên hữu hạn và được quản lý.
+Useful labels can include environment, pre-configured directory name, operation, and outcome. Value sets should be finite and managed.
 
-Không đưa username, email, distinguished name của người dùng, chuỗi bộ lọc đầy đủ, ID giao dịch hoặc token vào nhãn metric. Chúng tạo nhiều chuỗi thời gian và có thể làm lộ thông tin danh tính. Không ghi mật khẩu, bí mật bind hay thông tin xác thực vào metric, log hoặc trace.
+Do not place usernames, emails, user distinguished names, full filter strings, transaction IDs, or tokens into metric labels. They create many time series and can expose identity data. Do not log passwords, bind secrets, or credentials in metrics, logs, or traces.
 
-Trace phục vụ đối soát nên dùng định danh tương quan và mô tả thao tác đã lọc dữ liệu nhạy cảm. Ví dụ `lookup_user_by_login` là tên mục đích ổn định, còn bộ lọc chứa giá trị đăng nhập thực thường không cần xuất hiện trong dữ liệu quan sát phổ biến.
+Traces used for reconciliation should use correlation IDs and sanitized operation descriptions. For example, `lookup_user_by_login` is a stable intent name, whereas filters containing actual login values generally should not appear in routine observability data.
 
-## 8. Ví dụ phân tích một lần đăng nhập chậm
+## 8. Example analysis of a slow login
 
-Một trace ghi nhận đường thực thi tuần tự sau. Các thời lượng chỉ dùng để minh họa:
+A trace records the following sequential execution path. Durations are illustrative only:
 
-| Bước | Thời lượng |
+| Step | Duration |
 | --- | ---: |
-| Chờ kết nối từ pool | 180 ms |
-| Thiết lập kết nối mới | 120 ms |
-| Bind tài khoản dịch vụ | 80 ms |
-| Search tài khoản | 300 ms |
-| Lấy thông tin nhóm | 120 ms |
-| Xử lý còn lại của IAM | 50 ms |
-| Tổng | 850 ms |
+| Wait for connection from pool | 180 ms |
+| Establish new connection | 120 ms |
+| Service account bind | 80 ms |
+| Account search | 300 ms |
+| Fetch group info | 120 ms |
+| Remaining IAM processing | 50 ms |
+| Total | 850 ms |
 
-Ở ví dụ này, tổng bằng 850 ms vì các bước được giả định diễn ra tuần tự, không trùng thời gian và đã bao phủ toàn bộ giao dịch. Không áp dụng phép cộng đó nếu span lồng nhau hoặc có hoạt động song song.
+In this example, the total equals 850 ms because steps are assumed to run sequentially without overlap and cover the entire transaction. Do not apply that addition if spans are nested or run in parallel.
 
-Nếu chỉ theo dõi search 300 ms, đội vận hành bỏ qua 300 ms từ chờ pool và thiết lập kết nối. Nếu server báo search chỉ mất 40 ms, cần đối chiếu đúng request để tìm phần thời gian còn lại: đường mạng, đọc response, hàng đợi hoặc khác biệt về ranh giới đo.
+If tracking only the 300 ms search, operations misses 300 ms from pool wait and connection setup. If the server reports the search took only 40 ms, correlate the exact request to locate the remaining time: network, response reading, queues, or measurement-boundary differences.
 
-Một kết luận điều tra nên gắn với bằng chứng cụ thể, ví dụ: “thời gian chờ pool tăng đồng thời số kết nối đang dùng đạt giới hạn; số kết nối mới cũng tăng sau triển khai”. Điều đó tốt hơn kết luận chung “directory chậm” khi chưa xác định vị trí độ trễ.
+An investigative conclusion should cite concrete evidence, such as: “pool wait time rose concurrently as active connections hit the limit; new connections also rose after deployment.” That is far better than a generic conclusion “directory is slow” before locating where latency occurs.
 
-## 9. Các nguyên nhân thường cần đối chiếu
+## 9. Common causes to cross-check
 
-| Dấu hiệu | Nhóm nguyên nhân cần kiểm tra | Bằng chứng bổ sung |
+| Symptom | Cause group to check | Additional evidence |
 | --- | --- | --- |
-| Pool wait tăng, số yêu cầu chờ tăng | Kết nối bị giữ lâu, thiếu khả năng phục vụ hoặc tăng lưu lượng | Kết nối đang dùng, thời gian giữ kết nối, số request đồng thời |
-| Thiết lập kết nối tăng | Kết nối bị tạo lại thường xuyên, DNS hoặc bắt tay bảo mật chậm | Tỷ lệ mở mới, lỗi kết nối, thay đổi định tuyến và chứng thư |
-| Search theo một mục đích chậm | Phạm vi tìm kiếm rộng, bộ lọc hoặc thuộc tính trả về tốn chi phí | Thời gian server, số kết quả, số trang, mẫu truy vấn đã loại dữ liệu nhạy cảm |
-| Lấy nhóm logic chậm nhưng từng call nhanh | Nhiều lượt gọi hoặc mở rộng nhóm tuần tự | Số call mỗi giao dịch, độ sâu mở rộng, số nhóm |
-| Chỉ một vùng triển khai chậm | Khoảng cách mạng, định tuyến hoặc lựa chọn directory endpoint | Độ trễ theo vùng, lỗi mạng, endpoint thực tế |
-| Lookup logic tăng cùng retry | Lỗi tạm thời hoặc thời hạn chờ không phù hợp với ngân sách luồng | Kết quả từng lần thử, backoff, tổng thời gian giao dịch |
-| p95 thành công thấp nhưng timeout tăng | Mẫu thành công không phản ánh các lần thất bại chậm | Phân bố theo outcome, số thao tác đang xử lý |
+| Pool wait rises, pending requests rise | Connections held too long, insufficient capacity, or traffic spike | Active connections, connection hold time, concurrent requests |
+| Connection setup rises | Connections recreated frequently, slow DNS, or slow TLS handshake | New-connection rate, connection errors, routing and certificate changes |
+| Search for one purpose is slow | Broad search scope, expensive filters, or returned attributes | Server time, result count, page count, sanitized query patterns |
+| Logical group fetch slow while individual calls fast | Many calls or sequential group expansion | Calls per transaction, expansion depth, group count |
+| Only one deployment region slow | Network distance, routing, or directory endpoint selection | Latency by region, network errors, actual endpoint |
+| Logical lookup rises alongside retries | Transient errors or timeouts misaligned with flow budget | Per-attempt outcomes, backoff, total transaction time |
+| Success p95 low while timeouts rise | Successful samples do not reflect slow failures | Distribution by outcome, in-flight operation counts |
 
-Các dấu hiệu này là giả thuyết điều tra, không phải kết luận tự động. Ví dụ, tăng kích thước pool có thể giảm thời gian chờ tại client nhưng đồng thời dồn thêm tải vào directory. Cần xác định giới hạn ở đâu trước khi thay đổi.
+These symptoms are investigative hypotheses, not automatic conclusions. For example, increasing pool size can lower client wait time while simultaneously pushing more load onto the directory. Identify where the limit sits before making changes.
 
-Nếu dùng connection pool với các thao tác thay đổi ngữ cảnh xác thực của kết nối, phải bảo đảm cơ chế quản lý kết nối giữ đúng ngữ cảnh cho từng yêu cầu. Tái sử dụng kết nối không được làm lẫn danh tính hay quyền giữa các giao dịch.
+If using a connection pool with operations that alter a connection's authentication context, ensure connection management preserves the right context per request. Reusing connections must never mix identities or permissions across transactions.
 
-## 10. Độ trễ, cache và tính đúng của quyết định truy cập
+## 10. Latency, caching, and correctness of access decisions
 
-Cache có thể giảm số lần gọi directory, nhưng cần đọc số liệu theo cả hit và miss. Khi hit tăng, độ trễ đăng nhập có thể giảm mà tốc độ xử lý của directory không thay đổi. Ngược lại, chỉ một nhóm miss nhỏ có thể tiếp tục gặp độ trễ cao.
+Caching can reduce directory calls, yet metrics must be read across both hits and misses. When hits increase, login latency can drop while directory processing speed remains unchanged. Conversely, a small miss slice can continue experiencing high latency.
 
-Đối với thuộc tính và nhóm dùng để phân quyền, dữ liệu cache còn liên quan tới thời điểm một thay đổi quyền có hiệu lực. Một tài khoản bị vô hiệu hóa hoặc bị thu hồi nhóm có thể đòi hỏi cơ chế làm mới hay vô hiệu hóa cache phù hợp với chính sách của hệ thống.
+For attributes and groups used in authorization, cached data also ties to when a permission change takes effect. A disabled account or revoked group may require cache refresh or invalidation mechanisms aligned with system policy.
 
-Độ trễ đọc cũng khác với độ trễ đồng bộ dữ liệu. Directory có thể trả lời nhanh nhưng replica đang phục vụ dữ liệu cũ. Khi đó, metric latency vẫn đẹp dù thay đổi vòng đời tài khoản chưa hiện diện tại nơi quyết định quyền.
+Read latency also differs from data replication lag. A directory may respond quickly while a replica serves stale data. In that case, latency metrics look great even though account lifecycle changes have not reached the decision point.
 
-Vì vậy, quan sát directory cho IAM cần đặt ba câu hỏi độc lập:
+Therefore, directory observability for IAM must ask three independent questions:
 
-1. Thao tác có hoàn thành trong thời gian mong đợi không?
-2. Thao tác có thành công theo hợp đồng nghiệp vụ và kỹ thuật không?
-3. Dữ liệu dùng cho quyết định có đủ mới theo yêu cầu của chính sách không?
+1. Did the operation complete within the expected time?
+2. Did the operation succeed per business and technical contracts?
+3. Is the data used for decisions fresh enough per policy requirements?
 
-Không tối ưu câu hỏi đầu bằng cách bỏ qua hai câu hỏi còn lại.
+Do not optimize the first question by ignoring the other two.
 
-## 11. Đặt ngưỡng theo ngân sách của luồng IAM
+## 11. Setting thresholds based on the IAM flow budget
 
-Không có một ngưỡng latency chung cho mọi directory. Mức phù hợp phụ thuộc vị trí triển khai, loại thao tác, tải và ngân sách thời gian của luồng gọi nó.
+No single latency threshold fits every directory. Appropriate levels depend on deployment topology, operation type, load, and the caller flow's time budget.
 
-Nếu đăng nhập có một ngân sách thời gian đã thỏa thuận, phần directory phải được xem cùng các phụ thuộc khác như xác thực bổ sung, kho phiên và xử lý token. Timeout của từng lần thử cùng số retry và backoff phải phù hợp với thời hạn còn lại của giao dịch; không để mỗi lớp độc lập tiêu thụ toàn bộ ngân sách.
+If login has an agreed time budget, the directory portion must be viewed alongside other dependencies like step-up auth, session stores, and token handling. Per-attempt timeouts, retry counts, and backoffs must fit within the transaction's remaining deadline; do not let each layer independently consume the entire budget.
 
-Cảnh báo nên kết hợp độ trễ phần đuôi, số mẫu đủ lớn, khoảng thời gian duy trì, timeout hoặc lỗi và tác động tới đăng nhập. Những biến động theo chu kỳ như đầu giờ làm việc cần được đánh giá trên đường cơ sở tương ứng.
+Alerts should combine tail latency, sufficient sample volume, persistence duration, timeouts or errors, and login impact. Cyclical fluctuations such as start-of-business-day peaks should be evaluated against corresponding baselines.
 
-Một dashboard hữu ích đặt p95/p99 theo operation cạnh lưu lượng, timeout, pool wait, số yêu cầu đang xử lý và thời gian đăng nhập đầu cuối. Cách trình bày này giúp xác định directory đang xử lý chậm, client đang chờ tài nguyên hay toàn bộ luồng đang tạo quá nhiều lần gọi.
+A useful dashboard places p95/p99 by operation beside traffic, timeouts, pool wait, in-flight requests, and end-to-end login time. This layout reveals whether the directory is processing slowly, the client is waiting on resources, or the overall flow is issuing too many calls.
 
-Mục tiêu vận hành là giữ các giao dịch IAM phản hồi đúng thời gian với dữ liệu danh tính đáng tin cậy, đồng thời nhận ra vị trí gây chậm đủ rõ để điều tra và khắc phục.
+The operational goal is to keep IAM transactions responsive with trustworthy identity data, while pinpointing sources of slowness clearly enough to investigate and remediate.

@@ -1,23 +1,23 @@
-# Cache tenant boundary: bảo vệ ranh giới tenant khi dùng cache
+# Cache Tenant Boundary: Protecting Tenant Boundaries When Using Caches
 
-Trong một ứng dụng nhiều tổ chức (multi-tenant), hai người dùng có thể yêu cầu cùng một URL hoặc cùng một mã tài liệu nhưng **không có quyền nhận cùng dữ liệu**. Nếu cache phục vụ dữ liệu chỉ theo ID, hoặc theo tenant do client tự khai, nó có thể trả nhầm nội dung của tổ chức khác. Đây là lỗ hổng vượt ranh giới tenant qua cache, ngay cả khi truy vấn database gốc đã có bộ lọc phân quyền đúng.
+In a multi-tenant application, two users may request the same URL or the same document ID yet **not be authorized to receive the same data**. If a cache serves data by ID alone, or by a client-asserted tenant, it can erroneously return another organization's content. This is a cross-tenant boundary bypass vulnerability via cache, even when the underlying database query already has proper authorization filters.
 
-**Cache tenant boundary** là tập hợp quy tắc thiết kế khóa, kiểm tra quyền, lưu trữ và vô hiệu hóa cache nhằm bảo đảm **không có dữ liệu hay quyết định cấp quyền của tenant/chủ thể này bị tái sử dụng sai cho tenant/chủ thể khác**.
+**Cache tenant boundary** is the set of rules for key design, permission checking, storage, and cache invalidation ensuring **no data or authorization decision belonging to one tenant/subject is wrongly reused for another tenant/subject**.
 
-Bài học thuộc chương **Caching** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Ta áp dụng mô hình phân quyền **subject–action–resource–context**, kết hợp RBAC, ABAC, quyền cấp đối tượng, tenant, thực thi phía server và kiểm toán/kiểm thử các lỗi truy cập như IDOR/BOLA.
+This lesson belongs to the **Caching** chapter of module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. We apply the **subject–action–resource–context** authorization model, combining RBAC, ABAC, object-level permissions, tenants, server-side enforcement, and auditing/testing of access vulnerabilities such as IDOR/BOLA.
 
-## 1. Vì sao cache có thể phá hỏng phân quyền?
+## 1. Why can caching break authorization?
 
-Giả sử hệ thống quản lý tài liệu có endpoint:
+Suppose a document management system has the endpoint:
 
 ~~~http
 GET /tenants/tenant-A/documents/doc-21
 Authorization: Bearer <access-token>
 ~~~
 
-Bản ghi tài liệu có `tenant_id`, `owner_id`, `visibility` và `status`. Repository đã kiểm tra người gọi phải có membership active tại tenant tương ứng và quyền đọc tài liệu đó. Sau lần truy vấn đầu tiên, server đưa kết quả vào Redis để giảm tải.
+The document record has `tenant_id`, `owner_id`, `visibility`, and `status`. The repository already verifies that the caller has an active membership in the corresponding tenant and permission to read that document. After the first query, the server puts the result into Redis to reduce load.
 
-Triển khai sau có vấn đề:
+The following implementation is flawed:
 
 ~~~typescript
 async function getDocument(documentId: string) {
@@ -31,87 +31,87 @@ async function getDocument(documentId: string) {
 }
 ~~~
 
-Lỗi có thể xảy ra theo nhiều cách:
+Bugs can happen in several ways:
 
-1. Hai tenant dùng cùng `documentId` dạng số tự tăng; dữ liệu tenant A ghi vào `document:21`, tenant B đọc lại khóa đó.
-2. `documentId` duy nhất toàn hệ thống nhưng người dùng tenant B đoán được ID tài liệu tenant A; cache được kiểm tra **trước bước phân quyền**, nên trả dữ liệu dù database sẽ từ chối.
-3. Hai người cùng tenant có quyền khác nhau: người có quyền xem tài liệu riêng tư làm nóng cache, người không có quyền nhận lại kết quả.
-4. Người dùng từng có quyền hợp lệ nhưng đã bị thu hồi; cache vẫn giữ một kết quả hoặc quyết định `ALLOW` cũ.
+1. Two tenants use the same auto-incrementing `documentId`; tenant A's data is written to `document:21`, and tenant B reads that key back.
+2. `documentId` is globally unique, yet a tenant B user guesses tenant A's document ID; the cache is checked **before the authorization step**, returning data even though the database would deny it.
+3. Two people in the same tenant have different permissions: one authorized to view a private document warms the cache, and an unauthorized person receives that result.
+4. A user previously had valid permission that was later revoked; the cache still holds an old result or `ALLOW` decision.
 
-**ID có tính duy nhất toàn hệ thống không phải là cơ chế cấp quyền.** Thêm `tenantId` vào cache key giải quyết một số va chạm khóa, nhưng chưa bảo đảm kiểm soát quyền cấp đối tượng, vai trò, ngữ cảnh và thay đổi quyền.
+**A globally unique ID is not an authorization mechanism.** Adding `tenantId` to the cache key solves some key collisions, but does not by itself enforce object-level permissions, roles, context, and permission changes.
 
-## 2. Ranh giới cần bảo vệ nằm ở đâu?
+## 2. Where do the boundaries requiring protection lie?
 
-Một quyết định đọc tài liệu phải dựa vào các thành phần sau:
+A document read decision must rely on the following components:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| **Subject** | Người hoặc dịch vụ nào đang gọi? | `user-17`, session hợp lệ, membership tại tenant |
-| **Action** | Đang yêu cầu thao tác gì? | `document:read`, `document:export` |
-| **Resource** | Tài liệu nào và thuộc tenant nào? | `doc-21`, `tenant-A`, `ownerId=user-9` |
-| **Context** | Điều kiện nào ảnh hưởng quyền? | Role, trạng thái tài liệu, phạm vi chia sẻ, phiên bản policy |
+| **Subject** | Which user or service is calling? | `user-17`, valid session, tenant membership |
+| **Action** | What operation is being requested? | `document:read`, `document:export` |
+| **Resource** | Which document and which tenant does it belong to? | `doc-21`, `tenant-A`, `ownerId=user-9` |
+| **Context** | Which conditions affect permissions? | Role, document status, sharing scope, policy version |
 
-Một tài liệu có thể được đọc qua nhiều hành động hoặc biểu diễn: bản tóm tắt, nội dung đầy đủ, download, search result. Những biểu diễn này có thể có **quy tắc quyền khác nhau**. Cache key và điều kiện sử dụng cache phải phản ánh ranh giới thực tế.
+A document may be read through multiple actions or representations: summary, full content, download, search result. Those representations can have **different permission rules**. Cache keys and cache usage conditions must reflect the real boundaries.
 
-**Cần phân biệt hai loại cô lập:**
+**Distinguish two types of isolation:**
 
-- **Tenant isolation:** dữ liệu của tenant A không được phục vụ dưới ngữ cảnh tenant B.
-- **Authorization isolation bên trong tenant:** một người thuộc tenant A không tự được đọc mọi dữ liệu của tenant A. Role, ownership, ACL và ABAC vẫn có thể giới hạn quyền.
+- **Tenant isolation:** tenant A's data must never be served under tenant B's context.
+- **Intra-tenant authorization isolation:** a member of tenant A is not automatically allowed to read all of tenant A's data. Roles, ownership, ACLs, and ABAC can still restrict access.
 
-Nói cách khác, `tenantId` là **một điều kiện cần**, nhưng đôi khi chưa đủ để tái sử dụng một cache entry cho nhiều người.
+In other words, `tenantId` is **a necessary condition**, yet sometimes insufficient for reusing a cache entry across multiple people.
 
-## 3. Xác định dữ liệu nào được phép chia sẻ cache
+## 3. Determining which data is allowed to share a cache
 
-Không phải mục nào cũng cần cache theo người dùng. Mức cô lập phụ thuộc **chính sách truy cập thực sự**.
+Not every item needs per-user caching. Isolation granularity depends on the **actual access policy**.
 
-| Loại dữ liệu/giá trị cache | Phạm vi đề xuất | Lưu ý bảo mật |
+| Cached data/value type | Recommended scope | Security notes |
 |---|---|---|
-| Danh mục công khai giống nhau cho mọi tenant | Global, nếu đã chứng minh không chứa dữ liệu tenant | Bảo vệ đường quản lý nội dung; phân biệt phiên bản |
-| Cấu hình nội bộ tenant mà **mọi thành viên active** đều được xem | Theo tenant, sau khi xác thực membership hiện tại | Không dùng ngay tenant ID do client khai |
-| Tài liệu riêng tư theo người sở hữu hoặc ACL | Theo tenant **và** chủ thể/phạm vi quyền | Vẫn kiểm tra quyền hiện hành trước khi dùng |
-| Kết quả search/list chịu ảnh hưởng role, owner hoặc ACL | Theo tenant + principal/authorization scope + filter | Phân trang, count, export phải theo cùng chính sách |
-| Quyết định `ALLOW`/`DENY` của PDP | Theo đầy đủ subject–action–resource–context nếu được phép cache | Thu hồi quyền/policy change phải vô hiệu hóa; high-risk action nên đánh giá tại thời điểm thực thi |
-| Phản hồi API đã cá nhân hóa | Cache riêng theo user/session hoặc không cache | Tránh để shared proxy/CDN phục vụ cho người khác |
-| 404/403 do bộ lọc quyền tạo ra | Theo đúng ngữ cảnh quyền hoặc không cache | Không để “không tìm thấy” của người A che dữ liệu hợp lệ của người B |
-| Nội dung download/file riêng tư | Theo scope bảo vệ của object và URL/capability đã xác minh | Kiểm soát thời hạn URL ký, CDN, header và revoke |
+| Public catalog identical for all tenants | Global, if proven to contain no tenant data | Protect content management path; distinguish versions |
+| Tenant internal config viewable by **all active members** | Per tenant, after authenticating current membership | Never immediately trust client-asserted tenant ID |
+| Private documents by owner or ACL | Per tenant **and** subject/permission scope | Still check current permissions before serving |
+| Search/list results affected by role, owner, or ACL | Per tenant + principal/authorization scope + filters | Pagination, count, export must follow the same policy |
+| PDP `ALLOW`/`DENY` decisions | Full subject–action–resource–context if cacheable | Permission revocation/policy change must invalidate; high-risk actions should evaluate at execution time |
+| Personalized API responses | Cache separately per user/session or do not cache | Avoid letting shared proxies/CDNs serve to others |
+| 404/403 produced by permission filters | Per exact permission context or do not cache | Do not let person A's "not found" hide person B's valid data |
+| Private download/file content | Per object protection scope and verified URL/capability | Control signed URL lifetime, CDN, headers, and revocation |
 
-Ví dụ, đặt khóa `tenant:A:profile` có thể đúng cho cấu hình được chia sẻ đến mọi thành viên; nhưng đặt `tenant:A:documents:list` khi user chỉ được xem tài liệu của mình là sai.
+For example, using key `tenant:A:profile` may be valid for configuration shared with all members; however, using `tenant:A:documents:list` when users can only view their own documents is wrong.
 
-**Quy tắc chọn phạm vi:** hai request chỉ được dùng chung cache entry nếu chính sách chứng minh chúng được quyền nhận **cùng một biểu diễn dữ liệu**, trong ngữ cảnh còn hiệu lực. Khi chưa chứng minh được điều đó, chọn cache theo principal hoặc không cache.
+**Scope selection rule:** two requests may share a cache entry only if the policy proves they are authorized to receive **the exact same data representation**, within a still-valid context. When that cannot be proven, scope cache per principal or do not cache.
 
-## 4. Tenant context phải đến từ bước xác minh đáng tin cậy
+## 4. Tenant context must come from trusted verification
 
-Các trường như `/tenants/{tenantId}`, `X-Tenant-Id` hoặc tenant được chọn trên UI là **đầu vào của người gọi**. Chúng thể hiện nơi người dùng muốn thao tác, không chứng minh người dùng có quyền ở đó.
+Fields such as `/tenants/{tenantId}`, `X-Tenant-Id`, or the tenant selected in the UI are **caller inputs**. They express where the user wants to act, not proof the user has permission there.
 
-Luồng đúng:
+Proper flow:
 
-1. **Authentication:** xác thực session/Bearer token, xác định `principal.userId`.
-2. **Resolve tenant:** đọc tenant được yêu cầu, chuẩn hóa định danh và xác minh membership/quan hệ tenant từ dữ liệu phía server.
-3. **Authorization:** kiểm tra chủ thể có quyền thực hiện action trên resource và ngữ cảnh hiện tại.
-4. **Cache lookup:** chỉ sau khi có phạm vi đã xác minh mới tạo cache key và đọc entry phù hợp.
-5. **Data access:** nếu cache miss, truy vấn database vẫn có tenant scope và điều kiện quyền.
-6. **Response:** giới hạn dữ liệu trả về; áp dụng header cache thích hợp và ghi dấu kiểm toán cần thiết.
+1. **Authentication:** verify session/Bearer token, determine `principal.userId`.
+2. **Resolve tenant:** read requested tenant, normalize identifier, and verify membership/tenant relationship from server-side data.
+3. **Authorization:** check whether the subject has permission to perform the action on the resource and current context.
+4. **Cache lookup:** only after obtaining a verified scope, build the cache key and read the matching entry.
+5. **Data access:** on cache miss, the database query still enforces tenant scope and permission predicates.
+6. **Response:** restrict returned fields; apply appropriate cache headers and record necessary audit trails.
 
 ~~~mermaid
 flowchart TD
-    A[API request: tenant, resource] --> B{Authentication hợp lệ?}
-    B -->|Không| X[401]
-    B -->|Có| C[Resolve tenant + membership tại server]
+    A[API request: tenant, resource] --> B{Valid authentication?}
+    B -->|No| X[401]
+    B -->|Yes| C[Resolve tenant + membership on server]
     C --> D{Authorize action / resource / context}
-    D -->|Deny| E[403 hoặc 404 theo chính sách]
-    D -->|Allow| F[Tạo key từ scope đã xác minh]
-    F --> G{Cache hit và entry đúng scope/version?}
-    G -->|Có| H[Trả biểu diễn được phép]
-    G -->|Không| I[Repository truy vấn có tenant/authz scope]
-    I --> J[Lưu entry hợp lệ theo scope/TTL]
+    D -->|Deny| E[403 or 404 per policy]
+    D -->|Allow| F[Build key from verified scope]
+    F --> G{Cache hit and valid entry scope/version?}
+    G -->|Yes| H[Return allowed representation]
+    G -->|No| I[Repository queries with tenant/authz scope]
+    I --> J[Store valid entry with scope/TTL]
     J --> H
 ~~~
 
-Trong một số thiết kế, cache có thể lưu dữ liệu dạng nội bộ và kiểm tra quyền ở cuối; cách này chỉ an toàn nếu **mọi nhánh trả dữ liệu** đều buộc đi qua một PEP hiện hành, kể cả cache hit, lỗi timeout và fallback. Sơ đồ trên ưu tiên thứ tự dễ kiểm chứng: **authorization trước khi phục vụ cached response**.
+In some designs, a cache may store internal data and check permissions at the end; this is only safe if **every data-returning branch** is forced through a current PEP, including cache hits, timeout errors, and fallbacks. The diagram above prefers the easier-to-verify order: **authorization before serving a cached response**.
 
-## 5. Thiết kế cache key không va chạm và không lộ scope
+## 5. Designing collision-free, non-leaking cache keys
 
-Cache key nên chứa các chiều cần thiết để phân biệt dữ liệu. Một mẫu khái niệm:
+Cache keys should contain the dimensions needed to distinguish data. A conceptual pattern:
 
 ~~~text
 <environment>:<service>:<representation-version>:
@@ -120,9 +120,9 @@ Cache key nên chứa các chiều cần thiết để phân biệt dữ liệu.
 <query-or-representation>
 ~~~
 
-Các thành phần phải **được chuẩn hóa và phân tách không mơ hồ**. Không nên nối tùy ý như `tenantId + userId + documentId`: `ab+c` và `a+bc` có thể tạo cùng chuỗi.
+Components must be **normalized and unambiguously separated**. Avoid naive concatenation like `tenantId + userId + documentId`: `ab+c` and `a+bc` can produce the same string.
 
-Ví dụ khóa chứa JSON array được mã hóa ổn định theo một thứ tự cố định:
+Example of a key using a JSON array encoded deterministically in a fixed order:
 
 ~~~typescript
 function documentCacheKey(args: {
@@ -144,41 +144,41 @@ function documentCacheKey(args: {
 }
 ~~~
 
-Ví dụ này cố ý dùng **principal scope** để minh họa ranh giới an toàn. Với một loại dữ liệu được chứng minh là chia sẻ cho mọi thành viên tenant, có thể thay principal bằng **phạm vi truy cập được định nghĩa rõ**, đồng thời vẫn phải kiểm tra membership trước khi trả kết quả. Không suy đoán rằng `role=editor` là đủ làm khóa: hai editor có thể có quyền khác nhau theo owner, ACL hoặc ABAC.
+This example deliberately uses **principal scope** to illustrate a safe boundary. For data proven to be shared across all tenant members, principal can be replaced by a **well-defined access scope**, while still checking membership before returning results. Never assume `role=editor` suffices as a key: two editors may have different permissions via ownership, ACLs, or ABAC.
 
-### Những yếu tố phải cân nhắc trong key
+### Factors to consider in keys
 
-- **Tenant ID đã xác minh:** dùng ID canonical của tenant, không tùy tiện dùng slug hiển thị hoặc tên tenant có thể đổi/tái sử dụng.
-- **Principal hoặc access scope:** tùy chính sách; session ID chỉ khi nội dung thực sự phụ thuộc phiên.
-- **Action/representation:** bản xem trước có thể có cột dữ liệu khác bản đầy đủ; các action có chính sách riêng.
-- **Query:** list/search cần filter, sort, pagination cursor, trường chọn, locale và những tham số làm đổi kết quả. Chuẩn hóa giá trị/default trước khi tạo key.
-- **Resource version:** nếu dùng dữ liệu bất biến theo version, key chứa version giúp tránh trả lại nội dung cũ.
-- **Policy/membership revision:** quan trọng khi cache **quyết định cấp quyền** hoặc kết quả có phạm vi quyền thay đổi; phải có nguồn cập nhật và invalidation đáng tin.
+- **Verified Tenant ID:** use the tenant's canonical ID, never arbitrarily using a display slug or tenant name that can change/be reused.
+- **Principal or access scope:** depending on policy; session ID only when content genuinely depends on the session.
+- **Action/representation:** a preview may have different columns from the full version; actions have separate policies.
+- **Query:** list/search needs filters, sort, pagination cursor, selected fields, locale, and parameters altering output. Normalize values/defaults before building keys.
+- **Resource version:** if using version-immutable data, keys containing version avoid returning stale content.
+- **Policy/membership revision:** critical when caching **authorization decisions** or results whose permission scope changes; must have reliable updates and invalidation.
 
-**Không đặt token, mật khẩu, cookie hay thông tin bí mật vào cache key.** Cache key có thể xuất hiện trong metric, log, dashboard và công cụ vận hành. Khi ID cần che giấu, dùng mã định danh nội bộ đã kiểm soát hoặc HMAC/tokenization phù hợp; hash thuần của ID miền nhỏ có thể bị đoán.
+**Never put tokens, passwords, cookies, or secrets in cache keys.** Cache keys can appear in metrics, logs, dashboards, and ops tools. When IDs must be obscured, use controlled internal identifiers or suitable HMAC/tokenization; raw hashes over small-domain IDs can be guessed.
 
-**Prefix/namespace là biện pháp tổ chức dữ liệu**, không phải ranh giới phân quyền. Việc Redis key bắt đầu bằng `tenant:A:` không ngăn code hoặc tài khoản Redis có quyền rộng đọc khóa `tenant:B:` nếu không có PEP và cấu hình bảo mật tương ứng.
+**Prefix/namespace is a data organization measure**, not an authorization boundary. Having Redis keys start with `tenant:A:` does not stop code or broadly privileged Redis accounts from reading `tenant:B:` keys without a PEP and corresponding security configuration.
 
-## 6. Ví dụ TypeScript: kiểm tra quyền trước khi trả cached response
+## 6. TypeScript example: checking permissions before returning a cached response
 
-Ta xây endpoint đọc chi tiết tài liệu. Chính sách giả định:
+Let's build a document-detail read endpoint. Assumed policy:
 
-- User phải có membership active trong tenant yêu cầu.
-- Tài liệu thuộc tenant đó, chưa bị xóa.
-- User là owner, hoặc có role admin trong tenant, hoặc tài liệu được chia sẻ cho toàn tenant.
-- Phải trả biểu diễn đúng `documentVersion` hiện tại.
+- User must have an active membership in the requested tenant.
+- Document belongs to that tenant and is not deleted.
+- User is the owner, or holds the admin role in the tenant, or the document is shared tenant-wide.
+- Must return the exact current `documentVersion` representation.
 
-Ví dụ sau dùng các interface giả định và nhấn mạnh ranh giới cache. Hàm `authorizeReadAndGetVersion` **không được** chỉ kiểm tra quyền chung `documents:read`; nó phải kiểm tra chính tài liệu, membership và policy ở server.
+The example uses hypothetical interfaces and emphasizes cache boundaries. `authorizeReadAndGetVersion` **must not** merely check a generic `documents:read` permission; it must check the specific document, membership, and policy on the server.
 
 ~~~typescript
 type Principal = {
-  userId: string; // Từ authentication đã xác thực
+  userId: string; // From verified authentication
 };
 
 type ReadScope = {
   tenantId: string;
   documentId: string;
-  documentVersion: number; // Đọc từ dữ liệu có thẩm quyền
+  documentVersion: number; // Read from authoritative data
 };
 
 type CachedDocument = {
@@ -198,8 +198,8 @@ interface Authorization {
 }
 
 interface DocumentRepository {
-  // Thực thi lại tenant + authorization scope ở database.
-  // Chỉ đọc đúng version đã được cấp phép ở thời điểm kiểm tra.
+  // Re-enforce tenant + authorization scope in the database.
+  // Only read the exact version authorized at check time.
   loadReadableAtVersion(args: {
     userId: string;
     tenantId: string;
@@ -227,10 +227,10 @@ async function getDocumentDetail(
     documentId
   });
 
-  // Bao gồm: không tồn tại, ngoài tenant hoặc không có quyền.
+  // Covers: nonexistent, out-of-tenant, or unauthorized.
   if (!scope) throw new NotFoundError();
 
-  // Không dùng requestedTenantId làm kết quả xác minh.
+  // Do not use requestedTenantId as the verified result.
   const key = JSON.stringify([
     "document-detail",
     "v2",
@@ -255,7 +255,7 @@ async function getDocumentDetail(
     documentVersion: scope.documentVersion
   });
 
-  // Resource/permission có thể đổi giữa bước xác minh và load.
+  // Resource/permission may have changed between verification and load.
   if (!document) throw new ConflictOrNotFoundError();
 
   await cache.set(key, document, 60);
@@ -263,9 +263,9 @@ async function getDocumentDetail(
 }
 ~~~
 
-**Điểm an toàn chính:** cache hit không được bỏ qua `authorizeReadAndGetVersion`. Bản thân cache giữ nội dung, còn quyền hiện tại được quyết định từ nguồn đáng tin cậy. Entry lưu tenant/document/version để kiểm tra thêm sau khi đọc; không tin một entry chỉ vì key khớp.
+**Main security point:** a cache hit must never bypass `authorizeReadAndGetVersion`. The cache itself holds content, while current permissions are decided from the trusted source. The entry stores tenant/document/version for an extra defensive check after reading; never trust an entry just because the key matched.
 
-Ở mức database, hàm load khi cache miss cần biểu diễn điều kiện quyền kiểu sau:
+At the database level, the load function on cache miss must express permission conditions like this:
 
 ~~~sql
 SELECT d.id, d.tenant_id, d.version, d.title, d.body
@@ -285,92 +285,92 @@ WHERE d.id = $2
   );
 ~~~
 
-Tham số `$1` là userId đáng tin, `$2` là documentId, `$3` là tenantId được xác minh, `$4` là phiên bản tài liệu. Trong production, policy có thể gồm thêm nhóm, ACL và ABAC; cả `authorizeReadAndGetVersion` và `loadReadableAtVersion` phải phản ánh cùng chính sách. Nên dùng cơ chế policy/query scope thống nhất để tránh hai cách đánh giá lệch nhau.
+Parameter `$1` is the trusted userId, `$2` is documentId, `$3` is the verified tenantId, `$4` is document version. In production, policy may also include groups, ACLs, and ABAC; both `authorizeReadAndGetVersion` and `loadReadableAtVersion` must reflect the same policy. Use a unified policy/query scoping mechanism to prevent the two evaluations from drifting apart.
 
-**Giới hạn của ví dụ:** việc kiểm tra quyền ở thời điểm T không thể ngăn mọi thay đổi đồng thời xảy ra ngay sau T nếu không có giao dịch/khóa/phiên bản phù hợp. Với thao tác **high-risk** hoặc yêu cầu thu hồi quyền tức thời, cần thiết kế tính nhất quán ở tầng server/database, không dùng TTL cache như cơ chế bảo đảm thực thi quyền.
+**Example limitation:** checking permissions at time T cannot prevent concurrent mutations immediately after T without suitable transactions/locks/versions. For **high-risk** operations or immediate revocation requirements, design consistency at the server/database layer rather than relying on cache TTL as an enforcement guarantee.
 
-Khi cache unavailable, có thể fallback truy vấn database **vẫn có điều kiện quyền**. Nếu policy hoặc membership store không thể xác minh, phải **fail closed**, không fallback sang đọc cache không kiểm tra.
+When the cache is unavailable, you can fall back to database queries **that still carry permission predicates**. If the policy or membership store cannot verify, **fail closed**—never fall back to unverified cache reads.
 
-## 7. Không cache một quyết định ALLOW như quyền vĩnh viễn
+## 7. Do not cache an ALLOW decision as permanent permission
 
-Lưu kết quả `canRead(user, doc) = true` có thể hữu ích ở hệ thống tải cao, nhưng có rủi ro khi quyền thay đổi:
+Storing `canRead(user, doc) = true` can be helpful in high-load systems, but carries risks when permissions change:
 
 ~~~text
-T0: User được cấp quyền đọc doc-21.
-T1: Cache lưu ALLOW trong 10 phút.
-T2: Admin thu hồi quyền của user.
-T3: User yêu cầu lại doc-21.
-T4: Nếu server tin ALLOW cũ, dữ liệu vẫn bị tiết lộ.
+T0: User is granted permission to read doc-21.
+T1: Cache stores ALLOW for 10 minutes.
+T2: Admin revokes the user's permission.
+T3: User requests doc-21 again.
+T4: If server trusts stale ALLOW, data is still leaked.
 ~~~
 
-Đối với **authorization decision cache**, cần định nghĩa rõ:
+For an **authorization decision cache**, clearly define:
 
-| Thành phần key / vòng đời | Vì sao cần |
+| Key / lifecycle component | Why needed |
 |---|---|
-| Actor/subject và tenant đã xác minh | Không tái sử dụng quyết định của người hoặc tổ chức khác |
-| Action cụ thể | `read` không tương đương `delete` |
-| Resource ID, type và các thuộc tính liên quan | Tránh dùng quyết định của đối tượng A cho B |
-| Policy revision / role & membership revision | Nhận biết thay đổi chính sách hoặc quyền người dùng |
-| Context quan trọng | Trạng thái resource, thời gian, mức assurance, điều kiện ABAC |
-| TTL và invalidation | Giới hạn thời gian quyết định cũ tồn tại |
-| Default deny / fail closed | Thiếu dữ liệu hoặc key không đáng tin không được biến thành ALLOW |
+| Verified actor/subject and tenant | Prevent reusing another person's or organization's decision |
+| Specific action | `read` is not equivalent to `delete` |
+| Resource ID, type, and relevant attributes | Avoid using object A's decision for B |
+| Policy revision / role & membership revision | Detect policy or user permission changes |
+| Critical context | Resource status, time, assurance level, ABAC conditions |
+| TTL and invalidation | Bound how long stale decisions live |
+| Default deny / fail closed | Missing data or untrusted keys must never turn into ALLOW |
 
-Một `policyVersion` duy nhất chưa chắc đủ: quyền của user có thể bị thu hồi mà policy không đổi; quyền sở hữu hoặc trạng thái resource có thể thay đổi mà role không đổi. Cần theo dõi **các phiên bản của dữ liệu ảnh hưởng quyết định** hoặc đánh giá lại từ nguồn có thẩm quyền.
+A single `policyVersion` may not suffice: a user's permission can be revoked without the policy changing; resource ownership or status can change without roles changing. Track **versions of all data affecting the decision** or re-evaluate from the authoritative source.
 
-Không phải mọi điều kiện ngữ cảnh đều có thể cache an toàn trong TTL cố định. Ví dụ chính sách dựa vào thời điểm hiệu lực, vị trí, mức độ xác thực hiện thời hoặc trạng thái tài liệu thay đổi liên tục sẽ đòi hỏi TTL/invalidation phù hợp hoặc không cache quyết định. Với xóa, cấp quyền, chuyển tài sản và thao tác rủi ro cao, **kiểm tra quyền ngay tại thời điểm thực thi** thường đơn giản và đáng tin cậy hơn.
+Not every context condition can be safely cached under a fixed TTL. For example, policies based on validity windows, location, current authentication level, or frequently changing document states require appropriate TTL/invalidation or skipping decision caching. For deletions, permission grants, asset transfers, and high-risk operations, **checking permissions right at execution time** is usually simpler and more reliable.
 
-### Sự kiện vô hiệu hóa cache
+### Cache invalidation events
 
-Các tình huống nên kích hoạt invalidation hoặc đổi phiên bản key:
+Situations that should trigger invalidation or key version bumps:
 
-- Thành viên bị xóa, khóa, đổi role hoặc chuyển tenant.
-- Thay owner, ACL, group membership hoặc quyền ủy quyền.
-- Thay định nghĩa role, policy RBAC/ABAC và cấu hình tenant.
-- Tài liệu đổi visibility, classification, trạng thái hoặc bị xóa.
-- Bản ghi được chuyển phạm vi chia sẻ, dữ liệu được sửa hoặc xuất bản phiên bản mới.
-- Session/step-up có tác động trực tiếp đến chính sách.
+- Member removed, locked, role changed, or tenant switched.
+- Owner, ACL, group membership, or delegation permission changed.
+- Role definition, RBAC/ABAC policy, and tenant config changed.
+- Document visibility, classification, or status changed, or document deleted.
+- Record sharing scope moved, data modified, or new version published.
+- Session/step-up state directly affecting the policy.
 
-Event invalidation có thể đến trễ, thất lạc, hoặc đến không đúng thứ tự. Nếu yêu cầu **revocation ngay**, phải có kiểm tra quyền hiện hành không phụ thuộc việc listener đã chạy. **TTL ngắn chỉ thu hẹp cửa sổ stale**, không chứng minh dữ liệu luôn an toàn.
+Invalidation events can arrive late, be lost, or arrive out of order. If **immediate revocation** is required, current permission checks must not depend on whether listeners have already run. **Short TTLs only narrow the stale window**; they do not prove data is always safe.
 
-## 8. Các lớp cache cũng phải giữ cùng ranh giới
+## 8. Other cache layers must preserve the same boundaries
 
-Một hệ thống thường có nhiều điểm cache. Không nên chỉ kiểm tra Redis rồi giả định mọi cache khác an toàn.
+A system typically has multiple cache points. Do not check only Redis and assume every other cache is safe.
 
-| Tầng cache | Rủi ro tenant boundary | Biện pháp |
+| Cache layer | Tenant boundary risk | Mitigation |
 |---|---|---|
-| **In-memory L1** trong service | Map toàn cục theo ID, không theo tenant/user | Key có scope; invalidation hoặc TTL trên từng instance |
-| **Redis/Memcached L2** | Service dùng chung namespace, quyền Redis quá rộng | Key có scope, ACL/network isolation, tránh truy vấn wildcard theo tenant không được cấp |
-| **HTTP reverse proxy** | Cache response cá nhân hóa theo path | Bypass shared cache hoặc cấu hình rõ cache key/authorization |
-| **CDN** | Một response của tenant A lưu dưới URL tenant B hoặc public path | Không cache nội dung riêng tư ở shared edge trừ khi có kiến trúc cô lập đã xác minh |
-| **Browser / service worker** | Đăng xuất, đổi tenant nhưng dữ liệu user cũ còn trong client cache | Phân vùng và xóa cache theo user/tenant, chính sách lưu trữ phù hợp |
-| **Object storage / file preview** | Blob hoặc signed URL bị dùng ngoài tenant | Đối chiếu quyền khi tạo URL; TTL ngắn, scope và cache policy nhất quán |
-| **Job nền / batch export** | Worker cache data theo job ID, mất tenant context | Truyền tenant và service principal được ủy quyền, kiểm tra lại phạm vi dữ liệu |
+| **In-memory L1** inside service | Global map by ID, missing tenant/user | Scoped keys; per-instance invalidation or TTL |
+| **Redis/Memcached L2** | Services sharing namespaces, overly broad Redis permissions | Scoped keys, ACL/network isolation, avoid unauthorized cross-tenant wildcard queries |
+| **HTTP reverse proxy** | Caching personalized responses by path | Bypass shared cache or explicitly configure cache key/authorization |
+| **CDN** | Tenant A's response stored under tenant B's URL or public path | Do not cache private content at shared edge without verified isolation architecture |
+| **Browser / service worker** | Logout or tenant switch leaves previous user's data in client cache | Partition and clear cache per user/tenant, proper storage policies |
+| **Object storage / file preview** | Blob or signed URL used outside tenant | Verify permissions when generating URLs; short TTL, consistent scope and cache policy |
+| **Background jobs / batch exports** | Worker caches data by job ID, losing tenant context | Pass tenant and authorized service principal, re-check data scope |
 
-Đối với API có thông tin nhạy cảm, mặc định an toàn thường là:
+For APIs carrying sensitive info, a safe default is usually:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-`private` quy định shared cache không được lưu response, còn `no-store` yêu cầu cache không lưu response. Kết hợp này thường có ích để thể hiện ý định bảo vệ, dù `no-store` đã là chỉ thị mạnh hơn. Với response có dữ liệu cá nhân hoặc biến đổi theo principal, không nên mặc định cho CDN cache chỉ vì URL có tenant ID.
+`private` specifies shared caches must not store the response, while `no-store` instructs caches not to store the response at all. Combining them is useful to express protective intent, even though `no-store` is already the stronger directive. For responses containing personal data or varying by principal, never allow CDN caching by default simply because the URL contains a tenant ID.
 
-**`Vary: Authorization` không phải biện pháp phân quyền đầy đủ.** Nó chỉ ảnh hưởng việc chọn bản HTTP cache, không thay thế việc kiểm tra Bearer token/tenant hay cơ chế phân vùng và vô hiệu hóa nội dung. Cấu hình proxy/CDN cần được kiểm chứng trên thực tế; với dữ liệu nhạy cảm nên dùng bypass hoặc `no-store` khi chưa chứng minh được an toàn.
+**`Vary: Authorization` is not a complete authorization measure.** It only affects HTTP cache variant selection; it does not replace Bearer token/tenant verification or content partitioning and invalidation. Proxy/CDN configurations must be verified in practice; for sensitive data, use bypass or `no-store` until safety is proven.
 
-Nếu dùng signed URL để tải file, URL có thể được xem như **bearer capability** trong thời hạn hiệu lực. Đừng đưa URL vào log công khai, tránh TTL quá dài, giới hạn resource/method và cân nhắc cơ chế thu hồi; không mặc định cache edge sẽ lập tức dừng phục vụ khi ACL tài liệu thay đổi.
+If using signed URLs to download files, the URL can be viewed as a **bearer capability** during its lifetime. Never put URLs in public logs, avoid overly long TTLs, restrict resource/method, and consider revocation mechanisms; never assume edge caches immediately stop serving when a document ACL changes.
 
-## 9. List, search, count và negative caching
+## 9. Lists, search, counts, and negative caching
 
-Một cache chỉ theo `tenantId + query` đặc biệt nguy hiểm với tìm kiếm: kết quả có thể khác nhau giữa các user trong cùng tenant. Các trường thường phải được xem xét gồm **principal, quyền đối tượng, filter, sort, cursor, permission revision, dataset revision**.
+A cache keyed only by `tenantId + query` is especially dangerous for search: results can differ across users within the same tenant. Fields that typically need consideration include **principal, object permissions, filters, sort, cursor, permission revision, dataset revision**.
 
-Ví dụ sai:
+Bad example:
 
 ~~~typescript
-// Sai nếu kết quả phụ thuộc quyền của người gọi.
+// WRONG if results depend on caller permissions.
 const key = "search:" + tenantId + ":" + query;
 return cache.get(key);
 ~~~
 
-Ví dụ định hướng:
+Recommended direction:
 
 ~~~typescript
 const key = JSON.stringify([
@@ -386,123 +386,123 @@ const key = JSON.stringify([
 ]);
 ~~~
 
-`effectivePermissionRevision` phải được tính từ nguồn server thực sự phản ánh quyền của user; `datasetRevision` hoặc invalidation phải phản ánh nội dung có thể thay đổi kết quả. Nếu không có cơ chế version đáng tin, nên giảm phạm vi caching hoặc bỏ cache list nhạy cảm, rồi tối ưu bằng query/index trước.
+`effectivePermissionRevision` must be computed from a server source genuinely reflecting the user's permissions; `datasetRevision` or invalidation must reflect content that could alter results. Without reliable versioning, narrow caching scope or disable caching for sensitive lists, optimizing via queries/indexes first.
 
-**Count cũng là dữ liệu:** nếu user được xem 5 tài liệu nhưng tổng tenant có 500, trả `count=500` từ cache dùng chung có thể tiết lộ quy mô thông tin ngoài quyền. Export/report cần cùng bộ lọc quyền như list và search.
+**Counts are also data:** if a user is allowed to see 5 documents while the tenant holds 500 total, returning `count=500` from a shared cache leaks information scale beyond permissions. Exports/reports need the exact same permission filters as lists and search.
 
-**Negative caching** (lưu kết quả không tìm thấy) cũng cần scope:
+**Negative caching** (storing not-found results) also requires scoping:
 
-- `404` do user A không có quyền đọc doc-21 không được thành một `document:21:not_found` dùng chung cho user B có quyền.
-- `403` do role thiếu quyền không được lưu theo tenant đơn thuần rồi từ chối admin hợp lệ.
-- Tài liệu vừa được tạo, ACL vừa cấp hoặc membership vừa đổi có thể làm negative cache trở nên lỗi thời.
-- Tránh phân biệt 404 “không tồn tại” với 404 “không có quyền” qua response và cache metadata công khai, vì có thể lộ sự tồn tại của đối tượng.
+- A `404` because user A lacks permission to read doc-21 must not become a shared `document:21:not_found` for authorized user B.
+- A `403` from a role lacking permission must not be cached tenant-wide and then deny a valid admin.
+- Newly created documents, newly granted ACLs, or changed memberships can render negative caches stale.
+- Avoid distinguishing 404 "nonexistent" from 404 "unauthorized" via responses and public cache metadata, as it can reveal object existence.
 
-Đối với dữ liệu nhạy cảm, một lựa chọn đơn giản là **không cache 403/404 theo object**; hoặc cache theo principal + tenant + action + resource + context với TTL/invalidation phù hợp và không dùng chúng để bỏ qua policy hiện tại.
+For sensitive data, a simple choice is **not caching 403/404 per object**; or caching by principal + tenant + action + resource + context with proper TTL/invalidation and never using them to bypass current policy.
 
-## 10. Cập nhật, xóa và xử lý thay đổi tenant
+## 10. Updates, deletions, and handling tenant changes
 
-### 10.1. Invalidation sau mutation
+### 10.1. Post-mutation invalidation
 
-Khi sửa tài liệu:
+When updating a document:
 
-1. Kiểm tra quyền `document:update` tại server với tenant/object scope.
-2. Ghi dữ liệu trong transaction; tăng `documentVersion` hoặc revision phù hợp.
-3. Ghi outbox/invalidation event trong cùng transaction nếu phải phát sang hệ cache khác.
-4. Sau commit, xóa hoặc để phiên bản key cũ hết TTL, đồng thời tránh đọc lại dữ liệu cũ.
-5. Truy vấn tiếp theo dùng phiên bản hiện hành; tuyệt đối không phục vụ stale entry khi phiên bản đã không phù hợp.
+1. Check `document:update` permission on the server with tenant/object scope.
+2. Write data in a transaction; increment `documentVersion` or appropriate revision.
+3. Write outbox/invalidation event in the same transaction if publishing to other cache systems.
+4. After commit, delete old key versions or let them expire by TTL, while preventing stale data from being read back.
+5. Subsequent queries use the current version; never serve a stale entry when the version no longer matches.
 
-Không phát invalidation cho mutation chưa commit theo cách khiến cache nạp lại dữ liệu sai trước khi transaction hoàn tất. Với nhiều service, xử lý event trùng và lệch thứ tự bằng version/tombstone; việc “xóa key” đơn thuần dễ gặp race khi request cũ ghi lại dữ liệu stale sau khi invalidation.
+Do not publish invalidation for uncommitted mutations in a way that causes caches to reload wrong data before the transaction finishes. Across multiple services, handle duplicate and out-of-order events with versions/tombstones; merely "deleting a key" easily hits races when an old request writes stale data back after invalidation.
 
-### 10.2. Chuyển đổi tenant trên giao diện
+### 10.2. Switching tenants in the UI
 
-Người dùng có thể thuộc A và B rồi chuyển tenant trong cùng một phiên đăng nhập. Cache phía trình duyệt hoặc server không được dùng `currentTenant` toàn cục gắn với một user theo cách request A và B tranh chấp trạng thái. Mỗi request phải xác định tenant và context riêng, xác minh membership và dùng cache scope tương ứng.
+A user may belong to A and B and switch tenants within the same login session. Browser or server caches must not use a global `currentTenant` tied to a user such that requests for A and B race on state. Every request must resolve its own tenant and context, verify membership, and use the matching cache scope.
 
-Không tin vào chỉ thị `X-Tenant-Id` đã lưu ở client mà bỏ xác minh. Khi user rời A, mọi phản hồi cache dành cho A không còn được phục vụ cho user đó, kể cả khi họ vẫn có quyền ở B.
+Never trust a client-stored `X-Tenant-Id` directive and skip verification. When a user leaves A, no cached responses belonging to A may continue to be served to that user, even if they still hold permissions in B.
 
-### 10.3. Xóa tenant, đổi slug, chuyển dữ liệu
+### 10.3. Tenant deletion, slug change, data migration
 
-Nếu tenant bị xóa hoặc chuyển trạng thái suspended, đừng chỉ xóa Redis prefix rồi cho rằng đủ: còn L1, CDN, browser, object storage hoặc job export. Nếu tenant đổi tên/slug, dùng **canonical tenant ID** để tránh nhầm các tên đã tái sử dụng. Với việc chuyển tài nguyên giữa tenant, nên coi đó là thay đổi ranh giới bảo mật có kiểm tra quyền kép và invalidation ở cả phạm vi nguồn lẫn đích.
+If a tenant is deleted or suspended, do not only clear a Redis prefix and assume that suffices: consider L1, CDN, browser, object storage, or export jobs. If a tenant changes its name/slug, use **canonical tenant IDs** to avoid confusing reused names. Moving resources between tenants should be treated as a security boundary change with dual permission checks and invalidation across both source and destination scopes.
 
-## 11. Những lỗi thường gặp
+## 11. Common pitfalls
 
-| Sai sót | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cache key chỉ có documentId | Trả tài liệu tenant khác hoặc user khác | Key có tenant và access scope phù hợp |
-| Key có tenant nhưng cache hit trước authz | BOLA/IDOR khi người ngoài tenant dùng ID đã cache | Bắt buộc PEP hiện hành trước khi trả |
-| Lấy tenant từ header tùy ý và coi là đã xác minh | Người dùng chọn tenant khác để đọc cache | Resolve tenant + membership phía server |
-| Cache tenant-wide cho tài liệu private | Thành viên cùng tenant đọc dữ liệu người khác | Tách theo principal hoặc phạm vi quyền đã chứng minh |
-| Cache quyết định ALLOW không invalidation | Quyền bị thu hồi vẫn được dùng | Recheck/invalidate theo membership, ACL và policy |
-| Dùng TTL để bảo đảm revoke ngay | Có cửa sổ lộ dữ liệu khi TTL chưa hết | Kiểm tra nguồn quyền hiện hành, fail closed |
-| Cache list nhưng count/export query rộng hơn | Rò rỉ thông tin gián tiếp | Dùng policy scope nhất quán |
-| 404 của user A cache cho user B | Che dữ liệu mà B được đọc | Negative cache có auth scope hoặc không cache |
-| CDN lưu response private theo URL | Trả dữ liệu cá nhân cho người khác | `no-store` / bypass shared cache |
-| L1 invalidation chỉ trên một instance | Node còn lại phục vụ dữ liệu cũ | Versioned keys hoặc invalidation đến mọi instance |
-| Redis cache fallback khi PDP lỗi | Biến sự cố hạ tầng thành vượt quyền | Không trả dữ liệu khi không xác minh được quyền |
-| Raw key ghép chuỗi không escape | Va chạm khóa, cache poisoning | Canonical key encoding, validate input |
-| Cache entry chứa token hoặc secret | Lộ credential qua cache/log/ops | Chỉ lưu dữ liệu cần thiết, bảo vệ key/entry |
+| Cache key contains only documentId | Returns another tenant's or user's document | Keys include appropriate tenant and access scope |
+| Key has tenant but cache hit runs before authz | BOLA/IDOR when out-of-tenant user uses cached ID | Enforce current PEP before returning |
+| Taking tenant from arbitrary header and treating as verified | User picks another tenant to read cache | Resolve tenant + membership server-side |
+| Tenant-wide cache for private documents | Same-tenant members read others' data | Partition by principal or proven permission scope |
+| Caching ALLOW decisions without invalidation | Revoked permissions stay usable | Recheck/invalidate on membership, ACL, and policy changes |
+| Using TTL to guarantee immediate revocation | Data leak window while TTL remains | Check current permission authority, fail closed |
+| Caching lists while count/export queries are broader | Indirect information leakage | Use consistent policy scoping |
+| Caching user A's 404 for user B | Hides data that B is allowed to read | Auth-scoped negative cache or do not cache |
+| CDN caches private responses by URL | Serves personal data to others | `no-store` / bypass shared cache |
+| L1 invalidation on only one instance | Remaining nodes serve stale data | Versioned keys or invalidation reaching all instances |
+| Redis cache fallback when PDP fails | Turns infra outage into privilege escalation | Never return data when permissions cannot be verified |
+| Unescaped string concatenation for raw keys | Key collisions, cache poisoning | Canonical key encoding, validate inputs |
+| Cache entry contains tokens or secrets | Credential leak via cache/logs/ops | Store only necessary data, protect keys/entries |
 
-Cache hit rate cao không có ý nghĩa nếu key hoặc policy sai. Khi tối ưu, hãy đo hit/miss riêng theo loại cache và chính sách; tránh đưa userId/documentId có độ đa dạng lớn vào nhãn metric để không làm tăng cardinality. Audit truy cập bị từ chối vẫn phải hoạt động nếu request chạm cache; không để đường cache bỏ qua logging/authorization enforcement.
+A high cache hit rate means nothing if keys or policies are wrong. When optimizing, measure hits/misses separately by cache type and policy; avoid putting high-cardinality `userId`/`documentId` labels in metrics. Denied-access auditing must still operate if requests touch caches; never let cache paths bypass logging/authorization enforcement.
 
-## 12. Ma trận kiểm thử cache tenant boundary
+## 12. Cache tenant boundary testing matrix
 
-Thiết lập Tenant A và B có document ID trùng nhau ở tầng dữ liệu, người dùng với role khác nhau, tài liệu private và tenant-visible, cùng một cache L1/L2 được chia sẻ giữa các request. Test phải **warm cache** bằng request hợp lệ trước, rồi thử request không được phép; chỉ test cache miss thường không phát hiện lỗ hổng.
+Set up Tenants A and B with colliding document IDs at the data layer, users with different roles, private and tenant-visible documents, and a shared L1/L2 cache across requests. Tests must **warm the cache** with an authorized request first, then try unauthorized requests; testing only cache misses often fails to catch vulnerabilities.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| User A đọc doc-21 tenant A, cache miss rồi hit | Cùng dữ liệu hợp lệ, không thay kết quả phân quyền |
-| User B đọc doc-21 tenant B sau khi A làm nóng cache | Chỉ dữ liệu của B, không nhận entry A |
-| User ngoài tenant A đoán doc-21 đã cache ở A | 403/404 theo chính sách, không nhận body A |
-| Reader A thử đọc private doc của admin A sau khi admin warm cache | Từ chối; không dùng entry admin |
-| Editor A và admin A cùng role nhưng ACL/owner khác | Quyền từng user vẫn được đánh giá |
-| User thuộc A và B liên tục đổi tenant trên cùng session | Không trộn key, response hoặc dữ liệu client |
-| Admin A bị thu hồi membership khi cache còn entry | Request tiếp theo bị từ chối theo chính sách thu hồi |
-| Document đổi owner hoặc `visibility` từ tenant thành private | Cache cũ không vượt qua policy mới |
-| Role/permission được cấp sau một 403/404 đã cache | Người mới có quyền không bị negative cache sai chặn |
-| Tài liệu được sửa và version tăng | Không trả body phiên bản cũ khi không cho phép |
-| Hai request cạnh tranh: update/invalidation và fill cache | Không ghi lại dữ liệu stale thành entry hiện hành |
-| Search/list cùng query nhưng hai user thấy tập tài liệu khác nhau | Kết quả và count đúng quyền từng user |
-| Export chạy từ job có service principal và tenant | Chỉ dữ liệu tenant/scope được ủy quyền |
-| PDP hoặc membership store tạm lỗi nhưng cache còn entry | Fail closed, không trả entry chỉ nhờ key tồn tại |
-| CDN/reverse proxy có response private từ A | B không nhận body của A |
-| Cache key có ký tự đặc biệt hoặc trường mơ hồ | Không collision hoặc cache poisoning |
-| Tenant bị xóa, suspended, đổi slug hoặc resource chuyển tenant | Không dùng lại response ở ranh giới cũ |
-| Cache chứa 404 do tài liệu private với user A | User được cấp quyền không chịu kết quả âm sai |
-| Redis bị khởi động lại/mất dữ liệu | Database fallback vẫn có tenant/authz scope |
-| Log/caching metrics khi truy cập trái quyền | Không lộ token, nội dung hoặc thông tin tenant khác |
+| User A reads doc-21 tenant A, cache miss then hit | Same valid data, authorization outcome unchanged |
+| User B reads doc-21 tenant B after A warms cache | Only B's data, never receives A's entry |
+| User outside tenant A guesses doc-21 cached in A | 403/404 per policy, never receives A's body |
+| Reader A tries reading admin A's private doc after admin warms cache | Denied; does not use admin's entry |
+| Editor A and admin A share role but differ in ACL/owner | Each user's permissions are still evaluated |
+| User in both A and B rapidly switches tenants in one session | Does not mix keys, responses, or client data |
+| Admin A has membership revoked while cache still holds entry | Next request denied per revocation policy |
+| Document changes owner or `visibility` from tenant to private | Old cache does not bypass new policy |
+| Role/permission granted after a cached 403/404 | Newly authorized user is not blocked by wrong negative cache |
+| Document updated and version incremented | Old-version body is not returned when disallowed |
+| Two competing requests: update/invalidation vs cache fill | Stale data is not written back as a current entry |
+| Search/list same query yet two users see different document sets | Results and counts match each user's permissions |
+| Export runs from job with service principal and tenant | Only data in authorized tenant/scope |
+| PDP or membership store temporarily fails while cache holds entry | Fail closed, never return entry merely because key exists |
+| CDN/reverse proxy holds private response from A | B never receives A's body |
+| Cache key contains special characters or ambiguous fields | No collision or cache poisoning |
+| Tenant deleted, suspended, slug changed, or resource moved tenant | Responses from old boundary are never reused |
+| Cache contains 404 because document was private to user A | Authorized user does not suffer wrong negative result |
+| Redis restarted/data lost | Database fallback preserves tenant/authz scoping |
+| Logs/caching metrics during unauthorized access | No exposure of tokens, content, or other tenant info |
 
-### Kiểm thử kỹ thuật cần có
+### Required technical tests
 
-1. **Integration với cache thật:** ít nhất một bài kiểm thử có Redis hoặc adapter thực, cùng keyspace, hai tenant, hai user, cache miss/hit.
-2. **Khác quyền trong một tenant:** owner, admin, reader, role bị thu hồi và ABAC theo trạng thái tài liệu.
-3. **Concurrency:** thay role, owner, visibility, documentVersion trong lúc request đang chạy; kiểm tra quy tắc nhất quán đã công bố.
-4. **Các tầng cache:** xác minh cấu hình L1, L2, CDN, HTTP headers và service worker trong môi trường phù hợp.
-5. **Phân tích rò rỉ:** status 403/404, count, pagination, error body, cache header và truy vấn audit không cung cấp thông tin ngoài quyền.
-6. **Không phụ thuộc cache:** khi Redis trả lỗi/timeout, luồng truy cập phải giữ nguyên bảo vệ tenant tại database.
-7. **Mutation/invalidation:** test sự kiện trễ, gửi trùng, mất event, version thay đổi và tenant switch.
+1. **Integration with real cache:** at least one test with Redis or a real adapter, shared keyspace, two tenants, two users, cache miss/hit.
+2. **Different permissions within one tenant:** owner, admin, reader, revoked role, and state-based ABAC.
+3. **Concurrency:** change role, owner, visibility, documentVersion while requests are in flight; verify published consistency rules.
+4. **Cache layers:** verify L1, L2, CDN, HTTP headers, and service worker configs in appropriate environments.
+5. **Leak analysis:** status 403/404, counts, pagination, error bodies, cache headers, and audit queries disclose no out-of-scope info.
+6. **Zero cache reliance:** when Redis returns errors/timeouts, the access path preserves tenant protection at the database.
+7. **Mutation/invalidation:** test delayed events, duplicates, lost events, version changes, and tenant switching.
 
-## 13. Checklist thiết kế và vận hành
+## 13. Design and operations checklist
 
-- [ ] Phân loại dữ liệu cache theo **global / tenant / principal / action-resource context** trước khi đặt key.
-- [ ] Tạo `verifiedTenantId` từ ngữ cảnh server đã kiểm tra; không tin tenant do client khai.
-- [ ] Bắt buộc phân quyền **trước khi trả kết quả cache hit**, gồm RBAC, ABAC, ownership, membership và tenant.
-- [ ] Key có đủ tenant, subject/access scope, loại dữ liệu, resource, query/representation và version cần thiết.
-- [ ] Cache entry có metadata tenant/resource/version để kiểm tra phòng vệ bổ sung; không chứa credential.
-- [ ] Cache miss vẫn truy vấn repository có điều kiện tenant và quyền; fallback cũng như vậy.
-- [ ] Invalidate/version các thay đổi membership, ACL, owner, policy, visibility và dữ liệu; không dùng TTL để hứa revoke tức thì.
-- [ ] Không cache quyết định high-risk thành quyền lâu dài; fail closed nếu thiếu nguồn xác thực/phân quyền.
-- [ ] Kiểm tra shared HTTP cache/CDN, browser, L1/L2, background job, file preview/download.
-- [ ] Test **warm cache → đổi principal/tenant/role/resource state** và concurrent invalidation, gồm count/search/export.
-- [ ] Giới hạn quyền truy cập cache, khóa, log và metrics theo nhu cầu vận hành, không để cache trở thành kho rò dữ liệu.
+- [ ] Classify cached data by **global / tenant / principal / action-resource context** before defining keys.
+- [ ] Derive `verifiedTenantId` from checked server context; never trust client-asserted tenants.
+- [ ] Mandate authorization **before returning cache hit results**, including RBAC, ABAC, ownership, membership, and tenant.
+- [ ] Keys include tenant, subject/access scope, data type, resource, query/representation, and required versions.
+- [ ] Cache entries include tenant/resource/version metadata for defensive checks; contain no credentials.
+- [ ] Cache misses still query repositories with tenant and permission predicates; fallbacks do the same.
+- [ ] Invalidate/version changes to membership, ACL, owner, policy, visibility, and data; never use TTL to promise immediate revocation.
+- [ ] Never cache high-risk decisions as long-lived permissions; fail closed if authentication/authorization sources are missing.
+- [ ] Inspect shared HTTP caches/CDNs, browsers, L1/L2, background jobs, file previews/downloads.
+- [ ] Test **warm cache → change principal/tenant/role/resource state** and concurrent invalidation, including count/search/export.
+- [ ] Restrict cache access, keys, logs, and metrics per operational need, preventing caches from becoming data leak stores.
 
-### Tự kiểm tra
+### Self-check
 
-1. Vì sao `document:{id}` không an toàn dù ID tài liệu là UUID duy nhất toàn hệ thống?
-2. Khi cả An và Bình cùng ở tenant A nhưng chỉ An sở hữu một tài liệu private, khóa `tenant:A:doc:21` còn thiếu điều kiện gì?
-3. Vì sao bước phân quyền nên chạy trước cache hit ngay cả khi key đã chứa `tenantId`?
-4. Khi admin thu hồi quyền của user nhưng cache `ALLOW` còn TTL 10 phút, nguy cơ xuất hiện ở đâu?
-5. Một `404` được cache cho người dùng không có quyền có thể gây lỗi gì khi người khác được cấp quyền?
-6. Vì sao một bản search có query giống nhau chưa chắc được phép dùng chung giữa hai user?
-7. Có thể làm gì để tránh response riêng tư bị CDN lưu dưới URL tenant và phục vụ cho người khác?
-8. Khi sự kiện invalidation đến muộn hoặc cache tạm ngừng hoạt động, hệ thống phải giữ những bảo đảm truy cập nào?
+1. Why is `document:{id}` unsafe even when document IDs are globally unique UUIDs?
+2. When both An and Binh are in tenant A, yet only An owns a private document, what condition is key `tenant:A:doc:21` missing?
+3. Why should the authorization step run before a cache hit even when the key already includes `tenantId`?
+4. When an admin revokes a user's permission while an `ALLOW` cache entry still has 10 minutes of TTL left, where does the risk arise?
+5. What bug can a `404` cached for an unauthorized user cause when another user is granted permission?
+6. Why is a search result with the same query not necessarily shareable between two users?
+7. What can be done to prevent private responses from being cached by a CDN under a tenant URL and served to someone else?
+8. When invalidation events arrive late or the cache temporarily goes down, which access guarantees must the system preserve?
 
-**Ghi nhớ:** Cache là lớp tối ưu hóa hiệu năng, nhưng mọi entry đều phải tuân theo **ranh giới tenant và quyết định cấp quyền hiện hành**. Tenant ID trong key chỉ là một phần: hệ thống cần xác minh principal, action, resource và context phía server, định nghĩa phạm vi chia sẻ cache rõ ràng, vô hiệu hóa khi quyền/dữ liệu đổi và kiểm thử cả các nhánh cache hit, miss, retry lẫn tải đồng thời.
+**Key takeaways:** Caching is a performance optimization layer, yet every entry must obey **tenant boundaries and current authorization decisions**. A tenant ID in the key is only part of the picture: systems must verify principal, action, resource, and context server-side, define clear cache sharing scopes, invalidate when permissions/data change, and test cache hits, misses, retries, and concurrent load.

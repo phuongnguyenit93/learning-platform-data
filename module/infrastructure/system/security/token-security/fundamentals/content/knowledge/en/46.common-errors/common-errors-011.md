@@ -1,348 +1,348 @@
-# Không xoay key: rủi ro và cách vận hành vòng đời khóa token
+# Not Rotating Keys: Risks and Operating the Token Key Lifecycle
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Các hệ thống xác thực dựa vào khóa mật mã để ký JWT, xác minh chữ ký, mã hóa refresh token lưu trữ, tạo fingerprint và xác thực OAuth client. Khóa có thể bị lộ, bị sao chép, hết thời hạn sử dụng, không còn đáp ứng chính sách thuật toán hoặc cần thay theo chu kỳ vận hành. Nếu hệ thống không xoay khóa, một khóa cũ có thể tiếp tục bảo vệ token và dữ liệu trong thời gian dài hơn dự kiến. Khi khóa bị compromise, kẻ tấn công có thể giả mạo token, giải mã dữ liệu hoặc mạo danh client tùy loại khóa.
+Authentication systems rely on cryptographic keys to sign JWTs, verify signatures, encrypt stored refresh tokens, generate fingerprints, and authenticate OAuth clients. Keys can be leaked, copied, reach the end of their operational lifetime, fail to meet algorithm policies, or require periodic operational replacement. If a system does not rotate keys, an old key can continue protecting tokens and data for far longer than intended. When a key is compromised, an attacker may forge tokens, decrypt data, or impersonate clients depending on the key type.
 
-**Key rotation** là quá trình thay khóa đang dùng bằng khóa mới theo một kế hoạch có kiểm soát, đồng thời quản lý việc chuyển tiếp, xác minh dữ liệu cũ, loại bỏ khóa cũ và xử lý dữ liệu đã được tạo bằng khóa trước đó. Rotation không chỉ là tạo một key mới trong KMS rồi đổi cấu hình một dòng; các issuer, resource server, cache JWKS, token storage, backup và client có thể cần thời gian chuyển đổi đồng bộ.
+**Key rotation** is the process of replacing an active key with a new key under a controlled plan while managing transitions, verifying legacy data, retiring the old key, and handling data created with the prior key. Rotation is not just creating a new key in KMS and changing one config line; issuers, resource servers, JWKS caches, token storage, backups, and clients may require synchronized transition windows.
 
-Trong nền tảng **Security Token Security Fundamentals**, bài này giải thích lỗi thường gặp khi không xoay key trong vòng đời JWT, opaque token, access token, refresh token và OAuth 2.0/OIDC. Người học cần phân biệt khóa ký, khóa mã hóa, HMAC secret, pepper và client secret vì mỗi loại có cách thay, phạm vi ảnh hưởng và điều kiện giữ khóa cũ khác nhau.
+Within **Security Token Security Fundamentals**, this lesson explains the common mistake of failing to rotate keys across the lifecycle of JWTs, opaque tokens, access tokens, refresh tokens, and OAuth 2.0/OIDC. Learners must distinguish signing keys, encryption keys, HMAC secrets, peppers, and client secrets because each has different replacement mechanics, blast radius, and old-key retention conditions.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện các loại khóa được sử dụng trong phát hành, xác minh và lưu trữ token.
-- Giải thích hậu quả khi khóa quá hạn, bị lộ hoặc không còn tương thích.
-- Lập kế hoạch rollover có giai đoạn publish, activate, overlap và retire.
-- Cấu hình `kid`, JWKS, cache và thuật toán theo allowlist.
-- Xoay khóa mã hóa bằng envelope encryption và quản lý key version.
-- Thực hiện emergency rotation khi nghi ngờ khóa bị compromise.
-- Kiểm thử rotation, rollback, backup/restore và khả năng xác minh token trong giai đoạn chuyển tiếp.
+- Identify the types of keys used in issuing, verifying, and storing tokens.
+- Explain the consequences when keys expire, leak, or become incompatible.
+- Plan a rollover with publish, activate, overlap, and retire phases.
+- Configure `kid`, JWKS, caches, and algorithms using allowlists.
+- Rotate encryption keys using envelope encryption and manage key versions.
+- Execute emergency rotation when key compromise is suspected.
+- Test rotation, rollback, backup/restore, and token verification during transition periods.
 
-## 2. Những loại khóa thường gặp trong hệ thống token
+## 2. Common Key Types in Token Systems
 
-Không có một quy trình rotation duy nhất áp dụng cho mọi bí mật. Trước khi thay khóa, cần xác định khóa đang làm nhiệm vụ gì và dữ liệu nào phụ thuộc vào nó.
+There is no single rotation procedure for all secrets. Before replacing a key, determine what role the key performs and what data depends on it.
 
-| Loại khóa/bí mật | Công dụng | Thành phần thường giữ | Cách rotation điển hình |
+| Key / Secret Type | Purpose | Typical Holder | Typical Rotation Approach |
 | --- | --- | --- | --- |
-| Asymmetric signing private key | Ký JWT/JWS do issuer phát hành. | Authorization server hoặc identity provider, thường qua KMS/HSM. | Tạo key pair mới, công bố public key, chuyển signer sang private key mới, giữ public key cũ tới khi token cũ hết hạn hoặc bị revoke. |
-| Asymmetric verification public key | Xác minh chữ ký JWT. | Resource server/JWKS cache. | Cập nhật JWKS hoặc trust store; giữ public key cũ trong thời gian overlap cần thiết. |
-| HMAC signing secret | Ký và xác minh token bằng cùng một secret, ví dụ HS256. | Issuer và mọi verifier được phép xác minh. | Phân phối secret version mới tới các bên, chuyển signer/verifier theo giai đoạn; thu hồi secret cũ sau khi không còn token phụ thuộc. |
-| Data encryption key (DEK) | Mã hóa refresh token hoặc credential lưu trong database. | Service hoặc KMS-managed envelope flow. | Sinh DEK mới và mã hóa lại dữ liệu; hoặc dùng DEK riêng cho từng record. |
-| Key encryption key (KEK) | Bọc/giải bọc DEK trong envelope encryption. | KMS/HSM. | Rewrap DEK bằng KEK mới; giữ key cũ tới khi mọi bản sao/backup đã chuyển hoặc hết retention. |
-| HMAC pepper/fingerprint key | Tạo fingerprint để tra cứu token mà không lưu raw token. | Authorization server, KMS/secret manager. | Dùng key version mới, hỗ trợ tra cứu nhiều phiên bản trong chuyển tiếp rồi migrate record. |
-| OAuth client secret | Xác thực confidential client tại token endpoint. | Client và authorization server. | Tạo credential mới, triển khai client, cho phép overlap nếu AS hỗ trợ rồi thu hồi secret cũ. |
-| DPoP/mTLS private key hoặc certificate | Ràng buộc token/request với client. | Client hoặc workload identity provider. | Cấp key/certificate mới, cập nhật binding và trust chain, chuyển tiếp theo policy. |
+| Asymmetric signing private key | Signs JWTs/JWSs issued by the issuer. | Authorization server or identity provider, typically via KMS/HSM. | Generate new key pair, publish public key, switch signer to new private key, keep old public key until old tokens expire or are revoked. |
+| Asymmetric verification public key | Verifies JWT signatures. | Resource server / JWKS cache. | Update JWKS or trust store; retain old public key for the required overlap window. |
+| HMAC signing secret | Signs and verifies tokens with the same secret, e.g., HS256. | Issuer and all verifiers permitted to verify. | Distribute new secret version to parties, transition signer/verifier in phases; revoke old secret once no tokens depend on it. |
+| Data encryption key (DEK) | Encrypts refresh tokens or credentials stored in databases. | Service or KMS-managed envelope flow. | Generate new DEK and re-encrypt data; or use per-record DEKs. |
+| Key encryption key (KEK) | Wraps/unwraps DEKs in envelope encryption. | KMS/HSM. | Rewrap DEKs with new KEK; keep old key until all copies/backups migrate or retention ends. |
+| HMAC pepper/fingerprint key | Generates fingerprints to look up tokens without storing raw tokens. | Authorization server, KMS/secret manager. | Introduce new key version, support multi-version lookup during transition, then migrate records. |
+| OAuth client secret | Authenticates confidential clients at the token endpoint. | Client and authorization server. | Generate new credential, deploy to client, allow overlap if supported by AS, then revoke old secret. |
+| DPoP/mTLS private key or certificate | Binds tokens/requests to a client. | Client or workload identity provider. | Issue new key/certificate, update bindings and trust chains, transition per policy. |
 
-`kid` trong protected header của JWT thường là định danh giúp verifier chọn khóa trong tập khóa tin cậy. `kid` không phải khóa, không chứng minh nguồn phát hành và không được phép làm verifier tải một key tùy ý từ URL do token cung cấp.
+`kid` in a JWT's protected header is typically an identifier helping the verifier select a key from a trusted key set. `kid` is not a key, does not prove issuer origin, and must never permit a verifier to load an arbitrary key from a URL supplied by the token.
 
-## 3. Vì sao không xoay key là lỗi bảo mật?
+## 3. Why Is Failing to Rotate Keys a Security Error?
 
-Khóa không nên được xem là bí mật có thể dùng mãi. Theo thời gian, khả năng lộ khóa tăng do nhiều người/dịch vụ có quyền truy cập, backup và snapshot tích lũy, log/debug sai cấu hình, nhân sự thay đổi, máy chủ bị xâm nhập hoặc nhà cung cấp phát hiện vấn đề thuật toán.
+Keys must not be treated as secrets to be used forever. Over time, key exposure probability grows due to accumulating personnel/service access, backups and snapshots, debug/logging misconfigurations, staff turnover, compromised servers, or provider-discovered algorithm issues.
 
-Các hậu quả chính:
+Key consequences:
 
-1. **Giả mạo token:** private signing key hoặc HMAC secret bị lộ có thể cho phép tạo JWT có chữ ký hợp lệ theo verifier đang tin khóa đó.
-2. **Giải mã dữ liệu cũ:** KEK/DEK bị lộ có thể làm lộ refresh token đã mã hóa và credential khác trong phạm vi khóa bảo vệ.
-3. **Mở rộng phạm vi compromise:** một HMAC secret dùng chung cho nhiều service khiến việc lộ ở một service ảnh hưởng toàn bộ verifier dùng chung secret.
-4. **Không thể thu hồi tin cậy:** nếu không biết token nào được ký bằng key version nào, issuer khó xác định phạm vi token cần revoke khi khóa gặp sự cố.
-5. **Phụ thuộc vào cấu hình cũ:** thư viện, thuật toán hoặc key size cũ có thể không còn phù hợp chính sách bảo mật.
-6. **Gián đoạn dịch vụ khi buộc phải thay khóa:** không có quy trình overlap và kiểm thử khiến việc thay khóa khẩn cấp gây 401 hàng loạt hoặc làm client không refresh được.
+1. **Token forgery:** an exposed private signing key or HMAC secret lets attackers mint JWTs with signatures considered valid by verifiers trusting that key.
+2. **Decryption of historical data:** an exposed KEK/DEK can expose encrypted refresh tokens and other credentials protected under that key.
+3. **Expanded compromise scope:** an HMAC secret shared across services means compromise of one service affects all verifiers sharing that secret.
+4. **Inability to revoke trust cleanly:** without knowing which tokens were signed by which key version, the issuer struggles to determine which tokens must be revoked during an incident.
+5. **Reliance on outdated configurations:** older libraries, algorithms, or key sizes may no longer comply with security policy.
+6. **Service outages during forced replacement:** lacking an overlap procedure and testing turns emergency replacement into widespread 401s or broken client refreshes.
 
-Rotation không thay thế kiểm soát truy cập khóa. Nếu attacker vẫn có quyền đọc private key mới hoặc có thể gọi KMS để ký tùy ý, việc tạo key version mới không loại bỏ được nguyên nhân compromise.
+Rotation does not replace key access control. If an attacker still has read access to the new private key or can call KMS to sign arbitrarily, creating a new key version does not eliminate the root cause of compromise.
 
-## 4. Lập chính sách vòng đời khóa
+## 4. Establishing a Key Lifecycle Policy
 
-Mỗi khóa cần một hồ sơ vòng đời có thể kiểm tra được:
+Every key needs an auditable lifecycle profile:
 
-- **Owner:** service/team chịu trách nhiệm và người phê duyệt thao tác.
-- **Purpose:** ký JWT, mã hóa credential, fingerprint token hay xác thực client.
-- **Algorithm/key type:** RSA, EC, HMAC, AES-GCM hoặc loại phù hợp.
-- **Key ID/version:** định danh bất biến, không tái sử dụng `kid` cho key material khác.
-- **Created/activated/retired time:** thời điểm tạo, bắt đầu dùng và ngừng dùng.
-- **Rotation trigger:** lịch định kỳ, tuổi khóa, thay đổi thuật toán, thay đổi owner hoặc sự cố.
-- **Dependencies:** issuer, resource server, JWKS cache, database record, backup, client và môi trường DR.
-- **Access policy:** workload nào được ký, giải mã, rewrap hoặc quản lý key.
-- **Recovery/retirement:** cách phục hồi và điều kiện xóa/disable key cũ.
+- **Owner:** responsible service/team and operation approvers.
+- **Purpose:** JWT signing, credential encryption, token fingerprinting, or client authentication.
+- **Algorithm/key type:** RSA, EC, HMAC, AES-GCM, or appropriate type.
+- **Key ID/version:** immutable identifier; never reuse a `kid` for different key material.
+- **Created/activated/retired times:** timestamps for creation, start of use, and retirement.
+- **Rotation trigger:** periodic schedule, key age, algorithm changes, owner changes, or incidents.
+- **Dependencies:** issuers, resource servers, JWKS caches, database records, backups, clients, and DR environments.
+- **Access policy:** which workloads may sign, decrypt, rewrap, or manage the key.
+- **Recovery/retirement:** recovery procedures and conditions for deleting/disabling old keys.
 
-Thời hạn rotation cụ thể phụ thuộc chuẩn áp dụng, loại khóa, khả năng KMS/HSM, mức độ nhạy cảm và threat model. Không có một số ngày duy nhất phù hợp cho mọi signing key, encryption key và client secret. Tổ chức cần đặt lịch và ngưỡng dựa trên policy được phê duyệt, đồng thời có quy trình emergency rotation độc lập.
+Specific rotation intervals depend on applicable standards, key type, KMS/HSM capabilities, sensitivity, and threat models. No single day count fits all signing keys, encryption keys, and client secrets. Organizations must define schedules and thresholds from approved policies while maintaining an independent emergency rotation procedure.
 
-### 4.1. Phân biệt rotation, rekey và rewrap
+### 4.1. Distinguishing Rotation, Rekey, and Rewrap
 
-- **Rotation:** thay khóa đang được dùng bằng một khóa mới và quản lý chuyển tiếp.
-- **Rekey:** tạo khóa mới và mã hóa lại dữ liệu bằng khóa mới; thường áp dụng cho DEK hoặc khi cần thay key material bảo vệ dữ liệu.
-- **Rewrap:** dùng KEK mới bọc lại DEK hiện có mà không giải mã rồi mã hóa lại toàn bộ plaintext. Đây là thao tác thường dùng trong envelope encryption.
-- **Revocation/disable:** ngừng tin hoặc ngừng cho phép sử dụng khóa; cần thiết khi compromise nhưng có thể gây lỗi ngay nếu dependency chưa được cập nhật.
+- **Rotation:** replacing an active key with a new key and managing the transition.
+- **Rekey:** generating a new key and re-encrypting data with the new key; commonly used for DEKs or when replacing key material protecting data.
+- **Rewrap:** using a new KEK to re-wrap an existing DEK without decrypting and re-encrypting all plaintext. Common in envelope encryption.
+- **Revocation/disable:** stopping trust in or usage of a key; necessary on compromise, though it can cause immediate failures if dependencies are not updated.
 
-Một key version mới không tự động làm dữ liệu cũ được bảo vệ bằng key mới. Với ciphertext, cần re-encrypt hoặc rewrap theo đúng lớp khóa. Với JWT đã ký, chữ ký cũ vẫn phụ thuộc public key cũ cho tới khi token hết hạn hoặc bị từ chối bằng policy.
+A new key version does not automatically protect old data with the new key. For ciphertext, re-encrypt or rewrap at the appropriate key layer. For already-signed JWTs, old signatures still depend on the old public key until tokens expire or are rejected by policy.
 
-## 5. Rollover khóa ký JWT/JWS
+## 5. Signing Key Rollover for JWT/JWS
 
-Với chữ ký bất đối xứng như RS256 hoặc ES256, issuer ký bằng private key và resource server xác minh bằng public key. Mô hình JWKS cho phép issuer công bố nhiều public key cùng lúc để verifier chọn đúng khóa dựa trên `kid`.
+With asymmetric signatures like RS256 or ES256, the issuer signs with the private key and resource servers verify with the public key. The JWKS model allows the issuer to publish multiple public keys simultaneously so verifiers select the right key via `kid`.
 
-### 5.1. Rollover bình thường theo bốn giai đoạn
+### 5.1. Standard Four-Phase Rollover
 
 ```mermaid
 flowchart TD
-    A[Key K1 đang ký] --> B[Tạo K2 và công bố public key K2]
-    B --> C[Verifier cập nhật JWKS/cache]
-    C --> D[Issuer bắt đầu ký token mới bằng K2]
-    D --> E[Giữ public K1 để xác minh token cũ]
-    E --> F[Token K1 hết hạn + skew/cache window]
-    F --> G[Loại public K1 khỏi JWKS và trust store]
+    A[Key K1 currently signing] --> B[Create K2 and publish public key K2]
+    B --> C[Verifiers update JWKS/cache]
+    C --> D[Issuer starts signing new tokens with K2]
+    D --> E[Retain public K1 to verify old tokens]
+    E --> F[K1 tokens expire + skew/cache window]
+    F --> G[Remove public K1 from JWKS and trust store]
 ```
 
-**Giai đoạn 1 — Prepare:** tạo key pair mới trong KMS/HSM. Cấp quyền ký cho issuer nhưng chưa chuyển signer. Công bố public key mới trong JWKS với `kid` duy nhất, đúng `kty`, `use`, `alg` và tham số key.
+**Phase 1 — Prepare:** create a new key pair in KMS/HSM. Grant signing permission to the issuer without switching the signer yet. Publish the new public key in JWKS with a unique `kid` and proper `kty`, `use`, `alg`, and key parameters.
 
-**Giai đoạn 2 — Propagate:** chờ resource server tải JWKS mới hoặc xác nhận cache đã cập nhật. Có thể chủ động refresh cache theo cơ chế được thư viện hỗ trợ. Không giả định mọi instance nhận key ngay lập tức.
+**Phase 2 — Propagate:** wait for resource servers to download the new JWKS or confirm caches have updated. Proactively refresh caches if supported by libraries. Never assume all instances receive the new key instantaneously.
 
-**Giai đoạn 3 — Activate:** chuyển issuer sang ký token mới bằng private key K2 và đặt header `kid=K2`. Giữ public key K1 trong JWKS để xác minh token đã ký trước thời điểm chuyển.
+**Phase 3 — Activate:** switch the issuer to sign new tokens with private key K2 and set header `kid=K2`. Keep public key K1 in JWKS to verify tokens signed prior to cutover.
 
-**Giai đoạn 4 — Retire:** sau khi mọi token ký bằng K1 đã hết hạn, cộng clock skew, thời gian propagation và cache policy, loại K1 khỏi JWKS. Xóa/disable private key K1 theo quy trình lưu trữ và audit; nếu cần giữ để xác minh lịch sử offline thì tách quyền và đánh dấu không còn được phép ký.
+**Phase 4 — Retire:** after all tokens signed with K1 have expired—plus clock skew, propagation time, and cache policy—remove K1 from JWKS. Delete/disable private key K1 per retention and audit procedures; if kept for offline historical verification, isolate permissions and mark it non-signable.
 
-Không xóa private key cũ trước khi issuer ngừng dùng nó. Không xóa public key cũ trước khi token hợp lệ được ký bằng nó đã hết thời hạn cần xác minh. Ngược lại, không giữ public key cũ vô thời hạn nếu token có thể được chấp nhận lâu hơn dự kiến hoặc key đã compromise.
+Never delete the old private key before the issuer stops using it. Never remove the old public key before valid tokens signed by it have passed their required verification window. Conversely, never keep old public keys indefinitely if tokens could stay accepted longer than expected or if a key is compromised.
 
-### 5.2. Tính thời gian overlap
+### 5.2. Calculating the Overlap Window
 
-Overlap cần bao phủ:
+The overlap must cover:
 
-- Thời hạn tối đa của access token được ký bằng key cũ.
-- Clock skew mà verifier cho phép khi kiểm tra `exp`/`nbf`.
-- Thời gian propagation JWKS tới tất cả instance và vùng.
-- Thời gian cache của verifier, proxy hoặc thư viện JWT.
-- Các job offline hoặc batch còn xác minh token được ký bằng key cũ.
+- Maximum lifetime of access tokens signed with the old key.
+- Clock skew permitted by verifiers when checking `exp`/`nbf`.
+- JWKS propagation time across all instances and regions.
+- Cache durations of verifiers, proxies, or JWT libraries.
+- Any offline or batch jobs still verifying tokens signed with the old key.
 
-Ví dụ: issuer ngừng ký bằng K1 lúc 12:00. Token cuối cùng do K1 ký có `exp` lúc 12:15. Verifier cho phép clock skew 60 giây và JWKS cache có thể giữ dữ liệu cũ thêm 5 phút. Thời điểm loại K1 phải tính từ các giới hạn thực tế và thời gian đồng bộ hệ thống, không chỉ lấy 12:15 rồi xóa key.
+Example: the issuer stops signing with K1 at 12:00. The last token signed by K1 has `exp` at 12:15. Verifiers allow 60 seconds of clock skew and JWKS caches may retain stale data for 5 more minutes. K1's removal time must account for real bounds and system sync times, rather than just deleting the key at 12:15.
 
-### 5.3. Kiểm tra `kid`, `alg` và JWKS
+### 5.3. Validating `kid`, `alg`, and JWKS
 
-- `kid` phải duy nhất trong phạm vi issuer/key set và không tái sử dụng cho key material khác.
-- Verifier chọn key từ JWKS URI đã cấu hình tin cậy hoặc trust store đã onboarding.
-- Không tải `jku`, `x5u` hoặc URL khác do token cung cấp nếu không có policy cho phép và kiểm soát chặt.
-- Allowlist thuật toán ở verifier; không tin `alg` trong token để tự động bật thuật toán.
-- Kiểm tra key type/curve phù hợp với thuật toán, ví dụ RSA key cho RS256 và EC key phù hợp cho ES256.
-- Nếu không tìm thấy `kid`, refresh JWKS có giới hạn; nếu vẫn không có key phù hợp thì từ chối token.
-- Không fallback sang `alg=none`, HMAC hoặc một key khác chỉ để làm token parse thành công.
+- `kid` must be unique within an issuer/key set and never reused for different key material.
+- Verifiers select keys only from trusted configured JWKS URIs or onboarded trust stores.
+- Never fetch `jku`, `x5u`, or other token-supplied URLs without explicit policy permission and strict controls.
+- Allowlist algorithms at the verifier; never trust `alg` in the token to enable algorithms dynamically.
+- Verify key type/curve compatibility with the algorithm, e.g., RSA key for RS256 and matching EC key for ES256.
+- If `kid` is missing from cache, perform a bounded JWKS refresh; if still missing, reject the token.
+- Never fall back to `alg=none`, HMAC, or another key just to make parsing succeed.
 
-`kid` không bí mật. Có thể xuất hiện trong log an toàn để điều tra key selection, nhưng không đưa token đầy đủ hoặc claims nhạy cảm vào log.
+`kid` is not a secret. It may appear in safe logs to troubleshoot key selection, without logging full tokens or sensitive claims.
 
-## 6. Xoay HMAC secret
+## 6. Rotating HMAC Secrets
 
-Với HS256, cùng một secret được dùng để ký và xác minh. Điều này làm phân phối secret phức tạp hơn mô hình bất đối xứng: mỗi verifier giữ secret đều có khả năng tạo chữ ký, không chỉ xác minh.
+With HS256, the same secret both signs and verifies. This makes secret distribution harder than asymmetric models: every verifier holding the secret can also mint signatures, not just verify them.
 
-Khi cần rotation:
+When rotating:
 
-1. Sinh secret mới có entropy cao bằng CSPRNG hoặc secret manager.
-2. Gán key ID/version rõ ràng và cấu hình verifier chấp nhận tập secret được phép trong giai đoạn chuyển tiếp.
-3. Triển khai secret mới tới issuer và verifier qua secret manager/KMS, không qua source code, ticket hoặc chat log.
-4. Chuyển issuer sang ký bằng secret mới và gắn key ID nếu định dạng/hợp đồng hỗ trợ.
-5. Giữ secret cũ chỉ trong thời gian cần xác minh token cũ.
-6. Sau khi token cũ hết hạn hoặc bị revoke, xóa quyền dùng secret cũ khỏi verifier và secret store theo policy.
+1. Generate a new high-entropy secret using a CSPRNG or secret manager.
+2. Assign an explicit key ID/version and configure verifiers to accept the permitted secret set during transition.
+3. Roll out the new secret to the issuer and verifiers via secret manager/KMS, never through source code, tickets, or chat logs.
+4. Switch the issuer to sign with the new secret and include the key ID if supported by the format/contract.
+5. Keep the old secret only long enough to verify remaining old tokens.
+6. After old tokens expire or are revoked, remove permissions for the old secret from verifiers and secret stores per policy.
 
-Nếu JWT profile hoặc thư viện không hỗ trợ `kid`/nhiều secret, cần một cách chuyển đổi có kiểm soát, ví dụ triển khai đồng bộ hoặc đổi phiên token theo một mốc đã thống nhất. Không viết verifier thử lần lượt mọi secret và thuật toán không giới hạn.
+If the JWT profile or library does not support `kid`/multiple secrets, use a controlled cutover—such as synchronized rollout or rotating token sessions at an agreed milestone. Never write verifiers that blindly loop through arbitrary secrets and algorithms.
 
-HMAC secret dùng chung cho nhiều service làm tăng blast radius. Nếu các resource server chỉ cần xác minh token, cân nhắc chữ ký bất đối xứng để chỉ issuer giữ private key có quyền ký. Không dùng public key RSA làm HMAC secret; đây là lỗi algorithm confusion nghiêm trọng.
+Sharing an HMAC secret across many services increases blast radius. When resource servers only need to verify tokens, consider asymmetric signatures so only the issuer holds the private signing key. Never use an RSA public key as an HMAC secret; that is a severe algorithm confusion vulnerability.
 
-## 7. Xoay khóa mã hóa token storage
+## 7. Rotating Token Storage Encryption Keys
 
-Backend OAuth client có thể lưu refresh token đã mã hóa để sử dụng lại ở token endpoint. Với envelope encryption, cần phân biệt DEK và KEK.
+Backend OAuth clients may store encrypted refresh tokens for reuse at the token endpoint. With envelope encryption, distinguish DEKs and KEKs.
 
-### 7.1. Rotation KEK bằng rewrap
+### 7.1. KEK Rotation via Rewrap
 
-Nếu chỉ thay KEK trong KMS:
+When changing only the KEK in KMS:
 
-1. Tạo KEK version mới và cấp quyền tối thiểu cho workload.
-2. Kiểm tra service có thể giải bọc DEK bằng KEK cũ và ghi wrapped DEK mới bằng KEK mới.
-3. Rewrap DEK theo batch có giới hạn; ghi `kek_version` mới cùng record.
-4. Xác minh ciphertext vẫn giải mã được và authentication tag hợp lệ.
-5. Đối chiếu số record còn phụ thuộc KEK cũ, bao gồm replica, snapshot và backup.
-6. Chỉ disable/destroy KEK cũ khi không còn dữ liệu hợp lệ cần giải mã và quy trình DR đã xác nhận.
+1. Create a new KEK version and grant least-privilege access to workloads.
+2. Verify the service can unwrap DEKs with the old KEK and write newly wrapped DEKs using the new KEK.
+3. Rewrap DEKs in bounded batches; record the new `kek_version` alongside each record.
+4. Verify ciphertexts still decrypt and authentication tags validate.
+5. Reconcile remaining records depending on the old KEK, including replicas, snapshots, and backups.
+6. Only disable/destroy the old KEK when no valid data needs decryption and DR procedures are verified.
 
-Rewrap không thay đổi DEK hoặc ciphertext của token; nó thay lớp bảo vệ DEK. Đây thường là cách hiệu quả khi mục tiêu là thay KEK mà không phải mã hóa lại toàn bộ credential.
+Rewrapping does not change the DEK or token ciphertext; it changes the protection layer around the DEK. This is typically efficient when the goal is changing KEKs without re-encrypting every credential.
 
-### 7.2. Rotation DEK bằng re-encryption
+### 7.2. DEK Rotation via Re-Encryption
 
-Nếu DEK bị nghi ngờ lộ hoặc policy yêu cầu thay DEK:
+If a DEK is suspected of exposure or policy mandates DEK replacement:
 
-1. Sinh DEK mới.
-2. Giải mã ciphertext bằng DEK cũ trong môi trường được bảo vệ.
-3. Mã hóa plaintext bằng DEK mới với nonce duy nhất và AEAD.
-4. Bọc DEK mới bằng KEK hiện hành.
-5. Ghi ciphertext, nonce/tag, wrapped DEK và key version mới một cách nguyên tử.
-6. Xác minh dữ liệu mới đọc được, sau đó xóa/disable DEK cũ theo retention và backup policy.
+1. Generate a new DEK.
+2. Decrypt ciphertext with the old DEK inside a protected environment.
+3. Encrypt plaintext with the new DEK using a unique nonce and AEAD.
+4. Wrap the new DEK with the active KEK.
+5. Atomically write the new ciphertext, nonce/tag, wrapped DEK, and key version.
+6. Verify readability of new records, then delete/disable the old DEK per retention and backup policies.
 
-Không ghi plaintext refresh token ra file tạm hoặc log trong quá trình migration. Nếu migration thất bại, record phải giữ được trạng thái nhất quán và không mất credential đang hoạt động.
+Never write plaintext refresh tokens to temporary files or logs during migration. If migration fails, records must remain in a consistent state without losing active credentials.
 
-### 7.3. HMAC pepper/fingerprint key
+### 7.3. HMAC Pepper / Fingerprint Keys
 
-Authorization server có thể dùng HMAC pepper để tạo fingerprint token. Khi xoay pepper, cần lưu key version trong metadata để biết cách tính fingerprint. Trong giai đoạn chuyển tiếp, server có thể tra cứu theo các pepper version còn được phép, sau đó cập nhật record sang version mới khi token được rotate hoặc khi có quy trình migration phù hợp.
+Authorization servers may use an HMAC pepper to compute token fingerprints. When rotating pepper, store the key version in metadata so lookups know how to compute fingerprints. During transition, the server can query across permitted pepper versions, then update records to the new version as tokens rotate or via a controlled migration.
 
-Không lưu pepper cùng database backup chứa fingerprint. Nếu pepper cũ bị compromise, cân nhắc buộc token family liên quan cấp lại hoặc chuyển trạng thái theo incident plan; chỉ thay pepper mà không xử lý fingerprint/token cũ có thể khiến server không còn tra cứu được token hợp lệ hoặc vẫn giữ rủi ro từ dữ liệu đã lộ.
+Never store the pepper in the same database backup containing fingerprints. If an old pepper is compromised, consider forcing related token families to re-issue or transition state per incident plan; swapping pepper without handling old fingerprints/tokens can either break lookups for valid tokens or leave exposure risks from leaked data.
 
-## 8. Xoay OAuth client secret và credential sender-constrained
+## 8. Rotating OAuth Client Secrets and Sender-Constrained Credentials
 
-Client secret là credential xác thực confidential client, không phải signing key của access token. Cách rotation phụ thuộc authorization server có hỗ trợ nhiều secret cùng lúc, thời gian overlap và cơ chế revoke hay không.
+A client secret authenticates a confidential client, not an access token signing key. Rotation mechanics depend on whether the authorization server supports multiple concurrent secrets, overlap windows, and revocation mechanisms.
 
-Quy trình thường gặp:
+Typical procedure:
 
-1. Tạo client secret mới tại authorization server.
-2. Cập nhật secret mới trong secret manager của client nhưng chưa xóa secret cũ.
-3. Deploy hoặc reload client theo cơ chế không ghi secret vào log.
-4. Xác nhận token endpoint chấp nhận client authentication bằng secret mới trên mọi instance.
-5. Thu hồi secret cũ tại authorization server.
-6. Xóa secret cũ khỏi secret manager, pipeline và các bản cấu hình không còn cần thiết theo policy.
+1. Create a new client secret at the authorization server.
+2. Update the new secret in the client's secret manager without deleting the old secret yet.
+3. Deploy or reload the client using a mechanism that does not log secrets.
+4. Confirm the token endpoint accepts client authentication with the new secret across all instances.
+5. Revoke the old secret at the authorization server.
+6. Remove the old secret from the secret manager, pipelines, and obsolete configs per policy.
 
-Nếu authorization server không hỗ trợ overlap, cần kế hoạch cutover đồng bộ, có cửa sổ bảo trì hoặc cơ chế credential thứ hai được provider hỗ trợ. Không để một nửa instance dùng secret mới trong khi instance còn lại tiếp tục gửi secret cũ sau khi server đã thu hồi.
+If the authorization server does not support overlap, use a synchronized cutover plan, a maintenance window, or a secondary credential mechanism supported by the provider. Never leave half the instances using the new secret while the rest keep sending the old secret after server-side revocation.
 
-Với mTLS certificate hoặc DPoP key, rotation cần cập nhật binding giữa client, certificate/key thumbprint và token. Token được ràng buộc với key cũ có thể không dùng được với key mới; cần cấp lại token hoặc hỗ trợ overlap theo profile và policy. Không chỉ thay certificate ở client rồi giả định access token cũ vẫn hợp lệ.
+For mTLS certificates or DPoP keys, rotation must update bindings between the client, certificate/key thumbprint, and tokens. Tokens bound to the old key may fail with the new key; re-issue tokens or support overlap per profile and policy. Never simply swap a client certificate and assume old access tokens remain valid.
 
-## 9. Quy trình rotation định kỳ
+## 9. Periodic Rotation Runbook
 
-Một runbook chung có thể dùng cho từng loại khóa sau khi bổ sung bước chuyên biệt:
+A general runbook can serve each key type once specialized steps are added:
 
-### Trước khi rotation
+### Before Rotation
 
-1. Xác định loại key, owner, key ID/version, mục đích và dữ liệu phụ thuộc.
-2. Kiểm tra tuổi khóa, quyền truy cập, thuật toán, key size/curve và trạng thái KMS/HSM.
-3. Liệt kê issuer, resource server, JWKS cache, client, backup, replica và vùng DR cần cập nhật.
-4. Xác định overlap, token lifetime, clock skew, cache TTL và thời điểm retire.
-5. Xác nhận có backup/restore phù hợp và khả năng quay lại cấu hình trước mà không tái kích hoạt key đã compromise.
-6. Chuẩn bị dashboard và alert cho signature failure, unknown `kid`, KMS error, token endpoint authentication failure và decrypt failure.
+1. Identify key type, owner, key ID/version, purpose, and dependent data.
+2. Check key age, access permissions, algorithm, key size/curve, and KMS/HSM health.
+3. List issuers, resource servers, JWKS caches, clients, backups, replicas, and DR regions requiring updates.
+4. Determine overlap, token lifetime, clock skew, cache TTL, and retirement time.
+5. Confirm valid backup/restore paths and rollback capability without re-enabling compromised keys.
+6. Prepare dashboards and alerts for signature failures, unknown `kid`, KMS errors, token endpoint auth failures, and decrypt failures.
 
-### Trong khi rotation
+### During Rotation
 
-1. Tạo key version mới trong KMS/HSM hoặc secret manager.
-2. Kiểm tra quyền ký/giải mã của workload mới và xác minh public key/metadata đã công bố.
-3. Triển khai verifier/consumer hỗ trợ key mới trước khi chuyển issuer nếu cần.
-4. Chuyển issuer hoặc encryption writer sang key mới.
-5. Theo dõi kết quả ở mọi instance/vùng; xác minh token mới có key ID/version mới.
-6. Giữ key cũ chỉ cho mục đích xác minh/giải mã dữ liệu còn phụ thuộc trong overlap đã định.
+1. Create the new key version in KMS/HSM or secret manager.
+2. Verify signing/decryption permissions for workloads and verify published public keys/metadata.
+3. Deploy verifiers/consumers supporting the new key before switching the issuer if needed.
+4. Switch the issuer or encryption writer to the new key.
+5. Monitor results across all instances/regions; verify new tokens carry the new key ID/version.
+6. Retain the old key strictly for verifying/decrypting dependent data during the defined overlap.
 
-### Sau rotation
+### After Rotation
 
-1. Xác nhận không còn issuer ký bằng key cũ hoặc writer mã hóa bằng DEK cũ.
-2. Xác nhận token cũ đã hết hạn/revoke hoặc dữ liệu đã được re-encrypt/rewrap.
-3. Xác nhận backup và DR không còn phụ thuộc key cũ, hoặc key cũ được giữ ở trạng thái lưu trữ được kiểm soát.
-4. Thu hồi quyền sử dụng key cũ, disable hoặc destroy theo policy.
-5. Ghi audit: key ID, owner, thời điểm, approver, phạm vi, kết quả và ngoại lệ.
-6. Cập nhật inventory và lịch rotation tiếp theo.
+1. Confirm no issuer is signing with the old key or writer encrypting with the old DEK.
+2. Confirm old tokens have expired/been revoked or data has been re-encrypted/rewrapped.
+3. Confirm backups and DR no longer depend on the old key, or that the old key is kept in controlled archival state.
+4. Revoke usage permissions for the old key, disable or destroy per policy.
+5. Record audit details: key ID, owner, timestamps, approver, scope, outcome, and exceptions.
+6. Update inventory and schedule the next rotation.
 
-## 10. Emergency rotation khi nghi ngờ compromise
+## 10. Emergency Rotation on Suspected Compromise
 
-Rollover định kỳ cho phép overlap để không gián đoạn dịch vụ. Khi khóa bị compromise, ưu tiên là ngừng tin khóa bị lộ. Không áp dụng overlap bình thường nếu nó cho phép attacker tiếp tục ký token hoặc giải mã dữ liệu.
+Periodic rollover allows overlap to avoid service disruption. When a key is compromised, the priority is stopping trust in the exposed key. Do not apply normal overlap if doing so lets an attacker keep signing tokens or decrypting data.
 
-Quy trình phản ứng:
+Response procedure:
 
-1. **Xác định phạm vi:** loại khóa, key ID/version, thời điểm có thể bị lộ, service và dữ liệu phụ thuộc.
-2. **Chặn sử dụng:** disable quyền ký/giải mã của key bị compromise; cô lập workload hoặc identity có quyền gọi KMS nếu cần.
-3. **Tạo và triển khai key mới:** phát hành key version mới, cập nhật issuer/verifier/consumer và xác minh đường đi mới.
-4. **Vô hiệu token liên quan:** với signing key bị lộ, loại public key khỏi trust sau khi các verifier đã cập nhật và từ chối token ký bằng key đó; cân nhắc revoke grant/session và yêu cầu cấp token mới.
-5. **Thay secret liên quan:** nếu HMAC/client secret/pepper bị lộ, thay credential và đánh giá toàn bộ service dùng chung.
-6. **Xử lý dữ liệu mã hóa:** nếu KEK/DEK bị lộ, rewrap hoặc re-encrypt dữ liệu; đánh giá khả năng attacker đã lấy ciphertext và key.
-7. **Điều tra:** xem KMS audit, secret access, signing events, JWKS fetch, token issuance và truy cập bất thường.
-8. **Theo dõi sau sự cố:** giám sát token signature failure, unknown key, invalid_grant, reuse detection và API 401/403.
+1. **Determine scope:** key type, key ID/version, possible exposure window, dependent services and data.
+2. **Block usage:** disable signing/decryption permissions on the compromised key; isolate workloads or identities allowed to call KMS if needed.
+3. **Generate and deploy new key:** issue a new key version, update issuers/verifiers/consumers, and verify the new path.
+4. **Invalidate related tokens:** for exposed signing keys, remove the public key from trust once verifiers have updated and reject tokens signed by it; consider revoking grants/sessions and requiring re-issuance.
+5. **Replace related secrets:** if HMAC/client secrets/peppers were exposed, replace credentials and review every shared service.
+6. **Handle encrypted data:** if KEK/DEK was exposed, rewrap or re-encrypt data; evaluate whether an attacker obtained both ciphertext and key.
+7. **Investigate:** review KMS audits, secret access, signing events, JWKS fetches, token issuance, and anomalous access.
+8. **Post-incident monitoring:** monitor token signature failures, unknown keys, `invalid_grant`, reuse detection, and API 401/403 rates.
 
-Không chỉ xóa key khỏi KMS rồi cho rằng token cũ tự vô hiệu. Verifier có thể đã cache public key, hoặc token đã được phát hành vẫn còn hiệu lực. Cần cập nhật trust/cache và chính sách chấp nhận token một cách có kiểm soát. Với compromise nghiêm trọng, có thể phải thu hồi toàn bộ token ký bằng key bị lộ, chấp nhận người dùng đăng nhập lại.
+Do not just delete a key from KMS and assume old tokens become invalid automatically. Verifiers may have cached public keys, or issued tokens may still remain active. Update trust/caches and acceptance policies in a controlled manner. In severe compromises, revoking all tokens signed by the compromised key—forcing users to log in again—may be necessary.
 
-## 11. Rollback và tương thích
+## 11. Rollback and Compatibility
 
-Rollback phần mềm không đồng nghĩa quay lại sử dụng key cũ. Nếu key cũ chỉ được giữ để xác minh token cũ trong overlap, rollback signer có thể tạo token mới bằng key đã định retire và làm phức tạp việc điều tra.
+Software rollback must not mean reverting to signing with the old key. If the old key is retained solely to verify old tokens during overlap, rolling back the signer could mint new tokens under a key slated for retirement and complicate investigations.
 
-Quy tắc:
+Rules:
 
-- Không kích hoạt lại key bị compromise.
-- Không tái sử dụng `kid` cũ cho key material mới.
-- Không xóa key cũ trước khi biết dữ liệu/backup nào còn phụ thuộc.
-- Giữ version metadata trong record để có thể xác định key cần thiết.
-- Nếu rollback code cần đọc định dạng cũ, giữ reader tương thích trong thời gian giới hạn nhưng writer vẫn dùng key version mới theo policy.
-- Nếu không thể bảo đảm tương thích, ưu tiên cấp lại token/credential thay vì giảm kiểm soát mật mã.
+- Never re-enable a compromised key.
+- Never reuse an old `kid` for new key material.
+- Never delete an old key before knowing which data/backups depend on it.
+- Keep version metadata on records so the required key can always be identified.
+- If rolled-back code must read legacy formats, keep readers compatible for a limited time while writers still use the new key version per policy.
+- If compatibility cannot be ensured safely, re-issue tokens/credentials rather than weakening cryptographic controls.
 
-## 12. Quan sát và cảnh báo
+## 12. Observability and Alerting
 
-Metric nên giúp phát hiện rotation thất bại mà không lộ key material:
+Metrics should help detect rotation failures without exposing key material:
 
-| Metric/event | Ý nghĩa |
+| Metric/Event | Meaning |
 | --- | --- |
-| `security.token.signature.verify.failure` | Số lần xác minh chữ ký thất bại. |
-| `security.token.signing.key_id` | Key ID đang được issuer dùng, nếu được xuất như trạng thái bounded. |
-| `security.token.jwks.unknown_kid` | Verifier nhận token có `kid` không tìm thấy trong JWKS. |
-| `security.token.jwks.refresh.failure` | Không cập nhật được JWKS. |
-| `security.token.encryption.decrypt.failure` | Lỗi giải mã token storage/credential. |
-| `security.token.key.version.remaining` | Số record/backup còn phụ thuộc key version cũ. |
-| `oauth.client.authentication.failure` | Client secret/certificate rotation gây lỗi xác thực client. |
-| `security.token.key.rotation.duration` | Thời gian hoàn tất một đợt rotation. |
+| `security.token.signature.verify.failure` | Count of signature verification failures. |
+| `security.token.signing.key_id` | Key ID currently used by the issuer, if exported as a bounded state. |
+| `security.token.jwks.unknown_kid` | Verifier received a token whose `kid` was missing from JWKS. |
+| `security.token.jwks.refresh.failure` | Failed to refresh JWKS. |
+| `security.token.encryption.decrypt.failure` | Token storage/credential decryption errors. |
+| `security.token.key.version.remaining` | Number of records/backups still depending on old key versions. |
+| `oauth.client.authentication.failure` | Client authentication failures caused by client secret/certificate rotation. |
+| `security.token.key.rotation.duration` | Time taken to complete a rotation cycle. |
 
-Tag chỉ nên dùng key ID/version và service alias đã được chuẩn hóa. Không xuất private key, HMAC secret, client secret, plaintext token hoặc token hash vào metric. Nếu key ID có thể do người dùng tự do cung cấp, không dùng trực tiếp làm label cardinality cao.
+Tags should use only normalized key IDs/versions and service aliases. Never export private keys, HMAC secrets, client secrets, plaintext tokens, or token hashes into metrics. If key IDs can be arbitrarily supplied by users, never put them directly into high-cardinality labels.
 
-Dashboard nên thể hiện tỷ lệ token mới dùng key version mới, số verifier còn cache key cũ, lỗi unknown `kid`, số record chưa rewrap/re-encrypt và các workload còn gọi key cũ. Cảnh báo khi issuer vẫn ký bằng key đã retire, JWKS thiếu key đang dùng, verifier không tải được key mới hoặc record cũ không giảm trong thời gian migration.
+Dashboards should show the share of new tokens using the new key version, verifiers still caching the old key, unknown `kid` errors, records awaiting rewrap/re-encryption, and workloads still calling the old key. Alert when issuers still sign with retired keys, JWKS lacks the active key, verifiers fail to fetch new keys, or legacy record counts stop dropping during migration.
 
-## 13. Các lỗi thường gặp khi không xoay key
+## 13. Common Mistakes When Not Rotating Keys
 
-| Lỗi | Vì sao xảy ra | Hậu quả | Cách khắc phục |
+| Mistake | Why It Happens | Consequence | Fix |
 | --- | --- | --- | --- |
-| Dùng một signing key nhiều năm | Không có owner hoặc lịch rotation. | Tăng blast radius nếu private key lộ. | Inventory, rotation schedule, KMS/HSM và quy trình emergency. |
-| Xóa public key cũ ngay khi chuyển signer | Không tính token cũ và cache. | JWT hợp lệ bị 401 trên verifier chưa đồng bộ. | Giữ overlap tới khi token cũ hết hạn cộng skew/cache. |
-| Giữ key cũ vô thời hạn | Không có điều kiện retire. | Tăng tập key được tin và khó xử lý compromise. | Đặt thời điểm retire và xác minh dependency. |
-| Publish key mới sau khi signer đã dùng | Verifier chưa biết public key mới. | Token mới bị từ chối do unknown `kid`. | Publish/propagate trước rồi mới activate signer. |
-| Tái sử dụng `kid` | Dùng tên cố định cho nhiều key version. | Cache có thể ánh xạ `kid` tới key cũ hoặc sai. | `kid` duy nhất, không tái sử dụng. |
-| Verifier tải key từ URL trong token | Tin `jku`/`x5u` không kiểm soát. | SSRF hoặc trust vào key do attacker kiểm soát. | Chỉ dùng JWKS URI đã cấu hình tin cậy. |
-| Không giới hạn `alg` | Dựa vào header do client gửi. | Algorithm confusion hoặc downgrade. | Allowlist thuật toán và kiểm tra key type. |
-| Dùng public RSA key làm HMAC secret | Nhầm loại khóa hoặc thư viện cấu hình động. | Attacker có thể giả mạo chữ ký trong cấu hình sai. | Tách algorithm/key type, chỉ cho phép cấu hình cụ thể. |
-| Chỉ đổi KEK nhưng tưởng ciphertext đã đổi | Nhầm rewrap với re-encryption. | DEK/ciphertext cũ vẫn tồn tại như trước. | Ghi rõ lớp khóa cần rotate và xác minh version. |
-| Xóa KEK cũ trước khi hết backup | Không kiểm tra dependency DR. | Không thể restore ciphertext hợp lệ. | Giữ key theo backup retention và kiểm thử restore. |
-| Xoay client secret không đồng bộ | Instance vẫn dùng secret cũ. | Token endpoint trả `invalid_client`. | Overlap/cutover có kiểm soát và theo dõi mọi instance. |
-| Xoay key nhưng không xử lý token đã phát hành | Nghĩ đổi key tự thu hồi JWT cũ. | Token ký bằng key cũ vẫn có thể được chấp nhận. | Retain/retire theo expiry hoặc revoke token/family khi compromise. |
+| Using one signing key for years | No owner or rotation schedule. | Large blast radius if private key leaks. | Inventory, rotation schedule, KMS/HSM, and emergency procedures. |
+| Deleting old public key immediately on signer switch | Ignoring old tokens and caches. | Valid JWTs get 401s on out-of-sync verifiers. | Retain overlap until old tokens expire plus skew/cache. |
+| Keeping old keys indefinitely | No retirement criteria. | Enlarges trusted key set and complicates compromise response. | Set retirement timestamps and verify dependencies. |
+| Publishing new key after signer uses it | Verifiers do not know the new public key yet. | New tokens rejected due to unknown `kid`. | Publish/propagate first, then activate signer. |
+| Reusing `kid` | Using a fixed name across key versions. | Caches may map `kid` to an old or wrong key. | Unique `kid`, never reused. |
+| Verifier loads keys from URL inside token | Uncontrolled trust in `jku`/`x5u`. | SSRF or trusting attacker-controlled keys. | Use only trusted configured JWKS URIs. |
+| Not restricting `alg` | Relying on client-sent headers. | Algorithm confusion or downgrade. | Allowlist algorithms and verify key types. |
+| Using RSA public key as HMAC secret | Confusing key types or dynamic library config. | Attackers can forge signatures in misconfigured setups. | Separate algorithms/key types; allow only explicit configs. |
+| Rotating KEK and assuming ciphertext changed | Confusing rewrap with re-encryption. | Old DEK/ciphertext remains unchanged. | Specify which key layer rotates and verify versions. |
+| Deleting old KEK before backups expire | Ignoring DR dependencies. | Unable to restore valid ciphertexts. | Retain keys per backup retention and test restores. |
+| Unsynchronized client secret rotation | Instances still send old secret. | Token endpoint returns `invalid_client`. | Controlled overlap/cutover and monitor all instances. |
+| Rotating keys without handling issued tokens | Assuming key change auto-revokes old JWTs. | Tokens signed with old keys remain accepted. | Retain/retire per expiry or revoke tokens/families on compromise. |
 
-## 14. Ma trận kiểm thử key rotation
+## 14. Key Rotation Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| KEY-01 | Token cũ ký bằng K1 trong giai đoạn overlap. | Verifier xác minh được bằng public key K1. |
-| KEY-02 | Token mới ký bằng K2 sau activation. | Verifier xác minh được bằng public key K2. |
-| KEY-03 | JWKS publish K2 trước khi issuer dùng K2. | Mọi verifier cập nhật được key mới trước cutover. |
-| KEY-04 | Token có `kid` không tồn tại. | Refresh JWKS có giới hạn rồi từ chối token nếu vẫn không có key. |
-| KEY-05 | `kid` bị tái sử dụng cho key material khác. | Kiểm tra cấu hình phát hiện collision; không ánh xạ nhầm cache. |
-| KEY-06 | `alg` ngoài allowlist hoặc key type không phù hợp. | Từ chối trước khi cấp authentication. |
-| KEY-07 | JWKS timeout/HTTP lỗi. | Không bỏ qua xác minh; áp dụng cache/fail-closed policy. |
-| KEY-08 | Hết overlap, token K1 đã hết hạn. | K1 có thể được retire mà token hợp lệ còn hạn không bị từ chối. |
-| KEY-09 | Signing key K1 bị compromise. | K1 bị chặn theo emergency policy; token liên quan bị revoke/re-auth khi cần. |
-| KEY-10 | Rewrap DEK bằng KEK mới. | Ciphertext vẫn giải mã được; record ghi key version mới. |
-| KEY-11 | Re-encrypt credential bằng DEK mới. | Ciphertext/tag mới hợp lệ; plaintext không xuất hiện trong log/temp file. |
-| KEY-12 | KMS key version cũ cần cho backup. | Restore vẫn thành công trước khi key cũ được retire. |
-| KEY-13 | HMAC secret rotation với token cũ. | Verifier chấp nhận secret cũ trong overlap được kiểm soát rồi retire. |
-| KEY-14 | Client secret rotation trên nhiều instance. | Tất cả instance xác thực bằng secret mới trước khi secret cũ bị revoke. |
-| KEY-15 | Rollback phiên bản ứng dụng. | Không kích hoạt lại key đã compromise hoặc tái sử dụng `kid`. |
-| KEY-16 | Kiểm tra metric/log/audit. | Không xuất hiện private key, secret hoặc raw token. |
+| KEY-01 | Old token signed by K1 during overlap. | Verifier validates successfully using K1 public key. |
+| KEY-02 | New token signed by K2 after activation. | Verifier validates successfully using K2 public key. |
+| KEY-03 | JWKS publishes K2 before issuer signs with K2. | All verifiers fetch the new key prior to cutover. |
+| KEY-04 | Token has non-existent `kid`. | Bounded JWKS refresh, then reject if still missing. |
+| KEY-05 | `kid` reused for different key material. | Configuration check detects collision; no wrong cache mapping. |
+| KEY-06 | `alg` outside allowlist or incompatible key type. | Rejected before granting authentication. |
+| KEY-07 | JWKS timeout/HTTP failure. | Never skip verification; apply cache/fail-closed policy. |
+| KEY-08 | Overlap ends, K1 tokens expired. | K1 retires cleanly without rejecting valid unexpired tokens. |
+| KEY-09 | Signing key K1 compromised. | K1 blocked per emergency policy; related tokens revoked/re-authenticated as needed. |
+| KEY-10 | Rewrap DEK with new KEK. | Ciphertext still decrypts; record shows new key version. |
+| KEY-11 | Re-encrypt credential with new DEK. | New ciphertext/tag valid; plaintext never appears in logs/temp files. |
+| KEY-12 | Old KMS key version needed for backup. | Restore succeeds before old key is retired. |
+| KEY-13 | HMAC secret rotation with old tokens. | Verifiers accept old secret within controlled overlap, then retire it. |
+| KEY-14 | Client secret rotation across multiple instances. | All instances authenticate with new secret before old secret is revoked. |
+| KEY-15 | Application version rollback. | Never re-enables compromised key or reuses `kid`. |
+| KEY-16 | Metric/log/audit inspection. | No private keys, secrets, or raw tokens appear. |
 
-Nên chạy integration test với JWKS server và cache thật của thư viện đang dùng, không chỉ mock một key resolver. Với encryption rotation, kiểm thử trên database engine và backup/restore fixture tương tự production để phát hiện record cũ bị bỏ sót.
+Run integration tests against a real JWKS server and the real cache of your library rather than mocking a key resolver. For encryption rotation, test against database engines and backup/restore fixtures resembling production to catch missed legacy records.
 
-## 15. Checklist vận hành
+## 15. Operations Checklist
 
-- [ ] Có inventory và owner cho signing key, verification key, DEK, KEK, pepper, client secret và sender-constrained key.
-- [ ] Mỗi key có ID/version, purpose, algorithm, created/activated/retired time và dependency rõ ràng.
-- [ ] Private signing key và KEK được bảo vệ trong KMS/HSM hoặc secret management phù hợp.
-- [ ] Có lịch rotation định kỳ và trigger emergency rotation.
-- [ ] JWKS công bố key mới trước khi issuer bắt đầu ký bằng key đó.
-- [ ] `kid` duy nhất; verifier chỉ tải key từ issuer/JWKS URI tin cậy.
-- [ ] Thuật toán được allowlist và key type được kiểm tra rõ ràng.
-- [ ] Public key cũ được giữ đúng overlap cho token cũ; key đã compromise không được overlap theo quy trình bình thường.
-- [ ] KEK rotation, DEK re-encryption và pepper rotation được phân biệt.
-- [ ] Backup/DR vẫn truy cập được key version cần thiết cho tới khi hết retention.
-- [ ] Client secret/certificate được cutover đồng bộ và secret cũ được revoke.
-- [ ] Có metric cho unknown `kid`, signature failure, KMS error và key version còn tồn tại.
-- [ ] Có kiểm thử bình thường, emergency, rollback, cache, backup và restore.
-- [ ] Không ghi key material, client secret hoặc token vào log, trace hay metric.
+- [ ] Maintain inventory and owners for signing keys, verification keys, DEKs, KEKs, peppers, client secrets, and sender-constrained keys.
+- [ ] Every key has a clear ID/version, purpose, algorithm, created/activated/retired times, and dependencies.
+- [ ] Private signing keys and KEKs are protected in KMS/HSM or appropriate secret management.
+- [ ] Periodic rotation schedules and emergency rotation triggers exist.
+- [ ] JWKS publishes new keys before the issuer starts signing with them.
+- [ ] `kid` values are unique; verifiers load keys only from trusted issuer/JWKS URIs.
+- [ ] Algorithms are allowlisted and key types explicitly verified.
+- [ ] Old public keys stay through exact overlap for old tokens; compromised keys do not receive normal overlap.
+- [ ] KEK rotation, DEK re-encryption, and pepper rotation are clearly distinguished.
+- [ ] Backups/DR retain access to needed key versions until retention expires.
+- [ ] Client secrets/certificates are cut over synchronously and old secrets revoked.
+- [ ] Metrics track unknown `kid`, signature failures, KMS errors, and remaining key versions.
+- [ ] Tests cover routine rotation, emergency rotation, rollback, caching, backup, and restore.
+- [ ] No key material, client secrets, or tokens are written to logs, traces, or metrics.
 
-**Ghi nhớ:** Xoay key là một quy trình vòng đời có publish, activate, overlap và retire. Với JWT ký bất đối xứng, công bố public key mới trước khi dùng private key mới và giữ public key cũ đủ thời gian cho token còn hạn. Với khóa mã hóa, xác định rõ cần rewrap DEK hay mã hóa lại dữ liệu. Khi key bị compromise, ngừng tin key đó và xử lý token/dữ liệu phụ thuộc theo quy trình khẩn cấp.
+**Key takeaway:** Key rotation is a lifecycle process comprising publish, activate, overlap, and retire. For asymmetric JWT signing, publish the new public key before signing with the new private key, and retain the old public key long enough for unexpired tokens. For encryption keys, specify whether to rewrap DEKs or re-encrypt data. When a key is compromised, stop trusting it and handle dependent tokens/data under emergency procedures.
 
-## Tài liệu đối chiếu
+## References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc JWS, header và xác minh chữ ký.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa và JWKS.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán ký/mã hóa và loại khóa JOSE.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm soát thuật toán, key confusion và xác minh JWT an toàn.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ token và thực hành OAuth 2.0 an toàn.
-- [NIST SP 800-57 Part 1 Rev. 5](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): quản lý vòng đời và sử dụng khóa mật mã.
-- [NIST SP 800-131A Rev. 2](https://csrc.nist.gov/pubs/sp/800/131/a/r2/final): chuyển đổi thuật toán và độ dài khóa mật mã.
-- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): tạo, lưu trữ, rotation, backup và hủy khóa.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý vòng đời secret và quyền truy cập.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure, headers, and signature verification.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWKS.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): signing/encryption algorithms and JOSE key types.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm controls, key confusion, and secure JWT verification.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): token protection and secure OAuth 2.0 practices.
+- [NIST SP 800-57 Part 1 Rev. 5](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): cryptographic key lifecycle management and usage.
+- [NIST SP 800-131A Rev. 2](https://csrc.nist.gov/pubs/sp/800/131/a/r2/final): cryptographic algorithm transitions and key lengths.
+- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): key generation, storage, rotation, backup, and destruction.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret lifecycle and access control management.

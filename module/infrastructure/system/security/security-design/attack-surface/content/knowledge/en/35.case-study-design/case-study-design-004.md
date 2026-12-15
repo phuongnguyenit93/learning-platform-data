@@ -1,96 +1,96 @@
-# Lập inventory cho Kubernetes
+# Building a Kubernetes Inventory
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Xác định phạm vi và các nguồn dữ liệu cần thiết để kiểm kê một cụm Kubernetes.
-- Lập danh sách tài sản từ control plane, node, namespace, workload, service, ingress, danh tính, mạng, lưu trữ và thành phần mở rộng.
-- Mô tả quan hệ giữa tài sản, luồng dữ liệu, ranh giới tin cậy và đường truy cập.
-- Đánh giá mức độ phơi lộ dựa trên quyền, khả năng truy cập, dữ liệu và tác động nghiệp vụ.
-- Tạo inventory có chủ sở hữu, bằng chứng, thời điểm cập nhật và quy trình duy trì.
+- Define the scope and data sources needed to inventory a Kubernetes cluster.
+- List assets from the control plane, nodes, namespaces, workloads, services, ingress, identities, networking, storage, and extension components.
+- Describe relationships among assets, data flows, trust boundaries, and access paths.
+- Assess exposure levels based on permissions, reachability, data, and business impact.
+- Build an inventory with owners, evidence, update timestamps, and a maintenance process.
 
-## 1. Bối cảnh case study
+## 1. Case Study Context
 
-Một doanh nghiệp vận hành nền tảng bán hàng trên Kubernetes. Cụm có namespace dành cho ứng dụng công khai, xử lý thanh toán, quan sát hệ thống và thành phần nền tảng. Nhóm an ninh được yêu cầu lập inventory để biết những gì đang tồn tại, dịch vụ nào có thể truy cập từ bên ngoài, workload nào có quyền nhạy cảm và các thành phần nào cần được ưu tiên gia cố.
+An enterprise runs an e-commerce platform on Kubernetes. The cluster has namespaces for public applications, payment processing, observability, and platform components. The security team is asked to build an inventory to see what exists, which services are reachable externally, which workloads hold sensitive privileges, and which components need prioritized hardening.
 
-Inventory hiện tại chỉ liệt kê node và deployment. Nhóm chưa có bức tranh đầy đủ về Ingress, Service kiểu NodePort, quyền của ServiceAccount, NetworkPolicy, PersistentVolume, image được triển khai, add-on và liên kết với IAM của cloud. Vì vậy, nhóm chưa thể trả lời chính xác một request bên ngoài đi tới workload nào, workload dùng danh tính nào, đọc dữ liệu ở đâu và có thể gọi dịch vụ nào khác.
+The current inventory lists only nodes and deployments. The team lacks a complete picture of Ingress, NodePort Services, ServiceAccount permissions, NetworkPolicies, PersistentVolumes, deployed images, add-ons, and links to cloud IAM. Consequently, the team cannot accurately answer which workload receives an external request, which identity a workload uses, where it reads data, and which other services it can call.
 
-Mục tiêu của case study là xây dựng một inventory có thể dùng để rà soát attack surface, ưu tiên kiểm soát và theo dõi thay đổi. Inventory phải mô tả cả tài sản lẫn quan hệ giữa chúng. Một danh sách tên Pod đơn thuần không đủ để hiểu đường tấn công.
+The goal of this case study is to build an inventory usable for attack surface review, control prioritization, and change tracking. The inventory must describe both assets and their relationships. A mere list of Pod names is insufficient to understand attack paths.
 
-## 2. Nguyên tắc kiểm kê
+## 2. Inventory Principles
 
-### 2.1. Xác định ranh giới cụm và môi trường
+### 2.1. Defining Cluster and Environment Boundaries
 
-Trước khi thu thập, xác nhận cluster, context, tài khoản cloud, vùng triển khai, môi trường và nhóm sở hữu. Phân biệt production, staging, development và cluster dùng chung. Xác định rõ có bao gồm cluster quản lý, cluster workload, cluster thử nghiệm, node pool, registry, secret manager và hệ thống backup hay không.
+Before collecting data, confirm the cluster, context, cloud account, deployment region, environment, and owning team. Distinguish production, staging, development, and shared clusters. Clearly determine whether management clusters, workload clusters, test clusters, node pools, registries, secret managers, and backup systems are included.
 
-Một tổ chức có thể có nhiều cluster với tên gần giống nhau. Vì vậy, mỗi bản ghi cần có định danh ổn định như cluster ID, cloud account/project, region và context đã xác minh. Không dựa riêng vào tên context cục bộ để kết luận danh tính cụm.
+An organization may have multiple clusters with very similar names. Therefore, each record needs stable identifiers such as cluster ID, cloud account/project, region, and verified context. Do not rely solely on a local context name to conclude cluster identity.
 
-### 2.2. Kiểm kê tài sản và quan hệ
+### 2.2. Inventorying Assets and Relationships
 
-Mỗi tài sản cần được gắn với chủ sở hữu, mục đích, môi trường, mức độ nhạy cảm và trạng thái vòng đời. Đồng thời ghi nhận quan hệ, chẳng hạn:
+Each asset must be tagged with owner, purpose, environment, sensitivity level, and lifecycle state. Simultaneously record relationships, for example:
 
-- Ingress hoặc Gateway nhận request từ load balancer rồi chuyển tới Service.
-- Service chọn Pod bằng selector và đưa request tới workload.
-- Pod chạy container từ image trong registry và sử dụng ServiceAccount.
-- ServiceAccount nhận quyền từ RoleBinding hoặc ClusterRoleBinding.
-- Pod đọc Secret, ConfigMap, volume hoặc dịch vụ cloud qua workload identity.
-- NetworkPolicy, CNI, service mesh và firewall ảnh hưởng tới đường giao tiếp.
+- Ingress or Gateway receives requests from a load balancer and routes to a Service.
+- Service selects Pods via selectors and forwards requests to the workload.
+- Pod runs containers from images in a registry and uses a ServiceAccount.
+- ServiceAccount receives permissions from RoleBindings or ClusterRoleBindings.
+- Pod reads Secrets, ConfigMaps, volumes, or cloud services via workload identity.
+- NetworkPolicy, CNI, service mesh, and firewalls affect communication paths.
 
-Namespace giúp tổ chức tài nguyên và phạm vi một số quyền, nhưng tự nó không tạo ranh giới bảo mật hoàn chỉnh. Cần xem xét đồng thời RBAC, NetworkPolicy, Pod Security, admission policy, quyền node và IAM của cloud.
+Namespaces help organize resources and scope certain permissions, but do not by themselves establish a complete security boundary. You must jointly examine RBAC, NetworkPolicy, Pod Security, admission policies, node permissions, and cloud IAM.
 
-### 2.3. Ghi bằng chứng và thời điểm
+### 2.3. Recording Evidence and Timestamps
 
-Mỗi bản ghi phải chỉ ra nguồn dữ liệu, thời điểm thu thập, người hoặc quy trình thu thập và mức độ tin cậy. Ghi rõ dữ liệu là cấu hình khai báo, trạng thái thực tế từ API hay quan sát từ log. Một manifest có thể khác trạng thái đang chạy; một Pod có thể được tạo lại với image hoặc cấu hình khác.
+Each record must specify the data source, collection timestamp, collector person or process, and confidence level. Clearly mark whether data comes from declarative configuration, live state from the API, or observation from logs. A manifest may differ from the running state; a Pod may be recreated with a different image or configuration.
 
-Không đưa giá trị Secret, token, private key hoặc dữ liệu khách hàng vào inventory. Chỉ ghi metadata cần thiết như tên Secret, namespace, loại, nơi quản lý, workload tham chiếu, ngày xoay vòng gần nhất và chủ sở hữu.
+Do not put Secret values, tokens, private keys, or customer data into the inventory. Only record necessary metadata such as Secret name, namespace, type, management location, referencing workloads, last rotation date, and owner.
 
-## 3. Phạm vi tài sản cần đưa vào inventory
+## 3. Asset Scope to Include in the Inventory
 
-| Nhóm tài sản | Nội dung cần ghi nhận | Câu hỏi bảo mật |
+| Asset Group | Information to Record | Security Questions |
 |---|---|---|
-| Cluster và control plane | Cluster ID, phiên bản Kubernetes, API endpoint, public/private access, provider, region, audit log | Ai có thể truy cập API server? Có xác thực mạnh và log đầy đủ không? |
-| Node và node pool | Node name/ID, pool, OS, phiên bản kubelet, zone, nhãn, taint, địa chỉ và mức phơi lộ | Node có bản vá phù hợp? Cổng quản trị và metadata endpoint có bị mở rộng không? |
-| Namespace | Tên, nhãn, owner, môi trường, phân loại dữ liệu, quota và policy | Namespace có mục đích rõ ràng? Có workload khác mức tin cậy dùng chung không? |
-| Workload | Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod, replica, image, digest, security context | Container chạy quyền gì? Có dùng image mutable, privileged, hostPath hoặc hostNetwork không? |
-| Service và đường vào | Service type, port, selector, external IP, Ingress, Gateway, host/path, TLS và load balancer | Dịch vụ nào có thể truy cập từ Internet hoặc mạng nội bộ? |
-| Danh tính và RBAC | User/group, ServiceAccount, Role, ClusterRole, RoleBinding, ClusterRoleBinding | Danh tính nào có quyền rộng, quyền cluster-wide hoặc quyền impersonation? |
-| Mạng | CNI, NetworkPolicy, service mesh, ingress/egress, DNS, firewall và security group | Workload nào có thể giao tiếp với nhau hoặc ra Internet? |
-| Secret và cấu hình | Tên Secret/ConfigMap, namespace, loại, nơi lưu, workload tham chiếu, quy trình xoay vòng | Secret có được quản lý tập trung, mã hóa và cấp đúng phạm vi không? |
-| Lưu trữ | PVC, PV, StorageClass, CSI, access mode, encryption, snapshot, backup và retention | Dữ liệu được lưu ở đâu? Ai có thể mount hoặc khôi phục? |
-| Supply chain | Registry, image, tag/digest, signer, provenance, SBOM, imagePullSecret | Image có nguồn tin cậy và được kiểm tra trước khi triển khai không? |
-| Add-on và mở rộng | CNI, CSI, ingress controller, metrics, dashboard, operator, CRD, admission webhook | Thành phần nào có quyền cao hoặc mở thêm API và cổng mạng? |
-| Tích hợp cloud | Workload identity, IAM role, cloud load balancer, KMS, metadata service và cloud storage | Pod có thể nhận quyền cloud nào? Quyền có giới hạn theo workload không? |
-| Vận hành và giám sát | Audit policy, log, metrics, alert, backup, restore, change record | Có thể phát hiện thay đổi và truy vết một request tới workload không? |
+| Cluster and control plane | Cluster ID, Kubernetes version, API endpoint, public/private access, provider, region, audit logs | Who can access the API server? Are strong authentication and full logging enabled? |
+| Nodes and node pools | Node name/ID, pool, OS, kubelet version, zone, labels, taints, addresses, and exposure | Are nodes properly patched? Are management ports and metadata endpoints overly exposed? |
+| Namespaces | Name, labels, owner, environment, data classification, quotas, and policies | Does the namespace have a clear purpose? Do workloads of differing trust levels share it? |
+| Workloads | Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod, replicas, image, digest, security context | What privileges do containers run with? Are mutable images, privileged mode, hostPath, or hostNetwork used? |
+| Services and entry paths | Service type, ports, selectors, external IPs, Ingress, Gateway, host/path, TLS, and load balancers | Which services are reachable from the Internet or internal networks? |
+| Identities and RBAC | Users/groups, ServiceAccounts, Roles, ClusterRoles, RoleBindings, ClusterRoleBindings | Which identities hold broad privileges, cluster-wide rights, or impersonation rights? |
+| Networking | CNI, NetworkPolicy, service mesh, ingress/egress, DNS, firewalls, and security groups | Which workloads can talk to one another or reach the Internet? |
+| Secrets and configuration | Secret/ConfigMap name, namespace, type, storage location, referencing workloads, rotation process | Are Secrets centrally managed, encrypted, and scoped properly? |
+| Storage | PVC, PV, StorageClass, CSI, access mode, encryption, snapshots, backups, and retention | Where is data stored? Who can mount or restore it? |
+| Supply chain | Registry, image, tag/digest, signer, provenance, SBOM, imagePullSecret | Are images from trusted sources and verified before deployment? |
+| Add-ons and extensions | CNI, CSI, ingress controller, metrics, dashboard, operators, CRDs, admission webhooks | Which components have high privileges or expose extra APIs and network ports? |
+| Cloud integrations | Workload identity, IAM roles, cloud load balancers, KMS, metadata service, and cloud storage | What cloud permissions can Pods receive? Are permissions scoped per workload? |
+| Operations and monitoring | Audit policy, logs, metrics, alerts, backups, restores, change records | Can changes be detected and a request traced to a workload? |
 
-## 4. Mô hình quan hệ trong cụm
+## 4. In-Cluster Relationship Model
 
-Sơ đồ dưới đây mô tả một đường request đi từ bên ngoài vào workload, sau đó truy cập danh tính và dữ liệu. Sơ đồ inventory thực tế cần được mở rộng theo kiến trúc, namespace và tích hợp cloud của tổ chức.
+The diagram below illustrates a request path entering from outside into a workload, then accessing identities and data. An actual inventory diagram must be expanded for the organization's architecture, namespaces, and cloud integrations.
 
 ```mermaid
 flowchart TD
-    U[Client hoặc hệ thống bên ngoài] --> LB[Load balancer]
-    LB --> I[Ingress hoặc Gateway]
+    U[External client or system] --> LB[Load balancer]
+    LB --> I[Ingress or Gateway]
     I --> S[Service]
     S --> P[Pod / Workload]
     P --> SA[ServiceAccount]
     SA --> RB[RoleBinding / ClusterRoleBinding]
-    P --> SEC[Secret hoặc ConfigMap]
+    P --> SEC[Secret or ConfigMap]
     P --> PVC[PVC / PV]
     P --> NET[NetworkPolicy / CNI]
     SA --> IAM[Cloud IAM / Workload identity]
-    IAM --> CLOUD[Dịch vụ cloud]
+    IAM --> CLOUD[Cloud services]
 ```
 
-Khi dựng sơ đồ, hãy ghi ranh giới giữa Internet và load balancer, giữa namespace, giữa cluster và cloud account, giữa workload và secret manager, cũng như giữa node và control plane. Các ranh giới này giúp nhận diện nơi cần xác thực, kiểm soát quyền, lọc mạng và ghi log.
+When building the diagram, mark boundaries between the Internet and load balancers, between namespaces, between the cluster and cloud accounts, between workloads and secret managers, and between nodes and the control plane. These boundaries help identify where authentication, authorization, network filtering, and logging are needed.
 
-## 5. Quy trình lập inventory
+## 5. Inventory Workflow
 
-### Bước 1 — Chốt phạm vi và quyền đọc
+### Step 1 — Lock Down Scope and Read Permissions
 
-Lập danh sách cluster và tài khoản cloud được phép kiểm kê. Xác nhận người chịu trách nhiệm, thời gian chụp inventory, mức độ chi tiết và chính sách lưu trữ. Ưu tiên quyền đọc cần thiết; không cấp `cluster-admin` chỉ để thuận tiện thu thập.
+List the clusters and cloud accounts authorized for inventorying. Confirm the responsible person, snapshot timing, level of detail, and retention policy. Prefer minimal required read permissions; do not grant `cluster-admin` solely for collection convenience.
 
-Xác minh context trước khi chạy lệnh:
+Verify context before running commands:
 
 ```bash
 kubectl config current-context
@@ -98,11 +98,11 @@ kubectl cluster-info
 kubectl version
 ```
 
-Nếu context, cluster ID hoặc tài khoản cloud không khớp phạm vi, dừng việc thu thập và xác minh lại với chủ sở hữu.
+If the context, cluster ID, or cloud account does not match scope, stop collection and verify with the owner.
 
-### Bước 2 — Ghi nhận cluster, node và namespace
+### Step 2 — Document Cluster, Nodes, and Namespaces
 
-Thu thập thông tin control plane, phiên bản, endpoint và cấu hình truy cập từ Kubernetes API cùng nền tảng cloud. Ghi node, node pool, phiên bản kubelet, hệ điều hành, zone, nhãn, taint và mức phơi lộ mạng.
+Collect control plane details, version, endpoints, and access configuration from the Kubernetes API and cloud platform. Record nodes, node pools, kubelet versions, operating systems, zones, labels, taints, and network exposure.
 
 ```bash
 kubectl get nodes -o wide
@@ -110,11 +110,11 @@ kubectl get namespaces --show-labels
 kubectl get resourcequota,limitrange -A
 ```
 
-Với mỗi namespace, xác định owner, môi trường, mục đích, phân loại dữ liệu, quota, Pod Security và policy áp dụng. Namespace không có owner hoặc có nhãn môi trường không rõ ràng cần được đưa vào danh sách cần xác minh.
+For each namespace, identify owner, environment, purpose, data classification, quotas, Pod Security, and applied policies. Namespaces lacking an owner or having unclear environment labels must go into a verification list.
 
-### Bước 3 — Thu thập workload và image
+### Step 3 — Collect Workloads and Images
 
-Lập danh sách Deployment, StatefulSet, DaemonSet, Job, CronJob và Pod. Ghi image repository, tag, digest nếu có, số replica, node placement, ServiceAccount, security context, volume mount và trạng thái.
+List Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, and Pods. Record image repositories, tags, digests if available, replica counts, node placement, ServiceAccounts, security contexts, volume mounts, and statuses.
 
 ```bash
 kubectl get deployments,statefulsets,daemonsets,jobs,cronjobs -A
@@ -122,20 +122,20 @@ kubectl get pods -A -o wide
 kubectl get pods -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,SERVICEACCOUNT:.spec.serviceAccountName,HOSTNET:.spec.hostNetwork,HOSTPID:.spec.hostPID'
 ```
 
-Rà soát sâu cấu hình container để xác định:
+Deeply inspect container configurations to identify:
 
-- `privileged`, `allowPrivilegeEscalation`, Linux capabilities và `runAsUser`.
-- `runAsNonRoot`, seccomp profile và `readOnlyRootFilesystem`.
-- `hostNetwork`, `hostPID`, `hostIPC`, `hostPath` và thiết bị host được mount.
-- Image dùng tag mutable như `latest`, image không rõ registry hoặc thiếu digest.
-- Container chạy với quyền root, có shell/debug không cần thiết hoặc dùng ServiceAccount mặc định.
-- Secret, ConfigMap, volume và endpoint cloud mà workload tham chiếu.
+- `privileged`, `allowPrivilegeEscalation`, Linux capabilities, and `runAsUser`.
+- `runAsNonRoot`, seccomp profiles, and `readOnlyRootFilesystem`.
+- `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, and mounted host devices.
+- Images using mutable tags like `latest`, images from unknown registries, or missing digests.
+- Containers running as root, containing unnecessary shell/debug tools, or using the default ServiceAccount.
+- Secrets, ConfigMaps, volumes, and cloud endpoints referenced by workloads.
 
-Không kết luận workload an toàn chỉ từ trạng thái `Running`. Trạng thái đó phản ánh vòng đời Pod, không chứng minh image, quyền hoặc luồng dữ liệu phù hợp.
+Do not conclude a workload is secure just from a `Running` status. That status reflects Pod lifecycle, not proof that the image, permissions, or data flows are appropriate.
 
-### Bước 4 — Kiểm kê Service, Ingress và đường truy cập
+### Step 4 — Inventory Services, Ingress, and Access Paths
 
-Ghi tất cả Service, bao gồm `ClusterIP`, `NodePort`, `LoadBalancer` và `ExternalName`; ghi port, targetPort, selector và external IP. Thu thập Ingress hoặc Gateway API, hostname, path, TLS secret, ingress class, controller và backend Service.
+Record all Services, including `ClusterIP`, `NodePort`, `LoadBalancer`, and `ExternalName`; capture ports, targetPorts, selectors, and external IPs. Collect Ingress or Gateway API resources, hostnames, paths, TLS secrets, ingress classes, controllers, and backend Services.
 
 ```bash
 kubectl get services -A -o wide
@@ -143,11 +143,11 @@ kubectl get ingress -A
 kubectl get endpointslices -A
 ```
 
-Nếu cụm dùng Gateway API, có thể kiểm tra `Gateway`, `HTTPRoute` và các loại route tương ứng khi CRD đã được cài đặt. Ghi nhận đường từ địa chỉ public hoặc mạng nội bộ tới load balancer, Ingress/Gateway, Service và Pod. Kiểm tra NodePort hoặc backend có thể bị truy cập trực tiếp qua node hay không; loại Service tự nó chưa đủ để kết luận dịch vụ có thể truy cập từ Internet, vì còn phụ thuộc firewall, route và load balancer.
+If the cluster uses Gateway API, inspect `Gateway`, `HTTPRoute`, and corresponding route types when CRDs are installed. Trace paths from public addresses or internal networks to load balancers, Ingress/Gateway, Services, and Pods. Check whether NodePorts or backends are directly reachable via nodes; Service type alone is insufficient to conclude a service is Internet-reachable, as it also depends on firewalls, routes, and load balancers.
 
-### Bước 5 — Kiểm kê danh tính và quyền
+### Step 5 — Inventory Identities and Permissions
 
-Liệt kê ServiceAccount theo namespace, Role/RoleBinding và ClusterRole/ClusterRoleBinding. Ghi subject, role được gán, phạm vi namespace hay cluster, quyền đọc Secret, tạo Pod, exec vào Pod, thay đổi workload, impersonate và quản lý RBAC.
+List ServiceAccounts per namespace, Roles/RoleBindings, and ClusterRoles/ClusterRoleBindings. Record subjects, assigned roles, namespace or cluster scope, permissions to read Secrets, create Pods, exec into Pods, modify workloads, impersonate, and manage RBAC.
 
 ```bash
 kubectl get serviceaccounts -A
@@ -155,26 +155,26 @@ kubectl get roles,rolebindings -A
 kubectl get clusterroles,clusterrolebindings
 ```
 
-Đánh dấu các binding có quyền `cluster-admin`, quyền rộng trên mọi namespace, quyền đọc Secret hàng loạt hoặc quyền tạo workload có thể gắn ServiceAccount khác. Xác minh chủ sở hữu và mục đích của từng quyền. Kiểm tra cả danh tính con người, nhóm từ hệ thống identity provider và danh tính workload.
+Flag bindings granting `cluster-admin`, broad permissions across all namespaces, bulk Secret read rights, or workload creation rights capable of attaching other ServiceAccounts. Verify the owner and purpose of each permission. Inspect human identities, groups from the identity provider, and workload identities alike.
 
-Với cloud workload identity, ghi ServiceAccount được liên kết với IAM role hoặc principal nào, trust policy giới hạn theo cluster/namespace/ServiceAccount ra sao và quyền cloud mà principal nhận được. Quyền Kubernetes và quyền cloud là hai lớp cần đối chiếu cùng nhau.
+For cloud workload identities, record which IAM role or principal each ServiceAccount binds to, how trust policies restrict by cluster/namespace/ServiceAccount, and what cloud permissions the principal receives. Kubernetes permissions and cloud permissions are two layers that must be cross-checked together.
 
-### Bước 6 — Kiểm kê mạng và ranh giới giao tiếp
+### Step 6 — Inventory Networking and Communication Boundaries
 
-Ghi CNI, NetworkPolicy, service mesh, ingress/egress gateway, DNS, firewall và security group của node/load balancer. Xác định namespace hoặc Pod nào được phép nhận kết nối từ nguồn nào và gọi đích nào.
+Record the CNI, NetworkPolicies, service mesh, ingress/egress gateways, DNS, firewalls, and node/load balancer security groups. Determine which namespaces or Pods can accept connections from which sources and call which destinations.
 
 ```bash
 kubectl get networkpolicies -A
 kubectl get services -A -o wide
 ```
 
-Kiểm tra CNI có thực thi NetworkPolicy hay không. Nếu không có policy hoặc plugin không hỗ trợ enforcement, giả định mặc định cho phép Pod-to-Pod có thể vẫn còn hiệu lực. Không suy ra đã có cô lập mạng chỉ vì YAML NetworkPolicy tồn tại; cần xác nhận selector, ingress/egress rule và hành vi thực tế.
+Verify whether the CNI actually enforces NetworkPolicies. If no policies exist or the plugin does not support enforcement, default allow-all Pod-to-Pod behavior may still be in effect. Do not infer network isolation merely because NetworkPolicy YAML exists; verify selectors, ingress/egress rules, and actual behavior.
 
-Ghi các đường giao tiếp quan trọng: Internet tới ứng dụng, ứng dụng tới API nội bộ, service tới database, workload tới metadata/cloud API, node tới control plane và cluster tới registry/secret manager. Đánh dấu luồng nào cần thiết, luồng nào chưa có owner và luồng nào đi qua lớp kiểm soát.
+Document critical communication paths: Internet to application, application to internal APIs, service to database, workload to metadata/cloud APIs, node to control plane, and cluster to registry/secret manager. Mark which flows are required, which lack an owner, and which pass through enforcement layers.
 
-### Bước 7 — Kiểm kê Secret, cấu hình và lưu trữ
+### Step 7 — Inventory Secrets, Configuration, and Storage
 
-Ghi tên, namespace, loại và workload tham chiếu tới Secret/ConfigMap. Xác định Secret đến từ Kubernetes Secret, external secret operator, cloud secret manager hay quy trình inject khác. Ghi nơi mã hóa at rest, quyền đọc, cơ chế xoay vòng, audit log và chủ sở hữu.
+Record names, namespaces, types, and workloads referencing Secrets/ConfigMaps. Identify whether Secrets originate from native Kubernetes Secrets, external secrets operators, cloud secret managers, or other injection mechanisms. Document encryption at rest, read permissions, rotation mechanisms, audit logs, and owners.
 
 ```bash
 kubectl get secrets -A
@@ -184,149 +184,149 @@ kubectl get persistentvolumes
 kubectl get storageclasses
 ```
 
-Các lệnh liệt kê ở trên không cần đọc nội dung Secret. Không xuất `data` hoặc `stringData` của Secret vào báo cáo; giá trị base64 không phải là biện pháp bảo vệ. Với ConfigMap, kiểm tra nội dung chỉ trong môi trường và phạm vi được phép vì đôi khi nhóm vận hành đặt nhầm thông tin nhạy cảm vào đó.
+The listing commands above do not need to read Secret contents. Do not export `data` or `stringData` of Secrets into reports; base64 encoding is not a protection mechanism. For ConfigMaps, inspect contents only in authorized environments and scopes, as operations teams sometimes mistakenly store sensitive information in them.
 
-Với PVC/PV, ghi workload sử dụng, StorageClass, access mode, reclaim policy, vị trí dữ liệu, encryption, snapshot, backup và thời hạn lưu giữ. Xác định volume có được mount vào nhiều Pod hoặc namespace hay không và ai có thể tạo Pod để đọc volume đó.
+For PVCs/PVs, record consuming workloads, StorageClass, access modes, reclaim policies, data location, encryption, snapshots, backups, and retention periods. Identify whether volumes are mounted across multiple Pods or namespaces and who can create Pods to read those volumes.
 
-### Bước 8 — Kiểm kê supply chain, add-on và tích hợp cloud
+### Step 8 — Inventory Supply Chain, Add-ons, and Cloud Integrations
 
-Ghi registry, repository, image digest, nguồn build, chữ ký, provenance, SBOM và image pull secret. Đánh dấu image đến từ registry công khai hay riêng, có pin theo digest hay không và quy trình kiểm tra trước khi deploy.
+Record registries, repositories, image digests, build sources, signatures, provenance, SBOMs, and image pull secrets. Flag whether images come from public or private registries, whether they are pinned by digest, and pre-deployment verification processes.
 
-Liệt kê CNI, CSI, ingress controller, DNS, metrics, dashboard, policy engine, service mesh, operator, CRD và admission webhook. Với mỗi add-on, ghi version, namespace, ServiceAccount, quyền RBAC, cổng mở, nguồn image, owner và lịch cập nhật. Add-on có thể có quyền cluster-wide nên cần được xem như tài sản quan trọng.
+List CNI, CSI, ingress controllers, DNS, metrics, dashboards, policy engines, service meshes, operators, CRDs, and admission webhooks. For each add-on, record version, namespace, ServiceAccount, RBAC permissions, open ports, image source, owner, and update schedule. Add-ons can hold cluster-wide privileges and must be treated as critical assets.
 
-Đối chiếu với cloud để ghi load balancer, public IP, IAM role, KMS key, object storage, metadata service, security group và tài nguyên được tạo tự động. Inventory cần chỉ ra tài nguyên cloud do controller nào quản lý để tránh bỏ sót hoặc thay đổi thủ công gây drift.
+Cross-check with the cloud to record load balancers, public IPs, IAM roles, KMS keys, object storage, metadata services, security groups, and controller-provisioned resources. The inventory should indicate which controller manages each cloud resource to prevent omissions or manual drift.
 
-### Bước 9 — Chuẩn hóa, liên kết và kiểm tra độ đầy đủ
+### Step 9 — Normalize, Link, and Check Completeness
 
-Chuẩn hóa định danh cluster, namespace, resource kind, name, UID, owner và thời điểm. Liên kết tài sản theo quan hệ thay vì chỉ ghép theo tên. Đối chiếu số lượng từ API với dashboard nền tảng, registry, CMDB, cloud inventory và log triển khai.
+Standardize cluster IDs, namespaces, resource kinds, names, UIDs, owners, and timestamps. Link assets by relationship rather than name matching alone. Compare counts from the API against platform dashboards, registries, CMDB, cloud inventory, and deployment logs.
 
-Tìm các khoảng trống như workload không có owner, Service không có endpoint, Ingress trỏ tới Service không tồn tại, Pod dùng ServiceAccount không rõ mục đích, Secret không có consumer, PVC không có owner hoặc image không xác định nguồn. Khoảng trống phải được ghi nhận và giao người xác minh.
+Find gaps such as workloads without owners, Services without endpoints, Ingress pointing to nonexistent Services, Pods using unclear ServiceAccounts, Secrets without consumers, PVCs without owners, or images of unknown origin. Gaps must be logged and assigned for verification.
 
-### Bước 10 — Phân loại và ưu tiên
+### Step 10 — Classify and Prioritize
 
-Ưu tiên dựa trên khả năng truy cập, quyền, dữ liệu, mức độ phơi lộ và đường tấn công. Một workload public có quyền đọc Secret hoặc gọi cloud API thường cần ưu tiên cao hơn một workload nội bộ không có dữ liệu nhạy cảm và có ranh giới mạng rõ ràng.
+Prioritize based on reachability, permissions, data, exposure level, and attack paths. A public workload with permission to read Secrets or call cloud APIs typically takes higher priority than an internal workload holding no sensitive data behind clear network boundaries.
 
-| Mức ưu tiên | Ví dụ phát hiện | Hướng xử lý |
+| Priority Level | Example Finding | Handling Approach |
 |---|---|---|
-| Nghiêm trọng | API công khai dẫn tới workload có quyền cluster-admin hoặc có bằng chứng truy cập dữ liệu ngoài phạm vi | Giới hạn đường truy cập, bảo toàn bằng chứng, đánh giá sự cố và thu hẹp quyền ngay |
-| Cao | Service/NodePort mở rộng ngoài dự kiến; workload privileged hoặc hostPath không có lý do; binding quyền rộng | Xác minh owner, cô lập đường truy cập và lập kế hoạch khắc phục có kiểm soát |
-| Trung bình | Image tag mutable, thiếu owner, NetworkPolicy chưa rõ hoặc Secret không có lịch xoay vòng | Bổ sung kiểm soát, chuẩn hóa metadata và đặt thời hạn xử lý |
-| Thấp | Nhãn, mô tả hoặc metadata vận hành chưa đầy đủ nhưng chưa thấy đường truy cập nhạy cảm | Cập nhật inventory và theo dõi trong chu kỳ rà soát tiếp theo |
+| Critical | Public API leading to a workload with cluster-admin rights or evidence of out-of-scope data access | Restrict access paths, preserve evidence, assess incident, and narrow permissions immediately |
+| High | Unintended NodePort/Service exposure; unjustified privileged or hostPath workloads; overly broad bindings | Verify owner, isolate access path, and plan controlled remediation |
+| Medium | Mutable image tags, missing owners, unclear NetworkPolicies, or Secrets without rotation schedules | Add controls, standardize metadata, and set remediation deadlines |
+| Low | Incomplete operational labels, descriptions, or metadata without observed sensitive access paths | Update inventory and track in the next review cycle |
 
-Không hạ mức độ chỉ vì chưa có log nếu cụm thiếu audit hoặc telemetry. Ghi rõ độ không chắc chắn và yêu cầu bổ sung dữ liệu.
+Do not downgrade severity merely because logs are absent if the cluster lacks auditing or telemetry. Clearly document uncertainty and request additional data.
 
-## 6. Cấu trúc bản ghi inventory đề xuất
+## 6. Recommended Inventory Record Structure
 
-Một dòng inventory nên đại diện cho một tài sản hoặc một quan hệ có thể theo dõi độc lập. Các trường khuyến nghị:
+An inventory row should represent an independently trackable asset or relationship. Recommended fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `asset_id` | Định danh ổn định trong inventory |
-| `cluster_id` | Cluster và cloud account/project chứa tài sản |
-| `kind`, `namespace`, `name`, `uid` | Loại tài nguyên và định danh từ Kubernetes |
-| `owner`, `business_purpose` | Nhóm kỹ thuật và mục đích nghiệp vụ |
-| `environment`, `data_classification` | Môi trường và mức nhạy cảm dữ liệu |
-| `exposure` | Public, internal, cluster-only, node-local hoặc chưa xác định |
-| `identity`, `permissions` | ServiceAccount, RBAC và cloud principal liên quan |
-| `network_paths` | Ingress, Service, egress và phụ thuộc giao tiếp |
-| `image_digest`, `provenance` | Nguồn và định danh bất biến của image |
-| `data_store`, `secret_refs` | PVC/PV, Secret reference và nơi lưu trữ |
-| `evidence_source`, `observed_at` | Nguồn và thời điểm thu thập |
-| `risk`, `confidence`, `status` | Mức ưu tiên, độ tin cậy và trạng thái xử lý |
-| `review_due`, `change_ref` | Ngày rà soát tiếp theo và liên kết thay đổi |
+| `asset_id` | Stable identifier within the inventory |
+| `cluster_id` | Cluster and cloud account/project hosting the asset |
+| `kind`, `namespace`, `name`, `uid` | Resource kind and identifiers from Kubernetes |
+| `owner`, `business_purpose` | Technical team and business purpose |
+| `environment`, `data_classification` | Environment and data sensitivity level |
+| `exposure` | Public, internal, cluster-only, node-local, or undetermined |
+| `identity`, `permissions` | Related ServiceAccount, RBAC, and cloud principal |
+| `network_paths` | Ingress, Service, egress, and communication dependencies |
+| `image_digest`, `provenance` | Image source and immutable identifier |
+| `data_store`, `secret_refs` | PVC/PV, Secret references, and storage locations |
+| `evidence_source`, `observed_at` | Collection source and timestamp |
+| `risk`, `confidence`, `status` | Priority level, confidence, and remediation status |
+| `review_due`, `change_ref` | Next review date and change reference |
 
-Không bắt buộc mọi loại tài sản có mọi trường. Hãy dùng schema có trường phù hợp theo loại tài nguyên, nhưng giữ các trường định danh, owner, môi trường, nguồn bằng chứng và thời điểm để có thể đối soát.
+Not every asset type requires every field. Use a schema with fields suited to the resource type, while retaining identification, owner, environment, evidence source, and timestamp fields for reconciliation.
 
-## 7. Kết quả case study minh họa
+## 7. Illustrative Case Study Results
 
-Giả sử nhóm thu thập inventory cho cụm `commerce-prod` và phát hiện các tài sản sau. Tên tài nguyên và dữ liệu dưới đây chỉ là ví dụ minh họa.
+Suppose the team collects an inventory for cluster `commerce-prod` and finds the following assets. Resource names and data below are illustrative examples only.
 
-| Tài sản | Quan hệ và bằng chứng | Nhận định ban đầu | Ưu tiên |
+| Asset | Relationships and Evidence | Initial Assessment | Priority |
 |---|---|---|---|
-| Ingress `storefront` | Host `shop.example.test` chuyển tới Service `web` trong namespace `storefront` | Đường vào công khai có owner và backend xác định; cần xác minh TLS và rule | Trung bình |
-| Service `metrics-debug` | Loại NodePort trong namespace `observability`; security group node cho phép nguồn rộng hơn dự kiến | Có khả năng truy cập từ ngoài lớp mạng dự kiến; cần xác minh đường đi thực tế và giới hạn nguồn | Cao |
-| ServiceAccount `automation` | ClusterRoleBinding cấp quyền quản trị rộng; được dùng bởi một Job định kỳ | Quyền vượt quá nhu cầu rõ ràng của tác vụ; cần owner xác minh và giảm quyền | Cao |
-| Deployment `catalog` | Image dùng tag `latest`, chưa có digest trong hồ sơ | Khó xác minh chính xác image đang chạy và nguồn phát hành | Trung bình |
-| Namespace `payments` | Không có owner trong CMDB; có PVC và Secret reference | Không xác định được người chịu trách nhiệm cho dữ liệu nhạy cảm | Cao |
-| NetworkPolicy `storefront` | Có policy ingress nhưng chưa có egress policy; cần xác nhận CNI enforcement | Đường egress chưa được mô tả đầy đủ | Trung bình |
+| Ingress `storefront` | Host `shop.example.test` routes to Service `web` in namespace `storefront` | Public entry path with confirmed owner and backend; need to verify TLS and rules | Medium |
+| Service `metrics-debug` | NodePort type in namespace `observability`; node security group allows broader sources than designed | Potentially reachable outside intended network tier; need to verify actual path and restrict sources | High |
+| ServiceAccount `automation` | ClusterRoleBinding grants broad administrative rights; used by a scheduled Job | Privileges exceed obvious task needs; requires owner verification and privilege reduction | High |
+| Deployment `catalog` | Image uses `latest` tag, missing digest in records | Difficult to verify exact running image and release origin | Medium |
+| Namespace `payments` | Missing owner in CMDB; contains PVCs and Secret references | Unclear who is accountable for sensitive data | High |
+| NetworkPolicy `storefront` | Has ingress policy but lacks egress policy; need to confirm CNI enforcement | Egress paths are not yet fully documented | Medium |
 
-Nhóm không kết luận NodePort chắc chắn public chỉ từ `type: NodePort`. Nhóm đối chiếu node subnet, route, firewall, security group và log truy cập. Tương tự, quyền ClusterRoleBinding chỉ được thay đổi sau khi xác định Job thực sự cần những API nào và có phương án rollback.
+The team does not conclude a NodePort is definitely public solely from `type: NodePort`. The team cross-checks node subnets, routes, firewalls, security groups, and access logs. Similarly, ClusterRoleBinding permissions are modified only after confirming which APIs the Job actually needs and preparing a rollback plan.
 
-### 7.1. Kế hoạch xử lý theo thứ tự
+### 7.1. Ordered Remediation Plan
 
-1. Xác minh và giới hạn đường truy cập tới `metrics-debug`; kiểm tra log để biết có request ngoài dự kiến hay không.
-2. Phân tích quyền cần thiết của Job `automation`, tạo Role/RoleBinding hẹp hơn nếu tác vụ chỉ cần một namespace, sau đó kiểm tra chức năng.
-3. Tìm owner của namespace `payments`, xác nhận dữ liệu trong PVC và Secret reference, rồi bổ sung trách nhiệm backup, xoay vòng và khôi phục.
-4. Pin image `catalog` theo digest đã xác minh, bổ sung thông tin registry/provenance và kiểm tra quy trình release.
-5. Xác nhận CNI thực thi NetworkPolicy, xác định luồng egress cần thiết và bổ sung policy theo thiết kế được duyệt.
-6. Cập nhật inventory, lưu bằng chứng trước/sau, ghi ticket thay đổi và đặt ngày retest.
+1. Verify and restrict access paths to `metrics-debug`; check logs for unexpected requests.
+2. Analyze required permissions for the `automation` Job, create a narrower Role/RoleBinding if the task only needs a single namespace, then test functionality.
+3. Identify the owner of namespace `payments`, confirm data in PVCs and Secret references, and add backup, rotation, and recovery responsibilities.
+4. Pin the `catalog` image by verified digest, add registry/provenance metadata, and inspect the release pipeline.
+5. Confirm CNI NetworkPolicy enforcement, identify required egress flows, and add policies per approved design.
+6. Update the inventory, save before/after evidence, log change tickets, and schedule retesting.
 
-### 7.2. Tiêu chí hoàn thành case study
+### 7.2. Case Study Completion Criteria
 
-Case study chỉ được coi là hoàn tất khi:
+The case study is considered complete only when:
 
-- Các cluster và namespace trong phạm vi đã được kiểm kê hoặc có ngoại lệ được ghi rõ.
-- Tài sản quan trọng có owner, mục đích, môi trường và phân loại dữ liệu.
-- Đường vào, quyền danh tính, luồng mạng, dữ liệu lưu trữ và tích hợp cloud được liên kết.
-- Phát hiện có bằng chứng, mức ưu tiên, owner xử lý và thời hạn.
-- Các thay đổi đã được retest; rủi ro còn lại được ghi nhận và chấp nhận bởi người có thẩm quyền.
-- Có lịch cập nhật inventory khi triển khai, thay đổi cấu hình, tạo namespace hoặc ngừng dịch vụ.
+- Clusters and namespaces in scope are inventoried or have explicitly documented exceptions.
+- Critical assets have owners, purposes, environments, and data classifications.
+- Entry paths, identity permissions, network flows, stored data, and cloud integrations are linked.
+- Findings have evidence, priority levels, remediation owners, and deadlines.
+- Changes are retested; residual risks are documented and accepted by authorized approvers.
+- A schedule exists to update the inventory on deployments, configuration changes, namespace creation, or service retirement.
 
-## 8. Duy trì inventory theo thời gian
+## 8. Maintaining the Inventory Over Time
 
-Inventory là dữ liệu sống. Cần cập nhật khi có cluster mới, node pool thay đổi, namespace được tạo, workload đổi image, Service/Ingress thay đổi, quyền RBAC được cấp, Secret được chuyển nơi lưu, PVC được tạo hoặc add-on được nâng cấp.
+The inventory is living data. It must be updated when new clusters are created, node pools change, namespaces are added, workloads change images, Services/Ingresses change, RBAC permissions are granted, Secrets move storage locations, PVCs are created, or add-ons are upgraded.
 
-Nên kết hợp:
+Combine:
 
-- **Thu thập tự động:** đọc Kubernetes API, cloud inventory, registry, DNS và CMDB theo lịch.
-- **Sự kiện thay đổi:** ghi nhận deployment, admission, audit event và thay đổi IaC để cập nhật sớm.
-- **Đối soát định kỳ:** so sánh trạng thái thực tế với IaC, baseline và danh sách owner.
-- **Xác nhận của chủ sở hữu:** yêu cầu owner xác nhận mục đích, dữ liệu, quyền và thời hạn cho tài sản quan trọng.
-- **Theo dõi ngoại lệ:** mọi tài sản chưa rõ owner hoặc chưa đủ bằng chứng phải có người phụ trách và ngày hết hạn ngoại lệ.
+- **Automated collection:** scheduled reads from Kubernetes API, cloud inventory, registries, DNS, and CMDB.
+- **Change events:** ingesting deployments, admissions, audit events, and IaC changes for timely updates.
+- **Periodic reconciliation:** comparing live state against IaC, baselines, and owner lists.
+- **Owner attestation:** requiring owners to confirm purpose, data, permissions, and deadlines for critical assets.
+- **Exception tracking:** every asset lacking an owner or sufficient evidence must have an assignee and exception expiration date.
 
-Giữ lại lịch sử thay đổi để biết một tài sản xuất hiện, đổi quyền hoặc biến mất khi nào. Không ghi đè snapshot cũ nếu tổ chức cần khả năng điều tra sự cố và so sánh drift.
+Retain change history to know when an asset appeared, changed permissions, or disappeared. Do not overwrite old snapshots if the organization needs incident investigation and drift comparison capabilities.
 
-## 9. Những sai lầm cần tránh
+## 9. Mistakes to Avoid
 
-**Chỉ liệt kê Pod và Node.** Cách này bỏ qua Service, Ingress, RBAC, NetworkPolicy, Secret reference, storage, add-on và cloud identity. Inventory phải mô tả các quan hệ tạo nên đường tấn công.
+**Listing only Pods and Nodes.** This misses Services, Ingress, RBAC, NetworkPolicies, Secret references, storage, add-ons, and cloud identities. The inventory must model the relationships forming attack paths.
 
-**Coi namespace là ranh giới bảo mật hoàn chỉnh.** Namespace chỉ là một phần của mô hình phân tách. Cần kiểm tra RBAC, network enforcement, admission, quyền node và cloud IAM.
+**Treating namespaces as complete security boundaries.** Namespaces are only one part of the isolation model. You must inspect RBAC, network enforcement, admission, node privileges, and cloud IAM.
 
-**Đọc toàn bộ dữ liệu Secret để lập inventory.** Giá trị Secret không cần thiết cho inventory và có thể tạo thêm bản sao rủi ro. Chỉ ghi metadata và tham chiếu.
+**Reading full Secret values to build the inventory.** Secret values are unnecessary for an inventory and create risky copies. Record only metadata and references.
 
-**Coi `NodePort` hoặc `LoadBalancer` luôn public.** Khả năng truy cập thực tế còn phụ thuộc route, firewall, security group và cấu hình load balancer. Hãy xác minh đường đi.
+**Assuming `NodePort` or `LoadBalancer` is always public.** Actual reachability still depends on routes, firewalls, security groups, and load balancer configuration. Verify the path.
 
-**Chỉ tin manifest hoặc trạng thái API tại một thời điểm.** Cấu hình khai báo, trạng thái đang chạy và hành vi quan sát có thể khác nhau. Ghi nguồn và thời điểm cho từng bằng chứng.
+**Trusting only manifests or point-in-time API snapshots.** Declarative config, running state, and observed behavior can differ. Record sources and timestamps for each piece of evidence.
 
-**Bỏ qua quyền của add-on và controller.** CNI, CSI, ingress controller, operator và admission webhook có thể có quyền rộng hoặc điều khiển nhiều tài nguyên.
+**Ignoring add-on and controller permissions.** CNI, CSI, ingress controllers, operators, and admission webhooks can hold broad rights or control numerous resources.
 
-**Không có owner và ngày rà soát.** Inventory nhanh chóng lỗi thời nếu không có người chịu trách nhiệm và sự kiện kích hoạt cập nhật.
+**Lacking owners and review dates.** The inventory quickly becomes stale without accountable owners and update triggers.
 
-## 10. Checklist lập inventory
+## 10. Inventory Checklist
 
-- [ ] Xác nhận cluster ID, context, cloud account, region và phạm vi quyền đọc.
-- [ ] Ghi phiên bản control plane, endpoint, node, node pool và namespace.
-- [ ] Lập danh sách workload, image, digest, ServiceAccount và security context.
-- [ ] Ghi Service, Ingress/Gateway, LoadBalancer, NodePort và backend tương ứng.
-- [ ] Liên kết ServiceAccount với Role, ClusterRole và các binding.
-- [ ] Kiểm kê CNI, NetworkPolicy, service mesh, ingress/egress và firewall.
-- [ ] Ghi metadata Secret/ConfigMap và tham chiếu; không sao chép giá trị bí mật.
-- [ ] Ghi PVC/PV, StorageClass, encryption, backup và owner dữ liệu.
-- [ ] Kiểm kê registry, image provenance, SBOM, add-on, CRD và webhook.
-- [ ] Liên kết workload identity với IAM role và dịch vụ cloud.
-- [ ] Ghi nguồn bằng chứng, thời điểm, owner, rủi ro và độ tin cậy.
-- [ ] Đối soát với IaC, CMDB, cloud inventory và log; giao xử lý các khoảng trống.
-- [ ] Đặt lịch cập nhật và retest sau thay đổi.
+- [ ] Cluster ID, context, cloud account, region, and read-permission scope are confirmed.
+- [ ] Control plane version, endpoints, nodes, node pools, and namespaces are recorded.
+- [ ] Workloads, images, digests, ServiceAccounts, and security contexts are listed.
+- [ ] Services, Ingress/Gateway, LoadBalancers, NodePorts, and corresponding backends are recorded.
+- [ ] ServiceAccounts are linked to Roles, ClusterRoles, and bindings.
+- [ ] CNI, NetworkPolicies, service mesh, ingress/egress, and firewalls are inventoried.
+- [ ] Secret/ConfigMap metadata and references are recorded; secret values are not copied.
+- [ ] PVCs/PVs, StorageClasses, encryption, backups, and data owners are recorded.
+- [ ] Registries, image provenance, SBOMs, add-ons, CRDs, and webhooks are inventoried.
+- [ ] Workload identities are linked to IAM roles and cloud services.
+- [ ] Evidence sources, timestamps, owners, risks, and confidence levels are recorded.
+- [ ] Reconciled with IaC, CMDB, cloud inventory, and logs; gaps assigned for resolution.
+- [ ] Update and retest schedule set after changes.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao inventory Kubernetes cần ghi cả tài sản và quan hệ giữa chúng?
-2. Những dữ liệu nào cần thu thập để xác định một Service có thể truy cập từ Internet?
-3. Vì sao namespace không đủ để chứng minh workload đã được cô lập?
-4. Những trường nào nên có trong inventory của một workload xử lý dữ liệu nhạy cảm?
-5. Vì sao không nên xuất giá trị Secret vào inventory?
-6. Khi nào cần cập nhật inventory và làm thế nào để giữ bằng chứng theo thời gian?
+1. Why must a Kubernetes inventory record both assets and the relationships between them?
+2. What data must be collected to determine whether a Service is reachable from the Internet?
+3. Why is a namespace insufficient to prove workloads are isolated?
+4. Which fields should be included in the inventory of a workload processing sensitive data?
+5. Why should Secret values not be exported into the inventory?
+6. When should the inventory be updated, and how is historical evidence preserved over time?
 
-## Kết luận
+## Conclusion
 
-Inventory Kubernetes có giá trị khi mô tả được cluster, workload, đường vào, danh tính, mạng, dữ liệu và tích hợp cloud trong cùng một mô hình có thể đối soát. Bắt đầu bằng phạm vi và nguồn bằng chứng rõ ràng, liên kết tài sản theo đường request và quyền, sau đó ưu tiên các đường truy cập có quyền cao hoặc dữ liệu nhạy cảm. Duy trì owner, thời điểm và lịch sử thay đổi giúp inventory tiếp tục phản ánh bề mặt tấn công thực tế của cụm.
+A Kubernetes inventory is valuable when it captures clusters, workloads, entry paths, identities, networking, data, and cloud integrations in a single reconcilable model. Start with clear scope and evidence sources, link assets along request and permission paths, and prioritize high-privilege or sensitive-data access paths. Maintaining owners, timestamps, and change history ensures the inventory continues to reflect the cluster's actual attack surface.

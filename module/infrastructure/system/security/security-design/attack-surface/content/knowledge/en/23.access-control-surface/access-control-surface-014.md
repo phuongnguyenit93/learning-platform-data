@@ -1,36 +1,36 @@
 # Authorization cache
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể giải thích vai trò của cache trong quá trình ra quyết định authorization; phân biệt cache kết quả phân quyền với cache dữ liệu, session và token; thiết kế cache key bao phủ đầy đủ subject, resource, action, tenant và ngữ cảnh policy; xác định TTL, invalidation và yêu cầu nhất quán khi quyền thay đổi; đồng thời bảo vệ cache khỏi poisoning, truy cập chéo tenant, replay quyết định cũ và lỗi fail-open. Bạn cũng sẽ biết cách đo lường hit ratio, độ trễ và stale-decision window, xử lý sự cố và kiểm thử authorization cache trong phạm vi được phê duyệt.
+After this lesson, you can explain the role of caching in authorization decision-making; distinguish permission-decision caches from data, session, and token caches; design cache keys covering subject, resource, action, tenant, and policy context; define TTL, invalidation, and consistency requirements when permissions change; and protect caches from poisoning, cross-tenant access, stale decision replays, and fail-open flaws. You will also learn how to measure hit ratio, latency, and stale-decision windows, handle incidents, and test authorization caches within an approved scope.
 
-## 1. Authorization cache là gì?
+## 1. What is an authorization cache?
 
-**Authorization cache** lưu tạm kết quả hoặc dữ liệu cần thiết cho quyết định phân quyền để giảm số lần gọi policy engine, identity service hoặc database. Khi một request yêu cầu thực hiện hành động trên tài nguyên, hệ thống có thể tra cache trước; nếu có kết quả còn hợp lệ, policy enforcement point (PEP) sử dụng kết quả đó thay vì tính toán lại toàn bộ policy.
+An **authorization cache** temporarily stores results or data needed for authorization decisions to reduce calls to policy engines, identity services, or databases. When a request asks to perform an action on a resource, the system can check the cache first; if a valid result exists, the policy enforcement point (PEP) uses it rather than recomputing the entire policy.
 
-Ví dụ:
+Examples:
 
-- API kiểm tra user có quyền `invoice:read` trên invoice cụ thể.
-- Service kiểm tra workload `report-worker` có thể gọi operation `report:generate`.
-- SaaS backend xác minh một principal có membership trong tenant và được phép truy cập project.
-- Gateway tra cứu policy đã tính cho route, method, scope và client.
-- Hệ thống kiểm tra user có thể xem một record theo quan hệ owner/team.
+- An API checking whether a user holds `invoice:read` permission on a specific invoice.
+- A service checking whether workload `report-worker` can invoke operation `report:generate`.
+- A SaaS backend verifying a principal holds membership in a tenant and permission to access a project.
+- A gateway looking up precomputed policy for route, method, scope, and client.
+- A system checking whether a user can view a record based on owner/team relationships.
 
-Cache có thể lưu:
+Caches may store:
 
-- Quyết định allow/deny cho một bộ subject-resource-action-context.
-- Permission hoặc role đã được tính từ nhiều nguồn.
-- Membership/relationship data phục vụ policy evaluation.
-- Policy bundle hoặc policy version đã biên dịch.
-- Metadata ngắn hạn về trạng thái tài khoản hoặc credential.
+- Allow/deny decisions for a subject-resource-action-context tuple.
+- Permissions or roles aggregated from multiple sources.
+- Membership/relationship data supporting policy evaluation.
+- Compiled policy bundles or policy versions.
+- Short-lived metadata about account or credential states.
 
-Các loại dữ liệu trên có vòng đời khác nhau. Cache policy bundle không giống cache kết quả allow/deny; cache membership không đồng nghĩa cache user profile; cache introspection token không tự động là authorization cache. Phải xác định rõ dữ liệu nào được cache, ai tạo, ai tiêu thụ và điều kiện nào làm nó hết hiệu lực.
+These data types have different lifecycles. Caching a policy bundle differs from caching allow/deny decisions; caching memberships is not caching user profiles; caching token introspection is not automatically an authorization cache. Define clearly what is cached, who writes it, who consumes it, and which conditions invalidate it.
 
-Authorization cache là một phần của access-control surface. Nếu cache key thiếu tenant, action hoặc resource; nếu quyết định allow cũ vẫn được dùng sau khi quyền bị thu hồi; hoặc nếu một caller có thể ghi cache entry, hệ thống có thể cấp quyền vượt quá policy hiện tại.
+Authorization caches are part of the access-control surface. If cache keys omit tenant, action, or resource; if stale allow decisions remain usable after permissions are revoked; or if callers can write cache entries, the system can grant access exceeding current policy.
 
-## 2. Vị trí của cache trong kiến trúc authorization
+## 2. Role of caching in authorization architecture
 
-Một kiến trúc thường có Policy Enforcement Point (PEP), Policy Decision Point (PDP), policy store và cache:
+An architecture typically includes a Policy Enforcement Point (PEP), Policy Decision Point (PDP), policy store, and cache:
 
 ```mermaid
 flowchart TD
@@ -49,557 +49,557 @@ flowchart TD
     I --> K
 ```
 
-PEP là nơi bắt buộc thực thi quyết định trước khi truy cập dữ liệu hoặc tạo side effect. PDP đánh giá policy. Cache có thể nằm trong PEP, sidecar, gateway, service hoặc một cache phân tán dùng chung.
+The PEP enforces decisions before data access or side effects occur. The PDP evaluates policies. Caches may live inside the PEP, a sidecar, gateway, service, or shared distributed cache.
 
-Một số nguyên tắc:
+Core principles:
 
-- Cache chỉ là tối ưu hóa; policy và nguồn dữ liệu chuẩn vẫn là nguồn sự thật.
-- Cache hit không được bỏ qua kiểm tra các điều kiện chưa được đưa vào cache key hoặc chưa hết hạn.
-- Chỉ PEP có trách nhiệm mới được quyết định cách xử lý allow, deny và indeterminate.
-- Mọi thay đổi quyền quan trọng cần có chiến lược invalidation hoặc giới hạn stale window.
-- Nếu không thể chứng minh cache entry còn phù hợp, xử lý như cache miss hoặc từ chối theo policy.
+- Caching is strictly an optimization; policies and authoritative data stores remain the source of truth.
+- A cache hit must never skip checking conditions absent from the cache key or already expired.
+- Only the accountable PEP decides how to handle allow, deny, and indeterminate outcomes.
+- All significant permission changes require invalidation strategies or bounded staleness windows.
+- If a cache entry cannot be proven fresh/valid, treat it as a cache miss or deny per policy.
 
-## 3. Khi nào nên cache quyết định authorization?
+## 3. When should authorization decisions be cached?
 
-Cache hữu ích khi policy evaluation có chi phí đáng kể, ví dụ truy vấn membership, gọi policy service từ xa hoặc tính quan hệ phức tạp. Tuy nhiên, không phải quyết định nào cũng phù hợp để cache.
+Caching helps when policy evaluation incurs substantial cost, such as querying memberships, calling remote policy services, or resolving complex relationships. However, not every decision is suitable for caching.
 
-Nên cân nhắc cache khi:
+Consider caching when:
 
-- Một quyết định giống nhau được yêu cầu thường xuyên.
-- Policy evaluation có latency hoặc chi phí cao.
-- Dữ liệu quyền có vòng đời và cơ chế invalidation rõ ràng.
-- Có thể xác định đầy đủ các thuộc tính ảnh hưởng đến kết quả.
-- Stale window được chấp nhận theo mức rủi ro của hành động.
+- Identical decisions are requested frequently.
+- Policy evaluation has high latency or cost.
+- Permission data has a clear lifecycle and invalidation mechanism.
+- All attributes influencing the outcome can be fully identified.
+- The stale window is acceptable given the action's risk level.
 
-Hạn chế hoặc tránh cache dài hạn khi:
+Restrict or avoid long-lived caching when:
 
-- Quyền phụ thuộc vào trạng thái thay đổi tức thời như tài khoản bị khóa hoặc phiên bị revoke.
-- Hành động có tác động lớn như chuyển tiền, xóa dữ liệu, thay đổi IAM hoặc cấp quyền quản trị.
-- Policy phụ thuộc vào thời gian, risk score, thiết bị, vị trí hoặc approval thay đổi liên tục.
-- Không thể xác định tenant/resource/context đầy đủ.
-- Không có cơ chế invalidation đáng tin cậy.
-- Một quyết định cũ có thể gây vi phạm pháp lý hoặc lộ dữ liệu nghiêm trọng.
+- Permissions depend on instantaneous state changes such as account locks or revoked sessions.
+- Actions carry high impact such as transferring funds, deleting data, modifying IAM, or granting admin rights.
+- Policies depend on rapidly changing time, risk score, device, location, or approval states.
+- Tenant/resource/context cannot be completely captured.
+- No reliable invalidation mechanism exists.
+- Stale decisions could cause regulatory violations or severe data leaks.
 
-Có thể cache kết quả ít nhạy cảm trong thời gian ngắn và luôn revalidate cho hành động đặc quyền. Mục tiêu là cân bằng latency, availability và độ mới của quyết định, dựa trên threat model chứ không chọn TTL chỉ vì muốn tăng hit ratio.
+Low-sensitivity results may be cached briefly while privileged actions always revalidate. The aim is balancing latency, availability, and decision freshness grounded in your threat model—not maximizing hit ratios blindly.
 
-## 4. Phân biệt các loại cache liên quan
+## 4. Distinguishing related cache types
 
-| Loại cache | Dữ liệu được lưu | Rủi ro chính |
+| Cache type | Stored data | Primary risks |
 |---|---|---|
-| Authorization decision cache | Allow/deny cho một ngữ cảnh cụ thể | Dùng quyết định cũ hoặc sai ngữ cảnh |
-| Permission/role cache | Permission đã tổng hợp cho principal | Role revoke không có hiệu lực kịp thời |
-| Relationship/membership cache | Quan hệ user-team-project-tenant | Truy cập sai quan hệ hoặc tenant |
-| Policy bundle cache | Policy đã tải/biên dịch | Dùng policy version cũ |
-| Token introspection cache | Token active, subject, scope hoặc trạng thái | Token revoked nhưng vẫn được chấp nhận |
-| Session cache | Session state và login metadata | Session fixation, stale session hoặc replay |
-| Resource/data cache | Nội dung object hoặc API response | Rò rỉ dữ liệu giữa user/tenant |
-| Query/result cache | Kết quả truy vấn database/search | Kết quả vượt quyền hoặc stale data |
+| Authorization decision cache | Allow/deny for a specific context | Stale decisions or wrong context |
+| Permission/role cache | Aggregated permissions for a principal | Revoked roles take effect too slowly |
+| Relationship/membership cache | User-team-project-tenant relationships | Access under stale relationships or tenants |
+| Policy bundle cache | Loaded/compiled policies | Evaluating outdated policy versions |
+| Token introspection cache | Token active status, subject, scope, or state | Revoked tokens remain accepted |
+| Session cache | Session state and login metadata | Session fixation, stale sessions, or replay |
+| Resource/data cache | Object contents or API responses | Cross-user/cross-tenant data leaks |
+| Query/result cache | Database/search query outputs | Over-privileged results or stale data |
 
-Một cache có thể lưu nhiều loại dữ liệu, nhưng phải tách namespace, key schema, TTL, access policy và invalidation semantics. Không dùng một cache entry `user_is_admin=true` làm căn cứ chung cho mọi resource và mọi hành động.
+One cache cluster may hold multiple data types, but namespaces, key schemas, TTLs, access policies, and invalidation semantics must be separated. Never use a single cache entry like `user_is_admin=true` across all resources and all actions.
 
-## 5. Xác định decision context trước khi tạo cache key
+## 5. Identifying decision context before building cache keys
 
-Một quyết định authorization thường là hàm của nhiều đầu vào:
+An authorization decision is typically a function of multiple inputs:
 
 \[
 Decision = Policy(Subject, Action, Resource, Context, PolicyVersion)
 \]
 
-Các thuộc tính có thể ảnh hưởng:
+Attributes that can affect outcomes:
 
-- **Subject:** user ID, service identity, client ID, group, role và trạng thái tài khoản.
-- **Action:** read, create, update, delete, approve, export, impersonate hoặc operation cụ thể.
-- **Resource:** loại object, ID, owner, classification và trạng thái.
-- **Tenant:** tenant hiện tại, membership và quan hệ cross-tenant được cho phép.
-- **Context:** thời gian, network zone, device posture, MFA freshness, risk score và request purpose.
-- **Policy version:** phiên bản rule, relationship schema hoặc policy bundle đang áp dụng.
-- **Credential/session state:** token/session version, revocation epoch hoặc authentication strength.
+- **Subject:** user ID, service identity, client ID, groups, roles, and account status.
+- **Action:** read, create, update, delete, approve, export, impersonate, or specific operation.
+- **Resource:** object type, ID, owner, classification, and state.
+- **Tenant:** current tenant, membership, and permitted cross-tenant relationships.
+- **Context:** time, network zone, device posture, MFA freshness, risk score, and request purpose.
+- **Policy version:** active rule version, relationship schema, or policy bundle.
+- **Credential/session state:** token/session version, revocation epoch, or authentication strength.
 
-Không phải policy nào cũng dùng mọi thuộc tính. Nhưng cache key phải phản ánh mọi đầu vào có thể làm thay đổi kết quả. Nếu policy phụ thuộc `MFA age` mà key không có authentication freshness, quyết định allow từ phiên vừa MFA có thể bị tái sử dụng sau khi session không còn đáp ứng yêu cầu.
+Not every policy uses every attribute. However, cache keys must capture every input capable of changing the outcome. If a policy depends on `MFA age` while the key omits authentication freshness, an allow decision from a freshly MFA'd session can be reused after the session no longer qualifies.
 
-## 6. Thiết kế cache key an toàn
+## 6. Designing safe cache keys
 
-Cache key xác định chính xác một quyết định. Key quá ngắn có thể khiến hai ngữ cảnh khác nhau dùng chung kết quả; key quá rộng có thể làm cache khó quản lý hoặc gây cardinality cao.
+A cache key uniquely identifies one decision. Overly short keys cause distinct contexts to collide; overly broad keys complicate management or cause high cardinality.
 
-Một cấu trúc khái quát:
+A generalized structure:
 
 ```text
 authz:v3:{policy-version}:{tenant}:{subject}:{action}:{resource-type}:{resource-id}:{context-fingerprint}
 ```
 
-Đây là ví dụ minh họa. Hệ thống cần canonicalize và encode từng thành phần an toàn, tránh nối chuỗi mơ hồ hoặc cho phép delimiter collision.
+This is an illustrative example. Systems must canonicalize and encode each component safely, avoiding ambiguous string concatenation or delimiter collisions.
 
-Nguyên tắc:
+Principles:
 
-- Bao gồm tenant hoặc security domain nếu policy có tenant scope.
-- Bao gồm subject/client/workload identity đã xác minh.
-- Bao gồm action cụ thể; `read` và `delete` không được dùng chung key.
-- Bao gồm resource type và resource identifier khi policy phụ thuộc object.
-- Bao gồm policy version hoặc authorization epoch.
-- Bao gồm context fingerprint cho thuộc tính động ảnh hưởng đến policy.
-- Chuẩn hóa case, encoding và identifier theo một quy tắc thống nhất.
-- Không dùng giá trị do client tự khai báo làm identity key nếu chưa xác minh.
-- Không đưa raw token, cookie hoặc secret vào cache key.
+- Include tenant or security domain whenever policies are tenant-scoped.
+- Include verified subject/client/workload identity.
+- Include the specific action; `read` and `delete` must never share keys.
+- Include resource type and resource identifier when policies depend on objects.
+- Include policy version or authorization epoch.
+- Include a context fingerprint for dynamic attributes affecting policy.
+- Normalize casing, encoding, and identifiers under one consistent rule.
+- Never use unverified client-declared values as identity keys.
+- Never place raw tokens, cookies, or secrets inside cache keys.
 
-### 6.1. Không cache theo role đơn thuần
+### 6.1. Never cache solely by role
 
-Một role như `editor` có thể được phép sửa project A nhưng không được sửa project B; có thể được quyền đọc nhưng không được export; có thể có quyền trong tenant X nhưng không có trong tenant Y. Key chỉ gồm role sẽ làm mất các ranh giới này.
+A role like `editor` may permit editing project A without permitting editing project B; it may permit reading without permitting exporting; it may apply in tenant X without applying in tenant Y. Keys containing only a role erase these boundaries.
 
-### 6.2. Canonicalization và collision
+### 6.2. Canonicalization and collisions
 
-Nếu hai bộ input khác nhau tạo cùng key do nối chuỗi thiếu delimiter hoặc normalization khác nhau, cache có thể trả quyết định sai. Dùng encoding có cấu trúc, hash canonical serialization và version schema. Không tự ý lowercase mọi identifier nếu hệ thống phân biệt hoa thường.
+If two distinct input sets produce the same key due to missing delimiters or inconsistent normalization, caches can return wrong decisions. Use structured encoding, hash canonical serializations, and version schemas. Never blindly lowercase identifiers if the underlying system is case-sensitive.
 
-### 6.3. Context fingerprint
+### 6.3. Context fingerprints
 
-Với ABAC, context có thể có nhiều field. Có thể tạo fingerprint từ tập thuộc tính policy thực sự sử dụng. Phải định nghĩa field nào được đưa vào, cách canonicalize và thời hạn hợp lệ. Không đưa toàn bộ request headers hoặc dữ liệu cá nhân vào key; chỉ dùng thuộc tính cần thiết và tránh lưu PII trực tiếp.
+Under ABAC, context may carry many fields. Build fingerprints from the exact subset of attributes the policy uses. Define which fields are included, canonicalization rules, and validity durations. Never dump all request headers or personal data into keys; include only necessary attributes and avoid storing raw PII.
 
-## 7. Cache key và tenant isolation
+## 7. Cache keys and tenant isolation
 
-Trong SaaS đa tenant, tenant là một phần của security boundary. Cùng một subject có thể thuộc nhiều tenant với role khác nhau; cùng một resource ID có thể tồn tại ở nhiều tenant.
+In multi-tenant SaaS, tenants form part of the security boundary. One subject may belong to multiple tenants with different roles; identical resource IDs can exist across tenants.
 
-Biện pháp:
+Mitigations:
 
-- Lấy tenant context từ membership/identity đã xác minh phía server.
-- Đưa tenant ID vào cache key nếu quyết định phụ thuộc tenant.
-- Kiểm tra resource thực sự thuộc tenant trong policy/data layer.
-- Không tin `X-Tenant-ID`, query parameter hoặc body field do client gửi nếu chưa xác minh quyền switch tenant.
-- Phân vùng cache hoặc namespace theo tenant khi phù hợp.
-- Đảm bảo invalidation của tenant A không vô tình xóa hoặc sửa entry của tenant B.
-- Kiểm tra shared cache, local cache và replica đều giữ cùng ranh giới.
-- Không dùng key ngắn như `user:123:can-read` cho mọi tenant/resource.
+- Derive tenant context from server-side verified memberships/identities.
+- Include tenant ID in cache keys whenever decisions depend on tenant.
+- Verify resources genuinely belong to the tenant in the policy/data layer.
+- Never trust client-sent `X-Tenant-ID`, query parameters, or body fields without verifying tenant-switch authority.
+- Partition caches or namespaces by tenant where suitable.
+- Ensure invalidating tenant A cannot inadvertently wipe or alter tenant B's entries.
+- Verify shared caches, local caches, and replicas preserve identical boundaries.
+- Avoid short keys like `user:123:can-read` spanning all tenants/resources.
 
-Tenant isolation cần tồn tại cả ở cache layer và nơi truy cập dữ liệu. Cache key đúng không cứu được một handler bỏ qua object authorization sau khi nhận cache hit.
+Tenant isolation must exist at both the cache layer and the data access layer. A proper cache key will not rescue a handler that skips object authorization after receiving a cache hit.
 
-## 8. Cache allow và cache deny
+## 8. Allow caching and deny caching
 
-Cache có thể lưu quyết định `allow`, `deny` hoặc `indeterminate`. Mỗi loại có rủi ro khác nhau.
+Caches can store `allow`, `deny`, or `indeterminate` decisions. Each carries different risks.
 
-- **Allow cache:** tăng nguy cơ stale privilege khi quyền bị thu hồi.
-- **Deny cache:** có thể giữ người dùng bị từ chối sau khi quyền đã được cấp; gây lỗi availability hoặc support issue.
-- **Indeterminate/error cache:** nếu cache lỗi tạm thời như kết quả deny/allow, có thể tạo hành vi kéo dài ngoài ý muốn.
+- **Allow cache:** increases stale-privilege risk when permissions are revoked.
+- **Deny cache:** can keep users blocked after permissions are granted, causing availability or support issues.
+- **Indeterminate/error cache:** caching transient errors as deny/allow decisions can prolong unintended behavior.
 
-Không chuyển lỗi PDP thành allow. Nếu cần cache lỗi, phân biệt rõ error type, thời gian rất ngắn và policy fallback. Thông thường, lỗi hoặc kết quả không xác định nên không được ghi thành allow.
+Never turn PDP errors into allow decisions. If error caching is needed, distinguish error types, use very short durations, and define fallback policies. Typically, errors or indeterminate results should not be cached as allow.
 
-Negative caching có thể hữu ích để giảm lặp truy vấn không hợp lệ, nhưng phải đặt TTL phù hợp và invalidation khi membership/permission được cấp. Với route có onboarding hoặc cấp quyền ngay sau thao tác, deny cache dài có thể làm người dùng hợp lệ bị từ chối trong thời gian khó giải thích.
+Negative caching helps curb repeated invalid lookups, yet needs tuned TTLs and invalidation when memberships/permissions are granted. On routes involving immediate onboarding or post-action permission grants, long deny caches leave valid users inexplicably blocked.
 
-## 9. TTL và stale-decision window
+## 9. TTL and the stale-decision window
 
-TTL xác định thời gian cache entry được xem là còn hợp lệ. TTL càng dài thì hit ratio có thể càng cao nhưng stale decision window cũng lớn hơn.
+TTL governs how long a cached entry remains valid. Longer TTLs boost hit ratios but widen the stale-decision window.
 
-TTL cần dựa trên:
+Base TTLs on:
 
-- Mức độ nhạy cảm của resource/action.
-- Tần suất thay đổi role, membership và policy.
-- Khả năng revoke khẩn cấp.
-- Độ trễ của event invalidation.
-- Độ trễ đồng bộ giữa các region/replica.
-- Hậu quả của allow cũ và deny cũ.
-- Yêu cầu compliance và SLA.
+- Resource/action sensitivity.
+- Frequency of role, membership, and policy changes.
+- Emergency revocation requirements.
+- Invalidation event latency.
+- Sync lag across regions/replicas.
+- Consequences of stale allows versus stale denies.
+- Compliance and SLA requirements.
 
-Ví dụ định hướng, không phải giá trị mặc định cho mọi hệ thống:
+Directional guidance, not universal defaults:
 
-| Loại quyết định | Cách tiếp cận TTL |
+| Decision type | TTL approach |
 |---|---|
-| Public metadata không có dữ liệu nhạy cảm | Có thể dùng TTL dài nếu policy ổn định |
-| Read access thông thường | TTL ngắn đến trung bình, có invalidation |
-| Membership/role thay đổi thường xuyên | TTL ngắn và event invalidation |
-| Admin/destructive/financial action | Revalidate hoặc TTL rất ngắn kèm step-up |
-| Account disabled/token revoked | Cần cơ chế revoke nhanh, không chỉ chờ TTL |
-| Policy bundle | Gắn policy version và rollout có kiểm soát |
+| Public metadata with no sensitive data | Longer TTL possible if policy is stable |
+| Routine read access | Short-to-medium TTL with invalidation |
+| Frequently changing memberships/roles | Short TTL and event invalidation |
+| Admin/destructive/financial actions | Revalidate or very short TTL plus step-up |
+| Disabled accounts/revoked tokens | Fast revocation mechanisms, not just waiting out TTL |
+| Policy bundles | Bound to policy version with controlled rollout |
 
-TTL không phải thời hạn tuyệt đối nếu cache có thể được gia hạn khi hit. Tránh sliding expiration vô hạn cho allow decision vì entry có thể tồn tại lâu chỉ vì liên tục được truy cập.
+TTL is not an absolute expiration if hits refresh it. Avoid unbounded sliding expirations on allow decisions, as entries can survive indefinitely simply by being accessed continuously.
 
-## 10. Invalidation khi quyền thay đổi
+## 10. Invalidation when permissions change
 
-Invalidation làm cache entry cũ không còn được sử dụng khi policy hoặc dữ liệu quyền thay đổi. Các trigger phổ biến:
+Invalidation stops stale entries from being used when policies or permission data change. Common triggers:
 
-- User bị disable hoặc xóa.
-- Role/permission được thêm, sửa hoặc thu hồi.
-- User rời group/team/project/tenant.
-- Resource đổi owner, classification hoặc trạng thái.
-- Token/session bị revoke.
-- Policy bundle hoặc relationship schema thay đổi.
-- Tenant bị suspend hoặc thay đổi plan/quyền.
-- Device/risk/MFA context thay đổi.
+- User disabled or deleted.
+- Role/permission added, edited, or revoked.
+- User leaves a group/team/project/tenant.
+- Resource changes owner, classification, or state.
+- Token/session revoked.
+- Policy bundle or relationship schema updated.
+- Tenant suspended or plan/entitlements changed.
+- Device/risk/MFA context changed.
 
-### 10.1. Invalidate theo subject/resource
+### 10.1. Invalidation by subject/resource
 
-Có thể xóa tất cả entry của một subject, một resource hoặc một tenant. Cách này cần index hoặc tag để tìm entry liên quan. Xóa toàn bộ cache dễ thực hiện nhưng có thể gây cache stampede và tăng tải PDP.
+Entries for a subject, resource, or tenant can be deleted directly. This requires indexes or tags to locate affected entries. Flushing the entire cache is simple but risks cache stampedes and PDP overload.
 
 ### 10.2. Version/epoch strategy
 
-Một cách khác là gắn version hoặc authorization epoch vào key. Khi role/membership thay đổi, tăng epoch; key mới không còn trùng entry cũ. Ví dụ:
+Another approach embeds a version or authorization epoch into keys. When roles/memberships change, increment the epoch; new keys no longer match stale entries. Example:
 
 ```text
 authz:v3:tenant-7:user-42:epoch-18:invoice:read:invoice-900
 ```
 
-Nếu epoch đổi từ 18 sang 19, entry cũ không còn được lookup. Tuy nhiên, nguồn epoch phải được cập nhật và đọc nhất quán; cache epoch stale vẫn có thể làm quyết định cũ tiếp tục được sử dụng.
+When the epoch bumps from 18 to 19, old entries cease to be looked up. However, the epoch source must be updated and read consistently; caching a stale epoch still lets old decisions survive.
 
 ### 10.3. Event-driven invalidation
 
-Policy service hoặc identity system có thể phát event như `membership.revoked`, `role.changed` hoặc `resource.owner_changed`. Consumer nhận event và xóa entry liên quan.
+Policy services or identity systems can emit events such as `membership.revoked`, `role.changed`, or `resource.owner_changed`. Consumers process events and purge matching entries.
 
-Event invalidation cần:
+Event invalidation needs:
 
-- Event ID để chống xử lý lặp.
-- Version/sequence để phát hiện event đến sai thứ tự.
-- Retry và dead-letter handling.
-- Monitoring consumer lag và event loss.
-- Cơ chế reconcile định kỳ với nguồn dữ liệu chuẩn.
-- Không ghi nhận invalidation hoàn tất trước khi cache thực sự được cập nhật theo semantics yêu cầu.
+- Event IDs to prevent duplicate processing.
+- Versions/sequences to detect out-of-order events.
+- Retries and dead-letter handling.
+- Monitoring for consumer lag and dropped events.
+- Periodic reconciliation against authoritative data stores.
+- Never acknowledging invalidation complete until caches actually update per required semantics.
 
-Event-driven invalidation giảm stale window nhưng không tự bảo đảm zero stale. Cần đo end-to-end delay từ lúc quyền thay đổi đến lúc mọi PEP/region ngừng dùng quyết định cũ.
+Event-driven invalidation shrinks stale windows without guaranteeing zero staleness on its own. Measure end-to-end delay from permission change until all PEPs/regions stop honoring stale decisions.
 
-## 11. Consistency trong hệ thống phân tán
+## 11. Consistency in distributed systems
 
-Một hệ thống có nhiều API instance, gateway, region và cache tier có thể thấy trạng thái quyền khác nhau trong một khoảng thời gian.
+Systems with multiple API instances, gateways, regions, and cache tiers can observe different permission states briefly.
 
-Các mô hình thường gặp:
+Common models:
 
-- **Strong consistency:** mọi lần đọc thấy cập nhật mới theo semantics của store; chi phí và latency có thể cao.
-- **Eventual consistency:** cập nhật lan dần; stale window tồn tại.
-- **Bounded staleness:** hệ thống giới hạn thời gian dữ liệu có thể cũ.
-- **Version-based consistency:** consumer chỉ chấp nhận entry phù hợp version/epoch hiện tại.
+- **Strong consistency:** every read sees recent updates per store semantics; higher cost and latency.
+- **Eventual consistency:** updates propagate gradually; stale windows exist.
+- **Bounded staleness:** system bounds how stale data may become.
+- **Version-based consistency:** consumers accept only entries matching the current version/epoch.
 
-Chọn mô hình theo mức rủi ro. Hành động chuyển tiền, cấp quyền admin hoặc xóa tài nguyên có thể cần đọc trạng thái quyền mới nhất hoặc revalidate; một thao tác đọc metadata ít nhạy cảm có thể chấp nhận bounded staleness.
+Choose models per risk. Transferring funds, granting admin rights, or deleting resources may require reading fresh permission state or revalidating; low-sensitivity metadata reads may tolerate bounded staleness.
 
 ### 11.1. Invalidation fan-out
 
-Khi một user có hàng nghìn cache entry ở nhiều instance, xóa từng entry có thể tốn kém. Có thể dùng subject epoch hoặc namespace version để vô hiệu hóa theo nhóm. Cần tránh tăng epoch không đồng bộ hoặc để instance tiếp tục dùng epoch cũ.
+When one user holds thousands of cache entries across instances, deleting each key individually is costly. Subject epochs or namespace versions invalidate in bulk. Avoid out-of-sync epoch increments or instances clinging to stale epochs.
 
 ### 11.2. Multi-region
 
-Region A có thể nhận revoke event trước region B. Nếu user bị thu hồi quyền, cần xác định region nào có thể tiếp tục cho phép request và trong bao lâu. Có thể dùng global revocation epoch, synchronous check cho action nhạy cảm hoặc giới hạn quyền ở region chưa nhận được update.
+Region A may receive revocation events before region B. When permissions are revoked, clarify which regions may still permit requests and for how long. Consider global revocation epochs, synchronous checks for sensitive actions, or constraining permissions in regions lagging on updates.
 
-### 11.3. Clock và expiry
+### 11.3. Clocks and expiration
 
-TTL dựa trên thời gian cần xử lý clock skew. Đồng bộ thời gian, dùng monotonic clock khi phù hợp cho local duration và tránh để clock rollback kéo dài hiệu lực cache. Khi nhận timestamp từ event hoặc client, không dùng nó làm nguồn thời gian tin cậy duy nhất.
+Time-based TTLs must account for clock skew. Synchronize clocks, use monotonic clocks for local durations where appropriate, and prevent clock rollbacks from extending cache lifetimes. When receiving timestamps from events or clients, never treat them as the sole trusted time source.
 
-## 12. Cache poisoning và kiểm soát ghi
+## 12. Cache poisoning and write controls
 
-Cache poisoning xảy ra khi attacker khiến hệ thống lưu hoặc dùng entry sai. Trong authorization cache, một entry `allow` giả có thể dẫn đến truy cập trái phép.
+Cache poisoning occurs when an attacker causes the system to store or serve corrupted entries. In authorization caches, a forged `allow` entry grants unauthorized access.
 
-Các đường rủi ro:
+Risk vectors:
 
-- Client kiểm soát một phần cache key hoặc cache namespace.
-- API cho phép caller ghi trực tiếp permission/decision vào cache.
-- Một service có quyền ghi cache quá rộng bị xâm nhập.
-- Serialization/deserialization không an toàn hoặc key collision.
-- Cache shared giữa environment hoặc tenant.
-- Replica/restore nạp lại entry cũ mà không kiểm tra version.
-- Cache key chỉ dựa trên dữ liệu chưa xác thực.
+- Clients controlling part of the cache key or cache namespace.
+- APIs allowing callers to write permissions/decisions directly into cache.
+- An overly privileged cache-writing service getting compromised.
+- Unsafe serialization/deserialization or key collisions.
+- Caches shared across environments or tenants.
+- Replicas/restores reloading stale entries without version checks.
+- Cache keys constructed from unauthenticated inputs.
 
-Biện pháp:
+Mitigations:
 
-- Chỉ trusted PDP hoặc service identity được phép tạo decision entry.
-- PEP không nhận decision từ client request hoặc query parameter.
-- Dùng network isolation, authentication và ACL cho cache store.
-- Phân tách quyền read/write/admin và namespace theo environment.
-- Canonicalize key và version schema.
-- Bảo vệ serialization format; tránh deserialize object tùy ý.
-- Giới hạn TTL và xác minh policy version/epoch khi đọc.
-- Audit các thao tác ghi, flush, restore và config change.
-- Không dùng cache key như secret hoặc authorization token.
+- Allow only trusted PDPs or dedicated service identities to write decision entries.
+- PEPs never accept decisions from client requests or query parameters.
+- Enforce network isolation, authentication, and ACLs on cache stores.
+- Separate read/write/admin rights and namespaces by environment.
+- Canonicalize keys and version schemas.
+- Harden serialization formats; avoid deserializing arbitrary objects.
+- Bound TTLs and verify policy version/epoch on read.
+- Audit writes, flushes, restores, and configuration changes.
+- Never use cache keys as secrets or authorization tokens.
 
-## 13. Bảo vệ cache store và credential
+## 13. Protecting cache stores and credentials
 
-Authorization cache có thể chứa metadata nhạy cảm như subject ID, tenant, role, relationship hoặc policy result. Dù không lưu token, nội dung cache vẫn có thể tiết lộ cấu trúc quyền và dữ liệu nội bộ.
+Authorization caches hold sensitive metadata such as subject IDs, tenants, roles, relationships, and policy outcomes. Even without storing tokens, cache contents can reveal permission structures and internal data.
 
-Kiểm soát hạ tầng:
+Infrastructure controls:
 
-- Chỉ mở cache endpoint trong network/private subnet cần thiết.
-- Bật TLS hoặc mTLS khi dữ liệu đi qua network không hoàn toàn tin cậy.
-- Dùng authentication và ACL theo service identity.
-- Tách quyền ứng dụng khỏi quyền quản trị cache.
-- Không dùng chung credential admin cho mọi service.
-- Rotate secret và kiểm soát quyền truy cập secret manager.
-- Mã hóa persistence/snapshot/backup theo policy.
-- Hạn chế shell/debug console và administrative commands.
-- Audit flush, key scan, export, restore và configuration changes.
-- Giám sát kết nối lạ, command bất thường và thay đổi eviction policy.
+- Expose cache endpoints only on required private networks/subnets.
+- Enable TLS or mTLS when traffic crosses untrusted networks.
+- Enforce authentication and ACLs per service identity.
+- Separate application permissions from cache administration permissions.
+- Never share one admin credential across all services.
+- Rotate secrets and govern secret manager access.
+- Encrypt persistence/snapshots/backups per policy.
+- Restrict shell/debug consoles and administrative commands.
+- Audit flushes, key scans, exports, restores, and configuration changes.
+- Monitor unusual connections, abnormal commands, and eviction policy modifications.
 
-Không ghi access token, refresh token, cookie hoặc private key vào cache key/value trừ khi kiến trúc credential store riêng yêu cầu và có kiểm soát tương ứng. Cache authorization nên lưu kết quả tối thiểu cần thiết, không sao chép toàn bộ principal object.
+Never write access tokens, refresh tokens, cookies, or private keys into cache keys/values unless a dedicated credential store architecture requires it with corresponding controls. Authorization caches should hold only minimal decision outputs, never copies of entire principal objects.
 
-## 14. Negative caching và xử lý permission vừa được cấp
+## 14. Negative caching and handling newly granted permissions
 
-Negative caching lưu kết quả deny hoặc “không có membership” trong một khoảng thời gian để tránh truy vấn lặp. Tuy nhiên, khi admin vừa cấp quyền, cache deny cũ có thể khiến thao tác hợp lệ vẫn thất bại.
+Negative caching stores deny or "no membership" results briefly to avoid repeated queries. However, when an admin grants permissions, stale deny entries can keep valid operations failing.
 
-Thiết kế:
+Design:
 
-- TTL deny phù hợp với tần suất cấp quyền và mức độ quan trọng của thao tác.
-- Invalidate ngay khi membership/permission được tạo hoặc cập nhật.
-- Dùng version/epoch để tránh phụ thuộc hoàn toàn vào xóa entry.
-- Hiển thị lỗi nhất quán và có correlation ID để support điều tra.
-- Không tự động fallback sang allow chỉ vì deny cache chưa được cập nhật.
-- Với workflow cấp quyền, có thể đợi xác nhận invalidation trước khi báo hoàn tất.
+- Tune deny TTLs to permission-grant frequency and operational criticality.
+- Invalidate immediately when memberships/permissions are created or updated.
+- Use versions/epochs rather than relying solely on entry deletion.
+- Return consistent errors with correlation IDs for support investigation.
+- Never silently fall back to allow merely because deny caches lag.
+- For provisioning workflows, await invalidation confirmation before reporting completion when needed.
 
-Không dùng một TTL dài cho mọi deny. Deny do policy vĩnh viễn có thể cache lâu hơn deny do thiếu membership tạm thời hoặc do một service đang lỗi.
+Avoid one long TTL for all denies. Denies from static policies can be cached longer than denies from temporary missing memberships or transient service errors.
 
-## 15. Contextual và time-based authorization
+## 15. Contextual and time-based authorization
 
-ABAC có thể dựa trên thời gian, IP/network zone, thiết bị, MFA freshness, risk score hoặc trạng thái resource. Những giá trị này thay đổi trong khi cache entry vẫn còn TTL.
+ABAC can depend on time, IP/network zone, device, MFA freshness, risk score, or resource state. These values shift while cached entries still have remaining TTL.
 
-Ví dụ:
+Examples:
 
-- Quyền chỉ hợp lệ trong giờ làm việc.
-- Admin cần MFA trong vòng 10 phút trước thao tác.
-- Thiết bị phải còn compliant.
-- Risk score tăng khiến session bị yêu cầu step-up.
-- Resource chuyển từ `draft` sang `approved`.
+- Access valid only during working hours.
+- Admins require MFA within the last 10 minutes before an action.
+- Devices must remain compliant.
+- Elevated risk scores trigger step-up requirements on sessions.
+- Resources transition from `draft` to `approved`.
 
-Biện pháp:
+Mitigations:
 
-- Xác định context nào thực sự ảnh hưởng đến policy.
-- Đưa context fingerprint vào key nếu có thể xác định ổn định.
-- Giới hạn TTL không vượt quá thời điểm policy condition hết hiệu lực.
-- Revalidate context động trước hành động nhạy cảm.
-- Không cache risk score hoặc device posture quá lâu nếu trạng thái có thể đổi nhanh.
-- Khi context không có hoặc không xác định, xử lý theo policy deny/step-up.
+- Identify which context attributes genuinely alter policy outcomes.
+- Include context fingerprints in keys when reliably capturable.
+- Cap TTLs so they never outlive policy condition expiration.
+- Revalidate dynamic context prior to sensitive actions.
+- Avoid caching volatile risk scores or device posture long.
+- When context is missing or unknown, fail safely via deny/step-up policy.
 
-Với time-based policy, có thể đặt TTL không vượt quá thời điểm chuyển trạng thái tiếp theo. Ví dụ quyền kết thúc lúc 17:00 thì entry allow không được sống đến sau mốc đó chỉ vì TTL mặc định là 15 phút.
+For time-based policies, cap TTLs at the next state-transition boundary. For example, if access ends at 17:00, an allow entry must never survive past 17:00 simply because the default TTL is 15 minutes.
 
-## 16. Authorization cache và token/session cache
+## 16. Authorization caches vs. token/session caches
 
-Token cache thường lưu kết quả xác minh token hoặc introspection; session cache lưu trạng thái đăng nhập. Authorization cache lưu quyết định một principal có thể thực hiện hành động trên resource cụ thể hay không.
+Token caches store token verification or introspection results; session caches store login states. Authorization caches store decisions on whether a principal can execute an action on a specific resource.
 
-Một token có thể còn hiệu lực nhưng quyền của user đã bị thu hồi. Ngược lại, user có thể có permission nhưng access token đã hết hạn hoặc session đã revoke. Hai lớp cần được đánh giá riêng.
+A token may remain valid while the user's permissions were revoked. Conversely, a user may hold permissions while their access token expired or session was revoked. Evaluate both layers separately.
 
-Luồng kiểm tra có thể gồm:
+A checking flow may include:
 
-1. Xác thực credential và kiểm tra expiry/revocation theo policy.
-2. Tạo principal đáng tin với identity, issuer, audience và authentication context.
-3. Tạo authorization input từ principal, action, resource và tenant.
-4. Tra authorization cache bằng key đủ ngữ cảnh.
-5. Nếu miss/stale, gọi PDP và ghi kết quả có TTL/version.
-6. Enforce decision trước handler/side effect.
+1. Authenticate credentials and check expiry/revocation per policy.
+2. Construct a trusted principal with identity, issuer, audience, and authentication context.
+3. Assemble authorization inputs from principal, action, resource, and tenant.
+4. Query the authorization cache using a fully contextualized key.
+5. On miss/stale, invoke the PDP and store results with bounded TTL/version.
+6. Enforce the decision prior to handlers/side effects.
 
-Không để một token introspection cache hit tự động được xem là allow cho mọi route. Token validity và permission là hai điều kiện độc lập.
+Never treat a token introspection cache hit as an automatic allow for every route. Token validity and resource permissions are independent checks.
 
-## 17. Resource/data cache và nguy cơ confused authorization
+## 17. Resource/data caches and confused authorization risks
 
-Một ứng dụng có thể cache response hoặc object sau khi authorization. Nếu data cache key thiếu user/tenant hoặc handler không re-check quyền, response đã được tạo cho người có quyền cao có thể được trả cho người khác.
+Applications may cache responses or objects post-authorization. If data cache keys omit user/tenant or handlers skip permission re-checks, responses built for high-privilege users can be served to others.
 
-Nguyên tắc:
+Principles:
 
-- Phân biệt cache decision và cache resource/response.
-- Authorization phải diễn ra trước khi trả dữ liệu được cache, trừ khi cache layer tự enforce cùng policy.
-- Data cache key cần partition theo tenant/principal hoặc theo classification/access scope.
-- Không giả định decision cache hit chứng minh data cache entry vẫn phù hợp.
-- Invalidate data cache khi resource owner, classification hoặc permission thay đổi.
-- Kiểm tra CDN, reverse proxy, application cache, ORM cache và DataLoader cache.
-- Không cache response nhạy cảm trong shared cache public nếu không có policy rõ.
+- Separate decision caches from resource/response caches.
+- Authorization must run before returning cached data, unless the cache layer enforces identical policies itself.
+- Partition data cache keys by tenant/principal or classification/access scope.
+- Never assume a decision cache hit proves a data cache entry matches the caller's scope.
+- Invalidate data caches when resource owners, classifications, or permissions change.
+- Inspect CDNs, reverse proxies, application caches, ORM caches, and DataLoader caches.
+- Never store sensitive responses in shared public caches without explicit policy.
 
-Một route có thể có authorization đúng nhưng CDN cache response sai; hoặc cache response đúng nhưng authorization decision cũ cho phép truy cập. Hai vấn đề cần test riêng.
+A route may enforce authorization properly while the CDN caches the wrong response; or data caching may be isolated while stale authorization decisions allow access. Test both independently.
 
-## 18. Failure mode: cache unavailable, timeout và stale state
+## 18. Failure modes: unavailable caches, timeouts, and stale state
 
-Khi cache không khả dụng, PEP cần biết fallback policy. Có ba lựa chọn chính:
+When caches fail, PEPs need explicit fallback policies. Three primary options exist:
 
-- **Fail closed:** từ chối hoặc trả lỗi tạm thời khi không thể xác minh quyền.
-- **Fallback to PDP:** bỏ cache và đánh giá trực tiếp nếu PDP còn hoạt động.
-- **Use bounded stale entry:** chỉ dùng entry cũ trong khoảng giới hạn được policy cho phép.
+- **Fail closed:** deny or return a temporary error when permissions cannot be verified.
+- **Fallback to PDP:** bypass the cache and evaluate directly if the PDP remains healthy.
+- **Use bounded stale entries:** serve stale entries strictly within a policy-approved limit.
 
-Không mặc định fail open. Nếu cache lỗi, không thể kết luận rằng user được phép chỉ vì trước đây có một lần allow.
+Never fail open by default. When caches error, never infer permission simply because an earlier request succeeded.
 
-### 18.1. Cache miss storm
+### 18.1. Cache miss storms
 
-Flush hoặc hết hạn đồng loạt có thể khiến nhiều request cùng gọi PDP, tạo tải đột biến. Biện pháp gồm TTL jitter, request coalescing, single-flight, rate limit và capacity planning. Tuy nhiên, không để kỹ thuật chống stampede kéo dài allow cũ ngoài stale window.
+Bulk flushes or synchronized expirations can send surges of requests to the PDP, causing overload. Mitigations include TTL jitter, request coalescing, single-flight, rate limiting, and capacity planning. Ensure anti-stampede techniques never extend stale allows beyond the allowed window.
 
 ### 18.2. Stale-while-revalidate
 
-Stale-while-revalidate có thể cải thiện availability bằng cách dùng entry cũ trong khi refresh. Với authorization, chỉ áp dụng cho quyết định và action được đánh giá là chấp nhận được; đặt stale limit rõ ràng và không áp dụng chung cho admin/destructive action.
+Stale-while-revalidate improves availability by serving slightly stale entries during asynchronous refresh. For authorization, apply only to actions assessed as acceptable; set strict stale limits and prohibit across admin/destructive actions.
 
-### 18.3. Eviction và memory pressure
+### 18.3. Evictions and memory pressure
 
-Cache có thể evict entry trước TTL do memory pressure. PEP phải xử lý như cache miss, không dùng fallback không an toàn. Giám sát eviction rate, memory, fragmentation và key cardinality.
+Caches may evict entries before TTL under memory pressure. PEPs must treat evictions as cache misses without falling back unsafely. Monitor eviction rates, memory, fragmentation, and key cardinality.
 
-## 19. TTL, refresh và invalidation không đồng bộ
+## 19. TTLs, refreshes, and asynchronous invalidation
 
-Một số hệ thống refresh entry khi gần hết hạn; số khác chỉ tính lại sau expiry. Refresh có thể gây race giữa hai policy version hoặc giữa revoke và refresh.
+Some systems refresh entries proactively before expiry; others recompute post-expiry. Proactive refreshes can race between policy versions or between revocation and refresh.
 
-Kiểm soát:
+Controls:
 
-- Refresh phải đọc policy version/epoch hiện tại.
-- Không ghi kết quả từ request cũ đè lên entry mới hơn.
-- Dùng compare-and-set hoặc version check nếu cache store hỗ trợ.
-- Đảm bảo invalidation event không bị ghi đè bởi refresh đang chạy.
-- Có giới hạn retry khi PDP lỗi.
-- Đo thời gian từ policy change đến khi mọi cache node áp dụng.
-- Có reconcile định kỳ để phát hiện consumer bỏ lỡ event.
+- Refreshes must read the current policy version/epoch.
+- Never overwrite newer entries with older in-flight responses.
+- Use compare-and-set or version checks where supported by the cache store.
+- Ensure invalidation events cannot be overwritten by in-flight refreshes.
+- Cap retries when the PDP errors.
+- Measure propagation delay from policy change to all cache nodes.
+- Run periodic reconciliation to catch missed consumer events.
 
-Ví dụ: lúc 10:00 PDP bắt đầu tính allow theo policy version 12; lúc 10:00:01 admin revoke permission và version tăng lên 13; nếu response cũ đến cache sau event invalidation, entry version 12 có thể bị ghi lại. Cache write cần kiểm tra version để từ chối kết quả cũ.
+Example: at 10:00 the PDP starts computing an allow under policy version 12; at 10:00:01 an admin revokes the permission and bumps version to 13; if the stale response arrives at the cache after the invalidation event, version 12 could overwrite fresh state. Cache writes must check versions to reject stale results.
 
-## 20. Observability và audit
+## 20. Observability and auditing
 
-Theo dõi authorization cache cần trả lời: cache có tăng hiệu năng không, quyết định có đúng ngữ cảnh không và stale window có nằm trong policy không?
+Monitoring authorization caches must answer: is caching improving performance, are decisions contextually accurate, and do stale windows stay within policy?
 
-Metrics hữu ích:
+Useful metrics:
 
-- Hit/miss ratio theo service, route và decision type.
-- Lookup latency và PDP evaluation latency.
-- Entry age tại thời điểm sử dụng.
-- TTL distribution và eviction rate.
-- Invalidation event lag, failure và retry.
-- Policy version/epoch mismatch.
-- Cache backend availability, timeout và connection error.
-- Negative-cache hit và thời gian deny sau khi quyền được cấp.
-- Stale allow/deny use theo action class.
-- Key cardinality và memory usage.
-- Cache stampede, request coalescing và PDP load.
+- Hit/miss ratio by service, route, and decision type.
+- Lookup latency and PDP evaluation latency.
+- Entry age at time of use.
+- TTL distribution and eviction rates.
+- Invalidation event lag, failures, and retries.
+- Policy version/epoch mismatches.
+- Cache backend availability, timeouts, and connection errors.
+- Negative-cache hits and denial duration post-grant.
+- Stale allow/deny usage by action class.
+- Key cardinality and memory consumption.
+- Cache stampedes, request coalescing, and PDP load.
 
-Audit event nên ghi principal reference, tenant, action, resource type/ID theo policy, allow/deny, policy version, cache hit/miss, entry age và correlation ID. Không ghi token, cookie, secret hoặc toàn bộ resource payload.
+Audit events should record principal reference, tenant, action, policy-compliant resource type/ID, allow/deny, policy version, cache hit/miss, entry age, and correlation ID. Never log tokens, cookies, secrets, or full resource payloads.
 
-### 20.1. Phát hiện bất thường
+### 20.1. Anomaly detection
 
-Theo dõi:
+Monitor for:
 
-- Allow decision được sử dụng với policy version cũ sau khi revoke.
-- Một tenant có cache hit rate hoặc key cardinality bất thường.
-- Nhiều cache write từ identity không phải PDP.
-- Invalidation consumer bị lag hoặc mất kết nối.
-- Cache entry có TTL vượt giới hạn policy.
-- Cache key thiếu tenant/action/resource segment.
-- Nhiều cache miss đột ngột sau deploy hoặc flush.
-- Cache store nhận kết nối hoặc lệnh quản trị ngoài baseline.
-- Deny cache giữ user bị từ chối lâu sau khi permission đã được cấp.
+- Allow decisions served under old policy versions after revocation.
+- Tenants exhibiting unusual cache hit rates or key cardinality.
+- Cache writes originating from non-PDP identities.
+- Invalidation consumers lagging or disconnected.
+- Cache entries carrying TTLs exceeding policy bounds.
+- Cache keys missing tenant/action/resource segments.
+- Sudden cache miss spikes after deployments or flushes.
+- Cache stores receiving connections or admin commands off-baseline.
+- Deny caches blocking users long after permissions were granted.
 
-Không log toàn bộ cache key nếu nó chứa định danh nhạy cảm; có thể log hash/fingerprint cùng các trường đã được phép.
+Avoid logging full cache keys if they embed sensitive identifiers; log hashes/fingerprints alongside permitted fields.
 
-## 21. Kiểm thử authorization cache có kiểm soát
+## 21. Controlled testing of authorization caches
 
-Kiểm thử cần xác định service, policy engine, cache tier, tenant, subject, resource, action và thay đổi quyền được phép. Dùng identity thử nghiệm và dữ liệu giả; không thay đổi quyền của người dùng thật hoặc flush cache production ngoài kế hoạch được phê duyệt.
+Testing must specify services, policy engines, cache tiers, tenants, subjects, resources, actions, and permitted permission edits. Use test identities and synthetic data; never alter real users' permissions or flush production caches outside approved plans.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** liệt kê PEP, PDP, cache store, policy source, service và môi trường.
-2. **Review key schema:** xác minh subject, tenant, action, resource, context và policy version được bao phủ.
-3. **Kiểm tra cross-tenant:** tạo hai tenant test với resource ID tương tự và xác minh entry không dùng chung.
-4. **Kiểm tra action separation:** allow `read` không được tái sử dụng cho `delete`, `export` hoặc `admin`.
-5. **Kiểm tra permission revoke:** cho phép, warm cache, revoke permission và đo thời gian entry cũ ngừng được sử dụng.
-6. **Kiểm tra permission grant:** tạo deny entry, cấp quyền và xác minh invalidation/epoch làm quyền mới có hiệu lực.
-7. **Kiểm tra resource change:** đổi owner hoặc classification và xác minh decision cũ bị vô hiệu hóa.
-8. **Kiểm tra context:** thay MFA freshness, device posture hoặc time window và xác minh cache không dùng context cũ.
-9. **Kiểm tra policy rollout:** tăng policy version và xác minh entry version cũ không được chấp nhận ngoài giới hạn.
-10. **Kiểm tra event ordering:** mô phỏng duplicate, delay và out-of-order invalidation event trong test.
-11. **Kiểm tra cache outage:** làm cache test unavailable và xác minh fallback fail closed hoặc gọi PDP theo policy.
-12. **Kiểm tra stampede:** dùng tải giới hạn để xác minh request coalescing, TTL jitter và PDP capacity.
-13. **Kiểm tra cache ACL:** xác minh chỉ identity được phép mới có thể ghi, flush hoặc đọc namespace nhạy cảm.
-14. **Kiểm tra observability:** xác minh hit/miss, age, policy version và invalidation lag được ghi mà không lộ credential.
-15. **Retest:** xác minh remediation và đo stale window sau triển khai.
+1. **Confirm scope:** list PEPs, PDPs, cache stores, authoritative policy sources, services, and environments.
+2. **Review key schemas:** verify subject, tenant, action, resource, context, and policy version coverage.
+3. **Test cross-tenant isolation:** create two test tenants with matching resource IDs and confirm entries never share.
+4. **Test action separation:** an allow for `read` must never apply to `delete`, `export`, or `admin`.
+5. **Test permission revocation:** grant access, warm cache, revoke permission, and measure how long stale entries persist.
+6. **Test permission grants:** populate deny entry, grant permission, and verify invalidation/epochs activate new access.
+7. **Test resource changes:** change owner or classification and verify stale decisions invalidate.
+8. **Test context shifts:** alter MFA freshness, device posture, or time windows and confirm stale context is rejected.
+9. **Test policy rollouts:** bump policy version and verify older-version entries are rejected past limits.
+10. **Test event ordering:** simulate duplicate, delayed, and out-of-order invalidation events in testing.
+11. **Test cache outages:** make test caches unavailable and verify fail-closed or PDP fallback per policy.
+12. **Test stampedes:** apply bounded test load to verify request coalescing, TTL jitter, and PDP capacity.
+13. **Test cache ACLs:** confirm only permitted identities can write, flush, or read sensitive namespaces.
+14. **Test observability:** verify hit/miss, age, policy version, and invalidation lag log without leaking credentials.
+15. **Retest:** verify remediation and measure stale windows post-deployment.
 
-Không dùng cache flush toàn cụm production hoặc giả mạo decision entry trên cache thật để chứng minh lỗ hổng. Dùng namespace test, test identity, synthetic policy và cache instance cô lập.
+Never flush cluster-wide production caches or forge live cache decision entries to prove flaws. Use test namespaces, test identities, synthetic policies, and isolated cache instances.
 
-## 22. Ghi nhận phát hiện và ưu tiên xử lý
+## 22. Recording findings and prioritizing remediation
 
-Một finding authorization cache nên ghi PEP/PDP, cache tier, key schema, TTL, invalidation path, policy version, action/resource/tenant context, bằng chứng và owner. Không đưa token hoặc raw cache credential vào báo cáo.
+An authorization cache finding should document PEP/PDP, cache tier, key schema, TTL, invalidation path, policy version, action/resource/tenant context, evidence, and owner. Never put tokens or raw cache credentials into reports.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Potential impact | Remediation direction |
 |---|---|---|
-| Cache key chỉ gồm subject hoặc role | Dùng allow sai resource/action/tenant | Bổ sung đầy đủ decision context |
-| Không có tenant trong key | Truy cập chéo tenant | Tenant-scoped key và data-layer check |
-| Allow TTL quá dài | Quyền đã revoke vẫn còn hiệu lực | TTL theo rủi ro, epoch và invalidation |
-| Invalidation event bị mất | Stale decision kéo dài | Retry, reconcile và đo event lag |
-| Policy version không nằm trong key | Policy mới dùng kết quả cũ | Versioned key và write-time version check |
-| Cache store cho app ghi tùy ý | Cache poisoning thành allow giả | ACL, PDP-only write và audit |
-| Cache outage fallback allow | Bypass authorization khi lỗi | Fail closed hoặc fallback PDP |
-| Deny cache không invalidated | User hợp lệ bị từ chối | Negative TTL ngắn và grant invalidation |
-| ABAC context không được key hóa | Quyết định cũ dùng sai thiết bị/MFA/time | Context fingerprint, TTL bound và revalidate |
-| Shared data cache thiếu principal/tenant | Rò rỉ response chéo user | Tách data cache key và kiểm tra quyền |
-| Refresh ghi đè revoke mới | Allow cũ được tái tạo | Version/CAS và race-safe invalidation |
+| Cache key contains only subject or role | Allow reused across wrong resource/action/tenant | Add complete decision context |
+| Missing tenant in key | Cross-tenant access | Tenant-scoped keys and data-layer checks |
+| Allow TTL overly long | Revoked privileges stay active | Risk-aligned TTLs, epochs, and invalidation |
+| Lost invalidation events | Prolonged stale decisions | Retries, reconciliation, and event lag monitoring |
+| Policy version omitted from key | New policies honor stale results | Versioned keys and write-time version checks |
+| Cache store writable by arbitrary apps | Cache poisoning to forged allows | ACLs, PDP-only writes, and auditing |
+| Cache outage falls back to allow | Authorization bypass on failure | Fail closed or fallback to PDP |
+| Deny cache not invalidated | Valid users blocked | Short negative TTLs and grant invalidation |
+| ABAC context omitted from keys | Stale decisions ignore device/MFA/time | Context fingerprints, bounded TTLs, and revalidation |
+| Shared data cache lacks principal/tenant | Cross-user response leakage | Partition data cache keys and check permissions |
+| Refresh overwrites recent revocation | Revoked allows resurrected | Versioning/CAS and race-safe invalidation |
 
-Ưu tiên theo action được bảo vệ, dữ liệu, số tenant, stale window và khả năng ghi cache. Một allow cũ cho thao tác admin hoặc chuyển tiền cần xử lý khẩn cấp hơn deny cũ làm chậm onboarding.
+Prioritize by protected action, data sensitivity, tenant count, stale window, and cache writeability. A stale allow on admin or fund-transfer actions demands far higher urgency than a stale deny delaying onboarding.
 
-## 23. Ví dụ: authorization cache cho SaaS đa tenant
+## 23. Example: authorization cache for multi-tenant SaaS
 
-Một nền tảng SaaS có nhiều tenant. API `GET /projects/{id}` kiểm tra user có quyền `project:read`; API `DELETE /projects/{id}` yêu cầu `project:delete` và membership ở tenant tương ứng. Policy engine lấy role, team membership và project owner từ nhiều nguồn.
+A SaaS platform hosts multiple tenants. `GET /projects/{id}` checks whether the user holds `project:read`; `DELETE /projects/{id}` requires `project:delete` and membership in the matching tenant. The policy engine aggregates roles, team memberships, and project ownership from multiple sources.
 
-Thiết kế cache:
+Cache design:
 
-- PEP xác minh access token trước khi tạo principal.
-- Tenant context được xác định từ membership đã xác minh ở server side.
-- Cache key gồm policy version, tenant, subject, action, resource type/ID và context fingerprint cần thiết.
-- PDP là identity duy nhất được phép ghi authorization decision.
-- Allow/deny entry có TTL khác nhau theo action; delete/admin yêu cầu revalidate hoặc TTL rất ngắn.
-- Membership/role/resource-owner change phát event có version để invalidate.
-- PEP kiểm tra epoch/version trước khi dùng entry.
-- Cache store có TLS, ACL và network isolation; app chỉ được read namespace cần thiết.
-- Data cache có key riêng và partition theo tenant; authorization vẫn được kiểm tra trước khi trả object.
-- Metrics ghi hit/miss, entry age, policy version và invalidation lag.
+- PEP verifies access tokens before constructing principals.
+- Tenant context resolves from server-side verified memberships.
+- Cache keys incorporate policy version, tenant, subject, action, resource type/ID, and required context fingerprints.
+- The PDP is the sole identity permitted to write authorization decisions.
+- Allow/deny entries use action-specific TTLs; delete/admin actions require revalidation or very short TTLs.
+- Membership/role/resource-owner changes emit versioned invalidation events.
+- PEPs verify epoch/version before honoring entries.
+- Cache stores enforce TLS, ACLs, and network isolation; apps read only required namespaces.
+- Data caches maintain separate tenant-partitioned keys; authorization is still checked before returning objects.
+- Metrics track hit/miss, entry age, policy version, and invalidation lag.
 
-Trong test, nhóm tạo hai tenant có project ID giống nhau. User A có quyền read project ở tenant A nhưng không có quyền ở tenant B. Họ warm cache cho tenant A, sau đó gọi route với tenant B và xác minh cache miss/deny đúng. Tiếp theo, nhóm warm allow rồi revoke membership; họ đo thời gian từ revoke đến khi mọi instance từ chối request. Cuối cùng, họ làm cache test unavailable và xác minh API gọi PDP hoặc fail closed, không dùng allow cũ vô thời hạn.
+In testing, the team created two tenants with identical project IDs. User A could read the project in tenant A but lacked access in tenant B. They warmed the cache for tenant A, then called the route for tenant B and verified proper cache miss/denial. Next, they warmed an allow and revoked membership, measuring the interval until all instances rejected requests. Finally, they brought down the test cache and verified APIs fell back to the PDP or failed closed rather than honoring stale allows indefinitely.
 
-## 24. Theo dõi thay đổi authorization cache
+## 24. Monitoring authorization cache changes
 
-Authorization cache thay đổi khi sửa policy, role, relationship schema, cache key, TTL, store, invalidation event hoặc PEP implementation.
+Authorization caches shift whenever policies, roles, relationship schemas, cache keys, TTLs, stores, invalidation events, or PEP code change.
 
-Nên theo dõi:
+Track:
 
-- Cache key schema và version.
-- TTL, stale limit và negative-cache policy.
-- Policy bundle/version và authorization epoch.
-- Invalidation topic, event schema, consumer group và retry policy.
-- Cache ACL, network exposure, credential và encryption settings.
-- PEP/PDP deployment và fallback behavior.
-- Context attribute mới được thêm vào ABAC.
-- Tenant mapping, membership và resource ownership model.
-- Data cache/CDN key và authorization ordering.
-- Multi-region replication và consistency setting.
-- Flush, restore, eviction policy và cache snapshot.
+- Cache key schemas and versions.
+- TTLs, stale limits, and negative-cache policies.
+- Policy bundles/versions and authorization epochs.
+- Invalidation topics, event schemas, consumer groups, and retry policies.
+- Cache ACLs, network exposure, credentials, and encryption settings.
+- PEP/PDP deployments and fallback behavior.
+- New context attributes added to ABAC.
+- Tenant mappings, memberships, and resource ownership models.
+- Data cache/CDN keys and authorization ordering.
+- Multi-region replication and consistency settings.
+- Flushes, restores, eviction policies, and cache snapshots.
 
-Đưa key schema, TTL policy và invalidation contract vào version control. Thay đổi làm tăng stale window hoặc mở rộng quyền ghi cache cần review của owner access control/security. Dùng policy-as-code hoặc test contract để phát hiện key thiếu tenant/action/resource và TTL vượt giới hạn.
+Put key schemas, TTL policies, and invalidation contracts under version control. Changes widening stale windows or broadening cache write permissions require access-control/security owner review. Use policy-as-code or contract tests to catch keys lacking tenant/action/resource and TTLs exceeding bounds.
 
-Chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ quyết định authorization được cache theo action class.
-- P50/P95/P99 cache lookup và PDP latency.
-- Stale-decision window thực tế sau revoke.
-- Invalidation delivery success và consumer lag.
-- Số entry dùng policy version cũ.
-- Cache write từ identity không được phép.
-- Cross-tenant test failure và authorization regression.
-- Tỷ lệ deny cache còn tồn tại sau khi grant.
-- PDP request surge khi cache miss/flush.
-- Số exception cho stale-while-revalidate và ngày hết hạn.
+- Percentage of authorization decisions cached by action class.
+- P50/P95/P99 cache lookup and PDP latencies.
+- Actual post-revocation stale-decision window.
+- Invalidation delivery success and consumer lag.
+- Count of entries evaluated under outdated policy versions.
+- Cache writes from unauthorized identities.
+- Cross-tenant test failures and authorization regressions.
+- Percentage of deny caches lingering post-grant.
+- PDP request surges during cache misses/flushes.
+- Count of stale-while-revalidate exceptions and their expirations.
 
-## 25. Những hiểu lầm thường gặp
+## 25. Common misconceptions
 
-- **“Cache chỉ ảnh hưởng hiệu năng.”** Cache authorization có thể quyết định ai được phép truy cập.
-- **“User đã đăng nhập thì có thể cache `is_allowed=true`.”** Quyền còn phụ thuộc action, resource, tenant và context.
-- **“TTL ngắn luôn giải quyết revoke.”** Invalidation delay, replication và clock skew vẫn có thể kéo dài stale window.
-- **“Event invalidation bảo đảm tức thời.”** Event có thể trễ, mất hoặc đến sai thứ tự.
-- **“Deny cache vô hại.”** Deny cũ có thể chặn người vừa được cấp quyền.
-- **“Cache key có user ID là đủ.”** Cần bao phủ mọi đầu vào policy sử dụng.
-- **“Token hợp lệ nghĩa authorization cache allow vẫn hợp lệ.”** Token/session validity và resource permission là hai lớp khác nhau.
-- **“Cache store nằm trong private network nên không cần ACL.”** Workload nội bộ có thể bị chiếm hoặc cấu hình sai.
-- **“Stale-while-revalidate phù hợp cho mọi action.”** Admin/destructive action thường cần quyết định mới hơn.
-- **“Cache flush là cách invalidation đơn giản nhất.”** Flush rộng có thể tạo stampede và ảnh hưởng toàn hệ thống.
-- **“Decision cache và response cache là một.”** Chúng có key, dữ liệu và rủi ro riêng.
-- **“Hit ratio cao nghĩa cache an toàn.”** Hit ratio không đo được correctness hoặc stale decision.
+- **"Caching only affects performance."** Authorization caches directly decide who gets access.
+- **"Once a user logs in, `is_allowed=true` can be cached."** Access still depends on action, resource, tenant, and context.
+- **"Short TTLs always solve revocation."** Invalidation delays, replication, and clock skew can still extend stale windows.
+- **"Event invalidation guarantees instant effect."** Events can lag, drop, or arrive out of order.
+- **"Deny caching is harmless."** Stale denies block newly authorized users.
+- **"A user ID in the cache key is enough."** Keys must capture every input the policy evaluates.
+- **"Valid token means cached authorization allows are still valid."** Token/session validity and resource permissions are distinct layers.
+- **"Cache stores inside private networks don't need ACLs."** Internal workloads can be compromised or misconfigured.
+- **"Stale-while-revalidate fits all actions."** Admin/destructive actions normally require fresher decisions.
+- **"Cache flushes are the simplest invalidation."** Broad flushes trigger stampedes and disrupt availability.
+- **"Decision caches and response caches are the same."** Each has distinct keys, payloads, and risks.
+- **"High hit ratio means the cache is safe."** Hit ratios do not measure correctness or stale decisions.
 
-## 26. Checklist authorization cache review
+## 26. Authorization cache review checklist
 
-- [ ] Đã xác định PEP, PDP, cache store và nguồn policy chuẩn chưa?
-- [ ] Đã phân biệt decision cache, permission cache, token/session cache và data cache chưa?
-- [ ] Cache key bao gồm subject, tenant, action, resource và context cần thiết chưa?
-- [ ] Key được canonicalize/version hóa và tránh collision chưa?
-- [ ] Không dùng raw token, cookie hoặc client-supplied identity trong key chứ?
-- [ ] Allow, deny và error/indeterminate có TTL và semantics riêng không?
-- [ ] TTL có giới hạn stale window theo độ nhạy cảm của action không?
-- [ ] Có cơ chế invalidation khi role, membership, resource hoặc policy thay đổi không?
-- [ ] Invalidation event có retry, dedupe, ordering, monitoring và reconcile không?
-- [ ] Policy version/epoch được kiểm tra cả khi lookup và khi ghi entry không?
-- [ ] Multi-region consistency và clock skew đã được đánh giá chưa?
-- [ ] Context động như MFA, device, time và risk có được key hóa hoặc revalidate không?
-- [ ] Cache store có network isolation, TLS, ACL, credential rotation và audit không?
-- [ ] Chỉ PDP/trusted identity được phép ghi decision entry không?
-- [ ] Cache outage, miss storm, eviction và refresh race có fallback an toàn không?
-- [ ] Negative cache được invalidated khi quyền mới được cấp không?
-- [ ] Resource/data cache có key và authorization ordering độc lập không?
-- [ ] Metrics có đo entry age, stale window, invalidation lag và policy version không?
-- [ ] Test bao phủ cross-tenant, action separation, revoke/grant, context change và cache outage chưa?
-- [ ] Exception stale policy có owner, lý do và expiry không?
+- [ ] Are PEP, PDP, cache stores, and authoritative policy sources identified?
+- [ ] Are decision caches, permission caches, token/session caches, and data caches separated?
+- [ ] Do cache keys include subject, tenant, action, resource, and required context?
+- [ ] Are keys canonicalized/versioned and collision-resistant?
+- [ ] Are raw tokens, cookies, and client-supplied identities excluded from keys?
+- [ ] Do allow, deny, and error/indeterminate decisions have distinct TTLs and semantics?
+- [ ] Do TTLs bound stale windows proportionally to action sensitivity?
+- [ ] Does invalidation trigger when roles, memberships, resources, or policies change?
+- [ ] Do invalidation events enforce retries, dedupe, ordering, monitoring, and reconciliation?
+- [ ] Are policy versions/epochs verified at both lookup and write time?
+- [ ] Have multi-region consistency and clock skew been evaluated?
+- [ ] Is dynamic context like MFA, device, time, and risk keyed or revalidated?
+- [ ] Do cache stores enforce network isolation, TLS, ACLs, credential rotation, and auditing?
+- [ ] Are only PDPs/trusted identities permitted to write decision entries?
+- [ ] Do cache outages, miss storms, evictions, and refresh races have safe fallbacks?
+- [ ] Are negative caches invalidated when new permissions are granted?
+- [ ] Do resource/data caches maintain independent keys and authorization ordering?
+- [ ] Do metrics measure entry age, stale windows, invalidation lag, and policy versions?
+- [ ] Do tests cover cross-tenant isolation, action separation, revokes/grants, context shifts, and cache outages?
+- [ ] Do stale-policy exceptions have owners, rationales, and expirations?
 
-## Kết luận
+## Conclusion
 
-Authorization cache có thể giảm độ trễ và tải cho policy engine, nhưng mỗi cache hit cũng là một quyết định truy cập được tái sử dụng. Thiết kế an toàn cần key phản ánh đầy đủ subject, action, resource, tenant và context; TTL phù hợp với rủi ro; invalidation/versioning đáng tin cậy; cache store được bảo vệ; và fallback không biến lỗi thành quyền truy cập. Khi đo được stale window, kiểm thử revoke/grant và tách decision cache khỏi data cache, tổ chức có thể tối ưu hiệu năng mà vẫn duy trì ranh giới phân quyền.
+Authorization caches reduce latency and load on policy engines, yet every cache hit reuses an access decision. Safe design requires keys capturing full subject, action, resource, tenant, and context; risk-aligned TTLs; reliable invalidation/versioning; hardened cache stores; and fallbacks that never turn errors into access. When stale windows are measured, revoke/grant flows are tested, and decision caches are separated from data caches, organizations optimize performance without eroding authorization boundaries.

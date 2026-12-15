@@ -1,191 +1,191 @@
 # New cloud resource review
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Mỗi tài nguyên cloud mới có thể tạo thêm một điểm vào, một danh tính, một luồng dữ liệu hoặc một đường kết nối tới hệ thống hiện hữu. Một bucket lưu trữ được mở công khai, một cơ sở dữ liệu có địa chỉ Internet, một service account có quyền quá rộng hoặc một cổng quản trị mới đều có thể làm tăng bề mặt tấn công ngay khi được tạo.
+Every new cloud resource can introduce an additional entry point, identity, data flow, or connection path to existing systems. A publicly exposed storage bucket, an Internet-facing database, an overly broad service account, or a new management port can increase the attack surface the moment it is created.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định thời điểm và nguồn phát sinh yêu cầu tạo tài nguyên cloud mới.
-- Thu thập thông tin cần thiết để đánh giá tài sản, dữ liệu, danh tính, mạng và khả năng quan sát.
-- Thực hiện rà soát trước triển khai và xác minh lại sau triển khai.
-- Phát hiện cấu hình làm tăng bề mặt tấn công, xử lý ngoại lệ và theo dõi thay đổi cấu hình theo vòng đời tài nguyên.
+- Identify when and from which sources requests to create new cloud resources originate.
+- Gather the information needed to evaluate assets, data, identities, networks, and observability.
+- Perform pre-deployment reviews and post-deployment verification.
+- Detect configurations that expand the attack surface, handle exceptions, and track configuration changes across the resource lifecycle.
 
-## 1. Vì sao cần rà soát tài nguyên cloud mới?
+## 1. Why review new cloud resources?
 
-Cloud cho phép tạo máy ảo, mạng, cơ sở dữ liệu, kho lưu trữ, hàm serverless, hàng đợi, cụm container và dịch vụ quản lý chỉ bằng một thay đổi cấu hình hoặc một lời gọi API. Tốc độ này giúp đội phát triển triển khai nhanh, nhưng cũng khiến tài nguyên có thể xuất hiện trước khi đội bảo mật biết đến.
+Cloud platforms allow creating VMs, networks, databases, storage repositories, serverless functions, queues, container clusters, and managed services via a single configuration change or API call. This speed enables development teams to deploy rapidly, but it also allows resources to appear before security teams are aware.
 
-Một tài nguyên mới không chỉ là một đối tượng trong tài khoản cloud. Nó có thể:
+A new resource is not merely an object in a cloud account. It can:
 
-- Mở thêm điểm truy cập từ Internet hoặc từ mạng nội bộ.
-- Tạo danh tính máy, role, key hoặc token có quyền gọi các dịch vụ khác.
-- Lưu trữ dữ liệu nhạy cảm hoặc nhận dữ liệu từ hệ thống khác.
-- Tạo kết nối giữa các vùng mạng, tài khoản, project hoặc môi trường.
-- Làm phát sinh endpoint quản trị, API, cổng mạng và dịch vụ dùng chung.
-- Tạo thêm log, bản sao, snapshot hoặc bản sao lưu cần được bảo vệ.
+- Open new access points from the Internet or internal networks.
+- Create machine identities, roles, keys, or tokens authorized to invoke other services.
+- Store sensitive data or receive data from other systems.
+- Create connections across network zones, accounts, projects, or environments.
+- Spawn management endpoints, APIs, network ports, and shared services.
+- Generate additional logs, copies, snapshots, or backups requiring protection.
 
-Rà soát tài nguyên cloud mới là hoạt động kiểm tra có kiểm soát trước và sau khi tạo tài nguyên để xác nhận mục đích, chủ sở hữu, phạm vi truy cập, cấu hình bảo mật và cách giám sát. Mục tiêu là phát hiện sớm cấu hình nguy hiểm khi chi phí sửa đổi còn thấp, đồng thời giữ cho danh mục tài sản và sơ đồ bề mặt tấn công luôn chính xác.
+New cloud resource review is a controlled inspection before and after resource creation to confirm purpose, owner, access scope, security configuration, and monitoring. The goal is to catch dangerous configurations early while modification costs are low, while keeping asset inventories and attack surface maps accurate.
 
-Rà soát cần áp dụng cho cả tài nguyên được tạo bằng Infrastructure as Code (IaC), pipeline CI/CD, API, giao diện quản trị và thao tác thủ công. Nếu chỉ theo dõi pipeline, tài nguyên tạo trực tiếp trên console có thể bị bỏ sót.
+Reviews must apply to resources created via Infrastructure as Code (IaC), CI/CD pipelines, APIs, management consoles, and manual actions. Monitoring only pipelines risks missing resources created directly in the console.
 
-## 2. Xác định tài nguyên nào cần được rà soát
+## 2. Identifying which resources require review
 
-Một sự kiện tạo mới có thể đến từ nhiều nguồn: yêu cầu thay đổi, pull request IaC, pipeline triển khai, sự kiện audit của cloud provider, hệ thống quản lý cấu hình hoặc phát hiện từ công cụ kiểm kê. Nên kết hợp nguồn khai báo trước triển khai với nguồn sự kiện thực tế sau triển khai.
+A creation event can originate from multiple sources: change requests, IaC pull requests, deployment pipelines, cloud provider audit events, configuration management systems, or findings from inventory tools. Combine pre-deployment declarative sources with post-deployment live event sources.
 
-Các nhóm tài nguyên thường cần rà soát gồm:
+Common resource groups requiring review include:
 
-| Nhóm tài nguyên | Ví dụ | Bề mặt tấn công cần chú ý |
+| Resource group | Examples | Attack surface focus |
 |---|---|---|
-| Tính toán | Máy ảo, node pool, container service, serverless function | Hệ điều hành và runtime, cổng mở, quyền của workload, metadata service, khả năng truy cập Internet |
-| Mạng | VPC/VNet, subnet, route, firewall rule, load balancer, public IP | Đường vào và đường đi ra, phân đoạn mạng, định tuyến giữa môi trường, cổng quản trị, địa chỉ công khai |
-| Lưu trữ | Object storage, file share, volume, snapshot, backup | Quyền công khai, quyền chia sẻ, mã hóa, lưu giữ, truy cập liên tài khoản và dữ liệu nhạy cảm |
-| Dữ liệu | Cơ sở dữ liệu, data warehouse, cache, search service | Endpoint, xác thực, quyền đọc ghi, mã hóa, sao lưu, truy cập từ workload và quản trị viên |
-| Danh tính | User, group, role, service account, workload identity, access key | Quyền quá rộng, trust policy, quyền giả mạo role, credential dài hạn và khả năng leo thang đặc quyền |
-| Tích hợp và điều phối | Queue, topic, event bus, API gateway, workflow | Ai được gửi hoặc nhận thông điệp, xác thực giữa dịch vụ, dữ liệu trong payload, endpoint và quyền kích hoạt |
-| Bảo mật và quản trị | KMS key, secret store, logging workspace, security service | Quyền sử dụng khóa, quyền đọc secret, phạm vi log, khả năng sửa hoặc xóa bằng chứng |
+| Compute | VMs, node pools, container services, serverless functions | OS and runtime, open ports, workload permissions, metadata service, Internet reachability |
+| Network | VPC/VNet, subnets, routes, firewall rules, load balancers, public IPs | Ingress and egress paths, segmentation, cross-environment routing, management ports, public addresses |
+| Storage | Object storage, file shares, volumes, snapshots, backups | Public permissions, sharing permissions, encryption, retention, cross-account access, sensitive data |
+| Data | Databases, data warehouses, caches, search services | Endpoints, authentication, read/write permissions, encryption, backups, workload and admin access |
+| Identity | Users, groups, roles, service accounts, workload identities, access keys | Overly broad permissions, trust policies, role impersonation, long-lived credentials, privilege escalation |
+| Integration & orchestration | Queues, topics, event buses, API gateways, workflows | Who can send or receive messages, service-to-service auth, payload data, endpoints, trigger permissions |
+| Security & governance | KMS keys, secret stores, logging workspaces, security services | Key usage permissions, secret read access, log scope, ability to alter or delete evidence |
 
-Không phải mọi thay đổi đều có cùng mức rủi ro. Tạo một subnet riêng cho môi trường thử nghiệm có thể cần mức rà soát khác với tạo một database chứa dữ liệu khách hàng và mở kết nối từ Internet. Tuy vậy, mọi tài nguyên mới vẫn cần được nhận diện, gắn chủ sở hữu và ghi vào danh mục tài sản.
+Not every change carries the same risk. Creating a dedicated subnet for a test environment may warrant a different review depth than creating a customer database open to the Internet. Nevertheless, every new resource must be identified, assigned an owner, and recorded in the asset inventory.
 
-## 3. Thu thập ngữ cảnh trước khi đánh giá
+## 3. Gathering context before assessment
 
-Không thể đánh giá một tài nguyên chỉ từ tên hoặc loại dịch vụ. Người rà soát cần hiểu vai trò của tài nguyên trong kiến trúc và dữ liệu mà nó xử lý. Hồ sơ yêu cầu nên có các thông tin sau:
+A resource cannot be evaluated solely from its name or service type. Reviewers must understand the resource's role in the architecture and the data it handles. Request records should contain:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Information | Questions to answer |
 |---|---|
-| Định danh và vị trí | Tài nguyên nằm trong tổ chức, cloud account, subscription hoặc project nào? Ở region và môi trường nào? |
-| Mục đích | Tài nguyên phục vụ dịch vụ, quy trình hoặc workload nào? Vì sao cần tạo mới? |
-| Chủ sở hữu | Đội nào chịu trách nhiệm kỹ thuật, vận hành và xử lý sự cố? Ai là người phê duyệt nghiệp vụ? |
-| Phân loại dữ liệu | Tài nguyên lưu, xử lý hoặc truyền dữ liệu công khai, nội bộ, nhạy cảm hay dữ liệu được quản lý theo yêu cầu pháp lý nào? |
-| Kết nối | Nguồn nào được kết nối tới tài nguyên? Tài nguyên cần gọi tới đích nào? Có đường truy cập từ Internet không? |
-| Danh tính | Workload hoặc người dùng nào cần truy cập? Quyền tối thiểu là gì? Credential được cấp và luân chuyển ra sao? |
-| Vòng đời | Khi nào tài nguyên được tạo, thay đổi, rà soát lại và ngừng sử dụng? Có tự động mở rộng hoặc tạo bản sao không? |
+| Identification & location | Which organization, cloud account, subscription, or project is the resource in? Which region and environment? |
+| Purpose | Which service, process, or workload does the resource serve? Why is creation needed? |
+| Ownership | Which team holds technical, operational, and incident-response accountability? Who is the business approver? |
+| Data classification | Does the resource store, process, or transmit public, internal, sensitive, or regulated data? |
+| Connectivity | Which sources connect to the resource? Which targets must it call? Is there Internet access? |
+| Identity | Which workloads or users need access? What is least privilege? How are credentials issued and rotated? |
+| Lifecycle | When is the resource created, modified, re-reviewed, and retired? Does it autoscale or replicate? |
 
-Nếu thiếu chủ sở hữu, mục đích hoặc phân loại dữ liệu, người rà soát không thể xác định đầy đủ tác động. Yêu cầu cần được bổ sung trước khi đưa tài nguyên vào môi trường có dữ liệu hoặc kết nối quan trọng. Với tài nguyên thử nghiệm tạm thời, vẫn cần chủ sở hữu và thời hạn xóa.
+Without an owner, purpose, or data classification, reviewers cannot fully assess impact. Missing details must be supplied before placing the resource in environments with critical data or connections. Temporary test resources still require an owner and a deletion deadline.
 
-## 4. Các vùng cần kiểm tra
+## 4. Areas to inspect
 
-### 4.1. Danh tính và quyền truy cập
+### 4.1. Identity and access permissions
 
-Kiểm tra danh tính con người và danh tính workload. Xác định ai có thể tạo, đọc, sửa, xóa hoặc chia sẻ tài nguyên; role nào được gắn vào workload; trust policy cho phép ai đảm nhận role; và quyền nào cho phép tạo thêm danh tính hoặc cấp quyền mới.
+Inspect human identities and workload identities. Determine who can create, read, modify, delete, or share the resource; which roles attach to workloads; whom trust policies allow to assume roles; and which permissions allow creating new identities or granting new permissions.
 
-Ưu tiên quyền tối thiểu theo tác vụ và tài nguyên. Tránh gắn role quản trị toàn tài khoản cho workload chỉ cần đọc một vùng lưu trữ. Không nhúng access key dài hạn vào image, mã nguồn hoặc biến môi trường không được bảo vệ. Với workload identity, kiểm tra điều kiện ràng buộc theo service account, namespace, project hoặc audience để danh tính không bị workload khác sử dụng.
+Prioritize least privilege by action and resource. Avoid attaching account-wide admin roles to workloads that only need to read one storage area. Never embed long-lived access keys in images, source code, or unprotected environment variables. For workload identities, verify binding constraints by service account, namespace, project, or audience so other workloads cannot abuse the identity.
 
-### 4.2. Mạng và khả năng tiếp cận
+### 4.2. Network and reachability
 
-Xác định tài nguyên có public IP, public endpoint hoặc load balancer hướng Internet hay không. Kiểm tra firewall rule, security group, network ACL, route table, peering, private endpoint và kết nối VPN. Với cổng quản trị, chỉ cho phép nguồn quản trị đã xác định và có cơ chế xác thực phù hợp.
+Determine whether the resource has a public IP, public endpoint, or Internet-facing load balancer. Check firewall rules, security groups, network ACLs, route tables, peering, private endpoints, and VPN connections. For management ports, allow only identified management sources with appropriate authentication.
 
-Kiểm tra cả chiều vào và chiều ra. Một workload không có public IP vẫn có thể truy cập dịch vụ nhạy cảm qua route nội bộ hoặc có thể gửi dữ liệu ra ngoài qua egress rộng. Đánh giá luồng giữa production và development, giữa các tài khoản và giữa các region. Không dùng nhãn “private subnet” làm bằng chứng duy nhất rằng tài nguyên không thể bị tiếp cận.
+Check both ingress and egress. A workload without a public IP can still reach sensitive services via internal routes or exfiltrate data via broad egress. Evaluate flows between production and development, across accounts, and across regions. Do not rely on a "private subnet" label as sole proof that a resource is unreachable.
 
-### 4.3. Dữ liệu và lưu trữ
+### 4.3. Data and storage
 
-Xác định dữ liệu được ghi vào tài nguyên, nguồn dữ liệu, người tiêu thụ và thời gian lưu giữ. Kiểm tra quyền truy cập công khai, quyền chia sẻ liên tài khoản, mã hóa khi truyền và khi lưu, quản lý khóa, snapshot, backup và bản sao dữ liệu.
+Identify data written to the resource, data sources, consumers, and retention periods. Check public access permissions, cross-account sharing, encryption in transit and at rest, key management, snapshots, backups, and data replicas.
 
-Với object storage, cần kiểm tra public access block, bucket policy, access point, ACL còn hiệu lực và quyền từ danh tính khác. Với database, kiểm tra endpoint, cơ chế xác thực, quyền theo schema hoặc bảng, mã hóa, sao lưu và khả năng khôi phục. Với log hoặc queue, kiểm tra dữ liệu nhạy cảm có thể xuất hiện trong nội dung thông điệp hoặc trường log hay không.
+For object storage, inspect public access blocks, bucket policies, access points, effective ACLs, and permissions from other identities. For databases, check endpoints, authentication mechanisms, schema or table permissions, encryption, backups, and recoverability. For logs or queues, check whether sensitive data may appear in message contents or log fields.
 
-### 4.4. Cấu hình nền và chuỗi triển khai
+### 4.4. Baseline configuration and deployment chain
 
-Kiểm tra image, phiên bản runtime, cấu hình mã hóa, chế độ debug, cổng mặc định, tài khoản quản trị, chính sách cập nhật và thành phần mở rộng. Với container hoặc serverless, kiểm tra quyền thực thi, package phụ thuộc, biến cấu hình và secret được tham chiếu.
+Check images, runtime versions, encryption configurations, debug modes, default ports, admin accounts, update policies, and extensions. For containers or serverless, check execution permissions, dependent packages, configuration variables, and referenced secrets.
 
-Đối chiếu thay đổi IaC với baseline và policy-as-code của tổ chức. Xác định cấu hình nào được tạo từ module dùng chung, cấu hình nào bị ghi đè và ai có thể sửa sau khi triển khai. Một module đã được phê duyệt vẫn có thể tạo cấu hình không an toàn nếu tham số đầu vào cho phép mở quyền quá rộng.
+Compare IaC changes against organizational baselines and policy-as-code. Identify which configurations come from shared modules, which are overridden, and who can modify them post-deployment. Even an approved module can produce an insecure configuration if input parameters allow overly broad permissions.
 
-### 4.5. Log, giám sát và khả năng ứng phó
+### 4.5. Logging, monitoring, and response readiness
 
-Xác nhận sự kiện quản trị và truy cập cần thiết được ghi lại, log được gửi tới nơi tập trung và quyền xóa hoặc sửa log được giới hạn. Kiểm tra cảnh báo cho các sự kiện như mở quyền công khai, thay đổi firewall, cấp role đặc quyền, tắt mã hóa hoặc ngừng thu thập log.
+Confirm required management and access events are logged, logs flow to a central location, and permissions to delete or alter logs are restricted. Verify alerts for events such as opening public permissions, modifying firewalls, granting privileged roles, disabling encryption, or stopping log collection.
 
-Đảm bảo đội vận hành biết tài nguyên mới tồn tại và có hướng dẫn xử lý sự cố. Tài nguyên quan trọng cần có chủ sở hữu trực, quy trình sao lưu và khôi phục, cùng cách cô lập khi phát hiện xâm nhập.
+Ensure operations teams know the new resource exists and have incident-handling instructions. Critical resources require an on-call owner, backup and recovery procedures, and isolation steps when intrusion is detected.
 
-## 5. Quy trình rà soát trước và sau triển khai
+## 5. Pre- and post-deployment review process
 
-Một quy trình thực tế có thể gồm các bước sau:
+A practical workflow may consist of these steps:
 
-1. **Nhận yêu cầu hoặc sự kiện tạo mới.** Thu thập thay đổi IaC, thông tin yêu cầu, người khởi tạo, tài khoản cloud, loại tài nguyên và thời điểm dự kiến.
-2. **Đối chiếu kiến trúc và danh mục tài sản.** Xác định dịch vụ liên quan, dữ liệu, môi trường, chủ sở hữu và các phụ thuộc mới.
-3. **Đánh giá bề mặt tấn công.** Kiểm tra danh tính, mạng, dữ liệu, cấu hình nền, quyền quản trị và luồng kết nối.
-4. **Áp dụng kiểm soát tự động.** Chạy kiểm tra IaC, policy-as-code, secret scanning và quy tắc baseline. Chuyển phát hiện nghiêm trọng tới người có trách nhiệm.
-5. **Quyết định triển khai.** Cho phép khi các điều kiện bắt buộc đạt; yêu cầu sửa cấu hình khi có lỗi; hoặc xử lý ngoại lệ có chủ sở hữu, phạm vi và thời hạn.
-6. **Xác minh trạng thái thực tế.** Sau khi tạo, đọc cấu hình từ cloud control plane và so sánh với thay đổi đã duyệt. Xác nhận không có khác biệt ngoài dự kiến.
-7. **Ghi nhận và giám sát.** Cập nhật inventory, sơ đồ luồng dữ liệu, chủ sở hữu, cảnh báo và lịch rà soát. Theo dõi drift trong suốt vòng đời.
+1. **Receive request or creation event.** Collect IaC changes, request metadata, initiator, cloud account, resource type, and target timestamp.
+2. **Reconcile architecture and asset catalog.** Identify related services, data, environments, owners, and new dependencies.
+3. **Assess attack surface.** Inspect identities, networks, data, baseline configs, admin permissions, and connection flows.
+4. **Apply automated controls.** Run IaC checks, policy-as-code, secret scanning, and baseline rules. Route critical findings to accountable owners.
+5. **Make deployment decision.** Permit when mandatory conditions pass; require config fixes on errors; or process exceptions with owner, scope, and expiry.
+6. **Verify actual state.** After creation, read configuration from the cloud control plane and compare with the approved change. Confirm no unexpected differences.
+7. **Record and monitor.** Update inventory, data flow diagrams, owners, alerts, and review schedules. Monitor drift across the lifecycle.
 
-Luồng quyết định có thể biểu diễn như sau:
+The decision flow can be represented as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu hoặc sự kiện tạo tài nguyên] --> B[Thu thập metadata và thay đổi cấu hình]
-    B --> C[Đánh giá tài sản, dữ liệu, danh tính và mạng]
-    C --> D{Đạt baseline và chính sách?}
-    D -->|Có| E[Cho phép triển khai]
-    D -->|Không| F[Sửa cấu hình hoặc lập ngoại lệ]
-    F --> G{Ngoại lệ được phê duyệt?}
-    G -->|Không| H[Tạm dừng hoặc từ chối triển khai]
-    G -->|Có| E
-    E --> I[Xác minh cấu hình thực tế]
-    I --> J[Cập nhật inventory và giám sát drift]
+    A[Receive resource creation request or event] --> B[Collect metadata and configuration changes]
+    B --> C[Evaluate assets, data, identity, and network]
+    C --> D{Meets baseline and policies?}
+    D -->|Yes| E[Permit deployment]
+    D -->|No| F[Fix configuration or file exception]
+    F --> G{Exception approved?}
+    G -->|No| H[Pause or reject deployment]
+    G -->|Yes| E
+    E --> I[Verify actual configuration]
+    I --> J[Update inventory and monitor drift]
 ```
 
-Rà soát trước triển khai giúp chặn lỗi trước khi tạo tài nguyên. Rà soát sau triển khai xác nhận trạng thái thực tế, vì cấu hình có thể khác do tham số runtime, quyền kế thừa, mặc định của dịch vụ hoặc thay đổi được thực hiện ngoài pipeline.
+Pre-deployment review blocks errors before resource creation. Post-deployment review confirms actual state, since configurations may differ due to runtime parameters, inherited permissions, service defaults, or out-of-pipeline changes.
 
-## 6. Ưu tiên theo mức độ rủi ro
+## 6. Risk-based prioritization
 
-Khi số lượng yêu cầu lớn, hãy ưu tiên theo khả năng tài nguyên tạo ra đường tấn công và tác động tới hệ thống. Có thể xem xét các yếu tố:
+When request volume is high, prioritize by the resource's potential to create attack paths and system impact. Consider:
 
-- **Mức phơi bày:** public endpoint, public IP, kết nối từ mạng không tin cậy hoặc khả năng chia sẻ liên tài khoản.
-- **Độ nhạy của dữ liệu:** dữ liệu khách hàng, thông tin xác thực, dữ liệu tài chính hoặc dữ liệu có yêu cầu bảo vệ đặc biệt.
-- **Quyền của danh tính:** role quản trị, quyền tạo role, quyền đọc secret, quyền sửa policy hoặc quyền truy cập nhiều tài khoản.
-- **Mức quan trọng của dịch vụ:** ảnh hưởng đến xác thực, thanh toán, lưu trữ dữ liệu cốt lõi hoặc hoạt động sản xuất.
-- **Khả năng quan sát:** có log, cảnh báo và chủ sở hữu trực hay không.
-- **Khả năng lan truyền:** tài nguyên có thể kết nối sang nhiều workload, vùng mạng hoặc môi trường khác hay không.
+- **Exposure level:** public endpoints, public IPs, connections from untrusted networks, or cross-account sharing.
+- **Data sensitivity:** customer data, authentication credentials, financial data, or specially regulated data.
+- **Identity privileges:** admin roles, role-creation rights, secret-read rights, policy-edit rights, or multi-account access.
+- **Service criticality:** impact on authentication, payments, core data storage, or production operations.
+- **Observability:** presence of logs, alerts, and an on-call owner.
+- **Lateral spread potential:** whether the resource can connect to multiple workloads, network zones, or other environments.
 
-Ví dụ, một bucket chứa dữ liệu công khai trong môi trường thử nghiệm có thể có mức rủi ro thấp nếu được cấu hình đúng. Một bucket chứa bản sao dữ liệu khách hàng và có policy cho phép mọi principal đọc sẽ cần được xử lý ngay. Mức ưu tiên cần dựa trên cấu hình và ngữ cảnh thực tế, không chỉ dựa trên tên dịch vụ.
+For example, a bucket storing public data in a test environment may be low risk if properly configured. A bucket holding copies of customer data with a policy permitting any principal to read requires immediate handling. Priority must be based on actual configuration and context, not merely service name.
 
-## 7. Ví dụ thực tế: tạo cơ sở dữ liệu mới
+## 7. Practical example: creating a new database
 
-Một đội sản phẩm yêu cầu tạo database managed mới để lưu thông tin đơn hàng. Database nằm trong production và được ứng dụng backend truy cập. Người yêu cầu đề xuất bật public endpoint để thuận tiện cho việc kiểm thử từ máy cá nhân.
+A product team requests a new managed database to store order information. The database resides in production and is accessed by backend applications. The requester proposes enabling a public endpoint for convenience when testing from personal machines.
 
-Người rà soát xác định dữ liệu đơn hàng có thông tin khách hàng và database chỉ cần được truy cập từ backend trong mạng ứng dụng. Phương án được điều chỉnh như sau:
+The reviewer determines that order data contains customer information and the database only needs access from backends within the application network. The design is adjusted as follows:
 
-1. Database đặt trong private subnet và tắt public endpoint.
-2. Security group chỉ cho phép kết nối từ security group của backend trên cổng database cần thiết.
-3. Ứng dụng dùng danh tính workload riêng, chỉ có quyền cần thiết trên database; không dùng tài khoản quản trị cho truy vấn thông thường.
-4. Bật mã hóa khi lưu và khi truyền; khóa mã hóa do dịch vụ quản lý khóa kiểm soát với quyền sử dụng giới hạn.
-5. Bật audit log phù hợp, chuyển log tới vùng lưu trữ tập trung và cảnh báo thay đổi cấu hình truy cập.
-6. Thiết lập backup, thời gian lưu giữ và kiểm tra khả năng khôi phục theo yêu cầu dịch vụ.
+1. Place the database in a private subnet and disable the public endpoint.
+2. Security group permits connections only from the backend security group on the required database port.
+3. Application uses a dedicated workload identity with minimal database permissions; no admin account for routine queries.
+4. Enable encryption at rest and in transit; encryption keys controlled by KMS with restricted usage permissions.
+5. Enable appropriate audit logs, forward logs to central logging, and alert on access configuration changes.
+6. Configure backups, retention period, and restore testing per service requirements.
 
-Sau khi triển khai, đội rà soát đọc lại cấu hình database, security group và danh tính từ control plane. Họ kiểm tra kết nối từ backend được phép, thử kết nối từ một nguồn không được phép, xác nhận public endpoint không hoạt động và kiểm tra log được gửi tới nơi tập trung. Kết quả được liên kết với yêu cầu thay đổi và hồ sơ tài sản.
+After deployment, the review team reads back the database configuration, security group, and identity from the control plane. They verify permitted backend connectivity, test rejected connections from an unauthorized source, confirm the public endpoint is inactive, and verify logs arrive centrally. Results are linked to the change request and asset record.
 
-Nếu đội sản phẩm vẫn cần truy cập để kiểm thử, họ có thể dùng VPN hoặc môi trường phát triển riêng với dữ liệu phù hợp. Việc mở database production ra Internet không được xem là giải pháp mặc định cho sự thuận tiện.
+If the product team still needs testing access, they can use a VPN or a dedicated development environment with appropriate data. Exposing a production database to the Internet is not an acceptable default for convenience.
 
-## 8. Xử lý ngoại lệ và cấu hình không đạt
+## 8. Handling exceptions and non-compliant configurations
 
-Không phải mọi yêu cầu đều có thể đáp ứng ngay baseline. Một dịch vụ cũ có thể cần cổng đặc biệt hoặc một tích hợp đối tác có thể yêu cầu kết nối từ dải địa chỉ cụ thể. Khi đó, hồ sơ ngoại lệ cần nêu:
+Not every request can immediately meet the baseline. A legacy service may need a special port or a partner integration may require connections from a specific IP range. In such cases, the exception record must state:
 
-- Tài nguyên, tài khoản, môi trường và cấu hình cụ thể được ngoại lệ.
-- Lý do nghiệp vụ và lý do kỹ thuật khiến yêu cầu baseline chưa thể đáp ứng.
-- Đường tấn công hoặc tác động có thể phát sinh.
-- Biện pháp giảm thiểu bổ sung, phạm vi và cách kiểm thử.
-- Chủ sở hữu tài nguyên, người phê duyệt rủi ro và ngày hết hạn.
-- Điều kiện đóng ngoại lệ và kế hoạch chuyển về baseline.
+- Specific resource, account, environment, and configuration granted the exception.
+- Business and technical reasons why the baseline requirement cannot yet be met.
+- Potential attack paths or impacts.
+- Additional mitigations, scope, and testing methods.
+- Resource owner, risk approver, and expiration date.
+- Exception closure conditions and plan to return to baseline.
 
-Ngoại lệ cần được giới hạn theo tài nguyên, cổng, nguồn, đích và thời gian. Tránh tạo ngoại lệ rộng cho toàn bộ tài khoản hoặc project khi chỉ một workload cần quyền đặc biệt. Khi hết hạn, hệ thống phải nhắc người phụ trách rà soát, gia hạn có phê duyệt hoặc tự động thu hồi nếu quy trình cho phép.
+Exceptions must be scoped by resource, port, source, destination, and time. Avoid broad account- or project-wide exceptions when only one workload needs special access. Upon expiration, the system must remind the responsible owner to review, renew with approval, or automatically revoke if policy allows.
 
-Nếu cấu hình tạo ra rủi ro nghiêm trọng, chẳng hạn database chứa dữ liệu nhạy cảm có thể truy cập công khai, cần tạm dừng triển khai hoặc cô lập tài nguyên cho tới khi vấn đề được xử lý. Quyết định tiếp tục phải do người có thẩm quyền chấp nhận rủi ro theo quy trình của tổ chức.
+If a configuration introduces severe risk—such as a publicly accessible database containing sensitive data—pause deployment or isolate the resource until remediated. Decisions to proceed must be made by an authorized risk acceptor per organizational policy.
 
-## 9. Theo dõi drift và vòng đời tài nguyên
+## 9. Tracking drift and resource lifecycle
 
-Rà soát lúc tạo mới chỉ là điểm bắt đầu. Cấu hình có thể thay đổi khi đội vận hành thêm rule, mở rộng workload, thay role, bật tích hợp, khôi phục backup hoặc di chuyển region. Đây là **configuration drift**: trạng thái thực tế khác với trạng thái đã duyệt hoặc baseline mong đợi.
+Review at creation time is only the starting point. Configurations can change as operations teams add rules, scale workloads, change roles, enable integrations, restore backups, or migrate regions. This is **configuration drift**: actual state differing from approved state or expected baseline.
 
-Để phát hiện drift:
+To detect drift:
 
-- Lưu cấu hình mong đợi trong IaC hoặc hệ thống quản lý cấu hình có kiểm soát phiên bản.
-- Thu thập sự kiện thay đổi từ cloud audit log và liên kết với người hoặc workload khởi tạo.
-- Định kỳ đối chiếu trạng thái thực tế với baseline, policy và inventory.
-- Cảnh báo thay đổi có thể mở rộng quyền, công khai endpoint, tắt mã hóa hoặc làm mất log.
-- Gắn phát hiện drift với chủ sở hữu và thời hạn xử lý; xác minh lại sau khi sửa.
+- Store expected configurations in version-controlled IaC or configuration management systems.
+- Collect change events from cloud audit logs and correlate them to initiating users or workloads.
+- Periodically reconcile actual state against baselines, policies, and inventories.
+- Alert on changes that expand permissions, expose endpoints publicly, disable encryption, or drop logs.
+- Assign drift findings to owners with remediation deadlines; re-verify after fixes.
 
-Khi tài nguyên không còn cần thiết, cần thu hồi quyền và credential liên quan, xóa hoặc lưu trữ dữ liệu theo chính sách, xử lý snapshot và backup, gỡ DNS hoặc route, thu hồi public IP và cập nhật inventory. Một tài nguyên đã dừng workload nhưng vẫn còn endpoint, key hoặc bản sao dữ liệu có thể tiếp tục tạo rủi ro.
+When a resource is no longer needed, revoke associated permissions and credentials, delete or archive data per policy, handle snapshots and backups, remove DNS or routes, release public IPs, and update inventory. A stopped workload with lingering endpoints, keys, or data copies can continue to pose risk.
 
-## 10. Hồ sơ rà soát minh họa
+## 10. Illustrative review record
 
-Mẫu dưới đây cho thấy các trường thông tin nên lưu. Tên trường và trạng thái cần điều chỉnh theo hệ thống quản lý thay đổi của tổ chức.
+The template below shows fields that should be retained. Field names and statuses should be adapted to the organization's change management system.
 
 ```yaml
 change_id: CHG-2026-0318
@@ -195,15 +195,15 @@ cloud_scope:
   account: production-account
   region: ap-southeast-1
   environment: production
-purpose: "Lưu trữ dữ liệu đơn hàng"
+purpose: "Store order data"
 data_classification: "Confidential"
 owner: "Orders platform team"
 review:
-  identity: "Workload identity riêng, quyền truy cập theo database"
-  network: "Private endpoint; chỉ backend security group được phép"
-  data_protection: "Mã hóa khi lưu và truyền; backup được bật"
-  logging: "Audit log gửi tới logging workspace tập trung"
-  validation: "Đã thử kết nối được phép và kết nối bị từ chối"
+  identity: "Dedicated workload identity, database-scoped permissions"
+  network: "Private endpoint; only backend security group permitted"
+  data_protection: "Encryption at rest and in transit; backups enabled"
+  logging: "Audit logs forwarded to central logging workspace"
+  validation: "Tested permitted connection and rejected connection"
 decision: "Approved"
 reviewer: "Cloud security"
 evidence:
@@ -213,25 +213,25 @@ evidence:
 next_review: "2027-02-28"
 ```
 
-Không đưa mật khẩu, token, private key hoặc dữ liệu khách hàng vào hồ sơ. Dùng định danh tài nguyên và liên kết tới hệ thống bằng chứng có kiểm soát quyền truy cập. Cần giữ lại phiên bản cấu hình hoặc mã thay đổi đã được duyệt để có thể tái dựng quyết định khi điều tra sự cố.
+Do not include passwords, tokens, private keys, or customer data in records. Use resource identifiers and links to an access-controlled evidence system. Retain approved configuration versions or change code so decisions can be reconstructed during incident investigations.
 
-## 11. Checklist rà soát
+## 11. Review checklist
 
-Trước khi cho phép tài nguyên mới đi vào vận hành, hãy xác nhận:
+Before allowing a new resource into operation, confirm:
 
-- [ ] Có yêu cầu hoặc sự kiện tạo mới được ghi nhận và truy vết được người khởi tạo.
-- [ ] Tài nguyên có định danh, mục đích, cloud scope, môi trường và chủ sở hữu.
-- [ ] Dữ liệu được phân loại; nguồn, đích và luồng dữ liệu đã được xác định.
-- [ ] Danh tính người dùng và workload có quyền tối thiểu; trust policy và credential được kiểm tra.
-- [ ] Public endpoint, public IP, firewall rule, route và egress đã được rà soát.
-- [ ] Quyền truy cập dữ liệu, mã hóa, khóa, snapshot và backup phù hợp.
-- [ ] Image, runtime, secret, cấu hình nền và thay đổi IaC đáp ứng baseline.
-- [ ] Audit log, cảnh báo và quy trình ứng phó đã hoạt động.
-- [ ] Kiểm tra sau triển khai xác nhận trạng thái thực tế khớp với cấu hình đã duyệt.
-- [ ] Ngoại lệ có phạm vi, biện pháp giảm thiểu, người phê duyệt và ngày hết hạn.
-- [ ] Inventory, sơ đồ kết nối và lịch rà soát được cập nhật.
-- [ ] Có cơ chế phát hiện drift và quy trình thu hồi tài nguyên khi hết vòng đời.
+- [ ] A creation request or event is recorded and traceable to an initiator.
+- [ ] The resource has an identifier, purpose, cloud scope, environment, and owner.
+- [ ] Data is classified; sources, destinations, and data flows are identified.
+- [ ] User and workload identities follow least privilege; trust policies and credentials are checked.
+- [ ] Public endpoints, public IPs, firewall rules, routes, and egress are reviewed.
+- [ ] Data access permissions, encryption, keys, snapshots, and backups are appropriate.
+- [ ] Images, runtimes, secrets, baseline configs, and IaC changes meet the baseline.
+- [ ] Audit logs, alerts, and response procedures are active.
+- [ ] Post-deployment checks confirm actual state matches approved configuration.
+- [ ] Exceptions have scope, mitigations, approver, and expiration date.
+- [ ] Inventory, connectivity diagrams, and review schedules are updated.
+- [ ] Drift detection and end-of-life resource revocation processes are in place.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Rà soát tài nguyên cloud mới giúp tổ chức kiểm soát các điểm vào, danh tính, luồng dữ liệu và kết nối phát sinh khi hạ tầng thay đổi. Một quy trình tốt kết hợp kiểm tra trước triển khai, xác minh cấu hình thực tế sau triển khai và giám sát drift trong suốt vòng đời. Mỗi tài nguyên cần có mục đích, chủ sở hữu, phạm vi truy cập, biện pháp bảo vệ và bằng chứng kiểm tra để bề mặt tấn công luôn được nhận diện và quản lý.
+New cloud resource review helps organizations control entry points, identities, data flows, and connections created when infrastructure changes. An effective process combines pre-deployment checks, post-deployment verification of actual configurations, and lifecycle drift monitoring. Every resource must have a purpose, owner, access scope, protective controls, and verification evidence so the attack surface remains identified and managed.

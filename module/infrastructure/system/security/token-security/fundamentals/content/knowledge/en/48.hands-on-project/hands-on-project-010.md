@@ -1,68 +1,68 @@
-# Bổ sung multi-tenant authorization
+# Add Multi-Tenant Authorization
 
-## 1. Mục tiêu dự án
+## 1. Project Objectives
 
-Xây dựng một phần API cho nền tảng SaaS nơi nhiều tổ chức (tenant) cùng sử dụng một ứng dụng. Người dùng có thể là thành viên của một hoặc nhiều tenant, nhưng mỗi request chỉ được thao tác trên dữ liệu thuộc tenant mà họ đang hoạt động và có quyền truy cập.
+Build part of an API for a SaaS platform where multiple organizations (tenants) share one application. Users can be members of one or more tenants, but each request may operate only on data belonging to the tenant they are currently operating in and authorized to access.
 
-Điểm cần giải quyết là **tenant isolation**. Một người dùng có access token hợp lệ vẫn không được đọc, sửa hoặc xóa dữ liệu của tenant khác chỉ bằng cách thay `tenantId`, `projectId`, query parameter hoặc HTTP header. Hệ thống phải kết hợp xác minh token, kiểm tra membership, kiểm tra role/scope và truy vấn dữ liệu có điều kiện theo tenant.
+The core challenge is **tenant isolation**. A user with a valid access token must still be unable to read, modify, or delete another tenant's data simply by altering `tenantId`, `projectId`, query parameters, or HTTP headers. The system must combine token validation, membership verification, role/scope checks, and tenant-scoped data queries.
 
-Trong nền tảng **Security Token Security Fundamentals**, dự án vận dụng mô hình tin cậy và vòng đời JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC, issuer, audience, scope, lưu trữ và thu hồi. Kết quả là một vertical slice có thể chạy trong môi trường phát triển: đăng nhập bằng access token, chọn tenant đang hoạt động, quản lý project trong tenant và chứng minh bằng integration test rằng truy cập chéo tenant bị từ chối.
+Within **Security Token Security Fundamentals**, this project applies trust models and lifecycles of JWTs, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, issuers, audiences, scopes, storage, and revocation. The outcome is a runnable vertical slice in a development environment: log in with an access token, select an active tenant, manage projects within that tenant, and prove via integration tests that cross-tenant access is rejected.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-- Phân biệt authentication với authorization theo tenant.
-- Thiết kế tenant context có nguồn gốc từ token do issuer tin cậy phát hành.
-- Kiểm tra membership và role theo từng tenant.
-- Ràng buộc truy vấn, cập nhật và quan hệ dữ liệu bằng `tenant_id`.
-- Ngăn IDOR/BOLA và giả mạo tenant qua request parameter/header.
-- Kiểm thử quyền đọc, ghi, quản trị, thu hồi membership và các đường gọi nội bộ.
-- Đánh giá khi nào cần database row-level security (RLS) như một lớp phòng vệ bổ sung.
+- Distinguish authentication from tenant-level authorization.
+- Design a tenant context sourced from a token issued by a trusted issuer.
+- Validate membership and roles on a per-tenant basis.
+- Constrain queries, updates, and data relationships using `tenant_id`.
+- Prevent IDOR/BOLA and tenant spoofing via request parameters/headers.
+- Test read, write, administrative permissions, membership revocation, and internal call paths.
+- Evaluate when database row-level security (RLS) is needed as an additional defense layer.
 
-## 2. Bài toán và phạm vi
+## 2. Problem and Scope
 
-### 2.1. Tình huống nghiệp vụ
+### 2.1. Business Scenario
 
-Một SaaS quản lý tài liệu và dự án có hai tổ chức:
+A document and project management SaaS has two organizations:
 
-- **Tenant A — Acme:** có người dùng Alice là tenant admin và Bob là project member.
-- **Tenant B — Globex:** có người dùng Carol là tenant admin.
+- **Tenant A — Acme:** user Alice is a tenant admin and Bob is a project member.
+- **Tenant B — Globex:** user Carol is a tenant admin.
 
-Alice có thể là thành viên của cả Acme và Globex, nhưng trong một phiên làm việc cô đang chọn Acme. Access token của phiên đó mang tenant context Acme. Alice chỉ được đọc project thuộc Acme theo membership và quyền của cô. Cô không thể đổi path thành tenant B hoặc gửi `X-Tenant-Id: Globex` để truy cập dữ liệu của Globex.
+Alice may belong to both Acme and Globex, but in a given session she has selected Acme. That session's access token carries the Acme tenant context. Alice may only read projects belonging to Acme according to her membership and permissions. She cannot change the path to tenant B or send `X-Tenant-Id: Globex` to access Globex's data.
 
-### 2.2. Phạm vi cần triển khai
+### 2.2. Implementation Scope
 
-| Thành phần | Phạm vi dự án |
+| Component | Project Scope |
 | --- | --- |
-| Identity provider / authorization server | Cấp access token có issuer, audience, subject, scope và tenant context đã được xác minh. Có thể dùng AS test hoặc môi trường phát triển. |
-| Resource server | Spring Boot API xác minh access token và thực thi authorization. |
-| Tenant membership | Lưu quan hệ user–tenant, trạng thái membership và role trong tenant. |
-| Project API | Tạo, đọc, cập nhật và liệt kê project trong tenant hiện hành. |
-| Persistence | Mọi thao tác dữ liệu project đều bị giới hạn theo `tenant_id`; có constraint ngăn quan hệ chéo tenant. |
-| Audit | Ghi nhận quyết định truy cập quan trọng mà không lưu raw token. |
-| Test | Unit test policy và integration test qua HTTP/filter chain/database. |
+| Identity provider / authorization server | Issues access tokens with verified issuer, audience, subject, scopes, and tenant context. Can use a test AS or development environment. |
+| Resource server | Spring Boot API that verifies access tokens and enforces authorization. |
+| Tenant membership | Stores user–tenant relationships, membership status, and roles within each tenant. |
+| Project API | Creates, reads, updates, and lists projects within the active tenant. |
+| Persistence | All project data operations are scoped by `tenant_id`; constraints prevent cross-tenant relationships. |
+| Audit | Records critical access decisions without storing raw tokens. |
+| Tests | Policy unit tests and integration tests across HTTP/filter chain/database. |
 
-Không cần xây dựng một identity provider hoàn chỉnh trong dự án nếu đã có môi trường OAuth/OIDC. Có thể dùng authorization server test để phát hành token fixture. Điều quan trọng là resource server nhận token thật theo profile đã định và xác minh token trước khi sử dụng claims.
+There is no need to build a full identity provider in this project if an OAuth/OIDC environment already exists. A test authorization server can issue token fixtures. What matters is that the resource server receives real tokens matching the defined profile and verifies them before trusting claims.
 
-### 2.3. Ngoài phạm vi
+### 2.3. Out of Scope
 
-- Xây dựng UI quản trị tenant hoàn chỉnh.
-- Thanh toán, billing và provisioning SaaS.
-- Xây dựng hệ thống policy engine phân tán.
-- Tự triển khai thuật toán ký JWT hoặc mật mã.
-- Tự phát hành token production từ một endpoint ứng dụng không được bảo vệ.
+- Building a complete tenant administration UI.
+- Billing, invoicing, and SaaS provisioning.
+- Building a distributed policy engine.
+- Implementing JWT signing algorithms or cryptography from scratch.
+- Issuing production tokens from an unprotected application endpoint.
 
-## 3. Nguyên tắc thiết kế bảo mật
+## 3. Security Design Principles
 
-1. **Tenant context phải đến từ nguồn tin cậy.** `tenant_id` trong access token chỉ được tin sau khi chữ ký/introspection, issuer, audience, thời hạn và token profile đã được xác minh.
-2. **Request không tự cấp quyền.** Path, query parameter, body và header có thể chọn tài nguyên hoặc tenant cần thao tác, nhưng không chứng minh người gọi là thành viên của tenant đó.
-3. **Kiểm tra membership ở phía server.** Token có tenant context không thay thế trạng thái membership, đặc biệt khi user bị suspend hoặc bị remove sau lúc token được cấp.
-4. **Mọi truy vấn dữ liệu đều có tenant scope.** Không tải object toàn cục rồi chỉ dựa vào UI hoặc gateway để giới hạn kết quả.
-5. **Role luôn gắn với tenant.** `ADMIN` của Tenant A không tự động là admin của Tenant B.
-6. **Service sở hữu quyết định trên tài nguyên.** Gateway có thể lọc token và scope ở edge, nhưng service phải kiểm tra tenant, membership và quyền trên project.
-7. **Mặc định từ chối.** Thiếu tenant context, membership không rõ, token không hợp lệ hoặc dependency xác minh lỗi thì không cấp quyền.
-8. **Không ghi bearer token.** Log và audit chỉ lưu tham chiếu cùng mã lý do cần thiết.
+1. **Tenant context must come from a trusted source.** `tenant_id` in an access token is trusted only after signature/introspection, issuer, audience, lifetime, and token profile are verified.
+2. **Requests never grant permissions themselves.** Path, query parameters, body, and headers can select a resource or target tenant, but never prove the caller is a member of that tenant.
+3. **Check membership server-side.** A token carrying tenant context does not replace live membership status, especially if a user is suspended or removed after the token was issued.
+4. **Every data query is tenant-scoped.** Never fetch global objects and rely solely on UI or gateway filtering to restrict results.
+5. **Roles are always bound to a tenant.** `ADMIN` of Tenant A is not automatically an admin of Tenant B.
+6. **Services own resource decisions.** Gateways may filter tokens and scopes at the edge, but services must check tenant, membership, and project-level permissions.
+7. **Default deny.** Missing tenant context, unclear membership, invalid token, or verification dependency failure must deny access.
+8. **Never log bearer tokens.** Logs and audits store only references along with necessary reason codes.
 
-## 4. Kiến trúc mục tiêu
+## 4. Target Architecture
 
 ```mermaid
 flowchart TD
@@ -78,22 +78,22 @@ flowchart TD
     RS --> AU[Security Audit]
 ```
 
-Luồng request:
+Request flow:
 
-1. Client gửi access token tới API.
-2. Resource server xác minh token theo issuer, audience, thuật toán, thời hạn và token type. Với opaque token, resource server gọi introspection theo cấu hình tin cậy.
-3. Resource server tạo `TenantActor` từ subject và tenant claim đã xác minh.
-4. Service kiểm tra membership đang active và quyền phù hợp.
-5. Repository chỉ truy vấn bản ghi thuộc tenant của `TenantActor`.
-6. Service ghi audit event phù hợp rồi trả kết quả.
+1. Client sends an access token to the API.
+2. The resource server validates the token for issuer, audience, algorithm, lifetime, and token type. For opaque tokens, it calls introspection per trusted configuration.
+3. The resource server constructs `TenantActor` from the verified subject and tenant claim.
+4. The service checks active membership and appropriate permissions.
+5. The repository queries only records belonging to `TenantActor`'s tenant.
+6. The service records appropriate audit events and returns the result.
 
-Gateway có thể kiểm tra token và scope ở edge để từ chối sớm. Service vẫn thực hiện các kiểm tra cốt lõi vì service sở hữu dữ liệu và có thể có caller nội bộ khác.
+The gateway may validate tokens and scopes at the edge to fail fast. The service still performs core checks because it owns the data and may have other internal callers.
 
-## 5. Thiết kế access token và tenant context
+## 5. Designing Access Tokens and Tenant Context
 
-### 5.1. Claims đề xuất
+### 5.1. Suggested Claims
 
-Ví dụ payload minh họa của access token JWT:
+Illustrative JWT access token payload:
 
 ```json
 {
@@ -109,42 +109,42 @@ Ví dụ payload minh họa của access token JWT:
 }
 ```
 
-Các giá trị trên chỉ là dữ liệu giả để minh họa. Trong triển khai thực tế:
+The values above are dummy data for illustration. In real deployments:
 
-- `iss` phải khớp issuer đã cấu hình.
-- `sub` là định danh subject ổn định trong namespace của issuer.
-- `aud` phải chứa audience dành cho API này (`projects-api`).
-- `exp`, `iat` và `nbf` (nếu có) phải được kiểm tra theo clock skew có giới hạn.
-- `scope` chỉ chứa quyền API được cấp.
-- `tenant_id` là custom claim thể hiện tenant đang hoạt động đã được issuer xác nhận.
-- `token_use` hoặc token profile phải phân biệt access token với ID token nếu hệ thống cần claim này.
+- `iss` must match the configured issuer.
+- `sub` is a stable subject identifier within the issuer's namespace.
+- `aud` must contain the audience intended for this API (`projects-api`).
+- `exp`, `iat`, and `nbf` (if present) must be checked within bounded clock skew.
+- `scope` contains only granted API permissions.
+- `tenant_id` is a custom claim representing the active tenant confirmed by the issuer.
+- `token_use` or token profile must distinguish access tokens from ID tokens if the system relies on this claim.
 
-`tenant_id` không phải claim chuẩn bắt buộc của OAuth 2.0. Đây là quy ước ứng dụng giữa authorization server và resource server, cần được định nghĩa, phát hành và kiểm tra nhất quán. Không tự lấy tenant từ `sub` hoặc suy ra từ email domain.
+`tenant_id` is not a mandatory standard OAuth 2.0 claim. It is an application convention between the authorization server and resource server that must be defined, issued, and validated consistently. Never derive tenant from `sub` or infer it from an email domain.
 
-### 5.2. Vì sao không nhét mọi membership vào token?
+### 5.2. Why Not Put Every Membership in the Token?
 
-Một user có thể tham gia nhiều tenant và role có thể thay đổi. Nếu token mang danh sách toàn bộ tenant và quyền, token có thể lớn, stale và khó thu hồi từng membership. Dự án dùng một tenant đang hoạt động trong `tenant_id`; service kiểm tra membership hiện tại trong database hoặc cache có TTL/invalidation phù hợp.
+A user may belong to many tenants and roles can change. Putting the full list of tenants and permissions inside a token makes it bloated, stale, and hard to revoke per membership. This project uses a single active tenant in `tenant_id`; the service checks current membership in the database or a cache with appropriate TTL/invalidation.
 
-Khi người dùng chuyển tenant:
+When a user switches tenants:
 
-1. Client yêu cầu chọn tenant.
-2. Backend/authorization server xác minh user đang có membership active tại tenant đó.
-3. Authorization server cấp access token mới có `tenant_id` tương ứng, hoặc hệ thống dùng một cơ chế session/delegation đã được định nghĩa.
-4. Resource server chỉ chấp nhận tenant context trong token mới.
+1. Client requests to select a tenant.
+2. Backend/authorization server verifies the user has active membership in that tenant.
+3. Authorization server issues a new access token with the corresponding `tenant_id`, or the system uses a defined session/delegation mechanism.
+4. The resource server accepts only the tenant context in the new token.
 
-Không cho client tự sửa JWT payload hoặc gửi tenant ID mới trong header để chuyển tenant. Nếu dùng opaque token, introspection response cần cung cấp tenant context tương đương theo hợp đồng của AS.
+Never allow clients to alter JWT payloads or send a new tenant ID in a header to switch tenants. If using opaque tokens, the introspection response must supply equivalent tenant context per the AS contract.
 
-### 5.3. Access token, ID token và refresh token
+### 5.3. Access Tokens, ID Tokens, and Refresh Tokens
 
-- **Access token:** gửi tới Projects API và được kiểm tra theo audience `projects-api`.
-- **ID token:** dành cho OIDC client xác minh đăng nhập; không gửi thay access token tới Projects API.
-- **Refresh token:** chỉ gửi tới token endpoint để lấy access token mới; không gửi tới Project API hoặc lưu trong audit.
+- **Access token:** sent to the Projects API and validated against audience `projects-api`.
+- **ID token:** meant for the OIDC client to verify login; never sent in place of an access token to the Projects API.
+- **Refresh token:** sent only to the token endpoint to obtain new access tokens; never sent to the Project API or stored in audits.
 
-## 6. Mô hình dữ liệu multi-tenant
+## 6. Multi-Tenant Data Model
 
-Mọi bảng chứa dữ liệu tenant-owned cần có `tenant_id` rõ ràng. Các quan hệ phải bảo đảm hai đầu thuộc cùng tenant.
+Every table holding tenant-owned data needs an explicit `tenant_id`. Relationships must enforce that both ends belong to the same tenant.
 
-### 6.1. Sơ đồ dữ liệu
+### 6.1. Data Diagram
 
 ```mermaid
 erDiagram
@@ -185,9 +185,9 @@ erDiagram
     }
 ```
 
-### 6.2. SQL schema minh họa
+### 6.2. Illustrative SQL Schema
 
-Ví dụ dưới đây dùng PostgreSQL và UUID. Có thể điều chỉnh kiểu ID theo database của dự án.
+The example below uses PostgreSQL and UUIDs. ID types can be adjusted to match your project's database.
 
 ```sql
 CREATE TABLE tenant (
@@ -241,69 +241,69 @@ CREATE TABLE project_member (
 );
 ```
 
-Composite primary key và foreign key làm cho quan hệ project/member được ràng buộc trong cùng tenant. Khi xóa membership, policy nghiệp vụ cần quyết định chuyển owner, xóa project member hay từ chối xóa; không để constraint bị vô hiệu hóa để vượt tenant boundary.
+Composite primary keys and foreign keys constrain project/member relationships within the same tenant. When removing a membership, business policy must decide whether to transfer ownership, remove project members, or deny deletion; never disable constraints to bypass tenant boundaries.
 
-### 6.3. Quy tắc dữ liệu
+### 6.3. Data Rules
 
-- Mọi bảng tenant-owned có `tenant_id NOT NULL`.
-- Mọi unique constraint trên dữ liệu tenant-owned cần cân nhắc đưa `tenant_id` vào khóa, ví dụ `UNIQUE (tenant_id, slug)`.
-- Foreign key giữa hai bảng tenant-owned phải bao gồm `tenant_id` ở cả hai phía.
-- Không lấy `tenant_id` từ request body để ghi trực tiếp; service lấy từ `TenantActor`.
-- Không truy vấn `findById(id)` rồi dựa vào controller để kiểm tra tenant; truy vấn phải scope ngay từ repository.
-- Khi cập nhật/xóa, điều kiện `WHERE` phải gồm cả ID và tenant ID.
+- Every tenant-owned table has `tenant_id NOT NULL`.
+- Every unique constraint on tenant-owned data should include `tenant_id` in the key, e.g., `UNIQUE (tenant_id, slug)`.
+- Foreign keys between two tenant-owned tables must include `tenant_id` on both sides.
+- Never take `tenant_id` directly from a request body for writes; the service derives it from `TenantActor`.
+- Never query `findById(id)` and rely on a controller check for tenant isolation; queries must be scoped right in the repository.
+- On updates/deletes, the `WHERE` clause must include both ID and tenant ID.
 
-## 7. Thiết kế authorization policy
+## 7. Designing Authorization Policy
 
-### 7.1. Role theo tenant
+### 7.1. Tenant-Scoped Roles
 
-Ví dụ role trong phạm vi tenant:
+Example tenant-scoped roles:
 
-| Role | Quyền trong tenant hiện hành |
+| Role | Permissions Within Current Tenant |
 | --- | --- |
-| `TENANT_ADMIN` | Quản lý membership và project trong tenant, theo policy ứng dụng. |
-| `PROJECT_MANAGER` | Tạo project, cập nhật project được giao và quản lý thành viên project nếu được cấp quyền. |
-| `PROJECT_MEMBER` | Đọc project được tham gia và thực hiện hành động được cấp. |
-| `READ_ONLY` | Chỉ đọc tài nguyên được phép trong tenant. |
+| `TENANT_ADMIN` | Manages memberships and projects within the tenant, per application policy. |
+| `PROJECT_MANAGER` | Creates projects, updates assigned projects, and manages project members if authorized. |
+| `PROJECT_MEMBER` | Reads joined projects and performs granted actions. |
+| `READ_ONLY` | Read-only access to permitted resources within the tenant. |
 
-Không dùng một claim `role=ADMIN` toàn cục để đại diện cho tenant admin. Role cần được gắn với tenant hoặc lấy từ membership record tương ứng. Platform administrator (nếu có) là một vai trò đặc biệt ngoài tenant, phải có permission riêng, quy trình break-glass và audit chặt chẽ.
+Never use a global `role=ADMIN` claim to represent a tenant admin. Roles must be scoped to a tenant or resolved from the corresponding membership record. Platform administrators (if any) are a distinct out-of-tenant role requiring separate permissions, break-glass procedures, and strict auditing.
 
-### 7.2. Authorization matrix
+### 7.2. Authorization Matrix
 
-| Hành động | Tenant admin | Project manager | Project member | User không có membership |
+| Action | Tenant Admin | Project Manager | Project Member | User Without Membership |
 | --- | --- | --- | --- | --- |
-| Liệt kê project trong tenant | Allow | Allow theo policy | Chỉ project được tham gia hoặc danh sách được cấp | Deny |
-| Tạo project | Allow | Allow | Deny | Deny |
-| Đọc project | Allow trong tenant | Allow nếu được giao | Allow nếu là member | Deny |
-| Cập nhật project | Allow trong tenant | Allow nếu được giao | Deny hoặc theo quyền cụ thể | Deny |
-| Quản lý membership tenant | Allow | Deny | Deny | Deny |
-| Đọc project tenant khác | Deny | Deny | Deny | Deny |
+| List projects in tenant | Allow | Allow per policy | Only joined projects or permitted list | Deny |
+| Create project | Allow | Allow | Deny | Deny |
+| Read project | Allow within tenant | Allow if assigned | Allow if member | Deny |
+| Update project | Allow within tenant | Allow if assigned | Deny or per specific permission | Deny |
+| Manage tenant membership | Allow | Deny | Deny | Deny |
+| Read another tenant's project | Deny | Deny | Deny | Deny |
 
-Đây là policy mẫu cho bài thực hành. Nhóm triển khai phải chọn rõ semantics cho từng action và đưa vào test. Không suy ra quyền từ việc user biết UUID của project.
+This is a sample policy for the lab. The implementation team must define exact semantics for each action and encode them in tests. Never infer permissions just because a user knows a project's UUID.
 
-### 7.3. Ba lớp kiểm tra
+### 7.3. Three Layers of Checks
 
-1. **API scope:** token có `projects:read` hoặc `projects:write` không?
-2. **Tenant membership/role:** subject có membership active ở tenant trong token không, và role có cho phép action không?
-3. **Resource permission:** user có quyền trên project cụ thể không, project có thuộc tenant đó không và trạng thái project có cho phép action không?
+1. **API scope:** does the token carry `projects:read` or `projects:write`?
+2. **Tenant membership/role:** does the subject hold active membership in the token's tenant, and does the role permit the action?
+3. **Resource permission:** does the user have permission on the specific project, does the project belong to that tenant, and does the project's state allow the action?
 
-Chỉ khi cả ba lớp cần thiết đều đạt mới thực hiện nghiệp vụ.
+Business logic executes only when all three required checks pass.
 
-## 8. Thiết kế API
+## 8. API Design
 
-API mẫu dùng tenant context trong access token. Path không cần lặp lại tenant ID cho các thao tác thông thường; điều này giảm nguy cơ client tự chọn tenant ngoài context.
+The sample API relies on tenant context in the access token. Paths do not need to repeat the tenant ID for standard operations; this reduces the risk of clients selecting an out-of-context tenant.
 
-| Method | Endpoint | Scope | Mô tả |
+| Method | Endpoint | Scope | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/projects` | `projects:read` | Liệt kê project trong tenant hiện hành mà actor được xem. |
-| `POST` | `/api/projects` | `projects:write` | Tạo project trong tenant hiện hành. |
-| `GET` | `/api/projects/{projectId}` | `projects:read` | Đọc project theo ID nhưng luôn scope theo tenant. |
-| `PATCH` | `/api/projects/{projectId}` | `projects:write` | Cập nhật project nếu role/resource policy cho phép. |
-| `DELETE` | `/api/projects/{projectId}` | `projects:write` | Xóa hoặc archive project theo policy. |
-| `GET` | `/api/me/tenant-context` | token hợp lệ | Trả tenant context và quyền tối thiểu phục vụ UI. |
+| `GET` | `/api/projects` | `projects:read` | Lists projects in the active tenant visible to the actor. |
+| `POST` | `/api/projects` | `projects:write` | Creates a project in the active tenant. |
+| `GET` | `/api/projects/{projectId}` | `projects:read` | Reads a project by ID, always scoped to the tenant. |
+| `PATCH` | `/api/projects/{projectId}` | `projects:write` | Updates a project if role/resource policy permits. |
+| `DELETE` | `/api/projects/{projectId}` | `projects:write` | Deletes or archives a project per policy. |
+| `GET` | `/api/me/tenant-context` | valid token | Returns tenant context and minimal UI permissions. |
 
-Nếu API phải dùng path `/api/tenants/{tenantId}/projects`, service cần so sánh `tenantId` trên path với tenant context đã xác minh, sau đó vẫn kiểm tra membership. Path là selector; nó không cấp quyền.
+If an API must use `/api/tenants/{tenantId}/projects`, the service must compare `tenantId` in the path against the verified tenant context and still verify membership. The path is a selector; it does not grant permissions.
 
-Ví dụ request tạo project:
+Example create-project request:
 
 ```http
 POST /api/projects HTTP/1.1
@@ -315,13 +315,13 @@ Content-Type: application/json
 }
 ```
 
-Client không gửi `tenant_id` trong body. Server lấy tenant từ principal đã xác minh. Nếu API buộc phải nhận tenant ID cho mục đích chọn context, server phải xác minh membership và ràng buộc token/context trước khi thực hiện.
+The client does not send `tenant_id` in the body. The server reads the tenant from the verified principal. If an API must accept a tenant ID to choose context, the server must verify membership and bind the token/context before executing.
 
-## 9. Triển khai trong Spring Security
+## 9. Implementation in Spring Security
 
-Các ví dụ dưới đây minh họa cách tổ chức code. Tên package và cấu hình cần điều chỉnh theo phiên bản Spring Boot/Spring Security của dự án.
+The examples below illustrate code organization. Package names and configuration must be adapted to your project's Spring Boot/Spring Security version.
 
-### 9.1. Cấu hình Resource Server
+### 9.1. Resource Server Configuration
 
 ```java
 @Configuration
@@ -366,11 +366,11 @@ public class SecurityConfiguration {
 }
 ```
 
-Ví dụ giả định issuer phát hành claim `token_use=access`. Nếu provider dùng JWT access token profile khác, hãy validate theo profile thực tế, không tự thêm claim rồi mong provider phát hành. Cấu hình production cần giới hạn thuật toán/key type và xử lý clock skew theo policy. Nếu dùng opaque token, thay decoder JWT bằng opaque token introspector và yêu cầu introspection response có metadata tenant phù hợp.
+The example assumes the issuer emits `token_use=access`. If your provider uses a different JWT access token profile, validate according to the actual profile rather than inventing claims and hoping the provider emits them. Production configs must restrict algorithms/key types and configure clock skew per policy. If using opaque tokens, replace the JWT decoder with an opaque token introspector and require appropriate tenant metadata in the introspection response.
 
-### 9.2. Chuyển scope thành authority
+### 9.2. Mapping Scopes to Authorities
 
-Spring Security có thể ánh xạ scope thành authority dạng `SCOPE_projects:read`. Controller có thể yêu cầu scope ở lớp API:
+Spring Security can map scopes to authorities formatted as `SCOPE_projects:read`. Controllers can enforce scopes at the API layer:
 
 ```java
 @RestController
@@ -388,9 +388,9 @@ public class ProjectController {
 }
 ```
 
-Annotation scope chỉ là lớp đầu tiên. `ProjectService` vẫn phải kiểm tra membership và resource-level authorization.
+Scope annotations are only the first layer. `ProjectService` must still verify membership and resource-level authorization.
 
-### 9.3. Tạo TenantActor từ principal đã xác minh
+### 9.3. Constructing TenantActor from the Verified Principal
 
 ```java
 public record TenantActor(
@@ -423,9 +423,9 @@ public record TenantActor(
 }
 ```
 
-Không tạo `TenantActor` từ request header hoặc body. Nếu `tenant_id` không đúng định dạng, thiếu hoặc không được issuer phát hành theo contract, từ chối request. Với opaque token, tạo actor từ principal do introspector tin cậy trả về sau khi kiểm tra response.
+Never build `TenantActor` from request headers or bodies. If `tenant_id` is malformed, missing, or not issued by the issuer per contract, reject the request. For opaque tokens, construct the actor from the principal returned by the trusted introspector after validating the response.
 
-### 9.4. Kiểm tra membership và resource trong service
+### 9.4. Verifying Membership and Resource in the Service
 
 ```java
 @Service
@@ -462,11 +462,11 @@ public class ProjectService {
 }
 ```
 
-Đây là skeleton minh họa; cần bổ sung constructor, mapping entity và policy thực tế. Điểm bắt buộc là truy vấn `findByIdAndTenantId`, không truy vấn project theo ID toàn cục rồi chỉ dựa vào controller. Khi user không có quyền xem project, có thể trả 404 để không tiết lộ sự tồn tại của object ở tenant khác; thống nhất semantics này trong API contract.
+This is an illustrative skeleton; add constructors, entity mappings, and real policies. The mandatory rule is querying `findByIdAndTenantId`, never fetching a project by global ID and relying solely on the controller. When a user lacks permission to view a project, 404 may be returned to avoid disclosing the existence of objects in other tenants; standardize these semantics in the API contract.
 
-Nếu `sub` của issuer không phải UUID nội bộ, lưu cặp `(issuer, subject)` trong bảng identity mapping và tra cứu membership qua internal user ID. Không giả định `sub` luôn cùng namespace giữa các issuer.
+If the issuer's `sub` is not an internal UUID, store the `(issuer, subject)` pair in an identity mapping table and look up membership via the internal user ID. Never assume `sub` shares the same namespace across issuers.
 
-### 9.5. Repository luôn có tenant scope
+### 9.5. Always-Tenant-Scoped Repository
 
 ```java
 public interface ProjectRepository extends JpaRepository<Project, UUID> {
@@ -486,13 +486,13 @@ public interface ProjectRepository extends JpaRepository<Project, UUID> {
 }
 ```
 
-Đối với bulk update/delete, luôn có tenant predicate và kiểm tra số row bị ảnh hưởng. Nếu kết quả bằng 0, trả not found hoặc access denied theo API contract. Các query native, report, export và background job cũng phải áp dụng tenant scope.
+For bulk updates/deletes, always include a tenant predicate and check the affected row count. If the result is 0, return not found or access denied per API contract. Native queries, reports, exports, and background jobs must also enforce tenant scope.
 
-## 10. Database row-level security (tùy chọn tăng cường)
+## 10. Database Row-Level Security (Optional Reinforcement)
 
-Với PostgreSQL, có thể bật RLS để database tự giới hạn row theo tenant context. Đây là lớp defense in depth; nó không thay thế xác minh token và authorization ở service.
+With PostgreSQL, RLS can be enabled so the database itself limits rows by tenant context. This is a defense-in-depth layer; it does not replace token verification and service-layer authorization.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```sql
 ALTER TABLE project ENABLE ROW LEVEL SECURITY;
@@ -508,42 +508,42 @@ WITH CHECK (
 );
 ```
 
-Trong mỗi transaction, service đặt tenant context đã xác minh:
+Inside each transaction, the service sets the verified tenant context:
 
 ```sql
 SELECT set_config('app.tenant_id', :tenantId, true);
 ```
 
-Tham số `true` giới hạn setting trong transaction hiện tại. Không dùng session-level setting trên connection pool nếu không có cơ chế reset đáng tin cậy; connection được tái sử dụng có thể mang tenant context của request trước. Database role của ứng dụng không được có `BYPASSRLS`; kiểm tra quyền owner/table và hành vi `FORCE ROW LEVEL SECURITY` theo cấu hình thực tế.
+The `true` argument scopes the setting to the current transaction. Never use session-level settings on a connection pool without reliable reset mechanisms; a reused connection could retain the previous request's tenant context. The application database role must not have `BYPASSRLS`; verify table owner privileges and `FORCE ROW LEVEL SECURITY` behavior in your actual setup.
 
-Nếu chưa dùng RLS, repository scoping và composite constraints vẫn là yêu cầu bắt buộc. Nếu dùng RLS, test phải xác minh cả transaction rollback, connection reuse và tenant context không rò giữa request.
+If RLS is not enabled yet, repository scoping and composite constraints remain mandatory. If RLS is enabled, tests must verify transaction rollbacks, connection reuse, and zero tenant context leakage across requests.
 
-## 11. Tenant context trong async và service-to-service
+## 11. Tenant Context in Async and Service-to-Service Flows
 
-`ThreadLocal` hoặc request-scoped context có thể tiện nhưng dễ rò tenant khi dùng thread pool, `@Async`, reactive pipeline hoặc message consumer. Ưu tiên truyền `TenantActor`/tenant ID tường minh qua application service và command object. Nếu dùng context holder, phải cleanup trong `finally` và có test tái sử dụng thread.
+`ThreadLocal` or request-scoped contexts may be convenient, but easily leak tenants when using thread pools, `@Async`, reactive pipelines, or message consumers. Prefer passing `TenantActor`/tenant ID explicitly through application services and command objects. If a context holder is used, clean it up in `finally` and write thread-reuse tests.
 
-Với service-to-service:
+For service-to-service calls:
 
-- Dùng workload identity hoặc access token dành cho service nhận.
-- Nếu gọi thay mặt user, dùng token exchange/delegation theo policy; giữ cả actor và subject rõ ràng.
-- Downstream service xác minh issuer, audience, scope và tenant context của token nhận được.
-- Không tin tenant header do service upstream tự gửi nếu kênh và nguồn assertion chưa được xác thực.
-- Background job cần service identity riêng và danh sách tenant được phép xử lý; không tự đặt tenant ID từ message mà không xác minh nguồn job và phạm vi công việc.
+- Use workload identities or access tokens intended for the receiving service.
+- When calling on behalf of a user, use token exchange/delegation per policy; keep both actor and subject explicit.
+- Downstream services verify issuer, audience, scope, and tenant context of the incoming token.
+- Never trust tenant headers self-asserted by an upstream service if the channel and assertion source are unverified.
+- Background jobs require their own service identity and list of authorized tenants; never blindly take a tenant ID from a message without verifying the job source and work scope.
 
-## 12. Cache và thu hồi membership
+## 12. Caching and Membership Revocation
 
-Nếu membership được cache, việc remove/suspend user có thể chưa có hiệu lực ngay ở mọi instance. Thiết kế phải nêu rõ thời gian tối đa từ lúc thay đổi membership tới lúc quyền bị thu hồi.
+If membership is cached, removing/suspending a user may not take effect immediately across all instances. The design must specify the maximum time from a membership change until access is revoked.
 
-- Cache key phải bao gồm issuer/subject và tenant ID, không chỉ subject.
-- TTL phù hợp revocation SLA; quyền quản trị nhạy cảm có thể cần đọc nguồn trạng thái trực tiếp.
-- Có cơ chế invalidation khi membership bị revoke hoặc role thay đổi.
-- Không cache authorization decision theo project ID mà thiếu tenant context.
-- Khi cache unavailable, không suy diễn user là member.
-- Refresh token rotation và access token expiry vẫn cần policy riêng; thu hồi membership có thể cần revoke grant hoặc cập nhật membership state ngay cả khi JWT chưa hết hạn.
+- Cache keys must include both issuer/subject and tenant ID, not subject alone.
+- TTL must align with the revocation SLA; sensitive admin privileges may require reading the source of truth directly.
+- Provide invalidation mechanisms when a membership is revoked or a role changes.
+- Never cache authorization decisions keyed solely by project ID without tenant context.
+- When the cache is unavailable, never assume the user is a member.
+- Refresh token rotation and access token expiry still require separate policies; revoking membership may require revoking grants or checking live membership state even if the JWT has not yet expired.
 
-## 13. Audit và xử lý lỗi
+## 13. Auditing and Error Handling
 
-Ghi nhận các hành động nhạy cảm: project create/update/delete, thay đổi membership/role, tenant switch, truy cập bị từ chối và admin override. Một audit event có thể chứa:
+Audit sensitive operations: project create/update/delete, membership/role changes, tenant switches, denied access, and admin overrides. An audit event may contain:
 
 ```json
 {
@@ -558,150 +558,150 @@ Ghi nhận các hành động nhạy cảm: project create/update/delete, thay �
 }
 ```
 
-Ví dụ trên dùng tham chiếu giả. Không ghi raw access token, refresh token, ID token, token hash, client secret hoặc toàn bộ claims vào audit. Bảo vệ audit store và giới hạn quyền truy cập vì actor/tenant/resource reference vẫn có thể liên kết với hoạt động người dùng.
+The example above uses dummy references. Never record raw access tokens, refresh tokens, ID tokens, token hashes, client secrets, or full claims in audits. Protect the audit store and restrict access since actor/tenant/resource references can still correlate user activity.
 
-Quy ước phản hồi gợi ý:
+Suggested response conventions:
 
-| Tình huống | HTTP | Ghi chú |
+| Scenario | HTTP | Notes |
 | --- | --- | --- |
-| Thiếu token hoặc token sai chữ ký/issuer/audience/hết hạn | `401 Unauthorized` | Authentication không thành công. |
-| Token hợp lệ nhưng thiếu scope hoặc membership không đủ | `403 Forbidden` | Không cho phép hành động. |
-| Project không tồn tại trong tenant hiện hành hoặc cố truy cập project tenant khác | `404 Not Found` có thể được chọn | Tránh tiết lộ object thuộc tenant khác. |
-| Membership đã bị suspend/revoke | `403 Forbidden` hoặc `401` theo contract | Quyết định nhất quán và thu hồi đúng SLA. |
-| Introspection/JWKS dependency lỗi | Fail closed theo policy | Không biến lỗi dependency thành authentication success. |
+| Missing token or invalid signature/issuer/audience/expired | `401 Unauthorized` | Authentication failed. |
+| Valid token missing scope or insufficient membership | `403 Forbidden` | Action not permitted. |
+| Project does not exist in active tenant or attempt to access another tenant's project | `404 Not Found` may be chosen | Avoids disclosing objects belonging to other tenants. |
+| Membership suspended/revoked | `403 Forbidden` or `401` per contract | Decide consistently and revoke within SLA. |
+| Introspection/JWKS dependency failure | Fail closed per policy | Never turn a dependency error into authentication success. |
 
-Không trả thông báo chi tiết cho client biết project có tồn tại ở tenant khác hay không. Log nội bộ có thể dùng reason code bounded để điều tra.
+Never return detailed messages telling the client whether a project exists in another tenant. Internal logs may use bounded reason codes for investigation.
 
-## 14. Kế hoạch thực hiện dự án
+## 14. Project Implementation Plan
 
-### Giai đoạn 1 — Chuẩn bị
+### Phase 1 — Preparation
 
-1. Chốt tenant model: một user có thể thuộc nhiều tenant; một access token đại diện một tenant đang hoạt động.
-2. Chốt role và authorization matrix.
-3. Cấu hình AS test phát hành token có `iss`, `sub`, `aud`, `exp`, `scope` và `tenant_id`.
-4. Tạo hai tenant và các user/membership fixture.
-5. Tạo migration cho tenant, membership, project và project member.
+1. Finalize the tenant model: a user can belong to multiple tenants; an access token represents one active tenant.
+2. Finalize roles and the authorization matrix.
+3. Configure the test AS to issue tokens with `iss`, `sub`, `aud`, `exp`, `scope`, and `tenant_id`.
+4. Create two tenants and user/membership fixtures.
+5. Create migrations for tenant, membership, project, and project member.
 
-**Đầu ra:** schema, policy table và token fixture hoạt động.
+**Deliverable:** working schemas, policy tables, and token fixtures.
 
-### Giai đoạn 2 — Xác minh token và tenant context
+### Phase 2 — Token Validation and Tenant Context
 
-1. Cấu hình Spring Security Resource Server.
-2. Kiểm tra issuer, audience, thời hạn, chữ ký và access token profile.
-3. Ánh xạ scope thành authority.
-4. Tạo `TenantActor` từ principal đã xác minh.
-5. Từ chối token thiếu/sai tenant context.
+1. Configure Spring Security Resource Server.
+2. Validate issuer, audience, lifetime, signature, and access token profile.
+3. Map scopes to authorities.
+4. Build `TenantActor` from the verified principal.
+5. Reject tokens missing or carrying invalid tenant context.
 
-**Đầu ra:** endpoint được bảo vệ và không thể tạo tenant context từ header tùy ý.
+**Deliverable:** protected endpoints where tenant context cannot be forged via arbitrary headers.
 
-### Giai đoạn 3 — Membership và repository scoping
+### Phase 3 — Membership and Repository Scoping
 
-1. Tạo membership repository kiểm tra user–tenant và status.
-2. Triển khai authorization service theo role matrix.
-3. Thêm tenant predicate vào mọi repository method.
-4. Thêm composite foreign key và unique constraint.
-5. Bổ sung RLS nếu database và vận hành hỗ trợ.
+1. Create a membership repository checking user–tenant and status.
+2. Implement the authorization service per the role matrix.
+3. Add tenant predicates to every repository method.
+4. Add composite foreign keys and unique constraints.
+5. Add RLS if supported by database and operations.
 
-**Đầu ra:** project API chỉ đọc/ghi dữ liệu tenant hiện hành.
+**Deliverable:** project API reads/writes only the active tenant's data.
 
-### Giai đoạn 4 — API và audit
+### Phase 4 — API and Auditing
 
-1. Triển khai list/create/get/update/delete project.
-2. Lấy tenant ID từ `TenantActor` cho mọi write.
-3. Kiểm tra resource permission và membership status.
-4. Ghi audit cho thao tác nhạy cảm và deny decision.
-5. Chuẩn hóa 401/403/404 và error response.
+1. Implement list/create/get/update/delete project endpoints.
+2. Source tenant ID from `TenantActor` for all writes.
+3. Verify resource permissions and membership status.
+4. Record audits for sensitive actions and deny decisions.
+5. Standardize 401/403/404 and error responses.
 
-**Đầu ra:** vertical slice hoàn chỉnh với API contract rõ ràng.
+**Deliverable:** complete vertical slice with an explicit API contract.
 
-### Giai đoạn 5 — Kiểm thử và hardening
+### Phase 5 — Testing and Hardening
 
-1. Viết unit test cho policy.
-2. Viết integration test đi qua security filter chain với JWT/opaque token test thực.
-3. Kiểm thử chéo tenant cho read/write/list/export.
-4. Kiểm thử membership revoke, cache invalidation và tenant context trong async.
-5. Kiểm thử database constraints/RLS và connection pool reuse.
-6. Kiểm tra log/trace/metric không chứa token.
+1. Write unit tests for policies.
+2. Write integration tests passing through the security filter chain with real test JWTs/opaque tokens.
+3. Test cross-tenant access across read/write/list/export.
+4. Test membership revocation, cache invalidation, and tenant context in async flows.
+5. Test database constraints/RLS and connection pool reuse.
+6. Verify logs/traces/metrics contain no tokens.
 
-**Đầu ra:** test report và bằng chứng tenant isolation.
+**Deliverable:** test report and proof of tenant isolation.
 
-## 15. Ma trận kiểm thử bắt buộc
+## 15. Mandatory Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| MT-01 | Alice có token hợp lệ cho Tenant A và membership active. | Đọc được project được phép trong A. |
-| MT-02 | Alice dùng token Tenant A gọi project thuộc Tenant B. | Bị từ chối; không lộ dữ liệu B. |
-| MT-03 | Client gửi `X-Tenant-Id` là Tenant B trong khi token là A. | Header bị bỏ qua hoặc từ chối; không đổi tenant context. |
-| MT-04 | Client sửa `tenant_id` trong payload JWT nhưng giữ chữ ký cũ. | Token bị từ chối do chữ ký không hợp lệ. |
-| MT-05 | Token thiếu `tenant_id`. | Từ chối trước khi gọi nghiệp vụ. |
-| MT-06 | Token có issuer không tin cậy. | `401`; không truy vấn project. |
-| MT-07 | Token có audience khác `projects-api`. | `401`; không truy cập dữ liệu. |
-| MT-08 | Token hết hạn hoặc chưa tới `nbf`. | `401`. |
-| MT-09 | Token hợp lệ nhưng thiếu `projects:read`. | `403`. |
-| MT-10 | Membership của Alice ở A bị suspend sau khi token được cấp. | Request bị từ chối theo revocation SLA. |
-| MT-11 | Alice là admin ở A nhưng member ở B. | Quyền admin chỉ áp dụng trong A. |
-| MT-12 | Bob là project member nhưng đọc project khác trong A. | Bị từ chối theo resource policy. |
-| MT-13 | User cố tạo project với `tenant_id` B trong body. | Server dùng tenant từ actor hoặc từ chối field không được phép. |
-| MT-14 | Update project dùng ID của tenant khác. | Không row nào bị cập nhật; trả lỗi theo contract. |
-| MT-15 | List project không có tenant predicate trong code path. | Test phát hiện không được trả project của tenant khác. |
-| MT-16 | Tạo project member thuộc tenant B cho project tenant A. | Composite foreign key từ chối. |
-| MT-17 | Hai tenant có cùng slug project. | Unique constraint cho phép nếu unique trong từng tenant. |
-| MT-18 | Cache membership của user đã bị revoke. | Invalidation/TTL đáp ứng thời gian thu hồi tối đa. |
-| MT-19 | Hai request dùng chung thread/connection nhưng tenant khác nhau. | Không rò tenant context giữa request. |
-| MT-20 | Async job xử lý message có tenant giả. | Workload identity và phạm vi job được xác minh; message không tự cấp quyền. |
-| MT-21 | Service B nhận token dành cho Service A. | Audience validation từ chối. |
-| MT-22 | Opaque token introspection trả `active=false`. | Request bị từ chối. |
-| MT-23 | Introspection timeout hoặc JWKS unavailable. | Fail closed theo policy; không chạy nghiệp vụ. |
-| MT-24 | Tenant admin thay role của user. | Quyền mới có hiệu lực theo cache/revocation SLA và có audit. |
-| MT-25 | Platform admin thực hiện break-glass. | Có permission riêng, lý do, phê duyệt và audit đầy đủ. |
-| MT-26 | Audit/trace/log kiểm tra sau request. | Không chứa raw access/refresh/ID token hoặc secret. |
-| MT-27 | RLS bật nhưng application role cố truy vấn tenant khác. | Database trả về 0 row hoặc từ chối theo policy. |
-| MT-28 | RLS connection được tái sử dụng sau transaction rollback. | Tenant setting cũ không còn hiệu lực ở request tiếp theo. |
+| MT-01 | Alice has a valid token for Tenant A and active membership. | Reads permitted projects in A. |
+| MT-02 | Alice uses Tenant A token to request a project in Tenant B. | Rejected; no B data leaked. |
+| MT-03 | Client sends `X-Tenant-Id` as Tenant B while token is for A. | Header ignored or rejected; tenant context unchanged. |
+| MT-04 | Client modifies `tenant_id` in JWT payload while keeping old signature. | Token rejected due to invalid signature. |
+| MT-05 | Token missing `tenant_id`. | Rejected before invoking business logic. |
+| MT-06 | Token has an untrusted issuer. | `401`; project is not queried. |
+| MT-07 | Token has an audience other than `projects-api`. | `401`; no data accessed. |
+| MT-08 | Token expired or before `nbf`. | `401`. |
+| MT-09 | Valid token missing `projects:read`. | `403`. |
+| MT-10 | Alice's membership in A is suspended after token issuance. | Request rejected within revocation SLA. |
+| MT-11 | Alice is admin in A but member in B. | Admin privileges apply only in A. |
+| MT-12 | Bob is a project member but reads another project in A. | Rejected per resource policy. |
+| MT-13 | User tries creating a project with `tenant_id` B in the body. | Server uses tenant from actor or rejects disallowed field. |
+| MT-14 | Update project using an ID from another tenant. | Zero rows updated; error returned per contract. |
+| MT-15 | List projects missing tenant predicate in a code path. | Test catches that no projects from other tenants are returned. |
+| MT-16 | Create a project member belonging to tenant B for a tenant A project. | Composite foreign key rejects it. |
+| MT-17 | Two tenants share the same project slug. | Unique constraint allows it if unique per tenant. |
+| MT-18 | Cached membership of a revoked user. | Invalidation/TTL meets maximum revocation time. |
+| MT-19 | Two requests share a thread/connection across different tenants. | No tenant context leakage between requests. |
+| MT-20 | Async job processes a message with a forged tenant. | Workload identity and job scope verified; message cannot self-grant permissions. |
+| MT-21 | Service B receives a token meant for Service A. | Audience validation rejects it. |
+| MT-22 | Opaque token introspection returns `active=false`. | Request rejected. |
+| MT-23 | Introspection timeout or JWKS unavailable. | Fail closed per policy; business logic does not execute. |
+| MT-24 | Tenant admin changes a user's role. | New permissions take effect within cache/revocation SLA and are audited. |
+| MT-25 | Platform admin performs break-glass access. | Separate permission, reason, approval, and full audit required. |
+| MT-26 | Inspect audits/traces/logs after requests. | No raw access/refresh/ID tokens or secrets present. |
+| MT-27 | RLS enabled and application role tries querying another tenant. | Database returns 0 rows or denies per policy. |
+| MT-28 | RLS connection reused after transaction rollback. | Previous tenant setting no longer active on next request. |
 
-Các test chéo tenant phải bao phủ cả read, write, delete, list, search, export, bulk update và endpoint quản trị. Chỉ test `GET /projects/{id}` là chưa đủ vì lỗi thường xuất hiện ở truy vấn danh sách, báo cáo và job nền.
+Cross-tenant tests must cover read, write, delete, list, search, export, bulk updates, and admin endpoints. Testing only `GET /projects/{id}` is insufficient because bugs often hide in list queries, reports, and background jobs.
 
-## 16. Tiêu chí nghiệm thu
+## 16. Acceptance Criteria
 
-Dự án đạt khi đáp ứng tất cả điều kiện sau:
+The project passes when all conditions are met:
 
-- Token được xác minh đầy đủ theo issuer, audience, thời hạn, chữ ký/introspection và access token profile.
-- Tenant context chỉ được tạo từ principal đã xác minh.
-- Membership và role được kiểm tra trong tenant hiện hành.
-- Mọi repository method thao tác tenant-owned data đều có tenant predicate.
-- Database constraints ngăn quan hệ project/member chéo tenant.
-- Không thể đổi tenant bằng path/header/body hoặc bằng cách đoán UUID.
-- Membership bị revoke có hiệu lực trong SLA đã chọn.
-- Có integration test cho cả đường JWT và/hoặc opaque token theo loại token thực tế.
-- Có test bypass, async, cache, database connection reuse và RLS nếu bật.
-- Audit đủ điều tra nhưng không lưu bearer token hoặc secret.
-- Có tài liệu mô tả tenant model, role matrix, token profile và quy trình thu hồi.
+- Tokens are fully validated for issuer, audience, lifetime, signature/introspection, and access token profile.
+- Tenant context is constructed strictly from the verified principal.
+- Membership and roles are checked within the active tenant.
+- Every repository method handling tenant-owned data includes a tenant predicate.
+- Database constraints prevent cross-tenant project/member relationships.
+- Tenant cannot be switched via path/header/body or by guessing UUIDs.
+- Revoked memberships take effect within the chosen SLA.
+- Integration tests cover JWT and/or opaque token paths matching the actual token type.
+- Tests cover bypass attempts, async flows, caching, database connection reuse, and RLS if enabled.
+- Audits are sufficient for investigation without storing bearer tokens or secrets.
+- Documentation describes the tenant model, role matrix, token profile, and revocation procedures.
 
-## 17. Bàn giao dự án
+## 17. Project Deliverables
 
-Nhóm thực hiện nên bàn giao:
+The implementation team should deliver:
 
-1. Sơ đồ kiến trúc và luồng token/tenant context.
-2. Migration SQL và mô tả composite key/foreign key.
-3. Authorization matrix được product/security owner xác nhận.
-4. Cấu hình resource server và ví dụ token test giả.
-5. Code `TenantActor`, membership policy, service và repository scoping.
-6. Integration test report cho ma trận MT-01 đến MT-28.
-7. Danh sách endpoint, scope và error semantics.
-8. Audit event schema và retention/redaction rule.
-9. Các giới hạn đã biết, ví dụ cache membership và revocation SLA.
+1. Architecture diagram and token/tenant context flow.
+2. SQL migrations and description of composite keys/foreign keys.
+3. Authorization matrix approved by product/security owners.
+4. Resource server configuration and dummy test token examples.
+5. Source code for `TenantActor`, membership policy, service, and repository scoping.
+6. Integration test report covering matrix MT-01 through MT-28.
+7. List of endpoints, scopes, and error semantics.
+8. Audit event schema and retention/redaction rules.
+9. Known limitations, such as membership caching and revocation SLA.
 
-**Ghi nhớ:** Multi-tenant authorization không dừng ở việc thêm `tenant_id` vào JWT hoặc database. Access token xác lập danh tính và tenant context sau khi được xác minh; membership xác định người dùng còn thuộc tenant hay không; service kiểm tra quyền trên tài nguyên; repository và database giữ mọi thao tác trong đúng tenant. Bốn lớp này phải cùng hoạt động và được kiểm thử bằng các tình huống truy cập chéo tenant.
+**Key takeaway:** Multi-tenant authorization does not stop at adding `tenant_id` to a JWT or database. The access token establishes verified identity and tenant context; membership determines whether the user still belongs to the tenant; the service enforces resource-level permissions; and repositories and database constraints keep all operations within the right tenant. These four layers must work together and be verified with cross-tenant access tests.
 
-## Tài liệu đối chiếu
+## Reference Documents
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token và authorization server/resource server.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách gửi bearer access token tới API.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra JWT, issuer, audience và thuật toán an toàn.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái opaque token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo vệ access token và refresh token.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): nguyên tắc xác minh từng request và không mặc định tin cậy mạng nội bộ.
-- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): rủi ro IDOR/BOLA khi không kiểm tra quyền trên object.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): cấu hình JWT resource server.
-- [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): row-level security và policy theo row.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, and authorization server/resource server.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): sending bearer access tokens to APIs.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validating JWTs, issuers, audiences, and safe algorithms.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking opaque token status.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access tokens and refresh tokens.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): verifying every request and never implicitly trusting internal networks.
+- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): IDOR/BOLA risks when object-level permissions are missing.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): configuring a JWT resource server.
+- [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): row-level security and row policies.

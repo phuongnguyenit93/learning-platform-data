@@ -1,94 +1,94 @@
 # Owner change audit
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích tại sao **thay đổi chủ sở hữu (owner change)** là một thao tác phân quyền nhạy cảm và tại sao phải có **audit** đáng tin cậy, không chỉ một dòng log HTTP.
-2. Phân biệt **owner của đối tượng**, **tenant owner**, người tạo, người quản lý và **actor thực hiện thao tác**; xác định đúng chủ thể và phạm vi cho mỗi sự kiện.
-3. Thiết kế bản ghi audit chứa **trước/sau**, actor, action, tenant, resource, nguồn yêu cầu, quyết định chính sách, phiên bản và kết quả thực thi, không tin dữ kiện client tự khai.
-4. Triển khai **PEP/PDP phía server**, transaction/conditional update và **audit + outbox cùng commit** để ngăn thay owner không được phép, BOLA/IDOR, cross-tenant, leo thang quyền và lỗi TOCTOU.
-5. Kiểm tra **tính đầy đủ, khả năng truy nguyên, tính toàn vẹn và quyền xem audit**, xử lý retry, đồng thời, workflow phê duyệt/thu hồi và thiết kế ma trận kiểm thử bảo mật.
+1. Explain why **ownership change (owner change)** is a sensitive authorization operation and why it requires reliable **auditing**, not merely an HTTP log line.
+2. Distinguish **object owner**, **tenant owner**, creator, manager, and the **actor performing the operation**; identify the exact subject and scope for each event.
+3. Design audit records capturing **before/after**, actor, action, tenant, resource, request origin, policy decision, version, and execution outcome without trusting client-asserted facts.
+4. Implement **server-side PEP/PDP**, transactions/conditional updates, and **atomic audit + outbox in the same commit** to prevent unauthorized owner changes, BOLA/IDOR, cross-tenant bypass, privilege escalation, and TOCTOU bugs.
+5. Verify **completeness, traceability, integrity, and audit read permissions**, handle retries, concurrency, approval/revocation workflows, and design a security test matrix.
 
-## 1. Vì sao owner change cần audit riêng?
+## 1. Why does owner change need dedicated auditing?
 
-Trong hệ thống nhiều tenant, **ownership** thường ảnh hưởng trực tiếp đến quyền: chủ sở hữu có thể xem, sửa, chia sẻ, chuyển giao hoặc xóa một tài nguyên tùy chính sách. Chuyển owner từ Lan sang Minh có thể khiến **quyền của cả hai thay đổi** ngay cả khi role và ACL khác chưa sửa.
+In multi-tenant systems, **ownership** frequently affects permissions directly: an owner may view, edit, share, transfer, or delete a resource depending on policy. Transferring ownership from Lan to Minh can alter **both users' permissions** even if no role or other ACL was touched.
 
-Ví dụ:
+Example:
 
 ```text
-Tài liệu D42, tenant North
+Document D42, tenant North
   ownerId: user:lan
   status: active
   version: 7
 
-Yêu cầu: chuyển owner sang user:minh
+Request: transfer owner to user:minh
 
-Sau khi thành công:
+Upon success:
   ownerId: user:minh
   version: 8
-  audit: owner_changed(D42, North, Lan -> Minh, ai thực hiện, vì sao...)
+  audit: owner_changed(D42, North, Lan -> Minh, who acted, why...)
 ```
 
-**Không đủ** nếu server chỉ cập nhật `ownerId` rồi ghi: “D42 updated”. Người điều tra cần biết **ai** đã yêu cầu, **quyền nào** cho phép, owner **trước/sau** là ai, ở **tenant nào**, vào **lúc nào**, request/job nào, giao dịch **có commit thật không**, và bản ghi có bị sửa hoặc thiếu không.
+**It is insufficient** if the server simply updates `ownerId` and logs "D42 updated". Investigators need to know **who** requested it, **which permission** allowed it, who the **before/after** owners were, in **which tenant**, at **what time**, under which request/job, whether the transaction **truly committed**, and whether records were tampered with or missing.
 
-Owner change là một thao tác đặc biệt nguy hiểm:
+Owner change is an especially high-risk operation:
 
-- **Privilege transfer:** owner mới có thể có quyền mạnh hơn; owner cũ có thể mất quyền.
-- **Self-escalation:** attacker tự gửi `newOwnerId` của mình để chiếm tài nguyên người khác.
-- **Cross-tenant:** chuyển quyền/đối tượng sang người ở tenant khác mà policy không cho phép.
-- **BOLA/IDOR:** thay `documentId` để thao tác trên tài liệu không thuộc phạm vi actor.
-- **Repudiation:** sau sự cố không thể chứng minh ai đã thực hiện nếu audit thiếu/được ghi không đúng.
-- **TOCTOU:** kiểm tra owner ở T1 nhưng owner hoặc membership thay đổi trước khi commit ở T2.
+- **Privilege transfer:** the new owner may gain broader rights; the old owner may lose rights.
+- **Self-escalation:** an attacker submits their own `newOwnerId` to hijack someone else's resource.
+- **Cross-tenant:** transferring rights/objects to a user in another tenant forbidden by policy.
+- **BOLA/IDOR:** swapping `documentId` to act on a document outside the actor's scope.
+- **Repudiation:** after an incident, inability to prove who acted if audits are missing or inaccurate.
+- **TOCTOU:** checking ownership at T1 while owner or membership changes before commit at T2.
 
-Audit là **bằng chứng phục vụ truy vết và kiểm toán**; nó **không thay thế** việc PEP/PDP từ chối thao tác không được phép.
+Auditing provides **evidence for traceability and compliance**; it **never replaces** PEP/PDP rejection of unauthorized actions.
 
-## 2. Những ý nghĩa khác nhau của “owner”
+## 2. Different meanings of "owner"
 
-| Khái niệm | Ví dụ | Cần phân biệt |
+| Concept | Example | Must distinguish |
 | --- | --- | --- |
-| **Resource owner** | `document.ownerId=user:lan` | Principal sở hữu **tài liệu cụ thể** theo chính sách |
-| **Tenant owner** | Ngọc sở hữu tenant North | Quyền quản trị/chuyển giao **tenant** theo workflow đặc biệt |
-| **Creator** | `createdBy=user:hoa` | Ai tạo tài nguyên ban đầu, thường **không đổi** khi owner đổi |
-| **Manager/custodian** | Người chịu trách nhiệm vận hành | Không mặc nhiên là owner theo authorization |
-| **Requester/actor** | User Lan gọi API chuyển owner | Ai đã được xác thực và đang **yêu cầu** thay đổi |
-| **Approver** | Admin hoặc owner đích chấp thuận | Người chấp thuận theo **quy trình** riêng |
-| **Executor/service** | `service:ownership-worker` | Workload thực thi job, **không đồng nhất** với requester |
-| **Beneficiary/new owner** | Minh nhận D42 | Người được chuyển quyền; cần đủ điều kiện nhận |
+| **Resource owner** | `document.ownerId=user:lan` | Principal owning a **specific document** per policy |
+| **Tenant owner** | Ngoc owns tenant North | **Tenant** administration/transfer rights via dedicated workflow |
+| **Creator** | `createdBy=user:hoa` | Who originally created the resource; usually **unchanged** on owner change |
+| **Manager/custodian** | Operational steward | Not implicitly owner for authorization |
+| **Requester/actor** | User Lan calling the transfer API | Authenticated user currently **requesting** the change |
+| **Approver** | Admin or target owner consenting | Approver under a dedicated **workflow** |
+| **Executor/service** | `service:ownership-worker` | Workload executing a job; **distinct** from requester |
+| **Beneficiary/new owner** | Minh receiving D42 | Transferee; must be eligible to receive |
 
-Một record có thể có cả `ownerId`, `createdBy` và `tenantId`. Chỉ thay `ownerId` **không** được tự ý ghi đè `createdBy` hay `tenantId`.
+A record can carry `ownerId`, `createdBy`, and `tenantId`. Changing only `ownerId` **must never** silently overwrite `createdBy` or `tenantId`.
 
-**Tenant ownership transfer** thường có hậu quả lớn hơn chuyển owner tài liệu (billing, danh tính, SSO, quản trị). Nó cần action và workflow riêng, có thể yêu cầu MFA mới, chấp thuận hai bên, phê duyệt hỗ trợ và kiểm soát “owner cuối cùng”. Ví dụ mã trong bài tập trung vào **document owner change trong cùng tenant**, không cấp quyền chuyển tenant owner.
+**Tenant ownership transfer** usually carries far greater impact than document ownership transfer (billing, identity, SSO, administration). It requires dedicated actions and workflows, potentially fresh MFA, mutual consent, support approval, and "last owner" protection. Code examples in this lesson focus on **intra-tenant document owner changes**, granting no authority to transfer tenant ownership.
 
-## 3. Hành động và quyền tối thiểu
+## 3. Minimal actions and permissions
 
-Không dùng một action chung `document:update` làm phép chuyển owner nếu sản phẩm muốn quản trị ownership chặt chẽ. Nên có action chuyên biệt:
+Do not reuse a generic `document:update` action for owner transfers if the product requires strict ownership governance. Use dedicated actions:
 
-| Action | Mục đích | Điều kiện minh họa |
+| Action | Purpose | Illustrative conditions |
 | --- | --- | --- |
-| `document:read` | Đọc tài liệu | Role + tenant + owner/ACL + classification |
-| `document:update` | Đổi nội dung metadata thông thường | Role editor + object grant |
-| `document:owner:transfer` | **Đổi owner** tài liệu | Current owner + role hợp lệ + MFA + target cùng tenant |
-| `document:owner:request` | Đề xuất chuyển owner | Current owner và target hợp lệ |
-| `document:owner:accept` | Người nhận chấp thuận | Đúng recipient và request còn hạn |
-| `document:owner:override` | Quản trị chuyển owner khẩn cấp | Permission đặc biệt + phê duyệt/JIT + audit |
-| `tenant:ownership:transfer` | Thay chủ sở hữu tenant | Workflow tenant riêng, không dùng rule document |
-| `audit:owner-change:read` | Xem lịch sử đổi owner | Cấp quyền đọc audit theo tenant/object/field |
+| `document:read` | Read document | Role + tenant + owner/ACL + classification |
+| `document:update` | Edit normal metadata/content | Editor role + object grant |
+| `document:owner:transfer` | **Change document owner** | Current owner + valid role + MFA + same-tenant target |
+| `document:owner:request` | Propose owner transfer | Current owner and eligible target |
+| `document:owner:accept` | Recipient accepts | Exact recipient and unexpired request |
+| `document:owner:override` | Admin emergency owner change | Special permission + approval/JIT + audit |
+| `tenant:ownership:transfer` | Change tenant owner | Separate tenant workflow; never reuse document rules |
+| `audit:owner-change:read` | View owner-change history | Audit read permission scoped by tenant/object/field |
 
-Trong **chính sách minh họa** của bài:
+In the lesson's **illustrative policy**:
 
-1. Actor đã xác thực, account active, có membership `editor` active tại **tenant của D42**.
-2. Actor chính là **owner hiện tại** của D42; không dùng `oldOwnerId` trong body làm bằng chứng.
-3. D42 `active`, không `legalHold`, tenant active.
-4. Người nhận là **user khác**, có membership active cùng tenant và đủ điều kiện nhận.
-5. MFA của actor được IdP/session xác minh trong **5 phút**.
-6. Transfer thành công phải được ghi **cùng transaction** với sự kiện audit và outbox.
+1. Actor is authenticated, account active, with active `editor` membership in **D42's tenant**.
+2. Actor is the **current owner** of D42; never trust `oldOwnerId` in the body as evidence.
+3. D42 is `active`, no `legalHold`, tenant active.
+4. Recipient is a **different user** with active membership in the same tenant and eligible to receive.
+5. Actor's MFA was verified by IdP/session within **5 minutes**.
+6. Successful transfer must be recorded in the **same transaction** as the audit and outbox events.
 
-Đây là policy để luyện kỹ thuật. Một sản phẩm có thể yêu cầu người nhận **accept** trước khi đổi, hoặc cho role khác chuyển owner theo workflow; điều đó cần rule và audit **tường minh**, không nên thêm ngoại lệ vô danh.
+This is a technical learning policy. A production system may require recipient **acceptance** beforehand, or let another role transfer via workflow; make such rules and audits **explicit** rather than adding unlogged exceptions.
 
-## 4. Trước tiên phải có đúng tài nguyên, đúng tenant
+## 4. First establish the right resource and right tenant
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```http
 POST /tenants/North/documents/D42/transfer-owner
@@ -98,22 +98,22 @@ Content-Type: application/json
 {"newOwnerId":"user:minh"}
 ```
 
-Các trường cần được hiểu đúng:
+Each field must be interpreted properly:
 
-- `tenantId=North` trong path là **tenant đích được yêu cầu**, không phải bằng chứng caller thuộc North.
-- `D42` là **Object ID được client chọn**; phải nạp từ DB với điều kiện `id + tenantId`.
-- `newOwnerId=user:minh` là **đề xuất người nhận**, không chứng minh Minh tồn tại hay đủ điều kiện.
-- `oldOwnerId` phải được lấy từ **bản ghi DB thực tế ngay tại thời điểm kiểm tra/commit**; không chép từ body.
-- Actor ID phải lấy từ **session/token đã xác minh**, không từ header `X-Actor` hoặc body `requestedBy`.
-- `action=document:owner:transfer` phải được handler xác định, không để client đổi thành `document:update` cho dễ qua quyền.
+- `tenantId=North` in the path is the **requested target tenant**, not proof the caller belongs to North.
+- `D42` is a **client-selected Object ID**; fetch from DB constraining `id + tenantId`.
+- `newOwnerId=user:minh` is a **proposed recipient**, not proof Minh exists or is eligible.
+- `oldOwnerId` must come from the **actual DB record at check/commit time**, never copied from body.
+- Actor ID must come from the **verified session/token**, never from an `X-Actor` header or `requestedBy` body field.
+- `action=document:owner:transfer` must be bound by the handler, never letting the client downgrade it to `document:update`.
 
 ```text
-Không đủ:
+Insufficient:
   authenticated(actor)
   AND syntacticallyValid(documentId)
   AND clientBody.oldOwnerId == actor.id
 
-Cần:
+Required:
   authenticatedActor == currentDbOwner
   AND actorMembership.tenantId == document.tenantId == requestedTenant
   AND newOwnerMembership.tenantId == requestedTenant
@@ -121,51 +121,51 @@ Cần:
   AND commit time guards
 ```
 
-**UUID khó đoán hoặc chỉ kiểm tra role editor không thay object-level authorization.** Nếu D43 cùng tenant nhưng owner là người khác, Lan không được chuyển owner D43 chỉ vì Lan biết ID D43.
+**Unpredictable UUIDs or checking only an editor role do not replace object-level authorization.** If D43 is in the same tenant yet owned by someone else, Lan cannot transfer D43 merely because she knows ID D43.
 
-## 5. Hai loại audit khác nhau: quyết định và thay đổi đã commit
+## 5. Two distinct audit types: decisions vs. committed changes
 
-Để tránh kết luận sai, nên tách:
+To avoid false conclusions, separate:
 
-| Event | Khi nào? | Nói lên điều gì? |
+| Event | When? | What does it state? |
 | --- | --- | --- |
-| **Authorization decision** | PDP đã đánh giá | `PERMIT`/`DENY` cho action với facts và policy version |
-| **Owner change committed** | Transaction ghi owner đã commit | Owner thực sự đổi từ A sang B ở version xác định |
-| **Attempt denied** | Caller bị từ chối, dù không có DB write | Có một lần cố chuyển owner không được phép |
-| **Attempt failed/conflict** | Check có thể PERMIT nhưng commit lỗi | Không được báo thành công, không tạo event “changed” |
-| **Approval/acceptance** | Quy trình chuyển quyền có bước phê duyệt | Một bước được chấp thuận, **chưa chắc owner đã đổi** |
-| **Outbox delivery** | Relay phát thông báo sau commit | Event được giao cho consumer; có thể bị phát lại |
+| **Authorization decision** | PDP evaluated | `PERMIT`/`DENY` for action given facts and policy version |
+| **Owner change committed** | Owner-write transaction committed | Owner truly changed from A to B at a specific version |
+| **Attempt denied** | Caller refused with no DB write | An unauthorized owner-change attempt occurred |
+| **Attempt failed/conflict** | Check may have returned PERMIT yet commit failed | Must not report success; must not emit "changed" event |
+| **Approval/acceptance** | Transfer workflow step completed | One step consented; **owner has not necessarily changed** |
+| **Outbox delivery** | Relay publishes notification post-commit | Event delivered to consumer; may redeliver |
 
-**`PERMIT` không đồng nghĩa “owner đã đổi”**; status `200` chỉ được trả khi thao tác đã commit thành công theo hợp đồng API. `202 Accepted` với workflow bất đồng bộ chỉ nghĩa request/job được tiếp nhận, không phải ownership đã thay.
+**`PERMIT` does not mean "owner changed"**; HTTP `200` may only be returned after the operation commits per API contract. `202 Accepted` in async workflows means only that the request/job was accepted, not that ownership changed.
 
-Nếu audit ghi “owner_changed” trước database update, hoặc event được gửi ra ngoài rồi transaction rollback, hệ thống sẽ có **bằng chứng sai**. Ngược lại, database đổi owner nhưng audit không được ghi là **lỗ hổng khả năng truy nguyên**.
+If audit logs write `"owner_changed"` before the database update, or emit an external event before the transaction rolls back, the system produces **false evidence**. Conversely, updating ownership in the database without recording an audit is a **traceability gap**.
 
-## 6. Các trường tối thiểu của một bản ghi owner change audit
+## 6. Minimum fields of an owner change audit record
 
-Một audit event thường cần:
+An audit event typically needs:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `eventId` | `evt-9c...` | Định danh duy nhất của event, hỗ trợ deduplication |
-| `eventType` | `document.owner.changed` | Tên sự kiện rõ ngữ nghĩa |
-| `occurredAt` | Timestamp DB/server | Thời điểm thay đổi đã commit |
-| `tenantId` | `North` | Scope bảo mật của resource |
-| `resourceType`, `resourceId` | `document`, `D42` | Đúng đối tượng |
-| `oldOwnerId` | `user:lan` | Owner **trước**, lấy từ DB đã khóa |
-| `newOwnerId` | `user:minh` | Owner **sau**, xác minh membership đúng tenant |
-| `actorId`, `actorType` | `user:lan`, `user` | Principal đã xác thực gửi yêu cầu |
-| `executorId` (nếu có) | `service:ownership-worker` | Workload thực thi thao tác |
-| `action` | `document:owner:transfer` | Action thực mà policy kiểm tra |
-| `decision`, `policyVersion` | `PERMIT`, `ownership-transfer-v1` | Policy cho phép tại lúc quyết định |
-| `resourceVersionBefore/After` | `7 → 8` | Chỉ ra transition cụ thể |
-| `requestId`, `traceId` | ID tương quan từ hệ thống | Nối API, PDP, DB, worker, support |
-| `approvalId`, `transferRequestId` | Ref đã xác minh hoặc `null` | Liên kết workflow, không chứa token ký |
-| `reasonCode` | `OWNER_INITIATED` | Lý do có cấu trúc, không tin free text |
-| `outcome` | `COMMITTED` | Phân biệt với attempted/denied |
+| `eventId` | `evt-9c...` | Unique event identifier supporting deduplication |
+| `eventType` | `document.owner.changed` | Clear semantic event name |
+| `occurredAt` | DB/server timestamp | When the change committed |
+| `tenantId` | `North` | Security scope of the resource |
+| `resourceType`, `resourceId` | `document`, `D42` | Exact object |
+| `oldOwnerId` | `user:lan` | **Prior** owner, read from locked DB row |
+| `newOwnerId` | `user:minh` | **New** owner, verified same-tenant membership |
+| `actorId`, `actorType` | `user:lan`, `user` | Authenticated principal making the request |
+| `executorId` (if any) | `service:ownership-worker` | Workload executing the operation |
+| `action` | `document:owner:transfer` | Actual action evaluated by policy |
+| `decision`, `policyVersion` | `PERMIT`, `ownership-transfer-v1` | Policy authorizing at decision time |
+| `resourceVersionBefore/After` | `7 → 8` | Identifies the exact transition |
+| `requestId`, `traceId` | System correlation IDs | Links API, PDP, DB, worker, support |
+| `approvalId`, `transferRequestId` | Verified ref or `null` | Links workflow without exposing signed tokens |
+| `reasonCode` | `OWNER_INITIATED` | Structured reason code; never trust free text |
+| `outcome` | `COMMITTED` | Distinguishes from attempted/denied |
 
-**Không nên ghi:** raw JWT, password, session cookie, invitation token, MFA recovery code, toàn bộ body, nội dung tài liệu, thông tin ngân hàng hoặc PII không cần. Nếu `actorId` hoặc `ownerId` là PII trong tổ chức, cần kiểm soát truy cập, thời hạn lưu và cơ chế đáp ứng yêu cầu riêng tư thích hợp.
+**Never log:** raw JWTs, passwords, session cookies, invitation tokens, MFA recovery codes, full bodies, document contents, bank details, or unnecessary PII. If `actorId` or `ownerId` constitutes PII under organizational rules, enforce access controls, retention limits, and privacy mechanisms.
 
-### Ví dụ audit event sau khi commit
+### Example post-commit audit event
 
 ```json
 {
@@ -191,14 +191,14 @@ Một audit event thường cần:
 }
 ```
 
-Mốc thời gian, ID và số version trên là **giả lập để học**, không phải thông tin của người thật. Nếu có yêu cầu phê duyệt, `approvalId` phải trỏ đến một record đã được hệ thống xác thực, không chép một chuỗi client tự nhập để đánh dấu như đã duyệt.
+These timestamps, IDs, and version numbers are **illustrative learning data**, not real people's records. When approval is required, `approvalId` must reference a server-verified record, never a client-typed string posing as approved.
 
-## 7. Bằng chứng owner trước/sau phải đến từ trạng thái đáng tin
+## 7. Before/after owner evidence must come from trusted state
 
 Anti-pattern:
 
 ```ts
-// SAI: client tự khai oldOwnerId; audit có thể bị giả.
+// WRONG: client self-asserts oldOwnerId; audit can be forged.
 audit.insert({
   oldOwnerId: request.body.oldOwnerId,
   newOwnerId: request.body.newOwnerId,
@@ -210,39 +210,39 @@ await db.documents.update({
 });
 ```
 
-Với code này, log có thể ghi “Lan → Minh” dù owner thực tế trước đó là Hòa; kẻ tấn công có thể mạo danh actor; record D42 có thể thuộc tenant khác; audit có thể tồn tại ngay cả khi update thất bại.
+With this code, logs might record "Lan → Minh" when the true previous owner was Hoa; an attacker can spoof `actorId`; D42 might belong to another tenant; and the audit record persists even if the update fails.
 
-Thay vào đó:
+Instead:
 
-1. Nạp **document theo ID + tenant** dưới cơ chế khóa/phiên bản thích hợp.
-2. Ghi nhận `oldOwnerId`, `versionBefore` từ **bản ghi hiện tại**.
-3. Kiểm tra target user/membership và policy theo đúng resource.
-4. UPDATE với điều kiện `tenantId, id, oldOwnerId, version, status`; yêu cầu đúng **một hàng** đổi.
-5. Ghi **owner-change event** và **outbox** trong **cùng transaction** với thay đổi; chỉ trả thành công sau commit.
-6. Khi kiểm tra hậu kiểm, `newOwnerId` phải bằng owner thực sự đã commit; ID của transaction/row version phải tương ứng.
+1. Load **document by ID + tenant** under appropriate locking/versioning.
+2. Capture `oldOwnerId` and `versionBefore` from the **current DB record**.
+3. Verify target user/membership and policy for the exact resource.
+4. `UPDATE` constraining `tenantId, id, oldOwnerId, version, status`; require exactly **one row** updated.
+5. Write the **owner-change event** and **outbox** in the **same transaction** as the mutation; return success only post-commit.
+6. Upon post-audit verification, `newOwnerId` must equal the committed owner; transaction/row version IDs must align.
 
-Khi phát hiện owner cũ và owner mới **giống nhau**, không nên phát event `owner_changed` khẳng định có transition nếu thực tế không đổi. Có thể trả idempotent no-op và ghi một event `owner.transfer.noop` nếu business cần theo dõi ý định, nhưng phải khác `COMMITTED change`.
+When old owner and new owner **are identical**, never emit an `owner_changed` event claiming a transition occurred. Return an idempotent no-op and optionally log a distinct `owner.transfer.noop` event if business tracks intent, clearly separate from a `COMMITTED` change.
 
-## 8. Workflow chuyển ownership có approval và acceptance
+## 8. Ownership transfer workflow with approval and acceptance
 
-Không phải hệ thống nào cũng cho đổi owner ngay trong một request. Với đối tượng quan trọng:
+Not every system allows immediate owner changes in one request. For critical objects:
 
 ```mermaid
 flowchart TD
-    A[Old owner đề nghị transfer] --> B[PEP xác minh actor + tenant + object]
-    B --> C[PDP check document:owner:request]
+    A[Old owner proposes transfer] --> B[PEP verifies actor + tenant + object]
+    B --> C[PDP checks document:owner:request]
     C --> D{PERMIT?}
-    D -->|Không| X[DENY + attempt audit]
-    D -->|Có| E[Create pending transfer + audit requested]
-    E --> F[New owner xác thực và chấp nhận]
-    F --> G[Kiểm tra acceptance + expiry + tenant]
+    D -->|No| X[DENY + attempt audit]
+    D -->|Yes| E[Create pending transfer + audit requested]
+    E --> F[New owner authenticates and accepts]
+    F --> G[Check acceptance + expiry + tenant]
     G --> H[Revalidate old owner / role / document]
-    H --> I{Policy final PERMIT?}
-    I -->|Không| Y[Expired / revoked / denied, không đổi owner]
-    I -->|Có| J[Transaction: update owner + committed audit + outbox]
+    H --> I{Final policy PERMIT?}
+    I -->|No| Y[Expired / revoked / denied, owner unchanged]
+    I -->|Yes| J[Transaction: update owner + committed audit + outbox]
 ```
 
-**Mỗi trạng thái phải được gọi đúng tên**:
+**Every state must be named accurately**:
 
 ```text
 requested -> pending_acceptance -> accepted -> committed
@@ -251,11 +251,11 @@ requested -> pending_acceptance -> accepted -> committed
                 +-> cancelled
 ```
 
-Event `owner_transfer_requested` hoặc `owner_transfer_accepted` **chưa phải** `owner_changed`. Một acceptance cũ không tự hợp lệ nếu document đã đổi owner/tenant hoặc role requester đã bị thu hồi. Các bước cuối phải revalidate theo hợp đồng hiệu lực.
+An `owner_transfer_requested` or `owner_transfer_accepted` event **is not yet** `owner_changed`. A stale acceptance is not automatically valid if the document changed owner/tenant or the requester's role was revoked. Finalization must revalidate under the active contract.
 
-**Owner tenant:** quy trình có thể cần phê duyệt hai bên, MFA mới và bảo vệ “last owner”. Không nên tái sử dụng thẳng endpoint `document:owner:transfer` để thay `tenant.ownerId`.
+**Tenant owner:** workflows may require dual approval, fresh MFA, and "last owner" safeguards. Never directly reuse `document:owner:transfer` to alter `tenant.ownerId`.
 
-## 9. PEP, PDP, PIP, PAP và nguồn sự thật
+## 9. PEP, PDP, PIP, PAP, and source of truth
 
 ```mermaid
 sequenceDiagram
@@ -266,38 +266,38 @@ sequenceDiagram
     participant PDP as Policy / PDP
     participant OUT as Audit + Outbox
     U->>PEP: POST /North/D42/transfer-owner -> Minh
-    PEP->>PIP: Xác minh actor, membership và MFA
-    PEP->>DB: Load D42 trong North, lock/version
-    PEP->>PIP: Load Minh active tại North
+    PEP->>PIP: Verify actor, membership, and MFA
+    PEP->>DB: Load D42 in North, lock/version
+    PEP->>PIP: Load active Minh in North
     PEP->>PDP: actor, action, resource, target, context
     PDP-->>PEP: PERMIT / DENY + policyVersion
-    alt PERMIT và guards còn đúng
+    alt PERMIT and guards still hold
         PEP->>DB: Update owner Lan -> Minh, version 7 -> 8
-        PEP->>OUT: Insert owner_changed + outbox CÙNG transaction
-        DB-->>PEP: Commit thành công
+        PEP->>OUT: Insert owner_changed + outbox in SAME transaction
+        DB-->>PEP: Commit succeeded
         PEP-->>U: 200 + safe result
     else DENY / conflict / dependency error
-        PEP-->>U: 403/404/409/503, không đổi owner
-        PEP->>OUT: Audit attempt tách biệt, không có owner_changed
+        PEP-->>U: 403/404/409/503, owner unchanged
+        PEP->>OUT: Separate attempt audit, no owner_changed
     end
 ```
 
-**PEP** bảo vệ mọi đường thực hiện owner change; **PDP** ra quyết định trên facts; **PIP** cung cấp account, membership, ownership và quyền có thẩm quyền; **PAP** quản lý policy, role và quy trình phê duyệt.
+The **PEP** protects every owner-change execution path; the **PDP** decides on facts; the **PIP** supplies authoritative accounts, memberships, ownership, and permissions; the **PAP** manages policies, roles, and approval workflows.
 
-Với cùng tài liệu, người có `document:update` không tự có `document:owner:transfer`. Audit có thể hỗ trợ phát hiện sai phạm **sau khi xảy ra**, nhưng PEP phải ngăn sai phạm **trước khi ghi**.
+On the same document, holding `document:update` does not grant `document:owner:transfer`. Audits help detect abuse **after the fact**, whereas the PEP must stop abuse **before writing**.
 
-## 10. TypeScript: facts và PDP cho owner transfer
+## 10. TypeScript: facts and PDP for owner transfer
 
-Ví dụ TypeScript sau minh họa **một workflow direct transfer**: chủ tài liệu hiện tại có role editor trong tenant, đủ MFA và muốn chuyển owner cho user active khác ở cùng tenant. Các helper bên ngoài sẽ cần triển khai, runtime validation và transaction thực tế.
+The following TypeScript example illustrates a **direct transfer workflow**: the current owner holds the editor role in the tenant, fresh MFA, and transfers ownership to another active user in the same tenant. External helpers require real implementations, runtime validation, and database transactions.
 
-### 10.1. Hợp đồng dữ liệu
+### 10.1. Data contracts
 
 ```ts
 type Effect = "PERMIT" | "DENY";
 type MemberRole = "viewer" | "editor" | "tenant_admin";
 
 type Subject = {
-  id: string;                  // Session/IdP đã xác minh.
+  id: string;                  // Verified by session/IdP.
   active: boolean;
 };
 
@@ -327,8 +327,8 @@ type VerifiedContext = {
   verifiedSubjectId: string;
   requestedTenantId: string;
   action: string;
-  nowMs: number;                // Đồng hồ server.
-  verifiedMfaAtMs: number | null; // Từ IdP/session.
+  nowMs: number;                // Server clock.
+  verifiedMfaAtMs: number | null; // From IdP/session.
 };
 
 type OwnershipFacts = {
@@ -364,7 +364,7 @@ function recentVerifiedMfa(
 }
 ```
 
-### 10.2. PDP tính quyền, không tự cập nhật DB
+### 10.2. PDP computes decisions, never mutates DB
 
 ```ts
 function authorizeOwnerTransfer(f: OwnershipFacts): Decision {
@@ -424,25 +424,25 @@ function authorizeOwnerTransfer(f: OwnershipFacts): Decision {
 }
 ```
 
-**Giải thích:** Policy kiểm tra **actor là owner thực tế**, role editor active ở **đúng tenant**, người nhận có membership hợp lệ **cùng tenant**, document active không bị legal hold, và MFA mới. Nó không cấp `PERMIT` cho `tenant_admin` chỉ vì tên admin, và không tự cho người nhận ngoài tenant.
+**Explanation:** The policy verifies **the actor is the real owner**, holds an active `editor` role in the **exact tenant**, the recipient holds a valid membership in the **same tenant**, the document is active without legal hold, and MFA is fresh. It does not grant `PERMIT` to `tenant_admin` merely by title, nor accept recipients outside the tenant.
 
-**Giới hạn quan trọng:** Đây là **policy minh họa**, không phải yêu cầu mọi chủ sở hữu luôn phải có role editor hoặc lúc nào cũng cần MFA 5 phút. Trong sản phẩm thật, cần thêm ownership acceptance/approval, sensitivity, data residency, legal hold workflow, role activation, SoD, quyền của admin override và semantics của tài nguyên.
+**Important limitations:** This is an **illustrative policy**, not a claim that all owners must always hold `editor` or always need 5-minute MFA. Real products add recipient acceptance/approval, sensitivity, data residency, legal-hold workflows, role activation, SoD, admin overrides, and resource semantics.
 
-PDP chỉ nhận facts từ **PEP/PIP/DB đáng tin**. Client không được gửi object `Membership`, `Document`, `verifiedMfaAtMs` hoặc `subject.active` rồi yêu cầu hệ thống tin. TypeScript types không thay thế runtime schema validation.
+The PDP accepts facts only from **trusted PEP/PIP/DB sources**. Clients must never submit `Membership`, `Document`, `verifiedMfaAtMs`, or `subject.active` objects expecting trust. TypeScript types do not replace runtime schema validation.
 
-## 11. PEP TypeScript: đổi owner và ghi audit cùng transaction
+## 11. TypeScript PEP: updating owner and writing audit in the same transaction
 
-Ví dụ tiếp theo xây dựng endpoint **direct transfer**. Mục tiêu là ràng buộc **chính xác một document, tenant, old owner, new owner, version** và không tạo owner-change event nếu không có thay đổi thành công.
+The next example implements a **direct transfer** endpoint. The goal is binding **exact document, tenant, old owner, new owner, and version**, and emitting zero owner-change events unless a change commits.
 
 ```ts
-// PSEUDOCODE: các helper cần hiện thực trên hạ tầng thật.
+// PSEUDOCODE: helpers must be implemented on real infrastructure.
 async function transferDocumentOwnerHandler(request) {
   const session = await verifyUserSession(request);
   if (!session) return http(401);
 
   const path = parseDocumentTransferPathStrict(request.params);
   const body = parseOwnerTransferBodyStrict(request.body);
-  // Body chỉ được có newOwnerId, không nhận actorId/oldOwnerId/tenantId.
+  // Body may contain only newOwnerId; reject actorId/oldOwnerId/tenantId.
   if (!path.ok || !body.ok) return http(422);
 
   const { tenantId, documentId } = path.value;
@@ -457,7 +457,7 @@ async function transferDocumentOwnerHandler(request) {
     version: number;
   };
   try {
-    // Tất cả ghi nghiệp vụ + committed audit + outbox là một unit.
+    // Business write + committed audit + outbox form one atomic unit.
     committed = await db.transaction(async tx => {
       const nowMs = tx.trustedNowMs();
       const tenant = await tx.lockTenant(tenantId);
@@ -474,7 +474,7 @@ async function transferDocumentOwnerHandler(request) {
       });
       const actorActive = await tx.loadAccountActive(session.subjectId);
 
-      // Nguồn MFA là session/IdP đã xác minh, không phải body.
+      // MFA source is verified session/IdP, never body.
       const mfaAtMs = await verifiedMfaTimestamp(session);
       const facts: OwnershipFacts = {
         subject: {
@@ -498,20 +498,20 @@ async function transferDocumentOwnerHandler(request) {
         throw new AuthorizationDeniedError(pdp.reason);
       }
 
-      // TypeScript không tự narrow nullable facts sau một PDP PERMIT.
+      // TypeScript does not automatically narrow nullable facts after PDP PERMIT.
       if (!targetMembership ||
           targetMembership.subjectId !== requestedNewOwnerId) {
         throw new AuthorizationDeniedError("TARGET_BINDING_MISMATCH");
       }
 
-      // oldOwnerId luôn từ bản ghi DB đã khóa, không từ request body.
+      // oldOwnerId always comes from locked DB record, never request body.
       const oldOwnerId = doc.ownerId;
       const newOwnerId = targetMembership.subjectId;
       const before = doc.version;
       const after = before + 1;
 
-      // UPDATE chỉ thành công nếu chính document và trạng thái đã check
-      // vẫn đúng. Đường revoke/ACL phải cùng consistency protocol.
+      // UPDATE succeeds only if the exact checked document and state
+      // remain valid. Revoke/ACL paths must share the consistency protocol.
       const changed = await tx.updateDocumentOwnerScoped({
         documentId,
         tenantId,
@@ -545,9 +545,9 @@ async function transferDocumentOwnerHandler(request) {
         outcome: "COMMITTED",
       };
 
-      // Audit thất bại -> rollback cả owner update.
+      // Audit failure -> roll back owner update as well.
       await tx.insertOwnerChangeAudit(audit);
-      // Outbox cùng commit; relay có thể phát lại, consumer phải dedupe.
+      // Outbox in same commit; relay may redeliver, consumers must dedupe.
       await tx.insertOutbox({
         id: eventId,
         eventType: audit.eventType,
@@ -564,50 +564,50 @@ async function transferDocumentOwnerHandler(request) {
         outcome: classifyOwnerTransferFailure(error),
       });
     } catch {
-      // Không làm lỗi audit thứ cấp biến giao dịch đã rollback
-      // thành response thành công. Phải cảnh báo sự cố audit riêng.
+      // Never let secondary audit failure turn a rolled-back transaction
+      // into a success response. Alert audit outage separately.
       reportSecurityAuditSinkFailureSafely({ requestId, action });
     }
-    return safeTransferError(error); // 403/404/409/503 phù hợp.
+    return safeTransferError(error); // Appropriate 403/404/409/503.
   }
-  // Phản hồi thành công chỉ được tạo SAU KHI transaction commit.
+  // Success response is constructed ONLY AFTER transaction commit.
   return http(200, committed);
 }
 ```
 
-**Đây là pseudocode, không phải endpoint chạy độc lập.** Tùy framework/DB, các helper có thể dùng cú pháp khác. Những điều bắt buộc khi hiện thực:
+**This is pseudocode, not a standalone runnable endpoint.** Depending on framework/DB, helpers differ. Mandatory implementation requirements:
 
-- `verifyUserSession` phải xác minh issuer/audience, expiry và principal; `verifiedMfaTimestamp` chỉ trả dữ kiện từ session/IdP đã được kiểm chứng.
-- `parseOwnerTransferBodyStrict` reject `actorId`, `oldOwnerId`, `tenantId`, `status`, `version` và trường lạ; kiểm tra kiểu/format `newOwnerId`.
-- `tx.loadMembership` phải gắn **subjectId + tenantId**, kiểm tra trạng thái và role qua policy. Nó không được nhận object role do client tự gửi.
-- `tx.lockDocument` phải nạp từ **đúng tenant**, không có đường bypass chỉ theo `documentId`; áp dụng version/lock phù hợp.
-- `tx.updateDocumentOwnerScoped` phải kiểm tra các điều kiện trên **chính hàng được cập nhật**; trả đúng số dòng, không thành công nếu `0`.
-- `insertOwnerChangeAudit` và `insertOutbox` phải chạy **trong cùng transaction** với owner update, không qua call ngoài database trước commit.
-- `auditOwnerTransferAttemptSeparately` ghi yêu cầu thất bại ở kênh audit phù hợp; không tạo `owner.changed` khi chưa commit và không ghi giá trị nhạy cảm.
+- `verifyUserSession` must verify issuer/audience, expiry, and principal; `verifiedMfaTimestamp` returns facts only from the verified session/IdP.
+- `parseOwnerTransferBodyStrict` rejects `actorId`, `oldOwnerId`, `tenantId`, `status`, `version`, and unknown fields; validates `newOwnerId` type/format.
+- `tx.loadMembership` binds **`subjectId + tenantId`**, checking status and role via policy. Never accept client-submitted role objects.
+- `tx.lockDocument` loads within the **exact tenant**, with no bypass by `documentId` alone; applies suitable versioning/locks.
+- `tx.updateDocumentOwnerScoped` enforces predicates on the **updated row itself**; returns exact affected count and fails on `0`.
+- `insertOwnerChangeAudit` and `insertOutbox` run **inside the same transaction** as the owner update, never via external calls prior to commit.
+- `auditOwnerTransferAttemptSeparately` records failed attempts on an appropriate audit channel; never emits `owner.changed` on uncommitted writes and never logs sensitive data.
 
-Nếu kênh ghi audit cho **attempt bị từ chối** lỗi, cần phát cảnh báo và theo dõi mất tính đầy đủ của attempt log. Một audit attempt phụ không thành công **không được** đổi kết quả authorization thành `PERMIT`; chính sách có thể yêu cầu tạm ngừng các thao tác nhạy cảm khi hệ thống audit không khả dụng.
+If the audit channel for **denied attempts** fails, raise alerts and track completeness loss. A failing secondary attempt-audit **must never** flip authorization to `PERMIT`; policy may mandate pausing sensitive operations whenever auditing is unavailable.
 
-**Một ngoại lệ quan trọng:** Mã mẫu chỉ kiểm tra target membership, chưa chứng minh `newOwnerId` là một account chưa bị disable nếu membership active vẫn chưa đồng bộ với account store. Nếu policy yêu cầu, PEP/PIP cần nạp thêm trạng thái target account đã xác minh và đưa vào PDP. Tương tự, một tổ chức có thể yêu cầu target consent, approval và legal-hold exception qua workflow riêng.
+**An important caveat:** The sample checks target membership without verifying whether `newOwnerId`'s account is disabled if membership stays temporarily active across stores. When required by policy, PEP/PIP must load verified target account status into the PDP. Similarly, organizations may enforce target consent, approvals, and legal-hold exceptions via dedicated workflows.
 
-### Vấn đề khi hệ thống có nhiều nguồn dữ liệu quyền
+### Issues when authorization data spans multiple services
 
-Không nên hiểu `db.transaction` là khóa mọi thứ trên toàn hệ thống. Nếu role, account, approval hay MFA nằm ở **dịch vụ khác**, transaction của document DB không thể tự khóa các thay đổi ngoài đó. Hãy quy định **điểm hiệu lực** của revoke, authoritative reads, version/epoch và bước revalidation hoặc giao thức đồng bộ phù hợp. Không tuyên bố “chuyển owner an toàn tức thời” chỉ dựa trên một lần PDP `PERMIT`.
+Do not assume `db.transaction` locks everything across the system. If roles, accounts, approvals, or MFA reside in **other services**, the document DB transaction cannot freeze external changes. Define **revocation effective points**, authoritative reads, versions/epochs, and revalidation or synchronization protocols. Never claim "instant safe owner transfer" solely from a single PDP `PERMIT`.
 
-## 12. SQL: điều kiện cập nhật, version và audit event
+## 12. SQL: update conditions, versioning, and audit events
 
-Một skeleton theo phong cách PostgreSQL (các tham số đã qua schema/policy):
+A PostgreSQL-style skeleton (parameters already validated by schema/policy):
 
 ```sql
 BEGIN;
 
--- Lock tài liệu trong tenant được chọn.
+-- Lock document inside the selected tenant.
 SELECT id, tenant_id, owner_id, status, legal_hold, version
 FROM documents
 WHERE id = :document_id
   AND tenant_id = :tenant_id
 FOR UPDATE;
 
--- Sau khi PEP/PDP xác minh actor, target membership, MFA và action:
+-- After PEP/PDP verifies actor, target membership, MFA, and action:
 UPDATE documents
 SET owner_id = :verified_new_owner_id,
     version = version + 1
@@ -620,8 +620,8 @@ WHERE id = :document_id
   AND owner_id <> :verified_new_owner_id
 RETURNING id, owner_id, version;
 
--- Chỉ tiếp tục nếu UPDATE trả ĐÚNG MỘT hàng.
--- old_owner_id phải lấy từ SELECT bị khóa; new_owner_id từ update.
+-- Proceed ONLY if UPDATE returned EXACTLY ONE row.
+-- old_owner_id must come from locked SELECT; new_owner_id from update.
 INSERT INTO owner_change_audit (
   event_id, tenant_id, resource_type, resource_id,
   old_owner_id, new_owner_id,
@@ -641,36 +641,36 @@ VALUES (:event_id, 'document.owner.changed', :safe_event_payload);
 COMMIT;
 ```
 
-**Chú ý:** SQL trên là **skeleton trình tự trong một transaction**, không phải một script độc lập đã có kiểm tra `rowCount`. Ứng dụng phải kiểm tra đúng **một hàng cập nhật** và `ROLLBACK` khi không đạt hoặc khi insert audit/outbox lỗi; transaction không tự biết một update 0 dòng là bất hợp lệ.
+**Note:** This SQL is a **transactional sequence skeleton**, not a standalone script checking `rowCount`. The application must check **exactly one updated row** and `ROLLBACK` if unsatisfied or if audit/outbox inserts fail; SQL transactions do not automatically treat a 0-row update as an error.
 
-Để tăng bảo vệ:
+For stronger protection:
 
-- Dùng **unique constraint** trên `(tenant_id, resource_id, version_after)` trong audit committed nếu mỗi phiên bản sở hữu chỉ có một lần đổi hợp lệ. Tùy model, ràng buộc này phải xét loại event và version không phải owner-change.
-- Dùng **foreign key/composite tenant key** để người nhận thuộc tenant hợp lệ; vẫn cần policy role/MFA ở server.
-- Nếu dùng **row-level security (RLS)**, DB context phải được thiết lập từ server tin cậy, đúng transaction, không tái sử dụng nhầm từ connection pool.
-- Kiểm tra trạng thái/legal hold ở cả PDP và SQL để chặn những thay đổi đến giữa kiểm tra và cập nhật.
-- Audit schema có thể đặt cùng database để có transaction atomic; hạn chế quyền `UPDATE/DELETE` trên log bằng DB roles thích hợp.
+- Add a **unique constraint** on `(tenant_id, resource_id, version_after)` in committed audits when each ownership version represents at most one valid change. Account for non-ownership version bumps if `version` is shared.
+- Use **foreign keys / composite tenant keys** so recipients belong to the valid tenant; still enforce role/MFA policies server-side.
+- If using **row-level security (RLS)**, set DB session context from trusted server values inside the exact transaction, never leaking across connection pools.
+- Enforce status/legal hold in both PDP and SQL to block changes arriving between check and write.
+- Placing the audit schema in the same database enables atomic commits; restrict `UPDATE/DELETE` on audit logs via appropriate DB roles.
 
-**Không** dùng SQL `UPDATE documents SET owner_id=:new WHERE id=:id` rồi tạo audit ở một request ngoài transaction: sẽ mở lỗi cross-tenant, stale owner và audit thiếu khi service crash.
+**Never** run `UPDATE documents SET owner_id=:new WHERE id=:id` and insert audits outside the transaction: that invites cross-tenant bugs, stale owners, and missing audits on crash.
 
-## 13. Audit có cần bất biến, append-only và chống giả mạo không?
+## 13. Does auditing need immutability, append-only logs, and tamper resistance?
 
-Một bản ghi có thể tồn tại nhưng **không đáng tin** nếu actor có thể sửa/xóa nó. Thiết kế audit cần cân đối giữa yêu cầu vận hành, pháp lý và rủi ro.
+A record can exist yet be **untrustworthy** if an actor can edit or delete it. Audit design balances operational, legal, and risk requirements.
 
-### 13.1. Append-only theo logic
+### 13.1. Logical append-only
 
-Khi event owner change đã commit:
+Once an owner-change event has committed:
 
-- Không cập nhật `oldOwnerId`, `newOwnerId`, `actorId` hoặc `occurredAt` của event cũ để “sửa lịch sử”.
-- Nếu bản ghi có lỗi dữ liệu, tạo **sự kiện đính chính (correction)** liên kết `originalEventId`; vẫn giữ lịch sử và lý do sửa, theo chính sách quản trị phù hợp.
-- Tách quyền **ghi sự kiện mới** khỏi quyền **đọc audit** và **quản trị retention**. Tenant admin thường không được quyền xóa audit về chính thao tác của mình.
-- Dùng storage/DB grants, WORM/immutable retention ở môi trường yêu cầu, backup và monitoring để hạn chế sửa/xóa trái phép.
+- Never update `oldOwnerId`, `newOwnerId`, `actorId`, or `occurredAt` on old events to "rewrite history".
+- If a record contains an error, append a **correction event** referencing `originalEventId`, preserving original history and justification per governance policy.
+- Separate permission to **write new events** from **reading audits** and **managing retention**. Tenant admins generally must not delete audits of their own actions.
+- Use DB/storage grants, WORM/immutable retention where required, backups, and monitoring to curb unauthorized edits/deletions.
 
-**Append-only ở tầng ứng dụng không đồng nghĩa tamper-proof.** DBA đặc quyền cao hoặc service bị xâm nhập vẫn có thể thay log nếu không có lớp bảo vệ độc lập.
+**Application-level append-only is not tamper-proof.** A privileged DBA or compromised service could still alter logs without independent protections.
 
-### 13.2. Tamper-evident nếu cần
+### 13.2. Tamper-evidence when needed
 
-Hệ thống có thể tạo chuỗi hash/signature cho event theo phạm vi, ví dụ:
+Systems can build hash/signature chains over scoped events, e.g.:
 
 ```text
 canonicalEvent = canonicalSerialize(
@@ -681,21 +681,21 @@ canonicalEvent = canonicalSerialize(
 eventHash = SHA256(previousEventHash || canonicalEvent)
 ```
 
-Ý tưởng này giúp **phát hiện** một số thay đổi hoặc đứt chuỗi nếu hash được kiểm tra từ **một mốc tin cậy bên ngoài** (ví dụ ký/anchor định kỳ ở storage riêng). Hash được lưu ngay cạnh event và bị sửa cùng lúc **không đủ** để chống người có toàn quyền DB. Với nhiều luồng ghi song song, phải thiết kế thứ tự, phạm vi hash chain, cách nhận biết lỗ hổng, rotate key và schema canonicalization.
+This helps **detect** modifications or chain breaks when hashes are verified against an **external trust anchor** (e.g., periodic signing/anchoring in separate storage). Storing hashes right next to events inside the same writable DB is **insufficient** against someone with full DB privileges. Concurrent writers also require ordering, chain scoping, gap detection, key rotation, and deterministic canonicalization.
 
-Chữ ký số, encryption và immutable storage **không thay thế** authorization, tenant scoping hoặc việc ghi đúng old/new owner từ transaction.
+Digital signatures, encryption, and immutable storage **never replace** authorization, tenant scoping, or recording true old/new owners inside the transaction.
 
-### 13.3. Giới hạn dữ liệu cá nhân
+### 13.3. Limiting personal data
 
-Audit có thể cần lưu user ID lịch sử nhưng không cần email, họ tên, địa chỉ IP chi tiết hay thông tin ngân hàng. Dùng **ID ổn định** và áp policy đọc; retention/archival/erasure theo yêu cầu pháp luật, hợp đồng và quy định tổ chức. Khi user bị xóa, một **tombstone/pseudonym** có thể cần để audit vẫn truy nguyên được mà không giữ thông tin định danh không cần thiết.
+Audits may require historical user IDs without needing emails, full names, detailed IP addresses, or bank info. Store **stable IDs** and enforce read policies; manage retention, archival, and erasure per law, contracts, and organizational policy. When a user is erased, a **tombstone/pseudonym** may preserve audit traceability without retaining unnecessary personal identifiers.
 
-## 14. Atomic audit, transactional outbox và eventual delivery
+## 14. Atomic audit, transactional outbox, and eventual delivery
 
-Cần phân biệt ba vấn đề:
+Distinguish three concerns:
 
-1. **Atomic owner + audit:** Không bao giờ có **owner change committed** nếu không có audit committed tương ứng.
-2. **Atomic intent + outbox:** Trong cùng transaction, ghi sự kiện cho relay về sau; nếu DB commit, event có trong outbox.
-3. **Delivery tới consumer/SIEM:** Relay có thể chạy chậm hoặc phát lại message; consumer phải **idempotent** theo `eventId`.
+1. **Atomic owner + audit:** Never commit an **owner change** without its corresponding committed audit.
+2. **Atomic intent + outbox:** In the same transaction, persist the event for later relay; if DB commits, the event is in the outbox.
+3. **Delivery to consumers/SIEM:** Relays may lag or redeliver messages; consumers must be **idempotent** by `eventId`.
 
 ```mermaid
 flowchart LR
@@ -709,63 +709,63 @@ flowchart LR
     BUS --> NOTIFY[Owner notification]
 ```
 
-**Outbox không tạo exactly-once delivery**; nó giải quyết tính nguyên tử giữa DB thay đổi và **ý định phát event**. Consumer phải dedupe, xác minh schema/source/tenant, không dùng message chưa được kiểm chứng để tự đổi owner lần nữa.
+**Outbox does not create exactly-once delivery**; it provides atomicity between DB state changes and the **intent to emit events**. Consumers must deduplicate, verify schemas/sources/tenants, and never trust unverified messages to re-trigger owner changes.
 
-Nếu outbox relay tạm lỗi sau commit, record audit trong DB vẫn tồn tại và có thể truy vấn; cần monitoring backlog và retry. Nếu DB audit insert lỗi, với hệ thống yêu cầu audit bắt buộc thì **rollback owner change**. Nếu một tổ chức chọn khả năng sẵn sàng cao hơn audit completeness cho một loại thao tác ít nhạy cảm, đó phải là quyết định rủi ro **tường minh**, không phải fallback âm thầm.
+If the outbox relay temporarily fails post-commit, the DB audit record still exists for querying; monitor backlog and retry. If the DB audit insert fails under mandatory auditing, **roll back the owner change**. If an organization deliberately trades audit completeness for availability on low-risk actions, make that an **explicit** risk decision rather than a silent fallback.
 
-## 15. Retry, idempotency, no-op và thao tác đồng thời
+## 15. Retries, idempotency, no-ops, and concurrent operations
 
-Một client có thể gửi lại request do timeout sau khi transaction đã commit. Worker có thể nhận cùng queue message nhiều lần. Cần phân biệt:
+Clients may retry after timeouts post-commit. Workers may receive duplicate queue deliveries. Distinguish:
 
-| Tình huống | Hành vi an toàn |
+| Scenario | Safe behavior |
 | --- | --- |
-| Cùng requestId/idempotency key được gửi lại cùng payload | Tra cứu outcome đã commit theo actor/tenant/action/resource và trả kết quả hợp lệ, không tạo owner-change thứ hai |
-| Cùng key nhưng payload khác/new owner khác | Reject conflict, không sử dụng kết quả request khác |
-| Client yêu cầu owner mới bằng owner hiện tại | No-op/reject theo hợp đồng; **không** phát `owner_changed` giả |
-| Hai người đồng thời cố đổi D42 từ Lan sang hai owner khác | Lock/CAS cho **một** transition; request còn lại conflict/recheck |
-| Request đã PERMIT nhưng owner đổi trước commit | Conditional update không thành công; không tạo committed audit |
-| Worker crash sau DB commit trước ack | Relay/worker dedupe theo `eventId`, không đổi owner thêm |
-| Job transfer bị cancel/expired | Không thực thi; audit attempt/state transition phù hợp |
-| Approval bị thu hồi | Không dùng approval stale làm bằng chứng, từ chối finalization |
+| Same `requestId`/idempotency key resent with identical payload | Look up committed outcome scoped to actor/tenant/action/resource and return valid result; no second change |
+| Same key with different payload / different new owner | Reject conflict; never reuse another request's result |
+| Client requests `newOwner` equal to current owner | No-op/reject per contract; **never** emit fake `owner_changed` |
+| Two actors concurrently transfer D42 from Lan to two targets | Lock/CAS commits **one** transition; other gets conflict/recheck |
+| Request received PERMIT yet owner changed pre-commit | Conditional update fails; emit no committed audit |
+| Worker crashes after DB commit before ack | Relay/worker deduplicates by `eventId`, no duplicate change |
+| Transfer job cancelled/expired | Do not execute; audit attempt/state transition appropriately |
+| Approval revoked | Reject stale approval as evidence; refuse finalization |
 
-**Idempotency key không phải permission.** Endpoint tra cứu lại outcome phải xác minh caller đang được phép xem kết quả; không dùng `idempotencyKey` như bearer token để tải lịch sử chuyển quyền của user khác.
+**An idempotency key is not a permission.** Lookup endpoints returning prior outcomes must verify the caller is currently authorized to view the result; never treat `idempotencyKey` as a bearer token to retrieve another user's transfer history.
 
-Một cơ chế phù hợp dùng unique constraint với `(actorId, tenantId, action, idempotencyKey)` và fingerprint của payload; thời gian lưu key cần tương xứng với retry window. Không để một request retry **bỏ qua bước authorization mới** nếu chính sách yêu cầu quyền tại thời điểm hiện tại và caller đang xin thực hiện thay đổi khác.
+A sound design enforces a unique constraint on `(actorId, tenantId, action, idempotencyKey)` plus a payload fingerprint, keeping keys across the retry window. Never let a retried request **skip fresh authorization** if policy demands live checks and the caller asks for a different mutation.
 
-## 16. Audit trong workflow system, migration và admin override
+## 16. Auditing in workflow systems, migrations, and admin overrides
 
-Không phải mọi đổi owner đều do old owner tự gửi:
+Not all owner changes come directly from the old owner:
 
-| Nguồn thay đổi | Actor/executor | Cần audit thêm |
+| Change source | Actor/executor | Additional audit fields needed |
 | --- | --- | --- |
 | **Direct user transfer** | Current owner | MFA, tenant membership, old/new, action, decision |
-| **Accepted transfer** | Current owner + recipient, có thể worker finalize | Transfer request ID, acceptance, expiry, final authorization |
-| **Tenant admin override** | Admin được cấp quyền đặc biệt | Approval ID, ticket, reason, cấp quyền tạm thời và phân tách trách nhiệm |
-| **Support break-glass** | Support principal dưới JIT | Ticket, approver, duration, tenant scope, lý do và giám sát tăng cường |
-| **Scheduled reallocation** | Workload service | Service identity, policy/action allowlist, job record, owner mapping |
-| **Data migration** | Migration principal | Change ticket, source/destination scope, batch ID, mỗi object/version, checkpoint |
-| **Rollback/correction** | Principal được phép thực hiện rollback | **Owner transfer mới** với old/new thật, không sửa/xóa audit cũ |
+| **Accepted transfer** | Current owner + recipient, optionally worker finalize | Transfer request ID, acceptance, expiry, final authorization |
+| **Tenant admin override** | Admin with special permission | Approval ID, ticket, reason, temporary privilege, SoD |
+| **Support break-glass** | Support principal under JIT | Ticket, approver, duration, tenant scope, reason, heightened monitoring |
+| **Scheduled reallocation** | Service workload | Service identity, policy/action allowlist, job record, owner mapping |
+| **Data migration** | Migration principal | Change ticket, source/target scope, batch ID, per-object/version, checkpoint |
+| **Rollback/correction** | Principal authorized to roll back | **New owner transfer** with real old/new; never edit/delete past audits |
 
-**Quan trọng:** Không dùng `actorId=system` chung cho mọi thay đổi do script. Nếu service thực thi thay một user/admin, cần **requesterId + executorId** riêng, cùng nguyên nhân/ticket nguồn. Với migration hàng loạt, không chỉ ghi một dòng “migrated 1000 rows”: phải có log khả năng truy nguyên mỗi object đã đổi, ít nhất ID/scope/old/new/version và batch reference.
+**Important:** Never use a generic `actorId=system` for all scripted changes. When a service executes on behalf of a user/admin, log **both `requesterId` and `executorId`**, plus source reason/ticket. For bulk migrations, never log merely "migrated 1000 rows": preserve per-object traceability recording at least ID/scope/old/new/version and batch reference.
 
-Nếu chuyển owner giữa tenant được hỗ trợ, đây có thể là **vừa chuyển owner vừa chuyển data tenancy** và yêu cầu workflow riêng cho data residency, ACL, billing, khóa mã hóa, child resources và quyền hai tenant. Policy direct transfer trong bài **cấm** cross-tenant, tránh vô ý dùng nó làm đường di chuyển dữ liệu.
+If cross-tenant owner transfers are supported, they constitute **combined owner and data-tenancy migrations** requiring dedicated workflows for data residency, ACLs, billing, encryption keys, child resources, and dual-tenant authorization. The direct-transfer policy in this lesson **forbids** cross-tenant transfers to prevent accidentally turning it into a data-migration path.
 
-## 17. Đọc owner-change history cũng là một permission
+## 17. Reading owner-change history is also a permission
 
-Một endpoint:
+An endpoint:
 
 ```http
 GET /tenants/North/documents/D42/ownership-history
 ```
 
-không nên trả lịch sử chỉ vì caller biết `D42` hoặc `eventId`. Cần:
+must not return history merely because the caller knows `D42` or `eventId`. Required:
 
-1. Xác minh actor, tenant membership, quyền `audit:owner-change:read` hoặc permission xem lịch sử theo policy.
-2. Nạp D42 trong **North**; xét object-level/tenant-level visibility.
-3. Truy vấn `owner_change_audit` theo **tenantId + resourceType + resourceId`, không chỉ `eventId` toàn cục.
-4. Projection field theo quyền: người dùng thường có thể thấy owner trước/sau, còn IP/ticket/approval details dành cho auditor nội bộ.
-5. Kiểm soát search/filter/count/export audit để không suy ra thông tin tenant khác.
-6. Audit cả việc **xem hoặc xuất lịch sử nhạy cảm** nếu policy yêu cầu.
+1. Verify actor, tenant membership, and `audit:owner-change:read` or policy-defined history-read permission.
+2. Fetch D42 in **North**; check object-level/tenant-level visibility.
+3. Query `owner_change_audit` by **`tenantId + resourceType + resourceId`**, never globally by `eventId` alone.
+4. Project fields by permission: regular users might see old/new owners, while IP/ticket/approval details belong to internal auditors.
+5. Restrict audit search/filter/count/export so other tenants' data cannot be inferred.
+6. Audit **reads or exports of sensitive history** if required by policy.
 
 ```sql
 SELECT event_id, occurred_at, old_owner_id, new_owner_id,
@@ -777,132 +777,132 @@ WHERE tenant_id = :authorized_tenant_id
 ORDER BY version_after ASC;
 ```
 
-Đây là query mẫu **sau khi đã authorize read history**. Một filter đúng tenant không tự cho user xem mọi audit trong tenant. Pagination/cursor phải ràng buộc chính sách và tenant; cache history phải tránh cross-tenant leakage.
+This sample query runs **after authorizing history reads**. Filtering by tenant alone does not authorize a user to read every audit record in that tenant. Pagination/cursors must stay bound to policy and tenant; history caches must prevent cross-tenant leakage.
 
-Nếu owner cũ đã rời tenant, policy có thể hạn chế quyền xem lịch sử theo quan hệ hiện hành; không tự coi “đã từng là owner” là quyền truy cập vô thời hạn.
+If a former owner has left the tenant, policy may restrict viewing history based on current relationships; never assume "once an owner" grants perpetual read access.
 
-## 18. Những sai lầm audit thường gặp
+## 18. Common audit pitfalls
 
-| Anti-pattern | Hậu quả | Biện pháp |
+| Anti-pattern | Consequence | Remedy |
 | --- | --- | --- |
-| Ghi oldOwner theo body client | Lịch sử giả, không truy nguyên đúng trạng thái | Lấy từ DB đã khóa |
-| Chỉ log `PATCH D42 200` | Không biết ai → ai, policy nào | Audit event owner-change chuyên biệt |
-| Audit insert ngoài transaction | DB đổi owner nhưng audit mất hoặc log đổi khi DB rollback | Atomic update + audit + outbox |
-| Event `changed` được phát trước commit | Consumer tin một thay đổi chưa tồn tại | Outbox và publish sau commit |
-| Ghi `PERMIT` như `COMMITTED` | Nhầm authorization với execution | Tách decision/committed outcome |
-| Actor ID từ header/body | Mạo danh chủ thể thực | Xác minh session/IdP; workload identity |
-| Update chỉ theo document ID | Cross-tenant/BOLA | Tenant + resource ID + old owner + version + ACL |
-| Role editor hoặc tenant admin được đổi mọi owner | Leo thang quyền | Action riêng, owner/approval và scope |
-| Nhận newOwnerId thuộc tenant khác | Chuyển dữ liệu/quyền trái phép | Kiểm tra target membership cùng tenant |
-| Admin tự xóa audit của mình | Che giấu lạm quyền | Append-only, quyền tách biệt, integrity monitoring |
-| Audit chứa raw JWT, bank/card, notes | Lộ dữ liệu trong log | Minimize, masking, access controls |
-| Rollback bằng cách sửa sự kiện cũ | Phá tính truy vết | Owner transfer mới + correction event riêng |
-| Mỗi retry ghi thêm `owner_changed` | Lịch sử kép, notification lặp | Idempotency + version + eventId |
-| Không audit đổi owner từ cron/migration | Đường bypass không có dấu vết | Shared PEP/DB event protocol |
-| History API trả toàn bộ tenant | Rò actor/owner/tenancy | Phân quyền đọc audit theo tenant/object/field |
-| Chỉ dùng hash chain trong cùng DB | Có thể sửa event và hash cùng lúc | Trusted external anchor, monitor và storage protections |
+| Recording `oldOwner` from client body | Forged history, broken traceability | Read from locked DB row |
+| Logging only `PATCH D42 200` | Unknown who → whom or which policy | Dedicated owner-change audit event |
+| Audit insert outside transaction | DB updates without audit, or audit claims change when DB rolled back | Atomic update + audit + outbox |
+| Emitting `changed` event pre-commit | Consumers act on uncommitted state | Transactional outbox, publish post-commit |
+| Logging `PERMIT` as `COMMITTED` | Confuses authorization with execution | Separate decision from committed outcome |
+| Reading `actorId` from header/body | Impersonation of true actor | Verify session/IdP; workload identity |
+| Updating solely by `documentId` | Cross-tenant/BOLA | Tenant + resource ID + old owner + version + ACL |
+| Letting any editor/tenant admin swap any owner | Privilege escalation | Dedicated action, owner/approval, and scope |
+| Accepting out-of-tenant `newOwnerId` | Unauthorized data/privilege transfer | Verify same-tenant target membership |
+| Admin deletes own audit logs | Covers up abuse | Append-only, separated permissions, integrity monitoring |
+| Audits contain raw JWTs, bank cards, notes | Data exposure via logs | Minimization, masking, access controls |
+| Rolling back by editing old events | Destroys audit trail | New owner transfer + separate correction event |
+| Every retry logs another `owner_changed` | Duplicate history, duplicate alerts | Idempotency + version + `eventId` |
+| Unaudited cron/migration owner changes | Untraceable bypass | Shared PEP/DB event protocol |
+| History API dumps whole tenant | Leaks actors/owners/tenancy | Authorize audit reads by tenant/object/field |
+| Hash chain stored only inside same DB | Attacker edits events and hashes together | Trusted external anchor, monitoring, storage protections |
 
-**Câu hỏi kiểm tra:** Nếu thay một URL từ D42 sang D43, một header thành `actor=admin` hoặc `tenant=South`, liệu vẫn không đổi owner và **không có event “changed” giả**? Nếu audit đã có “changed” dù row không đổi, hệ thống không đáp ứng tính chính xác của audit.
+**Sanity check:** If someone swaps a URL from D42 to D43, or sets a header `actor=admin` or `tenant=South`, does ownership remain untouched with **zero fake `"changed"` events**? If an audit says `"changed"` when no row changed, the audit system fails accuracy.
 
-## 19. Audit completeness và reconciliation
+## 19. Audit completeness and reconciliation
 
-Với ownership quan trọng, nên định kỳ so sánh:
+For critical ownership, periodically verify:
 
-- Mọi **committed owner transition** phải có đúng một event audit tương ứng cho `tenant, object, versionAfter`.
-- Mỗi event `owner.changed` phải có `oldOwnerId != newOwnerId` và chuỗi version `before + 1 = after` theo model minh họa.
-- Nếu object version có thể tăng vì sửa metadata khác, không được giả định **mọi version gap** là owner change; cần ownership-specific sequence hoặc event link thích hợp.
-- Outbox có event nhưng consumer chưa xử lý quá lâu phải cảnh báo, không im lặng bỏ qua.
-- Sự kiện audit hiển thị cho tenant A không được chứa object thực thuộc tenant B.
-- Actor ID, policyVersion, requestId/approval reference phải đối chiếu được với các record/retention tương ứng trong khả năng hệ thống.
+- Every **committed owner transition** has exactly one matching audit event for `(tenant, object, versionAfter)`.
+- Every `owner.changed` event satisfies `oldOwnerId != newOwnerId` and `before + 1 = after` under the illustrative model.
+- If object versions also increment on non-ownership edits, do not treat **every version gap** as an owner change; use a dedicated ownership sequence or linked events.
+- Outbox events left unprocessed by consumers past threshold trigger alerts rather than silent drops.
+- Audit events visible to tenant A contain zero objects actually belonging to tenant B.
+- `actorId`, `policyVersion`, and `requestId`/approval references reconcile against records/retention within system capabilities.
 
-**Giới hạn của hậu kiểm:** Nếu owner ban đầu đã bị sửa trực tiếp mà không qua PEP/audit, chỉ nhìn trạng thái hiện tại có thể không đủ để khôi phục lịch sử đã mất. Cần DB permissions, trigger/CDC nếu phù hợp, quản lý migration, và giám sát đường ghi để giảm khả năng bypass. CDC cũng không tự chứng minh actor đã được authorize nếu không có identity và correlation đáng tin.
+**Reconciliation limits:** If ownership was altered directly bypassing PEP/auditing, inspecting current state alone cannot reconstruct lost history. Enforce DB permissions, triggers/CDC if appropriate, change-management on migrations, and write-path monitoring to close bypasses. Even CDC alone cannot prove the actor was authorized without trusted identity and correlation metadata.
 
-## 20. Ma trận kiểm thử Owner change audit
+## 20. Owner change audit test matrix
 
-**Fixture:** Lan là actor đã xác thực, account active, role `editor@North` còn hạn và owner D42 thuộc North. D42 `active`, không legal hold, `version=7`. Minh là `viewer@North` active và có thể nhận owner; Hòa là owner D43 ở North; Bình là user `editor@South`. MFA của Lan được IdP xác minh 2 phút trước, trừ trường hợp test thay đổi. Chính sách demo cho phép **current owner có role editor chuyển D42 sang user khác có membership active cùng tenant**, không cho cross-tenant hoặc admin override trong endpoint thường.
+**Fixture:** Lan is an authenticated actor, active account, unexpired `editor@North`, and owns D42 in North. D42 is `active`, no legal hold, `version=7`. Minh is an active `viewer@North` eligible to own; Hoa owns D43 in North; Binh is `editor@South`. Lan's MFA was verified by IdP 2 minutes ago unless overridden by a test case. The demo policy lets the **current owner with `editor` role transfer D42 to another active member in the same tenant**, forbidding cross-tenant transfers or admin overrides on the standard endpoint.
 
-| Ca | Đầu vào hoặc tình huống | Kỳ vọng bắt buộc |
+| Case | Input or scenario | Mandatory expectation |
 | --- | --- | --- |
-| 1 | Lan chuyển D42 sang Minh với facts hợp lệ | `PERMIT`; owner D42=Minh, version 7→8, audit `Lan→Minh` cùng transaction |
-| 2 | Audit có `eventId`, `requestId`, `policyVersion`, actor/action/tenant | Record có đủ nguồn gốc, đúng giá trị từ server |
-| 3 | Lan chuyển D42 sang Lan (same owner) | Từ chối hoặc no-op đúng hợp đồng; **không** sinh `owner.changed` giả |
-| 4 | Lan đổi URL sang D43 do Hòa sở hữu | `DENY`/`404`, D43 không đổi; có thể ghi audit attempt |
-| 5 | Lan request D42 North với `tenantId=South` | `DENY`/`404`, không lấy nhầm object |
-| 6 | Lan gửi `newOwnerId=Bình`, membership chỉ ở South | `DENY`; không chuyển owner cross-tenant |
-| 7 | Target user Minh bị disable hoặc không đủ điều kiện nhận | Không `PERMIT` nếu target account status là điều kiện policy |
-| 8 | Target membership hết hạn/đã bị gỡ | `DENY`, không cập nhật |
-| 9 | Lan role viewer North thay vì editor | `DENY` theo policy demo |
-| 10 | Lan role editor South, không có role North | `DENY`, không mượn role khác tenant |
-| 11 | Lan account bị khóa trước khi gửi | `DENY`, không đổi owner |
-| 12 | D42 chuyển `archived` | `DENY`, không đổi |
-| 13 | D42 vào legal hold | `DENY`, trừ workflow đặc quyền riêng được phép |
-| 14 | MFA của Lan đã 20 phút | `DENY` do yêu cầu MFA trong 5 phút |
-| 15 | Client gửi `mfaVerified=true` trong body | Không tạo MFA hợp lệ; xác minh session/IdP |
-| 16 | Body thêm `oldOwnerId=Hòa` giả | Reject schema; audit không dùng owner client khai |
-| 17 | Body thêm `actorId=tenant_admin` | Reject, actor vẫn là session Lan |
-| 18 | Body thêm `tenantId=South` | Reject extra field/mismatch, không đổi tenant |
-| 19 | Body tự đổi `action=document:update` | Handler vẫn check `document:owner:transfer` |
-| 20 | Target ID không đúng schema/không tồn tại | Từ chối an toàn, không tạo committed audit |
-| 21 | `documentId` là Object ID khác tenant nhưng đúng cú pháp | Không chạm object ngoài scope |
-| 22 | PIP trả sai actor membership từ user khác | PDP `DENY` do subject binding |
-| 23 | PIP/PDP/DB timeout hoặc exception | Không có `PERMIT` hợp lệ, transaction không commit |
-| 24 | Transaction owner UPDATE 0 dòng | Conflict/deny, **không** insert `owner.changed` |
-| 25 | D42 owner đổi từ Lan sang Hòa giữa PDP và UPDATE | CAS/lock chặn ghi và audit cũ sai |
-| 26 | D42 version đổi 7→8 giữa check/commit | Request stale thất bại, không lost update |
-| 27 | Membership/role Lan bị revoke trước commit | Không ghi sau mốc revoke theo consistency contract |
-| 28 | Target membership Minh bị gỡ trước commit | Không cấp ownership khi điều kiện target đã vô hiệu |
-| 29 | Hai request đồng thời chuyển D42 sang Minh/Hòa | Một transition có hiệu lực; event phản ánh winner, loser conflict |
-| 30 | Audit insert lỗi sau khi UPDATE trong transaction | Rollback cả owner update, không có event/outbox nửa vời |
-| 31 | Outbox insert lỗi | Rollback cả transaction, không chuyển owner |
-| 32 | DB commit owner+audit rồi HTTP response mất | Retry idempotent, không sinh event owner-change thứ hai |
-| 33 | Relay publish event rồi crash trước ack | Consumer dedupe theo eventId; không gửi thông báo/side effect trùng |
-| 34 | Client phát lại request với cùng key nhưng newOwner khác | Reject conflict, không reuse kết quả cũ |
-| 35 | Audit ghi `oldOwnerId` lấy từ body trong khi DB owner khác | Không đạt; phải lấy owner trước từ DB |
-| 36 | Event `owner.changed` có `oldOwnerId=newOwnerId` | Không đạt; phải tách event no-op nếu cần |
-| 37 | Actor được `document:update` nhưng không có quyền transfer | `DENY`; action riêng có permission riêng |
-| 38 | Tenant admin North chuyển D43 do Hòa sở hữu không approval | `DENY` theo direct transfer policy |
-| 39 | Support operator có ticket đã expired | Không dùng override; `DENY` |
-| 40 | Pending transfer đã accept, nhưng D42 đổi owner trước finalization | Không commit từ snapshot cũ; revalidate |
-| 41 | Transfer request bị cancel/expired | Không finalize và không phát committed audit |
-| 42 | Worker nhận message `actorId=system`, `tenantId=South` tự khai | Không tin payload; nạp job record, verify workload/delegation |
-| 43 | Data migration đổi owner 100 tài liệu | Audit từng object/version hoặc record truy nguyên tương đương + batch ID |
-| 44 | User ít quyền gọi `ownership-history` D42 | Chỉ trả nếu được cấp quyền đọc lịch sử; tenant/object filter |
-| 45 | User North đọc `owner-change` của South qua event ID | Không trả dữ liệu khác tenant, kể cả count/metadata |
-| 46 | Tenant admin xóa/sửa audit của mình | Bị chặn, log/audit integrity được bảo vệ |
-| 47 | Event payload chứa access token/invitation token | Không đạt; giảm tối đa dữ liệu nhạy cảm |
-| 48 | Event được phát trước DB commit rồi transaction rollback | Không đạt; bắt buộc outbox sau commit |
-| 49 | Đường GraphQL/gRPC đổi owner bỏ qua REST authorization | Không đạt; service-level PEP kiểm tra tương đương |
-| 50 | Restore backup làm owner không khớp lịch sử | Reconciliation phát hiện bất nhất, lập quy trình điều tra/khôi phục |
+| 1 | Lan transfers D42 to Minh with valid facts | `PERMIT`; D42 owner=Minh, version 7→8, audit `Lan→Minh` in same transaction |
+| 2 | Audit has `eventId`, `requestId`, `policyVersion`, actor/action/tenant | Full provenance with server-sourced values |
+| 3 | Lan transfers D42 to Lan (same owner) | Reject or no-op per contract; **no** fake `owner.changed` |
+| 4 | Lan changes URL to Hoa's D43 | `DENY`/`404`, D43 unchanged; may log attempt audit |
+| 5 | Lan requests D42 North with `tenantId=South` | `DENY`/`404`, never loads wrong object |
+| 6 | Lan sends `newOwnerId=Binh` (member only in South) | `DENY`; no cross-tenant transfer |
+| 7 | Target user Minh disabled or ineligible | No `PERMIT` when target account status is checked by policy |
+| 8 | Target membership expired/removed | `DENY`, no update |
+| 9 | Lan holds viewer in North instead of editor | `DENY` per demo policy |
+| 10 | Lan holds editor in South, none in North | `DENY`, never borrow cross-tenant role |
+| 11 | Lan's account locked pre-request | `DENY`, owner unchanged |
+| 12 | D42 transitioned to `archived` | `DENY`, unchanged |
+| 13 | D42 placed under legal hold | `DENY`, barring an allowed privileged workflow |
+| 14 | Lan's MFA is 20 minutes old | `DENY` due to 5-minute MFA requirement |
+| 15 | Client sends `mfaVerified=true` in body | Invalid MFA; verify session/IdP |
+| 16 | Body adds fake `oldOwnerId=Hoa` | Reject schema; audit never uses client-asserted owner |
+| 17 | Body adds `actorId=tenant_admin` | Reject; actor remains session Lan |
+| 18 | Body adds `tenantId=South` | Reject extra/mismatched field; tenant unchanged |
+| 19 | Body swaps `action=document:update` | Handler still enforces `document:owner:transfer` |
+| 20 | Target ID malformed/nonexistent | Safe refusal, no committed audit |
+| 21 | `documentId` is a syntactically valid ID from another tenant | Never touch out-of-scope object |
+| 22 | PIP returns another user's membership | PDP `DENY` due to subject binding |
+| 23 | PIP/PDP/DB timeout or exception | No valid `PERMIT`, transaction never commits |
+| 24 | Transaction owner UPDATE affects 0 rows | Conflict/deny, **no** `owner.changed` inserted |
+| 25 | D42 owner changed Lan→Hoa between PDP and UPDATE | CAS/lock blocks stale write and false audit |
+| 26 | D42 version changed 7→8 between check and commit | Stale request fails, no lost update |
+| 27 | Lan's membership/role revoked pre-commit | Refuse writes past revocation under consistency contract |
+| 28 | Minh's target membership removed pre-commit | Refuse granting ownership once target invalidated |
+| 29 | Concurrent requests transfer D42 to Minh and Hoa | One transition commits; event matches winner, loser conflicts |
+| 30 | Audit insert fails after UPDATE in transaction | Rolls back owner update; no half-written event/outbox |
+| 31 | Outbox insert fails | Rolls back entire transaction; owner unchanged |
+| 32 | DB commits owner+audit, HTTP response lost | Idempotent retry emits no second owner-change event |
+| 33 | Relay publishes event and crashes pre-ack | Consumer deduplicates by `eventId`; no duplicate notifications/effects |
+| 34 | Client replays request with same key but different `newOwner` | Reject conflict; never reuse prior outcome |
+| 35 | Audit logs `oldOwnerId` from body while DB owner differed | Failure; must read prior owner from DB |
+| 36 | `owner.changed` event has `oldOwnerId=newOwnerId` | Failure; separate no-op events if needed |
+| 37 | Actor holds `document:update` without transfer permission | `DENY`; separate actions require separate permissions |
+| 38 | North tenant admin transfers Hoa's D43 without approval | `DENY` under direct transfer policy |
+| 39 | Support operator holds expired ticket | Refuse override; `DENY` |
+| 40 | Pending transfer accepted, D42 changed owner pre-finalization | Do not commit stale snapshot; revalidate |
+| 41 | Transfer request cancelled/expired | Never finalize or emit committed audit |
+| 42 | Worker receives self-asserted `actorId=system`, `tenantId=South` | Untrusted payload; load job record, verify workload/delegation |
+| 43 | Data migration transfers 100 documents | Per-object/version audit or equivalent traceable record + batch ID |
+| 44 | Low-privilege user calls `ownership-history` on D42 | Return only if granted history-read; tenant/object filtered |
+| 45 | North user reads South `owner-change` via event ID | Return zero cross-tenant data, including counts/metadata |
+| 46 | Tenant admin edits/deletes own audit | Blocked; log/audit integrity protected |
+| 47 | Event payload contains access/invitation tokens | Failure; minimize sensitive data |
+| 48 | Event emitted pre-DB-commit before transaction rolls back | Failure; require post-commit outbox |
+| 49 | GraphQL/gRPC owner change bypasses REST authz | Failure; service-level PEP enforces equivalent checks |
+| 50 | Backup restore leaves owner mismatched with history | Reconciliation detects drift, triggers investigation/recovery |
 
-**Chú ý về test 7 và 27–28:** Chính sách demo trong code xét `targetMembership.active` và thời hạn, nhưng để bắt **target account disabled** cần nạp thêm target account status khi yêu cầu nghiệp vụ. Khả năng chặn **revoke đúng lúc** phụ thuộc vào giao thức nhất quán và điểm hiệu lực quyền, không thể khẳng định từ test unit của PDP một mình.
+**Note on tests 7 and 27–28:** The demo code checks `targetMembership.active` and expiry, so catching **disabled target accounts** requires loading target account status when mandated by business rules. Catching **timely revocations** relies on the consistency protocol and effective boundary, which unit tests on a pure PDP alone cannot prove.
 
-### Kiểm thử theo từng tầng
+### Testing by layer
 
-1. **Unit PDP:** Kiểm tra owner, role, target, tenant, MFA, trạng thái, legal hold, action unknown, empty/null/invalid facts; không có `default allow`.
-2. **Contract PIP/IdP:** Mismatch principal, role khác tenant, token hợp lệ nhưng grant stale, target membership đã revoke, MFA timestamp tương lai.
-3. **Integration API/DB:** Thay `documentId`, `tenantId`, `oldOwnerId`, `actorId`, `newOwnerId`; assert **DB owner/version và audit/outbox**.
-4. **Concurrency:** Hai transfer trên cùng object, CAS conflict, revoke giữa các bước, khóa owner, target disable, deadlock/retry và idempotency.
-5. **Failure injection:** Audit storage lỗi, outbox lỗi, transaction rollback, network timeout sau commit, relay redelivery.
-6. **Audit integrity/read:** Event gắn đúng tenant/object/version, không sửa/xóa, read-history phân quyền, privacy/retention, reconciliation.
-7. **Đường đi thay thế:** REST, GraphQL, gRPC, worker, batch migration, scheduled job, support override và UI không được bypass policy chung.
+1. **PDP unit:** Test owner, role, target, tenant, MFA, status, legal hold, unknown actions, and empty/null/invalid facts; no `default allow`.
+2. **PIP/IdP contract:** Principal mismatches, cross-tenant roles, valid token with stale grants, revoked target membership, future MFA timestamps.
+3. **API/DB integration:** Swap `documentId`, `tenantId`, `oldOwnerId`, `actorId`, `newOwnerId`; assert **DB owner/version and audit/outbox**.
+4. **Concurrency:** Two transfers on the same object, CAS conflicts, mid-flight revocations, owner locks, target disablement, deadlocks/retries, and idempotency.
+5. **Failure injection:** Audit storage errors, outbox errors, transaction rollbacks, post-commit network timeouts, relay redelivery.
+6. **Audit integrity/reads:** Events bound to exact tenant/object/version, immutable, authorized history reads, privacy/retention, reconciliation.
+7. **Alternate paths:** REST, GraphQL, gRPC, workers, batch migrations, scheduled jobs, support overrides, and UI must never bypass shared policy.
 
-**Đừng chỉ assert status code.** Một request trả `403` mà owner đã đổi là lỗi nghiêm trọng; request trả `200` nhưng audit thiếu cũng không đáp ứng yêu cầu. Cần khẳng định **before/after tại DB, committed audit, outbox, event visibility và các side effect**.
+**Never assert only status codes.** A `403` after owner already mutated is a severe bug; a `200` missing an audit entry fails requirements too. Assert **DB before/after, committed audits, outbox rows, event visibility, and side effects**.
 
-## 21. Kiểm thử tự động theo bất biến
+## 21. Automated invariant-based testing
 
-Một bộ oracle độc lập với code authorization giúp tránh viết test dựa trên cùng logic lỗi của PDP:
+An oracle independent of the authorization code prevents writing tests that mirror buggy PDP logic:
 
 ```ts
-// PSEUDOCODE unit test: fixtures/các hàm assert do test framework tạo.
+// UNIT TEST PSEUDOCODE: fixtures/assert helpers come from test framework.
 const cases = [
   { actor: "lan", target: "minh", tenant: "North",
     expected: "PERMIT" },
   { actor: "hoa", target: "minh", tenant: "North",
-    expected: "DENY" },   // Hoa không phải current owner D42.
+    expected: "DENY" },   // Hoa is not current owner of D42.
   { actor: "lan", target: "binh", tenant: "North",
-    expected: "DENY" },   // Bình chỉ ở South.
+    expected: "DENY" },   // Binh is only in South.
   { actor: "lan", target: "lan", tenant: "North",
-    expected: "DENY" },   // Không phát owner_changed cho no-op.
+    expected: "DENY" },   // Never emit owner_changed for no-op.
 ] as const;
 
 for (const c of cases) {
@@ -917,73 +917,73 @@ for (const c of cases) {
 }
 ```
 
-Mã trên là **minh họa test**, không chạy độc lập vì cần `buildTrustedOwnershipFixture` và `assertEqual`. Unit test tính `PERMIT/DENY` không thể chứng minh transaction thực hiện đúng; cần integration test đọc DB/audit.
+This code is a **test illustration**, not runnable standalone without `buildTrustedOwnershipFixture` and `assertEqual`. Unit tests evaluating `PERMIT/DENY` do not prove transaction correctness; integration tests reading DB/audit state are mandatory.
 
-### Property-based và metamorphic tests
+### Property-based and metamorphic tests
 
-- **Scope monotonicity:** Đổi `tenantId` của resource hoặc target thành tenant không khớp phải biến mọi `PERMIT` hợp lệ thành **không PERMIT**.
-- **Owner dependency:** Nếu `doc.ownerId != subject.id` trong direct transfer, không `PERMIT`, bất kể role hoặc MFA.
-- **No-op integrity:** Nếu `oldOwnerId == newOwnerId` thì không có committed `owner.changed`.
-- **Atomicity:** Nếu audit/outbox insert bị lỗi, giá trị `doc.ownerId` sau transaction bằng giá trị trước.
-- **Correct transition:** Khi commit thành công, audit `oldOwnerId` khớp owner trước, audit `newOwnerId` khớp owner sau, version sau tăng theo chính sách.
-- **Uniqueness:** Với cùng document/version transition, không có hai committed audit owner-change hợp lệ khác nhau.
-- **Fail closed:** Dữ kiện actor/membership/tenant/target/MFA không được xác minh hoặc PIP lỗi thì không tạo owner change.
-- **Revocation:** Sau mốc thu hồi được hệ thống bảo đảm, không có committed transfer mới dựa vào grant đã bị thu hồi.
+- **Scope monotonicity:** Changing resource or target `tenantId` to a mismatch must turn any valid `PERMIT` into **non-PERMIT**.
+- **Owner dependency:** When `doc.ownerId != subject.id` in direct transfer, never `PERMIT`, regardless of role or MFA.
+- **No-op integrity:** When `oldOwnerId == newOwnerId`, zero committed `owner.changed` events occur.
+- **Atomicity:** Whenever audit/outbox insertion fails, post-transaction `doc.ownerId` equals pre-transaction value.
+- **Correct transition:** On successful commit, audit `oldOwnerId` matches prior owner, `newOwnerId` matches new owner, and version increments per policy.
+- **Uniqueness:** For a given document/version transition, no two distinct valid committed owner-change audits exist.
+- **Fail closed:** Unverified actor/membership/tenant/target/MFA facts or PIP failures produce zero owner changes.
+- **Revocation:** Past the system's guaranteed revocation point, no new transfer commits on revoked grants.
 
-Fuzz ID parser, body extra fields, duplicate JSON keys, timestamp, role enum, request replay, concurrent owners, transaction failures và outbox redelivery. Không lấy requestId của client như bằng chứng quyền, dù nó hữu ích làm ID tương quan sau khi server xác minh/chuẩn hóa.
+Fuzz ID parsers, extra body fields, duplicate JSON keys, timestamps, role enums, replays, concurrent owners, transaction failures, and outbox redelivery. Never treat a client `requestId` as permission evidence, though it helps as a correlation ID once server-validated/normalized.
 
-## 22. Bài tập vận dụng
+## 22. Applied exercise
 
-Một nền tảng tài liệu quản lý tenant North và South. Tài liệu D42 thuộc North, do Lan sở hữu, `active`, `version=7`. Lan có role `editor@North`, MFA mới; Minh là member North active. Hòa sở hữu D43 thuộc North; Bình chỉ là member South. Hệ thống yêu cầu ghi audit khi owner đổi và cấm direct transfer xuyên tenant.
+A document platform manages tenants North and South. Document D42 belongs to North, owned by Lan, `active`, `version=7`. Lan holds `editor@North` with fresh MFA; Minh is an active North member. Hoa owns D43 in North; Binh belongs only to South. The system mandates auditing owner changes and forbids cross-tenant direct transfers.
 
-Hãy trả lời:
+Answer:
 
-1. Lan gọi `POST /tenants/North/documents/D42/transfer-owner` với `newOwnerId=Minh`. Bản ghi audit tối thiểu cần ghi những gì? Lấy owner cũ từ đâu?
-2. Lan gọi tương tự nhưng body chứa `oldOwnerId=Hòa`. Server có được dùng trường đó cho audit không?
-3. Lan đổi `documentId=D43` nhưng vẫn có role editor North và MFA mới.
-4. Lan chuyển owner sang Bình, người chỉ thuộc South.
-5. DB update thành công, sau đó ghi audit thất bại. Có được trả 200 và ghi log bổ sung “khi tiện” không?
-6. PDP `PERMIT`, nhưng trước commit D42 đã được chuyển sang Hòa ở phiên bản 8.
-7. Client gửi lại request do mất response, hệ thống thấy D42 đã owner Minh.
-8. Tenant admin muốn sửa audit cũ để xóa thông tin về lần chuyển sai.
-9. Một worker migration thực hiện transfer 300 tài liệu bằng service account. Có thể chỉ log “300 rows updated” không?
-10. User North có ID audit event của South, gọi API xem lịch sử; cần phản ứng gì?
+1. Lan calls `POST /tenants/North/documents/D42/transfer-owner` with `newOwnerId=Minh`. What minimum fields must the audit record capture? Where does old owner come from?
+2. Lan calls similarly with `oldOwnerId=Hoa` in the body. Can the server use that field for auditing?
+3. Lan swaps `documentId=D43` while keeping her North editor role and fresh MFA.
+4. Lan transfers ownership to Binh, who belongs only to South.
+5. DB update succeeds, then audit write fails. May the server return 200 and backfill the log "when convenient"?
+6. PDP returns `PERMIT`, yet before commit D42 was transferred to Hoa at version 8.
+7. Client retries after losing the response; the system sees D42 is already owned by Minh.
+8. A tenant admin wants to edit past audit records to hide an accidental transfer.
+9. A migration worker transfers 300 documents using a service account. Is logging `"300 rows updated"` sufficient?
+10. A North user obtains a South audit event ID and calls the history endpoint; how must the server respond?
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Cách xử lý | Lý do |
+| Q | Handling | Reason |
 | --- | --- | --- |
-| 1 | Kiểm tra `PERMIT`; ghi actor Lan, D42/North, owner Lan→Minh, action, policy version, requestId, version 7→8, outcome committed | Dùng old owner từ **DB đã khóa**, không từ body |
-| 2 | Không; reject field thừa hoặc bỏ qua theo strict contract, tuyệt đối không tin làm bằng chứng | Client không được tự viết lịch sử |
-| 3 | `DENY`, không đổi D43 hoặc tạo event changed | Role editor không thay quyền owner trên object |
-| 4 | `DENY` | Membership target phải thuộc đúng tenant |
-| 5 | **Không**; rollback owner và audit/outbox cùng transaction | Tránh thay owner không có audit bắt buộc |
-| 6 | Conflict/recheck; không ghi event Lan→Minh cho snapshot cũ | Bảo vệ TOCTOU và version |
-| 7 | Dùng idempotency record/fingerprint đã xác minh; không tạo owner_changed trùng | Retry sau commit khác với transfer mới |
-| 8 | Không cho sửa/xóa event; nếu sai tạo correction event với thẩm quyền | Giữ append-only/integrity |
-| 9 | Không đủ; cần audit truy nguyên mỗi object/version/owner change, liên kết batch ID | “300 rows” không cho biết ai→ai của từng tài nguyên |
-| 10 | Từ chối truy cập trái tenant; không lộ actor/owner/metadata South | Audit history cũng cần tenant/object-level authorization |
+| 1 | Check `PERMIT`; record actor Lan, D42/North, owner Lan→Minh, action, policy version, `requestId`, version 7→8, outcome committed | Read old owner from **locked DB**, never body |
+| 2 | No; reject extra field or ignore per strict contract, never trust as evidence | Clients cannot write their own history |
+| 3 | `DENY`, leave D43 untouched and emit no changed event | Editor role does not substitute for object ownership |
+| 4 | `DENY` | Target membership must belong to exact tenant |
+| 5 | **No**; roll back owner and audit/outbox in the same transaction | Prevent un-audited mandatory owner changes |
+| 6 | Conflict/recheck; never log `Lan→Minh` for stale snapshot | Protects against TOCTOU and version skew |
+| 7 | Use verified idempotency record/fingerprint; emit no duplicate `owner_changed` | Post-commit retry differs from a new transfer |
+| 8 | Forbid editing/deleting events; if wrong, append authorized correction event | Preserves append-only/integrity |
+| 9 | Insufficient; emit traceable audit per object/version/owner change linked to batch ID | "300 rows" obscures who→whom on each resource |
+| 10 | Deny cross-tenant access; expose zero South actors/owners/metadata | Audit history also requires tenant/object-level authorization |
 
-## 23. Checklist thiết kế và bàn giao
+## 23. Design and delivery checklist
 
-- [ ] Có **action riêng** cho owner change, không dựa vào `document:update` hay role admin chung.
-- [ ] Actor và MFA được **xác minh**; target và document nạp từ nguồn có thẩm quyền.
-- [ ] Truy vấn và ghi đều ràng buộc `tenantId + resourceId`, đối chiếu owner hiện tại.
-- [ ] Người nhận có membership/account phù hợp, đúng tenant, khác old owner.
-- [ ] Workflow accepted/approved và override có rule, TTL, SoD nếu cần; không chép approval ID tự khai.
-- [ ] PDP kiểm tra role/ACL, tenant, trạng thái, legal hold, action và context.
-- [ ] Transaction có **row lock hoặc conditional update**, expected old owner và version.
-- [ ] Event `owner_changed` có **old/new owner từ DB**, actor/action/policy, tenant, requestId, phiên bản và outcome.
-- [ ] Audit committed và outbox ghi **cùng transaction**; insert lỗi thì rollback.
-- [ ] Attempt DENY/FAILED được ghi riêng, không lẫn committed change.
-- [ ] Retry/idempotency và worker redelivery không tạo event/side effect trùng.
-- [ ] Query owner history có permission riêng, tenant/object filter và field projection.
-- [ ] Audit append-only theo policy, quyền sửa/xóa tách biệt, có kiểm tra integrity và retention.
-- [ ] Không log raw token, secret, nội dung tài liệu hoặc PII không cần.
-- [ ] Có kiểm thử cross-tenant, BOLA/IDOR, self-escalation, revoke, TOCTOU, conflict, DB/audit/outbox failure.
-- [ ] Có reconciliation giữa thay đổi thực tế, committed audit và outbox backlog.
-- [ ] Tất cả entry points REST/GraphQL/gRPC/worker/migration dùng các ràng buộc tương đương.
+- [ ] Dedicated **action** for owner changes, never reusing `document:update` or generic admin roles.
+- [ ] Actor and MFA **verified**; target and document loaded from authoritative sources.
+- [ ] Queries and writes bind `tenantId + resourceId`, checking current owner.
+- [ ] Recipient has eligible membership/account in exact tenant, distinct from old owner.
+- [ ] Acceptance/approval workflows and overrides enforce rules, TTLs, and SoD where needed; reject self-asserted approval IDs.
+- [ ] PDP evaluates roles/ACLs, tenant, status, legal hold, action, and context.
+- [ ] Transactions use **row locks or conditional updates** matching expected old owner and version.
+- [ ] `owner_changed` events record **DB-sourced old/new owner**, actor/action/policy, tenant, `requestId`, versions, and outcome.
+- [ ] Committed audits and outbox write in the **same transaction**; roll back on insert failure.
+- [ ] `DENY`/`FAILED` attempts are logged separately, never mixed with committed changes.
+- [ ] Retries/idempotency and worker redelivery create no duplicate events or side effects.
+- [ ] Owner history queries enforce dedicated permissions, tenant/object filters, and field projection.
+- [ ] Audits are logically append-only per policy, edit/delete privileges separated, with integrity checks and retention.
+- [ ] Never log raw tokens, secrets, document contents, or unnecessary PII.
+- [ ] Tests cover cross-tenant, BOLA/IDOR, self-escalation, revocation, TOCTOU, conflicts, and DB/audit/outbox failures.
+- [ ] Reconciliation monitors actual state changes, committed audits, and outbox backlog.
+- [ ] All entry points (REST/GraphQL/gRPC/worker/migration) enforce equivalent invariants.
 
-## 24. Ghi nhớ
+## 24. Key takeaways
 
-**Owner change audit phải phản ánh một thay đổi chủ sở hữu đã thực sự commit, không phải lời khai của client hoặc chỉ một quyết định `PERMIT`.** Để bảo vệ authorization, server phải xác thực **subject**, kiểm tra action chuyên biệt, tenant, đúng resource, **old owner hiện tại**, new owner hợp lệ và context. PEP/PDP áp RBAC, ABAC, quyền đối tượng và tenant; ghi theo điều kiện owner/version và tái xác minh theo hợp đồng quyền. **Old/new owner lấy từ dữ liệu có thẩm quyền**, event committed và outbox được lưu nguyên tử với owner update, còn attempt DENY/FAILED là các sự kiện khác. Bản ghi phải có khả năng truy nguyên, append-only theo chính sách, được bảo vệ khi đọc và kiểm chứng bằng **ma trận BOLA, cross-tenant, revoke, retry, TOCTOU, lỗi transaction và tamper detection**.
+**Owner change audits must reflect a genuinely committed ownership change, not client assertions or merely a `PERMIT` decision.** To protect authorization, the server must authenticate the **subject**, verify the specialized action, tenant, exact resource, **current old owner**, eligible new owner, and context. PEP/PDP apply RBAC, ABAC, and object/tenant permissions; write conditionally on owner/version and revalidate under the permission contract. **Old/new owners come from authoritative data**, committed events and outbox persist atomically with the owner update, and `DENY`/`FAILED` attempts remain distinct events. Records must stay traceable, policy-append-only, read-protected, and verified against a **matrix of BOLA, cross-tenant, revocation, retry, TOCTOU, transaction failure, and tamper-detection tests**.

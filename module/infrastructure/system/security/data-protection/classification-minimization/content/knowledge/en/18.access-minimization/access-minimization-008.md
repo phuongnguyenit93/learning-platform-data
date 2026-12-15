@@ -1,31 +1,31 @@
-# Pseudonymize dữ liệu
+# Data Pseudonymization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **pseudonymization (giả danh hóa dữ liệu)** và vai trò của nó trong **tối thiểu hóa quyền truy cập**: giảm số người, hệ thống và môi trường nhìn thấy định danh trực tiếp mà vẫn giữ được một số khả năng xử lý cần thiết.
-- Phân biệt **pseudonymization**, **anonymization**, masking, encryption, hashing, HMAC, tokenization, tổng hợp dữ liệu và dữ liệu kiểm thử tổng hợp; không xem việc đổi tên hoặc hash một trường là bằng chứng dữ liệu đã ẩn danh.
-- Xác định **đối tượng cần giả danh, phạm vi liên kết, mục đích xử lý, nguồn định danh và dữ liệu bổ sung có thể nhận diện lại** trước khi chọn kỹ thuật.
-- Thiết kế kiến trúc tách **kho dữ liệu định danh**, **dịch vụ sinh pseudonym**, **mapping/khóa bí mật**, **dataset downstream** và **quy trình tái nhận diện có quyền**.
-- Đánh giá các nguy cơ còn lại: liên kết chéo mục đích, dictionary attack, suy luận từ thuộc tính hiếm, join nhiều nguồn, lộ bảng ánh xạ, lộ khóa và dữ liệu bản rõ trong log hoặc bản xuất.
-- Thiết kế quy trình áp dụng cho API, analytics, event, BI, đối tác, log, backup và staging/test, với quyền tối thiểu, retention, xóa dữ liệu và kiểm chứng theo vòng đời.
-- Xây dựng bài kiểm thử và bằng chứng cho việc **không để lộ định danh gốc trong các đường xử lý chỉ cần pseudonym**, đồng thời giữ những truy cập định danh thật sự cần cho nghiệp vụ.
+- Explain **pseudonymization** and its role in **access minimization**: reducing the number of people, systems, and environments exposed to direct identifiers while preserving necessary processing capabilities.
+- Distinguish **pseudonymization**, **anonymization**, masking, encryption, hashing, HMAC, tokenization, data aggregation, and synthetic test data; never treat renaming or hashing a field as proof of anonymization.
+- Identify **subjects requiring pseudonymization, linkability scope, processing purpose, identifier sources, and auxiliary data enabling re-identification** before selecting a technique.
+- Design architectures separating **identity stores**, **pseudonym issuance services**, **mappings/secret keys**, **downstream datasets**, and **authorized re-identification workflows**.
+- Evaluate residual risks: cross-purpose linking, dictionary attacks, inference from rare attributes, multi-source joins, mapping table exposure, key leaks, and plaintext in logs or exports.
+- Design rollout processes across APIs, analytics, events, BI, partners, logs, backups, and staging/testing with least privilege, retention, deletion, and lifecycle verification.
+- Build tests and evidence demonstrating **no original identifiers leak into paths requiring only pseudonyms**, while preserving legitimately needed identity access.
 
-## 1. Pseudonymize dữ liệu là gì?
+## 1. What Is Data Pseudonymization?
 
-**Pseudonymization** là quá trình xử lý dữ liệu theo cách thông tin về một cá nhân **không còn được gắn trực tiếp với người đó nếu không có thông tin bổ sung**. Thông tin bổ sung, chẳng hạn **bảng ánh xạ**, **khóa bí mật** hoặc **hồ sơ đối chiếu**, phải được tách biệt và bảo vệ bằng biện pháp kỹ thuật, tổ chức phù hợp.
+**Pseudonymization** is the processing of data in such a manner that information about an individual **can no longer be attributed directly to that person without the use of additional information**. Additional information—such as **mapping tables**, **secret keys**, or **cross-reference records**—must be kept separate and protected by appropriate technical and organizational measures.
 
-Ví dụ, một hệ thống bán hàng có dữ liệu:
+For example, a sales system holds:
 
 ```text
 customer_id = CUST-000157
-email       = minh-hoa@example.invalid
+email       = sample@example.invalid
 phone       = 0900000000
 order_id    = ORD-TEST-0042
 ```
 
-Một hệ thống phân tích chỉ cần biết **các đơn và sự kiện thuộc cùng một người trong một phạm vi phân tích**, không cần email hoặc điện thoại. Thay vì cung cấp toàn bộ hồ sơ khách hàng, hệ thống có thể cấp mã:
+An analytics system only needs to know **which orders and events belong to the same person within an analytical scope**, without needing email or phone. Instead of supplying the full customer record, the system can assign a code:
 
 ```text
 analysis_subject_id = ANA-P9X4M2Q7
@@ -33,144 +33,144 @@ event_name          = checkout_completed
 event_date          = 2026-11-30
 ```
 
-Trong ví dụ này, `ANA-P9X4M2Q7` là pseudonym giả định. Nếu một dịch vụ được cấp quyền giữ ánh xạ `CUST-000157 ↔ ANA-P9X4M2Q7`, dataset phân tích **vẫn có thể liên kết về người thật thông qua thông tin bổ sung**. Việc không có email hoặc tên trong dataset **không biến dữ liệu thành ẩn danh**.
+In this example, `ANA-P9X4M2Q7` is a synthetic pseudonym. If an authorized service holds the mapping `CUST-000157 ↔ ANA-P9X4M2Q7`, the analytics dataset **remains linkable to a real person through additional information**. Removing emails or names from a dataset **does not turn the data into anonymous data**.
 
-Khái niệm “pseudonymize” trong bài này chỉ một **thiết kế có kiểm soát**, chứ không phải thao tác đổi giá trị ở một cột rồi bỏ qua nơi lưu bản gốc.
+The term "pseudonymize" in this lesson refers to a **controlled architectural design**, not merely changing values in one column while ignoring where originals live.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chủ đề thuộc chương **Minimization truy cập** vì mục tiêu trọng tâm là **để người hoặc dịch vụ chỉ nhận đúng mức thông tin nhận diện cần cho công việc**. Cách làm phải gắn với kiểm kê, phân loại, mục đích, masking, giới hạn chia sẻ, retention, xóa và bảo vệ log/bản sao/test.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this topic sits under the **Access Minimization** chapter because its core goal is **ensuring people or services receive only the exact level of identifying information needed for their work**. Implementation must tie into inventory, classification, purpose, masking, sharing limits, retention, deletion, and protecting logs/copies/tests.
 
-> **Nguyên tắc:** Dùng pseudonym để giảm tiếp xúc định danh, nhưng vẫn coi dữ liệu có khả năng liên kết về cá nhân là dữ liệu cần bảo vệ theo chính sách và nghĩa vụ áp dụng.
+> **Principle:** Use pseudonyms to reduce exposure to direct identifiers, while continuing to govern data linkable to individuals under applicable policies and obligations.
 
-### 1.1. Pseudonym không phải một người mới
+### 1.1. A Pseudonym Is Not a New Person
 
-Pseudonym là một mã đại diện theo **phạm vi** đã thiết kế. Nếu một người có cùng pseudonym trên nhiều hệ thống, người quan sát có thể ghép chuỗi hoạt động. Nếu mỗi mục đích có pseudonym khác nhau, liên kết chéo sẽ khó hơn nhưng các bài toán join hợp lệ cũng cần thiết kế lại.
+A pseudonym is a representative code scoped by design. If one individual shares the same pseudonym across multiple systems, observers can stitch together activity sequences. If each purpose uses a different pseudonym, cross-linking becomes harder, though legitimate join tasks must also be redesigned carefully.
 
-Không nên hiểu “một người = một pseudonym toàn công ty” là mặc định tốt. Cần chọn phạm vi tối thiểu đáp ứng mục đích.
+Do not assume "one person = one company-wide pseudonym" is a good default. Choose the minimum scope satisfying the purpose.
 
-### 1.2. Đổi tên field không phải giả danh hóa
+### 1.2. Renaming Fields Is Not Pseudonymization
 
-Ví dụ đổi `email` thành `contact_ref` nhưng giữ nguyên giá trị email **không** làm dữ liệu ít nhận diện hơn. Tương tự, một định danh nội bộ `customer_id` có thể vẫn liên kết trực tiếp tới hồ sơ nếu toàn bộ nhân viên analytics đều có quyền tra bảng khách hàng.
+For instance, renaming `email` to `contact_ref` while keeping the email value **does not** make data less identifying. Likewise, an internal `customer_id` still links directly to profiles if all analytics staff can query the customers table.
 
-Pseudonymization đòi hỏi đánh giá **khả năng quy chiếu tới cá nhân và thông tin bổ sung được tách/bảo vệ như thế nào**, không chỉ xét hình thức chuỗi ký tự.
+Pseudonymization requires evaluating **how data can be traced back to individuals and how additional information is separated and protected**, not merely inspecting string formatting.
 
-## 2. Vì sao pseudonymization là một biện pháp minimization truy cập?
+## 2. Why Is Pseudonymization an Access Minimization Measure?
 
-Trong hệ thống dữ liệu, nhiều chức năng cần **tính liên tục hoặc khả năng liên kết sự kiện** nhưng không cần **biết người đó là ai**.
+In data systems, many functions require **continuity or event linkability** without needing to **know who the person is**.
 
-Ví dụ:
+Examples:
 
-- Phân tích tỷ lệ khách quay lại theo tuần có thể cần nối các phiên thuộc cùng một chủ thể trong một khoảng thời gian.
-- Phân tích sự ổn định của ứng dụng có thể cần theo dõi lỗi theo phiên hoặc theo thiết bị trong phạm vi ngắn.
-- Xây dựng cohort có thể cần biết một mã thuộc cùng nhóm qua nhiều sự kiện.
-- Kiểm thử tính đúng đắn của pipeline có thể cần bản ghi liên kết giả lập, không cần thông tin khách thật.
-- Báo cáo tổng hợp có thể chỉ cần số lượng; trường hợp đó **không cần pseudonym cấp cá nhân**.
+- Measuring weekly user retention requires connecting sessions belonging to the same subject over a timeframe.
+- Analyzing application stability requires tracking errors per session or device over a short window.
+- Building cohorts requires knowing one code belongs to the same group across multiple events.
+- Testing pipeline correctness requires synthetic linked records rather than real customer details.
+- Aggregate reports may only need counts; in that case, **per-person pseudonyms are unnecessary**.
 
-Pseudonymization phù hợp khi **khả năng nối dữ liệu có giá trị nghiệp vụ chính đáng**, nhưng cung cấp tên, email, điện thoại, địa chỉ hoặc mã tài khoản dễ truy vấn là quá mức.
+Pseudonymization fits when **linking data carries legitimate business value**, whereas providing names, emails, phones, addresses, or easily queried account IDs is excessive.
 
-### 2.1. Bài toán quyền truy cập trước và sau
+### 2.1. Before and After Access Control
 
-| Tác vụ | Thiết kế cấp quá nhiều dữ liệu | Thiết kế giảm truy cập |
+| Task | Over-privileged design | Access-minimized design |
 |---|---|---|
-| Tính số lần quay lại | Analyst đọc `customer_id`, email và toàn bộ hồ sơ | Analyst đọc pseudonym theo purpose và event tối thiểu |
-| Điều tra lỗi một phiên | Log chứa điện thoại, email và request body | Log chứa request/trace reference được bảo vệ; truy xuất nguồn khi có quyền |
-| Phân tích funnel | Warehouse nhận `SELECT *` của đơn hàng | Kho phân tích nhận subject pseudonym, bước, thời gian cần thiết và mã trạng thái |
-| Thử pipeline | Copy production dump sang staging | Synthetic data hoặc tập được biến đổi có kiểm chứng, với scope/TTL riêng |
-| Gửi đối tác | Bên nhận có customer ID dùng chung mọi hệ | Payload tối thiểu hoặc mã theo đối tác; chỉ có thể liên kết khi mục đích cần |
-| Báo cáo số đơn | Mỗi dòng có customer ID | Tổng hợp theo kỳ/nhóm; không cần pseudonym nếu không cần theo người |
+| Count returning users | Analysts read `customer_id`, email, and full profile | Analysts read purpose-scoped pseudonyms and minimal events |
+| Investigate session error | Logs hold phone, email, and request body | Logs hold protected request/trace references; look up source only when authorized |
+| Funnel analytics | Warehouse receives `SELECT *` from orders | Analytics store receives subject pseudonym, step, needed timestamp, and status code |
+| Test pipeline | Copy production dump to staging | Synthetic data or verified transformed subset with separate scope/TTL |
+| Send to partner | Recipient gets company-wide customer ID | Minimal payload or partner-scoped ID; linkable only when purpose demands |
+| Order count reports | Every row includes customer ID | Aggregated by period/group; no pseudonym needed if per-person tracking is unneeded |
 
-**Bớt định danh không tự giảm số cột hoặc số bản ghi.** Một dataset vẫn có thể thu quá nhiều dữ liệu hành vi, vị trí hoặc ghi chú nhạy cảm dù trường email đã được thay bằng token. Vì vậy pseudonymization phải đi cùng **minimization về field, độ chi tiết, mục đích, bên nhận và thời gian lưu**.
+**Removing identifiers does not automatically shrink column or row counts.** A dataset can still collect excessive behavioral, location, or sensitive note data even after replacing `email` with a token. Therefore pseudonymization must accompany **minimization of fields, granularity, purposes, recipients, and retention**.
 
-### 2.2. Pseudonymization không phải đáp án cho mọi trường hợp
+### 2.2. Pseudonymization Is Not the Answer for Every Case
 
-Nếu một báo cáo chỉ cần tổng số đơn theo tháng, tốt hơn là **tổng hợp và không chuyển dữ liệu cấp cá nhân**. Nếu Shipping Worker cần số điện thoại để giao đơn, chỉ đưa pseudonym thay cho số điện thoại sẽ không hoàn thành công việc; khi đó cần giới hạn **đơn đang xử lý, thời điểm và dịch vụ được phép xem số thật**.
+If a report only needs monthly total orders, it is better to **aggregate and transmit no individual-level data**. If a delivery worker needs a phone number to deliver an order, supplying only a pseudonym fails the task; instead, restrict access to **active orders, exact timing, and services permitted to view real numbers**.
 
-Bài toán đúng là “Ai thực sự cần nhận diện cá nhân để làm công việc nào?” chứ không phải “Làm sao đổi mọi định danh thành token?”.
+The right question is "Who truly needs individual identity to do which job?" rather than "How do we turn every identifier into a token?"
 
-## 3. Phân biệt pseudonymization với những kỹ thuật khác
+## 3. Distinguishing Pseudonymization from Other Techniques
 
-| Kỹ thuật | Điều gì thay đổi? | Khả năng nhận diện/liên kết còn lại | Giới hạn cần nhớ |
+| Technique | What changes? | Residual identification/linkability | Limitations to remember |
 |---|---|---|---|
-| **Pseudonymization** | Tách định danh khỏi dữ liệu xử lý bằng mã/khóa/mapping được quản trị | Thường vẫn có thể quy chiếu bằng thông tin bổ sung; có thể link các event | Không mặc nhiên ẩn danh hoặc miễn kiểm soát |
-| **Anonymization** | Xử lý để không còn khả năng nhận diện hợp lý trong bối cảnh đánh giá | Phải đánh giá nguy cơ nhận diện lại từ nguồn kết hợp và phương tiện hợp lý | Không thể tuyên bố chỉ vì bỏ cột ID |
-| **Masking** | Che một phần/giá trị khi hiển thị hoặc chuyển | Nguồn gốc và bản sao khác vẫn có thể đầy đủ | Che ở UI không che ở API/database |
-| **Encryption** | Bảo vệ thông tin bằng khóa và cơ chế mật mã | Dữ liệu có thể được giải mã bởi bên có quyền/khóa | Không tự hạn chế quyền của ứng dụng đã giải mã |
-| **Hash không khóa** | Biến input thành giá trị băm | Có thể đối chiếu, brute-force/dictionary và join nếu đầu vào dễ đoán | Hash email/điện thoại không phải ẩn danh mặc định |
-| **HMAC/biến đổi có khóa** | Sinh mã ổn định bằng khóa bí mật theo quy tắc | Có thể link trong phạm vi, rủi ro khi lộ khóa hoặc nguồn khác | Cần key management và scope |
-| **Random tokenization** | Thay giá trị bằng mã ngẫu nhiên, ánh xạ trong kho riêng | Có thể khôi phục qua vault; token ổn định vẫn cho phép tracking | Phụ thuộc an toàn vault, quyền tra và vòng đời |
-| **Aggregation** | Chỉ giữ chỉ số theo nhóm | Giảm khả năng quan sát từng người, nhưng nhóm nhỏ có thể suy ngược | Cần đánh giá số lượng và các chiều kết hợp |
-| **Synthetic data** | Tạo dữ liệu giả theo trường hợp cần test | Có thể không gắn người thật nếu được sinh và kiểm tra đúng | Bản giả lấy mẫu từ production vẫn cần xem rò rỉ/ghi nhớ |
+| **Pseudonymization** | Separates identifiers from processing data via governed codes/keys/mappings | Usually still re-identifiable with extra info; can link events | Not automatically anonymous or exempt from controls |
+| **Anonymization** | Processed so reasonable identification is no longer possible in context | Must assess re-identification risk from combined sources and reasonable means | Cannot be declared simply by dropping an ID column |
+| **Masking** | Hides part/all of a value during display or transfer | Source and other copies may remain complete | UI masking does not mask APIs or databases |
+| **Encryption** | Protects data with keys and cryptography | Decryptable by parties holding permissions/keys | Does not automatically restrict app privileges after decryption |
+| **Unkeyed hashing** | Maps input to digest value | Vulnerable to matching, brute-force/dictionary attacks, and joins on guessable inputs | Hashing emails/phones is not anonymous by default |
+| **HMAC/keyed transform** | Generates deterministic codes with a secret key per rules | Linkable within scope; risk if key or other sources leak | Requires key management and scoping |
+| **Random tokenization** | Replaces value with random code mapped in separate vault | Recoverable via vault; stable tokens still allow tracking | Depends on vault security, lookup rights, and lifecycle |
+| **Aggregation** | Keeps only group-level metrics | Reduces individual visibility, yet small groups leak | Must evaluate group counts and combined dimensions |
+| **Synthetic data** | Generates artificial data matching test scenarios | Can avoid real individuals if properly generated and checked | Synthetic generators trained on production still require memorization/leak checks |
 
-### 3.1. Hash email không đủ
+### 3.1. Hashing Emails Is Not Enough
 
-Ví dụ, lấy `SHA-256(email)` và đưa giá trị này vào mọi event. Một email có thể bị đoán từ danh sách email phổ biến hoặc nguồn đã biết, rồi đối chiếu giá trị hash. Giá trị hash ổn định cũng giúp ghép hành vi trên nhiều dataset.
+For example, taking `SHA-256(email)` and emitting it in every event. An email can be guessed from common email lists or known sources and matched against the hash. Stable hashes also enable stitching behavior across datasets.
 
-Vì thế:
+Therefore:
 
-- Không coi **hash không khóa của định danh dễ đoán** là mặc nhiên an toàn.
-- Không đưa cùng hash của email vào mọi dịch vụ chỉ để thuận tiện join.
-- Không coi thêm một **salt công khai chung** là giải pháp cho mọi rủi ro dictionary attack.
-- Khi cần pseudonym tất định, có thể đánh giá **hàm có khóa được phê duyệt** hoặc tokenization có vault, với key scope và kiểm soát rõ ràng.
+- Never treat **unkeyed hashes of guessable identifiers** as safe by default.
+- Never push the same email hash to every service just for convenient joins.
+- Never treat adding a **single public shared salt** as solving all dictionary attack risks.
+- When deterministic pseudonyms are needed, evaluate **approved keyed functions** or vaulted tokenization with explicit key scoping and controls.
 
-Một HMAC ổn định vẫn có rủi ro liên kết và **không tự tạo ẩn danh**.
+A stable HMAC still carries linking risks and **does not create anonymity**.
 
-### 3.2. Mã hóa và pseudonymization có thể kết hợp
+### 3.2. Encryption and Pseudonymization Can Combine
 
-Mã hóa số điện thoại khi lưu giúp bảo vệ dữ liệu ở tầng storage, nhưng nếu nhóm BI có quyền giải mã mọi số điện thoại thì **không đạt mục tiêu giảm khả năng nhận diện tại BI**. Thêm một pseudonym theo purpose và giới hạn quyền giải mã có thể hữu ích.
+Encrypting phone numbers at rest protects the storage layer, yet if BI teams hold decryption rights for all phone numbers, **the goal of reducing identifiability in BI fails**. Adding purpose-scoped pseudonyms and restricting decryption privileges can help.
 
-Ngược lại, một random token được lưu trong warehouse không cần mang số điện thoại thật, nhưng **kho mapping và đường tra ngược** vẫn cần mã hóa, phân quyền, giám sát và retention phù hợp.
+Conversely, a random token stored in a warehouse avoids carrying real phone numbers, yet **the mapping store and reverse lookup paths** still require encryption, access control, monitoring, and retention.
 
-### 3.3. Ngay cả khi không có bảng mapping, chưa chắc đã ẩn danh
+### 3.3. Even Without a Mapping Table, Data May Not Be Anonymous
 
-Một dataset có lịch sử vị trí hoặc chuỗi hành vi độc đáo có thể đủ để liên kết với người thật khi kết hợp thông tin bên ngoài. Không thể kết luận “không có bảng mapping nên không còn personal data”.
+A dataset containing location histories or unique behavioral sequences can suffice to link back to real people when combined with external information. You cannot conclude "no mapping table means no personal data remains."
 
-Phải đánh giá **tập thuộc tính còn lại, nguồn có thể liên kết và tác động của các phép join**, kể cả khi định danh được sinh bằng kỹ thuật mạnh.
+Evaluate **remaining attributes, linkable external sources, and join impacts**, even when identifiers were generated with strong cryptography.
 
-## 4. Threat model: pseudonym bảo vệ khỏi ai và khỏi điều gì?
+## 4. Threat Model: Who and What Does Pseudonymization Protect Against?
 
-Trước khi xây dịch vụ tạo pseudonym, xác định kịch bản cần giảm rủi ro:
+Before building a pseudonym service, identify the risk scenarios to mitigate:
 
-1. Analyst có quyền đọc dataset nhưng **không cần biết danh tính**.
-2. Đối tác nhận một phần event và **không được nối dữ liệu với mục đích khác**.
-3. Người vận hành log cần tìm lỗi nhưng **không nên đọc thông tin liên hệ**.
-4. Người truy cập nhầm vào data lake không thể tìm bảng ánh xạ ngay cùng kho.
-5. Một consumer có mã pseudonym không thể tự yêu cầu API trả thông tin định danh khi thiếu quyền.
-6. Người có quyền quản trị hạ tầng không tự động có quyền tra mọi người dùng.
-7. Nếu token/vault/khóa bị lộ, tổ chức có thể khoanh vùng, thu hồi/rotate và điều tra tác động.
+1. Analysts authorized to read datasets **do not need to know identities**.
+2. Partners receiving event subsets **must not join data for other purposes**.
+3. Log operators troubleshooting errors **should not read contact information**.
+4. Accidental accessors to a data lake cannot find the mapping table in the same store.
+5. A consumer holding a pseudonym cannot query an API for identifying info without authorization.
+6. Infrastructure administrators do not automatically have rights to look up every user.
+7. If tokens/vaults/keys leak, the organization can contain, revoke/rotate, and investigate impact.
 
-### 4.1. Các nhóm đối thủ và năng lực
+### 4.1. Threat Actors and Capabilities
 
-| Kịch bản | Dữ liệu đối thủ có thể thấy | Nguy cơ còn lại | Kiểm soát cần kết hợp |
+| Scenario | Data adversary can see | Residual risk | Controls to combine |
 |---|---|---|---|
-| Analyst nội bộ | Pseudonym + sự kiện | Hồ sơ hành vi, đặc trưng hiếm, khả năng join | Scope theo purpose, giảm field, quyền và audit |
-| Bên nhận ngoài tổ chức | Token theo đối tác | Liên kết chéo nếu token dùng chung | Token theo recipient, hợp đồng và kiểm soát truyền |
-| Người đọc log trái phép | Request/trace ref | Join tới hồ sơ nếu có quyền/nguồn khác | Không log raw ID, bảo vệ index, TTL |
-| Người đọc vault trái phép | Mapping gốc ↔ pseudonym | Tái nhận diện trực tiếp | Tách biệt, IAM chặt, giám sát, mã hóa |
-| Người có key bí mật | Khả năng tính/đối chiếu token | Gán mã từ danh sách ứng viên | KMS/HSM, quyền tối thiểu, audit, rotation |
-| Người có nhiều dataset | Pseudonym và quasi-identifiers | Join, phân nhóm, suy luận danh tính | Giảm độ chi tiết, giới hạn nguồn, đánh giá liên kết |
-| Service ứng dụng bị lạm dụng | Có thể gọi detokenize | Đọc ngoài phạm vi nghiệp vụ | Authorization theo object, purpose, rate limit, audit |
+| Internal analyst | Pseudonym + events | Behavioral profiles, rare traits, join capability | Purpose scope, field reduction, access control, auditing |
+| External recipient | Partner-scoped tokens | Cross-linking if tokens are shared | Per-recipient tokens, contracts, transfer controls |
+| Unauthorized log reader | Request/trace refs | Joining to profiles if holding other sources/rights | No raw IDs in logs, protect indexes, TTLs |
+| Unauthorized vault reader | Raw ↔ pseudonym mapping | Direct re-identification | Separation, strict IAM, monitoring, encryption |
+| Secret key holder | Ability to compute/match tokens | Matching codes from candidate lists | KMS/HSM, least privilege, audits, rotation |
+| Holder of multiple datasets | Pseudonyms and quasi-identifiers | Joins, clustering, identity inference | Coarsen precision, limit sources, linkability assessments |
+| Abused application service | Allowed to call detokenize | Reading outside business scope | Object/purpose authorization, rate limits, auditing |
 
-**Đối thủ có thể là người có quyền đọc dữ liệu đúng chức năng nhưng sử dụng ngoài mục đích.** Vì vậy pseudonymization không chỉ là bài toán mật mã; phải kiểm soát **quyền, thẩm quyền tra ngược và dữ liệu được trả về sau tra ngược**.
+**Adversaries may be users authorized to read data for one function who misuse it outside purpose.** Thus pseudonymization is not purely cryptography; control **authorization, reverse-lookup authority, and data returned after lookup**.
 
-### 4.2. Mô hình hóa khả năng nhận diện
+### 4.2. Modeling Identifiability
 
-Đánh giá ít nhất:
+Evaluate at least:
 
-- **Định danh trực tiếp:** tên, email, số điện thoại, tài khoản, số giấy tờ, địa chỉ.
-- **Định danh gián tiếp:** user/session/device ID, IP, mã đơn liên kết được, trace reference.
-- **Quasi-identifier:** tuổi, vùng địa lý nhỏ, lịch hành vi, thời gian chính xác, thuộc tính hiếm.
-- **Dữ liệu suy luận:** điểm hành vi, nhóm sở thích, dự đoán hoặc lịch sử định vị.
-- **Nguồn bổ sung:** bảng khách hàng, file đối tác, dữ liệu công khai, cache, log, export.
-- **Quyền join thực tế:** ai có thể truy cập nhiều nguồn, chạy truy vấn hoặc yêu cầu dịch vụ giải mã.
+- **Direct identifiers:** name, email, phone, account, ID document number, address.
+- **Indirect identifiers:** user/session/device ID, IP, linkable order code, trace reference.
+- **Quasi-identifiers:** age, small geographic area, activity schedule, exact timestamps, rare attributes.
+- **Inferred data:** behavioral scores, interest segments, predictions, or location histories.
+- **Auxiliary sources:** customer tables, partner files, public data, caches, logs, exports.
+- **Effective join rights:** who can access multiple sources, run queries, or invoke decryption services.
 
-Một token ngẫu nhiên mạnh giúp giảm đoán trực tiếp từ mã, nhưng không ngăn việc **hành vi đặc trưng trong cùng dataset** làm lộ danh tính.
+Strong random tokens prevent guessing directly from the code, yet do not prevent **distinctive behavioral patterns inside the same dataset** from revealing identity.
 
-## 5. Chọn hình thức pseudonym phù hợp
+## 5. Choosing the Right Pseudonym Form
 
-### 5.1. Token ngẫu nhiên có mapping
+### 5.1. Random Tokens with Mappings
 
-Mỗi chủ thể được cấp một mã ngẫu nhiên khó đoán trong một phạm vi; vault lưu ánh xạ.
+Each subject receives an unpredictable random code within a scope; a vault stores the mapping.
 
-Ví dụ:
+Example:
 
 ```text
 purpose             = checkout-analytics
@@ -180,15 +180,15 @@ pseudonym           = AN-CQ82Y6K9
 mapping_repository  = identity-mapping-vault
 ```
 
-Ưu điểm: mã không trực tiếp tiết lộ email/số điện thoại và có thể tách khỏi hệ nguồn; phù hợp khi cần tra ngược có kiểm soát. Giới hạn: vault là điểm nhạy cảm, cần backup/khôi phục, uniqueness, quyền, version, TTL, vòng đời và kiểm tra ai được mapping.
+Advantages: codes reveal nothing about emails/phones directly and decouple from source systems; suitable when controlled reverse lookup is required. Limitations: the vault is sensitive, requiring backup/recovery, uniqueness, access controls, versioning, TTLs, lifecycle, and lookup audits.
 
-**Không sinh token bằng số thứ tự dễ đoán** nếu kẻ quan sát có thể suy diễn về số lượng người dùng hoặc dò endpoint. Mã cần có tính ngẫu nhiên/độ khó đoán phù hợp threat model và được sinh bởi cơ chế được phê duyệt.
+**Never generate sequential tokens** if observers can infer user counts or enumerate endpoints. Codes need randomness/unpredictability suited to the threat model and generated by approved mechanisms.
 
-### 5.2. Token tất định bằng hàm có khóa
+### 5.2. Deterministic Tokens via Keyed Functions
 
-Một số pipeline cần nhận cùng pseudonym cho cùng chủ thể mà không gọi vault ở mọi event. Có thể cân nhắc một biến đổi có khóa được phê duyệt, chẳng hạn sử dụng **HMAC** theo một namespace/scoping thích hợp.
+Some pipelines need consistent pseudonyms for the same subject without calling a vault on every event. An approved keyed transformation—such as **HMAC** within an appropriate namespace/scoping—can be considered.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 pseudonym =
@@ -198,167 +198,167 @@ pseudonym =
     )
 ```
 
-Đây là **công thức minh họa**, không phải hướng dẫn triển khai production đầy đủ. Cần xử lý chuẩn hóa input, phiên bản khóa, key scope, độ dài output, dạng mã, phân tách tenant/purpose và cả rủi ro lộ khóa.
+This is an **illustrative formula**, not complete production guidance. Implementations must address input canonicalization, key versioning, key scoping, output length, encoding format, tenant/purpose separation, and key-exposure risks.
 
-Ưu điểm: không bắt buộc có bảng ánh xạ đầy đủ để tạo cùng mã; có thể thuận tiện khi cần join trong một phạm vi. Giới hạn: dùng lại cùng secret hoặc cùng pseudonym trên nhiều mục đích tạo **liên kết không cần thiết**; lộ secret làm tăng khả năng đối chiếu; rotation có thể làm đổi mã và phá join.
+Advantages: avoids requiring a full mapping table to produce consistent codes; convenient for joins within one scope. Limitations: reusing the same secret or pseudonym across purposes creates **unnecessary linkability**; secret leaks enable candidate matching; rotation changes codes and breaks historical joins.
 
-### 5.3. Pseudonym thay đổi theo phiên hoặc thời gian
+### 5.3. Session- or Time-Bounded Pseudonyms
 
-Nếu chỉ cần liên kết hành vi trong một phiên, dùng **session-scoped pseudonym** có thể giảm rủi ro hơn ID ổn định nhiều tháng. Với phân tích theo tuần, có thể dùng một scope theo kỳ phù hợp.
+If behavior only needs linking within one session, **session-scoped pseudonyms** carry lower risk than codes stable for months. For weekly analytics, period-scoped codes can fit.
 
-Trade-off:
+Trade-offs:
 
-- Scope hẹp hơn → giảm liên kết dài hạn nhưng hạn chế phân tích retention/cohort.
-- Scope rộng hơn → dễ join nhưng tạo hồ sơ chi tiết hơn.
-- Rotation thường xuyên → thay đổi mapping và chi phí migration.
-- Token theo tenant → giảm liên kết giữa khách hàng của các tenant khác nhau, nhưng phải quản lý đúng namespace.
+- Narrower scope → less long-term linking, yet limits retention/cohort analysis.
+- Broader scope → easier joins, yet builds more detailed profiles.
+- Frequent rotation → mapping churn and migration costs.
+- Per-tenant tokens → prevents linking customers across tenants, requiring clean namespace governance.
 
-Không có câu trả lời “token luôn phải đổi mỗi ngày” áp dụng cho mọi use case. Chọn phạm vi và thời gian gắn với **purpose đã được phê duyệt**.
+There is no "tokens must always rotate daily" rule fitting every use case. Bind scope and duration to the **approved purpose**.
 
-### 5.4. Biến đổi định danh giữ định dạng
+### 5.4. Format-Preserving Transformations
 
-Một số hệ thống cũ yêu cầu mã có định dạng đặc biệt. Những kỹ thuật giữ định dạng hoặc mã hóa có định dạng cần đánh giá kỹ **không gian giá trị, khả năng đoán, leakage về độ dài/tần suất và ràng buộc giải mã**. Không nên tự sửa một phần số điện thoại rồi coi là pseudonym an toàn.
+Some legacy systems require specifically formatted codes. Format-preserving techniques or encryption require careful review of **value space, guessability, length/frequency leakage, and decryption constraints**. Never tweak part of a phone number yourself and treat it as a safe pseudonym.
 
-Dùng thư viện và cơ chế đã được Security/Architecture review, không tự sáng tạo thuật toán kiểu “cộng một số cố định vào customer ID”.
+Use libraries and mechanisms reviewed by Security/Architecture rather than homegrown schemes like "adding a fixed offset to customer ID."
 
-## 6. Quy tắc chọn scope: liên kết đúng mức cần
+## 6. Scoping Rules: Link Only as Much as Needed
 
-Một pseudonym ổn định làm các event của cùng chủ thể dễ nối. Đây vừa là lợi ích, vừa là **nguồn rủi ro profiling**.
+A stable pseudonym makes a subject's events easy to connect. This is both its benefit and a **source of profiling risk**.
 
-### 6.1. Ma trận scope theo mục đích
+### 6.1. Scope Matrix by Purpose
 
-| Mục đích | Khả năng liên kết cần thiết | Scope pseudonym phù hợp để đánh giá |
+| Purpose | Required linkability | Pseudonym scope to evaluate |
 |---|---|---|
-| Đếm số phiên có lỗi theo release | Có thể không cần nối theo người | Aggregate/metrics, không cần pseudonym |
-| Theo dõi lỗi trong một phiên | Các event thuộc cùng một phiên | Session-scoped |
-| Đo funnel thanh toán trong kỳ | Nối các bước của một phiên hoặc đơn | Theo phiên/đơn, hạn tương ứng |
-| Phân tích tần suất quay lại theo tuần | Nối hành vi trong khoảng được phê duyệt | Pseudonym theo kỳ/purpose, retention giới hạn |
-| Thực hiện đơn hàng | Nhận diện người nhận cụ thể | Không dùng pseudonym thay dữ liệu nghiệp vụ cần thiết; truy cập có quyền |
-| Hỗ trợ khách khi có yêu cầu | Tra đúng hồ sơ/đơn trong phạm vi | Workflow tra ngược theo yêu cầu đã xác minh |
-| Chia sẻ dữ liệu đo lường cho đối tác | Nối event trong scope thỏa thuận | Partner-scoped pseudonym, field tối thiểu |
-| Kiểm thử pipeline | Tạo quan hệ dữ liệu giả | Synthetic subjects, không cần pseudonym của người thật |
+| Count sessions with errors per release | Per-person linking likely unneeded | Aggregate/metrics, no pseudonym needed |
+| Track errors within one session | Events belonging to same session | Session-scoped |
+| Measure checkout funnel in a period | Link steps of a session or order | Per-session/order, matching duration |
+| Weekly returning-user frequency | Link behavior within approved window | Period/purpose-scoped pseudonym, bounded retention |
+| Fulfill customer order | Identify specific recipient | Do not substitute pseudonyms for required business data; enforce access control |
+| Customer support on request | Look up exact case/order in scope | Verified request-based reverse lookup workflow |
+| Share measurement data with partner | Link events in agreed scope | Partner-scoped pseudonym, minimal fields |
+| Pipeline testing | Create fake data relationships | Synthetic subjects; no real people's pseudonyms needed |
 
-### 6.2. Không dùng một global pseudonym cho mọi hệ thống
+### 6.2. Do Not Use One Global Pseudonym Across All Systems
 
-Một giá trị `global_subject_hash` gắn trong events, support tickets, thanh toán, thiết bị và đối tác có thể trở thành **super-identifier**: từ một mã, người có nhiều dataset có thể dựng hồ sơ rất chi tiết.
+A `global_subject_hash` attached to events, support tickets, payments, devices, and partners becomes a **super-identifier**: from one code, holders of multiple datasets can assemble highly detailed profiles.
 
-Thay vào đó, dùng **purpose-scoped/recipient-scoped identifiers** khi mục đích không cần join chéo, bảo vệ mọi dịch vụ có chức năng liên kết giữa các scope và ghi rõ ai được phép truy cập.
+Instead, use **purpose-scoped/recipient-scoped identifiers** when purposes do not need cross-joins, protect any service capable of bridging scopes, and document who may access them.
 
-### 6.3. Khi thực sự cần join chéo
+### 6.3. When Cross-Joining Is Genuinely Needed
 
-Đôi khi có nhu cầu nghiệp vụ hợp lệ phải nối dữ liệu hai phạm vi. Không nên “giải quyết” bằng cách phát một pseudonym chung cho mọi người nhận.
+Occasionally a valid business need requires joining data across two scopes. Do not "solve" this by issuing one shared pseudonym to every recipient.
 
-Có thể dùng một **dịch vụ nối tập có quyền**, nhận yêu cầu đã được phê duyệt, chỉ trả **đối tượng/kết quả cần thiết**, giảm field và ghi bằng chứng. Quy trình này có thể hoạt động qua mapping hoặc workflow xác định scope, tùy kiến trúc.
+Use an **authorized joining service** that accepts approved requests, returns only **needed objects/results**, minimizes fields, and logs evidence. This can run via mappings or scope-resolving workflows depending on architecture.
 
-Cần xác định **mục đích cụ thể, bên được nhận, khóa/ánh xạ cần dùng, thời hạn và hậu quả nếu join sai**, đặc biệt khi dữ liệu suy luận hoặc thuộc tính nhạy cảm tham gia.
+Define **specific purpose, authorized recipient, needed keys/mappings, duration, and impact of faulty joins**, especially when inferred data or sensitive attributes are involved.
 
-## 7. Kiến trúc phân tách identity, mapping và dataset xử lý
+## 7. Architecture Separating Identity, Mappings, and Processing Datasets
 
-Một kiến trúc minh họa:
+An illustrative architecture:
 
 ```mermaid
 flowchart TD
-    U[Người dùng / Khách hàng] --> A[Ứng dụng nghiệp vụ]
+    U[User / Customer] --> A[Business Application]
     A --> I[(Identity / Order DB)]
     A --> T[Tokenization / Pseudonym Service]
     T --> V[(Mapping Vault / Key Service)]
-    T -->|Pseudonym theo scope| E[Event Projection]
+    T -->|Scoped pseudonym| E[Event Projection]
     E --> Q[(Queue)]
     Q --> W[(Analytics Warehouse)]
-    W --> D[Dashboard tổng hợp]
-    H[Authorized Business Workflow] -->|Yêu cầu xác thực + purpose| T
-    T -->|Tra ngược khi được phép| V
-    T -->|Kết quả có giới hạn| H
-    A --> L[(Log metadata tối thiểu)]
-    W --> B[(Backup / Archive theo policy)]
-    W --> X[Export cho bên nhận được duyệt]
+    W --> D[Aggregated Dashboard]
+    H[Authorized Business Workflow] -->|Authenticated + purpose request| T
+    T -->|Reverse lookup when permitted| V
+    T -->|Bounded result| H
+    A --> L[(Minimal metadata logs)]
+    W --> B[(Policy-governed Backup / Archive)]
+    W --> X[Export to approved recipient]
 ```
 
-Đường vẽ chỉ mang tính **khái niệm**. Trong thực tế có thể sinh token ở backend, trong data-processing pipeline hoặc bằng dịch vụ tokenization được kiểm soát. Điều cần chứng minh là:
+This diagram is **conceptual**. In practice, tokens can be generated in backends, data pipelines, or controlled tokenization services. What must be demonstrated:
 
-- Dataset downstream **không mặc định nhận định danh gốc**.
-- Mapping/khóa được **tách và hạn quyền** so với dataset pseudonym.
-- Workflow tra ngược có **xác thực và phân quyền theo đối tượng/mục đích**.
-- Các bản sao, log, backup, BI và vendor **được kiểm kê**.
-- Mã pseudonym, bảng mapping và ID kỹ thuật **không bị coi là dữ liệu công khai mặc định**.
+- Downstream datasets **do not receive original identifiers by default**.
+- Mappings/keys are **separated and privilege-restricted** from pseudonymized datasets.
+- Reverse-lookup workflows enforce **authentication and object/purpose authorization**.
+- Copies, logs, backups, BI, and vendors are **inventoried**.
+- Pseudonyms, mapping tables, and technical IDs are **not treated as public data by default**.
 
-### 7.1. Nơi chứa bản rõ và nơi chỉ chứa pseudonym
+### 7.1. Where Plaintext Lives vs. Where Only Pseudonyms Live
 
-| Nơi lưu/xử lý | Loại dữ liệu cần xem xét | Nguyên tắc |
+| Storage/Processing location | Data types to consider | Principle |
 |---|---|---|
-| Order/Identity DB | Định danh và dữ liệu nghiệp vụ cần cho đơn | Hạn quyền theo nghiệp vụ, mã hóa phù hợp, retention |
-| Mapping Vault | Liên kết định danh gốc ↔ pseudonym | Bảo vệ mạnh, tách IAM, audit, TTL và restore có kiểm soát |
-| Analytics events | Pseudonym + field cần cho purpose | Tránh raw ID, free text, location chi tiết không cần |
-| Analytics Warehouse | Pseudonym và tập sự kiện dẫn xuất | Hạn quyền join, scope/retention, ngăn export vượt mục đích |
-| Log/Trace | Mã yêu cầu, loại lỗi, trạng thái | Tránh cả định danh gốc lẫn mã mapping/key/secret không cần |
-| Dashboard tổng hợp | Chỉ số theo nhóm | Kiểm tra nhóm nhỏ, drill-down, export |
-| Bên thứ ba | Field và mã theo bên nhận được duyệt | Không tự chuyển global ID hoặc quyền tra ngược |
-| Backup/Archive | Bản sao dữ liệu và có thể có mapping | Quyền riêng, thời hạn, khôi phục và xóa sau restore |
-| Staging/Test | Dữ liệu giả lập có quan hệ | Ưu tiên synthetic data, không copy vault production |
+| Order/Identity DB | Identifiers and business data needed for orders | Business-scoped permissions, proper encryption, retention |
+| Mapping Vault | Original identifier ↔ pseudonym link | Strong protection, separate IAM, auditing, TTL, controlled restores |
+| Analytics events | Pseudonym + fields needed for purpose | Avoid raw IDs, free text, unneeded granular locations |
+| Analytics Warehouse | Pseudonyms and derived event sets | Restrict joins, enforce scope/retention, block out-of-purpose exports |
+| Logs/Traces | Request IDs, error categories, status | Avoid raw identifiers as well as unneeded mapping codes/keys/secrets |
+| Aggregated Dashboards | Group-level metrics | Check small groups, drill-downs, exports |
+| Third parties | Fields and codes per approved recipient | Never transfer global IDs or reverse-lookup rights automatically |
+| Backup/Archive | Data copies and potentially mappings | Separate permissions, retention, post-restore recovery and deletion |
+| Staging/Test | Synthetic relational data | Prefer synthetic data; never copy production vault |
 
-### 7.2. Mapping vault không phải bảng bình thường với quyền rộng
+### 7.2. The Mapping Vault Is Not an Ordinary Broad-Access Table
 
-Nếu mọi analyst đọc được cả bảng `customer_identity` lẫn `analytics_pseudonym_mapping`, việc thay ID trong warehouse **không còn đạt mục tiêu tách biệt thông tin bổ sung** với nhóm đọc dataset.
+If every analyst can read both `customer_identity` and `analytics_pseudonym_mapping`, swapping IDs in the warehouse **fails to separate additional information** from dataset readers.
 
-Cần **tách hệ thống hoặc ít nhất ranh giới quyền và kiểm soát đủ chặt theo threat model**, cùng encryption/key management, audit và review quyền. Tách vật lý có thể tăng bảo vệ nhưng không có một topology duy nhất đúng cho mọi tổ chức.
+Implement **system separation or sufficiently strict permission boundaries and controls per the threat model**, alongside encryption/key management, auditing, and access reviews. Physical separation can increase protection, though no single topology fits every organization.
 
-### 7.3. Tránh biến mapping service thành công cụ tra danh tính hàng loạt
+### 7.3. Avoid Turning the Mapping Service into a Bulk Identity Lookup Tool
 
-Ngay cả khi kho mapping được tách, một endpoint `GET /identity/{token}` không kiểm tra mục đích và phạm vi sẽ mở đường tái nhận diện toàn bộ dataset.
+Even when the mapping store is separate, an endpoint `GET /identity/{token}` lacking purpose and scope checks opens the door to re-identifying the entire dataset.
 
-Tốt hơn là xây API theo **nghiệp vụ được phép**, xác nhận chủ thể/yêu cầu/đơn, chỉ trả trường cần và giới hạn phạm vi truy vấn. Có thể thêm phê duyệt, hạn mức, giám sát các lần tra bất thường và nguyên tắc bốn mắt cho truy vấn nhạy cảm, tùy rủi ro.
+Design APIs around **approved business operations**, verifying the subject/request/order, returning only needed fields, and bounding query scope. Add approvals, quotas, anomaly monitoring, and dual-control checks for sensitive lookups depending on risk.
 
-## 8. Phân quyền truy cập và tái nhận diện có điều kiện
+## 8. Conditional Access Control and Re-Identification
 
-**Re-identification/detokenization** là quá trình dùng thông tin bổ sung để tìm lại cá nhân hoặc định danh gốc. Đây có thể là thao tác cần thiết cho công việc hợp lệ, nhưng cũng là **điểm rủi ro cao**.
+**Re-identification/detokenization** is using additional information to recover the individual or original identifier. It can be necessary for legitimate tasks, yet is a **high-risk point**.
 
-### 8.1. Những quyền nên tách
+### 8.1. Privileges That Should Be Separated
 
-| Quyền mẫu | Mục đích | Không đồng nghĩa |
+| Sample privilege | Purpose | Does not equate to |
 |---|---|---|
-| `issue_pseudonym` | Tạo mã trong scope được phép | Quyền đọc mọi hồ sơ gốc |
-| `read_pseudonymized_data` | Đọc dataset đã thay định danh | Quyền xem mapping hoặc thông tin liên hệ |
-| `resolve_pseudonym` | Tra định danh gốc theo workflow được phép | Quyền tra hàng loạt hoặc ngoài purpose |
-| `manage_mapping_keys` | Quản trị khóa/vault | Quyền đọc nội dung khách hàng cho công việc khác |
-| `export_dataset` | Xuất dữ liệu trong phạm vi và mục đích | Quyền xuất mọi pseudonym với đầy đủ thuộc tính |
-| `change_scope_or_policy` | Thay cấu hình scope/retention | Quyền tự hạ classification mà không review |
-| `view_audit_metadata` | Kiểm tra ai dùng dịch vụ, khi nào | Quyền xem mọi bản rõ hoặc secret |
+| `issue_pseudonym` | Create codes within permitted scope | Permission to read all original records |
+| `read_pseudonymized_data` | Read identifier-replaced datasets | Permission to view mappings or contact details |
+| `resolve_pseudonym` | Look up original identifier per approved workflow | Permission for bulk or out-of-purpose lookups |
+| `manage_mapping_keys` | Manage keys/vault | Permission to read customer contents for other tasks |
+| `export_dataset` | Export data within scope and purpose | Permission to export all pseudonyms with full attributes |
+| `change_scope_or_policy` | Modify scope/retention configs | Permission to downgrade classification without review |
+| `view_audit_metadata` | Inspect who used the service and when | Permission to read all plaintext or secrets |
 
-### 8.2. Workflow tra ngược
+### 8.2. Reverse-Lookup Workflow
 
-Giả sử Support Agent cần tìm một đơn được phản ánh trong báo cáo lỗi:
+Suppose a Support Agent must locate an order mentioned in an error report:
 
-1. Xác minh danh tính nhân viên và quyền hỗ trợ.
-2. Xác minh yêu cầu/đơn thuộc **phạm vi được phép**, có lý do nghiệp vụ hợp lệ.
-3. Nếu workflow cho phép, gửi tham chiếu qua dịch vụ có quyền; không tự tải mapping vào máy.
-4. Dịch vụ kiểm tra purpose, object, scope, trạng thái dữ liệu và policy.
-5. Chỉ trả **định danh hoặc trường cần thiết** cho công việc, có thể vẫn masking theo vai trò.
-6. Ghi audit metadata: ai, action, asset, lý do, kết quả, thời điểm; **không log raw định danh, token bí mật hay payload** ngoài nhu cầu.
+1. Verify employee identity and support permissions.
+2. Verify the request/order falls within **permitted scope** with a valid business reason.
+3. If the workflow permits, send the reference through an authorized service; never download mapping tables locally.
+4. Service checks purpose, object, scope, data state, and policy.
+5. Return only **needed identifiers or fields**, potentially still masked by role.
+6. Write audit metadata: who, action, asset, reason, outcome, timestamp; **never log unneeded raw identifiers, secret tokens, or payloads**.
 
-Không phải hoạt động nào cũng cần người phê duyệt thủ công. Những quy trình có mức rủi ro thấp có thể được tự động hóa với policy rõ và kiểm thử. Điểm quan trọng là **không cho phép bypass kiểm tra vì token “chỉ là mã kỹ thuật”**.
+Not every operation requires manual human approval. Low-risk workflows can be automated with clear policies and testing. What matters is **never bypassing checks because a token is "just a technical code."**
 
-### 8.3. Pseudonym cũng cần authorization
+### 8.3. Pseudonyms Also Require Authorization
 
-Một ID giả danh không phải credential, không nên dùng làm bằng chứng sở hữu tài khoản hoặc quyền xem dữ liệu.
+A pseudonym ID is not a credential and should not prove account ownership or data read rights.
 
-Ví dụ, người dùng cung cấp `ANA-P9X4M2Q7` vào URL **không có nghĩa họ được xem dataset thuộc token đó**. Phải kiểm tra quyền theo actor, object, tenant và mục đích tương tự bất kỳ định danh tài nguyên nào.
+For example, a user passing `ANA-P9X4M2Q7` in a URL **does not earn permission to view datasets under that token**. Enforce authorization by actor, object, tenant, and purpose just like any other resource identifier.
 
-## 9. Quản lý mapping, khóa và phiên bản
+## 9. Managing Mappings, Keys, and Versions
 
-### 9.1. Mapping cần metadata gì?
+### 9.1. What Metadata Does a Mapping Need?
 
-Một mapping record có thể chứa:
+A mapping record can include:
 
-- `scope_id`, `purpose_id`, `tenant_id` khi phù hợp.
-- `pseudonym` và tham chiếu định danh nguồn được bảo vệ.
-- `created_at`, `expires_at` hoặc retention reference.
-- `key_version` / `tokenization_version` nếu kỹ thuật cần.
-- `owner`, nguồn sinh, trạng thái và lịch sử thay đổi cần thiết.
-- Quy tắc phục hồi/tra ngược, trường hợp ngoại lệ và audit reference.
+- `scope_id`, `purpose_id`, `tenant_id` where appropriate.
+- `pseudonym` and protected reference to the source identifier.
+- `created_at`, `expires_at`, or retention reference.
+- `key_version` / `tokenization_version` if technically needed.
+- `owner`, issuing source, status, and necessary change history.
+- Recovery/reverse-lookup rules, exceptions, and audit reference.
 
-**Tránh gộp email, điện thoại, địa chỉ và lịch sử hành vi vào mapping vault** nếu nhiệm vụ chỉ cần nối một mã với tham chiếu chủ thể. Vault nên giữ **thông tin bổ sung tối thiểu**.
+**Avoid stuffing emails, phones, addresses, and behavioral histories into the mapping vault** when the task only needs to link one code to a subject reference. Vaults should hold **minimal additional information**.
 
-### 9.2. Ví dụ hồ sơ chính sách YAML
+### 9.2. Example YAML Policy Profile
 
 ```yaml
 policy_id: pseudonymization-checkout-analytics
@@ -424,49 +424,49 @@ review_triggers:
   - retention_change
 ```
 
-Đây là **metadata minh họa**, không phải cấu hình production được hệ thống tự thực thi. Giá trị như `restricted-mapping-vault` và `approved_analytics_window` chỉ là tham chiếu cần được ánh xạ tới hệ thống/quyết định thật.
+This is **illustrative metadata**, not an automatically enforced production config. Values such as `restricted-mapping-vault` and `approved_analytics_window` are references that must map to real systems and decisions.
 
-### 9.3. Quản lý khóa khi dùng HMAC hoặc cơ chế có khóa
+### 9.3. Key Management for HMAC or Keyed Mechanisms
 
-Nếu chọn biến đổi có khóa:
+If using a keyed transformation:
 
-- Sinh và lưu khóa bằng **cơ chế quản lý khóa được phê duyệt**; không hardcode secret trong code hay file mẫu.
-- Giới hạn quyền gọi hàm tạo token theo scope/purpose/tenant.
-- Không để khóa, thông tin đầu vào nhạy cảm hoặc token có khả năng truy cập bị ghi vào log.
-- Thiết kế versioning, rotation và migration khi thay đổi khóa.
-- Đánh giá sự cố khóa lộ: phạm vi đối chiếu, dữ liệu và consumer có thể ảnh hưởng.
-- Đảm bảo restore dữ liệu có cách khôi phục khóa phù hợp với retention và các nghĩa vụ đang hiệu lực.
+- Generate and store keys via **approved key management mechanisms**; never hardcode secrets in source or sample files.
+- Restrict permission to call token-generation functions by scope/purpose/tenant.
+- Keep keys, sensitive inputs, and accessible tokens out of logs.
+- Design versioning, rotation, and migration for key changes.
+- Assess key-compromise incidents: matching scope, affected data, and consumers.
+- Ensure data restores can recover keys compatibly with active retention and obligations.
 
-Đổi secret có thể làm **toàn bộ token tất định thay đổi**, khiến dữ liệu lịch sử không join được. Không mặc định rotation không ảnh hưởng tới khả năng phân tích; cần kế hoạch vận hành và rollback có kiểm soát.
+Changing secrets can cause **all deterministic tokens to change**, breaking historical joins. Never assume rotation has zero analytical impact; plan controlled operations and rollbacks.
 
-### 9.4. Không dùng token để che thiếu quyền truy cập
+### 9.4. Do Not Use Tokens to Mask Missing Access Controls
 
-Token được bảo vệ tốt nhưng hệ thống vẫn cho mọi nhân viên lấy **danh sách token + hành vi chi tiết** thì rủi ro profiling và liên kết vẫn cao. Key security và access minimization phải đi cùng **quyền đọc dataset, hạn chế join, export và retention**.
+Even well-protected tokens leave high profiling and linking risks if any employee can pull **token lists + detailed behavior**. Key security and access minimization must pair with **dataset read permissions, join limits, export controls, and retention**.
 
-## 10. Thiết kế data flow khi pseudonymize
+## 10. Designing Data Flows for Pseudonymization
 
-### 10.1. Tách luồng nghiệp vụ và luồng phân tích
+### 10.1. Separating Business Flows and Analytics Flows
 
-Một đơn hàng có thể cần bản rõ để giao nhận, nhưng downstream analytics chỉ cần event tối thiểu:
+An order may require plaintext for delivery while downstream analytics only need minimal events:
 
 ```mermaid
 flowchart LR
     U[Checkout User] --> A[Order API]
-    A --> O[(Order DB: data nghiệp vụ)]
+    A --> O[(Order DB: business data)]
     A --> S[Pseudonym Service]
     S --> V[(Mapping Vault)]
     S -->|analysis_subject_ref| E[Event Projection]
     E -->|Schema allowlist| Q[(Event Queue)]
     Q --> W[(Analytics Warehouse)]
     W --> D[Aggregated Dashboard]
-    O --> B[Shipping Worker có quyền]
-    B --> P[Carrier: field tối thiểu]
+    O --> B[Authorized Shipping Worker]
+    B --> P[Carrier: minimal fields]
     A --> L[(Operational Log: request ref + code)]
 ```
 
-Nghiệp vụ giao hàng **không cần dùng pseudonym để che số điện thoại khỏi chính đơn vị thực sự phải liên hệ**, nhưng có thể giới hạn ai được nhìn thấy số đó. Analytics không cần vì thế nhận số điện thoại vào event.
+Delivery workflows **do not use pseudonyms to hide phone numbers from the exact party that must place the call**, yet can limit who sees that number. Analytics does not need phone numbers in events either.
 
-### 10.2. Contract của event pseudonym
+### 10.2. Contract for Pseudonymized Events
 
 ```json
 {
@@ -479,35 +479,35 @@ Nghiệp vụ giao hàng **không cần dùng pseudonym để che số điện t
 }
 ```
 
-Các giá trị là giả lập. Event này không mang email, địa chỉ, số điện thoại, số thẻ, raw request, full URL hay bảng ánh xạ. Tuy vậy:
+Values are synthetic. This event carries no email, address, phone, card number, raw request, full URL, or mapping table. Even so:
 
-- `analysis_subject_ref` vẫn có khả năng liên kết giữa các event trong scope.
-- `event_date` và những thuộc tính khác vẫn có thể tạo dấu vết đặc biệt khi kết hợp.
-- Cần hạn chế quyền và retention theo mục đích.
-- `schema_version` cần review khi thêm field hoặc đổi cách sinh token.
+- `analysis_subject_ref` remains linkable across events within scope.
+- `event_date` and other attributes can still create distinctive footprints when combined.
+- Restrict permissions and retention per purpose.
+- `schema_version` requires review when adding fields or changing token generation.
 
-### 10.3. Chuyển pseudonym qua các consumer
+### 10.3. Routing Pseudonyms Across Consumers
 
-Producer/collector nên kiểm tra field allowlist và scope. Cần xác minh:
+Producers/collectors should enforce field allowlists and scope. Verify:
 
-- Consumer nào nhận pseudonym, consumer nào thực sự cần nó?
-- Có đồng bộ cùng pseudonym tới mục đích hoặc đối tác khác không?
-- Queue retry và DLQ có lưu raw source trước tokenization không?
-- Data warehouse có join về Order DB bằng `order_ref` hoặc đường khác không?
-- Analytics SDK có tự gửi email/IP/device ID ngoài event contract không?
-- Khi xuất CSV, pseudonym có trở thành ID phổ biến để ghép với nguồn bên ngoài không?
+- Which consumers receive pseudonyms, and which actually need them?
+- Is the same pseudonym synced to another purpose or partner?
+- Do queue retries and DLQs store raw source data prior to tokenization?
+- Can the data warehouse join back to the Order DB via `order_ref` or another path?
+- Do analytics SDKs auto-collect emails/IPs/device IDs outside the event contract?
+- When exporting CSVs, does the pseudonym become a universal key joinable with external sources?
 
-**Thay cột `customer_id` bằng `analysis_subject_ref` chưa đủ nếu dataset vẫn có mã đơn, full URL hoặc các thuộc tính cho phép nối ngược.**
+**Replacing `customer_id` with `analysis_subject_ref` is insufficient if the dataset retains order codes, full URLs, or attributes enabling reverse joins.**
 
-## 11. Ví dụ Java/Spring Boot: sử dụng dịch vụ giả danh hóa
+## 11. Java/Spring Boot Example: Using a Pseudonymization Service
 
-Để tránh viết mật mã tùy tiện trong business service, có thể thiết kế interface dành cho **dịch vụ tokenization được kiểm soát**.
+To avoid ad-hoc cryptography inside business services, define an interface for a **controlled tokenization service**.
 
-### 11.1. Interface và DTO minh họa
+### 11.1. Illustrative Interface and DTO
 
 ```java
-// Interface minh họa: implementation phải có IAM, scope,
-// audit, key/mapping lifecycle và khả năng xử lý lỗi.
+// Illustrative interface: implementation requires IAM, scope,
+// auditing, key/mapping lifecycle, and error handling.
 public interface PseudonymizationService {
     String issuePseudonym(
         String sourceSubjectRef,
@@ -526,7 +526,7 @@ public record AnalyticsCheckoutEvent(
 ) {}
 ```
 
-### 11.2. Producer không truyền raw object
+### 11.2. Producer Does Not Pass Raw Objects
 
 ```java
 public AnalyticsCheckoutEvent toAnalyticsEvent(
@@ -550,24 +550,24 @@ public AnalyticsCheckoutEvent toAnalyticsEvent(
 }
 ```
 
-Đây là mã **mang tính kiến trúc**, không phải implementation bảo mật hoàn chỉnh. `source.customerRef()` vẫn cần được bảo vệ và **không đi vào log, event hoặc exception message**. Dịch vụ pseudonymization phải kiểm tra quyền của caller, scope, khả năng cô lập tenant, input chuẩn hóa, mapping lifecycle và lỗi/timeout.
+This is **architectural** code, not a complete security implementation. `source.customerRef()` must still be protected and **never enter logs, events, or exception messages**. The pseudonymization service must enforce caller permissions, scope, tenant isolation, input canonicalization, mapping lifecycle, and error/timeout handling.
 
-Nếu dịch vụ tạo token thất bại, **không fallback sang email, customer ID gốc hoặc hash không khóa** để “giữ analytics chạy”. Cần quyết định rõ có thể bỏ event, retry có kiểm soát hay dừng pipeline theo chính sách và nhu cầu vận hành.
+If the token service fails, **never fall back to email, original customer ID, or unkeyed hashes** just to "keep analytics running." Explicitly decide whether to drop the event, retry safely, or halt the pipeline per policy and operational needs.
 
-### 11.3. SQL: chỉ chọn field cần
+### 11.3. SQL: Selecting Only Needed Fields
 
-Thay vì:
+Instead of:
 
 ```sql
--- Tránh: đưa toàn bộ hồ sơ khách hàng vào vùng analytics.
+-- Avoid: pulling full customer records into the analytics zone.
 SELECT *
 FROM customer_orders;
 ```
 
-Có thể dùng một projection từ **nguồn đã sinh pseudonym phù hợp**:
+Use a projection from an **appropriately pseudonymized source**:
 
 ```sql
--- Bảng/scheme minh họa; pseudonym đã được tạo theo scope được duyệt.
+-- Illustrative table/schema; pseudonyms already generated per approved scope.
 SELECT
     analysis_subject_ref,
     event_date,
@@ -578,283 +578,283 @@ WHERE event_date >= :approved_start
   AND event_date < :approved_end;
 ```
 
-Không nên tạo pseudonym trong SQL bằng một hàm hash không khóa trên email rồi coi dữ liệu đã bảo vệ. Đồng thời **SQL projection chưa kiểm soát được mọi bản sao**: query cache, result export, BI download và log truy vấn vẫn cần review.
+Do not generate pseudonyms inside SQL using an unkeyed hash over emails and treat data as protected. Furthermore, **SQL projections alone do not control all copies**: query caches, result exports, BI downloads, and query logs still need review.
 
-## 12. Những nguy cơ tái nhận diện và liên kết cần kiểm tra
+## 12. Re-Identification and Linking Risks to Check
 
-### 12.1. Dictionary và known-input attacks
+### 12.1. Dictionary and Known-Input Attacks
 
-Nếu pseudonym được tạo từ `hash(email)` không khóa, người quan sát có thể thử danh sách email, tính cùng hash và khớp. Một token tất định có khóa giảm khả năng đoán trực tiếp khi bí mật còn an toàn, nhưng **không xóa khả năng liên kết và rủi ro khi khóa lộ**.
+If pseudonyms derive from unkeyed `hash(email)`, observers can test email lists, compute matching hashes, and correlate them. Keyed deterministic tokens reduce direct guessing while the secret remains secure, yet **do not eliminate linkability or key-compromise risks**.
 
-Kiểm tra cả việc secret có bị dùng lại cho các mục đích khác hay không; cùng pseudonym nhiều nơi làm ghép hồ sơ dễ hơn.
+Check whether the secret is reused across other purposes; identical pseudonyms in multiple places ease profile reconstruction.
 
-### 12.2. Liên kết qua những thuộc tính còn lại
+### 12.2. Linking Through Remaining Attributes
 
-Dataset không có tên vẫn có thể gồm:
+A nameless dataset may still include:
 
-- Vị trí chính xác ở một thời điểm hiếm.
-- Chuỗi hoạt động vào những giờ cố định.
-- Một đơn hàng rất đặc biệt hoặc mã vận đơn được bên khác biết.
-- Tổ hợp độ tuổi, khu vực rất nhỏ và nghề nghiệp.
-- Dữ liệu suy luận nhạy cảm gắn với pseudonym ổn định.
+- Exact location at a rare timestamp.
+- Sequences of activities at fixed hours.
+- A distinctive order or waybill code known to another party.
+- Combinations of age, very small geographic area, and occupation.
+- Sensitive inferred attributes attached to a stable pseudonym.
 
-Không nên coi các trường này vô hại chỉ vì riêng từng trường không chứa email. **Giảm độ chính xác, loại trường không cần, giới hạn thời gian và đánh giá join** là phần không thể bỏ của thiết kế.
+Never assume these fields are harmless merely because none individually contains an email. **Coarsening precision, dropping unneeded fields, bounding timeframes, and assessing joins** are mandatory parts of design.
 
-### 12.3. Nhóm nhỏ sau aggregation
+### 12.3. Small Groups After Aggregation
 
-Nếu tổng hợp dữ liệu từ pseudonym theo nhóm một người và hiển thị chỉ số, người xem vẫn có thể suy ra hành vi của cá nhân đó. Khi công bố hoặc mở rộng quyền dashboard, đánh giá **nhóm nhỏ, nhiều chiều, drill-down và dữ liệu bên ngoài**.
+Aggregating pseudonymized data into single-person groups and displaying metrics still lets viewers infer that individual's behavior. When publishing or widening dashboard access, evaluate **small groups, high dimensionality, drill-downs, and external datasets**.
 
-Một bảng aggregate không tự động vô danh; mức bảo vệ phải dựa trên bối cảnh và khả năng nhận diện hợp lý.
+An aggregate table is not automatically anonymous; protection levels must reflect context and reasonable identifiability.
 
-### 12.4. Pseudonym trở thành khóa định danh thực tế
+### 12.4. Pseudonym Becoming a De Facto Primary Identifier
 
-Nếu mọi công cụ hỗ trợ, log, APM và đối tác đều dùng `analysis_subject_ref` làm khóa chung, mã này có thể dần thành **định danh chính** của người dùng. Dù không tra trực tiếp được tên, nó vẫn cho phép theo dõi nhất quán xuyên hệ thống.
+If all support tools, logs, APM, and partners adopt `analysis_subject_ref` as a shared key, it gradually becomes a **primary identifier** for users. Even without directly looking up names, it enables consistent cross-system tracking.
 
-Cần review **tính ổn định, nơi nhận và mục đích sử dụng** của chính pseudonym, không chỉ bảo vệ bảng mapping.
+Review **stability, recipients, and usage purposes** of the pseudonym itself, not only mapping table security.
 
-## 13. Pseudonymization và phân loại dữ liệu
+## 13. Pseudonymization and Data Classification
 
-Pseudonymized data có thể **vẫn là dữ liệu cá nhân** khi còn khả năng liên kết về người bằng thông tin bổ sung hoặc từ tập dữ liệu khác. Việc áp nhãn nội bộ phải dựa trên content, tác động, khả năng nhận diện và người nhận.
+Pseudonymized data can **remain personal data** whenever linkability to a person persists via additional information or other datasets. Internal labeling must reflect content, impact, identifiability, and recipients.
 
-| Asset | Nội dung | Hướng phân loại/kiểm soát |
+| Asset | Content | Classification/control guidance |
 |---|---|---|
-| Order DB gốc | Tên, điện thoại, địa chỉ, đơn | Nhãn theo policy cho dữ liệu cá nhân/kinh doanh; quyền chặt |
-| Mapping Vault | Liên kết token với định danh gốc/khóa | Tài sản nhạy cảm cao, cần hạn quyền tra ngược |
-| Analytics events | Pseudonym + hành vi/đặc trưng | Cần đánh giá rủi ro profiling, liên kết và retention |
-| Báo cáo tổng hợp | Số liệu theo kỳ/nhóm | Đánh giá nhóm nhỏ và khả năng suy ngược trước mở quyền |
-| Error logs | Request/trace refs và mã lỗi | Giữ tối thiểu, hạn quyền nếu có thể liên kết |
-| Export cho vendor | Pseudonym hoặc payload cần thiết | Scope theo recipient, purpose, hợp đồng và TTL |
-| Backup/Archive | Bản gốc hoặc bản pseudonymized | Nhãn theo nội dung bản sao và cách phục hồi/tra ngược |
-| Test fixtures | Synthetic event không thuộc người thật | Xác minh provenance; không dùng nhãn “test” để tự hạ bảo vệ |
+| Source Order DB | Name, phone, address, orders | Policy labels for personal/business data; tight access |
+| Mapping Vault | Token link to original identifiers/keys | High-sensitivity asset; tightly restrict reverse lookups |
+| Analytics events | Pseudonym + behavior/attributes | Assess profiling, linkability, and retention risks |
+| Summary reports | Periodic/group metrics | Assess small groups and inference before opening access |
+| Error logs | Request/trace refs and error codes | Keep minimal, restrict access if linkable |
+| Vendor exports | Pseudonyms or needed payloads | Scope by recipient, purpose, contract, TTL |
+| Backup/Archive | Originals or pseudonymized copies | Label per copy content and recovery/lookup path |
+| Test fixtures | Synthetic events not tied to real people | Verify provenance; never use "test" label to lower protection |
 
-Các nhãn `PUBLIC`/`INTERNAL`/`CONFIDENTIAL`/`RESTRICTED` nếu được sử dụng chỉ là **taxonomy minh họa**. Không có quy tắc pháp lý phổ quát rằng pseudonymization luôn làm dữ liệu giảm đúng một mức.
+Labels `PUBLIC`/`INTERNAL`/`CONFIDENTIAL`/`RESTRICTED`, if used, serve strictly as an **illustrative taxonomy**. There is no universal legal rule that pseudonymization always drops data by exactly one sensitivity level.
 
-### 13.1. Label không tự thay quyền
+### 13.1. Labels Do Not Replace Authorization
 
-Một dataset gắn `CONFIDENTIAL` và đã được pseudonymize vẫn có thể bị xuất không đúng mục đích nếu API không kiểm tra actor, scope hoặc bên nhận. Cần enforcement dựa trên **role, object, purpose, action và trạng thái chính sách**, không chỉ badge.
+A dataset labeled `CONFIDENTIAL` and pseudonymized can still be exported out of purpose if APIs fail to verify actor, scope, or recipient. Enforce based on **role, object, purpose, action, and policy state**, not badges alone.
 
-### 13.2. Mapping là dữ liệu bổ sung phải quản trị riêng
+### 13.2. Mappings Are Additional Information Requiring Separate Governance
 
-Bản ghi mapping có thể nhạy cảm hơn từng event vì giúp nối toàn bộ hành vi tới người cụ thể. Tài sản này phải xuất hiện trong data inventory/data map với **owner, purpose, key/access, retention, backup và deletion path** riêng.
+Mapping records can be more sensitive than individual events because they link an entire behavioral trail to a specific person. This asset must appear in data inventories/data maps with its own **owner, purpose, key/access controls, retention, backups, and deletion path**.
 
-## 14. Phân phối cho analytics, đối tác, log và dữ liệu test
+## 14. Distribution to Analytics, Partners, Logs, and Test Data
 
-### 14.1. Analytics và BI
+### 14.1. Analytics and BI
 
-Một BI Analyst có thể cần đếm người quay lại nhưng không cần xem họ tên. Dataset nên:
+A BI analyst may need to count returning users without seeing names. Datasets should:
 
-- Loại định danh trực tiếp và field ngoài purpose.
-- Dùng pseudonym với scope tối thiểu đáp ứng phân tích.
-- Giảm độ chi tiết thời gian/vị trí và cột join dư.
-- Chỉ cho phép các bảng/đối tượng cần thiết; giới hạn drill-down.
-- Áp quyền truy cập, audit, retention và bảo vệ export.
-- Kiểm tra có thể chuyển sang aggregate sớm hơn hay không.
+- Strip direct identifiers and out-of-purpose fields.
+- Use pseudonyms with the minimum scope satisfying analysis.
+- Coarsen time/location granularity and drop extra join columns.
+- Expose only needed tables/objects; restrict drill-downs.
+- Enforce access control, auditing, retention, and export protection.
+- Check whether early aggregation can replace per-subject rows.
 
-Một BI dataset có pseudonym dài hạn và hàng nghìn hành vi riêng của một người vẫn có **rủi ro profiling** lớn, nhất là khi kết hợp nguồn khác.
+A BI dataset with long-lived pseudonyms and thousands of individual events still carries major **profiling risk**, especially when combined with other sources.
 
-### 14.2. Chia sẻ cho bên thứ ba
+### 14.2. Sharing with Third Parties
 
-Một mã được cấp riêng cho đối tác có thể giảm khả năng đối tác nối với các hệ thống khác, nhưng **không biến việc chia sẻ thành mặc nhiên phù hợp**. Vẫn phải xem mục đích, điều kiện xử lý, nhu cầu field, người nhận, biện pháp bảo vệ và trách nhiệm theo thỏa thuận.
+Issuing a partner-specific code reduces the partner's ability to join across other systems, yet **does not automatically make sharing appropriate**. Still verify purpose, processing conditions, field necessity, recipient, safeguards, and contractual responsibilities.
 
-Đặc biệt, không gửi global pseudonym và bảng mapping trong cùng một gói, hoặc trao cho vendor khả năng tra ngược ngoài phạm vi. Trong trường hợp đối tác cần thông tin giao hàng thật, hãy gửi **chỉ bộ trường tối thiểu cho giao hàng**, không giả danh bằng cách không thực hiện được nghiệp vụ.
+Specifically, never ship global pseudonyms and mapping tables together, or grant vendors out-of-scope reverse lookups. When partners need real delivery details, send **only the minimal fields for delivery**, rather than pseudonymizing in ways that break the workflow.
 
-### 14.3. Log và tracing
+### 14.3. Logs and Tracing
 
-Pseudonym có thể xuất hiện trong log để nối event, nhưng nếu log không cần theo chủ thể, **không ghi cả pseudonym**. Một `request_ref` được tạo an toàn và có TTL có thể đủ để điều tra lỗi.
+Pseudonyms can appear in logs to correlate events, yet if logs do not require subject correlation, **do not log pseudonyms either**. Safely generated TTL-bound `request_ref` values can suffice to investigate errors.
 
-Các nơi đặc biệt dễ lọt dữ liệu gốc:
+Common original-data leak points:
 
-- Exception message chứa raw request.
-- HTTP client/server interceptor ghi headers/query/body.
+- Exception messages containing raw requests.
+- HTTP client/server interceptors logging headers/queries/bodies.
 - SQL parameter logging.
-- Tracing span/baggage chứa email hoặc user ID.
-- Retry, DLQ và collector error log.
-- SDK APM tự thu attributes/attachment.
+- Tracing spans/baggage carrying emails or user IDs.
+- Retries, DLQs, and collector error logs.
+- APM SDKs auto-capturing attributes/attachments.
 
-Sửa event analytics thành pseudonymous mà vẫn để gateway ghi full URL hoặc email trong tracing thì **chưa đạt mục tiêu giảm tiếp xúc định danh toàn hệ thống**.
+Making analytics events pseudonymous while letting the gateway log full URLs or emails in tracing **fails the goal of system-wide identifier minimization**.
 
-### 14.4. Staging và test
+### 14.4. Staging and Test
 
-**Ưu tiên synthetic data** có cấu trúc quan hệ giống nghiệp vụ và mã giả lập, thay vì sao chép dữ liệu thật rồi thay email bằng pseudonym. Một bản production dump đã được pseudonymize vẫn có thể chứa lịch sử hành vi, địa điểm, đơn hàng và thuộc tính hiếm nhận diện lại.
+**Prefer synthetic data** matching business relational structures and fake IDs, rather than copying real data and pseudonymizing emails. A pseudonymized production dump can still retain behavioral histories, locations, orders, and rare re-identifying traits.
 
-Nếu cần dữ liệu đã biến đổi từ production theo ngoại lệ, phải đánh giá khả năng tái nhận diện, không cho test truy cập vault production và áp quyền/retention/cleanup phù hợp.
+If transformed production data is approved by exception, assess re-identification risk, block test access to the production vault, and enforce appropriate permissions/retention/cleanup.
 
-### 14.5. Cache, search index và exports
+### 14.5. Caches, Search Indexes, and Exports
 
-Một hệ thống có thể giữ bản rõ ở cache để tăng tốc, hoặc index lưu các trường nguồn giúp tìm kiếm. Cần kiểm kê **từng bản copy**; pseudonymization ở warehouse không tự pseudonymize cache, search index, file CSV đã tải hoặc bản chia sẻ qua email.
+A system may keep plaintext in caches for speed, or store source fields in search indexes. Inventory **every copy**; pseudonymization in the warehouse does not automatically pseudonymize caches, search indexes, downloaded CSVs, or email-shared copies.
 
-## 15. Retention, xóa dữ liệu và pseudonymization
+## 15. Retention, Data Deletion, and Pseudonymization
 
-### 15.1. Vòng đời của ba loại dữ liệu
+### 15.1. Lifecycles of Three Data Categories
 
-Có ít nhất ba tài sản với vòng đời khác nhau:
+There are at least three assets with distinct lifecycles:
 
-1. **Dữ liệu gốc** phục vụ nghiệp vụ, có purpose và retention riêng.
-2. **Dataset pseudonymized** phục vụ mục đích phân tích, có thời hạn/scope phù hợp.
-3. **Mapping/khóa bổ sung** cho phép liên kết hoặc tái nhận diện, có policy và quyền riêng.
+1. **Original data** serving business workflows, with its own purpose and retention.
+2. **Pseudonymized datasets** serving analytics, with matching timeframe/scope.
+3. **Mappings/additional keys** enabling linking or re-identification, with separate policies and permissions.
 
-Không mặc định cả ba phải giữ cùng thời hạn. Nhưng cũng không tùy tiện xóa mapping khi hệ thống còn nghĩa vụ xử lý yêu cầu về dữ liệu trong dataset hoặc cần khôi phục/giải trình hợp lệ.
+Do not assume all three share identical retention periods. Nor arbitrarily delete mappings while the system still holds obligations to handle subject requests over the dataset or needs valid recovery/accountability.
 
-### 15.2. Xóa mapping chưa chắc là xóa toàn bộ dữ liệu cá nhân
+### 15.2. Deleting Mappings Is Not Necessarily Deleting All Personal Data
 
-Nếu hủy mapping, có thể khó tra ngược một pseudonym tới cá nhân qua đường chính, nhưng:
+Destroying a mapping may hinder reversing a pseudonym via the main path, yet:
 
-- Dataset còn các quasi-identifiers hoặc tổ hợp hành vi hiếm.
-- Những bảng khác có mã nối hoặc mapping bản sao.
-- Backup/exports vẫn giữ mapping cũ.
-- Token có thể được tính lại bằng khóa vẫn còn.
-- Raw dữ liệu nghiệp vụ vẫn tồn tại ở hệ thống khác.
+- Datasets may still retain quasi-identifiers or rare behavioral combinations.
+- Other tables may hold join codes or copied mappings.
+- Backups/exports still hold old mappings.
+- Tokens might be recomputable if keys remain.
+- Raw operational data still resides in other systems.
 
-Không tuyên bố dữ liệu đã ẩn danh hoặc đã xóa hoàn toàn chỉ vì **xóa một dòng mapping**.
+Never claim data is anonymous or completely deleted merely by **deleting a mapping row**.
 
-### 15.3. Xử lý yêu cầu hợp lệ liên quan tới một cá nhân
+### 15.3. Handling Valid Individual Requests
 
-Một workflow tham khảo:
+A reference workflow:
 
-1. Xác minh yêu cầu, danh tính, phạm vi và các điều kiện/ngoại lệ áp dụng.
-2. Từ hệ nguồn có quyền, tìm pseudonym theo **purpose/scope và key version** liên quan.
-3. Dựa trên inventory/data map, xác định analytics, cache, index, event, export, vendor, backup và dẫn xuất có thể chứa dữ liệu.
-4. Quyết định cần xóa, sửa, hạn chế xử lý hoặc xử lý khác theo chính sách; quản trị dữ liệu dẫn xuất liên quan khi cần.
-5. Thực hiện job và kiểm tra kết quả, retry nơi lỗi, theo dõi phần còn tồn đọng.
-6. Khi restore snapshot cũ, tái áp dụng danh sách xóa/hết hạn trước khi cho sử dụng bình thường.
-7. Lưu bằng chứng **metadata cần thiết**, không tạo một bảng riêng chứa thông tin nhạy cảm quá mức.
+1. Verify request, identity, scope, and applicable conditions/exceptions.
+2. From the authorized source system, look up pseudonyms across relevant **purposes/scopes and key versions**.
+3. Using the inventory/data map, locate analytics, caches, indexes, events, exports, vendors, backups, and derived assets potentially holding data.
+4. Decide whether to delete, rectify, restrict processing, or apply another policy action; govern related derived data as needed.
+5. Execute jobs, inspect outcomes, retry failures, and track remaining items.
+6. When restoring old snapshots, re-apply deletion/expiration lists before normal service resumes.
+7. Retain **necessary metadata evidence** without building a separate table storing excessive sensitive info.
 
-### 15.4. Pseudonymization không thay nghĩa vụ vòng đời
+### 15.4. Pseudonymization Does Not Replace Lifecycle Obligations
 
-Khi một dataset không còn cần cho purpose, việc “giữ vì đã thay tên bằng token” có thể dẫn tới lưu thừa dữ liệu. Retention phải dựa trên **mục đích, nghĩa vụ và giá trị cần thiết**, cùng phương án giảm dữ liệu thêm hoặc xóa. Một số tập tổng hợp đủ an toàn có thể được xem xét riêng, nhưng cần đánh giá tính nhận diện thực tế.
+When a dataset no longer serves its purpose, "keeping it because names were replaced with tokens" causes over-retention. Retention must rest on **purpose, obligations, and necessity**, paired with further minimization or deletion options. Safely aggregated sets may be evaluated separately based on actual identifiability.
 
-## 16. Quản trị sự cố mapping hoặc khóa bị lộ
+## 16. Handling Compromised Mapping or Key Incidents
 
-### 16.1. Rủi ro thường gặp
+### 16.1. Common Risks
 
-- Vault bị cấp quyền đọc hàng loạt cho analyst hoặc service không cần.
-- Một tokenization endpoint không kiểm tra tenant/purpose.
-- Khóa HMAC bị nhúng vào source hoặc log.
-- Token được tái sử dụng trên nhiều đối tác.
-- Backup mapping được restore vào môi trường quyền rộng.
-- Dataset pseudonymized chứa cả định danh gián tiếp khác làm phép nối trở nên đơn giản.
+- Vault granted bulk read privileges to analysts or unneeded services.
+- A tokenization endpoint fails to check tenant/purpose.
+- HMAC keys embedded in source code or logs.
+- Tokens reused across multiple partners.
+- Mapping backups restored into broadly accessible environments.
+- Pseudonymized datasets include other indirect identifiers making joins trivial.
 
-### 16.2. Quy trình phản ứng
+### 16.2. Response Process
 
 ```mermaid
 flowchart TD
-    F[Phát hiện rủi ro mapping/khóa] --> C[Khoanh vùng và bảo vệ luồng]
-    C --> I[Kiểm kê token, khóa, vault, scope và consumer]
-    I --> A[Đánh giá quyền đã dùng và khả năng liên kết]
-    A --> D{Có dấu hiệu lộ key hoặc mapping?}
-    D -->|Có| R[Ứng cứu, thu hồi/rotation/migration phù hợp]
-    D -->|Chưa rõ/Không| V[Kiểm chứng phạm vi và mức tác động]
+    F[Detect mapping/key risk] --> C[Contain and protect flow]
+    C --> I[Inventory tokens, keys, vault, scope, and consumers]
+    I --> A[Assess used privileges and linkability]
+    A --> D{Signs of key or mapping leak?}
+    D -->|Yes| R[Respond, appropriate revocation/rotation/migration]
+    D -->|Unclear/No| V[Verify scope and impact level]
     R --> V
-    V --> U[Kiểm tra dataset, export, log, backup, vendor]
-    U --> T[Test chính sách/ID mới và workflow tra ngược]
-    T --> E[Đóng finding với owner và bằng chứng]
+    V --> U[Check datasets, exports, logs, backups, vendors]
+    U --> T[Test new policies/IDs and lookup workflows]
+    T --> E[Close finding with owner and evidence]
 ```
 
-Không tự kết luận đã có sự cố rò rỉ ra ngoài chỉ vì một cấu hình quyền sai, nhưng phải **điều tra khả năng truy cập thực tế** và đánh giá nghĩa vụ theo quy định áp dụng. Khi phát hiện secret thật có nguy cơ bị lộ, xử lý theo quy trình sự cố an ninh, tránh sao chép secret vào ticket.
+Do not assume an external breach occurred solely from a misconfigured permission, yet **investigate actual access feasibility** and assess obligations under applicable regulations. When real secrets face compromise, follow security incident procedures without copying secrets into tickets.
 
-### 16.3. Rotation có thể ảnh hưởng tính liên tục dữ liệu
+### 16.3. Rotation Can Affect Data Continuity
 
-Khi token tất định đổi theo phiên bản khóa hoặc scope, dữ liệu cũ và mới có thể không join được. Cần quyết định:
+When deterministic tokens change across key versions or scopes, old and new data may stop joining. Decide:
 
-- Có cần chuyển lịch sử sang mã mới hay không?
-- Có cần bảo vệ ánh xạ tạm thời giữa các version không?
-- Có consumer nào đang dùng mã làm khóa chính?
-- Có dữ liệu export hoặc vendor đã dùng mã cũ không?
-- Làm sao giới hạn thời gian tồn tại của mapping chuyển đổi?
+- Must history be migrated to new codes?
+- Should temporary cross-version mappings be protected?
+- Are consumers using the code as a primary key?
+- Did exports or vendors already receive old codes?
+- How will transition mappings be time-bounded?
 
-Đừng để việc phục hồi chức năng phân tích tạo ra **một global crosswalk vĩnh viễn** không có purpose. Crosswalk là tài sản nhạy cảm phải được quản lý riêng.
+Do not let restoring analytics functionality create a **permanent global crosswalk** lacking purpose. Crosswalks are sensitive assets requiring separate governance.
 
-## 17. Kiểm chứng pseudonymization: đừng chỉ kiểm tra định dạng token
+## 17. Verifying Pseudonymization: Do Not Test Only Token Format
 
-Một test chỉ chứng minh “email không có trong cột `subject_ref`” là chưa đủ. Cần xác minh **toàn đường đi**, bao gồm quyền, liên kết, bản sao và vòng đời.
+A test proving only that "email is absent from `subject_ref`" is insufficient. Verify the **entire path**, including authorization, linkability, copies, and lifecycle.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Kiểm tra | Tình huống | Kết quả mong đợi |
+| Check | Scenario | Expected outcome |
 |---|---|---|
-| **Scope isolation** | Cùng subject cho hai purpose khác nhau | Không tự có cùng pseudonym/khả năng join nếu policy không cho |
-| **Tenant isolation** | Cùng local user ID ở hai tenant | Không bị nhầm chủ thể hoặc lộ mapping |
-| **Consistency within scope** | Hai event cùng subject trong scope được phép | Sinh/tra cùng pseudonym theo contract |
-| **Token unpredictability** | Người ngoài quan sát token | Không có chuỗi tuần tự dễ đoán; dùng cơ chế đã review |
-| **Dictionary risk** | Input dễ đoán như email | Không dùng hash không khóa làm pseudonym an toàn mặc định |
-| **Mapping vault ACL** | Analyst BI yêu cầu đọc mapping | Bị từ chối và có audit phù hợp |
-| **Detokenization authorization** | Service được cấp key nhưng xin record ngoài phạm vi | Bị từ chối theo business object/purpose |
-| **Client spoofing** | Client tự khai purpose/tenant khác | Backend không tin thông tin ngoài danh tính/ủy quyền |
-| **No raw ID in events** | Checkout event được phát | Không chứa tên, email, phone, raw customer ID ngoài field duyệt |
-| **SDK/log/trace** | Error, timeout và retry | Không copy raw định danh hoặc secret vào log/baggage |
-| **Export** | Người dùng chỉ xem dashboard | Không có quyền xuất pseudonym history hàng loạt |
-| **Reidentification assessment** | Dataset có thời gian/vị trí/thuộc tính hiếm | Rà soát nguy cơ liên kết còn lại |
-| **Key rotation** | Thay key/token version | Join/migration hoạt động theo plan, không mở quyền |
-| **Mapping unavailable** | Vault/KMS lỗi | Không fallback sang raw ID/hash yếu hoặc phát event ngoài policy |
-| **Retention/deletion** | Hết hạn hoặc yêu cầu hợp lệ | Source, dataset, mapping và bản sao xử lý đúng phạm vi |
-| **Backup restore** | Restore snapshot mapping/dataset cũ | Quyền và trạng thái xóa/hết hạn được tái áp dụng |
-| **Staging/test** | Chạy pipeline thử | Không cần vault/khóa production hoặc người dùng thật |
+| **Scope isolation** | Same subject across two different purposes | Cannot share same pseudonym or join unless policy permits |
+| **Tenant isolation** | Same local user ID in two tenants | Subjects never confused and mappings never leaked |
+| **Consistency within scope** | Two events for same subject in permitted scope | Generates/resolves identical pseudonym per contract |
+| **Token unpredictability** | Outsider observes tokens | No predictable sequences; uses reviewed mechanism |
+| **Dictionary risk** | Guessable inputs like emails | Never relies on unkeyed hashes as safe default pseudonyms |
+| **Mapping vault ACL** | BI analyst requests reading mappings | Denied and appropriately audited |
+| **Detokenization authorization** | Service holds key yet requests out-of-scope record | Denied by business object/purpose |
+| **Client spoofing** | Client asserts another purpose/tenant | Backend ignores info outside verified identity/authz |
+| **No raw IDs in events** | Checkout event emitted | Excludes name, email, phone, raw customer ID outside allowed fields |
+| **SDK/logs/traces** | Errors, timeouts, retries | Never copy raw identifiers or secrets into logs/baggage |
+| **Export** | Dashboard-only viewer | No permission to bulk-export pseudonym history |
+| **Re-identification assessment** | Dataset holds timestamps/locations/rare traits | Residual linkability reviewed |
+| **Key rotation** | Rotate key/token version | Joins/migrations run per plan without widening permissions |
+| **Mapping unavailable** | Vault/KMS failure | Never falls back to raw IDs/weak hashes or emits out-of-policy events |
+| **Retention/deletion** | Expiration or valid request | Sources, datasets, mappings, and copies handled within scope |
+| **Backup restore** | Restore old mapping/dataset snapshot | Permissions and deletion/expiry states re-applied |
+| **Staging/test** | Run test pipeline | Requires no production vault/keys or real users |
 
-### 17.2. Không kiểm thử bằng dữ liệu thật ngoài phạm vi
+### 17.2. Do Not Test with Out-of-Scope Real Data
 
-Dùng **subject giả lập**, email miền ví dụ, phone mẫu không gắn người thật và events synthetic. Không chụp screenshot chứa mapping thật hoặc đưa token/key production vào báo cáo. Khi phải kiểm chứng production, dùng **quy trình có quyền** và lưu bằng chứng metadata tối thiểu.
+Use **synthetic subjects**, example domains, non-real phone numbers, and synthetic events. Never capture screenshots showing real mappings or place production tokens/keys in reports. When production verification is required, follow **authorized procedures** and store minimal metadata evidence.
 
-### 17.3. Chỉ số quản trị tham khảo
+### 17.3. Reference Governance Metrics
 
-- Tỷ lệ dataset có định danh trực tiếp đã review nhu cầu sử dụng.
-- Tỷ lệ luồng analytics cần theo chủ thể đã dùng scope phù hợp.
-- Số asset còn dùng **global pseudonym** ngoài mục đích đã duyệt.
-- Số consumer có quyền `resolve_pseudonym` và lần dùng quyền bất thường.
-- Số nơi phát hiện raw ID trong event, log, export hoặc staging.
-- Số mapping/vault chưa có retention, owner, backup và deletion path.
-- Tỷ lệ test scope isolation, IAM và lifecycle đạt với phiên bản hiện hành.
-- Số finding về join khả năng nhận diện lại chưa xử lý.
+- Percentage of datasets with direct identifiers reviewed for necessity.
+- Percentage of subject-level analytics flows using appropriate scoping.
+- Count of assets still using **global pseudonyms** beyond approved purposes.
+- Count of consumers holding `resolve_pseudonym` privileges and anomalous usage events.
+- Count of raw IDs detected in events, logs, exports, or staging.
+- Count of mappings/vaults lacking retention, owners, backups, and deletion paths.
+- Pass rate of scope isolation, IAM, and lifecycle tests on current releases.
+- Count of open re-identification join findings.
 
-Các chỉ số không thay thế **đánh giá chất lượng và ngữ cảnh**. Một pipeline có 100% event chứa pseudonym vẫn có thể thu thừa thuộc tính hoặc chia sẻ quá rộng.
+Metrics do not replace **qualitative and contextual reviews**. A pipeline where 100% of events carry pseudonyms can still over-collect attributes or share too broadly.
 
-## 18. Ví dụ xuyên suốt: phân tích hành vi checkout và giao hàng
+## 18. End-to-End Example: Analyzing Checkout Behavior and Delivery
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một cửa hàng trực tuyến có các thành phần:
+An online store has components:
 
-- `Order DB` chứa `customer_ref`, email, số điện thoại, địa chỉ, thông tin đơn.
-- `Checkout Service` phát `checkout_started`, `payment_failed` và `checkout_completed`.
-- `Shipping Service` xử lý đơn đang giao và cần thông tin liên hệ.
-- `Analytics Warehouse` phân tích tỷ lệ checkout thành công theo tuần.
-- `Support Tool` xử lý yêu cầu khách về đơn hàng.
-- `Log Collector`, `Backup`, `BI Export` và đối tác analytics.
+- `Order DB` containing `customer_ref`, email, phone, address, order info.
+- `Checkout Service` emitting `checkout_started`, `payment_failed`, and `checkout_completed`.
+- `Shipping Service` handling active deliveries and needing contact info.
+- `Analytics Warehouse` analyzing weekly checkout success rates.
+- `Support Tool` handling customer order inquiries.
+- `Log Collector`, `Backup`, `BI Export`, and an analytics partner.
 
-Thiết kế ban đầu phát event chứa `customer_ref`, email, IP, session ID, full URL, giỏ hàng, ghi chú giao và thời điểm chính xác. Warehouse có thể join trực tiếp với bảng khách hàng; team phân tích được phép xem nhiều trường không cần.
+Initial design emitted events containing `customer_ref`, email, IP, session ID, full URL, cart, delivery notes, and exact timestamps. The warehouse could join directly to customer tables; analytics teams could view many unneeded fields.
 
-### 18.2. Xác định mục đích và chọn phương án
+### 18.2. Defining Purpose and Choosing an Approach
 
-**Purpose statement tham khảo:** “Đo tỷ lệ hoàn thành các bước checkout theo phiên bản ứng dụng và nhận diện mẫu quay lại trong phạm vi thời gian được phê duyệt để cải thiện quy trình mua hàng.”
+**Reference purpose statement:** "Measure completion rates of checkout steps by app version and identify returning-user patterns within an approved timeframe to improve the purchase flow."
 
-Từ mục đích này:
+From this purpose:
 
-- Nếu chỉ đo tỷ lệ theo phiên bản, ưu tiên **aggregate/metrics**, không cần pseudonym theo người.
-- Nếu đo người quay lại trong một khoảng thời gian, có thể cần **pseudonym theo scope phân tích**.
-- Không đưa địa chỉ, số điện thoại, raw URL và thông tin riêng tư vào analytics.
-- Shipping vẫn có thể xem trường cần cho **đơn được giao**, qua quyền và purpose khác.
-- Support chỉ truy cập dữ liệu theo yêu cầu được xác minh, không có quyền bulk export mapping.
+- If measuring only per-version rates, prefer **aggregates/metrics** without per-person pseudonyms.
+- If measuring returning users within a timeframe, **analytics-scoped pseudonyms** may be needed.
+- Keep addresses, phone numbers, raw URLs, and private details out of analytics.
+- Shipping still views fields needed for **assigned orders**, under separate permissions and purpose.
+- Support accesses data only per verified inquiries, with no bulk mapping export privileges.
 
-### 18.3. Ma trận trước và sau
+### 18.3. Before and After Matrix
 
-| Thành phần | Trước | Sau khi giảm truy cập |
+| Component | Before | After access minimization |
 |---|---|---|
-| Analytics event | Email, customer ID, full URL, hành vi | Event tối thiểu + pseudonym nếu cần |
-| Warehouse | Join được với hồ sơ khách | Không có quyền mapping; hạn chế join nguồn định danh |
-| Shipping | Có toàn bộ customer profile | Chỉ thông tin người nhận cần cho đơn đang giao |
-| Support | Tìm tùy ý từ mã analytics | Workflow theo đơn/khách với xác minh và quyền |
-| Log/Trace | Raw request và email | Request ref, mã lỗi, metadata tối thiểu |
-| Vendor analytics | ID dùng chung toàn hệ thống | Scope riêng hoặc chỉ aggregate theo nhu cầu |
-| Backup | Mọi bản copy với quyền tương tự | Tách asset/khóa/quyền và retention theo policy |
-| Staging | Production dump đổi tên email | Synthetic cases, không dùng vault production |
+| Analytics events | Email, customer ID, full URL, behavior | Minimal events + pseudonym if needed |
+| Warehouse | Joinable with customer profiles | No mapping access; restrict joins to identity sources |
+| Shipping | Full customer profiles | Only recipient info needed for active orders |
+| Support | Arbitrary lookup from analytics codes | Order/customer workflow with verification and permissions |
+| Logs/Traces | Raw requests and emails | Request refs, error codes, minimal metadata |
+| Vendor analytics | System-wide shared IDs | Dedicated scope or aggregates only as needed |
+| Backups | All copies under identical rights | Separated assets/keys/permissions and policy-based retention |
+| Staging | Production dump with renamed emails | Synthetic cases, no production vault access |
 
-### 18.4. Lựa chọn token hóa theo đối tượng
+### 18.4. Object-Level Tokenization Choice
 
-Giả sử quyết định dùng token ngẫu nhiên qua vault:
+Suppose the design picks random tokens via a vault:
 
 ```text
 Identity DB:
   customer_ref       = CUST-000157
-  contact_data       = [chỉ dành cho nghiệp vụ được phép]
+  contact_data       = [authorized business use only]
 
 Restricted Mapping Vault:
   scope              = P-CHECKOUT-FUNNEL/APP-WINDOW
@@ -868,120 +868,120 @@ Analytics Event:
   event_date         = 2026-11-30
 ```
 
-Không cung cấp bảng mapping cho BI. Nếu một công cụ phân tích chỉ cần đếm đơn thành công theo phiên bản, **có thể bỏ luôn `analysis_subject`** ở dataset cuối cùng.
+Never supply the mapping table to BI. If an analytics tool only needs to count successful orders by version, **`analysis_subject` can be dropped entirely** from the final dataset.
 
-### 18.5. Một lỗi còn lại cần phát hiện
+### 18.5. A Residual Flaw to Catch
 
-Đội triển khai pseudonymization thành công trong event, nhưng cùng pipeline vẫn đẩy `order_ref`, `exact_timestamp`, `delivery_location` và `full_search_query`. Analyst có thể nối đơn với dữ liệu từ nơi khác hoặc suy luận hành vi nhạy cảm.
+The team implemented event pseudonymization, yet the same pipeline still emitted `order_ref`, `exact_timestamp`, `delivery_location`, and `full_search_query`. Analysts could still link orders with external data or infer sensitive behavior.
 
-**Bài học:** Pseudonymization không thay thế review **toàn bộ schema, khả năng liên kết, scope và nơi nhận**. Phải giảm field, độ chính xác và quyền join bên cạnh việc đổi ID.
+**Lesson:** Pseudonymization does not replace reviewing **the entire schema, linkability, scope, and recipients**. Reduce fields, coarsen precision, and restrict joins alongside swapping IDs.
 
-### 18.6. Bằng chứng đạt yêu cầu
+### 18.6. Evidence of Meeting Requirements
 
-- Purpose và field mapping đã được owner review.
-- Contract test event/consumer không có raw ID ngoài danh sách được phép.
-- Mapping Vault chỉ cho dịch vụ có quyền tra; analyst bị từ chối.
-- Token isolation giữa tenant/purpose được kiểm thử.
-- Log/gateway/APM không capture identifier thừa.
-- Export giới hạn quyền và field, có TTL/retention và danh sách nơi nhận.
-- Backup và restore xử lý mapping và trạng thái xóa đúng policy.
-- Analytics dashboard đáp ứng chỉ số, kể cả khi đã bỏ định danh không cần.
+- Purpose and field mappings reviewed by owners.
+- Event/consumer contract tests pass with no raw IDs outside allowed fields.
+- Mapping Vault permits only authorized lookup services; analysts are denied.
+- Cross-tenant/purpose token isolation tested.
+- Logs/gateways/APM capture no excess identifiers.
+- Exports enforce permission and field limits, TTL/retention, and recipient lists.
+- Backups and restores handle mappings and deletion states per policy.
+- Analytics dashboards deliver required metrics even after dropping unneeded identifiers.
 
-## 19. Bài thực hành: pseudonymize một dataset analytics
+## 19. Practical Exercise: Pseudonymizing an Analytics Dataset
 
-**Tình huống:** Team Product muốn phân tích người dùng quay lại ứng dụng trong bốn tuần. Database có `customer_id`, email, điện thoại, địa chỉ, vùng, thiết bị, timestamps, lịch sử tìm kiếm và event. Analytics pipeline hiện gửi toàn bộ vào warehouse rồi copy sang staging để test. Một đối tác được thuê xây dashboard cũng nhận bảng event.
+**Scenario:** The Product team wants to analyze returning app users over four weeks. The database holds `customer_id`, email, phone, address, region, device, timestamps, search history, and events. The analytics pipeline currently sends everything to a warehouse and copies it to staging for testing. A partner hired to build dashboards also receives the event table.
 
-### 19.1. Nhiệm vụ
+### 19.1. Tasks
 
-1. Viết **purpose statement** rõ: cần đo hành vi gì, ở cấp phiên hay cấp cá nhân, trong khoảng nào?
-2. Phân loại từng field theo **cần giữ**, **cần đánh giá**, **loại** cho purpose. Giải thích vì sao email/phone không cần cho đo retention nếu có phương án liên kết khác.
-3. Quyết định có thật sự cần pseudonym hay có thể tổng hợp sớm. Nếu cần, chọn **scope theo purpose/kỳ/tenant** và mô tả đánh đổi giữa liên kết và riêng tư.
-4. Đề xuất giữa random token vault và biến đổi có khóa; nêu **ít nhất ba trade-off** về join, key/mapping, rotation và an toàn.
-5. Vẽ data flow từ Identity DB tới pseudonym service/vault, warehouse, dashboard, vendor, log, backup và staging.
-6. Tách quyền `read_pseudonymized_data`, `resolve_pseudonym`, `manage_mapping_keys` và `export_data`.
-7. Chỉ ra những thuộc tính có thể gây **tái nhận diện dù email đã bị bỏ**, chẳng hạn thời gian/vị trí chính xác và lịch sử tìm kiếm hiếm.
-8. Thiết kế fallback khi mapping service lỗi: không gửi raw ID hoặc hash không khóa để chữa cháy.
-9. Nêu cách xử lý khi một chủ thể có yêu cầu xóa hợp lệ, bao gồm source, mapping, dataset dẫn xuất, export, vendor và backup.
-10. Đề xuất ít nhất **tám test** chứng minh scope isolation, IAM, không lộ raw ID qua log, quản lý bản sao và retention.
+1. Write a clear **purpose statement**: what behavior is measured, at session or individual level, and over what window?
+2. Classify each field as **keep**, **evaluate**, or **drop** for the purpose. Explain why email/phone are unnecessary for retention metrics when another linking mechanism exists.
+3. Decide whether pseudonyms are genuinely needed or early aggregation suffices. If needed, select **purpose/period/tenant scope** and describe privacy-vs.-linkability trade-offs.
+4. Recommend between a random token vault and a keyed transformation; list **at least three trade-offs** around joins, keys/mappings, rotation, and security.
+5. Diagram data flows from Identity DB to pseudonym service/vault, warehouse, dashboards, vendor, logs, backups, and staging.
+6. Separate `read_pseudonymized_data`, `resolve_pseudonym`, `manage_mapping_keys`, and `export_data` privileges.
+7. Identify attributes that can cause **re-identification even after dropping email**, such as exact timestamps/locations and rare search histories.
+8. Design fallbacks when the mapping service fails: never send raw IDs or unkeyed hashes as a quick fix.
+9. Describe handling a valid individual deletion request across sources, mappings, derived datasets, exports, vendors, and backups.
+10. Propose at least **eight tests** demonstrating scope isolation, IAM, zero raw IDs in logs, copy management, and retention.
 
-### 19.2. Gợi ý lời giải
+### 19.2. Suggested Solution
 
-**Purpose mẫu:** “Tính tỷ lệ tài khoản quay lại theo tuần trong khoảng bốn tuần để đo thay đổi sau khi cải tiến trải nghiệm, chỉ sử dụng những event và thông tin thời gian cần cho phân tích đã được phê duyệt.”
+**Sample purpose:** "Compute weekly returning account rates over four weeks to measure changes after UX improvements, using only events and timing info necessary for approved analysis."
 
-**Bảng quyết định:**
+**Decision table:**
 
-| Trường | Hướng xử lý cho purpose mẫu | Lý do |
+| Field | Treatment for sample purpose | Reason |
 |---|---|---|
-| `customer_id` | Không chuyển trực tiếp; thay bằng pseudonym scoped nếu thật sự cần | Giảm việc BI truy cập định danh nguồn |
-| `email`, `phone`, `address` | Loại khỏi dataset phân tích | Không cần để đo quay lại |
-| `event_name` | Giữ nhóm event cần đo | Xác định hoạt động quay lại |
-| `event_date` hoặc kỳ tuần | Cân nhắc giảm độ chính xác từ timestamp | Giảm rủi ro nếu phân tích theo tuần là đủ |
-| `app_version` | Giữ nếu phục vụ câu hỏi so sánh | Metadata kỹ thuật cần thiết |
-| `device_id` | Đánh giá; có thể loại | Có thể tạo khả năng theo dõi ngoài purpose |
-| `exact_location` | Loại trừ khi có mục đích cụ thể được duyệt | Tăng mạnh khả năng nhận diện |
-| `search_query` | Loại | Không cần đo retention và có thể nhạy cảm |
-| `analysis_subject_ref` | Chỉ giữ trong scope phân tích đã xác minh | Vẫn là mã có thể liên kết |
+| `customer_id` | Do not pass directly; replace with scoped pseudonym if genuinely needed | Reduces BI access to source identifiers |
+| `email`, `phone`, `address` | Drop from analytics dataset | Unnecessary to measure retention |
+| `event_name` | Keep event groups needed for measurement | Identifies return activity |
+| `event_date` or weekly bucket | Consider coarsening precision from timestamps | Lowers risk if weekly analysis suffices |
+| `app_version` | Keep if serving comparison questions | Needed technical metadata |
+| `device_id` | Evaluate; likely drop | Can enable out-of-purpose tracking |
+| `exact_location` | Drop unless specific approved purpose exists | Strongly increases identifiability |
+| `search_query` | Drop | Unneeded for retention and potentially sensitive |
+| `analysis_subject_ref` | Keep strictly within verified analytics scope | Remains a linkable code |
 
-**Phân quyền mẫu:** BI Analyst chỉ đọc dataset pseudonymized và dashboard; Mapping Service giữ quyền tra trong những workflow được phê duyệt; Security/Key Admin quản trị khóa theo vai trò nhưng không tự có quyền xem mọi hồ sơ; bên thứ ba nhận mã scoped hoặc aggregate theo phạm vi thực sự cần.
+**Sample permissions:** BI Analysts read only pseudonymized datasets and dashboards; Mapping Service holds lookup rights strictly for approved workflows; Security/Key Admins manage keys per role without reading all profiles; third parties receive scoped codes or aggregates only as genuinely needed.
 
-**Điểm cần tránh:** Không giải quyết toàn bộ bằng một cột `SHA256(email)` xuất cho mọi nhóm. Không hạ nhãn tự động khi chưa đánh giá liên kết còn lại. Không coi việc xóa mapping là bằng chứng đã xóa mọi bản copy.
+**Pitfalls to avoid:** Do not solve everything by exporting a `SHA256(email)` column to all groups. Never auto-downgrade labels without evaluating residual linkability. Never treat deleting mappings as proof every copy was deleted.
 
-### 19.3. Tiêu chí tự chấm
+### 19.3. Self-Grading Criteria
 
-Một bài đạt khi giải thích được:
+A passing solution clearly explains:
 
-- **Ai cần liên kết với ai, để làm gì và trong bao lâu?**
-- **Dữ liệu bổ sung cho phép tra ngược đang ở đâu, ai được chạm tới?**
-- **Các trường nào vẫn có khả năng nhận diện hoặc profiling sau khi thay ID?**
-- **Điều gì xảy ra khi token/key/vault thay đổi, lỗi hoặc bị lộ?**
-- **Các bản sao, quyền, retention và workflow xóa được kiểm chứng thế nào?**
+- **Who needs to link with what, why, and for how long?**
+- **Where does reverse-lookup additional info reside, and who can touch it?**
+- **Which fields still allow identification or profiling after swapping IDs?**
+- **What happens when tokens/keys/vaults change, fail, or leak?**
+- **How are copies, permissions, retention, and deletion workflows verified?**
 
-Không cần tự đặt một thời hạn pháp lý chung, thuật toán mật mã tự chế hoặc tự khẳng định dữ liệu đã trở thành anonymous.
+There is no need to invent a generic legal retention period, homemade cryptography, or declare data anonymous.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| “Hash email là đã ẩn danh.” | Dễ đối chiếu, dùng chung giá trị để tracking | Đánh giá đầu vào, key/scope và khả năng nhận diện lại |
-| “Bỏ tên là dữ liệu không liên quan cá nhân.” | ID, hành vi và thuộc tính hiếm vẫn có thể định danh | Rà soát gián tiếp và dữ liệu kết hợp |
-| “Pseudonymization nghĩa là phải có một token global.” | Cho phép ghép hồ sơ xuyên mục đích | Scope theo purpose/recipient/period |
-| “Token ngẫu nhiên thì công khai được.” | Token ổn định vẫn cho phép profile và join | Phân loại, hạn quyền, TTL và export |
-| “Mapping vault có mã hóa nên analyst đọc được.” | Biến pseudonym thành định danh dễ tra | Tách quyền vault khỏi dataset |
-| “Người có quyền dùng KMS được phép đọc hồ sơ.” | Lẫn key permission với authorization nghiệp vụ | Kiểm tra actor, object, purpose ở server |
-| “Chỉ cần pseudonymize một cột.” | Raw ID khác, log và vendor vẫn có thể liên kết | Field minimization và data map toàn luồng |
-| “Cùng token gửi cho mọi đối tác giúp đỡ phức tạp.” | Bên nhận dễ nối hành vi | Recipient-scoped token hoặc aggregate |
-| “Không có mapping nên chắc là anonymous.” | Quasi-identifier hoặc dữ liệu nguồn khác còn liên kết | Đánh giá re-identification theo ngữ cảnh |
-| “Đã pseudonymize nên giữ mãi.” | Tăng lịch sử hành vi và bản sao | Retention theo purpose và deletion workflow |
-| “Rotation không ảnh hưởng dữ liệu.” | Mất join hoặc tạo crosswalk mới rủi ro | Key/token versioning, migration có kiểm soát |
-| “Vault lỗi thì dùng customer ID gốc cho analytics.” | Lộ danh tính theo fail-open | Fallback phù hợp, không vượt policy |
-| “Thay tên trong production dump là đủ cho test.” | Dữ liệu hành vi/vị trí vẫn là dữ liệu người thật | Ưu tiên synthetic data và review ngoại lệ |
-| “Xóa mapping là đã xóa mọi personal data.” | Dataset, cache, backup, export và khả năng suy luận còn | Kiểm kê/kiểm chứng xóa theo từng asset |
-| “Pseudonym là credential để truy cập dữ liệu.” | Ai biết mã có thể truy cập hồ sơ nếu API yếu | Authorization riêng, không tin mã làm bằng chứng |
-| “Có schema JSON nên dữ liệu đã giảm.” | Field tự do hoặc đầy đủ profile còn trong payload | Allowlist, test giá trị và đường lỗi |
-| “Báo cáo aggregate luôn an toàn công bố.” | Nhóm nhỏ có thể tiết lộ cá nhân | Đánh giá nhóm nhỏ, drill-down và dữ liệu kết hợp |
+| "Hashing email makes it anonymous." | Easily matched; shared values enable tracking | Evaluate inputs, keys/scope, and re-identification risk |
+| "Removing names makes data non-personal." | IDs, behaviors, and rare traits still identify | Review indirect links and combined sources |
+| "Pseudonymization means one global token." | Enables cross-purpose profile stitching | Scope by purpose/recipient/period |
+| "Random tokens can be public." | Stable tokens still permit profiling and joins | Classify, restrict access, set TTLs and export limits |
+| "Encrypted mapping vault means analysts can read it." | Turns pseudonyms back into easy lookups | Separate vault privileges from datasets |
+| "KMS access grants profile read access." | Confuses key permissions with business authorization | Check actor, object, purpose on the server |
+| "Just pseudonymize one column." | Other raw IDs, logs, and vendors still link | Field minimization and full-flow data maps |
+| "Same token for every partner reduces complexity." | Recipients easily stitch behaviors | Recipient-scoped tokens or aggregates |
+| "No mapping means definitely anonymous." | Quasi-identifiers or other sources still link | Contextual re-identification assessment |
+| "Pseudonymized so keep forever." | Grows behavioral histories and copies | Purpose-based retention and deletion workflows |
+| "Rotation doesn't affect data." | Breaks joins or creates risky new crosswalks | Key/token versioning, controlled migrations |
+| "Vault down → fall back to raw customer IDs for analytics." | Fail-open identity exposure | Safe fallback without bypassing policy |
+| "Swapping names in production dumps suffices for testing." | Behavior/location data remains real people's data | Prefer synthetic data and review exceptions |
+| "Deleting mappings deletes all personal data." | Datasets, caches, backups, exports, inferences remain | Inventory and verify deletion per asset |
+| "Pseudonyms are credentials for data access." | Anyone knowing a code accesses records if APIs are weak | Separate authorization; never trust IDs as proof |
+| "Using JSON schema means data is minimized." | Free-text fields or full profiles stay in payloads | Allowlists, value tests, error-path checks |
+| "Aggregated reports are always safe to publish." | Small groups can disclose individuals | Assess small groups, drill-downs, combined sources |
 
-## 21. Checklist triển khai pseudonymization có kiểm soát
+## 21. Controlled Pseudonymization Implementation Checklist
 
-- [ ] Đã xác định purpose và chứng minh khi nào cần liên kết cấp cá nhân, khi nào có thể aggregate.
-- [ ] Đã kiểm kê source, dataset downstream, mapping, khóa, log, cache, queue, export, backup, vendor và test.
-- [ ] Đã phân loại định danh trực tiếp/gián tiếp, quasi-identifiers và dữ liệu suy luận.
-- [ ] Có threat model nêu ai nhìn thấy dataset và người nào cần/không cần định danh thật.
-- [ ] Đã chọn scope pseudonym theo purpose, tenant, recipient và kỳ thời gian phù hợp.
-- [ ] Không dùng hash không khóa của email/phone như giải pháp ẩn danh mặc định.
-- [ ] Với token ngẫu nhiên, có cơ chế sinh khó đoán, mapping vault và kiểm soát uniqueness/scope.
-- [ ] Với cơ chế có khóa, có key management, hạn quyền, versioning và phương án rotation.
-- [ ] Mapping/khóa được tách khỏi dataset sử dụng pseudonym; không cấp quyền tra ngược cho mọi reader.
-- [ ] Quyền tạo mã, đọc dữ liệu, tra ngược, quản trị khóa và export được phân biệt.
-- [ ] Workflow re-identification kiểm tra actor, object, purpose, scope và ghi audit metadata.
-- [ ] API/event/warehouse không mang định danh gốc và trường dư ngoài purpose.
-- [ ] Đã đánh giá khả năng join, profile, suy luận từ thời gian/vị trí/thuộc tính hiếm sau khi đổi ID.
-- [ ] Gateway, SDK, log, tracing, exception, SQL, DLQ và collector không tạo bản sao raw ID trái policy.
-- [ ] Có hướng dẫn cho đối tác và scope theo bên nhận; không chia sẻ mapping/global pseudonym ngoài nhu cầu.
-- [ ] Staging và test ưu tiên dữ liệu synthetic, không truy cập vault/khóa production mặc định.
-- [ ] Có retention và deletion path riêng cho nguồn, dataset pseudonymized, mapping/khóa và bản sao.
-- [ ] Restore backup không làm sống lại quyền hoặc dữ liệu đã hết hạn/xóa hợp lệ.
-- [ ] Có quy trình ứng cứu khi vault/key/token bị lộ và đánh giá tác động của rotation/migration.
-- [ ] Đã kiểm thử scope isolation, IAM, fallback, data contract, export, log, retention và restore.
-- [ ] Có owner, policy version, review trigger, trạng thái xác minh và bằng chứng cho từng luồng.
+- [ ] Defined purposes and justified when per-person linking is needed vs. aggregation.
+- [ ] Inventoried sources, downstream datasets, mappings, keys, logs, caches, queues, exports, backups, vendors, and tests.
+- [ ] Classified direct/indirect identifiers, quasi-identifiers, and inferred data.
+- [ ] Threat-modeled who views datasets and who needs vs. does not need real identities.
+- [ ] Selected pseudonym scopes aligned with purpose, tenant, recipient, and time period.
+- [ ] Avoided unkeyed hashes of emails/phones as default anonymization solutions.
+- [ ] For random tokens, ensured unpredictable generation, mapping vault, and uniqueness/scope controls.
+- [ ] For keyed mechanisms, enforced key management, tight access, versioning, and rotation plans.
+- [ ] Separated mappings/keys from datasets using pseudonyms; denied reverse lookups to general readers.
+- [ ] Separated privileges for issuing, reading datasets, reverse lookup, key admin, and exporting.
+- [ ] Re-identification workflows check actor, object, purpose, scope, and log audit metadata.
+- [ ] APIs/events/warehouses exclude raw identifiers and excess fields outside purpose.
+- [ ] Evaluated joins, profiling, and inference from timestamps/locations/rare attributes post-swap.
+- [ ] Gateways, SDKs, logs, tracing, exceptions, SQL, DLQs, and collectors avoid policy-violating raw copies.
+- [ ] Provided partner guidance and per-recipient scoping; avoided sharing mappings/global pseudonyms unnecessarily.
+- [ ] Staging and testing prefer synthetic data and block default access to production vaults/keys.
+- [ ] Separate retention and deletion paths cover sources, pseudonymized datasets, mappings/keys, and copies.
+- [ ] Backup restores do not resurrect legitimately expired or deleted permissions or data.
+- [ ] Incident response exists for compromised vaults/keys/tokens plus rotation/migration impact plans.
+- [ ] Tested scope isolation, IAM, fallbacks, data contracts, exports, logs, retention, and restores.
+- [ ] Assigned owners, policy versions, review triggers, verification states, and evidence per flow.
 
-**Ghi nhớ:** **Pseudonymize dữ liệu là giảm quyền tiếp xúc với thông tin nhận diện, không phải tự động xóa bản chất dữ liệu cá nhân.** Thiết kế tốt phải xác định **mục đích cần liên kết, phạm vi pseudonym, nơi giữ thông tin tra ngược, quyền giải mã/tra mapping và nguy cơ suy luận từ dữ liệu còn lại**. Hiệu quả bền vững chỉ có khi kết hợp **tối thiểu hóa field, phân quyền, bảo vệ log và bản sao, giới hạn chia sẻ, retention và xóa** trên toàn bộ vòng đời.
+**Key takeaway:** **Pseudonymizing data reduces exposure to identifying information without automatically removing its nature as personal data.** Good designs establish **which purpose needs linking, pseudonym scope, where reverse-lookup info lives, decryption/mapping privileges, and inference risks from remaining attributes**. Sustainable effectiveness comes only from combining **field minimization, authorization, log and copy protection, sharing limits, retention, and deletion** across the full lifecycle.

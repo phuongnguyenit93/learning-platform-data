@@ -1,37 +1,37 @@
-# Email header injection: kiểm soát CRLF, người nhận và cấu trúc thư điện tử
+# Email header injection: controlling CRLF, recipients, and email message structure
 
-> **Chương:** Log và CSV injection  
-> **Bài học:** Email header injection  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Phạm vi liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Log and CSV injection  
+> **Lesson:** Email header injection  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — exploring injection flaws where untrusted data is interpreted as commands, queries, or executable syntax. Related scope includes SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **email header injection** xảy ra khi dữ liệu ít tin cậy được xử lý như **cú pháp header** thay vì giá trị của một trường email.
-2. Phân biệt **Internet Message Format (RFC 5322)**, **MIME**, **SMTP envelope**, message body và cách chúng được trình bày trong ứng dụng.
-3. Hiểu vai trò CR (`\r`), LF (`\n`), **CRLF**, header folding và lý do không được tự nối một "header line" từ dữ liệu request.
-4. Xác định những trường thường có nguy cơ: `Subject`, `From`, `To`, `Cc`, `Bcc`, `Reply-To`, `Content-Type`, `Content-Disposition` và custom headers.
-5. Thiết kế phòng vệ **typed mail APIs + validation theo field + kiểm soát người nhận + quyền gửi thư**, thay vì một hàm `escapeEmailHeader` dùng chung.
-6. Hiểu khi nào dùng MIME/header encodings như RFC 2047, RFC 2231 và những giới hạn liên quan SMTPUTF8/RFC 6532.
-7. Triển khai, kiểm tra và mở rộng các ví dụ bằng Python `email`, Node.js/Nodemailer và Java/Jakarta Mail.
-8. Viết unit/integration/negative tests trên **thư được tạo trong bộ nhớ hoặc SMTP giả**, không gửi thư thử nghiệm tới địa chỉ thật.
-9. Kết nối lỗi này với log injection, CSV formula injection, HTML email injection, open redirect, email spoofing và kiểm soát lạm dụng.
+1. Explain how **email header injection** occurs when low-trust data is processed as **header syntax** rather than as the value of a single email field.
+2. Distinguish **Internet Message Format (RFC 5322)**, **MIME**, **SMTP envelope**, message body, and how applications represent them.
+3. Understand the roles of CR (`\r`), LF (`\n`), **CRLF**, header folding, and why raw "header lines" must never be concatenated from request data.
+4. Identify commonly exposed fields: `Subject`, `From`, `To`, `Cc`, `Bcc`, `Reply-To`, `Content-Type`, `Content-Disposition`, and custom headers.
+5. Design defenses using **typed mail APIs + per-field validation + recipient controls + sending authorization**, instead of a generic `escapeEmailHeader` function.
+6. Understand when MIME/header encodings such as RFC 2047 and RFC 2231 apply, along with limitations around SMTPUTF8/RFC 6532.
+7. Implement, verify, and extend examples in Python `email`, Node.js/Nodemailer, and Java/Jakarta Mail.
+8. Write unit, integration, and negative tests using **in-memory messages or fake SMTP servers** without emailing real addresses.
+9. Connect this flaw with log injection, CSV formula injection, HTML email injection, open redirects, email spoofing, and abuse prevention.
 
-## 1. Email header injection là gì?
+## 1. What is email header injection?
 
-Một email có những trường metadata như người gửi, người nhận hiển thị, tiêu đề, ngày giờ và nội dung. **Email header injection** là lỗi khi ứng dụng cho một chuỗi không tin cậy tác động tới **ranh giới hoặc ngữ pháp các header fields**, làm phát sinh hoặc thay đổi trường không nằm trong ý định của người lập trình.
+An email carries metadata fields such as sender, visible recipients, subject, date, and body content. **Email header injection** is a flaw where an application lets an untrusted string influence **header field boundaries or grammar**, introducing or altering fields outside developer intent.
 
-Ví dụ trong form liên hệ:
+For example, in a contact form:
 
 ```text
-Tên người gửi: An
-Email trả lời: an@example.test
-Chủ đề: Hỏi về đơn hàng
-Nội dung: ...
+Sender name: An
+Reply email: an@example.test
+Subject: Hỏi về đơn hàng
+Message: ...
 ```
 
-Ứng dụng có thể muốn tạo:
+The application intends to produce:
 
 ```text
 From: Support <support@example.test>
@@ -40,21 +40,21 @@ Reply-To: an@example.test
 Subject: Hỏi về đơn hàng
 ```
 
-Nhưng nếu hệ thống tự tạo raw header string bằng cách ghép dữ liệu vào `Subject` hoặc `Reply-To`, một giá trị có **ký tự phân tách dòng thực** có thể bị chương trình/lớp trung gian không an toàn hiểu như phần mở đầu của trường khác.
+Yet if the system builds raw header strings by concatenating input into `Subject` or `Reply-To`, a value containing **literal line-break characters** can be treated by an unsafe program or intermediate layer as starting another field.
 
-Những hậu quả có thể có, tùy stack:
+Possible consequences, depending on the stack:
 
-- Tạo thêm `Cc`/`Bcc` hoặc các trường khác ngoài ý định.
-- Thay đổi `Reply-To` hoặc một số thông tin hiển thị của thư.
-- Làm thư bị từ chối, lỗi parsing hoặc sai ranh giới body.
-- Hỗ trợ lạm dụng chức năng gửi mail như một công cụ gửi thư không mong muốn.
-- Phát tán nội dung nhạy cảm nếu ứng dụng thực sự **thay đổi tập người nhận trong SMTP envelope** hoặc mail provider xử lý dữ liệu tương ứng.
+- Injecting extra `Cc`/`Bcc` or unintended header fields.
+- Altering `Reply-To` or displayed message metadata.
+- Causing rejections, parse errors, or broken body boundaries.
+- Facilitating abuse of mail-sending functionality as an unwanted mailer.
+- Disclosing sensitive content if the app actually **modifies SMTP envelope recipients** or the mail provider acts on injected headers.
 
-**Điều quan trọng:** việc xuất hiện một dòng `Bcc:` trong chuỗi text **chưa chứng minh thư đã được gửi tới người nhận đó**. Phải kiểm tra cả cấu trúc message đã parse và tập người nhận mà transport/SMTP envelope thực sự nhận.
+**Crucial distinction:** seeing a `Bcc:` line inside raw text **does not prove mail was sent to that recipient**. Verify both the parsed message structure and the actual recipient list handed to transport / the SMTP envelope.
 
-## 2. Cấu trúc email: headers, dòng trống và body
+## 2. Email structure: headers, blank line, and body
 
-Ở dạng Internet Message Format điển hình, một email được biểu diễn:
+In typical Internet Message Format, an email is structured as:
 
 ```text
 From: Support <support@example.test>\r\n
@@ -68,79 +68,79 @@ Xin chào,\r\n
 Đây là nội dung thư.\r\n
 ```
 
-Trong sơ đồ, ký hiệu `\r\n` mô tả **hai ký tự điều khiển CR và LF** tạo kết thúc dòng theo giao thức; nó không có nghĩa ký tự backslash và chữ `r` xuất hiện thật trên wire.
+In this diagram, `\r\n` represents the **two control characters CR and LF** forming protocol line endings; it does not mean literal backslashes and `r` appear on the wire.
 
-Ranh giới:
+Boundaries:
 
-1. **Header section:** các trường metadata trên đầu message.
-2. **Empty line:** dấu phân tách header section khỏi body.
-3. **Body:** nội dung văn bản hoặc các MIME parts, có thể chứa ký tự xuống dòng hợp lệ.
-4. **MIME structure:** body có thể gồm phần plain text, HTML, attachments và boundaries.
+1. **Header section:** metadata fields at the top of the message.
+2. **Empty line:** separator between the header section and the body.
+3. **Body:** text content or MIME parts, which may legitimately contain newlines.
+4. **MIME structure:** body may hold plain text, HTML, attachments, and boundaries.
 
-Nếu một chương trình tự tạo:
+If a program manually constructs:
 
 ```python
 raw_message = "Subject: " + subject + "\r\n" + ...
 ```
 
-mà không kiểm tra `subject`, nó đang trao cho dữ liệu quyền ảnh hưởng **cú pháp message**. Với message builder chuyên dụng, ứng dụng nên cung cấp **giá trị field**, để thư viện đảm nhận parsing, folding, encoding và serialization.
+without validating `subject`, it hands data control over **message syntax**. With a dedicated message builder, the application supplies **field values**, leaving parsing, folding, encoding, and serialization to the library.
 
-**Không cấm mọi newline trong email body.** Body là nơi người dùng có thể viết nhiều dòng; vấn đề là để **newlines trong input** trở thành **ràng buộc cấu trúc ngoài ý định tại header sink**.
+**Do not ban all newlines in email bodies.** The body is where users legitimately write multiple lines; the flaw is allowing **newlines in input** to become **unintended structural boundaries at a header sink**.
 
-## 3. CRLF: khi dữ liệu có thể trở thành cú pháp
+## 3. CRLF: when data becomes syntax
 
-Hai ký tự điều khiển quan trọng:
+Two critical control characters:
 
-| Ký tự | Mã | Vai trò cơ bản |
+| Character | Code | Basic role |
 |---|---|---|
-| CR | `\r`, U+000D, byte 0x0D trong ASCII | Một phần của CRLF |
-| LF | `\n`, U+000A, byte 0x0A trong ASCII | Một phần của CRLF |
-| CRLF | `\r\n` | Kết thúc dòng theo Internet Message Format truyền thống |
-| Space/TAB | ` ` / `\t` | Có thể tham gia folding whitespace trong header grammar |
+| CR | `\r`, U+000D, ASCII byte 0x0D | Part of CRLF |
+| LF | `\n`, U+000A, ASCII byte 0x0A | Part of CRLF |
+| CRLF | `\r\n` | Traditional line terminator in Internet Message Format |
+| Space/TAB | ` ` / `\t` | Can participate in folding whitespace in header grammar |
 
-Ví dụ minh họa **dữ liệu cần bị từ chối khi dùng làm subject**:
+Illustrative **data that must be rejected as a subject**:
 
 ```text
 Tình trạng đơn hàng\r\n
 X-Test-Marker: unexpected\r\n
 ```
 
-Trong một bộ tạo raw message không an toàn, những ký tự phân tách có thể tạo hình dạng giống một header khác. `X-Test-Marker` là marker vô hại cho test, **không phải yêu cầu gửi email, thêm Bcc hay thay credential**.
+In an unsafe raw message builder, those separators can produce the shape of an extra header. `X-Test-Marker` is a benign test marker, **not a request to send mail, add Bcc, or alter credentials**.
 
-Một số thư viện email hiện đại **chặn header values chứa CR/LF** hoặc tự serialize các fields đúng cách. Tuy nhiên:
+Some modern email libraries **reject CR/LF in header values** or serialize fields properly. Still:
 
-- Không được suy rằng mọi phiên bản/provider đều chặn giống nhau.
-- Một số SDK cho phép đưa **raw MIME message bytes** hoặc custom headers, cần chính sách ứng dụng.
-- Có thể có lỗi **semantic injection** khi dữ liệu hợp lệ về CRLF nhưng sai grammar trường địa chỉ.
-- **Envelope recipients** có thể bị kiểm soát bởi một argument hoàn toàn khác, ngay cả khi message header an toàn.
+- Never assume all library versions or providers reject identically.
+- Some SDKs accept **raw MIME message bytes** or custom headers requiring app-level policy.
+- **Semantic injection** can occur even without CRLF when input violates address-field grammar.
+- **Envelope recipients** may be controlled by an entirely separate argument even when message headers are safe.
 
-Do đó chỉ thử `"\r\n"` rồi thấy exception không đủ để kết luận toàn bộ hệ thống email an toàn.
+Testing `"\r\n"` and observing an exception is therefore not enough to declare the entire mail system safe.
 
-## 4. Header folding không phải lỗ hổng mặc định
+## 4. Header folding is not inherently a vulnerability
 
-Email headers có thể dài và theo format truyền thống, một header được **fold** qua nhiều dòng vật lý. Dòng tiếp theo bắt đầu bằng **WSP** (space hoặc horizontal tab), nên vẫn được hiểu là phần tiếp diễn của header trước, theo các quy tắc tương ứng.
+Email headers can be long, and in standard format a header is **folded** across multiple physical lines. Continuation lines begin with **WSP** (space or horizontal tab), so they remain part of the preceding header per specification rules.
 
-Ví dụ biểu diễn dễ đọc:
+Readable example:
 
 ```text
 Subject: Một tiêu đề dài được trình bày
  trên dòng tiếp theo
 ```
 
-**Header folding do thư viện đáng tin tạo ra là hợp lệ trong những ngữ cảnh được hỗ trợ.** Không nên viết test yêu cầu toàn bộ raw MIME message phải **không có CRLF**, vì bản thân email hợp lệ cần CRLF để phân tách các trường và phần body.
+**Header folding generated by a trusted library is valid in supported contexts.** Do not write tests demanding an entire raw MIME message contain **zero CRLF**, because valid emails require CRLF to separate headers and the body.
 
-Phân biệt:
+Distinguish:
 
-- **Input không tin cậy:** không được tự cung cấp CR/LF để định nghĩa field boundaries.
-- **Serializer của thư viện:** có thể chủ động thêm CRLF + WSP vào header đã được mã hóa và kiểm soát.
-- **Parser nhận mail:** phải hiểu unfolding theo chuẩn và policy tương ứng.
+- **Untrusted input:** must never supply CR/LF to define field boundaries.
+- **Library serializer:** may intentionally emit CRLF + WSP inside properly encoded, controlled headers.
+- **Receiving parser:** must unfold per standards and policy.
 
-**Một input chứa `"\n X"` vẫn không nên được chấp nhận làm subject người dùng** chỉ vì nó giống folded continuation. Việc fold là trách nhiệm của thư viện, không phải của caller.
+**An input containing `"\n X"` must still be rejected as a user subject** even though it resembles folded continuation. Folding is the library's responsibility, never the caller's.
 
-## 5. Mô hình source → mail header sink → transport
+## 5. Source → mail header sink → transport model
 
 ```text
-Nguồn không tin cậy
+Untrusted source
 HTTP form / JSON / webhook / database
        |
        v
@@ -173,24 +173,24 @@ setSubject / EmailMessage    recipient permission
              Mail client / inbox
 ```
 
-Có **hai ranh giới riêng**:
+There are **two distinct boundaries**:
 
-1. **Message construction:** dữ liệu có bị hiểu thành field syntax hoặc MIME structure không?
-2. **Delivery authorization:** hệ thống thực sự gửi tới ai, bằng danh tính nào, qua sender/provider nào và được phép gửi nội dung gì?
+1. **Message construction:** can data be interpreted as field syntax or MIME structure?
+2. **Delivery authorization:** who does the system actually send to, under what identity, via which sender/provider, and with what permitted content?
 
-Một cấu hình đúng có thể là:
+A sound configuration might be:
 
-- `From`: hộp thư dịch vụ cố định, đã được xác minh quyền sử dụng.
-- `To`: địa chỉ helpdesk trong cấu hình trusted.
-- `Reply-To`: email người gửi form, đã được validate như **một mailbox duy nhất**.
-- `Subject`: text một dòng đã giới hạn.
-- `Body`: nội dung form, đưa vào MIME text part.
+- `From`: fixed service mailbox with verified sending permission.
+- `To`: helpdesk address from trusted configuration.
+- `Reply-To`: form submitter's email, validated as **a single mailbox**.
+- `Subject`: bounded single-line text.
+- `Body`: form content placed inside a MIME text part.
 
-Không nên chuyển `fromEmail` của người dùng thành `From` đại diện cho domain của người đó trong khi service không được ủy quyền gửi thay họ.
+Never turn a user's `fromEmail` into `From` representing their domain when the service lacks authorization to send on their behalf.
 
-## 6. Ví dụ anti-pattern: tự ghép raw RFC 5322 message
+## 6. Anti-pattern example: hand-assembling raw RFC 5322 messages
 
-Đây là ví dụ **không an toàn để nhận diện lỗi**:
+**Unsafe example solely for identifying the flaw**:
 
 ```python
 def build_raw_mail_unsafe(subject, reply_to, body):
@@ -204,129 +204,129 @@ def build_raw_mail_unsafe(subject, reply_to, body):
     )
 ```
 
-Vấn đề:
+Problems:
 
-1. `subject` và `reply_to` có thể mang syntax của header fields.
-2. Không có **address parser/validator** xác minh `Reply-To` là một mailbox.
-3. Không có MIME encoding cho Unicode/hình thức hiển thị.
-4. Không có giới hạn kích thước/kiểu dữ liệu.
-5. Không tách **message serialization** khỏi **SMTP envelope**.
-6. Không phân quyền ai được tạo mail và gửi tới người nhận nào.
+1. `subject` and `reply_to` can carry header field syntax.
+2. No **address parser/validator** confirms `Reply-To` is a single mailbox.
+3. No MIME encoding for Unicode or display formatting.
+4. No size or data-type bounds.
+5. Fails to separate **message serialization** from the **SMTP envelope**.
+6. No authorization over who can create mail or send to which recipients.
 
-**Không chạy ví dụ này với mail transport thật.** Nó chỉ để giải thích vì sao raw string concatenation không phải thiết kế gửi thư.
+**Never run this example against real mail transports.** It exists purely to show why raw string concatenation is not valid mail construction.
 
-Hướng đúng là dùng **message object** và **recipient list** có cấu trúc, với validations trước khi giao cho transport.
+The right approach uses structured **message objects** and **recipient lists**, validated before handoff to transport.
 
-## 7. Email header injection khác HTTP header injection thế nào?
+## 7. How does email header injection differ from HTTP header injection?
 
-Điểm giống: dữ liệu không tin cậy có thể đi vào vùng field metadata có **grammar và line boundaries**.
+Similarity: untrusted data enters a region of field metadata governed by **grammar and line boundaries**.
 
-Khác biệt:
+Differences:
 
-| Thuộc tính | Email message headers | HTTP headers |
+| Property | Email message headers | HTTP headers |
 |---|---|---|
-| Chuẩn định dạng tiêu biểu | RFC 5322 + MIME và mở rộng liên quan | HTTP semantics + message framing theo version |
-| Ví dụ field | `Subject`, `To`, `Reply-To`, `Content-Type` | `Location`, `Set-Cookie`, `Cache-Control` |
-| Folding/mã hóa text | Email-specific folding, encoded-words, UTF-8 theo chuẩn phù hợp | HTTP field rules và field-specific parameters |
-| Envelope | SMTP `MAIL FROM` / `RCPT TO` tách với message headers | HTTP request/response routing khác mô hình SMTP |
-| Hậu quả thường gặp | Người nhận/metadata bị thay, lạm dụng gửi thư | Response splitting, cache/redirect/cookie semantics |
-| Cách phòng vệ | Mail APIs + address objects + authorization | HTTP header APIs + field-specific construction |
+| Typical standard | RFC 5322 + MIME and related extensions | HTTP semantics + version-specific message framing |
+| Example fields | `Subject`, `To`, `Reply-To`, `Content-Type` | `Location`, `Set-Cookie`, `Cache-Control` |
+| Folding/text encoding | Email-specific folding, encoded-words, UTF-8 per relevant specs | HTTP field rules and field-specific parameters |
+| Envelope | SMTP `MAIL FROM` / `RCPT TO` separate from message headers | HTTP request/response routing differs from SMTP model |
+| Common impact | Altered recipients/metadata, mail relay abuse | Response splitting, cache/redirect/cookie semantics |
+| Defenses | Mail APIs + address objects + authorization | HTTP header APIs + field-specific construction |
 
-Không lấy một hàm `escapeHttpHeader` hoặc HTML escape rồi áp vào tiêu đề email. MIME encoded-word cũng **không phải** công cụ encoding mọi HTTP header.
+Never take `escapeHttpHeader` or HTML escaping and apply it to email subjects. Likewise, MIME encoded-word is **not** an encoder for HTTP headers.
 
-Đối với cả hai, **không tự tạo raw field lines bằng nối string** là nguyên tắc tốt, nhưng thư viện chuyên biệt vẫn phải được dùng đúng input contract.
+In both domains, **never building raw field lines via string concatenation** is a solid principle, yet specialized libraries still require valid input contracts.
 
-## 8. Các nguồn đầu vào dễ bị bỏ sót
+## 8. Commonly overlooked input sources
 
-Những trường đi vào email có thể đến từ:
+Fields entering emails can arrive from:
 
-- Form `contact us`, support ticket, yêu cầu báo giá.
-- Account display name, organization name, email subject và profile metadata.
-- Tên sản phẩm, đơn hàng, file hoặc workspace.
-- Webhook payload, partner metadata, CRM đồng bộ.
-- CSV import dùng để gửi mail theo lô.
-- Nội dung đã lưu trong database, cache hoặc queue.
-- System log/error text được chuyển vào email cảnh báo.
-- Tool output hoặc nội dung do AI sinh ra.
-- Các template/email preview mà người ít quyền có thể chỉnh sửa.
+- `Contact us` forms, support tickets, quote requests.
+- Account display names, organization names, email subjects, and profile metadata.
+- Product names, order names, filenames, or workspace names.
+- Webhook payloads, partner metadata, CRM syncs.
+- CSV imports used to send batch emails.
+- Content stored earlier in databases, caches, or queues.
+- System log/error text forwarded into alert emails.
+- Tool outputs or AI-generated text.
+- Email templates/previews editable by low-privilege users.
 
-Một chuỗi đã nằm trong database **không tự trở thành trusted header value**. Ví dụ đội hỗ trợ lưu tên doanh nghiệp chứa newline, rồi job gửi email sử dụng tên đó làm `Subject` nhiều ngày sau; đây là **second-order header injection** nếu job dùng raw concatenation.
+A string sitting in the database **does not automatically become a trusted header value**. If support stores a company name containing a newline and a mail job uses it in `Subject` days later, that is **second-order header injection** if the job uses raw concatenation.
 
-Hãy theo dõi **provenance + transformations + sink**, không chỉ các request parameters có tên `subject`.
+Track **provenance + transformations + sink**, not merely request parameters named `subject`.
 
-## 9. Subject: trường văn bản một dòng nhưng phải serialize đúng
+## 9. `Subject`: a single-line text field that must be serialized properly
 
-Một `Subject` hợp lệ có thể chứa khoảng trắng, dấu câu và Unicode, nhưng nguồn text do người dùng cung cấp phải tuân **chính sách ứng dụng**.
+A valid `Subject` may contain spaces, punctuation, and Unicode, yet user-supplied text must obey **application policy**.
 
-Một hợp đồng hợp lý:
+A reasonable contract:
 
-- Đúng kiểu string.
-- Không rỗng hoặc có default do server quyết định.
-- Giới hạn độ dài theo **code points** hoặc giới hạn byte output đã serialize.
-- Từ chối `\r`, `\n`, NUL và những control chars không cần thiết.
-- Unicode normalization nếu có quy định; không sửa nội dung mù quáng.
-- Không chấp nhận raw RFC 5322 syntax để caller tự tạo fields.
-- Cho thư viện tạo header encoding/folding khi cần.
+- Must be a string.
+- Non-empty, or falls back to a server-decided default.
+- Bounded in **code points** or serialized output byte length.
+- Rejects `\r`, `\n`, NUL, and unnecessary control characters.
+- Applies Unicode normalization if specified; never mutates content blindly.
+- Disallows raw RFC 5322 syntax so callers cannot inject fields.
+- Leaves header encoding and folding to the mail library when needed.
 
-Ví dụ:
+Examples:
 
 ```text
-"Báo giá tháng 11"          -> text hợp lệ
-"Thông báo & xác nhận"      -> text hợp lệ
-"Dòng một\nDòng hai"        -> reject theo contract một dòng
+"Báo giá tháng 11"          -> valid text
+"Thông báo & xác nhận"      -> valid text
+"Dòng một\nDòng hai"        -> reject under single-line contract
 "Kiểm tra\r\nX-Marker: x"   -> reject
 ```
 
-Không cần cấm mọi dấu hai chấm `:` hoặc ký tự `@` trong subject; chúng có thể là văn bản bình thường. Nguy cơ là **dấu phân tách được diễn giải ở cấp field syntax**, không phải mọi dấu câu.
+There is no need to ban colons `:` or `@` in subjects; those are normal prose characters. The risk lies in **delimiters interpreted at the field-syntax level**, not punctuation in general.
 
-## 10. Địa chỉ email: đừng coi một string tùy ý là một mailbox
+## 10. Email addresses: do not treat an arbitrary string as one mailbox
 
-Một trường `To` hoặc `Reply-To` có thể chứa syntax mailbox, display name và trong một số ngữ cảnh là **danh sách addresses**.
+A `To` or `Reply-To` field can carry mailbox syntax, display names, and in some contexts **address lists**.
 
-Nếu form chỉ yêu cầu **một email trả lời**, hợp đồng nên là **một mailbox**, không phải raw `Reply-To` header value do user tự xây.
+When a form asks only for **one reply email**, the contract should enforce **a single mailbox**, never a raw `Reply-To` header value assembled by the user.
 
-Cần phân biệt:
+Distinguish:
 
-- `address`: định danh mailbox, ví dụ `person@example.test`.
-- `display name`: tên hiển thị, ví dụ `Nguyễn An`.
-- `mailbox`: có thể bao gồm display name + address khi serialize.
-- `address list`: nhiều mailboxes theo grammar.
-- `SMTP envelope recipient`: địa chỉ dùng cho giao thư, có thể khác hiển thị trong header.
+- `address`: mailbox identifier, e.g., `person@example.test`.
+- `display name`: visible name, e.g., `Nguyễn An`.
+- `mailbox`: may combine display name + address on serialization.
+- `address list`: multiple mailboxes per grammar.
+- `SMTP envelope recipient`: address used for delivery, which may differ from header display.
 
-**Không xác thực một mailbox bằng cách chỉ kiểm tra có ký tự `@`**. Một regex đơn giản có thể phù hợp với tập con email addresses mà sản phẩm hỗ trợ, nhưng không đại diện toàn bộ cú pháp quốc tế hóa và phải khai báo giới hạn rõ.
+**Never validate a mailbox solely by checking for `@`.** A simple regex may fit the subset of email addresses a product supports, yet cannot represent the full internationalized syntax and must state its limits explicitly.
 
-Ưu tiên thư viện validate địa chỉ có uy tín, với policy cho **đúng một mailbox**, kết hợp quyền gửi email do server kiểm soát.
+Prefer a reputable address-validation library configured for **one mailbox**, combined with server-enforced sending authorization.
 
-## 11. To, Cc, Bcc: ba trường hiển thị nhưng không phải toàn bộ cơ chế phân phối
+## 11. `To`, `Cc`, `Bcc`: three display fields, not the whole delivery mechanism
 
-Ý nghĩa thường gặp:
+Common meanings:
 
-- `To`: người nhận chính hiển thị.
-- `Cc`: người nhận bản sao hiển thị.
-- `Bcc`: người nhận bản sao ẩn trong UI hoặc cấu hình gửi; thông tin Bcc **không được phát tán** tới các người nhận không có quyền.
-- **SMTP RCPT TO / provider recipients:** danh sách đích mà transport thực sự phân phối.
+- `To`: visible primary recipients.
+- `Cc`: visible carbon-copy recipients.
+- `Bcc`: blind-copy recipients in UI or send config; Bcc details **must not leak** to unauthorized recipients.
+- **SMTP `RCPT TO` / provider recipients:** the destination list the transport actually delivers to.
 
-Điểm rủi ro:
+Risk points:
 
-1. Một raw text chứa `Bcc:` không đủ chứng minh người đó được thêm vào envelope.
-2. Nếu mailer xây recipients từ parsed headers hoặc ghép raw values, header injection **có thể** ảnh hưởng phân phối tùy library.
-3. Nếu ứng dụng cho user tùy ý thêm `Cc`/`Bcc` qua API mà không giới hạn quyền, đó có thể là **abuse/authorization bug**, ngay cả khi không có CRLF.
-4. Một provider SDK có thể tách `to`, `cc`, `bcc` thành properties; đưa cả object do client gửi trực tiếp vào `sendMail` vẫn có thể cho caller kiểm soát quá nhiều thuộc tính.
-5. Không log hoặc hiển thị danh sách Bcc cho người không được phép.
+1. Raw text containing `Bcc:` is not proof that recipient was added to the envelope.
+2. If a mailer derives recipients from parsed headers or concatenates raw values, header injection **may** affect delivery depending on the library.
+3. If an API lets users freely supply `Cc`/`Bcc` without authorization limits, that can be an **abuse/authorization bug** even with zero CRLF.
+4. Provider SDKs often expose `to`, `cc`, `bcc` properties; spreading a client-supplied object into `sendMail` can grant callers excessive control.
+5. Never log or display Bcc lists to unauthorized users.
 
-**Sử dụng recipient list mà server xây dựng rõ**, và kiểm tra danh sách thực sự được truyền tới transport.
+**Use server-constructed recipient lists explicitly**, and inspect the actual list handed to transport.
 
-## 12. SMTP envelope khác message headers
+## 12. SMTP envelope differs from message headers
 
-SMTP giao thư theo một tập lệnh/protocol state, trong đó:
+SMTP delivers mail via a stateful command protocol where:
 
-- `MAIL FROM` xác định envelope sender/bounce address.
-- `RCPT TO` xác định envelope recipients.
-- `DATA` truyền message content (bao gồm headers + body) khi phiên SMTP đã vào trạng thái tương ứng.
+- `MAIL FROM` specifies the envelope sender / bounce address.
+- `RCPT TO` specifies envelope recipients.
+- `DATA` transmits message content (headers + body) once the SMTP session reaches that state.
 
-Message headers như `From`/`To` là **nội dung bên trong DATA**, không đơn giản là thay thế cho SMTP commands. Mail library/provider thường có thể tự suy envelope từ message fields, hoặc cho cấu hình envelope rõ.
+Message headers like `From`/`To` sit **inside DATA**, rather than serving as direct substitutes for SMTP commands. Mail libraries/providers may infer the envelope from message fields or accept explicit envelope configuration.
 
-Ví dụ mô hình:
+Conceptual model:
 
 ```text
 Message headers:
@@ -339,15 +339,15 @@ SMTP envelope:
   RCPT TO: helpdesk@example.test
 ```
 
-Nếu một test chỉ assert nội dung raw `To: helpdesk`, nó **chưa chứng minh** transport không còn recipients khác. Với các API hỗ trợ, hãy kiểm tra **envelope recipients** hoặc danh sách recipients trong fake transport/provider request.
+If a test checks only raw `To: helpdesk`, it **has not proved** the transport lacks additional recipients. Where APIs support it, inspect **envelope recipients** or the recipient list captured in a fake transport / provider request.
 
-**Đừng tự xây SMTP command strings từ input người dùng.** Cần dùng mail transport API chuyên dụng, giống cách code nên dùng SQL parameter binding thay vì ghép query.
+**Never build SMTP command strings from user input.** Use a dedicated mail transport API, just as code uses SQL parameter binding instead of concatenating queries.
 
-## 13. From và Reply-To: quyền gửi không đến từ input
+## 13. `From` and `Reply-To`: sending authority never comes from input
 
-Một form liên hệ thường có nhu cầu: khi nhân viên nhấn Reply, thư đi tới email khách hàng.
+Contact forms commonly want staff clicking Reply to reach the customer's email.
 
-Thiết kế hợp lý:
+Reasonable design:
 
 ```text
 From: "Helpdesk" <support@example.test>
@@ -355,28 +355,28 @@ To: helpdesk@example.test
 Reply-To: validated-visitor@example.test
 ```
 
-Không nên:
+Avoid:
 
 ```text
 From: <raw address typed by visitor>
 To: helpdesk@example.test
 ```
 
-nếu hệ thống gửi mail qua domain của tổ chức và chưa được ủy quyền gửi thay `raw address`. Điều này có thể gây lỗi deliverability, thất bại các chính sách xác thực email hoặc hỗ trợ giả mạo danh tính.
+when sending through your organization's domain without authorization to send on behalf of `raw address`. Doing so hurts deliverability, breaks email authentication policies, and aids identity spoofing.
 
-Kiểm soát:
+Controls:
 
-1. `From` và SMTP sender thuộc danh sách domain/identity đã được **server/provider xác minh**.
-2. `Reply-To` là một địa chỉ được validate theo nghiệp vụ; không phải raw header line.
-3. `displayName` cần được encode bằng mail library, không tự thêm quote hoặc angle brackets.
-4. Người gửi form không tự được quyết định recipients/copies.
-5. Không coi sự tồn tại của SPF/DKIM/DMARC là bằng chứng input không thể injection.
+1. `From` and SMTP sender belong to domains/identities **verified by the server/provider**.
+2. `Reply-To` is a business-validated address, never a raw header line.
+3. `displayName` is encoded by the mail library without manual quotes or angle brackets.
+4. Form submitters never choose recipients or copies.
+5. Never treat SPF/DKIM/DMARC as proof that input cannot cause injection.
 
-**SPF/DKIM/DMARC** hỗ trợ xác thực nguồn và chính sách domain email; chúng không thay validation hoặc mail header construction ở ứng dụng.
+**SPF/DKIM/DMARC** support sender authentication and domain policy; they do not replace application validation or safe mail header construction.
 
-## 14. MIME: body nhiều phần và headers của từng part
+## 14. MIME: multipart bodies and per-part headers
 
-Một email có thể dùng MIME multipart:
+An email can use MIME multipart structure:
 
 ```text
 MIME-Version: 1.0
@@ -394,39 +394,39 @@ Content-Type: text/html; charset=utf-8
 --...--
 ```
 
-Ở đây còn có **MIME part headers** như `Content-Type` và `Content-Disposition`. Nếu ứng dụng tự ghép filename/content type vào các headers đó, vẫn có bề mặt injection/serialization bug.
+Notice there are also **MIME part headers** such as `Content-Type` and `Content-Disposition`. If an application concatenates filenames or content types into those headers, injection and serialization bugs still arise.
 
-Không chỉ xem phần header cấp message. Cần review:
+Do not inspect only top-level message headers. Review:
 
 - Multipart boundary generation.
 - Attachment filename serialization.
-- MIME type được server quyết định/kiểm tra.
-- Content-Transfer-Encoding theo thư viện.
+- Server-determined/verified MIME types.
+- Library-managed `Content-Transfer-Encoding`.
 - Inline attachments/content IDs.
-- Raw MIME APIs của provider.
-- Cách mail client hiển thị HTML và resources bên ngoài.
+- Provider raw MIME APIs.
+- How mail clients render HTML and external resources.
 
-**Không dùng raw string concatenation để tạo MIME parts** nếu có API `add_attachment`/`setContent`/`addPart` được thư viện hỗ trợ.
+**Never use raw string concatenation to construct MIME parts** when library APIs like `add_attachment`/`setContent`/`addPart` are available.
 
-## 15. RFC 2047, RFC 2231 và UTF-8 trong email headers
+## 15. RFC 2047, RFC 2231, and UTF-8 in email headers
 
-Email có lịch sử hỗ trợ ASCII; tên người và tiêu đề Unicode cần encoding đúng chuẩn tùy loại field và môi trường.
+Email has a long ASCII history; Unicode personal names and subjects require standards-compliant encoding depending on field type and environment.
 
-Ba nhóm khái niệm:
+Three concept groups:
 
-- **RFC 2047 encoded-word:** dùng cho một số vùng text của header hỗ trợ cú pháp encoded-word, thường hiển thị dưới dạng `=?UTF-8?...?=` trong raw message.
-- **RFC 2231 MIME parameter encoding:** các extended parameters như tên file dài/Unicode trong một số MIME headers.
-- **RFC 6532 và SMTPUTF8 (RFC 6531):** email quốc tế hóa cho phép biểu diễn UTF-8 trong message headers ở môi trường được hỗ trợ; nếu địa chỉ hoặc dữ liệu gửi yêu cầu SMTPUTF8, mail transport phải hỗ trợ và thương lượng extension tương ứng theo protocol.
+- **RFC 2047 encoded-word:** used for specific header text regions supporting encoded-word syntax, often appearing as `=?UTF-8?...?=` in raw messages.
+- **RFC 2231 MIME parameter encoding:** extended parameters such as long/Unicode filenames in certain MIME headers.
+- **RFC 6532 and SMTPUTF8 (RFC 6531):** internationalized email allowing UTF-8 in message headers where supported; if addresses or payloads require SMTPUTF8, the mail transport must support and negotiate the extension per protocol.
 
-Không phải mọi field đều có thể dùng cùng cơ chế. Một email address có non-ASCII local part, một `Subject` tiếng Việt và một attachment filename Unicode là ba tình huống khác nhau.
+Not every field uses the same mechanism. An email address with a non-ASCII local part, a Vietnamese `Subject`, and a Unicode attachment filename are three distinct cases.
 
-**Đừng tự chèn chuỗi RFC 2047 encoded-word vào mọi field.** Hãy truyền text Unicode và các đối tượng address/attachment cho mail library tương thích để nó chọn serialization đúng với policy và transport.
+**Never manually insert RFC 2047 encoded-word strings into arbitrary fields.** Pass Unicode text and address/attachment objects to a compatible mail library so it selects the serialization matching policy and transport.
 
-RFC 2231 của MIME cũng **không đồng nhất** với cú pháp `filename*` trong HTTP `Content-Disposition` (RFC 8187). Cùng có extended parameters nhưng ngữ cảnh, tiêu chuẩn và interoperability không nên bị đánh đồng.
+MIME's RFC 2231 is also **not identical** to `filename*` syntax in HTTP `Content-Disposition` (RFC 8187). Both carry extended parameters, yet contexts, specs, and interoperability must not be conflated.
 
-## 16. Header encoding khác email body encoding
+## 16. Header encoding differs from email body encoding
 
-Ví dụ:
+Example:
 
 ```text
 Subject: Báo cáo tháng 11
@@ -435,59 +435,59 @@ Xin chào,
 Tôi muốn thêm một dòng nữa.
 ```
 
-User có thể đưa nhiều dòng hợp lệ vào **body**:
+Users may legitimately put multiple lines into the **body**:
 
 ```python
 body = "Dòng 1\nDòng 2\nDòng 3"
 message.set_content(body)
 ```
 
-Mail library sẽ xử lý MIME text content và line endings cần thiết theo policy. Không cần và không nên reject newline của body nếu đó là tính năng.
+The mail library handles MIME text content and required line endings per policy. You should not reject body newlines when multiline text is an intended feature.
 
-Nhưng nếu đem nguyên `body` đi vào `message["Subject"]` hoặc dùng nó để xây raw `Content-Type`, thì cùng dữ liệu ấy đang ở **header sink**, nơi grammar và quyền khác.
+However, passing that same `body` into `message["Subject"]` or building a raw `Content-Type` moves the data into a **header sink**, where grammar and permissions differ.
 
-**Source không quyết định dữ liệu có an toàn; sink mới là yếu tố quyết định cách dữ liệu được diễn giải.**
+**The source does not make data safe; the sink determines how data is interpreted.**
 
-## 17. Input validation: kiểm tra theo field và theo quyền
+## 17. Input validation: check by field and by authorization
 
-Một ma trận hợp đồng thực dụng:
+A practical contract matrix:
 
-| Field dữ liệu | Ai quyết định? | Validation/serialization |
+| Data field | Who decides? | Validation/serialization |
 |---|---|---|
-| `From` | Server/provider trusted | Verified identity, address object |
-| `To` | Server cho form liên hệ; service policy cho workflow khác | Allowlist/ownership, mailbox objects |
-| `Cc`/`Bcc` | Chức năng được phân quyền | Recipient list với chính sách chống abuse |
-| `Reply-To` | Visitor có thể đề xuất 1 mailbox | Kiểm tra một address, không CRLF, address object |
-| `Subject` | Text visitor/ứng dụng | Single-line, length/control chars, header API |
-| `Body` | Visitor/content system | Text/MIME API; có thể nhiều dòng |
-| `Attachment filename` | Server + metadata hợp lệ | Filename policy, MIME parameter serializer |
+| `From` | Trusted server/provider | Verified identity, address object |
+| `To` | Server for contact forms; service policy for other workflows | Allowlist/ownership, mailbox objects |
+| `Cc`/`Bcc` | Authorized feature | Recipient list with anti-abuse policy |
+| `Reply-To` | Visitor may propose 1 mailbox | Validate single address, no CRLF, address object |
+| `Subject` | Visitor/app text | Single-line, length/control chars, header API |
+| `Body` | Visitor/content system | Text/MIME API; multiline permitted |
+| `Attachment filename` | Server + valid metadata | Filename policy, MIME parameter serializer |
 | `Content-Type` | Server | Approved MIME type, library API |
 | Custom header | Server | Constant header name, typed/ASCII value |
-| SMTP envelope | Mail service | Explicit sender/recipient policy, không từ raw input |
+| SMTP envelope | Mail service | Explicit sender/recipient policy; never raw input |
 
-**Không tạo một hàm `sanitizeEmail()` chung** rồi áp cho mọi field. Email addresses, display names, filenames và body có grammar khác nhau.
+**Never write one generic `sanitizeEmail()` function** and apply it to every field. Email addresses, display names, filenames, and bodies obey different grammars.
 
-Validation phải xảy ra trên **giá trị thực trước khi dùng ở sink**, sau các bước parse/Unicode normalization đã được định nghĩa; không chỉ nhìn raw HTTP query bytes.
+Validation must inspect the **actual value right before the sink**, after defined parsing/Unicode normalization steps—not solely raw HTTP query bytes.
 
-## 18. Control characters: không chỉ CRLF
+## 18. Control characters: beyond CRLF
 
-Với **header text do người dùng cung cấp**, hợp đồng một dòng thường nên từ chối:
+For **user-supplied header text**, a single-line contract should generally reject:
 
-- CR `\r` và LF `\n`, kể cả đơn lẻ.
+- CR `\r` and LF `\n`, including standalone occurrences.
 - NUL `\0`.
-- Các C0 control ngoài nội dung text được phép.
+- C0 controls outside permitted text.
 - DEL `U+007F`.
-- Có thể cả C1 controls nếu policy sản phẩm không cần.
-- Dữ liệu quá dài hoặc sai kiểu.
-- Ký tự Unicode có thể làm rối hiển thị hoặc spoofing theo threat model; không coi chúng tự động là CRLF bytes.
+- Possibly C1 controls if unneeded by product policy.
+- Oversized or wrong-type data.
+- Unicode characters capable of display confusion or spoofing per threat model; do not equate them automatically with CRLF bytes.
 
-**Không tự "sửa" newline bằng cách remove rồi dùng chuỗi mới** nếu người dùng cần được báo lỗi chính xác; thao tác replace có thể khiến giá trị khác ý định, đặc biệt khi nhập address.
+**Never "fix" newlines by stripping them and continuing silently** when users deserve an explicit validation error; stripping alters intent, especially in addresses.
 
-Một policy có thể cho phép tab trong text thông thường, nhưng không nên cho tab từ user điều khiển **header folding**. Đối với subject từ form đơn giản, từ chối cả tab là lựa chọn dễ giải thích.
+A policy might permit tabs in ordinary prose, yet should never let user-supplied tabs drive **header folding**. For simple contact-form subjects, rejecting tabs too is easy to justify.
 
-## 19. JavaScript: validator cho subject một dòng
+## 19. JavaScript: single-line subject validator
 
-Đây là một **pure function**, không gửi email:
+This is a **pure function**; it does not send mail:
 
 ```javascript
 function validateSubject(raw) {
@@ -502,8 +502,8 @@ function validateSubject(raw) {
     throw new Error("Invalid subject length");
   }
 
-  // Dùng negative character class, không dựa vào $ anchor
-  // có thể khớp trước newline ở cuối input.
+  // Use a negative character class rather than relying on $
+  // which can match before a trailing newline in some contexts.
   if (/[\u0000-\u001F\u007F-\u009F]/u.test(value)) {
     throw new Error("Control character in subject");
   }
@@ -512,19 +512,19 @@ function validateSubject(raw) {
 }
 ```
 
-Vì sao code này không tự được gọi là "email header encoder"?
+Why isn't this code called an "email header encoder"?
 
-- Nó chỉ đảm bảo **subject input contract**, không tự tạo RFC 5322 message bytes.
-- Unicode/long line folding do **mail library** xử lý.
-- Độ dài 160 code points là **giới hạn ví dụ**; deployment cần xem byte size sau encode và mail provider limits.
-- Chưa xử lý nội dung có chính sách đặc biệt như phishing/phát tán liên kết; đó là lớp khác.
-- Không dùng validator này để kiểm tra email address hoặc attachment filename.
+- It enforces only the **subject input contract**, without producing RFC 5322 message bytes.
+- Unicode and long-line folding are handled by the **mail library**.
+- The 160-code-point cap is an **illustrative limit**; deployments must also consider encoded byte size and provider caps.
+- Content-policy issues like phishing or spam links belong to another layer.
+- Never use this validator for email addresses or attachment filenames.
 
-**Không dùng regex `/^[...]+$/` như phòng vệ duy nhất cho newline cuối chuỗi trong JavaScript**, vì dấu `$` có thể khớp ngay trước dòng kết thúc ở một số ngữ cảnh. Test cả `"A\n"` và `"A\r"`.
+**Never rely on regex `/^[...]+$/` as your sole defense against trailing newlines in JavaScript**, because `$` can match just before a trailing line terminator in certain contexts. Test both `"A\n"` and `"A\r"`.
 
-## 20. Python: validator một dòng không thay email library
+## 20. Python: single-line validator does not replace an email library
 
-Một helper Python:
+Python helper:
 
 ```python
 import unicodedata
@@ -547,21 +547,21 @@ def validate_subject(raw: str) -> str:
     return value
 ```
 
-Với chuỗi tiếng Việt, helper vẫn cho phép dấu tiếng Việt thường, ký tự `&`, dấu hai chấm và punctuation thông thường.
+For Vietnamese strings, the helper allows ordinary accented characters, `&`, colons, and standard punctuation.
 
-Tuy nhiên:
+However:
 
-- Unicode normalization không thay validation địa chỉ/đích.
-- `len()` của Python đếm Unicode code points, không phải số bytes khi encoded.
-- Email library có thể áp line lengths/encoding/folding khác với giới hạn ứng dụng.
-- Nếu business cho phép multiline subject gốc (hiếm), phải định nghĩa tính năng rõ, không tự trao quyền folding cho caller.
-- Đừng gọi `subject.replace("\\n","")` rồi coi output luôn đúng.
+- Unicode normalization does not replace address/destination validation.
+- Python's `len()` counts Unicode code points, not encoded byte size.
+- Email libraries may enforce line lengths, encodings, or folding different from app limits.
+- If business rules genuinely allow multiline subjects (rare), define that feature explicitly rather than granting callers folding control.
+- Never call `subject.replace("\\n","")` and assume output is always safe.
 
-Helper chỉ giúp tạo **giá trị một dòng**. Thành phần tạo email vẫn phải dùng **API chuyên message headers**.
+This helper produces only a **single-line value**. Message construction still requires a **dedicated header-aware mail API**.
 
-## 21. Python EmailMessage: tạo thư bằng object có cấu trúc
+## 21. Python `EmailMessage`: building messages with structured objects
 
-Ví dụ với Python standard library, tạo **message trong bộ nhớ**, không gửi:
+Example using the Python standard library, creating an **in-memory message** without sending:
 
 ```python
 from email.message import EmailMessage
@@ -577,9 +577,8 @@ def build_contact_message(subject, reply_address, body):
     if not isinstance(body, str) or len(body) > 10_000:
         raise ValueError("Invalid body")
 
-    # Ví dụ dưới đây giả định reply_address là một mailbox
-    # đã được validate bởi một email-address library theo
-    # chính sách sản phẩm. Không dùng raw address-list input.
+    # Assumes reply_address is validated as one mailbox by an
+    # email-address library per product policy. Never accept raw address lists.
     validated_reply = validate_one_mailbox(reply_address)
 
     message = EmailMessage(policy=policy.SMTP)
@@ -592,23 +591,23 @@ def build_contact_message(subject, reply_address, body):
     return message
 ```
 
-Để chạy snippet cần định nghĩa `validate_one_mailbox` (ví dụ ở phần sau) và cung cấp dependency tương ứng.
+To run this snippet, define `validate_one_mailbox` (shown below) and install the corresponding dependency.
 
-Các lớp quan trọng:
+Key layers:
 
-1. `EmailMessage` quản lý **header fields và MIME body**, không ghép raw lines.
-2. `policy.SMTP` hướng tới serialization theo CRLF phù hợp khi dùng email package.
-3. `From` và `To` là constants do service chọn.
-4. `Reply-To` chỉ chứa một mailbox đã validate, không nhận raw header-list tùy ý.
-5. `Subject` dùng text một dòng.
-6. `set_content` dùng cho body text, bao gồm newline hợp lệ.
-7. Hàm **không gửi**; transport là một bước có quyền và cần test riêng.
+1. `EmailMessage` manages **header fields and MIME bodies**, avoiding raw line concatenation.
+2. `policy.SMTP` targets CRLF serialization suitable for the email package.
+3. `From` and `To` are service-chosen constants.
+4. `Reply-To` holds one validated mailbox, never an arbitrary raw header list.
+5. `Subject` uses single-line text.
+6. `set_content` handles body text, including valid newlines.
+7. The function **does not send**; transport carries its own privileges and requires separate tests.
 
-Một mail library an toàn giúp giảm lỗi cú pháp, nhưng nếu app cố tình gán `message["To"]` từ raw input không kiểm soát, **không có guarantee quyền gửi**.
+A safe mail library reduces syntax bugs, yet if an app assigns `message["To"]` from unchecked input, **no delivery authorization guarantee exists**.
 
-## 22. Python: validate đúng một mailbox
+## 22. Python: validating exactly one mailbox
 
-Một cách là dùng thư viện `email-validator` có API chuyên kiểm tra địa chỉ. Ví dụ:
+One approach uses `email-validator`, which provides a dedicated address-checking API:
 
 ```python
 from email_validator import (
@@ -637,26 +636,26 @@ def validate_one_mailbox(raw):
     return result.normalized
 ```
 
-**Điều cần hiểu:**
+**Important points:**
 
-- `check_deliverability=False` chỉ kiểm tra **cú pháp và một số ràng buộc địa chỉ**, không chứng minh mailbox tồn tại hay người nhập sở hữu nó.
-- Thư viện có hỗ trợ/giới hạn quốc tế hóa riêng; cần pin version và xem support SMTPUTF8 của transport.
-- Không cho phép user truyền **address-list** như giá trị `"a@example.test,b@example.test"` khi contract là một mailbox.
-- Nếu sản phẩm cần display name, nhận nó ở **field riêng** và tạo một `Address` object bằng mail library; không để user nhập raw `"Name <addr>"` nếu API yêu cầu mailbox thuần.
-- Email validation không thay chính sách **ai được gửi thư cho ai** và chống lạm dụng.
+- `check_deliverability=False` checks **syntax and select address constraints**, without proving the mailbox exists or belongs to the submitter.
+- The library has its own internationalization support and limits; pin versions and verify transport SMTPUTF8 support.
+- Reject **address lists** such as `"a@example.test,b@example.test"` when the contract expects one mailbox.
+- If the product needs a display name, collect it in a **separate field** and build an `Address` object via the mail library; never let users enter raw `"Name <addr>"` when the API expects a bare mailbox.
+- Email validation does not replace policies on **who may send to whom** or anti-abuse controls.
 
-Địa chỉ như `visitor@example.test` là ví dụ dùng trong kiểm thử, không phải địa chỉ gửi thử thực tế.
+Addresses like `visitor@example.test` are test fixtures, not real delivery targets.
 
-## 23. Python: hiển thị tên người gửi bằng Address object
+## 23. Python: sender display names with `Address` objects
 
-Tên hiển thị có thể có dấu phẩy, dấu ngoặc kép, Unicode hoặc khoảng trắng; không nên tự xây:
+Display names can include commas, double quotes, Unicode, or spaces; never construct them manually:
 
 ```python
-# Anti-pattern: tự lắp display name vào một header string.
+# Anti-pattern: manually assembling display name into a header string.
 display = '"' + raw_name + '" <support@example.test>'
 ```
 
-Ví dụ tạo cấu trúc mailbox từ thông tin server-owned:
+Constructing a mailbox structure from server-owned values:
 
 ```python
 from email.headerregistry import Address
@@ -670,15 +669,15 @@ sender = Address(
 message["From"] = sender
 ```
 
-Với tên từ người dùng, vẫn validate kiểu/độ dài/control chars; còn việc quote/encode đúng cú pháp thuộc trách nhiệm của email library.
+For user-supplied names, still validate type, length, and control chars; leave syntactic quoting and encoding to the email library.
 
-**Không cho người dùng quyết định `username`/`domain` của From** trừ khi nghiệp vụ có quyền gửi thay hợp lệ và được provider xác minh. Tên hiển thị và quyền sử dụng mailbox là hai vấn đề khác nhau.
+**Never let users pick `username`/`domain` in `From`** unless business logic genuinely authorizes sending on their behalf and the provider verified it. Display names and mailbox authority are separate concerns.
 
-Nếu service cần ghi tên visitor, đưa nó vào body hoặc dùng một trường hiển thị có policy riêng; không biến tên đó thành authority ở envelope.
+If the service needs to note the visitor's name, put it in the body or a policy-governed display field; never turn it into envelope authority.
 
-## 24. Python: serialization trong bộ nhớ và kiểm tra header structure
+## 24. Python: in-memory serialization and header-structure tests
 
-Một test an toàn không cần gửi thư:
+A safe test without sending email:
 
 ```python
 from email import policy
@@ -703,15 +702,15 @@ assert "Xin chào." in parsed.get_body(
 ).get_content()
 ```
 
-Cần định nghĩa `validate_subject` và `validate_one_mailbox` như phần trước; thư viện parser/charset sẽ xử lý subject Unicode theo policy.
+Define `validate_subject` and `validate_one_mailbox` as above; the parser/charset handles Unicode subjects per policy.
 
-**Điều test này chưa chứng minh:** ai là **SMTP envelope recipients**. Tập người nhận thực tế cần kiểm tra ở transport/provider integration test bằng fake transport.
+**What this test does not prove:** who the **SMTP envelope recipients** are. Actual delivery recipients must be verified in transport/provider integration tests using a fake transport.
 
-Một giá trị raw chứa chuỗi `X-Marker` trong body không có nghĩa nó đã trở thành một header. Test phải kiểm tra **field count/value** và MIME part structure.
+A raw value containing `X-Marker` inside the body does not mean it became a header. Tests must assert **field counts, values**, and MIME part structure.
 
-## 25. Node.js/Nodemailer: tạo mail từ các trường có cấu trúc
+## 25. Node.js/Nodemailer: building mail from structured fields
 
-Ví dụ với Nodemailer và transport **do ứng dụng tạo**:
+Example using Nodemailer and an **application-created** transport:
 
 ```javascript
 const nodemailer = require("nodemailer");
@@ -734,7 +733,7 @@ async function sendContactMail(transporter, input) {
     throw new Error("Invalid body");
   }
 
-  // Phải có validator one-mailbox đáng tin trong ứng dụng.
+  // Requires a reliable one-mailbox validator in the app.
   const replyAddress = validateOneMailbox(input.email);
 
   return transporter.sendMail({
@@ -747,23 +746,23 @@ async function sendContactMail(transporter, input) {
 }
 ```
 
-Các điểm:
+Key details:
 
-- `from`/`to` không lấy trực tiếp từ object `input`.
-- `replyTo` được xây từ **một mailbox đã validate**.
-- `subject` là text, không phải raw MIME header line.
-- `text` là nội dung plain text, có thể nhiều dòng.
-- `transporter` phải do service cấu hình, không được caller tự quyết định SMTP server/credentials.
-- Phải giới hạn rate, auth và chống spam theo use case.
-- API thực tế và hỗ trợ quốc tế hóa cần kiểm tra theo version Nodemailer/dependency.
+- `from`/`to` are never taken directly from `input`.
+- `replyTo` is constructed from **one validated mailbox**.
+- `subject` is text, not a raw MIME header line.
+- `text` is plain-text content, which may be multiline.
+- `transporter` must be configured by the service; callers never dictate SMTP server or credentials.
+- Enforce rate limits, auth, and anti-spam controls per use case.
+- Verify exact API behavior and internationalization support for your Nodemailer/dependency version.
 
-**Không làm `transporter.sendMail(req.body)`.** Cách đó có thể trao cho request quyền quyết định recipients, attachments, HTML body, custom headers, raw message hoặc transport options ngoài ý định.
+**Never do `transporter.sendMail(req.body)`.** That lets requests dictate recipients, attachments, HTML bodies, custom headers, raw messages, or transport options.
 
-## 26. Node.js: validator một mailbox theo tập con được định nghĩa rõ
+## 26. Node.js: single-mailbox validator over a clearly defined subset
 
-Với ứng dụng chỉ hỗ trợ **ASCII mailbox đơn giản** có thể dùng một chính sách hạn chế, không tự nhận đây là parser đầy đủ cho mọi địa chỉ hợp lệ theo RFC.
+An application supporting only **simple ASCII mailboxes** can enforce a restricted subset without claiming to parse every RFC-valid address.
 
-Ví dụ **tập con**:
+**Subset** example:
 
 ```javascript
 function validateOneMailbox(raw) {
@@ -772,9 +771,9 @@ function validateOneMailbox(raw) {
     throw new Error("Invalid address");
   }
 
-  // Chỉ hỗ trợ một tập con ASCII:
-  // local-part dot-atom giản lược + hostname có labels.
-  // Không hỗ trợ quoted local-part hay SMTPUTF8.
+  // Supports an ASCII subset only:
+  // simplified dot-atom local-part + labeled hostname.
+  // Does not support quoted local-parts or SMTPUTF8.
   const re = /^(?!.*\.\.)[A-Za-z0-9!#$%&'*+/=?^_\x60{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_\x60{|}~-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
   if (!re.test(raw) || /[\r\n\0]/.test(raw)) {
@@ -785,20 +784,20 @@ function validateOneMailbox(raw) {
 }
 ```
 
-**Cảnh báo giới hạn quan trọng:**
+**Important scope warnings:**
 
-- Regex này chỉ minh họa cách giới hạn **một tập con**; nó **không đầy đủ** cho mọi email hợp lệ và không kiểm tra đầy đủ ràng buộc DNS/IDN/label length.
-- `A-Za-z0-9-` ở hostname có thể cho phép labels có dấu `-` ở đầu/cuối; muốn dùng production cần kiểm tra chi tiết qua thư viện chuyên dụng.
-- Với địa chỉ quốc tế, dùng thư viện address validator có hỗ trợ Unicode/IDNA và xác minh transport SMTPUTF8.
-- Không ép `trim()` rồi silently chấp nhận một địa chỉ vốn chứa control hoặc separator ngoài contract.
-- Không dùng `split(",")` để diễn giải addresses từ input form một mailbox.
-- **Authorization/recipient restrictions** vẫn tách biệt khỏi syntax validation.
+- This regex illustrates bounding **a subset**; it is **incomplete** for all valid emails and does not validate full DNS/IDN/label-length constraints.
+- `A-Za-z0-9-` in hostnames allows labels starting or ending with `-`; production use should rely on a dedicated validation library.
+- For internationalized addresses, use an address validator supporting Unicode/IDNA and verify transport SMTPUTF8 support.
+- Never `trim()` and silently accept an address that originally contained out-of-contract controls or separators.
+- Never call `split(",")` to parse addresses from a single-mailbox form field.
+- **Authorization/recipient restrictions** remain separate from syntax validation.
 
-Đối với sản phẩm thật, **ưu tiên email address parser/validator chuyên dụng** với chính sách rõ, thay vì tự mở rộng regex này cho nhiều edge cases.
+In production, **prefer a dedicated email address parser/validator** with explicit policy instead of stretching this regex for edge cases.
 
-## 27. Nodemailer: kiểm thử qua stream transport, không gửi thật
+## 27. Nodemailer: testing with `streamTransport`, without real delivery
 
-Nodemailer có chế độ transport tạo message **trong bộ nhớ** cho mục đích test, ví dụ `streamTransport`.
+Nodemailer offers an **in-memory** transport mode for testing, such as `streamTransport`.
 
 ```javascript
 const nodemailer = require("nodemailer");
@@ -834,22 +833,22 @@ async function testMail() {
 testMail();
 ```
 
-Những điểm cần lưu ý:
+Notes:
 
-- `streamTransport` **không kết nối SMTP thật**; phù hợp cho smoke test serialization.
-- `result.envelope` thể hiện recipients theo mô hình transport này; với provider khác phải kiểm tra request/SMTP capture riêng.
-- Toàn bộ raw MIME có CRLF là **đúng**; test cần parse fields chứ không cấm CRLF toàn message.
-- Đừng assert Unicode subject luôn xuất hiện nguyên dạng trong bytes; có thể được RFC 2047 encode.
-- Đoạn snippet dùng `validateOneMailbox` với tập con đã mô tả và `validateSubject` của phần 19.
-- Trong project, đưa promise vào test runner thích hợp thay vì gọi function rồi bỏ qua unhandled rejection.
+- `streamTransport` **does not connect to a real SMTP server**; suitable for serialization smoke tests.
+- `result.envelope` reflects recipients under this transport model; for other providers, inspect captured provider requests or SMTP transcripts separately.
+- Having CRLF across the raw MIME message is **expected**; tests should parse fields rather than banning CRLF across the whole message.
+- Do not assert that a Unicode subject always appears verbatim in raw bytes; it may be RFC 2047 encoded.
+- This snippet relies on the subset `validateOneMailbox` and `validateSubject` from section 19.
+- In a real project, integrate promises into a proper test runner instead of invoking and leaving unhandled rejections.
 
-**Một test trên stream transport không chứng minh mail provider production có cùng policy**, vì tầng API, custom headers, recipients và SMTPUTF8 support có thể khác.
+**Passing a `streamTransport` test does not prove a production mail provider shares the same policy**, since provider APIs, custom headers, recipients, and SMTPUTF8 support can differ.
 
-## 28. Java/Jakarta Mail: MimeMessage và InternetAddress
+## 28. Java/Jakarta Mail: `MimeMessage` and `InternetAddress`
 
-Jakarta Mail cung cấp API tạo message với địa chỉ và subject tách khỏi raw header lines.
+Jakarta Mail provides APIs separating addresses and subjects from raw header lines.
 
-Ví dụ Java (snippet cần Session/transport cấu hình riêng):
+Java example (snippet assumes configured `Session`/transport):
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -865,8 +864,8 @@ public final class ContactMail {
             String safeReplyMailbox,
             String body) throws Exception {
 
-        // Các giá trị input phải qua validation và
-        // quy tắc phân quyền riêng trước khi gọi builder.
+        // Inputs must pass validation and authorization
+        // rules before calling the builder.
 
         MimeMessage message = new MimeMessage(session);
 
@@ -901,20 +900,20 @@ public final class ContactMail {
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `InternetAddress(..., true)` và `validate()` giúp kiểm tra cú pháp theo thư viện nhưng **không chứng minh mailbox thuộc về người dùng**.
-- `safeSubject` phải được kiểm tra một dòng/độ dài/control chars trước đó.
-- `From`/`To` là constants thuộc service; không đưa raw user input vào `setRecipients` khi chỉ có một đích helpdesk.
-- Không dùng `addHeader("Bcc", raw)` hoặc set toàn bộ message headers từ một map bên ngoài.
-- Dùng mail Session và `Transport` với credentials/policy thuộc backend; không cấu hình từ request.
-- Package `jakarta.mail` và runtime behavior phụ thuộc phiên bản; một số dự án cũ dùng `javax.mail`.
+- `InternetAddress(..., true)` and `validate()` check library syntax, yet **do not prove the mailbox belongs to the user**.
+- `safeSubject` must be checked earlier for single-line, length, and control chars.
+- `From`/`To` are service constants; never pass raw user input to `setRecipients` when only one helpdesk target is intended.
+- Never call `addHeader("Bcc", raw)` or populate message headers from an external map.
+- Configure mail `Session` and `Transport` with backend credentials/policies; never from requests.
+- `jakarta.mail` package names and runtime behavior depend on version; older projects may use `javax.mail`.
 
-Phần transport cần test riêng bằng SMTP giả hoặc provider test mode; ví dụ này **chỉ xây message**.
+Transport behavior requires separate tests with a fake SMTP server or provider test mode; this example **only builds the message**.
 
-## 29. Provider email APIs: JSON cũng phải theo schema
+## 29. Email provider APIs: JSON must also obey a schema
 
-Một số dịch vụ gửi thư thông qua HTTP JSON API:
+Some mail services use HTTP JSON APIs:
 
 ```json
 {
@@ -926,33 +925,33 @@ Một số dịch vụ gửi thư thông qua HTTP JSON API:
 }
 ```
 
-Điều đó giảm rủi ro phải tự tạo raw RFC 5322 string, nhưng chưa tự bảo đảm an toàn:
+This removes the burden of building raw RFC 5322 strings, yet does not automatically guarantee safety:
 
-- Đừng forward `req.body` nguyên vẹn cho provider.
-- Server phải quyết định `from`, recipients, templates và custom headers được phép.
-- Provider có thể cho `raw`, `headers`, `bcc`, `attachments` và advanced options; không trao chúng cho client nếu tính năng không cần.
-- Validate one-mailbox `reply_to` và subject theo contract.
-- Provider/API có thể serialize/normalize khác với local mail library.
-- Cần rate limits, API key protection, billing/quota controls, webhooks verified.
-- Test **exact provider payload** và recipients bằng mock HTTP client, không gửi thư tới người ngoài.
+- Never forward `req.body` verbatim to the provider.
+- The server must decide `from`, recipients, templates, and allowed custom headers.
+- Providers often accept `raw`, `headers`, `bcc`, `attachments`, and advanced options; never expose them to clients unnecessarily.
+- Validate single-mailbox `reply_to` and `subject` per contract.
+- Providers/APIs may serialize or normalize differently from local mail libraries.
+- Enforce rate limits, API key protection, billing/quota controls, and verified webhooks.
+- Test the **exact provider payload** and recipients with a mock HTTP client rather than sending real external mail.
 
-**Typed API là cơ sở để kiểm soát grammar; policy của ứng dụng quyết định capability nào caller được dùng.**
+**Typed APIs provide syntactic control; application policy governs which capabilities callers may invoke.**
 
-## 30. Custom headers: không nhận tên/value tùy ý từ người gửi form
+## 30. Custom headers: never accept arbitrary names or values from form submitters
 
-Đôi khi hệ thống muốn thêm `X-Request-Id`, campaign ID hoặc trace metadata.
+Sometimes a system wants to attach `X-Request-Id`, campaign IDs, or trace metadata.
 
-Một mẫu không tốt:
+Poor pattern:
 
 ```javascript
-// Anti-pattern nếu req.body.headers do client tự đưa vào.
+// Anti-pattern if req.body.headers is client-supplied.
 transporter.sendMail({
   ...trustedMessage,
   headers: req.body.headers
 });
 ```
 
-Client có thể chọn trường metadata và giá trị ngoài dự kiến. Thay bằng:
+Clients can pick unexpected metadata fields and values. Instead:
 
 ```javascript
 const mailOptions = {
@@ -966,21 +965,21 @@ const mailOptions = {
 };
 ```
 
-Trong ví dụ `validatedServerRequestId` đến từ hệ thống tracing/server, có schema hạn chế như UUID/token ASCII. Nếu client có quyền chọn một số metadata, hãy dùng **mapping tên field được duyệt** và validate từng value; không cho caller viết raw `Content-Type`, `MIME-Version`, `From` hoặc `Bcc` dưới dạng custom headers.
+Here `validatedServerRequestId` comes from server tracing with a strict schema like UUID or ASCII token. If clients may choose select metadata, use an **approved field-name mapping** and validate each value; never allow callers to write raw `Content-Type`, `MIME-Version`, `From`, or `Bcc` via custom headers.
 
-**Header names do server chọn** và **header values có kiểu** là hai bước phòng vệ khác nhau.
+**Server-chosen header names** and **typed header values** are two distinct defensive steps.
 
-## 31. Email templates và HTML body không phải header grammar
+## 31. Email templates and HTML bodies are not header grammar
 
-Một email có HTML body:
+An email with an HTML body:
 
 ```html
 <p>Xin chào, <strong>Nguyễn An</strong>.</p>
 ```
 
-Nếu người dùng kiểm soát text đưa vào HTML body, cần **HTML output encoding hoặc sanitizer** tùy rich content policy. Nhưng đó là một **sink khác** so với `Subject` hoặc `Reply-To`.
+When users control text inserted into HTML bodies, apply **HTML output encoding or sanitization** matching your rich-content policy. That is a **different sink** from `Subject` or `Reply-To`.
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```python
 from html import escape
@@ -990,34 +989,34 @@ html_body = "<p>Xin chào, " + escape(name) + ".</p>"
 message.add_alternative(html_body, subtype="html")
 ```
 
-Nếu dùng template engine, dữ liệu nên là context variables, không phải template source ghép từ request. Một email HTML có thể có link/ảnh/URL; chúng cũng cần URL scheme/host policy và resource loading considerations.
+With template engines, pass data as context variables rather than concatenating request data into template source. HTML emails can also contain links, images, and URLs requiring URL scheme/host policies and resource-loading considerations.
 
-**HTML escape không chống header injection**, và **mail header encoding không chống HTML injection** khi dữ liệu được đặt vào email body HTML.
+**HTML escaping does not prevent header injection**, and **mail header encoding does not prevent HTML injection** when data enters an HTML email body.
 
-## 32. Subject/From spoofing và deliverability
+## 32. `Subject`/`From` spoofing and deliverability
 
-Kẻ lạm dụng form có thể muốn email trông như đến từ một người hoặc bộ phận khác. Có hai rủi ro:
+Form abusers may try to make emails appear as if they came from another person or department. Two risks exist:
 
-1. **Header injection/structural manipulation:** thay hoặc thêm trường do raw input vượt ranh giới header.
-2. **Identity spoofing/application policy:** ứng dụng chủ động cho caller đặt `From`/display name hoặc nội dung lừa đảo ngoài quyền, dù mail được serialize hợp lệ.
+1. **Header injection / structural manipulation:** changing or adding fields when raw input crosses header boundaries.
+2. **Identity spoofing / application policy:** the app intentionally lets callers set `From`/display names or phishing content beyond their authority, even with valid serialization.
 
-Các biện pháp bổ sung:
+Additional controls:
 
-- Dùng verified sender domain.
-- SPF, DKIM và DMARC theo chính sách domain và nhà cung cấp mail.
-- Không cho người dùng tự chọn `From` arbitrary.
-- Nếu hiển thị visitor name, gắn nhãn rõ và không giả làm hệ thống nội bộ.
-- Audit địa chỉ người nhận thực tế, templates, sending identity và request origin.
-- Hạn chế spam/phishing abuse qua quotas, CAPTCHA/rate limiting khi phù hợp.
-- Dùng email provider reputation controls, unsubscribe/compliance cho campaign phù hợp.
+- Use verified sender domains.
+- Configure SPF, DKIM, and DMARC per domain and mail provider policies.
+- Never let users set arbitrary `From` addresses.
+- When displaying a visitor's name, label it clearly so it cannot impersonate internal systems.
+- Audit actual recipients, templates, sending identities, and request origins.
+- Curb spam/phishing abuse with quotas, CAPTCHAs, or rate limiting as appropriate.
+- Maintain provider reputation controls and unsubscribe/compliance mechanisms for campaigns.
 
-**DKIM xác thực nội dung message đã được ký theo cơ chế của nó; một message chứa field sai vì app dựng không đúng vẫn có thể được gửi và ký.** Đừng dùng việc mail đã pass DKIM để kết luận không có header injection.
+**DKIM signs message content as transmitted; a message carrying wrong fields because the app built them poorly can still be signed and sent.** Never cite DKIM pass as proof of no header injection.
 
-## 33. SMTP command/data injection khác header injection
+## 33. SMTP command/data injection differs from header injection
 
-Một số API cấp thấp có thể cho caller tạo SMTP commands hoặc raw DATA. Đây là một bề mặt **khác** với message header construction.
+Low-level APIs may let callers construct SMTP commands or raw `DATA`. That is a **different surface** from message header construction.
 
-Ranh giới:
+Boundary:
 
 ```text
 User-supplied email address
@@ -1036,75 +1035,75 @@ SMTP transport manages:
   dot-stuffing / line termination
 ```
 
-Không tự tạo:
+Never build:
 
 ```text
 RCPT TO:<raw user string>\r\n
 ```
 
-bằng string concatenation, vì đó là **SMTP protocol injection** nếu transport không kiểm soát ký tự và trạng thái. Dùng thư viện để gửi mailbox addresses đã validate.
+via string concatenation, as that creates **SMTP protocol injection** if the transport does not guard characters and session state. Use the library to pass validated mailbox addresses.
 
-**SMTP dot-stuffing** là cơ chế riêng khi DATA chứa dòng có dấu chấm đầu, không phải cùng lỗi với `Subject` chứa CRLF. Mail library nên quản lý dot-stuffing/line endings và SMTP state; application không tự làm từ raw input.
+**SMTP dot-stuffing** is a separate mechanism when `DATA` lines begin with a period, distinct from CR/LF in `Subject`. The mail library should manage dot-stuffing, line endings, and SMTP state; the application must never hand-assemble it from raw input.
 
-Đối với bài này, trọng tâm vẫn là **email message headers**, nhưng tránh bỏ qua transport khi xác minh recipients thực tế.
+While this lesson centers on **email message headers**, always verify transport when auditing actual recipients.
 
-## 34. From/To/Reply-To duplicate fields: tránh ambiguous messages
+## 34. Duplicate `From`/`To`/`Reply-To` fields: avoid ambiguous messages
 
-Một message có nhiều trường cùng tên ở những vị trí mà format yêu cầu singleton có thể tạo ambiguity hoặc bị từ chối, tùy library và mail client.
+A message containing multiple fields of the same name where the format expects a singleton can cause ambiguity or rejection depending on libraries and mail clients.
 
-Ví dụ test cần kiểm tra:
+Tests should assert:
 
-- Chính xác một `From` theo hợp đồng.
-- Chính xác một `Subject`.
-- `To` chứa tập địa chỉ server cho phép.
-- `Reply-To` chứa một mailbox nếu tính năng yêu cầu.
-- Không xuất hiện `Cc`/`Bcc` ngoài workflow.
-- Không có custom headers bất ngờ.
-- Cấu trúc MIME hợp lệ, attachment filenames được serialize đúng.
+- Exactly one `From` per contract.
+- Exactly one `Subject`.
+- `To` contains only server-permitted addresses.
+- `Reply-To` holds one mailbox if required by the feature.
+- No unexpected `Cc`/`Bcc` fields appear.
+- No unexpected custom headers exist.
+- Valid MIME structure with properly serialized attachment filenames.
 
-**Không chỉ kiểm tra raw string có chứa `"Subject:"` một lần**; substring có thể xuất hiện ở body hoặc trong nội dung quoted. Hãy dùng **email parser** để kiểm tra field instances và values.
+**Never simply check that the raw string contains `"Subject:"` once**; that substring can appear in the body or quoted values. Use an **email parser** to verify field counts and values.
 
-Một số message builder sẽ chặn duplicate singleton headers; kiểm thử cần phản ánh behavior/version cụ thể. Nếu API cho add raw headers, policy vẫn phải ngăn những trường ngoài contract.
+Some message builders reject duplicate singleton headers; tests should reflect the specific library version's behavior. If an API allows adding raw headers, policy must still block out-of-contract fields.
 
-## 35. Email header injection qua giá trị đã lưu
+## 35. Email header injection via stored values
 
-Một tình huống second-order:
+A second-order scenario:
 
 ```text
-Visitor nhập tên tổ chức hoặc ticket subject
+Visitor enters organization name or ticket subject
               |
               v
-Web app lưu qua prepared SQL statement
+Web app saves via prepared SQL statement
               |
               v
-Queue đưa ticket ID vào job
+Queue passes ticket ID to job
               |
               v
-Worker đọc subject đã lưu
+Worker reads stored subject
               |
               v
-Worker tự ghép raw "Subject: " + dbValue
+Worker concatenates raw "Subject: " + dbValue
               |
               v
 Mail provider/SMTP
 ```
 
-Dữ liệu từ database **không tự trở thành trusted header value**. Validation ở thời điểm upload có thể không bao phủ bản ghi legacy, dữ liệu import hoặc đường update khác.
+Data from a database **does not automatically become a trusted header value**. Input-time validation may not cover legacy rows, imported data, or other update paths.
 
-Phòng vệ:
+Defenses:
 
-1. Dùng **mail builder** tại tất cả điểm tạo email.
-2. Validate field tại nơi **dữ liệu đi vào header sink**, kể cả DB/queue.
-3. Nếu legacy data sai hợp đồng, reject hoặc dùng subject fallback constant, ghi log an toàn.
-4. Không để background worker có quyền tự chọn recipients vượt vai trò.
-5. Test upload → DB → queue → mail builder end-to-end bằng fake transport.
-6. Đảm bảo retry không gây gửi mail lặp; dùng idempotency/sending quotas.
+1. Use a **mail builder** at every email-creation site.
+2. Validate fields wherever **data enters a header sink**, including from DBs or queues.
+3. If legacy data violates contract, reject or fall back to a constant subject and log safely.
+4. Never let background workers choose recipients beyond authorized scope.
+5. Test upload → DB → queue → mail builder end-to-end with a fake transport.
+6. Ensure retries do not send duplicate mail; enforce idempotency and sending quotas.
 
-Nguyên tắc tương tự stored XSS, second-order SQLi hoặc log injection: **nguồn dữ liệu ít tin cậy vẫn giữ mức rủi ro khi đi qua bộ nhớ hoặc cơ sở dữ liệu**.
+The same principle applies as stored XSS, second-order SQLi, or log injection: **low-trust data retains its risk across storage or databases**.
 
-## 36. Liên hệ log injection: thư và log đều có line structure
+## 36. Connection to log injection: both mail and logs have line structure
 
-Một hệ thống có thể gửi email cảnh báo từ log:
+A system may send alert emails from logs:
 
 ```text
 HTTP request header / exception text
@@ -1119,22 +1118,22 @@ Alert builder
 Subject / body / custom email headers
 ```
 
-Nếu lấy raw log line làm `Subject`, dữ liệu có thể chứa xuống dòng hoặc ký tự điều khiển. Phòng vệ:
+If raw log lines become `Subject`, data can carry newlines or control characters. Defenses:
 
-- Log có cấu trúc theo fields, không ghép raw lines từ input.
-- Subject do server chọn hoặc kết hợp **small safe tokens**.
-- Thông tin lỗi dài/multiline nằm trong **body**, có giới hạn và redaction.
-- Không ghi secrets vào alerts hoặc email ngoài quyền.
-- Mail header builder nhận **typed values**, không nhận log string làm raw MIME.
-- Nếu log được xuất CSV, kiểm tra thêm **CSV formula injection**.
+- Use structured field-based logs instead of concatenating raw lines from input.
+- Choose `Subject` server-side or compose from **small safe tokens**.
+- Place long/multiline error details inside the **body**, bounded and redacted.
+- Never leak secrets into alerts or unauthorized email recipients.
+- Pass **typed values** to the mail header builder, never raw log strings as MIME.
+- If logs are exported to CSV, also check **CSV formula injection**.
 
-**Log escaping không nhất thiết là mail header encoding**. Một representation phù hợp cho lưu log có thể gồm các ký tự như `\n` dạng literal; khi chuyển sang subject phải qua một policy một dòng riêng.
+**Log escaping is not mail header encoding.** A log representation may include literal `\n` characters; moving to a subject requires its own single-line policy.
 
-## 37. CSV injection liên quan ở đâu?
+## 37. Where does CSV injection relate?
 
-Trong cùng chương, **CSV formula injection** xuất hiện khi một giá trị từ dữ liệu được spreadsheet application diễn giải như công thức lúc mở file CSV. Nó **khác** với email header injection.
+Within the same chapter, **CSV formula injection** occurs when a data value is interpreted as a formula by spreadsheet software when opening a CSV file. It **differs** from email header injection.
 
-Ví dụ chuỗi do người dùng nhập được gửi vào:
+Suppose a user-entered string flows to:
 
 ```text
 CSV export -> spreadsheet parser
@@ -1143,98 +1142,98 @@ HTML email -> HTML parser
 SMTP recipient -> mail transport/address grammar
 ```
 
-Mỗi sink khác nhau:
+Each sink differs:
 
-- Với CSV, phải xem spreadsheet interpretation, field quoting và chống formula execution theo policy.
-- Với email subject, dùng **header API/encoding một dòng**.
-- Với email HTML body, dùng **HTML encoding/sanitization**.
-- Với email recipients, dùng **address validation + authorization**.
+- For CSV, address spreadsheet interpretation, field quoting, and policy-based formula prevention.
+- For email subjects, use **single-line header APIs/encoding**.
+- For HTML email bodies, use **HTML encoding/sanitization**.
+- For email recipients, use **address validation + authorization**.
 
-**CSV quoting** là cách giữ cell boundaries trong CSV, nhưng không tự chặn formula interpretation ở spreadsheet. Tương tự, chỉ encode CRLF không tự bảo vệ recipient authorization hoặc phishing logic trong email.
+**CSV quoting** preserves cell boundaries in CSV without stopping formula evaluation in spreadsheets. Likewise, stripping CRLF alone does not enforce recipient authorization or prevent phishing logic in email.
 
-Không có một **`escapeAllInjection`** đúng cho mọi parser.
+There is no single **`escapeAllInjection`** valid for every parser.
 
-## 38. Liên hệ với links, open redirect và URL trong email
+## 38. Links, open redirects, and URLs in email
 
-Một email có nút/link:
+An email containing a button or link:
 
 ```html
-<a href="https://app.example.test/orders/123">Xem đơn hàng</a>
+<a href="https://app.example.test/orders/123">View order</a>
 ```
 
-Nếu người dùng được quyền cung cấp arbitrary URL và ứng dụng dùng nó làm link trong email, có thể xuất hiện **phishing/open redirect/link policy** vấn đề — ngay cả khi headers đều được serialize đúng.
+If users can supply arbitrary URLs placed as links in emails, **phishing / open redirect / link policy** issues can arise—even when headers are properly serialized.
 
-Thiết kế tốt:
+Good design:
 
-- Dùng route ID hoặc server-built URL cho các chức năng nội bộ.
-- Dùng public base URL từ config trusted, không từ raw `Host`/`X-Forwarded-Host`.
-- Không đưa access tokens/mật khẩu vào external URLs.
-- Link reset/magic-login phải có token, expiry/audience/state phù hợp và không cho client chọn arbitrary redirect origin.
-- HTML attribute encoding cần thực hiện ở URL/HTML sink.
-- Nếu dùng tracking redirect, kiểm soát destination và redirect chain.
+- Use route IDs or server-constructed URLs for internal features.
+- Read public base URLs from trusted config, never raw `Host`/`X-Forwarded-Host`.
+- Never place access tokens or passwords into external URLs.
+- Password-reset and magic-login links need proper tokens, expiry/audience/state, and must never let clients pick arbitrary redirect origins.
+- Perform HTML attribute encoding at the URL/HTML sink.
+- If using tracking redirects, constrain destinations and redirect chains.
 
-**Header injection không đồng nghĩa open redirect**; chúng có thể xuất hiện trong cùng email workflow nhưng cần test/phòng vệ tách biệt.
+**Header injection is not open redirect**; they can coexist in one email workflow yet need separate testing and defenses.
 
-## 39. Kiểm soát lạm dụng: tránh biến form liên hệ thành mail relay
+## 39. Abuse prevention: avoid turning contact forms into mail relays
 
-Ngay cả khi không có header injection, một endpoint gửi email vẫn có thể bị lạm dụng nếu cho bất kỳ client nào:
+Even without header injection, a mail-sending endpoint can be abused if any client can:
 
-- Chọn `to`/`cc`/`bcc`.
-- Chọn `from`/sending domain.
-- Tạo số lượng thư không giới hạn.
-- Gửi HTML/attachments tùy ý.
-- Gửi tới người không đồng ý nhận thư.
-- Gửi với các URLs hoặc nội dung lừa đảo theo mục tiêu của họ.
+- Choose `to`/`cc`/`bcc`.
+- Choose `from`/sending domain.
+- Trigger unlimited message volume.
+- Send arbitrary HTML or attachments.
+- Send to non-consenting recipients.
+- Send targeted phishing URLs or content.
 
-Các lớp cần thiết tùy use case:
+Layered controls by use case:
 
-1. Recipient allowlist / verified opt-in / ownership checks.
-2. Authentication/authorization hoặc anti-abuse gates theo loại form.
-3. Rate limit theo account/IP/tenant; quotas theo ngày.
-4. Idempotency keys để tránh retry tạo nhiều thư.
-5. Input size, attachment type/size và template allowlists.
-6. Audit log có redaction, request ID và recipient count.
-7. Provider reputation, bounce/complaint handling.
-8. Secret/API key management và least-privileged send scopes.
-9. Approval workflow nếu người dùng có thể gửi broadcast emails.
+1. Recipient allowlists / verified opt-in / ownership checks.
+2. Authentication/authorization or anti-abuse gates suited to the form.
+3. Rate limits by account/IP/tenant and daily quotas.
+4. Idempotency keys so retries do not generate duplicate mail.
+5. Input size, attachment type/size, and template allowlists.
+6. Redacted audit logs with request ID and recipient count.
+7. Provider reputation and bounce/complaint handling.
+8. Secret/API key protection and least-privileged send scopes.
+9. Approval workflows where users can send broadcast emails.
 
-**Chặn CRLF không biến một open mail relay thành hệ thống an toàn.** Đó chỉ là một phần của phòng vệ cú pháp.
+**Blocking CRLF does not turn an open mail relay into a secure system.** It covers only one part of syntactic defense.
 
-## 40. Lỗi email parser và error response
+## 40. Email parser errors and error responses
 
-Khi một mail library từ chối header value, ứng dụng không nên trả stack trace hoặc phản chiếu raw input sang một sink khác:
+When a mail library rejects a header value, the application must never leak stack traces or reflect raw input into another sink:
 
 ```javascript
-// Anti-pattern: nếu err.message/raw input được ghép vào HTML.
+// Anti-pattern: if err.message/raw input is concatenated into HTML.
 res.status(400).send("<p>" + err.message + "</p>");
 ```
 
-Hoặc:
+Or:
 
 ```javascript
-// Anti-pattern: invalid subject lại được set vào response header.
+// Anti-pattern: invalid subject placed into a response header.
 res.setHeader("X-Invalid-Subject", input.subject);
 ```
 
-Mẫu tốt:
+Better pattern:
 
 ```json
 {
   "error": {
     "code": "INVALID_MAIL_FIELD",
-    "message": "Thông tin email không hợp lệ.",
+    "message": "Invalid email information.",
     "requestId": "opaque-request-id"
   }
 }
 ```
 
-Log server nên ghi mã lỗi, field name, request ID, giới hạn kích thước và provider outcome. Tránh ghi raw message, email body và tokens, đặc biệt nếu có dữ liệu cá nhân.
+Server logs should record error code, field name, request ID, size bounds, and provider outcome. Avoid logging raw messages, email bodies, and tokens, especially when containing personal data.
 
-**Lỗi xử lý một injection sink không được tạo ra injection sink mới** ở HTTP headers, HTML error page, logs hoặc CSV export.
+**Handling an error from one injection sink must never create a new injection sink** in HTTP headers, HTML error pages, logs, or CSV exports.
 
-## 41. Unit test JavaScript: header text contract
+## 41. JavaScript unit tests: header text contract
 
-Giả sử dùng `validateSubject` ở phần 19:
+Using `validateSubject` from section 19:
 
 ```javascript
 const test = require("node:test");
@@ -1274,13 +1273,13 @@ test("punctuation does not imply an extra header", () => {
 });
 ```
 
-Các test này xác minh **một hợp đồng đầu vào**. Để chứng minh không có header injection trên đường gửi thật, cần **parse serialized MIME** và kiểm tra envelope recipients với fake transport.
+These tests verify **an input contract**. To prove no header injection occurs along the real send path, **parse serialized MIME** and inspect envelope recipients via a fake transport.
 
-Không cần gửi email thật hoặc thử tạo `Bcc`/địa chỉ ngoài vào hệ thống không được phép.
+Never send real emails or attempt to inject external `Bcc`/addresses into unauthorized systems.
 
-## 42. Unit test Python: builder từ chối CRLF
+## 42. Python unit tests: builder rejects CRLF
 
-Với `validate_subject`, `validate_one_mailbox` và `build_contact_message` từ các phần trước:
+Using `validate_subject`, `validate_one_mailbox`, and `build_contact_message` from earlier sections:
 
 ```python
 import pytest
@@ -1319,22 +1318,22 @@ def test_reply_to_one_mailbox(reply_address):
         )
 ```
 
-**Ghi chú:** một validator email chuyên dụng có thể có behavior khác nhau với local/test-only domains hoặc Unicode theo phiên bản. Với tests không gửi thật, hãy chọn addresses/fixtures mà thư viện hỗ trợ cú pháp; chỉ bật deliverability checks khi workflow yêu cầu và test harness có DNS controls.
+**Note:** dedicated email validators may differ on local/test-only domains or Unicode depending on version. For non-sending tests, pick addresses/fixtures supported by the library's syntax checker; enable deliverability checks only when workflows require them and test harnesses control DNS.
 
-Test cần phân biệt **lỗi do validation mong đợi** với lỗi dependency/setup. Đừng dùng assert "bất kỳ exception nào cũng là PASS" nếu có thể viết exception type hợp đồng rõ.
+Tests must distinguish **expected validation exceptions** from dependency/setup failures. Avoid asserting "any exception passes" when a contract-specific exception type can be verified.
 
-## 43. Test message structure: parser là oracle chính
+## 43. Testing message structure: the parser is the primary oracle
 
-Một serialized email message có thể chứa:
+A serialized email message may contain:
 
-- Encoded subject Unicode.
-- Folded header lines hợp lệ.
+- Encoded Unicode subjects.
+- Valid folded header lines.
 - MIME boundaries.
 - `Content-Transfer-Encoding`.
 - Multiple MIME parts.
 - Encoded attachment filenames.
 
-Vì vậy oracle tốt không phải "raw bytes không có ký tự xuống dòng", mà là:
+Hence a strong oracle is not "raw bytes contain no newline characters," but rather:
 
 ```text
 For each accepted input:
@@ -1347,7 +1346,7 @@ For each accepted input:
   transport envelope recipients match policy
 ```
 
-Với input không hợp lệ:
+For rejected input:
 
 ```text
 For each rejected input:
@@ -1357,78 +1356,78 @@ For each rejected input:
   error does not leak data or create a new injection sink
 ```
 
-**Thư viện parsing trong test phải độc lập đủ để kiểm tra output**, không chỉ lặp lại cùng một chuỗi kỳ vọng từ chính builder đang được test. Có thể dùng parser chuẩn ngôn ngữ hoặc công cụ mail capture chuyên dụng trong môi trường test.
+**The parsing library in tests must be independent enough to validate output**, not merely repeating expected strings from the builder under test. Use standard language parsers or dedicated mail-capture tools in the test environment.
 
-## 44. Integration test với SMTP giả
+## 44. Integration testing with a fake SMTP server
 
-Một test gửi mail end-to-end trong local/staging có thể sử dụng:
+End-to-end mail tests in local/staging can use:
 
-- Fake SMTP server chỉ nhận thư trong môi trường cô lập.
-- Test mode của provider có xác nhận **không phát thư thật**.
-- Stream/in-memory transport kết hợp kiểm tra provider payload.
-- Network policy không cho SMTP/HTTPS egress tới hệ thống ngoài.
+- A fake SMTP server capturing mail inside an isolated environment.
+- Provider test mode verified **not to deliver real mail**.
+- Stream/in-memory transport paired with provider payload inspection.
+- Network policies blocking outbound SMTP/HTTPS egress to external systems.
 
-Các assertion:
+Assertions:
 
-1. `MAIL FROM`/envelope sender là tài khoản hệ thống được duyệt.
-2. `RCPT TO` chỉ gồm recipients hợp lệ theo policy.
-3. Không có recipients phát sinh từ text `Subject`/`Reply-To`.
-4. Parsed headers có đúng số lượng và giá trị.
-5. Header Unicode được decode đúng với các client/parser mục tiêu.
-6. MIME body chứa nội dung multiline hợp lệ, không lẫn vào header section.
-7. Email HTML được sanitize/encode riêng nếu chức năng cần.
-8. Số thư được tạo, retries và idempotency đúng.
-9. Provider errors được log an toàn và không có fallback raw MIME.
-10. Runtime/proxy/service configuration không bỏ qua validation của ứng dụng.
+1. `MAIL FROM`/envelope sender is the approved system account.
+2. `RCPT TO` contains only policy-authorized recipients.
+3. No recipients arise from `Subject`/`Reply-To` text.
+4. Parsed headers match exact counts and values.
+5. Unicode headers decode cleanly in target clients/parsers.
+6. MIME bodies hold valid multiline content without bleeding into headers.
+7. HTML email content is separately sanitized/encoded if used.
+8. Message count, retries, and idempotency behave accurately.
+9. Provider errors are logged safely without raw MIME fallbacks.
+10. Runtime/proxy/service configuration never bypasses application validation.
 
-**Tuyệt đối không dùng địa chỉ người thật để kiểm thử lỗi injection**. Dùng example/test domains và mail transport local không relay ra ngoài.
+**Never use real people's email addresses when testing injection flaws.** Use example/test domains and local non-relaying transports.
 
-## 45. Ma trận kiểm thử Email header injection
+## 45. Email header injection test matrix
 
-| Test case | Sink | Kỳ vọng |
+| Test case | Sink | Expected result |
 |---|---|---|
-| Subject bình thường | `Subject` | Một trường, text đúng |
-| Subject tiếng Việt có dấu | `Subject` | Unicode serialize/decode đúng |
-| Subject `"A\r\nX-Test: x"` | `Subject` | Reject trước transport |
-| Subject có CR/LF đơn lẻ | `Subject` | Reject |
-| Subject có TAB/NUL | `Subject` | Reject theo policy |
-| Subject dài quá limit | `Subject` | Reject |
-| Subject có dấu `:` hoặc `@` | `Subject` | Vẫn là data hợp lệ nếu contract cho phép |
-| Reply-To một mailbox hợp lệ | `Reply-To` | Đúng một mailbox |
-| Reply-To address-list có dấu phẩy | `Reply-To` | Reject khi contract một mailbox |
-| Reply-To có newline | `Reply-To` | Reject |
-| Tên hiển thị tiếng Việt | `From`/display name | Library quote/encode đúng |
-| Người dùng đề xuất `From` khác | `From` | Không được thay verified sender |
-| Request có `to/cc/bcc` ngoài contract | Provider payload | Bị bỏ qua/từ chối, không thêm recipients |
-| Body multiline | MIME text body | Nội dung nhiều dòng hợp lệ |
-| Body chứa literal `"Bcc:"` | MIME text body | Không tạo header mới |
-| Attachment filename Unicode | MIME part | Parameter encoding đúng chuẩn |
-| Custom header từ client | Header map | Không được thêm ngoài allowlist |
-| DB subject cũ chứa controls | Background worker | Reject/fallback theo contract |
-| Provider/API retry | Delivery | Không gửi lặp do retry sai |
-| HTML body chứa markup ngoài | HTML email | Encode/sanitize theo policy riêng |
-| Request có link ngoài policy | HTML email/link | Bị chặn hoặc dùng URL server-built |
-| Log message chứa newline | Alert subject | Không gây header/line forging |
-| Fake transport envelope | SMTP/provider | Chỉ approved recipients |
-| Email library upgrade | Serialized output | Regression tests giữ đúng behavior |
+| Normal subject | `Subject` | Single field, exact text |
+| Accented Vietnamese subject | `Subject` | Unicode serializes and decodes cleanly |
+| Subject `"A\r\nX-Test: x"` | `Subject` | Rejected before transport |
+| Subject with standalone CR/LF | `Subject` | Rejected |
+| Subject with TAB/NUL | `Subject` | Rejected per policy |
+| Oversized subject | `Subject` | Rejected |
+| Subject with `:` or `@` | `Subject` | Remains valid data if contract permits |
+| Valid single-mailbox Reply-To | `Reply-To` | Exactly one mailbox |
+| Comma-separated Reply-To list | `Reply-To` | Rejected under single-mailbox contract |
+| Reply-To with newline | `Reply-To` | Rejected |
+| Vietnamese display name | `From`/display name | Quoted/encoded properly by library |
+| User proposes different `From` | `From` | Cannot replace verified sender |
+| Request includes out-of-contract `to/cc/bcc` | Provider payload | Ignored/rejected; no recipients added |
+| Multiline body | MIME text body | Valid multiline content |
+| Body containing literal `"Bcc:"` | MIME text body | Does not create a new header |
+| Unicode attachment filename | MIME part | Standard-compliant parameter encoding |
+| Client-supplied custom header | Header map | Blocked outside allowlist |
+| Legacy DB subject with controls | Background worker | Rejected or safe fallback per contract |
+| Provider/API retry | Delivery | No duplicate sends on retry |
+| HTML body with external markup | HTML email | Encoded/sanitized per dedicated policy |
+| Request with out-of-policy link | HTML email/link | Blocked or uses server-built URL |
+| Log message with newline | Alert subject | Causes no header or line forging |
+| Fake transport envelope | SMTP/provider | Only approved recipients |
+| Email library upgrade | Serialized output | Regression tests preserve behavior |
 
-Nếu kiểm thử bất kỳ trường hợp nào yêu cầu **actual send**, chỉ dùng fake transport hoặc test mode đã xác nhận không phát thư ra bên ngoài.
+If any test requires **actual sending**, use only a fake transport or verified non-delivering test mode.
 
-## 46. Property-based testing: kiểm soát mọi biến thể đầu vào
+## 46. Property-based testing: covering input variations
 
-Thay vì phụ thuộc một vài chuỗi marker, có thể dùng property-based tests cho:
+Rather than relying on a handful of marker strings, run property-based tests over:
 
-- Unicode bình thường: tiếng Việt, emoji, dấu câu, combining marks.
-- CR, LF, CRLF ở đầu/giữa/cuối.
+- Ordinary Unicode: Vietnamese, emoji, punctuation, combining marks.
+- CR, LF, CRLF at start/middle/end.
 - NUL, TAB, DEL, C0/C1 controls.
-- Chuỗi rất dài, empty, sai kiểu.
-- Address strings với commas, comments, angle brackets, quotes và Unicode.
-- MIME parameter-like text: `;`, `=`, dấu ngoặc.
-- Percent-encoded sequences từ HTTP query và giá trị sau decode.
-- Values qua DB/queue và từ webhook/CSV import.
-- Multipart/attachment filenames và message headers nhiều dòng sau serialization.
+- Very long, empty, or wrong-type strings.
+- Address strings with commas, comments, angle brackets, quotes, and Unicode.
+- MIME parameter-like text: `;`, `=`, parentheses.
+- Percent-encoded sequences from HTTP queries and post-decode values.
+- Values passing through DB/queues and webhook/CSV imports.
+- Multipart/attachment filenames and multiline serialized message headers.
 
-Property quan trọng:
+Key properties:
 
 ```text
 For all accepted subject strings:
@@ -1443,11 +1442,11 @@ For all recipient inputs accepted by the business API:
   envelope recipients remain within policy
 ```
 
-**Không fuzz bằng cách tự động gửi hàng nghìn thư** hoặc sử dụng domain thật. Dùng pure helpers và in-memory mail builders; nếu cần HTTP integration test, mock provider và giới hạn số cases.
+**Do not fuzz by automatically sending thousands of emails** or targeting real domains. Use pure helpers and in-memory mail builders; for HTTP integration tests, mock providers and bound test cases.
 
-## 47. Lớp mail relay, anti-spam gateway và normalization
+## 47. Mail relays, anti-spam gateways, and normalization
 
-Một message có thể đi qua:
+A message can traverse:
 
 ```text
 Application
@@ -1468,52 +1467,52 @@ Mailbox provider
 Recipient email client
 ```
 
-Từng lớp có thể:
+Each hop may:
 
-- Re-encode subject.
+- Re-encode the subject.
 - Fold/unfold header lines.
-- Thêm `Received`/`Authentication-Results`.
-- Thêm hoặc thay đổi một số MIME headers.
-- Chèn unsubscribe/list metadata theo chính sách.
-- Reject message malformed.
-- Áp DKIM signatures hoặc xử lý Bcc/envelope.
-- Quét attachments/links và thay đổi HTML body.
+- Add `Received`/`Authentication-Results`.
+- Add or modify certain MIME headers.
+- Insert unsubscribe/list metadata per policy.
+- Reject malformed messages.
+- Apply DKIM signatures or process Bcc/envelopes.
+- Scan attachments/links and rewrite HTML bodies.
 
-Do đó cần kiểm thử theo tầng:
+Test in layers:
 
-- Unit: chính sách nguồn/field.
+- Unit: source/field policies.
 - Message builder: serialized MIME structure.
 - Test transport: envelope recipients.
-- Provider staging/test mode: exact API payload và headers.
-- Sample mail client: Unicode/filename presentation khi cần.
+- Provider staging/test mode: exact API payloads and headers.
+- Sample mail clients: Unicode/filename rendering where needed.
 
-**Không suy rằng raw MIME bytes do app tạo sẽ giống từng byte message người nhận cuối nhận**, vì relay có thể thêm/fold/re-encode fields. Điều cần giữ là **cấu trúc, quyền và ngữ nghĩa bất biến theo contract**.
+**Do not assume raw MIME bytes emitted by the app match byte-for-byte what the end recipient receives**, since relays may add, fold, or re-encode fields. What must remain invariant are **structure, permissions, and contract semantics**.
 
-## 48. Least privilege và vận hành an toàn
+## 48. Least privilege and safe operations
 
-Một ứng dụng web chỉ cần gửi thư hỗ trợ không cần quyền gửi campaign số lượng lớn hay truy cập mọi contacts.
+A web app sending support emails does not need permission to send bulk campaigns or read all contacts.
 
-Các lớp phòng vệ:
+Defense layers:
 
-- API key/SMTP credential với **send scope** tối thiểu.
-- Verified sender domain và mailbox cố định.
-- Recipient policy theo loại tác vụ.
-- Quotas/rate limits và audit theo tenant/account.
-- Không expose raw MIME option qua client API nếu không cần.
-- Không cấp quyền đọc PII ngoài scope cho template renderer/mail worker.
-- Network egress chỉ tới mail provider được duyệt.
-- Retry/backoff và dead-letter queue có kiểm soát.
-- Không log raw emails/credentials một cách mặc định.
-- Alert khi provider ghi nhận recipients/volume bất thường.
-- Kiểm tra webhooks của provider với xác thực nguồn/chữ ký phù hợp.
+- API keys/SMTP credentials with minimal **send scope**.
+- Verified sender domains and fixed mailboxes.
+- Task-specific recipient policies.
+- Quotas/rate limits and auditing per tenant/account.
+- Never expose raw MIME options through client APIs unnecessarily.
+- Never grant template renderers or mail workers access to out-of-scope PII.
+- Restrict network egress solely to approved mail providers.
+- Controlled retry/backoff and dead-letter queues.
+- Never log raw emails or credentials by default.
+- Alert when providers report anomalous recipients or volumes.
+- Verify provider webhooks via source authentication/signatures.
 
-Những điều này **giảm blast radius**, nhưng không thay việc sửa input-to-header boundary. Một worker ít quyền vẫn có thể gây phiền nhiễu/spam hoặc leak dữ liệu nếu recipients bị kiểm soát sai.
+These controls **reduce blast radius**, without replacing fixes at the input-to-header boundary. A low-privilege worker can still spam or leak data if recipients are poorly controlled.
 
-## 49. Case study: form liên hệ gửi thư tới bộ phận hỗ trợ
+## 49. Case study: contact form sending mail to support
 
-### 49.1. Bối cảnh
+### 49.1. Context
 
-Một trang `/contact` nhận:
+A `/contact` page accepts:
 
 ```json
 {
@@ -1524,16 +1523,16 @@ Một trang `/contact` nhận:
 }
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Thư **luôn** gửi tới `helpdesk@example.test`.
-- `From` **luôn** là `support@example.test`.
-- `Reply-To` là **một địa chỉ visitor hợp lệ**.
-- Subject là text một dòng.
-- Body có thể nhiều dòng.
-- Không có Cc/Bcc do người gửi form điều khiển.
+- Email **always** goes to `helpdesk@example.test`.
+- `From` is **always** `support@example.test`.
+- `Reply-To` is **one valid visitor address**.
+- Subject is single-line text.
+- Body may be multiline.
+- No caller-controlled Cc/Bcc.
 
-### 49.2. Thiết kế cũ
+### 49.2. Legacy design
 
 ```python
 raw = (
@@ -1547,17 +1546,17 @@ raw = (
 send_raw_message(raw)
 ```
 
-Những lỗi chính:
+Primary flaws:
 
-1. Raw string concatenation ở header sink.
-2. Không validate one-mailbox.
-3. Không bảo vệ sender/recipient envelope như một quyền riêng.
-4. Không có Unicode MIME serializer cho subject.
-5. Không có anti-abuse/rate limit.
-6. Dữ liệu có thể xuất phát từ record đã lưu hoặc API khác.
-7. Response lỗi có thể phản chiếu raw input vào HTML/log.
+1. Raw string concatenation at the header sink.
+2. No single-mailbox validation.
+3. No authorization controls over sender/recipient envelope.
+4. No Unicode MIME serializer for subjects.
+5. No anti-abuse or rate limiting.
+6. Data could originate from stored records or another API.
+7. Error responses may reflect raw input into HTML or logs.
 
-### 49.3. Thiết kế mới
+### 49.3. New design
 
 ```text
 Contact form request
@@ -1586,165 +1585,165 @@ Fake SMTP for tests / production trusted provider
 Audit request ID + recipient count (redacted)
 ```
 
-### 49.4. Bộ test hồi quy
+### 49.4. Regression suite
 
-| Ca | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Form bình thường | Một thư đến helpdesk |
-| Subject tiếng Việt | Hiển thị đúng sau MIME decoding |
-| Subject chứa `\r\n` | API reject, không gửi |
-| Email chứa comma/address-list | Reject, không thêm người nhận |
-| Email chứa CR/LF | Reject, không gửi |
-| Request có field `bcc` ẩn | Không cấp quyền, không thêm recipient |
-| Body chứa `"Bcc:"` literal | Vẫn nằm trong body |
-| Form gửi quá nhanh | Rate limit/quota hoạt động |
-| Provider lỗi tạm | Retry có idempotency, không phát thư lặp |
-| Email/subject trong DB cũ | Validation lại trước mail sink |
-| Log/HTML error response | Không lộ raw data hoặc tạo injection mới |
-| Mailer upgrade | Header/envelope regression tests còn đạt |
+| Normal form submission | One email delivered to helpdesk |
+| Vietnamese subject | Renders properly after MIME decoding |
+| Subject containing `\r\n` | API rejects; nothing sent |
+| Email with comma/address-list | Rejected; no extra recipients added |
+| Email with CR/LF | Rejected; nothing sent |
+| Request with hidden `bcc` field | Unauthorized; no recipient added |
+| Body containing literal `"Bcc:"` | Remains inside body |
+| Rapid form submissions | Rate limits/quotas trigger |
+| Transient provider error | Idempotent retry without duplicate emails |
+| Legacy DB email/subject | Re-validated before mail sink |
+| Log/HTML error response | Leaks no raw data or new injection |
+| Mailer upgrade | Header/envelope regressions still pass |
 
-### 49.5. Bài học
+### 49.5. Lesson learned
 
-**Không được để người gửi form tự định nghĩa message fields hoặc SMTP recipients.** Một email có subject Unicode đúng, body nhiều dòng hợp lệ và gửi bằng API chuyên dụng vẫn cần **authorization và anti-abuse**. Việc chặn CRLF trong header values là điều kiện cần, không đủ để kiểm soát quyền gửi thư.
+**Never let form submitters define message fields or SMTP recipients.** Even an email with proper Unicode subjects, valid multiline bodies, and a dedicated API still requires **authorization and anti-abuse**. Blocking CRLF in header values is necessary, not sufficient, to govern mail-sending authority.
 
-## 50. Những hiểu nhầm thường gặp
+## 50. Common misconceptions
 
-### "Đã chặn CRLF thì email chắc chắn an toàn"
+### "Once CRLF is blocked, email is definitely safe"
 
-Không. Một client vẫn có thể tự chọn `to/cc/bcc` qua API, thay sender identity hoặc gửi vô hạn email nếu policy lỏng.
+No. Clients may still select `to/cc/bcc` via API parameters, alter sender identity, or send unlimited emails under loose policies.
 
-### "Chỉ cần escape HTML cho Subject"
+### "Just HTML-escape the Subject"
 
-Không. HTML entities dành cho HTML parser, không thay RFC 5322/MIME header serialization.
+No. HTML entities target HTML parsers, not RFC 5322/MIME header serialization.
 
-### "Header folding có CRLF tức là có injection"
+### "Header folding uses CRLF, so folding means injection"
 
-Không. Folding do thư viện tạo ra theo grammar hợp lệ khác với CRLF do caller tự chèn vào input.
+No. Library-generated folding per valid grammar differs from caller-inserted CRLF inside input.
 
-### "Có chữ Bcc trong email body nghĩa là đã gửi thêm người"
+### "Seeing `Bcc` in the email body means extra people received it"
 
-Không. Phải kiểm tra parsed message header và **SMTP envelope recipient list**.
+No. Inspect parsed message headers and the **SMTP envelope recipient list**.
 
-### "Email parser đã accept thì người dùng có quyền gửi"
+### "If the email parser accepts it, the user is authorized to send"
 
-Không. Syntax validation không xác thực mailbox ownership, recipient consent hoặc quyền sử dụng sender domain.
+No. Syntax validation does not verify mailbox ownership, recipient consent, or permission to use a sender domain.
 
-### "Dùng DKIM là chống header injection"
+### "Using DKIM prevents header injection"
 
-Không. DKIM giải quyết khía cạnh xác thực/tính toàn vẹn của email đã ký, không sửa lỗi ứng dụng tự xây header từ input.
+No. DKIM addresses authentication/integrity of signed mail, not application bugs building headers from input.
 
-### "Email body không được phép có newline"
+### "Email bodies cannot contain newlines"
 
-Sai. Text body nhiều dòng hoàn toàn bình thường; điều cần chặn là control characters trong **header input** theo contract.
+False. Multiline text bodies are completely normal; what must be blocked are control characters in **header inputs** per contract.
 
-### "MIME encoded-word dùng được cho mọi field"
+### "MIME encoded-word works for every field"
 
-Không. Encoding thuộc ngữ pháp và vị trí cụ thể của header; address, filename parameter, Subject và SMTP envelope có yêu cầu khác nhau.
+No. Encoding depends on header grammar and position; addresses, filename parameters, Subject, and SMTP envelopes have distinct requirements.
 
-### "Nodemailer hoặc EmailMessage làm mọi input tự động trusted"
+### "Nodemailer or `EmailMessage` makes all inputs automatically trusted"
 
-Không. Mail library có thể serialize đúng nhưng ứng dụng vẫn có thể truyền vào **địa chỉ/field/attachment ngoài quyền**.
+No. Mail libraries serialize cleanly, yet applications can still pass **unauthorized addresses, fields, or attachments**.
 
-### "Lưu dữ liệu bằng prepared statement rồi là an toàn"
+### "Storing data with prepared statements makes it safe"
 
-Không. Dữ liệu DB vẫn có thể thành header syntax ở một background worker nếu xây raw MIME.
+No. DB data can still become header syntax in a background worker constructing raw MIME.
 
-### "Một unit test đã thấy exception khi có CRLF là đủ"
+### "One unit test throwing an exception on CRLF is enough"
 
-Không. Cần test toàn bộ route, mail builder, provider payload và recipients thực tế, gồm cả các trường hợp không cần CRLF.
+No. Test the full route, mail builder, provider payload, and actual recipients, including non-CRLF vectors.
 
-### "HTML email và header injection là một"
+### "HTML email injection and header injection are the same"
 
-Không. HTML body/links là browser/email-client rendering sink; header fields thuộc RFC 5322/MIME; phòng vệ khác nhau.
+No. HTML bodies/links target browser/email-client rendering sinks; header fields belong to RFC 5322/MIME; defenses differ.
 
-## 51. Quy trình review codebase cho Email header injection
+## 51. Codebase review workflow for email header injection
 
-1. **Inventory sources:** HTTP form/query/body, webhook, DB, queue, CSV import, log alerts, CRM và AI-generated text.
+1. **Inventory sources:** HTTP forms/queries/bodies, webhooks, DBs, queues, CSV imports, log alerts, CRM, and AI-generated text.
 2. **Inventory sinks:** raw MIME builders, `EmailMessage` headers, Nodemailer `sendMail`, Jakarta Mail `setHeader`/`setRecipients`, provider JSON APIs, SMTP clients.
-3. **Tách quyền:** ai có thể quyết định From/To/Cc/Bcc/Reply-To, attachments, template, subject và body?
-4. **Loại bỏ raw header concatenation** nếu có thư viện chuyên dụng.
-5. **Subject một dòng:** type, length, control chars, Unicode policy.
-6. **One-mailbox Reply-To:** parse/validate đúng syntax; không nhận raw address list.
-7. **From/To server-owned** cho các form cần đích cố định.
-8. **Envelope:** test recipient set và sender, không chỉ parsed To header.
-9. **Custom headers:** chỉ allowlist field names/values được phép.
-10. **MIME:** dùng API cho plain/HTML/attachments; kiểm tra filename/charset/boundary.
-11. **HTML/URL:** encode/sanitize theo sink, không cho arbitrary links ngoài policy.
+3. **Separate authority:** who controls From/To/Cc/Bcc/Reply-To, attachments, templates, subject, and body?
+4. **Eliminate raw header concatenation** wherever dedicated libraries exist.
+5. **Single-line Subject:** type, length, control chars, Unicode policy.
+6. **Single-mailbox Reply-To:** parse/validate exact syntax; reject raw address lists.
+7. **Server-owned From/To** for fixed-destination forms.
+8. **Envelope:** test recipient set and sender, not just parsed `To` headers.
+9. **Custom headers:** allowlist permitted field names and values only.
+10. **MIME:** use APIs for plain/HTML/attachments; inspect filenames/charsets/boundaries.
+11. **HTML/URL:** encode/sanitize per sink; block arbitrary out-of-policy links.
 12. **Anti-abuse:** auth, quotas, rate limits, provider scopes, idempotency.
-13. **Errors/logs:** không phản chiếu raw values sang HTTP/email headers, HTML hoặc log viewer.
-14. **Second-order flows:** dữ liệu từ DB/queue và legacy records phải validate khi tạo thư.
-15. **Test suite:** validators, serialized headers, fake transport envelope, negative cases và provider staging.
-16. **Deployment:** kiểm tra relays, Unicode/SMTPUTF8 support, bounce handling và audit.
-17. **Review khi nâng phiên bản** mail library/provider/framework để phát hiện thay đổi folding/serialization.
+13. **Errors/logs:** never reflect raw values into HTTP/email headers, HTML, or log viewers.
+14. **Second-order flows:** validate DB/queue data and legacy records when composing mail.
+15. **Test suite:** validators, serialized headers, fake transport envelopes, negative cases, and provider staging.
+16. **Deployment:** verify relays, Unicode/SMTPUTF8 support, bounce handling, and auditing.
+17. **Re-review on upgrades** of mail libraries, providers, or frameworks to catch folding/serialization changes.
 
-**Một search codebase tìm `"Subject:"` hoặc `sendMail` là khởi đầu, không phải kết luận**. Cần theo dõi dữ liệu thực sự đi từ user-controlled source vào field hoặc recipient policy nào.
+**Searching a codebase for `"Subject:"` or `sendMail` is a starting point, not a conclusion.** Trace where user-controlled sources flow into fields or recipient policies.
 
-## 52. Checklist triển khai và kiểm thử
+## 52. Implementation and testing checklist
 
-- [ ] Không tự nối raw `"Subject: " + input + "\r\n"` hoặc các header lines khác.
-- [ ] Header names được server chọn và giới hạn; caller không được thêm fields ngoài nghiệp vụ.
-- [ ] Subject được kiểm tra kiểu, một dòng, độ dài và control chars.
-- [ ] CR, LF, CRLF, NUL, TAB và C0/C1 controls được kiểm tra theo contract field.
-- [ ] Không dùng HTML escaping/URL encoding/CSV quoting làm "email header sanitizer" chung.
-- [ ] Mail library chịu trách nhiệm RFC 5322/MIME folding/encoding.
-- [ ] Subject Unicode và display name Unicode được test trên mail parser/client mục tiêu.
-- [ ] Phân biệt RFC 2047, RFC 2231, SMTPUTF8/RFC 6532 và HTTP filename*.
-- [ ] Email addresses được validate bằng parser/library phù hợp, không chỉ có dấu `@`.
-- [ ] Khi yêu cầu một mailbox, từ chối address lists và raw header syntax.
-- [ ] From identity đến từ cấu hình/provider được ủy quyền.
-- [ ] To/Cc/Bcc recipients được quyết định bởi policy và role, không tự lấy từ arbitrary request.
-- [ ] Reply-To có quyền hạn riêng, không đồng nghĩa cho phép đổi From.
-- [ ] Envelope sender/recipients được kiểm tra trong integration tests.
-- [ ] Body multiline hợp lệ, không bị đưa nhầm vào header.
-- [ ] HTML body có output encoding/sanitization và URL policy riêng.
-- [ ] Attachment filenames và MIME types được serialize theo field-specific API.
-- [ ] Không đưa raw `headers`/`raw`/`envelope` options từ request vào mail provider.
-- [ ] Provider API key, SMTP credentials và sender domain được bảo vệ/giới hạn.
-- [ ] Rate limits, quotas, recipient restrictions và idempotency được triển khai theo use case.
-- [ ] Log/alert/CSV/DB/queue values vẫn bị coi là dữ liệu ít tin cậy ở mail sink.
-- [ ] Errors không tạo thêm HTTP header injection, log forging hoặc XSS.
-- [ ] Test malformed input không tạo email/queue task/side effects.
-- [ ] Unit tests kiểm tra header values; parser tests kiểm tra field counts và MIME structure.
-- [ ] Integration tests dùng fake transport, không gửi thư thật ra Internet.
-- [ ] Test exact envelope recipients và provider payload theo chính sách.
-- [ ] Test email header folding/Unicode mà không nhầm CRLF hợp lệ do thư viện tạo với injected CRLF.
-- [ ] Test các luồng tạo mail nền và dữ liệu legacy (second-order injection).
-- [ ] Có regression tests khi thay mailer/provider, relay hoặc workflow gửi thư.
+- [ ] No manual concatenation of raw `"Subject: " + input + "\r\n"` or other header lines.
+- [ ] Header names are server-selected and restricted; callers cannot inject out-of-scope fields.
+- [ ] Subject is checked for type, single line, length, and control characters.
+- [ ] CR, LF, CRLF, NUL, TAB, and C0/C1 controls are checked per field contract.
+- [ ] HTML escaping, URL encoding, and CSV quoting are never used as generic "email header sanitizers."
+- [ ] The mail library handles RFC 5322/MIME folding and encoding.
+- [ ] Unicode subjects and display names are tested on target mail parsers/clients.
+- [ ] Distinguished RFC 2047, RFC 2231, SMTPUTF8/RFC 6532, and HTTP `filename*`.
+- [ ] Email addresses are validated via appropriate parsers/libraries rather than merely checking `@`.
+- [ ] When one mailbox is required, address lists and raw header syntax are rejected.
+- [ ] `From` identity comes from authorized configuration/provider accounts.
+- [ ] `To`/`Cc`/`Bcc` recipients follow policy and roles rather than arbitrary request data.
+- [ ] `Reply-To` carries scoped permission and never implies authority to change `From`.
+- [ ] Envelope sender/recipients are verified in integration tests.
+- [ ] Multiline bodies work properly without leaking into headers.
+- [ ] HTML bodies enforce dedicated output encoding/sanitization and URL policies.
+- [ ] Attachment filenames and MIME types are serialized using field-specific APIs.
+- [ ] Raw `headers`/`raw`/`envelope` options from requests are never forwarded to mail providers.
+- [ ] Provider API keys, SMTP credentials, and sender domains are protected and scoped.
+- [ ] Rate limits, quotas, recipient restrictions, and idempotency are enforced per use case.
+- [ ] Log/alert/CSV/DB/queue values are still treated as low-trust data at mail sinks.
+- [ ] Errors never create HTTP header injection, log forging, or XSS.
+- [ ] Malformed-input tests confirm no emails, queue tasks, or side effects occur.
+- [ ] Unit tests check header values; parser tests verify field counts and MIME structure.
+- [ ] Integration tests use fake transports without sending real Internet mail.
+- [ ] Tests verify exact envelope recipients and provider payloads per policy.
+- [ ] Header folding/Unicode tests distinguish valid library CRLF from injected CRLF.
+- [ ] Tests cover background mailers and legacy data (second-order injection).
+- [ ] Regressions run whenever changing mailers, providers, relays, or mail workflows.
 
-## 53. Liên hệ với các nhóm injection khác
+## 53. Relationship to other injection classes
 
-Cùng một input có thể đi qua nhiều interpreter. Kỹ thuật chống injection phải theo **đích sử dụng**:
+One input can traverse multiple interpreters. Injection defenses must match the **target sink**:
 
-| Nhóm injection | Interpreter/sink | Phòng vệ chính |
+| Injection class | Interpreter/sink | Primary defense |
 |---|---|---|
-| **Email header injection** | RFC 5322/MIME header parser/serializer | Typed mail APIs, one-line/field validation, recipient authorization |
-| **SMTP protocol injection** | SMTP command/state parser | Transport library, không dựng raw SMTP commands |
-| **HTTP header/CRLF injection** | HTTP field grammar/framing | Framework header API, field-specific validation |
-| **Log injection** | Log line/structured viewer | Structured logging, escape controls, redact |
+| **Email header injection** | RFC 5322/MIME header parser/serializer | Typed mail APIs, single-line/field validation, recipient authorization |
+| **SMTP protocol injection** | SMTP command/state parser | Transport libraries; never assemble raw SMTP commands |
+| **HTTP header/CRLF injection** | HTTP field grammar/framing | Framework header APIs, field-specific validation |
+| **Log injection** | Log line/structured viewer | Structured logging, control escaping, redaction |
 | **CSV formula injection** | Spreadsheet formula parser | CSV cell policy + formula-safe export |
 | **HTML email / XSS** | HTML rendering | HTML escaping/sanitization, URL policy |
-| **Open redirect** | URL navigation | Route ID, parsed URL allowlist |
-| **SQL injection** | SQL parser | Prepared statement, bind parameters |
-| **NoSQL injection** | Query operator DSL | Schema/DSL allowlist |
-| **OS command injection** | Shell interpreter | Không ghép shell strings, fixed executable/argv |
-| **Argument injection** | CLI option parser | Allowlist options/operand grammar |
-| **LDAP injection** | LDAP filter/DN parser | Filter binding/escaping theo grammar |
+| **Open redirect** | URL navigation | Route IDs, parsed URL allowlists |
+| **SQL injection** | SQL parser | Prepared statements, bind parameters |
+| **NoSQL injection** | Query operator DSL | Schema/DSL allowlists |
+| **OS command injection** | Shell interpreter | Avoid shell string assembly; fixed executable/argv |
+| **Argument injection** | CLI option parser | Option allowlists / operand grammar |
+| **LDAP injection** | LDAP filter/DN parser | Grammar-specific filter binding/escaping |
 | **XPath/XQuery injection** | XML query evaluator | Variable binding, fixed query source |
-| **Template injection/SSTI** | Template engine | Template source tin cậy, bind context data |
-| **Prompt injection** | LLM/agent/tool orchestration | Tách chỉ thị khỏi content, server tool authorization |
+| **Template injection/SSTI** | Template engine | Trusted template source, bound context data |
+| **Prompt injection** | LLM/agent/tool orchestration | Separate instructions from content; server tool authorization |
 
-Ví dụ một contact form có thể lưu subject bằng SQL prepared statement (an toàn SQL) rồi dùng raw message string (email header injection); thêm HTML link chưa validate trong body (URL abuse); cuối cùng ghi log raw có newline (log forging). **Mỗi parser mới cần một lớp bảo vệ riêng.**
+For instance, a contact form might save a subject with a SQL prepared statement (SQL-safe), then concatenate a raw message string (email header injection), embed an unvalidated HTML link in the body (URL abuse), and write raw newline-bearing text to logs (log forging). **Each new parser demands its own defense layer.**
 
-## 54. Tổng kết
+## 54. Summary
 
-**Email header injection** xuất hiện khi dữ liệu chưa tin cậy được ứng dụng hoặc một lớp gửi thư diễn giải như **cú pháp message header** thay vì nội dung của một field đã được giới hạn. CRLF, header folding và MIME encoding là những thành phần cần hiểu để xác định đúng ranh giới, nhưng một ứng dụng an toàn không thể chỉ dựa vào việc thay vài ký tự.
+**Email header injection** occurs when untrusted data is interpreted by an application or mail layer as **message header syntax** rather than bounded field content. Understanding CRLF, header folding, and MIME encoding is essential for locating boundaries, yet safe applications cannot rely on stripping a few characters alone.
 
-Phòng vệ ưu tiên:
+Primary defenses:
 
-1. **Không tự dựng raw email headers** bằng string concatenation; dùng `EmailMessage`, Nodemailer, Jakarta Mail hoặc provider APIs có cấu trúc.
-2. **Validate đúng từng field**: subject một dòng; Reply-To là một mailbox; From/To/Cc/Bcc theo quyền; filenames/HTML body theo grammar tương ứng.
-3. **Kiểm soát SMTP envelope và gửi thư thực tế**, tách khỏi những trường hiển thị bên trong message.
-4. **Áp các lớp chống lạm dụng** như rate limit, quotas, sender identity và authorization.
-5. **Kiểm thử an toàn trong bộ nhớ/fake transport**, xác minh parsed headers, envelope recipients và error paths, bao gồm dữ liệu đã lưu trước đó.
+1. **Never build raw email headers** via string concatenation; use `EmailMessage`, Nodemailer, Jakarta Mail, or structured provider APIs.
+2. **Validate each field appropriately**: single-line subjects; single-mailbox `Reply-To`; authorized `From`/`To`/`Cc`/`Bcc`; grammar-matched filenames and HTML bodies.
+3. **Control the SMTP envelope and actual delivery**, separately from displayed message headers.
+4. **Enforce anti-abuse controls** such as rate limits, quotas, sender identities, and authorization.
+5. **Test safely in memory or with fake transports**, verifying parsed headers, envelope recipients, error paths, and previously stored data.
 
-Tiêu chí cuối cùng không phải "chuỗi CRLF bị xóa" hay "email gửi thành công", mà là **dữ liệu chỉ được hiểu theo field đã định, thư chỉ đến đúng những người nhận được phép, cấu trúc MIME nhất quán và không có side effect ngoài contract**. Đó là cách kiểm soát Email header injection như một phần của phòng ngừa injection theo ngữ cảnh.
+The ultimate criterion is neither "CRLF stripped" nor "email sent successfully," but rather that **data is interpreted strictly within its designated field, mail reaches only authorized recipients, MIME structure stays consistent, and no out-of-contract side effects occur**. That is how email header injection is controlled as part of context-aware injection prevention.

@@ -1,27 +1,27 @@
-# Invalidate khi role đổi: vô hiệu hóa cache phân quyền an toàn
+# Invalidate on Role Change: Safely Invalidating Authorization Caches
 
-## 1. Bài toán: quyền đã đổi nhưng cache vẫn cho phép
+## 1. The problem: permissions changed, yet the cache still allows
 
-Trong hệ thống phân quyền, mỗi request thường cần kiểm tra **chủ thể (subject)**, **hành động (action)**, **tài nguyên (resource)** và **ngữ cảnh (context)**. Để giảm thời gian truy vấn membership, role, permission, ACL hoặc Policy Decision Point (PDP), ứng dụng có thể lưu tạm quyết định `ALLOW/DENY` và dữ liệu liên quan trong cache. Hiệu năng được cải thiện, nhưng cache cũng trở thành một phần của ranh giới bảo mật.
+In an authorization system, every request typically needs to check the **subject**, **action**, **resource**, and **context**. To reduce query time for memberships, roles, permissions, ACLs, or the Policy Decision Point (PDP), an application can temporarily store `ALLOW/DENY` decisions and related data in cache. Performance improves, but the cache also becomes part of the security boundary.
 
-Giả sử nhân viên An thuộc tenant Acme và có role `REPORT_ADMIN`, được phép gọi `report.export`. Lúc 09:00, kết quả `ALLOW` được lưu vào Redis trong 15 phút. Lúc 09:02, quản trị viên thu hồi role. Nếu 09:03 ứng dụng vẫn lấy `ALLOW` cũ từ cache, An có thể xuất dữ liệu sau khi quyền đã bị thu hồi. Việc cơ sở dữ liệu đã lưu role mới không bảo đảm mọi điểm truy cập thực thi quyền mới.
+Suppose employee An belongs to tenant Acme and has role `REPORT_ADMIN`, allowed to call `report.export`. At 09:00, the `ALLOW` result is stored in Redis for 15 minutes. At 09:02, an administrator revokes the role. If at 09:03 the application still fetches the old `ALLOW` from cache, An can export data after permission was revoked. Having the database store the new role does not ensure every access point enforces the new permission.
 
-**Invalidate khi role đổi** là quá trình làm cho các dữ liệu cache phụ thuộc vào role, permission hoặc membership trở nên **không còn được dùng để cấp quyền** khi những dữ kiện đó thay đổi. Đây là bài học trong chương **Caching** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, gắn trực tiếp với RBAC, ABAC, quyền cấp theo đối tượng/tenant, thực thi ở server, chính sách, kiểm toán và kiểm thử truy cập trái phép.
+**Invalidate on role change** is the process of ensuring cached data depending on roles, permissions, or memberships becomes **no longer usable to grant access** when those facts change. This lesson belongs to the **Caching** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, connecting directly to RBAC, ABAC, object/tenant-level permissions, server-side enforcement, policies, auditing, and unauthorized access testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện những cache chứa quyết định quyền hoặc dữ liệu đã được lọc quyền.
-- Phân biệt thay đổi role của một người, chỉnh sửa định nghĩa role và thay đổi membership/ACL.
-- Thiết kế cache key và cơ chế invalidation không trộn dữ liệu giữa user, tenant, resource hoặc policy version.
-- Lựa chọn giữa TTL, event-driven eviction, versioned keys và kiểm tra quyền từ nguồn có thẩm quyền.
-- Xác định giới hạn về độ trễ thu hồi quyền và xử lý sự cố cache/PDP theo `fail closed` khi cần.
-- Kiểm thử các tình huống thu hồi quyền, cấp quyền, thay role đồng thời với request, lỗi message bus và phiên JWT cũ.
+- Identify caches containing permission decisions or permission-filtered data.
+- Distinguish a single user's role change, editing a role definition, and membership/ACL changes.
+- Design cache keys and invalidation mechanisms that do not mix data across users, tenants, resources, or policy versions.
+- Choose between TTL, event-driven eviction, versioned keys, and permission checks from an authoritative source.
+- Define bounds on revocation latency and handle cache/PDP incidents with `fail closed` where required.
+- Test scenarios for permission revocation, granting permissions, role changes concurrent with requests, message bus failures, and stale JWT sessions.
 
-## 2. Phân biệt authentication với authorization
+## 2. Distinguishing authentication from authorization
 
-**Authentication** chứng minh danh tính của một chủ thể, ví dụ thông qua session cookie hoặc access token hợp lệ. **Authorization** quyết định chủ thể đó có được thao tác trên một tài nguyên cụ thể trong ngữ cảnh hiện tại không.
+**Authentication** proves the identity of a subject, for example via a valid session cookie or access token. **Authorization** decides whether that subject is allowed to operate on a specific resource in the current context.
 
-Một session còn hiệu lực không đồng nghĩa membership hoặc role còn hiệu lực. Sau khi role bị thu hồi, người dùng có thể vẫn đăng nhập bình thường nhưng không còn quyền `report.export`. Do đó:
+A valid session does not imply membership or roles remain valid. After a role is revoked, a user may still stay logged in normally while no longer having the `report.export` permission. Thus:
 
 ~~~text
 authenticated(subject) = true
@@ -34,63 +34,63 @@ authorize(
 ) = DENY
 ~~~
 
-Không thể chỉ xóa dữ liệu trong trình duyệt hoặc ẩn nút Export để bảo vệ API. Điểm thực thi quyền (**Policy Enforcement Point – PEP**) ở server phải lấy được dữ kiện hiện hành hoặc một bản cache đáp ứng yêu cầu về thời gian thu hồi. **Policy Decision Point (PDP)** tính quyết định, còn **Policy Information Point (PIP)** cung cấp vai trò, nhóm, trạng thái tenant, ACL và thuộc tính tài nguyên.
+You cannot merely clear browser data or hide an Export button to protect an API. The server-side **Policy Enforcement Point (PEP)** must obtain current facts or a cached copy meeting revocation latency requirements. The **Policy Decision Point (PDP)** computes the decision, while the **Policy Information Point (PIP)** supplies roles, groups, tenant state, ACLs, and resource attributes.
 
-## 3. Những loại cache nào chịu ảnh hưởng khi role thay đổi?
+## 3. Which caches are affected when a role changes?
 
-Role thay đổi có thể ảnh hưởng nhiều lớp cache hơn một key `user_permissions`:
+A role change can impact more cache layers than a single `user_permissions` key:
 
-| Lớp cache | Nội dung thường lưu | Rủi ro khi role đổi |
+| Cache layer | Typical stored content | Risk when role changes |
 | --- | --- | --- |
-| Permission cache | Tập quyền của user trong tenant | Tiếp tục thấy permission đã thu hồi |
-| Authorization decision cache | `ALLOW`/`DENY` cho user–action–resource | Dùng quyết định cũ |
-| Role definition cache | Mapping role → permissions | Toàn bộ user mang role có thể dùng mapping cũ |
-| Membership/group cache | User thuộc tenant, nhóm nào và trạng thái | User đã bị loại khỏi tenant vẫn được chấp nhận |
-| Resource/ACL cache | Owner, share grants, classification, tenant của object | Quyền cấp object đã đổi nhưng không có hiệu lực |
-| Response/data cache | JSON của GET, search results, facet, export manifest | Trả lại dữ liệu đã từng xem được nhưng hiện không có quyền |
-| Session/token claims | `roles` hoặc `permissions` nhúng trong JWT/session | Token chưa hết hạn vẫn mang quyền cũ |
-| Local L1 cache | Bản sao trong RAM của từng API instance | Xóa Redis nhưng node vẫn giữ `ALLOW` |
-| CDN/proxy/browser cache | Response HTTP đã cá nhân hóa | Người khác hoặc user cũ nhận dữ liệu từ cache ngoài server |
+| Permission cache | User's permission set within a tenant | Continues seeing revoked permissions |
+| Authorization decision cache | `ALLOW`/`DENY` for user–action–resource | Uses stale decision |
+| Role definition cache | Mapping role → permissions | All users holding the role may use stale mapping |
+| Membership/group cache | Which tenant and groups the user belongs to, and status | User removed from tenant is still accepted |
+| Resource/ACL cache | Owner, share grants, classification, object tenant | Object-level permission changed without taking effect |
+| Response/data cache | GET JSON, search results, facets, export manifests | Returns previously viewable data now unauthorized |
+| Session/token claims | `roles` or `permissions` embedded in JWT/session | Unexpired token still carries old permissions |
+| Local L1 cache | In-RAM copy on each API instance | Redis cleared yet node still holds `ALLOW` |
+| CDN/proxy/browser cache | Personalized HTTP responses | Others or former user receive data from off-server cache |
 
-**Không phải mọi cache đều cần cùng cách xóa.** Một cache nội dung tài liệu có thể dùng chung nếu response luôn được kiểm tra quyền tại thời điểm trả. Một cache response đã cá nhân hóa lại phải được cô lập theo identity, tenant, quyền và chính sách, hoặc không được lưu ở tầng chia sẻ.
+**Not every cache needs the same deletion approach.** A document content cache can be shared if responses are always permission-checked at serve time. A personalized response cache must be isolated by identity, tenant, permissions, and policy, or never stored in a shared tier.
 
-## 4. “Role đổi” bao gồm các tình huống khác nhau
+## 4. "Role change" encompasses different scenarios
 
-Xóa một role khỏi user chỉ là một trường hợp. Cần xây ma trận phụ thuộc:
+Removing a role from a user is just one case. Build a dependency matrix:
 
-| Thay đổi | Phạm vi ảnh hưởng | Dữ liệu cần làm mới |
+| Change | Affected scope | Data needing refresh |
 | --- | --- | --- |
-| Thu hồi role `REPORT_ADMIN` của An trong Acme | User An × tenant Acme | Membership/permission/decision cache của An trong Acme |
-| Cấp thêm role `EDITOR` cho Bình | Bình × tenant | Các quyết định `DENY` cũ có thể hết hạn |
-| Đổi định nghĩa `REPORT_ADMIN`: bỏ `report.export` | Mọi user mang role đó trong phạm vi policy | Role mapping và mọi quyết định phụ thuộc |
-| Thay policy ABAC về `clearance` | Tập chủ thể/tài nguyên khớp policy | Policy cache và quyết định liên quan |
-| Loại user khỏi tenant hoặc khóa account | User × tenant hoặc toàn tài khoản | Mọi quyền trong phạm vi bị thu hồi |
-| Thu hồi document grant/ACL | Tài liệu × người/nhóm được cấp | Quyết định trên document và dữ liệu dẫn xuất |
-| Đổi owner/classification của document | Một tài nguyên, có thể nhiều chủ thể | ACL/resource attributes và quyết định liên quan |
-| Đổi nhóm/project membership | Các user hoặc resource phụ thuộc nhóm | Membership/group và quyết định theo quan hệ |
+| Revoke An's `REPORT_ADMIN` role in Acme | User An × tenant Acme | An's membership/permission/decision caches in Acme |
+| Grant `EDITOR` role to Binh | Binh × tenant | Old `DENY` decisions may expire/invalidate |
+| Modify `REPORT_ADMIN` definition: remove `report.export` | Every user holding that role within policy scope | Role mapping and all dependent decisions |
+| Change ABAC policy on `clearance` | Set of subjects/resources matching the policy | Policy cache and related decisions |
+| Remove user from tenant or lock account | User × tenant or entire account | All permissions within revoked scope |
+| Revoke document grant/ACL | Document × granted user/group | Decisions on document and derived data |
+| Change document owner/classification | One resource, potentially many subjects | ACL/resource attributes and related decisions |
+| Change group/project membership | Users or resources depending on group | Membership/group and relationship-based decisions |
 
-Phạm vi invalidation phải bao gồm những điều kiện thực sự ảnh hưởng quyết định. Nếu hệ thống dùng RBAC phối hợp ABAC, ACL và tenant, chỉ tăng phiên bản role chưa bao phủ thay đổi clearance, membership, owner hoặc policy condition.
+The invalidation scope must cover conditions that genuinely affect the decision. If the system combines RBAC with ABAC, ACLs, and tenants, incrementing only the role version does not cover changes in clearance, membership, owner, or policy conditions.
 
-Cách an toàn là xác định các **nguồn trạng thái có thẩm quyền**, loại thay đổi và revision tương ứng thay vì cố đoán dựa vào URL cuối cùng mà người dùng gọi.
+The safe approach is to identify **authoritative state sources**, change types, and corresponding revisions rather than guessing from the final URL called by the user.
 
-## 5. Khung thời gian thu hồi quyền cần được xác định trước
+## 5. Permission revocation time window must be defined upfront
 
-Không có một chiến lược cache đúng cho mọi hành động. Hệ thống phải xác định **revocation consistency**: sau khi thay đổi quyền đã commit, trong bao lâu các request mới phải phản ánh quyền mới?
+No single cache strategy fits every action. The system must define **revocation consistency**: after a permission change commits, how soon must new requests reflect the new permission?
 
-| Mức yêu cầu | Ví dụ | Chiến lược có thể chọn |
+| Requirement level | Example | Selectable strategy |
 | --- | --- | --- |
-| Cần bảo đảm tại thời điểm commit hành động | Chuyển tiền, cấp admin, xóa dữ liệu nhạy cảm | Kiểm tra quyền theo nguồn có thẩm quyền trong ranh giới transaction/commit phù hợp |
-| Gần tức thời, theo giới hạn kỹ thuật được định nghĩa | API đọc dữ liệu mật, export | Bản revision có thẩm quyền + invalidation chủ động + kiểm soát phiên |
-| Chấp nhận độ trễ ngắn, có ngưỡng rõ | Một số UI hoặc tính năng ít nhạy cảm | TTL ngắn + event-driven invalidation + giám sát |
-| Dữ liệu công khai, không phụ thuộc user | Bản mô tả sản phẩm công khai | Cache thông thường, không cần key theo role |
+| Must guarantee at action commit time | Money transfer, granting admin, deleting sensitive data | Check permissions from authoritative source within appropriate transaction/commit boundary |
+| Near real-time, within defined technical bound | APIs reading confidential data, exports | Authoritative revision + active invalidation + session control |
+| Accepts short delay with clear threshold | Certain UIs or low-sensitivity features | Short TTL + event-driven invalidation + monitoring |
+| Public data, user-independent | Public product descriptions | Standard caching, no role-based key needed |
 
-**TTL không đồng nghĩa thu hồi ngay.** Nếu decision `ALLOW` được lưu 15 phút, người dùng có thể tiếp tục được cấp quyền gần 15 phút sau khi role bị thu hồi nếu không có cơ chế khác. Event-driven invalidation cũng không tự bảo đảm thời gian thu hồi bằng 0 vì event có thể trễ, bị mất hoặc chưa đến mọi node.
+**TTL does not mean immediate revocation.** If an `ALLOW` decision is cached for 15 minutes, a user can keep being granted access for nearly 15 minutes after role revocation unless another mechanism exists. Event-driven invalidation also does not guarantee zero revocation time, because events can be delayed, lost, or not yet processed by all nodes.
 
-Cần định nghĩa mốc thời gian: “quyền đã bị thu hồi” tính từ lúc thay đổi được commit ở nguồn quyền, lúc message được phát, hay lúc toàn bộ PEP xác nhận version mới? Với chức năng nhạy cảm, mốc an toàn thường gắn với **commit ở nguồn có thẩm quyền** và bước kiểm tra ngay trước side effect.
+Define the reference milestone: does "permission revoked" count from when the change commits at the permission source, when a message is emitted, or when all PEPs confirm the new version? For sensitive functions, the safe anchor usually ties to **commit at the authoritative source** and a check right before side effects.
 
-## 6. Một quyết định quyền có các phụ thuộc nào?
+## 6. What dependencies does a permission decision have?
 
-Giả sử chính sách sau:
+Consider the policy:
 
 ~~~text
 canReadDocument(subject, document, context) =
@@ -106,23 +106,23 @@ canReadDocument(subject, document, context) =
     AND policyAllows(context)
 ~~~
 
-Một `ALLOW` phụ thuộc vào:
+An `ALLOW` depends on:
 
-1. Danh tính và phiên hiện hành.
-2. Membership, role, group của user trong đúng tenant.
-3. Mapping role → permission.
-4. Thuộc tính ABAC: clearance, classification, trạng thái account, thời điểm.
-5. ACL cấp object và quan hệ owner.
-6. Phiên bản/chính sách và điều kiện ngữ cảnh.
-7. Có thể cả quyền trên parent resource hoặc tổ chức.
+1. Current identity and session.
+2. User's membership, roles, and groups in the right tenant.
+3. Role → permission mapping.
+4. ABAC attributes: clearance, classification, account status, timestamp.
+5. Object-level ACL and owner relationship.
+6. Policy version and context conditions.
+7. Potentially also permissions on a parent resource or organization.
 
-Cache key chỉ chứa `user_id` và `document_id` không thể biểu diễn đầy đủ các phụ thuộc đó. Ngược lại, nhét toàn bộ thuộc tính nhạy cảm vào key có thể phát tán metadata qua Redis logs và metrics. Nên dùng **version/revision** hoặc fingerprint có kiểm soát thay cho raw thuộc tính không cần thiết.
+A cache key containing only `user_id` and `document_id` cannot represent all those dependencies. Conversely, stuffing all sensitive attributes into the key can leak metadata via Redis logs and metrics. Prefer **versions/revisions** or controlled fingerprints over unnecessary raw attributes.
 
-## 7. Ba chiến lược invalidation và cách kết hợp
+## 7. Three invalidation strategies and how to combine them
 
-### 7.1 TTL: giới hạn thời gian sống
+### 7.1 TTL: bounding lifetime
 
-Mỗi entry tồn tại tối đa một khoảng thời gian ngắn.
+Each entry lives for at most a short duration.
 
 ~~~text
 key: authz:tenant-Acme:user-An:document.read:doc-41
@@ -130,68 +130,68 @@ value: ALLOW
 ttl: 30s
 ~~~
 
-Ưu điểm: đơn giản, giới hạn staleness trong các điều kiện hệ thống thông thường. Nhược điểm: một entry `ALLOW` vẫn có thể được dùng sau khi thu hồi role cho tới khi hết hạn; thời gian thực tế còn phụ thuộc local cache, CDN và cache khác.
+Pros: simple, bounds staleness under normal system conditions. Cons: an `ALLOW` entry can still be used after role revocation until expiration; actual duration also depends on local caches, CDNs, and other caches.
 
-TTL là **lớp dự phòng**, không đủ cho thao tác cần chặn ngay sau thu hồi.
+TTL is a **fallback layer**, insufficient for operations needing immediate blocking after revocation.
 
-### 7.2 Evict chủ động theo event
+### 7.2 Active event-driven eviction
 
-Khi role thay đổi, dịch vụ quản lý quyền phát event sau khi commit. Consumer tìm các key phụ thuộc, xóa chúng khỏi Redis/L1 và kiểm tra metric.
+When a role changes, the permission management service emits an event after commit. Consumers locate dependent keys, delete them from Redis/L1, and emit metrics.
 
 ~~~mermaid
 flowchart LR
-    A[Admin thu hồi role] --> B[DB commit cập nhật quyền]
+    A[Admin revokes role] --> B[DB commits permission update]
     B --> C[Outbox event]
     C --> D[Message broker]
     D --> E[Invalidation consumer]
-    E --> F[Xóa hoặc đánh dấu stale trong cache]
-    F --> G[Request sau phải đánh giá lại]
+    E --> F[Delete or mark stale in cache]
+    F --> G[Subsequent requests must re-evaluate]
 ~~~
 
-Ưu điểm: giảm thời gian cache tồn tại sai so với TTL đơn thuần. Nhược điểm: phải xử lý retry, duplicate, event mất, consumer offline, race và nhiều cache node. Eviction tốt để tiết kiệm bộ nhớ và phản ứng nhanh, nhưng một message trên broker chưa phải bằng chứng mọi request sẽ nhìn thấy quyền mới.
+Pros: reduces stale cache lifetime compared to pure TTL. Cons: must handle retries, duplicates, lost events, offline consumers, races, and multiple cache nodes. Eviction is good for saving memory and reacting quickly, yet a message on a broker is not proof that every request will see the new permission.
 
-### 7.3 Versioned keys và revision có thẩm quyền
+### 7.3 Versioned keys and authoritative revisions
 
-Thay vì cố xóa mọi key cũ, mỗi quyết định chứa revision của dữ kiện quyền. Sau thay đổi role, revision tăng, nên request mới truy cập key mới.
+Instead of trying to delete every old key, each decision includes revisions of permission facts. After a role change, the revision increments, so new requests hit a new key.
 
 ~~~text
-Trước:
+Before:
 authz:tenant-Acme:user-An:mem-v7:policy-v12:document.read:doc-41
 -> ALLOW
 
-Sau khi role bị thu hồi:
+After role revocation:
 authz:tenant-Acme:user-An:mem-v8:policy-v12:document.read:doc-41
 -> cache miss -> DENY
 ~~~
 
-Key `mem-v7` có thể còn trong Redis đến hết TTL nhưng không được đọc lại nếu request sử dụng **revision v8 lấy từ nguồn có thẩm quyền**. Đây là ưu điểm quan trọng của versioned keys. Tuy nhiên, nếu request lấy revision từ **JWT cũ hoặc cache revision cũng đã stale**, nó vẫn có thể truy cập `mem-v7`. Vì vậy, versioning chỉ đạt yêu cầu khi cơ chế đọc revision có mức nhất quán phù hợp.
+Key `mem-v7` may remain in Redis until TTL expires, but it will not be read again if requests use **revision v8 fetched from an authoritative source**. This is a key advantage of versioned keys. However, if a request takes its revision from an **old JWT or a stale revision cache**, it can still access `mem-v7`. Thus, versioning only meets requirements when the revision read mechanism has appropriate consistency.
 
-Thực tế thường phối hợp **revision + event eviction + TTL**: revision bảo vệ tính đúng đắn trong giới hạn nguồn tin cậy; eviction dọn dữ liệu cũ; TTL hỗ trợ dọn bộ nhớ và phục hồi khi pipeline gặp sự cố.
+In practice, **revision + event eviction + TTL** are commonly combined: revisions protect correctness within trusted-source bounds; eviction cleans up old data; TTL assists memory reclamation and recovery when pipelines fail.
 
-## 8. Thiết kế các revision theo đúng phạm vi
+## 8. Designing revisions with the right scope
 
-Một hệ thống có thể dùng các nguồn version:
+A system can use multiple version sources:
 
-| Revision | Khi nào tăng? | Phạm vi |
+| Revision | When incremented? | Scope |
 | --- | --- | --- |
-| `membership_revision` | User nhận/mất role, bị khóa hoặc đổi membership | User × tenant |
-| `role_definition_revision` | Mapping permission của role thay đổi | Role hoặc tenant/global policy scope |
-| `policy_revision` | Thay ABAC rule, precedence, default deny, scope | Tenant hoặc global |
-| `resource_authz_revision` | ACL, owner, classification, visibility thay đổi | Resource |
-| `group_revision` | Quan hệ thành viên nhóm thay đổi | Group/tenant |
-| `session_revision` | Session/credential bị thu hồi theo mô hình ứng dụng | Subject/session |
+| `membership_revision` | User gains/loses role, is locked, or changes membership | User × tenant |
+| `role_definition_revision` | Role's permission mapping changes | Role or tenant/global policy scope |
+| `policy_revision` | ABAC rules, precedence, default deny, or scope change | Tenant or global |
+| `resource_authz_revision` | ACL, owner, classification, or visibility changes | Resource |
+| `group_revision` | Group membership relationships change | Group/tenant |
+| `session_revision` | Session/credential revoked per application model | Subject/session |
 
-Không cần nhất thiết có một cột cho từng loại; có thể dùng **authz epoch** tổng hợp theo tenant hoặc từng user khi mô hình đơn giản. Trade-off:
+A separate column for every type is not strictly needed; a composite **authz epoch** per tenant or per user can be used when the model is simpler. Trade-offs:
 
-- Revision **quá rộng**: mỗi thay đổi ACL của một tài liệu làm mất hiệu lực cache toàn tenant, gây miss lớn.
-- Revision **quá hẹp**: thay đổi định nghĩa role tác động nhiều user nhưng chỉ cập nhật một người, để sót quyền cũ.
-- Revision **không có nguồn nhất quán**: cache key thay đổi trên service này nhưng vẫn giữ version cũ trên service khác.
+- Revision **too broad**: every ACL change on one document invalidates the whole tenant's cache, causing massive misses.
+- Revision **too narrow**: changing a role definition affects many users yet updates only one person, leaving stale permissions.
+- Revision **without a consistent source**: cache key changes on one service while staying at the old version on another.
 
-Quan hệ dependency phải được ghi rõ. Ví dụ chỉnh rule `REPORT_ADMIN` cho toàn tenant cần tăng revision của mapping/policy áp dụng cho tất cả user có role đó; không thể chỉ tăng membership revision của người quản trị vừa sửa rule.
+Dependency relationships must be documented explicitly. For instance, editing the `REPORT_ADMIN` rule tenant-wide must increment the mapping/policy revision applying to all users holding that role; you cannot only increment the membership revision of the administrator who edited the rule.
 
-## 9. Cache key: tenant, subject, action, resource và phiên bản
+## 9. Cache keys: tenant, subject, action, resource, and versions
 
-Một mẫu key cho decision cache:
+A sample key pattern for a decision cache:
 
 ~~~text
 authz:v2:
@@ -204,35 +204,35 @@ authz:v2:
   context={safeFingerprint}
 ~~~
 
-Trong implementation, có thể hash/HMAC canonical key để tránh quá dài hoặc lộ ID, nhưng thành phần logic vẫn phải đủ. Những yêu cầu:
+In implementation, canonical keys can be hashed/HMACed to avoid excessive length or exposing IDs, though logical components must remain complete. Requirements:
 
-- **Tenant** phải lấy từ membership và resource đã xác minh, không tin tham số client tự khai.
-- **Subject** phải từ session/token đã được xác thực, không dùng query parameter `userId`.
-- **Action** cần rõ ràng: `document.read` khác `document.export` hoặc `document.delete`.
-- **Resource** phải có ID và loại; một ID `41` có thể xuất hiện ở cả document và payment.
-- **Revision** phải bao phủ mọi dependency của quyền; nếu chưa bao phủ, không cache quyết định đó.
-- **Context** cần thể hiện các điều kiện ảnh hưởng kết quả. Với IP, thời gian, risk score hoặc step-up rất động, thường nên bỏ cache hoặc đặt TTL theo hiệu lực ngắn nhất đã xác định.
-- Không lưu OTP, raw token, tên tài liệu, email hoặc secret vào cache key, log hay metric.
+- **Tenant** must come from verified membership and resource, never trusting client-supplied parameters.
+- **Subject** must come from an authenticated session/token, never using a `userId` query parameter.
+- **Action** must be explicit: `document.read` differs from `document.export` or `document.delete`.
+- **Resource** must include ID and type; an ID `41` could exist for both a document and a payment.
+- **Revisions** must cover all permission dependencies; if any are uncovered, do not cache that decision.
+- **Context** must reflect conditions affecting results. For highly dynamic IP, time, risk score, or step-up, usually skip caching or set TTL to the shortest determined validity.
+- Never store OTPs, raw tokens, document titles, emails, or secrets in cache keys, logs, or metrics.
 
-Nếu key chỉ gồm `tenant + role + action`, nó không phù hợp khi quyền còn phụ thuộc owner, ACL hoặc classification ở từng resource. Nếu key chỉ gồm `user + action + resource`, nó có thể trộn quyền giữa tenant hoặc giữa các phiên bản policy.
+If a key contains only `tenant + role + action`, it is unsuitable when permissions also depend on owner, ACL, or classification per resource. If a key contains only `user + action + resource`, it can mix permissions across tenants or across policy versions.
 
-## 10. Luồng ghi role và tăng revision nguyên tử
+## 10. Atomic role write and revision increment flow
 
-Một lỗi thiết kế phổ biến là cập nhật role trước, rồi tăng revision ở request khác. Nếu hệ thống crash ở giữa, role đã đổi nhưng version vẫn cũ, khiến request tiếp tục đọc entry `ALLOW`.
+A common design flaw is updating the role first and incrementing the revision in another request. If the system crashes in between, the role changed while the version stayed old, causing requests to keep reading stale `ALLOW` entries.
 
-Khi source of truth là cơ sở dữ liệu, hãy cập nhật role và revision **trong cùng transaction**. Nếu phát event, dùng transactional outbox:
+When the source of truth is a database, update the role and revision **in the same transaction**. If emitting events, use a transactional outbox:
 
 ~~~sql
 BEGIN;
 
--- Chỉ tài khoản đã được phép sửa role trong đúng tenant mới đi vào luồng này.
+-- Only accounts authorized to modify roles in the right tenant enter this flow.
 DELETE FROM tenant_user_roles
 WHERE tenant_id = :verified_tenant_id
   AND user_id = :target_user_id
   AND role_id = :role_id;
 
--- Với phiên bản role dùng cho cache, tăng revision trong
--- cùng transaction với thay đổi membership.
+-- For role versions used in caching, increment revision in the
+-- same transaction as the membership change.
 UPDATE tenant_memberships
 SET authz_revision = authz_revision + 1
 WHERE tenant_id = :verified_tenant_id
@@ -255,30 +255,30 @@ INSERT INTO authz_outbox (
 COMMIT;
 ~~~
 
-Ví dụ trên minh họa cấu trúc; code sản xuất phải kiểm tra có thực sự thay đổi role hay không, số hàng tác động, giới hạn quyền admin và xử lý concurrency. Nếu không có thay đổi, có thể không cần tăng revision; nếu có một loạt thay đổi thì revision phải phản ánh toàn bộ commit.
+The example above illustrates structure; production code must verify whether a role actually changed, affected row counts, admin permission boundaries, and concurrency handling. If nothing changed, revision may not need incrementing; if a batch of changes occurred, the revision must reflect the entire commit.
 
-**Không phát sự kiện trước khi transaction commit.** Một consumer xóa cache sớm có thể lập lại cache `ALLOW` theo role cũ, rồi transaction mới commit khiến entry đó lại stale. Outbox phát sau commit giúp event phản ánh trạng thái đã lưu, còn revision nguyên tử đảm bảo key mới không thể truy cập dữ liệu quyền của version trước khi nguồn đọc revision là authoritative.
+**Do not emit events before transaction commit.** A consumer deleting cache early could allow another request to repopulate `ALLOW` from the old role before commit makes it stale again. Outbox publishing after commit ensures events reflect persisted state, while atomic revision ensures new keys cannot access previous-version permission data when the revision reader is authoritative.
 
-## 11. Đọc cache khi có quyền thay đổi
+## 11. Reading cache when permissions change
 
-Quy trình tại server nên diễn ra như sau:
+The server-side flow should proceed as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Request với session hợp lệ] --> B[Xác minh tenant và tài nguyên]
-    B --> C[Lấy revision quyền đủ mới cho action]
-    C --> D[Tạo cache key từ subject action resource context revisions]
-    D --> E{Có entry hợp lệ?}
-    E -- Có --> F[Dùng quyết định phù hợp policy]
-    E -- Không --> G[PDP đánh giá dữ kiện quyền hiện hành]
+    A[Request with valid session] --> B[Verify tenant and resource]
+    B --> C[Fetch permission revisions fresh enough for action]
+    C --> D[Build cache key from subject action resource context revisions]
+    D --> E{Valid entry exists?}
+    E -- Yes --> F[Use policy-compliant decision]
+    E -- No --> G[PDP evaluates current permission facts]
     G --> H{ALLOW / DENY / ERROR}
-    H -- ALLOW hoặc DENY --> I[Lưu cache nếu policy cho phép]
+    H -- ALLOW or DENY --> I[Store in cache if policy permits]
     I --> F
-    H -- ERROR --> J[Không cấp quyền, báo lỗi an toàn]
-    F --> K[Thực thi có kiểm tra thêm nếu action nhạy cảm]
+    H -- ERROR --> J[Do not grant access, report safe error]
+    F --> K[Execute with extra checks if action is sensitive]
 ~~~
 
-Một ví dụ TypeScript mô tả ý tưởng:
+A TypeScript example illustrating the idea:
 
 ~~~ts
 type Decision = "ALLOW" | "DENY" | "ERROR";
@@ -295,8 +295,8 @@ async function authorizeDocument(
 
   if (!resource) return "DENY";
 
-  // Thành phần này PHẢI trả membership và revisions theo mức
-  // nhất quán đã định nghĩa cho action; không tin role từ JWT cũ.
+  // This component MUST return membership and revisions at the
+  // consistency level defined for the action; do not trust roles from old JWTs.
   const snapshot = await authzSource.readAuthoritativeSnapshot({
     subjectId: ctx.subject.id,
     tenantId: ctx.verifiedTenantId,
@@ -336,13 +336,13 @@ async function authorizeDocument(
 }
 ~~~
 
-Đây là mã minh họa, không phải thư viện hoàn chỉnh. Trong triển khai thật, hãy mô hình hóa kiểu dữ liệu trả về thành các nhánh thành công/lỗi riêng và chỉ truy cập field của snapshot sau khi đã xử lý nhánh lỗi; đồng thời cần xác định cách xử lý khi `safeCache` lỗi (thường bỏ qua cache để kiểm tra bằng PDP, hoặc từ chối khi không thể đánh giá an toàn).
+This is illustrative code, not a complete library. In real implementations, model return types as distinct success/error branches and access snapshot fields only after handling error branches; also define how to handle `safeCache` errors (typically bypassing cache to check via PDP, or denying when unable to evaluate safely).
 
-Lưu ý: nếu service đã phải đọc toàn bộ dữ kiện quyền từ DB mỗi lần, lợi ích cache decision có thể giảm. Có thể tối ưu nguồn revision, song yêu cầu nhất quán là yếu tố quyết định. Với tác vụ rủi ro cao, kiểm tra lại quyền và trạng thái trong transaction ngay trước khi ghi dữ liệu, vì một request có thể đã đọc version cũ trước commit thu hồi quyền (TOCTOU).
+Note: if the service already has to read all permission facts from the DB every time, the benefit of a decision cache may diminish. The revision source can be optimized, though consistency requirements are the deciding factor. For high-risk tasks, re-check permissions and state within a transaction right before writing data, as an in-flight request might have read an old version prior to the revocation commit (TOCTOU).
 
-## 12. Event-driven invalidation ở hệ thống nhiều instance
+## 12. Event-driven invalidation in multi-instance systems
 
-Một luồng production thường có nhiều API instance, Redis L2 và cache cục bộ L1:
+A production flow typically has multiple API instances, Redis L2, and local L1 caches:
 
 ~~~text
 Role service --commit--> DB/outbox
@@ -358,117 +358,117 @@ Role service --commit--> DB/outbox
                               Redis L2
 ~~~
 
-Khi nhận `membership.authorization_changed`, consumer cần làm cache của đúng `subject + tenant` trở nên stale. Nếu dùng versioned keys, consumer có thể dọn key cũ hoặc xóa cache revision cục bộ; nếu dùng index key, có thể xóa nhóm decision liên quan. Đừng dùng `KEYS authz:*` để xóa bừa trên Redis lớn; ưu tiên namespace, set/index có kiểm soát, scan có giới hạn hoặc versioning.
+Upon receiving `membership.authorization_changed`, the consumer needs to make caches for the right `subject + tenant` stale. With versioned keys, consumers can clean up old keys or clear local revision caches; with index keys, related decision groups can be deleted. Never use `KEYS authz:*` to blindly scan and delete across a large Redis; prefer namespaces, controlled sets/indexes, bounded scans, or versioning.
 
-Các đặc tính phải xử lý:
+Characteristics that must be handled:
 
-- **Duplicate:** consumer phải idempotent; xử lý lại event không làm cấp quyền sai.
-- **Out-of-order:** sự kiện v7 có thể đến sau v8. Chỉ áp version lớn hơn hoặc dùng read-through từ source; không ghi đè v8 bằng v7.
-- **Delay:** theo dõi độ trễ từ DB commit đến invalidation; không giả định gần như tức thời nếu chưa đo.
-- **Message lost:** định kỳ đối soát revision/TTL; không dùng Pub/Sub best effort làm bảo đảm duy nhất cho thu hồi quyền nhạy cảm.
-- **Consumer offline:** node chưa nhận event không được tiếp tục tin L1 vô hạn.
-- **Event forgery:** xác thực producer và schema; không cho request client tự phát event “role updated” để xóa hoặc làm hỏng cache của người khác.
-- **Multi-region:** đảm bảo chiến lược nhất quán phù hợp với độ trễ replication và cách user chuyển region.
+- **Duplicate:** consumers must be idempotent; reprocessing an event must not grant wrong permissions.
+- **Out-of-order:** event v7 may arrive after v8. Only apply higher versions or read-through from source; never overwrite v8 with v7.
+- **Delay:** monitor latency from DB commit to invalidation; do not assume near-instantaneous without measuring.
+- **Message lost:** periodically reconcile revisions/TTLs; never rely on best-effort Pub/Sub as the sole guarantee for revoking sensitive permissions.
+- **Consumer offline:** a node that missed events must not keep trusting L1 indefinitely.
+- **Event forgery:** authenticate producers and schemas; never let client requests forge "role updated" events to wipe or corrupt others' caches.
+- **Multi-region:** ensure consistency strategies match replication lag and how users move across regions.
 
-Một sự kiện tốt có tối thiểu `event_id`, `tenant_id`, `subject_id`, `new_revision`, `change_type` và `committed_at`. Không cần gửi nguyên danh sách role, token hoặc ACL nhạy cảm qua bus nếu consumer chỉ cần invalidation.
+A good event includes at minimum `event_id`, `tenant_id`, `subject_id`, `new_revision`, `change_type`, and `committed_at`. There is no need to send full role lists, tokens, or sensitive ACLs over the bus if consumers only need invalidation.
 
-## 13. Tránh race giữa cache fill và thay đổi role
+## 13. Avoiding races between cache fill and role changes
 
-Xét tình huống:
+Consider the scenario:
 
 ~~~text
-T1: Request A đọc membership revision=7, role=REPORT_ADMIN.
-T2: A bắt đầu tính quyết định ALLOW.
-T3: Admin thu hồi role, DB commit revision=8.
-T4: Consumer nhận event và xóa cache cũ.
-T5: A mới ghi kết quả ALLOW của revision=7 vào cache.
+T1: Request A reads membership revision=7, role=REPORT_ADMIN.
+T2: A starts computing the ALLOW decision.
+T3: Admin revokes role, DB commits revision=8.
+T4: Consumer receives event and deletes old cache.
+T5: A now writes the revision=7 ALLOW result into cache.
 ~~~
 
-Nếu cache key không có version, entry ALLOW được “hồi sinh” sau khi xóa. Các biện pháp:
+If the cache key is unversioned, the `ALLOW` entry gets "resurrected" after deletion. Mitigations:
 
-1. Cache key gắn revision đã dùng để tính quyết định: kết quả v7 chỉ đi vào namespace v7.
-2. Khi cần mức bảo đảm mạnh, xác nhận revision hiện tại trước khi commit/cache fill hoặc dùng cơ chế fencing/CAS có nguồn version tin cậy.
-3. Với action có side effect nhạy cảm, kiểm tra lại quyền và lock/version ở thời điểm commit nghiệp vụ.
-4. Không cho cache write với kết quả dựa trên revision cũ ghi đè một entry version mới.
-5. Ghi event/metric phát hiện quá trình đánh giá quyền bị chậm so với thay đổi revision.
+1. Cache key binds the revision used to compute the decision: v7 results only go into the v7 namespace.
+2. Where strong guarantees are needed, confirm the current revision before commit/cache fill or use fencing/CAS with a trusted version source.
+3. For actions with sensitive side effects, re-check permissions and locks/versions at business commit time.
+4. Prevent cache writes with results based on old revisions from overwriting newer-version entries.
+5. Emit events/metrics detecting when authorization evaluation lags behind revision changes.
 
-Versioned key giải quyết việc **request sau khi thấy v8** đọc nhầm ALLOW của v7. Nó không tự hủy request đã bắt đầu trước khi role bị thu hồi; yêu cầu này cần mô hình nhất quán ở ranh giới thực thi. Với response đọc đã gửi đi trước revocation, hệ thống cũng không thể “lấy lại” dữ liệu; vì vậy cần xác định rõ thời điểm chặn request mới và request đang chạy.
+Versioned keys solve **requests after seeing v8** from wrongly reading v7's `ALLOW`. They do not automatically cancel requests already started before the role was revoked; that requirement demands a consistency model at the execution boundary. For read responses already sent prior to revocation, the system also cannot "take back" data; hence the boundary between blocking new requests and in-flight requests must be clearly defined.
 
-## 14. JWT và session giữ role cũ
+## 14. JWTs and sessions retaining old roles
 
-Một access token tự chứa (JWT) thường mang claim `roles` hoặc `permissions` tại thời điểm phát hành. Khi role thay đổi, token đã cấp **không tự thay đổi**. Dù xóa Redis cache, nếu PDP tiếp tục tin quyền nằm trong JWT còn hạn, quyền có thể vẫn được cấp.
+A self-contained access token (JWT) often carries `roles` or `permissions` claims from issuance time. When roles change, already-issued tokens **do not change themselves**. Even if Redis caches are cleared, if the PDP keeps trusting permissions inside an unexpired JWT, access may still be granted.
 
-Các lựa chọn:
+Options:
 
-| Chiến lược | Cách hoạt động | Hạn chế |
+| Strategy | How it works | Limitations |
 | --- | --- | --- |
-| Access token thời hạn ngắn | Claim cũ hết hiệu lực khi token hết hạn | Vẫn có cửa sổ stale trong thời gian token sống |
-| Token introspection | Server tra trạng thái/hiệu lực với nguồn tin cậy | Thêm chi phí/độ trễ, cần xử lý lỗi an toàn |
-| Session/authz revision | Token hoặc session gắn version; server kiểm tra version hiện hành | Version phải lấy từ nguồn đủ mới |
-| Refresh/reissue | Yêu cầu cấp token mới khi quyền đổi | Token cũ vẫn cần cơ chế thu hồi/hết hạn |
-| Opaque session lưu phía server | Quyền tra theo trạng thái phiên hiện hành | Cần bảo đảm cache phiên được invalidated đúng |
+| Short-lived access token | Old claims expire when the token expires | Still has a stale window during token lifetime |
+| Token introspection | Server queries status/validity from a trusted source | Adds cost/latency; requires safe error handling |
+| Session/authz revision | Token or session carries a version; server checks current version | Version must come from a sufficiently fresh source |
+| Refresh/reissue | Require issuing a new token when permissions change | Old token still needs revocation/expiration mechanisms |
+| Server-side opaque session | Permissions looked up from current session state | Must ensure session cache is properly invalidated |
 
-Không thể tuyên bố “role đổi là có hiệu lực tức thì” khi API vẫn tin claim role của một JWT còn hạn 60 phút mà không kiểm tra lại phiên bản hoặc membership. Với action rủi ro cao, hạn chế tin vào role claim lâu sống; dùng dữ kiện quyền có thẩm quyền ở thời điểm ra quyết định.
+You cannot claim "role changes take effect immediately" while APIs trust role claims from a 60-minute unexpired JWT without re-checking versions or membership. For high-risk actions, avoid trusting long-lived role claims; use authoritative permission facts at decision time.
 
-Nếu user bị khóa tài khoản hoặc bị loại khỏi tenant, ngoài quyết định cache, xem xét thu hồi session và token theo policy. Thay đổi role trong một tenant không nhất thiết thu hồi login toàn tài khoản, nhưng mọi hành động trong tenant đó phải bị đánh giá theo quyền mới.
+If a user is locked or removed from a tenant, beyond decision caches, consider revoking sessions and tokens per policy. Changing a role in one tenant does not necessarily revoke account-wide login, yet all actions in that tenant must be evaluated under the new permissions.
 
-## 15. Cache dữ liệu và HTTP response đã được phân quyền
+## 15. Permission-bound data and HTTP response caches
 
-Vô hiệu decision cache chưa đủ nếu tầng dữ liệu tiếp tục trả response cũ:
+Invalidating the decision cache is not enough if data layers keep returning stale responses:
 
-- **List/search:** cache `GET /reports` có thể chứa tài liệu mà user hiện không được đọc.
-- **Facet/count:** `total=9` có thể tiết lộ sự tồn tại của 4 tài liệu mới bị cấm.
-- **Signed download URL:** URL đã cấp trước revocation có thể tiếp tục sử dụng đến hết hạn nếu không có biện pháp thu hồi.
-- **CDN/Reverse proxy:** cache chia sẻ theo URL mà quên cookie/Authorization có thể lộ dữ liệu giữa user.
-- **Frontend offline cache:** dữ liệu đã có trên thiết bị không thể bảo đảm thu hồi hoàn toàn từ xa; cần chính sách lưu dữ liệu, expiry và bảo vệ client.
+- **List/search:** a cached `GET /reports` may contain documents the user can no longer read.
+- **Facet/count:** `total=9` can reveal the existence of 4 newly forbidden documents.
+- **Signed download URL:** a URL issued before revocation may remain usable until expiry without revocation measures.
+- **CDN/Reverse proxy:** shared caching by URL while forgetting cookies/Authorization can leak data across users.
+- **Frontend offline cache:** data already on a device cannot be guaranteed fully revocable remotely; data retention policies, expiry, and client protection are needed.
 
-Một response phụ thuộc quyền cần cache key hoặc cache policy bao phủ **user/tenant/scope và phiên bản dữ kiện liên quan**. Nếu khó chứng minh an toàn, dùng `Cache-Control: private, no-store` theo nhu cầu bảo mật; `no-store` tránh lưu vào cache tuân thủ HTTP semantics, nhưng không thay thế kiểm soát tại API.
+A permission-dependent response needs a cache key or cache policy covering **user/tenant/scope and relevant fact versions**. If safety is hard to prove, use `Cache-Control: private, no-store` per security needs; `no-store` prevents HTTP-compliant caching, though it does not replace API-level controls.
 
-Với search và export, cần security trimming trước khi tính hits, total, facet, cursor hoặc tạo file. Role/membership đổi phải làm mất hiệu lực những kết quả phụ thuộc phạm vi đã đổi; không chỉ xóa một flag `canSearch`.
+For search and export, perform security trimming before computing hits, totals, facets, cursors, or generating files. Role/membership changes must invalidate results depending on the changed scope; never just clear a single `canSearch` flag.
 
-Tại endpoint tải tệp, kiểm tra quyền tại thời điểm request; link từ response cũ không đủ chứng minh người dùng còn được phép tải.
+At file download endpoints, check permissions at request time; a link from a previous response is insufficient proof the user is still allowed to download.
 
-## 16. Quyền được cấp mới cũng yêu cầu invalidation
+## 16. Newly granted permissions also require invalidation
 
-Ví dụ `DENY` được cache trong 10 phút vì Bình chưa có role `EDITOR`. Lúc 10:01 admin cấp role, nhưng cache `DENY` cũ khiến Bình vẫn không thể sửa tài liệu đến 10:10. Đây chủ yếu là lỗi tính nhất quán/chất lượng dịch vụ, nhưng cũng có thể gây lỗi quy trình nghiệp vụ.
+For example, `DENY` is cached for 10 minutes because Binh did not yet have the `EDITOR` role. At 10:01 the admin grants the role, yet the stale `DENY` cache keeps Binh unable to edit documents until 10:10. This is primarily a consistency/quality-of-service issue, though it can also break business workflows.
 
-Vì vậy, khi role đổi phải làm stale cả **cached ALLOW** và **cached DENY** trong đúng phạm vi. Không chỉ xóa các entry ALLOW. Đặc biệt, cache kết quả “không tồn tại” có thể trộn giữa resource thật sự không tồn tại và resource bị che giấu bởi policy 404; sau khi user có quyền, kết quả 404 cũ không nên tiếp tục phục vụ.
+Therefore, when roles change, stale both **cached ALLOW** and **cached DENY** within the right scope. Do not delete only ALLOW entries. Specifically, caching "not found" results can conflate truly nonexistent resources with resources hidden by a 404 policy; after a user gains permission, the old 404 result should no longer be served.
 
-Tuy nhiên, cache `DENY` trên dữ liệu không đáng tin cậy hoặc quyết định phụ thuộc điều kiện biến động nhanh cũng phải được cân nhắc: TTL/phiên bản phù hợp để không khiến người dùng mất quyền lâu hơn policy.
+However, caching `DENY` on untrusted data or decisions depending on rapidly changing conditions must also be weighed: use appropriate TTLs/versions so users are not denied longer than policy permits.
 
-## 17. Cache lỗi PDP: không xem ERROR là DENY vĩnh viễn
+## 17. Caching PDP errors: never treat ERROR as permanent DENY
 
-PDP có thể timeout hoặc mất kết nối. Cần phân biệt:
+A PDP can time out or lose connectivity. Distinguish:
 
 ~~~text
-ALLOW: quyết định hợp lệ, có thể phục vụ nếu policy cho cache
-DENY: quyết định hợp lệ, có thể cache theo policy
-ERROR/INDETERMINATE: chưa có quyết định đáng tin cậy
+ALLOW: valid decision, servable if policy allows caching
+DENY: valid decision, cacheable per policy
+ERROR/INDETERMINATE: no reliable decision yet
 ~~~
 
-Nếu PDP lỗi, hành động có rủi ro cao phải bị chặn theo `fail closed`. Tuy nhiên, không nên cache kết quả `ERROR` như một `DENY` có TTL dài; sau khi dịch vụ hồi phục, request hợp lệ vẫn sẽ bị từ chối do lỗi cache.
+If the PDP errors, high-risk actions must be blocked via `fail closed`. However, do not cache an `ERROR` result as a `DENY` with a long TTL; after the service recovers, valid requests would continue being rejected due to the stale cache.
 
-Một luồng fallback hợp lý:
+A reasonable fallback flow:
 
-1. Nếu cache backend hỏng nhưng PDP còn hoạt động, đánh giá quyền trực tiếp.
-2. Nếu snapshot quyền bắt buộc không đọc được và không có bản sao đáp ứng mức nhất quán yêu cầu, chặn thực thi; phản hồi lỗi dịch vụ phù hợp.
-3. Không quay lại dùng ALLOW cũ chỉ vì Redis hoặc PDP không sẵn sàng.
-4. Giới hạn retry và theo dõi lỗi để không gây quá tải PIP/PDP.
+1. If the cache backend breaks while the PDP is still healthy, evaluate permissions directly.
+2. If the required permission snapshot is unreadable and no copy meets required consistency, block execution; return an appropriate service error.
+3. Never fall back to serving stale `ALLOW` simply because Redis or the PDP is unavailable.
+4. Bound retries and monitor errors to avoid overloading the PIP/PDP.
 
-Với hệ thống cho phép degraded mode, phạm vi và độ trễ tối đa phải được định nghĩa minh bạch theo hành động và tài nguyên; không áp dụng cho action nhạy cảm khi không thể bảo đảm thu hồi quyền.
+For systems permitting degraded mode, scope and maximum latency must be transparently defined by action and resource; never apply to sensitive actions when revocation cannot be guaranteed.
 
-## 18. Kiểm toán thay đổi quyền và invalidation
+## 18. Auditing permission changes and invalidation
 
-Một thay đổi role nên để lại **dấu vết nghiệp vụ** và **dấu vết hiệu lực cache** đủ để điều tra. Audit event thường gồm:
+A role change should leave both a **business trail** and a **cache validity trail** sufficient for investigation. Audit events typically include:
 
-- Người thực hiện thay đổi và người bị thay đổi quyền, role, tenant/scope.
-- Hành động `role.assign` hoặc `role.revoke` và quyết định phân quyền cho người quản trị.
-- Thời điểm commit, membership/policy revision trước–sau, change ID.
-- Event ID để liên kết outbox và consumer.
-- Tình trạng phát/nhận invalidation, số node đã xác nhận nếu hệ thống cần.
-- Các request nhạy cảm được đánh giá theo phiên bản nào sau thay đổi.
+- Actor performing the change and target subject, role, tenant/scope.
+- Action `role.assign` or `role.revoke` and the admin's authorization decision.
+- Commit timestamp, before/after membership/policy revisions, change ID.
+- Event ID linking outbox and consumers.
+- Invalidation emission/receipt status, number of acknowledging nodes if needed by the system.
+- Which version subsequent sensitive requests were evaluated against.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -486,39 +486,39 @@ Ví dụ:
 }
 ~~~
 
-Đây là event nội bộ; không gửi toàn bộ event này cho user không có quyền biết thông tin của người khác. Không ghi access token, cookie hoặc secret. Theo dõi dashboard như `authz_invalidation_lag_seconds`, cache hit theo version, số request bị kiểm tra lại và sự khác biệt version giữa các node.
+This is an internal event; do not send this full event to users unauthorized to know others' information. Do not log access tokens, cookies, or secrets. Track dashboards such as `authz_invalidation_lag_seconds`, cache hits by version, re-checked request counts, and version skew across nodes.
 
-## 19. Kiểm thử: role đổi phải có hiệu lực đúng phạm vi
+## 19. Testing: role changes must take effect in the right scope
 
-Tạo fixture: tenant Acme và Beta; An thuộc Acme có `REPORT_ADMIN`, Bình thuộc Acme có `VIEWER`; An cũng có role `VIEWER` trong Beta; một tài liệu riêng có ACL; hai API instance với L1 và Redis chung; một broker có khả năng giả lập delay.
+Create fixtures: tenants Acme and Beta; An in Acme with `REPORT_ADMIN`, Binh in Acme with `VIEWER`; An also has role `VIEWER` in Beta; a private document with an ACL; two API instances with L1 and shared Redis; a broker capable of simulating delay.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| An truy cập report rồi admin thu hồi `REPORT_ADMIN` trong Acme | Request mới theo chính sách thu hồi không dùng ALLOW cũ |
-| An vẫn là VIEWER trong Beta | Không mất quyền hợp lệ của Beta do invalidation sai phạm vi |
-| Admin cấp `EDITOR` cho Bình | Cached DENY được vô hiệu, request mới có thể ALLOW |
-| Đổi định nghĩa `REPORT_ADMIN` bỏ `report.export` | Tất cả chủ thể mang role bị ảnh hưởng, không chỉ người cập nhật rule |
-| Thay ACL của document mà role không đổi | Cache decision phụ thuộc ACL cũng stale |
-| User bị loại khỏi tenant | Không thể dùng cache quyền cũ, session/token cũ không được cấp quyền tenant |
-| L1 API-2 chưa nhận event nhưng Redis đã xóa | Không dùng L1 sai vượt mức nhất quán yêu cầu |
-| Event v8 đến trước v7 | Revision không bị lùi về v7 |
-| Message duplicate hoặc retry | Không cấp lại quyền; consumer idempotent |
-| Redis mất kết nối | Fallback policy trực tiếp hoặc lỗi an toàn, không tự ALLOW |
-| PDP timeout lúc cache miss | Fail closed; không cache ERROR như DENY lâu dài |
-| Cache fill ALLOW v7 chạy đồng thời với revoke v8 | Request sau đọc version v8 không dùng ALLOW v7 |
-| JWT mang role cũ còn hạn | PEP vẫn phản ánh membership/role đã thu hồi theo yêu cầu |
-| Search/list/export response cache chứa dữ liệu nhạy cảm | Không trả dữ liệu hoặc total/facet theo quyền cũ |
-| Role revoke trước commit một thao tác thanh toán | Transaction cuối không vượt quyền hiện hành |
-| Client tự thay `tenantId`/`userId` hoặc gán `membershipRevision` | Không thể đổi scope/key authoritative |
-| Hai lần thay role đồng thời | Revision tăng nhất quán; không mất update |
-| User không có quyền đọc audit của tenant khác | Không xem được thông tin thay đổi role và invalidation bên kia |
+| An accesses report then admin revokes `REPORT_ADMIN` in Acme | New requests per revocation policy do not use old ALLOW |
+| An remains VIEWER in Beta | Does not lose valid Beta permissions due to mis-scoped invalidation |
+| Admin grants `EDITOR` to Binh | Cached DENY is invalidated, new requests can ALLOW |
+| Modify `REPORT_ADMIN` definition removing `report.export` | All subjects holding the role are affected, not just the rule editor |
+| Change document ACL without changing role | ACL-dependent decision cache also becomes stale |
+| User removed from tenant | Cannot use stale permission cache; old sessions/tokens cannot grant tenant access |
+| API-2's L1 hasn't received event yet while Redis is deleted | Does not use wrong L1 past required consistency bound |
+| Event v8 arrives before v7 | Revision is not rolled back to v7 |
+| Duplicate or retried message | Does not re-grant permissions; consumer is idempotent |
+| Redis connection lost | Fallback to direct policy or safe error, never auto-ALLOW |
+| PDP timeout on cache miss | Fail closed; do not cache ERROR as long-lived DENY |
+| Cache fill ALLOW v7 runs concurrently with revoke v8 | Subsequent requests reading v8 do not use ALLOW v7 |
+| Unexpired JWT carrying old roles | PEP still reflects revoked membership/role as required |
+| Search/list/export response cache containing sensitive data | Does not return data or totals/facets under stale permissions |
+| Role revoked before commit of a payment operation | Final transaction does not exceed current permissions |
+| Client tampers with `tenantId`/`userId` or supplies `membershipRevision` | Cannot alter authoritative scope/key |
+| Two concurrent role changes | Revision increments consistently; no lost updates |
+| User without permission to read another tenant's audit | Cannot view role change and invalidation info of the other side |
 
-Một số bất biến kiểm thử:
+Some test invariants:
 
 ~~~text
 for request in new_requests_after_revocation_commit:
   assert authorization_uses_revision_at_least(revoked_revision)
-  # Chỉ áp dụng khi đã thiết kế bảo đảm đọc revision đủ mới.
+  # Applies only when designed to guarantee reading sufficiently fresh revisions.
 
 for cached_decision in decisions:
   assert cache_key_includes_authoritative_scope_and_revisions
@@ -530,33 +530,33 @@ for user in tenant_A:
   assert changing_role_in_tenant_B_does_not_grant_access_to_tenant_A
 ~~~
 
-Cần integration test với cache và message broker thật hoặc test double mô phỏng chính xác ordering/race, cùng chaos test cho delay/consumer outage. Unit test chỉ xác nhận hàm `invalidate(key)` được gọi sẽ không chứng minh mọi node hoặc session cũ đã ngừng dùng ALLOW cũ.
+Integration tests with a real cache and message broker or test doubles accurately simulating ordering/races are needed, plus chaos tests for delays/consumer outages. Unit tests merely asserting `invalidate(key)` was called will not prove all nodes or old sessions have stopped using stale ALLOWs.
 
-## 20. Bài tập thiết kế cache phân quyền
+## 20. Exercise: designing an authorization cache
 
-Hãy xây một API `GET /reports/:id` và `POST /reports/:id/export` theo RBAC, ABAC và tenant. Người dùng có role `REPORT_VIEWER` (đọc) hoặc `REPORT_ADMIN` (đọc + export). Mỗi tenant có policy version, mỗi membership có revision. Báo cáo có classification và ACL, có thể được cấp quyền cấp đối tượng.
+Build an API `GET /reports/:id` and `POST /reports/:id/export` using RBAC, ABAC, and tenants. Users have roles `REPORT_VIEWER` (read) or `REPORT_ADMIN` (read + export). Each tenant has a policy version, each membership has a revision. Reports have classification and ACLs, and can receive object-level grants.
 
-Yêu cầu:
+Requirements:
 
-1. Vẽ luồng `authorize(subject, action, resource, context)` trên API, PDP và cache.
-2. Định nghĩa cache key gồm tenant, user, action, resource, revision của membership/policy/ACL và ngữ cảnh cần thiết.
-3. Thiết kế transaction thu hồi role, tăng revision và ghi outbox, không tách ba thao tác thành những commit độc lập.
-4. Viết consumer idempotent để xử lý `membership.authorization_changed`; không bị lỗi khi event trễ hoặc đảo thứ tự.
-5. Đặt yêu cầu thu hồi: API đọc có thể chấp nhận độ trễ định nghĩa; export nhạy cảm cần kiểm tra quyền hiện hành ở lúc thực thi.
-6. Kiểm thử sự khác nhau giữa ALLOW/DENY cached, JWT claim cũ, Redis/L1, search cache, cross-tenant và race.
-7. Ghi audit event chứa actor, tenant, role, revision, request ID và kết quả, tránh log secret.
+1. Diagram the `authorize(subject, action, resource, context)` flow across API, PDP, and cache.
+2. Define cache keys including tenant, user, action, resource, membership/policy/ACL revisions, and necessary context.
+3. Design the transaction revoking a role, incrementing revision, and writing outbox without splitting the three operations into independent commits.
+4. Write an idempotent consumer handling `membership.authorization_changed`; resilient to delayed or out-of-order events.
+5. Set revocation requirements: read APIs may tolerate a defined delay; sensitive exports must check current permissions at execution time.
+6. Test differences among cached ALLOW/DENY, stale JWT claims, Redis/L1, search cache, cross-tenant, and races.
+7. Write audit events containing actor, tenant, role, revision, request ID, and outcome, avoiding logging secrets.
 
-### Checklist trước khi triển khai
+### Pre-deployment checklist
 
-- Khi role bị thu hồi, những cache nào còn khả năng trả dữ liệu hoặc quyết định ALLOW?
-- Role được thay đổi là assignment của một user hay định nghĩa permission cho nhiều người?
-- Có kiểm tra membership, tenant và resource thực tế ở server không?
-- Cache key có bao phủ tất cả dependency cần thiết của RBAC, ABAC, ACL và context?
-- Revision đang lấy từ nguồn đủ mới hay chỉ là claim/token cũ?
-- Event invalidation có xử lý duplicate, delay, out-of-order và outage?
-- Yêu cầu về thời gian thu hồi quyền có được kiểm chứng bằng test và metric?
-- Khi PDP hoặc cache gặp lỗi, hành động nhạy cảm có chắc chắn không dùng ALLOW stale?
-- Response, search, download và export có cache riêng cần được vô hiệu hóa không?
-- Audit có đủ thông tin để lần từ thay đổi role đến quyết định quyền sau đó không?
+- When a role is revoked, which caches can still return data or an ALLOW decision?
+- Was the role change a single user's assignment or a permission definition affecting many people?
+- Are membership, tenant, and actual resource verified on the server?
+- Does the cache key cover all required RBAC, ABAC, ACL, and context dependencies?
+- Are revisions fetched from a sufficiently fresh source or merely stale claims/tokens?
+- Does event invalidation handle duplicates, delays, out-of-order delivery, and outages?
+- Are permission revocation timing requirements verified by tests and metrics?
+- When the PDP or cache fails, are sensitive actions guaranteed not to use stale ALLOWs?
+- Do response, search, download, and export layers have separate caches needing invalidation?
+- Does auditing have enough information to trace from a role change to subsequent authorization decisions?
 
-**Ghi nhớ:** Cache phân quyền là bản sao của trạng thái bảo mật. Khi role, membership, ACL, policy hoặc thuộc tính liên quan đổi, quyết định cache trước đó có thể hết hiệu lực. Muốn invalidate an toàn, phải có **nguồn quyền đáng tin cậy, phạm vi cache key chính xác, revision nhất quán, cơ chế làm mới và kiểm tra lại ở thời điểm thực thi nhạy cảm**. TTL và message giúp hệ thống vận hành hiệu quả; tính đúng đắn của việc thu hồi quyền phụ thuộc vào chính sách nhất quán mà từng hành động yêu cầu.
+**Key takeaways:** An authorization cache is a copy of security state. When roles, memberships, ACLs, policies, or related attributes change, prior cached decisions can become invalid. To invalidate safely, you must have **a trusted permission source, accurate cache key scoping, consistent revisions, refresh mechanisms, and re-checks at sensitive execution points**. TTLs and messages help the system run efficiently; the correctness of permission revocation depends on the consistency policy required by each action.

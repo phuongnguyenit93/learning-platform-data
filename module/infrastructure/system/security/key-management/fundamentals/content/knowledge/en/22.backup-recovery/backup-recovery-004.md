@@ -1,133 +1,133 @@
-# Backup encryption
+# Backup Encryption
 
-## 1. Backup encryption là gì?
+## 1. What is Backup Encryption?
 
-**Backup encryption (mã hóa bản sao lưu)** là việc bảo vệ dữ liệu backup bằng mật mã để người không có quyền và vật liệu khóa phù hợp không thể đọc nội dung, đồng thời phát hiện việc sửa đổi trái phép khi dùng một cơ chế xác thực toàn vẹn phù hợp.
+**Backup encryption** is the cryptographic protection of backup data so that unauthorized parties lacking appropriate key material cannot read its contents, while unauthorized modifications are detected when paired with an appropriate integrity verification mechanism.
 
-Backup có thể là:
+Backups may include:
 
-- Bản sao toàn bộ database, file system, object storage hoặc máy ảo.
-- Snapshot block volume, disk image, container volume hoặc database snapshot.
-- Bản sao gia tăng (*incremental backup*), log giao dịch/WAL/binlog hoặc archive.
-- Export dữ liệu ứng dụng, cấu hình, secret, audit logs, source artifacts.
-- Bản sao ở region khác, tài khoản cloud khác, thiết bị offline hoặc kho lưu trữ dài hạn.
-- Bản sao do nhà cung cấp SaaS/backup service tạo và giữ thay khách hàng.
+- Full copies of databases, file systems, object storage, or virtual machines.
+- Block volume snapshots, disk images, container volumes, or database snapshots.
+- Incremental copies, transaction logs/WAL/binlogs, or archives.
+- Application data exports, configurations, secrets, audit logs, and source artifacts.
+- Copies across other regions, other cloud accounts, offline media, or long-term archives.
+- Copies created and held on behalf of customers by SaaS/backup providers.
 
-Backup thường chứa **nhiều dữ liệu nhạy cảm hơn một record đang hoạt động**: dữ liệu lịch sử, tài khoản, PII, thông tin thanh toán, secrets, access tokens, cấu hình và cả những dữ liệu đã bị xóa khỏi hệ thống chính. Vì vậy, backup là một **bản sao dữ liệu có giá trị cao**, phải được bảo vệ xuyên suốt lúc tạo, truyền, lưu trữ, phục hồi và hủy.
+Backups typically contain **more sensitive data than a single active record**: historical records, accounts, PII, payment data, secrets, access tokens, configurations, and even records already deleted from the primary system. Consequently, backups are **high-value data copies** requiring protection throughout creation, transit, storage, restoration, and destruction.
 
-Một backup mã hóa tốt cần trả lời đồng thời:
+Effective backup encryption must simultaneously answer:
 
-1. **Confidentiality:** ai có thể đọc backup?
-2. **Integrity/authenticity:** có phát hiện ciphertext, manifest hoặc chuỗi snapshot bị sửa/tráo không?
-3. **Availability/recoverability:** có còn key và quyền cần thiết để restore khi production hoặc KMS gặp sự cố không?
-4. **Isolation:** một tenant, operator hoặc credential bị chiếm có ảnh hưởng backup của tenant khác không?
-5. **Lifecycle:** key nào dùng cho backup mới, key nào còn cần để đọc backup cũ, khi nào được rotate/revoke/destroy?
+1. **Confidentiality:** who can read the backup?
+2. **Integrity/authenticity:** can tampered/swapped ciphertext, manifests, or snapshot chains be detected?
+3. **Availability/recoverability:** do required keys and permissions remain available to restore when production or KMS fails?
+4. **Isolation:** does compromising one tenant, operator, or credential impact backups of other tenants?
+5. **Lifecycle:** which key encrypts new backups, which keys remain needed to read old backups, and when may keys be rotated/revoked/destroyed?
 
-Mã hóa backup bảo vệ **nội dung**. Nó không tự đảm bảo snapshot nhất quán, backup không bị xóa, ứng dụng khôi phục đúng, hay dữ liệu không bị attacker sửa trước khi backup được tạo. Cần kết hợp encryption với snapshot consistency, access control, immutable storage, integrity verification, retention, monitoring và restore drills.
+Backup encryption protects **content**. It does not automatically guarantee snapshot consistency, prevent backup deletion, ensure proper application restoration, or stop attackers from altering data prior to backup creation. Combine encryption with snapshot consistency, access control, immutable storage, integrity verification, retention, monitoring, and restore drills.
 
-Bài thuộc chương **Backup và recovery** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Module giúp hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán. Trong bối cảnh backup, **khả năng khôi phục khóa là một phần của khả năng khôi phục dữ liệu**.
+This lesson belongs to the **Backup and recovery** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module. The module covers the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction—connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing. In the backup context, **key recoverability is part of data recoverability**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **server-side encryption, client-side encryption, database-native encryption, volume encryption và TLS**.
-2. Thiết kế hierarchy **root of trust → KEK → DEK → backup ciphertext** bằng KMS/HSM.
-3. Chọn phạm vi DEK: per backup, per snapshot, per chunk, per object hoặc per tenant.
-4. Xây dựng manifest ràng buộc tenant/dataset/backup ID, key reference/version, nonce, format và AAD.
-5. Giải thích vai trò của **AEAD, AES-GCM, authenticated metadata, signatures và hash chaining**.
-6. Tách quyền tạo backup, đọc/restore, quản trị retention, quản trị key và hủy dữ liệu.
-7. Lập kế hoạch rotation, rewrap, re-encrypt, retention, legal hold và crypto-erasure.
-8. Bảo vệ backup trước ransomware, insider, credential compromise, region outage và mất KMS access.
-9. Viết ví dụ Java 17 mã hóa backup bằng DEK riêng, wrap DEK dưới KEK và restore bằng đúng key version.
-10. Thiết kế restore drills, DR key continuity, audit, ma trận kiểm thử và checklist production.
+1. Distinguish **server-side encryption, client-side encryption, database-native encryption, volume encryption, and TLS**.
+2. Design the **root of trust → KEK → DEK → backup ciphertext** hierarchy using KMS/HSM.
+3. Choose DEK scoping: per backup, per snapshot, per chunk, per object, or per tenant.
+4. Construct manifests binding tenant/dataset/backup IDs, key references/versions, nonces, formats, and AAD.
+5. Explain the roles of **AEAD, AES-GCM, authenticated metadata, signatures, and hash chaining**.
+6. Separate privileges for backup creation, reading/restoration, retention administration, key administration, and data destruction.
+7. Plan rotation, rewrap, re-encryption, retention, legal hold, and crypto-erasure.
+8. Protect backups against ransomware, insiders, credential compromise, region outages, and lost KMS access.
+9. Write a Java 17 example encrypting backups with per-backup DEKs, wrapping DEKs under a KEK, and restoring using exact key versions.
+10. Design restore drills, DR key continuity, auditing, test matrices, and production checklists.
 
-## 2. Threat model: backup thường là mục tiêu hấp dẫn
+## 2. Threat Model: Backups Are Attractive Targets
 
-Backup có thể chứa dữ liệu cũ nhưng vẫn có giá trị cho attacker. Một kẻ tấn công không nhất thiết phải xâm nhập production database nếu có thể tải một snapshot đã mã hóa yếu, lấy key ở một nơi khác hoặc xóa cả backup lẫn recovery key.
+Backups may hold older data that remains valuable to attackers. An adversary does not necessarily need to compromise the production database if they can download a weakly encrypted snapshot, steal keys elsewhere, or destroy both backups and recovery keys.
 
-### 2.1. Các rủi ro chính
+### 2.1. Primary Risks
 
-| Threat | Tác động | Kiểm soát cần xem xét |
+| Threat | Impact | Controls to Consider |
 | --- | --- | --- |
-| **Backup storage bị truy cập trái phép** | Đọc PII, secrets và dữ liệu lịch sử | Client-side/envelope encryption, IAM, private endpoints |
-| **Raw DEK bị lộ** | Giải mã backup tương ứng | DEK per backup/chunk, memory protection, re-encrypt |
-| **KEK/KMS permission bị lạm dụng** | Unwrap nhiều DEKs hoặc tạo backup giả | Least privilege, KMS grants, context, audit |
-| **Backup admin bị chiếm** | Xóa, sửa hoặc rút ngắn retention | Immutable/WORM, separate admin plane, MFA/SoD |
-| **KMS admin bị chiếm** | Disable/destroy key hoặc cấp quyền rộng | Dual control, protected key policy, break-glass |
-| **Backup và key cùng bị xóa** | Không còn khả năng restore | Cross-account/region copy, independent recovery controls |
-| **Ransomware sửa dữ liệu trước backup** | Backup lưu cả dữ liệu đã bị mã hóa/phá hoại | Detection, clean restore points, immutable history |
-| **Snapshot bị tráo hoặc rollback** | Restore sai tenant/dataset/thời điểm | Authenticated manifest, signatures, monotonic catalog |
-| **Nonce/AAD sai hoặc bị tái sử dụng** | AEAD mất bảo đảm hoặc decrypt thất bại | Per-key nonce strategy, canonical AAD, format version |
-| **KMS region outage** | Không Unwrap được DEK | Tested replica/recovery key path, DR identity |
-| **Mất key version cũ** | Backup cũ không thể đọc | Key dependency inventory, retention alignment |
-| **Plaintext xuất hiện trong logs/temp files** | Bypass encryption at rest | Secure staging, cleanup, logging controls |
-| **Backup bị lưu ngoài residency** | Vi phạm policy/hợp đồng | Region controls, inventory, provider review |
+| **Unauthorized backup storage access** | Exposure of PII, secrets, and historical data | Client-side/envelope encryption, IAM, private endpoints |
+| **Raw DEK exposure** | Decryption of corresponding backups | Per-backup/chunk DEKs, memory protection, re-encryption |
+| **Abuse of KEK/KMS permissions** | Unwrapping numerous DEKs or forging backups | Least privilege, KMS grants, context, auditing |
+| **Compromised backup admin** | Deleting, altering, or shortening retention | Immutable/WORM, separate admin plane, MFA/SoD |
+| **Compromised KMS admin** | Disabling/destroying keys or granting broad privileges | Dual control, protected key policies, break-glass |
+| **Simultaneous deletion of backups and keys** | Complete loss of recoverability | Cross-account/region copies, independent recovery controls |
+| **Ransomware alters data prior to backup** | Backups store encrypted/corrupted data | Detection, clean restore points, immutable history |
+| **Snapshot swapping or rollback** | Restoring wrong tenant/dataset/point-in-time | Authenticated manifests, signatures, monotonic catalogs |
+| **Invalid or reused nonce/AAD** | AEAD guarantees broken or decryption fails | Per-key nonce strategy, canonical AAD, format versioning |
+| **KMS region outage** | Unable to unwrap DEKs | Tested replica/recovery key paths, DR identity |
+| **Loss of old key versions** | Old backups become unreadable | Key dependency inventory, retention alignment |
+| **Plaintext appearing in logs/temp files** | Bypasses encryption at rest | Secure staging, cleanup, logging controls |
+| **Backups stored outside residency** | Policy/contract violations | Region controls, inventory, provider review |
 
-### 2.2. Confidentiality, integrity và availability là các mục tiêu khác nhau
+### 2.2. Confidentiality, Integrity, and Availability Are Distinct Goals
 
-- **Encryption** làm ciphertext khó đọc nếu thiếu key.
-- **AEAD authentication** phát hiện sửa ciphertext và AAD trong phạm vi một object/record được xác thực.
-- **Digital signature hoặc authenticated catalog** có thể bảo vệ nguồn gốc manifest, snapshot order và policy metadata.
-- **Immutable storage/WORM** hạn chế sửa/xóa trong retention, nhưng không tự bảo vệ key.
-- **Cross-account/offline copies** giúp phục hồi khi một control plane bị chiếm, nhưng cần key continuity.
-- **Restore testing** chứng minh khả năng đọc và khôi phục thực tế.
+- **Encryption** keeps ciphertext unreadable without keys.
+- **AEAD authentication** detects tampering with ciphertext and AAD within the scope of an authenticated object/record.
+- **Digital signatures or authenticated catalogs** protect manifest origin, snapshot ordering, and policy metadata.
+- **Immutable storage/WORM** restricts alteration/deletion within retention, yet does not protect keys itself.
+- **Cross-account/offline copies** aid recovery when one control plane is compromised, yet require key continuity.
+- **Restore testing** proves actual readability and recoverability.
 
-Một file có AES-GCM tag hợp lệ vẫn có thể là **backup của dữ liệu đã bị ransomware mã hóa trước khi snapshot**. Mã hóa backup không thay thế phát hiện sự cố ở application/data layer.
+A file with a valid AES-GCM tag can still be a **backup of data encrypted by ransomware prior to the snapshot**. Backup encryption does not replace incident detection at the application/data layer.
 
-## 3. Những lớp mã hóa của backup
+## 3. Backup Encryption Layers
 
-Không phải mọi lớp mã hóa đều bảo vệ cùng một ranh giới.
+Not every encryption layer protects the same trust boundary.
 
-| Lớp | Dữ liệu được mã hóa ở đâu? | Ai thường kiểm soát key? | Giới hạn |
+| Layer | Where Is Data Encrypted? | Who Usually Controls Keys? | Limitations |
 | --- | --- | --- | --- |
-| **TLS in transit** | Kết nối backup agent → storage/KMS | TLS endpoints/certificate owners | Không bảo vệ object sau khi lưu |
-| **Volume/disk encryption** | Block device/snapshot volume | Cloud/platform KMS hoặc host | Khi volume được mount, workload có thể đọc plaintext |
-| **Database-native backup encryption** | Backup engine tạo encrypted dump/archive | Database engine/key store | Phụ thuộc DB product, export/restore tooling |
-| **Storage server-side encryption (SSE)** | Storage service mã hóa object khi lưu | Provider-managed hoặc customer-managed KMS | Storage service có thể decrypt khi phục vụ request |
-| **Client-side encryption** | Backup agent mã hóa trước khi upload | Customer/application KMS/HSM | Cần bảo vệ agent và key distribution |
-| **Application envelope encryption** | DEK mã hóa payload, KEK wrap DEK | KMS/HSM + application | Cần quản lý manifest, key version và restore |
-| **Layered encryption** | Nhiều lớp độc lập | Nhiều control planes | Tăng complexity, không thay threat modeling |
+| **TLS in transit** | Backup agent → storage/KMS connection | TLS endpoints/certificate owners | Does not protect objects after storage |
+| **Volume/disk encryption** | Block device/snapshot volume | Cloud/platform KMS or host | When mounted, workloads can read plaintext |
+| **Database-native backup encryption** | Backup engine produces encrypted dumps/archives | Database engine/key store | Tied to DB product and export/restore tooling |
+| **Storage server-side encryption (SSE)** | Storage service encrypts objects upon saving | Provider-managed or customer-managed KMS | Storage service can decrypt when serving requests |
+| **Client-side encryption** | Backup agent encrypts before upload | Customer/application KMS/HSM | Must protect agent and key distribution |
+| **Application envelope encryption** | DEK encrypts payload, KEK wraps DEK | KMS/HSM + application | Requires managing manifests, key versions, and restoration |
+| **Layered encryption** | Multiple independent layers | Multiple control planes | Increases complexity; does not replace threat modeling |
 
-### 3.1. Server-side encryption (SSE)
+### 3.1. Server-Side Encryption (SSE)
 
-Với SSE, backup client upload dữ liệu và storage service mã hóa dữ liệu trước khi ghi xuống storage media. Có thể có các biến thể:
+With SSE, the backup client uploads data and the storage service encrypts it before writing to storage media. Variants include:
 
-- **Provider-managed key:** provider vận hành key và rotation theo dịch vụ.
-- **Customer-managed key (CMEK):** khách hàng quản lý key resource/policy trong KMS.
-- **Per-object key hoặc envelope nội bộ:** storage service dùng data key và key hierarchy của provider.
+- **Provider-managed keys:** provider operates keys and rotation per service.
+- **Customer-managed keys (CMEK):** customer manages key resources/policies in KMS.
+- **Per-object keys or internal envelopes:** storage service uses provider data keys and key hierarchies.
 
-SSE hữu ích cho dữ liệu lưu tại storage, nhưng phải hiểu **storage service có thể decrypt để trả dữ liệu cho principal được phép**. Nếu attacker có quyền đọc object và đường decrypt của storage service, SSE không nhất thiết ngăn họ.
+SSE helps protect data at rest on storage media, yet note that **the storage service can decrypt to serve authorized principals**. If an attacker holds read permissions on the object and access to the storage service's decryption path, SSE does not necessarily stop them.
 
-### 3.2. Client-side encryption
+### 3.2. Client-Side Encryption
 
-Backup agent hoặc ứng dụng mã hóa **trước khi gửi** tới storage. Storage chỉ nhận ciphertext và encrypted metadata, theo thiết kế phù hợp.
+The backup agent or application encrypts **before sending** to storage. Storage receives only ciphertext and encrypted metadata under a proper design.
 
-Lợi ích:
+Benefits:
 
-- Giảm khả năng storage operator đọc plaintext.
-- Có thể giữ KEK trong KMS/HSM của customer.
-- Cho phép dùng cùng một encrypted backup format ở nhiều storage providers.
+- Reduces ability of storage operators to read plaintext.
+- Keeps KEKs within customer-controlled KMS/HSM.
+- Allows using one encrypted backup format across multiple storage providers.
 
-Đổi lại, phải quản lý agent, KMS connectivity, plaintext memory/temp files, key metadata, restore tooling và khả năng phục hồi khi source environment không còn tồn tại.
+In return, you must manage agents, KMS connectivity, plaintext memory/temp files, key metadata, restore tooling, and recoverability when the source environment no longer exists.
 
-### 3.3. Layered encryption có ích khi nào?
+### 3.3. When Is Layered Encryption Useful?
 
-Một kiến trúc có thể dùng **client-side envelope encryption + SSE-KMS + TLS**. Ba lớp bảo vệ ba ranh giới khác nhau:
+An architecture may combine **client-side envelope encryption + SSE-KMS + TLS**. Three layers protect three distinct boundaries:
 
-1. TLS bảo vệ khi truyền.
-2. Client-side encryption bảo vệ payload trước storage provider.
-3. SSE bảo vệ media/object ở storage layer.
+1. TLS protects data in transit.
+2. Client-side encryption protects payloads from the storage provider.
+3. SSE protects media/objects at the storage layer.
 
-Nhưng thêm lớp không tự làm key custody tốt hơn. Nếu cả client-side KEK và SSE KEK đều do cùng một admin credential quản lý, common failure domain vẫn tồn tại.
+However, adding layers does not automatically improve key custody. If both client-side KEK and SSE KEK are administered by the same admin credentials, a common failure domain persists.
 
-## 4. Key hierarchy cho backup encryption
+## 4. Key Hierarchy for Backup Encryption
 
-Một pattern phổ biến là **envelope encryption**:
+A common pattern is **envelope encryption**:
 
-- **DEK (Data Encryption Key):** key dữ liệu, mã hóa backup payload bằng AEAD.
-- **KEK (Key Encryption Key):** key trong KMS/HSM, wrap DEK.
-- **Root of trust:** nền tảng bảo vệ KEK, HSM/KMS administrative controls, recovery/replica strategy.
+- **DEK (Data Encryption Key):** data key encrypting backup payloads with AEAD.
+- **KEK (Key Encryption Key):** key in KMS/HSM wrapping DEKs.
+- **Root of trust:** foundation protecting KEKs, HSM/KMS administrative controls, and recovery/replica strategies.
 
 ```mermaid
 flowchart TD
@@ -143,66 +143,66 @@ flowchart TD
     IAM["Backup writer / restore identity"] -.-> KEK
 ```
 
-### 4.1. DEK riêng cho mỗi backup artifact
+### 4.1. Fresh DEK per Backup Artifact
 
-Một lựa chọn dễ kiểm soát là sinh **DEK ngẫu nhiên mới cho mỗi backup artifact**:
+A controllable choice is generating a **fresh random DEK for each backup artifact**:
 
-- Backup ngày 1 có DEK-1.
-- Backup ngày 2 có DEK-2.
-- Backup ngày 3 có DEK-3.
-- Tất cả DEKs được wrap bởi KEK phù hợp.
+- Day 1 backup uses DEK-1.
+- Day 2 backup uses DEK-2.
+- Day 3 backup uses DEK-3.
+- All DEKs are wrapped by an appropriate KEK.
 
-Nếu DEK-2 bị lộ, phạm vi trực tiếp có thể giới hạn ở artifact được mã hóa bằng DEK-2, nếu không có reuse/copy ngoài dự kiến. Không dùng cùng một DEK vĩnh viễn cho toàn bộ backup repository.
+If DEK-2 is exposed, direct blast radius can be bounded to artifacts encrypted with DEK-2, assuming no unintended reuse/copying. Never reuse a single DEK forever across an entire backup repository.
 
-### 4.2. Phạm vi key granularity
+### 4.2. Key Granularity Scope
 
-| Phạm vi | Ưu điểm | Đánh đổi |
+| Scope | Advantages | Trade-offs |
 | --- | --- | --- |
-| **DEK per full backup** | Dễ quản lý và restore độc lập | Một backup rất lớn có blast radius lớn |
-| **DEK per snapshot** | Mỗi snapshot có key riêng | Snapshot chain có nhiều keys cần giữ |
-| **DEK per chunk/object** | Khoanh vùng tốt, hỗ trợ song song | Nhiều wrapped DEKs/metadata và KMS operations |
-| **DEK per tenant** | Giảm số keys | Compromise ảnh hưởng nhiều backups của tenant |
-| **DEK dùng chung toàn repository** | Ít thao tác, đơn giản ban đầu | Blast radius rất lớn; khó revoke/crypto-erase riêng |
+| **DEK per full backup** | Simple management and independent restoration | Very large backups have large blast radius |
+| **DEK per snapshot** | Each snapshot has its own key | Snapshot chains accumulate many keys to track |
+| **DEK per chunk/object** | Fine containment, supports parallelism | More wrapped DEKs/metadata and KMS operations |
+| **DEK per tenant** | Reduces key count | Compromise affects multiple backups for that tenant |
+| **Shared repository-wide DEK** | Fewer operations, initially simple | Huge blast radius; hard to revoke/crypto-erase individually |
 
-Chọn granularity dựa trên kích thước backup, tốc độ, KMS quotas, recovery requirements, retention và blast radius. **Một DEK riêng mỗi backup** thường là điểm bắt đầu hợp lý cho archive artifacts có ranh giới rõ; hệ thống lớn có thể chọn per-chunk hoặc per-object.
+Choose granularity based on backup size, throughput, KMS quotas, recovery requirements, retention, and blast radius. **One DEK per backup** is often a reasonable starting point for well-bounded archive artifacts; large systems may opt for per-chunk or per-object.
 
-### 4.3. KEK scope
+### 4.3. KEK Scope
 
-KEK có thể scope theo:
+KEKs can be scoped by:
 
 - Environment: production, staging, development.
 - Tenant/customer.
 - Dataset/classification: payment, identity, audit, analytics.
 - Region/residency boundary.
 - Backup tier: short-term, archive, legal-hold.
-- Purpose: backup wrapping, signing manifest, application data.
+- Purpose: backup wrapping, manifest signing, application data.
 
-Không dùng một global KEK cho mọi environment/tenant nếu threat model yêu cầu blast-radius separation. **Tên key khác nhau không chứng minh material độc lập**; registry/provider inventory cần xác minh actual resource và ownership.
+Do not use one global KEK across all environments/tenants if the threat model requires blast-radius separation. **Distinct key names do not prove independent key material**; registry/provider inventories must verify actual resources and ownership.
 
-### 4.4. Sinh và sử dụng DEK
+### 4.4. Generating and Using DEKs
 
-Trong KMS có API kiểu **GenerateDataKey** hoặc quy trình tương đương:
+In KMS systems offering a **GenerateDataKey**-style API or equivalent workflow:
 
-1. Workload identity được xác thực.
-2. KMS/HSM sinh DEK theo approved algorithm/length.
-3. Client nhận plaintext DEK tạm thời và wrapped DEK, hoặc một key handle/operation result theo provider.
-4. Client mã hóa payload bằng plaintext DEK trong memory.
-5. Client loại bỏ DEK khỏi các buffer có thể kiểm soát và chỉ lưu wrapped DEK.
-6. Manifest lưu exact KEK reference/version hoặc opaque provider blob theo contract.
+1. Workload identity is authenticated.
+2. KMS/HSM generates a DEK using an approved algorithm/length.
+3. Client receives a temporary plaintext DEK and wrapped DEK, or a provider-specific key handle/operation result.
+4. Client encrypts payload with the plaintext DEK in memory.
+5. Client clears the DEK from controllable buffers and persists only the wrapped DEK.
+6. Manifest stores the exact KEK reference/version or opaque provider blob per contract.
 
-Không tự sinh key bằng `UUID`, timestamp, dataset name, tenant ID hoặc hash của một identifier công khai. Cần CSPRNG/KMS/HSM và algorithm được phê duyệt.
+Never generate keys from a `UUID`, timestamp, dataset name, tenant ID, or hash of a public identifier. Use CSPRNG/KMS/HSM and approved algorithms.
 
-## 5. AEAD, AES-GCM và authenticated backup metadata
+## 5. AEAD, AES-GCM, and Authenticated Backup Metadata
 
-### 5.1. Encryption phải kèm integrity
+### 5.1. Encryption Must Include Integrity
 
-Một chế độ AEAD như **AES-GCM** cung cấp confidentiality và authentication cho ciphertext cùng AAD. Khi restore, tag validation phải thành công trước khi plaintext được coi là dữ liệu đáng tin.
+An AEAD mode such as **AES-GCM** provides both confidentiality and authentication for ciphertext and AAD. Upon restoration, tag validation must succeed before plaintext is trusted.
 
-Không dùng các cấu hình tự ghép như AES-CBC rồi bỏ qua MAC, hoặc AES-ECB. Nếu hệ thống legacy dùng encryption và MAC riêng, cần một construction được chuẩn hóa, xác thực đúng thứ tự và quản lý key separation.
+Do not use custom compositions such as AES-CBC without MACs, or AES-ECB. If legacy systems separate encryption and MAC, use standardized constructions, authenticate in the right order, and enforce key separation.
 
-### 5.2. AAD nên ràng buộc backup identity
+### 5.2. AAD Should Bind Backup Identity
 
-AAD là dữ liệu **không được mã hóa nhưng được xác thực**. Ví dụ:
+AAD is data that is **unencrypted yet authenticated**. For example:
 
 ```text
 payload-AAD:
@@ -215,28 +215,28 @@ payload-AAD:
   algorithm     = "AES-256-GCM"
 ```
 
-Nếu attacker tráo ciphertext từ tenant A sang manifest tenant B hoặc object ID khác, tag phải không hợp lệ khi reader tạo đúng AAD mong đợi.
+If an attacker swaps ciphertext from tenant A into tenant B's manifest or another object ID, the tag must fail verification when the reader constructs expected AAD.
 
-**AAD không phải quyền truy cập**. Reader vẫn phải xác minh principal có quyền restore dataset/tenant trước khi gọi KMS hoặc trả plaintext.
+**AAD is not access control.** Readers must still verify the principal is authorized to restore the dataset/tenant before calling KMS or returning plaintext.
 
-### 5.3. Wrap context và payload AAD có thể tách riêng
+### 5.3. Separating Wrap Context and Payload AAD
 
-- **Payload AAD** bind dữ liệu ổn định: tenant, dataset, backup ID, format, chunk.
-- **Wrap AAD/encryption context** bind wrapped DEK với tenant, dataset, backup ID, purpose, KEK reference/version theo provider.
+- **Payload AAD** binds stable attributes: tenant, dataset, backup ID, format, chunk.
+- **Wrap AAD/encryption context** binds the wrapped DEK to tenant, dataset, backup ID, purpose, and KEK reference/version per provider.
 
-Thiết kế này có thể cho phép **rewrap DEK khi KEK rotate mà không re-encrypt payload**, miễn là wrapping header/context được authenticate và payload AAD không phụ thuộc KEK version mutable.
+This design enables **rewrapping DEKs when KEKs rotate without re-encrypting payloads**, provided wrapping headers/context remain authenticated and payload AAD does not depend on mutable KEK versions.
 
-Nếu payload AAD chứa KEK version, thay key version có thể khiến AEAD tag cũ không còn hợp lệ. Phải thiết kế format từ đầu và không tự sửa header để bỏ qua authentication.
+If payload AAD includes KEK version, changing key versions breaks legacy AEAD tags. Design formats upfront rather than patching headers to skip authentication.
 
-### 5.4. Canonical encoding
+### 5.4. Canonical Encoding
 
-Không tạo AAD bằng nối chuỗi tùy ý như `tenant + "|" + dataset + "|" + backup` nếu values có thể chứa delimiter/encoding ambiguity. Dùng **length-prefix, canonical CBOR hoặc canonical JSON** được đặc tả; tất cả implementations phải tạo cùng bytes.
+Do not build AAD via naive string concatenation like `tenant + "|" + dataset + "|" + backup` if values could introduce delimiter/encoding ambiguity. Use **length-prefixed encoding, canonical CBOR, or canonical JSON** per specification; all implementations must emit identical bytes.
 
-## 6. Manifest của backup: metadata là một phần của security boundary
+## 6. Backup Manifests: Metadata Is Part of the Security Boundary
 
-Backup không chỉ là ciphertext. Restore cần biết **đúng dataset, thời điểm, snapshot sequence, key reference, schema và integrity metadata**.
+Backups are not merely ciphertext. Restoration needs **exact dataset, timestamp, snapshot sequence, key reference, schema, and integrity metadata**.
 
-### 6.1. Manifest JSON minh họa
+### 6.1. Illustrative Manifest JSON
 
 ```json
 {
@@ -262,41 +262,41 @@ Backup không chỉ là ciphertext. Restore cần biết **đúng dataset, thờ
 }
 ```
 
-Các chuỗi `<...>` là placeholder, không phải provider format. Manifest không nên chứa raw DEK/KEK hoặc credential.
+`<...>` strings are placeholders, not provider formats. Manifests must never contain raw DEKs/KEKs or credentials.
 
-### 6.2. Trường quan trọng
+### 6.2. Key Fields
 
-| Trường | Vai trò | Kiểm tra khi restore |
+| Field | Role | Checks During Restore |
 | --- | --- | --- |
-| `tenantId` / `datasetId` | Ownership/scope | Khớp trusted catalog và caller |
-| `backupId` | Định danh duy nhất | Không trùng/không bị thay |
-| `backupType` | FULL/INCREMENTAL/LOG | Chuỗi phụ thuộc và thứ tự |
-| `snapshotSequence` | Thứ tự snapshot/log | Chống restore nhầm hoặc rollback |
-| `createdAt` | Retention và timeline | Nguồn thời gian đáng tin |
-| `formatVersion` / `aadSchema` | Parser/AAD | Có handler tương thích |
+| `tenantId` / `datasetId` | Ownership/scope | Matches trusted catalog and caller |
+| `backupId` | Unique identifier | Not duplicated/altered |
+| `backupType` | FULL/INCREMENTAL/LOG | Dependency chain and ordering |
+| `snapshotSequence` | Snapshot/log ordering | Prevents wrong restore or rollback |
+| `createdAt` | Retention and timeline | Trusted time source |
+| `formatVersion` / `aadSchema` | Parser/AAD | Compatible handler available |
 | `contentAlgorithm` | Cipher suite | Server-side allowlist |
-| `kekReference` / `kekVersion` | Resolve đúng KEK | Trusted registry/provider blob |
-| `wrappedDek` | Khôi phục DEK | Không thay bằng raw DEK |
-| `nonce` / tag | AEAD | Kích thước/format đúng |
-| `ciphertextLength` | Truncation/size checks | So với storage object thực |
-| `previousManifestHash` | Chain continuity | Kiểm sequence/integrity |
-| `signatureKeyReference` | Verify nguồn gốc | Trusted signer/policy |
+| `kekReference` / `kekVersion` | Resolve exact KEK | Trusted registry/provider blob |
+| `wrappedDek` | Recover DEK | Not swapped with raw DEK |
+| `nonce` / tag | AEAD | Valid size/format |
+| `ciphertextLength` | Truncation/size checks | Matches actual stored object |
+| `previousManifestHash` | Chain continuity | Check sequence/integrity |
+| `signatureKeyReference` | Verify origin | Trusted signer/policy |
 
-Key reference thường không phải secret nhưng có thể lộ topology/tenant names. Manifest và catalog cần ACL, retention và audit phù hợp.
+Key references are generally not secret yet may expose topology/tenant names. Manifests and catalogs require appropriate ACLs, retention, and auditing.
 
-### 6.3. Manifest signature và rollback protection
+### 6.3. Manifest Signatures and Rollback Protection
 
-AEAD bảo vệ payload theo AAD nhưng có thể chưa đủ để chứng minh **backup này là snapshot mới nhất hoặc do đúng backup service tạo**. Có thể ký manifest bằng một signing key tách biệt:
+AEAD protects payloads under AAD yet cannot prove **this backup is the newest snapshot or was generated by the legitimate backup service**. Sign manifests using a separate signing key:
 
-- Backup writer ký manifest sau khi ciphertext và metadata được commit.
-- Restore verifier kiểm issuer/key trust, signature, dataset scope, sequence và retention.
-- Public verification key được phân phối qua trust store đáng tin.
-- Signing private key có policy riêng và không dùng chung với KEK/DEK.
-- Hash chain hoặc append-only catalog có thể phát hiện thiếu/sửa/thay thứ tự snapshots.
+- Backup writer signs the manifest after ciphertext and metadata commit.
+- Restore verifier validates issuer/key trust, signature, dataset scope, sequence, and retention.
+- Public verification keys distribute via a trusted trust store.
+- Signing private keys follow dedicated policies and are never shared with KEKs/DEKs.
+- Hash chains or append-only catalogs detect missing/altered/reordered snapshots.
 
-Một signature hợp lệ không tự ngăn replay một manifest cũ hợp lệ. Cần **trusted latest sequence/catalog, monotonic state hoặc approval** để chống rollback.
+A valid signature alone does not prevent replaying an older valid manifest. Require a **trusted latest sequence/catalog, monotonic state, or approvals** to prevent rollback.
 
-## 7. Pipeline tạo backup mã hóa
+## 7. Encrypted Backup Creation Pipeline
 
 ```mermaid
 flowchart TD
@@ -312,47 +312,47 @@ flowchart TD
     J --> K["Audit outcome, destroy temporary plaintext buffers"]
 ```
 
-### 7.1. Thứ tự thực hiện
+### 7.1. Execution Order
 
-1. **Authenticate workload:** backup job chạy dưới workload identity riêng.
-2. **Authorize dataset:** xác minh tenant, database, environment và snapshot scope.
-3. **Tạo snapshot nhất quán:** database checkpoint/quiesce/WAL hoặc snapshot primitive phù hợp.
-4. **Resolve KEK:** trusted registry chọn key active cho đúng tenant/purpose/region.
-5. **Generate DEK:** DEK mới cho backup artifact/chunk theo policy.
-6. **Encrypt payload:** AEAD, nonce strategy và canonical AAD.
-7. **Wrap DEK:** KMS/HSM; encryption context ràng buộc tenant/dataset/backup ID.
-8. **Build manifest:** lưu exact key ref/version, wrapped DEK, nonce/tag, schema và snapshot metadata.
-9. **Sign/authenticate manifest:** theo trust model.
-10. **Upload ciphertext:** qua TLS tới storage, dùng private endpoint/approved destination.
-11. **Verify persisted object:** length, checksum, AEAD/tag test hoặc read-after-write sample theo design.
-12. **Set retention/immutability:** lock object theo policy và xác minh lock đã áp dụng.
-13. **Audit:** backup ID, principal, key ref/version, KMS operation ID, outcome; không log secrets.
-14. **Clean staging:** xóa plaintext temporary files và hạn chế DEK memory lifetime theo khả năng runtime.
+1. **Authenticate workload:** backup job runs under a dedicated workload identity.
+2. **Authorize dataset:** verify tenant, database, environment, and snapshot scope.
+3. **Create consistent snapshot:** database checkpoint/quiesce/WAL or appropriate snapshot primitive.
+4. **Resolve KEK:** trusted registry selects active key for exact tenant/purpose/region.
+5. **Generate DEK:** fresh DEK per backup artifact/chunk per policy.
+6. **Encrypt payload:** AEAD, nonce strategy, and canonical AAD.
+7. **Wrap DEK:** KMS/HSM; encryption context binds tenant/dataset/backup ID.
+8. **Build manifest:** store exact key ref/version, wrapped DEK, nonce/tag, schema, and snapshot metadata.
+9. **Sign/authenticate manifest:** per trust model.
+10. **Upload ciphertext:** over TLS to storage, using private endpoints/approved destinations.
+11. **Verify persisted object:** length, checksum, AEAD/tag check, or read-after-write sample per design.
+12. **Set retention/immutability:** lock object per policy and verify lock applied.
+13. **Audit:** backup ID, principal, key ref/version, KMS operation ID, outcome; never log secrets.
+14. **Clean staging:** delete temporary plaintext files and limit DEK memory lifetime per runtime capabilities.
 
-### 7.2. Snapshot consistency là điều kiện riêng
+### 7.2. Snapshot Consistency Is a Separate Requirement
 
-Một backup được mã hóa tốt nhưng lấy từ database ở trạng thái không nhất quán vẫn có thể không restore được. Tùy workload cần:
+A well-encrypted backup taken from an inconsistent database state may still fail to restore. Depending on workload, use:
 
-- Database-native consistent snapshot.
-- Transaction checkpoint hoặc quiesce.
-- WAL/binlog/transaction log cùng base snapshot.
-- Filesystem freeze/quiesce khi snapshot volume.
-- Application hooks để flush buffers.
-- Snapshot sequence và dependency chain được ghi trong manifest.
+- Database-native consistent snapshots.
+- Transaction checkpoints or quiescing.
+- WAL/binlog/transaction logs alongside base snapshots.
+- Filesystem freeze/quiesce during volume snapshots.
+- Application hooks to flush buffers.
+- Recording snapshot sequences and dependency chains inside the manifest.
 
-**Encryption không sửa được logical corruption** hoặc snapshot bị cắt giữa các transaction.
+**Encryption cannot fix logical corruption** or snapshots torn mid-transaction.
 
-### 7.3. Không upload plaintext staging ngoài policy
+### 7.3. Avoid Uncontrolled Plaintext Staging
 
-Nếu backup tool tạo file plaintext tạm trên disk rồi mới mã hóa:
+If a backup tool writes temporary plaintext files to disk prior to encryption:
 
-- Staging volume phải có encryption/access controls phù hợp.
-- Directory/permissions/umask và temp naming phải an toàn.
-- Xóa file không luôn đảm bảo secure erase trên SSD, snapshots hoặc copy-on-write filesystems.
-- Tốt hơn, stream dữ liệu qua pipeline encrypt trước khi ghi vào storage đích khi công cụ hỗ trợ.
-- Không ghi plaintext backup vào container layer, debug log, crash dump hoặc shared workspace.
+- Staging volumes must have appropriate encryption/access controls.
+- Directory/permissions/umask and temp naming must be secure.
+- File deletion does not always guarantee secure erase on SSDs, snapshots, or copy-on-write filesystems.
+- Preferably, stream data through an encryption pipeline before writing to target storage when tooling supports it.
+- Never write plaintext backups into container layers, debug logs, crash dumps, or shared workspaces.
 
-## 8. Restore pipeline: khôi phục phải xác minh trước khi tin dữ liệu
+## 8. Restore Pipeline: Verify Before Trusting Data
 
 ```mermaid
 sequenceDiagram
@@ -376,48 +376,47 @@ sequenceDiagram
     A-->>O: Restore result + audit evidence
 ```
 
-### 8.1. Các bước bắt buộc
+### 8.1. Mandatory Steps
 
-1. Xác thực restore operator và phê duyệt **dataset, tenant, point-in-time, target environment**.
-2. Resolve manifest từ **trusted catalog**; không tin file manifest do caller upload tự khai.
-3. Kiểm chữ ký/hash chain, sequence, timestamp, backup type và dependencies.
-4. Kiểm tenantId, datasetId, region, retention và restore scope.
-5. Lấy exact key reference/version từ trusted metadata; validate key state và purpose.
-6. Gọi KMS/HSM Unwrap với đúng encryption context.
-7. Decrypt và verify AEAD tag/AAD; nếu tag fail, dừng và điều tra.
-8. Kiểm ciphertext length, chunk ordering, snapshot/WAL sequence và format parser.
-9. Restore vào **isolated staging**, không ghi đè production ngay.
-10. Kiểm ứng dụng/data consistency, record counts và business invariants.
-11. Security review trước cutover/failback; giữ production cũ nếu cần rollback.
-12. Thu hồi DR grants/time-bound permissions và audit restore completion.
+1. Authenticate restore operator and approve **dataset, tenant, point-in-time, target environment**.
+2. Resolve manifest from the **trusted catalog**; never trust caller-uploaded self-declared manifests.
+3. Verify signatures/hash chains, sequences, timestamps, backup types, and dependencies.
+4. Check tenantId, datasetId, region, retention, and restore scope.
+5. Retrieve exact key reference/version from trusted metadata; validate key state and purpose.
+6. Call KMS/HSM Unwrap with exact encryption context.
+7. Decrypt and verify AEAD tag/AAD; if tag fails, halt and investigate.
+8. Check ciphertext length, chunk ordering, snapshot/WAL sequence, and format parser.
+9. Restore into **isolated staging**, never overwriting production immediately.
+10. Verify application/data consistency, record counts, and business invariants.
+11. Perform security review before cutover/failback; preserve old production if rollback is needed.
+12. Revoke DR grants/time-bound permissions and audit restore completion.
 
-### 8.2. Không restore trực tiếp vào production một cách mù quáng
+### 8.2. Never Blindly Restore Directly into Production
 
-Backup có thể chứa:
+Backups may contain:
 
-- Malware hoặc ransomware payload đã tồn tại trước snapshot.
-- Admin accounts/SSH keys/credentials đã bị compromise.
-- Vulnerable binaries, scheduled tasks, backdoor hoặc malicious database triggers.
-- Dữ liệu bị xóa/đổi bởi attacker trước thời điểm backup.
-- Secrets hết hạn hoặc không còn được tin cậy.
+- Malware or ransomware payloads present prior to the snapshot.
+- Compromised admin accounts/SSH keys/credentials.
+- Vulnerable binaries, scheduled tasks, backdoors, or malicious database triggers.
+- Data deleted/altered by attackers prior to the backup timestamp.
+- Expired or untrusted secrets.
 
-Restore cần **clean-room/isolation**, quét và xác minh trước khi promote. Mã hóa bảo vệ dữ liệu khi lưu, không chứng minh nội dung an toàn.
+Restoration requires **clean-room/isolation**, scanning, and verification before promotion. Encryption protects data at rest; it does not prove content safety.
 
-### 8.3. Khi AEAD tag hoặc signature thất bại
+### 8.3. When AEAD Tag or Signature Verification Fails
 
-- Dừng restore object/chain bị lỗi; không bỏ qua tag.
-- Bảo toàn ciphertext, manifest, storage version IDs và logs để điều tra.
-- Kiểm đúng key version, AAD schema, nonce, serialization, region và provider context.
-- Thử lại chỉ khi xác định được lỗi vận chuyển/metadata và có bản sao đáng tin; không brute-force keys.
-- Kiểm các backup copies độc lập khác và hash/catalog evidence.
-- Ghi incident, không âm thầm thay bằng một bản plaintext hoặc key hardcoded.
+- Halt restoration of the failing object/chain; never skip tag checks.
+- Preserve ciphertext, manifests, storage version IDs, and logs for investigation.
+- Verify key version, AAD schema, nonce, serialization, region, and provider context.
+- Retry only after confirming transport/metadata errors using a trusted copy; never brute-force keys.
+- Check other independent backup copies and hash/catalog evidence.
+- Log an incident rather than silently swapping in plaintext or hardcoded keys.
 
+## 9. Incremental Backups, Log Chains, and Dependency Graphs
 
-## 9. Incremental backup, log chain và dependency graph
+Encrypting individual backup files independently does not solve dependencies across **full backups, incremental backups, and transaction logs**.
 
-Mã hóa từng file backup độc lập không tự giải quyết dependency giữa **full backup, incremental backup và transaction logs**.
-
-Ví dụ:
+For example:
 
 ```text
 Full F0 (Sunday)
@@ -430,44 +429,44 @@ Point-in-time restore at Wednesday 10:15:
   F0 -> I1 -> I2 -> required WAL/binlog segments
 ```
 
-### 9.1. Mỗi artifact cần identity và key metadata riêng
+### 9.1. Each Artifact Needs Individual Identity and Key Metadata
 
-Một lựa chọn là mỗi full/incremental/log segment có:
+One option gives each full/incremental/log segment:
 
-- Backup ID và snapshot/log sequence.
-- DEK riêng cho artifact hoặc chunk group.
-- Wrapped DEK và exact KEK reference/version.
-- AAD chứa tenant, dataset, artifact ID, sequence, type và format.
-- Manifest ghi parent/base backup ID và dependency references.
-- Integrity/authenticity metadata và retention expiry.
+- Unique backup ID and snapshot/log sequence.
+- Individual DEK per artifact or chunk group.
+- Wrapped DEK and exact KEK reference/version.
+- AAD containing tenant, dataset, artifact ID, sequence, type, and format.
+- Manifest recording parent/base backup ID and dependency references.
+- Integrity/authenticity metadata and retention expiry.
 
-Nếu một incremental phụ thuộc F0 và I1, restore phải lấy **đúng tất cả artifacts và keys** trong dependency graph. Chỉ kiểm bản backup gần nhất là chưa đủ.
+If an incremental depends on F0 and I1, restoration must retrieve **every required artifact and key** across the dependency graph. Checking only the latest backup is insufficient.
 
-### 9.2. Mã hóa log segment
+### 9.2. Encrypting Log Segments
 
-WAL/binlog thường có nhiều segments nhỏ và liên tục. Có thể:
+WAL/binlogs typically consist of continuous small segments. You can:
 
-- Dùng DEK riêng từng segment hoặc một DEK theo epoch ngắn với usage bounds rõ.
-- Bind sequence, segment ID, database identity và previous segment hash trong AAD/manifest.
-- Ghi checkpoint, start/end LSN hoặc transaction sequence.
-- Kiểm continuity, không bỏ segment hoặc phát lại một segment cũ.
-- Rotate theo số lượng bytes/operations, thời gian và incident policy.
+- Use a dedicated DEK per segment or a short-epoch DEK with explicit usage bounds.
+- Bind sequence, segment ID, database identity, and previous segment hash into AAD/manifests.
+- Record checkpoints, start/end LSNs, or transaction sequences.
+- Verify continuity, preventing dropped segments or replayed older segments.
+- Rotate based on byte/operation thresholds, time, and incident policies.
 
-Không reuse một nonce GCM dưới cùng key giữa các segments. Nếu dùng một DEK cho nhiều chunks, phải có nonce strategy toàn cục giữa mọi writers/processes.
+Never reuse a GCM nonce under the same key across segments. If sharing one DEK across multiple chunks, enforce a global unique nonce strategy across all writers/processes.
 
-### 9.3. Xóa một backup có thể làm đứt chain
+### 9.3. Deleting One Backup Can Break the Chain
 
-Trước khi lifecycle policy xóa full backup hoặc incremental segment, cần kiểm tra **mọi restore point còn trong retention** có phụ thuộc artifact đó hay không. Xóa một object cũ có thể khiến hàng loạt snapshots sau không còn restore được, dù ciphertext của chúng vẫn nguyên vẹn.
+Before lifecycle policies delete a full backup or incremental segment, check whether **any restore point still within retention** depends on that artifact. Deleting an older object can break restoration for numerous subsequent snapshots even if their ciphertexts remain intact.
 
-Catalog cần theo dõi dependency graph, reference count/retention, legal hold và trạng thái restore verification.
+Catalogs must track dependency graphs, reference counts/retention, legal holds, and restore verification states.
 
-## 10. Backup lớn: chunking, streaming và nonce strategy
+## 10. Large Backups: Chunking, Streaming, and Nonce Strategies
 
-Một database dump có thể lớn hơn bộ nhớ process. Không nên đọc toàn bộ plaintext vào một mảng chỉ để gọi AES-GCM nếu backup có kích thước hàng trăm GB.
+A database dump may exceed process memory. Never read an entire plaintext backup into a single array just to invoke AES-GCM when backups span hundreds of GBs.
 
-### 10.1. Chunked authenticated encryption
+### 10.1. Chunked Authenticated Encryption
 
-Một định dạng có thể chia payload thành các chunks độc lập:
+A format can split payloads into independent chunks:
 
 ```text
 Backup ID: B-1042
@@ -480,140 +479,140 @@ Chunk 2: nonce N2, AAD=(B-1042, index=2, total/format), ciphertext+tag
 Manifest: ordered chunk IDs, lengths, count, hashes, wrapped DEK
 ```
 
-AAD cần ràng buộc **backup ID, chunk index, dataset/tenant, format và các thông tin cấu trúc**. Khi restore, xác minh từng chunk và toàn bộ sequence.
+AAD must bind **backup ID, chunk index, dataset/tenant, format, and structural metadata**. Upon restoration, verify every chunk and the full sequence.
 
-### 10.2. Chống reorder, duplicate và truncation
+### 10.2. Preventing Reordering, Duplication, and Truncation
 
-Nếu mỗi chunk được AEAD-authenticate nhưng manifest không xác thực tổng số chunk/sequence, attacker có thể thử bỏ chunk cuối hoặc tráo thứ tự. Thiết kế nên xác thực:
+If each chunk is AEAD-authenticated yet the manifest fails to authenticate total chunk count/sequence, an attacker could drop the final chunk or reorder chunks. Design should authenticate:
 
-- Chunk index và total count (hoặc terminal marker).
-- Expected byte length và plaintext length.
+- Chunk index and total count (or terminal marker).
+- Expected byte length and plaintext length.
 - Backup ID, snapshot sequence, dataset.
-- Previous/next chunk hash hoặc Merkle root khi phù hợp.
-- Manifest được ký/authenticate và lưu trong trusted catalog.
-- Completion marker chỉ được commit sau khi mọi chunks đã ghi và kiểm tra.
+- Previous/next chunk hash or Merkle root where appropriate.
+- Signed/authenticated manifest stored in the trusted catalog.
+- Completion marker committed only after all chunks are written and verified.
 
-AEAD tag từng chunk chứng minh chunk hợp lệ theo AAD; **manifest/catalog** chứng minh cấu trúc backup hoàn chỉnh và thứ tự được mong đợi.
+Each chunk's AEAD tag proves chunk validity under AAD; the **manifest/catalog** proves overall backup completeness and expected order.
 
-### 10.3. Nonce cho AES-GCM
+### 10.3. Nonces for AES-GCM
 
-AES-GCM yêu cầu **không reuse nonce dưới cùng key**. Với nonce 96-bit ngẫu nhiên, collision không phải bất khả thi; xác suất tăng theo số lần sử dụng dưới cùng key. Cần:
+AES-GCM mandates **zero nonce reuse under the same key**. With random 96-bit nonces, collisions are not impossible; probability grows with usage under the same key. Require:
 
-- Chọn usage limits theo tiêu chuẩn/provider và threat model.
-- Giới hạn số chunks/bytes/operations mỗi DEK.
-- Có unique nonce allocation khi nhiều workers cùng dùng một key.
-- Hoặc sinh DEK độc lập mỗi chunk/group để đơn giản hóa domain uniqueness.
-- Không dùng chunk index trực tiếp làm nonce nếu chưa có thiết kế domain separation, key uniqueness và format được kiểm chứng.
-- Khi retry, không mã hóa plaintext mới dưới cùng key+nonce đã dùng cho một plaintext khác.
+- Usage limits aligned with standards/providers and threat models.
+- Bounds on chunk/byte/operation counts per DEK.
+- Unique nonce allocation when multiple workers share a key.
+- Or generating independent DEKs per chunk/group to simplify domain uniqueness.
+- Never using chunk index directly as a nonce without verified domain separation, key uniqueness, and format design.
+- On retry, never encrypting new plaintext under the same key+nonce already used for different plaintext.
 
-Một lần retry cùng operation có thể trả lại ciphertext đã commit nếu idempotency đảm bảo; nếu phải tạo encryption attempt mới, dùng nonce mới theo policy.
+Retrying an identical operation may return already-committed ciphertext if idempotency is guaranteed; if generating a new encryption attempt, use a fresh nonce per policy.
 
-### 10.4. Tránh tự thiết kế streaming cipher protocol
+### 10.4. Avoid Designing Custom Streaming Cipher Protocols
 
-Đối với backup lớn, ưu tiên **backup format/library đã được review**, database-native encryption hoặc chunked AEAD construction đã được chuẩn hóa/kiểm chứng. Không tự cắt AES-GCM stream tùy tiện rồi ghép nonce/tag mà không có parser, ordering, truncation, crash recovery và versioning spec.
+For large backups, prefer **reviewed backup formats/libraries**, database-native encryption, or standardized/verified chunked AEAD constructions. Never slice AES-GCM streams ad-hoc and stitch nonces/tags without specifications covering parsing, ordering, truncation, crash recovery, and versioning.
 
-## 11. Storage immutability, ransomware và separation of duties
+## 11. Storage Immutability, Ransomware, and Separation of Duties
 
-Encryption bảo vệ confidentiality nhưng ransomware thường nhắm tới **khả năng khôi phục** bằng cách xóa backup, phá catalog hoặc disable/destroy keys.
+Encryption protects confidentiality, whereas ransomware typically targets **recoverability** by deleting backups, destroying catalogs, or disabling/destroying keys.
 
-### 11.1. Tách control planes
+### 11.1. Separating Control Planes
 
-| Vai trò | Quyền cần thiết | Quyền không nên mặc định có |
+| Role | Necessary Permissions | Permissions Not Granted by Default |
 | --- | --- | --- |
-| **Backup writer** | GenerateDataKey/Wrap, upload ciphertext | Destroy KEK, sửa retention lock, đọc mọi dataset |
-| **Restore operator** | Request restore theo ticket, Unwrap trong scope | Xóa backup, thay key policy, admin mọi tenants |
-| **Storage administrator** | Quản lý storage platform theo role | Unwrap DEK hoặc đọc plaintext client-side encrypted backup |
-| **KMS key administrator** | Provision, rotate, policy change theo approval | Xóa backup object hoặc tự restore dữ liệu nhạy cảm |
-| **Retention/compliance officer** | Approve legal hold/retention exception | Export raw keys hoặc bypass audit |
-| **Security auditor** | Read-only audit/config evidence | Sign/Decrypt/Destroy key |
-| **Break-glass recovery** | Time-bound restore quyền hạn chế | Standing administrator credential |
+| **Backup writer** | GenerateDataKey/Wrap, upload ciphertext | Destroy KEK, alter retention lock, read all datasets |
+| **Restore operator** | Request restore per ticket, Unwrap in scope | Delete backups, alter key policy, admin all tenants |
+| **Storage administrator** | Manage storage platform per role | Unwrap DEK or read client-side encrypted plaintext |
+| **KMS key administrator** | Provision, rotate, policy changes per approval | Delete backup objects or self-restore sensitive data |
+| **Retention/compliance officer** | Approve legal hold/retention exceptions | Export raw keys or bypass audits |
+| **Security auditor** | Read-only audit/config evidence | Sign/Decrypt/Destroy keys |
+| **Break-glass recovery** | Time-bound constrained restore | Standing administrator credentials |
 
-Không phải sản phẩm nào cũng có đúng các role này; đây là **mô hình trách nhiệm** để ánh xạ vào IAM/KMS/storage permissions.
+Not every product exposes these exact roles; this is a **responsibility model** to map onto IAM/KMS/storage permissions.
 
-### 11.2. Immutable/WORM backup
+### 11.2. Immutable/WORM Backups
 
-Immutable storage hoặc WORM retention có thể ngăn xóa/sửa object trong thời gian được khóa. Cần kiểm tra:
+Immutable storage or WORM retention prevents deleting/altering objects during locked windows. Verify:
 
-- Retention lock có thực sự bật và áp dụng cho mọi object/manifest/version?
-- Ai có thể rút ngắn retention hoặc bypass governance mode?
-- Object versioning/replication có giữ cả bản xấu do attacker ghi không?
-- Catalog/manifest có nằm trong cùng control plane với backup objects?
-- KMS key administrator có thể destroy KEK làm backup immutable nhưng không đọc được không?
-- Storage administrator có thể xóa cả replica hoặc disable account không?
+- Is retention lock truly enabled across all objects, manifests, and versions?
+- Who can shorten retention or bypass governance mode?
+- Do object versioning/replication retain bad copies written by attackers?
+- Do catalogs/manifests sit inside the same control plane as backup objects?
+- Can a KMS key administrator destroy the KEK, leaving backups immutable yet unreadable?
+- Can a storage administrator delete replicas or disable the account?
 
-**Immutable ciphertext không có ích nếu attacker hủy key duy nhất**, và key còn nguyên không giúp gì nếu mọi bản backup đều bị xóa.
+**Immutable ciphertext helps nothing if an attacker destroys the sole key**, and intact keys help nothing if all backups are deleted.
 
-### 11.3. 3-2-1-1-0 như một nguyên tắc vận hành
+### 11.3. 3-2-1-1-0 as an Operational Principle
 
-Một cách nhớ phổ biến:
+A common mnemonic:
 
-- Có nhiều bản sao dữ liệu.
-- Lưu trên nhiều loại media hoặc failure domains.
-- Có ít nhất một bản ở ngoài site/region chính.
-- Có một bản offline hoặc immutable/air-gapped.
-- Có zero unverified backup errors sau khi kiểm tra/restore verification theo kế hoạch.
+- Maintain multiple data copies.
+- Store across multiple media types or failure domains.
+- Keep at least one copy outside the primary site/region.
+- Keep one copy offline or immutable/air-gapped.
+- Achieve zero unverified backup errors after planned restore verification checks.
 
-Đây là nguyên tắc về **resilience**, không thay thế thiết kế encryption/key custody. Mỗi copy cần manifest, key dependencies, access controls và restore tests.
+This is a **resilience** principle, not a substitute for encryption/key custody design. Every copy needs manifests, key dependencies, access controls, and restore tests.
 
-### 11.4. Chống attacker xóa cả backup lẫn KEK
+### 11.4. Preventing Attackers from Deleting Both Backups and KEKs
 
-- Tách account/project/subscription cho backup và KMS khi phù hợp.
-- Dùng dual control cho key destruction và retention changes.
-- Có offline/independent recovery material theo threat model.
-- Cấm backup writer tự Destroy KEK; cấm key admin tự xóa immutable backup.
-- Bảo vệ root/admin identities bằng MFA, phishing-resistant auth và just-in-time access.
-- Alert khi có hàng loạt delete, key disable, policy changes hoặc retention changes.
-- Kiểm tra cả deletion protection của catalog, manifest signer và audit store.
+- Separate accounts/projects/subscriptions for backups and KMS where appropriate.
+- Enforce dual control for key destruction and retention changes.
+- Maintain offline/independent recovery material per threat model.
+- Prevent backup writers from destroying KEKs; prevent key admins from deleting immutable backups.
+- Protect root/admin identities with MFA, phishing-resistant auth, and just-in-time access.
+- Alert on bulk deletions, key disables, policy changes, or retention changes.
+- Verify deletion protections across catalogs, manifest signers, and audit stores.
 
-## 12. KMS/HSM, IAM và key custody cho backup
+## 12. KMS/HSM, IAM, and Key Custody for Backups
 
-### 12.1. Permission matrix
+### 12.1. Permission Matrix
 
-| Principal | GenerateDataKey/Wrap | Unwrap/Decrypt | Key admin | Destroy | Điều kiện |
+| Principal | GenerateDataKey/Wrap | Unwrap/Decrypt | Key Admin | Destroy | Conditions |
 | --- | --- | --- | --- | --- | --- |
-| **Backup writer** | Allow cho tenant/dataset/purpose | Thường không cần đọc backup cũ | Deny | Deny | Job identity và scope đã xác thực |
-| **Restore service** | Không cần cho restore thuần | Allow theo ticket/tenant/backup | Deny | Deny | Time-bound grant, object authorization |
-| **Backup catalog service** | Không cần | Không cần raw DEK | Metadata-only | Deny | Không giữ secret |
-| **KMS key admin** | Quản lý resource/policy theo role | Không mặc định | Allow có approval | Dual approval | Separation of duties |
-| **Storage admin** | Deny | Deny nếu client-side encryption | Storage only | Không được bypass retention | Immutable policy |
+| **Backup writer** | Allow per tenant/dataset/purpose | Usually needs no read access to old backups | Deny | Deny | Verified job identity and scope |
+| **Restore service** | Unneeded for pure restore | Allow per ticket/tenant/backup | Deny | Deny | Time-bound grant, object authorization |
+| **Backup catalog service** | Unneeded | Needs no raw DEK | Metadata-only | Deny | Holds no secrets |
+| **KMS key admin** | Manage resource/policy per role | Not by default | Allow with approval | Dual approval | Separation of duties |
+| **Storage admin** | Deny | Deny under client-side encryption | Storage only | Cannot bypass retention | Immutable policy |
 | **Auditor** | Deny | Deny | Read-only evidence | Deny | Least privilege |
-| **Break-glass** | Theo case | Theo case | Không mặc định | Không | Approval, expiry, audit |
+| **Break-glass** | Case-by-case | Case-by-case | Not by default | No | Approval, expiry, audit |
 
-Các KMS API có tên operation khác nhau. Ví dụ `GenerateDataKey`, `Encrypt`, `Decrypt`, `ReEncrypt` hoặc wrapping operations có semantics riêng. Phải kiểm **provider API thật**, không áp nguyên bảng nghiệp vụ vào IAM mà không xác minh.
+KMS APIs use differing operation names. For instance `GenerateDataKey`, `Encrypt`, `Decrypt`, `ReEncrypt`, or wrapping calls have distinct semantics. Verify **actual provider APIs** rather than blindly translating this business table into IAM without testing.
 
-### 12.2. Encryption context
+### 12.2. Encryption Context
 
-Một KMS provider có thể hỗ trợ encryption context được ràng buộc vào encrypted data key và dùng trong policy conditions. Context nên chứa các định danh không bí mật nhưng ổn định:
+A KMS provider may support encryption context bound to encrypted data keys and evaluated in policy conditions. Context should contain non-secret yet stable identifiers:
 
 - Purpose: backup-dek-wrap.
-- Tenant ID bất biến.
+- Immutable Tenant ID.
 - Dataset ID.
-- Backup ID hoặc artifact ID.
-- Environment/region khi policy yêu cầu.
+- Backup ID or artifact ID.
+- Environment/region when policy requires.
 
-Không đưa password, bearer token, raw secret hoặc PII không cần thiết vào context. Context không phải authorization tự động; values phải đến từ trusted backup catalog/identity layer.
+Never include passwords, bearer tokens, raw secrets, or unnecessary PII in context. Context is not automatic authorization; values must originate from trusted backup catalogs/identity layers.
 
-### 12.3. Non-exportable KEK và plaintext DEK
+### 12.3. Non-Exportable KEKs and Plaintext DEKs
 
-KEK có thể non-exportable trong KMS/HSM. Tuy nhiên một số API data-key trả plaintext DEK tạm cho backup process. Cần:
+KEKs can be non-exportable inside KMS/HSM. However, some data-key APIs return a temporary plaintext DEK to the backup process. Ensure:
 
-- Giới hạn workload identity và process privilege.
-- Không log request/response chứa DEK.
-- Không đưa DEK vào environment variable, command-line args hoặc crash report.
-- Giới hạn heap dump/core dump access.
-- Tránh reuse DEK giữa backups.
-- Zeroize buffers khi có thể, nhưng không tuyên bố zeroization tuyệt đối nếu runtime/provider có thể copy.
-- Dùng KMS/HSM operation/handle phù hợp nếu provider hỗ trợ encryption mà không xuất raw key.
+- Restrict workload identities and process privileges.
+- Never log requests/responses containing DEKs.
+- Never pass DEKs in environment variables, CLI arguments, or crash reports.
+- Restrict heap dump/core dump access.
+- Avoid reusing DEKs across backups.
+- Zeroize buffers where possible, without claiming absolute zeroization if runtimes/providers may copy memory.
+- Use appropriate KMS/HSM operations/handles if the provider supports encryption without exporting raw keys.
 
-### 12.4. KMS admin không nên là restore operator mặc định
+### 12.4. KMS Admins Should Not Be Default Restore Operators
 
-Nếu cùng một identity vừa có quyền đổi key policy, export/unwrap mọi key và xóa backup, một lần compromise có thể phá toàn bộ recovery boundary. Tách quyền và phê duyệt độc lập giúp giảm blast radius; audit phải thể hiện ai yêu cầu, ai duyệt và ai thực thi.
+If one identity can alter key policies, export/unwrap all keys, and delete backups, one compromise breaks the entire recovery boundary. Separating privileges and requiring independent approvals reduces blast radius; audits must show who requested, who approved, and who executed.
 
-## 13. Key recovery: giữ khóa đủ lâu để phục hồi, nhưng bảo vệ đường phục hồi
+## 13. Key Recovery: Retaining Keys Long Enough While Protecting the Recovery Path
 
-Mất key có thể nguy hiểm tương đương mất backup. **Ciphertext tốt nhưng không còn cách lấy đúng DEK/KEK là backup không thể restore**.
+Losing keys can be as dangerous as losing backups. **Valid ciphertext without a path to obtain the exact DEK/KEK is an unrestorable backup.**
 
-### 13.1. Recovery dependency chain
+### 13.1. Recovery Dependency Chain
 
 ```text
 Backup object
@@ -624,52 +623,52 @@ Backup object
   -> data restore tooling + database/application dependencies
 ```
 
-Chỉ giữ wrapped DEK mà xóa KEK không đủ. Chỉ giữ KEK mà mất manifest/AAD schema hoặc parser cũng có thể khiến restore thất bại.
+Keeping wrapped DEKs while deleting the KEK is insufficient. Keeping the KEK while losing manifests/AAD schemas or parsers can also cause restore failure.
 
-### 13.2. Các mô hình bảo vệ khả năng khôi phục KEK
+### 13.2. Models for Protecting KEK Recoverability
 
-- **Provider-managed KMS durability:** dựa trên SLA/backup/replication của provider, phải xác minh scope và account recovery.
-- **Multi-region/replica key:** hỗ trợ failover theo khả năng thực tế của provider; kiểm region semantics.
-- **Cross-account recovery key:** một resource/key ring độc lập để bảo vệ recovery material theo approved architecture.
-- **HSM backup/replication:** quy trình backup/restore thiết bị, partition, quorum và operator ceremony.
-- **Key escrow:** giữ recovery material hoặc quyền truy cập trong hệ thống kiểm soát riêng; tăng attack surface nên cần dual control.
-- **Customer-held/BYOK source material:** khách giữ bản gốc; phải có inventory, backup và trách nhiệm rõ.
-- **Threshold/dual-control recovery:** nhiều người/thiết bị cùng tham gia để phục hồi, tránh một cá nhân tự lấy toàn bộ quyền.
+- **Provider-managed KMS durability:** relies on provider SLA/backup/replication; verify scope and account recovery.
+- **Multi-region/replica keys:** supports failover per actual provider capabilities; verify regional semantics.
+- **Cross-account recovery keys:** independent resources/key rings protecting recovery material per approved architecture.
+- **HSM backup/replication:** device, partition, quorum, and operator ceremony workflows.
+- **Key escrow:** holds recovery material or access in a separate controlled system; increases attack surface so requires dual control.
+- **Customer-held/BYOK source material:** customer holds origin copies; requires clear inventory, backup, and accountability.
+- **Threshold/dual-control recovery:** multiple people/devices collaborate to recover, preventing single-person unilateral access.
 
-Không mặc định xuất raw KEK ra file để “backup cho chắc”. Việc export có thể tạo một bản sao có độ rủi ro cao hơn và phá lợi ích non-exportability. Chọn cơ chế theo product/contract và kiểm thử restore thật.
+Do not export raw KEKs to files by default "just in case". Exporting creates high-risk copies and undermines non-exportability. Select mechanisms matching product/contract and test actual restoration.
 
-### 13.3. Escrow có trade-off
+### 13.3. Escrow Involves Trade-Offs
 
-Escrow có thể giúp khôi phục khi KMS account bị mất, nhưng đồng thời tạo một **đường mở khóa thứ hai**. Cần xác định:
+Escrow helps recover when a KMS account is lost, yet simultaneously creates a **second unlock path**. Define:
 
-- Ai là custodian và ai có quyền yêu cầu recovery?
-- Material được mã hóa/bảo vệ bằng gì?
-- Có dual control hoặc threshold approval không?
-- Bản escrow nằm ở region/account/physical site nào?
-- Audit và tamper-evidence được bảo vệ thế nào?
-- Có lịch restore rehearsal và quy trình thay material không?
-- Khi key compromised hoặc tenant offboard, escrow copy được xử lý ra sao?
+- Who are custodians and who may request recovery?
+- How is material encrypted/protected?
+- Is dual control or threshold approval enforced?
+- Which region/account/physical site holds the escrow copy?
+- How are audits and tamper-evidence protected?
+- What is the schedule for restore rehearsals and material rotation?
+- When keys are compromised or tenants offboard, how are escrow copies handled?
 
-Một bản escrow không được kiểm thử có thể không dùng được khi sự cố xảy ra; một bản escrow quá dễ truy cập có thể trở thành mục tiêu lớn.
+An untested escrow copy may fail during an incident; an overly accessible escrow copy becomes a prime target.
 
-### 13.4. KMS account recovery và root identity
+### 13.4. KMS Account Recovery and Root Identities
 
-Backup team phải biết cách khôi phục quyền truy cập KMS khi:
+Backup teams must know how to recover KMS access when:
 
-- Admin identity bị khóa hoặc tổ chức mất quyền quản trị account.
-- Billing/subscription bị đình chỉ.
-- Region/control plane gặp outage.
-- KMS key policy bị sửa sai, không còn principal hợp lệ.
-- HSM partition hoặc quorum/operator credentials bị mất.
-- Vendor/contract thay đổi.
+- Admin identities are locked out or the organization loses account admin access.
+- Billing/subscription is suspended.
+- Regions/control planes experience outages.
+- KMS key policies are misconfigured, locking out all valid principals.
+- HSM partitions or quorum/operator credentials are lost.
+- Vendors/contracts change.
 
-Recovery plan cần được lưu ở nơi backup admin và production admin không thể cùng sửa/xóa tùy tiện. Kiểm thử **đường phục hồi độc lập** mà không cần production control plane.
+Recovery plans should be stored where neither backup admins nor production admins can alter/delete them unilaterally. Rehearse an **independent recovery path** without relying on the production control plane.
 
-## 14. Rotation và retention của backup keys
+## 14. Rotation and Retention of Backup Keys
 
-Backup có vòng đời dài hơn ứng dụng thường ngày. Một key mới active cho backup hôm nay **không tự làm các archive 5 năm trước chuyển key**.
+Backups outlive everyday application state. Making a new key active for today's backups **does not automatically rekey 5-year-old archives**.
 
-### 14.1. New backups dùng KEK active; old backups dùng exact historical KEK
+### 14.1. New Backups Use Active KEK; Old Backups Use Exact Historical KEKs
 
 ```text
 Before rotation:
@@ -678,7 +677,7 @@ Before rotation:
 
 Cutover:
   new backup wrapping -> KEK v3
-  KEK v2 -> RESTORE_ONLY (nếu policy cho phép)
+  KEK v2 -> RESTORE_ONLY (if policy permits)
 
 After cutover:
   backup B3 -> DEK3 -> wrapped by KEK v3
@@ -688,85 +687,84 @@ Restore:
   B3    -> exact v3
 ```
 
-Không resolve alias `current` để giải mã backup cũ. Manifest/catalog phải định tuyến đúng key version hoặc provider-native blob theo contract.
+Never resolve a `current` alias to decrypt legacy backups. Manifests/catalogs must route to exact key versions or provider-native blobs per contract.
 
-### 14.2. Rotate KEK: rewrap DEK hay re-encrypt payload?
+### 14.2. KEK Rotation: Rewrap DEK or Re-Encrypt Payload?
 
-| Hành động | Thay đổi | Khi phù hợp |
+| Action | What Changes | When Appropriate |
 | --- | --- | --- |
-| **KEK rotation + new backups** | New backup DEKs được wrap bằng KEK mới | Bắt đầu dùng key mới |
-| **Rewrap old DEKs** | Wrapped DEK chuyển từ KEK cũ sang KEK mới | KEK cũ cần retire, DEK/payload vẫn an toàn |
-| **Re-encrypt backup payload** | Tạo DEK mới, ciphertext/tag/nonce mới | DEK lộ, suite yếu, policy yêu cầu |
-| **Re-sign manifest** | Signature mới theo signer/trust mới | Signing key rollover hoặc signature policy |
-| **Keep old key for restore** | Không thay archive cũ | Retention/legal hold còn phụ thuộc |
+| **KEK rotation + new backups** | New backup DEKs wrapped under new KEK | Starting use of a new key |
+| **Rewrap old DEKs** | Wrapped DEKs move from old KEK to new KEK | Old KEK must retire while DEKs/payloads remain safe |
+| **Re-encrypt backup payload** | Fresh DEK, fresh ciphertext/tag/nonce | DEK exposed, weak suite, policy mandate |
+| **Re-sign manifest** | New signature under new signer/trust | Signing key rollover or signature policy |
+| **Retain old key for restore** | Legacy archives remain untouched | Retention/legal hold still depends on them |
 
-Rewrap **không** bảo vệ lại DEK đã bị lộ. Nếu raw DEK bị attacker copy, cần đánh giá re-encrypt và dữ liệu quá khứ.
+Rewrapping **does not** re-protect an already exposed DEK. If an attacker copied a raw DEK, evaluate re-encryption and past data exposure.
 
-### 14.3. Rotation không được làm mất restore point
+### 14.3. Rotation Must Never Break Restore Points
 
-Trước khi chuyển hoặc retire key:
+Before rotating or retiring a key:
 
-1. Provision KEK mới và xác minh IAM.
-2. Đảm bảo restore service có thể Unwrap dưới version mới.
-3. Tạo backup thử nghiệm, upload, download và restore đầy đủ.
-4. Cutover backup writer.
-5. Giữ old KEK ở restore-only theo policy.
-6. Nếu migrate, rewrap/re-encrypt theo batch có checkpoint/idempotency.
-7. Kiểm mọi full/incremental/log chain và offsite copies.
-8. Chỉ destroy sau khi hết dependencies, retention và approvals.
+1. Provision the new KEK and verify IAM.
+2. Ensure the restore service can Unwrap under the new version.
+3. Create, upload, download, and fully restore a test backup.
+4. Cut over backup writers.
+5. Keep old KEK in restore-only state per policy.
+6. If migrating, batch rewrap/re-encrypt with checkpoints/idempotency.
+7. Check all full/incremental/log chains and offsite copies.
+8. Destroy only after dependencies, retention, and approvals clear.
 
-### 14.4. Backup key có cryptoperiod khác production data key
+### 14.4. Backup Keys Have Different Cryptoperiods Than Production Data Keys
 
-Một KEK có thể không còn được phép Wrap mới nhưng vẫn cần Unwrap archive. **Originator-use period** và **recipient-use period** cần được xác định riêng. Đừng hủy key chỉ vì đã hết thời gian dùng để tạo backup mới.
+A KEK may stop being allowed to Wrap new data while still needed to Unwrap archives. **Originator-use periods** and **recipient-use periods** must be defined separately. Never destroy a key simply because its window for creating new backups expired.
 
-## 15. Retention, legal hold và crypto-erasure
+## 15. Retention, Legal Hold, and Crypto-Erasure
 
-### 15.1. Retention của backup và key phải đồng bộ
+### 15.1. Backup Retention and Key Retention Must Align
 
-Ví dụ backup phải giữ 7 năm nhưng KEK bị xóa sau 1 năm thì archive còn object bytes nhưng không thể giải mã. Ngược lại, giữ KEK vô thời hạn sau khi backup bị xóa có thể tạo key material không còn owner hoặc không còn mục đích.
+If backups must be retained 7 years yet the KEK is deleted after 1 year, archives hold object bytes that cannot be decrypted. Conversely, keeping KEKs indefinitely after backups are deleted leaves orphaned key material with no owner or purpose.
 
-Catalog nên ghi:
+The catalog should record:
 
-- Backup ID, dataset/tenant, backup type, created time.
-- Retention expiry và legal hold state.
-- Wrapped DEK/key version dependency.
+- Backup ID, dataset/tenant, backup type, creation time.
+- Retention expiry and legal hold state.
+- Wrapped DEK/key version dependencies.
 - Archive/replica locations.
 - Restore verification date.
-- Migration status và destruction eligibility.
+- Migration status and destruction eligibility.
 
-### 15.2. Crypto-erasure
+### 15.2. Crypto-Erasure
 
-Crypto-erasure có thể làm backup ciphertext không còn giải mã khả thi khi **mọi vật liệu khóa cần thiết trong phạm vi** đã được hủy và không còn bản plaintext/DEK/key copy có thể dùng.
+Crypto-erasure can render backup ciphertext computationally infeasible to decrypt once **all required key material within scope** is destroyed and no usable plaintext/DEK/key copies remain.
 
-Cần kiểm:
+Verify:
 
-- Raw DEK không tồn tại trong exports, memory dumps, temp files hoặc cache.
-- KEK và imported/BYOK/escrow copies đã được xử lý.
-- Wrapped DEKs và ciphertext có còn trong snapshots/replicas/offsite copies không.
-- Plaintext exports, search indexes, analytics copies và downstream systems.
-- Legal hold, contractual retention và audit obligations.
-- Provider destruction completion, không chỉ alias deletion/disable.
+- No raw DEKs reside in exports, memory dumps, temp files, or caches.
+- KEKs and imported/BYOK/escrow copies are handled.
+- Whether wrapped DEKs and ciphertext persist in snapshots/replicas/offsite copies.
+- Plaintext exports, search indexes, analytics copies, and downstream systems.
+- Legal holds, contractual retention, and audit obligations.
+- Provider destruction completion—not merely alias deletion or disabling.
 
-**Xóa object hoặc hủy KEK không chứng minh mọi bản sao đã biến mất.** Crypto-erasure phải là kết luận có scope và evidence.
+**Deleting an object or destroying a KEK does not prove every copy vanished.** Crypto-erasure must be a conclusion backed by scope and evidence.
 
-### 15.3. Legal hold có thể ngăn hủy key
+### 15.3. Legal Holds Can Block Key Destruction
 
-Nếu backup nằm trong legal hold, việc hủy KEK duy nhất có thể khiến tổ chức không thực hiện được nghĩa vụ giữ/khôi phục dữ liệu. Cần approval từ data owner/legal/compliance trước destructive operation; worker vận hành không tự suy đoán thời hạn.
+If a backup is under legal hold, destroying its sole KEK can prevent the organization from fulfilling data preservation/recovery obligations. Require approvals from data owners/legal/compliance before destructive operations; operators must not guess retention periods.
 
+## 16. Java 17: Encrypting Backups with Dedicated DEKs and a Key-Ring KEK
 
-## 16. Java 17: mã hóa backup bằng DEK riêng và KEK trong key ring
+The example below simulates a backup artifact featuring:
 
-Ví dụ dưới đây mô phỏng một backup artifact có:
+- Fresh AES-256 DEK per backup.
+- Initial KEK v1, followed by provisioning and activating KEK v2.
+- Legacy backups still restore via exact KEK v1 while v1 is in `RESTORE_ONLY`.
+- New backups must be wrapped under v2.
+- Payload AAD binds tenant, dataset, backup ID, and format.
+- Wrap AAD additionally binds exact KEK ID/version.
+- Negative tests for cross-tenant access, wrong key version, and tampered ciphertext.
 
-- DEK AES-256 mới cho mỗi backup.
-- KEK v1 ban đầu, sau đó provision và activate KEK v2.
-- Backup cũ vẫn restore bằng exact KEK v1 khi v1 ở `RESTORE_ONLY`.
-- Backup mới phải được wrap dưới v2.
-- Payload AAD bind tenant, dataset, backup ID và format.
-- Wrap AAD bind thêm exact KEK ID/version.
-- Negative tests cho cross-tenant, sai key version và ciphertext bị sửa.
-
-**Đây là demo JCA chạy trong một JVM**, không phải tích hợp KMS/HSM thực. KEKs nằm trong heap; production cần non-exportable KEK/provider API, IAM, trusted catalog, immutable storage, manifest signature và distributed restore controls.
+**This is an in-JVM JCA demo**, not a real KMS/HSM integration. KEKs reside on the heap; production requires non-exportable KEKs/provider APIs, IAM, trusted catalogs, immutable storage, manifest signatures, and distributed restore controls.
 
 ### 16.1. Source: `BackupEncryptionDemo.java`
 
@@ -805,12 +803,12 @@ public final class BackupEncryptionDemo {
 
     record KeyRef(String id, String version) {}
 
-    // Identity phải đến từ authentication/authorization layer.
+    // Identity must come from authentication/authorization layer.
     record Principal(
         String name, String tenantId, Set<String> roles
     ) {}
 
-    // Demo DTO: production phải defensive-copy mọi byte[].
+    // Demo DTO: production must defensive-copy all byte[].
     record BackupEnvelope(
         int formatVersion,
         String tenantId,
@@ -845,7 +843,7 @@ public final class BackupEncryptionDemo {
             if (slots.containsKey(ref)) {
                 throw new SecurityException("Duplicate KEK reference");
             }
-            // Key mới được chuẩn bị cho restore, chưa active để write.
+            // New key is staged for restore, not yet active for writes.
             slots.put(ref, new KeySlot(
                 ref, kek, KeyState.RESTORE_ONLY
             ));
@@ -898,7 +896,7 @@ public final class BackupEncryptionDemo {
             }
             slot.state = KeyState.REVOKED;
             if (ref.equals(active)) {
-                active = null; // Không fallback sang key cũ.
+                active = null; // Never fall back to an older key.
             }
         }
     }
@@ -922,7 +920,7 @@ public final class BackupEncryptionDemo {
         out.write(bytes);
     }
 
-    // AAD payload ổn định: không chứa KEK version mutable.
+    // Stable payload AAD: excludes mutable KEK version.
     static byte[] payloadAad(BackupEnvelope e) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
@@ -936,7 +934,7 @@ public final class BackupEncryptionDemo {
         return buffer.toByteArray();
     }
 
-    // Wrap AAD bind DEK với exact KEK ref/version.
+    // Wrap AAD binds DEK to exact KEK ref/version.
     static byte[] wrapAad(BackupEnvelope e) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
@@ -991,7 +989,7 @@ public final class BackupEncryptionDemo {
             throw new SecurityException("Invalid backup input");
         }
 
-        // Lock chỉ mô phỏng cutover trong một JVM.
+        // Synchronization only simulates cutover inside one JVM.
         synchronized (keyRing) {
             KeySlot kek = keyRing.forNewBackup();
             SecretKey dek = newAes256();
@@ -1119,7 +1117,7 @@ public final class BackupEncryptionDemo {
             "billing-db", "backup-100", oldPayload
         );
 
-        // Provision v2, sau đó chuyển new backup writes sang v2.
+        // Provision v2, then switch new backup writes to v2.
         keyRing.register(v2, newAes256());
         keyRing.activate(v2);
 
@@ -1215,16 +1213,16 @@ public final class BackupEncryptionDemo {
 }
 ```
 
-### 16.2. Chạy demo
+### 16.2. Running the Demo
 
-Lưu source thành `BackupEncryptionDemo.java` và chạy với JDK 17+:
+Save the source as `BackupEncryptionDemo.java` and run with JDK 17+:
 
 ```bash
 javac BackupEncryptionDemo.java
 java BackupEncryptionDemo
 ```
 
-Output dự kiến:
+Expected output:
 
 ```text
 Old backup still restores with v1: true
@@ -1235,44 +1233,43 @@ Wrong KEK version rejected: true
 Tampered backup rejected: true
 ```
 
-### 16.3. Giới hạn của demo
+### 16.3. Demo Limitations
 
-1. **Không dùng KMS/HSM thật:** KEKs nằm trong Java heap; process compromise có thể lấy material và bypass registry.
-2. **Không có file streaming/persistence:** ví dụ dùng byte arrays cho payload nhỏ; backup production cần streaming/chunked AEAD và atomic storage.
-3. **Không có manifest signature/catalog:** DTO không chống replay/rollback của một backup cũ hợp lệ.
-4. **Không có distributed fencing:** synchronized chỉ khóa một JVM, không đảm bảo mọi workers/regions đã chuyển KEK.
-5. **Không có storage immutability:** code không bật WORM/object lock hay cross-account replication.
-6. **Không có database snapshot consistency:** plaintext demo đã được giả định là snapshot hợp lệ.
-7. **byte[] mutable:** production cần defensive copies, size limits và parser validation.
-8. **AES-GCM dùng làm wrapping trong demo:** production ưu tiên KMS-native data-key wrapping, AES-KW/KWP hoặc construction được duyệt theo provider.
-9. **Nonce random 96-bit không bảo đảm tuyệt đối không collision:** phải có usage bounds và chiến lược nonce/DEK theo production workload.
-10. **Arrays.fill không zeroize mọi bản copy:** JVM/provider có thể đã sao chép key vào native memory.
-11. **Không có tenant registry đa tenant:** ví dụ chỉ có một tenant để minh họa boundary.
-12. **Không có restore authorization workflow đầy đủ:** principal/role được giả định đã xác thực; production cần ticket, approval, target isolation và audit.
-13. **Không chạy compliance validation:** JCA/AES-256 không tự chứng minh FIPS validation hoặc compliance.
+1. **No real KMS/HSM:** KEKs sit on the Java heap; process compromise exposes material and bypasses the registry.
+2. **No file streaming/persistence:** uses byte arrays for small payloads; production backups need streaming/chunked AEAD and atomic storage.
+3. **No manifest signature/catalog:** DTO does not prevent replay/rollback of a valid older backup.
+4. **No distributed fencing:** `synchronized` locks only one JVM, not ensuring all workers/regions have switched KEKs.
+5. **No storage immutability:** code does not enable WORM/object lock or cross-account replication.
+6. **No database snapshot consistency:** demo plaintext is assumed to represent a valid snapshot.
+7. **Mutable `byte[]`:** production needs defensive copies, size limits, and parser validation.
+8. **AES-GCM used for wrapping in demo:** production prefers KMS-native data-key wrapping, AES-KW/KWP, or provider-approved constructions.
+9. **Random 96-bit nonces do not guarantee zero collisions:** enforce usage bounds and nonce/DEK strategies per production workload.
+10. **`Arrays.fill` does not zeroize every copy:** JVM/providers may copy keys into native memory.
+11. **No multi-tenant key registry:** example uses a single tenant to illustrate boundaries.
+12. **No full restore authorization workflow:** principals/roles are assumed authenticated; production requires tickets, approvals, target isolation, and auditing.
+13. **No compliance validation run:** JCA/AES-256 does not automatically prove FIPS validation or compliance.
 
+## 17. Multi-Region and Disaster Recovery
 
-## 17. Multi-region và disaster recovery
+Backups are often stored in a region different from production to reduce site-loss risk. However, **ciphertext replication does not imply key replication**.
 
-Backup thường được lưu ở một region khác production để giảm rủi ro mất site. Nhưng **ciphertext replication không đồng nghĩa key replication**.
+### 17.1. Key Continuity Across Regions
 
-### 17.1. Key continuity qua region
+Before enabling cross-region backup, verify:
 
-Trước khi bật backup cross-region, xác minh:
+- Does the KEK resource support provider-managed multi-region/replicas?
+- Is the wrapped DEK portable across regions, or bound to an exact regional key resource?
+- Does the DR region have required principals/roles and KMS grants?
+- Does encryption context/AAD embed region or resource IDs?
+- Is BYOK/HSM source material permitted for use in the target region?
+- Do quotas, throttling, latency, and service endpoints meet RTO?
+- Do legal/data-residency rules restrict copying key material or ciphertext?
 
-- KEK resource có hỗ trợ multi-region/replica theo provider không?
-- Wrapped DEK có portable sang region khác không, hay gắn với exact key resource/region?
-- Region DR có principal/role và KMS grants cần thiết?
-- Encryption context/AAD có chứa region hoặc resource ID không?
-- BYOK/HSM source material có được phép sử dụng ở region đích?
-- Quotas, throttling, latency và service endpoints có đáp ứng RTO?
-- Có legal/data-residency rule hạn chế copy key material hoặc ciphertext không?
+Never manually rewrite a KEK ID string in a manifest to point to a same-named resource in another region. Use **replicas, rewrapping, or migrations** supported by provider and architecture.
 
-Không tự sửa chuỗi KEK ID trong manifest để trỏ sang resource cùng tên ở region khác. Cần cơ chế **replica, rewrap hoặc migration** được provider và architecture hỗ trợ.
+### 17.2. Separating Failure Domains
 
-### 17.2. Tách failure domains
-
-Một thiết kế DR có thể tách:
+A DR design can separate:
 
 - Production account/project.
 - Backup storage account/project.
@@ -1280,80 +1277,80 @@ Một thiết kế DR có thể tách:
 - Security/audit account.
 - Offline recovery custody.
 
-Tách account chỉ có ích khi credentials, administrators, policies và recovery paths cũng được tách. Nếu một root identity có quyền quản trị mọi accounts, common failure domain vẫn còn.
+Account separation helps only when credentials, administrators, policies, and recovery paths are also separated. If one root identity administers all accounts, a common failure domain remains.
 
-### 17.3. DR key access phải được diễn tập
+### 17.3. DR Key Access Must Be Rehearsed
 
-Không đợi production KMS outage mới phát hiện restore service không có quyền Unwrap. Thực hiện rehearsal:
+Do not wait until a production KMS outage to discover the restore service lacks Unwrap permissions. Run rehearsals:
 
-1. Dùng backup đã chọn và manifest thật.
-2. Chạy restore từ region/account DR.
-3. Resolve exact historical KEK/version hoặc provider blob.
-4. Unwrap dưới DR identity có time-bound approval.
-5. Verify AEAD tag/AAD và snapshot/log sequence.
-6. Restore vào isolated target.
-7. Đo RTO, lượng dữ liệu và KMS throttling.
-8. Thu hồi grant và giữ audit evidence.
+1. Select real backups and real manifests.
+2. Run restore from the DR region/account.
+3. Resolve the exact historical KEK/version or provider blob.
+4. Unwrap under a DR identity holding time-bound approval.
+5. Verify AEAD tags/AAD and snapshot/log sequences.
+6. Restore into an isolated target.
+7. Measure RTO, data throughput, and KMS throttling.
+8. Revoke grants and retain audit evidence.
 
-### 17.4. Không đánh đổi confidentiality để đạt RTO
+### 17.4. Do Not Trade Confidentiality for RTO
 
-Một raw global KEK được copy vào mọi region có thể làm restore nhanh hơn nhưng tạo blast radius lớn. Cần cân nhắc **replica non-exportable, authorized rewrap, recovery account hoặc escrow dual-control** theo threat model, không tạo plaintext key distribution chỉ để giảm vài giây latency.
+A raw global KEK copied into every region can speed up restoration yet creates a massive blast radius. Evaluate **non-exportable replicas, authorized rewrapping, recovery accounts, or dual-control escrow** per threat model rather than distributing plaintext keys merely to shave seconds off latency.
 
-## 18. Restore testing, RPO/RTO và bằng chứng khôi phục
+## 18. Restore Testing, RPO/RTO, and Recovery Evidence
 
-### 18.1. RPO và RTO
+### 18.1. RPO and RTO
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể mất, thường thể hiện bằng khoảng thời gian hoặc transaction sequence.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ/dữ liệu.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, typically expressed as a time interval or transaction sequence.
+- **RTO (Recovery Time Objective):** target duration to restore the service/data.
 
-Encryption có thể thêm thời gian cho KMS calls, Unwrap, decrypt, signature verification và data validation. Nhưng **không được bỏ bước authentication/tag check để đạt RTO**.
+Encryption adds overhead for KMS calls, Unwrap, decryption, signature verification, and data validation. However, **authentication/tag checks must never be skipped to meet RTO**.
 
-### 18.2. Các mức kiểm tra backup
+### 18.2. Backup Verification Levels
 
-| Mức | Kiểm tra | Chứng minh được gì? | Chưa chứng minh được gì? |
+| Level | Check | What It Proves | What It Does Not Yet Prove |
 | --- | --- | --- | --- |
-| **Job success** | Backup job kết thúc không lỗi | Pipeline báo thành công | Object có thể đọc/restore |
-| **Storage verification** | Object exists, length, checksum/version | Upload có vẻ đầy đủ | Key/AAD/parser hoạt động |
-| **Crypto verification** | Unwrap DEK, AEAD tag pass | Key và ciphertext có thể xác thực | Database/application consistency |
-| **Sample restore** | Restore một phần dữ liệu | Một đường restore có hoạt động | Toàn bộ dependency chain |
-| **Full restore drill** | Restore full + incrementals/logs | Recovery workflow end-to-end | Mọi failure mode/region đã được kiểm |
-| **Application validation** | Start app, check invariants | Dữ liệu dùng được theo scenario | Mọi business process/DR SLA |
+| **Job success** | Backup job finishes without errors | Pipeline reported success | Object is readable/restorable |
+| **Storage verification** | Object exists, length, checksum/version | Upload appears complete | Keys/AAD/parsers work |
+| **Crypto verification** | Unwrap DEK, AEAD tag passes | Keys and ciphertext authenticate | Database/application consistency |
+| **Sample restore** | Restore a subset of data | One restore path works | Entire dependency chain |
+| **Full restore drill** | Restore full + incrementals/logs | End-to-end recovery workflow | Every failure mode/region verified |
+| **Application validation** | Start app, verify invariants | Data usable under scenario | Every business process/DR SLA |
 
-### 18.3. Lịch restore drill
+### 18.3. Restore Drill Schedule
 
-Tần suất phụ thuộc criticality, retention và thay đổi hệ thống. Một kế hoạch có thể gồm:
+Frequency depends on criticality, retention, and system changes. A plan may include:
 
-- Crypto verification tự động sau khi upload.
-- Sample restore định kỳ theo dataset/tenant.
-- Full restore drill theo lịch đã phê duyệt.
-- Restore test ngay sau thay đổi KMS policy, KEK rotation, manifest schema hoặc backup software.
-- Cross-region/account DR rehearsal.
-- Incident-driven restore test sau ransomware hoặc key compromise.
+- Automated crypto verification after upload.
+- Periodic sample restores per dataset/tenant.
+- Full restore drills on an approved schedule.
+- Immediate restore testing after changes to KMS policies, KEK rotation, manifest schemas, or backup software.
+- Cross-region/account DR rehearsals.
+- Incident-driven restore tests after ransomware or key compromise.
 
-Không chỉ test backup mới; cần chọn **archive cũ gần cuối retention** vì chúng thường dùng key version/parser ít được gọi.
+Do not test only recent backups; include **old archives nearing end-of-retention** because they often exercise rarely invoked key versions/parsers.
 
-### 18.4. Restore evidence
+### 18.4. Restore Evidence
 
-Ghi tối thiểu:
+Record at minimum:
 
-- Backup ID, dataset/tenant, snapshot sequence và region.
-- Manifest/signature/catalog validation result.
-- KEK resource/version và KMS operation reference.
-- AEAD/tag verification result.
-- Restore duration, data volume và RPO/RTO measured.
+- Backup ID, dataset/tenant, snapshot sequence, and region.
+- Manifest/signature/catalog validation outcome.
+- KEK resource/version and KMS operation reference.
+- AEAD/tag verification outcome.
+- Restore duration, data volume, and measured RPO/RTO.
 - Application/data consistency checks.
-- Identity/approval và temporary grants.
-- Findings, failed objects và remediation owner.
+- Identities/approvals and temporary grants.
+- Findings, failed objects, and remediation owners.
 
-Không đưa raw key hoặc plaintext nhạy cảm vào evidence. Evidence cũng cần integrity, access control và retention.
+Never place raw keys or sensitive plaintext into evidence. Evidence itself requires integrity, access control, and retention.
 
-## 19. Tenant isolation và quyền restore
+## 19. Tenant Isolation and Restore Permissions
 
-Trong SaaS multi-tenant, backup encryption cần đảm bảo **restore service không trở thành confused deputy**.
+In multi-tenant SaaS, backup encryption must ensure **the restore service cannot become a confused deputy**.
 
-### 19.1. Tenant-aware key selection
+### 19.1. Tenant-Aware Key Selection
 
-Trình tự an toàn:
+Safe sequence:
 
 ```text
 Authenticated restore principal
@@ -1366,69 +1363,69 @@ Authenticated restore principal
     -> restore to approved isolated target
 ```
 
-Không cho client gửi `tenantId`, `kekReference` hoặc storage URL rồi backend gọi KMS theo đúng tham số đó mà không kiểm tra ownership. Key ID là reference, không phải credential.
+Never let clients submit `tenantId`, `kekReference`, or a storage URL and have the backend invoke KMS with those exact parameters without verifying ownership. A key ID is a reference, not a credential.
 
-### 19.2. Key-per-tenant và DEK-per-backup
+### 19.2. Key-per-Tenant and DEK-per-Backup
 
-Một pattern có thể dùng:
+A viable pattern:
 
-- KEK riêng cho tenant hoặc tenant/data domain.
-- DEK riêng cho mỗi backup artifact hoặc chunk group.
-- AAD bind tenant/dataset/backup ID.
-- Restore IAM chỉ Unwrap KEKs trong scope được phê duyệt.
-- Catalog phân quyền đọc metadata và backup objects.
-- Audit ghi upstream caller, tenant, object và KMS operation.
+- Dedicated KEK per tenant or tenant/data domain.
+- Fresh DEK per backup artifact or chunk group.
+- AAD binds tenant/dataset/backup ID.
+- Restore IAM unwraps only KEKs inside approved scopes.
+- Catalog restricts metadata and backup object read permissions.
+- Audit logs record upstream caller, tenant, object, and KMS operation.
 
-Nếu dùng shared KEK, context/AAD có thể ràng buộc tenant nhưng **không tạo key-material isolation**. Một raw shared KEK compromise hoặc broker credential quá rộng vẫn có thể ảnh hưởng nhiều tenants.
+If using a shared KEK, context/AAD can bind tenants yet **does not create key-material isolation**. Compromising a shared raw KEK or an overly broad broker credential can still impact multiple tenants.
 
-### 19.3. Restore vào tenant khác là một migration, không phải đổi metadata
+### 19.3. Restoring to Another Tenant Is Migration, Not a Metadata Edit
 
-Nếu chuyển backup tenant A sang tenant B, cần kiểm tra ownership/consent, decrypt/verify theo context A, tạo envelope mới với tenant B và AAD mới, wrap DEK/DEK mới theo policy B, cập nhật manifest/catalog atomically và audit. Chỉ đổi `tenantId` trong manifest sẽ làm sai authenticated context hoặc mở cross-tenant path.
+Moving tenant A's backup to tenant B requires verifying ownership/consent, decrypting/verifying under A's context, creating a fresh envelope with tenant B and fresh AAD, wrapping a DEK/fresh DEK under B's policy, atomically updating the manifest/catalog, and auditing. Merely editing `tenantId` in a manifest breaks authenticated context or opens a cross-tenant path.
 
-### 19.4. Restore operator không nên có quyền restore mọi tenant mặc định
+### 19.4. Restore Operators Should Not Hold Default Access Across All Tenants
 
-Dùng ticket/approval, short-lived grants, exact dataset/backup scope, break-glass logging và dual approval khi cần. Một operator có quyền restore mọi tenant có thể đọc dữ liệu nhạy cảm ngay cả khi storage admin không thể.
+Enforce tickets/approvals, short-lived grants, exact dataset/backup scopes, break-glass logging, and dual approval where needed. An operator allowed to restore all tenants can read sensitive data even if storage admins cannot.
 
-## 20. Backup compromise và incident response
+## 20. Backup Compromise and Incident Response
 
-### 20.1. Phân loại sự cố
+### 20.1. Incident Classification
 
-| Sự cố | Điều cần đánh giá | Hành động thường xem xét |
+| Incident | What to Assess | Common Actions to Consider |
 | --- | --- | --- |
-| **Ciphertext bị tải trái phép, KEK/DEK chưa lộ** | KMS access, wrapped DEK, metadata exposure | Revoke storage credentials, audit KMS use, assess key scope |
-| **Raw DEK bị lộ** | Backup artifact/chunks đã mã hóa bằng DEK | Re-encrypt nếu cần, xử lý copies và data breach |
-| **KEK bị lộ** | Wrapped DEKs, tenant/dataset scope, imported copies | Stop new use, provision clean KEK, assess DEKs/re-encryption |
-| **KMS restore principal bị chiếm** | Successful Unwrap, plaintext DEKs, data read | Revoke grants/session, inspect logs and restore destinations |
-| **Backup admin bị chiếm** | Delete/retention changes, manifest/catalog | Immutable copy, revoke admin, preserve evidence |
-| **Manifest/catalog bị sửa** | Wrong key routing, rollback, snapshot substitution | Restore trusted catalog, signature/hash-chain verification |
-| **Backup trước ransomware** | Dữ liệu đã bị sửa trước snapshot | Find clean point, malware/data validation |
-| **KMS account unavailable** | Key resource, IAM and recovery identities | Tested DR/escrow/replica path |
-| **Key destroyed sớm** | Copies/replicas/provider recovery state | Assess whether any authorized recovery material remains |
+| **Ciphertext downloaded unauthorized, KEK/DEK unexposed** | KMS access, wrapped DEKs, metadata exposure | Revoke storage credentials, audit KMS usage, assess key scope |
+| **Raw DEK exposed** | Backup artifacts/chunks encrypted under that DEK | Re-encrypt if needed, handle copies and data breach |
+| **KEK exposed** | Wrapped DEKs, tenant/dataset scope, imported copies | Halt new usage, provision clean KEK, assess DEKs/re-encryption |
+| **KMS restore principal compromised** | Successful Unwraps, plaintext DEKs, data reads | Revoke grants/sessions, inspect logs and restore destinations |
+| **Backup admin compromised** | Deletions/retention edits, manifest/catalog | Immutable copies, revoke admin, preserve evidence |
+| **Manifest/catalog tampered** | Wrong key routing, rollback, snapshot substitution | Restore trusted catalog, signature/hash-chain verification |
+| **Pre-ransomware backup** | Data altered prior to snapshot | Locate clean point, malware/data validation |
+| **KMS account unavailable** | Key resources, IAM, and recovery identities | Tested DR/escrow/replica path |
+| **Key destroyed prematurely** | Copies/replicas/provider recovery state | Assess whether any authorized recovery material remains |
 
-### 20.2. Runbook khi backup key bị compromise
+### 20.2. Runbook for Backup Key Compromise
 
-1. **Triage:** xác định KEK/DEK/key version, tenant/dataset, time range, principal và loại exposure.
-2. **Contain:** revoke credential/grants hoặc chặn key operations theo scope; dừng new backup writes dưới key bị ảnh hưởng.
-3. **Preserve evidence:** giữ KMS/HSM logs, storage access logs, object versions, manifest/catalog và IAM changes.
-4. **Determine data exposure:** attacker có ciphertext, wrapped DEK, raw DEK, KEK hoặc plaintext nào?
-5. **Provision clean key:** tạo KEK/DEK mới bằng KMS/HSM/CSPRNG và kiểm reader readiness.
-6. **Cut over:** backup mới dùng key sạch; không fallback ngầm về key compromised.
-7. **Migrate:** rewrap nếu chỉ KEK bị retire và DEK vẫn an toàn; re-encrypt nếu DEK lộ hoặc policy yêu cầu.
-8. **Verify:** restore full/incremental chains, cross-region copies và negative access tests.
-9. **Review retention:** xác định backup cũ phải giữ, migrate hay destroy theo legal/contract policy.
-10. **Communicate and close:** thông báo đúng đối tượng, ghi residual risks và approval.
+1. **Triage:** identify KEK/DEK/key version, tenant/dataset, time range, principals, and exposure type.
+2. **Contain:** revoke credentials/grants or block key operations within scope; halt new backup writes under affected keys.
+3. **Preserve evidence:** retain KMS/HSM logs, storage access logs, object versions, manifests/catalogs, and IAM changes.
+4. **Determine data exposure:** did attackers obtain ciphertext, wrapped DEKs, raw DEKs, KEKs, or plaintext?
+5. **Provision clean keys:** create new KEKs/DEKs via KMS/HSM/CSPRNG and verify reader readiness.
+6. **Cut over:** new backups use clean keys; never silently fall back to compromised keys.
+7. **Migrate:** rewrap if only the KEK retired and DEKs remain safe; re-encrypt if DEKs were exposed or policy demands.
+8. **Verify:** restore full/incremental chains, cross-region copies, and negative access tests.
+9. **Review retention:** decide which legacy backups to retain, migrate, or destroy per legal/contract policy.
+10. **Communicate and close:** notify appropriate parties, record residual risks and approvals.
 
-### 20.3. Nếu ransomware xóa backup và disable KMS
+### 20.3. If Ransomware Deletes Backups and Disables KMS
 
-Phản ứng không chỉ là rotate key. Cần dùng bản immutable/offline/cross-account đã được kiểm thử; khôi phục key access qua identity/control plane độc lập; kiểm tra catalog và manifest integrity; restore vào clean environment; rà soát credentials/secrets trong snapshot cũ và rotate chúng sau khi phục hồi.
+Response is not merely key rotation. Use tested immutable/offline/cross-account copies; restore key access via an independent identity/control plane; verify catalog and manifest integrity; restore into a clean environment; audit credentials/secrets inside older snapshots and rotate them post-recovery.
 
-### 20.4. Không rewrap khi DEK đã bị lộ rồi kết luận an toàn
+### 20.4. Do Not Rewrap an Exposed DEK and Declare It Safe
 
-Nếu attacker có raw DEK và ciphertext, việc wrap cùng DEK dưới KEK mới **không ngăn attacker giải mã bản backup đã copy**. Re-encrypt với DEK mới có thể bảo vệ bản đang lưu hiện tại, nhưng không thu hồi ciphertext/plaintext mà attacker đã lấy. Incident report phải nêu rõ giới hạn hồi tố.
+If an attacker holds a raw DEK and ciphertext, wrapping that same DEK under a new KEK **does not stop the attacker from decrypting copied backups**. Re-encrypting with a fresh DEK protects currently stored copies, yet cannot recall ciphertext/plaintext already exfiltrated. Incident reports must explicitly state retroactive limitations.
 
-## 21. Policy-as-code cho backup encryption
+## 21. Policy-as-Code for Backup Encryption
 
-Ví dụ YAML sau mô tả **chính sách nghiệp vụ**, không phải cấu hình chạy trực tiếp cho mọi KMS/storage provider:
+The YAML example below describes **business policy intent**, not directly runnable configuration for every KMS/storage provider:
 
 ```yaml
 policyId: backup-encryption-v2
@@ -1490,21 +1487,21 @@ audit:
     - credentials
 ```
 
-### 21.1. Declared, configured và observed
+### 21.1. Declared, Configured, and Observed
 
-| Lớp | Câu hỏi | Evidence |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| **Declared** | Policy yêu cầu client-side encryption/KEK riêng? | Approved policy/version |
-| **Configured** | KMS IAM, storage lock, TLS, catalog thực sự áp dụng? | Provider config, grants, object retention |
-| **Observed** | Backup mới có dùng đúng KEK, restore có verify tag? | KMS logs, manifest, restore evidence |
-| **Recoverable** | Có thể restore khi production/KMS primary unavailable? | DR drill, replica/escrow rehearsal |
-| **Residual** | Còn plaintext/DEK copies và old key dependencies? | Inventory, forensic/retention review |
+| **Declared** | Does policy mandate client-side encryption/dedicated KEKs? | Approved policy/version |
+| **Configured** | Are KMS IAM, storage locks, TLS, and catalog actually enforced? | Provider config, grants, object retention |
+| **Observed** | Do new backups use the exact KEK and do restores verify tags? | KMS logs, manifests, restore evidence |
+| **Recoverable** | Can restoration succeed when production/primary KMS is unavailable? | DR drills, replica/escrow rehearsals |
+| **Residual** | Do plaintext/DEK copies or old key dependencies persist? | Inventory, forensic/retention reviews |
 
-Một file YAML ghi `requireImmutableRetention: true` không tự bật Object Lock; automation và tests phải enforce.
+A YAML file stating `requireImmutableRetention: true` does not turn on Object Lock by itself; automation and tests must enforce it.
 
-## 22. Audit và monitoring
+## 22. Auditing and Monitoring
 
-### 22.1. Backup creation event
+### 22.1. Backup Creation Event
 
 ```yaml
 event: backup.encryption.completed
@@ -1526,7 +1523,7 @@ result: success
 rawKeyMaterialLogged: false
 ```
 
-### 22.2. Restore event
+### 22.2. Restore Event
 
 ```yaml
 event: backup.restore.completed
@@ -1548,239 +1545,239 @@ result: success
 rawKeyMaterialLogged: false
 ```
 
-Đây là schema minh họa; tránh log plaintext, raw DEK/KEK, access token, private key hoặc thông tin cá nhân không cần thiết. Tenant/object/key IDs cũng có thể nhạy cảm, nên kiểm soát viewers và retention.
+These are illustrative schemas; avoid logging plaintext, raw DEKs/KEKs, access tokens, private keys, or unnecessary personal data. Tenant/object/key IDs can also be sensitive, so restrict log viewers and retention.
 
-### 22.3. Metrics và alerts
+### 22.3. Metrics and Alerts
 
-| Tín hiệu | Có thể chỉ ra |
+| Signal | What It May Indicate |
 | --- | --- |
-| Backup job thành công nhưng chưa có manifest/catalog commit | Backup chưa hoàn chỉnh hoặc pipeline bị gián đoạn |
-| Wrapped DEK key version khác active policy | Writer stale hoặc key selection bug |
-| KMS Unwrap tăng đột biến | Restore bất thường hoặc credential bị lạm dụng |
-| Một principal restore nhiều tenants | Privilege abuse hoặc automation sai scope |
-| Backup object bị delete/retention thay đổi | Ransomware/admin compromise |
-| KMS key disable/destroy ngoài change window | Control-plane compromise |
+| Backup job succeeded yet manifest/catalog commit missing | Incomplete backup or interrupted pipeline |
+| Wrapped DEK key version differs from active policy | Stale writer or key selection bug |
+| Sudden spike in KMS Unwrap calls | Anomalous restoration or credential abuse |
+| One principal restoring multiple tenants | Privilege abuse or mis-scoped automation |
+| Backup object deleted/retention altered | Ransomware/admin compromise |
+| KMS key disabled/destroyed outside change window | Control-plane compromise |
 | AEAD tag/signature failure | Corruption, tampering, wrong key/AAD |
-| Snapshot/WAL sequence gap | Backup chain không đầy đủ |
-| Restore drill quá RTO | Capacity, KMS quota hoặc workflow issue |
-| Old KEK không còn được gọi nhưng archive còn phụ thuộc | Inventory/monitoring gap |
-| Plaintext temp files tăng bất thường | Cleanup/staging issue |
-| Cross-region restore không Unwrap được | Key replica/IAM/region mismatch |
+| Snapshot/WAL sequence gap | Incomplete backup chain |
+| Restore drill exceeds RTO | Capacity, KMS quota, or workflow issue |
+| Old KEK uncalled recently yet archives still depend on it | Inventory/monitoring gap |
+| Unusual spike in plaintext temp files | Cleanup/staging issue |
+| Cross-region restore fails Unwrap | Key replica/IAM/region mismatch |
 
-### 22.4. Đối chiếu nhiều nguồn
+### 22.4. Cross-Checking Multiple Sources
 
-Để chứng minh backup được mã hóa và restore được, kết hợp:
+To prove backups are encrypted and restorable, correlate:
 
-- Backup job result.
-- KMS GenerateDataKey/Wrap/Unwrap audit.
-- Trusted manifest/catalog.
-- Storage object version, retention lock và replication state.
-- AEAD/signature verification.
-- Restore drill và application consistency evidence.
+- Backup job outcomes.
+- KMS GenerateDataKey/Wrap/Unwrap audits.
+- Trusted manifests/catalogs.
+- Storage object versions, retention locks, and replication state.
+- AEAD/signature verification results.
+- Restore drills and application consistency evidence.
 
-Không dùng một metric `backup_success_total` để tuyên bố backup có thể phục hồi.
+Never rely on a single `backup_success_total` metric to claim backups are recoverable.
 
-## 23. Case study: ransomware nhắm vào backup repository
+## 23. Case Study: Ransomware Targeting the Backup Repository
 
-### 23.1. Tình huống
+### 23.1. Scenario
 
-Một doanh nghiệp có database production, backup object storage và KMS cùng trong một cloud account. Backup writer có quyền ghi/xóa object; một automation principal có quyền thay retention; KMS admin và backup admin dùng chung một administrator identity. Attacker chiếm credential đó.
+An enterprise runs its production database, backup object storage, and KMS inside the same cloud account. The backup writer holds object write/delete permissions; an automation principal can alter retention; KMS admin and backup admin share a single administrator identity. An attacker compromises that credential.
 
-Attacker:
+The attacker:
 
-1. Mã hóa dữ liệu production.
-2. Xóa các backup objects có thể xóa.
-3. Giảm retention hoặc xóa catalog.
-4. Disable/destroy KEK nếu policy cho phép.
-5. Xóa logs trong cùng account.
+1. Encrypts production data.
+2. Deletes all deletable backup objects.
+3. Shortens retention or deletes the catalog.
+4. Disables/destroys KEKs if policy permits.
+5. Deletes logs inside the same account.
 
-### 23.2. Vì sao chỉ mã hóa backup không đủ?
+### 23.2. Why Encrypting Backups Alone Is Not Enough
 
-Ciphertext giữ confidentiality nhưng **không bảo vệ availability**. Attacker có thể không cần decrypt backup; họ chỉ cần phá object, manifest hoặc key access để tổ chức không thể restore.
+Ciphertext preserves confidentiality yet **does not protect availability**. Attackers do not need to decrypt backups; they need only destroy objects, manifests, or key access so the organization cannot restore.
 
-### 23.3. Thiết kế cải thiện
+### 23.3. Improved Design
 
-- Tách backup storage, KMS administration và production identity thành failure domains.
-- Immutable/WORM retention có approval độc lập.
-- Backup writer không có quyền delete/destroy key/shorten retention.
-- KMS admin không có quyền xóa backup repository.
-- Audit được gửi sang account/security plane riêng.
-- Có offline hoặc cross-account copy, catalog và recovery path được kiểm thử.
-- Có alert cho bulk deletion, retention change, KMS disable và grant escalation.
-- Restore drill kiểm tra cả backup cũ, key continuity và clean-room recovery.
+- Separate backup storage, KMS administration, and production identities into distinct failure domains.
+- Enforce immutable/WORM retention requiring independent approvals.
+- Deny backup writers permissions to delete, destroy keys, or shorten retention.
+- Deny KMS admins permission to delete the backup repository.
+- Ship audit logs to a separate account/security plane.
+- Maintain tested offline or cross-account copies, catalogs, and recovery paths.
+- Alert on bulk deletions, retention changes, KMS disables, and grant escalations.
+- Include old backups, key continuity, and clean-room recovery in restore drills.
 
-### 23.4. Bài học
+### 23.4. Lesson
 
-**Backup encryption bảo vệ bí mật; immutable copies và independent key recovery bảo vệ khả năng phục hồi.** Cả hai cần thiết cho ransomware resilience.
+**Backup encryption protects confidentiality; immutable copies and independent key recovery protect recoverability.** Both are essential for ransomware resilience.
 
-## 24. Case study: mất quyền truy cập KMS sau khi tổ chức thay đổi account
+## 24. Case Study: Losing KMS Access After an Organizational Account Change
 
-### 24.1. Tình huống
+### 24.1. Scenario
 
-Một công ty chuyển cloud account/tenant hoặc chấm dứt hợp đồng với provider. Backup ciphertext đã copy sang archive mới nhưng KEK vẫn ở account cũ; root admin của account cũ không còn hoạt động. Manifest còn key ID và wrapped DEK, nhưng restore service không có đường Unwrap.
+A company migrates cloud accounts/tenants or terminates a provider contract. Backup ciphertext was copied into a new archive, yet the KEK remained in the old account; the old account's root admin is no longer active. Manifests retain key IDs and wrapped DEKs, yet the restore service has no Unwrap path.
 
-### 24.2. Root cause
+### 24.2. Root Causes
 
-- Backup project chỉ lưu ciphertext, không inventory key owner/account/region.
-- KMS account recovery phụ thuộc một administrator cá nhân.
-- BYOK source material hoặc HSM backup không có custody record.
-- Không có restore rehearsal sau khi thay đổi account/provider.
-- Team nhầm việc copy backup object là đủ để portability.
+- Backup project stored only ciphertext, lacking key owner/account/region inventory.
+- KMS account recovery depended on a single individual administrator.
+- BYOK source material or HSM backups lacked custody records.
+- No restore rehearsal ran after changing accounts/providers.
+- The team mistook copying backup objects for portability.
 
-### 24.3. Phòng ngừa
+### 24.3. Prevention
 
-1. Ghi key resource owner, account/project, region, provider, version và contract.
-2. Xác định cách replicate/re-wrap/migrate key theo provider-supported process.
-3. Có dual-control recovery identity và account recovery procedure.
-4. Thử restore từ destination account trước khi đóng account cũ.
-5. Giữ old KMS/key access tới khi mọi backup dependencies được migrate/retire.
-6. Có sign-off của security/data owner và legal/compliance trước khi destroy.
-7. Không lưu raw KEK cạnh backup như cách workaround.
+1. Record key resource owner, account/project, region, provider, version, and contract.
+2. Define how to replicate/re-wrap/migrate keys using provider-supported processes.
+3. Maintain dual-control recovery identities and account recovery procedures.
+4. Test restoration from the destination account before closing the old account.
+5. Retain old KMS/key access until all backup dependencies are migrated/retired.
+6. Obtain security/data owner and legal/compliance sign-off before destruction.
+7. Never store raw KEKs beside backups as a workaround.
 
-### 24.4. Bài học
+### 24.4. Lesson
 
-**Backup portability cần cả ciphertext, manifest, parser và key portability/recovery.** Key ID không thể tái tạo key material khi account hoặc provider đã mất.
+**Backup portability requires ciphertext, manifests, parsers, and key portability/recovery together.** A key ID cannot regenerate key material once an account or provider is gone.
 
-## 25. Những hiểu nhầm và anti-pattern phổ biến
+## 25. Common Misconceptions and Anti-Patterns
 
-| Hiểu nhầm/anti-pattern | Thực tế |
+| Misconception/Anti-Pattern | Reality |
 | --- | --- |
-| “Storage SSE là đủ cho mọi threat model.” | Storage service có thể decrypt cho principal được phép; client-side encryption có thể cần thiết. |
-| “TLS là backup encryption.” | TLS bảo vệ khi truyền, không bảo vệ object khi lưu. |
-| “Backup mã hóa thì không cần immutable storage.” | Encryption không ngăn delete/retention tampering. |
-| “Immutable backup thì không cần bảo vệ KEK.” | Destroy/disable key có thể làm ciphertext không restore được. |
-| “Một KEK global đơn giản hơn nên luôn tốt.” | Blast radius, tenant isolation và destroy scope có thể quá lớn. |
-| “Tên KEK khác nhau chứng minh key material khác nhau.” | Alias/import/derivation có thể dùng chung material hoặc root. |
-| “Một DEK dùng cho mọi backup giúp giảm KMS calls.” | DEK compromise ảnh hưởng toàn repository và làm revoke khó. |
-| “Có wrapped DEK là đã có backup recovery.” | Cần đúng KEK, manifest, AAD, IAM, parser và restore tooling. |
-| “Đổi alias current làm backup cũ dùng key mới.” | Backup cũ cần exact historical key hoặc rewrap thật. |
-| “Hủy KEK là xóa mọi plaintext.” | DEK/cache/export/plaintext copies có thể còn. |
-| “Rewrap DEK đã lộ làm dữ liệu quá khứ an toàn.” | Attacker có raw DEK vẫn có thể giải mã ciphertext đã lấy. |
-| “Backup job exit 0 chứng minh restore được.” | Cần AEAD verification và end-to-end restore drills. |
-| “Checksum không keyed thay thế AEAD.” | Hash thường phát hiện accidental corruption nhưng không xác thực nguồn nếu attacker thay cả hash. |
-| “AEAD tag chứng minh snapshot mới nhất.” | Cần trusted catalog/sequence chống replay/rollback. |
-| “Mỗi chunk GCM có tag là không thể truncate.” | Manifest phải xác thực count/sequence/terminal marker. |
-| “Random nonce 96-bit chắc chắn không trùng.” | Collision vẫn có xác suất; cần usage bounds và nonce strategy. |
-| “Có thể sửa tenantId/keyVersion trong manifest.” | AAD/wrap authentication có thể thất bại; metadata phải được ràng buộc. |
-| “Restore có thể bỏ qua AEAD tag nếu file lớn.” | Không được dùng plaintext khi authentication thất bại. |
-| “Restore trực tiếp production là nhanh nhất.” | Backup có thể chứa malware, credential cũ hoặc dữ liệu bị sửa trước snapshot. |
-| “Key escrow luôn làm DR an toàn hơn.” | Escrow tạo đường mở khóa mới và tăng attack surface. |
-| “BYOK nghĩa là SaaS không thể đọc dữ liệu.” | Nếu SaaS có quyền gọi Unwrap, nó vẫn có thể nhận DEK/plaintext theo mô hình. |
-| “KMS admin và backup admin dùng chung quyền là tiện.” | Một credential compromise có thể phá cả key lẫn backup. |
-| “Không thấy Unwrap gần đây nghĩa không còn dependency.” | Archive/offline backups có thể cần key sau nhiều năm. |
-| “Disable key và destroy key giống nhau.” | Disable có thể reversible; destroy có thể làm mất khả năng restore. |
-| “Backup ở region khác tự động có key ở đó.” | Ciphertext replication và KMS key replication là hai việc riêng. |
-| “Crypto-erasure là xóa object.” | Cần xử lý mọi key/DEK/plaintext copies và dependencies trong scope. |
-| “KMS audit thấy mọi lần DEK được dùng.” | DEK có thể được dùng local sau khi KMS trả plaintext. |
-| “Backup cũ luôn phải được giữ key vô thời hạn.” | Retention/legal policy và destruction eligibility phải xác định rõ. |
+| "Storage SSE suffices for every threat model." | Storage services can decrypt for authorized principals; client-side encryption may be needed. |
+| "TLS is backup encryption." | TLS protects data in transit, not stored objects. |
+| "Encrypted backups need no immutable storage." | Encryption does not block deletion/retention tampering. |
+| "Immutable backups mean KEKs need no protection." | Destroying/disabling keys renders ciphertext unrestorable. |
+| "One global KEK is simpler so it is always better." | Blast radius, tenant isolation, and destruction scope may become excessive. |
+| "Distinct KEK names prove distinct key material." | Aliases/imports/derivations may share underlying material or roots. |
+| "One DEK across all backups reduces KMS calls." | DEK compromise exposes the entire repository and complicates revocation. |
+| "Having a wrapped DEK equals having backup recovery." | Exact KEK, manifest, AAD, IAM, parser, and restore tooling are all required. |
+| "Repointing `current` alias switches old backups to the new key." | Old backups require exact historical keys or genuine rewrapping. |
+| "Destroying the KEK erases all plaintext." | DEKs/caches/exports/plaintext copies may still exist. |
+| "Rewrapping an exposed DEK makes past data safe." | Attackers holding the raw DEK can still decrypt exfiltrated ciphertext. |
+| "Backup job exit 0 proves restorability." | Requires AEAD verification and end-to-end restore drills. |
+| "Unkeyed checksums replace AEAD." | Plain hashes detect accidental corruption yet do not authenticate origin if attackers swap hashes. |
+| "AEAD tags prove a snapshot is the newest." | Requires trusted catalogs/sequences to block replay/rollback. |
+| "Per-chunk GCM tags prevent truncation." | Manifests must authenticate counts/sequences/terminal markers. |
+| "Random 96-bit nonces can never collide." | Collision probability exists; use usage bounds and nonce strategies. |
+| "Manifest `tenantId`/`keyVersion` can just be edited." | Breaks AAD/wrap authentication; metadata must remain bound. |
+| "Restore can skip AEAD tags on huge files." | Never consume plaintext when authentication fails. |
+| "Restoring directly to production is fastest." | Backups may harbor malware, old credentials, or pre-snapshot tampering. |
+| "Key escrow always makes DR safer." | Escrow creates new unlock paths and enlarges attack surface. |
+| "BYOK means SaaS providers cannot read data." | If SaaS can invoke Unwrap, it may still obtain DEKs/plaintext under its model. |
+| "Sharing KMS admin and backup admin rights is convenient." | One compromised credential destroys both keys and backups. |
+| "No recent Unwrap calls means zero dependencies remain." | Archived/offline backups may need keys years later. |
+| "Disabling and destroying keys are identical." | Disabling may be reversible; destruction can permanently remove recoverability. |
+| "Cross-region backups automatically have keys there." | Ciphertext replication and KMS key replication are separate operations. |
+| "Crypto-erasure means deleting the object." | Must address all keys/DEKs/plaintext copies and dependencies in scope. |
+| "KMS audits see every DEK usage." | DEKs can be used locally after KMS returns plaintext. |
+| "Old backup keys must always be kept forever." | Retention/legal policies and destruction eligibility must be explicitly defined. |
 
-## 26. Ma trận kiểm thử Backup encryption
+## 26. Backup Encryption Test Matrix
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Category | Scenario | Expected Result |
 | --- | --- | --- |
-| **Key generation** | Tạo backup artifact mới | DEK mới, entropy/algorithm theo policy |
-| **Key wrapping** | Wrap DEK với đúng tenant/dataset/backup context | KMS/broker allow theo scope |
-| **Key selection** | Alias/key version stale | Writer không tạo backup mới bằng key không active |
-| **Payload AEAD** | Encrypt rồi restore cùng AAD | Plaintext khôi phục chính xác |
-| **Ciphertext tampering** | Sửa một byte ciphertext/tag | AEAD authentication fail |
-| **AAD tampering** | Sửa tenant/dataset/backup ID | Authentication fail |
-| **Wrapped DEK tampering** | Sửa wrapped DEK/context/key version | Unwrap/authentication fail |
-| **Wrong tenant** | Tenant A restore backup B | Deny trước KMS hoặc trước khi trả plaintext |
-| **Wrong dataset** | Dùng manifest billing cho identity DB | Deny/context fail |
-| **Wrong key** | Resolve key ngoài trusted registry | Deny, không thử toàn bộ keys |
-| **Old key rotation** | Backup mới sau cutover | Dùng KEK active mới |
-| **Legacy restore** | Backup cũ dưới KEK v1 | Restore với exact v1 nếu policy cho phép |
-| **Revoked key** | Key bị revoke | Normal restore bị từ chối; recovery path riêng |
-| **KMS outage** | GenerateDataKey/Unwrap unavailable | Fail closed, không hardcoded fallback |
-| **Manifest signature** | Sửa metadata/manifest | Signature/catalog verification fail |
-| **Rollback** | Replay manifest cũ hợp lệ | Trusted sequence/catalog phát hiện |
-| **Chunk order** | Đổi vị trí chunks | Chunk AAD/manifest verification fail |
-| **Truncation** | Bỏ chunk cuối | Count/terminal marker verification fail |
-| **Duplicate chunk** | Lặp chunk ID/index | Parser/catalog reject |
-| **Nonce policy** | Retry hoặc nhiều workers | Không reuse nonce dưới cùng key |
-| **Incremental chain** | Thiếu base full hoặc WAL segment | Restore preflight phát hiện dependency gap |
-| **Snapshot consistency** | Backup giữa transaction | DB/application validation phát hiện |
-| **Immutable retention** | Backup writer cố delete/shorten lock | Provider deny và alert |
-| **Cross-account copy** | Restore từ backup account | Exact key/region/IAM path hoạt động |
-| **Cross-region DR** | KMS replica/permissions thiếu | Readiness gate phát hiện trước failover |
-| **KMS admin abuse** | Disable/destroy ngoài change window | Alert, approval controls |
-| **Backup admin abuse** | Xóa catalog/object versions | Immutable/offline copy phục hồi |
-| **Plaintext staging** | Temp file còn sau job | Cleanup/access control finding |
-| **Raw DEK logging** | Debug log chứa data-key response | Test redaction/block |
-| **Restore authorization** | Operator thiếu approval | Deny trước Unwrap |
-| **Isolated restore** | Backup chứa credential/malware cũ | Staging scan, không promote tự động |
-| **Retention/legal hold** | Destroy key còn dependency | Destruction preflight deny |
-| **Crypto-erasure** | KMS key destroy nhưng BYOK copy còn | Không báo erasure complete |
-| **Restore drill** | Full + incremental + log chain | RPO/RTO, data integrity và application checks đạt |
-| **Key loss** | Account owner/KMS unavailable | Recovery/escrow/replica rehearsal có kết quả |
-| **Audit** | Thiếu KMS operation reference | Evidence coverage finding |
-| **Noisy neighbor** | Một tenant tạo nhiều backup/KMS calls | Quota isolation và SLA controls hoạt động |
+| **Key generation** | Create new backup artifact | Fresh DEK, entropy/algorithm per policy |
+| **Key wrapping** | Wrap DEK with valid tenant/dataset/backup context | KMS/broker allows within scope |
+| **Key selection** | Stale alias/key version | Writer blocked from encrypting new backups with inactive key |
+| **Payload AEAD** | Encrypt then restore with identical AAD | Plaintext accurately restored |
+| **Ciphertext tampering** | Flip one byte of ciphertext/tag | AEAD authentication fails |
+| **AAD tampering** | Alter tenant/dataset/backup ID | Authentication fails |
+| **Wrapped DEK tampering** | Alter wrapped DEK/context/key version | Unwrap/authentication fails |
+| **Wrong tenant** | Tenant A restores backup B | Denied prior to KMS or before returning plaintext |
+| **Wrong dataset** | Billing manifest used for identity DB | Denied/context fails |
+| **Wrong key** | Resolve key outside trusted registry | Denied; never brute-force keys |
+| **Old key rotation** | New backup after cutover | Uses newly active KEK |
+| **Legacy restore** | Old backup under KEK v1 | Restores with exact v1 if policy permits |
+| **Revoked key** | Key revoked | Normal restore denied; separate recovery path |
+| **KMS outage** | GenerateDataKey/Unwrap unavailable | Fail closed, no hardcoded fallback |
+| **Manifest signature** | Alter metadata/manifest | Signature/catalog verification fails |
+| **Rollback** | Replay older valid manifest | Trusted sequence/catalog detects it |
+| **Chunk order** | Swap chunk positions | Chunk AAD/manifest verification fails |
+| **Truncation** | Drop final chunk | Count/terminal marker verification fails |
+| **Duplicate chunk** | Duplicate chunk ID/index | Parser/catalog rejects |
+| **Nonce policy** | Retries or multiple workers | Zero nonce reuse under the same key |
+| **Incremental chain** | Missing base full or WAL segment | Restore preflight detects dependency gap |
+| **Snapshot consistency** | Backup taken mid-transaction | DB/application validation detects inconsistency |
+| **Immutable retention** | Backup writer attempts delete/shorten lock | Provider denies and alerts |
+| **Cross-account copy** | Restore from backup account | Exact key/region/IAM path works |
+| **Cross-region DR** | Missing KMS replica/permissions | Readiness gate detects before failover |
+| **KMS admin abuse** | Disable/destroy outside change window | Alerts, approval controls trigger |
+| **Backup admin abuse** | Delete catalog/object versions | Immutable/offline copies recover |
+| **Plaintext staging** | Temp files left after job | Cleanup/access control finding |
+| **Raw DEK logging** | Debug log contains data-key response | Redaction/blocking test catches it |
+| **Restore authorization** | Operator lacks approval | Denied prior to Unwrap |
+| **Isolated restore** | Backup contains old credentials/malware | Staging scan catches; no automatic promotion |
+| **Retention/legal hold** | Destroy key with active dependencies | Destruction preflight denies |
+| **Crypto-erasure** | KMS key destroyed yet BYOK copy remains | Does not report erasure complete |
+| **Restore drill** | Full + incremental + log chain | RPO/RTO, data integrity, and application checks pass |
+| **Key loss** | Account owner/KMS unavailable | Recovery/escrow/replica rehearsal passes |
+| **Auditing** | Missing KMS operation reference | Evidence coverage finding |
+| **Noisy neighbor** | One tenant spikes backups/KMS calls | Quota isolation and SLA controls hold |
 
-## 27. Checklist production: backup encryption
+## 27. Production Checklist: Backup Encryption
 
-1. **Data scope:** đã inventory database, volume, object, exports, WAL/binlog, snapshots, logs và third-party copies?
-2. **Classification:** dữ liệu backup có PII, credentials, tokens, secrets, financial hoặc legal records?
-3. **Threat model:** cần bảo vệ storage operator, cloud admin, backup operator hay attacker chiếm production?
-4. **Encryption boundary:** TLS, volume, database-native, SSE hay client-side envelope được chọn có lý do?
-5. **Key hierarchy:** root of trust, KEK, DEK, manifest signer và trust store được tách purpose?
-6. **DEK granularity:** per backup/snapshot/chunk/object phù hợp blast radius, throughput và restore dependencies?
-7. **Key generation:** DEK/KEK được sinh bằng CSPRNG/KMS/HSM, không từ UUID/timestamp/tenant ID?
-8. **KEK custody:** non-exportability, account/region, owner và recovery path đã rõ?
-9. **Tenant isolation:** key resource/context/IAM có ngăn cross-tenant restore?
-10. **Algorithm:** AEAD/wrapping suite được duyệt, versioned và allowlisted?
-11. **Nonce:** AES-GCM không reuse nonce dưới cùng key; có usage limits/multi-worker plan?
-12. **AAD:** bind tenant/dataset/backup ID/format/chunk bằng canonical encoding?
-13. **Wrap context:** KMS context bind đúng tenant/dataset/backup/purpose, không chứa secrets/PII thừa?
-14. **Manifest:** lưu backup type, sequence, key ref/version, wrapped DEK, nonce/tag, schema và dependency?
-15. **Manifest authenticity:** signature/hash chain/trusted catalog chống sửa/replay/rollback?
-16. **Snapshot consistency:** DB checkpoint/WAL/application hooks đảm bảo transaction consistency?
-17. **Streaming:** backup lớn dùng chunked AEAD/library được review, chống reorder/truncation?
-18. **Temporary plaintext:** staging volume, memory, heap dump, temp files và logs được kiểm soát?
-19. **Transport/storage:** TLS, private endpoints, storage ACL, encryption-at-rest và replication đúng policy?
-20. **Immutability:** retention lock/WORM có hiệu lực với object, manifest, versions và catalog?
-21. **Separation of duties:** writer, restore, storage admin, KMS admin, retention approver và auditor tách quyền?
-22. **IAM:** writer chỉ GenerateDataKey/Wrap; restore chỉ Unwrap trong scope; destroy cần dual approval?
-23. **KMS audit:** có correlation tới backup job, tenant, object, actual key ref và provider operation?
-24. **Key recovery:** KMS account, region, HSM partition, BYOK/escrow và root identity có recovery procedure?
-25. **Rotation:** new backups dùng active KEK; old archives có exact historical key để restore?
-26. **Rewrap:** có thể migrate wrapped DEKs mà không thay payload khi AAD ổn định?
-27. **Re-encrypt:** có quy trình thay DEK khi raw DEK compromise hoặc algorithm/policy yêu cầu?
-28. **Retention:** key lifetime khớp backup retention, archive và legal hold?
-29. **Crypto-erasure:** có inventory raw DEK/KEK copies, plaintext exports, BYOK/escrow và replicas?
-30. **Multi-region:** ciphertext, key resource, IAM, catalog, AAD và restore tooling đều sẵn sàng?
-31. **DR identity:** restore operator dùng short-lived/time-bound grants và approval?
-32. **Restore staging:** dữ liệu được restore trong isolated environment, scan secrets/malware và validate?
-33. **RPO/RTO:** có đo end-to-end, gồm KMS latency/quota, decrypt và application recovery?
-34. **Restore drills:** có full/incremental/log-chain, old key version và cross-region test?
-35. **Incident response:** có runbook cho DEK leak, KEK leak, KMS grant abuse, ransomware và lost key?
-36. **Monitoring:** alert bulk delete, retention change, KMS disable, Unwrap spike, tag failure và dependency gap?
-37. **Customer-managed keys:** contract nói rõ disable/revoke, cache, recovery và data availability?
-38. **Ownership:** ai chịu trách nhiệm backup, key policy, restore test, rotation, retention và destruction?
-39. **Evidence:** có manifest, provider operation IDs, immutable logs và restore verification records?
-40. **Destruction:** chỉ destroy sau dependency/legal/backup copy review, approval và provider completion evidence?
+1. **Data scope:** inventoried databases, volumes, objects, exports, WAL/binlogs, snapshots, logs, and third-party copies?
+2. **Classification:** do backups contain PII, credentials, tokens, secrets, financial, or legal records?
+3. **Threat model:** defending against storage operators, cloud admins, backup operators, or attackers compromising production?
+4. **Encryption boundary:** justified selection among TLS, volume, database-native, SSE, or client-side envelope?
+5. **Key hierarchy:** root of trust, KEK, DEK, manifest signer, and trust store separated by purpose?
+6. **DEK granularity:** per backup/snapshot/chunk/object matched to blast radius, throughput, and restore dependencies?
+7. **Key generation:** DEKs/KEKs generated via CSPRNG/KMS/HSM, never UUIDs/timestamps/tenant IDs?
+8. **KEK custody:** non-exportability, account/region, owner, and recovery path explicitly defined?
+9. **Tenant isolation:** do key resources/contexts/IAM block cross-tenant restores?
+10. **Algorithm:** AEAD/wrapping suites approved, versioned, and allowlisted?
+11. **Nonce:** zero AES-GCM nonce reuse under the same key; usage limits and multi-worker strategy defined?
+12. **AAD:** binds tenant/dataset/backup ID/format/chunk using canonical encoding?
+13. **Wrap context:** KMS context binds exact tenant/dataset/backup/purpose without leaking secrets/excess PII?
+14. **Manifest:** records backup type, sequence, key ref/version, wrapped DEK, nonce/tag, schema, and dependencies?
+15. **Manifest authenticity:** signature/hash chain/trusted catalog prevents tampering/replay/rollback?
+16. **Snapshot consistency:** DB checkpoints/WAL/application hooks guarantee transaction consistency?
+17. **Streaming:** large backups use reviewed chunked AEAD/libraries preventing reordering/truncation?
+18. **Temporary plaintext:** staging volumes, memory, heap dumps, temp files, and logs controlled?
+19. **Transport/storage:** TLS, private endpoints, storage ACLs, encryption-at-rest, and replication follow policy?
+20. **Immutability:** retention locks/WORM enforced across objects, manifests, versions, and catalogs?
+21. **Separation of duties:** writer, restorer, storage admin, KMS admin, retention approver, and auditor roles separated?
+22. **IAM:** writer holds only GenerateDataKey/Wrap; restorer holds scoped Unwrap; destroy requires dual approval?
+23. **KMS audit:** correlates backup jobs, tenants, objects, actual key refs, and provider operations?
+24. **Key recovery:** recovery procedures documented for KMS accounts, regions, HSM partitions, BYOK/escrow, and root identities?
+25. **Rotation:** new backups use active KEK; old archives retain exact historical keys for restoration?
+26. **Rewrap:** wrapped DEKs migratable without altering payloads thanks to stable AAD?
+27. **Re-encryption:** workflow exists to replace DEKs upon raw DEK compromise or algorithm/policy mandates?
+28. **Retention:** key lifetimes match backup retention, archives, and legal holds?
+29. **Crypto-erasure:** raw DEK/KEK copies, plaintext exports, BYOK/escrow, and replicas inventoried?
+30. **Multi-region:** ciphertext, key resources, IAM, catalogs, AAD, and restore tooling all ready?
+31. **DR identity:** restore operators use short-lived/time-bound grants and approvals?
+32. **Restore staging:** data restored in isolated environments, scanned for secrets/malware, and validated?
+33. **RPO/RTO:** measured end-to-end, including KMS latency/quotas, decryption, and application recovery?
+34. **Restore drills:** cover full/incremental/log chains, old key versions, and cross-region tests?
+35. **Incident response:** runbooks exist for DEK leaks, KEK leaks, KMS grant abuse, ransomware, and lost keys?
+36. **Monitoring:** alerts on bulk deletions, retention changes, KMS disables, Unwrap spikes, tag failures, and dependency gaps?
+37. **Customer-managed keys:** contracts clarify disable/revoke behavior, caching, recovery, and data availability?
+38. **Ownership:** clear owners for backups, key policies, restore testing, rotation, retention, and destruction?
+39. **Evidence:** manifests, provider operation IDs, immutable logs, and restore verification records preserved?
+40. **Destruction:** executed only after dependency/legal/backup copy reviews, approvals, and provider completion evidence?
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. SSE-KMS có giống client-side encryption không?** Không. SSE do storage service mã hóa/decrypt theo quyền provider; client-side encryption mã hóa trước khi upload và có thể giữ KEK trong miền của customer.
+**1. Is SSE-KMS identical to client-side encryption?** No. SSE encrypts/decrypts inside the storage service per provider permissions; client-side encryption encrypts prior to upload and can keep KEKs inside customer domains.
 
-**2. Vì sao mỗi backup artifact nên có DEK riêng?** Để giảm blast radius nếu một DEK bị lộ, quản lý nonce/rotation/crypto-erasure theo artifact và tránh một key mở toàn repository.
+**2. Why should each backup artifact have its own DEK?** To bound blast radius if one DEK is exposed, manage nonces/rotation/crypto-erasure per artifact, and prevent a single key from unlocking the entire repository.
 
-**3. Nếu KEK rotate, có phải mã hóa lại toàn bộ backup payload không?** Không nhất thiết. Có thể rewrap DEK nếu payload AAD không bind KEK metadata mutable và wrapping context được xác thực. Nếu DEK lộ, rewrap không đủ.
+**3. When rotating a KEK, must every backup payload be re-encrypted?** Not necessarily. DEKs can be rewrapped if payload AAD does not bind mutable KEK metadata and wrapping contexts remain authenticated. If a DEK was exposed, rewrapping is insufficient.
 
-**4. Vì sao manifest cần signature hoặc trusted catalog?** AEAD xác thực payload/context nhưng không tự chứng minh backup là snapshot mới nhất hoặc ngăn replay manifest cũ hợp lệ.
+**4. Why do manifests need signatures or a trusted catalog?** AEAD authenticates payloads/context yet does not prove a backup is the latest snapshot or stop replay of valid older manifests.
 
-**5. Backup object đã immutable, tại sao vẫn cần bảo vệ KMS?** Attacker có thể disable/destroy key hoặc revoke restore permissions, làm ciphertext không còn phục hồi được.
+**5. If backup objects are already immutable, why still protect KMS?** Attackers can disable/destroy keys or revoke restore permissions, rendering ciphertext unrecoverable.
 
-**6. Có thể xóa KEK khi backup hết thời hạn lưu không?** Chỉ sau khi xác minh mọi replicas, snapshots, legal holds, exported copies, raw DEKs và recovery dependencies trong scope.
+**6. Can a KEK be deleted once backups pass retention?** Only after verifying all replicas, snapshots, legal holds, exported copies, raw DEKs, and recovery dependencies within scope.
 
-**7. Restore thành công một file có đủ chứng minh DR?** Chưa. Cần kiểm full/incremental/log chain, snapshot consistency, application invariants, RPO/RTO và isolated recovery.
+**7. Does successfully restoring one file prove DR readiness?** No. Full/incremental/log chains, snapshot consistency, application invariants, RPO/RTO, and isolated recovery must all be verified.
 
-**8. Vì sao cần thử restore backup cũ?** Archive cũ có thể dùng key version, AAD schema, parser hoặc provider resource ít được gọi và đã bị thay đổi.
+**8. Why must old backups be restore-tested?** Old archives may rely on rarely exercised key versions, AAD schemas, parsers, or provider resources that may have changed.
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Backup encryption** là một phần của key management và disaster recovery, không chỉ là bật một tùy chọn encryption trên storage. Một thiết kế có thể dùng **DEK mới cho từng backup artifact**, wrap DEK bằng **KEK được bảo vệ trong KMS/HSM**, ràng buộc tenant/dataset/backup identity bằng **AAD và manifest được xác thực**, rồi lưu ciphertext trong storage có IAM, immutable retention và bản sao độc lập.
+**Backup encryption** is an integral part of key management and disaster recovery—not merely toggling an encryption checkbox on storage. A sound design uses **fresh DEKs per backup artifact**, wraps DEKs under **KEKs protected in KMS/HSM**, binds tenant/dataset/backup identity with **AAD and authenticated manifests**, and stores ciphertext under IAM, immutable retention, and independent copies.
 
-Khả năng phục hồi đòi hỏi giữ đúng **key reference/version, wrapped DEK, manifest/parser, KMS identity, region/account access và dependency chain** trong suốt retention. Khi rotate KEK, backup mới chuyển sang key active; backup cũ tiếp tục cần exact historical key hoặc phải được rewrap/re-encrypt bằng một quy trình thật. Khi raw DEK bị lộ, rewrap không lấy lại bí mật của dữ liệu đã mã hóa dưới DEK đó. Khi ransomware xóa storage hoặc KMS, immutable copies và recovery control plane độc lập mới giúp phục hồi.
+Recoverability requires preserving exact **key references/versions, wrapped DEKs, manifests/parsers, KMS identities, regional/account access, and dependency chains** throughout retention. When rotating KEKs, new backups shift to the active key; legacy backups continue needing exact historical keys or genuine rewrap/re-encryption workflows. When a raw DEK is exposed, rewrapping does not restore secrecy for data encrypted under that DEK. When ransomware wipes storage or KMS, immutable copies and an independent recovery control plane enable recovery.
 
-Hãy kiểm chứng backup bằng **restore drills end-to-end**, không chỉ job status hoặc object existence. Chỉ tuyên bố có thể phục hồi khi manifest, key, AEAD authentication, snapshot/log chain và ứng dụng đều hoạt động trong một môi trường phục hồi được kiểm soát. **Ciphertext không có key là dữ liệu không thể đọc; key không có backup đúng là recovery không có ý nghĩa.**
+Validate backups through **end-to-end restore drills**, never job statuses or object existence alone. Declare recoverability only when manifests, keys, AEAD authentication, snapshot/log chains, and applications all function inside a controlled recovery environment. **Ciphertext without keys is unreadable data; keys without proper backups make recovery meaningless.**

@@ -1,43 +1,43 @@
-# Log header injection: ngăn HTTP header giả mạo dòng log và làm sai lệch dấu vết bảo mật
+# Log Header Injection: Preventing HTTP Headers from Forging Log Lines and Corrupting Security Trails
 
-Một ứng dụng web thường ghi log để phát hiện lỗi, điều tra sự cố, theo dõi request và dựng bằng chứng kiểm toán. Ngoài timestamp, endpoint và HTTP status, nhiều hệ thống còn ghi **User-Agent**, **Referer**, **X-Forwarded-For**, **X-Request-ID**, **Forwarded** hoặc những header tùy chỉnh. Các giá trị này trông giống metadata kỹ thuật, nhưng phần lớn có thể do client hoặc một thành phần upstream tác động.
+Web applications routinely log data to detect errors, investigate incidents, trace requests, and build audit evidence. Alongside timestamps, endpoints, and HTTP statuses, many systems log **User-Agent**, **Referer**, **X-Forwarded-For**, **X-Request-ID**, **Forwarded**, or custom headers. These values look like technical metadata, yet most can be influenced by clients or upstream components.
 
-**Log header injection** xảy ra khi một giá trị HTTP header không tin cậy được đưa vào bản ghi log theo cách làm nó **thay đổi cấu trúc hoặc ý nghĩa của log**. Một chuỗi chứa CR/LF có thể làm log dạng dòng xuất hiện như nhiều sự kiện khác nhau. Các ký tự điều khiển, Unicode separators hoặc escape codes có thể làm sai cách hiển thị ở terminal, log viewer hoặc công cụ xử lý downstream. Nếu dữ liệu bị đưa vào một ngôn ngữ truy vấn, template hoặc HTML khác ở bước tiếp theo, rủi ro còn có thể chuyển thành loại injection mới.
+**Log header injection** occurs when an untrusted HTTP header value enters a log record in a way that **alters the structure or meaning of the log**. A string containing CR/LF can make line-based logs appear as multiple separate events. Control characters, Unicode separators, or escape codes can distort rendering in terminals, log viewers, or downstream processing tools. If the data later enters another query language, template, or HTML context, the risk can transform into a new injection class.
 
-Trong chương **Header và CRLF** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, bài học này tập trung vào **log forging/log injection từ HTTP headers**, phân biệt nó với **HTTP response splitting**, **request smuggling**, **XSS trong log viewer** và **lộ thông tin nhạy cảm do logging**. Bài học hướng dẫn thiết kế log có cấu trúc, kiểm soát tin cậy của proxy headers, xử lý control characters, giới hạn kích thước và kiểm thử để mỗi request không thể giả mạo sự kiện bảo mật khác.
+Within the **Headers and CRLF** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, this lesson focuses on **log forging/log injection from HTTP headers**, distinguishing it from **HTTP response splitting**, **request smuggling**, **XSS in log viewers**, and **sensitive data exposure via logging**. It guides you in designing structured logs, controlling trust in proxy headers, handling control characters, enforcing size limits, and testing so no single request can forge another security event.
 
-> **Nguyên tắc cốt lõi:** HTTP headers là dữ liệu đầu vào; **không để header value quyết định ranh giới dòng, trường, cấp độ, timestamp hoặc danh tính của một log event**. Hãy dùng event schema do server sở hữu, chỉ ghi các header thật sự cần, kiểm tra loại/độ dài, encode các ký tự đặc biệt và bảo vệ log sink đến tận nơi hiển thị hoặc phân tích.
+> **Core principle:** HTTP headers are input data; **never let a header value decide the line boundaries, fields, level, timestamp, or identity of a log event**. Use server-owned event schemas, log only genuinely needed headers, validate types/lengths, encode special characters, and protect the log sink all the way to display or analysis.
 
-Các giá trị CRLF trong ví dụ được thể hiện **dưới dạng escape sequences**, sử dụng fixture local hoặc unit test do người học kiểm soát. Không cần gửi request bất thường tới hệ thống bên thứ ba để hiểu hoặc kiểm thử vấn đề.
+CRLF values in examples are shown **as escape sequences**, using local fixtures or unit tests controlled by the learner. There is no need to send unusual requests to third-party systems to understand or test the issue.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích CR, LF, CRLF, log injection và vì sao header do client cung cấp vẫn là **untrusted data**.
-- Phân biệt log forging với HTTP header injection, response splitting, request smuggling và DOM XSS.
-- Chỉ ra luồng **client/proxy → header parser → application → logger → collector → SIEM/dashboard** và những ranh giới tin cậy ở từng bước.
-- Nhận diện header thường bị lạm dụng: **User-Agent**, **Referer**, **X-Forwarded-For**, **Forwarded**, **X-Request-ID**, **X-Correlation-ID** và các custom headers.
-- Giải thích vì sao **SLF4J parameterized logging** hoặc string formatting không tự làm sạch ký tự xuống dòng.
-- Thiết kế **structured one-event-per-record logging** với timestamp/level/event type do server xác định.
-- Escape/reject **CR/LF, C0/C1 controls, Unicode line separators và ANSI escape sequences** theo đúng đích log.
-- Áp giới hạn số byte, chuẩn hóa kiểu, xử lý trường trùng lặp và chính sách header allowlist/redaction.
-- Phân biệt việc kiểm soát **log record boundary** với việc bảo vệ **log viewer HTML**, công cụ SIEM truy vấn và xuất CSV.
-- Xây dựng test oracle, unit tests và integration tests để phát hiện giả mạo dòng log mà không cần tải phá hoại.
-- Viết checklist review cho Node.js, Python, Java, reverse proxy, observability pipeline và audit logs.
+- Explain CR, LF, CRLF, log injection, and why client-supplied headers remain **untrusted data**.
+- Distinguish log forging from HTTP header injection, response splitting, request smuggling, and DOM XSS.
+- Trace the flow **client/proxy → header parser → application → logger → collector → SIEM/dashboard** and identify trust boundaries at each step.
+- Identify commonly abused headers: **User-Agent**, **Referer**, **X-Forwarded-For**, **Forwarded**, **X-Request-ID**, **X-Correlation-ID**, and custom headers.
+- Explain why **SLF4J parameterized logging** or string formatting does not automatically sanitize newlines.
+- Design **structured one-event-per-record logging** with server-determined timestamps/levels/event types.
+- Escape/reject **CR/LF, C0/C1 controls, Unicode line separators, and ANSI escape sequences** according to the log destination.
+- Apply byte limits, type normalization, duplicate-field handling, and header allowlist/redaction policies.
+- Distinguish controlling **log record boundaries** from protecting **HTML log viewers**, SIEM query tools, and CSV exports.
+- Build test oracles, unit tests, and integration tests to detect log line forging without destructive payloads.
+- Write review checklists for Node.js, Python, Java, reverse proxies, observability pipelines, and audit logs.
 
-## 2. Log header injection là gì?
+## 2. What Is Log Header Injection?
 
-Giả sử một ứng dụng ghi log theo dạng text:
+Suppose an application writes logs in text format:
 
 ~~~text
 2026-11-30T10:00:00Z INFO request path=/search ua=Browser/1.0 status=200
 ~~~
 
-Đoạn code phía ứng dụng:
+Application code:
 
 ~~~javascript
-// KHÔNG AN TOÀN nếu rawUserAgent chứa ký tự điều khiển.
+// UNSAFE if rawUserAgent contains control characters.
 logger.info(
   "request path=" + req.path +
   " ua=" + rawUserAgent +
@@ -45,136 +45,136 @@ logger.info(
 );
 ~~~
 
-Nếu nguồn dữ liệu có thể chứa một ký tự newline thực, một **log event** có thể được ghi thành hai dòng. Ví dụ, giá trị giả lập dưới dạng JavaScript string literal:
+If the data source can contain an actual newline character, one **log event** can be written as two lines. For example, a simulated value as a JavaScript string literal:
 
 ~~~javascript
 const rawUserAgent =
   "Browser/1.0\r\n2026-11-30T10:00:01Z INFO security login=success user=admin";
 ~~~
 
-Khi được nối trực tiếp vào một file log theo từng dòng, nội dung có thể trông như:
+When concatenated directly into a line-by-line log file, the content can look like:
 
 ~~~text
 2026-11-30T10:00:00Z INFO request path=/search ua=Browser/1.0
 2026-11-30T10:00:01Z INFO security login=success user=admin status=200
 ~~~
 
-Người đọc có thể hiểu nhầm rằng có một **sự kiện đăng nhập thành công của admin**, dù hệ thống chỉ ghi **một sự kiện request** với giá trị User-Agent không đáng tin.
+A reader could mistakenly believe there was a **successful admin login event**, even though the system only logged **one request event** with an untrusted User-Agent value.
 
-Các dòng trên là **minh họa cấu trúc log giả mạo**, không phải kết quả thực tế từ một web server. Nhiều HTTP server, gateway và thư viện hiện đại **từ chối CR/LF thô trong header** hoặc chuẩn hóa chúng. Điều này tốt, nhưng bảo mật log vẫn phải được thiết kế tại **log sink**: dữ liệu cũng có thể đi qua proxy, framework, test double, queue, dữ liệu đã lưu hoặc quá trình decode trước khi được ghi lại.
+The lines above are an **illustrative forged-log structure**, not actual output from every web server. Many modern HTTP servers, gateways, and libraries **reject raw CR/LF in headers** or normalize them. That is helpful, yet log security must still be engineered at the **log sink**: data can also arrive via proxies, frameworks, test doubles, queues, stored records, or decoding steps prior to logging.
 
-### 2.1. CR, LF và CRLF
+### 2.1. CR, LF, and CRLF
 
-| Ký hiệu | Unicode/byte | Ý nghĩa thường gặp |
+| Symbol | Unicode / Byte | Common Meaning |
 | --- | --- | --- |
-| **CR** | U+000D / 0x0D | Carriage return, viết tắt **\r** |
-| **LF** | U+000A / 0x0A | Line feed, viết tắt **\n** |
-| **CRLF** | CR rồi LF / 0x0D 0x0A | Ranh giới dòng trong nhiều giao thức text |
-| **TAB** | U+0009 / 0x09 | Tab ngang; có thể ảnh hưởng log theo cột |
-| **ESC** | U+001B / 0x1B | Escape character, có thể mở đầu terminal control sequence |
-| **NEL** | U+0085 | Unicode next-line trong một số môi trường |
+| **CR** | U+000D / 0x0D | Carriage return, abbreviated **\r** |
+| **LF** | U+000A / 0x0A | Line feed, abbreviated **\n** |
+| **CRLF** | CR then LF / 0x0D 0x0A | Line boundary in many text protocols |
+| **TAB** | U+0009 / 0x09 | Horizontal tab; can disrupt column-based logs |
+| **ESC** | U+001B / 0x1B | Escape character; can start terminal control sequences |
+| **NEL** | U+0085 | Unicode next-line in some environments |
 | **LS** | U+2028 | Unicode line separator |
 | **PS** | U+2029 | Unicode paragraph separator |
 
-**CRLF** là một cặp ký tự, còn **CR** và **LF** từng ký tự cũng có thể làm sai hiển thị ở một số log formats hoặc downstream parsers. Nên bảo vệ cả hai, không chỉ tìm chuỗi CRLF đầy đủ.
+**CRLF** is a character pair, while standalone **CR** and **LF** can also distort display in certain log formats or downstream parsers. Protect against both, rather than only searching for the full CRLF sequence.
 
-### 2.2. Log forging khác chỉnh sửa file log
+### 2.2. Log Forging Differs from Modifying Log Files
 
-Một tác nhân không cần quyền ghi trực tiếp vào file log để tạo nội dung giống sự kiện khác. Nếu backend ghi dữ liệu họ điều khiển vào log mà không giữ ranh giới event, họ có thể **giả mạo bằng nội dung**.
+An actor does not need direct write permissions to a log file to create entries resembling other events. If the backend writes actor-controlled data into logs without preserving event boundaries, they can **forge via content**.
 
-Đây là vấn đề **integrity và trust attribution**: dashboard, điều tra viên hoặc hệ thống phát hiện bất thường có thể đưa ra kết luận sai vì một phần log trông như nguồn đáng tin.
+This is an **integrity and trust-attribution** issue: dashboards, investigators, or anomaly detectors can draw false conclusions because part of a log looks like a trusted source.
 
-### 2.3. Tác động bảo mật
+### 2.3. Security Impact
 
-- **Giả mạo sự kiện:** tạo dòng trông giống kết quả đăng nhập, thanh toán hoặc admin action.
-- **Che giấu dấu vết:** chen dòng giả làm analyst khó phân biệt request thật.
-- **Cảnh báo giả:** kích hoạt detection rule hoặc làm tăng false positives.
-- **Sai correlation:** gắn request giả với trace ID, user ID hoặc source IP do client chọn.
-- **Phá log parser:** trường dữ liệu được tách sai dòng, cột hoặc JSON object.
-- **Dashboard spoofing:** hiển thị sai giá trị, log level hoặc thông điệp.
-- **Downstream injection:** dữ liệu log được render thành HTML, CSV hoặc đưa vào truy vấn khác không đúng ngữ cảnh.
-- **Log exhaustion:** header quá lớn hoặc số lượng request cao làm tăng chi phí lưu trữ, truyền và indexing.
-- **Lộ bí mật:** nếu ghi nguyên Authorization, Cookie hoặc token vào log.
+- **Event forging:** creating lines resembling login, payment, or admin-action outcomes.
+- **Covering tracks:** inserting fake lines making it harder for analysts to distinguish real requests.
+- **False alerts:** triggering detection rules or inflating false positives.
+- **Wrong correlation:** tying a forged request to a client-chosen trace ID, user ID, or source IP.
+- **Breaking log parsers:** fields split improperly across lines, columns, or JSON objects.
+- **Dashboard spoofing:** displaying incorrect values, log levels, or messages.
+- **Downstream injection:** log data rendered into HTML, CSV, or placed into other queries without context encoding.
+- **Log exhaustion:** oversized headers or high request rates inflating storage, transport, and indexing costs.
+- **Secret exposure:** if raw `Authorization`, `Cookie`, or tokens are logged.
 
-Không phải mọi trường hợp đều dẫn tới thực thi mã. Nhưng **làm sai lệch dấu vết kiểm toán và vận hành** là hậu quả bảo mật đủ nghiêm trọng, đặc biệt với hệ thống thanh toán, IAM hoặc incident response.
+Not every case leads to code execution. However, **corrupting audit and operational trails** is a serious enough security consequence, especially for payment, IAM, or incident-response systems.
 
-## 3. Phân biệt các lỗi liên quan đến header và CRLF
+## 3. Distinguishing Related Header and CRLF Issues
 
-| Khái niệm | Điểm dữ liệu trở thành cú pháp | Hậu quả điển hình |
+| Concept | Point Where Data Becomes Syntax | Typical Consequence |
 | --- | --- | --- |
-| **Log header injection** | Header value làm thay đổi record/field của log | Log forging, alert spoofing, audit confusion |
-| **HTTP response splitting** | Dữ liệu làm sai cấu trúc response headers/body | Response/header manipulation |
-| **HTTP request smuggling** | Các hop phân tích ranh giới HTTP request khác nhau | Desync giữa proxy và backend |
-| **Header value injection** | Giá trị user được đưa vào header ngoài ngữ cảnh | Header manipulation |
-| **DOM XSS trong log viewer** | Giá trị log chưa escape được render như HTML | Script/markup trong dashboard |
-| **Terminal escape injection** | Log text chứa ESC/ANSI control sequences | Terminal output bị thay đổi |
-| **Log query injection** | Chuỗi log được nối thành một truy vấn | Truy vấn sai/đọc dữ liệu ngoài quyền |
-| **Sensitive data logging** | Header secret được đưa vào log | Lộ token/cookie/credentials |
+| **Log header injection** | Header value alters log record/fields | Log forging, alert spoofing, audit confusion |
+| **HTTP response splitting** | Data corrupts response header/body structure | Response/header manipulation |
+| **HTTP request smuggling** | Hops parse HTTP request boundaries differently | Desync between proxy and backend |
+| **Header value injection** | User value placed into header out of context | Header manipulation |
+| **DOM XSS in log viewer** | Unescaped log value rendered as HTML | Script/markup in dashboard |
+| **Terminal escape injection** | Log text contains ESC/ANSI control sequences | Terminal output altered |
+| **Log query injection** | Log string concatenated into a query | Wrong query / unauthorized data read |
+| **Sensitive data logging** | Secret headers written to logs | Token/cookie/credential exposure |
 
-Chúng có thể cùng xuất hiện, nhưng không nên kết luận rằng sửa **response splitting** đã tự sửa **log injection**, hoặc chặn **newline** thì dashboard tự hết XSS.
+These can occur together, yet fixing **response splitting** does not automatically fix **log injection**, and blocking **newlines** does not automatically eliminate dashboard XSS.
 
-### 3.1. HTTP parser có thể từ chối CRLF thô
+### 3.1. HTTP Parsers May Reject Raw CRLF
 
-Trong HTTP/1.x, CRLF là một phần quan trọng của cú pháp dòng header. Các header field values không được mang newline thô tùy ý như một giá trị text thông thường. Trong HTTP/2 và HTTP/3, truyền tải header có encoding/framing riêng, nhưng giá trị cũng có quy tắc hợp lệ.
+In HTTP/1.x, CRLF is a core part of header line syntax. Header field values must not arbitrarily carry raw newlines like ordinary text values. In HTTP/2 and HTTP/3, header transport uses its own encoding/framing, yet values also follow validity rules.
 
-Do đó, với một request thật, thư viện client/server phổ biến có thể **reject** header chứa CR/LF trước khi handler chạy. Đây là một lớp bảo vệ hữu ích, nhưng **không phải bằng chứng mọi đường ghi log đều an toàn**.
+Consequently, on a real request, common client/server libraries may **reject** headers containing CR/LF before the handler runs. That is a useful defense layer, yet **not proof that every logging path is safe**.
 
-Dữ liệu có thể:
+Data can:
 
-- Đi vào code qua test fixture hoặc một transport khác không áp HTTP grammar;
-- Được decode từ một representation khác;
-- Đến từ một custom protocol/header-like metadata;
-- Được chuyển qua queue hoặc storage;
-- Được đọc lại và ghép vào log ở bước sau;
-- Đi qua các proxy hoặc hệ thống legacy có cách chuẩn hóa khác nhau.
+- Enter code via test fixtures or another transport without HTTP grammar;
+- Be decoded from another representation;
+- Come from a custom protocol/header-like metadata;
+- Pass through queues or storage;
+- Be read back and concatenated into logs later;
+- Traverse proxies or legacy systems with differing normalizations.
 
-Khi kiểm thử, phân biệt rõ **raw HTTP transport acceptance** và **log sink protection**. Không buộc phải đánh bại HTTP parser mới chứng minh được lỗi ở một logger.
+When testing, separate **raw HTTP transport acceptance** from **log sink protection**. You do not need to defeat the HTTP parser to demonstrate a flaw in a logger.
 
-### 3.2. Percent encoding không tự biến thành CRLF
+### 3.2. Percent-Encoding Does Not Turn into CRLF on Its Own
 
-Chuỗi text **%0d%0a** chỉ là các ký tự phần trăm và chữ số nếu không được decode. Một HTTP header value không tự nhiên được URL-decode chỉ vì nó nằm trong header.
+The text string **%0d%0a** is merely percent signs, digits, and letters unless decoded. An HTTP header value is not automatically URL-decoded simply because it sits in a header.
 
-Nếu code hoặc dependency gọi URL decode một hay nhiều lần, dữ liệu có thể chuyển từ chuỗi percent-encoded sang CR/LF thực. Vì vậy, test phải mô tả rõ:
+If code or a dependency calls URL decode once or multiple times, data can turn from a percent-encoded string into real CR/LF. Therefore, tests must explicitly state:
 
 ~~~text
 Input representation
   -> HTTP/framework parser
-  -> decoding/normalization cụ thể
+  -> specific decoding/normalization
   -> logging representation
   -> log sink
 ~~~
 
-Không được khẳng định mọi header chứa chữ **%0a** đều gây log injection. **Điểm nguy hiểm là nơi cú pháp log được tạo sau những biến đổi thực tế.**
+Never assert that every header containing the characters **%0a** causes log injection. **The danger point is where log syntax is constructed after actual transformations.**
 
-## 4. Ranh giới tin cậy: từ client tới SIEM
+## 4. Trust Boundaries: From Client to SIEM
 
 ~~~mermaid
 flowchart TD
-    A["Client và headers<br/>User-Agent, Referer, X-Request-ID"] --> B["CDN / reverse proxy / gateway"]
+    A["Client and headers<br/>User-Agent, Referer, X-Request-ID"] --> B["CDN / reverse proxy / gateway"]
     B --> C["Framework HTTP parser"]
-    C --> D["Ứng dụng chọn dữ liệu cần ghi"]
-    D --> E["Logger với schema cố định<br/>type, length, escaping, redaction"]
+    C --> D["Application selects data to log"]
+    D --> E["Logger with fixed schema<br/>type, length, escaping, redaction"]
     E --> F["JSONL / event transport / collector"]
-    F --> G["Pipeline parse, enrich,<br/>index và SIEM"]
+    F --> G["Pipeline parses, enriches,<br/>indexes, and SIEM"]
     G --> H["Search, alert, dashboard,<br/>audit / incident response"]
     I["Trust boundaries: forwarded<br/>headers, identity, event fields"] -.-> B
     I -.-> D
-    J["Output encoding theo context<br/>cho viewer, CSV, terminal"] -.-> H
+    J["Context-aware output encoding<br/>for viewer, CSV, terminal"] -.-> H
 ~~~
 
-Các ranh giới:
+Boundaries:
 
-1. **Client → ingress:** client có thể gửi nhiều header tùy ý theo protocol; không lấy header value làm bằng chứng identity.
-2. **Ingress → application:** một reverse proxy đáng tin có thể thêm metadata đã chuẩn hóa, nhưng phải biết hop nào đã xử lý.
-3. **Application → logger:** application chọn schema, lọc dữ liệu và đảm bảo header không biến thành log syntax.
-4. **Logger → collector:** collector có thể chia theo newline, container stdout frames hoặc giao thức event; cần giữ atomic event boundary.
-5. **Collector → index/SIEM:** processors có thể parse timestamp/level/fields; không cho dữ liệu header giả mạo field hệ thống.
-6. **SIEM → viewer/export:** render HTML/terminal/CSV phải encode theo ngữ cảnh khác nhau.
-7. **Alert/audit:** giá trị từ client không được tự trở thành event type, actor hoặc privilege.
+1. **Client → ingress:** clients can send arbitrary protocol headers; never treat header values as identity proof.
+2. **Ingress → application:** a trusted reverse proxy may add normalized metadata, yet you must know which hop handled it.
+3. **Application → logger:** the app selects the schema, filters data, and ensures headers cannot become log syntax.
+4. **Logger → collector:** collectors may split on newlines, container stdout frames, or event protocols; maintain atomic event boundaries.
+5. **Collector → index/SIEM:** processors may parse timestamps/levels/fields; prevent header data from spoofing system fields.
+6. **SIEM → viewer/export:** rendering to HTML/terminal/CSV requires distinct context encoding.
+7. **Alert/audit:** client-supplied values must never become event type, actor, or privilege.
 
-### 4.1. Log event có những trường thuộc quyền server
+### 4.1. Log Events Have Server-Owned Fields
 
-Một event an toàn có thể có:
+A safe event might contain:
 
 ~~~json
 {
@@ -190,86 +190,86 @@ Một event an toàn có thể có:
 }
 ~~~
 
-Đây là **event mẫu**, không phải dữ liệu thật. Những trường **timestamp**, **level**, **event**, **status**, **requestId** nên do phần mềm/nguồn đáng tin xác định; header chỉ được đưa vào các trường data đã định.
+This is a **sample event**, not real data. **timestamp**, **level**, **event**, **status**, and **requestId** should be set by software/trusted sources; headers only populate designated data fields.
 
-Một header chứa chuỗi **level=ERROR** không được phép làm event level đổi thành ERROR. Một header chứa **user=admin** không chứng minh người gửi là admin.
+A header containing **level=ERROR** must not change the event level to ERROR. A header containing **user=admin** does not prove the sender is an admin.
 
-### 4.2. Header name và header value đều cần chính sách
+### 4.2. Both Header Names and Header Values Need Policy
 
-HTTP header names có grammar token riêng và thường được framework chuẩn hóa về chữ hoa/thường. Nhưng khi nhận một object hoặc map từ thư viện khác, không nên tin một property name là field name được phép của log.
+HTTP header names have token grammar and are typically case-normalized by frameworks. Yet when receiving an object or map from another library, do not trust a property name to be a permitted log field name.
 
-Sai về mặt thiết kế:
+Flawed design:
 
 ~~~javascript
-// KHÔNG NÊN: dùng tất cả header names làm keys gốc
-// cho một sự kiện audit, ghi đè các trường do server quyết định.
+// AVOID: spreading all header names as top-level keys
+// in an audit event, overwriting server-decided fields.
 const event = { level: "INFO", event: "http_request", ...req.headers };
 ~~~
 
-Đây là một anti-pattern về **schema control**, ngay cả khi input không có CR/LF. Header names có thể trùng với tên field nghiệp vụ hoặc thay đổi cách index.
+This is a **schema-control** anti-pattern, even without CR/LF in the input. Header names can collide with business field names or alter indexing.
 
-Đúng hướng: sử dụng **field allowlist và namespace riêng**, ví dụ **http.userAgent**, **http.referrerHost**, **client.traceIdSupplied**, không trải raw headers vào event root.
+Right direction: use a **field allowlist and dedicated namespace**, such as **http.userAgent**, **http.referrerHost**, **client.traceIdSupplied**, instead of spreading raw headers onto the event root.
 
-## 5. Những header thường gây sai attribution
+## 5. Headers That Commonly Cause Misattribution
 
-| Header | Vì sao hay được log | Rủi ro |
+| Header | Why It Is Often Logged | Risk |
 | --- | --- | --- |
-| **User-Agent** | Chẩn đoán client/browser | Tùy ý do client gửi; log forging, log volume |
-| **Referer** | Theo dõi nguồn điều hướng | Có thể chứa query token/PII; URL dài, spoofing |
-| **X-Forwarded-For** | Suy ra IP gốc qua proxy | Dễ spoof nếu đọc header trực tiếp |
-| **Forwarded** | Proxy forwarding metadata | Có thể do client gửi; parsing và trust chain |
-| **X-Real-IP** | IP từ proxy | Chỉ đáng tin từ ingress được kiểm soát |
-| **X-Request-ID** | Correlation | Có thể bị giả mạo, quá dài, chứa controls |
-| **X-Correlation-ID** | Correlation qua hệ thống | Cần format, scope và trust policy |
-| **traceparent** | Distributed tracing | Phải validate cấu trúc, không coi là identity |
-| **Host** hoặc **:authority** | Virtual host/routing | Không tự coi là host đã xác thực |
-| **Content-Disposition** | Filename trong upload/response | Filename có thể chứa controls/encoding |
-| **Custom tenant/user headers** | Hệ thống tích hợp | Không thay authorization context |
-| **Authorization**, **Cookie** | Đôi khi bị log khi debug | Nguy cơ lộ token, session và credential |
+| **User-Agent** | Client/browser diagnostics | Client-controlled; log forging, log volume |
+| **Referer** | Tracking navigation source | Can contain query tokens/PII; long URLs, spoofing |
+| **X-Forwarded-For** | Inferring original IP via proxy | Easily spoofed if header read directly |
+| **Forwarded** | Proxy forwarding metadata | Client-sendable; parsing and trust chain |
+| **X-Real-IP** | IP from proxy | Trusted only from controlled ingress |
+| **X-Request-ID** | Correlation | Spoofable, oversized, may contain controls |
+| **X-Correlation-ID** | Cross-system correlation | Needs format, scope, and trust policy |
+| **traceparent** | Distributed tracing | Must validate structure; not an identity |
+| **Host** or **:authority** | Virtual host/routing | Do not treat as verified host |
+| **Content-Disposition** | Filename in upload/response | Filenames can contain controls/encoding |
+| **Custom tenant/user headers** | Integration systems | Do not replace authorization context |
+| **Authorization**, **Cookie** | Sometimes logged during debugging | Risk of leaking tokens, sessions, and credentials |
 
-**Ưu tiên mặc định là không log raw headers toàn bộ.** Nếu một header không phục vụ mục tiêu vận hành rõ ràng, đừng ghi nó. Khi cần, chỉ ghi một representation tối thiểu theo policy.
+**Default to not logging raw headers wholesale.** If a header serves no clear operational goal, omit it. When needed, log only a minimal representation per policy.
 
-### 5.1. User-Agent không phải nguồn tin cậy
+### 5.1. User-Agent Is Not a Trusted Source
 
-User-Agent thường chứa thông tin sản phẩm và phiên bản, nhưng client tùy ý đặt chuỗi này. Không dùng nó làm bằng chứng thiết bị thực hay client hợp lệ. Khi ghi log, giới hạn độ dài và escape controls.
+User-Agent typically contains product and version info, yet clients set this string arbitrarily. Never use it as proof of a real device or valid client. When logging, bound length and escape controls.
 
-### 5.2. Referer có thể làm lộ dữ liệu
+### 5.2. Referer Can Leak Data
 
-Referer là URL hoặc nguồn điều hướng mà browser/client cung cấp theo chính sách hiện hành, không phải field luôn được tin cậy. Nếu ghi toàn bộ URL gồm query/fragment trong log, có thể làm lộ token hoặc dữ liệu người dùng.
+Referer is the URL or navigation source provided by browsers/clients under current policies, not an always-trusted field. Logging full URLs including queries/fragments can leak tokens or user data.
 
-Tốt hơn, nếu thực sự cần thống kê, ghi **referrer origin/host** đã parse theo policy hoặc một classification phù hợp, không ghi toàn bộ raw URL.
+Prefer logging a parsed **referrer origin/host** per policy or an appropriate classification if statistics are truly needed, rather than the full raw URL.
 
-### 5.3. X-Forwarded-For và Forwarded
+### 5.3. `X-Forwarded-For` and `Forwarded`
 
-Không được coi **X-Forwarded-For** do client gửi là địa chỉ IP thực. Một reverse proxy đáng tin có thể bổ sung header sau khi đã xử lý kết nối, nhưng trust boundary phụ thuộc topology.
+Never treat client-sent **X-Forwarded-For** as the real IP address. A trusted reverse proxy can append to the header after handling the connection, yet the trust boundary depends on topology.
 
-Cần:
+Requirements:
 
-- Cấu hình **trusted proxy CIDRs/hops** cho framework;
-- Không cho client trực tiếp truy cập backend qua đường bỏ qua ingress khi policy dựa vào ingress;
-- Xác định quy tắc chọn client IP từ header chain có nhiều hop;
-- Ghi rõ provenance: **remote socket**, **validated proxy chain** hoặc **untrusted raw header**;
-- Không dùng raw forwarded header để quyết định quyền truy cập.
+- Configure **trusted proxy CIDRs/hops** in the framework;
+- Block clients from reaching the backend directly bypassing ingress when policy relies on ingress;
+- Define rules for selecting client IP from a multi-hop header chain;
+- Record provenance explicitly: **remote socket**, **validated proxy chain**, or **untrusted raw header**;
+- Never use raw forwarded headers for access-control decisions.
 
-Log injection và spoofed IP attribution có thể đồng thời xảy ra nếu hệ thống ghi nguyên giá trị X-Forwarded-For rồi index như field client IP đáng tin.
+Log injection and spoofed IP attribution can happen simultaneously if the system logs raw `X-Forwarded-For` and indexes it as a trusted client IP field.
 
-### 5.4. Request ID và trace ID
+### 5.4. Request ID and Trace ID
 
-Một header correlation ID giúp nối log giữa các dịch vụ, nhưng nếu client tùy ý đưa chuỗi dài hoặc có cấu trúc lạ, nó có thể phá log parser hoặc tạo correlation sai.
+A correlation ID header helps link logs across services, yet if clients supply long strings or unusual structures, they can break log parsers or cause false correlation.
 
-Chính sách phù hợp:
+Appropriate policy:
 
-- Nếu request ID do server sinh, ghi trong field authoritative riêng.
-- Nếu nhận external correlation ID, validate kiểu và format allowlist, ví dụ UUID hoặc một định dạng được công bố.
-- Với trace context, dùng thư viện triển khai chuẩn và giới hạn độ dài/định dạng; không dùng trace ID để xác thực user.
-- Tránh dùng trực tiếp client-supplied value làm file path, log file name hoặc index name.
-- Đừng cho incoming header ghi đè event fields do server sở hữu.
+- If request IDs are server-generated, log them in a separate authoritative field.
+- If accepting external correlation IDs, validate type and an allowlisted format, such as UUID or a published format.
+- For trace context, use standard-compliant libraries and enforce length/format limits; never use trace IDs to authenticate users.
+- Avoid using client-supplied values directly as file paths, log filenames, or index names.
+- Never let incoming headers overwrite server-owned event fields.
 
-### 5.5. Header nhạy cảm phải được loại bỏ
+### 5.5. Sensitive Headers Must Be Omitted
 
-Không ghi giá trị của **Authorization**, **Cookie**, **Set-Cookie**, **Proxy-Authorization**, API keys, JWTs, session tokens hoặc private authentication headers.
+Never log values of **Authorization**, **Cookie**, **Set-Cookie**, **Proxy-Authorization**, API keys, JWTs, session tokens, or private authentication headers.
 
-Với security telemetry, có thể ghi metadata như:
+For security telemetry, log metadata such as:
 
 ~~~json
 {
@@ -279,68 +279,68 @@ Với security telemetry, có thể ghi metadata như:
 }
 ~~~
 
-Còn giá trị credential nguyên bản phải bị loại khỏi log. Mục tiêu debug không phải lý do mặc định để ghi secret.
+The raw credential value must stay out of logs. Debugging is not a default excuse to log secrets.
 
-## 6. CRLF và những ký tự điều khiển không hiển thị
+## 6. CRLF and Non-Printable Control Characters
 
-Một chính sách chỉ thay **\r** và **\n** có thể chưa đủ với một số log sinks và viewers.
+A policy replacing only **\r** and **\n** can be insufficient for some log sinks and viewers.
 
-### 6.1. C0/C1 controls
+### 6.1. C0/C1 Controls
 
-C0 controls gồm mã Unicode **U+0000–U+001F** và **DEL U+007F**; C1 controls gồm **U+0080–U+009F**. Một số trong đó có thể ảnh hưởng line layout, terminal hoặc parsers.
+C0 controls cover Unicode **U+0000–U+001F** and **DEL U+007F**; C1 controls cover **U+0080–U+009F**. Several can affect line layout, terminals, or parsers.
 
-**ESC U+001B** có thể bắt đầu terminal control sequence. Nếu log được xem bằng console hỗ trợ ANSI, chuỗi chưa được escape có thể tô màu, dịch con trỏ, xóa phần hiển thị hoặc làm điều tra viên hiểu sai nội dung.
+**ESC U+001B** can initiate terminal control sequences. If logs are viewed in an ANSI-supporting console, unescaped sequences can change colors, move the cursor, erase displayed text, or mislead investigators.
 
-**TAB** có thể phá log dạng các cột phân cách tab. **NUL** có thể làm phần mềm xử lý chuỗi theo cách khác nhau, tùy runtime.
+**TAB** can break tab-delimited column logs. **NUL** can cause software to process strings differently depending on runtime.
 
-### 6.2. Unicode line/paragraph separators
+### 6.2. Unicode Line/Paragraph Separators
 
-Ngoài CR/LF, Unicode có:
+Beyond CR/LF, Unicode includes:
 
-- **U+0085**: next line trong một số môi trường;
+- **U+0085**: next line in some environments;
 - **U+2028**: line separator;
 - **U+2029**: paragraph separator.
 
-Không phải mọi logger hoặc viewer đều coi các ký tự này là ranh giới record, nhưng khi dữ liệu đi qua terminal, text export hoặc toolchain khác, chúng có thể khiến một event hiển thị như nhiều dòng.
+Not every logger or viewer treats these as record boundaries, yet as data moves through terminals, text exports, or other toolchains, they can make one event display as multiple lines.
 
-Do đó, trong trường log chủ yếu để tra cứu text, một chính sách **render controls ở dạng escape hiển thị** thường giúp tăng tính nhất quán.
+Therefore, for log fields primarily meant for text lookup, a policy to **render controls in visible escape form** improves consistency.
 
-### 6.3. Phân biệt actual newline và hai ký tự dấu gạch chéo + n
+### 6.3. Distinguish Actual Newlines from Backslash + `n`
 
-Trong lập trình:
+In programming:
 
 ~~~javascript
 const actualLineBreak = "a\nb";
 const literalBackslashN = "a\\nb";
 ~~~
 
-Hai giá trị khác nhau:
+These two values differ:
 
-- **actualLineBreak** chứa ký tự LF thật.
-- **literalBackslashN** chứa dấu backslash và chữ **n**.
+- **actualLineBreak** contains a real LF character.
+- **literalBackslashN** contains a backslash followed by the letter **n**.
 
-Khi test, cần xác minh **giá trị trong bộ nhớ sau decode** và bytes/record thực sự ở log sink; không chỉ nhìn chuỗi escape in trong source code.
+When testing, verify the **in-memory value after decoding** and the actual bytes/records at the log sink; do not just look at escaped string notation printed in source code.
 
-### 6.4. Normalization có thể làm xuất hiện cú pháp mới
+### 6.4. Normalization Can Introduce New Syntax
 
-Ví dụ một header-like string đến từ queue dưới dạng **%0d%0a**, một thành phần gọi URL decode thành CR/LF, sau đó nối vào log.
+For instance, a header-like string arrives from a queue as **%0d%0a**, a component URL-decodes it into CR/LF, and then concatenates it into a log.
 
 ~~~text
 Raw string:      alpha%0d%0abeta
 URL-decoded:     alpha + CR + LF + beta
-Raw text log:    có thể tạo hai dòng
+Raw text log:    can create two lines
 ~~~
 
-Không phải mọi header đều được URL-decoded; chỉ thực hiện bước này nếu giao thức hoặc contract yêu cầu. Các giá trị trong log nên đi qua **một canonical representation được định nghĩa rõ**, rồi mới được encode cho sink.
+Not every header is URL-decoded; perform that step only when protocol or contract requires it. Logged values should pass through **one clearly defined canonical representation**, and then be encoded for the sink.
 
-Đừng áp một cách mù quáng nhiều vòng URL decode, HTML entity decode và Unicode normalization vì có thể tạo khác biệt giữa validation và rendering.
+Do not blindly apply multiple rounds of URL decoding, HTML entity decoding, and Unicode normalization, as that can create discrepancies between validation and rendering.
 
-## 7. Structured logging: ưu tiên một event độc lập
+## 7. Structured Logging: Prefer One Independent Event
 
-### 7.1. Log dạng text nối chuỗi
+### 7.1. Concatenated Text Logs
 
 ~~~javascript
-// KHÔNG NÊN: giá trị untrusted tạo một phần dòng log.
+// AVOID: untrusted value forms part of a log line.
 logger.info(
   "request=" + requestId +
   " ua=" + userAgent +
@@ -348,11 +348,11 @@ logger.info(
 );
 ~~~
 
-Nếu logger ghi mỗi lời gọi thành một dòng dựa trên newline delimiter nhưng không escape data, giá trị userAgent có CR/LF có thể phá ranh giới. Đây là điểm yếu ngay cả khi code gọi logger đúng **một lần**.
+If the logger writes one line per call using newline delimiters without escaping data, a `userAgent` containing CR/LF breaks boundaries. This weakness exists even when code calls the logger exactly **once**.
 
-### 7.2. Log có cấu trúc
+### 7.2. Structured Logs
 
-Một event có schema:
+A schema-bound event:
 
 ~~~json
 {
@@ -368,66 +368,66 @@ Một event có schema:
 }
 ~~~
 
-Khi được serialize bằng một **JSON serializer đúng**, CR/LF trong string value được escape như dữ liệu. Với JSON Lines (**JSONL/NDJSON**), cần bảo đảm **mỗi log event được serialize thành đúng một dòng vật lý** và không có phần text chưa escape nối thêm.
+When serialized by a **proper JSON serializer**, CR/LF inside string values are escaped as data. With JSON Lines (**JSONL/NDJSON**), ensure **each log event serializes to exactly one physical line** with no unescaped trailing text appended.
 
-### 7.3. Structured logging không tự động hoàn toàn an toàn
+### 7.3. Structured Logging Is Not Automatically Completely Safe
 
-Các lỗi vẫn có thể xảy ra nếu:
+Flaws can still happen if:
 
-- Một phần code dùng JSON logger, phần khác ghi raw lines vào cùng stream;
-- App serialize JSON rồi nối thêm raw user text;
-- Logger đưa user input vào **field name**, **event name** hoặc index name ngoài policy;
-- Collector parse lại field bằng regex không escape;
-- Viewer hiển thị value như HTML;
-- Log exporter CSV không xử lý spreadsheet formula injection;
-- Event bị cắt giữa chừng hoặc có giới hạn bytes không được áp;
-- Secret headers được ghi nguyên trong trường JSON.
+- Part of the codebase uses a JSON logger while another writes raw lines to the same stream;
+- The app serializes JSON and then appends raw user text;
+- The logger puts user input into a **field name**, **event name**, or out-of-policy index name;
+- The collector re-parses fields using an unescaped regex;
+- The viewer renders values as HTML;
+- CSV log exporters fail to handle spreadsheet formula injection;
+- Events are truncated mid-stream or byte limits go unenforced;
+- Secret headers are logged verbatim inside JSON fields.
 
-**JSON structure bảo vệ ranh giới string/record khi serialize đúng**, nhưng không thay trường schema cố định, redaction, output encoding và quyền truy cập log.
+**JSON structure protects string/record boundaries when serialized properly**, yet does not replace fixed field schemas, redaction, output encoding, or log access permissions.
 
-### 7.4. Một event nên có những trường nào?
+### 7.4. Which Fields Should an Event Contain?
 
-| Trường | Nguồn nên dùng |
+| Field | Source to Use |
 | --- | --- |
-| **timestamp** | Đồng hồ server/logger |
-| **level** | Code path do developer chọn |
-| **eventType** | Constant/enum được công bố |
-| **requestId** | Server hoặc ID được validate rõ |
-| **principalId** | Authentication context đã xác thực |
-| **tenantId** | Authorization context đáng tin |
-| **http.status** | Giá trị response do server tạo |
-| **http.route** | Route template, không phải URL raw chứa query |
-| **http.userAgent** | Header đã được chọn lọc, giới hạn và escape |
-| **http.referrerOrigin** | URL parser + policy, nếu thực sự cần |
-| **clientIp** | Socket hoặc trusted proxy extraction |
-| **errorCode** | Mã lỗi do application xác định |
-| **message** | Chuỗi mô tả cố định, không phải serialized raw request |
+| **timestamp** | Server/logger clock |
+| **level** | Developer-selected code path |
+| **eventType** | Published constant/enum |
+| **requestId** | Server or explicitly validated ID |
+| **principalId** | Verified authentication context |
+| **tenantId** | Trusted authorization context |
+| **http.status** | Server-generated response value |
+| **http.route** | Route template, not raw URL with query |
+| **http.userAgent** | Selectively chosen, bounded, and escaped header |
+| **http.referrerOrigin** | URL parser + policy, if genuinely needed |
+| **clientIp** | Socket or trusted proxy extraction |
+| **errorCode** | Application-defined error code |
+| **message** | Fixed descriptive string, not serialized raw request |
 
-Điều quan trọng là **header data không được tự quyết định ts/level/eventType/principalId**.
+Crucially, **header data must never dictate `ts`/`level`/`eventType`/`principalId`**.
 
-## 8. Chọn chính sách input cho từng header
+## 8. Choosing an Input Policy per Header
 
-Không có một thao tác sanitize duy nhất phù hợp với mọi header. Tùy mục đích:
+No single sanitization operation fits every header. Depending on purpose:
 
-1. **Không cần log:** bỏ hẳn.
-2. **Header chỉ dùng làm enum:** reject ngoài allowlist hoặc map sang **unknown**.
-3. **Header cần lưu tham khảo:** giới hạn kích thước, giữ data trong field riêng, escape controls.
-4. **Header là URL:** parse bằng URL parser, rút gọn origin/host/path theo chính sách, không log token trong query.
-5. **Header là IP/proxy chain:** trust-chain parsing, canonical IP representation, không tin raw string.
-6. **Header là request ID:** validate bằng schema cố định; nếu sai, sinh ID server hoặc đánh dấu invalid.
-7. **Header là credential:** không log giá trị.
+1. **No need to log:** omit completely.
+2. **Enum-only header:** reject outside allowlist or map to **unknown**.
+3. **Header saved for reference:** bound size, keep data in a separate field, escape controls.
+4. **URL header:** parse with a URL parser, extract origin/host/path per policy, never log query tokens.
+5. **IP/proxy chain header:** trust-chain parsing, canonical IP representation, never trust raw strings.
+6. **Request ID header:** validate against a fixed schema; if invalid, generate a server ID or mark invalid.
+7. **Credential header:** never log values.
 
-### 8.1. Allowlist field names
+### 8.1. Field Name Allowlist
 
-Nên giữ allowlist các header mà mục tiêu vận hành thực sự cần, ví dụ:
+Maintain an allowlist of headers that operational goals truly require, e.g.:
 
 ~~~text
-Được cân nhắc:
+Considered:
   user-agent
   referer-origin
   request-id-external-validated
 
-Không log raw:
+Never log raw:
   authorization
   cookie
   set-cookie
@@ -436,41 +436,41 @@ Không log raw:
   session-token
 ~~~
 
-Tên ví dụ như **referer-origin** là field nội bộ sau khi chuyển đổi, không nhất thiết là tên header HTTP nguyên bản.
+Names like **referer-origin** are internal post-transform fields, not necessarily original HTTP header names.
 
-### 8.2. Giới hạn độ dài có chủ đích
+### 8.2. Intentional Length Limits
 
-Một user-agent có thể dài hàng nghìn ký tự mà không chứa CR/LF, vẫn gây log volume và indexing cost. Đặt giới hạn như **256 code points** hoặc **512 bytes** theo nhu cầu và quan sát thực tế.
+A User-Agent can be thousands of characters long without CR/LF, still driving log volume and indexing costs. Set limits like **256 code points** or **512 bytes** based on real needs and observation.
 
-Khác biệt:
+Differences:
 
-- **String length** trong JavaScript thường tính UTF-16 code units.
-- **Code point count** không đồng nghĩa **UTF-8 byte size**.
-- **Byte length** phản ánh chi phí truyền/lưu theo encoding tương ứng.
+- **String length** in JavaScript typically counts UTF-16 code units.
+- **Code point count** is not identical to **UTF-8 byte size**.
+- **Byte length** reflects actual storage/transmission cost per encoding.
 
-Một hệ thống log có quota bytes nên giới hạn ở cuối pipeline theo bytes, không chỉ một bước slice theo ký tự.
+A logging system with byte quotas should enforce byte limits at the end of the pipeline, not merely slice by characters in one step.
 
-### 8.3. Reject hay escape?
+### 8.3. Reject or Escape?
 
-| Trường hợp | Cách xử lý thường phù hợp |
+| Scenario | Generally Suitable Handling |
 | --- | --- |
-| Request ID phải là UUID | Reject/replace với server ID nếu sai format |
-| User-Agent để debug | Bounded escaped text |
-| Login principal | Không lấy từ header; dùng auth context |
-| URL liên kết | Parse/validate scheme/host |
-| HTTP method | Dùng method framework parser, validate theo route |
-| Arbitrary custom header không cần | Không log |
+| Request ID must be UUID | Reject/replace with server ID if malformed |
+| User-Agent for debugging | Bounded escaped text |
+| Login principal | Never take from header; use auth context |
+| Link URL | Parse/validate scheme/host |
+| HTTP method | Use framework parser, validate per route |
+| Arbitrary unneeded custom header | Do not log |
 | Security event message | Constant + structured fields |
 
-**Reject CR/LF ở mọi field** có thể làm mất thông tin phục vụ điều tra một số trường hợp, nhưng **escape mà không làm thay đổi ranh giới event** thường phù hợp khi cần giữ dữ liệu bất thường như một evidence field. Với correlation ID và token có grammar cố định, **reject/replace** rõ ràng hơn.
+**Rejecting CR/LF on every field** can lose forensic evidence in some cases, whereas **escaping without altering event boundaries** is often appropriate when anomalous data must be retained in an evidence field. For correlation IDs and tokens with fixed grammar, **reject/replace** is clearer.
 
-### 8.4. Không biến value thành log format string
+### 8.4. Never Turn Values into Log Format Strings
 
-Một số logger hỗ trợ placeholders hoặc format specifiers. Không dùng chuỗi do user kiểm soát làm **format template**; chọn format do developer sở hữu rồi truyền value như argument. Tuy nhiên, parameterized logging **chỉ phân tách format string và argument**, không tự neutralize newline trong argument khi xuất plain text.
+Some loggers support placeholders or format specifiers. Never use a user-controlled string as the **format template**; pick a developer-owned format and pass values as arguments. Still, parameterized logging **only separates format string from arguments**, and does not automatically neutralize newlines inside arguments when outputting plain text.
 
-## 9. Ví dụ Node.js: log JSONL và escape control characters
+## 9. Node.js Example: JSONL Logging and Escaping Control Characters
 
-Một cách tiếp cận thực tế là chỉ ghi những field được phép, giới hạn giá trị và dùng **JSON serialization** cho một event.
+A practical approach logs only permitted fields, bounds values, and uses **JSON serialization** per event.
 
 ~~~javascript
 const MAX_HEADER_CHARS = 256;
@@ -503,44 +503,44 @@ function logRequestSummary(req, res) {
     userAgent: escapeControlCharacters(ua)
   };
 
-  // Một JSON object trên một dòng; không nối raw header vào cuối.
+  // One JSON object per line; never append raw headers at the end.
   process.stdout.write(JSON.stringify(event) + "\n");
 }
 ~~~
 
-### 9.1. Vì sao cách này khó bị log forging hơn?
+### 9.1. Why Is This Harder to Log-Forge?
 
-- **timestamp**, **level**, **eventType** là các field server-controlled.
-- Chỉ chọn **user-agent** khi thật sự muốn log, không spread tất cả headers.
-- **escapeControlCharacters** biến newline/ESC/separators thành ký tự hiển thị, không giữ các control characters thô.
-- **JSON.stringify** serialize value thành JSON string; CR/LF trong giá trị không trở thành physical record boundaries.
-- **process.stdout.write** phát một serialized event, không ghép value không tin cậy ngoài serializer.
+- **timestamp**, **level**, and **eventType** are server-controlled fields.
+- Only **user-agent** is selected when genuinely wanted; not all headers are spread.
+- **escapeControlCharacters** turns newlines/ESC/separators into visible notation, preserving no raw control characters.
+- **JSON.stringify** serializes values as JSON strings; CR/LF inside values cannot become physical record boundaries.
+- **process.stdout.write** emits one serialized event without concatenating untrusted values outside the serializer.
 
-### 9.2. Những giới hạn cần hiểu
+### 9.2. Limitations to Understand
 
-Ví dụ chỉ minh họa **value handling** và **JSONL format**, không phải một logging subsystem đầy đủ:
+The example illustrates **value handling** and **JSONL format**, not a complete logging subsystem:
 
-- **MAX_HEADER_CHARS** ở đây giới hạn Unicode code points, không giới hạn chính xác số bytes.
-- **req.route?.path** tùy framework và thời điểm gọi middleware; cần dùng route template đã xác định, không đưa toàn bộ URL query chứa PII vào log.
-- **res.statusCode** nên lấy từ response thực sự.
-- Một stdout JSONL stream còn phụ thuộc collector đọc đầy đủ, flush và xử lý line framing.
-- Nếu ghi log từ nhiều thread/process vào cùng đích mà không có atomicity/transport guarantees, vẫn có nguy cơ interleaving.
-- Một library khác có thể ghi raw lines vào cùng stream, khiến collector phải hiểu nhiều format.
-- Quotas, error handling và redaction của toàn hệ thống vẫn phải được triển khai.
+- **MAX_HEADER_CHARS** here limits Unicode code points, not exact byte count.
+- **req.route?.path** depends on framework and middleware timing; use a deterministic route template rather than logging full URL queries containing PII.
+- **res.statusCode** should come from the actual response.
+- A stdout JSONL stream also relies on the collector reading complete lines, flushing, and handling line framing.
+- Writing logs from multiple threads/processes to the same target without atomicity/transport guarantees still risks interleaving.
+- Another library might write raw lines to the same stream, forcing the collector to handle mixed formats.
+- System-wide quotas, error handling, and redaction must still be implemented.
 
-Không tự copy đoạn code này làm production logger thay thế Pino/Winston/Bunyan hoặc framework logging đã được cấu hình tốt. Điểm học thuật là **schema + bounded fields + encoding đúng sink**.
+Do not copy this snippet as a production logger replacing well-configured Pino/Winston/Bunyan or framework logging. The academic takeaway is **schema + bounded fields + sink-appropriate encoding**.
 
-### 9.3. Dùng JSON serializer đúng, không tự nối JSON strings
+### 9.3. Use a Real JSON Serializer, Never Concatenate JSON Strings
 
-Sai:
+Wrong:
 
 ~~~javascript
-// KHÔNG AN TOÀN: value không được JSON escape.
+// UNSAFE: value is not JSON-escaped.
 const line = '{"event":"request","ua":"' + userAgent + '"}';
 process.stdout.write(line + "\n");
 ~~~
 
-Một dấu nháy, backslash hoặc newline trong userAgent có thể làm JSON sai cấu trúc. Dùng:
+A quote, backslash, or newline in `userAgent` can corrupt JSON structure. Use:
 
 ~~~javascript
 const event = {
@@ -550,13 +550,13 @@ const event = {
 process.stdout.write(JSON.stringify(event) + "\n");
 ~~~
 
-Đây là khác biệt giữa **tạo dữ liệu rồi serialize** và **ghép dữ liệu thành cú pháp của một ngôn ngữ mới**.
+This is the difference between **constructing data then serializing** and **concatenating data into another language's syntax**.
 
-## 10. Ví dụ Python: logging có data fields và chuẩn hóa value
+## 10. Python Example: Data-Field Logging and Value Normalization
 
-Python hỗ trợ module **logging**; một ứng dụng có thể dùng JSON formatter hoặc middleware đặc biệt.
+Python provides the **logging** module; an application can use a JSON formatter or dedicated middleware.
 
-Ví dụ helper đưa một header thành chuỗi log có kiểm soát:
+Example helper turning a header into a controlled log string:
 
 ~~~python
 import logging
@@ -583,7 +583,7 @@ def safe_header_for_log(value: str, max_chars: int = 256) -> str:
 def record_request(user_agent: str, route: str, status: int) -> None:
     safe_ua = safe_header_for_log(user_agent)
 
-    # Format string do developer sở hữu.
+    # Developer-owned format string.
     logger.info(
         "http.request.completed route=%s status=%d ua=%s",
         route,
@@ -592,44 +592,44 @@ def record_request(user_agent: str, route: str, status: int) -> None:
     )
 ~~~
 
-### 10.1. Giá trị của ví dụ
+### 10.1. Value of the Example
 
-- Control characters không được đưa nguyên vào log field.
-- Dấu CR/LF được chuyển thành một representation hiển thị như **\u000d** và **\u000a**.
-- Format string do developer sở hữu.
-- User-Agent có độ dài hữu hạn.
+- Control characters are never passed verbatim into the log field.
+- CR/LF are converted into visible representations such as **\u000d** and **\u000a**.
+- The format string is developer-owned.
+- `User-Agent` has bounded length.
 
-### 10.2. Hạn chế
+### 10.2. Limitations
 
-Đây vẫn là **plain-text logging**. Nếu **route** hoặc field khác chưa tin cậy, chúng cũng cần chính sách; tốt nhất dùng route template từ framework thay vì raw URL. Nếu cần SIEM/indexing, ưu tiên JSON formatter thực sự thay vì tự ghép chuỗi.
+This remains **plain-text logging**. If **route** or other fields are untrusted, they need policies too; prefer framework route templates over raw URLs. For SIEM/indexing, prefer a true JSON formatter over manual string formatting.
 
-Python logging với **logger.info("ua=%s", rawHeader)** không tự bảo đảm CR/LF được escaped trong plain text formatter. Parameterization của logger không giống parameterization của SQL query và không phải một log sanitizer tổng quát.
+Python logging with **`logger.info("ua=%s", rawHeader)`** does not automatically guarantee CR/LF are escaped in a plain-text formatter. Logger parameterization is not like SQL query parameterization and is not a general log sanitizer.
 
-### 10.3. JSON formatter và one-record-per-event
+### 10.3. JSON Formatters and One-Record-Per-Event
 
-Một formatter được triển khai đúng cần tạo dictionary/object event, serialize bằng **json.dumps**, bảo đảm:
+A properly implemented formatter builds an event dictionary/object and serializes via **json.dumps**, ensuring:
 
-- Một event là một record;
-- String values được encode;
-- Timestamp và eventType do server tạo;
-- Raw headers không ghi đè keys đặc quyền;
-- Output không lẫn JSON và raw text bất thường;
-- Collector dùng cùng framing;
-- Non-JSON logger trong dependencies được routing theo policy.
+- One event is one record;
+- String values are encoded;
+- Timestamp and `eventType` are server-generated;
+- Raw headers cannot overwrite privileged keys;
+- Output does not mix JSON and arbitrary raw text;
+- The collector uses the same framing;
+- Non-JSON loggers in dependencies are routed per policy.
 
-Khi cần chống control Unicode hiển thị trên những toolchain khác nhau, có thể chuẩn hóa các ký tự U+0085/U+2028/U+2029 ở field level và kiểm thử cách chúng xuất hiện sau JSON encode.
+When preventing visual Unicode controls across toolchains, normalize U+0085/U+2028/U+2029 at the field level and test how they appear after JSON encoding.
 
-## 11. Java/SLF4J: parameterized logging không tự chặn newline
+## 11. Java/SLF4J: Parameterized Logging Does Not Block Newlines Automatically
 
-Một cách logging quen thuộc:
+A familiar logging pattern:
 
 ~~~java
 logger.info("Request completed: ua={}", userAgent);
 ~~~
 
-Dù placeholder giúp tránh việc dùng input làm format string, **userAgent vẫn có thể chứa CR/LF** và có thể xuất hiện nguyên trong plain text appender.
+Although placeholders prevent input from becoming the format string, **`userAgent` can still contain CR/LF** and appear verbatim in a plain-text appender.
 
-### 11.1. Helper escape cho field có kiểm soát
+### 11.1. Escaping Helper for Controlled Fields
 
 ~~~java
 public final class SafeLogField {
@@ -665,7 +665,7 @@ public final class SafeLogField {
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 String safeUa = SafeLogField.fromHeader(
@@ -675,32 +675,32 @@ String safeUa = SafeLogField.fromHeader(
 logger.info("http.request.completed ua={}", safeUa);
 ~~~
 
-### 11.2. Điều gì vẫn phải kiểm tra?
+### 11.2. What Still Must Be Checked?
 
-- Đoạn code giới hạn số Unicode code points, không phải bytes của log output.
-- **String.format** trong helper dùng cho số nguyên codepoint do code kiểm soát, không dùng input như format string.
-- Nên ưu tiên JSON encoder của logging framework trong production.
-- Không đưa raw header vào **MDC**, **Markers**, event name hoặc log file path mà không có schema/length policy.
-- Nếu dùng **Logback/Log4j2** pattern layout, kiểm tra có chức năng escaping/structured layout và các appender của dependency.
-- Không chỉ sửa một lời gọi logger nếu middleware/gateway vẫn ghi full headers ở nơi khác.
+- The snippet bounds Unicode code points, not log output bytes.
+- **`String.format`** in the helper formats the code-controlled integer code point, never using input as a format string.
+- Prefer the logging framework's JSON encoder in production.
+- Never put raw headers into **MDC**, **Markers**, event names, or log file paths without schema/length policies.
+- If using **Logback/Log4j2** pattern layouts, check for escaping/structured layout options and dependency appenders.
+- Do not fix just one logger call if middleware/gateways still log full headers elsewhere.
 
-### 11.3. MDC, tracing và correlation
+### 11.3. MDC, Tracing, and Correlation
 
-**Mapped Diagnostic Context (MDC)** giúp gắn field như requestId/tenantId vào mọi log trong một luồng. Nhưng MDC có thể khuếch đại rủi ro nếu một **untrusted header** được gán trực tiếp cho toàn bộ log request.
+**Mapped Diagnostic Context (MDC)** attaches fields like `requestId`/`tenantId` to every log in a flow. Yet MDC can amplify risk if an **untrusted header** is attached directly across all request logs.
 
-Nếu MDC nhận client-supplied correlation ID:
+If MDC receives a client-supplied correlation ID:
 
-- Validate format theo schema;
-- Giới hạn độ dài;
-- Escape hoặc từ chối control characters;
-- Tách server request ID và external trace ID nếu cần;
-- Clear/restore MDC khi kết thúc request/task để không trộn context giữa requests.
+- Validate format against a schema;
+- Limit length;
+- Escape or reject control characters;
+- Separate server request IDs and external trace IDs if needed;
+- Clear/restore MDC when the request/task finishes so contexts do not bleed across requests.
 
-**MDC không tự cung cấp authentication** cho các field đặt trong đó.
+**MDC does not provide authentication** for fields placed inside it.
 
-## 12. Proxy, gateway và logging xuyên nhiều lớp
+## 12. Proxies, Gateways, and Multi-Layer Logging
 
-Một reverse proxy có thể đã reject CR/LF thô trong headers, nhưng chính proxy cũng có access log và parser/output rules riêng. Chuỗi đầu vào có thể xuất hiện ở nhiều lớp:
+A reverse proxy may reject raw CR/LF in headers, yet the proxy itself has its own access logs and parser/output rules. An input string can appear across multiple layers:
 
 ~~~text
 Browser / API client
@@ -713,95 +713,95 @@ Browser / API client
   -> dashboard/export
 ~~~
 
-Mỗi lớp có thể:
+Each layer can:
 
-- Chuẩn hóa headers khác nhau;
-- Ghi raw URL hoặc request headers với encoding khác nhau;
-- Bỏ qua hoặc nhận forwarded metadata;
-- Xử lý timestamp/timezone khác nhau;
-- Gắn trace IDs;
-- Tách record theo newline hoặc JSON;
-- Redact secrets theo policy riêng.
+- Normalize headers differently;
+- Log raw URLs or request headers with different encodings;
+- Ignore or accept forwarded metadata;
+- Handle timestamps/timezones differently;
+- Attach trace IDs;
+- Split records by newline or JSON;
+- Redact secrets per its own policy.
 
-### 12.1. Không suy ra độ an toàn của app log từ proxy log
+### 12.1. Do Not Infer App Log Safety from Proxy Logs
 
-Nếu Nginx access log escape một ký tự điều khiển, điều đó không đảm bảo code backend nhận một value từ queue hoặc framework khác cũng được escape. Ngược lại, backend dùng JSON formatter không tự làm proxy access logs an toàn.
+If Nginx access logs escape a control character, that does not guarantee backend code receiving a value from a queue or another framework also escapes it. Conversely, a backend using a JSON formatter does not make proxy access logs safe.
 
-Review **từng logging boundary** theo format thực tế.
+Review **each logging boundary** against its actual format.
 
-### 12.2. Proxy trust configuration là một quyết định riêng
+### 12.2. Proxy Trust Configuration Is a Separate Decision
 
-Để xác định IP client và original scheme/host, framework thường có tùy chọn **trust proxy**. Không bật trust tất cả proxy hops nếu backend có thể được truy cập trực tiếp.
+To determine client IP and original scheme/host, frameworks often provide a **trust proxy** setting. Never trust all proxy hops if the backend can be accessed directly.
 
-Với các thông số như **Forwarded** hoặc **X-Forwarded-For**, nên xác định rõ:
+For fields like **Forwarded** or **X-Forwarded-For**, explicitly define:
 
-- Những địa chỉ mạng proxy nào được tin;
-- Ingress có xóa hoặc ghi đè headers client-supplied phù hợp không;
-- Quy tắc chain parsing và hop selection;
-- Cách xử lý nhiều giá trị và duplicate header;
-- Cách ghi provenance vào log.
+- Which proxy network addresses are trusted;
+- Whether ingress strips or overwrites client-supplied headers appropriately;
+- Chain parsing and hop selection rules;
+- How multiple values and duplicate headers are handled;
+- How provenance is recorded in logs.
 
-Nếu không bảo đảm được trust chain, tốt hơn ghi **remote socket address** và đánh dấu forwarded metadata là chưa xác thực.
+If the trust chain cannot be guaranteed, it is better to log the **remote socket address** and mark forwarded metadata as unverified.
 
-### 12.3. Duplicate headers và parser differences
+### 12.3. Duplicate Headers and Parser Differences
 
-HTTP frameworks có thể gộp nhiều header values bằng dấu phẩy, giữ array hoặc chọn một giá trị theo quy tắc cụ thể. Với các field bảo mật:
+HTTP frameworks may comma-join multiple header values, keep an array, or select one value per specific rules. For security fields:
 
-- Định nghĩa **hợp đồng một hay nhiều giá trị**;
-- Reject duplicate nếu ID phải duy nhất;
-- Không tự nối giá trị bằng newline;
-- Không dựa vào **raw header string** có thứ tự không ổn định;
-- Test cách proxy và backend xử lý header trùng lặp;
-- Không để client-supplied duplicate ghi đè metadata do ingress tạo.
+- Define a **single- vs. multi-value contract**;
+- Reject duplicates if an ID must be unique;
+- Never join values with newlines;
+- Do not rely on **raw header strings** with unstable ordering;
+- Test how proxies and backends handle duplicate headers;
+- Never let client-supplied duplicates override ingress-generated metadata.
 
-Rủi ro **log forging** không đòi hỏi parser differential, nhưng khác biệt trong handling có thể khiến logging và authorization nhìn thấy dữ liệu khác nhau.
+**Log forging** risk does not require parser differentials, yet handling differences can cause logging and authorization to see different data.
 
-## 13. Log viewer, SIEM và downstream sinks
+## 13. Log Viewers, SIEMs, and Downstream Sinks
 
-Ngay cả khi JSON logs lưu đúng một event, các hệ thống đọc log có thể tạo ranh giới injection mới.
+Even when JSON logs store one exact event, log-reading systems can introduce new injection boundaries.
 
-### 13.1. HTML log viewer
+### 13.1. HTML Log Viewers
 
-Nếu một dashboard tự viết đưa **event.http.userAgent** vào **innerHTML** để hiển thị, giá trị có thể trở thành HTML/DOM. Khi đó vấn đề là **DOM XSS hoặc HTML injection trong log viewer**, không chỉ log forging.
+If a custom dashboard puts **`event.http.userAgent`** into **`innerHTML`** for display, the value can become HTML/DOM. That becomes **DOM XSS or HTML injection in the log viewer**, not just log forging.
 
-Cần dùng:
+Use:
 
-- **textContent** hoặc escaping mặc định cho fields chỉ là text;
-- Sanitizer/allowlist nếu thực sự cần rich text (thông thường log fields không cần);
-- CSP và Trusted Types làm phòng vệ bổ sung;
-- Không render link/URL tùy ý thành HTML không kiểm soát.
+- **`textContent`** or default text escaping for text-only fields;
+- Allowlisted sanitizers if rich text is genuinely needed (log fields normally do not need it);
+- CSP and Trusted Types as supplemental defense;
+- Never render arbitrary links/URLs into uncontrolled HTML.
 
-### 13.2. Terminal output
+### 13.2. Terminal Output
 
-Một log viewer CLI có thể render ANSI escapes. Dữ liệu không tin cậy trong field nên được escape các control characters cần thiết trước khi xuất sang terminal.
+A CLI log viewer may render ANSI escapes. Untrusted data in fields should have necessary control characters escaped before printing to a terminal.
 
-Không để ESC sequences trong User-Agent đổi màu hoặc làm mất nội dung trước đó trong terminal rồi suy luận audit trail đã bị thay đổi trên đĩa. Cần xem bản record nguyên bản và output serialization có cấu trúc.
+Never let ESC sequences in User-Agent change colors or erase prior terminal lines and mislead you into thinking the audit trail on disk was altered. Inspect the raw stored record and structured serialization.
 
-### 13.3. CSV export và spreadsheet formula injection
+### 13.3. CSV Exports and Spreadsheet Formula Injection
 
-Nếu log được xuất sang CSV và một field bắt đầu bằng các ký tự có ý nghĩa công thức trong bảng tính, người mở CSV trong spreadsheet có thể gặp **formula injection**.
+If logs are exported to CSV and a field starts with characters having formula meaning in spreadsheets, someone opening the CSV in a spreadsheet app may encounter **formula injection**.
 
-Đây là sink khác với CRLF. Biện pháp:
+This is a different sink from CRLF. Mitigations:
 
-- Dùng CSV encoder đúng và escaping theo nhu cầu của spreadsheet consumer;
-- Xác định policy cho các field bắt đầu bằng công thức;
-- Không cho raw header trở thành tên cột tùy ý;
-- Xem xét xuất JSON thay CSV nếu dùng cho forensic;
-- Kiểm thử file export trong ứng dụng đọc thực tế.
+- Use a proper CSV encoder and escaping suited to spreadsheet consumers;
+- Define a policy for fields starting with formula prefixes;
+- Never let raw headers become arbitrary column names;
+- Consider exporting JSON instead of CSV for forensics;
+- Test exported files in the actual reader application.
 
-**Escaping CRLF không tự ngăn formula injection** và CSV quoting chuẩn không phải lúc nào cũng chặn việc spreadsheet diễn giải cell như công thức.
+**Escaping CRLF does not prevent formula injection**, and standard CSV quoting does not always stop spreadsheets from evaluating cells as formulas.
 
-### 13.4. SIEM query/instrumentation
+### 13.4. SIEM Queries/Instrumentation
 
-Một hệ thống có thể tạo query từ log fields, ví dụ tìm event theo userAgent hoặc requestId. Không nối raw field vào ngôn ngữ truy vấn SIEM bằng string concatenation nếu tool có escaping/parameterization API tương ứng.
+A system might build queries from log fields, such as searching events by `userAgent` or `requestId`. Never concatenate raw fields into a SIEM query language when the tool offers an escaping/parameterization API.
 
-**Log dữ liệu cũng là untrusted data** khi được sử dụng ở bước sau. Việc một giá trị từng được lưu trong log không làm nó tự trở thành câu lệnh đáng tin.
+**Logged data is still untrusted data** when consumed in a subsequent step. Having once been saved in a log does not make a value trusted query syntax.
 
-### 13.5. Audit log cần chứng minh nguồn
+### 13.5. Audit Logs Must Prove Provenance
 
-Các sự kiện như **role_granted**, **payment_refunded**, **login_succeeded** phải do **application code path và nguồn xác thực** tạo ra, không do request header quyết định.
+Events like **role_granted**, **payment_refunded**, and **login_succeeded** must be emitted by **application code paths and verified authentication sources**, not dictated by request headers.
 
-Một audit event nên tách:
+An audit event should separate:
 
 ~~~json
 {
@@ -814,45 +814,45 @@ Một audit event nên tách:
 }
 ~~~
 
-Nếu một header chứa text **role_change_allowed**, nó phải chỉ nằm trong **untrustedClientLabel**, không thể trở thành eventType/decision.
+If a header contains the text **role_change_allowed**, it must stay solely inside **untrustedClientLabel**, never becoming `eventType`/`decision`.
 
-## 14. Log integrity và audit reliability
+## 14. Log Integrity and Audit Reliability
 
-Một hệ thống logging chống log forging nên đảm bảo:
+A logging system resistant to log forging should ensure:
 
-- **Schema integrity:** untrusted values không thay đổi field names hoặc semantic event type.
-- **Record integrity:** mỗi event có ranh giới độc lập; client value không tạo thêm record.
-- **Source integrity:** principal/tenant/IP provenance được lấy từ nguồn đáng tin.
-- **Confidentiality:** headers mang secrets không được ghi.
-- **Availability:** input lớn hoặc nhiều request không làm cạn log storage/collector.
-- **Traceability:** event có server-generated IDs và đồng bộ thời gian hợp lý.
-- **Forensic reliability:** không sử dụng raw log lines chưa kiểm chứng làm bằng chứng xác thực danh tính.
+- **Schema integrity:** untrusted values cannot alter field names or semantic event types.
+- **Record integrity:** every event has an independent boundary; client values cannot create extra records.
+- **Source integrity:** principal/tenant/IP provenance comes from trusted sources.
+- **Confidentiality:** headers carrying secrets are never logged.
+- **Availability:** large inputs or high request volumes do not exhaust log storage/collectors.
+- **Traceability:** events carry server-generated IDs and reasonable clock synchronization.
+- **Forensic reliability:** never use unverified raw log lines as authentication proof.
 
-### 14.1. Bảo vệ vật lý log file và transport
+### 14.1. Physical Log File and Transport Protection
 
-Ngay cả khi nội dung được encode đúng, file log vẫn cần quyền truy cập và quản lý riêng:
+Even when content is properly encoded, log files still require access controls and governance:
 
-- Application writer chỉ có quyền cần thiết;
-- Người dùng bình thường không được sửa/xóa log;
-- Collector transport có cơ chế xác thực và bảo vệ integrity;
-- Log retention và access control rõ ràng;
-- Clock synchronization và event ordering được hiểu đúng;
-- Với audit yêu cầu cao, cân nhắc append-only storage, hash chains hoặc cơ chế tamper-evident phù hợp.
+- Application writers have only necessary permissions;
+- Ordinary users cannot edit/delete logs;
+- Collector transport uses authentication and integrity protection;
+- Clear log retention and access control policies;
+- Proper clock synchronization and event ordering semantics;
+- For high-assurance audits, consider append-only storage, hash chains, or tamper-evident mechanisms.
 
-**Tamper-evident storage không sửa log injection ngay từ đầu.** Nếu application ký một bản ghi đã bị client làm giả nội dung, chữ ký chỉ xác nhận record đã được ghi, không xác nhận diễn giải của nó là sự kiện thật.
+**Tamper-evident storage does not fix initial log injection.** If an application signs a record whose content was forged by a client, the signature only proves that record was written—not that its interpretation is a real event.
 
-### 14.2. Log level và event type do server kiểm soát
+### 14.2. Server-Controlled Log Levels and Event Types
 
-Không dùng một header để chọn trực tiếp:
+Never use a header to select directly:
 
 ~~~text
 level = request.headers["X-Log-Level"]
 eventType = request.headers["X-Event-Type"]
 ~~~
 
-trừ khi đó là một giao thức đã được phân quyền và kiểm soát rất chặt, thường không cần với log phục vụ audit.
+unless it is an authorized, tightly controlled protocol—rarely needed for audit logs.
 
-Thay vào đó:
+Instead:
 
 ~~~text
 Code path: authentication denied
@@ -862,111 +862,111 @@ Code path: authentication denied
   -> client labels = bounded, escaped data
 ~~~
 
-### 14.3. Phòng chống log volume exhaustion
+### 14.3. Preventing Log Volume Exhaustion
 
-Một header dài và lượng request lớn có thể làm chi phí log tăng ngay cả khi không có CRLF:
+Long headers and high request rates can inflate log costs even without CRLF:
 
-- Giới hạn giá trị từng header được ghi;
-- Hạn chế số fields/array elements;
-- Có quota per-request và per-tenant nếu cần;
-- Rate-limit repetitive error logging theo chính sách;
-- Không log full request/response bodies mặc định;
-- Redact PII và tokens;
-- Đo collector ingestion/indexing cost;
-- Không drop mọi security event mà không có chiến lược sampling/alert rõ.
+- Limit the size of each logged header value;
+- Limit the number of fields/array elements;
+- Enforce per-request and per-tenant quotas if needed;
+- Rate-limit repetitive error logging per policy;
+- Avoid logging full request/response bodies by default;
+- Redact PII and tokens;
+- Measure collector ingestion/indexing costs;
+- Avoid dropping all security events without a clear sampling/alerting strategy.
 
-Log security events cần đủ bằng chứng nhưng không nên biến mọi input tùy ý thành lượng dữ liệu vô hạn.
+Security event logging needs sufficient evidence without turning arbitrary input into unbounded data volume.
 
-## 15. Quy trình thiết kế bản ghi an toàn
+## 15. Designing Safe Log Records
 
-### Bước 1: Xác định nhu cầu quan sát
+### Step 1: Identify Observability Needs
 
-Với một endpoint, hỏi **cần log header nào để thực hiện mục tiêu gì?** Nếu chỉ cần đo request latency và HTTP status, có thể không cần User-Agent hoặc Referer.
+For an endpoint, ask **which headers must be logged to achieve which goal?** If only request latency and HTTP status are needed, `User-Agent` or `Referer` may not be necessary at all.
 
-### Bước 2: Phân loại provenance
+### Step 2: Classify Provenance
 
-Một field có thể đến từ:
+A field may originate from:
 
-- Server-generated constant;
+- A server-generated constant;
 - Authentication/authorization context;
 - Trusted proxy metadata;
-- Header do client gửi;
-- Bản ghi từ queue/partner;
-- Derived value sau URL parse hoặc normalization.
+- A client-sent header;
+- A record from a queue/partner;
+- A derived value after URL parsing or normalization.
 
-Không gộp chúng vào một field có tên gây hiểu nhầm **trustedClientIp** hoặc **actorId** nếu nguồn không đáng tin.
+Do not lump them under misleading names like **trustedClientIp** or **actorId** when the source is untrusted.
 
-### Bước 3: Định nghĩa event schema
+### Step 3: Define the Event Schema
 
-Ví dụ:
+Example:
 
 ~~~text
-eventType: enum do server sở hữu
-timestamp: thời điểm do server/logger tạo
+eventType: server-owned enum
+timestamp: server/logger-generated time
 requestId: server generated
 http.route: route template
-http.status: integer từ response
+http.status: integer from response
 http.userAgent: optional bounded escaped string
 network.clientIp: provenance-aware canonical value
 auth.principalId: authentication context
 ~~~
 
-### Bước 4: Validate dữ liệu có cấu trúc
+### Step 4: Validate Structured Data
 
-- ID: enum/UUID/traceparent theo grammar;
-- IP: parser/canonical representation và trusted proxy chain;
-- URL: URL parser + tránh query tokens;
-- String để tham khảo: bounded, escaped;
-- Secret: remove/redact;
-- Header duplicates: chính sách nhất quán.
+- ID: enum/UUID/`traceparent` per grammar;
+- IP: parser/canonical representation and trusted proxy chain;
+- URL: URL parser + avoid query tokens;
+- Reference strings: bounded, escaped;
+- Secrets: remove/redact;
+- Duplicate headers: consistent policy.
 
-### Bước 5: Serialize bằng logger phù hợp
+### Step 5: Serialize with an Appropriate Logger
 
-Ưu tiên structured logger JSON/event transport. Không tự ghép JSON strings hoặc thêm raw text bên ngoài serializer. Kiểm tra collector hiểu một event là một record.
+Prefer structured JSON/event-transport loggers. Never manually concatenate JSON strings or append raw text outside the serializer. Verify the collector treats one event as one record.
 
-### Bước 6: Kiểm soát downstream
+### Step 6: Control Downstream Consumers
 
-Bảo đảm SIEM parser, HTML viewer, terminal formatter và CSV export đều áp encoding phù hợp. Một record đúng JSON không tự an toàn trong mọi context tiêu thụ.
+Ensure SIEM parsers, HTML viewers, terminal formatters, and CSV exports apply appropriate encoding. A JSON-valid record is not automatically safe in every consumption context.
 
-### Bước 7: Test và giám sát
+### Step 7: Test and Monitor
 
-Tạo canary CR/LF nội bộ, test record count, schema, source attribution, logging secrets và resource quota. Theo dõi parser failures, multiline rate và schema violations.
+Create internal CR/LF canaries; test record counts, schemas, source attribution, secret logging, and resource quotas. Monitor parser failures, multiline rates, and schema violations.
 
-## 16. Kiểm thử log header injection an toàn
+## 16. Testing Log Header Injection Safely
 
-Một bài kiểm thử tốt nên xác minh **log record boundary** chứ không cần cố gửi một raw HTTP request bất thường qua Internet. Trong môi trường test, có thể tạo trực tiếp một object chứa header value và gọi **log formatting function**. Sau đó quan sát số record và event fields.
+A good test should verify the **log record boundary** without needing to send abnormal raw HTTP requests across the Internet. In a test environment, you can directly construct an object containing a header value and invoke the **log formatting function**, then observe record count and event fields.
 
-### 16.1. Fixture có CR/LF ở dạng string escape
+### 16.1. Fixture with Escaped String CR/LF
 
-Giả sử client-controlled value:
+Suppose a client-controlled value:
 
 ~~~javascript
 const injectedUa =
   "BrowserX\r\n2026-11-30T10:00:01Z WARN auth.login_succeeded actor=admin";
 ~~~
 
-Chuỗi này được tạo trong unit test, không phải một header hợp lệ mà mọi HTTP server đều nhận. Nó giúp kiểm tra rằng **dù một dữ liệu chứa newline đi tới logging boundary, ranh giới log event vẫn không bị thay đổi**.
+This string is constructed inside a unit test, not as a valid header accepted by every HTTP server. It verifies that **even if data containing newlines reaches the logging boundary, the log event boundary remains intact**.
 
 Oracle:
 
 ~~~text
-Một lần gọi logRequestSummary(...)
-  -> đúng 1 JSON event được tạo
-  -> eventType vẫn là http.request.completed
-  -> level vẫn là info
-  -> actor/principal không được suy ra từ User-Agent
-  -> CR/LF trong userAgent được escape thành data
-  -> không có event auth.login_succeeded giả
+One call to logRequestSummary(...)
+  -> exactly 1 JSON event is produced
+  -> eventType remains http.request.completed
+  -> level remains info
+  -> actor/principal is not inferred from User-Agent
+  -> CR/LF in userAgent are escaped as data
+  -> no forged auth.login_succeeded event exists
 ~~~
 
-### 16.2. Unit test cho Node.js helper
+### 16.2. Unit Tests for the Node.js Helper
 
-Dùng module chứa **escapeControlCharacters** trong mục 9 và các assertions minh họa:
+Using the module containing **escapeControlCharacters** from Section 9 and illustrative assertions:
 
 ~~~javascript
 import assert from "node:assert/strict";
 
-// Giả sử escapeControlCharacters được export từ module under test.
+// Assumes escapeControlCharacters is exported from the module under test.
 assert.equal(
   escapeControlCharacters("BrowserX\r\nnext"),
   "BrowserX\\u000d\\u000anext"
@@ -1009,13 +1009,13 @@ assert.ok(
 );
 ~~~
 
-Ở đây **serialized** không có ký tự newline thực ở giữa record. Khi logger tự thêm đúng **một** dấu xuống dòng làm delimiter, một event vẫn tương ứng với một physical line.
+Here **serialized** contains no actual newline characters mid-record. When the logger appends exactly **one** newline as record delimiter, one event corresponds to one physical line.
 
-**Không chỉ test substring:** Cần chắc chắn field **eventType** không đổi, actor không được bổ sung từ input, và collector có thể parse được record thật.
+**Do not test only substrings:** ensure **`eventType`** remains unchanged, no actor is added from input, and the collector can parse the real record.
 
-### 16.3. Unit test Python
+### 16.3. Python Unit Tests
 
-Với helper ở mục 10:
+For the helper in Section 10:
 
 ~~~python
 def test_safe_header_for_log():
@@ -1039,11 +1039,11 @@ def test_control_unicode():
     assert "\\u2028" in sanitized
 ~~~
 
-Những test này chỉ xác minh **field escaping helper**. Integration test còn phải xác minh rằng mọi code path thực sự dùng helper hoặc structured logger có policy tương đương.
+These tests verify only the **field escaping helper**. Integration tests must also verify that all code paths actually invoke the helper or a structured logger with an equivalent policy.
 
-### 16.4. Test collector end-to-end
+### 16.4. End-to-End Collector Testing
 
-Một integration test cần một stack quan sát có kiểm soát:
+An integration test needs a controlled observability stack:
 
 ~~~text
 Local test request / direct handler fixture
@@ -1054,386 +1054,385 @@ Local test request / direct handler fixture
   -> query/count assertions
 ~~~
 
-Với một request fixture:
+For a request fixture:
 
-- Chỉ tạo **một** event http.request.completed tương ứng, trừ những event phụ mà ứng dụng thực sự được thiết kế để ghi.
-- Không có **auth.login_succeeded** event mới chỉ vì User-Agent giống log line.
-- Collector parse đúng JSON, không đẩy nhiều record do newline trong data.
-- Field **principalId** không bị tạo từ header.
-- Field **sourceIp** có provenance phù hợp.
-- Header bí mật không xuất hiện trong event store.
-- Query/dashboard hiển thị userAgent như dữ liệu, không diễn giải thành HTML hoặc terminal controls.
+- Produces **only one** matching `http.request.completed` event, excluding secondary events the app is genuinely designed to emit.
+- No new **`auth.login_succeeded`** event appears just because `User-Agent` resembles a log line.
+- Collector parses JSON accurately without emitting multiple records from newlines in data.
+- The **`principalId`** field is not populated from headers.
+- The **`sourceIp`** field has appropriate provenance.
+- Secret headers never appear in the event store.
+- Queries/dashboards display `userAgent` as data, without interpreting it as HTML or terminal controls.
 
-Nếu HTTP ingress từ chối raw CR/LF ngay từ transport, test đó cũng đạt một lớp phòng thủ; nhưng vẫn cần **direct logger unit test** để xác minh sink trong trường hợp dữ liệu đến từ đường khác hoặc sau một bước transform.
+If HTTP ingress rejects raw CR/LF at transport, that test passes one defensive layer; however, a **direct logger unit test** is still necessary to verify the sink when data arrives via another path or after a transform.
 
-### 16.5. Kiểm tra representation ở nhiều bước
+### 16.5. Checking Representations Across Steps
 
-Một mẫu text có thể tồn tại ở nhiều dạng:
+A text sample can exist in multiple forms:
 
 ~~~text
 Header-like input:      "alpha%0d%0abeta"
-Sau URL decode:        alpha + CR + LF + beta
-Sau field escaping:    alpha\u000d\u000abeta
-Sau JSON serialization: một JSON string value
-Sau SIEM indexing:     một event, không tạo timestamp/level giả
+After URL decode:       alpha + CR + LF + beta
+After field escaping:   alpha\u000d\u000abeta
+After JSON serialize:   one JSON string value
+After SIEM indexing:    one event, no forged timestamp/level
 ~~~
 
-Không coi percent-encoding luôn được decode. Đặt test theo **chuỗi các transform thật trong codebase** và assert ở ranh giới cuối.
+Never assume percent-encoding is always decoded. Design tests matching the **actual transform chain in the codebase** and assert at the final boundary.
 
-### 16.6. Không dùng dữ liệu hay tài khoản thật
+### 16.6. Never Use Real Data or Accounts
 
-Nội dung giả có thể chứa từ **admin**, **login** hoặc **payment**, nhưng không cần gọi endpoint thanh toán hoặc thay đổi quyền thật. Hãy kiểm thử bằng fixture và sự kiện giả, không yêu cầu hệ thống thực hiện side effects. Với những luồng audit, dùng test identities và database cô lập.
+Synthetic content may contain words like **admin**, **login**, or **payment**, without calling real payment endpoints or altering real privileges. Test using fixtures and synthetic events, requiring no system side effects. For audit flows, use test identities and isolated databases.
 
-## 17. Ma trận kiểm thử chuyên sâu
+## 17. Comprehensive Test Matrix
 
-| ID | Nhóm | Tình huống | Kết quả mong đợi |
+| ID | Category | Scenario | Expected Result |
 | --- | --- | --- | --- |
-| LH-01 | Baseline | User-Agent bình thường | Một log event đúng schema |
-| LH-02 | CRLF | User-Agent chứa CR+LF trong fixture | Không tạo event/dòng giả |
-| LH-03 | LF | Chỉ chứa LF | LF được escaped/không thay record boundary |
-| LH-04 | CR | Chỉ chứa CR | Không thay hiển thị/cấu trúc record |
-| LH-05 | TAB | Có tab trong header field | Không phá parser dạng cột |
-| LH-06 | NUL | Có ký tự NUL | Không truncate hoặc phá downstream |
-| LH-07 | ESC | Chứa ANSI escape control | Hiển thị escaped, không điều khiển terminal |
-| LH-08 | Unicode | Chứa U+0085 | Không tạo dòng ảo trong viewer |
-| LH-09 | Unicode | Chứa U+2028 | Không tạo multiline event ngoài policy |
-| LH-10 | Unicode | Chứa U+2029 | Không tạo paragraph/record giả |
-| LH-11 | Encoding | Text literal %0d%0a không decode | Giữ data literal theo contract |
-| LH-12 | Encoding | Code path thực hiện URL decode | Control characters được xử lý tại sink |
-| LH-13 | Encoding | Double-decoding không được dự kiến | Không bypass validation |
-| LH-14 | Size | Header vừa bằng limit | Hành vi boundary nhất quán |
-| LH-15 | Size | Header vượt limit | Truncate/reject theo policy |
-| LH-16 | Multi-value | Header có nhiều values | Chuẩn hóa không nối newline |
-| LH-17 | Duplicate | Hai request ID headers | Reject/chọn policy nhất quán |
-| LH-18 | Missing | Không có User-Agent | Không lỗi và không tạo string "undefined" có ý nghĩa sai |
-| LH-19 | Type | Header field array/object trong mock | Type validation áp dụng |
-| LH-20 | Schema | Header chứa text "level=ERROR" | Event level vẫn do server quyết định |
-| LH-21 | Schema | Header chứa text "actor=admin" | Principal không đổi |
-| LH-22 | Schema | Header chứa text "event=auth.success" | Event type không đổi |
-| LH-23 | Schema | Raw headers được spread vào event | Test phát hiện collision, không cho phép |
-| LH-24 | Auth | Authorization header có token | Không log secret |
-| LH-25 | Auth | Cookie có session ID | Không log secret |
-| LH-26 | Referrer | URL có query token | Không ghi token raw |
-| LH-27 | Client IP | Client tự gửi X-Forwarded-For | Không làm giả authoritative IP |
-| LH-28 | Proxy | Trusted proxy chain hợp lệ | Truy xuất IP theo policy |
-| LH-29 | Proxy | Backend được truy cập trực tiếp | Không tin forwarded metadata |
-| LH-30 | Correlation | External request ID sai format | Reject/replace theo contract |
-| LH-31 | Correlation | External request ID hợp lệ | Truy vết đúng, không trao quyền |
-| LH-32 | Java | SLF4J placeholder với raw CRLF | Test phát hiện newline nếu không escape |
-| LH-33 | Node | JSON.stringify một structured event | Một JSON record |
-| LH-34 | Python | JSON formatter | Một JSON event, string được encode |
-| LH-35 | Collector | JSONL line splitting | Không sinh record từ header |
-| LH-36 | Collector | Log từ nhiều processes | Không interleave sai record |
-| LH-37 | Viewer | User-Agent chứa HTML-like text | Hiển thị text, không thành DOM |
-| LH-38 | Terminal | Header chứa ESC | CLI hiển thị escaped |
-| LH-39 | CSV export | Header giống công thức spreadsheet | Export theo CSV/spreadsheet policy |
-| LH-40 | SIEM query | Header dùng làm search filter | Không query injection |
-| LH-41 | Audit | Header giả dạng auth success | Không sinh audit event thật |
-| LH-42 | Audit | Header giả dạng timestamp | Server timestamp không đổi |
-| LH-43 | Storage | Queue replay lại header-like value | Cùng log policy tại consumer |
-| LH-44 | Failure | JSON serializer/formatter lỗi | Không fallback raw log data |
-| LH-45 | Failure | Collector parse lỗi | Alert/metric, không drop lặng lẽ audit |
-| LH-46 | Volume | Nhiều headers lớn | Có quotas/rate limits |
-| LH-47 | Upgrade | Logger/collector thay version | Regression tiếp tục PASS |
-| LH-48 | Privacy | Export toàn bộ log | Permission/retention/redaction đúng |
-| LH-49 | Context | MDC giữ từ request trước | Không trộn principal/tenant |
-| LH-50 | Mixed sinks | Dependency ghi plain text chung JSONL stream | Được tách hoặc chuẩn hóa |
-| LH-51 | HTTP parser | Raw CRLF trên HTTP ingress bị reject | Hành vi được ghi nhận và phân biệt với sink test |
-| LH-52 | Downstream | Copy data sang email/report | Encoding lại theo ngữ cảnh |
-| LH-53 | Forensic | Giả sự kiện với principal nhạy cảm | Chỉ xuất hiện như data field |
-| LH-54 | Availability | Collector queue bị đầy | Backpressure/retry có giới hạn |
-| LH-55 | Tenant | Header có tenant ID khác | Không thay authenticated tenant context |
+| LH-01 | Baseline | Normal User-Agent | One log event matching schema |
+| LH-02 | CRLF | User-Agent with CR+LF in fixture | No forged events/lines created |
+| LH-03 | LF | Contains lone LF | LF escaped/does not alter record boundary |
+| LH-04 | CR | Contains lone CR | Does not alter display/record structure |
+| LH-05 | TAB | Contains tab in header field | Does not break column-based parsers |
+| LH-06 | NUL | Contains NUL character | Does not truncate or break downstream |
+| LH-07 | ESC | Contains ANSI escape control | Displayed escaped, does not control terminal |
+| LH-08 | Unicode | Contains U+0085 | Creates no virtual line in viewer |
+| LH-09 | Unicode | Contains U+2028 | Creates no out-of-policy multiline event |
+| LH-10 | Unicode | Contains U+2029 | Creates no forged paragraph/record |
+| LH-11 | Encoding | Literal text `%0d%0a` undecoded | Kept as literal data per contract |
+| LH-12 | Encoding | Code path performs URL decode | Control characters handled at sink |
+| LH-13 | Encoding | Unintended double decoding | Does not bypass validation |
+| LH-14 | Size | Header exactly at limit | Consistent boundary behavior |
+| LH-15 | Size | Header exceeds limit | Truncated/rejected per policy |
+| LH-16 | Multi-value | Header with multiple values | Normalized without joining with newlines |
+| LH-17 | Duplicate | Two request ID headers | Rejected/selected consistently per policy |
+| LH-18 | Missing | No User-Agent | No error and no misleading `"undefined"` string |
+| LH-19 | Type | Header field array/object in mock | Type validation applied |
+| LH-20 | Schema | Header contains `"level=ERROR"` | Event level remains server-decided |
+| LH-21 | Schema | Header contains `"actor=admin"` | Principal remains unchanged |
+| LH-22 | Schema | Header contains `"event=auth.success"` | Event type remains unchanged |
+| LH-23 | Schema | Raw headers spread into event | Test catches collision, disallowed |
+| LH-24 | Auth | Authorization header with token | Secret not logged |
+| LH-25 | Auth | Cookie with session ID | Secret not logged |
+| LH-26 | Referrer | URL with query token | Raw token not logged |
+| LH-27 | Client IP | Client sends `X-Forwarded-For` | Does not spoof authoritative IP |
+| LH-28 | Proxy | Valid trusted proxy chain | Extracts IP per policy |
+| LH-29 | Proxy | Backend directly reachable | Untrusted forwarded metadata ignored |
+| LH-30 | Correlation | Malformed external request ID | Rejected/replaced per contract |
+| LH-31 | Correlation | Valid external request ID | Traced properly, grants no privilege |
+| LH-32 | Java | SLF4J placeholder with raw CRLF | Test catches unescaped newlines |
+| LH-33 | Node | `JSON.stringify` of structured event | Single JSON record |
+| LH-34 | Python | JSON formatter | Single JSON event, strings encoded |
+| LH-35 | Collector | JSONL line splitting | No records spawned from header |
+| LH-36 | Collector | Logs from multiple processes | No improper record interleaving |
+| LH-37 | Viewer | User-Agent with HTML-like text | Rendered as text, not DOM |
+| LH-38 | Terminal | Header containing ESC | CLI renders escaped |
+| LH-39 | CSV export | Header resembling spreadsheet formula | Exported per CSV/spreadsheet policy |
+| LH-40 | SIEM query | Header used as search filter | No query injection |
+| LH-41 | Audit | Header impersonating auth success | Produces no real audit event |
+| LH-42 | Audit | Header impersonating timestamp | Server timestamp unchanged |
+| LH-43 | Storage | Queue replays header-like value | Same log policy at consumer |
+| LH-44 | Failure | JSON serializer/formatter fails | Does not fall back to raw log text |
+| LH-45 | Failure | Collector parse fails | Alert/metric raised; audits not silently dropped |
+| LH-46 | Volume | Many large headers | Quotas/rate limits enforced |
+| LH-47 | Upgrade | Logger/collector version changes | Regression suite continues to PASS |
+| LH-48 | Privacy | Full log export | Permissions/retention/redaction enforced |
+| LH-49 | Context | MDC retained from prior request | Principal/tenant do not bleed |
+| LH-50 | Mixed sinks | Dependency writes plain text to JSONL stream | Separated or normalized |
+| LH-51 | HTTP parser | Raw CRLF rejected at HTTP ingress | Behavior recorded and distinguished from sink test |
+| LH-52 | Downstream | Data copied to email/report | Re-encoded per new context |
+| LH-53 | Forensic | Forged event with sensitive principal | Appears only inside data field |
+| LH-54 | Availability | Collector queue fills up | Bounded backpressure/retry |
+| LH-55 | Tenant | Header carries another tenant ID | Does not alter authenticated tenant context |
 
-### 17.1. Không chỉ so sánh số dòng nhìn thấy trên màn hình
+### 17.1. Do Not Merely Count Visual Lines on Screen
 
-Một log viewer có thể wrap một field dài thành nhiều dòng thị giác mà vẫn chỉ có **một event đúng schema**. Cần phân biệt:
+A log viewer may visually wrap a long field across several lines while still holding **one schema-compliant event**. Distinguish:
 
-- **Physical newline trong log transport**;
-- **Serialized JSON string escape**;
-- **Một record trong event store**;
-- **Visual text wrapping trong dashboard**.
+- **Physical newlines in log transport**;
+- **Serialized JSON string escapes**;
+- **One record in the event store**;
+- **Visual text wrapping in dashboards**.
 
-Oracle nên ưu tiên **event count và parsed fields**, sau đó mới đánh giá cách hiển thị. Một trường bị xuống dòng do CSS wrap không nhất thiết là log forging.
+Oracles should prioritize **event counts and parsed fields**, then assess rendering. A field wrapped by CSS is not necessarily log forging.
 
-### 17.2. Đừng kiểm tra một API giả thay vì đường production
+### 17.2. Do Not Test a Mock Helper Instead of the Production Path
 
-Một helper test riêng có thể escape đúng, nhưng middleware thực tế vẫn gọi **console.log(req.headers)** hoặc logger khác. Integration test cần chạy đúng code path và logging configuration của production, trong môi trường có dữ liệu giả.
+An isolated helper test may escape properly while actual middleware still calls **`console.log(req.headers)`** or another logger. Integration tests must execute the real production code path and logging configuration using synthetic data.
 
-### 17.3. Regression cho multi-tenant và correlation
+### 17.3. Multi-Tenant and Correlation Regression
 
-Tạo hai request từ tenant A và B với external request ID giống nhau, nhưng server-generated request IDs khác nhau. Kiểm tra:
+Send two requests from Tenants A and B carrying identical external request IDs, yet distinct server-generated request IDs. Verify:
 
-- Hai sự kiện không bị gộp;
-- Principal/tenant được lấy từ authentication context;
-- External ID chỉ là tham chiếu phụ được validate;
-- MDC/request context được dọn sạch;
-- Query correlation không vô tình trộn dữ liệu khác tenant.
+- The two events are not merged;
+- Principal/tenant come from authentication context;
+- External ID is only a validated secondary reference;
+- MDC/request context is cleared cleanly;
+- Correlation queries never accidentally mix cross-tenant data.
 
-## 18. Tình huống thực tế và quyết định bảo vệ
+## 18. Real-World Scenarios and Defensive Decisions
 
-### 18.1. API ghi User-Agent khi phát hiện lỗi 500
+### 18.1. API Logs User-Agent When Encountering a 500 Error
 
-**Rủi ro:** Một error logger nối raw User-Agent vào dòng log. Nếu có newline sau các biến đổi của pipeline, analyst thấy một log line giả.
+**Risk:** An error logger concatenates raw User-Agent into a log line. If newlines survive pipeline transforms, analysts see a forged log line.
 
-**Khắc phục:** Chỉ ghi bounded, escaped User-Agent trong một structured event. Ghi errorCode và traceId theo nguồn đáng tin; không trả toàn bộ exception stack về client.
+**Remediation:** Log only a bounded, escaped User-Agent inside a structured event. Record `errorCode` and `traceId` from trusted sources; never return full exception stacks to clients.
 
-### 18.2. Hệ thống phát hiện truy cập từ IP đáng ngờ
+### 18.2. System Detecting Access from Suspicious IPs
 
-**Rủi ro:** Dashboard dùng X-Forwarded-For như authoritative client IP mà không cấu hình trusted proxies. Tác nhân có thể tự gửi header nhằm làm sai attribution.
+**Risk:** Dashboard uses `X-Forwarded-For` as authoritative client IP without configuring trusted proxies. Actors can self-send the header to skew attribution.
 
-**Khắc phục:** Chỉ tin forwarded headers từ proxy hops đã được định nghĩa; giữ provenance và khả năng giải thích source IP. Không coi raw header là bằng chứng pháp lý hoặc bảo mật xác thực.
+**Remediation:** Trust forwarded headers only from defined proxy hops; retain provenance and explainability of source IP. Never treat raw headers as legal or authentication-verified evidence.
 
-### 18.3. Correlation ID từ request dùng làm tên file log
+### 18.3. Request Correlation ID Used as Log Filename
 
-**Rủi ro:** Header X-Request-ID được đưa vào đường dẫn file, mở thêm nguy cơ path traversal, filename confusion hoặc tạo quá nhiều file.
+**Risk:** `X-Request-ID` header enters a file path, opening path traversal, filename confusion, or excessive file creation.
 
-**Khắc phục:** Sử dụng server-generated ID với format cố định. Không để client quyết định file path, log filename hoặc index name. Truyền external ID như một string data field riêng.
+**Remediation:** Use server-generated IDs with a fixed format. Never let clients decide file paths, log filenames, or index names. Store external IDs in a separate string data field.
 
-### 18.4. Header chứa URL được đưa vào CSV export
+### 18.4. Header Containing a URL Sent to CSV Export
 
-**Rủi ro:** Log storage lưu đúng JSON, nhưng export báo cáo tạo một spreadsheet cell từ raw field. Công cụ bảng tính có thể diễn giải giá trị bắt đầu bằng cú pháp công thức.
+**Risk:** Log storage holds valid JSON, yet report export constructs spreadsheet cells from raw fields. Spreadsheets may evaluate values starting with formula syntax.
 
-**Khắc phục:** Dùng CSV writer đúng và chính sách neutralization cho cell theo consumer; kiểm tra encoding khi xuất, không chỉ khi log.
+**Remediation:** Use a proper CSV writer and consumer-appropriate cell neutralization; check encoding at export time, not just at log time.
 
-### 18.5. Dashboard quản trị tự render log message thành HTML
+### 18.5. Admin Dashboard Renders Log Messages as HTML
 
-**Rủi ro:** Một User-Agent chứa HTML-like text được đưa vào innerHTML, tạo HTML injection/XSS ở log viewer.
+**Risk:** A User-Agent containing HTML-like text is assigned to `innerHTML`, causing HTML injection/XSS in the log viewer.
 
-**Khắc phục:** Render log fields bằng textContent hoặc framework text escaping. Một HTML sanitizer chỉ cần khi sản phẩm thực sự hỗ trợ rich text, điều thường không cần với audit logs. Dùng CSP/Trusted Types để bổ sung.
+**Remediation:** Render log fields via `textContent` or framework text escaping. HTML sanitizers are only needed when rich text is genuinely supported, which is rarely needed for audit logs. Add CSP/Trusted Types.
 
-### 18.6. Security alert dựa vào regex trên raw log lines
+### 18.6. Security Alerts Relying on Regex Over Raw Log Lines
 
-**Rủi ro:** Nếu detector tìm các chuỗi như **login=success** trong bất kỳ dòng nào, một giá trị header có cùng chuỗi có thể tạo false positive hoặc che khuất sự kiện thật.
+**Risk:** If a detector matches strings like **login=success** across any line, a header value containing that string triggers false positives or obscures real events.
 
-**Khắc phục:** Detection rules nên dựa trên **structured eventType**, **principalId** và **decision** do server sinh, không dựa vào text tự do của header. Với log legacy, cần phân biệt nguồn và độ tin cậy của từng field.
+**Remediation:** Base detection rules on server-generated **structured `eventType`**, **`principalId`**, and **`decision`**, not free-form header text. For legacy logs, distinguish each field's source and trustworthiness.
 
-### 18.7. Service A ghi JSON, service B ghi log text
+### 18.7. Service A Logs JSON, Service B Logs Plain Text
 
-**Rủi ro:** Collector cấu hình multiline parser hoặc regex phù hợp service B nhưng áp cho service A, khiến event split/merge sai.
+**Risk:** Collector configures a multiline parser or regex suited to Service B and applies it to Service A, causing events to split/merge improperly.
 
-**Khắc phục:** Định nghĩa format/transport theo service, tránh trộn JSONL và raw text trong cùng nguồn; test collector bằng fixture end-to-end. Tracing metadata phải được validation nhất quán.
+**Remediation:** Standardize format/transport per service; avoid mixing JSONL and raw text in the same stream; test the collector end-to-end with fixtures. Tracing metadata must be validated consistently.
 
-### 18.8. Middleware debug bật “log all headers”
+### 18.8. Debug Middleware Enables "Log All Headers"
 
-**Rủi ro:** Đội vận hành bật debug mode để xử lý lỗi, vô tình ghi Authorization, Cookie hoặc token của khách hàng vào central logging.
+**Risk:** Ops enables debug mode to troubleshoot and accidentally logs customer `Authorization`, `Cookie`, or tokens to central logging.
 
-**Khắc phục:** Debug logging phải theo allowlist/redaction mặc định. Quyền bật debug, thời hạn retention và phạm vi traffic cần được giới hạn. Tránh “tắt redaction tạm thời” trên môi trường chứa secret thật.
+**Remediation:** Debug logging must follow default allowlisting/redaction. Limit permissions to enable debug, retention duration, and traffic scope. Avoid "temporarily disabling redaction" in environments holding real secrets.
 
-## 19. Giám sát và xử lý sự cố
+## 19. Monitoring and Incident Response
 
-### 19.1. Những metric hữu ích
+### 19.1. Useful Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| **log_event_serialization_error_total** | Phát hiện formatter không serialize được |
-| **log_record_parse_error_total** | Collector gặp record sai cấu trúc |
-| **log_untrusted_control_chars_total** | Tần suất field có control characters trước escaping |
-| **log_field_truncated_total** | Số field vượt giới hạn |
-| **log_header_redacted_total** | Quan sát hoạt động redaction |
-| **log_ingest_bytes_total** | Theo dõi lưu lượng log |
-| **log_ingest_drop_total** | Xác định loss do quota/collector |
-| **log_late_or_duplicate_event_total** | Truy vết event bị lặp hoặc đến trễ |
-| **trusted_proxy_chain_invalid_total** | Theo dõi proxy header sai policy |
-| **external_correlation_id_invalid_total** | Theo dõi correlation values không hợp lệ |
-| **audit_event_schema_violation_total** | Cảnh báo eventType/field không đúng schema |
-| **log_viewer_render_error_total** | Phát hiện lỗi viewer/HTML formatting |
+| **log_event_serialization_error_total** | Detect formatters failing to serialize |
+| **log_record_parse_error_total** | Collector encountering malformed records |
+| **log_untrusted_control_chars_total** | Frequency of fields containing control chars before escaping |
+| **log_field_truncated_total** | Count of fields exceeding limits |
+| **log_header_redacted_total** | Observe redaction activity |
+| **log_ingest_bytes_total** | Track log volume |
+| **log_ingest_drop_total** | Identify drops from quotas/collectors |
+| **log_late_or_duplicate_event_total** | Track duplicated or delayed events |
+| **trusted_proxy_chain_invalid_total** | Track out-of-policy proxy headers |
+| **external_correlation_id_invalid_total** | Track invalid correlation values |
+| **audit_event_schema_violation_total** | Alert on non-compliant eventType/fields |
+| **log_viewer_render_error_total** | Detect viewer/HTML formatting errors |
 
-Không cần ghi raw header đầy đủ vào telemetry chỉ để biết nó chứa control characters. Có thể ghi **reason code, độ dài và loại ký tự** ở mức tổng hợp.
+Do not log full raw headers into telemetry just to report they contained control characters. Record aggregate **reason codes, lengths, and character classes** instead.
 
-### 19.2. Quy trình khi phát hiện log forging
+### 19.2. Process When Log Forging Is Detected
 
-1. Xác định source/log pipeline nào hiển thị event bất thường.
-2. Kiểm tra record gốc trong structured store và raw transport nếu có quyền.
-3. So sánh **server-generated request ID**, eventType, source authentication context và trace.
-4. Xác minh liệu một header data field chứa dòng trông giống log metadata hay không.
-5. Xác định logger, collector hoặc viewer đã xử lý newline/controls như thế nào.
-6. Không mặc định kết luận admin login hoặc payment action từ một raw text line.
-7. Khắc phục tại **log boundary** và thêm regression.
-8. Đánh giá tác động tới forensic, alert và audit records có liên quan.
+1. Identify which source/log pipeline displays the anomalous event.
+2. Inspect the original record in the structured store and raw transport if authorized.
+3. Compare **server-generated request ID**, `eventType`, authentication source context, and traces.
+4. Verify whether a header data field contained text resembling log metadata.
+5. Determine how the logger, collector, or viewer handled newlines/controls.
+6. Never automatically conclude an admin login or payment action from a single raw text line.
+7. Fix at the **log boundary** and add regressions.
+8. Assess impact on related forensics, alerts, and audit records.
 
-Đối với hệ thống yêu cầu bằng chứng kiểm toán, cần quy trình đánh dấu **độ tin cậy và provenance** của event. Không xóa log chứa dữ liệu đáng ngờ trước khi thực hiện retention/forensic policy phù hợp.
+For systems requiring audit evidence, establish a process to tag event **trustworthiness and provenance**. Never delete logs containing suspicious data before following appropriate retention/forensic policies.
 
-### 19.3. Phòng mất log khi quá tải
+### 19.3. Preventing Log Loss Under Overload
 
-Nếu quá nhiều request chứa header dài làm collector nghẽn:
+If too many requests carry long headers and congest the collector:
 
-- Áp per-field và per-record byte quotas;
-- Rate limit spam requests theo policy;
-- Bounded queue và backpressure;
-- Ưu tiên retention cho security-critical event types;
-- Đo dropped-event metrics;
-- Tách debug verbose logs khỏi audit logs;
-- Không ghi raw request body/headers vô hạn.
+- Enforce per-field and per-record byte quotas;
+- Rate-limit spam requests per policy;
+- Bounded queues and backpressure;
+- Prioritize retention for security-critical event types;
+- Measure dropped-event metrics;
+- Separate verbose debug logs from audit logs;
+- Never log unbounded raw request bodies/headers.
 
-Một hệ thống chỉ “cắt bớt log” mà không quan sát loss có thể bỏ lỡ sự cố thật. Cần chính sách rõ về **availability và integrity** của audit trail.
+A system that merely "truncates logs" without monitoring losses can miss real incidents. Establish clear policies for audit trail **availability and integrity**.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-### “Header là metadata do browser gửi nên đáng tin”
+### "Headers are browser-sent metadata, so they're trustworthy"
 
-Không. Client có thể tự đặt nhiều headers; ngay cả User-Agent và Referer cũng không phải chứng cứ xác thực. Một proxy chỉ làm tăng độ tin cậy khi topology và trust configuration được thiết kế rõ.
+No. Clients can set many headers arbitrarily; even `User-Agent` and `Referer` are not authentication proof. Proxies only raise trust when topology and trust configs are explicitly designed.
 
-### “HTTP server từ chối raw CRLF nên ứng dụng không cần bảo vệ log”
+### "HTTP server rejects raw CRLF, so the app doesn't need log protection"
 
-Không đầy đủ. Dữ liệu có thể đến qua decode, queue, storage, test doubles hoặc dependencies. Phải bảo vệ **điểm dữ liệu được serialize thành log**.
+Incomplete. Data can arrive via decoding, queues, storage, test doubles, or dependencies. Protect the **point where data is serialized into logs**.
 
-### “Chỉ thay CRLF hoàn chỉnh là đủ”
+### "Replacing complete CRLF is enough"
 
-Không. CR hoặc LF riêng lẻ có thể làm sai hiển thị. Còn TAB, ESC, NEL, Unicode separators và các control characters khác tùy log sink/viewer.
+No. Lone CR or LF can distort display. TAB, ESC, NEL, Unicode separators, and other controls also depend on log sinks/viewers.
 
-### “%0d%0a trong mọi header đều là newline”
+### "`%0d%0a` in any header is a newline"
 
-Không. Đó chỉ là text percent-encoded khi không có bước URL decode. Kiểm thử phải dựa trên **đường transform thực tế**.
+No. It is merely percent-encoded text absent a URL-decoding step. Testing must match the **actual transform path**.
 
-### “Parameterized SLF4J tự escape tất cả input”
+### "Parameterized SLF4J escapes all input automatically"
 
-Không. Placeholder phân tách format và argument, không tự neutralize newline trong plain-text log layout. Cần field encoding hoặc structured layout phù hợp.
+No. Placeholders separate format and argument, without automatically neutralizing newlines in plain-text log layouts. Appropriate field encoding or structured layouts are needed.
 
-### “JSON logging là giải pháp hoàn chỉnh cho mọi log injection”
+### "JSON logging completely solves all log injection"
 
-Không. JSON serializer giúp bảo vệ cấu trúc string/record khi dùng đúng, nhưng viewer, SIEM query, CSV export, redaction, schema collisions và mixed log formats vẫn cần phòng vệ.
+No. JSON serializers protect string/record structure when used properly, yet viewers, SIEM queries, CSV exports, redaction, schema collisions, and mixed log formats still need defense.
 
-### “Ghi tất cả headers sẽ giúp điều tra chính xác hơn”
+### "Logging all headers makes investigations more accurate"
 
-Thường gây quá nhiều dữ liệu và lộ secrets. Chỉ ghi header có mục đích quan sát rõ, ở dạng rút gọn, giới hạn và đã redacted.
+Usually causes excessive data and secret exposure. Log only headers with clear observability goals, in minimized, bounded, and redacted form.
 
-### “X-Forwarded-For luôn là IP thật”
+### "`X-Forwarded-For` is always the real IP"
 
-Sai. Nếu không thiết lập trusted proxy boundary, client có thể tự gửi giá trị này. Cần xem remote socket/proxy chain và provenance.
+Wrong. Without a configured trusted-proxy boundary, clients can send this value themselves. Inspect the remote socket/proxy chain and provenance.
 
-### “Request ID từ client có thể dùng làm principal hoặc audit identity”
+### "Client request IDs can serve as principal or audit identity"
 
-Không. Correlation không phải authentication. Dùng server-generated ID hoặc external ID đã validate, tách khỏi principal/tenant.
+No. Correlation is not authentication. Use server-generated IDs or validated external IDs separate from principal/tenant.
 
-### “Log viewer chỉ xem text nên không thể có XSS”
+### "Log viewers only display text, so XSS is impossible"
 
-Không chắc. Viewer tự viết có thể dùng innerHTML hoặc raw HTML template. Dữ liệu log vẫn là untrusted strings ở browser sink.
+Not guaranteed. Custom viewers may use `innerHTML` or raw HTML templates. Log data remains untrusted strings at browser sinks.
 
-### “Escaping HTML ở đầu vào là đủ cho terminal và CSV”
+### "HTML-escaping at input suffices for terminals and CSV"
 
-Không. HTML, terminal controls, CSV/spreadsheet formula và log line framing là các ngữ cảnh khác nhau. Encode theo sink cuối.
+No. HTML, terminal controls, CSV/spreadsheet formulas, and log line framing are distinct contexts. Encode at the final sink.
 
-### “Một dòng trong viewer bằng một event”
+### "One line in the viewer equals one event"
 
-Không nhất thiết. Text wrapping có thể hiển thị nhiều dòng dù JSONL vẫn một record; ngược lại collector có thể merge/split sai. Cần kiểm tra event count và parsed schema.
+Not necessarily. Text wrapping can span multiple visual lines while JSONL remains one record; conversely, collectors may merge/split improperly. Check event counts and parsed schemas.
 
-### “Nếu event đã có chữ ký thì nội dung header là sự thật”
+### "If the event is signed, the header content is truth"
 
-Không. Chữ ký/tamper-evident storage bảo vệ integrity của record đã ghi, không chứng minh client-provided strings là sự kiện xác thực.
+No. Signatures/tamper-evident storage protect the integrity of recorded entries, not turn client-provided strings into verified authentication evidence.
 
-### “Chỉ cần log input đã sanitize ở HTTP controller”
+### "Sanitizing inputs only at the HTTP controller is enough"
 
-Có thể không đủ. Middleware, exception handler, proxy hoặc background worker có thể log dữ liệu trước/sau controller. Cần inventory tất cả log sinks.
+May fall short. Middleware, exception handlers, proxies, or background workers may log data before/after controllers. Inventory all log sinks.
 
-### “Không có CRLF nghĩa là không thể giả mạo security event”
+### "No CRLF means security events cannot be spoofed"
 
-Không đúng hoàn toàn. Header value còn có thể chứa text gây hiểu nhầm, field collision, trace ID spoofing hoặc JSON field override nếu schema bị kiểm soát sai. Cần bảo vệ **event provenance** cùng record framing.
+Not entirely true. Header values can still contain misleading text, field collisions, trace ID spoofing, or JSON field overrides if schema control fails. Protect **event provenance** alongside record framing.
 
-## 21. Checklist review pull request
+## 21. Pull Request Review Checklist
 
-- [ ] Đã inventory tất cả nơi ghi headers vào proxy, application, middleware, error handlers, jobs và observability agents.
-- [ ] Không coi bất kỳ client-provided header value nào là authentication hoặc authorization evidence.
-- [ ] Chỉ log những headers thực sự cần, không log raw full headers mặc định.
-- [ ] Authorization, Cookie, Set-Cookie, API keys và session tokens được redact/omit.
-- [ ] Event timestamp, level, type, principal, tenant, status do server hoặc trusted context quyết định.
-- [ ] Untrusted headers nằm trong data fields riêng, không spread vào event root.
-- [ ] JSON/event serializer được dùng đúng; không tự nối strings thành JSON hoặc log line.
-- [ ] Mỗi log call tạo một event có framing nhất quán qua logger → collector.
-- [ ] CR, LF, CRLF, TAB, NUL, ESC, C0/C1 và Unicode separators được xử lý theo sink policy.
-- [ ] Không giả định percent-encoded text tự động được decode; validation xét đúng transform pipeline.
-- [ ] Header values có type, length, UTF-8 byte và output budget khi phù hợp.
-- [ ] Header names và field mapping có allowlist; không cho value quyết định field/event names.
-- [ ] Request ID/trace ID có schema; external ID tách khỏi server-generated identity.
-- [ ] Trusted proxy hops được cấu hình rõ; forwarded headers không được tin khi direct backend access.
-- [ ] Duplicate headers/multi-value headers được xử lý theo contract; không ghép bằng newline.
-- [ ] Referer/URL headers được parse/rút gọn; tránh ghi query tokens và PII.
-- [ ] SLF4J, Python logging và Node.js logging được kiểm tra formatter thực tế, không dựa vào placeholders như sanitizer.
-- [ ] MDC/request context được clear, không trộn tenant giữa requests.
-- [ ] Log viewer dùng text encoding; không đưa raw header vào innerHTML.
-- [ ] Terminal output neutralize ESC/controls; CSV export bảo vệ spreadsheet formula context.
-- [ ] SIEM queries không nối raw strings thành truy vấn.
-- [ ] Có unit tests với CRLF trong memory, không phụ thuộc wire-level HTTP parser có nhận newline không.
-- [ ] Có integration tests xác minh event count, parsed schema, provenance và collector framing.
-- [ ] Có test Authorization/Cookie không lộ và audit event không bị giả mạo.
-- [ ] Có quota cho header size, record size, log volume, queue/concurrency và retention.
-- [ ] Error handling không fallback từ structured logging sang raw log text không kiểm soát.
-- [ ] Cập nhật logger, collector, proxy hoặc dashboard phải chạy regression tests.
-- [ ] Monitoring theo dõi parsing errors, truncation, redaction, dropped events và schema violations.
-- [ ] Kiểm thử sử dụng fixture và tài khoản giả, không chạy payload bất thường lên hệ thống ngoài phạm vi.
+- [ ] Inventoried every place headers are written in proxies, apps, middleware, error handlers, jobs, and observability agents.
+- [ ] Treated no client-provided header value as authentication or authorization evidence.
+- [ ] Logged only genuinely required headers; never logged full raw headers by default.
+- [ ] Redacted/omitted `Authorization`, `Cookie`, `Set-Cookie`, API keys, and session tokens.
+- [ ] Event timestamp, level, type, principal, tenant, and status are determined by server or trusted context.
+- [ ] Untrusted headers sit inside dedicated data fields, not spread onto the event root.
+- [ ] JSON/event serializers used properly; never manually concatenated strings into JSON or log lines.
+- [ ] Each log call produces one consistently framed event across logger → collector.
+- [ ] CR, LF, CRLF, TAB, NUL, ESC, C0/C1, and Unicode separators handled per sink policy.
+- [ ] Did not assume percent-encoded text is auto-decoded; validation aligns with the actual transform pipeline.
+- [ ] Header values have type, length, UTF-8 byte, and output budgets where appropriate.
+- [ ] Header names and field mappings are allowlisted; values cannot dictate field/event names.
+- [ ] Request IDs/trace IDs have schemas; external IDs separated from server-generated identities.
+- [ ] Trusted proxy hops configured clearly; forwarded headers untrusted under direct backend access.
+- [ ] Duplicate/multi-value headers handled per contract; never joined with newlines.
+- [ ] `Referer`/URL headers parsed/truncated; avoided logging query tokens and PII.
+- [ ] SLF4J, Python logging, and Node.js logging verified against actual formatters, not assuming placeholders sanitize.
+- [ ] MDC/request contexts cleared so tenants never bleed across requests.
+- [ ] Log viewers use text encoding; raw headers never placed into `innerHTML`.
+- [ ] Terminal output neutralizes ESC/controls; CSV exports protect spreadsheet formula context.
+- [ ] SIEM queries never concatenate raw strings into queries.
+- [ ] Unit tests exist with in-memory CRLF, independent of whether wire-level HTTP parsers accept newlines.
+- [ ] Integration tests verify event count, parsed schema, provenance, and collector framing.
+- [ ] Tests confirm `Authorization`/`Cookie` do not leak and audit events cannot be forged.
+- [ ] Quotas exist for header size, record size, log volume, queue/concurrency, and retention.
+- [ ] Error handling never falls back from structured logging to uncontrolled raw text logs.
+- [ ] Updates to loggers, collectors, proxies, or dashboards trigger regression tests.
+- [ ] Monitoring tracks parsing errors, truncation, redaction, dropped events, and schema violations.
+- [ ] Tests use fixtures and synthetic accounts, never sending anomalous payloads to out-of-scope systems.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-**Câu 1.** Vì sao User-Agent không nên được coi là metadata đáng tin để tạo audit event?
+**Question 1.** Why should `User-Agent` not be trusted metadata for generating audit events?
 
-**Trả lời:** User-Agent chủ yếu do client chọn và có thể mang dữ liệu tùy ý. Nó chỉ nên được ghi như bounded data field, không quyết định event type, actor hoặc quyền.
+**Answer:** `User-Agent` is primarily client-selected and can carry arbitrary data. It should only be logged as a bounded data field, never deciding event type, actor, or permissions.
 
-**Câu 2.** Log header injection khác HTTP response splitting ở điểm nào?
+**Question 2.** How does log header injection differ from HTTP response splitting?
 
-**Trả lời:** Log header injection ảnh hưởng **cấu trúc hoặc diễn giải bản ghi log**, còn response splitting ảnh hưởng **cú pháp response HTTP**. Chúng có thể liên quan CRLF nhưng khác sink.
+**Answer:** Log header injection affects the **structure or interpretation of log records**, whereas response splitting affects **HTTP response syntax**. Both can involve CRLF yet target different sinks.
 
-**Câu 3.** CR và LF khác nhau ra sao?
+**Question 3.** How do CR and LF differ?
 
-**Trả lời:** CR là U+000D, LF là U+000A; CRLF là cặp hai ký tự. Một số log formats hoặc tools có thể bị ảnh hưởng bởi từng ký tự riêng, không chỉ cặp CRLF.
+**Answer:** CR is U+000D, LF is U+000A; CRLF is the two-character pair. Some log formats or tools can be affected by each character individually, not only the CRLF pair.
 
-**Câu 4.** Nếu HTTP server từ chối header chứa LF, đã đủ chứng minh logger an toàn chưa?
+**Question 4.** If the HTTP server rejects headers containing LF, is that enough to prove the logger is safe?
 
-**Trả lời:** Chưa. Dữ liệu có thể đi qua storage/queue/decoder hoặc các code paths khác. Cần kiểm thử trực tiếp log formatter và log collector.
+**Answer:** No. Data can pass through storage/queues/decoders or other code paths. Test the log formatter and log collector directly.
 
-**Câu 5.** Chuỗi %0d%0a có phải newline thật không?
+**Question 5.** Is `%0d%0a` a real newline?
 
-**Trả lời:** Không nếu chưa URL decode. Chỉ khi một bước transform có ngữ nghĩa chuyển nó thành CR/LF thì log sink mới nhận control characters thực.
+**Answer:** Not unless URL-decoded. Only when a semantic transform converts it into CR/LF does the log sink receive real control characters.
 
-**Câu 6.** Vì sao logger.info với placeholder không tự ngăn log forging trong plain-text layout?
+**Question 6.** Why does `logger.info` with placeholders not prevent log forging in plain-text layouts?
 
-**Trả lời:** Placeholder thường giúp format arguments nhưng không tự escape newline trong argument. Nếu layout ghi nguyên string, newline vẫn có thể thay physical line boundary.
+**Answer:** Placeholders format arguments without automatically escaping newlines inside arguments. If the layout writes strings verbatim, newlines can still alter physical line boundaries.
 
-**Câu 7.** Structured JSON logging giúp gì?
+**Question 7.** What does structured JSON logging help with?
 
-**Trả lời:** Nó tách event schema và value, dùng serializer để giữ CR/LF như dữ liệu string, tránh một giá trị tự thành record mới khi framing đúng. Tuy vậy phải kiểm soát redaction, size, viewer và downstream contexts.
+**Answer:** It separates event schema from values, using a serializer to keep CR/LF as string data and preventing a value from becoming a new record when framed properly. Still, redaction, sizes, viewers, and downstream contexts must be controlled.
 
-**Câu 8.** Vì sao spread raw req.headers vào event object có thể nguy hiểm dù không có CRLF?
+**Question 8.** Why is spreading raw `req.headers` into an event object dangerous even without CRLF?
 
-**Trả lời:** Header names/values có thể trùng field schema, làm sai event identity hoặc gây index/schema collision. Nên map field theo allowlist và namespace riêng.
+**Answer:** Header names/values can collide with schema fields, corrupt event identity, or cause index/schema collisions. Map fields via an allowlist and separate namespace.
 
-**Câu 9.** Làm sao biết X-Forwarded-For có đáng tin?
+**Question 9.** How do you know whether `X-Forwarded-For` is trustworthy?
 
-**Trả lời:** Phải biết topology/trusted proxy hops, ingress có xóa/ghi đè client-supplied values và backend có thể được truy cập trực tiếp không. Không chỉ kiểm tra header có tồn tại.
+**Answer:** You must know the topology/trusted proxy hops, whether ingress strips/overwrites client-supplied values, and whether the backend can be reached directly. Do not merely check if the header exists.
 
-**Câu 10.** Vì sao không ghi Authorization hoặc Cookie vào log để debug?
+**Question 10.** Why never log `Authorization` or `Cookie` for debugging?
 
-**Trả lời:** Chúng thường chứa credentials/session data, có thể bị lộ qua log storage, SIEM, export hoặc người có quyền đọc log. Nên dùng redaction và ghi metadata tối thiểu.
+**Answer:** They typically contain credentials/session data that can leak via log storage, SIEMs, exports, or users with log-read access. Use redaction and log minimal metadata.
 
-**Câu 11.** Một JSON log đã an toàn về record boundary có thể gây DOM XSS không?
+**Question 11.** Can a JSON log that is safe at record boundaries still cause DOM XSS?
 
-**Trả lời:** Có nếu log viewer lấy field text và đưa vào innerHTML. Cần textContent/HTML encoding tại điểm viewer.
+**Answer:** Yes, if the log viewer reads the text field and inserts it into `innerHTML`. Use `textContent`/HTML encoding at the viewer.
 
-**Câu 12.** Vì sao một CSV export từ log có thể tạo thêm rủi ro?
+**Question 12.** Why can a CSV export of logs introduce additional risk?
 
-**Trả lời:** Spreadsheet có thể diễn giải cell chứa cú pháp công thức. CSV writer/escaping và formula-neutralization theo consumer cần được xét riêng với CRLF.
+**Answer:** Spreadsheets can evaluate cells containing formula syntax. CSV writers/escaping and consumer-specific formula neutralization must be handled separately from CRLF.
 
-**Câu 13.** Dùng signed log store có chứng minh header value phản ánh sự kiện thật không?
+**Question 13.** Does using a signed log store prove header values reflect real events?
 
-**Trả lời:** Không. Chữ ký giúp phát hiện thay đổi của record đã ghi, không biến chuỗi client-provided thành authentication evidence.
+**Answer:** No. Signatures detect modification of written records, without turning client-provided strings into verified authentication evidence.
 
-**Câu 14.** Test oracle mạnh nhất với CRLF fixture là gì?
+**Question 14.** What is the strongest test oracle for a CRLF fixture?
 
-**Trả lời:** Một lời gọi ghi event tạo đúng một parsed event; timestamp/level/eventType/principal do server giữ nguyên; CR/LF nằm trong escaped value; không có event giả trong collector.
+**Answer:** One log call emits exactly one parsed event; server-owned timestamp/level/`eventType`/principal remain intact; CR/LF stay inside escaped data; no forged event appears in the collector.
 
-**Câu 15.** Nếu dashboard wrap userAgent thành ba dòng, có phải log forging không?
+**Question 15.** If a dashboard wraps `userAgent` onto three lines, is that log forging?
 
-**Trả lời:** Không nhất thiết. Visual wrapping khác với physical record boundaries hoặc event count. Cần kiểm tra dữ liệu/structure trong collector.
+**Answer:** Not necessarily. Visual wrapping differs from physical record boundaries or event counts. Inspect the data/structure in the collector.
 
-**Câu 16.** Log injection và thiếu authorization có quan hệ ra sao?
+**Question 16.** How do log injection and missing authorization relate?
 
-**Trả lời:** Header có thể giả mạo actor/tenant trong log nếu code tin sai nguồn, trong khi authorization thật phải dựa trên auth context server-side. Một log không bị CRLF vẫn có thể sai attribution nếu dùng header làm quyền.
+**Answer:** Headers can spoof actor/tenant in logs if code trusts the wrong source, while true authorization must rely on server-side auth context. Even without CRLF, logs can misattribute if headers are treated as permissions.
 
-**Câu 17.** Vì sao cần test collector thay vì chỉ test escape helper?
+**Question 17.** Why test the collector instead of only testing an escape helper?
 
-**Trả lời:** Collector có thể parse multiline, merge/split, sửa field hoặc dùng format khác. Cần xác minh end-to-end rằng một event vẫn là một event và hệ thống alert dùng field đáng tin.
+**Answer:** Collectors can do multiline parsing, merge/split, rewrite fields, or use different formats. Verify end-to-end that one event remains one event and alerts rely on trusted fields.
 
-## Kết luận
+## Conclusion
 
-**Log header injection là lỗi vượt ranh giới giữa dữ liệu HTTP header không tin cậy và cấu trúc có thẩm quyền của log event.** CR/LF có thể tạo dòng giả trong logging dạng text; các controls, Unicode separators và mã ANSI có thể ảnh hưởng cách công cụ vận hành hiển thị, còn những trường như X-Forwarded-For hoặc X-Request-ID có thể tạo sai lệch danh tính và correlation nếu bị tin quá mức.
+**Log header injection is a boundary violation between untrusted HTTP header data and the authoritative structure of log events.** CR/LF can forge lines in text-based logging; controls, Unicode separators, and ANSI codes can distort operational tooling displays, while fields like `X-Forwarded-For` or `X-Request-ID` can skew identity and correlation if overtrusted.
 
-Phòng vệ vững chắc không chỉ là thay newline. Hãy **giới hạn và chọn lọc header cần ghi, xác định field provenance, tạo event schema do server sở hữu, dùng structured serialization, escape controls, redact secrets và kiểm soát collector/viewer/export theo từng ngữ cảnh**. Test một fixture CRLF nhỏ đã đủ kiểm tra record integrity: dữ liệu phải ở lại trong **một value**, không trở thành **một sự kiện thật**. Đồng thời kiểm tra proxy trust, phân quyền, log quotas và telemetry để audit trail đáng tin cậy trong cả điều tra bảo mật lẫn vận hành hàng ngày.
-
+Solid defense goes beyond replacing newlines. **Limit and selectively choose logged headers, establish field provenance, enforce server-owned event schemas, use structured serialization, escape controls, redact secrets, and protect collectors/viewers/exports per context.** Testing with a small CRLF fixture suffices to verify record integrity: data must stay inside **one value**, never becoming **a real event**. Also verify proxy trust, authorization, log quotas, and telemetry so audit trails remain reliable in both security investigations and daily operations.

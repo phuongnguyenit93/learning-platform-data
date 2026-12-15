@@ -1,66 +1,66 @@
-# Realm signing keys và thuật toán token
+# Realm Signing Keys and Token Algorithms
 
-## 1. Khóa ký tạo ra bằng chứng về nguồn phát hành token
+## 1. Signing Keys Establish Proof of Token Origin
 
-Một API nhận JWT cần biết token có thật sự được nguồn tin cậy phát hành và nội dung có bị sửa hay không. Với chữ ký bất đối xứng, Keycloak dùng khóa riêng để ký; API dùng khóa công khai tương ứng để xác minh.
+An API receiving a JWT needs to know whether the token was genuinely issued by a trusted source and whether its contents have been modified. With asymmetric signatures, Keycloak uses a private key to sign; the API uses the corresponding public key to verify.
 
 ```mermaid
 flowchart LR
-    KC[Keycloak trong realm] --> PRIV[Khóa riêng dùng để ký]
-    PRIV --> JWT[JWT có chữ ký]
-    JWT --> API[API nhận token]
-    PUB[Khóa công khai từ nguồn tin cậy] --> API
-    API --> CHECK[Xác minh chữ ký và các claim bắt buộc]
+    KC[Keycloak in realm] --> PRIV[Private key used for signing]
+    PRIV --> JWT[Signed JWT]
+    JWT --> API[API receiving token]
+    PUB[Public key from trusted source] --> API
+    API --> CHECK[Verify signature and required claims]
 ```
 
-Khóa công khai có thể được phân phối cho bên xác minh. Khóa riêng phải được bảo vệ khỏi những chủ thể không có thẩm quyền phát hành token.
+The public key can be distributed to verifiers. The private key must be protected from entities not authorized to issue tokens.
 
-Nếu khóa riêng bị lộ, attacker có thể tạo token giả có chữ ký phù hợp. Vì vậy, bảo vệ signing key là bảo vệ năng lực phát hành bằng chứng danh tính và quyền, không chỉ bảo vệ một file cấu hình.
+If the private key is compromised, an attacker can forge tokens with a valid signature. Therefore, protecting a signing key means protecting the capability to issue proof of identity and permissions, not merely protecting a configuration file.
 
-Chữ ký không mã hóa nội dung token. Người có JWT thường có thể đọc header và payload của JWT ký, dù họ không thể sửa chúng mà vẫn giữ chữ ký hợp lệ.
+A signature does not encrypt token contents. Anyone holding a JWT can typically read the header and payload of a signed JWT, even though they cannot modify them while keeping the signature valid.
 
-## 2. Không nhầm khóa ký realm với những bí mật khác
+## 2. Do Not Confuse Realm Signing Keys with Other Secrets
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| Realm signing key | Ký những token hoặc thông điệp theo cấu hình của realm và giao thức |
-| Khóa TLS | Bảo vệ kết nối HTTPS tới server hoặc proxy |
-| Client secret | Một phương thức xác thực confidential client |
-| Khóa xác thực của client | Có thể dùng để chứng minh danh tính client theo phương thức được hỗ trợ |
-| Khóa mã hóa | Bảo vệ nội dung khi có cơ chế mã hóa tương ứng |
-| Dữ liệu mật khẩu người dùng | Phục vụ xác thực người dùng theo cơ chế lưu và kiểm tra mật khẩu |
+| Realm signing key | Signs tokens or messages according to realm and protocol configuration |
+| TLS key | Protects HTTPS connections to the server or proxy |
+| Client secret | An authentication method for a confidential client |
+| Client authentication key | Can be used to prove client identity according to a supported method |
+| Encryption key | Protects contents when a corresponding encryption mechanism is used |
+| User password data | Serves user authentication according to password storage and verification mechanisms |
 
-Luân chuyển client secret không tự thay realm signing key. Thay chứng thư HTTPS cũng không tự thay khóa mà API dùng xác minh JWT.
+Rotating a client secret does not automatically change the realm signing key. Replacing an HTTPS certificate also does not automatically change the key that an API uses to verify JWTs.
 
-Tương tự, một client assertion dùng để xác thực client tại token endpoint có nguồn khóa và mục đích khác với access token do realm ký.
+Similarly, a client assertion used to authenticate a client at the token endpoint has a different key source and purpose from an access token signed by the realm.
 
-Realm còn có thể phục vụ nhiều giao thức và nhiều loại thông điệp. Không mặc định mọi token, cookie, refresh token, ID token hoặc thông điệp SAML đều dùng cùng một khóa và cùng một thuật toán theo cùng một quy tắc.
+A realm can also serve multiple protocols and multiple message types. Do not assume all tokens, cookies, refresh tokens, ID tokens, or SAML messages use the same key and the same algorithm under the same rules.
 
-## 3. Key provider, usage, thuật toán và ưu tiên
+## 3. Key Providers, Usage, Algorithms, and Priority
 
-Keycloak quản lý khóa thông qua những key provider và cấu hình liên quan. Provider có thể cung cấp khóa được sinh hoặc lấy từ nguồn phù hợp với khả năng triển khai.
+Keycloak manages keys through key providers and related configurations. A provider can supply generated keys or retrieve them from a source suitable for the deployment capability.
 
-Những chiều cần phân biệt:
+Dimensions to distinguish:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| Trạng thái provider/key | Có được sử dụng trong cơ chế đang xét không? |
-| Trạng thái ký chủ động | Khóa có được chọn để phát hành mới không? |
-| Usage | Dùng cho chữ ký hay mục đích khác như mã hóa? |
-| Thuật toán | Khóa phục vụ thuật toán nào? |
-| Priority | Khi có nhiều ứng viên phù hợp, khóa nào được ưu tiên? |
+| Provider/key state | Is it used in the mechanism under consideration? |
+| Active signing state | Is the key selected for issuing new tokens? |
+| Usage | Used for signing or another purpose such as encryption? |
+| Algorithm | Which algorithm does the key serve? |
+| Priority | When multiple suitable candidates exist, which key is preferred? |
 
-Trong mô hình lựa chọn khóa phù hợp, priority cao hơn có thể làm provider trở thành ứng viên được chọn để ký cho usage và thuật toán tương ứng. Không hiểu priority là mức độ mạnh của mật mã.
+In the matching key selection model, a higher priority can make a provider the chosen candidate for signing for the corresponding usage and algorithm. Do not interpret priority as cryptographic strength.
 
-Cũng không mặc định cả realm chỉ có một khóa ký chủ động cho mọi thuật toán. Có thể có những lựa chọn khác nhau theo thuật toán, usage và cấu hình của loại token.
+Also do not assume an entire realm has only one active signing key for all algorithms. There can be different selections by algorithm, usage, and token type configuration.
 
-Khi một khóa không còn ký token mới nhưng vẫn cần xác minh token cũ, cần giữ trạng thái và khả năng công bố khóa phù hợp. Các nhãn như active, passive, enabled hoặc disabled phải được hiểu theo provider và phiên bản đang dùng.
+When a key no longer signs new tokens but is still needed to verify old tokens, the appropriate state and key publication capability must be maintained. Labels such as active, passive, enabled, or disabled must be understood according to the provider and version in use.
 
-Không chỉ nhìn nhãn trong giao diện; kiểm tra token mới thực sự có `kid` nào và JWKS thực sự công bố khóa nào.
+Do not just look at labels in the UI; check which `kid` new tokens actually carry and which keys JWKS actually publishes.
 
-## 4. Thuật toán chữ ký không phải tên khóa
+## 4. Signing Algorithms Are Not Key Names
 
-JWT header có thể có dạng:
+A JWT header can have the form:
 
 ```json
 {
@@ -70,49 +70,49 @@ JWT header có thể có dạng:
 }
 ```
 
-- `alg` mô tả thuật toán chữ ký của token.
-- `kid` giúp bên xác minh chọn khóa phù hợp trong tập khóa tin cậy.
-- `typ` không tự thay thế kiểm tra loại token theo profile của API.
+- `alg` describes the token's signing algorithm.
+- `kid` helps the verifier select the appropriate key from the trusted key set.
+- `typ` does not automatically replace token type validation according to the API's profile.
 
-Một số họ thuật toán cần hiểu:
+Some algorithm families to understand:
 
-| Ví dụ | Ý nghĩa khái quát | Điều cần xem xét |
+| Example | General meaning | Considerations |
 | --- | --- | --- |
-| `RS256` | Chữ ký RSA với SHA-256 theo cơ chế tương ứng của chuẩn |
-| `PS256` | Chữ ký RSA-PSS với SHA-256 | Hỗ trợ của provider và thư viện nhận token |
-| `ES256` | Chữ ký ECDSA theo bộ tham số của thuật toán | Khóa phù hợp và khả năng tích hợp của các bên |
-| HMAC như `HS256` | Dùng một bí mật chung để tạo và kiểm tra mã xác thực | Bên giữ bí mật xác minh cũng có khả năng tạo bằng chứng tương ứng |
+| `RS256` | RSA signature with SHA-256 according to the corresponding standard mechanism |
+| `PS256` | RSA-PSS signature with SHA-256 | Support from the provider and token-receiving libraries |
+| `ES256` | ECDSA signature according to the algorithm's parameter set | Compatible key and integration support across parties |
+| HMAC such as `HS256` | Uses a shared secret to generate and verify an authentication code | A party holding the verification secret also has the capability to generate equivalent proof |
 
-Danh sách trên giải thích khái niệm, không cam kết mọi provider hoặc mọi loại token trong Keycloak hỗ trợ tất cả lựa chọn đó.
+The list above explains concepts and does not promise that every provider or every token type in Keycloak supports all those options.
 
-Với `RS256`, số 256 liên quan tới hàm băm, không có nghĩa khóa RSA dài 256 bit. Kích thước khóa và thuật toán ký là những cấu hình liên quan nhưng khác nhau.
+With `RS256`, the number 256 relates to the hash function, not that the RSA key is 256 bits long. Key size and signing algorithm are related but distinct configurations.
 
-Không chọn thuật toán chỉ vì token ngắn hơn hoặc tên có số lớn hơn. Xem khả năng tương thích, tiêu chí mật mã của tổ chức, hiệu năng đã đo và hỗ trợ của toàn bộ bên xác minh.
+Do not choose an algorithm solely because the token is shorter or the number in the name is larger. Consider compatibility, the organization's cryptographic standards, measured performance, and support across all verifiers.
 
-Không chấp nhận token không ký trong một hợp đồng yêu cầu chữ ký. Cũng không mở mọi thuật toán ở API chỉ để token bất kỳ có thể được kiểm tra.
+Do not accept unsigned tokens in a contract that requires signatures. Nor should you enable all algorithms on an API just so any token can be validated.
 
-## 5. Thuật toán mặc định và cấu hình theo client cần được kiểm tra cùng nhau
+## 5. Default Algorithms and Per-Client Overrides Must Be Checked Together
 
-Realm có thể có cấu hình thuật toán mặc định, trong khi một số loại token hoặc client có lựa chọn ghi đè theo khả năng hỗ trợ.
+A realm can have a default algorithm configuration, while some token types or clients have override options according to supported capabilities.
 
-Do đó, đổi mặc định không tự chứng minh mọi token mới đã chuyển sang thuật toán mới. Cần kiểm tra những client quan trọng và từng loại token mà bên nhận sử dụng.
+Therefore, changing the default does not automatically prove all new tokens have switched to the new algorithm. Important clients and each token type consumed by recipients must be checked.
 
-Ví dụ cần phân biệt:
+Examples to distinguish:
 
 ```text
-Access token cho invoice-api
-ID token cho portal-web
-UserInfo response có chữ ký nếu được cấu hình
-Những thông điệp giao thức khác có cấu hình riêng
+Access token for invoice-api
+ID token for portal-web
+Signed UserInfo response if configured
+Other protocol messages with separate configuration
 ```
 
-Thông tin discovery cũng có phạm vi. Một trường liệt kê thuật toán ký ID token không tự là hợp đồng đầy đủ về thuật toán access token của mọi client.
+Discovery information also has a scope. A field listing ID token signing algorithms is not automatically a complete contract for the access token algorithm of every client.
 
-Sau thay đổi, lấy token mới qua các luồng thực tế và kiểm tra header cùng hành vi xác minh. Đừng chỉ xem một giá trị trong Admin Console rồi kết luận toàn hệ thống đã thống nhất.
+After a change, obtain new tokens through actual flows and inspect the header along with verification behavior. Do not look at a single value in the Admin Console and conclude the entire system is uniform.
 
-## 6. JWKS: công bố khóa xác minh, không công bố quyền tin cậy tùy ý
+## 6. JWKS: Publishes Verification Keys, Not Arbitrary Trust
 
-Metadata OIDC của realm cung cấp `jwks_uri`. Ví dụ cấu trúc thường gặp:
+A realm's OIDC metadata provides `jwks_uri`. Common structure example:
 
 ```text
 Issuer:
@@ -121,13 +121,13 @@ https://sso.example.com/realms/company
 Discovery:
 https://sso.example.com/realms/company/.well-known/openid-configuration
 
-JWKS thường gặp:
+Typical JWKS:
 https://sso.example.com/realms/company/protocol/openid-connect/certs
 ```
 
-Địa chỉ bên ngoài có thể khác theo hostname và proxy. Bên nhận phải bắt đầu từ issuer được cấu hình tin cậy.
+External addresses can differ depending on hostname and proxy. Recipients must start from the configured trusted issuer.
 
-Một JWK công khai RSA có thể có dạng rút gọn:
+A public RSA JWK can have the simplified form:
 
 ```json
 {
@@ -140,183 +140,183 @@ Một JWK công khai RSA có thể có dạng rút gọn:
 }
 ```
 
-Đây chỉ là cấu trúc minh họa. JWKS công khai không được chứa các tham số khóa riêng. Bí mật HMAC cũng không được biến thành dữ liệu công khai để API tùy ý tải về.
+This is an illustrative structure only. A public JWKS must not contain private key parameters. HMAC secrets must also not be turned into public data for APIs to fetch arbitrarily.
 
-`kid` là định danh chọn khóa, không phải secret và không tự làm một khóa đáng tin. Một khóa từ máy chủ khác có cùng `kid` không trở thành khóa của realm này.
+`kid` is a key selection identifier, not a secret, and does not automatically make a key trusted. A key from another server with the same `kid` does not become a key of this realm.
 
-API không nên tin một URL khóa tùy ý do token khai trong header. Khóa phải được phân giải từ nguồn đã được cấu hình và kiểm tra bằng thư viện phù hợp.
+An API should not trust an arbitrary key URL declared by a token in its header. Keys must be resolved from a configured source and verified using an appropriate library.
 
-## 7. Khóa đúng chưa đủ: vẫn cần issuer, audience và thời gian
+## 7. The Right Key Is Not Enough: Issuer, Audience, and Time Are Still Needed
 
-Sau xác minh chữ ký, API còn phải kiểm tra:
+After signature verification, the API must still check:
 
-- Issuer được chấp nhận.
-- Audience đúng với API.
-- Thời hạn và các claim thời gian theo hợp đồng.
-- Đúng profile access token.
-- Role, scope hoặc permission cần cho thao tác.
+- Accepted issuer.
+- Audience matching the API.
+- Expiration and time claims per the contract.
+- Correct access token profile.
+- Roles, scopes, or permissions needed for the operation.
 
-Không dùng `kid` hoặc chữ ký hợp lệ để bỏ qua issuer. Trong hệ thống nhiều realm, cache khóa cần giữ ngữ cảnh nguồn phát hành, không chỉ khóa theo `kid` trên toàn hệ thống.
+Do not use `kid` or a valid signature to skip issuer checking. In multi-realm systems, key caches must preserve issuer context, not key solely by `kid` system-wide.
 
-Tương tự, token được realm ký cho API hồ sơ không tự có giá trị tại API thanh toán.
+Similarly, a token signed by the realm for the profile API is not automatically valid at the payment API.
 
-Nếu API giới hạn thuật toán, allowlist là cấu hình của API. Header `alg` do token cung cấp chỉ được chấp nhận khi phù hợp allowlist và loại khóa; nó không có quyền tự chọn mọi phương pháp xác minh.
+If the API restricts algorithms, the allowlist is the API's configuration. The `alg` header supplied by the token is accepted only when it matches the allowlist and key type; it does not have authority to choose arbitrary verification methods.
 
-## 8. Bảo vệ nơi lưu khóa riêng
+## 8. Protecting Where Private Keys Are Stored
 
-Khóa riêng có thể được lưu hoặc tham chiếu theo provider và cấu hình triển khai. Cần xác định material thật nằm ở đâu và ai có quyền truy cập.
+Private keys can be stored or referenced depending on the provider and deployment configuration. It is necessary to determine where the actual key material resides and who has access.
 
-Những vùng phải xem xét gồm:
+Areas that must be reviewed include:
 
-| Vùng | Rủi ro |
+| Area | Risk |
 | --- | --- |
-| Cơ sở dữ liệu và cấu hình liên quan | Có thể chứa dữ liệu hoặc tham chiếu bảo mật theo provider |
-| Tệp hoặc volume | Quyền đọc, sao chép, backup và phân phối tới node |
-| Kho khóa hoặc dịch vụ bên ngoài nếu dùng | Quyền truy cập, khả dụng và audit |
-| Backup và export | Có thể mở lại khả năng ký hoặc tiết lộ cấu hình nhạy cảm |
-| Công cụ quản trị | Người có quyền thay provider có thể thay nguồn phát hành token |
+| Database and related configuration | May contain sensitive data or references depending on the provider |
+| Files or volumes | Read, copy, backup, and node distribution permissions |
+| External key store or service if used | Access permissions, availability, and audit |
+| Backups and exports | May restore signing capability or expose sensitive configuration |
+| Administration tools | Anyone with permission to change providers can change the token issuance source |
 
-Không mặc định private key trong mọi provider luôn được mã hóa theo cùng một cách. Kiểm tra cơ chế lưu trữ, bảo vệ at rest, quản lý khóa bảo vệ và quyền của tiến trình thực tế.
+Do not assume private keys in every provider are always encrypted the same way. Check the storage mechanism, protection at rest, protection-key management, and actual process permissions.
 
-Một HSM, KMS hoặc kho secret chỉ có ích khi provider và quy trình triển khai thực sự hỗ trợ mô hình cần dùng. Không giả định một tích hợp bên ngoài có sẵn hoặc loại bỏ mọi rủi ro vận hành.
+An HSM, KMS, or secret store is useful only when the provider and deployment process actually support the required model. Do not assume an external integration is available out of the box or eliminates all operational risk.
 
-Không ghi private key vào log, file kiểm thử, ticket hỗ trợ hoặc source code. Quyền truy cập backup cũng phải tương xứng với độ nhạy của dữ liệu khóa.
+Do not write private keys into logs, test files, support tickets, or source code. Backup access permissions must also be commensurate with the sensitivity of the key data.
 
-## 9. Cluster phải nhìn thấy trạng thái khóa nhất quán
+## 9. The Cluster Must Observe a Consistent Key State
 
-Trong môi trường nhiều node, các instance phải sử dụng cấu hình và nguồn khóa phù hợp với cùng một realm.
+In a multi-node environment, instances must use configurations and key sources consistent with the same realm.
 
-Một lỗi có thể xảy ra khi một node ký bằng khóa mà các node hoặc bên xác minh khác không lấy được từ nguồn công bố mong đợi. Kết quả là request chỉ thất bại với một số token hoặc một số tuyến.
+An error can occur when one node signs with a key that other nodes or verifiers cannot retrieve from the expected published source. The result is requests failing only for certain tokens or certain routes.
 
-Cần kiểm tra:
-
-```text
-Token mới qua các node có dùng những kid dự kiến không?
-JWKS qua địa chỉ công khai có công bố đủ khóa cần thiết không?
-Những file hoặc tham chiếu khóa bên ngoài có nhất quán không?
-Cache đã nhận thay đổi trong khoảng thời gian dự kiến chưa?
-```
-
-Không sinh một bộ khóa độc lập trên từng container rồi coi đó là cùng trạng thái realm nếu thiết kế không hỗ trợ cách đó.
-
-Khi khôi phục hoặc thay node, bảo đảm nguồn khóa vẫn phù hợp. Mất khả năng truy cập private key có thể làm không phát hành được token mới; mất public key cần thiết có thể làm các bên không xác minh được token cũ.
-
-## 10. Rotation thông thường: đổi bên ký mà giữ thời gian chồng lấn
-
-Một quy trình có thể gồm:
-
-1. Kiểm kê bên xác minh, thuật toán và vòng đời token liên quan.
-2. Chuẩn bị khóa mới bằng provider và nguồn lưu được hỗ trợ.
-3. Nếu cơ chế cho phép, công bố khóa xác minh mới trước khi chuyển ký.
-4. Kiểm tra JWKS và khả năng làm mới cache của bên nhận.
-5. Chuyển lựa chọn ký mới bằng trạng thái hoặc priority phù hợp.
-6. Lấy token mới và xác nhận `kid` cùng `alg` dự kiến.
-7. Giữ khóa cũ để xác minh những token cũ còn được chấp nhận.
-8. Chỉ loại khóa cũ sau khi đạt điều kiện kết thúc đã xác định.
-
-Khóa cũ không ký mới nhưng còn dùng xác minh là một trạng thái khác với bị vô hiệu hóa hoặc bị xóa. Phải dùng đúng cơ chế và kiểm tra việc công bố thực tế.
-
-Không bỏ khóa công khai cũ ngay sau khi token mới đầu tiên được cấp bằng khóa mới. Những token đã tồn tại có thể còn hiệu lực.
-
-## 11. Tính thời điểm kết thúc chồng lấn
-
-Về mặt kế hoạch, thời điểm loại khóa cũ cần xét:
+Items to verify:
 
 ```text
-Lần phát hành cuối thực sự bằng khóa cũ
-+ vòng đời tối đa của các token/thông điệp liên quan cần chấp nhận
-+ dung sai thời gian
-+ biên vận hành và lan truyền phù hợp
+Do new tokens across nodes use the expected kid values?
+Does JWKS at the public address publish all required keys?
+Are external key files or references consistent?
+Have caches picked up the change within the expected time window?
 ```
 
-Ví dụ thuần minh họa:
+Do not generate an independent set of keys on each container and treat them as the same realm state if the design does not support that approach.
+
+When recovering or replacing nodes, ensure the key source remains appropriate. Losing access to the private key can prevent issuing new tokens; losing a needed public key can prevent parties from verifying old tokens.
+
+## 10. Routine Rotation: Switching the Signer While Keeping an Overlap Period
+
+A procedure may include:
+
+1. Inventory verifiers, algorithms, and relevant token lifetimes.
+2. Prepare the new key using a supported provider and storage source.
+3. If the mechanism allows, publish the new verification key before switching signing.
+4. Check JWKS and recipients' cache refresh capability.
+5. Switch the active signing selection using the appropriate state or priority.
+6. Obtain a new token and confirm the expected `kid` and `alg`.
+7. Retain the old key to verify old tokens that should still be accepted.
+8. Remove the old key only after defined retirement criteria are met.
+
+An old key that does not sign new tokens but is still used for verification is a different state from being disabled or deleted. The right mechanism must be used and actual publication verified.
+
+Do not remove the old public key immediately after the first new token is issued with the new key. Existing tokens may still be valid.
+
+## 11. Calculating When the Overlap Ends
+
+For planning purposes, the time to remove the old key must consider:
 
 ```text
-10:00:00 -> lần ký cuối bằng K0
-15 phút -> vòng đời tối đa liên quan theo hợp đồng
-30 giây -> dung sai
-2 phút  -> biên vận hành đã chọn
-
-Mốc kế hoạch sớm nhất theo các giả định này: 10:17:30
+Actual last issuance with the old key
++ maximum lifetime of related tokens/messages that must remain accepted
++ clock skew tolerance
++ appropriate operational and propagation margin
 ```
 
-Không dùng các con số trên như mặc định của Keycloak. Phải tính từ cấu hình và token thật.
-
-Nếu một client vẫn ghi đè dùng thuật toán hoặc khóa cũ và tiếp tục phát hành, mốc “lần ký cuối” chưa đạt. Cũng cần xét những bên xác minh ngoài API access token, nếu họ sử dụng thông điệp được ký bởi khóa đó.
-
-JWKS cache không tự kéo dài `exp` của token. Tuy nhiên, loại khóa khỏi JWKS cũng không bảo đảm mọi bên nhận lập tức xóa khóa đã cache. Hai thời gian này cần được quản lý riêng.
-
-## 12. Đổi thuật toán khó hơn đổi khóa cùng thuật toán
-
-Chuyển từ một khóa RSA sang khóa RSA khác cùng thuật toán chủ yếu thay material và `kid`. Chuyển sang một họ thuật toán khác còn cần chuẩn bị bên nhận.
-
-Một kế hoạch đổi thuật toán có thể cần:
-
-- Kiểm tra mọi thư viện và API hỗ trợ thuật toán đích.
-- Cấu hình allowlist chấp nhận tập chuyển tiếp có chủ đích.
-- Chuẩn bị provider cùng khóa phù hợp.
-- Xử lý realm default và những client override.
-- Kiểm thử token cũ và mới trong thời gian chồng lấn.
-- Thu hẹp lại cấu hình khi điều kiện kết thúc đạt.
-
-Không cho token tự quyết định một thuật toán ngoài kế hoạch chuyển tiếp. Tập được chấp nhận phải là cấu hình rõ của bên nhận.
-
-Nếu cùng khóa hoặc provider liên quan tới giao thức khác như SAML, kiểm tra metadata, chứng thư và cache của những bên đó theo giao thức riêng. Không mặc định quy trình JWT/JWKS tự cập nhật mọi service provider SAML.
-
-## 13. Lộ khóa riêng là tình huống khác rotation định kỳ
-
-Nếu K0 bị nghi lộ, attacker có thể tạo token mới bằng K0. Khi đó không thể chỉ đợi những token hợp lệ đã phát hành hết hạn rồi cho rằng rủi ro kết thúc.
-
-Cần có kế hoạch ứng phó phù hợp:
+Purely illustrative example:
 
 ```text
-Ngăn tiếp tục ký bằng khóa bị ảnh hưởng
-Thiết lập nguồn ký an toàn
-Loại hoặc vô hiệu hóa niềm tin vào khóa bị lộ theo phạm vi
-Cập nhật hoặc làm mất hiệu lực cache ở bên xác minh
-Đánh giá token, phiên và quyền có thể đã bị giả mạo
-Bảo toàn audit và điều tra nguồn lộ
+10:00:00 -> last signing with K0
+15 minutes -> maximum relevant lifetime per contract
+30 seconds -> clock skew
+2 minutes  -> chosen operational margin
+
+Earliest planned milestone under these assumptions: 10:17:30
 ```
 
-Loại K0 khỏi JWKS chưa chắc khiến một API đang giữ public key K0 trong cache ngừng tin ngay. Cần phối hợp với bên xác minh và kiểm thử hành vi chặn thực tế.
+Do not use the numbers above as Keycloak defaults. Calculate from actual configuration and tokens.
 
-Một attacker giữ khóa riêng có thể tự đặt claim thời gian trong token giả. Vì vậy, kế hoạch sự cố không được chỉ dựa vào thời hạn của những token mà Keycloak đã phát hành hợp lệ.
+If a client still overrides to use the old algorithm or key and continues issuing, the "last signing" milestone has not been reached. Also consider verifiers outside access-token APIs if they consume messages signed by that key.
 
-Việc chặn khẩn cấp có thể làm một số token thật cũng bị từ chối. Cần quản lý ảnh hưởng khả dụng như một phần của quyết định ứng phó, không âm thầm giữ niềm tin vào khóa bị lộ để tránh lỗi.
+JWKS caching does not extend a token's `exp`. However, removing a key from JWKS also does not guarantee every recipient immediately evicts the cached key. These two timeframes must be managed separately.
 
-## 14. Ma trận kiểm thử khóa và thuật toán
+## 12. Changing Algorithms Is Harder Than Changing Keys Within the Same Algorithm
 
-| Ca thử | Kết quả mong muốn |
+Moving from one RSA key to another RSA key with the same algorithm mainly changes key material and `kid`. Moving to a different algorithm family also requires preparing recipients.
+
+An algorithm migration plan may require:
+
+- Verifying all libraries and APIs support the target algorithm.
+- Configuring allowlists to accept the intentional transition set.
+- Preparing appropriate providers and keys.
+- Handling the realm default and any client overrides.
+- Testing both old and new tokens during the overlap period.
+- Narrowing the configuration once retirement criteria are met.
+
+Do not let tokens dictate an algorithm outside the transition plan. The accepted set must be an explicit configuration on the recipient.
+
+If the same key or provider is involved in other protocols such as SAML, check metadata, certificates, and caches of those parties according to their own protocol. Do not assume a JWT/JWKS process automatically updates every SAML service provider.
+
+## 13. Private Key Compromise Differs from Routine Rotation
+
+If K0 is suspected compromised, an attacker can forge new tokens with K0. In that case, you cannot simply wait for legitimately issued tokens to expire and assume the risk is over.
+
+An appropriate response plan is needed:
+
+```text
+Stop further signing with the affected key
+Establish a secure signing source
+Remove or invalidate trust in the compromised key according to scope
+Update or invalidate caches at verifiers
+Assess tokens, sessions, and permissions that may have been forged
+Preserve audit records and investigate the source of the leak
+```
+
+Removing K0 from JWKS will not necessarily make an API holding K0's public key in cache stop trusting it immediately. Coordination with verifiers and testing actual blocking behavior are required.
+
+An attacker holding the private key can set time claims in forged tokens themselves. Therefore, an incident plan must not rely solely on the expiration of tokens legitimately issued by Keycloak.
+
+Emergency blocking may cause some legitimate tokens to be rejected as well. Availability impact must be managed as part of the response decision rather than silently keeping trust in a compromised key to avoid errors.
+
+## 14. Key and Algorithm Verification Matrix
+
+| Test case | Expected result |
 | --- | --- |
-| Token ký bằng khóa hiện tại | Các bên nhận xác minh thành công theo hợp đồng |
-| Token có payload bị sửa | Bị từ chối |
-| Token có thuật toán ngoài allowlist | Bị từ chối |
-| Khóa của issuer khác có cùng `kid` | Không được tin chỉ vì trùng ID |
-| Thêm khóa mới trước khi chuyển ký | JWKS và bên nhận xử lý được theo kế hoạch |
-| Token trước và sau chuyển khóa | Đều xử lý đúng trong giai đoạn chồng lấn |
-| Một client còn override thuật toán cũ | Được phát hiện, không kết thúc chồng lấn quá sớm |
-| Unknown `kid` | Làm mới có giới hạn rồi từ chối nếu không có khóa phù hợp |
-| JWKS tạm lỗi | Chỉ dùng cache theo chính sách, không bỏ chữ ký |
-| Node mới hoặc node phục hồi | Có trạng thái khóa và khả năng ký/xác minh đúng |
-| Khóa cũ được loại theo kế hoạch | Không còn phụ thuộc hợp lệ chưa xử lý |
-| Giả lập sự cố lộ khóa trong lab | Bên nhận ngừng tin khóa cũ theo thời gian mục tiêu |
+| Token signed with current key | Recipients verify successfully per contract |
+| Token with modified payload | Rejected |
+| Token with algorithm outside allowlist | Rejected |
+| Key from another issuer with same `kid` | Not trusted merely because the ID matches |
+| New key added before signing switch | JWKS and recipients handle it as planned |
+| Tokens before and after key switch | Both processed properly during overlap phase |
+| A client still overriding old algorithm | Detected; overlap is not ended prematurely |
+| Unknown `kid` | Bounded refresh then rejected if no matching key exists |
+| Temporary JWKS failure | Uses cache only per policy; never skips signature check |
+| New or recovered node | Has correct key state and signing/verification capability |
+| Old key retired per plan | No unresolved legitimate dependencies remain |
+| Simulated key compromise drill in lab | Recipients stop trusting old key within target time |
 
-Dùng môi trường và token kiểm thử phù hợp. Không phát tán private key sản xuất để tạo token âm hoặc đưa token thật lên website giải mã công cộng.
+Use appropriate test environments and test tokens. Do not distribute production private keys to craft negative tokens or paste real tokens into public decoding websites.
 
-## 15. Theo dõi và ghi nhận vòng đời khóa
+## 15. Tracking and Recording Key Lifecycle
 
-Một registry vận hành có thể ghi:
+An operational registry can record:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Realm, provider, usage và thuật toán | Xác định phạm vi |
-| `kid` hoặc tham chiếu khóa phù hợp | Đối chiếu token và JWKS |
-| Trạng thái cùng priority | Hiểu lựa chọn ký hiện tại |
-| Nguồn lưu và chủ sở hữu | Quản lý truy cập và khả dụng |
-| Thời điểm kích hoạt, ngừng ký và loại bỏ | Theo dõi rotation |
-| Bên nhận và chính sách cache | Ước lượng lan truyền |
-| Kết quả kiểm thử và kế hoạch sự cố | Chứng minh khả năng vận hành |
+| Realm, provider, usage, and algorithm | Identify scope |
+| `kid` or appropriate key reference | Correlate tokens and JWKS |
+| State and priority | Understand current signing selection |
+| Storage source and owner | Manage access and availability |
+| Activation, signing-stop, and retirement timestamps | Track rotation |
+| Recipients and cache policies | Estimate propagation |
+| Test results and incident plan | Demonstrate operational readiness |
 
-Theo dõi tăng lỗi unknown key, signature validation hoặc algorithm mismatch sau thay đổi. Dùng `kid` và issuer đã được xử lý an toàn để tương quan; không ghi raw JWT hoặc private material.
+Monitor spikes in unknown key, signature validation, or algorithm mismatch errors after changes. Use safely handled `kid` and issuer values for correlation; do not log raw JWTs or private material.
 
-Realm signing keys tạo ra niềm tin mật mã, còn thuật toán xác định cách niềm tin đó được kiểm tra. Vận hành đúng cần giữ đồng bộ nguồn khóa, cấu hình phát hành, JWKS và bên xác minh, đồng thời phân biệt rõ rotation định kỳ với việc thu hồi niềm tin khi khóa bị lộ.
+Realm signing keys establish cryptographic trust, while algorithms define how that trust is verified. Proper operation requires keeping key sources, issuance configuration, JWKS, and verifiers synchronized, while clearly distinguishing routine rotation from revoking trust when a key is compromised.

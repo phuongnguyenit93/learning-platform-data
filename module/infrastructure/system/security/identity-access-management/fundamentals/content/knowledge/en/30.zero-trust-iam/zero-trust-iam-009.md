@@ -1,175 +1,175 @@
 # Micro-perimeter
 
-## 1. Micro-perimeter là gì?
+## 1. What is a micro-perimeter?
 
-**Micro-perimeter** là ranh giới bảo vệ có phạm vi nhỏ quanh một tài nguyên hoặc một nhóm tài nguyên liên quan. Tại ranh giới đó, hệ thống kiểm soát chủ thể nào được truy cập, được thực hiện hành động nào và phải đáp ứng điều kiện gì.
+A **micro-perimeter** is a small-scope protective boundary around a resource or a group of related resources. At that boundary, the system controls which principals may access it, which actions may be performed, and which conditions must be satisfied.
 
-Trong bài học này, tài nguyên có thể là một API, dịch vụ, workload, cơ sở dữ liệu hoặc một nhóm thành phần có cùng yêu cầu bảo vệ. Micro-perimeter là cách tổ chức ranh giới kiểm soát; nó không phải tên của một giao thức hay một sản phẩm cụ thể.
+In this lesson, a resource can be an API, service, workload, database, or group of components sharing protection requirements. Micro-perimeter is a way of organizing control boundaries; it is not the name of a specific protocol or product.
 
-Hướng tiếp cận này phù hợp với nguyên tắc Zero Trust tập trung bảo vệ tài nguyên và không cấp sự tin cậy ngầm chỉ từ vị trí mạng. Một kết nối đến từ mạng nội bộ vẫn cần được đánh giá theo quyền truy cập tương ứng. [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
+This approach aligns with Zero Trust principles focusing on protecting resources and granting no implicit trust solely from network location. A connection arriving from the internal network still needs evaluation against corresponding access permissions. [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
 
-Ví dụ, một ứng dụng có dịch vụ tài liệu, dịch vụ tìm kiếm và dịch vụ quản trị identity. Việc người dùng được truy cập dịch vụ tài liệu không có nghĩa người đó được kết nối trực tiếp vào cơ sở dữ liệu hoặc gọi API quản trị identity.
+For example, an application has a document service, a search service, and an identity administration service. A user being allowed to access the document service does not mean that user may connect directly to the database or call the identity administration API.
 
-Mục tiêu của micro-perimeter là thu hẹp những gì một lần cấp quyền cho phép và giới hạn các đường truy cập không cần thiết giữa các tài nguyên. Nếu một thành phần gặp sự cố hoặc bị chiếm quyền, những ranh giới còn lại có thể hạn chế khả năng lan sang thành phần khác.
+The goal of a micro-perimeter is to narrow what a single grant permits and limit unnecessary access paths between resources. If one component experiences an incident or compromise, remaining boundaries can limit spread to other components.
 
-## 2. Từ một vành đai lớn đến các ranh giới theo tài nguyên
+## 2. From one large perimeter to resource-oriented boundaries
 
-Một mô hình dựa chủ yếu vào vành đai mạng có thể tạo giả định rằng sau khi vào mạng nội bộ, người dùng hoặc máy chủ được phép tiếp cận nhiều tài nguyên phía trong.
-
-```text
-Mô hình có vùng nội bộ rộng:
-
-Người dùng → Cổng vào mạng → Vùng nội bộ
-                              ├── Dịch vụ tài liệu
-                              ├── Dịch vụ quản trị identity
-                              └── Cơ sở dữ liệu
-```
-
-Nếu bên trong có quá nhiều kết nối được phép mặc định, một tài khoản hoặc workload bị chiếm quyền có thể tạo điểm xuất phát cho truy cập tiếp sang các tài nguyên khác. Hành vi di chuyển từ một điểm đã bị xâm nhập sang điểm khác thường được gọi là **lateral movement**.
-
-Với micro-perimeter, mỗi đường truy cập cần thiết được xác định rõ hơn:
+A model built primarily around a network perimeter can create the assumption that once inside the internal network, users or hosts are permitted to reach many internal resources.
 
 ```text
-Người dùng → Điểm kiểm soát tài liệu → Dịch vụ tài liệu
-                                          ↓
-                             Quyền riêng tới dữ liệu tài liệu
+Model with broad internal zone:
 
-Quản trị viên → Điểm kiểm soát quản trị → Dịch vụ identity
-
-Worker tìm kiếm → Điểm kiểm soát API lập chỉ mục → Dịch vụ tài liệu
+User → Network gateway → Internal zone
+                           ├── Document service
+                           ├── Identity administration service
+                           └── Database
 ```
 
-Sơ đồ chỉ minh họa ranh giới logic. Các điểm kiểm soát có thể được triển khai bằng nhiều thành phần khác nhau, không nhất thiết mỗi tài nguyên phải có một thiết bị mạng riêng.
+If too many internal connections are permitted by default, a compromised account or workload can serve as a launchpad for reaching other resources. Moving from one compromised point to another is commonly called **lateral movement**.
 
-Một ranh giới nhỏ cũng không tạo sự tin cậy vô điều kiện cho mọi thứ bên trong. Nếu gộp nhiều thành phần vào một micro-perimeter, cần hiểu rõ các quyền và luồng còn tồn tại giữa chúng. Gộp toàn bộ ứng dụng và mọi dữ liệu vào một vùng rồi chỉ đổi tên thành micro-perimeter không làm phạm vi truy cập thực tế nhỏ đi.
+With micro-perimeters, each required access path is defined more explicitly:
 
-## 3. Phân biệt những khái niệm gần nhau
+```text
+User → Document control point → Document service
+                                       ↓
+                         Separate permissions to document data
 
-| Khái niệm | Trọng tâm | Quan hệ với micro-perimeter |
+Administrator → Admin control point → Identity service
+
+Search worker → Indexing API control point → Document service
+```
+
+The diagram only illustrates logical boundaries. Control points can be implemented using diverse components; not every resource requires its own dedicated network appliance.
+
+A small boundary also does not create unconditional trust for everything inside it. If multiple components are grouped inside one micro-perimeter, clearly understand the permissions and flows remaining between them. Putting the whole application and all data into one zone and merely renaming it a micro-perimeter does not shrink effective access scope.
+
+## 3. Distinguishing closely related concepts
+
+| Concept | Focus | Relationship to micro-perimeter |
 |---|---|---|
-| Network segmentation | Chia mạng thành các vùng và kiểm soát luồng giữa vùng | Có thể tạo một lớp ranh giới, nhưng chưa mô tả đủ quyền với đối tượng nghiệp vụ |
-| Micro-segmentation | Kiểm soát luồng ở phạm vi nhỏ hơn, như workload hoặc nhóm workload | Có thể hỗ trợ hình thành micro-perimeter quanh tài nguyên |
-| Authentication | Xác minh chủ thể hoặc bằng chứng nhận dạng | Cung cấp identity để đánh giá truy cập tại ranh giới |
-| Authorization | Quyết định hành động nào được phép với tài nguyên | Xác định quyền cụ thể được thực thi tại ranh giới |
-| Micro-perimeter | Phạm vi bảo vệ quanh tài nguyên và các đường truy cập của nó | Kết hợp vị trí kiểm soát với chính sách và giới hạn quyền |
-| Tenant data boundary | Ranh giới dữ liệu giữa các tenant | Cần được bảo vệ ngay cả khi nhiều tenant dùng chung một dịch vụ trong cùng micro-perimeter |
+| Network segmentation | Dividing network into zones and controlling flows between zones | Can create one boundary layer, yet does not fully describe permissions on business objects |
+| Micro-segmentation | Controlling flows at smaller scope, such as workloads or workload groups | Can help form micro-perimeters around resources |
+| Authentication | Verifying principal or identification evidence | Supplies identity for evaluating access at the boundary |
+| Authorization | Deciding which actions are permitted on a resource | Defines specific permissions enforced at the boundary |
+| Micro-perimeter | Protective scope around a resource and its access paths | Combines checkpoint placement with policies and permission limits |
+| Tenant data boundary | Data boundary between tenants | Must be protected even when multiple tenants share one service inside the same micro-perimeter |
 
-Ví dụ, firewall cho phép dịch vụ tìm kiếm kết nối cổng API của dịch vụ tài liệu. Quy tắc đó chưa trả lời dịch vụ tìm kiếm được đọc tài liệu tenant nào, được gọi endpoint nào hoặc có được sửa tài liệu không. Các quyết định đó cần kiểm soát identity và phân quyền ở lớp hiểu được ý nghĩa yêu cầu.
+For example, a firewall permits the search service to connect to the document service's API port. That rule does not answer which tenant's documents the search service may read, which endpoints it may call, or whether it may edit documents. Those decisions require identity and authorization controls at a layer that understands request semantics.
 
-Ngược lại, kiểm tra quyền trong ứng dụng không làm các cổng quản trị hoặc đường kết nối cơ sở dữ liệu tự động an toàn. Kiểm soát mạng và kiểm soát IAM có thể bổ sung cho nhau thay vì thay thế hoàn toàn cho nhau.
+Conversely, permission checks inside an application do not automatically secure administrative ports or database connection paths. Network controls and IAM controls complement rather than fully replace each other.
 
-## 4. Một micro-perimeter cần xác định những gì?
+## 4. What must a micro-perimeter define?
 
-### 4.1. Tài nguyên được bảo vệ
+### 4.1. Protected resources
 
-Cần biết chính xác ranh giới đang bao quanh gì: API đọc tài liệu, chức năng export, cổng quản trị hay kho lưu trữ. Một dịch vụ có thể chứa cả chức năng thông thường lẫn chức năng đặc quyền, vì vậy tên dịch vụ chưa đủ để biểu diễn mọi mức quyền.
+Know precisely what the boundary surrounds: document-reading APIs, export features, admin ports, or storage repositories. One service may hold both ordinary and privileged functions, so a service name alone cannot express all permission levels.
 
-Việc xác định tài nguyên còn cần bao gồm các đường truy cập phụ: endpoint nội bộ, cổng quản trị, tác vụ nền, bản sao dữ liệu và công cụ hỗ trợ vận hành.
+Resource identification must also include secondary access paths: internal endpoints, admin ports, background tasks, data replicas, and operational support tools.
 
-### 4.2. Chủ thể được phép đi qua
+### 4.2. Principals permitted to cross
 
-Chủ thể có thể là người dùng, thiết bị, ứng dụng hoặc workload. Cần phân biệt identity thật sự với một địa chỉ mạng hoặc nhãn do client tự khai.
+Principals can be users, devices, applications, or workloads. Distinguish real identity from a network address or a client-asserted label.
 
-Ví dụ, policy có thể cho phép workload `search-indexer` đọc một tập tài liệu phục vụ lập chỉ mục. Nó không nên cho phép mọi máy cùng subnet làm điều đó chỉ vì workload hợp lệ cũng nằm trong subnet ấy.
+For example, policy may allow workload `search-indexer` to read a set of documents for indexing. It should not allow every machine on the same subnet to do so simply because the valid workload happens to sit in that subnet.
 
-### 4.3. Hành động và phạm vi dữ liệu
+### 4.3. Actions and data scope
 
-Một kết nối thành công chưa phải quyền thực hiện mọi thao tác. Policy cần mô tả hành động, tài nguyên và phạm vi dữ liệu, chẳng hạn:
+A successful connection is not permission to perform every operation. Policy must describe action, resource, and data scope, such as:
 
 ```text
 search-indexer:
-  Được đọc nội dung cần thiết qua API lập chỉ mục.
-  Chỉ trong phạm vi tenant và tác vụ được giao.
-  Không được sửa role, xóa tài liệu hoặc truy vấn trực tiếp cơ sở dữ liệu.
+  Allowed to read necessary content via the indexing API.
+  Only within assigned tenant and task scope.
+  Not allowed to edit roles, delete documents, or query the database directly.
 ```
 
-Đối với người dùng, role cũng cần được diễn giải trong phạm vi tenant hoặc tổ chức tương ứng. Một người quản trị tenant An Phú không có quyền quản trị tenant Bình Minh chỉ vì hai tenant được phục vụ bởi cùng một API.
+For users, roles must also be interpreted within the corresponding tenant or organization scope. An administrator of tenant An Phu has no permission to administer tenant Binh Minh just because both tenants are served by the same API.
 
-### 4.4. Điểm thực thi chính sách
+### 4.4. Policy enforcement point
 
-**Policy enforcement point**, viết tắt là **PEP**, là nơi áp dụng quyết định truy cập. Trong một thiết kế cụ thể, đó có thể là proxy, gateway, thành phần trên host hoặc kiểm tra trong ứng dụng.
+A **policy enforcement point**, abbreviated **PEP**, is where access decisions are applied. In a given design, this may be a proxy, gateway, host-level component, or in-application check.
 
-Một policy chỉ có giá trị bảo vệ khi yêu cầu thực tế đi qua một điểm kiểm soát phù hợp. Nếu người gọi có đường kết nối trực tiếp tới backend bỏ qua gateway, kiểm tra tại gateway không bao phủ đường đó.
+A policy provides protection only when actual requests pass through an appropriate control point. If callers have a direct path to the backend bypassing the gateway, checks at the gateway do not cover that path.
 
-### 4.5. Điều kiện, vòng đời và audit
+### 4.5. Conditions, lifecycle, and auditing
 
-Quyền truy cập có thể phụ thuộc trạng thái tài khoản, độ mới xác thực, trạng thái thiết bị hoặc credential workload. Ranh giới cần có cách phản ánh thay đổi quyền, hết hạn và thu hồi.
+Access rights may depend on account state, authentication freshness, device state, or workload credentials. Boundaries need ways to reflect permission changes, expirations, and revocations.
 
-Audit cần cho biết ai đã yêu cầu, tài nguyên nào được nhắm tới, hành động gì được cho phép hoặc từ chối và policy nào được áp dụng. Không đưa token hay bí mật đầy đủ vào log để thay thế định danh và mã truy vết.
+Audits must show who requested, which resource was targeted, which action was allowed or denied, and which policy was applied. Do not place full tokens or secrets in logs as a substitute for identifiers and trace IDs.
 
-## 5. IAM đưa identity vào ranh giới bảo vệ
+## 5. IAM brings identity into protective boundaries
 
-Một ranh giới chỉ dựa trên địa chỉ IP có thể không theo sát workload được tạo mới, di chuyển hoặc dùng chung hạ tầng. IAM giúp liên kết truy cập với chủ thể và quyền được cấp cho chủ thể đó.
+A boundary relying solely on IP addresses may fail to track workloads as they are newly created, moved, or share infrastructure. IAM helps tie access to principals and the permissions granted to them.
 
-Ở mức kiến trúc ứng dụng, cần xem xét identity của cả người dùng lẫn dịch vụ thực hiện lời gọi, kết hợp với các kiểm soát mạng phù hợp. Đây cũng là hướng được trình bày trong mô hình truy cập cho ứng dụng cloud-native của NIST. [NIST SP 800-207A](https://csrc.nist.gov/pubs/sp/800/207/a/final).
+At the application architecture level, consider the identities of both users and calling services alongside appropriate network controls. This aligns with the approach presented in NIST's access model for cloud-native applications. [NIST SP 800-207A](https://csrc.nist.gov/pubs/sp/800/207/a/final).
 
-### 5.1. Người dùng gọi một ứng dụng
+### 5.1. User calling an application
 
-Người dùng đăng nhập để có phiên hoặc credential phù hợp. Khi gọi API, hệ thống phải kiểm tra credential, chủ thể, tenant và quyền với hành động cụ thể.
+The user logs in to obtain an appropriate session or credential. When calling an API, the system must verify credential, principal, tenant, and permissions for the specific action.
 
-Một token được chấp nhận cho dịch vụ tài liệu không nên được mặc nhiên chấp nhận ở API quản trị identity. Dịch vụ nhận cần kiểm tra credential có được cấp cho mục đích và đích sử dụng mà nó chấp nhận hay không, ngoài việc kiểm tra thời hạn và tính xác thực.
+A token accepted for the document service should not automatically be accepted at the identity administration API. The receiving service must verify whether the credential was issued for a purpose and target audience it accepts, in addition to checking expiration and authenticity.
 
-Nếu gateway truyền identity qua header tới backend, cần có một mô hình tin cậy rõ ràng. Backend không được chấp nhận một header như `X-User-Role: admin` từ bất kỳ client nào. Đường truyền, bên được phép tạo thông tin và cách loại bỏ hoặc xác minh dữ liệu do bên ngoài gửi phải được thiết kế đồng bộ.
+If a gateway passes identity via headers to a backend, a clear trust model is required. The backend must not accept a header like `X-User-Role: admin` from just any client. Transport paths, authorized information creators, and ways of stripping or verifying externally sent data must be designed consistently.
 
-### 5.2. Dịch vụ gọi dịch vụ
+### 5.2. Service calling service
 
-Một workload cần identity và credential riêng đủ để thực hiện nhiệm vụ được giao. Dùng chung một credential quản trị cho mọi dịch vụ khiến các micro-perimeter khó phân biệt chủ thể và làm phạm vi ảnh hưởng khi credential bị lộ lớn hơn.
+A workload needs its own identity and credentials sufficient for its assigned task. Sharing a single admin credential across all services makes it hard for micro-perimeters to distinguish principals and enlarges the blast radius if the credential leaks.
 
-Nếu dịch vụ A gọi B thay người dùng, B cần biết thẩm quyền của lời gọi đến từ đâu: người dùng, workload hay một cơ chế ủy quyền cụ thể. Không nên lấy quyền rộng của A làm lý do để đáp ứng mọi yêu cầu mà bất kỳ người dùng nào gửi cho A.
+If service A calls B on behalf of a user, B needs to know where the call's authority comes from: user, workload, or a specific delegation mechanism. Do not use A's broad permissions as a reason to fulfill any request any user sends to A.
 
-Ví dụ, người dùng chỉ được export tài liệu của An Phú. Worker export có quyền kỹ thuật để tạo file, nhưng yêu cầu của người dùng không được phép tùy ý chuyển thành một tác vụ xuất dữ liệu Bình Minh.
+For instance, a user is only allowed to export An Phu's documents. The export worker has technical permissions to generate files, yet a user's request must not arbitrarily turn into a Binh Minh data-export task.
 
-### 5.3. mTLS không tự tạo quyền nghiệp vụ
+### 5.3. mTLS does not automatically create business permissions
 
-TLS bảo vệ kênh truyền theo cấu hình và cách xác minh được sử dụng. Với mTLS, hai đầu có thể xác minh chứng thư của nhau. Tuy nhiên, việc có chứng thư hợp lệ trong một miền tin cậy không đồng nghĩa được gọi mọi endpoint hoặc đọc mọi dữ liệu.
+TLS protects transport channels per the configuration and verification used. With mTLS, two ends can verify each other's certificates. However, having a valid certificate within a trust domain does not mean being allowed to call every endpoint or read all data.
 
-Hệ thống vẫn cần ánh xạ bằng chứng kết nối tới identity được chấp nhận, sau đó kiểm tra quyền của identity đó với tài nguyên và hành động. Một workload có thể được phép gọi endpoint lập chỉ mục nhưng bị từ chối ở endpoint quản trị, dù cả hai sử dụng cùng một kết nối được bảo vệ.
+The system must still map connection evidence to an accepted identity, then check that identity's permissions against the resource and action. A workload may be allowed to call the indexing endpoint yet be denied at the admin endpoint, even when both use the same protected connection.
 
-## 6. Kiểm soát cả đường vào, đường ngang và đường ra
+## 6. Controlling ingress, lateral, and egress paths
 
-### Đường vào tài nguyên
+### Ingress paths to resources
 
-Đường vào gồm các yêu cầu từ người dùng hoặc hệ thống khác tới tài nguyên. Cần xác định ai được tiếp cận, giao thức nào được dùng và hành động nào được phép sau khi kết nối được thiết lập.
+Ingress covers requests from users or other systems reaching a resource. Define who may reach it, which protocols are used, and which actions are allowed after connection establishment.
 
-Một API gateway có thể chặn credential sai hoặc route không được phép. Ứng dụng phía sau vẫn có thể cần kiểm tra quyền trên từng tài liệu vì gateway không có đủ ngữ cảnh sở hữu tài liệu hoặc membership hiện tại.
+An API gateway can block invalid credentials or disallowed routes. Backend applications may still need per-document permission checks because the gateway lacks full document-ownership or current-membership context.
 
-### Đường giữa các workload
+### Lateral paths between workloads
 
-Hai workload cùng chạy trong một môi trường không mặc nhiên có quyền gọi nhau. Cần ghi rõ những quan hệ như `document-api → document-store`, thay vì cho phép mọi workload kết nối mọi cổng nội bộ.
+Two workloads running in the same environment do not implicitly have permission to call each other. Explicitly specify relationships such as `document-api → document-store`, rather than letting every workload connect to every internal port.
 
-Một dependency hợp lệ cũng cần phạm vi quyền. Quyền kết nối tới cơ sở dữ liệu không nên đồng nghĩa quyền sửa schema, đọc mọi bảng hay quản trị identity nếu nghiệp vụ chỉ cần đọc một tập dữ liệu giới hạn.
+A valid dependency also needs permission scope. Permission to connect to a database should not mean permission to alter schemas, read every table, or administer identities if business logic only needs to read a limited dataset.
 
-### Đường ra khỏi phạm vi bảo vệ
+### Egress paths leaving the boundary
 
-Kiểm soát outbound hoặc egress giúp giới hạn những đích mà tài nguyên được phép kết nối. Chẳng hạn, worker export có thể cần ghi file vào một kho được chỉ định nhưng không cần gửi dữ liệu tới một dịch vụ bên ngoài tùy ý.
+Outbound or egress control helps limit which destinations a resource may connect to. For example, an export worker may need to write files to a designated store without needing to send data to arbitrary external services.
 
-Giới hạn egress có thể hỗ trợ giảm một số đường truyền dữ liệu trái phép, nhưng không bảo đảm loại bỏ mọi khả năng rò rỉ. Một thành phần đã bị chiếm quyền vẫn có thể lạm dụng các đích và hành động vốn được phép. Cần kết hợp giới hạn đích, quyền dữ liệu, quan sát và xử lý sự cố.
+Egress restrictions can help reduce certain unauthorized data-transfer paths, yet they do not guarantee eliminating all leakage risks. A compromised component can still abuse legitimately permitted destinations and actions. Combine destination limits, data permissions, observability, and incident response.
 
-Các dependency phụ như phân giải tên, đồng bộ thời gian hoặc thu thập log cũng cần được xem xét. Bỏ sót chúng có thể gây gián đoạn; cho phép quá rộng chỉ để tránh gián đoạn lại làm ranh giới yếu đi.
+Supporting dependencies such as name resolution, time synchronization, or log collection must also be considered. Missing them can cause outages; allowing too broadly just to avoid outages weakens the boundary.
 
-## 7. Ví dụ thiết kế cho dịch vụ tài liệu
+## 7. Design example for a document service
 
-Giả sử hệ thống có bốn thành phần:
+Suppose the system has four components:
 
-- `document-api`: xử lý đọc và cập nhật tài liệu.
-- `search-indexer`: đọc dữ liệu cần thiết để lập chỉ mục.
-- `export-worker`: tạo file export từ tác vụ đã được chấp thuận.
-- `identity-admin-api`: quản trị identity và role binding.
+- `document-api`: handles reading and updating documents.
+- `search-indexer`: reads data needed for indexing.
+- `export-worker`: generates export files from approved tasks.
+- `identity-admin-api`: administers identities and role bindings.
 
-Cơ sở dữ liệu tài liệu và kho file export là các tài nguyên cần quyền riêng. Một ma trận truy cập minh họa có thể như sau:
+The document database and export file store are resources needing separate permissions. An illustrative access matrix might look like:
 
-| Chủ thể | Đích | Hành động cho phép | Giới hạn |
+| Principal | Target | Permitted action | Limits |
 |---|---|---|---|
-| Thành viên tenant | `document-api` | Đọc hoặc sửa theo role | Đúng tenant và tài liệu được cấp quyền |
-| `search-indexer` | API lập chỉ mục của `document-api` | Đọc trường cần cho chỉ mục | Đúng phạm vi tác vụ; không sửa role hoặc tài liệu |
-| `export-worker` | API dữ liệu export | Đọc tập dữ liệu export được giao | Tác vụ hợp lệ, đúng tenant và phạm vi được chấp thuận |
-| `export-worker` | Kho file export | Tạo file kết quả | Gắn file với đúng tenant và job |
-| `document-api` | Kho dữ liệu tài liệu | Truy cập theo nhiệm vụ ứng dụng | Dùng quyền dữ liệu và tenant context phù hợp |
-| Quản trị viên được cấp quyền | `identity-admin-api` | Quản trị theo quyền hiện tại | Kiểm soát đặc quyền, tenant và điều kiện xác thực |
+| Tenant member | `document-api` | Read or edit per role | Right tenant and granted documents |
+| `search-indexer` | Indexing API of `document-api` | Read fields needed for indexing | Exact task scope; no editing roles or documents |
+| `export-worker` | Export data API | Read assigned export dataset | Valid task, right tenant and approved scope |
+| `export-worker` | Export file store | Create result files | Tie file to right tenant and job |
+| `document-api` | Document data store | Access per application responsibility | Use appropriate data permissions and tenant context |
+| Authorized administrator | `identity-admin-api` | Administer per current permissions | Privileged, tenant, and authentication controls |
 
-Những quan hệ không có nhu cầu nghiệp vụ cần bị từ chối theo chính sách mặc định. Ví dụ, `search-indexer` không cần truy cập cơ sở dữ liệu trực tiếp và không cần gọi `identity-admin-api`.
+Relationships with no business need must be denied by default policy. For example, `search-indexer` does not need direct database access and does not need to call `identity-admin-api`.
 
-### Policy minh họa
+### Illustrative policy
 
 ```yaml
 policy:
@@ -185,110 +185,110 @@ policy:
       documentWithinAssignedScope: true
 ```
 
-Đây là mô tả ý định chính sách, không phải cú pháp của một sản phẩm có thể áp dụng trực tiếp. Các giá trị điều kiện phải được tính từ nguồn tin cậy ở phía máy chủ; client không được tự gửi `tenantMatchesAssignedJob: true` rồi coi là đã đáp ứng.
+This describes policy intent, not syntax of a directly applicable product. Condition values must be computed from trusted server-side sources; clients must not send `tenantMatchesAssignedJob: true` themselves and have it treated as met.
 
-Policy cũng cần được phân chia theo nơi có đủ thông tin. Lớp mạng có thể giới hạn workload nào được kết nối API. Lớp nhận dạng xác minh workload. Lớp ứng dụng kiểm tra job, tenant và tài liệu. Không nên giả định một lớp kiểm soát kết nối có thể tự thực thi đầy đủ mọi điều kiện nghiệp vụ trong bảng.
+Policy must also be divided according to where sufficient information resides. The network layer can limit which workloads connect to the API. The identity layer verifies the workload. The application layer checks job, tenant, and document. Never assume a connectivity-control layer can enforce all business conditions in the table on its own.
 
-### Luồng đánh giá một yêu cầu
+### Request evaluation flow
 
 ```text
-1. Xác minh nguồn gọi và credential dùng cho API đích.
-2. Xác định identity của workload và người được đại diện, nếu có.
-3. Lấy job và tenant từ ngữ cảnh đã được xác minh.
-4. Kiểm tra action và phạm vi tài liệu được phép.
-5. Áp dụng các điều kiện và trạng thái quyền hiện tại.
-6. Thực hiện truy cập trong phạm vi đó và ghi audit cần thiết.
+1. Verify caller source and credential used for target API.
+2. Identify workload identity and represented user, if any.
+3. Extract job and tenant from verified context.
+4. Check action and permitted document scope.
+5. Apply current conditions and permission state.
+6. Execute access within that scope and log necessary audit records.
 ```
 
-Đường truy cập dữ liệu bên dưới cũng phải giữ tenant context. Một API đã kiểm tra đúng tenant nhưng sử dụng truy vấn thiếu phạm vi tenant vẫn có thể trả sai dữ liệu.
+Underlying data access paths must also preserve tenant context. An API that checked the right tenant yet executes a query missing tenant scope can still return wrong data.
 
-## 8. Những đường đi vòng cần được đóng
+## 8. Bypass paths that must be closed
 
-Một micro-perimeter không bao phủ tài nguyên nếu vẫn tồn tại một đường khác cho phép tiếp cận cùng dữ liệu với kiểm soát yếu hơn.
+A micro-perimeter does not cover a resource if another path still allows reaching the same data with weaker controls.
 
-| Đường đi vòng | Nguy cơ | Cách tiếp cận thiết kế |
+| Bypass path | Risk | Design approach |
 |---|---|---|
-| Backend nhận kết nối trực tiếp ngoài gateway dự kiến | Bỏ qua kiểm tra ở gateway | Giới hạn đường tiếp cận và xác minh nguồn gọi tại backend theo mô hình tin cậy |
-| Cổng quản trị dùng credential mặc định hoặc quyền quá rộng | Truy cập đặc quyền ngoài luồng IAM chính | Áp dụng identity, quyền riêng, giới hạn tiếp cận và audit |
-| Tác vụ định kỳ dùng tài khoản quản trị chung | Một job nhỏ có thể truy cập mọi dữ liệu | Tách workload identity và quyền theo nhiệm vụ |
-| File export được đặt ở vị trí tải công khai | Bỏ qua quyền của API nghiệp vụ | Kiểm soát quyền file, thời hạn và quy trình cấp đường tải |
-| Công cụ backup hoặc hỗ trợ đọc toàn bộ dữ liệu | Một đường truy cập rộng nằm ngoài ranh giới đã vẽ | Xác định phạm vi đặc quyền, quy trình vận hành và bằng chứng audit riêng |
-| Endpoint cũ chưa đưa vào policy | Chính sách mới chỉ áp dụng cho một phần tài nguyên | Kiểm kê route, giao thức, cổng và đường truy cập thực tế |
+| Backend accepts direct connections outside intended gateway | Bypasses gateway checks | Restrict reachability and verify caller source at backend per trust model |
+| Admin port uses default credentials or overly broad permissions | Privileged access outside main IAM flow | Apply identity, separate permissions, access limits, and auditing |
+| Periodic task uses shared admin account | One small job can access all data | Separate workload identities and task-scoped permissions |
+| Export files placed in public download location | Bypasses business API permissions | Control file permissions, expirations, and download-link issuance process |
+| Backup or support tools read all data | A broad access path outside drawn boundaries | Define privileged scope, operational process, and separate audit evidence |
+| Legacy endpoint not yet brought under policy | New policy covers only part of resources | Inventory actual routes, protocols, ports, and access paths |
 
-Nếu dùng liên kết tải có chữ ký, cần kiểm tra quyền trước khi cấp, giới hạn đúng object và thời hạn. Thu hồi quyền ở API không tự động làm mọi liên kết đã cấp hết hiệu lực; khả năng thu hồi phụ thuộc thiết kế phân phối file.
+If using signed download links, verify permissions before issuance and restrict exact object and expiration. Revoking permissions at the API does not automatically expire all previously issued links; revocation capability depends on file delivery design.
 
-Không nên xem một chức năng là an toàn chỉ vì nó được gọi là “nội bộ”. Cần chứng minh đường gọi nào được phép, ai có thể dùng nó và quyết định nào được áp dụng.
+Do not regard a function as safe simply because it is labeled "internal." Prove which call paths are permitted, who may use them, and which decisions are applied.
 
-## 9. Giới hạn thiệt hại khi một thành phần bị chiếm quyền
+## 9. Limiting damage when a component is compromised
 
-Giả sử `search-indexer` bị chiếm quyền. Với các ranh giới và quyền trong ví dụ, kẻ kiểm soát workload có thể cố sử dụng những quyền mà workload đang có. Micro-perimeter không làm workload bị chiếm quyền trở lại đáng tin cậy.
+Suppose `search-indexer` is compromised. Under the boundaries and permissions in the example, the party controlling the workload may try to exploit whatever permissions the workload currently holds. Micro-perimeters do not make a compromised workload trustworthy again.
 
-Thiết kế kỳ vọng giới hạn được các đường ngoài nhiệm vụ: workload không gọi được API quản trị identity, không kết nối trực tiếp kho dữ liệu và không xuất dữ liệu qua một đích tùy ý chỉ vì nó đang ở mạng nội bộ.
+The design expects to block out-of-task paths: the workload cannot call the identity administration API, cannot connect directly to the data store, and cannot exfiltrate data to arbitrary destinations merely by being on the internal network.
 
-Phạm vi thiệt hại còn phụ thuộc quyền đã cấp. Nếu `search-indexer` vốn được phép đọc mọi tài liệu của mọi tenant, ranh giới mạng nhỏ không làm quyền đọc ấy nhỏ đi. Muốn giảm tác động cần xem lại phạm vi tài liệu, dữ liệu thực sự cần đưa vào chỉ mục và thẩm quyền của từng job.
+Damage scope also depends on granted permissions. If `search-indexer` was originally permitted to read all documents across all tenants, small network boundaries will not shrink that read permission. Reducing impact requires reviewing document scope, what data actually needs indexing, and per-job authority.
 
-Khi phát hiện sự cố, có thể cần thu hồi identity hoặc credential workload, cập nhật policy và ngắt các truy cập đang mở theo khả năng hệ thống. Luân chuyển credential không tự động bảo đảm các credential đã cấp trước đó bị mọi dịch vụ từ chối ngay.
+When an incident is detected, it may be necessary to revoke the workload identity or credentials, update policy, and sever open accesses within system capabilities. Rotating credentials does not automatically ensure previously issued credentials are rejected immediately by all services.
 
-Tương tự, micro-perimeter không ngăn được mọi lỗi logic trong một hành động vốn được cho phép. Nếu API cho phép một workload đọc tài liệu nhưng truy vấn bị sai tenant, lỗi vẫn nằm trên đường truy cập hợp lệ về mặt kết nối. Vì vậy, kiểm soát ranh giới cần đi cùng phân quyền trên tài nguyên và tính đúng đắn của xử lý dữ liệu.
+Likewise, a micro-perimeter does not prevent every logic bug inside an otherwise permitted action. If an API allows a workload to read documents yet the query has a tenant bug, the flaw still travels over a connection-wise valid path. Thus, boundary controls must go hand in hand with resource authorization and data-processing correctness.
 
-## 10. Vận hành các ranh giới nhỏ
+## 10. Operating micro-perimeters
 
-### Nhất quán chính sách
+### Policy consistency
 
-Nhiều điểm thực thi có thể nhận policy ở các thời điểm khác nhau. Cần theo dõi phiên bản, khả năng triển khai và độ trễ thu hồi để biết tài nguyên nào đang dùng chính sách cũ.
+Multiple enforcement points may receive policies at different times. Track policy versions, rollout progress, and revocation latency to know which resources still run older policies.
 
-Nếu một quyết định được cache, khóa cache phải biểu diễn đủ ngữ cảnh như chủ thể, tenant, tài nguyên, action và phiên bản liên quan. Quyết định cho phép một workload đọc một tài liệu không nên được tái sử dụng như quyền đọc mọi tài liệu.
+If a decision is cached, cache keys must express sufficient context such as principal, tenant, resource, action, and relevant versions. A decision allowing a workload to read one document should not be reused as permission to read all documents.
 
-### Trạng thái kết nối và phiên
+### Connection and session state
 
-Một ranh giới có thể được kiểm tra lúc mở kết nối nhưng kết nối sống lâu hơn quyền đã cấp. Cần xác định khi nào đánh giá lại, cách ngắt kênh và cách xử lý các thao tác đang chạy.
+A boundary may be checked at connection open while the connection outlives granted permissions. Define when to re-evaluate, how to close channels, and how to handle in-flight operations.
 
-Chặn kết nối mới không đồng nghĩa đã chặn mọi kết nối cũ. Việc thu hồi cũng không lấy lại dữ liệu đã được trả cho bên gọi.
+Blocking new connections does not equate to blocking all existing connections. Revocation also does not reclaim data already returned to the caller.
 
-### Lỗi nguồn identity hoặc chính sách
+### Identity or policy source failures
 
-Một thao tác không đủ bằng chứng bắt buộc không nên được cho phép chỉ vì dịch vụ kiểm tra đang lỗi. Nếu sản phẩm chấp nhận một mức hoạt động giới hạn với policy được lưu tạm, cần xác định rõ hành động, thời hạn và điều kiện áp dụng.
+An operation lacking mandatory evidence should not be allowed simply because the checking service is failing. If the product accepts limited operation using cached policy, clearly define actions, duration, and applicability conditions.
 
-Cơ chế khẩn cấp, nếu có, cần phạm vi và audit riêng. Không dùng lỗi kết nối đến thành phần chính sách như công tắc ngầm mở mọi micro-perimeter.
+Emergency mechanisms, if any, need separate scope and auditing. Never use connection failures to the policy component as an implicit switch opening every micro-perimeter.
 
-### Quyền quản trị ranh giới
+### Boundary administration privileges
 
-Người có thể sửa policy, định tuyến hoặc danh tính workload có thể thay đổi tác dụng của ranh giới. Quyền quản trị các thành phần đó cần được bảo vệ tương xứng, có ghi nhận thay đổi và quy trình rà soát phù hợp.
+Anyone able to modify policies, routing, or workload identities can alter the effect of boundaries. Administrative privileges over those components must be protected commensurately, with change logging and proper review processes.
 
-Một hệ thống có nhiều ranh giới nhưng một credential quản trị dùng chung, dễ lấy và không được giám sát vẫn có một điểm đặc quyền rất rộng.
+A system with many boundaries yet one shared, easily obtained, unmonitored admin credential still possesses a very broad privilege point.
 
-## 11. Cách triển khai từng bước và kiểm chứng
+## 11. Step-by-step rollout and verification
 
-Có thể bắt đầu từ một tài nguyên có giá trị và luồng truy cập tương đối rõ, thay vì tạo quá nhiều ranh giới mà chưa hiểu dependency.
+Start from one valuable resource and relatively clear access flow rather than creating too many boundaries before understanding dependencies.
 
-1. **Kiểm kê tài nguyên và đường truy cập:** gồm API, dữ liệu, cổng quản trị, worker, backup và file xuất.
-2. **Gắn identity với luồng:** xác định người dùng hoặc workload nào đang gọi, credential nào được dùng và quyền lấy từ đâu.
-3. **Mô tả luồng cần thiết:** chỉ rõ nguồn, đích, action, tenant và dữ liệu. Lưu lượng đang tồn tại là bằng chứng để điều tra, không tự động là lưu lượng hợp lệ.
-4. **Chọn điểm thực thi phù hợp:** đặt kiểm soát ở nơi chặn được đường đi và có đủ ngữ cảnh cho quyết định tương ứng.
-5. **Áp dụng policy có phạm vi:** tách quyền kết nối, quyền ứng dụng và quyền dữ liệu, kiểm soát cả đường quản trị.
-6. **Kiểm chứng và mở rộng:** xác nhận truy cập hợp lệ vẫn hoạt động, truy cập ngoài phạm vi bị chặn và không còn đường đi vòng đã biết.
+1. **Inventory resources and access paths:** including APIs, data, admin ports, workers, backups, and export files.
+2. **Attach identity to flows:** identify which users or workloads call, which credentials are used, and where permissions originate.
+3. **Describe required flows:** specify source, destination, action, tenant, and data. Existing traffic is evidence to investigate, not automatically legitimate traffic.
+4. **Choose appropriate enforcement points:** place controls where paths can be blocked and sufficient context exists for the corresponding decision.
+5. **Apply scoped policies:** separate connectivity, application, and data permissions; control admin paths too.
+6. **Verify and expand:** confirm legitimate access still works, out-of-scope access is blocked, and no known bypass paths remain.
 
-Một số tình huống kiểm tra có ích:
+Useful test scenarios:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Workload hợp lệ gọi action được cấp | Truy cập đúng phạm vi được chấp thuận |
-| Workload khác nhưng cùng subnet gọi cùng API | Không được cấp quyền chỉ vì cùng vị trí mạng |
-| Có chứng thư hợp lệ nhưng thiếu quyền action | Bị từ chối ở lớp phân quyền phù hợp |
-| Token được cấp cho dịch vụ khác | Không được chấp nhận ngoài đích sử dụng được phép |
-| Người dùng có role tại tenant khác | Không vượt phạm vi tenant |
-| Gọi backend hoặc cổng quản trị trực tiếp | Không đi vòng qua kiểm soát dự kiến |
-| Thu hồi quyền khi có kết nối hoặc job đang hoạt động | Hành vi phản ánh chính sách và giới hạn thu hồi đã định nghĩa |
-| Nguồn policy không truy cập được | Không tự mở quyền ngoài cơ chế dự phòng đã chấp thuận |
+| Valid workload calls granted action | Accesses exact approved scope |
+| Different workload on same subnet calls same API | Not granted permissions solely for sharing network location |
+| Valid certificate yet lacks action permission | Denied at appropriate authorization layer |
+| Token issued for another service | Rejected outside permitted target audience |
+| User holds role in another tenant | Cannot cross tenant boundary |
+| Direct call to backend or admin port | Cannot bypass intended control |
+| Permission revoked while connection or job is active | Behavior reflects defined revocation policies and limits |
+| Policy source unreachable | Does not open permissions beyond approved fallback mechanisms |
 
-Chỉ số vận hành nên giúp nhận ra ranh giới nào thực sự có hiệu lực: đường truy cập đã được kiểm kê, điểm thực thi đã nhận đúng policy, credential đặc quyền còn tồn tại và thời gian thay đổi quyền được áp dụng. Số lượng rule hoặc số lần chặn đơn lẻ không chứng minh toàn bộ tài nguyên đã được bao phủ.
+Operational metrics should reveal which boundaries are actually effective: inventoried access paths, enforcement points receiving the right policy, remaining privileged credentials, and time for permission changes to take effect. Raw rule counts or isolated block counts do not prove full resource coverage.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao chia nhiều subnet chưa đủ để quyết định một workload được đọc tài liệu tenant nào?
-2. Một gateway đã kiểm tra đăng nhập nhưng backend còn mở đường trực tiếp sẽ tạo vấn đề gì?
-3. Vì sao chứng thư mTLS hợp lệ không đồng nghĩa có quyền gọi API quản trị?
-4. Khi `search-indexer` bị chiếm quyền, những giới hạn nào còn giúp giảm phạm vi ảnh hưởng và những quyền hợp lệ nào vẫn có thể bị lạm dụng?
-5. Vì sao backup, export và quyền sửa policy phải được đưa vào phạm vi thiết kế micro-perimeter?
+1. Why is splitting into multiple subnets insufficient to decide which tenant's documents a workload may read?
+2. What problem arises when a gateway checks login while the backend still leaves a direct path open?
+3. Why does a valid mTLS certificate not mean permission to call the admin API?
+4. When `search-indexer` is compromised, which limits still help reduce blast radius and which valid permissions can still be abused?
+5. Why must backups, exports, and policy-editing privileges be brought into micro-perimeter design scope?
 
-Micro-perimeter giúp đặt các ranh giới kiểm soát rõ hơn quanh tài nguyên. Hiệu quả của nó phụ thuộc vào identity đáng tin cậy, quyền có phạm vi, điểm thực thi bao phủ đường truy cập và khả năng duy trì các giới hạn đó khi hệ thống thay đổi.
+Micro-perimeters help place clearer control boundaries around resources. Their effectiveness depends on trustworthy identities, scoped permissions, enforcement points covering access paths, and the ability to maintain those limits as the system changes.

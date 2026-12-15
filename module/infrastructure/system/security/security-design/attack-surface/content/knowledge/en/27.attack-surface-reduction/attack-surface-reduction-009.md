@@ -1,200 +1,200 @@
 # Minimize data collection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích data minimization và mối liên hệ giữa lượng dữ liệu thu thập với attack surface.
-- Phân biệt dữ liệu cần thiết cho mục đích nghiệp vụ, dữ liệu tùy chọn và dữ liệu thu thập dư thừa.
-- Xác định nguồn thu thập trong web, mobile, API, cloud, identity, log, telemetry, queue và tích hợp bên thứ ba.
-- Lập inventory cho data element, purpose, owner, recipient, location, retention và control.
-- Chuyển purpose thành field allowlist và schema tối thiểu.
-- Giảm dữ liệu ở thời điểm thu thập, truyền, xử lý, lưu trữ, quan sát và chia sẻ.
-- Thiết kế masking, tokenization, aggregation và pseudonymization phù hợp mà không nhầm chúng với anonymization.
-- Loại bỏ dữ liệu khỏi log, trace, metric, cache, export, test fixture và bản sao không cần thiết.
-- Đánh giá rủi ro khi dữ liệu được dùng cho mục đích mới hoặc chuyển tới processor khác.
-- Thiết lập retention, deletion, access review và data lineage để tránh dữ liệu tồn tại ngoài kiểm soát.
-- Đo lường hiệu quả giảm dữ liệu và kiểm thử bằng synthetic/canary data trong phạm vi được phê duyệt.
+- Explain data minimization and the relationship between collected data volume and the attack surface.
+- Distinguish data necessary for a business purpose from optional data and redundant collection.
+- Identify collection sources across web, mobile, APIs, cloud, identity, logs, telemetry, queues, and third-party integrations.
+- Build an inventory covering data elements, purpose, owner, recipients, locations, retention, and controls.
+- Translate purpose into field allowlists and minimal schemas.
+- Reduce data at collection, transmission, processing, storage, observability, and sharing points.
+- Design appropriate masking, tokenization, aggregation, and pseudonymization without confusing them with anonymization.
+- Eliminate unnecessary data from logs, traces, metrics, caches, exports, test fixtures, and redundant copies.
+- Assess risk when data is repurposed or transferred to another processor.
+- Establish retention, deletion, access reviews, and data lineage to prevent uncontrolled data persistence.
+- Measure data reduction effectiveness and test using synthetic/canary data within approved scope.
 
-## 1. Data minimization là gì?
+## 1. What is data minimization?
 
-**Data minimization (tối thiểu hóa dữ liệu)** là nguyên tắc chỉ thu thập, sử dụng, truyền và lưu những dữ liệu cần thiết cho một mục đích đã xác định, trong phạm vi và thời gian phù hợp.
+**Data minimization** is the principle of collecting, using, transmitting, and storing only the data necessary for a defined purpose, within an appropriate scope and duration.
 
-Một hệ thống thường thu thập nhiều dữ liệu hơn mức cần thiết vì:
-- Muốn giữ lại “phòng khi cần” trong tương lai.
-- Form hoặc API dùng một schema chung cho nhiều use case.
-- Telemetry ghi toàn bộ request/response để thuận tiện debug.
-- Analytics nhận raw event thay vì các trường đã tổng hợp.
-- Dữ liệu được sao chép giữa môi trường và công cụ mà không có owner.
-- Một field được thêm vào schema nhưng không có consumer hoặc purpose rõ ràng.
-- Dữ liệu cũ vẫn được giữ trong cache, export, backup hoặc log sau khi use case kết thúc.
+Systems often collect more data than necessary because:
+- Teams want to retain it "just in case" for the future.
+- Forms or APIs share a single common schema across multiple use cases.
+- Telemetry logs full request/response bodies for debugging convenience.
+- Analytics ingests raw events instead of aggregated fields.
+- Data is copied across environments and tools without an owner.
+- Fields are added to schemas without clear consumers or purposes.
+- Legacy data persists in caches, exports, backups, or logs after the use case ends.
 
-Data minimization yêu cầu trả lời: dữ liệu nào thực sự cần, cần cho ai, để làm gì, ở đâu, trong bao lâu và ai chịu trách nhiệm.
+Data minimization requires answering: what data is truly needed, needed by whom, for what purpose, stored where, kept for how long, and who is accountable.
 
-### 1.1. Data minimization không chỉ là xóa dữ liệu
+### 1.1. Data minimization is more than deleting data
 
-Có thể giảm dữ liệu ở nhiều điểm:
-- Không yêu cầu field không cần khi thu thập.
-- Không nhận field không được hỗ trợ trong API.
-- Không truyền toàn bộ record cho downstream service.
-- Không lưu giá trị khi chỉ cần kết quả hoặc trạng thái.
-- Không đưa payload vào log/trace/metric.
-- Không tạo bản sao hoặc export không cần thiết.
-- Giới hạn thời gian lưu và xóa khi hết purpose.
-- Dùng dữ liệu tổng hợp hoặc giả lập thay raw data.
+Data can be reduced at multiple points:
+- Do not request unneeded fields during collection.
+- Do not accept unsupported fields in APIs.
+- Do not forward entire records to downstream services.
+- Do not store values when only outcomes or statuses are needed.
+- Do not include payloads in logs/traces/metrics.
+- Do not create unnecessary copies or exports.
+- Limit storage duration and delete once purpose expires.
+- Use aggregated or synthetic data instead of raw data.
 
-### 1.2. Phân biệt với data retention
+### 1.2. Distinguishing from data retention
 
-- **Data minimization:** giảm lượng và loại dữ liệu được thu thập/xử lý.
-- **Retention limitation:** giới hạn thời gian lưu dữ liệu.
-- **Purpose limitation:** giới hạn mục đích sử dụng.
-- **Access control:** giới hạn ai được truy cập dữ liệu.
+- **Data minimization:** reducing the volume and types of data collected/processed.
+- **Retention limitation:** limiting how long data is stored.
+- **Purpose limitation:** limiting the purposes for which data is used.
+- **Access control:** limiting who can access data.
 
-Các nguyên tắc bổ sung cho nhau. Xóa nhanh dữ liệu không cần thiết là hữu ích, nhưng tốt hơn là không thu thập nó ngay từ đầu.
+These principles complement one another. Promptly deleting unneeded data is helpful, yet not collecting it in the first place is better.
 
-## 2. Vì sao tối thiểu hóa dữ liệu giúp giảm attack surface?
+## 2. Why does data minimization reduce the attack surface?
 
-Mỗi dữ liệu được thu thập có thể tạo thêm tài sản, field, endpoint, quyền truy cập, luồng truyền, bản sao, log và nghĩa vụ bảo vệ.
+Every piece of collected data introduces assets, fields, endpoints, access rights, transmission flows, copies, logs, and protection obligations.
 
-Thu thập ít hơn có thể:
-- Giảm số trường nhạy cảm mà ứng dụng phải bảo vệ.
-- Giảm số service và operator cần quyền đọc dữ liệu.
-- Giảm số database column, index, cache key và event field.
-- Giảm lượng dữ liệu có thể bị lấy khi credential hoặc service bị compromise.
-- Giảm dữ liệu xuất hiện trong log, trace, backup và support bundle.
-- Giảm số recipient, processor và cross-region transfer.
-- Giảm phạm vi xử lý khi có incident hoặc yêu cầu deletion.
-- Giảm chi phí lưu trữ, truyền, phân tích và kiểm soát.
+Collecting less can:
+- Reduce the number of sensitive fields the application must protect.
+- Reduce the number of services and operators needing read access.
+- Reduce database columns, indexes, cache keys, and event fields.
+- Reduce the volume of data exposed if credentials or services are compromised.
+- Reduce data appearing in logs, traces, backups, and support bundles.
+- Reduce recipients, processors, and cross-region transfers.
+- Shrink handling scope during incidents or deletion requests.
+- Lower storage, bandwidth, analysis, and control costs.
 
-### 2.1. Attack surface theo dữ liệu
+### 2.1. Attack surface by data
 
-Một field mới có thể kéo theo:
-1. Thu thập tại form hoặc API.
-2. Validation và transformation.
-3. Database column và index.
-4. Authorization và role.
-5. API response hoặc event.
-6. Cache, log và telemetry.
-7. Backup và replica.
-8. Analytics và third-party sharing.
-9. Retention, deletion và access review.
+A new field can entail:
+1. Collection at a form or API.
+2. Validation and transformation.
+3. Database columns and indexes.
+4. Authorization and roles.
+5. API responses or events.
+6. Caches, logs, and telemetry.
+7. Backups and replicas.
+8. Analytics and third-party sharing.
+9. Retention, deletion, and access reviews.
 
-Nếu field không cần thiết, loại bỏ từ đầu sẽ tránh phải tạo và duy trì toàn bộ các control phụ thuộc.
+If a field is unnecessary, eliminating it early avoids building and maintaining every dependent control.
 
-### 2.2. Giảm blast radius
+### 2.2. Reducing blast radius
 
-Nếu service chỉ lưu customer reference thay vì bản sao đầy đủ hồ sơ khách hàng, compromise của service đó có thể ít gây tác động hơn. Đây là giảm hậu quả tiềm tàng, không phải bảo đảm service không thể bị khai thác.
+If a service stores only a customer reference instead of a full copy of the customer profile, compromising that service may yield smaller impact. This reduces potential consequences rather than guaranteeing the service cannot be exploited.
 
-### 2.3. Không thay thế các control khác
+### 2.3. Does not replace other controls
 
-Data minimization không thay authentication, authorization, encryption, secure coding, monitoring hoặc backup. Dữ liệu còn lại vẫn cần được bảo vệ theo classification và threat model.
+Data minimization does not replace authentication, authorization, encryption, secure coding, monitoring, or backups. Remaining data still requires protection commensurate with its classification and threat model.
 
-## 3. Xác định purpose trước khi chọn field
+## 3. Defining purpose before selecting fields
 
-Không thể quyết định field nào là tối thiểu nếu chưa biết mục đích của collection.
+You cannot decide which fields are minimal without first knowing the purpose of collection.
 
-Với mỗi use case, ghi:
-- Business purpose và chức năng cụ thể.
-- Actor hoặc nhóm người dùng.
-- Data subject hoặc resource liên quan.
-- Quyết định hoặc xử lý cần thực hiện.
-- Field đầu vào thực sự ảnh hưởng đến kết quả.
-- Recipient và downstream consumer.
-- Thời điểm dữ liệu cần.
-- Thời gian cần giữ.
-- Owner chịu trách nhiệm.
-- Căn cứ/policy hoặc approval áp dụng.
+For each use case, record:
+- Specific business purpose and function.
+- Actors or user groups.
+- Relevant data subjects or resources.
+- Decisions or processing to be performed.
+- Input fields that genuinely affect the outcome.
+- Recipients and downstream consumers.
+- When the data is needed.
+- How long it must be retained.
+- Accountable owner.
+- Applicable basis/policy or approval.
 
-### 3.1. Purpose phải cụ thể
+### 3.1. Purpose must be specific
 
-“Phân tích”, “cải thiện dịch vụ” hoặc “phòng khi cần” quá rộng nếu không có mục tiêu, consumer và giới hạn rõ ràng.
+"Analytics," "improving the service," or "just in case" are overly broad without explicit goals, consumers, and limits.
 
-Ví dụ:
-- Mục đích cụ thể: gửi hóa đơn điện tử cho khách hàng.
-- Dữ liệu cần: email nhận hóa đơn và mã giao dịch.
-- Dữ liệu có thể không cần: ngày sinh, địa chỉ nhà nếu hóa đơn không yêu cầu.
-- Consumer: billing service và nhà cung cấp email được phê duyệt.
-- Retention: theo policy hóa đơn và nghĩa vụ áp dụng.
+Example:
+- Specific purpose: sending electronic invoices to customers.
+- Required data: billing email and transaction ID.
+- Potentially unnecessary data: date of birth, home address if the invoice does not require it.
+- Consumers: billing service and approved email provider.
+- Retention: per invoicing policy and applicable obligations.
 
-### 3.2. Một purpose có thể có nhiều workflow
+### 3.2. One purpose can span multiple workflows
 
-Không dùng một form hoặc schema “one size fits all” nếu các workflow cần dữ liệu khác nhau. Tách field theo use case và chỉ yêu cầu khi chức năng tương ứng thực sự cần.
+Do not use a "one size fits all" form or schema if workflows need different data. Split fields by use case and require them only when the corresponding function genuinely needs them.
 
 ### 3.3. Purpose change
 
-Khi dữ liệu đã thu thập được dùng cho mục đích mới, cần đánh giá lại necessity, compatibility, authorization, classification, retention và recipient. Việc dữ liệu đang tồn tại không tự động cho phép tái sử dụng.
+When collected data is used for a new purpose, re-evaluate necessity, compatibility, authorization, classification, retention, and recipients. Existing possession of data does not automatically permit reuse.
 
-## 4. Phân loại data element và necessity
+## 4. Classifying data elements and necessity
 
-Mỗi field cần được đánh giá độc lập, không chỉ phân loại toàn bộ record.
+Evaluate each field independently rather than classifying only the whole record.
 
-| Nhóm field | Ý nghĩa | Hành động |
+| Field group | Meaning | Action |
 |---|---|---|
-| Required | Cần để hoàn thành purpose | Thu thập và bảo vệ theo classification |
-| Conditional | Chỉ cần trong một số trường hợp | Chỉ yêu cầu khi điều kiện phát sinh |
-| Optional | Tính năng phụ, không ảnh hưởng core purpose | Mặc định không thu thập |
-| Derived | Tính từ dữ liệu khác | Xác định có thể dùng kết quả thay input không |
-| Redundant | Trùng hoặc có thể suy ra từ field khác | Loại bỏ hoặc hợp nhất |
-| Unjustified | Không có purpose/owner rõ | Không thu thập; review dữ liệu hiện có |
-| Security-required | Cần cho bảo vệ, audit hoặc phát hiện | Giới hạn nội dung và retention theo rủi ro |
+| Required | Needed to fulfill the purpose | Collect and protect per classification |
+| Conditional | Needed only in specific cases | Request only when the condition arises |
+| Optional | Secondary feature, does not affect core purpose | Do not collect by default |
+| Derived | Computed from other data | Determine if result can replace raw input |
+| Redundant | Duplicate or inferable from another field | Remove or consolidate |
+| Unjustified | Lacks clear purpose/owner | Do not collect; review existing data |
+| Security-required | Needed for protection, audit, or detection | Scope content and retention to risk |
 
-### 4.1. Required không có nghĩa lưu vĩnh viễn
+### 4.1. Required does not mean permanent storage
 
-Một field có thể cần tại thời điểm xử lý nhưng không cần lưu lâu dài. Ví dụ địa chỉ giao hàng có thể cần để hoàn tất delivery; sau đó hệ thống chỉ cần lưu trạng thái và bằng chứng tối thiểu theo policy.
+A field may be needed at processing time without needing long-term storage. For example, a shipping address is needed to complete delivery; afterward, the system may retain only status and minimal proof per policy.
 
-### 4.2. Optional phải thực sự optional
+### 4.2. Optional must be genuinely optional
 
-Không ép user cung cấp field optional bằng cách chặn toàn bộ workflow. Không tự động chuyển optional thành required qua client-side validation hoặc API contract.
+Do not force users to supply optional fields by blocking the entire workflow. Do not silently convert optional fields into required ones via client-side validation or API contracts.
 
-### 4.3. Derived data cũng cần đánh giá
+### 4.3. Derived data also needs assessment
 
-Score, segment, feature vector, hash và aggregate có thể vẫn nhạy cảm hoặc cho phép liên kết ngược. Đánh giá purpose, re-identification và access tương tự dữ liệu nguồn.
+Scores, segments, feature vectors, hashes, and aggregates can remain sensitive or allow re-linkage. Evaluate purpose, re-identification, and access similarly to source data.
 
 ## 5. Data collection inventory
 
-Inventory giúp nhìn thấy dữ liệu được thu thập ở đâu và vì sao.
+An inventory makes visible where data is collected and why.
 
-### 5.1. Trường inventory đề xuất
+### 5.1. Recommended inventory fields
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Collection ID | Mã định danh điểm thu thập |
-| Application/service | Thành phần thu thập |
-| Purpose | Mục đích cụ thể |
-| Source | Form, API, device, event, log hoặc vendor |
-| Data elements | Field thực tế |
-| Classification | Mức nhạy cảm |
-| Necessity | Required, conditional, optional hoặc unjustified |
-| Subject/tenant | Chủ thể hoặc tenant |
+| Collection ID | Identifier for the collection point |
+| Application/service | Collecting component |
+| Purpose | Specific purpose |
+| Source | Form, API, device, event, log, or vendor |
+| Data elements | Actual fields |
+| Classification | Sensitivity level |
+| Necessity | Required, conditional, optional, or unjustified |
+| Subject/tenant | Data subject or tenant |
 | Owner | Business/data/technical owner |
-| Validation | Schema, type, range và rule |
-| Recipients | Consumer nội bộ và bên ngoài |
-| Storage | Store, cache, log và backup |
+| Validation | Schema, type, range, and rules |
+| Recipients | Internal and external consumers |
+| Storage | Stores, caches, logs, and backups |
 | Location | Region/account/environment |
-| Retention | Thời gian và trigger xóa |
-| Access | Principal, role và policy |
-| Evidence | DFD, schema, approval, test và review date |
+| Retention | Duration and deletion trigger |
+| Access | Principals, roles, and policies |
+| Evidence | DFD, schema, approvals, tests, and review date |
 
-### 5.2. Inventory cả dữ liệu ngầm
+### 5.2. Inventorying implicit data
 
-Đừng chỉ kiểm kê field trong form. Tìm cả:
-- IP address và device identifier.
-- Session ID, cookie và request ID.
-- Header, URL và referrer.
-- Crash report và diagnostic dump.
-- Search term và user behavior.
-- Geolocation và telemetry.
-- Support attachment và screen capture.
-- Vendor enrichment và third-party lookup.
-- Data inferred từ join hoặc model.
+Do not inventory only form fields. Look for:
+- IP addresses and device identifiers.
+- Session IDs, cookies, and request IDs.
+- Headers, URLs, and referrers.
+- Crash reports and diagnostic dumps.
+- Search terms and user behavior.
+- Geolocation and telemetry.
+- Support attachments and screen captures.
+- Vendor enrichment and third-party lookups.
+- Data inferred from joins or models.
 
 ### 5.3. Source of truth
 
-Chỉ định nơi quản lý purpose, owner và retention. Nếu CMDB, service catalog, schema registry và privacy inventory khác nhau, cần quy trình reconcile và owner quyết định.
+Designate where purpose, owner, and retention are governed. If CMDB, service catalogs, schema registries, and privacy inventories diverge, establish a reconciliation process and deciding owner.
 
-## 6. Bản đồ luồng thu thập và trust boundary
+## 6. Mapping collection flows and trust boundaries
 
-Mỗi collection point cần được nối với các thành phần nhận, xử lý, lưu hoặc chia sẻ dữ liệu.
+Every collection point must connect to the components that receive, process, store, or share the data.
 
 ~~~mermaid
 flowchart LR
@@ -212,496 +212,496 @@ flowchart LR
     G --> Q
 ~~~
 
-DFD thực tế cần đánh dấu:
-- Data element và classification.
-- Source và recipient.
-- Trust boundary và identity.
-- Protocol và encryption.
-- Bản sao và downstream consumer.
-- Purpose, retention và deletion behavior.
+Actual DFDs should mark:
+- Data elements and classifications.
+- Sources and recipients.
+- Trust boundaries and identities.
+- Protocols and encryption.
+- Copies and downstream consumers.
+- Purpose, retention, and deletion behavior.
 
-### 6.1. Thu thập qua nhiều boundary
+### 6.1. Collecting across multiple boundaries
 
-Một field có thể đi qua browser, gateway, application, queue, analytics và vendor. Mỗi boundary cần xác minh recipient có cần field đó và được phép nhận hay không.
+A field may traverse browser, gateway, application, queue, analytics, and vendor. At each boundary, verify whether the recipient needs that field and is permitted to receive it.
 
-### 6.2. Không tin nhãn internal
+### 6.2. Do not trust the "internal" label
 
-Service nội bộ hoặc cùng VPC không mặc nhiên có purpose hoặc quyền nhận dữ liệu. Consumer phải có data contract và authorization.
+An internal service or one in the same VPC does not automatically have a valid purpose or permission to receive data. Consumers must have a data contract and authorization.
 
-## 7. Giảm dữ liệu tại điểm thu thập
+## 7. Reducing data at the collection point
 
-Điểm hiệu quả nhất thường là nơi dữ liệu được yêu cầu lần đầu.
+The most effective point is typically where data is first requested.
 
-### 7.1. Form và giao diện
+### 7.1. Forms and interfaces
 
-- Chỉ hỏi field phục vụ chức năng hiện tại.
-- Dùng conditional field khi điều kiện nghiệp vụ phát sinh.
-- Tránh yêu cầu ngày sinh, giới tính, địa chỉ hoặc số định danh nếu không cần.
-- Không yêu cầu lại dữ liệu đã có và còn hợp lệ nếu không có lý do.
-- Giải thích mục đích cho field nhạy cảm.
-- Không preselect opt-in cho collection không thiết yếu.
-- Cho phép bỏ qua field optional mà không phá workflow chính.
+- Ask only for fields serving the current function.
+- Use conditional fields when business conditions arise.
+- Avoid requesting date of birth, gender, home address, or government ID numbers if unnecessary.
+- Do not re-request already held, still-valid data without reason.
+- Explain the purpose for sensitive fields.
+- Do not pre-select opt-ins for non-essential collection.
+- Allow skipping optional fields without breaking the main workflow.
 
 ### 7.2. Progressive collection
 
-Thu thập thêm khi user yêu cầu chức năng cần field đó. Ví dụ chỉ hỏi địa chỉ giao hàng khi user chọn giao hàng, không hỏi trong quy trình chỉ xem sản phẩm.
+Collect additional fields only when the user requests a feature requiring them. For instance, ask for a shipping address only when the user chooses delivery, not while merely browsing products.
 
-### 7.3. Client-side không phải control duy nhất
+### 7.3. Client-side is not the sole control
 
-Ẩn field ở UI không ngăn client gửi thêm field. Server phải enforce schema allowlist và từ chối field không được hỗ trợ hoặc không được phép.
+Hiding a field in the UI does not stop a client from submitting extra fields. The server must enforce schema allowlists and reject unsupported or unauthorized fields.
 
-### 7.4. Không thu thập chỉ để tiện debug
+### 7.4. Do not collect solely for debugging convenience
 
-Dùng synthetic data, canary value và event metadata. Không ghi toàn bộ form hoặc request body vào analytics chỉ để tiện điều tra.
+Use synthetic data, canary values, and event metadata. Do not log full forms or request bodies into analytics merely to simplify troubleshooting.
 
-## 8. Giảm dữ liệu tại API boundary
+## 8. Reducing data at the API boundary
 
-API contract cần mô tả field được phép nhận và trả.
+API contracts must define permitted input and output fields.
 
-### 8.1. Request schema allowlist
+### 8.1. Request schema allowlists
 
-Chỉ nhận field được định nghĩa cho operation. Không bind trực tiếp toàn bộ JSON request vào database entity.
+Accept only fields defined for the operation. Never bind raw JSON requests directly onto database entities.
 
-Ví dụ:
-- Create profile chỉ nhận display name và contact method cần thiết.
-- Không cho client gửi role, tenant owner, internal status hoặc billing privilege.
-- Reject unknown field hoặc xử lý theo policy rõ ràng.
+Examples:
+- Profile creation accepts only display name and required contact method.
+- Prevent clients from submitting roles, tenant owners, internal statuses, or billing privileges.
+- Reject unknown fields or handle them per explicit policy.
 
 ### 8.2. Response minimization
 
-Dùng response DTO allowlist. Trả dữ liệu cần cho client thay vì serialize toàn bộ record hoặc nested object.
+Use response DTO allowlists. Return only data needed by the client instead of serializing full database records or nested objects.
 
 ### 8.3. Field-level authorization
 
-Một user có thể được đọc object nhưng không được đọc mọi field. Kiểm tra quyền cho field nhạy cảm như email riêng, payment reference hoặc support note.
+A user may be allowed to read an object without reading all of its fields. Check permissions for sensitive fields such as personal emails, payment references, or support notes.
 
-### 8.4. Pagination và bulk response
+### 8.4. Pagination and bulk responses
 
-Giới hạn page size, record count và export. Endpoint trả quá nhiều record làm tăng khả năng scraping và exfiltration.
+Cap page sizes, record counts, and exports. Endpoints returning excessive records facilitate scraping and exfiltration.
 
-### 8.5. GraphQL và nested API
+### 8.5. GraphQL and nested APIs
 
-Giới hạn field, depth, resolver scope và query cost. Không để client mở rộng selection set vượt mục đích được phép.
+Restrict fields, depth, resolver scopes, and query cost. Prevent clients from expanding selection sets beyond authorized purposes.
 
-## 9. Giảm dữ liệu trong event, queue và integration
+## 9. Reducing data in events, queues, and integrations
 
-Event thường được tiêu thụ bởi nhiều service hơn dự kiến. Thiết kế schema tối thiểu và tách event theo purpose.
+Events are frequently consumed by more services than anticipated. Design minimal schemas and split events by purpose.
 
 ### 9.1. Event minimization
 
-Thay vì gửi toàn bộ customer record, chỉ gửi:
+Instead of emitting an entire customer record, emit only:
 - Event ID.
 - Entity reference.
 - Event type.
-- Timestamp cần thiết.
-- Trạng thái hoặc giá trị đã giảm nhạy cảm.
-- Tenant context đã xác minh khi cần.
+- Necessary timestamp.
+- Minimized status or reduced value.
+- Verified tenant context when needed.
 
-### 9.2. Consumer-specific contract
+### 9.2. Consumer-specific contracts
 
-Nếu consumer cần dữ liệu chi tiết, dùng API có authorization để lấy đúng field thay vì phát toàn bộ dữ liệu vào topic chung.
+If a consumer needs detailed data, use an authorized API to fetch exact fields rather than broadcasting full records onto a shared topic.
 
 ### 9.3. Queue retention
 
-Message có thể tồn tại sau khi workflow hoàn tất. Đặt retention, access policy, replay và dead-letter handling theo data classification.
+Messages can linger after a workflow completes. Set retention, access policies, replay controls, and dead-letter handling according to data classification.
 
-### 9.4. Webhook
+### 9.4. Webhooks
 
-Chỉ gửi field cần thiết, xác thực receiver, ký payload nếu phù hợp và giới hạn replay. Không gửi raw object hoặc secret chỉ vì webhook consumer có thể xử lý.
+Send only necessary fields, authenticate receivers, sign payloads where appropriate, and limit replay. Do not send raw objects or secrets simply because a webhook consumer can parse them.
 
-### 9.5. Third-party API
+### 9.5. Third-party APIs
 
-Dùng request schema tối thiểu và credential scope hẹp. Xác định processor, subprocessor, region, retention, deletion và onward transfer.
+Use minimal request schemas and narrow credential scopes. Identify processors, subprocessors, regions, retention, deletion, and onward transfers.
 
-## 10. Giảm dữ liệu trong log, trace và metric
+## 10. Reducing data in logs, traces, and metrics
 
-Observability là một nguồn thu thập riêng. Mặc định ghi raw payload có thể tạo ra kho dữ liệu nhạy cảm mới.
+Observability is its own collection source. Logging raw payloads by default creates a new sensitive data store.
 
 ### 10.1. Structured logging
 
-Ghi event type, outcome, component, request ID và identifier đã giảm nhạy cảm. Tránh serialize toàn bộ object hoặc exception context chứa payload.
+Log event type, outcome, component, request ID, and minimized identifiers. Avoid serializing whole objects or exception contexts containing payloads.
 
-### 10.2. Redaction tại source
+### 10.2. Redaction at source
 
-Redact trước khi gửi tới log collector hoặc SaaS. Redaction ở dashboard không xóa dữ liệu đã ingest.
+Redact before sending to log collectors or SaaS platforms. Dashboard-side redaction does not erase data already ingested.
 
 ### 10.3. Trace attributes
 
-Không đặt token, cookie, email hoặc raw body vào span attribute. Dùng correlation ID ngẫu nhiên không mang ý nghĩa định danh khi có thể.
+Never place tokens, cookies, emails, or raw bodies into span attributes. Use random, non-identifying correlation IDs whenever possible.
 
 ### 10.4. Metric labels
 
-Tránh label chứa user ID, email, account number hoặc high-cardinality identifier. Dùng aggregate, bucket và count.
+Avoid labels containing user IDs, emails, account numbers, or high-cardinality identifiers. Use aggregates, buckets, and counts.
 
 ### 10.5. Debug mode
 
-Debug logging cần approval, scope, thời hạn và xác minh tắt. Nếu cần payload để điều tra, dùng sample được redact trong môi trường kiểm soát.
+Debug logging requires approval, scope, expiration, and verification of shutdown. If payloads are needed for investigation, use redacted samples in a controlled environment.
 
-### 10.6. Diagnostic bundle
+### 10.6. Diagnostic bundles
 
-Crash dump, support bundle và profiler có thể chứa memory, environment hoặc request data. Giới hạn quyền, encryption, retention và quy trình chia sẻ.
+Crash dumps, support bundles, and profilers can contain memory, environment variables, or request data. Restrict access, encryption, retention, and sharing procedures.
 
-## 11. Giảm dữ liệu trong analytics và reporting
+## 11. Reducing data in analytics and reporting
 
-Analytics thường muốn dữ liệu chi tiết để trả lời câu hỏi mới trong tương lai. Cần xác định mục tiêu phân tích trước khi gửi raw data.
+Analytics teams often want granular data to answer future questions. Define analytical objectives before sending raw data.
 
-### 11.1. Aggregate thay raw
+### 11.1. Aggregates instead of raw data
 
-Nếu câu hỏi chỉ cần số lượng, tỷ lệ hoặc xu hướng, gửi aggregate thay vì record từng cá nhân.
+If a question only needs counts, ratios, or trends, send aggregates instead of individual records.
 
 ### 11.2. Coarsening
 
-Giảm độ chính xác không cần thiết:
-- Ngày giờ chính xác thành ngày hoặc giờ bucket.
-- Vị trí chính xác thành khu vực rộng hơn.
-- Tuổi thành nhóm tuổi nếu phù hợp.
-- Số tiền chính xác thành khoảng giá trị.
-- IP đầy đủ thành dạng rút gọn khi purpose cho phép.
+Reduce unnecessary precision:
+- Exact timestamps to day or hour buckets.
+- Exact locations to broader regions.
+- Exact ages to age bands where appropriate.
+- Exact amounts to value ranges.
+- Full IP addresses to truncated forms where purpose allows.
 
-### 11.3. Small group risk
+### 11.3. Small-group risks
 
-Aggregate có thể tiết lộ cá nhân nếu nhóm quá nhỏ hoặc có thể kết hợp với dữ liệu khác. Dùng threshold, suppression và review re-identification.
+Aggregates can reveal individuals if groups are too small or joinable with external datasets. Apply thresholds, suppression, and re-identification reviews.
 
 ### 11.4. Analytics purpose
 
-Mỗi dataset cần owner, consumer, purpose, classification và retention. Không coi data lake là nơi có thể lưu mọi thứ vô thời hạn.
+Every dataset needs an owner, consumers, purpose, classification, and retention. Never treat a data lake as an unbounded permanent dumping ground.
 
-### 11.5. Model training và feature store
+### 11.5. Model training and feature stores
 
-Xác định data lineage, training purpose, access, retention, model artifact và khả năng memorization/inference. Không đưa raw personal data vào training chỉ vì pipeline có thể nhận nó.
+Identify data lineage, training purpose, access, retention, model artifacts, and memorization/inference risks. Never feed raw personal data into training merely because the pipeline accepts it.
 
-## 12. Masking, tokenization và pseudonymization
+## 12. Masking, tokenization, and pseudonymization
 
-Khi consumer không cần giá trị gốc, có thể thay bằng representation ít nhạy cảm hơn.
+When consumers do not need raw values, substitute less sensitive representations.
 
 ### 12.1. Masking
 
-Che một phần giá trị để hiển thị hoặc xử lý. Ví dụ chỉ hiển thị bốn chữ số cuối của account reference. Masking hiển thị không nhất thiết làm dữ liệu lưu trữ an toàn hơn.
+Obscure part of a value for display or processing, such as showing only the last four digits of an account reference. Display masking does not necessarily make stored data safer.
 
 ### 12.2. Tokenization
 
-Thay giá trị gốc bằng token; mapping được giữ trong service/vault riêng. Bảo vệ tokenization service, mapping store và quyền detokenize.
+Replace raw values with tokens whose mappings reside in a separate service/vault. Protect the tokenization service, mapping store, and detokenization privileges.
 
 ### 12.3. Pseudonymization
 
-Thay identifier trực tiếp bằng identifier giả. Dữ liệu vẫn có thể liên kết lại nếu tồn tại key hoặc dữ liệu bổ sung.
+Replace direct identifiers with pseudonyms. Data remains linkable if keys or auxiliary datasets exist.
 
 ### 12.4. Anonymization
 
-Đánh giá khả năng tái nhận diện qua uniqueness, linkage, granularity và auxiliary data. Bỏ tên hoặc hash email không tự động tạo dữ liệu anonymous.
+Evaluate re-identification risks via uniqueness, linkage, granularity, and auxiliary data. Stripping names or hashing emails does not automatically render data anonymous.
 
-### 12.5. Chọn kỹ thuật theo use case
+### 12.5. Choosing techniques by use case
 
-- Dashboard: aggregate hoặc masking.
-- Join nội bộ: token ổn định có scope và key riêng.
-- Test: synthetic data hoặc masked snapshot được kiểm soát.
-- Public report: aggregate đã đánh giá re-identification.
-- Support: temporary reveal có approval và audit nếu thực sự cần.
+- Dashboards: aggregation or masking.
+- Internal joins: scoped stable tokens with dedicated keys.
+- Testing: synthetic data or controlled masked snapshots.
+- Public reports: aggregates assessed for re-identification.
+- Support: temporary reveal with approval and audit only if genuinely needed.
 
-## 13. Dữ liệu trong môi trường development và test
+## 13. Data in development and test environments
 
-Production data thường chứa nhiều thông tin hơn cần thiết cho kiểm thử.
+Production data usually contains far more information than needed for testing.
 
-### 13.1. Ưu tiên synthetic data
+### 13.1. Prefer synthetic data
 
-Tạo fixture có cấu trúc và phân bố phù hợp nhưng không đại diện người thật. Synthetic data giúp tái lập test mà không sao chép dữ liệu khách hàng.
+Generate fixtures with realistic structure and distribution that do not represent real individuals. Synthetic data enables repeatable tests without copying customer records.
 
 ### 13.2. Masked data
 
-Nếu cần dữ liệu gần production để kiểm thử, chỉ dùng quy trình được phê duyệt, loại bỏ direct identifier, đánh giá re-identification và giới hạn access/retention.
+If production-like data is required for testing, use only approved workflows, strip direct identifiers, evaluate re-identification, and restrict access/retention.
 
-### 13.3. Tách environment
+### 13.3. Environment separation
 
-Tách account, network, identity, key và secret giữa dev/test/staging/production. Không cho test workload đọc production data theo mặc định.
+Separate accounts, networks, identities, keys, and secrets across dev/test/staging/production. Prevent test workloads from reading production data by default.
 
-### 13.4. Developer workstation
+### 13.4. Developer workstations
 
-Không tải raw production export về laptop hoặc notebook nếu không có purpose, approval và control cụ thể. Ưu tiên query aggregate hoặc fixture.
+Do not download raw production exports onto laptops or notebooks without specific purpose, approval, and controls. Prefer aggregate queries or fixtures.
 
-### 13.5. Test artifact
+### 13.5. Test artifacts
 
-Screenshot, test report, browser recording, crash dump và CI artifact có thể chứa dữ liệu. Đặt retention và access policy cho chúng.
+Screenshots, test reports, browser recordings, crash dumps, and CI artifacts can contain data. Enforce retention and access policies on them.
 
-## 14. Dữ liệu identity, session và security telemetry
+## 14. Identity, session, and security telemetry data
 
-Security monitoring cần đủ tín hiệu nhưng không nên thu thập credential hoặc định danh dư thừa.
+Security monitoring needs adequate signals without collecting credentials or redundant identifiers.
 
-### 14.1. Authentication event
+### 14.1. Authentication events
 
-Ghi outcome, method, risk signal, principal reference và timestamp. Không ghi password, OTP, recovery code, raw token hoặc session cookie.
+Log outcome, method, risk signals, principal reference, and timestamp. Never log passwords, OTPs, recovery codes, raw tokens, or session cookies.
 
 ### 14.2. Session data
 
-Chỉ giữ session metadata cần cho lifecycle và security. Không log bearer token hoặc lưu session secret trong analytics.
+Retain only session metadata required for lifecycle and security. Never log bearer tokens or store session secrets in analytics.
 
-### 14.3. Device fingerprint
+### 14.3. Device fingerprints
 
-Đánh giá necessity, stability, privacy impact và retention. Không thu thập fingerprint chi tiết chỉ vì SDK bật mặc định.
+Assess necessity, stability, privacy impact, and retention. Never collect granular fingerprints solely because an SDK enables them by default.
 
-### 14.4. IP và location
+### 14.4. IP and location
 
-Xác định purpose cụ thể như abuse detection hoặc network policy. Giảm precision hoặc retention khi không cần raw value lâu dài.
+Define specific purposes such as abuse detection or network policy. Reduce precision or retention when raw values are unneeded long-term.
 
-### 14.5. Audit và forensic data
+### 14.5. Audit and forensic data
 
-Một số event cần giữ để điều tra hoặc đáp ứng policy. Tách audit metadata cần thiết khỏi payload nghiệp vụ; giới hạn access và retention thay vì xóa mù quáng.
+Some events must be retained for investigations or policy compliance. Separate required audit metadata from business payloads; restrict access and retention rather than deleting blindly.
 
-## 15. Data minimization trong cloud và infrastructure
+## 15. Data minimization in cloud and infrastructure
 
-Cloud resource có thể tự thu thập metadata, diagnostic, flow log và configuration snapshot.
+Cloud resources can automatically collect metadata, diagnostics, flow logs, and configuration snapshots.
 
-Cần review:
-- Cloud audit log và activity log.
-- VPC/VNet flow log.
-- Load balancer access log.
-- Object access log.
+Review:
+- Cloud audit and activity logs.
+- VPC/VNet flow logs.
+- Load balancer access logs.
+- Object access logs.
 - Container stdout/stderr.
-- Orchestrator event và admission log.
-- Cloud support bundle và diagnostic export.
-- Snapshot, backup và replica.
+- Orchestrator events and admission logs.
+- Cloud support bundles and diagnostic exports.
+- Snapshots, backups, and replicas.
 - Managed service telemetry.
-- Resource tag, label và metadata.
+- Resource tags, labels, and metadata.
 
-### 15.1. Flow log
+### 15.1. Flow logs
 
-Giữ field cần cho network detection và investigation. Xác định ai truy cập, retention, account/region và khả năng liên kết IP với cá nhân hoặc workload.
+Keep fields necessary for network detection and investigation. Identify accessors, retention, accounts/regions, and linkability of IPs to individuals or workloads.
 
-### 15.2. Cloud diagnostic
+### 15.2. Cloud diagnostics
 
-Tắt diagnostic không cần thiết hoặc giới hạn category. Không gửi payload, environment hoặc secret tới vendor support ngoài scope.
+Disable unnecessary diagnostics or limit categories. Never send payloads, environment variables, or secrets to vendor support outside scope.
 
 ### 15.3. Metadata
 
-Không đưa secret, token, PII hoặc thông tin nhạy cảm vào resource name, tag, label hoặc annotation.
+Never place secrets, tokens, PII, or sensitive information into resource names, tags, labels, or annotations.
 
 ### 15.4. Cloud inventory
 
-Chỉ thu thập metadata cần để xác định resource, owner, exposure và control. Tránh sao chép toàn bộ configuration có thể chứa secret hoặc thông tin nội bộ sang hệ thống inventory.
+Collect only metadata needed to identify resources, owners, exposure, and controls. Avoid copying full configurations containing secrets or internal details into inventory systems.
 
-## 16. Data minimization trong mobile, browser và IoT
+## 16. Data minimization in mobile, browser, and IoT
 
-Client SDK và thiết bị có thể thu thập dữ liệu ngoài mục đích chính.
+Client SDKs and devices can collect data beyond the primary purpose.
 
-### 16.1. Browser
+### 16.1. Browsers
 
-Review cookie, local storage, IndexedDB, analytics SDK, third-party script, referrer và permission. Không lưu dữ liệu nhạy cảm trong browser storage nếu không cần.
+Review cookies, local storage, IndexedDB, analytics SDKs, third-party scripts, referrers, and permissions. Never store sensitive data in browser storage unnecessarily.
 
-### 16.2. Mobile SDK
+### 16.2. Mobile SDKs
 
-Kiểm kê analytics, crash reporting, attribution, advertising và push SDK. Xác định data field, permission, destination và retention của từng SDK.
+Inventory analytics, crash reporting, attribution, advertising, and push SDKs. Identify collected fields, permissions, destinations, and retention for each SDK.
 
-### 16.3. Permission
+### 16.3. Permissions
 
-Chỉ yêu cầu camera, microphone, contact, location hoặc file permission khi chức năng cần. Xin quyền theo ngữ cảnh và cho phép từ chối nếu use case không bắt buộc.
+Request camera, microphone, contacts, location, or file permissions only when needed by a feature. Request contextually and allow declining if the use case is optional.
 
-### 16.4. IoT và edge
+### 16.4. IoT and edge
 
-Giảm raw sensor data nếu chỉ cần event hoặc aggregate. Xác định local processing, buffer, retry, device identity và offline retention.
+Reduce raw sensor data if only events or aggregates are needed. Define local processing, buffering, retries, device identities, and offline retention.
 
-### 16.5. SDK configuration
+### 16.5. SDK configurations
 
-Không giả định SDK default phù hợp. Tắt collection tự động không cần, giới hạn event và kiểm tra network destination.
+Never assume SDK defaults are appropriate. Disable unnecessary automatic collection, limit events, and verify network destinations.
 
-## 17. Third-party processor và data sharing
+## 17. Third-party processors and data sharing
 
-Mỗi recipient mới mở rộng attack surface và trách nhiệm quản lý dữ liệu.
+Every new recipient expands the attack surface and data governance obligations.
 
-Trước khi chia sẻ, xác định:
-- Legal entity và service nhận dữ liệu.
-- Purpose và field cần thiết.
-- Region xử lý, lưu trữ, backup và support.
-- Subprocessor và onward transfer.
-- Authentication, encryption và key ownership.
-- Retention, deletion và data return.
-- Incident notification và audit.
-- Contract/DPA và approval theo policy.
-- Credential scope, rotation và owner.
+Before sharing, determine:
+- Legal entity and receiving service.
+- Purpose and required fields.
+- Processing, storage, backup, and support regions.
+- Subprocessors and onward transfers.
+- Authentication, encryption, and key ownership.
+- Retention, deletion, and data return.
+- Incident notification and auditing.
+- Contracts/DPAs and policy approvals.
+- Credential scope, rotation, and owner.
 
-### 17.1. Không gửi full record
+### 17.1. Never send full records
 
-Tạo outbound DTO/schema riêng cho từng integration. Không serialize entity nội bộ và gửi nguyên object cho vendor.
+Build dedicated outbound DTOs/schemas per integration. Do not serialize internal entities and send whole objects to vendors.
 
-### 17.2. Sandbox
+### 17.2. Sandboxes
 
-Dùng synthetic hoặc masked data trong sandbox. Credential, endpoint và data store sandbox phải tách khỏi production.
+Use synthetic or masked data in sandboxes. Sandbox credentials, endpoints, and data stores must be isolated from production.
 
-### 17.3. Kết thúc integration
+### 17.3. Ending an integration
 
-Thu hồi credential, xóa bản sao theo policy, cập nhật inventory và xác minh processor đã hoàn tất nghĩa vụ deletion/data return.
+Revoke credentials, delete copies per policy, update inventory, and verify the processor fulfilled deletion/return obligations.
 
-## 18. Retention, deletion và data lifecycle
+## 18. Retention, deletion, and data lifecycle
 
-Giảm collection phải đi cùng quản lý dữ liệu đã tồn tại.
+Reducing collection must accompany managing existing stored data.
 
 ### 18.1. Retention schedule
 
-Với mỗi data category, ghi:
+For each data category, record:
 - Purpose.
-- Retention period hoặc trigger.
-- Legal/contractual requirement theo policy.
+- Retention period or trigger.
+- Legal/contractual requirements per policy.
 - Owner.
-- Storage và backup location.
+- Storage and backup locations.
 - Deletion method.
-- Exception/legal hold.
-- Evidence và review date.
+- Exceptions/legal holds.
+- Evidence and review date.
 
-### 18.2. TTL và automatic expiry
+### 18.2. TTL and automatic expiration
 
-Dùng TTL hoặc lifecycle policy cho session, temporary file, cache, export và event khi phù hợp. Xác minh job thực sự chạy và báo lỗi khi deletion thất bại.
+Use TTLs or lifecycle policies for sessions, temporary files, caches, exports, and events where suitable. Verify jobs actually run and alert when deletion fails.
 
 ### 18.3. Deletion propagation
 
-Xác định bản sao trong:
-- Primary database.
-- Replica và cache.
-- Search index.
-- Queue và dead-letter.
-- Analytics/lake/warehouse.
-- Export và file share.
-- Third-party processor.
-- Backup và archive.
+Identify copies across:
+- Primary databases.
+- Replicas and caches.
+- Search indexes.
+- Queues and dead-letter queues.
+- Analytics/lakes/warehouses.
+- Exports and file shares.
+- Third-party processors.
+- Backups and archives.
 
-### 18.4. Backup limitation
+### 18.4. Backup limitations
 
-Backup immutable có thể hết hạn theo chu kỳ thay vì xóa từng record ngay. Tài liệu hóa điều kiện, access restriction và cách ngăn dữ liệu đã xóa quay lại production sau restore.
+Immutable backups may expire on a schedule rather than supporting immediate per-record deletion. Document conditions, access restrictions, and mechanisms preventing deleted data from returning to production after restores.
 
-### 18.5. Không xóa evidence cần thiết
+### 18.5. Preserve required evidence
 
-Audit hoặc incident evidence có thể cần được giữ theo policy. Tách evidence tối thiểu khỏi raw data và giới hạn quyền/retention phù hợp.
+Audit or incident evidence may need retention per policy. Separate minimal evidence from raw data and apply appropriate access/retention bounds.
 
-## 19. Access control sau khi giảm dữ liệu
+## 19. Access control after data reduction
 
-Dữ liệu ít hơn vẫn cần access control đúng.
+Reduced data still requires proper access control.
 
-- Tách role theo purpose và data classification.
-- Giới hạn field, table, topic, bucket và export.
-- Dùng workload identity riêng.
-- Enforce tenant và object-level authorization phía server.
-- Tách quyền quản trị storage khỏi quyền đọc nội dung.
-- Dùng just-in-time access cho support hoặc forensic reveal.
-- Review quyền định kỳ và khi consumer thay đổi.
-- Thu hồi access khi purpose hoặc integration kết thúc.
+- Separate roles by purpose and data classification.
+- Restrict fields, tables, topics, buckets, and exports.
+- Use dedicated workload identities.
+- Enforce tenant and object-level authorization server-side.
+- Separate storage administration rights from content reading rights.
+- Use just-in-time access for support or forensic reveals.
+- Review permissions periodically and when consumers change.
+- Revoke access when purposes or integrations end.
 
 ### 19.1. Purpose-bound access
 
-Consumer chỉ được truy cập dữ liệu trong phạm vi purpose đã phê duyệt. Không cấp quyền rộng vì “có thể cần sau này”.
+Consumers may access data solely within approved purposes. Never grant broad rights "in case it's needed later."
 
 ### 19.2. Data owner approval
 
-Data owner xác nhận purpose và field. Security/platform owner đánh giá control kỹ thuật. Việc approval cần ghi actor, scope, expiry và evidence.
+Data owners confirm purpose and fields; security/platform owners assess technical controls. Approvals must log actor, scope, expiry, and evidence.
 
-## 20. Schema design và data contract tối thiểu
+## 20. Minimal schema design and data contracts
 
-Schema là một cách enforce minimization ở mức kỹ thuật.
+Schemas enforce minimization technically.
 
-### 20.1. Explicit schema
+### 20.1. Explicit schemas
 
-Định nghĩa field, type, length, optionality, classification và purpose. Tránh schema tự do cho phép arbitrary property.
+Define fields, types, lengths, optionality, classifications, and purposes. Avoid free-form schemas allowing arbitrary properties.
 
 ### 20.2. Versioning
 
-Thêm field mới cần review purpose, consumer, classification, retention và backward compatibility. Không tự động publish field mới tới mọi consumer.
+Adding a field requires reviewing purpose, consumers, classification, retention, and backward compatibility. Do not automatically broadcast new fields to all consumers.
 
-### 20.3. Event contract
+### 20.3. Event contracts
 
-Mỗi event có owner, producer, consumer, schema version và field allowlist. Dùng schema registry hoặc contract test nếu phù hợp.
+Every event has an owner, producer, consumers, schema version, and field allowlist. Use schema registries or contract tests where appropriate.
 
-### 20.4. Database schema
+### 20.4. Database schemas
 
-Loại bỏ column không còn purpose sau khi kiểm tra dependency và retention. Review index, materialized view, trigger và stored procedure có thể giữ bản sao.
+Drop columns lacking purpose after checking dependencies and retention. Inspect indexes, materialized views, triggers, and stored procedures that might retain copies.
 
 ### 20.5. Default behavior
 
-Không tự động thu thập field mới chỉ vì schema cho phép. Optional field nên không có giá trị mặc định thu thập trừ khi có purpose.
+Do not automatically collect new fields simply because a schema allows them. Optional fields should default to uncollected unless justified by purpose.
 
-## 21. Quy trình đánh giá và loại bỏ field dư thừa
+## 21. Process for evaluating and removing redundant fields
 
-### Bước 1: Inventory
+### Step 1: Inventory
 
-Liệt kê collection point, field, source, consumer, store và copy.
+List collection points, fields, sources, consumers, stores, and copies.
 
-### Bước 2: Purpose mapping
+### Step 2: Purpose mapping
 
-Gắn mỗi field với purpose, owner và business decision.
+Map each field to a purpose, owner, and business decision.
 
-### Bước 3: Necessity review
+### Step 3: Necessity review
 
-Hỏi liệu có thể hoàn thành purpose bằng:
-- Ít field hơn.
-- Giá trị đã aggregate.
-- Reference/token thay raw value.
-- Dữ liệu có độ chính xác thấp hơn.
-- Dữ liệu synthetic.
-- Kết quả xử lý thay input gốc.
+Ask whether the purpose can be achieved with:
+- Fewer fields.
+- Aggregated values.
+- References/tokens instead of raw values.
+- Lower-precision data.
+- Synthetic data.
+- Processing outcomes instead of raw inputs.
 
-### Bước 4: Dependency review
+### Step 4: Dependency review
 
-Tìm code, query, report, integration, model và consumer sử dụng field. Không xóa column chỉ dựa trên việc form không còn hiển thị.
+Locate code, queries, reports, integrations, models, and consumers using the field. Do not drop a column solely because a form stopped displaying it.
 
-### Bước 5: Risk và impact
+### Step 5: Risk and impact
 
-Đánh giá breaking change, retention, audit, legal hold, downstream và customer impact.
+Assess breaking changes, retention, audits, legal holds, downstream impacts, and customer impact.
 
-### Bước 6: Thiết kế migration
+### Step 6: Design migration
 
-Ngừng collection mới, chuyển consumer, xóa bản sao theo policy và đặt thời gian deprecation.
+Stop new collection, migrate consumers, purge copies per policy, and set deprecation windows.
 
-### Bước 7: Verify
+### Step 7: Verify
 
-Kiểm tra field không còn được thu thập, truyền hoặc log; xác minh consumer vẫn hoạt động.
+Verify the field is no longer collected, transmitted, or logged; confirm consumers still function.
 
-### Bước 8: Update inventory
+### Step 8: Update inventory
 
-Cập nhật schema, DFD, data catalog, owner, retention và evidence.
+Update schemas, DFDs, data catalogs, owners, retention, and evidence.
 
-## 22. Ví dụ: tối thiểu hóa form đăng ký
+## 22. Example: minimizing a registration form
 
-Một dịch vụ yêu cầu người dùng tạo tài khoản để lưu danh sách yêu thích.
+A service asks users to create an account to save a wishlist.
 
-Thiết kế ban đầu yêu cầu:
-- Họ tên đầy đủ.
-- Ngày sinh.
-- Giới tính.
-- Địa chỉ nhà.
-- Số điện thoại.
+Initial design requested:
+- Full legal name.
+- Date of birth.
+- Gender.
+- Home address.
+- Phone number.
 - Email.
-- Nghề nghiệp.
-- Mã định danh cá nhân.
+- Occupation.
+- National ID number.
 
-Phân tích purpose cho thấy chức năng cốt lõi chỉ cần:
-- Email hoặc identity provider reference để đăng nhập/liên hệ.
-- Credential theo phương thức authentication đã chọn.
-- Display name nếu UI cần hiển thị.
-- Consent/setting metadata cần thiết theo policy.
+Purpose analysis showed the core feature requires only:
+- Email or identity provider reference for login/contact.
+- Credentials matching the chosen authentication method.
+- Display name if required by the UI.
+- Necessary consent/settings metadata per policy.
 
-Các field khác chỉ được yêu cầu nếu một chức năng cụ thể có purpose hợp lệ. Nếu user chọn giao hàng, địa chỉ có thể được thu thập ở workflow checkout; không cần hỏi lúc tạo account.
+Other fields are requested only when a specific feature has a valid purpose. If the user selects shipping, the address can be collected during checkout rather than at account signup.
 
-Kết quả:
-1. Form ngắn hơn.
-2. Ít field nhạy cảm hơn trong database.
-3. Ít quyền đọc và field-level policy hơn.
-4. Ít dữ liệu xuất hiện trong log và export.
-5. Giảm tác động nếu account hoặc database bị compromise.
+Outcomes:
+1. Shorter forms.
+2. Fewer sensitive fields in the database.
+3. Fewer read permissions and field-level policies.
+4. Less data appearing in logs and exports.
+5. Smaller impact if accounts or databases are compromised.
 
-## 23. Ví dụ: giảm dữ liệu trong telemetry
+## 23. Example: reducing data in telemetry
 
-Một API ghi toàn bộ request body và header vào tracing để debug. Request có thể chứa email, access token, session cookie và payment reference.
+An API logged full request bodies and headers into tracing for debugging. Requests could contain emails, access tokens, session cookies, and payment references.
 
-Thiết kế lại:
-1. Định nghĩa span attribute allowlist: route template, method, status, duration và request ID.
-2. Loại bỏ Authorization, Cookie, Set-Cookie và raw body.
-3. Dùng correlation ID ngẫu nhiên.
-4. Chỉ ghi business event đã giảm nhạy cảm.
-5. Redact ở instrumentation trước exporter.
-6. Tách quyền xem trace khỏi quyền quản trị service.
-7. Đặt retention và access review.
-8. Kiểm thử bằng canary token giả để xác minh không xuất hiện trong log/trace.
-9. Kiểm tra collector, archive và SaaS destination.
-10. Xử lý dữ liệu đã ingest theo incident/retention policy nếu phát hiện payload thật.
+Redesign:
+1. Define span attribute allowlists: route template, method, status, duration, and request ID.
+2. Strip Authorization, Cookie, Set-Cookie, and raw bodies.
+3. Use random correlation IDs.
+4. Record only minimized business events.
+5. Redact at instrumentation before the exporter.
+6. Separate trace viewing rights from service admin rights.
+7. Set retention and access reviews.
+8. Test with fake canary tokens to ensure absence from logs/traces.
+9. Inspect collectors, archives, and SaaS destinations.
+10. Handle already-ingested data per incident/retention policy if real payloads are found.
 
-## 24. Ví dụ code: allowlist request fields
+## 24. Code example: request field allowlisting
 
-Ví dụ Python minh họa chỉ lấy field được phép từ request:
+Python example illustrating extraction of strictly permitted fields from a request:
 
 ~~~python
 ALLOWED_FIELDS = {"display_name", "contact_email"}
@@ -717,9 +717,9 @@ def build_profile_input(payload):
     }
 ~~~
 
-Đây là ví dụ khái niệm. Cần bổ sung validation theo schema, authorization, error handling và quy tắc optionality. Không bind nguyên payload vào entity hoặc persistence model.
+This is a conceptual example. Add schema validation, authorization, error handling, and optionality rules. Never bind raw payloads directly onto entities or persistence models.
 
-## 25. Ví dụ code: event tối thiểu
+## 25. Code example: minimal event
 
 ~~~python
 def build_order_event(order):
@@ -732,154 +732,154 @@ def build_order_event(order):
     }
 ~~~
 
-Consumer cần chi tiết hơn phải gọi API có authorization bằng identity riêng. Không gửi customer profile, address, credential hoặc payment detail vào topic chỉ chứa event trạng thái.
+Consumers needing deeper details must call an authorized API using a dedicated identity. Never emit customer profiles, addresses, credentials, or payment details onto status-only topics.
 
-## 26. Đo lường hiệu quả data minimization
+## 26. Measuring data minimization effectiveness
 
-Không đánh giá chỉ bằng số field đã xóa. Cần đo thay đổi trên toàn luồng.
+Do not measure solely by count of deleted fields. Measure change across the entire flow.
 
-### 26.1. Chỉ số gợi ý
+### 26.1. Suggested metrics
 
-- Số data element có purpose và owner rõ ràng.
-- Tỷ lệ field required/conditional/optional/unjustified.
-- Số field bị loại khỏi request/response schema.
-- Số raw payload được loại khỏi log/trace.
-- Số consumer nhận reduced event thay full record.
-- Số bản sao/export không còn cần.
-- Tỷ lệ dataset có retention và deletion policy.
-- Số integration được thu hẹp field.
-- Số field không có consumer trong kỳ review.
-- Thời gian xử lý deletion và cleanup downstream.
+- Number of data elements with explicit purpose and owner.
+- Ratio of required/conditional/optional/unjustified fields.
+- Count of fields removed from request/response schemas.
+- Count of raw payloads stripped from logs/traces.
+- Count of consumers receiving reduced events instead of full records.
+- Count of unnecessary copies/exports eliminated.
+- Percentage of datasets with retention and deletion policies.
+- Count of integrations narrowed by field.
+- Count of fields without consumers during review cycles.
+- Turnaround time for deletion and downstream cleanup.
 
 ### 26.2. Baseline
 
-Ghi số liệu trước thay đổi theo service, data class và purpose. Không đo bằng cách thu thập thêm PII hoặc tạo log raw.
+Record pre-change metrics by service, data class, and purpose. Never measure by collecting extra PII or creating raw logs.
 
-### 26.3. Guardrail metric
+### 26.3. Guardrail metrics
 
-Theo dõi lỗi nghiệp vụ, support contact, failed workflow và data quality sau khi bỏ field. Minimization không nên làm mất dữ liệu thực sự cần cho safety, audit hoặc nghiệp vụ hợp lệ.
+Track business errors, support contacts, failed workflows, and data quality after dropping fields. Minimization must not strip data genuinely needed for safety, auditing, or valid business operations.
 
 ### 26.4. Coverage
 
-Đo tỷ lệ source, API, event, log, store và processor đã được inventory. Không chỉ đếm field trong database chính.
+Measure the percentage of sources, APIs, events, logs, stores, and processors inventoried—not merely columns in the primary database.
 
-## 27. Monitoring và phát hiện collection ngoài dự kiến
+## 27. Monitoring and detecting unexpected collection
 
-### 27.1. Sự kiện cần theo dõi
+### 27.1. Events to monitor
 
-- Schema/API thêm field mới.
-- SDK hoặc integration bật collection mới.
-- Log/trace bắt đầu có attribute mới.
-- Consumer mới subscribe event.
-- Export hoặc bulk read tăng.
-- Dataset mới được tạo từ raw data.
-- Retention hoặc destination thay đổi.
-- Resource public hoặc cross-account share.
-- Field optional trở thành required.
-- Dữ liệu đi tới region hoặc vendor mới.
+- New fields added to schemas/APIs.
+- SDKs or integrations enabling new collection.
+- New attributes appearing in logs/traces.
+- New consumers subscribing to events.
+- Spikes in exports or bulk reads.
+- New datasets derived from raw data.
+- Changes in retention or destinations.
+- Public resources or cross-account shares.
+- Optional fields becoming required.
+- Data flowing to new regions or vendors.
 
-### 27.2. Tín hiệu bất thường
+### 27.2. Anomalous signals
 
-- Một service thu thập field không nằm trong schema.
-- Raw request/response xuất hiện trong telemetry.
-- Consumer nhận thêm field mà không có contract change.
-- Production data được gửi tới test/analytics sandbox.
-- Một SDK thay đổi destination.
-- Temporary file hoặc export không hết hạn.
-- Deletion job thất bại hoặc downstream copy còn tồn tại.
+- A service collects fields absent from its schema.
+- Raw requests/responses appear in telemetry.
+- Consumers receive extra fields without contract changes.
+- Production data is sent to test/analytics sandboxes.
+- An SDK changes its destination.
+- Temporary files or exports fail to expire.
+- Deletion jobs fail or downstream copies persist.
 
-### 27.3. Audit an toàn
+### 27.3. Safe auditing
 
-Ghi collection ID, schema version, actor, source, destination, data category và outcome. Không log giá trị dữ liệu để chứng minh minimization.
+Log collection ID, schema version, actor, source, destination, data category, and outcome. Do not log raw data values to prove minimization.
 
-## 28. Incident response khi thu thập dữ liệu vượt purpose
+## 28. Incident response when collecting beyond purpose
 
-Khi phát hiện dữ liệu được thu thập hoặc chia sẻ ngoài phạm vi:
+When data is found to be collected or shared out of scope:
 
-### Bước 1: Xác định scope
+### Step 1: Scope the incident
 
-Ghi collection point, field, purpose, source, recipient, time window, environment và volume.
+Record collection point, fields, purpose, source, recipients, time window, environment, and volume.
 
-### Bước 2: Bảo toàn evidence
+### Step 2: Preserve evidence
 
-Thu thập schema, configuration, audit, log metadata, vendor transfer record và deployment version. Tránh sao chép raw payload vào ticket.
+Gather schemas, configurations, audits, log metadata, vendor transfer records, and deployment versions. Avoid copying raw payloads into tickets.
 
-### Bước 3: Containment
+### Step 3: Containment
 
-Theo incident/change owner:
-- Tắt hoặc giới hạn collection không cần thiết.
-- Dừng integration/export ngoài scope.
-- Thu hồi credential hoặc consumer permission nếu bị lạm dụng.
-- Chặn destination không được phê duyệt.
-- Giữ evidence cần thiết cho điều tra.
+Per incident/change owners:
+- Disable or restrict unneeded collection.
+- Halt out-of-scope integrations/exports.
+- Revoke credentials or consumer permissions if abused.
+- Block unapproved destinations.
+- Preserve evidence needed for investigation.
 
-### Bước 4: Đánh giá bản sao
+### Step 4: Assess copies
 
-Xác định dữ liệu đã vào database, cache, queue, log, trace, analytics, backup hoặc processor nào.
+Identify which databases, caches, queues, logs, traces, analytics, backups, or processors received the data.
 
-### Bước 5: Xác định nghĩa vụ
+### Step 5: Determine obligations
 
-Theo policy, hợp đồng và quy định áp dụng, xác định cần privacy/legal hoặc customer review hay thông báo. Không tự suy đoán nghĩa vụ từ số lượng field đơn thuần.
+Per policy, contracts, and applicable regulations, determine whether privacy/legal or customer review/notification is required. Do not guess obligations from field count alone.
 
-### Bước 6: Khắc phục
+### Step 6: Remediate
 
-Giảm schema, xóa/ẩn dữ liệu dư theo policy, cập nhật retention, thu hẹp access và sửa SDK/telemetry.
+Reduce schemas, delete/mask excess data per policy, update retention, narrow access, and fix SDKs/telemetry.
 
-### Bước 7: Xác minh
+### Step 7: Verify
 
-Dùng synthetic/canary data kiểm tra field không còn được thu thập hoặc truyền. Xác minh downstream và processor.
+Use synthetic/canary data to confirm fields are no longer collected or transmitted. Verify downstream systems and processors.
 
-### Bước 8: Rút kinh nghiệm
+### Step 8: Lessons learned
 
-Cập nhật inventory, DFD, data contract, review gate, owner và monitoring.
+Update inventories, DFDs, data contracts, review gates, owners, and monitoring.
 
-## 29. Quy trình kiểm thử data minimization có kiểm soát
+## 29. Controlled data minimization testing process
 
-### Bước 1: Xác nhận scope
+### Step 1: Confirm scope
 
-Ghi service, endpoint, SDK, event, data store, tenant, environment, principal test và thao tác được phép.
+Document services, endpoints, SDKs, events, data stores, tenants, environments, test principals, and permitted actions.
 
-### Bước 2: Thu thập inventory read-only
+### Step 2: Read-only inventory collection
 
-Lấy schema, API contract, telemetry configuration, data catalog, consumer list, retention và processor metadata.
+Retrieve schemas, API contracts, telemetry configurations, data catalogs, consumer lists, retention rules, and processor metadata.
 
-### Bước 3: Kiểm tra purpose
+### Step 3: Purpose check
 
-Đối chiếu từng field với business purpose và owner. Đánh dấu field không có consumer hoặc không có lý do.
+Reconcile every field against business purpose and owner. Flag fields lacking consumers or justification.
 
-### Bước 4: Kiểm tra request/response
+### Step 4: Request/response verification
 
-Dùng synthetic fixture để xác minh server chỉ nhận field allowlist và response chỉ trả field được phép.
+Use synthetic fixtures to confirm servers accept only allowlisted fields and responses return only permitted fields.
 
-### Bước 5: Kiểm tra event và integration
+### Step 5: Event and integration checks
 
-Xác minh event payload, webhook và vendor request chỉ chứa field cần thiết.
+Verify event payloads, webhooks, and vendor requests include only required fields.
 
-### Bước 6: Kiểm tra observability
+### Step 6: Observability checks
 
-Dùng canary value giả để tìm trong log, trace, metric, crash report và support bundle. Không sử dụng token hoặc PII thật.
+Use fake canary values to search logs, traces, metrics, crash reports, and support bundles. Never use real tokens or PII.
 
-### Bước 7: Kiểm tra copy và retention
+### Step 7: Copy and retention checks
 
-Kiểm tra metadata của cache, export, backup và downstream dataset; xác minh TTL/deletion job.
+Inspect metadata of caches, exports, backups, and downstream datasets; verify TTL/deletion jobs.
 
-### Bước 8: Kiểm tra authorization
+### Step 8: Authorization checks
 
-Xác minh principal chỉ truy cập field/dataset trong purpose và scope được cấp.
+Verify principals access fields/datasets strictly within granted purpose and scope.
 
-### Bước 9: Kiểm tra regression
+### Step 9: Regression checks
 
-Xác nhận workflow hợp lệ vẫn hoạt động và không bị mất field cần thiết cho safety, audit hoặc nghiệp vụ.
+Confirm valid workflows still operate and necessary fields for safety, auditing, or business operations remain intact.
 
-### Bước 10: Ghi evidence
+### Step 10: Record evidence
 
-Ghi collection ID, schema version, canary identifier, consumer, test result và thời điểm. Không lưu raw data.
+Record collection ID, schema version, canary identifier, consumers, test outcomes, and timestamps. Do not store raw data.
 
-## 30. Ví dụ lệnh kiểm tra read-only
+## 30. Examples of read-only verification commands
 
-Các lệnh sau minh họa kiểm tra schema và metadata trong môi trường được phê duyệt. Thay placeholder bằng tên hợp lệ; không dump record hoặc payload.
+The commands below illustrate schema and metadata inspection in approved environments. Replace placeholders with valid names; never dump records or payloads.
 
-Liệt kê tên cột và kiểu dữ liệu PostgreSQL:
+List PostgreSQL column names and data types:
 
 ~~~sql
 SELECT column_name, data_type, is_nullable
@@ -888,7 +888,7 @@ WHERE table_schema = 'APP_SCHEMA'
   AND table_name = 'PROFILE';
 ~~~
 
-Liệt kê quyền truy cập table:
+List table access grants:
 
 ~~~sql
 SELECT grantee, table_schema, table_name, privilege_type
@@ -896,120 +896,119 @@ FROM information_schema.role_table_grants
 WHERE table_schema = 'APP_SCHEMA';
 ~~~
 
-Tìm vị trí schema field trong repository:
+Locate schema fields in the repository:
 
 ~~~bash
 rg -n "contact_email|date_of_birth|device_fingerprint" src config
 ~~~
 
-Xem trạng thái thay đổi của data contract:
+Check change status of data contracts:
 
 ~~~bash
 git status --short --branch
 ~~~
 
-Xem diff schema trước khi review:
+Review schema diffs before review:
 
 ~~~bash
 git diff -- src/
 ~~~
 
-Xem metadata Deployment mà không đọc Secret value:
+Inspect Deployment metadata without reading Secret values:
 
 ~~~bash
 kubectl get deployment APP_NAME -n NAMESPACE -o wide
 ~~~
 
-Các lệnh có thể hiển thị tên schema, table, field, namespace hoặc cấu trúc nội bộ. Review output trước khi chia sẻ. Không chạy SELECT toàn bộ record, export bucket, dump queue, đọc Secret object hoặc thay đổi schema production trong bước inventory read-only.
+Commands can reveal schema names, tables, fields, namespaces, or internal structures. Review output before sharing. Never run full-table `SELECT`s, bucket exports, queue dumps, Secret reads, or production schema changes during read-only inventory steps.
 
-## 31. Những sai lầm thường gặp
+## 31. Common mistakes
 
-**Thu thập trước, tìm purpose sau:** dữ liệu được giữ lại vô thời hạn vì không ai chịu trách nhiệm quyết định xóa.
+**Collect first, find purpose later:** data persists indefinitely because no one owns deletion decisions.
 
-**Một schema cho mọi workflow:** user phải cung cấp field không liên quan tới chức năng đang dùng.
+**One schema for all workflows:** users must supply fields irrelevant to the feature being used.
 
-**Cho rằng optional là đủ:** field optional vẫn có thể được SDK hoặc backend thu thập tự động.
+**Assuming optional is sufficient:** optional fields can still be collected automatically by SDKs or backends.
 
-**Chỉ giảm form:** API, log, event, cache và vendor vẫn có thể thu thập dữ liệu đầy đủ.
+**Minimizing forms only:** APIs, logs, events, caches, and vendors may still collect full data.
 
-**Serialize toàn bộ entity:** response hoặc event làm lộ field nội bộ ngoài purpose.
+**Serializing full entities:** responses or events leak internal fields beyond purpose.
 
-**Dùng hash và gọi là anonymous:** dữ liệu vẫn có thể liên kết lại hoặc bị dò từ không gian giá trị nhỏ.
+**Hashing and calling it anonymous:** data remains linkable or brute-forceable across small value spaces.
 
-**Chỉ redact ở dashboard:** raw data đã được gửi tới collector hoặc vendor.
+**Redacting solely at the dashboard:** raw data has already reached the collector or vendor.
 
-**Dùng production data cho test:** tạo thêm bản sao và recipient không cần thiết.
+**Using production data for testing:** creates unnecessary copies and recipients.
 
-**Không kiểm kê SDK:** SDK bên thứ ba có thể thu thập device hoặc behavior data mặc định.
+**Not inventorying SDKs:** third-party SDKs may collect device or behavioral data by default.
 
-**Giữ mọi telemetry vô thời hạn:** dữ liệu quan sát trở thành kho dữ liệu nhạy cảm.
+**Retaining all telemetry indefinitely:** observability becomes a sensitive data store.
 
-**Xóa database nhưng quên downstream:** cache, queue, export, backup và processor vẫn giữ bản sao.
+**Deleting from the database while forgetting downstream:** caches, queues, exports, backups, and processors keep copies.
 
-**Loại bỏ audit cần thiết:** minimization không có nghĩa bỏ evidence phục vụ security hoặc nghĩa vụ hợp lệ.
+**Removing needed audit data:** minimization does not mean dropping security evidence or valid obligations.
 
-**Không kiểm tra consumer:** field bị xóa có thể phá integration hoặc tạo fallback không an toàn.
+**Ignoring consumers:** dropping a field can break integrations or trigger unsafe fallbacks.
 
-**Không có owner:** không ai quyết định purpose, retention và exception.
+**Lacking an owner:** nobody owns purpose, retention, and exception decisions.
 
-## 32. Checklist rà soát data minimization
+## 32. Data minimization review checklist
 
-- [ ] Mỗi collection point có purpose và owner.
-- [ ] Data element được inventory và classification.
-- [ ] Field được phân loại required, conditional, optional, derived hoặc unjustified.
-- [ ] Purpose đủ cụ thể và có consumer rõ.
-- [ ] Không thu thập field “phòng khi cần”.
-- [ ] Form chỉ yêu cầu dữ liệu cần cho workflow hiện tại.
-- [ ] Server enforce request schema allowlist.
-- [ ] API response dùng DTO/field allowlist.
-- [ ] Object-level và tenant authorization được enforce.
-- [ ] Event/queue chỉ chứa field consumer cần.
-- [ ] Webhook và third-party request dùng outbound schema tối thiểu.
-- [ ] SDK/browser/mobile/IoT collection được kiểm kê.
-- [ ] Log/trace/metric không chứa raw payload hoặc secret.
-- [ ] Redaction xảy ra trước khi dữ liệu rời source.
-- [ ] Analytics dùng aggregate/coarsened data khi phù hợp.
-- [ ] Masking/tokenization/pseudonymization không bị nhầm với anonymization.
-- [ ] Development/test ưu tiên synthetic data.
-- [ ] Cloud diagnostic và flow log có purpose, scope và retention.
-- [ ] Cache, export, temporary file và support bundle có TTL.
-- [ ] Backup, replica và downstream copy có lifecycle.
-- [ ] Processor, subprocessor, region và onward transfer được review.
-- [ ] Retention và deletion schedule được xác định.
-- [ ] Deletion propagation được kiểm thử.
-- [ ] Audit evidence cần thiết được giữ có kiểm soát.
-- [ ] Schema change có necessity và privacy/security review.
-- [ ] Collection ngoài schema hoặc purpose có alert.
-- [ ] Metric đo coverage và field reduction mà không tạo thêm PII.
-- [ ] Exception có owner, scope, expiry và compensating control.
-- [ ] Data inventory, DFD và data contract được cập nhật.
+- [ ] Every collection point has a purpose and owner.
+- [ ] Data elements are inventoried and classified.
+- [ ] Fields are categorized as required, conditional, optional, derived, or unjustified.
+- [ ] Purposes are sufficiently specific with explicit consumers.
+- [ ] No fields are collected "just in case."
+- [ ] Forms request only data needed for the current workflow.
+- [ ] Servers enforce request schema allowlists.
+- [ ] API responses use DTO/field allowlists.
+- [ ] Object-level and tenant authorization are enforced.
+- [ ] Events/queues contain only fields consumers need.
+- [ ] Webhooks and third-party requests use minimal outbound schemas.
+- [ ] SDK/browser/mobile/IoT collection is inventoried.
+- [ ] Logs/traces/metrics exclude raw payloads and secrets.
+- [ ] Redaction occurs before data leaves the source.
+- [ ] Analytics uses aggregated/coarsened data where suitable.
+- [ ] Masking/tokenization/pseudonymization are not confused with anonymization.
+- [ ] Development/testing prioritizes synthetic data.
+- [ ] Cloud diagnostics and flow logs have purpose, scope, and retention.
+- [ ] Caches, exports, temporary files, and support bundles have TTLs.
+- [ ] Backups, replicas, and downstream copies have lifecycles.
+- [ ] Processors, subprocessors, regions, and onward transfers are reviewed.
+- [ ] Retention and deletion schedules are defined.
+- [ ] Deletion propagation is tested.
+- [ ] Necessary audit evidence is retained in a controlled manner.
+- [ ] Schema changes undergo necessity and privacy/security review.
+- [ ] Collection outside schemas or purposes triggers alerts.
+- [ ] Metrics measure coverage and field reduction without collecting extra PII.
+- [ ] Exceptions have owner, scope, expiry, and compensating controls.
+- [ ] Data inventory, DFDs, and data contracts are updated.
 
-## 33. Kết luận
+## 33. Conclusion
 
-Data minimization giảm attack surface bằng cách hạn chế số dữ liệu, field, bản sao, recipient và quyền truy cập mà hệ thống phải bảo vệ. Quyết định đúng bắt đầu từ purpose cụ thể, sau đó xác định field thực sự cần và áp dụng allowlist tại collection/API boundary. Việc giảm dữ liệu phải bao phủ event, queue, log, trace, metric, analytics, cache, backup, SDK, cloud diagnostic và third-party integration.
+Data minimization shrinks the attack surface by limiting the amount of data, fields, copies, recipients, and access rights a system must protect. Sound decisions begin with a specific purpose, identify genuinely necessary fields, and enforce allowlists at collection/API boundaries. Reduction must cover events, queues, logs, traces, metrics, analytics, caches, backups, SDKs, cloud diagnostics, and third-party integrations.
 
-Dữ liệu còn lại vẫn cần classification, identity, authorization, encryption, retention và audit phù hợp. Masking, tokenization và pseudonymization có giới hạn; không mặc định chúng làm dữ liệu vô danh. Khi loại bỏ field, cần kiểm tra dependency và deletion propagation để tránh bản sao tồn tại ngoài kiểm soát. Synthetic/canary test và inventory định kỳ giúp chứng minh collection thực tế phù hợp purpose và phát hiện dữ liệu mới được thêm ngoài quy trình.
+Remaining data still requires classification, identity, authorization, encryption, retention, and auditing. Masking, tokenization, and pseudonymization have limitations; never assume they render data anonymous. When removing fields, verify dependencies and deletion propagation so copies do not persist out of control. Synthetic/canary tests and periodic inventories prove actual collection aligns with purpose and surface newly added data outside process.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Data minimization:** chỉ thu thập, sử dụng, truyền và lưu dữ liệu cần thiết cho purpose.
-- **Purpose limitation:** giới hạn xử lý dữ liệu theo mục đích đã xác định.
-- **Data inventory:** danh mục field, source, consumer, owner, location và lifecycle.
-- **Collection point:** điểm hệ thống nhận hoặc tạo dữ liệu.
-- **Data element:** một field hoặc thuộc tính dữ liệu.
-- **Required field:** field cần thiết để hoàn thành purpose.
-- **Conditional field:** field chỉ cần khi điều kiện nghiệp vụ phát sinh.
-- **Derived data:** dữ liệu được tính từ dữ liệu khác.
-- **Data contract:** schema và quy tắc trao đổi dữ liệu giữa producer/consumer.
-- **Data minimization at source:** giảm dữ liệu ngay tại nơi thu thập hoặc tạo ra.
-- **Masking:** che một phần giá trị khi hiển thị hoặc sử dụng.
-- **Tokenization:** thay giá trị gốc bằng token có mapping được bảo vệ.
-- **Pseudonymization:** thay identifier trực tiếp bằng giá trị giả nhưng vẫn có thể liên kết lại.
-- **Anonymization:** xử lý để giảm khả năng nhận diện theo tiêu chí áp dụng.
-- **Data lineage:** nguồn gốc, biến đổi và consumer downstream.
-- **Retention:** thời gian và điều kiện lưu giữ.
-- **Deletion propagation:** xử lý xóa trên cache, queue, index, replica và bản sao downstream.
-- **Synthetic data:** dữ liệu giả lập phục vụ kiểm thử.
-- **Canary value:** giá trị giả có thể nhận diện để kiểm tra đường đi dữ liệu.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-
+- **Data minimization:** collecting, using, transmitting, and storing only data required for a purpose.
+- **Purpose limitation:** restricting data processing to defined purposes.
+- **Data inventory:** catalog of fields, sources, consumers, owners, locations, and lifecycles.
+- **Collection point:** point where the system receives or generates data.
+- **Data element:** an individual data field or attribute.
+- **Required field:** field essential to fulfill a purpose.
+- **Conditional field:** field needed only when a business condition arises.
+- **Derived data:** data computed from other data.
+- **Data contract:** schema and exchange rules between producer and consumer.
+- **Data minimization at source:** reducing data right where it is collected or generated.
+- **Masking:** obscuring part of a value during display or use.
+- **Tokenization:** substituting original values with tokens backed by protected mappings.
+- **Pseudonymization:** replacing direct identifiers with pseudonyms while preserving potential re-linkage.
+- **Anonymization:** processing to reduce identifiability according to applicable criteria.
+- **Data lineage:** origin, transformations, and downstream consumers.
+- **Retention:** duration and conditions of storage.
+- **Deletion propagation:** propagating deletions across caches, queues, indexes, replicas, and downstream copies.
+- **Synthetic data:** fabricated data used for testing.
+- **Canary value:** identifiable fake value used to trace data flows.
+- **Least privilege:** granting solely the minimum required permissions.

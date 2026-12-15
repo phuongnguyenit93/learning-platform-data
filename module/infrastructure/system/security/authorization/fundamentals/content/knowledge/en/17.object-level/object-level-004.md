@@ -1,42 +1,42 @@
-# Kiểm tra object state trong phân quyền cấp đối tượng
+# Object State Checks in Object-Level Authorization
 
-## 1. Vì sao trạng thái của một object quyết định quyền truy cập?
+## 1. Why Does an Object's State Determine Access Permissions?
 
-**Object-level authorization** là việc xác định một chủ thể được thực hiện một hành động trên **đối tượng cụ thể** hay không. Một phần quan trọng của quyết định đó là **object state**: trạng thái hiện tại của đối tượng trong vòng đời nghiệp vụ.
+**Object-level authorization** determines whether a subject may perform an action on **a specific object**. A critical part of that decision is **object state**: the object's current state in its business lifecycle.
 
-Ví dụ, cùng một người dùng có role `editor`, cùng action `document:update-content`, cùng document `D42`, nhưng quyết định có thể khác:
+For example, the same user with role `editor`, same action `document:update-content`, and same document `D42` can receive different decisions:
 
 ```text
-Document D42 đang draft:
-  editor là owner, cùng tenant => có thể được sửa nội dung.
+Document D42 is draft:
+  editor is owner, same tenant => may be allowed to edit content.
 
-Document D42 đã published:
-  vẫn là editor và owner => không được sửa qua action thông thường.
+Document D42 is published:
+  still editor and owner => cannot edit via normal update action.
 
-Document D42 đã deleted:
-  không được đọc/sửa qua các API thông thường.
+Document D42 is deleted:
+  cannot read/edit via normal APIs.
 ```
 
-Vì vậy, không thể thay `can(subject, action, resource, context)` bằng “subject có role `editor`”. Quyền theo vai trò thường mô tả **khả năng thực hiện loại action**, còn chính sách theo object cần xác định **trạng thái của đúng bản ghi được truy cập**.
+Therefore, `can(subject, action, resource, context)` cannot be replaced by "subject has role `editor`." Role-based permissions generally describe **capability to perform an action type**, while object-level policy must inspect **the state of the exact record being accessed**.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, kiểm tra object state là phần liên kết **RBAC/ABAC, quyền sở hữu hoặc ACL, ranh giới tenant, enforcement tại server, quản lý policy và kiểm thử lỗi truy cập BOLA/IDOR**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, object state checks tie together **RBAC/ABAC, ownership or ACLs, tenant boundaries, server-side enforcement, policy management, and BOLA/IDOR testing**.
 
-**Nguyên tắc cốt lõi:** action chỉ được thực thi khi có quyết định `PERMIT` cuối cùng hợp lệ, được tính từ **resource thực, trạng thái hiện hành và phạm vi đã xác minh**. Không có rule phù hợp hoặc không thể xác minh trạng thái thì không được tự cho phép.
+**Core principle:** an action is executed only with a valid final `PERMIT` decision computed from **the real resource, current state, and verified scope**. If no rule matches or state cannot be verified, access must not be granted.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **object state**, **permission**, **role**, **resource ownership** và **workflow transition**.
-2. Thiết kế ma trận **action × object state × subject × tenant** có thể kiểm thử.
-3. Kiểm tra trạng thái object từ nguồn tin cậy, không dựa vào state do client khai báo.
-4. Phân quyền cho thao tác **đọc, sửa, chuyển trạng thái, xuất và khôi phục** theo những chính sách riêng.
-5. Ngăn **time-of-check to time-of-use (TOCTOU)** bằng cập nhật có điều kiện và cơ chế nhất quán phù hợp.
-6. Kiểm thử cả quyết định từ chối và trạng thái dữ liệu sau các request bị từ chối.
+1. Distinguish **object state**, **permission**, **role**, **resource ownership**, and **workflow transitions**.
+2. Design a testable **action × object state × subject × tenant** matrix.
+3. Read object state from trusted sources rather than relying on client-asserted state.
+4. Authorize **read, update, state-transition, export, and restore** operations under separate policies.
+5. Prevent **time-of-check to time-of-use (TOCTOU)** with conditional updates and appropriate consistency controls.
+6. Test both denial decisions and database state after denied requests.
 
-## 2. Object state là gì? Không phải mọi thuộc tính đều là state
+## 2. What Is Object State? Not Every Attribute Is State
 
-Trong ứng dụng quản lý tài liệu, một object có thể chứa:
+In a document management application, an object may contain:
 
 ```text
 Document {
@@ -46,40 +46,40 @@ Document {
 }
 ```
 
-Trong đó:
+Where:
 
-- `status`: **trạng thái workflow** như `draft`, `in_review`, `published`, `archived`, `deleted`.
-- `classification`: mức nhạy cảm như `internal` hoặc `restricted`, có thể ảnh hưởng tới quyền nhưng không nhất thiết là một bước workflow.
-- `tenantId`: ranh giới sở hữu dữ liệu; là thuộc tính scope, không phải trạng thái lifecycle.
-- `ownerId`, `createdBy`: quan hệ chủ thể–object; dùng trong chính sách ownership và separation of duties.
-- `version`: phiên bản bản ghi để phát hiện thay đổi đồng thời; không đồng nghĩa policy version.
+- `status`: **workflow state** such as `draft`, `in_review`, `published`, `archived`, `deleted`.
+- `classification`: sensitivity level such as `internal` or `restricted`, which affects permissions without necessarily being a workflow step.
+- `tenantId`: data ownership boundary; a scope attribute, not a lifecycle state.
+- `ownerId`, `createdBy`: subject–object relationships used in ownership and separation-of-duties policies.
+- `version`: record version for detecting concurrent updates; not synonymous with policy version.
 
-**Object state** có thể rộng hơn một trường enum. Một hóa đơn có `status=pending`, `locked=true`, `amount`, `approvalDeadline`; một ticket có `status=open` nhưng bị `legalHold`. Policy thực tế có thể kết hợp nhiều trạng thái/thuộc tính để quyết định có được thao tác hay không.
+**Object state** can be broader than a single enum field. An invoice can have `status=pending`, `locked=true`, `amount`, `approvalDeadline`; a ticket can have `status=open` while under `legalHold`. Real policies can combine multiple states/attributes to decide whether an operation is allowed.
 
-| Thuộc tính | Vai trò trong authorization | Ví dụ |
+| Attribute | Role in authorization | Example |
 | --- | --- | --- |
-| Workflow state | Điều kiện action/transition | Chỉ sửa document ở `draft` |
-| Ownership/assignment | Điều kiện trên đúng object | Editor chỉ sửa tài liệu của mình |
-| Tenant scope | Rào chắn phân vùng dữ liệu | Không tác động tài liệu tenant khác |
-| Classification | Điều kiện bảo mật dữ liệu | `restricted` đòi ACL và MFA |
-| Retention/legal hold | Điều kiện chặn delete/archive | Không xóa object bị giữ để tuân thủ |
-| Version | Tính nhất quán giữa check và ghi | Chỉ ghi nếu version chưa đổi |
+| Workflow state | Action/transition condition | Only edit document in `draft` |
+| Ownership/assignment | Condition on the exact object | Editor edits only their own documents |
+| Tenant scope | Data partitioning guardrail | Never touch another tenant's document |
+| Classification | Data security condition | `restricted` requires ACL and MFA |
+| Retention/legal hold | Delete/archive blocking condition | Do not delete objects under compliance hold |
+| Version | Consistency between check and write | Write only if version has not changed |
 
-Một yêu cầu có thể thiếu quyền dù **mọi điều kiện state đều đúng**. Ngược lại, có role đúng nhưng object đã ở trạng thái không cho phép thì phải từ chối.
+A request can lack permission even when **every state condition passes**. Conversely, having the right role when the object is in a disallowed state must be denied.
 
-## 3. Ví dụ vòng đời tài liệu và các trạng thái được bảo vệ
+## 3. Document Lifecycle Example and Protected States
 
-Giả sử hệ thống có năm trạng thái:
+Suppose the system has five states:
 
-| State | Ý nghĩa nghiệp vụ | Action thường cần quy tắc riêng |
+| State | Business meaning | Actions typically needing dedicated rules |
 | --- | --- | --- |
-| `draft` | Bản nháp đang soạn | Đọc giới hạn, cập nhật nội dung, gửi review |
-| `in_review` | Đang được kiểm tra | Đọc bởi reviewer, duyệt hoặc trả lại để sửa |
-| `published` | Đã phát hành | Đọc theo chính sách, xuất dữ liệu, đưa vào lưu trữ |
-| `archived` | Không còn trong luồng làm việc chủ động | Đọc bởi người có quyền lưu trữ; không sửa thường |
-| `deleted` | Đã xóa mềm hoặc bị đánh dấu không truy cập | Không hiện qua API thường; phục hồi cần policy riêng |
+| `draft` | Draft being authored | Restricted read, content update, submit for review |
+| `in_review` | Undergoing review | Read by reviewer, approve or return for changes |
+| `published` | Released | Policy-based read, export, move to archive |
+| `archived` | Out of active workflow | Read by archive-authorized roles; no normal edits |
+| `deleted` | Soft-deleted or marked inaccessible | Hidden from normal APIs; restore needs dedicated policy |
 
-Sơ đồ chuyển trạng thái minh họa:
+Illustrative state transition diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -88,71 +88,71 @@ stateDiagram-v2
     in_review --> draft: request-changes
     in_review --> published: publish
     published --> archived: archive
-    archived --> published: restore-publication (policy riêng)
-    draft --> deleted: delete (policy riêng)
-    archived --> deleted: delete (policy riêng)
+    archived --> published: restore-publication (dedicated policy)
+    draft --> deleted: delete (dedicated policy)
+    archived --> deleted: delete (dedicated policy)
 ```
 
-Các cạnh là **khả năng chuyển trạng thái về mặt nghiệp vụ**, không phải quyền tự động. Mỗi transition cần một action, actor, ràng buộc trạng thái, scope, điều kiện dữ liệu và kiểm toán. Ví dụ bài này **không cấp** `document:delete` hoặc `document:restore-publication` qua evaluator minh họa; các cạnh này cần policy riêng nếu sản phẩm hỗ trợ.
+Edges represent **business transition possibilities**, not automatic permissions. Each transition requires an action, actor, state constraints, scope, data conditions, and auditing. This lesson's illustrative evaluator **does not grant** `document:delete` or `document:restore-publication`; those edges require separate policies if supported by the product.
 
-### Hai câu hỏi không được gộp làm một
+### Two Questions That Must Never Be Merged
 
-1. **Transition hợp lệ không?** Ví dụ `draft → published` có bị cấm vì phải qua review?
-2. **Chủ thể này được thực hiện transition hợp lệ đó không?** Ví dụ `reviewer` được publish nhưng không được tự duyệt tài liệu do chính mình tạo.
+1. **Is the transition valid?** For instance, is `draft → published` forbidden because it must go through review?
+2. **Is this subject allowed to perform that valid transition?** For instance, a `reviewer` can publish, yet cannot self-approve a document they created.
 
-Một state machine thuần nghiệp vụ có thể trả “transition hợp lệ”, trong khi PDP vẫn phải trả `DENY` vì sai subject/tenant. Ngược lại, role có permission `publish` nhưng state machine không hỗ trợ `archived → published` trực tiếp thì cũng không được thực thi.
+A pure business state machine might report "transition valid" while the PDP must still return `DENY` due to wrong subject/tenant. Conversely, a role holding `publish` permission must still not execute if the state machine disallows `archived → published` directly.
 
-## 4. Từ yêu cầu nghiệp vụ đến ma trận action × state
+## 4. From Business Requirements to an Action × State Matrix
 
-Giả sử sản phẩm có các role theo tenant: `viewer`, `editor`, `reviewer`, `tenant_admin`, `auditor`. Các quy tắc minh họa:
+Suppose the product has tenant-scoped roles: `viewer`, `editor`, `reviewer`, `tenant_admin`, `auditor`. Illustrative rules:
 
-1. Mọi action đòi membership **active** ở tenant hiện hành được server xác minh.
-2. Object thực phải thuộc tenant đó; không dùng role `tenant_admin@T1` trên object `T2`.
-3. Tài liệu `draft` chỉ người sở hữu với role `editor`, hoặc `tenant_admin` có quyền nghiệp vụ phù hợp, được đọc. Trong bài này admin **không được sửa nội dung nháp thay owner**.
-4. `editor` sở hữu document được `update-content` hoặc `submit-review` khi state là `draft`.
-5. `reviewer` được đọc tài liệu `in_review` cùng tenant; được `publish` khi MFA hợp lệ và **không phải người tạo tài liệu**.
-6. Tài liệu `published` có classification `internal` được đọc bởi thành viên với role hợp lệ. Với `restricted`, chỉ người có ACL đọc và MFA được phép.
-7. `tenant_admin` được `archive` tài liệu `published`; không tự được xóa hoặc khôi phục tài liệu.
-8. `auditor` được đọc tài liệu `archived` cùng tenant, với điều kiện dữ liệu nhạy cảm nếu có.
-9. State `deleted` không được trả nội dung qua API thông thường.
-10. Action không được liệt kê **mặc định không cho phép**.
+1. Every action requires **active** membership in the current server-verified tenant.
+2. The real object must belong to that tenant; never apply `tenant_admin@T1` to a `T2` object.
+3. `draft` documents may only be read by their `editor` owner or a `tenant_admin` with appropriate business authority. Here, admins **cannot edit draft content on the owner's behalf**.
+4. An `editor` owning a document may perform `update-content` or `submit-review` when state is `draft`.
+5. A `reviewer` may read `in_review` documents in the same tenant; may `publish` with valid MFA and **when not the document's creator**.
+6. `published` documents classified `internal` may be read by members with valid roles. For `restricted`, only users with a read ACL and MFA are permitted.
+7. `tenant_admin` may `archive` `published` documents; cannot automatically delete or restore documents.
+8. `auditor` may read `archived` documents in the same tenant, subject to sensitive data conditions if applicable.
+9. State `deleted` never returns content via normal APIs.
+10. Unlisted actions are **denied by default**.
 
-### Ma trận trạng thái và action
+### State and Action Matrix
 
 | Action | `draft` | `in_review` | `published` | `archived` | `deleted` |
 | --- | --- | --- | --- | --- | --- |
-| `document:read` | Editor là owner hoặc admin | Reviewer hoặc admin | Member được phép theo classification/ACL/MFA | Auditor hoặc admin; kiểm tra classification | Không |
-| `document:update-content` | Editor là owner | Không | Không | Không | Không |
-| `document:submit-review` | Editor là owner | Không | Không | Không | Không |
-| `document:publish` | Không | Reviewer khác người tạo, MFA | Không | Không | Không |
-| `document:archive` | Không | Không | Tenant admin | Không | Không |
-| `document:delete` | **Chưa cấp quyền** | **Chưa cấp quyền** | **Chưa cấp quyền** | **Chưa cấp quyền** | **Chưa cấp quyền** |
+| `document:read` | Owner editor or admin | Reviewer or admin | Authorized member by classification/ACL/MFA | Auditor or admin; check classification | No |
+| `document:update-content` | Owner editor | No | No | No | No |
+| `document:submit-review` | Owner editor | No | No | No | No |
+| `document:publish` | No | Non-creator reviewer, MFA | No | No | No |
+| `document:archive` | No | No | Tenant admin | No | No |
+| `document:delete` | **Not granted** | **Not granted** | **Not granted** | **Not granted** | **Not granted** |
 
-Mỗi ô “được phép” đều còn phụ thuộc **cùng tenant, membership active và dữ liệu hợp lệ**. Ma trận state không tự thay thế kiểm tra **ownership, relation, classification, permission và context**.
+Each "permitted" cell still depends on **same tenant, active membership, and valid data**. The state matrix does not replace checks for **ownership, relationships, classification, permissions, and context**.
 
-### Phân biệt đọc, cập nhật và chuyển trạng thái
+### Separating Read, Update, and State Transition
 
-`document:update-content` không nên tự đổi `status` thành `published`. Việc publish có thể kích hoạt kiểm toán, phát thông báo, tạo bản PDF và đưa nội dung ra công khai; đó là **action nhạy cảm riêng** với precondition riêng.
+`document:update-content` should not implicitly allow changing `status` to `published`. Publishing can trigger audits, notifications, PDF generation, and public exposure; it is a **separate sensitive action** with its own preconditions.
 
-Tương tự, `document:read` không đương nhiên cho phép `document:export` hoặc truy cập file đính kèm; những đường dữ liệu đó cần policy và kiểm tra object state tương ứng.
+Likewise, `document:read` does not automatically grant `document:export` or attachment access; those data paths need corresponding policies and object state checks.
 
-## 5. Đặc tả policy theo subject – action – resource – context
+## 5. Specifying Policy by Subject – Action – Resource – Context
 
-Một yêu cầu authorization ở mức object có dạng:
+An object-level authorization request takes the form:
 
 ```text
 can(subject, action, document, context)
 ```
 
-| Thành phần | Dữ kiện cần kiểm tra | Nguồn tin cậy |
+| Component | Facts to verify | Trusted source |
 | --- | --- | --- |
-| Subject | ID, membership role và active trong tenant | Session đã xác thực + kho membership/IAM |
-| Action | `document:publish`, `document:update-content`, ... | Route và service method phía server |
-| Resource | Document ID, `tenantId`, `status`, `ownerId`, `createdBy`, `classification`, `version` | Database/resource service có thẩm quyền |
-| Context | Active tenant, MFA, phiên, thời điểm nếu chính sách cần | Server/session/IdP đáng tin cậy |
-| Policy | Rule hiện hành, combining semantics, version | Bản đã được quản trị và phát hành |
+| Subject | ID, membership role and active status in tenant | Authenticated session + membership/IAM store |
+| Action | `document:publish`, `document:update-content`, ... | Server-side route and service method |
+| Resource | Document ID, `tenantId`, `status`, `ownerId`, `createdBy`, `classification`, `version` | Authoritative database/resource service |
+| Context | Active tenant, MFA, session, timestamp if policy requires | Trusted server/session/IdP |
+| Policy | Active rules, combining semantics, version | Governed and published policy release |
 
-Một policy YAML **minh họa ý tưởng**, không phải cú pháp sẵn có của engine:
+A **conceptual YAML policy** (not a ready-made syntax for a specific engine):
 
 ```yaml
 policyId: document-object-state
@@ -200,19 +200,19 @@ rules:
       - membership.role == tenant_admin
       - document.status == published
 
-  # read rules theo state/classification được định nghĩa riêng.
+  # read rules by state/classification are defined separately.
 ```
 
-**Cảnh báo về ngữ nghĩa:** các điều kiện `globalConstraints` trong ví dụ phải được engine thực thi như rào chắn bắt buộc cho mọi rule, không phải quy tắc có thể bỏ qua khi một rule khác trả `PERMIT`. Nếu thiếu `tenantId`, `status` hoặc membership vì lỗi PIP, không được mặc định giả điều kiện đúng.
+**Semantics warning:** `globalConstraints` in this example must be enforced by the engine as mandatory guardrails for every rule, not rules that can be bypassed whenever another rule returns `PERMIT`. If `tenantId`, `status`, or membership is missing due to a PIP error, never default the condition to true.
 
-## 6. Đọc state từ nguồn nào? Chống giả mạo object state
+## 6. Where to Read State From? Preventing Object State Spoofing
 
-Client có thể sửa `documentId`, `status`, `ownerId`, `tenantId`, `role` trong URL hoặc JSON. Chúng **không phải bằng chứng** về tình trạng tài nguyên thật.
+Clients can alter `documentId`, `status`, `ownerId`, `tenantId`, and `role` in URLs or JSON. Those are **never proof** of the resource's real state.
 
-### Phản ví dụ: tin state do client gửi
+### Counterexample: Trusting Client-Sent State
 
 ```ts
-// KHÔNG AN TOÀN: client tự tuyên bố tài liệu đang là draft.
+// INSECURE: client self-asserts that the document is a draft.
 async function unsafeUpdate(req: Request) {
   const body = await req.json();
   if (body.status === "draft") {
@@ -224,24 +224,24 @@ async function unsafeUpdate(req: Request) {
 }
 ```
 
-Người gọi có thể gửi `status="draft"` dù bản ghi đã `published`, hoặc đổi ID để sửa tài liệu của người khác.
+A caller can send `status="draft"` even when the record is already `published`, or change the ID to edit someone else's document.
 
-### Yêu cầu đối với nguồn dữ kiện
+### Requirements for Fact Sources
 
-| Thuộc tính | Nguồn nên dùng | Nếu không thể xác minh |
+| Attribute | Source to use | If impossible to verify |
 | --- | --- | --- |
-| `subject.id` | Token/session đã kiểm tra chữ ký và hiệu lực | Không có subject tin cậy; dừng |
-| `membership.role`, `active`, `tenantId` | Membership store có scope | Không cấp quyền; phân biệt vắng mặt với timeout |
-| `document.status` | Database/resource owner hiện hành | Lỗi đánh giá, không lấy state từ body làm thay |
-| `document.ownerId`, `createdBy` | Bản ghi/quan hệ đáng tin cậy | Không suy đoán ownership |
-| `document.tenantId` | Bản ghi thực, đối chiếu tenant đã xác minh | Không trả dữ liệu chéo tenant |
-| `document.classification` | Metadata do server quản lý | Không mặc định về `internal` |
-| `document.version` | DB/version điều khiển đồng thời | Không ghi khi trạng thái đã đổi |
-| `context.mfaVerified` | Session/IdP đã xác minh | Không tin cờ MFA do client tự khai |
+| `subject.id` | Signature- and validity-verified token/session | No trusted subject; stop |
+| `membership.role`, `active`, `tenantId` | Scoped membership store | Do not grant; distinguish absence from timeout |
+| `document.status` | Authoritative database/resource store | Evaluation error; never substitute body state |
+| `document.ownerId`, `createdBy` | Trusted record/relationship | Do not guess ownership |
+| `document.tenantId` | Real record matched against verified tenant | Never return cross-tenant data |
+| `document.classification` | Server-managed metadata | Never default to `internal` |
+| `document.version` | DB/concurrency-control version | Do not write when state changed |
+| `context.mfaVerified` | Verified session/IdP state | Never trust client-asserted MFA flags |
 
-Đặc biệt, **tra cứu thành công nhưng không có document** khác với **DB bị timeout**. Trường hợp đầu có thể trả `404`; trường hợp sau là lỗi vận hành/đánh giá, vẫn không thực thi nhưng cần ghi nhận chính xác.
+Specifically, **a successful lookup returning no document** differs from **a DB timeout**. The first can return `404`; the second is an operational/evaluation failure, still refusing execution while logging accurately.
 
-Một truy vấn đọc đối tượng minh họa:
+Illustrative object-read query:
 
 ```sql
 SELECT id, tenant_id, owner_id, created_by,
@@ -251,50 +251,50 @@ WHERE id = :document_id
   AND tenant_id = :verified_tenant_id;
 ```
 
-`:verified_tenant_id` là tenant được server xác minh đối với subject, không phải một tham số client có quyền quyết định. Nếu ID là duy nhất toàn hệ thống thì vẫn cần **đối chiếu scope tenant**; ID khó đoán không thay thế authorization.
+`:verified_tenant_id` is the server-verified tenant for the subject, never a parameter the client gets to choose arbitrarily. Even if IDs are globally unique, **tenant scope reconciliation** is still required; hard-to-guess IDs do not replace authorization.
 
-## 7. Vị trí của kiểm tra state trong PEP–PIP–PDP
+## 7. Where State Checks Fit in PEP–PIP–PDP
 
-**PEP (Policy Enforcement Point)** bắt buộc quyết định tại API/service. **PIP (Policy Information Point)** cung cấp state và các thuộc tính hiện hành. **PDP (Policy Decision Point)** kết hợp rule RBAC/ABAC/ACL để trả quyết định. **PAP (Policy Administration Point)** quản lý policy/version và quá trình phê duyệt thay đổi.
+The **PEP (Policy Enforcement Point)** enforces decisions at the API/service. The **PIP (Policy Information Point)** supplies current state and attributes. The **PDP (Policy Decision Point)** combines RBAC/ABAC/ACL rules to compute a decision. The **PAP (Policy Administration Point)** manages policy versions and change approvals.
 
 ```mermaid
 flowchart TD
-    A["Client yêu cầu action trên document ID"] --> B["PEP xác thực user và tenant"]
-    B --> C["PIP tải membership và document thật theo tenant"]
-    C --> D{"Dữ liệu state và các thuộc tính đáng tin?"}
-    D -->|Không / lỗi| E["Không thực thi; lỗi đánh giá/404 phù hợp"]
-    D -->|Có| F["PDP xét role, action, tenant, owner, state, context"]
-    F --> G{"Decision cuối PERMIT hợp lệ?"}
-    G -->|Không| H["PEP chặn action và audit"]
-    G -->|Có| I["Kiểm tra precondition tại lúc thực thi"]
-    I --> J{"Vẫn hợp lệ?"}
-    J -->|Không| K["Không ghi; conflict/từ chối phù hợp"]
-    J -->|Có| L["Thực thi action đúng phạm vi"]
-    E --> M["Log lỗi đánh giá phù hợp"]
+    A["Client requests action on document ID"] --> B["PEP authenticates user and tenant"]
+    B --> C["PIP loads membership and real document in tenant"]
+    C --> D{"Are state and attributes trustworthy?"}
+    D -->|No / error| E["Do not execute; evaluation error / appropriate 404"]
+    D -->|Yes| F["PDP evaluates role, action, tenant, owner, state, context"]
+    F --> G{"Valid final decision PERMIT?"}
+    G -->|No| H["PEP blocks action and audits"]
+    G -->|Yes| I["Verify preconditions at execution time"]
+    I --> J{"Still valid?"}
+    J -->|No| K["Do not write; appropriate conflict/denial"]
+    J -->|Yes| L["Execute action within exact scope"]
+    E --> M["Log evaluation error appropriately"]
     K --> M
-    L --> N["Audit kết quả"]
+    L --> N["Audit outcome"]
 ```
 
-Quy trình có thể rút gọn hoặc phân phối qua nhiều service. Một số PDP tự tải thuộc tính qua PIP. Nhưng **object state chỉ có ý nghĩa bảo mật khi PEP thật sự chặn tất cả đường thực thi nếu không có `PERMIT` hợp lệ**.
+The flow may be condensed or distributed across services. Some PDPs query PIP attributes themselves. Regardless, **object state provides security only when the PEP genuinely blocks all execution paths lacking a valid `PERMIT`**.
 
-### Quy tắc từ chối và lỗi đánh giá
+### Denial and Evaluation Error Rules
 
-| Tình huống | Ý nghĩa | Hành vi tại PEP |
+| Situation | Meaning | PEP behavior |
 | --- | --- | --- |
-| `editor` cố sửa `published` | Đã biết state không cho phép | `DENY`, không ghi |
-| `reviewer` cố publish tài liệu do mình tạo | Không đạt điều kiện SoD | `DENY`, không ghi |
-| `tenant_admin@T1` sửa document T2 | Sai ranh giới tenant | `DENY` hoặc phản hồi ẩn đối tượng; không ghi |
-| Document lookup trả không tìm thấy | Không có object trong phạm vi tra cứu | Không tiết lộ dữ liệu; thường `404` |
-| PIP timeout, không đọc được status | Không thể đánh giá state đáng tin | Lỗi đánh giá, không thực thi |
-| Trạng thái lạ do dữ liệu lỗi/schema lệch | Policy không nhận biết state | Không cấp quyền; báo lỗi dữ liệu |
-| Policy trả `NOT_APPLICABLE` | Rule không áp dụng | Xét rule khác; không có `PERMIT` cuối thì chặn |
-| Engine trả `INDETERMINATE` | Không thể kết luận do lỗi | Chặn thực thi và ghi nhận lỗi đánh giá |
+| `editor` tries to edit `published` | Known disallowed state | `DENY`, do not write |
+| `reviewer` tries to publish own document | Fails SoD condition | `DENY`, do not write |
+| `tenant_admin@T1` edits T2 document | Cross-tenant violation | `DENY` or non-disclosing response; do not write |
+| Document lookup returns not found | No object in lookup scope | Reveal no data; typically `404` |
+| PIP timeout, cannot read status | Cannot evaluate state reliably | Evaluation error, do not execute |
+| Unknown status from bad data/schema drift | Policy does not recognize state | Do not grant; report data error |
+| Policy returns `NOT_APPLICABLE` | Rule does not apply | Check other rules; without final `PERMIT`, block |
+| Engine returns `INDETERMINATE` | Unable to conclude due to error | Block execution and record evaluation error |
 
-**Default deny** không có nghĩa mọi lỗi phải trả `403`. API có thể chọn `401`, `403`, `404`, `409` hoặc `500`/`503` tùy bản chất và hợp đồng, nhưng không có nhánh nào được thực thi action khi chưa có `PERMIT` cuối hợp lệ.
+**Default deny** does not mean every failure must return `403`. The API may choose `401`, `403`, `404`, `409`, or `500`/`503` depending on cause and contract, as long as no branch executes the action without a valid final `PERMIT`.
 
-## 8. Ví dụ TypeScript: định nghĩa đối tượng, hành động và decision
+## 8. TypeScript Example: Defining Objects, Actions, and Decisions
 
-Ví dụ sau tập trung vào **quy tắc trạng thái và quyền truy cập**; đó là mã minh họa, không gắn với một framework.
+The example below focuses on **state rules and access permissions**; it is framework-independent illustrative code.
 
 ```ts
 type Role = "viewer" | "editor" | "reviewer" | "tenant_admin" | "auditor";
@@ -352,9 +352,9 @@ const allowedStatuses: readonly DocumentStatus[] = [
 ];
 ```
 
-Phân biệt **loại action đã định nghĩa** với chuỗi request thực tế là chủ ý: client có thể gửi giá trị bất kỳ, nên evaluator phải **từ chối action lạ**. Các kiểu TypeScript không tự kiểm chứng dữ liệu JSON/DB tại runtime; adapter cần kiểm tra schema, các trường ID và kiểu `version`, `readerAclIds` trước khi gọi evaluator.
+Separating **defined action types** from the runtime request string is intentional: a client can send any arbitrary string, so the evaluator must **reject unknown actions**. TypeScript types do not validate JSON/DB payloads at runtime; an adapter must validate schema, ID fields, and types of `version` and `readerAclIds` before invoking the evaluator.
 
-## 9. TypeScript: đánh giá state kết hợp RBAC, tenant và ownership
+## 9. TypeScript: Evaluating State Together with RBAC, Tenant, and Ownership
 
 ```ts
 function authorizeDocument(input: AuthorizationInput): Decision {
@@ -368,7 +368,7 @@ function authorizeDocument(input: AuthorizationInput): Decision {
   if (!m || m.active !== true) return deny("no-active-membership");
   if (!d) return deny("document-not-found");
 
-  // Không tin dữ liệu sai schema hoặc trạng thái chưa được policy biết tới.
+  // Never trust malformed schema data or states unknown to the policy.
   if (!allowedRoles.includes(m.role) ||
       !allowedStatuses.includes(d.status) ||
       (d.classification !== "internal" &&
@@ -390,7 +390,7 @@ function authorizeDocument(input: AuthorizationInput): Decision {
 
   switch (input.action) {
     case "document:read":
-      // Rào chắn classification áp cho mọi dạng đọc.
+      // Classification guardrail applies to every read path.
       if (isRestricted && !canReadRestricted) {
         return deny("restricted-read-requires-acl-and-mfa");
       }
@@ -440,30 +440,30 @@ function authorizeDocument(input: AuthorizationInput): Decision {
 }
 ```
 
-### Phân tích các nhánh quan trọng
+### Analysis of Key Branches
 
-- `document:read` phải **theo state**: nội dung nháp, đang review, đã xuất bản và lưu trữ có đối tượng người đọc khác nhau.
-- Rào chắn `restricted` yêu cầu ACL đọc và MFA với **mọi nhánh đọc** trong ví dụ, không chỉ tài liệu published.
-- Editor được sửa nháp do mình sở hữu, nhưng role `editor` không tạo quyền sửa mọi document cùng tenant.
-- Reviewer **không được tự publish tài liệu do chính mình tạo** (*dynamic separation of duties*).
-- `tenant_admin` không tự được `publish` hoặc `update-content`; đặc quyền phải được mô tả tường minh, không suy từ tên role.
-- `document:delete`, `document:restore-publication` và action lạ không có nhánh `PERMIT`, vì thế mặc định bị chặn.
+- `document:read` must be **state-aware**: draft, in_review, published, and archived content have different authorized audiences.
+- The `restricted` guardrail requires a read ACL and MFA across **all read branches** in this example, not just published documents.
+- An editor may edit drafts they own, but the `editor` role does not grant edit rights over all documents in the tenant.
+- A reviewer **cannot self-publish documents they created** (*dynamic separation of duties*).
+- `tenant_admin` does not automatically gain `publish` or `update-content`; privileges must be explicitly specified rather than inferred from role names.
+- `document:delete`, `document:restore-publication`, and unknown actions lack any `PERMIT` branch, so they are blocked by default.
 
-**Giới hạn có chủ đích của ví dụ:** hàm chỉ đánh giá quyền theo input đã được xác minh; chưa tự tải DB, chưa xác thực session, chưa bảo vệ field-level payload, chưa thiết lập transaction và chưa xử lý rule deny phức tạp từ engine khác. Với dữ liệu bắt buộc sai kiểu, ví dụ **ném lỗi đánh giá**, để PEP chặn thực thi và ghi nhận lỗi thay vì dùng giá trị mặc định thuận lợi cho phép.
+**Intentional limitations of this example:** the function only evaluates verified inputs; it does not query the DB, authenticate sessions, enforce field-level payload validation, manage transactions, or handle complex deny rules from external engines. For malformed required attributes, the example **throws an evaluation error** so the PEP blocks execution and records the fault rather than falling back to permissive defaults.
 
-## 10. Thực thi ở API: không dựa vào state trong request body
+## 10. Server Enforcement: Do Not Rely on State in Request Body
 
-Một endpoint `PATCH /documents/{id}/content` nên thực hiện:
+A `PATCH /documents/{id}/content` endpoint should perform:
 
-1. Xác thực session lấy `subjectId`; xác minh active tenant tại server.
-2. Parse và kiểm tra payload **chỉ cho phép trường `content`**, giới hạn độ dài/kiểu dữ liệu.
-3. Tải membership và document thật trong đúng tenant; phân biệt bản ghi không có với lỗi kết nối.
-4. Gọi evaluator với action **do endpoint định nghĩa**: `document:update-content`.
-5. Nếu không phải `PERMIT` cuối hợp lệ, không thực thi.
-6. Ghi thay đổi với điều kiện tenant, owner, state, version và membership còn phù hợp **ngay khi ghi**.
-7. Ghi audit kết quả và phản hồi không làm lộ dữ liệu không được phép.
+1. Authenticate session to get `subjectId`; verify active tenant on the server.
+2. Parse and validate the payload, **allowing only the `content` field**, enforcing length/type limits.
+3. Load membership and the real document within the verified tenant; distinguish missing record from connection failure.
+4. Call the evaluator with the **endpoint-defined** action: `document:update-content`.
+5. Without a valid final `PERMIT`, do not execute.
+6. Persist changes with tenant, owner, state, version, and membership still satisfied **at write time**.
+7. Record audit outcome and respond without leaking unauthorized data.
 
-Mẫu handler TypeScript (các hàm repository/service được giả định):
+TypeScript handler pattern (repository/service functions assumed):
 
 ```ts
 async function updateDocumentContent(request: Request, documentId: string) {
@@ -475,7 +475,7 @@ async function updateDocumentContent(request: Request, documentId: string) {
   let membership: Membership | null;
   let decision: Decision;
   try {
-    // Adapter phải validate schema từ DB và không tự điền field thiếu.
+    // Adapter must validate DB schema and never backfill missing fields.
     [doc, membership] = await Promise.all([
       findDocumentInTenant(documentId, tenantId),
       loadMembership(session.userId, tenantId),
@@ -499,7 +499,7 @@ async function updateDocumentContent(request: Request, documentId: string) {
   }
 
   if (decision.effect !== "PERMIT" || !doc) {
-    // Có thể chọn 404 để tránh tiết lộ object ngoài phạm vi.
+    // May choose 404 to avoid disclosing out-of-scope objects.
     throw new ForbiddenError();
   }
 
@@ -524,40 +524,40 @@ async function updateDocumentContent(request: Request, documentId: string) {
 }
 ```
 
-**Không dùng** `body.status === "draft"` hoặc `body.ownerId === session.userId` như căn cứ quyền. `parseContentOnlyPayload` phải từ chối payload có `ownerId`, `status`, `tenantId`, `classification` hoặc những trường ngoài allowlist, để ngăn **mass assignment**.
+**Never use** `body.status === "draft"` or `body.ownerId === session.userId` as authorization evidence. `parseContentOnlyPayload` must reject payloads containing `ownerId`, `status`, `tenantId`, `classification`, or any non-allowlisted fields to prevent **mass assignment**.
 
-Hàm `recordAuthorizedUpdateAudit` chạy sau ghi trong ví dụ. Nếu nghiệp vụ yêu cầu audit bền vững là **điều kiện bắt buộc của update**, phải ghi audit cùng transaction hoặc transactional outbox; không xem “ghi log thất bại” là bằng chứng thao tác chưa commit.
+`recordAuthorizedUpdateAudit` runs after the write in this example. If business rules require durable auditing as a **mandatory precondition of the update**, write the audit in the same transaction or via a transactional outbox; never treat "logging failed" as proof the operation did not commit.
 
-## 11. TOCTOU: state có thể đổi sau khi PDP trả PERMIT
+## 11. TOCTOU: State Can Change After the PDP Returns PERMIT
 
-**Time-of-check to time-of-use (TOCTOU)** là khoảng chênh giữa lúc kiểm tra quyền và lúc thực hiện thay đổi. Nếu API đọc `status=draft`, PDP trả `PERMIT`, nhưng một request khác publish tài liệu trước khi API thứ nhất update, kiểm tra trước đó không còn đủ.
+**Time-of-check to time-of-use (TOCTOU)** is the gap between checking authorization and applying the mutation. If the API reads `status=draft` and the PDP returns `PERMIT`, yet another request publishes or submits the document before the first API runs UPDATE, the prior check is no longer sufficient.
 
 ```mermaid
 sequenceDiagram
     actor Editor as Editor A
     participant API as PEP / API
     participant DB as Database
-    actor Other as Luồng B (owner)
+    actor Other as Flow B (owner)
     Editor->>API: PATCH content D42
-    API->>DB: Đọc D42: draft, version 7
+    API->>DB: Read D42: draft, version 7
     DB-->>API: draft, version 7
-    API->>API: PDP trả PERMIT
-    Other->>DB: submit-review hợp lệ: draft -> in_review
-    DB-->>Other: D42 thành in_review, version 8
+    API->>API: PDP returns PERMIT
+    Other->>DB: Valid submit-review: draft -> in_review
+    DB-->>Other: D42 becomes in_review, version 8
     API->>DB: UPDATE D42 WHERE draft AND version=7
-    DB-->>API: 0 row / conflict
-    API-->>Editor: Không ghi; xử lý conflict phù hợp
+    DB-->>API: 0 rows / conflict
+    API-->>Editor: No write; handle conflict appropriately
 ```
 
-Trong ví dụ, luồng B là một yêu cầu hợp lệ khác của owner, đã chuyển `draft → in_review` theo workflow; không có bước publish trực tiếp từ draft. Điều cần giữ là **request cập nhật nội dung không được ghi đè sau khi điều kiện không còn đúng**.
+In this example, Flow B is another valid request by the owner transitioning `draft → in_review` per workflow; there is no direct publish from draft. What must hold is that **the content-update request cannot overwrite once the preconditions are no longer true**.
 
-### Câu lệnh SQL cho update có điều kiện
+### SQL Statement for Conditional Updates
 
-Với PostgreSQL, một cập nhật có thể kiểm tra ranh giới và trạng thái ngay tại database:
+With PostgreSQL, an update can check scope and state directly at the database:
 
 ```sql
--- :verified_tenant_id và :actor_id do server xác minh.
--- :new_content chỉ từ payload đã validate và action update-content.
+-- :verified_tenant_id and :actor_id are server-verified.
+-- :new_content comes only from validated payload and update-content action.
 UPDATE documents AS d
 SET content = :new_content,
     version = d.version + 1,
@@ -578,24 +578,24 @@ WHERE d.id = :document_id
 RETURNING d.id, d.tenant_id, d.status, d.version;
 ```
 
-**Nếu `RETURNING` không có hàng**, không được trả “update thành công”. Có thể cần phân biệt stale version (`409`) với thiếu quyền (`403` hoặc `404`); việc kiểm tra nguyên nhân phải tuân thủ quy định tránh tiết lộ đối tượng.
+**If `RETURNING` returns no rows**, do not return "update succeeded." You may need to distinguish stale version (`409`) from missing permission (`403` or `404`); investigating the cause must obey non-disclosure rules for out-of-scope objects.
 
-Điều kiện trong SQL hạn chế race ở **bản ghi tài liệu**. Nó **không tự đảm bảo tính nhất quán tuyệt đối với việc thu hồi membership đồng thời** trong mọi isolation level. Nếu nghiệp vụ yêu cầu thu hồi có hiệu lực tức thì tại commit, cần thiết kế locking/transaction hoặc cơ chế authorization consistency phù hợp với kho membership và resource, không chỉ dựa vào một truy vấn `EXISTS`.
+The SQL predicates mitigate races on **the document row**. They **do not automatically guarantee absolute consistency against concurrent membership revocation** under all isolation levels. If business rules require revocation to take immediate effect at commit, design locking/transactions or an authorization-consistency mechanism spanning both the membership and resource stores rather than relying solely on an `EXISTS` subquery.
 
-### Pessimistic và optimistic concurrency
+### Pessimistic vs. Optimistic Concurrency
 
-| Cách làm | Ý tưởng | Khi nào cân nhắc |
+| Approach | Idea | When to consider |
 | --- | --- | --- |
-| **Optimistic version check** | `WHERE version = expectedVersion` rồi kiểm tra số hàng thay đổi | Hợp lý khi xung đột không thường xuyên |
-| **Lock trong transaction** | Đọc/khóa record rồi kiểm tra và cập nhật trong cùng transaction | Nghiệp vụ cần nhất quán chặt trên state |
-| **Atomic state transition** | `UPDATE ... WHERE status = expectedStatus` | Workflow có điều kiện state rõ ràng |
-| **Event/version fencing** | Chặn tác vụ cũ ghi sau một transition mới | Job nền hoặc xử lý phân tán |
+| **Optimistic version check** | `WHERE version = expectedVersion` then verify affected row count | Suitable when conflicts are infrequent |
+| **Transactional lock** | Read/lock record, then verify and update in the same transaction | When strict state consistency is required |
+| **Atomic state transition** | `UPDATE ... WHERE status = expectedStatus` | Workflows with clear state preconditions |
+| **Event/version fencing** | Block older tasks from writing after a newer transition | Background jobs or distributed processing |
 
-Không phải cứ dùng transaction là toàn bộ nguồn PIP, IAM và hệ thống ngoài đều nhất quán. Cần xác định **ranh giới giao dịch**, nguồn quyền, thời điểm xét quyền và mức nhất quán mà nghiệp vụ yêu cầu.
+Using a transaction does not automatically make every PIP, IAM store, and external system consistent. You must define **transaction boundaries**, authoritative permission sources, evaluation timing, and required consistency guarantees.
 
-## 12. Chuyển trạng thái phải vừa hợp lệ vừa được cấp quyền
+## 12. State Transitions Must Be Both Valid and Authorized
 
-Ví dụ `document:publish` chỉ cho phép `in_review → published` và phải do reviewer **khác người tạo** thực hiện, với MFA. Một lệnh SQL điều kiện minh họa:
+For example, `document:publish` allows only `in_review → published` and must be executed by a reviewer **other than the creator**, with MFA. An illustrative conditional SQL update:
 
 ```sql
 UPDATE documents AS d
@@ -619,60 +619,60 @@ WHERE d.id = :document_id
 RETURNING d.id, d.tenant_id, d.status, d.version;
 ```
 
-Câu SQL này **chưa tự xác minh MFA**; PEP/PDP phải lấy bằng chứng MFA tin cậy và xác định độ tươi, đồng thời bảo đảm còn hiệu lực tại điểm nghiệp vụ yêu cầu. Nó cũng không chứa mọi rào chắn như legal hold, classification hoặc policy version nếu sản phẩm thực tế cần.
+This SQL **does not verify MFA by itself**; the PEP/PDP must retrieve trusted MFA evidence, verify freshness, and ensure it remains valid at the required business point. It also omits guardrails like legal hold, classification, or policy version if the real product requires them.
 
-### Vì sao không dùng một API update mọi trường?
+### Why Not One Update API for Every Field?
 
-Một endpoint `PATCH /documents/D42` cho client gửi `{ "status": "published" }` rồi “kiểm tra editor được update” là lỗi thiết kế. Action `document:update-content` và `document:publish` có:
+A `PATCH /documents/D42` endpoint letting clients send `{ "status": "published" }` and "checking that editors can update" is a design flaw. `document:update-content` and `document:publish` have:
 
-- Những role và quan hệ người dùng khác nhau.
-- State nguồn/đích khác nhau.
-- Yêu cầu MFA, SoD và kiểm toán khác nhau.
-- Tác động phụ khác nhau như tạo URL công khai, phát sự kiện và gửi thông báo.
+- Different authorized roles and user relationships.
+- Different source and target states.
+- Different MFA, SoD, and audit requirements.
+- Different side effects such as creating public URLs, emitting events, and sending notifications.
 
-Nên đặt **action chuyên biệt** cho transition nhạy cảm, kiểm tra payload allowlist và dùng **atomic compare-and-set** hoặc transaction khi ghi.
+Create **dedicated actions** for sensitive transitions, validate payload allowlists, and use **atomic compare-and-set** or transactions on write.
 
-## 13. Soft delete, archive, legal hold và khôi phục
+## 13. Soft Delete, Archive, Legal Hold, and Restore
 
-`deleted`, `archived` và `legalHold` thường bị nhầm làm một.
+`deleted`, `archived`, and `legalHold` are frequently conflated.
 
-| Tình trạng | Có thể vẫn còn bản ghi? | Quy tắc truy cập gợi ý |
+| Status | Record may still exist? | Suggested access rule |
 | --- | --- | --- |
-| `archived` | Có | Đọc giới hạn cho auditor/admin; không sửa thông thường |
-| `deleted` (soft delete) | Có | Ẩn khỏi API thường, search và thống kê; phục hồi có action riêng |
-| `legalHold=true` | Có | Có thể đọc theo policy nhưng chặn delete/cleanup |
-| Hard delete | Bản ghi bị xóa thực | Không còn object thông thường; phải xét backup/retention |
+| `archived` | Yes | Restricted read for auditor/admin; no normal edits |
+| `deleted` (soft delete) | Yes | Hidden from normal APIs, search, and stats; restore has dedicated action |
+| `legalHold=true` | Yes | Readable per policy, yet blocks delete/cleanup |
+| Hard delete | Record physically removed | No normal object remains; consider backups/retention |
 
-**Soft delete không phải xóa quyền truy cập** nếu một endpoint tìm object bằng ID mà quên lọc `deleted`. Một tài liệu bị xóa mềm vẫn có thể bị truy cập qua file URL, lịch sử revision, thumbnail hoặc API nội bộ nếu các đường đó không dùng policy tương đương.
+**Soft delete does not remove access** if an endpoint looks up objects by ID and forgets to filter `deleted`. A soft-deleted document can still be accessed via file URLs, revision history, thumbnails, or internal APIs unless those paths enforce equivalent policies.
 
-**Khôi phục** không nhất thiết nghĩa “bỏ dấu deleted” bằng update chung. Nó có thể là action `document:restore` với quyền đặc biệt, kiểm tra tenant, retention, trạng thái liên quan và audit. Khi object từng được chia sẻ ra ngoài, cần quyết định ACL cũ có được kích hoạt lại hay không.
+**Restore** is not simply "unsetting deleted" via a generic update. It should be a `document:restore` action with dedicated permissions, checking tenant, retention, related state, and auditing. When an object was previously shared externally, decide whether prior ACLs reactivate or remain revoked.
 
-### Trạng thái liên quan ở object cha và con
+### Related State Across Parent and Child Objects
 
-Một attachment có `status=active` nhưng document cha đã `deleted` không nhất thiết được tải. Policy cần rõ:
+An attachment with `status=active` whose parent document is `deleted` should not automatically remain downloadable. Policy must specify:
 
 ```text
-canReadAttachment(user, attachment) đòi:
-  attachment.documentId trỏ tới document thật
+canReadAttachment(user, attachment) requires:
+  attachment.documentId points to real document
   AND document.tenantId == verifiedTenantId
-  AND attachment.tenantId == verifiedTenantId (nếu có)
-  AND document.status cho phép đọc attachment
-  AND attachment.status cho phép tải
-  AND user có quyền đọc nội dung attachment theo policy
+  AND attachment.tenantId == verifiedTenantId (if present)
+  AND document.status permits reading attachments
+  AND attachment.status permits downloading
+  AND user is authorized to read attachment content per policy
 ```
 
-**Quyền trên parent không tự động kế thừa cho child** nếu chưa có rule; đồng thời, child không được làm đường vòng qua rào chắn state của parent.
+**Parent permissions do not automatically inherit to children** without an explicit rule; likewise, a child must never act as a bypass around the parent's state guardrails.
 
-## 14. List, search, bulk và đường API phụ
+## 14. List, Search, Bulk, and Secondary API Paths
 
-Kiểm tra state cho `GET /documents/{id}` là chưa đủ. Nếu `GET /documents` trả tất cả document cùng tenant, có thể lộ draft/archived/deleted mà user không được xem.
+Checking state on `GET /documents/{id}` is not enough. If `GET /documents` returns all documents in the tenant, it can expose draft/archived/deleted documents the user cannot view.
 
-### Lọc state và quyền ngay trong truy vấn danh sách
+### Filtering State and Permissions Directly in List Queries
 
-Đối với role `viewer` chỉ được đọc tài liệu `published` có classification `internal` trong tenant của mình, một ví dụ SQL:
+For a `viewer` role permitted to read only `published` documents classified `internal` within their tenant, an SQL example:
 
 ```sql
--- Chỉ sử dụng sau khi session/membership được xác minh ở tenant.
+-- Use only after session/membership has been verified for the tenant.
 SELECT id, title, status, classification
 FROM documents
 WHERE tenant_id = :verified_tenant_id
@@ -682,48 +682,48 @@ ORDER BY id
 LIMIT :page_size;
 ```
 
-**Chú ý:** đây là phép lọc cho một policy đơn giản; nó chưa tự kiểm tra membership, ACL, field-level projection hoặc pagination cursor. Phải bảo đảm query list **tương đương với policy của từng object**, không chỉ lọc theo tenant. Các thao tác `COUNT`, tìm kiếm, autocomplete và thống kê cũng có thể làm lộ metadata của tài liệu không được phép.
+**Note:** this filters a simple policy; it does not check membership, ACLs, field-level projection, or pagination cursors on its own. Ensure the list query **is equivalent to the per-object policy**, not merely a tenant filter. `COUNT`, search, autocomplete, and statistics can also leak metadata of unauthorized documents.
 
-### Bulk operation
+### Bulk Operations
 
-Nếu một yêu cầu chứa danh sách `D1`, `D2`, `D3`, không được lấy decision `PERMIT` của `D1` áp cho cả ba. Mỗi object có thể khác tenant, state, owner và version.
+If a request contains `D1`, `D2`, `D3`, do not apply `D1`'s `PERMIT` decision to all three. Each object can differ in tenant, state, owner, and version.
 
-Hai hợp đồng phổ biến:
+Two common contracts:
 
-1. **All-or-nothing:** chỉ thực thi khi mọi item đều được phép và các điều kiện còn đúng lúc commit; thất bại bất kỳ item nào thì không đổi item nào trong phạm vi giao dịch.
-2. **Partial success:** chỉ item được phép và đủ precondition mới được thay đổi; phản hồi phải phân biệt item thành công/thất bại và không tiết lộ tài nguyên khác tenant.
+1. **All-or-nothing:** execute only when every item is authorized and preconditions still hold at commit; if any item fails, modify no item in the transaction scope.
+2. **Partial success:** modify only items that are authorized and meet preconditions; responses must distinguish succeeded/failed items without disclosing cross-tenant resources.
 
-Nếu nhiều service cùng tham gia, không thể giả định một DB transaction tự rollback side effect ở service khác. Cần định nghĩa idempotency, outbox hoặc cơ chế bù thích hợp.
+When multiple services participate, never assume a single DB transaction rolls back side effects in other services. Define idempotency, outboxes, or appropriate compensating mechanisms.
 
-### Background job và export
+### Background Jobs and Exports
 
-Job được xếp hàng khi document đang `published`, nhưng lúc chạy đã `archived` hoặc `deleted`, phải tuân thủ chính sách về **thời điểm quyền cần còn hiệu lực**. Với export dữ liệu nhạy cảm, thường nên tái kiểm tra object state và membership **tại lúc xuất hoặc công bố kết quả**. Payload `authorized=true` trong queue không đủ là bằng chứng.
+A job queued while a document was `published` that executes after it became `archived` or `deleted` must obey the policy on **when permissions must hold**. For sensitive exports, recheck object state and membership **at export or release time**. A `authorized=true` flag in the queue payload is insufficient proof.
 
-## 15. Quản lý policy và vòng đời thay đổi trạng thái
+## 15. Policy Management and State-Change Lifecycle
 
-State mới thường làm thay đổi authorization. Giả sử product bổ sung `locked` hoặc `quarantined`:
+New states often alter authorization. Suppose the product introduces `locked` or `quarantined`:
 
-| Thay đổi | Câu hỏi cần quyết định |
+| Change | Questions to decide |
 | --- | --- |
-| Thêm state `locked` | Ai được đọc, sửa, xuất, archive và mở khóa? |
-| Thêm transition `archived → published` | Ai được khôi phục? Cần MFA hay phê duyệt độc lập? |
-| Đổi quyền đọc tài liệu `in_review` | Owner và reviewer có bị mở/lược quyền ngoài ý muốn không? |
-| Cho phép sửa một số field khi `published` | Action mới là gì? Field nào được sửa? |
-| Thêm `legalHold` | Mọi đường delete, retention job và backup có tuân thủ không? |
-| Thay đổi policy xử lý state không hợp lệ | Có nguy cơ giá trị unknown tự được phép không? |
+| Adding `locked` state | Who can read, edit, export, archive, and unlock? |
+| Adding `archived → published` transition | Who can restore? Does it require MFA or independent approval? |
+| Changing read access on `in_review` docs | Do owners or reviewers unintentionally gain or lose access? |
+| Allowing edits to some fields while `published` | What is the new action? Which fields are editable? |
+| Adding `legalHold` | Do all delete paths, retention jobs, and backups respect it? |
+| Changing policy handling of invalid states | Is there any risk unknown values fall into allow? |
 
-Tại **PAP**, thay đổi cần diff và review các quyết định `DENY → PERMIT` lẫn `PERMIT → DENY`, version hóa và phát hành có kiểm soát. **PDP** phải biết policy version đang dùng; **PEP** không tự bỏ kiểm tra nếu policy mới không nạp được; **PIP** phải cung cấp state/schema đúng với version policy.
+At the **PAP**, changes require diffing and reviewing both `DENY → PERMIT` and `PERMIT → DENY` impacts, versioning, and controlled rollout. The **PDP** must know the active policy version; the **PEP** must never skip checks if a new policy fails to load; the **PIP** must supply state/schemas matching the policy version.
 
-**Đừng triển khai enum state mới trước khi policy và API phụ hiểu state đó** nếu kết quả là các nhánh “default: allow”. Với thiết kế default deny, state chưa được nhận biết không thể tạo `PERMIT`; đồng thời cần cơ chế phát hiện lỗi để tránh sự cố kéo dài.
+**Do not roll out a new enum state before policies and secondary APIs understand it** if doing so risks hitting "default: allow" branches. Under default-deny design, unrecognized states cannot yield `PERMIT`; also establish error detection so outages do not linger unnoticed.
 
-## 16. Audit: lưu cả quyết định và chuyển trạng thái thực tế
+## 16. Auditing: Recording Both Decision and Actual State Transition
 
-Để điều tra quyền, cần phân biệt:
+To investigate authorization incidents, distinguish:
 
-1. **Authorization decision:** ai yêu cầu action gì, trên object/tenant nào, dựa theo policy version, quyết định ra sao?
-2. **State transition result:** object nào thực sự chuyển từ state nào sang state nào, version nào, có commit thành công không?
+1. **Authorization decision:** who requested what action, on which object/tenant, under which policy version, and what was decided?
+2. **State transition result:** which object actually transitioned from which state to which state, at what version, and did it commit?
 
-Ví dụ audit nội bộ:
+Internal audit example:
 
 ```json
 {
@@ -744,90 +744,90 @@ Ví dụ audit nội bộ:
 }
 ```
 
-Một quyết định `PERMIT` **không chứng minh transaction đã commit**. Nếu update thất bại vì version đổi, audit kết quả cần phản ánh `CONFLICT` thay vì “đã publish”. Ngược lại, trả HTTP lỗi sau commit không tự rollback state đã thay đổi. Với action có side effect, xác định trạng thái thực bằng idempotency key, event ID hoặc cơ chế xác nhận phù hợp.
+A `PERMIT` decision **does not prove the transaction committed**. If the update fails due to a version mismatch, the outcome audit must reflect `CONFLICT` instead of "published." Conversely, returning an HTTP error after commit does not roll back committed state changes. For actions with side effects, reconcile actual state using idempotency keys, event IDs, or appropriate confirmation mechanisms.
 
-Log không nên ghi nội dung tài liệu, access token, bí mật MFA hay toàn bộ ACL. Quyền xem audit cũng phải theo vai trò và tenant, tránh tiết lộ document khác tenant qua reason code.
+Logs should not record document contents, access tokens, MFA secrets, or full ACLs. Audit access itself must also be governed by role and tenant, preventing cross-tenant document disclosure through reason codes.
 
-## 17. Những anti-pattern thường gặp
+## 17. Common Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| `if (role == editor) allowUpdate()` | Editor sửa cả document đã published | Kiểm tra đúng object, state, owner và tenant |
-| Tin `status` trong payload | Client giả draft để vượt workflow | Tải state hiện hành từ DB |
-| Dùng một quyền `document:update` cho cả publish | Mass assignment và vượt bước review | Tách action update-content, submit-review, publish |
-| Kiểm tra state trước rồi UPDATE chỉ theo ID | TOCTOU, ghi sau khi object đổi state | Điều kiện `tenant`, `status`, `version`, ownership ngay khi ghi |
-| State lạ đi vào nhánh `default: allow` | Tài nguyên mới có thể mở quyền | Unknown state => không cấp quyền và cảnh báo |
-| Chỉ lọc state ở frontend | API trực tiếp vẫn trả dữ liệu | Enforcement tại server và data query |
-| Role admin bỏ qua tenant | BOLA/IDOR chéo tenant | Scope membership và resource tenant phải khớp |
-| Quên object cha khi tải attachment | Tải tệp của document đã xóa | Áp rule parent/child nhất quán |
-| Không bảo vệ list/count/search | Lộ metadata document không được xem | Lọc quyền trước phân trang/thống kê |
-| Cache `PERMIT` khi state đã đổi | Quyền stale | Cache theo state/version, invalidation và TTL phù hợp |
-| Audit `PERMIT` coi như thao tác thành công | Sai bằng chứng và khó điều tra | Ghi riêng decision và commit result |
-| Exception đọc state trả allow | Lỗi DB/PIP thành bypass | Fail-closed và phân loại lỗi đánh giá |
+| `if (role == editor) allowUpdate()` | Editors modify published documents | Check exact object, state, owner, and tenant |
+| Trusting `status` in payload | Client fakes draft to bypass workflow | Load current state from DB |
+| One `document:update` permission for publishing too | Mass assignment and review bypass | Split `update-content`, `submit-review`, `publish` actions |
+| Checking state first, then UPDATE by ID alone | TOCTOU; writes after state changed | Guard `tenant`, `status`, `version`, ownership at write time |
+| Unknown state hits `default: allow` | New resources become open | Unknown state => deny and alert |
+| Filtering state only on frontend | Direct API calls still return data | Enforce on server and in data queries |
+| Admin role skips tenant check | Cross-tenant BOLA/IDOR | Membership scope and resource tenant must match |
+| Forgetting parent when downloading attachments | Downloading files from deleted documents | Apply parent/child rules consistently |
+| Unprotected list/count/search | Leaks metadata of restricted docs | Filter permissions before pagination/stats |
+| Caching `PERMIT` across state changes | Stale permissions | Key/invalidate cache by state/version and short TTL |
+| Auditing `PERMIT` as operation success | False evidence, hard to investigate | Record decision and commit result separately |
+| State-read exception defaults to allow | DB/PIP outage becomes a bypass | Fail closed and classify evaluation errors |
 
-**BOLA/IDOR không chỉ là lỗi đổi ID trên URL.** Lỗ hổng tương tự có thể xuất hiện ở GraphQL resolver, export, search, file gateway, background job hoặc relation ID trong payload nếu không đánh giá đúng đối tượng thật và state hiện hành.
+**BOLA/IDOR is not merely changing an ID in a URL.** Similar flaws appear in GraphQL resolvers, exports, search, file gateways, background jobs, or relationship IDs in payloads whenever the true object and current state are not properly evaluated.
 
-## 18. Bộ kiểm thử object-state authorization
+## 18. Object-State Authorization Test Suite
 
-Nên kiểm thử **decision**, **HTTP response**, **state/field trong database sau request** và **audit**, không chỉ unit test cho evaluator.
+Test **decisions**, **HTTP responses**, **post-request database state/fields**, and **audits**, rather than only unit-testing the evaluator.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| S01 | Editor chủ sở hữu sửa `draft` cùng tenant | `PERMIT`, chỉ content đổi, version tăng |
-| S02 | Editor sửa `draft` người khác | `DENY`, không đổi nội dung |
-| S03 | Editor sửa `in_review` | Không ghi, dù từng được sửa khi draft |
-| S04 | Editor sửa `published` | `DENY`, không phá nội dung đã phát hành |
-| S05 | Reviewer publish `in_review` do người khác tạo, MFA hợp lệ | `PERMIT`, transition thành `published` |
-| S06 | Reviewer tự publish document mình tạo | `DENY` vì SoD |
-| S07 | Reviewer publish `draft` | Không cho transition sai nguồn |
-| S08 | Reviewer publish khi chưa MFA | Không được publish |
-| S09 | Tenant admin archive document `published` cùng tenant | `PERMIT` nếu mọi điều kiện thỏa |
-| S10 | Tenant admin thử archive document `draft` | `DENY` |
-| S11 | Viewer đọc `published internal` cùng tenant | `PERMIT` |
-| S12 | Viewer đọc `draft` người khác | `DENY` |
-| S13 | User đọc `restricted` nhưng thiếu ACL | `DENY` |
-| S14 | User có ACL nhưng thiếu MFA khi đọc restricted | `DENY` |
-| S15 | Auditor đọc `archived` cùng tenant | `PERMIT` với điều kiện classification phù hợp |
-| S16 | User đọc/sửa `deleted` qua API thường | Không trả nội dung, không ghi |
-| S17 | User T1 thay ID sang document T2 | Không truy cập chéo tenant |
-| S18 | Client gửi `status=draft` giả cho document published | Dùng state DB, không ghi |
-| S19 | Client gửi payload chứa `ownerId`, `tenantId`, `status` | Từ chối field không được cấp |
-| S20 | Trạng thái `unknown` hoặc schema hỏng | Không `PERMIT`; có lỗi đánh giá phù hợp |
-| S21 | DB/PIP timeout khi tải state | Không thực thi; audit lỗi dependency |
-| S22 | Object đổi state sau khi PDP cho phép | UPDATE có điều kiện không khớp, không ghi |
-| S23 | Object đổi owner sau khi kiểm tra | Điều kiện owner/version chặn ghi stale |
-| S24 | Membership bị thu hồi trước commit | Không cấp quyền vượt mô hình consistency đã định nghĩa |
-| S25 | List/search/count có document không được xem | Không lộ nội dung/metadata không được phép |
-| S26 | File đính kèm vẫn active nhưng parent đã deleted | Không cho tải nếu policy parent chặn |
-| S27 | Bulk có một object khác tenant | Không thay đổi object sai quyền |
-| S28 | Job export chạy sau khi state từ published sang archived | Tái đánh giá theo quy tắc lúc thực thi |
-| S29 | Cache giữ `PERMIT` sau state transition | Không tái dùng quyết định stale sai |
-| S30 | Action mới `document:restore` chưa được cấp | Default deny |
+| S01 | Owner editor edits `draft` in same tenant | `PERMIT`, only content changes, version increments |
+| S02 | Editor edits someone else's `draft` | `DENY`, content unchanged |
+| S03 | Editor edits `in_review` | No write, even if editable while draft |
+| S04 | Editor edits `published` | `DENY`, published content intact |
+| S05 | Reviewer publishes another's `in_review` doc with valid MFA | `PERMIT`, transitions to `published` |
+| S06 | Reviewer attempts to self-publish own document | `DENY` due to SoD |
+| S07 | Reviewer publishes `draft` | Invalid source transition blocked |
+| S08 | Reviewer publishes without MFA | Cannot publish |
+| S09 | Tenant admin archives `published` doc in same tenant | `PERMIT` when all conditions hold |
+| S10 | Tenant admin tries to archive `draft` doc | `DENY` |
+| S11 | Viewer reads `published internal` in same tenant | `PERMIT` |
+| S12 | Viewer reads someone else's `draft` | `DENY` |
+| S13 | User reads `restricted` without ACL | `DENY` |
+| S14 | User has ACL but lacks MFA when reading restricted | `DENY` |
+| S15 | Auditor reads `archived` in same tenant | `PERMIT` under matching classification rules |
+| S16 | User reads/edits `deleted` via normal API | Returns no content, no write |
+| S17 | T1 user swaps ID to T2 document | No cross-tenant access |
+| S18 | Client sends fake `status=draft` for published doc | Uses DB state, no write |
+| S19 | Client sends payload with `ownerId`, `tenantId`, `status` | Rejects ungranted fields |
+| S20 | `unknown` status or broken schema | No `PERMIT`; appropriate evaluation error |
+| S21 | DB/PIP timeout while loading state | No execution; dependency error audited |
+| S22 | Object changes state after PDP permits | Conditional UPDATE matches nothing, no write |
+| S23 | Object changes owner after check | Owner/version guard blocks stale write |
+| S24 | Membership revoked before commit | Never exceeds defined consistency model |
+| S25 | List/search/count includes unauthorized doc | No unauthorized content/metadata exposed |
+| S26 | Attachment active while parent is deleted | Disallow download if parent policy blocks |
+| S27 | Bulk includes one cross-tenant object | Unauthorized object unchanged |
+| S28 | Export job runs after state moves published → archived | Re-evaluates per execution-time rules |
+| S29 | Cache holds `PERMIT` after state transition | Does not reuse stale decision |
+| S30 | New ungranted action `document:restore` | Default deny |
 
-### Bất biến cần chứng minh
+### Invariants to Prove
 
 ```text
-Không có PERMIT cuối cùng hợp lệ
-  => Không được đọc hoặc sửa resource bảo vệ.
+No valid final PERMIT
+  => Never read or modify protected resource.
 
-Role hợp lệ nhưng document.status không cho phép action
-  => Không được thực thi action đó.
+Valid role yet document.status disallows action
+  => Never execute that action.
 
-Subject chỉ có membership tại tenant T1, document thuộc T2
-  => Không có quyền dựa vào role tại T1.
+Subject holds membership only in tenant T1, document belongs to T2
+  => Never authorize based on role in T1.
 
-Nếu state/version/ownership đổi giữa check và ghi
-  => Không cập nhật theo điều kiện cũ.
+If state/version/ownership changes between check and write
+  => Never update under stale conditions.
 
-Payload chứa trường ngoài action được cấp
-  => Không có mass assignment hoặc state transition ngầm.
+Payload contains fields outside granted action
+  => No mass assignment or implicit state transition.
 ```
 
-**Property-based testing** có thể sinh các tổ hợp role × action × state × tenant × owner × classification × MFA. Với phép ghi, cần **đọc lại DB** sau ca bị từ chối để bảo đảm không có field nào bị thay đổi ngoài ý muốn, đồng thời kiểm tra event/side effect đã không phát hành.
+**Property-based testing** can generate combinations of role × action × state × tenant × owner × classification × MFA. For writes, **re-read the DB** after denied cases to confirm no fields mutated unexpectedly, and verify no events/side effects were emitted.
 
-## 19. Bài tập vận dụng: trạng thái hóa đơn đa tenant
+## 19. Applied Exercise: Multi-Tenant Invoice States
 
-Một hệ thống kế toán có tenant `A`, `B`, các role `expense_creator`, `finance_reviewer`, `finance_approver`, `auditor`. Object `Invoice` có:
+An accounting system has tenants `A` and `B`, with roles `expense_creator`, `finance_reviewer`, `finance_approver`, and `auditor`. The `Invoice` object has:
 
 ```text
 Invoice {
@@ -838,46 +838,46 @@ Invoice {
 status = draft | submitted | approved | paid | voided
 ```
 
-Quy tắc nghiệp vụ ban đầu:
+Initial business rules:
 
-1. Creator được sửa hóa đơn `draft` do chính mình tạo, nhưng không đổi `tenantId` hoặc `createdBy`.
-2. Reviewer được đọc hóa đơn `submitted` trong cùng tenant để kiểm tra.
-3. Approver được chuyển `submitted → approved` khi còn membership đúng tenant, không phải creator, chưa vượt hạn mức và đã MFA.
-4. Hóa đơn `paid` không được sửa qua action cập nhật thường.
-5. `legalHold=true` chặn action xóa/void nếu nghiệp vụ yêu cầu bảo toàn bản ghi.
-6. Auditor được xem hồ sơ `paid` và `voided` theo quyền tương ứng nhưng không được sửa.
+1. Creator may edit `draft` invoices they created, without changing `tenantId` or `createdBy`.
+2. Reviewer may read `submitted` invoices in the same tenant for verification.
+3. Approver may transition `submitted → approved` while holding active membership in the exact tenant, not being the creator, within approval limit, and with MFA.
+4. `paid` invoices cannot be edited through normal update actions.
+5. `legalHold=true` blocks delete/void actions when compliance requires record preservation.
+6. Auditor may view `paid` and `voided` records under corresponding permissions but cannot modify them.
 
-**Yêu cầu thực hành:**
+**Practice Requirements:**
 
-1. Vẽ state machine và đặt tên các action chuyển trạng thái riêng biệt.
-2. Lập ma trận role × action × trạng thái và quy tắc chéo tenant.
-3. Chỉ ra thuộc tính cần lấy từ PIP/DB: state, owner, hạn mức, membership, MFA, legal hold, version.
-4. Viết một rule `PERMIT` cho `invoice:approve` bao gồm SoD và ABAC.
-5. Thiết kế lệnh UPDATE có `WHERE status='submitted'`, `tenant_id`, `version` và điều kiện dữ liệu cần còn hiệu lực.
-6. Giải thích xử lý khi hai approver cùng duyệt một hóa đơn, hoặc user mất role ngay trước commit.
-7. Thiết kế cách trả lỗi khi hóa đơn không tồn tại, không có quyền, stale version và PIP timeout.
-8. Lập ít nhất mười test, gồm thay ID, đổi tenant, giả `status` trong body, trạng thái đã `paid`, thiếu MFA, vượt hạn mức, legal hold và job chạy muộn.
+1. Draw the state machine and name distinct state-transition actions.
+2. Build a role × action × state matrix and cross-tenant rules.
+3. Identify attributes needed from PIP/DB: state, owner, limit, membership, MFA, legal hold, version.
+4. Write a `PERMIT` rule for `invoice:approve` including SoD and ABAC.
+5. Design an UPDATE statement checking `status='submitted'`, `tenant_id`, `version`, and still-valid data conditions.
+6. Explain handling when two approvers approve the same invoice concurrently, or a user loses their role right before commit.
+7. Design error responses for nonexistent invoice, unauthorized access, stale version, and PIP timeout.
+8. Create at least ten tests covering ID tampering, tenant switching, fake `status` in body, already `paid` state, missing MFA, exceeded limit, legal hold, and delayed job execution.
 
-**Gợi ý đối chiếu:** `finance_approver` là role chưa đủ: vẫn phải kiểm tra **đúng hóa đơn, đúng state, khác creator, đúng tenant, trong hạn mức, MFA hợp lệ**. Một lệnh phê duyệt đến sau khi `status=approved` phải bị chặn bởi precondition; không được dựa vào kết quả PDP đã tính trên snapshot cũ. Hóa đơn đã `voided` không tự hiện trong danh sách thông thường nếu chính sách đọc không cho phép.
+**Reference hint:** `finance_approver` role alone is insufficient: you still must check **exact invoice, exact state, different creator, matching tenant, within limit, valid MFA**. An approval arriving after `status=approved` must be blocked by preconditions; never rely on a PDP result computed against a stale snapshot. `voided` invoices must not automatically appear in regular lists if read policy forbids it.
 
-## 20. Checklist triển khai kiểm tra object state
+## 20. Object-State Authorization Checklist
 
-- [ ] Danh mục trạng thái và transition được nghiệp vụ định nghĩa rõ.
-- [ ] Từng action có state nguồn/đích, actor và điều kiện riêng; không dùng quyền update chung để publish/delete.
-- [ ] Xác thực subject trước khi đánh giá; role/membership có scope tenant chính xác.
-- [ ] Object thực được tải từ nguồn server có thẩm quyền, không tin `status`/`ownerId` client gửi.
-- [ ] Policy kết hợp role, action, tenant, ownership/ACL, classification, state và context.
-- [ ] Trạng thái lạ, dữ kiện bắt buộc thiếu hoặc lỗi PIP/PDP không tạo `PERMIT`.
-- [ ] PEP tại server bắt buộc kiểm tra ở endpoint đọc, update, transition và API phụ.
-- [ ] Field được phép sửa có allowlist; không có mass assignment hoặc state transition ngầm.
-- [ ] Thao tác ghi có điều kiện state/tenant/version/ownership tại lúc commit hoặc cơ chế tương đương.
-- [ ] Chính sách nhất quán khi membership/ACL có thể bị thay đổi đồng thời đã được thiết kế.
-- [ ] Danh sách, search, count, attachment, bulk và job nền cũng áp rule state và tenant.
-- [ ] Cache decision/thuộc tính được invalidation khi state hoặc quyền thay đổi.
-- [ ] Soft delete, archive, legal hold và restore có rule riêng rõ ràng.
-- [ ] Audit phân biệt authorization `PERMIT` với transaction commit thực tế.
-- [ ] Test gồm cả happy path, state sai, chéo tenant, BOLA/IDOR, TOCTOU, fault injection và kiểm chứng side effect.
+- [ ] State catalog and transitions are clearly defined by the business.
+- [ ] Each action has explicit source/target states, actor, and conditions; never reuse generic update to publish/delete.
+- [ ] Subject is authenticated before evaluation; role/membership have exact tenant scope.
+- [ ] Real object is loaded from an authoritative server source; never trust client-sent `status`/`ownerId`.
+- [ ] Policy combines role, action, tenant, ownership/ACL, classification, state, and context.
+- [ ] Unknown states, missing required facts, or PIP/PDP errors never produce `PERMIT`.
+- [ ] Server-side PEP enforces on read, update, transition, and secondary APIs.
+- [ ] Editable fields are allowlisted; no mass assignment or implicit state transitions.
+- [ ] Write operations guard state/tenant/version/ownership at commit or via equivalent mechanisms.
+- [ ] Consistency model is designed for concurrent changes to membership/ACL.
+- [ ] Lists, search, counts, attachments, bulk, and background jobs also enforce state and tenant rules.
+- [ ] Decision/attribute caches invalidate when state or permissions change.
+- [ ] Soft delete, archive, legal hold, and restore have clear, separate rules.
+- [ ] Audits distinguish authorization `PERMIT` from actual transaction commits.
+- [ ] Tests cover happy paths, wrong states, cross-tenant, BOLA/IDOR, TOCTOU, fault injection, and side-effect checks.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Kiểm tra object state là xác minh trạng thái thật của đúng đối tượng trước khi quyết định và thực thi quyền.** Role hoặc permission `update`, `publish`, `archive` chỉ là một phần của policy; quyết định còn phụ thuộc **tenant, owner/ACL, classification, workflow state và context**. Phải thực thi ở server theo nguyên tắc **default deny**, lấy dữ kiện từ nguồn tin cậy, bảo vệ state transition bằng action riêng và kiểm tra điều kiện ngay tại thời điểm ghi để tránh TOCTOU. Mục tiêu không chỉ là trả `403` đúng lúc mà còn là bảo đảm **không có đọc, cập nhật hoặc side effect trái phép** khi object đã đổi trạng thái.
+**Object state checks verify the true state of the exact object before deciding and enforcing access.** Roles or permissions like `update`, `publish`, and `archive` are only part of the policy; the decision also depends on **tenant, owner/ACL, classification, workflow state, and context**. Enforce on the server under **default deny**, fetch facts from trusted sources, protect state transitions with dedicated actions, and re-verify conditions at write time to prevent TOCTOU. The goal is not merely returning `403` on time, but guaranteeing **no unauthorized read, update, or side effect occurs** when an object changes state.

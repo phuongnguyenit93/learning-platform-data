@@ -1,338 +1,338 @@
-# Information disclosure trong threat modeling mạng
+# Information Disclosure in Network Threat Modeling
 
-**Information disclosure** (lộ lọt thông tin) là tình huống dữ liệu được tiết lộ cho chủ thể không có quyền biết. Trong **STRIDE**, đây là nhóm đe dọa chữ **I**, chủ yếu tác động tới thuộc tính **Confidentiality (tính bí mật)** của bộ ba CIA (Confidentiality – Integrity – Availability). Đối với hệ thống mạng, thông tin có thể bị lộ ngay trên đường truyền, tại thiết bị trung gian, trong log giám sát, qua giao thức quản trị, từ cấu hình đám mây hoặc thông qua metadata tưởng như vô hại.
+**Information disclosure** is a situation in which data is exposed to an actor not authorized to know it. In **STRIDE**, this is the **I** category, primarily impacting the **Confidentiality** property of the CIA triad (Confidentiality – Integrity – Availability). For network systems, information can leak in transit, at intermediary devices, in monitoring logs, over management protocols, from cloud configurations, or through seemingly harmless metadata.
 
-Bài học thuộc chương **Threat modeling mạng**, trong phạm vi **SECURITY_NETWORK_SECURITY**: phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, mạng không dây và hạ tầng đám mây. Mục tiêu là nhận diện đường rò rỉ, phân tích luồng dữ liệu và ranh giới tin cậy, ưu tiên biện pháp bảo vệ và xác minh hiệu quả của kiến trúc mạng an toàn.
+This lesson belongs to the **Network Threat Modeling** chapter within **SECURITY_NETWORK_SECURITY**: network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, and cloud infrastructure. The goal is to spot leakage paths, analyze data flows and trust boundaries, prioritize protections, and verify the effectiveness of secure network architecture.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, người học có thể:
+Upon completing this lesson, learners will be able to:
 
-1. Giải thích Information disclosure và phân biệt nó với các nhóm đe dọa STRIDE khác.
-2. Xác định tài sản cần bảo vệ, đối tượng có thể quan sát dữ liệu, đường truyền và **trust boundary** (ranh giới tin cậy).
-3. Mô hình hóa nguy cơ lộ **nội dung**, **bí mật xác thực**, **thông tin vận hành** và **metadata** qua các thành phần mạng.
-4. Lập một threat record mô tả điều kiện, hậu quả, biện pháp giảm thiểu, cách kiểm chứng và rủi ro còn lại.
-5. Áp dụng phòng vệ nhiều lớp với mã hóa, xác thực, phân đoạn, chính sách egress, bảo vệ log và giám sát hợp lệ.
+1. Explain Information Disclosure and distinguish it from other STRIDE threat categories.
+2. Identify assets to protect, parties able to observe data, transmission paths, and **trust boundaries**.
+3. Model exposure risks for **payloads**, **authentication secrets**, **operational info**, and **metadata** across network components.
+4. Author a threat record specifying preconditions, consequences, mitigations, verification methods, and residual risk.
+5. Apply defense in depth using encryption, authentication, segmentation, egress policies, log protection, and authorized monitoring.
 
-## 2. Bản chất của Information disclosure
+## 2. Nature of Information Disclosure
 
-Thông tin được coi là bị lộ khi một đối tượng không có quyền truy cập vẫn có thể **đọc, suy ra hoặc thu thập** thông tin cần được giữ kín. Đối tượng đó có thể là người nghe lén trên mạng công cộng, tài khoản nội bộ vượt phạm vi được cấp, thiết bị mạng bị chiếm quyền, nhà cung cấp dịch vụ không nằm trong phạm vi được phép, hoặc một ứng dụng khác trong cùng hạ tầng.
+Information is considered disclosed when an unauthorized party can **read, infer, or collect** information intended to remain confidential. That party might be an eavesdropper on a public network, an internal account exceeding its granted scope, a compromised network device, an out-of-scope service provider, or another application sharing infrastructure.
 
-### 2.1. Những dạng thông tin dễ bị lộ
+### 2.1. Types of Information Commonly Exposed
 
-| Nhóm tài sản | Ví dụ | Hậu quả nếu lộ |
+| Asset category | Examples | Consequences if disclosed |
 | --- | --- | --- |
-| Dữ liệu cá nhân và nghiệp vụ | Thông tin khách hàng, số đơn hàng, hồ sơ nội bộ, báo cáo | Vi phạm quyền riêng tư, mất uy tín, thiệt hại tài chính |
-| Thông tin xác thực | Mật khẩu, API key, OAuth token, session cookie, khóa riêng | Chiếm tài khoản, truy cập dịch vụ trái phép, mở rộng phạm vi sự cố |
-| Bí mật hạ tầng | Cấu hình VPN, private key TLS, thông tin quản trị, kết nối cơ sở dữ liệu | Giả mạo danh tính, tấn công hệ thống nội bộ |
-| Dữ liệu ứng dụng | Request/response body, file đính kèm, bản sao lưu | Lộ nội dung dù ứng dụng có phân quyền trên giao diện |
-| Thông tin cấu trúc mạng | Hostname nội bộ, IP riêng, phiên bản phần mềm, topology, quy tắc firewall | Hỗ trợ trinh sát và lựa chọn mục tiêu |
-| Metadata | Địa chỉ IP, thời điểm, tần suất, kích thước gói, tên miền truy vấn | Suy đoán hành vi người dùng, quan hệ giữa dịch vụ hoặc sự kiện nhạy cảm |
+| Personal and business data | Customer info, order numbers, internal records, reports | Privacy violations, reputational harm, financial loss |
+| Authentication secrets | Passwords, API keys, OAuth tokens, session cookies, private keys | Account takeover, unauthorized service access, broadened incident scope |
+| Infrastructure secrets | VPN configs, TLS private keys, admin credentials, DB connection strings | Identity impersonation, attacks on internal systems |
+| Application data | Request/response bodies, attachments, backups | Content exposure despite UI-level authorization |
+| Network structure info | Internal hostnames, private IPs, software versions, topology, firewall rules | Aids reconnaissance and target selection |
+| Metadata | IP addresses, timing, frequency, packet sizes, queried domain names | Inferring user behavior, service relationships, or sensitive events |
 
-Không phải mọi dữ liệu kỹ thuật đều là bí mật. **Mức độ nhạy cảm phụ thuộc ngữ cảnh**: hostname công khai có thể vô hại, nhưng hostname mô tả hệ thống quản trị tài chính nội bộ có thể làm lộ cấu trúc và mục đích sử dụng. Khi threat modeling, cần ghi rõ *ai được phép xem* từng loại dữ liệu.
+Not all technical data is secret. **Sensitivity depends on context**: a public hostname may be harmless, whereas a hostname naming an internal financial administration system can reveal structure and purpose. When threat modeling, explicitly state *who is permitted to view* each data type.
 
-### 2.2. So sánh với STRIDE
+### 2.2. Comparison Within STRIDE
 
-| Nhóm STRIDE | Câu hỏi điển hình | Phân biệt với Information disclosure |
+| STRIDE category | Typical question | Distinction from Information Disclosure |
 | --- | --- | --- |
-| Spoofing | Ai có thể giả danh máy chủ hoặc người dùng? | Giả danh có thể dẫn tới rò rỉ, nhưng trọng tâm là danh tính |
-| Tampering | Ai có thể sửa thông điệp? | Trọng tâm là tính toàn vẹn, dù cũng có thể phối hợp với lộ dữ liệu |
-| Repudiation | Ai có thể phủ nhận một thao tác? | Trọng tâm là chứng cứ và khả năng quy trách nhiệm |
-| **Information disclosure** | **Ai có thể biết dữ liệu mà họ không được phép biết?** | **Trọng tâm là tính bí mật** |
-| Denial of service | Ai có thể làm dịch vụ không khả dụng? | Trọng tâm là tính sẵn sàng |
-| Elevation of privilege | Ai có thể nhận quyền cao hơn quyền được cấp? | Leo thang đặc quyền có thể tạo điều kiện để đọc dữ liệu |
+| Spoofing | Who can impersonate a server or user? | Impersonation can lead to leakage, yet the focus is identity |
+| Tampering | Who can alter a message? | Focus is integrity, even though it may pair with data leakage |
+| Repudiation | Who can deny an operation? | Focus is evidence and accountability |
+| **Information disclosure** | **Who can learn data they are not authorized to know?** | **Focus is confidentiality** |
+| Denial of service | Who can make a service unavailable? | Focus is availability |
+| Elevation of privilege | Who can gain privileges beyond those granted? | Privilege escalation can enable reading unauthorized data |
 
-Một kịch bản có thể thuộc **nhiều** nhóm. Ví dụ, kẻ tấn công giả mạo một máy chủ nội bộ (**Spoofing**) để client gửi token tới nó (**Information disclosure**). Trong threat record, có thể ghi nhiều nhãn, nhưng vẫn phải mô tả cụ thể **thông tin gì bị lộ**.
+A scenario can belong to **multiple** categories. For instance, an attacker impersonates an internal server (**Spoofing**) so clients send tokens to it (**Information disclosure**). In a threat record, multiple labels may appear, yet you must still specify **what information is leaked**.
 
-## 3. Tư duy theo dữ liệu, luồng và ranh giới tin cậy
+## 3. Thinking in Terms of Data, Flows, and Trust Boundaries
 
-Không bắt đầu bằng câu hỏi chung chung “hệ thống có mã hóa chưa?”. Hãy lần theo **vòng đời dữ liệu** và các thực thể có thể tiếp cận dữ liệu ở mỗi bước:
+Do not start with a vague question like "does the system have encryption?" Follow the **data lifecycle** and entities able to access data at each step:
 
-1. **Tạo và thu thập:** người dùng nhập thông tin, thiết bị phát sinh telemetry, ứng dụng tạo token.
-2. **Truyền:** dữ liệu đi qua Wi-Fi, router, VPN, firewall, load balancer, proxy và các mạng của nhà cung cấp.
-3. **Xử lý:** dịch vụ giải mã, xác thực, phân quyền, định tuyến hoặc chuyển tiếp.
-4. **Lưu trữ:** database, object storage, cache, snapshot, backup, hàng đợi và hệ thống phân tích.
-5. **Ghi log, sao chép, chia sẻ, xóa:** truy cập từ SOC, hệ thống APM, dịch vụ hỗ trợ, đối tác hoặc công cụ debug.
+1. **Creation and collection:** user inputs data, devices emit telemetry, applications mint tokens.
+2. **Transmission:** data traverses Wi-Fi, routers, VPNs, firewalls, load balancers, proxies, and provider networks.
+3. **Processing:** services decrypt, authenticate, authorize, route, or forward data.
+4. **Storage:** databases, object storage, caches, snapshots, backups, queues, and analytics platforms.
+5. **Logging, copying, sharing, deletion:** access from SOC, APM systems, support teams, partners, or debug tools.
 
-Tại mỗi bước, đặt năm câu hỏi:
+At each step, ask five questions:
 
-- **Tài sản:** Giá trị nào phải được giữ kín? Độ nhạy cảm và chủ sở hữu là ai?
-- **Luồng:** Dữ liệu ở dạng rõ hay mã hóa? Ai có thể đọc nó tại nguồn, giữa đường và tại đích?
-- **Ranh giới:** Dữ liệu có đi từ vùng tin cậy cao sang vùng kém tin cậy hoặc bên thứ ba không?
-- **Điều kiện:** Cần đặc quyền, quyền truy cập mạng, cấu hình sai hay lỗi ứng dụng gì để dữ liệu lộ?
-- **Kiểm soát:** Cơ chế nào ngăn, phát hiện và hạn chế thiệt hại? Kiểm chứng bằng cách nào?
+- **Asset:** Which values must stay confidential? What is their sensitivity and who owns them?
+- **Flow:** Is data in plaintext or encrypted? Who can read it at source, in transit, and at destination?
+- **Boundary:** Does data move from a higher-trust zone to a lower-trust zone or a third party?
+- **Preconditions:** What privileges, network reachability, misconfigurations, or app flaws are needed for exposure?
+- **Controls:** Which mechanisms prevent, detect, and limit damage? How are they verified?
 
-### 3.1. Sơ đồ luồng dữ liệu (DFD) mẫu
+### 3.1. Sample Data Flow Diagram (DFD)
 
-Giả sử một cổng quản trị đơn hàng gồm trình duyệt nhân viên, edge, API, cơ sở dữ liệu và hệ thống giám sát:
+Suppose an order management portal consists of employee browsers, an edge tier, an API, a database, and a monitoring platform:
 
 ~~~mermaid
 flowchart LR
-    U[Trình duyệt nhân viên] -->|HTTPS| E[Edge / WAF / Reverse proxy]
-    E -->|TLS nội bộ| A[Order API]
-    A -->|Kết nối DB được bảo vệ| DB[(Cơ sở dữ liệu)]
-    A -->|Log / Trace đã lọc| L[(Hệ thống giám sát)]
-    E -->|Access log đã lọc| L
-    A -->|Tra cứu / Gọi dịch vụ| X[Dịch vụ phụ trợ]
-    subgraph Public["Vùng thiết bị & Internet: tin cậy thấp"]
+    U[Employee browser] -->|HTTPS| E[Edge / WAF / Reverse proxy]
+    E -->|Internal TLS| A[Order API]
+    A -->|Protected DB connection| DB[(Database)]
+    A -->|Filtered Logs / Traces| L[(Monitoring system)]
+    E -->|Filtered access logs| L
+    A -->|Lookup / Service call| X[Auxiliary service]
+    subgraph Public["Device & Internet zone: low trust"]
       U
     end
-    subgraph DMZ["Vùng edge"]
+    subgraph DMZ["Edge zone"]
       E
     end
-    subgraph Internal["Vùng dịch vụ nội bộ"]
+    subgraph Internal["Internal service zone"]
       A
       DB
       X
     end
-    subgraph Operations["Vùng vận hành / SOC"]
+    subgraph Operations["Operations / SOC zone"]
       L
     end
 ~~~
 
-Các vùng trong sơ đồ là **ranh giới logic để phân tích**, chưa khẳng định việc triển khai thực tế đã phân đoạn an toàn. Mỗi mũi tên là một luồng cần xác định dữ liệu, danh tính gửi/nhận, giao thức, thiết bị trung gian, nơi kết thúc mã hóa và bên được phép quan sát.
+Zones on the diagram are **logical boundaries for analysis**, not assertions that real deployment already isolates them securely. Each arrow is a flow needing specified data, sender/receiver identities, protocols, intermediaries, encryption termination points, and authorized observers.
 
-Ví dụ: HTTPS từ trình duyệt đến edge chỉ bảo vệ **chặng đó**. Nếu reverse proxy kết thúc TLS và gửi request chứa cookie qua HTTP đến API trên mạng dùng chung, có thêm bề mặt lộ dữ liệu. Nếu API ghi toàn bộ header Authorization vào log, rò rỉ xảy ra ở **điểm xử lý/ghi log** ngay cả khi hai chặng đều dùng TLS.
+For example: HTTPS from browser to edge protects only **that leg**. If the reverse proxy terminates TLS and forwards requests containing cookies over HTTP to the API on a shared network, another exposure surface emerges. If the API logs full Authorization headers, leakage happens at the **processing/logging point** even when both network legs use TLS.
 
-### 3.2. Lập bảng luồng dữ liệu
+### 3.2. Tabulating Data Flows
 
-| ID | Nguồn → Đích | Dữ liệu | Ranh giới | Điểm cần kiểm tra |
+| ID | Source → Destination | Data | Boundary | Points to inspect |
 | --- | --- | --- | --- | --- |
-| F1 | Trình duyệt → Edge | Session cookie, yêu cầu API | Thiết bị người dùng → Internet/edge | TLS, hostname, chứng chỉ, HSTS, cookie Secure |
-| F2 | Edge → API | Danh tính đã xác thực, payload yêu cầu | DMZ → mạng dịch vụ | TLS/mTLS nếu phù hợp, kiểm tra header chuyển tiếp, ACL |
-| F3 | API → Database | Dữ liệu đơn hàng, câu truy vấn | Dịch vụ → vùng dữ liệu | Phân quyền tài khoản DB, bảo vệ kết nối, phân đoạn |
-| F4 | API/Edge → Log | URL, mã lỗi, trace, thông tin người dùng | Sản xuất → vận hành | Redaction, quyền xem log, retention và export |
-| F5 | API → Dịch vụ phụ trợ | ID khách hàng, token dịch vụ | Vùng ứng dụng → dịch vụ khác | Danh tính workload, allowlist egress, dữ liệu tối thiểu |
+| F1 | Browser → Edge | Session cookies, API requests | User device → Internet/edge | TLS, hostname, certificates, HSTS, Secure cookies |
+| F2 | Edge → API | Authenticated identity, request payload | DMZ → service network | TLS/mTLS if appropriate, forwarded header checks, ACLs |
+| F3 | API → Database | Order data, queries | Service → data zone | DB account permissions, connection protection, segmentation |
+| F4 | API/Edge → Logs | URLs, error codes, traces, user info | Production → operations | Redaction, log read permissions, retention and export |
+| F5 | API → Auxiliary service | Customer IDs, service tokens | App zone → other service | Workload identity, egress allowlists, minimal data |
 
-**Nguyên tắc quan trọng:** ranh giới tin cậy không tự động trùng với subnet. Một service account có quyền đọc log toàn hệ thống, một tài khoản quản trị cloud hoặc một agent quan sát trong container có thể vượt qua ranh giới logic dù không có đường kết nối trực tiếp giữa hai subnet.
+**Key principle:** trust boundaries do not automatically align with subnets. A service account with organization-wide log read rights, a cloud admin account, or an observability agent inside a container can cross logical boundaries without a direct subnet-to-subnet network connection.
 
-## 4. Các bề mặt Information disclosure trong mạng
+## 4. Information Disclosure Surfaces in Networks
 
-### 4.1. Nghe lén trên đường truyền và mã hóa từng chặng
+### 4.1. In-Transit Eavesdropping and Per-Hop Encryption
 
-Các nguy cơ điển hình:
+Typical risks:
 
-- **HTTP, Telnet, FTP hoặc giao thức quản trị không mã hóa:** có thể để lộ thông tin trong dữ liệu truyền khi người khác có khả năng quan sát lưu lượng.
-- **TLS cấu hình không an toàn:** cho phép phiên bản cũ, bỏ qua kiểm tra chứng chỉ, trust store bị thao túng hoặc sử dụng chứng chỉ không đúng tên đích.
-- **TLS termination chưa được kiểm kê:** load balancer/WAF giải mã rồi gửi nội dung rõ qua một chặng khác.
-- **TLS interception / SSL inspection:** một điểm trung gian có quyền giải mã để phục vụ chính sách bảo mật đồng thời trở thành nơi tập trung dữ liệu nhạy cảm cần bảo vệ và kiểm soát truy cập chặt.
-- **Backend không kiểm tra định danh đối tác:** có mã hóa nhưng kết nối sai dịch vụ; mã hóa đường truyền không thay thế xác thực điểm cuối.
+- **HTTP, Telnet, FTP, or unencrypted management protocols:** expose transmitted info whenever an actor can observe traffic.
+- **Insecure TLS configs:** allow legacy versions, skip certificate checks, suffer manipulated trust stores, or use certificates mismatched to target names.
+- **Uninventoried TLS termination:** load balancers/WAFs decrypt and forward plaintext over another leg.
+- **TLS interception / SSL inspection:** an intermediary authorized to decrypt for security policy also becomes a concentrated sensitive-data point requiring strict protection and access control.
+- **Backend fails to verify peer identity:** traffic is encrypted yet connects to the wrong service; transport encryption does not replace endpoint authentication.
 
-Giảm thiểu bằng **TLS 1.3** hoặc **TLS 1.2 cấu hình an toàn** theo yêu cầu tương thích, kiểm tra chứng chỉ/hostname đầy đủ, quản lý khóa riêng, chuyển giao thức quản trị sang SSH/SNMPv3 khi phù hợp, xác thực client bằng mTLS cho một số kết nối dịch vụ và mã hóa chặng sau reverse proxy nếu rủi ro yêu cầu.
+Mitigate with **TLS 1.3** or **properly configured TLS 1.2** per compatibility needs, full certificate/hostname verification, private key governance, migrating management protocols to SSH/SNMPv3 where appropriate, mTLS client auth for select service links, and encrypting legs behind reverse proxies when risk demands.
 
-Lưu ý: trong **HTTP/3**, QUIC dùng TLS 1.3 tích hợp; chính sách chỉ giám sát TCP/443 có thể không quan sát được các phiên chạy UDP/443.
+Note: in **HTTP/3**, QUIC integrates TLS 1.3; policies inspecting only TCP/443 may miss sessions running over UDP/443.
 
-### 4.2. DNS và metadata kết nối
+### 4.2. DNS and Connection Metadata
 
-Ngay cả khi nội dung ứng dụng đã được mã hóa, người quan sát vẫn có thể thấy hoặc suy ra:
+Even when application content is encrypted, an observer can still see or infer:
 
-- Địa chỉ IP nguồn/đích, thời điểm kết nối, lưu lượng và thời lượng phiên.
-- Tên miền qua DNS không mã hóa; thông tin tên máy chủ trong một số cấu hình TLS.
-- Mối quan hệ giữa máy chủ nội bộ và dịch vụ công cộng, lịch làm việc hoặc mức độ sử dụng hệ thống từ mẫu lưu lượng.
+- Source/destination IP addresses, connection timing, volume, and session duration.
+- Domain names via unencrypted DNS; server name hints in certain TLS configurations.
+- Relationships between internal hosts and public services, work schedules, or system usage levels from traffic patterns.
 
-**DNS over HTTPS (DoH)** và **DNS over TLS (DoT)** có thể bảo vệ nội dung truy vấn DNS trên chặng đến resolver hỗ trợ, nhưng resolver vẫn nhìn thấy truy vấn, và địa chỉ IP đích cùng các metadata khác có thể còn lộ. **DNSSEC** giúp xác minh tính xác thực/toàn vẹn của câu trả lời DNS; nó **không mã hóa** truy vấn DNS. **Encrypted ClientHello (ECH)** có thể giảm lộ một số trường của TLS ClientHello khi được cả client và hạ tầng hỗ trợ, nhưng không tạo tính ẩn danh hoàn toàn.
+**DNS over HTTPS (DoH)** and **DNS over TLS (DoT)** can protect DNS query contents on the leg to supporting resolvers, yet the resolver still sees queries, and destination IPs plus other metadata remain observable. **DNSSEC** verifies authenticity/integrity of DNS answers; it **does not encrypt** DNS queries. **Encrypted ClientHello (ECH)** can reduce exposure of certain TLS ClientHello fields when supported by both client and infrastructure, without providing complete anonymity.
 
-Khi bảo vệ DNS, cần xác định **resolver tin cậy**, nơi ghi log truy vấn, chính sách retention, quyền xem dữ liệu và các đường đi DNS được ứng dụng dùng thực tế. Quy tắc egress DNS/DoH phải cân bằng quyền riêng tư với nhu cầu giám sát và quản trị mạng.
+When securing DNS, identify **trusted resolvers**, query-logging locations, retention policies, read access permissions, and DNS paths actually used by apps. DNS/DoH egress rules must balance privacy with network monitoring and governance needs.
 
-### 4.3. Mạng không dây, mạng khách và thiết bị đầu cuối
+### 4.3. Wireless Networks, Guest Networks, and Endpoints
 
-Wi-Fi mở hoặc giả mạo điểm truy cập có thể khiến lưu lượng dễ bị theo dõi và điều hướng. **WPA2-Enterprise/WPA3-Enterprise** với xác thực và cấu hình phù hợp giúp bảo vệ kết nối không dây và danh tính truy cập; **HTTPS/TLS** vẫn cần vì bảo vệ ở tầng Wi-Fi chỉ áp dụng trên một chặng liên kết. VPN có thể bổ sung một đường hầm bảo vệ tới điểm kết thúc VPN, nhưng dữ liệu phía sau điểm kết thúc vẫn phải được đánh giá độc lập.
+Open Wi-Fi or rogue access points can expose traffic to monitoring and redirection. **WPA2-Enterprise/WPA3-Enterprise** with proper authentication and configuration protects wireless links and access identities; **HTTPS/TLS** remains necessary because Wi-Fi-layer protection covers only one link hop. VPNs can add an encrypted tunnel up to the VPN endpoint, yet traffic beyond that endpoint must be evaluated independently.
 
-Phân tách mạng nhân viên, khách và thiết bị IoT; kiểm soát truy cập vào dịch vụ nội bộ; sử dụng quản lý chứng chỉ/mật khẩu Wi-Fi phù hợp. Không mặc định rằng người dùng ở cùng mạng công ty đều được quyền đọc dữ liệu nhau.
+Isolate employee, guest, and IoT networks; restrict access to internal services; manage Wi-Fi certificates/credentials properly. Never assume users on the same corporate network are allowed to read one another's data.
 
-### 4.4. Giao thức quản trị và thiết bị mạng
+### 4.4. Management Protocols and Network Devices
 
-Router, switch, firewall, hypervisor và hệ thống giám sát có thể lộ:
+Routers, switches, firewalls, hypervisors, and monitoring systems can leak:
 
-- Mật khẩu hoặc khóa API trong file sao lưu cấu hình.
-- Chuỗi cộng đồng SNMP v1/v2c; phiên quản trị Telnet/HTTP không mã hóa.
-- Bảng định tuyến, ACL, thông tin interface, địa chỉ quản trị và danh sách tài khoản.
-- Bản ghi sự cố chứa cấu hình, token, kết quả dump hoặc thông tin người dùng.
+- Passwords or API keys in configuration backups.
+- SNMP v1/v2c community strings; unencrypted Telnet/HTTP management sessions.
+- Routing tables, ACLs, interface details, management addresses, and account lists.
+- Incident dumps containing configs, tokens, crash dumps, or user info.
 
-Biện pháp ưu tiên: **management plane tách biệt**, truy cập qua mạng quản trị/VPN được kiểm soát, SSH/HTTPS/SNMPv3, MFA cho bảng điều khiển phù hợp, cấp quyền tối thiểu và bảo vệ backup thiết bị. Chỉ cho phép hệ thống quản lý được phê duyệt truy cập cổng quản trị.
+Priority measures: **separate management plane**, access through controlled management networks/VPNs, SSH/HTTPS/SNMPv3, MFA for appropriate consoles, least privilege, and protected device backups. Allow only approved management systems to reach management ports.
 
-### 4.5. Phân đoạn mạng và chuyển động ngang
+### 4.5. Network Segmentation and Lateral Movement
 
-Trong mạng phẳng, một máy trạm hoặc workload bị xâm nhập có thể có tầm nhìn lớn hơn mức cần thiết đối với service discovery, share, lưu lượng nội bộ và giao thức quản trị. **Phân đoạn** (VLAN, subnet, firewall giữa các vùng, network policy và định danh workload) giới hạn số hệ thống mà mỗi điểm có thể tiếp cận.
+On a flat network, a compromised workstation or workload gains broader visibility into service discovery, file shares, internal traffic, and management protocols than needed. **Segmentation** (VLANs, subnets, inter-zone firewalls, network policies, and workload identities) limits how many systems each endpoint can reach.
 
-Tuy nhiên, phân đoạn **không tự mã hóa** dữ liệu và không sửa lỗi phân quyền của API. Cần kết hợp phân đoạn với kiểm soát ứng dụng, xác thực kết nối và kiểm soát egress để giảm khả năng dữ liệu bị thu thập hoặc truyền ra ngoài sau khi một workload bị xâm nhập.
+However, segmentation **does not encrypt** data and does not fix broken API authorization. Pair segmentation with application controls, connection authentication, and egress controls to curb data collection or exfiltration after a workload is compromised.
 
-### 4.6. Log, IDS/IPS, APM và công cụ debug
+### 4.6. Logs, IDS/IPS, APM, and Debug Tools
 
-Các thành phần giám sát cần đủ thông tin để phát hiện sự cố, nhưng việc ghi dữ liệu quá mức có thể tạo một kho dữ liệu nhạy cảm mới:
+Monitoring components need enough data to detect incidents, yet excessive logging can create a new sensitive data store:
 
-- HTTP access log lưu URL có token/query nhạy cảm.
-- Reverse proxy/APM lưu header Authorization, Cookie, response body hoặc thông tin thanh toán.
-- IDS/IPS hoặc packet capture lưu payload mạng trong một thời gian dài.
-- Stack trace và thông báo lỗi lộ cấu hình, hostname, địa chỉ IP nội bộ, chuỗi kết nối hoặc thông tin người dùng.
-- Dashboard hoặc công cụ tìm kiếm log bị cấp quyền quá rộng, chia sẻ nhầm ra ngoài.
+- HTTP access logs storing URLs with sensitive tokens/query strings.
+- Reverse proxies/APMs storing Authorization headers, Cookies, response bodies, or payment details.
+- IDS/IPS or packet captures retaining raw payloads for extended periods.
+- Stack traces and error messages exposing configs, hostnames, internal IPs, connection strings, or user info.
+- Log dashboards or search tools granted overly broad access or accidentally shared externally.
 
-**Giải pháp:** quy định loại trường được phép ghi, che/xóa token và dữ liệu cá nhân ngay khi thu thập, hạn chế packet capture, phân quyền truy cập, mã hóa lưu trữ, thiết lập retention, kiểm soát xuất dữ liệu và ghi audit cho việc đọc/tải log. Với hệ thống cần phục vụ điều tra, cân nhắc dữ liệu đã giảm nhạy cảm hoặc tập dữ liệu cách ly có quyền hạn chế.
+**Solutions:** specify allowed log fields, mask/strip tokens and PII at collection time, limit packet captures, enforce RBAC, encrypt at rest, set retention, control exports, and audit log reads/downloads. For systems supporting investigations, consider pseudonymized data or isolated datasets with restricted access.
 
-### 4.7. Hạ tầng cloud, container và dịch vụ bên thứ ba
+### 4.7. Cloud Infrastructure, Containers, and Third Parties
 
-Trong cloud, Information disclosure có thể xuất hiện từ:
+In the cloud, Information Disclosure can arise from:
 
-- Object storage hoặc snapshot bị công khai nhầm, danh sách kiểm soát truy cập sai, chia sẻ tài khoản quá rộng.
-- Secret lưu trong environment variable, container image, file cấu hình hoặc pipeline log, sau đó vô tình bị đọc bởi người hoặc dịch vụ không có quyền.
-- Metadata/identity của workload bị truy cập trái phép do cấu hình network và ranh giới ứng dụng không chặt.
-- Security group, route, peering hoặc network policy mở kết nối tới vùng dữ liệu không cần thiết.
-- Truyền dữ liệu sang dịch vụ SaaS, webhook hoặc hệ thống phân tích mà không kiểm tra phạm vi truy cập và retention.
+- Misconfigured public object storage or snapshots, flawed ACLs, overly broad account sharing.
+- Secrets stored in environment variables, container images, config files, or pipeline logs, inadvertently read by unauthorized people or services.
+- Unauthorized access to workload metadata/identities due to loose network and application boundary controls.
+- Security groups, routes, peering, or network policies opening paths to data zones unnecessarily.
+- Streaming data to SaaS, webhooks, or analytics platforms without checking access scope and retention.
 
-Cloud security là **trách nhiệm chia sẻ**: nhà cung cấp bảo vệ một phần hạ tầng nền tảng, trong khi người sử dụng vẫn phải cấu hình danh tính, network policy, mã hóa, quyền truy cập, log và dữ liệu. Không coi “nằm trong private subnet” hoặc “dùng dịch vụ managed” là đủ để dữ liệu được bảo mật.
+Cloud security is a **shared responsibility**: providers secure portions of underlying infrastructure, while customers must configure identities, network policies, encryption, access controls, logs, and data. Never treat "in a private subnet" or "managed service" as guaranteeing confidentiality.
 
-## 5. Mô hình hóa kịch bản lộ thông tin theo STRIDE
+## 5. Modeling Disclosure Scenarios with STRIDE
 
-### 5.1. Công thức mô tả một đe dọa
+### 5.1. Formula for Describing a Threat
 
-Một threat record hữu ích thường có dạng:
+A useful threat record typically follows this pattern:
 
-> **Tại [thành phần/luồng], [tác nhân] với [điều kiện] có thể [hành vi/quan sát] khiến [tài sản] bị lộ cho [đối tượng không được phép], dẫn tới [hậu quả].**
+> **At [component/flow], [actor] under [preconditions] can [action/observation], causing [asset] to be exposed to [unauthorized party], resulting in [consequence].**
 
-Ví dụ:
+Example:
 
-> Tại luồng API → hệ thống log, tài khoản phân tích chỉ được quyền theo dõi hiệu năng nhưng có quyền đọc toàn bộ log có thể xem token trong header Authorization, từ đó sử dụng trái phép các phiên xác thực còn hiệu lực.
+> On the API → log system flow, an analyst account limited to performance tracking yet granted full log read access can view tokens in Authorization headers and abuse still-valid authenticated sessions.
 
-Ghi rõ nguyên nhân, nguồn dữ liệu, ranh giới, phạm vi ảnh hưởng và điều kiện tiên quyết giúp chuyển một nhận xét chung thành công việc có thể giao người phụ trách và kiểm chứng.
+Recording cause, data source, boundary, blast radius, and preconditions turns a generic remark into actionable work with an owner and verification criteria.
 
-### 5.2. Sơ đồ cây đe dọa
+### 5.2. Threat Tree Diagram
 
 ~~~mermaid
 flowchart TD
-    I["Information disclosure: dữ liệu đơn hàng bị đọc trái phép"]
-    I --> A["Dữ liệu lộ trên đường truyền"]
-    I --> B["Dữ liệu lộ tại điểm xử lý"]
-    I --> C["Dữ liệu lộ trong bản sao"]
-    A --> A1["Chặng proxy–API không được bảo vệ"]
-    A --> A2["Client không xác minh máy chủ"]
-    B --> B1["API thiếu phân quyền đối tượng"]
-    B --> B2["Proxy debug ghi header bí mật"]
-    C --> C1["Log/trace chứa dữ liệu cá nhân"]
-    C --> C2["Backup hoặc storage cấp quyền quá rộng"]
+    I["Information disclosure: order data read without authorization"]
+    I --> A["Data exposed in transit"]
+    I --> B["Data exposed at processing point"]
+    I --> C["Data exposed in copies"]
+    A --> A1["Unprotected proxy–API leg"]
+    A --> A2["Client skips server verification"]
+    B --> B1["API lacks object-level authorization"]
+    B --> B2["Debug proxy logs secret headers"]
+    C --> C1["Logs/traces contain personal data"]
+    C --> C2["Backups or storage overly permissive"]
 ~~~
 
-Sơ đồ trên giúp đặt câu hỏi tại từng nhánh: có thể xảy ra không, bằng chứng nào chứng minh điều kiện đó tồn tại, kiểm soát nào đang vận hành và ai chịu trách nhiệm. Các nhánh không phải chuỗi bước khai thác, cũng không có nghĩa mọi hệ thống đều tồn tại các lỗi đó.
+This diagram helps raise questions at each branch: can it occur, what evidence proves the condition exists, which controls are active, and who owns it? Branches represent neither exploit steps nor claims that every system has those flaws.
 
-### 5.3. Mẫu threat record
+### 5.3. Threat Record Template
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| ID / STRIDE | Mã nhận diện duy nhất; nhãn **I – Information disclosure** |
-| Tài sản / độ nhạy cảm | Dữ liệu cụ thể, chủ sở hữu, mức phân loại |
-| Thành phần / flow | DFD node hoặc flow ID, giao thức, nơi kết thúc mã hóa |
-| Tác nhân / điều kiện | Ai có thể quan sát? Quyền, vị trí và tiền đề cần có? |
-| Kịch bản | Cơ chế lộ và đối tượng nhận thông tin |
-| Tác động | Số người/tài sản có thể ảnh hưởng; tác động vận hành, tài chính, riêng tư |
-| Kiểm soát hiện có | Mã hóa, identity, ACL, redaction, phân đoạn, monitoring |
-| Biện pháp bổ sung | Thay đổi cụ thể và người phụ trách |
-| Kiểm chứng | Bằng chứng cấu hình, test, truy vấn log, kết quả kiểm thử |
-| Rủi ro còn lại | Phạm vi chưa khắc phục, giả định và người chấp thuận |
+| ID / STRIDE | Unique ID; label **I – Information disclosure** |
+| Asset / sensitivity | Specific data, owner, classification tier |
+| Component / flow | DFD node or flow ID, protocol, encryption termination points |
+| Actor / preconditions | Who can observe? Required privileges, vantage point, preconditions? |
+| Scenario | Disclosure mechanism and unauthorized recipient |
+| Impact | Number of users/assets affected; operational, financial, privacy impact |
+| Current controls | Encryption, identity, ACLs, redaction, segmentation, monitoring |
+| Additional mitigations | Concrete changes and owner |
+| Verification | Config evidence, tests, log queries, assessment results |
+| Residual risk | Unresolved scope, assumptions, and risk acceptor |
 
-Ví dụ threat record cho **F4 (API/Edge → Log)**:
+Example threat record for **F4 (API/Edge → Logs)**:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative value |
 | --- | --- |
-| Mã | NTM-I-008 |
-| Tài sản | Token truy cập, session ID, dữ liệu cá nhân trong response |
-| Ranh giới | Ứng dụng sản xuất → nền tảng logging/SOC |
-| Điều kiện | Middleware ghi request header hoặc payload toàn bộ; người dùng logging có quyền đọc |
-| Kịch bản | Bản sao token trong log được truy cập bởi người không có quyền với phiên gốc |
-| Hậu quả | Lộ bí mật xác thực, tăng nguy cơ truy cập trái phép và mở rộng sự cố |
-| Kiểm soát hiện có | Truyền log qua TLS, phân quyền dashboard theo nhóm |
-| Việc cần làm | Chặn ghi Authorization/Cookie, giảm nội dung payload, rà quyền export, rút ngắn retention |
-| Kiểm chứng | Request thử với **token giả**, tìm kiếm log/trace cho mẫu token; rà danh sách quyền đọc và tải dữ liệu |
-| Rủi ro còn lại | Các bản log lịch sử có thể còn dữ liệu; cần kế hoạch xử lý theo khả năng và chính sách lưu giữ |
+| ID | NTM-I-008 |
+| Asset | Access tokens, session IDs, personal data in responses |
+| Boundary | Production app → logging/SOC platform |
+| Preconditions | Middleware logs full request headers or payloads; logging users have read access |
+| Scenario | Token copies in logs accessed by parties unauthorized for the original session |
+| Impact | Exposed auth secrets, heightened risk of unauthorized access and incident spread |
+| Current controls | Log shipping over TLS, group-based dashboard permissions |
+| Action items | Stop logging Authorization/Cookie, trim logged payloads, review export rights, shorten retention |
+| Verification | Test request with **dummy token**, search logs/traces for token pattern; audit read and download permissions |
+| Residual risk | Historical logs may still hold data; needs remediation plan per capability and retention policy |
 
-Điểm đáng chú ý: **TLS cho luồng gửi log không giải quyết việc nội dung log đã chứa bí mật**. Kiểm soát đúng là loại bỏ dữ liệu không cần lưu và quản lý quyền ở nơi ghi, lưu và truy vấn.
+Notable point: **TLS on the log shipping stream does not solve secrets already placed inside log contents**. The right control removes unnecessary data and governs access at generation, storage, and query points.
 
-## 6. Đánh giá và ưu tiên rủi ro
+## 6. Risk Assessment and Prioritization
 
-Không phải mọi rò rỉ đều có cùng mức nghiêm trọng. Khi đánh giá, cần xác định:
+Not all disclosures carry equal severity. When assessing, determine:
 
-- **Mức nhạy cảm:** khóa riêng và access token có tác động khác với thống kê tổng hợp đã được ẩn danh phù hợp.
-- **Phạm vi lộ:** một tài khoản, một máy, toàn hệ thống, nhiều tổ chức hoặc nhiều năm dữ liệu.
-- **Khả năng xảy ra:** điều kiện khai thác có sẵn hay phải có quyền/điểm đứng mạng đặc biệt? Dịch vụ có lộ ra Internet không?
-- **Khả năng tồn tại và phát hiện:** rò rỉ chỉ trong thời gian ngắn hay lưu vĩnh viễn ở backup/log? Có giám sát truy cập và xuất dữ liệu không?
-- **Kiểm soát thực tế:** biện pháp có được triển khai, kiểm thử và duy trì hay mới chỉ ghi trong tài liệu?
+- **Sensitivity:** private keys and access tokens have different impact than properly anonymized aggregate metrics.
+- **Exposure scope:** one account, one machine, the entire system, multiple organizations, or years of records.
+- **Likelihood:** are conditions already present, or do they require special privileges/network vantage points? Is the service Internet-exposed?
+- **Persistence and detectability:** is exposure transient or persisted indefinitely in backups/logs? Are reads and exports monitored?
+- **Actual controls:** are safeguards deployed, tested, and maintained, or only written in docs?
 
-Có thể dùng ma trận đơn giản để **xếp thứ tự xử lý nội bộ**, không coi là xác suất thống kê chính xác:
+A simple matrix can support **internal work prioritization**, not statistical probability:
 
-| Điểm | Khả năng xảy ra (L) | Tác động (I) |
+| Score | Likelihood (L) | Impact (I) |
 | --- | --- | --- |
-| 1 | Hiếm, cần nhiều điều kiện đặc biệt | Tác động thấp, phạm vi rất hạn chế |
-| 2 | Ít khả năng | Tác động nhỏ, dễ khoanh vùng |
-| 3 | Có thể xảy ra | Ảnh hưởng nhiều dữ liệu hoặc một nhóm người dùng |
-| 4 | Khả năng cao | Lộ dữ liệu quan trọng, ảnh hưởng nhiều chức năng |
-| 5 | Rất dễ xảy ra hoặc đang quan sát thấy điều kiện | Lộ bí mật nghiêm trọng, ảnh hưởng diện rộng |
+| 1 | Rare, requires multiple special conditions | Low impact, tightly bounded scope |
+| 2 | Unlikely | Minor impact, easy to contain |
+| 3 | Possible | Affects substantial data or a user group |
+| 4 | High likelihood | Critical data exposed, multiple functions affected |
+| 5 | Very likely or conditions actively observed | Severe secret leakage, widespread impact |
 
-**Điểm ưu tiên minh họa = L × I** (1–25); tổ chức cần định nghĩa lại ngưỡng cho bối cảnh và yêu cầu pháp lý của mình. Ví dụ giả định:
+**Illustrative priority score = L × I** (1–25); organizations should define thresholds fitting their context and legal obligations. Hypothetical examples:
 
-| Rủi ro | L | I | Điểm | Hướng xử lý |
+| Risk | L | I | Score | Handling direction |
 | --- | ---: | ---: | ---: | --- |
-| API ghi token vào log mà nhiều nhóm có quyền đọc | 4 | 5 | 20 | Ưu tiên loại token khỏi log, thu hẹp quyền và xử lý dữ liệu lịch sử |
-| Chặng nội bộ truyền dữ liệu đơn hàng rõ trên segment dùng chung | 3 | 4 | 12 | Đánh giá TLS/mTLS, phân đoạn và quyền quan sát trên segment |
-| Metadata lưu lượng chỉ lộ trong phạm vi hạ tầng đã kiểm soát | 2 | 2 | 4 | Xem lại nhu cầu riêng tư và duy trì giám sát |
+| API logs tokens readable by many groups | 4 | 5 | 20 | Prioritize stripping tokens from logs, narrowing access, handling historical data |
+| Internal leg sends plaintext order data over shared segment | 3 | 4 | 12 | Evaluate TLS/mTLS, segmentation, and segment observation privileges |
+| Traffic metadata exposed only within controlled infrastructure | 2 | 2 | 4 | Review privacy needs and maintain monitoring |
 
-Các điểm là **giả định phục vụ bài tập**, không phải kết luận về một hệ thống thật. Rủi ro tác động rất cao hoặc liên quan bí mật xác thực có thể cần xử lý gấp dù giá trị L × I không đứng đầu; người phụ trách cần ghi quyết định và căn cứ.
+Scores are **assumptions for exercise purposes**, not findings on a real system. Very high-impact risks or auth-secret leaks may warrant urgent action even if L × I does not rank highest; owners must record decisions and rationale.
 
-## 7. Lựa chọn biện pháp phòng vệ theo đường rò rỉ
+## 7. Selecting Defenses by Leakage Path
 
-| Bề mặt rủi ro | Ngăn ngừa | Phát hiện / kiểm chứng |
+| Risk surface | Prevention | Detection / verification |
 | --- | --- | --- |
-| Lộ payload khi truyền | TLS end-to-end theo các chặng thực tế, xác thực hostname, mTLS khi phù hợp, VPN cho luồng cần đường hầm | Kiểm tra cấu hình TLS, chứng chỉ và luồng bằng packet capture được phép |
-| Lộ thông tin ở Wi-Fi và truy cập khách | WPA-Enterprise phù hợp, cô lập mạng khách/IoT, HTTPS và kiểm soát truy cập mạng | Kiểm tra VLAN, ACL, chính sách Wi-Fi và lưu lượng ngang |
-| Lộ bí mật từ quản trị thiết bị | SSH/HTTPS, SNMPv3, MFA, management plane riêng, secret vault | Audit cấu hình, quyền truy cập và backup |
-| Lộ hostname/truy vấn DNS | Resolver được quản lý, DoT/DoH khi phù hợp, giảm retention DNS, hạn chế chia sẻ dữ liệu | Xác minh đường đi DNS và quyền xem log của resolver |
-| Truy cập ngang trái phép | Phân đoạn, chính sách east–west, network ACL, định danh workload và phân quyền ứng dụng | Kiểm thử từ phân vùng không được phép và rà firewall rule |
-| Lộ qua proxy, APM và log | Giảm dữ liệu thu thập, redaction, RBAC, retention, mã hóa lưu trữ | Kiểm thử token giả, rà quyền truy vấn/xuất log |
-| Lộ qua cloud storage, backup | Private-by-default, IAM ít quyền, mã hóa, khóa quản lý đúng, giới hạn chia sẻ | Kiểm tra cấu hình, access review, cảnh báo truy cập công khai |
-| Truyền dữ liệu không cần thiết ra Internet | Egress allowlist theo nhu cầu, danh tính dịch vụ, kiểm soát upload/đối tác | Flow log, anomaly detection, giám sát xuất dữ liệu theo chính sách |
+| Payload exposure in transit | End-to-end TLS across actual legs, hostname validation, mTLS where appropriate, VPN for tunneled flows | Inspect TLS configs, certs, and flows via authorized captures |
+| Exposure on Wi-Fi and guest access | Appropriate WPA-Enterprise, guest/IoT isolation, HTTPS, and network access control | Verify VLANs, ACLs, Wi-Fi policies, and lateral traffic |
+| Secrets leaked from device admin | SSH/HTTPS, SNMPv3, MFA, dedicated management plane, secret vault | Audit configs, access permissions, and backups |
+| Hostname/DNS query leakage | Managed resolvers, DoT/DoH where appropriate, shorter DNS retention, limit sharing | Verify DNS paths and resolver log permissions |
+| Unauthorized lateral access | Segmentation, east–west policies, network ACLs, workload identity, app authz | Test from unauthorized zones and review firewall rules |
+| Exposure via proxies, APM, and logs | Data minimization, redaction, RBAC, retention, encryption at rest | Dummy-token tests, review query/export permissions |
+| Exposure via cloud storage, backups | Private-by-default, least-privilege IAM, encryption, proper key management, share limits | Config checks, access reviews, public-access alerts |
+| Unnecessary outbound transfers | Need-based egress allowlists, service identities, upload/partner controls | Flow logs, anomaly detection, policy-based exfiltration monitoring |
 
-### 7.1. Vai trò của firewall, IDS/IPS và giám sát
+### 7.1. Role of Firewalls, IDS/IPS, and Monitoring
 
-**Firewall** chủ yếu giới hạn đường mạng có thể kết nối; **IDS/IPS** có thể phát hiện hoặc chặn một số dấu hiệu bất thường trên lưu lượng mà nó quan sát được; **WAF** bảo vệ một số lớp giao tiếp HTTP theo vị trí triển khai. Những công cụ này **không thay thế xác thực/phân quyền tại API** hoặc chính sách quyền với dữ liệu.
+**Firewalls** primarily restrict reachable network paths; **IDS/IPS** can detect or block certain anomalous patterns on traffic they observe; **WAFs** protect certain HTTP layers depending on placement. These tools **do not replace API authentication/authorization** or data access policies.
 
-Khi lưu lượng được mã hóa, điểm quan sát ở giữa mạng thường chỉ thấy metadata (trừ khi có cơ chế giải mã hợp lệ). Bổ sung telemetry tại ứng dụng, reverse proxy, DNS resolver, identity provider hoặc hệ thống lưu trữ sẽ giúp phát hiện rủi ro mà network sensor không thấy. Việc thu thập telemetry phải tuân thủ mục tiêu **thu đủ để bảo vệ nhưng không lưu bí mật quá mức**.
+When traffic is encrypted, mid-network observers typically see only metadata (absent authorized decryption). Adding telemetry at applications, reverse proxies, DNS resolvers, identity providers, or storage systems surfaces risks invisible to network sensors. Telemetry collection must respect **collecting enough to defend without over-storing secrets**.
 
-### 7.2. Data minimization và giảm thời gian tồn tại của bí mật
+### 7.2. Data Minimization and Shortening Secret Lifetimes
 
-Một nguyên tắc hiệu quả là **không chuyển, sao chép hoặc ghi dữ liệu nhạy cảm nếu không thật sự cần**. Chẳng hạn, thay vì chuyển toàn bộ hồ sơ khách hàng sang dịch vụ phân tích lưu lượng, chỉ gửi ID giả danh hoặc chỉ số tổng hợp đáp ứng mục tiêu. Khi bắt buộc dùng token, hãy quản lý thời hạn, phạm vi quyền, cơ chế xoay và thu hồi.
+An effective rule is **do not transmit, copy, or log sensitive data unless truly necessary**. For example, rather than forwarding full customer profiles to traffic analytics, send pseudonymized IDs or aggregate metrics meeting the goal. When tokens are required, govern lifetimes, privilege scopes, rotation, and revocation.
 
-Ẩn dữ liệu bằng cách băm (hash) **không mặc nhiên** bảo đảm ẩn danh nếu giá trị gốc dễ đoán, có thể liên kết lại hoặc bị khôi phục qua từ điển. Với dữ liệu cá nhân, đánh giá khả năng liên kết danh tính ngay cả khi đã xóa tên trực tiếp.
+Masking data by hashing **does not automatically** guarantee anonymity if source values are predictable, linkable, or recoverable via dictionaries. For personal data, assess re-identification risk even after removing direct names.
 
-## 8. Quy trình threat modeling Information disclosure
+## 8. Information Disclosure Threat Modeling Workflow
 
-Một quy trình áp dụng được trong buổi review kiến trúc:
+A workflow suited for architecture review sessions:
 
-1. **Định phạm vi:** dịch vụ, môi trường (on-premises, hybrid, cloud), dữ liệu nhạy cảm, người dùng và bên thứ ba.
-2. **Vẽ DFD:** liệt kê thành phần, data store, bên ngoài, luồng có hướng và trust boundary. Đánh dấu rõ **TLS termination** và nơi dữ liệu ở dạng rõ.
-3. **Gắn nhãn dữ liệu:** nội dung nào là bí mật? Có mật khẩu, token, PII, khóa riêng, metadata nhạy cảm trong luồng hoặc bản sao không?
-4. **Liệt kê tình huống:** thử suy nghĩ như người quan sát ở Wi-Fi, người đọc log, tài khoản vận hành, service bị xâm nhập và đối tác được cấp quyền hạn chế.
-5. **Ghi threat record:** mô tả điều kiện, cơ chế lộ, tác động, kiểm soát và cách xác minh. Liên kết từng threat với node/flow của DFD.
-6. **Ưu tiên và giao việc:** dựa trên tác động, tính khả thi và thời gian tồn tại của dữ liệu; chỉ định owner, hạn xử lý và tiêu chí đạt.
-7. **Kiểm chứng:** thử nghiệm có kiểm soát, rà cấu hình và log, ghi bằng chứng đối chiếu; tính lại rủi ro còn lại.
-8. **Cập nhật khi thay đổi:** thêm API, thay CDN/WAF, đưa workload sang cloud, bật HTTP/3, thay DNS resolver hoặc mở quyền giám sát đều có thể làm đổi đường lộ dữ liệu.
+1. **Scope:** services, environments (on-premises, hybrid, cloud), sensitive data, users, and third parties.
+2. **Draw DFD:** list components, data stores, external entities, directed flows, and trust boundaries. Mark **TLS termination** and plaintext zones explicitly.
+3. **Label data:** which contents are confidential? Are passwords, tokens, PII, private keys, or sensitive metadata in flows or copies?
+4. **Enumerate scenarios:** think like a Wi-Fi observer, log reader, ops account, compromised service, and limited-privilege partner.
+5. **Write threat records:** specify preconditions, leakage mechanism, impact, controls, and verification steps. Link each threat to DFD nodes/flows.
+6. **Prioritize and assign:** base on impact, feasibility, and data persistence; assign owners, due dates, and pass criteria.
+7. **Verify:** controlled testing, config and log reviews, document corroborating evidence; recalculate residual risk.
+8. **Update on changes:** adding APIs, switching CDN/WAF, moving workloads to cloud, enabling HTTP/3, changing DNS resolvers, or widening monitoring access can all alter leakage paths.
 
-Kết quả tối thiểu của buổi threat modeling nên gồm **sơ đồ DFD có ranh giới**, **danh sách tài sản**, **các threat record có mức ưu tiên**, **kế hoạch giảm thiểu** và **bằng chứng kiểm chứng**.
+Minimum outputs from a threat modeling session should include **a bounded DFD**, **an asset list**, **prioritized threat records**, **a mitigation plan**, and **verification evidence**.
 
-### 8.1. Checklist rà soát
+### 8.1. Review Checklist
 
-- [ ] Đã xác định tất cả luồng chứa dữ liệu nhạy cảm và bên nào có quyền đọc.
-- [ ] Đã ghi nơi TLS/VPN kết thúc và độ tin cậy của từng chặng tiếp theo.
-- [ ] Đã kiểm tra xác thực, phân quyền, quản lý khóa và thời hạn token.
-- [ ] Đã xét DNS, Wi-Fi, HTTP/3/QUIC và rủi ro metadata.
-- [ ] Đã đánh giá quản trị thiết bị, đường truy cập nội bộ, firewall và phân đoạn.
-- [ ] Đã kiểm tra log, trace, packet capture, backup và quyền export.
-- [ ] Đã xét cloud storage, IAM, bí mật workload và chia sẻ với bên thứ ba.
-- [ ] Đã xác định người phụ trách, phép thử, bằng chứng và rủi ro còn lại.
+- [ ] Identified all flows carrying sensitive data and who is authorized to read them.
+- [ ] Recorded where TLS/VPN terminates and the trust level of every subsequent leg.
+- [ ] Checked authentication, authorization, key management, and token lifetimes.
+- [ ] Considered DNS, Wi-Fi, HTTP/3/QUIC, and metadata risks.
+- [ ] Evaluated device management, internal access paths, firewalls, and segmentation.
+- [ ] Checked logs, traces, packet captures, backups, and export permissions.
+- [ ] Assessed cloud storage, IAM, workload secrets, and third-party sharing.
+- [ ] Assigned owners, tests, evidence, and residual risks.
 
-## 9. Thực hành có kiểm soát
+## 9. Controlled Hands-On Practice
 
-Chỉ thực hiện trên **hệ thống thử nghiệm của bạn hoặc môi trường được cho phép**; dùng dữ liệu và token giả. Các bài sau ưu tiên kiểm chứng cấu hình và bằng chứng, không yêu cầu lấy dữ liệu của người khác.
+Run only on **your own test systems or authorized environments**; use dummy data and dummy tokens. These exercises prioritize verifying configs and evidence rather than accessing anyone else's data.
 
-### Bài A — So sánh thông tin quan sát được từ HTTP và HTTPS
+### Exercise A — Compare Observable Information in HTTP vs. HTTPS
 
-Tạo hoặc sử dụng một dịch vụ thử nghiệm trong lab. Phát request chỉ chứa chuỗi giả, ví dụ demo_order=123, qua HTTP trong mạng lab và qua HTTPS có xác minh chứng chỉ. Quan sát bằng công cụ bắt gói hợp lệ như Wireshark:
+Create or use a lab test service. Send requests containing only a dummy string, e.g., `demo_order=123`, over HTTP inside the lab network and over certificate-verified HTTPS. Observe using an authorized packet capture tool like Wireshark:
 
 ~~~text
 http
@@ -343,79 +343,79 @@ udp.port == 443
 quic
 ~~~
 
-Trả lời:
+Answer:
 
-- Trong kịch bản HTTP, thành phần nào của request có thể xuất hiện dạng rõ trong packet capture?
-- Trong kịch bản HTTPS, bạn vẫn nhìn thấy metadata nào? Có thể đọc trực tiếp path, cookie và body từ điểm quan sát mạng không?
-- Nếu client và server dùng HTTP/3, bộ lọc chỉ tcp.port == 443 có còn đủ không?
-- Đã xác minh chứng chỉ chưa? Điều gì thay đổi nếu request đi qua một proxy kết thúc TLS?
+- In the HTTP scenario, which request elements appear in plaintext in the packet capture?
+- In the HTTPS scenario, which metadata remain visible? Can you directly read paths, cookies, and bodies from the network observation point?
+- If client and server use HTTP/3, is filtering only `tcp.port == 443` still sufficient?
+- Was the certificate verified? What changes if requests traverse a TLS-terminating proxy?
 
-Chú ý: Developer Tools ở trình duyệt có thể hiển thị nội dung **sau khi đã giải mã tại client**. Điều đó không chứng minh người quan sát ở giữa đường đọc được payload TLS.
+Note: Browser Developer Tools display contents **after client-side decryption**. That does not prove an on-path observer can read TLS payloads.
 
-### Bài B — Kiểm tra có lộ token giả trong log hay không
+### Exercise B — Check Whether Dummy Tokens Leak into Logs
 
-Trong môi trường lab, cấu hình một endpoint đơn giản nhận một header **giả** như Authorization: Bearer DEMO_TOKEN_DO_NOT_USE. Gửi một request hợp lệ, sau đó kiểm tra log của ứng dụng, reverse proxy và APM:
+In a lab environment, configure a simple endpoint accepting a **dummy** header such as `Authorization: Bearer DEMO_TOKEN_DO_NOT_USE`. Send a valid request, then inspect application, reverse proxy, and APM logs:
 
-1. Token giả có xuất hiện nguyên văn ở bất kỳ nơi nào không?
-2. Request body/response body có chứa trường cá nhân không cần ghi không?
-3. Vai trò chỉ được đọc thống kê hiệu năng có tìm hoặc export được log chứa bí mật không?
-4. Sau khi bật redaction, các giá trị nhạy cảm có biến mất khỏi **log mới** không? Log cũ cần phương án xử lý nào?
+1. Does the dummy token appear verbatim anywhere?
+2. Do request/response bodies contain personal fields that need not be logged?
+3. Can a role limited to performance stats search or export logs containing secrets?
+4. After enabling redaction, do sensitive values disappear from **new logs**? What remediation plan is needed for old logs?
 
-Ghi bằng chứng bằng chuỗi giả; không dán credential thật vào báo cáo, hệ thống ticket hay công cụ AI.
+Record evidence using dummy strings; never paste real credentials into reports, ticket systems, or AI tools.
 
-### Bài C — Review sơ đồ kiến trúc
+### Exercise C — Architecture Diagram Review
 
-Với sơ đồ ở mục 3, giả sử hệ thống có thêm: nhân viên truy cập qua Wi-Fi công ty; edge gửi dữ liệu sang dịch vụ phân tích bên thứ ba; SOC lưu log 90 ngày; một dịch vụ mới dùng object storage làm cache. Hãy đánh dấu:
+Using the diagram in Section 3, suppose the system adds: employees connecting via corporate Wi-Fi; the edge sending data to a third-party analytics service; SOC retaining logs for 90 days; and a new service using object storage as a cache. Mark:
 
-- Ba trust boundary mới hoặc đã thay đổi.
-- Ít nhất năm đường có thể lộ thông tin, nêu rõ **ai được phép** và **ai không được phép** nhận dữ liệu.
-- Biện pháp giảm thiểu cho từng đường; phân biệt **mã hóa**, **phân quyền**, **giảm dữ liệu thu thập** và **giám sát**.
-- Phép thử có thể lặp lại để chứng minh việc khắc phục.
+- Three new or modified trust boundaries.
+- At least five potential disclosure paths, noting **who is authorized** and **who is not authorized** to receive the data.
+- Mitigations for each path; distinguish **encryption**, **authorization**, **data minimization**, and **monitoring**.
+- Repeatable tests to prove remediation.
 
-## 10. Tình huống tổng hợp: cổng quản trị với nguy cơ rò rỉ
+## 10. Synthesis Scenario: Admin Portal with Leakage Risk
 
-Một doanh nghiệp có cổng quản trị truy cập qua HTTPS. Kết nối đến reverse proxy hợp lệ và không có cảnh báo chứng chỉ. Tuy nhiên, API gửi toàn bộ request header sang hệ thống APM. Đồng thời, bản xuất log được một nhóm hỗ trợ bên ngoài truy cập để phân tích hiệu năng.
+An enterprise runs an admin portal accessed over HTTPS. Connections to the reverse proxy are valid with no certificate warnings. However, the API forwards full request headers to an APM system. Meanwhile, log exports are accessed by an external support team for performance analysis.
 
-**Phân tích STRIDE:**
+**STRIDE analysis:**
 
-1. **Tài sản:** session token và dữ liệu nghiệp vụ gắn với session.
-2. **Luồng:** trình duyệt → reverse proxy → API → APM → nhóm hỗ trợ.
-3. **Ranh giới:** dữ liệu được phép dùng trong phiên ứng dụng đi sang nền tảng giám sát và bên ngoài phạm vi ban đầu.
-4. **Đe dọa:** Information disclosure tại luồng API → APM và tại quyền đọc/xuất dữ liệu APM; đường HTTPS phía người dùng vẫn hoạt động đúng.
-5. **Tác động:** bên nhận log có thể biết bí mật xác thực hoặc nội dung khách hàng mà họ không được phép biết.
-6. **Giảm thiểu:** dừng ghi Authorization/Cookie, lọc trường dữ liệu, áp dụng quyền ít nhất cho APM, kiểm soát export và retention; xác định cách thu hồi token bị lộ và xử lý dữ liệu lịch sử nếu có.
-7. **Xác minh:** token giả không xuất hiện trong log mới; tài khoản hỗ trợ không đọc được dữ liệu ngoài phạm vi; việc tải và truy vấn dữ liệu nhạy cảm được audit theo chính sách.
+1. **Assets:** session tokens and session-bound business data.
+2. **Flow:** browser → reverse proxy → API → APM → support team.
+3. **Boundary:** data permitted inside an app session crosses into the monitoring platform and outside the original scope.
+4. **Threat:** Information Disclosure on the API → APM flow and in APM read/export permissions; user-facing HTTPS still works properly.
+5. **Impact:** log recipients can learn auth secrets or customer content they are unauthorized to view.
+6. **Mitigations:** stop logging Authorization/Cookie, filter fields, enforce least privilege on APM, control exports and retention; define revocation for exposed tokens and handling of historical data if affected.
+7. **Verification:** dummy tokens do not appear in new logs; support accounts cannot read out-of-scope data; sensitive downloads and queries are audited per policy.
 
-Bài học là: **HTTPS an toàn không đồng nghĩa toàn bộ chuỗi xử lý dữ liệu an toàn**. Threat modeling phải kiểm tra cả bản sao, đích phụ trợ, quyền của bên thứ ba và luồng dữ liệu bên ngoài giao dịch chính.
+Takeaway: **secure HTTPS does not guarantee the entire data-processing chain is secure**. Threat modeling must examine copies, auxiliary destinations, third-party privileges, and flows outside the main transaction.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge Self-Check
 
-**Câu 1.** Một API dùng TLS 1.3 nhưng backend ghi access token vào log. Đây có phải Information disclosure không?
+**Question 1.** An API uses TLS 1.3, yet the backend writes access tokens to logs. Is this Information Disclosure?
 
-*Đáp án gợi ý:* Có thể, nếu log được lưu/đọc bởi người không được phép biết token; TLS bảo vệ đường truyền, không loại token khỏi log.
+*Suggested answer:* Potentially yes, if logs are stored/read by parties unauthorized to know the token; TLS protects transit, not log contents.
 
-**Câu 2.** DNSSEC có giúp ẩn tên miền truy vấn khỏi người nghe lén không?
+**Question 2.** Does DNSSEC hide queried domain names from an eavesdropper?
 
-*Đáp án gợi ý:* Không. DNSSEC xác thực dữ liệu DNS; DoT/DoH mới bảo vệ nội dung truy vấn trên chặng đến resolver khi triển khai đúng.
+*Suggested answer:* No. DNSSEC authenticates DNS data; DoT/DoH protects query contents on the leg to the resolver when properly deployed.
 
-**Câu 3.** Một firewall chặn mọi kết nối giữa hai VLAN có đủ ngăn việc lộ dữ liệu qua dịch vụ SaaS đã được cho phép không?
+**Question 3.** Is a firewall blocking all connections between two VLANs enough to stop data leakage through an allowed SaaS service?
 
-*Đáp án gợi ý:* Không. Phải đánh giá luồng egress, quyền của tài khoản dịch vụ, dữ liệu chuyển ra ngoài và chính sách của đối tác.
+*Suggested answer:* No. You must evaluate egress flows, service account permissions, outbound data, and partner policies.
 
-**Câu 4.** Vì sao việc phát hiện tên miền hoặc IP đích vẫn có ý nghĩa trong threat modeling dù HTTPS mã hóa nội dung?
+**Question 4.** Why does discovering destination domains or IPs still matter in threat modeling when HTTPS encrypts payloads?
 
-*Đáp án gợi ý:* Metadata có thể tiết lộ mối liên hệ giữa dịch vụ, thói quen truy cập, thời điểm hoạt động và cấu trúc hạ tầng.
+*Suggested answer:* Metadata can reveal service relationships, access habits, operating hours, and infrastructure structure.
 
-**Câu 5.** Khi reverse proxy kết thúc TLS, cần ghi thêm gì vào DFD?
+**Question 5.** When a reverse proxy terminates TLS, what must be added to the DFD?
 
-*Đáp án gợi ý:* Điểm kết thúc TLS, luồng proxy → backend, trạng thái mã hóa và xác thực của chặng sau, ai có thể quan sát/ghi log payload tại proxy.
+*Suggested answer:* The TLS termination point, the proxy → backend flow, encryption and authentication status of the downstream leg, and who can observe/log payloads at the proxy.
 
-**Bài tập cuối bài.** Tự thiết kế một threat record Information disclosure cho hệ thống có VPN, DNS resolver, IDS/IPS, WAF và hai subnet dữ liệu. Nêu rõ tài sản, luồng, trust boundary, tác nhân, điều kiện, hậu quả, kiểm soát, mức ưu tiên và phép kiểm chứng; đừng chỉ ghi nhận xét “cần bật HTTPS”.
+**End-of-lesson exercise.** Design an Information Disclosure threat record for a system with a VPN, DNS resolver, IDS/IPS, WAF, and two data subnets. Specify assets, flows, trust boundaries, actors, preconditions, consequences, controls, priority, and verification checks; do not merely write "need to enable HTTPS."
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Information disclosure trong STRIDE tập trung vào **tính bí mật**: dữ liệu bị đọc, suy ra hoặc thu thập bởi chủ thể không có quyền.
-- Cần phân tích **cả nội dung và metadata**, trên đường truyền, tại điểm kết thúc mã hóa, trong log, backup và các dịch vụ bên thứ ba.
-- **Mã hóa, xác thực, phân quyền, phân đoạn, egress control và data minimization** giải quyết các mắt xích khác nhau; không biện pháp đơn lẻ nào bảo vệ toàn bộ vòng đời dữ liệu.
-- DFD và trust boundary giúp xác định chính xác nơi dữ liệu thay đổi chủ thể kiểm soát, thay vì dựa vào giả định “mạng nội bộ là an toàn”.
-- Một threat record tốt chỉ ra **tài sản, điều kiện, đường lộ, tác động, biện pháp, người phụ trách và cách kiểm chứng**; sau triển khai phải đánh giá rủi ro còn lại.
+- Information Disclosure in STRIDE focuses on **confidentiality**: data read, inferred, or collected by unauthorized actors.
+- Analyze **both content and metadata**, in transit, at encryption termination points, in logs, in backups, and at third-party services.
+- **Encryption, authentication, authorization, segmentation, egress control, and data minimization** address different links; no single measure protects the full data lifecycle.
+- DFDs and trust boundaries pinpoint exactly where data changes custodianship, replacing the assumption that "the internal network is safe."
+- A strong threat record specifies **assets, preconditions, leakage paths, impacts, controls, owners, and verification methods**; after deployment, re-evaluate residual risk.

@@ -1,121 +1,121 @@
-# Login audit — Ghi nhận và giám sát sự kiện đăng nhập an toàn
+# Login audit — Recording and monitoring sign-in events securely
 
-> **Chương:** Đăng nhập  
-> **Chủ đề:** Login audit  
-> **Phạm vi:** Security Authentication Fundamentals — ghi nhận sự kiện xác thực và phiên đăng nhập, bảo toàn dấu vết kiểm toán, phát hiện lạm dụng credential, hỗ trợ điều tra sự cố và bảo vệ dữ liệu cá nhân.
+> **Chapter:** Sign-in  
+> **Topic:** Login audit  
+> **Scope:** Security Authentication Fundamentals — recording authentication and sign-in session events, preserving audit trails, detecting credential abuse, supporting incident investigations, and protecting personal data.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích mục đích của login audit và phân biệt audit trail với debug log, application telemetry và business event.
-2. Xây dựng taxonomy cho sự kiện đăng nhập thành công, thất bại, MFA, step-up, recovery, credential change và session lifecycle.
-3. Thiết kế event schema có thời gian, kết quả, reason code, subject reference, client, device, tenant và correlation ID.
-4. Xác định dữ liệu cần ghi, dữ liệu phải loại bỏ và cách giảm thiểu dữ liệu cá nhân.
-5. Bảo vệ tính toàn vẹn, khả năng truy cập và vòng đời lưu trữ của audit log.
-6. Xây dựng quy tắc phát hiện password spraying, credential stuffing, MFA fatigue, account takeover và bất thường trong session.
-7. Thiết kế luồng điều tra và phản ứng dựa trên audit evidence.
-8. Kiểm thử tính đầy đủ, độ chính xác, khả năng chống giả mạo và redaction của login audit.
+1. Explain the purpose of login auditing and distinguish audit trails from debug logs, application telemetry, and business events.
+2. Build an event taxonomy covering login success, failure, MFA, step-up, recovery, credential changes, and session lifecycle.
+3. Design an event schema with timestamps, outcomes, reason codes, subject references, clients, devices, tenants, and correlation IDs.
+4. Identify data to record, data to exclude, and ways to minimize personal data.
+5. Protect the integrity, access controls, and retention lifecycle of audit logs.
+6. Build detection rules for password spraying, credential stuffing, MFA fatigue, account takeover, and session anomalies.
+7. Design investigation and response workflows backed by audit evidence.
+8. Test completeness, accuracy, tamper resistance, and redaction in login audits.
 
-## 1. Login audit là gì?
+## 1. What is login audit?
 
-**Login audit** là việc ghi nhận có cấu trúc các sự kiện liên quan đến quá trình xác thực và vòng đời đăng nhập, để có thể trả lời các câu hỏi: ai hoặc chủ thể nào đã thử đăng nhập, vào lúc nào, qua ứng dụng nào, bằng phương thức nào, kết quả ra sao và hệ thống đã đưa ra quyết định gì.
+**Login audit** is the structured recording of events related to the authentication process and sign-in lifecycle so teams can answer: who or which principal attempted to sign in, when, through which application, using which method, what the outcome was, and what decision the system made.
 
-Audit không chỉ ghi nhận đăng nhập thành công. Những lần thất bại, step-up, MFA challenge, thay đổi credential, recovery, khóa tài khoản, tạo và thu hồi session đều có thể là dấu hiệu quan trọng trong điều tra.
+Auditing does not record only successful logins. Failures, step-up checks, MFA challenges, credential changes, recovery, account locks, and session creations and revocations can all provide crucial investigative clues.
 
-Ví dụ: Một tài khoản có 80 lần đăng nhập thất bại từ nhiều nguồn rồi có một lần đăng nhập thành công trên thiết bị mới. Nếu hệ thống chỉ ghi login success, đội bảo mật sẽ mất chuỗi bằng chứng cho thấy có thể đã xảy ra credential stuffing trước khi attacker truy cập được.
+Example: An account records 80 failed logins from multiple sources followed by one successful login on a new device. If the system only logs login successes, security teams lose the evidence chain showing possible credential stuffing prior to attacker access.
 
-Login audit phục vụ:
+Login audits serve:
 
-- **Accountability:** xác định actor, subject và hệ thống đã thực hiện quyết định;
-- **Detection:** phát hiện hành vi đăng nhập bất thường hoặc tấn công diện rộng;
-- **Incident response:** dựng lại timeline, phạm vi ảnh hưởng và hành động đã xảy ra;
-- **Compliance:** chứng minh việc kiểm soát truy cập theo yêu cầu chính sách hoặc pháp lý;
-- **Operations:** tìm lỗi cấu hình, lỗi IdP, sự cố MFA, session và tích hợp;
-- **Forensics:** bảo toàn bằng chứng phục vụ điều tra sau sự cố.
+- **Accountability:** identifying the actor, subject, and system that executed decisions;
+- **Detection:** spotting anomalous login behavior or broad attacks;
+- **Incident response:** reconstructing timelines, blast radius, and actions taken;
+- **Compliance:** demonstrating access controls per policy or regulatory mandates;
+- **Operations:** troubleshooting misconfigurations, IdP outages, MFA failures, session issues, and integrations;
+- **Forensics:** preserving evidence for post-incident investigations.
 
-Audit có giá trị khi sự kiện được ghi ở đúng điểm thực thi, có ngữ nghĩa nhất quán, được bảo vệ khỏi sửa/xóa trái phép và có thể liên kết với các sự kiện liên quan.
+Audits are valuable when events are emitted at authoritative enforcement points, carry consistent semantics, are protected from unauthorized modification/deletion, and correlate with related events.
 
-## 2. Phân biệt audit trail, application log và telemetry
+## 2. Distinguishing audit trails, application logs, and telemetry
 
-Các loại dữ liệu có thể được gửi chung tới nền tảng log, nhưng mục đích và tiêu chuẩn của chúng khác nhau.
+All data types may flow into a shared logging platform, yet their purposes and standards differ.
 
-| Loại dữ liệu | Mục đích | Ví dụ | Yêu cầu chính |
+| Data type | Purpose | Example | Key requirement |
 | --- | --- | --- | --- |
-| **Security audit trail** | Bằng chứng về sự kiện và quyết định bảo mật | Login success, MFA failure, credential revoked | Chính xác, có nguồn, có integrity và retention |
-| **Application log** | Hỗ trợ vận hành và tìm lỗi ứng dụng | Timeout khi gọi token endpoint | Có ngữ cảnh lỗi, không lộ secret |
-| **Telemetry/metrics** | Đo xu hướng và hiệu năng | Login latency, failure rate | Có thể tổng hợp, tránh thu thập định danh quá mức |
-| **Business event** | Ghi nhận kết quả nghiệp vụ | Người dùng hoàn tất onboarding | Gắn với nghiệp vụ và transaction |
-| **Access log** | Ghi request tới HTTP/API gateway | Method, route, status code | Không tự thay thế audit xác thực |
+| **Security audit trail** | Evidence of security events and decisions | Login success, MFA failure, credential revoked | Accurate, authoritative source, integrity, and retention |
+| **Application log** | Operations and debugging app errors | Timeout calling token endpoint | Error context, no secret leaks |
+| **Telemetry/metrics** | Measuring trends and performance | Login latency, failure rate | Aggregatable, avoid excessive identifier collection |
+| **Business event** | Recording business outcomes | User completes onboarding | Bound to business workflows and transactions |
+| **Access log** | Recording HTTP/API gateway requests | Method, route, status code | Does not replace authentication audits |
 
-Một HTTP 200 tại trang callback không chứng minh đăng nhập đã thành công. Một application log ghi “user logged in” cũng chưa đủ nếu không thể xác định quyết định đó được đưa ra sau khi xác minh credential nào và gắn với subject nào.
+An HTTP 200 on a callback endpoint does not prove sign-in succeeded. An application log reading “user logged in” is likewise insufficient if it cannot show which verified credential produced the decision and which subject it bound to.
 
-### Ghi ở phía server có thẩm quyền
+### Record at authoritative server components
 
-Audit quan trọng phải được tạo tại thành phần thực sự đưa ra quyết định: authentication service, OIDC/SAML callback verifier, MFA verifier, session service hoặc identity lifecycle service. Client có thể gửi telemetry hỗ trợ nhưng không được tự khai kết quả xác thực.
+Critical audits must be emitted at the component making the actual decision: authentication service, OIDC/SAML callback verifier, MFA verifier, session service, or identity lifecycle service. Clients may send supporting telemetry, yet must never self-assert authentication results.
 
-Không tin event từ browser kiểu authenticated=true, mfa_passed=true hoặc device_trusted=true nếu chưa có bằng chứng server xác minh. Event phía client có thể hữu ích để đo UX, nhưng phải được đánh dấu nguồn và không dùng làm bằng chứng quyết định bảo mật.
+Never trust browser events like `authenticated=true`, `mfa_passed=true`, or `device_trusted=true` without server-verified proof. Client events can help measure UX, but must be tagged by source and excluded from security decision evidence.
 
-## 3. Phạm vi sự kiện cần ghi nhận
+## 3. Scope of events to record
 
-Một taxonomy tốt bao phủ cả luồng đăng nhập và các thay đổi có thể ảnh hưởng tới khả năng đăng nhập sau đó.
+A sound taxonomy covers both sign-in flows and changes affecting future sign-in capability.
 
-| Nhóm | Event gợi ý | Vì sao cần |
+| Category | Suggested events | Why needed |
 | --- | --- | --- |
-| **Authentication attempt** | login.started, login.succeeded, login.failed | Dựng chuỗi thử đăng nhập và kết quả |
-| **Password** | password.verify.failed, password.changed, password.reset | Phát hiện credential stuffing và thay đổi bất thường |
-| **MFA** | mfa.challenge.sent, mfa.challenge.succeeded, mfa.challenge.failed, mfa.factor.added/removed | Phát hiện push fatigue, OTP abuse và factor tampering |
-| **Passkey/WebAuthn** | passkey.assertion.succeeded/failed, passkey.registered/removed | Theo dõi credential phishing-resistant |
-| **Federation/SSO** | oidc.callback.validated/rejected, saml.response.accepted/rejected | Điều tra lỗi issuer, signature, audience và replay |
-| **Step-up** | step_up.requested/succeeded/failed | Biết hành động nào yêu cầu xác thực mới |
-| **Recovery** | recovery.started/approved/denied/completed | Phát hiện takeover qua quy trình khôi phục |
-| **Account protection** | account.locked/unlocked, risk.blocked | Biết hệ thống đã áp dụng biện pháp bảo vệ nào |
-| **Session** | session.created/refreshed/revoked/expired | Liên kết login với truy cập sau đó |
-| **Credential lifecycle** | credential.added/removed/revoked, password_reset | Theo dõi thay đổi khả năng xác thực |
-| **Administrative action** | admin.login, admin.step_up, admin.factor.reset | Theo dõi thao tác đặc quyền |
+| **Authentication attempt** | `login.started`, `login.succeeded`, `login.failed` | Reconstruct sign-in attempt sequences and outcomes |
+| **Password** | `password.verify.failed`, `password.changed`, `password.reset` | Detect credential stuffing and anomalous changes |
+| **MFA** | `mfa.challenge.sent`, `mfa.challenge.succeeded`, `mfa.challenge.failed`, `mfa.factor.added/removed` | Detect push fatigue, OTP abuse, and factor tampering |
+| **Passkey/WebAuthn** | `passkey.assertion.succeeded/failed`, `passkey.registered/removed` | Track phishing-resistant credentials |
+| **Federation/SSO** | `oidc.callback.validated/rejected`, `saml.response.accepted/rejected` | Investigate issuer, signature, audience, and replay errors |
+| **Step-up** | `step_up.requested/succeeded/failed` | Know which actions required fresh authentication |
+| **Recovery** | `recovery.started/approved/denied/completed` | Detect takeovers via recovery workflows |
+| **Account protection** | `account.locked/unlocked`, `risk.blocked` | See which protective measures fired |
+| **Session** | `session.created/refreshed/revoked/expired` | Link logins to subsequent access |
+| **Credential lifecycle** | `credential.added/removed/revoked`, `password_reset` | Track changes in authentication capability |
+| **Administrative action** | `admin.login`, `admin.step_up`, `admin.factor.reset` | Track privileged operations |
 
-Không phải mọi hệ thống đều cần từng event name trên. Hãy xác định taxonomy phù hợp và giữ ngữ nghĩa ổn định giữa các phiên bản.
+Not every system needs every event name above. Define a fitting taxonomy and keep semantics stable across versions.
 
-### Phân biệt attempt, success và session
+### Distinguish attempt, success, and session
 
-- **login.started:** một giao dịch đăng nhập được khởi tạo;
-- **login.failed:** một lần xác minh hoặc policy evaluation không thành công;
-- **login.succeeded:** hệ thống đã xác minh danh tính và chấp nhận đăng nhập;
-- **session.created:** một session ứng dụng thực sự được phát hành;
-- **session.revoked:** session bị vô hiệu hóa.
+- **login.started:** a login transaction was initialized;
+- **login.failed:** a verification or policy evaluation failed;
+- **login.succeeded:** identity was verified and sign-in accepted;
+- **session.created:** an application session was actually issued;
+- **session.revoked:** a session was invalidated.
 
-Không gộp login success và session creation thành một event nếu hai việc có thể thất bại độc lập. Ví dụ, xác minh OIDC thành công nhưng lỗi tạo session cần được điều tra riêng.
+Do not merge login success and session creation into one event if they can fail independently. For instance, succeeding at OIDC verification yet failing session creation must be diagnosable separately.
 
-## 4. Thiết kế event schema
+## 4. Designing the event schema
 
-Audit event nên có schema nhất quán, version hóa và dễ truy vấn. Tránh chỉ ghi một chuỗi tự do như “Login failed for user”.
+Audit events should follow a consistent, versioned, queryable schema. Avoid logging unstructured strings like “Login failed for user”.
 
-### Các trường cơ bản
+### Core fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| event_id | ID duy nhất của event |
-| event_name | Tên event theo taxonomy |
-| event_version | Phiên bản schema |
-| occurred_at | Thời điểm sự kiện thực sự xảy ra |
-| recorded_at | Thời điểm audit collector ghi nhận |
-| outcome | success, failure, denied, challenged hoặc unknown |
-| reason_code | Mã lý do nội bộ, ổn định và không chứa secret |
-| source_service | Thành phần tạo event |
-| environment | production, staging hoặc environment được định danh |
-| tenant_id | Tenant được xác định từ context tin cậy |
-| subject_ref | Tham chiếu/pseudonym của tài khoản hoặc principal |
-| actor_ref | Actor thực hiện thao tác nếu khác subject |
-| client_id/app_id | Ứng dụng hoặc OAuth/OIDC client liên quan |
-| interaction_id | ID liên kết các bước trong cùng giao dịch |
-| correlation_id/trace_id | Liên kết sự kiện giữa service |
-| session_ref | Tham chiếu session, không phải cookie/session secret |
-| credential_ref | ID tham chiếu credential, không phải credential value |
-| device_ref | Tham chiếu thiết bị theo registry |
-| auth_context | Phương thức và assurance đã được xác minh |
-| risk_decision | Kết quả policy/risk evaluation và version |
+| event_id | Unique ID of the event |
+| event_name | Event name per taxonomy |
+| event_version | Schema version |
+| occurred_at | Timestamp when the event actually occurred |
+| recorded_at | Timestamp when the audit collector recorded it |
+| outcome | `success`, `failure`, `denied`, `challenged`, or `unknown` |
+| reason_code | Stable internal reason code containing no secrets |
+| source_service | Component that emitted the event |
+| environment | `production`, `staging`, or named environment |
+| tenant_id | Tenant resolved from trusted context |
+| subject_ref | Reference/pseudonym of the account or principal |
+| actor_ref | Actor executing the action if distinct from subject |
+| client_id/app_id | Involved application or OAuth/OIDC client |
+| interaction_id | ID linking steps in the same transaction |
+| correlation_id/trace_id | Links events across services |
+| session_ref | Session reference, never cookie/session secret |
+| credential_ref | Credential reference ID, never credential value |
+| device_ref | Device reference from registry |
+| auth_context | Verified method and assurance |
+| risk_decision | Policy/risk evaluation result and version |
 
-### Ví dụ event JSON
+### Example JSON event
 
 `````````json
 {
@@ -149,108 +149,108 @@ Audit event nên có schema nhất quán, version hóa và dễ truy vấn. Trá
 }
 `````````
 
-Ví dụ chỉ minh họa schema. Các reference phải được tạo từ hệ thống và không tiết lộ trực tiếp dữ liệu nhận dạng nếu không cần. Event failure không chứa mật khẩu sai, OTP, token hoặc dữ liệu bí mật người dùng đã nhập.
+This example only illustrates the schema. References must be system-generated and avoid directly exposing identifying data unnecessarily. Failure events must never contain submitted wrong passwords, OTPs, tokens, or user-entered secrets.
 
-### occurred_at và recorded_at
+### occurred_at vs. recorded_at
 
-Hai timestamp giúp phát hiện event đến trễ hoặc bị buffer:
+Two timestamps detect delayed or buffered events:
 
-- occurred_at là thời điểm nguồn ghi nhận hành động;
-- recorded_at là thời điểm collector nhận hoặc lưu event.
+- `occurred_at` is when the source recorded the action;
+- `recorded_at` is when the collector received or persisted the event.
 
-Đồng bộ đồng hồ giữa các service bằng cơ chế thời gian tin cậy, lưu UTC và giữ độ chính xác phù hợp. Không tự sửa timestamp nguồn mà không giữ thông tin sai lệch; nếu clock drift lớn, ghi nhận tình trạng để điều tra.
+Synchronize clocks across services via trusted time sources, store in UTC, and retain appropriate precision. Do not overwrite source timestamps silently without preserving discrepancy info; if clock drift is large, flag it for investigation.
 
-## 5. Ghi dữ liệu nào và tuyệt đối không ghi dữ liệu nào?
+## 5. What to record and what never to record?
 
-Audit cần đủ ngữ cảnh để điều tra, nhưng việc thu thập quá nhiều dữ liệu làm tăng rủi ro khi log bị truy cập trái phép.
+Audits need enough context for investigation, yet over-collection increases exposure if logs are accessed without authorization.
 
-### Dữ liệu thường hữu ích
+### Typically useful data
 
-- Subject/account reference đã pseudonymize;
-- Tenant, application/client và service;
+- Pseudonymized subject/account reference;
+- Tenant, application/client, and service;
 - Event name, outcome, reason code;
-- Thời gian xảy ra và thời gian ghi nhận;
-- Authentication method và assurance đã xác minh;
+- Occurrence and recording timestamps;
+- Verified authentication method and assurance;
 - Credential reference, device reference, session reference;
-- IP hoặc network context nếu có căn cứ và policy cho phép;
-- User agent/platform đã chuẩn hóa ở mức cần thiết;
-- Correlation/interaction ID;
-- Risk decision, policy version và action bị từ chối;
-- Administrative actor và approval reference nếu có.
+- IP or network context when justified and allowed by policy;
+- Normalized user agent/platform at needed granularity;
+- Correlation/interaction IDs;
+- Risk decision, policy version, and denied action;
+- Administrative actor and approval reference if applicable.
 
-### Không ghi secret hoặc credential thô
+### Never log raw secrets or credentials
 
-Không ghi:
+Do not log:
 
-- Password, password hash hoặc câu trả lời bí mật;
-- OTP, TOTP seed, recovery code, backup code;
-- Passkey private key, WebAuthn authenticator secret hoặc raw credential material;
-- Authorization header, bearer token, access token, refresh token, ID token;
-- Session cookie, session ID dạng secret hoặc CSRF token;
-- Authorization code, PKCE code verifier;
-- SAML assertion/response nguyên bản nếu không có nhu cầu điều tra được phê duyệt và cơ chế bảo vệ đặc biệt;
-- Private key, client secret, API key hoặc certificate private material;
-- Nội dung form recovery hoặc dữ liệu xác minh danh tính nhạy cảm.
+- Passwords, password hashes, or security answers;
+- OTPs, TOTP seeds, recovery codes, or backup codes;
+- Passkey private keys, WebAuthn authenticator secrets, or raw credential material;
+- Authorization headers, bearer tokens, access tokens, refresh tokens, or ID tokens;
+- Session cookies, secret session IDs, or CSRF tokens;
+- Authorization codes, PKCE code verifiers;
+- Raw SAML assertions/responses unless under approved investigative need with special safeguards;
+- Private keys, client secrets, API keys, or certificate private material;
+- Recovery form contents or sensitive identity-proofing documents.
 
-Nếu cần liên kết sự kiện, dùng credential ID, session reference hoặc token fingerprint đã được thiết kế an toàn. Không tự hash token/password để ghi log: hash yếu hoặc có thể đoán vẫn tạo nguy cơ dò tìm và liên kết dữ liệu.
+To link events, use safely designed credential IDs, session references, or token fingerprints. Never roll your own hash of tokens/passwords for logs: weak or guessable hashes still risk probing and correlation exposure.
 
-### IP, device và dữ liệu cá nhân
+### IP, device, and personal data
 
-IP, user agent, vị trí, device serial và hostname có thể là dữ liệu cá nhân hoặc nhạy cảm tùy bối cảnh. Chỉ thu thập khi có mục đích bảo mật rõ ràng, giới hạn quyền truy cập và retention. Có thể dùng network prefix, ASN, coarse location hoặc pseudonymous device reference khi đủ cho detection.
+IPs, user agents, locations, device serials, and hostnames can constitute personal or sensitive data depending on context. Collect only with clear security purpose, restricted access, and bounded retention. Use network prefixes, ASNs, coarse locations, or pseudonymous device references when sufficient for detection.
 
-Không coi IP là danh tính người dùng. NAT, VPN, proxy, mạng di động và shared device có thể khiến nhiều người dùng chung một địa chỉ hoặc một thiết bị.
+Never equate IP addresses with user identity. NATs, VPNs, proxies, mobile networks, and shared devices put many users behind one address or device.
 
-## 6. Reason code và thông báo cho người dùng
+## 6. Reason codes and user-facing messages
 
-Reason code nên có ngữ nghĩa ổn định để phân tích và điều tra:
+Reason codes should carry stable semantics for analysis and investigation:
 
-| Reason code | Ý nghĩa nội bộ |
+| Reason code | Internal meaning |
 | --- | --- |
-| INVALID_CREDENTIAL | Credential không hợp lệ |
-| ACCOUNT_DISABLED | Tài khoản bị vô hiệu hóa |
-| ACCOUNT_LOCKED | Tài khoản đang bị khóa |
-| MFA_REQUIRED | Policy yêu cầu MFA |
-| MFA_FAILED | MFA verification thất bại |
-| STEP_UP_REQUIRED | Hành động cần xác thực tăng cường |
-| STEP_UP_STALE | Lần xác thực trước quá cũ |
-| RISK_BLOCKED | Risk policy từ chối |
-| ISSUER_MISMATCH | Issuer không khớp trust configuration |
-| AUDIENCE_MISMATCH | Token/assertion không dành cho bên nhận |
-| NONCE_MISMATCH | Nonce không khớp transaction |
-| REPLAY_DETECTED | Credential/challenge/response bị dùng lại |
-| DEVICE_NOT_COMPLIANT | Thiết bị không đáp ứng policy |
-| RATE_LIMITED | Yêu cầu vượt giới hạn |
-| PROVIDER_UNAVAILABLE | IdP hoặc dịch vụ phụ thuộc không khả dụng |
-| SESSION_REVOKED | Session đã bị thu hồi |
+| INVALID_CREDENTIAL | Invalid credential |
+| ACCOUNT_DISABLED | Account is disabled |
+| ACCOUNT_LOCKED | Account is locked |
+| MFA_REQUIRED | Policy requires MFA |
+| MFA_FAILED | MFA verification failed |
+| STEP_UP_REQUIRED | Action requires elevated authentication |
+| STEP_UP_STALE | Previous authentication too old |
+| RISK_BLOCKED | Risk policy denied |
+| ISSUER_MISMATCH | Issuer does not match trust configuration |
+| AUDIENCE_MISMATCH | Token/assertion not intended for recipient |
+| NONCE_MISMATCH | Nonce does not match transaction |
+| REPLAY_DETECTED | Credential/challenge/response reused |
+| DEVICE_NOT_COMPLIANT | Device fails policy requirements |
+| RATE_LIMITED | Request exceeded limits |
+| PROVIDER_UNAVAILABLE | IdP or dependent service unavailable |
+| SESSION_REVOKED | Session was revoked |
 
-Reason code trong audit có thể chi tiết hơn thông báo công khai. Ví dụ, giao diện có thể chỉ nói “Không thể đăng nhập bằng thông tin đã cung cấp”, trong khi audit nội bộ phân biệt invalid credential, disabled account hoặc policy denial.
+Audit reason codes can be more specific than public messages. For example, the UI might say only “Unable to sign in with the provided credentials”, while internal audits distinguish invalid credentials, disabled accounts, or policy denials.
 
-Không tiết lộ cho người dùng chưa xác thực rằng email có tồn tại, tài khoản bị khóa vì lý do gì hoặc factor nào đã được đăng ký nếu điều đó hỗ trợ account enumeration. Tuy vậy, audit nội bộ vẫn cần mã lý do để điều tra.
+Never reveal to unauthenticated users whether an email exists, why an account is locked, or which factors are enrolled if doing so aids account enumeration. Still, internal audits require reason codes for investigation.
 
-## 7. Liên kết các sự kiện bằng correlation và identity reference
+## 7. Correlating events via correlation and identity references
 
-Một lần đăng nhập thường đi qua nhiều service:
+A single sign-in often traverses multiple services:
 
-1. Browser bắt đầu login;
-2. Authentication service xác minh password/passkey;
-3. MFA service kiểm tra yếu tố bổ sung;
-4. Risk engine đánh giá context;
-5. Session service tạo session;
-6. Gateway nhận request đầu tiên sau login.
+1. Browser initiates login;
+2. Authentication service verifies password/passkey;
+3. MFA service checks additional factor;
+4. Risk engine evaluates context;
+5. Session service creates session;
+6. Gateway handles first post-login request.
 
-Nếu mỗi service ghi một ID riêng không liên kết, điều tra sẽ khó dựng lại chuỗi.
+If each service logs an unrelated local ID, investigators cannot reconstruct the chain.
 
-### Interaction ID và correlation ID
+### Interaction ID and correlation ID
 
-- **interaction_id:** liên kết các bước thuộc cùng một login/step-up transaction;
-- **correlation_id/trace_id:** liên kết request giữa các service;
-- **event_id:** định danh duy nhất từng audit event;
-- **session_ref:** liên kết login với session và hoạt động tiếp theo;
-- **subject_ref:** liên kết sự kiện với principal mà không cần ghi raw identifier.
+- **interaction_id:** links steps belonging to the same login/step-up transaction;
+- **correlation_id/trace_id:** links requests across services;
+- **event_id:** uniquely identifies each audit event;
+- **session_ref:** links login to the session and downstream activity;
+- **subject_ref:** links events to the principal without recording raw identifiers.
 
-Correlation ID không phải secret và không thay thế xác thực. Không cho client tùy ý cung cấp một ID rồi dùng nó làm bằng chứng rằng hai sự kiện cùng thuộc một giao dịch; server phải tạo hoặc xác minh context phù hợp.
+Correlation IDs are not secrets and do not replace authentication. Never let a client supply an arbitrary ID and treat it as proof that two events belong to the same transaction; the server must generate or verify the context properly.
 
-### Ví dụ chuỗi sự kiện
+### Example event sequence
 
 `````````mermaid
 sequenceDiagram
@@ -276,130 +276,130 @@ sequenceDiagram
     A-->>B: Login result
 `````````
 
-Các event cần dùng cùng interaction ID và correlation ID đã được tạo ở server để hỗ trợ dựng timeline.
+Events should share server-generated interaction IDs and correlation IDs to support timeline reconstruction.
 
-## 8. Bảo vệ tính toàn vẹn của audit log
+## 8. Protecting audit log integrity
 
-Audit chỉ có giá trị khi attacker hoặc người có quyền vận hành không thể âm thầm sửa/xóa dấu vết.
+Audits hold value only if attackers or operators cannot silently alter or delete trails.
 
-### Kiểm soát cơ bản
+### Baseline controls
 
-- Gửi event tới hệ thống tập trung qua kênh được xác thực và mã hóa;
-- Phân quyền theo least privilege; service chỉ được ghi vào stream phù hợp;
-- Tách quyền tạo log, tìm kiếm, export, xóa và quản trị retention;
-- Lưu trữ append-only hoặc immutable/WORM khi yêu cầu;
-- Theo dõi việc xóa, thay đổi policy và truy cập audit store;
-- Mã hóa khi truyền và khi lưu;
-- Có backup và kiểm tra khả năng phục hồi;
-- Đồng bộ thời gian và theo dõi clock drift;
-- Phát hiện event drop, collector outage và queue backlog;
-- Ghi audit cho cả thao tác quản trị trên chính hệ thống log.
+- Ship events to a centralized store over authenticated, encrypted channels;
+- Enforce least privilege; services can write only to their designated streams;
+- Separate permissions for log generation, querying, exporting, deletion, and retention administration;
+- Use append-only or immutable/WORM storage where required;
+- Monitor deletions, policy changes, and audit store access;
+- Encrypt in transit and at rest;
+- Maintain backups and test recovery;
+- Synchronize clocks and monitor clock drift;
+- Detect dropped events, collector outages, and queue backlogs;
+- Audit administrative actions performed on the logging system itself.
 
-### Hash chain hoặc chữ ký event
+### Hash chains or event signatures
 
-Với yêu cầu assurance cao, có thể dùng hash chain, chữ ký hoặc cơ chế lưu trữ chống sửa để phát hiện thay đổi:
+For high-assurance requirements, use hash chains, signatures, or tamper-evident storage to detect alterations:
 
-- Mỗi batch có digest;
-- Digest liên kết với batch trước;
-- Khóa ký được bảo vệ riêng khỏi hệ thống phát event;
-- Có checkpoint gửi tới miền lưu trữ độc lập.
+- Each batch carries a digest;
+- Digests link to the preceding batch;
+- Signing keys are isolated from the event-emitting services;
+- Checkpoints are sent to an independent storage domain.
 
-Các cơ chế này giúp phát hiện chỉnh sửa, nhưng không tự bảo đảm event ban đầu là đúng. Nếu nguồn tạo event bị compromise, attacker có thể tạo event giả trước khi chúng được ký. Vì vậy vẫn cần bảo vệ nguồn, phân tách quyền và đối chiếu với các hệ thống độc lập.
+These mechanisms detect tampering, yet do not prove original events were truthful. If an event producer is compromised, an attacker can emit forged events before signing. Therefore, continue hardening sources, separating duties, and cross-checking independent systems.
 
-### Log pipeline cũng là bề mặt tấn công
+### The log pipeline is also an attack surface
 
-Nếu collector bị quá tải, mất kết nối hoặc bị cấu hình sai, audit có thể bị thiếu. Cần metric cho:
+If collectors overload, disconnect, or misconfigure, audit gaps appear. Track metrics for:
 
-- Event generated;
-- Event accepted;
-- Event rejected;
+- Events generated;
+- Events accepted;
+- Events rejected;
 - Queue depth/lag;
 - Dropped event count;
 - Collector availability;
-- Storage write failure;
-- Schema validation failure.
+- Storage write failures;
+- Schema validation failures.
 
-Đừng chỉ theo dõi login failure; hãy theo dõi cả việc hệ thống còn ghi nhận được login failure hay không.
+Do not monitor only failed logins; also monitor whether the system is still successfully recording failed logins.
 
-## 9. Phân quyền truy cập và bảo vệ audit data
+## 9. Access control and protecting audit data
 
-Audit có thể chứa thông tin về hành vi người dùng, IP, thiết bị, tenant và trạng thái tài khoản. Quyền truy cập cần được giới hạn.
+Audits can reveal user behavior, IPs, devices, tenants, and account statuses. Access must be restricted.
 
-### Vai trò gợi ý
+### Suggested roles
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 | --- | --- |
-| Authentication service | Ghi event của chính service |
-| SOC/security analyst | Tìm kiếm event theo phạm vi được cấp |
-| Incident responder | Truy cập event chi tiết trong incident được phê duyệt |
-| Compliance auditor | Đọc báo cáo và bằng chứng theo phạm vi |
-| Log platform operator | Vận hành pipeline, không mặc nhiên được đọc mọi dữ liệu |
-| Security administrator | Quản lý policy, retention và access; mọi thay đổi được audit |
+| Authentication service | Write events for its own service |
+| SOC/security analyst | Query events within granted scope |
+| Incident responder | Access detailed events within approved incidents |
+| Compliance auditor | Read reports and evidence within scope |
+| Log platform operator | Operate pipeline without blanket access to read all data |
+| Security administrator | Manage policy, retention, and access; all changes audited |
 
-Không nên để một tài khoản vừa có thể sửa event, xóa bản lưu, thay retention và xóa audit về chính hành động đó. Phân tách nhiệm vụ giúp giảm nguy cơ insider misuse.
+Never allow a single account to edit events, delete archives, alter retention, and erase audit trails of those exact actions. Separation of duties reduces insider misuse risk.
 
-Mọi truy vấn nhạy cảm, export, thay đổi quyền và thao tác retention nên được ghi nhận. Báo cáo cho tenant chỉ nên chứa dữ liệu thuộc tenant đó; không để analyst của tenant A tìm thấy subject hoặc IP thuộc tenant B ngoài quyền được cấp.
+Every sensitive query, export, permission change, and retention update should be logged. Tenant reports must include only that tenant's data; prevent an analyst for Tenant A from querying subjects or IPs belonging to Tenant B outside granted permissions.
 
-## 10. Retention, privacy và data minimization
+## 10. Retention, privacy, and data minimization
 
-Không có một thời hạn lưu audit phù hợp cho mọi tổ chức. Retention cần cân bằng điều tra, yêu cầu pháp lý, quyền riêng tư, chi phí và mức độ nhạy cảm.
+No single audit retention period suits every organization. Retention balances investigation needs, legal requirements, privacy, cost, and sensitivity.
 
-### Xây dựng retention policy
+### Designing a retention policy
 
-Xác định theo từng loại event:
+Define per event category:
 
-- Mục đích thu thập;
-- Phân loại dữ liệu và độ nhạy cảm;
-- Thời hạn cần cho detection và điều tra;
-- Yêu cầu pháp lý/hợp đồng;
-- Ai có quyền đọc;
-- Có cần pseudonymization hoặc aggregation sau một khoảng thời gian không;
-- Quy trình legal hold khi có incident;
-- Cách xóa an toàn khi hết hạn.
+- Collection purpose;
+- Data classification and sensitivity;
+- Duration needed for detection and investigations;
+- Legal/contractual obligations;
+- Who holds read access;
+- Whether pseudonymization or aggregation applies after a set period;
+- Legal hold procedures during incidents;
+- Secure deletion upon expiration.
 
-### Phân tầng dữ liệu
+### Data tiering
 
-Có thể tách:
+Separate into:
 
-- **Hot data:** dữ liệu gần đây phục vụ cảnh báo và điều tra nhanh;
-- **Warm data:** dữ liệu lịch sử có thể truy vấn chậm hơn;
-- **Archive:** dữ liệu cần giữ lâu theo policy hoặc legal hold;
-- **Aggregated metrics:** số liệu tổng hợp không cần giữ raw identifier.
+- **Hot data:** recent data supporting real-time alerting and rapid investigations;
+- **Warm data:** historical data queryable at higher latency;
+- **Archive:** long-term retention per policy or legal hold;
+- **Aggregated metrics:** summary statistics without raw identifiers.
 
-Không lưu raw event vô thời hạn chỉ vì dung lượng còn đủ. Ngược lại, không xóa log liên quan incident khi đang có yêu cầu bảo toàn bằng chứng.
+Do not keep raw events indefinitely just because storage is available. Conversely, never purge incident-related logs while evidence preservation holds apply.
 
 ### Pseudonymization
 
-Subject reference có thể được tạo bằng mapping service hoặc HMAC với khóa riêng, để analyst liên kết event mà không thấy trực tiếp email/username. Cần quản lý khóa HMAC, rotation và khả năng re-identification có kiểm soát. Hash không khóa của email dễ bị dò bằng dictionary.
+Subject references can be generated via a mapping service or private-keyed HMAC so analysts correlate events without seeing emails/usernames directly. Manage HMAC keys, rotation, and controlled re-identification. Unkeyed hashes of emails remain vulnerable to dictionary probing.
 
-## 11. Phát hiện password spraying và credential stuffing
+## 11. Detecting password spraying and credential stuffing
 
-Login audit là nguồn quan trọng để phát hiện tấn công credential.
+Login audits are primary telemetry for detecting credential attacks.
 
 ### Password spraying
 
-Attacker thử một hoặc vài mật khẩu phổ biến trên nhiều tài khoản để tránh lockout theo từng tài khoản.
+Attackers try one or a few common passwords across many accounts to evade per-account lockouts.
 
-Dấu hiệu:
+Indicators:
 
-- Một IP/network/client thử đăng nhập nhiều subject;
-- Mỗi subject chỉ có ít lần thất bại;
-- Nhiều failure có cùng time window hoặc pattern;
-- Có thể có một vài login success sau chuỗi thất bại.
+- One IP/network/client attempting logins across many subjects;
+- Few failures per individual subject;
+- Failures clustered within a similar time window or pattern;
+- Occasional login successes amid failure bursts.
 
 ### Credential stuffing
 
-Attacker thử cặp username/password bị rò rỉ từ dịch vụ khác.
+Attackers test username/password pairs leaked from other services.
 
-Dấu hiệu:
+Indicators:
 
-- Nhiều lần login failure trên nhiều tài khoản;
-- Nhiều IP hoặc proxy thay đổi;
-- User agent/device pattern lặp lại;
-- Một số lần success xen kẽ failure;
-- Login từ nguồn lạ sau chuỗi thất bại.
+- High volume of login failures across many accounts;
+- Many changing IPs or proxies;
+- Repeated user-agent/device patterns;
+- Occasional successes interspersed with failures;
+- Logins from unfamiliar sources after failure bursts.
 
-### Quy tắc phát hiện minh họa
+### Illustrative detection rule
 
 `````````sql
 SELECT
@@ -414,149 +414,149 @@ HAVING COUNT(*) >= 40
    AND COUNT(DISTINCT subject_ref) >= 15;
 `````````
 
-Đây là SQL minh họa; cú pháp interval và tên cột tùy hệ thống. Ngưỡng 40/15 không phải chuẩn chung. Cần hiệu chỉnh theo lưu lượng, NAT, mạng doanh nghiệp, ứng dụng public và hành vi bình thường.
+This is illustrative SQL; interval syntax and column names depend on the system. Thresholds like 40/15 are not universal defaults. Tune according to traffic, NATs, corporate networks, public apps, and baseline behavior.
 
-### Không khóa tài khoản chỉ dựa trên IP
+### Never lock accounts solely by IP
 
-Một địa chỉ IP có thể đại diện cho hàng trăm người dùng trong mạng doanh nghiệp hoặc nhà mạng. Lockout cứng theo IP có thể gây denial of service. Kết hợp rate limit, adaptive challenge, risk scoring, credential protection và theo dõi nhiều chiều.
+One IP address can represent hundreds of users behind corporate networks or carriers. Hard IP lockouts can cause denial of service. Combine rate limits, adaptive challenges, risk scoring, credential protections, and multi-dimensional monitoring.
 
-## 12. Phát hiện MFA fatigue và lạm dụng step-up
+## 12. Detecting MFA fatigue and step-up abuse
 
-Attacker có thể gây áp lực bằng cách gửi nhiều push request để người dùng mệt mỏi và bấm approve.
+Attackers can pressure users by sending repeated push prompts until fatigue causes an accidental approval.
 
-Các event cần liên kết:
+Events to correlate:
 
-- mfa.challenge.sent;
-- mfa.challenge.denied;
-- mfa.challenge.expired;
-- mfa.challenge.approved;
-- mfa.factor.added/removed;
-- login.failed/succeeded;
-- step_up.requested/succeeded/failed.
+- `mfa.challenge.sent`;
+- `mfa.challenge.denied`;
+- `mfa.challenge.expired`;
+- `mfa.challenge.approved`;
+- `mfa.factor.added/removed`;
+- `login.failed/succeeded`;
+- `step_up.requested/succeeded/failed`.
 
-Dấu hiệu:
+Indicators:
 
-- Nhiều challenge gửi tới cùng user trong thời gian ngắn;
-- Nhiều lần denied/expired trước một approval;
-- Approval xảy ra ngay sau nhiều lần từ chối;
-- Challenge phát sinh từ session/device/network không quen thuộc;
-- Factor mới được thêm ngay sau login bất thường;
-- Sau approval là hành động giá trị cao.
+- Many challenges sent to the same user within a short period;
+- Multiple denials/expirations preceding an approval;
+- Approval occurring immediately after repeated rejections;
+- Challenges originating from unfamiliar sessions/devices/networks;
+- New factor enrolled right after an anomalous login;
+- High-value actions following approval.
 
-Không ghi OTP hoặc push secret vào log. Ghi challenge reference, delivery channel, outcome, timestamp, request source và action scope.
+Never log OTPs or push secrets. Record challenge references, delivery channels, outcomes, timestamps, request sources, and action scopes.
 
-Biện pháp có thể gồm rate limit, number matching, hiển thị ứng dụng/hành động, hủy challenge cũ, yêu cầu user khởi tạo login và dùng phương thức phishing-resistant.
+Mitigations include rate limits, number matching, displaying app/action context, invalidating prior challenges, requiring user-initiated login, and adopting phishing-resistant methods.
 
-## 13. Phát hiện account takeover và credential lifecycle abuse
+## 13. Detecting account takeover and credential lifecycle abuse
 
-Account takeover thường không dừng ở một lần đăng nhập. Attacker có thể thay đổi credential hoặc recovery factor để giữ quyền truy cập.
+Account takeover rarely stops at one login. Attackers often modify credentials or recovery factors to maintain persistence.
 
-### Chuỗi event đáng chú ý
+### Notable event sequence
 
-1. Login failure tăng bất thường;
-2. Login success từ thiết bị hoặc network mới;
-3. MFA factor bị thêm, xóa hoặc reset;
-4. Email/phone recovery bị thay đổi;
-5. Session mới được tạo hoặc refresh;
-6. Access tới dữ liệu nhạy cảm hoặc high-value action;
-7. Logout hoặc revoke session cũ.
+1. Anomalous spike in login failures;
+2. Login success from a new device or network;
+3. MFA factor added, removed, or reset;
+4. Recovery email/phone modified;
+5. New session created or refreshed;
+6. Access to sensitive data or high-value actions;
+7. Logout or revocation of old sessions.
 
-### Quy tắc tương quan
+### Correlation rules
 
-- Login success ngay sau nhiều failure;
-- Recovery completed rồi login từ device mới;
-- MFA factor reset và high-value action trong khoảng thời gian ngắn;
-- Nhiều thiết bị mới được thêm cho cùng account;
-- Một device reference liên tiếp thử nhiều subject;
-- Session được tạo sau risk denial hoặc policy override;
-- Credential bị revoke nhưng session vẫn tiếp tục hoạt động.
+- Login success immediately following many failures;
+- Recovery completed followed by login from a new device;
+- MFA factor reset and high-value action in a short window;
+- Multiple new devices added to the same account;
+- One device reference sequentially trying many subjects;
+- Session created despite risk denial or policy override;
+- Credential revoked while session stays active.
 
-Các quy tắc cần dùng time window, subject reference, device reference và transaction context. Không kết luận takeover chỉ từ một tín hiệu; cần kết hợp bằng chứng và xác minh.
+Rules should use time windows, subject references, device references, and transaction context. Never conclude takeover from a single signal; corroborate evidence and verify.
 
-## 14. Phát hiện bất thường theo session và federation
+## 14. Detecting session and federation anomalies
 
-Audit login cần liên kết với session lifecycle và federation events để biết đăng nhập có được dùng tiếp hay không.
+Login audits must link to session lifecycle and federation events to track whether logins continue to be used.
 
-### Session
+### Sessions
 
-- Session được tạo nhưng không có login success tương ứng;
-- Một session reference xuất hiện ở nhiều device context bất thường;
-- Session refresh sau khi account/credential bị revoke;
-- Session còn active sau deprovisioning;
-- Login success nhưng session creation thất bại;
-- Session ID rotation không diễn ra sau reauthentication theo policy.
+- Session created without a corresponding login success;
+- One session reference appearing across anomalous device contexts;
+- Session refreshed after account/credential revocation;
+- Session remaining active after deprovisioning;
+- Login succeeded yet session creation failed;
+- Session ID rotation missing after re-authentication per policy.
 
-Không ghi session cookie hoặc raw session ID. Dùng session reference riêng không thể dùng để truy cập.
+Never log session cookies or raw session IDs. Use a distinct non-bearer session reference.
 
 ### OIDC/SAML federation
 
-- Issuer hoặc audience mismatch;
-- Signature validation failure tăng đột biến;
+- Issuer or audience mismatch;
+- Sudden spike in signature validation failures;
 - State/nonce mismatch;
 - SAML response/assertion replay;
-- IdP key rotation bất thường;
-- Federation connection bị thay đổi ngay trước login success;
-- Login từ tenant/issuer không đúng connection.
+- Anomalous IdP key rotation;
+- Federation connection modified right before login success;
+- Login from an unexpected tenant/issuer for the connection.
 
-Các event federation cần giữ issuer ID, provider ID, client/RP reference, transaction ID và reason code; không ghi raw ID token hoặc SAML assertion.
+Federation events should preserve issuer ID, provider ID, client/RP reference, transaction ID, and reason code; never log raw ID tokens or SAML assertions.
 
-## 15. Từ alert đến incident response
+## 15. From alert to incident response
 
-Một alert có ích phải cung cấp đủ dữ liệu để analyst xác định mức độ và bước tiếp theo.
+Useful alerts provide analysts enough context to assess severity and act next.
 
-### Quy trình điều tra gợi ý
+### Suggested investigation workflow
 
-1. Xác định subject, tenant, client và khoảng thời gian.
-2. Lấy timeline login.started, login.failed, login.succeeded và MFA/step-up events.
-3. Liên kết session.created với các request sau đăng nhập.
-4. Kiểm tra device/network context và credential lifecycle events.
-5. Xác định hành động nhạy cảm đã xảy ra hay chưa.
-6. Đối chiếu với người dùng/owner qua kênh liên lạc đã đăng ký trước đó.
-7. Nếu có dấu hiệu compromise, revoke session/credential, reset factor hoặc disable account theo incident policy.
-8. Bảo toàn audit liên quan và mở rộng tìm kiếm tới các subject/device/session khác.
-9. Ghi lại quyết định, người thực hiện, thời điểm và lý do.
-10. Sau xử lý, theo dõi login và session mới để xác nhận không còn hoạt động bất thường.
+1. Identify subject, tenant, client, and timeframe.
+2. Pull the timeline of `login.started`, `login.failed`, `login.succeeded`, and MFA/step-up events.
+3. Correlate `session.created` with post-login requests.
+4. Inspect device/network context and credential lifecycle events.
+5. Determine whether sensitive actions occurred.
+6. Confirm with the user/owner via pre-registered contact channels.
+7. If compromise is indicated, revoke sessions/credentials, reset factors, or disable accounts per incident policy.
+8. Preserve related audits and pivot to search other subjects/devices/sessions.
+9. Document decisions, operators, timestamps, and rationales.
+10. Post-remediation, monitor new logins and sessions to verify anomalous activity ceased.
 
-### Ví dụ timeline
+### Example timeline
 
-| Thời điểm | Event | Diễn giải |
+| Timestamp | Event | Interpretation |
 | --- | --- | --- |
-| 09:00 | 25 login.failed trên 18 subject từ một network | Có thể là password spraying |
-| 09:04 | login.succeeded cho một subject bị nhắm tới | Cần xác minh credential compromise |
-| 09:05 | mfa.challenge.sent nhiều lần | Có thể là MFA fatigue |
-| 09:06 | mfa.challenge.succeeded | Người dùng có thể đã approve một yêu cầu |
-| 09:07 | session.created trên device mới | Kiểm tra thiết bị và owner |
-| 09:09 | recovery.factor.changed | Rủi ro persistence/account takeover |
-| 09:12 | high_value_action.completed | Đánh giá thiệt hại và thu hồi ngay theo policy |
+| 09:00 | 25 `login.failed` across 18 subjects from one network | Possible password spraying |
+| 09:04 | `login.succeeded` for one targeted subject | Must verify credential compromise |
+| 09:05 | Multiple `mfa.challenge.sent` | Possible MFA fatigue |
+| 09:06 | `mfa.challenge.succeeded` | User may have approved a prompt |
+| 09:07 | `session.created` on a new device | Inspect device and owner |
+| 09:09 | `recovery.factor.changed` | Persistence/account takeover risk |
+| 09:12 | `high_value_action.completed` | Assess damage and revoke immediately per policy |
 
-Timeline trên chỉ minh họa một kịch bản. Các event cần được xác minh với nguồn có thẩm quyền trước khi kết luận.
+This timeline illustrates a single scenario. Events must be corroborated with authoritative sources before drawing conclusions.
 
-## 16. Alerting và tránh false positive
+## 16. Alerting and avoiding false positives
 
-Detection rule phải được hiệu chỉnh theo hành vi thực tế. Một sự kiện bất thường không luôn là tấn công:
+Detection rules must be tuned against real behavior. Anomalous events are not always attacks:
 
-- Nhiều người dùng cùng NAT có thể tạo failure từ một IP;
-- Người dùng đổi điện thoại có thể tạo nhiều MFA failure;
-- Mạng VPN có thể làm vị trí thay đổi;
-- Sự cố IdP có thể tạo failure hàng loạt;
-- Deployment lỗi có thể làm state/nonce mismatch;
-- Đồng hồ lệch có thể khiến token hết hạn hoặc challenge bị coi là stale.
+- Multiple users behind NAT can produce failures from one IP;
+- Users switching phones can trigger repeated MFA failures;
+- VPNs can shift apparent locations;
+- IdP outages can cause widespread failures;
+- Bad deployments can cause state/nonce mismatches;
+- Clock skew can make tokens expire early or challenges look stale.
 
-### Thiết kế alert
+### Alert design
 
-- Có mức severity và confidence riêng;
-- Có reason code và evidence liên quan;
-- Có suppression/deduplication để tránh alert storm;
-- Có owner và runbook;
-- Có thời gian đánh giá và escalation;
-- Không tự động khóa tài khoản hàng loạt chỉ từ một rule chưa được xác minh;
-- Theo dõi false positive và false negative.
+- Assign separate severity and confidence levels;
+- Include reason codes and supporting evidence;
+- Apply suppression/deduplication to prevent alert storms;
+- Assign owners and runbooks;
+- Define triage SLAs and escalation paths;
+- Avoid bulk auto-locking accounts from a single unverified rule;
+- Track false positives and false negatives.
 
-Đối với hành động tự động như revoke session hoặc suspend account, cần xác định điều kiện, phạm vi, khả năng rollback và audit của quyết định tự động.
+For automated actions such as revoking sessions or suspending accounts, define explicit triggers, scope, rollback capability, and auditing of automated decisions.
 
-## 17. Ví dụ truy vấn điều tra
+## 17. Example investigative queries
 
-### Tìm chuỗi đăng nhập của một subject
+### Finding a subject's sign-in sequence
 
 `````````sql
 SELECT
@@ -575,7 +575,7 @@ WHERE subject_ref = 'usr-ref-7b2a'
 ORDER BY occurred_at;
 `````````
 
-### Tìm success sau nhiều failure
+### Finding successes after repeated failures
 
 `````````sql
 WITH attempts AS (
@@ -600,9 +600,9 @@ WHERE event_name = 'auth.login.succeeded'
   AND recent_failures >= 8;
 `````````
 
-Đây là SQL minh họa; hỗ trợ window frame và FILTER tùy hệ quản trị. Trong môi trường thật cần kiểm tra dữ liệu trùng, event đến trễ, timezone và cách đếm retry.
+This is illustrative SQL; window frame and `FILTER` support vary by database engine. In production, account for duplicate events, late arrivals, timezones, and retry counting.
 
-### Tìm thay đổi factor ngay sau login từ thiết bị mới
+### Finding factor changes right after login from a new device
 
 `````````sql
 SELECT
@@ -624,91 +624,91 @@ WHERE l.event_name = 'auth.login.succeeded'
   );
 `````````
 
-Truy vấn này tìm candidate để điều tra; nó không chứng minh hành vi trái phép. Cần xác định device mới dựa trên registry/history và đối chiếu policy.
+This query surfaces candidates for investigation; it does not prove unauthorized activity. Verify whether the device is new against the registry/history and cross-check policy.
 
-## 18. Chất lượng dữ liệu và tính đầy đủ của audit
+## 18. Audit data quality and completeness
 
-Audit thiếu hoặc sai schema có thể khiến detection bỏ sót tấn công.
+Missing or malformed audits can cause detections to miss attacks.
 
-### Kiểm soát chất lượng
+### Quality controls
 
-- Event name nằm trong taxonomy đã đăng ký;
-- event_version được khai báo;
-- event_id không trùng;
-- occurred_at và recorded_at hợp lệ;
-- outcome và reason_code dùng giá trị chuẩn;
-- subject/tenant/client reference có namespace rõ;
-- Correlation ID được truyền qua các service liên quan;
-- Secret redaction được thực hiện trước khi event rời service;
-- Schema validation failure được đo và cảnh báo;
-- Event drop, queue backlog và collector outage được theo dõi.
+- Event names belong to the registered taxonomy;
+- `event_version` is declared;
+- `event_id` values do not duplicate;
+- `occurred_at` and `recorded_at` are valid;
+- `outcome` and `reason_code` use standardized values;
+- Subject/tenant/client references have clear namespaces;
+- Correlation IDs propagate across participating services;
+- Secret redaction executes before events leave services;
+- Schema validation failures are measured and alerted;
+- Dropped events, queue backlogs, and collector outages are monitored.
 
-### Đối chiếu chéo
+### Cross-reconciliation
 
-Có thể đối chiếu:
+Reconcile:
 
-- Login success với session creation;
-- Session revocation với trạng thái session tại session store;
-- MFA success với challenge đã phát;
-- Credential added với enrollment transaction;
-- Recovery completed với approval workflow;
-- Admin action với change record;
-- Federation success với issuer/connection configuration.
+- Login successes with session creations;
+- Session revocations with session store state;
+- MFA successes with issued challenges;
+- Added credentials with enrollment transactions;
+- Completed recoveries with approval workflows;
+- Admin actions with change records;
+- Federation successes with issuer/connection configurations.
 
-Nếu có login success nhưng không có session.created, cần điều tra xem session creation bị lỗi hay event bị mất. Không tự giả định event thiếu nghĩa là hành động không xảy ra.
+If login successes appear without corresponding `session.created` events, investigate whether session creation failed or events were dropped. Never assume a missing event means an action did not occur.
 
-## 19. Chỉ số vận hành
+## 19. Operational metrics
 
-Các chỉ số nên được phân loại theo tenant, client, method, outcome và reason code trong giới hạn quyền truy cập.
+Metrics should be segmented by tenant, client, method, outcome, and reason code within access-control boundaries.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Login success rate | Tỷ lệ login thành công trên tổng attempt |
-| Login failure rate | Tỷ lệ thất bại theo method/client/reason |
-| MFA challenge failure rate | Tỷ lệ MFA không hoàn tất hoặc bị từ chối |
-| Step-up completion rate | Tỷ lệ hoàn thành step-up |
-| New-device login rate | Tỷ lệ login từ device chưa thấy trước đó |
-| Account lockout rate | Tỷ lệ account bị khóa theo policy |
-| Recovery completion rate | Tỷ lệ recovery hoàn tất |
-| Session revocation latency | Thời gian từ revoke tới khi mọi điểm thực thi từ chối |
-| Audit event delivery lag | Độ trễ từ occurred_at tới recorded_at |
-| Audit event loss rate | Tỷ lệ event bị drop hoặc không được ghi |
-| Schema rejection rate | Tỷ lệ event không qua schema validation |
-| Detection precision | Tỷ lệ alert được xác nhận có giá trị |
+| Login success rate | Share of attempts succeeding |
+| Login failure rate | Failure rate by method/client/reason |
+| MFA challenge failure rate | Share of MFA prompts incomplete or denied |
+| Step-up completion rate | Share of step-ups completed |
+| New-device login rate | Share of logins from previously unseen devices |
+| Account lockout rate | Share of accounts locked per policy |
+| Recovery completion rate | Share of recoveries completed |
+| Session revocation latency | Time from revocation until all enforcement points reject |
+| Audit event delivery lag | Latency from `occurred_at` to `recorded_at` |
+| Audit event loss rate | Share of events dropped or unrecorded |
+| Schema rejection rate | Share of events failing schema validation |
+| Detection precision | Share of alerts confirmed actionable |
 
-Không đánh giá sức khỏe xác thực chỉ bằng login success rate. Success rate tăng có thể là tốt hơn UX, nhưng cũng có thể do policy bị nới hoặc verifier chấp nhận token sai. Kết hợp metric với security outcome và kiểm thử.
+Never judge authentication health solely by login success rate. A rising success rate could reflect improved UX, yet it could also indicate relaxed policies or verifiers accepting invalid tokens. Combine metrics with security outcomes and testing.
 
-## 20. Checklist triển khai Login audit
+## 20. Login audit implementation checklist
 
-- **Event taxonomy:** Có event cho login success/failure, MFA, step-up, recovery, credential và session lifecycle?
-- **Authoritative source:** Event được ghi tại server/service thực sự xác minh và quyết định?
-- **Schema:** Có event ID, version, timestamps, outcome, reason code, tenant, subject/client reference và correlation?
-- **Time:** Dùng UTC, clock sync và phân biệt occurred_at với recorded_at?
-- **Secret redaction:** Không ghi password, OTP, token, cookie, private key, authorization code hoặc recovery code?
-- **Privacy:** IP, device và personal data có mục đích, quyền truy cập và retention rõ?
-- **Integrity:** Transport được bảo vệ, storage append-only/immutable khi cần và quản trị log được audit?
-- **Access control:** Quyền đọc/export/delete tách biệt và theo least privilege?
-- **Retention:** Có hot/warm/archive, legal hold và xóa an toàn?
-- **Correlation:** Có thể liên kết login, MFA, session, recovery và API activity?
-- **Detection:** Có rule cho spraying, stuffing, MFA fatigue, takeover và credential lifecycle abuse?
-- **False positive:** Có deduplication, tuning, runbook và escalation?
-- **Pipeline health:** Theo dõi dropped events, queue lag, collector outage và schema failures?
-- **Incident response:** Analyst có thể dựng timeline và revoke session/credential theo quy trình?
-- **Testing:** Đã kiểm thử event coverage, redaction, integrity, delivery failure và detection logic?
+- **Event taxonomy:** Are events defined for login success/failure, MFA, step-up, recovery, credentials, and session lifecycle?
+- **Authoritative source:** Are events emitted at the server/service actually verifying and deciding?
+- **Schema:** Does it include event ID, version, timestamps, outcome, reason code, tenant, subject/client reference, and correlation?
+- **Time:** Are UTC, clock sync, and distinction between `occurred_at` and `recorded_at` enforced?
+- **Secret redaction:** Are passwords, OTPs, tokens, cookies, private keys, authorization codes, and recovery codes excluded?
+- **Privacy:** Do IPs, devices, and personal data have clear purpose, access controls, and retention?
+- **Integrity:** Is transport protected, storage append-only/immutable where needed, and log administration audited?
+- **Access control:** Are read/export/delete permissions separated under least privilege?
+- **Retention:** Are hot/warm/archive tiers, legal holds, and secure deletion defined?
+- **Correlation:** Can logins, MFA, sessions, recoveries, and API activity be linked?
+- **Detection:** Are rules present for spraying, stuffing, MFA fatigue, takeover, and credential lifecycle abuse?
+- **False positives:** Are deduplication, tuning, runbooks, and escalations configured?
+- **Pipeline health:** Are dropped events, queue lag, collector outages, and schema failures monitored?
+- **Incident response:** Can analysts reconstruct timelines and revoke sessions/credentials per procedure?
+- **Testing:** Have event coverage, redaction, integrity, delivery failures, and detection logic been tested?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao login audit cần ghi cả thất bại chứ không chỉ thành công?
-2. Audit trail khác application log và access log ở mục đích nào?
-3. Vì sao không được ghi password, OTP, bearer token hoặc session cookie?
-4. occurred_at khác recorded_at như thế nào?
-5. interaction_id và correlation_id giúp điều tra điều gì?
-6. Password spraying khác credential stuffing ở pattern nào?
-7. Những event nào giúp phát hiện MFA fatigue?
-8. Vì sao một login success không tự chứng minh session đã được tạo?
-9. Hash chain bảo vệ audit log tới đâu và không bảo vệ được điều gì?
-10. Cần theo dõi chỉ số nào để biết audit pipeline đang mất event?
+1. Why must login audits record failures as well as successes?
+2. How do audit trails differ in purpose from application logs and access logs?
+3. Why must passwords, OTPs, bearer tokens, and session cookies never be logged?
+4. How does `occurred_at` differ from `recorded_at`?
+5. What do `interaction_id` and `correlation_id` help investigate?
+6. In what patterns does password spraying differ from credential stuffing?
+7. Which events help detect MFA fatigue?
+8. Why does a login success event not prove a session was created?
+9. What does a hash chain protect in audit logs, and what does it fail to protect?
+10. Which metrics indicate an audit pipeline is losing events?
 
-## Kết luận
+## Conclusion
 
-**Login audit biến quá trình đăng nhập thành một chuỗi sự kiện có thể kiểm chứng và điều tra.** Hệ thống cần ghi nhận cả thành công, thất bại, MFA, step-up, recovery, thay đổi credential và vòng đời session tại các điểm thực thi có thẩm quyền. Mỗi event cần schema ổn định, timestamp rõ, reason code, subject/client/device reference và correlation ID; đồng thời phải loại bỏ password, OTP, token, cookie, private key và dữ liệu bí mật. Audit store cần được bảo vệ bằng phân quyền, mã hóa, integrity, retention và giám sát pipeline. Khi liên kết event với detection rules, session history và credential lifecycle, đội bảo mật có thể phát hiện spraying, stuffing, MFA fatigue và account takeover sớm hơn, đồng thời dựng timeline đáng tin cậy khi xảy ra sự cố.
+**Login auditing turns the sign-in process into a verifiable, investigable sequence of events.** Systems must record successes, failures, MFA, step-up, recovery, credential changes, and session lifecycle events at authoritative enforcement points. Every event requires a stable schema, clear timestamps, reason codes, subject/client/device references, and correlation IDs—while stripping passwords, OTPs, tokens, cookies, private keys, and secrets. Audit stores must be protected with access controls, encryption, integrity checks, retention policies, and pipeline monitoring. Linking events with detection rules, session history, and credential lifecycles helps security teams detect spraying, stuffing, MFA fatigue, and account takeover earlier while reconstructing reliable timelines during incidents.

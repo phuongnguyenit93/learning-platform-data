@@ -1,82 +1,82 @@
-# Rate limit theo IP trong luồng đăng nhập và password hashing
+# Per-IP Rate Limiting in Login Flows and Password Hashing
 
-> **Chương:** Rate limiting
+> **Chapter:** Rate limiting
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords securely against offline guessing; distinguishing password hashing from standard encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning computational cost, upgrading hashes, and protecting the login flow.
 >
-> **Mục tiêu:** Thiết kế cơ chế **giới hạn tốc độ theo địa chỉ IP** cho các endpoint xác thực, biết lấy IP phía client từ hạ tầng proxy đáng tin cậy, chọn thuật toán và tham số phù hợp, triển khai bộ đếm nguyên tử khi có nhiều instance, xử lý NAT/IPv6 và phối hợp các biện pháp chống brute force, credential stuffing cũng như gây quá tải password hasher.
+> **Objective:** Design a **per-IP rate-limiting** mechanism for authentication endpoints, extract the true client IP from trusted proxy infrastructure, choose suitable algorithms and parameters, implement atomic counters across multiple instances, handle NAT/IPv6, and combine defenses against brute force, credential stuffing, and password-hasher overload.
 
-## 1. Rate limit theo IP là gì và dùng để làm gì?
+## 1. What Is Per-IP Rate Limiting and What Is It For?
 
-**Rate limiting theo IP** là cơ chế quy định một địa chỉ IP nguồn được thực hiện tối đa bao nhiêu yêu cầu trong một khoảng thời gian hoặc được tiêu thụ tối đa bao nhiêu “đơn vị cho phép” theo một thuật toán điều tiết.
+**Per-IP rate limiting** is a mechanism that specifies the maximum number of requests—or the maximum number of "allowance units"—a source IP address may consume within a given time window under a throttling algorithm.
 
-Ví dụ, ứng dụng có thể đặt **ngưỡng thử nghiệm** tối đa 10 yêu cầu đăng nhập cho một IP trong 60 giây, rồi trả phản hồi hạn chế tốc độ tới những yêu cầu tiếp theo. Đây là **ví dụ minh họa**, không phải số ngưỡng được khuyến nghị cho tất cả dịch vụ. Ngưỡng sản xuất cần được lựa chọn dựa trên mức độ rủi ro, loại endpoint, số lượng người dùng chia sẻ IP, tính chất lưu lượng và phép đo tải.
+For example, an application might set a **sample threshold** of at most 10 login requests per IP in 60 seconds, then return a rate-limited response to subsequent requests. This is an **illustrative example**, not a recommended threshold for all services. Production thresholds must be chosen based on risk level, endpoint type, number of users sharing an IP, traffic patterns, and load measurements.
 
-Trong hệ thống dùng password hashing, rate limit theo IP có ba vai trò chính:
+In systems using password hashing, per-IP rate limiting serves three primary roles:
 
-1. **Giảm đoán mật khẩu trực tuyến:** đối thủ không thể gửi số lượng lớn mật khẩu ứng viên qua API từ cùng một IP mà không gặp giới hạn.
-2. **Giảm credential stuffing:** hạn chế số lần thử cặp email/mật khẩu có được từ vụ lộ dữ liệu khác, dù biện pháp IP đơn lẻ chưa đủ chống mạng botnet phân tán.
-3. **Bảo vệ tài nguyên xác minh:** mỗi phép verify Argon2id/scrypt có thể chiếm nhiều CPU và RAM. Từ chối trước khi chạy KDF giúp giảm nguy cơ endpoint đăng nhập bị lợi dụng gây từ chối dịch vụ (DoS).
+1. **Reduce online password guessing:** Adversaries cannot send huge numbers of candidate passwords over the API from the same IP without hitting limits.
+2. **Reduce credential stuffing:** Caps attempts using email/password pairs obtained from external breaches, though IP-based controls alone cannot stop distributed botnets.
+3. **Protect verification resources:** Each Argon2id/scrypt verification can consume significant CPU and RAM. Rejecting requests before running the KDF reduces the risk of login endpoints being abused for denial of service (DoS).
 
-Điểm cần hiểu rõ: **rate limit theo IP không làm password hash mạnh hơn**. Nếu kẻ tấn công đã lấy được cơ sở dữ liệu chứa hash và salt, họ có thể đoán mật khẩu **ngoại tuyến** trên phần cứng của mình mà không gửi request tới API. Để chống tình huống đó, vẫn cần Argon2id/scrypt hoặc thuật toán password hashing chuyên dụng với salt riêng, tham số chi phí phù hợp và mật khẩu khó đoán.
+A critical distinction: **per-IP rate limiting does not make password hashes stronger**. If an attacker has already obtained the database containing hashes and salts, they can guess passwords **offline** on their own hardware without sending any requests to the API. To counter that scenario, you still need Argon2id/scrypt or a dedicated password-hashing algorithm with unique salts, appropriate cost parameters, and hard-to-guess passwords.
 
-## 2. IP là tín hiệu hữu ích, không phải danh tính người dùng
+## 2. An IP Is a Useful Signal, Not a User Identity
 
-Địa chỉ IP phản ánh điểm thoát mạng trong đường đi của gói tin, **không xác nhận một con người hay một thiết bị cụ thể**.
+An IP address reflects a network egress point along a packet's path; it **does not confirm a specific human or device**.
 
-| Môi trường | Một IP có thể đại diện cho | Hệ quả đối với rate limit |
+| Environment | What One IP May Represent | Consequence for Rate Limiting |
 | --- | --- | --- |
-| Mạng gia đình | Nhiều thiết bị phía sau router/NAT. | Một người dùng thử sai có thể khiến người khác bị giới hạn chung. |
-| Trường học, công ty, quán cà phê | Hàng trăm người cùng IP công cộng. | Ngưỡng thấp gây false positive và khó đăng nhập hợp lệ. |
-| Mạng di động dùng CGNAT | Nhiều thuê bao cùng IP đầu ra. | Có thể khóa nhầm số lượng người dùng lớn. |
-| Người dùng VPN hoặc proxy | Nhiều người cùng nút thoát, hoặc một người đổi nút. | Một IP không còn là định danh ổn định. |
-| IPv6 với địa chỉ tạm thời | Một thiết bị thay IPv6 trong cùng prefix. | Đếm từng địa chỉ /128 có thể bị né bằng cách xoay địa chỉ. |
-| Botnet phân tán | Mỗi IP chỉ thực hiện ít lần thử. | Per-IP limit có thể không kích hoạt dù tổng số lần thử lớn. |
+| Home network | Multiple devices behind a router/NAT. | One user's typos can cause others to hit the shared limit. |
+| Schools, offices, coffee shops | Hundreds of people sharing one public IP. | Low thresholds cause false positives and block legitimate logins. |
+| Mobile networks using CGNAT | Many subscribers behind the same egress IP. | Can mistakenly lock out a large number of users. |
+| VPN or proxy users | Many people sharing an exit node, or one user switching nodes. | An IP is no longer a stable identifier. |
+| IPv6 with temporary addresses | One device rotating IPv6 addresses within the same prefix. | Counting per `/128` address can be bypassed by rotating addresses. |
+| Distributed botnet | Each IP makes only a few attempts. | Per-IP limits may never trigger despite high aggregate volume. |
 
-**Hệ quả:** Không thiết kế bảo vệ xác thực chỉ từ “IP nào sai quá N lần thì khóa vĩnh viễn”. IP có thể thay đổi hoặc bị chia sẻ, nên quyết định phải có **thời hạn, khả năng hồi phục và tín hiệu bổ sung**.
+**Consequence:** Never build authentication protection solely on "if an IP fails more than N times, ban it permanently." IPs can change or be shared, so enforcement decisions must have **bounded duration, recoverability, and additional signals**.
 
-Phân biệt:
+Distinguish:
 
-- **Rate limiting:** giới hạn số yêu cầu hoặc tốc độ tiêu thụ tài nguyên trong một thời gian.
-- **Account-based throttling:** hạn chế các lần thử nhắm tới một tài khoản, bất kể IP.
-- **Adaptive risk control:** thay đổi biện pháp theo nguy cơ, ví dụ nhiều tài khoản bị thử từ cùng IP, fingerprint hoặc tín hiệu bất thường.
-- **WAF/bot mitigation:** chặn, làm chậm hoặc yêu cầu kiểm tra ở lớp edge; không thay thế logic bảo vệ credential trong backend.
-- **Account lockout:** hạn chế quyền đăng nhập vào tài khoản một thời gian; cần cân nhắc DoS với nạn nhân và khả năng khôi phục.
+- **Rate limiting:** Bounding request counts or resource consumption rates over a time window.
+- **Account-based throttling:** Limiting attempts targeting a specific account, regardless of IP.
+- **Adaptive risk control:** Adjusting controls based on risk, such as many accounts targeted from one IP, fingerprints, or anomalous signals.
+- **WAF/bot mitigation:** Blocking, slowing, or challenging at the edge; does not replace credential protection in the backend.
+- **Account lockout:** Temporarily restricting login access to an account; must weigh victim DoS risk and recovery paths.
 
-Kết hợp hợp lý thường là **theo IP + theo tài khoản/định danh + hạn mức tài nguyên trên toàn dịch vụ**, thay vì chọn một trong các cách rồi coi đã bảo vệ hoàn chỉnh.
+A sensible combination is typically **per-IP + per-account/identifier + service-wide resource limits**, rather than picking one control and treating protection as complete.
 
-## 3. Lấy đúng IP client: ranh giới tin cậy của reverse proxy
+## 3. Extracting the True Client IP: Reverse Proxy Trust Boundaries
 
-Ứng dụng hiện đại thường chạy sau CDN, load balancer, ingress hoặc reverse proxy. Khi đó **địa chỉ peer TCP của app** có thể là IP proxy, không phải IP người dùng.
+Modern applications typically run behind a CDN, load balancer, ingress, or reverse proxy. As a result, **the app's TCP peer address** may be the proxy's IP rather than the user's IP.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client 203.0.113.10
     |
     v
-CDN / WAF (đáng tin cậy)
+CDN / WAF (trusted)
     |
     v
-Load balancer (đáng tin cậy)
+Load balancer (trusted)
     |
     v
-Ứng dụng (peer TCP là IP của load balancer)
+Application (TCP peer is the load balancer's IP)
 ~~~
 
-Trong mô hình này, proxy có thể ghi IP nguồn vào header như **X-Forwarded-For**, **Forwarded** hoặc header riêng của CDN. Nhưng những header HTTP đó **có thể bị client tự khai báo** nếu không được hạ tầng chuẩn hóa và kiểm soát.
+In this topology, proxies may record the source IP in headers like **X-Forwarded-For**, **Forwarded**, or a CDN-specific header. However, those HTTP headers **can be self-asserted by clients** unless normalized and controlled by infrastructure.
 
-### Sai: tin mọi header X-Forwarded-For
+### Wrong: Trusting Any `X-Forwarded-For` Header
 
 ~~~python
-# SAI khi request có thể đi trực tiếp từ Internet:
+# WRONG when requests can arrive directly from the Internet:
 client_ip = request.headers.get("X-Forwarded-For", "").split(",")[0]
 
 if allowed(client_ip):
     verify_password(...)
 ~~~
 
-Đối thủ có thể tự gửi:
+An adversary can send:
 
 ~~~http
 POST /login HTTP/1.1
@@ -87,139 +87,139 @@ Content-Type: application/json
 {"email":"user@example.test","password":"wrong"}
 ~~~
 
-Ở request tiếp theo, đối thủ đổi header sang địa chỉ khác. Nếu backend tin header này, đối thủ có thể **đổi khóa bucket rate limit tùy ý**. Địa chỉ IP trong ví dụ là địa chỉ dùng cho tài liệu, không nhằm chỉ một người thật.
+On the next request, the adversary changes the header to another address. If the backend trusts this header, the adversary can **switch rate-limit bucket keys at will**. IP addresses in examples are documentation addresses, not referring to real individuals.
 
-### Đúng: IP phải đến từ chuỗi proxy đã xác minh
+### Right: The IP Must Come from a Verified Proxy Chain
 
-Các nguyên tắc:
+Principles:
 
-1. **Chỉ cho phép kết nối đến backend từ những proxy/ingress được tin cậy** bằng firewall, security group, mạng riêng hoặc biện pháp xác thực kết nối thích hợp.
-2. Cấu hình proxy ở **biên tin cậy** để ghi đè hoặc làm sạch thông tin forwarded do client giả mạo; thiết kế cách xác định hop nào đáng tin.
-3. Ứng dụng chỉ đọc **client IP do framework/proxy đã xác thực và chuẩn hóa**. Không tự chọn phần tử đầu tiên của X-Forwarded-For nếu chưa có hợp đồng hạ tầng.
-4. Kiểm thử cả **đường đi bình thường** và **đường bypass CDN**: nếu backend có thể bị gọi trực tiếp thì cấu hình trust-proxy có thể biến thành lỗ hổng.
-5. Bảo trì danh sách proxy tin cậy khi hạ tầng thay đổi; không cấu hình “trust all proxies” tùy tiện.
+1. **Only permit backend connections from trusted proxies/ingresses** using firewalls, security groups, private networks, or appropriate connection authentication.
+2. Configure the proxy at the **trusted edge** to overwrite or sanitize client-spoofed forwarded headers; define how trusted hops are resolved.
+3. Have the application read only the **client IP validated and normalized by the framework/proxy**. Never manually pick the first element of `X-Forwarded-For` without an infrastructure contract.
+4. Test both the **normal path** and the **CDN-bypass path**: if the backend can be reached directly, a trust-proxy setting can turn into a vulnerability.
+5. Maintain the trusted proxy list as infrastructure changes; never casually configure "trust all proxies."
 
-**Ví dụ khái niệm:** API gateway xác định địa chỉ IP qua kết nối nguồn và chuỗi proxy tin cậy, sau đó truyền một thuộc tính nội bộ **verified_client_ip** cho middleware xác thực. Backend sử dụng giá trị này, không sử dụng chuỗi header chưa xác minh do người dùng gửi.
+**Conceptual example:** The API gateway resolves the IP address from the source connection and trusted proxy chain, then passes an internal attribute **verified_client_ip** to the authentication middleware. The backend uses this value, not unverified header strings sent by users.
 
 ~~~text
 untrusted HTTP request
-  -> trusted edge: xác định IP, loại bỏ forwarded header không tin cậy
+  -> trusted edge: resolve IP, strip untrusted forwarded headers
   -> authenticated ingress
-  -> trusted_client_ip (đã chuẩn hóa)
+  -> trusted_client_ip (normalized)
   -> rate limiter
   -> password verifier
 ~~~
 
-Tài liệu của framework thường có chế độ cấu hình trust proxy hoặc trusted hosts/proxies. Cần cấu hình theo **sơ đồ mạng thực tế**, vì cùng một lựa chọn có thể đúng khi chạy sau proxy được bảo vệ và sai khi backend mở trực tiếp ra Internet.
+Framework documentation typically offers trust-proxy or trusted-hosts/proxies configuration modes. Configure this according to your **actual network topology**, because the same setting may be safe behind a protected proxy yet vulnerable when the backend is exposed directly to the Internet.
 
-## 4. Chuẩn hóa địa chỉ IPv4 và IPv6 trước khi làm khóa
+## 4. Normalizing IPv4 and IPv6 Addresses Before Keying
 
-Cùng một địa chỉ có thể có nhiều dạng chuỗi. Ví dụ IPv6 có dạng đầy đủ và dạng rút gọn; một số hệ thống còn nhận **IPv4-mapped IPv6 address**. Nếu tạo bucket trực tiếp bằng chuỗi chưa chuẩn hóa, một địa chỉ có thể bị tính thành nhiều bucket.
+The same address can have multiple string representations. For instance, IPv6 has full and compressed forms; some systems also receive **IPv4-mapped IPv6 addresses**. Building buckets directly from unnormalized strings can cause one address to be counted across multiple buckets.
 
 ~~~text
-IPv6 dạng dài:  2001:0db8:0000:0000:0000:0000:0000:0001
-IPv6 dạng gọn: 2001:db8::1
+Full IPv6 form:       2001:0db8:0000:0000:0000:0000:0000:0001
+Compressed IPv6 form: 2001:db8::1
 
-IPv4:              192.0.2.10
-IPv4-mapped IPv6:  ::ffff:192.0.2.10
+IPv4:                 192.0.2.10
+IPv4-mapped IPv6:     ::ffff:192.0.2.10
 ~~~
 
-Các địa chỉ trên chỉ là ví dụ từ không gian địa chỉ tài liệu. Hệ thống nên parse bằng thư viện IP chuẩn và chuẩn hóa **trước khi** tạo khóa rate limit.
+The addresses above are documentation-range examples only. Parse with a standard IP library and normalize **before** constructing the rate-limit key.
 
-**Đối với IPv6**, cần cân nhắc chọn cách nhóm:
+**For IPv6**, consider how to group addresses:
 
-- **Theo địa chỉ /128:** chính xác với địa chỉ cụ thể, ít gây tác động giữa các địa chỉ; có thể bị né nếu client dễ dàng đổi IPv6 tạm thời.
-- **Theo prefix như /64:** hạn chế việc xoay địa chỉ trong một mạng con, nhưng có thể chặn nhầm nhiều người/thiết bị cùng subnet. Không mặc định mọi /64 đại diện cho một người.
-- **Cách kết hợp:** bucket cá nhân theo IP và bucket bổ sung theo prefix ở những endpoint/rủi ro phù hợp, với ngưỡng khác nhau.
+- **By `/128` address:** Precise to a specific address with minimal cross-address collateral impact; can be evaded if clients easily rotate temporary IPv6 addresses.
+- **By prefix such as `/64`:** Curbs address rotation within a subnet, but can mistakenly block multiple users/devices sharing the subnet. Never assume every `/64` represents a single person.
+- **Hybrid approach:** Individual IP buckets plus supplementary prefix buckets on appropriate endpoints/risk tiers with distinct thresholds.
 
-**Không có một prefix IPv6 tối ưu cho mọi nhà mạng.** Việc cấp phát có thể khác nhau theo nhà cung cấp, mạng gia đình và doanh nghiệp; cần đo tỉ lệ false positive. Tương tự, không nên chặn cả dải IPv4 chỉ vì một IP có hành vi xấu, trừ khi có tín hiệu và chính sách đủ mạnh.
+**No single IPv6 prefix is optimal for every ISP.** Allocation policies vary across providers, residential networks, and enterprises; measure false-positive rates. Similarly, do not block an entire IPv4 range just because one IP misbehaves unless strong signals and policies justify it.
 
-## 5. Chọn thuật toán: fixed window, sliding window hay token bucket?
+## 5. Choosing an Algorithm: Fixed Window, Sliding Window, or Token Bucket?
 
-Một bộ giới hạn tốc độ cần có thuật toán xác định **khi nào request còn được phép**.
+A rate limiter needs an algorithm to determine **when a request is still permitted**.
 
-| Thuật toán | Ý tưởng | Ưu điểm | Nhược điểm |
+| Algorithm | Idea | Pros | Cons |
 | --- | --- | --- | --- |
-| **Fixed window counter** | Đếm số request trong cửa sổ cố định hoặc trong khoảng TTL bắt đầu từ request đầu. | Dễ triển khai, ít bộ nhớ, nhanh. | Có thể tạo burst gần ranh giới hai cửa sổ. |
-| **Sliding window log** | Lưu thời điểm các request trong khoảng thời gian trượt. | Kiểm soát chính xác số lần trong từng khoảng trượt. | Bộ nhớ và xử lý cao nếu số request lớn. |
-| **Sliding window counter** | Kết hợp bộ đếm các cửa sổ gần nhau để ước lượng cửa sổ trượt. | Ít dữ liệu hơn log, giảm burst ranh giới. | Thường là xấp xỉ, cần hiểu sai số. |
-| **Token bucket** | Bucket có dung lượng tối đa, token được bổ sung theo thời gian; mỗi request lấy token. | Cho phép burst có kiểm soát, giữ tốc độ trung bình dài hạn. | Cần cập nhật trạng thái nguyên tử, xử lý đồng hồ và TTL. |
-| **Leaky bucket/GCRA** | Điều tiết theo “thời gian đến lý thuyết” hoặc dòng chảy ổn định. | Điều khiển nhịp tốt, có thể gọn dữ liệu. | Cần hiểu đúng cách tính và giới hạn burst. |
+| **Fixed window counter** | Counts requests within a fixed window or a TTL interval starting at the first request. | Simple to implement, low memory, fast. | Can allow bursts near the boundary of two windows. |
+| **Sliding window log** | Stores timestamps of requests within a rolling lookback period. | Accurately enforces counts across every sliding interval. | High memory and processing cost under high request volume. |
+| **Sliding window counter** | Combines adjacent window counters to estimate a sliding window. | Less data than logs, reduces boundary bursts. | Usually an approximation; error margins must be understood. |
+| **Token bucket** | Bucket has a max capacity; tokens refill over time; each request takes tokens. | Permits controlled bursts while enforcing a long-term average rate. | Requires atomic state updates, clock handling, and TTL management. |
+| **Leaky bucket/GCRA** | Throttles via "theoretical arrival time" or steady outflow. | Smooths pacing well, can keep compact state. | Requires exact understanding of calculations and burst tolerance. |
 
-### Fixed window và vấn đề ranh giới
+### Fixed Window and the Boundary Problem
 
-Giả sử chính sách minh họa là **10 request/phút** theo cửa sổ lịch cố định. Đối thủ có thể gửi 10 request vào cuối phút thứ nhất và thêm 10 request ngay đầu phút thứ hai. Trong một khoảng rất ngắn, server đã nhận gần 20 request, dù mỗi cửa sổ lịch không vượt 10.
+Suppose an illustrative policy is **10 requests/minute** on fixed calendar windows. An adversary can send 10 requests at the end of minute one and 10 more right at the start of minute two. Within a very short span, the server receives nearly 20 requests even though neither calendar window exceeded 10.
 
 ~~~text
-Cửa sổ A:   ... 10 request sát giây 59
-Cửa sổ B:   10 request sát giây 00 ...
-              ^ Hai đợt sát nhau
+Window A:   ... 10 requests near second 59
+Window B:   10 requests near second 00 ...
+              ^ Two adjacent bursts
 ~~~
 
-Nếu dùng cửa sổ TTL bắt đầu từ request đầu, khả năng burst ở thời điểm hết hạn vẫn tồn tại. Với endpoint tốn nhiều RAM như Argon2id, cần xét **burst/peak concurrency**, không chỉ số request trung bình.
+Even when using a TTL window starting from the first request, burst potential around expiration still exists. For RAM-intensive endpoints like Argon2id, evaluate **burst/peak concurrency**, not only average request rate.
 
-### Token bucket
+### Token Bucket
 
-Gọi:
+Let:
 
-- **B**: dung lượng bucket tối đa, tính bằng token;
-- **r**: tốc độ bổ sung token/giây;
-- **q**: số token cần cho một request;
-- **t**: thời điểm hiện tại; **t₀**: thời điểm bucket được cập nhật lần trước.
+- **B**: maximum bucket capacity, in tokens;
+- **r**: token refill rate per second;
+- **q**: tokens required per request;
+- **t**: current timestamp; **t₀**: timestamp of the last bucket update.
 
-Số token có thể sử dụng trước khi xét request tiếp theo:
+Tokens available before evaluating the next request:
 
 \[
 T_{\mathrm{new}} = \min\bigl(B,\; T_{\mathrm{old}} + r\cdot\max(0,t-t_0)\bigr).
 \]
 
-Request được phép nếu **T_new ≥ q**, khi đó trừ q token. Nếu không đủ, từ chối hoặc trì hoãn theo chính sách; không làm bucket âm vô hạn.
+The request is admitted if **T_new ≥ q**, in which case q tokens are deducted. Otherwise, reject or delay per policy; never allow the bucket to go infinitely negative.
 
-**Ví dụ minh họa:** dung lượng 6 token, bổ sung 0,1 token/giây. Có thể thực hiện tối đa 6 request ngay khi bucket đầy; sau đó tốc độ lâu dài gần 1 request/10 giây cho một IP. Đây là mô hình lưu lượng, **không phải thông số bắt buộc** cho mọi API đăng nhập.
+**Illustrative example:** capacity 6 tokens, refill 0.1 tokens/second. Up to 6 requests can execute immediately when the bucket is full; afterward, the sustained rate approaches 1 request per 10 seconds per IP. This illustrates traffic shaping, **not a mandatory parameter set** for every login API.
 
-Trong production, cần thiết kế cách cập nhật token **nguyên tử** giữa nhiều instance và cách dùng đồng hồ thống nhất.
+In production, design **atomic** token updates across multiple instances and use a consistent clock.
 
-## 6. Đặt IP rate limit ở đâu trong luồng đăng nhập?
+## 6. Where Does IP Rate Limiting Sit in the Login Flow?
 
-Một endpoint đăng nhập có thể phải thực hiện nhiều việc: tra user, đọc PHC hash, verify Argon2id hoặc bcrypt, kiểm tra MFA và tạo session. **Rate limit theo IP nên chạy càng sớm càng hợp lý**, trước phép hash đắt tiền.
+A login endpoint performs multiple steps: looking up the user, reading the PHC hash, verifying Argon2id or bcrypt, checking MFA, and creating a session. **Per-IP rate limiting should run as early as makes sense**, before the expensive hash computation.
 
 ~~~mermaid
 flowchart TD
-    A["HTTPS request /login"] --> B["Edge: xác định client IP từ trusted proxy"]
-    B --> C["Giới hạn input/body + IP rate limit"]
-    C --> D{"IP bucket còn cho phép?"}
-    D -- "Không" --> E["429 hoặc phản hồi hạn chế phù hợp"]
-    D -- "Có" --> F["Giới hạn theo tài khoản/rủi ro"]
-    F --> G{"Còn ngân sách global cho KDF?"}
-    G -- "Không" --> H["Từ chối có kiểm soát hoặc queue có giới hạn"]
-    G -- "Có" --> I["Đọc credential + verify đúng KDF"]
-    I --> J{"Password đúng?"}
-    J -- "Không" --> K["Lỗi chung, ghi metric an toàn"]
-    J -- "Có" --> L["MFA, chính sách tài khoản, session"]
+    A["HTTPS request /login"] --> B["Edge: resolve client IP from trusted proxy"]
+    B --> C["Input/body size limits + IP rate limit"]
+    C --> D{"IP bucket allows?"}
+    D -- "No" --> E["429 or appropriate throttled response"]
+    D -- "Yes" --> F["Per-account / risk limits"]
+    F --> G{"Global KDF budget remaining?"}
+    G -- "No" --> H["Controlled rejection or bounded queue"]
+    G -- "Yes" --> I["Load credential + verify with stored KDF"]
+    I --> J{"Password valid?"}
+    J -- "No" --> K["Generic error, emit safe metric"]
+    J -- "Yes" --> L["MFA, account policy, session"]
 ~~~
 
-**Chú ý thứ tự:**
+**Ordering notes:**
 
-1. **Giới hạn kích thước body và định dạng cơ bản** trước thao tác phân tích dữ liệu nặng, tránh DoS bằng request rất lớn.
-2. **IP limiter** dùng IP đã xác minh; không lấy IP từ field do người dùng nhập.
-3. **Account-based limiter** và chính sách rủi ro có thể chạy tiếp, nhưng phải hạn chế tiết lộ một tài khoản có tồn tại hay không.
-4. **Global concurrency limiter/semaphore** giữ số phép KDF đồng thời trong ngân sách RAM/CPU.
-5. Khi được phép mới chạy thư viện **verify** của thuật toán đã lưu.
+1. **Bound body size and basic format** before heavy parsing to prevent DoS via huge payloads.
+2. **IP limiter** uses the verified IP; never take IPs from user-supplied fields.
+3. **Account-based limiter** and risk policies can run next, while avoiding revealing whether an account exists.
+4. **Global concurrency limiter/semaphore** keeps simultaneous KDFs within RAM/CPU budgets.
+5. Only when admitted, run the **verify** library using the stored algorithm.
 
-Trường hợp tài khoản không tồn tại cần được xử lý cẩn thận để tránh **user enumeration** qua thông điệp/thời gian. Một số hệ thống dùng dummy hash với cost tương tự khi không tìm thấy user, nhưng giải pháp đó **tăng chi phí cho request sai**. Vì vậy IP limiter, account limiter và concurrency limit càng quan trọng; dummy hash không tự bảo đảm toàn bộ luồng constant-time.
+Non-existent accounts must be handled carefully to avoid **user enumeration** via messages or timing. Some systems run a dummy hash of similar cost when no user is found, which **increases cost on invalid requests**. That makes IP limiters, account limiters, and concurrency limits even more critical; a dummy hash alone does not make the entire flow constant-time.
 
-**Rate limit theo IP không phải cơ chế kiểm tra mật khẩu.** Dù request đã qua limiter, server vẫn phải verify bằng Argon2id/scrypt/bcrypt/PBKDF2 theo salt và cost của bản ghi; không dùng SHA-256(password) cho tài khoản mới chỉ để giảm độ trễ.
+**Per-IP rate limiting is not a password-checking mechanism.** Even after a request passes the limiter, the server must still verify using Argon2id/scrypt/bcrypt/PBKDF2 with the record's salt and cost; never switch new accounts to raw `SHA-256(password)` just to cut latency.
 
-## 7. Triển khai minh họa với Redis: bộ đếm có TTL nguyên tử
+## 7. Illustrative Redis Implementation: Atomic Counters with TTL
 
-Với nhiều server cùng xử lý login, bộ đếm trong bộ nhớ của **một instance** không đại diện cho tổng lưu lượng. Nếu có 5 instance độc lập và mỗi instance cho phép 10 request, đối thủ có thể nhận nhiều lần cho phép hơn dự kiến tùy cách load balancer phân phối.
+With multiple servers handling logins, an in-memory counter on **one instance** does not represent total traffic. With 5 independent instances each allowing 10 requests, an adversary can gain far more admissions depending on load-balancer distribution.
 
-Một cách đơn giản là dùng **Redis** làm kho đếm dùng chung với thao tác **nguyên tử**. Ví dụ dưới đây triển khai **cửa sổ TTL bắt đầu từ request đầu tiên**, không phải sliding window chính xác. Mỗi request được xử lý bằng **một Lua script** để tránh race giữa INCR và EXPIRE.
+A straightforward approach is using **Redis** as a shared store with **atomic** operations. The example below implements a **TTL window starting from the first request**, not a strict sliding window. Each request runs **one Lua script** to prevent a race between `INCR` and `EXPIRE`.
 
-### Lua script: INCR và PEXPIRE cùng một thao tác
+### Lua Script: `INCR` and `PEXPIRE` in One Operation
 
 ~~~lua
--- KEYS[1]: key của bucket đã được dựng từ client IP đáng tin cậy.
+-- KEYS[1]: bucket key built from a trusted client IP.
 -- ARGV[1]: limit > 0; ARGV[2]: window_ms > 0.
 local limit = tonumber(ARGV[1])
 local window_ms = tonumber(ARGV[2])
@@ -235,7 +235,7 @@ end
 
 local ttl_ms = redis.call("PTTL", KEYS[1])
 if ttl_ms < 0 then
-    -- Phòng trạng thái cũ bất thường: đặt lại TTL để tránh key tồn tại mãi.
+    -- Guard against abnormal legacy state: reset TTL so key does not persist forever.
     redis.call("PEXPIRE", KEYS[1], window_ms)
     ttl_ms = window_ms
 end
@@ -246,19 +246,19 @@ end
 return {0, ttl_ms, count}
 ~~~
 
-**Tại sao cần cùng một script?** Nếu ứng dụng chạy hai lệnh tách biệt INCR rồi EXPIRE, tiến trình có thể chết sau INCR mà chưa gắn TTL. Key có thể tồn tại lâu bất thường, khiến IP bị giới hạn không đúng thời hạn. Script giúp việc tăng và đặt TTL diễn ra nguyên tử ở một Redis primary.
+**Why combine them in one script?** If the app sends separate `INCR` and `EXPIRE` commands, the process could crash after `INCR` before setting a TTL. The key could then persist indefinitely, mis-limiting that IP. A Lua script ensures incrementing and setting TTL happen atomically on a single Redis primary.
 
-**Giới hạn của script:**
+**Script limitations:**
 
-- Nó là **fixed-window-from-first-request**, không giải quyết triệt để burst ở ranh giới TTL.
-- Mọi request tính một đơn vị; nếu muốn trọng số khác nhau theo endpoint cần thiết kế thêm.
-- Kết quả dựa trên một Redis primary/nhóm khóa nhất quán; replication/failover, mất dữ liệu hoặc partition có thể ảnh hưởng độ chính xác của bộ đếm.
-- Giá trị count có thể tăng liên tục khi bị tấn công mạnh trong một cửa sổ; nếu cần chống lạm dụng cực lớn, có thể dùng cấu trúc saturating counter và các giới hạn bảo vệ Redis.
-- Không gửi token, password hoặc raw credential qua key/metric. IP có thể là dữ liệu cá nhân và cần được bảo vệ phù hợp.
+- It is **fixed-window-from-first-request**, so it does not fully eliminate bursts around TTL expiration.
+- Every request costs one unit; endpoint-specific weighting requires extra logic.
+- Results depend on a consistent Redis primary/key group; replication/failover, data loss, or partitions can affect counter accuracy.
+- `count` can keep growing under heavy attack within a window; to defend against extreme floods, consider saturating counters and Redis protection limits.
+- Never put tokens, passwords, or raw credentials in keys/metrics. IPs can be personal data and require appropriate protection.
 
-### Python: tạo khóa bucket từ IP đã chuẩn hóa
+### Python: Building Bucket Keys from Normalized IPs
 
-Ví dụ dùng **redis-py** và một IP mà API gateway/framework đã xác định là đáng tin cậy. Để tránh lưu **IP ở dạng rõ trong key Redis**, sử dụng HMAC-SHA256 với một bí mật quản lý bên ngoài Redis.
+This example uses **redis-py** and an IP resolved as trusted by the API gateway/framework. To avoid storing **plaintext IPs in Redis keys**, it applies HMAC-SHA256 with a secret managed outside Redis.
 
 ~~~bash
 pip install redis
@@ -272,8 +272,8 @@ import math
 
 import redis
 
-# Nội dung LIMITER_LUA lấy từ khối Lua ở phần trên.
-# Nạp script này từ hằng trong ứng dụng vào Redis khi khởi tạo.
+# LIMITER_LUA comes from the Lua block above.
+# Load this script from an application constant into Redis at startup.
 LIMITER_LUA = """
 local limit = tonumber(ARGV[1])
 local window_ms = tonumber(ARGV[2])
@@ -293,7 +293,7 @@ return {0, ttl_ms, count}
 
 
 def normalized_ip(trusted_client_ip: str) -> str:
-    # Hàm này KHÔNG kiểm chứng nguồn IP: API gateway phải đảm nhiệm.
+    # This function does NOT verify IP origin: the API gateway must handle that.
     ip = ipaddress.ip_address(trusted_client_ip)
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
@@ -317,7 +317,7 @@ def check_login_ip_limit(
     limit: int = 10,
     window_ms: int = 60_000,
 ) -> tuple[bool, int]:
-    # limit/window_ms chỉ được lấy từ cấu hình server.
+    # limit/window_ms must come only from server configuration.
     if limit < 1 or window_ms < 1:
         raise ValueError("Invalid limiter settings")
 
@@ -329,11 +329,11 @@ def check_login_ip_limit(
     return bool(allowed), retry_after_seconds
 ~~~
 
-**Cách sử dụng (pseudocode framework):**
+**Usage (framework pseudocode):**
 
 ~~~python
-# verified_client_ip: thuộc tính do trusted ingress/framework cấu hình đúng.
-# request.email và request.password: dữ liệu đăng nhập, KHÔNG log.
+# verified_client_ip: attribute properly populated by trusted ingress/framework.
+# request.email and request.password: login data, NEVER log.
 allowed, retry_seconds = check_login_ip_limit(
     redis_client,
     verified_client_ip,
@@ -347,197 +347,197 @@ if not allowed:
         body={"error": "Too many requests. Please try again later."},
     )
 
-# Tiếp tục với limiter theo account/risk và semaphore trước KDF.
-# Sau đó mới verify password bằng thư viện Argon2id/bcrypt/...
+# Proceed to account/risk limiters and semaphore before the KDF.
+# Only then verify password using the Argon2id/bcrypt/... library.
 ~~~
 
-**Điều kiện triển khai:**
+**Deployment conditions:**
 
-- **verified_client_ip phải được xác định an toàn tại gateway**; hàm normalized_ip chỉ chuẩn hóa ký tự, **không biết ai đã gửi IP**. Không đưa header giả mạo trực tiếp vào hàm này.
-- Khóa HMAC phải được quản lý trong **secret manager**, có đủ entropy, không hard-code; HMAC ở đây dùng để **tạo key limiter**, không phải phương pháp lưu mật khẩu.
-- Namespace nên bao gồm **môi trường/tenant/endpoint** theo thiết kế để các nhóm lưu lượng không vô tình trộn vào nhau.
-- TTL/limit trong ví dụ chỉ minh họa; cần định nghĩa riêng cho login, đăng ký, forgot password, reset token và MFA theo nguy cơ.
-- Redis client và kết nối phải có **timeout**, TLS/quyền phù hợp, hạn chế số kết nối và metric riêng; nếu Redis gặp sự cố cần có chiến lược suy giảm dịch vụ.
-- Không coi một Redis limiter là nguồn sự thật duy nhất để quyết định **đúng mật khẩu**. Thư viện password hashing và chính sách đăng nhập vẫn chịu trách nhiệm xác thực.
+- **`verified_client_ip` must be securely resolved at the gateway**; `normalized_ip` only normalizes string formatting and **does not know who sent the IP**. Never pass unverified headers directly into it.
+- The HMAC key must live in a **secret manager** with sufficient entropy, never hard-coded; HMAC here is used **to build limiter keys**, not to store passwords.
+- Namespaces should include **environment/tenant/endpoint** per design so traffic groups do not accidentally collide.
+- TTL/limit values in the example are illustrative; define tailored limits for login, signup, forgot password, reset tokens, and MFA based on risk.
+- The Redis client and connections must enforce **timeouts**, TLS/proper permissions, connection caps, and dedicated metrics; define a service degradation strategy if Redis fails.
+- Never treat a Redis limiter as the source of truth for **whether a password is right**. The password-hashing library and login policy remain responsible for authentication.
 
-### Thông báo lỗi khi bị giới hạn
+### Error Responses When Rate Limited
 
-HTTP **429 Too Many Requests** cùng header **Retry-After** là lựa chọn thường gặp cho một endpoint bị giới hạn tốc độ. Retry-After có thể chứa số giây dương hoặc ngày HTTP theo chuẩn; ví dụ trên sử dụng số giây.
+HTTP **429 Too Many Requests** with a **Retry-After** header is a standard choice for rate-limited endpoints. `Retry-After` may hold a positive number of seconds or an HTTP-date per standard; the example above uses seconds.
 
-Tuy nhiên, nếu chính sách bảo mật cố gắng tránh phân biệt một tài khoản tồn tại hay không, đừng trả các kiểu phản hồi hoàn toàn khác nhau **dựa trên trạng thái user**. Rate limit nên được áp dụng theo thứ tự và cách đo nhất quán, thông báo không tiết lộ email đã đăng ký hay chưa.
+However, if your security policy seeks to prevent distinguishing whether an account exists, do not return fundamentally different response styles **based on user state**. Rate limits must be applied in a consistent order and manner, with messages that never reveal whether an email is registered.
 
-## 8. Kết hợp per-IP với per-account và global limiter
+## 8. Combining Per-IP with Per-Account and Global Limiters
 
-**Một IP có thể là nhiều người**, và **một người tấn công có thể có nhiều IP**. Thiết kế có sức chống chịu thường có nhiều lớp:
+**One IP can represent many people**, and **one attacker can control many IPs**. Resilient designs typically stack multiple layers:
 
-| Lớp | Key gợi ý | Giảm nguy cơ | Hạn chế |
+| Layer | Suggested Key | Risk Mitigated | Limitations |
 | --- | --- | --- | --- |
-| Per-IP | Địa chỉ IP/prefix đã xác minh và chuẩn hóa. | Một nguồn gửi request quá nhanh. | Dễ né bằng IP phân tán; có thể chặn nhầm NAT. |
-| Per-account identifier | Định danh được chuẩn hóa/hashed theo chính sách, kể cả khi user không tồn tại. | Nhiều IP cùng nhắm một tài khoản. | Có nguy cơ bị dùng gây DoS cho nạn nhân; tránh tiết lộ tồn tại tài khoản. |
-| Per-IP + account | Cặp IP và định danh. | Nguồn IP cố thử một tài khoản. | Không thay thế limiter tổng theo account hoặc IP. |
-| Device/session risk | Device binding/đặc điểm rủi ro khi đáng tin cậy. | Phát hiện một số hành vi bot bất thường. | Device fingerprint có vấn đề riêng tư và dễ giả mạo. |
-| Global KDF concurrency | Số phép Argon2id/scrypt đang chạy. | RAM/CPU cạn khi có nhiều nguồn tấn công. | Không phân biệt được request tốt/xấu; cần hàng đợi và chính sách công bằng. |
-| Edge/WAF | Địa chỉ, ASN hoặc tín hiệu bot theo hạ tầng. | Chặn một phần lưu lượng trước app. | Có false positive; không được xem là xác thực danh tính. |
+| Per-IP | Verified and normalized IP/prefix. | Single source flooding requests. | Easily bypassed by distributed IPs; may hit NAT users. |
+| Per-account identifier | Normalized/hashed identifier per policy, even if user does not exist. | Many IPs targeting one account. | Can be abused to DoS a victim; avoid leaking account existence. |
+| Per-IP + account | Pair of IP and identifier. | One IP repeatedly guessing one account. | Does not replace standalone account or IP limiters. |
+| Device/session risk | Trusted device binding or risk traits. | Detects certain automated bot behaviors. | Device fingerprinting raises privacy issues and can be spoofed. |
+| Global KDF concurrency | Number of running Argon2id/scrypt ops. | RAM/CPU exhaustion under multi-source attacks. | Cannot tell good vs. bad requests apart; needs queues and fairness policies. |
+| Edge/WAF | Address, ASN, or infrastructure bot signals. | Sheds some traffic before hitting the app. | Has false positives; must not count as identity authentication. |
 
-Không nên chỉ giới hạn **lần đăng nhập thất bại** sau khi đã verify KDF: lúc đó server đã phải trả chi phí tài nguyên cho mỗi request. Một lớp **quota trên mọi attempt trước KDF** bảo vệ năng lực tính toán; các bộ đếm thất bại và tín hiệu rủi ro có thể bổ sung để giảm false positive ở người dùng hợp lệ.
+Do not limit **only failed logins** after running the KDF: by then the server has already paid the resource cost for every request. An **attempt quota before the KDF** protects compute capacity; failure counters and risk signals can supplement it to reduce false positives on legitimate users.
 
-**Không tạo cơ chế lockout quá dễ bị thao túng**: một đối thủ có thể cố tình gửi mật khẩu sai để khóa tài khoản người khác. Dùng giới hạn có thời hạn, tăng dần, kênh hỗ trợ và biện pháp xác minh bổ sung, thay vì khóa vĩnh viễn ngay sau một ngưỡng cố định.
+**Never build an easily abused lockout mechanism**: an adversary could intentionally send wrong passwords to lock out someone else's account. Use time-bounded, progressive limits, support channels, and additional verification instead of permanent bans after a fixed threshold.
 
-Với nhiều instance, mỗi lớp cần chia sẻ trạng thái hoặc có cơ chế phân bổ quota rõ ràng. Nếu bộ đếm theo account nằm cục bộ mỗi máy, đối thủ có thể được hưởng nhiều quota tùy số instance.
+Across multiple instances, each layer must share state or clearly allocate quotas. If per-account counters live locally on each host, adversaries multiply their effective quota by the instance count.
 
-## 9. Chống credential stuffing và botnet phân tán
+## 9. Defending Against Credential Stuffing and Distributed Botnets
 
-Credential stuffing khác brute force thuần túy: đối thủ mang **cặp tài khoản/mật khẩu đã lộ ở dịch vụ khác** để thử. Một IP chỉ gửi một hoặc hai request cho mỗi tài khoản, trong khi tổng request đến từ hàng nghìn IP.
+Credential stuffing differs from pure brute force: adversaries bring **account/password pairs leaked from other services** to test. Each IP may send only one or two requests per account, while total traffic spreads across thousands of IPs.
 
-Vì vậy per-IP limiting thường **không đủ**. Các dấu hiệu nên quan sát:
+Hence per-IP limiting alone is usually **insufficient**. Signals to watch:
 
-- Tỷ lệ thất bại cao trên **nhiều định danh**, cùng user agent hoặc mạng có dấu hiệu tự động hóa.
-- Nhiều IP khác nhau cùng thử **một tài khoản**.
-- Mức độ tăng bất thường ở endpoint login/reset/MFA.
-- Các lần đăng nhập thành công nhưng có mô hình rủi ro khác thường, ví dụ từ nguồn trước đó chủ yếu thất bại.
+- Elevated failure rates across **many identifiers**, sharing user agents or automation patterns.
+- Many distinct IPs testing **a single account**.
+- Unusual spikes on login/reset/MFA endpoints.
+- Successful logins carrying anomalous risk patterns, such as originating from sources that mostly failed beforehand.
 
-Biện pháp bổ sung:
+Additional defenses:
 
-1. Rate limit trên **định danh tài khoản đã chuẩn hóa**, kể cả với identifier không tồn tại, với cẩn trọng tránh enumeration.
-2. Theo dõi credential-stuffing signal và áp dụng **step-up authentication/MFA** khi phù hợp.
-3. Sử dụng password breach screening, khuyến khích passphrase dài, từ chối mật khẩu đã lộ và hỗ trợ xác thực kháng phishing.
-4. Bảo vệ phiên, token, thông báo đăng nhập bất thường và khả năng thu hồi session sau sự cố.
-5. Đặt ngưỡng và hành động khác nhau theo endpoint/rủi ro, tránh phạt toàn bộ người dùng sau NAT của cùng một tổ chức.
+1. Rate-limit by **normalized account identifier**, including non-existent identifiers, carefully avoiding enumeration.
+2. Monitor credential-stuffing signals and enforce **step-up authentication/MFA** when warranted.
+3. Use password breach screening, encourage long passphrases, reject leaked passwords, and support phishing-resistant authentication.
+4. Protect sessions and tokens, emit unusual-login alerts, and support session revocation after incidents.
+5. Set distinct thresholds and actions by endpoint/risk to avoid penalizing everyone behind an organization's NAT.
 
-**CAPTCHA không phải lá chắn duy nhất**: có thể bị vượt bằng dịch vụ giải CAPTCHA, tự động hóa nâng cao hoặc gây khó cho người dùng thật. Nếu áp dụng, nên dùng theo đánh giá rủi ro và kiểm chứng hiệu quả, không thay cho limiter, MFA và bảo vệ credential.
+**CAPTCHA is not a standalone shield**: it can be defeated by CAPTCHA-solving services or advanced automation, and adds friction for real users. Where applied, drive it via risk assessment and validate effectiveness—never use it in place of limiters, MFA, and credential protection.
 
-## 10. Rate limiting và chi phí của Argon2id/scrypt
+## 10. Rate Limiting and Argon2id/scrypt Resource Cost
 
-KDF memory-hard làm mỗi phép verify đắt hơn, nhưng cũng tạo nguy cơ **resource exhaustion** khi endpoint mở cho Internet.
+Memory-hard KDFs make every verification expensive, creating a **resource exhaustion** risk when endpoints face the Internet.
 
-Ví dụ nếu Argon2id dùng memory_cost = **65.536 KiB ≈ 64 MiB** trên một phép tính, **20 phép verify đồng thời** có thể cần gần **1,25 GiB vùng nhớ hashing**, chưa tính runtime, DB client, cache, allocator, worker và overhead. Đây là ước lượng cho ngân sách, không phải cam kết RSS chính xác.
+For example, if Argon2id uses `memory_cost = 65,536 KiB ≈ 64 MiB` per calculation, **20 concurrent verifications** require nearly **1.25 GiB of hashing memory**, before accounting for runtime, DB clients, caches, allocators, workers, and overhead. This is a budgeting estimate, not an exact RSS guarantee.
 
 ~~~text
 Rough KDF memory budget:
-    1 phép đang chạy   ~64 MiB
-    8 phép đang chạy   ~512 MiB
-   20 phép đang chạy   ~1.280 MiB (~1,25 GiB)
+    1 active op   ~64 MiB
+    8 active ops  ~512 MiB
+   20 active ops  ~1,280 MiB (~1.25 GiB)
 
-Đây là phần memory cost của KDF, không phải toàn bộ bộ nhớ process.
+This covers only KDF memory cost, not total process memory.
 ~~~
 
-Với **scrypt**, vùng nhớ ROMix chính thường ước lượng bằng **128 × N × r byte**; memory footprint thực tế cần đo theo thư viện và tham số p. Với bcrypt và PBKDF2, chi phí chủ yếu nằm ở CPU thay vì vùng RAM memory-hard lớn, nhưng vẫn có nguy cơ chiếm CPU khi bị flood.
+For **scrypt**, main ROMix memory is commonly estimated as **128 × N × r bytes**; actual memory footprint should be measured for your library and `p` parameter. For bcrypt and PBKDF2, cost lies primarily in CPU rather than large memory-hard buffers, though CPU saturation under floods remains a risk.
 
-### Một limiter đủ chưa?
+### Is One Limiter Enough?
 
-**Chưa.** Nếu giả sử có 100 IP cùng thực hiện 1 request tại một thời điểm, mỗi IP đều nằm dưới ngưỡng 10 request/phút nhưng server vẫn nhận 100 phép Argon2id đồng thời. Vì vậy cần thêm:
+**No.** Suppose 100 IPs each send 1 request simultaneously; every IP stays well below 10 requests/minute, yet the server still receives 100 concurrent Argon2id calls. You also need:
 
-- **Global hoặc per-instance semaphore** giới hạn số phép KDF chạy đồng thời.
-- **Hàng đợi có kích thước tối đa**, timeout và chính sách trả lỗi khi quá tải; không xếp vô hạn.
-- **Rate limiting theo IP và account** để giảm lưu lượng có chủ đích.
-- **Giám sát p50/p95/p99, CPU, peak RSS, queue depth, số 429 và timeout** dưới tải thực tế.
-- **Thử tải có kiểm soát** trước khi tăng cost, đảm bảo ngưỡng bảo mật được duy trì thay vì giảm tùy tiện để đạt SLO.
+- A **global or per-instance semaphore** capping concurrent KDF executions.
+- A **bounded queue** with timeouts and overload rejection policies—never queue unboundedly.
+- **Per-IP and per-account rate limiting** to curb targeted traffic.
+- **Monitoring of p50/p95/p99, CPU, peak RSS, queue depth, 429s, and timeouts** under realistic load.
+- **Controlled load testing** before raising cost so security parameters remain intact rather than being hastily lowered to meet SLOs.
 
-Không dùng rate limit làm lý do lưu mật khẩu bằng SHA-1/SHA-256 đơn thuần hoặc bỏ salt. Rate limiting chống đoán trực tuyến và DoS; password hashing chuyên dụng chống dò đoán **ngoại tuyến**.
+Never use rate limiting as an excuse to store passwords with plain SHA-1/SHA-256 or omit salts. Rate limiting counters online guessing and DoS; dedicated password hashing counters **offline** guessing.
 
-## 11. Redis không sẵn sàng: fail-open, fail-closed và graceful degradation
+## 11. When Redis Is Unavailable: Fail-Open, Fail-Closed, and Graceful Degradation
 
-Nếu ứng dụng phụ thuộc Redis cho limiter, Redis có thể timeout, mất kết nối, failover hoặc bị quá tải. Bỏ qua tình huống này có thể dẫn tới hai cực đoan:
+If the app relies on Redis for rate limiting, Redis can time out, disconnect, fail over, or overload. Ignoring this leads to two extremes:
 
-- **Fail-open hoàn toàn:** tất cả request được đi tiếp; đối thủ có thể lợi dụng downtime để flood phép KDF.
-- **Fail-closed hoàn toàn:** không ai có thể đăng nhập, tạo ra outage ngay cả khi DB và password verifier còn hoạt động.
+- **Full fail-open:** All requests proceed; adversaries can exploit the outage to flood KDF operations.
+- **Full fail-closed:** Nobody can log in, causing an outage even when the DB and password verifier are healthy.
 
-Không có chính sách tuyệt đối đúng cho mọi dịch vụ. Cần quyết định theo **mô hình rủi ro** và tài nguyên:
+No single policy fits every service. Choose based on your **threat model** and resources:
 
-| Tình huống | Hướng xử lý có thể chấp nhận | Điều cần giám sát |
+| Scenario | Acceptable Handling | What to Monitor |
 | --- | --- | --- |
-| Redis chậm ngắn hạn | Timeout nhanh; có thể dùng limiter dự phòng cục bộ ngắn hạn với hạn mức nghiêm hơn. | Tỷ lệ timeout, CPU/RAM KDF, số yêu cầu bị từ chối. |
-| Endpoint đặc quyền/khôi phục nhạy cảm | Có thể fail-closed hoặc yêu cầu kênh xác minh thay thế. | Tính sẵn sàng và sự cố xác thực. |
-| Đăng nhập thông thường | Chọn mode suy giảm phù hợp SLO và rủi ro; **không bỏ global KDF concurrency limit**. | p95/p99, login success và tỷ lệ từ chối. |
-| Mất trạng thái limiter sau failover | Có thể reset một phần quota nếu counter chưa được replicate. | Tốc độ request bất thường sau failover, khả năng khôi phục. |
-| Lạm dụng chính Redis bằng key cardinality cao | Giới hạn TTL, phân vùng namespace, giám sát số key và eviction. | Memory usage, evicted keys, command latency. |
+| Brief Redis slowdown | Fast timeout; optionally fall back briefly to a stricter local limiter. | Timeout rate, KDF CPU/RAM, rejected requests. |
+| Privileged / sensitive recovery endpoints | Can fail closed or require an alternate verification channel. | Availability and auth incidents. |
+| Standard login | Choose degraded mode matching SLO and risk; **never drop global KDF concurrency limits**. | p95/p99, login success, rejection rate. |
+| Limiter state lost after failover | Quotas may partially reset if counters were not replicated. | Unusual request rates post-failover, recovery behavior. |
+| Redis abused via high key cardinality | Enforce TTLs, namespace partitioning, key-count caps, and eviction monitoring. | Memory usage, evicted keys, command latency. |
 
-**Lưu ý:** Nếu dùng limiter dự phòng **tại từng instance**, quota không còn được chia sẻ toàn cluster. Nó chỉ là biện pháp giảm thiệt hại, không thể coi là giữ nguyên chính sách toàn cục.
+**Note:** With a **per-instance** fallback limiter, quotas are no longer shared cluster-wide. It is purely a damage-control measure, not a replacement for the global policy.
 
-Hệ thống nên mô tả rõ **điều gì xảy ra khi không tính được limit** trong runbook: từ chối, chấp nhận có điều kiện hay chuyển sang chế độ suy giảm. Không để exception khiến middleware bỏ qua tất cả kiểm soát an toàn một cách vô tình.
+Runbooks should explicitly document **what happens when limits cannot be evaluated**: reject, conditionally admit, or enter degraded mode. Never let an unhandled exception cause middleware to silently bypass all security controls.
 
-## 12. Metrics, kiểm thử và vận hành
+## 12. Metrics, Testing, and Operations
 
-### Các metric cần thu thập
+### Metrics to Collect
 
-Một limiter đúng về mặt thuật toán nhưng có ngưỡng sai vẫn gây khó chịu hoặc không bảo vệ được dịch vụ. Nên đo:
+An algorithmically correct limiter with miscalibrated thresholds still frustrates users or fails to protect the service. Measure:
 
-| Nhóm metric | Ví dụ | Mục đích |
+| Metric Group | Examples | Purpose |
 | --- | --- | --- |
-| **Lưu lượng** | Requests/second theo endpoint, mã phản hồi, số bucket đang hoạt động. | Nhận biết đợt tăng đột biến và định cỡ hệ thống. |
-| **Hạn chế** | Tỷ lệ 429, thời gian Retry-After, số nguồn bị giới hạn. | Kiểm tra ngưỡng có quá chặt/quá lỏng. |
-| **Sai lệch người dùng thật** | Tỷ lệ đăng nhập hợp lệ bị rate limit tại mạng doanh nghiệp/CGNAT. | Đánh giá false positive theo môi trường chia sẻ IP. |
-| **Tài nguyên KDF** | Argon2id p95/p99, CPU, peak RSS, số tác vụ đang chạy. | Kiểm soát DoS do password verification. |
-| **Hạ tầng limiter** | Redis latency, timeout, memory/eviction, failover. | Phát hiện limiter trở thành điểm nghẽn. |
-| **Tấn công phân tán** | Nhiều IP nhắm một identifier, số tài khoản khác nhau được thử. | Biết lúc nào per-IP limit đang bị né. |
+| **Traffic** | Requests/second by endpoint, response codes, active bucket count. | Spot spikes and size capacity. |
+| **Throttling** | 429 rate, `Retry-After` durations, throttled source count. | Check whether thresholds are too tight or too loose. |
+| **Real-user impact** | Legitimate login throttle rate on corporate/CGNAT networks. | Assess false positives across shared-IP environments. |
+| **KDF resources** | Argon2id p95/p99, CPU, peak RSS, in-flight tasks. | Control password-verification DoS. |
+| **Limiter infra** | Redis latency, timeouts, memory/evictions, failovers. | Detect if the limiter itself becomes a bottleneck. |
+| **Distributed attacks** | Multiple IPs targeting one identifier; distinct accounts probed. | Identify when per-IP limits are being evaded. |
 
-**Quyền riêng tư:** IP là dữ liệu có khả năng định danh cá nhân tùy bối cảnh. Không đưa IP thô vào mọi log hoặc dashboard chỉ vì dễ thao tác; cân nhắc HMAC cho khóa bucket, thời hạn lưu và quyền truy cập. Nếu dùng HMAC, cần quản lý vòng đời khóa: đổi khóa đột ngột sẽ tạo namespace bucket mới, tạm thời reset quota cũ; cần ghi nhận điều này trong kế hoạch vận hành.
+**Privacy:** Depending on context, IP addresses can be personally identifiable data. Avoid dumping raw IPs into every log or dashboard merely for convenience; consider HMAC-hashed bucket keys, retention limits, and access controls. If using HMAC, manage key lifecycle carefully: rotating the key creates a new bucket namespace and temporarily resets active quotas, which must be accounted for in operational plans.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| Dưới ngưỡng IP cho phép | Request đi tiếp tới account/global limiter rồi xác minh mật khẩu. |
-| Vượt ngưỡng IP | Phản hồi hạn chế nhất quán, không thực hiện verify KDF tốn RAM. |
-| Nhiều request đồng thời cùng IP | Bộ đếm nguyên tử; không cho vượt quota do race INCR/EXPIRE. |
-| Hai IP khác nhau | Có bucket độc lập nếu chính sách per-IP. |
-| IPv6 dạng đầy đủ và rút gọn | Cùng key sau chuẩn hóa. |
-| IPv4 và IPv4-mapped IPv6 | Cùng key sau xử lý mapped address. |
-| Client tự sửa X-Forwarded-For | Không đổi verified_client_ip nếu edge cấu hình đúng. |
-| Request đi trực tiếp qua đường bypass proxy | Bị chặn hoặc được xử lý theo trust boundary, không tin header giả. |
-| Nhiều người sau cùng IP NAT | Hạn mức và chính sách khôi phục giảm false positive; không khóa vĩnh viễn. |
-| Một user bị thử từ nhiều IP | Account limiter/risk controls vẫn phát hiện hoặc hạn chế. |
-| Redis restart hoặc failover | Hành vi suy giảm đúng chính sách; global KDF concurrency vẫn có hiệu lực. |
-| Client gửi payload rất lớn | Bị từ chối trước KDF theo giới hạn input/body. |
-| Request 429 | Có Retry-After hợp lệ nếu sử dụng, không lộ user tồn tại. |
-| Tăng Argon2id m/t/p | SLO và peak RAM được đo lại dưới tải và concurrency mới. |
-| Login thành công từ IP bị giới hạn | Không được âm thầm bỏ limiter chỉ vì thông tin đăng nhập có vẻ đúng. |
+| Below IP threshold | Request proceeds to account/global limiters and then password verification. |
+| Above IP threshold | Consistent throttled response; RAM-heavy KDF verification is not executed. |
+| Concurrent requests from same IP | Atomic counter; no quota overrun from `INCR`/`EXPIRE` races. |
+| Two different IPs | Independent buckets under a per-IP policy. |
+| Full vs. compressed IPv6 | Maps to the same key after normalization. |
+| IPv4 vs. IPv4-mapped IPv6 | Maps to the same key after mapped-address normalization. |
+| Client spoofs `X-Forwarded-For` | Does not alter `verified_client_ip` when the edge is configured properly. |
+| Direct request bypassing proxy | Blocked or handled per trust boundary; spoofed headers are ignored. |
+| Multiple users behind same NAT IP | Quotas and recovery policies curb false positives; no permanent lockout. |
+| One user targeted from many IPs | Account limiter/risk controls still detect or restrict attempts. |
+| Redis restart or failover | Degraded behavior matches policy; global KDF concurrency stays enforced. |
+| Client sends oversized payload | Rejected before KDF via input/body size limits. |
+| 429 response | Valid `Retry-After` if used; does not leak user existence. |
+| Increasing Argon2id `m/t/p` | SLO and peak RAM re-benchmarked under new load and concurrency. |
+| Valid login from rate-limited IP | Does not silently skip the limiter just because credentials appear valid. |
 
-### Một tình huống kiểm tra kiến trúc
+### An Architecture Review Scenario
 
-Giả sử API đăng nhập có 4 instance, mỗi instance có thể chạy tối đa **8 phép Argon2id song song**. Team thiết lập per-IP rate limit **10 request/60 giây** ở bộ nhớ cục bộ trên mỗi instance.
+Suppose a login API runs 4 instances, each capped at **8 concurrent Argon2id operations**. The team sets a per-IP rate limit of **10 requests / 60 seconds** in each instance's local memory.
 
-Đánh giá:
+Assessment:
 
-1. Với cùng một IP, request có thể phân bố qua nhiều instance; quota thực tế **không còn chắc là 10**. Cần shared limiter ở edge/Redis hoặc quota phân phối có chứng minh rõ.
-2. Trong một thời điểm, 4 × 8 = **32 phép KDF** có thể chạy, mỗi phép 64 MiB thì riêng vùng hashing có thể gần **2 GiB** trên toàn cluster. Đây là mức ước lượng, phải kiểm tra theo từng instance và overhead.
-3. Nếu kẻ tấn công dùng 100 IP khác nhau với mỗi IP một lần thử, mọi bucket đều dưới ngưỡng; chỉ lớp per-IP **không** ngăn tấn công này. Account limiter, bot mitigation và global KDF concurrency limit vẫn cần thiết.
-4. Người dùng từ một văn phòng có 200 nhân viên cùng IP có thể bị ảnh hưởng bởi quota 10/60s; cần điều chỉnh dựa trên dữ liệu thật và rủi ro, không mở ngoại lệ IP vô hạn một cách thiếu kiểm soát.
-5. Nếu Redis không hoạt động, chế độ dự phòng cần bảo vệ cả **login availability** và tài nguyên KDF; không tự biến rate limit thành một lời gọi có thể bỏ qua khi exception.
+1. For the same IP, requests spread across instances; the effective quota is **no longer guaranteed to be 10**. A shared limiter at the edge/Redis or a provably bounded distributed quota is required.
+2. At one instant, `4 × 8 = 32` **KDF operations** can run simultaneously; at 64 MiB each, hashing memory alone approaches **2 GiB** cluster-wide. This is an estimate and must be checked per instance alongside overhead.
+3. If an attacker uses 100 different IPs sending one attempt each, every bucket stays under the limit; per-IP alone **fails** to stop this attack. Account limiters, bot mitigation, and global KDF concurrency limits remain necessary.
+4. Users in a 200-employee office sharing one IP may be disrupted by a `10/60s` quota; tune using real data and risk analysis rather than opening unbounded IP allowlists.
+5. If Redis fails, the fallback mode must protect both **login availability** and KDF resources; never let exceptions skip rate limiting entirely.
 
-## 13. Sai lầm phổ biến và checklist triển khai
+## 13. Common Mistakes and Implementation Checklist
 
-| Sai lầm | Tại sao sai? | Cách làm đúng |
+| Mistake | Why Is It Wrong? | Right Practice |
 | --- | --- | --- |
-| Lấy IP từ X-Forwarded-For do client gửi. | Đối thủ có thể đổi key limiter tùy ý. | Tin chuỗi proxy/ingress đã xác minh, khóa đường bypass. |
-| Dùng IP của load balancer làm key. | Mọi người dùng bị gom vào một bucket. | Lấy verified client IP qua trusted proxy. |
-| Tạo bucket từ IPv6 chưa chuẩn hóa. | Một địa chỉ có thể có nhiều biểu diễn; IPv6 privacy address có thể xoay. | Chuẩn hóa và cân nhắc bucket theo prefix nếu phù hợp. |
-| Mỗi instance tự đếm rồi coi là quota toàn cluster. | Lưu lượng phân tán qua các instance tăng quota thực tế. | Shared limiter hoặc thiết kế quota có giới hạn phân phối. |
-| INCR và EXPIRE tách biệt không kiểm soát. | Crash giữa hai lệnh có thể để key không TTL. | Sử dụng script/transaction/primitive nguyên tử. |
-| Chặn IP vĩnh viễn sau vài lần sai. | Gây DoS đối với người dùng sau NAT và false positive. | Giới hạn có thời hạn, adaptive controls và quy trình khôi phục. |
-| Chỉ dùng IP limiter để chống credential stuffing. | Botnet dùng nhiều IP, mỗi IP ít request. | Kết hợp theo account/identifier và tín hiệu rủi ro. |
-| Chỉ đếm password sai sau khi đã chạy KDF. | Không bảo vệ CPU/RAM trước flood. | Áp quota cho mọi attempt trước KDF, bổ sung failed-attempt counters khi cần. |
-| Không giới hạn KDF concurrency. | Nhiều IP cùng gửi hợp lệ dưới quota vẫn có thể làm cạn RAM. | Semaphore/hàng đợi tối đa bên cạnh limiter. |
-| Tăng ngưỡng cho đến khi không còn 429. | Có thể bỏ mất khả năng cản tấn công. | Đo tradeoff giữa false positive, latency và security objective. |
-| Giảm Argon2id cost vì đã có per-IP limiter. | Không bảo vệ được dữ liệu hash khi DB bị lộ. | Giữ KDF mạnh và tài nguyên đủ, benchmark theo hạ tầng. |
-| Không định nghĩa hành vi khi Redis down. | Có thể vô tình fail-open hoặc gây outage. | Thiết kế graceful degradation/fail-closed rõ, giám sát lỗi. |
-| Log IP, password hoặc raw token tràn lan. | Tạo rủi ro riêng tư và lộ credential. | Log an toàn, key pseudonymized, retention và ACL. |
+| Extracting IP from client-sent `X-Forwarded-For`. | Adversaries rotate limiter keys arbitrarily. | Trust only verified proxy/ingress chains; block bypass routes. |
+| Using the load balancer's IP as the key. | All users collapse into one bucket. | Extract verified client IP via trusted proxy. |
+| Building buckets from unnormalized IPv6 strings. | One address has multiple representations; privacy addresses rotate. | Normalize addresses and consider prefix buckets where appropriate. |
+| Counting per instance and treating it as cluster quota. | Load-balanced traffic multiplies effective quota. | Use a shared limiter or explicitly partitioned quotas. |
+| Uncoordinated separate `INCR` and `EXPIRE`. | Crash between commands leaves keys without TTL. | Use atomic script/transaction/primitive. |
+| Permanently banning IPs after a few failures. | Causes DoS for NAT users and false positives. | Time-bounded limits, adaptive controls, and recovery workflows. |
+| Relying solely on IP limits against credential stuffing. | Botnets use many IPs with few requests each. | Combine with per-account/identifier limits and risk signals. |
+| Counting wrong passwords only after running KDF. | Fails to protect CPU/RAM against floods. | Apply attempt quotas before KDF; supplement with failure counters as needed. |
+| No KDF concurrency limit. | Many IPs staying under per-IP quota can still exhaust RAM. | Enforce semaphore / bounded queue alongside limiters. |
+| Raising thresholds until 429s disappear. | Can strip away attack prevention. | Balance false positives, latency, and security objectives. |
+| Lowering Argon2id cost because a per-IP limiter exists. | Leaves hashes unprotected if the DB leaks. | Maintain strong KDF and adequate resources; benchmark on target infra. |
+| Leaving Redis-down behavior undefined. | Can accidentally fail-open or cause an outage. | Define graceful degradation / fail-closed rules and monitor errors. |
+| Logging IPs, passwords, or raw tokens indiscriminately. | Creates privacy risks and credential exposure. | Log safely with pseudonymized keys, retention, and ACLs. |
 
-### Checklist cuối bài
+### End-of-Lesson Checklist
 
-1. **IP client** được xác định qua chuỗi reverse proxy đáng tin, không lấy trực tiếp từ forwarded header tự khai.
-2. IPv4/IPv6 được **parse và chuẩn hóa**; có chính sách rõ về exact IP so với prefix.
-3. Có lựa chọn thuật toán rate limiting và thông số **limit/window/burst** theo endpoint, đã đo trên lưu lượng thật.
-4. Bộ đếm dùng chung **nguyên tử** giữa các instance hoặc có phân phối quota được thiết kế rõ.
-5. Rate limit chạy **trước** Argon2id/scrypt/bcrypt/PBKDF2 verify; input lớn bị kiểm tra ngay tại edge.
-6. Có **account-based limiter và risk signals** để chống tấn công từ nhiều IP; tránh lockout làm hại nạn nhân.
-7. Có **global KDF concurrency limit**, hàng đợi có giới hạn và đo CPU/RAM/p95/p99.
-8. Phản hồi bị giới hạn nhất quán (ví dụ HTTP 429/Retry-After), không lộ tài khoản có tồn tại.
-9. Mật khẩu vẫn được lưu bằng **password hashing chuyên dụng với salt và cost**, không thay bằng SHA-256 đơn thuần.
-10. Đã xác định chính sách khi Redis/proxy gặp lỗi; kiểm thử spoofing, NAT, IPv6, race, distributed traffic và failover.
-11. Không đưa password, pepper, token hoặc dữ liệu riêng tư không cần thiết vào Redis key/log/metrics; có retention và phân quyền rõ.
-12. Theo dõi ngưỡng theo thời gian và điều chỉnh có kiểm chứng; **không đồng nhất số 429 thấp với một hệ thống an toàn**.
+1. **Client IP** is resolved through a trusted reverse-proxy chain, never taken directly from self-asserted forwarded headers.
+2. IPv4/IPv6 addresses are **parsed and normalized**; clear policy exists for exact IP vs. prefix grouping.
+3. Rate-limiting algorithm and **limit/window/burst** parameters are chosen per endpoint and benchmarked against real traffic.
+4. Counters are shared **atomically** across instances or use an explicitly designed quota distribution.
+5. Rate limiting runs **before** Argon2id/scrypt/bcrypt/PBKDF2 verification; oversized inputs are rejected at the edge.
+6. **Account-based limiters and risk signals** defend against multi-IP attacks while avoiding victim-harming lockouts.
+7. A **global KDF concurrency limit** and bounded queue are enforced with CPU/RAM/p95/p99 monitoring.
+8. Throttled responses are consistent (e.g., HTTP 429/`Retry-After`) without leaking account existence.
+9. Passwords are still stored via **dedicated password hashing with unique salts and cost**, never replaced with raw SHA-256.
+10. Failure policies for Redis/proxy outages are defined; tested for spoofing, NAT, IPv6, races, distributed traffic, and failover.
+11. Passwords, peppers, tokens, and unnecessary PII are excluded from Redis keys, logs, and metrics, with strict retention and access controls.
+12. Thresholds are monitored over time and tuned with evidence; **never equate low 429 counts with a secure system**.
 
-**Ghi nhớ:** Rate limit theo IP là **một lớp bảo vệ trực tuyến** chống lưu lượng xác thực bất thường và DoS đối với password hasher. Nó chỉ đáng tin khi **địa chỉ IP được lấy từ proxy tin cậy**, bộ đếm nhất quán giữa các instance, và ngưỡng không làm hại người dùng chung IP. Để bảo vệ đầy đủ cần phối hợp account-based throttling, giới hạn số phép KDF đồng thời, MFA/đánh giá rủi ro và Argon2id/scrypt/bcrypt/PBKDF2 được cấu hình đúng. **Rate limit không ngăn được dò đoán mật khẩu ngoại tuyến từ bản sao database.**
+**Remember:** Per-IP rate limiting is an **online defense layer** against abusive authentication traffic and DoS against the password hasher. It is trustworthy only when **IP addresses come from a trusted proxy**, counters stay consistent across instances, and thresholds do not harm shared-IP users. Full protection requires combining it with account-based throttling, concurrent KDF limits, MFA/risk assessment, and properly configured Argon2id/scrypt/bcrypt/PBKDF2. **Rate limiting does not stop offline password guessing against a stolen database copy.**
 
-**Tài liệu tham khảo:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html), [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html), [RFC 6585 — HTTP 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585), [Redis Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Khi triển khai cần đối chiếu tài liệu CDN/proxy, framework và Redis đúng phiên bản hạ tầng đang vận hành.
+**References:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html), [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html), [RFC 6585 — HTTP 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585), [Redis Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Always verify CDN/proxy, framework, and Redis documentation for the exact versions deployed in production.

@@ -1,12 +1,12 @@
-# Collapse whitespace trong Header canonicalization
+# Collapse Whitespace in Header Canonicalization
 
-> **Chương:** Header canonicalization  
-> **Bài học:** Collapse whitespace — chuẩn hóa khoảng trắng trong **giá trị HTTP header được ký** để client và server tính cùng canonical request trước khi xác minh HMAC.  
-> **Bối cảnh:** Xác thực HTTP request bằng shared secret, ký method, URI, header hoặc body theo hợp đồng. Bài học gắn việc chuẩn hóa header với Java 17/JCA, kiểm thử proxy/gateway, timestamp và nonce chống replay, key rotation, cũng như phân biệt xác thực với phân quyền.
+> **Chapter:** Header canonicalization  
+> **Lesson:** Collapse whitespace — normalizing whitespace inside **signed HTTP header values** so that client and server compute the same canonical request before verifying HMAC.  
+> **Context:** Authenticating HTTP requests with a shared secret, signing method, URI, headers, or body under a contract. The lesson connects header normalization with Java 17/JCA, proxy/gateway testing, timestamps and nonces for replay protection, key rotation, and distinguishing authentication from authorization.
 
-## 1. Vì sao whitespace trong header ảnh hưởng chữ ký HMAC?
+## 1. Why Does Whitespace in Headers Affect HMAC Signatures?
 
-Giả sử client ký một HTTP request:
+Suppose a client signs an HTTP request:
 
 ```http
 POST /v1/invoices?mode=commit HTTP/1.1
@@ -22,7 +22,7 @@ X-Signature: <base64url-hmac>
 {"invoiceId":"INV-101","amount":100000}
 ```
 
-Một proxy hoặc HTTP client khác có thể biểu diễn giá trị header này như:
+Another proxy or HTTP client might represent this header value as:
 
 ```text
 X-Request-Label:   monthly     invoices
@@ -30,147 +30,147 @@ x-request-label: monthly<TAB>invoices
 X-Request-Label: monthly invoices
 ```
 
-Ở đây, `<TAB>` minh họa **một ký tự HTAB** (byte `0x09`), không phải năm ký tự chữ cái. Trong một API mà `X-Request-Label` chỉ là nhãn gồm các từ cách nhau bằng khoảng trắng, ba dạng này có thể được quy ước là **cùng ý nghĩa**.
+Here, `<TAB>` illustrates **one HTAB character** (byte `0x09`), not five letter characters. In an API where `X-Request-Label` is simply a label of space-separated words, these three forms can be defined by convention as having the **same meaning**.
 
-Nếu client ký raw header value nhưng server ký giá trị đã thay đổi whitespace, HMAC sẽ khác dù hành động nghiệp vụ không đổi. **Collapse whitespace** là bước chuẩn hóa giá trị header theo một hợp đồng rõ ràng trước khi tạo chuỗi canonical.
+If the client signs the raw header value while the server signs a value whose whitespace changed, the HMAC will differ even though the business action has not changed. **Collapse whitespace** is the step of normalizing a header value under an explicit contract before producing the canonical string.
 
-Ví dụ hợp đồng của bài:
+Example from this lesson's contract:
 
 ```text
 raw:        "  monthly \t  invoices  "
 canonical:  "monthly invoices"
 ```
 
-Nhưng đây **không phải phép biến đổi an toàn cho mọi header**. Trong một số header, dấu cách bên trong giá trị trích dẫn hoặc payload có thể có ý nghĩa. Nếu bộ xác minh coi hai chuỗi khác nhau là cùng một giá trị trong khi backend lại xử lý khác nhau, kẻ tấn công có thể lợi dụng chênh lệch đó.
+However, this is **not a safe transformation for every header**. In some headers, spaces inside quoted values or payloads can carry meaning. If the verifier treats two distinct strings as the same value while the backend processes them differently, an attacker can exploit that discrepancy.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt SP, HTAB, OWS và các dạng whitespace không được phép.
-2. Biết chính xác khi nào có thể trim/collapse và khi nào phải giữ nguyên hoặc parse theo grammar của header.
-3. Tạo canonical header bytes ổn định: chuẩn hóa tên header, giá trị, thứ tự và signed-header list.
-4. Phát hiện duplicate headers, obs-fold, parser differential và các biến đổi proxy/gateway.
-5. Dùng Java 17 tính và xác minh HMAC trên canonical request, đồng thời không nhầm HMAC với chống replay hoặc phân quyền.
+1. Distinguish SP, HTAB, OWS, and disallowed whitespace forms.
+2. Know precisely when trimming/collapsing is safe and when values must be preserved or parsed per header grammar.
+3. Produce stable canonical header bytes: normalize header names, values, order, and signed-header list.
+4. Detect duplicate headers, obs-fold, parser differentials, and proxy/gateway transformations.
+5. Use Java 17 to compute and verify HMAC on canonical requests, while not confusing HMAC with replay protection or authorization.
 
-## 2. Hiểu đúng SP, HTAB, OWS và obs-fold
+## 2. Correctly Understanding SP, HTAB, OWS, and obs-fold
 
-Không phải mọi ký tự được gọi chung là “khoảng trắng” đều được xử lý giống nhau trong HTTP.
+Not every character loosely called "whitespace" is treated identically in HTTP.
 
-| Khái niệm | Bytes điển hình | Ý nghĩa khi làm canonicalization |
+| Concept | Typical bytes | Significance during canonicalization |
 | --- | --- | --- |
-| **SP** | `0x20` | Dấu cách ASCII; thường được cho phép trong giá trị một số header |
-| **HTAB** | `0x09` | Tab ngang; thường được tính vào optional whitespace ở vị trí được grammar cho phép |
-| **OWS** (*optional whitespace*) | Không hoặc nhiều SP/HTAB | Xuất hiện tại một số ranh giới cú pháp HTTP; không có nghĩa được xóa mọi SP/HTAB ở mọi vị trí |
-| **BWS** (*bad whitespace*) | SP/HTAB tại vị trí grammar không khuyến khích | Khi có quy tắc chuẩn, recipient có thể phải loại bỏ theo grammar; không dùng quy tắc chung tự suy |
-| **CR** | `0x0D` | Không được coi như SP trong thuật toán collapse của bài |
-| **LF** | `0x0A` | Không được coi như SP trong thuật toán collapse của bài |
-| **obs-fold** | CRLF theo sau bởi SP/HTAB trong cú pháp HTTP/1.x cũ | Cú pháp gập dòng lỗi thời, dễ tạo chênh lệch parser; profile bảo mật nên từ chối tại ranh giới có thể quan sát |
-| **NBSP** | Unicode U+00A0 | Không phải SP/HTAB HTTP; không được tự động chuyển thành SP |
-| **VT / FF** | `0x0B` / `0x0C` | Control characters, không nằm trong hai ký tự collapse của profile này |
+| **SP** | `0x20` | ASCII space; commonly permitted in some header values |
+| **HTAB** | `0x09` | Horizontal tab; typically counted as optional whitespace in grammar-permitted positions |
+| **OWS** (*optional whitespace*) | Zero or more SP/HTAB | Appears at certain HTTP syntax boundaries; does not mean deleting all SP/HTAB everywhere |
+| **BWS** (*bad whitespace*) | SP/HTAB in discouraged grammar positions | Where a standard rule exists, recipients may have to remove it per grammar; do not apply guessed generic rules |
+| **CR** | `0x0D` | Must not be treated as SP in this lesson's collapse algorithm |
+| **LF** | `0x0A` | Must not be treated as SP in this lesson's collapse algorithm |
+| **obs-fold** | CRLF followed by SP/HTAB in legacy HTTP/1.x syntax | Obsolete line-folding syntax prone to parser differentials; security profiles should reject at observable boundaries |
+| **NBSP** | Unicode U+00A0 | Not HTTP SP/HTAB; must not automatically become SP |
+| **VT / FF** | `0x0B` / `0x0C` | Control characters, outside this profile's two collapsible characters |
 
-### 2.1 Quy tắc collapse của bài: chỉ SP và HTAB
+### 2.1 This Lesson's Collapse Rule: Only SP and HTAB
 
-Đối với một số header đã được **hợp đồng cho phép** (ví dụ `X-Request-Label` trong bài), phép chuẩn hóa gồm hai bước:
+For certain headers **permitted by the contract** (e.g., `X-Request-Label` in this lesson), normalization has two steps:
 
-1. **Bỏ các SP/HTAB liên tiếp ở đầu và cuối giá trị**.
-2. **Thay mỗi dãy liên tiếp gồm một hoặc nhiều SP/HTAB giữa hai ký tự không phải SP/HTAB bằng đúng một SP (`0x20`)**.
+1. **Remove consecutive SP/HTAB at the start and end of the value**.
+2. **Replace each consecutive run of one or more SP/HTAB between two non-SP/HTAB characters with exactly one SP (`0x20`)**.
 
-Công thức minh họa:
+Illustrative pseudocode:
 
 ```text
 normalizeSignedValue(raw):
-    reject CR, LF, NUL, DEL và các control khác ngoài HTAB
+    reject CR, LF, NUL, DEL and other controls except HTAB
     trim only SP/HTAB from both ends
     replace each internal [SP HTAB]+ run with a single SP
 ```
 
-Không dùng biểu thức chính quy `\s+` một cách mù quáng: ý nghĩa `\s` phụ thuộc ngôn ngữ/chế độ Unicode và có thể bao gồm CR, LF hoặc những ký tự ngoài SP/HTAB. Không dùng `String.trim()` hay `strip()` như một định nghĩa hợp đồng HTTP, vì chúng xử lý tập ký tự khác và không tự collapse các dãy ở giữa.
+Do not blindly use the `\s+` regular expression: the meaning of `\s` depends on language/Unicode mode and can include CR, LF, or characters outside SP/HTAB. Do not use `String.trim()` or `strip()` as an HTTP contract definition, as they process a different character set and do not collapse internal runs.
 
-**Quan trọng:** Động tác *collapse* chỉ nên dùng cho header có grammar và ngữ nghĩa nghiệp vụ cho phép. Tên header `X-Request-Label` của ví dụ là trường tùy chỉnh có format được kiểm soát; nó không phải bằng chứng rằng mọi header HTTP đều có thể collapse.
+**Important:** *Collapsing* should only be used for headers whose grammar and business semantics permit it. The example header name `X-Request-Label` is a custom field with a controlled format; it is not evidence that all HTTP headers can be collapsed.
 
-### 2.2 Ví dụ byte-level
+### 2.2 Byte-Level Examples
 
-| Raw value (ký hiệu hiển thị) | Canonical theo profile | Quyết định |
+| Raw value (display notation) | Canonical per profile | Decision |
 | --- | --- | --- |
-| `"monthly invoices"` | `"monthly invoices"` | Giữ nguyên |
-| `" monthly invoices "` | `"monthly invoices"` | Bỏ SP hai đầu |
-| `"\tmonthly\tinvoices\t"` | `"monthly invoices"` | HTAB thành SP, trim hai đầu |
-| `"monthly   invoices"` | `"monthly invoices"` | Thu gọn dãy SP |
-| `"monthly \t  invoices"` | `"monthly invoices"` | Thu gọn hỗn hợp SP/HTAB |
-| `"monthly"` | `"monthly"` | Không có dãy cần collapse |
-| `"   "` | Chuỗi rỗng | Từ chối nếu header bắt buộc không được rỗng |
-| `"monthly\r\n invoices"` | Không có canonical value | Từ chối CR/LF, không chấp nhận obs-fold |
-| `"monthly\ninvoices"` | Không có canonical value | Từ chối LF |
-| `"monthly\u00A0invoices"` | Không có canonical value | Từ chối NBSP trong profile ASCII của bài |
-| `"month\u0000ly"` | Không có canonical value | Từ chối NUL |
-| `"\"a  b\""` | Không collapse theo profile của bài | Dấu nháy và ngữ nghĩa quoted-string cần grammar riêng |
+| `"monthly invoices"` | `"monthly invoices"` | Keep unchanged |
+| `" monthly invoices "` | `"monthly invoices"` | Strip edge SPs |
+| `"\tmonthly\tinvoices\t"` | `"monthly invoices"` | HTAB becomes SP, trim both ends |
+| `"monthly   invoices"` | `"monthly invoices"` | Collapse SP run |
+| `"monthly \t  invoices"` | `"monthly invoices"` | Collapse mixed SP/HTAB |
+| `"monthly"` | `"monthly"` | No runs to collapse |
+| `"   "` | Empty string | Reject if required header cannot be empty |
+| `"monthly\r\n invoices"` | No canonical value | Reject CR/LF, do not accept obs-fold |
+| `"monthly\ninvoices"` | No canonical value | Reject LF |
+| `"monthly\u00A0invoices"` | No canonical value | Reject NBSP in this lesson's ASCII profile |
+| `"month\u0000ly"` | No canonical value | Reject NUL |
+| `"\"a  b\""` | Do not collapse per this profile | Quotes and quoted-string semantics require dedicated grammar |
 
-Trong bảng, chuỗi `\t`, `\r` và `\n` chỉ là cách **hiển thị** tab, CR và LF. Trong mã Java, chúng tương ứng ký tự control thực sự. Ví dụ thứ hai về NBSP là ký tự Unicode khác dấu cách ASCII, không được “làm sạch” thành SP.
+In the table, `\t`, `\r`, and `\n` are merely ways of **displaying** tab, CR, and LF. In Java code, they correspond to actual control characters. The second-to-last NBSP example is a Unicode character distinct from ASCII space and must not be "sanitized" into SP.
 
-## 3. Khi nào collapse làm thay đổi ngữ nghĩa?
+## 3. When Does Collapsing Change Semantics?
 
-Nguyên tắc bảo mật không chỉ là “client và server ra cùng HMAC”, mà còn là **những request cho cùng canonical bytes phải được backend hiểu theo cùng ngữ nghĩa của các trường đã ký**.
+The security principle is not just "client and server produce the same HMAC", but also that **requests yielding the same canonical bytes must be interpreted by the backend with the exact same semantics for the signed fields**.
 
-### 3.1 Header có thể áp dụng collapse khi có grammar riêng
+### 3.1 Headers Eligible for Collapsing Under a Dedicated Grammar
 
-Hãy thiết kế `X-Request-Label` chỉ nhận:
+Suppose we design `X-Request-Label` to accept only:
 
 ```text
 label = token *(SP token)
-token = một hoặc nhiều ký tự [A-Za-z0-9._-]
+token = one or more [A-Za-z0-9._-] characters
 ```
 
-Client có thể dùng SP/HTAB không đồng nhất trên wire; sau collapse, verifier kiểm tra giá trị chuẩn có khớp grammar `token *(SP token)` không. Backend sau đó dùng **chính giá trị chuẩn đã xác minh**, không đọc lại bản raw để diễn giải bằng quy tắc khác.
+Clients may use inconsistent SP/HTAB on the wire; after collapsing, the verifier checks whether the canonical value matches the `token *(SP token)` grammar. The backend then uses **that verified canonical value itself**, never re-reading the raw value to interpret it under another rule.
 
-Ví dụ:
+Example:
 
 ```text
 "  monthly\t invoices  " --> "monthly invoices"
 "  payment  batches  "  --> "payment batches"
-"\"payment  batches\""   --> TỪ CHỐI trong profile này
+"\"payment  batches\""   --> REJECT in this profile
 ```
 
-Dấu nháy kép bị từ chối vì grammar của label không hỗ trợ quoted-string. Nếu tương lai cần giữ khoảng trắng trong chuỗi trích dẫn, phải tạo parser/phiên bản hợp đồng mới.
+Double quotes are rejected because the label grammar does not support quoted-strings. If preserving spaces inside quoted strings is needed in the future, a new parser/contract version must be created.
 
-### 3.2 Header không được collapse tùy tiện
+### 3.2 Headers That Must Not Be Arbitrarily Collapsed
 
-| Header hoặc nhóm header | Vì sao không thể áp dụng một quy tắc chung? | Hướng xử lý |
+| Header or header group | Why can't a single generic rule apply? | Handling approach |
 | --- | --- | --- |
-| `Authorization` | Có cú pháp scheme và credentials riêng; dấu cách có thể nằm trong grammar | Dùng parser của scheme đã chọn; không collapse bí mật/credential tùy ý |
-| `Cookie` | Cú pháp cặp cookie và dấu phân cách theo quy tắc riêng | Phân tích theo grammar/chiến lược ký cookie đã đặc tả |
-| `Set-Cookie` | Ngữ nghĩa nhiều trường và thuộc tính riêng; thông thường là response header | Không gộp/collapse tùy tiện; tránh dùng logic request-header chung |
-| `Content-Type` | Có media type, parameters và có thể có quoted-string | Trong ví dụ chỉ cho đúng `application/json` sau kiểm tra định dạng; profile phức tạp cần parser riêng |
-| `Forwarded` và `X-Forwarded-*` | Liên quan proxy chain và trust boundary | Chỉ tin giá trị do gateway tin cậy làm sạch/tái tạo |
-| Structured fields | Có cú pháp chuẩn, whitespace theo grammar tương ứng | Dùng parser/serializer theo đúng chuẩn của field thay vì regex chung |
-| Header chứa token hoặc MAC bí mật | Encoding có thể không cho SP/HTAB bên trong | Kiểm tra cú pháp chính xác và từ chối format sai |
+| `Authorization` | Has scheme-specific and credential syntax; spaces may be part of grammar | Use parser of the chosen scheme; do not arbitrarily collapse secrets/credentials |
+| `Cookie` | Cookie pair syntax and delimiters follow specific rules | Parse per specified cookie grammar/signing strategy |
+| `Set-Cookie` | Multi-field semantics and dedicated attributes; typically a response header | Do not merge/collapse arbitrarily; avoid generic request-header logic |
+| `Content-Type` | Has media type, parameters, and possibly quoted-strings | In the example only allows exact `application/json` after format check; complex profiles need dedicated parsers |
+| `Forwarded` and `X-Forwarded-*` | Involves proxy chains and trust boundaries | Only trust values sanitized/rebuilt by a trusted gateway |
+| Structured fields | Has standard syntax, whitespace per corresponding grammar | Use standard field parser/serializer instead of generic regex |
+| Headers carrying tokens or secret MACs | Encoding may forbid internal SP/HTAB | Validate exact syntax and reject malformed formats |
 
-Ngay cả với header chỉ chứa một token, **thường không cần collapse nội bộ**. Phải giới hạn định dạng được chấp nhận. Chẳng hạn `X-Client-Id: partner-01` hợp lệ, nhưng `X-Client-Id: part ner-01` nên bị từ chối sau bước kiểm tra grammar; không cho khoảng trắng tạo một client ID khác.
+Even for headers containing a single token, **internal collapsing is usually unnecessary**. Accepted formats should be tightly constrained. For example, `X-Client-Id: partner-01` is valid, whereas `X-Client-Id: part ner-01` should be rejected at grammar validation; do not let whitespace create a different client ID.
 
-### 3.3 Một lỗi nghiêm trọng: verifier chuẩn hóa nhưng backend không chuẩn hóa
+### 3.3 A Serious Bug: Verifier Normalizes While Backend Does Not
 
-Giả sử verifier có hai giá trị:
+Suppose the verifier receives two values:
 
 ```text
 "tenant-a  admin"
 "tenant-a admin"
 ```
 
-Nếu verifier collapse thành cùng một chuỗi, nhưng backend dùng raw string như một định danh phân quyền riêng, hai request **có thể** trỏ đến hai tài nguyên khác nhau trong khi có cùng chữ ký. Đây là dạng *canonicalization collision*: nhiều đầu vào nghiệp vụ khác nhau bị gộp thành một biểu diễn ký.
+If the verifier collapses them to the same string, but the backend uses the raw string as a distinct authorization identifier, two requests **could** point to two different resources while sharing the same signature. This is a form of *canonicalization collision*: multiple distinct business inputs collapse into one signed representation.
 
-Giải pháp:
+Solution:
 
-- Chỉ collapse header đã biết rõ grammar và ngữ nghĩa.
-- Kiểm tra giá trị chuẩn **trước** khi dùng làm định danh.
-- Backend dùng **giá trị đã được xác minh**, không lấy lại raw value theo parser khác.
-- Với field có ngữ nghĩa nhạy cảm/không thể chứng minh tính tương đương, ký biểu diễn chính xác hoặc dùng grammar/parser chính thức.
-- Bất kỳ thay đổi nào trong canonicalization phải có version và test vector.
+- Only collapse headers whose grammar and semantics are well-understood.
+- Validate the canonical value **before** using it as an identifier.
+- The backend uses the **verified value**, without re-fetching the raw value via a different parser.
+- For fields with sensitive semantics or unproven equivalence, sign the exact representation or use a formal grammar/parser.
+- Any change to canonicalization must be versioned and have test vectors.
 
-## 4. Header canonicalization đầy đủ: name, value, order, signed-header set
+## 4. Complete Header Canonicalization: Name, Value, Order, Signed-Header Set
 
-Collapse whitespace là **một bước** trong canonicalization header, không phải toàn bộ quá trình. Một hợp đồng ký cần giải quyết bốn phần.
+Collapsing whitespace is **one step** in header canonicalization, not the entire process. A signing contract needs to address four parts.
 
-### 4.1 Tên header: case-insensitive, nhưng giá trị có grammar riêng
+### 4.1 Header Names: Case-Insensitive, While Values Have Their Own Grammar
 
-HTTP header field names không phân biệt chữ hoa/chữ thường. Ví dụ:
+HTTP header field names are case-insensitive. For example:
 
 ```text
 Content-Type
@@ -178,7 +178,7 @@ content-type
 CONTENT-TYPE
 ```
 
-được hiểu là cùng tên field. Một canonical profile có thể chuẩn hóa tên bằng cách chuyển **ASCII letters** sang chữ thường:
+are understood as the same field name. A canonical profile can normalize names by converting **ASCII letters** to lowercase:
 
 ```text
 Content-Type  -> content-type
@@ -186,28 +186,28 @@ X-Client-Id   -> x-client-id
 X-Key-Id      -> x-key-id
 ```
 
-Dùng parser HTTP bảo đảm tên field có cú pháp hợp lệ. Khi triển khai Java, có thể dùng `toLowerCase(Locale.ROOT)` sau khi giới hạn tên header đúng ASCII; không dựa vào locale máy chủ.
+Use an HTTP parser that ensures field names have valid syntax. In Java implementations, `toLowerCase(Locale.ROOT)` can be used after restricting header names to ASCII; do not depend on the server locale.
 
-**Không tự lowercase header value.** `Partner-01` và `partner-01` có thể là hai định danh khác nhau theo giao thức; HMAC phải ràng buộc đúng giá trị của từng field.
+**Do not automatically lowercase header values.** `Partner-01` and `partner-01` may be two different identifiers under the protocol; HMAC must bind the exact value of each field.
 
-### 4.2 Giá trị header: xác nhận quy tắc **theo tên field**
+### 4.2 Header Values: Validating Rules **Per Field Name**
 
-Giả sử signing profile của bài quy định:
+Suppose this lesson's signing profile specifies:
 
-| Header được ký | Cách xử lý value | Kiểm tra thêm |
+| Signed header | Value handling | Additional checks |
 | --- | --- | --- |
-| `content-type` | Trim SP/HTAB biên; chỉ cho đúng giá trị quy ước | Phải bằng `application/json` |
-| `x-client-id` | Trim SP/HTAB biên; không cho SP ở giữa | `[A-Za-z0-9._-]{1,64}` |
-| `x-key-id` | Trim SP/HTAB biên; không cho SP ở giữa | `[A-Za-z0-9._-]{1,64}` |
-| `x-nonce` | Trim SP/HTAB biên; không cho SP ở giữa | Base64URL không padding của 16 bytes |
-| `x-request-label` | Trim biên và collapse SP/HTAB bên trong | `token *(SP token)` theo hợp đồng minh họa |
-| `x-timestamp` | Trim SP/HTAB biên; không cho SP ở giữa | Unix seconds, chữ số thập phân không có dấu cộng |
+| `content-type` | Trim edge SP/HTAB; allow only agreed value | Must equal `application/json` |
+| `x-client-id` | Trim edge SP/HTAB; forbid internal SP | `[A-Za-z0-9._-]{1,64}` |
+| `x-key-id` | Trim edge SP/HTAB; forbid internal SP | `[A-Za-z0-9._-]{1,64}` |
+| `x-nonce` | Trim edge SP/HTAB; forbid internal SP | Unpadded Base64URL of 16 bytes |
+| `x-request-label` | Trim edges and collapse internal SP/HTAB | `token *(SP token)` per illustrative contract |
+| `x-timestamp` | Trim edge SP/HTAB; forbid internal SP | Unix seconds, decimal digits without plus sign |
 
-Hàm collapse có thể dùng chung để tạo **giá trị ứng viên**, nhưng tính hợp lệ và sự tương đương nghiệp vụ phải được kiểm tra **riêng theo từng header**. Trong một profile khác, chính SP/HTAB ở biên có thể bị coi là input không hợp lệ; đừng copy quy tắc này sang mọi API.
+A collapse helper may be shared to produce a **candidate value**, yet validity and business equivalence must be checked **separately per header**. In another profile, edge SP/HTAB itself might be considered invalid input; do not blindly copy this rule to every API.
 
-### 4.3 Thứ tự header: sắp xếp theo canonical name
+### 4.3 Header Order: Sort by Canonical Name
 
-Client và server có thể truyền các header theo thứ tự khác nhau mà HTTP handler vẫn xử lý giống nhau. Trong profile của bài, signed headers được sort theo tên ASCII chữ thường:
+Client and server may transmit headers in different orders while the HTTP handler still processes them identically. In this lesson's profile, signed headers are sorted by lowercase ASCII name:
 
 ```text
 content-type
@@ -218,7 +218,7 @@ x-request-label
 x-timestamp
 ```
 
-Mỗi dòng canonical là `name:value`, nối bằng LF (`0x0A`), không thêm khoảng trắng quanh dấu `:`:
+Each canonical line is `name:value`, joined by LF (`0x0A`), with no spaces around `:`:
 
 ```text
 content-type:application/json
@@ -229,39 +229,39 @@ x-request-label:monthly invoices
 x-timestamp:1795800000
 ```
 
-Bên cạnh phần value, profile nên ký **danh sách tên field đã chọn**, ví dụ:
+Alongside the values, the profile should sign the **list of selected field names**, for example:
 
 ```text
 content-type;x-client-id;x-key-id;x-nonce;x-request-label;x-timestamp
 ```
 
-Việc này giúp ràng buộc cấu trúc “đã ký những header nào”. Không cho client âm thầm loại `x-client-id` hoặc `x-timestamp` khỏi signed-header list để HMAC không còn bảo vệ trường quan trọng.
+This binds the structure of "which headers were signed". Do not allow the client to silently drop `x-client-id` or `x-timestamp` from the signed-header list so that HMAC stops protecting critical fields.
 
-### 4.4 Header trùng tên: reject, không chọn đại một giá trị
+### 4.4 Duplicate Header Names: Reject, Do Not Pick One Arbitrarily
 
-Trong nhiều HTTP stack, các dòng:
+In many HTTP stacks, these lines:
 
 ```http
 X-Client-Id: partner-01
 x-client-id: attacker
 ```
 
-có thể trở thành một danh sách giá trị, bị gộp bằng dấu phẩy, hoặc chỉ còn giá trị đầu/cuối tùy proxy và framework. Với những header thuộc profile ký của bài, **duplicate không được phép**. Phải phát hiện sau khi chuẩn hóa **tên** (không phân biệt case) và từ chối trước khi xác minh MAC.
+can become a list of values, be comma-joined, or retain only the first/last value depending on the proxy and framework. For headers in this lesson's signing profile, **duplicates are not permitted**. They must be detected after normalizing **names** (case-insensitively) and rejected before verifying the MAC.
 
-Không nên xử lý bằng:
+Do not handle this via:
 
 ```java
 String clientId = headers.getFirst("X-Client-Id");
-// Bỏ qua các header trùng còn lại: không an toàn nếu parser/gateway khác.
+// Ignores remaining duplicate headers: unsafe if parser/gateway differs.
 ```
 
-Nếu một proxy đã gộp header và làm mất thông tin duplicate trước khi đến verifier, ứng dụng có thể không còn phân biệt được request gốc. Cần đặt kiểm tra tại nơi vẫn quan sát được cấu trúc ban đầu, hoặc cấu hình proxy từ chối/gộp theo một chính sách đã kiểm chứng.
+If a proxy already merged headers and lost duplicate info before reaching the verifier, the application may no longer be able to distinguish the original request. Place the check where original structure is still observable, or configure the proxy to reject/merge under a verified policy.
 
-**Không gộp máy móc** các header có cú pháp list và các header không cho list. `Set-Cookie` là ví dụ điển hình không thể xử lý bằng phép nối dấu phẩy tổng quát; request signature profile nên giới hạn rõ field được phép ký và cách xử lý đa giá trị.
+**Do not mechanically merge** list-syntax headers and non-list headers. `Set-Cookie` is a classic example that cannot be handled by generic comma-joining; a request signature profile should strictly limit which fields can be signed and how multi-value fields are handled.
 
-## 5. Canonical HTTP request chứa phần header đã collapse
+## 5. Canonical HTTP Request Containing Collapsed Headers
 
-Giả sử API hóa đơn ký cả method, path/query, signed headers và body hash bằng HMAC-SHA256. Chuỗi canonical minh họa được định nghĩa:
+Suppose an invoicing API signs method, path/query, signed headers, and body hash using HMAC-SHA256. The illustrative canonical string is defined as:
 
 ```text
 request-hmac-header-ws-v1
@@ -278,15 +278,15 @@ x-timestamp:1795800000
 <sha256-hex-of-raw-body-bytes>
 ```
 
-Quy tắc byte-level:
+Byte-level rules:
 
-1. Encode toàn chuỗi thành UTF-8.
-2. Các dòng nối bằng **một byte LF `0x0A`**, không có LF cuối.
-3. Dòng đầu `request-hmac-header-ws-v1` phân biệt profile ký; dòng audience `invoices-api-prod` ràng buộc đích/môi trường.
-4. Method và request-target lấy từ HTTP request thật tại trust boundary đã thống nhất, không lấy từ một header tùy ý do client tự khai.
-5. Signed-header names được xác định bởi **server policy**; chuẩn hóa lowercase và sort; mỗi dòng field có dạng `name:normalized-value`.
-6. Hash body là SHA-256 của **raw body bytes** đã được xác định theo hợp đồng, không dùng JSON đã parse rồi serialize lại.
-7. Tính `HMAC_SHA256(secret, canonicalBytes)`; encode tag bằng Base64URL không padding.
+1. Encode the entire string as UTF-8.
+2. Lines are joined by **one LF byte `0x0A`**, with no trailing LF.
+3. First line `request-hmac-header-ws-v1` distinguishes the signing profile; audience line `invoices-api-prod` binds the target/environment.
+4. Method and request-target come from the real HTTP request at the agreed trust boundary, not from an arbitrary client-supplied header.
+5. Signed-header names are determined by **server policy**; lowercased and sorted; each field line has the form `name:normalized-value`.
+6. Body hash is SHA-256 of the **raw body bytes** defined by the contract, not parsed and re-serialized JSON.
+7. Compute `HMAC_SHA256(secret, canonicalBytes)`; encode tag as unpadded Base64URL.
 
 ```text
 canonicalBytes = UTF8(canonicalRequest)
@@ -294,23 +294,23 @@ tagBytes = HMAC_SHA256(sharedSecret, canonicalBytes)
 signature = BASE64URL_NO_PADDING(tagBytes)
 ```
 
-Trong ví dụ này, tag HMAC-SHA256 đầy đủ dài 32 bytes, biểu diễn Base64URL không padding dài 43 ký tự. Signature **không** được đưa vào chính chuỗi canonical; header chứa signature phải được parse/validate riêng.
+In this example, the full HMAC-SHA256 tag is 32 bytes long, represented in unpadded Base64URL as 43 characters. The signature is **not** placed inside the canonical string itself; the header carrying the signature must be parsed/validated separately.
 
-**Đây là hợp đồng tự thiết kế để học tập, không phải chuẩn chữ ký HTTP phổ quát.** Đối với API cụ thể, phải rà soát đủ dữ liệu ảnh hưởng đến action, routing, tenant và phân quyền. Nếu Host/authority, Content-Encoding hoặc header khác quyết định cách xử lý mà không được ký, cần bổ sung phạm vi ký hoặc ràng buộc chúng bằng một nguồn đáng tin.
+**This is a self-designed contract for learning, not a universal HTTP signature standard.** For a real API, review all data affecting action, routing, tenant, and permissions. If Host/authority, Content-Encoding, or other headers govern processing without being signed, expand the signing scope or bind them via a trusted source.
 
-## 6. Java 17: collapse header whitespace và xác minh HMAC
+## 6. Java 17: Collapsing Header Whitespace and Verifying HMAC
 
-Ví dụ dưới đây dùng duy nhất JDK 17. Chương trình có các điểm an toàn chính:
+The example below uses only JDK 17. Key safety highlights of the program:
 
-- Chỉ chấp nhận signed headers có tên ASCII hợp lệ; tên header được lower-case.
-- Từ chối giá trị có CR/LF, control characters khác HTAB, DEL hoặc ký tự non-ASCII **theo profile minh họa**.
-- Trim SP/HTAB hai đầu và collapse các dãy SP/HTAB giữa các ký tự thành một SP.
-- Validate riêng từng header theo grammar của profile; signed headers lặp bị từ chối.
-- Sort và ràng buộc danh sách signed headers; ký cả method, URI và SHA-256 raw body.
-- Dùng `Mac.getInstance("HmacSHA256")`, `Mac.init(key)`; so sánh bytes tag với `MessageDigest.isEqual`.
-- Demo **không** cài replay store, key resolver production, HTTP adapter hoặc authorization. Những việc này phải được thêm bên ngoài lõi HMAC.
+- Accepts only signed headers with valid ASCII names; header names are lowercased.
+- Rejects values containing CR/LF, control characters other than HTAB, DEL, or non-ASCII characters **per the illustrative profile**.
+- Trims leading/trailing SP/HTAB and collapses internal SP/HTAB runs into a single SP.
+- Validates each header individually per profile grammar; duplicate signed headers are rejected.
+- Sorts and binds the signed header list; signs method, URI, and SHA-256 of raw body.
+- Uses `Mac.getInstance("HmacSHA256")`, `Mac.init(key)`; compares tag bytes with `MessageDigest.isEqual`.
+- The demo does **not** implement a replay store, production key resolver, HTTP adapter, or authorization. Those must be added outside the HMAC core.
 
-Lưu thành `HeaderWhitespaceHmacDemo.java`:
+Save as `HeaderWhitespaceHmacDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -333,7 +333,7 @@ public final class HeaderWhitespaceHmacDemo {
     private static final String MAC_ALGO = "HmacSHA256";
     private static final String AUDIENCE = "invoices-api-prod";
 
-    // Cố định/sắp xếp bởi chính sách server, không do client chọn.
+    // Fixed/ordered by server policy, not chosen by client.
     private static final List<String> SIGNED_NAMES = List.of(
             "content-type",
             "x-client-id",
@@ -366,14 +366,14 @@ public final class HeaderWhitespaceHmacDemo {
         }
     }
 
-    // Demo chỉ hỗ trợ tên header chữ ASCII và dấu '-'.
+    // Demo only supports ASCII alphanumeric header names and '-'.
     private static boolean validHeaderName(String name) {
         return name != null
                 && name.matches("[A-Za-z0-9-]{1,64}");
     }
 
-    // Chỉ SP và HTAB: không dùng regex \s hoặc trim/strip.
-    // Từ chối CR/LF để không tạo hoặc nhận obs-fold.
+    // Only SP and HTAB: do not use \s regex or trim/strip.
+    // Reject CR/LF to neither create nor accept obs-fold.
     private static String collapseOws(String raw) {
         if (raw == null || raw.length() > 1024) {
             throw new IllegalArgumentException("Invalid header value");
@@ -389,7 +389,7 @@ public final class HeaderWhitespaceHmacDemo {
                 if (out.length() > 0) pendingSpace = true;
                 continue;
             }
-            // Profile ASCII đơn giản; từ chối mọi control/non-ASCII.
+            // Simple ASCII profile; reject all control/non-ASCII.
             if (c < 0x21 || c > 0x7e) {
                 throw new IllegalArgumentException(
                         "Control or non-ASCII header value");
@@ -399,7 +399,7 @@ public final class HeaderWhitespaceHmacDemo {
             out.append(c);
             pendingSpace = false;
         }
-        // Không append pendingSpace ở cuối => trim SP/HTAB.
+        // Do not append trailing pendingSpace => trims SP/HTAB.
         return out.toString();
     }
 
@@ -427,7 +427,7 @@ public final class HeaderWhitespaceHmacDemo {
             }
             String name = h.name().toLowerCase(Locale.ROOT);
             if (!SIGNED_NAMES.contains(name)) {
-                // Header không ký vẫn phải qua HTTP adapter/policy.
+                // Unsigned headers must still pass through HTTP adapter/policy.
                 continue;
             }
             if (result.containsKey(name)) {
@@ -465,7 +465,7 @@ public final class HeaderWhitespaceHmacDemo {
 
     static byte[] canonicalBytes(Request req)
             throws GeneralSecurityException {
-        // Cố định endpoint trong demo để không suy đoán method/URI.
+        // Fixed endpoint in demo to avoid guessing method/URI.
         if (!"POST".equals(req.method())
                 || !"/v1/invoices?mode=commit".equals(req.rawTarget())
                 || req.rawBody().length > 1_048_576) {
@@ -615,14 +615,14 @@ public final class HeaderWhitespaceHmacDemo {
 }
 ```
 
-Chạy bằng JDK 17 (không cần thư viện ngoài):
+Run with JDK 17 (no external libraries required):
 
 ```bash
 javac HeaderWhitespaceHmacDemo.java
 java HeaderWhitespaceHmacDemo
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Collapsed header: monthly invoices
@@ -635,37 +635,37 @@ Exact replay MAC valid: true
 Duplicate nonce header valid: false
 ```
 
-**Cách hiểu kết quả:**
+**How to interpret the output:**
 
-- Hai value chỉ khác chuỗi SP/HTAB được hợp đồng cho phép trở thành cùng canonical value nên HMAC khớp.
-- Đổi `monthly invoices` thành `monthly refunds` là đổi nội dung, không thể dùng MAC cũ.
-- CRLF không được chuyển thành SP; parser từ chối ngay tại bước dựng canonical.
-- Duplicate header `X-Nonce` và `x-nonce` là **cùng tên** theo quy tắc HTTP, nên bị từ chối.
-- Replay nguyên request vẫn cho HMAC đúng: ví dụ chưa có nonce store nên không được coi là hệ thống chống replay hoàn chỉnh.
-- Shared secret được tạo ngẫu nhiên trong demo **chỉ để thử nghiệm**. Production cần key resolver theo client ID, key ID, audience và thời gian hiệu lực.
+- Two values differing only in contract-permitted SP/HTAB sequences yield the same canonical value, so HMAC matches.
+- Changing `monthly invoices` to `monthly refunds` changes content; the old MAC cannot be used.
+- CRLF is not converted to SP; the parser rejects it immediately during canonical construction.
+- Duplicate headers `X-Nonce` and `x-nonce` are the **same name** per HTTP rules, so they are rejected.
+- Replaying the exact request still yields a valid HMAC: the example lacks a nonce store, so it must not be treated as a complete replay-protection system.
+- The randomly generated shared secret in the demo is **for testing only**. Production needs a key resolver keyed by client ID, key ID, audience, and validity window.
 
-### 6.1 Giới hạn và trách nhiệm của HTTP adapter
+### 6.1 Limitations and HTTP Adapter Responsibilities
 
-Mã ví dụ nhận một `List<Header>` đã được HTTP adapter trích xuất và giữ nguyên các header. Trong thực tế, một số framework **đã trim, unfold hoặc merge header** trước khi lớp ứng dụng nhìn thấy. Nếu cần phát hiện duplicate hay obs-fold gốc, phải cấu hình parser/gateway từ chối chúng tại ranh giới vẫn còn thông tin. Java code ở tầng business không thể phục hồi những bytes đã mất.
+The sample code accepts a `List<Header>` already extracted by an HTTP adapter with headers preserved intact. In practice, some frameworks **already trim, unfold, or merge headers** before the application layer sees them. If original duplicates or obs-fold must be detected, configure the parser/gateway to reject them at a boundary where that information still exists. Java code in the business layer cannot recover lost bytes.
 
-Ví dụ cũng **không phải grammar parser đầy đủ cho mọi HTTP field**: nó cố tình chỉ nhận header ASCII trong signing profile đơn giản. Khi ứng dụng cần header đa giá trị, quoted-string, structured fields hoặc Unicode, hãy thiết kế parser/profile cụ thể thay vì nới lỏng hàm `collapseOws` theo cảm tính.
+The example is also **not a full grammar parser for every HTTP field**: it deliberately accepts only ASCII headers within a simple signing profile. When an application needs multi-valued headers, quoted-strings, structured fields, or Unicode, design a specific parser/profile rather than intuitively loosening `collapseOws`.
 
-### 6.2 Vì sao không dùng regex thay mọi whitespace?
+### 6.2 Why Not Use Regex to Replace All Whitespace?
 
-Đây là một lỗi dễ mắc:
+Here is a common mistake:
 
 ```java
-// KHÔNG dùng cho mọi signed HTTP header:
+// DO NOT use for arbitrary signed HTTP headers:
 String canonical = raw.replaceAll("\\s+", " ").trim();
 ```
 
-Nó có thể xử lý CR, LF, form feed, vertical tab hoặc Unicode whitespace theo những cách không đúng với profile; đồng thời vẫn có thể làm sai giá trị trích dẫn. Trong ví dụ của chúng ta, xử lý thủ công chỉ cho **SP/HTAB** và từ chối ký tự ngoài hợp đồng.
+It can process CR, LF, form feed, vertical tab, or Unicode whitespace in ways inconsistent with the profile, and can still corrupt quoted values. In our example, manual processing accepts only **SP/HTAB** and rejects characters outside the contract.
 
-Nếu thực sự dùng regex, cần một regex chặt và các bước kiểm tra input **trước** chuẩn hóa, đồng thời hiểu rõ sự khác nhau giữa biểu thức regular expression, Java string escaping và behavior của HTTP parser. Cách viết thủ công dễ kiểm toán hơn cho bài học này.
+If regex is genuinely used, a strict regex and input validation steps **before** normalization are needed, alongside clear understanding of differences between regular expressions, Java string escaping, and HTTP parser behavior. Manual code is easier to audit for this lesson.
 
-## 7. Proxy/gateway: whitespace có thể biến đổi ở đâu?
+## 7. Proxy/Gateway: Where Can Whitespace Change?
 
-Một request HTTP thường đi qua client library, CDN, load balancer, API gateway, reverse proxy rồi tới service Java. Mỗi tầng có thể chuẩn hóa hoặc từ chối một số cú pháp header.
+An HTTP request typically passes through a client library, CDN, load balancer, API gateway, reverse proxy, and finally a Java service. Each layer may normalize or reject certain header syntaxes.
 
 ```mermaid
 sequenceDiagram
@@ -673,130 +673,130 @@ sequenceDiagram
     participant G as Gateway
     participant V as HMAC verifier
     participant B as Business API
-    C->>G: Headers với SP/HTAB + HMAC
-    G->>G: HTTP parsing, có thể trim/unfold/merge
-    G->>V: Headers quan sát được tại trust boundary
+    C->>G: Headers with SP/HTAB + HMAC
+    G->>G: HTTP parsing, may trim/unfold/merge
+    G->>V: Headers observed at trust boundary
     V->>V: Reject ambiguous headers
-    V->>V: Collapse chỉ theo signing profile
-    V->>V: Dựng canonical request, kiểm tra MAC
-    alt MAC sai / cấu trúc không an toàn
-        V-->>C: Từ chối
-    else MAC đúng và anti-replay hợp lệ
-        V->>B: Identity + giá trị đã được xác minh
-        B->>B: Kiểm tra phân quyền và xử lý nghiệp vụ
+    V->>V: Collapse only per signing profile
+    V->>V: Build canonical request, check MAC
+    alt Invalid MAC / unsafe structure
+        V-->>C: Reject
+    else Valid MAC and anti-replay
+        V->>B: Identity + verified values
+        B->>B: Check authorization and process business logic
     end
 ```
 
-### 7.1 HTTP/1.1, HTTP/2 và các biến thể
+### 7.1 HTTP/1.1, HTTP/2, and Variants
 
-- HTTP/1.1 có request line và field lines. Một số triển khai cũ có thể xử lý obs-fold theo cách khác nhau. Với signed endpoints nên từ chối field values chứa CR/LF và yêu cầu gateway không tự động “sửa” input mơ hồ.
-- HTTP/2 và HTTP/3 biểu diễn method/path/authority qua pseudo-headers và field blocks theo cơ chế khác. Header field names theo HTTP/2 được viết thường; các điều kiện malformed message và whitespace vẫn phải được HTTP stack tuân thủ. Hợp đồng ký nên dựa trên **giá trị hợp lệ tại trust boundary**, không coi wire format HTTP/1.1 và HTTP/2 là chuỗi bytes giống nhau.
-- Khi gateway chuyển HTTP/2 → HTTP/1.1, tên header và cách biểu diễn có thể thay đổi. Nếu client và verifier dùng một quy tắc collapse giống nhau trên **giá trị tương đương đã được kiểm tra**, MAC sẽ ổn định; nhưng điều này **không cứu được** trường hợp proxy mất thông tin duplicate, thay đổi nội dung hoặc có parser differential.
+- HTTP/1.1 has a request line and field lines. Some legacy implementations may handle obs-fold differently. For signed endpoints, reject field values containing CR/LF and require the gateway not to automatically "repair" ambiguous input.
+- HTTP/2 and HTTP/3 represent method/path/authority via pseudo-headers and field blocks through a different mechanism. HTTP/2 header field names are lowercased; malformed message and whitespace constraints must still be enforced by the HTTP stack. The signing contract should rely on **valid values at the trust boundary**, not treating HTTP/1.1 and HTTP/2 wire formats as identical byte sequences.
+- When a gateway translates HTTP/2 → HTTP/1.1, header names and representations may change. If client and verifier use the same collapse rule on **validated equivalent values**, MAC remains stable; however, this **cannot rescue** cases where the proxy loses duplicate info, alters content, or introduces parser differentials.
 
-### 7.2 Những header proxy có thể khiến trust boundary thay đổi
+### 7.2 Headers Where Proxies Can Alter Trust Boundaries
 
-| Thành phần | Rủi ro | Biện pháp |
+| Component | Risk | Measure |
 | --- | --- | --- |
-| `Host` / HTTP/2 `:authority` | Host routing và audience có thể khác nhau | Ràng buộc audience/authority theo hợp đồng, không lấy tùy tiện từ header client |
-| `X-Forwarded-For` và `Forwarded` | Client có thể tự khai chuỗi proxy | Gateway xóa và tái tạo trong kênh tin cậy; chỉ tin hop được cho phép |
-| `X-Original-URI` / `X-Rewrite-URL` | Có thể được dùng để giả mạo target trước rewrite | Không tin khi chưa do gateway đáng tin tạo; lựa chọn điểm xác minh rõ |
-| `Content-Length` và `Transfer-Encoding` | Không đồng bộ framing giữa proxy/backend gây request smuggling | Xử lý ở HTTP parser/gateway theo chuẩn; từ chối framing nhập nhằng, không dựa vào whitespace collapse |
-| Header nhiều giá trị | Có thể bị proxy gộp/chọn một giá trị | Định nghĩa duplicate/list semantics; reject trường nhạy cảm trùng |
-| `Content-Encoding` | Body có thể được giải nén hoặc biến đổi | Ký raw body bytes theo hợp đồng ở điểm xác minh và bảo đảm backend xử lý đúng payload |
+| `Host` / HTTP/2 `:authority` | Host routing and audience may diverge | Bind audience/authority per contract, never accept blindly from client headers |
+| `X-Forwarded-For` and `Forwarded` | Client can spoof proxy chain | Gateway strips and rebuilds on trusted channel; trust only allowed hops |
+| `X-Original-URI` / `X-Rewrite-URL` | Can be used to spoof pre-rewrite target | Distrust unless generated by trusted gateway; pick clear verification point |
+| `Content-Length` and `Transfer-Encoding` | Framing mismatch between proxy/backend causes request smuggling | Handle at HTTP parser/gateway per standard; reject ambiguous framing, never rely on whitespace collapse |
+| Multi-value headers | Proxy may merge/pick one value | Define duplicate/list semantics; reject duplicate sensitive fields |
+| `Content-Encoding` | Body may be decompressed or transformed | Sign raw body bytes per contract at verification point and ensure backend processes matching payload |
 
-Không thể giải quyết request smuggling hoặc trust-boundary confusion chỉ bằng thay khoảng trắng trước HMAC. Nếu proxy và backend không thống nhất request nào đang được xử lý, **chữ ký đúng trên một biểu diễn vẫn có thể không bảo vệ thao tác thật**.
+You cannot solve request smuggling or trust-boundary confusion simply by replacing whitespace before HMAC. If proxy and backend disagree on which request is being processed, **a valid signature over one representation may still fail to protect the real operation**.
 
-### 7.3 Hợp đồng ký cần nói rõ việc trim/collapse diễn ra ở đâu
+### 7.3 The Signing Contract Must Specify Where Trim/Collapse Occurs
 
-Một lựa chọn là đặt verifier tại API gateway trước khi rewrite URI/headers. Lựa chọn khác là xác minh tại backend với request **sau biến đổi**, nhưng client và gateway phải có hợp đồng về biểu diễn sẽ được ký/xác minh.
+One option is placing the verifier at the API gateway before URI/header rewrites. Another option is verifying at the backend on the **post-transform** request, but client and gateway must share a contract regarding the representation to be signed/verified.
 
-Đừng để hai tầng cùng canonicalize theo cách riêng:
+Do not let two layers canonicalize independently:
 
 ```text
 Client: collapse HTAB -> SP
-Gateway: merge duplicate fields bằng dấu phẩy
-Verifier: lấy value đầu tiên
-Backend: lấy value cuối cùng
+Gateway: merge duplicate fields with comma
+Verifier: take first value
+Backend: take last value
 ```
 
-Tình huống này có thể làm verifier và backend sử dụng dữ liệu khác nhau. Hãy thiết kế các bước **validation → canonicalization → verification → authorization/processing** với cùng dữ liệu đã được xác minh, không phân tích lại header bằng parser khác ở tầng nghiệp vụ.
+This situation can cause the verifier and backend to use different data. Design the steps **validation → canonicalization → verification → authorization/processing** over the exact same verified data, without re-parsing headers using another parser in the business layer.
 
-## 8. Collapse whitespace, replay protection và key rotation
+## 8. Collapse Whitespace, Replay Protection, and Key Rotation
 
-### 8.1 Collapse không thay thế timestamp và nonce
+### 8.1 Collapsing Does Not Replace Timestamp and Nonce
 
-Một request giữ nguyên HMAC, headers, method, URI và body vẫn có thể được phát lại. Dù whitespace đã chuẩn hóa đúng, tag vẫn khớp.
+A request keeping the same HMAC, headers, method, URI, and body can still be replayed. Even with whitespace properly normalized, the tag still matches.
 
-Để chống replay:
+To prevent replay:
 
-1. Timestamp và nonce phải xuất hiện trong các signed headers/canonical request.
-2. Server kiểm tra signed timestamp trong cửa sổ chấp nhận, ví dụ ±300 giây.
-3. Nonce phải được sinh từ CSPRNG; server claim một lần trong replay store chia sẻ bằng thao tác nguyên tử.
-4. TTL dấu nonce phải bao phủ toàn bộ thời gian request có thể còn hợp lệ; với cửa sổ ±300 giây, trường hợp nhận sớm nhất có thể dẫn đến thời hạn gần 600 giây, cộng margin phù hợp.
-5. Nếu replay store timeout, failover hoặc trả kết quả không rõ ràng thì **fail closed**, không chạy nghiệp vụ.
+1. Timestamp and nonce must appear in signed headers/canonical request.
+2. The server checks the signed timestamp within an acceptance window, e.g., ±300 seconds.
+3. The nonce must be generated from a CSPRNG; the server claims it once in a shared replay store via an atomic operation.
+4. Nonce TTL must cover the entire time the request could remain valid; with a ±300-second window, earliest-arrival cases can yield a validity span near 600 seconds, plus an appropriate margin.
+5. If the replay store times out, fails over, or returns an unclear result, **fail closed** and do not run business logic.
 
-Mọi giá trị timestamp/nonce trước khi dùng phải được xác minh bằng HMAC. Đừng claim nonce dựa trên một header chưa được chứng thực.
+All timestamp/nonce values must be verified via HMAC before use. Never claim a nonce based on an unauthenticated header.
 
-### 8.2 Key rotation và phiên bản hợp đồng
+### 8.2 Key Rotation and Contract Versioning
 
-Một key resolver trong production cần ánh xạ:
+A production key resolver must map:
 
 ```text
 (clientId, keyId, audience, signingProfile)
     -> active shared secret + validity/rotation policy
 ```
 
-Sau khi chọn đúng secret, tính HMAC trên canonical bytes theo cùng profile whitespace mà client được phép dùng. Không thử mọi key hoặc mọi biến thể collapse cho đến khi gặp MAC khớp.
+After selecting the right secret, compute HMAC on canonical bytes using the exact whitespace profile the client is allowed to use. Never try all keys or all collapse variants until a MAC matches.
 
-**Thay đổi quy tắc whitespace** cũng là thay đổi hợp đồng ký. Nếu profile v1 giữ nguyên các SP nội bộ, còn v2 collapse SP/HTAB, phải version hóa và cung cấp test vectors mới. Không âm thầm fallback sang cách ít chặt chẽ hơn khi v2 không xác minh được, vì có thể tạo đường downgrade.
+**Changing whitespace rules** is also a signing contract change. If profile v1 preserves internal SPs while v2 collapses SP/HTAB, it must be versioned and provided with new test vectors. Do not silently fall back to a less strict method when v2 fails verification, as this can create a downgrade path.
 
-Key rotation có thể đổi `X-Key-Id` mà không cần đổi chính sách collapse nếu hợp đồng ký không thay đổi. Nonce replay store vẫn phải chặn phát lại request cũ trong phạm vi client/audience qua giai đoạn chuyển key.
+Key rotation can change `X-Key-Id` without changing the collapse policy if the signing contract remains unchanged. The nonce replay store must still block replaying old requests within the client/audience scope across the key transition period.
 
-### 8.3 HMAC hợp lệ không đồng nghĩa có quyền
+### 8.3 Valid HMAC Does Not Equal Authorization
 
-Header `X-Client-Id: partner-01` được ký đúng nghĩa là verifier có thể chứng thực request theo shared secret gắn với client đó, **không** có nghĩa client được phép tạo hóa đơn ở mọi tenant.
+A validly signed `X-Client-Id: partner-01` header means the verifier can authenticate the request with the shared secret bound to that client; it **does not** mean the client is permitted to create invoices in every tenant.
 
-Bước authorization phải kiểm tra action, resource, tenant và các giới hạn nghiệp vụ. Nếu client retry với nonce mới nhưng cùng idempotency key, backend cần bảo đảm không tạo hai hóa đơn hoặc hai giao dịch giống nhau. Nonce ngăn phát lại **một request đã ký**, không tự bảo đảm exactly-once cho nghiệp vụ.
+Authorization must check action, resource, tenant, and business limits. If a client retries with a new nonce but the same idempotency key, the backend must ensure it does not create two identical invoices or transactions. Nonces prevent replaying **one signed request**, not automatically guaranteeing business exactly-once semantics.
 
-## 9. Ma trận kiểm thử collapse whitespace
+## 9. Collapse Whitespace Test Matrix
 
-Test phải đi từ unit test tới kiểm thử tích hợp với proxy/gateway. Chỉ kiểm tra “Java ký rồi Java tự verify” bằng cùng một hàm collapse có thể che giấu sự khác biệt với client dùng ngôn ngữ khác hoặc HTTP stack thật.
+Tests must progress from unit tests to integration tests with proxies/gateways. Testing only "Java signs and Java verifies itself" with the same collapse function can conceal discrepancies with clients in other languages or real HTTP stacks.
 
-| Ca kiểm thử | Thay đổi | Kỳ vọng |
+| Test case | Change | Expected |
 | --- | --- | --- |
-| Baseline | Header theo đúng grammar, key/MAC hợp lệ | Qua bước HMAC |
-| SP ngoài value | Thêm/bớt SP ở hai đầu của label được phép | Cùng canonical value |
-| HTAB trong label | Đổi một dãy SP thành HTAB | Cùng canonical value theo profile |
-| SP/HTAB hỗn hợp | Nhiều dấu cách và tab liên tiếp | Collapse thành một SP |
-| Thay chữ trong label | `monthly invoices` → `monthly refunds` | MAC cũ sai |
-| Header name casing | `X-Client-Id` → `x-client-id` | Cùng canonical name |
-| Header value casing | `partner-01` → `Partner-01` | Không tự lower-case; từ chối/khác MAC |
-| Tên field có ký tự sai | Khoảng trắng hoặc control trong tên | Từ chối ở parser/verifier |
-| Value chứa CRLF | Obs-fold/line injection | Từ chối trước xác minh |
-| Value chứa LF | Newline injection | Từ chối |
-| Value chứa NUL/DEL | Control character | Từ chối |
-| Value chứa NBSP | Unicode whitespace ngoài profile ASCII | Từ chối |
-| Quoted-string có SP | `"a  b"` khi field không hỗ trợ quoted-string | Từ chối, không collapse mù |
-| Label toàn SP/HTAB | Sau collapse thành rỗng | Từ chối vì field bắt buộc |
-| Header ID có SP bên trong | `partner 01` | Từ chối theo grammar ID |
-| Header trùng khác casing | `X-Nonce` và `x-nonce` | Từ chối |
-| Header trùng bị proxy gộp | Một value có dấu phẩy | Từ chối nếu field không hỗ trợ list; kiểm thử tại gateway |
-| Đổi thứ tự headers | Cùng tập field nhưng thứ tự trên wire khác | Cùng canonical header lines |
-| Bỏ signed header | Thiếu `x-timestamp` hoặc `x-client-id` | Từ chối |
-| Client chọn signed-header list | Bỏ một field quan trọng khỏi danh sách khai báo | Từ chối theo server policy |
-| Đổi method/URI | Thay `POST`/query mà giữ tag | MAC sai |
-| Đổi body JSON raw bytes | Thay amount hoặc spacing của raw JSON | Body digest và MAC khác |
-| Gateway normalize OWS | Thay đổi SP/HTAB theo grammar đã ký | Cùng canonical khi thực sự tương đương |
-| Gateway unfold obs-fold | Tầng đầu đã chấp nhận input lỗi thời | Kiểm tra phải chặn trước khi mất thông tin |
-| HTTP/2 → HTTP/1.1 | Tên field được chuyển đổi | Cùng canonical semantics hoặc từ chối rõ ràng |
-| Key bị thu hồi | Prefix/headers đúng nhưng key inactive | Từ chối xác thực |
-| Replay nguyên request | MAC đúng và nonce đã dùng | Replay store từ chối |
-| Replay store timeout | Không chắc nonce mới | Fail closed |
-| HMAC đúng nhưng sai quyền | Client dùng resource/tenant không được phép | Authorization từ chối |
+| Baseline | Header matches grammar, valid key/MAC | Passes HMAC step |
+| Edge SP | Add/remove SP at both ends of allowed label | Same canonical value |
+| HTAB in label | Replace an SP run with HTAB | Same canonical value per profile |
+| Mixed SP/HTAB | Multiple consecutive spaces and tabs | Collapse to single SP |
+| Change word in label | `monthly invoices` → `monthly refunds` | Old MAC invalid |
+| Header name casing | `X-Client-Id` → `x-client-id` | Same canonical name |
+| Header value casing | `partner-01` → `Partner-01` | Do not auto-lowercase; reject/different MAC |
+| Field name with invalid char | Space or control in name | Reject at parser/verifier |
+| Value contains CRLF | Obs-fold/line injection | Reject before verification |
+| Value contains LF | Newline injection | Reject |
+| Value contains NUL/DEL | Control character | Reject |
+| Value contains NBSP | Unicode whitespace outside ASCII profile | Reject |
+| Quoted-string with SP | `"a  b"` when field does not support quoted-string | Reject, do not blindly collapse |
+| Label all SP/HTAB | Collapses to empty | Reject because field is required |
+| ID header with internal SP | `partner 01` | Reject per ID grammar |
+| Duplicate header differing in casing | `X-Nonce` and `x-nonce` | Reject |
+| Duplicate headers merged by proxy | Single comma-containing value | Reject if field does not support lists; test at gateway |
+| Reorder headers | Same field set but different wire order | Same canonical header lines |
+| Drop signed header | Missing `x-timestamp` or `x-client-id` | Reject |
+| Client chooses signed-header list | Drops critical field from declared list | Reject per server policy |
+| Change method/URI | Modify `POST`/query while keeping tag | MAC invalid |
+| Change raw JSON body bytes | Alter amount or raw JSON spacing | Body digest and MAC differ |
+| Gateway normalizes OWS | Changes SP/HTAB per signed grammar | Same canonical when truly equivalent |
+| Gateway unfolds obs-fold | First layer accepted obsolete input | Tests must block before info is lost |
+| HTTP/2 → HTTP/1.1 | Field names translated | Same canonical semantics or explicit rejection |
+| Revoked key | Prefix/headers valid but inactive key | Reject authentication |
+| Replay exact request | Valid MAC and already-used nonce | Replay store rejects |
+| Replay store timeout | Uncertain whether nonce is fresh | Fail closed |
+| Valid HMAC but unauthorized | Client accesses unauthorized resource/tenant | Authorization rejects |
 
-### 9.1 Golden test vectors
+### 9.1 Golden Test Vectors
 
-Tạo bộ vector cố định, dùng **secret thử nghiệm**:
+Create a fixed vector set using a **test secret**:
 
 ```text
 profile: request-hmac-header-ws-v1
@@ -818,51 +818,51 @@ expected_hmac_hex: <32-byte-tag-in-hex>
 expected_signature_base64url: <43-character-tag>
 ```
 
-Khi chạy test vector thật, những chỗ placeholder phải được thay bằng bytes/tag **đã tính độc lập**. Các test về CRLF, duplicate, quoted-string và bad Unicode nên được ghi là **expect rejection**, không phải tạo “giá trị canonical” giả để có thể so HMAC.
+When running actual test vectors, placeholders must be replaced with **independently computed** bytes/tags. Tests for CRLF, duplicates, quoted-strings, and bad Unicode should be marked **expect rejection**, rather than fabricating fake "canonical values" just to compare HMAC.
 
-### 9.2 Checklist code review
+### 9.2 Code Review Checklist
 
-1. Có nhận diện **đúng SP/HTAB** thay vì thay mọi Unicode whitespace hoặc `\s` không?
-2. Có reject CR/LF, obs-fold và các control characters **trước khi normalize** không?
-3. Có chuẩn hóa lowercase cho **header name**, đồng thời giữ value theo grammar riêng không?
-4. Có phát hiện duplicate signed headers ngay cả khi tên khác casing không?
-5. Có xác định rõ field nào được phép collapse và field nào phải giữ nguyên/parser-specific không?
-6. Backend có dùng **đúng giá trị đã được xác minh** thay vì lấy lại raw header không?
-7. Signed-header names có được cố định/kiểm soát bởi server policy và xuất hiện trong canonical bytes không?
-8. Có ký cả method, path/query, body hash, client/key ID, audience, timestamp/nonce theo hợp đồng không?
-9. HMAC có dùng key còn hiệu lực, so sánh tag bytes và chặn replay atomically không?
-10. Proxy/gateway có bảo toàn hoặc từ chối duplicate/obs-fold trước khi thông tin bị gộp không?
-11. Đổi canonical profile có version mới và kế hoạch migration không?
-12. Sau HMAC và nonce, authorization và idempotency nghiệp vụ có vẫn được thực thi không?
+1. Does it recognize **exact SP/HTAB** instead of replacing all Unicode whitespace or `\s`?
+2. Does it reject CR/LF, obs-fold, and control characters **before normalizing**?
+3. Does it normalize **header names** to lowercase while preserving values under their own grammars?
+4. Does it detect duplicate signed headers even when names differ in casing?
+5. Does it clearly define which fields allow collapsing and which must be preserved/parser-specific?
+6. Does the backend use the **exact verified value** instead of re-fetching the raw header?
+7. Are signed-header names fixed/controlled by server policy and included in canonical bytes?
+8. Does it sign method, path/query, body hash, client/key ID, audience, and timestamp/nonce per contract?
+9. Does HMAC use a currently valid key, compare tag bytes safely, and block replay atomically?
+10. Does the proxy/gateway preserve or reject duplicates/obs-fold before info is merged?
+11. Does changing a canonical profile have a new version and migration plan?
+12. After HMAC and nonce checks, are authorization and business idempotency still enforced?
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Tự triển khai collapse:** Viết một hàm nhận chuỗi chỉ có ASCII graphic, SP và HTAB, trả chuỗi đã trim biên và collapse dãy SP/HTAB. Dùng các test: `"  a\t b  "`, `"\ta\t\tb\t"`, `"a"`, `"  "`. Giải thích vì sao đầu vào rỗng bị header grammar của API từ chối dù hàm collapse có thể trả chuỗi rỗng.
+**Exercise 1 — Implement collapse yourself:** Write a function accepting strings containing only graphic ASCII, SP, and HTAB, returning a string with edge-trimmed and collapsed SP/HTAB runs. Use tests: `"  a\t b  "`, `"\ta\t\tb\t"`, `"a"`, `"  "`. Explain why empty input is rejected by the API's header grammar even though the collapse function can return an empty string.
 
-**Bài 2 — Regex không an toàn:** Thử `replaceAll("\\s+", " ")` với CRLF, VT và NBSP trong các chế độ Java khác nhau. Vì sao không nên dùng nó như định nghĩa chung của HTTP header canonicalization? Đề xuất bước validation trước normalization.
+**Exercise 2 — Unsafe regex:** Test `replaceAll("\\s+", " ")` with CRLF, VT, and NBSP under different Java modes. Why should it not be used as a general definition for HTTP header canonicalization? Propose validation steps before normalization.
 
-**Bài 3 — Header semantics:** Với một header có quoted-string chứa hai SP liên tiếp, giải thích tại sao collapse có thể làm thay đổi ngữ nghĩa. Thiết kế một grammar cho header tự tạo sao cho việc collapse được phép và chứng minh verifier/backend dùng cùng kết quả.
+**Exercise 3 — Header semantics:** Given a header containing a quoted-string with two consecutive SPs, explain why collapsing can alter semantics. Design a grammar for a custom header such that collapsing is allowed and prove verifier/backend use the same result.
 
-**Bài 4 — Duplicate headers:** Gửi `X-Client-Id: partner-01` và `x-client-id: attacker` qua gateway. Kiểm thử các tình huống gateway giữ danh sách, gộp bằng dấu phẩy hoặc chỉ giữ giá trị cuối. Trình bày nơi cần reject để không có chênh lệch giữa verifier và backend.
+**Exercise 4 — Duplicate headers:** Send `X-Client-Id: partner-01` and `x-client-id: attacker` through a gateway. Test scenarios where the gateway keeps a list, comma-joins, or keeps only the last value. State where rejection must occur to avoid discrepancy between verifier and backend.
 
-**Bài 5 — HMAC:** Dùng `HeaderWhitespaceHmacDemo` ký request với label chứa tab/khoảng trắng, xác minh với label đã collapse. Sau đó thay một từ trong label và giữ signature cũ. Tại sao ca đầu vẫn hợp lệ còn ca sau bị từ chối?
+**Exercise 5 — HMAC:** Use `HeaderWhitespaceHmacDemo` to sign a request with a label containing tabs/spaces, verifying against a collapsed label. Then change one word in the label while keeping the old signature. Why is the first case still valid while the second is rejected?
 
-**Bài 6 — Gateway và replay:** Gửi request HTTP/2 qua proxy sang HTTP/1.1, so sánh canonical header bytes theo test secret. Phát lại nguyên request có signature đúng: chứng minh chỉ collapse/HMAC không phát hiện replay, phải có timestamp/nonce store dùng chung.
+**Exercise 6 — Gateway and replay:** Send an HTTP/2 request through a proxy to HTTP/1.1, comparing canonical header bytes with a test secret. Replay the exact request with a valid signature: prove collapse/HMAC alone does not detect replay, requiring a shared timestamp/nonce store.
 
-**Bài 7 — Version migration:** Giả sử profile v1 ký raw field value và v2 collapse SP/HTAB trong label. Thiết kế version mới, test vectors và policy xác minh sao cho client không tùy chọn fallback về profile cũ để né các field bắt buộc.
+**Exercise 7 — Version migration:** Suppose profile v1 signs raw field values and v2 collapses SP/HTAB in labels. Design a new version, test vectors, and verification policy so clients cannot optionally fall back to the old profile to bypass required fields.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Collapse whitespace trong header của bài xử lý những ký tự nào? Có xử lý CR/LF hoặc NBSP không?
-2. Vì sao không thể áp dụng `trim()` hoặc regex `\s+` như quy tắc chung cho mọi HTTP header?
-3. Sự khác biệt giữa canonicalize header name và canonicalize header value là gì?
-4. Vì sao header như `Authorization`, `Cookie` hoặc header chứa quoted-string cần grammar riêng?
-5. Một request có hai `X-Nonce` khác nhau về casing của tên field phải xử lý thế nào?
-6. Nếu gateway đã gộp duplicate headers, verifier có thể luôn khôi phục cấu trúc gốc không?
-7. Vì sao nên ký danh sách signed-header names và không cho client tự bỏ những field bắt buộc?
-8. Nếu verifier collapse giá trị nhưng backend xử lý raw value khác, lỗi bảo mật nào có thể xảy ra?
-9. Collapse whitespace có giúp chặn request được phát lại nguyên vẹn không?
-10. Khi key rotation hoặc đổi canonical profile, tại sao cần kiểm tra policy và version?
-11. HMAC và nonce hợp lệ đã đủ chứng minh client có quyền thực hiện giao dịch chưa?
+1. Which characters does this lesson's header collapse whitespace process? Does it process CR/LF or NBSP?
+2. Why can't `trim()` or `\s+` regex be applied as a universal rule for all HTTP headers?
+3. What is the difference between canonicalizing a header name and canonicalizing a header value?
+4. Why do headers like `Authorization`, `Cookie`, or headers containing quoted-strings require dedicated grammars?
+5. How must a request with two `X-Nonce` headers differing in field name casing be handled?
+6. If a gateway already merged duplicate headers, can the verifier always reconstruct the original structure?
+7. Why should the signed-header names list be signed and clients prevented from dropping required fields?
+8. If the verifier collapses values while the backend processes raw values differently, what security flaw can arise?
+9. Does collapsing whitespace help block an intact replayed request?
+10. When rotating keys or changing canonical profiles, why must policy and version be checked?
+11. Are a valid HMAC and nonce enough to prove the client has permission to execute the transaction?
 
-**Ghi nhớ:** *Collapse whitespace* chỉ là **một phép chuẩn hóa có điều kiện** trong header canonicalization. Với signing profile được kiểm soát, có thể trim SP/HTAB ở biên và thay dãy SP/HTAB ở giữa bằng một SP, nhưng **phải từ chối control characters/obs-fold và kiểm tra grammar theo từng header**. Verifier, gateway và backend phải hiểu cùng header semantics, cùng bộ signed fields và cùng canonical bytes. Sau xác minh HMAC vẫn cần timestamp/nonce chống replay, key management, phân quyền và idempotency nghiệp vụ.
+**Remember:** *Collapse whitespace* is only **a conditional normalization** within header canonicalization. Under a controlled signing profile, edge SP/HTAB can be trimmed and internal SP/HTAB runs replaced by one SP, but **control characters/obs-fold must be rejected and per-header grammars validated**. Verifier, gateway, and backend must agree on header semantics, the signed field set, and canonical bytes. After HMAC verification, timestamp/nonce replay protection, key management, authorization, and business idempotency are still required.

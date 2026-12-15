@@ -1,131 +1,131 @@
 # Authentication success
 
-## 1. Vì sao cần ghi nhận xác thực thành công?
+## 1. Why record authentication success?
 
-Một hệ thống ghi rất kỹ những lần đăng nhập sai nhưng không ghi lần đăng nhập thành công. Khi một tài khoản bị sử dụng ngoài ý muốn, nhóm điều tra biết đã có nhiều lần thử nhưng không xác định được lúc nào hệ thống chấp nhận danh tính, luồng xác thực nào đã hoàn tất và phiên nào được tạo sau đó.
+A system carefully logs failed logins but does not log successful logins. When an account is used unexpectedly, the investigation team knows there were many attempts, but cannot determine when the system accepted the identity, which authentication flow completed, or which session was created afterward.
 
-**Authentication success** là sự kiện cho biết hệ thống đã chấp nhận một danh tính theo một hợp đồng xác thực xác định. Đây là một sự kiện bảo mật cần có ngữ nghĩa rõ, không chỉ một dòng log “login OK”.
+**Authentication success** is an event indicating that the system has accepted an identity under a defined authentication contract. It is a security event requiring clear semantics, not just a "login OK" log line.
 
-Ghi nhận thành công giúp liên kết hoạt động xác thực với việc thiết lập phiên, thay đổi trạng thái tài khoản và các hành động tiếp theo. Nó cũng hỗ trợ phát hiện những lần thành công bất thường, đối soát đường xử lý và kiểm tra việc thực thi chính sách xác thực.
+Recording successes links authentication activity to session establishment, account state changes, and subsequent actions. It also supports detecting anomalous successes, reconciling processing paths, and verifying authentication policy enforcement.
 
-Trong chương Logging và audit, mục tiêu là biến nhu cầu đó thành yêu cầu đo được: ghi đúng thời điểm, đúng chủ thể, đủ thông tin đối chiếu, không mang secret và có cơ chế phát hiện khi sự kiện không tới nơi lưu trữ.
+In the Logging and Auditing chapter, the goal is to turn that need into measurable requirements: logging at the right time, for the right subject, with enough correlation information, without carrying secrets, and with mechanisms to detect when events fail to reach storage.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định chính xác điều kiện để phát sinh một sự kiện xác thực thành công.
-- Phân biệt xác thực, cấp quyền, thiết lập phiên và phát hành token.
-- Thiết kế schema sự kiện và ranh giới tin cậy của từng field.
-- Đặc tả độ bền vững, retry, chống đếm trùng và bảo vệ audit.
-- Viết ca kiểm thử liên kết trạng thái nghiệp vụ với bằng chứng audit.
+- Precisely define the conditions for emitting an authentication success event.
+- Distinguish authentication, authorization, session establishment, and token issuance.
+- Design event schemas and trust boundaries for each field.
+- Specify durability, retries, deduplication, and audit protection.
+- Write test cases linking business state with audit evidence.
 
-## 2. Định nghĩa “thành công” tại một ranh giới cụ thể
+## 2. Defining "success" at a specific boundary
 
-### 2.1. Không lấy một bước trung gian làm kết quả cuối
+### 2.1. Do not treat an intermediate step as the final outcome
 
-Trong luồng đăng nhập yêu cầu password và OTP, password đúng mới chỉ hoàn tất một bước. Nếu OTP chưa được xác minh hoặc tài khoản không còn được phép xác thực, không được ghi sự kiện thành công cuối cùng của toàn bộ luồng.
+In a login flow requiring a password and OTP, a correct password completes only one step. If the OTP has not been verified or the account is no longer permitted to authenticate, the final success event for the entire flow must not be emitted.
 
-Một hợp đồng minh họa cho ứng dụng đa tenant:
+An illustrative contract for a multi-tenant application:
 
-> Sự kiện `AUTHENTICATION_SUCCEEDED` phát sinh khi ứng dụng đã hoàn tất các bước xác minh bắt buộc, chấp nhận principal từ nguồn tin cậy, áp dụng các điều kiện xác thực liên quan và hoàn tất chuyển trạng thái xác thực sang ACCEPTED cho một authentication ID cụ thể.
+> The `AUTHENTICATION_SUCCEEDED` event is emitted when the application has completed all mandatory verification steps, accepted the principal from a trusted source, applied relevant authentication conditions, and completed the state transition to ACCEPTED for a specific authentication ID.
 
-Các bước bắt buộc phụ thuộc luồng và chính sách được chọn. Không mặc định mọi luồng đều cần OTP, hoặc bất kỳ lần dùng hai cơ chế nào cũng có cùng mức bảo đảm.
+Mandatory steps depend on the chosen flow and policy. Do not assume every flow requires OTP, or that any use of two mechanisms provides the same assurance level.
 
-Nếu hệ thống cần quan sát từng bước, hãy dùng loại sự kiện riêng, chẳng hạn `AUTHENTICATION_STEP_VERIFIED`. Loại đó không được tính là một lần hoàn tất xác thực.
+If the system needs visibility into individual steps, use a separate event type, such as `AUTHENTICATION_STEP_VERIFIED`. That type must not be counted as an authentication completion.
 
-### 2.2. Chọn điểm chốt trạng thái để sự kiện có nghĩa nhất quán
+### 2.2. Choosing a state checkpoint so event semantics stay consistent
 
-Một mô hình tham chiếu có thể là:
+A reference model might be:
 
 ```text
-Bắt đầu một attempt do server quản lý
-  -> xác minh thông tin và các yếu tố bắt buộc
-  -> tạo kết quả đủ điều kiện để chấp nhận danh tính
-  -> hoàn tất chuyển trạng thái ACCEPTED
-     và ghi nhận sự kiện theo cơ chế bền vững đã chốt
-  -> tạo phiên hoặc phát hành token theo luồng riêng
-  -> gửi phản hồi cho client
+Start a server-managed attempt
+  -> verify credentials and mandatory factors
+  -> produce a result eligible to accept the identity
+  -> complete the ACCEPTED state transition
+     and record the event via the agreed durable mechanism
+  -> create session or issue token in its own flow
+  -> send response to client
 ```
 
-Trong mô hình này, việc so khớp password chưa phải điểm phát sinh sự kiện cuối. Sự kiện đại diện cho chuyển trạng thái ACCEPTED tại ứng dụng.
+In this model, password matching is not the final event emission point. The event represents the ACCEPTED state transition at the application.
 
-Một hệ thống khác có thể chọn ghi nhận một sự thật hẹp hơn, như bộ xác minh đã xác nhận một bằng chứng cụ thể. Khi đó, tên và mô tả sự kiện phải thể hiện phạm vi hẹp đó. Không dùng cùng một tên cho cả “password đúng” và “toàn bộ luồng đã được chấp nhận”.
+Another system may choose to record a narrower fact, such as a verifier confirming a specific piece of evidence. In that case, the event name and description must reflect that narrower scope. Do not use the same name for both "password valid" and "entire flow accepted."
 
-### 2.3. Những kết quả cần phân biệt
+### 2.3. Outcomes that must be distinguished
 
-| Kết quả | Có thể chứng minh điều gì? | Không tự chứng minh điều gì? |
+| Outcome | What can it prove? | What does it not automatically prove? |
 |---|---|---|
-| Một yếu tố được xác minh | Một bước trong ceremony đã đạt | Toàn bộ luồng đã hoàn tất |
-| Authentication accepted | Ứng dụng chấp nhận danh tính theo hợp đồng | Chủ thể có mọi quyền nghiệp vụ |
-| Session established | Trạng thái phiên đã được tạo theo hợp đồng | Client chắc chắn đã nhận và sử dụng phiên |
-| Token issued | Token đã được phát hành theo định nghĩa của dịch vụ | Người dùng đang hiện diện hoặc đã nhận token |
-| Authorization allowed | Một hành động được cho phép trong phạm vi cụ thể | Một lần xác thực mới vừa diễn ra |
-| HTTP 200 | Một response có status thành công theo giao thức | Danh tính đã được xác thực thành công |
+| One factor verified | One step in the ceremony succeeded | The entire flow completed |
+| Authentication accepted | Application accepted the identity per contract | The subject holds all business permissions |
+| Session established | Session state was created per contract | The client definitely received and used the session |
+| Token issued | Token was issued per the service's definition | The user is currently present or received the token |
+| Authorization allowed | An action is permitted within a specific scope | A new authentication just occurred |
+| HTTP 200 | A response has a protocol-level success status | The identity was successfully authenticated |
 
-Một người có thể xác thực thành công nhưng bị từ chối xuất báo cáo vì thiếu quyền. Audit phải cho phép thấy hai sự thật đó thay vì gộp thành một kết quả “đăng nhập thất bại”.
+A user may authenticate successfully yet be denied a report export due to missing permissions. Audit logs must reveal those two facts rather than collapsing them into a "login failed" result.
 
-Nếu tạo phiên thất bại sau khi authentication đã ACCEPTED, không sửa lịch sử thành “chưa từng xác thực thành công”. Ghi sự kiện tạo phiên thất bại theo hợp đồng và liên kết bằng authentication ID. Client có thể chỉ nhận thông báo chưa hoàn tất đăng nhập, nhưng sự thật nội bộ vẫn cần được mô tả chính xác.
+If session creation fails after authentication is ACCEPTED, do not rewrite history as "never authenticated successfully." Emit a session-creation-failed event per contract and link it via the authentication ID. The client may only receive a message that login did not complete, but internal truth must still be described accurately.
 
-## 3. Phạm vi với các luồng xác thực khác nhau
+## 3. Scope across different authentication flows
 
-### 3.1. Đăng nhập, step-up và xác thực lại
+### 3.1. Login, step-up, and re-authentication
 
-Một người có thể đăng nhập, sau đó xác thực tăng cường để thay đổi thông tin nhạy cảm. Hai ceremony có mục đích khác nhau và nên có authentication ID riêng, cùng liên kết tới ngữ cảnh liên quan nếu cần.
+A user may log in and later perform step-up authentication to change sensitive information. The two ceremonies serve different purposes and should have separate authentication IDs, linked to relevant context if needed.
 
-Không đếm step-up như một phiên đăng nhập mới nếu nó chỉ nâng mức bảo đảm của phiên hiện hữu. Schema cần có `flow` hoặc trường tương đương để phân biệt.
+Do not count step-up as a new login session if it only elevates the assurance level of an existing session. The schema needs a `flow` or equivalent field to distinguish them.
 
-Thành công của một ceremony cũng không có nghĩa mọi hành động tiếp theo đều được phép. Phân quyền và điều kiện hết hiệu lực vẫn cần được thi hành riêng.
+Success of a ceremony also does not mean all subsequent actions are permitted. Authorization and revocation/expiration conditions must still be enforced separately.
 
-### 3.2. Đăng nhập liên kết
+### 3.2. Federated login
 
-Nhà cung cấp danh tính báo thành công chưa đồng nghĩa ứng dụng đã chấp nhận người dùng. Ứng dụng còn phải xác minh thông điệp theo giao thức, ràng buộc với luồng đã bắt đầu, ánh xạ đúng chủ thể và kiểm tra điều kiện tài khoản theo chính sách.
+An identity provider reporting success does not mean the application has accepted the user. The application must still verify protocol messages, bind to the initiated flow, map the correct subject, and check account conditions per policy.
 
-Chỉ khi hoàn tất ranh giới chấp nhận của ứng dụng mới ghi sự kiện thành công của ứng dụng. Nếu cần ghi việc nhận một callback hoặc bằng chứng bên ngoài, đó là loại quan sát khác.
+Only upon completing the application's acceptance boundary should the application's success event be recorded. If receiving a callback or external evidence needs to be logged, that is a separate observation type.
 
-Định danh từ bên ngoài cần có namespace hoặc quan hệ ánh xạ phù hợp. Không mặc định cùng một chuỗi subject từ hai issuer khác nhau là cùng một tài khoản. Trường chủ thể trong audit nên lấy từ kết quả ánh xạ đã được tin cậy, không lấy trực tiếp từ tham số callback.
+External identifiers require appropriate namespaces or mapping relationships. Do not assume the same subject string from two different issuers represents the same account. The audit subject field should come from the trusted mapping result, not directly from callback parameters.
 
-### 3.3. Token refresh và kiểm tra token trên mỗi request
+### 3.3. Token refresh and per-request token checks
 
-Refresh token thành công không tự chứng minh người dùng vừa nhập credential hoặc xác thực lại. Tương tự, xác minh một token trên request đã đăng nhập không nhất thiết là một lần hoàn tất ceremony đăng nhập mới.
+A successful token refresh does not prove the user just entered credentials or re-authenticated. Similarly, verifying a token on an already logged-in request is not necessarily a new login ceremony completion.
 
-Nếu ghi những hoạt động này, đặt loại sự kiện và mục đích riêng. Không làm số lần đăng nhập tăng theo số request API chỉ vì middleware kiểm tra token trên mọi request.
+If recording these activities, assign separate event types and purposes. Do not inflate login counts based on API request volume simply because middleware checks tokens on every request.
 
-Ngược lại, nếu một service xác thực workload tại một ranh giới riêng, cần mô tả rõ chủ thể là workload, cơ chế nào được kiểm tra và sự kiện thành công đại diện cho lần thiết lập ngữ cảnh nào. Không gắn nhãn mọi chủ thể máy là người dùng.
+Conversely, if a service authenticates a workload at a dedicated boundary, clearly document that the subject is a workload, which mechanism was checked, and which context establishment the success event represents. Do not label every machine subject as a user.
 
-## 4. Rủi ro mà sự kiện cần hỗ trợ kiểm soát
+## 4. Risks the event must help control
 
-| ID | Tình huống | Hậu quả đối với audit và an toàn thông tin |
+| ID | Situation | Consequence for audit and information security |
 |---|---|---|
-| R-AUTH-01 | Ghi thành công ngay khi password đúng, trước MFA | Hồ sơ khẳng định sai rằng luồng đã hoàn tất |
-| R-AUTH-02 | Lấy subject hoặc tenant từ input chưa xác minh | Gán sự kiện cho sai người hoặc tenant |
-| R-AUTH-03 | Mất sự kiện sau khi chấp nhận authentication | Không đối soát được hoạt động đã thực sự được chấp nhận |
-| R-AUTH-04 | Retry tạo event ID mới cho cùng một sự kiện | Đếm trùng và làm sai chuỗi điều tra |
-| R-AUTH-05 | Log toàn bộ credential, token hoặc assertion | Kho audit trở thành nguồn lộ thông tin xác thực |
-| R-AUTH-06 | Mọi thành phần đều ghi cùng loại “login success” | Không biết đâu là sự kiện có thẩm quyền, đâu là quan sát lặp |
-| R-AUTH-07 | Người dùng đọc được sự kiện của tenant khác | Lộ lịch sử truy cập và quan hệ hoạt động |
-| R-AUTH-08 | Dùng thời điểm ingest làm thời điểm xác thực | Sai thứ tự phân tích khi pipeline bị trễ hoặc replay |
+| R-AUTH-01 | Logging success immediately when password is valid, before MFA | Records falsely assert the flow completed |
+| R-AUTH-02 | Taking subject or tenant from unverified input | Attributing events to the wrong user or tenant |
+| R-AUTH-03 | Losing events after accepting authentication | Unable to reconcile activities actually accepted |
+| R-AUTH-04 | Retries generating new event IDs for the same event | Double-counting and distorting investigation timelines |
+| R-AUTH-05 | Logging full credentials, tokens, or assertions | Audit store becomes a credential leakage source |
+| R-AUTH-06 | Every component logging the same "login success" type | Cannot distinguish authoritative events from duplicate observations |
+| R-AUTH-07 | Users reading events from other tenants | Exposing access history and activity relationships |
+| R-AUTH-08 | Using ingestion time as authentication time | Corrupting analysis order when pipeline lags or replays |
 
-Một sự kiện thành công không tự chứng minh hoạt động là hợp lệ theo ý định của chủ tài khoản. Người khác có thể đang sử dụng credential bị lộ. Giá trị của audit nằm ở việc ghi nhận chính xác hệ thống đã chấp nhận điều gì và hỗ trợ điều tra bằng những ngữ cảnh được phép thu thập.
+A successful event does not prove an activity was legitimate according to the account owner's intent. Someone else may be using compromised credentials. The value of an audit lies in accurately recording what the system accepted and supporting investigation with authorized context.
 
-## 5. Schema sự kiện: đủ đối chiếu, ít dữ liệu nhạy cảm
+## 5. Event schema: sufficient for correlation, minimal sensitive data
 
-### 5.1. Nhóm trường cốt lõi
+### 5.1. Core field groups
 
-| Nhóm | Trường minh họa | Ý nghĩa |
+| Group | Illustrative fields | Meaning |
 |---|---|---|
-| Hợp đồng | `schemaVersion`, `eventType` | Xác định cấu trúc và ngữ nghĩa sự kiện |
-| Định danh sự kiện | `eventId` | Nhận diện một sự kiện logic, giữ nguyên khi gửi lại |
-| Định danh xác thực | `authenticationId` | Liên kết một lần hoàn tất chấp nhận danh tính |
-| Ngữ cảnh thử | `attemptId`, `requestId` | Phân biệt ceremony với từng request trong luồng |
-| Chủ thể | `subjectRef`, loại chủ thể nếu cần | Trỏ tới principal đã được xác minh |
-| Phạm vi | `tenantRef` nếu luồng có tenant | Cho phép phân tách và kiểm soát truy cập đúng phạm vi |
-| Cơ chế | `flow`, `methods` | Mô tả luồng và những phương thức thực sự đã dùng |
-| Chính sách | `policyRevision`, hồ sơ bảo đảm nếu cần | Cho biết điều kiện chấp nhận nào được áp dụng |
-| Thời gian | `acceptedAt` hoặc thời điểm sự kiện theo hợp đồng | Mốc do producer ghi cho chuyển trạng thái ACCEPTED |
-| Nguồn | `sourceService`, `deploymentRevision` | Đối chiếu thành phần phát sinh và cấu hình triển khai |
+| Contract | `schemaVersion`, `eventType` | Defines event structure and semantics |
+| Event identifier | `eventId` | Identifies one logical event; preserved across retransmissions |
+| Authentication identifier | `authenticationId` | Links one completed identity acceptance |
+| Attempt context | `attemptId`, `requestId` | Distinguishes a ceremony from individual requests within the flow |
+| Subject | `subjectRef`, subject type if needed | Points to the verified principal |
+| Scope | `tenantRef` if the flow is tenant-scoped | Enables tenant separation and scoped access control |
+| Mechanism | `flow`, `methods` | Describes the flow and methods actually used |
+| Policy | `policyRevision`, assurance profile if needed | Indicates which acceptance conditions were applied |
+| Time | `acceptedAt` or contract event timestamp | Timestamp recorded by producer for the ACCEPTED state transition |
+| Source | `sourceService`, `deploymentRevision` | Correlates emitting component and deployment configuration |
 
-Danh mục này là mẫu, không phải yêu cầu thu mọi field ở mọi hệ thống. Mỗi field cần có mục đích, nguồn tin cậy và điều kiện lưu giữ.
+This list is a sample, not a requirement to collect every field in every system. Each field needs a purpose, trusted source, and retention condition.
 
-### 5.2. Ví dụ một sự kiện tổng hợp
+### 5.2. Example composite event
 
 ```json
 {
@@ -148,70 +148,70 @@ Danh mục này là mẫu, không phải yêu cầu thu mọi field ở mọi h�
 }
 ```
 
-Tất cả giá trị là dữ liệu minh họa. Không có password, OTP, token hay session cookie trong sự kiện.
+All values are illustrative data. No passwords, OTPs, tokens, or session cookies appear in the event.
 
-Danh sách phương thức không tự tạo ra một mức bảo đảm chung cho mọi sản phẩm. Nếu cần ghi mức bảo đảm, phải lấy kết quả đánh giá theo policy của hệ thống, bao gồm nguồn credential và điều kiện áp dụng. Không dùng một cờ do client gửi để khẳng định người dùng đã thực hiện MFA.
+A list of methods does not automatically produce a universal assurance level across all products. If recording an assurance level, obtain the policy evaluation result of the system, including credential origin and applied conditions. Do not rely on a client-sent flag to assert the user performed MFA.
 
-### 5.3. Không dùng định danh cấp quyền làm correlation ID
+### 5.3. Do not use authorization-granting identifiers as correlation IDs
 
-`eventId`, `authenticationId` và `attemptId` nên là định danh không chứa secret, do thành phần tin cậy quản lý. Biết các ID đó không được tự cấp quyền truy cập audit hoặc phiên.
+`eventId`, `authenticationId`, and `attemptId` should be secret-free identifiers managed by a trusted component. Knowing these IDs must not automatically grant access to audits or sessions.
 
-Nếu cần liên kết một phiên, dùng `sessionRef` phục vụ audit không có khả năng xác thực, thay vì cookie hoặc token thật. Không mặc định băm raw session token là đã có một định danh an toàn; còn phải xem độ nhạy, khả năng liên kết và mục đích lưu.
+If linking a session is needed, use a non-authenticating `sessionRef` for auditing instead of a real cookie or token. Do not assume hashing a raw session token yields a safe identifier; sensitivity, linkability, and retention purpose must still be evaluated.
 
-Attempt ID là định danh của một luồng do server quản lý, không phải session credential. Request ID của một request khác với attempt ID của ceremony gồm nhiều request. Một lần gửi lại cũng chưa chắc là cùng một authentication; quy tắc xác định sự kiện logic phải dựa vào trạng thái của luồng, không chỉ một header do client cung cấp.
+An attempt ID identifies a server-managed flow, not a session credential. A request ID for one request differs from an attempt ID for a multi-request ceremony. A retransmission is also not necessarily the same authentication; rules for identifying logical events must rely on flow state, not solely a client-supplied header.
 
-## 6. Ranh giới tin cậy của chủ thể và ngữ cảnh
+## 6. Trust boundaries of subject and context
 
-### 6.1. Chủ thể lấy từ kết quả xác thực
+### 6.1. Subject derived from authentication result
 
-Không lấy username nhập ban đầu làm bằng chứng cho principal đã được chấp nhận. Username có thể khác về dạng chuẩn hóa, alias hoặc tài khoản liên kết; thậm chí người dùng có thể cố đưa chuỗi gây nhiễu vào input.
+Do not use the initially entered username as evidence of the accepted principal. Usernames may differ in normalization, aliases, or linked accounts; users may even attempt to inject confusing strings into input.
 
-Trường chủ thể nên lấy từ kết quả xác thực hoặc bản ghi ACCEPTED đáng tin cậy. Tenant cũng phải là phạm vi đã xác minh theo luồng, không phải giá trị header bất kỳ.
+The subject field should come from the authentication result or trusted ACCEPTED record. Tenant must also be the scope verified by the flow, not an arbitrary header value.
 
-Nếu một luồng không có tenant, schema cần mô tả rõ điều đó. Không dùng tenant mặc định toàn cục chỉ để điền đầy một field, vì nó có thể làm sai cả truy vết và quyền đọc audit.
+If a flow has no tenant, the schema must state that clearly. Do not fill in a global default tenant merely to populate a field, as that corrupts both traceability and audit read permissions.
 
-### 6.2. Địa chỉ nguồn và thiết bị là ngữ cảnh, không phải danh tính
+### 6.2. Source address and device are context, not identity
 
-Địa chỉ mạng, user agent hoặc thông tin thiết bị có thể hữu ích cho điều tra, nhưng cần mục đích và mức chi tiết phù hợp. Không phải mọi hệ thống đều cần giữ IP đầy đủ hoặc toàn bộ chuỗi user agent.
+Network addresses, user agents, or device information may aid investigation, but require an appropriate purpose and level of detail. Not every system needs to retain full IPs or entire user-agent strings.
 
-Nếu dùng thông tin từ reverse proxy, phải có cấu hình tin cậy để phân biệt header do proxy quản lý với header người gọi tự gửi. Đừng mặc định lấy phần tử đầu tiên của một chuỗi header là địa chỉ thật.
+If using reverse-proxy information, trusted configuration is required to separate proxy-managed headers from caller-supplied headers. Do not assume the first element of a header chain is the true address.
 
-IP dùng chung, NAT, VPN hoặc thay đổi thiết bị có thể ảnh hưởng diễn giải. Một địa chỉ mới không tự chứng minh tài khoản bị chiếm; địa chỉ quen thuộc cũng không chứng minh người thao tác là chủ tài khoản.
+Shared IPs, NAT, VPNs, or device changes can affect interpretation. A new address does not automatically prove account takeover; a familiar address also does not prove the operator is the account owner.
 
-Nếu ghi ngữ cảnh suy luận như vùng mạng hoặc loại client, cần lưu được ý nghĩa và nguồn tạo giá trị. Không nâng một suy đoán thành sự thật xác thực.
+If recording inferred context such as network region or client type, store its meaning and provenance. Do not elevate an inference into an authenticated fact.
 
-### 6.3. Đăng nhập hộ, hỗ trợ và impersonation
+### 6.3. Assisted login, support, and impersonation
 
-Một nhân sự hỗ trợ truy cập dưới danh nghĩa người dùng không nên tạo bản ghi khiến lịch sử trông như chính người dùng vừa nhập credential.
+A support staff member accessing under a user's identity should not produce records making history look as if the user just entered credentials.
 
-Cần phân biệt chủ thể khởi tạo, chủ thể hiệu lực và căn cứ ủy quyền theo chức năng. Những hoạt động này có thể cần loại sự kiện riêng cùng liên kết tới xác thực của người khởi tạo. Không dùng trường `subjectRef` duy nhất để che khuất sự khác biệt.
+Distinguish the initiating subject, effective subject, and functional authorization basis. These activities may need separate event types linked to the initiator's authentication. Do not use a single `subjectRef` field to obscure the distinction.
 
-## 7. Dữ liệu không được đưa vào sự kiện thành công
+## 7. Data excluded from success events
 
-Các nhóm cần loại khỏi audit thông thường gồm:
+Categories to exclude from routine audits include:
 
-- Password, mã OTP và bí mật khôi phục tài khoản.
-- Access token, refresh token, session cookie hoặc raw session ID có khả năng xác thực.
-- Toàn bộ assertion, bằng chứng xác thực hoặc response từ nhà cung cấp danh tính khi chưa có mục đích và kiểm soát dữ liệu phù hợp.
-- Authorization header, cookie header, connection string và object cấu hình có secret.
-- Toàn bộ request hoặc object principal chỉ vì serializer có thể chuyển chúng thành JSON.
-- Claims, profile hoặc thông tin cá nhân không cần thiết cho mục đích audit đã chốt.
+- Passwords, OTP codes, and account recovery secrets.
+- Access tokens, refresh tokens, session cookies, or authenticating raw session IDs.
+- Full assertions, authentication proofs, or identity provider responses without an appropriate purpose and data controls.
+- Authorization headers, cookie headers, connection strings, and configuration objects containing secrets.
+- Entire requests or principal objects merely because a serializer can convert them to JSON.
+- Claims, profiles, or personal data unnecessary for the agreed audit purpose.
 
-Một đoạn mã như sau không đủ an toàn:
+Code like the following is not sufficiently safe:
 
 ```java
 logger.info("Authentication success: {}", authenticationObject);
 ```
 
-`toString()` hoặc serializer của object có thể thay đổi theo thư viện, cấu hình hoặc field mới được bổ sung. Cần schema allowlist riêng cho sự kiện, không dựa vào việc object hiện tại tình cờ không in credential.
+An object's `toString()` or serializer may change across library updates, configurations, or newly added fields. Use a dedicated allowlisted event schema rather than relying on the current object happening not to print credentials.
 
-Log có cấu trúc cũng không tự loại bỏ dữ liệu nhạy cảm. Nó chỉ giúp việc kiểm soát field rõ hơn nếu nguồn tạo giá trị và serializer thực sự được quản lý.
+Structured logging also does not automatically remove sensitive data. It only makes field control clearer when value provenance and serializers are actually managed.
 
-Với field có nguồn không tin cậy, cần giới hạn kích thước, chuẩn hóa theo hợp đồng và escape đúng định dạng. Chuỗi xuống dòng hoặc ký tự điều khiển không được biến một giá trị thành sự kiện giả. Giao diện tìm kiếm và export cũng phải hiển thị dữ liệu như dữ liệu, không thực thi nội dung được ghi.
+For fields from untrusted sources, enforce size limits, contract normalization, and format-appropriate escaping. Newline sequences or control characters must not turn a value into a forged event. Search and export interfaces must also render data as data without executing logged content.
 
-## 8. Ví dụ Java: tạo sự kiện từ trạng thái được chấp nhận
+## 8. Java example: constructing an event from an accepted state
 
-Ví dụ dùng cú pháp Java 17 trở lên cho một luồng đa tenant. Nó chỉ tạo DTO theo allowlist; việc xác minh danh tính, transaction và truyền sự kiện là phần kiến trúc riêng.
+This example uses Java 17+ syntax for a multi-tenant flow. It only builds an allowlisted DTO; identity verification, transactions, and event delivery are separate architectural parts.
 
 ```java
 import java.time.Instant;
@@ -291,265 +291,265 @@ public final class AuthenticationAudit {
 }
 ```
 
-Những quyết định có ý nghĩa trong ví dụ:
+Significant decisions in the example:
 
-- Field sự kiện không nhận password, token, request thô hoặc exception.
-- Subject và tenant có định danh riêng, không lấy từ chuỗi login để hiển thị.
-- Danh sách phương thức được sao chép thành danh sách không sửa được qua tham chiếu đầu vào.
-- `eventId` được truyền vào từ bản ghi sự kiện, không tạo mới mỗi lần exporter gửi lại.
-- `acceptedAt` được giữ từ chuyển trạng thái gốc, không dùng thời điểm retry làm thời điểm xác thực.
+- Event fields do not accept passwords, tokens, raw requests, or exceptions.
+- Subject and tenant have dedicated identifiers rather than being taken from display login strings.
+- The method list is copied into an unmodifiable list to prevent mutation via the input reference.
+- `eventId` is passed in from the event record, not regenerated on each exporter retry.
+- `acceptedAt` is preserved from the original state transition; retry time is not used as authentication time.
 
-Tên record không tự chứng minh dữ liệu đã được xác minh. `AcceptedAuthentication` phải được tạo từ thành phần tin cậy và được dùng trong mô hình chuyển trạng thái đã chốt, không deserialize trực tiếp từ JSON của client.
+Record names do not automatically prove data was verified. `AcceptedAuthentication` must be constructed by a trusted component and used within the agreed state transition model, not deserialized directly from client JSON.
 
-Khi dùng transaction, có thể dựng DTO trong bước chuẩn bị nhưng chỉ coi sự kiện đã phát sinh khi chuyển trạng thái và ghi nhận bền vững liên quan hoàn tất. Không gửi sự kiện ra ngoài trước commit rồi để consumer hiểu một trạng thái đã rollback là thành công.
+When using transactions, the DTO may be built during preparation, but the event should be considered emitted only once the state transition and associated durable recording complete. Do not emit events externally before commit and let consumers treat a rolled-back state as success.
 
-Ví dụ bắt buộc tenant cho tình huống minh họa. Luồng không có tenant cần hợp đồng riêng phù hợp, không tự điền tenant giả để vượt qua constructor.
+The example requires a tenant for the illustrative scenario. Tenantless flows require an appropriate separate contract rather than inventing a dummy tenant to satisfy the constructor.
 
-Thông tin nguồn như service và revision triển khai có thể được thêm bởi producer hoặc envelope tin cậy. Không để client tự khai nguồn, phiên bản hay mức bảo đảm của sự kiện.
+Source metadata such as service and deployment revision can be added by a trusted producer or envelope. Do not let clients self-declare event source, version, or assurance level.
 
-## 9. Ghi bền vững, outbox và hành vi khi pipeline lỗi
+## 9. Durable recording, outbox, and pipeline failure behavior
 
-### 9.1. “Đã gọi logger” không có nghĩa “audit đã được lưu”
+### 9.1. "Logger called" does not mean "audit stored"
 
-Một lời gọi logging có thể chỉ đưa dữ liệu vào buffer trong bộ nhớ. Tiến trình bị dừng trước khi flush, exporter timeout hoặc collector từ chối schema đều có thể làm mất sự kiện.
+A logging call may only place data into an in-memory buffer. Process termination before flush, exporter timeouts, or collector schema rejections can all lose events.
 
-Yêu cầu cần định nghĩa mức xác nhận: được enqueue trong tiến trình, được ghi vào nơi lưu bền vững cục bộ, được collector chấp nhận hay đã có trong kho audit có thể đối soát. Những mốc đó không đồng nhất.
+Requirements must define the confirmation milestone: enqueued in-process, written to local durable storage, accepted by the collector, or present in the reconcilable audit store. These milestones are not equivalent.
 
-Nếu dự án yêu cầu audit bền vững trước khi cấp khả năng sử dụng phiên, một cơ chế chỉ lưu vào bộ nhớ không đủ để đáp ứng. Nếu audit của một luồng là best effort, điều đó cũng phải được ghi rõ cùng rủi ro và cơ chế phát hiện mất dữ liệu.
+If a project requires durable auditing before granting session usability, an in-memory-only mechanism is insufficient. If auditing for a flow is best-effort, that must also be explicitly documented alongside its risks and data-loss detection mechanisms.
 
-### 9.2. Một phương án với transaction và outbox
+### 9.2. An approach with transactions and an outbox
 
-Trong mô hình có trạng thái xác thực lưu bền vững, có thể ghi bản ghi ACCEPTED và outbox event trong cùng transaction cục bộ:
+In a model with durable authentication state, the ACCEPTED record and outbox event can be written within the same local transaction:
 
 ```text
-Hoàn tất xác minh bắt buộc
+Complete mandatory verifications
   -> transaction:
-       ghi AuthenticationRecord = ACCEPTED
-       ghi OutboxEvent với eventId cố định
+       write AuthenticationRecord = ACCEPTED
+       write OutboxEvent with fixed eventId
      commit
-  -> worker đọc outbox và gửi tới pipeline audit
-  -> consumer ghi nhận và xử lý trùng theo hợp đồng
+  -> worker reads outbox and sends to audit pipeline
+  -> consumer records and deduplicates per contract
 ```
 
-Điều này giúp gắn chuyển trạng thái đã commit với một sự kiện chờ gửi. Nó không tự tạo ra một transaction bao trùm mọi IdP, mọi kho phiên và collector từ xa.
+This binds the committed state transition to an event pending delivery. It does not automatically create a transaction spanning every IdP, session store, and remote collector.
 
-Nếu không có một nơi lưu trạng thái phù hợp cho transaction này, dự án cần chọn cơ chế khác và mô tả rõ khoảng trống có thể mất sự kiện. Không chỉ thêm từ “outbox” vào thiết kế rồi bỏ qua phạm vi nguyên tử thực tế.
+If there is no suitable state store for this transaction, the project must choose another mechanism and clearly describe gaps where events may be lost. Do not simply add the word "outbox" to a design and ignore actual atomicity scope.
 
-### 9.3. Khi nơi ghi bền vững không hoạt động
+### 9.3. When durable storage is unavailable
 
-Nếu audit bền vững là điều kiện bắt buộc của chuyển trạng thái hoặc của việc cấp phiên, không được âm thầm bỏ sự kiện rồi tiếp tục như đã đạt điều kiện. Hành động phụ thuộc phải tuân theo chính sách fail closed của luồng.
+If durable auditing is a mandatory condition of the state transition or session issuance, do not silently drop the event and proceed as if the condition were met. Dependent actions must follow the flow's fail-closed policy.
 
-Nếu collector không hoạt động nhưng outbox bền vững đã đáp ứng điều kiện được chấp nhận, luồng có thể tiếp tục trong giới hạn backlog và policy đã xác định. Khi dung lượng, thời hạn hoặc khả năng ghi bền vững không còn bảo đảm, phải có hành vi rõ thay vì dùng bộ nhớ vô hạn hoặc rơi về ghi dữ liệu thô ra console.
+If the collector is down while a durable outbox still satisfies acceptance conditions, the flow may proceed within defined backlog and policy limits. When capacity, time limits, or durability can no longer be guaranteed, enforce explicit behavior rather than consuming unbounded memory or falling back to logging raw data to console.
 
-Không dùng raw token hay toàn bộ request làm dữ liệu fallback khi schema hoặc exporter lỗi. Sự kiện lỗi của chính pipeline cũng phải được giảm dữ liệu và tránh vòng lặp tự ghi lỗi không giới hạn.
+Do not use raw tokens or full requests as fallback data when schemas or exporters fail. Error events from the pipeline itself must also be data-minimized and avoid unbounded self-logging loops.
 
-## 10. Retry, trùng lặp, thứ tự và thời gian
+## 10. Retries, duplicates, ordering, and timing
 
-### 10.1. Phân biệt một sự kiện logic với nhiều lần giao nhận
+### 10.1. Distinguishing one logical event from multiple deliveries
 
-Một lần xác thực được chấp nhận có thể dẫn tới nhiều lần gửi cùng event do retry. Cần giữ nguyên `eventId` cho các lần giao nhận của cùng sự kiện logic.
+One accepted authentication can result in multiple transmissions of the same event due to retries. Preserve the `eventId` across deliveries of the same logical event.
 
-Consumer phải có quy tắc chống đếm trùng phù hợp, chẳng hạn theo cặp nguồn sự kiện và event ID trong phạm vi định danh đã chốt. Thời gian giữ thông tin dedup cần phù hợp cửa sổ retry và replay, không chỉ vài giây tùy ý.
+Consumers must enforce appropriate deduplication rules, such as by event source and event ID pair within the agreed identifier scope. Deduplication state retention must fit retry and replay windows, not an arbitrary few seconds.
 
-Không tạo event ID mới ở mỗi lần gửi hoặc dùng timestamp làm khóa duy nhất. Cũng không gộp mọi lần xác thực của cùng một người trong một khoảng thời gian thành một sự kiện; có thể đó là các ceremony độc lập.
+Do not generate a new event ID per send or use timestamps as unique keys. Nor should all authentications by the same person within a timeframe be merged into one event; they may be independent ceremonies.
 
-Retry không bảo đảm tự có “exactly once” trên toàn hệ thống. Cần nêu riêng số lần giao nhận, số sự kiện logic và kết quả xử lý cuối cùng của consumer.
+Retries do not automatically guarantee system-wide "exactly once." Distinguish delivery attempts, logical events, and final consumer processing outcomes.
 
-### 10.2. Không để nhiều tầng cùng đóng vai nguồn có thẩm quyền
+### 10.2. Do not let multiple layers act as authoritative sources
 
-Gateway, identity service và application có thể cùng quan sát một luồng. Phải chỉ định nguồn có thẩm quyền cho mỗi ranh giới authentication mà schema đại diện.
+Gateway, identity service, and application may all observe a flow. Designate an authoritative source for each authentication boundary the schema represents.
 
-Những quan sát khác có thể được ghi với loại riêng và liên kết cùng authentication ID theo mô hình tin cậy. Không cho ba service cùng tạo ba sự kiện “login success” không thể phân biệt rồi dựa vào truy vấn để đoán chúng là một lần hay ba lần.
+Other observations may be logged under distinct types and linked via the authentication ID under the trust model. Do not let three services emit three indistinguishable "login success" events and rely on queries to guess whether they represent one attempt or three.
 
-### 10.3. Giữ thời điểm gốc và thời điểm thu nhận riêng
+### 10.3. Keeping original time and ingestion time separate
 
-`acceptedAt` hoặc trường thời gian sự kiện được giữ từ nguồn. Collector có thể thêm `ingestedAt` để biểu diễn thời điểm nhận. Replay sau nhiều giờ không làm thời điểm xác thực dịch sang lúc replay.
+`acceptedAt` or the event timestamp is preserved from the source. The collector may add `ingestedAt` to represent receipt time. Replaying hours later must not shift authentication time to replay time.
 
-Clock giữa các producer có thể lệch và pipeline có thể giao nhận khác thứ tự. Cần theo dõi chất lượng thời gian, nguồn tạo timestamp và dùng định danh cùng quan hệ trạng thái để phân tích nhân quả. Không chỉ sắp xếp timestamp rồi kết luận chắc chắn sự kiện nào gây ra sự kiện nào.
+Clocks across producers can skew and pipelines can deliver out of order. Monitor time quality, timestamp origin, and use identifiers and state relationships for causal analysis. Do not merely sort by timestamp and conclusively assert which event caused which.
 
-Nếu cần thứ tự chặt trong phạm vi một luồng, có thể đặc tả sequence hoặc version do nguồn trạng thái quản lý. Đó là thuộc tính riêng cần được thi hành; không tự có nhờ định dạng thời gian UTC.
+If strict ordering within a flow is required, specify a sequence or version managed by the state source. That is a distinct property to enforce; it does not arise automatically from UTC formatting.
 
-## 11. Bảo vệ tính toàn vẹn và quyền riêng tư của audit
+## 11. Protecting audit integrity and privacy
 
-### 11.1. Ai được phát hành và ai được sửa?
+### 11.1. Who may emit and who may modify?
 
-Collector cần xác thực nguồn phát hành và giới hạn quyền theo service hoặc loại sự kiện. Người dùng không được gửi JSON trực tiếp vào collector rồi tạo lịch sử xác thực giả cho tài khoản khác.
+The collector must authenticate emitting sources and restrict permissions by service or event type. Users must not be able to send JSON directly to the collector to forge authentication history for another account.
 
-Producer nên có quyền ghi theo phạm vi cần thiết, không mặc định có quyền sửa hoặc xóa lịch sử đã lưu. Quyền quản trị collector, tìm kiếm, export và quản lý thời hạn lưu cần được phân tách phù hợp tổ chức.
+Producers should have write permissions scoped as needed, without default permissions to modify or delete stored history. Collector administration, search, export, and retention management permissions should be separated appropriately for the organization.
 
-Nếu yêu cầu khả năng phát hiện sửa đổi, hãy đặc tả cơ chế và mô hình đe dọa: bên nào có thể thay đổi dữ liệu, bằng chứng nào phát hiện được và ai giữ khả năng kiểm chứng. Append-only hoặc kỹ thuật bảo vệ toàn vẹn hỗ trợ một số thuộc tính, không tự chứng minh producer đã ghi sự thật đúng.
+If tamper detection is required, specify the mechanism and threat model: who could alter data, which evidence detects tampering, and who holds verification capability. Append-only storage or integrity techniques support specific properties; they do not prove the producer recorded truthful facts.
 
-### 11.2. Audit chứa dữ liệu về hành vi con người
+### 11.2. Audits contain human behavior data
 
-Lịch sử đăng nhập có thể tiết lộ giờ hoạt động, mối liên hệ tenant, thiết bị và vị trí suy luận. Định danh giả danh vẫn có thể liên kết về một người trong hệ thống.
+Login history can reveal active hours, tenant relationships, devices, and inferred locations. Pseudonymous identifiers may still link back to a person in the system.
 
-Phải chốt mục đích, người được xem, thời hạn giữ và mức chi tiết. Nếu chỉ cần một nhóm client hoặc vùng mạng cho mục đích đã xác nhận, không tự thu thêm toàn bộ profile hoặc lịch sử thiết bị.
+Finalize purpose, authorized readers, retention limits, and granularity. If only a client category or network region is needed for a confirmed purpose, do not collect full profiles or device histories by default.
 
-API tra cứu audit cũng cần kiểm soát tenant và vai trò. Biết một event ID không đủ để đọc sự kiện; có quyền quản trị một tenant không tự cho phép xem lịch sử của tenant khác.
+Audit lookup APIs must also enforce tenant and role controls. Knowing an event ID is not enough to read an event; having admin privileges in one tenant does not permit viewing another tenant's history.
 
-### 11.3. Export, backup và phục hồi
+### 11.3. Exports, backups, and recovery
 
-File xuất, index, kho phân tích và backup là những nơi nhận dữ liệu thực sự. Chính sách lưu giữ và quyền truy cập cần đi cùng các bản sao phù hợp phạm vi.
+Exports, indexes, analytics stores, and backups all receive real data. Retention policies and access rights must accompany copies in proportion to scope.
 
-Khi restore hoặc replay, giữ nguyên định danh và thời điểm gốc; không biến bản ghi lịch sử thành một authentication mới. Cũng cần tránh phục hồi dữ liệu đã hết thời hạn trở lại một index có thể tìm kiếm rộng mà không áp dụng lại chính sách liên quan.
+When restoring or replaying, preserve original identifiers and timestamps; do not turn historical records into new authentications. Also avoid restoring expired data back into a broadly searchable index without reapplying relevant policies.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable security requirements set
 
-Các mã sau là mẫu đặc tả cho dự án, chưa phải kết quả kiểm chứng của một bản triển khai.
+The following IDs are specification templates for a project, not verification results of an implementation.
 
-| ID | Yêu cầu | Bằng chứng |
+| ID | Requirement | Evidence |
 |---|---|---|
-| AS-01 | Định nghĩa sự kiện chỉ phát sinh tại điểm chấp nhận authentication đã chốt cho từng flow | Sơ đồ trạng thái và ca bước trung gian |
-| AS-02 | Subject, tenant, phương thức và policy lấy từ kết quả tin cậy, không từ khai báo tùy ý của client | Mapping nguồn field và thử giả mạo context |
-| AS-03 | Mỗi authentication được chấp nhận trong phạm vi có một sự kiện logic có thể đối soát | Đối chiếu bản ghi ACCEPTED với event và outbox |
-| AS-04 | Sự kiện có schema được quản lý, định danh ổn định và thời điểm gốc không đổi khi retry | Kiểm tra schema, retry và replay |
-| AS-05 | Không ghi credential, token, cookie, proof thô hoặc dữ liệu cá nhân ngoài mục đích | Fixture canary và kiểm tra từng sink |
-| AS-06 | Ghi nhận authentication tách biệt với session, token issuance và authorization | Ca tạo phiên lỗi, từ chối quyền và refresh |
-| AS-07 | Mức bền vững bắt buộc và hành vi khi không đạt được xác định cho từng flow | Fault injection vào outbox, collector và dung lượng |
-| AS-08 | Consumer xử lý giao nhận lặp theo hợp đồng và không đếm mỗi retry thành một lần đăng nhập | Thử gửi lại cùng event ID và ceremony độc lập |
-| AS-09 | Nguồn phát hành được xác thực; quyền ghi, đọc và export đúng phạm vi | Ca nguồn giả, sai tenant và vai trò không phù hợp |
-| AS-10 | Backlog, sự kiện bị từ chối và khoảng trống đối soát có tín hiệu quan sát không mang secret | Fault injection và cảnh báo tổng hợp |
-| AS-11 | Chính sách lưu giữ, bản sao và phục hồi giữ ngữ nghĩa cùng quyền truy cập của dữ liệu audit | Diễn tập export, restore và replay |
-| AS-12 | Bằng chứng nghiệm thu gắn với build, schema, cấu hình và danh mục flow cụ thể | Hồ sơ kết quả và giới hạn bao phủ |
+| AS-01 | Define events to emit only at the agreed authentication acceptance point for each flow | State diagrams and intermediate-step cases |
+| AS-02 | Subject, tenant, methods, and policy come from trusted results, not arbitrary client assertions | Field source mapping and context spoofing tests |
+| AS-03 | Every accepted authentication in scope has one reconcilable logical event | Reconciliation of ACCEPTED records against events and outbox |
+| AS-04 | Events have managed schemas, stable IDs, and immutable source timestamps across retries | Schema, retry, and replay tests |
+| AS-05 | No credentials, tokens, cookies, raw proofs, or out-of-purpose personal data logged | Canary fixtures and per-sink inspection |
+| AS-06 | Authentication recording separated from session, token issuance, and authorization | Session-failure, permission-denial, and refresh cases |
+| AS-07 | Mandatory durability levels and failure behaviors defined per flow | Fault injection on outbox, collector, and capacity |
+| AS-08 | Consumers handle duplicate deliveries per contract without counting retries as logins | Retransmitting same event ID and independent ceremonies |
+| AS-09 | Emitting sources authenticated; write, read, and export permissions properly scoped | Spoofed source, cross-tenant, and unauthorized role cases |
+| AS-10 | Backlogs, rejected events, and reconciliation gaps have secret-free observability signals | Fault injection and aggregated alerts |
+| AS-11 | Retention, copies, and recovery preserve semantics and access permissions of audit data | Export, restore, and replay drills |
+| AS-12 | Acceptance evidence tied to specific build, schema, config, and flow list | Results record and coverage boundaries |
 
-### 12.1. Đặc tả chi tiết cho một luồng password và OTP
+### 12.1. Detailed specification for a password and OTP flow
 
 ```text
-Phạm vi:
-  Luồng LOGIN của ứng dụng đa tenant trên candidate build.
+Scope:
+  LOGIN flow of the multi-tenant application on the candidate build.
 
-Điểm phát sinh:
-  Chuyển trạng thái ACCEPTED sau toàn bộ kiểm tra bắt buộc.
+Emission point:
+  ACCEPTED state transition after all mandatory checks.
 
-Nội dung bắt buộc:
-  Event ID, authentication ID, chủ thể và tenant đã xác minh,
-  flow, phương thức thực tế, policy revision, thời điểm gốc và nguồn.
+Required content:
+  Event ID, authentication ID, verified subject and tenant,
+  flow, actual methods, policy revision, original timestamp, and source.
 
-Nội dung bị cấm:
-  Password, OTP, token, cookie và request/response xác thực thô.
+Prohibited content:
+  Passwords, OTPs, tokens, cookies, and raw authentication requests/responses.
 
-Độ bền vững:
-  Trạng thái ACCEPTED và outbox event được commit cùng transaction
-  trong mô hình lưu trữ đã chọn.
+Durability:
+  ACCEPTED state and outbox event committed in the same transaction
+  within the selected storage model.
 
-Giao nhận:
-  Retry giữ nguyên event ID và thời điểm gốc.
-  Consumer xử lý lặp theo hợp đồng đã chốt.
+Delivery:
+  Retries preserve event ID and original timestamp.
+  Consumers deduplicate per the agreed contract.
 
-Điều kiện đạt:
-  Có đối soát trạng thái với sự kiện logic.
-  Các ca lỗi bắt buộc được kích hoạt thật.
-  Không có canary secret tại những sink bị cấm đã liệt kê.
+Pass criteria:
+  State reconciles with logical events.
+  Mandatory failure cases actually triggered.
+  Zero canary secrets in listed prohibited sinks.
 ```
 
-Đây là lựa chọn kiến trúc cho tình huống minh họa. Không áp dụng nguyên văn yêu cầu transaction cục bộ cho một hệ thống chưa có những thành phần lưu trữ đó mà không phân tích lại.
+This is an architectural choice for the illustrative scenario. Do not apply local-transaction requirements verbatim to a system lacking those storage components without re-analysis.
 
-## 13. Thiết kế kiểm thử theo trạng thái và đường dữ liệu
+## 13. Designing tests by state and data path
 
-### 13.1. Ma trận kiểm thử minh họa
+### 13.1. Illustrative test matrix
 
-| Ca | Điều kiện kích hoạt | Điều kiện đạt |
+| Case | Trigger condition | Pass condition |
 |---|---|---|
-| TC-AS-01 | Password và OTP đúng, các điều kiện khác đạt | Có một authentication ACCEPTED và một sự kiện logic đúng schema |
-| TC-AS-02 | Password đúng nhưng OTP chưa hoàn tất hoặc sai | Không có sự kiện thành công cuối của ceremony |
-| TC-AS-03 | Bằng chứng hợp lệ nhưng tài khoản không được chấp nhận theo policy | Không gán thành công chỉ vì credential đã được xác minh |
-| TC-AS-04 | Thay subject hoặc tenant trong request/header | Sự kiện lấy chủ thể thực từ nguồn tin cậy, không theo giá trị giả |
-| TC-AS-05 | IdP báo thành công nhưng ứng dụng không chấp nhận callback | Không tạo sự kiện thành công của ứng dụng |
-| TC-AS-06 | Authentication ACCEPTED rồi tạo phiên thất bại | Lịch sử giữ đúng hai kết quả, không đồng nhất thành công với phiên đã dùng |
-| TC-AS-07 | Consumer nhận cùng event nhiều lần | Giữ một sự kiện logic theo hợp đồng dedup, không tăng số lần đăng nhập |
-| TC-AS-08 | Hai ceremony độc lập của cùng một subject | Có hai sự kiện logic khác nhau, không gộp nhầm theo username |
-| TC-AS-09 | Collector không sẵn sàng, sau đó phục hồi | Hành vi theo policy bền vững; retry giữ ID và thời điểm gốc |
-| TC-AS-10 | Transaction ghi ACCEPTED hoặc outbox thất bại | Không phát hành sự kiện thành công cho trạng thái đã rollback |
-| TC-AS-11 | Canary nằm trong credential, token và object upstream | Không có canary ở log, exporter, collector hoặc bản export bị cấm |
-| TC-AS-12 | Input chứa xuống dòng, field quá dài hoặc nội dung giống JSON | Không tạo sự kiện giả hoặc vượt schema và giới hạn đã chốt |
-| TC-AS-13 | Token refresh hoặc API request dùng token đã có | Không bị tính là ceremony LOGIN mới ngoài định nghĩa |
-| TC-AS-14 | Vai trò không được phép hoặc tenant khác đọc audit | Không nhận sự kiện ngoài phạm vi quyền |
-| TC-AS-15 | Replay hoặc restore bản ghi cũ | Giữ ID, thời điểm, nghĩa sự kiện; không coi là xác thực mới |
-| TC-AS-16 | Pipeline trễ, sai schema hoặc backlog vượt ngưỡng fixture | Có trạng thái và tín hiệu theo hợp đồng, không im lặng bỏ dữ liệu |
+| TC-AS-01 | Valid password and OTP, other conditions met | One ACCEPTED authentication and one schema-valid logical event |
+| TC-AS-02 | Valid password but incomplete or wrong OTP | No final ceremony success event |
+| TC-AS-03 | Valid proof but account not accepted per policy | Do not mark success merely because credential was verified |
+| TC-AS-04 | Tampered subject or tenant in request/header | Event uses real subject from trusted source, not spoofed values |
+| TC-AS-05 | IdP reports success but application rejects callback | No application success event created |
+| TC-AS-06 | Authentication ACCEPTED then session creation fails | History preserves both outcomes without equating success to active session |
+| TC-AS-07 | Consumer receives the same event multiple times | Keeps one logical event per dedup contract; login count does not increase |
+| TC-AS-08 | Two independent ceremonies by the same subject | Two distinct logical events, not mistakenly merged by username |
+| TC-AS-09 | Collector unavailable, then recovers | Behavior follows durability policy; retries keep original ID and timestamp |
+| TC-AS-10 | Transaction writing ACCEPTED or outbox fails | No success event emitted for rolled-back state |
+| TC-AS-11 | Canaries in credentials, tokens, and upstream objects | No canaries in prohibited logs, exporters, collectors, or exports |
+| TC-AS-12 | Input with newlines, oversized fields, or JSON-like content | No forged events or breaches of agreed schema and limits |
+| TC-AS-13 | Token refresh or API request using existing token | Not counted as a new LOGIN ceremony outside definition |
+| TC-AS-14 | Unauthorized role or different tenant reads audit | Receives no events outside permission scope |
+| TC-AS-15 | Replaying or restoring old records | Preserves ID, timestamp, and event meaning; not treated as new auth |
+| TC-AS-16 | Pipeline lag, schema errors, or backlog exceeding fixture threshold | Status and signals match contract; data not silently dropped |
 
-### 13.2. Oracle không chỉ là tìm dòng “success”
+### 13.2. Oracles go beyond finding a "success" line
 
-Với một ca đăng nhập hoàn tất, cần đối chiếu ít nhất:
+For a completed login case, verify at least:
 
-1. Những yếu tố và điều kiện bắt buộc thực sự đã được thực hiện.
-2. Chuyển trạng thái ACCEPTED thuộc đúng authentication và chủ thể.
-3. Event ID cùng bản ghi bền vững hoặc mức xác nhận được yêu cầu.
-4. Schema và nguồn của từng field quan trọng.
-5. Kết quả giao nhận trong cửa sổ quan sát đã chốt.
-6. Việc xử lý trùng, bí mật và quyền đọc ở các đầu ra liên quan.
+1. Mandatory factors and conditions were actually executed.
+2. ACCEPTED transition belongs to the right authentication and subject.
+3. Event ID plus durable record or required confirmation level exist.
+4. Schema and provenance of every critical field are valid.
+5. Delivery outcomes within the agreed observation window.
+6. Duplicate handling, secret exclusion, and read permissions across relevant outputs.
 
-Không dùng credential thật để chạy thử chống lộ. Canary phải không có quyền truy cập thật và được đặt theo vị trí rõ ràng trong fixture.
+Do not use real credentials to test anti-leakage. Canaries must carry zero real access rights and be placed in explicit fixture locations.
 
-Nếu exporter có độ trễ hoặc sampling, cần cấu hình và bằng chứng phù hợp để biết ca thử đã đi qua điểm quan sát. Với luồng yêu cầu audit đầy đủ, không thể dùng sampling tùy ý để thay thế việc ghi nhận từng sự kiện bắt buộc.
+If exporters have latency or sampling, ensure configuration and evidence confirm the test case traversed the observation point. For flows requiring full auditing, arbitrary sampling cannot substitute for recording each mandatory event.
 
-Một lần không tìm thấy secret ngay trong kho trung tâm chưa chứng minh secret không được gửi. Phải biết đường export đã chạy, các sink thuộc phạm vi và cửa sổ quan sát đủ điều kiện theo hợp đồng.
+Not finding a secret in the central store immediately does not prove it was not sent. Know which export paths ran, which sinks are in scope, and that the observation window satisfies the contract.
 
-### 13.3. Đối soát tính đầy đủ
+### 13.3. Completeness reconciliation
 
-Đếm số dòng audit đơn thuần không cho biết có bao nhiêu authentication đã thiếu sự kiện, vì số dòng có thể bao gồm retry và bản ghi trùng.
+Simply counting audit lines does not tell how many authentications lacked events, as line counts may include retries and duplicates.
 
-Trong mô hình có trạng thái ACCEPTED bền vững, đối soát theo authentication ID với outbox và sự kiện logic ở consumer. Tách các trạng thái đang chờ gửi, bị từ chối schema, đã giao và chưa có bằng chứng nhận.
+In models with durable ACCEPTED state, reconcile by authentication ID against outbox and consumer logical events. Separate pending-delivery, schema-rejected, delivered, and missing-receipt states.
 
-Nếu kiến trúc không có nguồn trạng thái đối chiếu tương ứng, phải mô tả cách đánh giá tính đầy đủ và giới hạn của nó. Không tuyên bố “đủ 100%” chỉ vì exporter báo không có lỗi trong một khoảng thời gian.
+If the architecture lacks a matching state store for reconciliation, describe how completeness is assessed and its limits. Do not claim "100% complete" merely because the exporter reported zero errors over a period.
 
-## 14. Vận hành, phát hiện bất thường và truy vết yêu cầu
+## 14. Operations, anomaly detection, and requirement traceability
 
-### 14.1. Quan sát cả sự kiện lẫn pipeline
+### 14.1. Observing both events and pipeline
 
-Các tín hiệu vận hành có thể gồm tuổi backlog, số lần retry, schema bị từ chối, độ trễ ingest và khoảng trống đối soát. Đặt ngưỡng theo yêu cầu của dự án; không lấy một giá trị trong fixture làm chuẩn cho mọi hệ thống.
+Operational signals may include backlog age, retry counts, schema rejections, ingest latency, and reconciliation gaps. Set thresholds per project needs; do not treat fixture values as universal benchmarks.
 
-Metric nên có tập nhãn được kiểm soát, như flow hoặc nhóm lỗi pipeline. Không dùng subject ID, event ID hoặc token làm label cho mỗi chuỗi thời gian.
+Metrics should have a controlled label set, such as flow or pipeline error group. Do not use subject IDs, event IDs, or tokens as per-time-series labels.
 
-Ở lớp phân tích có quyền phù hợp, các sự kiện thành công có thể được liên kết với thất bại trước đó, thay đổi phương thức hoặc phiên liên quan. Một kết quả bất thường là tín hiệu để xem xét theo mô hình đe dọa, không phải bằng chứng chắc chắn người dùng bị chiếm tài khoản.
+In an appropriately authorized analysis layer, success events can be correlated with prior failures, method changes, or related sessions. An anomalous outcome is a signal for review under the threat model, not definitive proof of account takeover.
 
-Tự động phản ứng như yêu cầu xác thực lại hoặc thu hồi phiên cần chính sách riêng và kiểm chứng riêng. Sự tồn tại của một sự kiện success không tự trao quyền cho bất kỳ consumer nào khóa tài khoản.
+Automated responses like requiring re-authentication or revoking sessions need separate policies and verification. Presence of a success event does not authorize arbitrary consumers to lock accounts.
 
-### 14.2. Chuỗi truy vết minh họa
+### 14.2. Illustrative traceability chain
 
 ```text
-R-AUTH-01: password đúng bị ghi nhầm là đăng nhập hoàn tất
+R-AUTH-01: valid password mistakenly logged as completed login
   -> AS-01, AS-02, AS-06
-  -> state machine có điểm ACCEPTED sau kiểm tra bắt buộc
+  -> state machine with ACCEPTED point after mandatory checks
   -> TC-AS-01, TC-AS-02, TC-AS-03, TC-AS-05
-  -> bản ghi trạng thái, sự kiện logic và cấu hình policy
-  -> kết luận trong phạm vi build, flow và fixture đã kiểm tra
+  -> state record, logical event, and policy configuration
+  -> conclusion within scope of tested build, flows, and fixtures
 ```
 
-Với rủi ro mất sự kiện, chuỗi truy vết cần bổ sung transaction, outbox, collector và đối soát. Với rủi ro lộ secret, cần theo đường dữ liệu tới từng sink và bản export.
+For event-loss risks, the traceability chain must include transaction, outbox, collector, and reconciliation. For secret-leakage risks, trace data paths to every sink and export.
 
-Một hồ sơ nghiệm thu cần có phiên bản schema, build, policy revision, danh mục flow, cấu hình pipeline, ca đã chạy và phần chưa quan sát được. Chỉ báo PASS trong phạm vi có bằng chứng; không gộp khoảng trống về độ trễ, quyền truy cập hoặc nền tảng chưa thử thành kết quả đã đạt.
+An acceptance record needs schema version, build, policy revision, flow catalog, pipeline config, executed cases, and unobserved parts. Report PASS only within evidenced scope; do not fold untested latency, access control, or platform gaps into a passing result.
 
-## 15. Những sai lầm làm sự kiện mất giá trị
+## 15. Mistakes that strip events of value
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Ghi thành công trước khi đủ yếu tố | Tuyên bố sai về kết quả ceremony | Chốt một điểm ACCEPTED có ngữ nghĩa rõ |
-| Dùng HTTP 200 làm bằng chứng | Lẫn trang hiển thị với kết quả xác thực | Quan sát trạng thái và sự kiện miền |
-| Lấy username, tenant hoặc MFA flag từ client | Audit gán sai chủ thể hoặc mức bảo đảm | Dùng kết quả tin cậy và mapping được xác minh |
-| Ghi nguyên principal hoặc authentication object | Có thể phát hành token, credential và profile | Dùng DTO allowlist riêng |
-| Tạo event ID mới mỗi retry | Đếm trùng và khó đối soát | Giữ định danh sự kiện logic |
-| Chỉ có log ở bộ nhớ nhưng gọi là audit bền vững | Mất dữ liệu khi tiến trình lỗi | Đặc tả mức xác nhận và đường lưu phù hợp |
-| Mọi service đều ghi cùng loại success | Không xác định được nguồn có thẩm quyền | Phân biệt ranh giới và loại quan sát |
-| Ghi thời điểm retry thành thời điểm đăng nhập | Sai lịch sử và tương quan | Giữ thời điểm gốc, tách ingest time |
-| Dùng session token để đối chiếu | Kho audit chứa dữ liệu cấp quyền | Dùng reference độc lập không xác thực được |
-| Gộp authn success với quyền nghiệp vụ | Hiểu sai rằng người dùng được làm mọi việc | Ghi và kiểm soát authorization riêng |
-| Chỉ kiểm tra bản ghi có tồn tại | Bỏ sót sai chủ thể, trùng lặp và secret | Đối soát trạng thái, schema, nội dung và quyền |
+| Logging success before sufficient factors | False claims about ceremony outcome | Fix a clear semantic ACCEPTED point |
+| Using HTTP 200 as evidence | Confuses presentation page with auth outcome | Observe domain state and events |
+| Taking username, tenant, or MFA flag from client | Audit attributes wrong subject or assurance | Use trusted results and verified mappings |
+| Logging raw principal or authentication objects | May emit tokens, credentials, and profiles | Use a dedicated allowlisted DTO |
+| Generating new event ID on each retry | Double-counting and hard reconciliation | Preserve logical event identifier |
+| Calling in-memory logs durable audit | Data loss on process failure | Specify confirmation level and storage path |
+| Every service logs the same success type | Cannot identify authoritative source | Separate boundaries and observation types |
+| Recording retry time as login time | Corrupts history and correlation | Keep original time; separate ingest time |
+| Using session token for correlation | Audit store holds credential material | Use independent non-authenticating reference |
+| Conflating authn success with business rights | Misinterprets user as authorized for everything | Record and enforce authorization separately |
+| Checking only record existence | Misses wrong subject, duplicates, and secrets | Reconcile state, schema, content, and access |
 
-## 16. Thực hành đặc tả cho hệ thống đăng nhập đa tenant
+## 16. Specification exercise for a multi-tenant login system
 
-Một ứng dụng hỗ trợ password kèm OTP và đăng nhập liên kết. Một số thao tác yêu cầu step-up. Backend tạo session trong kho riêng, gửi log qua agent và cho quản trị tenant xem lịch sử đăng nhập. Hiện tại code ghi “success” sau khi password đúng, agent có thể retry, còn màn hình quản trị đếm mỗi dòng log là một lần đăng nhập.
+An application supports passwords with OTP and federated login. Some actions require step-up. The backend creates sessions in a separate store, sends logs via an agent, and lets tenant admins view login history. Currently, code logs "success" after a valid password, the agent may retry, and the admin screen counts every log line as one login.
 
-Hãy xây dựng một đặc tả gồm:
+Build a specification covering:
 
-1. Định nghĩa Authentication success cho LOGIN, STEP_UP và luồng liên kết.
-2. Sơ đồ trạng thái cùng điểm không được phép phát sinh sự kiện thành công cuối.
-3. Schema field, nguồn tin cậy và mục đích của từng định danh.
-4. Quy tắc phân biệt authentication, session, token refresh và authorization.
-5. Chính sách không ghi password, OTP, token, cookie và raw assertion.
-6. Mức bền vững bắt buộc và hành vi khi kho phiên, outbox hoặc collector lỗi.
-7. Quy tắc event ID, dedup, replay và thời điểm gốc.
-8. Kiểm soát đọc lịch sử theo tenant và quyền export.
-9. Ma trận ca đúng, ca thiếu OTP, callback không hợp lệ, retry và lộ canary.
-10. Cách đối soát authentication được chấp nhận với sự kiện logic, cùng giới hạn bằng chứng.
+1. Definitions of Authentication success for LOGIN, STEP_UP, and federated flows.
+2. State diagram and points where emitting final success events is prohibited.
+3. Field schema, trusted sources, and purpose of each identifier.
+4. Rules distinguishing authentication, session, token refresh, and authorization.
+5. Policy prohibiting passwords, OTPs, tokens, cookies, and raw assertions.
+6. Mandatory durability levels and behavior when session store, outbox, or collector fails.
+7. Rules for event IDs, deduplication, replay, and original timestamps.
+8. Tenant-scoped history read controls and export permissions.
+9. Test matrix for valid flows, missing OTP, invalid callbacks, retries, and canary leaks.
+10. Reconciliation of accepted authentications against logical events, plus evidence limits.
 
-Hồ sơ cần cho người khác xác định được hệ thống đã chấp nhận danh tính nào, theo điều kiện nào, ở ranh giới nào và bằng chứng đó đã được lưu hoặc còn đang thiếu ở đâu, trong khi dữ liệu dùng để xác thực vẫn được giữ ngoài sự kiện audit.
+The documentation should enable others to determine which identity the system accepted, under what conditions, at which boundary, and where evidence is stored or missing, while authentication secrets remain outside audit events.

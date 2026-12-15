@@ -1,70 +1,70 @@
 # API version
 
-Một sản phẩm có thể cung cấp API cho ứng dụng web, ứng dụng di động, đối tác và các hệ thống nội bộ. Theo thời gian, cấu trúc dữ liệu, quy tắc nghiệp vụ và cơ chế bảo mật của API sẽ thay đổi. Để hỗ trợ các client chưa thể nâng cấp cùng lúc, tổ chức thường duy trì nhiều phiên bản API song song. Cách làm này giúp tương thích, nhưng cũng làm tăng số endpoint và luồng xử lý cần được bảo vệ.
+A product may expose APIs to web applications, mobile apps, partners, and internal systems. Over time, an API's data structures, business rules, and security mechanisms evolve. To support clients unable to upgrade simultaneously, organizations often maintain multiple API versions in parallel. While this preserves compatibility, it also multiplies the number of endpoints and processing paths that must be protected.
 
-**API version (phiên bản API)** là cách xác định một tập hợp hợp đồng giao tiếp mà client và server cùng tuân theo, bao gồm đường dẫn, phương thức, cấu trúc request/response, quy tắc nghiệp vụ và hành vi lỗi. Một phiên bản có thể được thể hiện trong URL, header, media type hoặc cơ chế định tuyến khác.
+An **API version** identifies a set of communication contracts shared by client and server, including paths, methods, request/response structures, business rules, and error behavior. A version may be expressed in the URL, headers, media types, or another routing mechanism.
 
-Trong quản lý attack surface, mỗi phiên bản API đang hoạt động là một phần của bề mặt tiếp xúc. Phiên bản cũ có thể vẫn được truy cập qua Internet, dùng cơ chế xác thực đã lỗi thời, thiếu kiểm tra quyền được bổ sung ở phiên bản mới hoặc trả về nhiều dữ liệu hơn cần thiết. Vì vậy, cần kiểm kê phiên bản, xác định owner, so sánh kiểm soát giữa các phiên bản và quản lý vòng đời từ khi phát hành đến khi ngừng hỗ trợ.
+In attack surface management, every active API version is part of the exposure surface. Older versions may still be reachable from the Internet, use outdated authentication mechanisms, lack authorization checks added in newer versions, or return more data than needed. Therefore, versions must be inventoried, assigned owners, compared across security controls, and managed through a lifecycle from release to end-of-life.
 
-## 1. Vì sao phiên bản API ảnh hưởng đến bảo mật?
+## 1. Why does API versioning affect security?
 
-API là hợp đồng giữa các thành phần. Khi hợp đồng thay đổi, cả bề mặt tấn công cũng có thể thay đổi:
+An API is a contract between components. Whenever the contract changes, the attack surface can change too:
 
-- Một endpoint mới có thể tạo thêm điểm vào hoặc chức năng nhạy cảm.
-- Một trường response mới có thể làm lộ dữ liệu nếu kiểm soát quyền không được cập nhật.
-- Một phiên bản cũ có thể giữ lại cách xác thực, phân quyền hoặc xử lý lỗi đã không còn phù hợp.
-- Một gateway có thể định tuyến phiên bản mới qua middleware bảo mật nhưng phiên bản cũ đi qua đường xử lý khác.
-- Client cũ có thể tiếp tục gọi endpoint mà đội ngũ nghĩ rằng đã ngừng sử dụng.
-- Một thay đổi về schema có thể làm lộ trường nội bộ hoặc cho phép client ghi vào thuộc tính không được phép.
+- A new endpoint can introduce additional entry points or sensitive functions.
+- A new response field can leak data if access controls are not updated.
+- An older version can retain obsolete authentication, authorization, or error handling.
+- A gateway might route newer versions through security middleware while older versions take another processing path.
+- Legacy clients may continue calling endpoints the team assumed were retired.
+- Schema changes can expose internal fields or allow clients to write unauthorized attributes.
 
-Do đó, số lượng phiên bản đang được hỗ trợ, mức độ khác biệt giữa chúng và cách định tuyến đều ảnh hưởng trực tiếp đến khả năng quản lý attack surface.
+Consequently, the number of supported versions, how much they differ, and how routing works directly affect attack surface manageability.
 
-### 1.1. API contract bao gồm những gì?
+### 1.1. What does an API contract cover?
 
-Một API contract không chỉ là danh sách URL. Nó thường xác định:
+An API contract is more than a list of URLs. It typically defines:
 
-- Endpoint và HTTP method.
-- Path parameter, query parameter, header và request body.
-- Kiểu dữ liệu, trường bắt buộc, giá trị mặc định và giới hạn.
-- Cấu trúc response và mã lỗi.
-- Cơ chế xác thực và yêu cầu token.
-- Quy tắc phân quyền trên chức năng, đối tượng và tenant.
-- Quy tắc pagination, lọc, sắp xếp và giới hạn request.
-- Hành vi idempotency, retry và xử lý trạng thái.
-- Điều kiện tương thích và thời điểm hỗ trợ.
+- Endpoints and HTTP methods.
+- Path parameters, query parameters, headers, and request bodies.
+- Data types, required fields, default values, and limits.
+- Response structures and error codes.
+- Authentication mechanisms and token requirements.
+- Authorization rules across functions, objects, and tenants.
+- Pagination, filtering, sorting, and request limit rules.
+- Idempotency, retry behavior, and state handling.
+- Compatibility conditions and support windows.
 
-Khi rà soát bảo mật, cần so sánh toàn bộ hợp đồng và hành vi thực tế của các phiên bản, không chỉ so sánh chuỗi URL.
+During security reviews, compare the entire contract and actual behavior across versions—not just URL strings.
 
-## 2. Các cách đánh số và định tuyến phiên bản
+## 2. Versioning and routing approaches
 
-Không có một cách versioning duy nhất phù hợp cho mọi hệ thống. Điều quan trọng là cách chọn phiên bản phải rõ ràng, nhất quán và có thể quan sát.
+No single versioning scheme fits every system. What matters is that version selection is explicit, consistent, and observable.
 
-### 2.1. Version trong URL path
+### 2.1. Version in the URL path
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /api/v1/customers/123
 GET /api/v2/customers/123
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ nhìn thấy phiên bản trong log, tài liệu và cấu hình gateway.
-- Dễ định tuyến và quản lý chính sách theo phiên bản.
-- Client có thể chọn phiên bản một cách tường minh.
+- Version is immediately visible in logs, documentation, and gateway configs.
+- Easy to route and manage policies per version.
+- Clients choose versions explicitly.
 
-Điểm cần lưu ý:
+Points to watch:
 
-- Các route của phiên bản cũ vẫn có thể tồn tại và bị truy cập trực tiếp.
-- Có thể phát sinh nhiều route trùng chức năng nhưng khác cách triển khai.
-- Cần bảo đảm middleware xác thực, phân quyền và giới hạn request được áp dụng đồng nhất.
+- Routes for older versions may linger and remain directly accessible.
+- Multiple routes can emerge with overlapping functionality but differing implementations.
+- Ensure authentication, authorization, and request-limit middleware apply uniformly.
 
-### 2.2. Version trong header
+### 2.2. Version in headers
 
-Client gửi thông tin phiên bản qua header riêng hoặc header được quy định trong hợp đồng.
+Clients send version metadata via a dedicated or contract-defined header.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/customers/123 HTTP/1.1
@@ -72,112 +72,112 @@ Host: api.example.com
 API-Version: 2
 ~~~
 
-Ưu điểm là URL không cần thay đổi khi chuyển phiên bản. Tuy nhiên, phiên bản không thể hiện rõ trong URL; log, cache và gateway phải nhận biết header này. Nếu cache key hoặc chính sách định tuyến bỏ qua header, response của một phiên bản có thể bị trả cho client dùng phiên bản khác.
+The advantage is URLs remain unchanged across version transitions. However, the version is not obvious in the URL; logs, caches, and gateways must account for this header. If cache keys or routing policies ignore the header, responses from one version may be served to clients using another.
 
-### 2.3. Version qua media type hoặc content negotiation
+### 2.3. Version via media type or content negotiation
 
-Client và server có thể dùng header Accept hoặc Content-Type để biểu diễn định dạng và phiên bản representation.
+Clients and servers can use `Accept` or `Content-Type` headers to express representation format and version.
 
-Ví dụ:
+Example:
 
 ~~~http
 Accept: application/vnd.example.customer-v2+json
 ~~~
 
-Cách này có thể phù hợp khi các phiên bản chủ yếu khác nhau về representation. Cần bảo đảm server xử lý đúng negotiation, từ chối media type không hỗ trợ và ghi nhận phiên bản thực tế được chọn.
+This fits cases where versions differ primarily in representation. Ensure the server performs negotiation properly, rejects unsupported media types, and logs the actual selected version.
 
-### 2.4. Version qua query parameter
+### 2.4. Version via query parameter
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /api/customers/123?api_version=2
 ~~~
 
-Cách này dễ triển khai trong một số hệ thống, nhưng cần đặc biệt chú ý cache, log và quy tắc mặc định. Nếu bỏ qua parameter hoặc dùng giá trị mặc định ngoài dự kiến, client có thể nhận hợp đồng khác với điều họ mong muốn.
+This is simple to add in some systems, yet requires close attention to caching, logging, and default behavior. If parameters are ignored or unexpected defaults apply, clients may receive a different contract than intended.
 
-### 2.5. So sánh cách biểu diễn phiên bản
+### 2.5. Comparing version representations
 
-| Cách biểu diễn | Ưu điểm | Rủi ro cần quản lý |
+| Representation | Advantages | Risks to Manage |
 |---|---|---|
-| URL path | Rõ ràng, dễ định tuyến và quan sát | Route cũ vẫn có thể truy cập; cần đồng nhất middleware |
-| Header | URL ổn định, linh hoạt | Cache và gateway phải xét header; phiên bản khó thấy trong URL |
-| Media type | Phù hợp thay đổi representation | Negotiation phức tạp; cần xử lý rõ media type không hỗ trợ |
-| Query parameter | Dễ thêm vào endpoint hiện có | Giá trị mặc định, cache key và log có thể không nhất quán |
+| URL path | Clear, easy to route and observe | Old routes remain reachable; middleware must stay uniform |
+| Header | Stable URLs, flexible | Caches and gateways must inspect header; version less visible in URLs |
+| Media type | Suits representation changes | Complex negotiation; unsupported types must be handled clearly |
+| Query parameter | Easy to attach to existing endpoints | Defaults, cache keys, and logs can become inconsistent |
 
-Chọn một quy ước chính cho API công khai và ghi rõ trong tài liệu. Nếu phải hỗ trợ nhiều cách chọn phiên bản, cần định nghĩa thứ tự ưu tiên và hành vi khi client gửi giá trị mâu thuẫn.
+Choose one primary convention for public APIs and document it clearly. If multiple selection mechanisms must be supported, define precedence order and behavior when clients send conflicting values.
 
-## 3. Phân biệt API version với các khái niệm gần nhau
+## 3. Distinguishing API version from related concepts
 
-- **API version:** phiên bản của hợp đồng hoặc hành vi mà client sử dụng.
-- **Application release:** phiên bản phát hành của ứng dụng hoặc dịch vụ backend. Một backend release có thể phục vụ nhiều API version.
-- **Schema version:** phiên bản cấu trúc dữ liệu hoặc message. Schema có thể thay đổi độc lập với API contract.
-- **Protocol version:** phiên bản của giao thức nền, ví dụ HTTP hoặc TLS.
-- **Endpoint revision:** thay đổi riêng của một endpoint hoặc một nhóm chức năng; không nhất thiết là phiên bản API mới.
+- **API version:** the version of the contract or behavior consumed by clients.
+- **Application release:** the release version of the backend application or service. One backend release may serve multiple API versions.
+- **Schema version:** the version of a data or message structure. Schemas may evolve independently of the API contract.
+- **Protocol version:** the underlying transport protocol version, such as HTTP or TLS.
+- **Endpoint revision:** an isolated change to a single endpoint or group of functions; not necessarily a new API version.
 
-Không nên suy ra API version từ số phiên bản của backend. Một backend có thể triển khai đồng thời v1 và v2; ngược lại, một API version có thể chạy trên nhiều release backend.
+Do not infer API version from backend release numbers. One backend can simultaneously serve `v1` and `v2`; conversely, one API version can span multiple backend releases.
 
-## 4. Nhiều phiên bản tạo ra những vùng rủi ro nào?
+## 4. What risk areas do multiple versions create?
 
-### 4.1. Kiểm soát bảo mật không đồng nhất
+### 4.1. Inconsistent security controls
 
-Phiên bản mới có thể được bổ sung xác thực mạnh, kiểm tra quyền trên từng đối tượng, giới hạn request hoặc lọc trường response. Nếu phiên bản cũ không được cập nhật tương ứng, nó có thể trở thành đường vòng để tiếp cận cùng dữ liệu hoặc chức năng.
+Newer versions may gain stronger authentication, per-object authorization, request limits, or response field filtering. If older versions are not updated accordingly, they can serve as a bypass to the same data or functions.
 
-Ví dụ, v2 kiểm tra người dùng có quyền trên từng hóa đơn, còn v1 chỉ xác nhận người dùng đã đăng nhập. Nếu cả hai cùng truy cập một kho dữ liệu, v1 có thể cho phép truy cập vượt quyền.
+For instance, `v2` verifies the user is authorized for each invoice, whereas `v1` only checks that the user is logged in. If both access the same data store, `v1` may allow unauthorized access.
 
-### 4.2. Phiên bản cũ bị bỏ quên
+### 4.2. Forgotten legacy versions
 
-Một phiên bản được đánh dấu deprecated trong tài liệu vẫn có thể hoạt động trên gateway, load balancer hoặc backend. Nếu không có số liệu sử dụng và quy trình tắt rõ ràng, endpoint cũ có thể tồn tại nhiều năm.
+A version marked `deprecated` in docs may remain active on gateways, load balancers, or backends. Without usage metrics and an explicit shutdown workflow, old endpoints can linger for years.
 
-### 4.3. Lộ dữ liệu do schema cũ
+### 4.3. Data leakage from legacy schemas
 
-Phiên bản cũ có thể trả về nhiều trường hơn, bao gồm thuộc tính nội bộ, metadata vận hành hoặc thông tin không còn được phép chia sẻ. Việc ẩn trường ở frontend không bảo vệ response API.
+Older versions may return more fields, including internal attributes, operational metadata, or information no longer approved for sharing. Hiding fields in the frontend does not protect the API response.
 
-### 4.4. Mass assignment và ghi thuộc tính không mong muốn
+### 4.4. Mass assignment and unintended property writes
 
-Khi schema request của phiên bản cũ cho phép bind trực tiếp JSON vào object nội bộ, client có thể gửi thêm thuộc tính mà giao diện không hiển thị. Nếu backend không dùng allowlist trường có thể ghi, client có thể thay đổi role, owner, trạng thái hoặc thuộc tính quản trị.
+When an older version's request schema allows direct JSON binding into internal objects, clients can submit extra attributes hidden from the UI. Without server-side writable field allowlists, clients may alter roles, owners, states, or admin attributes.
 
-### 4.5. Định tuyến và cache không nhất quán
+### 4.5. Inconsistent routing and caching
 
-Gateway, reverse proxy và backend có thể hiểu phiên bản khác nhau nếu quy tắc chọn version không đồng nhất. Cache có thể trả response sai phiên bản nếu không đưa chiều version vào cache key khi cần.
+Gateways, reverse proxies, and backends may interpret versions differently if selection rules are inconsistent. Caches may serve mismatched-version responses if the version dimension is omitted from cache keys when needed.
 
-### 4.6. Tích hợp và credential tồn tại lâu
+### 4.6. Long-lived integrations and credentials
 
-Đối tác có thể dùng token hoặc API key chỉ được cấp cho phiên bản cũ. Nếu token đó có quyền rộng và không được thu hồi khi phiên bản ngừng hỗ trợ, đường truy cập cũ vẫn còn hiệu lực.
+Partners may hold tokens or API keys issued specifically for an older version. If those tokens carry broad permissions and are not revoked at end-of-support, the legacy access path remains valid.
 
-### 4.7. Khác biệt về xử lý lỗi và giới hạn
+### 4.7. Differences in error handling and limits
 
-Phiên bản cũ có thể trả lỗi chi tiết hơn, thiếu rate limit, chấp nhận payload lớn hoặc cho phép truy vấn không giới hạn. Những khác biệt này có thể hỗ trợ dò tìm tài nguyên, lộ thông tin hoặc gây tiêu hao tài nguyên.
+Older versions may return more detailed errors, lack rate limits, accept larger payloads, or allow unbounded queries. These differences can aid resource enumeration, information disclosure, or resource exhaustion.
 
-## 5. Xây dựng API version inventory
+## 5. Building an API version inventory
 
-API inventory cần thể hiện phiên bản nào đang hoạt động, phiên bản được chọn như thế nào và mỗi phiên bản cung cấp những chức năng nào.
+The API inventory should show which versions are active, how versions are selected, and what functions each version provides.
 
-### 5.1. Trường thông tin cần có
+### 5.1. Required information fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| API name | Tên API hoặc sản phẩm |
-| Version identifier | Phiên bản, ví dụ v1 hoặc v2 |
-| Selection mechanism | URL, header, media type hoặc query |
-| Base URL / route | Host và route thuộc phiên bản |
-| Methods / operations | HTTP method và operation được công bố |
-| Contract / schema | OpenAPI hoặc tài liệu schema tương ứng |
-| Authentication | Cơ chế xác thực, issuer và loại credential |
-| Authorization | Vai trò, scope, object-level và tenant checks |
-| Data classification | Loại dữ liệu được đọc hoặc ghi |
-| Exposure | Public, partner, internal hoặc admin |
-| Consumers | Ứng dụng, đối tác và nhóm client đang sử dụng |
-| Owner | Nhóm chịu trách nhiệm phiên bản |
-| Lifecycle status | Active, deprecated, sunset hoặc retired |
-| Rate / quota policy | Giới hạn request và chính sách sử dụng |
-| Dependencies | Backend, service, database và tích hợp liên quan |
-| Last observed | Thời điểm gần nhất ghi nhận traffic |
-| Review evidence | Kết quả kiểm thử và ngày rà soát |
+| API name | API or product name |
+| Version identifier | Version, such as `v1` or `v2` |
+| Selection mechanism | URL, header, media type, or query |
+| Base URL / route | Host and routes belonging to the version |
+| Methods / operations | Published HTTP methods and operations |
+| Contract / schema | Corresponding OpenAPI or schema document |
+| Authentication | Auth mechanism, issuer, and credential type |
+| Authorization | Roles, scopes, object-level, and tenant checks |
+| Data classification | Types of data read or written |
+| Exposure | Public, partner, internal, or admin |
+| Consumers | Applications, partners, and client groups using it |
+| Owner | Team responsible for the version |
+| Lifecycle status | Active, deprecated, sunset, or retired |
+| Rate / quota policy | Request limits and usage policies |
+| Dependencies | Backends, services, databases, and related integrations |
+| Last observed | Most recent observed traffic timestamp |
+| Review evidence | Test results and review date |
 
-### 5.2. Ví dụ API version inventory
+### 5.2. API version inventory example
 
-Ví dụ YAML minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 api_name: customer-api
@@ -206,311 +206,311 @@ lifecycle:
   review_date: 2026-11-20
 ~~~
 
-Ví dụ chỉ mô tả cấu trúc inventory. Không đưa token, client secret, private key hoặc dữ liệu khách hàng vào bản ghi.
+This example illustrates inventory structure only. Never put tokens, client secrets, private keys, or customer data into the record.
 
-### 5.3. Liên kết inventory với endpoint và asset
+### 5.3. Linking inventory to endpoints and assets
 
-Mỗi API version nên được liên kết với:
+Each API version should link to:
 
-- Hostname và domain công khai.
-- Gateway, route và backend service.
-- Danh sách endpoint, method và schema.
-- Tài sản dữ liệu được đọc hoặc ghi.
-- Tenant boundary và trust boundary liên quan.
-- Danh tính máy, token scope và credential.
-- Owner của API và owner của dữ liệu.
-- Client đang sử dụng và nhà cung cấp phụ thuộc.
+- Public hostnames and domains.
+- Gateways, routes, and backend services.
+- Lists of endpoints, methods, and schemas.
+- Data assets read or written.
+- Related tenant boundaries and trust boundaries.
+- Machine identities, token scopes, and credentials.
+- API owner and data owner.
+- Active clients and dependent providers.
 
-Liên kết này giúp xác định đường tấn công và phạm vi ảnh hưởng khi một phiên bản hoặc backend bị xâm phạm.
+These links help trace attack paths and blast radius if a version or backend is compromised.
 
-## 6. So sánh bảo mật giữa các phiên bản
+## 6. Comparing security across versions
 
-Khi phát hành phiên bản mới, không nên chỉ kiểm thử phiên bản mới rồi giả định phiên bản cũ có mức bảo vệ tương đương. Cần so sánh có hệ thống.
+When shipping a new version, do not test only the new version and assume old versions have equivalent protection. Compare them systematically.
 
-### 6.1. Ma trận so sánh
+### 6.1. Comparison matrix
 
-| Hạng mục | Câu hỏi rà soát |
+| Category | Review Questions |
 |---|---|
-| Authentication | Các phiên bản có yêu cầu xác thực tương đương không? |
-| Token validation | Issuer, audience, expiry, signature và algorithm có được xác minh nhất quán không? |
-| Authorization | Có kiểm tra quyền trên từng operation và object không? |
-| Tenant isolation | Truy vấn và response có giới hạn đúng tenant không? |
-| Input validation | Kiểu, độ dài, miền giá trị và schema có được kiểm tra không? |
-| Output filtering | Có trả trường nội bộ hoặc dữ liệu vượt quyền không? |
-| Rate limiting | Có giới hạn theo client, user, token và tài nguyên không? |
-| Error handling | Response lỗi có làm lộ stack trace hoặc thông tin nội bộ không? |
-| Logging | Có ghi nhận version, actor, operation và kết quả một cách an toàn không? |
-| Transport | TLS và cấu hình gateway có phù hợp không? |
-| CORS | Origin và credential policy có giới hạn đúng không? |
-| Lifecycle | Phiên bản có owner, ngày rà soát và kế hoạch sunset không? |
+| Authentication | Do all versions enforce equivalent authentication? |
+| Token validation | Are issuer, audience, expiry, signature, and algorithms verified consistently? |
+| Authorization | Are permissions checked per operation and per object? |
+| Tenant isolation | Are queries and responses scoped to the right tenant? |
+| Input validation | Are types, lengths, value ranges, and schemas validated? |
+| Output filtering | Are internal fields or unauthorized data returned? |
+| Rate limiting | Are limits enforced by client, user, token, and resource? |
+| Error handling | Do error responses leak stack traces or internal details? |
+| Logging | Are version, actor, operation, and outcome logged safely? |
+| Transport | Are TLS and gateway configs appropriate? |
+| CORS | Are origin and credential policies properly restricted? |
+| Lifecycle | Does the version have an owner, review date, and sunset plan? |
 
-### 6.2. Kiểm soát dùng chung và kiểm soát riêng
+### 6.2. Shared controls vs. version-specific controls
 
-Một số kiểm soát nên được dùng chung ở gateway hoặc middleware, ví dụ xác minh token, giới hạn request tổng thể và ghi nhận request ID. Những kiểm soát khác phải thực hiện tại backend vì phụ thuộc vào tài nguyên và nghiệp vụ, ví dụ quyền trên hóa đơn hoặc quan hệ tenant.
+Some controls belong centrally at the gateway or middleware—such as token validation, overall request limits, and request ID logging. Others must execute in the backend because they depend on resources and business rules, such as invoice permissions or tenant relationships.
 
-Không nên chỉ đặt toàn bộ bảo mật ở gateway. Backend vẫn cần xác minh context và quyền phù hợp với trách nhiệm của nó, đặc biệt khi có đường gọi nội bộ hoặc service-to-service.
+Do not place all security solely at the gateway. Backends must still verify context and permissions appropriate to their responsibilities, especially when internal or service-to-service call paths exist.
 
-### 6.3. Ngăn phiên bản cũ trở thành đường vòng
+### 6.3. Preventing old versions from becoming a bypass
 
-Khi có chức năng mới hoặc thay đổi chính sách, rà soát tất cả phiên bản đang hoạt động. Nếu v1 không thể đáp ứng yêu cầu bảo mật, cần giới hạn chức năng, chặn operation rủi ro hoặc lên kế hoạch ngừng hỗ trợ với thời hạn rõ ràng.
+Whenever new features or policy updates ship, review all active versions. If `v1` cannot satisfy security requirements, restrict its functions, block risky operations, or schedule retirement with a clear deadline.
 
-## 7. Quản lý schema và tương thích
+## 7. Managing schemas and compatibility
 
-Thay đổi API thường được chia thành thay đổi tương thích ngược và thay đổi phá vỡ tương thích. Tuy nhiên, một thay đổi được xem là tương thích về mặt kỹ thuật vẫn có thể ảnh hưởng bảo mật.
+API changes are typically divided into backward-compatible and breaking changes. However, a technically compatible change can still have security impact.
 
-### 7.1. Thay đổi thường có thể tương thích
+### 7.1. Changes generally considered compatible
 
-- Thêm endpoint mới không làm thay đổi endpoint hiện có.
-- Thêm trường response tùy chọn không nhạy cảm và không phá vỡ client.
-- Thêm giá trị enum nếu client được thiết kế để xử lý giá trị chưa biết.
-- Bổ sung header hoặc metadata tùy chọn theo hợp đồng.
+- Adding a new endpoint without altering existing endpoints.
+- Adding optional non-sensitive response fields that do not break clients.
+- Adding enum values if clients handle unknown values safely.
+- Adding optional headers or metadata per contract.
 
-Mỗi thay đổi vẫn cần xem xét dữ liệu có được phép tiết lộ hay không, quyền có được áp dụng cho endpoint mới không và client có xử lý giá trị mới an toàn không.
+Every change still needs review to ensure newly added data is safe to expose, permissions cover the new endpoint, and clients handle new values safely.
 
-### 7.2. Thay đổi có thể phá vỡ tương thích
+### 7.2. Potentially breaking changes
 
-- Xóa hoặc đổi tên endpoint, trường hoặc enum.
-- Thay đổi kiểu dữ liệu hoặc ý nghĩa trường.
-- Thay đổi xác thực, scope hoặc quyền bắt buộc.
-- Thay đổi định dạng lỗi hoặc quy tắc pagination.
-- Thay đổi mặc định khiến client nhận dữ liệu hoặc hành vi khác.
+- Removing or renaming endpoints, fields, or enums.
+- Changing data types or field semantics.
+- Changing required authentication, scopes, or permissions.
+- Changing error formats or pagination rules.
+- Changing defaults such that clients receive different data or behavior.
 
-Thay đổi phá vỡ tương thích thường cần phiên bản mới hoặc một kế hoạch chuyển đổi có kiểm soát. Quyết định cần xét mức độ ảnh hưởng client và khả năng duy trì kiểm soát bảo mật.
+Breaking changes usually require a new version or a controlled migration plan. Decisions must weigh client impact against maintaining security controls.
 
-### 7.3. Không để schema quyết định quyền một cách ngầm định
+### 7.3. Never let schemas implicitly dictate permissions
 
-Schema mô tả dữ liệu có thể gửi hoặc nhận, nhưng không thay thế authorization. Backend nên dùng DTO hoặc allowlist trường có thể ghi; không bind trực tiếp request vào model nội bộ nếu có nguy cơ client thay đổi thuộc tính đặc quyền.
+Schemas describe what data can be sent or received, not authorization. Backends should use DTOs or writable-field allowlists; never bind requests directly onto internal models if clients could alter privileged attributes.
 
-Response cũng cần được xây dựng theo quyền và mục đích. Không trả toàn bộ object rồi trông chờ client ẩn trường không cần thiết.
+Responses must also be constructed around permissions and purpose. Never return full objects and rely on clients to hide unnecessary fields.
 
-## 8. Vòng đời API version
+## 8. API version lifecycle
 
-Một phiên bản cần có vòng đời được quản lý rõ ràng:
+Every version requires a clearly governed lifecycle:
 
-| Trạng thái | Ý nghĩa | Trách nhiệm |
+| Status | Meaning | Responsibilities |
 |---|---|---|
-| Planned | Đang thiết kế hoặc chuẩn bị | Xác định owner, hợp đồng, threat model và kế hoạch kiểm thử |
-| Preview / Beta | Cho phép thử nghiệm có giới hạn | Giới hạn client, dữ liệu và môi trường; ghi rõ mức hỗ trợ |
-| Active | Được hỗ trợ chính thức | Duy trì bảo mật, tương thích, giám sát và tài liệu |
-| Deprecated | Đã thông báo sẽ ngừng hỗ trợ | Hạn chế phát triển tính năng mới, hỗ trợ migration và theo dõi client còn dùng |
-| Sunset scheduled | Đã xác định thời điểm ngừng phục vụ | Thông báo, kiểm tra mức sử dụng và chuẩn bị tắt |
-| Retired | Không còn phục vụ | Chặn route, thu hồi credential và lưu bằng chứng đóng phiên bản |
+| Planned | Under design or preparation | Define owner, contract, threat model, and test plan |
+| Preview / Beta | Limited testing permitted | Restrict clients, data, and environments; state support level |
+| Active | Officially supported | Maintain security, compatibility, monitoring, and docs |
+| Deprecated | End-of-support announced | Freeze new features, assist migration, track remaining clients |
+| Sunset scheduled | Shutdown timestamp set | Notify, check usage, and prepare cutoff |
+| Retired | No longer served | Block routes, revoke credentials, store retirement evidence |
 
-Tên trạng thái có thể khác giữa các tổ chức, nhưng ý nghĩa, người quyết định và điều kiện chuyển trạng thái cần được định nghĩa.
+State names vary across organizations, but meanings, decision-makers, and transition criteria must be defined.
 
-### 8.1. Lập kế hoạch deprecation
+### 8.1. Planning deprecation
 
-Khi quyết định deprecated một phiên bản, cần:
+When deciding to deprecate a version:
 
-1. Xác định owner và lý do ngừng hỗ trợ.
-2. Thống kê client, đối tác và token còn sử dụng.
-3. Đánh giá dữ liệu, chức năng và rủi ro nếu tiếp tục duy trì.
-4. Chọn phiên bản thay thế và xác nhận các chức năng tương đương.
-5. Công bố thời hạn, hướng dẫn migration và kênh hỗ trợ.
-6. Theo dõi traffic theo version và consumer.
-7. Xác nhận client đã chuyển hoặc có phương án ngoại lệ được phê duyệt.
-8. Ngừng route, xóa cấu hình không còn cần và thu hồi credential liên quan.
-9. Kiểm tra hostname, gateway và backend không còn phục vụ phiên bản cũ.
-10. Cập nhật inventory và lưu bằng chứng hoàn tất.
+1. Confirm owner and rationale for retirement.
+2. Catalog remaining clients, partners, and tokens using it.
+3. Assess data, functions, and risk of continuing maintenance.
+4. Choose the replacement version and confirm feature parity.
+5. Announce deadlines, migration guides, and support channels.
+6. Track traffic by version and consumer.
+7. Confirm clients have migrated or hold approved exceptions.
+8. Disable routes, remove obsolete configs, and revoke associated credentials.
+9. Verify hostnames, gateways, and backends no longer serve the old version.
+10. Update the inventory and store completion evidence.
 
-### 8.2. Header thông báo deprecation
+### 8.2. Deprecation notification headers
 
-HTTP có các header hỗ trợ thông báo deprecation và thời điểm sunset theo chính sách triển khai của hệ thống. Có thể dùng header phù hợp để thông báo client, nhưng header không tự tắt phiên bản hoặc bảo đảm mọi consumer đã nhận thông tin.
+HTTP supports headers to announce deprecation and sunset timestamps under system policy. Use appropriate headers to notify clients, recognizing that headers alone do not turn off a version or ensure all consumers noticed.
 
-Tổ chức cần kết hợp tài liệu, thông báo trực tiếp cho đối tác, dashboard usage và theo dõi log. Không nên dựa duy nhất vào một header để quản lý vòng đời.
+Organizations must combine documentation, direct partner outreach, usage dashboards, and log monitoring. Never rely solely on a header for lifecycle governance.
 
-### 8.3. Ngừng phục vụ an toàn
+### 8.3. Safe shutdown
 
-Khi đến thời điểm sunset:
+When reaching the sunset time:
 
-- Chặn route hoặc version selector ở gateway và backend.
-- Trả phản hồi lỗi nhất quán, không để request rơi sang phiên bản khác một cách âm thầm.
-- Thu hồi hoặc thu hẹp credential chỉ dùng cho phiên bản cũ.
-- Xóa cấu hình, route và policy không còn cần sau khi xác minh phụ thuộc.
-- Kiểm tra cache, DNS, tài liệu và endpoint nội bộ có còn tham chiếu không.
-- Theo dõi request bị chặn để phát hiện client còn sót.
+- Block routes or version selectors at both gateway and backend.
+- Return consistent error responses; never silently fall back to another version.
+- Revoke or narrow credentials used exclusively for the legacy version.
+- Remove obsolete configs, routes, and policies after verifying dependencies.
+- Check caches, DNS, documentation, and internal endpoints for lingering references.
+- Monitor blocked requests to spot straggler clients.
 
-Không được ngầm định chuyển request v1 sang v2 nếu hai phiên bản khác về ý nghĩa hoặc quyền. Chuyển đổi tự động có thể làm thay đổi hành vi, dữ liệu hoặc kết quả nghiệp vụ của client.
+Never implicitly rewrite `v1` requests to `v2` if the two versions differ in semantics or permissions. Automatic translation can alter client behavior, data, or business outcomes.
 
-## 9. Thiết kế migration cho client
+## 9. Designing client migration
 
-Migration tốt giúp client chuyển phiên bản mà không tạo ra khoảng thời gian sử dụng lẫn lộn hoặc bỏ qua kiểm soát.
+Good migration plans move clients across versions without creating mixed-usage gaps or bypassing controls.
 
-### 9.1. Lập bảng ánh xạ chức năng
+### 9.1. Build a feature mapping table
 
-Với mỗi operation của phiên bản cũ, xác định:
+For each operation in the legacy version, identify:
 
-- Operation tương đương trong phiên bản mới.
-- Khác biệt về request và response schema.
-- Khác biệt về xác thực, scope và quyền.
-- Khác biệt về pagination, lọc, lỗi và retry.
-- Trường dữ liệu bị loại bỏ hoặc được bảo vệ chặt hơn.
-- Các chức năng không còn được hỗ trợ.
+- The equivalent operation in the new version.
+- Differences in request and response schemas.
+- Differences in authentication, scopes, and permissions.
+- Differences in pagination, filtering, errors, and retries.
+- Data fields removed or tightened.
+- Features no longer supported.
 
-### 9.2. Kiểm thử client trước khi chuyển
+### 9.2. Test clients before cutover
 
-Kiểm thử các luồng nghiệp vụ quan trọng, dữ liệu biên, xử lý lỗi và hành vi khi token hết hạn. Với đối tác, cần có môi trường thử nghiệm và xác nhận từ owner của tích hợp.
+Test critical business flows, boundary data, error handling, and expired-token behavior. For partners, provide test environments and obtain confirmation from the integration owner.
 
-### 9.3. Chuyển đổi theo giai đoạn
+### 9.3. Phased rollout
 
-Có thể chuyển một nhóm client trước, quan sát lỗi và hiệu năng, sau đó mở rộng. Dùng feature flag hoặc cấu hình định tuyến có kiểm soát nếu phù hợp. Mỗi bước cần có tiêu chí dừng và phương án khôi phục.
+Migrate a pilot group of clients first, observe errors and performance, then expand. Use feature flags or controlled routing where appropriate. Each phase needs stop criteria and rollback plans.
 
-### 9.4. Tránh duy trì hai đường ghi không nhất quán
+### 9.4. Avoid maintaining inconsistent dual write paths
 
-Nếu v1 và v2 cùng ghi dữ liệu, cần xác định quy tắc nhất quán, xử lý cạnh tranh, idempotency và thứ tự cập nhật. Không để client dùng hai phiên bản tạo ra trạng thái mà một phiên bản không hiểu hoặc không thể bảo vệ đúng.
+If `v1` and `v2` both write data, define consistency rules, concurrency handling, idempotency, and update ordering. Never let clients using two versions produce states that one version cannot understand or protect properly.
 
-## 10. Định tuyến, gateway và cache
+## 10. Routing, gateways, and caching
 
-API gateway thường chọn backend dựa trên host, path, header hoặc media type. Quy tắc này phải được kiểm tra cùng backend.
+API gateways typically select backends by host, path, header, or media type. These rules must be inspected alongside the backend.
 
-Các câu hỏi cần rà soát:
+Questions to review:
 
-- Version được chọn ở thành phần nào?
-- Nếu thiếu version, hệ thống trả lỗi hay dùng mặc định?
-- Nếu client gửi hai tín hiệu version mâu thuẫn, tín hiệu nào được ưu tiên?
-- Gateway và backend có cùng cách phân tích version không?
-- Route nội bộ có thể gọi trực tiếp backend mà bỏ qua gateway không?
-- Cache key có xét version selector và các header ảnh hưởng response không?
-- CORS, rate limit và WAF policy có áp dụng cho mọi version không?
-- Log có ghi version cuối cùng được phục vụ không?
+- Which component selects the version?
+- If the version is missing, does the system error or apply a default?
+- If a client sends conflicting version signals, which takes precedence?
+- Do the gateway and backend parse versions identically?
+- Can internal routes reach the backend directly, bypassing the gateway?
+- Do cache keys include version selectors and response-affecting headers?
+- Do CORS, rate limits, and WAF policies apply to every version?
+- Do logs record the final version served?
 
-Với cache, nếu response thay đổi theo version header hoặc Accept media type, cấu hình cache cần phân biệt các biến thể tương ứng. Có thể dùng cơ chế Vary phù hợp khi cần, đồng thời kiểm tra cấu hình CDN và reverse proxy thực tế.
+For caching, if responses vary by version header or `Accept` media type, cache configurations must distinguish corresponding variants. Use `Vary` appropriately where needed while checking actual CDN and reverse proxy behavior.
 
-## 11. Bảo mật xác thực và credential theo phiên bản
+## 11. Version-scoped authentication and credential security
 
-API version không nên trở thành lý do để duy trì credential yếu hoặc bỏ qua xác thực. Cần xác định rõ:
+API versions should never justify retaining weak credentials or bypassing authentication. Clarify:
 
-- Phiên bản có chấp nhận loại token nào?
-- Issuer và audience được xác minh ra sao?
-- Token có scope và thời hạn phù hợp không?
-- API key được gắn với consumer nào và có thể thu hồi không?
-- Credential cũ có quyền rộng hơn credential mới không?
-- Service-to-service có xác minh danh tính workload không?
-- Credential của đối tác còn hiệu lực sau khi phiên bản sunset không?
+- Which token types does the version accept?
+- How are issuer and audience validated?
+- Do tokens carry appropriate scopes and lifetimes?
+- Which consumer owns each API key, and can it be revoked?
+- Do older credentials carry broader permissions than newer ones?
+- Does service-to-service communication verify workload identities?
+- Do partner credentials remain valid after the version sunsets?
 
-Không nên dùng một token đặc quyền chung cho nhiều client hoặc nhiều phiên bản nếu điều đó làm khó việc thu hồi và giới hạn phạm vi. Cần gắn credential với consumer, môi trường và quyền cần thiết.
+Avoid sharing one privileged token across multiple clients or versions if doing so complicates revocation and scoping. Bind credentials to consumers, environments, and needed permissions.
 
-Khi nâng cấp cơ chế xác thực, cần có kế hoạch chuyển token và thu hồi. Nếu phiên bản cũ bắt buộc dùng cơ chế không còn được chấp nhận, cần giới hạn hoặc ngừng phiên bản đó theo quy trình có kiểm soát.
+When upgrading authentication mechanisms, maintain a token migration and revocation plan. If an older version forces an unacceptable mechanism, restrict or retire that version via controlled workflows.
 
-## 12. Kiểm thử bảo mật API version
+## 12. Security testing across API versions
 
-Kiểm thử phải bao phủ tất cả phiên bản đang hoạt động, kể cả phiên bản deprecated nhưng vẫn phục vụ traffic.
+Testing must cover all active versions, including deprecated versions still serving traffic.
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test matrix
 
-| Hạng mục | Tình huống kiểm thử | Kết quả mong đợi |
+| Category | Test Scenario | Expected Outcome |
 |---|---|---|
-| Version selection | Thiếu hoặc sai version | Từ chối rõ ràng hoặc dùng mặc định đã công bố |
-| Conflicting selectors | URL và header chỉ hai version khác nhau | Hành vi được định nghĩa và nhất quán |
-| Authentication | Token sai issuer, audience, chữ ký hoặc hết hạn | Từ chối |
-| Authorization | User gọi operation hoặc object ngoài quyền | Từ chối |
-| Tenant isolation | Client truy cập dữ liệu tenant khác | Không lộ dữ liệu |
-| Schema validation | Trường thừa, thiếu hoặc sai kiểu | Xử lý theo contract, không bind thuộc tính đặc quyền |
-| Output filtering | Response chứa trường nội bộ | Chỉ trả trường được phép |
-| Rate limiting | Gửi request vượt quota | Giới hạn nhất quán |
-| Cache separation | Cùng URL nhưng version khác | Không trả response chéo phiên bản |
-| CORS | Origin không được phép | Không cấp quyền ngoài policy |
-| Deprecated version | Client tiếp tục gọi version cũ | Cảnh báo hoặc chặn theo lịch đã công bố |
-| Retired version | Gọi version đã tắt | Không còn phục vụ |
+| Version selection | Missing or invalid version | Explicit rejection or documented default |
+| Conflicting selectors | URL and header specify different versions | Defined and consistent behavior |
+| Authentication | Token with wrong issuer, audience, signature, or expired | Rejected |
+| Authorization | User invokes unauthorized operation or object | Rejected |
+| Tenant isolation | Client accesses another tenant's data | No data disclosed |
+| Schema validation | Extra, missing, or wrong-typed fields | Handled per contract; no privileged attribute binding |
+| Output filtering | Response includes internal fields | Returns only permitted fields |
+| Rate limiting | Requests exceed quota | Consistently throttled |
+| Cache separation | Same URL across different versions | No cross-version response leakage |
+| CORS | Disallowed origin | No cross-policy grants |
+| Deprecated version | Client continues calling legacy version | Alerted or blocked per published schedule |
+| Retired version | Calling shut-down version | No longer served |
 
-### 12.2. Kiểm thử chéo phiên bản
+### 12.2. Cross-version testing
 
-Với cùng một danh tính và cùng một tài nguyên thử nghiệm, so sánh hành vi giữa v1 và v2:
+Using the same test identity and test resource, compare behavior between `v1` and `v2`:
 
-1. Gọi cùng operation bằng token hợp lệ.
-2. Thử truy cập đối tượng thuộc người dùng hoặc tenant khác.
-3. So sánh trường dữ liệu trả về.
-4. Thử gửi thuộc tính đặc quyền trong request body.
-5. Kiểm tra giới hạn request và pagination.
-6. Kiểm tra lỗi, log và cache.
-7. Xác minh route và middleware được thực thi như thiết kế.
+1. Call the equivalent operation with a valid token.
+2. Attempt to access an object belonging to another user or tenant.
+3. Compare returned data fields.
+4. Submit privileged attributes in the request body.
+5. Check request and pagination limits.
+6. Inspect errors, logs, and caching.
+7. Verify routing and middleware execute as designed.
 
-Khác biệt giữa các phiên bản cần có lý do được ghi nhận. Nếu phiên bản cũ yếu hơn, cần có hành động xử lý, owner và thời hạn.
+Differences across versions require documented justification. If the older version is weaker, assign remediation, an owner, and a deadline.
 
-### 12.3. Kiểm thử khi ngừng phiên bản
+### 12.3. Post-retirement testing
 
-Sau khi retired, thử các đường gọi đã được phê duyệt để xác minh gateway, backend và route nội bộ đều từ chối. Kiểm tra client còn gọi phiên bản cũ qua log, nhưng không tạo traffic gây ảnh hưởng ngoài phạm vi.
+Once retired, test approved paths to confirm gateways, backends, and internal routes all reject requests. Monitor logs for clients still hitting the old version without generating disruptive out-of-scope traffic.
 
-## 13. Giám sát và chỉ số vòng đời
+## 13. Monitoring and lifecycle metrics
 
-Để quản lý version hiệu quả, cần ghi nhận phiên bản được phục vụ trong log và telemetry. Các trường hữu ích gồm API name, version, operation ID, consumer ID, actor, kết quả xác thực, kết quả phân quyền, response code và thời gian xử lý. Tránh ghi token hoặc payload nhạy cảm.
+To govern versions effectively, log the served version in logs and telemetry. Useful fields include API name, version, operation ID, consumer ID, actor, authentication outcome, authorization outcome, response code, and latency. Avoid logging tokens or sensitive payloads.
 
-Chỉ số nên theo dõi:
+Metrics to track:
 
-- Số phiên bản active, deprecated, sunset scheduled và retired.
-- Số client hoặc đối tác đang gọi từng phiên bản.
-- Traffic theo endpoint, method và consumer.
-- Tỷ lệ lỗi và request bị từ chối theo phiên bản.
-- Phiên bản chưa được rà soát bảo mật trong chu kỳ quy định.
-- Số finding bảo mật khác biệt giữa các phiên bản.
-- Số credential hoặc token còn hoạt động sau khi phiên bản retired.
-- Tỷ lệ consumer đã chuyển sang phiên bản thay thế.
+- Count of active, deprecated, sunset-scheduled, and retired versions.
+- Count of clients or partners calling each version.
+- Traffic by endpoint, method, and consumer.
+- Error rates and rejected requests per version.
+- Versions overdue for periodic security review.
+- Count of security findings differing between versions.
+- Count of credentials or tokens still active after version retirement.
+- Percentage of consumers migrated to replacement versions.
 
-Không nên chỉ đếm tổng request. Một client có traffic thấp vẫn có thể gọi operation quản trị hoặc xử lý dữ liệu nhạy cảm. Cần phân tích theo consumer, quyền và tài sản đích.
+Do not measure total request counts alone. A low-traffic client may still call administrative operations or process sensitive data. Analyze by consumer, privileges, and target assets.
 
-## 14. Ví dụ thực hành: chuyển API khách hàng từ v1 sang v2
+## 14. Practical example: migrating a Customer API from v1 to v2
 
-Giả sử API khách hàng có hai phiên bản:
+Suppose a Customer API has two versions:
 
-- v1 dùng URL /api/v1/customers/{id}, xác thực bằng token cũ và trả về một object có nhiều trường.
-- v2 dùng URL /api/v2/customers/{id}, yêu cầu OAuth scope rõ ràng, kiểm tra quyền trên từng khách hàng và trả response theo schema đã giới hạn.
+- `v1` uses `/api/v1/customers/{id}`, authenticates with legacy tokens, and returns an object with numerous fields.
+- `v2` uses `/api/v2/customers/{id}`, requires explicit OAuth scopes, enforces per-customer authorization, and returns a restricted response schema.
 
-Quy trình rà soát và chuyển đổi:
+Review and migration process:
 
-1. Lập inventory cho v1 và v2, gồm endpoint, method, schema, owner và consumer.
-2. So sánh token, scope, object authorization và tenant isolation.
-3. Kiểm tra trường response của v1 để tìm dữ liệu không còn cần chia sẻ.
-4. Xác định consumer nào vẫn gọi v1 bằng log và API gateway metrics.
-5. Cung cấp hướng dẫn mapping endpoint, schema và lỗi sang v2.
-6. Thử migration với một nhóm consumer trong môi trường staging.
-7. Theo dõi lỗi, quyền và dữ liệu trả về sau khi chuyển.
-8. Công bố ngày deprecation và sunset, thông báo cho owner của từng consumer.
-9. Theo dõi traffic v1 và xử lý ngoại lệ còn lại.
-10. Tắt v1, thu hồi credential liên quan và xác minh mọi đường định tuyến đã đóng.
-11. Cập nhật inventory, trạng thái phiên bản và bằng chứng hoàn tất.
+1. Inventory `v1` and `v2`, including endpoints, methods, schemas, owners, and consumers.
+2. Compare tokens, scopes, object authorization, and tenant isolation.
+3. Inspect `v1` response fields to spot data no longer approved for sharing.
+4. Identify which consumers still call `v1` via logs and API gateway metrics.
+5. Publish endpoint, schema, and error mapping guides to `v2`.
+6. Pilot migration with a subset of consumers in staging.
+7. Monitor errors, permissions, and returned data post-cutover.
+8. Announce deprecation and sunset dates, notifying each consumer's owner.
+9. Track remaining `v1` traffic and address straggler exceptions.
+10. Shut down `v1`, revoke associated credentials, and verify all routing paths are closed.
+11. Update the inventory, version status, and completion evidence.
 
-Nếu phát hiện v1 vẫn được dùng bởi một đối tác quan trọng, cần đánh giá rủi ro và thống nhất thời hạn chuyển đổi. Không để ngoại lệ tồn tại vô thời hạn hoặc miễn trừ kiểm soát bảo mật.
+If a key partner still relies on `v1`, assess the risk and agree on a migration deadline. Never allow indefinite exceptions or permanent security control waivers.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- **Chỉ kiểm thử phiên bản mới:** bỏ sót endpoint cũ vẫn được công khai.
-- **Coi deprecated là đã tắt:** route và credential vẫn có thể hoạt động.
-- **Không có inventory theo consumer:** không biết ai đang dùng phiên bản cũ.
-- **Version selector không nhất quán:** gateway và backend có thể phục vụ hợp đồng khác nhau.
-- **Cache không phân biệt phiên bản:** trả response sai schema hoặc sai dữ liệu.
-- **Giữ credential cũ quá lâu:** token hoặc API key cũ tiếp tục có quyền truy cập.
-- **Schema quyết định quyền ngầm định:** client có thể ghi thuộc tính đặc quyền qua mass assignment.
-- **Không so sánh authorization:** v1 và v2 có thể áp dụng quyền khác nhau.
-- **Không có kế hoạch sunset:** phiên bản cũ tiếp tục tồn tại vì không ai chịu trách nhiệm đóng.
-- **Chuyển request âm thầm:** tự động chuyển v1 sang v2 có thể thay đổi hành vi hoặc kết quả nghiệp vụ.
-- **Chỉ đo traffic tổng:** bỏ qua consumer ít request nhưng có quyền cao hoặc dữ liệu nhạy cảm.
+- **Testing only the newest version:** misses legacy endpoints still exposed publicly.
+- **Treating `deprecated` as disabled:** routes and credentials can remain active.
+- **Lacking a per-consumer inventory:** leaves teams blind to who still uses legacy versions.
+- **Inconsistent version selectors:** gateways and backends can serve conflicting contracts.
+- **Version-blind caching:** returns mismatched schemas or wrong data.
+- **Keeping old credentials too long:** legacy tokens or API keys retain access.
+- **Schemas implicitly granting permissions:** clients write privileged attributes via mass assignment.
+- **Not comparing authorization:** `v1` and `v2` may enforce different permission models.
+- **Lacking a sunset plan:** legacy versions linger because nobody owns turning them off.
+- **Silently rewriting requests:** auto-translating `v1` to `v2` can alter behavior or business outcomes.
+- **Measuring only aggregate traffic:** overlooks low-volume consumers with high privileges or sensitive data.
 
-## 16. Checklist quản lý API version
+## 16. API version management checklist
 
-Trước khi phát hành hoặc tiếp tục hỗ trợ một phiên bản, hãy kiểm tra:
+Before releasing or continuing support for a version, verify:
 
-- [ ] Có quy ước versioning và cách chọn phiên bản được tài liệu hóa.
-- [ ] API version có owner, contract và inventory riêng.
-- [ ] Endpoint, method, schema và dữ liệu được liên kết với asset tương ứng.
-- [ ] Authentication và token validation được áp dụng nhất quán.
-- [ ] Authorization, object-level và tenant checks được kiểm thử trên mọi phiên bản.
-- [ ] Request schema không cho phép mass assignment ngoài ý muốn.
-- [ ] Response chỉ chứa trường được phép theo quyền và mục đích.
-- [ ] Rate limit, CORS, WAF và logging áp dụng theo chính sách rõ ràng.
-- [ ] Gateway, backend và cache thống nhất cách chọn version.
-- [ ] Consumer và credential được gắn với owner và phạm vi quyền.
-- [ ] Phiên bản deprecated có thông báo, thời hạn và kế hoạch migration.
-- [ ] Phiên bản retired đã đóng mọi route và thu hồi credential liên quan.
-- [ ] Có kiểm thử hồi quy và kiểm thử chéo phiên bản.
-- [ ] Inventory và bằng chứng được cập nhật theo mỗi release.
+- [ ] A documented versioning convention and version-selection rule exist.
+- [ ] The API version has its own owner, contract, and inventory record.
+- [ ] Endpoints, methods, schemas, and data are linked to corresponding assets.
+- [ ] Authentication and token validation are applied consistently.
+- [ ] Authorization, object-level, and tenant checks are tested across all versions.
+- [ ] Request schemas prevent unintended mass assignment.
+- [ ] Responses contain only data permitted by privilege and purpose.
+- [ ] Rate limits, CORS, WAF, and logging follow explicit policies.
+- [ ] Gateway, backend, and caches agree on version selection.
+- [ ] Consumers and credentials are bound to owners and scoped permissions.
+- [ ] Deprecated versions have notices, deadlines, and migration plans.
+- [ ] Retired versions have all routes closed and related credentials revoked.
+- [ ] Regression testing and cross-version testing are in place.
+- [ ] Inventory and evidence are updated with every release.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-1. Vì sao một phiên bản API cũ vẫn là một phần của attack surface dù đã được đánh dấu deprecated?
-2. Version trong URL, header và media type khác nhau ở điểm nào cần lưu ý khi dùng gateway và cache?
-3. Vì sao cần so sánh authentication và authorization giữa các phiên bản?
-4. Những rủi ro nào có thể xuất hiện khi schema request được bind trực tiếp vào model nội bộ?
-5. Cần thu thập dữ liệu gì trước khi quyết định sunset một phiên bản?
-6. Sau khi retired, cần xác minh những đường truy cập và credential nào?
+1. Why does an old API version remain part of the attack surface even after being marked deprecated?
+2. How do URL, header, and media-type versioning differ in ways that affect gateways and caches?
+3. Why must authentication and authorization be compared across versions?
+4. What risks arise when request schemas bind directly onto internal models?
+5. What data must be collected before deciding to sunset a version?
+6. After retirement, which access paths and credentials must be verified?
 
-Quản lý API version là quản lý một tập hợp hợp đồng và điểm tiếp xúc cùng tồn tại theo thời gian. Khi từng phiên bản có inventory, owner, kiểm soát bảo mật nhất quán, số liệu consumer và kế hoạch deprecation rõ ràng, tổ chức có thể duy trì tương thích mà vẫn thu hẹp các đường truy cập cũ và kiểm soát thay đổi của API attack surface.
+Managing API versions means managing multiple contracts and exposure points coexisting over time. When each version has an inventory record, owner, consistent security controls, consumer metrics, and a clear deprecation plan, organizations can preserve compatibility while shrinking legacy access paths and controlling changes in the API attack surface.

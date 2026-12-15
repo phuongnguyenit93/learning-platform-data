@@ -1,85 +1,85 @@
-# Per recovery token limit — Giới hạn theo từng token khôi phục
+# Per recovery token limit
 
-## 1. Giới hạn theo token bảo vệ điều gì?
+## 1. What does per-token limiting protect?
 
-**Per recovery token limit** là chính sách giới hạn số lần hoặc tần suất xử lý đối với một token khôi phục cụ thể. Đơn vị được bảo vệ là token mà máy chủ đã phát hành, không phải IP, trình duyệt hay chuỗi định danh tài khoản do client tự khai.
+**Per recovery token limit** is a policy limiting the processing count or rate for a specific recovery token. The protected unit is the token issued by the server, not the IP, browser, or client-supplied account identifier string.
 
-Trong khôi phục tài khoản khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, một token có thể được dùng để:
+In account recovery when users lose a password, MFA, passkey, or authentication device, a token can be used to:
 
-- Xác minh mã được gửi qua kênh recovery đã đăng ký.
-- Đổi liên kết khôi phục thành quyền tiếp tục một quy trình có giới hạn.
-- Cho phép thực hiện một thao tác cụ thể, như đặt lại mật khẩu.
-- Tiếp tục một hồ sơ khôi phục đã được thiết lập theo chính sách.
+- Verify a code sent over a registered recovery channel.
+- Exchange a recovery link for authorization to continue a bounded flow.
+- Authorize a specific action, such as resetting a password.
+- Continue a recovery case established under policy.
 
-Mỗi loại token phải có mục đích rõ ràng. Không nên cho một token gửi để đặt lại mật khẩu tự trở thành quyền tắt MFA, thay email recovery hoặc đăng nhập với mọi quyền.
+Every token type must have an explicit purpose. A token sent to reset a password should not automatically grant permission to disable MFA, change a recovery email, or sign in with full privileges.
 
-OWASP khuyến nghị token khôi phục được sinh an toàn, đủ dài, lưu an toàn, có hạn dùng và chỉ sử dụng một lần. Rate limiting là một phần kiểm soát bổ sung cho việc xử lý token. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends that recovery tokens be securely generated, sufficiently long, securely stored, time-bounded, and single-use. Rate limiting serves as an additional control over token processing. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Bài học sử dụng các tên trạng thái và giả mã do ứng dụng định nghĩa để giải thích thiết kế. Chúng không phải schema bắt buộc của một tiêu chuẩn.
+This lesson uses application-defined state names and pseudocode to explain design principles. They are not mandatory schemas from a standard.
 
-## 2. Phân biệt bốn loại giới hạn
+## 2. Distinguishing four types of limits
 
-| Loại giới hạn | Câu hỏi được trả lời | Ví dụ minh họa |
+| Limit type | Question answered | Illustrative example |
 | --- | --- | --- |
-| Tần suất xử lý | Có đang nhận quá nhiều request cho token này không? | Giới hạn số lần gọi endpoint trong một khoảng thời gian |
-| Ngân sách thử toàn vòng đời | Token này còn được phép so sánh bao nhiêu ứng viên? | Tối đa 5 lần so sánh mã trước khi token kết thúc |
-| Số lần sử dụng thành công | Bằng chứng này được cấp quyền thành công mấy lần? | Chỉ một lần đổi token thành quyền recovery |
-| Hạn sử dụng | Token còn hiệu lực về thời gian không? | Không chấp nhận sau thời điểm hết hạn |
+| Processing rate | Are too many requests arriving for this token? | Limit endpoint calls within a time period |
+| Lifetime attempt budget | How many more candidates may this token compare? | At most 5 code comparisons before the token terminates |
+| Successful use count | How many times was this evidence successfully redeemed? | Only one exchange of the token for recovery authorization |
+| Expiration | Is the token still valid in time? | Reject after the expiration timestamp |
 
-Các con số trong bài chỉ là ví dụ để giải thích, không phải cấu hình mặc định cho mọi hệ thống.
+Numbers in this lesson are illustrative examples for explanation, not default configurations for every system.
 
-Bốn điều kiện không thay thế nhau:
+These four conditions do not substitute for one another:
 
-- Token chưa hết hạn vẫn có thể đã dùng.
-- Token chưa dùng vẫn có thể đã hết lượt thử.
-- Một token chỉ dùng thành công một lần vẫn có thể bị đoán nhiều lần trước đó.
-- Giới hạn theo phút có thể bổ sung lượt về sau; ngân sách toàn vòng đời không được tự bổ sung theo cách đó.
+- An unexpired token may already be used.
+- An unused token may already have exhausted its attempts.
+- A single-use token may still be guessed multiple times beforehand.
+- A per-minute rate limit can replenish attempts later; a lifetime budget must not auto-replenish that way.
 
-Đặc biệt, cụm từ “single use” thường mô tả một lần sử dụng thành công, không mặc nhiên có nghĩa mọi request đầu tiên, kể cả request sai định dạng, đều phải làm token mất hiệu lực.
+In particular, the phrase "single use" typically describes one successful consumption, not automatically that the very first request—even a malformed one—must invalidate the token.
 
-## 3. Dạng token quyết định cách áp dụng hạn mức
+## 3. Token format determines how limits apply
 
-### 3.1. Token bí mật dài, không mang cấu trúc
+### 3.1. Long, unstructured secret tokens
 
-Một liên kết có thể chứa một token ngẫu nhiên đủ mạnh. Máy chủ tra cứu bản ghi bằng digest của token, thay vì lưu token thô.
+A link may carry a sufficiently strong random token. The server looks up the record by the token's digest rather than storing the raw token.
 
-Nếu người gửi thay đổi một ký tự, digest thường không khớp bản ghi nào. Hệ thống không biết đó là “lần thử sai của token T” chỉ từ một chuỗi không khớp.
+If the sender alters a single character, the digest generally matches no record. The system cannot tell it was a "failed guess on token T" purely from an unmatched string.
 
-Với mô hình này:
+In this model:
 
-- Request chứa token không khớp cần được kiểm soát bằng giới hạn nguồn và năng lực endpoint.
-- Không tạo một bộ đếm bền vững mới cho mọi chuỗi rác.
-- Khi xác định được token hợp lệ, áp dụng trạng thái và giới hạn của bản ghi đó.
-- Nếu ai đó đã đánh cắp trọn token bearer, hạn mức không tự phân biệt họ với người nhận hợp pháp.
+- Requests with unmatched tokens must be controlled by source limits and endpoint capacity limits.
+- Do not create a new persistent counter for every junk string.
+- Once a valid token is resolved, apply the state and limits of that record.
+- If someone steals the entire bearer token, rate limits alone do not distinguish them from the legitimate recipient.
 
-Độ ngẫu nhiên mạnh và bảo vệ token vẫn cần thiết. Không nên giảm độ mạnh của token chỉ vì đã có rate limiting.
+High randomness and token protection remain essential. Do not weaken token entropy just because rate limiting is present.
 
-### 3.2. Mã ngắn gắn với một tham chiếu recovery
+### 3.2. Short codes bound to a recovery reference
 
-Một thiết kế khác có:
+Another design has:
 
 ```text
-recovery_reference: tham chiếu tới ngữ cảnh đã được máy chủ tạo
-candidate_code: mã người dùng nhập
+recovery_reference: reference to server-created context
+candidate_code: code entered by the user
 ```
 
-Máy chủ có thể tìm token tương ứng từ tham chiếu rồi đếm mỗi ứng viên được phép so sánh. Vì vậy, ngay cả ứng viên sai cũng có thể được tính vào đúng ngân sách token.
+The server can look up the corresponding token from the reference and count every candidate admitted for comparison. Thus, even wrong candidates can be charged against the exact token budget.
 
-Tham chiếu chỉ giúp xác định ngữ cảnh. Nó không tự chứng minh người gửi là chủ tài khoản.
+The reference merely identifies context. It does not prove the sender is the account owner.
 
-Không đồng nhất mọi mã nhập tay: OTP cấp theo yêu cầu và recovery code lưu dự phòng có yêu cầu vòng đời khác nhau. NIST quy định saved recovery codes phải chịu kiểm soát throttling và bị vô hiệu hóa sau khi sử dụng. [NIST SP 800-63B-4, Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/#saved-recovery-codes)
+Do not equate all manually entered codes: on-demand OTPs and stored backup recovery codes have different lifecycle requirements. NIST requires that saved recovery codes be subject to throttling controls and invalidated after use. [NIST SP 800-63B-4, Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/#saved-recovery-codes)
 
-### 3.3. Token có chữ ký, chẳng hạn JWT
+### 3.3. Signed tokens, such as JWTs
 
-Chữ ký giúp kiểm tra nguồn phát hành và tính toàn vẹn của dữ liệu được ký. Nó không tự ghi nhận token đã được sử dụng hoặc đã hết lượt thử.
+Signatures verify issuer provenance and integrity of the signed claims. They do not record whether the token has been used or has exhausted its attempts.
 
-Nếu cần trạng thái dùng một lần, dịch vụ vẫn phải có cơ chế quản lý trạng thái tương ứng với token đã phát hành.
+If single-use state is required, the service must still maintain state management corresponding to issued tokens.
 
-Không lấy một `jti` chưa được xác minh từ payload rồi tạo bộ đếm tùy ý. Client có thể thay đổi payload hoặc gửi vô số định danh khác nhau để làm tăng tài nguyên.
+Do not extract an unverified `jti` from a payload and allocate arbitrary counters. Clients can alter payloads or send endless distinct identifiers to inflate resource consumption.
 
-## 4. Ngân sách vòng đời phải gắn với bản ghi token ổn định
+## 4. Lifetime budgets must bind to a stable token record
 
-### 4.1. Mô hình trạng thái minh họa
+### 4.1. Illustrative state model
 
 ```text
 RecoveryToken:
@@ -99,99 +99,99 @@ RecoveryToken:
     policy_version
 ```
 
-Các trường có vai trò khác nhau:
+The fields serve distinct roles:
 
-- `internal_token_id` định danh token do backend quản lý.
-- `secret_verifier` dùng để xác minh bí mật theo cơ chế phù hợp.
-- `admitted_attempts` đếm ứng viên đã được phép đưa vào kiểm tra.
-- `state` ngăn dùng lại token đã kết thúc.
-- `token_family_id` liên kết các token có quan hệ phát hành hoặc thay thế, nếu thiết kế sử dụng.
-- `purpose` ràng buộc token với thao tác được cấp phép.
+- `internal_token_id` identifies the backend-managed token.
+- `secret_verifier` verifies the secret using an appropriate mechanism.
+- `admitted_attempts` counts candidates permitted to be checked.
+- `state` prevents reuse of a terminated token.
+- `token_family_id` links related issuance or replacement tokens, if the design uses families.
+- `purpose` binds the token to its authorized operation.
 
-Không dùng token thô làm tên khóa cache hoặc đưa nó vào log để tiện tìm kiếm.
+Do not use raw tokens as cache key names or log them for easier searching.
 
-### 4.2. Không đặt khóa theo từng cách biểu diễn của client
+### 4.2. Do not key by client representations
 
-Một token có thể đi qua URL encoding, parser hoặc các tầng giao thức khác nhau. Việc giải mã cần theo quy tắc định dạng đã chọn.
+A token may pass through URL encoding, parsers, or different protocol layers. Decoding must follow the chosen format rules.
 
-Sau khi xác định token, ngân sách nên gắn với ID nội bộ của bản ghi. Không để cùng một token nhận nhiều ngân sách chỉ vì người gửi thay đổi cách biểu diễn chuỗi, endpoint hoặc header.
+After resolving the token, the budget should attach to the record's internal ID. Do not let the same token receive multiple budgets simply because the sender varies string encoding, endpoint, or headers.
 
-Cũng không cho client tự chọn `attempt_limit`, mục đích token, tài khoản đích hoặc phiên bản chính sách.
+Also do not let the client choose `attempt_limit`, token purpose, target account, or policy version.
 
-### 4.3. Ngân sách toàn vòng đời không phải cửa sổ trượt
+### 4.3. A lifetime budget is not a sliding window
 
-Ví dụ, token T có hạn dùng 10 phút và tối đa 5 lần so sánh:
+For example, token T has a 10-minute expiration and at most 5 comparisons:
 
 ```text
-Đã so sánh 4 ứng viên
-    -> còn 1 lượt trong vòng đời T
+4 candidates compared
+    -> 1 attempt remaining in T's lifetime
 
-Chờ thêm 1 phút
-    -> vẫn chỉ còn 1 lượt
+Wait 1 minute
+    -> still only 1 attempt remaining
 
-Đổi IP
-    -> vẫn chỉ còn 1 lượt
+Switch IP
+    -> still only 1 attempt remaining
 
-Gửi request tới node khác
-    -> vẫn chỉ còn 1 lượt
+Send request to another node
+    -> still only 1 attempt remaining
 ```
 
-Thời gian chờ có thể khôi phục khả năng tiếp nhận của một bộ giới hạn tần suất riêng. Nó không tự làm `admitted_attempts` của T quay về 0.
+Waiting can restore admission in a separate rate limiter. It must not reset T's `admitted_attempts` back to 0.
 
-## 5. Trạng thái kết thúc không được tự sống lại
+## 5. Terminal states must not revive
 
-Một token trong thiết kế minh họa có thể kết thúc do:
+A token in the illustrative design can terminate due to:
 
-- `CONSUMED`: đã sử dụng thành công.
-- `EXHAUSTED`: hết ngân sách thử.
-- `REVOKED`: bị thu hồi hoặc thay thế theo chính sách.
-- `EXPIRED`: hết hạn.
+- `CONSUMED`: successfully used.
+- `EXHAUSTED`: attempt budget depleted.
+- `REVOKED`: revoked or superseded per policy.
+- `EXPIRED`: expired.
 
 ```mermaid
 flowchart TD
-    A[ACTIVE] --> B{Còn hạn và còn lượt?}
-    B -->|Không còn hạn| C[EXPIRED]
-    B -->|Hết lượt| D[EXHAUSTED]
-    B -->|Có| E[Giữ chỗ một lượt và xác minh]
-    E -->|Đúng| F[CONSUMED]
-    E -->|Sai, còn lượt| A
-    E -->|Sai, hết lượt| D
-    A -->|Thu hồi| G[REVOKED]
+    A[ACTIVE] --> B{Valid time and attempts left?}
+    B -->|Expired| C[EXPIRED]
+    B -->|Out of attempts| D[EXHAUSTED]
+    B -->|Yes| E[Reserve one attempt and verify]
+    E -->|Match| F[CONSUMED]
+    E -->|Mismatch, attempts left| A
+    E -->|Mismatch, out of attempts| D
+    A -->|Revoke| G[REVOKED]
 ```
 
-Nếu giới hạn là 5 lần, ứng viên thứ năm vẫn được phép thành công khi token đang hợp lệ và chưa đủ 5 lượt trước lần kiểm tra đó. Chỉ kết thúc vì hết lượt sau kết quả sai cuối cùng hoặc khi đã không còn lượt để cấp.
+If the limit is 5, the fifth candidate can still succeed while the token is valid and fewer than 5 attempts occurred before that check. It only terminates as exhausted after the final wrong result or when no attempts remain to grant.
 
-Không xóa bản ghi hạn mức quá sớm rồi dựng lại trạng thái `ACTIVE` từ một token vẫn còn chữ ký hợp lệ.
+Do not delete limit records too early and reconstruct `ACTIVE` state from a token that still carries a valid signature.
 
-Dữ liệu cần thiết để nhận biết đã dùng hoặc đã thu hồi phải tồn tại trong toàn bộ khoảng thời gian mà một cách biểu diễn của token còn có khả năng được chấp nhận. Dọn dữ liệu hết hạn phải phối hợp với quy tắc thời gian và độ lệch đồng hồ của hệ thống.
+Data required to detect consumption or revocation must persist for the entire period during which any representation of the token could still be accepted. Purging expired records must account for system time rules and clock skew.
 
-## 6. Đếm một lần thử ở đâu?
+## 6. Where is an attempt counted?
 
-### 6.1. Loại bỏ request không đủ điều kiện trước bước so sánh
+### 6.1. Reject ineligible requests before comparison
 
-Có thể kiểm tra trước:
+Pre-checks may cover:
 
-- Kích thước body và độ dài trường.
-- Định dạng mã.
-- Ngân sách nguồn gửi.
-- Ngữ cảnh recovery mà máy chủ cho phép sử dụng.
-- Mục đích token, liên kết tài khoản và trạng thái còn hiệu lực.
+- Body size and field length.
+- Code format.
+- Caller source budget.
+- Recovery context permitted by the server.
+- Token purpose, account binding, and active status.
 
-Request sai định dạng vẫn có thể được tính vào ngân sách nguồn hoặc endpoint. Nó không nhất thiết phải làm cạn token của nạn nhân.
+Malformed requests can still count against source or endpoint budgets. They do not necessarily need to drain a victim's token.
 
-Đối với mã ngắn gắn với tham chiếu hợp lệ, mỗi ứng viên đủ điều kiện và được đưa vào so sánh cần được giữ chỗ trong ngân sách token và ngân sách chung liên quan.
+For short codes tied to a valid reference, each eligible candidate admitted for comparison must be reserved against both the token budget and related aggregate budgets.
 
-### 6.2. Không chờ tất cả request xác minh xong mới tăng bộ đếm
+### 6.2. Do not wait until verification finishes to increment the counter
 
-Nếu còn một lượt nhưng nhiều request song song cùng đọc được trạng thái đó, tất cả có thể được đem mã đi so sánh.
+If one attempt remains and multiple parallel requests read that state, all of them could proceed to code comparison.
 
-Cần gộp việc quyết định còn lượt và giữ chỗ lượt vào một thao tác nguyên tử. Sau khi giữ chỗ, mỗi ứng viên được so sánh đã tiêu thụ một phần ngân sách.
+Combine the remaining-budget decision and attempt reservation into an atomic operation. Once reserved, each compared candidate has consumed a share of the budget.
 
-Phải phân biệt kết quả mã sai với lỗi hạ tầng. Nếu mỗi lần mã sai làm giao dịch rollback, bộ đếm có thể không bao giờ tăng.
+Distinguish wrong-code results from infrastructure errors. If every wrong code rolls back the transaction, the counter might never increment.
 
-## 7. Giả mã cho token mã ngắn có tham chiếu
+## 7. Pseudocode for a referenced short-code token
 
-Ví dụ dưới đây áp dụng cho một token được cấp để xác minh mã recovery. Nó không phải thuật toán chung bắt buộc cho mọi loại token.
+The example below applies to a token issued to verify a recovery code. It is not a mandatory universal algorithm for every token type.
 
 ```text
 verifyIssuedRecoveryCode(recoveryRef, candidateCode, context):
@@ -251,161 +251,161 @@ verifyIssuedRecoveryCode(recoveryRef, candidateCode, context):
     return mapToResponseAllowedForContext(result, context)
 ```
 
-### Những điều kiện quan trọng của ví dụ
+### Key conditions of the example
 
-**Lượt thử được giữ chỗ trước khi so sánh.** Hai request không thể cùng dùng lượt cuối nếu mọi luồng tuân thủ cùng cơ chế khóa.
+**Attempts are reserved before comparison.** Two requests cannot both use the final attempt if all flows obey the same locking mechanism.
 
-**Mã sai vẫn là kết quả cần commit.** Bộ đếm của token, ngân sách chung và trạng thái hết lượt phải được lưu, thay vì hoàn tác như một exception hạ tầng.
+**An incorrect code is still a result to commit.** Token counters, parent budgets, and exhausted state must be persisted rather than rolled back like an infrastructure exception.
 
-**Thành công tiêu thụ token cùng lúc với ghi nhận bằng chứng.** Không để một node ghi nhận thành công trong khi node khác vẫn thấy token có thể sử dụng lại.
+**Success consumes the token alongside recording evidence.** Never let one node record success while another node still sees the token as reusable.
 
-**Bằng chứng trả về có phạm vi giới hạn.** Nó ghi nhận một bước recovery, không mặc nhiên là session đăng nhập đầy đủ hoặc quyền thay mọi authenticator.
+**Returned evidence has bounded scope.** It records one recovery step, not automatically a full login session or permission to modify every authenticator.
 
-**Quy tắc retry bổ sung vẫn cần được thực thi.** Nếu loại bằng chứng hoặc chính sách yêu cầu đình chỉ sau số lần thất bại liên tiếp, việc kiểm tra ngân sách chung phải bao phủ điều kiện đó trước khi cấp thêm lượt.
+**Additional retry rules still need enforcement.** If the evidence type or policy requires suspension after consecutive failures, the parent-budget check must cover that condition before granting another attempt.
 
-**Tham chiếu phải được kiểm tra lại dưới khóa.** Snapshot chỉ hỗ trợ xác định trạng thái cần xử lý; nó không được dùng để bỏ qua các liên kết tài khoản, request và token hiện tại.
+**References must be re-validated under locks.** The snapshot only helps locate the target state; it must not bypass checking current account, request, and token bindings.
 
-## 8. Tính nguyên tử của limiter khác với tính nguyên tử của recovery
+## 8. Limiter atomicity differs from recovery atomicity
 
-Một Lua script có thể giúp quyết định và cập nhật ngân sách nguyên tử tại Redis. Redis cũng lưu ý script chạy theo cơ chế chặn trong thời gian thực thi, nên công việc trong script cần được giữ ngắn. [Redis, Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+A Lua script can make budget decisions and updates atomic inside Redis. Redis also notes that scripts run in a blocking manner during execution, so script work must be kept brief. [Redis, Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/)
 
-Tuy nhiên:
+However:
 
 ```text
-Trừ lượt trong Redis
-    -> đổi mật khẩu trong database
+Deduct attempt in Redis
+    -> change password in database
 ```
 
-không tự trở thành một giao dịch duy nhất.
+does not automatically become a single transaction.
 
-Dịch vụ phải chọn cách phối hợp phù hợp. Một lựa chọn cho trạng thái token dùng một lần là giữ token, kết quả xác minh và thay đổi nghiệp vụ liên quan trong cùng cơ sở dữ liệu có giao dịch.
+The service must choose an appropriate coordination strategy. One option for single-use token state is keeping the token, verification outcome, and related business mutation in the same transactional database.
 
-Nếu tác động tiếp theo nằm ở hệ thống khác, cần trạng thái tiến trình hoặc cơ chế chuyển giao có khả năng tránh lặp. Không chỉ dựa vào việc limiter đã trừ lượt để kết luận thao tác chỉ có thể diễn ra một lần.
+If subsequent effects live in another system, progress state or a handoff mechanism capable of preventing duplicates is required. Never infer from the limiter deducting an attempt that an operation can only execute once.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Bộ giới hạn tần suất có thể chấp nhận một mức xấp xỉ đã định.
-- Ngân sách đoán mã cần tuân theo mức bảo vệ đã chọn.
-- Việc tiêu thụ quyền dùng một lần không được cấp trùng vì cache chậm đồng bộ.
+- A rate limiter may tolerate a defined approximation margin.
+- A code-guessing budget must adhere to the chosen protection level.
+- Consuming a single-use privilege must never double-grant due to slow cache synchronization.
 
-## 9. Gửi lại và thay token không được tạo ngân sách vô hạn
+## 9. Resending and replacing tokens must not create infinite budgets
 
-Giả sử T1 được cấp 5 lượt. Người gửi dùng gần hết lượt rồi yêu cầu T2, tiếp tục T3 và T4.
+Suppose T1 is granted 5 attempts. The sender uses nearly all attempts and requests T2, then T3 and T4.
 
-Nếu không có ngân sách theo hồ sơ recovery hoặc tài khoản, tổng số lần so sánh sẽ tăng dù từng token đều tuân thủ giới hạn riêng.
+Without a recovery-case or account budget, total comparisons grow even though every token obeys its individual limit.
 
-Thiết kế cần phối hợp:
+The design must coordinate:
 
-| Phạm vi | Điều được kiểm soát |
+| Scope | What is controlled |
 | --- | --- |
-| Token | Lượt thử và trạng thái của một token cụ thể |
-| Hồ sơ hoặc nhóm token | Quan hệ giữa các lần cấp lại trong cùng quy trình |
-| Tài khoản | Tổng hoạt động liên quan trên cùng tài khoản |
-| Nguồn gửi | Một nguồn yêu cầu hoặc thử quá nhiều lần |
-| Dịch vụ | Tài nguyên, hàng đợi và chi phí |
+| Token | Attempts and state of one specific token |
+| Case or token family | Relationship between re-issuances within the same flow |
+| Account | Total related activity on the same account |
+| Caller source | One source requesting or trying too many times |
+| Service | Resources, queues, and cost |
 
-Khi cấp lại, phải xác định rõ:
+On re-issuance, clearly define:
 
-- Token cũ còn hiệu lực hay bị thu hồi.
-- Có bao nhiêu token được phép hoạt động đồng thời.
-- Ngân sách nào tiếp tục được giữ.
-- Việc gửi lại có bị gộp hoặc trì hoãn hay không.
-- Người chưa xác minh có thể làm gián đoạn token đang dùng của nạn nhân đến mức nào.
+- Whether the old token remains valid or is revoked.
+- How many tokens may be active concurrently.
+- Which budgets carry forward.
+- Whether resends are coalesced or delayed.
+- How much an unverified actor can disrupt a victim's in-use token.
 
-Không tự động cho một yêu cầu gửi lại công khai thu hồi mọi phương thức xác thực hoặc mọi phiên đăng nhập của tài khoản.
+Do not let a public resend request automatically revoke all authentication methods or all login sessions of an account.
 
-Việc phát hành token mới là một sự kiện vòng đời có chính sách, không phải cách xóa lịch sử thất bại theo yêu cầu của client.
+Issuing a new token is a policy-governed lifecycle event, not a way to erase failure history on client demand.
 
-## 10. Không để việc mở liên kết làm mất lượt hoặc tiêu thụ token
+## 10. Do not let opening a link waste attempts or consume tokens
 
-### 10.1. Trình quét liên kết và tải lại trang
+### 10.1. Link scanners and page reloads
 
-Một dịch vụ email hoặc trình duyệt có thể tải URL trước khi người dùng bấm xác nhận. Nếu GET đầu tiên làm token mất hiệu lực, người nhận hợp pháp có thể thấy liên kết “đã dùng” ngay khi mở thư.
+An email service or browser may prefetch URLs before the user clicks confirm. If the initial GET invalidates the token, legitimate recipients may see an "already used" link upon opening the message.
 
-HTTP định nghĩa GET là phương thức có ngữ nghĩa an toàn: client không yêu cầu thay đổi trạng thái nghiệp vụ qua thao tác đọc. Điều này hỗ trợ việc tự động truy xuất mà không coi mọi lần tải trang là một hành động xác nhận. [RFC 9110, Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
+HTTP defines GET as having safe semantics: the client does not request business-state changes via read operations. This supports automated retrieval without treating every page load as a confirmation action. [RFC 9110, Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
 
-Trong mô hình của bài:
+In this lesson's model:
 
-- GET hiển thị trang chuẩn bị, không hoàn tất đặt lại mật khẩu.
-- Việc tải trang không bị tính thành một ứng viên đoán mã.
-- GET vẫn chịu giới hạn nguồn và tài nguyên endpoint.
-- POST có kiểm soát thực hiện việc đổi token hoặc xác nhận thao tác theo thiết kế.
+- GET renders a preparation page without completing the password reset.
+- Page loads are not counted as code-guessing candidates.
+- GET remains subject to source and endpoint resource limits.
+- A controlled POST performs the token exchange or action confirmation by design.
 
-Chỉ dùng POST không tự chứng minh người gửi là chủ tài khoản. Token, ngữ cảnh và các kiểm soát xác thực vẫn phải hợp lệ.
+Using POST alone does not prove the sender is the account owner. Token, context, and authentication controls must still be valid.
 
-### 10.2. Lỗi nhập mật khẩu mới không nhất thiết là lỗi token
+### 10.2. New password policy errors are not necessarily token errors
 
-Một người có thể nhập mật khẩu mới không đạt chính sách. Không nên tùy tiện coi đó là một lần đoán sai token nếu hai việc có mục đích khác nhau.
+A user may submit a new password that fails complexity policy. Do not arbitrarily treat that as a failed token guess when the two serve different purposes.
 
-Một phương án là:
+One approach is:
 
-1. Xác minh token và tiêu thụ nó một lần.
-2. Cấp một quyền recovery có giới hạn và thời hạn riêng.
-3. Dùng quyền đó cho bước nhập mật khẩu mới.
-4. Áp dụng giới hạn riêng cho bước này.
-5. Tiêu thụ quyền khi thao tác được hoàn tất.
+1. Verify the token and consume it once.
+2. Issue a scoped recovery privilege with its own expiration.
+3. Use that privilege for the new-password submission step.
+4. Apply separate limits to that step.
+5. Consume the privilege when the operation completes.
 
-Quyền tiếp theo phải được bảo vệ, gắn đúng tài khoản và mục đích. Nếu không, việc chuyển token thành quyền trung gian có thể vô tình tạo một phiên không giới hạn.
+The follow-up privilege must be protected and bound to the exact account and purpose. Otherwise, exchanging a token for an intermediate privilege can inadvertently create an unbounded session.
 
-## 11. Retry sau lỗi mạng phải giữ nguyên quy tắc dùng một lần
+## 11. Retries after network errors must preserve single-use semantics
 
-Máy chủ có thể đã commit thành công nhưng client chưa nhận được phản hồi. Gửi lại cùng token không được tạo thêm một quyền hoặc một session mới.
+The server may have committed successfully while the client missed the response. Resending the same token must not create an extra privilege or a new session.
 
-Có thể thiết kế thao tác có mã tham chiếu và trạng thái đã commit để client kiểm tra qua luồng có ủy quyền phù hợp. Mã tham chiếu không tự là quyền đọc thông tin recovery hoặc nhận lại token truy cập.
+Operations can be designed with a reference code and committed state so clients can inspect status through an appropriately authorized flow. The reference code itself does not grant permission to read recovery details or receive access tokens again.
 
-Idempotency cần ràng buộc với tài khoản, thao tác và nội dung cần thiết. Không dùng một idempotency key chưa được xác thực để bỏ qua việc kiểm tra token.
+Idempotency must bind to the account, operation, and necessary payload. Do not use an unverified idempotency key to skip token validation.
 
-Nếu yêu cầu trước chưa được commit, việc có cho thử lại hay không phụ thuộc trạng thái bền vững còn lại. Không thể kết luận chỉ từ việc client nhận timeout.
+If the prior request did not commit, whether a retry is allowed depends on remaining persistent state. You cannot conclude what happened purely from a client-side timeout.
 
-Đối với lỗi hạ tầng không rõ kết quả, ưu tiên tra cứu trạng thái thao tác đã được ủy quyền thay vì giả định token vẫn chưa dùng.
+For infrastructure errors with unknown outcomes, prefer querying authorized operation status rather than assuming the token remains unused.
 
-## 12. Hết lượt, thu hồi và lỗi lưu trữ cần được xử lý khác nhau
+## 12. Exhaustion, revocation, and storage errors require distinct handling
 
-### 12.1. Không làm lộ trạng thái cho người không có quyền
+### 12.1. Do not leak state to unauthorized callers
 
-Phản hồi “token không tồn tại”, “token đúng nhưng hết lượt” và “token thuộc tài khoản đã bị khóa” có thể cung cấp các mức thông tin khác nhau.
+Responses such as "token does not exist," "token valid but out of attempts," and "token belongs to a locked account" convey different levels of information.
 
-Dịch vụ nên chọn thông báo công khai phù hợp, chẳng hạn không thể tiếp tục với bằng chứng này, cùng hướng dẫn an toàn để bắt đầu lại hoặc dùng kênh hỗ trợ được phép.
+The service should choose an appropriate public message, such as being unable to proceed with this evidence, along with safe guidance to restart or use authorized support channels.
 
-Chi tiết phân loại có thể được giữ nội bộ. Không công khai số lượt còn lại, token ID nội bộ hoặc trạng thái tài khoản chỉ vì request chứa một tham chiếu recovery.
+Detailed classifications can stay internal. Never expose remaining attempts, internal token IDs, or account status merely because a request contains a recovery reference.
 
-### 12.2. Hết lượt một token không mặc nhiên khóa toàn bộ tài khoản
+### 12.2. Exhausting one token does not automatically lock the whole account
 
-Người ngoài có thể cố làm cạn lượt của một mã ngắn nếu họ có đủ ngữ cảnh để gửi ứng viên. Cần hạn chế nguồn, quản lý phạm vi và giữ các nhánh xác thực mạnh còn hợp lệ theo chính sách.
+Outsiders may try to exhaust a short code's attempts if they hold enough context to submit candidates. Source limits, scope management, and keeping still-valid strong authentication paths available per policy are necessary.
 
-Tuy nhiên, không thể vừa cho thử vô hạn cùng một token vừa tuyên bố có ngân sách đoán hữu hạn. Thiết kế cần thừa nhận giới hạn này và cung cấp lộ trình recovery có kiểm soát khi token kết thúc.
+However, you cannot simultaneously allow unlimited attempts on the same token and claim a finite guessing budget. The design must accept this trade-off and provide a controlled recovery path when a token terminates.
 
-### 12.3. Mất cache không được khôi phục ngân sách
+### 12.3. Cache loss must not restore budgets
 
-Nếu không đọc được trạng thái token, không mặc định `attempts = 0`.
+If token state cannot be read, do not default to `attempts = 0`.
 
-Đặc biệt, không xử lý một cache miss bằng cách tạo lại token đang hoạt động mà không kiểm tra nguồn chuẩn. Cache bị đẩy dữ liệu, restart hoặc đổi node không phải sự kiện phát hành token mới.
+In particular, never handle a cache miss by recreating an active token without checking the authoritative source. Cache eviction, restarts, or node switches are not token re-issuance events.
 
-Với bước nhạy cảm, lỗi kho trạng thái có thể yêu cầu tạm dừng xác minh. Hệ thống cần phân biệt điều này với token thực sự sai hoặc hết lượt để xử lý vận hành đúng.
+For sensitive steps, state-store errors may require pausing verification. The system must distinguish this from genuinely invalid or exhausted tokens for proper operational handling.
 
-## 13. Tình huống vận dụng
+## 13. Applied scenarios
 
-**Tình huống A — Lượt cuối đến đồng thời:** T còn một lượt nhưng hai request cùng gửi mã. Quyết định giữ chỗ phải nguyên tử; chỉ một ứng viên được phép so sánh.
+**Scenario A — Concurrent arrival on the final attempt:** T has one attempt left while two requests submit codes simultaneously. Reservation decisions must be atomic; only one candidate is permitted to be compared.
 
-**Tình huống B — Đổi token sau mỗi lần sai:** mỗi token có hạn mức riêng, nhưng ngân sách hồ sơ hoặc tài khoản tiếp tục được thực thi. Việc tạo token mới không mở vô hạn cơ hội đoán.
+**Scenario B — Replacing tokens after every wrong guess:** each token has its own limit, but case or account budgets remain enforced. Creating new tokens does not open unlimited guessing opportunities.
 
-**Tình huống C — Token bearer bị lấy cắp:** người lấy được token nguyên vẹn có thể sử dụng trước người nhận. Per-token limit không thay thế bảo vệ kênh gửi, token và quyết định cấp quyền recovery.
+**Scenario C — Bearer token stolen:** someone obtaining the intact token can redeem it before the recipient. Per-token limits do not replace protecting delivery channels, tokens, and recovery authorization decisions.
 
-**Tình huống D — Trình quét mở liên kết:** việc tải trang không tự tiêu thụ token hoặc hết lượt xác minh; bước thay đổi trạng thái yêu cầu thao tác phù hợp với thiết kế.
+**Scenario D — Link scanner opens the URL:** loading the page does not consume the token or exhaust verification attempts; state-changing steps require an action matching the design.
 
-**Tình huống E — Mã sai làm rollback:** nếu bộ đếm không được commit sau lỗi nghiệp vụ, giới hạn không có hiệu lực. Cần lưu lượt đã cấp và trạng thái kết thúc.
+**Scenario E — Wrong code triggers rollback:** if the counter is not committed after a business error, the limit has no effect. Admitted attempts and terminal states must be persisted.
 
-**Tình huống F — Token đã dùng nhưng cache bị xóa:** nguồn chuẩn vẫn phải cho biết token không còn hoạt động. Không dựng lại quyền từ dữ liệu còn chữ ký hợp lệ.
+**Scenario F — Token used, then cache cleared:** the authoritative store must still show the token is no longer active. Never reconstruct privileges from data solely because its signature remains valid.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Tần suất xử lý, số lần thử vòng đời và số lần sử dụng thành công khác nhau như thế nào?
-2. Vì sao một chuỗi token opaque không khớp thường không thể được tính là lần thử sai của một token cụ thể?
-3. Token có chữ ký hợp lệ có tự bảo đảm dùng một lần không?
-4. Ứng viên đúng ở lượt cuối nên được xử lý ra sao?
-5. Điều gì có thể xảy ra nếu request sai làm rollback bộ đếm?
-6. Vì sao gửi lại token cần phối hợp với ngân sách theo hồ sơ và tài khoản?
-7. Tại sao GET trang recovery không nên tự hoàn tất thao tác hoặc tiêu thụ quyền?
-8. Khi cache không có dữ liệu token, vì sao không được mặc định cấp lại đầy đủ lượt?
+1. How do processing rate, lifetime attempt count, and successful use count differ?
+2. Why can an unmatched opaque token string usually not be counted as a failed attempt on a specific token?
+3. Does a token with a valid signature automatically guarantee single use?
+4. How should a correct candidate on the final attempt be handled?
+5. What can happen if a wrong request rolls back the counter?
+6. Why must token resends coordinate with case and account budgets?
+7. Why should a GET on a recovery page not automatically complete the operation or consume the privilege?
+8. When cache lacks token data, why must full attempts not be re-granted by default?
 
-Điểm cốt lõi là quản lý token như một quyền có mục đích, hạn dùng và trạng thái rõ ràng. Hạn mức riêng của token chỉ có hiệu lực khi lượt thử được cấp nhất quán, trạng thái kết thúc không sống lại và các lần phát hành mới vẫn chịu ngân sách chung của quy trình recovery.
+The core point is managing tokens as privileges with explicit purpose, expiration, and state. Per-token limits are only effective when attempts are admitted consistently, terminal states never revive, and re-issuances remain subject to the recovery flow's shared budgets.

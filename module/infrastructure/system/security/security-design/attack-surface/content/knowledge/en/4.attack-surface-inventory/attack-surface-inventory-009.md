@@ -1,241 +1,241 @@
-# Admin interface inventory: kiểm kê giao diện quản trị
+# Admin Interface Inventory: Inventorying Administrative Interfaces
 
-**Admin interface** là giao diện cho phép người hoặc hệ thống có quyền phù hợp quản lý, cấu hình, vận hành hoặc thay đổi trạng thái của một dịch vụ hay nền tảng. Giao diện quản trị có thể là trang quản trị trên web, cloud console, API quản trị, SSH/RDP, Kubernetes dashboard, control plane, công cụ quản lý cơ sở dữ liệu, cổng hỗ trợ hoặc chức năng quản trị nằm ngay trong ứng dụng.
+An **admin interface** is an interface that allows appropriately authorized people or systems to manage, configure, operate, or alter the state of a service or platform. Administrative interfaces can be web admin portals, cloud consoles, admin APIs, SSH/RDP, Kubernetes dashboards, control planes, database management tools, support portals, or administrative features embedded directly within an application.
 
-Các giao diện này thường có quyền tác động lớn: tạo hoặc xóa tài nguyên, thay đổi cấu hình bảo mật, cấp quyền, đọc dữ liệu, triển khai phần mềm hoặc khôi phục dịch vụ. Một giao diện quản trị bị lộ hoặc được cấp quyền không phù hợp có thể cho phép vượt qua nhiều lớp kiểm soát của ứng dụng. Vì vậy, kiểm kê giao diện quản trị là phần quan trọng của attack surface inventory.
+These interfaces typically carry high-impact privileges: creating or deleting resources, altering security configurations, granting permissions, reading data, deploying software, or restoring services. An exposed or improperly permissioned administrative interface can allow bypassing multiple application control layers. Therefore, inventorying administrative interfaces is a vital part of the attack surface inventory.
 
-**Admin interface inventory** là danh mục xác định từng giao diện quản trị, mục đích, phạm vi tác động, đường truy cập, danh tính được phép, cơ chế xác thực và phân quyền, chủ sở hữu cùng các biện pháp giám sát. Danh mục phải phản ánh cả giao diện công khai, nội bộ, chỉ dành cho quản trị viên, giao diện máy với máy và các control plane của nhà cung cấp cloud hoặc SaaS.
+An **admin interface inventory** is a catalog identifying each administrative interface, its purpose, impact scope, access paths, permitted identities, authentication and authorization mechanisms, owner, and monitoring controls. The catalog must cover public, internal, admin-only, machine-to-machine interfaces, and cloud or SaaS provider control planes.
 
-Mục tiêu không chỉ là tìm trang đăng nhập quản trị. Cần hiểu ai có thể tiếp cận giao diện, họ có thể thực hiện hành động gì, phiên truy cập đi qua những ranh giới tin cậy nào và sự cố tại giao diện đó có thể ảnh hưởng đến tài sản nào.
+The goal is not merely finding admin login pages. Teams must understand who can reach the interface, what actions they can execute, which trust boundaries access sessions cross, and which assets an incident at that interface could affect.
 
-## 1. Vì sao phải kiểm kê giao diện quản trị?
+## 1. Why Must Administrative Interfaces Be Inventoried?
 
-Giao diện quản trị là điểm vào có giá trị cao vì nó thường được thiết kế để thay đổi trạng thái hệ thống. Một API quản trị có thể tạo người dùng, cấp role, xuất dữ liệu hoặc thay đổi chính sách; một cloud console có thể quản lý nhiều dịch vụ; một pipeline control plane có thể đưa mã mới vào production. Nếu chỉ kiểm kê giao diện người dùng cuối, tổ chức có thể bỏ sót các đường truy cập có quyền mạnh hơn nhiều.
+Administrative interfaces are high-value entry points because they are specifically designed to modify system state. An admin API can create users, assign roles, export data, or alter policies; a cloud console can manage multiple services; a pipeline control plane can push new code to production. If an organization inventories only end-user interfaces, it can miss access paths with vastly greater privileges.
 
-Kiểm kê đầy đủ giúp tổ chức:
+A complete inventory enables organizations to:
 
-- Nhận diện giao diện quản trị đang tồn tại, kể cả giao diện cũ hoặc ít được sử dụng.
-- Phân biệt giao diện quản trị với giao diện nghiệp vụ thông thường và xác định phạm vi quyền của từng loại.
-- Phát hiện giao diện có thể truy cập từ Internet, mạng rộng hoặc thiết bị không được quản lý.
-- Xác định danh tính con người, tài khoản dịch vụ và workload có thể sử dụng giao diện.
-- Đánh giá nguy cơ từ quyền quản trị tập trung, quyền liên tài khoản và quyền nâng cấp.
-- Gắn mỗi giao diện với owner, tài sản đích, dữ liệu, phụ thuộc và quy trình vận hành.
-- Kiểm tra nhật ký, cảnh báo, quản lý phiên và quy trình thu hồi quyền.
-- Ưu tiên đóng, giới hạn hoặc gia cố giao diện có rủi ro cao.
+- Identify existing administrative interfaces, including legacy or infrequently used ones.
+- Distinguish administrative interfaces from normal business interfaces and determine the permission scope of each.
+- Detect interfaces reachable from the Internet, broad networks, or unmanaged devices.
+- Identify human identities, service accounts, and workloads capable of using the interface.
+- Assess risks from centralized admin privileges, cross-account permissions, and privilege escalation paths.
+- Link each interface to an owner, target assets, data, dependencies, and operational procedures.
+- Verify logging, alerting, session management, and access revocation procedures.
+- Prioritize shutting down, restricting, or hardening high-risk interfaces.
 
-Một giao diện không có endpoint công khai vẫn có thể là điểm tác động lớn nếu nó truy cập được từ VPN, mạng văn phòng, mạng đối tác, workload hoặc một công cụ quản trị dùng chung. Do đó, đánh giá phải xem cả khả năng tiếp cận thực tế và quyền hiệu lực.
+An interface without a public endpoint can still be a high-impact point if reachable from a VPN, office network, partner network, workload, or shared management tool. Thus, evaluation must examine both actual reachability and effective permissions.
 
-## 2. Những loại giao diện quản trị cần đưa vào danh mục
+## 2. Types of Administrative Interfaces to Include in the Catalog
 
-Phạm vi kiểm kê nên bao gồm giao diện do tổ chức tự vận hành và giao diện quản trị của dịch vụ bên thứ ba mà tổ chức sử dụng.
+Inventory scope should include interfaces operated by the organization and administrative interfaces of third-party services the organization uses.
 
-| Nhóm giao diện | Ví dụ | Tác động cần xem xét |
+| Interface Group | Examples | Impacts to Examine |
 |---|---|---|
-| Quản trị ứng dụng | Admin portal, trang cấu hình, màn hình quản lý người dùng, chức năng hỗ trợ | Thay đổi dữ liệu, tài khoản, vai trò và cấu hình nghiệp vụ |
-| API quản trị | REST/GraphQL admin API, management endpoint, API cấp quyền | Tạo, sửa, xóa tài nguyên; xuất dữ liệu; thay đổi chính sách |
-| Cloud control plane | Cloud console, provider management API, account/subscription administration | Quản lý tài nguyên, mạng, IAM, khóa, log và billing |
-| Hạ tầng và hệ điều phối | Kubernetes API server, cluster dashboard, hypervisor manager, container platform | Triển khai workload, thay đổi cluster, secret và network policy |
-| Truy cập máy chủ | SSH, RDP, bastion, remote management agent, serial console | Truy cập hệ điều hành, đọc tệp, chạy lệnh và thay đổi dịch vụ |
-| Dữ liệu | Database console, query editor, storage management, backup console | Đọc, sửa, xuất, khôi phục hoặc xóa dữ liệu |
-| Mạng và bảo mật | Firewall manager, VPN portal, DNS console, WAF, certificate manager | Mở đường kết nối, thay đổi định tuyến, chứng thư và chính sách bảo vệ |
-| Danh tính và bí mật | IAM admin, SSO console, identity provider, secrets manager, KMS | Cấp quyền, tạo danh tính, quản lý token, secret và khóa mã hóa |
-| Phát triển và phát hành | Git hosting admin, CI/CD control plane, artifact registry, deployment console | Thay đổi mã, pipeline, artifact và bản phát hành production |
-| Quan sát và hỗ trợ | Logging console, monitoring, incident platform, support portal | Truy cập dữ liệu vận hành, thay đổi cảnh báo và thực hiện hành động hỗ trợ |
-| Dịch vụ bên thứ ba | SaaS tenant admin, payment provider dashboard, customer support platform | Truy cập dữ liệu chia sẻ, cấu hình tích hợp và quyền của nhà cung cấp |
+| Application administration | Admin portals, configuration pages, user management screens, support features | Modifying data, accounts, roles, and business configurations |
+| Admin APIs | REST/GraphQL admin APIs, management endpoints, provisioning APIs | Creating, modifying, deleting resources; exporting data; altering policies |
+| Cloud control plane | Cloud consoles, provider management APIs, account/subscription administration | Managing resources, networks, IAM, keys, logs, and billing |
+| Infrastructure and orchestration | Kubernetes API servers, cluster dashboards, hypervisor managers, container platforms | Deploying workloads, altering clusters, secrets, and network policies |
+| Host access | SSH, RDP, bastions, remote management agents, serial consoles | OS access, reading files, running commands, and altering services |
+| Data | Database consoles, query editors, storage management, backup consoles | Reading, modifying, exporting, restoring, or deleting data |
+| Network and security | Firewall managers, VPN portals, DNS consoles, WAFs, certificate managers | Opening connections, altering routing, certificates, and protection policies |
+| Identity and secrets | IAM admin, SSO consoles, identity providers, secrets managers, KMS | Granting permissions, creating identities, managing tokens, secrets, and encryption keys |
+| Development and release | Git hosting admin, CI/CD control planes, artifact registries, deployment consoles | Altering code, pipelines, artifacts, and production releases |
+| Observability and support | Logging consoles, monitoring, incident platforms, support portals | Accessing operational data, altering alerts, and executing support actions |
+| Third-party services | SaaS tenant admin, payment provider dashboards, customer support platforms | Accessing shared data, configuring integrations, and provider permissions |
 
-Một hệ thống có thể có nhiều giao diện cho cùng một tài sản. Ví dụ, Kubernetes cluster có API server, dashboard, cloud console, công cụ GitOps và quyền truy cập node. Cần kiểm kê riêng từng đường quản trị vì mỗi đường có cơ chế xác thực, quyền và nhật ký khác nhau.
+One system can have multiple interfaces for the same asset. For example, a Kubernetes cluster has an API server, dashboard, cloud console, GitOps tooling, and node access. Inventory each administrative path separately because each has distinct authentication, permissions, and logging mechanisms.
 
-### 2.1. Giao diện quản trị tương tác và giao diện máy với máy
+### 2.1. Interactive and Machine-to-Machine Administrative Interfaces
 
-Giao diện quản trị không nhất thiết có trang web hoặc màn hình. CLI, SDK, API, automation agent, service account và pipeline cũng có thể thực hiện thao tác quản trị. Một tài khoản dịch vụ có quyền cập nhật firewall hoặc triển khai workload cần được xem xét như một chủ thể quản trị.
+An administrative interface does not necessarily have a web page or screen. CLIs, SDKs, APIs, automation agents, service accounts, and pipelines can also perform administrative operations. A service account with permission to update firewalls or deploy workloads must be treated as an administrative principal.
 
-Với giao diện máy với máy, ghi nhận workload hoặc pipeline gọi giao diện, nơi lưu thông tin xác thực, quyền được cấp, cách xoay vòng token và cách thu hồi quyền. Không nên bỏ qua các API chỉ vì chúng không có giao diện đồ họa.
+For machine-to-machine interfaces, record the calling workloads or pipelines, where credentials are stored, granted permissions, token rotation methods, and permission revocation processes. Do not omit APIs simply because they lack a graphical UI.
 
-### 2.2. Giao diện dùng chung và giao diện khẩn cấp
+### 2.2. Shared and Emergency Interfaces
 
-Một cổng quản trị tập trung có thể phục vụ nhiều nhóm hoặc nhiều môi trường. Giao diện dùng chung cần xác định rõ tenant, phạm vi tài nguyên, cách tách quyền và owner của nền tảng. Nếu một phiên quản trị có thể chuyển giữa production và non-production, cần ghi nhận cách kiểm soát lựa chọn phạm vi để tránh thao tác nhầm.
+A centralized admin portal may serve multiple teams or environments. Shared interfaces require explicit identification of tenants, resource scopes, permission separation, and platform owner. If an admin session can switch between production and non-production, document controls governing scope selection to prevent accidental changes.
 
-Tài khoản hoặc giao diện khẩn cấp (*break-glass*) cũng thuộc danh mục. Ghi nhận điều kiện kích hoạt, người được phép sử dụng, cách bảo vệ thông tin xác thực, quy trình phê duyệt hoặc thông báo, nhật ký bắt buộc và bước rà soát sau sử dụng.
+Emergency (*break-glass*) accounts or interfaces also belong in the catalog. Record activation conditions, authorized users, credential protection, approval or notification workflows, mandatory logging, and post-use review steps.
 
-## 3. Các trường thông tin cần ghi nhận
+## 3. Information Fields to Record
 
-Mỗi giao diện quản trị nên có một bản ghi riêng với định danh ổn định. Nếu một sản phẩm có nhiều giao diện, hãy dùng ID khác nhau và liên kết chúng về cùng dịch vụ hoặc tài sản.
+Each administrative interface should have its own record with a stable identifier. If one product has multiple interfaces, use separate IDs and link them to the same service or asset.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to Record | Questions to Answer |
 |---|---|---|
-| Định danh | Interface ID, tên, loại, sản phẩm/dịch vụ | Đây là giao diện nào? |
-| Phạm vi | Tài sản đích, account/tenant, môi trường, region | Giao diện có thể tác động đến những gì? |
-| Owner | Owner team, technical contact, business owner | Ai chịu trách nhiệm vận hành và xử lý rủi ro? |
-| Điểm truy cập | URL, hostname, API path, protocol, port, network zone | Người gọi truy cập qua đường nào? |
-| Exposure | Public, private, VPN-only, bastion-only, identity-restricted | Những nguồn hoặc danh tính nào có thể tiếp cận? |
-| Danh tính | User, group, role, service account, workload identity | Ai hoặc hệ thống nào được phép sử dụng? |
-| Xác thực | SSO, MFA, certificate, token, mutual TLS, session | Danh tính được xác minh ra sao? |
-| Phân quyền | Role, scope, action, resource boundary, approval | Có thể thực hiện hành động nào trên tài sản nào? |
-| Phiên truy cập | Thời hạn, idle timeout, re-authentication, session revocation | Phiên được giới hạn và thu hồi thế nào? |
-| Nhật ký | Audit events, log destination, retention, integrity | Hành động có thể truy vết và điều tra không? |
-| Kiểm soát | IP/device policy, privileged access, approval, alerting | Các lớp bảo vệ nào đang áp dụng? |
-| Vòng đời | Active, deprecated, emergency-only, retirement date | Giao diện còn cần thiết không? |
-| Bằng chứng | Nguồn phát hiện, thời điểm xác minh, ticket hoặc policy | Thông tin được xác nhận từ đâu và khi nào? |
+| Identification | Interface ID, name, type, product/service | Which interface is this? |
+| Scope | Target assets, account/tenant, environment, region | What can this interface affect? |
+| Owner | Owner team, technical contact, business owner | Who is accountable for operations and risk remediation? |
+| Access point | URL, hostname, API path, protocol, port, network zone | Via which path do callers access it? |
+| Exposure | Public, private, VPN-only, bastion-only, identity-restricted | Which sources or identities can reach it? |
+| Identities | Users, groups, roles, service accounts, workload identities | Who or which systems are permitted to use it? |
+| Authentication | SSO, MFA, certificates, tokens, mutual TLS, sessions | How is identity verified? |
+| Authorization | Roles, scopes, actions, resource boundaries, approvals | Which actions can be performed on which assets? |
+| Access sessions | Lifetime, idle timeout, re-authentication, session revocation | How are sessions bounded and revoked? |
+| Logging | Audit events, log destination, retention, integrity | Can actions be traced and investigated? |
+| Controls | IP/device policies, privileged access, approvals, alerting | Which protective layers are applied? |
+| Lifecycle | Active, deprecated, emergency-only, retirement date | Is the interface still needed? |
+| Evidence | Discovery source, verification time, ticket, or policy | Where and when was the information confirmed? |
 
-Nếu chưa biết một trường, hãy đánh dấu `unknown` hoặc `pending-validation` và giao người xác minh. Không suy ra rằng giao diện là riêng tư chỉ từ tên hostname hoặc nhãn môi trường.
+If a field is unknown, mark `unknown` or `pending-validation` and assign someone to verify. Do not infer an interface is private solely from its hostname or environment label.
 
-## 4. Phát hiện giao diện quản trị từ nhiều nguồn
+## 4. Discovering Administrative Interfaces from Multiple Sources
 
-Không có một nguồn nào luôn phát hiện đầy đủ tất cả giao diện quản trị. Cần kết hợp nguồn kiến trúc, cấu hình, danh tính và runtime.
+No single source always discovers all administrative interfaces. Combine architectural, configuration, identity, and runtime sources.
 
-### 4.1. Danh mục ứng dụng và tài liệu kiến trúc
+### 4.1. Application Catalogs and Architecture Docs
 
-Bắt đầu từ service catalog, CMDB, sơ đồ kiến trúc, tài liệu vận hành, danh sách endpoint và hồ sơ tích hợp. Hỏi owner về các cổng quản trị, API vận hành, tài khoản khẩn cấp, công cụ hỗ trợ và giao diện chỉ được dùng trong bảo trì. Tài liệu là điểm khởi đầu; cần đối chiếu với trạng thái triển khai.
+Start from the service catalog, CMDB, architecture diagrams, runbooks, endpoint lists, and integration records. Ask owners about admin portals, operational APIs, emergency accounts, support tools, and maintenance-only interfaces. Documentation is a starting point; reconcile it against deployed state.
 
-### 4.2. DNS, chứng thư và cấu hình định tuyến
+### 4.2. DNS, Certificates, and Routing Configurations
 
-DNS record, certificate inventory, CDN, load balancer, reverse proxy, API gateway, ingress controller và cấu hình firewall có thể chỉ ra hostname hoặc route liên quan đến quản trị. Tìm các tên miền và route theo quy ước như `admin`, `manage`, `console`, `ops` hoặc `control` có thể hỗ trợ tìm kiếm, nhưng không nên dựa vào tên gọi để kết luận chức năng hay exposure.
+DNS records, certificate inventories, CDNs, load balancers, reverse proxies, API gateways, ingress controllers, and firewall rules can reveal admin-related hostnames or routes. Searching naming conventions like `admin`, `manage`, `console`, `ops`, or `control` helps discovery, though names alone should never establish function or exposure.
 
-Kiểm tra cả endpoint cũ, subdomain thử nghiệm, route không còn backend và chứng thư còn hiệu lực. Một hostname không có traffic gần đây vẫn có thể tồn tại và được kích hoạt lại; cần owner xác nhận trước khi ngừng.
+Check legacy endpoints, test subdomains, routes lacking backends, and still-valid certificates. A hostname without recent traffic can still exist and be reactivated; get owner confirmation before retiring it.
 
-### 4.3. Cấu hình cloud và nền tảng
+### 4.3. Cloud and Platform Configurations
 
-Cloud inventory, IAM, security group, private endpoint, bastion, Kubernetes API, container platform, database management endpoint và remote management service giúp xác định các control plane. Cần thu thập cả tài nguyên ở nhiều account, subscription, project và region theo phạm vi được giao.
+Cloud inventories, IAM, security groups, private endpoints, bastions, Kubernetes APIs, container platforms, database management endpoints, and remote management services identify control planes. Collect resources across all assigned accounts, subscriptions, projects, and regions in scope.
 
-Kiểm tra cấu hình cho biết đường mạng và khả năng tiếp cận, trong khi IAM cho biết chủ thể có quyền thao tác. Hai nguồn này cần được nối với nhau để xác định quyền hiệu lực. Một endpoint private nhưng có nhiều workload được phép gọi có thể có phạm vi tiếp cận rộng hơn dự kiến.
+Configuration inspection shows network paths and reachability, while IAM shows which principals have operational permissions. Link both sources to determine effective access. A private endpoint callable by many workloads may have wider reachability than expected.
 
-### 4.4. Nguồn danh tính và quyền đặc quyền
+### 4.4. Identity and Privileged Access Sources
 
-IAM, SSO, identity provider, PAM, privileged access management, secrets manager và danh sách service principal có thể phát hiện tài khoản hoặc nhóm có quyền quản trị. Đối chiếu role assignment với các giao diện mà danh tính có thể sử dụng. Chú ý quyền kế thừa, trust relationship liên tài khoản, OAuth application, token dài hạn và tài khoản không còn người phụ trách.
+IAM, SSO, identity providers, PAM (privileged access management), secrets managers, and service principal lists uncover accounts or groups with administrative permissions. Correlate role assignments against interfaces those identities can use. Watch for inherited permissions, cross-account trust relationships, OAuth applications, long-lived tokens, and accounts lacking an accountable owner.
 
-### 4.5. Repository, pipeline và công cụ vận hành
+### 4.5. Repositories, Pipelines, and Operational Tools
 
-IaC, cấu hình CI/CD, Git hosting, deployment manifest, script vận hành và runbook có thể chứa endpoint quản trị, tên role, service account hoặc cách kết nối đến control plane. Cần bảo vệ nội dung có secret và chỉ sử dụng quyền đọc được phê duyệt. Kiểm kê phải ghi nhận nguồn và thời điểm phát hiện, không sao chép secret vào danh mục.
+IaC, CI/CD configs, Git hosting, deployment manifests, operational scripts, and runbooks can reveal admin endpoints, role names, service accounts, or control-plane connection methods. Protect secret-containing content and use only approved read permissions. Inventorying must record source and discovery time without copying secrets into the catalog.
 
-### 4.6. Log và quan sát runtime
+### 4.6. Logs and Runtime Observation
 
-Audit log, access log, VPN log, bastion session, API gateway log và telemetry có thể xác nhận giao diện đang được sử dụng, nguồn truy cập và hành động quản trị. Log cũng giúp phát hiện giao diện không có trong catalog hoặc tài khoản đang sử dụng một đường truy cập không được dự kiến.
+Audit logs, access logs, VPN logs, bastion sessions, API gateway logs, and telemetry can confirm which interfaces are in use, access sources, and administrative actions. Logs also catch interfaces missing from the catalog or accounts using unexpected access paths.
 
-Không có sự kiện trong log không chứng minh giao diện không tồn tại. Có thể log chưa được bật, bị chuyển đến nơi khác hoặc thời gian lưu giữ quá ngắn. Cần ghi nhận độ bao phủ của nguồn log như một phần của đánh giá.
+Absence of events in logs does not prove an interface does not exist. Logging may be disabled, routed elsewhere, or have short retention. Document log source coverage as part of the assessment.
 
-## 5. Phân tích đường truy cập và ranh giới tin cậy
+## 5. Analyzing Access Paths and Trust Boundaries
 
-Để hiểu rủi ro của giao diện quản trị, hãy mô tả toàn bộ đường đi từ người hoặc hệ thống khởi tạo đến tài sản bị tác động. Đường đi có thể gồm thiết bị, mạng truy cập, VPN, bastion, identity provider, cổng quản trị và control plane.
+To understand an administrative interface's risk, describe the complete path from initiating user or system to affected assets. Paths may span devices, access networks, VPNs, bastions, identity providers, admin portals, and control planes.
 
-Ví dụ, một quản trị viên có thể sử dụng thiết bị công ty, xác thực qua SSO và MFA, mở phiên VPN, truy cập bastion rồi kết nối đến máy chủ production. Mỗi bước tạo một ranh giới cần kiểm soát: thiết bị đến mạng truy cập, mạng người dùng đến vùng quản trị, danh tính đến bastion và bastion đến máy chủ.
+For example, an administrator may use a corporate device, authenticate via SSO and MFA, open a VPN session, access a bastion, and then connect to a production server. Each step forms a boundary requiring control: device to access network, user network to management zone, identity to bastion, and bastion to server.
 
 ```mermaid
 flowchart LR
-    ADMIN[Quản trị viên] --> DEVICE[Thiết bị được quản lý]
-    DEVICE --> IDP[SSO và MFA]
+    ADMIN[Administrator] --> DEVICE[Managed device]
+    DEVICE --> IDP[SSO and MFA]
     IDP --> VPN[VPN / Zero Trust access]
     VPN --> PAM[PAM / Bastion]
     PAM --> CONSOLE[Admin interface / Control plane]
     CONSOLE --> ASSET[Production resource]
-    CONSOLE --> AUDIT[Audit log và cảnh báo]
+    CONSOLE --> AUDIT[Audit logs and alerts]
 ```
 
-Với mỗi bước, cần xác định:
+At each step, determine:
 
-- Chủ thể nào khởi tạo kết nối và thiết bị có được quản lý hay không?
-- Nguồn mạng nào được phép truy cập và có giới hạn theo vị trí hoặc ngữ cảnh không?
-- Danh tính được xác minh bằng cơ chế nào và có MFA phù hợp không?
-- Phiên có thời hạn, có thể thu hồi và có yêu cầu xác thực lại cho hành động nhạy cảm không?
-- Quyền được giới hạn theo tài nguyên, hành động, môi trường và thời gian như thế nào?
-- Hoạt động có được ghi lại ở nguồn độc lập và cảnh báo khi bất thường không?
+- Which principal initiates the connection and whether the device is managed?
+- Which network sources are permitted and are location or context restrictions enforced?
+- How is identity verified and is appropriate MFA enforced?
+- Are sessions time-bounded, revocable, and requiring re-authentication for sensitive actions?
+- How are permissions constrained by resource, action, environment, and time?
+- Are activities recorded in an independent log store with alerts on anomalies?
 
-Không nên xem việc đi qua VPN hoặc mạng nội bộ là bằng chứng đủ để tin cậy. Danh tính, trạng thái thiết bị, quyền và hành động cần được xác minh phù hợp với mức tác động của giao diện.
+Crossing a VPN or internal network should not be treated as sufficient proof of trust. Identity, device posture, permissions, and actions must be verified proportionally to the interface's impact.
 
-## 6. Đánh giá mức độ rủi ro của giao diện quản trị
+## 6. Assessing Administrative Interface Risk
 
-Giao diện có rủi ro cao khi có thể tiếp cận rộng, sở hữu quyền mạnh, tác động đến nhiều tài sản hoặc thiếu khả năng phát hiện. Có thể đánh giá theo các chiều sau:
+An interface is high risk when broadly reachable, holding strong privileges, affecting many assets, or lacking detection capabilities. Evaluate across these dimensions:
 
-| Yếu tố | Mức cần chú ý cao khi | Ví dụ bằng chứng |
+| Factor | High-Attention Signals | Example Evidence |
 |---|---|---|
-| Exposure | Có thể truy cập từ Internet hoặc mạng không được giới hạn rõ | Route public, firewall rule rộng, không có kiểm soát thiết bị |
-| Privilege | Có quyền quản trị, cấp quyền, đọc dữ liệu hàng loạt hoặc thay đổi chính sách | Role owner/admin, wildcard action, quyền liên account |
-| Blast radius | Một phiên có thể tác động đến nhiều dịch vụ, tenant hoặc môi trường | Quyền quản lý toàn tổ chức, cluster hoặc nhiều subscription |
-| Authentication | Không có MFA phù hợp, token dài hạn hoặc xác thực yếu | Tài khoản local không quản lý, key không có thời hạn |
-| Authorization | Nhiều người dùng chung quyền hoặc không giới hạn theo tài nguyên | Shared admin, role quá rộng, không tách nhiệm vụ |
-| Session | Phiên tồn tại quá lâu hoặc khó thu hồi | Session không hết hạn hợp lý, không có re-authentication |
-| Observability | Không có audit log đầy đủ hoặc log có thể bị sửa bởi cùng danh tính | Thiếu event, retention ngắn, log không được bảo vệ |
-| Ownership | Không rõ owner hoặc giao diện không còn được duy trì | Endpoint không có catalog record, ticket không có nhóm xử lý |
+| Exposure | Reachable from the Internet or broadly unconstrained networks | Public route, wide firewall rule, no device controls |
+| Privilege | Holds admin, permission-granting, bulk data read, or policy-changing rights | Owner/admin roles, wildcard actions, cross-account permissions |
+| Blast radius | One session can impact many services, tenants, or environments | Org-wide management rights, clusters, or multiple subscriptions |
+| Authentication | Lacks appropriate MFA, uses long-lived tokens, or weak authentication | Unmanaged local accounts, non-expiring keys |
+| Authorization | Shared permissions across users or lacking resource-level limits | Shared admin accounts, overly broad roles, no separation of duties |
+| Session | Sessions persist too long or are difficult to revoke | Excessive session lifetimes, no re-authentication |
+| Observability | Incomplete audit logs or logs modifiable by the same identity | Missing events, short retention, unprotected logs |
+| Ownership | Unclear owner or unmaintained interface | Endpoint missing catalog record, tickets without an assignee team |
 
-Một giao diện private có quyền quản trị toàn bộ cloud có thể rủi ro hơn một trang công khai chỉ đọc thông tin không nhạy cảm. Khi xếp hạng, kết hợp exposure, quyền, mức độ quan trọng của tài sản, khả năng lan rộng và kiểm soát bù trừ. Ghi rõ giả định và bằng chứng thay vì chỉ đưa ra điểm số.
+A private interface with full cloud administration permissions can be riskier than a public page reading only non-sensitive information. When ranking, combine exposure, permissions, asset criticality, lateral blast radius, and compensating controls. Document assumptions and evidence rather than producing bare scores.
 
-## 7. Biện pháp bảo vệ và gia cố
+## 7. Protection and Hardening Controls
 
-Sau khi kiểm kê, owner và nhóm bảo mật cần quyết định giao diện nào phải giữ, giới hạn, thay thế hoặc ngừng sử dụng. Các biện pháp dưới đây thường được áp dụng kết hợp.
+After inventorying, owners and security teams must decide which interfaces to keep, restrict, replace, or retire. The controls below are typically combined.
 
-### 7.1. Giảm số lượng và phạm vi giao diện
+### 7.1. Reduce Interface Count and Scope
 
-Loại bỏ giao diện quản trị trùng lặp hoặc không còn cần thiết. Tắt chức năng quản trị không sử dụng, đóng endpoint cũ và giới hạn giao diện theo môi trường. Nếu có thể, tập trung truy cập qua một đường quản trị được quản lý và ghi log, nhưng phải bảo đảm cổng tập trung không trở thành điểm có quyền quá rộng hoặc điểm lỗi duy nhất.
+Eliminate duplicate or unneeded administrative interfaces. Disable unused admin features, close legacy endpoints, and scope interfaces per environment. Where possible, consolidate access through a managed and logged administrative pathway while ensuring the centralized gateway does not become overly privileged or a single point of failure.
 
-### 7.2. Hạn chế khả năng tiếp cận
+### 7.2. Restrict Reachability
 
-Không công khai giao diện quản trị nếu không có nhu cầu nghiệp vụ rõ ràng. Dùng private endpoint, VPN hoặc giải pháp truy cập theo danh tính và thiết bị; giới hạn nguồn mạng, cổng và giao thức; tách vùng quản trị khỏi vùng người dùng và workload thông thường. Với giao diện cần public access, áp dụng kiểm soát xác thực, phân quyền, bảo vệ phiên, giới hạn tốc độ và giám sát phù hợp.
+Do not expose administrative interfaces publicly without a clear business requirement. Use private endpoints, VPNs, or identity- and device-based access solutions; restrict source networks, ports, and protocols; separate management zones from user and standard workload zones. For interfaces requiring public access, apply appropriate authentication, authorization, session protection, rate limiting, and monitoring.
 
-### 7.3. Xác thực mạnh và quản lý danh tính
+### 7.3. Strong Authentication and Identity Management
 
-Ưu tiên SSO tập trung, MFA phù hợp với mức độ nhạy cảm và danh tính cá nhân có thể truy vết. Hạn chế tài khoản local; bảo vệ tài khoản khẩn cấp; dùng thông tin xác thực ngắn hạn khi nền tảng hỗ trợ; thu hồi token và session khi nhân sự đổi vai trò hoặc kết thúc hợp tác. Tài khoản dịch vụ cần owner, mục đích và vòng đời rõ ràng.
+Prefer centralized SSO, MFA matched to sensitivity, and traceable individual identities. Limit local accounts; protect break-glass accounts; use short-lived credentials where platforms support them; revoke tokens and sessions when personnel change roles or leave. Service accounts require clear owners, purposes, and lifecycles.
 
-### 7.4. Quyền tối thiểu và phân tách nhiệm vụ
+### 7.4. Least Privilege and Separation of Duties
 
-Tách quyền xem, vận hành, thay đổi cấu hình, cấp quyền và quản trị bảo mật. Giới hạn role theo tài nguyên và môi trường; tránh quyền wildcard hoặc quyền liên account không cần thiết. Với thao tác có tác động lớn, có thể yêu cầu phê duyệt bổ sung hoặc xác nhận lại danh tính. Người phát triển mã không mặc nhiên cần quyền quản trị production.
+Separate view, operate, configuration-change, permission-grant, and security-admin privileges. Scope roles by resource and environment; avoid wildcard permissions or unnecessary cross-account rights. High-impact actions may require secondary approval or identity re-verification. Code developers do not inherently need production administrative rights.
 
-### 7.5. Bảo vệ phiên quản trị
+### 7.5. Protecting Administrative Sessions
 
-Đặt thời hạn phiên và thời gian không hoạt động phù hợp; yêu cầu xác thực lại cho hành động nhạy cảm; hạn chế phiên đồng thời khi cần; cho phép thu hồi session nhanh; bảo vệ cookie, token và thông tin xác thực khỏi log hoặc trình duyệt không được quản lý. Với SSH/RDP hoặc phiên shell đặc quyền, cân nhắc ghi nhận phiên theo chính sách và bảo vệ dữ liệu ghi lại.
+Set appropriate session lifetimes and idle timeouts; require re-authentication for sensitive actions; limit concurrent sessions where needed; support rapid session revocation; protect cookies, tokens, and credentials from logs or unmanaged browsers. For SSH/RDP or privileged shell sessions, consider policy-based session recording and protecting recorded data.
 
-### 7.6. Ghi nhật ký và phát hiện
+### 7.6. Logging and Detection
 
-Ghi nhận đăng nhập thành công/thất bại, thay đổi role, tạo token, thay đổi cấu hình, thao tác dữ liệu nhạy cảm, sử dụng break-glass và thay đổi audit policy. Gửi log đến nơi lưu trữ có quyền độc lập, bảo vệ khỏi sửa đổi và có thời hạn lưu giữ phù hợp. Thiết lập cảnh báo cho truy cập bất thường, thay đổi ngoài quy trình và hành động đặc quyền có tác động lớn.
+Log successful/failed sign-ins, role changes, token creation, configuration changes, sensitive data actions, break-glass usage, and audit policy changes. Send logs to storage with independent permissions, tamper protection, and adequate retention. Configure alerts for anomalous access, out-of-process changes, and high-impact privileged actions.
 
-### 7.7. Quản lý bên thứ ba
+### 7.7. Third-Party Management
 
-Nhà cung cấp cần dùng danh tính riêng, quyền theo phạm vi và thời hạn. Ưu tiên truy cập có giám sát hoặc phiên hỗ trợ được phê duyệt; ghi lại tài sản và dữ liệu họ có thể tiếp cận; thu hồi quyền, token và tích hợp khi kết thúc công việc. Không chia sẻ một tài khoản quản trị chung cho nhiều nhà cung cấp hoặc nhiều cá nhân.
+Vendors must use dedicated identities with scoped and time-bounded permissions. Prefer supervised access or approved support sessions; record reachable assets and data; revoke permissions, tokens, and integrations upon engagement end. Never share a single admin account across multiple vendors or individuals.
 
-## 8. Kiểm thử và xác minh có phạm vi
+## 8. Scoped Testing and Verification
 
-Việc xác minh cần chứng minh danh mục phản ánh đúng thực tế và các kiểm soát đang hoạt động. Trước khi kiểm thử, xác định tài sản, giao diện, tài khoản, môi trường, thời gian, phương pháp, người phê duyệt và giới hạn tác động. Kiểm tra production phải theo quy trình được tổ chức phê duyệt.
+Verification must prove the inventory matches reality and controls are operating. Prior to testing, define authorized assets, interfaces, accounts, environments, timing, methods, approvers, and impact limits. Production testing must follow organizationally approved procedures.
 
-Các hoạt động xác minh có thể gồm:
+Verification activities may include:
 
-1. Đối chiếu danh mục với DNS, certificate, API gateway, cloud inventory và cấu hình mạng.
-2. Xác minh endpoint thực tế, phạm vi tiếp cận và các nguồn có thể gọi.
-3. Rà soát role assignment, quyền kế thừa, quyền liên tài khoản và danh tính dịch vụ.
-4. Kiểm tra yêu cầu MFA, session timeout, re-authentication và khả năng thu hồi phiên.
-5. Xác minh audit log có ghi lại các hành động quản trị quan trọng và được lưu ở nơi bảo vệ phù hợp.
-6. Kiểm tra quy trình cấp quyền tạm thời, phê duyệt và sử dụng tài khoản khẩn cấp.
-7. Xác nhận giao diện cũ đã được ngừng hoạt động và các token, DNS, route hoặc chứng thư liên quan đã được xử lý.
+1. Reconciling the catalog against DNS, certificates, API gateways, cloud inventories, and network configurations.
+2. Verifying actual endpoints, reachability scope, and allowed calling sources.
+3. Reviewing role assignments, inherited rights, cross-account permissions, and service identities.
+4. Checking MFA requirements, session timeouts, re-authentication, and session revocation.
+5. Verifying audit logs capture critical administrative actions and reside in properly protected storage.
+6. Testing temporary privilege provisioning, approvals, and break-glass account procedures.
+7. Confirming legacy interfaces are retired and associated tokens, DNS, routes, or certificates are handled.
 
-Ưu tiên rà soát cấu hình và bằng chứng ở chế độ chỉ đọc. Không tự thử mật khẩu, khai thác lỗ hổng, thay đổi quyền hoặc thực hiện thao tác phá hoại trên giao diện thật khi chưa có phê duyệt và phạm vi kiểm thử cụ thể.
+Prefer read-only configuration and evidence reviews. Never attempt password guessing, vulnerability exploitation, permission changes, or disruptive operations on live interfaces without explicit approval and testing scope.
 
-## 9. Vòng đời và theo dõi thay đổi
+## 9. Lifecycle and Change Tracking
 
-Giao diện quản trị có thể phát sinh khi triển khai dịch vụ mới, bật tính năng quản lý, tạo API, tích hợp SaaS hoặc thay đổi công cụ vận hành. Cần đưa việc đăng ký và rà soát giao diện vào quy trình change management.
+Administrative interfaces can emerge when deploying new services, enabling management features, creating APIs, integrating SaaS, or changing operational tools. Registering and reviewing interfaces must be embedded in change management.
 
-Một vòng đời tham khảo gồm:
+A reference lifecycle includes:
 
-1. **Đăng ký:** owner khai báo mục đích, tài sản đích, người dùng, exposure và quyền cần thiết.
-2. **Phê duyệt:** nhóm nền tảng và bảo mật xem xét ranh giới, xác thực, phân quyền, log và mức độ tác động.
-3. **Triển khai:** cấu hình giao diện theo baseline, liên kết danh tính và bật audit.
-4. **Vận hành:** theo dõi truy cập, thay đổi quyền, phiên và cảnh báo.
-5. **Rà soát:** xác nhận owner, người dùng, phạm vi quyền và nhu cầu tồn tại theo chu kỳ.
-6. **Ngừng sử dụng:** đóng route hoặc listener, thu hồi DNS/certificate/token, gỡ role và cập nhật catalog.
+1. **Registration:** owner declares purpose, target assets, users, exposure, and required permissions.
+2. **Approval:** platform and security teams review boundaries, authentication, authorization, logging, and impact.
+3. **Deployment:** configure the interface per baseline, bind identities, and enable auditing.
+4. **Operations:** monitor access, permission changes, sessions, and alerts.
+5. **Review:** periodically confirm owner, users, permission scope, and continued need.
+6. **Decommissioning:** close routes or listeners, revoke DNS/certificates/tokens, remove roles, and update the catalog.
 
-Những thay đổi cần theo dõi gồm hostname hoặc port mới, exposure thay đổi từ private sang public, thêm role quản trị, tạo service principal, thay đổi MFA, nới session timeout, tắt audit log, thay đổi bastion hoặc mở thêm đường truy cập từ bên thứ ba.
+Changes to monitor include new hostnames or ports, exposure shifting from private to public, added admin roles, new service principals, MFA changes, relaxed session timeouts, disabled audit logs, bastion changes, or newly opened third-party access paths.
 
-Các chỉ số có thể dùng để theo dõi:
+Metrics useful for tracking:
 
-- Tỷ lệ giao diện quản trị có owner được xác nhận.
-- Tỷ lệ giao diện quan trọng có MFA và audit logging phù hợp.
-- Số giao diện quản trị có thể tiếp cận công khai.
-- Số tài khoản hoặc role đặc quyền không có owner rõ ràng.
-- Số giao diện không có traffic hoặc không được rà soát nhưng vẫn hoạt động.
-- Thời gian xử lý giao diện quản trị phát hiện ngoài danh mục.
-- Tỷ lệ quyền quản trị được rà soát đúng chu kỳ.
+- Percentage of administrative interfaces with confirmed owners.
+- Percentage of critical interfaces with appropriate MFA and audit logging.
+- Count of publicly reachable administrative interfaces.
+- Count of privileged accounts or roles lacking clear owners.
+- Count of interfaces with zero traffic or overdue reviews still remaining active.
+- Time to handle administrative interfaces discovered outside the catalog.
+- Percentage of administrative permissions reviewed on schedule.
 
-Mỗi chỉ số cần xác định phạm vi và mẫu số. Ví dụ, tỷ lệ MFA chỉ có ý nghĩa khi biết danh sách giao diện và loại danh tính thuộc phạm vi yêu cầu MFA.
+Each metric requires scope and denominator definitions. For example, MFA coverage is meaningful only when the list of interfaces and identity types requiring MFA is defined.
 
-## 10. Ví dụ bản ghi admin interface
+## 10. Example Admin Interface Record
 
-Ví dụ sau mô tả giao diện quản trị của một dịch vụ cloud. Các giá trị chỉ nhằm minh họa cấu trúc danh mục.
+The example below describes a cloud service's administrative interface. Values solely illustrate catalog structure.
 
 ```yaml
 admin_interface:
@@ -277,24 +277,24 @@ admin_interface:
     validation: pending-owner-confirmation
 ```
 
-Khi xác minh bản ghi, cần kiểm tra các nhóm được khai báo có đúng là những danh tính hiệu lực được phép truy cập hay không, role có bị kế thừa từ cấp tổ chức hay không, và phạm vi tài khoản có rộng hơn nhu cầu vận hành không. Trường `identity-restricted` chỉ là mô tả; phải có cấu hình và bằng chứng chứng minh giới hạn đó.
+When verifying the record, check whether declared groups match actual effective permitted identities, whether roles are inherited from organization level, and whether account scope exceeds operational need. The field `identity-restricted` is merely descriptive; configurations and evidence must prove that restriction.
 
-## 11. Checklist kiểm kê giao diện quản trị
+## 11. Admin Interface Inventory Checklist
 
-- [ ] Đã nhận diện giao diện quản trị ứng dụng, API, cloud, hạ tầng, dữ liệu, IAM, CI/CD và bên thứ ba.
-- [ ] Đã bao gồm giao diện đồ họa, CLI, API, service account và automation có quyền quản trị.
-- [ ] Mỗi giao diện có ID, owner, tài sản đích và phạm vi môi trường.
-- [ ] URL, hostname, protocol, port và đường truy cập được ghi nhận.
-- [ ] Exposure được xác minh từ cấu hình mạng và danh tính thực tế.
-- [ ] Danh tính, MFA, role, quyền hiệu lực và quyền kế thừa được rà soát.
-- [ ] Phiên quản trị có thời hạn và khả năng thu hồi phù hợp.
-- [ ] Tài khoản khẩn cấp có quy trình bảo vệ, giám sát và rà soát sau sử dụng.
-- [ ] Hành động quản trị quan trọng được ghi log và có cảnh báo phù hợp.
-- [ ] Giao diện dùng chung và truy cập của bên thứ ba có phạm vi cùng owner rõ ràng.
-- [ ] Giao diện cũ hoặc không còn cần thiết có kế hoạch đóng và thu hồi quyền liên quan.
-- [ ] Thay đổi endpoint, exposure, role, MFA và audit được theo dõi.
-- [ ] Việc kiểm thử có phạm vi, phê duyệt và giới hạn tác động rõ ràng.
+- [ ] Administrative interfaces across applications, APIs, cloud, infrastructure, data, IAM, CI/CD, and third parties are identified.
+- [ ] Graphical UIs, CLIs, APIs, service accounts, and automation with administrative privileges are included.
+- [ ] Each interface has an ID, owner, target assets, and environment scope.
+- [ ] URLs, hostnames, protocols, ports, and access paths are recorded.
+- [ ] Exposure is verified from actual network and identity configurations.
+- [ ] Identities, MFA, roles, effective permissions, and inherited permissions are reviewed.
+- [ ] Administrative sessions have appropriate lifetimes and revocation capability.
+- [ ] Emergency (break-glass) accounts have protection, monitoring, and post-use review procedures.
+- [ ] Critical administrative actions are logged with appropriate alerts.
+- [ ] Shared interfaces and third-party access have clear scope and owners.
+- [ ] Legacy or unneeded interfaces have shutdown and permission revocation plans.
+- [ ] Changes to endpoints, exposure, roles, MFA, and auditing are tracked.
+- [ ] Testing has explicit scope, approvals, and impact limits.
 
-## Kết luận
+## Conclusion
 
-Admin interface inventory giúp tổ chức nhìn thấy các đường quản trị có thể thay đổi cấu hình, quyền, dữ liệu và hoạt động của hệ thống. Danh mục cần bao gồm cả giao diện người dùng lẫn API, CLI, control plane và automation; đồng thời liên kết từng giao diện với owner, tài sản đích, exposure, danh tính, quyền, phiên và nhật ký. Khi kết hợp nhiều nguồn phát hiện, xác minh đường truy cập và theo dõi thay đổi theo vòng đời, đội ngũ có thể ưu tiên gia cố những giao diện có quyền tác động lớn và giảm nguy cơ một điểm quản trị bị lạm dụng để ảnh hưởng toàn hệ thống.
+An admin interface inventory gives organizations visibility into administrative pathways capable of altering system configuration, permissions, data, and operations. The catalog must span user portals as well as APIs, CLIs, control planes, and automation, linking each interface to owners, target assets, exposure, identities, permissions, sessions, and logs. Combining multiple discovery sources, verifying access paths, and tracking lifecycle changes enables teams to prioritize hardening high-impact interfaces and reduce the risk of a single administrative point being abused to affect the entire system.

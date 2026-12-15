@@ -1,224 +1,224 @@
-# Enrollment — Ghi danh và thiết lập tài khoản trong IAM
+# Enrollment — Registering and Establishing Accounts in IAM
 
-## 1. Enrollment giải quyết vấn đề gì?
+## 1. What Problem Does Enrollment Solve?
 
-Một tổ chức đã có hồ sơ nhân sự của An và đã kiểm chứng An là người trong hồ sơ. Tuy nhiên, hệ thống IAM vẫn cần giải quyết các câu hỏi tiếp theo:
+An organization already holds An's HR record and verified An is the person in that record. However, the IAM system still needs to resolve the next questions:
 
-- Tài khoản nào sẽ đại diện cho An trong hệ thống?
-- Làm sao biết phương thức xác thực được đăng ký thuộc quá trình tiếp nhận của đúng An?
-- Khi nào tài khoản được phép hoạt động?
-- Những quyền nào có thể được cấp, và quyền nào cần phê duyệt riêng?
-- Nếu quy trình bị gián đoạn, kết quả nào được giữ lại và phần nào phải làm lại?
+- Which account will represent An in the system?
+- How does the system know the registered authentication method belongs to the exact onboarding process of the real An?
+- When is the account permitted to operate?
+- Which permissions can be granted, and which need separate approval?
+- If the process is interrupted, which results are retained and which must be redone?
 
-**Enrollment là quy trình ghi danh một chủ thể vào miền danh tính của dịch vụ, thiết lập hồ sơ hoặc tài khoản và các liên kết cần thiết để chủ thể sử dụng dịch vụ theo chính sách.** Trong bối cảnh identity proofing, trọng tâm là chuyển kết quả kiểm chứng danh tính thành một tài khoản được gắn đúng với người đã được kiểm chứng, đồng thời thiết lập phương thức xác thực cho các lần truy cập tiếp theo.
+**Enrollment is the process of registering a subject into a service's identity domain, establishing a profile or account and the bindings needed for the subject to use the service per policy.** In the context of identity proofing, the focus is turning identity verification results into an account properly bound to the verified person, while establishing authentication methods for subsequent access.
 
-Một dịch vụ có thể gộp nhiều bước dưới tên “đăng ký”, trong khi dịch vụ khác tách proofing, ghi danh, đăng ký phương thức xác thực và kích hoạt thành các luồng riêng. Điều quan trọng là làm rõ trách nhiệm và điều kiện chuyển bước, thay vì chỉ dựa vào tên của màn hình hoặc API.
+One service may bundle several steps under "registration", while another separates proofing, enrollment, authenticator registration, and activation into distinct flows. What matters is clarifying responsibilities and transition conditions, rather than relying solely on screen or API names.
 
-Enrollment không có nghĩa mọi dịch vụ đều phải thu giấy tờ hoặc biết danh tính đời thực. Một diễn đàn dùng biệt danh có thể ghi danh tài khoản mà không yêu cầu identity proofing đời thực. Ngược lại, cổng nội bộ hoặc hệ thống cấp đặc quyền có thể yêu cầu bằng chứng về danh tính và quan hệ với tổ chức trước khi kích hoạt quyền tương ứng.
+Enrollment does not mean every service must collect documents or know real-world identities. A forum using pseudonyms can enroll accounts without requiring real-world identity proofing. Conversely, an internal portal or privilege-granting system may require evidence of identity and organizational relationship before activating corresponding permissions.
 
-## 2. Vị trí của enrollment trong vòng đời IAM
+## 2. Position of Enrollment in the IAM Lifecycle
 
-### 2.1. Phân biệt các hoạt động liên quan
+### 2.1. Distinguishing Related Activities
 
-| Hoạt động | Mục tiêu chính | Kết quả điển hình |
+| Activity | Primary Goal | Typical Outcome |
 | --- | --- | --- |
-| Registration — đăng ký ban đầu | Tiếp nhận yêu cầu tham gia và dữ liệu khởi đầu | Một yêu cầu đăng ký hoặc tài khoản ở trạng thái chờ |
-| Identity proofing | Thiết lập mức tin cậy về người được khai báo và bằng chứng danh tính | Kết quả kiểm chứng có phạm vi, nguồn và thời điểm |
-| Attribute verification | Kiểm chứng thuộc tính cụ thể của đúng chủ thể | Ví dụ: liên kết với hồ sơ nhân viên đã được xác nhận |
-| Enrollment | Thiết lập tài khoản và các liên kết cần để sử dụng dịch vụ theo chính sách | Tài khoản gắn đúng chủ thể, đáp ứng điều kiện ghi danh |
-| Authenticator binding — gắn phương thức xác thực | Liên kết phương thức xác thực với đúng tài khoản | Khóa bảo mật, passkey hoặc phương thức khác được đăng ký hợp lệ |
-| Activation — kích hoạt | Chuyển tài khoản hoặc khả năng sử dụng từ chờ sang được phép hoạt động | Tài khoản được phép đăng nhập hoặc sử dụng chức năng đã xác định |
-| Provisioning — cấp phát | Tạo hoặc cập nhật tài khoản, nhóm, quyền ở hệ thống đích | Ứng dụng đích nhận tài khoản và quyền cần thiết |
-| Authentication — xác thực | Kiểm tra bằng chứng trong một lần truy cập | Một lần xác thực thành công theo yêu cầu |
-| Authorization — phân quyền | Quyết định hành động nào được phép trên tài nguyên | Cho phép hoặc từ chối một yêu cầu cụ thể |
+| Registration | Receive participation request and initial data | A registration request or pending account |
+| Identity proofing | Establish confidence regarding claimed person and identity evidence | Verification result with scope, source, and timestamp |
+| Attribute verification | Verify specific attributes of the right subject | E.g., confirmed link to employee record |
+| Enrollment | Establish account and links needed to use service per policy | Account bound to right subject, meeting enrollment conditions |
+| Authenticator binding | Link authentication method to the right account | Security key, passkey, or other method validly registered |
+| Activation | Transition account or usability from pending to operational | Account permitted to sign in or use defined functions |
+| Provisioning | Create or update account, groups, and permissions in target systems | Target application receives required account and permissions |
+| Authentication | Verify proof during an access attempt | A successful authentication per requirements |
+| Authorization | Decide which actions are allowed on a resource | Allow or deny a specific request |
 
-Các bước có thể được tổ chức khác nhau tùy kiến trúc. Chẳng hạn, doanh nghiệp tạo sẵn tài khoản chờ trước ngày đi làm, rồi mới hoàn tất proofing và đăng ký phương thức xác thực. Tài khoản tồn tại trong cơ sở dữ liệu chưa đồng nghĩa quá trình ghi danh đã hoàn tất hoặc tài khoản đã có quyền truy cập nghiệp vụ.
+Steps may be organized differently across architectures. For instance, an enterprise pre-creates pending accounts before a start date, then finishes proofing and authenticator registration later. An account existing in a database does not mean enrollment is complete or that the account holds business access permissions.
 
-### 2.2. Những điều enrollment không tự bảo đảm
+### 2.2. What Enrollment Does Not Automatically Guarantee
 
-Hoàn tất enrollment không bảo đảm rằng tài khoản luôn an toàn, người dùng luôn còn làm việc hoặc mọi quyền cấp ban đầu đều tiếp tục phù hợp. Sau ghi danh vẫn cần xác thực, MFA khi chính sách yêu cầu, bảo vệ phiên, quản lý vòng đời quyền và kiểm toán.
+Completing enrollment does not guarantee that the account stays safe forever, that the user remains employed, or that initial permissions remain appropriate. Post-enrollment still requires authentication, MFA when policy mandates, session protection, permission lifecycle management, and auditing.
 
-Tương tự, đăng ký một phương thức xác thực mạnh không sửa được liên kết sai giữa tài khoản và người. Nếu kẻ tấn công được phép gắn khóa của mình vào tài khoản đáng lẽ thuộc An, những lần đăng nhập sau có thể diễn ra rất chắc chắn với chính khóa của kẻ tấn công.
+Likewise, registering a strong authentication method does not fix a wrong link between an account and a person. If an attacker is allowed to bind their key to the account meant for An, subsequent logins may run very securely using the attacker's own key.
 
-Vì vậy, mục tiêu cốt lõi là giữ đúng chuỗi liên kết:
+Therefore, the core goal is preserving the exact linkage chain:
 
 ```text
-Người hoặc chủ thể đã được kiểm chứng
-    → hồ sơ danh tính phù hợp
-    → đúng tài khoản trong đúng tổ chức
-    → đúng phương thức xác thực được đăng ký
-    → khả năng truy cập theo chính sách
+Verified person or subject
+    → appropriate identity record
+    → right account in right organization
+    → right registered authentication method
+    → access capability per policy
 ```
 
-## 3. Những đối tượng cần quản lý riêng
+## 3. Objects Requiring Separate Management
 
-Một thiết kế rõ ràng nên phân biệt ít nhất các đối tượng sau:
+A clear design should distinguish at least the following objects:
 
-| Đối tượng | Vai trò | Ví dụ định danh minh họa |
+| Object | Role | Illustrative Example ID |
 | --- | --- | --- |
-| Chủ thể nội bộ | Biểu diễn người hoặc thực thể trong miền IAM | `usr_demo_0042` |
-| Tài khoản | Hồ sơ dùng để tham gia và truy cập một hệ thống | `acct_demo_018` |
-| Yêu cầu enrollment | Theo dõi một lần ghi danh cụ thể | `enr_demo_0097` |
-| Giao dịch proofing | Theo dõi lần kiểm chứng và kết quả liên quan | `prf_demo_027` |
-| Phương thức xác thực | Phương tiện hoặc bí mật được gắn với tài khoản | `authn_demo_011` |
-| Yêu cầu cấp phát | Theo dõi việc đưa tài khoản và quyền sang hệ thống đích | `prov_demo_063` |
+| Internal subject | Represents person or entity in IAM domain | `usr_demo_0042` |
+| Account | Profile used to participate in and access a system | `acct_demo_018` |
+| Enrollment request | Tracks a specific enrollment attempt | `enr_demo_0097` |
+| Proofing transaction | Tracks verification attempt and related outcomes | `prf_demo_027` |
+| Authentication method | Factor or secret bound to the account | `authn_demo_011` |
+| Provisioning request | Tracks pushing account and permissions to target systems | `prov_demo_063` |
 
-Các mã trên là dữ liệu giả phục vụ giải thích. Không cần dùng đúng cấu trúc mã này trong triển khai thực tế.
+The IDs above are dummy data for explanation. Real implementations do not need to use this exact ID structure.
 
-Một chủ thể có thể có nhiều tài khoản hợp lệ ở các phạm vi khác nhau. Một tài khoản cũng có thể trải qua nhiều yêu cầu enrollment hoặc đăng ký bổ sung phương thức xác thực theo thời gian. Không nên dùng một trường trạng thái duy nhất để biểu diễn toàn bộ vòng đời của tất cả các đối tượng đó.
+One subject can hold multiple valid accounts across different scopes. One account may also go through multiple enrollment or additional authenticator registration requests over time. Do not use a single status field to represent the entire lifecycle of all those objects.
 
-Ví dụ, yêu cầu ghi danh đầu tiên đã hết hạn không nhất thiết có nghĩa hồ sơ nhân sự bị vô hiệu. Tương tự, enrollment tại IAM hoàn tất trong khi một ứng dụng đích đang chờ cấp phát là tình huống cần theo dõi riêng, không nên che giấu dưới một thông báo “mọi thứ đã sẵn sàng”.
+For example, an expired initial enrollment request does not necessarily mean the HR record is invalid. Similarly, enrollment completing at IAM while a target app awaits provisioning is a situation needing separate tracking—not hiding under a "everything is ready" message.
 
-## 4. Điều kiện đầu vào và cách bắt đầu quy trình
+## 4. Entry Conditions and How Workflows Start
 
-### 4.1. Ba cách bắt đầu thường gặp
+### 4.1. Three Common Starting Paths
 
-**Người dùng tự đăng ký:** dịch vụ nhận yêu cầu từ một người chưa có tài khoản hoạt động. Tùy mục đích, hệ thống xác minh kênh liên hệ, kiểm chứng các thuộc tính cần thiết hoặc yêu cầu proofing trước khi mở chức năng tương ứng.
+**User self-registration:** the service receives a request from someone without an active account. Depending on purpose, the system verifies contact channels, verifies required attributes, or requires proofing before opening corresponding functions.
 
-**Tổ chức mời tham gia:** hệ thống tạo yêu cầu gắn với hồ sơ nhân sự, đối tác hoặc thành viên đã biết. Lời mời là phương tiện đưa người nhận vào luồng phù hợp; bản thân việc cầm được một đường dẫn không mặc nhiên chứng minh người đó là chủ thể dự kiến.
+**Organization-invited onboarding:** the system creates a request tied to a known HR, partner, or member record. An invitation is a means to bring the recipient into the right flow; merely holding a link does not automatically prove the person is the intended subject.
 
-**Cấp phát từ một nguồn quản lý:** nguồn nhân sự hoặc hệ thống quản trị gửi sự kiện tạo tài khoản chờ. Nguồn này có thể xác định quan hệ tổ chức, nhưng vẫn phải giải quyết cách bàn giao và gắn phương thức xác thực cho đúng người.
+**Provisioning from a managed source:** an HR source or admin system emits an event creating a pending account. This source can establish organizational affiliation, yet must still solve how to hand off and bind authentication methods to the right person.
 
-### 4.2. Xác định chính sách trước khi thu dữ liệu
+### 4.2. Define Policy Before Collecting Data
 
-Mỗi luồng cần trả lời:
+Each flow must answer:
 
-1. Ai đủ điều kiện tham gia miền danh tính này?
-2. Có cần identity proofing hay kiểm chứng những thuộc tính nào?
-3. Có thể sử dụng lại kết quả từ nguồn nào và với giới hạn gì?
-4. Phương thức xác thực nào được chấp nhận cho khả năng truy cập dự kiến?
-5. Khi nào được kích hoạt tài khoản, khi nào được cấp quyền?
-6. Ai xử lý ngoại lệ, thất bại và yêu cầu sửa thông tin?
+1. Who is eligible to join this identity domain?
+2. Is identity proofing needed, or which attributes must be verified?
+3. Results from which sources can be reused, and with what limitations?
+4. Which authentication methods are accepted for the intended access capability?
+5. When is the account activated, and when are permissions granted?
+6. Who handles exceptions, failures, and info correction requests?
 
-Nếu yêu cầu chưa rõ, triển khai rất dễ thu nhiều dữ liệu không cần thiết hoặc cấp quyền quá sớm. Chính sách nên xuất phát từ mục đích sử dụng và hậu quả của việc ghi danh nhầm người.
+If requirements are unclear, implementations easily collect unnecessary data or grant permissions too early. Policy should derive from intended use and consequences of enrolling the wrong person.
 
-## 5. Luồng enrollment điển hình
+## 5. Typical Enrollment Flow
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu tự đăng ký hoặc lời mời] --> B[Tạo giao dịch ghi danh phía máy chủ]
-    B --> C[Xác định chủ thể, tài khoản và tổ chức]
-    C --> D{Chính sách yêu cầu proofing?}
-    D -->|Có| E[Thực hiện hoặc kiểm tra kết quả proofing phù hợp]
-    E --> F{Đạt yêu cầu?}
-    F -->|Chưa đủ| G[Bổ sung, rà soát hoặc kết thúc theo chính sách]
-    F -->|Đạt| H[Gắn kết quả với đúng giao dịch và tài khoản]
-    D -->|Không| I[Ghi nhận điều kiện ghi danh đã đáp ứng]
-    H --> J[Đăng ký và kiểm tra phương thức xác thực]
+    A[Self-registration request or invitation] --> B[Create enrollment transaction server-side]
+    B --> C[Identify subject, account, and organization]
+    C --> D{Does policy require proofing?}
+    D -->|Yes| E[Execute or verify suitable proofing result]
+    E --> F{Meets requirements?}
+    F -->|Insufficient| G[Supplement, review, or close per policy]
+    F -->|Passed| H[Bind result to exact transaction and account]
+    D -->|No| I[Record enrollment conditions satisfied]
+    H --> J[Register and verify authentication method]
     I --> J
-    J --> K[Thiết lập khả năng khôi phục phù hợp]
-    K --> L[Kiểm tra điều kiện hoàn tất phía máy chủ]
-    L --> M[Ghi nhận hoàn tất và kích hoạt theo chính sách]
-    M --> N[Cấp phát tài khoản và quyền được phép]
-    N --> O[Thông báo trạng thái và quản lý vòng đời]
+    J --> K[Establish suitable recovery capability]
+    K --> L[Check completion conditions server-side]
+    L --> M[Record completion and activate per policy]
+    M --> N[Provision account and permitted entitlements]
+    N --> O[Notify status and manage lifecycle]
 ```
 
-Đây là mô hình giải thích, không phải thứ tự bắt buộc của mọi sản phẩm. Có thể đăng ký một phương thức xác thực ở trạng thái chờ trước khi proofing hoàn tất, nhưng hệ thống phải giữ được liên kết an toàn và không tự cho phép sử dụng quyền cần proofing khi điều kiện chưa đạt.
+This is an explanatory model, not a mandatory sequence for every product. An authentication method may be registered in a pending state before proofing completes, yet the system must preserve secure bindings and never allow using permissions requiring proofing before conditions pass.
 
-### 5.1. Tạo yêu cầu ghi danh phía máy chủ
+### 5.1. Creating the Enrollment Request Server-Side
 
-Hệ thống tạo định danh giao dịch và lưu trạng thái phía máy chủ. Ngữ cảnh cần xác định tài khoản hoặc hồ sơ dự kiến, tổ chức, chính sách áp dụng và điều kiện hết hiệu lực.
+The system creates a transaction ID and stores state server-side. Context must specify the intended account or record, organization, applicable policy, and expiration conditions.
 
-Không để trình duyệt tự quyết định `subjectId`, `proofingPassed` hoặc trạng thái hoàn tất. Dữ liệu do trình duyệt gửi chỉ là đầu vào cần kiểm tra. Nếu có tài khoản chờ, quyền của tài khoản đó cần đủ để hoàn thành quy trình và bị giới hạn theo mục đích.
+Never let the browser decide `subjectId`, `proofingPassed`, or completion status. Data sent by the browser is only input needing verification. If a pending account exists, that account's permissions should suffice to complete the process and be restricted by purpose.
 
-### 5.2. Xác định đúng chủ thể và hồ sơ
+### 5.2. Identifying the Right Subject and Record
 
-Hệ thống liên kết yêu cầu với hồ sơ phù hợp bằng định danh và nguồn gốc rõ ràng. Không tự gộp hai người chỉ vì họ trùng tên hoặc email.
+The system links requests to appropriate records using explicit identifiers and provenance. Never auto-merge two people simply because they share a name or email.
 
-Trong môi trường nhiều tổ chức, mọi liên kết phải giữ đúng phạm vi tổ chức. Cùng một địa chỉ email hoặc cùng một mã hồ sơ ở hai nguồn không tự chứng minh đó là cùng một danh tính hoặc cùng một quan hệ truy cập.
+In multi-tenant environments, every binding must preserve organizational boundaries. The same email address or record ID across two sources does not automatically prove it is the same identity or the same access relationship.
 
-Nếu phát hiện tài khoản có thể đã tồn tại, cần đường xử lý đăng nhập, khôi phục hoặc liên kết tài khoản được kiểm soát. Việc tạo tài khoản trùng rồi tự gộp về sau có thể làm sai liên kết danh tính và quyền.
+If a potentially existing account is detected, provide a controlled sign-in, recovery, or account-linking path. Creating duplicate accounts and auto-merging later can corrupt identity and permission bindings.
 
-### 5.3. Tiếp nhận kết quả identity proofing
+### 5.3. Receiving Identity Proofing Results
 
-Kết quả proofing phải được lấy từ một nguồn đã được chấp nhận và đối chiếu phía máy chủ. Cần kiểm tra kết quả thuộc đúng giao dịch, đúng chủ thể, đúng phạm vi và đáp ứng chính sách đang áp dụng.
+Proofing results must come from an accepted source and be reconciled server-side. Verify the result belongs to the exact transaction, exact subject, exact scope, and satisfies the current policy.
 
-Một phản hồi “thành công” từ nhà cung cấp chưa đủ nếu ứng dụng không biết thành công cho ai. Tương tự, một kết quả trước đây có thể không đáp ứng yêu cầu mới nếu phạm vi kiểm chứng khác hoặc các điều kiện liên quan đã thay đổi.
+A "success" response from a provider is insufficient if the application does not know for whom it succeeded. Similarly, an earlier result may fail new requirements if verification scope differs or related conditions changed.
 
-Khi kết quả cần rà soát, tài khoản vẫn giữ trạng thái và giới hạn phù hợp. Người vận hành không nên bỏ qua điều kiện bằng một thao tác sửa cờ không có lý do hoặc dấu vết kiểm toán.
+When results require review, the account retains appropriate status and restrictions. Operators should not bypass conditions through an arbitrary flag edit lacking rationale or audit trails.
 
-### 5.4. Đăng ký phương thức xác thực
+### 5.4. Registering Authentication Methods
 
-Hệ thống thực hiện luồng đăng ký phương thức xác thực phù hợp và gắn kết quả với đúng tài khoản của đúng giao dịch. Việc người tham gia đi qua bước kiểm chứng danh tính không tự bảo đảm phương thức xác thực kế tiếp cũng do họ kiểm soát.
+The system runs an appropriate authenticator registration flow and binds the outcome to the exact account of the exact transaction. A participant passing identity verification does not automatically guarantee the next authentication method is also under their control.
 
-Ví dụ, một thiết bị dùng chung, một phiên bị tráo hoặc quá trình bàn giao nhầm có thể khiến khóa của người khác được gắn vào tài khoản của An. Thiết kế cần bảo vệ sự liên tục giữa bước proofing, tài khoản chờ và giao dịch đăng ký phương thức xác thực.
+For example, a shared device, swapped session, or faulty handoff could bind someone else's key to An's account. Designs must protect continuity between proofing, the pending account, and the authenticator registration transaction.
 
-Không coi một màn hình hiển thị “đã thêm MFA” là bằng chứng đầy đủ. Máy chủ cần có trạng thái và kết quả kiểm tra tương ứng của luồng đăng ký. Với tài khoản đã hoạt động, việc thêm hoặc thay phương thức xác thực là một thay đổi nhạy cảm, cần điều kiện xác thực hoặc kiểm chứng thích hợp theo chính sách.
+Do not treat a UI message saying "MFA added" as sufficient proof. The server needs corresponding registration flow states and check results. For active accounts, adding or replacing authenticators is a sensitive change requiring appropriate authentication or verification per policy.
 
-### 5.5. Hoàn tất và chuyển sang sử dụng
+### 5.5. Completing and Transitioning to Use
 
-Trước khi ghi nhận hoàn tất, hệ thống kiểm tra lại các điều kiện cần thiết, gồm trạng thái giao dịch, kết quả proofing khi được yêu cầu, liên kết tài khoản và phương thức xác thực.
+Before recording completion, the system re-checks required conditions: transaction status, proofing result when required, account binding, and authentication method.
 
-Phiên tạm dùng cho đăng ký không nên tự trở thành một phiên có đầy đủ quyền chỉ vì trình duyệt chuyển sang trang cuối. Nếu tiếp tục sang phiên sử dụng, cần tạo hoặc nâng phiên qua bước kiểm tra phía máy chủ, đồng thời xử lý định danh phiên phù hợp để tránh giữ nguyên một phiên đã bị cố định hoặc dùng sai mục đích.
+A temporary registration session should not automatically become a fully privileged session simply because the browser navigated to the final page. If transitioning into an operational session, create or elevate the session through server-side checks, and handle session identifiers properly to avoid preserving a fixed or mispurposed session.
 
-Hoàn tất enrollment và cấp quyền là những quyết định liên quan nhưng có thể tách biệt. Một tài khoản đủ điều kiện đăng nhập vẫn có thể chưa được phê duyệt để xem dự án hoặc thực hiện thao tác quản trị.
+Completing enrollment and granting permissions are related yet separable decisions. An account eligible to sign in may still lack approval to view projects or perform admin operations.
 
-## 6. Bảo vệ bước khởi tạo phương thức xác thực
+## 6. Protecting Initial Authenticator Setup
 
-### 6.1. Bài toán niềm tin ban đầu
+### 6.1. The Initial Trust Problem
 
-Ở lần ghi danh đầu tiên, người dùng có thể chưa có phương thức xác thực được tin cậy. Hệ thống phải xây dựng liên kết ban đầu từ lời mời, bằng chứng, tương tác trực tiếp hoặc một quan hệ tin cậy đã được thiết lập.
+At initial enrollment, the user may not yet have a trusted authentication method. The system must build the initial link from an invitation, evidence, live interaction, or an already established trust relationship.
 
-Điều này tạo ra một ranh giới quan trọng: không thể dùng một yếu tố vừa được người chưa kiểm chứng khai báo để tự chứng minh mọi điều kiện của chính quá trình ghi danh đó.
+This creates an important boundary: a factor freshly declared by an unverified person cannot be used on its own to prove all conditions of that same enrollment process.
 
-Chẳng hạn, một người tự nhập email, nhận mã qua email rồi đăng ký MFA. Kết quả có thể đủ cho một tài khoản chỉ cần kiểm soát hộp thư, nhưng chưa đủ để kết luận người đó là nhân viên An hoặc đủ điều kiện nhận quyền quản trị.
+For example, someone enters an email, receives a code via email, and registers MFA. That result may suffice for an account needing only mailbox control, yet is insufficient to conclude the person is employee An or eligible for admin rights.
 
-### 6.2. Mỗi phương thức có cách lưu và kiểm tra khác nhau
+### 6.2. Each Method Has Different Storage and Checking Rules
 
-| Phương thức minh họa | Nội dung cần làm rõ khi enrollment | Dữ liệu phía hệ thống cần bảo vệ |
+| Illustrative Method | What Must Be Clarified at Enrollment | System-Side Data to Protect |
 | --- | --- | --- |
-| Mật khẩu | Cách đặt, kiểm tra chính sách và gắn với đúng tài khoản | Giá trị băm mật khẩu theo cơ chế phù hợp; không lưu mật khẩu gốc |
-| Passkey hoặc khóa bảo mật | Kết quả đăng ký được kiểm tra đúng ngữ cảnh và gắn với tài khoản dự kiến | Bản ghi credential và khóa công khai liên quan; khóa riêng không được gửi cho máy chủ trong luồng đăng ký tương ứng |
-| Ứng dụng sinh mã dựa trên bí mật dùng chung | Bí mật được cấp cho đúng người và người đó có thể sử dụng nó | Bí mật dùng chung cần được bảo vệ khi lưu và khi truy cập |
-| Mã khôi phục | Cách cấp, bàn giao, lưu giữ và sử dụng theo chính sách | Dữ liệu kiểm tra mã và trạng thái đã sử dụng; tránh ghi mã rõ vào log |
+| Password | How it is set, policy-checked, and bound to exact account | Password hash via appropriate mechanism; never store plaintext passwords |
+| Passkey or security key | Registration output verified in right context and bound to intended account | Credential record and associated public key; private key is never sent to server in corresponding registration flow |
+| Authenticator app based on shared secret | Secret issued to right person and usable by them | Shared secret protected at rest and in access |
+| Recovery codes | Issuance, handoff, storage, and consumption rules per policy | Code verification data and consumed state; avoid logging plaintext codes |
 
-Bảng này chỉ nêu điểm thiết kế, không thay thế đặc tả triển khai từng phương thức. Không áp dụng một kiểu lưu trữ cho mọi loại credential: khóa công khai, giá trị băm mật khẩu và bí mật dùng chung có bản chất khác nhau.
+This table lists design points only, not replacing implementation specs for each method. Never apply one storage pattern across all credential types: public keys, password hashes, and shared secrets differ fundamentally.
 
-### 6.3. MFA phải được thiết lập đúng người
+### 6.3. MFA Must Be Set Up for the Right Person
 
-Nếu chính sách yêu cầu MFA, cần xác định các yếu tố và cách sử dụng thực sự đáp ứng yêu cầu, thay vì chỉ đếm số màn hình hoặc số mã người dùng nhập. Hai bước dựa hoàn toàn vào cùng một bí mật không mặc nhiên trở thành hai yếu tố độc lập.
+If policy requires MFA, specify which factors and usage actually meet requirements rather than counting screens or entered codes. Two steps relying entirely on the same secret do not automatically become two independent factors.
 
-MFA được đăng ký cho tài khoản sai vẫn bảo vệ quyền truy cập vào tài khoản sai. Chất lượng enrollment và chất lượng xác thực phải được xem xét cùng nhau.
+MFA registered for the wrong account still protects access to the wrong account. Enrollment quality and authentication quality must be evaluated together.
 
-## 7. Trạng thái, thời hạn và các điều kiện không được phá vỡ
+## 7. States, Expiration, and Invariants That Must Not Break
 
-### 7.1. Mô hình trạng thái minh họa
+### 7.1. Illustrative State Model
 
-| Trạng thái yêu cầu | Ý nghĩa | Hành vi phù hợp |
+| Request Status | Meaning | Appropriate Behavior |
 | --- | --- | --- |
-| `initiated` | Đã tạo giao dịch ghi danh | Chỉ cho phép các bước khởi đầu phù hợp |
-| `proofing_pending` | Chưa có kết quả proofing đủ yêu cầu | Chưa mở khả năng truy cập phụ thuộc proofing |
-| `binding_pending` | Chưa có phương thức xác thực đáp ứng chính sách | Tiếp tục đăng ký bằng ngữ cảnh được bảo vệ |
-| `ready` | Các điều kiện cần thiết đã có, chờ hoàn tất | Máy chủ kiểm tra lại và ghi nhận chuyển trạng thái |
-| `completed` | Đã hoàn tất ghi danh theo chính sách | Kích hoạt và cấp phát theo phạm vi được phép |
-| `expired` | Giao dịch không còn hợp lệ để tiếp tục | Bắt đầu hoặc khôi phục luồng theo chính sách, kiểm tra lại dữ liệu liên quan |
-| `rejected` | Không đáp ứng điều kiện và đã kết thúc yêu cầu | Không cấp quyền phụ thuộc vào kết quả này |
-| `cancelled` | Yêu cầu đã bị hủy | Không chấp nhận kết quả đến muộn để kích hoạt |
+| `initiated` | Enrollment transaction created | Allow only appropriate initial steps |
+| `proofing_pending` | Lacks proofing result meeting requirements | Do not open access depending on proofing |
+| `binding_pending` | Lacks authentication method meeting policy | Continue registration within protected context |
+| `ready` | Required conditions present, awaiting completion | Server re-checks and records state transition |
+| `completed` | Enrollment completed per policy | Activate and provision within permitted scope |
+| `expired` | Transaction no longer valid to continue | Restart or recover flow per policy; re-check related data |
+| `rejected` | Failed conditions and request terminated | Do not grant permissions depending on this result |
+| `cancelled` | Request cancelled | Do not accept late results for activation |
 
-Không phải hệ thống nào cũng cần đủ các trạng thái trên. Nếu chính sách không yêu cầu proofing, luồng có thể bỏ qua trạng thái chờ proofing theo quyết định phía máy chủ, không phải theo tham số do người dùng tự đặt.
+Not every system needs all states above. Where policy does not require proofing, the flow can skip proofing-pending states based on server-side decisions—not user-supplied parameters.
 
-### 7.2. Các điều kiện quan trọng
+### 7.2. Critical Invariants
 
-Một enrollment hoàn tất cần giữ được những điều kiện mà chính sách đặt ra:
+A completed enrollment must uphold policy-defined conditions:
 
-1. Tài khoản thuộc đúng chủ thể và đúng tổ chức.
-2. Kết quả proofing được yêu cầu phải có nguồn, phạm vi và mức phù hợp.
-3. Phương thức xác thực được gắn thuộc đúng giao dịch và tài khoản dự kiến.
-4. Giao dịch chưa hết hạn, chưa bị hủy và không được sử dụng sai mục đích.
-5. Việc hoàn tất không tự cấp thêm quyền ngoài chính sách hoặc phê duyệt.
-6. Kết quả có thể được đối soát qua dấu vết kiểm toán cần thiết.
+1. The account belongs to the right subject and right organization.
+2. Required proofing results have proper source, scope, and level.
+3. Bound authentication methods belong to the exact transaction and intended account.
+4. The transaction is unexpired, uncancelled, and not misused out of purpose.
+5. Completion does not automatically grant extra permissions outside policy or approvals.
+6. Outcomes can be reconciled via required audit trails.
 
-Một người dùng mở lại trang cũ hoặc gửi lại yêu cầu không được làm mất các điều kiện này. Việc kiểm tra chỉ trên giao diện là không đủ vì máy chủ có thể nhận yêu cầu trực tiếp hoặc theo thứ tự khác.
+A user reopening an old page or resending a request must not break these invariants. UI-only checks are insufficient because servers can receive requests directly or out of order.
 
-### 7.3. Gửi lại yêu cầu và xử lý đồng thời
+### 7.3. Retried Requests and Concurrency Handling
 
-Người dùng có thể bấm hoàn tất hai lần, mạng có thể gửi lại yêu cầu, và dịch vụ proofing có thể gửi thông báo trùng. Hệ thống cần cho phép thử lại an toàn mà không tạo thêm tài khoản, gắn thêm phương thức hoặc cấp quyền nhiều lần ngoài ý muốn.
+Users can click complete twice, networks can retry requests, and proofing services can send duplicate notifications. Systems must allow safe retries without creating duplicate accounts, extra factor bindings, or unintended duplicate privileges.
 
-Trong một kho dữ liệu cục bộ, có thể bảo vệ bước chuyển trạng thái bằng cập nhật có điều kiện hoặc giao dịch thích hợp. Nếu phải cấp phát sang hệ thống khác, không giả định một giao dịch cơ sở dữ liệu cục bộ sẽ bao phủ được cả hệ thống đích.
+Within a local data store, state transitions can be guarded by conditional updates or proper transactions. If provisioning to other systems, do not assume a local database transaction covers target systems as well.
 
-Một cách tổ chức là ghi trạng thái hoàn tất và một sự kiện cần phát trong cùng giao dịch cục bộ. Thành phần gửi sự kiện và bên nhận xử lý việc gửi lại theo định danh ổn định. Cách tổ chức này hỗ trợ tính nhất quán nhưng vẫn cần theo dõi thất bại, thử lại và đối soát ở hệ thống đích.
+One structural pattern writes completion status and an event to publish inside the same local transaction. Event publishers and consumers handle redelivery using stable identifiers. This supports consistency, yet still requires tracking failures, retries, and reconciliation at target systems.
 
-Giả mã sau chỉ minh họa các điểm kiểm soát của bước hoàn tất:
+The pseudocode below illustrates only the check points of completion:
 
 ```text
 completeEnrollment(request):
@@ -246,167 +246,167 @@ completeEnrollment(request):
     return completionResult
 ```
 
-Nhánh trả kết quả cũ vẫn phải nằm trong ngữ cảnh đã được cho phép truy cập giao dịch đó. Mã giả lược bỏ chi tiết xử lý lỗi, khóa và giao thức; không nên sao chép nó như một triển khai hoàn chỉnh.
+The branch returning existing results must still stay within a context authorized to access that transaction. Pseudocode omits error handling, locking, and protocol details; do not copy it as a complete implementation.
 
-## 8. Lời mời và bàn giao giữa các bước
+## 8. Invitations and Cross-Step Handoffs
 
-### 8.1. Lời mời là một phần của chuỗi kiểm soát
+### 8.1. Invitations Are Part of the Control Chain
 
-Một lời mời nên được quản lý theo mục đích và phạm vi xác định. Các yếu tố thường cần có gồm:
+An invitation should be managed with defined purpose and scope. Commonly needed elements include:
 
-- Định danh yêu cầu tương ứng và tài khoản hoặc hồ sơ dự kiến.
-- Phạm vi tổ chức và mục đích sử dụng.
-- Thời hạn, trạng thái sử dụng và cơ chế vô hiệu hóa khi cần.
-- Cách bảo vệ mã mời khỏi đoán, lộ qua log hoặc xuất hiện ở nơi không cần thiết.
-- Giới hạn thử lại và cách xử lý khi người dùng nhận nhiều lời mời.
+- Corresponding request identifier and intended account or record.
+- Organizational scope and usage purpose.
+- Expiration, consumption status, and revocation mechanism when needed.
+- Protection of invite codes from guessing, log leaks, or appearing unnecessarily.
+- Retry limits and handling when users receive multiple invitations.
 
-Một lời mời được phát hành đúng vẫn có thể bị chuyển tiếp hoặc bị người khác đọc. Nếu hậu quả của việc nhận nhầm cao, cần thêm cơ sở kiểm chứng phù hợp thay vì coi quyền cầm mã mời là toàn bộ bằng chứng danh tính.
+Even a properly issued invitation can be forwarded or read by someone else. When consequences of misidentification are high, require appropriate supplemental verification instead of treating possession of an invite code as full identity proof.
 
-### 8.2. Kết quả proofing phải trở về đúng nơi
+### 8.2. Proofing Results Must Return to the Right Place
 
-Giả sử An hoàn thành proofing ở một dịch vụ riêng. Khi quay về IAM, ứng dụng không nên nhận một cặp `passed=true` và `accountId` từ trình duyệt rồi kích hoạt tài khoản đó.
+Suppose An finishes proofing on a separate service. Returning to IAM, the app must not take a `passed=true` and `accountId` pair from the browser and activate that account.
 
-Máy chủ cần đối chiếu giao dịch đã khởi tạo và kiểm tra phản hồi theo cơ chế tích hợp. Kết quả phải thuộc đúng yêu cầu, chưa bị dùng sai hoặc phát lại, và đáp ứng chính sách hiện tại. Một thông báo thành công đến sau khi yêu cầu bị hủy không được tự khôi phục yêu cầu đó.
+The server must match the initiated transaction and verify responses per the integration mechanism. Results must belong to the exact request, be unused/unreplayed, and satisfy current policy. A success message arriving after a request is cancelled must not resurrect that request.
 
-### 8.3. Mã QR hoặc liên kết tiếp tục không thay thế liên kết chủ thể
+### 8.3. QR Codes or Continuation Links Do Not Replace Subject Links
 
-Một số luồng chuyển giữa máy tính và điện thoại bằng mã QR hoặc liên kết. Kênh này có thể hỗ trợ trải nghiệm nhưng vẫn cần giữ liên kết với đúng giao dịch và kiểm soát ai được phép tiếp tục.
+Some flows bridge desktop and phone via QR codes or links. This channel can aid UX yet still needs binding to the right transaction and control over who may continue.
 
-Không nên suy ra người cầm điện thoại chắc chắn là người đã bắt đầu trên máy tính, hoặc người hoàn thành một bước bất kỳ chắc chắn sở hữu toàn bộ tài khoản. Những giả định này cần được thay bằng kiểm tra rõ ràng theo thiết kế của luồng.
+Do not assume the person holding the phone is definitely the person who started on desktop, or that whoever completes one step owns the entire account. Replace such assumptions with explicit checks designed into the flow.
 
-## 9. Ví dụ xuyên suốt: ghi danh nhân viên mới
+## 9. End-to-End Example: New Employee Enrollment
 
-### 9.1. Bối cảnh và yêu cầu
+### 9.1. Context and Requirements
 
-Doanh nghiệp Minh Sơn tiếp nhận An để làm việc tại dự án Phoenix. Nguồn nhân sự đã có hồ sơ với định danh ổn định. Chính sách minh họa yêu cầu hoàn tất kiểm chứng người nhận tài khoản, đăng ký phương thức xác thực đáp ứng yêu cầu của tổ chức và phê duyệt tư cách thành viên dự án trước khi mở tài liệu Phoenix.
+Minh Sơn enterprise onboards An to work on project Phoenix. HR holds a record with a stable identifier. Illustrative policy requires completing verification of the account recipient, registering an org-compliant authentication method, and approving project membership before opening Phoenix documents.
 
-### 9.2. Tạo tài khoản chờ
+### 9.2. Creating a Pending Account
 
-Sự kiện từ nguồn nhân sự tạo một tài khoản ở trạng thái chờ và một yêu cầu enrollment gắn với hồ sơ của An. Tài khoản này chưa có quyền đọc tài liệu dự án. Nếu gửi lời mời, hệ thống gắn lời mời với chính yêu cầu đó.
+An event from HR creates a pending account and an enrollment request bound to An's record. This account lacks permission to read project documents yet. If sending an invitation, the system binds it to that exact request.
 
-Việc hồ sơ nhân sự tồn tại cho biết có một quan hệ được ghi nhận, nhưng chưa giải quyết xong việc người đang nhận tài khoản có đúng là An hay không.
+The HR record existing indicates a recorded relationship, yet does not resolve whether the person claiming the account is truly An.
 
-### 9.3. Kiểm chứng và gắn phương thức xác thực
+### 9.3. Verifying and Binding Authentication Methods
 
-An hoàn thành bước kiểm chứng theo quy trình tiếp nhận của tổ chức. IAM tiếp nhận kết quả từ nguồn được chấp nhận, đối chiếu với tài khoản và yêu cầu đang xử lý. Sau đó An đăng ký phương thức xác thực trên thiết bị của mình qua luồng được bảo vệ.
+An completes verification per the organization's onboarding workflow. IAM receives results from an accepted source, reconciling against the active account and request. An then registers an authentication method on her device through a protected flow.
 
-Máy chủ ghi nhận kết quả đăng ký và chỉ cho phép chuyển sang bước hoàn tất khi điều kiện đáp ứng chính sách. Nếu An tạm dừng giữa chừng, hệ thống giữ trạng thái phù hợp, không mở quyền vì đã đi qua một phần quy trình.
+The server records registration results and allows transitioning to completion only when conditions satisfy policy. If An pauses midway, the system preserves appropriate status without opening permissions for partial completion.
 
-### 9.4. Kích hoạt và cấp phát theo quyền tối thiểu
+### 9.4. Activation and Least-Privilege Provisioning
 
-Enrollment hoàn tất, tài khoản được kích hoạt theo chính sách. Hệ thống phát yêu cầu cấp phát sang cổng nội bộ. Quyền xem Phoenix chỉ được cấp sau khi có tư cách thành viên hoặc phê duyệt tương ứng.
+Enrollment finishes and the account activates per policy. The system emits a provisioning request to the internal portal. Permission to view Phoenix is granted only after membership or corresponding approval exists.
 
-Tài khoản của An không tự trở thành quản trị viên vì đã qua proofing hoặc đã đăng ký MFA. Các quyền đặc biệt cần luồng phê duyệt và điều kiện riêng.
+An's account does not automatically become an administrator for passing proofing or registering MFA. Special privileges require separate approval workflows and conditions.
 
-### 9.5. Xử lý một lần cấp phát thất bại
+### 9.5. Handling a Failed Provisioning Attempt
 
-Giả sử IAM đã hoàn tất enrollment nhưng cổng nội bộ tạm thời không nhận được yêu cầu cấp phát. Hệ thống nên thể hiện tài khoản đã được ghi danh và ứng dụng đích còn đang xử lý, đồng thời thử lại có kiểm soát.
+Suppose IAM completed enrollment yet the internal portal temporarily fails to receive the provisioning request. The system should show the account enrolled while the target app remains pending, and retry in a controlled manner.
 
-Không yêu cầu An lặp toàn bộ proofing chỉ vì lỗi truyền một yêu cầu cấp phát. Cũng không báo quyền đã sẵn sàng khi hệ thống đích chưa tạo hoặc cập nhật tài khoản thành công. Việc tách trạng thái giúp xử lý đúng nguyên nhân.
+Do not force An to repeat all proofing merely because delivering a provisioning request failed. Also do not report permissions ready before the target system successfully creates or updates the account. Separating states helps handle the exact root cause.
 
-### 9.6. Sau ngày đầu tiên
+### 9.6. After Day One
 
-Khi An chuyển dự án, quyền được cập nhật từ quan hệ và chính sách mới. Khi An nghỉ việc, hệ thống thu hồi khả năng truy cập theo vòng đời tài khoản và các hệ thống đích.
+When An switches projects, permissions update from new relationships and policies. When An leaves, the system revokes access across account lifecycles and target systems.
 
-Kết quả enrollment là một mốc trong lịch sử, không phải lý do giữ nguyên quyền mãi về sau. Nếu cần đăng ký thêm phương thức xác thực hoặc khôi phục tài khoản, các luồng đó phải duy trì liên kết với đúng An.
+Enrollment outcomes are a historical milestone, not grounds for retaining permissions forever. If needing to register extra authentication methods or recover the account, those flows must preserve linkage to the right An.
 
-## 10. SSO, liên kết danh tính và cấp phát đúng lúc
+## 10. SSO, Identity Federation, and Just-in-Time Provisioning
 
-Một ứng dụng có thể tạo tài khoản nội bộ ngay lần đầu người dùng đăng nhập qua SSO. Cách này thường được gọi là cấp phát đúng lúc — just-in-time provisioning. Nó có thể là một phần của luồng ghi danh, nhưng chỉ an toàn khi điều kiện tiếp nhận được xác định rõ.
+An application can create internal accounts on a user's first SSO sign-in. This pattern is often called just-in-time provisioning. It can be part of an enrollment flow, yet is safe only when intake conditions are clearly defined.
 
-Ứng dụng cần kiểm tra bên phát hành có được chấp nhận, chủ thể bên ngoài được ánh xạ ra sao, tổ chức nào đang được tham gia và thuộc tính nào có thể dùng để cấp quyền. Không coi mọi người đăng nhập thành công từ mọi nguồn là đều đủ điều kiện trở thành thành viên của tổ chức.
+Applications must check whether the issuer is accepted, how external subjects map, which organization is being joined, and which attributes may grant permissions. Do not treat everyone signing in successfully from any source as eligible for organizational membership.
 
-Trong OIDC, thông tin định danh chủ thể cần được hiểu trong ngữ cảnh nguồn phát hành. Không liên kết một tài khoản cũ với tài khoản mới chỉ vì email trùng nhau. Việc liên kết phải có quy trình thích hợp để tránh trao quyền của tài khoản cũ cho sai người.
+In OIDC, subject identifiers must be interpreted within issuer context. Never link an old account to a new one solely on matching emails. Linking requires proper workflows to avoid handing an old account's permissions to the wrong person.
 
-Token được kiểm tra hợp lệ hỗ trợ việc tin vào phản hồi theo giao thức, nhưng không tự cho biết người dùng đã trải qua proofing đời thực ở mức nào. OAuth/OIDC và SSO không thay thế chính sách enrollment, kiểm chứng thuộc tính hoặc phê duyệt quyền của ứng dụng.
+Validated tokens support protocol trust in the response, yet do not indicate what level of real-world proofing the user underwent. OAuth/OIDC and SSO do not replace an application's enrollment policies, attribute verification, or permission approvals.
 
-Nếu phía IAM và ứng dụng có trạng thái khác nhau, cần phân định bên chịu trách nhiệm kích hoạt, vô hiệu hóa và cập nhật quan hệ. Việc đăng nhập lần đầu tạo được tài khoản không đủ để bảo đảm tài khoản đó sẽ bị thu hồi đúng lúc sau này.
+Where IAM and applications hold separate states, assign responsibility for activating, disabling, and updating relationships. Creating an account on first login does not ensure that account gets revoked on time later.
 
-## 11. Khôi phục, hủy bỏ và các đường ngoại lệ
+## 11. Recovery, Cancellation, and Exception Paths
 
-### 11.1. Khôi phục không được làm mất liên kết đã thiết lập
+### 11.1. Recovery Must Not Break Established Links
 
-Enrollment có thể tạo một tài khoản được gắn đúng người, nhưng đường khôi phục yếu vẫn có thể cho người khác chiếm tài khoản. Cần xác định cách bàn giao và bảo vệ thông tin khôi phục ngay từ thiết kế ban đầu.
+Enrollment can establish an account bound to the right person, yet weak recovery paths can still let others seize the account. Define handoff and protection of recovery info in the initial design.
 
-Không phải mọi lần khôi phục đều phải làm lại toàn bộ proofing. Hệ thống cần biết bằng chứng hoặc phương thức nào còn đáng tin, khi nào cần kiểm chứng lại và ai có thẩm quyền xử lý. Việc đổi phương thức xác thực qua hỗ trợ không nên chỉ dựa vào thông tin dễ tìm hoặc một lời yêu cầu thiếu kiểm tra.
+Not every recovery requires redoing full proofing. Systems need to know which evidence or methods remain trustworthy, when re-verification is needed, and who holds authority to handle it. Changing authentication methods via support should not rely solely on easily found info or an unchecked request.
 
-### 11.2. Hủy yêu cầu chưa hoàn tất
+### 11.2. Cancelling Incomplete Requests
 
-Người dùng có thể bỏ dở, tổ chức có thể hủy tiếp nhận, hoặc phát hiện hồ sơ gắn nhầm. Khi hủy, cần xử lý lời mời, giao dịch đang chờ, phương thức xác thực tạm và quyền giới hạn liên quan theo chính sách.
+Users may abandon flows, organizations may cancel onboarding, or mis-linked records may be discovered. Upon cancellation, handle invitations, pending transactions, temporary authentication methods, and related limited permissions per policy.
 
-Một kết quả đến muộn không được tự kích hoạt lại yêu cầu đã hủy. Dữ liệu thu thập trong yêu cầu chưa hoàn tất cũng cần được quản lý thời gian lưu và xóa theo mục đích, không giữ vô hạn vì người dùng chưa đi tới bước cuối.
+Late-arriving results must not reactivate cancelled requests. Data collected in incomplete requests also needs retention periods and policy-compliant deletion, never held forever merely because the user stopped short of the final step.
 
-### 11.3. Hỗ trợ người dùng hợp lệ
+### 11.3. Supporting Legitimate Users
 
-Người dùng có thể không có thiết bị phù hợp, gặp lỗi xử lý tài liệu hoặc không thể dùng một phương thức đăng ký nhất định. Đường hỗ trợ cần giúp họ hoàn thành bằng phương án được chấp nhận và có kiểm soát.
+Users may lack suitable devices, hit document processing errors, or be unable to use a given registration method. Support paths should help them finish using accepted, controlled alternatives.
 
-Ngoại lệ cần ghi nhận người quyết định, lý do, phạm vi và điều kiện áp dụng. Với trường hợp nhạy cảm, có thể cần phê duyệt độc lập. Không biến giao diện hỗ trợ thành nơi sửa tùy ý các cờ “đã proofing” hoặc “đã đăng ký MFA”.
+Exceptions must record deciders, reasons, scope, and conditions. Sensitive cases may require independent approval. Never turn support UIs into places for arbitrarily flipping "proofed" or "MFA registered" flags.
 
-## 12. Rủi ro thường gặp và điểm kiểm soát
+## 12. Common Risks and Control Points
 
-| Rủi ro hoặc sai lầm | Hậu quả | Điểm kiểm soát |
+| Risk or Mistake | Consequence | Control Point |
 | --- | --- | --- |
-| Dùng lời mời như bằng chứng danh tính duy nhất cho mọi trường hợp | Người cầm lời mời có thể nhận nhầm tài khoản | Xác định bằng chứng và kiểm tra bổ sung theo rủi ro |
-| Nhận trạng thái hoàn tất trực tiếp từ trình duyệt | Bỏ qua bước hoặc sửa kết quả | Quản lý trạng thái và kiểm tra điều kiện phía máy chủ |
-| Gắn kết quả proofing theo `accountId` do người gửi tự chọn | Kết quả của một người bị dùng cho tài khoản khác | Đối chiếu giao dịch, chủ thể và phạm vi đã lưu |
-| Chỉ chú trọng proofing mà bỏ qua đăng ký phương thức xác thực | Khóa hoặc bí mật của người khác được gắn vào tài khoản | Bảo vệ tính liên tục và kết quả của luồng binding |
-| Không kiểm tra tổ chức trong hệ thống nhiều bên thuê | Tài khoản hoặc quyền bị gắn sang sai tổ chức | Giữ ranh giới tổ chức trong mọi bước liên kết |
-| Kích hoạt quyền nghiệp vụ quá sớm | Tài khoản chờ truy cập được dữ liệu chưa được phép | Giới hạn quyền của trạng thái chờ và kiểm tra tại điểm truy cập |
-| Không xử lý yêu cầu trùng hoặc đồng thời | Tạo tài khoản, liên kết hoặc cấp quyền ngoài ý muốn | Chuyển trạng thái có kiểm soát và thử lại an toàn |
-| Giữ nguyên phiên tạm mà không xử lý khi nâng quyền | Phiên không phù hợp trở thành phiên sử dụng có quyền | Kiểm tra chuyển phiên và bảo vệ định danh phiên |
-| Không theo dõi thất bại ở hệ thống đích | Báo hoàn tất nhưng tài khoản hoặc quyền chưa sẵn sàng | Tách trạng thái enrollment và provisioning, đối soát kết quả |
-| Đường hỗ trợ yếu hơn các điều kiện cần thiết | Kẻ giả mạo bỏ qua toàn bộ luồng chính | Kiểm soát ngoại lệ và kiểm toán quyết định |
+| Treating invitations as sole identity proof in all cases | Anyone holding the invitation may claim the wrong account | Define supplemental evidence and checks per risk |
+| Accepting completion status directly from browser | Bypassing steps or tampering with results | Manage state and check conditions server-side |
+| Binding proofing results by caller-selected `accountId` | One person's result gets used for another's account | Reconcile stored transaction, subject, and scope |
+| Focusing only on proofing while neglecting authenticator registration | Someone else's key or secret binds to the account | Protect continuity and outcomes of the binding flow |
+| Skipping organization checks in multi-tenant systems | Accounts or permissions attach to wrong organization | Enforce tenant boundaries in all linking steps |
+| Activating business permissions too early | Pending accounts access unauthorized data | Restrict pending-state permissions and enforce at access points |
+| Ignoring duplicate or concurrent requests | Unintended account creation, linking, or duplicate privileges | Controlled state transitions and safe retries |
+| Preserving temporary sessions unchanged upon elevation | Unsuitable sessions become privileged operational sessions | Check session transitions and protect session IDs |
+| Failing to track target-system failures | Reports complete while account or access is unready | Separate enrollment and provisioning states; reconcile results |
+| Support paths weaker than required conditions | Impersonators bypass entire primary flow | Control exceptions and audit decisions |
 
-Các điểm kiểm soát cần phối hợp. Chỉ rút ngắn thời hạn lời mời không sửa được lỗi gắn sai tài khoản; chỉ bật MFA không sửa được lỗi cấp quyền trước khi đủ điều kiện.
+Control points must work together. Shortening invite lifetimes alone cannot fix wrong-account binding; enabling MFA alone cannot fix premature permission grants.
 
-## 13. Dữ liệu, kiểm toán và chất lượng vận hành
+## 13. Data, Auditing, and Operational Quality
 
-### 13.1. Chỉ giữ dữ liệu cần thiết
+### 13.1. Retain Only Necessary Data
 
-Enrollment cần lưu đủ thông tin để vận hành và đối soát, nhưng không cần sao chép toàn bộ bằng chứng vào mọi hệ thống. Ứng dụng đích có thể chỉ cần định danh chủ thể, trạng thái được phép sử dụng và các thuộc tính cần thiết cho chính sách.
+Enrollment needs enough info to operate and reconcile, yet need not copy all evidence into every system. Target applications may need only subject IDs, operational status, and policy-relevant attributes.
 
-Không ghi mật khẩu, mã mời, mã OTP, mã khôi phục hay bí mật đăng ký phương thức xác thực vào log. Với tài liệu nhận dạng và dữ liệu nhạy cảm, cần tách quyền truy cập bằng chứng khỏi quyền xem trạng thái quy trình.
+Never log passwords, invite codes, OTPs, recovery codes, or authenticator registration secrets. For identity documents and sensitive data, separate evidence access permissions from workflow-status viewing permissions.
 
-Người dùng nên hiểu thông tin nào cần cung cấp, mục đích của từng bước và cách nhận hỗ trợ. Khi lỗi xảy ra, thông báo cần đủ để tiếp tục xử lý nhưng tránh tiết lộ hồ sơ hoặc trạng thái tài khoản của người khác.
+Users should understand what info is needed, each step's purpose, and how to obtain support. When errors occur, notices should suffice to proceed without disclosing others' records or account statuses.
 
-### 13.2. Những gì cần đối soát
+### 13.2. What Needs Reconciliation
 
-Dấu vết kiểm toán nên cho phép xác định:
+Audit trails should enable determining:
 
-- Yêu cầu ghi danh nào thuộc chủ thể, tài khoản và tổ chức nào.
-- Chính sách và kết quả kiểm chứng nào được dùng.
-- Phương thức xác thực nào được đăng ký, thay đổi hoặc hủy và vào lúc nào.
-- Ai hoặc dịch vụ nào chuyển trạng thái, phê duyệt ngoại lệ hoặc kích hoạt.
-- Quyền và yêu cầu cấp phát nào phát sinh từ việc hoàn tất.
-- Hệ thống đích đã áp dụng thay đổi thành công hay còn thất bại.
+- Which enrollment request belongs to which subject, account, and organization.
+- Which policy and proofing results were used.
+- Which authentication methods were registered, changed, or revoked, and when.
+- Who or which service transitioned states, approved exceptions, or activated the account.
+- Which permissions and provisioning requests resulted from completion.
+- Whether target systems applied changes successfully or still failed.
 
-Tham chiếu và mã giao dịch hỗ trợ điều tra, nhưng bản ghi kiểm toán không nên chứa bí mật hay trở thành bản sao đầy đủ của hồ sơ cá nhân.
+References and transaction IDs support investigation, yet audit records should not contain secrets or become full copies of personal files.
 
-### 13.3. Chỉ báo vận hành
+### 13.3. Operational Indicators
 
-Các chỉ báo hữu ích gồm tỷ lệ hoàn tất theo bước, tỷ lệ bỏ dở, thời gian chờ rà soát, số yêu cầu hết hạn, lỗi gắn phương thức xác thực, trường hợp gắn nhầm được xác nhận và độ trễ cấp phát sang ứng dụng đích.
+Useful indicators include step-by-step completion rates, drop-off rates, review wait times, expired request counts, authenticator binding errors, confirmed mis-bindings, and provisioning latency to target apps.
 
-Tỷ lệ hoàn tất cao chưa đủ chứng minh luồng an toàn. Nó có thể phản ánh trải nghiệm tốt hoặc điều kiện quá dễ bị bỏ qua. Ngược lại, nhiều người dùng hợp lệ bị kẹt cũng cho thấy cần xem xét khả năng tiếp cận, chất lượng tích hợp và quy trình hỗ trợ.
+High completion rates alone do not prove the flow is secure. They may reflect great UX or conditions easily bypassed. Conversely, many legitimate users getting stuck signals needing to review accessibility, integration quality, and support flows.
 
-## 14. Câu hỏi kiểm tra thiết kế
+## 14. Design Review Questions
 
-Khi đọc hoặc xây dựng một luồng enrollment, hãy thử trả lời các câu hỏi sau:
+When reviewing or building an enrollment flow, try answering these questions:
 
-1. Tài khoản được tạo lúc nào và quyền của trạng thái chờ là gì?
-2. Kết quả proofing được liên kết với tài khoản và tổ chức bằng cơ chế nào?
-3. Điều gì ngăn phương thức xác thực của người khác được gắn vào tài khoản đã kiểm chứng?
-4. Máy chủ dựa vào điều kiện nào để đánh dấu hoàn tất?
-5. Yêu cầu trùng, kết quả đến muộn hoặc giao dịch đã hết hạn được xử lý ra sao?
-6. Kích hoạt tài khoản có tách khỏi phê duyệt quyền và cấp phát ứng dụng đích không?
-7. Khi một bước thất bại, người dùng biết trạng thái nào và có thể tiếp tục bằng cách nào?
-8. Ai có thể xử lý ngoại lệ, và bằng chứng quyết định được ghi nhận ở đâu?
-9. Những dữ liệu và bí mật nào được giữ lại, ai được đọc, khi nào được xóa?
-10. Thay đổi quan hệ tổ chức và khôi phục tài khoản có duy trì liên kết danh tính ban đầu không?
+1. When is the account created and what permissions does the pending state hold?
+2. By what mechanism do proofing results bind to the account and organization?
+3. What prevents someone else's authenticator from binding to a verified account?
+4. What conditions does the server rely on to mark completion?
+5. How are duplicate requests, late results, or expired transactions handled?
+6. Is account activation separated from entitlement approval and target-app provisioning?
+7. When a step fails, what status does the user see and how can they proceed?
+8. Who may handle exceptions, and where is decision evidence recorded?
+9. Which data and secrets are retained, who may read them, and when are they deleted?
+10. Do organizational affiliation changes and account recovery preserve the initial identity binding?
 
-Các câu hỏi này tập trung vào những liên kết và điều kiện mà một màn hình “đăng ký thành công” không thể tự chứng minh.
+These questions target the bindings and conditions that a "registration successful" screen cannot prove on its own.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Enrollment đưa một chủ thể vào miền danh tính của dịch vụ bằng cách thiết lập tài khoản và các liên kết cần thiết để sử dụng theo chính sách. Trong bối cảnh identity proofing, điều quan trọng nhất là giữ đúng mối liên hệ giữa người đã được kiểm chứng, tài khoản và phương thức xác thực được đăng ký.
+Enrollment brings a subject into a service's identity domain by establishing an account and the bindings needed for policy-compliant usage. In identity proofing contexts, the top priority is maintaining the exact link between the verified person, the account, and registered authentication methods.
 
-Một luồng đáng tin cần trạng thái phía máy chủ, kiểm soát bàn giao, xử lý thử lại và thất bại rõ ràng, cùng việc kích hoạt và cấp phát theo quyền tối thiểu. Sau enrollment, hệ thống vẫn phải quản lý xác thực, MFA, phiên, khôi phục, thay đổi thuộc tính, thu hồi quyền và kiểm toán trong suốt vòng đời danh tính.
+A trustworthy flow requires server-side state, handoff controls, clear retry and failure handling, plus least-privilege activation and provisioning. Post-enrollment, systems must continue managing authentication, MFA, sessions, recovery, attribute changes, privilege revocation, and auditing across the identity lifecycle.

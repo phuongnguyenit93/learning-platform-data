@@ -1,129 +1,129 @@
-# Định danh duy nhất
+# Unique identifier
 
-## 1. Định danh duy nhất phục vụ mục tiêu gì trong xác thực?
+## 1. What goal does a unique identifier serve in authentication?
 
-**Định danh duy nhất** giúp hệ thống xác định một cách không nhập nhằng chủ thể mà bằng chứng xác thực, phiên, quyền và sự kiện đang tham chiếu tới trong một miền đã được xác định.
+A **unique identifier** enables the system to unambiguously determine the subject to which authentication evidence, sessions, permissions, and events refer within a defined domain.
 
-Ví dụ, khi một người đăng nhập bằng tên `minh.nguyen`, hệ thống cần tìm đúng tài khoản để kiểm tra bằng chứng, tạo phiên và đánh giá quyền. Nếu cùng tên trong cùng ngữ cảnh có thể trỏ tới hai tài khoản, hoặc một mã cũ được cấp lại cho người khác, việc xác thực và quy trách nhiệm có thể bị sai dù thao tác kiểm tra mật khẩu hoạt động đúng.
+For example, when someone signs in with the name `minh.nguyen`, the system must look up the exact account to verify evidence, create a session, and evaluate permissions. If the same name within the same context could point to two accounts, or if an old identifier was reassigned to another person, authentication and accountability could fail even when password verification works properly.
 
-Trong bài học này, **chủ thể** là danh tính mà hệ thống quản lý và gán quyền, thường gọi là principal. Chủ thể có thể là tài khoản người dùng, tài khoản dịch vụ hoặc danh tính tích hợp. Một người thật có thể có nhiều chủ thể cho những mục đích khác nhau; yêu cầu duy nhất của mã không tự chứng minh “mỗi người chỉ có một tài khoản”.
+In this lesson, a **subject** is an identity managed and assigned permissions by the system, often called a principal. A subject may be a user account, service account, or integrated identity. One real person may have multiple subjects for different purposes; identifier uniqueness does not itself prove "one person has only one account."
 
-Đặc tả cần trả lời được:
+The specification must answer:
 
-- Mã nào dùng để tham chiếu ổn định tới chủ thể?
-- Tên nào chỉ dùng để tìm tài khoản hoặc hiển thị?
-- Duy nhất trong hệ thống, tổ chức, thư mục hay nguồn danh tính nào?
-- Quy tắc chuẩn hóa và xử lý trùng là gì?
-- Điều gì xảy ra khi đổi tên, liên kết tài khoản, xóa hoặc phục hồi?
-- Bằng chứng nào chứng minh một định danh không bị gắn nhầm sang chủ thể khác?
+- Which identifier is used as a stable reference to the subject?
+- Which names are used solely for account lookup or display?
+- Is it unique within the system, organization, directory, or identity source?
+- What are the normalization and collision-handling rules?
+- What happens upon renaming, account linking, deletion, or restoration?
+- What evidence proves an identifier cannot be mistakenly bound to another subject?
 
-Mục tiêu là nối rủi ro nhầm hoặc chiếm danh tính với yêu cầu cụ thể về xác thực, phân quyền, dữ liệu, logging và phục hồi trong vòng đời phát triển.
+The goal is to connect identity confusion or takeover risks to concrete requirements across authentication, authorization, data, logging, and recovery in the development lifecycle.
 
-## 2. Tách những loại giá trị thường bị gọi chung là ID
+## 2. Separating values commonly lumped together as "ID"
 
-| Giá trị | Vai trò | Có nên dùng như tham chiếu chủ thể lâu dài không? |
+| Value | Role | Should it be used as a long-term subject reference? |
 |---|---|---|
-| Mã chủ thể nội bộ | Tham chiếu chuẩn tới một danh tính do hệ thống quản lý | Có, nếu ổn định, có phạm vi rõ và không bị tái gán trái quy tắc |
-| Tên đăng nhập | Giá trị để người dùng chọn tài khoản trong một không gian đăng nhập | Không nên mặc định; có thể đổi hoặc được cấp lại theo chính sách |
-| Email hoặc số điện thoại | Địa chỉ liên hệ, có thể là bí danh đăng nhập hay kênh xác minh | Không nên mặc định; có thể thay chủ, dùng chung hoặc có nhiều cách biểu diễn |
-| Tên hiển thị | Giúp con người nhận biết trong giao diện | Không; nhiều chủ thể có thể dùng cùng tên |
-| Mã chủ thể từ nguồn ngoài | Tham chiếu mà một nguồn danh tính phát hành | Chỉ dùng cùng định danh nguồn và hợp đồng vòng đời đã xác minh |
-| Mã phiên | Tham chiếu tới một lần hoặc trạng thái đăng nhập | Không; phiên có vòng đời khác tài khoản |
-| Vai trò và tenant | Ngữ cảnh phân quyền, sở hữu hoặc quản trị | Không thay cho mã chủ thể; một chủ thể có thể có nhiều quan hệ |
-| Bí mật xác thực | Bằng chứng hoặc phương tiện sử dụng danh tính | Không; phải có cơ chế quản lý, thay và thu hồi riêng |
+| Internal subject ID | Canonical reference to a system-managed identity | Yes, if stable, clearly scoped, and not reassigned against rules |
+| Username | Value for users to select an account within a sign-in namespace | Not by default; may change or be reissued under policy |
+| Email or phone number | Contact address, which may serve as a sign-in alias or verification channel | Not by default; may change owners, be shared, or have multiple representations |
+| Display name | Helps humans recognize accounts in the UI | No; multiple subjects can share the same name |
+| External source subject ID | Reference issued by an external identity source | Only when paired with the source identifier and a verified lifecycle contract |
+| Session ID | Reference to a single sign-in instance or state | No; sessions have a different lifecycle from accounts |
+| Role and tenant | Context for authorization, ownership, or administration | Does not replace subject ID; one subject can hold multiple relationships |
+| Authentication secret | Evidence or means to exercise an identity | No; must have separate management, rotation, and revocation mechanisms |
 
-Biết mã chủ thể không có nghĩa đã xác thực chủ thể. Một mã có thể xuất hiện trong URL, log hoặc giao diện. Nếu chỉ cần biết mã là được truy cập dữ liệu, mã đã mang thêm quyền mà thiết kế phải nhận diện và bảo vệ riêng.
+Knowing a subject ID does not mean the subject has been authenticated. An ID may appear in URLs, logs, or interfaces. If merely knowing the ID grants access to data, the ID has taken on an authorization capability that the design must recognize and protect separately.
 
-Mã khó đoán có thể giảm một số khả năng dò tìm, nhưng không thay kiểm tra bằng chứng xác thực hoặc quyền theo đối tượng. Mã có thứ tự cũng không tự làm xác thực sai nếu hệ thống không dựa vào việc giấu mã để cấp quyền.
+Unpredictable IDs can reduce certain enumeration vectors, but they do not substitute for checking authentication evidence or object-level authorization. Sequential IDs also do not inherently break authentication if the system does not rely on hiding IDs to grant access.
 
-## 3. Xác định phạm vi duy nhất
+## 3. Defining uniqueness scope
 
-### 3.1. Duy nhất luôn cần một không gian định danh
+### 3.1. Uniqueness always requires a namespace
 
-Một chuỗi có thể duy nhất trong một miền mà trùng ở miền khác. `admin` trong tổ chức A không tự là `admin` của B. Mã `subject-17` từ nguồn danh tính X không tự đại diện cho cùng chủ thể với `subject-17` từ Y.
+A string can be unique in one domain while colliding in another. `admin` in organization A is not automatically `admin` in B. The ID `subject-17` from identity source X does not automatically represent the same subject as `subject-17` from Y.
 
-**Không gian định danh** là miền mà quy tắc duy nhất và cách tìm chủ thể được áp dụng. Đặc tả nên ghi rõ thay vì dùng một từ “global” không có ranh giới.
+A **namespace** is the domain over which uniqueness rules and subject lookup apply. The specification should state it explicitly rather than using an unbounded word like "global."
 
-| Mô hình | Khóa tra cứu có ý nghĩa | Điều phải kiểm soát |
+| Model | Meaningful lookup key | What must be controlled |
 |---|---|---|
-| Một thư mục tài khoản chung | Không gian đăng nhập và giá trị đã chuẩn hóa | Trùng bí danh trong cùng không gian, thay đổi tên và vòng đời |
-| Tài khoản tách theo tổ chức | Định danh tổ chức/thư mục và bí danh trong miền đó | Xác định miền trước tra cứu, không tự chọn một tài khoản trùng tên |
-| Nguồn danh tính ngoài | Cấu hình nguồn đã được tin và mã chủ thể của nguồn | Không nhận nguồn tùy ý, không gộp các mã giống nhau từ nguồn khác |
-| Một tài khoản thuộc nhiều tenant | Mã chủ thể ổn định và quan hệ thành viên riêng | Không biến vai trò ở một tenant thành vai trò ở tenant khác |
+| Single shared account directory | Sign-in namespace and normalized value | Alias collisions within the same namespace, renaming, and lifecycle |
+| Accounts isolated by organization | Organization/directory ID and alias within that domain | Determine the domain before lookup; do not arbitrarily pick one matching account |
+| External identity sources | Trusted source configuration and source subject ID | Do not accept arbitrary sources; do not merge matching IDs from different sources |
+| Single account across multiple tenants | Stable subject ID and separate membership relations | Do not turn a role in one tenant into a role in another tenant |
 
-Thiết kế có thể dùng mã nội bộ duy nhất trong toàn hệ thống danh tính, trong khi bí danh chỉ duy nhất theo thư mục. Hai quyết định này khác nhau và cần được đặc tả riêng.
+A design may use an internal ID unique across the entire identity system, while aliases are unique only per directory. These two decisions are distinct and must be specified separately.
 
-### 3.2. Chọn ngữ cảnh trước khi phân giải tài khoản
+### 3.2. Selecting context before resolving the account
 
-Nếu cho phép cùng tên đăng nhập ở nhiều tổ chức, hệ thống phải biết sẽ tìm trong tổ chức nào theo quy tắc được xác định. Tên miền, lựa chọn tổ chức hoặc gợi ý từ yêu cầu có thể dùng để chọn không gian, nhưng không tự chứng minh người dùng có quyền trong miền đó.
+If the same username is allowed across multiple organizations, the system must know which organization to search according to defined rules. A domain name, organization selector, or request hint may be used to select the namespace, but does not itself prove the user has rights in that domain.
 
-Không nên tra trên mọi miền rồi lấy bản ghi đầu tiên. Kết quả phân giải phải có đúng một chủ thể theo hợp đồng, hoặc thất bại/đòi hỏi làm rõ ngữ cảnh mà không tự gắn nhầm tài khoản.
+Do not query across all domains and pick the first record. Resolution must yield a single subject per contract, or fail/request context clarification without mistakenly binding the wrong account.
 
-Sau xác thực, quyền và tư cách thành viên vẫn cần được kiểm tra. Tìm được một tài khoản trong thư mục không có nghĩa được truy cập mọi tenant mà người gọi nêu.
+After authentication, permissions and membership still must be checked. Finding an account in a directory does not mean access is granted to every tenant the caller specifies.
 
-### 3.3. Duy nhất theo giá trị không phải duy nhất theo con người
+### 3.3. Value uniqueness is not person uniqueness
 
-Một người có tài khoản cá nhân, tài khoản quản trị và tài khoản ở tổ chức khác có thể là thiết kế hợp lệ. Ngược lại, một tài khoản dùng chung cho nhiều người làm giảm khả năng phân biệt và quy trách nhiệm dù mã tài khoản là duy nhất.
+One person having a personal account, an administrative account, and an account in another organization can be a valid design. Conversely, an account shared by multiple people undermines distinction and accountability even though the account ID is unique.
 
-Nếu nghiệp vụ yêu cầu hạn chế nhiều tài khoản cho cùng một người, cần yêu cầu và cơ chế xác minh riêng. Không thể suy điều đó từ email, số điện thoại hoặc một mã được tạo ngẫu nhiên.
+If the business requires limiting multiple accounts per real person, dedicated requirements and verification mechanisms are needed. That cannot be inferred from an email, phone number, or randomly generated ID.
 
-## 4. Mã chủ thể ổn định và bí danh có thể thay đổi
+## 4. Stable subject IDs and mutable aliases
 
-### 4.1. Dùng tham chiếu chuẩn cho phiên, quyền và dữ liệu
+### 4.1. Using the canonical reference for sessions, permissions, and data
 
-Mã chủ thể nội bộ nên được dùng để gắn thông tin xác thực, quan hệ thành viên, quyền, phiên và sự kiện theo thiết kế. Tên đăng nhập hoặc địa chỉ liên hệ là thuộc tính hay ánh xạ tới mã đó.
+The internal subject ID should be used to bind authentication credentials, memberships, permissions, sessions, and events by design. A username or contact address is an attribute or a mapping to that ID.
 
 ```mermaid
 flowchart LR
-    N[Tên đăng nhập hoặc bí danh trong không gian xác định] --> R[Phân giải không nhập nhằng]
-    R --> P[Mã chủ thể ổn định]
-    E[Nguồn ngoài đã xác minh và mã chủ thể ngoài] --> R
-    P --> C[Thông tin xác thực và trạng thái tài khoản]
-    P --> S[Phiên và bằng chứng được chấp nhận]
-    P --> M[Quan hệ tenant và quyền]
-    P --> L[Tham chiếu trong sự kiện kiểm toán]
+    N[Username or alias in defined namespace] --> R[Unambiguous resolution]
+    R --> P[Stable subject ID]
+    E[Verified external source and external subject ID] --> R
+    P --> C[Credentials and account status]
+    P --> S[Accepted sessions and evidence]
+    P --> M[Tenant memberships and permissions]
+    P --> L[Audit event references]
 ```
 
-Sơ đồ không chứng minh các ánh xạ đã được bảo vệ. Việc thay ánh xạ là hành động có thể ảnh hưởng tới xác thực và phải có quyền, quy tắc và bằng chứng tương ứng.
+The diagram does not prove that the mappings are already protected. Changing a mapping is an action that can impact authentication and must have appropriate permissions, rules, and evidence.
 
-### 4.2. Đổi tên không được đổi chủ thể
+### 4.2. Renaming must not change the subject
 
-Nếu tài khoản có mã `user-demo-017` đổi tên đăng nhập, các quyền và dữ liệu của tài khoản phải tiếp tục tham chiếu đúng mã đó. Không tạo một chủ thể mới chỉ vì tên thay đổi, trừ khi đó là quy trình nghiệp vụ rõ ràng với cách chuyển quan hệ được kiểm soát.
+If account `user-demo-017` changes its username, its permissions and data must continue referencing that exact ID. Do not create a new subject solely because the name changed, unless it is an explicit business workflow with controlled relationship transfer.
 
-Ngược lại, nếu bí danh cũ được cấp lại cho một tài khoản mới theo chính sách, tài khoản mới không được kế thừa quyền, dữ liệu, phiên hoặc thông tin xác thực của chủ cũ.
+Conversely, if an old alias is reissued to a new account per policy, the new account must not inherit the permissions, data, sessions, or credentials of the previous owner.
 
-Ví dụ, lưu quyền bằng email rồi cấp lại cùng email cho nhân viên mới có thể khiến người mới nhận quyền của người cũ. Dùng mã ổn định cho quan hệ quyền và xử lý ánh xạ theo vòng đời giúp tránh kiểu nhầm này.
+For instance, storing permissions by email and then reissuing that same email to a new employee can cause the newcomer to receive the former employee's privileges. Using a stable ID for permission relationships and handling alias mappings across their lifecycle prevents this kind of mix-up.
 
-### 4.3. Không tự tái gán mã đã cấp
+### 4.3. Never automatically reassign issued IDs
 
-Quy tắc phải ngăn một mã chủ thể cũ bị gắn sang chủ thể khác trong miền và vòng đời quản lý đã cam kết, kể cả sau khóa, xóa hoặc phục hồi. Ràng buộc chỉ ngăn trùng trong bảng đang hoạt động có thể chưa đủ cho lịch sử đã bị xóa khỏi bảng.
+Rules must prevent an old subject ID from being assigned to another subject within the committed management domain and lifecycle, even after suspension, deletion, or restoration. A constraint preventing duplicates only in an active table may be insufficient for historical records deleted from that table.
 
-Có thể cần cơ chế cấp mã không tái sử dụng, thông tin tối thiểu đánh dấu mã đã cấp hoặc một phương án không gian/thế hệ phù hợp. Việc giữ thông tin này phải có mục đích, quyền và chính sách lưu riêng; không phải lý do giữ vô hạn toàn bộ dữ liệu cá nhân.
+A non-reusable ID generator, minimal tombstone markers for issued IDs, or an appropriate namespace/generation scheme may be needed. Retaining such records must have a dedicated purpose, access control, and retention policy; it is not an excuse to retain all personal data indefinitely.
 
-Các bản sao, phiên, token và hệ thống ngoài có thể còn tham chiếu mã cũ. Vì vậy, cần đánh giá tác động lịch sử, không chỉ kiểm tra hiện tại có hai hàng cùng mã hay không.
+Replicas, sessions, tokens, and external systems may still reference old IDs. Therefore, historical impact must be evaluated rather than merely checking whether two current rows share the same ID.
 
-## 5. Chuẩn hóa bí danh và phân giải không nhập nhằng
+## 5. Alias normalization and unambiguous resolution
 
-### 5.1. Quy tắc biểu diễn là một phần của hợp đồng
+### 5.1. Representation rules are part of the contract
 
-Đặc tả phải xác định độ dài, tập ký tự, xử lý khoảng trắng, phân biệt hoa–thường, biểu diễn Unicode và cách báo lỗi cho từng loại bí danh. Quy tắc được chọn cần nhất quán ở đăng ký, đăng nhập, đổi tên, khôi phục và công cụ quản trị.
+The specification must define length, character set, whitespace handling, case sensitivity, Unicode representation, and error reporting for each alias type. The chosen rules must be consistent across registration, sign-in, renaming, recovery, and admin tools.
 
-Ví dụ, nếu dự án quy định tên đăng nhập không phân biệt hoa–thường, `Minh` và `minh` phải được xử lý như cùng một giá trị theo quy tắc đã chọn. Không thể để giao diện coi là trùng nhưng kho cho hai tài khoản, hoặc ngược lại.
+For example, if a project specifies case-insensitive usernames, `Minh` and `minh` must be treated as the same value per the chosen rule. The UI cannot treat them as duplicates while the store allows two accounts, or vice versa.
 
-Không áp dụng một phép biến đổi cho mọi loại mã. Mã chủ thể bên ngoài có thể là chuỗi opaque cần giữ đúng giá trị; tự chuyển chữ thường, bỏ dấu hoặc cắt ký tự có thể gộp hai chủ thể vốn khác nhau.
+Do not apply a single transformation to every type of identifier. External subject IDs may be opaque strings that must be preserved verbatim; forcing lowercase, stripping diacritics, or truncating characters can merge two distinct subjects.
 
-Địa chỉ email cũng cần hợp đồng xử lý phù hợp. Không nên tự áp dụng các quy tắc đặc thù của một bên cung cấp, như bỏ một số dấu trong địa chỉ, cho mọi địa chỉ và coi chúng là cùng người.
+Email addresses also require an appropriate handling contract. Do not apply provider-specific rules—such as ignoring certain dots in an address—to all addresses and treat them as the same person.
 
-### 5.2. Phân biệt trùng theo chính sách với giống về hiển thị
+### 5.2. Distinguishing policy-level equivalence from visual similarity
 
-Hai chuỗi nhìn giống nhau có thể là giá trị khác; hai biểu diễn khác nhau có thể được chính sách coi là tương đương. Chuẩn hóa không tự giải quyết mọi vấn đề tên gây nhầm lẫn.
+Two strings that look alike can be different values; two different representations can be treated as equivalent by policy. Normalization alone does not solve all confusing-name issues.
 
-Nếu cần hạn chế tên dễ nhầm, ký tự điều khiển hoặc cách hiển thị gây giả mạo, phải có quy tắc riêng và tiêu chí kiểm thử. Không nên tùy tiện biến mọi tên giống nhau thành một tài khoản.
+If confusable names, control characters, or spoof-inducing displays must be restricted, dedicated rules and test criteria are required. Do not arbitrarily merge all visually similar names into a single account.
 
-### 5.3. Tránh nhập nhằng giữa các loại bí danh
+### 5.3. Avoiding ambiguity across alias types
 
-Một ô đăng nhập có thể chấp nhận tên đăng nhập hoặc email. Nếu tra bằng điều kiện “tên bằng X hoặc email bằng X” rồi lấy bản ghi đầu tiên, X có thể là tên của tài khoản A và email của B.
+A single sign-in box might accept either username or email. If queried with "name equals X or email equals X" and the first record is picked, X could be account A's username and account B's email.
 
-Thiết kế cần ngăn xung đột trong không gian phân giải chung, hoặc chọn loại/miền theo quy tắc không nhập nhằng rồi bảo đảm duy nhất trong miền đó. Khi phát hiện nhiều ứng viên, phải thất bại theo hợp đồng thay vì tự chọn một chủ thể.
+The design must prevent collisions within a shared resolution space, or select the type/domain unambiguously and guarantee uniqueness within that domain. When multiple candidates are detected, resolution must fail according to contract instead of arbitrarily choosing one subject.
 
-Thay quy tắc chuẩn hóa cũng là thay đổi bảo mật. Cần kiểm tra xung đột của dữ liệu hiện có, kế hoạch chuyển đổi và cách xử lý phiên hoặc bí danh cũ; không tự gộp tài khoản khi quy tắc mới khiến hai giá trị trùng nhau.
+Changing normalization rules is also a security change. Existing data must be checked for collisions, with a migration plan and rules for handling old sessions or aliases; do not automatically merge accounts if a new rule causes two values to collide.

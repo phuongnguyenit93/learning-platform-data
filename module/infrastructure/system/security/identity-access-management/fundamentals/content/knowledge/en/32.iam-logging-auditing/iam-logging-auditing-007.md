@@ -1,149 +1,149 @@
 # Permission change
 
-## 1. Thay đổi quyền là sự kiện cần truy vết riêng
+## 1. Permission changes are events requiring dedicated tracing
 
-**Permission change** là thay đổi ảnh hưởng đến những hành động mà một danh tính được phép thực hiện trên một phạm vi tài nguyên. Trong audit IAM, loại sự kiện này giúp trả lời:
+A **permission change** is a change affecting the actions an identity is allowed to perform on a scope of resources. In IAM auditing, this event type helps answer:
 
-- Ai đã thực hiện thay đổi?
-- Quyền của người dùng, nhóm hoặc workload nào bị tác động?
-- Quyền được thêm, gỡ hay điều chỉnh?
-- Áp dụng trong tenant, tài nguyên và khoảng thời gian nào?
-- Căn cứ phê duyệt hoặc quy trình nào cho phép thay đổi?
-- Thay đổi đã được lưu hay đã có hiệu lực tại nơi thực thi?
+- Who performed the change?
+- Whose permissions (user, group, or workload) were affected?
+- Were permissions added, removed, or adjusted?
+- In which tenant, resource, and time window does it apply?
+- Which approval basis or workflow permitted the change?
+- Was the change merely saved or already effective at enforcement points?
 
-Ví dụ, một quản trị viên cấp cho Lan vai trò xuất báo cáo của tenant A. Một bản ghi “update user thành công” không đủ để điều tra việc cấp quyền đó. Cần biết vai trò nào được thêm, ai cấp và phạm vi của assignment.
+For example, an administrator grants Lan the report export role for tenant A. A record saying "update user succeeded" is insufficient to investigate that permission grant. It is necessary to know which role was added, who granted it, and the scope of the assignment.
 
 ```text
 Actor: admin_12
 Target principal: user_lan
-Action: cấp role REPORT_EXPORTER
+Action: grant role REPORT_EXPORTER
 Scope: tenant A
-Validity: khoảng thời gian được cấp
-Result: assignment đã được lưu.
+Validity: granted time period
+Result: assignment saved.
 ```
 
-Audit permission change không thay thế kiểm soát cấp quyền. Hệ thống vẫn phải kiểm tra actor có quyền quản trị đúng phạm vi trước khi thay đổi. Log dùng để truy vết quyết định và kết quả, không hợp thức hóa một thao tác vốn không được phép.
+Permission change auditing does not replace grant authorization controls. The system must still verify the actor holds administrative authority in the right scope before making the change. Logs serve to trace decisions and outcomes, not to legitimize an inherently unauthorized operation.
 
-## 2. Quyền có thể thay đổi trực tiếp hoặc gián tiếp
+## 2. Permissions can change directly or indirectly
 
-### 2.1. Các loại thay đổi ảnh hưởng đến quyền
+### 2.1. Types of changes affecting permissions
 
-| Loại thay đổi | Ví dụ | Điều cần truy vết |
+| Change type | Example | What needs to be traced |
 | --- | --- | --- |
-| Grant trực tiếp | Cấp quyền đọc một tài liệu cho Lan | Principal, tài nguyên, hành động và thời hạn |
-| Role assignment | Gán vai trò quản trị dự án trong tenant A | Vai trò, principal và phạm vi assignment |
-| Group membership | Thêm Lan vào nhóm được cấp quyền | Nhóm và quan hệ membership thay đổi |
-| Role definition | Thêm quyền xóa dữ liệu vào một vai trò | Nội dung role và các assignment có thể chịu ảnh hưởng |
-| Policy | Thay điều kiện cho phép export | Phiên bản và phạm vi policy |
-| Resource sharing | Chia sẻ tài liệu cho nhóm của tenant B | Nguồn sở hữu, bên nhận và giới hạn chia sẻ |
-| Delegation | Cho ứng dụng thực hiện một số hành động thay mặt người dùng | Grant, client, subject và tài nguyên đích |
-| Workload grant | Cấp dịch vụ quyền đọc một kho dữ liệu | Workload identity, môi trường và scope |
-| Thời hạn hoặc điều kiện | Gia hạn quyền quản trị tạm thời | Khoảng hiệu lực và điều kiện trước/sau |
-| Trust hoặc ánh xạ danh tính | Thay nguồn có thẩm quyền khẳng định role | Cấu hình tin cậy và phạm vi bị ảnh hưởng |
+| Direct grant | Grant Lan read permission on a document | Principal, resource, action, and duration |
+| Role assignment | Assign project admin role in tenant A | Role, principal, and assignment scope |
+| Group membership | Add Lan to a permission-holding group | Group and membership relationship changed |
+| Role definition | Add delete permission to a role | Role contents and potentially affected assignments |
+| Policy | Change conditions allowing export | Policy version and scope |
+| Resource sharing | Share a document with a group in tenant B | Owning source, recipient, and sharing limits |
+| Delegation | Allow an app to act on behalf of a user | Grant, client, subject, and target resources |
+| Workload grant | Grant a service read permission to a data store | Workload identity, environment, and scope |
+| Duration or conditions | Extend temporary admin privileges | Validity window and before/after conditions |
+| Trust or identity mapping | Change authoritative source asserting roles | Trust configuration and affected scope |
 
-Một thay đổi cấu hình có thể ảnh hưởng nhiều principal dù không chỉnh từng role assignment. Ví dụ, thêm `report.delete` vào role `REPORT_OPERATOR` làm thay đổi ý nghĩa quyền của những người đang giữ role đó.
+A configuration change can affect many principals without editing individual role assignments. For instance, adding `report.delete` to the `REPORT_OPERATOR` role changes the meaning of permissions for everyone holding that role.
 
-Không nên chỉ audit endpoint “gán role” rồi bỏ qua thay đổi group, định nghĩa role hoặc policy.
+Do not audit only the "assign role" endpoint while ignoring group changes, role definitions, or policies.
 
-### 2.2. Trạng thái cấu hình khác với quyền hiệu lực
+### 2.2. Configuration state differs from effective permissions
 
-Trong RBAC, quyền có thể đến từ nhiều đường:
+In RBAC, permissions can arrive via multiple paths:
 
 ```text
 Lan
-  ├─ assignment trực tiếp: REPORT_READER
-  └─ membership nhóm Finance
-       └─ assignment của nhóm: REPORT_EXPORTER
+  ├─ direct assignment: REPORT_READER
+  └─ Finance group membership
+       └─ group assignment: REPORT_EXPORTER
 ```
 
-Nếu gỡ assignment trực tiếp `REPORT_READER`, Lan vẫn có thể đọc báo cáo qua một quyền khác.
+If the direct assignment `REPORT_READER` is removed, Lan may still be able to read reports via another permission.
 
-Do đó, sự kiện “đã gỡ assignment X” không tự chứng minh “Lan không còn bất kỳ quyền đọc báo cáo nào”.
+Therefore, the event "removed assignment X" does not by itself prove "Lan no longer has any permission to read reports".
 
-Audit cần mô tả đúng đối tượng đã thay đổi. Nếu hệ thống đưa ra kết luận về quyền hiệu lực, phải có quá trình đánh giá dựa trên đầy đủ quan hệ, policy và thời điểm tương ứng.
+Audits must accurately describe the object that changed. If the system states a conclusion about effective permissions, there must be an evaluation process based on complete relationships, policies, and the corresponding point in time.
 
-## 3. Phân biệt yêu cầu, phê duyệt, áp dụng và hiệu lực
+## 3. Distinguishing request, approval, application, and effectiveness
 
-Một quy trình có thể có nhiều mốc:
+A workflow may have several milestones:
 
 ```text
-Yêu cầu cấp quyền
-  → kiểm tra và phê duyệt
-  → ghi thay đổi vào nguồn quyền
-  → đồng bộ đến các thành phần
-  → điểm thực thi áp dụng trạng thái mới.
+Permission grant request
+  → review and approval
+  → write change to permission store
+  → synchronize to components
+  → enforcement points apply new state.
 ```
 
-Những mốc đó không tương đương.
+Those milestones are not equivalent.
 
-| Mốc | Ý nghĩa | Chưa chứng minh |
+| Milestone | Meaning | Not yet proven |
 | --- | --- | --- |
-| `REQUESTED` | Đã tiếp nhận ý định thay đổi | Yêu cầu được phê duyệt hoặc quyền đã thay đổi |
-| `APPROVED` | Quy trình đã chấp nhận nội dung cụ thể | Thao tác lưu thành công |
-| `APPLIED` | Thay đổi đã được lưu ở nguồn quyền theo contract | Mọi API đã sử dụng trạng thái mới |
-| `EFFECTIVE` | Có căn cứ cho biết phạm vi thực thi đã áp dụng | Hiệu lực toàn hệ thống nếu chỉ quan sát một phần |
-| `DENIED` | Bị từ chối bởi kiểm soát quyền hoặc policy | Có thay đổi thành công |
-| `FAILED` | Thao tác không hoàn tất theo contract | Trạng thái chắc chắn đã rollback ở mọi nơi |
-| `UNCHANGED` | Không có thay đổi trạng thái tại điểm được kiểm tra | Một lần grant hoặc revoke mới đã xảy ra |
+| `REQUESTED` | Change intent received | Request approved or permission changed |
+| `APPROVED` | Workflow accepted specific content | Save operation succeeded |
+| `APPLIED` | Change saved at permission store per contract | All APIs are using the new state |
+| `EFFECTIVE` | Grounds showing enforcement scope applied it | System-wide effectiveness if only partial observation |
+| `DENIED` | Rejected by access control or policy | Any successful change |
+| `FAILED` | Operation did not complete per contract | State definitely rolled back everywhere |
+| `UNCHANGED` | No state change at the checked point | A new grant or revocation occurred |
 
-Các nhãn trên minh họa một cách thiết kế schema. Mỗi hệ thống phải xác định rõ điều kiện phát và phạm vi quan sát.
+These labels illustrate one schema design approach. Each system must clearly define emission conditions and observation scope.
 
-### 3.1. Quyết định cho phép không phải kết quả thay đổi
+### 3.1. Authorization decision is not change outcome
 
-Một request được authorize thành công nhưng transaction lưu role assignment bị lỗi. Khi đó có thể có sự kiện quyết định cho phép và sự kiện thao tác thất bại, nhưng không được ghi rằng assignment đã được cấp thành công.
+A request may be authorized successfully, yet the transaction saving the role assignment errors out. In that case, there can be an allow decision event and a failed operation event, but it must not be logged that the assignment was granted successfully.
 
-Ngược lại, nếu thay đổi đã commit nhưng response bị mất trên mạng, actor có thể không biết kết quả trong khi trạng thái thật đã thay đổi. Audit cần dựa vào mốc mà nguồn thực sự quan sát, không dựa vào suy đoán client đã nhận response.
+Conversely, if the change committed but the response was lost on the network, the actor may not know the outcome while the real state changed. Audits must rely on milestones actually observed by the source, not guesses about whether the client received the response.
 
-### 3.2. Quyền có lịch hiệu lực cần ghi đúng thời gian
+### 3.2. Scheduled permissions need accurate timestamps
 
-Một grant được lưu lúc 09:00 nhưng có hiệu lực từ 10:00 không nên được mô tả là người dùng đã có quyền ngay từ 09:00.
+A grant saved at 09:00 but effective from 10:00 should not be described as the user already having permissions starting at 09:00.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-changed_at: lúc cấu hình quyền được thay đổi.
-valid_from: lúc grant bắt đầu được chấp nhận.
-valid_until: giới hạn kết thúc.
+changed_at: when the permission configuration was changed.
+valid_from: when the grant starts being accepted.
+valid_until: end boundary.
 ```
 
-Nếu quyền tự hết hiệu lực do policy kiểm tra thời gian, có thể không có thao tác xóa bản ghi tại đúng thời điểm hết hạn. Không bịa một sự kiện “assignment đã bị xóa” nếu chỉ có điều kiện thời gian không còn thỏa.
+If permissions expire naturally through time-checking policies, there may be no record deletion operation at the exact expiration time. Do not fabricate an "assignment deleted" event if only a time condition ceased to be satisfied.
 
-## 4. Nội dung tối thiểu của một sự kiện thay đổi quyền
+## 4. Minimum contents of a permission change event
 
-### 4.1. Actor và target là hai vai trò khác nhau
+### 4.1. Actor and target are two distinct roles
 
-- **Actor** là chủ thể khởi tạo hoặc thực hiện thay đổi.
-- **Target principal** là danh tính, nhóm hoặc workload nhận tác động.
-- **Executor** có thể là một dịch vụ thực thi thay mặt actor.
-- **Approver** là chủ thể phê duyệt nếu quy trình có bước đó.
+- **Actor** is the subject initiating or performing the change.
+- **Target principal** is the affected identity, group, or workload.
+- **Executor** can be a service executing on behalf of the actor.
+- **Approver** is the approving subject if the workflow has that step.
 
-Không điền actor bằng target principal chỉ vì request chứa ID của người nhận quyền.
+Do not populate actor with target principal merely because the request contains the recipient's ID.
 
-Nếu một tác vụ tự động gỡ quyền theo dữ liệu nhân sự, cần ghi danh tính dịch vụ thực hiện và tham chiếu sự kiện hoặc quy tắc gây ra thao tác. Không tạo một actor người dùng giả để làm bản ghi trông giống thao tác thủ công.
+If an automated task removes permissions based on HR data, record the executing service identity and reference the triggering event or rule. Do not invent a fake human user actor to make the record look like a manual action.
 
-Nếu có quyền hỗ trợ hoặc đại diện người dùng, cần giữ được cả chủ thể thật và ngữ cảnh đại diện.
+If support or impersonation privileges are involved, preserve both the real subject and the impersonation context.
 
-### 4.2. Các trường nên cân nhắc
+### 4.2. Fields to consider
 
-| Nhóm | Ví dụ | Giá trị điều tra |
+| Group | Examples | Investigative value |
 | --- | --- | --- |
-| Sự kiện | ID, loại, schema version, nguồn phát | Nhận diện và xử lý lại |
-| Actor | ID, loại principal, ngữ cảnh đại diện | Biết ai chịu trách nhiệm thực hiện |
-| Target | Principal, group, role hoặc policy ID | Biết đối tượng thật bị thay đổi |
-| Phạm vi | Tenant, môi trường, tài nguyên | Tránh hiểu quyền cục bộ là quyền toàn cục |
-| Thao tác | Grant, revoke, update | Biết chiều thay đổi |
-| Trước/sau | Assignment hoặc cấu hình liên quan | Biết chính xác nội dung đã đổi |
-| Thời gian | Xảy ra, tiếp nhận, hiệu lực | Dựng lại timeline |
-| Căn cứ | Request, approval, ticket hoặc rule reference | Kiểm tra quy trình cấp quyền |
-| Kết quả | Requested, applied, denied, failed | Không nhầm ý định với trạng thái |
-| Phiên bản | State version, policy version | Xử lý đồng thời và truy vết lịch sử |
-| Liên kết | Correlation, operation và batch ID | Nối các bước của cùng quy trình |
+| Event | ID, type, schema version, emitter | Identification and reprocessing |
+| Actor | ID, principal type, delegation context | Know who is responsible for execution |
+| Target | Principal, group, role, or policy ID | Know the actual modified object |
+| Scope | Tenant, environment, resource | Avoid misreading local permission as global |
+| Operation | Grant, revoke, update | Know direction of change |
+| Before/after | Relevant assignment or configuration | Know exact changed content |
+| Timestamps | Occurrence, ingestion, validity | Reconstruct timeline |
+| Basis | Request, approval, ticket, or rule reference | Verify grant workflow |
+| Outcome | Requested, applied, denied, failed | Do not confuse intent with state |
+| Version | State version, policy version | Concurrency handling and history tracing |
+| Linkage | Correlation, operation, and batch IDs | Connect steps of the same process |
 
-Không phải hệ thống nào cũng cần mọi field, nhưng không nên thay thông tin có cấu trúc bằng một câu “quyền đã được cập nhật”.
+Not every system needs every field, yet structured details should not be replaced by a single sentence "permissions were updated".
 
-### 4.3. Trước/sau phải lấy từ trạng thái được xác nhận
+### 4.3. Before/after must come from confirmed state
 
-Body request thể hiện điều actor muốn thay đổi, chưa phải trạng thái sau đã được lưu.
+The request body expresses what the actor wants to change, not the saved after-state.
 
 ```text
 Requested change
@@ -151,13 +151,13 @@ Requested change
   ≠ committed change.
 ```
 
-Giá trị trước nên đến từ trạng thái được đọc và bảo vệ theo cơ chế đồng thời phù hợp. Giá trị sau nên phản ánh dữ liệu thực sự được áp dụng, bao gồm các giới hạn mà server đã điều chỉnh theo policy.
+The before value should come from state read and protected under appropriate concurrency mechanisms. The after value should reflect data actually applied, including constraints adjusted by the server per policy.
 
-Nếu ghi delta thay vì snapshot toàn bộ, cần nói rõ chỉ những field hoặc assignment được nêu mới thay đổi. Không khiến người đọc hiểu một mảng rỗng là đã xóa mọi quyền khi thực tế chỉ gỡ một assignment.
+If logging deltas instead of full snapshots, clearly state that only the listed fields or assignments changed. Do not lead readers to mistake an empty array for deleting all permissions when only one assignment was removed.
 
-Với thay đổi role definition hoặc policy, cần lưu phiên bản và đủ thông tin để hiểu sự khác biệt. Nếu chỉ lưu tên role mà định nghĩa role bị ghi đè theo thời gian, rất khó dựng lại quyền tại thời điểm cũ.
+For role definition or policy changes, store versions and sufficient details to understand the difference. If storing only role name while role definitions are overwritten over time, reconstructing past permissions becomes very difficult.
 
-## 5. Ví dụ sự kiện cấp role trong một tenant
+## 5. Example of granting a role in a tenant
 
 ```json
 {
@@ -198,61 +198,61 @@ Với thay đổi role definition hoặc policy, cần lưu phiên bản và đ�
 }
 ```
 
-Đây là schema minh họa. Các ID không mang quyền truy cập và không phải credential.
+This is an illustrative schema. The IDs carry no access rights and are not credentials.
 
-Bản ghi cho biết assignment mới đã được lưu. Nó không tự chứng minh:
+The record indicates the new assignment was saved. It does not by itself prove:
 
-- Lan đã nhận token mới chứa quyền này.
-- Mọi API đã cập nhật cache.
-- Mọi báo cáo trong tenant đều cho phép export bất kể policy tài nguyên.
-- Quyền export biến mất hoàn toàn khi assignment này bị gỡ.
+- Lan received a new token containing this permission.
+- Every API updated its cache.
+- Every report in the tenant allows export regardless of resource policies.
+- Export permission disappears completely when this assignment is removed.
 
-`before=null` ở đây nghĩa là assignment cụ thể chưa tồn tại. Nó không có nghĩa Lan trước đó không có bất kỳ quyền nào.
+`before=null` here means that specific assignment did not exist yet. It does not mean Lan previously had no permissions at all.
 
-Nếu hệ thống không lưu được tham chiếu đến một phiên bản role có thể truy xuất về sau, chỉ ghi `role_revision=7` vẫn chưa đủ cho việc tái dựng. Cần bảo đảm bản định nghĩa hoặc bằng chứng tương ứng được bảo tồn theo thiết kế audit.
+If the system cannot store a reference to a role version retrievable later, recording `role_revision=7` alone is still insufficient for reconstruction. Ensure the definition or corresponding evidence is preserved per audit design.
 
-### 5.1. Ví dụ thu hồi cùng assignment
+### 5.1. Example of revoking the same assignment
 
-Một lần thu hồi có thể ghi:
+A revocation might record:
 
 ```text
 event_type=iam.role_assignment.changed
 action=REVOKE
 assignment_id=assignment_81
 outcome=APPLIED
-before=assignment đang hoạt động theo trạng thái trước
-after=assignment không còn được cấp theo mô hình lưu trữ
+before=active assignment per prior state
+after=assignment no longer granted per storage model
 authorization_state_version=43
 ```
 
-Giá trị `after` cụ thể phụ thuộc hệ thống dùng xóa bản ghi, đánh dấu thu hồi hay một mô hình grant khác. Không ép mọi triển khai phải có cùng biểu diễn.
+The specific `after` value depends on whether the system deletes records, marks revocation, or uses another grant model. Do not force every implementation into the exact same representation.
 
-Nếu cần theo dõi hiệu lực thu hồi tại API, nên có bằng chứng hoặc sự kiện riêng về việc áp dụng phiên bản quyền mới. Không đổi nhãn thành “thu hồi toàn hệ thống thành công” chỉ từ kết quả cập nhật một bảng.
+If revocation effectiveness at APIs needs tracking, maintain separate evidence or events about applying the new permission version. Do not relabel it "system-wide revocation succeeded" from updating a single table alone.
 
-## 6. Ghi audit nhất quán với thay đổi quyền
+## 6. Writing audits consistently with permission changes
 
-### 6.1. Transaction và outbox
+### 6.1. Transactions and outbox
 
-Khi trạng thái quyền và sự kiện có thể cùng tham gia một transaction, có thể ghi thay đổi và outbox trước khi commit.
+When permission state and events can participate in the same transaction, write the change and outbox before committing.
 
 ```mermaid
 sequenceDiagram
-    participant C as Actor hoặc dịch vụ gọi
-    participant A as Dịch vụ quản lý quyền
-    participant D as Nguồn quyền và outbox
-    participant L as Kho audit
-    participant E as Điểm thực thi quyền
+    participant C as Actor or calling service
+    participant A as Permission management service
+    participant D as Permission store and outbox
+    participant L as Audit store
+    participant E as Policy enforcement point
 
-    C->>A: Yêu cầu thay đổi có phạm vi
-    A->>A: Xác thực, kiểm tra quyền quản trị và phê duyệt
-    A->>D: Ghi thay đổi cùng sự kiện audit
-    D-->>A: Commit thành công
-    A-->>C: Kết quả đã áp dụng tại nguồn quyền
-    D->>L: Chuyển sự kiện audit
-    D->>E: Phân phối thay đổi theo cơ chế đồng bộ
+    C->>A: Scoped change request
+    A->>A: Authenticate, check admin authority and approval
+    A->>D: Write change alongside audit event
+    D-->>A: Commit succeeds
+    A-->>C: Applied outcome at permission store
+    D->>L: Forward audit event
+    D->>E: Distribute change per sync mechanism
 ```
 
-Các đường chuyển đến kho audit và điểm thực thi có thể khác nhau. Kho audit đã nhận sự kiện không chứng minh điểm thực thi đã áp dụng thay đổi.
+Paths to the audit store and enforcement points may differ. The audit store receiving the event does not prove enforcement points applied the change.
 
 Pseudocode:
 
@@ -289,169 +289,169 @@ ChangeResult grantRole(VerifiedActor actor, GrantCommand command) {
 }
 ```
 
-Đây là mã minh họa, không phải chương trình hoàn chỉnh. Tính nguyên tử chỉ có khi các thao tác thực sự nằm trong phạm vi transaction được hỗ trợ.
+This is illustrative code, not a complete program. Atomicity exists only when operations truly fall within the supported transaction scope.
 
-Nếu transaction rollback, không phát sự kiện khẳng định thay đổi đã commit. Có thể ghi một sự kiện thất bại ở cơ chế phù hợp để vẫn quan sát được lần thử.
+If the transaction rolls back, do not emit an event asserting the change committed. A failure event can be recorded via an appropriate mechanism so the attempt remains observable.
 
-Nếu audit bền vững là điều kiện bắt buộc của loại thay đổi đó, hành vi khi không ghi được phải được thiết kế trước. Không âm thầm bỏ log rồi trả thành công như thể điều kiện đã được đáp ứng.
+If durable auditing is mandatory for that change type, behavior when writing fails must be designed upfront. Do not silently skip logging and return success as though the condition were satisfied.
 
-### 6.2. Nội dung phê duyệt phải khớp thay đổi được thực hiện
+### 6.2. Approval content must match executed change
 
-Một approval cho quyền đọc trong tenant A không được dùng để cấp quyền quản trị tenant B.
+An approval for read permission in tenant A must not be used to grant admin permission in tenant B.
 
-Nếu nội dung thay đổi sau khi phê duyệt, phải kiểm tra approval còn phù hợp hay không. Audit nên liên kết được approval với chính scope, quyền và khoảng hiệu lực được áp dụng.
+If change content is altered after approval, verify whether the approval still applies. Audits should link the approval to the exact scope, permissions, and validity window applied.
 
-Việc cùng có một mã ticket trong request không tự chứng minh có phê duyệt hợp lệ. Cần xác minh qua quy trình hoặc nguồn mà hệ thống tin cậy.
+Merely having a ticket ID in the request does not prove valid approval exists. Verify through a workflow or source the system trusts.
 
-### 6.3. Thay đổi đồng thời và phiên bản
+### 6.3. Concurrent changes and versioning
 
-Hai quản trị viên có thể cùng chỉnh quyền:
+Two administrators may edit permissions simultaneously:
 
 ```text
-Admin X đọc phiên bản 10 và định thêm quyền đọc.
-Admin Y cập nhật thành phiên bản 11 để gỡ quyền ghi.
-Admin X gửi lại trạng thái dựa trên phiên bản 10.
+Admin X reads version 10 and plans to add read permission.
+Admin Y updates to version 11 to remove write permission.
+Admin X submits state based on version 10.
 ```
 
-Nếu ghi đè toàn bộ mà không kiểm tra đồng thời, thao tác của X có thể làm quyền ghi xuất hiện trở lại.
+If overwriting wholesale without concurrency checks, X's operation could cause write permission to reappear.
 
-Cơ chế như optimistic locking hoặc kiểm soát phiên bản phù hợp giúp ngăn cập nhật dựa trên trạng thái cũ. Audit phải phản ánh bản trước/sau thật của thao tác được chấp nhận, không lấy bản trước từ một form đã mở lâu.
+Mechanisms like optimistic locking or appropriate version control prevent updates based on stale state. Audits must reflect the actual before/after of the accepted operation, not pull the before-state from a long-open form.
 
-Khi có xung đột, ghi kết quả đúng như `CONFLICT` hoặc loại thất bại tương ứng theo schema; không khai thao tác đã áp dụng.
+On conflict, record the proper outcome such as `CONFLICT` or corresponding failure type per schema; do not report the operation was applied.
 
-## 7. Thao tác hàng loạt, retry và thay đổi tự động
+## 7. Bulk operations, retries, and automated changes
 
-### 7.1. Bulk cần giữ kết quả từng phần
+### 7.1. Bulk operations must preserve per-item outcomes
 
-Giả sử một request cấp role cho 100 người:
+Suppose a request grants a role to 100 people:
 
-- Nếu contract là toàn bộ cùng thành công hoặc thất bại, audit phải phù hợp với kết quả commit hoặc rollback chung.
-- Nếu contract cho phép thành công từng phần, cần biết chính xác principal nào được cấp, principal nào bị từ chối hoặc lỗi.
-- Batch ID giúp nối các kết quả, nhưng một bản ghi “batch thành công” không thay thế danh sách kết quả cần thiết.
+- If the contract is all-or-nothing, the audit must match the overall commit or rollback outcome.
+- If the contract allows partial success, it is necessary to know exactly which principals were granted and which were denied or errored.
+- A Batch ID helps link outcomes, yet a "batch succeeded" record does not replace the required outcome list.
 
-Có thể dùng sự kiện tổng hợp và các sự kiện con hoặc một cấu trúc kết quả có giới hạn kích thước. Thiết kế cần bảo đảm không mất thông tin khi số lượng lớn.
+Summary events plus child events or a size-bounded result structure can be used. Design must ensure no information is lost at large counts.
 
-Không cắt bỏ danh sách target trong log mà không có bằng chứng chi tiết được lưu ở nơi khác có thể truy xuất.
+Do not truncate target lists in logs without detailed evidence stored elsewhere retrievably.
 
-### 7.2. Retry không tạo một thay đổi mới giả
+### 7.2. Retries do not create a fake new change
 
-Sau khi request commit nhưng response bị mất, client có thể gửi lại.
+After a request commits but the response is lost, the client may resend.
 
-Nếu hệ thống hỗ trợ idempotency, kết quả gửi lại cần được liên kết với cùng một operation theo contract. Không đếm một assignment đã tồn tại thành một lần cấp mới chỉ vì HTTP request được retry.
+If the system supports idempotency, the resent result must link to the same operation per contract. Do not count an existing assignment as a new grant merely because the HTTP request was retried.
 
-Pipeline chuyển audit cũng có thể gửi cùng event nhiều lần. Cùng một sự kiện nên giữ nguyên event ID qua các lần gửi, để consumer xử lý lặp mà không gộp nhầm hai thao tác thật sự khác nhau.
+Audit delivery pipelines can also send the same event multiple times. The same event should keep the same event ID across deliveries so consumers handle duplicates without erroneously merging two genuinely distinct operations.
 
-Không chỉ deduplicate theo actor và target, vì một quản trị viên có thể cấp rồi gỡ cùng role trong thời gian ngắn.
+Do not deduplicate solely by actor and target, because an administrator can grant and then remove the same role within a short period.
 
-### 7.3. Thay đổi do quy tắc hoặc lịch
+### 7.3. Rule-driven or scheduled changes
 
-Một tác vụ tự động có thể gỡ membership khi quan hệ nhân sự kết thúc. Bản ghi nên liên kết:
+An automated task might remove memberships when an HR relationship ends. The record should link:
 
 ```text
 Executor: lifecycle-worker
 Target: user_47
-Action: gỡ assignment trong tenant A
-Cause: sự kiện vòng đời có thẩm quyền
-Rule version: phiên bản quy tắc đã áp dụng
-Result: thay đổi thật đã được lưu.
+Action: remove assignment in tenant A
+Cause: authoritative lifecycle event
+Rule version: applied rule version
+Result: actual change saved.
 ```
 
-Không nhận một thông điệp bất kỳ rồi coi nó là căn cứ quản trị. Cần xác thực nguồn và kiểm tra phiên bản hoặc thứ tự sự kiện theo thiết kế.
+Do not accept an arbitrary message and treat it as an administrative basis. Authenticate the source and check event versions or ordering per design.
 
-Sự kiện cũ bị gửi lại không được làm tái cấp quyền sau một lần thu hồi mới hơn. Audit cùng phiên bản nguồn giúp điều tra, nhưng cơ chế cập nhật trạng thái vẫn phải tự ngăn lỗi đó.
+A redelivered old event must not re-grant permissions after a newer revocation. Audits alongside source versions aid investigation, yet state-update mechanisms must still prevent that bug themselves.
 
-## 8. Theo dõi hiệu lực của thu hồi và cấp quyền
+## 8. Tracking effectiveness of revocations and grants
 
-Ví dụ:
+Example:
 
 ```text
-09:00  Cấp assignment tại nguồn quyền, phiên bản 42.
-09:01  API A nhận phiên bản 42.
-09:02  Thu hồi assignment tại nguồn quyền, phiên bản 43.
-09:03  API A nhận phiên bản 43.
+09:00  Grant assignment at permission store, version 42.
+09:01  API A receives version 42.
+09:02  Revoke assignment at permission store, version 43.
+09:03  API A receives version 43.
 ```
 
-Audit của nguồn quyền chứng minh có hai thay đổi ở 09:00 và 09:02. Nếu API vẫn giữ cache cũ đến 09:03, khoảng trễ cần được hiểu và kiểm tra theo mục tiêu của hệ thống.
+Permission store audits prove two changes occurred at 09:00 and 09:02. If API A keeps a stale cache until 09:03, the lag must be understood and checked against system objectives.
 
-Access token tự chứa có thể mang ảnh chụp quyền cũ. Nếu API chỉ xác minh chữ ký và thời hạn mà không có cơ chế kiểm tra thay đổi, token có thể tiếp tục được chấp nhận đến hết hạn.
+Self-contained access tokens can carry a snapshot of old permissions. If an API only verifies signature and expiration without a change-checking mechanism, the token may continue being accepted until expiration.
 
-Do đó, một báo cáo thu hồi nên phân biệt:
+Therefore, a revocation report should distinguish:
 
-- Trạng thái tại nguồn quyền.
-- Trạng thái phân phối hoặc cache.
-- Trạng thái phiên, token hoặc grant cấp tiếp.
-- Bằng chứng tại điểm thực thi.
-- Những quan hệ cấp quyền khác còn tồn tại.
+- State at the permission store.
+- Distribution or cache state.
+- Session, token, or downstream grant state.
+- Evidence at enforcement points.
+- Other remaining grant relationships.
 
-Không có bản ghi truy cập sau thời điểm thu hồi không tự chứng minh mọi API đã thực thi quyền mới; có thể đơn giản là chưa có request để quan sát.
+Seeing no access records after revocation time does not by itself prove all APIs enforce the new permissions; there may simply have been no requests to observe.
 
-Khi cần chứng minh hiệu lực, có thể kết hợp xác nhận phiên bản, kiểm tra trạng thái và ca truy cập kiểm soát được theo thiết kế. Bằng chứng phải phản ánh đúng phạm vi đã kiểm tra.
+When effectiveness needs to be proven, combine version confirmations, state checks, and controlled test access cases per design. Evidence must reflect the exact scope checked.
 
-Tương tự, grant đã được lưu không bảo đảm người dùng được truy cập ngay nếu policy tài nguyên, thời hạn hoặc điều kiện xác thực vẫn chưa thỏa.
+Similarly, a saved grant does not guarantee the user immediately gets access if resource policies, validity times, or authentication conditions remain unmet.
 
-## 9. Bảo vệ dữ liệu audit thay đổi quyền
+## 9. Protecting permission change audit data
 
-### 9.1. Ghi đủ sự khác biệt, tránh sao chép secret
+### 9.1. Capture sufficient diffs, avoid copying secrets
 
-Audit có thể chứa role, principal, tenant, grant, policy và tham chiếu tài nguyên. Đây là dữ liệu nhạy cảm về cấu trúc quyền của hệ thống.
+Audits can contain roles, principals, tenants, grants, policies, and resource references. This is sensitive data about the system's permission structure.
 
-Không ghi nguyên:
+Do not log raw:
 
-- Access token, refresh token, cookie hoặc khóa riêng.
-- Credential mới được cấp cùng một thao tác quản trị.
-- Toàn bộ request hoặc đối tượng người dùng có nhiều field không liên quan.
-- Dữ liệu bí mật nằm trong một cấu hình tích hợp chỉ vì đang ghi before/after.
+- Access tokens, refresh tokens, cookies, or private keys.
+- New credentials issued alongside an administrative operation.
+- Full requests or user objects containing many unrelated fields.
+- Secret data inside an integration config merely because before/after is being logged.
 
-Nên chọn field liên quan trực tiếp đến thay đổi. Nếu một thao tác vừa xoay secret vừa điều chỉnh scope, audit có thể ghi tham chiếu credential và thay đổi scope, không ghi giá trị secret cũ hoặc mới.
+Select fields directly related to the change. If an operation both rotates a secret and adjusts scope, audits can log the credential reference and scope change without logging old or new secret values.
 
-Chuỗi do actor nhập như lý do hoặc mô tả cần được giới hạn, serialize và hiển thị an toàn. Không để nội dung đó tạo bản ghi giả qua ký tự điều khiển hoặc chèn nội dung vào trang xem audit.
+Actor-entered strings such as reasons or descriptions must be bounded, serialized, and rendered safely. Do not let that content forge fake records via control characters or inject content into audit viewing pages.
 
-### 9.2. Người thay đổi quyền không mặc nhiên được sửa lịch sử
+### 9.2. Those who change permissions cannot implicitly alter history
 
-Kho audit cần kiểm soát quyền ghi, đọc và sửa hoặc xóa theo trách nhiệm đã định. Có thể sử dụng cơ chế lưu nối tiếp, bảo vệ tính toàn vẹn hoặc lưu trữ chống sửa theo nhu cầu.
+The audit store must control write, read, and modify or delete permissions per defined responsibilities. Append-only storage, integrity protection, or tamper-resistant storage can be used as needed.
 
-Những cơ chế đó bảo vệ bản ghi sau khi nhận, nhưng không tự chứng minh nội dung ban đầu đúng. Nguồn phát vẫn phải ghi chính xác actor, trạng thái và kết quả.
+Those mechanisms protect records after receipt, yet do not by themselves prove original content is accurate. The emitter must still accurately log actor, state, and outcome.
 
-Việc xem, export hoặc thay đổi cấu hình audit cũng là các hành động cần được quản trị. Một tài khoản có quyền cấp role trong tenant A không mặc nhiên có quyền đọc toàn bộ cấu trúc quyền của tenant B.
+Viewing, exporting, or changing audit configuration are also actions requiring governance. An account authorized to grant roles in tenant A does not implicitly hold permission to read the entire permission structure of tenant B.
 
-### 9.3. Khả năng dựng lại lịch sử
+### 9.3. Historical reconstruction capability
 
-Để trả lời “Lan có quyền gì tại thời điểm T?”, có thể cần:
+To answer "What permissions did Lan have at time T?", the following may be needed:
 
 ```text
-Trạng thái nền trước T
-+ các thay đổi assignment và group membership
-+ phiên bản role hoặc policy
-+ phạm vi tenant và tài nguyên
-+ khoảng hiệu lực
-+ các grant chia sẻ hoặc ủy quyền
-+ điều kiện ngữ cảnh áp dụng.
+Baseline state before T
++ assignment and group membership changes
++ role or policy versions
++ tenant and resource scopes
++ validity intervals
++ sharing or delegation grants
++ applicable contextual conditions.
 ```
 
-Một danh sách event thiếu trạng thái nền hoặc thiếu phiên bản định nghĩa có thể không đủ để tính lại quyền.
+An event list missing baseline state or definition versions may be insufficient to recompute permissions.
 
-Ngay cả khi dựng lại được cấu hình quyền, kết luận về một request thực tế vẫn có thể cần log quyết định tại API, phiên bản cache và ngữ cảnh của request đó. Trạng thái cấu hình và quyết định từng request là hai lớp bằng chứng bổ sung nhau.
+Even when permission configuration is reconstructed, concluding about an actual request may still require API decision logs, cache versions, and that request's context. Configuration state and per-request decisions are two complementary layers of evidence.
 
-## 10. Các tình huống kiểm tra cần có
+## 10. Required test scenarios
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 | --- | --- |
-| Actor có quyền cấp role trong tenant A | Audit ghi đúng actor, target, role và scope A |
-| Actor chỉ quản trị A nhưng yêu cầu cấp role tại B | Bị từ chối; không có event khẳng định grant đã áp dụng |
-| Request khai actor khác danh tính đã xác thực | Actor lấy từ ngữ cảnh máy chủ đã xác minh |
-| Approval cho quyền đọc nhưng request chuyển thành quyền quản trị | Không dùng approval sai nội dung để hoàn tất thay đổi |
-| Transaction rollback | Không phát event khẳng định thay đổi đã commit |
-| Không ghi được audit bền vững khi contract yêu cầu bắt buộc | Thực thi đúng policy thất bại và phục hồi đã định |
-| Hai actor cùng cập nhật trạng thái cũ | Không ghi đè mất thay đổi; audit phản ánh đúng xung đột |
-| Client retry sau khi response bị mất | Không tạo grant hoặc sự kiện thay đổi mới giả |
-| Pipeline gửi lại cùng event | Xử lý lặp mà không đếm thêm thao tác |
-| Bulk thành công một phần | Biết chính xác target nào đổi và target nào không đổi |
-| Gỡ một role nhưng còn grant gián tiếp | Không tuyên bố mất toàn bộ quyền nếu chưa đánh giá đầy đủ |
-| Sửa định nghĩa role đang được nhiều người dùng | Có phiên bản và nội dung thay đổi để truy vết tác động |
-| Quyền có hiệu lực trong tương lai hoặc tự hết hạn | Phân biệt lúc lưu cấu hình với thời gian hiệu lực |
-| Thu hồi tại nguồn nhưng API đang cache quyền cũ | Báo cáo đúng phạm vi và độ trễ thực thi |
-| Tác vụ tự động nhận sự kiện vòng đời trễ | Không dùng trạng thái cũ để tái cấp quyền trái phép |
-| Before/after đi qua serializer và các nhánh lỗi | Không lộ credential hoặc dữ liệu ngoài mục tiêu |
-| Quản trị viên tenant A tìm kiếm hoặc export audit của B | Bị chặn theo quyền xem lịch sử |
+| Actor has authority to grant role in tenant A | Audit accurately records actor, target, role, and scope A |
+| Actor only administers A but requests grant in B | Denied; no event asserting grant was applied |
+| Request declares actor differing from authenticated identity | Actor taken from server-verified context |
+| Approval for read permission but request altered to admin | Mismatched approval not used to complete change |
+| Transaction rolls back | No event emitted asserting change committed |
+| Unable to write durable audit when contract mandates it | Executes defined failure and recovery policy |
+| Two actors concurrently update stale state | Does not overwrite and lose changes; audit accurately reflects conflict |
+| Client retries after lost response | Does not create fake new grant or change event |
+| Pipeline redelivers same event | Deduplicated without counting extra operations |
+| Bulk partially succeeds | Exact visibility into which targets changed and which did not |
+| Remove a role while indirect grant remains | Does not claim total loss of permissions without full evaluation |
+| Edit role definition used by many users | Version and diff exist to trace impact |
+| Future-dated or self-expiring permission | Distinguishes configuration save time from validity window |
+| Revoked at source while API caches old permissions | Accurately reports enforcement scope and latency |
+| Automated task receives late lifecycle event | Does not use stale state to unlawfully re-grant permissions |
+| Before/after passes through serializer and error branches | No credentials or out-of-scope data leaked |
+| Admin of tenant A searches or exports B's audit | Blocked by history viewing permissions |
 
-Một sự kiện permission change có giá trị khi chỉ ra đúng thay đổi đã xảy ra, chủ thể chịu trách nhiệm và phạm vi bị tác động. Khả năng điều tra đầy đủ còn cần liên kết bản ghi đó với quy trình phê duyệt, phiên bản quyền và bằng chứng thực thi, đặc biệt khi hệ thống phân phối quyền qua token, cache và nhiều dịch vụ.
+A permission change event has value when it pinpoints the exact change that occurred, the responsible subject, and the affected scope. Complete investigative capability also requires linking that record to approval workflows, permission versions, and enforcement evidence, especially when systems distribute permissions via tokens, caches, and multiple services.

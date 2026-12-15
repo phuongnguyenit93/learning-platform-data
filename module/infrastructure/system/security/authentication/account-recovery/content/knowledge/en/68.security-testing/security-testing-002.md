@@ -1,181 +1,181 @@
 # Token guessing security test
 
-## 1. Kiểm thử này cần chứng minh điều gì?
+## 1. What does this test need to prove?
 
-Trong khôi phục tài khoản, người gọi có thể chưa đăng nhập và đã mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Token khôi phục trở thành một phần bằng chứng để hệ thống quyết định có cho phép bước tiếp theo hay không. Nếu đoán được token hoặc vượt qua giới hạn thử, kẻ khác có thể giành quyền đăng ký yếu tố xác thực mới.
+During account recovery, the caller may be unauthenticated and have lost their password, MFA, passkey, or authenticator device. The recovery token becomes part of the evidence the system uses to decide whether to permit the next step. If a token can be guessed or attempt limits bypassed, someone else can gain the ability to register a new authentication factor.
 
-**Token guessing security test** kiểm tra khả năng chống đoán token tại bề mặt xác minh thực tế. Đối tượng kiểm tra gồm cách sinh token, tập giá trị có thể được chấp nhận, ngân sách thử, phản hồi có thể hỗ trợ việc đoán và tác động sau khi xác minh.
+A **token guessing security test** verifies resistance to token guessing at the actual verification surface. The test targets include token generation, the set of acceptable values, the attempt budget, responses that could assist guessing, and post-verification impact.
 
-Một kết quả cần được diễn đạt cụ thể, chẳng hạn: “Ba token sai nhưng đúng định dạng đều bị từ chối; không xuất hiện recovery grant hoặc thay đổi credential; token đúng vẫn hoạt động trong ngân sách của fixture”. Câu “đã gửi nhiều request và không thấy thành công” không đủ chứng minh thiết kế an toàn.
+A result must be stated specifically, for example: "Three wrong but well-formed tokens were all rejected; no recovery grant or credential change occurred; the valid token still worked within the fixture's budget." Saying "sent many requests and saw no success" is insufficient to prove a secure design.
 
-OWASP khuyến nghị token reset được sinh bằng thuật toán ngẫu nhiên mật mã, có độ dài phù hợp, hết hạn và dùng một lần. Đây là cơ sở để đặt câu hỏi kiểm thử; các ngưỡng và fixture bên dưới là ví dụ thiết kế của bài học. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends that reset tokens be generated using a cryptographic random algorithm, have appropriate length, expire, and be single-use. This serves as the basis for formulating test questions; the thresholds and fixtures below are design examples for this lesson. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Trong khôi phục MFA hoặc passkey, xác minh token không mặc nhiên cho phép bỏ mọi yếu tố bảo vệ còn lại. Hệ thống có thể chỉ cấp một capability giới hạn cho bước xác minh tiếp theo. Khi mất passkey, luồng thường cho phép đăng ký credential mới theo chính sách; nó không khôi phục private key đã mất từ một mã OTP.
+In MFA or passkey recovery, verifying a token does not automatically grant permission to bypass all remaining protections. The system may issue only a limited capability for the next verification step. When a passkey is lost, the flow typically allows registering a new credential per policy; it does not recover the lost private key from an OTP code.
 
-## 2. Xác định mô hình đe dọa trước khi chọn test
+## 2. Define the threat model before choosing tests
 
-Cần mô tả người thử có thông tin gì và đang tấn công ranh giới nào. Một mã bí mật có thể mạnh trong mô hình này nhưng yếu trong mô hình khác.
+You must describe what information the tester possesses and which boundary is being attacked. A secret may be strong under one model yet weak under another.
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to answer |
 |---|---|
-| Kiến thức ban đầu | Người gọi biết email, recovery ID, tenant hay chỉ biết endpoint? |
-| Bí mật cần đoán | Token ngẫu nhiên dài, OTP ngắn hay phần xác thực của token có chữ ký? |
-| Phạm vi chấp nhận | Token chỉ hợp lệ cho một hồ sơ hay được tra cứu trên toàn bộ kho? |
-| Số bí mật đang hợp lệ | Một token, nhiều token do gửi lại hay nhiều mã dự phòng? |
-| Cửa sổ thử | Bao lâu token còn hiệu lực và ngân sách được khôi phục khi nào? |
-| Bề mặt truy cập | Web, mobile, API cũ và các node có cùng quy tắc không? |
-| Thành công thực sự | Được cấp capability nào, cho tài khoản nào và cho hành động gì? |
+| Initial knowledge | Does the caller know the email, recovery ID, tenant, or only the endpoint? |
+| Secret to guess | Long random token, short OTP, or the authentication tag of a signed token? |
+| Acceptance scope | Is the token valid only for one profile, or looked up across the entire store? |
+| Number of active secrets | One token, multiple tokens due to resends, or multiple backup codes? |
+| Attempt window | How long is the token valid and when is the budget replenished? |
+| Access surface | Do web, mobile, legacy APIs, and all nodes enforce the same rules? |
+| Actual success | What capability is granted, for which account, and for what action? |
 
-Bài học tập trung vào đoán trực tuyến qua verifier do hệ thống cung cấp. Tấn công ngoại tuyến sau khi lộ kho dữ liệu là mô hình khác: bộ đếm HTTP không hạn chế được số lần tính toán của người đang giữ dữ liệu đó.
+This lesson focuses on online guessing against the system-provided verifier. Offline attacks following a database leak are a different model: HTTP counters cannot limit the number of computations performed by someone holding that data.
 
-Kiểm thử sử dụng tài khoản tổng hợp, kênh thông báo giả lập và endpoint của môi trường được giao. Fixture phải giới hạn số request, có thời hạn chạy và được dọn sau test. Không cần dò hết không gian token để phát hiện lỗi bộ đếm hoặc lỗi cấp quyền.
+Tests use synthetic accounts, simulated notification channels, and endpoints of the assigned environment. Fixtures must cap the number of requests, have a bounded runtime, and be cleaned up after testing. It is unnecessary to exhaust the entire token space to detect counter flaws or authorization bugs.
 
-## 3. Định lượng khả năng đoán đúng
+## 3. Quantifying guessing probability
 
-### 3.1. Không gian bí mật và số lần thử
+### 3.1. Secret space and number of attempts
 
-Giả sử có đúng một token hợp lệ, được chọn đều từ không gian có `N` giá trị. Với `q` dự đoán khác nhau, xác suất trúng là:
+Suppose there is exactly one valid token, chosen uniformly from a space of `N` values. With `q` distinct guesses, the probability of hitting it is:
 
 ```text
 P = min(q / N, 1)
 ```
 
-Nếu mỗi lần chọn độc lập và có thể lặp lại giá trị đã thử:
+If each choice is independent and previously tried values may repeat:
 
 ```text
 P = 1 - (1 - 1/N)^q
 ```
 
-Khi `q` nhỏ hơn rất nhiều so với `N`, biểu thức sau gần bằng `q/N`. Hai công thức sử dụng giả định khác nhau; không nên áp dụng chúng cho token có phân phối lệch hoặc có phần đã bị lộ.
+When `q` is much smaller than `N`, the latter expression approximates `q/N`. Both formulas rely on specific assumptions; do not apply them to tokens with skewed distributions or partially exposed values.
 
-Nếu verifier chấp nhận tối đa `m` token còn hiệu lực trong cùng phạm vi tìm kiếm, một chặn trên đơn giản là:
+If the verifier accepts up to `m` active tokens within the same lookup scope, a simple upper bound is:
 
 ```text
 P <= min(q * m / N, 1)
 ```
 
-Phạm vi tìm kiếm rất quan trọng. Nếu token được kiểm tra trong một hồ sơ cụ thể, `m` là số token được chấp nhận của hồ sơ đó. Nếu endpoint nhận riêng token và tra trên toàn kho, phải xét toàn bộ tập token mà một dự đoán có thể khớp.
+Lookup scope matters greatly. If the token is checked within a specific profile, `m` is the number of accepted tokens for that profile. If the endpoint accepts a token alone and searches across the entire store, you must consider the full set of tokens a single guess could match.
 
-### 3.2. Độ dài biểu diễn không đồng nghĩa với entropy
+### 3.2. Representation length does not equal entropy
 
-| Ví dụ giả định phân phối đều | Số giá trị | Nhận xét |
+| Example assuming uniform distribution | Number of values | Notes |
 |---|---:|---|
-| OTP sáu chữ số, cho phép số 0 ở đầu | `10^6` | Khoảng 19,93 bit; cần kiểm soát thử trực tuyến chặt |
-| OTP tám chữ số, cho phép số 0 ở đầu | `10^8` | Khoảng 26,58 bit; vẫn phải xét ngân sách thử |
-| 16 byte ngẫu nhiên | `2^128` | Chuỗi hex dài 32 ký tự không làm tăng số bit |
-| 32 byte ngẫu nhiên | `2^256` | Base64url không padding dài 43 ký tự |
-| Timestamp, counter hoặc email được encode | Phụ thuộc dữ liệu gốc | Chuỗi có vẻ dài vẫn có thể dự đoán |
+| Six-digit OTP, leading zeros allowed | `10^6` | About 19.93 bits; requires strict online attempt controls |
+| Eight-digit OTP, leading zeros allowed | `10^8` | About 26.58 bits; attempt budget still must be evaluated |
+| 16 random bytes | `2^128` | A 32-character hex string does not increase bit count |
+| 32 random bytes | `2^256` | Unpadded Base64url is 43 characters long |
+| Encoded timestamp, counter, or email | Depends on source data | A long-looking string can still be predictable |
 
-Base64url của 32 byte có 256 bit đầu vào, không phải 258 bit chỉ vì có 43 vị trí ký tự. Các bit đệm ở ký tự cuối làm tập biểu diễn hợp lệ nhỏ hơn tập mọi chuỗi 43 ký tự.
+Base64url of 32 bytes has 256 input bits, not 258 bits just because there are 43 character positions. Padding bits in the final character make the valid representation set smaller than the set of all 43-character strings.
 
-Ví dụ với OTP sáu chữ số và năm dự đoán khác nhau trong một lần cấp mã: `P = 5/1.000.000`. Đây không phải xác suất chiếm tài khoản của toàn hệ thống. Gửi lại mã nhiều lần, nhiều hồ sơ, nhiều tài khoản và nhiều cửa sổ ngân sách có thể làm tăng tổng số cơ hội.
+For example, with a six-digit OTP and five distinct guesses per issuance: `P = 5/1,000,000`. That is not the account takeover probability for the entire system. Repeated resends, multiple profiles, multiple accounts, and multiple budget windows can increase the total number of opportunities.
 
-OWASP WSTG nhấn mạnh rằng mã số ngắn cần được kiểm tra về khả năng chống thử tự động và việc khóa recovery có thể ảnh hưởng người dùng hợp lệ. Vì vậy, bài kiểm thử phải đánh giá cả giới hạn đoán và tác động gây từ chối dịch vụ. [OWASP WSTG: Weak Password Change or Reset Functionalities](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/04-Authentication/09-Weak_Password_Change_or_Reset_Functionalities/).
+OWASP WSTG emphasizes that short numeric codes must be tested for resistance to automated guessing and that locking recovery can impact legitimate users. Therefore, tests must evaluate both guessing limits and denial-of-service impact. [OWASP WSTG: Weak Password Change or Reset Functionalities](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/04-Authentication/09-Weak_Password_Change_or_Reset_Functionalities/).
 
-### 3.3. Những thứ phép tính không bao phủ
+### 3.3. What the calculation does not cover
 
-Các công thức trên không còn phản ánh đúng rủi ro nếu token bị lộ qua log, bị sinh từ seed đoán được hoặc verifier chỉ so khớp một tiền tố. Tương tự, một token có chữ ký cần được đánh giá theo cơ chế xác thực mật mã và quản lý khóa; không tính entropy bằng độ dài toàn bộ JSON payload.
+The formulas above no longer reflect actual risk if tokens leak via logs, are generated from a predictable seed, or if the verifier only compares a prefix. Similarly, a signed token must be evaluated by its cryptographic verification mechanism and key management; do not compute entropy from the length of the entire JSON payload.
 
-Không có collision trong một mẫu nhỏ cũng không chứng minh nguồn sinh là ngẫu nhiên mật mã. Người kiểm tra phải xem thiết kế nguồn sinh, cấu hình thực tế và hành vi khi khởi động lại bên cạnh kết quả chạy test.
+Having no collisions in a small sample does not prove the generator is cryptographically random. Evaluators must inspect the generator design, actual configuration, and restart behavior alongside test execution results.
 
-## 4. Viết chính sách có thể kiểm thử
+## 4. Write a testable policy
 
-Trước khi viết assertion, cần thống nhất các cam kết quan sát được. Ví dụ sau dùng hai profile độc lập:
+Before writing assertions, observable commitments must be agreed upon. The following example uses two independent profiles:
 
-| Thuộc tính | Profile A: link ngẫu nhiên | Profile B: mã nhập tay |
+| Property | Profile A: random link | Profile B: manual code |
 |---|---|---|
-| Bí mật minh họa | 32 byte ngẫu nhiên | Sáu chữ số ngẫu nhiên |
-| Binding | Tenant, hồ sơ, tài khoản, mục đích | Tenant, hồ sơ, tài khoản, mục đích |
-| Hạn dùng minh họa | 10 phút | 5 phút |
-| Kiểm soát lưu lượng | Theo nguồn gọi và phạm vi nghiệp vụ | Theo nguồn gọi, hồ sơ và ngân sách tích lũy phù hợp |
-| Kết quả xác minh | Capability cho bước được phép | Capability cho bước được phép |
-| Giới hạn test | Một tập nhỏ token sai | Ngân sách verifier nhỏ, kiểm tra đúng biên |
+| Illustrative secret | 32 random bytes | Six random digits |
+| Binding | Tenant, profile, account, purpose | Tenant, profile, account, purpose |
+| Illustrative expiration | 10 minutes | 5 minutes |
+| Traffic control | By caller source and business scope | By caller source, profile, and appropriate cumulative budget |
+| Verification outcome | Capability for the permitted step | Capability for the permitted step |
+| Test limit | Small set of wrong tokens | Small verifier budget, verify exact boundary |
 
-Các con số là dữ liệu của ví dụ, không phải ngưỡng bắt buộc cho mọi sản phẩm. Cửa sổ gửi thông báo, thời gian người dùng nhận mã, mức rủi ro và khả năng khôi phục thay thế đều ảnh hưởng chính sách thực.
+The numbers are example data, not mandatory thresholds for every product. Notification delivery windows, time for users to receive codes, risk levels, and fallback recovery options all affect actual policy.
 
-Đối với test ngân sách ở phần Java, đặt quy tắc riêng: **verifier được đánh giá tối đa năm candidate trong một cửa sổ của fixture**. Năm candidate đầu đều sai thì candidate thứ sáu bị chặn trước bước so khớp, kể cả khi nó đúng. Đây là quy tắc admission cụ thể; nó khác một chính sách chỉ tăng bộ đếm sau khi xác minh thất bại.
+For the budget test in the Java section, set a specific rule: **the verifier evaluates at most five candidates within a fixture window**. If the first five candidates are wrong, the sixth candidate is blocked before the matching step, even if it is correct. This is a specific admission rule; it differs from a policy that increments a counter only after verification fails.
 
-Không áp dụng máy móc ngân sách nhỏ của OTP cho mọi link dài. Nếu bất kỳ người lạ nào có thể nhập recovery ID công khai rồi làm vô hiệu khả năng khôi phục của nạn nhân chỉ bằng vài request, hệ thống đã tạo ra đường gây từ chối dịch vụ. Test phải mô tả phạm vi bị hạn chế, thời gian phục hồi và các đường khôi phục khác.
+Do not mechanically apply a small OTP budget to every long link. If any stranger can enter a public recovery ID and disable a victim's ability to recover with just a few requests, the system has created a denial-of-service vector. Tests must describe the restricted scope, recovery time, and alternative recovery paths.
 
-Việc gửi yêu cầu khôi phục chưa xác minh không được tự thay mật khẩu, xóa MFA hoặc thu hồi toàn bộ session. Những thay đổi có tác động như vậy cần điều kiện nghiệp vụ riêng, không phải một hệ quả ngầm của rate limit.
+Submitting an unverified recovery request must not automatically change the password, delete MFA, or revoke all sessions. Such high-impact changes require distinct business conditions, not an implicit side effect of rate limiting.
 
-## 5. Chuẩn bị fixture và bằng chứng đáng tin cậy
+## 5. Prepare fixtures and reliable evidence
 
-Fixture nên tạo hai tài khoản tổng hợp trong hai tenant, một hồ sơ khôi phục đang hoạt động và token hợp lệ dành cho hồ sơ đó. Nếu test không cần nhiều token cùng tồn tại, giữ đúng một token để diễn giải kết quả rõ ràng.
+The fixture should create two synthetic accounts across two tenants, an active recovery profile, and a valid token for that profile. If a test does not require multiple concurrent tokens, keep exactly one token so results are unambiguous.
 
-Những điều kiện cần kiểm tra trước khi gửi request:
+Conditions to verify before sending requests:
 
-1. Token đúng còn hạn và chưa sử dụng.
-2. Mục đích của token trùng hành động đang kiểm thử.
-3. Các bộ đếm liên quan có trạng thái ban đầu xác định.
-4. Request đi qua parser, xác thực ngữ cảnh và verifier thật.
-5. Kênh email/SMS được thay bằng bộ thu nhận của môi trường test.
-6. Có thể quan sát recovery grant và phiên bản credential từ nguồn có thẩm quyền.
+1. The valid token is unexpired and unused.
+2. The token's purpose matches the action under test.
+3. Relevant counters have a known initial state.
+4. Requests pass through the real parser, context validation, and verifier.
+5. Email/SMS channels are replaced with the test environment's sink.
+6. Recovery grants and credential versions can be observed from an authoritative source.
 
-Mock chỉ trả `REJECTED` cho mọi candidate sẽ khiến test đoán token luôn xanh. Dùng fake cho dịch vụ chuyển phát có thể hợp lý; thay verifier hoặc kho ngân sách bằng mock thì không kiểm tra được đúng ranh giới đang quan tâm.
+A mock that merely returns `REJECTED` for every candidate will make token guessing tests always pass. Using a fake for the delivery service is reasonable; replacing the verifier or budget store with a mock fails to test the actual boundary of interest.
 
-### Snapshot nên bao gồm gì?
+### What should a snapshot include?
 
-Một snapshot phục vụ kiểm thử có thể chứa:
+A snapshot supporting testing may contain:
 
-- Số grant khôi phục đã được cấp cho tài khoản tổng hợp.
-- Phiên bản credential mật khẩu.
-- Phiên bản tập MFA và tập passkey.
-- Phiên bản registry session hoặc dấu mốc thu hồi session có thẩm quyền.
+- Count of recovery grants issued to the synthetic account.
+- Password credential version.
+- Versions of the MFA set and passkey set.
+- Authoritative session registry version or session revocation watermark.
 
-Không đưa token, mật khẩu, private key hoặc session bearer vào snapshot. Sự kiện audit và bộ đếm thử sai được phép tăng theo chính sách, nên không so sánh toàn bộ DB theo kiểu “không một dòng nào được thay đổi”.
+Do not put tokens, passwords, private keys, or bearer sessions into snapshots. Audit events and failed-attempt counters are allowed to increment per policy, so do not compare the entire DB expecting "no row changed."
 
-Nếu snapshot dựa trên cache trễ, một lỗi cấp quyền có thể chưa xuất hiện khi test đọc. Hãy đọc nguồn ghi chính hoặc đợi điều kiện đồng bộ đã định với timeout hữu hạn. Việc không thấy log thành công không thay thế được kiểm tra grant và credential.
+If a snapshot relies on a lagging cache, an authorization bug might not appear when the test reads it. Read from the primary write source or wait for a defined synchronization condition with a finite timeout. The absence of a success log does not replace checking grants and credentials.
 
-## 6. Xây bộ candidate sai nhưng có ý nghĩa
+## 6. Build a meaningful set of wrong candidates
 
-Tập candidate phải kiểm tra nhiều ranh giới, thay vì chỉ gửi chuỗi ngẫu nhiên quá ngắn và dừng ở parser.
+The candidate set should exercise multiple boundaries instead of only sending short random strings that stop at the parser.
 
-| Nhóm candidate | Cách chuẩn bị trong fixture | Mục đích |
+| Candidate group | How to prepare in fixture | Purpose |
 |---|---|---|
-| Đúng định dạng, sai toàn bộ giá trị | Token tổng hợp cùng độ dài và alphabet | Đi vào verifier thực |
-| Khác đúng một phần token | Đổi một byte rồi encode lại hợp lệ | Phát hiện so tiền tố hoặc cắt ngắn |
-| Đúng token, sai recovery ID | Hai hồ sơ tổng hợp có binding khác nhau | Kiểm tra phạm vi chấp nhận |
-| Đúng token, sai tenant hoặc mục đích | Fixture có đủ ngữ cảnh tương ứng | Kiểm tra binding |
-| Token đã hết hạn hoặc bị thay thế | Điều khiển clock và trạng thái issuance | Chặn bí mật không còn hợp lệ |
-| Rỗng, quá dài, ký tự không hợp lệ | Bộ dữ liệu có giới hạn kích thước | Kiểm tra parser và chi phí xử lý |
-| Biểu diễn thay thế của cùng dữ liệu | Theo policy encoding đã công bố | Kiểm tra chuẩn hóa và bộ đếm |
+| Well-formed, completely wrong value | Synthetic token of same length and alphabet | Reaches the real verifier |
+| Differs in exactly one part of the token | Flip one byte then re-encode validly | Detect prefix comparison or truncation |
+| Valid token, wrong recovery ID | Two synthetic profiles with different bindings | Verify acceptance scope |
+| Valid token, wrong tenant or purpose | Fixture with matching contexts | Verify binding |
+| Expired or superseded token | Controlled clock and issuance state | Block secrets no longer valid |
+| Empty, oversized, invalid characters | Size-bounded dataset | Check parser and processing cost |
+| Alternative representation of same data | Per published encoding policy | Check normalization and counters |
 
-Với token ngẫu nhiên encode từ byte, sửa byte rồi encode lại thường giúp tạo candidate hợp lệ về cấu trúc. Sửa tùy ý ký tự cuối của Base64url có thể tạo dạng không canonical và chỉ kiểm tra parser.
+For random tokens encoded from bytes, modifying bytes and re-encoding typically produces structurally valid candidates. Arbitrarily modifying the last character of Base64url can create non-canonical forms and only test the parser.
 
-Fixture phải bảo đảm candidate sai không trùng bất kỳ token đang hợp lệ nào trong phạm vi verifier. Không đưa toàn bộ candidate vào assertion message; khi test thất bại, tên case hoặc số thứ tự đã đủ để tìm dữ liệu trong bộ dựng fixture được kiểm soát.
+The fixture must ensure wrong candidates do not collide with any currently active token in the verifier's scope. Do not include full candidates in assertion messages; when a test fails, the case name or index is enough to locate the data in the controlled fixture builder.
 
-Một token của tài khoản khác có thể hợp lệ khi được dùng trong chính ngữ cảnh của nó. Test cần giữ recovery ID hoặc tenant đích cố định rồi thay token, để chứng minh không thể dùng token nguồn cho hồ sơ đích. Trộn cả token và ngữ cảnh sang hồ sơ nguồn sẽ tạo một positive control, không phải kiểm tra binding thất bại.
+Another account's token may be valid when used in its own context. Tests must keep the target recovery ID or tenant fixed while swapping the token, to prove a source token cannot be used for the target profile. Switching both token and context to the source profile creates a positive control, not a binding-failure test.
 
-## 7. Phân biệt từ chối HTTP với từ chối quyền
+## 7. Distinguish HTTP rejection from authorization rejection
 
-Một endpoint có thể trả `200` để hiển thị form, `202` để xác nhận xử lý chung hoặc `400` cho lỗi định dạng. Không thể suy ra xác minh thành công chỉ từ nhóm mã HTTP.
+An endpoint may return `200` to display a form, `202` for generic processing acknowledgment, or `400` for format errors. Verification success cannot be inferred solely from HTTP status code classes.
 
-Điều cần kiểm tra là quyết định nghiệp vụ và tác động:
+What must be checked are business decisions and effects:
 
 ```text
-Candidate sai
-  -> không có recovery grant hợp lệ cho hành động đích
-  -> không có thay đổi credential hoặc yếu tố xác thực
-  -> không có session mới có quyền truy cập tài khoản
-  -> có ghi nhận thử sai theo policy
+Wrong candidate
+  -> no valid recovery grant for the target action
+  -> no change to credentials or authentication factors
+  -> no new session with account access
+  -> failed attempt recorded per policy
 ```
 
-Nếu API trả một cookie phiên tạm cho màn hình recovery, hãy kiểm tra phạm vi và khả năng sử dụng cookie đó. Cookie phục vụ chống CSRF hoặc duy trì form không được bị nhầm với session đã xác thực hay grant được phép đổi mật khẩu.
+If an API returns a temporary session cookie for the recovery screen, verify the scope and usability of that cookie. A cookie meant for CSRF protection or form continuity must not be confused with an authenticated session or a grant permitted to change passwords.
 
-Đối với luồng nhiều bước, xác minh token có thể chỉ cấp quyền xem bước tiếp theo. Test cần thử capability tại đúng thao tác nhạy cảm để bảo đảm không có quyền vượt phạm vi. Không cần thực hiện thay đổi credential trong mọi case thử sai; kiểm tra grant và trạng thái bảo mật thường đã đủ.
+For multi-step flows, verifying a token may only grant permission to view the next step. Tests must exercise the capability at the sensitive operation itself to ensure no out-of-scope authority is granted. It is not necessary to perform an actual credential change in every failed-attempt case; checking grants and security state is usually sufficient.
 
-### Kiểm tra oracle phản hồi
+### Checking for response oracles
 
-Với các candidate sai đã được parser chấp nhận, quan sát mã kết quả, cấu trúc body, cookie, redirect và sự khác biệt thời gian có thể lặp lại. Phản hồi không nên tiết lộ “đúng ba ký tự đầu” hoặc “token tồn tại nhưng thuộc tài khoản khác” trên bề mặt chưa có quyền biết thông tin đó.
+For wrong candidates accepted by the parser, observe result codes, body structure, cookies, redirects, and repeatable timing differences. Responses must not disclose "first three characters matched" or "token exists but belongs to another account" on a surface unauthorized to know that information.
 
-Lỗi định dạng và rate limit có thể có phản hồi riêng nếu hợp đồng cho phép. Không ép mọi request phải có cùng HTTP status. Mục tiêu là tránh phản hồi giúp suy ra bí mật hoặc thông tin tài khoản ngoài quyền của người gọi.
+Format errors and rate limits may have distinct responses if the contract allows. Do not force every request to have the exact same HTTP status. The goal is to prevent responses that help deduce secrets or account information beyond the caller's authority.
 
-Kiểm thử timing không nên dùng một assertion đơn lẻ như `elapsed < 20 ms`. Nhiễu mạng, warm-up JVM, cache và tải đồng thời có thể lấn át tín hiệu. Đo lặp có kiểm soát, đổi thứ tự mẫu và phân tích phân phối trong một phép kiểm tra chuyên biệt; kết quả âm tính vẫn không chứng minh tuyệt đối không có side channel.
+Timing tests should not rely on a single assertion such as `elapsed < 20 ms`. Network jitter, JVM warm-up, caches, and concurrent load can drown out signals. Take controlled repeated measurements, alternate sample order, and analyze distributions in a dedicated test; a negative result still does not prove complete absence of side channels.
 
-## 8. Ví dụ Java: sinh token có không gian rõ ràng
+## 8. Java example: generating tokens with an explicit space
 
-Đây là ví dụ nguồn sinh cho link ngẫu nhiên. Nó không phải một triển khai đầy đủ của recovery service.
+This is an example generator for a random link. It is not a complete implementation of a recovery service.
 
 ```java
 import java.security.SecureRandom;
@@ -194,17 +194,17 @@ final class RecoveryTokenGenerator {
 }
 ```
 
-Kiểm tra thiết kế cần xác nhận mã production thật sử dụng nguồn này hoặc một nguồn tương đương phù hợp, không chỉ có một class đúng nhưng không được gọi. Tránh seed cố định từ thời gian, account ID hoặc dữ liệu dự đoán được.
+Design reviews must verify that real production code uses this source or an appropriate equivalent, not merely an unused correct class sitting in the codebase. Avoid fixed seeds from timestamps, account IDs, or predictable data.
 
-Base64url là encoding. Nó không thêm tính bí mật, không thay thế CSPRNG và không tự thực hiện binding. Kho token, thời hạn, thao tác tiêu thụ và quyền được cấp vẫn cần thiết kế riêng.
+Base64url is an encoding. It adds no secrecy, does not replace a CSPRNG, and performs no binding on its own. Token storage, expiration, consumption semantics, and granted authority still require separate design.
 
-Một test tạo vài trăm token rồi kiểm tra không trùng chỉ có thể phát hiện một số lỗi thô như trả hằng số. Nó không đánh giá đầy đủ tính không thể dự đoán. Kiểm tra cấu hình sau restart hoặc trong image triển khai cũng cần tập trung vào nguồn sinh thực tế, không suy luận từ vẻ ngoài của chuỗi.
+A test generating a few hundred tokens and checking uniqueness can only catch crude bugs like returning a constant. It does not adequately evaluate unpredictability. Configuration checks after restart or inside deployment images must also focus on the actual generator, rather than inferring from string appearance.
 
-Với OTP, độ dài cố định và cách lấy số cần được xem xét riêng. Chuyển chuỗi số qua kiểu số nguyên có thể làm mất số 0 ở đầu; lấy phần dư từ một nguồn không phù hợp có thể gây lệch phân phối. Những vấn đề này thuộc nguồn sinh và parser, không thể được bù bằng một assertion HTTP đơn lẻ.
+For OTPs, fixed length and numeric extraction must be examined separately. Converting numeric strings through integer types can strip leading zeros; taking modulo from an unsuitable source can introduce distribution bias. These issues belong to the generator and parser and cannot be compensated by a single HTTP assertion.
 
-## 9. Ví dụ Java: token sai không tạo quyền
+## 9. Java example: wrong tokens grant no authority
 
-Đoạn dưới là một lớp test JUnit trừu tượng. Dự án cần triển khai adapter `Harness` để gọi HTTP hoặc application boundary thật và đọc bằng chứng có thẩm quyền. Ví dụ không cung cấp endpoint production hoặc chương trình dò token hàng loạt.
+Below is an abstract JUnit test class. The project must implement the `Harness` adapter to invoke the real HTTP or application boundary and read authoritative evidence. The example does not provide production endpoints or a bulk token-guessing program.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -306,146 +306,146 @@ abstract class RecoveryGuessingSecurityTest {
 }
 ```
 
-### Điều kiện để test có giá trị
+### Conditions for the test to be valid
 
-- `isolatedFixture(...)` tạo namespace và dữ liệu riêng; cấu hình ngân sách test không đi vào endpoint quản trị công khai.
-- Tất cả candidate sai đều có cấu trúc hợp lệ và được xác nhận không phải token hợp lệ của fixture.
-- `verify(...)` đi qua admission control, verifier và cơ chế cấp grant thật.
-- `verifierReached` và `verifierInvocationCount` lấy từ instrumentation của môi trường test gắn với request; không suy ra từ HTTP status.
-- Snapshot đọc dữ liệu có thẩm quyền sau khi tác động của request đã hoàn tất.
-- `validToken()` chỉ được dùng trong bộ nhớ test và không xuất hiện trong message, URL log hoặc output CI.
-- `close()` dọn dữ liệu và đợi các tác vụ liên quan của fixture kết thúc theo thiết kế môi trường.
+- `isolatedFixture(...)` creates a dedicated namespace and data; test budget configuration must not expose a public administrative endpoint.
+- All wrong candidates are structurally valid and verified not to match any valid token in the fixture.
+- `verify(...)` passes through the real admission control, verifier, and grant-issuance mechanism.
+- `verifierReached` and `verifierInvocationCount` come from test-environment instrumentation tied to the request, not inferred from HTTP status.
+- Snapshots read authoritative data after the request's effects have settled.
+- `validToken()` is used only in test memory and never appears in messages, URL logs, or CI output.
+- `close()` cleans up data and waits for related fixture tasks to finish per the environment design.
 
-Positive control ngăn một lỗi cấu hình phổ biến: verifier hỏng hoàn toàn hoặc endpoint không truy cập được nhưng mọi candidate sai vẫn được tính là “bị chặn an toàn”. Adapter phải phân biệt lỗi hạ tầng với quyết định `REJECTED`, không chuyển mọi exception thành kết quả từ chối.
+The positive control prevents a common misconfiguration: the verifier is completely broken or the endpoint is unreachable, yet every wrong candidate is still counted as "safely blocked." The adapter must distinguish infrastructure errors from a `REJECTED` decision, rather than converting every exception into a rejection result.
 
-Ví dụ kỳ vọng token đúng chỉ cấp grant, chưa đổi credential hoặc session. Nếu hợp đồng sản phẩm cấp một phiên recovery giới hạn hoặc thực hiện tác động khác, phải sửa snapshot và assertion theo hợp đồng đó, đồng thời xác minh phạm vi quyền.
+The example expects a valid token to issue only a grant without modifying credentials or sessions yet. If a product contract issues a limited recovery session or performs another effect, update the snapshot and assertions to match that contract and verify the permission scope.
 
-Test thứ hai chỉ phù hợp với policy “tối đa năm lần đi vào verifier”. Nó không mô tả tất cả thiết kế rate limit. Một implementation đếm thất bại ở thời điểm khác cần case biên tương ứng, có giải thích rõ candidate nào vẫn được đánh giá.
+The second test only fits the policy "at most five entries into the verifier." It does not describe every rate-limit design. An implementation that counts failures at a different point needs corresponding boundary cases clearly explaining which candidates are still evaluated.
 
-## 10. Kiểm tra bộ đếm không bị chia nhỏ ngoài ý muốn
+## 10. Check that counters are not unintentionally fragmented
 
-Một bộ đếm theo IP có thể hạn chế nguồn gửi đơn lẻ nhưng không giới hạn tổng số dự đoán vào cùng OTP khi nguồn gửi thay đổi. Ngược lại, bộ đếm chỉ theo account ID công khai có thể bị sử dụng để gây gián đoạn recovery cho người khác.
+A per-IP counter can limit a single sender but fails to cap total guesses against the same OTP when the sender changes. Conversely, a counter keyed solely by public account ID can be abused to disrupt recovery for someone else.
 
-Test cần theo policy đã chọn, bao gồm nhiều chiều và chi phí xử lý trước khi xác định được tài khoản.
+Tests must follow the chosen policy, covering multiple dimensions and processing costs before an account is resolved.
 
-| Thay đổi giữa hai request | Điều cần xác minh |
+| Change between two requests | What to verify |
 |---|---|
-| Đổi cookie hoặc user-agent | Không được tạo ngân sách mới nếu policy ràng buộc cùng hồ sơ |
-| Đổi node xử lý | Ngân sách chung vẫn được thực thi |
-| Đổi endpoint web sang mobile | Không có verifier yếu hơn hoặc bộ đếm độc lập trái thiết kế |
-| Đổi cách biểu diễn identifier | Việc chuẩn hóa theo contract không tách cùng đối tượng thành nhiều ngân sách |
-| Gửi lại mã hoặc mở hồ sơ mới | Không tạo vô hạn lượt thử đối với cùng mục tiêu |
-| Đổi tenant | Không sử dụng nhầm token hoặc dữ liệu bộ đếm của tenant khác |
-| Gửi idempotency key lặp lại | Không bỏ qua xác minh cho một payload mới |
-| Gửi dữ liệu không parse được | Có giới hạn chi phí và lưu lượng thích hợp trước verifier |
+| Change cookie or user-agent | Must not create a new budget if policy binds to the same profile |
+| Switch processing node | Shared budget is still enforced |
+| Switch from web endpoint to mobile | No weaker verifier or unintended independent counter |
+| Change identifier representation | Normalization per contract does not split the same subject into multiple budgets |
+| Resend code or open new profile | Does not grant unlimited attempts against the same target |
+| Switch tenant | Does not mistakenly use another tenant's token or counter data |
+| Repeat idempotency key | Does not skip verification for a new payload |
+| Send unparseable data | Appropriate cost and traffic limits exist before the verifier |
 
-Không nhất thiết mọi request lỗi đều tiêu tốn một slot OTP. Ví dụ, payload vượt giới hạn có thể bị proxy từ chối trước khi xác định được hồ sơ. Tuy nhiên, những nhánh này vẫn cần kiểm soát tài nguyên để tránh trở thành đường gây tải không giới hạn.
+Not every erroneous request must consume an OTP slot. For example, an oversized payload may be rejected by a proxy before a profile is even identified. However, these branches still require resource controls to avoid becoming an unbounded load vector.
 
-Canonicalization phải dựa trên quy tắc identifier của hệ thống. Không tự coi mọi email viết khác dấu chấm, dấu cộng hoặc chữ hoa là một người dùng nếu sản phẩm không có quy tắc tương ứng.
+Canonicalization must follow the system's own identifier rules. Do not assume every email differing by dots, plus signs, or letter casing represents one user if the product has no corresponding rule.
 
-Header `X-Forwarded-For` chỉ có giá trị khi được xử lý theo chuỗi proxy tin cậy. Một test nên chứng minh client không thể tự khai nguồn mới qua header rồi nhận ngân sách mới. Dùng cấu hình proxy của môi trường thử, không giả định mọi header đều đã được hạ tầng xác thực.
+The `X-Forwarded-For` header is trustworthy only when processed along a trusted proxy chain. A test should prove a client cannot spoof a new origin via headers to gain a fresh budget. Use the test environment's proxy configuration; do not assume all headers are already validated by infrastructure.
 
-### Gửi lại token không được che mất tổng ngân sách
+### Token resends must not mask total budget
 
-Một case hữu ích với mã ngắn:
+A useful case for short codes:
 
-1. Cấp mã cho hồ sơ tổng hợp.
-2. Dùng một phần ngân sách bằng candidate sai.
-3. Thực hiện gửi lại theo đúng điều kiện được phép.
-4. Kiểm tra trạng thái mã cũ theo policy thay thế hoặc cùng tồn tại.
-5. Kiểm tra ngân sách tích lũy và giới hạn issuance vẫn còn tác dụng.
+1. Issue a code for the synthetic profile.
+2. Spend part of the budget with wrong candidates.
+3. Perform a resend under allowed conditions.
+4. Check the old code's status against the replacement or coexistence policy.
+5. Check that cumulative budgets and issuance limits still apply.
 
-Không áp đặt mọi sản phẩm phải giữ nguyên bộ đếm của từng mã. Điều cần chứng minh là cơ chế gửi lại không làm mô hình rủi ro giả định năm lần thử biến thành số lần thử không bị chặn.
+Do not force every product to preserve the exact same counter per code. What must be proven is that the resend mechanism does not turn a risk model assuming five attempts into unthrottled attempts.
 
-## 11. Kiểm tra cạnh tranh và nhiều node
+## 11. Concurrency and multi-node testing
 
-Lỗi thường gặp là hai request cùng đọc `remaining = 1`, cùng được đưa vào verifier rồi mới cập nhật bộ đếm. Kết quả là giới hạn đúng khi chạy tuần tự nhưng sai khi có cạnh tranh.
+A frequent bug occurs when two requests both read `remaining = 1`, both enter the verifier, and only then update the counter. As a result, the limit holds sequentially but fails under concurrency.
 
-Một thử nghiệm nhỏ có thể sử dụng ngân sách năm slot, tám candidate sai và hai node:
+A small test can use a five-slot budget, eight wrong candidates, and two nodes:
 
 ```text
-Chuẩn bị:
-  - Một hồ sơ, một ngân sách chung, dữ liệu hoàn toàn tổng hợp.
-  - Tám candidate sai nhưng hợp lệ về định dạng.
-  - Hai adapter gửi vào hai node dùng chung kho giới hạn.
+Setup:
+  - One profile, one shared budget, completely synthetic data.
+  - Eight wrong but syntactically valid candidates.
+  - Two adapters sending to two nodes sharing the limit store.
 
-Thực thi:
-  - Đồng bộ điểm bắt đầu của tám request trong môi trường test.
-  - Đợi tất cả request kết thúc với timeout hữu hạn.
+Execution:
+  - Synchronize the start point of the eight requests in the test environment.
+  - Wait for all requests to finish with a finite timeout.
 
-Quan sát:
-  - Số lần verifier thực sự được vào không vượt quá năm.
-  - Không có grant hoặc thay đổi credential.
-  - Kết quả và audit có thể đối chiếu với từng request.
-  - Request tiếp theo vẫn bị chặn trong cửa sổ hiện hành.
+Observation:
+  - Actual verifier entries do not exceed five.
+  - No grants or credential changes occur.
+  - Results and audit records can be correlated to each request.
+  - Subsequent requests remain blocked within the current window.
 ```
 
-Chỉ đếm số phản hồi `429` có thể bỏ sót lỗi. Một implementation có thể đã chạy verifier, tạo quyền rồi mới trả phản hồi rate limit do xử lý sai thứ tự.
+Counting only `429` responses can miss bugs. An implementation might run the verifier, grant authority, and only then return a rate-limit response due to incorrect ordering.
 
-Để bảo vệ chính sách admission trong ví dụ, việc giữ slot phải diễn ra nguyên tử trước khi đánh giá candidate. Cơ chế cụ thể có thể là cập nhật có điều kiện trong DB hoặc thao tác nguyên tử của kho giới hạn. Test cần sử dụng cơ chế thật của implementation.
+To uphold the admission policy in the example, slot reservation must occur atomically before evaluating the candidate. The concrete mechanism may be a conditional DB update or an atomic operation in the limit store. Tests must exercise the implementation's real mechanism.
 
-Không gộp assertion ngân sách với assertion “token chỉ được tiêu thụ một lần”. Hai request cùng mang token đúng kiểm tra tiêu thụ nguyên tử; nhiều request mang token sai kiểm tra admission budget. Cả hai đều quan trọng nhưng có điều kiện thất bại khác nhau.
+Do not conflate the budget assertion with the "token is consumed only once" assertion. Two requests carrying the valid token test atomic consumption; multiple requests carrying wrong tokens test the admission budget. Both are critical, yet have different failure modes.
 
-### Khi kho giới hạn lỗi
+### When the limit store fails
 
-Với OTP ngắn đang dựa vào giới hạn trực tuyến, lỗi kho ngân sách không được tự biến thành khả năng xác minh không hạn chế. Chính sách có thể từ chối tạm, trì hoãn hoặc sử dụng phương án suy giảm đã được đánh giá.
+For short OTPs relying on online throttling, a budget store failure must not turn into unlimited verification capacity. Policy may reject temporarily, delay, or use an evaluated degraded mode.
 
-Test cần mô phỏng timeout, mất kết nối và khôi phục kho trong phạm vi fixture, rồi xác minh không cấp quyền ngoài chính sách. Không chỉ kiểm tra service “vẫn trả được HTTP”. Một fallback theo bộ đếm RAM từng node phải được đánh giá theo tổng ngân sách thực tế mà nó tạo ra.
+Tests should simulate timeouts, disconnects, and store recovery within the fixture scope, then verify no authority is granted outside policy. Do not merely check that the service "still returns HTTP." A per-node in-memory fallback counter must be evaluated against the total effective budget it creates.
 
-## 12. Hạn dùng, retry và thời điểm phục hồi ngân sách
+## 12. Expiration, retries, and budget recovery timing
 
-Giới hạn thử chỉ có ý nghĩa khi cửa sổ thời gian được định nghĩa rõ. Dùng clock điều khiển được hoặc cơ chế thời gian kiểm thử của hệ thống để tránh sleep dài và test thất thường.
+Attempt limits are meaningful only when time windows are well defined. Use a controllable clock or the system's test-time mechanism to avoid long sleeps and flaky tests.
 
-Các case cần tách riêng:
+Cases to separate:
 
-| Case | Kỳ vọng cần ghi trong contract |
+| Case | Expectation to document in contract |
 |---|---|
-| Candidate đúng ngay trước hạn | Được xử lý theo quy tắc kiểm tra thời điểm đã định |
-| Candidate đúng đúng mốc hết hạn | Ví dụ `now >= expiresAt` bị từ chối |
-| Ngân sách phục hồi nhưng token hết hạn | Token không trở lại hợp lệ |
-| Token còn hạn nhưng ngân sách cạn | Áp dụng chính sách chặn đã chọn |
-| Response bị mất sau khi server giữ slot | Retry không tạo quyền vượt ngân sách |
-| Gửi lại request với cùng idempotency key | Ràng buộc key với nội dung và phạm vi theo thiết kế |
-| Node lệch thời gian trong biên được hỗ trợ | Không tạo cửa sổ chấp nhận ngoài policy |
+| Valid candidate just before expiration | Handled according to the defined timestamp rule |
+| Valid candidate at exact expiration boundary | e.g., `now >= expiresAt` is rejected |
+| Budget recovers but token is expired | Token does not become valid again |
+| Token valid but budget exhausted | Chosen blocking policy applies |
+| Response lost after server reserves slot | Retry does not grant authority exceeding budget |
+| Resend request with same idempotency key | Binds key to content and scope per design |
+| Node clock skew within supported bounds | Does not create an acceptance window outside policy |
 
-Không cần mọi hệ thống hoàn trả slot cho request thất bại vì hạ tầng. Việc hoàn trả phải được thiết kế cẩn thận để không mở ra số lượt xác minh vô hạn qua lỗi lặp lại. Test cần quan sát slot đã được giữ, verifier đã chạy chưa và kết quả cuối cùng có được ghi nhận nguyên tử hay không.
+Not every system needs to refund a slot for infrastructure failures. Refunds must be designed carefully so repeated errors cannot open unlimited verification attempts. Tests must observe whether a slot was reserved, whether the verifier ran, and whether the final outcome was recorded atomically.
 
-Nếu dùng idempotency, cùng một key với candidate khác không được lấy lại kết quả “đã xác minh” của request trước. Phạm vi key, fingerprint payload và thời hạn lưu kết quả đều thuộc contract cần kiểm tra.
+If idempotency is used, the same key with a different candidate must not reuse a prior request's "verified" result. Key scope, payload fingerprint, and result retention duration all belong to the contract under test.
 
-Hạn dùng của token, thời hạn grant sau xác minh và cửa sổ rate limit là ba khái niệm riêng. Một grant cũ không được kéo dài chỉ vì người gọi bắt đầu một cửa sổ thử mới.
+Token expiration, post-verification grant lifetime, and rate-limit windows are three distinct concepts. An old grant must not be extended simply because the caller opens a new attempt window.
 
-## 13. Chuẩn hóa và lỗi so khớp làm giảm không gian bí mật
+## 13. Normalization and matching bugs that shrink the secret space
 
-Verifier có thể vô tình chấp nhận nhiều giá trị hơn issuer dự định. Những lỗi này làm tăng khả năng đoán trúng dù nguồn sinh ban đầu đủ mạnh.
+A verifier may accidentally accept more values than the issuer intended. Such bugs raise guessing odds even when the initial generator is strong.
 
-Ví dụ cần xem xét:
+Examples to inspect:
 
-- Chỉ so một số ký tự đầu của token.
-- Cắt token theo giới hạn cột hoặc buffer rồi mới so.
-- Chuyển token phân biệt hoa thường thành chữ thường.
-- Xử lý ký tự null như điểm kết thúc ngoài ý muốn.
-- Parse OTP thành số làm mất độ dài và quy tắc số 0 ở đầu.
-- Chấp nhận một token mặc định khi trường token rỗng.
-- Bỏ qua kiểm tra chữ ký hoặc mục đích ở một nhánh lỗi.
-- Tách cache key và verifier theo hai cách chuẩn hóa khác nhau.
+- Comparing only the first few characters of a token.
+- Truncating a token to a column or buffer limit before comparing.
+- Lowercasing a case-sensitive token.
+- Treating a null character as an unintended string terminator.
+- Parsing an OTP as a number, losing length and leading-zero rules.
+- Accepting a default token when the token field is empty.
+- Skipping signature or purpose checks in an error branch.
+- Deriving cache keys and verifier lookups using different normalization rules.
 
-Một chiến lược test hiệu quả là giữ token đúng trong fixture, thay đổi một thành phần có ý nghĩa rồi quan sát rằng candidate đó không được xác minh. Cần biết phép thay đổi có tạo dữ liệu khác thực sự sau decode hay không.
+An effective testing strategy takes the valid token in the fixture, mutates one meaningful component, and observes that the candidate is not verified. You must know whether the mutation actually produces different decoded data.
 
-Một số decoder cho phép nhiều biểu diễn của cùng byte. Nếu sản phẩm chủ động hỗ trợ điều đó, không nhất thiết mọi biểu diễn thay thế đều phải bị từ chối. Khi ấy, cùng bí mật không được nhận thêm ngân sách hoặc vượt quy tắc dùng một lần do biểu diễn khác nhau.
+Some decoders permit multiple representations of the same bytes. If the product intentionally supports that, not every alternative representation must be rejected. In that case, the same secret must not receive extra budget or bypass single-use rules via different representations.
 
-Không cần ép thông báo công khai nói chính xác “sai chữ ký”, “sai tenant” hoặc “hết hạn”. Những phân loại đó có thể ở telemetry nội bộ, trong khi phản hồi công khai chỉ cung cấp mức chi tiết phù hợp với quyền hiện tại.
+Public error messages do not need to state specifically "bad signature," "wrong tenant," or "expired." Those classifications belong in internal telemetry, while public responses provide only the detail level appropriate to current authorization.
 
-## 14. Observability hỗ trợ test mà không làm lộ token
+## 14. Observability supporting tests without leaking tokens
 
-Một bản ghi kiểm thử hữu ích có thể chứa `runId`, tên scenario, định danh hồ sơ tổng hợp, node xử lý, loại quyết định, số slot đã dùng và mã lý do nội bộ đã được kiểm soát truy cập.
+A useful test record may contain `runId`, scenario name, synthetic profile identifier, handling node, decision type, slots consumed, and an access-controlled internal reason code.
 
-Tránh lưu candidate, token đúng, URL có token, mã OTP, địa chỉ nhận thật hoặc toàn bộ body lỗi. Đặc biệt chú ý access log của proxy, log debug của HTTP client và hệ thống đính kèm request khi test thất bại.
+Avoid storing candidates, valid tokens, URLs with tokens, OTP codes, real recipient addresses, or full error bodies. Pay special attention to proxy access logs, HTTP client debug logs, and request-attachment systems on test failure.
 
-Nếu cần liên kết các lần dùng cùng token, không mặc định một hash công khai của OTP ngắn là an toàn: người có log có thể thử toàn bộ không gian OTP ngoại tuyến. Có thể dùng định danh bản ghi hoặc cơ chế liên kết có khóa phù hợp, tùy mô hình đe dọa và quản lý khóa của hệ thống.
+If correlating repeated uses of the same token is needed, do not assume an unkeyed hash of a short OTP is safe: anyone with the logs can brute-force the entire OTP space offline. Use a record identifier or an appropriate keyed correlation mechanism, depending on the system's threat model and key management.
 
-Thiết kế telemetry không nên tạo một endpoint công khai để hỏi “verifier có được chạy không?”. Instrumentation phục vụ assertion cần nằm trong môi trường test hoặc công cụ nội bộ có quyền kiểm soát.
+Telemetry design must not expose a public endpoint to ask "did the verifier run?" Instrumentation supporting assertions belongs in the test environment or access-controlled internal tooling.
 
-Một assertion tốt cho case đoán sai có thể báo:
+A good assertion for a wrong-guess case can report:
 
 ```text
 scenario=wrong-valid-format
@@ -456,40 +456,40 @@ credentialChanged=false
 recoveryGrantDelta=1
 ```
 
-Thông tin này đã đủ chỉ ra lỗi cấp quyền. Không cần in candidate gây lỗi vào output CI.
+This information is sufficient to pinpoint the authorization bug. There is no need to print the failing candidate into CI output.
 
-## 15. Diễn giải kết quả và giới hạn của bằng chứng
+## 15. Interpreting results and limits of evidence
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Ba candidate sai bị từ chối, positive control thành công | Fixture kiểm tra đúng verifier và các case này không tạo quyền | Mọi token tương lai đều không dự đoán được |
-| Ngân sách năm slot giữ được khi gửi tám request qua hai node | Cấu hình và đường đi đã thử giữ được giới hạn trong thử nghiệm | Mọi topology và tình huống failover đều đúng |
-| Token đúng hết hạn bị từ chối | Case thời gian và trạng thái đã chuẩn bị hoạt động đúng | Không có endpoint khác bỏ qua hạn dùng |
-| Không thấy dữ liệu nhạy cảm trong output test | Các bề mặt log đã quan sát không lộ dữ liệu trong lần chạy | Tất cả log, trace và hệ thống bên thứ ba đều sạch |
-| Nguồn sinh dùng CSPRNG với không gian rõ ràng | Thiết kế nguồn sinh có cơ sở mật mã phù hợp | Token không bị rò rỉ hoặc cấp sai quyền |
+| Three wrong candidates rejected, positive control succeeded | Fixture tests the real verifier and these cases grant no authority | All future tokens are unpredictable |
+| Five-slot budget held when sending eight requests across two nodes | Tested configuration and path held the limit under test | Every topology and failover scenario is correct |
+| Expired valid token rejected | Prepared time and state case works properly | No other endpoint skips expiration |
+| No sensitive data seen in test output | Observed log surfaces did not leak data in this run | All logs, traces, and third-party systems are clean |
+| Generator uses CSPRNG with clear space | Generator design has appropriate cryptographic basis | Tokens are not leaked or misauthorized |
 
-Phân biệt kết quả thiết kế và kết quả chạy. Có source code minh họa trong tài liệu không có nghĩa test đã được triển khai hoặc thực thi trong module.
+Distinguish design review findings from execution results. Having illustrative source code in documentation does not mean the test has been implemented or run in the module.
 
-Một báo cáo thực thi nên ghi phiên bản build, profile policy, endpoint hoặc nhóm node thử nghiệm, số request thực gửi, số lần verifier chạy, snapshot trước/sau và các case chưa thực hiện. Nếu không đọc được nguồn grant có thẩm quyền thì ghi thiếu bằng chứng, không suy ra “không có tác động” từ việc HTTP trả lỗi.
+An execution report should record the build version, policy profile, tested endpoint or node group, actual requests sent, verifier invocation counts, before/after snapshots, and unexecuted cases. If an authoritative grant source cannot be read, record missing evidence rather than inferring "no impact" from an HTTP error response.
 
-Khi phát hiện lỗi, mô tả chuỗi nguyên nhân cụ thể. Ví dụ: “Bộ đếm lưu theo node, tám request được đưa vào verifier dù ngân sách hồ sơ là năm”. Cách mô tả này dẫn trực tiếp đến kiểm tra kho chung và thao tác admission nguyên tử.
+When a bug is found, describe the specific causal chain. For example: "Counter stored per node; eight requests entered the verifier despite a profile budget of five." This phrasing points directly toward checking the shared store and atomic admission.
 
-## 16. Tình huống thực hành: OTP recovery cho MFA bị chia ngân sách
+## 16. Practical scenario: MFA recovery OTP with a fragmented budget
 
-Một dịch vụ cho phép người mất thiết bị MFA nhận OTP qua kênh khôi phục đã đăng ký. Mỗi node có bộ đếm RAM cho phép năm lần xác minh. Khi chỉ kiểm tra tuần tự trên một node, test luôn đạt.
+A service allows users who lost an MFA device to receive an OTP via their registered recovery channel. Each node maintains an in-memory counter permitting five verification attempts. When tested sequentially on a single node, tests always pass.
 
-Môi trường triển khai có hai node. Cùng một recovery ID được gửi qua cả hai node và mỗi nơi cấp năm lượt riêng. Tổng ngân sách thực tế đã vượt giả định của thiết kế dù từng node đều báo “đã giới hạn”.
+The deployment environment has two nodes. The same recovery ID is sent across both nodes, and each node grants five separate attempts. The real total budget exceeded the design assumption even though each node reported "throttled."
 
-Một kế hoạch sửa và kiểm chứng có thể gồm:
+A remediation and verification plan may include:
 
-1. Xác định khóa ngân sách theo tenant và hồ sơ, cùng giới hạn tích lũy cần thiết cho issuance.
-2. Đặt admission vào kho dùng chung với thao tác nguyên tử.
-3. Kiểm tra đổi cookie, endpoint và node không tạo thêm ngân sách cho cùng phạm vi.
-4. Kiểm tra kho giới hạn bị lỗi không dẫn tới xác minh OTP không hạn chế.
-5. Kiểm tra token đúng trong ngân sách chỉ cấp capability recovery đã định.
-6. Kiểm tra capability đó không cho phép xóa MFA, đăng ký passkey hoặc cấp session vượt bước đã xác minh.
-7. Kiểm tra cơ chế hạn chế không khóa đăng nhập bình thường hoặc gây đình trệ recovery vô thời hạn.
+1. Define the budget key by tenant and profile, along with required cumulative issuance limits.
+2. Place admission in a shared store with atomic operations.
+3. Verify that changing cookies, endpoints, and nodes does not create additional budget for the same scope.
+4. Verify that a limit-store failure does not lead to unlimited OTP verification.
+5. Verify that a valid token within budget grants only the defined recovery capability.
+6. Verify that this capability does not allow deleting MFA, registering a passkey, or issuing a session beyond the verified step.
+7. Verify that throttling does not lock normal login or stall recovery indefinitely.
 
-Case này không cần thử hết một triệu OTP. Tám candidate sai được kiểm soát đã đủ tái hiện việc vượt ngân sách năm slot. Phép tính xác suất sau đó phải sử dụng ngân sách và số lần issuance thực tế, thay vì con số cấu hình trên một node.
+This case does not require trying one million OTPs. Eight controlled wrong candidates suffice to reproduce exceeding the five-slot budget. Subsequent probability calculations must use the actual effective budget and issuance counts rather than a single-node configuration number.
 
-Sau khi sửa, giữ lại cả positive control và negative control. Một hệ thống từ chối mọi người dùng có thể chặn được thử đoán nhưng không đáp ứng mục tiêu khôi phục tài khoản an toàn và sử dụng được.
+After fixing, retain both positive and negative controls. A system that rejects all users can block guessing yet fails to meet the goal of secure and usable account recovery.

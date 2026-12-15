@@ -1,73 +1,73 @@
-# Employment status – trạng thái việc làm trong nguồn dữ liệu nhân sự và IAM lifecycle
+# Employment status – working status in HR data sources and the IAM lifecycle
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **employment status** là gì, nguồn nào chịu trách nhiệm duy trì và tại sao trạng thái việc làm là tín hiệu quan trọng trong quản lý vòng đời danh tính.
-- Phân biệt trạng thái việc làm từ HRIS với trạng thái danh tính, trạng thái tài khoản tại IdP, khả năng đăng nhập và quyền thực tế tại ứng dụng.
-- Phân tích cách các trạng thái như **chờ nhận việc, đang làm việc, tạm nghỉ, bị tạm đình chỉ, đã nghỉ việc** ảnh hưởng đến quy trình **Joiner–Mover–Leaver (JML)**.
-- Thiết kế ánh xạ từ dữ liệu nhân sự đến hành động IAM có xét **thời điểm hiệu lực, loại hợp đồng, chính sách và mức rủi ro**, thay vì quy đổi máy móc từ một nhãn trạng thái.
-- Giải thích các biện pháp kiểm soát sai lệch dữ liệu, sự kiện trễ, quay lại làm việc, tài khoản mồ côi, phiên còn hiệu lực và kiểm toán thay đổi.
+- Explain what **employment status** is, which source is responsible for maintaining it, and why employment status is a critical signal in identity lifecycle management.
+- Distinguish employment status from the HRIS from identity status, IdP account status, login capability, and actual permissions in applications.
+- Analyze how statuses such as **pre-hire, active, on leave, suspended, and terminated** affect **Joiner–Mover–Leaver (JML)** workflows.
+- Design mappings from HR data to IAM actions that account for **effective time, contract type, policy, and risk level**, rather than mechanically converting a status label.
+- Explain controls for data discrepancies, late events, rehires, orphan accounts, live sessions, and change auditing.
 
-## 1. Employment status là gì?
+## 1. What is employment status?
 
-**Employment status (trạng thái việc làm)** mô tả **tình trạng quan hệ làm việc giữa một cá nhân và tổ chức tại một thời điểm hoặc trong một khoảng thời gian**, theo hồ sơ có thẩm quyền của bộ phận nhân sự hoặc hệ thống quản lý lực lượng lao động.
+**Employment status** describes **the state of the working relationship between an individual and an organization at a point in time or over a period**, according to the authoritative records of the HR department or workforce management system.
 
-Trong một hệ thống HRIS (Human Resources Information System), trường này có thể dùng để thể hiện một người **sắp nhận việc**, **đang làm**, **đang nghỉ phép/tạm nghỉ**, **đang bị tạm đình chỉ**, **đã kết thúc quan hệ làm việc** hoặc các trạng thái khác do tổ chức quy định. Có tổ chức dùng một trường đơn; nơi khác dùng kết hợp trạng thái, hành động nhân sự, ngày bắt đầu/kết thúc, loại lao động và lý do thay đổi.
+In an HRIS (Human Resources Information System), this field may indicate whether a person is **about to start**, **currently working**, **on leave / absent**, **suspended**, **terminated**, or other statuses defined by the organization. Some organizations use a single field; others use a combination of status, HR action, start/end dates, worker type, and reason for change.
 
-Trong **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, employment status là **tín hiệu nghiệp vụ đầu vào** cho hoạt động xác minh, tạo danh tính, cấp quyền, thay đổi quyền, rà soát và thu hồi quyền truy cập theo Joiner–Mover–Leaver. Việc sử dụng đúng trạng thái giúp giảm quyền tồn dư của người đã chuyển vai trò hoặc rời tổ chức.
+In **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, employment status is an **upstream business signal** for identity verification, identity creation, access provisioning, access modification, reviews, and access revocation under Joiner–Mover–Leaver. Using status accurately helps reduce residual access for people who have changed roles or left the organization.
 
-Tuy nhiên, **employment status không trực tiếp trả lời người đó được đăng nhập hay không**. Câu trả lời còn phụ thuộc chính sách, lịch sử phê duyệt, loại danh tính, thời điểm có hiệu lực và kết quả thực thi ở từng hệ thống.
+However, **employment status does not directly answer whether that person is allowed to sign in**. The answer also depends on policy, approval history, identity type, effective time, and execution outcomes in each system.
 
-Ví dụ: HRIS ghi một nhân viên đã nghỉ lúc 18:00. Đến 18:05, IdP đã khóa tài khoản nhưng một ứng dụng SaaS chưa nhận sự kiện SCIM và còn phiên truy cập. Khi đó:
+For example: HRIS records an employee leaving at 18:00. By 18:05, the IdP has locked the account, but a SaaS application has not yet received the SCIM event and still holds an active session. At that point:
 
-- **Trạng thái việc làm:** đã kết thúc.
-- **Trạng thái danh tính trong IAM:** đã bắt đầu hoặc hoàn tất quy trình Leaver, tùy mô hình.
-- **Trạng thái tài khoản tại IdP:** bị vô hiệu hóa.
-- **Trạng thái truy cập thực tế tại SaaS:** có thể vẫn còn hiệu lực.
+- **Employment status:** ended.
+- **Identity status in IAM:** Leaver workflow started or completed, depending on the model.
+- **Account status at IdP:** disabled.
+- **Actual access status in SaaS:** may still be active.
 
-Sự khác biệt này là lý do hệ thống cần lưu và đối soát nhiều lớp trạng thái.
+This difference is why systems must store and reconcile multiple status layers.
 
-## 2. Phân biệt employment status với các trường liên quan
+## 2. Distinguishing employment status from related fields
 
-| Trường/khái niệm | Mô tả | Nguồn thông tin thường gặp | Ví dụ |
+| Field / concept | Description | Common data source | Examples |
 | --- | --- | --- | --- |
-| **Employment status** | Tình trạng quan hệ việc làm theo thời gian | HRIS, hệ thống quản lý nhà thầu | ACTIVE, ON_LEAVE, TERMINATED |
-| **Worker type** | Loại quan hệ với tổ chức | HRIS/hợp đồng | EMPLOYEE, CONTRACTOR, INTERN |
-| **Employment action/event** | Sự kiện nhân sự làm thay đổi hồ sơ | HRIS | HIRE, TRANSFER, LEAVE_START, TERMINATION |
-| **Job/position status** | Trạng thái vị trí, chức vụ, đơn vị | HRIS, hệ thống tổ chức | Finance Analyst, Operations |
-| **Identity lifecycle status** | Trạng thái danh tính số do IAM quản lý | Identity registry/IGA | PENDING, ACTIVE, DEACTIVATING |
-| **Account status** | Tình trạng tài khoản tại một hệ thống | IdP, ứng dụng SaaS, directory | Enabled, disabled, locked |
-| **Authorization/entitlement** | Quyền cụ thể đang được cấp | RBAC/ABAC, ứng dụng, cloud IAM | CanReadInvoice, VPNAccess |
-| **Session/credential status** | Phiên hoặc phương tiện xác thực còn giá trị không | IdP, ứng dụng, quản lý secret | Valid, expired, revoked |
+| **Employment status** | State of the working relationship over time | HRIS, contractor management system | ACTIVE, ON_LEAVE, TERMINATED |
+| **Worker type** | Type of relationship with the organization | HRIS / contract | EMPLOYEE, CONTRACTOR, INTERN |
+| **Employment action/event** | HR event modifying the record | HRIS | HIRE, TRANSFER, LEAVE_START, TERMINATION |
+| **Job/position status** | Status of position, title, organizational unit | HRIS, organizational system | Finance Analyst, Operations |
+| **Identity lifecycle status** | Digital identity state managed by IAM | Identity registry / IGA | PENDING, ACTIVE, DEACTIVATING |
+| **Account status** | Account state in a specific system | IdP, SaaS app, directory | Enabled, disabled, locked |
+| **Authorization/entitlement** | Specific permissions currently granted | RBAC/ABAC, application, cloud IAM | CanReadInvoice, VPNAccess |
+| **Session/credential status** | Whether a session or authenticator remains valid | IdP, application, secret manager | Valid, expired, revoked |
 
-**Không nên đồng nhất các trường trên thành một cờ active duy nhất.** Ví dụ:
+**Do not collapse the fields above into a single active flag.** For example:
 
-- Nhân viên **ACTIVE** vẫn có thể bị khóa tài khoản vì sự cố bảo mật.
-- Nhân viên **ON_LEAVE** có thể cần quyền hạn chế, không nhất thiết bị vô hiệu hóa hoàn toàn.
-- Nhân viên **TERMINATED** có thể còn bản ghi danh tính lưu trữ để kiểm toán, nhưng không còn quyền đăng nhập.
-- Tài khoản **SCIM active = false** cho biết trạng thái của tài khoản SCIM trong ứng dụng đích, không phải định nghĩa độc lập về employment status của người lao động.
-- Nhân viên **ACTIVE** không mặc nhiên cần quyền quản trị hoặc quyền ở mọi ứng dụng.
+- An **ACTIVE** employee may still have their account locked due to a security incident.
+- An **ON_LEAVE** employee may need restricted access, not necessarily complete disabling.
+- A **TERMINATED** employee may retain an archived identity record for auditing, without login rights.
+- A **SCIM active = false** account indicates the state of the SCIM account in the target application, not an independent definition of the worker's employment status.
+- An **ACTIVE** employee does not automatically need admin rights or access to every application.
 
-## 3. Nguồn có thẩm quyền: HRIS và phạm vi trách nhiệm
+## 3. Authoritative source: HRIS and scope of responsibility
 
-### 3.1. Vì sao HRIS thường là nguồn đáng tin cho employment status?
+### 3.1. Why is HRIS usually a reliable source for employment status?
 
-HRIS thường có quy trình ghi nhận tuyển dụng, thay đổi nhân sự, nghỉ phép và chấm dứt quan hệ việc làm, kèm người tạo/phê duyệt và thời điểm hiệu lực. Vì vậy, tổ chức thường chọn HRIS làm **authoritative source** cho trạng thái việc làm của nhân viên.
+The HRIS typically has workflows for recording hires, personnel changes, leaves, and terminations, along with creator/approver details and effective times. Therefore, organizations commonly designate the HRIS as the **authoritative source** for employee working status.
 
-Tuy nhiên, tính có thẩm quyền chỉ áp dụng **trong phạm vi thông tin được tổ chức chỉ định**:
+However, authority applies only **within the scope of information designated by the organization**:
 
-- HRIS có thể là nguồn gốc **employment status**, ngày bắt đầu, ngày nghỉ, đơn vị công tác và người quản lý đối với **nhân viên**.
-- Hệ thống hợp đồng hoặc vendor management có thể là nguồn đáng tin hơn cho **nhà thầu, cộng tác viên và đối tác**.
-- Hệ thống service registry hoặc nền tảng hạ tầng mới là nguồn về **workload/service account**, vì tài khoản dịch vụ không có quan hệ tuyển dụng như con người.
-- IdP giữ thông tin **tài khoản, xác thực và chính sách đăng nhập**, nhưng không nhất thiết có quyền quyết định người đó còn làm việc hay không.
+- HRIS can be the source of truth for **employment status**, start date, end date, work unit, and manager for **employees**.
+- Contract or vendor management systems may be more authoritative for **contractors, collaborators, and partners**.
+- A service registry or infrastructure platform is the source for **workload/service accounts**, since service accounts do not have human employment relationships.
+- The IdP holds **account, authentication, and login policy** data, but does not necessarily have authority to decide whether a person is still employed.
 
-Cần quy định rõ ai **được cập nhật trạng thái**, ai **phê duyệt**, tình huống nào hệ thống khác được **tạm thời áp dụng biện pháp chặn khẩn cấp**, và cách đồng bộ trở lại khi nguồn nhân sự thay đổi.
+Organizations must specify who **may update status**, who **approves**, situations where another system may **temporarily apply emergency blocks**, and how to sync back when HR sources change.
 
-### 3.2. Chất lượng trường status không thể đánh giá độc lập
+### 3.2. Status quality cannot be evaluated in isolation
 
-Một giá trị employment status chỉ hữu ích khi đi cùng ngữ cảnh. Ví dụ:
+An employment status value is only useful with context. For example:
 
 ~~~yaml
 identityId: "person-48210"
@@ -84,149 +84,149 @@ sourceRecordVersion: 18
 sourceUpdatedAt: "2026-11-22T17:45:00+07:00"
 ~~~
 
-Đây là **mẫu dữ liệu minh họa**, không phải schema chuẩn của HRIS/SCIM. Tùy tổ chức có thể cần thêm loại hợp đồng, lịch sử thời gian hiệu lực, mã vị trí, người bảo lãnh, mức bảo đảm danh tính hoặc nguồn xác minh.
+This is an **illustrative data sample**, not a standard HRIS/SCIM schema. Depending on the organization, you may also need contract type, effective time history, position code, sponsor, identity assurance level, or verification source.
 
-Các trường thường quan trọng gồm:
+Commonly important fields include:
 
-| Trường | Vai trò | Nguy cơ nếu thiếu hoặc sai |
+| Field | Role | Risk if missing or wrong |
 | --- | --- | --- |
-| **sourcePersonId** | Đối chiếu chủ thể với hồ sơ HRIS | Tạo danh tính trùng hoặc thu hồi nhầm |
-| **identityId** | Liên kết danh tính nội bộ với nhiều tài khoản | Khó tìm mọi account liên quan khi Leaver |
-| **employmentStatus** | Biết quan hệ làm việc hiện tại | Kích hoạt/thu hồi truy cập không đúng |
-| **statusEffectiveAt** | Thời điểm trạng thái được áp dụng nghiệp vụ | Khóa quá sớm hoặc quá muộn |
-| **employmentStartAt / EndAt** | Xác định cửa sổ làm việc | Bỏ sót người sắp nghỉ hoặc hợp đồng hết hạn |
-| **workerType** | Áp chính sách theo loại quan hệ | Cấp quyền nhân viên cho nhà thầu |
-| **manager/sponsor** | Xác định người chịu trách nhiệm phê duyệt | Ngoại lệ không có chủ sở hữu |
-| **sourceRecordVersion** | Phân biệt sự kiện mới/cũ | Sự kiện trễ khôi phục quyền đã thu hồi |
-| **sourceUpdatedAt** | Phục vụ đồng bộ, chẩn đoán độ trễ | Không phát hiện dữ liệu cũ |
+| **sourcePersonId** | Match subject against HRIS record | Duplicate identities or mistaken revocations |
+| **identityId** | Link internal identity to multiple accounts | Hard to find all related accounts on Leaver |
+| **employmentStatus** | Know current working relationship | Incorrectly activating or revoking access |
+| **statusEffectiveAt** | Time when status takes effect in business terms | Locking too early or too late |
+| **employmentStartAt / EndAt** | Define employment window | Missing upcoming departures or expired contracts |
+| **workerType** | Apply policy per relationship type | Granting employee rights to contractors |
+| **manager/sponsor** | Identify person accountable for approvals | Exceptions lacking an owner |
+| **sourceRecordVersion** | Distinguish newer vs. older events | Late event restores revoked access |
+| **sourceUpdatedAt** | Support sync and latency diagnostics | Failure to detect stale data |
 
-Không được mặc định email là khóa danh tính: email và tên có thể thay đổi, đôi khi được cấp lại. Nên dùng **định danh nội bộ ổn định, không tái sử dụng cho người khác** và bản đồ liên kết sang ID của HRIS, IdP cùng ứng dụng đích.
+Do not assume email is an identity key: emails and names can change and are sometimes reassigned. Use a **stable internal identifier not reused for another person** along with a link map to HRIS, IdP, and target application IDs.
 
-## 4. Các trạng thái employment thường gặp
+## 4. Common employment statuses
 
-**Không có một tập tên trạng thái thống nhất áp dụng cho mọi HRIS.** Hệ thống có thể dùng mã số, tiếng địa phương hoặc nhiều trường kết hợp. Bảng dưới đây trình bày một **từ vựng chuẩn hóa nội bộ mang tính ví dụ**, cần ánh xạ theo chính sách tổ chức.
+**There is no unified set of status names applicable to every HRIS.** Systems may use numeric codes, local languages, or multiple combined fields. The table below presents an **illustrative internal normalized vocabulary** that must be mapped according to organizational policy.
 
-| Trạng thái minh họa | Ý nghĩa nghiệp vụ | Hướng xử lý IAM thường cần xét |
+| Illustrative status | Business meaning | IAM handling typically required |
 | --- | --- | --- |
-| **PRE_HIRE / PENDING** | Có hồ sơ tuyển dụng, ngày bắt đầu chưa đến hoặc chưa hoàn tất xác minh | Chuẩn bị danh tính/account theo quyền hạn được phê duyệt; chưa mặc định mở mọi truy cập |
-| **ACTIVE** | Quan hệ việc làm đang có hiệu lực | Cho phép đánh giá cấp quyền phù hợp vai trò, mức bảo đảm và chính sách |
-| **ON_LEAVE** | Tạm nghỉ hoặc vắng mặt, có thể còn quan hệ việc làm | Áp chính sách theo loại nghỉ, thời hạn và mức nhạy cảm; có thể giữ, hạn chế hoặc chặn một số quyền |
-| **SUSPENDED** | Bị tạm đình chỉ theo quy trình nghiệp vụ | Xem xét hạn chế/khóa truy cập kịp thời theo quyết định có thẩm quyền; giữ bằng chứng |
-| **TERMINATED / SEPARATED** | Quan hệ làm việc đã chấm dứt | Kích hoạt Leaver, thu hồi quyền, xử lý account/credential/session và xác minh kết quả |
-| **INACTIVE / ARCHIVED** | Có thể chỉ là trạng thái hồ sơ lưu trữ | Không dùng để suy đoán quan hệ làm việc nếu hệ thống gốc chưa định nghĩa rõ |
+| **PRE_HIRE / PENDING** | Hiring record exists, start date not yet reached or verification incomplete | Prepare identity/account per approved permissions; do not open all access by default |
+| **ACTIVE** | Working relationship is in effect | Allow provisioning evaluation matching role, assurance level, and policy |
+| **ON_LEAVE** | Temporary leave or absence; working relationship may remain | Apply policy based on leave type, duration, and sensitivity; may keep, restrict, or block certain access |
+| **SUSPENDED** | Temporarily suspended per business process | Evaluate timely restriction/locking per authoritative decision; retain evidence |
+| **TERMINATED / SEPARATED** | Working relationship has ended | Trigger Leaver, revoke permissions, handle accounts/credentials/sessions, and verify results |
+| **INACTIVE / ARCHIVED** | May simply be an archived record status | Do not infer working relationship if the source system has not defined it clearly |
 
-**Rehire (tái tuyển dụng)** thường là **sự kiện**, không nhất thiết là một trạng thái kéo dài. Một người có thể đi từ TERMINATED đến ACTIVE thông qua hồ sơ mới hoặc lịch sử quan hệ làm việc, nhưng việc khôi phục quyền phải theo phê duyệt hiện tại. Tương tự, **TRANSFER** là sự kiện thay đổi công việc và thường không làm employment status rời ACTIVE.
+**Rehire** is usually an **event**, not necessarily a long-lived status. A person may move from TERMINATED to ACTIVE via a new record or employment history, but restoring access must follow current approvals. Similarly, **TRANSFER** is a job change event and usually does not move employment status out of ACTIVE.
 
-### 4.1. Các tình huống làm thay đổi cách diễn giải
+### 4.1. Scenarios that alter interpretation
 
-**Tạm nghỉ có hưởng lương hoặc nghỉ theo chế độ:** nhân viên có thể vẫn thuộc doanh nghiệp và có quyền dùng dịch vụ nhân sự, nhưng truy cập hệ thống sản xuất hoặc dữ liệu nhạy cảm có thể cần hạn chế. Phạm vi phụ thuộc chính sách và quy định áp dụng; không nên mặc định mọi ON_LEAVE đều là Leaver.
+**Paid leave or statutory leave:** an employee may still belong to the company and retain access to HR self-service, while access to production systems or sensitive data may need restriction. Scope depends on policy and applicable rules; do not default every ON_LEAVE to Leaver.
 
-**Tạm đình chỉ:** nếu trạng thái SUSPENDED được dùng cho quyết định nhân sự có tác động đến truy cập, IAM cần nhận sự kiện ưu tiên và có khả năng chặn nhanh. Tuy nhiên một số hệ thống dùng "suspended" để mô tả **khóa tài khoản kỹ thuật** chứ không phải trạng thái việc làm; phải xác nhận nghĩa của nguồn.
+**Suspension:** if SUSPENDED is used for HR decisions impacting access, IAM must receive the event with priority and be able to block quickly. However, some systems use "suspended" to describe a **technical account lock** rather than employment status; verify the source's meaning.
 
-**Hết hạn hợp đồng nhà thầu:** hồ sơ có thể không nằm trong HRIS nhân viên. Nếu chỉ quét bảng nhân sự, IAM có thể bỏ sót hoàn toàn đối tượng này. Cần định nghĩa nguồn riêng và ngày hết hạn có hiệu lực.
+**Contractor contract expiration:** records might not reside in the employee HRIS. Scanning only the employee table can miss this group entirely. Define separate sources and effective expiration dates.
 
-**Nhân viên chuyển vai trò:** employment status vẫn ACTIVE nhưng bộ phận, địa điểm, người quản lý, dự án hoặc chức vụ thay đổi; đây vẫn là một sự kiện **Mover** cần tính lại quyền.
+**Employee role transfer:** employment status stays ACTIVE while department, location, manager, project, or job title changes; this is still a **Mover** event requiring permission recalculation.
 
-**Nghỉ việc có thông báo trước:** HRIS có thể biết ngày nghỉ trong tương lai từ nhiều ngày trước. Hệ thống cần lên lịch thu hồi tại thời điểm chính sách yêu cầu, đồng thời cho phép xử lý khẩn cấp khi có chỉ thị có thẩm quyền.
+**Advance notice of departure:** HRIS may know a future termination date days ahead. The system must schedule revocation at the policy-required time while still allowing emergency execution upon authoritative instruction.
 
-## 5. Từ employment status đến Joiner–Mover–Leaver
+## 5. From employment status to Joiner–Mover–Leaver
 
 ~~~mermaid
 flowchart LR
-  A["HRIS / Nguồn hợp đồng"] -->|"Trạng thái + thời điểm hiệu lực"| B["Bộ chuẩn hóa sự kiện nhân sự"]
-  B -->|"HIRE / UPDATE / LEAVE / TERMINATE"| C["Điều phối JML / IGA"]
-  C -->|"Quy tắc, approval, least privilege"| D["Identity registry / IdP"]
-  D -->|"SSO / authentication"| E["Ứng dụng"]
-  C -->|"SCIM / API provisioning"| E
-  C -->|"Role / entitlement"| F["Cloud / VPN / hệ thống khác"]
+  A["HRIS / Contract source"] -->|"Status + effective time"| B["HR event normalizer"]
+  B -->|"HIRE / UPDATE / LEAVE / TERMINATE"| C["JML / IGA orchestrator"]
+  C -->|"Rules, approval, least privilege"| D["Identity registry / IdP"]
+  D -->|"SSO / authentication"| E["Applications"]
+  C -->|"SCIM / provisioning API"| E
+  C -->|"Roles / entitlements"| F["Cloud / VPN / other systems"]
   E -->|"Observed account & session state"| G["Reconciliation"]
   F -->|"Observed access state"| G
-  G -->|"Sai lệch / exception"| C
+  G -->|"Discrepancies / exceptions"| C
   C --> H["Audit trail / SIEM"]
   D --> H
   E --> H
 ~~~
 
-Có thể diễn giải quy trình thành ba loại sự kiện:
+The workflow can be broken into three event types:
 
-### 5.1. Joiner: trạng thái chuyển sang có hiệu lực làm việc
+### 5.1. Joiner: status transitions to active employment
 
-Với người mới gia nhập, employment status và các trường bắt đầu là cơ sở để quyết định **khi nào kích hoạt danh tính** và **có đủ điều kiện cấp quyền hay chưa**.
+For newcomers, employment status and start fields determine **when to activate the identity** and **whether eligibility for provisioning is met**.
 
-Các câu hỏi bắt buộc:
+Mandatory questions:
 
-1. Hồ sơ nguồn có đáng tin, đã xác minh danh tính và xác định trùng hồ sơ chưa?
-2. Ngày có hiệu lực là lúc nào? Việc chuẩn bị tài khoản trước ngày bắt đầu có được phép không?
-3. Người đó là nhân viên, nhà thầu hay đối tác? Ai phê duyệt quyền?
-4. Vai trò/thuộc tính nào được dùng làm mặc định? Quyền nhạy cảm có cần phê duyệt riêng không?
-5. Ứng dụng đích đã tạo tài khoản và cấp quyền thật hay chỉ xác nhận đã nhận lệnh?
+1. Is the source record trustworthy, with identity verified and duplicate checks completed?
+2. What is the effective date? Is pre-provisioning accounts before the start date permitted?
+3. Is the person an employee, contractor, or partner? Who approves permissions?
+4. Which roles/attributes are used as defaults? Does sensitive access require separate approval?
+5. Has the target application actually created the account and granted permissions, or only acknowledged receiving the command?
 
-Ví dụ, HRIS chuyển một nhân viên từ PRE_HIRE sang ACTIVE lúc 08:00 ngày bắt đầu. IAM có thể kích hoạt IdP, thiết lập MFA, cấp quyền cơ bản theo RBAC và đồng bộ SCIM đến các ứng dụng. Nếu tài khoản đã được chuẩn bị trước đó thì cần **kích hoạt có kiểm soát** thay vì tạo tài khoản trùng.
+For example, HRIS transitions an employee from PRE_HIRE to ACTIVE at 08:00 on the start date. IAM can enable the IdP account, enforce MFA, grant baseline RBAC permissions, and sync SCIM to applications. If an account was pre-created earlier, perform **controlled activation** rather than creating a duplicate account.
 
-### 5.2. Mover: trạng thái không đổi vẫn có thể cần thu hồi quyền
+### 5.2. Mover: unchanged status can still require access revocation
 
-Một sai lầm thường gặp là chỉ lắng nghe thay đổi trường employmentStatus. Khi nhân viên đổi từ Support sang Finance, **employmentStatus vẫn ACTIVE**, nhưng **department/job/manager** đã đổi. Nếu bộ điều phối chỉ nhận sự kiện active → inactive, nó sẽ bỏ qua Mover.
+A common mistake is listening only for changes to the employmentStatus field. When an employee moves from Support to Finance, **employmentStatus remains ACTIVE**, yet **department/job/manager** have changed. If the orchestrator only listens for active → inactive events, it will miss Movers.
 
-Cách xử lý:
+How to handle:
 
-- Đọc sự kiện thay đổi thuộc tính có ảnh hưởng đến authorization.
-- Tính lại **desired entitlements** từ vai trò hiện tại, thuộc tính ABAC, điều kiện rủi ro và các phê duyệt.
-- So sánh với **observed entitlements** ở IdP, ứng dụng và hạ tầng.
-- Gỡ quyền không còn cần thiết, cấp quyền mới theo chính sách và kiểm tra phân tách nhiệm vụ (Segregation of Duties – SoD).
-- Xác minh các quyền cấp trực tiếp tại ứng dụng và phiên/token có thể giữ claim cũ.
+- Read attribute-change events that affect authorization.
+- Recompute **desired entitlements** from current role, ABAC attributes, risk conditions, and approvals.
+- Compare with **observed entitlements** in the IdP, applications, and infrastructure.
+- Remove unneeded old permissions, grant new ones per policy, and check Segregation of Duties (SoD).
+- Verify directly assigned application permissions and sessions/tokens that might retain old claims.
 
-**Employment status ACTIVE không đồng nghĩa bộ quyền trước đây còn hợp lệ.** Việc gỡ quyền cũ là một phần bắt buộc của Mover.
+**An ACTIVE employment status does not mean the prior permission set remains valid.** Removing old permissions is a mandatory part of Mover.
 
-### 5.3. Leaver: trạng thái kết thúc quan hệ làm việc
+### 5.3. Leaver: status indicating end of working relationship
 
-Khi quan hệ làm việc kết thúc hoặc hợp đồng hết hạn, sự kiện cần kích hoạt quy trình offboarding theo mức rủi ro. Thao tác thường bao gồm:
+When an employment relationship ends or a contract expires, the event must trigger offboarding workflows according to risk level. Typical actions include:
 
-1. Xác định thời điểm chấm dứt hiệu lực và mức ưu tiên.
-2. Khóa đường đăng nhập mới ở IdP khi chính sách yêu cầu.
-3. Gửi yêu cầu deprovision đến hệ thống đích qua SCIM/API hoặc quy trình thủ công.
-4. Thu hồi nhóm, role, quyền cục bộ, quyền cloud, VPN, tài khoản quản trị và ngoại lệ tạm thời.
-5. Xử lý session, refresh token, khóa SSH, chứng chỉ hoặc API key thuộc phạm vi người đó.
-6. Đối soát trạng thái thực tế; cảnh báo và xử lý hệ thống chưa xác nhận hoàn tất.
-7. Giữ bằng chứng phê duyệt, thời điểm và kết quả thu hồi cho kiểm toán.
+1. Determine effective termination time and priority level.
+2. Block new login paths at the IdP when policy requires.
+3. Send deprovision requests to target systems via SCIM/API or manual procedures.
+4. Revoke groups, roles, local permissions, cloud access, VPN, admin accounts, and temporary exceptions.
+5. Handle active sessions, refresh tokens, SSH keys, certificates, or API keys within the person's scope.
+6. Reconcile actual state; alert and remediate systems that have not confirmed completion.
+7. Retain approval evidence, timestamps, and revocation outcomes for audit.
 
-**Khóa IdP không đảm bảo mọi ứng dụng tự hủy phiên đang tồn tại.** Tương tự, SCIM không mặc nhiên quản lý mọi entitlement và token đặc thù. Vì vậy, employmentStatus = TERMINATED chỉ là **sự kiện kích hoạt**, không phải bằng chứng quyền truy cập đã bị thu hồi ở mọi nơi.
+**Locking the IdP does not guarantee every application terminates existing sessions.** Likewise, SCIM does not inherently manage every custom entitlement and token. Therefore, employmentStatus = TERMINATED is only a **trigger event**, not proof that access has been revoked everywhere.
 
-## 6. Chuẩn hóa status và chính sách ánh xạ
+## 6. Normalizing status and mapping policies
 
-### 6.1. Chuẩn hóa nghĩa trước khi viết quy tắc
+### 6.1. Standardize meanings before writing rules
 
-Hai HRIS có thể cùng dùng "INACTIVE" nhưng ý nghĩa khác nhau; một bên chỉ trạng thái nghỉ việc, bên kia chỉ bản ghi tạm ẩn. Hệ thống IAM cần một **lớp ánh xạ rõ ràng theo từng nguồn và phiên bản schema**.
+Two HRIS platforms may both use "INACTIVE" with different meanings; one indicates termination, the other a temporarily hidden record. The IAM system needs an **explicit mapping layer per source and schema version**.
 
-Ví dụ bảng ánh xạ nội bộ:
+Example internal mapping table:
 
-| Raw HR value (minh họa) | Employment status chuẩn hóa | Sự kiện IAM dự kiến | Điều kiện bổ sung |
+| Raw HR value (illustrative) | Normalized employment status | Expected IAM event | Additional conditions |
 | --- | --- | --- | --- |
-| Hired – future | PRE_HIRE | PREPARE_JOINER | Xác nhận nguồn, ngày bắt đầu, điều kiện cấp trước |
-| Employed | ACTIVE | ACTIVATE / REVIEW | Đã đến ngày hiệu lực, kiểm tra hồ sơ |
-| Leave of absence | ON_LEAVE | ACCESS_REVIEW / RESTRICT | Loại nghỉ, thời hạn, chính sách |
-| Suspension | SUSPENDED | RESTRICT / SUSPEND | Phê duyệt, mức rủi ro, tính khẩn cấp |
-| Separation effective | TERMINATED | START_LEAVER | Thời điểm hiệu lực, danh mục hệ thống |
-| Internal transfer | ACTIVE (không đổi) | PROCESS_MOVER | Department, role, manager hoặc location thay đổi |
+| Hired – future | PRE_HIRE | PREPARE_JOINER | Confirm source, start date, pre-provisioning rules |
+| Employed | ACTIVE | ACTIVATE / REVIEW | Effective date reached, record verified |
+| Leave of absence | ON_LEAVE | ACCESS_REVIEW / RESTRICT | Leave type, duration, policy |
+| Suspension | SUSPENDED | RESTRICT / SUSPEND | Approval, risk level, urgency |
+| Separation effective | TERMINATED | START_LEAVER | Effective time, system inventory |
+| Internal transfer | ACTIVE (unchanged) | PROCESS_MOVER | Department, role, manager, or location changed |
 
-Đây **không phải định nghĩa tiêu chuẩn** của các từ khóa trong mọi HRIS. Đội quản trị dữ liệu nhân sự và IAM phải thống nhất nghĩa trước khi triển khai, kèm cách xử lý **unknown/missing values**.
+This is **not a standard definition** of keywords across every HRIS. HR data governance and IAM teams must agree on meanings before deployment, including handling **unknown/missing values**.
 
-### 6.2. Không chuyển trực tiếp status thành bật/tắt tài khoản
+### 6.2. Do not map status directly to enable/disable account
 
-Một quy tắc máy móc như "ACTIVE thì enable, ngược lại disable" có thể:
+A rigid rule like "if ACTIVE then enable, else disable" can:
 
-- Vô hiệu hóa nhầm người đang nghỉ hợp lệ.
-- Khôi phục tài khoản bị khóa do bảo mật chỉ vì HRIS vẫn ghi ACTIVE.
-- Bỏ qua Mover vì trạng thái ACTIVE không thay đổi.
-- Mở lại quyền cũ khi rehire mà không đánh giá mới.
-- Để nhà thầu vẫn truy cập khi nguồn hợp đồng không có bản ghi HRIS.
+- Mistakenly disable someone on legitimate leave.
+- Re-enable an account locked for security reasons merely because HRIS still shows ACTIVE.
+- Skip Movers because ACTIVE status did not change.
+- Reopen old permissions upon rehire without fresh evaluation.
+- Leave contractors with access when contract sources have no HRIS record.
 
-Nên tách ít nhất **ba tầng quyết định**:
+Separate at least **three decision layers**:
 
-1. **Định nghĩa nghiệp vụ:** employment status, loại lao động và ngày hiệu lực nói điều gì?
-2. **Quyết định IAM:** với loại danh tính và chính sách hiện hành, cần tạo/khóa account, rà soát hay điều chỉnh quyền nào?
-3. **Thực thi và xác minh:** IdP, ứng dụng và hạ tầng thực tế có thực hiện đúng quyết định không?
+1. **Business definition:** what do employment status, worker type, and effective dates say?
+2. **IAM decision:** given identity type and current policy, which accounts should be created/locked, reviewed, or which permissions adjusted?
+3. **Execution and verification:** did the IdP, applications, and infrastructure actually enforce the decision?
 
-Ví dụ mã giả minh họa:
+Illustrative pseudocode example:
 
 ~~~text
 function evaluateEmploymentChange(oldRecord, newRecord, policy, now):
@@ -259,38 +259,38 @@ function evaluateEmploymentChange(oldRecord, newRecord, policy, now):
     return RECORD_AND_MONITOR
 ~~~
 
-Các tên hàm và trạng thái trong đoạn mã là **mã giả**, không tương ứng với API HRIS, SCIM hay thư viện cụ thể. Quy tắc thực tế phải xem cả ngày hiệu lực tương lai, quyết định khẩn cấp, thời gian nghỉ, quyền riêng theo dự án và trạng thái thực thi đã xảy ra.
+Function names and statuses in this snippet are **pseudocode**, not corresponding to specific HRIS, SCIM, or library APIs. Actual rules must account for future effective dates, emergency decisions, leave periods, project-specific permissions, and execution states already reached.
 
-### 6.3. Trường hợp status không xác định
+### 6.3. Handling unknown statuses
 
-Nếu nhận một raw status mới mà hệ thống chưa biết, không nên âm thầm mặc định là ACTIVE. Cần:
+If an unrecognized raw status arrives, do not silently default it to ACTIVE. Instead:
 
-- Ghi nhận raw value, source, mã sự kiện và phiên bản schema.
-- Đánh dấu **mapping exception** để người có trách nhiệm xác định.
-- Tránh tự cấp thêm quyền khi thiếu căn cứ.
-- Áp dụng biện pháp an toàn theo chính sách và mức rủi ro, đặc biệt với quyền nhạy cảm.
-- Bảo đảm không chặn oan hoặc ngừng dịch vụ do giá trị dữ liệu thiếu nhất thời; cần luồng xử lý ngoại lệ rõ ràng.
+- Record the raw value, source, event ID, and schema version.
+- Flag a **mapping exception** for the accountable owner to clarify.
+- Avoid automatically granting additional access without basis.
+- Apply safety measures per policy and risk level, especially for sensitive access.
+- Ensure transient missing data values do not cause wrongful lockouts or service outages; maintain clear exception workflows.
 
-## 7. Thời điểm hiệu lực quan trọng hơn thời điểm hệ thống nhận dữ liệu
+## 7. Effective time matters more than when the system receives data
 
-Một record có thể mô tả sự kiện sắp xảy ra hoặc đã xảy ra. Các mốc cần tách biệt:
+A record may describe an upcoming or past event. Milestones to separate:
 
-| Mốc thời gian | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| **eventOccurredAt** | Khi sự kiện nhân sự được ghi nhận hoặc phát sinh |
-| **statusEffectiveAt** | Khi trạng thái mới có hiệu lực theo nghiệp vụ |
-| **publishedAt** | Khi nguồn phát hành sự kiện cho hệ thống khác |
-| **receivedAt** | Khi bộ điều phối IAM nhận sự kiện |
-| **appliedAt** | Khi tài khoản/quyền tại hệ thống đích thực sự đổi |
-| **verifiedAt** | Khi hệ thống kiểm tra và xác nhận trạng thái cuối |
+| **eventOccurredAt** | When the HR event was recorded or originated |
+| **statusEffectiveAt** | When the new status takes effect in business terms |
+| **publishedAt** | When the source emitted the event to other systems |
+| **receivedAt** | When the IAM orchestrator received the event |
+| **appliedAt** | When the account/permissions in the target system actually changed |
+| **verifiedAt** | When the system checked and confirmed the final state |
 
-Ví dụ, phòng nhân sự nhập ngày nghỉ là **30/11/2026, 18:00** vào ngày **23/11/2026**. Hệ thống IAM nhận thông báo sớm nên có thể lập lịch Leaver. Nếu khóa mọi account ngay ngày 23/11 chỉ vì có bản ghi "separation", sẽ chặn sai quyền của người vẫn đang làm việc. Ngược lại, nếu 30/11 đã qua mà ứng dụng đích chưa vô hiệu hóa, phải cảnh báo và xử lý tồn dư.
+For example, HR enters a termination date of **30/11/2026, 18:00** on **23/11/2026**. The IAM system receives early notice so it can schedule the Leaver workflow. Locking all accounts immediately on 23/11 just because a "separation" record exists would wrongly block someone still working. Conversely, if 30/11 passes and target apps have not disabled access, alert and remediate the residue.
 
-**Lưu ý múi giờ:** dùng timestamp có offset hoặc múi giờ xác định, và quy ước rõ ngày kết thúc có nghĩa là **đầu ngày**, **cuối ngày** hay **thời điểm cụ thể**. Một trường ngày không có giờ, nếu hiểu sai, có thể dẫn đến thu hồi chậm nhiều giờ.
+**Time zone note:** use timestamps with offsets or explicit time zones, and clearly agree whether an end date means **start of day**, **end of day**, or a **specific instant**. A date field without time, if misinterpreted, can delay revocation by many hours.
 
-### 7.1. Sự kiện đến muộn, lặp hoặc sai thứ tự
+### 7.1. Late, duplicate, and out-of-order events
 
-Chuỗi ví dụ:
+Example sequence:
 
 ~~~text
 Event 101: ACTIVE, department=Support, effectiveAt=2026-11-10
@@ -298,64 +298,64 @@ Event 102: ACTIVE, department=Finance, effectiveAt=2026-11-20
 Event 103: TERMINATED, effectiveAt=2026-11-23 18:00
 
 Delivery order:
-  102 -> 103 -> 101 (trễ)
+  102 -> 103 -> 101 (late)
 
 Expected:
-  101 không được khôi phục department cũ hoặc quyền Support
-  103 phải được xử lý tại thời điểm hiệu lực theo chính sách
+  101 must not restore old department or Support permissions
+  103 must be processed at effective time per policy
 ~~~
 
-Để tránh phục hồi quyền sai:
+To avoid wrongly restoring access:
 
-- Dùng **event ID** và **version/sequence** để phát hiện sự kiện trùng hoặc cũ.
-- Áp dụng **idempotency**: xử lý lại cùng sự kiện không tạo account trùng hoặc tăng quyền.
-- Quản lý trạng thái theo thời gian hiệu lực và lịch sử thay đổi, không đơn giản lấy sự kiện đến sau cùng làm mới nhất.
-- Retry lỗi tạm thời, có hàng đợi lỗi và người chịu trách nhiệm xử lý.
-- Định kỳ **reconciliation** giữa HRIS/nguồn nhân sự, IAM và ứng dụng đích.
+- Use **event ID** and **version/sequence** to detect duplicate or stale events.
+- Apply **idempotency**: reprocessing the same event does not create duplicate accounts or elevate access.
+- Manage state by effective time and change history, rather than simply treating the last-arriving event as newest.
+- Retry transient failures, with dead-letter queues and accountable owners.
+- Perform periodic **reconciliation** between HRIS/HR sources, IAM, and target applications.
 
-Không phải mọi nguồn dữ liệu đều cấp số version có tính tăng đơn điệu. Khi đó cần xác định quy tắc nhất quán từ source record, transaction ID và lịch sử phiên bản có thể kiểm tra; chỉ dùng timestamp nhận sự kiện thường không đủ.
+Not all data sources provide monotonically increasing version numbers. In such cases, establish consistency rules using source records, transaction IDs, and verifiable version history; event receipt timestamps alone are generally insufficient.
 
-## 8. Employment status trong IdP, SSO, SCIM, RBAC và ABAC
+## 8. Employment status in IdP, SSO, SCIM, RBAC, and ABAC
 
-### 8.1. IdP và SSO
+### 8.1. IdP and SSO
 
-IdP có thể lưu thuộc tính employment status hoặc nhóm được dẫn xuất từ HRIS, sau đó phát hành thông tin phù hợp trong quá trình xác thực/federation. Tuy nhiên:
+The IdP can store employment status attributes or groups derived from HRIS and issue relevant details during authentication/federation. However:
 
-- **SSO** giúp ứng dụng tin vào kết quả đăng nhập từ IdP; nó không tự biết toàn bộ thay đổi HRIS.
-- Nhóm/claim trong token phản ánh một thời điểm phát hành; khi HRIS chuyển trạng thái, **token đã phát hành có thể chưa đổi**.
-- Tài khoản bị vô hiệu hóa tại IdP thường ảnh hưởng đăng nhập mới; phiên còn sống tại ứng dụng đích phải được đánh giá theo cơ chế riêng.
-- Không nên coi một claim đơn lẻ như employmentStatus là nguồn đáng tin nếu chưa quản trị nguồn phát hành, thời gian hiệu lực và ngữ cảnh tin cậy.
+- **SSO** helps applications trust login assertions from the IdP; it does not automatically know all HRIS changes.
+- Groups/claims in tokens reflect the time of issuance; when HRIS changes status, **already-issued tokens may not have updated yet**.
+- Account disabling at the IdP typically affects new logins; active sessions in target applications must be evaluated using their own mechanisms.
+- Do not trust a single claim like employmentStatus without governing the issuer, validity period, and trust context.
 
 ### 8.2. SCIM
 
-SCIM là cơ chế chuẩn hóa **quản lý tài nguyên người dùng/nhóm** giữa các hệ thống tương thích. Thuộc tính SCIM phổ biến như **active** thể hiện tình trạng account/user resource tại hệ thống đích, không nên hiểu là trường employment status nghiệp vụ của HRIS.
+SCIM is a standard mechanism for **managing user/group resources** across compatible systems. Common SCIM attributes such as **active** represent the state of the account/user resource in the target system and must not be conflated with the HRIS business employment status field.
 
-Một mapping ví dụ:
+An example mapping:
 
 ~~~text
 HRIS: employmentStatus=TERMINATED
-       statusEffectiveAt đã tới
+       statusEffectiveAt reached
           |
           v
-IAM:  quyết định LEAVER được phê duyệt/áp dụng
+IAM:  LEAVER decision approved/applied
           |
           v
-SCIM: cập nhật User.active=false tại ứng dụng hỗ trợ
+SCIM: update User.active=false in supported app
           |
           v
-Target: kiểm tra tài khoản bị vô hiệu hóa
+Target: verify account disabled
           |
           v
-IAM:  đối soát session/token/role còn tồn tại
+IAM:  reconcile remaining sessions/tokens/roles
 ~~~
 
-Cần xử lý lỗi SCIM/API, việc ứng dụng chỉ hỗ trợ một phần, khác biệt giữa vô hiệu hóa và xóa, quyền được cấp cục bộ và phiên không bị thu hồi. **SCIM trả thành công không có nghĩa mọi phương thức truy cập đã chấm dứt.**
+Handle SCIM/API failures, partial application support, differences between disable and delete, locally granted roles, and unrevoked sessions. **SCIM returning success does not mean all access paths have ended.**
 
 ### 8.3. RBAC/ABAC
 
-**RBAC** dùng vai trò để cấp quyền, ví dụ người thuộc bộ phận Finance và có job role phù hợp được gán nhóm xem hóa đơn. Employment status giúp xác định danh tính còn có cơ sở nghiệp vụ để giữ role hay không.
+**RBAC** uses roles to grant access; for example, someone in Finance with the right job role is assigned the invoice-viewing group. Employment status helps confirm the identity still has a business basis to hold the role.
 
-**ABAC** dùng thuộc tính chủ thể, tài nguyên, hành động và ngữ cảnh, ví dụ:
+**ABAC** uses subject, resource, action, and context attributes, for example:
 
 ~~~text
 PERMIT invoice.read WHEN
@@ -367,65 +367,65 @@ PERMIT invoice.read WHEN
 ELSE DENY
 ~~~
 
-Đây chỉ là **mã giả chính sách**. Trong hệ thống thực tế, policy còn cần xác định nguồn thuộc tính, độ mới, ngoại lệ có phê duyệt, phạm vi dữ liệu và cách xử lý nếu không tra được trạng thái.
+This is only **policy pseudocode**. In real systems, policies must also define attribute sources, freshness, approved exceptions, data scopes, and how to handle unavailable statuses.
 
-Một số lỗi có thể phát sinh:
+Errors that can occur:
 
-- Tài khoản vẫn mang role cũ dù HRIS đã chuyển department.
-- ABAC dùng thuộc tính đã lưu từ token cũ sau khi người dùng đổi trạng thái.
-- Policy coi **ACTIVE** là đủ để có quyền, bỏ qua yêu cầu phê duyệt hoặc điều kiện tài nguyên.
-- Luồng rehire bật lại toàn bộ role cũ của giai đoạn làm việc trước.
+- Accounts still carry old roles even after HRIS changed department.
+- ABAC uses stale attributes cached from an old token after status changes.
+- Policy treats **ACTIVE** as sufficient for access, bypassing approvals or resource conditions.
+- Rehire workflows turn back on all old roles from a previous employment stint.
 
-**Least privilege** và **đối soát entitlement** cần áp dụng ngay cả khi employment status đang hợp lệ.
+**Least privilege** and **entitlement reconciliation** must be enforced even when employment status is valid.
 
-## 9. Những trường hợp nghiệp vụ khó cần thiết kế rõ
+## 9. Challenging business scenarios requiring explicit design
 
-### 9.1. Nhân viên nghỉ dài hạn
+### 9.1. Employees on long-term leave
 
-Giả sử HRIS có employmentStatus = ON_LEAVE trong 4 tháng. Tổ chức cần trả lời: họ còn được vào hệ thống HR tự phục vụ không? Quyền dự án và VPN có cần tạm chặn? Người nào phê duyệt việc giữ quyền? Khi quay lại làm việc, quyền nào được khôi phục?
+Suppose HRIS has employmentStatus = ON_LEAVE for 4 months. The organization must answer: may they still access HR self-service? Do project and VPN access need temporary suspension? Who approves keeping access? Upon return, which permissions are restored?
 
-Một thiết kế hợp lý thường tách:
+A sound design usually separates:
 
-- **Những quyền cần duy trì** theo chính sách và nhu cầu chính đáng.
-- **Những quyền tạm ngưng** vì rủi ro hoặc không còn nhiệm vụ.
-- **Ngày dự kiến quay lại** và quy trình xác minh trước khi tái kích hoạt.
-- **Quyền đặc quyền** được đánh giá riêng, không tự động khôi phục khi hết kỳ nghỉ.
+- **Permissions to maintain** per policy and legitimate need.
+- **Permissions to suspend** due to risk or lack of active duties.
+- **Expected return date** and verification process before reactivation.
+- **Privileged access** evaluated separately, not automatically restored when leave ends.
 
-### 9.2. Thay đổi trạng thái giữa các pháp nhân hoặc đơn vị
+### 9.2. Status changes across legal entities or units
 
-Một người chuyển sang công ty con có thể được HRIS cũ ghi TERMINATED và HRIS mới ghi ACTIVE. Nếu identity matching thiếu quy tắc, IAM có thể xóa nhầm toàn bộ truy cập hoặc tạo hai danh tính không liên kết.
+A person transferring to a subsidiary may be marked TERMINATED in the old HRIS and ACTIVE in the new HRIS. If identity matching lacks rules, IAM might mistakenly delete all access or create two unlinked identities.
 
-Cần phân biệt **chấm dứt một quan hệ việc làm** với **chấm dứt mọi quan hệ với toàn bộ tổ chức**. Mô hình có thể cho phép một chủ thể có nhiều employment relationships, mỗi quan hệ có trạng thái và thời gian hiệu lực riêng. Quyết định truy cập cần dựa trên quan hệ hiện tại phù hợp với tài nguyên.
+Distinguish **ending one employment relationship** from **ending all relationships with the entire organization**. The model can allow a subject to hold multiple employment relationships, each with its own status and effective period. Access decisions should rely on the current relationship appropriate to the resource.
 
-### 9.3. Rehire – quay lại làm việc
+### 9.3. Rehire – returning to work
 
-Nhân viên nghỉ rồi quay lại sau sáu tháng. Dù cùng số hồ sơ hoặc có thể đối chiếu được chủ thể, IAM cần:
+An employee leaves and returns six months later. Even with the same file number or matching subject, IAM must:
 
-1. Xác minh lại identity matching và thông tin bắt buộc.
-2. Xác nhận quan hệ làm việc mới và ngày bắt đầu.
-3. Xác định nên dùng lại hay tạo mới account theo chính sách vòng đời.
-4. Cấp lại **quyền theo vai trò hiện tại**, không tự động bật role/credential cũ.
-5. Kiểm tra lịch sử vô hiệu hóa, khóa/token cũ, các phiên đã hết hạn và audit.
+1. Re-verify identity matching and mandatory information.
+2. Confirm the new working relationship and start date.
+3. Decide whether to reuse or create a new account per lifecycle policy.
+4. Provision **permissions for the current role**, without automatically enabling old roles/credentials.
+5. Inspect deactivation history, old keys/tokens, expired sessions, and audits.
 
-Việc **tái sử dụng bản ghi danh tính** không có nghĩa **tái sử dụng mọi quyền**.
+**Reusing an identity record** does not mean **reusing all permissions**.
 
-### 9.4. Nhà thầu hết hạn hoặc thiếu ngày kết thúc
+### 9.4. Expired contractors or missing end dates
 
-Nhà thầu có thể được quản lý qua sponsor thay vì HRIS. Nếu trường endDate rỗng, không nên mặc định hợp đồng kéo dài vô hạn. Hệ thống cần chính sách gia hạn, ngày review, owner phê duyệt và cảnh báo trước hạn. Khi đến ngày kết thúc thực tế, chạy Leaver và đối soát tương tự nhân viên, với phạm vi phù hợp.
+Contractors may be managed via sponsors instead of the HRIS. If `endDate` is empty, do not assume the contract runs forever. Systems need renewal policies, review dates, approving owners, and pre-expiration alerts. When the actual end date arrives, run Leaver and reconcile just like employees, with appropriate scope.
 
-### 9.5. Sự kiện nghỉ việc khẩn cấp
+### 9.5. Emergency termination events
 
-Một số trường hợp cần chặn ngay theo quyết định của bộ phận có thẩm quyền, bất kể HRIS chưa kịp cập nhật. Cần có luồng **emergency restriction** được ủy quyền, ghi lý do và thời điểm, phát cảnh báo, sau đó đối chiếu với hồ sơ chính thức. Không để đồng bộ HRIS thông thường vô tình mở lại tài khoản đang bị chặn theo quyết định bảo mật.
+Some cases require immediate blocking per an authorized unit's decision, regardless of whether the HRIS has updated yet. An authorized **emergency restriction** flow is needed that records reason and timestamp, triggers alerts, and then reconciles with official records. Do not let routine HRIS sync accidentally reopen an account locked by a security decision.
 
-### 9.6. Service account không có employment status
+### 9.6. Service accounts do not have employment status
 
-Tài khoản dịch vụ/workload không phải nhân viên nên **không nên gán employmentStatus=ACTIVE chỉ để tái sử dụng workflow nhân sự**. Thay vào đó, quản lý lifecycle riêng như provisioning, activation, owner transfer, credential rotation và retirement. Khi người chịu trách nhiệm dịch vụ nghỉ việc, cần chuyển owner, rà soát quyền và secret liên quan mà vẫn xử lý các phụ thuộc để tránh gián đoạn sản xuất.
+Service/workload accounts are not employees and **should not be assigned employmentStatus=ACTIVE just to reuse HR workflows**. Instead, manage a dedicated lifecycle including provisioning, activation, owner transfer, credential rotation, and retirement. When the accountable owner leaves, transfer ownership and review related permissions and secrets while handling dependencies to avoid production outages.
 
-## 10. Thiết kế dữ liệu và luồng xử lý có thể kiểm toán
+## 10. Designing auditable data and processing flows
 
-### 10.1. Event contract tối thiểu
+### 10.1. Minimum event contract
 
-Một event làm đầu vào cho IAM nên mang thông tin về **chủ thể, loại quan hệ, loại thay đổi, trạng thái và thời gian**, ngoài thông tin truy vết:
+An input event to IAM should carry information on **subject, relationship type, change type, status, and time**, in addition to traceability metadata:
 
 ~~~json
 {
@@ -444,39 +444,39 @@ Một event làm đầu vào cho IAM nên mang thông tin về **chủ thể, lo
 }
 ~~~
 
-Đây là **JSON minh họa, không phải hợp đồng sự kiện chuẩn**. Có thể cần cả thay đổi thuộc tính của Mover và nguồn owner nhà thầu.
+This is **illustrative JSON, not a standard event contract**. Mover attribute changes and contractor owner sources may also be needed.
 
-Không nên nhúng giấy tờ định danh, mật khẩu, token hay dữ liệu cá nhân không cần thiết trong luồng sự kiện. Các hệ thống phải xác thực nguồn, bảo vệ tính toàn vẹn và kiểm soát quyền nhận sự kiện.
+Do not embed identity documents, passwords, tokens, or unnecessary personal data in event streams. Systems must authenticate sources, protect integrity, and control who can consume events.
 
-### 10.2. Luồng xử lý đề xuất
+### 10.2. Recommended processing flow
 
 ~~~mermaid
 flowchart TD
-  A["Nhận sự kiện HRIS / hợp đồng"] --> B{"Nguồn hợp lệ và mapping rõ?"}
-  B -->|"Không"| X["Ghi ngoại lệ, cảnh báo, xử lý theo chính sách"]
-  B -->|"Có"| C["Xác định identity, version, effectiveAt"]
-  C --> D{"Sự kiện còn hiệu lực mới?"}
-  D -->|"Không"| Y["Bỏ sự kiện trùng/cũ, lưu audit"]
-  D -->|"Có"| E["Tính desired access theo JML + policy"]
-  E --> F["Phê duyệt / thực thi tại IdP, SCIM, ứng dụng"]
-  F --> G["Đọc observed access và trạng thái phiên"]
-  G --> H{"Khớp trạng thái mong muốn?"}
-  H -->|"Không"| I["Retry, alert, remediation, exception owner"]
+  A["Receive HRIS / contract event"] --> B{"Valid source and clear mapping?"}
+  B -->|"No"| X["Log exception, alert, handle per policy"]
+  B -->|"Yes"| C["Resolve identity, version, effectiveAt"]
+  C --> D{"Event still newly effective?"}
+  D -->|"No"| Y["Ignore duplicate/stale event, audit"]
+  D -->|"Yes"| E["Compute desired access per JML + policy"]
+  E --> F["Approve / execute in IdP, SCIM, apps"]
+  F --> G["Read observed access and session state"]
+  G --> H{"Matches desired state?"}
+  H -->|"No"| I["Retry, alert, remediation, exception owner"]
   I --> G
-  H -->|"Có"| J["Lưu bằng chứng và hoàn tất event"]
+  H -->|"Yes"| J["Store evidence and complete event"]
 ~~~
 
-Điểm cần lưu ý:
+Points to note:
 
-- Một event chỉ nên được xem là hoàn tất khi **các hệ thống trong phạm vi yêu cầu** xác nhận đã áp dụng thay đổi, hoặc có ngoại lệ được giải quyết theo chính sách.
-- Trạng thái **cần có (desired state)** và **trạng thái đang có (observed state)** phải được lưu riêng.
-- Phần việc chưa xong cần owner rõ ràng và thời hạn xử lý; không làm mất dấu vì một request trả thành công.
-- Dữ liệu có thể thay đổi khi chạy workflow; cần chính sách xử lý event mới hơn đến trong lúc event cũ đang thực thi.
-- Thao tác khóa/thu hồi khẩn cấp cần độ ưu tiên phù hợp, tránh bị chặn bởi chuỗi thao tác cấp quyền thông thường.
+- An event should only be considered complete when **in-scope required systems** confirm the change was applied, or exceptions are resolved per policy.
+- **Desired state** and **observed state** must be stored separately.
+- Unfinished work needs a clear owner and remediation deadline; do not lose track merely because one request returned success.
+- Data can change mid-workflow; policy is needed to handle newer events arriving while an older event is executing.
+- Emergency lock/revoke operations need appropriate priority so they are not blocked behind routine provisioning queues.
 
-### 10.3. Ví dụ phát hiện tài khoản mồ côi
+### 10.3. Example of detecting orphan accounts
 
-Một truy vấn dữ liệu minh họa để tìm **account con người vẫn được bật** trong khi hồ sơ nguồn đã chấm dứt:
+An illustrative data query to find **human accounts still enabled** while source records have terminated:
 
 ~~~sql
 SELECT
@@ -494,91 +494,91 @@ WHERE a.account_type = 'HUMAN'
   AND e.status_effective_at <= CURRENT_TIMESTAMP;
 ~~~
 
-Đây là **SQL giả định mô hình đơn giản một quan hệ việc làm**, không áp dụng trực tiếp cho mọi hệ thống. Trên thực tế cần xử lý nhiều employment relationships, quyền của nhà thầu, account đặc biệt, quan hệ pháp nhân khác nhau, các bản ghi không liên kết được và ngoại lệ đã phê duyệt. Tài khoản mồ côi cũng bao gồm trường hợp **không còn identity/source owner hợp lệ**, vốn có thể không xuất hiện trong phép JOIN ở ví dụ này.
+This is **SQL assuming a simplified single-employment-relationship model**, not directly applicable to every system. In practice, you must handle multiple employment relationships, contractor access, special accounts, differing legal entity relationships, unlinked records, and approved exceptions. Orphan accounts also include cases **lacking any valid identity/source owner**, which might not appear in the JOIN in this example.
 
-## 11. Đánh giá rủi ro và chỉ số vận hành
+## 11. Risk assessment and operational metrics
 
-| Rủi ro | Cơ chế gây lỗi | Kiểm soát |
+| Risk | Failure mechanism | Control |
 | --- | --- | --- |
-| Employment status cập nhật muộn | Người đã nghỉ vẫn được nhìn nhận ACTIVE | Đồng bộ theo sự kiện, đo độ trễ, đối soát định kỳ |
-| Dùng trạng thái mà không xét thời điểm hiệu lực | Khóa người còn làm việc hoặc thu hồi quá trễ | effectiveAt, lịch chạy và kiểm tra múi giờ |
-| Sai mapping giữa HRIS và IAM | Trạng thái nghỉ phép bị hiểu là nghỉ việc | Data contract, mapping được duyệt và kiểm thử thay đổi |
-| Chỉ nghe thay đổi status | Bỏ qua Mover vì người chuyển phòng ban vẫn ACTIVE | Theo dõi thuộc tính ảnh hưởng quyền và tính lại entitlement |
-| Dùng email để đối chiếu chủ thể | Nhầm người hoặc tài khoản trùng | identityId ổn định, kiểm soát match/merge |
-| Không quản lý nhà thầu ngoài HRIS | Hết hạn hợp đồng mà vẫn truy cập | Nguồn thẩm quyền theo workerType, owner và endDate |
-| Khóa IdP mà không thu hồi ứng dụng | Residual session/token hoặc local account | SCIM/API và xác minh trạng thái thực tế |
-| Sự kiện cũ đến sau sự kiện Leaver | Cấp lại quyền đã thu hồi | Version/order, idempotency, trạng thái ưu tiên bảo mật |
-| Rehire khôi phục quyền quá rộng | Quyền cũ tồn dư dù công việc mới khác | Xác minh lại và cấp quyền theo vai trò hiện tại |
-| Không có audit | Không xác định được ai thay đổi/quyền tồn dư từ bao giờ | Correlation ID, logs thao tác và kết quả hệ thống đích |
+| Late employment status updates | Departed person still seen as ACTIVE | Event-driven sync, latency tracking, periodic reconciliation |
+| Using status without effective time | Locking current workers or revoking too late | effectiveAt, scheduled runs, time zone checks |
+| Wrong mapping between HRIS and IAM | Leave status interpreted as termination | Data contract, approved mappings, change testing |
+| Listening only to status changes | Missing Movers because transferring employee stays ACTIVE | Track attributes affecting access and recalculate entitlements |
+| Using email to match subjects | Wrong person or duplicate accounts | Stable identityId, match/merge controls |
+| Not managing non-HRIS contractors | Contract expires while access remains | Authoritative source per workerType, owner, and endDate |
+| Locking IdP without revoking apps | Residual sessions/tokens or local accounts | SCIM/API and actual state verification |
+| Old event arrives after Leaver | Re-grants revoked permissions | Versioning/ordering, idempotency, security-priority state |
+| Rehire restores overly broad access | Old permissions remain despite different new job | Re-verify and provision per current role |
+| No audit trail | Cannot determine who changed or how long residue lasted | Correlation IDs, action logs, target system results |
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-1. **Độ trễ dữ liệu HRIS → IAM:** từ thay đổi nghiệp vụ đến khi IAM nhận sự kiện hợp lệ.
-2. **Thời gian thu hồi thực tế sau Leaver:** từ thời điểm hiệu lực đến lúc hệ thống đích xác nhận quyền đã hết.
-3. **Tỷ lệ sự kiện JML hoàn tất:** số workflow được xác minh đủ mục tiêu trên tổng số workflow có hiệu lực.
-4. **Tỷ lệ mapping exception:** số bản ghi có giá trị status không hiểu hoặc mâu thuẫn.
-5. **Số account đang bật của người đã nghỉ:** xét theo thời gian hiệu lực và danh mục account quản lý.
-6. **Số quyền tồn dư sau Mover:** entitlement hiện hữu vượt quá desired entitlement.
-7. **Số nhà thầu quá hạn vẫn có account:** đối chiếu với nguồn hợp đồng và ngoại lệ.
-8. **Tỷ lệ sự kiện trùng/cũ và lỗi đồng bộ:** giúp theo dõi độ tin cậy của pipeline.
+1. **HRIS → IAM data latency:** from business change to IAM receiving a valid event.
+2. **Actual revocation time after Leaver:** from effective time until target systems confirm access is gone.
+3. **JML event completion rate:** workflows verified to meet all targets divided by total effective workflows.
+4. **Mapping exception rate:** records with unknown or conflicting status values.
+5. **Enabled accounts for departed workers:** measured against effective time and managed account inventory.
+6. **Post-Mover residual permissions:** observed entitlements exceeding desired entitlements.
+7. **Expired contractors still holding accounts:** reconciled against contract sources and exceptions.
+8. **Duplicate/stale event rate and sync errors:** helps track pipeline reliability.
 
-Các chỉ số cần tách theo **hệ thống đích, mức rủi ro và loại chủ thể**. Ví dụ một SaaS không hỗ trợ thu hồi phiên tức thời phải được đánh giá theo giới hạn thực tế và biện pháp bù trừ; không được diễn giải "đã gửi lệnh" thành "đã hoàn tất".
+Metrics should be segmented by **target system, risk level, and subject type**. For example, a SaaS app lacking instant session revocation must be evaluated against its real limitations and compensating controls; "command sent" must never be interpreted as "completed."
 
-## 12. Tình huống tổng hợp: nghỉ việc có hiệu lực trong tương lai
+## 12. Comprehensive scenario: future-effective termination
 
-Một nhân viên thuộc Finance thông báo nghỉ việc, hồ sơ HRIS được cập nhật ngày **23/11/2026** với ngày nghỉ có hiệu lực **30/11/2026 lúc 18:00**. Nhân viên có account IdP, tài khoản ERP, hệ thống báo cáo, VPN và một quyền truy cập kho mã.
+A Finance employee gives notice; their HRIS record is updated on **23/11/2026** with an effective termination date of **30/11/2026 at 18:00**. The employee has an IdP account, ERP account, reporting system, VPN, and code repository access.
 
-**Ngày 23/11 – tiếp nhận thông báo**
+**23/11 – receiving notice**
 
-- IAM nhận event từ HRIS và xác thực nguồn, identityId, version.
-- Hệ thống ghi lại thời điểm Leaver dự kiến; chưa suy luận mọi truy cập phải bị khóa ngay khi đã có thông báo.
-- Các quyền nhạy cảm có thể được đánh giá sớm theo chính sách; các ngoại lệ và nhu cầu bàn giao được xử lý có phê duyệt.
+- IAM receives the event from HRIS and authenticates source, identityId, and version.
+- The system records the planned Leaver time; it does not infer all access must be locked immediately upon notice.
+- Sensitive access may be reviewed early per policy; exceptions and handover needs are handled with approvals.
 
-**Đến 18:00 ngày 30/11 – thời điểm hiệu lực**
+**By 18:00 on 30/11 – effective time**
 
-- Workflow thực thi thu hồi/khóa theo danh mục hệ thống.
-- ERP, VPN và báo cáo trả kết quả, nhưng kho mã trả lỗi do API bị giới hạn.
-- IdP đã khóa nhưng vẫn phải xét session/token và tài khoản được quản lý độc lập.
-- IAM giữ trạng thái xử lý chưa hoàn tất, alert cho owner kho mã, retry hoặc dùng quy trình có thẩm quyền để thu hồi.
+- Workflow executes revocation/locking across the system inventory.
+- ERP, VPN, and reporting return results, while the code repository returns an API rate-limit error.
+- The IdP is locked, yet sessions/tokens and independently managed accounts must still be addressed.
+- IAM keeps the processing state incomplete, alerts the code repository owner, and retries or uses an authorized procedure to revoke.
 
-**Sau khi xác minh**
+**After verification**
 
-- Kiểm tra các account và quyền thực tế, thời gian quyền còn tồn tại so với effectiveAt.
-- Ghi lại thời điểm hoàn tất và các ngoại lệ đã xử lý.
-- Duy trì hồ sơ tối thiểu phục vụ kiểm toán theo chính sách, đồng thời ngăn truy cập của người đã rời tổ chức.
+- Check actual accounts and permissions, and how long access persisted past effectiveAt.
+- Record completion time and handled exceptions.
+- Maintain minimal audit records per policy while preventing access by the departed individual.
 
-**Bài học:** employment status, đặc biệt khi là **sự kiện có ngày hiệu lực trong tương lai**, là đầu vào để điều phối quyền theo thời điểm. Thành công của quy trình phải được xác nhận ở các **hệ thống đích**, không chỉ từ trạng thái HRIS hoặc IdP.
+**Lesson:** employment status, especially for **future-effective events**, is an input for time-based access orchestration. Process success must be confirmed in **target systems**, not solely from HRIS or IdP status.
 
-## 13. Bảng kiểm tra khi tích hợp employment status
+## 13. Checklist for integrating employment status
 
-| Câu hỏi kiểm tra | Dấu hiệu đáp ứng |
+| Check question | Indicator of readiness |
 | --- | --- |
-| Nguồn nào có quyền cập nhật trạng thái nhân viên? | Chủ sở hữu dữ liệu, quy trình phê duyệt và khả năng truy vết |
-| Nhà thầu/đối tác nằm ở đâu? | Nguồn hợp đồng/sponsor và quy trình hết hạn riêng |
-| Các giá trị status có được định nghĩa rõ? | Bảng ánh xạ từng hệ thống và tài liệu phiên bản |
-| Có phân biệt status với event và ngày hiệu lực? | Dữ liệu và workflow hỗ trợ future-effective changes |
-| Có xử lý Mover khi status vẫn ACTIVE? | Theo dõi department/role/manager/project và tính lại quyền |
-| Có tách account status khỏi employment status? | Bản ghi desired/observed theo hệ thống |
-| Có xử lý unknown status, trùng, trễ, sai thứ tự? | Exception owner, version, idempotency, reconciliation |
-| Có chống khôi phục account bị khóa do bảo mật? | Quy tắc ưu tiên restriction và phê duyệt mở lại |
-| Có kiểm tra SCIM, token, session, quyền local? | Kiểm tra đích, retry và báo cáo quyền tồn dư |
-| Có thể chứng minh Leaver hoàn tất? | Audit với effectiveAt, appliedAt, verifiedAt |
-| Có chính sách rehire và nhiều quan hệ việc làm? | Quy tắc identity matching và cấp lại quyền mới |
-| Có đánh giá tài khoản dịch vụ khi owner nghỉ? | Chuyển owner, rà soát quyền và credentials |
+| Which source has authority to update employee status? | Data owner, approval workflow, and traceability |
+| Where are contractors/partners managed? | Contract/sponsor source and dedicated expiration process |
+| Are status values clearly defined? | Per-system mapping table and versioned documentation |
+| Are status, event, and effective date distinguished? | Data and workflows support future-effective changes |
+| Are Movers handled when status stays ACTIVE? | Tracking department/role/manager/project and recalculating access |
+| Is account status separated from employment status? | Desired/observed records per system |
+| Are unknown statuses, duplicates, delays, out-of-order handled? | Exception owner, versioning, idempotency, reconciliation |
+| Is reopening security-locked accounts prevented? | Restriction precedence rules and reopening approvals |
+| Are SCIM, tokens, sessions, local permissions checked? | Target checks, retries, and residual access reports |
+| Can Leaver completion be proven? | Audit with effectiveAt, appliedAt, verifiedAt |
+| Are rehire and multiple-employment policies in place? | Identity matching rules and fresh access provisioning |
+| Are service accounts evaluated when owners leave? | Owner transfer, access review, and credential rotation |
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-1. Vì sao employment status = ACTIVE không đảm bảo một tài khoản được phép đăng nhập hoặc còn cần mọi quyền đã cấp?
-2. Một nhân viên chuyển từ Support sang Finance nhưng employment status vẫn ACTIVE. IAM phải theo dõi trường và sự kiện nào để phát hiện Mover?
-3. Khác nhau giữa HRIS employment status = TERMINATED và SCIM User.active = false là gì?
-4. Nếu HRIS gửi thông báo ngày nghỉ trước một tuần, IAM nên phân biệt những thời điểm nào để tránh khóa quá sớm?
-5. Một giá trị ON_LEAVE được đồng bộ từ HRIS mới nhưng mapping chưa rõ nghĩa. Điều gì có thể xảy ra nếu mặc định ON_LEAVE là TERMINATED?
-6. Tài khoản IdP đã bị khóa nhưng refresh token của SaaS vẫn dùng được. Có thể khẳng định offboarding hoàn tất chưa?
-7. Một người được tái tuyển dụng ở vị trí mới. Vì sao không được tự động khôi phục toàn bộ role và credential cũ?
-8. Vì sao không nên đặt employment status theo kiểu nhân sự cho service account? Khi chủ sở hữu dịch vụ nghỉ việc cần làm gì?
+1. Why does employment status = ACTIVE not guarantee an account is allowed to sign in or still needs all granted permissions?
+2. An employee moves from Support to Finance while employment status stays ACTIVE. Which fields and events must IAM monitor to detect the Mover?
+3. What is the difference between HRIS employment status = TERMINATED and SCIM User.active = false?
+4. If HRIS sends a termination notice one week early, which timestamps should IAM distinguish to avoid locking too early?
+5. An ON_LEAVE value syncs from a new HRIS before mapping meaning is clear. What could happen if ON_LEAVE defaults to TERMINATED?
+6. The IdP account is locked, yet a SaaS refresh token still works. Can offboarding be declared complete?
+7. Someone is rehired into a new position. Why must all old roles and credentials not be automatically restored?
+8. Why shouldn't HR-style employment status be set on a service account? What needs to happen when the service owner leaves?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Employment status là thuộc tính nghiệp vụ có nguồn, nghĩa và thời gian hiệu lực**, giúp IAM nhận biết quan hệ làm việc của một cá nhân. Để quản lý vòng đời danh tính an toàn, tổ chức phải kết hợp trạng thái này với loại lao động, sự kiện JML, thuộc tính công việc, nguồn xác minh, phê duyệt và chính sách truy cập.
+**Employment status is a business attribute with a source, meaning, and effective time**, helping IAM recognize an individual's working relationship. To manage the identity lifecycle safely, organizations must combine this status with worker type, JML events, job attributes, verification sources, approvals, and access policies.
 
-Trong mô hình **Joiner–Mover–Leaver**, HRIS và nguồn hợp đồng cung cấp tín hiệu; IAM/IGA điều phối cấp hoặc thu hồi quyền; **IdP/SSO** quản lý xác thực và quan hệ tin cậy; **SCIM/API** hỗ trợ cập nhật tài khoản; **RBAC/ABAC** quyết định quyền; còn đối soát và kiểm toán xác minh trạng thái thực tế. Việc phân biệt **employment status**, **identity status**, **account status** và **entitlement/session** giúp giảm tài khoản mồ côi và quyền truy cập tồn dư, nhất là khi nhân sự thay đổi vai trò hoặc rời tổ chức.
+In the **Joiner–Mover–Leaver** model, HRIS and contract sources provide signals; IAM/IGA orchestrates granting or revoking permissions; **IdP/SSO** manages authentication and trust relationships; **SCIM/API** handles account updates; **RBAC/ABAC** decides permissions; and reconciliation and auditing verify actual state. Distinguishing **employment status**, **identity status**, **account status**, and **entitlements/sessions** helps reduce orphan accounts and residual access, especially when personnel change roles or leave the organization.

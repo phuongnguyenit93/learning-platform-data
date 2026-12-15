@@ -1,87 +1,87 @@
-# Không thay đổi mật khẩu ngoài ý muốn: Unicode, chuẩn hóa và tính nhất quán của password hash
+# Do Not Alter Passwords Unintentionally: Unicode, Normalization, and Password Hash Consistency
 
-Một người dùng có thể gõ **cùng một mật khẩu theo cảm nhận của họ** ở màn hình đăng ký và đăng nhập, nhưng hệ thống lại nhận được **những dãy byte khác nhau**. Nguyên nhân có thể là Unicode có nhiều cách biểu diễn một ký tự trông giống nhau, trình duyệt hoặc ứng dụng tự sửa đầu vào, và những quy tắc như `trim`, `toLowerCase`, `normalize` được áp dụng không nhất quán.
+A user may type **the exact same password as they perceive it** on registration and login screens, yet the system receives **different byte sequences**. Causes include Unicode offering multiple representations for visually identical characters, browsers or apps altering input automatically, and rules like `trim`, `toLowerCase`, and `normalize` being applied inconsistently.
 
-Đối với password hashing, vấn đề này có tính bảo mật lẫn khả dụng. Argon2id, bcrypt, scrypt và PBKDF2 đều nhận **byte hoặc một biểu diễn byte xác định**. Nếu byte đầu vào thay đổi, password hash được dẫn xuất có thể thay đổi; người dùng bị khóa khỏi tài khoản, hệ thống có thể tạo ra nhiều biến thể xác minh không chủ ý hoặc kẻ tấn công tận dụng đường tương thích bị triển khai sai.
+For password hashing, this affects both security and availability. Argon2id, bcrypt, scrypt, and PBKDF2 all accept **bytes or a deterministic byte representation**. If input bytes change, the derived password hash changes; users get locked out of their accounts, the system may create unintended verification variants, or attackers may exploit poorly implemented compatibility paths.
 
-**“Không thay đổi mật khẩu ngoài ý muốn”** nghĩa là hệ thống phải có chính sách rõ ràng cho việc biến chuỗi người dùng nhập thành byte dùng cho password KDF, **không tự ý cắt khoảng trắng, đổi hoa/thường, thay ký tự hoặc thay cách chuẩn hóa giữa các đường đăng ký, đăng nhập, đổi và reset mật khẩu**. Nếu có chính sách Unicode normalization, chính sách đó phải được xác định, kiểm thử và phiên bản hóa; không được âm thầm thay đổi hành vi của những bản ghi mật khẩu đã tồn tại.
+**"Do not alter passwords unintentionally"** means a system must have an explicit policy converting user-entered strings into bytes for the password KDF, **without arbitrarily trimming spaces, changing case, substituting characters, or changing normalization across registration, login, password change, and password reset**. When Unicode normalization is part of policy, it must be defined, tested, and versioned; the behavior of existing password records must never be changed silently.
 
-Bài học thuộc chương **Unicode và chuẩn hóa** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu chung của module là lưu/xác minh mật khẩu chống dò đoán ngoại tuyến, phân biệt password hash một chiều với mã hóa thông thường, chọn salt và work factor cho Argon2id, bcrypt, scrypt, PBKDF2, cũng như nâng cấp hash và bảo vệ luồng đăng nhập. Bài tập trung vào **tính toàn vẹn của mật khẩu khi chuyển từ chuỗi Unicode thành byte**, rồi nối vấn đề đó với hash, verify, migration và kiểm thử thực tế.
+This lesson belongs to the **Unicode and Normalization** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module's overall goal is storing/verifying passwords resiliently against offline guessing, distinguishing one-way password hashes from standard encryption, choosing salts and work factors for Argon2id, bcrypt, scrypt, and PBKDF2, as well as upgrading hashes and protecting the login flow. This lesson focuses on **password integrity when converting from Unicode string to bytes**, connecting that to hashing, verification, migration, and practical testing.
 
-## 1. Password hashing xử lý byte, không xử lý hình ảnh ký tự
+## 1. Password Hashing Processes Bytes, Not Visual Character Shapes
 
-Người dùng nhìn thấy văn bản được render trên màn hình. Máy tính lại xử lý một chuỗi các **mã ký tự Unicode** (*code point*) rồi mã hóa chúng thành byte, thường bằng **UTF-8**.
+Users see rendered text on screen. Computers process a sequence of **Unicode character codes** (*code points*) and encode them into bytes, typically using **UTF-8**.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
-Người dùng gõ vào ô mật khẩu
+User types into password field
           |
           v
-Chuỗi Unicode của ứng dụng
+Application's Unicode string
           |
           v
-Chính sách xử lý mật khẩu được công bố:
-  - giữ nguyên chuỗi theo quy tắc đã chọn, hoặc
-  - chuẩn hóa Unicode có chủ đích và nhất quán
+Published password-handling policy:
+  - preserve string per chosen rule, or
+  - intentional, consistent Unicode normalization
           |
           v
-Mã hóa thành byte theo chính sách phiên bản hóa, ví dụ UTF-8
+Encode to bytes per versioned policy, e.g., UTF-8
           |
           v
 Argon2id / bcrypt / scrypt / PBKDF2-HMAC
           |
           v
-Password hash có salt, cost và metadata được lưu
+Password hash stored with salt, cost, and metadata
 ~~~
 
-Phép dẫn xuất `KDF(passwordBytes, salt, parameters)` được thiết kế có tính xác định: **cùng byte đầu vào, cùng salt, cùng tham số và cách kết hợp bí mật tùy chọn sẽ cho cùng kết quả**. Ngược lại, nếu **passwordBytes khác**, kết quả hầu như luôn khác; không có thao tác “xem hai chuỗi trông giống nhau” bên trong KDF.
+The derivation `KDF(passwordBytes, salt, parameters)` is deterministic by design: **identical input bytes, identical salt, identical parameters, and optional secret combination produce the same output**. Conversely, if **`passwordBytes` differs**, the output nearly always differs; there is no "check if two strings look alike" inside the KDF.
 
-Khi đăng nhập, hệ thống phải lặp lại **đúng chính sách byte đã áp dụng lúc tạo hash** trước khi gọi API verify. Một password hash đã lưu không chứa plaintext để ứng dụng “giải mã và thử sửa lại” khi chính sách về sau thay đổi.
+At login, the system must replay **the exact byte policy applied when the hash was created** before calling the verify API. A stored password hash does not contain plaintext for the app to "decrypt and fix" later when policies evolve.
 
-## 2. Ký tự nhìn giống nhau có thể có biểu diễn Unicode khác nhau
+## 2. Lookalike Characters Can Have Different Unicode Representations
 
-Một ví dụ kinh điển là ký tự **é**:
+A classic example is the letter **é**:
 
-| Cách biểu diễn | Dãy code point | UTF-8 theo hex | Kết quả nhìn thấy |
+| Representation | Code Point Sequence | UTF-8 in Hex | Visual Result |
 |---|---|---|---|
-| Dạng ký tự dựng sẵn | `U+00E9` | `C3 A9` | é |
-| Dạng chữ cái + dấu kết hợp | `U+0065 U+0301` | `65 CC 81` | é |
+| Precomposed character form | `U+00E9` | `C3 A9` | é |
+| Base letter + combining mark form | `U+0065 U+0301` | `65 CC 81` | é |
 
-Hai dạng có thể được vẽ **gần như hoặc hoàn toàn giống nhau** trên màn hình, nhưng dãy code point và byte không giống nhau. Trong một mật khẩu:
+Both forms can be drawn **nearly or completely identically** on screen, yet their code point and byte sequences differ. In a password:
 
 ~~~text
 Password A: caf\u00E9
 Code points:  U+0063 U+0061 U+0066 U+00E9
-UTF-8 bytes:  63 61 66 C3 A9       (5 byte)
+UTF-8 bytes:  63 61 66 C3 A9       (5 bytes)
 
 Password B: cafe\u0301
 Code points:  U+0063 U+0061 U+0066 U+0065 U+0301
-UTF-8 bytes:  63 61 66 65 CC 81    (6 byte)
+UTF-8 bytes:  63 61 66 65 CC 81    (6 bytes)
 ~~~
 
-Trong block trên, `\\u00E9` và `\\u0301` được viết theo ký pháp escape để dễ quan sát ở mức code point. Nếu application lưu hash từ **Password A** mà verify bằng byte của **Password B** mà không có chính sách chuẩn hóa chung, người dùng có thể nhận “sai mật khẩu”.
+In the block above, `\u00E9` and `\u0301` are written in escape notation for easy inspection at the code point level. If an application stores a hash from **Password A** and verifies with bytes from **Password B** without a shared normalization policy, the user may receive "incorrect password."
 
-### Ba đơn vị độ dài không thể đánh đồng
+### Three Length Units That Cannot Be Equated
 
-- **Grapheme cluster:** cụm ký tự người dùng thường cảm nhận như một ký tự hiển thị, có thể gồm nhiều code point.
-- **Unicode code point:** giá trị `U+...` đại diện cho một đơn vị Unicode; một ký tự nhìn thấy có thể chứa nhiều code point.
-- **Byte UTF-8:** đơn vị thực tế mà password KDF hoặc thư viện xử lý sau mã hóa; một code point thường dùng từ một đến bốn byte trong UTF-8.
+- **Grapheme cluster:** character cluster a user perceives as one displayed character, potentially consisting of multiple code points.
+- **Unicode code point:** `U+...` value representing one Unicode unit; one visible character can contain several code points.
+- **UTF-8 byte:** actual unit processed by the password KDF or library after encoding; one code point typically uses one to four bytes in UTF-8.
 
-Trong JavaScript, `string.length` đếm **UTF-16 code unit**, không phải byte UTF-8 và cũng không bảo đảm bằng số grapheme cluster. Ví dụ một emoji phổ biến thường chiếm hai UTF-16 code unit nhưng bốn byte UTF-8. Với mật khẩu, **giới hạn byte quan trọng đặc biệt khi dùng bcrypt**, trong khi trải nghiệm người dùng cần xem xét số cụm ký tự hoặc cách hiển thị.
+In JavaScript, `string.length` counts **UTF-16 code units**, not UTF-8 bytes and not guaranteed to equal grapheme clusters. For instance, a common emoji typically occupies two UTF-16 code units yet four UTF-8 bytes. For passwords, **byte limits matter especially with bcrypt**, while UX needs to consider character clusters or display.
 
-## 3. NFC, NFD, NFKC và NFKD là gì?
+## 3. What Are NFC, NFD, NFKC, and NFKD?
 
-Unicode định nghĩa các dạng chuẩn hóa nhằm đưa những chuỗi tương đương theo các quy tắc Unicode về biểu diễn được chuẩn hóa.
+Unicode defines normalization forms to map equivalent strings under Unicode rules into standardized representations.
 
-| Dạng | Ý tưởng chính | Tác động thường gặp | Điểm cần thận trọng |
+| Form | Core Idea | Common Effect | Point of Caution |
 |---|---|---|---|
-| **NFC** | Phân tách chuẩn tắc rồi kết hợp lại khi có thể | `e + ◌́` thành `é` khi có dạng dựng sẵn tương ứng | Vẫn thay byte đầu vào so với chuỗi gốc |
-| **NFD** | Phân tách chuẩn tắc | `é` thành `e + ◌́` | Có thể tăng số code point/byte, tùy chuỗi |
-| **NFKC** | Phân tách tương thích rồi kết hợp | Có thể đưa nhiều ký tự dạng trình bày/tương thích về cùng một dạng | **Có thể gộp những ký tự khác nhau về mặt thị giác hoặc ý nghĩa** |
-| **NFKD** | Phân tách tương thích | Mở rộng một số ký tự biểu diễn thành chuỗi thành phần | Cũng có thể thay đổi đáng kể tập giá trị được phân biệt |
+| **NFC** | Canonical decomposition then recomposition where possible | `e + ◌́` becomes `é` when a matching precomposed form exists | Still alters input bytes relative to raw string |
+| **NFD** | Canonical decomposition | `é` becomes `e + ◌́` | Can increase code points/bytes depending on string |
+| **NFKC** | Compatibility decomposition then composition | Maps many presentation/compatibility characters to one form | **Can merge characters differing visually or semantically** |
+| **NFKD** | Compatibility decomposition | Expands certain presentation characters into component sequences | Can also markedly alter the set of distinguished values |
 
-Ví dụ về **tương đương chuẩn tắc**:
+Example of **canonical equivalence**:
 
 ~~~javascript
 const composed = 'caf\u00E9';
@@ -92,109 +92,109 @@ console.assert(composed.normalize('NFC') === decomposed.normalize('NFC'));
 console.assert(composed.normalize('NFD') === decomposed.normalize('NFD'));
 ~~~
 
-Ví dụ về **tương đương tương thích**:
+Example of **compatibility equivalence**:
 
 ~~~javascript
 console.assert('\u2460'.normalize('NFKC') === '1'); // ① -> 1
 console.assert('\uFF21'.normalize('NFKC') === 'A'); // Ａ -> A
 ~~~
 
-Các ví dụ này cho thấy **NFKC có thể biến hai chuỗi người dùng cố ý phân biệt thành một đầu vào mật mã giống nhau**. Đây không phải *cryptographic hash collision*: phép chuẩn hóa đã ánh xạ hai đầu vào thành cùng chuỗi **trước khi hash**. Sự khác biệt đó quan trọng khi đánh giá chính sách cho mật khẩu, không chỉ khi tối ưu trải nghiệm hiển thị.
+These examples show that **NFKC can turn two strings the user intentionally distinguished into the exact same cryptographic input**. This is not a *cryptographic hash collision*: normalization mapped two inputs to the same string **before hashing**. That distinction matters when evaluating password policy, not just optimizing display UX.
 
-**Normalization không đồng nghĩa `trim`, `toLowerCase` hoặc lọc ký tự.** Chọn NFC không tự làm mật khẩu không phân biệt hoa/thường, không bỏ khoảng trắng đầu/cuối và không “sửa” mọi ký tự trông giống nhau từ những bảng chữ cái khác nhau.
+**Normalization does not mean `trim`, `toLowerCase`, or character filtering.** Choosing NFC does not make passwords case-insensitive, remove leading/trailing spaces, or "fix" visually similar characters from different alphabets.
 
-## 4. Quyết định chính sách: giữ nguyên Unicode hay chuẩn hóa?
+## 4. Policy Decision: Preserve Raw Unicode or Normalize?
 
-Có nhiều cách thiết kế hợp lệ tùy tiêu chuẩn áp dụng, lịch sử hệ thống và yêu cầu sản phẩm. Không nên tuyên bố một lựa chọn duy nhất là đúng cho mọi triển khai.
+Multiple designs are valid depending on applicable standards, system history, and product requirements. Never claim a single option is right for every deployment.
 
-### Phương án A — Giữ nguyên chuỗi theo quy tắc byte rõ ràng
+### Option A — Preserve String Under an Explicit Byte Rule
 
 ~~~text
 passwordBytes = UTF8(rawPassword)
 ~~~
 
-**Ưu điểm:** giữ nguyên sự phân biệt giữa các đầu vào khác nhau; không tự ý gộp ký tự theo compatibility mapping. **Đánh đổi:** người dùng có thể nhìn thấy hai mật khẩu giống nhau nhưng chúng không có cùng byte do cách nhập/Unicode composition khác nhau. Cần hướng dẫn và kiểm thử đa nền tảng.
+**Pros:** preserves distinctions between different inputs; never merges characters via compatibility mappings. **Trade-off:** users can see two identical passwords that lack identical bytes due to input methods or Unicode composition differences. Requires guidance and cross-platform testing.
 
-### Phương án B — Chuẩn hóa chuẩn tắc có chủ đích, ví dụ NFC
+### Option B — Intentional Canonical Normalization, e.g., NFC
 
 ~~~text
 passwordBytes = UTF8(NFC(rawPassword))
 ~~~
 
-**Ưu điểm:** những cách biểu diễn *canonically equivalent* có thể tạo cùng byte trước KDF. **Đánh đổi:** khác biệt byte ban đầu được hợp nhất; thay đổi này phải áp dụng nhất quán và có kế hoạch cho hash cũ.
+**Pros:** *canonically equivalent* forms yield identical bytes before the KDF. **Trade-off:** initial byte differences are unified; this change must apply consistently with a plan for existing hashes.
 
-### Phương án C — Chuẩn hóa tương thích, ví dụ NFKC
+### Option C — Compatibility Normalization, e.g., NFKC
 
 ~~~text
 passwordBytes = UTF8(NFKC(rawPassword))
 ~~~
 
-**Ưu điểm:** có thể cải thiện tương thích giữa một số dạng nhập/ký tự trình bày và phù hợp với những tiêu chuẩn xử lý bí mật cụ thể. **Đánh đổi:** nhiều ký tự khác nhau bị gộp; thay đổi **tập mật khẩu được chấp nhận** rõ hơn NFC. Cần dựa trên yêu cầu tiêu chuẩn/đánh giá sản phẩm, kiểm thử cẩn thận và kế hoạch phiên bản hóa.
+**Pros:** can improve compatibility across certain input/presentation forms and align with specific secret-processing standards. **Trade-off:** more distinct characters collapse together; alters the **accepted password set** more sharply than NFC. Must be grounded in standard requirements / product evaluation, thorough testing, and a versioning plan.
 
-Một tổ chức nên tham chiếu **phiên bản tiêu chuẩn xác thực hiện hành áp dụng cho sản phẩm** khi chọn normalization, thay vì lấy một đoạn code blog làm quy định bắt buộc. Điều quan trọng ở bài này là **không làm thay đổi quy tắc đã chọn một cách vô tình**.
+An organization should reference the **current authentication standard applicable to its product** when selecting normalization, rather than treating a blog snippet as mandatory law. What matters in this lesson is **not altering the chosen rule accidentally**.
 
-### Bảng quyết định
+### Decision Table
 
-| Câu hỏi | Cần ghi thành chính sách |
+| Question | Must Be Documented as Policy |
 |---|---|
-| Có chuẩn hóa không? | Raw UTF-8, NFC, NFKC hoặc quy tắc khác đã được đánh giá |
-| Chuẩn hóa tại đâu? | Backend có thẩm quyền, áp dụng đồng nhất cho mọi đường tạo/verify credential |
-| Mã hóa byte nào? | UTF-8 hoặc mã hóa legacy được phiên bản hóa rõ |
-| Giới hạn đầu vào ra sao? | Byte ban đầu/byte sau chuẩn hóa, chiều dài tối đa, xử lý dữ liệu Unicode không hợp lệ |
-| Khi nào áp dụng? | Đăng ký, đăng nhập, đổi mật khẩu, reset, rehash, recovery liên quan đến password |
-| Xử lý hash cũ thế nào? | Version cụ thể và quy trình migration, không đoán policy theo digest |
-| Có bỏ whitespace, lowercase hoặc sửa ký tự không? | **Mặc định không tự động**; bất kỳ quy tắc nào phải được xem là thay đổi có chủ đích và đánh giá riêng |
-| Ai kiểm thử? | Security, backend, client/mobile, QA, vận hành và người phụ trách accessibility |
+| Normalize or not? | Raw UTF-8, NFC, NFKC, or another evaluated rule |
+| Where to normalize? | Authoritative backend, applied uniformly across all credential creation/verification paths |
+| Which byte encoding? | UTF-8 or explicitly versioned legacy encoding |
+| What input limits? | Pre- and post-normalization bytes, maximum length, invalid Unicode handling |
+| When applied? | Registration, login, password change, reset, rehash, password-related recovery |
+| How are old hashes handled? | Explicit versioning and migration process; never infer policy from digest |
+| Strip whitespace, lowercase, or alter characters? | **Not automatically by default**; any rule must be an intentional change and reviewed separately |
+| Who tests? | Security, backend, client/mobile, QA, operations, and accessibility owners |
 
-**Quy tắc nền tảng:** đừng để một thư viện giao diện hoặc helper dùng chung ngẫu nhiên quyết định password policy mà backend không biết.
+**Foundational rule:** never let a UI library or shared helper accidentally dictate password policy unbeknownst to the backend.
 
-## 5. Những phép biến đổi vô tình thường gây lỗi
+## 5. Unintended Transformations That Frequently Cause Bugs
 
-| Thao tác | Tình huống thường gặp | Tác động với mật khẩu |
+| Operation | Common Situation | Impact on Passwords |
 |---|---|---|
-| `trim()` hoặc `strip()` | Tái sử dụng helper “làm sạch input” của biểu mẫu | Bỏ khoảng trắng đầu/cuối mà người dùng cố ý nhập |
-| `toLowerCase()` | Dùng chung logic chuẩn hóa email/username | Làm mật khẩu thành không phân biệt hoa/thường ngoài ý muốn |
-| `toUpperCase()` | Chuẩn hóa mã định danh hoặc nhập liệu | Thay byte mật khẩu và có thể gộp nhiều giá trị |
-| `normalize('NFKC')` không có policy | Dùng để “sửa Unicode” toàn cục | Có thể gộp các giá trị trước đây khác nhau |
-| Xóa dấu tiếng Việt hoặc dấu kết hợp | Dùng helper tìm kiếm không dấu | Biến mật khẩu thành chuỗi khác, giảm phân biệt |
-| Xóa mọi ký tự vô hình | Quy tắc lọc text chung | Có thể phá emoji có joiner hoặc mật khẩu chứa ký tự định dạng hợp lệ |
-| Gộp nhiều khoảng trắng thành một | Logic tối ưu tìm kiếm hoặc chỉnh sửa văn bản | Mật khẩu `"a  b"` thành `"a b"` |
-| Tự đổi dấu nháy thẳng thành dấu nháy cong | Bàn phím thông minh/text replacement | Thay code point dù nhìn gần giống |
-| Tự sửa lỗi chính tả, tự thêm chữ hoa | Bàn phím di động hoặc ô nhập cấu hình sai | Người dùng có thể không biết chuỗi được gửi đã khác |
-| Cắt chuỗi theo số **ký tự hiển thị** | UI và backend dùng quy tắc khác | Có thể bị cắt giữa chuỗi Unicode hoặc cắt trước byte cần thiết |
-| Chuyển charset mặc định theo môi trường | Server cũ dùng Latin-1, server mới UTF-8 | Hash đăng ký và verify không tương thích |
-| Xử lý JSON/URL như plain text | Form encoding không đúng hoặc double-decoding | Ký tự `+`, `%`, dấu cách có thể thay đổi |
-| Chèn ký tự xuống dòng khi copy/paste | Sao chép từ tài liệu/trình quản lý mật khẩu | Có thể tạo thêm `CR`/`LF`, rồi một tầng khác tự bỏ |
+| `trim()` or `strip()` | Reusing a form's "input cleanup" helper | Drops leading/trailing whitespace intentionally entered by the user |
+| `toLowerCase()` | Sharing email/username normalization logic | Makes passwords unexpectedly case-insensitive |
+| `toUpperCase()` | Normalizing identifiers or text inputs | Changes password bytes and can merge distinct values |
+| `normalize('NFKC')` without policy | Used globally to "fix Unicode" | Can merge values that were previously distinct |
+| Stripping Vietnamese diacritics or combining marks | Reusing accent-free search helpers | Turns password into a different string, reducing distinguishability |
+| Stripping all invisible characters | Generic text-filtering rule | Can break ZWJ emojis or passwords containing valid format chars |
+| Collapsing multiple spaces into one | Search optimization or text cleanup logic | Password `"a  b"` becomes `"a b"` |
+| Auto-converting straight quotes to curly quotes | Smart keyboards / text replacement | Changes code points despite similar appearance |
+| Autocorrect, auto-capitalization | Mobile keyboards or misconfigured input fields | User may not notice the submitted string changed |
+| Slicing string by **displayed characters** | UI and backend use different units | Can slice mid-Unicode sequence or prematurely before required bytes |
+| Environment-dependent default charset | Old server used Latin-1, new server uses UTF-8 | Registration and verification hashes become incompatible |
+| Handling JSON/URL as plain text | Broken form encoding or double-decoding | Characters `+`, `%`, spaces can change |
+| Inserting newlines on copy/paste | Copying from documents/password managers | May inject `CR`/`LF`, which another layer then strips |
 
-Hầu hết thao tác này hữu ích cho **định danh, tìm kiếm hoặc nội dung trình bày**, nhưng chúng **không tự phù hợp với bí mật xác thực**. Không chia sẻ một hàm `normalizeUserInput()` duy nhất cho email, username, mã khuyến mại và password.
+Most of these operations make sense for **identifiers, search, or display text**, yet are **inappropriate by default for authentication secrets**. Never share one `normalizeUserInput()` function across email, username, promo codes, and passwords.
 
-### Khoảng trắng là một phần của mật khẩu nếu chính sách cho phép
+### Whitespace Is Part of the Password When Policy Permits
 
-Ví dụ:
+Example:
 
 ~~~text
 Password A = "  mot cum mat khau  "
 Password B = "mot cum mat khau"
 ~~~
 
-Hai chuỗi này khác nhau. Nếu đăng ký gọi `trim` nhưng đăng nhập không gọi, người dùng có thể không xác minh được. Nếu cả hai cùng `trim`, ứng dụng vô tình coi nhiều bí mật khác nhau là cùng một mật khẩu. **Không được tự sửa password để “giúp người dùng” nếu điều đó không nằm trong quy tắc được thiết kế và thông báo rõ**.
+These two strings differ. If registration calls `trim` while login does not, the user cannot verify. If both call `trim`, the application unintentionally treats distinct secrets as the same password. **Never alter passwords to "help the user" unless it is part of a designed, clearly communicated rule.**
 
-### Phân biệt chữ hoa và chữ thường
+### Case Sensitivity
 
-Mật khẩu `Password42` và `password42` thường nên được xem là hai chuỗi khác nhau theo chính sách phân biệt hoa/thường. Đừng lấy lý do “email không phân biệt hoa/thường” để lowercase toàn bộ dữ liệu request. Với Unicode, biến đổi chữ hoa/thường còn phức tạp hơn ASCII và có thể làm thay đổi độ dài chuỗi.
+Passwords `Password42` and `password42` should normally be treated as two different strings under a case-sensitive policy. Never cite "emails are case-insensitive" to lowercase entire request payloads. With Unicode, case mapping is also more complex than ASCII and can alter string length.
 
-## 6. Grapheme cluster, code point, UTF-16 và UTF-8
+## 6. Grapheme Clusters, Code Points, UTF-16, and UTF-8
 
-Để thiết kế giới hạn độ dài đúng, cần biết đơn vị mà từng thành phần thực sự sử dụng:
+To design length limits accurately, know which unit each component actually uses:
 
-| Cách đo | Đo gì? | Dùng để làm gì? |
+| Measurement | What Does It Measure? | What Is It Used For? |
 |---|---|---|
-| Grapheme cluster | Cụm ký tự người dùng nhìn như một đơn vị | UX, cách hiển thị và phản hồi người dùng |
-| Unicode code point | Số điểm mã trong chuỗi | Một dạng đếm ký tự trong ứng dụng |
-| UTF-16 code unit | Đơn vị `length` của chuỗi JavaScript | Giới hạn/kiểm tra của một số API và DOM |
-| UTF-8 byte | Dữ liệu thực tế đưa tới KDF sau encoding | Giới hạn thư viện bcrypt/KDF, request size và xử lý an toàn |
+| Grapheme cluster | Character cluster perceived by user as one unit | UX, rendering, and user feedback |
+| Unicode code point | Number of code points in the string | One form of application character counting |
+| UTF-16 code unit | `length` unit of JavaScript strings | Limits/checks in certain APIs and DOM |
+| UTF-8 byte | Actual data passed to the KDF after encoding | Bcrypt/KDF library limits, request size, and safe handling |
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ~~~javascript
 const text = '🔐';
@@ -204,13 +204,13 @@ console.assert([...text].length === 1);            // Code points
 console.assert(Buffer.byteLength(text, 'utf8') === 4); // UTF-8 bytes
 ~~~
 
-Với chuỗi kết hợp nhiều code point thành **một grapheme cluster**, ngay cả `[...text].length` cũng không bằng số ký tự người dùng cảm nhận. Việc dùng `input.maxLength = 72` trong UI không bảo đảm số byte UTF-8 tối đa là 72, và cũng không đủ để bảo vệ bcrypt khỏi trường hợp xử lý dài hơn giới hạn byte.
+With sequences combining multiple code points into **one grapheme cluster**, even `[...text].length` does not match user-perceived characters. Setting `input.maxLength = 72` in the UI neither guarantees at most 72 UTF-8 bytes nor protects bcrypt from processing inputs exceeding its byte limit.
 
-### Không được âm thầm cắt ký tự
+### Never Silently Truncate Characters
 
-Một hệ thống có giới hạn nội bộ về byte đầu vào có thể **từ chối đầu vào quá giới hạn kèm thông điệp rõ**, nhưng không nên tự cắt mật khẩu và ghi hash từ phần đầu mà người dùng không biết. Việc cắt có thể khiến hai mật khẩu khác nhau ở phần đuôi **được coi là giống nhau**.
+A system with an internal input-byte cap may **reject inputs over the limit with a clear message**, yet should never silently truncate the password and hash the prefix unknowingly. Truncation can cause two passwords differing at the tail **to be treated as identical**.
 
-Đối với nhiều thư viện bcrypt truyền thống, chỉ **72 byte đầu vào** được xử lý. Với 18 ký tự emoji `🔐`, UTF-8 chiếm \(18 \times 4 = 72\) byte; một ký tự thêm phía sau có thể nằm **hoàn toàn ngoài vùng bcrypt xử lý**, nếu thư viện tự cắt.
+For many traditional bcrypt libraries, only the **first 72 input bytes** are processed. With 18 `🔐` emojis, UTF-8 consumes \(18 \times 4 = 72\) bytes; any trailing character falls **completely outside what bcrypt processes** if the library silently truncates.
 
 ~~~javascript
 const first72Bytes = '🔐'.repeat(18);
@@ -222,51 +222,51 @@ console.assert(Buffer.byteLength(a, 'utf8') === 73);
 console.assert(Buffer.byteLength(b, 'utf8') === 73);
 ~~~
 
-**Trong các triển khai bcrypt có cắt tại 72 byte**, `a` và `b` có thể được xử lý giống nhau, vì khác biệt nằm ngoài phần được xét. Không thể khắc phục bằng cách so hai chuỗi hash sau khi thư viện đã cắt; cần xử lý theo policy và thư viện thực tế. Khi hỗ trợ Unicode dài, ưu tiên KDF phù hợp và giới hạn đầu vào rõ ràng; với legacy bcrypt phải có kế hoạch tương thích an toàn.
+**In bcrypt implementations that truncate at 72 bytes**, `a` and `b` can be treated identically because the difference lies past the inspected portion. You cannot fix this by comparing two hashes after the library already truncated; handle it according to actual policy and library behavior. When supporting long Unicode passwords, prefer a suitable KDF and clear input bounds; for legacy bcrypt, maintain a safe compatibility plan.
 
-## 7. Kiến trúc xử lý mật khẩu từ client tới password KDF
+## 7. Password Processing Architecture from Client to Password KDF
 
-Backend phải là nơi **thực thi chính sách có thẩm quyền**. Frontend có thể hướng dẫn người dùng, nhưng không được là lớp duy nhất áp dụng normalization hoặc giới hạn byte.
+The backend must be the **authoritative policy enforcer**. The frontend can guide users, yet must never be the sole layer enforcing normalization or byte caps.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập hoặc paste mật khẩu"] --> B["Client giữ nguyên dữ liệu, không trim/casefold tùy tiện"]
-    B --> C["Truyền qua TLS, request có giới hạn kích thước"]
-    C --> D["Server xác định mục đích: tạo mới hay verify"]
-    D --> E{"Tạo credential mới?"}
-    E -->|Có| F["Chính sách byte/normalization hiện hành"]
-    E -->|Không| G["Chính sách byte/normalization theo bản ghi đã lưu"]
-    F --> H["Kiểm tra byte/Unicode, mã hóa UTF-8 theo policy"]
+    A["User types or pastes password"] --> B["Client preserves data, no arbitrary trim/casefold"]
+    B --> C["Transmit over TLS, size-limited request"]
+    C --> D["Server determines intent: create new or verify"]
+    D --> E{"Create new credential?"}
+    E -->|Yes| F["Current byte/normalization policy"]
+    E -->|No| G["Byte/normalization policy from stored record"]
+    F --> H["Validate bytes/Unicode, UTF-8 encode per policy"]
     G --> H
-    H --> I{"Tạo hash hay xác minh?"}
-    I -->|Tạo| J["KDF.hash: salt CSPRNG mới + cost hiện hành"]
-    I -->|Xác minh| K["KDF.verify: salt/cost đã lưu"]
-    J --> L["Lưu hash và encodingPolicyId"]
-    K --> M["Kết quả đúng/sai; kiểm tra MFA và phiên"]
+    H --> I{"Create hash or verify?"}
+    I -->|Create| J["KDF.hash: fresh CSPRNG salt + current cost"]
+    I -->|Verify| K["KDF.verify: stored salt/cost"]
+    J --> L["Store hash and encodingPolicyId"]
+    K --> M["Match/mismatch result; check MFA and session"]
 ~~~
 
-### Tránh xử lý hai lần
+### Avoid Processing Twice
 
-Nếu frontend đã gọi `normalize('NFC')` và backend lại gọi `normalize('NFKC')`, không còn một chính sách đơn nhất. Nếu frontend trim còn backend không, hash được tạo từ chuỗi **đã bị cắt trước khi server có cơ hội nhận biết**.
+If the frontend called `normalize('NFC')` and the backend calls `normalize('NFKC')`, there is no longer a single policy. If the frontend trims while the backend does not, the hash is computed over a string **already truncated before the server ever saw it**.
 
-Tốt hơn là:
+It is far better when:
 
-- Frontend **không tự sửa mật khẩu**, trừ khi một bước thuộc policy có lý do rõ ràng và được hiển thị.
-- Backend áp dụng quy tắc chung cho **mọi endpoint** liên quan đến password.
-- Dữ liệu credential lưu `passwordEncodingPolicyId` hoặc một metadata tương đương để verify bản ghi cũ đúng cách.
-- Không để client gửi `normalization=NFC` rồi tự quyết định thuật toán xác minh. Server xác định từ policy và credential đáng tin cậy.
+- The frontend **does not modify passwords**, unless a step belongs to an explicitly justified and visible policy.
+- The backend enforces a shared rule across **all password-related endpoints**.
+- Credential records store `passwordEncodingPolicyId` or equivalent metadata to verify old records accurately.
+- Clients are not permitted to send `normalization=NFC` and pick the verification algorithm. The server determines it from trusted policy and credentials.
 
-### Ảnh hưởng từ trình duyệt, IME và bàn phím
+### Effects of Browsers, IMEs, and Keyboards
 
-Trên thiết bị di động, bộ gõ và tính năng sửa văn bản tự động có thể thay ký tự khi người dùng không nhận ra. Ô nhập mật khẩu nên tránh autocorrect/autocapitalize không phù hợp, hỗ trợ paste/autofill/trình quản lý mật khẩu và không cấm người dùng xem lại mật khẩu khi cần trong điều kiện riêng tư.
+On mobile devices, keyboards and autocorrect features can replace characters without users noticing. Password fields should avoid inappropriate autocorrect/autocapitalize, support paste/autofill/password managers, and allow users to inspect their password under private conditions when needed.
 
-Với **IME** (Input Method Editor), cần tránh gửi form hoặc chạy validation làm mất dữ liệu giữa lúc người dùng đang ghép ký tự. Thay đổi mật khẩu khi sự kiện composition chưa hoàn tất có thể tạo hash từ chuỗi chưa đầy đủ.
+With an **IME** (Input Method Editor), avoid submitting forms or running mutating validation mid-composition. Altering a password before composition finishes can hash an incomplete string.
 
-**UX không tự làm thay chính sách backend.** Một ô `type=password` chỉ che nội dung hiển thị, không bảo đảm chuỗi đến server đã ổn định hay được xử lý giống tất cả endpoint khác.
+**UX alone does not replace backend policy.** A `type=password` field only masks display; it does not ensure the string reaching the server is stable or processed like all other endpoints.
 
-## 8. Ví dụ JavaScript: kiểm chứng byte và normalization
+## 8. JavaScript Example: Verifying Bytes and Normalization
 
-Đoạn sau là ví dụ có thể chạy bằng Node.js để quan sát hành vi của chuỗi Unicode. Chỉ dùng **chuỗi minh họa**, không log mật khẩu người dùng thực tế.
+The snippet below runs in Node.js to observe Unicode string behavior. Use **illustrative strings only**, never logging real user passwords.
 
 ~~~javascript
 import assert from 'node:assert/strict';
@@ -296,13 +296,13 @@ const withSpaces = '  long passphrase  ';
 assert.notEqual(withSpaces, withSpaces.trim());
 ~~~
 
-Khi xây các phép thử như thế này, điều cần kiểm chứng là **hợp đồng xử lý dữ liệu**: registration và verification phải cùng ánh xạ đầu vào sang byte theo phiên bản chính sách đã ghi. Không nên chỉ kiểm tra giao diện xuất hiện cùng số dấu chấm.
+When building such tests, what you verify is the **data-processing contract**: registration and verification must map inputs to bytes identically under the recorded policy version. Do not merely check that the UI shows the same number of dots.
 
-### Phát hiện chuỗi UTF-16 không hợp lệ
+### Detecting Invalid UTF-16 Strings
 
-Một chuỗi JavaScript có thể chứa **surrogate không ghép cặp** (unpaired surrogate), không phải một chuỗi Unicode scalar value hợp lệ. Một số API mã hóa UTF-8 có thể thay nó bằng ký tự thay thế `U+FFFD`. Nếu hệ thống âm thầm làm vậy, nhiều chuỗi không hợp lệ có thể bị biến thành cùng byte.
+A JavaScript string can contain an **unpaired surrogate**, which is not a valid Unicode scalar value sequence. Some UTF-8 encoding APIs replace it with `U+FFFD`. If a system does that silently, distinct invalid inputs collapse into identical bytes.
 
-Đối với ứng dụng yêu cầu chính sách byte xác định, nên **từ chối dữ liệu Unicode không hợp lệ** thay vì thay thế im lặng. Ví dụ hàm kiểm tra ở tầng JavaScript:
+For applications requiring deterministic byte policies, **reject invalid Unicode data** rather than silently substituting. Example check in JavaScript:
 
 ~~~javascript
 function assertWellFormedUtf16(value) {
@@ -323,21 +323,21 @@ function assertWellFormedUtf16(value) {
 }
 ~~~
 
-Đây là kiểm tra minh họa cho chuỗi UTF-16 JavaScript. Những framework nhận HTTP byte cần xác định chính sách **giải mã UTF-8 sai** ở tầng transport/parser trước khi nội dung trở thành string; không được giả định mọi runtime tự xử lý cùng một cách.
+This is an illustrative check for JavaScript UTF-16 strings. Frameworks receiving HTTP bytes must define **malformed UTF-8 decoding** at the transport/parser boundary before content becomes a string; never assume all runtimes behave identically.
 
-## 9. Ví dụ chính sách phiên bản hóa và sử dụng Argon2id
+## 9. Example Versioned Policy Using Argon2id
 
-Ví dụ Node.js dưới đây minh họa hai thế hệ xử lý password:
+The Node.js example below illustrates two generations of password handling:
 
-- `utf8_raw_v0`: hệ thống cũ mã hóa chuỗi thành UTF-8 **không chuẩn hóa**.
-- `utf8_nfc_v1`: hệ thống mới chuẩn hóa NFC rồi mã hóa thành UTF-8.
+- `utf8_raw_v0`: legacy system UTF-8 encoding **without normalization**.
+- `utf8_nfc_v1`: new system NFC-normalizing then UTF-8 encoding.
 
-Tên các phiên bản là ví dụ, không phải một tiêu chuẩn toàn cầu. Bản ghi đã lưu phải gắn với **một chính sách thực sự tồn tại** trong code.
+Version names are illustrative, not a global standard. Stored records must bind to **a policy that actually exists** in code.
 
 ~~~javascript
 import argon2 from 'argon2';
 
-const MAX_PASSWORD_BYTES = 4096; // Giới hạn minh họa cho tài nguyên.
+const MAX_PASSWORD_BYTES = 4096; // Illustrative resource limit.
 const CURRENT_POLICY_ID = 'utf8_nfc_v1';
 const ARGON2_POLICY = {
   type: argon2.argon2id,
@@ -365,7 +365,7 @@ function passwordBytes(input, policyId) {
   if (typeof input !== 'string') throw new TypeError('Password must be a string');
   assertWellFormedUtf16(input);
 
-  // Chặn kích thước lớn ngay cả trước normalization.
+  // Block huge sizes even before normalization.
   if (Buffer.byteLength(input, 'utf8') > MAX_PASSWORD_BYTES) {
     throw new Error('Password input exceeds supported size');
   }
@@ -391,85 +391,85 @@ function passwordBytes(input, policyId) {
 
 export async function createPasswordCredential(newPassword) {
   const bytes = passwordBytes(newPassword, CURRENT_POLICY_ID);
-  // Thư viện tự sinh salt ngẫu nhiên mới cho Argon2id.
+  // Library generates a fresh random salt for Argon2id.
   const hash = await argon2.hash(bytes, ARGON2_POLICY);
   return { passwordHash: hash, encodingPolicyId: CURRENT_POLICY_ID };
 }
 
 export async function verifyPasswordCredential(candidate, credential) {
-  // encodingPolicyId phải đến từ bản ghi/server policy đáng tin.
+  // encodingPolicyId must come from trusted record/server policy.
   const bytes = passwordBytes(candidate, credential.encodingPolicyId);
-  // Thư viện đọc m/t/p và salt từ chuỗi Argon2id đã lưu.
+  // Library reads m/t/p and salt from the stored Argon2id string.
   return argon2.verify(credential.passwordHash, bytes);
 }
 ~~~
 
-Đây là **ví dụ giáo dục**, không phải endpoint production. Nó không thể hiện request size limit ở gateway, chọn KDF cũ theo allowlist, recent authentication, MFA, giới hạn số tác vụ Argon2id đồng thời, xử lý lỗi database hay cập nhật CAS. Giá trị `4096 byte` và tham số Argon2id trong code chỉ là ví dụ, **không phải con số bắt buộc cho mọi hệ thống**. Thư viện phải được kiểm tra khả năng nhận `Buffer` và hành vi encoding trong đúng phiên bản đang dùng.
+This is an **educational example**, not a production endpoint. It omits gateway request size limits, legacy KDF allowlist dispatch, recent authentication, MFA, Argon2id concurrency caps, DB error handling, and CAS updates. `4096 bytes` and Argon2id parameters in the code are examples only, **not mandatory numbers for every system**. Verify that the library supports `Buffer` inputs and check encoding behavior in the exact version deployed.
 
-**Giới hạn phạm vi:** hàm `passwordBytes` **không trim**, **không lowercase**, không xóa ký tự vô hình và không xóa dấu tiếng Việt. Điều duy nhất khác giữa hai phiên bản là chính sách Unicode NFC. Nơi gọi phải luôn xác định đúng phiên bản; không được dùng `CURRENT_POLICY_ID` để verify hash legacy.
+**Scope limits:** `passwordBytes` **does not trim**, **does not lowercase**, does not strip invisible characters, and does not strip Vietnamese diacritics. The sole difference between the two versions is the Unicode NFC policy. Callers must always supply the right version; never use `CURRENT_POLICY_ID` to verify legacy hashes.
 
-### Khi nào gọi hash và khi nào gọi verify?
+### When to Call Hash and When to Call Verify?
 
 ~~~text
 CREATE / CHANGE / RESET PASSWORD:
   bytes = passwordBytes(input, CURRENT_POLICY_ID)
-  passwordHash = KDF.hash(bytes)      # Salt CSPRNG mới
+  passwordHash = KDF.hash(bytes)      # Fresh CSPRNG salt
   store { passwordHash, encodingPolicyId }
 
 LOGIN / VERIFY CURRENT PASSWORD:
   record = readCredential(accountId)
   bytes = passwordBytes(input, record.encodingPolicyId)
   matched = KDF.verify(record.passwordHash, bytes)
-  # Không sinh salt mới và không sửa quy tắc theo cảm nhận.
+  # Never generate a new salt or alter rules by intuition.
 ~~~
 
-Không được chạy `KDF.hash(candidate)` với salt mới rồi so chuỗi với `storedHash`; **hai hash có salt khác nhau thường khác nhau dù mật khẩu đúng**.
+Never call `KDF.hash(candidate)` with a new salt and compare strings against `storedHash`; **two hashes with different salts differ even when the password matches**.
 
-## 10. Thiết kế lại chính sách mà không làm mất khả năng đăng nhập
+## 10. Redesigning Policy Without Breaking Logins
 
-Giả sử một ứng dụng đã lưu hàng triệu hash với **raw UTF-8**, sau đó muốn áp dụng NFC vì nhu cầu nhập liệu đa nền tảng. Nếu thay code verify toàn bộ sang NFC ngay lập tức, những mật khẩu có khác biệt tổ hợp ký tự có thể không còn khớp hash cũ.
+Suppose an application stored millions of hashes with **raw UTF-8**, and later wants to adopt NFC for cross-platform input needs. Switching all verification code to NFC at once can break passwords containing character-composition differences.
 
-### Cách sai: đổi đồng loạt một helper
+### Wrong Way: Changing One Shared Helper Everywhere
 
 ~~~text
-Trước:
+Before:
   stored = KDF(UTF8(rawPassword), oldSalt, oldCost)
 
-Sau khi deploy:
+After deploy:
   verify = KDF(UTF8(NFC(submittedPassword)), oldSalt, oldCost)
 ~~~
 
-Nếu bản ghi cũ được tạo từ dạng **NFD** nhưng phép verify mới luôn dùng NFC, mật khẩu nhìn giống hoặc được nhập y hệt dạng NFD có thể không khớp nữa.
+If an old record was created from **NFD** while new verification always applies NFC, a visually identical password — or even one entered identically in NFD — may fail to match.
 
-### Cách đúng: xác minh theo phiên bản bản ghi
+### Right Way: Verify by Record Version
 
-1. **Tài liệu hóa chính xác hành vi legacy**, kể cả việc đã từng trim, lowercase, encode hoặc bcrypt truncation ngoài ý muốn.
-2. **Gắn version/metadata** cho những bản ghi mà nguồn gốc và quy tắc xử lý được biết chắc chắn; nếu không rõ, phân loại là trường hợp cần xử lý riêng.
-3. Khi đăng nhập, **verify theo chính sách đã tạo hash**. Không thử vô hạn các normalization và charset để đoán ra mật khẩu.
-4. Sau khi xác minh hợp lệ và hoàn thành yêu cầu MFA/chính sách, **đánh giá việc chuyển sang policy mới**. Nếu chuyển đổi thay đổi tập chuỗi được chấp nhận, có thể cần người dùng xác nhận hoặc đặt mật khẩu mới để tránh thay đổi bí mật ngoài ý muốn.
-5. Tạo hash mới bằng **salt mới và work factor hiện hành**, ghi encoding policy mới và cập nhật credential có điều kiện theo version/CAS.
-6. Nếu người dùng không còn biết mật khẩu hoặc không thể xác minh legacy an toàn, dùng **đường reset mật khẩu có quyền khôi phục phù hợp**.
-7. Giám sát lỗi đăng nhập sau deployment mà **không log mật khẩu**, có rollback/feature flag cho những phần không làm yếu xác thực.
+1. **Document exact legacy behavior**, including unintended past trimming, lowercasing, encodings, or bcrypt truncation.
+2. **Attach version/metadata** to records whose provenance and handling rules are known with certainty; if unclear, classify them for dedicated handling.
+3. On login, **verify under the policy that created the hash**. Never run unbounded normalizations and charsets to guess a password.
+4. After valid verification and completing MFA/policy requirements, **evaluate transitioning to the new policy**. If the transition alters the accepted string set, you may require user confirmation or setting a new password to avoid changing secret semantics unintentionally.
+5. Create the new hash with a **fresh salt and current work factor**, record the new encoding policy, and update the credential conditionally via version/CAS.
+6. If the user no longer knows the password or legacy cannot be verified safely, use a **password reset path with appropriate recovery proof**.
+7. Monitor login failures post-deployment **without logging passwords**, keeping rollback/feature flags only for parts that do not weaken authentication.
 
-### Chuyển đổi ngầm có thể mở rộng những giá trị được chấp nhận
+### Silent Transitions Can Widen Accepted Values
 
-Sau khi rehash từ `raw_v0` sang `nfc_v1`, hai chuỗi canonically equivalent trước đây khác byte có thể đều được chấp nhận. Đó là một **thay đổi hành vi xác thực**, dù mật khẩu gốc do người dùng gõ lúc chuyển đổi không đổi. Với NFKC, tập các chuỗi được gộp có thể rộng hơn.
+After rehashing from `raw_v0` to `nfc_v1`, two canonically equivalent strings that previously differed in bytes become mutually accepted. That is a **change in authentication behavior**, even though the password typed during migration stayed the same. Under NFKC, the merged string set widens further.
 
-Vì vậy, không nên tự động migration bất kỳ policy nào chỉ vì code vẫn trả `verify == true`. Quyết định có cho phép những tương đương mới hay yêu cầu đổi mật khẩu cần được đánh giá theo mức nhạy cảm và giao diện người dùng. Nếu chỉ muốn nâng cost KDF mà giữ nguyên semantics của mật khẩu, **có thể rehash theo cùng encoding policy cũ** trước rồi chuyển policy trong một đợt có kiểm soát.
+Hence never migrate a policy automatically merely because code returns `verify == true`. Whether to permit new equivalences or require a password change must be evaluated against sensitivity and UX. If you only want to raise KDF cost while keeping password semantics untouched, **rehash under the same old encoding policy** first and migrate Unicode policy in a separate controlled phase.
 
-### Không bao giờ tự “giải mã” hash để sửa Unicode
+### Never "Decrypt" a Hash to Fix Unicode
 
-Password hash một chiều không thể giải mã để lấy plaintext. Khi chỉ có database cũ:
+One-way password hashes cannot be decrypted back to plaintext. Given only an old database:
 
 ~~~text
 storedHash = Argon2id(UTF8(rawPassword), saltOld, paramsOld)
 ~~~
 
-ứng dụng **không thể biến** nó thành hash mới `Argon2id(UTF8(NFC(rawPassword)), saltNew, paramsNew)` mà không biết password đầu vào hợp lệ. Nếu băm chuỗi `storedHash` lần nữa rồi coi đó là mật khẩu mới, giao thức sẽ sai và không xóa được rủi ro hash cũ từng bị lộ.
+the application **cannot turn** it into `Argon2id(UTF8(NFC(rawPassword)), saltNew, paramsNew)` without knowing the valid input password. Hashing `storedHash` again and calling it the new password breaks the protocol and fails to remove exposure if the old hash leaked.
 
-## 11. Đừng thử nhiều biến thể mật khẩu một cách tùy tiện
+## 11. Do Not Arbitrarily Try Multiple Password Variants
 
-Một cách “chữa lỗi nhanh” thường thấy:
+A common "quick fix":
 
 ~~~text
 try verify(rawPassword)
@@ -480,51 +480,51 @@ if false: try verify(NFKC(rawPassword))
 ...
 ~~~
 
-Lối xử lý này nguy hiểm vì:
+This approach is dangerous because it:
 
-- Có thể **mở rộng tập mật khẩu đúng** ngoài điều người dùng đã đặt.
-- Gây thêm các phép KDF đắt đỏ, tăng nguy cơ DoS hoặc timing differences.
-- Làm hệ thống không biết chính xác policy nào đã xác minh thành công.
-- Có thể vô tình chấp nhận một mật khẩu bị thay đổi theo cách người dùng không mong muốn.
-- Làm phức tạp rehash, audit và khắc phục sự cố khi hash bị lộ.
+- Can **expand the valid password set** beyond what the user set.
+- Executes extra expensive KDFs, raising DoS risks and timing differences.
+- Leaves the system unsure which policy actually succeeded.
+- Can accidentally accept a password altered in a way the user never intended.
+- Complicates rehashing, auditing, and incident response after hash leaks.
 
-Nếu bắt buộc hỗ trợ một số encoding legacy, hãy dùng **metadata rõ ràng và danh sách biến thể được phê duyệt cho đúng nhóm bản ghi**, ưu tiên chuyển đổi khi người dùng xác thực hợp lệ. Không để request client tự chỉ định chuỗi fallback hoặc chạy mọi phép transform trong thư viện chung.
+If supporting legacy encodings is unavoidable, use **explicit metadata and an approved variant list scoped to exact record groups**, prioritizing migration upon valid authentication. Never let client requests specify a fallback chain or run every transform in shared libraries.
 
-### Phân biệt policy chuyển đổi và nhập sai mật khẩu
+### Distinguish Policy Migration from Typo Guessing
 
-Không nên tự đoán “người dùng chắc muốn bỏ dấu tiếng Việt” khi verify thất bại. Password manager có thể lưu dãy byte chính xác đã tạo. Hãy cung cấp đường khôi phục rõ ràng thay vì biến các mật khẩu khác nhau thành cùng một bí mật mà người dùng không biết.
+Never guess "the user probably wanted Vietnamese diacritics stripped" when verification fails. Password managers store the exact generated bytes. Offer clear recovery flows instead of turning distinct passwords into the same secret without the user's knowledge.
 
-## 12. Các ký tự khó nhìn và confusables
+## 12. Hard-to-See Characters and Confusables
 
-Unicode có những ký tự không hiển thị rõ, ký tự điều khiển định dạng, ký tự kết hợp và các ký tự từ bảng chữ cái khác nhau trông tương tự. Ví dụ chữ Latin `a` và một ký tự gần giống trong bảng chữ cái khác có thể nhìn tương tự, nhưng là các code point khác.
+Unicode contains non-printing characters, formatting controls, combining marks, and characters from different scripts that look alike. For instance, Latin `a` and a similar-looking character in another alphabet look similar yet are distinct code points.
 
-**Normalization không giải quyết mọi trường hợp nhìn giống nhau** (*confusables*). NFC/NFD chỉ chuẩn hóa theo quy tắc Unicode; NFKC có thể gộp một số ký tự tương thích nhưng **không phải bộ phát hiện mọi ký tự giả dạng**.
+**Normalization does not solve all lookalike cases** (*confusables*). NFC/NFD normalize strictly by Unicode canonical rules; NFKC merges some compatibility characters yet **is not a detector for every deceptive character**.
 
-Những nguyên tắc thực tế:
+Practical rules:
 
-- Không tự bỏ toàn bộ ký tự zero-width hoặc ký tự định dạng, vì một số tổ hợp emoji/ngôn ngữ cần chúng để hiển thị đúng.
-- Không tự đổi dấu nháy cong/thẳng hoặc các dấu kết hợp; nếu chính sách cấm một nhóm ký tự, phải **từ chối rõ ràng** khi tạo mật khẩu mới thay vì thay lén.
-- Cân nhắc thông báo không tiết lộ plaintext để người dùng biết input chứa khoảng trắng đầu/cuối hoặc dấu điều khiển khó nhìn **tại thời điểm tạo**, nếu điều đó giúp tránh khóa tài khoản.
-- Không xuất password vào log, analytics hoặc ticket “để debug Unicode”.
-- Trong hỗ trợ khách hàng, **không yêu cầu người dùng đọc hoặc gửi mật khẩu**; dùng luồng reset hoặc công cụ kiểm tra với dữ liệu giả lập.
+- Never strip all zero-width or formatting characters automatically, as certain emoji/script sequences require them to render properly.
+- Never replace curly/straight quotes or combining marks; if policy bans a character group, **explicitly reject** at new-password creation rather than silently replacing.
+- Consider plaintext-free warnings letting users know input contains leading/trailing spaces or hard-to-see control marks **at creation time** if that prevents lockouts.
+- Never output passwords to logs, analytics, or tickets "to debug Unicode."
+- In customer support, **never ask users to read out or send passwords**; use reset flows or diagnostic tools with synthetic data.
 
-Đối với **username và email**, chính sách so sánh có thể khác, thậm chí phải casefold/normalize theo quy tắc định danh. **Không mang quy tắc đó sang password**. Hai trường cùng nằm trong biểu mẫu login nhưng có semantics và mô hình đe dọa khác nhau.
+For **usernames and emails**, comparison policy can differ and may even require casefolding/normalization under identifier rules. **Do not carry those rules over to passwords.** Both fields sit in the same login form yet have distinct semantics and threat models.
 
-## 13. Độ dài và ngân sách tài nguyên cho Unicode password
+## 13. Length and Resource Budgets for Unicode Passwords
 
-Độ dài Unicode có thể thay đổi khi chuẩn hóa. Một số ký tự được phân tách thành nhiều code point; một số tổ hợp được kết hợp; UTF-8 byte count có thể tăng hoặc giảm. Vì thế cần giới hạn và kiểm thử:
+Unicode length can change upon normalization. Some characters decompose into multiple code points; some sequences compose; UTF-8 byte counts can rise or fall. Therefore bound and test:
 
-1. **Request size trước khi parse** để chống payload khổng lồ.
-2. **Kiểu dữ liệu**: chỉ nhận định dạng password phù hợp, không để mảng/object bị ép sang chuỗi tùy ý.
-3. **Tính hợp lệ của encoding/Unicode** theo quy tắc server.
-4. **Kích thước byte trước khi chuẩn hóa**, tránh request lớn làm cạn tài nguyên.
-5. **Kích thước byte sau khi chuẩn hóa** theo giới hạn của thư viện/password policy.
-6. **Giới hạn số phép KDF đồng thời**, vì Argon2id/scrypt có thể tốn RAM đáng kể.
-7. **Chính sách lỗi nhất quán** cho đăng ký/đổi/reset; đối với login, không tiết lộ account có tồn tại hay không.
+1. **Request size before parsing** to block giant payloads.
+2. **Data type:** accept only proper password strings, preventing arrays/objects from being coerced arbitrarily.
+3. **Encoding/Unicode validity** per server rules.
+4. **Pre-normalization byte size** to prevent huge requests exhausting resources.
+5. **Post-normalization byte size** per library/password policy limits.
+6. **Concurrent KDF limit**, since Argon2id/scrypt can consume significant RAM.
+7. **Consistent error policy** across registration/change/reset; at login, never reveal whether an account exists.
 
-Giới hạn tối đa nên đủ rộng cho passphrase và trình quản lý mật khẩu nhưng hợp với ngân sách dịch vụ. Không dùng giới hạn byte 72 của bcrypt làm quy định chung rằng mọi KDF chỉ cho phép 72 byte. Với Argon2id/scrypt/PBKDF2, tham số và policy riêng phải được benchmark.
+Maximum caps should be generous enough for passphrases and password managers yet fit service budgets. Never treat bcrypt's 72-byte cap as a universal rule limiting every KDF to 72 bytes. For Argon2id/scrypt/PBKDF2, benchmark parameters and policies independently.
 
-### Ví dụ điều phối KDF
+### Example KDF Orchestration
 
 ~~~text
 HTTP request-size limit
@@ -545,202 +545,202 @@ KDF.hash or KDF.verify
 Release KDF permit, handle result securely
 ~~~
 
-**Không tự hạ work factor hoặc đổi từ Argon2id sang SHA-256 nhanh khi đầu vào Unicode phức tạp hay tải cao.** Giải pháp là admission control và xử lý input an toàn, không làm password hash yếu đi.
+**Never lower work factors or downgrade from Argon2id to fast SHA-256 when encountering complex Unicode input or high load.** The solution is admission control and safe input handling, never weakening password hashes.
 
-## 14. Đảm bảo nhất quán giữa các thao tác trong vòng đời
+## 14. Ensuring Consistency Across Lifecycle Operations
 
-Một ứng dụng có ít nhất bốn đường tạo/đối chiếu password:
+An application has at least four paths creating or verifying passwords:
 
-| Đường | Cách dùng encoding policy | Cách dùng salt và work factor |
+| Path | How Encoding Policy Is Used | How Salt and Work Factor Are Used |
 |---|---|---|
-| **Đăng ký** | Chuẩn hóa/mã hóa theo policy hiện hành, lưu version | Hash mới, **salt CSPRNG mới**, cost hiện hành |
-| **Đăng nhập** | Chuẩn hóa/mã hóa theo **policy của bản ghi lưu** | Verify với **salt/cost đã lưu**, không sinh salt mới |
-| **Đổi mật khẩu** | Mật khẩu hiện tại dùng policy cũ; mật khẩu mới dùng policy hiện hành | Verify hash cũ trước, hash mật khẩu mới với salt mới và cost hiện hành |
-| **Đặt lại mật khẩu** | Mật khẩu mới dùng policy hiện hành sau khi đã xác minh quyền reset | Hash mới với salt mới; token reset có TTL/single-use |
-| **Rehash sau login** | Quyết định rõ dùng policy cũ hay chuyển policy sau xác thực thành công | Dùng plaintext vừa được verify đúng để tạo hash thay thế, CAS |
-| **Kiểm tra mật khẩu đã lộ** | Phải nhất quán với quy tắc đánh giá được phê duyệt | Không tự làm thay đổi byte dùng cho KDF hoặc gửi plaintext bên thứ ba tùy tiện |
+| **Registration** | Normalize/encode per current policy, store version | New hash, **fresh CSPRNG salt**, current cost |
+| **Login** | Normalize/encode per **stored record's policy** | Verify with **stored salt/cost**, never generate fresh salt |
+| **Password change** | Current password uses old policy; new password uses current policy | Verify old hash first; hash new password with fresh salt and current cost |
+| **Password reset** | New password uses current policy after reset authority verified | New hash with fresh salt; reset token has TTL/single-use |
+| **Rehash after login** | Explicitly decide whether to keep old policy or migrate after successful auth | Use verified plaintext to generate replacement hash, CAS |
+| **Breached-password check** | Must align with approved evaluation rules | Never alter KDF bytes or send plaintext to third parties arbitrarily |
 
-Một lỗi dễ bỏ sót: luồng đăng ký gọi `NFC`, luồng đăng nhập gọi `NFKC`, còn luồng reset gọi `trim`. Bộ kiểm thử chỉ dùng ASCII có thể **không phát hiện** lỗi này. Phải dùng dữ liệu Unicode thực tế và xác minh ở **tất cả endpoint**.
+An easily missed bug: registration calls `NFC`, login calls `NFKC`, and reset calls `trim`. ASCII-only test suites may **miss** this bug completely. Use realistic Unicode data and verify **all endpoints**.
 
-### Khi đổi mật khẩu, “cùng mật khẩu” cần được định nghĩa theo policy
+### When Changing Passwords, "Same Password" Must Follow Policy Semantics
 
-Giả sử hệ thống yêu cầu mật khẩu mới **khác mật khẩu hiện tại**. Nếu salt mới làm hash mới khác hash cũ, điều đó không chứng minh hai bí mật khác nhau. Quy tắc đúng cần kiểm tra **giá trị sau khi áp dụng chính sách so sánh của credential đang dùng**, hoặc xét riêng việc người dùng chuyển sang policy Unicode mới.
+Suppose a system requires the new password to **differ from the current password**. A fresh salt makes the new hash differ from the old hash, which proves nothing about whether the secrets differ. Proper logic checks **values after applying the active credential's comparison policy**, or explicitly handles policy transitions.
 
-Nếu chỉ kiểm tra equality của raw strings trong khi KDF mới dùng NFKC, hai raw strings khác nhau có thể lại **được hash thành cùng một đầu vào**. Đây là một ví dụ phải thiết kế logic “không dùng lại” bằng **ngữ nghĩa mật khẩu được KDF thực sự chấp nhận**, không chỉ bằng sự khác biệt hiển thị.
+If you only compare raw strings for equality while the new KDF uses NFKC, two distinct raw strings could still **hash to the exact same input**. Thus "no reuse" logic must reflect the **password semantics actually accepted by the KDF**, not visual differences alone.
 
-## 15. Timing và account enumeration không được bị bỏ qua
+## 15. Timing and Account Enumeration Must Not Be Ignored
 
-Nếu ứng dụng thử nhiều biến thể Unicode khi một tài khoản tồn tại, nhưng trả lỗi ngay cho tài khoản không tồn tại, tổng latency có thể khác biệt rõ. Ngay cả với primitive so sánh digest constant-time, những nhánh sau vẫn có thể lộ thông tin:
+If an application tries multiple Unicode variants when an account exists, yet returns immediately when an account does not exist, total latency can diverge noticeably. Even with constant-time digest comparison primitives, these branches can still leak information:
 
-- Có hay không bản ghi tài khoản.
-- Bản ghi dùng normalization policy cũ hay mới.
-- KDF legacy có work factor thấp hay Argon2id hiện hành.
-- Nhánh Unicode input sai bị xử lý trước/sau truy vấn account.
+- Whether the account record exists.
+- Whether the record uses an old or new normalization policy.
+- Low-cost legacy KDF vs. current Argon2id.
+- Invalid Unicode input branch executing before/after account lookup.
 
-Thiết kế nên phối hợp phản hồi đăng nhập trung tính, rate limit, kiểm soát KDF và đánh giá timing thực tế. Một **dummy credential** có thể giảm chênh lệch cho tài khoản không tồn tại trong một số mô hình nhưng phải được giới hạn CPU/RAM. **Không thử hàng loạt normalizations chỉ để “tăng khả năng đăng nhập thành công”**.
+Design should combine neutral login responses, rate limiting, KDF throttling, and real timing evaluation. A **dummy credential** can reduce latency gaps for nonexistent accounts in some models, though it must stay CPU/RAM-bounded. **Never try a cascade of normalizations just to "improve login success."**
 
-Khác biệt giữa account không tồn tại và mật khẩu sai có thể được khai thác để **liệt kê tài khoản**. Nhưng không nên giải quyết bằng một chuỗi `sleep` tùy ý rồi tuyên bố toàn bộ endpoint constant-time; cần phân tích các nhánh và bảo vệ ở mức hệ thống.
+Latency differences between missing accounts and wrong passwords can be exploited for **account enumeration**. Yet never slap on an arbitrary `sleep` and claim the whole endpoint is constant-time; analyze branches and protect at the system level.
 
-## 16. Không nhầm lỗi encoding với lỗi mật mã
+## 16. Do Not Confuse Encoding Bugs with Cryptographic Bugs
 
-Khi người dùng báo “mật khẩu đúng nhưng không đăng nhập được”, những nguyên nhân khả dĩ bao gồm:
+When users report "right password, still can't log in," plausible causes include:
 
-| Triệu chứng | Nguyên nhân có thể | Cách chẩn đoán an toàn |
+| Symptom | Possible Cause | Safe Diagnosis |
 |---|---|---|
-| Lỗi chỉ xuất hiện với tiếng Việt có dấu | NFC/NFD khác nhau; client/server xử lý khác | Dùng **mật khẩu giả lập**, test vector có code point rõ |
-| Lỗi xuất hiện trên một hệ điều hành | IME, autocorrect, cách encode hoặc framework không nhất quán | Kiểm thử đa nền tảng bằng dữ liệu không nhạy cảm |
-| Lỗi khi paste từ password manager | Bị trim, biến đổi dấu nháy, ký tự xuống dòng hoặc sanitizer | Kiểm tra pipeline trên bản dựng/test account, không thu plaintext |
-| Lỗi với mật khẩu dài chứa emoji | Byte length vượt giới hạn hoặc bcrypt truncation | So độ dài UTF-8 và policy, test vùng biên |
-| Lỗi sau khi nâng cấp runtime | Quy tắc mã hóa/normalization hoặc code đường nhập thay đổi | So sánh behavior của test vectors và encodingPolicyId |
-| Chỉ tài khoản cũ gặp lỗi | Thiếu metadata hoặc thay policy verify cho legacy | Xem schema/version, hỗ trợ legacy có kiểm soát |
-| Cùng mật khẩu được xác minh ở web nhưng sai trên mobile | Hai client biến đổi đầu vào khác nhau | Backend hóa policy; so sánh trên dữ liệu test |
+| Occurs only with accented Vietnamese | NFC/NFD mismatch; client/server differ | Use **synthetic passwords**, test vectors with explicit code points |
+| Occurs on one OS | IME, autocorrect, encoding, or inconsistent framework | Cross-platform test with non-sensitive data |
+| Occurs when pasting from password manager | Trimmed, quote-converted, newlines, or sanitizer | Inspect pipeline on staging/test account; never collect plaintext |
+| Fails on long passwords with emojis | Byte limit exceeded or bcrypt truncation | Compare UTF-8 length and policy; test boundaries |
+| Fails after runtime upgrade | Encoding/normalization rules or input path changed | Compare behavior on test vectors and `encodingPolicyId` |
+| Only older accounts fail | Missing metadata or verify policy changed for legacy | Check schema/version; support legacy under control |
+| Same password works on web, fails on mobile | Two clients alter input differently | Enforce policy on backend; compare using test data |
 
-**Không bật logging plaintext password** khi điều tra. Những log như email + password, password bytes hex, “chuỗi trước/sau normalize” đều là bí mật có thể dẫn đến chiếm quyền. Có thể log **mã lỗi không nhạy cảm**, version policy, độ dài theo bucket an toàn hoặc kết quả thử nghiệm trong môi trường test, nhưng phải đánh giá quyền riêng tư và tránh các metadata dùng để suy ra mật khẩu.
+**Never turn on plaintext password logging** while investigating. Logs like email + password, password hex bytes, or "before/after normalize strings" contain secrets leading directly to account takeover. Log **non-sensitive error codes**, policy versions, safe length buckets, or test-environment outcomes — though even length-bucket metadata must undergo privacy review to ensure passwords cannot be inferred.
 
-## 17. Những lỗi thiết kế cần tránh
+## 17. Design Mistakes to Avoid
 
-| Sai lầm | Tác hại | Cách sửa |
+| Mistake | Harm | Fix |
 |---|---|---|
-| Gọi `trim()` trước khi hash mật khẩu | Bỏ khoảng trắng không được người dùng đồng ý | Giữ nguyên theo policy, hoặc từ chối rõ nếu bị cấm |
-| Lowercase password vì email được lowercase | Giảm khả năng phân biệt bí mật và làm sai verify | Tách xử lý identifier khỏi password |
-| Client dùng NFC nhưng backend dùng NFKC | Không có quy tắc byte duy nhất | Backend thực thi một policy được phiên bản hóa |
-| Chuyển từ raw UTF-8 sang NFC mà không migration | Một số hash cũ không còn verify được | Giữ encodingPolicyId legacy, rehash có kiểm soát |
-| Thử raw/trim/lowercase/NFC/NFKC hàng loạt ở login | Mở rộng tập mật khẩu được chấp nhận, tăng chi phí | Verify theo chính sách lưu và allowlist rõ |
-| Chỉ so hash mới và cũ để biết mật khẩu khác nhau | Salt mới làm hash khác dù plaintext giống | Kiểm tra sự tương đương theo chính sách KDF |
-| Dùng `string.length` làm giới hạn byte của bcrypt | UTF-16 code units khác UTF-8 bytes | Dùng byte length và xử lý 72-byte đúng |
-| Truncate mật khẩu khi vượt giới hạn | Hai chuỗi khác nhau có thể được chấp nhận như nhau | Từ chối có kiểm soát, không cắt ngầm |
-| Tự xóa ký tự vô hình/ZWJ | Phá mật khẩu hoặc emoji một cách bất ngờ | Chính sách Unicode rõ, không thay lén |
-| Tự sửa dấu tiếng Việt | Thay bí mật đầu vào và gây lỗi | Không dùng sanitizer cho nội dung tìm kiếm |
-| Dùng charset mặc định theo hệ điều hành | Khác biệt byte giữa dịch vụ | Chọn UTF-8/encoding cụ thể, version |
-| Thay các chuỗi Unicode không hợp lệ bằng `U+FFFD` âm thầm | Nhiều input lỗi có thể thành cùng password bytes | Từ chối đầu vào không hợp lệ theo policy |
-| Không giới hạn dữ liệu dài trước normalization/KDF | Tăng tải CPU/RAM, nguy cơ DoS | Giới hạn request, pre/post byte, KDF pool |
-| Đổi normalization khi chỉ muốn tăng KDF cost | Vừa nâng cost vừa thay ngữ nghĩa password | Tách migration encoding và migration hash |
-| Log password để “debug Unicode” | Lộ bí mật qua log/backup | Dùng test vector tổng hợp, log metadata an toàn |
-| Đổi NFKC rồi nói đây chỉ là sửa UI | Có thể gộp nhiều chuỗi trước đây phân biệt | Đánh giá và phiên bản hóa như thay đổi credential policy |
-| Hash mật khẩu qua SHA-256 trực tiếp vì UTF-8 phức tạp | Hash quá nhanh, dễ dò offline | KDF chuyên dụng có salt và cost |
-| Rehash hash cũ mà không có password hợp lệ | Không tạo được hash chuẩn của plaintext | Xác minh từ input đúng hoặc reset an toàn |
+| Calling `trim()` before hashing passwords | Drops spaces without user consent | Preserve per policy, or reject explicitly if disallowed |
+| Lowercasing passwords because emails are lowercased | Reduces secret distinguishability and breaks verify | Separate identifier handling from password handling |
+| Client uses NFC while backend uses NFKC | No single byte rule | Backend enforces one versioned policy |
+| Switching raw UTF-8 to NFC without migration | Old hashes stop verifying | Keep legacy `encodingPolicyId`, rehash under control |
+| Trying raw/trim/lowercase/NFC/NFKC in bulk at login | Expands accepted password set, inflates cost | Verify strictly per stored policy and explicit allowlist |
+| Comparing new and old hashes to detect password reuse | Fresh salts make hashes differ for same plaintext | Check equivalence under KDF policy |
+| Using `string.length` for bcrypt byte cap | UTF-16 code units differ from UTF-8 bytes | Use byte length and handle 72-byte behavior properly |
+| Truncating oversized passwords | Two different strings accepted interchangeably | Controlled rejection, no silent truncation |
+| Auto-stripping invisible/ZWJ characters | Unexpectedly breaks passwords or emojis | Clear Unicode policy, no silent mutation |
+| Auto-editing Vietnamese diacritics | Alters input secret and causes bugs | Never apply search sanitizers to passwords |
+| Relying on OS default charset | Byte differences across services | Pick explicit, versioned UTF-8/encoding |
+| Silently replacing invalid Unicode with `U+FFFD` | Multiple invalid inputs collapse into same password bytes | Reject invalid inputs per policy |
+| Not capping long data before normalization/KDF | Inflates CPU/RAM load, DoS risk | Cap request, pre/post bytes, and KDF pool |
+| Changing normalization when only trying to raise KDF cost | Simultaneously raises cost and alters password semantics | Separate encoding migration from hash migration |
+| Logging passwords to "debug Unicode" | Leaks secrets via logs/backups | Use synthetic test vectors, log safe metadata |
+| Switching to NFKC and calling it just a UI fix | Merges previously distinct strings | Evaluate and version as a credential policy change |
+| Hashing directly with SHA-256 because UTF-8 looks complex | Too fast, easily guessed offline | Dedicated KDF with salt and cost |
+| Rehashing old hash without valid password | Cannot produce proper hash of plaintext | Verify from valid input or reset safely |
 
-## 18. Tình huống thực hành
+## 18. Practical Scenarios
 
-### Tình huống A — Cùng chữ “é”, nhưng không đăng nhập được
+### Scenario A — Same Letter "é", Cannot Log In
 
-Một người đăng ký bằng `caf\u00E9` và đăng nhập bằng `cafe\u0301`, hai dạng nhìn gần giống. Hệ thống dùng raw UTF-8 và không chuẩn hóa.
+Someone registers with `caf\u00E9` and logs in with `cafe\u0301`, which look nearly identical. The system uses raw UTF-8 without normalization.
 
-**Phân tích:** Byte khác nhau. Nếu policy là raw UTF-8, verify không thể tự coi hai chuỗi bằng nhau. Nếu sản phẩm muốn chấp nhận tương đương chuẩn tắc, cần chọn NFC nhất quán cho credential mới và có kế hoạch migration cho bản ghi cũ, không chỉ chèn `normalize` vào endpoint login.
+**Analysis:** Bytes differ. Under a raw UTF-8 policy, verification cannot treat them as equal. If the product wants to accept canonical equivalence, adopt NFC consistently for new credentials and design a migration plan for old records — do not just drop `normalize` into the login endpoint.
 
-### Tình huống B — Đăng ký tự động bỏ dấu cách cuối
+### Scenario B — Registration Auto-Strips Trailing Space
 
-Frontend đăng ký gọi `password.trim()` để “làm sạch dữ liệu”, nhưng app mobile đăng nhập gửi nguyên chuỗi. Người dùng dùng một passphrase kết thúc bằng khoảng trắng.
+The registration frontend calls `password.trim()` to "clean data," while the mobile login app sends the raw string. A user chooses a passphrase ending with a space.
 
-**Phân tích:** Hash đăng ký được tạo từ chuỗi đã bị cắt. Bản mobile gửi input có byte khác nên verify sai. Không dùng `trim()` cho password nếu policy không định nghĩa. Kiểm thử cả leading/trailing spaces và các đường khác nhau.
+**Analysis:** The registration hash was derived from the trimmed string. Mobile sends different bytes, causing verification to fail. Do not use `trim()` on passwords unless explicitly defined by policy. Test leading/trailing spaces across all paths.
 
-### Tình huống C — Đổi chính sách sang NFKC mà không thông báo
+### Scenario C — Switching Policy to NFKC Without Notice
 
-Một sản phẩm muốn “chuẩn hóa mạnh” và chuyển tất cả password sang NFKC khi login, dù database lưu từ raw UTF-8. Một số người dùng đặt ký tự fullwidth hoặc ký hiệu tương thích.
+A product wants "stronger normalization" and switches all passwords to NFKC at login, even though the DB holds raw-UTF-8 hashes. Some users had fullwidth or compatibility symbols.
 
-**Phân tích:** NFKC có thể gộp các giá trị mà trước đây người dùng coi là khác. Tài khoản cũ có thể không verify được; những tài khoản được chuyển đổi có thể chấp nhận nhiều biểu diễn. Cần version, đánh giá bảo mật, chính sách chuyển đổi và có thể yêu cầu người dùng chủ động đặt mật khẩu mới.
+**Analysis:** NFKC merges values users previously considered distinct. Old accounts can fail verification; migrated accounts accept broader variants. Version, run a security review, plan transition policy, and consider prompting users to set a new password explicitly.
 
-### Tình huống D — Bcrypt 72 ký tự hay 72 byte?
+### Scenario D — Bcrypt 72 Characters or 72 Bytes?
 
-Một nhóm đặt `maxLength=72` trong form, sau đó nghĩ mọi password đều nằm trong giới hạn bcrypt. Người dùng nhập nhiều emoji.
+A team sets `maxLength=72` in a form and assumes every password fits bcrypt's limit. Users enter multiple emojis.
 
-**Phân tích:** JavaScript length đếm UTF-16 code unit, không phải UTF-8 byte. Phải đo theo byte và hiểu chính xác thư viện có cắt tại 72 byte hay không. Không cắt ngầm và không chấp nhận những mật khẩu khác nhau sau byte 72 như thể khác bí mật.
+**Analysis:** JavaScript `length` counts UTF-16 code units, not UTF-8 bytes. Measure in bytes and understand exactly whether the library truncates at 72 bytes. Never silently truncate and never treat passwords differing past byte 72 as distinct secrets if truncated.
 
-### Tình huống E — Password manager và iOS/Android cho kết quả khác
+### Scenario E — Password Manager and iOS/Android Give Different Results
 
-Người dùng copy một mật khẩu có dấu kết hợp từ password manager. Trên web đăng nhập được, trên app điện thoại thì không. Bộ gõ thiết bị có thể thay Unicode hoặc app áp dụng sanitizer riêng.
+A user pastes a password with combining marks from a password manager. Web login succeeds; mobile app fails. The device keyboard may alter Unicode or the app runs its own sanitizer.
 
-**Phân tích:** Cần test vector cố định ở client và backend, kiểm tra UTF-8 bytes cùng normalization policy. Không hỏi người dùng gửi plaintext password hoặc chụp màn hình bí mật. Khắc phục ở đường xử lý chứ không thử tự sửa mật khẩu đoán mò.
+**Analysis:** Use fixed test vectors across clients and backend, checking UTF-8 bytes and normalization policy. Never ask the user for their plaintext password or a screenshot of the secret. Fix the processing pipeline instead of guessing edits.
 
-### Tình huống F — Rehash theo policy mới sau đăng nhập thành công
+### Scenario F — Rehashing to New Policy After Successful Login
 
-Tài khoản legacy dùng `utf8_raw_v0`. Người dùng nhập đúng password cũ, backend muốn rehash sang `utf8_nfc_v1` với Argon2id cost hiện hành.
+A legacy account uses `utf8_raw_v0`. The user enters the right old password, and the backend wants to rehash to `utf8_nfc_v1` with current Argon2id cost.
 
-**Phân tích:** Có đủ plaintext trong ngữ cảnh xác minh để **tạo hash mới**, nhưng việc chuyển normalization có thể thay đổi tập biểu diễn được chấp nhận. Cần đánh giá/ủy quyền theo policy, có thể yêu cầu người dùng đặt lại mật khẩu rõ ràng. Nếu chỉ cần nâng KDF cost, có thể giữ encoding legacy và chuyển đổi Unicode trong giai đoạn riêng. Cập nhật credential có CAS để không ghi đè password mới của request khác.
+**Analysis:** Plaintext is present in verification context to **create a new hash**, yet switching normalization can alter the accepted representation set. Authorize per policy and consider requiring an explicit password change. If only raising KDF cost, preserve the legacy encoding and migrate Unicode in a separate phase. Update credentials with CAS so another request's password change is not overwritten.
 
-### Tình huống G — “Khác hash” được coi là không dùng lại mật khẩu
+### Scenario G — Treating "Different Hash" as No Password Reuse
 
-Khi người dùng đổi mật khẩu, ứng dụng tạo hash mới với salt mới, thấy hash khác và bỏ qua kiểm tra không dùng lại password đã lộ.
+When a user changes their password, the app hashes with a fresh salt, sees a different hash, and skips checking against breached/previous passwords.
 
-**Phân tích:** Salt mới luôn có thể tạo hash khác. Nếu chính sách yêu cầu bí mật mới, phải đánh giá sự tương đương của candidate với mật khẩu cũ theo policy, hoặc xác minh với hash cũ trong ngữ cảnh được bảo vệ; không so hai encoded hashes khác salt.
+**Analysis:** A fresh salt always produces a different hash. When policy requires a fresh secret, check candidate equivalence against old passwords under policy, or verify against historical hashes in a protected context; never compare two differently salted encoded hashes.
 
-### Tình huống H — Một helper chung chuẩn hóa email và password
+### Scenario H — Shared Helper Normalizing Both Email and Password
 
-Backend có hàm `normalizeLoginInput()` gồm `trim().toLowerCase().normalize('NFKC')` và dùng cho cả email lẫn password.
+The backend has `normalizeLoginInput()` doing `trim().toLowerCase().normalize('NFKC')` and calls it on both email and password.
 
-**Phân tích:** Identifier và password có semantics khác nhau. Tách `normalizeIdentifier` và `preparePasswordBytes`, chọn chính sách mật khẩu độc lập, lưu version theo credential và kiểm thử mọi endpoint.
+**Analysis:** Identifiers and passwords have different semantics. Split `normalizeIdentifier` and `preparePasswordBytes`, select an independent password policy, store credential versions, and test every endpoint.
 
-### Tình huống I — Server tự thay ký tự lỗi khi decode
+### Scenario I — Server Silently Replaces Malformed Characters on Decode
 
-Một client gửi UTF-8 không hợp lệ. Parser tự thay byte lỗi bằng ký tự `U+FFFD`, rồi backend hash chuỗi đã thay mà không báo.
+A client sends invalid UTF-8. The parser replaces bad bytes with `U+FFFD`, and the backend hashes the altered string silently.
 
-**Phân tích:** Kết quả không còn là bí mật mà client định gửi; nhiều chuỗi lỗi có thể cùng được thay thành một giá trị. Cần quyết định chính sách từ tầng transport và **từ chối đầu vào không hợp lệ** thay vì biến đổi âm thầm khi tạo mật khẩu.
+**Analysis:** The result is no longer the secret the client intended; multiple malformed inputs collapse to the same value. Set policy at the transport layer and **reject invalid inputs** rather than mutating silently during password creation.
 
-### Tình huống J — Mật khẩu có ký tự tương tự nhau từ các bảng chữ cái
+### Scenario J — Passwords with Lookalike Letters Across Alphabets
 
-Người dùng tạo password với chữ cái từ hai bảng chữ cái khác nhau trông gần giống. Nhóm phát triển muốn tự “sửa homoglyph” ở login để đỡ người dùng nhập sai.
+A user sets a password using letters from two visually similar scripts. Developers consider auto-"fixing homoglyphs" at login to prevent user typos.
 
-**Phân tích:** Unicode normalization không phải bộ phát hiện confusable tổng quát. Tự sửa ở login có thể tạo một mạng lưới tương đương không kiểm soát, làm yếu ngữ nghĩa password. Nếu chính sách cần hạn chế ký tự nào, đánh giá ở bước tạo mật khẩu và thông báo rõ; không thay nội dung khi verify.
+**Analysis:** Unicode normalization is not a general confusable detector. Auto-fixing at login creates an uncontrolled equivalence web, weakening password semantics. If policy restricts certain characters, check at password creation with clear messaging; never alter content during verification.
 
-## 19. Bộ kiểm thử nghiệm thu
+## 19. Acceptance Test Suite
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Raw UTF-8 của `caf\u00E9` và `cafe\u0301` | Byte khác nhau; verify theo đúng raw policy đã lưu |
-| Hai dạng trên dưới NFC | Có cùng byte chuẩn hóa, nếu policy định nghĩa NFC |
-| Hai dạng trên dưới NFD | Có cùng dạng phân tách, nếu policy định nghĩa NFD |
-| Ký tự fullwidth `Ａ` dưới NFKC | Có thể ánh xạ thành `A` theo chuẩn tương thích |
-| `①` dưới NFKC | Có thể ánh xạ thành `1`; kiểm tra khả năng gộp mật khẩu |
-| Mật khẩu có khoảng trắng đầu/cuối | Không bị trim âm thầm |
-| Mật khẩu có hai khoảng trắng liên tiếp | Không bị gộp thành một |
-| Mật khẩu khác nhau ở hoa/thường | Không bị lowercase theo helper identifier |
-| Mật khẩu có dấu tiếng Việt và dấu kết hợp | Không tự xóa dấu; quy tắc Unicode nhất quán |
-| Mật khẩu có ZWJ/emoji kết hợp | Không bị xóa ký tự định dạng tùy tiện |
-| Mật khẩu có emoji surrogate pair hợp lệ | Mã hóa UTF-8 đúng và tính byte length đúng |
-| Chuỗi chứa unpaired surrogate hoặc UTF-8 lỗi | Bị xử lý theo policy rõ ràng, không tự sửa âm thầm |
-| Giới hạn UTF-8 trước và sau normalization | Không cho đầu vào vượt giới hạn tài nguyên hoặc cắt ngầm |
-| Bcrypt dài trên 72 byte | Không xem hai suffix khác nhau là mật khẩu tách biệt nếu thư viện cắt; có kiểm soát |
-| Registration web và mobile cùng test vector | Tạo byte theo cùng policy, hash/verify tương thích |
-| Login web/mobile/password manager | Không có biến đổi client khác nhau ngoài policy |
-| Reset password dùng Unicode | Hash mới với policy hiện hành, salt mới, verify hợp lệ |
-| Change password: old và new khác policy | Verify old bằng version cũ, hash new bằng version hiện hành |
-| Rehash chỉ tăng cost | Không tự đổi semantics Unicode ngoài ý muốn |
-| Migration từ raw UTF-8 sang NFC | Bản ghi legacy còn verify được, chuyển đổi có kiểm soát |
-| Migration sang NFKC | Đánh giá việc gộp những mật khẩu trước đây phân biệt |
-| Account không có encodingPolicyId rõ | Không đoán mọi normalization; xử lý legacy/reset có kiểm soát |
-| Hai request đổi/rehash đồng thời | CAS ngăn ghi đè credential mới hơn |
-| Một request login với nhiều biến thể Unicode | Không chạy vòng fallback KDF tùy tiện |
-| Account không tồn tại vs mật khẩu sai | Phản hồi không dễ bị dùng để liệt kê account |
-| Thực hiện KDF với request lớn đồng thời | Admission control, queue hữu hạn và CPU/RAM trong ngân sách |
-| Password hash mới | Argon2id/bcrypt/scrypt/PBKDF2 có salt riêng, work factor đúng |
-| Client tự gửi normalization policy | Server không để client quyết định cách verify bản ghi |
-| Log, analytics và ticket hỗ trợ | Không ghi plaintext, normalized bytes, pepper hoặc credential nhạy cảm |
-| Tài khoản có MFA | Không bỏ MFA vì password mới hợp lệ hoặc migration thành công |
+| Raw UTF-8 of `caf\u00E9` and `cafe\u0301` | Different bytes; verifies strictly per stored raw policy |
+| Both forms under NFC | Identical normalized bytes when policy specifies NFC |
+| Both forms under NFD | Identical decomposed form when policy specifies NFD |
+| Fullwidth `Ａ` under NFKC | Maps to `A` per compatibility standard |
+| `①` under NFKC | Maps to `1`; verify password-merging impact |
+| Password with leading/trailing spaces | Not silently trimmed |
+| Password with two consecutive spaces | Not collapsed into one |
+| Passwords differing in case | Not lowercased by an identifier helper |
+| Password with Vietnamese diacritics and combining marks | Diacritics not stripped; consistent Unicode rule |
+| Password with ZWJ / composite emojis | Format characters not stripped arbitrarily |
+| Password with valid emoji surrogate pair | Encoded cleanly to UTF-8 with accurate byte length |
+| String with unpaired surrogate or invalid UTF-8 | Handled per explicit policy, never silently repaired |
+| Pre- and post-normalization UTF-8 limits | Rejects inputs over resource cap without silent truncation |
+| Bcrypt longer than 72 bytes | Does not treat differing suffixes as separate secrets if library truncates; controlled handling |
+| Web and mobile registration with identical test vector | Produces identical bytes per policy; hashes/verifies compatibly |
+| Web/mobile/password-manager login | No diverging client-side mutations outside policy |
+| Password reset using Unicode | Fresh hash under current policy, fresh salt, valid verify |
+| Password change: old and new policies differ | Verify old under old version, hash new under current version |
+| Cost-only rehash | Does not unintentionally alter Unicode semantics |
+| Migration from raw UTF-8 to NFC | Legacy records still verify; controlled transition |
+| Migration to NFKC | Evaluates collapsing of previously distinct passwords |
+| Account lacking clear `encodingPolicyId` | No blind normalization guessing; controlled legacy/reset handling |
+| Two concurrent change/rehash requests | CAS prevents overwriting newer credential |
+| Single login request with multiple Unicode variants | Does not execute arbitrary KDF fallback loops |
+| Nonexistent account vs. wrong password | Responses cannot easily enumerate accounts |
+| Running KDF under concurrent large requests | Admission control, bounded queue, CPU/RAM within budget |
+| New password hash | Argon2id/bcrypt/scrypt/PBKDF2 with unique salt and proper work factor |
+| Client supplies custom normalization policy | Server does not let client dictate record verification |
+| Logs, analytics, and support tickets | Contain no plaintext, normalized bytes, peppers, or sensitive credentials |
+| Account with MFA | MFA not skipped because password matched or migration succeeded |
 
-**Bộ test phải có byte vector rõ ràng**, không chỉ chuỗi hiển thị trong ảnh. Một test “người dùng nhìn thấy chữ é” không nói được app nhận `U+00E9` hay `U+0065 U+0301`. Trong test có thể lưu **mật khẩu tổng hợp**, hex và Unicode escape; không bao giờ đưa mật khẩu người dùng thật vào snapshot.
+**Test suites must specify explicit byte vectors**, not just visual strings in screenshots. A test saying "user sees letter é" does not distinguish whether the app received `U+00E9` or `U+0065 U+0301`. Tests may store **synthetic passwords**, hex, and Unicode escapes; never put real user passwords into snapshots.
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Deployment Checklist
 
-- [ ] Đã chọn chính sách Unicode/encoding cụ thể cho password và ghi rõ version.
-- [ ] Backend áp dụng thống nhất chính sách ở đăng ký, đăng nhập, đổi/reset và rehash.
-- [ ] Không dùng chung helper normalization email/username cho password.
-- [ ] Không `trim`, `lowercase`, bỏ dấu hoặc xóa ký tự vô hình ngoài policy.
-- [ ] Có test NFC/NFD và, nếu hỗ trợ, các khác biệt NFKC/NFKD trước khi đưa vào production.
-- [ ] Đã xác định xử lý Unicode/UTF-8 không hợp lệ, không thay bằng ký tự `U+FFFD` âm thầm.
-- [ ] Có giới hạn request size và byte trước/sau normalization phù hợp với thuật toán và UX.
-- [ ] Không dùng JavaScript `string.length` làm giới hạn byte cho bcrypt.
-- [ ] Nếu dùng bcrypt, đã kiểm tra hành vi 72 byte, Unicode và thư viện triển khai.
-- [ ] Frontend không autocorrect/autocapitalize hoặc tự biến đổi mật khẩu ngoài policy.
-- [ ] Hỗ trợ paste/password manager/autofill và xử lý IME composition ổn định.
-- [ ] Hash mới dùng KDF chuyên dụng với salt CSPRNG mới, work factor được benchmark.
-- [ ] Verify hash cũ theo đúng salt/cost và **encodingPolicyId** đã lưu, không sinh salt mới khi verify.
-- [ ] Không thử fallback raw/NFC/NFKC/trim/casefold không kiểm soát để tìm đường đăng nhập thành công.
-- [ ] Migration được thiết kế riêng cho thay đổi encoding và thay đổi KDF cost/thuật toán.
-- [ ] Rehash chỉ từ plaintext được xác minh đúng hoặc từ mật khẩu mới sau recovery hợp lệ; có CAS/version.
-- [ ] Không đổi Unicode policy âm thầm làm tập mật khẩu được chấp nhận mở rộng.
-- [ ] Có rate limit, bảo vệ account enumeration và giới hạn số tác vụ KDF đồng thời.
-- [ ] Có test vectors Unicode/byte xuyên suốt web, mobile, backend, migration và reset.
-- [ ] Không log hoặc yêu cầu người dùng gửi password/normalized bytes để debug.
-- [ ] Đã kiểm tra cách policy tác động đến MFA, recovery và phiên đăng nhập khi credential thay đổi.
+- [ ] Chosen an explicit Unicode/encoding policy for passwords and documented its version.
+- [ ] Backend enforces policy uniformly across registration, login, change/reset, and rehash.
+- [ ] Never shares email/username normalization helpers with passwords.
+- [ ] Never `trim`s, `lowercase`s, strips diacritics, or drops invisible characters outside policy.
+- [ ] Tested NFC/NFD and, if supported, NFKC/NFKD differences before production rollout.
+- [ ] Defined handling for invalid Unicode/UTF-8 without silent `U+FFFD` replacement.
+- [ ] Enforces request-size and pre-/post-normalization byte limits suitable for algorithm and UX.
+- [ ] Does not use JavaScript `string.length` as a bcrypt byte cap.
+- [ ] If using bcrypt, verified 72-byte behavior, Unicode handling, and exact library implementation.
+- [ ] Frontend avoids autocorrect/autocapitalize or mutating passwords outside policy.
+- [ ] Supports paste/password-manager/autofill and handles IME composition cleanly.
+- [ ] New hashes use a dedicated KDF with fresh CSPRNG salts and benchmarked work factors.
+- [ ] Old hashes verify using exact stored salt/cost and **`encodingPolicyId`**, never generating a fresh salt on verify.
+- [ ] Never runs uncontrolled raw/NFC/NFKC/trim/casefold fallbacks to force a login match.
+- [ ] Migration separates encoding changes from KDF cost/algorithm changes.
+- [ ] Rehashes strictly from verified plaintext or a new password after valid recovery; uses CAS/versioning.
+- [ ] Never silently alters Unicode policy in a way that expands accepted passwords.
+- [ ] Enforces rate limits, anti-account-enumeration, and concurrent KDF limits.
+- [ ] Maintains Unicode/byte test vectors across web, mobile, backend, migration, and reset.
+- [ ] Never logs or asks users to send passwords/normalized bytes for debugging.
+- [ ] Verified how policy interacts with MFA, recovery, and login sessions when credentials change.
 
-**Kết luận:** **Không thay đổi mật khẩu ngoài ý muốn** đòi hỏi ứng dụng tôn trọng **bí mật người dùng thực sự cung cấp** và dùng **một quy tắc Unicode → byte có chủ đích, nhất quán và phiên bản hóa**. NFC/NFD có thể hợp nhất các biểu diễn chuẩn tắc; NFKC/NFKD còn có thể gộp ký tự tương thích; `trim`, đổi chữ hoa/thường hay xóa ký tự vô hình không phải những bước “làm sạch vô hại” với password. Khi tạo hash, hệ thống phải dùng Argon2id/bcrypt/scrypt/PBKDF2 với salt CSPRNG mới và chi phí phù hợp; khi verify phải dùng **byte policy, salt và cost của bản ghi đã lưu**. **Chuẩn hóa nhất quán, migration có kiểm soát và kiểm thử ở mức byte** giúp tránh khóa nhầm người dùng mà vẫn giữ ranh giới bảo mật của thông tin xác thực.
+**Conclusion:** **Do not alter passwords unintentionally** requires respecting **the secret the user actually supplied** and applying **an intentional, consistent, versioned Unicode-to-bytes rule**. NFC/NFD can unify canonical representations; NFKC/NFKD also merges compatibility characters; `trim`, case changes, and stripping invisible characters are not "harmless cleanups" for passwords. When creating hashes, systems must use Argon2id/bcrypt/scrypt/PBKDF2 with fresh CSPRNG salts and appropriate costs; when verifying, they must use **the stored record's byte policy, salt, and cost**. **Consistent normalization, controlled migration, and byte-level testing** prevent locking out legitimate users while preserving credential security boundaries.

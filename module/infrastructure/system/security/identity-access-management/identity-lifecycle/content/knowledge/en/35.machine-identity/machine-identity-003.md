@@ -1,76 +1,76 @@
-# Device certificate: Chứng thư số thiết bị trong quản lý vòng đời Machine Identity và IAM
+# Device Certificate: Device Digital Certificates in Machine Identity Lifecycle Management and IAM
 
-Một máy tính doanh nghiệp được cấp quyền truy cập Wi-Fi nội bộ bằng chứng thư số, một gateway công nghiệp sử dụng **mutual TLS (mTLS)** để gửi dữ liệu lên nền tảng, còn một laptop khác đã bị đánh cắp nhưng certificate của nó vẫn còn hạn sáu tháng. Nhìn bề ngoài, cả ba thiết bị đều xuất trình được một **device certificate** do hệ thống PKI tin cậy cấp. Tuy nhiên, tổ chức cần trả lời những câu hỏi khác nhau: **đây có đúng là thiết bị đã đăng ký không, private key có an toàn không, thiết bị còn thuộc tổ chức không, chứng thư đã bị thu hồi chưa, và thiết bị được phép truy cập tài nguyên nào?**
+A corporate laptop is granted internal Wi-Fi access via a digital certificate, an industrial gateway uses **mutual TLS (mTLS)** to send data to a platform, and another laptop has been stolen while its certificate remains valid for six more months. On the surface, all three devices present a **device certificate** issued by a trusted PKI. However, the organization must answer different questions: **is this genuinely the registered device, is the private key safe, does the device still belong to the organization, has the certificate been revoked, and which resources is the device allowed to access?**
 
-**Device certificate (chứng thư số thiết bị)** là chứng thư số, phổ biến nhất theo chuẩn **X.509**, dùng để liên kết **khóa công khai (public key)** với một **định danh thiết bị** theo chính sách của **Certification Authority (CA)**. Khi bên giữ **private key** thực hiện một giao thức chứng minh sở hữu khóa phù hợp, bên xác minh có thể kiểm tra rằng kết nối đang sử dụng khóa tương ứng với chứng thư. Việc xác minh này chỉ đáng tin nếu **chuỗi chứng thư, CA, mục đích sử dụng, tên/định danh, thời hạn, trạng thái thu hồi và các điều kiện chính sách** được kiểm chính xác.
+A **device certificate** is a digital certificate—most commonly in **X.509** format—used to bind a **public key** to a **device identifier** under the policy of a **Certification Authority (CA)**. When the holder of the **private key** executes an appropriate key-possession protocol, the verifier can confirm that the connection uses the key matching the certificate. This verification is trustworthy only if the **certificate chain, CA, intended usage, name/identifier, validity window, revocation status, and policy conditions** are checked accurately.
 
-Trong mô-đun **Identity Lifecycle** của hệ thống **Identity and Access Management (IAM)**, bài **Device certificate** thuộc chương **Machine identity**. Nội dung tập trung vào **vòng đời danh tính thiết bị** từ đăng ký, chứng thực, cấp/đổi chứng thư đến vô hiệu hóa và thu hồi khi thiết bị, workload hoặc chủ sở hữu thay đổi. Bài kết nối **Joiner–Mover–Leaver (JML)**, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, PAM, kiểm toán và reconciliation nhằm giảm **quyền truy cập tồn dư**.
+Within the **Identity Lifecycle** module of **Identity and Access Management (IAM)**, the **Device certificate** lesson sits in the **Machine identity** chapter. It focuses on the **device identity lifecycle**—from registration, attestation, and issuance/rotation through disabling and revocation when a device, workload, or owner changes. It connects **Joiner–Mover–Leaver (JML)**, IdP, SSO, SCIM, RBAC/ABAC, service accounts, PAM, auditing, and reconciliation to reduce **residual access**.
 
-> **Nguyên tắc trọng tâm:** Một certificate hợp lệ chỉ giúp xác thực **khóa và định danh mà CA đã chứng nhận trong một phạm vi tin cậy cụ thể**; nó không tự chứng minh thiết bị an toàn, không tự xác thực người đang sử dụng thiết bị và không tự cấp quyền truy cập mọi tài nguyên.
+> **Core principle:** A valid certificate only authenticates **the key and identifier attested by the CA within a specific trust scope**; it does not prove the device is healthy, authenticate the human currently operating the device, or grant access to all resources.
 
-## 1. Device certificate là gì?
+## 1. What Is a Device Certificate?
 
-Trong PKI, chứng thư số chứa một **public key**, một số thông tin nhận diện/điều kiện sử dụng và chữ ký số của tổ chức phát hành. CA ký chứng thư bằng khóa phát hành của mình. Bên tiếp nhận xây dựng và xác minh chuỗi tin cậy từ certificate thiết bị tới **trust anchor** mà hệ thống đã cấu hình.
+In PKI, a digital certificate contains a **public key**, identifying/usage attributes, and the issuer's digital signature. The CA signs the certificate using its issuing key. Relying parties build and verify a trust chain from the device certificate up to a configured **trust anchor**.
 
-Một chứng thư số dùng cho thiết bị có thể phục vụ:
+A device digital certificate can serve:
 
-- **TLS client authentication/mTLS:** ứng dụng hoặc thiết bị chứng minh danh tính khi kết nối đến API/broker.
-- **Wi-Fi 802.1X với EAP-TLS:** xác thực thiết bị hoặc user/device qua certificate theo cấu hình supplicant và RADIUS.
-- **VPN certificate authentication:** xác minh client trước khi truy cập network.
-- **Device management:** định danh thiết bị trong kênh quản trị MDM/UEM khi sản phẩm hỗ trợ.
-- **IoT/edge onboarding:** xác thực gateway, sensor hoặc controller khi chúng kết nối cloud.
-- **Service-to-service identity:** trong một số môi trường, certificate gắn với workload hoặc service chạy trên thiết bị, nhưng cần phân biệt hai loại định danh này.
+- **TLS client authentication/mTLS:** an app or device proves identity when connecting to an API/broker.
+- **Wi-Fi 802.1X with EAP-TLS:** authenticating a device or user/device via certificate per supplicant and RADIUS configuration.
+- **VPN certificate authentication:** verifying the client before granting network access.
+- **Device management:** identifying the device on an MDM/UEM management channel when supported by the product.
+- **IoT/edge onboarding:** authenticating gateways, sensors, or controllers connecting to the cloud.
+- **Service-to-service identity:** in some environments, certificates bind to workloads or services running on the device, though these two identity types must be kept distinct.
 
-### 1.1. Certificate không phải private key
+### 1.1. A Certificate Is Not the Private Key
 
-| Thành phần | Bản chất | Yêu cầu bảo vệ |
+| Component | Nature | Protection Requirement |
 |---|---|---|
-| **Private key** | Khóa bí mật dùng để ký/chứng minh sở hữu khóa. | Bảo mật nghiêm ngặt; ưu tiên không thể xuất nếu nền tảng hỗ trợ. |
-| **Public key** | Khóa có thể chia sẻ để bên khác xác minh chữ ký. | Kiểm tính liên kết với certificate và chính sách. |
-| **Device certificate** | Dữ liệu chứng thực public key cùng identity/thuộc tính do CA ký. | Có thể công khai theo giao thức; bảo vệ tính toàn vẹn và sử dụng đúng ngữ cảnh. |
-| **CA certificate** | Chứng thư của CA, có thể thuộc root hoặc intermediate. | Tin cậy theo trust store/policy; không xem mọi CA đều tương đương. |
-| **Trust anchor** | Khóa/chứng thư được cài làm gốc tin cậy. | Quản trị chặt trust store và thay đổi. |
-| **Device record** | Bản ghi thiết bị trong inventory/MDM/CMDB. | Liên kết certificate với asset/owner/lifecycle đúng nguồn. |
+| **Private key** | Secret key used to sign/prove key possession. | Strict confidentiality; prefer non-exportable if platform supports. |
+| **Public key** | Shareable key allowing others to verify signatures. | Verify binding to certificate and policy. |
+| **Device certificate** | CA-signed assertion binding public key to identity/attributes. | Can be shared per protocol; protect integrity and enforce context. |
+| **CA certificate** | Certificate of a root or intermediate CA. | Trusted via trust store/policy; do not treat all CAs equally. |
+| **Trust anchor** | Key/certificate configured as the root of trust. | Strictly govern trust stores and changes. |
+| **Device record** | Device entry in inventory/MDM/CMDB. | Link certificate to authoritative asset/owner/lifecycle. |
 
-Đánh cắp **certificate public** chưa đủ để mạo danh nếu attacker không có private key tương ứng. Ngược lại, một private key bị sao chép có thể cho phép nhiều endpoint sử dụng danh tính giống nhau cho tới khi key/certificate bị vô hiệu theo cơ chế xác minh của hệ thống.
+Stealing a **public certificate** is insufficient to impersonate a device if the attacker lacks the corresponding private key. Conversely, a copied private key allows multiple endpoints to share the same identity until the key/certificate is invalidated by the system's verification mechanisms.
 
-### 1.2. Vì sao dùng certificate thay vì shared password?
+### 1.2. Why Use Certificates Instead of Shared Passwords?
 
-Mỗi thiết bị có thể có cặp khóa riêng và CA quản lý quá trình cấp, giảm nhu cầu dùng một password/API key chung cho hàng nghìn thiết bị. Trong mTLS/EAP-TLS, thiết bị thường **chứng minh sở hữu private key** mà không gửi private key cho server.
+Each device can hold its own key pair with CA-managed issuance, eliminating the need to share one password/API key across thousands of devices. In mTLS/EAP-TLS, devices **prove possession of the private key** without sending the private key to the server.
 
-Tuy nhiên certificate **không tự có cơ chế chống sao chép**. Mức bảo vệ thực tế phụ thuộc vào nơi sinh/lưu khóa, kiểm soát enrollment, attestation và khả năng revoke.
+However, a certificate **has no built-in anti-cloning mechanism**. Actual security depends on where keys are generated/stored, enrollment controls, attestation, and revocation capability.
 
-### 1.3. Device certificate khác user certificate và server certificate
+### 1.3. Device Certificate vs. User Certificate vs. Server Certificate
 
-- **Device certificate:** liên kết public key với identity thiết bị/endpoint theo policy của CA.
-- **User certificate:** liên kết public key với identity người dùng theo quy trình được quy định; đôi khi dùng để đăng nhập cá nhân.
-- **Server certificate:** phục vụ xác thực server endpoint, thường có SAN DNS/IP và EKU phù hợp với TLS server authentication.
-- **Workload certificate:** liên kết khóa với workload/service identity, chẳng hạn một SPIFFE ID, không mặc nhiên là physical device identity.
-- **CA certificate:** dùng xác nhận chuỗi phát hành, không phải certificate endpoint thông thường.
+- **Device certificate:** binds a public key to an endpoint/device identity under CA policy.
+- **User certificate:** binds a public key to a human user identity via a defined process; sometimes used for personal login.
+- **Server certificate:** authenticates a server endpoint, typically carrying DNS/IP SANs and EKU appropriate for TLS server authentication.
+- **Workload certificate:** binds a key to a workload/service identity, such as a SPIFFE ID, not inherently a physical device identity.
+- **CA certificate:** verifies an issuing chain, not a standard endpoint certificate.
 
-Cùng một định dạng X.509 có thể được dùng cho các vai trò khác nhau, nhưng **trust policy, SAN, EKU, private-key custody và lifecycle** phải phù hợp với từng trường hợp.
+The same X.509 format can serve different roles, yet **trust policy, SAN, EKU, private-key custody, and lifecycle** must match each case.
 
-## 2. Các trường quan trọng trong chứng thư X.509
+## 2. Important Fields in an X.509 Certificate
 
-Một certificate thường có các thành phần:
+A certificate typically includes:
 
-| Trường/extension | Vai trò | Lưu ý khi kiểm |
+| Field/Extension | Role | Verification Notes |
 |---|---|---|
-| **Subject** | Thông tin chủ thể theo schema của issuer. | Không chỉ tin Common Name (CN) để nhận dạng target. |
-| **Subject Alternative Name (SAN)** | Các định danh bổ sung như DNS, IP, URI, email hoặc dạng khác. | Kiểm SAN phù hợp loại identity và protocol. |
-| **Issuer** | Tên tổ chức/CA phát hành. | Tên không đủ; cần xác minh chữ ký và chuỗi tin cậy. |
-| **Serial Number** | Số định danh của certificate trong phạm vi issuer. | Dùng cùng issuer để nhận dạng một certificate, không thay stable device ID. |
-| **Not Before / Not After** | Khoảng hiệu lực về thời gian. | Clock đáng tin, chú ý rollover và time skew. |
-| **Subject Public Key Info** | Public key và thuật toán. | Kiểm thuật toán/key strength theo chính sách. |
-| **Signature Algorithm** | Thuật toán ký certificate. | Chặn thuật toán yếu/không được phép. |
-| **Basic Constraints** | Phân biệt CA và end-entity, giới hạn CA chain. | Thiết bị dùng end-entity cert; kiểm chain. |
-| **Key Usage (KU)** | Mục đích mật mã mà khóa có thể dùng. | Cần phù hợp với giao thức. |
-| **Extended Key Usage (EKU)** | Mục đích ứng dụng như TLS client/server authentication. | Không dùng cert cho mục đích khác trái EKU/policy. |
-| **Authority/Subject Key Identifier** | Hỗ trợ tìm liên kết khóa/chứng thư trong chain. | Không thay kiểm chữ ký và đường tin cậy. |
-| **AIA/CDP** | Thông tin hỗ trợ lấy issuer/status nếu được triển khai. | Không mặc định client sẽ tải hoặc kiểm revocation. |
-| **Certificate Policies** | OID mô tả chính sách cấp phát của CA. | Chỉ có ý nghĩa nếu relying party thực sự kiểm/hiểu. |
+| **Subject** | Subject details per issuer schema. | Never rely solely on Common Name (CN) to identify a target. |
+| **Subject Alternative Name (SAN)** | Additional identifiers such as DNS, IP, URI, email, or other types. | Check SAN matches identity type and protocol. |
+| **Issuer** | Name of the issuing organization/CA. | Name alone is insufficient; verify signature and trust chain. |
+| **Serial Number** | Certificate identifier unique within the issuer's scope. | Use with issuer to identify a certificate instance; do not replace stable device ID. |
+| **Not Before / Not After** | Time validity window. | Reliable clock, watch for rollover and time skew. |
+| **Subject Public Key Info** | Public key and algorithm. | Validate algorithm/key strength against policy. |
+| **Signature Algorithm** | Algorithm used to sign the certificate. | Block weak/disallowed algorithms. |
+| **Basic Constraints** | Distinguishes CA vs. end-entity, constrains CA chain. | Devices use end-entity certs; verify chain. |
+| **Key Usage (KU)** | Cryptographic purposes permitted for the key. | Must match protocol usage. |
+| **Extended Key Usage (EKU)** | Application purposes such as TLS client/server authentication. | Reject certs used contrary to EKU/policy. |
+| **Authority/Subject Key Identifier** | Aids locating key/certificate links in the chain. | Does not replace signature and trust-path validation. |
+| **AIA/CDP** | Metadata for fetching issuer/status if deployed. | Never assume clients automatically fetch or check revocation. |
+| **Certificate Policies** | OIDs describing CA issuance policy. | Meaningful only if relying parties actually inspect/understand them. |
 
-### 2.1. Ví dụ hiển thị certificate minh họa
+### 2.1. Illustrative Certificate Display
 
 ```text
 Version:              3
@@ -87,70 +87,70 @@ Extended Key Usage:   clientAuth
 Subject Alt Name:     URI:urn:corp:device:device-1045
 ```
 
-Đây chỉ là **bản mô tả**, không phải chứng thư PEM hợp lệ. Doanh nghiệp cần lựa chọn thuật toán, trường định danh và profile certificate theo yêu cầu hệ thống, tiêu chuẩn và thư viện TLS được dùng. SAN URI như ví dụ **không tự tạo ý nghĩa chuẩn** nếu bên xác minh chưa định nghĩa rõ cách diễn giải.
+This is a **textual representation**, not a valid PEM certificate. Organizations must choose algorithms, identifier fields, and certificate profiles per system requirements, standards, and TLS libraries. An example SAN URI **creates no standard meaning** unless verifiers define how to interpret it.
 
-### 2.2. Issuer, serial và fingerprint dùng để làm gì?
+### 2.2. What Are Issuer, Serial, and Fingerprint Used For?
 
-Một inventory có thể lưu:
+An inventory may store:
 
-- **Issuer + serial:** nhận dạng instance certificate.
-- **Fingerprint** (ví dụ SHA-256): nhận diện dữ liệu chứng thư cụ thể.
-- **Public-key identifier:** nhận diện khóa dùng trong bản ghi.
-- **Stable device ID:** khóa quản lý asset, không phụ thuộc certificate hiện tại.
-- **Enrollment transaction ID:** theo dõi quá trình cấp chứng thư.
-- **Owner/workload ID:** liên kết device với người/đội/tài nguyên.
+- **Issuer + serial:** identifies a specific certificate instance.
+- **Fingerprint** (e.g., SHA-256): identifies specific certificate bytes.
+- **Public-key identifier:** identifies the key referenced in the record.
+- **Stable device ID:** asset management key independent of the current certificate.
+- **Enrollment transaction ID:** tracks the issuance process.
+- **Owner/workload ID:** links the device to people/teams/resources.
 
-Khi renew, certificate có thể đổi **serial và fingerprint** trong khi **device identity vẫn giữ nguyên**. Không nên thay device ID bằng CN hoặc serial số chứng thư.
+Upon renewal, a certificate changes **serial and fingerprint** while **device identity stays constant**. Never substitute CN or certificate serial number for the device ID.
 
-## 3. Machine identity, device identity và asset identity
+## 3. Machine Identity, Device Identity, and Asset Identity
 
-### 3.1. Ba khái niệm liên quan nhưng không đồng nhất
+### 3.1. Three Related but Distinct Concepts
 
-- **Machine identity:** danh tính kỹ thuật cho một thực thể không phải người; bao gồm thiết bị, service, workload, robot hoặc agent.
-- **Device identity:** danh tính một endpoint/thiết bị hoặc một thực thể phần cứng được quản lý.
-- **Asset identity:** mã tài sản/CMDB để quản lý sở hữu, vị trí, bảo hành hoặc vòng đời vận hành.
+- **Machine identity:** technical identity for a non-human entity, including devices, services, workloads, robots, or agents.
+- **Device identity:** identity of an endpoint/device or managed hardware entity.
+- **Asset identity:** asset/CMDB identifier for tracking ownership, location, warranty, or operational lifecycle.
 
-Một laptop có thể có mã asset và stable device ID, đồng thời sở hữu nhiều certificate cho **Wi-Fi, VPN, device management**. Các certificate có thể do những CA khác nhau cấp và có lifecycle riêng.
+A laptop can have an asset code and stable device ID while holding multiple certificates for **Wi-Fi, VPN, and device management**. Those certificates may come from different CAs and have independent lifecycles.
 
-### 3.2. Vì sao không gắn device certificate trực tiếp với một nhân viên?
+### 3.2. Why Not Bind a Device Certificate Directly to One Employee?
 
-Một laptop có thể:
+A laptop can:
 
-1. Được cấp cho nhân viên A.
-2. Được thu hồi khi A Mover/Leaver.
-3. Được wipe/re-enroll.
-4. Được cấp lại cho nhân viên B.
+1. Be issued to employee A.
+2. Be reclaimed when A Moves/Leaves.
+3. Be wiped/re-enrolled.
+4. Be reissued to employee B.
 
-Nếu certificate chỉ định danh **device**, không có quy định nó xác thực **user A**. Khi A rời công ty, tổ chức có thể cần revoke/rotate certificate tùy tình huống và chính sách, nhưng **không được giả định** rằng mọi certificate máy luôn mất hiệu lực hoặc phải giữ nguyên. Cần xem **custody, re-enrollment, private-key integrity và policy của từng target**.
+If a certificate identifies only the **device**, it is not designed to authenticate **user A**. When A leaves the company, the organization may need to revoke/rotate the certificate depending on circumstances and policy, yet **one must not assume** every machine certificate always becomes invalid or should always stay untouched. Evaluate **custody, re-enrollment, private-key integrity, and each target's policy**.
 
-### 3.3. Device không phải luôn là workload
+### 3.3. A Device Is Not Always a Workload
 
-Một máy chủ vật lý có thể chạy 20 service. Một certificate cho host **không tự cho phép** 20 service có identity độc lập; nếu dùng chung private key, khó cô lập service và truy vết.
+One physical server may run 20 services. A host certificate **does not automatically give** those 20 services independent identities; sharing one private key hampers service isolation and traceability.
 
-Thiết kế có thể chọn:
+Designs can separate:
 
-- **Device/host certificate:** dùng để chứng minh endpoint quản lý.
-- **Workload/service certificate:** cấp cho từng service/pod/agent.
-- **User certificate:** cho người sử dụng nếu policy yêu cầu.
+- **Device/host certificate:** proves a managed endpoint.
+- **Workload/service certificate:** issued per service/pod/agent.
+- **User certificate:** for human users if required by policy.
 
-Giữa chúng cần liên kết rõ, không nhập chung bằng một trường `machine=true`.
+Link them clearly rather than merging everything under a `machine=true` flag.
 
-## 4. Kiến trúc phát hành và sử dụng Device certificate
+## 4. Architecture for Issuing and Using Device Certificates
 
-Một hệ thống thường có:
+A typical architecture includes:
 
-- **Device registry / CMDB / MDM-UEM:** quản lý device ID, owner, trạng thái, enrollment và posture.
-- **Registration Authority (RA):** kiểm enrollment request/điều kiện cấp phát theo mô hình PKI.
-- **Certification Authority (CA):** ký certificate và quản trị issuer/key/policy.
-- **Hardware security / TPM / Secure Enclave / Secure Element:** có thể giúp tạo/giữ khóa khó xuất.
-- **Enrollment protocol/service:** SCEP, EST, ACME hoặc cơ chế riêng nếu hệ sinh thái hỗ trợ.
-- **Certificate inventory:** mapping certificate ↔ device ↔ owner ↔ application target.
-- **Relying party / verifier:** RADIUS, VPN gateway, API gateway, TLS server hoặc service.
-- **Revocation/status service:** CRL/OCSP hoặc cơ chế/short-lived certificate phù hợp.
-- **IAM/IGA/IdP/PKI workflow:** trạng thái vòng đời người, device/workload và authorization policy.
-- **Audit/SIEM/reconciliation:** bằng chứng cấp, sử dụng, đổi, thu hồi và hiệu lực thật.
+- **Device registry / CMDB / MDM-UEM:** manages device ID, owner, status, enrollment, and posture.
+- **Registration Authority (RA):** checks enrollment requests/issuance eligibility under the PKI model.
+- **Certification Authority (CA):** signs certificates and governs issuer/keys/policies.
+- **Hardware security / TPM / Secure Enclave / Secure Element:** can help generate/hold hard-to-export keys.
+- **Enrollment protocol/service:** SCEP, EST, ACME, or proprietary mechanism supported by the ecosystem.
+- **Certificate inventory:** maps certificate ↔ device ↔ owner ↔ application targets.
+- **Relying party / verifier:** RADIUS, VPN gateway, API gateway, TLS server, or service.
+- **Revocation/status service:** CRL/OCSP or appropriate status/short-lived certificate mechanism.
+- **IAM/IGA/IdP/PKI workflows:** human, device/workload lifecycle states, and authorization policies.
+- **Audit/SIEM/reconciliation:** evidence of issuance, usage, rotation, revocation, and effective enforcement.
 
-### 4.1. Sơ đồ trách nhiệm
+### 4.1. Responsibility Diagram
 
 ```mermaid
 flowchart LR
@@ -173,103 +173,103 @@ flowchart LR
     PDP --> AUD
 ```
 
-Đây là kiến trúc **logic**. Các nền tảng có thể tích hợp RA/CA/enrollment vào một sản phẩm hoặc cung cấp chứng thư qua MDM. Điều quan trọng là **ai kiểm điều kiện cấp, ai ký, ai tin, ai thực thi và ai đóng vòng đời**.
+This is a **logical** architecture. Platforms may bundle RA/CA/enrollment into one product or push certificates via MDM. What matters is **who checks eligibility, who signs, who trusts, who enforces, and who closes the lifecycle**.
 
-### 4.2. Trust boundary
+### 4.2. Trust Boundaries
 
-Có ít nhất bốn ranh giới:
+There are at least four boundaries:
 
-1. Device chứng minh sở hữu private key.
-2. CA/RA quyết định certificate nào được phép cấp và tên thiết bị nào được chứng nhận.
-3. Verifier quyết định có tin certificate/issuer/identity cho giao thức này không.
-4. Authorization engine quyết định identity/device có quyền truy cập resource cụ thể không.
+1. The device proves possession of the private key.
+2. The CA/RA decides which certificates may be issued and which device names are attested.
+3. The verifier decides whether to trust the certificate/issuer/identity for this protocol.
+4. The authorization engine decides whether the identity/device may access the specific resource.
 
-Không được coi bước (1)–(3) tự bao gồm bước (4).
+Steps (1)–(3) must never be assumed to include step (4).
 
-## 5. Chuẩn bị enrollment: device có thực sự đủ điều kiện nhận certificate?
+## 5. Enrollment Readiness: Is the Device Truly Eligible for a Certificate?
 
-Trước khi cấp certificate, cần xác định:
+Before issuing a certificate, verify:
 
-- Device có **stable device ID** đã được đăng ký bởi nguồn tin cậy không?
-- Thiết bị thuộc doanh nghiệp, đối tác hay BYOD?
-- Ai là owner, custodian, team hoặc service sponsor?
-- Device đang `REGISTERED`, `ENROLLING`, `MANAGED`, `QUARANTINED`, hay `RETIRED`?
-- Enrollment được khởi tạo bằng phương thức đã được ủy quyền không?
-- Có yêu cầu kiểm thiết bị đủ điều kiện như MDM compliance, boot state hoặc hardware attestation không?
-- CA sẽ cấp tên/SAN nào và bên verifier sẽ diễn giải thế nào?
-- Certificate dùng cho purpose nào: Wi-Fi, VPN, mTLS, device management?
-- Key được sinh ở đâu, có chống export không?
-- Có chống **enrollment replay/duplicate identity** không?
-- Quyền truy cập có hạn và cách revoke/rotate đã định nghĩa chưa?
+- Does the device have a **stable device ID** registered by a trusted source?
+- Is the device corporate, partner, or BYOD?
+- Who is the owner, custodian, team, or service sponsor?
+- Is the device `REGISTERED`, `ENROLLING`, `MANAGED`, `QUARANTINED`, or `RETIRED`?
+- Was enrollment initiated via an authorized method?
+- Are eligibility checks such as MDM compliance, boot state, or hardware attestation required?
+- Which name/SAN will the CA issue, and how will verifiers interpret it?
+- What is the certificate's purpose: Wi-Fi, VPN, mTLS, device management?
+- Where is the key generated, and is it protected against export?
+- Are **enrollment replay/duplicate identity** guards enforced?
+- Are access scopes bounded and revocation/rotation paths defined?
 
-### 5.1. Device enrollment khác user login
+### 5.1. Device Enrollment Differs From User Login
 
-**Enrollment** là việc đưa device vào phạm vi quản trị, gắn với một identity và chính sách cấp phát. User có thể cần đăng nhập qua IdP/SSO để **khởi tạo** enrollment, nhưng điều đó không tự chứng minh device đang trong trạng thái an toàn.
+**Enrollment** brings a device under governance, binding it to an identity and issuance policy. A user may need to sign in via IdP/SSO to **initiate** enrollment, but that alone does not prove the device is in a secure state.
 
-Ví dụ người dùng A đăng nhập SSO trên một máy không được quản lý rồi yêu cầu certificate cho device ID thuộc công ty. Nếu RA chỉ kiểm user login mà không kiểm **device binding**, hệ thống có thể cấp certificate sai đối tượng.
+For instance, user A signs into SSO from an unmanaged machine and requests a certificate for a corporate device ID. If the RA checks only user login without verifying **device binding**, the system could issue a certificate to the wrong target.
 
-### 5.2. Bootstrap trust là bài toán khó
+### 5.2. Bootstrap Trust Is a Hard Problem
 
-Thiết bị chưa có certificate cần chứng minh nó được phép enroll bằng cơ chế bootstrap, chẳng hạn:
+A device without a certificate yet must prove enrollment eligibility via a bootstrap mechanism, such as:
 
-- Mã/secret enrollment ngắn hạn có giới hạn và liên kết device.
-- Dấu hiệu phần cứng hoặc manufacturing identity được hệ thống tin và kiểm.
-- Enrollment qua MDM/UEM đã xác minh thiết bị.
-- Provisioning tại xưởng với quy trình khóa/asset custody.
-- Hardware attestation được nhà sản xuất/nền tảng hỗ trợ.
-- Phê duyệt thủ công và kiểm soát vật lý cho thiết bị rủi ro cao.
+- Short-lived, scoped enrollment code/secret bound to the device.
+- Hardware signals or manufacturing identity trusted and verified by the system.
+- Enrollment through an MDM/UEM that has verified the device.
+- Factory provisioning with strict key/asset custody procedures.
+- Manufacturer/platform-supported hardware attestation.
+- Manual approval and physical verification for high-risk devices.
 
-Không có một bootstrap method phù hợp cho mọi hệ thống. Điểm quan trọng là **không cho thiết bị tự chọn bất kỳ identity/SAN của thiết bị khác** mà RA không xác minh.
+No single bootstrap method fits every system. Crucially, **never allow a device to arbitrarily choose another device's identity/SAN without RA verification**.
 
-## 6. Private key: sinh, lưu và chống sao chép
+## 6. Private Keys: Generation, Storage, and Anti-Copying
 
-### 6.1. Tại sao bảo vệ private key là trọng tâm?
+### 6.1. Why Protecting the Private Key Is Central
 
-Một verifier trong TLS tin rằng client đã chứng minh sở hữu private key tương ứng với certificate. Nếu khóa bị sao chép, attacker có thể chứng minh sở hữu khóa tương tự trên máy khác. **X.509 certificate không tự phát hiện bản sao key**.
+A TLS verifier trusts that the client proved possession of the private key matching the certificate. If that key is copied, an attacker can prove the same key possession on another machine. **An X.509 certificate cannot detect key cloning by itself.**
 
-Mức bảo vệ phụ thuộc vào:
+Protection depends on:
 
-- Chỗ key được sinh ra.
-- Khả năng export key.
-- Quyền sử dụng key trên hệ điều hành.
-- Sự bảo vệ của secure hardware.
-- Cách khôi phục/sao lưu.
-- Mô hình privilege của process có quyền gọi key.
-- Cơ chế giám sát thay đổi thiết bị hoặc anomalous usage.
+- Where the key is generated.
+- Key exportability.
+- OS-level access permissions to the key.
+- Secure hardware protection.
+- Backup/recovery practices.
+- Privilege model of processes permitted to invoke the key.
+- Monitoring for device changes or anomalous usage.
 
-### 6.2. Software key vs hardware-protected key
+### 6.2. Software Keys vs. Hardware-Protected Keys
 
-| Cách lưu | Đặc điểm | Giới hạn |
+| Storage Option | Characteristics | Limitations |
 |---|---|---|
-| Software key file | Dễ tích hợp với nhiều client. | Có thể bị sao chép nếu quyền file/host bị xâm phạm. |
-| OS key store | Kiểm quyền truy cập bằng hệ điều hành. | Không mặc nhiên chống export trên mọi nền tảng. |
-| TPM-backed key | Có thể sinh và dùng khóa được bảo vệ bởi TPM theo API/nền tảng. | Cần kiểm policy, key attestation nếu muốn chứng minh ràng buộc phần cứng. |
-| Secure Element | Phần cứng bảo vệ thao tác khóa. | Khả năng, provisioning và recovery tùy thiết bị. |
-| HSM-backed key | Bảo vệ khóa với hệ thống chuyên dụng. | Thường phù hợp server/gateway/CA, cần thiết kế hiệu năng và availability. |
+| Software key file | Easy integration across many clients. | Can be copied if file/host permissions are compromised. |
+| OS key store | Access controlled by the operating system. | Not inherently non-exportable on all platforms. |
+| TPM-backed key | Keys generated and used inside TPM per API/platform. | Requires policy checks and key attestation to prove hardware binding. |
+| Secure Element | Hardware protects key operations. | Capabilities, provisioning, and recovery vary by device. |
+| HSM-backed key | Dedicated hardware protects keys. | Typically suits servers/gateways/CAs; requires performance and availability design. |
 
-**Hardware-backed ≠ uncompromisable**. Malware có quyền gọi thao tác ký trên thiết bị có thể lợi dụng khóa mà không xuất được nó; remote attestation/posture có thể bổ sung kiểm soát.
+**Hardware-backed ≠ uncompromisable.** Malware with permission to invoke signing operations on the device can abuse the key without exporting it; remote attestation/posture provides complementary controls.
 
-### 6.3. CSR và Proof of Possession
+### 6.3. CSR and Proof of Possession
 
-Trong nhiều quy trình, thiết bị:
+In many workflows, the device:
 
-1. Tự sinh cặp khóa.
-2. Tạo **Certificate Signing Request (CSR)** chứa public key và các thuộc tính đề nghị.
-3. Chứng minh đang kiểm soát private key theo cơ chế của CSR/enrollment.
-4. RA kiểm identity, ownership, policy và quyền đăng ký.
-5. CA ký certificate theo dữ liệu đã kiểm.
+1. Generates a key pair locally.
+2. Creates a **Certificate Signing Request (CSR)** containing the public key and requested attributes.
+3. Proves control of the private key per CSR/enrollment mechanics.
+4. The RA checks identity, ownership, policy, and registration eligibility.
+5. The CA signs the certificate using the validated data.
 
-**CSR có chữ ký chứng minh việc yêu cầu có thể gắn với private key**, nhưng **không tự chứng minh người gửi được phép mang identity/SAN đó**, key là non-exportable, hay device đang compliant. Những điều này cần nguồn xác minh riêng.
+**A signed CSR proves the request binds to the private key**, yet **does not prove the sender is authorized for that identity/SAN**, that the key is non-exportable, or that the device is compliant. Those require separate verification sources.
 
-### 6.4. Attestation khác certificate issuance
+### 6.4. Attestation Differs From Certificate Issuance
 
-**Hardware attestation** có thể cung cấp bằng chứng về khóa hoặc trạng thái thiết bị trong một trust model nhất định. Nó không đồng nhất với X.509 client certificate và không tự mang tới quyền truy cập.
+**Hardware attestation** can supply evidence about a key or device state under a given trust model. It is not identical to an X.509 client certificate and does not automatically grant access permissions.
 
-Nếu policy yêu cầu `hardwareBacked=true`, RA/verifier phải kiểm evidence do nguồn đáng tin cấp, **không tin flag do device tự khai**.
+If policy requires `hardwareBacked=true`, the RA/verifier must inspect evidence issued by a trusted source—**never trust a self-reported flag from the device**.
 
-## 7. Luồng cấp phát: từ registration đến certificate issued
+## 7. Issuance Flow: From Registration to Issued Certificate
 
-### 7.1. Mô hình tuần tự
+### 7.1. Sequential Model
 
 ```mermaid
 sequenceDiagram
@@ -296,29 +296,29 @@ sequenceDiagram
     RP->>A: Auth event with certificate reference
 ```
 
-Sơ đồ không bắt buộc một giao thức enroll cụ thể. Các bước authentication, device validation và signing có thể khác thứ tự theo hệ sinh thái, nhưng **không được bỏ bước xác minh identity trước khi cho phép cấp SAN đã có ý nghĩa bảo mật**.
+The diagram does not mandate one specific enrollment protocol. Authentication, device validation, and signing steps may vary in order across ecosystems, yet **identity verification must never be skipped before issuing a security-significant SAN**.
 
-### 7.2. SCEP, EST, ACME và cơ chế riêng
+### 7.2. SCEP, EST, ACME, and Custom Mechanisms
 
-| Phương thức | Có thể dùng trong bối cảnh | Điều cần lưu ý |
+| Method | Possible Context | Points to Watch |
 |---|---|---|
-| **SCEP** | Enrollment certificate được nhiều hệ sinh thái quản lý thiết bị sử dụng. | Phải bảo vệ bootstrap/challenge và authorization mapping. |
-| **EST** | Enrollment qua HTTPS với các cơ chế xác thực theo triển khai. | Cần trust bootstrap, authentication và kiểm danh tính ở RA. |
-| **ACME** | Tự động cấp/renew certificate theo cơ chế được CA và client hỗ trợ. | Không suy rằng mọi ACME CA đều phát hành device-client certificate. |
-| **MDM/UEM native flow** | Certificate profile gắn enrollment/management device. | MDM authorization và liên kết đến inventory phải đúng. |
-| **Vendor/IoT provisioning** | Thiết bị factory/field theo trust model riêng. | Kiểm manufacturer trust, key ownership, transfer và revocation. |
+| **SCEP** | Certificate enrollment across many device-management ecosystems. | Must protect bootstrap/challenge and authorization mapping. |
+| **EST** | Enrollment over HTTPS with implementation-dependent client auth. | Requires trust bootstrap, authentication, and RA identity checks. |
+| **ACME** | Automated issuance/renewal per CA and client support. | Do not assume all ACME CAs issue device-client certificates. |
+| **MDM/UEM native flow** | Certificate profile tied to device enrollment/management. | MDM authorization and inventory linkage must be accurate. |
+| **Vendor/IoT provisioning** | Factory/field devices with dedicated trust models. | Check manufacturer trust, key ownership, transfer, and revocation. |
 
-Tên giao thức **không tự đảm bảo** issuance an toàn. Phải kiểm cụ thể protocol profile, CA policy, client software và identity proofing.
+Protocol names **do not guarantee** secure issuance. Inspect the specific protocol profile, CA policy, client software, and identity proofing.
 
-### 7.3. Kiểm trước khi issue
+### 7.3. Pre-Issuance Checks
 
-Một chính sách cấp phát có thể mô tả:
+An issuance policy might state:
 
 ```text
-PERMIT issueDeviceCertificate nếu:
+PERMIT issueDeviceCertificate if:
   device.registryState == MANAGED
   AND device.enrollmentAuthorized
-  AND deviceId lấy từ registry có thẩm quyền
+  AND deviceId comes from an authoritative registry
   AND requestedIdentity matches approvedDeviceIdentity
   AND CSR proves possession of corresponding private key
   AND keyAlgorithm meets policy
@@ -327,22 +327,22 @@ PERMIT issueDeviceCertificate nếu:
   AND issuanceCount/duplicate constraints satisfied
 ```
 
-Đây là pseudocode cho RA. Các điều kiện `device.registryState` và attestation phải được lấy từ hệ thống đáng tin; không nhận JSON `{"managed":true}` như bằng chứng tự thân.
+This is RA pseudocode. Conditions like `device.registryState` and attestation must come from trusted systems; never accept `{"managed":true}` JSON as self-authenticating proof.
 
-## 8. Định danh trong certificate và mapping vào inventory
+## 8. Certificate Identifiers and Inventory Mapping
 
-### 8.1. Định danh phải ổn định và không tái sử dụng tùy tiện
+### 8.1. Identifiers Must Be Stable and Never Arbitrarily Reused
 
-Các cách định danh có thể gồm:
+Identification patterns can include:
 
-- SAN URI chứa stable device ID theo namespace nội bộ.
-- SAN DNS/IP khi đúng mục đích giao thức.
-- OtherName/OID được CA và relying party thống nhất.
-- Subject field theo profile của doanh nghiệp.
+- SAN URI holding a stable device ID under an internal namespace.
+- DNS/IP SAN when appropriate for the protocol.
+- OtherName/OID agreed between CA and relying parties.
+- Subject fields per enterprise profile.
 
-Không sử dụng bừa **hostname** hoặc **serial phần cứng** làm identity toàn cục nếu chúng có thể đổi, trùng, bị giả hoặc không phù hợp với policy.
+Avoid indiscriminately using **hostname** or **hardware serial** as a global identity if they can change, collide, be spoofed, or conflict with policy.
 
-Ví dụ:
+Example:
 
 ```yaml
 deviceRecord:
@@ -360,86 +360,86 @@ certificateIdentity:
   profile: wifi-device-v3
 ```
 
-Đây là schema minh họa. Khi laptop được giao cho người khác, **`assignedHumanId` có thể đổi** nhưng device ID vẫn giữ; nếu wipe/re-enroll, profile và certificate có thể được tái cấp.
+This is an illustrative schema. When a laptop is reassigned, **`assignedHumanId` can change** while the device ID persists; if wiped/re-enrolled, the profile and certificate can be reissued.
 
-### 8.2. Kiểm chống đăng ký chồng identity
+### 8.2. Preventing Overlapping Identity Registrations
 
-RA cần ngăn:
+The RA must prevent:
 
-- Device A tự xin SAN của device B.
-- Một bootstrap token dùng lại không đúng policy.
-- Hai certificate còn hiệu lực ngoài dự kiến cho cùng key/device.
-- Clone máy ảo/IoT image mang cùng private key.
-- Thiết bị đã RETIRED được enroll lại bằng challenge cũ.
-- Enrollment tại sai tenant/org.
-- Certificate profile dùng clientAuth nhưng bị cấp như serverAuth trái policy.
+- Device A requesting Device B's SAN.
+- A bootstrap token being reused outside policy.
+- Two unexpectedly active certificates for the same key/device.
+- Cloned VMs/IoT images carrying identical private keys.
+- A `RETIRED` device re-enrolling via an old challenge.
+- Enrollment into the wrong tenant/org.
+- A `clientAuth` profile being issued as `serverAuth` contrary to policy.
 
-**Nhiều certificate cùng device ID không nhất thiết sai** nếu đang trong giai đoạn overlap renewal hoặc dùng các purpose khác nhau. Inventory phải ghi được quan hệ và lý do.
+**Multiple certificates per device ID are not necessarily wrong** during renewal overlap or for distinct purposes. The inventory must record the relationship and justification.
 
-## 9. Device certificate trong TLS và mTLS
+## 9. Device Certificates in TLS and mTLS
 
-### 9.1. TLS server authentication và mTLS
+### 9.1. TLS Server Authentication and mTLS
 
-Trong TLS thông thường, client xác thực **server certificate** để tránh kết nối tới endpoint giả mạo. Trong **mTLS**, server cũng yêu cầu và xác minh **client certificate**. Thiết bị client dùng private key để chứng minh quyền sở hữu khóa trong handshake.
+In standard TLS, the client verifies the **server certificate** to avoid connecting to an impostor endpoint. In **mTLS**, the server also requests and verifies a **client certificate**. The client device uses its private key to prove key possession during the handshake.
 
-Luồng logic:
+Logical flow:
 
 ```text
-Device -> Server: Kết nối TLS
+Device -> Server: TLS connection
 Server -> Device: Server certificate / chain
-Device: Xác minh server trust và tên đích
-Server: Yêu cầu client authentication
+Device: Verify server trust and target name
+Server: Request client authentication
 Device -> Server: Client certificate / chain
-Device: Chứng minh sở hữu client private key
-Server: Kiểm client chain, purpose, identity và policy
+Device: Prove possession of client private key
+Server: Validate client chain, purpose, identity, and policy
 Server -> Authorization layer: deviceId + context
-Authorization layer: Cho hoặc từ chối action/resource cụ thể
+Authorization layer: Permit or deny specific action/resource
 ```
 
-Trình tự chi tiết khác nhau theo phiên bản TLS, thư viện và chế độ handshake. **Không bao giờ được bỏ xác thực server** chỉ vì client đang dùng mTLS.
+Exact message ordering depends on TLS version, library, and handshake mode. **Never skip server verification** merely because the client uses mTLS.
 
-### 9.2. Những gì mTLS chứng minh
+### 9.2. What mTLS Proves
 
-Nếu triển khai đúng, mTLS có thể chứng minh peer kiểm soát private key tương ứng với client certificate được CA tin cậy cấp. Nó **không tự chứng minh**:
+When implemented properly, mTLS proves the peer controls the private key corresponding to a client certificate issued by a trusted CA. It **does not automatically prove**:
 
-- Thiết bị còn được doanh nghiệp quản lý.
-- Hệ điều hành đã vá lỗ hổng.
-- Người sử dụng hiện tại là nhân viên A.
-- Certificate chưa bị copy sang thiết bị khác.
-- API caller được quyền xem dữ liệu tenant B.
-- Principal còn ACTIVE ở IAM/MDM.
-- Session không bị tận dụng bởi phần mềm độc hại trên thiết bị.
+- The device is still enterprise-managed.
+- The operating system is patched.
+- The current operator is employee A.
+- The certificate was not copied to another device.
+- The API caller is authorized to read tenant B's data.
+- The principal is still `ACTIVE` in IAM/MDM.
+- The session is not being leveraged by malware on the device.
 
-Cần thêm device inventory/attestation/posture và authorization.
+Device inventory/attestation/posture and authorization remain necessary.
 
-### 9.3. TLS client auth profile
+### 9.3. TLS Client Auth Profile
 
-Verifier cần kiểm ít nhất:
+Verifiers must check at minimum:
 
-- Chuỗi chữ ký PKI tới trust anchor phù hợp.
-- Validity và policy về thời gian.
-- EKU/client authentication và KU theo TLS stack/policy.
-- Basic Constraints và critical extensions.
-- Thuật toán/chữ ký/key strength theo chuẩn triển khai.
-- SAN/identity binding với registry đã phê duyệt.
-- Issuer/profile thuộc tập CA dành cho **device identity** này.
-- Revocation/status theo risk policy và khả năng giao thức.
-- Target/tenant audience của certificate nếu policy xác định.
-- Quản trị session/caching phù hợp thời hạn/cập nhật status.
+- PKI signature chain up to an appropriate trust anchor.
+- Validity period and time policies.
+- EKU/client authentication and KU per TLS stack/policy.
+- Basic Constraints and critical extensions.
+- Algorithms/signatures/key strength per deployment standards.
+- SAN/identity binding against the approved registry.
+- Issuer/profile belonging to the CA set designated for this **device identity**.
+- Revocation/status per risk policy and protocol capability.
+- Target/tenant audience of the certificate if defined by policy.
+- Session/cache management aligned with validity/status updates.
 
-Dựa vào `Subject CN=managed-device` hoặc `issuerName="Corp CA"` mà không xác minh signature/chain/identity là không an toàn.
+Relying on `Subject CN=managed-device` or `issuerName="Corp CA"` without verifying signatures, chain, and identity is insecure.
 
-## 10. Wi-Fi 802.1X/EAP-TLS và VPN
+## 10. Wi-Fi 802.1X/EAP-TLS and VPN
 
-### 10.1. EAP-TLS cho mạng doanh nghiệp
+### 10.1. EAP-TLS for Corporate Networks
 
-Một mô hình thường có:
+A typical architecture includes:
 
-- **Supplicant:** thiết bị người dùng.
-- **Authenticator:** switch hoặc access point.
-- **Authentication server:** RADIUS/AAA, có thể kiểm EAP-TLS.
-- **Certificate PKI:** CA cấp certificate máy/người dùng theo profile.
-- **Policy/NAC:** xác định VLAN, network access hoặc mức hạn chế.
+- **Supplicant:** user's device.
+- **Authenticator:** switch or access point.
+- **Authentication server:** RADIUS/AAA, capable of validating EAP-TLS.
+- **Certificate PKI:** CA issuing machine/user certificates per profile.
+- **Policy/NAC:** determines VLAN, network access, or restriction tier.
 
 ```mermaid
 flowchart LR
@@ -452,147 +452,147 @@ flowchart LR
     AP --> NET["Allowed VLAN / Network access"]
 ```
 
-Các nút thể hiện trách nhiệm. Trong triển khai thật, việc AAA kết nối MDM online, tần suất kiểm trạng thái và chế độ 802.1X thay đổi theo nhà cung cấp.
+Nodes represent responsibilities. In real deployments, whether AAA queries MDM online, status check frequency, and 802.1X modes vary by vendor.
 
-### 10.2. Device cert khác user certificate trong EAP-TLS
+### 10.2. Device Cert vs. User Certificate in EAP-TLS
 
-- **Machine authentication:** chứng minh thiết bị được đăng ký.
-- **User authentication:** chứng minh người dùng theo cơ chế/phân đoạn cấu hình.
-- **Combined policy:** có thể yêu cầu cả thiết bị và user hoặc posture trong mô hình NAC/conditional access.
+- **Machine authentication:** proves the device is registered.
+- **User authentication:** proves the user per configured mechanism/phase.
+- **Combined policy:** may require both device and user, or posture, in NAC/conditional access models.
 
-Nếu chỉ có machine certificate, không được tự kết luận người ngồi trước máy là nhân viên hợp lệ hoặc có quyền vào tất cả mạng nội bộ.
+Having only a machine certificate must not lead to concluding the person at the keyboard is a valid employee or authorized across the entire internal network.
 
-### 10.3. VPN certificate authentication
+### 10.3. VPN Certificate Authentication
 
-VPN gateway có thể yêu cầu client certificate. Nhưng cấp certificate chỉ nên mở kênh theo policy; **quyền vào hệ thống nội bộ** vẫn cần segment/ACL/app authorization. Một certificate còn hạn của laptop Leaver không nên tạo VPN access khi thiết bị đã bị đánh dấu retired/lost.
+A VPN gateway may require a client certificate. However, issuing a certificate should only open the channel per policy; **access to internal systems** still requires segmentation/ACLs/app authorization. An unexpired certificate on a Leaver's laptop must not enable VPN access once the device is marked retired/lost.
 
-### 10.4. Rủi ro kiểm nhầm trust
+### 10.4. Risk of Misconfigured Trust Checks
 
-Một gateway tin mọi certificate của một CA chung có thể vô tình chấp nhận certificate dành cho **mục đích khác** nếu không kiểm EKU/profile/identity. Cần phân tách CA/trust policy theo use case hoặc áp constraints đúng, không xem “chữ ký của CA nội bộ” là giấy phép truy cập toàn bộ.
+A gateway trusting every certificate from a shared CA might inadvertently accept certificates meant for **other purposes** if it skips EKU/profile/identity checks. Separate CA/trust policies by use case or enforce strict constraints rather than treating "signed by an internal CA" as universal access.
 
-## 11. Device posture, Zero Trust và quyền truy cập
+## 11. Device Posture, Zero Trust, and Access Control
 
-### 11.1. Certificate là tín hiệu authentication
+### 11.1. Certificate Is an Authentication Signal
 
-Device certificate có thể là một tín hiệu mạnh trong **Zero Trust** khi kết hợp với:
+A device certificate can be a strong **Zero Trust** signal when paired with:
 
-- Device registry còn hiệu lực.
-- MDM compliance và quản trị endpoint.
+- An active, valid device registry record.
+- MDM compliance and endpoint management.
 - Security posture/patch state.
 - Risk assessment.
-- Người dùng đã xác thực nếu tài nguyên yêu cầu.
-- RBAC/ABAC của ứng dụng.
-- Network/context và resource sensitivity.
-- Policy về tenant, project và thời hạn.
+- An authenticated user when required by the resource.
+- Application RBAC/ABAC.
+- Network/context and resource sensitivity.
+- Tenant, project, and time-bound policies.
 
-“Có certificate” không thay thế “device đang healthy”.
+"Possessing a certificate" does not replace "the device is healthy."
 
-### 11.2. Điều kiện ABAC minh họa
+### 11.2. Illustrative ABAC Condition
 
 ```text
-PERMIT api.report.read nếu:
-  tls.clientCertificate đã được xác minh cho intended purpose
-  AND certificateDeviceId liên kết device registry hợp lệ
+PERMIT api.report.read if:
+  tls.clientCertificate verified for intended purpose
+  AND certificateDeviceId maps to valid device registry entry
   AND device.lifecycleState == MANAGED
-  AND device.complianceState == COMPLIANT theo nguồn tin cậy
+  AND device.complianceState == COMPLIANT per trusted source
   AND device.tenantId == resource.tenantId
-  AND principal có quyền report.read trên resource
-  AND session/risk đáp ứng policy
+  AND principal holds report.read permission on resource
+  AND session/risk satisfies policy
 ```
 
-Một gateway có thể cung cấp verified device ID cho backend qua **kênh/trust được bảo vệ**; backend không được tin header `X-Device-Id` do client trực tiếp tự gửi.
+A gateway may pass the verified device ID to a backend via a **protected trust channel**; the backend must never trust a raw `X-Device-Id` header directly supplied by the client.
 
-### 11.3. Certificate-authentication và human authorization
+### 11.3. Certificate Authentication and Human Authorization
 
-Laptop của A có certificate của tổ chức. Nếu B sử dụng laptop ấy, identity thiết bị có thể vẫn hợp lệ. Cần xác thực **user B** riêng khi resource gắn với quyền cá nhân. Không dùng device certificate làm bằng chứng duy nhất rằng A đang đăng nhập.
+Employee A's laptop holds an organizational certificate. If B uses that laptop, the device identity may still be valid. **User B** must be authenticated separately for resources tied to personal permissions. Never treat the device certificate as sole proof that A is logged in.
 
-### 11.4. Session cache và posture freshness
+### 11.4. Session Caching and Posture Freshness
 
-Posture và revocation có thể thay đổi giữa các lần handshake. Relying party phải xác định:
+Posture and revocation can change between handshakes. Relying parties must define:
 
-- Mức độ mới của trạng thái MDM.
-- Thời hạn cache của decision.
-- Khi nào cần reauth/session termination.
-- Cách chặn lost device nhanh.
-- Cách vận hành nếu posture service unavailable.
+- Required freshness of MDM status.
+- Decision cache lifetimes.
+- When re-authentication/session termination is needed.
+- How to block lost devices promptly.
+- Behavior when posture services are unavailable.
 
-Không suy từ một certificate còn `NotAfter` trong tương lai rằng trạng thái rủi ro vẫn được chấp nhận tới ngày ấy.
+Never infer from a future `NotAfter` date that the risk posture remains acceptable until that date.
 
-## 12. Device certificate trong vòng đời Joiner–Mover–Leaver
+## 12. Device Certificates in the Joiner–Mover–Leaver Lifecycle
 
-### 12.1. Joiner — nhân viên nhận thiết bị công ty
+### 12.1. Joiner — Employee Receives a Corporate Device
 
-Một quy trình có thể là:
+A typical workflow:
 
-1. HRIS xác minh Joiner, manager, start date.
-2. IAM/IT cấp laptop có asset/device ID.
-3. MDM/UEM enroll thiết bị và áp baseline.
-4. Device tạo private key (ưu tiên bảo vệ phần cứng khi hỗ trợ).
-5. RA kiểm eligibility, SAN binding và enrollment source.
-6. CA cấp certificate đúng profile (Wi-Fi/VPN/mTLS).
-7. RADIUS/VPN/API xác minh certificate và trạng thái device.
-8. Sau ngày hiệu lực và policy phù hợp, user có quyền nghiệp vụ riêng.
-9. Inventory ghi device ↔ certificate ↔ assigned owner ↔ target và review date.
+1. HRIS confirms Joiner, manager, and start date.
+2. IAM/IT provisions a laptop with asset/device ID.
+3. MDM/UEM enrolls the device and applies baselines.
+4. Device generates a private key (preferring hardware protection where supported).
+5. RA checks eligibility, SAN binding, and enrollment source.
+6. CA issues certificates for the right profiles (Wi-Fi/VPN/mTLS).
+7. RADIUS/VPN/API validate the certificate and device state.
+8. Once effective date and policies pass, the user receives separate business permissions.
+9. Inventory logs device ↔ certificate ↔ assigned owner ↔ targets and review date.
 
-**Nhân viên Joiner chưa ACTIVE** có thể được chuẩn bị thiết bị/enrollment nhưng không nên có quyền tài nguyên hoạt động trước ngày hiệu lực nếu policy không cho phép.
+**A Joiner not yet `ACTIVE`** may have a device prepared/enrolled, yet should not gain active resource access before the effective date unless permitted by policy.
 
-### 12.2. Mover — chuyển bộ phận, thay owner hoặc thay mục đích thiết bị
+### 12.2. Mover — Changing Department, Owner, or Device Purpose
 
-Khi nhân viên chuyển bộ phận:
+When an employee transfers departments:
 
-- Xác định device còn cùng owner không hay được bàn giao.
-- Tính lại quyền mạng, VPN, ứng dụng và certificate profiles cần dùng.
-- Kiểm liệu certificate cũ gắn entitlement quá rộng theo department không.
-- Gỡ role/group/ACL cũ ở IdP, NAC, VPN hoặc target theo policy.
-- Reissue certificate nếu tên/profile/trust requirement thay đổi.
-- Không gỡ device certificate dùng cho quản lý máy chỉ vì department đổi nếu mục đích quản lý vẫn hợp lệ và policy cho phép.
-- Kiểm phiên và entitlement tồn dư.
-- Đối soát cert inventory với trạng thái MDM/target.
+- Determine whether the device stays with the same owner or is reassigned.
+- Recalculate required network, VPN, app access, and certificate profiles.
+- Check whether the old certificate carried overly broad department-based entitlements.
+- Remove old roles/groups/ACLs in IdP, NAC, VPN, or targets per policy.
+- Reissue certificates if names/profiles/trust requirements change.
+- Do not strip device-management certificates solely for a department change if management remains valid under policy.
+- Check for residual sessions and entitlements.
+- Reconcile certificate inventory with MDM/target state.
 
-### 12.3. Leaver — nhân viên rời tổ chức
+### 12.3. Leaver — Employee Departs the Organization
 
-Cần tách **quyền người dùng** và **quyền thiết bị**:
+Separate **user permissions** from **device permissions**:
 
-1. HRIS thông báo Leaver có thời điểm hiệu lực.
-2. IdP/IAM khóa quyền cá nhân, chặn SSO và thu hồi ứng dụng.
-3. Thu hồi/thu giữ thiết bị theo chính sách.
-4. Nếu device mất/không trả hoặc private key có nguy cơ lộ: revoke certificates, block device identity tại các PEP liên quan.
-5. Nếu thiết bị được tái sử dụng: wipe/re-enroll, đánh giá rekey/reissue trước khi bàn giao.
-6. Thu hồi user-bound credentials, VPN sessions và token liên quan.
-7. Kiểm MDM device state, CA status, VPN/RADIUS/API allow/deny.
-8. Ghi evidence và finding khi không thể xác minh.
+1. HRIS emits an effective-dated Leaver event.
+2. IdP/IAM disables personal access, blocks SSO, and revokes app access.
+3. Reclaim/recover the device per policy.
+4. If lost/unreturned or private key exposure is suspected: revoke certificates and block device identity at relevant PEPs.
+5. If reused: wipe/re-enroll and evaluate rekey/reissue before reassignment.
+6. Revoke user-bound credentials, VPN sessions, and related tokens.
+7. Verify MDM device state, CA status, and VPN/RADIUS/API allow/deny behavior.
+8. Record evidence and open findings where unverifiable.
 
-**Không có quy tắc phổ quát “Leaver luôn revoke mọi certificate của máy”**: một thiết bị công ty có thể tiếp tục thuộc tổ chức và chạy management services. Nhưng người đã Leaver không được giữ đường truy cập hữu hiệu qua thiết bị hoặc credential từng kiểm soát.
+**There is no universal rule that "Leaver always revokes every machine certificate"**: a corporate device may remain owned by the organization and run management services. However, the departed person must retain zero effective access paths via any device or credential they once controlled.
 
-### 12.4. Ma trận JML
+### 12.4. JML Matrix
 
-| Sự kiện | Desired identity/device state | Kiểm chứng |
+| Event | Desired Identity/Device State | Verification |
 |---|---|---|
-| Joiner chưa đến ngày bắt đầu | Thiết bị có thể prepared; quyền user chưa active. | No unauthorized production access. |
-| Joiner ACTIVE | Managed device và certificate đúng profile. | Handshake + ABAC user/device policies. |
-| Mover | Quyền cũ gỡ, profile mới khi cần. | Reconciliation mạng/VPN/app. |
-| Leaver trả máy | User quyền gỡ; device được thu giữ/wipe và quản trị lại. | Token/session và device custody readback. |
-| Leaver không trả máy | Device LOST/RETIRED theo policy, certificate/key bị xử lý khẩn. | NAC/VPN/API từ chối theo đường kiểm. |
-| Thiết bị chuyển cho nhân viên mới | Re-enroll/rekey nếu yêu cầu; không thừa kế quyền user cũ. | New assignment + credential inventory. |
-| Contractor hết hạn | Quyền sponsor/user ngừng; device thuộc ai cần xác định. | Contract expiry + certificate status/policy. |
-| Device decommission | Certificates/keys/trust bindings không còn dùng. | Revoke, dispose key, target DENY. |
+| Joiner before start date | Device may be prepared; user rights inactive. | No unauthorized production access. |
+| Joiner `ACTIVE` | Managed device and profile-accurate certificates. | Handshake + ABAC user/device policies. |
+| Mover | Old permissions removed, new profiles as needed. | Network/VPN/app reconciliation. |
+| Leaver returns machine | User permissions removed; device reclaimed/wiped and re-managed. | Token/session and device custody readback. |
+| Leaver does not return machine | Device `LOST/RETIRED` per policy, cert/key handled urgently. | NAC/VPN/API deny across checked paths. |
+| Device reassigned to new employee | Re-enroll/rekey if required; inherit no permissions from old user. | New assignment + credential inventory. |
+| Contractor expires | Sponsor/user permissions end; device ownership determined. | Contract expiry + certificate status/policy. |
+| Device decommission | Certificates/keys/trust bindings retired. | Revoke, dispose key, target `DENY`. |
 
-### 12.5. Sự kiện sai thứ tự
+### 12.5. Out-of-Order Events
 
 ```text
 Version 52: person A ACTIVE, device assigned A
 Version 53: person A TERMINATED, device QUARANTINED
 Version 54: device wiped + REASSIGNED to person B
 
-Nếu event version 52 đến muộn và cập nhật lại owner A,
-workflow không được mở quyền/certificate cũ cho A.
+If event version 52 arrives late and resets owner to A,
+the workflow must not re-open old permissions/certificates for A.
 ```
 
-Cần stable event IDs, version/effectiveAt, identity/device state riêng và idempotency. Với device reassign, một **enrollment generation** mới giúp tránh event cũ ghi đè vòng đời mới.
+Require stable event IDs, versions/`effectiveAt`, separate identity/device states, and idempotency. On device reassignment, a new **enrollment generation** prevents stale events from overwriting the new lifecycle.
 
-## 13. State machine riêng cho certificate và device
+## 13. Separate State Machines for Certificates and Devices
 
-### 13.1. Certificate lifecycle
+### 13.1. Certificate Lifecycle
 
 ```text
 REQUESTED
@@ -604,16 +604,16 @@ REQUESTED
   -> SUPERSEDED
   -> EXPIRED
 
-Các nhánh:
+Branches:
   -> REVOKED
   -> FAILED_ISSUANCE
   -> QUARANTINED_BY_POLICY
   -> UNKNOWN_STATUS
 ```
 
-`SUPERSEDED` có thể là trạng thái **inventory** (certificate cũ được thay) chứ không phải một trạng thái chuẩn nằm trong X.509. Certificate cũ chỉ thật sự không được chấp nhận nếu **hết hạn, bị revoke hoặc policy của relying party chặn**.
+`SUPERSEDED` can be an **inventory** status (indicating an older certificate was replaced) rather than a standard X.509 state. An old certificate only becomes truly unacceptable if it is **expired, revoked, or blocked by relying-party policy**.
 
-### 13.2. Device lifecycle
+### 13.2. Device Lifecycle
 
 ```text
 DISCOVERED -> REGISTERED -> ENROLLING -> MANAGED
@@ -623,49 +623,49 @@ MANAGED -> REASSIGNING -> MANAGED (new enrollment generation)
 MANAGED -> RETIRED -> DECOMMISSIONED
 ```
 
-Đây là mô hình gợi ý. Device có thể `MANAGED` nhưng certificate đã `EXPIRED`; hoặc certificate còn hạn trong khi device đã `LOST`. **Hai vòng đời phải được đối soát, không nhập một.**
+This is a suggested model. A device may be `MANAGED` while its certificate is `EXPIRED`; or a certificate may be unexpired while the device is `LOST`. **Reconcile both lifecycles rather than collapsing them.**
 
-### 13.3. Các bất biến
+### 13.3. Invariants
 
-- Không issue certificate cho device ID không có authorization enrollment đáng tin.
-- Một certificate `REVOKED` không được phục hồi thành `ACTIVE` chỉ vì event MDM cũ.
-- Device LOST/RETIRED không được tiếp tục nhận quyền mạng theo policy dù certificate còn hạn.
-- Key mới cần liên kết certificate mới và enrollment generation phù hợp.
-- Không có private key export nếu profile yêu cầu non-exportability và nền tảng hỗ trợ.
-- Endpoint không được kết luận PASS nếu certificate expired nhưng verifier vẫn ALLOW trái policy.
-- Gia hạn certificate không tự gia hạn quyền user, contract hoặc entitlement.
-- Thu hồi một certificate không đồng nghĩa mọi phiên trước đó bị chấm dứt.
+- Never issue a certificate for a device ID lacking trustworthy enrollment authorization.
+- A `REVOKED` certificate must not revert to `ACTIVE` due to an old MDM event.
+- A `LOST/RETIRED` device must not keep receiving network permissions under policy even if its certificate is unexpired.
+- A new key must bind to a new certificate and appropriate enrollment generation.
+- Never allow private key export when the profile mandates non-exportability and the platform supports it.
+- Never mark an endpoint `PASS` if an expired certificate is still `ALLOW`ed by a verifier contrary to policy.
+- Renewing a certificate does not extend user permissions, contracts, or entitlements.
+- Revoking a certificate does not imply all prior sessions were terminated.
 
-## 14. Renewal, rotation và rekey
+## 14. Renewal, Rotation, and Rekey
 
-### 14.1. Vì sao certificate cần vòng đời chủ động?
+### 14.1. Why Do Certificates Need a Proactive Lifecycle?
 
-Nếu 50.000 máy cùng được cấp chứng thư một ngày và đều hết hạn sau 12 tháng, không có renewal scheduler thì hệ thống có thể gặp sự cố truy cập diện rộng. Ngoài ra, certificate còn hạn nhưng thiết bị đã mất hoặc bị xâm phạm vẫn gây rủi ro.
+If 50,000 machines receive certificates on the same day expiring in 12 months, lack of a renewal scheduler risks widespread access outages. Furthermore, unexpired certificates on lost or compromised machines remain dangerous.
 
-Do đó cần:
+Therefore you need:
 
-- Inventory theo `NotAfter`.
-- Cảnh báo sớm phù hợp nhóm thiết bị, khả năng kết nối và SLA.
-- Automated renewal có authorization rõ.
-- Rekey/rotation khi key policy, owner, risk hoặc profile yêu cầu.
-- Overlap certificate cũ/mới có giới hạn để tránh downtime.
-- Xác minh target có chấp nhận mới và không chấp nhận cũ sau thời điểm cần cắt.
-- Có xử lý offline devices, failed enrollment và enrollment retry.
+- Inventory tracked by `NotAfter`.
+- Early alerts suited to device classes, connectivity, and SLAs.
+- Automated renewal with clear authorization.
+- Rekey/rotation when dictated by key policy, owner changes, risk, or profiles.
+- Bounded old/new certificate overlap to avoid downtime.
+- Verification that targets accept the new certificate and reject the old after cutoff.
+- Handling for offline devices, failed enrollments, and enrollment retries.
 
-### 14.2. Renewal khác rekey
+### 14.2. Renewal vs. Rekey
 
-- **Renewal:** cấp certificate mới; tùy CA/profile có thể tái sử dụng hoặc thay khóa.
-- **Rekey:** sinh cặp khóa mới, cấp certificate tương ứng và gỡ khóa/certificate cũ theo policy.
-- **Revocation:** CA/issuer ghi nhận certificate không còn được chấp nhận theo cơ chế trạng thái, nhưng verifier phải thực sự kiểm.
-- **Replacement/re-enrollment:** có thể thay cả device management binding và key/certificate.
+- **Renewal:** issuing a new certificate; depending on CA/profile, it may reuse or replace the key.
+- **Rekey:** generating a new key pair, issuing a matching certificate, and retiring the old key/certificate per policy.
+- **Revocation:** the CA/issuer records that the certificate is no longer trusted via its status service, though verifiers must actively check.
+- **Replacement/re-enrollment:** may replace both the device management binding and the key/certificate.
 
-Khuyến nghị thực tế thường ưu tiên **khóa mới khi phù hợp chính sách bảo mật**, đặc biệt nếu nghi ngờ key exposure. Không khẳng định mọi quy trình renew bắt buộc sinh key mới trong mọi sản phẩm.
+Practical guidance generally favors **fresh keys when aligned with security policy**, especially on suspected key exposure. Never claim every renewal process in every product mandates generating a new key.
 
-### 14.3. Kế hoạch chuyển đổi an toàn
+### 14.3. Safe Transition Plan
 
 ```mermaid
 flowchart TD
-    A["Certificate gần hết hạn"] --> B["Check device state + enrollment authorization"]
+    A["Certificate nearing expiry"] --> B["Check device state + enrollment authorization"]
     B --> C["Generate / approve new key + CSR"]
     C --> D["Issue new certificate"]
     D --> E["Install + test relying party"]
@@ -676,242 +676,242 @@ flowchart TD
     I --> J["Update inventory/audit"]
 ```
 
-### 14.4. Khi thiết bị offline vào ngày renewal
+### 14.4. When Devices Are Offline on Renewal Day
 
-Một IoT gateway có thể mất kết nối trong nhiều tuần. Cần xác định:
+An IoT gateway may lose connectivity for weeks. Determine:
 
-- Certificate expiry có thể làm thiết bị **mất khả năng kết nối để renew** hay không.
-- Có đường recovery/enrollment riêng không phụ thuộc certificate đã hết hạn?
-- Có policy về clock/trust bootstrap hợp lệ cho offline restart?
-- Có thể gửi certificate mới an toàn qua kênh đã đăng ký không?
-- Quyền tạm/ngoại lệ có làm tăng rủi ro không?
-- Khi thiết bị quay lại, xử lý trạng thái MDM/CA và revoked key thế nào?
+- Could certificate expiry cause the device to **lose connectivity needed to renew**?
+- Is there a dedicated recovery/enrollment path independent of expired certificates?
+- Are valid clock/trust-bootstrap policies defined for offline restarts?
+- Can new certificates be delivered securely over a registered channel?
+- Do temporary permissions/exceptions increase risk?
+- When the device reconnects, how are MDM/CA state and revoked keys handled?
 
-**Không giải quyết bằng cách tắt certificate validation hoặc chấp nhận mọi cert expired vô thời hạn.** Cần thiết kế recovery cụ thể và giới hạn.
+**Never solve this by disabling certificate validation or accepting all expired certificates indefinitely.** Design specific, bounded recovery paths.
 
-## 15. Thu hồi certificate: CRL, OCSP và short-lived certificates
+## 15. Revoking Certificates: CRL, OCSP, and Short-Lived Certificates
 
-Một certificate còn thời hạn không có nghĩa CA hoặc doanh nghiệp vẫn muốn tin nó. Khi device mất, key bị lộ, thiết bị bị đưa ra khỏi inventory hoặc certificate phát hành sai, tổ chức có thể cần **revocation** trước `NotAfter`.
+An unexpired certificate does not mean the CA or enterprise still wants to trust it. When a device is lost, a key leaks, a device leaves inventory, or a certificate is mis-issued, the organization may require **revocation** prior to `NotAfter`.
 
 ### 15.1. Certificate Revocation List (CRL)
 
-**CRL** là danh sách các certificate đã bị CA thu hồi trong một kỳ phát hành danh sách, được CA ký và công bố theo cơ chế PKI. Relying party phải:
+A **CRL** is a list of certificates revoked by a CA within a publishing cycle, signed and distributed per PKI mechanisms. Relying parties must:
 
-- Lấy CRL từ nguồn được policy chấp nhận.
-- Xác minh chữ ký/issuer, thời hạn dữ liệu và phạm vi CRL.
-- So khớp certificate theo issuer + serial.
-- Quyết định hành vi nếu CRL không thể tải hoặc đã quá cũ.
+- Retrieve the CRL from a policy-approved source.
+- Verify signature/issuer, data validity window, and CRL scope.
+- Match certificates by issuer + serial.
+- Define behavior if the CRL is unreachable or stale.
 
-**CA đã thêm certificate vào CRL ≠ mọi client đang dùng CRL mới**. Caching, mạng offline và chính sách client có thể tạo khoảng trễ.
+**CA adding a certificate to a CRL ≠ every client using the latest CRL.** Caching, offline networks, and client policies introduce lag.
 
 ### 15.2. Online Certificate Status Protocol (OCSP)
 
-**OCSP** có thể cho biết trạng thái certificate theo thông tin responder được tin cậy/ủy quyền. Relying party cần xác minh response, chữ ký/responder authorization, tính mới của dữ liệu và cách xử lý khi không truy cập được responder.
+**OCSP** reports certificate status from a trusted/authorized responder. Relying parties must verify the response, signature/responder authorization, data freshness, and behavior when the responder is unreachable.
 
-Một phản hồi `good` theo ngữ nghĩa OCSP thông thường **không chứng minh endpoint lành mạnh hay account được phép dùng API**; nó chỉ liên quan trạng thái certificate theo phạm vi của responder.
+A `good` OCSP response **does not prove the endpoint is healthy or the account is permitted to call an API**; it reflects only certificate status within the responder's scope.
 
-### 15.3. Short-lived certificates
+### 15.3. Short-Lived Certificates
 
-Có thể dùng certificate thời hạn ngắn để giảm thời gian tiếp tục tin credential nếu không có revocation online đáng tin trong mọi tình huống. Nhưng:
+Short validity windows limit how long a credential remains trusted when reliable online revocation is unavailable everywhere. However:
 
-- Cần automated renewal và clock đúng.
-- Thiết bị offline có thể mất kết nối khi cert hết hạn.
-- Certificate sống ngắn **vẫn có khoảng lạm dụng trước expiry** nếu key lộ.
-- Cần policy chặn device LOST/RETIRED ở PEP hoặc kênh khác khi đòi thu hồi nhanh.
-- Không cho renewal tự động ở device đã bị thu hồi quản lý.
+- Requires automated renewal and accurate clocks.
+- Offline devices may lose connectivity when certs expire.
+- Short-lived certificates **still have an abuse window before expiry** if a key leaks.
+- Requires policy blocking `LOST/RETIRED` devices at PEPs or other channels when fast cutoff is needed.
+- Prevent automatic renewal on devices whose management authority was revoked.
 
-### 15.4. Phân biệt revoke, expire và denylist
+### 15.4. Distinguishing Revoke, Expire, and Denylist
 
-| Biện pháp | Nơi ghi nhận | Điều cần kiểm |
+| Control | Where Recorded | What to Check |
 |---|---|---|
-| **CA revocation** | CRL/OCSP hoặc trạng thái issuer hỗ trợ. | Verifier có thực sự kiểm và nhận dữ liệu mới không? |
-| **Expiry** | `NotAfter` trong certificate. | Verifier có từ chối sau expiry không? |
-| **Device denylist** | NAC/API/MDM/authorization policy. | Có chặn mọi đường liên quan không? |
-| **Rekey/rotation** | Device/CA/registry. | Certificate/key cũ còn được chấp nhận không? |
-| **Account/entitlement revoke** | IAM/IdP/SaaS/PAM/target. | Session/token/app role cũ đã bị xử lý chưa? |
-| **Network quarantine** | NAC/VPN/segmentation. | Thiết bị còn đường quản trị/khôi phục hợp lệ không? |
+| **CA revocation** | CRL/OCSP or supported issuer status. | Do verifiers actually check and get fresh data? |
+| **Expiry** | `NotAfter` in the certificate. | Do verifiers reject after expiry? |
+| **Device denylist** | NAC/API/MDM/authorization policy. | Are all relevant paths blocked? |
+| **Rekey/rotation** | Device/CA/registry. | Are old certificates/keys still accepted? |
+| **Account/entitlement revoke** | IAM/IdP/SaaS/PAM/targets. | Are old sessions/tokens/app roles handled? |
+| **Network quarantine** | NAC/VPN/segmentation. | Does the device retain valid management/recovery paths? |
 
-**Không có biện pháp nào tự thay cho mọi biện pháp khác.** Thu hồi user quyền ở SSO không mặc nhiên revoke device certificate; revoke device certificate không tự logout user khỏi SaaS session đã tạo.
+**No single measure replaces all others.** Revoking user access in SSO does not inherently revoke a device certificate; revoking a device certificate does not automatically log a user out of an established SaaS session.
 
-## 16. Revocation checking khi offline và rủi ro fail-open
+## 16. Offline Revocation Checking and Fail-Open Risks
 
-### 16.1. Relying party không truy cập được status service
+### 16.1. Relying Party Cannot Reach the Status Service
 
-Giả sử API gateway yêu cầu client certificate. Gateway kiểm chain và thấy chứng thư còn hạn, nhưng OCSP responder không truy cập được.
+Suppose an API gateway requires a client certificate. It verifies the chain and sees the cert is unexpired, yet the OCSP responder is unreachable.
 
-Các chính sách có thể gồm:
+Policies can include:
 
-- **Fail-closed:** từ chối authentication khi không đủ trạng thái bắt buộc.
-- **Fail-open có điều kiện:** cho phép một số loại truy cập với dữ liệu status đã cache và giới hạn được duyệt.
-- **Chế độ cô lập/hạn chế:** chỉ cho phép resource ít nhạy cảm hoặc endpoint phục hồi.
-- **Short-lived trust:** dựa vào TTL ngắn nếu hệ thống đã thiết kế phù hợp.
+- **Fail-closed:** reject authentication when mandatory status data is missing.
+- **Conditional fail-open:** permit specific access types using cached status within approved bounds.
+- **Restricted/isolation mode:** permit only low-sensitivity resources or recovery endpoints.
+- **Short-lived trust:** rely on short TTLs if designed accordingly.
 
-Không có một câu trả lời chung cho mọi môi trường. Với quyền **production admin hoặc dữ liệu nhạy cảm**, việc không kiểm được trạng thái revoke có thể phải bị chặn; với thiết bị công nghiệp offline có thể cần policy đặc thù và điều khiển mạng hạn chế.
+No single answer fits all environments. For **production admin or sensitive data**, inability to check revocation may require blocking; offline industrial equipment may need specialized policies and tight network controls.
 
-### 16.2. Những trường cần đưa vào thiết kế
+### 16.2. Design Parameters to Specify
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| `statusSource` | CRL, OCSP, denylist hay combination? |
-| `statusFreshness` | Dữ liệu tối đa có thể cũ bao lâu? |
-| `statusCacheTTL` | Cache có được dùng sau update không? |
-| `unreachableBehavior` | DENY, limited access hay ngoại lệ? |
-| `riskTier` | Dữ liệu/role nào không được fail-open? |
-| `sessionReauth` | Khi trạng thái đổi, phiên cũ xử lý ra sao? |
-| `recoveryMode` | Cách cho thiết bị hợp lệ phục hồi nếu bị khóa do outage? |
-| `auditRequirement` | Có ghi lý do dùng cached status hoặc exception không? |
+| `statusSource` | CRL, OCSP, denylist, or combination? |
+| `statusFreshness` | Maximum acceptable age of status data? |
+| `statusCacheTTL` | Can cache be used past update time? |
+| `unreachableBehavior` | `DENY`, limited access, or exception? |
+| `riskTier` | Which data/roles must never fail-open? |
+| `sessionReauth` | When status changes, how are open sessions handled? |
+| `recoveryMode` | How do valid devices recover if blocked during an outage? |
+| `auditRequirement` | Are reasons for cached status or exceptions logged? |
 
-### 16.3. Nguy cơ từ TLS session resumption
+### 16.3. TLS Session Resumption Risks
 
-Mỗi handshake mới có thể xác minh certificate tùy cấu hình; các kết nối lâu sống hoặc resumption có thể có **ngữ nghĩa kiểm lại khác nhau** theo TLS stack. Relying party phải xác định:
+Each fresh handshake can verify the certificate per configuration; long-lived connections or session resumption may have **different re-verification semantics** depending on the TLS stack. Relying parties must define:
 
-- Thời gian sống của session.
-- Cơ chế reauthentication nếu hỗ trợ.
-- Khi nào policy/revocation được áp lại.
-- Cách terminate connection tới device bị chặn.
-- Deadline tối đa để mọi đường API từ chối device LOST.
+- Session lifetime.
+- Re-authentication mechanisms if supported.
+- When policy/revocation is re-evaluated.
+- How to terminate connections to blocked devices.
+- Maximum deadline for all API paths to deny a `LOST` device.
 
-Không khẳng định “CRL được cập nhật nên mọi socket hiện tại tự đóng”. Cần kiểm **data plane behavior**.
+Never assert "the CRL updated so all active sockets closed automatically." Inspect **data-plane behavior**.
 
-## 17. Ứng phó compromise, thiết bị thất lạc và clone khóa
+## 17. Responding to Compromise, Lost Devices, and Key Cloning
 
-### 17.1. Các tình huống gây mất tin cậy
+### 17.1. Scenarios Causing Loss of Trust
 
-- Laptop bị mất, chưa thu hồi khỏi nhân viên.
-- Malware sử dụng private key từ máy được quản lý.
-- Software private key bị copy ra máy thứ hai.
-- Factory image bị đóng gói với cùng key.
-- Firmware/device identity bị giả trong enrollment.
-- Certificate profile phát hành SAN trùng không hợp lệ.
-- RA token/challenge bị lộ.
-- CA hoặc intermediate key bị xâm phạm.
-- Relying party dùng trust store quá rộng, không kiểm EKU.
-- Device được bán/thanh lý nhưng certificate/key chưa xử lý.
+- Laptop lost and not yet reclaimed from employee.
+- Malware invokes private key on a managed device.
+- Software private key copied onto a second machine.
+- Factory image bundled with the same key.
+- Firmware/device identity spoofed during enrollment.
+- Certificate profile issues unauthorized duplicate SANs.
+- RA token/challenge leaked.
+- CA or intermediate key compromised.
+- Relying party uses an overly broad trust store without checking EKU.
+- Device sold/disposed while certificates/keys remain unaddressed.
 
-### 17.2. Quy trình ứng phó cho thiết bị mất
+### 17.2. Lost-Device Response Procedure
 
-1. Nhận sự kiện `LOST/STOLEN` có thẩm quyền.
-2. Xác định stable device ID và tất cả cert active/renewing gắn với device.
-3. Chặn device identity ở các PEP/NAC/VPN liên quan theo risk policy.
-4. Revoke certificate ở issuer phù hợp.
-5. Thu hồi sessions/tokens/app access có liên quan, không chỉ thay cert.
-6. Hủy hoặc khóa renewal authorization để thiết bị không tự enroll lại.
-7. Đối chiếu CRL/OCSP cache và target status checks.
-8. Bảo toàn evidence, xác định khả năng lộ dữ liệu.
-9. Nếu tìm lại device, thực hiện attestation/re-enrollment/rekey theo policy.
-10. Không đóng incident trước khi biết **phạm vi nào đã chặn và phạm vi nào UNKNOWN**.
+1. Receive authoritative `LOST/STOLEN` event.
+2. Identify stable device ID and all active/renewing certificates tied to the device.
+3. Block device identity at relevant PEPs/NAC/VPN per risk policy.
+4. Revoke certificates at the appropriate issuer.
+5. Revoke associated sessions/tokens/app access rather than only replacing the cert.
+6. Cancel or lock renewal authorization so the device cannot re-enroll itself.
+7. Reconcile CRL/OCSP caches and target status checks.
+8. Preserve evidence and assess data exposure.
+9. If recovered, run attestation/re-enrollment/rekey per policy.
+10. Do not close the incident before knowing **which scopes are blocked and which are `UNKNOWN`**.
 
-### 17.3. Lộ private key không thể chữa bằng đổi Subject
+### 17.3. Private Key Exposure Cannot Be Fixed by Changing the Subject
 
-Nếu cùng private key được dùng để cấp certificate mới, attacker giữ private key vẫn có thể dùng chứng thư mới nếu lấy được nó và được quyền. Khi có nghi ngờ key compromise, cần **rekey thật**, revoke cert cũ và cắt mọi authorization dựa trên credential đã lộ.
+If the same private key is used to issue a new certificate, an attacker holding that private key can still use the new certificate if they obtain it and hold permissions. On suspected key compromise, **perform a true rekey**, revoke the old cert, and cut off all authorizations tied to the exposed credential.
 
-### 17.4. Factory cloning
+### 17.4. Factory Cloning
 
-Một lỗi IoT nguy hiểm là cài **cùng một certificate và private key** vào hàng loạt thiết bị trước khi xuất xưởng. Khi một máy bị chiếm đoạt, mọi máy chia sẻ identity bị ảnh hưởng, không thể phân biệt chúng bằng mTLS.
+A dangerous IoT mistake is flashing **the exact same certificate and private key** onto batches of devices at the factory. If one unit is compromised, every device sharing that identity is impacted, and mTLS cannot tell them apart.
 
-Phương án tốt hơn:
+Better practices:
 
-- Sinh key duy nhất trên mỗi thiết bị nếu khả thi.
-- Gắn manufacturer/device attestation theo trust model.
-- Ghi key/cert mapping và phát hiện trùng fingerprint/public key.
-- Tránh dùng shared factory credential lâu dài làm device identity.
-- Xử lý chuyển từ manufacturing identity sang operational identity có audit.
+- Generate a unique key per device wherever feasible.
+- Bind manufacturer/device attestation per trust model.
+- Record key/cert mappings and detect duplicate fingerprints/public keys.
+- Avoid long-lived shared factory credentials as operational device identities.
+- Audit transitions from manufacturing identity to operational identity.
 
-## 18. CA trust lifecycle, trust-store rotation và issuer compromise
+## 18. CA Trust Lifecycle, Trust-Store Rotation, and Issuer Compromise
 
-### 18.1. CA cũng có vòng đời
+### 18.1. CAs Also Have a Lifecycle
 
-Relying parties tin root/intermediate CA theo trust store. Khi thay CA, không thể chỉ cấp device certificate mới và hy vọng mọi server tự tin issuer mới.
+Relying parties trust root/intermediate CAs via trust stores. When rotating a CA, you cannot simply issue new device certificates and hope servers automatically trust the new issuer.
 
-Cần kế hoạch:
+Plan for:
 
-1. Chuẩn bị CA mới và certificate profiles.
-2. Xác minh policy, name constraints/path validation, thuật toán.
-3. Cập nhật **trust stores của relying parties** trong phạm vi được kiểm soát.
-4. Kiểm client mới dùng chain mới kết nối được.
-5. Cấp/renew cert theo issuer mới.
-6. Quan sát tỷ lệ handshakes và lỗi theo hệ thống.
-7. Gỡ issuer cũ khỏi trust stores khi migration hoàn tất theo policy.
-8. Revoke/decommission certificates và keys cũ đúng yêu cầu.
-9. Ghi audit/trust inventory và fallback plan.
+1. Preparing the new CA and certificate profiles.
+2. Verifying policies, name constraints/path validation, and algorithms.
+3. Updating **relying-party trust stores** within controlled scope.
+4. Testing that new clients connect using the new chain.
+5. Issuing/renewing certificates under the new issuer.
+6. Monitoring handshake rates and errors across systems.
+7. Removing the old issuer from trust stores once migration completes per policy.
+8. Revoking/decommissioning old certificates and keys as required.
+9. Recording audit/trust inventory and fallback plans.
 
-### 18.2. Trust store không được quá rộng
+### 18.2. Trust Stores Must Not Be Overly Broad
 
-Nếu API production chỉ chấp nhận một **Device Issuing CA** của tenant A, việc tin toàn bộ root nội bộ có thể mở cửa cho certificate khác mục đích nếu issuer constraints và authorization không đủ.
+If a production API should only accept tenant A's **Device Issuing CA**, trusting the entire internal root can open the door to certificates meant for other purposes unless issuer constraints and authorization are sufficient.
 
-Một policy có thể kiểm:
+A policy can check:
 
-- Trust anchor cụ thể.
-- Intermediate chain hoặc issuer policy OID.
-- EKU/KU và allowed SAN namespace.
-- Registry status theo tenant.
+- Specific trust anchor.
+- Intermediate chain or issuer policy OID.
+- EKU/KU and allowed SAN namespace.
+- Tenant-scoped registry status.
 - Device type/classification.
-- Device ID không bị revoke tại policy layer.
+- Device ID not revoked at the policy layer.
 
-**Cấu hình trust policy là một phần của authorization boundary**, không chỉ là cài thêm CA certificate.
+**Trust policy configuration is part of the authorization boundary**, not just installing another CA certificate.
 
-### 18.3. CA key compromise
+### 18.3. CA Key Compromise
 
-Nếu CA signing key bị xâm phạm, revoke từng device certificate có thể không đủ vì attacker có thể phát hành cert giả trong phạm vi issuer đó.
+If a CA signing key is compromised, revoking individual device certificates may be insufficient because the attacker can mint rogue certificates under that issuer.
 
-Cần kế hoạch incident response cấp PKI:
+A PKI-level incident response plan is required:
 
-- Cô lập issuer/key và dừng issuance.
-- Xác định phạm vi CA chain bị ảnh hưởng.
-- Cập nhật trust stores, gỡ trust CA không còn đáng tin theo phương án phục hồi.
-- Cấp lại cert từ CA sạch.
-- Kiểm xác minh chain trên mọi relying party.
-- Audit certificate issuance logs và các ngoại lệ.
-- Cân bằng recovery availability với yêu cầu không tin issuer bị xâm phạm.
+- Isolate the issuer/key and halt issuance.
+- Determine the affected CA chain scope.
+- Update trust stores, removing trust in the untrusted CA per recovery plan.
+- Reissue certificates from a clean CA.
+- Verify chain validation across all relying parties.
+- Audit certificate issuance logs and exceptions.
+- Balance recovery availability against refusing to trust the compromised issuer.
 
-Đây là kịch bản khác **một device private key bị lộ**, phải được diễn tập riêng.
+This differs fundamentally from a **single device private key leak** and must be rehearsed separately.
 
-### 18.4. Trust-store distribution là vấn đề vận hành
+### 18.4. Trust-Store Distribution Is an Operational Challenge
 
-Một phần fleet có thể vẫn dùng firmware cũ không nhận CA mới. Không nên tắt certificate validation để “tạm tương thích”. Thay vào đó, cần compatibility/rollout plan, inventory theo firmware/OS, test canary và thời hạn chuyển đổi có chủ đích.
+Part of the fleet may run older firmware lacking the new CA. Never disable certificate validation for "temporary compatibility." Instead, create a compatibility/rollout plan, inventory by firmware/OS, run canary tests, and enforce intentional cutover deadlines.
 
-## 19. Device certificates, IdP/SSO và sự khác biệt quyền người dùng
+## 19. Device Certificates, IdP/SSO, and User Permission Differences
 
-### 19.1. Device authentication không phải SSO user authentication
+### 19.1. Device Authentication Is Not SSO User Authentication
 
-**IdP/SSO** chủ yếu xác minh user identity theo giao thức như SAML/OIDC. Device certificate có thể:
+**IdP/SSO** primarily verifies user identity via protocols like SAML/OIDC. A device certificate can:
 
-- Xác thực endpoint cho mạng/VPN.
-- Được IdP hoặc Conditional Access sử dụng như một **tín hiệu** theo cơ chế nhà cung cấp.
-- Xác thực một service/client với API.
-- Hỗ trợ proof-of-possession trong những mô hình cụ thể.
+- Authenticate endpoints for network/VPN access.
+- Serve as a **signal** to the IdP or Conditional Access per vendor support.
+- Authenticate a service/client to an API.
+- Support proof-of-possession in specific models.
 
-Nhưng nó không mặc nhiên mang thông tin user lifecycle và không thay thế login người dùng. Một laptop có chứng thư hợp lệ vẫn không cho user chưa có role đọc báo cáo nhạy cảm.
+However, it does not inherently carry user lifecycle status and does not replace human login. A laptop with a valid certificate still must not let an unauthorized user read sensitive reports.
 
-### 19.2. Chứng thư có thể hết hiệu lực không đồng thời với login
+### 19.2. Certificates May Lose Validity Independently of Login
 
-| Trạng thái | Device cert | User IdP | Quyết định hợp lý theo policy |
+| State | Device Cert | User IdP | Policy-Sound Decision |
 |---|---|---|---|
-| Managed laptop, user ACTIVE. | Valid. | Valid. | Có thể cho truy cập nếu ABAC/RBAC thỏa. |
-| Lost laptop, user ACTIVE. | Có thể còn thời hạn. | User login còn valid. | Device bị chặn theo lost-device policy. |
-| Managed shared workstation, user Leaver. | Có thể vẫn valid để quản trị máy. | User Leaver disabled. | User không được truy cập, máy được quản trị theo policy. |
-| Personal BYOD bị unenroll. | Cert bị revoke hoặc hết policy trust. | User vẫn ACTIVE. | Chặn kênh yêu cầu managed device. |
-| Cert expired, user ACTIVE. | Invalid. | Valid. | Không cho dùng kênh cần device certificate. |
-| Certificate renewed, user bị Mover. | Valid mới. | Role cũ không còn hợp lệ. | Không cấp lại entitlement cũ từ certificate. |
+| Managed laptop, user `ACTIVE`. | Valid. | Valid. | May permit access if ABAC/RBAC pass. |
+| Lost laptop, user `ACTIVE`. | May still be within validity. | User login still valid. | Device blocked under lost-device policy. |
+| Managed shared workstation, user Leaver. | May remain valid for machine management. | User Leaver disabled. | User denied access; machine managed per policy. |
+| Personal BYOD unenrolled. | Cert revoked or dropped from policy trust. | User still `ACTIVE`. | Block channels requiring managed devices. |
+| Cert expired, user `ACTIVE`. | Invalid. | Valid. | Block channels requiring device certificate. |
+| Certificate renewed, user Mover. | Newly valid. | Old role no longer valid. | Do not re-grant old entitlements from certificate. |
 
-### 19.3. Không nhúng quyền người dùng vào SAN vô thời hạn
+### 19.3. Never Embed User Permissions Indefinitely Into SANs
 
-Một certificate có SAN device ID không nên được coi là “vé” cố định cho department hoặc project nếu owner có thể thay. Nếu profile có business attributes, cần làm rõ:
+A certificate carrying a device ID SAN must not serve as a permanent "pass" for a department or project if ownership can change. If a profile includes business attributes, clarify:
 
-- Chúng có thể stale khi Mover không?
-- Có reissue ngay khi thay?
-- Relying party có kiểm current policy và source không?
-- Xử lý các phiên cũ trước khi renew thế nào?
+- Can they go stale upon Mover?
+- Are certificates reissued immediately on change?
+- Do relying parties check current policies and sources?
+- How are sessions created prior to renewal handled?
 
-Với dữ liệu quyền biến đổi thường xuyên, **authorization runtime** thường cần dựa vào nguồn policy hiện hành thay vì thuộc tính tĩnh lâu dài trong certificate.
+For frequently changing permission data, **runtime authorization** should rely on current policy sources rather than long-lived static certificate attributes.
 
-## 20. SCIM, directory, RBAC/ABAC và ranh giới provisioning
+## 20. SCIM, Directories, RBAC/ABAC, and Provisioning Boundaries
 
-### 20.1. SCIM không tự quản lý PKI
+### 20.1. SCIM Does Not Manage PKI by Itself
 
-**SCIM** chủ yếu đồng bộ Users/Groups và thuộc tính theo triển khai. Không phải một cơ chế X.509 issuance/revocation chuẩn cho device certificates.
+**SCIM** primarily synchronizes Users/Groups and attributes per implementation. It is not a standard X.509 issuance/revocation mechanism for device certificates.
 
-Một pipeline có thể gồm:
+A pipeline might consist of:
 
 ```text
 HRIS Joiner/Mover/Leaver
@@ -922,11 +922,11 @@ HRIS Joiner/Mover/Leaver
   -> Target authorization & reconciliation
 ```
 
-SCIM có thể tham gia **user/group provisioning** nhưng không suy rằng `SCIM DELETE` tự revoke mọi device certificate, session hoặc private key.
+SCIM can participate in **user/group provisioning**, yet never assume `SCIM DELETE` revokes all device certificates, sessions, or private keys.
 
-### 20.2. RBAC quyết định khả năng quản trị certificate
+### 20.2. RBAC Governs Certificate Administration
 
-Một IAM RBAC policy có thể tách:
+An IAM RBAC policy may separate:
 
 - Enrollment operator.
 - Device inventory reader.
@@ -937,18 +937,18 @@ Một IAM RBAC policy có thể tách:
 - Audit reviewer.
 - Emergency recovery custodian.
 
-Không nên để một người dễ dàng **tự duyệt enrollment, phát hành SAN bất kỳ, gắn trust CA mới và xóa log** nếu tổ chức đòi SoD.
+One person should not easily be able to **self-approve enrollment, issue arbitrary SANs, add new CA trust, and delete logs** where SoD is required.
 
-### 20.3. ABAC quyết định quyền dựa trên context
+### 20.3. ABAC Evaluates Contextual Access
 
-ABAC có thể xét:
+ABAC can inspect:
 
 ```text
 Subject:
   authenticatedDeviceId
   device.lifecycleState
   device.complianceState
-  human.userState (nếu có)
+  human.userState (if present)
   service/workload owner
 
 Resource:
@@ -964,107 +964,107 @@ Environment:
   revocationStatusFreshness
 ```
 
-Không để caller tự ghi `device.compliant=true` trong request body. PDP/PIP phải lấy từ MDM hoặc nguồn có thẩm quyền; PEP phải chặn API/resource khi policy DENY.
+Never let the caller submit `device.compliant=true` in the request body. The PDP/PIP must pull from MDM or authoritative sources; the PEP must block API/resource access when policy returns `DENY`.
 
-### 20.4. Cert-auth mTLS không thay OAuth/OIDC authorization
+### 20.4. Certificate-Based mTLS Does Not Replace OAuth/OIDC Authorization
 
-Một API có thể yêu cầu **cả mTLS device identity** và **OAuth access token** đại diện user/workload. Khi đó:
+An API may require **both an mTLS device identity** and an **OAuth access token** representing the user/workload. In that case:
 
-- mTLS xác thực endpoint/key.
-- OAuth access token đưa claims/quyền theo issuer/audience/scope.
-- Resource server xác minh đúng **loại token, issuer, audience, expiry**.
-- Policy ràng buộc device, principal và resource.
-- Không dùng ID Token thay access token.
-- Token binding/certificate-bound tokens chỉ được coi là có hiệu lực nếu giao thức/issuer/resource server **cùng triển khai và kiểm chứng**.
+- mTLS authenticates the endpoint/key.
+- The OAuth access token conveys claims/permissions per issuer/audience/scope.
+- The resource server verifies exact **token type, issuer, audience, and expiry**.
+- Policy binds device, principal, and resource.
+- Never substitute an ID Token for an access token.
+- Token binding/certificate-bound tokens count only when the protocol, issuer, and resource server **all implement and verify them**.
 
-Một certificate device hợp lệ **không cho phép bỏ kiểm token/app role**.
+A valid device certificate **never authorizes skipping token/app role checks**.
 
-## 21. Device certificate trong hệ IoT, edge và service accounts
+## 21. Device Certificates in IoT, Edge, and Service Accounts
 
-### 21.1. Khác biệt ở fleet IoT
+### 21.1. Differences in IoT Fleets
 
-Máy công ty thường có MDM/UEM và người dùng. IoT gateway có thể:
+Corporate laptops typically have MDM/UEM and human users. An IoT gateway may:
 
-- Được sản xuất ở nơi khác.
-- Vận hành trong môi trường offline.
-- Có firmware cũ và tài nguyên hạn chế.
-- Thường không có user login trực tiếp.
-- Chạy liên tục và phải kết nối broker/cloud.
-- Có vòng đời dài hơn certificate.
-- Có manufacturer identity và operational certificate khác nhau.
+- Be manufactured elsewhere.
+- Operate in offline environments.
+- Run older firmware with constrained resources.
+- Lack direct human login.
+- Run continuously while connecting to a broker/cloud.
+- Outlive individual certificates.
+- Separate manufacturer identity from operational certificates.
 
-PKI cần tính tới **provisioning tại xưởng, transfer ownership, secure boot/attestation nếu có, batch rollout, thời gian hệ thống, offline renewal, revocation và decommission**.
+PKI must account for **factory provisioning, ownership transfer, secure boot/attestation where available, batch rollouts, system clocks, offline renewal, revocation, and decommissioning**.
 
-### 21.2. Factory identity vs operational identity
+### 21.2. Factory Identity vs. Operational Identity
 
-Một thiết bị có thể có:
+A device may hold:
 
-1. **Manufacturer identity:** dùng chứng minh thiết bị với quy trình onboarding của tổ chức.
-2. **Operational identity:** CA của doanh nghiệp cấp cho mục tiêu mTLS trong tenant/project cụ thể.
+1. **Manufacturer identity:** proves the device to the organization's onboarding workflow.
+2. **Operational identity:** issued by the enterprise CA for mTLS within a specific tenant/project.
 
-Không nên sử dụng manufacturer certificate để cấp **mọi quyền production** chỉ vì nó được một CA nhà sản xuất tin. Phải áp quy tắc enrollment, ownership và provisioning trước khi đưa vào business environment.
+Do not use a manufacturer certificate to grant **broad production access** merely because a manufacturer CA is trusted. Enforce enrollment, ownership, and provisioning rules before admitting it to business environments.
 
-### 21.3. Workload certificate không nhất thiết là device certificate
+### 21.3. Workload Certificates Are Not Necessarily Device Certificates
 
-Service mesh có thể cấp certificate ngắn hạn cho workload identity. Ví dụ namespace URI theo **SPIFFE** là một mô hình workload identity, thường được dùng trong những hệ thống hỗ trợ, **không tự chứng minh một máy vật lý cụ thể**.
+Service meshes can issue short-lived certificates for workload identities. For instance, a **SPIFFE**-style URI namespace models workload identity in supporting systems and **does not prove a specific physical machine**.
 
-Nếu một device bị compromise nhưng service cert tái cấp trên thiết bị đó, cần kiểm:
+If a device is compromised while service certificates continue reissuing on it, inspect:
 
-- Trust của workload attestor/agent.
-- Node identity và workload identity.
-- ACL của secret/key.
+- Trust of the workload attestor/agent.
+- Node identity and workload identity.
+- Secret/key ACLs.
 - Service account permissions.
 - Short-lived credential rotation.
-- Workload decommission và owner.
+- Workload decommissioning and owner.
 
-### 21.4. Service principal và credential lifecycle
+### 21.4. Service Principals and Credential Lifecycles
 
-Một service account có thể dùng certificate cho client authentication hoặc signed assertions tùy giao thức. Cần inventory:
+A service account may use certificates for client authentication or signed assertions depending on the protocol. Inventory:
 
-- Service/workload ID và owner team.
+- Service/workload ID and owner team.
 - Certificate/issuer/key reference.
 - Permitted client identity/audience.
-- API permission/scope.
+- API permissions/scopes.
 - Issuance/renewal/revocation mechanism.
-- Deployment pipeline và secret distribution.
-- Rotation strategy và rollback.
-- Audit linking workload run/job với principal.
+- Deployment pipeline and secret distribution.
+- Rotation strategy and rollback.
+- Audit trails linking workload runs/jobs to principals.
 
-Không giả lập HRIS manager cho workload. Vòng đời owner **Leaver** có thể buộc rà soát/rotate credentials đã được cá nhân đó quản trị, nhưng workload hợp lệ có thể tiếp tục dưới owner mới.
+Never fabricate an HRIS manager for a workload. An owner's **Leaver** lifecycle may trigger reviewing/rotating credentials that individual administered, yet a valid workload can continue under a new owner.
 
-## 22. Privileged device certificates, PAM và thiết bị quản trị
+## 22. Privileged Device Certificates, PAM, and Admin Workstations
 
-### 22.1. Certificate trên privileged workstation
+### 22.1. Certificates on Privileged Workstations
 
-Một tổ chức có thể yêu cầu admin chỉ truy cập production từ thiết bị quản trị được quản lý (privileged access workstation). Device certificate chứng minh **endpoint registered**; PAM/IdP có thể bổ sung:
+An organization may require admins to access production only from managed privileged access workstations. The device certificate proves **a registered endpoint**; PAM/IdP can add:
 
-- User identity và MFA/step-up.
-- Approval và JIT role activation.
+- User identity and MFA/step-up.
+- Approval and JIT role activation.
 - Device posture.
 - Network isolation.
 - Session recording/audit.
 - Resource scope/TTL.
-- SoD và privileged role owner review.
+- SoD and privileged role owner reviews.
 
-**Có device certificate không đồng nghĩa người dùng được Global Admin.** Tách authentication thiết bị khỏi authorization của administrator.
+**Holding a device certificate does not make a user Global Admin.** Separate device authentication from administrator authorization.
 
-### 22.2. Break-glass khi PKI/IdP lỗi
+### 22.2. Break-Glass When PKI/IdP Fails
 
-Nếu mọi tài khoản cứu hộ cần certificate do một CA/status service đang offline, hệ thống có thể bị **circular dependency**. Emergency access phải có recovery design phù hợp mà không biến thành cơ chế bypass thường trực không kiểm soát.
+If every rescue account depends on a certificate issued by an offline CA/status service, the system faces a **circular dependency**. Emergency access must incorporate recovery designs that do not become permanent, unmonitored bypasses.
 
-Diễn tập cần xác minh:
+Drills must verify:
 
-- Trust store và issuer failure scenarios.
-- Recovery identities không phụ thuộc duy nhất thành phần cần cứu.
-- Custody/SoD/audit độc lập phù hợp.
-- Credentials sau emergency được rotate/reseal khi policy cần.
-- Quyền cứu hộ không còn effective sau kết thúc.
+- Trust store and issuer failure scenarios.
+- Recovery identities that do not solely depend on the failing component.
+- Appropriate independent custody/SoD/audits.
+- Post-emergency credentials are rotated/resealed per policy.
+- Rescue privileges are no longer effective afterward.
 
-## 23. Java: thiết lập mTLS với KeyStore và TrustStore
+## 23. Java: Configuring mTLS With KeyStore and TrustStore
 
-Một ứng dụng Java có thể dùng **KeyStore** cho client identity và **TrustStore** cho CA/server certificates mà ứng dụng tin cậy. Ví dụ sau chỉ cho thấy **thiết lập SSLContext**, không phải một hệ thống device enrollment hay authorization hoàn chỉnh.
+A Java application can use a **KeyStore** for client identity and a **TrustStore** for trusted CA/server certificates. The following example shows only **setting up an `SSLContext`**, not a complete device enrollment or authorization system.
 
-### 23.1. Client-side SSLContext skeleton
+### 23.1. Client-Side `SSLContext` Skeleton
 
 ```java
 import javax.net.ssl.KeyManagerFactory;
@@ -1117,17 +1117,17 @@ public final class DeviceTlsContext {
 }
 ```
 
-Ở hệ thống thật:
+In real systems:
 
-- Secret password phải được cấp an toàn, tránh hardcode/log; bên gọi chịu trách nhiệm vòng đời và xóa bộ đệm nhạy cảm khi khả thi.
-- Private key có thể nằm trong provider/keystore phần cứng, không phải file PKCS#12.
-- Trust store phải có **đúng CA/server trust**; không cài trust-all `X509TrustManager`.
-- **Hostname verification** phải được bật theo HTTP/TLS client stack; `SSLContext` một mình không tự xác định policy xác minh hostname cho mọi API.
-- Lựa chọn protocol/cipher suite và validation policy phải tuân cấu hình nền tảng.
-- **Revocation checking** không được mặc định là đã bật chỉ vì dùng `TrustManagerFactory`; cần cấu hình/kiểm riêng theo JDK và PKIX deployment.
-- Sau handshake, application/server vẫn phải **authorization** theo principal/device/resource scope.
+- Passwords must be provided securely without hardcoding/logging; callers handle lifecycle and zero sensitive arrays when feasible.
+- Private keys may reside in hardware providers/keystores rather than PKCS#12 files.
+- The trust store must hold **only exact trusted CAs/servers**; never install a trust-all `X509TrustManager`.
+- **Hostname verification** must be enabled in the HTTP/TLS client stack; `SSLContext` alone does not configure hostname verification across all APIs.
+- Protocol/cipher suite choices and validation policies must follow platform configuration.
+- **Revocation checking** must not be assumed enabled simply by using `TrustManagerFactory`; configure and verify separately per JDK and PKIX deployment.
+- After handshake, the application/server must still enforce **authorization** by principal/device/resource scope.
 
-### 23.2. Một HTTP client minh họa
+### 23.2. An Illustrative HTTP Client
 
 ```java
 import java.net.URI;
@@ -1154,11 +1154,11 @@ public final class ExampleDeviceRequest {
 }
 ```
 
-**Lưu ý tương thích Java:** `HttpClient` API có mặt trong các JDK hiện đại, nhưng việc gọi `close()` qua try-with-resources tùy phiên bản JDK; ví dụ nêu ý tưởng, không cam kết biên dịch trên mọi release. Không dùng domain ví dụ để gửi dữ liệu thật. Việc API trả 200 **không chứng minh server đã yêu cầu client certificate** nếu server không cấu hình mTLS bắt buộc.
+**Java compatibility note:** The `HttpClient` API is available in modern JDKs, while `close()` via try-with-resources depends on the JDK version; this illustrates the concept without guaranteeing compilation on every release. Do not send real data to example domains. A 200 API response **does not prove the server demanded a client certificate** unless the server enforces mandatory mTLS.
 
-### 23.3. Server-side phải yêu cầu client auth
+### 23.3. Server-Side Must Require Client Auth
 
-Một mô hình cấu hình server-side:
+An illustrative server-side configuration model:
 
 ```yaml
 tls:
@@ -1176,13 +1176,13 @@ authorization:
   requireApplicationPrincipalWhenNeeded: true
 ```
 
-Đây là **pseudoconfig**, không phải file của framework nào. Một `SSLContext` hợp lệ ở server mà không bật yêu cầu **client authentication** sẽ không tự triển khai mTLS.
+This is **pseudoconfig**, not a specific framework's file. A valid server `SSLContext` without requiring **client authentication** does not enforce mTLS.
 
-## 24. Certificate inventory và reconciliation
+## 24. Certificate Inventory and Reconciliation
 
-### 24.1. Inventory phải nối certificate với identity thật
+### 24.1. Inventory Must Connect Certificates to Real Identities
 
-Một bản ghi có thể lưu:
+A record may store:
 
 ```json
 {
@@ -1205,73 +1205,73 @@ Một bản ghi có thể lưu:
 }
 ```
 
-Dữ liệu **giả lập**. `TPM_BACKED_IF_VERIFIED` nhấn mạnh thuộc tính key protection phải có evidence, không chỉ tự khai.
+**Synthetic data.** `TPM_BACKED_IF_VERIFIED` emphasizes that key-protection attributes require evidence rather than self-assertion.
 
-### 24.2. Desired, issued và observed
+### 24.2. Desired, Issued, and Observed
 
 ```text
 Desired (MDM/IAM):
-  device được phép dùng profile và tenant nào?
+  which profiles and tenants is the device allowed to use?
 
 Issued (CA):
-  certificate nào đã được cấp cho device/SAN/key?
+  which certificates were issued for the device/SAN/key?
 
 Installed (device/MDM):
-  device thực sự có certificate/key gì?
+  which certificates/keys does the device actually hold?
 
 Trusted (relying party):
-  target còn chấp nhận issuer/serial/device identity nào?
+  which issuers/serials/device identities does the target still accept?
 
 Effective:
-  API/NAC/VPN hiện chấp nhận thao tác/kết nối nào?
+  which operations/connections do API/NAC/VPN currently accept?
 ```
 
-**Quản lý certificate ở CA khác với kiểm quyền thực tế ở target**. Nếu CA revoke một cert nhưng VPN gateway dùng CRL cũ, desired state đã thay đổi nhưng effective access vẫn còn.
+**Managing certificates at the CA differs from enforcing permissions at targets.** If the CA revokes a cert while the VPN gateway uses a stale CRL, desired state has changed yet effective access remains.
 
-### 24.3. Finding taxonomy
+### 24.3. Finding Taxonomy
 
-| Finding | Ví dụ | Hành động |
+| Finding | Example | Action |
 |---|---|---|
-| `CERT_EXPIRED_IN_USE` | Gateway vẫn nhận certificate expired do cấu hình lỗi. | Sửa verifier, test negative và kiểm khác. |
-| `LOST_DEVICE_CERT_ACTIVE` | Laptop LOST nhưng VPN vẫn ALLOW. | Revoke/denylist/session xử lý. |
-| `DUPLICATE_DEVICE_ID` | Hai device dùng cùng identity. | Điều tra clone/issuer mapping. |
-| `DUPLICATE_PRIVATE_KEY` | Fleet cùng public key/key material ngoài policy. | Rekey/reissue và đánh giá compromise. |
-| `UNKNOWN_CERT_OWNER` | Cert không map tới asset/workload owner. | Assign owner, triage, hạn xử lý. |
-| `UNAUTHORIZED_ISSUER` | Target tin CA chưa được duyệt. | Sửa trust store/CA policy. |
-| `WRONG_EKU_OR_SCOPE` | Cert serverAuth được dùng như device client identity. | Kiểm verifier profile và reissue. |
-| `REVOCATION_NOT_ENFORCED` | CA revoked, target còn cho phép. | Kiểm CRL/OCSP/cache/revoke policy. |
-| `STALE_OWNER_MAPPING` | Laptop đổi nhân viên nhưng cert policy gắn owner cũ. | Re-enroll/adjust grants/reconciliation. |
-| `RENEWAL_FAILURE` | Thiết bị không cấp được cert mới trước hết hạn. | Remediate theo device criticality. |
-| `UNKNOWN_TARGET_COVERAGE` | Không đọc được trạng thái VPN/IoT gateway. | Ghi UNKNOWN, không báo MATCH. |
+| `CERT_EXPIRED_IN_USE` | Gateway still accepts expired certificate due to misconfiguration. | Fix verifier, run negative test, check others. |
+| `LOST_DEVICE_CERT_ACTIVE` | Laptop `LOST` yet VPN still returns `ALLOW`. | Handle revocation/denylist/sessions. |
+| `DUPLICATE_DEVICE_ID` | Two devices share the same identity. | Investigate cloning/issuer mapping. |
+| `DUPLICATE_PRIVATE_KEY` | Fleet shares public key/key material outside policy. | Rekey/reissue and assess compromise. |
+| `UNKNOWN_CERT_OWNER` | Cert fails to map to an asset/workload owner. | Assign owner, triage, set remediation deadline. |
+| `UNAUTHORIZED_ISSUER` | Target trusts an unapproved CA. | Fix trust store/CA policy. |
+| `WRONG_EKU_OR_SCOPE` | `serverAuth` cert used as device client identity. | Check verifier profile and reissue. |
+| `REVOCATION_NOT_ENFORCED` | CA revoked, target still permits access. | Inspect CRL/OCSP/cache/revocation policy. |
+| `STALE_OWNER_MAPPING` | Laptop reassigned yet cert policy binds old owner. | Re-enroll/adjust grants/reconcile. |
+| `RENEWAL_FAILURE` | Device failed to renew cert before expiry. | Remediate per device criticality. |
+| `UNKNOWN_TARGET_COVERAGE` | Cannot read state from VPN/IoT gateway. | Record `UNKNOWN`, never report `MATCH`. |
 
-### 24.4. Kết luận MATCH/MISMATCH/UNKNOWN
+### 24.4. `MATCH`/`MISMATCH`/`UNKNOWN` Conclusions
 
-- **MATCH:** trong phạm vi đã kiểm, certificate, registry, CA và relying-party policy phù hợp desired state.
-- **MISMATCH:** cấp sai purpose, device LOST còn quyền, key/cert stale hoặc target vẫn tin certificate bị thu hồi.
-- **UNKNOWN:** thiếu collector, target readback, trạng thái OCSP/CRL hoặc không biết effective session.
+- **`MATCH`:** within inspected scope, certificate, registry, CA, and relying-party policy align with desired state.
+- **`MISMATCH`:** wrong-purpose issuance, `LOST` device retaining access, stale keys/certs, or targets still trusting revoked certificates.
+- **`UNKNOWN`:** missing collectors, missing target readback, unknown OCSP/CRL state, or unknown live sessions.
 
-Không gộp **UNKNOWN** vào “healthy”. Đặc biệt không dùng một certificate inventory `ACTIVE` làm bằng chứng target đang chấp nhận đúng certificate.
+Never fold **`UNKNOWN`** into "healthy." Specifically, never treat an `ACTIVE` inventory certificate record as proof that targets accept the right certificate.
 
-## 25. Audit và telemetry của Device certificate
+## 25. Auditing and Telemetry for Device Certificates
 
-### 25.1. Những event nên thu thập
+### 25.1. Events to Collect
 
-- Device registration và proofing/enrollment source.
+- Device registration and proofing/enrollment source.
 - CSR submitted, RA authorized/denied, CA issued.
 - Certificate serial/issuer/fingerprint, profile, SAN namespace.
-- Install success/failure theo MDM nếu hỗ trợ.
-- mTLS/EAP-TLS/VPN authentication result.
-- Truy cập resource được cho phép/từ chối theo device ID.
+- Install success/failure via MDM if supported.
+- mTLS/EAP-TLS/VPN authentication outcomes.
+- Resource access permitted/denied by device ID.
 - Certificate renewal, rekey, overlap cutover.
-- Device LOST/QUARANTINED/RETIRED.
+- Device `LOST/QUARANTINED/RETIRED`.
 - Revocation requested/applied, CRL/OCSP publishing status.
-- Session/token invalidation và relying-party deny evidence.
-- Owner reassignment/Mover/Leaver và credential handoff.
+- Session/token invalidation and relying-party deny evidence.
+- Owner reassignment/Mover/Leaver and credential handoff.
 - Trust-store/CA/profile policy changes.
 - Emergency access/issuer recovery.
-- Findings, exceptions, remediation và verify.
+- Findings, exceptions, remediation, and verification.
 
-### 25.2. Audit event minh họa
+### 25.2. Illustrative Audit Event
 
 ```json
 {
@@ -1292,123 +1292,123 @@ Không gộp **UNKNOWN** vào “healthy”. Đặc biệt không dùng một ce
 }
 ```
 
-Đây là sự kiện ví dụ. Không lưu private key, raw OAuth token, session cookie, enrollment secret hoặc dữ liệu người dùng vượt nhu cầu kiểm toán.
+This is an example event. Never store private keys, raw OAuth tokens, session cookies, enrollment secrets, or user data beyond audit requirements.
 
-### 25.3. Privacy và correlation
+### 25.3. Privacy and Correlation
 
-Certificate có thể mang định danh thiết bị gần với người dùng; correlation với HRIS có thể tạo dữ liệu cá nhân. Cần:
+Certificates may carry device identifiers close to users; correlation with HRIS can constitute personal data. Ensure:
 
-- Giới hạn retention, access và mục đích xử lý.
-- Không nhúng PII không cần thiết vào Subject/SAN vì certificate có thể xuất hiện trên network/logs.
-- Dùng stable opaque ID thay email hoặc tên người nếu phù hợp.
-- Bảo vệ audit khỏi admin có khả năng xóa bằng chứng của mình.
-- Có source/timestamp/version để phân biệt enrollment hiện hành với bản cũ.
-- Giữ đủ thông tin điều tra certificate bị clone hoặc mTLS dùng trái phép.
+- Limits on retention, access, and processing purposes.
+- Avoid embedding unnecessary PII into Subject/SAN because certificates appear in networks/logs.
+- Use stable opaque IDs instead of emails or person names where appropriate.
+- Protect audits against admins capable of deleting their own evidence.
+- Include source/timestamp/version to distinguish current enrollments from old ones.
+- Retain sufficient detail to investigate cloned certificates or unauthorized mTLS usage.
 
-## 26. KPI/SLO của chương trình certificate lifecycle
+## 26. Certificate Lifecycle Program KPIs/SLOs
 
-| Chỉ số | Đo điều gì? | Chú ý |
+| Metric | What It Measures | Notes |
 |---|---|---|
-| **Certificate inventory coverage** | Tỷ lệ certificate liên kết được device/service owner. | Phân biệt fleet không quan sát được. |
-| **Renewal-before-expiry rate** | Tỷ lệ renew/rekey đúng hạn. | Không đo riêng request submission. |
-| **Near-expiry certificates** | Số chứng thư sắp hết hạn theo risk tier. | Phân loại thiết bị offline/critical. |
-| **Revocation-to-deny latency** | Từ quyết định revoke tới target từ chối kết nối/action. | Không dừng ở CA status update. |
-| **Hardware-bound key coverage** | Tỷ lệ khóa có evidence bảo vệ phần cứng. | Không tin self-report. |
-| **Duplicate identity/key detections** | Phát hiện clone/sai issuance. | Cần loại trừ renewal overlap hợp lệ. |
-| **Unmanaged certificates accepted** | Cert không đủ MDM policy vẫn được target chấp nhận. | Dấu hiệu authorization gap. |
-| **Expired/revoked acceptance failures** | Verifier còn chấp nhận cert sai. | Ưu tiên cao. |
-| **CA trust-store compliance** | Target đúng issuer/trust policy version. | Tránh trust-all internal CA. |
-| **Unknown revocation coverage** | Nơi không kiểm được CRL/OCSP/effective access. | Không báo zero findings giả. |
-| **Device JML drift** | Owner thay nhưng cert/grant cũ còn theo người. | Mover/Leaver handoff risk. |
-| **Certificate issuance policy violations** | SAN/profile/trust cấp sai. | Đo RA/CA governance. |
+| **Certificate inventory coverage** | Ratio of certificates linked to device/service owners. | Separate unobservable fleets. |
+| **Renewal-before-expiry rate** | Ratio renewed/rekeyed on time. | Do not measure request submission alone. |
+| **Near-expiry certificates** | Number of certs nearing expiration by risk tier. | Classify offline/critical devices. |
+| **Revocation-to-deny latency** | Time from revocation decision to target rejecting connections/actions. | Do not stop at CA status updates. |
+| **Hardware-bound key coverage** | Ratio of keys with hardware-protection evidence. | Never trust self-reports. |
+| **Duplicate identity/key detections** | Detections of cloning/mis-issuance. | Exclude legitimate renewal overlaps. |
+| **Unmanaged certificates accepted** | Certs lacking MDM policy still accepted by targets. | Indicates authorization gaps. |
+| **Expired/revoked acceptance failures** | Verifiers still accepting invalid certs. | High priority. |
+| **CA trust-store compliance** | Targets matching issuer/trust policy versions. | Avoid trusting all internal CAs. |
+| **Unknown revocation coverage** | Where CRL/OCSP/effective access cannot be verified. | Avoid false zero-finding reports. |
+| **Device JML drift** | Owner changed yet old certs/grants stay bound to person. | Mover/Leaver handoff risk. |
+| **Certificate issuance policy violations** | Mis-issued SANs/profiles/trust. | Measures RA/CA governance. |
 
-Một dashboard hiển thị “99% certificate chưa hết hạn” **không nói được** liệu target có chặn laptop bị mất hoặc có chấp nhận khóa đã bị lộ hay không.
+A dashboard showing "99% of certificates unexpired" **cannot tell** whether targets block a lost laptop or accept a leaked key.
 
-## 27. Kiểm thử chức năng, an ninh và vòng đời
+## 27. Functional, Security, and Lifecycle Testing
 
-### 27.1. Enrollment / key tests
+### 27.1. Enrollment / Key Tests
 
-| ID | Kịch bản | Expected |
+| ID | Scenario | Expected |
 |---|---|---|
-| `DC-01` | Device registered/managed, CSR hợp lệ. | Chỉ issue profile/identity đã cho phép. |
-| `DC-02` | Device chưa enroll nhưng gửi CSR tự khai MANAGED. | DENY. |
-| `DC-03` | Device A xin SAN của device B. | DENY identity spoofing. |
-| `DC-04` | CSR thiếu proof-of-possession hợp lệ. | Không issue. |
-| `DC-05` | Requested EKU không thuộc profile. | Reject hoặc chuẩn hóa chỉ theo policy, không cấp tùy ý. |
-| `DC-06` | Bootstrap token bị replay ngoài ngữ nghĩa. | Không cấp trái phép. |
-| `DC-07` | Device RETIRED tiếp tục automatic renewal. | DENY. |
-| `DC-08` | Hai thiết bị clone dùng chung key ngoài policy. | Detect/triage, rekey thích hợp. |
-| `DC-09` | Key policy yêu cầu TPM nhưng không có attestation tin cậy. | Không khẳng định compliant; block nếu bắt buộc. |
-| `DC-10` | Enrollment từ tenant sai. | DENY. |
+| `DC-01` | Registered/managed device, valid CSR. | Issue only permitted profile/identity. |
+| `DC-02` | Unenrolled device sends CSR self-declaring `MANAGED`. | `DENY`. |
+| `DC-03` | Device A requests Device B's SAN. | `DENY` identity spoofing. |
+| `DC-04` | CSR lacks valid proof-of-possession. | Do not issue. |
+| `DC-05` | Requested EKU outside profile. | Reject or normalize strictly per policy; never issue arbitrarily. |
+| `DC-06` | Bootstrap token replayed out of semantics. | Prevent unauthorized issuance. |
+| `DC-07` | `RETIRED` device attempts automatic renewal. | `DENY`. |
+| `DC-08` | Two cloned devices share key outside policy. | Detect/triage, rekey appropriately. |
+| `DC-09` | Key policy requires TPM without trusted attestation. | Do not mark compliant; block if mandatory. |
+| `DC-10` | Enrollment from wrong tenant. | `DENY`. |
 
-### 27.2. Authentication / authorization tests
+### 27.2. Authentication / Authorization Tests
 
-| ID | Kịch bản | Expected |
+| ID | Scenario | Expected |
 |---|---|---|
-| `DC-11` | mTLS client đúng cert/key/CA/profile. | TLS auth thành công theo policy. |
-| `DC-12` | Certificate tự ký không thuộc trust store. | DENY. |
-| `DC-13` | Issuer tên giống CA tin cậy nhưng chữ ký không hợp lệ. | DENY. |
-| `DC-14` | Cert expired hoặc chưa NotBefore. | DENY theo thời gian tin cậy. |
-| `DC-15` | Cert không phù hợp EKU/KU. | DENY cho purpose sai. |
-| `DC-16` | SAN/device ID khác registry được duyệt. | DENY hoặc không gán identity. |
-| `DC-17` | Certificate đúng nhưng device LOST. | Resource/NAC/VPN phải DENY theo policy. |
-| `DC-18` | Device đúng nhưng user Leaver. | User không được action cá nhân. |
-| `DC-19` | Device chứng thư hợp lệ ở tenant A, request tới B. | DENY cross-tenant. |
-| `DC-20` | Gateway tin cert client nhưng không require client auth. | Test FAIL mTLS requirement. |
-| `DC-21` | Client bỏ hostname verification server. | Test FAIL server-auth requirement. |
-| `DC-22` | Caller tự gửi `X-Device-ID` giả. | Không tin header chưa được bảo vệ. |
-| `DC-23` | User không có role nhưng laptop managed. | App authorization DENY. |
-| `DC-24` | OAuth token sai audience dù mTLS thành công. | API DENY. |
+| `DC-11` | mTLS client with right cert/key/CA/profile. | TLS auth succeeds per policy. |
+| `DC-12` | Self-signed certificate outside trust store. | `DENY`. |
+| `DC-13` | Issuer name matches trusted CA yet invalid signature. | `DENY`. |
+| `DC-14` | Cert expired or before `NotBefore`. | `DENY` per trusted time. |
+| `DC-15` | Cert fails EKU/KU match. | `DENY` for wrong purpose. |
+| `DC-16` | SAN/device ID differs from approved registry. | `DENY` or refuse identity mapping. |
+| `DC-17` | Valid certificate yet device `LOST`. | Resource/NAC/VPN must `DENY` per policy. |
+| `DC-18` | Valid device yet user Leaver. | User denied personal actions. |
+| `DC-19` | Cert valid in tenant A, request targets tenant B. | `DENY` cross-tenant. |
+| `DC-20` | Gateway trusts client cert without requiring client auth. | Test `FAIL`s mTLS requirement. |
+| `DC-21` | Client skips server hostname verification. | Test `FAIL`s server-auth requirement. |
+| `DC-22` | Caller injects forged `X-Device-ID` header. | Untrusted header ignored. |
+| `DC-23` | User lacks role despite managed laptop. | App authorization returns `DENY`. |
+| `DC-24` | OAuth token has wrong audience despite valid mTLS. | API returns `DENY`. |
 
-### 27.3. Revocation / reliability / JML tests
+### 27.3. Revocation / Reliability / JML Tests
 
-| ID | Kịch bản | Expected |
+| ID | Scenario | Expected |
 |---|---|---|
-| `DC-25` | CA revoke cert nhưng target cache CRL cũ. | Phát hiện revocation latency/cấu hình sai. |
-| `DC-26` | OCSP không reachable cho high-risk resource. | Hành vi đúng fail policy, không fail-open tùy tiện. |
-| `DC-27` | TLS session mở trước khi revoke. | Kiểm session termination/revalidation theo SLA. |
-| `DC-28` | Renewal thành công, cert mới được target chấp nhận. | PASS acceptance. |
-| `DC-29` | Cert cũ vẫn active quá overlap window. | Finding, revoke/deny và verify. |
-| `DC-30` | Device offline quá hạn cert. | Recovery path đúng policy, không trust-all. |
-| `DC-31` | Mover đổi owner/department, ACL cũ còn. | Detect residual authorization. |
-| `DC-32` | Leaver lấy laptop đi, cert còn hạn. | Lost/Leaver controls chặn VPN/API. |
-| `DC-33` | Thiết bị trả công ty và cấp lại nhân viên B. | Re-enrollment/custody/permission đúng policy, không thừa hưởng A. |
-| `DC-34` | Event assignment cũ đến sau enrollment generation mới. | Không gán lại identity hoặc quyền cũ. |
-| `DC-35` | Service identity owner Leaver nhưng workload còn hợp lệ. | Handover + rotate theo rủi ro, không xóa mù quáng. |
-| `DC-36` | Trust CA mới chưa có trên một gateway. | Detect canary failures trước rollout toàn fleet. |
-| `DC-37` | Root/intermediate CA bị đánh dấu compromised. | Incident recovery path được kích hoạt. |
-| `DC-38` | CA API báo revoke success, gateway vẫn ALLOW. | Remediation chưa VERIFIED. |
-| `DC-39` | Target offline/không đọc được access state. | UNKNOWN, không báo MATCH. |
-| `DC-40` | Device profile được gán client cert nhưng API cho phép quyền admin ngoài scope. | FAIL authorization, không chỉ kiểm TLS. |
+| `DC-25` | CA revokes cert while target caches stale CRL. | Detect revocation latency/misconfiguration. |
+| `DC-26` | OCSP unreachable for high-risk resource. | Proper fail-policy behavior, no arbitrary fail-open. |
+| `DC-27` | TLS session opened before revocation. | Test session termination/revalidation per SLA. |
+| `DC-28` | Renewal succeeds, new cert accepted by target. | `PASS` acceptance. |
+| `DC-29` | Old cert remains active past overlap window. | Finding, revoke/deny, and verify. |
+| `DC-30` | Device offline past cert expiry. | Recovery path follows policy, not trust-all. |
+| `DC-31` | Mover changes owner/department, old ACLs remain. | Detect residual authorization. |
+| `DC-32` | Leaver keeps laptop with unexpired cert. | Lost/Leaver controls block VPN/API. |
+| `DC-33` | Device returned and reissued to employee B. | Policy-compliant re-enrollment/custody/permissions; inherits nothing from A. |
+| `DC-34` | Old assignment event arrives after new enrollment generation. | Does not reassign old identity or permissions. |
+| `DC-35` | Service identity owner Leaver while workload remains valid. | Handover + risk-based rotation; no blind deletion. |
+| `DC-36` | New CA trust missing on one gateway. | Detect canary failures before fleet-wide rollout. |
+| `DC-37` | Root/intermediate CA marked compromised. | Incident recovery path triggered. |
+| `DC-38` | CA API reports revoke success, gateway still `ALLOW`s. | Remediation not `VERIFIED`. |
+| `DC-39` | Target offline/access state unreadable. | `UNKNOWN`, never report `MATCH`. |
+| `DC-40` | Device profile gets client cert yet API grants out-of-scope admin rights. | `FAIL` authorization, do not test TLS alone. |
 
-### 27.4. Cách đánh giá đúng PASS
+### 27.4. Evaluating `PASS` Accurately
 
-- **Enrollment PASS:** CA cấp đúng profile cho đúng device đã xác minh.
-- **Authentication PASS:** verifier thực sự kiểm chain/identity/purpose và proof-of-possession.
-- **Authorization PASS:** resource chỉ cho action/tenant đúng policy.
-- **Revocation PASS:** certificate/grant không còn cho phép truy cập trong phạm vi và deadline đã định.
-- **Reconciliation PASS:** trạng thái giữa CA, registry, device, target phù hợp.
-- **UNKNOWN:** không đủ nguồn hoặc không test được quyền thực tế.
+- **Enrollment `PASS`:** CA issued the right profile to the verified device.
+- **Authentication `PASS`:** verifier actually checks chain/identity/purpose and proof-of-possession.
+- **Authorization `PASS`:** resource permits only policy-approved actions/tenants.
+- **Revocation `PASS`:** certificates/grants no longer allow access within defined scope and deadline.
+- **Reconciliation `PASS`:** CA, registry, device, and target states align.
+- **`UNKNOWN`:** insufficient sources or actual permissions untestable.
 
-Đừng kết luận hệ thống “đã revoke” chỉ vì database CA có `status=REVOKED`.
+Never declare a system "revoked" merely because the CA database says `status=REVOKED`.
 
-## 28. Case study: laptop mất và certificate VPN còn hạn
+## 28. Case Study: Lost Laptop With an Unexpired VPN Certificate
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Doanh nghiệp có:
+An enterprise operates:
 
-- HRIS/IGA theo dõi nhân viên và manager.
-- IdP/SSO quản lý user sessions.
-- UEM/MDM quản lý laptop và device inventory.
-- RA/CA cấp certificate VPN/EAP-TLS.
-- VPN gateway, RADIUS và network segmentation.
-- Hệ thống SaaS có quyền ứng dụng riêng.
-- SIEM và reconciliation theo dõi thông tin target.
+- HRIS/IGA tracking employees and managers.
+- IdP/SSO managing user sessions.
+- UEM/MDM managing laptops and device inventory.
+- RA/CA issuing VPN/EAP-TLS certificates.
+- VPN gateway, RADIUS, and network segmentation.
+- SaaS systems with separate application permissions.
+- SIEM and reconciliation monitoring target data.
 
-Nhân viên **Minh** được giao laptop `device-1045`, có chứng thư VPN còn hạn 60 ngày. Minh báo mất thiết bị khi đi công tác.
+Employee **Minh** is issued laptop `device-1045` carrying a VPN certificate valid for 60 more days. Minh reports the device lost while traveling.
 
-### 28.2. Trạng thái trước sự cố
+### 28.2. Pre-Incident State
 
 ```yaml
 deviceId: device-1045
@@ -1426,217 +1426,216 @@ vpnPolicy:
   allowedTenant: tenant-a
 ```
 
-Ví dụ giả lập, không phải cấu hình gateway thật.
+Synthetic example, not a real gateway config.
 
-### 28.3. Khi báo mất
+### 28.3. Upon Loss Report
 
-1. Security xác minh incident và device stable ID.
-2. MDM chuyển `deviceState=LOST`.
-3. IAM/network policy chặn device tại VPN/NAC.
-4. CA revoke certificate liên quan và ngăn enrollment trái phép.
-5. VPN xử lý session đang mở theo quy tắc.
-6. Kiểm account/session của Minh có dấu hiệu xâm phạm không.
-7. Audit lưu issuer + serial, device ID, timestamps, policy version.
-8. Relying-party test xác minh device certificate không mở VPN nữa.
-9. Nếu target không đọc được, báo UNKNOWN và tiếp tục giám sát/khắc phục.
+1. Security verifies the incident and stable device ID.
+2. MDM transitions `deviceState=LOST`.
+3. IAM/network policies block the device at VPN/NAC.
+4. CA revokes the associated certificate and blocks unauthorized enrollment.
+5. VPN handles open sessions per policy.
+6. Inspect Minh's account/sessions for signs of compromise.
+7. Audit records issuer + serial, device ID, timestamps, and policy version.
+8. Relying-party test confirms the device certificate no longer opens VPN.
+9. If targets are unreadable, report `UNKNOWN` and continue monitoring/remediation.
 
-### 28.4. So sánh ba trạng thái
+### 28.4. Comparing Three States
 
-| Bước | CA/MDM | VPN target | Kết luận |
+| Step | CA/MDM | VPN Target | Conclusion |
 |---|---|---|---|
-| 09:00 | Device LOST. | VPN vẫn ALLOW cert/session cũ. | Residual device access. |
-| 09:05 | CA REVOKED. | CRL cache chưa cập nhật; ALLOW mới vẫn có thể xảy ra. | Revocation chưa verified. |
-| 09:10 | Policy denylist + new CRL được gateway áp. | Handshake mới DENY. | New connection đã bị chặn. |
-| 09:12 | Session termination hoàn tất. | Session cũ không còn cho API/network action. | Kiểm closure theo phạm vi. |
+| 09:00 | Device `LOST`. | VPN still `ALLOW`s old cert/session. | Residual device access. |
+| 09:05 | CA `REVOKED`. | CRL cache unrefreshed; new `ALLOW`s still possible. | Revocation unverified. |
+| 09:10 | Policy denylist + fresh CRL applied by gateway. | New handshake returns `DENY`. | New connections blocked. |
+| 09:12 | Session termination completed. | Old sessions no longer permit API/network actions. | Check closure within scope. |
 
-Các mốc thời gian chỉ minh họa, không phải cam kết CRL/OCSP tự đồng bộ trong 5 phút.
+Timestamps are illustrative only, not a guarantee that CRL/OCSP syncs in 5 minutes.
 
-### 28.5. Nếu tìm lại máy sau 2 tuần
+### 28.5. If the Machine Is Recovered Two Weeks Later
 
-Không đơn giản đổi CA status từ REVOKED thành ACTIVE. Với chứng thư đã revoke, cần quy trình **device inspection, wipe/re-enrollment/rekey/certificate mới** theo chính sách. Xác minh thiết bị không còn malware và inventory assignment phù hợp trước khi cấp lại quyền.
+Do not simply flip CA status from `REVOKED` to `ACTIVE`. With revoked certificates, follow **device inspection, wipe/re-enrollment/rekey/new certificate** procedures per policy. Verify the device is clean of malware and inventory assignment matches before restoring access.
 
-### 28.6. Nếu Minh Leaver ngay sau đó
+### 28.6. If Minh Leaves Shortly Afterward
 
-User quyền cần chặn theo HRIS Leaver, độc lập với máy bị mất. Không suy từ CA revoked rằng **mọi SaaS refresh token, app role hoặc local account** của Minh đã bị thu hồi. Hai workflow phải cùng được theo dõi và đối soát.
+User permissions must be blocked via HRIS Leaver independently of the lost machine. Never infer from CA revocation that **all of Minh's SaaS refresh tokens, app roles, or local accounts** were revoked. Both workflows must be tracked and reconciled.
 
-## 29. Case study: IoT gateway offline và hết hạn certificate
+## 29. Case Study: Offline IoT Gateway and Certificate Expiry
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Một nhà máy có 5.000 gateway edge gửi dữ liệu qua mTLS tới broker. Một nhóm thiết bị nằm ở vùng mạng không ổn định, chỉ kết nối vài ngày một lần.
+A factory operates 5,000 edge gateways sending data over mTLS to a broker. One group sits in an unstable network zone, connecting only every few days.
 
-Chính sách giả lập:
+Illustrative policy:
 
-- Mỗi gateway có một key/cert riêng.
-- Client certificate hạn 90 ngày.
-- Renew được bắt đầu trước hạn 20 ngày khi có kết nối.
-- Broker yêu cầu issuer/profile và device status hợp lệ.
-- Device đã RETIRED không được renew.
-- Có out-of-band recovery được kiểm soát cho thiết bị offline lâu.
+- Each gateway has its own key/cert.
+- Client certificates expire in 90 days.
+- Renewal begins 20 days prior to expiry when connected.
+- Broker requires valid issuer/profile and device status.
+- `RETIRED` devices cannot renew.
+- Controlled out-of-band recovery exists for long-offline devices.
 
-### 29.2. Sự cố
+### 29.2. Incident
 
-Một gateway offline 45 ngày, quay lại khi certificate đã expired. Nếu thiết bị không thể vào API enrollment vì API cũng yêu cầu certificate còn hạn, quá trình tự phục hồi rơi vào vòng khóa.
+A gateway goes offline for 45 days and returns after its certificate has expired. If the device cannot reach the enrollment API because the API also requires a valid unexpired certificate, self-recovery hits a deadlock.
 
-Phương án thiết kế cần đánh giá:
+Design considerations to evaluate:
 
-- Bootstrap/recovery identity riêng theo policy.
-- Tài liệu vận hành để đưa gateway về trạng thái tin cậy.
-- Clock chính xác trên thiết bị.
-- Key handling và re-enrollment authorization.
-- Phương án không đồng loạt cho tất cả cert expired kết nối như bình thường.
-- Rate limiting/giám sát khi nhiều thiết bị quay lại cùng lúc.
+- Dedicated policy-governed bootstrap/recovery identity.
+- Operational runbooks to restore the gateway to a trusted state.
+- Accurate device clocks.
+- Key handling and re-enrollment authorization.
+- Avoid letting all expired certificates connect normally.
+- Rate limiting/monitoring when many devices reconnect simultaneously.
 - CA/issuer/network availability.
 
-### 29.3. Bài học
+### 29.3. Lesson
 
-**Thời hạn ngắn giúp giảm độ dài rủi ro nhưng làm tăng yêu cầu automation và recovery**. Không có chính sách certificate validity duy nhất tốt cho mọi laptop/IoT gateway/workload. Cần cân bằng security, offline constraints, tính liên tục và khả năng quan sát.
+**Short lifetimes reduce exposure windows yet increase demands on automation and recovery.** No single certificate validity policy suits every laptop, IoT gateway, and workload. Balance security, offline constraints, continuity, and observability.
 
-## 30. Những lỗi thiết kế thường gặp
+## 30. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi certificate còn hạn là thiết bị còn được tin. | Lost/retired device tiếp tục truy cập. | Device status + revocation/PEP policy. |
-| Gắn identity vào CN/hostname dễ trùng. | Mạo danh hoặc mapping sai. | Stable ID + SAN/profile/registry authority. |
-| Tin mọi cert của root nội bộ. | Chấp nhận issuer/purpose ngoài scope. | Restrict issuer/EKU/SAN và policy. |
-| Không xác minh TLS server certificate. | Client bị dẫn tới server giả. | Chain + hostname verification. |
-| Không require client certificate ở server. | API vận hành mà không có mTLS thật. | Strict client-auth setting/test. |
-| Dùng certificate user thay device identity tùy tiện. | Nhầm người và máy. | Phân biệt identity types. |
-| Tin CSR identity do device tự khai. | Cert cấp cho tên thiết bị khác. | RA verification, authorization. |
-| Dùng một private key cho cả fleet. | Clone mTLS credentials. | Unique per-device key, key protection. |
-| Tin hardware-bound flag tự báo. | Assurance không có bằng chứng. | Verified attestation nếu policy yêu cầu. |
-| Chỉ phát hành, không có inventory/revocation. | Device rời tổ chức vẫn được tin. | Lifecycle end-to-end. |
-| Đợi expiry khi laptop LOST có rủi ro cao. | Cửa sổ lạm dụng kéo dài. | Denylist/revoke/session mitigation. |
-| CA revoke nhưng gateway không kiểm. | Relying party vẫn cho truy cập. | CRL/OCSP policy + target tests. |
-| Coi OCSP good là thiết bị healthy. | Posture/khoản quyền vẫn sai. | MDM and ABAC authorization. |
-| Tự fail-open khi status service offline. | Certificate bị revoke có thể tiếp tục dùng. | Risk-based outage policy. |
-| Renewal hàng loạt sát expiry. | Fleet outage. | Staggered scheduler và canary. |
-| Renew bằng key cũ khi key compromised. | Attacker vẫn giữ private key. | Rekey và revoke. |
-| Không phân biệt device và human JML. | Xóa account máy hợp lệ hoặc giữ quyền user sai. | Vòng đời riêng và account mapping. |
-| Dùng SCIM disable thay CA revoke. | Certificate vẫn được target chấp nhận. | CA/MDM/NAC workflow riêng. |
-| Gỡ CA cũ khỏi trust tất cả ngay lập tức. | Thiết bị chưa renew mất kết nối. | Phased CA rotation. |
-| Không tách workload certificate khỏi host cert. | Khó cô lập service/privileges. | Purpose-based identities. |
-| Không kiểm API authorization sau mTLS. | Device cert thành quyền truy cập toàn hệ thống. | PEP RBAC/ABAC per resource. |
-| Chỉ báo issued/revoked từ CA. | Không đo effective access. | Target readback và reconciliation. |
-| Ghi private key/token vào audit. | Rò rỉ credential. | Log references, redaction, ACL. |
-| Tự kết luận sạch khi target không đọc được. | Ẩn quyền tồn dư. | UNKNOWN coverage và follow-up. |
+| Treating an unexpired certificate as a trusted device. | Lost/retired devices keep accessing systems. | Device status + revocation/PEP policy. |
+| Binding identity to easily collided CN/hostname. | Impersonation or mis-mapping. | Stable ID + SAN/profile/registry authority. |
+| Trusting every cert from an internal root. | Out-of-scope issuers/purposes accepted. | Restrict issuer/EKU/SAN and policy. |
+| Skipping TLS server certificate verification. | Client connects to rogue servers. | Chain + hostname verification. |
+| Not requiring client certificates on servers. | API operates without real mTLS. | Strict client-auth setting/test. |
+| Arbitrarily using user certificates as device identities. | Conflates humans and machines. | Separate identity types. |
+| Trusting device self-asserted CSR identities. | Cert issued for another device's name. | RA verification and authorization. |
+| Sharing one private key across an entire fleet. | Cloned mTLS credentials. | Unique per-device keys, key protection. |
+| Trusting self-reported hardware-bound flags. | Unverified assurance. | Verified attestation if policy requires. |
+| Issuing without inventory/revocation. | Departed devices stay trusted. | End-to-end lifecycle. |
+| Waiting for expiry on high-risk `LOST` laptops. | Extended abuse window. | Denylist/revocation/session mitigation. |
+| CA revokes yet gateway does not check. | Relying party continues permitting access. | CRL/OCSP policy + target tests. |
+| Treating OCSP `good` as a healthy device. | Posture/authorizations still wrong. | MDM and ABAC authorization. |
+| Auto-failing open when status service is offline. | Revoked certificates remain usable. | Risk-based outage policy. |
+| Mass renewals close to expiry. | Fleet outages. | Staggered scheduler and canaries. |
+| Renewing with old key after key compromise. | Attacker retains the private key. | Rekey and revoke. |
+| Not separating device and human JML. | Deletes valid machine accounts or leaves wrong user rights. | Separate lifecycles and account mapping. |
+| Using SCIM disable instead of CA revocation. | Targets still accept certificates. | Separate CA/MDM/NAC workflows. |
+| Immediately removing old CA from all trust stores. | Unrenewed devices lose connectivity. | Phased CA rotation. |
+| Not separating workload certificates from host certs. | Hard to isolate services/privileges. | Purpose-based identities. |
+| Skipping API authorization after mTLS. | Device cert turns into system-wide access. | Per-resource PEP RBAC/ABAC. |
+| Reporting only CA issued/revoked counts. | Fails to measure effective access. | Target readback and reconciliation. |
+| Logging private keys/tokens in audits. | Credential leakage. | Log references, redaction, ACLs. |
+| Declaring clean when targets are unreadable. | Hides residual access. | `UNKNOWN` coverage and follow-up. |
 
-## 31. Bài tập tình huống
+## 31. Scenario Exercises
 
-### Tình huống A — Cert hợp lệ, máy đã LOST
+### Scenario A — Valid Cert, `LOST` Device
 
-Laptop có certificate còn 90 ngày, nhưng MDM đã đánh dấu `LOST`. VPN vẫn cho đăng nhập qua client certificate.
+A laptop holds a certificate valid for 90 days, yet MDM marked it `LOST`. VPN still permits login via client certificate.
 
-**Câu hỏi:** Bước kiểm nào đang thiếu?
+**Question:** Which check is missing?
 
-**Gợi ý:** policy binding tới device lifecycle, CA revoke/denylist và kiểm effective access tại VPN; certificate validity không thay lost-device state.
+**Hint:** policy binding to device lifecycle, CA revocation/denylist, and effective access check at VPN; certificate validity does not override lost-device state.
 
-### Tình huống B — CSR yêu cầu SAN của máy khác
+### Scenario B — CSR Requests Another Machine's SAN
 
-Device A tạo key mới và gửi CSR có `SAN=urn:corp:device:device-B`. RA chỉ kiểm chữ ký CSR.
+Device A generates a new key and submits a CSR with `SAN=urn:corp:device:device-B`. The RA checks only the CSR signature.
 
-**Câu hỏi:** Có thể issue không?
+**Question:** Can it be issued?
 
-**Gợi ý:** không. CSR proof-of-possession không chứng minh quyền sử dụng device ID của B; RA phải xác minh nguồn identity/asset binding.
+**Hint:** no. CSR proof-of-possession does not prove entitlement to B's device ID; the RA must verify authoritative identity/asset binding.
 
-### Tình huống C — SSO Leaver nhưng device vẫn hợp lệ
+### Scenario C — SSO Leaver While Device Remains Valid
 
-Nhân viên A nghỉ việc, laptop công ty được thu lại và chuyển cho B. Certificate máy còn hạn, SSO account A bị vô hiệu.
+Employee A leaves, the corporate laptop is reclaimed and transferred to B. The machine certificate is unexpired, and A's SSO account is disabled.
 
-**Câu hỏi:** Có nên luôn revoke certificate máy ngay khi A Leaver không?
+**Question:** Should machine certificates always be revoked immediately when A Leaves?
 
-**Gợi ý:** cần xem custody, security/ownership và certificate purpose. User A phải mất quyền; máy có thể được quản trị tiếp, thường cần wipe/re-enroll/rekey theo policy khi bàn giao.
+**Hint:** evaluate custody, security/ownership, and certificate purpose. User A must lose permissions; the machine can remain managed, typically requiring wipe/re-enrollment/rekey per handover policy.
 
-### Tình huống D — CA revoke nhưng API vẫn cho action
+### Scenario D — CA Revokes Yet API Still Permits Actions
 
-Certificate đã REVOKED tại issuer. API gateway vẫn chấp nhận do CRL cũ hoặc không cấu hình revocation check.
+The certificate is `REVOKED` at the issuer. The API gateway still accepts it due to a stale CRL or unconfigured revocation check.
 
-**Câu hỏi:** Có thể đóng remediation không?
+**Question:** Can remediation be closed?
 
-**Gợi ý:** không. Phải kiểm gateway/PEP từ chối theo SLA và xử lý sessions/cache liên quan.
+**Hint:** no. Must verify gateway/PEP rejection per SLA and handle associated sessions/caches.
 
-### Tình huống E — Có mTLS nhưng user không có quyền
+### Scenario E — Valid mTLS Yet User Lacks Permission
 
-Thiết bị công ty mTLS thành công, sau đó gửi API `exportPayroll` với principal không có role payroll-exporter.
+A corporate device completes mTLS, then sends API `exportPayroll` with a principal lacking the `payroll-exporter` role.
 
-**Câu hỏi:** API nên quyết định thế nào?
+**Question:** How should the API decide?
 
-**Gợi ý:** DENY theo application authorization; mTLS chỉ xác thực device/key trong scope.
+**Hint:** `DENY` per application authorization; mTLS only authenticates the device/key within scope.
 
-### Tình huống F — Một private key cho hàng nghìn sensor
+### Scenario F — One Private Key Across Thousands of Sensors
 
-Nhà sản xuất nạp cùng một private key vào mọi sensor. Một sensor bị đánh cắp, attacker tạo thêm nhiều kết nối mTLS.
+A manufacturer flashes the same private key onto every sensor. One sensor is stolen, and an attacker opens many mTLS connections.
 
-**Câu hỏi:** Lỗi nguyên tắc nào?
+**Question:** Which principle was violated?
 
-**Gợi ý:** không có danh tính/key duy nhất mỗi device; phải bảo vệ key, issuance và có chiến lược migration/rotation.
+**Hint:** no unique per-device identity/key; protect keys, issuance, and build a migration/rotation strategy.
 
-### Tình huống G — Thiết bị offline qua expiry
+### Scenario G — Device Offline Past Expiry
 
-Một gateway hợp lệ không thể renew vì đã hết certificate và enrollment API bắt buộc cert còn hạn.
+A legitimate gateway cannot renew because its certificate expired and the enrollment API requires an unexpired cert.
 
-**Câu hỏi:** Thiết kế cần tính trước gì?
+**Question:** What should the design have accounted for?
 
-**Gợi ý:** recovery/bootstrap path được xác minh, quản trị key/clock và kiểm soát rủi ro; không tắt validation vĩnh viễn.
+**Hint:** verified recovery/bootstrap path, key/clock governance, and risk controls; never disable validation permanently.
 
-### Tình huống H — CA mới được cấp nhưng verifier chưa trust
+### Scenario H — New CA Issued Yet Verifier Does Not Trust It
 
-CA đã ký certificate mới cho 10.000 laptop. Một VPN gateway chưa cập nhật trust store nên tất cả client lỗi.
+The CA signed new certificates for 10,000 laptops. A VPN gateway had not updated its trust store, causing all clients to fail.
 
-**Câu hỏi:** Quy trình migration thiếu gì?
+**Question:** What was missing from the migration process?
 
-**Gợi ý:** phân phối trust anchors theo giai đoạn, canary, compatibility monitoring và rollout kế hoạch trước mass issuance.
+**Hint:** phased trust-anchor distribution, canaries, compatibility monitoring, and rollout planning before mass issuance.
 
-## 32. Checklist triển khai Device certificate trong IAM
+## 32. Checklist for Implementing Device Certificates in IAM
 
-1. Đã phân biệt **device identity, workload identity, human identity và asset ID**?
-2. Có inventory mọi certificate theo issuer+serial, fingerprint, profile, SAN, device/owner và expiry?
-3. Mỗi thiết bị có stable ID từ registry/MDM có thẩm quyền?
-4. Enrollment có xác minh owner, tenant, lifecycle và mục đích certificate?
-5. RA kiểm SAN/device ID thay vì tin CSR tự khai?
-6. CSR có proof-of-possession phù hợp và key policy được kiểm?
-7. Private key có được sinh/lưu an toàn, non-exportable nếu profile yêu cầu và nền tảng hỗ trợ?
-8. Thuộc tính hardware-backed/attestation có evidence đáng tin?
-9. Không dùng shared private key trên nhiều devices ngoài kiến trúc đặc biệt đã kiểm rủi ro?
-10. Có certificate profile riêng theo Wi-Fi, VPN, mTLS, service/workload?
-11. Verifier có kiểm **chain, trust anchor, KU/EKU, SAN, expiry, algorithm và critical extensions** phù hợp?
-12. TLS client có xác minh server identity/hostname đúng?
-13. Server thật sự **require client certificate** khi cần mTLS?
-14. Có giới hạn issuer/trust namespace theo tenant và purpose?
-15. Không coi certificate valid là thiết bị healthy/managed?
-16. Có kiểm MDM lifecycle/compliance từ nguồn đáng tin cho quyền nhạy cảm?
-17. Human auth/SSO và application authorization có độc lập với device cert?
-18. Có ngăn client giả mạo device ID qua HTTP headers?
-19. ABAC/RBAC/PEP có kiểm resource/action/tenant và grant state?
-20. Có xử lý direct grants, OAuth tokens và sessions riêng với device certificate?
-21. Joiner có enrollment/issuance theo ngày hiệu lực và authorization?
-22. Mover có rà soát owner, device profile và entitlement cũ?
-23. Leaver có revoke user access và xử lý device custody/credentials đúng policy?
-24. Reassignment có wipe/re-enroll/rekey khi rủi ro hoặc policy yêu cầu?
-25. Lost/stolen/retired device có bị chặn ngay cả khi cert chưa hết hạn?
-26. Có chiến lược renewal/rekey sớm, canary và staggered schedule?
-27. Có phương án recovery cho offline IoT devices khi certificate expired?
-28. Có CRL/OCSP hoặc revocation/status design phù hợp relying parties?
-29. Khi status provider outage, verifier có hành vi fail policy rõ?
-30. Có đo revocation-to-effective-deny latency và session/caching?
-31. Có kiểm sau revoke rằng credential cũ không còn được chấp nhận theo phạm vi?
-32. Có trust-store/CA rollover plan và issuer compromise playbook?
-33. Có phân quyền tách RA/CA/trust admin/revocation/audit theo SoD?
-34. Có owner và lifecycle riêng cho service/workload identities?
-35. Có kiểm manufacturer→operational credential transition đối với IoT?
-36. Có audit issuance, renewal, revoke, authentication, owner/MDM changes và trust updates?
-37. Không ghi private key, token, enrollment secret hoặc dữ liệu nhạy cảm quá mức vào logs?
-38. Reconciliation có so **desired, issued, installed, trusted và effective** không?
-39. Có ghi rõ MATCH/MISMATCH/UNKNOWN cho những hệ thống chưa readback được?
-40. Test matrix có bao phủ spoofed enrollment, cloned keys, expired cert, wrong EKU/SAN/tenant, revoke/cache và user Leaver?
-41. Có kiểm phụ thuộc IdP, PAM, CA, CRL/OCSP và recovery trong emergency design?
-42. Khi certificate được cấp lại, có tránh kích hoạt quyền user cũ hoặc service principal đã decommission?
-43. Có SLA/owner xử lý unauthorized issuance và quyền thiết bị tồn dư?
-44. Có thể chứng minh rằng **thiết bị hợp lệ được xác thực đúng, thiết bị mất/hết quyền bị chặn và tài nguyên vẫn được phân quyền riêng**?
+1. Have **device identity, workload identity, human identity, and asset ID** been separated?
+2. Are all certificates inventoried by issuer+serial, fingerprint, profile, SAN, device/owner, and expiry?
+3. Does every device have a stable ID from an authoritative registry/MDM?
+4. Does enrollment verify owner, tenant, lifecycle, and certificate purpose?
+5. Does the RA verify SAN/device ID rather than trusting self-asserted CSRs?
+6. Does the CSR carry proper proof-of-possession and pass key policy?
+7. Are private keys generated/stored securely, non-exportable when profile requires and platform supports?
+8. Are hardware-backed/attestation claims backed by trusted evidence?
+9. Are shared private keys across multiple devices avoided outside specialized, risk-reviewed architectures?
+10. Are certificate profiles separated for Wi-Fi, VPN, mTLS, and services/workloads?
+11. Do verifiers check **chain, trust anchor, KU/EKU, SAN, expiry, algorithms, and critical extensions** properly?
+12. Do TLS clients verify server identity/hostname accurately?
+13. Do servers actually **require client certificates** when mTLS is intended?
+14. Are issuer/trust namespaces constrained by tenant and purpose?
+15. Is a valid certificate not equated with a healthy/managed device?
+16. Is MDM lifecycle/compliance checked from trusted sources for sensitive permissions?
+17. Are human auth/SSO and application authorization independent of device certs?
+18. Are clients prevented from spoofing device IDs via HTTP headers?
+19. Do ABAC/RBAC/PEPs validate resource/action/tenant and grant state?
+20. Are direct grants, OAuth tokens, and sessions handled separately from device certificates?
+21. Does Joiner enroll/issue aligned with effective dates and authorization?
+22. Does Mover review owners, device profiles, and old entitlements?
+23. Does Leaver revoke user access and handle device custody/credentials per policy?
+24. Does reassignment perform wipe/re-enroll/rekey when risk or policy requires?
+25. Are lost/stolen/retired devices blocked even while certs remain unexpired?
+26. Are early renewal/rekey, canary, and staggered scheduling strategies in place?
+27. Is there a recovery mechanism for offline IoT devices with expired certificates?
+28. Are CRL/OCSP or revocation/status designs suited to relying parties?
+29. On status provider outages, do verifiers follow explicit fail policies?
+30. Are revocation-to-effective-deny latency and session/caching measured?
+31. Post-revocation, is it verified that old credentials are rejected within scope?
+32. Are trust-store/CA rollover plans and issuer compromise playbooks ready?
+33. Are RA/CA/trust admin/revocation/audit duties separated per SoD?
+34. Do service/workload identities have independent owners and lifecycles?
+35. Is manufacturer→operational credential transition governed for IoT?
+36. Are issuance, renewal, revocation, authentication, owner/MDM changes, and trust updates audited?
+37. Are private keys, tokens, enrollment secrets, and excessive sensitive data excluded from logs?
+38. Does reconciliation compare **desired, issued, installed, trusted, and effective** states?
+39. Are `MATCH`/`MISMATCH`/`UNKNOWN` recorded explicitly for unreadable systems?
+40. Does the test matrix cover spoofed enrollment, cloned keys, expired certs, wrong EKU/SAN/tenant, revocation/cache, and user Leaver?
+41. Are IdP, PAM, CA, CRL/OCSP, and recovery dependencies tested in emergency designs?
+42. When certificates reissue, is reactivation of old user permissions or decommissioned service principals prevented?
+43. Are SLAs and owners defined for unauthorized issuance and residual device privileges?
+44. Can you prove **valid devices authenticate accurately, lost/unauthorized devices are blocked, and resources enforce separate authorization**?
 
-## Kết luận
+## Conclusion
 
-**Device certificate** là thành phần chủ chốt của **machine identity**, giúp liên kết một public key với danh tính thiết bị trong một hệ thống tin cậy PKI. Giá trị của nó không nằm ở việc “certificate có chữ ký và còn hạn” mà ở **enrollment đúng đối tượng, bảo vệ private key, kiểm chain/SAN/EKU/purpose, policy trạng thái thiết bị, cơ chế renewal/rekey/revoke và thực thi authorization tại relying party**. Một certificate có thể nhận diện endpoint nhưng không thay thế hoàn toàn user identity, workload identity, thiết bị an toàn hay quyền vào tài nguyên.
+**Device certificates** are a cornerstone of **machine identity**, binding a public key to a device identity within a PKI trust system. Their value lies not in "a signed, unexpired certificate," but in **accurate target enrollment, private key protection, chain/SAN/EKU/purpose validation, device status policies, renewal/rekey/revocation mechanisms, and relying-party authorization enforcement**. A certificate can identify an endpoint, yet never fully replaces user identity, workload identity, a secure device, or resource access rights.
 
-Trong **Identity Lifecycle**, doanh nghiệp phải quản trị song song **vòng đời thiết bị**, **vòng đời certificate/khóa**, **vòng đời người sử dụng** và **vòng đời workload/service account**. Sự kiện **Joiner–Mover–Leaver** thay đổi ownership và entitlements, trong khi **IdP/SSO** xác thực người dùng, **SCIM/connector** thực hiện các bước đồng bộ được hỗ trợ, **RBAC/ABAC/PAM** áp giới hạn quyền và **CA/MDM/NAC/API** quyết định identity thiết bị còn được tin hay không. Chỉ khi **audit/reconciliation và target readback** xác minh việc thu hồi thực sự làm hệ thống đích từ chối quyền không hợp lệ, doanh nghiệp mới có thể giảm **quyền truy cập tồn dư** mà không làm gián đoạn các thiết bị và dịch vụ hợp lệ.
-
+In the **Identity Lifecycle**, enterprises must govern **device lifecycles**, **certificate/key lifecycles**, **human user lifecycles**, and **workload/service account lifecycles** in parallel. **Joiner–Mover–Leaver** events alter ownership and entitlements, while **IdP/SSO** authenticates users, **SCIM/connectors** perform supported sync steps, **RBAC/ABAC/PAM** bound permissions, and **CA/MDM/NAC/API** decide whether the device identity remains trusted. Only when **audit/reconciliation and target readback** verify that revocation makes targets reject unauthorized permissions can an organization reduce **residual access** without disrupting legitimate devices and services.

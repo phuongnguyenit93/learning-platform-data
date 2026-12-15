@@ -1,12 +1,12 @@
-# Data copy count — Đo lường và kiểm soát số bản sao dữ liệu trong toàn bộ vòng đời
+# Data copy count — Measuring and governing data copies across the full lifecycle
 
-## 1. Data copy count là gì?
+## 1. What is Data copy count?
 
-**Data copy count** là chỉ số phản ánh **bao nhiêu bản sao dữ liệu đang được giữ, ở đâu, thuộc mục đích nào và trong trạng thái vòng đời nào**, tính trong một phạm vi tài sản và thời điểm được định nghĩa rõ. Trong quản trị dữ liệu, chỉ số này hỗ trợ phát hiện việc lưu trữ dư thừa, mất kiểm soát bản sao, chia sẻ rộng hơn cần thiết, overretention, rủi ro xóa không triệt để và sự thiếu hụt của data inventory.
+**Data copy count** is a metric reflecting **how many data copies are retained, where they live, for which purpose, and in which lifecycle state**, computed within a clearly defined asset scope and point in time. In data governance, this metric helps detect redundant storage, uncontrolled copy sprawl, broader-than-needed sharing, overretention, incomplete deletion risks, and blind spots in the data inventory.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, số lượng bản sao không phải một con số storage đơn giản. Nó liên quan trực tiếp đến **kiểm kê, phân loại độ nhạy, nhãn dữ liệu, mục đích xử lý, phạm vi bên nhận, masking, hạn chế tạo bản sao, retention, xóa dữ liệu, bảo vệ logs, backups và dữ liệu thử nghiệm**.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, copy count is not a simple storage figure. It connects directly to **inventory, sensitivity classification, data labeling, processing purpose, recipient scope, masking, copy minimization, retention, deletion, and protection of logs, backups, and test data**.
 
-Ví dụ cùng một bộ hồ sơ đơn hàng có thể tồn tại đồng thời dưới những hình thức khác nhau:
+For example, the same set of order records can exist simultaneously in multiple forms:
 
 ~~~text
 Source order database
@@ -24,106 +24,106 @@ Source order database
         └── downstream search index
 ~~~
 
-Nếu chỉ nhìn ba bảng trong source database rồi nói “có một bản sao”, tổ chức đã bỏ qua các copies được phục vụ hoặc giữ ở nhiều hệ thống. Nhưng nếu tính mọi data block của một backup tăng dần thành một “bản sao độc lập” thì số lượng lại bị thổi phồng. **Muốn so sánh hoặc đặt ngưỡng, phải công bố quy tắc đếm, đơn vị và nguồn bằng chứng.**
+Looking only at three tables in the source database and saying "one copy exists" misses copies served or stored across many systems. Conversely, counting every data block in an incremental backup as an "independent copy" inflates numbers artificially. **Before comparing or setting thresholds, publish counting rules, units, and evidence sources.**
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa một copy entity, một dataset, một representation, một recipient và một physical replica.
-2. Phân biệt **logical data copy count**, **physical storage replica count**, **subject footprint** và **derived-data copy count**.
-3. Xây copy registry và lineage graph có định danh ổn định, owner, classification, purpose, tenant, retention và copy relationships.
-4. Tính active copies, unnecessary copies, orphan copies, expired copies và copy amplification trên một phạm vi hợp lệ.
-5. Giải thích vì sao count = 0 trong inventory không chứng minh tuyệt đối không còn copy.
-6. Thiết kế discovery và telemetry cho source databases, exports, cloud object versions, backups, CI, local dev, logs, brokers, SaaS và AI.
-7. Quản lý sai số, độ bao phủ, unknown copies, độ trễ cập nhật và historical snapshots của metric.
-8. Dùng SQL và policy as code để tạo báo cáo theo classification, purpose, owner, system và retention.
-9. Thiết kế alert và quy trình xử lý khi copies phát sinh vượt mục đích hoặc không còn owner.
-10. Kiểm thử việc đếm, đối soát, xóa và phục hồi mà không tự tạo thêm raw sensitive data.
+1. Define a copy entity, dataset, representation, recipient, and physical replica.
+2. Distinguish **logical data copy count**, **physical storage replica count**, **subject footprint**, and **derived-data copy count**.
+3. Build a copy registry and lineage graph with stable identifiers, owners, classifications, purposes, tenants, retention, and copy relationships.
+4. Compute active copies, unnecessary copies, orphan copies, expired copies, and copy amplification over a valid scope.
+5. Explain why `count = 0` in the inventory does not absolutely prove zero copies remain.
+6. Design discovery and telemetry across source databases, exports, cloud object versions, backups, CI, local dev, logs, brokers, SaaS, and AI.
+7. Manage measurement error, coverage, unknown copies, update lag, and historical metric snapshots.
+8. Use SQL and policy-as-code to generate reports by classification, purpose, owner, system, and retention.
+9. Design alerts and remediation workflows when copies arise outside purpose or lack owners.
+10. Test counting, reconciliation, deletion, and restore without creating extra raw sensitive data.
 
-### 1.2. Điều không nên kết luận từ một chỉ số
+### 1.2. What not to conclude from one metric
 
-- **Nhiều bản sao** không tự là sai: một hệ thống có thể cần nhiều replicas hoặc backups theo mục tiêu phục hồi đã phê duyệt.
-- **Ít bản sao** không tự an toàn: một copy public chứa hồ sơ nhạy cảm có thể nguy hiểm hơn nhiều copies được quản trị tốt.
-- **Count giảm** không tự chứng minh dữ liệu đã bị xóa khỏi backup, export, cache, bên thứ ba hoặc thiết bị cá nhân.
-- **Count = 0** từ API inventory không chứng minh mọi vật lý bytes hay file đã biến mất, nếu coverage thiếu hoặc backend có delayed deletion.
-- **Tối ưu copy count** không được phá legal hold, disaster recovery, evidence hoặc dữ liệu cần giữ hợp lệ.
+- **Many copies** is not automatically wrong: a system may require multiple replicas or backups for approved recovery objectives.
+- **Few copies** is not automatically safe: one public copy holding sensitive records can be far riskier than many well-governed copies.
+- **Falling count** does not automatically prove data was erased from backups, exports, caches, third parties, or personal devices.
+- **`Count = 0`** from an inventory API does not prove all physical bytes or files vanished if coverage is incomplete or backends have delayed deletion.
+- **Optimizing copy count** must never break legal holds, disaster recovery, forensic evidence, or validly retained data.
 
-## 2. Một “data copy” là gì? Định nghĩa đơn vị đếm
+## 2. What is a "data copy"? Defining the counting unit
 
-Không tồn tại một định nghĩa duy nhất phù hợp mọi công nghệ. Cần đặt một **measurement contract** trước khi tính.
+No single definition fits every technology. Establish a **measurement contract** before computing.
 
-| Khái niệm | Ví dụ | Vai trò khi đếm |
+| Concept | Example | Role in counting |
 |---|---|---|
-| **Source dataset** | `orders` trong database chính | Tài sản gốc hoặc logical dataset |
-| **Logical copy** | QA database clone có thể được query độc lập | Một bản sao phục vụ riêng |
-| **Physical replica** | Storage replica tại vùng khác | Một bản lưu phục hồi/vật lý |
-| **Version** | Object V1/V2 cùng key | Có thể là bản tồn tại riêng theo retention |
-| **Snapshot** | DB/volume snapshot tại T0 | Đếm theo snapshot identity và policy |
-| **Incremental block set** | Changed blocks phụ thuộc snapshot trước | Không tự là full logical dataset |
-| **Export** | CSV/Parquet/JSON download | Copy mới nếu chứa dữ liệu thuộc scope |
-| **Materialized view/index** | Search index của khách | Derived representation có lưu dữ liệu |
-| **Cache** | Redis key/edge cached response | Copy có TTL, scope và mức liên kết |
-| **Event record** | Kafka order/customer event | Đơn vị event; không mặc nhiên là full dataset |
-| **Backup archive** | Retained backup set | Có thể có copy theo restore point |
-| **Third-party copy** | SaaS contact / partner export | Đã đến recipient khác |
-| **Local copy** | File/dataset trên laptop QA | Có thể thiếu centralized discovery |
-| **Nonmaterialized view** | SQL view tính khi query | Không tự là bản lưu dữ liệu độc lập |
-| **Reference/alias** | Shortcut/link trỏ về object | Không luôn tạo copy mới |
-| **Encrypted representation** | Ciphertext cùng dữ liệu | Cần quyết định có physical copy hay không |
-| **Redacted/aggregated derivative** | KPI cohort hoặc PDF đã mask | Có thể còn linkable và cần count |
+| **Source dataset** | `orders` in the primary database | Original asset or logical dataset |
+| **Logical copy** | Independently queryable QA database clone | One separately served copy |
+| **Physical replica** | Storage replica in another region | One physical/recovery replica |
+| **Version** | Object V1/V2 under the same key | May exist separately under retention |
+| **Snapshot** | DB/volume snapshot at T0 | Counted by snapshot identity and policy |
+| **Incremental block set** | Changed blocks dependent on prior snapshot | Not automatically a full logical dataset |
+| **Export** | Downloaded CSV/Parquet/JSON | New copy if holding in-scope data |
+| **Materialized view/index** | Customer search index | Derived representation storing data |
+| **Cache** | Redis key/edge cached response | Copy with TTL, scope, and linkability |
+| **Event record** | Kafka order/customer event | Event unit; not a full dataset by default |
+| **Backup archive** | Retained backup set | May carry copies per restore point |
+| **Third-party copy** | SaaS contact / partner export | Reached another recipient |
+| **Local copy** | File/dataset on a QA laptop | May lack centralized discovery |
+| **Nonmaterialized view** | SQL view computed at query time | Not an independently stored copy |
+| **Reference/alias** | Shortcut/link pointing to an object | Does not always create a new copy |
+| **Encrypted representation** | Ciphertext of the same data | Decide whether counted as physical copy |
+| **Redacted/aggregated derivative** | KPI cohort or masked PDF | May stay linkable and require counting |
 
-### 2.1. Copy entity phải có định danh và scope
+### 2.1. Copy entities must have identity and scope
 
-Một copy entity là **một representation có thể tồn tại hoặc được phục vụ độc lập trong một storage/recipient boundary đã xác định**, gắn với source lineage, identity, retention và trạng thái. Khả năng độc lập không nhất thiết đồng nghĩa full physical bytes riêng: copy-on-write clone có thể chia sẻ blocks nhưng có data lifecycle và access riêng.
+A copy entity is **a representation capable of existing or being served independently within a defined storage/recipient boundary**, tied to source lineage, identity, retention, and state. Independence does not require separate physical bytes: a copy-on-write clone shares blocks yet has its own data lifecycle and access controls.
 
-### 2.2. Không coi mỗi row của dataset là một copy
+### 2.2. Do not treat every dataset row as a copy
 
-Nếu warehouse chứa 1 triệu order rows từ source, tùy measurement contract đó là **một logical dataset copy**, không phải 1 triệu copies. Nếu đo `subject-copy footprint`, cần một metric khác tính bao nhiêu **copy locations** chứa một subject hoặc data categories của subject.
+If a warehouse holds 1 million order rows from a source, under the measurement contract that is **one logical dataset copy**, not 1 million copies. Measuring `subject-copy footprint` requires a different metric counting how many **copy locations** hold a subject or their data categories.
 
-### 2.3. Không đồng nhất reference với bản sao
+### 2.3. Do not equate a reference with a copy
 
-Một symlink, object alias hoặc pointer có thể không tạo data persistence mới. Nhưng **một public link** mở rộng quyền truy cập tới một copy vẫn là security event quan trọng. Tách metric `copy_count` với `exposure_surface_count` hoặc `external_access_grant_count`.
+A symlink, object alias, or pointer may create no new data persistence. Yet a **public link** widening access to a copy remains an important security event. Separate `copy_count` from `exposure_surface_count` or `external_access_grant_count`.
 
-### 2.4. Một data transformation vẫn có thể là copy nhạy cảm
+### 2.4. A data transformation can still be a sensitive copy
 
-Tokenized customer IDs, masked contact columns, embeddings, feature store hoặc aggregated cells có thể giữ khả năng liên kết. Đừng tự bỏ derivative khỏi inventory vì “không còn raw”; gắn classification theo transformation và risk review, rồi quyết định nó có thuộc scope của copy-count metric hay một derivative-specific metric.
+Tokenized customer IDs, masked contact columns, embeddings, feature stores, or aggregated cells can retain linkability. Never drop derivatives from the inventory simply because they are "no longer raw"; assign classifications based on transformation and risk review, then decide whether they belong in copy-count scope or a derivative-specific metric.
 
-## 3. Bốn cấp độ đo đếm cần tách riêng
+## 3. Four measurement levels to keep separate
 
 ### 3.1. Logical copy count
 
-Đếm các **stored logical representations** của một dataset/source ở các systems/recipients, theo quy tắc một target resource/representation identity là một copy. Phù hợp theo dõi data minimization, purpose và số nơi cần reconcile deletion.
+Counts **stored logical representations** of a dataset/source across systems/recipients, where one target resource/representation identity equals one copy. Suited for tracking data minimization, purpose, and locations requiring deletion reconciliation.
 
 ### 3.2. Physical replica/version count
 
-Đếm số objects, versions, snapshots hoặc physical replica entities theo provider semantics. Có ích cho retention/DR/cost nhưng dễ double count nếu một logical copy có nhiều incremental versions hoặc blocks chung.
+Counts objects, versions, snapshots, or physical replica entities per provider semantics. Useful for retention/DR/cost, though prone to double-counting when one logical copy spans multiple incremental versions or shared blocks.
 
 ### 3.3. Subject-data location count
 
-Với một synthetic subject hoặc subject scope được xác định, đếm bao nhiêu logical locations còn chứa data của subject đó hoặc derived identifiers. Cần metadata lineage/access; không nên quét raw PII toàn tổ chức chỉ để tính subject count.
+For a synthetic subject or defined subject scope, counts how many logical locations still retain that subject's data or derived identifiers. Requires metadata lineage/access; never scan raw PII across the entire enterprise just to compute subject counts.
 
 ### 3.4. Access/distribution footprint
 
-Đếm recipients, external accounts, share links, downloads hoặc active access grants. Đây là **metric liên quan nhưng khác data copy count**. Một document chỉ tồn tại ở một storage object nhưng có 200 public links không đồng nghĩa có 201 stored copies. Ngược lại, 200 downloads có thể tạo nhiều bản sao ngoài khả năng quan sát.
+Counts recipients, external accounts, share links, downloads, or active access grants. This is a **related metric, distinct from data copy count**. One document stored in one object with 200 public links does not mean 201 stored copies. Conversely, 200 downloads can spawn many unobservable copies.
 
-### 3.5. Ví dụ phân biệt
+### 3.5. Illustrative distinction
 
-Giả sử dataset `orders-test` có:
+Suppose dataset `orders-test` has:
 
-- Source table trong database chính.
-- Một read replica đang hoạt động.
-- Hai restore points đã duyệt, dùng incremental storage.
-- Một independent QA clone.
-- Một warehouse materialized extract.
-- Một vendor CSV download đã xác nhận.
-- Một nonmaterialized SQL view và một shared link tới source object.
+- Source table in the primary database.
+- One active read replica.
+- Two approved restore points using incremental storage.
+- One independent QA clone.
+- One warehouse materialized extract.
+- One confirmed vendor CSV download.
+- One nonmaterialized SQL view and one shared link to the source object.
 
-Nếu measurement contract xem read replica, hai snapshots, QA clone, warehouse và vendor copy là **từng logical copy riêng**, cộng source sẽ là 7 copies. Nếu chỉ tính **non-source copies**, kết quả là 6. Nếu snapshots được đo riêng theo restore point thay vì tính trong logical serving copies, chỉ số logical serving count sẽ thấp hơn. Không có con số nào “đúng” khi chưa nêu contract; không dùng ví dụ làm công thức áp cho mọi hệ thống.
+If the measurement contract treats the read replica, two snapshots, QA clone, warehouse, and vendor copy as **distinct logical copies**, including source gives 7 copies. Counting **non-source copies** gives 6. Measuring snapshots separately by restore point rather than logical serving copies yields a lower logical serving count. No number is "right" without stating the contract; do not turn this example into a universal formula.
 
-## 4. Measurement contract cho Data copy count
+## 4. Measurement contract for Data copy count
 
-Định nghĩa phải được version hóa và có người sở hữu, vì thay quy tắc đếm có thể làm biểu đồ nhảy dù không có copy nào sinh/xóa.
+Definitions must be versioned and owned, because altering counting rules makes charts jump even when no copies were created or deleted.
 
 ~~~yaml
 data_copy_count_contract:
@@ -160,47 +160,47 @@ data_copy_count_contract:
     - incomplete_provider_list
 ~~~
 
-Đây là policy/metric contract minh họa, không phải thư viện metrics có sẵn. Nếu hệ thống hiện tại coi mọi snapshot là separate asset, phải ghi rõ **đơn vị** và chỉnh contract khi so sánh với đơn vị khác.
+This is an illustrative policy/metric contract, not a prebuilt metrics library. If an existing system treats every snapshot as a separate asset, state the **unit** explicitly and align contracts before comparing with other units.
 
-### 4.1. Phạm vi là ranh giới dữ liệu và thời gian
+### 4.1. Scope bounds both data and time
 
-Metric của tenant A, bộ dữ liệu contact, tính lúc 09:00 UTC và chỉ gồm active + retained copies khác metric của toàn công ty tính cuối tháng. Mỗi điểm phải có scope, cutoff và time semantics.
+A metric for Tenant A's contact dataset at 09:00 UTC counting only active + retained copies differs from an enterprise-wide month-end metric. Every data point needs scope, cutoff, and time semantics.
 
-### 4.2. Copy count là một inventory stock metric
+### 4.2. Copy count is an inventory stock metric
 
-`copies_at_time(t)` đo **số copies tồn tại/được biết tại mốc t**. `copies_created_during_period`, `copies_verified_deleted_during_period` là **flow metrics**. Không cộng số created và deleted để suy count chính xác nếu có unknown discovery, reassignment, dedup hoặc sự kiện đến muộn mà không reconcile.
+`copies_at_time(t)` measures **copies existing/known at time t**. `copies_created_during_period` and `copies_verified_deleted_during_period` are **flow metrics**. Do not sum created and deleted counts to infer stock when unknown discoveries, reassignments, dedup, or late events occur without reconciliation.
 
-### 4.3. Không lấy count từ số lần gọi export API
+### 4.3. Do not derive counts from export API call counts
 
-Một export request có thể fail, tạo nhiều files, bị retry, có vendor nhận duplicate hoặc chỉ tạo pre-signed URL không có object mới. Count từ **materialized entities đã xác minh** và copy lineage, không chỉ từ API attempts.
+An export request may fail, produce multiple files, retry, cause duplicate vendor receipts, or emit a pre-signed URL without creating a new object. Count from **verified materialized entities** and copy lineage, never from API attempts alone.
 
-## 5. Copy inventory: schema dữ liệu chuẩn hóa
+## 5. Copy inventory: standardized data schema
 
-### 5.1. Trường tối thiểu
+### 5.1. Minimum fields
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `copy_ref` | ID ổn định trong copy registry |
-| `source_dataset_ref` | Dataset lineage gốc |
-| `parent_copy_ref` | Nguồn sao chép trực tiếp nếu biết |
+| `copy_ref` | Stable ID in the copy registry |
+| `source_dataset_ref` | Original dataset lineage |
+| `parent_copy_ref` | Direct copy source if known |
 | `representation_kind` | raw/masked/tokenized/aggregate/backup/event/index |
-| `provider_ref` | System/provider chứa copy |
+| `provider_ref` | System/provider holding the copy |
 | `location_ref` | Resource/account/region/bucket/table/cluster |
-| `recipient_ref` | Team/vendor/tenant hoặc workload |
-| `owner_ref` | Chủ sở hữu trách nhiệm |
+| `recipient_ref` | Team/vendor/tenant or workload |
+| `owner_ref` | Accountable owner |
 | `tenant_scope_ref` | Tenant/organization scope |
-| `classification` | Nhãn theo content/provenance |
-| `purpose_ref` | Mục đích được phê duyệt |
-| `approval_ref` | Quyết định cho việc tạo/chia sẻ |
-| `created_at` | Thời điểm xác minh tạo |
-| `last_observed_at` | Lần quan sát gần nhất |
-| `retention_policy_ref` | Rule giữ/xóa |
-| `hold_ref` | Nghĩa vụ giữ nếu có |
+| `classification` | Label per content/provenance |
+| `purpose_ref` | Approved purpose |
+| `approval_ref` | Decision authorizing creation/sharing |
+| `created_at` | Verified creation timestamp |
+| `last_observed_at` | Most recent observation |
+| `retention_policy_ref` | Retention/deletion rule |
+| `hold_ref` | Preservation obligation if any |
 | `state` | Active/pending/retained/verified deleted/unknown |
-| `confidence` | Source và độ tin cậy |
-| `evidence_ref` | Link được bảo vệ tới bằng chứng metadata |
+| `confidence` | Source and reliability |
+| `evidence_ref` | Protected link to metadata evidence |
 
-### 5.2. Copy record YAML minh họa
+### 5.2. Illustrative copy record YAML
 
 ~~~yaml
 data_copy:
@@ -228,19 +228,19 @@ data_copy:
   raw_customer_values_in_inventory: false
 ~~~
 
-Các mã định danh có thể vẫn nhạy cảm do liên kết; dùng opaque refs và quyền catalog phù hợp. Không lưu raw email, phone, signed object URLs hoặc SQL dump để “chứng minh copy tồn tại”.
+Identifiers can remain sensitive through linkage; use opaque refs and proper catalog permissions. Never store raw emails, phones, signed object URLs, or SQL dumps to "prove a copy exists."
 
-### 5.3. Có nguồn gốc chưa chắc có owner
+### 5.3. Having an origin does not mean having an owner
 
-Một file được tạo bởi service account có creator rõ nhưng không có business/data owner. Đừng gán creator tự động là owner chịu trách nhiệm; cần state `OWNER_MISSING` và follow-up. Nếu copy đã offboarded, có thể phải tìm owner hợp đồng/vendor thay vì admin cuối chỉnh resource.
+A file created by a service account has a clear creator yet no business/data owner. Do not auto-assign the creator as the accountable owner; use state `OWNER_MISSING` and follow up. If a copy is offboarded, track down the contract/vendor owner rather than the last admin who touched the resource.
 
-### 5.4. Unknown không được tự đặt thành absent
+### 5.4. Unknown must not default to absent
 
-Một share drive không thể được quét vì thiếu quyền, một vendor chưa trả confirmation hoặc một laptop offline cần biểu diễn `UNKNOWN/NOT_VERIFIED`. Không tự tạo copy giả để phóng đại count, nhưng **không tính unknown là 0** khi diễn giải kết quả.
+A shared drive unscannable due to missing permissions, an unresponsive vendor confirmation, or an offline laptop must be represented as `UNKNOWN/NOT_VERIFIED`. Do not invent fake copies to inflate counts, yet **never count unknown as 0** when interpreting results.
 
-## 6. Copy lineage graph: tránh đếm trùng và bỏ sót
+## 6. Copy lineage graph: avoiding double-counts and blind spots
 
-### 6.1. Mô hình quan hệ
+### 6.1. Relationship model
 
 ~~~mermaid
 flowchart TD
@@ -257,13 +257,13 @@ flowchart TD
   K --> L["DLQ"]
 ~~~
 
-Một cạnh nghĩa là **có quan hệ phát sinh/sao chép**; không mặc định rằng cả hai nodes chứa dữ liệu giống hệt. Một source có thể cung cấp fields ít hơn cho vendor và thừa hưởng classification sau masking.
+An edge signifies a **derivation/copy relationship**; never assume both nodes contain identical data. A source may send fewer fields to a vendor and inherit classification after masking.
 
-### 6.2. Chống double count bằng identity, không bằng hash toàn file
+### 6.2. Deduplicate by identity, not whole-file hashes
 
-Hai datasets có hash giống nhau nhưng ở hai recipients/storage khác nhau vẫn là **hai copies quản trị khác nhau**. Một object có hai aliases trỏ cùng resource có thể chỉ là một copy. Content hashes có thể phục vụ dedupe evidence nhưng không đủ xác định recipient/location/lifecycle, và hash của sensitive data có thể linkable.
+Two datasets with identical hashes across two recipients/stores are still **two distinct governance copies**. One object with two aliases pointing to the same resource may be one copy. Content hashes assist evidence deduplication yet cannot establish recipient/location/lifecycle, and hashes of sensitive data remain linkable.
 
-### 6.3. Logical dedupe keys
+### 6.3. Logical dedup keys
 
 ~~~text
 copy_identity =
@@ -273,53 +273,53 @@ copy_identity =
   + independent recipient/lifecycle boundary
 ~~~
 
-Hệ thống cần map các provider-specific IDs sang `copy_ref` và giữ history khi resource rename/move. Không lấy mutable filename hoặc display title làm duy nhất identity.
+The system must map provider-specific IDs to `copy_ref` and preserve history across renames/moves. Never rely solely on mutable filenames or display titles as identity.
 
-### 6.4. Phân biệt fan-out và sao chép cùng resource
+### 6.4. Distinguish fan-out from copying the same resource
 
-Một dataset được replicated tới ba cloud regions thường tạo ba physical copy targets; một object có ba share links chỉ tạo ba **access paths**, không tự là ba stored copies. Một SaaS data pipeline gửi 1 triệu events tới Kafka có thể là một event stream copy location; khi cần thống kê số messages, dùng metric khác.
+A dataset replicated across three cloud regions typically creates three physical copy targets; an object with three share links creates three **access paths**, not three stored copies. A SaaS pipeline sending 1 million events to Kafka may be one event-stream copy location; track message counts in a separate metric.
 
-### 6.5. Đồ thị phải biểu diễn missing edges
+### 6.5. The graph must represent missing edges
 
-Nếu biết vendor nhận export nhưng không biết họ tạo search indexes/backups nào, gắn trạng thái `DOWNSTREAM_COPY_SCOPE_UNKNOWN`. Không tự khẳng định vendor chỉ có một bản sao chỉ vì DPA ghi một recipient.
+If you know a vendor receives exports without knowing what search indexes/backups they create, assign `DOWNSTREAM_COPY_SCOPE_UNKNOWN`. Never assert the vendor holds only one copy merely because a DPA lists one recipient.
 
-## 7. Discovery: lấy dữ liệu đếm từ đâu?
+## 7. Discovery: where do counting inputs come from?
 
-Không nên đếm copies bằng một phương pháp duy nhất. Kết hợp **inventory APIs, data lineage, creation/deletion events, retention systems và reconciliation**.
+Never count copies via one method alone. Combine **inventory APIs, data lineage, creation/deletion events, retention systems, and reconciliation**.
 
-| Nguồn discovery | Copy có thể tìm thấy | Giới hạn |
+| Discovery source | Copies found | Limitations |
 |---|---|---|
-| Database catalogs/managed DB APIs | Replicas, clones, snapshots, restore resources | Không thấy exports đã tải về |
-| Object storage APIs | Objects, versions, replicas, lifecycle | Có thể thiếu recipient/download |
-| File/collaboration SaaS | Files, folders, links, versions | Permissions khác stored copies |
-| Cloud IAM/resource inventory | Shared snapshots, account grants | Không đủ xác định data content |
-| Container/Kubernetes | Volumes, PV, VolumeSnapshots, images | Backend storage/backup ngoài cluster |
-| CI/CD providers | Build artifacts, screenshots, logs, caches | Runner/device copies và provider retention |
-| Git/repository APIs | Repo versions, files, binary artifacts | Forks/mirrors ngoài quyền |
-| Data warehouse/BI | Tables, materialized views, extracts | Views ảo và caching cần phân biệt |
-| Kafka/queues | Topics/retained streams, DLQ, archives | Số event != số dataset copies |
-| APM/SIEM | Raw/derived log representations | Vendor retention và exporter copies |
-| Vendor management/DPA | Known third-party recipients | Contract có thể không nêu per-copy locations |
-| Data pipeline lineage | Source→target transformations | Không tự xác nhận target còn tồn tại |
-| Endpoint management | Managed local files/volumes trong scope | Không được tùy ý đọc thiết bị cá nhân |
-| Deletion receipts | Target đã được vendor xử lý | Semantics và scope cần kiểm |
-| Backup catalogs | Restore points, replicas, retention | Không đồng nghĩa backup đã được physical purge |
+| Database catalogs/managed DB APIs | Replicas, clones, snapshots, restore resources | Misses downloaded exports |
+| Object storage APIs | Objects, versions, replicas, lifecycles | May miss recipients/downloads |
+| File/collaboration SaaS | Files, folders, links, versions | Permissions differ from stored copies |
+| Cloud IAM/resource inventory | Shared snapshots, account grants | Insufficient to know data content |
+| Containers/Kubernetes | Volumes, PVs, VolumeSnapshots, images | Storage/backups outside cluster |
+| CI/CD providers | Build artifacts, screenshots, logs, caches | Runner/device copies and provider retention |
+| Git/repository APIs | Repo versions, files, binary artifacts | Forks/mirrors outside control |
+| Data warehouse/BI | Tables, materialized views, extracts | Virtual views vs caching need separation |
+| Kafka/queues | Topics/retained streams, DLQs, archives | Event count ≠ dataset copy count |
+| APM/SIEM | Raw/derived log representations | Vendor retention and exporter copies |
+| Vendor management/DPA | Known third-party recipients | Contracts may omit per-copy locations |
+| Data pipeline lineage | Source→target transformations | Does not prove target still exists |
+| Endpoint management | In-scope managed local files/volumes | Cannot arbitrarily scan personal devices |
+| Deletion receipts | Targets handled by vendors | Semantics and scope require verification |
+| Backup catalogs | Restore points, replicas, retention | Does not imply physical purge |
 
-### 7.1. Phân biệt nguồn **authoritative** và nguồn **suy luận**
+### 7.1. Distinguish **authoritative** from **inferred** sources
 
-Một cloud API xác nhận resource hiện hữu có giá trị khác một event “export requested”. Một workflow ticket nói “file đã xóa” có giá trị khác xác nhận resource không còn qua provider API. Gắn evidence type và confidence, không ép cùng certainty.
+A cloud API confirming a resource exists differs from an "export requested" event. A workflow ticket stating "file deleted" differs from confirming absence via provider APIs. Tag evidence type and confidence rather than treating all certainty as equal.
 
-### 7.2. Không dùng data scanner tạo thêm bản sao
+### 7.2. Scanners must not create new copies
 
-Một scanner tải raw customer DB về máy phân tích để đếm copies có thể biến bản thân monitoring thành nguồn tạo copy mới. Ưu tiên metadata APIs, manifests, fingerprints được phép, aggregate counters và kiểm tra classification tại source. Nếu phải inspect content, làm trong protected scope và không log/export dữ liệu thô.
+A scanner downloading a raw customer DB onto an analysis machine to count copies turns monitoring itself into a copy generator. Prefer metadata APIs, manifests, authorized fingerprints, aggregate counters, and in-place classification checks. When content inspection is required, execute in protected scope without logging/exporting raw data.
 
-### 7.3. Phạm vi thẩm quyền trên thiết bị nhân viên
+### 7.3. Authority limits on employee devices
 
-Chỉ kiểm tra managed workspaces hoặc endpoint inventories trong quyền và chính sách đã được chấp thuận. Không quét toàn bộ ổ đĩa/ảnh/đám mây cá nhân để tìm bản sao nếu không có thẩm quyền. Unknown local copies cần được báo là gap, không lấy đó làm lý do xâm phạm dữ liệu cá nhân của nhân viên.
+Inspect only managed workspaces or endpoint inventories within approved scope and policy. Never scan entire personal drives/photos/personal clouds to find copies without legal authority. Unobservable local copies must be reported as a gap, never used to justify intruding on employee personal data.
 
-## 8. Trạng thái vòng đời của một bản sao
+## 8. Lifecycle states of a data copy
 
-Một copy có thể tồn tại nhưng không còn được dùng, đang được xóa, hoặc được giữ hợp lệ. Metric phải giữ thông tin này, không chỉ tổng counts.
+A copy may exist while unused, pending deletion, or validly retained. Metrics must preserve this state rather than publishing bare totals.
 
 ~~~text
 CREATION_REQUESTED
@@ -334,27 +334,27 @@ CREATION_REQUESTED
   -> VERIFIED_DELETED_FOR_DECLARED_SCOPE
 ~~~
 
-Các nhánh khác gồm `RETAINED_WITH_REASON`, `ON_LEGAL_HOLD`, `OWNER_UNKNOWN`, `COPY_LOCATION_UNKNOWN`, `PARTIALLY_VERIFIED` và `FAILED_NEEDS_REVIEW`.
+Other branches include `RETAINED_WITH_REASON`, `ON_LEGAL_HOLD`, `OWNER_UNKNOWN`, `COPY_LOCATION_UNKNOWN`, `PARTIALLY_VERIFIED`, and `FAILED_NEEDS_REVIEW`.
 
-### 8.1. Đếm những trạng thái nào?
+### 8.1. Which states are counted?
 
-Nếu metric là **currently retained logical copies**, thường đếm `ACTIVE`, `RETAINED_WITH_REASON`, `ON_HOLD`, `PENDING_DELETE` và những copies đã được quan sát còn tồn tại. Không xóa một copy khỏi count chỉ khi `DELETE_REQUESTED` hoặc API trả `202 Accepted`.
+If the metric is **currently retained logical copies**, typically count `ACTIVE`, `RETAINED_WITH_REASON`, `ON_HOLD`, `PENDING_DELETE`, and copies observed still existing. Never drop a copy from counts solely upon `DELETE_REQUESTED` or `202 Accepted`.
 
-### 8.2. Xóa logical copy và xóa physical bytes không đồng thời
+### 8.2. Logical deletion and physical byte erasure are not simultaneous
 
-Một object bị hidden bởi delete marker, một DB snapshot API trả success hoặc một SaaS contact bị soft-deleted có thể vẫn có versions/backups/recycle bins. Vì vậy cần phân biệt **logical visibility**, **active copy retained**, **physical storage version**, **provider declaration** và **deletion scope verified**.
+An object hidden by a delete marker, a DB snapshot API returning success, or a soft-deleted SaaS contact may retain versions/backups/recycle bins. Separate **logical visibility**, **active copy retained**, **physical storage version**, **provider declaration**, and **deletion scope verified**.
 
-### 8.3. Một copy được giữ theo hold vẫn phải hiển thị
+### 8.3. Copies under legal hold remain visible
 
-Không loại bản sao bị legal hold khỏi total count chỉ vì không đủ điều kiện xóa. Gắn state/exception để người xem biết vì sao số bản sao còn tồn tại và quyền truy cập có được thu hẹp hay không.
+Do not exclude held copies from total counts simply because they are ineligible for deletion. Tag the state/exception so viewers understand why copies persist and whether access was narrowed.
 
-### 8.4. Không tự gộp “unknown” với “pending”
+### 8.4. Do not merge "unknown" into "pending"
 
-`PENDING_DELETE` là copy đã biết và đã có yêu cầu xử lý. `UNKNOWN_COPY_SCOPE` là chưa biết số bản hoặc recipient. Chỉ số "pending 3" và "unknown vendor scope" có ý nghĩa khác nhau; metric phải nêu riêng.
+`PENDING_DELETE` is a known copy with an active disposition request. `UNKNOWN_COPY_SCOPE` means copy counts or recipients are unknown. "3 pending" and "unknown vendor scope" mean very different things; keep them separate.
 
-## 9. Các chỉ số trọng tâm và công thức minh họa
+## 9. Core metrics and illustrative formulas
 
-Đặt `D` là tập source datasets trong scope, `C(d,t)` là tập copy identities **đã được xác minh và còn trong các trạng thái được tính** của dataset `d` tại thời điểm `t`. Các công thức dưới đây là measurement design, không phải SQL/PromQL trực tiếp.
+Let `D` be the set of in-scope source datasets and `C(d,t)` be the set of copy identities **verified and in countable states** for dataset `d` at time `t`. These formulas represent measurement design, not direct SQL/PromQL.
 
 ### 9.1. Data copy count
 
@@ -362,7 +362,7 @@ Không loại bản sao bị legal hold khỏi total count chỉ vì không đ�
 \operatorname{CopyCount}(d,t)=|\operatorname{distinct}(C(d,t))|
 \]
 
-Nếu cùng một copy có hai discovery events, chỉ tính một lần theo stable identity.
+If one copy has two discovery events, count it once by stable identity.
 
 ### 9.2. Non-source copy count
 
@@ -371,7 +371,7 @@ Nếu cùng một copy có hai discovery events, chỉ tính một lần theo st
 |\{c\in C(d,t): c.\mathrm{isSource}=\mathrm{false}\}|
 \]
 
-Giúp phân biệt source chính với số copies phát sinh. Nếu không xác định được source hoặc multi-master architecture, ghi `SOURCE_IDENTITY_REVIEW` thay vì tự chọn.
+Separates primary sources from spawned copies. When source identity is unclear or multi-master, record `SOURCE_IDENTITY_REVIEW` instead of guessing.
 
 ### 9.3. Copy amplification factor
 
@@ -381,25 +381,25 @@ Giúp phân biệt source chính với số copies phát sinh. Nếu không xác
      {\operatorname{SourceCount}(d,t)}
 \]
 
-Khi source count=1 thì amplification = copy count. Nếu source count=0 hoặc metric định nghĩa multi-source/dedup khác, không chia cho 0; trả `N/A` và review contract. Không cộng chỉ số factor trung bình bừa bãi mà bỏ qua trọng số/coverage.
+When source count = 1, amplification equals copy count. If source count = 0 or the metric defines multi-source/dedup differently, never divide by 0; return `N/A` and review the contract. Never average amplification factors blindly without weights/coverage.
 
 ### 9.4. Copies by risk or status
 
-Các lát cắt thường hữu ích:
+Useful slices:
 
-- `active_copy_count`: copies đang active/phục vụ purpose.
-- `expired_copy_count`: copies đã quá approved retention mà không có hold/exemption đúng.
-- `unapproved_copy_count`: copies đã biết không có approval hợp lệ.
-- `orphan_copy_count`: thiếu owner/source/purpose mapping.
-- `third_party_copy_count`: known recipient copies ở ngoài phạm vi tổ chức.
-- `sensitive_copy_count`: copies có classification thuộc mức được policy định nghĩa nhạy cảm.
-- `pending_delete_count`: copies đã yêu cầu xóa nhưng chưa đủ evidence.
-- `held_copy_count`: copies retained do legal/records/DR obligation.
-- `unknown_scope_count`: number of inventory targets/provider accounts chưa đánh giá, **không phải số copies thực**.
+- `active_copy_count`: copies actively serving approved purposes.
+- `expired_copy_count`: copies past approved retention without valid hold/exemption.
+- `unapproved_copy_count`: known copies lacking valid approval.
+- `orphan_copy_count`: missing owner/source/purpose mapping.
+- `third_party_copy_count`: known recipient copies outside organizational boundaries.
+- `sensitive_copy_count`: copies classified at policy-defined sensitive tiers.
+- `pending_delete_count`: copies with deletion requested awaiting sufficient evidence.
+- `held_copy_count`: copies retained under legal/records/DR obligations.
+- `unknown_scope_count`: number of unassessed inventory targets/provider accounts — **not actual copy counts**.
 
-### 9.5. Coverage kèm số đếm
+### 9.5. Coverage paired with counts
 
-Một tỷ lệ bao phủ inventory đơn giản:
+A simple inventory coverage ratio:
 
 \[
 \operatorname{Coverage}(t)=
@@ -407,37 +407,36 @@ Một tỷ lệ bao phủ inventory đơn giản:
      {\text{all known in-scope inventory targets}}
 \]
 
-Tỷ lệ này đo coverage **trong các targets đã biết**, không bảo đảm không có shadow IT/unregistered vendor. Cần công bố phạm vi và nguồn tìm unknown assets.
+This measures coverage **within known targets**, without guaranteeing zero shadow IT/unregistered vendors. Disclose scope and unknown-asset discovery sources.
 
-### 9.6. Trend phải giải thích thay đổi định nghĩa
+### 9.6. Trends must explain definition changes
 
-`CopyCount` tăng có thể do phát hiện thêm vendor cũ, không do dữ liệu mới được sao chép. Giảm có thể do mất quyền scan, không do xóa. Dashboard nên phân biệt **newly created**, **newly discovered historical**, **verified deleted**, **reclassified**, **deduplicated** và **temporarily unobservable**.
+`CopyCount` rising can stem from discovering an old vendor rather than new copying. Drops can stem from lost scan permissions rather than deletion. Dashboards should separate **newly created**, **newly discovered historical**, **verified deleted**, **reclassified**, **deduplicated**, and **temporarily unobservable**.
 
+## 10. Classification and risk levels: not all copies are equal
 
-## 10. Phân loại và mức độ rủi ro: một bản sao không giống bản sao khác
-
-Một số bản sao tồn tại hợp lệ trong vault backup hạn quyền, một số là CSV trên public link hoặc dữ liệu khách ở laptop không quản lý. Tổng số copies đơn thuần không thể phản ánh thứ tự xử lý.
+Some copies sit safely in restricted backup vaults; others are CSVs on public links or customer data on unmanaged laptops. Raw copy totals cannot dictate remediation priority.
 
 ### 10.1. Risk dimensions
 
-| Yếu tố | Câu hỏi phân tích |
+| Factor | Analytical question |
 |---|---|
-| Classification | Có PII, credentials, tài chính, dữ liệu hợp đồng hoặc free text? |
-| Purpose | Copy còn phục vụ mục đích được duyệt không? |
-| Recipient | Internal restricted, third party, public, unknown? |
-| Effective access | Access được giới hạn theo tenant/role hay rộng hơn? |
-| Transformation | Raw, masked, pseudonymized, aggregate hay genuinely anonymized? |
-| Volume | Full dataset, 10 rows hay vài field? |
-| Duration | Giữ bao lâu, có quá hạn hay hold? |
-| Recoverability | Copy có thể restore, replay hoặc download? |
-| Replication | Có versions, subprocessor, replicas hoặc offline copies? |
-| Assurance | API verified, provider attestation, inferred hay unknown? |
-| Deletion scope | Có thể xóa chọn lọc hay shared physical storage? |
-| Data freshness | Copy chứa dữ liệu đã xóa/label đã nâng mức? |
+| Classification | Contains PII, credentials, financial, contract, or free-text data? |
+| Purpose | Does the copy still serve an approved purpose? |
+| Recipient | Internal restricted, third party, public, or unknown? |
+| Effective access | Restricted by tenant/role or broader? |
+| Transformation | Raw, masked, pseudonymized, aggregate, or genuinely anonymized? |
+| Volume | Full dataset, 10 rows, or a few fields? |
+| Duration | How long retained; expired or on hold? |
+| Recoverability | Can the copy be restored, replayed, or downloaded? |
+| Replication | Versions, subprocessors, replicas, or offline copies? |
+| Assurance | API verified, provider attested, inferred, or unknown? |
+| Deletion scope | Selective deletion possible vs shared physical storage? |
+| Data freshness | Does copy hold deleted records or pre-upgrade labels? |
 
-### 10.2. Số copies và weighted exposure không được trộn
+### 10.2. Copy counts and weighted exposure must not be mixed
 
-Có thể lập `risk_weighted_copy_score` do tổ chức định nghĩa, ví dụ raw-confidential-external có mức đánh giá cao hơn synthetic fixture nội bộ. Nhưng đây là **điểm rủi ro nội bộ**, không phải count đơn vị copies. Báo riêng:
+An organization can define `risk_weighted_copy_score`, e.g., weighting raw-confidential-external higher than internal synthetic fixtures. That is an **internal risk score**, not a copy unit count. Report separately:
 
 ~~~text
 known_copy_count = 18 logical copies
@@ -447,32 +446,32 @@ inventory_coverage = 90% of known targets
 critical_unknown_provider_scopes = 2
 ~~~
 
-Số liệu chỉ minh họa. Không gọi `57` là “57 bản sao”, không đặt trọng số rồi kết luận mặc định rằng nó phản ánh risk thực nếu chưa hiệu chỉnh và kiểm nghiệm.
+Figures are illustrative only. Never call `57` "57 copies," and never claim arbitrary weights reflect true risk without calibration and validation.
 
-### 10.3. Data minimization ở mức sao chép
+### 10.3. Data minimization at the copy level
 
-Một non-source copy có thể được giảm bằng:
-- Không tạo export nếu recipient chỉ cần API query scoped.
-- Chỉ xuất allowed columns/rows/time range.
-- Thay raw production bằng synthetic data trong development/testing.
-- Sử dụng ephemeral workspace và TTL.
-- Gộp trùng copies không cần nếu không phá isolation/purpose.
-- Xóa/archive theo retention đúng điều kiện.
-- Hạn chế logs/headers/AI prompts và SDK auto-capture.
-- Quản trị downstream recipient và subprocessor copies.
+Non-source copies can be reduced by:
+- Skipping export creation when recipients need only scoped API queries.
+- Exporting only allowed columns/rows/time ranges.
+- Replacing raw production data with synthetic data in dev/test.
+- Using ephemeral workspaces with TTLs.
+- Consolidating redundant copies without breaking isolation/purpose.
+- Deleting/archiving conditionally per retention schedules.
+- Restricting logs/headers/AI prompts and SDK auto-capture.
+- Governing downstream recipient and subprocessor copies.
 
-### 10.4. Không tối ưu mù theo số lượng nhỏ nhất
+### 10.4. Never optimize blindly toward the lowest count
 
-Giảm từ ba DR backups xuống một có thể làm hỏng recovery point objectives. Xóa retention-held logs có thể phá yêu cầu pháp lý/điều tra. **Chỉ tối ưu những bản sao không còn mục đích hoặc vượt scope** sau approval và dependency review; các bản sao cần giữ phải được ghi rõ lý do.
+Cutting three DR backups to one can violate recovery point objectives. Deleting retention-held logs can violate legal/forensic requirements. **Optimize only copies past purpose or outside scope** after approval and dependency checks; document reasons for retained copies.
 
-## 11. Purpose và recipient mapping cho copy metrics
+## 11. Purpose and recipient mapping for copy metrics
 
-### 11.1. Mỗi copy phải trả lời được “để làm gì”
+### 11.1. Every copy must answer "what is it for?"
 
-| Copy | Purpose mẫu | Điều kiện giới hạn |
+| Copy | Sample purpose | Constraint conditions |
 |---|---|---|
-| Primary DB | Operational transactions | RLS và authz |
-| Read replica | Read scaling/HA | Approved regions và IAM |
+| Primary DB | Operational transactions | RLS and authz |
+| Read replica | Read scaling/HA | Approved regions and IAM |
 | DR backup | Restore | Retention/recovery objectives |
 | BI extract | Approved reporting | Projection, small-group controls |
 | QA dataset | Regression testing | Synthetic/masked, TTL |
@@ -481,32 +480,32 @@ Giảm từ ba DR backups xuống một có thể làm hỏng recovery point obj
 | Kafka event archive | Event replay/operations | Data minimization, retention |
 | SIEM logs | Security monitoring | No raw credentials/PII |
 | AI evaluation dataset | Approved evaluation | Consent/purpose, restricted recipients |
-| Search index | Authorized search | Field/row permissions và deletion gates |
+| Search index | Authorized search | Field/row permissions and deletion gates |
 
-Một copy cùng format có thể phục vụ nhiều mục đích hợp lệ, nhưng phải tách những use cases và quyền; không lấy “có một purpose bất kỳ” làm căn cứ giữ toàn bộ dữ liệu vô hạn.
+A copy in the same format may serve multiple valid purposes, yet separate those use cases and permissions; never use "has some purpose" to justify keeping all data indefinitely.
 
-### 11.2. Không dùng owner làm proxy cho approved purpose
+### 11.2. Do not use owner as a proxy for approved purpose
 
-Một database owned by QA chưa chắc được phép giữ production customer data; một vendor có hợp đồng chưa chắc được phép nhận toàn bộ profile. Metric `unapproved_copy_count` dựa **approval và actual data/recipient scope**, không chỉ owner hoặc hợp đồng tổng.
+A database owned by QA is not automatically authorized to hold production customer data; a contracted vendor is not automatically authorized to receive full profiles. `unapproved_copy_count` depends on **approval and actual data/recipient scope**, not just owner or master contract existence.
 
-### 11.3. Theo dõi purpose transitions
+### 11.3. Tracking purpose transitions
 
-Khi incident đóng hoặc regression test kết thúc, copy có thể chuyển từ `ACTIVE` sang `ELIGIBLE_FOR_DISPOSITION`. Một phép đếm hữu ích theo dõi copies **sau ngày đóng purpose** và thời gian tồn tại tới verification; không chỉ nhìn tuổi file.
+When an incident closes or regression tests finish, copies transition from `ACTIVE` to `ELIGIBLE_FOR_DISPOSITION`. Track copies **past purpose-end date** and time to verified disposition, not merely file age.
 
 ### 11.4. Shared multi-purpose copies
 
-Một shared analytics warehouse chứa data nhiều teams không thể tự xóa toàn warehouse khi một purpose kết thúc. Có thể cần targeted deletion, restricted views hoặc restructure per-purpose datasets. Measurement contract nên ghi **shared target** và purpose relationships để không xử lý sai.
+A shared analytics warehouse holding multiple teams' data cannot be wiped wholesale when one purpose ends. Use targeted deletion, restricted views, or per-purpose dataset separation. Measurement contracts should record **shared targets** and purpose relationships to avoid mishandling.
 
-## 12. Multi-tenant data copies và phạm vi quyền
+## 12. Multi-tenant data copies and access boundaries
 
-Một single backup hoặc CSV có thể chứa tenants A/B/C. Nếu người dùng hỏi "có bao nhiêu copies dữ liệu của tenant A?", không phải cứ nhìn `copy_ref` là biết.
+A single backup or CSV may hold tenants A/B/C. When someone asks "how many copies of Tenant A's data exist?", inspecting `copy_ref` alone is insufficient.
 
-### 12.1. Hai metric khác nhau
+### 12.1. Two distinct metrics
 
-- **Global copy entity count**: mỗi logical copy target tính một lần bất kể chứa bao nhiêu tenants.
-- **Tenant-to-copy membership count**: với mỗi tenant T, đếm những copy targets có dữ liệu của T.
+- **Global copy entity count**: each logical copy target counted once regardless of how many tenants it holds.
+- **Tenant-to-copy membership count**: for each tenant T, counts copy targets holding T's data.
 
-Tổng tenant-copy memberships có thể lớn hơn global copy count do một copy chứa nhiều tenants. Không cộng hai metric mà không giải thích grain.
+The sum of tenant-copy memberships can exceed the global copy count when one copy spans multiple tenants. Never sum membership counts without explaining the grain.
 
 ### 12.2. Example
 
@@ -521,37 +520,37 @@ Tenant B copy membership = 2 (C1, C3)
 Sum of tenant memberships = 4, not 3
 ~~~
 
-### 12.3. Tránh lộ thông tin tenant khác trong metrics
+### 12.3. Prevent cross-tenant leakage inside metrics
 
-Một tenant không nên được xem copy IDs, names, regions, retention/legal hold hoặc recipient của tenant khác. Dùng trusted authorization, data aggregation và scope filters trên server. Metric dashboard cũng là một data product cần classification và access control.
+One tenant must never view another tenant's copy IDs, names, regions, retention/legal holds, or recipients. Enforce trusted authorization, data aggregation, and server-side scope filters. Metric dashboards themselves are data products requiring classification and access control.
 
-### 12.4. Không tin tenant header do client tự khai
+### 12.4. Never trust client-supplied tenant headers
 
-Nếu app/API nhận `X-Tenant-Id` từ client, kiểm nó với trusted identity và resource membership trước khi trả numbers. Một copy list có thể tiết lộ sự tồn tại của data assets dù không trả nội dung.
+If an app/API receives `X-Tenant-Id` from a client, verify it against trusted identity and resource membership before returning counts. Even a list of copy names can disclose asset existence without returning payloads.
 
-## 13. Events tạo và xóa copy: instrumentation ở điểm phát sinh
+## 13. Copy creation and deletion events: instrumenting at the source
 
-Đếm cuối kỳ bằng quét inventory có thể không bắt kịp bản sao vừa tạo/xóa. Thêm **copy lifecycle events** tại nơi tạo hoặc nhận dữ liệu để cập nhật gần thời gian thực.
+End-of-period inventory scans can miss short-lived copies created and deleted in between. Emit **copy lifecycle events** where data is created or received for near-real-time updates.
 
-### 13.1. Các sự kiện nên có
+### 13.1. Recommended events
 
-- `copy.create.requested` — job yêu cầu tạo copy; chưa đếm là materialized.
-- `copy.materialized` — target existence được xác minh.
-- `copy.shared` — mở recipient/access path; không luôn tạo data copy.
-- `copy.transform.completed` — derivative representation được lưu.
-- `copy.restore.completed` — tạo restored database hoặc environment mới.
-- `copy.transfer.acknowledged` — bên nhận báo đã tiếp nhận; cần map copy state.
-- `copy.retention.reviewed` — thay mục đích/giữ/xóa.
-- `copy.delete.requested` — gửi deletion, vẫn chưa bỏ khỏi retained count.
-- `copy.delete.acknowledged` — provider phản hồi theo semantics.
-- `copy.logical_absence.verified` — không còn qua path được kiểm.
-- `copy.deletion_scope.verified` — hoàn tất target-level controls theo declared scope.
-- `copy.discovered.historical` — phát hiện copy vốn đã có từ trước.
-- `copy.owner.or_lineage.changed` — metadata thay đổi, không tạo copy mới.
-- `copy.inventory.unknown` — adapter thiếu coverage.
-- `copy.recreated.by_restore` — dữ liệu hồi sinh cần review.
+- `copy.create.requested` — job requested copy creation; not yet counted as materialized.
+- `copy.materialized` — target existence verified.
+- `copy.shared` — recipient/access path opened; does not always create a data copy.
+- `copy.transform.completed` — derived representation persisted.
+- `copy.restore.completed` — new restored database or environment created.
+- `copy.transfer.acknowledged` — recipient confirmed receipt; map copy state.
+- `copy.retention.reviewed` — purpose/retention/deletion updated.
+- `copy.delete.requested` — deletion dispatched; still remains in retained count.
+- `copy.delete.acknowledged` — provider responded per semantics.
+- `copy.logical_absence.verified` — absent along tested paths.
+- `copy.deletion_scope.verified` — target-level controls completed for declared scope.
+- `copy.discovered.historical` — pre-existing copy newly discovered.
+- `copy.owner.or_lineage.changed` — metadata changed; does not create a new copy.
+- `copy.inventory.unknown` — adapter lacks coverage.
+- `copy.recreated.by_restore` — resurrected data requiring review.
 
-### 13.2. Sự kiện JSON có cấu trúc
+### 13.2. Structured JSON event
 
 ~~~json
 {
@@ -575,21 +574,21 @@ Nếu app/API nhận `X-Tenant-Id` từ client, kiểm nó với trusted identit
 }
 ~~~
 
-### 13.3. Không để sự kiện tạo bản sao mới
+### 13.3. Events must not spawn new copies
 
-Event logs không được chứa full CSV, SQL query result, bearer token, signed URL, email hoặc customer payload. Một copy system có thể phát sinh nhiều events và tự copy sensitive data vào SIEM nếu thiết kế sơ sài. Dùng metadata allowlist và opaque refs.
+Event logs must never contain full CSVs, SQL query results, bearer tokens, signed URLs, emails, or customer payloads. A copy-tracking system emits many events and can leak sensitive data into SIEM if poorly designed. Use metadata allowlists and opaque refs.
 
-### 13.4. Dedupe, idempotency và out-of-order
+### 13.4. Dedup, idempotency, and out-of-order delivery
 
-Một provider gửi lại webhook hoặc job retry có thể tạo duplicate events cho cùng copy. Registry updates dùng stable `copy_ref`, event ID, resource version và idempotent state transition. Khi `delete.verified` đến trước `create.materialized` do network, không đảo trạng thái bằng thứ tự nhận tùy tiện; reconcile current provider state.
+Provider webhook retries or job retries emit duplicate events for the same copy. Registry updates must use stable `copy_ref`, event ID, resource version, and idempotent state transitions. When `delete.verified` arrives before `create.materialized` over the network, never flip states by arbitrary arrival order; reconcile current provider state.
 
-### 13.5. Sự kiện không thay inventory
+### 13.5. Events do not replace inventory scans
 
-Sự kiện `transfer.acknowledged` không cho biết vendor đã tạo bao nhiêu internal replicas. Sự kiện `delete.requested` không chứng minh dữ liệu không còn. Event path hỗ trợ freshness; **periodic discovery/reconciliation** làm nguồn kiểm chứng trạng thái.
+`transfer.acknowledged` does not reveal how many internal replicas a vendor created. `delete.requested` does not prove data is gone. Events improve freshness; **periodic discovery/reconciliation** remains the source of state verification.
 
-## 14. Reconciliation: ảnh chụp inventory và luồng events
+## 14. Reconciliation: inventory snapshots and event streams
 
-### 14.1. Kiến trúc dữ liệu
+### 14.1. Data architecture
 
 ~~~mermaid
 flowchart TD
@@ -606,186 +605,185 @@ flowchart TD
   K --> F
 ~~~
 
-### 14.2. Quy trình reconciliation
+### 14.2. Reconciliation workflow
 
-1. Resolve provider account, workspace, region và quyền inventory.
-2. Quét resources có pagination và API rate-limit controls.
-3. Map resource IDs/version tới copy identities hiện có.
-4. Tìm các bản mới và ghi `DISCOVERED_HISTORICAL` nếu không biết create time chính xác.
-5. Đối chiếu lifecycle, source lineage, owner, classification và purpose.
-6. Với copy không thấy, **không xóa registry ngay**; phân biệt đã xóa, mất quyền, API lỗi, move/rename hoặc provider eventual consistency.
-7. Kiểm details có thể cần per-resource scan, object versions, replicas, snapshots.
-8. Ghi scan timestamp, completeness, errors và policy version.
-9. Recompute stock metrics có snapshot ID, tránh trộn scans không đồng thời.
-10. Escalate unknown/overretention/unapproved copies theo policy.
+1. Resolve provider accounts, workspaces, regions, and inventory permissions.
+2. Scan resources with pagination and API rate-limit controls.
+3. Map resource IDs/versions to existing copy identities.
+4. Identify newly found copies and mark `DISCOVERED_HISTORICAL` if exact creation time is unknown.
+5. Reconcile lifecycle, source lineage, owner, classification, and purpose.
+6. For unspotted copies, **do not delete from the registry immediately**; distinguish deleted, lost permissions, API failure, move/rename, and provider eventual consistency.
+7. Inspect details via per-resource scans: object versions, replicas, snapshots.
+8. Record scan timestamp, completeness, errors, and policy version.
+9. Recompute stock metrics with a `snapshot ID`, avoiding mixing asynchronous scans.
+10. Escalate unknown/overretention/unapproved copies per policy.
 
-### 14.3. Missing from listing không đồng nghĩa deleted
+### 14.3. Missing from listing ≠ deleted
 
-Cloud API có thể trả không đầy đủ vì scope IAM hoặc pagination; SaaS có thể ẩn archived/recycle-bin items; local device có thể offline. `NOT_OBSERVED` khác `VERIFIED_DELETED`. Cần deletion receipt, provider operation status, version-aware checks và copy-specific semantics.
+Cloud APIs may omit items due to IAM scope or pagination; SaaS may hide archived/recycle-bin items; local devices may be offline. `NOT_OBSERVED` differs from `VERIFIED_DELETED`. Require deletion receipts, provider operation status, version-aware checks, and copy-specific semantics.
 
-### 14.4. Scan window và consistent snapshot
+### 14.4. Scan windows and consistent snapshots
 
-Nếu inventory quét từ 09:00 đến 09:20, một copy tạo lúc 09:10 có thể xuất hiện ở resource group nhưng thiếu trong bảng nguồn. Đừng ghi metric tại 09:00 như thể đã nhất quán toàn tổ chức. Giữ `scan_started_at`, `scan_completed_at`, per-target freshness và dùng watermarks/point-in-time semantics nếu provider hỗ trợ.
+If inventory scans run from 09:00 to 09:20, a copy created at 09:10 may appear in one resource group while missing from the source table. Do not stamp the metric at 09:00 as globally consistent. Store `scan_started_at`, `scan_completed_at`, per-target freshness, and watermarks/point-in-time semantics where supported.
 
-### 14.5. Sự thiếu đồng bộ là chất lượng dữ liệu đo lường
+### 14.5. Desynchronization is a measurement quality signal
 
-Nếu event count nói 500 copies nhưng resource catalog có 480, cần điều tra duplicate events, unmaterialized requests, deleted objects hoặc missed scans. Không “chọn số nhỏ hơn” để làm dashboard đẹp.
+If event counts say 500 copies while the resource catalog lists 480, investigate duplicate events, unmaterialized requests, deleted objects, or missed scans. Never "pick the smaller number" to make dashboards look cleaner.
 
-## 15. Cloud object storage, versions và replication
+## 15. Cloud object storage, versions, and replication
 
-### 15.1. Một key có nhiều phiên bản
+### 15.1. One key with multiple versions
 
-Object storage versioning cho phép current version, noncurrent versions và delete markers. Một lệnh delete có thể chỉ tạo delete marker hoặc ẩn current view, không xóa mọi retained versions. Nếu metric đếm `stored object versions`, cần truy vấn versions đúng provider semantics; nếu đếm `logical dataset copy`, các versions cần là child/version entities theo contract.
+Object storage versioning supports current versions, noncurrent versions, and delete markers. A delete command may only insert a delete marker or hide the current view without purging retained versions. If measuring `stored object versions`, query versions per provider semantics; if measuring `logical dataset copy`, model versions as child/version entities per contract.
 
-### 15.2. Replication và cross-region
+### 15.2. Replication and cross-region
 
-Một object tại region A được replicated sang region B có thể là hai physical storage targets, nhưng một logical data product. Nếu đếm data-copy locations theo region thì là hai, nếu tính source dataset representations thì có thể là một dataset với replication factor 2. Báo tên metric rõ.
+An object in Region A replicated to Region B is two physical storage targets, yet one logical data product. Counting data-copy locations by region gives two; counting source dataset representations may give one dataset with replication factor 2. Name metrics clearly.
 
-### 15.3. Data copies do sharing và download
+### 15.3. Data copies from sharing and downloads
 
-Presigned URLs hoặc public links không nhất thiết tạo storage copy trong provider. Nhưng mỗi external download có thể tạo bản sao trong thiết bị người nhận mà provider không thấy. Đừng nhân bản logical copy count theo số links; theo dõi `external_download_observed_count` như một exposure signal riêng và đánh dấu external copy footprint unknown khi cần.
+Presigned URLs or public links do not create storage copies inside the provider. Yet each external download can create a recipient-device copy invisible to the provider. Never multiply logical copy count by link count; track `external_download_observed_count` as a separate exposure signal and flag external copy footprint as unknown where needed.
 
 ### 15.4. Backend block deduplication
 
-Cloud provider có thể dedupe physical blocks giữa snapshots; do đó `snapshot_count×snapshot_size` không tự bằng physical bytes lưu. Nếu cần chi phí/dung lượng, dùng provider bytes/storage-class billing metrics riêng, không suy physical costs từ logical copy count.
+Cloud providers may deduplicate physical blocks across snapshots; thus `snapshot_count × snapshot_size` does not equal stored physical bytes. For cost/capacity, use provider billed bytes/storage-class metrics separately rather than inferring physical costs from logical copy counts.
 
-### 15.5. Object lock và legal hold
+### 15.5. Object locks and legal holds
 
-Một object version đang retention locked là **copy còn được giữ** và phải xuất hiện trong count. Không coi nó là unnecessary chỉ vì tuổi lớn; xác minh hold/retention validity. Khi hết hạn, lifecycle deletion cần evidence; status may be pending.
+An object version under retention lock is a **still-retained copy** and must remain in counts. Never treat it as unnecessary solely due to age; verify hold/retention validity. Once expired, lifecycle deletion requires evidence; status may remain pending.
 
-## 16. Databases, snapshots, clones và PITR
+## 16. Databases, snapshots, clones, and PITR
 
-### 16.1. Physical và logical dependencies
+### 16.1. Physical and logical dependencies
 
-Một managed database có:
+A managed database has:
 - Primary data store.
 - One or more read replicas.
 - Manual snapshots/automated backups.
-- PITR log sequence và restore points.
-- Database clones cho dev/staging.
+- PITR log sequence and restore points.
+- Database clones for dev/staging.
 - Materialized views, full-text search indexes, CDC exports.
 
-Một physical backup chain có thể phục hồi ở nhiều mốc nhưng không đồng nghĩa backend lưu một full dataset copy cho **mỗi phút PITR**. Nếu metric đếm restorable timestamps như copies, số liệu trở nên vô nghĩa về retention/physical copies. Dùng đơn vị riêng `restore_point_count` hoặc `backup_retention_window`.
+A physical backup chain supports restoring to many timestamps, yet does not mean the backend stores a full dataset copy for **every PITR minute**. Counting every restorable timestamp as a copy renders retention/physical counts meaningless. Use separate units like `restore_point_count` or `backup_retention_window`.
 
 ### 16.2. Replica vs backup vs restored clone
 
-| Asset | Mục đích | Đếm thế nào |
+| Asset | Purpose | How to count |
 |---|---|---|
-| Read replica | HA/scaling | Logical/physical replica target theo contract |
-| Snapshot | Restore state | Snapshot identity, không suy full bytes |
-| PITR logs | Recovery timeline | Retention/log metrics riêng |
+| Read replica | HA/scaling | Logical/physical replica target per contract |
+| Snapshot | Restore state | Snapshot identity; do not infer full bytes |
+| PITR logs | Recovery timeline | Separate retention/log metrics |
 | Restored QA DB | Independent test access | New logical copy |
-| Materialized view | Stored derived rows | Derived copy/representation nếu thuộc scope |
-| Nonmaterialized view | Logical query definition | Không mặc định là stored copy |
-| CDC stream | Event records | Stream/materialized topic, messages separate metric |
+| Materialized view | Stored derived rows | Derived copy/representation if in scope |
+| Nonmaterialized view | Logical query definition | Not a stored copy by default |
+| CDC stream | Event records | Stream/materialized topic; messages separate metric |
 
-### 16.3. Chỗ dễ overcount
+### 16.3. Where overcounting occurs
 
-Nếu một restored DB được inventory trong cloud resource list và database catalog, chúng có thể là cùng một target, không hai copies. Dùng canonical resource ID hoặc mapping rules; không đếm mỗi connector record thành một copy.
+If a restored DB appears in both the cloud resource list and database catalog, they are the same target, not two copies. Use canonical resource IDs or mapping rules; never count each connector record as a separate copy.
 
-### 16.4. Chỗ dễ undercount
+### 16.4. Where undercounting occurs
 
-Một DB clone trên laptop QA có thể không nằm trong cloud provider account. Một export file được gửi qua email có thể không liên kết DB resource. Cần lineage từ export and workflow events và registered copies, cùng confidence/unknown metadata.
+A DB clone on a QA laptop won't appear in cloud provider accounts. An exported file emailed out won't link automatically to DB resources. Build lineage from export/workflow events and registered copies, paired with confidence/unknown metadata.
 
 ### 16.5. Test restore/delete state
 
-Nếu một subject được xóa hợp lệ hôm qua nhưng QA restore snapshot tuần trước và chưa áp deletion ledger, copy có thể đang chứa outdated personal records. Copy count vẫn tính target đó, nhưng thêm metric `restore_policy_noncompliant_copy_count` và alert. Không dùng count đơn thuần để thay restore-gate tests.
+If a subject was validly deleted yesterday while QA restores last week's snapshot without applying the deletion ledger, that copy holds outdated personal records. Copy count includes the target, paired with `restore_policy_noncompliant_copy_count` and alerts. Never substitute raw counts for restore-gate tests.
 
-## 17. Local development, CI/CD, Git và test data
+## 17. Local development, CI/CD, Git, and test data
 
-### 17.1. Developer local copies thường không nằm trong inventory chuẩn
+### 17.1. Developer local copies sit outside standard inventories
 
-Dữ liệu có thể ở SQL dumps, Docker volumes, mounted test databases, browser HAR, IDE query cache, notebook checkpoints hoặc encrypted external drives. Không có quyền giám sát không phải bằng chứng không có dữ liệu; ưu tiên **không cấp raw production copies**, synthetic fixtures và approved managed workspaces để giảm unknown.
+Data may sit in SQL dumps, Docker volumes, mounted test databases, browser HARs, IDE query caches, notebook checkpoints, or encrypted external drives. Lacking monitoring authority is not proof of zero data; prioritize **blocking raw production copies**, synthetic fixtures, and approved managed workspaces to shrink unknowns.
 
-### 17.2. CI artifacts và test reports
+### 17.2. CI artifacts and test reports
 
-Một test tạo screenshot, JSON snapshot, heap dump hoặc temporary CSV có thể được upload sang CI provider. Tùy metric contract, mỗi artifact archive là một logical target, hoặc có thể cần track internal files nếu có own retention/sharing. Không đếm test run là một copy khi test không tạo stored artifact.
+A test producing screenshots, JSON snapshots, heap dumps, or temp CSVs may upload them to the CI provider. Per metric contract, each artifact archive is one logical target, or internal files may be tracked if they carry distinct retention/sharing. Never count a test run as a copy if no artifact was stored.
 
-### 17.3. Git history và fork
+### 17.3. Git history and forks
 
-Một PII fixture bị commit vào repository có thể tồn tại trong nhiều commits/branches/forks. Git objects có dedupe, còn forks/remote mirrors là independent data recipients. Xóa file ở HEAD không chứng minh xóa object history hoặc downstream forks. Đếm repo copy locations/known fork targets theo scope, không đếm mỗi commit là full dataset copy trừ khi metric định nghĩa version-specific.
+A PII fixture committed to a repository persists across commits, branches, and forks. Git objects deduplicate internally, while forks/remote mirrors are independent data recipients. Deleting a file at HEAD does not erase object history or downstream forks. Count repo copy locations/known fork targets by scope rather than counting every commit as a full dataset copy unless version-specific.
 
-### 17.4. Container images và volumes
+### 17.4. Container images and volumes
 
-Container dừng không tự xóa named volumes. Image layers có thể giữ SQL dumps hoặc secrets từng được COPY rồi xóa ở lớp sau. Registry inventory, CI cache và local images có copy lifecycle khác nhau; đo copies với identity/retention riêng.
+Stopping a container does not delete named volumes. Image layers can retain SQL dumps or secrets that were `COPY`'d and deleted in a later layer. Registry inventories, CI caches, and local images have distinct lifecycles; track copies with separate identities/retentions.
 
-### 17.5. QA masking không loại bỏ provenance
+### 17.5. QA masking does not erase provenance
 
-Một QA dataset có masked emails nhưng stable IDs hoặc rare features vẫn có thể linkable. Gắn `masked_derived_copy` với classification dựa trên đánh giá, không tự loại khỏi sensitive-copy count.
+A QA dataset with masked emails yet stable IDs or rare features can stay linkable. Tag `masked_derived_copy` with review-based classification rather than excluding it from sensitive-copy counts.
 
-## 18. Logs, brokers, APM và các bản sao telemetry
+## 18. Logs, brokers, APM, and telemetry copies
 
-### 18.1. Log records có thể chứa bản sao dữ liệu cá nhân
+### 18.1. Log records can hold personal data copies
 
-Nếu HTTP middleware tự log full request/response, một bản sao dữ liệu được tạo trong application logs và tiếp tục chuyển sang SIEM, vendor APM và archival storage. Đếm từng log line như full dataset copy có thể làm méo metric; nên đo **log storage location chứa category này**, và metric riêng `sensitive_log_event_count`/`raw_payload_capture_count`.
+If HTTP middleware auto-logs full requests/responses, a copy is written to application logs and forwarded to SIEM, vendor APM, and archival storage. Counting each log line as a full dataset copy distorts metrics; measure **log storage locations containing the category**, plus separate `sensitive_log_event_count`/`raw_payload_capture_count`.
 
-### 18.2. Kafka/AMQP và DLQ
+### 18.2. Kafka/AMQP and DLQs
 
-Một topic có retention 7 ngày, replication factor 3, DLQ và mirror cluster. Hãy phân biệt:
-- Stream/topic logical copy location.
+A topic has 7-day retention, replication factor 3, a DLQ, and a mirror cluster. Distinguish:
+- Logical stream/topic copy location.
 - Physical broker replicas.
-- Số event messages retained.
-- Snapshot/archive/offline export target.
-- Consumer index/warehouse/materialized sink.
+- Retained event message counts.
+- Snapshot/archive/offline export targets.
+- Consumer indexes/warehouses/materialized sinks.
 
-Một event không tự là bản sao của toàn customer dataset; nó có thể chứa một subject ref hoặc một update. Classification và subject footprint phụ thuộc schema/payload.
+One event is not automatically a full customer dataset copy; it may hold one subject ref or update. Classification and subject footprint depend on schema/payload.
 
-### 18.3. APM traces và metric labels
+### 18.3. APM traces and metric labels
 
-Một trace event có raw email trong baggage/span attributes hoặc `user_id` trong high-cardinality metric labels có thể tạo bản sao nhạy cảm tại vendor. Monitoring của `Data copy count` cần tránh tự đưa raw identifiers vào telemetry. Dùng bounded labels như classification band, provider class, state, environment; không dùng `copy_ref`/`customer_email` làm global Prometheus label.
+A trace event carrying raw emails in baggage/span attributes or `user_id` in high-cardinality metric labels creates a sensitive copy at the vendor. Monitoring for `Data copy count` must avoid leaking raw identifiers into telemetry. Use bounded labels (classification band, provider class, state, environment); never use `copy_ref`/`customer_email` as global Prometheus labels.
 
-### 18.4. Log retention và deletion exceptions
+### 18.4. Log retention and deletion exceptions
 
-Security logs có thể có retention hợp lệ; không gán mọi log copy là unnecessary. Tuy nhiên raw credentials/PII có thể không cần cho security detection; dùng structured allowlists, retention và masking. Nếu một subject deletion request liên quan logs, review policy/hold và copy semantics thay vì đơn giản xóa toàn SIEM index.
+Security logs may carry legitimate retention; never label every log copy unnecessary. Yet raw credentials/PII are rarely needed for security detection; enforce structured allowlists, retention, and masking. When a subject deletion request touches logs, review policies/holds and copy semantics rather than wiping an entire SIEM index.
 
-### 18.5. “Một log pipeline” không chắc chỉ có một copy
+### 18.5. "One log pipeline" is rarely one copy
 
-Application log → agent buffer → message queue → SIEM hot index → archive → vendor backup có thể là nhiều persistence targets. Quy tắc đếm cần chọn granularity, không gom tất cả vào một nếu mục tiêu đo nơi cần xóa; cũng không double count ephemeral in-memory buffers không nằm trong scope.
+Application log → agent buffer → message queue → SIEM hot index → archive → vendor backup spans multiple persistence targets. Counting rules must pick the granularity rather than lumping everything into one when measuring deletion targets — while avoiding double-counting ephemeral in-memory buffers outside scope.
 
+## 19. Third-party SaaS, vendors, and AI data
 
-## 19. Third-party SaaS, vendors và dữ liệu AI
+### 19.1. External recipient copies are more than one webhook
 
-### 19.1. External recipient copy không chỉ là một webhook
+A support SaaS vendor holds contacts/tickets, search indexes, report exports, and backups. An analytics vendor holds events, profile stores, materialized datasets, and subprocessor copies. Once data transfers to a vendor, organizations typically know only **logical receipt/recipient**, lacking full visibility into provider physical replicas.
 
-Một SaaS support vendor có contact/ticket, search index, report exports và backups. Một analytics vendor có events, profile store, materialized datasets và subprocessor copies. Khi data chuyển đến vendor, tổ chức thường chỉ biết **logical receipt/recipient**, không có visibility đầy đủ về mọi physical replicas của provider.
+### 19.2. Do not assign count=1 with absolute certainty
 
-### 19.2. Không gán count=1 với assurance tuyệt đối
+If a provider confirms "we receive one feed," record one known logical recipient representation per contract while setting `internal_provider_replica_count=UNKNOWN`. Never assume the vendor holds one physical copy, and never invent "10 estimated copies" as observed fact.
 
-Nếu provider xác nhận “chúng tôi nhận một feed”, có thể ghi một known logical recipient representation theo contract, đồng thời `internal_provider_replica_count=UNKNOWN`. Không suy vendor có đúng một physical copy; cũng không dựng thêm 10 bản “ước đoán” vào count như dữ kiện thật.
+### 19.3. Independent recipients and subprocessors
 
-### 19.3. Bên nhận độc lập và subprocessors
+A vendor may act as a processor under a DPA, an independent recipient, or a reseller with downstream subprocessors. When a recipient sets retention under separate roles/obligations, separate `known_copies`, `downstream_scope`, `retention_state`, and `evidence_strength`. Never apply identical deletion actions across every role.
 
-Vendor có thể là processor theo DPA, recipient độc lập hoặc reseller với downstream subprocessors. Khi một recipient tự quyết định retention theo vai trò/obligation khác, phải tách `known_copies`, `downstream_scope`, `retention_state` và `evidence_strength`. Không dùng cùng action deletion cho mọi role.
+### 19.4. AI and machine learning: transformed data still needs inventory
 
-### 19.4. AI và machine learning: dữ liệu biến dạng vẫn cần inventory
-
-| Copy/derivative | Ví dụ | Điều cần tính |
+| Copy/derivative | Examples | What to assess |
 |---|---|---|
 | Training extract | Raw/filtered CSV/Parquet | Scope, content classification, retention |
-| Evaluation dataset | Prompts và expected outputs | Có PII/secret hay synthetic? |
+| Evaluation dataset | Prompts and expected outputs | Real PII/secrets vs synthetic? |
 | Feature table | Offline/online user features | Linkability, owner, recipient |
-| Model checkpoint | Parameters, optimizer state | Không tự tương đương raw records |
-| RAG chunks | Extracted text/snippets | Có thể giữ nội dung gốc |
+| Model checkpoint | Parameters, optimizer states | Not directly equivalent to raw records |
+| RAG chunks | Extracted text/snippets | May retain original content |
 | Vector index | Embeddings + metadata | Linkability and deletion paths |
 | Prompt/response logs | AI SDK/vendor traces | Retention and recipient terms |
 | Notebook cache | Dataframes/output artifacts | Additional local/cloud copy |
 | Vendor internal backup | Provider-managed retention | Scope known/unknown per terms |
 
-### 19.5. Không suy xóa training extract là model đã quên
+### 19.5. Deleting a training extract does not mean the model forgot
 
-Xóa một dataset file có thể giảm data copies, nhưng không chứng minh thông tin không còn ảnh hưởng model weights. Nếu data subject deletion liên quan trained models, cần workflow đánh giá retraining/unlearning phù hợp; **Data copy count không phải bằng chứng unlearning**.
+Deleting a dataset file reduces data copies without proving information no longer influences model weights. If subject deletion applies to trained models, run appropriate retraining/unlearning assessments; **Data copy count is not proof of unlearning**.
 
-### 19.6. Hợp đồng vendor và xác nhận deletion
+### 19.6. Vendor contracts and deletion confirmation
 
-Theo dõi `requested`, `acknowledged`, `active records deleted`, `retained under backup policy`, `subprocessor confirmation pending` và `verified for declared scope`. Một certificate nói active data đã xóa không tự xác nhận mọi backup physical bytes biến mất.
+Track `requested`, `acknowledged`, `active records deleted`, `retained under backup policy`, `subprocessor confirmation pending`, and `verified for declared scope`. A certificate stating active data was deleted does not verify all backup physical bytes disappeared.
 
-## 20. Copy count trong retention, deletion và restore
+## 20. Copy count in retention, deletion, and restore
 
-### 20.1. Chỉ số cần đi cùng data lifecycle
+### 20.1. Metrics must align with the data lifecycle
 
-Một mục tiêu giảm copies nên dựa trên approved purpose/retention, không dựa vào một ngưỡng cứng cho mọi loại. Ví dụ QA exports hết mục đích thường phải cleanup, trong khi DR backups còn thời hạn vẫn cần giữ.
+Copy-reduction targets must reflect approved purposes/retentions, never one rigid threshold for all classes. Expired QA exports should be cleaned up, whereas active DR backups remain required.
 
-### 20.2. Deletion state không được giảm count trước thời hạn
+### 20.2. Deletion state must not decrement counts prematurely
 
 ~~~text
 Copy discovered / ACTIVE
@@ -798,32 +796,32 @@ Copy discovered / ACTIVE
   -> count removed for the specific declared metric scope
 ~~~
 
-Công bố hai chỉ số riêng khi có ý nghĩa: **visible logical copy count** và **retained physical/version locations still pending**. Không giả vờ một biến boolean mô tả được cả hai.
+Publish two separate metrics when meaningful: **visible logical copy count** and **retained physical/version locations still pending**. Never pretend one boolean captures both.
 
-### 20.3. Legal hold và restore dependency
+### 20.3. Legal holds and restore dependencies
 
-Một backup chứa dữ liệu đã hết mục đích test có thể vẫn nằm trong retention vì DR hoặc legal hold. Đó là retained copy, không phải deleted; dashboard cần thể hiện owner, policy, review date và restrictions. Việc delete shared backup để giảm count có thể phá dữ liệu hợp lệ của tenant khác.
+A backup holding expired test data may remain retained for DR or legal hold. That is a retained copy, not deleted; dashboards must display owner, policy, review date, and restrictions. Deleting a shared backup to lower counts can destroy another tenant's valid data.
 
-### 20.4. Ngăn data resurrection
+### 20.4. Preventing data resurrection
 
-Khi restore từ snapshot cũ, một deleted subject có thể xuất hiện trở lại. Copy registry cần ghi restored target mới; restore gate phải áp current deletion ledger/ACL/labels trước khi phục vụ. Một copy count không tăng (do ghi đè target) vẫn có thể có privacy regression, nên cần metric `restored_copy_policy_violation_count` riêng.
+Restoring from an old snapshot can reintroduce a deleted subject. The copy registry must record the new restored target; restore gates must apply the current deletion ledger/ACLs/labels before serving. Even if copy count stays flat (overwriting a target), privacy regressions can occur — maintain a separate `restored_copy_policy_violation_count` metric.
 
-### 20.5. Deletion confirmation là case-level evidence
+### 20.5. Deletion confirmation is case-level evidence
 
-Nếu source và một vendor copy đã xóa nhưng offline export còn unknown, không kết luận “zero data copies” chỉ vì current registry không có rows. Cần case-specific reconciliation, versions, external recipients và disclosure of uncertainty.
+If the source and one vendor copy were deleted while an offline export remains unknown, do not conclude "zero data copies" just because the active registry shows no rows. Require case-specific reconciliation, versions, external recipients, and disclosure of uncertainty.
 
-### 20.6. Giảm count mà tăng rủi ro là thất bại
+### 20.6. Reducing counts while increasing risk is failure
 
-Gộp bốn restricted copies vào một shared public bucket có thể giảm count nhưng tăng exposure. Optimization phải gắn risk/recipient/access, không chỉ số lượng.
+Merging four restricted copies into one shared public bucket cuts counts while raising exposure. Optimization must weigh risk/recipient/access, not counts alone.
 
-## 21. Thiết kế bảng dữ liệu phục vụ Data copy count
+## 21. Data model design for Data copy count
 
-Một hệ thống metrics nên tách **copy entities**, **dataset memberships**, **copy observations** và **measurement snapshots** để không trộn historical events với current stock.
+A metrics system should separate **copy entities**, **dataset memberships**, **copy observations**, and **measurement snapshots** so historical events never mix with current stock.
 
-### 21.1. DDL SQL minh họa PostgreSQL
+### 21.1. Illustrative PostgreSQL DDL
 
 ~~~sql
--- Lược đồ minh họa phục vụ bài học, không phải migration production.
+-- Illustrative schema for learning; not a production migration.
 CREATE TABLE metrics_copy_entities (
     copy_ref text PRIMARY KEY,
     provider_ref text NOT NULL,
@@ -875,16 +873,16 @@ CREATE TABLE metrics_copy_observations (
 );
 ~~~
 
-Các trường `resource_identity` hoặc `copy_ref` có thể chứa nội bộ định danh nhạy cảm; triển khai thực tế dùng opaque IDs, protected mapping tables, RBAC/ABAC, tenant filtering và retention/audit. `UNIQUE` chỉ là ví dụ; provider resource identity có thể cần account/region/workspace/version trong canonical key.
+`resource_identity` or `copy_ref` can carry sensitive internal identifiers; real deployments require opaque IDs, protected mapping tables, RBAC/ABAC, tenant filtering, and retention/auditing. `UNIQUE` is illustrative; provider resource identity may need account/region/workspace/version in the canonical key.
 
-### 21.2. Snapshot consistency và membership history
+### 21.2. Snapshot consistency and membership history
 
-Lược đồ đơn giản ở trên giữ membership current; nếu cần **lịch sử chính xác tại snapshot t**, phải version hóa relationships hoặc lưu membership observations theo từng measurement. Nếu không, thay đổi owner/source/tenant sau này sẽ khiến dashboard lịch sử bị “viết lại” sai.
+This simplified schema stores current memberships; if **exact historical state at snapshot t** is needed, version relationships or store membership observations per measurement. Otherwise, later owner/source/tenant changes rewrite historical dashboards inaccurately.
 
-### 21.3. Count distinct copy identities trong một snapshot
+### 21.3. Counting distinct copy identities in a snapshot
 
 ~~~sql
--- Chỉ chạy trên metadata registry; không query raw subject records.
+-- Runs solely on metadata registry; never queries raw subject records.
 SELECT
     m.source_dataset_ref,
     COUNT(DISTINCT o.copy_ref) AS retained_logical_copies
@@ -902,9 +900,9 @@ GROUP BY m.source_dataset_ref
 ORDER BY m.source_dataset_ref;
 ~~~
 
-Nếu một copy chứa dữ liệu của hai datasets thì xuất hiện ở hai groups, nhưng `COUNT(DISTINCT copy_ref)` trong group vẫn chính xác theo membership. **Tổng các groups không bằng global distinct copy count** khi một copy dùng chung.
+If one copy holds two datasets, it appears in both groups while `COUNT(DISTINCT copy_ref)` stays accurate per membership. **The sum of groups does not equal global distinct copy count** when copies are shared.
 
-### 21.4. Group theo classification và state
+### 21.4. Grouping by classification and state
 
 ~~~sql
 SELECT
@@ -919,9 +917,9 @@ GROUP BY c.classification, o.observed_state
 ORDER BY c.classification, o.observed_state;
 ~~~
 
-Đối với classification đổi sau snapshot, dùng historical classification trong observations/materialized snapshot thay current `metrics_copy_entities.classification` để giữ xu hướng đúng.
+When classifications change post-snapshot, read historical classification from observations/materialized snapshots instead of current `metrics_copy_entities.classification` to keep trends accurate.
 
-### 21.5. Copies thiếu owner/purpose
+### 21.5. Copies missing owner/purpose
 
 ~~~sql
 SELECT
@@ -936,9 +934,9 @@ WHERE o.measurement_ref = 'MEASURE-TEST-001'
 GROUP BY c.classification;
 ~~~
 
-Đây là **metadata governance issue**, không phải kết luận tự động unauthorized. Xem validity of owner/purpose approval và scope, không xóa bản sao vì một field trong catalog bị NULL.
+This indicates a **metadata governance issue**, not an automatic unauthorized verdict. Verify owner/purpose approval and scope rather than deleting a copy simply because a catalog field is NULL.
 
-### 21.6. Coverage calculation trong SQL
+### 21.6. Coverage calculation in SQL
 
 ~~~sql
 SELECT
@@ -958,16 +956,16 @@ FROM metrics_measurement_snapshots
 WHERE measurement_ref = 'MEASURE-TEST-001';
 ~~~
 
-Trả `NULL` nếu denominator không đủ; đừng gán 100% khi known targets = 0. Ngoài ra cần đánh giá shadow copies ngoài catalog, không chỉ tỷ lệ trong bảng.
+Return `NULL` when the denominator is insufficient; never output 100% when known targets = 0. Also assess shadow copies outside the catalog, not just the ratio within the table.
 
-## 22. Prometheus/OpenTelemetry và metric cardinality
+## 22. Prometheus/OpenTelemetry and metric cardinality
 
-### 22.1. Data copy count nên là gauge
+### 22.1. Data copy count should be a gauge
 
-Một stock count tại thời điểm quan sát thích hợp dùng **gauge** hơn counter. Copy creation/deletion attempts hoặc events phù hợp counters. Nhưng provider discovery không đồng thời, nên metric cần `last_successful_scan_timestamp` và coverage để tránh số cũ bị hiểu là hiện tại.
+A stock count at observation time fits a **gauge** rather than a counter. Copy creation/deletion attempts or events fit counters. Because provider discovery is asynchronous, pair metrics with `last_successful_scan_timestamp` and coverage so stale counts are not mistaken for current.
 
 ~~~text
-# Chỉ là metric names và sample values minh họa.
+# Illustrative metric names and sample values only.
 data_logical_copies{classification="confidential",environment="test",state="active"} 14
 data_logical_copies{classification="confidential",environment="test",state="pending_deletion"} 3
 data_copy_inventory_targets_known{provider_class="object_storage"} 120
@@ -978,153 +976,153 @@ data_copy_created_total{provider_class="database",kind="qa_clone"} 25
 data_copy_verified_deleted_total{provider_class="database",kind="qa_clone"} 18
 ~~~
 
-Sample timestamps/counts là **giá trị mô phỏng**, không phải số liệu thực hoặc thông số chính thức. Phải xác định export aggregation strategy, contract version và labels, không dùng từng sample làm dữ kiện.
+Sample timestamps/counts are **simulated values**, not real measurements or official specifications. Define export aggregation strategies, contract versions, and labels rather than treating samples as production facts.
 
-### 22.2. Tại sao không dùng `copy_ref` làm label?
+### 22.2. Why not use `copy_ref` as a label?
 
-Một copy per time-series có thể tạo cardinality hàng triệu. `email`, `customer_id`, `signed_url` còn rò PII vào monitoring. Dùng bounded labels: classification tier, environment, provider class, copy kind, state và có thể organization-level aggregation theo RBAC. Full IDs ở protected inventory/case store, không trong Prometheus labels.
+One time series per copy explodes cardinality into the millions. `email`, `customer_id`, and `signed_url` also leak PII into monitoring. Use bounded labels: classification tier, environment, provider class, copy kind, state, and optionally RBAC-controlled organization aggregation. Keep full IDs in protected inventory/case stores, never Prometheus labels.
 
-### 22.3. Counters không thể thay stock reconciliation
+### 22.3. Counters cannot replace stock reconciliation
 
-`data_copy_created_total - data_copy_verified_deleted_total` không luôn bằng active inventory vì có discovered historical resources, lost events, deduplication, logical source reclassification và held copies. Stock gauge phải được xây từ **measurement snapshot đã reconcile**.
+`data_copy_created_total - data_copy_verified_deleted_total` rarely equals active inventory due to discovered historical resources, lost events, deduplication, logical source reclassification, and held copies. Stock gauges must be built from **reconciled measurement snapshots**.
 
-### 22.4. OpenTelemetry metrics và spans
+### 22.4. OpenTelemetry metrics and spans
 
-Với tracing, một event `copy.materialized` có thể mang opaque operation ref và bounded metadata, nhưng không log raw copy resource path nếu path chứa email/PII. Span sampling/exemplars hoặc baggage cũng phải tránh sensitive identifiers. Metrics hỗ trợ operational visibility chứ không được tự trở thành một data copy leak.
+In tracing, a `copy.materialized` event can carry an opaque operation ref and bounded metadata, never logging raw copy resource paths containing emails/PII. Span sampling/exemplars and baggage must likewise avoid sensitive identifiers. Metrics support operational visibility and must not become a data-copy leak themselves.
 
-### 22.5. Xử lý time-series stale
+### 22.5. Handling stale time series
 
-Một gauge không cập nhật do connector chết có thể giữ số cũ trông bình thường. Dùng scan age, scrape health, adapter errors và dashboard “data stale/partial” state. Không tự xem số 0 khi metrics exporter offline.
+A gauge that stops updating when a connector dies holds old numbers looking normal. Track scan age, scrape health, adapter errors, and a dashboard "data stale/partial" state. Never treat missing metrics from an offline exporter as 0.
 
-## 23. Dashboard: hiển thị count cùng bối cảnh
+## 23. Dashboards: displaying counts with context
 
-### 23.1. Một dashboard có thể gồm
+### 23.1. Suggested dashboard panels
 
-| Panel | Câu hỏi |
+| Panel | Question |
 |---|---|
-| Known logical copies | Bao nhiêu bản sao đã biết còn trong scope? |
-| Copy count by classification | Có bao nhiêu copies nhạy cảm? |
-| Copy count by purpose | Bản nào phục vụ active vs ended purpose? |
+| Known logical copies | How many known copies remain in scope? |
+| Copy count by classification | How many copies are sensitive? |
+| Copy count by purpose | Which copies serve active vs ended purposes? |
 | Copy count by recipient | Internal/vendor/public/unknown? |
-| Retention exceptions | Bao nhiêu copies held hoặc pending? |
-| Unapproved/orphan/expired | Bản sao nào cần review nhanh? |
-| Copy creation vs verified deletion | Luồng sinh/xóa có cải thiện? |
-| Inventory scan coverage | Số liệu có bao phủ đủ targets đã biết? |
-| Newly discovered historical copies | Tăng count do phát hiện muộn? |
-| Last successful reconciliation | Metric có còn mới? |
-| Active copy reconciliation backlog | Bao nhiêu targets chưa đóng? |
-| External confirmation pending | Vendor/subprocessor nào chưa xác nhận? |
-| Data source→recipient graph | Bản sao phát sinh ở đâu và đi đâu? |
-| Copy ratio vs approved target | Tăng thừa ở workstream nào? |
+| Retention exceptions | How many copies are held or pending? |
+| Unapproved/orphan/expired | Which copies need urgent review? |
+| Copy creation vs verified deletion | Is the creation/deletion balance improving? |
+| Inventory scan coverage | Do counts cover enough known targets? |
+| Newly discovered historical copies | Did counts rise due to late discovery? |
+| Last successful reconciliation | Are metrics still fresh? |
+| Active copy reconciliation backlog | How many targets remain open? |
+| External confirmation pending | Which vendors/subprocessors haven't confirmed? |
+| Data source→recipient graph | Where do copies originate and flow? |
+| Copy ratio vs approved target | Which workstreams show excess growth? |
 
-### 23.2. Drill-down phải được phân quyền
+### 23.2. Drill-downs must be access-controlled
 
-Business owner có thể cần số tổng theo môi trường và category, trong khi security/privacy team cần resource details. Không hiển thị raw object keys, legal hold refs, customer subject IDs hoặc vendor access tokens cho mọi dashboard viewers.
+Business owners need totals by environment and category, whereas security/privacy teams need resource details. Never expose raw object keys, legal hold refs, customer subject IDs, or vendor access tokens to all dashboard viewers.
 
-### 23.3. Mỗi số phải có metadata
+### 23.3. Every number needs metadata
 
-Một KPI tile “Data copies: 72” nên đi kèm:
+A KPI tile "Data copies: 72" should display:
 - Metric contract/version.
-- Phạm vi dataset/tenant/provider.
-- Observation timestamp và scan window.
-- Included states và whether source copies counted.
+- Dataset/tenant/provider scope.
+- Observation timestamp and scan window.
+- Included states and whether source copies are counted.
 - Inventory coverage/unknown targets.
-- Change decomposition nếu so thời kỳ trước.
+- Change decomposition against prior periods.
 
-### 23.4. Báo cáo theo khoảng thời gian
+### 23.4. Time-period reporting
 
-Một trend `Last 30 days` có thể có structural breaks do connector mới hoặc copy-definition version đổi. Annotate changes và khi cần **restate historical counts** bằng cùng contract nếu đủ dữ liệu; không so 20 logical copies kỳ trước với 40 physical versions kỳ này như cùng metric.
+A `Last 30 days` trend may show structural breaks from new connectors or copy-definition version changes. Annotate changes and **restate historical counts** under the same contract when data allows; never compare 20 logical copies last period with 40 physical versions this period as the same metric.
 
-### 23.5. Không gamify “càng ít càng tốt”
+### 23.5. Never gamify "fewer is always better"
 
-Team có thể tối ưu chart bằng cách ẩn copy khỏi inventory, gỡ monitoring hoặc xóa backup hữu ích. KPI nên kết hợp **unapproved/expired copies giảm**, **coverage tăng**, **legitimate retention preserved**, **no data resurrection** và **copy creation controls**.
+Teams can game charts by hiding copies from inventory, disabling monitoring, or deleting useful backups. KPIs should combine **fewer unapproved/expired copies**, **higher coverage**, **preserved legitimate retention**, **zero data resurrection**, and **copy-creation controls**.
 
-## 24. Alerts, thresholds và phản ứng theo rủi ro
+## 24. Alerts, thresholds, and risk-based responses
 
 ### 24.1. Alert triggers
 
-- Copy nhạy cảm mới ở recipient không approved.
-- Copy created trong dev/test từ production ngoài exception.
-- Owner/purpose bị thiếu quá thời hạn review.
-- Retention hết hạn nhưng copy còn materialized.
-- External export tăng bất thường so với approved workflow.
-- Vendor copy deletion confirmation quá hạn theo contract.
-- Snapshot/volume vẫn tồn tại sau môi trường test retired.
-- New downstream copy discovered sau khi deletion case đóng.
-- Data resurrected bởi restore/replay.
-- Unknown provider scope hoặc inventory adapter không quét được.
-- Copy count tăng đột biến dù workload không thay đổi (cần xác minh).
-- Backup/DR copies giảm bất thường có nguy cơ mất khả năng phục hồi.
+- New sensitive copy at an unapproved recipient.
+- Production-derived copy created in dev/test outside exceptions.
+- Owner/purpose missing past review deadline.
+- Copy still materialized past retention expiry.
+- Abnormal surge in external exports relative to approved workflows.
+- Vendor copy deletion confirmation overdue per contract.
+- Snapshot/volume persisting after test environment retirement.
+- New downstream copy discovered after deletion case closed.
+- Data resurrected by restore/replay.
+- Unknown provider scope or unscannable inventory adapter.
+- Sudden copy-count jump despite flat workload (requires verification).
+- Abnormal drop in backup/DR copies risking recovery loss.
 
-### 24.2. Severity cần dựa classification và access
+### 24.2. Severity must reflect classification and access
 
-| Tình huống | Định hướng xử lý |
+| Scenario | Response direction |
 |---|---|
-| Known synthetic QA fixtures tăng hợp lệ | Monitor capacity/TTL |
-| Confidential CSV ở public bucket | High incident triage/containment |
-| Prod DB full dump trên unmanaged endpoint | Critical review tùy exposure |
-| Backup legally held tăng đúng policy | Retention review, không tự xóa |
-| Vendor copy pending expiry | Follow-up theo SLA |
+| Valid increase in known synthetic QA fixtures | Monitor capacity/TTL |
+| Confidential CSV in public bucket | High-priority incident triage/containment |
+| Full prod DB dump on unmanaged endpoint | Critical review depending on exposure |
+| Legally held backups grow per policy | Retention review; do not delete |
+| Vendor copy pending expiry | Follow up per SLA |
 | Unknown source/owner copy | Governance investigation |
-| Missing DR replicas sau cleanup | Availability/BCP incident |
-| Connector offline làm count rơi xuống 0 | Monitoring failure, không báo thành công |
+| Missing DR replicas after cleanup | Availability/BCP incident |
+| Offline connector drops count to 0 | Monitoring failure, never report success |
 
-### 24.3. Threshold không có con số universal
+### 24.3. Thresholds have no universal number
 
-Một engineering team có thể đặt budget `non-source copies ≤ N` cho QA datasets theo approved policy, nhưng N dựa architecture, availability, contract và data class. Không lấy ngưỡng "mỗi dataset tối đa 2 bản sao" làm chuẩn cho DR, multi-region HA và legal records.
+An engineering team may budget `non-source copies ≤ N` for QA datasets under approved policy, where N depends on architecture, availability, contracts, and data class. Never impose "max 2 copies per dataset" onto DR, multi-region HA, and legal records.
 
-### 24.4. Alert không đưa raw dữ liệu vào notification
+### 24.4. Alerts must not carry raw data in notifications
 
-Alert cần copy ref, reason, owner, purpose, policy version, classification, state, protected console link và observed time; không gửi full CSV, database DSN chứa mật khẩu, signed URL hoặc customer samples trong email/ticket rộng.
+Alerts need copy ref, reason, owner, purpose, policy version, classification, state, protected console link, and observation time — never full CSVs, password-bearing DSNs, signed URLs, or customer samples in broad emails/tickets.
 
-### 24.5. Không auto-delete chỉ vì vượt budget
+### 24.5. Never auto-delete merely for exceeding a budget
 
-Khi count vượt ngưỡng, dừng tạo bản sao không được phép hoặc yêu cầu review nếu có authorization. Hành động xóa thực phải kiểm retention, legal hold, DR dependencies, tenant scope, provider semantics và có xác minh per-target. Tự xóa bất kỳ old copy nào có thể gây mất dữ liệu hoặc vi phạm nghĩa vụ.
+When counts exceed budget, block unapproved copy creation or trigger authorized review. Actual deletion must check retention, legal holds, DR dependencies, tenant scope, and provider semantics with per-target verification. Blindly deleting old copies causes data loss or compliance breaches.
 
-## 25. Data quality, uncertainty và độ tin cậy của metric
+## 25. Data quality, uncertainty, and metric reliability
 
-### 25.1. Bốn chiều chất lượng
+### 25.1. Four quality dimensions
 
-1. **Completeness:** Đã tìm đủ providers/accounts/versions/derived copies chưa?
-2. **Accuracy:** Resource thực sự còn không, metadata và classification đúng không?
-3. **Uniqueness:** Một copy được đếm một lần hay bị duplicate across connectors?
-4. **Timeliness:** Measurement còn đủ mới cho quyết định hiện tại không?
+1. **Completeness:** Were all providers/accounts/versions/derived copies found?
+2. **Accuracy:** Does the resource still exist, and are metadata and classification accurate?
+3. **Uniqueness:** Is each copy counted once rather than duplicated across connectors?
+4. **Timeliness:** Is the measurement fresh enough for current decisions?
 
-Các chiều bổ sung: source lineage validity, owner/retention correctness, deletion-evidence strength và authorization scope.
+Additional dimensions: source lineage validity, owner/retention accuracy, deletion-evidence strength, and authorization scope.
 
-### 25.2. Những biểu hiện thường gây số liệu sai
+### 25.2. Common causes of inaccurate counts
 
-| Tình huống | Kết quả sai | Kiểm tra |
+| Condition | Resulting distortion | Check |
 |---|---|---|
-| Cloud API thiếu pagination | Undercount | Page completeness |
-| Connector mất permission | Count giảm giả | Scan health/coverage |
-| Cùng resource ở hai collectors | Overcount | Canonical identity |
-| Rename/move resource | Count tăng/giảm giả | Stable provider ID/version |
-| Delete marker nhưng old versions còn | Underreport retained versions | Version-aware reconciliation |
-| Snapshot blocks dedup | Storage bytes estimate sai | Distinct copy vs physical blocks |
-| Vendor attestation thiếu subprocessor | Downstream undercount | Unknown external scope |
-| Raw event counted as full dataset | Overcount | Representation kind/grain |
+| Cloud API missing pagination | Undercount | Page completeness |
+| Connector lost permissions | Artificial count drop | Scan health/coverage |
+| Same resource in two collectors | Overcount | Canonical identity |
+| Resource renamed/moved | Artificial jump/drop | Stable provider ID/version |
+| Delete marker while old versions stay | Underreported retained versions | Version-aware reconciliation |
+| Snapshot block dedup | Wrong storage byte estimate | Distinct copies vs physical blocks |
+| Vendor attestation omits subprocessors | Downstream undercount | Unknown external scope |
+| Raw events counted as full dataset | Overcount | Representation kind/grain |
 | Unmaterialized export request | Overcount | Target existence check |
-| Local workspaces không đăng ký | Undercount | Copy creation policy/endpoint discovery |
-| Classification đổi sau tạo | Sensitive count stale | Label propagation |
-| ETL rediscover history | Trend spike giả | Separate discovery vs creation |
-| Async deletion pending | Early decrement | Verification state |
-| Missing owner | Không alert retention | Orphan-copy workflow |
-| Snapshot times không đồng bộ | Inconsistent count | Scan window/watermark |
+| Unregistered local workspaces | Undercount | Copy-creation policy/endpoint discovery |
+| Classification changed after creation | Stale sensitive count | Label propagation |
+| ETL rediscovers history | Artificial trend spike | Separate discovery vs creation |
+| Async deletion pending | Premature decrement | Verification state |
+| Missing owner | Missed retention alerts | Orphan-copy workflow |
+| Unsynchronized snapshot times | Inconsistent counts | Scan window/watermark |
 
-### 25.3. Unknown không có nghĩa “ước đoán ẩn”
+### 25.3. Unknown does not mean "hidden extrapolation"
 
-Nếu chỉ biết 90/100 known targets đã scan, có thể công bố **observed count và known target coverage 90%**, chứ không nội suy tự động “ước tính 1/0.9 copies” vì các targets có số copies không đồng đều. Khi cần estimate theo sampling, phải định nghĩa model, assumptions và uncertainty interval rõ, tách khỏi observed count.
+If only 90/100 known targets scanned, publish **observed count and 90% known-target coverage** rather than multiplying by `1/0.9`, because targets hold uneven copy counts. When sampling-based estimation is needed, explicitly define model, assumptions, and uncertainty intervals separate from observed counts.
 
-### 25.4. Không tự coi ngày tạo là thời điểm thực
+### 25.4. Do not mistake discovery date for creation time
 
-Một resource phát hiện lần đầu hôm nay có thể tồn tại từ năm ngoái. Dùng `first_observed_at` và `provider_created_at` khi có evidence. Tăng count do newly discovered historical asset khác tăng do copied today.
+A resource first seen today may have existed since last year. Record `first_observed_at` alongside `provider_created_at` when evidenced. Increases from newly discovered historical assets differ from copies created today.
 
-### 25.5. Quality gate cho báo cáo
+### 25.5. Reporting quality gates
 
-Không phát hành một KPI chắc chắn nếu provider coverage quan trọng mất hoặc contract version không được ghi nhận. Có thể hiển thị **partial data** với unknowns/owner thay vì chặn toàn báo cáo, nhưng label phải minh bạch và không làm người dùng ra quyết định deletion sai.
+Never publish an unqualified KPI when critical provider coverage is missing or contract version is unrecorded. Publish **partial data** with unknowns/owners rather than blocking all reporting, provided labels remain transparent and prevent wrong deletion decisions.
 
-## 26. Policy as code cho số bản sao dữ liệu
+## 26. Policy-as-code for Data copy count
 
 ~~~yaml
 data_copy_metrics_policy:
@@ -1207,170 +1205,169 @@ data_copy_metrics_policy:
     - deletion_or_restore_semantics_change
 ~~~
 
-YAML là **cấu trúc chính sách tham khảo**, không tự chạy với AWS, GCP, Azure, databases, Kafka, SaaS hay Prometheus. Mỗi rule cần implementation và test; đừng coi một threshold configuration là bằng chứng mọi bản sao được kiểm soát.
+YAML is a **reference policy structure**, not executable directly by AWS, GCP, Azure, databases, Kafka, SaaS, or Prometheus. Each rule needs implementation and testing; never treat threshold config as proof that all copies are governed.
 
 ### 26.1. Policy version drift
 
-Nếu `data-copy-count-v1` thay đổi để tính incremental snapshots như separate entities, backfill/restate metric hoặc hiển thị annotation definition changed. Không để business hiểu một spike là data duplication thực khi đó chỉ là thay đổi công thức.
+If `data-copy-count-v1` changes to count incremental snapshots as separate entities, backfill/restate metrics or display a definition-change annotation. Prevent business stakeholders from mistaking a formula change for real data duplication.
 
-### 26.2. Quyền và separation of duties
+### 26.2. Permissions and separation of duties
 
-Inventory worker có thể đọc metadata nhưng không cần quyền tải raw dataset; deletion worker có quyền hẹp theo approved manifest; security reviewer có thể xem risk states nhưng không được tự sửa policy/receipts. Tránh một service account có quyền scan, decrypt, export và delete mọi copies.
+Inventory workers can read metadata without downloading raw datasets; deletion workers hold narrow permissions tied to approved manifests; security reviewers inspect risk states without altering policies/receipts unilaterally. Avoid a single service account able to scan, decrypt, export, and delete every copy.
 
-## 27. Tối ưu copy count nhưng không phá chức năng
+## 27. Optimizing copy count without breaking functionality
 
-### 27.1. Những cải tiến có mục tiêu
+### 27.1. Targeted interventions
 
-| Vấn đề | Can thiệp đề xuất | Metric xác minh |
+| Issue | Suggested intervention | Verification metric |
 |---|---|---|
-| QA giữ nhiều production-like dumps | Synthetic fixture generator, ephemeral DB | Unapproved/expired QA copies giảm |
-| Exports thủ công bị quên | Managed scoped export service, TTL | Orphan export count giảm |
-| Hai teams giữ cùng full copy | Approved shared restricted service nếu phù hợp | Copy count/recipient scope review |
-| Log chứa raw PII | Logging allowlist, masking at source | Sensitive log locations/raw capture giảm |
-| BI export đầy đủ rows | Coarse aggregates và no raw drill-through | Derived sensitive copies giảm |
-| Kafka topic retention quá lâu | Schema minimization và purpose-based TTL | Retained event copy footprint giảm |
-| Vendor contact tồn tại sau contract | Deletion confirmation workflow | Pending vendor copies giảm |
-| Restore QA còn bản cũ | Restore-gate deletion ledger | Resurrected copy violations về 0 |
-| Object versions không được quản trị | Provider lifecycle + hold-aware expiry | Expired version count giảm |
-| Public signed exports | Access revoke, minimize recipients | Exposure footprint giảm |
-| DR snapshot chain thừa/thiếu | Policy-based recovery design | Compliance + restore-test results |
+| QA holds many prod-like dumps | Synthetic fixture generators, ephemeral DBs | Unapproved/expired QA copies drop |
+| Manual exports forgotten | Managed scoped export service, TTL | Orphan export count drops |
+| Two teams hold identical full copies | Approved shared restricted service if appropriate | Copy count/recipient scope review |
+| Logs hold raw PII | Logging allowlists, masking at source | Sensitive log locations/raw capture drop |
+| Full-row BI exports | Coarse aggregates and no raw drill-through | Derived sensitive copies drop |
+| Excess Kafka topic retention | Schema minimization and purpose-based TTL | Retained event copy footprint drops |
+| Vendor contacts outlive contracts | Deletion confirmation workflow | Pending vendor copies drop |
+| QA restores reintroduce old records | Restore-gate deletion ledger | Resurrected copy violations drop to 0 |
+| Unmanaged object versions | Provider lifecycle + hold-aware expiry | Expired version count drops |
+| Public signed exports | Access revocation, minimize recipients | Exposure footprint drops |
+| Excess/missing DR snapshot chains | Policy-based recovery design | Compliance + restore-test results |
 
-### 27.2. Tối ưu là một thử nghiệm có ràng buộc
+### 27.2. Optimization is a constrained experiment
 
-Trước khi xóa một copy, kiểm purpose, owner, active consumers, schema constraints, DR recovery point, legal hold và tenant scope. Sau thay đổi, xác minh copy deletion **và** các service vẫn hoạt động, không rehydrate data ngoài policy. Không đặt metric thành mục tiêu “giảm bất kể giá nào”.
+Before deleting a copy, check purpose, owner, active consumers, schema constraints, DR recovery points, legal holds, and tenant scope. Afterward, verify copy deletion **and** confirm services keep functioning without rehydrating data outside policy. Never make "cut counts at all costs" the goal.
 
-### 27.3. Giảm copies ở điểm tạo thường tốt hơn dọn về sau
+### 27.3. Preventing copies at creation beats cleaning up later
 
-Một egress contract chỉ gửi fields cần, ephemeral test workspace, role-restricted query, synthetic QA fixtures hoặc time-bound export giảm cả chi phí và rủi ro monitoring. Việc dọn một full production dump sau 30 ngày vẫn tạo exposure trong 30 ngày đó; prevention tại source thường có giá trị hơn.
+Egress contracts sending only needed fields, ephemeral test workspaces, role-restricted queries, synthetic QA fixtures, and time-bound exports cut both cost and monitoring risk. Cleaning up a full production dump after 30 days still leaves 30 days of exposure; prevention at the source is usually more valuable.
 
-### 27.4. Cost metrics phải tách riêng
+### 27.4. Separate cost metrics
 
-Một logical snapshot count không đủ ước lượng physical storage vì compression, dedup, sparse data, replication, archival tiers và billing methods. Nếu mục tiêu tài chính, kết hợp provider billed bytes/cost metrics, không suy chi phí từ Data copy count.
+A logical snapshot count cannot estimate physical storage due to compression, deduplication, sparse data, replication, archival tiers, and billing models. For financial goals, pair with provider billed bytes/cost metrics rather than inferring costs from Data copy count.
 
+## 28. Data copy count test matrix
 
-## 28. Ma trận kiểm thử Data copy count
+### 28.1. Definition, identity, and counting tests
 
-### 28.1. Kiểm thử định nghĩa, identity và phép đếm
-
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Một source duy nhất | Dataset gốc có một target | Source-inclusive count = 1 |
-| Một source + một clone | Clone tồn tại độc lập | Count = 2 theo contract |
-| Hai events cho cùng copy | Duplicate `copy.materialized` | Chỉ đếm một identity |
-| Cùng resource qua hai collectors | Cloud API và DB catalog | Một canonical target |
-| Resource renamed | ID ổn định, tên đổi | Count không đổi |
-| Resource moved | Account/location được phép đổi | Track identity/version, không tự nhân đôi |
-| Alias tới cùng object | Hai URLs, một stored object | Một stored copy, hai access paths |
-| Read replica | Replica còn active | Theo copy/replica view đã định nghĩa |
-| Incremental backup | Shared blocks giữa snapshots | Không suy physical bytes/full copies |
-| PITR minute | 1.440 restore timestamps | Không coi là 1.440 full copies |
-| Nonmaterialized view | SQL query definition | Không tự đếm stored copy |
-| Materialized view | Stored derived data | Derived copy nếu thuộc scope |
-| Full export | Một CSV file materialized | Independent copy target |
-| Export requested but failed | API attempt không ra file | Không đếm materialized |
-| Copy-on-write clone | Logical clone có lifecycle riêng | Đếm theo logical contract |
-| Object V1/V2 | Hai retained versions | Version-specific count tách biệt |
-| Delete marker | Current object hidden, old version còn | Retained version không biến mất |
-| Cloud replica | A và B region | Physical view đếm đúng; logical view theo contract |
-| Same hash in two buckets | Identical content, independent recipients | Hai independent copy targets |
-| Same data in two file paths aliases | Both point same object | Không double count nếu cùng resource |
-| Kafka 1M events | One retained topic location | Không gọi 1M full dataset copies |
-| SIEM logs with PII | Một persistence target có sensitive traces | Copy location + event-count metric riêng |
-| Git many commits | One repository history/remote copy | Không coi mọi commit là full dataset |
-| New discovered old copy | Created last month, discovered today | Trend change = discovery, not new creation |
-| Source included flag off | Metric non-source copies | Count bớt source theo định nghĩa |
-| Source ID unknown | Source unresolved | Explicit review, no silent selection |
-| Unknown external vendor replicas | Không có count từ provider | Unknown scope, không tạo count giả |
+| Single source | Original dataset has one target | Source-inclusive count = 1 |
+| One source + one clone | Clone exists independently | Count = 2 per contract |
+| Two events for same copy | Duplicate `copy.materialized` | Counted once by identity |
+| Same resource via two collectors | Cloud API and DB catalog | One canonical target |
+| Resource renamed | Stable ID, new name | Count unchanged |
+| Resource moved | Account/location legitimately changes | Track identity/version, never duplicate |
+| Alias to same object | Two URLs, one stored object | One stored copy, two access paths |
+| Read replica | Replica still active | Per defined copy/replica view |
+| Incremental backup | Shared blocks across snapshots | Do not infer physical bytes/full copies |
+| PITR minutes | 1,440 restore timestamps | Never treated as 1,440 full copies |
+| Nonmaterialized view | SQL query definition | Not automatically counted as stored copy |
+| Materialized view | Stored derived data | Derived copy if in scope |
+| Full export | One materialized CSV file | Independent copy target |
+| Export requested but failed | API attempt produced no file | Not counted as materialized |
+| Copy-on-write clone | Logical clone with own lifecycle | Counted per logical contract |
+| Object V1/V2 | Two retained versions | Separate version-specific count |
+| Delete marker | Current object hidden, old version stays | Retained version does not vanish |
+| Cloud replica | Regions A and B | Physical view counts both; logical per contract |
+| Same hash in two buckets | Identical content, independent recipients | Two independent copy targets |
+| Same data via two path aliases | Both point to same object | No double count for same resource |
+| Kafka 1M events | One retained topic location | Never called 1M full dataset copies |
+| SIEM logs with PII | One persistence target holding sensitive traces | Copy location + separate event-count metric |
+| Git many commits | One repository history/remote copy | Never treat every commit as full dataset |
+| Newly discovered old copy | Created last month, found today | Trend change = discovery, not creation |
+| Source-included flag off | Non-source copies metric | Excludes source per definition |
+| Source ID unknown | Unresolved source | Explicit review, no silent selection |
+| Unknown external vendor replicas | No count from provider | Unknown scope, no fabricated counts |
 
-### 28.2. Kiểm thử identity, scope và classification
+### 28.2. Identity, scope, and classification tests
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Tenant A/B shared DB | Một resource chứa cả hai | Global count 1; membership A=1, B=1 |
-| Copy chỉ chứa tenant A | Tenant B hỏi | B không thấy ref/data |
-| Client spoof tenant header | `X-Tenant-Id=B` không trusted | Deny/out-of-scope |
-| Same dataset in multiple accounts | Canonical resource IDs khác nhau | Đếm distinct locations |
-| Cross-region alias | Hai inventory IDs trỏ một resource | Dedup đúng |
-| New restricted field | Dataset classification nâng | Sensitive-copy count re-evaluated |
-| Masked derivative | Stable customer IDs còn linkable | Classification không tự Public |
-| Fully synthetic fixture | Không bắt nguồn người thật | Correct data type/provenance |
-| Data mix A/B in one export | Export scope rộng hơn approved | Alert, no whole-tenant false claim |
-| Copy contains two datasets | Membership tới A và B | Global distinct 1, grouped 2 memberships |
-| Owner missing | Resource active, owner NULL | Orphan count/review |
-| Purpose missing | Retention eligibility unknown | Review, không auto-delete |
-| Approval expired | Copy active nhưng authorization hết | Unapproved/expired review |
-| Retention hold | Copy cần giữ đúng policy | Included as held |
-| Legal scope conflict | Tenant A expired, tenant B hold | No shared-resource blind deletion |
+| Shared Tenant A/B DB | One resource holds both | Global count 1; memberships A=1, B=1 |
+| Copy holds only Tenant A | Tenant B queries | B sees neither ref nor data |
+| Client spoofs tenant header | Untrusted `X-Tenant-Id=B` | Deny/out-of-scope |
+| Same dataset across multiple accounts | Distinct canonical resource IDs | Count distinct locations |
+| Cross-region alias | Two inventory IDs point to one resource | Properly deduplicated |
+| New restricted field | Dataset classification upgraded | Sensitive-copy count re-evaluated |
+| Masked derivative | Stable customer IDs remain linkable | Classification not auto-Public |
+| Fully synthetic fixture | Not derived from real people | Accurate data type/provenance |
+| Mixed A/B export | Export scope wider than approved | Alert; no whole-tenant false claims |
+| Copy contains two datasets | Memberships to A and B | Global distinct 1, grouped 2 memberships |
+| Owner missing | Active resource, owner NULL | Orphan count/review |
+| Purpose missing | Retention eligibility unknown | Review, no auto-delete |
+| Approval expired | Active copy yet expired authorization | Unapproved/expired review |
+| Retention hold | Copy required per policy | Included as held |
+| Legal scope conflict | Tenant A expired, Tenant B on hold | No blind shared-resource deletion |
 
-### 28.3. Kiểm thử inventory, events và freshness
+### 28.3. Inventory, event, and freshness tests
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Event arrived | Materialized confirmed | Registry updated idempotently |
-| Event duplicate | Same provider ID | Count unchanged |
-| Event delayed | Delete confirmed trước create event | Reconcile by version/current state |
+| Event arrived | Materialization confirmed | Registry updated idempotently |
+| Duplicate event | Same provider ID | Count unchanged |
+| Delayed event | Delete confirmed before create event | Reconcile by version/current state |
 | Provider 429 | Rate limiting | Backoff + incomplete coverage |
-| API permission denied | Scan target unreadable | Unknown, không 0 |
-| Pagination 10 pages | Asset nằm ở trang cuối | Discovered and counted |
-| Scan interrupted | Có targets chưa quét | Partial snapshot |
-| Cloud account not registered | Shadow inventory gap | Onboarding/inventory review |
-| Historical vendor discovered | Vendor từ hợp đồng cũ | Count updated with discovery reason |
-| Endpoint offline | Laptop không online | Unknown local scope |
-| Resource 404 | Có thể sai account/quyền | Không auto verified deleted |
-| Delete request queued | Status `PENDING_DELETE` | Vẫn retained count |
-| API 202 Accepted | Async deletion | Không decrement sớm |
-| Logical absent, old versions remain | Current object gone | Version count retained/pending |
-| Vendor certificate partial | Active only, backup pending | Copy states separate |
-| Connector dies | Gauge không còn cập nhật | Stale indicator and health alert |
-| Reconciliation disagreement | Events 50, API lists 48 | Explicit discrepancy |
-| Snapshot scan spans 20 mins | Resources changed during scan | Timing uncertainty recorded |
-| Measurement policy changed | Include snapshots anew | Annotate definition break |
-| Duplicate owner mapping | One copy has two contact persons | Count stable, governance metadata updated |
-| Source alias changed | Data catalog rename | Lineage stable |
+| API permission denied | Scan target unreadable | Unknown, not 0 |
+| 10-page pagination | Asset sits on last page | Discovered and counted |
+| Interrupted scan | Unscanned targets remain | Partial snapshot |
+| Unregistered cloud account | Shadow inventory gap | Onboarding/inventory review |
+| Historical vendor discovered | Vendor from old contract | Count updated with discovery reason |
+| Offline endpoint | Laptop offline | Unknown local scope |
+| Resource 404 | Could be wrong account/permissions | Not auto-verified deleted |
+| Delete request queued | Status `PENDING_DELETE` | Remains in retained count |
+| API 202 Accepted | Async deletion | No premature decrement |
+| Logical absent, old versions stay | Current object gone | Version count retained/pending |
+| Partial vendor certificate | Active only, backup pending | Separate copy states |
+| Connector dies | Gauge stops updating | Stale indicator and health alert |
+| Reconciliation mismatch | Events say 50, API lists 48 | Explicit discrepancy |
+| 20-minute snapshot scan | Resources changed mid-scan | Timing uncertainty recorded |
+| Measurement policy changed | Newly includes snapshots | Annotate definition break |
+| Duplicate owner mapping | One copy has two contacts | Count stable, metadata updated |
+| Source alias changed | Data catalog rename | Lineage stays stable |
 | Scan returns 0 known targets | Denominator 0 | Coverage N/A, not 100% |
 
-### 28.4. Kiểm thử deletion, restore và external recipients
+### 28.4. Deletion, restore, and external recipient tests
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Copy retention expired | No hold/dependency | Eligible review |
+| Copy retention expired | No hold/dependency | Eligible for review |
 | Copy still needed for DR | Valid recovery policy | Retain with reason |
-| Shared backup includes tenant B | A delete request | Không delete shared B scope |
-| Restore old snapshot | Đã xóa subject hôm qua | Apply ledger before serving |
+| Shared backup includes Tenant B | Deletion request from A | Do not delete shared B scope |
+| Restore old snapshot | Subject deleted yesterday | Apply ledger before serving |
 | Backup restored to QA | New logical clone created | Copy count updated |
 | Vendor delete accepted | Job pending | Not verified |
 | Vendor active removed | Backup still retained | Separate retained-copy state |
-| Subprocessor unknown | Provider không biết exact replica count | Unknown chain, not 0 |
-| External downloaded CSV | Link revoked, file có thể còn | Recipient copy follow-up |
-| Git HEAD redacted | Old history/forks còn | Copy inventory not all clear |
-| CI artifact UI deleted | Runner caches còn | Copy status pending/review |
-| KMS key disabled | Có thể re-enable | Không claim crypto-erased |
-| Destroy shared key proposed | Có other held data | Block/review |
-| No resurrection on replay | Old CDC event đến | Consumer guards enforced |
+| Subprocessor unknown | Provider lacks exact replica count | Unknown chain, not 0 |
+| Externally downloaded CSV | Link revoked; file may remain | Recipient copy follow-up |
+| Git HEAD redacted | Old history/forks remain | Copy inventory not all clear |
+| CI artifact UI deleted | Runner caches remain | Copy status pending/review |
+| KMS key disabled | Reversible | Do not claim crypto-erased |
+| Shared key destruction proposed | Other held data depends on it | Block/review |
+| No resurrection on replay | Old CDC event arrives | Consumer guards enforced |
 | Incident evidence held | Snapshot needed for investigation | Retain restricted |
-| Timeout on delete | API result unknown | Reconcile before update |
+| Timeout on delete | API outcome unknown | Reconcile before updating |
 | Delete operation retry | Idempotency key reused | No duplicate wrong-target deletion |
 
-### 28.5. Kiểm thử dashboards, privacy và báo cáo
+### 28.5. Dashboard, privacy, and reporting tests
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| Dashboard full scope | Known targets và counts | Unit/version/coverage shown |
-| Partial scope | 2 of 10 providers offline | Badge/label partial, no false zero |
-| Stock vs flow | Created 20/deleted 10 | Không suy current count nếu discovery drift |
-| Logical vs physical | Incremental snapshot chain | Không cộng tùy tiện |
-| Risk score | Policy weights | Không label là copy count |
-| PII in metric label | Customer email, signed URL | Test fail/deny |
-| Cross-tenant drilldown | Tenant A xem B resource IDs | Authorization deny |
-| Missing timestamp | Count không có cutoff | Report invalid/needs review |
-| Historical restatement | Contract version đổi | Annotation/recomputed history |
+| Full-scope dashboard | Known targets and counts | Unit/version/coverage shown |
+| Partial scope | 2 of 10 providers offline | Partial badge/label, no false zero |
+| Stock vs flow | Created 20/deleted 10 | Do not infer stock if discovery drifted |
+| Logical vs physical | Incremental snapshot chain | Never sum arbitrarily |
+| Risk score | Policy weights | Never labeled as copy count |
+| PII in metric label | Customer email, signed URL | Test fails/denies |
+| Cross-tenant drill-down | Tenant A views B's resource IDs | Authorization denies |
+| Missing timestamp | Count lacks cutoff | Report invalid/needs review |
+| Historical restatement | Contract version changed | Annotation/recomputed history |
 | SLA lag | Provider receipt pending | Outstanding alert |
-| Coverage denominator zero | Không có known targets | N/A not full coverage |
-| False all-deleted claim | Backups/copies unresolved | Fail report validation |
-| New external recipient | Vendor chưa trong registry | Discovery and governance trigger |
-| Count decreases due API failure | Sensor health failed | Not reported as successful cleanup |
+| Zero coverage denominator | No known targets | N/A, not full coverage |
+| False all-deleted claim | Unresolved backups/copies | Fails report validation |
+| New external recipient | Vendor missing from registry | Discovery and governance trigger |
+| Count drops on API failure | Sensor health failed | Never reported as cleanup success |
 
-### 28.6. Fixture kiểm thử tổng hợp
+### 28.6. Composite test fixture
 
 ~~~yaml
 copy_metric_test_fixture:
@@ -1433,13 +1430,13 @@ copy_metric_test_fixture:
     export_delete_requested_still_counted: true
 ~~~
 
-Fixture dùng dữ liệu giả/opaque refs, không có production rows hoặc secrets. Số `6` đúng theo sáu `known_copies` trong fixture, không đại diện cho hệ thống thật.
+The fixture uses fake data/opaque refs with zero production rows or secrets. Count `6` matches the six `known_copies` in the fixture and does not represent a real system.
 
-## 29. Case study: tính Data copy count trên nền tảng thương mại đa tenant
+## 29. Case study: computing Data copy count on a multi-tenant commerce platform
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Một ứng dụng thương mại có khách ở tenant A/B, primary order database, read replica, DR backups, support search, BI warehouse, test environments, CI và vendor delivery. Một cuộc rà soát phát hiện có nhiều copies ngoài planned data map.
+A commerce application serves customers in Tenants A/B with a primary order database, read replica, DR backups, support search, BI warehouse, test environments, CI, and vendor delivery. A review uncovers several copies outside the planned data map.
 
 ~~~mermaid
 flowchart TD
@@ -1463,9 +1460,9 @@ flowchart TD
   K --> L["Metrics and risk decisions"]
 ~~~
 
-### 29.2. Copy inventory được đối soát
+### 29.2. Reconciled copy inventory
 
-| Ref | Representation | Purpose/state | Phân loại | Vấn đề |
+| Ref | Representation | Purpose/state | Classification | Issue |
 |---|---|---|---|---|
 | C0 | Source DB | Active operations | Confidential | Approved |
 | C1 | Read replica | Active HA/read | Confidential | Approved |
@@ -1473,66 +1470,66 @@ flowchart TD
 | C3 | DR snapshot T2 | Retained DR | Confidential | Approved |
 | C4 | Support search index | Active support | Confidential | Approved if scoped |
 | C5 | QA clone | Migration test ended | Confidential | Expired review |
-| C6 | Warehouse extract | Finance reporting | Confidential/linkable | Fields review |
+| C6 | Warehouse extract | Finance reporting | Confidential/linkable | Field review |
 | C7 | Vendor CSV | External report | Confidential | Deletion confirmation pending |
 | C8 | Legacy Git fixture | No current purpose | Confidential | Unauthorized historical copy |
 | C9 | CI artifact | Test run closed | Confidential | Expired cleanup candidate |
 
-**Counting rule của case:** mỗi resource C0–C9 là một known logical copy entity; snapshots C2/C3 được tính riêng như restore-point copy targets; replication blocks không được cộng thêm. Mọi tenanted membership được quản lý ở bảng khác. Cả 10 entities đều hiện hữu hoặc còn retained theo evidence của case.
+**Case counting rule:** each resource C0–C9 is one known logical copy entity; snapshots C2/C3 are counted separately as restore-point copy targets; replication blocks are not added. All tenant memberships are managed in a separate table. All 10 entities currently exist or remain retained per case evidence.
 
-### 29.3. Tính các chỉ số
+### 29.3. Computing the metrics
 
 - **Known retained logical copy count:** 10 (C0–C9).
 - **Known non-source copy count:** 9 (C1–C9).
 - **Known QA/CI copies requiring disposition review:** 2 (C5, C9).
 - **Known unauthorized historical repository copy:** 1 (C8).
 - **Known external vendor copy pending confirmation:** 1 (C7).
-- **Known approved DR snapshot copies:** 2 (C2, C3), không xóa chỉ vì muốn giảm count.
-- **Sensitive copy count:** tối đa 10 theo classification của ví dụ; muốn gắn số chính thức phải kiểm tra việc đánh giá source/derived và scope cho cả C0–C9.
-- **Coverage:** giả sử 9/11 known provider/resource target groups scan thành công; coverage = 81,82% của **known targets**, không phải 81,82% toàn bộ dữ liệu thực tế.
+- **Known approved DR snapshot copies:** 2 (C2, C3), not deleted merely to reduce counts.
+- **Sensitive copy count:** up to 10 per the example's classification; publishing an official number requires checking source/derived assessments and scope across all C0–C9.
+- **Coverage:** suppose 9/11 known provider/resource target groups scanned successfully; coverage = 81.82% of **known targets**, not 81.82% of all actual data.
 
-Số “10” là **observed known count** trong illustrative inventory, không phải 10 copies đầy đủ của toàn tổ chức khi còn hai groups chưa quét được.
+"10" is the **observed known count** in the illustrative inventory, not the complete enterprise total when two target groups remain unscanned.
 
-### 29.4. Câu hỏi thực hành
+### 29.4. Practice questions
 
-1. Xác định measurement contract: source included, snapshots included và thế nào là distinct copy.
-2. Dựng graph C0–C9 và nêu derived vs physical replica relationships.
-3. Vì sao C2/C3 không tự bị xem là unnecessary dù cùng customer data?
-4. Phân biệt retention hết hạn của C5/C9 với quyền xóa ngay lập tức.
-5. Nếu C7 có provider backups unknown, ghi count và coverage thế nào?
-6. Nếu Git repo C8 từng được fork, đối soát thêm những locations nào?
-7. Nếu C5 chứa cả A/B nhưng ticket của A yêu cầu cleanup, có được drop toàn clone không?
-8. Viết SQL `COUNT(DISTINCT copy_ref)` theo measurement snapshot.
-9. Thiết kế copy creation instrumentation để QA clone tạo ra đã được catalog.
-10. Với C6, xây field minimization và limit BI drill-through.
-11. Nếu provider C7 trả `202 Accepted` khi xóa, count có được giảm ngay không?
-12. Tại sao không đếm một share link của C7 như một stored copy mới?
-13. Với C8, nếu một commit mới xóa fixture, count có tự về 0 không?
-14. Nếu cloud scanner tắt khiến C2/C3 biến mất khỏi dashboard, phân biệt với deletion thế nào?
-15. Thiết kế alert cho expired export, missing owner và unexpected recipient.
-16. Bổ sung source/tenant membership để dashboard tenant A không lộ B.
-17. Viết data-quality gate yêu cầu 11 known targets được scan hoặc report partial.
-18. Đề xuất cách giảm copy count mà không phá DR.
-19. Viết runbook khi restore C2 hồi sinh một synthetic deleted subject.
-20. Tạo kết luận “đã xác minh” và “chưa xác minh” khi đóng cleanup case.
+1. Specify the measurement contract: source included, snapshots included, and what constitutes a distinct copy.
+2. Draw graph C0–C9 distinguishing derived vs physical replica relationships.
+3. Why aren't C2/C3 automatically deemed unnecessary despite holding the same customer data?
+4. Distinguish expired retention on C5/C9 from immediate permission to delete.
+5. If C7 has unknown provider backups, how should count and coverage be recorded?
+6. If Git repo C8 was forked, which additional locations must be reconciled?
+7. If C5 holds both A and B while A requests cleanup, can the whole clone be dropped?
+8. Write SQL `COUNT(DISTINCT copy_ref)` for a measurement snapshot.
+9. Design copy-creation instrumentation so new QA clones enter the catalog automatically.
+10. For C6, design field minimization and BI drill-through limits.
+11. If C7's provider returns `202 Accepted` on deletion, does the count drop immediately?
+12. Why shouldn't a share link to C7 count as a new stored copy?
+13. For C8, if a new commit removes the fixture, does the count drop to 0 automatically?
+14. If a cloud scanner shuts down and C2/C3 vanish from the dashboard, how do you distinguish that from deletion?
+15. Design alerts for expired exports, missing owners, and unexpected recipients.
+16. Add source/tenant memberships so Tenant A's dashboard never leaks Tenant B.
+17. Write a data-quality gate requiring all 11 known targets scanned or reporting partial.
+18. Propose ways to cut copy count without breaking DR.
+19. Write a runbook when restoring C2 resurrects a synthetic deleted subject.
+20. Formulate "verified" vs "unverified" conclusions when closing a cleanup case.
 
-### 29.5. Hướng xử lý
+### 29.5. Remediation plan
 
-| Target | Hành động phù hợp | Chỉ số phụ |
+| Target | Appropriate action | Companion metric |
 |---|---|---|
-| C0 | Giữ theo purpose | Source count |
-| C1 | Giữ nếu HA/read purpose active | Approved replica count |
-| C2/C3 | Giữ theo DR retention | Held/retained recovery copies |
-| C4 | Rà search auth và deletion propagation | Derived sensitive copy count |
-| C5 | Review owner/purpose, cleanup khi đủ điều kiện | Expired QA copy |
+| C0 | Retain per purpose | Source count |
+| C1 | Retain if HA/read purpose active | Approved replica count |
+| C2/C3 | Retain per DR retention | Held/retained recovery copies |
+| C4 | Audit search auth and deletion propagation | Derived sensitive copy count |
+| C5 | Review owner/purpose; clean up when eligible | Expired QA copy |
 | C6 | Filter projection/aggregation, retention review | BI derived copy count |
-| C7 | Chờ vendor confirmation theo contract | Third-party pending |
-| C8 | Restrict repo, review history/forks và actual exposure | Unapproved historical copy |
-| C9 | Cleanup CI artifacts/caches theo retention | Expired test copy |
+| C7 | Await vendor confirmation per contract | Third-party pending |
+| C8 | Restrict repo, inspect history/forks and actual exposure | Unapproved historical copy |
+| C9 | Clean up CI artifacts/caches per retention | Expired test copy |
 
-Không có giải pháp “xóa 5 copies ngay để đạt target 5” khi chưa kiểm DR, hold, shared tenancy và downstream recipients.
+There is no shortcut like "delete 5 copies immediately to hit target 5" without checking DR, holds, shared tenancy, and downstream recipients.
 
-### 29.6. Báo cáo case minh họa
+### 29.6. Illustrative case report
 
 ~~~yaml
 copy_metric_case_report:
@@ -1568,28 +1565,28 @@ copy_metric_case_report:
     raw_customer_data_in_report: false
 ~~~
 
-### 29.7. Diễn giải đúng mức
+### 29.7. Calibrated interpretation
 
-“Đã kiểm kê được 10 bản sao logic theo định nghĩa v1, trong đó 9 là bản phát sinh ngoài nguồn. Hai nhóm nguồn inventory chưa được quét và phạm vi replica nội bộ của vendor chưa xác minh; vì vậy 10 là **số đã biết**, không phải tổng chắc chắn.” Đây là một kết luận có ích và không thổi phồng mức đảm bảo.
+"10 logical copies were inventoried under definition v1, of which 9 are non-source derivatives. Two inventory source groups remain unscanned and the vendor's internal replica scope is unverified; hence 10 is the **known count**, not a certain total." This conclusion is useful without overstating assurance.
 
-## 30. Runbook khi Data copy count tăng/giảm bất thường
+## 30. Runbook when Data copy count spikes or drops abnormally
 
-### 30.1. Phân biệt thay đổi thật và lỗi đo
+### 30.1. Distinguish real changes from measurement errors
 
-| Tín hiệu | Nguyên nhân có thể | Hành động |
+| Signal | Possible cause | Action |
 |---|---|---|
-| Count đột ngột giảm | Scanner mất quyền hoặc deletions thật | Kiểm coverage và provider state |
-| Count tăng sau onboard vendor adapter | Historical copies mới được phát hiện | Tag discovery origin |
-| Expired copies tăng | Purpose ended nhưng cleanup chưa chạy | Owner/retention review |
-| Sensitive external copies tăng | Export pipeline thay scope | DLP/egress and recipient review |
-| DR copies giảm bất thường | Cleanup sai hoặc backup failure | Availability/DR incident |
-| Vendor pending không giảm | Deletion receipts thiếu | Contract/SLA follow-up |
+| Sudden count drop | Scanner lost permissions or real deletions | Check coverage and provider state |
+| Count rises after vendor adapter onboarding | Historical copies newly discovered | Tag discovery origin |
+| Expired copies rise | Purpose ended without cleanup running | Owner/retention review |
+| Sensitive external copies rise | Export pipeline widened scope | DLP/egress and recipient review |
+| DR copies drop abnormally | Bad cleanup or backup failure | Availability/DR incident |
+| Vendor pending refuses to drop | Missing deletion receipts | Contract/SLA follow-up |
 | Copy resurrected after restore | Old snapshot/backfill | Quarantine, deletion gate |
-| Count quá lớn trong Kafka | Nhầm event messages với dataset copies | Sửa metric grain |
-| Cost không giảm theo copy count | Blocks shared/compression/billing khác | Storage cost view riêng |
-| Copy count bằng 0 nhưng unknown cao | Inventory incomplete | Không tuyên bố all deleted |
+| Huge count in Kafka | Confused event messages with dataset copies | Fix metric grain |
+| Costs don't drop with copy count | Shared blocks/compression/billing differ | Separate storage cost view |
+| Copy count 0 yet unknown high | Incomplete inventory | Never claim all deleted |
 
-### 30.2. Quy trình triage
+### 30.2. Triage workflow
 
 ~~~text
 metric anomaly detected
@@ -1605,128 +1602,128 @@ metric anomaly detected
   -> prevent recurrence at source and add regression tests
 ~~~
 
-### 30.3. Không auto-delete khi thấy count vượt budget
+### 30.3. Never auto-delete when counts exceed budget
 
-Một snapshot được giữ vì legal hold hoặc DR không được xóa để bảng KPI đẹp hơn. Cần manifest được phê duyệt, kiểm dependencies và vendor-specific semantics. Ưu tiên ngăn copy mới không được phép và hạn quyền trước khi xóa.
+Snapshots kept for legal hold or DR must not be deleted just to make KPIs look prettier. Require approved manifests, dependency checks, and vendor-specific semantics. Prioritize blocking new unapproved copies and restricting permissions before deleting.
 
-### 30.4. Không tạo raw dump để điều tra metric
+### 30.4. Do not create raw dumps just to investigate metrics
 
-Khi một source dataset có 40 copies, không nhất thiết tải 40 bản raw data để so hash. Dùng object metadata, version IDs, source lineage, events, approved content fingerprints và limited protected inspection nếu thật sự cần. Investigation cũng có purpose/retention và có thể tạo thêm copy.
+When one source dataset has 40 copies, you do not need to download 40 raw copies to compare hashes. Use object metadata, version IDs, source lineage, events, approved content fingerprints, and limited protected inspection only if truly needed. Investigations also carry purpose/retention and can themselves spawn copies.
 
-### 30.5. Sửa lại báo cáo khi số liệu sai
+### 30.5. Correcting reports when numbers erred
 
-Nếu count thay đổi vì discovery bug hoặc identity dedup, ghi issue/correction, measurement contract/version và affected historical windows. Không xóa dấu vết số cũ hoặc mô tả như deletion success khi thực tế là lỗi đếm.
+If counts change due to a discovery bug or identity deduplication, record the issue/correction, measurement contract/version, and affected historical windows. Never erase old numbers or frame counting bugfixes as deletion success.
 
-## 31. Những sai lầm thường gặp
+## 31. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không định nghĩa “copy” | Các teams đếm khác nhau | Measurement contract version |
-| Đếm mỗi row là một dataset copy | Inflated counts | Tách row count và location count |
-| Đếm share link là stored copy | Overcount | Access footprint metric riêng |
-| Coi mỗi PITR timestamp là full backup | Overcount cực lớn | Restore point/window metric |
-| Bỏ qua versions/replicas | Undercount | Provider-aware inventory |
-| Đếm incremental blocks như full datasets | Sai physical/logical semantics | Tách version/physical views |
-| Dedupe bằng hash nội dung duy nhất | Gộp các recipients khác nhau | Canonical location identity |
-| Đếm mỗi connector record | Double count | Cross-system ID mapping |
-| Dùng mutable filename làm identity | Rename làm count nhảy | Stable resource refs |
-| Count export request thay copy materialized | False positive | Verify existence |
-| Trừ created−deleted làm current | Drift/events missing | Reconciled inventory stock |
-| API delete accepted là đã xóa | Underreport retained copies | Per-target verification |
-| Xóa source là xóa vendor copy | External retention còn | Recipient register |
-| Vendor count=1 là mọi physical replicas | Overclaim | Downstream scope unknown |
-| Không đăng ký local dev copies | Shadow copies | Synthetic/managed dev policy |
-| Docker container stopped là xóa volume | Stale DB state | Volume inventory |
-| File bị xóa khỏi Git HEAD là xóa toàn | History/forks remain | Copy lineage review |
-| Logs/APM không xem là data copy | PII đi vào telemetry | Egress and log inventory |
-| Masked production data coi là anonymous | Linkability risk | Classification/risk review |
-| RAG embeddings coi không liên quan | Sensitive derivatives còn | AI data lineage |
-| Backup retention lock coi “rác” | Phá legal/DR obligations | Hold-aware review |
-| Dọn shared multi-tenant snapshot | Xóa nhầm B | Granular dependency decisions |
-| Scan fail → count=0 | False deletion success | Coverage health/unknown |
-| Quét 80% targets rồi báo tổng tuyệt đối | Misleading KPI | Known count + coverage |
-| Không tách historical discovery | Trend hiểu sai | Discovery vs creation |
-| Thay định nghĩa không annotate | False trend | Version/restate |
-| Trộn stock và flow | Công thức không đúng | Gauge/counters riêng |
-| Đưa copy_ref/customer ID vào metric labels | Cardinality và lộ dữ liệu | Bounded labels |
-| Tăng count là breach đã xác nhận | False severity | Assess audience/access |
-| Giảm count là privacy cải thiện | Có thể chỉ mất sensor | Risk and quality checks |
-| Tối thiểu hóa bằng xóa DR backups | Availability failure | Recovery guard |
-| Một tenant thấy cross-tenant copy refs | Information leak | Trusted tenant auth |
-| Chỉ báo tổng count | Không biết copy nào cần xử lý | Breakdown theo purpose/status |
-| Metric report raw file URLs | New exposure | Protected opaque refs |
-| Không test restore | Deleted data resurfacing | Restore ledger barrier |
-| Chỉ tối ưu storage cost | Bỏ risk/retention | Multi-objective governance |
+| Leaving "copy" undefined | Teams count differently | Versioned measurement contract |
+| Counting every row as a dataset copy | Inflated counts | Separate row count from location count |
+| Counting share links as stored copies | Overcount | Separate access-footprint metric |
+| Treating each PITR timestamp as a full backup | Massive overcount | Restore-point/window metric |
+| Ignoring versions/replicas | Undercount | Provider-aware inventory |
+| Counting incremental blocks as full datasets | Wrong physical/logical semantics | Separate version/physical views |
+| Deduplicating solely by content hash | Merges distinct recipients | Canonical location identity |
+| Counting each connector record | Double count | Cross-system ID mapping |
+| Using mutable filenames as identity | Renames make counts jump | Stable resource refs |
+| Counting export requests instead of materialized copies | False positives | Verify existence |
+| Subtracting `created - deleted` as current | Drift/missing events | Reconciled inventory stock |
+| Treating API delete accepted as deleted | Underreports retained copies | Per-target verification |
+| Assuming source deletion deletes vendor copies | External retention remains | Recipient register |
+| Treating vendor count=1 as all physical replicas | Overclaim | Unknown downstream scope |
+| Not registering local dev copies | Shadow copies | Synthetic/managed dev policies |
+| Assuming stopped Docker container deleted volume | Stale DB state | Volume inventory |
+| Assuming deleting from Git HEAD erased everything | History/forks remain | Copy lineage review |
+| Not treating logs/APM as data copies | PII enters telemetry | Egress and log inventory |
+| Treating masked production data as anonymous | Linkability risk | Classification/risk review |
+| Treating RAG embeddings as unrelated | Sensitive derivatives remain | AI data lineage |
+| Treating retention-locked backups as "junk" | Violates legal/DR obligations | Hold-aware review |
+| Purging shared multi-tenant snapshots | Accidentally wipes Tenant B | Granular dependency decisions |
+| Scan fails → count=0 | False deletion success | Coverage health/unknowns |
+| Scanning 80% of targets and reporting absolute total | Misleading KPI | Known count + coverage |
+| Not separating historical discovery | Misread trends | Discovery vs creation |
+| Changing definitions unannotated | False trends | Version/restate |
+| Mixing stocks and flows | Invalid math | Separate gauges/counters |
+| Putting `copy_ref`/customer ID in metric labels | Cardinality and data leak | Bounded labels |
+| Treating count rise as confirmed breach | False severity | Assess audience/access |
+| Treating count drop as privacy improvement | May be lost sensors | Risk and quality checks |
+| Minimizing by deleting DR backups | Availability failure | Recovery guards |
+| Tenant sees cross-tenant copy refs | Information leak | Trusted tenant auth |
+| Reporting only total count | Unclear which copies need action | Breakdown by purpose/status |
+| Metric reports expose raw file URLs | New exposure | Protected opaque refs |
+| Not testing restores | Resurrected deleted data | Restore ledger barrier |
+| Optimizing only storage cost | Misses risk/retention | Multi-objective governance |
 
-## 32. Checklist triển khai Data copy count
+## 32. Implementation checklist for Data copy count
 
-### 32.1. Định nghĩa và inventory
+### 32.1. Definitions and inventory
 
-- [ ] Có metric contract, owner, version, observation timestamp và scope.
-- [ ] Định nghĩa rõ logical, physical/version, subject footprint và access count.
-- [ ] Công bố source-inclusive hay non-source.
-- [ ] Có canonical copy identity và dedupe rule theo provider/recipient.
-- [ ] Phân biệt virtual reference/view với materialized copy.
-- [ ] Có registry gồm source lineage, parent copy, representation và recipient.
-- [ ] Có classification, purpose, owner, tenant, retention, hold và evidence ref.
-- [ ] Có mapping shared multi-tenant copy không đếm trùng global.
-- [ ] Có discovery cho DB, cloud storage, snapshots, object versions, CI, Git, logs, Kafka, SaaS và AI.
-- [ ] Historical vendors/offboarded integrations được xem xét.
-- [ ] Local dev copies được quản lý trong phạm vi thiết bị được phép.
-- [ ] Dữ liệu masked/pseudonymized không tự bị loại khỏi classification/risk review.
+- [ ] Metric contract, owner, version, observation timestamp, and scope exist.
+- [ ] Logical, physical/version, subject footprint, and access counts are clearly defined.
+- [ ] Source-inclusive vs non-source convention is published.
+- [ ] Canonical copy identity and deduplication rules exist per provider/recipient.
+- [ ] Virtual references/views are distinguished from materialized copies.
+- [ ] Registry includes source lineage, parent copy, representation, and recipient.
+- [ ] Registry includes classification, purpose, owner, tenant, retention, hold, and evidence ref.
+- [ ] Shared multi-tenant copy mappings avoid global double-counting.
+- [ ] Discovery spans DBs, cloud storage, snapshots, object versions, CI, Git, logs, Kafka, SaaS, and AI.
+- [ ] Historical vendors/offboarded integrations are reviewed.
+- [ ] Local dev copies are governed within authorized device scope.
+- [ ] Masked/pseudonymized data are not automatically excluded from classification/risk reviews.
 
-### 32.2. Đo lường và chất lượng
+### 32.2. Measurement and quality
 
-- [ ] Metrics dùng stock snapshot đã reconcile, không chỉ cộng events.
-- [ ] Có distinct copy identity cho group/count queries.
-- [ ] Có copy creation/delete lifecycle events, idempotent handling.
-- [ ] Có periodic reconciliation, pagination và provider scan health.
-- [ ] Missing provider scan không tự thành zero copy.
-- [ ] Có `first_observed_at` riêng với `created_at` khi cần.
-- [ ] Scan started/finished/observation times và lags được ghi rõ.
-- [ ] Có measurement version hoặc historical restatement khi contract đổi.
-- [ ] Báo known copy count kèm coverage, unknown target groups và freshness.
-- [ ] Có separately reported external subprocessor scope.
-- [ ] Counters và gauges đúng ý nghĩa, không trộn stock với flow.
-- [ ] Không đưa identifiers nhạy cảm vào metrics labels.
-- [ ] Evidence không chứa raw PII, credentials hoặc signed URLs.
-- [ ] Có negative tests cho duplicate events, version drift, API outage và missing pagination.
+- [ ] Metrics use reconciled stock snapshots rather than summing events alone.
+- [ ] Group/count queries use distinct copy identities.
+- [ ] Copy creation/deletion lifecycle events exist with idempotent handling.
+- [ ] Periodic reconciliation, pagination, and provider scan health exist.
+- [ ] Missing provider scans never default to zero copies.
+- [ ] `first_observed_at` is tracked separately from `created_at` when needed.
+- [ ] Scan started/finished/observation timestamps and lags are recorded clearly.
+- [ ] Measurement versions or historical restatements apply when contracts change.
+- [ ] Known copy counts publish alongside coverage, unknown target groups, and freshness.
+- [ ] External subprocessor scope is reported separately.
+- [ ] Counters and gauges match semantics without mixing stocks and flows.
+- [ ] No sensitive identifiers appear in metric labels.
+- [ ] Evidence stores contain no raw PII, credentials, or signed URLs.
+- [ ] Negative tests cover duplicate events, version drift, API outages, and missing pagination.
 
-### 32.3. Retention và tối thiểu hóa
+### 32.3. Retention and minimization
 
-- [ ] Tách approved, unapproved, expired, orphan, held và pending copies.
-- [ ] Không xóa DR/legal hold copies chỉ vì count tăng.
-- [ ] Có policy cho purpose expiry, TTL, owner reviews và exception.
-- [ ] Có approval/manifest cho deletion irreversible.
-- [ ] Pending delete không bị trừ khỏi retained metric quá sớm.
-- [ ] Object versions, replicas, backups và vendor copies được đối soát.
-- [ ] Restore/replay áp current deletion ledger/ACL trước serving.
-- [ ] Có follow-up cho third-party deletion confirmations.
-- [ ] Có prevention tại source cho exports/logs/AI/QA copies không cần.
-- [ ] Không tải raw dataset để chạy metric inventory nếu metadata đủ.
-- [ ] Review external recipients, copy access và data sharing policies.
-- [ ] Đánh giá cost metrics riêng với số logical copies.
+- [ ] Approved, unapproved, expired, orphan, held, and pending copies are separated.
+- [ ] DR/legal hold copies are never deleted solely because counts rose.
+- [ ] Policies cover purpose expiry, TTLs, owner reviews, and exceptions.
+- [ ] Irreversible deletions require approvals/manifests.
+- [ ] Pending deletions are not subtracted from retained metrics prematurely.
+- [ ] Object versions, replicas, backups, and vendor copies are reconciled.
+- [ ] Restores/replays enforce current deletion ledgers/ACLs before serving.
+- [ ] Follow-up exists for third-party deletion confirmations.
+- [ ] Source-side prevention eliminates unneeded exports/logs/AI/QA copies.
+- [ ] Raw datasets are never downloaded for inventory metrics when metadata suffices.
+- [ ] External recipients, copy access, and data-sharing policies are reviewed.
+- [ ] Cost metrics are evaluated separately from logical copy counts.
 
-### 32.4. Dashboard, cảnh báo và governance
+### 32.4. Dashboards, alerting, and governance
 
-- [ ] Dashboard cho thấy scope, owner, contract version và last scan.
-- [ ] Có trends theo classification, recipient, environment và purpose.
-- [ ] Có breakdown newly created vs newly discovered old copies.
-- [ ] Coverage denominator và stale/partial status được hiển thị.
-- [ ] Alerts dựa risk, không chỉ total copies > arbitrary N.
-- [ ] Alerts không chứa raw file paths, secret URLs hoặc customer records.
-- [ ] Có owner/escalation khi xuất hiện missing inventory hoặc external copies.
-- [ ] Có rule theo dõi unexpected decrease of DR backups.
-- [ ] Có phân quyền đọc dashboard/asset drilldown theo tenant và role.
-- [ ] Có response runbook khi count thay đổi do sensor failure.
-- [ ] Tests synthetic chứng minh dedup, deletion state, shared tenant và provider gaps.
-- [ ] Có evidence giải thích tình trạng chưa xác minh thay vì all-deleted claim.
-- [ ] Data governance, privacy, security, platform, vendors và DR cùng sở hữu các phần liên quan.
-- [ ] Báo cáo copy reduction gắn với việc **giữ đúng những bản sao cần thiết** và không tái tạo dữ liệu ngoài purpose.
+- [ ] Dashboards show scope, owner, contract version, and last scan.
+- [ ] Trends break down by classification, recipient, environment, and purpose.
+- [ ] Newly created copies are separated from newly discovered old copies.
+- [ ] Coverage denominators and stale/partial statuses are displayed.
+- [ ] Alerts are risk-based, not solely `total copies > arbitrary N`.
+- [ ] Alerts contain no raw file paths, secret URLs, or customer records.
+- [ ] Owners/escalation exist for missing inventory or external copies.
+- [ ] Rules monitor unexpected drops in DR backups.
+- [ ] Dashboard/asset drill-down access is enforced by tenant and role.
+- [ ] Response runbooks handle counts shifting due to sensor failures.
+- [ ] Synthetic tests verify dedup, deletion states, shared tenants, and provider gaps.
+- [ ] Evidence explains unverified states rather than making all-deleted claims.
+- [ ] Data governance, privacy, security, platform, vendors, and DR share relevant ownership.
+- [ ] Copy-reduction reporting ties to **retaining the right necessary copies** without recreating out-of-purpose data.
 
-## 33. Tổng kết: Data copy count là phép đo có định nghĩa, không phải một con số tuyệt đối
+## 33. Summary: Data copy count is a defined measurement, not an absolute number
 
-**Data copy count** giúp tổ chức trả lời **có bao nhiêu bản sao dữ liệu đã được biết, chúng ở đâu, tồn tại cho mục đích gì, ai được truy cập, khi nào hết hạn và bản nào cần xử lý**. Nhưng số đếm chỉ có ý nghĩa khi có **copy identity, measurement grain, data lineage, classification, inventory coverage và verification states** rõ ràng.
+**Data copy count** helps organizations answer **how many data copies are known, where they live, why they exist, who can access them, when they expire, and which require action**. Yet counts carry meaning only with explicit **copy identities, measurement grain, data lineage, classification, inventory coverage, and verification states**.
 
 ~~~text
 Source inventory + purpose + classification
@@ -1741,11 +1738,4 @@ Source inventory + purpose + classification
   -> trustworthy dashboard, alerts and continuous improvement
 ~~~
 
-**Điểm cần ghi nhớ:** *Một bản sao được biết không đại diện cho mọi bản sao có thể tồn tại; một bản được yêu cầu xóa không đồng nghĩa đã xóa; và ít copies không luôn là ít rủi ro.* Thiết kế chỉ số tốt phải **phân biệt stored copy với link và physical replica, tách source/tenant memberships với unique entities, ghi trạng thái giữ/xóa và công bố độ bao phủ/độ mới của số liệu**. Mục tiêu cuối cùng không phải làm tổng count nhỏ bằng mọi giá, mà là **giảm bản sao không cần thiết, giữ đúng bản phục vụ nghiệp vụ/DR/records và quản trị minh bạch toàn bộ đường đi của dữ liệu**.
-
-
-
-
-
-
-
+**Key takeaway:** *A known copy does not represent every copy that may exist; a copy requested for deletion is not yet deleted; and fewer copies is not always lower risk.* Strong metric design **distinguishes stored copies from links and physical replicas, separates source/tenant memberships from unique entities, tracks hold/delete states, and discloses coverage and freshness**. The ultimate goal is not shrinking totals at any cost, but **eliminating unneeded copies, preserving necessary business/DR/record copies, and transparently governing every path data takes**.

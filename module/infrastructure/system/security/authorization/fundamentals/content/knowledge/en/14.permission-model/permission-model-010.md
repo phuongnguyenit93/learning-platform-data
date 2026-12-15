@@ -1,50 +1,50 @@
-# Permission catalog — Danh mục quyền trong mô hình phân quyền
+# Permission Catalog — The Directory of Permissions in an Authorization Model
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **permission catalog** là gì và phân biệt danh mục quyền với **role**, **role assignment**, **policy**, **grant** và quyết định Permit/Deny.
-2. Thiết kế permission ID chuẩn, rõ **action, loại resource, phạm vi, tác động nghiệp vụ và mức nhạy cảm**, không nhầm quyền đọc với quyền xuất dữ liệu, chia sẻ hay chuyển sở hữu.
-3. Sử dụng catalog để xây dựng RBAC, đồng thời bổ sung ABAC, quan hệ cấp đối tượng và tenant khi đưa ra quyết định cho từng request.
-4. Định nghĩa quy trình quản trị permission: đề xuất, review, phiên bản hóa, triển khai, thu hồi, thay thế và kiểm toán.
-5. Triển khai registry và kiểm tra quyền ở server theo nguyên tắc **explicit allow / deny by default**, kèm kiểm thử không mở quyền trái phép.
+1. Explain what a **permission catalog** is and distinguish the catalog from **roles**, **role assignments**, **policies**, **grants**, and Permit/Deny decisions.
+2. Design clean permission IDs with clear **action, resource type, scope, business impact, and sensitivity level**, never confusing read permission with data export, sharing, or ownership transfer.
+3. Use the catalog to build RBAC while adding ABAC, object-level relationships, and tenants when rendering decisions for each request.
+4. Define a permission governance workflow: proposal, review, versioning, deployment, revocation, replacement, and auditing.
+5. Implement a registry and server-side permission checks following **explicit allow / deny by default**, accompanied by tests ensuring no unauthorized access is opened.
 
-## 1. Permission catalog là gì?
+## 1. What Is a Permission Catalog?
 
-**Permission catalog (danh mục quyền)** là danh sách có quản lý và định nghĩa rõ những **loại thao tác được bảo vệ** mà một hệ thống hiểu và có thể kiểm soát. Mỗi mục có định danh ổn định (*permission ID*), ý nghĩa nghiệp vụ, resource liên quan và những quy tắc sử dụng đi kèm.
+A **permission catalog** is a governed, well-defined directory of the **protected operation types** that a system understands and can control. Each entry has a stable identifier (*permission ID*), business meaning, associated resource, and usage rules.
 
-Trong ứng dụng SaaS quản lý chứng từ, một vài quyền là:
+In a document management SaaS application, a few permissions are:
 
-- `document.read`: yêu cầu đọc nội dung tài liệu được phép.
-- `document.update`: yêu cầu sửa các trường nội dung hợp lệ của tài liệu.
-- `document.share`: yêu cầu thay đổi quan hệ chia sẻ của tài liệu.
-- `document.transferOwnership`: yêu cầu đổi chủ sở hữu tài liệu.
-- `attachment.download`: yêu cầu tải tệp đính kèm.
-- `report.export`: yêu cầu xuất một tập dữ liệu.
+- `document.read`: request reading permitted document content.
+- `document.update`: request editing eligible content fields of a document.
+- `document.share`: request modifying sharing relationships of a document.
+- `document.transferOwnership`: request changing a document's owner.
+- `attachment.download`: request downloading an attached file.
+- `report.export`: request exporting a dataset.
 
-Catalog **không nói rằng người dùng nào đã có quyền**. Nó chỉ định nghĩa **hệ thống có những quyền nào, quyền đó có nghĩa gì và cần được thực thi ở đâu**. Việc một user cụ thể có được thao tác hay không còn phụ thuộc subject, role/grant, resource, tenant, context và policy hiện hành.
+The catalog **does not state which user already holds access**. It only defines **which permissions exist in the system, what each means, and where it must be enforced**. Whether a specific user may perform an operation still depends on subject, roles/grants, resource, tenant, context, and active policies.
 
-### Một permission khác một quyết định cấp quyền
+### A Permission Differs from an Authorization Decision
 
-| Khái niệm | Nó mô tả gì? | Ví dụ |
+| Concept | What does it describe? | Example |
 | --- | --- | --- |
-| **Permission definition** | Loại hành động được bảo vệ | `document.update` |
-| **Permission catalog** | Danh mục các permission và metadata | Danh sách `document.read`, `document.update`, `document.share`... |
-| **Role** | Tập permission được nhóm theo chức năng | `editor` chứa quyền yêu cầu đọc/sửa |
-| **Role assignment** | Ai đang có role trong phạm vi nào | Minh có role `editor` tại tenant `T-A` |
-| **Object grant / relationship** | Quan hệ cụ thể giữa subject và resource | Minh là owner `D-1` hoặc project editor `P-7` |
-| **Policy** | Điều kiện Permit/Deny trên subject–action–resource–context | Editor active chỉ sửa tài liệu draft mình sở hữu |
-| **Decision** | Kết quả đánh giá một request cụ thể | `Permit` hoặc `Deny` |
-| **Enforcement** | Hành vi server dựa trên decision | Từ chối cập nhật khi không có Permit |
+| **Permission definition** | Protected action type | `document.update` |
+| **Permission catalog** | Directory of permissions and metadata | List of `document.read`, `document.update`, `document.share`... |
+| **Role** | Collection of permissions grouped by function | `editor` contains read/update request rights |
+| **Role assignment** | Who holds a role within which scope | Minh has role `editor` in tenant `T-A` |
+| **Object grant / relationship** | Concrete relation between subject and resource | Minh is owner of `D-1` or project editor of `P-7` |
+| **Policy** | Permit/Deny conditions over subject–action–resource–context | Active editor edits only draft documents they own |
+| **Decision** | Evaluation result for a specific request | `Permit` or `Deny` |
+| **Enforcement** | Server behavior based on the decision | Reject update when lacking Permit |
 
-Ví dụ Minh có role editor ở `T-A` và permission `document.update`, nhưng không có nghĩa Minh sửa được tài liệu `D-2` của Lan. Nếu policy đòi owner, PDP vẫn trả Deny cho yêu cầu này.
+For example, Minh has the editor role in `T-A` and `document.update` permission, yet that does not mean Minh can edit Lan's document `D-2`. If policy requires ownership, the PDP still returns Deny for that request.
 
-**Authentication** trả lời người gọi là ai. **Authorization** trả lời người đó có được làm hành động nào trên đối tượng nào trong hoàn cảnh nào. Permission catalog thuộc phần **thiết kế khả năng cấp quyền**, không phải cơ chế xác thực.
+**Authentication** answers who the caller is. **Authorization** answers which action they may perform on which object under which circumstances. The permission catalog belongs to **authorization capability design**, not authentication.
 
-## 2. Vì sao hệ thống cần một catalog thống nhất?
+## 2. Why Does a System Need a Unified Catalog?
 
-Khi không có catalog, các nhóm phát triển thường dùng các chuỗi tự đặt trong code:
+Without a catalog, development teams often invent ad-hoc strings in code:
 
 ~~~text
 canEditDoc
@@ -55,20 +55,20 @@ manageFiles
 DOC_EDITOR
 ~~~
 
-Chúng có thể cùng nghĩa, khác nghĩa hoặc khác phạm vi mà không ai biết chắc. Hệ quả:
+They may mean the same thing, different things, or different scopes without anyone knowing for sure. Consequences:
 
-- **Thiếu kiểm soát:** endpoint mới không có permission hoặc kế thừa quyền quá rộng.
-- **Không nhất quán:** REST yêu cầu `document.update` còn GraphQL mutation chỉ kiểm tra `document.read`.
-- **Cấp thừa quyền:** role `editor` được gán thêm quyền share, delete hay export do dùng nhóm `manage` mơ hồ.
-- **Khó rà soát:** quản trị viên không biết một permission cho phép thao tác thực tế nào.
-- **Khó thay đổi:** rename permission làm policy, token, role mapping hoặc audit cũ mất tương thích.
-- **Khó kiểm toán:** không có danh sách chuẩn để xác định quyền nhạy cảm nào được cấp, sử dụng hoặc bỏ sót.
+- **Lack of control:** new endpoints omit permissions or inherit overly broad rights.
+- **Inconsistency:** REST requires `document.update` while a GraphQL mutation checks only `document.read`.
+- **Over-privileging:** the `editor` role inherits share, delete, or export via a vague `manage` group.
+- **Hard to review:** administrators do not know which actual operations a permission allows.
+- **Hard to change:** renaming permissions breaks policies, tokens, role mappings, or historical audits.
+- **Hard to audit:** there is no canonical list to determine which sensitive permissions are granted, used, or missed.
 
-Catalog là **hợp đồng chung** giữa sản phẩm, kỹ thuật, bảo mật, vận hành và kiểm thử. Tuy nhiên, catalog không tự bảo vệ dữ liệu; mọi đường truy cập vẫn cần PEP thực thi quyền đúng.
+The catalog serves as a **shared contract** across product, engineering, security, operations, and QA. However, a catalog does not protect data by itself; every access path still requires a PEP enforcing permissions properly.
 
-## 3. Mô hình hóa permission theo action và resource
+## 3. Modeling Permissions by Action and Resource
 
-Một cách đặt tên dễ hiểu là:
+An easy-to-read naming pattern is:
 
 ~~~text
 <resource-type>.<business-action>
@@ -82,147 +82,147 @@ member.invite
 role.grant
 ~~~
 
-Trong Markdown này, dấu `<` và `>` minh họa các phần của quy tắc đặt tên; chúng không phải ký tự bắt buộc trong permission ID.
+In this Markdown, `<` and `>` illustrate segments of the naming rule; they are not required characters inside permission IDs.
 
-Tên được chọn phải **ổn định, nhất quán và dễ truy nguyên ý nghĩa**. Một dự án có thể dùng `document:read` thay vì `document.read`; không cần áp một dấu phân cách duy nhất cho mọi hệ thống.
+Chosen names must be **stable, consistent, and traceable in meaning**. A project may use `document:read` instead of `document.read`; there is no need to force one universal separator on all systems.
 
-### Ba cấp độ cần phân biệt
+### Three Levels to Distinguish
 
-1. **Permission ID:** `document.update` — thao tác logic được kiểm soát.
-2. **Resource instance:** `D-1` — tài liệu cụ thể mà user muốn sửa.
-3. **Policy constraints:** tenant, owner, status, field allowlist, step-up và các ràng buộc khác.
+1. **Permission ID:** `document.update` — the controlled logical operation.
+2. **Resource instance:** `D-1` — the specific document the user wants to edit.
+3. **Policy constraints:** tenant, owner, status, field allowlists, step-up, and other rules.
 
-Thông thường, **không tạo permission ID theo từng tài liệu**, ví dụ `document.D-1.update` hoặc `document.D-2.update`. Tài liệu nên là dữ liệu của request và quan hệ cấp đối tượng. Tránh tạo một role hoặc permission definition cho mỗi resource nếu ngữ nghĩa hành động giống nhau.
+Normally, **do not create permission IDs per individual document**, like `document.D-1.update` or `document.D-2.update`. Documents belong in request data and object-level relationships. Avoid creating a role or permission definition per resource when action semantics are identical.
 
-### Không gộp các hành động có mức rủi ro khác nhau
+### Do Not Merge Actions with Different Risk Levels
 
-| Permission | Hành động nghiệp vụ | Rủi ro nếu bị gộp vào quyền quá rộng |
+| Permission | Business action | Risk if merged into an overly broad permission |
 | --- | --- | --- |
-| `document.read` | Xem nội dung và trường được phép | Đọc toàn bộ trường nhạy cảm của resource |
-| `document.update` | Sửa nội dung được cho phép | Ghi đè owner, tenant hoặc trạng thái do mass assignment |
-| `document.delete` | Xóa tài liệu theo quy tắc retention | Xóa dữ liệu quan trọng |
-| `document.share` | Chia sẻ tài liệu cho subject khác | Tạo đường truy cập ngoài phạm vi |
-| `document.transferOwnership` | Đổi người sở hữu | Thay đổi cơ sở xác định quyền trong tương lai |
-| `document.approve` | Duyệt trạng thái nghiệp vụ | Bỏ qua quy tắc phê duyệt và separation of duties |
-| `attachment.download` | Tải tệp gắn với tài liệu | Xuất tệp mà chỉ được xem metadata |
-| `report.export` | Xuất nhiều tài nguyên | Lộ một tập dữ liệu lớn hoặc file kết quả lưu lâu |
-| `role.grant` | Cấp role cho người khác | Leo thang đặc quyền hoặc chiếm tenant |
+| `document.read` | View content and allowed fields | Reading all sensitive fields of a resource |
+| `document.update` | Edit allowed content | Overwriting owner, tenant, or status via mass assignment |
+| `document.delete` | Delete document per retention rules | Loss of critical data |
+| `document.share` | Share document with another subject | Creating out-of-scope access paths |
+| `document.transferOwnership` | Change owner | Altering the basis for future authorization |
+| `document.approve` | Approve business status | Bypassing approval workflows and separation of duties |
+| `attachment.download` | Download file attached to document | Extracting files when only permitted metadata |
+| `report.export` | Export multiple resources | Exposing a large dataset or persistent output files |
+| `role.grant` | Grant roles to others | Privilege escalation or tenant takeover |
 
-Quyền `document.read` **không tự mở quyền** `attachment.download` hoặc `report.export`; quyền `document.update` không tự cho phép `document.share` hay `document.transferOwnership`.
+`document.read` **does not automatically unlock** `attachment.download` or `report.export`; `document.update` does not automatically permit `document.share` or `document.transferOwnership`.
 
-Các action có tên `manage` hoặc wildcard `document.*` chỉ nên tồn tại nếu đã định nghĩa rất rõ **các quyền con và nghĩa vụ**, có chủ sở hữu phê duyệt và có test đảm bảo không mở rộng vô ý. Đặc biệt không gán wildcard như một cách tránh việc thiết kế catalog.
+Actions named `manage` or wildcards like `document.*` should exist only if **all child permissions and obligations** are explicitly defined, have an approving owner, and have tests preventing unintended expansion. Never assign wildcards as a shortcut to avoid designing a catalog.
 
-## 4. Metadata nào nên có trong từng mục catalog?
+## 4. What Metadata Belongs in Each Catalog Entry?
 
-Mỗi permission nên có thông tin vừa đủ cho review, thực thi và vận hành.
+Each permission needs enough metadata for review, enforcement, and operations.
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Attribute | Purpose | Example |
 | --- | --- | --- |
-| `id` | Định danh duy nhất, ổn định | `document.share` |
-| `description` | Ý nghĩa nghiệp vụ rõ ràng | “Chia sẻ tài liệu với người nhận hợp lệ” |
-| `resourceType` | Loại đối tượng cần bảo vệ | `document` |
-| `action` | Hành động chuẩn | `share` |
-| `riskLevel` | Mức nhạy cảm để review, không phải điều kiện cấp quyền tự động | `high` |
-| `scopeKinds` | Những phạm vi grant/role được hệ thống hỗ trợ | `tenant`, `project` hoặc `resource` |
-| `conditions` | Các thuộc tính policy bắt buộc | active membership, owner, draft, step-up |
-| `obligations` | Yêu cầu phải làm khi Permit | audit bắt buộc |
-| `enforcementPoints` | Nơi phải chặn request | REST handler, GraphQL resolver, worker |
-| `ownerTeam` | Nhóm chịu trách nhiệm về ngữ nghĩa quyền | Document Platform |
-| `lifecycleStatus` | Trạng thái của định nghĩa | proposed/active/deprecated/retired |
-| `introducedIn` | Mốc phiên bản có permission | `authz-policy-v3` |
-| `replacement` | Quyền thay thế khi deprecate | `document.updateContent`, nếu có |
+| `id` | Unique, stable identifier | `document.share` |
+| `description` | Clear business meaning | "Share document with valid recipients" |
+| `resourceType` | Protected object type | `document` |
+| `action` | Standardized action | `share` |
+| `riskLevel` | Sensitivity for review, not an automatic grant condition | `high` |
+| `scopeKinds` | Grant/role scopes supported by the system | `tenant`, `project`, or `resource` |
+| `conditions` | Mandatory policy attributes | active membership, owner, draft, step-up |
+| `obligations` | Actions required on Permit | mandatory audit |
+| `enforcementPoints` | Where requests must be intercepted | REST handler, GraphQL resolver, worker |
+| `ownerTeam` | Team accountable for permission semantics | Document Platform |
+| `lifecycleStatus` | Definition lifecycle state | proposed/active/deprecated/retired |
+| `introducedIn` | Version where permission appeared | `authz-policy-v3` |
+| `replacement` | Replacement permission when deprecated | `document.updateContent`, if any |
 
-**Catalog metadata không đồng nghĩa một PDP tự hiểu tất cả thông tin trên.** Ví dụ `riskLevel=high` giúp quy trình review chặt hơn, nhưng không tự động chặn request nếu policy không đọc trường này. `scopeKinds` liệt kê các kiểu phạm vi được thiết kế; nó không phải bằng chứng user thuộc các phạm vi đó.
+**Catalog metadata does not mean a PDP automatically understands all those fields.** For example, `riskLevel=high` tightens review workflows, yet does not block requests unless policy reads that field. `scopeKinds` lists designed scope types; it is not proof that a user belongs to those scopes.
 
-### Ví dụ catalog dễ đọc trong tài liệu
+### Readable Documentation Catalog Example
 
-| Permission ID | Phạm vi khái niệm | Điều kiện cấp quyền điển hình | Mức rủi ro minh họa |
+| Permission ID | Conceptual scope | Typical grant conditions | Illustrative risk level |
 | --- | --- | --- | --- |
-| `document.read` | Một tài liệu | Thành viên active cùng tenant; restricted cần quan hệ phù hợp | Trung bình |
-| `document.update` | Một tài liệu | Editor active, owner hoặc project grant, trạng thái draft | Cao |
-| `document.share` | Tài liệu + người nhận | Owner, người nhận hợp lệ, step-up/audit | Cao |
-| `document.transferOwnership` | Tài liệu + owner mới | Quyền chuyển giao riêng; cả hai chủ thể hợp lệ | Cao |
-| `attachment.download` | Một attachment | Quyền tải và quan hệ tài liệu cha | Cao |
-| `report.export` | Một tập tài nguyên | Quyền export và scope được lọc | Cao |
-| `role.grant` | Assignment trong tenant | Quản trị có quyền cấp role và ràng buộc quyền cấp | Rất cao |
+| `document.read` | One document | Active member in same tenant; restricted needs matching relation | Medium |
+| `document.update` | One document | Active editor, owner or project grant, draft status | High |
+| `document.share` | Document + recipient | Owner, valid recipient, step-up/audit | High |
+| `document.transferOwnership` | Document + new owner | Dedicated transfer permission; both subjects valid | High |
+| `attachment.download` | One attachment | Download permission and parent document relation | High |
+| `report.export` | Set of resources | Export permission and filtered scope | High |
+| `role.grant` | Assignment in tenant | Admin with role-grant permission and grantable limits | Critical |
 
-Các mức rủi ro là **ví dụ đánh giá của ứng dụng**, không phải một bảng xếp hạng chuẩn cho mọi ngành.
+Risk levels are **illustrative application assessments**, not a universal industry ranking.
 
-## 5. Từ yêu cầu nghiệp vụ đến một permission mới
+## 5. From Business Requirement to a New Permission
 
-Giả sử sản phẩm thêm tính năng **chuyển chủ sở hữu tài liệu**. Đội phát triển không nên tái sử dụng `document.update` chỉ vì API dùng HTTP `PATCH`.
+Suppose the product adds a **transfer document ownership** feature. Developers should not reuse `document.update` merely because the API uses HTTP `PATCH`.
 
-### Bước 1 — Mô tả nghiệp vụ
+### Step 1 — Describe the Business Requirement
 
-Hỏi: Ai được chuyển quyền? Chuyển cho ai? Khi nào? Có được chuyển giữa hai tenant không? Cần phê duyệt hoặc thông báo gì? Có lưu lịch sử và khả năng thu hồi không?
+Ask: Who can transfer ownership? To whom? When? Can ownership transfer across two tenants? Are approvals or notifications required? Are history and revocation needed?
 
-### Bước 2 — Tạo permission có tên riêng
+### Step 2 — Create a Dedicated Named Permission
 
-Đề xuất `document.transferOwnership`. Định nghĩa rõ permission này bảo vệ **một lần thay đổi owner**, không bao gồm quyền cấp role, đổi tenant hoặc chia sẻ công khai.
+Propose `document.transferOwnership`. Explicitly define that it guards **an ownership change**, excluding granting roles, changing tenants, or public sharing.
 
-### Bước 3 — Định nghĩa policy
+### Step 3 — Define Policy
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 PERMIT document.transferOwnership IF
   authenticated(subject)
   AND activeMembership(subject, document.tenantId)
-  AND subject có quyền transferOwnership trong đúng tenant
-  AND document.status thuộc trạng thái được phép chuyển
-  AND newOwner có membership hợp lệ cùng tenant
+  AND subject has transferOwnership permission in exact tenant
+  AND document.status is in a transferable state
+  AND newOwner has valid membership in same tenant
   AND context.stepUpSatisfied
-  AND không có policy bắt buộc nào Deny
+  AND no mandatory blocking policy Denies
 
-DEFAULT: không thực thi
+DEFAULT: do not execute
 ~~~
 
-Các thuộc tính `document.tenantId` và membership phải lấy từ nguồn tin cậy; `newOwnerId` của client chỉ là tham số đích cần xác minh. Không được dùng tên permission làm cách bỏ qua các điều kiện tenant hoặc ownership.
+`document.tenantId` and memberships must come from trusted sources; client-supplied `newOwnerId` is merely a target parameter requiring verification. Never use a permission name to skip tenant or ownership checks.
 
-### Bước 4 — Xác định điểm thực thi
+### Step 4 — Identify Enforcement Points
 
-Route/mutation/command nào xử lý chuyển owner phải gọi enforcement; repository phải cập nhật có điều kiện và ghi audit. Không cho phép `document.update` sửa trực tiếp trường `ownerId`.
+Every route/mutation/command handling ownership transfer must invoke enforcement; the repository must update conditionally and write audits. Never allow `document.update` to directly mutate `ownerId`.
 
-### Bước 5 — Review và test
+### Step 5 — Review and Test
 
-Tạo ca đúng quyền, thiếu quyền, khác tenant, owner mới không hợp lệ, tài liệu khóa, step-up hết hiệu lực, PDP/PIP lỗi, yêu cầu lặp và thay đổi đồng thời.
+Create test cases for valid access, missing permission, cross-tenant, invalid new owner, locked document, expired step-up, PDP/PIP failures, duplicate requests, and concurrent modifications.
 
-### Bước 6 — Version/rollout
+### Step 6 — Version/Rollout
 
-Thêm permission mới ở trạng thái **chưa tự gán cho mọi role cũ**. Người quản trị policy quyết định role nào có thể mang permission mới; mỗi role mapping cần review. Một endpoint mới chưa có rule Permit phải mặc định từ chối.
+Add the new permission in a state **not auto-assigned to existing roles**. Policy administrators decide which roles may carry the new permission; each role mapping undergoes review. A new endpoint without a Permit rule must deny by default.
 
-## 6. Quan hệ giữa catalog, RBAC, ABAC và cấp quyền theo đối tượng
+## 6. Relationship Between Catalog, RBAC, ABAC, and Object-Level Access
 
-Catalog đưa ra **vốn từ vựng permission**. RBAC/ABAC/ReBAC sử dụng vốn từ vựng đó để quyết định quyền trên request.
+The catalog provides the **permission vocabulary**. RBAC/ABAC/ReBAC use that vocabulary to decide access on requests.
 
 ~~~mermaid
 flowchart TD
-    C["Permission catalog: action được định nghĩa"] --> P["Policy / PDP"]
+    C["Permission catalog: defined actions"] --> P["Policy / PDP"]
     R["Role-permission mapping (RBAC)"] --> P
     M["Tenant membership / assignment"] --> P
     O["Owner / project relationship / ACL"] --> P
     A["Resource status, limits, step-up (ABAC)"] --> P
     Q["Request: subject + action + resource + context"] --> P
     P --> D{"Final decision?"}
-    D -->|Permit hợp lệ| E["PEP thực thi đúng scope"]
-    D -->|Deny / lỗi / không áp dụng| F["PEP chặn, audit"]
+    D -->|Valid Permit| E["PEP executes within scope"]
+    D -->|Deny / error / not applicable| F["PEP blocks, audits"]
 ~~~
 
-Ví dụ role editor có permission `document.update` trong tenant `T-A`. Khi Minh sửa `D-1`:
+Suppose the editor role has `document.update` in tenant `T-A`. When Minh edits `D-1`:
 
-- **Catalog:** `document.update` là action hợp lệ.
-- **RBAC:** role editor ở `T-A` có quyền yêu cầu action này.
-- **Tenant isolation:** `D-1` thực sự thuộc `T-A` và membership của Minh active ở `T-A`.
-- **Object-level:** Minh là owner `D-1` hoặc có project grant theo policy.
-- **ABAC:** `D-1` đang draft; nếu restricted, step-up phải đạt.
-- **PDP:** kết hợp điều kiện để tạo quyết định cuối cùng.
-- **PEP:** chỉ sửa trường hợp lệ khi Permit và ràng buộc ghi vẫn đúng.
+- **Catalog:** `document.update` is a valid action.
+- **RBAC:** the editor role in `T-A` has permission to request this action.
+- **Tenant isolation:** `D-1` truly belongs to `T-A` and Minh's membership in `T-A` is active.
+- **Object-level:** Minh owns `D-1` or holds a project grant per policy.
+- **ABAC:** `D-1` is in draft; if restricted, step-up must be satisfied.
+- **PDP:** combines conditions to render the final decision.
+- **PEP:** modifies only eligible fields while Permit and write guards remain valid.
 
-**Có permission trong role chỉ là điều kiện cần trong mô hình này, không tự động là điều kiện đủ.**
+**Having a permission in a role is only a necessary condition in this model, not automatically a sufficient one.**
 
-### Tenant scope khác loại permission
+### Tenant Scope Differs from Permission Type
 
-Hai user ở hai tenant có thể cùng có role editor và cùng permission `document.update`. Điều đó không có nghĩa họ chia sẻ phạm vi resource. Assignment phải có tenant:
+Two users in two tenants can both hold the editor role and `document.update`. That does not mean they share resource scope. Assignments must include tenant:
 
 ~~~text
 Role definition:
@@ -233,28 +233,28 @@ Role assignment:
   (Hoa, T-B, editor)
 
 Request:
-  (Minh, document.update, D-9 thuộc T-B)
+  (Minh, document.update, D-9 in T-B)
 Result:
-  Deny vì không có membership/assignment phù hợp tại T-B.
+  Deny due to no matching membership/assignment in T-B.
 ~~~
 
-Không tạo permission mới `document.update.T-A` và `document.update.T-B` chỉ vì tenant khác nhau, trừ khi sản phẩm có yêu cầu đặc thù với ngữ nghĩa quyền thật sự khác và đã được thiết kế rõ. Trộn tenant vào ID của mọi permission dễ tạo **permission explosion** giống role explosion.
+Do not create new permissions `document.update.T-A` and `document.update.T-B` just because tenants differ, unless a product has a specialized requirement with genuinely different permission semantics and explicit design. Mixing tenants into every permission ID causes **permission explosion**, just like role explosion.
 
-### Resource-level grant
+### Resource-Level Grants
 
-Nếu user được chia sẻ tài liệu riêng lẻ, không cần tạo permission definition mới `document.D-9.read`. Giữ permission `document.read` và lưu grant theo resource:
+When a user is shared an individual document, do not invent a new permission definition `document.D-9.read`. Keep `document.read` and store a resource-level grant:
 
 ~~~text
-Grant: user Lan có quan hệ viewer với document D-9 thuộc T-A
-Policy: document.read Permit nếu membership tenant hợp lệ
-        AND (tài liệu normal theo rule chung OR grant viewer hợp lệ).
+Grant: user Lan has viewer relationship on document D-9 in T-A
+Policy: document.read Permit if tenant membership is valid
+        AND (document is normal per general rule OR valid viewer grant).
 ~~~
 
-Phải định nghĩa ai được **tạo grant** và ai được **thu hồi grant** bằng permission riêng, chẳng hạn `document.share`; không coi việc có quyền đọc là có quyền cấp quyền đọc cho người khác.
+Define who can **create grants** and who can **revoke grants** via a separate permission, such as `document.share`; never assume read permission includes granting read access to others.
 
-## 7. Registry/manifest minh họa cho permission catalog
+## 7. Illustrative Registry/Manifest for a Permission Catalog
 
-Một catalog nên có **nguồn sự thật được quản lý phiên bản**. Có thể dùng YAML/JSON trong repository, bảng database hoặc công cụ policy administration phù hợp. Ví dụ bên dưới là **manifest mô tả**, không phải cú pháp chuẩn mà mọi engine đều có thể thực thi trực tiếp.
+A catalog should have a **versioned source of truth**. This can be YAML/JSON in a repository, database tables, or an appropriate policy administration tool. The example below is a **descriptive manifest**, not an executable syntax accepted directly by every engine.
 
 ~~~yaml
 catalogVersion: 3
@@ -262,7 +262,7 @@ permissions:
   - id: document.read
     resourceType: document
     action: read
-    description: Đọc nội dung tài liệu theo phạm vi được phép
+    description: Read document content within permitted scope
     riskLevel: medium
     scopeKinds: [tenant, resource]
     ownerTeam: document-platform
@@ -272,7 +272,7 @@ permissions:
   - id: document.update
     resourceType: document
     action: update
-    description: Sửa các trường nội dung hợp lệ của tài liệu
+    description: Edit allowed document content fields
     riskLevel: high
     scopeKinds: [tenant, project, resource]
     ownerTeam: document-platform
@@ -282,7 +282,7 @@ permissions:
   - id: document.share
     resourceType: document
     action: share
-    description: Thay đổi quan hệ chia sẻ tài liệu
+    description: Modify document sharing relationships
     riskLevel: high
     scopeKinds: [tenant, resource]
     ownerTeam: document-platform
@@ -292,7 +292,7 @@ permissions:
   - id: role.grant
     resourceType: tenant-role-assignment
     action: grant
-    description: Gán role trong tenant theo policy ủy quyền
+    description: Assign roles within a tenant per delegation policy
     riskLevel: critical
     scopeKinds: [tenant]
     ownerTeam: identity-security
@@ -300,22 +300,22 @@ permissions:
     enforcementPoints: [role-assignment-service]
 ~~~
 
-### Điều kiện của một registry tốt
+### Criteria for a Good Registry
 
-1. Không có hai permission ID trùng nhau.
-2. Tên ID và ý nghĩa rõ ràng; tránh `manage_all` không tài liệu hóa.
-3. Mỗi permission có owner và tình trạng quản lý.
-4. Action/resource type dùng cùng quy ước với API và policy.
-5. Khi thay đổi ý nghĩa làm **mở rộng quyền**, phải review như thay đổi bảo mật, không coi là sửa câu mô tả vô hại.
-6. Khi đổi tên hoặc deprecate, có kế hoạch chuyển role mapping, policy, audit và các client phụ thuộc.
-7. Unknown permission hoặc permission đã retired không được cấp quyền mặc định.
+1. No two permission IDs collide.
+2. IDs and meanings are clear; avoid undocumented `manage_all`.
+3. Every permission has an owner and lifecycle status.
+4. Action/resource types follow the same conventions as APIs and policies.
+5. Changes in meaning that **expand permissions** must be reviewed as security changes, not harmless doc edits.
+6. When renaming or deprecating, plan migrations for role mappings, policies, audits, and dependent clients.
+7. Unknown or retired permissions never grant access by default.
 
-## 8. Mô hình dữ liệu quản lý catalog và role-permission
+## 8. Data Model for Managing Catalog and Role-Permissions
 
-Trong mô hình RBAC đơn giản, có thể giữ các bảng khác nhau cho **định nghĩa permission**, **mapping role–permission** và **assignment role**.
+In a simple RBAC model, separate tables can hold **permission definitions**, **role–permission mappings**, and **role assignments**.
 
 ~~~sql
--- Danh mục quyền: những action được hệ thống nhận diện.
+-- Permission catalog: actions recognized by the system.
 CREATE TABLE permission_catalog (
     permission_id TEXT PRIMARY KEY,
     resource_type TEXT NOT NULL,
@@ -326,7 +326,7 @@ CREATE TABLE permission_catalog (
         CHECK (lifecycle_status IN ('active', 'deprecated', 'retired'))
 );
 
--- Role định nghĩa chức năng; ở ví dụ này role là dùng chung.
+-- Functional role definitions; shared across tenants in this example.
 CREATE TABLE roles (
     role_id TEXT PRIMARY KEY,
     description TEXT NOT NULL
@@ -357,9 +357,9 @@ CREATE TABLE tenant_role_assignments (
 );
 ~~~
 
-**Lược đồ chỉ minh họa.** Production cần bổ sung policy quản lý role custom theo tenant nếu có, constraints về quyền cấp role, phiên bản, timestamp, audit, soft-delete/revoke và chỉ mục. Một khóa ngoại tới `permission_catalog` không tự bảo đảm permission đang `active` hoặc policy cho phép hành động trên resource.
+**Schema is illustrative only.** Production requires custom tenant-role management policies if supported, constraints on role-grant privileges, versioning, timestamps, auditing, soft-delete/revocation, and indexes. A foreign key to `permission_catalog` does not guarantee the permission is `active` or that policy permits the action on the resource.
 
-### Kiểm tra điều kiện RBAC tại tenant thực của resource
+### Checking RBAC Conditions in the Resource's True Tenant
 
 ~~~sql
 SELECT 1
@@ -379,15 +379,15 @@ WHERE m.user_id = :authenticated_subject_id
 LIMIT 1;
 ~~~
 
-Truy vấn này xác minh **permission có trong role active tại tenant**, nhưng chưa chứng minh user có quyền trên **resource cụ thể**. Với `document.update` vẫn cần kiểm tra owner/grant, trạng thái, field, context; với `invoice.approve` còn có hạn mức và separation of duties.
+This query verifies that **the permission exists in an active role within the tenant**, yet does not prove access to a **specific resource**. `document.update` still needs owner/grant, status, field, and context checks; `invoice.approve` also requires monetary limits and separation of duties.
 
-### Không để người dùng tự cấp quyền
+### Never Let Users Self-Grant Permissions
 
-Các hành động thay đổi `roles`, `role_permissions`, `tenant_role_assignments` và ACL/resource grant phải qua permission chuyên biệt như `role.grant` hoặc `policy.manage` được xét trong scope thích hợp, có approval và audit. Không dùng `PATCH /users/:id` để user tự chèn `role_id=tenant_admin` hoặc gửi JSON `permissions=["role.grant"]` rồi tin ngay.
+Operations modifying `roles`, `role_permissions`, `tenant_role_assignments`, and ACLs/resource grants must go through dedicated permissions like `role.grant` or `policy.manage` evaluated in the proper scope, with approval and audit. Never allow `PATCH /users/:id` to let users inject `role_id=tenant_admin` or send JSON `permissions=["role.grant"]` and trust it.
 
-## 9. TypeScript: catalog có kiểu và ánh xạ action chuẩn
+## 9. TypeScript: Typed Catalog and Standard Action Mapping
 
-Một registry trong mã nguồn giúp loại bỏ chuỗi permission viết tùy tiện và hỗ trợ review ở thời điểm phát triển.
+An in-code registry eliminates ad-hoc permission strings and supports development-time reviews.
 
 ~~~ts
 const PERMISSIONS = {
@@ -423,7 +423,7 @@ function isKnownPermission(value: string): value is PermissionId {
   return Object.prototype.hasOwnProperty.call(PERMISSIONS, value);
 }
 
-// Server quyết định action tương ứng với endpoint/command.
+// Server determines the action corresponding to an endpoint/command.
 function permissionForDocumentCommand(
   command: "read" | "update" | "share"
 ): PermissionId {
@@ -435,18 +435,18 @@ function permissionForDocumentCommand(
 }
 ~~~
 
-**Quan trọng:** metadata `risk` của registry không phải logic cho phép. Một permission hợp lệ về mặt cú pháp vẫn **không làm người dùng có quyền**; policy và membership/grant phải được đánh giá khi xử lý request.
+**Important:** the registry's `risk` metadata is not permit logic. A syntactically valid permission still **grants the user nothing**; policies and memberships/grants must be evaluated at request time.
 
-Hàm `isKnownPermission` chỉ xác minh ID có trong object; nếu cần kiểm soát permission đang active/deprecated/retired, phải kết hợp catalog lifecycle trong nguồn dữ liệu/manifest và chính sách triển khai tương ứng.
+`isKnownPermission` only checks whether the ID exists in the object; enforcing active/deprecated/retired lifecycle rules requires integrating catalog lifecycle state from the data store/manifest and deployment policy.
 
-### Ví dụ policy với tenant và quyền cấp đối tượng
+### Policy Example with Tenant and Object-Level Permissions
 
-Ứng dụng giả định:
+Hypothetical application:
 
-- `viewer` có `document.read`;
-- `editor` có `document.read` và `document.update`;
-- `owner` là **quan hệ với tài liệu**, không phải tên role toàn tenant trong ví dụ này;
-- `document.update` chỉ cho editor active là owner trên tài liệu draft.
+- `viewer` has `document.read`;
+- `editor` has `document.read` and `document.update`;
+- `owner` is a **relationship to a document**, not a tenant-wide role name in this example;
+- `document.update` is only for active editors who own a draft document.
 
 ~~~ts
 type Role = "viewer" | "editor";
@@ -512,17 +512,17 @@ function decideDocumentAccess(input: {
 }
 ~~~
 
-Hàm trên minh họa **RBAC + ownership + tenant + trạng thái**. Nó không cho phép `document.share` hay `role.grant` dù các ID này xuất hiện trong registry: những action đó **chưa có rule trong hàm policy này**, nên phải có policy/PEP riêng và mặc định từ chối cho tới khi được định nghĩa.
+This function demonstrates **RBAC + ownership + tenant + status**. It does not allow `document.share` or `role.grant` even though those IDs appear in the registry: those actions **have no rule in this policy function**, so they require dedicated policies/PEPs and deny by default until defined.
 
-Trong production, đầu vào phải được validate ở runtime, gồm cả `membership.role` và dữ liệu của `resource`. Nếu PIP/database timeout hoặc thiếu thuộc tính, phải **fail closed** thay vì gán giá trị role/owner mặc định để cho qua.
+In production, inputs must be runtime-validated, including `membership.role` and `resource` fields. If the PIP/database times out or attributes are missing, **fail closed** instead of filling default role/owner values to let the request pass.
 
-## 10. Enforce permission tại server, không chỉ ở UI
+## 10. Enforcing Permissions on the Server, Not Only in the UI
 
-Một endpoint update tài liệu cần lấy danh tính từ authentication, resource từ database và permission từ ánh xạ server:
+A document update endpoint must obtain identity from authentication, the resource from the database, and the permission from server mapping:
 
 ~~~ts
 async function updateDocument(request: Request, documentId: string) {
-  // Các hàm auth/db/response là giao diện minh họa.
+  // Auth/db/response functions are illustrative interfaces.
   const actor = await requireAuthenticatedSubject(request);
 
   let doc: Document | null;
@@ -532,7 +532,7 @@ async function updateDocument(request: Request, documentId: string) {
     if (!doc) return notFound();
     membership = await db.findMembership(actor.id, doc.tenantId);
   } catch {
-    // Không tải được thuộc tính quan trọng => không tự cấp quyền.
+    // Unable to load critical attributes => do not grant access.
     return serviceUnavailable();
   }
 
@@ -546,7 +546,7 @@ async function updateDocument(request: Request, documentId: string) {
   await auditAuthorizationDecision(actor.id, doc.id, action, decision);
   if (decision.effect !== "Permit") return forbidden();
 
-  // Chỉ cập nhật field nội dung; không cho client đổi owner/tenant/status.
+  // Only update content fields; never let client alter owner/tenant/status.
   const changes = validateEditableFields(request);
   const updated = await db.updateOwnedDraftConditionally({
     documentId: doc.id,
@@ -560,11 +560,11 @@ async function updateDocument(request: Request, documentId: string) {
 }
 ~~~
 
-Handler minh họa chưa bao gồm toàn bộ xử lý ngoại lệ; code thật phải bảo đảm **lỗi PDP, audit bắt buộc hoặc transaction** không tạo Permit và không để side effect chạy trái quyền. Nếu audit là obligation bắt buộc, phải xử lý thất bại theo hợp đồng chính sách.
+This illustrative handler omits full exception handling; real code must ensure **PDP errors, mandatory audits, or transactions** never produce a Permit or let unauthorized side effects run. If auditing is a mandatory obligation, handle failures per policy contract.
 
-### Chống TOCTOU khi ghi
+### Preventing TOCTOU on Writes
 
-Quyền có thể thay đổi từ lúc PDP trả Permit tới lúc database nhận lệnh update. Điều kiện tại điểm ghi nên ràng buộc tenant, owner, status, version và tư cách thành viên phù hợp:
+Permissions can change between the moment the PDP returns Permit and the moment the database executes the update. Write-time conditions should bind tenant, owner, status, version, and active membership appropriately:
 
 ~~~sql
 UPDATE documents AS d
@@ -590,17 +590,17 @@ WHERE d.id = :document_id
 RETURNING d.id, d.version;
 ~~~
 
-Nếu câu SQL trả 0 hàng, action không được báo thành công. Tùy isolation level và cách thu hồi membership/role, cần thêm transaction, lock, phiên bản thuộc tính hoặc cơ chế đồng bộ. **Một câu SQL riêng lẻ không giải quyết mọi tình huống thu hồi quyền đồng thời**.
+If the SQL returns 0 rows, the action must not report success. Depending on isolation level and how memberships/roles are revoked, add transactions, locking, attribute versioning, or synchronization. **A single SQL statement alone does not solve all concurrent revocation cases.**
 
-## 11. Catalog cho quyền đọc theo tập, trường dữ liệu và công việc nền
+## 11. Catalog for Collection Reads, Data Fields, and Background Tasks
 
-Catalog cần bao phủ không chỉ CRUD của một resource mà cả **những đường trích xuất hoặc thay đổi gián tiếp**.
+The catalog must cover not only single-resource CRUD, but also **indirect extraction or modification paths**.
 
-### Đọc chi tiết và danh sách
+### Detail Reads vs. Lists
 
-`document.read` trên một đối tượng không tự cho phép query danh sách trả mọi tài liệu. Catalog có thể dùng cùng permission đọc nhưng policy list/search phải thực thi **lọc theo từng resource** hoặc quyền theo tập tương đương, trước đếm và phân trang.
+`document.read` on one object does not automatically let a list query return every document. The catalog may reuse the read permission, yet list/search policies must enforce **per-resource filtering** or equivalent set-level rights prior to counting and pagination.
 
-Ví dụ SQL cho chính sách: viewer/editor active trong tenant được đọc tài liệu `normal`, owner active được đọc cả `restricted`:
+Example SQL for a policy: active viewers/editors in the tenant can read `normal` documents, while active owners can also read `restricted` ones:
 
 ~~~sql
 SELECT d.id, d.title, d.status
@@ -622,25 +622,25 @@ ORDER BY d.created_at DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Ví dụ này dùng quan hệ có thể trả trùng dòng nếu user có nhiều role cấp `document.read`; code thật phải xử lý bằng `EXISTS`, `DISTINCT` hoặc mô hình khác để phân trang/count đúng. Quan trọng hơn, mọi rule đọc còn lại (sharing, project, field masking, trạng thái) phải được áp tương đương với policy cuối cùng.
+This example uses joins that can return duplicate rows if a user holds multiple roles granting `document.read`; real code must use `EXISTS`, `DISTINCT`, or another pattern so pagination and counts remain accurate. More importantly, all remaining read rules (sharing, project, field masking, state) must be enforced equivalently to the final policy.
 
-### Trường dữ liệu
+### Data Fields
 
-Cho phép `document.read` **không có nghĩa mọi field được đọc**. Một số hệ thống cần permission riêng như `document.readSensitive` hoặc obligation để mask field nhạy cảm. Tương tự, `document.update` chỉ cho đổi các trường nội dung; `ownerId`, `tenantId` và `status=approved` cần action khác và kiểm soát riêng.
+Permitting `document.read` **does not mean every field is readable**. Some systems need dedicated permissions like `document.readSensitive` or obligations to mask sensitive fields. Likewise, `document.update` only edits content fields; `ownerId`, `tenantId`, and `status=approved` require different actions and separate controls.
 
-Chọn permission theo field riêng hay ABAC/obligation phụ thuộc độ phức tạp và yêu cầu kiểm toán. Đừng tạo một permission ID cho mỗi cột nếu các cột có chung ngữ nghĩa bảo vệ và có thể dùng policy field-level rõ ràng.
+Choosing separate per-field permissions vs. ABAC/obligations depends on complexity and audit needs. Avoid creating a permission ID per column when columns share protection semantics and can use clear field-level policies.
 
-### Download, export và background job
+### Downloads, Exports, and Background Jobs
 
-- `attachment.download` phải kiểm tra file thực, tài liệu cha và tenant trước khi cấp signed URL.
-- `report.export` cần xác định tập dữ liệu mà actor được phép xuất, thời điểm chốt quyền và thời hạn kết quả.
-- `export.download` có thể là permission riêng để kiểm soát người tải lại tệp được tạo từ job trước đó.
-- Service account chạy worker có quyền database rộng **không được dùng quyền kỹ thuật để vượt scope của người yêu cầu**.
-- Với bulk action, phải xét từng phần tử hoặc toàn bộ tập theo mô hình all-or-nothing/partial-success đã định nghĩa.
+- `attachment.download` must verify the actual file, parent document, and tenant before issuing a signed URL.
+- `report.export` must determine the dataset the actor may export, when permissions are locked in, and output expiration.
+- `export.download` can be a separate permission governing who downloads files generated by an earlier job.
+- A worker service account with broad DB rights **must never use its technical privileges to bypass the requester's scope**.
+- Bulk actions must evaluate each element or the entire set per the defined all-or-nothing/partial-success model.
 
-## 12. Vòng đời của một permission: thêm, sửa, ngừng dùng, thu hồi
+## 12. Lifecycle of a Permission: Add, Modify, Deprecate, Retire
 
-Danh mục quyền là **sản phẩm sống**, không phải danh sách sinh ra một lần rồi bỏ quên.
+The permission catalog is a **living product**, not a one-time list generated and forgotten.
 
 ~~~mermaid
 flowchart LR
@@ -652,50 +652,50 @@ flowchart LR
     F --> B
 ~~~
 
-### 12.1. Tạo permission mới
+### 12.1. Creating a New Permission
 
-Phải mô tả action/resource, mức rủi ro, owner, nguồn thuộc tính, các endpoint cần enforce và ma trận kiểm thử. Quyền mới **không tự động được gán** cho mọi role cũ vì sản phẩm vừa có thêm chức năng.
+Describe action/resource, risk level, owner, attribute sources, enforcement points, and test matrix. New permissions **must not auto-assign** to legacy roles simply because the product added a feature.
 
-### 12.2. Sửa ngữ nghĩa permission
+### 12.2. Modifying Permission Semantics
 
-Nếu `document.update` trước đây chỉ sửa tiêu đề và nội dung, sau đó trở thành quyền chuyển owner, đó là **mở rộng quyền nghiêm trọng**. Không âm thầm sửa định nghĩa; nên tạo permission riêng `document.transferOwnership`, migrate policy và kiểm tra tác động lên các assignment cũ.
+If `document.update` previously only edited title and content, and later becomes able to transfer ownership, that is a **critical privilege expansion**. Never silently alter definitions; create a dedicated `document.transferOwnership` permission, migrate policies, and review impact on existing assignments.
 
-Thay đổi câu mô tả không làm thay đổi quyền có thể là cập nhật metadata; thay đổi tập action, scope hoặc rule Permit phải được review như thay đổi bảo mật.
+Editing a description without changing rights can be a metadata update; altering the action set, scope, or Permit rules must be reviewed as a security change.
 
-### 12.3. Deprecate và retire
+### 12.3. Deprecating and Retiring
 
-Khi bỏ `file.manage` để thay bằng `file.read`, `file.upload` và `file.delete`:
+When replacing `file.manage` with `file.read`, `file.upload`, and `file.delete`:
 
-1. Thống kê role, policy, endpoint, job và token nào đang dùng ID cũ.
-2. Xác định mapping mới **không tự mở rộng quyền**; mỗi quyền cần được phê duyệt theo chức năng.
-3. Chạy kiểm thử so sánh **old decision / new decision / business expectation**.
-4. Chuyển dần role assignment và enforcement, giám sát sai khác.
-5. Đánh dấu deprecated, sau đó retired khi không còn đường hợp lệ dùng ID cũ.
-6. Giữ khả năng đọc audit lịch sử; không xóa ý nghĩa cũ khiến log không giải thích được.
+1. Inventory which roles, policies, endpoints, jobs, and tokens currently use the old ID.
+2. Define new mappings **without expanding privileges**; approve each permission by duty.
+3. Run comparison tests across **old decision / new decision / business expectation**.
+4. Gradually migrate role assignments and enforcement, monitoring discrepancies.
+5. Mark deprecated, then retired once no valid path uses the old ID.
+6. Preserve historical audit readability; never erase old meanings so logs become inexplicable.
 
-`retired` nghĩa permission không còn được sử dụng để cấp quyền mới theo chính sách đã định; việc dừng chấp nhận token/cached decision cũ phải có phương án xử lý rõ.
+`retired` means the permission is no longer used for granting new access under policy; stopping acceptance of old tokens/cached decisions requires an explicit handling plan.
 
-### 12.4. Cache và thu hồi
+### 12.4. Caching and Revocation
 
-Một permission mới bị xóa khỏi role chưa chắc có hiệu lực ngay nếu PDP cache decision, token chứa role hoặc worker giữ snapshot quyền cũ. Cần quy định **TTL, invalidation, version, event thu hồi và mức độ nhất quán**; action nhạy cảm như `role.grant` có thể yêu cầu quyết định tươi và cấm dùng Permit cũ.
+A permission newly removed from a role may not take effect immediately if PDPs cache decisions, tokens embed roles, or workers hold stale permission snapshots. Specify **TTL, invalidation, versioning, revocation events, and consistency levels**; sensitive actions like `role.grant` may require fresh decisions and forbid stale Permits.
 
-## 13. Quản trị permission catalog và ngăn leo thang đặc quyền
+## 13. Governing the Permission Catalog and Preventing Privilege Escalation
 
-### Ai được sửa catalog và role-permission?
+### Who May Edit the Catalog and Role-Permissions?
 
-Sửa catalog hoặc mapping permission vào role có thể tác động tới hàng nghìn người dùng. Cần tách:
+Editing the catalog or role–permission mappings can impact thousands of users. Separate responsibilities:
 
-- **Người đề xuất:** product/engineer nêu nhu cầu nghiệp vụ.
-- **Người review:** security và owner của resource đánh giá rủi ro.
-- **Người phê duyệt:** cấp có thẩm quyền theo mức rủi ro.
-- **PAP / hệ thống triển khai policy:** quản lý phiên bản, phát hành và rollback.
-- **Người vận hành:** theo dõi, audit và xử lý sự cố, không tự nâng quyền để sửa nhanh.
+- **Proposer:** product/engineer describing the business need.
+- **Reviewer:** security and resource owner assessing risk.
+- **Approver:** authorized authority matched to risk level.
+- **PAP / policy deployment system:** manages versioning, publishing, and rollback.
+- **Operator:** monitors, audits, and handles incidents without self-elevating for quick fixes.
 
-Permission `role.grant` hoặc `permission.manage` phải có policy **tự thân rất chặt**. Ví dụ tenant admin chỉ được gán **những role được phép gán** trong tenant mình, không được gán `superadmin` hoặc cấp permission có sức mạnh lớn hơn quyền ủy quyền của mình.
+Permissions like `role.grant` or `permission.manage` must carry **strict self-protecting policies**. For instance, a tenant admin can only assign **grantable roles** within their own tenant, never assigning `superadmin` or granting permissions stronger than their own delegated authority.
 
-### Không tin permission do client tự khai
+### Never Trust Client-Declared Permissions
 
-Ví dụ request body:
+Example request body:
 
 ~~~json
 {
@@ -706,11 +706,11 @@ Ví dụ request body:
 }
 ~~~
 
-Không biến chuỗi `permission` do browser gửi thành bằng chứng user có quyền. Server phải xác thực actor, xác định **action chuẩn từ endpoint/command**, nạp resource và tenant thật, đánh giá policy, sau đó chặn hoặc cho thực thi.
+Never treat a `permission` string sent by the browser as proof the user holds that permission. The server must authenticate the actor, determine the **canonical action from the endpoint/command**, load real resource and tenant data, evaluate policy, and then block or execute.
 
-### Ghi nhận audit
+### Recording Audits
 
-Một audit event thay đổi catalog có thể là:
+A catalog-change audit event might look like:
 
 ~~~json
 {
@@ -725,69 +725,69 @@ Một audit event thay đổi catalog có thể là:
 }
 ~~~
 
-Các ID và timestamp chỉ là ví dụ. Với request thực tế, audit nên lưu subject/action/resource/tenant, policy version, effect/reason và **execution outcome**. Không ghi token, secret hoặc dữ liệu khách hàng không cần thiết vào log.
+These IDs and timestamps are only examples. For live requests, audits should store subject/action/resource/tenant, policy version, effect/reason, and **execution outcome**. Never log tokens, secrets, or unnecessary customer data.
 
-## 14. Những lỗi thiết kế catalog thường gặp
+## 14. Common Catalog Design Mistakes
 
-| Lỗi | Nguy cơ | Biện pháp |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Dùng `manage_all` không có đặc tả | Cấp thừa quyền | Tách action có nghĩa rõ |
-| Trùng ID cho hai ý nghĩa nghiệp vụ | Quyết định sai hoặc audit mơ hồ | Registry duy nhất, kiểm tra CI |
-| Mỗi tenant/project có permission ID riêng | Permission explosion | Scope và object grant |
-| Permission được xem như Permit cuối cùng | Bỏ qua tenant/owner/status | Policy kết hợp RBAC/ABAC/ReBAC |
-| Endpoint mới không gắn permission | Bypass authorization | Default deny, coverage test |
-| Tự thêm permission nhạy cảm vào role cũ | Mở quyền rộng không được review | Approval và diff role-permission |
-| Role admin có mọi permission theo wildcard | Leo thang đặc quyền | Least privilege, break-glass có kiểm soát |
-| Client được tự gửi role/permission/owner | Giả mạo quyền | Thuộc tính do server xác minh |
-| Permission `document.update` sửa cả owner/status | Mass assignment | Allowlist field và action riêng |
-| Dùng catalog để lọc UI nhưng không kiểm tra API | Gọi API trực tiếp vượt quyền | PEP server-side tại mọi đường |
-| List/export không áp cùng quyền đọc | Lộ dữ liệu qua đường gián tiếp | Row/field filter và export scope |
-| Bỏ qua lifecycle deprecated/retired | Quyền cũ còn sử dụng vô hạn | Version, rollout và thu hồi |
-| PDP/PIP lỗi thì cho phép | Fail-open | Chỉ Permit đáng tin mới thực thi |
+| Using `manage_all` without specification | Over-privileging | Split actions with clear meanings |
+| Reusing one ID for two business meanings | Wrong decisions or ambiguous audits | Unique registry, CI checks |
+| Separate permission ID per tenant/project | Permission explosion | Scopes and object grants |
+| Treating a permission as final Permit | Skips tenant/owner/status | Combine RBAC/ABAC/ReBAC policies |
+| New endpoint lacks attached permission | Authorization bypass | Default deny, coverage tests |
+| Auto-adding sensitive permissions to old roles | Unreviewed privilege expansion | Approvals and role-permission diffs |
+| Admin role has all permissions via wildcard | Privilege escalation | Least privilege, controlled break-glass |
+| Letting client send role/permission/owner | Permission spoofing | Server-verified attributes |
+| `document.update` also edits owner/status | Mass assignment | Field allowlists and separate actions |
+| Filtering UI with catalog without API checks | Direct API calls bypass authorization | Server-side PEPs on all paths |
+| List/export ignores read permissions | Indirect data leakage | Row/field filters and export scope |
+| Ignoring deprecated/retired lifecycle | Old permissions persist indefinitely | Versioning, rollout, and revocation |
+| Allowing access on PDP/PIP failure | Fail-open | Execute only on trusted Permit |
 
-## 15. Kiểm thử permission catalog
+## 15. Testing the Permission Catalog
 
-### Kiểm thử tính toàn vẹn danh mục
+### Catalog Integrity Tests
 
-Kiểm tra tự động khi build hoặc review:
+Automated checks during build or review:
 
-1. Permission ID duy nhất, đúng quy ước và có mô tả.
-2. Resource type, action, risk và status thuộc tập giá trị có chủ đích.
-3. Mọi permission ở role mapping đều tồn tại và được phép dùng theo lifecycle.
-4. Mỗi endpoint/command nhạy cảm có ánh xạ permission rõ, không mặc định `allow`.
-5. Quyền mới nhạy cảm không tự động được gán vào các role quá rộng.
-6. Permission bị rename/deprecate có kế hoạch migration và không làm mất khả năng đọc audit cũ.
-7. Role hierarchy và wildcard (nếu có) không mở thêm permission ngoài dự kiến.
+1. Permission IDs are unique, follow conventions, and have descriptions.
+2. Resource types, actions, risks, and statuses belong to intentional value sets.
+3. Every permission in role mappings exists and is usable under its lifecycle status.
+4. Every sensitive endpoint/command has an explicit permission mapping, never defaulting to `allow`.
+5. New sensitive permissions are not auto-assigned to overly broad roles.
+6. Renamed/deprecated permissions have migration plans and preserve historical audit readability.
+7. Role hierarchies and wildcards (if any) do not grant unintended permissions.
 
-### Ma trận kiểm thử theo subject–action–resource–context
+### Test Matrix by Subject–Action–Resource–Context
 
-Giả sử:
+Suppose:
 
-- Minh là editor active tại `T-A`, owner `D-1`.
-- Lan là viewer active tại `T-A`, owner `D-2`.
-- Hoa là editor active tại `T-B`, owner `D-3`.
+- Minh is an active editor in `T-A`, owner of `D-1`.
+- Lan is an active viewer in `T-A`, owner of `D-2`.
+- Hoa is an active editor in `T-B`, owner of `D-3`.
 - `D-1`: tenant `T-A`, draft.
 - `D-2`: tenant `T-A`, draft.
 - `D-3`: tenant `T-B`, draft.
 - `D-4`: tenant `T-A`, owner Minh, approved.
 
-| Request | Kết quả mong đợi | Lý do |
+| Request | Expected result | Reason |
 | --- | --- | --- |
-| Minh đọc `D-1` | Permit | Editor active, cùng tenant |
-| Minh sửa `D-1` | Permit | Editor active, owner, draft |
-| Lan đọc `D-1` | Permit | Viewer active, cùng tenant, theo policy đọc normal |
-| Lan sửa `D-2` | Deny | Viewer không có permission update |
-| Minh sửa `D-2` | Deny | Có role nhưng không phải owner |
-| Minh sửa `D-4` | Deny | Tài liệu đã approved |
-| Hoa sửa `D-1` | Deny | Role tại `T-B` không có hiệu lực ở `T-A` |
-| Minh gọi `document.share` khi chỉ có quyền update | Deny | Permission share phải được cấp riêng |
-| Minh gọi `document.transferOwnership` chưa có policy | Deny | Unknown/unimplemented action không mở quyền |
-| Người lạ gửi `permission=role.grant` trong body | Deny | Client không thể tự cấp quyền |
-| PDP timeout khi Minh sửa `D-1` | Không thực thi | Không có Permit cuối cùng |
-| Membership Minh bị suspended | Deny | Không còn membership active |
-| Editor có Permit nhưng version `D-1` đổi trước SQL | Conflict/không cập nhật | Authorization khác execution outcome |
+| Minh reads `D-1` | Permit | Active editor, same tenant |
+| Minh edits `D-1` | Permit | Active editor, owner, draft |
+| Lan reads `D-1` | Permit | Active viewer, same tenant, per normal read policy |
+| Lan edits `D-2` | Deny | Viewer lacks update permission |
+| Minh edits `D-2` | Deny | Has role but not owner |
+| Minh edits `D-4` | Deny | Document is already approved |
+| Hoa edits `D-1` | Deny | Role in `T-B` has no effect in `T-A` |
+| Minh calls `document.share` with only update right | Deny | Share permission must be granted separately |
+| Minh calls `document.transferOwnership` lacking policy | Deny | Unknown/unimplemented action grants no access |
+| Stranger sends `permission=role.grant` in body | Deny | Client cannot self-grant permissions |
+| PDP timeout when Minh edits `D-1` | Not executed | No final Permit |
+| Minh's membership is suspended | Deny | No longer has active membership |
+| Editor gets Permit yet `D-1` version changes before SQL | Conflict/not updated | Authorization differs from execution outcome |
 
-### Unit test ngắn cho policy
+### Short Policy Unit Tests
 
 ~~~ts
 import test from "node:test";
@@ -803,7 +803,7 @@ const document: Document = {
   ownerId: "minh", status: "draft", version: 1
 };
 
-test("editor được sửa draft do mình sở hữu", () => {
+test("editor can edit draft they own", () => {
   const decision = decideDocumentAccess({
     subject,
     action: "document.update",
@@ -813,7 +813,7 @@ test("editor được sửa draft do mình sở hữu", () => {
   assert.equal(decision.effect, "Permit");
 });
 
-test("permission có trong catalog không có nghĩa tự được cấp", () => {
+test("permission in catalog does not mean automatically granted", () => {
   const decision = decideDocumentAccess({
     subject,
     action: "document.share",
@@ -823,7 +823,7 @@ test("permission có trong catalog không có nghĩa tự được cấp", () =>
   assert.equal(decision.effect, "Deny");
 });
 
-test("khác owner, khác tenant hoặc sai trạng thái bị từ chối", () => {
+test("wrong owner, wrong tenant, or wrong state is denied", () => {
   for (const resource of [
     { ...document, ownerId: "lan" },
     { ...document, tenantId: "T-B" },
@@ -839,7 +839,7 @@ test("khác owner, khác tenant hoặc sai trạng thái bị từ chối", () =
   }
 });
 
-test("action không nhận diện được mặc định từ chối", () => {
+test("unrecognized action is denied by default", () => {
   assert.equal(
     decideDocumentAccess({
       subject, action: "document.unknown",
@@ -850,64 +850,64 @@ test("action không nhận diện được mặc định từ chối", () => {
 });
 ~~~
 
-Những test này chỉ chứng minh **hàm policy**. Integration test phải gọi API thật, kiểm tra database, object storage, queue và audit: một request Deny không được sửa bản ghi, tạo grant, phát signed URL hoặc chạy job trái quyền.
+These tests only prove the **policy function**. Integration tests must call real APIs and inspect databases, object storage, queues, and audits: a Denied request must never modify records, create grants, issue signed URLs, or run unauthorized jobs.
 
-## 16. Bài tập áp dụng: thiết kế catalog cho ứng dụng hóa đơn
+## 16. Applied Exercise: Designing a Catalog for an Invoicing App
 
-Một ứng dụng hóa đơn có:
+An invoicing application has:
 
-- Nhân viên tạo và xem hóa đơn của mình trong tenant.
-- Kế toán chỉnh thông tin hóa đơn `draft`.
-- Quản lý duyệt hóa đơn `pending` trong hạn mức, không được duyệt hóa đơn do mình tạo.
-- Admin tenant mời thành viên và gán một số role được ủy quyền, **không** gán superadmin.
-- Người có quyền đọc hóa đơn chưa chắc được xuất báo cáo tổng hợp hoặc tải tệp đính kèm.
+- Employees create and view their own invoices in a tenant.
+- Accountants edit `draft` invoice details.
+- Managers approve `pending` invoices within limits, cannot approve invoices they created.
+- Tenant admins invite members and assign certain delegated roles, **not** superadmin.
+- Someone allowed to read invoices is not necessarily allowed to export summary reports or download attachments.
 
-### Yêu cầu
+### Requirements
 
-1. Tạo danh sách permission ID có nghĩa rõ thay cho `invoice.manage`.
-2. Phân biệt permission catalog với role-permission mapping.
-3. Chọn điều kiện policy ngoài role cho `invoice.approve`.
-4. Đề xuất một permission nhạy cảm cần review riêng.
-5. Nêu ba test khi thêm `invoice.export` để bảo đảm không mở quyền cho role cũ.
+1. Create a list of clearly meaningful permission IDs instead of `invoice.manage`.
+2. Distinguish the permission catalog from role–permission mappings.
+3. Select non-role policy conditions for `invoice.approve`.
+4. Propose a sensitive permission requiring separate review.
+5. List three tests when adding `invoice.export` to ensure existing roles do not gain unintended rights.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-| Permission ID | Ý nghĩa | Ví dụ role có thể được xem xét cấp |
+| Permission ID | Meaning | Example roles eligible for consideration |
 | --- | --- | --- |
-| `invoice.create` | Tạo hóa đơn ở tenant/project hợp lệ | Employee |
-| `invoice.read` | Đọc hóa đơn trong scope cho phép | Employee, Accountant, Manager |
-| `invoice.updateDraft` | Sửa các trường draft được phép | Accountant |
-| `invoice.submit` | Gửi hóa đơn vào quy trình duyệt | Employee hoặc owner theo policy |
-| `invoice.approve` | Phê duyệt hóa đơn pending | Manager |
-| `invoice.reject` | Từ chối hóa đơn theo quy trình | Manager |
-| `invoice.export` | Xuất tập hóa đơn được phép | Vai trò export riêng hoặc cấp có kiểm soát |
-| `invoice.attachmentDownload` | Tải tệp đính kèm hợp lệ | Vai trò phù hợp theo policy |
-| `member.invite` | Mời thành viên vào tenant | Tenant admin |
-| `role.grant` | Gán role nằm trong quyền ủy quyền | Tenant admin được giới hạn |
+| `invoice.create` | Create invoice in valid tenant/project | Employee |
+| `invoice.read` | Read invoices within allowed scope | Employee, Accountant, Manager |
+| `invoice.updateDraft` | Edit permitted draft fields | Accountant |
+| `invoice.submit` | Submit invoice for approval | Employee or owner per policy |
+| `invoice.approve` | Approve pending invoice | Manager |
+| `invoice.reject` | Reject invoice per workflow | Manager |
+| `invoice.export` | Export permitted set of invoices | Dedicated export role or controlled grant |
+| `invoice.attachmentDownload` | Download valid attachment | Eligible role per policy |
+| `member.invite` | Invite member into tenant | Tenant admin |
+| `role.grant` | Assign roles within delegated authority | Restricted tenant admin |
 
-Policy `invoice.approve` cần xét **membership active đúng tenant**, role manager, invoice pending, hạn mức được server xác minh, không tự duyệt (`invoice.createdBy != actor.id`) và các điều kiện bổ sung của quy trình. Catalog chỉ định danh action; không tự thực thi các điều kiện đó.
+The `invoice.approve` policy must check **active membership in the exact tenant**, manager role, pending invoice, server-verified limit, non-self-approval (`invoice.createdBy != actor.id`), and additional workflow conditions. The catalog only identifies the action; it does not enforce those conditions on its own.
 
-Khi thêm `invoice.export`, ba test quan trọng:
+When adding `invoice.export`, three key tests:
 
-1. Role chỉ có `invoice.read` **không** tự được xuất dữ liệu.
-2. Export chỉ chứa invoice thuộc tenant/tập resource được phép; cả count và file kết quả không rò dữ liệu tenant khác.
-3. Khi PDP/PIP lỗi, permission không được mặc định Permit và không tạo export job hay file trái quyền.
+1. A role holding only `invoice.read` **cannot** export data.
+2. Export includes only invoices within the permitted tenant/resource set; neither counts nor output files leak another tenant's data.
+3. On PDP/PIP failure, the permission does not default to Permit and creates no export job or unauthorized file.
 
-## 17. Checklist hoàn thiện permission catalog
+## 17. Checklist for Completing a Permission Catalog
 
-- [ ] Mỗi permission có ID ổn định, resource/action và ý nghĩa nghiệp vụ rõ ràng.
-- [ ] Catalog không nhầm với role assignment, policy hoặc quyết định Permit.
-- [ ] Những action nhạy cảm như share, export, delete, transferOwnership và role.grant có quyền riêng khi cần.
-- [ ] Role-permission mapping có owner và quy trình review; không tự cấp quyền mới cho role cũ.
-- [ ] Tenant được áp trong assignment/resource; không phải quyền mặc định toàn hệ thống.
-- [ ] Object-level grant/relationship và ABAC xử lý owner, project, status, limit và step-up.
-- [ ] Unknown, deprecated/retired hoặc chưa triển khai permission không được mặc định cho phép.
-- [ ] UI, REST, GraphQL, service, worker, attachment và export đều có enforcement đúng scope.
-- [ ] Không tin `permission`, `role`, `tenantId` hoặc `ownerId` do client tự khai.
-- [ ] Có test Permit/Deny, cross-tenant, ownership, lỗi PDP/PIP, TOCTOU, bulk và side effect.
-- [ ] Catalog và role mappings có version, audit, kế hoạch migration/rollback và thu hồi cache.
-- [ ] Những người được phép sửa catalog, role-permission và grant được quản trị bằng policy riêng.
+- [ ] Every permission has a stable ID, resource/action, and clear business meaning.
+- [ ] The catalog is not confused with role assignments, policies, or Permit decisions.
+- [ ] Sensitive actions like share, export, delete, transferOwnership, and role.grant have separate permissions where needed.
+- [ ] Role–permission mappings have owners and review workflows; new permissions are not auto-assigned to old roles.
+- [ ] Tenants are enforced in assignments/resources; permissions are not system-wide by default.
+- [ ] Object-level grants/relationships and ABAC handle owner, project, status, limits, and step-up.
+- [ ] Unknown, deprecated/retired, or unimplemented permissions are not permitted by default.
+- [ ] UI, REST, GraphQL, services, workers, attachments, and exports all enforce exact scope.
+- [ ] Never trust client-declared `permission`, `role`, `tenantId`, or `ownerId`.
+- [ ] Tests cover Permit/Deny, cross-tenant, ownership, PDP/PIP failures, TOCTOU, bulk, and side effects.
+- [ ] Catalog and role mappings have versioning, auditing, migration/rollback plans, and cache revocation.
+- [ ] Authority to edit the catalog, role–permissions, and grants is governed by dedicated policies.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Permission catalog là bản đồ chuẩn của các hành động cần bảo vệ**, không phải danh sách quyền đã cấp cho một người dùng. Danh mục tốt giúp mỗi permission có **định danh rõ, phạm vi nghiệp vụ nhất quán, chủ sở hữu, trạng thái vòng đời và điểm enforcement**. Role có thể chứa permission, nhưng quyết định cho request vẫn phải xét **subject – action – resource – context**, gồm RBAC, ABAC, quyền cấp đối tượng và tenant. **Chỉ Permit cuối cùng đáng tin mới được PEP tại server thực thi**; permission chưa biết, chính sách chưa có, thiếu dữ liệu hoặc lỗi đánh giá đều phải **deny by default**. Quản trị, phiên bản hóa, kiểm thử và audit catalog giúp mở rộng chức năng mà không vô tình mở rộng đặc quyền.
+**A permission catalog is the canonical map of actions requiring protection**, not a list of permissions already granted to a user. A well-structured catalog gives every permission a **clear identifier, consistent business scope, owner, lifecycle status, and enforcement points**. Roles may contain permissions, yet request decisions must still evaluate **subject – action – resource – context**, encompassing RBAC, ABAC, object-level permissions, and tenants. **Only a trusted final Permit may be executed by the server-side PEP**; unknown permissions, missing policies, missing data, or evaluation errors must **deny by default**. Governing, versioning, testing, and auditing the catalog allow features to expand without accidentally expanding privileges.

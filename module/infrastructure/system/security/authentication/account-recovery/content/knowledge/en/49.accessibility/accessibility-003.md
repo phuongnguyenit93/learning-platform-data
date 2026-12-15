@@ -1,48 +1,48 @@
-# Visible focus treatment trong luồng khôi phục tài khoản
+# Visible focus treatment in account recovery flows
 
-## 1. Vì sao focus phải nhìn thấy được?
+## 1. Why must focus be visible?
 
-Khi một người dùng khôi phục tài khoản bằng bàn phím, họ cần biết chính xác thao tác tiếp theo sẽ tác động lên phần tử nào. Sau khi nhấn `Tab`, họ đang ở ô nhập email, nút gửi mã, liên kết đổi phương thức xác minh hay nút xác nhận mật khẩu mới? Nếu giao diện không hiển thị vị trí này, một trang vẫn có thể nhận phím nhưng người dùng không thể sử dụng một cách tự tin.
+When a user recovers an account using a keyboard, they need to know exactly which element the next action will affect. After pressing `Tab`, are they on the email input, the send code button, the change verification method link, or the confirm new password button? If the UI does not display this position, a page might still accept keystrokes, yet the user cannot operate it with confidence.
 
-**Visible focus treatment** là cách giao diện thể hiện rõ phần tử đang nhận focus, thường bằng đường viền, vòng bao quanh hoặc một dấu hiệu hình học tương đương. Đây là trạng thái tương tác, không phải hiệu ứng trang trí.
+**Visible focus treatment** is how the UI clearly indicates the element currently receiving focus, typically with a border, surrounding ring, or equivalent geometric indicator. It is an interactive state, not a decorative effect.
 
-Trong module khôi phục tài khoản, vấn đề đặc biệt quan trọng vì người dùng có thể đang mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Họ phải đọc hướng dẫn, chuyển giữa nhiều phương thức và nhập dữ liệu nhạy cảm trong lúc chịu áp lực. Một focus indicator rõ ràng giúp giảm thao tác nhầm, chẳng hạn gửi lại mã nhiều lần hoặc chọn nhầm phương thức xác minh.
+In the account recovery module, this issue is especially critical because users may have lost their password, MFA, passkey, or authentication device. They must read instructions, switch among multiple methods, and enter sensitive data while under pressure. A clear focus indicator helps reduce mistakes, such as resending codes repeatedly or selecting the wrong verification method.
 
-Việc nhìn thấy focus hỗ trợ cả người dùng bàn phím, người dùng công cụ hỗ trợ có thao tác điều hướng tương ứng và người dùng thị lực kém. Nó không thay thế nhãn trường, thứ tự điều hướng hợp lý hay phản hồi lỗi bằng văn bản.
+Visible focus supports keyboard users, assistive technology users with corresponding navigation actions, and low-vision users. It does not replace field labels, logical navigation order, or text error feedback.
 
-## 2. Phân biệt focus với các trạng thái khác
+## 2. Distinguishing focus from other states
 
-Focus là đích nhận tương tác bàn phím tại thời điểm hiện tại. Với các nút và liên kết thông thường, nhấn `Tab` để chuyển đến phần tử khác với việc kích hoạt phần tử bằng phím phù hợp.
+Focus is the current target for keyboard interaction. For standard buttons and links, pressing `Tab` to move to an element is different from activating the element with the appropriate key.
 
-| Trạng thái | Ý nghĩa | Ví dụ trong khôi phục tài khoản |
+| State | Meaning | Example in account recovery |
 | --- | --- | --- |
-| Focus | Phần tử đang nhận tương tác bàn phím | Nút “Gửi mã khôi phục” có vòng focus |
-| Hover | Con trỏ đang nằm trên phần tử | Chuột đi qua liên kết “Thử cách khác” |
-| Selected hoặc checked | Lựa chọn hiện tại của một thành phần | Radio “Dùng mã dự phòng” đã được chọn |
-| Invalid | Dữ liệu nhập có lỗi cần xử lý | Ô mã khôi phục thiếu dữ liệu |
-| Disabled | Phần tử hiện không cho phép thao tác | Nút gửi lại đang bị vô hiệu hóa theo trạng thái giao diện |
+| Focus | Element currently receiving keyboard interaction | The "Send recovery code" button has a focus ring |
+| Hover | Pointer is resting over the element | Mouse passes over the "Try another way" link |
+| Selected or checked | Current selection of a component | Radio "Use backup code" is selected |
+| Invalid | Input data has an error that needs handling | Recovery code field is missing data |
+| Disabled | Element currently does not allow interaction | Resend button is disabled per UI state |
 
-Một ô có thể đồng thời **invalid và focused**. Khi đó, người dùng phải nhận ra cả hai thông tin: ô nào đang nhận phím và vì sao dữ liệu chưa được chấp nhận. Không dùng cùng một thay đổi màu đơn lẻ để thể hiện cả lỗi lẫn focus.
+A field can be simultaneously **invalid and focused**. In that case, the user must recognize both pieces of information: which field is receiving keystrokes and why the input has not been accepted. Do not use the same single color change to represent both error and focus.
 
-Với nhóm radio, phím mũi tên có thể thay đổi lựa chọn theo hành vi của thành phần native. Vì vậy, “không tự gửi yêu cầu khi nhận focus” không có nghĩa là loại bỏ các tương tác bàn phím chuẩn của điều khiển.
+With radio groups, arrow keys can change the selection per native component behavior. Therefore, "do not auto-submit requests on focus" does not mean removing standard keyboard interactions from controls.
 
-## 3. Đặt focus indicator trên đúng phần tử
+## 3. Placing focus indicators on the right elements
 
-Các phần tử có thể nhận tương tác trong luồng khôi phục cần dấu hiệu focus dễ nhận biết:
+Interactive elements in the recovery flow need an easily recognizable focus indicator:
 
-- Ô nhập định danh tài khoản, mã xác minh, mã dự phòng và mật khẩu mới.
-- Nút tiếp tục, gửi lại mã, xác nhận và quay lại.
-- Liên kết trợ giúp hoặc đổi phương thức xác minh.
-- Checkbox hiển thị mật khẩu và các lựa chọn phương thức khôi phục.
-- Nút đóng hộp thoại, nút mở hướng dẫn và các điều khiển tùy chỉnh nếu thực sự cần dùng chúng.
+- Input fields for account identifier, verification code, backup code, and new password.
+- Continue, resend code, confirm, and back buttons.
+- Help links or change verification method links.
+- Show-password checkboxes and recovery method options.
+- Dialog close buttons, expand-instruction buttons, and custom controls if genuinely needed.
 
-Ưu tiên HTML có sẵn như `button`, `a`, `input`, `select` và `textarea`. Các phần tử này cung cấp nền tảng hành vi bàn phím và ngữ nghĩa tốt hơn một `div` có sự kiện click. Thêm một vòng focus cho `div` không tự biến nó thành nút hoàn chỉnh.
+Prefer native HTML elements such as `button`, `a`, `input`, `select`, and `textarea`. These elements provide better keyboard behavior and semantics than a `div` with a click handler. Adding a focus ring to a `div` does not automatically turn it into a complete button.
 
-Không thêm `tabindex="0"` cho mọi tiêu đề, đoạn giải thích hoặc biểu tượng. Điều đó làm đường đi của phím `Tab` dài và khó dự đoán. Tiêu đề của bước mới có thể dùng `tabindex="-1"` để nhận focus bằng chương trình mà không trở thành một điểm dừng thường xuyên trong thứ tự Tab.
+Do not add `tabindex="0"` to every heading, explanatory paragraph, or icon. That makes the `Tab` path long and unpredictable. A new step's heading can use `tabindex="-1"` to receive programmatic focus without becoming a permanent stop in the Tab order.
 
-## 4. Một mẫu CSS đơn giản và có thể dự đoán
+## 4. A simple and predictable CSS pattern
 
-Có thể bắt đầu bằng cách giữ focus visible cho mọi tương tác trong vùng khôi phục, kể cả khi người dùng nhấp chuột. Đây là một lựa chọn giao diện hợp lệ và dễ duy trì.
+You can start by keeping focus visible for all interactions in the recovery area, including when users click with a mouse. This is a valid and easy-to-maintain UI choice.
 
 ```css
 .recovery {
@@ -61,7 +61,7 @@ Có thể bắt đầu bằng cách giữ focus visible cho mọi tương tác t
   outline-offset: 3px;
 }
 
-/* Nhấn mạnh thêm khi trình duyệt xác định cần focus visible. */
+/* Emphasize further when the browser determines visible focus is needed. */
 .recovery :where(
   a[href], button, input, select, textarea, [tabindex]
 ):focus-visible {
@@ -88,58 +88,58 @@ Có thể bắt đầu bằng cách giữ focus visible cho mọi tương tác t
 }
 ```
 
-Trong ví dụ này, `:focus` là nền tảng. `:focus-visible` chỉ tăng độ nhấn mạnh; giao diện vẫn có đường viền focus khi quy tắc này không được áp dụng. Các kích thước và màu trên là giá trị minh họa, cần phù hợp với nền, thành phần và bố cục thực tế.
+In this example, `:focus` is the baseline. `:focus-visible` only increases emphasis; the UI still shows a focus outline when this rule does not apply. The sizes and colors above are illustrative values that must match actual backgrounds, components, and layouts.
 
-`outline` thuận tiện vì không chiếm chỗ trong luồng bố cục như việc thêm một border mới. Nếu dùng border cho focus, cần dành sẵn độ dày tương ứng để nút hoặc ô nhập không dịch chuyển khi người dùng nhấn `Tab`.
+`outline` is convenient because it does not occupy space in layout flow like adding a new border. If using a border for focus, reserve the corresponding thickness so buttons or inputs do not shift when the user presses `Tab`.
 
-`outline-offset` tạo khoảng cách giữa indicator và viền điều khiển. Khoảng cách này giúp vòng focus không hòa vào border thông thường. Tuy nhiên, nó cũng làm vòng focus nằm xa phần tử hơn; vùng chứa phải có đủ chỗ để đường viền không bị cắt.
+`outline-offset` creates spacing between the indicator and the control's border. This gap keeps the focus ring from blending into a normal border. However, it also places the focus ring farther from the element; containers must have enough room so the outline is not clipped.
 
-`scroll-margin-block` tạo khoảng đệm khi phần tử được cuộn vào vùng nhìn thấy trong các trường hợp trình duyệt hỗ trợ. Giá trị `7rem` không tự bảo đảm tránh mọi header cố định; chiều cao header, vùng cuộn và kích thước màn hình vẫn quyết định kết quả.
+`scroll-margin-block` adds padding when an element is scrolled into view in browsers that support it. A value of `7rem` does not automatically guarantee clearing every sticky header; actual header height, scroll containers, and screen size still determine the result.
 
-## 5. Dùng `:focus-visible` với hiểu biết về hành vi trình duyệt
+## 5. Using `:focus-visible` with knowledge of browser behavior
 
-`:focus` khớp khi phần tử có focus. `:focus-visible` còn phụ thuộc vào cách trình duyệt xác định thời điểm nên thể hiện dấu hiệu focus. Đây không phải một cờ chính xác mang nghĩa “người dùng vừa nhấn Tab”. Chẳng hạn, trường nhập văn bản có thể cần indicator khi được nhấp chuột vì người dùng sắp nhập bằng bàn phím.
+`:focus` matches whenever an element has focus. `:focus-visible` also depends on how the browser determines when a focus indicator should be shown. It is not an exact flag meaning "the user just pressed Tab." For instance, a text input field may need an indicator when clicked because the user is about to type with the keyboard.
 
-Nếu sản phẩm chọn chỉ hiển thị vòng focus trong một số tình huống qua `:focus-visible`, hãy thiết kế cả hành vi dự phòng và trường hợp focus được đặt bằng chương trình. Không xóa outline toàn cục rồi giả định rằng mọi đường đi đều đã có một indicator thay thế.
+If a product chooses to show focus rings only in certain situations via `:focus-visible`, design both fallback behavior and programmatic focus cases. Do not remove outlines globally and assume every path already has a replacement indicator.
 
-Đặc biệt tránh quy tắc sau nếu chưa có cơ chế thay thế đầy đủ:
+In particular, avoid the following rule if no complete replacement mechanism exists:
 
 ```css
-/* Ví dụ cần tránh: làm mất indicator mặc định trên mọi phần tử. */
+/* Example to avoid: removes the default indicator on all elements. */
 *:focus {
   outline: none;
 }
 ```
 
-Một hiệu ứng hover đẹp không bù được việc mất focus indicator. Tương tự, chỉ đổi màu chữ của nút thường không đủ rõ để người dùng nhận ra vị trí đang điều hướng, nhất là khi nhiều nút có màu giống nhau.
+A nice hover effect does not compensate for a missing focus indicator. Similarly, changing only a button's text color is usually not clear enough for users to recognize their navigation position, especially when multiple buttons share similar colors.
 
-## 6. Giữ focus nhìn thấy trong bố cục thực tế
+## 6. Keeping focus visible in real layouts
 
-Một vòng focus có màu rõ vẫn có thể biến mất vì bố cục:
+A clearly colored focus ring can still disappear because of layout:
 
-| Tình huống | Điều xảy ra | Hướng xử lý |
+| Situation | What happens | How to handle |
 | --- | --- | --- |
-| Card dùng `overflow: hidden` | Outline ngoài nút bị cắt | Chừa khoảng đệm hoặc điều chỉnh vùng clipping phù hợp |
-| Header hoặc thanh hành động cố định | Điều khiển có focus bị che | Chừa khoảng cuộn và bố trí vùng nội dung tránh lớp che |
-| Nhóm nút đặt sát nhau | Không rõ vòng focus bao quanh nút nào | Tăng khoảng cách và giữ indicator bám sát phần tử |
-| Nền sáng, tối hoặc nền đổi theo trạng thái | Một màu indicator bị hòa vào nền | Dùng màu focus theo theme hoặc thiết kế nhiều lớp có độ phân biệt rõ |
-| Chỉ dùng `box-shadow` | Dấu hiệu có thể không còn rõ trong chế độ màu cưỡng bức | Giữ một outline hữu hình dùng được với màu hệ thống |
-| Focus chỉ xuất hiện qua animation | Người dùng phải chờ mới tìm thấy đích | Hiển thị indicator ngay; animation chỉ là phần bổ sung |
+| Card uses `overflow: hidden` | Outer outline on button is clipped | Reserve padding or adjust clipping region appropriately |
+| Sticky header or action bar | Focused control is covered | Add scroll margin and arrange content area to avoid overlays |
+| Button group placed tightly together | Unclear which button the focus ring surrounds | Increase spacing and keep indicator close to the element |
+| Light, dark, or state-changing backgrounds | A single indicator color blends into the background | Use theme-aware focus colors or design multi-layered high-contrast outlines |
+| Using `box-shadow` only | Indicator may disappear in forced-colors mode | Keep a visible outline that works with system colors |
+| Focus appears only via animation | User has to wait to locate the target | Show indicator immediately; animation is only supplementary |
 
-Không dựa riêng vào màu để phân biệt trạng thái. Hình dạng vòng bao, độ dày, khoảng cách và vị trí ổn định đều giúp người dùng tìm được focus. Với liên kết nằm trong đoạn văn, indicator phải giúp nhận biết liên kết đang nhận phím mà không che nội dung lân cận.
+Do not rely on color alone to distinguish states. Ring shape, thickness, spacing, and stable positioning all help users locate focus. For links inside a paragraph, the indicator must identify the link receiving keystrokes without obscuring adjacent text.
 
-Khi phóng to giao diện, các nút có thể xuống dòng và hộp thoại có thể trở thành vùng cuộn. Focus phải còn nhận biết được trong bố cục đó. Không cố định chiều cao một khối lỗi rồi để nội dung và indicator bị che bên ngoài.
+When zooming the UI, buttons may wrap onto new lines and dialogs may become scrollable regions. Focus must remain recognizable in that layout. Do not fix the height of an error block so that content and indicators are clipped outside.
 
-## 7. Ví dụ: bước nhập mã khôi phục
+## 7. Example: recovery code entry step
 
-Ví dụ dưới đây minh họa cấu trúc trường nhập và vùng tóm tắt lỗi. Mã trong ô là dữ liệu người dùng nhập; việc xác minh, giới hạn thử và quyết định cho phép khôi phục thuộc phía máy chủ.
+The example below illustrates the input field structure and error summary region. The code in the field is user-entered data; verification, attempt limits, and recovery authorization belong to the server.
 
 ```html
 <section class="recovery" aria-labelledby="recovery-title">
-  <h1 id="recovery-title" tabindex="-1">Nhập mã khôi phục</h1>
+  <h1 id="recovery-title" tabindex="-1">Enter recovery code</h1>
 
   <p id="recovery-instruction">
-    Nhập mã từ phương thức khôi phục bạn đã chọn.
+    Enter the code from the recovery method you selected.
   </p>
 
   <section
@@ -148,7 +148,7 @@ Ví dụ dưới đây minh họa cấu trúc trường nhập và vùng tóm t�
     aria-labelledby="recovery-errors-title"
     hidden
   >
-    <h2 id="recovery-errors-title">Chưa thể tiếp tục</h2>
+    <h2 id="recovery-errors-title">Unable to continue</h2>
     <ul>
       <li>
         <a href="#recovery-code" id="recovery-code-error-link">
@@ -159,10 +159,10 @@ Ví dụ dưới đây minh họa cấu trúc trường nhập và vùng tóm t�
   </section>
 
   <form method="post" action="/account-recovery/verify-code">
-    <!-- Cơ chế bảo vệ yêu cầu và ràng buộc giao dịch do server cung cấp. -->
-    <label for="recovery-code">Mã khôi phục</label>
+    <!-- Request protection and transaction binding provided by the server. -->
+    <label for="recovery-code">Recovery code</label>
     <p id="recovery-code-hint">
-      Bạn có thể dán toàn bộ mã vào ô này.
+      You can paste the entire code into this field.
     </p>
     <input
       id="recovery-code"
@@ -173,27 +173,27 @@ Ví dụ dưới đây minh họa cấu trúc trường nhập và vùng tóm t�
     >
     <p id="recovery-code-error" hidden></p>
 
-    <button type="submit">Xác minh mã</button>
-    <a href="/account-recovery/methods">Thử phương thức khác</a>
+    <button type="submit">Verify code</button>
+    <a href="/account-recovery/methods">Try another method</a>
   </form>
 
   <p id="recovery-status" role="status"></p>
 </section>
 ```
 
-Không phải mã khôi phục nào cũng chỉ gồm chữ số. Một ô `type="text"` không tự làm mất số 0 đầu và có thể chứa mã dự phòng có chữ hoặc dấu phân cách theo định dạng hệ thống. Nếu bước cụ thể chỉ nhận OTP dạng số, có thể cân nhắc `inputmode="numeric"` và `autocomplete="one-time-code"` theo đúng loại mã và nền tảng; không gán cùng một cấu hình cho mọi bí mật khôi phục.
+Not every recovery code consists solely of digits. A `type="text"` field does not strip leading zeros and can hold alphanumeric backup codes or separators per system format. If a specific step accepts only numeric OTPs, consider `inputmode="numeric"` and `autocomplete="one-time-code"` suited to the code type and platform; do not apply the same configuration to every recovery secret.
 
-Một ô nhập chung cũng giúp người dùng dán nguyên mã. Nếu chia mã thành nhiều ô, sản phẩm phải xử lý thêm thứ tự focus, phím xóa, thao tác dán và cách đọc tên từng ô. Không tự chuyển focus sang nút xác nhận rồi tự kích hoạt chỉ vì số ký tự đã đủ.
+A single shared input field also lets users paste the entire code. If splitting a code across multiple fields, the product must additionally handle focus order, backspace deletion, paste behavior, and accessible naming for each field. Do not automatically move focus to the confirm button and trigger it just because enough characters were entered.
 
-Các ID trong ví dụ là định danh giao diện cố định. Không đưa giá trị token, mã dự phòng hoặc định danh tài khoản nhạy cảm vào ID, tên truy cập của nút hay thông báo focus.
+The IDs in the example are fixed UI identifiers. Do not place token values, backup codes, or sensitive account identifiers inside IDs, button accessible names, or focus announcements.
 
-## 8. Focus và thông báo lỗi cần phối hợp
+## 8. Focus and error announcements need coordination
 
-Sau một lần gửi biểu mẫu thất bại, chỉ tô đỏ trường không đủ. Người dùng cần một thông báo lỗi rõ ràng và một vị trí bắt đầu để hiểu vấn đề.
+After a failed form submission, highlighting a field in red is not enough. Users need a clear error message and a starting point to understand the problem.
 
-Có hai cách thường dùng: đưa focus đến trường lỗi đầu tiên, hoặc đưa đến vùng tóm tắt lỗi có liên kết tới trường. Lựa chọn nên nhất quán với cấu trúc và số lượng lỗi của bước. Với vùng tóm tắt, `tabindex="-1"` cho phép đặt focus bằng chương trình mà không thêm một điểm dừng Tab thường trực.
+Two common approaches exist: move focus to the first invalid field, or move focus to an error summary with links to fields. The choice should be consistent with the step's structure and error count. For an error summary, `tabindex="-1"` enables programmatic focus without adding a permanent Tab stop.
 
-Ví dụ hàm hiển thị lỗi cho cấu trúc HTML phía trên:
+Example error display function for the HTML structure above:
 
 ```javascript
 function showRecoveryCodeError(message) {
@@ -225,81 +225,81 @@ document.getElementById('recovery-code-error-link')
   });
 ```
 
-Hàm này được gọi sau khi ứng dụng đã nhận và xử lý kết quả kiểm tra phù hợp; nó không thực hiện xác minh mã. Dùng `textContent` để hiển thị văn bản, tránh đưa thông điệp vào `innerHTML` một cách tùy tiện.
+This function is called after the application has received and processed the corresponding check result; it does not perform code verification. Use `textContent` to display text, avoiding inserting messages into `innerHTML` arbitrarily.
 
-Khi lỗi được xử lý, ứng dụng cần cập nhật lại `aria-invalid`, liên kết mô tả và các vùng lỗi tương ứng. Không để thông báo cũ tiếp tục mô tả một trường đã được chấp nhận ở bước khác.
+When the error is resolved, the application must update `aria-invalid`, description associations, and corresponding error regions. Do not leave stale messages describing a field that has already been accepted in another step.
 
-Vùng tóm tắt trên không đồng thời dùng `role="alert"`: đặt focus và phát thông báo khẩn cùng lúc có thể tạo trải nghiệm đọc lặp. Thông báo bất đồng bộ không cần chuyển vị trí, như “Đã xử lý yêu cầu gửi lại mã”, có thể đi vào vùng `role="status"` mà không giành focus từ ô đang nhập.
+The summary region above does not also use `role="alert"`: setting focus and firing an urgent alert simultaneously can create duplicate spoken announcements. Asynchronous announcements that do not require moving position, such as "Code resend request processed," can go into a `role="status"` region without stealing focus from the active input field.
 
-## 9. Quản lý focus khi chuyển bước
+## 9. Managing focus across step transitions
 
-Trong giao diện nhiều bước hoặc ứng dụng thay nội dung tại chỗ, phần tử đang có focus có thể bị gỡ khỏi DOM. Nếu không xác định đích tiếp theo, vị trí tương tác của người dùng trở nên khó hiểu dù CSS indicator vẫn đúng.
+In multi-step interfaces or applications that swap content in place, the currently focused element may be removed from the DOM. Without specifying the next target, the user's interaction position becomes confusing even if the CSS indicator is correct.
 
-| Sự kiện | Đích hoặc hành vi focus hợp lý |
+| Event | Logical focus target or behavior |
 | --- | --- |
-| Chuyển thành công sang bước chọn phương thức | Tiêu đề của bước mới sau khi nội dung sẵn sàng |
-| Gửi biểu mẫu có lỗi | Tóm tắt lỗi hoặc trường lỗi đầu tiên theo thiết kế nhất quán |
-| Gửi lại mã nhưng vẫn ở cùng bước | Giữ vị trí thao tác; cập nhật thông báo trạng thái |
-| Token hết hạn và cần bắt đầu lại | Tiêu đề hoặc thông báo giải thích trạng thái mới, kèm hành động rõ ràng |
-| Mở hộp thoại hướng dẫn | Đích có ý nghĩa trong hộp thoại theo hành vi của hộp thoại |
-| Đóng hộp thoại | Trả focus về phần tử mở hộp thoại nếu nó còn dùng được |
-| Hoàn thành khôi phục | Tiêu đề xác nhận và hướng dẫn hành động tiếp theo |
+| Successfully advancing to method selection step | Heading of the new step once content is ready |
+| Form submitted with errors | Error summary or first invalid field per consistent design |
+| Resending code while remaining on the same step | Keep current interaction position; update status message |
+| Token expired and restart required | Heading or message explaining the new state, with clear action |
+| Opening instruction dialog | Meaningful target inside dialog per dialog behavior |
+| Closing dialog | Return focus to the element that opened the dialog if still usable |
+| Completing recovery | Confirmation heading and next action instructions |
 
-Đối với ứng dụng thay nội dung tại chỗ, có thể dùng một hàm nhỏ sau khi bước đích đã được render và hiển thị:
+For applications swapping content in place, a small helper can be used after the target step has rendered and become visible:
 
 ```javascript
 function focusRecoveryStepTitle(titleId) {
   const title = document.getElementById(titleId);
   if (!title) return;
 
-  // Tiêu đề được render với tabindex="-1" và có style :focus.
+  // The title is rendered with tabindex="-1" and has :focus styling.
   title.focus();
 }
 ```
 
-Đích phải đang hiển thị và không nằm trong vùng bị vô hiệu hóa tương tác. Trong framework, gọi ở thời điểm cập nhật DOM đã hoàn tất theo vòng đời của framework; không dựa vào một khoảng `setTimeout` tùy ý để đoán lúc render xong.
+The target must be visible and not inside an interaction-disabled region. In a framework, call this when DOM updates have completed according to the framework's lifecycle; do not rely on an arbitrary `setTimeout` delay to guess when rendering finishes.
 
-Không chạy lại thao tác focus tiêu đề sau mỗi lần người dùng gõ hoặc sau mỗi lần component render. Điều đó kéo họ ra khỏi trường đang nhập. Việc chuyển focus phải gắn với một thay đổi có ý nghĩa, chẳng hạn điều hướng sang bước mới.
+Do not re-run title focusing after every keystroke or every component re-render. That pulls users out of the field they are typing in. Focus movement must correspond to a meaningful transition, such as navigating to a new step.
 
-`tabindex="-1"` chỉ giải quyết khả năng nhận focus bằng chương trình. Nó không tự tạo ngữ nghĩa hộp thoại, cơ chế giữ focus trong modal hay khôi phục focus khi đóng modal; các hành vi đó cần được thiết kế đầy đủ nếu có hộp thoại.
+`tabindex="-1"` only solves programmatic focusability. It does not automatically provide dialog semantics, modal focus containment, or focus restoration when closing a modal; those behaviors must be fully designed if a dialog is present.
 
-## 10. Thứ tự focus, thời gian chờ và thao tác gửi lại
+## 10. Focus order, wait times, and resend actions
 
-Thứ tự Tab nên đi theo cấu trúc DOM và cách đọc nội dung: định danh hoặc mã, hành động chính, rồi hành động phụ trong ngữ cảnh phù hợp. Tránh `tabindex` số dương để vá một bố cục đặt phần tử sai thứ tự, vì các thay đổi sau này rất dễ làm đường đi bàn phím bất nhất.
+Tab order should follow DOM structure and reading flow: identifier or code, primary action, then secondary actions in the appropriate context. Avoid positive `tabindex` numbers to patch an out-of-order layout, because subsequent edits easily create an inconsistent keyboard path.
 
-Trong bước có thời gian chờ gửi lại mã, không chuyển focus mỗi giây theo bộ đếm. Cũng không phát toàn bộ thời gian còn lại vào live region từng giây. Người dùng cần đọc và nhập mã mà không bị giao diện liên tục ngắt lời.
+During a step with a resend cooldown, do not move focus every second with the countdown. Nor should the entire remaining time be pushed into a live region every second. Users need to read and enter the code without constant UI interruptions.
 
-Nếu nút bị thay thế, bị ẩn hoặc bị vô hiệu hóa trong lúc đang có focus, phải xác định trạng thái và đích tiếp theo một cách chủ động. Không dựa vào việc trình duyệt có thể tự giữ hoặc tự chuyển focus theo một hành vi giống nhau trên mọi tổ hợp thiết bị.
+If a button is replaced, hidden, or disabled while holding focus, proactively determine the next state and target. Do not rely on browsers automatically preserving or moving focus identically across every device combination.
 
-`aria-disabled="true"` chỉ mô tả trạng thái; nó không tự ngăn click, bàn phím hay yêu cầu mạng. Ngược lại, việc nút bị disabled trên giao diện cũng không thay thế giới hạn gửi lại và giới hạn thử mã phía máy chủ.
+`aria-disabled="true"` only describes state; it does not prevent clicks, keyboard activation, or network requests by itself. Conversely, having a disabled button in the UI does not replace server-side resend limits and code attempt limits.
 
-Nếu hệ thống dùng CAPTCHA hoặc một bước xác minh bổ sung, dấu hiệu focus và đường đi bàn phím phải tiếp tục có ý nghĩa ở cả bước đó. Không đánh đổi khả năng truy cập bằng cách bỏ yêu cầu xác minh; cần có phương án tương tác phù hợp với chính sách khôi phục đã định.
+If the system uses a CAPTCHA or an additional verification step, focus indicators and keyboard paths must remain meaningful on that step as well. Do not trade away accessibility by removing verification requirements; provide an interaction method consistent with the defined recovery policy.
 
-## 11. Ranh giới giữa khả năng truy cập và an toàn khôi phục
+## 11. Boundary between accessibility and recovery security
 
-Focus treatment giúp người dùng thao tác đúng. Quyền đổi mật khẩu, thay MFA, thu hồi session hoặc ràng buộc passkey mới vẫn phải dựa trên quyết định xác minh và trạng thái giao dịch phía máy chủ.
+Focus treatment helps users operate controls accurately. Permission to change a password, replace MFA, revoke sessions, or bind a new passkey must still rely on server-side verification decisions and transaction state.
 
-Trong thiết kế luồng khôi phục cần giữ các ranh giới sau:
+Keep the following boundaries in recovery flow design:
 
-- **Nhận focus không kích hoạt yêu cầu.** Đi đến nút “Gửi mã” không được tự gửi mã hoặc thay đổi trạng thái tài khoản.
-- **Thông báo giao diện không tiết lộ bí mật.** Không đưa mã xác minh, token hoặc mã dự phòng vào live region để mô tả trường đang nhận focus.
-- **Phản hồi công khai phải phù hợp chính sách chống dò tài khoản.** Cách đặt focus và thông điệp ở bước gửi yêu cầu không nên vô tình tạo hai luồng dễ phân biệt cho tài khoản tồn tại và không tồn tại.
-- **Trợ giúp không mở đường bỏ qua xác minh.** Liên kết “Tôi mất thiết bị” đưa tới phương án khôi phục được thiết kế, không biến trạng thái focus thành bằng chứng danh tính.
-- **Hoàn tất giao diện không đồng nghĩa đã có session đầy đủ.** Chỉ hiển thị bước và hành động phù hợp với kết quả khôi phục thực tế, bao gồm hướng dẫn đăng nhập lại nếu chính sách yêu cầu.
+- **Receiving focus does not trigger requests.** Moving to the "Send code" button must not automatically send a code or modify account state.
+- **UI announcements must not leak secrets.** Do not put verification codes, tokens, or backup codes into live regions to describe a focused field.
+- **Public responses must align with anti-enumeration policy.** Focus placement and messaging at the request submission step should not inadvertently create two distinguishable flows for existing and nonexistent accounts.
+- **Help paths do not open a bypass around verification.** The "I lost my device" link leads to a designed recovery option, without turning focus state into proof of identity.
+- **UI completion does not imply a full session exists.** Only display steps and actions consistent with the actual recovery outcome, including instructions to sign in again if policy requires it.
 
-Một thay đổi nhỏ về focus có thể tạo khác biệt lớn về trải nghiệm, nhưng không được thay đổi ý nghĩa của token dùng một lần, số lần thử hoặc điều kiện cấp quyền.
+A small focus change can make a big difference in usability, but it must not alter the meaning of single-use tokens, attempt counts, or authorization conditions.
 
-## 12. Tình huống vận dụng
+## 12. Applied scenario
 
-Giả sử người dùng đã mất điện thoại chứa ứng dụng MFA và chọn dùng mã dự phòng. Họ mở trang khôi phục, dùng `Tab` đến ô mã, dán mã rồi kích hoạt “Xác minh mã”.
+Suppose a user lost their phone containing their MFA app and chooses to use a backup code. They open the recovery page, `Tab` to the code field, paste the code, and activate "Verify code."
 
-Một thiết kế có focus treatment rõ ràng sẽ có các đặc điểm sau:
+A design with clear focus treatment will exhibit these characteristics:
 
-1. Khi ô mã nhận focus, vòng bao hiện ngay và không bị card cắt mất.
-2. Khi chuyển đến nút xác minh, vòng bao theo đúng nút; trường mã vẫn giữ trạng thái lỗi riêng nếu có.
-3. Nếu mã không thể sử dụng, vùng tóm tắt lỗi nhận focus với thông điệp an toàn và liên kết quay về trường.
-4. Nếu người dùng chọn gửi lại hoặc đổi phương thức, hành động chỉ xảy ra khi họ kích hoạt điều khiển.
-5. Khi chuyển sang bước đặt mật khẩu mới, tiêu đề bước mới nhận focus sau khi nội dung đã sẵn sàng.
-6. Trong theme tối hoặc chế độ màu cưỡng bức, indicator vẫn có hình dạng dễ nhận biết.
+1. When the code field receives focus, the surrounding ring appears immediately and is not clipped by the card.
+2. When moving to the verify button, the ring follows the button accurately; the code field retains its own error state if applicable.
+3. If the code cannot be used, the error summary receives focus with a safe message and a link back to the field.
+4. If the user chooses to resend or change methods, the action occurs only when they activate the control.
+5. When advancing to the new password step, the new step heading receives focus once content is ready.
+6. In dark themes or forced-colors mode, the indicator retains a clearly recognizable shape.
 
-Khi thiết kế một bước khôi phục mới, hãy xác định đồng thời **phần tử nào nhận focus, dấu hiệu nào cho biết vị trí đó và sự kiện nào cho phép chuyển focus**. Ba quyết định này cần thống nhất với cấu trúc HTML, phản hồi lỗi và trạng thái khôi phục thực tế.
+When designing a new recovery step, simultaneously define **which element receives focus, which indicator signals that position, and which events permit moving focus**. These three decisions must align with the HTML structure, error responses, and actual recovery state.

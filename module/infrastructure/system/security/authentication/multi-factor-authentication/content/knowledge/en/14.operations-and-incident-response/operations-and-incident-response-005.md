@@ -1,44 +1,44 @@
-# Ứng phó lộ bí mật, mất thiết bị và thu hồi yếu tố hàng loạt
+# Responding to Secret Exposure, Lost Devices, and Mass Factor Revocation
 
-## 1. Phân biệt các loại sự cố
+## 1. Distinguishing Incident Types
 
-Không phải mọi sự cố MFA đều xử lý bằng cùng thao tác “reset MFA”. Cần phân biệt: bí mật TOTP/HOTP bị lộ; điện thoại/khóa bảo mật bị mất; tài khoản bị chiếm phiên; seed trong backup hoặc log bị lộ; nhân viên có quyền quản trị bị lạm dụng; credential store bị truy cập trái phép; và sự cố hạ tầng đòi thu hồi phương tiện cho nhiều người.
+Not every MFA incident is handled with the same "reset MFA" action. Distinguish among: exposed TOTP/HOTP secrets; lost phones/security keys; hijacked account sessions; seeds exposed in backups or logs; abused privileged employee access; unauthorized access to the credential store; and infrastructure incidents requiring factor revocation for many users.
 
-Mục tiêu ứng phó: giới hạn thời gian và phạm vi kẻ tấn công có thể dùng authenticator, bảo toàn chứng cứ, khôi phục truy cập hợp lệ với đủ bảo đảm, thông báo cho chủ tài khoản và tránh tạo đường vòng recovery yếu hơn đăng nhập. Bài này mô tả security chung, áp dụng được cho nhiều nền tảng IAM.
+Response goals: limit the window and scope in which an attacker can use an authenticator, preserve evidence, restore legitimate access with sufficient assurance, notify account owners, and avoid creating a recovery bypass weaker than sign-in. This article describes general security principles applicable across many IAM platforms.
 
-## 2. Chuẩn bị trước khi có sự cố
+## 2. Pre-Incident Preparation
 
-Để thu hồi hiệu quả, hệ thống phải có inventory các yếu tố theo user, tenant, thiết bị/credential ID opaque, trạng thái, thời điểm đăng ký và chính sách. Không lưu mã bí mật thô vào inventory báo cáo. Trước sự cố, chuẩn bị quyền tối thiểu cho SOC/help desk, khả năng revoke nguyên tử, audit không sửa được bằng thao tác thông thường, phương tiện dự phòng, kênh thông báo độc lập và runbook xử lý outage.
+To revoke effectively, the system must maintain an inventory of factors by user, tenant, opaque device/credential ID, state, enrollment time, and policy. Do not store raw secrets in reporting inventories. Before an incident, prepare least-privilege access for SOC/help desk, atomic revocation capability, audit logs immutable against normal operations, backup authenticators, independent notification channels, and outage runbooks.
 
-Thử diễn tập định kỳ: một người dùng mất khóa, một secret TOTP bị lộ trong log giả, một admin bị lộ credential, rồi nhiều tài khoản chung provider. Thiết lập trigger về số lượng factor bị thu hồi, tốc độ recovery bất thường, số thất bại và login từ bối cảnh rủi ro cao.
+Run regular drills: a user losing a key, a dummy TOTP secret exposed in logs, an admin credential compromise, and then multiple accounts sharing a provider. Set triggers for mass factor revocations, anomalous recovery velocity, failure counts, and logins from high-risk contexts.
 
-## 3. Triage và xác định phạm vi
+## 3. Triage and Scoping
 
-**Bước 1 - nhận tín hiệu:** người dùng báo mất thiết bị, phát hiện đăng nhập lạ, SIEM cảnh báo credential exposure hoặc nhà cung cấp thông báo sự cố. Ghi thời gian phát hiện, nguồn, người báo, môi trường, tenant và dữ liệu có thể bị ảnh hưởng.
+**Step 1 - receive the signal:** a user reports a lost device, anomalous login is detected, SIEM alerts on credential exposure, or a provider reports an incident. Record detection time, source, reporter, environment, tenant, and potentially affected data.
 
-**Bước 2 - phân loại:** secret TOTP (chia sẻ) hay private key FIDO2 có khả năng không xuất được khỏi authenticator? Mất thiết bị không tự động chứng minh private key đã bị lộ; cần xem user verification, khả năng mở khóa, thiết bị còn đăng nhập và session/token. Với passkey đồng bộ, xem rủi ro từ hệ sinh thái tài khoản đồng bộ theo chính sách.
+**Step 2 - classify:** is it a (shared) TOTP secret, or a FIDO2 private key that is likely non-exportable from the authenticator? Losing a device does not automatically prove the private key is compromised; examine user verification, unlock mechanisms, remaining signed-in sessions on the device, and tokens. For synced passkeys, assess ecosystem sync account risks per policy.
 
-**Bước 3 - phạm vi:** một người dùng hay nhiều tenant; một yếu tố hay toàn bộ kho; chỉ authentication factor hay cả session signing key; dữ liệu chỉ nằm trong log hạn chế truy cập hay đã có bằng chứng tải ra? Không được kết luận chắc chắn khi thiếu dữ liệu; dùng cấp độ nghi ngờ và xác định điều tra tiếp.
+**Step 3 - scope:** one user or multiple tenants; one factor or the entire store; authentication factors only or also session signing keys; data confined to access-restricted logs or evidence of exfiltration? Do not draw definitive conclusions when data is missing; use suspicion levels and define follow-up investigation.
 
-**Bước 4 - ưu tiên:** tài khoản admin và hành động nhạy cảm cần phản ứng khẩn cấp hơn; không bỏ qua nhu cầu liên tục kinh doanh và người dùng thiếu phương tiện dự phòng.
+**Step 4 - prioritize:** admin accounts and sensitive actions require faster response; do not overlook business continuity needs and users lacking backup authenticators.
 
-## 4. Các hành động ngăn chặn
+## 4. Containment Actions
 
-Tùy mức ảnh hưởng:
-- Revoke factor bị nghi lộ và đánh dấu compromise để mọi bộ xác minh từ chối, kể cả cache/replica.
-- Thu hồi session/token đã cấp nếu nguy cơ chiếm phiên; mức thu hồi theo chính sách, không giả định revoke factor tự động thu hồi mọi cookie hiện có.
-- Đóng đường enrollment/recovery bất thường, yêu cầu step-up mạnh cho hành động thay factor; tạm khóa tác vụ nhạy cảm.
-- Nếu kho secret bị lộ diện rộng, lên kế hoạch rotate/re-enroll theo cohort có kiểm soát. Không phát lại seed cũ cho người dùng và gọi đó là rotate.
-- Bảo vệ tài khoản nhân viên hỗ trợ, reset quyền nhạy cảm bị lạm dụng và kiểm tra các ngoại lệ đang mở.
-- Bảo toàn audit và bằng chứng trước khi làm sạch log; tránh ghi thêm OTP hoặc recovery code vào ticket điều tra.
+Depending on impact:
+- Revoke suspected exposed factors and mark them compromised so all verifiers reject them, including caches/replicas.
+- Revoke issued sessions/tokens if session hijack is a risk; revocation scope follows policy—do not assume revoking a factor automatically revokes all existing cookies.
+- Close anomalous enrollment/recovery paths and require strong step-up for factor changes; temporarily restrict sensitive actions.
+- If the secret store is widely exposed, plan controlled cohort-based rotation/re-enrollment. Do not reissue the old seed to users and call it rotation.
+- Protect support staff accounts, reset abused sensitive privileges, and review open exceptions.
+- Preserve audit logs and evidence before scrubbing logs; avoid recording OTPs or recovery codes in investigation tickets.
 
-Những hành động không được áp dụng tùy tiện: tắt MFA toàn tenant, gửi secret qua email thông thường, cấp passkey mới chỉ qua password của tài khoản đang nghi bị chiếm, hoặc xóa mọi audit để “bảo mật”.
+Actions that must not be applied arbitrarily: disabling MFA tenant-wide, emailing secrets over standard email, issuing new passkeys solely via password on a suspected compromised account, or deleting all audit logs "for security."
 
-## 5. Thu hồi hàng loạt có tính nhất quán
+## 5. Consistent Mass Revocation
 
-Trong sự cố nhiều người dùng, cần lập tập đối tượng mục tiêu bằng dữ liệu tin cậy, kiểm tra tenant/policy, chạy dry-run danh sách và phê duyệt. Thu hồi theo batch có rate limit và theo dõi trạng thái, nhưng **quyết định từ chối factor cũ** phải có hiệu lực nhất quán trong hệ thống. Không để queue thông báo hoặc site dự phòng tiếp tục chấp nhận credential đã thu hồi.
+In multi-user incidents, build the target cohort from authoritative data, verify tenant/policy, dry-run the list, and obtain approval. Revoke in rate-limited batches with status tracking, while ensuring **decisions to reject old factors** take effect consistently across the system. Do not allow notification queues or standby sites to keep accepting revoked credentials.
 
-Mô hình trạng thái:
+State model:
 
 ~~~text
 ACTIVE -> SUSPECTED_COMPROMISED -> REVOKED
@@ -47,55 +47,55 @@ ACTIVE -> SUSPECTED_COMPROMISED -> REVOKED
 REVOKED -> REENROLLMENT_PENDING -> NEW_FACTOR_VERIFIED -> ACTIVE_NEW
 ~~~
 
-Không cho phép REVOKED → ACTIVE của **cùng credential** chỉ vì người dùng yêu cầu mở lại; cần cơ chế xác minh và cấp credential mới. Với TOTP seed đã lộ, thay seed và đảm bảo seed cũ không còn hợp lệ, kể cả trong cache/failover/backup được khôi phục.
+Do not allow `REVOKED -> ACTIVE` for the **same credential** merely because a user asks to reopen it; require verification and issuance of a new credential. For exposed TOTP seeds, rotate the seed and ensure the old seed is no longer valid, including in caches, failovers, and restored backups.
 
-## 6. Ma trận xử lý theo nguồn sự cố
+## 6. Incident-Source Response Matrix
 
-| Tình huống | Ngăn chặn | Phục hồi |
+| Scenario | Containment | Recovery |
 | --- | --- | --- |
-| Mất điện thoại chứa app TOTP | Revoke secret cũ theo mức nghi ngờ, đánh giá session | Xác minh danh tính phù hợp, seed mới, thông báo |
-| Mất khóa FIDO2 | Revoke credential ID và session rủi ro | Dùng khóa dự phòng hoặc recovery đã duyệt, enroll khóa mới |
-| QR seed lọt vào log | Cô lập log, xác định ai truy cập, revoke seed | Rotate secret, kiểm tra pipeline logging |
-| Bị SIM swap | Không coi số điện thoại là kênh đáng tin | Chọn phương thức mạnh hơn và kiểm tra phục hồi |
-| MFA push bị lạm dụng | Chặn challenge bất thường, điều tra session/password | Khuyến khích phishing-resistant, phát hiện fatigue |
-| Kẻ tấn công có session cookie | Thu hồi session/token, điều tra nguyên nhân | Login lại và step-up, bảo vệ cookie/session |
-| Kho authenticator bị lộ diện rộng | Cô lập quyền, revoke/rotate theo phạm vi | Re-enrollment theo cohort, giám sát toàn hệ thống |
+| Lost phone containing TOTP app | Revoke old seed per suspicion level; evaluate sessions | Appropriate identity verification, new seed, notification |
+| Lost FIDO2 key | Revoke credential ID and risky sessions | Use backup key or approved recovery; enroll new key |
+| QR seed leaked into logs | Isolate logs, identify who accessed them, revoke seed | Rotate secret, inspect logging pipeline |
+| SIM swap | Do not treat phone number as a trusted channel | Choose stronger method and review recovery |
+| Abused MFA push | Block anomalous challenges; investigate session/password | Encourage phishing-resistant methods; detect fatigue |
+| Attacker holds session cookie | Revoke sessions/tokens; investigate root cause | Re-login and step-up; protect cookies/sessions |
+| Wide authenticator store exposure | Isolate privileges; revoke/rotate by scope | Cohort-based re-enrollment; system-wide monitoring |
 
-Mỗi hành động phải có audit actor, lý do, approval khi cần, thời điểm hiệu lực, danh sách mục tiêu và readback. Không chỉ ghi trạng thái “done” từ một batch script.
+Every action must have an audit actor, reason, approval where required, effective timestamp, target list, and readback verification. Do not merely log "done" from a batch script.
 
-## 7. Quy trình khôi phục truy cập hợp lệ
+## 7. Valid Access Recovery Workflow
 
-Recovery sau sự cố phải xét đặc thù: người dùng có factor dự phòng còn tin cậy hay không, tài khoản có quyền đặc biệt, phương thức đã lộ, risk signals và kênh thông báo. Nếu không còn phương tiện, cần xác minh nhận dạng bằng quy trình được thiết kế trước và phân tách quyền hỗ trợ. Không chuyển từ việc seed bị lộ sang email-only recovery đơn giản nếu email cũng có nguy cơ bị chiếm.
+Post-incident recovery must account for specifics: whether the user still has a trusted backup factor, privileged account status, exposed method, risk signals, and notification channels. If no factor remains, verify identity through a pre-designed workflow with separation of support duties. Do not fall back from an exposed seed to simple email-only recovery if email may also be compromised.
 
-Sau khi re-enroll, kiểm tra người dùng có thể dùng factor mới, factor cũ bị chặn, session cũ có bị thu hồi đúng policy, thông báo đã gửi và không có credential lạ được thêm trong thời gian điều tra. Hướng dẫn người dùng nhận diện yêu cầu phê duyệt giả và không cung cấp OTP cho nhân viên hỗ trợ.
+After re-enrollment, verify that the user can use the new factor, old factors are blocked, old sessions are revoked per policy, notifications are sent, and no rogue credentials were added during the investigation window. Educate users to recognize fake approval prompts and never give OTPs to support staff.
 
-## 8. Kiểm thử và bằng chứng
+## 8. Testing and Evidence
 
-| ID | Bài thử trong lab | Kết quả |
+| ID | Lab Test Case | Result |
 | --- | --- | --- |
-| I01 | Revoke TOTP seed và dùng mã cũ | Bị từ chối trên mọi replica |
-| I02 | Revoke khóa FIDO2 và thử assertion hợp lệ trước đó | Không tạo session mới |
-| I03 | Revoke factor khi challenge đang pending | Challenge không được xác minh thành công |
-| I04 | Hai batch revoke cùng ID | Idempotent, không hồi sinh factor |
-| I05 | Khôi phục backup factor store cũ | Không tái kích hoạt credential đã revoke |
-| I06 | Admin/support cố gỡ revoke không phê duyệt | Từ chối và audit |
-| I07 | Recovery sau sự cố | Không bỏ qua xác minh danh tính/step-up |
-| I08 | Re-enrollment hàng loạt | Không gán nhầm factor sang user/tenant |
+| I01 | Revoke TOTP seed and submit old code | Rejected across all replicas |
+| I02 | Revoke FIDO2 key and replay previously valid assertion | Does not create a new session |
+| I03 | Revoke factor while challenge is pending | Challenge cannot be verified successfully |
+| I04 | Two revoke batches with the same ID | Idempotent; does not resurrect factor |
+| I05 | Restore old factor store backup | Does not reactivate revoked credentials |
+| I06 | Admin/support attempts unapproved un-revoke | Denied and audited |
+| I07 | Post-incident recovery | Does not bypass identity verification/step-up |
+| I08 | Mass re-enrollment | Does not bind factor to wrong user/tenant |
 
-Ghi kết quả ở cấp tài khoản, audit, cache, session và policy; không lưu secret test trong ticket công khai. Test cả thất bại giữa batch và resume để không bỏ sót nhóm.
+Record results at account, audit, cache, session, and policy levels; do not store test secrets in public tickets. Also test mid-batch failures and resume handling so no cohort is missed.
 
-## 9. Truyền thông và hậu kiểm
+## 9. Communication and Postmortem
 
-Thông báo cho người dùng bị ảnh hưởng qua kênh phù hợp, rõ hành động họ cần thực hiện, kênh hỗ trợ chính thức và cách nhận diện social engineering. Không gửi QR chứa seed hay recovery code qua email thông báo. Với tổ chức, ghi timeline quyết định, phạm vi ảnh hưởng, dữ liệu chứng cứ, khả năng thất thoát và rủi ro còn lại. Mọi ngoại lệ cấp quyền khẩn cấp cần hết hạn và hậu kiểm.
+Notify affected users through appropriate channels with clear instructions on required actions, official support channels, and how to recognize social engineering. Do not send QR codes containing seeds or recovery codes in notification emails. Internally, record decision timelines, affected scope, evidence, potential leakage, and remaining risk. All emergency privilege grants must expire and undergo post-incident review.
 
-Postmortem nên xác định điểm lỗi gốc (secret handling, thiết bị, nhà cung cấp, policy, logging, quyền support), điều kiện làm lan rộng và biện pháp phòng ngừa. Giao owner cải tiến, đặt tiêu chí retest và kiểm tra tại thời điểm đóng sự cố.
+The postmortem should identify root causes (secret handling, device, provider, policy, logging, support privileges), propagation conditions, and preventive controls. Assign improvement owners, set retest criteria, and verify at incident closure.
 
-## 10. Bài tập
+## 10. Exercises
 
-1. Xây runbook khi 200 seed TOTP giả bị phát hiện trong log aggregator. Phân tích bước cô lập log, thu hồi seed, re-enroll và giám sát.
-2. So sánh xử lý khi mất khóa FIDO2 có user verification với mất điện thoại không khóa màn hình. Không mặc định độ rủi ro giống nhau.
-3. Thiết kế batch revoke an toàn khi một vùng tạm không kết nối và cache có stale data.
-4. Chỉ ra cách phát hiện factor cũ bị khôi phục từ backup.
-5. Viết quy trình hỗ trợ người dùng mất toàn bộ thiết bị mà không tạo backdoor MFA.
+1. Build a runbook for when 200 dummy TOTP seeds are found in a log aggregator. Analyze log isolation, seed revocation, re-enrollment, and monitoring steps.
+2. Compare handling a lost FIDO2 key with user verification versus a lost unlocked phone without screen lock. Do not assume identical risk levels.
+3. Design a safe batch revocation when one region is temporarily disconnected and caches hold stale data.
+4. Show how to detect old factors being restored from backup.
+5. Write a support workflow for users who lose all devices without creating an MFA backdoor.
 
-**Kết luận:** thu hồi yếu tố phải được thực thi ở mọi đường xác thực, giữ nguyên chứng cứ và đi kèm recovery được xác minh. “Đã bấm reset MFA” không phải bằng chứng an toàn.
+**Conclusion:** factor revocation must be enforced across all authentication paths, preserve evidence, and be paired with verified recovery. "Clicked reset MFA" is not security evidence.

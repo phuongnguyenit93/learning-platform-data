@@ -1,94 +1,94 @@
 # Defense in depth
 
-## 1. Phòng thủ nhiều lớp trong IAM
+## 1. Layered defense in IAM
 
-**Defense in depth** là chiến lược kết hợp nhiều lớp kiểm soát để một sai sót hoặc một cơ chế bị vượt qua không lập tức dẫn đến mất toàn bộ khả năng bảo vệ. Với IAM, các lớp này bao phủ việc tạo danh tính, xác thực, quản lý phiên, cấp quyền, truy cập tài nguyên, sử dụng đặc quyền, phát hiện và phục hồi.
+**Defense in depth** is the strategy of combining multiple layers of control so that a single flaw or bypassed mechanism does not immediately lead to the loss of all protection. In IAM, these layers cover identity creation, authentication, session management, authorization, resource access, privilege usage, detection, and recovery.
 
-NIST mô tả defense in depth là chiến lược kết hợp con người, công nghệ và năng lực vận hành để thiết lập các rào cản ở nhiều lớp. Vì vậy, số lượng sản phẩm bảo mật không phải thước đo đầy đủ của phòng thủ nhiều lớp. [NIST Glossary: Defense-in-depth](https://csrc.nist.gov/glossary/term/defense_in_depth).
+NIST describes defense in depth as a strategy combining people, technology, and operational capabilities to establish barriers across multiple layers. Therefore, the number of security products is not an adequate measure of defense in depth. [NIST Glossary: Defense-in-depth](https://csrc.nist.gov/glossary/term/defense_in_depth).
 
-Ví dụ, một tổ chức có MFA nhưng ứng dụng cho phép người dùng đã đăng nhập đọc tài liệu của mọi khách hàng. MFA làm khó một số cách chiếm tài khoản, nhưng không xử lý lỗi phân quyền theo đối tượng. Một người dùng hợp lệ hoặc một phiên bị chiếm vẫn có thể truy cập quá phạm vi nếu backend không kiểm tra quyền.
+For example, an organization has MFA, yet its application allows any signed-in user to read documents belonging to any customer. MFA makes certain account-takeover paths harder, but it does not fix object-level authorization bugs. A valid user or a hijacked session can still access out-of-scope data if the backend does not check permissions.
 
-Thiết kế nhiều lớp đặt thêm các điểm kiểm soát phù hợp: xác minh phiên, kiểm tra quyền theo tài nguyên và tenant, hạn chế quyền của workload, ghi nhận hành động nhạy cảm và có khả năng thu hồi truy cập. Các lớp cần bổ sung cho nhau theo những đường tấn công cụ thể.
+Layered design adds appropriate checkpoints: verifying sessions, checking permissions by resource and tenant, restricting workload permissions, recording sensitive actions, and maintaining the ability to revoke access. Layers must complement each other along concrete attack paths.
 
-## 2. Bắt đầu từ tài nguyên và đường gây hại
+## 2. Starting from resources and harm paths
 
-Trước khi chọn một kiểm soát, cần xác định tài sản cần bảo vệ và điều gì có thể xảy ra nếu IAM bị sử dụng sai.
+Before selecting a control, identify the assets to protect and what can happen if IAM is misused.
 
-| Mục tiêu của hành vi trái phép | Một đường có thể xảy ra | Kiểm soát cần xét |
+| Objective of unauthorized behavior | A possible path | Controls to consider |
 |---|---|---|
-| Chiếm tài khoản | Credential bị lộ, phishing, recovery yếu | Xác thực phù hợp, bảo vệ recovery, phát hiện bất thường |
-| Dùng lại phiên bị đánh cắp | Token hoặc cookie bị lộ | Bảo vệ phiên, giới hạn hiệu lực, thu hồi và đánh giá lại |
-| Đọc dữ liệu khách hàng khác | Đổi tenant hoặc resource ID | Authorization theo đối tượng, tenant binding, cách ly dữ liệu |
-| Tự tăng quyền | Sửa role, nhóm hoặc credential đặc quyền | Quản trị quyền có phạm vi, kiểm soát ủy quyền, phê duyệt |
-| Di chuyển sang hệ thống khác | Workload có quyền quá rộng hoặc secret dùng chung | Danh tính workload, quyền hẹp, phân đoạn và quản lý secret |
-| Xóa dấu vết và duy trì truy cập | Tắt log, tạo credential mới | Audit được bảo vệ, theo dõi thay đổi và ứng phó |
+| Account takeover | Leaked credentials, phishing, weak recovery | Appropriate authentication, recovery protection, anomaly detection |
+| Reuse a stolen session | Leaked token or cookie | Session protection, validity limits, revocation, and re-evaluation |
+| Read another customer's data | Changing tenant or resource ID | Object-level authorization, tenant binding, data isolation |
+| Self-escalate privileges | Editing roles, groups, or privileged credentials | Scoped permission governance, delegation controls, approvals |
+| Move laterally to other systems | Over-privileged workload or shared secrets | Workload identity, narrow permissions, segmentation, and secret management |
+| Erase trails and maintain access | Disabling logs, creating new credentials | Protected audit logs, change monitoring, and response |
 
-Không phải mọi sự cố đi qua cùng một chuỗi. Kẻ tấn công có thể bắt đầu bằng mật khẩu, nhưng cũng có thể bắt đầu bằng một service account, một phiên đã xác thực hoặc quyền quản trị bị lạm dụng. Chỉ bảo vệ màn hình đăng nhập sẽ bỏ sót các điểm khởi đầu khác.
+Not every incident follows the same sequence. An attacker might start with a password, but could also start with a service account, an authenticated session, or abused administrative permissions. Protecting only the sign-in screen misses other entry points.
 
-Với mỗi đường gây hại, nên đặt ba câu hỏi: lớp nào chặn trước, lớp nào còn hiệu lực nếu lớp đầu thất bại và bằng chứng nào giúp phát hiện hoặc phục hồi? Không cần giả định lớp đầu chắc chắn thất bại, nhưng phải biết hệ thống sẽ còn gì để dựa vào.
+For each harm path, ask three questions: which layer blocks first, which layer remains effective if the first layer fails, and what evidence enables detection or recovery? You do not have to assume the first layer will definitely fail, but you must know what the system still has to rely on.
 
-## 3. Bốn mục tiêu của các lớp kiểm soát
+## 3. Four objectives of control layers
 
-Phòng thủ nhiều lớp bao gồm nhiều mục tiêu vận hành:
+Defense in depth encompasses multiple operational objectives:
 
-| Mục tiêu | Ví dụ trong IAM | Giới hạn cần hiểu |
+| Objective | Example in IAM | Limitations to understand |
 |---|---|---|
-| Ngăn chặn | MFA, kiểm tra quyền, giới hạn scope | Không có một cơ chế nào ngăn mọi loại tấn công |
-| Giới hạn tác động | Tenant isolation, least privilege, đặc quyền có thời hạn | Vẫn có thể xảy ra thiệt hại trong phạm vi quyền hợp lệ |
-| Phát hiện | Audit, cảnh báo thay đổi IAM, phân tích hành vi | Ghi log chưa đồng nghĩa có người hoặc hệ thống phản ứng |
-| Ứng phó và phục hồi | Thu hồi phiên, đổi credential, khôi phục cấu hình được duyệt | Phải biết độ trễ và những đường truy cập chưa bị vô hiệu hóa |
+| Prevention | MFA, permission checks, scope limits | No single mechanism stops every type of attack |
+| Blast-radius containment | Tenant isolation, least privilege, time-bound privileges | Damage can still occur within legitimate permission scope |
+| Detection | Auditing, IAM change alerts, behavioral analysis | Logging does not automatically mean someone or a system responds |
+| Response and recovery | Session revocation, credential rotation, restoring approved configuration | Must know the latency and which access paths remain un-invalidated |
 
-Một hệ thống có thể phát hiện tài khoản bị chiếm nhưng chưa có cách chấm dứt phiên. Khi đó, lớp phát hiện có giá trị nhưng đường ứng phó còn thiếu. Ngược lại, khả năng thu hồi rất nhanh cũng khó sử dụng nếu không có tín hiệu để biết cần thu hồi ai và tại đâu.
+A system might detect a compromised account yet lack a way to terminate active sessions. In that case, the detection layer has value, but the response path is missing. Conversely, very fast revocation capability is hard to use without signals telling you whom to revoke and where.
 
-Các mục tiêu này liên kết thành vòng vận hành: phát hiện cung cấp căn cứ phản ứng; phản ứng giới hạn thiệt hại; phục hồi đưa hệ thống về trạng thái được kiểm soát; bài học từ sự cố cải thiện các lớp ngăn chặn.
+These objectives connect into an operational loop: detection provides the basis for response; response limits damage; recovery restores the system to a controlled state; lessons from incidents improve prevention layers.
 
-## 4. Lớp danh tính và xác thực
+## 4. Identity and authentication layer
 
-Lớp đầu tiên không chỉ là chọn một phương thức đăng nhập. Nó còn gồm nguồn danh tính, quy trình cấp tài khoản, đăng ký phương thức xác thực, recovery và vòng đời tài khoản.
+The first layer is not merely choosing a login method. It also includes identity sources, account provisioning workflows, authenticator enrollment, recovery, and account lifecycle.
 
-**Cấp phát đúng đối tượng.** Tài khoản nên gắn với chủ thể có căn cứ, đơn vị chịu trách nhiệm và trạng thái rõ ràng. Khi người dùng rời tổ chức, phải có quy trình chấm dứt quyền, thay vì đợi tài khoản hết hoạt động tự nhiên.
+**Provision to the right subject.** Accounts should tie to an authorized subject, an accountable unit, and a clear status. When someone leaves the organization, there must be a process to terminate permissions rather than waiting for the account to become inactive naturally.
 
-**Xác thực phù hợp mức nhạy cảm.** MFA, trong đó có phương thức chống phishing khi phù hợp, giúp giảm rủi ro của việc chỉ dựa vào một credential dễ bị đánh cắp. Nhưng hai lần nhập mật khẩu hoặc mật khẩu cộng câu hỏi bí mật không tự tạo thành hai yếu tố độc lập.
+**Authentication aligned with sensitivity.** MFA, including phishing-resistant methods where appropriate, helps reduce the risk of relying solely on an easily stolen credential. However, entering a password twice or pairing a password with a secret question does not automatically form two independent factors.
 
-**Bảo vệ đường thay thế.** Nếu đường chính yêu cầu xác thực mạnh nhưng helpdesk có thể reset bằng thông tin công khai, kẻ tấn công có thể chọn đường recovery. Việc thêm phương thức MFA mới, đổi email khôi phục hoặc cấp recovery code cần kiểm soát và dấu vết tương ứng.
+**Protect alternative paths.** If the primary path requires strong authentication but the helpdesk can reset access using public information, attackers may choose the recovery path. Adding a new MFA method, changing a recovery email, or issuing recovery codes needs corresponding controls and audit trails.
 
-**Giảm lạm dụng tự động.** Rate limit, phát hiện password spraying và phản hồi không làm lộ tài khoản có thể hỗ trợ bảo vệ đăng nhập. Cơ chế khóa tài khoản cũng cần tính tới nguy cơ bị dùng để gây từ chối dịch vụ cho người dùng hợp lệ.
+**Reduce automated abuse.** Rate limiting, password spraying detection, and responses that avoid account enumeration can help protect login. Account lockout mechanisms must also consider the risk of being exploited to deny service to legitimate users.
 
-Một bài kiểm tra hữu ích là liệt kê mọi đường tạo hoặc khôi phục khả năng đăng nhập: SSO, tài khoản local, recovery, thiết bị mới, API key và tài khoản hỗ trợ. Đường yếu nhất có thể trở thành cách đi vòng các lớp mạnh hơn.
+A useful check is listing every path that creates or restores login capability: SSO, local accounts, recovery, new devices, API keys, and support accounts. The weakest path can become a way around stronger layers.
 
-## 5. Lớp phiên và token sau đăng nhập
+## 5. Post-login session and token layer
 
-Đăng nhập thành công chỉ là điểm bắt đầu của phiên. Cookie hoặc bearer token bị đánh cắp có thể cho phép sử dụng phiên mà không cần nhập lại mật khẩu trong mỗi yêu cầu.
+A successful login is only the start of a session. A stolen cookie or bearer token can allow session usage without re-entering a password on every request.
 
-Các kiểm soát cần xét gồm bảo vệ token khi truyền và lưu, kiểm tra issuer và audience theo giao thức, giới hạn thời gian hiệu lực, kiểm soát refresh token, chấm dứt phiên và xác thực lại cho thao tác nhạy cảm.
+Controls to consider include protecting tokens in transit and at rest, validating protocol issuer and audience, limiting lifetime, controlling refresh tokens, terminating sessions, and re-authenticating for sensitive operations.
 
-Trong ứng dụng web dùng cookie, cấu hình `Secure`, `HttpOnly` và `SameSite` cần phù hợp luồng hoạt động. Chúng phục vụ các mục tiêu khác nhau: `HttpOnly` không ngăn mọi tác hại của XSS, còn `SameSite` không thay thế mọi biện pháp CSRF cho tất cả kiến trúc và luồng trình duyệt.
+In cookie-based web applications, `Secure`, `HttpOnly`, and `SameSite` configurations must fit operational flows. They serve distinct goals: `HttpOnly` does not prevent all impacts of XSS, and `SameSite` does not replace all CSRF protections across every browser architecture and flow.
 
-Không ghi access token, refresh token hoặc cookie phiên vào log. Không đưa token vào URL khi điều đó có thể làm lộ qua lịch sử, telemetry hoặc các thành phần trung gian.
+Do not write access tokens, refresh tokens, or session cookies into logs. Do not place tokens in URLs when doing so can expose them via history, telemetry, or intermediate components.
 
-Thiết kế thu hồi cần trả lời các câu hỏi cụ thể:
+Revocation design must answer specific questions:
 
-- Khi tài khoản bị khóa, phiên ứng dụng hiện có có còn sử dụng được không?
-- Khi refresh token bị thu hồi, access token đã phát hành còn hiệu lực bao lâu?
-- Khi quyền bị xóa, backend tra cứu quyền hiện hành hay tiếp tục dùng claim cũ đến hết hạn?
-- Khi một WebSocket hoặc job đã khởi chạy, thay đổi trạng thái bảo mật được thực thi ở đâu?
+- When an account is locked, can existing application sessions still be used?
+- When a refresh token is revoked, how long do already-issued access tokens remain valid?
+- When permissions are removed, does the backend look up current permissions or keep using old claims until expiration?
+- When a WebSocket or background job has already started, where are security state changes enforced?
 
-Token ngắn hạn giúp giới hạn một số cửa sổ sử dụng trái phép, nhưng không tự thay thế phát hiện, authorization hoặc cơ chế xử lý phiên. Cần biết chính xác việc thu hồi được nền tảng hỗ trợ đến mức nào.
+Short-lived tokens help limit certain windows of unauthorized use, but do not replace detection, authorization, or session handling mechanisms. You must know precisely to what extent revocation is supported by the platform.
 
-## 6. Lớp authorization tại chức năng, đối tượng và tenant
+## 6. Authorization layer across functions, objects, and tenants
 
-Xác thực trả lời chủ thể đã chứng minh danh tính như thế nào. Authorization quyết định chủ thể được thực hiện hành động nào lên tài nguyên nào trong phạm vi nào.
+Authentication answers how the subject proved their identity. Authorization decides which actions the subject may perform on which resources within which scope.
 
-Một API cần phân biệt ít nhất:
+An API must distinguish at least:
 
-1. Quyền sử dụng chức năng, chẳng hạn đọc hoặc xóa báo cáo.
-2. Quyền với đối tượng cụ thể, chẳng hạn báo cáo `report-41`.
-3. Phạm vi tenant, dự án hoặc tổ chức sở hữu đối tượng.
-4. Điều kiện đang áp dụng, chẳng hạn trạng thái membership, thời hạn grant hoặc yêu cầu xác thực bổ sung.
+1. Function-level permission, such as reading or deleting reports.
+2. Object-level permission, such as report `report-41`.
+3. Tenant, project, or organization scope owning the object.
+4. Active conditions, such as membership status, grant expiration, or step-up authentication requirements.
 
-OWASP khuyến nghị cấu hình từ chối mặc định và kiểm tra permission trên mọi yêu cầu được bảo vệ. Việc kiểm tra phải phù hợp đối tượng và nghiệp vụ, không chỉ xác nhận rằng người gọi đã đăng nhập. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends deny-by-default configuration and checking permissions on every protected request. Checks must align with the object and business logic, not merely confirm that the caller is signed in. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Ví dụ mã giả Java cho một dịch vụ báo cáo:
+Java pseudocode example for a reporting service:
 
 ```java
 ReportView readReport(VerifiedPrincipal principal, ReadReportRequest request) {
@@ -106,121 +106,121 @@ ReportView readReport(VerifiedPrincipal principal, ReadReportRequest request) {
 }
 ```
 
-Các kiểu và phương thức là thành phần minh họa, không phải mã thư viện để chạy nguyên trạng. Bước xác minh danh tính diễn ra trước khi tạo `VerifiedPrincipal`. Tenant do client yêu cầu phải được kiểm tra; không tự trở thành tenant mà người dùng được phép sử dụng.
+The types and methods are illustrative components, not library code to run verbatim. Identity verification happens before constructing `VerifiedPrincipal`. The tenant requested by the client must be validated; it does not automatically become a tenant the user is permitted to use.
 
-Backend kiểm tra quyền trước khi trả dữ liệu. Bộ lọc tenant ở truy vấn giúp không lấy nhầm báo cáo của khách hàng khác. Hai cơ chế này hỗ trợ nhau, nhưng truy vấn có tenant không đủ nếu người gọi chưa được cấp quyền tại tenant đó.
+The backend checks permissions before returning data. Tenant filters on queries prevent accidentally fetching another customer's report. These two mechanisms support each other, yet a tenant-scoped query is insufficient if the caller has not been granted permission within that tenant.
 
-Ẩn nút xóa trên giao diện, dùng UUID khó đoán hoặc chỉ cho mở trang từ menu không thay thế authorization. Người dùng có thể gọi API trực tiếp, và một tài khoản hợp lệ vẫn có thể yêu cầu hành động ngoài quyền.
+Hiding delete buttons in the UI, using unpredictable UUIDs, or restricting page navigation via menus does not replace authorization. Users can call APIs directly, and a valid account can still request out-of-scope actions.
 
-## 7. Lớp dữ liệu, workload và đường truy cập nội bộ
+## 7. Data, workload, and internal access layer
 
-Sau lớp API, dữ liệu vẫn cần được bảo vệ bằng cơ chế phù hợp kiến trúc: phạm vi quyền database, row-level security, schema riêng, database riêng hoặc các biện pháp cách ly khác.
+Beyond the API layer, data still needs protection through architecture-appropriate mechanisms: database permission scopes, row-level security, separate schemas, separate databases, or other isolation measures.
 
-Một lớp dữ liệu có thể giới hạn tác động của lỗi ứng dụng nếu nó thực sự áp dụng ràng buộc mà ứng dụng không tùy ý vượt qua. Nếu cùng một credential database có toàn quyền và được dùng cho mọi yêu cầu, lớp đó có thể không giúp giới hạn hậu quả khi workload bị chiếm.
+A data layer can limit the impact of application bugs if it genuinely enforces constraints that the application cannot arbitrarily bypass. If a single database credential holds full privileges and is used for every request, that layer may fail to contain consequences when the workload is compromised.
 
-Row-level security cũng cần cấu hình role database và tenant context đúng. Không giả định mọi role đều bị ràng buộc như nhau; các quyền đặc biệt hoặc cách kết nối sai có thể làm mất hiệu lực mong muốn. Với connection pool, ngữ cảnh tenant phải được thiết lập và dọn sạch theo đơn vị công việc.
+Row-level security also requires proper configuration of database roles and tenant context. Do not assume every role is constrained equally; special privileges or improper connection handling can nullify the intended effect. With connection pools, tenant context must be set and cleared per unit of work.
 
-Danh tính workload nên tách theo chức năng hoặc phạm vi cần thiết. Dịch vụ đọc báo cáo không mặc nhiên cần quyền sửa cấu hình IAM; một worker xử lý tenant A không mặc nhiên cần đọc secret của tenant B. Credential dùng chung rộng làm tăng phạm vi tác động khi một thành phần bị xâm phạm.
+Workload identities should be separated by function or required scope. A report-reading service does not implicitly need permission to modify IAM configuration; a worker processing tenant A does not implicitly need to read tenant B's secrets. Broadly shared credentials expand the blast radius when a component is compromised.
 
-Mạng riêng, phân đoạn hoặc mTLS có thể kiểm soát đường kết nối và danh tính dịch vụ. Chúng không tự chứng minh người dùng cuối có quyền với tài nguyên. Khi một dịch vụ gọi thay người dùng, phải giữ được quan hệ giữa actor ứng dụng, chủ thể và quyền hiệu lực, thay vì coi mọi lời gọi nội bộ đều toàn quyền.
+Private networks, segmentation, or mTLS can control connection paths and service identities. They do not by themselves prove an end user has permission on a resource. When a service calls on behalf of a user, the relationship between the application actor, the subject, and effective permissions must be preserved, rather than treating all internal calls as all-powerful.
 
-Mã hóa khi lưu và khi truyền bảo vệ trước những tình huống nhất định. Nếu ứng dụng hợp lệ đã có quyền giải mã rồi trả nhầm dữ liệu, mã hóa at rest không sửa lỗi authorization đó. Vì vậy, cần xác định rõ mỗi lớp bảo vệ trước mối đe dọa nào.
+Encryption at rest and in transit protects against specific threat scenarios. If a legitimate application already has decryption rights and then returns the wrong data, encryption at rest does not fix that authorization bug. Thus, clarify which threats each layer protects against.
 
-## 8. Lớp quản trị đặc quyền và thay đổi IAM
+## 8. Privileged administration and IAM change layer
 
-Một tài khoản có quyền sửa chính sách có thể thay đổi cách mọi lớp khác vận hành. Do đó, quyền quản trị IAM, log, secret, hệ thống triển khai và backup cần được xem xét riêng.
+An account authorized to modify policies can change how every other layer behaves. Therefore, administrative permissions over IAM, logs, secrets, deployment systems, and backups must be evaluated separately.
 
-Các biện pháp có thể gồm tài khoản quản trị tách biệt, cấp đặc quyền có thời hạn, scope hẹp, phê duyệt cho thay đổi nhạy cảm, phân tách nhiệm vụ và ghi nhận lý do sử dụng.
+Measures may include dedicated administrative accounts, time-bound privilege grants, narrow scopes, approvals for sensitive changes, separation of duties, and recording usage justification.
 
-Không chỉ kiểm soát thao tác gán role. Sửa role definition, thêm thành viên nhóm đặc quyền, tạo credential cho một ứng dụng mạnh hoặc đổi recovery của quản trị viên đều có thể tạo ra quyền truy cập mới.
+Do not monitor only role-assignment operations. Editing a role definition, adding members to a privileged group, minting credentials for a powerful application, or changing an admin's recovery settings can all create new access.
 
-Phân tách nhiệm vụ cần được thể hiện trong cơ chế thực thi. Một người không nên có khả năng tự tạo yêu cầu, tự phê duyệt và tự xóa dấu vết nếu mô hình quản trị yêu cầu kiểm soát chéo. Hai tài khoản do cùng một người hoặc cùng một hệ thống bị chiếm kiểm soát chưa chắc là hai bên độc lập.
+Separation of duties must be reflected in enforcement mechanisms. One person should not be able to create a request, self-approve it, and erase the trail if the governance model requires cross-checks. Two accounts controlled by the same person or the same compromised system are not necessarily two independent parties.
 
-Tài khoản khẩn cấp phục vụ phục hồi cần có người chịu trách nhiệm, bảo vệ credential, giám sát sử dụng và kiểm tra định kỳ. Nó không nên trở thành tài khoản dùng hằng ngày hoặc ngoại lệ không giới hạn khỏi toàn bộ chính sách.
+Emergency recovery accounts need an accountable owner, credential protection, usage monitoring, and periodic review. They must not become everyday accounts or unbounded exceptions to every policy.
 
-Đường triển khai cũng thuộc phạm vi này. Nếu credential CI/CD có thể sửa middleware xác thực, mở rộng role và tắt audit, việc bảo vệ người dùng bằng nhiều lớp có thể bị vô hiệu hóa qua pipeline. Quyền thay đổi code và cấu hình bảo mật cần được tính trong mô hình tin cậy.
+Deployment paths also fall within this scope. If CI/CD credentials can modify authentication middleware, expand roles, and disable auditing, multi-layer user protection can be nullified through the pipeline. Permissions to alter security code and configuration must be accounted for in the trust model.
 
-## 9. Phát hiện, ứng phó và phục hồi là các lớp thực sự
+## 9. Detection, response, and recovery are real layers
 
-Audit nên bao quát các sự kiện có ý nghĩa: đăng nhập bất thường, thay phương thức xác thực, cấp và thu hồi quyền, tạo credential, sử dụng đặc quyền, export nhạy cảm và các quyết định từ chối đáng chú ý.
+Auditing should cover meaningful events: anomalous logins, authentication method changes, permission grants and revocations, credential creation, privilege usage, sensitive exports, and notable denial decisions.
 
-Một sự kiện cần giúp xác định ai thực hiện, tác động tenant và tài nguyên nào, kết quả ra sao và chính sách hoặc quyền nào làm căn cứ. Với lời gọi thay mặt người khác, nên phân biệt actor và subject.
+An event should help determine who acted, which tenant and resource were affected, what the outcome was, and which policy or permission formed the basis. For delegated calls, actor and subject should be distinguished.
 
-Log cần được bảo vệ khỏi chỉnh sửa hoặc xóa bởi chính principal đang được giám sát trong phạm vi thiết kế. Chỉ ghi file trên máy ứng dụng mà một tài khoản ứng dụng bị chiếm có thể xóa sạch sẽ làm giảm giá trị lớp kiểm toán.
+Logs must be protected from modification or deletion by the very principal being monitored within the design scope. Merely writing files on an application host where a compromised application account can wipe them diminishes the audit layer's value.
 
-Không biến logging thành kho secret. Giảm dữ liệu nhạy cảm, kiểm soát người được đọc log và duy trì khả năng truy vết bằng định danh sự kiện hoặc request ID.
+Do not turn logging into a secret store. Minimize sensitive data, control who can read logs, and maintain traceability via event IDs or request IDs.
 
-Một chuỗi ứng phó minh họa:
+An illustrative response sequence:
 
 ```mermaid
 flowchart LR
-    A[Phát hiện sử dụng danh tính bất thường] --> B[Xác minh và xác định phạm vi]
-    B --> C[Chặn hoặc giới hạn truy cập liên quan]
-    C --> D[Thu hồi phiên và xử lý credential]
-    D --> E[Kiểm tra quyền và đường truy cập còn lại]
-    E --> F[Phục hồi trạng thái được phê duyệt]
-    F --> G[Đối soát và cải thiện kiểm soát]
+    A[Detect anomalous identity usage] --> B[Verify and determine scope]
+    B --> C[Block or restrict related access]
+    C --> D[Revoke sessions and handle credentials]
+    D --> E[Inspect remaining permissions and access paths]
+    E --> F[Restore approved state]
+    F --> G[Reconcile and improve controls]
 ```
 
-Thu hồi một phiên không bảo đảm credential mới do kẻ tấn công tạo đã bị xóa. Đổi mật khẩu cũng không tự thu hồi mọi API key, consent hoặc quyền gán qua nhóm. Cần kiểm tra những cơ chế duy trì truy cập có liên quan.
+Revoking a session does not guarantee that newly created attacker credentials have been removed. Changing a password also does not automatically revoke every API key, consent, or group-assigned permission. Related persistence mechanisms must be inspected.
 
-Phục hồi từ backup phải giữ hiệu lực các quyết định bảo mật mới hơn khi cần. Không khôi phục một bản cấu hình cũ rồi vô tình mở lại tài khoản đã khóa hoặc credential đã xác định bị lộ.
+Restoring from backup must preserve the effect of newer security decisions when necessary. Do not restore an old configuration snapshot and inadvertently re-open locked accounts or known compromised credentials.
 
-## 10. Nhiều lớp không đồng nghĩa nhiều cơ chế độc lập
+## 10. Multiple layers do not equal multiple independent mechanisms
 
-Một thiết kế có thể trông nhiều lớp nhưng cùng phụ thuộc vào một giả định sai.
+A design can look multi-layered yet rely on the same flawed assumption.
 
-| Thiết kế tưởng là nhiều lớp | Điểm yếu chung | Cách đánh giá lại |
+| Seemingly layered design | Shared weakness | How to re-evaluate |
 |---|---|---|
-| Frontend và backend cùng đọc một role do client tự gửi | Cả hai cùng tin dữ liệu chưa được xác minh | Backend phải sử dụng principal và quyền từ nguồn đáng tin |
-| Hai API đều chỉ kiểm tra chữ ký token | Cùng thiếu authorization theo tenant và đối tượng | Thực thi quyền gần tài nguyên, giữ scope cụ thể |
-| Hai bước reset đều dựa vào email đang bị chiếm | Cùng một quyền kiểm soát khôi phục | Đánh giá lại bằng chứng và quy trình recovery |
-| Gateway kiểm tra nhưng backend còn đường truy cập bỏ qua | Mọi bảo vệ phụ thuộc đường đi được giả định | Bảo vệ đường nội bộ và hợp đồng danh tính tại backend |
-| Backup và log cùng do một tài khoản đặc quyền có thể xóa | Chung một điểm thất bại quản trị | Tách quyền và kiểm tra khả năng phục hồi phù hợp |
+| Frontend and backend both read a client-supplied role | Both trust unverified data | Backend must obtain principal and permissions from trusted sources |
+| Two APIs both check only the token signature | Both lack tenant and object authorization | Enforce permissions close to resources, keeping specific scope |
+| Two reset steps both rely on the compromised email | Single shared recovery control | Re-evaluate recovery evidence and workflow |
+| Gateway checks permissions, but backend has a bypass path | All protection relies on an assumed path | Protect internal paths and identity contracts at the backend |
+| Backups and logs can both be deleted by one privileged account | Single administrative failure point | Separate permissions and verify appropriate recoverability |
 
-Độc lập tuyệt đối không phải lúc nào cũng khả thi. Mục tiêu là nhận diện phụ thuộc và tránh để một lỗi cấu hình, một credential hoặc một đường bypass làm tất cả lớp mất hiệu lực cùng lúc.
+Absolute independence is not always feasible. The goal is to recognize dependencies and prevent a single misconfiguration, credential, or bypass path from disabling all layers simultaneously.
 
-Không nhân các xác suất thất bại giả định để tuyên bố hệ thống an toàn nếu chưa có căn cứ về tính độc lập. Hai lớp cùng dùng một cấu hình sai thường không thất bại độc lập với nhau.
+Do not multiply assumed failure probabilities to declare a system secure without evidence of independence. Two layers sharing the same misconfiguration typically do not fail independently of one another.
 
-Tính đa dạng cũng có chi phí. Thêm nhiều bộ chính sách không thống nhất có thể tạo khoảng trống, chậm thu hồi hoặc khó xác định quyền hiệu lực. Có thể dùng policy được quản lý tập trung nhưng thực thi tại nhiều điểm, miễn các điểm thực thi bảo vệ đúng tài nguyên và xử lý kết quả nhất quán.
+Diversity also carries costs. Adding multiple inconsistent policy sets can create gaps, slow revocation, or obscure effective permissions. You can use centrally managed policies enforced at multiple points, provided those enforcement points protect the right resources and handle results consistently.
 
-## 11. Kiểm chứng bằng cách giả định một lớp không còn bảo vệ
+## 11. Verifying by assuming one layer stops protecting
 
-Kiểm thử nhiều lớp nên đi theo tình huống trong môi trường và phạm vi được cho phép. Mục đích là xác định lớp còn lại có thực thi đúng chức năng, không phải tắt kiểm soát sản xuất một cách tùy tiện.
+Layered testing should follow scenarios within authorized environments and scopes. The goal is to confirm remaining layers perform properly, not to arbitrarily disable production controls.
 
-| Giả định kiểm thử | Điều cần quan sát |
+| Test assumption | What to observe |
 |---|---|
-| Có một phiên người dùng hợp lệ | Vẫn không đọc được tài nguyên ngoài quyền |
-| Người dùng đổi tenant hoặc object ID trong request | Backend và tầng dữ liệu giữ đúng phạm vi |
-| Client gọi trực tiếp endpoint không qua giao diện | Authorization vẫn được áp dụng |
-| Gateway không còn là đường duy nhất có thể đến backend | Đường còn lại không chấp nhận context giả hoặc bỏ kiểm soát |
-| Một workload credential bị dùng ngoài nhu cầu bình thường | Scope giới hạn tác động và telemetry hỗ trợ phát hiện |
-| Một tài khoản đặc quyền bị đình chỉ | Phiên, token và quyền liên quan được xử lý theo giới hạn đã thiết kế |
-| Dịch vụ policy hoặc risk không khả dụng | Hành động bắt buộc có điều kiện không tự được cho phép |
-| Người vận hành ứng dụng cố sửa log bảo mật | Biện pháp bảo vệ log có hiệu lực theo mô hình đã chọn |
-| Khôi phục cấu hình từ backup | Không làm sống lại quyền hoặc credential đã thu hồi ngoài kế hoạch |
+| A valid user session exists | Still cannot read out-of-scope resources |
+| User changes tenant or object ID in request | Backend and data layer maintain proper scope |
+| Client calls endpoint directly without UI | Authorization is still enforced |
+| Gateway is no longer the only path to backend | Remaining paths reject forged context or missing checks |
+| A workload credential is used outside normal need | Scope limits impact and telemetry aids detection |
+| A privileged account is suspended | Related sessions, tokens, and permissions are handled per designed limits |
+| Policy or risk service is unavailable | Actions requiring mandatory conditions are not automatically allowed |
+| Application operator attempts to modify security logs | Log protection measures hold per chosen model |
+| Configuration restored from backup | Does not unintentionally resurrect revoked permissions or credentials |
 
-Với sự cố phụ thuộc như dịch vụ policy lỗi, cần chính sách suy giảm rõ ràng. Một số chức năng có thể dùng quyết định cache còn hợp lệ trong giới hạn đã duyệt; thao tác nhạy cảm cần các điều kiện bắt buộc thì chưa đủ bằng chứng phải chưa được thực hiện. Không mặc định tất cả đều Allow để giữ tính sẵn sàng.
+For dependency failures such as policy service outages, a clear degradation policy is needed. Certain functions might use valid cached decisions within approved limits; sensitive actions needing mandatory conditions without sufficient evidence must not execute. Do not default everything to Allow just to preserve availability.
 
-Ngược lại, không thiết kế mọi lỗi vận hành thành khóa toàn bộ khả năng phục hồi. Đường quản trị khẩn cấp cần được kiểm soát và kiểm chứng riêng, với phạm vi nhỏ và khả năng giám sát phù hợp.
+Conversely, do not design every operational failure to lock out all recovery capability. Emergency administrative paths must be separately controlled and verified, with small scope and appropriate monitoring.
 
-Bằng chứng có thể gồm kết quả truy cập, log quyết định, trạng thái phiên, quyền hiệu lực và thời gian từ thu hồi đến thực thi. Một nhãn “MFA enabled” hoặc “audit enabled” không chứng minh mọi đường truy cập cần bảo vệ đã được bao phủ.
+Evidence can include access results, decision logs, session state, effective permissions, and time from revocation to enforcement. A label saying "MFA enabled" or "audit enabled" does not prove all protected access paths are covered.
 
-## 12. Vận hành nhiều lớp mà không tạo quyền thừa
+## 12. Operating multiple layers without creating excess permissions
 
-Mỗi lớp nên có mục tiêu, chủ sở hữu, phạm vi, phụ thuộc và cách kiểm chứng. Ví dụ:
+Each layer should have an objective, owner, scope, dependencies, and verification method. For example:
 
-| Lớp | Mục tiêu cụ thể | Bằng chứng vận hành |
+| Layer | Specific objective | Operational evidence |
 |---|---|---|
-| Xác thực và recovery | Giảm khả năng nhận danh tính trái phép | Kiểm tra đường đăng nhập và reset, sự kiện thay phương thức |
-| Phiên và token | Giới hạn thời gian và cách sử dụng phiên | Kết quả thu hồi, kiểm tra audience, giới hạn hiệu lực |
-| Authorization | Chỉ cho phép hành động trên tài nguyên được cấp | Kiểm thử quyền theo persona, tenant và object |
-| Workload và dữ liệu | Giới hạn tác động khi một thành phần bị chiếm | Scope credential, kết quả cách ly, quyền database |
-| Quản trị đặc quyền | Kiểm soát thay đổi ảnh hưởng lớn | Phê duyệt, thời hạn đặc quyền, log thay đổi |
-| Phát hiện và phục hồi | Nhận biết và xử lý đường truy cập trái phép | Cảnh báo có người xử lý, thử phục hồi và đối soát |
+| Authentication and recovery | Reduce unauthorized identity takeover | Testing login and reset paths, method-change events |
+| Sessions and tokens | Limit session duration and usage | Revocation results, audience checks, validity limits |
+| Authorization | Allow actions only on granted resources | Permission tests by persona, tenant, and object |
+| Workloads and data | Limit impact if a component is compromised | Credential scope, isolation results, database permissions |
+| Privileged administration | Control high-impact changes | Approvals, privilege expiration, change logs |
+| Detection and recovery | Identify and handle unauthorized access paths | Handled alerts, recovery drills, and reconciliation |
 
-Ưu tiên theo những đường gây hại thực tế và mức ảnh hưởng tài nguyên. Một tenant nhỏ không nhất thiết cần cùng số lượng công cụ với một nền tảng lớn, nhưng vẫn cần biết ai được truy cập, quyền được thực thi ở đâu và cách chấm dứt quyền khi có sự cố.
+Prioritize based on realistic harm paths and resource impact. A small tenant does not necessarily need the same tool count as a large platform, yet still needs to know who has access, where permissions are enforced, and how to terminate access during an incident.
 
-Chỉ số hữu ích là độ bao phủ của các đường xác thực và recovery, khả năng chặn truy cập ngoài scope, thời gian thu hồi thực tế, thời gian phát hiện thay đổi quyền nhạy cảm và kết quả thử phục hồi. Số firewall, số lần MFA hoặc dung lượng log tự nó không chứng minh chiều sâu phòng thủ.
+Useful indicators include coverage of authentication and recovery paths, ability to block out-of-scope access, actual revocation latency, time to detect sensitive permission changes, and recovery test outcomes. Number of firewalls, MFA prompts, or log volume alone does not prove defense in depth.
 
-Defense in depth trong IAM có hiệu quả khi một lớp giảm khả năng bị xâm nhập, lớp khác hạn chế quyền sử dụng, lớp khác giữ ranh giới tài nguyên và các năng lực vận hành phát hiện rồi xử lý điều còn vượt qua. Chất lượng nằm ở cách các lớp phối hợp và những phụ thuộc được kiểm soát, không nằm ở việc lặp lại cùng một kiểm tra nhiều lần.
+Defense in depth in IAM succeeds when one layer reduces entry likelihood, another restricts permitted actions, another maintains resource boundaries, and operational capabilities detect and remediate whatever slips through. Quality lies in how layers coordinate and which dependencies are controlled, not in repeating the exact same check multiple times.

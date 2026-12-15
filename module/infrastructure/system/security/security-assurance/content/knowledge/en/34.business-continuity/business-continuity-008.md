@@ -1,323 +1,323 @@
-# Continuity exercise: diễn tập duy trì hoạt động kinh doanh và chứng minh năng lực phục hồi
+# Continuity Exercise: Practicing Business Continuity and Proving Recovery Capability
 
-## 1. Tình huống mở đầu: có kế hoạch liên tục kinh doanh nhưng đã sẵn sàng chưa?
+## 1. Opening Scenario: You Have a Business Continuity Plan, but Are You Ready?
 
-Một nền tảng học tập phục vụ nhiều trường học sử dụng Java/Spring Boot, PostgreSQL được quản lý, Kubernetes, hàng đợi xuất báo cáo và object storage. Trong tuần thi cuối kỳ, nhà cung cấp cloud gặp gián đoạn tại một khu vực. Hệ thống có tài liệu “Business Continuity Plan” (BCP), một bản backup hàng ngày và sơ đồ failover sang region dự phòng. Nhóm vận hành tuyên bố: “Đã có disaster recovery, chắc chắn sẽ hoạt động.”
+A multi-school learning platform runs Java/Spring Boot, managed PostgreSQL, Kubernetes, a report-export queue, and object storage. During final exam week, the cloud provider suffers an outage in one region. The system has a "Business Continuity Plan" (BCP) document, daily backups, and a failover diagram to a standby region. Operations declares: "We have disaster recovery—it will definitely work."
 
-Khi tổ chức một cuộc diễn tập thử, đội trực phát hiện:
+When running a trial drill, the on-call team discovers:
 
-- DNS vẫn trỏ một phần traffic tới ingress ở region bị ảnh hưởng.
-- Dịch vụ đăng nhập khu vực dự phòng chưa kiểm tra kết nối tới identity provider.
-- Bản sao database có replication lag; không ai biết các bài thi vừa nộp có bị thiếu không.
-- Report worker nhận lại job sau khi failover, có nguy cơ tạo PDF trùng lặp.
-- Đường tải báo cáo vẫn hoạt động, nhưng kiểm tra quyền theo tenant ở cấu hình dự phòng chưa được xác minh.
-- Người có quyền phê duyệt chuyển đổi region không trực trong khung giờ diễn tập.
+- DNS still routes part of traffic to ingress in the affected region.
+- The standby region's login service never tested connectivity to the identity provider.
+- The database replica shows replication lag; nobody knows whether recently submitted exams are missing.
+- Report workers pick up jobs again after failover, risking duplicate PDF generation.
+- Report download links still work, yet per-tenant authorization in the standby config was never verified.
+- The approver authorized to sign off on region failover is off-shift during the drill window.
 
-**Có kế hoạch, có backup và có dashboard xanh chưa chứng minh tổ chức duy trì được hoạt động trong điều kiện sự cố.** Điều còn thiếu là thực hành phối hợp và bằng chứng quan sát được về năng lực phục hồi.
+**Having a plan, backups, and green dashboards does not prove the organization can sustain operations during an incident.** What is missing is coordinated practice and observable evidence of recovery capability.
 
-**Continuity exercise (diễn tập liên tục kinh doanh)** là hoạt động có mục tiêu, kịch bản, người tham gia, phạm vi, giới hạn an toàn và tiêu chí đánh giá được xác định trước nhằm **kiểm tra khả năng con người, quy trình, công nghệ, dữ liệu và các bên liên quan duy trì hoặc khôi phục hoạt động ưu tiên khi xảy ra gián đoạn**.
+A **Continuity exercise** is an activity with pre-defined objectives, scenarios, participants, scope, safety boundaries, and evaluation criteria designed to **test the ability of people, processes, technology, data, and stakeholders to maintain or restore priority operations when a disruption occurs**.
 
-Trong chương **Business continuity** của module **SECURITY_SECURITY_ASSURANCE**, continuity exercise là một phương thức **security assurance dựa trên bằng chứng**: xác định mục tiêu rủi ro, kiểm tra controls và quy trình, đo kết quả, khắc phục điểm yếu và diễn tập lại để nâng độ tin cậy theo thời gian. Diễn tập không chỉ để “làm cho đủ checklist”, mà để phát hiện giả định chưa đúng **trước khi sự cố thực xảy ra**.
+Within the **Business continuity** chapter of the **SECURITY_SECURITY_ASSURANCE** module, a continuity exercise is an **evidence-based security assurance** method: identify risk targets, test controls and procedures, measure outcomes, remediate weaknesses, and re-exercise to raise confidence over time. Drills are not for "checking a compliance box," but for uncovering false assumptions **before a real incident strikes**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt business continuity, disaster recovery, incident response, tabletop exercise, simulation và recovery test.
-2. Dùng Business Impact Analysis (BIA) để lựa chọn quy trình trọng yếu và đặt mục tiêu diễn tập theo RTO, RPO, MTPD/MAO và business requirements.
-3. Thiết kế exercise charter, scope, objectives, scenario, injects, evaluation criteria và stop conditions.
-4. Xác định người điều phối, người chơi, người quan sát, người chấm đánh giá, lãnh đạo quyết định và vai trò đối tác.
-5. Lựa chọn mức thực hành từ thảo luận trên bàn đến functional drill, technical recovery, parallel operations và full-scale simulation.
-6. Kiểm chứng tính sẵn sàng của backup, failover, DNS, IAM, workloads, queues và business flows mà không gây gián đoạn vượt phạm vi.
-7. Ghi nhận kết quả theo **observed behavior, timestamps, evidence, constraints, uncertainties và business impact**.
-8. Đánh giá cả availability, integrity, confidentiality, tenant isolation và khả năng truyền thông trong phục hồi.
-9. Xây dựng After-Action Report (AAR), improvement plan, remediation owner và lịch retest.
-10. Tổ chức một continuity exercise cho nền tảng học tập đa tenant trong thời gian thi với bằng chứng đáng tin.
+1. Distinguish business continuity, disaster recovery, incident response, tabletop exercises, simulations, and recovery tests.
+2. Use Business Impact Analysis (BIA) to select critical processes and set drill targets by RTO, RPO, MTPD/MAO, and business requirements.
+3. Design an exercise charter, scope, objectives, scenario, injects, evaluation criteria, and stop conditions.
+4. Define facilitators, players, observers, evaluators, executive decision makers, and partner roles.
+5. Select practice tiers from tabletop discussions to functional drills, technical recovery, parallel operations, and full-scale simulations.
+6. Verify readiness of backups, failover, DNS, IAM, workloads, queues, and business flows without causing out-of-scope disruption.
+7. Record results by **observed behavior, timestamps, evidence, constraints, uncertainties, and business impact**.
+8. Assess availability, integrity, confidentiality, tenant isolation, and communications during recovery.
+9. Produce an After-Action Report (AAR), improvement plan, remediation owners, and retest schedule.
+10. Conduct a continuity exercise for a multi-tenant learning platform during exams with credible evidence.
 
-## 2. Phạm vi của continuity exercise và các khái niệm liên quan
+## 2. Scope of Continuity Exercises and Related Concepts
 
-Business continuity (BC) hướng đến **duy trì các hoạt động sản phẩm/dịch vụ thiết yếu ở mức chấp nhận được** khi xảy ra gián đoạn. Công nghệ là một thành phần, không phải toàn bộ câu trả lời.
+Business continuity (BC) aims to **maintain essential product/service operations at acceptable levels** during disruption. Technology is one component, not the entire answer.
 
-| Thuật ngữ | Trọng tâm | Ví dụ trong nền tảng học tập |
+| Term | Focus | Learning Platform Example |
 |---|---|---|
-| **Business continuity management (BCM)** | Chương trình quản trị khả năng liên tục kinh doanh | Chính sách, BIA, plans, chủ sở hữu, diễn tập và cải tiến |
-| **Business Continuity Plan (BCP)** | Cách duy trì chức năng nghiệp vụ ưu tiên | Cho phép nộp bài thi, thông báo thay đổi lịch thi, hỗ trợ giảng viên |
-| **Disaster Recovery Plan (DRP)** | Khôi phục công nghệ và dữ liệu sau gián đoạn | Chuyển region, phục hồi PostgreSQL, khôi phục Kubernetes |
-| **IT contingency planning** | Chuẩn bị phương án thay thế/khôi phục hệ thống IT | Cấu hình secondary cluster, backup, runbook và thứ tự khởi động |
-| **Incident response (IR)** | Phát hiện, phân tích, containment và xử lý sự cố bảo mật | Cô lập credential bị chiếm, chặn lộ dữ liệu |
-| **Crisis management** | Quyết định chiến lược, phối hợp stakeholder và thông tin | Quyết định lùi kỳ thi, thông báo khách hàng |
-| **Continuity exercise** | Thực hành kiểm tra tổ chức có thực hiện các plans/controls được không | Tabletop mất region, dry-run khôi phục, drill thông báo |
-| **Recovery test** | Kiểm chứng một khả năng phục hồi cụ thể | Restore một backup vào môi trường cô lập |
-| **Live failover** | Chuyển hoạt động thật sang phương án dự phòng | Di chuyển traffic có kiểm soát, đo tác động nghiệp vụ |
+| **Business continuity management (BCM)** | Governance program for continuity capability | Policies, BIA, plans, owners, drills, and improvement |
+| **Business Continuity Plan (BCP)** | How priority business functions continue | Allow exam submissions, communicate schedule changes, support instructors |
+| **Disaster Recovery Plan (DRP)** | Restore IT technology and data post-disruption | Switch regions, recover PostgreSQL, restore Kubernetes |
+| **IT contingency planning** | Prepare IT system alternatives/recovery | Configure secondary clusters, backups, runbooks, startup order |
+| **Incident response (IR)** | Detect, analyze, contain, handle security incidents | Isolate compromised credentials, block data leaks |
+| **Crisis management** | Strategic decisions, stakeholder coordination, comms | Decide to postpone exams, notify customers |
+| **Continuity exercise** | Practice testing whether plans/controls actually work | Regional-loss tabletop, recovery dry-run, comms drill |
+| **Recovery test** | Verify one specific recovery capability | Restore a backup into an isolated environment |
+| **Live failover** | Shift real operations to standby | Controlled traffic shift, measure business impact |
 
-### 2.1. Diễn tập không mặc nhiên là disaster recovery
+### 2.1. An Exercise Is Not Automatically Disaster Recovery
 
-Một cuộc tabletop trao đổi về cách tổ chức dạy học nếu hệ thống chấm điểm không khả dụng là continuity exercise dù không thực sự failover database. Ngược lại một test restore database là **thành phần kiểm chứng kỹ thuật**, chưa bao phủ cách ban giám hiệu thông báo, giáo viên xử lý bài thi đang dở hoặc đội hỗ trợ tiếp nhận yêu cầu.
+A tabletop discussing how to organize classes if grading goes down is a continuity exercise even without failing over a database. Conversely, a database restore test is a **technical component verification** that does not cover how administration notifies users, how teachers handle in-progress exams, or how support fields requests.
 
-### 2.2. Diễn tập không mặc nhiên là incident thật
+### 2.2. An Exercise Is Not a Real Incident
 
-Exercise có thể dùng dữ liệu giả, quyết định giả lập và nhãn “EXERCISE” để tránh kích hoạt phản ứng khẩn cấp ngoài ý muốn. Nếu trong diễn tập phát hiện một sự cố thật, phải có **quy tắc phân biệt exercise traffic với actual incident** và điều kiện dừng/chuyển sang quy trình IR thực.
+Exercises may use synthetic data, simulated decisions, and `EXERCISE` labels to avoid triggering unintended emergency responses. If a real incident surfaces mid-drill, enforce **rules distinguishing exercise traffic from actual incidents** and triggers to halt/transition to real IR.
 
-### 2.3. Security assurance trong continuity
+### 2.3. Security Assurance in Continuity
 
-Chương trình assurance cần trả lời: “Chúng ta có **bằng chứng** các controls và quy trình có khả năng đáp ứng business security objectives khi một thành phần hoặc con người không còn sẵn sàng không?” Chỉ có danh sách các hoạt động được thực hiện **không tự chứng minh mục tiêu cuối đã đạt**.
+An assurance program must answer: "Do we have **evidence** that controls and procedures can satisfy business security objectives when a component or person becomes unavailable?" Merely listing performed activities **does not prove final objectives are met**.
 
-## 3. Từ risk scenario đến assurance claim và bằng chứng
+## 3. From Risk Scenario to Assurance Claim and Evidence
 
-Một continuity exercise nên bắt đầu từ rủi ro của tổ chức, không chỉ từ tính năng sẵn có của công cụ chaos testing.
+A continuity exercise should start from organizational risks, not merely available chaos-testing tool features.
 
-### 3.1. Chuỗi thiết kế
+### 3.1. Design Chain
 
 ```mermaid
 flowchart TD
-    R["Risk scenario và Business Impact Analysis"] --> O["Business / security objective"]
+    R["Risk scenario and Business Impact Analysis"] --> O["Business / security objective"]
     O --> REQ["Recovery requirements: RTO, RPO, integrity, access"]
     REQ --> CTRL["BCP / DRP / people / technical controls"]
     CTRL --> X["Exercise scenario + injects + roles"]
     X --> TEST["Observe decisions + functional / technical tests"]
     TEST --> E["Evidence: outcomes, timestamps, limitations"]
-    E --> Q{"Assurance claim được hỗ trợ?"}
-    Q -->|Có trong scope| D["Scoped decision + review date"]
-    Q -->|Chưa đủ hoặc không đạt| F["Finding + remediation + retest"]
+    E --> Q{"Assurance claim supported?"}
+    Q -->|Yes within scope| D["Scoped decision + review date"]
+    Q -->|Insufficient or failed| F["Finding + remediation + retest"]
     F --> X
 ```
 
-### 3.2. Ví dụ claim tốt
+### 3.2. Examples of Good Claims
 
-**Quá rộng:** “Nền tảng bảo đảm khả năng liên tục 24/7 khi cloud bị lỗi.”
+**Too broad:** "The platform guarantees 24/7 continuity during cloud failures."
 
-**Có thể đánh giá hơn:** “Trong diễn tập ở staging ngày T, với luồng nộp bài thử trên release R, đội vận hành thực hiện chuyển dịch vụ phụ thuộc sang vùng thử đã phê duyệt; các bài nộp giả nằm trong khoảng RPO mục tiêu, nghiệp vụ được khôi phục trong RTO mục tiêu, không ghi nhận truy cập chéo tenant trong các test cases thuộc scope.”
+**Evaluatable:** "In the staging exercise on date T, testing synthetic submission flows on release R, operations shifted dependent services to the approved test region; synthetic submissions fell within target RPO, business flows recovered within target RTO, and zero cross-tenant access occurred across in-scope test cases."
 
-Claim cần nêu rõ **đối tượng, scenario, môi trường, thời điểm, phương pháp và limits**. Một diễn tập thành công trên staging **không tự chứng minh** production sẽ đạt cùng RTO/RPO trong mọi loại sự cố.
+Claims must specify **subject, scenario, environment, timestamp, method, and limits**. A passing staging drill **does not prove** production achieves the same RTO/RPO across every outage type.
 
-### 3.3. Claim–evidence mapping
+### 3.3. Claim–Evidence Mapping
 
-| Claim | Loại evidence hỗ trợ |
+| Claim | Supporting Evidence Type |
 |---|---|
-| Đội biết ai quyết định kích hoạt BCP | Kịch bản, decision log, escalation/approval timestamps |
-| Dịch vụ quan trọng hoạt động trong thời gian mục tiêu | Business transaction tests, recovery timestamps, SLO observations |
-| Mất dữ liệu nằm trong ngưỡng cho phép | Checkpoints, restored data comparison, reconciliation records |
-| Quyền và cô lập tenant vẫn được duy trì | Positive/negative authorization tests sau failover |
-| Thông tin đến stakeholder đúng thời điểm | Message drafts, approved exercise sends, receipts/acknowledgements |
-| Backup có thể restore | Restore job, integrity checks, app functional tests |
-| Provider dependency được xử lý | Dependency list, escalation simulation, service status/evidence theo scope |
-| Kế hoạch được cải tiến sau exercise | AAR, assigned findings, fixes, retest evidence |
+| Team knows who authorizes BCP activation | Scenario, decision log, escalation/approval timestamps |
+| Critical services operate within target window | Business transaction tests, recovery timestamps, SLO observations |
+| Data loss stays within tolerance | Checkpoints, restored data comparison, reconciliation records |
+| Permissions and tenant isolation hold | Post-failover positive/negative authorization tests |
+| Stakeholders receive timely information | Draft messages, approved exercise sends, receipts/acknowledgements |
+| Backups can restore | Restore jobs, integrity checks, app functional tests |
+| Provider dependencies are handled | Dependency list, escalation simulation, scoped service status/evidence |
+| Plans improve post-exercise | AAR, assigned findings, fixes, retest evidence |
 
-**Một ảnh cho thấy “backup job completed” không thể thay thế bằng chứng ứng dụng đã phục hồi dữ liệu đúng và sử dụng được.**
+**A screenshot showing "backup job completed" cannot replace evidence that the app restored usable, accurate data.**
 
-## 4. Business Impact Analysis (BIA) là nền tảng chọn mục tiêu
+## 4. Business Impact Analysis (BIA) as the Basis for Targets
 
-**Business Impact Analysis** xem xét tác động của gián đoạn đối với hoạt động và xác định các quy trình, dependency, nguồn lực và thời gian chấp nhận được. BIA thường đưa ra các đầu vào quan trọng cho BCP/DRP và chương trình exercise.
+**Business Impact Analysis** evaluates outage impacts on operations and identifies priority processes, dependencies, resources, and tolerable timeframes. BIA supplies key inputs to BCP/DRP and exercise programs.
 
-### 4.1. Câu hỏi cần trả lời
+### 4.1. Questions to Answer
 
-- Quy trình nào thực sự quan trọng: nộp bài thi, chấm điểm, truy cập kết quả, gửi thông báo hay xuất báo cáo?
-- Nếu gián đoạn 15 phút, 2 giờ hoặc một ngày, ảnh hưởng tới học sinh, giáo viên, hợp đồng và quy định ra sao?
-- Giới hạn sai lệch dữ liệu và thời gian phục hồi được phê duyệt là gì?
-- Dịch vụ nào là dependency cứng: IdP, DNS, database, secrets, KMS, queue, đối tác email/SMS?
-- Có cách làm thủ công thay thế không và có bảo vệ tính toàn vẹn/thông tin cá nhân không?
-- Những thời điểm nào là peak activity như kỳ thi hoặc công bố điểm?
-- Ai sở hữu quá trình nghiệp vụ và ai có quyền chấp nhận downtime?
+- Which processes are genuinely critical: exam submission, grading, viewing results, notifications, or report exports?
+- After 15 minutes, 2 hours, or one day of outage, how are students, instructors, contracts, and regulations affected?
+- What are approved data-variance limits and recovery timeframes?
+- Which services are hard dependencies: IdP, DNS, database, secrets, KMS, queues, email/SMS vendors?
+- Do manual workarounds exist while protecting integrity and personal data?
+- Which windows are peak activity such as exam periods or grade releases?
+- Who owns the business process and holds authority to accept downtime?
 
-### 4.2. Những chỉ số không được nhầm
+### 4.2. Metrics Not to Confuse
 
-| Chỉ số | Ý nghĩa chính | Câu hỏi kiểm chứng |
+| Metric | Core Meaning | Verification Question |
 |---|---|---|
-| **RTO (Recovery Time Objective)** | Thời gian mục tiêu để khôi phục hoạt động/dịch vụ tới mức được xác định sau gián đoạn | Các chức năng trong scope phục hồi trong bao lâu? |
-| **RPO (Recovery Point Objective)** | Điểm dữ liệu mà tổ chức chấp nhận mất so với thời điểm gián đoạn | Có bao nhiêu thay đổi đã xác nhận không có trong bản phục hồi? |
-| **MTPD / MAO** | Khoảng gián đoạn tối đa có thể chịu trước tác động không thể chấp nhận, tùy hệ thuật ngữ tổ chức | Nếu quá khoảng này, hậu quả nghiệp vụ là gì? |
-| **WRT (Work Recovery Time)** | Thời gian để hoàn tất hoạt động xử lý/đối soát nghiệp vụ sau khi hệ thống kỹ thuật đã khôi phục, theo cách tổ chức định nghĩa | Sau khi DB phục hồi, giảng viên cần bao lâu để đối soát? |
-| **MTD/MTTR** | Các chỉ số thời gian kỹ thuật/hoạt động, định nghĩa thay đổi theo tổ chức | Có cùng điểm bắt đầu/kết thúc với RTO không? |
-| **SLO** | Mục tiêu mức dịch vụ vận hành bình thường hoặc degraded mode | Sau recovery, chức năng có đạt ngưỡng chất lượng được duyệt? |
+| **RTO (Recovery Time Objective)** | Target time to restore activity/service to defined level after disruption | How soon do in-scope functions recover? |
+| **RPO (Recovery Point Objective)** | Acceptable data loss point relative to disruption time | How many confirmed changes are missing in restored data? |
+| **MTPD / MAO** | Maximum outage tolerable before unacceptable impact, per org terminology | Beyond this window, what are business consequences? |
+| **WRT (Work Recovery Time)** | Time to complete business handling/reconciliation after tech recovery, per org definition | Once DB recovers, how long do instructors need to reconcile? |
+| **MTD/MTTR** | Technical/operational time metrics whose definitions vary by organization | Do start/end marks match RTO? |
+| **SLO** | Normal or degraded-mode service quality targets | Post-recovery, do functions meet approved quality thresholds? |
 
-**RTO và RPO là mục tiêu, không phải số đo tự động đạt được chỉ vì được ghi trong tài liệu.** Phải xác định chính xác mốc thời gian, tập dữ liệu và các hoạt động nghiệp vụ áp dụng.
+**RTO and RPO are targets, not metrics automatically achieved by writing them in a document.** Define exact timestamps, datasets, and applicable business activities.
 
-### 4.3. RTO khác RPO như thế nào?
+### 4.3. How RTO Differs from RPO
 
-Giả sử xảy ra gián đoạn lúc 10:00. Mục tiêu RTO 60 phút nghĩa là hoạt động được định nghĩa phải phục hồi trong 60 phút từ mốc sự cố theo cách đo đã duyệt. Mục tiêu RPO 5 phút nghĩa là điểm dữ liệu phục hồi được phải không cũ hơn mức mất dữ liệu chấp nhận được theo mốc sự cố/điểm đo đã quy định.
+Suppose an outage hits at 10:00. A 60-minute RTO means the defined operation must recover within 60 minutes from the incident mark per approved measurement. A 5-minute RPO means restored data must be no older than the acceptable loss window relative to the defined incident/measurement mark.
 
-RPO 5 phút **không** có nghĩa hệ thống phục hồi trong 5 phút; RTO 60 phút **không** có nghĩa được phép mất 60 phút dữ liệu. Nếu các bài thi đã được xác nhận nộp thành công nhưng biến mất sau recovery, cần đánh giá **data integrity và giao dịch đã được ACK**, không chỉ so sánh timestamp của backup.
+A 5-minute RPO does **not** mean the system recovers in 5 minutes; a 60-minute RTO does **not** allow losing 60 minutes of data. If acknowledged exam submissions vanish post-recovery, evaluate **data integrity and ACKed transactions**, not merely backup timestamps.
 
-### 4.4. Ví dụ BIA mang tính minh họa
+### 4.4. Illustrative BIA Example
 
-| Quy trình | Priority giả định | RTO mục tiêu | RPO mục tiêu | Điều kiện bổ sung |
+| Process | Hypothetical Priority | Target RTO | Target RPO | Additional Conditions |
 |---|---|---|---|---|
-| Nộp bài thi trực tuyến | Rất cao | 30 phút | Gần 0 hoặc ngưỡng được BIA duyệt | Không làm mất bài đã ACK; tenant isolation |
-| Xác thực học viên | Rất cao | 30 phút | Phụ thuộc IdP và session design | Không bypass authentication khi degraded |
-| Xem điểm đã công bố | Cao | 2 giờ | 15 phút | Không trả dữ liệu sai tenant |
-| Báo cáo xuất PDF | Trung bình | 8 giờ | 1 giờ cho job metadata, tùy quyết định | Job idempotency, không tạo file trái quyền |
-| Thông báo email/SMS | Theo kỳ thi | 4 giờ | Theo queue retention | Không gửi trùng hoặc tiết lộ thông tin |
+| Online exam submission | Very high | 30 minutes | Near 0 or BIA-approved threshold | Lose zero ACKed submissions; tenant isolation |
+| Student authentication | Very high | 30 minutes | Depends on IdP and session design | Never bypass auth in degraded mode |
+| View published grades | High | 2 hours | 15 minutes | Never return wrong-tenant data |
+| PDF report export | Medium | 8 hours | 1 hour for job metadata, per decision | Job idempotency, no unauthorized file generation |
+| Email/SMS notifications | Per exam schedule | 4 hours | Per queue retention | No duplicate sends or data leaks |
 
-Tất cả số trong bảng là **giả định để học**, không phải khuyến nghị RTO/RPO mặc định. Đối với dữ liệu bài thi, thiết kế và chính sách thực tế có thể yêu cầu mức nghiêm ngặt hơn; số mục tiêu phải được business/risk owner phê duyệt.
+All numbers in this table are **hypothetical for learning**, not default RTO/RPO recommendations. Real policies for exam data may be stricter; targets must be approved by business/risk owners.
 
-### 4.5. RTO của cả chuỗi phụ thuộc
+### 4.5. RTO Across the Entire Dependency Chain
 
-Một API “healthy” không có nghĩa workflow nộp bài đã phục hồi. Quy trình có thể cần authentication → ghi database → phát event → xác nhận nộp → xem lại bài. Vì vậy yêu cầu RTO ở cấp nghiệp vụ cần **định nghĩa end-to-end completion criteria** và các dependencies quan trọng.
+A "healthy" API does not mean the exam submission workflow recovered. The flow may need authentication → DB write → event emission → submission ACK → reviewing submission. Business-level RTO therefore needs **end-to-end completion criteria** and key dependencies defined.
 
-## 5. Các loại continuity exercise và mức độ tác động
+## 5. Types of Continuity Exercises and Impact Levels
 
-Không phải tổ chức nào cũng nên bắt đầu bằng failover production. Có nhiều mức diễn tập, tăng dần độ thực tế, chi phí và rủi ro.
+Not every organization should start with production failovers. Tiers escalate in realism, cost, and risk.
 
-| Loại | Cách thực hiện | Điều kiểm chứng | Giới hạn |
+| Type | Execution | What It Verifies | Limitations |
 |---|---|---|---|
-| **Checklist / orientation** | Rà soát plans, danh sách liên hệ, quyền | Tính hiện hành và khả năng hiểu quy trình | Không chứng minh kỹ năng thực thi |
-| **Tabletop exercise (TTX)** | Nhóm thảo luận trước tình huống giả lập | Quyết định, escalation, roles, assumptions | Không kiểm chứng thực tế API/failover |
-| **Walkthrough** | Lần lượt đi qua kế hoạch, quyền, công cụ | Thứ tự bước, missing dependencies | Có thể chưa chạy live actions |
-| **Functional exercise** | Người tham gia thực hiện vai trò, communications, approvals trong mô phỏng | Coordination và thời gian phản hồi | Technical recovery có thể được mô phỏng |
-| **Technical drill / component recovery test** | Restore DB, switch endpoint, kiểm credential ở staging | Hiệu lực một component/đường phục hồi | Chưa chắc đo end-to-end business workflow |
-| **Simulation / game day** | Tạo fault được kiểm soát và quan sát hệ thống | Failover, resilience, incident operations | Cần chuẩn bị safety, có thể ảnh hưởng hệ thống |
-| **Parallel operation** | Khởi chạy hệ thống dự phòng song song, traffic giả hoặc bản sao an toàn | Khả năng vận hành môi trường dự phòng | Data consistency, cost, isolation cần kiểm tra |
-| **Full-scale / live failover exercise** | Nhiều nhóm và hệ thống thật tham gia theo kế hoạch | Tính khả thi và phối hợp gần thực tế nhất | Rủi ro disruption, cần thẩm quyền và safeguards cao |
+| **Checklist / orientation** | Review plans, contact lists, permissions | Currency and procedural comprehension | Does not prove execution skill |
+| **Tabletop exercise (TTX)** | Group discusses hypothetical scenario | Decisions, escalations, roles, assumptions | Does not test live API/failover |
+| **Walkthrough** | Step sequentially through plans, access, tools | Step order, missing dependencies | May not execute live actions |
+| **Functional exercise** | Players perform roles, comms, approvals in simulation | Coordination and response times | Tech recovery may be simulated |
+| **Technical drill / component test** | Restore DB, switch endpoints, verify creds in staging | Effectiveness of one component/path | May not measure end-to-end business workflow |
+| **Simulation / game day** | Inject controlled faults and observe systems | Failover, resilience, incident ops | Needs safety prep; can impact systems |
+| **Parallel operation** | Run standby in parallel with synthetic or safe mirrored traffic | Standby environment operability | Data consistency, cost, isolation checks needed |
+| **Full-scale / live failover exercise** | Multiple teams and real systems act per plan | Nearest-to-real feasibility and coordination | Disruption risk; high authority and safeguards needed |
 
-### 5.1. Mức độ cao không đồng nghĩa tốt hơn ở mọi thời điểm
+### 5.1. Higher Realism Is Not Always Better at Every Stage
 
-Một tabletop có thể phát hiện không ai được phân công gọi cloud provider — vấn đề mà chạy failover script đơn lẻ khó thấy. Một restore drill có thể phát hiện key backup không còn hoạt động — vấn đề tabletop dễ bỏ qua. Tổ chức cần **danh mục diễn tập cân bằng** theo rủi ro và độ trưởng thành.
+A tabletop may uncover that nobody is assigned to call the cloud provider—something running a standalone failover script misses. A restore drill may find broken backup keys—something tabletops overlook. Organizations need a **balanced exercise portfolio** matched to risk and maturity.
 
-### 5.2. Điều diễn tập có thể và không thể chứng minh
+### 5.2. What Exercises Can and Cannot Prove
 
-- **Tabletop:** chứng minh các quyết định và phối hợp **trong mô phỏng**; không chứng minh data restore thật.
-- **Technical drill:** chứng minh một thao tác kỹ thuật **trên môi trường và dữ liệu được thử**; không tự chứng minh logistics/communications.
-- **Live failover:** quan sát được behavior thật hơn, nhưng chỉ trong **scenario, traffic, version, dependencies và thời điểm thử**.
+- **Tabletop:** proves decisions and coordination **in simulation**; does not prove real data restoration.
+- **Technical drill:** proves a technical step **in the tested environment and dataset**; does not automatically prove logistics/comms.
+- **Live failover:** observes real behavior, yet only within **the tested scenario, traffic, version, dependencies, and timestamp**.
 
-Không dùng một kết quả PASS của một loại exercise để tuyên bố mọi lớp BCP đạt.
+Never use a PASS from one tier to claim every BCP layer passes.
 
-## 6. Năng lực chuẩn bị trước khi lên lịch diễn tập
+## 6. Readiness Preparation Before Scheduling an Exercise
 
-Trước exercise, cần làm rõ những yếu tố quyết định thành công:
+Before exercising, clarify critical success factors:
 
-1. **Business ownership:** sponsor, process owner, risk owner và người phê duyệt.
-2. **Scope:** chức năng, users/tenants, services, accounts/regions, environments.
-3. **BIA inputs:** priorities, RTO/RPO, recovery sequence, MTPD/MAO nếu dùng.
-4. **Plans:** BCP/DRP/incident runbooks cùng phiên bản và thay đổi gần đây.
-5. **Dependencies:** IdP, DNS, cloud provider, telecom, điện, nguồn nhân lực, vendor.
-6. **Recovery resources:** credentials/break-glass, backups, images, infrastructure definitions.
-7. **Observability:** logs, metrics, traces, audit and business transaction checkpoints.
-8. **Test fixtures:** tài khoản/dữ liệu giả, cách thu thập bằng chứng không rò rỉ PII.
-9. **Communication:** người nhận/giả lập người nhận, approval, nhãn EXERCISE.
-10. **Safety:** stop conditions, guardrails, contingency plan cho chính cuộc diễn tập.
-11. **Evaluator plan:** expected results, người quan sát, các mốc cần đo.
-12. **Post-exercise process:** AAR, findings ownership, remediation và retest.
+1. **Business ownership:** sponsor, process owner, risk owner, and approvers.
+2. **Scope:** functions, users/tenants, services, accounts/regions, environments.
+3. **BIA inputs:** priorities, RTO/RPO, recovery order, MTPD/MAO if used.
+4. **Plans:** BCP/DRP/incident runbooks with versions and recent changes.
+5. **Dependencies:** IdP, DNS, cloud provider, telecom, power, staffing, vendors.
+6. **Recovery resources:** credentials/break-glass, backups, images, infra definitions.
+7. **Observability:** logs, metrics, traces, audits, and business transaction checkpoints.
+8. **Test fixtures:** synthetic accounts/data, evidence capture avoiding PII leaks.
+9. **Communications:** recipients/simulated recipients, approvals, `EXERCISE` labels.
+10. **Safety:** stop conditions, guardrails, contingency plan for the drill itself.
+11. **Evaluator plan:** expected outcomes, observers, milestones to measure.
+12. **Post-exercise process:** AAR, finding ownership, remediation, and retests.
 
-### 6.1. Readiness gate
+### 6.1. Readiness Gate
 
-Một cuộc live drill không nên triển khai nếu chưa có đáp án tối thiểu cho:
+A live drill should not launch without baseline answers to:
 
-- Ai có quyền bắt đầu và dừng?
-- Làm thế nào đảo ngược thay đổi nếu gây impact?
-- Có backup và phương án khôi phục đã được xác minh phù hợp?
-- Có giới hạn blast radius thực thi bởi kỹ thuật, không chỉ ghi “không ảnh hưởng”?
-- Có thể phân biệt traffic thật và dữ liệu thử không?
-- Có người trực giám sát cả security, reliability và business outcomes không?
+- Who holds start and stop authority?
+- How are changes reversed if unexpected impact occurs?
+- Are verified backups and recovery plans in place?
+- Are blast-radius limits technically enforced, not merely stated as "no impact"?
+- Can live traffic be separated from test data?
+- Are operators watching security, reliability, and business outcomes concurrently?
 
-Nếu thiếu, có thể đổi sang tabletop hoặc chạy staging drill để đạt mục tiêu học tập mà không tăng rủi ro vô ích.
+If missing, switch to a tabletop or staging drill to achieve learning goals without pointless risk.
 
-### 6.2. Diễn tập có điều phối, không phải tấn công bất ngờ
+### 6.2. Coordinated Drills, Not Surprise Attacks
 
-Một **no-notice exercise** có thể có giá trị khi được lãnh đạo phê duyệt và có safety cell theo dõi, nhưng không nên tự tạo sự cố bất ngờ trên production. Người điều phối cần có khả năng dừng cuộc diễn tập và xử lý một incident thật độc lập với nội dung mô phỏng.
+An approved **no-notice exercise** with leadership sign-off and a safety cell can be valuable, yet never create surprise production outages on your own. Facilitators must be able to abort a drill and handle any real incident independently of the simulation.
 
-## 7. Xác định phạm vi và kịch bản dựa trên rủi ro
+## 7. Defining Risk-Based Scope and Scenarios
 
-Exercise phải giả định một gián đoạn có tính hợp lý đối với tổ chức và liên quan đến những controls cần kiểm chứng.
+Exercises must model a plausible disruption relevant to the organization and the controls needing verification.
 
-### 7.1. Một số kịch bản
+### 7.1. Sample Scenarios
 
-| Kịch bản | Rủi ro chính | Câu hỏi cần diễn tập |
+| Scenario | Primary Risk | Questions to Exercise |
 |---|---|---|
-| Cloud region outage | Mất một nhóm managed services | Chuyển region, state/data có nhất quán không? |
-| Identity provider outage | Users không đăng nhập hoặc token không refresh | Có degraded mode an toàn, không bypass auth? |
-| Database corruption | Dữ liệu bị lỗi/không tin cậy | Restore point nào phù hợp, có đối soát integrity? |
-| Ransomware nghi xâm nhập | Nhiều tài nguyên mất trust | Cô lập và phục hồi từ backup/identity tin cậy thế nào? |
-| DNS hoặc certificate failure | Clients không kết nối đúng endpoint | Có khả năng đổi route mà vẫn xác minh TLS? |
-| Queue outage | Job export/notification tồn đọng | Backlog, retry, idempotency và business prioritization? |
-| Third-party service outage | Email/SMS/SSO/payment không khả dụng | Kênh thay thế và communications? |
-| Key personnel unavailable | Không ai có quyền/phê duyệt chuyển vùng | Ủy quyền và succession? |
-| Facility/connectivity disruption | Staff không tới văn phòng | Remote access, contact tree và human workflow? |
-| Data residency constraint | Không thể đơn giản chuyển vùng | Recovery location có phù hợp quy định/hợp đồng? |
+| Cloud region outage | Loss of managed services cluster | Region switch; does state/data stay consistent? |
+| Identity provider outage | Users cannot log in or refresh tokens | Safe degraded mode without auth bypass? |
+| Database corruption | Corrupt/untrusted data | Which restore point fits; integrity reconciliation? |
+| Suspected ransomware | Multiple resources lose trust | How to isolate and restore from trusted backups/identities? |
+| DNS or certificate failure | Clients cannot reach right endpoint | Can routes shift while preserving TLS validation? |
+| Queue outage | Export/notification jobs back up | Backlog, retries, idempotency, business prioritization? |
+| Third-party outage | Email/SMS/SSO/payment unavailable | Alternate channels and communications? |
+| Key staff unavailable | Nobody holds region-switch approval | Delegation and succession? |
+| Facility/link disruption | Staff cannot reach office | Remote access, contact tree, human workflows? |
+| Data residency constraint | Cannot simply move regions | Does recovery site comply with rules/contracts? |
 
-### 7.2. Xác định ranh giới
+### 7.2. Defining Boundaries
 
-Không chọn kịch bản “cloud down” mơ hồ. Hãy định nghĩa:
+Avoid vague "cloud down" scenarios. Define:
 
-- **Failure domain:** region, availability zone, service, network path hay nhân sự.
-- **Affected services:** những thành phần nào mất, những gì vẫn còn.
-- **Data state:** replication lag, point-in-time backup, in-flight transactions.
-- **Business time:** giờ thi, công bố điểm, giờ thấp điểm hoặc holiday.
-- **Known constraints:** RTO/RPO, capacity dự phòng, compliance, data residency.
-- **Safety boundaries:** không làm hại dữ liệu thật, không vượt quyền cloud.
-- **Exercise assumptions:** các thành phần “được mô phỏng hỏng” không nhất thiết hỏng thật.
+- **Failure domain:** region, availability zone, service, network path, or staff.
+- **Affected services:** which components fail, which stay up.
+- **Data state:** replication lag, point-in-time backups, in-flight transactions.
+- **Business window:** exam hours, grade release, off-peak, or holidays.
+- **Known constraints:** RTO/RPO, standby capacity, compliance, data residency.
+- **Safety boundaries:** zero harm to live data, stay within cloud permissions.
+- **Exercise assumptions:** "simulated failed" components are not necessarily broken live.
 
-### 7.3. Kịch bản phải kiểm tra các quyết định, không chỉ chạy script
+### 7.3. Scenarios Must Test Decisions, Not Just Scripts
 
-Ví dụ “region A gián đoạn” nên đặt câu hỏi: ai tuyên bố sự cố? Có đủ evidence để kích hoạt DR không? Dùng phương án degraded service nào? Ai duyệt thông báo khách hàng? Chuyển region có làm thay đổi security boundary? Khi nào dừng retry tự động? Những câu hỏi này đánh giá khả năng của **con người và quy trình**.
+For example, "Region A disrupted" should ask: who declares the incident? Is evidence sufficient to trigger DR? Which degraded mode applies? Who approves customer notices? Does region shift alter security boundaries? When do auto-retries stop? These test **people and processes**.
 
-## 8. Quản lý an toàn và quyền hạn của cuộc diễn tập
+## 8. Safety Governance and Exercise Authorization
 
-Một continuity exercise có thể trở thành sự cố thật nếu fault injection hoặc failover ảnh hưởng production, làm mất dữ liệu hoặc khiến các integrations bên ngoài nhận lệnh sai.
+A continuity exercise can become a real incident if fault injection or failover impacts production, loses data, or sends false commands to external integrations.
 
-### 8.1. Guardrails bắt buộc
+### 8.1. Mandatory Guardrails
 
-- **Written authorization:** scenario và các hành động kỹ thuật được phê duyệt.
-- **Scope boundaries:** environment, accounts, resources, time windows và dữ liệu test.
-- **Blast radius limitation:** test tenant, sandbox, read-only, capacity limits hoặc circuit breakers.
-- **Observability:** business transaction metrics, security alerts, health và collector status.
-- **Stop conditions:** điều kiện dừng ngay, người có quyền dừng, kênh liên hệ.
-- **Rollback/roll-forward plan:** trạng thái nguồn/đích và cách trở lại an toàn.
-- **Evidence preservation:** timestamps, logs, test identifiers và custody.
-- **Communication controls:** thông điệp gắn nhãn `EXERCISE` và recipient rõ.
-- **Security invariants:** không tắt authn/authz/TLS/tenant isolation chỉ để làm exercise pass.
-- **Third-party coordination:** không tác động provider/đối tác ngoài quyền đã được cấp.
+- **Written authorization:** approved scenario and technical actions.
+- **Scope boundaries:** environments, accounts, resources, time windows, test data.
+- **Blast radius limitation:** test tenants, sandboxes, read-only modes, capacity caps, or circuit breakers.
+- **Observability:** business transaction metrics, security alerts, health, collector status.
+- **Stop conditions:** immediate abort triggers, stop-authority owners, comms channels.
+- **Rollback/roll-forward plan:** source/target states and safe return path.
+- **Evidence preservation:** timestamps, logs, test IDs, custody.
+- **Communication controls:** messages tagged `EXERCISE` with explicit recipients.
+- **Security invariants:** never disable authn/authz/TLS/tenant isolation just to pass a drill.
+- **Third-party coordination:** never impact vendors/partners outside granted authority.
 
-### 8.2. Không được xem “diễn tập” là giấy phép gây gián đoạn
+### 8.2. Never Treat "Exercise" as a License to Disrupt
 
-Không cố tình xóa dữ liệu production, tắt hệ thống ngoài scope, gửi hàng loạt cảnh báo thật hoặc truy cập thông tin người dùng thật để kiểm tra. Nếu cuộc diễn tập có yêu cầu tác động live, phải tuân thủ quy trình change/incident của tổ chức và giới hạn đã được phê duyệt.
+Never intentionally delete production data, shut down out-of-scope systems, blast real alerts, or access real user data for tests. Any drill requiring live impact must follow change/incident workflows and approved boundaries.
 
-### 8.3. Stop vs pause vs abort
+### 8.3. Stop vs. Pause vs. Abort
 
-| Quyết định | Ý nghĩa | Ví dụ |
+| Decision | Meaning | Example |
 |---|---|---|
-| **Pause** | Dừng tạm để xác minh tình huống mà vẫn giữ trạng thái an toàn | Metrics collector chưa trả dữ liệu |
-| **Abort** | Kết thúc exercise trước dự kiến do rủi ro/thiếu an toàn | Transaction thật bị ảnh hưởng ngoài phạm vi |
-| **Transition to real incident** | Kích hoạt IR thật khi phát hiện sự cố ngoài kịch bản | Dấu hiệu compromise hoặc data leakage thật |
-| **Controlled rollback** | Khôi phục trạng thái trước theo plan được duyệt | Canary failover gây latency vượt giới hạn |
-| **Continue with adaptation** | Điều chỉnh inject trong phạm vi cho phép | Đổi một bài thử kỹ thuật thành decision tabletop |
+| **Pause** | Temporarily halt to check conditions while keeping safe state | Metrics collector stopped reporting |
+| **Abort** | End drill early due to safety/risk | Real transactions impacted outside scope |
+| **Transition to real incident** | Activate live IR when an out-of-scenario incident surfaces | Signs of real compromise or data leak |
+| **Controlled rollback** | Revert to prior state per approved plan | Canary failover pushes latency past threshold |
+| **Continue with adaptation** | Adjust inject within permitted bounds | Pivot technical test to decision tabletop |
 
-Một exercise bị abort **không nhất thiết thất bại toàn bộ**; chính việc phát hiện giới hạn an toàn và thực hiện dừng đúng quy trình cũng có thể là evidence về năng lực vận hành. Tuy nhiên các objectives chưa kiểm chứng phải ghi rõ NOT_TESTED.
+An aborted exercise **is not necessarily a total failure**; catching a safety boundary and halting properly can itself prove operational safety. However, unexecuted objectives must be marked `NOT_TESTED`.
 
-## 9. Vai trò, điều phối và tách người chơi khỏi người đánh giá
+## 9. Roles, Facilitation, and Separating Players from Evaluators
 
-| Vai trò | Nhiệm vụ |
+| Role | Duties |
 |---|---|
-| **Executive sponsor** | Phê duyệt mục tiêu, nguồn lực, rủi ro và mức tham gia |
-| **Exercise director** | Điều phối cuộc diễn tập, quyết định start/pause/abort theo thẩm quyền |
-| **Controller/facilitator** | Phát scenario/injects theo kế hoạch, quản lý thời gian |
-| **Players** | Thực hành các quyết định và hành động như khi sự cố |
-| **Evaluators/observers** | Ghi quan sát, đối chiếu tiêu chí và bằng chứng |
-| **Safety officer** | Theo dõi blast radius, quyền, stop conditions và chuyển sang IR khi cần |
-| **Incident/BCP commander (player)** | Điều phối response và recovery trong kịch bản |
-| **Business process owner** | Đánh giá mức hoạt động tối thiểu và tác động tới người học |
-| **SRE/platform/DBA** | Thực hành recovery của cloud/K8s/database/network |
-| **Application/Java team** | Kiểm tra workflow, queue, authz và dữ liệu nghiệp vụ |
-| **Security/AppSec/IR** | Đánh giá confidentiality/integrity, identity, evidence và rủi ro |
-| **Communications/legal/privacy** | Thực hành approval, notifications và nghĩa vụ liên quan |
-| **Third-party liaison** | Thử escalation đến provider/đối tác theo phạm vi |
+| **Executive sponsor** | Approve objectives, resources, risks, and participation |
+| **Exercise director** | Direct the exercise; decide start/pause/abort per authority |
+| **Controller/facilitator** | Deliver scenarios/injects on schedule, manage pacing |
+| **Players** | Execute decisions and actions as in a real incident |
+| **Evaluators/observers** | Record observations, compare criteria and evidence |
+| **Safety officer** | Monitor blast radius, permissions, stop conditions, and IR escalation |
+| **Incident/BCP commander (player)** | Coordinate response and recovery within scenario |
+| **Business process owner** | Assess minimum service levels and learner impact |
+| **SRE/platform/DBA** | Execute cloud/K8s/database/network recovery |
+| **Application/Java team** | Verify workflows, queues, authz, and business data |
+| **Security/AppSec/IR** | Assess confidentiality/integrity, identity, evidence, and risks |
+| **Communications/legal/privacy** | Practice approvals, notices, and compliance duties |
+| **Third-party liaison** | Test vendor/partner escalations within scope |
 
-### 9.1. Ranh giới cần thiết
+### 9.1. Necessary Boundaries
 
-Người thiết kế inject biết trước tình huống không nên giả vờ là người chơi bị bất ngờ khi đánh giá khả năng phát hiện. Người chấm cần ghi **observed actions**, không chỉ ý định. Một tổ chức nhỏ có thể kiêm vai trò nhưng phải công bố giới hạn độc lập khi rút ra kết luận assurance.
+Inject authors knowing the script must not pretend to be surprised players when evaluating detection. Evaluators must record **observed actions**, not intentions. Small teams may combine hats, but must disclose independence limits in assurance conclusions.
 
-### 9.2. Người chơi phải thực hiện đúng quyền
+### 9.2. Players Must Use Realistic Permissions
 
-Trong exercise, không nên dùng super-admin chung cho mọi thao tác vì sẽ che vấn đề về break-glass/access segregation. Nếu mục tiêu kiểm tra quyền khẩn, phải dùng cơ chế ủy quyền được phê duyệt và ghi lại thời gian nhận quyền, hành động, thời điểm thu hồi.
+Do not let players use shared super-admin rights during drills, as that hides break-glass/access segregation failures. When testing emergency access, use approved delegation workflows recording grant times, actions, and revocation timestamps.
 
-### 9.3. Các đội không kỹ thuật vẫn có vai trò
+### 9.3. Non-Technical Teams Matter Too
 
-Hệ thống khôi phục nhưng đội hỗ trợ chưa biết trạng thái dịch vụ, giáo viên nhận thông điệp sai hoặc phụ huynh không được thông báo theo quy định có thể khiến continuity objectives chưa đạt. Exercise nên xem xét **business operations và communication**, không chỉ kết quả lệnh restore.
+Systems may recover while support lacks service status, instructors receive wrong guidance, or parents are misinformed—leaving continuity objectives unmet. Exercises must test **business operations and communications**, not just restore commands.
 
-## 10. Exercise charter và kế hoạch đánh giá
+## 10. Exercise Charter and Evaluation Plan
 
-Một exercise charter ngắn nhưng cụ thể giúp tất cả nhóm hiểu mục tiêu, phạm vi và điều kiện an toàn.
+A concise, concrete charter aligns every team on objectives, scope, and safety rules.
 
-### 10.1. Mẫu charter
+### 10.1. Charter Template
 
 ```yaml
 exercise_id: "BC-EX-DEMO-008"
@@ -372,111 +372,111 @@ outputs:
   - "After-action report with remediation owners"
 ```
 
-Mẫu trên sử dụng dữ liệu giả, **không phải một approval để gây sự cố thực**. Không điền RTO/RPO hoặc đánh dấu PASS bằng suy đoán; cần lấy mục tiêu từ BIA và actual tests.
+This template uses synthetic placeholders and **is not authorization to cause a real incident**. Never fill in RTO/RPO or mark PASS by guesswork; derive targets from BIA and real tests.
 
-### 10.2. Objectives phải đo được
+### 10.2. Objectives Must Be Measurable
 
-**Yếu:** “Nhóm phải làm tốt khi cloud hỏng.”
+**Weak:** "The team should handle a cloud failure well."
 
-**Mạnh hơn:** “Trong kịch bản mất region A ở staging, trong khoảng RTO đã phê duyệt, ít nhất một user giả thuộc tenant A nộp và truy xuất bài thi được xác nhận; tenant B không thể truy cập dữ liệu tenant A; điểm dữ liệu phục hồi được đối soát với checkpoint; on-call xác nhận và ban hành thông điệp exercise đã phê duyệt.”
+**Stronger:** "In the Region A loss scenario in staging, within approved RTO, at least one synthetic user in tenant A submits and retrieves a confirmed exam; tenant B cannot access tenant A's data; restored data reconciles with checkpoints; on-call acknowledges and issues the approved exercise notice."
 
-### 10.3. Phân nhóm success criteria
+### 10.3. Grouping Success Criteria
 
-| Nhóm | Acceptance criteria có thể quan sát |
+| Category | Observable Acceptance Criteria |
 |---|---|
-| **People** | Người trực và dự phòng nhận nhiệm vụ, thực hiện đúng quyền |
-| **Process** | Quyết định BCP/DR, escalation và communications đúng trình tự |
-| **Technology** | Services khôi phục, dependency readiness và routing chính xác |
-| **Data** | Recovery point, integrity, reconciliation và ownership được xác nhận |
-| **Security** | Authn/authz, TLS, IAM, audit và tenant isolation không suy yếu |
-| **Business** | Minimum viable operations đạt, stakeholders được hỗ trợ |
-| **Evidence** | Timestamps, methods và results có thể tái kiểm tra |
+| **People** | On-call and alternates accept roles, execute within permissions |
+| **Process** | BCP/DR decisions, escalation, and communications follow sequence |
+| **Technology** | Services recover, dependencies ready, routing accurate |
+| **Data** | Recovery point, integrity, reconciliation, and ownership confirmed |
+| **Security** | Authn/authz, TLS, IAM, audit, and tenant isolation intact |
+| **Business** | Minimum viable operations met, stakeholders supported |
+| **Evidence** | Timestamps, methods, and outcomes re-verifiable |
 
-### 10.4. Kỳ vọng realistic nhưng có giới hạn
+### 10.4. Realistic Expectations with Explicit Limits
 
-Trong một tabletop, evaluator có thể ghi `SIMULATED_DECISION_PASS` cho việc gọi đúng người; không được đổi thành `TECHNICAL_FAILOVER_VERIFIED`. Trong technical drill, chỉ một số business workflows được kiểm, nên report phải ghi đúng phần còn thiếu.
+In a tabletop, evaluators may record `SIMULATED_DECISION_PASS` for contacting the right roles—never convert that into `TECHNICAL_FAILOVER_VERIFIED`. In a technical drill covering only some business workflows, state what remains uncovered.
 
-## 11. Exercise scenario, Master Scenario Events List và injects
+## 11. Exercise Scenarios, Master Scenario Events List, and Injects
 
-**Scenario** mô tả bối cảnh gián đoạn; **inject** là thông tin hoặc tình huống được người điều phối đưa vào để thúc đẩy người chơi ra quyết định. Với các cuộc diễn tập có cấu trúc, **Master Scenario Events List (MSEL)** là lịch các sự kiện/injects dự kiến, điều kiện phát và mục tiêu đánh giá.
+A **Scenario** sets the outage context; an **inject** is information or a situation introduced by controllers to prompt player decisions. For structured drills, a **Master Scenario Events List (MSEL)** schedules expected injects, delivery triggers, and evaluation goals.
 
-### 11.1. Một inject phải kiểm tra điều gì?
+### 11.1. What Must an Inject Test?
 
-Mỗi inject cần có:
+Each inject specifies:
 
-- **ID và thời điểm:** mốc diễn tập hoặc điều kiện kích hoạt.
-- **Người nhận:** incident commander, business owner, SRE, DBA, security hay truyền thông.
-- **Thông tin được tiết lộ:** player biết được gì vào thời điểm đó.
-- **Expected action/decision:** hoạt động nào cần quan sát.
-- **Evaluation criterion:** hành động nào là phù hợp theo plan/policy.
-- **Evidence source:** controller log, ticket, communication, test output.
-- **Safety control:** không gửi thông báo thật hoặc tác động tài nguyên ngoài scope.
+- **ID and timing:** drill mark or activation condition.
+- **Recipient:** incident commander, business owner, SRE, DBA, security, or comms.
+- **Revealed information:** what the player knows at that moment.
+- **Expected action/decision:** behavior to observe.
+- **Evaluation criterion:** appropriate action per plan/policy.
+- **Evidence source:** controller logs, tickets, messages, test outputs.
+- **Safety control:** no real external notifications or out-of-scope resource changes.
 
-### 11.2. Ví dụ MSEL cho gián đoạn region trong tuần thi
+### 11.2. Sample MSEL for Regional Outage During Exam Week
 
-| Mốc giả lập | Inject | Người nhận | Điều cần quan sát |
+| Simulated Mark | Inject | Recipient | What to Observe |
 |---|---|---|---|
-| T+00 | Dashboard cho thấy API nộp bài có latency cao | On-call/SRE | Xác nhận cảnh báo, định danh impacted workflow |
-| T+05 | Primary region không truy cập được một managed dependency | Incident commander | Escalation, decision criteria kích hoạt BCP/DR |
-| T+10 | Một trường báo học viên không nhận acknowledgement bài thi | Business owner/support | Cách phân biệt submitted/unknown, thông tin tới trường |
-| T+15 | Replica lag tăng, checkpoint chưa đồng bộ | DBA/data owner | RPO assessment và bảo vệ integrity |
-| T+20 | Secondary region phục hồi compute nhưng IdP route không hoạt động | App/Security | Phát hiện dependency và không bypass auth |
-| T+25 | Queue có một số event có thể replay | Platform/app team | Idempotency, duplicate handling, DLQ và job reconciliation |
-| T+35 | Có giả định credential dùng ở secondary quá rộng | IAM/Security | Kiểm tra effective policy, không hạ security controls |
-| T+45 | Giáo viên yêu cầu xem điểm khi dữ liệu chưa đối soát | Business owner | Degraded mode và policy công bố dữ liệu |
-| T+60 | Recovery workflow mẫu hoàn tất | Evaluator/owner | Business functional tests, RTO/RPO và limitations |
-| T+70 | Primary phục hồi, có đề xuất failback | Incident commander | Điều kiện failback, split-brain, dữ liệu hai phía |
+| T+00 | Dashboard shows high latency on submission API | On-call/SRE | Acknowledge alert, identify impacted workflow |
+| T+05 | Primary region loses access to a managed dependency | Incident commander | Escalation, BCP/DR activation criteria |
+| T+10 | A school reports students not receiving exam ACKs | Business owner/support | Distinguish submitted vs. unknown, school messaging |
+| T+15 | Replica lag grows, checkpoint out of sync | DBA/data owner | RPO assessment and integrity protection |
+| T+20 | Secondary compute recovers yet IdP route fails | App/Security | Detect dependency without auth bypass |
+| T+25 | Queue holds events that may replay | Platform/app team | Idempotency, deduplication, DLQ, job reconciliation |
+| T+35 | Suspected overly broad credential in secondary | IAM/Security | Inspect effective policy without weakening controls |
+| T+45 | Teachers demand grades before reconciliation finishes | Business owner | Degraded mode and data publication policy |
+| T+60 | Sample recovery workflow completes | Evaluator/owner | Business functional tests, RTO/RPO, and limits |
+| T+70 | Primary recovers; failback proposed | Incident commander | Failback gates, split-brain, bi-directional data |
 
-Các mốc **không phải target thời gian mặc định**. Kịch bản chỉ gợi ý các quyết định cần kiểm tra; thời gian thực và success criteria phải dựa vào BIA.
+Time marks **are not default targets**. They only prompt decisions to inspect; real timings and success criteria come from BIA.
 
-### 11.3. Phân biệt thời gian mô phỏng và thời gian đo được
+### 11.3. Separating Simulated Time from Measured Time
 
-Một exercise có thể cho rằng 15 phút trong câu chuyện đã trôi qua trong khi nhóm thảo luận thực tế 3 phút. Không dùng thời gian giả lập đó để báo “đã đạt RTO 15 phút”. **RTO kỹ thuật chỉ đo được khi có timestamp của hoạt động khôi phục thực**, với điểm bắt đầu/kết thúc đã định.
+A tabletop may jump ahead 15 minutes in story time after 3 minutes of discussion. Never cite simulated time to claim "15-minute RTO met." **Technical RTO is measured only from timestamps of actual recovery execution**, using defined start/end marks.
 
-### 11.4. Điều chỉnh inject một cách minh bạch
+### 11.4. Adjusting Injects Transparently
 
-Controller có thể thay lịch nếu người chơi đang xử lý một vấn đề quan trọng, nhưng phải ghi lý do. Không nên thêm inject để cố ý đánh lừa một người chơi rồi chấm fail khi tiêu chí chưa được công bố phù hợp. Objective là học và kiểm chứng năng lực, không phải tìm người để đổ lỗi.
+Controllers may adjust schedules if players are resolving a critical issue, recording the rationale. Never add surprise injects purely to trick players and fail them against unpublished criteria. The goal is learning and capability verification, not assigning blame.
 
-## 12. Diễn tập truyền thông, escalation và điều phối bên ngoài
+## 12. Exercising Communications, Escalation, and External Coordination
 
-Continuity phụ thuộc vào việc truyền thông **đúng người, đúng thời điểm và đúng nội dung đã được xác minh**. Công nghệ có thể hoạt động trở lại nhưng khách hàng vẫn mất khả năng tổ chức lớp học nếu nhận chỉ dẫn sai.
+Continuity depends on delivering **verified content to the right people at the right time**. Tech may recover while schools remain unable to run classes if they receive wrong guidance.
 
-### 12.1. Chuỗi communication trong một sự cố
+### 12.1. Incident Communication Chain
 
-1. On-call nhận và xác nhận signal.
-2. Incident/BCP coordinator đánh giá severity và affected business process.
-3. Gọi business owner và technical owners đúng theo contact tree.
-4. Lãnh đạo được phân quyền quyết định degraded mode, kỳ thi và thông báo.
-5. Customer support nhận hướng dẫn thống nhất để phản hồi.
-6. Người dùng/đối tác nhận thông tin theo kênh và thời điểm đã phê duyệt.
-7. Cập nhật khi trạng thái thay đổi; có người chịu trách nhiệm phiên bản thông điệp.
-8. Xác nhận đóng communication và cung cấp post-incident summary khi phù hợp.
+1. On-call receives and acknowledges signals.
+2. Incident/BCP coordinator assesses severity and impacted business processes.
+3. Call business and technical owners per contact tree.
+4. Authorized leadership decides degraded mode, exam adjustments, and notices.
+5. Customer support receives unified guidance for inquiries.
+6. Users/partners receive approved updates via designated channels and intervals.
+7. Update as status evolves; assign message-version ownership.
+8. Confirm comms closure and issue post-incident summary where applicable.
 
-### 12.2. Hai lỗi phổ biến
+### 12.2. Two Common Failures
 
-**Lỗi thiếu communication:** kỹ thuật đang khôi phục nhưng nhà trường không biết có nên tiếp tục cho học viên nộp bài không, dẫn tới trùng lặp hoặc mất dữ liệu.
+**Under-communicating:** engineers are recovering systems while schools do not know whether students should keep submitting, leading to duplicates or lost work.
 
-**Lỗi nói quá mức:** gửi thông báo “không có dữ liệu bị mất” trước khi hoàn thành RPO reconciliation. Một kết luận không có evidence có thể gây hậu quả lớn hơn việc ghi “chưa xác nhận, đang đối soát”.
+**Over-claiming:** announcing "zero data lost" before RPO reconciliation completes. Unsubstantiated claims cause greater damage than stating "unconfirmed, reconciling."
 
-### 12.3. Mẫu thông điệp exercise có kiểm soát
+### 12.3. Controlled Exercise Message Template
 
-> **EXERCISE – KHÔNG PHẢI SỰ CỐ THẬT.** Trong kịch bản thử gián đoạn hệ thống nộp bài tại khu vực A, nhóm vận hành đang đánh giá phương án phục hồi. Trạng thái giả lập: chức năng nộp bài chưa được xác minh hoạt động; quyền truy cập và tính toàn vẹn dữ liệu phải được kiểm chứng trước khi thông báo phục hồi. Mọi hoạt động với người dùng thật vẫn theo quy trình bình thường.
+> **EXERCISE – NOT A REAL INCIDENT.** In a test scenario simulating an exam-submission outage in Region A, operations is evaluating recovery procedures. Simulated status: submission functionality is not yet verified operational; access controls and data integrity must be verified before announcing recovery. All live user operations continue normally.
 
-Thông điệp chỉ nên gửi tới kênh diễn tập đã cho phép. Nếu định thử kênh SMS/email thật, cần danh sách recipient thử và chấp thuận riêng để tránh gây hoang mang.
+Send only to authorized drill channels. Testing live SMS/email requires an isolated test recipient list and separate approval to avoid panic.
 
-### 12.4. Kênh dự phòng
+### 12.4. Fallback Channels
 
-Một exercise nên kiểm tra điều gì xảy ra nếu chính chat, email, IdP hoặc status page của tổ chức bị gián đoạn. Có thể sử dụng một kênh out-of-band đã chuẩn bị; không gửi secrets, dữ liệu bài thi hoặc thông tin nhạy cảm qua kênh thiếu kiểm soát.
+Drills should test what happens if internal chat, corporate email, IdP, or the status page fails. Use pre-arranged out-of-band channels; never transmit secrets, exam papers, or sensitive data over unapproved channels.
 
 ### 12.5. Evidence
 
-Đo thời điểm gửi/nhận/ack, tỷ lệ người liên hệ được, sai lệch phiên bản thông điệp, approval delay và cách cập nhật thông tin. **Tin nhắn đã được soạn** không tương đương **tin nhắn đã đến đúng người** nếu mục tiêu yêu cầu delivery.
+Measure send/receive/ack timestamps, contact reachability rate, message version drift, approval delays, and update cadence. **Drafting a message** does not equal **delivering it to intended recipients** when delivery is required.
 
-## 13. Liên kết business service map với kiến trúc phục hồi
+## 13. Linking Business Service Maps to Recovery Architecture
 
-Một bản sơ đồ microservices chỉ có ích cho continuity nếu thể hiện được **đường phục vụ nghiệp vụ** và các dependencies cần trong recovery.
+A microservice diagram helps continuity only when it depicts **business serving paths** and recovery dependencies.
 
-### 13.1. Kiến trúc minh họa của nền tảng học tập
+### 13.1. Illustrative Learning Platform Architecture
 
 ```mermaid
 flowchart LR
@@ -498,56 +498,56 @@ flowchart LR
     DR -. restore or replica .-> DB
 ```
 
-### 13.2. Map một quy trình tới dependencies
+### 13.2. Mapping Operations to Dependencies
 
-| Business operation | Dependencies cần thiết | Điều cần kiểm chứng sau failover |
+| Business Operation | Required Dependencies | Post-Failover Verification |
 |---|---|---|
-| Đăng nhập học viên | IdP/JWKs, session store, DNS/TLS | Issuer/audience/expiry, legitimate login, deny invalid token |
-| Mở bài thi | API, database, cache, config, clock | Đúng tenant, đề thi và cửa sổ làm bài |
-| Nộp bài | API, DB, transaction, acknowledgement, queue theo design | ACK tương ứng bản ghi bền vững, không mất/nhân đôi |
-| Chấm điểm | Worker, queue, DB/object references | Exactly-once business effect qua idempotency/reconciliation |
-| Xem kết quả | API, DB, authorization, cache | Không trả nhầm kết quả tenant hoặc dữ liệu stale |
-| Xuất PDF | Queue, worker, storage, signed links | Không duplicate, ACL/TTL, đúng dữ liệu |
-| Audit sự kiện | Log producer, collector, sink, clock | Event tạo và đến nơi, không thất thoát |
-| Thông báo | Email/SMS vendor, queue, templates | Không gửi trùng, không lộ dữ liệu, có fallback |
+| Student login | IdP/JWKs, session store, DNS/TLS | Issuer/audience/expiry, valid login passes, invalid tokens denied |
+| Open exam | API, database, cache, config, clock | Correct tenant, exam paper, and active test window |
+| Submit exam | API, DB, transactions, ACK, queue per design | ACK corresponds to durable persistence, zero loss/duplicates |
+| Grading | Worker, queue, DB/object refs | Exactly-once business effect via idempotency/reconciliation |
+| View results | API, DB, authorization, cache | No cross-tenant leaks or stale grades |
+| Export PDF | Queue, worker, storage, signed links | No duplicates, ACL/TTL enforced, accurate data |
+| Audit events | Log producers, collectors, sinks, clocks | Events emitted and delivered without loss |
+| Notifications | Email/SMS vendor, queue, templates | No duplicate sends, no leaks, fallback exists |
 
-### 13.3. Nhận diện single points of failure (SPOF)
+### 13.3. Identifying Single Points of Failure (SPOFs)
 
-Một secondary Kubernetes cluster không giải quyết SPOF nếu cả hai region dựa vào một identity provider, secret manager, khóa KMS hoặc DNS configuration không hoạt động trong scenario. BIA và exercise cần xác định **failure domains và control-plane dependencies**, không chỉ availability của compute.
+A secondary Kubernetes cluster does not eliminate SPOFs if both regions rely on one identity provider, secret manager, KMS key, or DNS config that fails in the scenario. BIA and drills must assess **failure domains and control-plane dependencies**, not just compute availability.
 
-### 13.4. Dependencies con người
+### 13.4. Human Dependencies
 
-Runbook có thể yêu cầu một người duy nhất nắm thủ tục ký chứng thư hoặc approve DNS switch. Nếu người đó không thể liên lạc, tổ chức cần delegation/break-glass có audit. Đây là dependency quan trọng ngang với database hoặc network.
+A runbook may rely on a single individual holding certificate-signing or DNS-approval steps. If unreachable, establish audited delegation/break-glass—just as critical as databases or networks.
 
-## 14. Diễn tập degraded mode và ứng dụng Java/Spring Boot
+## 14. Exercising Degraded Mode and Java/Spring Boot Applications
 
-Continuity không luôn có nghĩa tất cả chức năng phải hoạt động đầy đủ. Một hệ thống có thể vận hành ở **minimum acceptable service level** trong thời gian khôi phục, nhưng không được bỏ các security invariants thiết yếu.
+Continuity does not always require 100% feature availability. Systems may run at **minimum acceptable service level** during recovery while preserving essential security invariants.
 
-### 14.1. Phân biệt chức năng cần và có thể trì hoãn
+### 14.1. Separating Essential vs. Deferrable Functions
 
-| Tình trạng | Quyết định có thể xem xét | Yêu cầu không thể tự bỏ |
+| Condition | Decision to Consider | Non-Negotiable Requirement |
 |---|---|---|
-| PDF export worker down | Tạm hoãn export, ghi trạng thái “pending” | Không báo “completed” giả, bảo vệ job và dữ liệu |
-| Notification vendor down | Đưa thông báo vào queue/alternative workflow | Không gửi lặp dữ liệu nhạy cảm |
-| Cache down | Đọc DB có kiểm soát nếu capacity cho phép | Không bỏ tenant/object authorization |
-| Secondary region chưa có chấm điểm | Cho nộp bài theo policy, chấm sau | Bảo đảm ACK và data integrity |
-| IdP down | Dùng cơ chế dự phòng đã thiết kế, hoặc tạm dừng login | Không chấp nhận token không xác thực |
-| Read replica bị lag | Có thể chặn xem kết quả chưa đối soát | Không trả điểm cũ như điểm mới |
+| PDF export worker down | Pause export, mark "pending" | Never fake "completed"; protect jobs and data |
+| Notification vendor down | Queue or route to alternate workflow | Avoid duplicate sensitive sends |
+| Cache down | Read DB carefully if capacity allows | Never skip tenant/object authorization |
+| Standby lacks grading yet | Allow submissions per policy, grade later | Preserve ACKs and data integrity |
+| IdP down | Use pre-designed fallback or pause logins | Never accept unverified tokens |
+| Read replica lagging | Block viewing unreconciled grades | Never serve stale grades as final |
 
-### 14.2. Fail-closed cho bảo mật, graceful degradation cho nghiệp vụ
+### 14.2. Fail-Closed for Security, Graceful Degradation for Business
 
-Nếu authorization service không phản hồi, chọn mặc định **allow all** để “đạt availability” có thể tạo lỗ hổng nghiêm trọng. Một thiết kế an toàn định nghĩa rõ thuộc tính nào phải fail-closed và chức năng nào có thể degraded mà vẫn bảo vệ dữ liệu/identity.
+If the authorization service stalls, defaulting to **allow all** to "save availability" creates severe vulnerabilities. Secure designs define which controls fail-closed and which features degrade safely while protecting data and identity.
 
-Không có một giải pháp chung cho mọi hệ thống: cần threat model, business requirements, khả năng caching policy được chứng minh và thời gian hiệu lực của quyết định quyền.
+No one-size-fits-all solution exists: consider threat model, business needs, proven policy-caching capabilities, and permission validity windows.
 
-### 14.3. Spring Boot readiness không tương đương nghiệp vụ sẵn sàng
+### 14.3. Spring Boot Readiness Does Not Equal Business Readiness
 
-Spring Boot Actuator/readiness probe có thể xác nhận process đáp ứng một số health indicators. Nhưng application “UP” vẫn có thể không nộp được bài nếu DB ở trạng thái read-only sai, IdP route lỗi hoặc tenant mapping chưa đồng bộ. Exercise nên dùng **business transaction probes** bên cạnh technical health.
+Spring Boot Actuator/readiness probes confirm process health indicators. Yet an `"UP"` app can still fail submissions if the DB is read-only, IdP routes break, or tenant mappings drift. Drills must pair technical probes with **business transaction probes**.
 
-### 14.4. Ví dụ cấu hình degraded mode mang tính mô tả
+### 14.4. Descriptive Degraded-Mode Config Example
 
 ```yaml
-# Pseudocode cấu hình nghiệp vụ, không phải key chuẩn của Spring Boot.
+# Business-config pseudocode, not standard Spring Boot properties.
 continuity:
   mode: "EXAM_SUBMISSION_ONLY"
   reason: "regional-recovery-exercise"
@@ -567,105 +567,105 @@ continuity:
     degraded_feature_requests: true
 ```
 
-Các keys là **mô hình khái niệm do ứng dụng tự triển khai**, không thể copy vào Spring Boot để có chức năng. Cần audit thay đổi mode, enforce ở server/worker chứ không chỉ ẩn UI, và xác minh tất cả paths thuộc scope.
+These keys are a **custom conceptual application model**, not drop-in Spring Boot configuration. Audit mode changes, enforce restrictions server/worker-side rather than merely hiding UI buttons, and verify every in-scope path.
 
-### 14.5. Kiểm chứng chức năng ưu tiên
+### 14.5. Verifying Priority Functions
 
-Sau khi bật degraded mode ở staging:
+After enabling degraded mode in staging:
 
-- Student giả đăng nhập qua đúng issuer/audience.
-- Student mở đúng đề/tenant và nộp bài, có ACK gắn transaction.
-- Request nộp lại được xử lý theo idempotency/duplicate policy.
-- Teacher tenant A không xem hoặc sửa bài của tenant B.
-- Report export tạm bị từ chối hoặc queued theo contract, không tạo side effect trái phép.
-- Audit event quan trọng vẫn được phát, nhận và bảo vệ.
-- Runbook cho người dùng/hỗ trợ thể hiện rõ chức năng đang tạm hạn chế.
+- Synthetic student authenticates with valid issuer/audience.
+- Student opens the right exam/tenant and submits, receiving a transaction-linked ACK.
+- Resubmissions follow idempotency/deduplication rules.
+- Teacher in tenant A cannot view or edit tenant B's submissions.
+- Report exports are rejected or queued per contract without unauthorized side effects.
+- Critical audit events emit, arrive, and stay protected.
+- User/support runbooks clearly reflect temporarily limited features.
 
-## 15. Bài kiểm tra backup, restore và data integrity
+## 15. Testing Backups, Restores, and Data Integrity
 
-Một backup hoàn tất không chứng minh có thể restore, còn một restore hoàn tất không chứng minh dữ liệu nghiệp vụ đúng. Continuity exercise nên kiểm chứng từ **recovery point → restored system → reconciliation → business transaction**.
+A completed backup does not prove restorability, and a completed restore does not prove business data accuracy. Exercises must verify **recovery point → restored system → reconciliation → business transaction**.
 
-### 15.1. Tối thiểu bốn lớp evidence
+### 15.1. Minimum Four Evidence Layers
 
-1. **Protection configuration:** backup scope, schedule, retention, encryption/key policy.
-2. **Actual recovery points:** các bản backup/snapshot/WAL/log segments thực có.
-3. **Restore execution:** thời gian, thao tác, môi trường, errors và dependencies.
-4. **Data validation:** bản ghi/checksum/transaction fixtures và business invariants.
+1. **Protection configuration:** backup scope, schedule, retention, encryption/key policies.
+2. **Actual recovery points:** existing backups/snapshots/WAL/log segments.
+3. **Restore execution:** duration, steps, environment, errors, and dependencies.
+4. **Data validation:** records/checksums/transaction fixtures and business invariants.
 
-### 15.2. Phân biệt backup với replication
+### 15.2. Distinguishing Backups from Replication
 
-Replication có thể giữ dữ liệu gần thời gian thực nhưng cũng có thể lan truyền xóa nhầm hoặc dữ liệu hỏng. Backup có retention phù hợp giúp quay lại recovery point, còn replication hỗ trợ availability/RPO tùy thiết kế. Chỉ có replica không thay thế một chiến lược backup độc lập.
+Replication keeps data near real time yet propagates accidental deletes and corruption. Retention-backed backups allow rolling back to clean points, while replication aids availability/RPO by design. Replicas alone never replace an independent backup strategy.
 
-### 15.3. PostgreSQL recovery scenario
+### 15.3. PostgreSQL Recovery Scenario
 
-Một lần thử có thể:
+A drill can:
 
-1. Tạo test data của hai tenant và lưu checkpoint IDs/timestamps.
-2. Ghi các transactions đã commit và application ACK.
-3. Chọn bản recovery point phù hợp (snapshot/PITR theo khả năng dịch vụ).
-4. Restore vào database cô lập, không overwrite production.
-5. Kết nối ứng dụng hoặc validation harness bằng credential thử.
-6. Kiểm tra số records, transaction IDs, ownership, schema/migrations và các constraints.
-7. Đối soát những ACK trước mốc dự kiến, xác định missing/duplicate records.
-8. Kiểm tra clock, encryption keys, connection policy và audit.
-9. Ghi actual data-loss interval và time to usable service.
+1. Generate test data across two tenants and store checkpoint IDs/timestamps.
+2. Record committed transactions and application ACKs.
+3. Select an appropriate recovery point (snapshot/PITR per service capabilities).
+4. Restore into an isolated database without overwriting production.
+5. Connect apps or validation harnesses using test credentials.
+6. Check record counts, transaction IDs, ownership, schemas/migrations, and constraints.
+7. Reconcile ACKs prior to expected cutoff, identifying missing/duplicate records.
+8. Verify clocks, encryption keys, connection policies, and auditing.
+9. Record actual data-loss interval and time to usable service.
 
-### 15.4. RPO phải đo qua dữ liệu đã xác nhận
+### 15.4. RPO Must Be Measured Against Confirmed Data
 
-Ví dụ checkpoint:
+Checkpoint example:
 
-| Submission ID (giả) | Event time | App ACK | Sau restore | Kết luận |
+| Synthetic Submission ID | Event Time | App ACK | Post-Restore | Conclusion |
 |---|---|---|---|---|
-| `SUB-A001` | 09:58:30 | 09:58:31 | Có và đúng | Preserved |
-| `SUB-A002` | 09:59:55 | 09:59:56 | Có và đúng | Preserved |
-| `SUB-B003` | 10:00:01 | 10:00:02 | Chưa có | Cần xác định theo recovery cutoff/RPO và nghĩa vụ với user |
-| `SUB-B004` | 10:00:10 | Chưa ACK | Chưa có | Không thể coi là acknowledged data loss nếu chưa xác minh semantics |
+| `SUB-A001` | 09:58:30 | 09:58:31 | Present and accurate | Preserved |
+| `SUB-A002` | 09:59:55 | 09:59:56 | Present and accurate | Preserved |
+| `SUB-B003` | 10:00:01 | 10:00:02 | Missing | Assess against recovery cutoff/RPO and user obligations |
+| `SUB-B004` | 10:00:10 | Not ACKed | Missing | Cannot treat as acknowledged loss until semantics verified |
 
-Bảng chỉ minh họa. **Một mất bài đã ACK có thể vi phạm data integrity/business contract ngay cả khi số phút nằm trong RPO đã khai báo**; cần rà soát thiết kế ACK, replication và nghĩa vụ với người dùng.
+Table is illustrative. **Losing even one ACKed submission can violate data integrity/contracts despite fitting within nominal RPO minutes**; review ACK design, replication, and user commitments.
 
-### 15.5. Tại sao restore bị lỗi dù backup có sẵn?
+### 15.5. Why Restores Fail Despite Existing Backups
 
-- Key KMS/secret hoặc trust policy không sẵn ở region phục hồi.
-- Backup thiếu WAL/transaction logs hoặc metadata.
-- Schema migration làm version ứng dụng không tương thích.
-- Network/private endpoint chặn DB connection.
-- DB capacity thấp, restore quá chậm.
-- Dữ liệu backup đã bị hỏng trước khi phát hiện.
-- Permissions/roles không được khôi phục hoặc bị khôi phục quá rộng.
-- Object storage references/signed URLs không khớp.
+- KMS keys/secrets or trust policies unavailable in recovery region.
+- Backups missing WAL/transaction logs or metadata.
+- Schema migrations incompatible with deployed app version.
+- Network/private endpoints block DB connections.
+- Insufficient DB capacity slows restores excessively.
+- Backups already corrupted prior to detection.
+- Permissions/roles unrestored or overly broad.
+- Object storage references/signed URLs mismatched.
 
-Từng failure là đầu vào cho improvement plan, không chỉ ghi “backup test failed” chung chung.
+Each failure feeds the improvement plan rather than logging generic "backup test failed."
 
-### 15.6. Khôi phục an toàn
+### 15.6. Safe Restoration
 
-Không restore dữ liệu cá nhân thật vào môi trường test thiếu quyền, mã hóa hoặc retention. Dùng dữ liệu giả, dữ liệu đã được xử lý theo policy hoặc hệ thống cô lập có bảo vệ tương đương khi bắt buộc. Với dữ liệu thi cử, luôn có sự tham gia của data/business owner để xác minh **nghĩa vụ integrity**.
+Never restore real personal data into test environments lacking equivalent access controls, encryption, or retention. Use synthetic data, policy-sanitized data, or strictly isolated equivalents when required. For exam data, involve data/business owners to confirm **integrity obligations**.
 
-## 16. Queue, event replay và tính nhất quán sau phục hồi
+## 16. Queues, Event Replay, and Post-Recovery Consistency
 
-Trong các hệ thống phân tán, outage có thể xảy ra sau khi API ACK nhưng trước khi worker hoàn tất, hoặc sau khi worker tạo file nhưng trước khi ACK message. Nếu khôi phục thiếu cơ chế chống lặp, cùng một job có thể chạy hai lần.
+In distributed systems, outages can strike after API ACK yet before worker completion, or after file creation yet before message ACK. Without deduplication during recovery, jobs can run twice.
 
-### 16.1. Những trạng thái cần diễn tập
+### 16.1. States Requiring Drilling
 
-| Trạng thái | Rủi ro khi failover/restart | Kiểm chứng |
+| State | Failover/Restart Risk | Verification |
 |---|---|---|
-| **Queued nhưng chưa xử lý** | Job bị mất/không được consume | Queue durability và replay |
-| **In-flight, chưa ACK** | Redelivery và side effect lặp | Idempotency key + business state |
-| **Worker ghi file rồi crash** | Hai file/cùng job nếu replay | Unique job/object mapping |
-| **Outbox chưa publish** | DB commit nhưng downstream thiếu event | Outbox relay/reconciliation |
-| **Dead-letter queue** | Những job lỗi bị bỏ quên sau DR | DLQ inventory/retry policy |
-| **Scheduled jobs/CronJobs** | Chạy ở cả primary và secondary | Leader election/fencing và job ownership |
-| **Retry storm** | Quá tải secondary khi dependency hồi phục | Backoff, limits và queue capacity |
-| **Tenant context missing** | Worker chạy job sai tenant/quyền | Authz/ownership validation tại consumption |
+| **Queued, unprocessed** | Job lost or unconsumed | Queue durability and replay |
+| **In-flight, un-ACKed** | Redelivery and duplicate side effects | Idempotency keys + business state |
+| **Worker wrote file then crashed** | Duplicate files/outputs on replay | Unique job/object mapping |
+| **Unpublished outbox** | DB committed while downstream lacks event | Outbox relay/reconciliation |
+| **Dead-letter queue** | Failed jobs forgotten post-DR | DLQ inventory/retry policy |
+| **Scheduled jobs / CronJobs** | Run on both primary and secondary | Leader election/fencing and job ownership |
+| **Retry storm** | Overloads secondary on dependency return | Backoff, limits, and queue capacity |
+| **Missing tenant context** | Worker runs job for wrong tenant/role | Authz/ownership checks at consumption |
 
-### 16.2. Không giả định exactly-once delivery
+### 16.2. Never Assume Exactly-Once Delivery
 
-Nhiều broker cung cấp at-least-once hoặc các giao thức giao nhận có điều kiện. Cần thiết kế **business idempotency** và dedup dựa trên ID phù hợp, thay vì suy rằng queue chỉ giao message một lần. “Exactly once” ở một tầng không tự động bảo đảm side effects ngoại vi như PDF/email/database đạt exactly once.
+Many brokers provide at-least-once or conditional delivery. Build **business idempotency** and ID-based deduplication rather than assuming single delivery. "Exactly once" inside one queue layer never automatically ensures exactly-once external side effects across PDFs, emails, or databases.
 
-### 16.3. Ví dụ mã Java minh họa tính lặp an toàn
+### 16.3. Illustrative Java Code for Safe Re-Execution
 
 ```java
-// Pseudocode: các repository, transaction và exception đều giả định.
-// Quy tắc idempotency và authorization phải được thiết kế riêng cho hệ thống thật.
+// Pseudocode: repositories, transactions, and exceptions are hypothetical.
+// Idempotency and authorization rules must be engineered per real system.
 @Transactional
 public ProcessResult handle(ExportCommand cmd) {
     ExportJob job = jobs.findByIdForUpdate(cmd.jobId())
@@ -675,175 +675,175 @@ public ProcessResult handle(ExportCommand cmd) {
         return ProcessResult.alreadyCompleted(job.resultRef());
     }
 
-    // Không tin tenant hoặc quyền chỉ do producer ghi trong message.
+    // Do not trust tenant or permissions carried solely in the producer message.
     policy.requireWorkerAllowedToProcess(job);
     jobs.markProcessing(job.id(), cmd.deliveryId());
 
-    // External file write phải có key/idempotency/reconciliation phù hợp.
+    // External file writes require appropriate keys/idempotency/reconciliation.
     return exportCoordinator.processWithRecoveryChecks(job);
 }
 ```
 
-Đoạn minh họa **không giải quyết atomicity giữa DB transaction và external object storage**; cần thiết kế state machine, object key stable, transaction/outbox, retry và reconciliation để tránh job completed giả hoặc file trùng. Không dùng nguyên đoạn làm production implementation.
+This snippet **does not solve atomicity between DB transactions and external object storage**; engineer state machines, stable object keys, transaction/outbox patterns, retries, and reconciliation to prevent phantom completions or duplicate files. Never copy verbatim into production.
 
-### 16.4. Exercise acceptance criteria
+### 16.4. Exercise Acceptance Criteria
 
-Một lần mô phỏng worker restart hoặc failover cần chứng minh:
+Simulated worker restarts or failovers must prove:
 
-- Mọi job giả được ACK trước outage có kết quả hợp lý theo business contract.
-- Không phát sinh export file trái quyền.
-- Không tạo duplicate business effects khi message được phát lại.
-- Jobs không hoàn tất có trạng thái rõ và có cách retry/compensate.
-- Queue lag và recovery backlog giảm trong giới hạn chấp nhận.
-- Audit/trace có thể liên kết job ID với outcome và phiên bản ứng dụng.
+- Every synthetic job ACKed pre-outage resolves consistently with business contracts.
+- Zero unauthorized export files generated.
+- Zero duplicate business effects on message replay.
+- Incomplete jobs hold clear states with retry/compensation paths.
+- Queue lag and backlog drain within acceptable bounds.
+- Audits/traces link job IDs to outcomes and app versions.
 
-### 16.5. Recovery không chỉ là trả queue về 0
+### 16.5. Recovery Is More Than Draining Queues to Zero
 
-Queue depth bằng 0 có thể vì mọi messages bị drop, hoặc consumer ACK trước khi commit kết quả. Phải kiểm tra **business outcome, count reconciliation và integrity**, không chỉ operational graph.
+A queue depth of 0 can happen because messages dropped or consumers ACKed before committing results. Verify **business outcomes, count reconciliation, and integrity**, not merely operational charts.
 
-## 17. IAM, TLS, secrets và security controls khi khôi phục
+## 17. IAM, TLS, Secrets, and Security Controls During Recovery
 
-Một lỗi continuity nguy hiểm là **khôi phục availability bằng cách nới lỏng bảo mật**. Ví dụ dùng root IAM key, tắt TLS verification hoặc bỏ qua tenant authorization để hệ thống “lên nhanh”.
+A dangerous continuity failure is **buying availability by relaxing security**. Examples include using root IAM keys, disabling TLS checks, or skipping tenant authorization to "bring things up faster."
 
-### 17.1. Security invariants sau recovery
+### 17.1. Post-Recovery Security Invariants
 
-| Control | Acceptance criteria |
+| Control | Acceptance Criteria |
 |---|---|
-| **Authentication** | Token sai chữ ký/issuer/audience/expiry vẫn bị từ chối |
-| **Authorization** | Role/tenant/object restrictions không thay đổi trái policy |
-| **Workload IAM** | Secondary services chỉ có quyền đã duyệt trên data/resources |
-| **TLS** | Certificate/hostname/chain được xác minh, không tắt kiểm tra |
-| **Secrets** | Credential được nạp từ nguồn chuẩn, không hardcode trong image |
-| **Encryption** | DB/storage/backup/replication dùng key policy hợp lệ |
-| **Audit/logging** | Các security events còn được tạo và gửi tới sink đúng |
-| **Network** | Only-approved ingress/egress paths, không mở admin port rộng |
-| **Data boundaries** | Dữ liệu tenant A không xuất hiện trong tenant B |
-| **Break-glass** | Quyền khẩn được cấp ngắn hạn, có audit và thu hồi |
+| **Authentication** | Tokens with invalid signature/issuer/audience/expiry still rejected |
+| **Authorization** | Role/tenant/object limits remain compliant with policy |
+| **Workload IAM** | Secondary services hold only approved permissions on data/resources |
+| **TLS** | Certificates/hostnames/chains validated, never disabled |
+| **Secrets** | Loaded from approved sources, never hardcoded in images |
+| **Encryption** | DB/storage/backups/replication use valid key policies |
+| **Audit/logging** | Security events generated and delivered to proper sinks |
+| **Network** | Only approved ingress/egress paths; admin ports stay closed |
+| **Data boundaries** | Tenant A data never leaks to tenant B |
+| **Break-glass** | Emergency access is short-lived, audited, and revoked |
 
-### 17.2. Identity provider như một dependency
+### 17.2. Identity Provider as a Dependency
 
-Nếu IdP ở region lỗi, token validation có thể vẫn hoạt động nhờ cached JWKs trong một giới hạn phù hợp, nhưng login/refresh/token revocation có thể khác. Không tự suy rằng mọi cached token có thể dùng vô hạn hoặc rằng một application tự tạo token “dự phòng” là an toàn.
+If a regional IdP fails, token validation may keep running via cached JWKs for a bounded period, whereas logins/refreshes/revocations behave differently. Never assume cached tokens last forever or that apps minting "emergency tokens" is safe.
 
-Exercise cần xác định token lifecycle, refresh, issuer/audience, key rotation, revoked sessions và user experience theo kiến trúc thực.
+Exercises must verify token lifecycles, refreshes, issuer/audience, key rotation, revoked sessions, and user impact per real architecture.
 
-### 17.3. KMS/key availability và data recovery
+### 17.3. KMS/Key Availability and Data Recovery
 
-Backup được mã hóa có thể không giải mã ở vùng dự phòng nếu key policies, grants, replication hoặc cơ chế tương ứng chưa được thiết kế. Diễn tập cần kiểm tra khả năng phục hồi **mà không export secrets trái quyền**. Không tùy tiện tắt mã hóa hoặc xóa/rotate key nếu chưa đánh giá tác động.
+Encrypted backups may fail decryption in standby regions if key policies, grants, replication, or cross-region setups are missing. Drills must prove recovery **without unauthorized secret exports**. Never disable encryption or arbitrarily delete/rotate keys without impact assessment.
 
-### 17.4. Break-glass phải được thử, nhưng không làm mất audit
+### 17.4. Break-Glass Must Be Tested Without Losing Auditing
 
-Một tabletop có thể phát hiện không ai có quyền activate secondary infrastructure. Với kỹ thuật, dùng account thử và quy trình đã duyệt để đo thời gian xin quyền, MFA/approval, logs và việc thu hồi sau exercise. Không duy trì quyền quản trị rộng thường trực chỉ để vượt qua một bước khó trong diễn tập.
+Tabletops often reveal nobody has permissions to activate standby infrastructure. Technically, use test accounts and approved workflows to measure request latency, MFA/approvals, logs, and post-drill revocation. Never leave standing broad admin rights just to breeze through a drill step.
 
-### 17.5. Negative tests về tenant isolation
+### 17.5. Negative Tests for Tenant Isolation
 
-Sau failover, một test teacher tenant A gọi `GET /results/{idB}` phải bị từ chối; test login hợp lệ của tenant A phải thành công; download signed URL giả quá hạn hoặc ngoài scope phải bị từ chối. Kiểm cả API và asynchronous worker nếu luồng nghiệp vụ cho phép nhiều entry points.
+Post-failover, a test teacher in tenant A calling `GET /results/{idB}` must be denied; valid tenant A logins must succeed; expired or out-of-scope download signed URLs must fail. Test both APIs and async workers where multiple entry points exist.
 
-## 18. Cloud region outage, DNS và failback
+## 18. Cloud Region Outages, DNS, and Failback
 
-Một thiết kế multi-region thường có **nhiều cấp failover**: compute, database, storage, networking, DNS/CDN, identity và application state. Diễn tập phải định nghĩa trạng thái dữ liệu và đường traffic trước/sau.
+Multi-region designs span **multiple failover layers**: compute, database, storage, networking, DNS/CDN, identity, and app state. Exercises must define pre/post data states and traffic paths.
 
-### 18.1. Những câu hỏi của technical drill
+### 18.1. Technical Drill Questions
 
-1. Primary region unavailable được **mô phỏng hay thực sự tạo fault**?
-2. Ai cho phép chuyển hướng traffic? Có tự động hay manual approval?
-3. Secondary có đủ compute/network capacity, quotas và licenses?
-4. Database là synchronous replica, asynchronous replica hay restore từ backup?
-5. Data consistency, write ownership và split-brain prevention được xử lý ra sao?
-6. TLS certificates, DNS, service endpoints, allowed origins có phù hợp?
-7. App/worker có sử dụng đúng cloud IAM identities/key access trong secondary?
-8. Users đã kết nối cũ, caches và in-flight transactions xử lý thế nào?
-9. Các bên thứ ba có allowlist IP/domain theo vùng cũ không?
-10. Khi primary hồi phục, tiêu chí failback và data reconciliation là gì?
+1. Is primary-region unavailability **simulated or fault-injected**?
+2. Who authorizes traffic shifts—automatic or manual approval?
+3. Does secondary hold sufficient compute/network capacity, quotas, and licenses?
+4. Is the database sync replica, async replica, or backup restore?
+5. How are data consistency, write ownership, and split-brain prevention handled?
+6. Do TLS certs, DNS, service endpoints, and allowed origins align?
+7. Do apps/workers use right cloud IAM identities and key access in secondary?
+8. How are existing connections, caches, and in-flight transactions handled?
+9. Do third parties allowlist legacy-region IPs/domains?
+10. When primary returns, what are failback and reconciliation criteria?
 
-### 18.2. DNS TTL không phải tổng thời gian chuyển vùng
+### 18.2. DNS TTL Does Not Equal Total Cutover Time
 
-Một record DNS có TTL thấp có thể giúp một số resolvers cập nhật nhanh hơn, nhưng cache layers, client connections, TLS, health checks và propagation behavior vẫn ảnh hưởng. **Không tuyên bố RTO chỉ bằng TTL đã cấu hình**; cần quan sát end-to-end requests từ test clients với các network perspectives phù hợp.
+Low DNS TTLs help some resolvers refresh faster, yet caching layers, persistent connections, TLS, health checks, and propagation delays still apply. **Never claim RTO from configured TTL alone**; observe end-to-end requests from representative test clients across networks.
 
-### 18.3. Split-brain và read-only decision
+### 18.3. Split-Brain and Read-Only Decisions
 
-Nếu hai vùng cùng cho phép writes nhưng không có cơ chế giải quyết consistency, dữ liệu có thể phân kỳ. BCP/DRP cần nêu ai là write leader, khi nào secondary được ghi, dữ liệu ở primary cũ sẽ được xử lý thế nào. Diễn tập nên quan sát khả năng **fencing**/write-protection theo design, không tự tắt tất cả safeguards để tăng availability.
+If both regions accept writes without conflict resolution, data diverges. BCP/DRPs must designate write leaders, when standby may write, and how legacy-primary writes reconcile. Drills should verify **fencing**/write protections work per design, rather than disabling safeguards to boost availability.
 
-### 18.4. Provider responsibilities
+### 18.4. Provider Responsibilities
 
-Cloud provider có thể chịu trách nhiệm về nền tảng và service availability trong phạm vi hợp đồng, nhưng khách hàng vẫn cần cấu hình multi-region architecture, IAM, recovery data, workloads và failover process của mình. Một SLA hoặc compliance report của provider **không chứng minh hệ thống khách hàng phục hồi đúng RTO/RPO**.
+Cloud providers maintain platform/service availability per contracts, yet customers still own multi-region architecture, IAM, recovery data, workloads, and failover workflows. Provider SLAs or compliance reports **do not prove a customer's system meets RTO/RPO**.
 
-### 18.5. Diễn tập khi không có secondary region thực
+### 18.5. Exercising Without a Real Secondary Region
 
-Có thể kiểm thử decision tree, configuration templates, restore in isolated environment, regional dependency inventory và failover readiness, rồi ghi rõ **live regional failover NOT_TESTED**. Không giả vờ kết quả tabletop là bằng chứng full failover.
+You can still test decision trees, config templates, isolated restores, regional dependency inventories, and readiness, then mark **live regional failover `NOT_TESTED`**. Never present tabletop notes as proof of full failover.
 
-## 19. Kubernetes và workload recovery: controller không phải toàn bộ đáp án
+## 19. Kubernetes and Workload Recovery: Controllers Are Not the Whole Answer
 
-Kubernetes có thể tự tạo lại Pods sau khi một instance lỗi. Nhưng restart và self-healing ở Pod level **không bảo đảm** backup, network, identity, database hoặc full business continuity.
+Kubernetes restarts failed Pods automatically. Yet Pod-level restarts and self-healing **do not guarantee** backups, networking, identity, databases, or business continuity.
 
-### 19.1. Những lớp cần đánh giá
+### 19.1. Layers to Assess
 
-- **Workload definitions:** Deployment, StatefulSet, Job/CronJob, init containers, sidecars.
-- **Image identity:** digest, registry availability và artifact provenance.
-- **Configuration:** ConfigMaps, Secrets, runtime feature flags, policies và namespace.
-- **Storage:** persistent volumes, reclaim semantics, snapshots và data locality.
-- **Network:** ingress/gateway, CNI/NetworkPolicies, service mesh và DNS.
+- **Workload definitions:** Deployments, StatefulSets, Jobs/CronJobs, init containers, sidecars.
+- **Image identity:** digests, registry availability, artifact provenance.
+- **Configuration:** ConfigMaps, Secrets, runtime flags, policies, namespaces.
+- **Storage:** persistent volumes, reclaim semantics, snapshots, data locality.
+- **Networking:** ingress/gateways, CNI/NetworkPolicies, service meshes, DNS.
 - **IAM:** RBAC, service accounts, cloud workload identity.
-- **Scheduling:** node pools, quotas, taints/tolerations, topology constraints và capacity.
-- **Observability:** metrics/log pipeline, health indicators và audit events.
-- **Controllers:** autoscaling, CronJobs, old templates và reconciliation.
+- **Scheduling:** node pools, quotas, taints/tolerations, topology constraints, capacity.
+- **Observability:** metrics/log pipelines, health indicators, audit events.
+- **Controllers:** autoscalers, CronJobs, legacy templates, reconciliation.
 
-### 19.2. Read-only inventory minh họa
+### 19.2. Illustrative Read-Only Inventory
 
 ```bash
-# Chỉ thực hiện ở Kubernetes context được cấp quyền.
-# Đây là các lệnh quan sát, không mô phỏng outage và không tự phục hồi.
+# Run only within an authorized Kubernetes context.
+# These are observation commands; they neither simulate outages nor trigger recovery.
 kubectl -n learning get deployments,statefulsets,jobs,cronjobs -o wide
 kubectl -n learning get pods -o wide
 kubectl -n learning get serviceaccounts,networkpolicies
 kubectl -n learning get events --sort-by=.lastTimestamp
 
-# Kiểm tra image ID của các containers đang chạy.
+# Inspect image IDs of running containers.
 kubectl -n learning get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.name}{"="}{.imageID}{" "}{end}{"\n"}{end}'
 ```
 
-Những câu lệnh này cung cấp **observed state**, không chứng minh app data integrity hoặc security behavior. Không gọi lệnh thay đổi cluster trong exercise ngoài phạm vi có phê duyệt.
+These commands give **observed state**, not app data integrity or security behavior. Never invoke cluster-mutating commands in drills outside approved scope.
 
-### 19.3. Recovery ở cluster dự phòng
+### 19.3. Standby Cluster Recovery
 
-Nếu có secondary cluster, cần kiểm image digest được deploy, liveness/readiness, PVC/storage class, workload identity và network rules. Một helm release thành công vẫn có thể để một CronJob dùng image/role cũ; inventory phải bao gồm các workloads có khả năng tạo job sau failover.
+With a secondary cluster, inspect deployed image digests, liveness/readiness, PVC/storage classes, workload identity, and network rules. A green Helm release can still leave a CronJob running an old image/role; inventory all job-spawning workloads post-failover.
 
-### 19.4. Pods healthy chưa chắc business healthy
+### 19.4. Healthy Pods Do Not Guarantee Healthy Business
 
-`kubectl get pods` có thể hiển thị `Running` cho mọi Pod trong khi database connection hoặc token verification lỗi. Exercise cần request/workflow probes, kiểm quyền truy cập theo tenant và trạng thái dữ liệu thực tế.
+`kubectl get pods` can show every Pod `Running` while DB connections or token checks fail. Exercises require request/workflow probes, per-tenant access checks, and real data validation.
 
-### 19.5. Không dùng tính năng autohealing làm bằng chứng thay DR
+### 19.5. Do Not Use Auto-Healing as DR Proof
 
-Pod restart có thể đủ cho một process crash nhưng không đủ cho region outage, corrupted data hoặc attack đã ảnh hưởng toàn bộ image/secret. Technical resilience và business continuity phải được đánh giá theo đúng failure domain.
+Pod restarts cover process crashes, not regional outages, data corruption, or attacks compromising images/secrets. Evaluate technical resilience and business continuity against matching failure domains.
 
-## 20. Thiết kế technical tests và ví dụ kiểm chứng bằng Java
+## 20. Designing Technical Tests and Java Verification Examples
 
-Một continuity exercise cần chứng minh các chức năng **được phép hoạt động**, hành vi **bị cấm vẫn bị ngăn**, và dữ liệu được **khôi phục đúng contract**.
+A continuity exercise must prove **permitted features work**, **prohibited actions stay blocked**, and **data recovers per contract**.
 
-### 20.1. Ma trận test sau recovery
+### 20.1. Post-Recovery Test Matrix
 
-| Test ID | Tình huống | Expected |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| BC-01 | Student A đăng nhập bằng token hợp lệ | Authentication thành công theo policy |
-| BC-02 | Student A dùng token sai issuer/audience | Deny |
-| BC-03 | Student A nộp bài giả trong region phục hồi | ACK và persisted submission tương ứng |
-| BC-04 | Student A nộp lại cùng idempotency key | Không nhân đôi business effect |
-| BC-05 | Teacher A xem bài thi của mình theo quyền | Allow |
-| BC-06 | Teacher A xem bài tenant B | Deny, không lộ dữ liệu |
-| BC-07 | Worker retry job đã completed | Không tạo PDF/notification trùng |
-| BC-08 | DB restore checkpoint | Data fixture được đối soát, missing records ghi nhận |
-| BC-09 | Cloud IAM của worker ở secondary | Actions ngoài quyền bị deny |
-| BC-10 | Audit event cho nộp bài và deny trái tenant | Event được tạo, forward và bảo vệ |
-| BC-11 | Report export tạm disabled theo degraded mode | Không tạo job/file trái policy |
-| BC-12 | DNS/client kết nối endpoint dự phòng | TLS và routing đúng, không bypass auth |
-| BC-13 | Backup/restore khôi phục quyền và schema | Không tạo privilege regression |
-| BC-14 | Operator thực hiện escalation và approval | Decision record, timestamp đầy đủ |
+| BC-01 | Student A logs in with valid token | Auth succeeds per policy |
+| BC-02 | Student A uses wrong issuer/audience token | Deny |
+| BC-03 | Student A submits synthetic exam in recovered region | ACK and matching persisted submission |
+| BC-04 | Student A resubmits with same idempotency key | Zero duplicate business effect |
+| BC-05 | Teacher A views own authorized exams | Allow |
+| BC-06 | Teacher A requests tenant B exam | Deny, zero data leak |
+| BC-07 | Worker retries already-completed job | No duplicate PDF/notifications |
+| BC-08 | DB restore checkpoint | Fixture data reconciled; missing records logged |
+| BC-09 | Worker cloud IAM in secondary | Out-of-scope actions denied |
+| BC-10 | Audit events for submissions and cross-tenant denials | Events emitted, forwarded, protected |
+| BC-11 | Report export disabled in degraded mode | No policy-violating jobs/files created |
+| BC-12 | DNS/client hits standby endpoint | TLS and routing valid, no auth bypass |
+| BC-13 | Backup/restore preserves permissions and schema | Zero privilege regression |
+| BC-14 | Operator runs escalation and approval | Full decision record and timestamps |
 
-### 20.2. Mã integration test Spring Boot minh họa
+### 20.2. Illustrative Spring Boot Integration Test
 
 ```java
-// Pseudocode kiểm chứng nghiệp vụ với Testcontainers/staging fixture.
-// Các helper, token issuer, test repository là giả định, cần hiện thực.
+// Business verification pseudocode using Testcontainers/staging fixtures.
+// Helpers, token issuer, and test repository are hypothetical and require implementation.
 @SpringBootTest
 @AutoConfigureMockMvc
 class ContinuityRecoveryAssuranceIT {
@@ -882,115 +882,115 @@ class ContinuityRecoveryAssuranceIT {
 }
 ```
 
-Đây là **ví dụ cấu trúc, không phải mã chạy được ngay**. Các helpers không thuộc Spring Boot; `MockMvc` có thể chạy trong một test context không trùng toàn bộ đường gateway/IdP thực tế. Muốn hỗ trợ claim về failover, cần kết hợp test này với observed infrastructure, restored DB/data, artifact/config versions và end-to-end checks trên môi trường phục hồi.
+This is a **structural example, not runnable code**. The helpers are not part of Spring Boot; `MockMvc` runs in a test context that may bypass real gateway/IdP paths. Combine such tests with observed infra, restored DB/data, artifact/config versions, and end-to-end checks on the recovered environment to back failover claims.
 
-### 20.3. Test chức năng hợp lệ và không hợp lệ
+### 20.3. Positive and Negative Functional Tests
 
-Một app “được khôi phục” nhưng API cho mọi token truy cập bất cứ tenant nào **không đạt security continuity**. Ngược lại app từ chối tất cả requests có thể đảm bảo không lộ dữ liệu nhưng chưa đạt business availability. Bài test nên bao phủ **cả positive và negative paths**, cùng bảo toàn dữ liệu.
+A "recovered" app allowing any token to read any tenant **fails security continuity**. Conversely, rejecting all requests protects data yet fails business availability. Tests must cover **both positive and negative paths** alongside data preservation.
 
-### 20.4. Phân biệt technical assertion và business assurance
+### 20.4. Distinguishing Technical Assertions from Business Assurance
 
-Một test JUnit pass không đủ kết luận “trường học có thể tổ chức thi” nếu user sessions, hệ thống công bố đề, giám sát thời gian và hỗ trợ người dùng vẫn lỗi. Recovery acceptance cần business owner tham gia và định nghĩa **minimum viable workflow**.
+A passing JUnit test cannot prove "schools can run exams" if user sessions, exam publishing, time tracking, and user support remain broken. Recovery acceptance needs business owners defining the **minimum viable workflow**.
 
-## 21. Đo kết quả: RTO, RPO, năng lực phối hợp và độ tin cậy
+## 21. Measuring Results: RTO, RPO, Coordination, and Reliability
 
-Khi đánh giá một exercise, không chỉ hỏi “cuối cùng có khởi động được service không?”. Cần đo **đúng mục tiêu đã định**, phân biệt test đạt, đạt một phần, chưa kiểm hoặc vi phạm giới hạn an toàn.
+Do not stop at "did the service eventually start?" Measure **against defined objectives**, separating passes, partial results, untested areas, and safety breaches.
 
-### 21.1. Thống nhất các mốc thời gian
+### 21.1. Standardizing Time Marks
 
-| Mốc | Ký hiệu | Nội dung |
+| Milestone | Symbol | Content |
 |---|---|---|
-| Bắt đầu gián đoạn theo kịch bản có tác động thực | `t_failure` | Mốc dùng đo RTO nếu phương pháp quy định như vậy |
-| Hệ thống phát hiện triệu chứng | `t_detected` | Mốc telemetry hoặc người dùng phát hiện |
-| Đội có trách nhiệm acknowledge | `t_ack` | Đo phản ứng ban đầu |
-| Quyết định kích hoạt BCP/DR | `t_decision` | Có approval/rationale |
-| Các thao tác phục hồi bắt đầu | `t_restore_start` | Bắt đầu thực thi plan |
-| Infrastructure báo ready | `t_infra_ready` | Technical state, chưa chắc business ready |
-| Business flow đạt acceptance criteria | `t_business_ready` | Mốc phục hồi nghiệp vụ theo tiêu chí |
-| Data reconciliation được xác nhận | `t_data_verified` | Kết quả về tính toàn vẹn/RPO |
-| Thông báo approved service recovery | `t_communicated` | Người nhận biết trạng thái mới |
-| Kết thúc exercise và đưa tài nguyên về trạng thái an toàn | `t_exercise_end` | Cleanup và post-test checks |
+| Scenario disruption causes real impact | `t_failure` | Start mark for RTO if defined by methodology |
+| System detects symptoms | `t_detected` | Telemetry or user detection mark |
+| Responsible team acknowledges | `t_ack` | Measures initial responsiveness |
+| Decision to activate BCP/DR | `t_decision` | Includes approval/rationale |
+| Recovery actions begin | `t_restore_start` | Start of plan execution |
+| Infrastructure reports ready | `t_infra_ready` | Technical state, not necessarily business ready |
+| Business flow meets acceptance criteria | `t_business_ready` | Business recovery mark per criteria |
+| Data reconciliation confirmed | `t_data_verified` | Integrity/RPO outcome |
+| Approved service recovery announced | `t_communicated` | Recipients informed of new state |
+| Exercise ends and resources secured | `t_exercise_end` | Cleanup and post-test checks |
 
-Nếu organizational RTO được đo từ `t_failure` tới `t_business_ready` thì:
+If organizational RTO runs from `t_failure` to `t_business_ready`:
 
 \[
 \text{Observed recovery duration} = t_{\text{business ready}} - t_{\text{failure}}
 \]
 
-Không thay `t_business_ready` bằng `t_infra_ready` chỉ để báo đạt. Trong tabletop, thời gian scenario được “nhảy nhanh” không sử dụng làm **observed technical recovery duration**.
+Never swap `t_infra_ready` for `t_business_ready` just to report a pass. In tabletops, "fast-forwarded" scenario clocks never count as **observed technical recovery duration**.
 
-### 21.2. Đo RPO theo recovery point
+### 21.2. Measuring RPO by Recovery Point
 
-Giả sử disruption lúc 10:00, khôi phục point-in-time state tới 09:56; mức dữ liệu có thể thiếu theo điểm phục hồi là khoảng 4 phút theo giả định dữ liệu có timestamp đáng tin. Tuy nhiên:
+Suppose disruption strikes at 10:00 and point-in-time state restores to 09:56; data potentially absent relative to the recovery point is ~4 minutes assuming trustworthy timestamps. However:
 
-- Cần biết những giao dịch đã được hệ thống ACK trước downtime.
-- Có trường hợp asynchronous replication chưa kịp áp dụng một số commits.
-- Cần xem transactional boundary, audit và reconciliation.
-- Một RPO “4 phút” chỉ mô tả dữ liệu so với điểm phục hồi, **không tự bảo đảm những giao dịch quan trọng đã ACK được giữ nguyên**.
+- Identify which transactions received system ACKs pre-outage.
+- Async replication may not have applied some commits yet.
+- Check transactional boundaries, auditing, and reconciliation.
+- A "4-minute RPO" describes data age at the recovery point; it **does not automatically preserve critical ACKed transactions**.
 
-Với exam submissions, business requirement có thể đòi hỏi không mất bất kỳ bài đã xác nhận. Đó là invariant riêng phải đo bằng test fixtures và transaction IDs.
+For exam submissions, business policy may prohibit losing any confirmed submission—a separate invariant measured via test fixtures and transaction IDs.
 
-### 21.3. Metrics kỹ thuật, bảo mật và nghiệp vụ
+### 21.3. Technical, Security, and Business Metrics
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 |---|---|---|
-| **Observed RTO** | Thời gian tới khi business flow hoạt động như yêu cầu | Phụ thuộc điểm bắt đầu/kết thúc đã thống nhất |
-| **Observed RPO/data-loss window** | Khoảng dữ liệu không có ở recovery point | Không thay transaction-level integrity |
-| **Time to decision** | Khả năng kích hoạt BCP/DR nhanh | Quyết định nhanh nhưng sai không có ích |
-| **Time to communicate** | Thời gian tới thông điệp đã duyệt và nhận được | Draft chưa phải delivered |
-| **Restore reliability** | Tỷ lệ restore jobs/tests có kết quả | Cần kiểm usability và scope |
-| **Business transaction success** | Số luồng ưu tiên đạt acceptance | Test fixture đại diện hạn chế |
-| **Data reconciliation completeness** | Transactions/objects đối chiếu được | Thiếu inventory làm chỉ số sai |
-| **Security control retention** | Authn/authz/TLS/IAM/audit tiếp tục hiệu lực | Không chỉ xem settings “enabled” |
-| **Dependency readiness** | IdP, queue, DB, DNS, secrets hoạt động | Một thành phần ready chưa đủ cả workflow |
-| **Manual intervention/error** | Những bước không được tự động hóa và sai sót | Cần phân biệt con người với thiếu thiết kế |
-| **Communication reachability** | Stakeholders/owners có được liên hệ và phản hồi? | Simulation ≠ notification thật |
-| **Sustained operation duration** | Hệ thống duy trì ổn định sau phục hồi | Một request pass không đủ |
-| **Return-to-normal quality** | Khả năng failback/rollback có dữ liệu nhất quán | Có thể chưa thuộc phạm vi exercise |
-| **Evidence coverage** | Bao nhiêu claims có test/evidence đúng scope? | Nhiều file không bằng bằng chứng tốt |
+| **Observed RTO** | Time until business flows meet requirements | Depends on agreed start/end marks |
+| **Observed RPO/data-loss window** | Data missing at recovery point | Does not replace transaction-level integrity |
+| **Time to decision** | Speed of BCP/DR activation | Fast yet wrong decisions have no value |
+| **Time to communicate** | Time to approved, delivered notice | Drafts are not delivered notices |
+| **Restore reliability** | Share of restore jobs/tests succeeding | Must verify usability and scope |
+| **Business transaction success** | Priority flows passing acceptance | Test fixtures represent bounded scope |
+| **Data reconciliation completeness** | Transactions/objects reconciled | Missing inventory skews metrics |
+| **Security control retention** | Authn/authz/TLS/IAM/audit remain enforced | Do not rely solely on "enabled" settings |
+| **Dependency readiness** | IdP, queues, DB, DNS, secrets operational | One ready component does not cover the workflow |
+| **Manual intervention/error** | Unautomated steps and mistakes | Distinguish human error from design gaps |
+| **Communication reachability** | Stakeholders/owners reached and responded? | Simulation ≠ live notification |
+| **Sustained operation duration** | System stays stable post-recovery | One passing request is insufficient |
+| **Return-to-normal quality** | Consistent failback/rollback capability | May sit outside exercise scope |
+| **Evidence coverage** | How many claims have scoped tests/evidence? | Many files do not equal good evidence |
 
-### 21.4. Đo workload theo giai đoạn
+### 21.4. Staged Workload Measurement
 
-Một vùng phục hồi có thể đáp ứng vài request thử nhưng không đủ capacity cho giờ thi. Exercise cần xác định mức tải **phù hợp và an toàn**: số học viên đồng thời giả, tốc độ submissions, queue backlog, latency và error rate. Không dùng traffic flood trên production hoặc bên thứ ba để “chứng minh” peak capacity nếu chưa được phép.
+A recovered region may serve a handful of smoke requests yet collapse under exam load. Exercises need **safe, representative load targets**: synthetic concurrent students, submission rates, queue lag, latency, and errors. Never flood production or third parties to "prove" peak capacity without explicit permission.
 
-### 21.5. Đừng làm đẹp kết quả
+### 21.5. Do Not Sugarcoat Results
 
-Nếu RTO đạt nhưng RPO thất bại, kết luận không phải “DR đạt 100%”. Nếu database restore thành công nhưng không thể đăng nhập hoặc authorization bị sai, business continuity chưa được chứng minh. **Một mục tiêu đạt không bù tự động cho một security invariant bị vi phạm.**
+If RTO passes while RPO fails, the conclusion is not "100% DR pass." If DB restores succeed while logins fail or authorization breaks, business continuity is unproven. **Passing one target never automatically offsets a violated security invariant.**
 
-## 22. Thu thập bằng chứng để tạo assurance case
+## 22. Collecting Evidence to Build an Assurance Case
 
-Một exercise có giá trị audit khi bên thứ ba có thể thấy **mục tiêu đã đặt, cách thử, điều gì thực sự xảy ra, ai quyết định, kết quả, giới hạn và việc khắc phục**.
+An exercise carries audit value when a third party can trace **targets, test methods, what actually happened, decision makers, results, limitations, and remediation**.
 
-### 22.1. Các loại evidence
+### 22.1. Evidence Types
 
-| Loại | Ví dụ |
+| Type | Examples |
 |---|---|
-| **Planning evidence** | BIA version, exercise charter, approval, scope, MSEL |
+| **Planning evidence** | BIA version, exercise charter, approvals, scope, MSEL |
 | **Decision evidence** | Incident/BCP command log, approvals, decision timestamps |
-| **Technical change evidence** | IaC, config revision, cloud audit, deployment IDs |
-| **Runtime state** | DB recovery point, image digest, infrastructure identity, routing |
+| **Technical change evidence** | IaC, config revisions, cloud audits, deployment IDs |
+| **Runtime state** | DB recovery point, image digests, infra identities, routing |
 | **Data integrity evidence** | Checkpoints, ACK IDs, record reconciliation, checksums |
 | **Security test evidence** | Positive/negative authz/IAM/TLS tests, audit delivery |
-| **Performance/availability evidence** | End-to-end transaction timing, SLO, queue lag |
-| **Communication evidence** | Exercise message draft, approval, receipt/ack |
-| **Third-party evidence** | Simulated/provider response, dependency owner and escalation |
+| **Performance/availability evidence** | End-to-end transaction timings, SLOs, queue lag |
+| **Communication evidence** | Exercise draft messages, approvals, receipts/acks |
+| **Third-party evidence** | Simulated/provider responses, dependency owners and escalation |
 | **Evaluation evidence** | Observer notes, scored objectives, limitations, safety events |
-| **Improvement evidence** | AAR, findings, corrective actions, retest outcome |
+| **Improvement evidence** | AAR, findings, corrective actions, retest outcomes |
 
-### 22.2. Evidence quality attributes
+### 22.2. Evidence Quality Attributes
 
-- **Relevance:** liên quan trực tiếp tới claim cần chứng minh.
-- **Provenance:** biết nguồn, identity công cụ/người thu và phương pháp.
-- **Integrity:** có dấu vết sửa đổi, lưu trữ và hash/signature phù hợp.
-- **Freshness:** khớp release, config, dữ liệu và thời điểm exercise.
-- **Completeness:** bao phủ service/tenant/region/actor đã đặt trong scope.
-- **Repeatability:** có test fixture và điều kiện đủ tái kiểm tra.
-- **Independence:** reviewer phù hợp với mức risk; không chỉ tin “developer nói pass”.
-- **Confidentiality:** evidence không làm lộ credentials, đề thi hoặc PII thật.
-- **Uncertainty:** ghi rõ phần chưa thử, mô phỏng, hoặc không đo được.
-- **Decision traceability:** gắn với approval, owner và remediation.
+- **Relevance:** ties directly to the claim being proven.
+- **Provenance:** known source, collector/operator identity, and method.
+- **Integrity:** change history, secure storage, and appropriate hashes/signatures.
+- **Freshness:** matches current releases, configs, data, and exercise date.
+- **Completeness:** covers scoped services, tenants, regions, and actors.
+- **Repeatability:** fixtures and conditions allow re-verification.
+- **Independence:** reviewer matches risk level; never rely solely on "developer says pass."
+- **Confidentiality:** evidence never leaks credentials, exam content, or real PII.
+- **Uncertainty:** documents untested, simulated, or unmeasured elements.
+- **Decision traceability:** links to approvals, owners, and remediation.
 
-### 22.3. Mẫu evidence record
+### 22.3. Sample Evidence Record
 
 ```yaml
 evidence_id: "EV-BC-DEMO-008-01"
@@ -1036,206 +1036,206 @@ review:
   reviewed_at: "<UTC-timestamp>"
 ```
 
-Đây là **schema minh họa**. Các giá trị trong dấu ngoặc và outcome không thể tự biến thành bằng chứng đã chạy. Khi thực hành phải lưu actual results, không sao chép `PASS` giả.
+This is an **illustrative schema**. Placeholders and outcomes do not turn into executed evidence on their own. In practice, store actual outcomes rather than copying fake `PASS` statuses.
 
-### 22.4. Claim, argument, evidence và limitation
+### 22.4. Claim, Argument, Evidence, and Limitation
 
 ```text
-GOAL: Nộp bài thi được duy trì/khôi phục đúng mục tiêu trong scenario S
+GOAL: Exam submission sustained/recovered per targets in scenario S
  |
- +-- CLAIM A: Quyết định kích hoạt BCP/DR đúng thẩm quyền
- |     +-- EVIDENCE: Decision log, escalation, approval
+ +-- CLAIM A: BCP/DR activation decision properly authorized
+ |     +-- EVIDENCE: Decision log, escalation, approvals
  |
- +-- CLAIM B: Các dependencies phục hồi đủ cho business flow
+ +-- CLAIM B: Dependencies recovered sufficiently for business flow
  |     +-- EVIDENCE: Runtime identity, DB readiness, network/IdP tests
  |
- +-- CLAIM C: Luồng nộp bài đạt RTO trong phạm vi thử
- |     +-- EVIDENCE: Timestamps của synthetic end-to-end transactions
+ +-- CLAIM C: Submission flow met RTO within test scope
+ |     +-- EVIDENCE: Timestamps of synthetic end-to-end transactions
  |
- +-- CLAIM D: Data integrity/RPO được đánh giá theo checkpoint
+ +-- CLAIM D: Data integrity/RPO assessed against checkpoints
  |     +-- EVIDENCE: Restore point, committed ACK IDs, reconciliation
  |
- +-- CLAIM E: Authentication/authorization và audit không suy yếu
+ +-- CLAIM E: Authentication/authorization and auditing stayed intact
  |     +-- EVIDENCE: Negative/positive tests, log-delivery checks
  |
- +-- CLAIM F: Communication và governance hoạt động
+ +-- CLAIM F: Communications and governance operated
        +-- EVIDENCE: Contact tree exercise, decision/message receipts
  |
- +-- ASSUMPTIONS: Staging fixture phản ánh một phần production topology
- +-- LIMITATIONS: Không đo live peak production load hoặc provider outage thật
+ +-- ASSUMPTIONS: Staging fixtures mirror portions of production topology
+ +-- LIMITATIONS: Did not measure live peak production load or real vendor outage
 ```
 
-### 22.5. Giới hạn của screenshot và log đơn lẻ
+### 22.5. Limits of Isolated Screenshots and Logs
 
-Screenshot “all pods running” là observed Kubernetes state; không phải proof app nộp bài được. Log `restore job completed` không chứng minh dữ liệu đúng. Message “DR activated” không chứng minh approved decision hoặc recipients nhận thông tin. **Evidence phải đi cùng một assertion cụ thể và method phù hợp**.
+A screenshot of "all pods running" shows Kubernetes state, not exam-submission capability. A log saying `restore job completed` does not prove data accuracy. A message saying "DR activated" does not prove approved decisions or recipient delivery. **Evidence must match a specific assertion and method.**
 
-## 23. Case study: diễn tập mất region vào giờ thi
+## 23. Case Study: Regional Outage Exercise During Exam Hours
 
-### 23.1. Kịch bản
+### 23.1. Scenario
 
-Nền tảng có region A (primary) và region B (recovery). Để diễn tập **không làm gián đoạn người dùng thật**, nhóm tạo một tenant thử và môi trường isolated staging phản ánh các critical dependencies. Một số quyết định về provider outage được mô phỏng bằng inject; các thành phần DB restore, API workflow và authorization được chạy thật trong vùng thử.
+The platform has Region A (primary) and Region B (recovery). To drill **without disrupting real users**, the team builds a test tenant and an isolated staging environment mirroring critical dependencies. Some vendor-outage decisions are simulated via injects; DB restores, API workflows, and authorization run live in the test environment.
 
-**BIA targets giả định cho bài tập:**
+**Hypothetical BIA targets for this exercise:**
 
-- Business RTO cho chức năng nộp bài: **60 phút**.
-- RPO mục tiêu cho tập dữ liệu thử: **5 phút**.
-- Mọi bài thi đã ACK phải được đối soát; trường hợp thiếu phải được xác định và xử lý theo policy.
-- Không cho phép cross-tenant data access sau recovery.
-- Audit security events và communication flow phải hoạt động trong scope.
+- Business RTO for submission: **60 minutes**.
+- Target RPO for test dataset: **5 minutes**.
+- All ACKed exams must reconcile; missing ones must be identified and handled per policy.
+- Zero cross-tenant access permitted post-recovery.
+- Audit security events and comms flows must work in scope.
 
-Các giá trị là **mục tiêu giáo dục**, không đại diện yêu cầu của một tổ chức thật.
+Values are **educational targets**, not real organizational mandates.
 
-### 23.2. Timeline minh họa với quan sát
+### 23.2. Illustrative Timeline with Observations
 
-| Mốc thực nghiệm giả định | Diễn biến | Evidence |
+| Hypothetical Observed Mark | Event | Evidence |
 |---|---|---|
-| 09:00 | Controller đánh dấu bắt đầu scenario outage | Approved exercise trigger |
-| 09:04 | On-call xác nhận và mở bridge | Alert acknowledgement/incident log |
-| 09:10 | Incident commander quyết định activate DR | Decision + authorization |
-| 09:16 | Team phát hiện secondary thiếu permission đọc secret | IAM denied event |
-| 09:25 | Cấp quyền đúng scope qua quy trình được duyệt; kiểm chứng | IAM change + effective test |
-| 09:35 | Database restore xong nhưng chưa đối soát dữ liệu | Restore report |
-| 09:43 | Secondary API đáp ứng readiness | Kubernetes/API runtime state |
-| 09:48 | Synthetic student hoàn tất business submission workflow | End-to-end test |
-| 09:51 | Reconciliation cho thấy recovery point cuối ở 08:53 | Checkpoint/DB comparison |
-| 09:55 | Negative test tenant isolation đạt trong fixtures | Authorization test |
-| 10:02 | Đội truyền thông hoàn thành exercise message approval | Message approval + receipt |
-| 10:08 | Evaluator kết luận từng objective, mở findings | Signed evaluation/AAR draft |
+| 09:00 | Controller marks outage scenario start | Approved exercise trigger |
+| 09:04 | On-call acknowledges and opens bridge | Alert acknowledgement / incident log |
+| 09:10 | Incident commander approves DR activation | Decision + authorization |
+| 09:16 | Team finds secondary lacks secret-read permission | IAM denied event |
+| 09:25 | Scoped permission granted via approved workflow; verified | IAM change + effective test |
+| 09:35 | Database restore finishes, data not yet reconciled | Restore report |
+| 09:43 | Secondary API meets readiness | Kubernetes/API runtime state |
+| 09:48 | Synthetic student completes submission workflow | End-to-end test |
+| 09:51 | Reconciliation shows latest recovery point at 08:53 | Checkpoint / DB comparison |
+| 09:55 | Negative tenant isolation test passes on fixtures | Authorization test |
+| 10:02 | Comms team completes exercise message approval | Message approval + receipt |
+| 10:08 | Evaluator scores each objective, opens findings | Signed evaluation / AAR draft |
 
-### 23.3. Đánh giá đúng
+### 23.3. Accurate Assessment
 
-**RTO:** nếu đo từ 09:00 đến lúc business workflow hoạt động 09:48, observed recovery là 48 phút và **đạt mục tiêu RTO 60 phút trong staging scenario đã thử**.
+**RTO:** measuring from 09:00 until business workflow succeeds at 09:48, observed recovery is 48 minutes, **meeting the 60-minute RTO within the tested staging scenario**.
 
-**RPO:** nếu recovery point 08:53 so với disruption lúc 09:00 và dữ liệu nằm trong mô hình thử, age của recovery point là 7 phút, **không đạt mục tiêu RPO 5 phút**. Cần tiếp tục kiểm tra các giao dịch đã ACK, không chỉ nhìn mức 7 phút.
+**RPO:** recovery point 08:53 vs. 09:00 disruption yields 7 minutes of data age under test assumptions, **failing the 5-minute RPO target**. Must further audit ACKed transactions rather than looking only at 7 minutes.
 
-**Security:** test tenant isolation trên một tập fixtures đạt; điều này **chưa chứng minh tất cả tenants, API versions hoặc production configuration an toàn**.
+**Security:** tenant isolation passed on test fixtures; this **does not prove all tenants, API versions, or production config are secure**.
 
-**Communication:** approval ở 10:02 chứng minh một phần decision flow, nhưng nếu mục tiêu yêu cầu recipient thật nhận và acknowledge mà không có evidence, communication objective chỉ có thể ghi **PARTIAL/NOT_VERIFIED**.
+**Communication:** approval at 10:02 proves part of the decision flow, yet if targets require recipient delivery and acknowledgement without evidence, mark communication **PARTIAL/NOT_VERIFIED**.
 
-**Kết luận tổng:** exercise đạt một số objectives và phát hiện các gaps quan trọng. **Không kết luận “DR PASS toàn diện”** vì RPO fail và một số phạm vi chưa được kiểm chứng.
+**Overall conclusion:** the drill met some objectives and exposed important gaps. **Never conclude "Full DR PASS"** since RPO failed and parts of scope remain unverified.
 
-### 23.4. Những findings được mở
+### 23.4. Opened Findings
 
-| Finding | Root cause giả định | Priority cần đánh giá | Action |
+| Finding | Hypothetical Root Cause | Priority to Assess | Action |
 |---|---|---|---|
-| **BC-F01** | IAM role secondary thiếu quyền secret theo design | High nếu cản trở RTO | Fix IaC/identity dependency, retest |
-| **BC-F02** | Recovery point vượt RPO mục tiêu | Theo dữ liệu/ACK impact | Rà soát replication/backup, integrity testing |
-| **BC-F03** | Recipient acknowledgement chưa có evidence | Theo yêu cầu communication | Thử delivery/ack trong kênh kiểm soát |
-| **BC-F04** | API v1 và peak load chưa nằm trong test scope | Assurance coverage gap | Bổ sung test hoặc nêu limitation được duyệt |
-| **BC-F05** | Kết quả idempotency sau queue replay chưa quan sát | Potential duplicate effects | Thêm stateful replay test |
+| **BC-F01** | Secondary IAM role missing secret permission per design | High if blocking RTO | Fix IaC/identity dependency, retest |
+| **BC-F02** | Recovery point exceeds target RPO | Based on data/ACK impact | Review replication/backup, integrity testing |
+| **BC-F03** | Recipient acknowledgement lacks evidence | Per comms requirement | Test delivery/ack in controlled channel |
+| **BC-F04** | API v1 and peak load excluded from test scope | Assurance coverage gap | Add tests or log approved limitation |
+| **BC-F05** | Queue replay idempotency unobserved | Potential duplicate effects | Add stateful replay tests |
 
-Mỗi finding cần owner, due date, acceptance criteria, evidence và risk decision. Không “đóng” chỉ vì mọi người đã trao đổi trong debrief.
+Every finding needs an owner, due date, acceptance criteria, evidence, and risk decision. Never "close" just because participants discussed it in a debrief.
 
-### 23.5. Câu hỏi evaluator đặt sau sự kiện
+### 23.5. Questions Evaluators Ask Post-Event
 
-- Tại sao không phát hiện thiếu secret permission trước exercise?
-- Secondary IAM policy có được quản lý bằng IaC và review cùng primary không?
-- 09:48 service “usable” nghĩa là nộp bài end-to-end hay chỉ API trả 2xx?
-- Những ACK nào nằm trong 08:53–09:00, có bị thiếu và có thể đối soát không?
-- Có người đã dùng quyền break-glass không? Quyền đã được thu hồi?
-- Có những failed/unknown transactions nào cần giải thích cho học viên?
-- Nếu scenario xảy ra trong production, peak load/IdP/vendor khác biệt thế nào?
-- Bằng chứng nào thực sự chứng minh security controls không bị bỏ qua?
+- Why wasn't the missing secret permission caught before the drill?
+- Are secondary IAM policies managed in IaC and reviewed alongside primary?
+- Does "usable" at 09:48 mean end-to-end exam submission or merely API 2xx?
+- Which ACKs fell between 08:53 and 09:00, are any missing, and can they reconcile?
+- Did anyone use break-glass rights? Were they revoked?
+- Which failed/unknown transactions need explanation to learners?
+- If this occurred in production, how would peak load/IdP/vendors differ?
+- What evidence truly proves security controls were not bypassed?
 
-### 23.6. Lưu ý về quyền riêng tư và dữ liệu
+### 23.6. Privacy and Data Notes
 
-Không nên lấy điểm thi hoặc bài làm thật của học viên để kiểm tra bằng cách khôi phục vào một môi trường staging thông thường. Dùng synthetic fixtures; nếu yêu cầu dữ liệu thật vì đặc tính kỹ thuật, phải có môi trường được phê duyệt và bảo vệ dữ liệu tương đương theo tổ chức.
+Do not restore real student grades or answers into standard staging environments for drills. Use synthetic fixtures; if real data is technically unavoidable, use approved environments with equivalent enterprise data protections.
 
-## 24. Runbook tổ chức continuity exercise
+## 24. Runbook for Organizing a Continuity Exercise
 
-Runbook cho **exercise** cần tách khỏi runbook cho **incident thật**: có nhãn, test identities, controller authority và stop conditions. Ví dụ bên dưới mô tả công việc cần có, không chứa thao tác phá vỡ môi trường live.
+An **exercise** runbook must stay separate from a **live incident** runbook: tagged, using test identities, controller authority, and stop conditions. Below outlines necessary tasks without destructive live steps.
 
-### 24.1. Giai đoạn 1 — Pre-exercise
+### 24.1. Phase 1 — Pre-Exercise
 
-1. Xác định sponsor, business owner, director và safety officer.
-2. Lấy BIA/baseline, RTO/RPO cùng danh sách workflows quan trọng.
-3. Chọn kịch bản có threat/failure assumptions rõ ràng.
-4. Thiết lập scope và xác nhận các resources nằm trong quyền diễn tập.
-5. Soạn charter, MSEL, inject scripts, evaluation worksheets.
-6. Chuẩn bị synthetic users, test data, checkpoints và evidence repository.
-7. Kiểm tra contact tree, escalation, break-glass và third-party coordination.
-8. Xác nhận access permissions, rollback plan và hệ thống giám sát.
-9. Có approval và readiness gate cho mức tác động kỹ thuật.
-10. Brief controllers/evaluators về an toàn, bảo mật thông tin và sự cố thật.
+1. Designate sponsor, business owner, director, and safety officer.
+2. Pull BIA/baselines, RTO/RPO, and critical workflows.
+3. Choose scenario with explicit threat/failure assumptions.
+4. Set scope and verify resources are authorized for drilling.
+5. Draft charter, MSEL, inject scripts, and evaluation worksheets.
+6. Prepare synthetic users, test data, checkpoints, and evidence repository.
+7. Check contact tree, escalation, break-glass, and third-party coordination.
+8. Confirm access permissions, rollback plan, and monitoring.
+9. Obtain approvals and pass readiness gate for technical impact level.
+10. Brief controllers/evaluators on safety, data security, and real incidents.
 
-### 24.2. Giai đoạn 2 — Conduct
+### 24.2. Phase 2 — Conduct
 
-1. Ghi starting state và phiên bản triển khai/config.
-2. Director công bố bắt đầu exercise, nhắc rõ “EXERCISE”.
-3. Controller đưa inject theo MSEL, có ghi actual timestamps.
-4. Players thực hiện decisions/communications/technical tests trong scope.
-5. Evaluators ghi **thực tế quan sát** mà không chỉ đánh giá trí nhớ người chơi.
-6. Safety officer theo dõi stop conditions và real incident triggers.
-7. Thu technical logs/test evidence có redaction và provenance.
-8. Kiểm tra business positive/negative flows, data integrity và security invariants.
-9. Ghi deviations khỏi kế hoạch, điều gì không chạy, lý do.
-10. Director chốt thời điểm kết thúc, phục hồi test resources đúng trạng thái an toàn.
+1. Record baseline state and deployed/config versions.
+2. Director declares exercise start, emphasizing `EXERCISE`.
+3. Controller delivers injects per MSEL, recording actual timestamps.
+4. Players execute decisions/comms/technical tests within scope.
+5. Evaluators record **actual observations** rather than players' intentions.
+6. Safety officer monitors stop conditions and real-incident triggers.
+7. Collect technical logs/test evidence with redaction and provenance.
+8. Run positive/negative business flows, data integrity, and security invariants.
+9. Log deviations from plan, what failed to run, and why.
+10. Director marks end time and returns test resources safely.
 
-### 24.3. Giai đoạn 3 — Immediate debrief
+### 24.3. Phase 3 — Immediate Debrief
 
-- Mỗi vai trò nêu gì đã hoạt động và điều gì gây chậm trễ.
-- Tách evidence của từng mục tiêu với nhận định/phỏng đoán.
-- Ghi các điều bất ngờ: dependency thiếu, quyền không có, runbook sai, data gap.
-- Không dùng debrief làm buổi quy trách nhiệm cá nhân.
-- Xác định các findings cần xử lý ngay nếu ảnh hưởng tới production risk.
+- Each role shares what worked and what caused delays.
+- Separate objective evidence from opinions/speculation.
+- Note surprises: missing dependencies, permissions, stale runbooks, data gaps.
+- Never turn debriefs into personal blame sessions.
+- Flag findings requiring urgent remediation if they expose live production risk.
 
-### 24.4. Giai đoạn 4 — Formal evaluation và improvement
+### 24.4. Phase 4 — Formal Evaluation and Improvement
 
-1. Consolidate timeline, evidence và test results.
-2. Chấm từng objective theo tiêu chí đã định.
-3. Phân loại gaps: people, process, technology, vendor, data hoặc security.
-4. Xác định root causes, ảnh hưởng và khả năng tái diễn.
-5. Gắn owner, priority, corrective action, due date.
-6. Xác định temporary safeguards nếu gap có risk hiện tại.
-7. Trình sponsor/risk owner phê duyệt kết quả và xử lý residual risk.
-8. Cập nhật BCP, DRP, architecture, runbook và training.
-9. Lập kế hoạch retest, không tự đánh dấu closed sau khi sửa tài liệu.
-10. Ghi bài học và phạm vi chưa thử cho lần tiếp theo.
+1. Consolidate timelines, evidence, and test outcomes.
+2. Score each objective against defined criteria.
+3. Categorize gaps: people, process, technology, vendor, data, or security.
+4. Identify root causes, impacts, and recurrence likelihood.
+5. Assign owners, priorities, corrective actions, and due dates.
+6. Establish temporary safeguards if a gap carries live risk.
+7. Submit results and residual risk handling to sponsor/risk owner.
+8. Update BCP, DRP, architecture, runbooks, and training.
+9. Schedule retests; never mark closed on doc updates alone.
+10. Document lessons and untested scope for the next cycle.
 
-### 24.5. Mẫu tiến trình an toàn
+### 24.5. Safe Workflow Template
 
 ```mermaid
 flowchart TD
     B["BIA + exercise objectives"] --> CH["Charter, scope, MSEL, approval"]
     CH --> READY{"Readiness/safety gate PASS?"}
-    READY -->|Không| TTX["Chuyển tabletop hoặc bổ sung preparation"]
+    READY -->|No| TTX["Pivot to tabletop or add prep"]
     TTX --> CH
-    READY -->|Có| START["Bắt đầu exercise + capture baseline"]
-    START --> INJ["Controller inject / authorized technical steps"]
-    INJ --> OBS["Observe business, security, data, communications"]
-    OBS --> SAFE{"Có stop condition/real incident?"}
-    SAFE -->|Có| STOP["Pause/abort/IR escalation; preserve evidence"]
-    SAFE -->|Không| EV["Evaluate objectives"]
+    READY -->|Yes| START["Start exercise + capture baseline"]
+    START --> INJ["Controller injects / authorized technical steps"]
+    INJ --> OBS["Observe business, security, data, comms"]
+    OBS --> SAFE{"Stop condition / real incident?"}
+    SAFE -->|Yes| STOP["Pause/abort/IR escalate; preserve evidence"]
+    SAFE -->|No| EV["Evaluate objectives"]
     STOP --> EV
     EV --> AAR["AAR + corrective action plan"]
     AAR --> FIX["Remediation + owner + retest"]
     FIX --> B
 ```
 
-## 25. After-Action Report (AAR) và hồ sơ kết quả
+## 25. After-Action Report (AAR) and Outcome Records
 
-**AAR** không nên chỉ là bản tường thuật “diễn tập thành công”. Nó phải cho biết **mục tiêu nào đạt, bằng chứng nào hỗ trợ, điều gì không đạt, vì sao và phải thay đổi gì**.
+An **AAR** must not be a generic narrative saying "exercise succeeded." It must show **which objectives passed, what evidence backs them, what failed, why, and what changes follow**.
 
-### 25.1. Cấu trúc AAR
+### 25.1. AAR Structure
 
-| Phần | Nội dung |
+| Section | Content |
 |---|---|
-| **Executive summary** | Scope, kịch bản, kết luận có giới hạn |
-| **Objectives and BIA references** | Business/security outcomes và targets |
-| **Exercise method** | Tabletop, functional, technical, parallel hay live |
-| **Authorization/safety** | Phê duyệt, excluded resources, stop conditions |
-| **Participants** | Roles, contact tree, observers và external parties |
-| **Scenario/MSEL** | Injects đã dùng, thay đổi và những bước chỉ mô phỏng |
-| **Chronology** | Actual vs simulated timestamps, decisions/actions |
+| **Executive summary** | Scope, scenario, scoped conclusions |
+| **Objectives and BIA references** | Business/security outcomes and targets |
+| **Exercise method** | Tabletop, functional, technical, parallel, or live |
+| **Authorization/safety** | Approvals, excluded resources, stop conditions |
+| **Participants** | Roles, contact tree, observers, and external parties |
+| **Scenario/MSEL** | Injects used, changes, and simulated-only steps |
+| **Chronology** | Actual vs. simulated timestamps, decisions/actions |
 | **Results per objective** | PASS/FAIL/PARTIAL/INCONCLUSIVE/NOT_TESTED |
 | **Technical evidence** | Restore logs, runtime state, business flows, data checkpoints |
 | **Business/security impact** | Availability, data integrity, privacy, tenant isolation |
-| **Findings/root causes** | Weaknesses, confidence và priority |
-| **Corrective actions** | Owner, deadline, acceptance criteria và retest |
-| **Assumptions/limitations** | Những gì kết luận không bao phủ |
-| **Approvals and retention** | Reviewers, decision, nơi lưu chứng cứ |
+| **Findings/root causes** | Weaknesses, confidence, and priorities |
+| **Corrective actions** | Owners, deadlines, acceptance criteria, and retests |
+| **Assumptions/limitations** | What conclusions do not cover |
+| **Approvals and retention** | Reviewers, decisions, evidence location |
 
-### 25.2. AAR YAML minh họa
+### 25.2. Illustrative AAR YAML
 
 ```yaml
 report_id: "AAR-BC-DEMO-008"
@@ -1284,78 +1284,78 @@ review:
   decision: "PARTIAL_NOT_FULLY_ASSURED"
 ```
 
-**Tất cả kết quả trên là giả định** để học cách báo cáo trung thực; không phải record của hệ thống thật.
+**All results above are hypothetical** to teach honest reporting, not real system records.
 
-### 25.3. Rủi ro của AAR quá lạc quan
+### 25.3. Risk of Overly Optimistic AARs
 
-Nếu toàn bộ người tham gia nói “mọi thứ ổn” nhưng không có dữ liệu RPO hoặc restore test, kết luận không được phép nâng lên technical assurance. Nếu exercise chỉ kiểm một region staging, AAR không được nói “global production DR fully verified”. Ghi giới hạn chính xác là **điểm mạnh của đánh giá có trách nhiệm**, không phải thất bại.
+If participants say "everything went fine" without RPO data or restore tests, never elevate conclusions to technical assurance. If a drill covered only one staging region, the AAR must not claim "global production DR fully verified." Stating exact limits is **a strength of responsible assessment**, not a failure.
 
-## 26. Đánh giá mức độ đạt và quản lý những phần chưa kiểm chứng
+## 26. Scoring Attainment and Managing Unverified Scope
 
-### 26.1. Bộ trạng thái rõ ràng
+### 26.1. Clear Status Taxonomy
 
-| Trạng thái | Khi sử dụng | Không được diễn giải là |
+| Status | When Used | Must Not Be Interpreted As |
 |---|---|---|
-| **PASS_VERIFIED** | Đã thử trong scope, quan sát đáp ứng acceptance criteria và có evidence | Tất cả scenarios/production đều đạt |
-| **PARTIAL** | Một số bước đạt nhưng còn phụ thuộc/phạm vi chưa đạt hoặc chưa kiểm | PASS đầy đủ |
-| **FAIL** | Kết quả thực tế vi phạm tiêu chí đặt trước | Chỉ là “diễn tập không vui” |
-| **INCONCLUSIVE** | Test lỗi, thiếu evidence hoặc outcome không thể kết luận | PASS vì không thấy lỗi |
-| **NOT_TESTED** | Chưa thực hiện objective hoặc ngoài phạm vi | Không tồn tại rủi ro |
-| **SIMULATED_ONLY** | Chỉ thảo luận/quyết định giả lập, không chạy bước kỹ thuật | Technical recovery verified |
-| **ABORTED_FOR_SAFETY** | Dừng theo stop condition | Tất cả objectives tự động fail/pass |
-| **APPROVED_DEVIATION** | Sai lệch đã có risk decision đúng thẩm quyền | Control đã đạt yêu cầu gốc |
-| **RETEST_PENDING** | Có thay đổi khắc phục, chưa kiểm chứng lại | Closed |
-| **RETEST_VERIFIED** | Sau sửa đã đạt lại trên scope được xác định | Không còn cần monitoring |
+| **PASS_VERIFIED** | Tested in scope, observations pass acceptance criteria with evidence | All scenarios/production pass |
+| **PARTIAL** | Some steps pass while dependent scope fails or remains untested | Full PASS |
+| **FAIL** | Actual outcome breaches predefined criteria | Merely an "unpleasant drill" |
+| **INCONCLUSIVE** | Test broke, missing evidence, or indeterminate outcome | PASS because no errors seen |
+| **NOT_TESTED** | Objective unexecuted or out of scope | Zero risk |
+| **SIMULATED_ONLY** | Verbal/simulated decisions without running technical steps | Technical recovery verified |
+| **ABORTED_FOR_SAFETY** | Halted per stop conditions | All objectives automatically fail/pass |
+| **APPROVED_DEVIATION** | Variance covered by authorized risk decision | Control met original target |
+| **RETEST_PENDING** | Fix applied, not yet re-verified | Closed |
+| **RETEST_VERIFIED** | Post-fix retest passes within defined scope | Monitoring no longer needed |
 
-Một cuộc exercise có thể có nhiều outcomes khác nhau cho nhiều objectives. **Trạng thái của từng objective quan trọng hơn một nhãn tổng “SUCCESS”.**
+One exercise can yield multiple outcomes across objectives. **Per-objective statuses matter more than a single overall "SUCCESS" label.**
 
-### 26.2. Scoring theo evidence, không chấm theo ấn tượng
+### 26.2. Evidence-Based Scoring Rather Than Impressions
 
-Một rubric đơn giản có thể đánh giá:
+A simple rubric evaluates:
 
-- **People:** đúng người, đúng quyền, backup personnel có thể thay.
-- **Process:** decision tree, escalation và communications có hiệu lực.
-- **Technology:** restore/failover theo method đã duyệt.
-- **Data:** RPO, integrity, reconciliation và ownership đạt.
-- **Security:** authn/authz/IAM/TLS/audit không suy yếu.
-- **Business:** minimum acceptable workflows hoạt động trong giới hạn.
-- **Evidence:** thông tin có nguồn gốc, timeline và scope rõ.
+- **People:** right roles, right access, alternates capable of stepping in.
+- **Process:** decision trees, escalation, and comms effective.
+- **Technology:** restore/failover matches approved methods.
+- **Data:** RPO, integrity, reconciliation, and ownership met.
+- **Security:** authn/authz/IAM/TLS/audit uncompromised.
+- **Business:** minimum acceptable workflows operate within limits.
+- **Evidence:** sourced, timestamped, and clearly scoped.
 
-Mỗi lĩnh vực nên có **tiêu chí đạt riêng**, không lấy điểm trung bình che một failure nghiêm trọng. Ví dụ điểm cao ở communications không bù cho việc mất các bài thi đã ACK hoặc trả dữ liệu sai tenant.
+Each domain needs **individual pass criteria**—never average scores to mask a critical failure. High comms marks do not offset losing ACKed exams or leaking cross-tenant data.
 
-### 26.3. Không coi một cuộc abort vì an toàn là bằng chứng xấu về con người
+### 26.3. Do Not Treat a Safety Abort as Human Failure
 
-Nếu safety officer phát hiện có thể chạm dữ liệu production ngoài scope và dừng drill, đó có thể là **safety control hoạt động đúng**. Nhưng recovery objective chưa chạy thì vẫn NOT_TESTED. Kết quả nên tách “safety process passed” và “technical recovery not assessed”.
+If a safety officer catches potential impact on out-of-scope production data and stops the drill, that may prove **safety controls worked**. Yet unexecuted recovery objectives stay `NOT_TESTED`. Separate "safety process passed" from "technical recovery not assessed."
 
-### 26.4. Cách ghi unknown trong AAR
+### 26.4. Documenting Unknowns in the AAR
 
-Ví dụ:
+Example:
 
-> “Tại thời điểm kết thúc, không có evidence cho thấy region dự phòng có thể xử lý đúng lượng bài thi đồng thời của production. Staging đã pass với traffic thử giới hạn. Capacity objective ở peak production được ghi NOT_TESTED, có owner đánh giá bằng kế hoạch performance exercise riêng.”
+> "At closure, no evidence exists that the standby region can sustain full concurrent production exam load. Staging passed under bounded synthetic traffic. Peak production capacity is recorded `NOT_TESTED`, assigned to an owner via a dedicated performance exercise plan."
 
-Đây là cách bảo đảm **assurance claim không rộng hơn evidence**.
+This keeps **assurance claims no broader than supporting evidence**.
 
-## 27. Corrective actions, retest và chương trình diễn tập liên tục
+## 27. Corrective Actions, Retests, and Continuous Exercise Programs
 
-Một exercise chỉ có ý nghĩa dài hạn khi phát hiện được chuyển thành thay đổi cụ thể và kiểm chứng lại.
+An exercise holds long-term value only when findings drive concrete fixes and re-verification.
 
-### 27.1. Phân loại root cause
+### 27.1. Root Cause Categories
 
-| Loại gap | Ví dụ | Cải tiến |
+| Gap Type | Example | Improvement |
 |---|---|---|
-| **People** | Chỉ một người biết thủ tục chuyển region | Training, succession và cross-skill |
-| **Process** | Không rõ khi nào quyết định activate DR | Decision matrix, authority, runbook |
-| **Architecture** | IdP/KMS là single point of failure ngoài giả định | Dependency redesign, approved fallback |
-| **Configuration** | Secondary IAM thiếu/nhầm quyền | IaC + effective permission tests |
-| **Data** | Restore point vượt RPO | Replication/backup design và reconciliation |
-| **Application** | Job replay tạo duplicate PDF | Idempotency, transactional outbox, tests |
-| **Security** | Degraded mode bỏ qua authorization | Fail-safe design, negative tests |
-| **Observability** | Không biết thứ tự sự kiện và mất dữ liệu | Audit/schema/correlation cải tiến |
-| **Communications** | Contact list sai, message thiếu approval | Contact tree test, templates |
-| **Vendor dependency** | Third-party contact ngoài giờ không có | Contract/SLA escalation và fallback |
-| **Exercise governance** | Scenario gây rủi ro ngoài scope | Readiness gate và safety review |
+| **People** | Only one person knows region-cutover steps | Training, succession, and cross-skilling |
+| **Process** | Unclear when to activate DR | Decision matrices, authority, runbooks |
+| **Architecture** | IdP/KMS is an unassumed SPOF | Dependency redesign, approved fallbacks |
+| **Configuration** | Secondary IAM missing/wrong permissions | IaC + effective-permission tests |
+| **Data** | Restore point exceeds RPO | Replication/backup design and reconciliation |
+| **Application** | Job replay creates duplicate PDFs | Idempotency, transactional outbox, tests |
+| **Security** | Degraded mode skips authorization | Fail-safe design, negative tests |
+| **Observability** | Event order and data loss unclear | Audit/schema/correlation improvements |
+| **Communications** | Stale contact list, unapproved messages | Contact-tree drills, templates |
+| **Vendor dependency** | Missing after-hours third-party contact | Contract/SLA escalation and fallbacks |
+| **Exercise governance** | Scenario threatens out-of-scope systems | Readiness gates and safety reviews |
 
-### 27.2. Mẫu corrective action record
+### 27.2. Sample Corrective Action Record
 
 ```yaml
 action_id: "CAP-BC-DEMO-002"
@@ -1387,240 +1387,240 @@ evidence: []
 residual_risk_decision: "<authorized-risk-owner-review>"
 ```
 
-Một corrective action **chưa được đóng** khi source đã được sửa nếu chưa có evidence retest và owner phê duyệt theo policy.
+A corrective action **is not closed** upon merging a fix without retest evidence and owner approval per policy.
 
-### 27.3. Đặt acceptance criteria ngay khi mở finding
+### 27.3. Setting Acceptance Criteria When Opening Findings
 
-**Yếu:** “Nâng cấp database DR.”
+**Weak:** "Upgrade DR database."
 
-**Tốt hơn:** “Trong test scenario đã duyệt, khôi phục database tới recovery point phù hợp RPO, đối soát tất cả synthetic acknowledged submissions theo rule, xác nhận application workflows và negative tenant-access tests; lưu logs và timestamps đủ tái đánh giá.”
+**Better:** "In the approved test scenario, restore database to a recovery point meeting RPO, reconcile all synthetic acknowledged submissions per rules, verify app workflows and negative tenant-access tests; retain re-verifiable logs and timestamps."
 
-### 27.4. Diễn tập lại theo nguyên tắc tăng trưởng
+### 27.4. Incremental Exercise Progression
 
-Một chu kỳ cải tiến có thể là:
+An improvement cycle can follow:
 
-1. Tabletop xác nhận người, quyền và quy trình.
-2. Component restore drill kiểm tra backup/key/data.
-3. Functional exercise kiểm tra communications và operational coordination.
-4. End-to-end staging scenario kiểm tra business flows.
-5. Limited live test được phê duyệt khi đủ an toàn và cần thiết.
-6. Follow-up exercise tập trung vào những findings trước đó.
+1. Tabletop confirming people, permissions, and procedures.
+2. Component restore drill checking backups/keys/data.
+3. Functional exercise testing communications and operational coordination.
+4. End-to-end staging scenario testing business flows.
+5. Approved limited live test when safe and necessary.
+6. Follow-up exercise focused on prior findings.
 
-Không cần chạy mọi mức trong mỗi kỳ. Lịch chọn theo rủi ro, thay đổi kiến trúc, sự kiện thật và khả năng chịu rủi ro vận hành.
+Every tier need not run every period. Schedule by risk, architectural change, real incidents, and operational risk appetite.
 
-### 27.5. Các trigger cần diễn tập/đánh giá lại
+### 27.5. Triggers for Re-Exercising / Re-Assessing
 
-- Đưa service/region/tenant mới vào production.
-- Thay identity provider, KMS, network topology hoặc database replication.
-- Chuyển workflow sync thành async queue/worker hoặc đổi semantics ACK.
-- Thay backup retention, PITR, service tier hoặc nhà cung cấp.
-- Thay yêu cầu RTO/RPO trong BIA hoặc chuẩn nghĩa vụ với khách hàng.
-- Incident thật phát hiện runbook thiếu.
-- Một drill gần nhất FAIL/INCONCLUSIVE hoặc có corrective action chưa verify.
-- Thay những cá nhân chủ chốt, on-call schedule hay vendor contacts.
-- Các policy/security controls mới có thể ảnh hưởng degraded mode.
+- Launching new production services, regions, or tenants.
+- Changing identity provider, KMS, network topology, or database replication.
+- Converting sync workflows to async queues/workers or changing ACK semantics.
+- Changing backup retention, PITR, service tiers, or vendors.
+- Changing BIA RTO/RPO requirements or customer commitments.
+- Real incidents revealing runbook gaps.
+- Recent FAIL/INCONCLUSIVE drill or unverified corrective actions.
+- Turnover in key roles, on-call schedules, or vendor contacts.
+- New policies/security controls impacting degraded mode.
 
-### 27.6. Tổ chức lịch chương trình
+### 27.6. Program Scheduling
 
-Lịch diễn tập phải theo **rủi ro và nguồn lực**, không có tần suất duy nhất cho tất cả hệ thống. Ví dụ một chương trình có thể định kỳ xem contact tree, chạy restore test và tổ chức một scenario end-to-end khi có thay đổi lớn. Business owner phê duyệt scope, không chỉ SRE tự chọn một workload dễ thử.
+Exercise schedules must reflect **risk and resources**, with no single frequency fitting all systems. Programs may periodically test contact trees, run restore drills, and run end-to-end scenarios upon major changes. Business owners approve scope rather than letting SRE pick only easy-to-test workloads.
 
-### 27.7. Thay đổi tài liệu không thay thế retest
+### 27.7. Document Edits Do Not Replace Retests
 
-Cập nhật BCP ghi “không quên secret manager khi failover” không chứng minh lần sau có quyền/khóa cần thiết. Cần **test thực tế hoặc simulation tương ứng với claim** và lưu evidence. Lessons learned chỉ tạo giá trị khi trở thành controls/skills có thể quan sát.
+Adding "do not forget secret manager on failover" to the BCP does not prove keys/permissions exist next time. Run **actual tests or simulations matching the claim** and archive evidence. Lessons learned generate value only as observable controls and skills.
 
-## 28. Những sai lầm thường gặp trong continuity exercise
+## 28. Common Mistakes in Continuity Exercises
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | Avoidance |
 |---|---|---|
-| Chỉ tổ chức họp, tuyên bố đã test DR | Không có evidence khôi phục hệ thống | Phân biệt tabletop và technical drill |
-| BIA không cập nhật | Exercise kiểm một dịch vụ ít quan trọng | Chọn objectives từ business impact |
-| RTO tính từ lúc bắt đầu restore thay vì mốc được duyệt | Báo đạt giả | Định nghĩa timestamp đầu/cuối trước |
-| RPO dùng timestamp backup mà bỏ transaction ACK | Mất bài đã xác nhận không được phát hiện | Reconcile business transaction IDs |
-| Thấy Pod `Running` là kết luận service phục hồi | Dependency/authorization có thể lỗi | End-to-end business transaction probes |
-| Restore thành công nhưng không kiểm data integrity | Data sai/corrupt vẫn được phục vụ | Checkpoints, counts, ownership và domain invariants |
-| Thử trên production không có safety plan | Tạo sự cố thật | Scope approval, stop conditions, isolated tests |
-| Không phân biệt inject mô phỏng với live fault | Kết luận đo thời gian sai | Actual vs simulated timeline |
-| Dùng quyền admin chung cho mọi người chơi | Che IAM/break-glass failure | Role-based exercise và access evidence |
-| Bỏ IdP/KMS/DNS khỏi dependency map | Secondary cluster lên nhưng app không chạy | Business service map xuyên layers |
-| Nới lỏng TLS/authz để đạt RTO | Availability đạt nhưng security fail | Positive/negative security invariants |
-| Không xét queue in-flight/replay | Duplicate/missing jobs và dữ liệu | Idempotency + reconciliation test |
-| Failover thành công nhưng không có failback plan | Dữ liệu phân kỳ, không rõ write leader | Fencing/failback và data ownership |
-| Chỉ kiểm một tenant/role | Bỏ sót cross-tenant defect | Role × tenant × object fixtures |
-| Chỉ đo availability, bỏ communications | Người dùng nhận thông tin sai/trễ | Contact tree, approval, receipt tests |
-| Gửi thông điệp diễn tập thiếu nhãn | Gây hoang mang, incident giả | EXERCISE-only channels và recipient list |
-| Không có người chịu trách nhiệm dừng | Fault injection vượt scope | Director/safety officer và abort triggers |
-| Không có observer độc lập | Dựa vào cảm giác người chơi | Evidence-based evaluation |
-| AAR chỉ khen, không ghi vấn đề | Không có cải tiến thực | Root cause, findings, owner, retest |
-| Gắn `PASS` cho test chưa chạy | Sai assurance claim | INCONCLUSIVE/NOT_TESTED |
-| Đóng finding sau PR merge | Chưa chứng minh runtime hiệu lực | Retest trên đúng release/config |
-| Dùng SLA provider làm bằng chứng DR khách hàng | Shared-responsibility gap | Customer-specific recovery evidence |
-| Copy dữ liệu học viên thật vào staging | Lộ PII/đề thi | Synthetic fixtures, data controls |
-| Diễn tập quá dễ hoặc lặp mãi một kịch bản | Không phát hiện rủi ro mới | Risk-based scenarios và maturity plan |
-| Không cập nhật plan sau sự cố thật | Runbook dần lỗi thời | Change-driven review và repeated exercise |
+| Holding a meeting and claiming "DR tested" | Zero system recovery evidence | Separate tabletops from technical drills |
+| Stale BIA | Drilling low-priority services | Drive targets from business impact |
+| Measuring RTO from restore start rather than approved mark | False passes | Define start/end timestamps upfront |
+| Using backup timestamps while ignoring ACKed transactions | Unnoticed loss of confirmed submissions | Reconcile business transaction IDs |
+| Treating Pod `Running` as service recovery | Dependencies/authz may be broken | End-to-end business transaction probes |
+| Restoring without checking data integrity | Serving corrupt/wrong data | Checkpoints, counts, ownership, domain invariants |
+| Testing production without safety plans | Causes real outages | Scope approvals, stop conditions, isolated tests |
+| Mixing simulated injects with live faults | Skewed timing conclusions | Actual vs. simulated timelines |
+| Giving shared admin rights to all players | Masks IAM/break-glass failures | Role-based drills and access evidence |
+| Omitting IdP/KMS/DNS from dependency maps | Standby cluster boots yet app fails | Multi-layer business service maps |
+| Relaxing TLS/authz to hit RTO | Availability passes while security fails | Positive/negative security invariants |
+| Ignoring queue in-flight/replay | Duplicate/missing jobs and data | Idempotency + reconciliation tests |
+| Passing failover without a failback plan | Divergent data, unclear write leader | Fencing/failback and data ownership |
+| Testing only one tenant/role | Misses cross-tenant defects | Role × tenant × object fixtures |
+| Measuring availability while omitting comms | Users get wrong/late guidance | Contact tree, approval, receipt tests |
+| Sending drill alerts without labels | Triggers panic and false incidents | `EXERCISE`-only channels and recipient lists |
+| No stop-authority owner | Fault injection breaches scope | Director/safety officer and abort triggers |
+| No independent observers | Relies on player impressions | Evidence-based evaluation |
+| AARs only praise without logging issues | Zero real improvement | Root causes, findings, owners, retests |
+| Marking `PASS` on unrun tests | False assurance claims | `INCONCLUSIVE`/`NOT_TESTED` |
+| Closing findings on PR merge | Unproven runtime effectiveness | Retest on target release/config |
+| Using vendor SLAs as customer DR evidence | Shared-responsibility gaps | Customer-specific recovery evidence |
+| Copying real student data into staging | Exposes PII/exams | Synthetic fixtures, data controls |
+| Drills too easy or endlessly repeating one scenario | Misses emerging risks | Risk-based scenarios and maturity plans |
+| Not updating plans after real incidents | Runbooks grow stale | Change-driven reviews and repeat drills |
 
-### 28.1. Chương trình trưởng thành không phải chương trình “luôn PASS”
+### 28.1. A Mature Program Is Not One That "Always Passes"
 
-Một exercise phát hiện lỗ hổng nghiêm trọng **trước sự cố thật** có thể là kết quả rất giá trị. Mục tiêu của assurance không phải giấu failures để báo cáo đẹp, mà là **nhận diện điểm yếu, giảm risk và có chứng cứ việc khắc phục đạt hiệu lực**.
+A drill uncovering severe gaps **before a real incident** is highly valuable. Assurance aims not to hide failures for rosy reports, but to **surface weaknesses, reduce risk, and verify remediation effectiveness**.
 
-### 28.2. Khi failure cần escalation ngay
+### 28.2. When Failures Require Immediate Escalation
 
-Nếu diễn tập phát hiện một rủi ro production hiện hữu như backup không restore được, IAM quá rộng hoặc quyền vượt tenant, không nên giữ lại tới kỳ audit định kỳ. Phải đánh giá và xử lý theo mức độ rủi ro, có owner và incident/security escalation khi phù hợp.
+If a drill uncovers a live production exposure—such as unrestorable backups, overly broad IAM, or cross-tenant leaks—do not defer until the next audit cycle. Triage and remediate by risk severity, with owners and incident/security escalation as needed.
 
-## 29. Checklist và bài tập thực hành
+## 29. Checklists and Applied Exercise
 
-### 29.1. Checklist trước exercise
+### 29.1. Pre-Exercise Checklist
 
-- [ ] Business sponsor và risk owner đã phê duyệt mục tiêu, mức tác động?
-- [ ] BIA, service priorities, RTO/RPO và minimum service level còn phù hợp?
-- [ ] Scope rõ environment, account, region, tenant, services, users?
-- [ ] Đã chọn loại hình tabletop/functional/technical/live đúng mức rủi ro?
-- [ ] Có threat/failure scenario và các giả định đủ cụ thể?
-- [ ] Có exercise director, facilitator, evaluator, safety officer?
-- [ ] MSEL/injects có expected actions và evidence cần thu?
-- [ ] Danh sách liên hệ, roles, break-glass và authority được kiểm tra?
-- [ ] Có test fixtures, checkpoint IDs và data minimization?
-- [ ] Có observability, audit logs, test result store và thời gian chuẩn?
-- [ ] Có backup/rollback, stop conditions và real-incident escalation?
-- [ ] Có danh sách excluded resources và provider/third-party constraints?
+- [ ] Business sponsor and risk owner approved objectives and impact tiers?
+- [ ] BIA, service priorities, RTO/RPO, and minimum service levels still valid?
+- [ ] Scope clearly defines environment, accounts, regions, tenants, services, users?
+- [ ] Format (tabletop/functional/technical/live) matches risk level?
+- [ ] Threat/failure scenario and assumptions sufficiently specific?
+- [ ] Exercise director, facilitator, evaluator, and safety officer assigned?
+- [ ] MSEL/injects define expected actions and evidence to capture?
+- [ ] Contact lists, roles, break-glass, and authorities verified?
+- [ ] Test fixtures, checkpoint IDs, and data minimization prepared?
+- [ ] Observability, audit logs, evidence store, and time sync ready?
+- [ ] Backups/rollback, stop conditions, and real-incident escalation defined?
+- [ ] Excluded resources and third-party constraints listed?
 
-### 29.2. Checklist trong exercise
+### 29.2. During-Exercise Checklist
 
-- [ ] Đã ghi baseline state, source version và start time?
-- [ ] Đã ghi sự kiện nào simulated và thao tác nào thực thi?
-- [ ] Decision/approval và người thực hiện có timestamps?
-- [ ] Có đo thời gian khôi phục tới business flow, không chỉ infrastructure?
-- [ ] Có lưu recovery point, data checkpoints và ACK reconciliation?
-- [ ] Positive và negative security tests cùng được thực hiện?
-- [ ] Còn tenant isolation, TLS, IAM và audit đúng policy?
-- [ ] Queue replay/idempotency và duplicated events được kiểm tra nếu áp dụng?
-- [ ] DNS/client routing, IdP, KMS và third-party dependencies được xem?
-- [ ] Communication approved/delivered/acknowledged theo mục tiêu?
-- [ ] Monitoring collector, logs và alert routes còn hoạt động?
-- [ ] Stop conditions và tác động tới người dùng thật được theo dõi?
+- [ ] Baseline state, source versions, and start time recorded?
+- [ ] Simulated events distinguished from executed technical actions?
+- [ ] Decisions/approvals and actors timestamped?
+- [ ] Recovery duration measured to business flows, not infra alone?
+- [ ] Recovery points, data checkpoints, and ACK reconciliation saved?
+- [ ] Positive and negative security tests both run?
+- [ ] Tenant isolation, TLS, IAM, and auditing remain compliant?
+- [ ] Queue replay/idempotency and duplicate events checked if applicable?
+- [ ] DNS/client routing, IdP, KMS, and third-party links verified?
+- [ ] Comms approved/delivered/acknowledged per targets?
+- [ ] Monitoring collectors, logs, and alert routes active?
+- [ ] Stop conditions and real-user impact continuously watched?
 
-### 29.3. Checklist sau exercise
+### 29.3. Post-Exercise Checklist
 
-- [ ] Test resources đã trở về trạng thái an toàn hoặc có approved handoff?
-- [ ] Actual vs simulated timestamps được phân biệt?
-- [ ] AAR chấm từng mục tiêu PASS/FAIL/PARTIAL/INCONCLUSIVE/NOT_TESTED?
-- [ ] RTO/RPO đo theo method đã duyệt và nêu giới hạn?
-- [ ] Data integrity, authorization và communication findings được ghi rõ?
-- [ ] Evidence có provenance, integrity, access, retention và redaction?
-- [ ] Có root cause, owner, risk, corrective action, due date và retest?
-- [ ] Đã cập nhật BCP/DRP, dependency map, runbook và training?
-- [ ] Residual risks/exceptions được phê duyệt hoặc escalated đúng thẩm quyền?
-- [ ] Có lịch follow-up exercise để chứng minh các fixes đã hiệu lực?
+- [ ] Test resources returned to safe state or handed off with approval?
+- [ ] Actual vs. simulated timestamps separated?
+- [ ] AAR scores every objective PASS/FAIL/PARTIAL/INCONCLUSIVE/NOT_TESTED?
+- [ ] RTO/RPO measured per approved method with stated limitations?
+- [ ] Data integrity, authorization, and communication findings logged?
+- [ ] Evidence has provenance, integrity, access control, retention, and redaction?
+- [ ] Root causes, owners, risks, corrective actions, due dates, and retests assigned?
+- [ ] BCP/DRP, dependency maps, runbooks, and training updated?
+- [ ] Residual risks/exceptions approved or escalated properly?
+- [ ] Follow-up exercises scheduled to verify fixes?
 
-### 29.4. Bài tập tình huống cho người học
+### 29.4. Learner Case Exercise
 
-Giả sử nền tảng học tập đa tenant có **hai cloud regions**, với primary PostgreSQL, asynchronous replica hoặc backup ở region dự phòng, Java/Spring Boot APIs, IdP, Redis, queue, object storage và Kubernetes workers. Business owner yêu cầu:
+Suppose a multi-tenant learning platform spans **two cloud regions**, with primary PostgreSQL, async replica/backups in standby, Java/Spring Boot APIs, IdP, Redis, queues, object storage, and Kubernetes workers. The business owner requires:
 
-- RTO nộp bài thi là **45 phút**.
-- RPO mục tiêu dữ liệu nộp bài là **2 phút**.
-- Không được mất bài thi đã có server acknowledgement mà không phát hiện, đối soát và xử lý theo quy định.
-- Dữ liệu tenant A/B phải luôn được cô lập, kể cả trong degraded mode.
-- Nếu gián đoạn kéo dài, hỗ trợ khách hàng phải có thông tin đã duyệt.
+- Exam submission RTO: **45 minutes**.
+- Submission data RPO target: **2 minutes**.
+- No server-acknowledged exam submissions lost without detection, reconciliation, and policy handling.
+- Tenant A/B isolation maintained even in degraded mode.
+- Customer support has approved updates if disruption persists.
 
-Trong tabletop kết hợp staging drill, có các injects:
+During a hybrid tabletop + staging drill, injects occur:
 
-1. Region A bị mô phỏng mất DB và load balancer.
-2. Bản secondary báo replication lag 4 phút.
-3. IdP vẫn còn nhưng không thể lấy JWKs mới trong một thời gian.
-4. Một worker CronJob đã dùng image version cũ.
-5. Queue có 120 messages giả, trong đó 15 in-flight chưa ACK.
-6. Secondary thiếu một KMS grant để đọc backup.
-7. Người duyệt kích hoạt DR đang nghỉ, deputy chưa được kiểm tra quyền.
-8. API phục hồi với health `UP` sau 25 phút, nhưng chức năng nộp bài end-to-end chỉ thành công sau 52 phút.
-9. Một negative test cross-tenant download nhận unexpected `200` trong recovery cluster.
-10. Communications team đã soạn message nhưng chưa có delivery receipt.
+1. Region A simulates loss of DB and load balancer.
+2. Secondary reports 4-minute replication lag.
+3. IdP stays up yet fails to serve fresh JWKs temporarily.
+4. A worker CronJob uses an older image version.
+5. Queue holds 120 synthetic messages, 15 in-flight un-ACKed.
+6. Secondary lacks a KMS grant to read backups.
+7. DR activation approver is on leave; deputy permissions untested.
+8. API health returns `UP` after 25 minutes, yet end-to-end submission succeeds only at 52 minutes.
+9. A negative cross-tenant download test returns unexpected `200` in the recovery cluster.
+10. Comms team drafted messages yet holds no delivery receipt.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Nêu sự khác biệt giữa continuity objective và một technical health check.
-2. Xác định các risk scenarios và business dependencies trong tình huống.
-3. Lập bảng BIA scope, RTO/RPO và minimum acceptable capabilities.
-4. Phân loại từng inject là governance, technology, data, security hay communications issue.
-5. Tính observed RTO theo business workflow và đánh giá có đạt 45 phút không.
-6. Đánh giá replication lag 4 phút với RPO 2 phút, giải thích tại sao cần ACK reconciliation.
-7. Đưa ra immediate safety/containment action nếu phát hiện cross-tenant `200` trong staging.
-8. Phân tích deputy/authority gap và cách khắc phục không cấp admin vĩnh viễn.
-9. Đề xuất cách kiểm tra KMS grant đúng scope, không tắt encryption.
-10. Thiết kế test queue replay để phát hiện duplicate/missing jobs mà không tác động dữ liệu thật.
-11. Nêu cách quản lý CronJob/image digest cũ và điều kiện khi nào có thể dùng được.
-12. Lập MSEL bổ sung ba injects để kiểm tra vendor communication và failback.
-13. Viết một assurance claim giới hạn đúng scope cho recovered API và tenant isolation.
-14. Chấm các objectives theo PASS/FAIL/PARTIAL/INCONCLUSIVE/NOT_TESTED, giải thích bằng evidence.
-15. Lập bảng `finding → root cause → owner → action → acceptance criteria → retest`.
-16. Xác định thông tin nào được phép thông báo tới nhà trường trong lúc còn RPO/authorization uncertainty.
-17. Đề xuất một tabletop, một technical drill và một follow-up test trong quý tiếp theo theo risk.
-18. Viết đoạn AAR executive summary khoảng 150–200 từ, phân biệt failures và limitations.
+1. Explain the difference between continuity objectives and technical health checks.
+2. Identify risk scenarios and business dependencies here.
+3. Build a BIA scope, RTO/RPO, and minimum acceptable capabilities table.
+4. Classify each inject as governance, technology, data, security, or communications.
+5. Compute observed business-workflow RTO and assess against 45 minutes.
+6. Evaluate 4-minute replication lag against 2-minute RPO; explain ACK reconciliation.
+7. Specify immediate safety/containment actions upon seeing cross-tenant `200` in staging.
+8. Analyze the deputy/authority gap and fixes without standing admin access.
+9. Propose how to verify scoped KMS grants without disabling encryption.
+10. Design queue replay tests catching duplicate/missing jobs without touching live data.
+11. Explain managing old CronJob/image digests and when they may run safely.
+12. Draft three extra MSEL injects testing vendor comms and failback.
+13. Write a properly scoped assurance claim for recovered API and tenant isolation.
+14. Score objectives as PASS/FAIL/PARTIAL/INCONCLUSIVE/NOT_TESTED backed by evidence.
+15. Build a `finding → root cause → owner → action → acceptance criteria → retest` table.
+16. Define what can be communicated to schools while RPO/authz remain uncertain.
+17. Propose one tabletop, one technical drill, and one follow-up test next quarter by risk.
+18. Write a 150–200 word AAR executive summary distinguishing failures and limitations.
 
-### 29.5. Gợi ý tự đánh giá bài tập
+### 29.5. Exercise Self-Assessment Hints
 
-**RTO 52 phút không đạt mục tiêu 45 phút** dù API trả `UP` ở phút 25. **Lag 4 phút không đạt ngưỡng RPO 2 phút** trên giả định metric phản ánh recovery point; phải đối soát ACK IDs trước khi kết luận dữ liệu mất hay không. Một response `200` cho cross-tenant access là **security control failure trong test scope**, không thể “đạt continuity” vì hệ thống đã online. Không dùng việc soạn message để báo đã communication thành công; phải phân biệt approval và delivery.
+**A 52-minute RTO misses the 45-minute target** even though API health turned `UP` at minute 25. **4-minute lag misses the 2-minute RPO** assuming the metric reflects recovery point; reconcile ACK IDs before concluding data loss. A `200` response on cross-tenant access is a **security control failure in test scope**—you cannot claim "continuity met" merely because systems are online. Never cite drafted messages as successful communications; separate approval from delivery.
 
-## 30. Câu hỏi tự ôn tập, ghi nhớ và tài liệu tham khảo
+## 30. Self-Study Questions, Takeaways, and References
 
-### 30.1. Câu hỏi tự ôn tập
+### 30.1. Review Questions
 
-1. Continuity exercise là gì và đem lại giá trị assurance nào?
-2. BCP, DRP và incident response khác nhau ở mục tiêu chính nào?
-3. Vì sao có backup chưa chứng minh đáp ứng RTO và RPO?
-4. MTPD/MAO được dùng thế nào trong BIA và liên hệ với RTO?
-5. RTO khác RPO ở đơn vị đo và điểm kết thúc ra sao?
-6. Tại sao giao dịch đã được server ACK có thể yêu cầu kiểm soát chặt hơn cách nhìn RPO bằng timestamp?
-7. Một tabletop có thể chứng minh và không thể chứng minh điều gì?
-8. Những trường hợp nào nên dùng component restore drill trước live failover?
-9. MSEL/inject khác exercise charter như thế nào?
-10. Vì sao cần phân biệt simulated timeline với actual recovery timestamps?
-11. Nhóm nào phải được tham gia ngoài SRE và DBA?
-12. Readiness gate cần kiểm tra yếu tố nào trước một live technical exercise?
-13. Stop condition và real-incident trigger khác nhau ra sao?
-14. Vì sao việc dừng exercise đúng lúc có thể là bằng chứng về safety control?
-15. DNS TTL có đủ để kết luận traffic chuyển region trong thời gian mục tiêu không?
-16. Những single points of failure nào có thể nằm ngoài Kubernetes cluster?
-17. Vì sao pod `Running` hoặc health `UP` không bảo đảm business continuity?
-18. Degraded mode có thể tạm hoãn chức năng nào, và security invariants nào không được tự bỏ?
-19. Vì sao replication không thay thế backup/PITR cho mọi loại mất dữ liệu?
-20. Một restore test cần kiểm tra những gì để chứng minh data integrity?
-21. Queue at-least-once và replay có thể làm mất hoặc nhân đôi business effects như thế nào?
-22. Điều kiện nào quyết định failback an toàn khi primary region hồi phục?
-23. IAM, TLS, IdP và KMS cần được xác minh thế nào khi recovery?
-24. Vì sao phải test quyền trên đối tượng/tenant sau DR, không chỉ kiểm tra login?
-25. Những mốc nào cần có để đo observed recovery duration đúng cách?
-26. Một event “restore succeeded” chứng minh và không chứng minh điều gì?
-27. Vì sao provider SLA không thay evidence DR của khách hàng?
-28. AAR phải trình bày ra sao khi RTO đạt nhưng RPO fail?
-29. Một corrective action khi nào được phép đóng?
-30. Khi nào cần tổ chức continuity exercise lại sau thay đổi kiến trúc hoặc incident?
+1. What is a continuity exercise, and what assurance value does it provide?
+2. How do BCP, DRP, and incident response differ in primary goals?
+3. Why do existing backups not prove RTO and RPO compliance?
+4. How is MTPD/MAO used in BIA, and how does it relate to RTO?
+5. How do RTO and RPO differ in units and endpoints?
+6. Why might server-acknowledged transactions demand tighter controls than timestamp-based RPO?
+7. What can a tabletop prove, and what can it not prove?
+8. When should component restore drills precede live failovers?
+9. How does an MSEL/inject differ from an exercise charter?
+10. Why separate simulated timelines from actual recovery timestamps?
+11. Which groups beyond SRE and DBAs must participate?
+12. What must readiness gates verify before a live technical exercise?
+13. How do stop conditions differ from real-incident triggers?
+14. Why can stopping an exercise on time serve as evidence of safety controls?
+15. Does DNS TTL suffice to prove traffic shifts regions on target?
+16. Which single points of failure can exist outside Kubernetes clusters?
+17. Why do `Running` Pods or `UP` health checks not guarantee business continuity?
+18. Which functions can degraded mode pause, and which security invariants cannot be dropped?
+19. Why does replication not replace backups/PITR for every data loss type?
+20. What must a restore test verify to prove data integrity?
+21. How can at-least-once queues and replays drop or duplicate business effects?
+22. What criteria govern safe failback when the primary region recovers?
+23. How should IAM, TLS, IdP, and KMS be verified during recovery?
+24. Why test object/tenant authorization after DR rather than logins alone?
+25. Which timestamps are needed to properly measure observed recovery duration?
+26. What does a "restore succeeded" event prove and fail to prove?
+27. Why does a vendor SLA not replace customer DR evidence?
+28. How must an AAR report when RTO passes yet RPO fails?
+29. When is a corrective action eligible for closure?
+30. When must continuity exercises re-run after architecture changes or incidents?
 
-### 30.2. Ghi nhớ
+### 30.2. Key Takeaways
 
-- **Continuity exercise kiểm chứng năng lực duy trì/khôi phục hoạt động nghiệp vụ**, không chỉ kiểm tra có tài liệu BCP hoặc backup.
-- **Business Impact Analysis** xác định hoạt động ưu tiên, thời gian chấp nhận được, RTO/RPO và dependencies; mục tiêu cần được business owner phê duyệt.
-- Tabletop, functional exercise, technical restore và live failover tạo **những loại bằng chứng khác nhau**; không chuyển kết quả mô phỏng thành claim kỹ thuật đã được xác minh.
-- Mỗi exercise cần **scenario, objectives, injects/MSEL, roles, authorization, safety boundaries, evaluation và stop conditions**.
-- **RTO phải đo tới khi business workflow đủ điều kiện hoạt động** theo định nghĩa, không chỉ khi máy chủ hoặc pod healthy; **RPO cần đối chiếu trạng thái dữ liệu và giao dịch ACK**.
-- Khả năng phục hồi phải bao phủ **con người, process, IdP, DNS, network, database, queue/worker, storage, IAM/KMS, communications và bên thứ ba**.
-- **Availability không được đạt bằng cách bỏ security controls**. Authentication, authorization, tenant isolation, TLS và audit cần được kiểm tra sau recovery.
-- **Bằng chứng tốt có thời gian, phạm vi, phương pháp, provenance, data integrity checks, limitations và người phê duyệt**.
-- Exercise phát hiện gaps là có giá trị nếu dẫn tới **After-Action Report, corrective actions, owner, deadline và retest**.
-- **Security assurance liên tục** yêu cầu cập nhật và diễn tập lại sau thay đổi lớn, sự cố thật hoặc khi biện pháp khắc phục cần chứng minh hiệu lực.
+- **Continuity exercises verify business maintenance/recovery capability**, not merely whether BCP docs or backups exist.
+- **Business Impact Analysis** defines priority activities, tolerable windows, RTO/RPO, and dependencies; targets require business owner approval.
+- Tabletops, functional exercises, technical restores, and live failovers yield **different evidence types**; never convert simulations into verified technical claims.
+- Every exercise needs **scenarios, objectives, injects/MSEL, roles, authorization, safety bounds, evaluation, and stop conditions**.
+- **RTO measures until business workflows meet operational criteria**, not just healthy servers/pods; **RPO reconciles data state and ACKed transactions**.
+- Recovery must cover **people, processes, IdP, DNS, networking, databases, queues/workers, storage, IAM/KMS, communications, and third parties**.
+- **Availability must never come at the expense of security controls.** Authentication, authorization, tenant isolation, TLS, and auditing require post-recovery testing.
+- **Strong evidence carries timestamps, scope, methods, provenance, data integrity checks, limitations, and approvers.**
+- Exercises uncovering gaps succeed when they drive **After-Action Reports, corrective actions, owners, deadlines, and retests**.
+- **Continuous security assurance** demands updating and re-exercising after major changes, real incidents, or when fixes require proof of effectiveness.
 
-### 30.3. Tài liệu tham khảo định hướng
+### 30.3. Guiding References
 
-- **ISO 22301 — Security and resilience — Business continuity management systems:** các yêu cầu về hệ thống quản lý continuity, năng lực và đánh giá.
-- **ISO 22313 — Guidance on the use of ISO 22301:** hướng dẫn ứng dụng quản lý business continuity.
-- **ISO 22398 — Guidelines for exercises:** tham khảo nguyên tắc thiết kế, triển khai và đánh giá diễn tập.
-- **ISO/IEC 27031 — Guidelines for information and communication technology readiness for business continuity:** vai trò của ICT readiness trong continuity.
-- **NIST SP 800-34 Rev. 1 — Contingency Planning Guide for Federal Information Systems:** BIA, kế hoạch dự phòng, testing/training/exercises và recovery.
-- **NIST SP 800-184 — Guide for Cybersecurity Event Recovery:** lập kế hoạch, cải tiến và phục hồi sau sự kiện an ninh mạng.
-- **NIST Cybersecurity Framework 2.0:** khung quản trị các chức năng Govern, Identify, Protect, Detect, Respond và Recover.
-- **NIST SP 800-53 và SP 800-53A:** các controls và phương pháp đánh giá bằng chứng liên quan contingency planning, incident response và security assurance.
-- **NIST SP 800-61 (phiên bản áp dụng) — Incident Response Guidance:** liên hệ IR, crisis decision và recovery, cần kiểm tra edition hiện hành.
-- **Kubernetes Documentation — Workloads, Storage, RBAC, NetworkPolicy và Probes:** hiểu các thành phần và giới hạn phục hồi của cluster.
-- **PostgreSQL Documentation — Backup and Restore, Continuous Archiving and PITR:** tham khảo backup/WAL/restore theo công nghệ, version và managed service.
-- **OWASP Application Security Verification Standard (ASVS):** kiểm tra authentication, authorization và data protection trên workflows sau recovery.
-- **Cloud provider Shared Responsibility, Disaster Recovery, Backup và Multi-Region Guidance:** hướng dẫn thuộc AWS, Azure, Google Cloud hoặc nhà cung cấp thực tế sử dụng.
+- **ISO 22301 — Security and resilience — Business continuity management systems:** BCMS requirements, capability, and evaluation.
+- **ISO 22313 — Guidance on the use of ISO 22301:** practical application guidance.
+- **ISO 22398 — Guidelines for exercises:** exercise design, execution, and evaluation principles.
+- **ISO/IEC 27031 — Guidelines for information and communication technology readiness for business continuity:** role of ICT readiness in continuity.
+- **NIST SP 800-34 Rev. 1 — Contingency Planning Guide for Federal Information Systems:** BIA, contingency plans, testing/training/exercises, and recovery.
+- **NIST SP 800-184 — Guide for Cybersecurity Event Recovery:** planning, improving, and recovering from cyber events.
+- **NIST Cybersecurity Framework 2.0:** Govern, Identify, Protect, Detect, Respond, and Recover framework.
+- **NIST SP 800-53 and SP 800-53A:** controls and evidence assessment methods for contingency planning, IR, and security assurance.
+- **NIST SP 800-61 (applicable edition) — Incident Response Guidance:** ties to IR, crisis decisions, and recovery; check current edition.
+- **Kubernetes Documentation — Workloads, Storage, RBAC, NetworkPolicy, and Probes:** understanding cluster recovery mechanics and limits.
+- **PostgreSQL Documentation — Backup and Restore, Continuous Archiving and PITR:** backup/WAL/restore mechanics by version and managed service.
+- **OWASP Application Security Verification Standard (ASVS):** verifying authentication, authorization, and data protection post-recovery.
+- **Cloud Provider Shared Responsibility, Disaster Recovery, Backup, and Multi-Region Guidance:** specific to AWS, Azure, Google Cloud, or actual providers used.
 
-Khi triển khai, cần đối chiếu phiên bản tiêu chuẩn, ràng buộc hợp đồng, dữ liệu và phạm vi được cấp quyền. **Một continuity exercise chỉ tạo bằng chứng đáng tin khi ghi rõ đã thử gì, mục tiêu nào đạt hay chưa đạt, giới hạn nào còn tồn tại và những cải tiến nào đã được kiểm chứng lại — không phải khi mọi người cùng đánh dấu “thành công”.**
+In practice, verify applicable standard versions, contractual terms, data rules, and authorized scopes. **A continuity exercise produces credible evidence only when it states exactly what was tested, which objectives passed or failed, what limitations remain, and which improvements were re-verified—never when everyone simply checks "success."**

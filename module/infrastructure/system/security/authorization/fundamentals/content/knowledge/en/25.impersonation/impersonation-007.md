@@ -1,33 +1,33 @@
-# Giới hạn hành động khi impersonation — Quyền hỗ trợ không phải toàn quyền người dùng
+# Restricting Actions During Impersonation — Support Authority Is Not Full User Authority
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định phân quyền phải xét **principal, action, resource và context**, kết hợp RBAC, ABAC, quyền cấp đối tượng, tenant và thực thi tại server. Chương **Impersonation** đề cập việc nhân viên hỗ trợ, quản trị viên hoặc một service được phép hoạt động trong **ngữ cảnh một người dùng khác**. Bài **Giới hạn hành động** tập trung vào rào chắn quan trọng: **mở phiên impersonation không đồng nghĩa được thực hiện mọi quyền của target**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization decisions must evaluate **principal, action, resource, and context**, combining RBAC, ABAC, object-level permissions, tenants, and server-side enforcement. The **Impersonation** chapter covers allowing support staff, administrators, or a service to operate within **another user's context**. The **Restricting Actions** lesson focuses on a critical guardrail: **opening an impersonation session does not mean permission to exercise all of the target's rights**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **actor thật**, **subject/target được impersonate**, **effective principal**, session và mục đích hỗ trợ; giữ được hai danh tính trong authorization và audit.
-2. Xây dựng **action allowlist**, mandatory deny và giới hạn theo **tenant, resource, field, thời gian, ticket, purpose**.
-3. Kết hợp quyền **impersonation.start** của actor, quyền của target trên resource và **action restriction** của phiên bằng chính sách fail closed.
-4. Ngăn leo thang quyền qua payment, credential, MFA, role assignment, export, webhook, file download, bulk API và background job.
-5. Thiết kế phiên ngắn hạn có khả năng revoke, chống nested impersonation, replay và đổi target/scope trái quyền.
-6. Dùng TypeScript, SQL, sơ đồ, audit, ma trận kiểm thử và bài tập để thực thi action restrictions ở PEP của server.
+1. Distinguish **real actor**, **impersonated subject/target**, **effective principal**, session, and support purpose; preserve both identities in authorization and auditing.
+2. Build an **action allowlist**, mandatory denies, and bounds by **tenant, resource, field, time, ticket, and purpose**.
+3. Combine the actor's **impersonation.start** permission, the target's permissions on the resource, and the session's **action restrictions** in a fail-closed policy.
+4. Prevent privilege escalation via payments, credentials, MFA, role assignment, exports, webhooks, file downloads, bulk APIs, and background jobs.
+5. Design short-lived, revocable sessions that prevent nested impersonation, replay, and unauthorized target/scope switching.
+6. Use TypeScript, SQL, diagrams, audits, test matrices, and exercises to enforce action restrictions at the server PEP.
 
-## 1. Impersonation giải quyết vấn đề gì?
+## 1. What Problem Does Impersonation Solve?
 
-Một nền tảng SaaS có tenant **north**. User **usr-an** báo lỗi hiển thị danh sách đơn hàng. Nhân viên hỗ trợ **sup-binh** được cấp quyền mở phiên impersonation 10 phút để tái hiện vấn đề mà user đang gặp.
+A SaaS platform has tenant **north**. User **usr-an** reports a bug displaying the order list. Support agent **sup-binh** is authorized to open a 10-minute impersonation session to reproduce the issue the user is experiencing.
 
-Một thiết kế yếu chỉ thay **currentUserId = usr-an** trong session rồi dùng toàn bộ quyền của usr-an. Khi đó support có thể vô tình hoặc cố ý:
+A weak design simply swaps **currentUserId = usr-an** in the session and exercises all of usr-an's permissions. Support could then accidentally or intentionally:
 
-- Phát hành thanh toán hoặc hoàn tiền, sửa thông tin ngân hàng.
-- Đổi email đăng nhập, mật khẩu, MFA hoặc tạo API token.
-- Cấp role admin, tạo share link, thêm integration/webhook.
-- Xuất toàn bộ dữ liệu nhạy cảm mà usr-an được xem.
-- Tạo job bất đồng bộ tiếp tục chạy khi phiên đã hết hạn.
+- Issue payments or refunds, modify bank account details.
+- Change login email, password, MFA, or create API tokens.
+- Grant admin roles, create share links, add integrations/webhooks.
+- Export all sensitive data that usr-an can view.
+- Create asynchronous jobs that continue running after the session expires.
 
-**Mục đích hỗ trợ là xem/tái hiện vấn đề trong phạm vi đã phê duyệt, không phải kế thừa không giới hạn mọi quyền của user.**
+**The goal of support is to view/reproduce an issue within an approved scope, not to inherit every permission of the user without limits.**
 
-Một phiên minh họa:
+An illustrative session:
 
 ~~~text
 actor = support:sup-binh
@@ -41,7 +41,7 @@ allowedActions = [
 ]
 expiresIn = 10 minutes
 
-orders.list               -> có thể PERMIT
+orders.list               -> may PERMIT
 orders.update             -> DENY
 payment.release           -> DENY
 account.mfa.disable       -> DENY
@@ -49,30 +49,30 @@ orders.export             -> DENY
 impersonation.extend      -> DENY
 ~~~
 
-Ngay cả khi usr-an có quyền **payment.release**, phiên impersonation support vẫn phải DENY action đó.
+Even if usr-an has **payment.release**, the support impersonation session must still DENY that action.
 
-### 1.1. Thuật ngữ
+### 1.1. Terminology
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| **Actor** | sup-binh | Principal thực đã xác thực và thao tác |
-| **Subject/target** | usr-an | User được mô phỏng trong phiên |
-| **Effective principal** | usr-an trong luồng đọc dữ liệu | Quyền user dùng làm đầu vào, không xóa danh tính actor |
-| **Impersonation session** | imp-903 | Quyền hỗ trợ được cấp có giới hạn, hết hạn và có thể thu hồi |
-| **Purpose/ticket** | TCK-2049 | Lý do nghiệp vụ được xác minh bởi server |
-| **Resource** | order-81 | Object thật đang được thao tác |
-| **PEP** | API/middleware server | Nơi từ chối/thực thi action |
-| **PDP/PIP/PAP** | Policy service, identity/resource source, policy administration | Quyết định, cung cấp thuộc tính và quản lý policy |
+| **Actor** | sup-binh | Real principal authenticated and performing the operation |
+| **Subject/target** | usr-an | User simulated within the session |
+| **Effective principal** | usr-an in data-reading flow | User permissions used as input, without erasing actor identity |
+| **Impersonation session** | imp-903 | Scoped support authorization, time-bounded and revocable |
+| **Purpose/ticket** | TCK-2049 | Server-verified business justification |
+| **Resource** | order-81 | Actual object being operated on |
+| **PEP** | API/server middleware | Where actions are denied/enforced |
+| **PDP/PIP/PAP** | Policy service, identity/resource source, policy administration | Evaluates decisions, supplies attributes, manages policies |
 
-**Một trường userId không đủ** cho impersonation nếu nó xóa danh tính actor thật khỏi log, kiểm tra và quyền thu hồi.
+**A single userId field is insufficient** for impersonation if it erases the real actor's identity from logs, checks, and revocation controls.
 
-### 1.2. Không yêu cầu mật khẩu hoặc OTP của target
+### 1.2. Never Request the Target's Password or OTP
 
-Hỗ trợ đúng cách không đòi nhân viên biết mật khẩu, MFA OTP, recovery code, refresh token hay session cookie của user. Actor xác thực bằng tài khoản riêng, rồi **server cấp context có giới hạn** cho một phiên được phê duyệt. Chia sẻ credential của target khiến khó truy cứu ai thực hiện action và khó thu hồi riêng quyền impersonation.
+Proper support does not require staff to know the user's password, MFA OTP, recovery codes, refresh tokens, or session cookies. The actor authenticates with their own account, and the **server issues a bounded context** for an approved session. Sharing target credentials makes it hard to attribute who acted and hard to revoke impersonation rights independently.
 
-## 2. Điều kiện để một action được PERMIT
+## 2. Conditions for an Action to Be PERMITTED
 
-Một cách mô tả:
+One way to express it:
 
 ~~~text
 PERMIT(actor, target, action, resource, context, session) ONLY IF
@@ -89,74 +89,74 @@ PERMIT(actor, target, action, resource, context, session) ONLY IF
   AND obligationsSatisfied(session, action, resource)
 ~~~
 
-Nhìn theo tập quyền:
+Viewed as permission sets:
 
 ~~~text
 Allowed under impersonation
-  ⊆ quyền hiện hành của target trên resource
-  ∩ hành động được session cho phép
-  ∩ phạm vi actor được phép hỗ trợ target
-  ∩ các điều kiện tenant/object/field/purpose/context
+  ⊆ target's current permissions on the resource
+  ∩ actions permitted by the session
+  ∩ scope actor is allowed to support for target
+  ∩ tenant/object/field/purpose/context conditions
   - mandatory DENY
 ~~~
 
-**Phạm vi actor được phép impersonate** khác với permission nghiệp vụ actor có khi dùng tài khoản riêng. Support có thể được cấp quyền **xem tóm tắt trong ngữ cảnh user** mà bình thường họ không có, nhưng chỉ theo chính sách hỗ trợ được duyệt và có data minimization. Ngược lại, actor có role admin không tự biến phiên support thành quyền admin.
+**The scope an actor may impersonate** differs from the business permissions the actor holds on their own account. Support may be granted permission to **view summaries in the user's context** that they normally lack, yet only under an approved support policy with data minimization. Conversely, an actor holding an admin role does not turn a support session into admin rights.
 
-### 2.1. Hai quyết định không thể gộp
+### 2.1. Two Decisions Cannot Be Merged
 
-**Quyết định A:** sup-binh có được **impersonation.start** với target usr-an trong tenant north cho ticket này không?
+**Decision A:** Is sup-binh allowed to **impersonation.start** with target usr-an in tenant north for this ticket?
 
-**Quyết định B:** trong phiên đã cấp, sup-binh có được thực hiện **orders.read_summary** hoặc **payment.release** trên object cụ thể không?
+**Decision B:** Within the issued session, is sup-binh allowed to perform **orders.read_summary** or **payment.release** on a specific object?
 
-Một PERMIT cho A **không bao gồm** PERMIT cho B. B vẫn phải kiểm tra tại server, theo từng request và đúng resource.
+A PERMIT for A **does not include** PERMIT for B. B must still be checked server-side, per request, against the exact resource.
 
-### 2.2. Quyền target là giới hạn trên
+### 2.2. Target Permissions Form the Upper Bound
 
-Nếu usr-an không được đọc order-99 ở tenant south, sup-binh cũng không được đọc order-99 qua phiên impersonation usr-an. Nếu usr-an có quyền cập nhật order nhưng phiên chỉ allow đọc, update vẫn DENY.
+If usr-an cannot read order-99 in tenant south, sup-binh cannot read order-99 via usr-an's impersonation session either. If usr-an has permission to update orders yet the session allows only reading, update remains DENIED.
 
-Muốn tra cứu dữ liệu mà target **không được phép** xem để hỗ trợ điều tra, phải có **permission/workflow điều tra riêng**, không giả danh target rồi vượt quyền target.
+Looking up data that the target **is not permitted** to view in order to assist an investigation requires a **separate investigation permission/workflow**, not impersonating the target and exceeding target rights.
 
-## 3. Phân loại hành động theo mức ảnh hưởng
+## 3. Classifying Actions by Impact Level
 
-Không thể dựa vào HTTP GET là an toàn, POST là nguy hiểm. Cần xét **semantics và dữ liệu được tiết lộ hay thay đổi**.
+You cannot assume HTTP GET is safe and POST is dangerous. Evaluate **semantics and what data is exposed or modified**.
 
-| Nhóm hành động | Ví dụ | Chính sách phiên support thông thường |
+| Action Category | Examples | Typical Support Session Policy |
 | --- | --- | --- |
-| **Read UI metadata** | menu.read, ui.preferences.read | Có thể allow đúng scope |
-| **Read summary** | orders.list, orders.read_summary | Có thể allow với projection |
-| **Read sensitive field** | payroll.salary.read, customer.private_note.read | DENY mặc định, trừ policy/data scope riêng |
-| **Search/filter** | customer.search, invoice.count | Chỉ allow khi tránh lộ count/facet/snippet |
-| **Low-risk UI action** | ui.layout.preview | Có thể allow dù dùng POST nếu không gây side effect đáng kể |
-| **Business mutation** | invoice.submit, order.update | DENY mặc định hoặc workflow riêng rõ |
-| **Destructive** | data.delete, tenant.close | Mandatory DENY trong phiên chuẩn |
-| **Finance** | payment.approve, payment.release, refund.issue | Mandatory DENY; giữ SoD |
-| **Identity/credential** | password.change, mfa.disable, api_key.create | Mandatory DENY; dùng quy trình xác minh user riêng |
+| **Read UI metadata** | menu.read, ui.preferences.read | May allow within scope |
+| **Read summary** | orders.list, orders.read_summary | May allow with projection |
+| **Read sensitive field** | payroll.salary.read, customer.private_note.read | DENY by default, absent dedicated policy/data scope |
+| **Search/filter** | customer.search, invoice.count | Allow only if avoiding count/facet/snippet leaks |
+| **Low-risk UI action** | ui.layout.preview | May allow even over POST if no significant side effect |
+| **Business mutation** | invoice.submit, order.update | DENY by default or explicit dedicated workflow |
+| **Destructive** | data.delete, tenant.close | Mandatory DENY in standard sessions |
+| **Finance** | payment.approve, payment.release, refund.issue | Mandatory DENY; preserve SoD |
+| **Identity/credential** | password.change, mfa.disable, api_key.create | Mandatory DENY; use separate user verification flow |
 | **Permission/admin** | roles.assign, owner.transfer | Mandatory DENY |
-| **Bulk/export** | customer.export, document.bulk_download | DENY mặc định; dễ khuếch đại rò dữ liệu |
-| **Persistent capability** | share_link.create, webhook.create, oauth.grant | DENY trừ workflow ủy quyền riêng |
-| **Impersonation control** | impersonation.extend, switch_target, start_nested | Không được tự thực hiện từ phiên hiện tại |
+| **Bulk/export** | customer.export, document.bulk_download | DENY by default; easily amplifies data leakage |
+| **Persistent capability** | share_link.create, webhook.create, oauth.grant | DENY absent dedicated delegation workflow |
+| **Impersonation control** | impersonation.extend, switch_target, start_nested | Must not be invoked from current session |
 | **Audit/security tampering** | audit.delete, alerts.disable | Mandatory DENY |
-| **Scheduling** | report.schedule, job.enqueue | DENY hoặc policy rõ cho hành động sau khi phiên hết hạn |
+| **Scheduling** | report.schedule, job.enqueue | DENY or explicit policy for post-session execution |
 
-Đây là **bảng minh họa**, không phải đặc tả chung mọi nền tảng. Catalog action phải do server/PAP quản lý theo hành vi thực, không chỉ theo tên endpoint.
+This is an **illustrative table**, not a universal specification for every platform. Action catalogs must be managed by server/PAP based on actual behavior, not merely endpoint names.
 
-### 3.1. GET có thể rất nhạy cảm
+### 3.1. GET Can Be Highly Sensitive
 
-Một GET có thể trả **signed download URL**, dữ liệu PII, recovery code hoặc file export. Một API search có thể tiết lộ thông tin qua count, facet, sort, auto-complete hoặc snippet ngay khi response không có object bí mật.
+A GET request can return a **signed download URL**, PII, recovery codes, or export files. A search API can leak information via counts, facets, sorts, autocomplete, or snippets even when responses omit secret objects.
 
-Vì vậy action taxonomy phải bao phủ cả **read-field, filter, aggregate, export, signed URL và async job**.
+Therefore, action taxonomy must cover **read-field, filter, aggregate, export, signed URL, and async job**.
 
-### 3.2. Dùng allowlist, không chỉ denylist
+### 3.2. Use an Allowlist, Not Only a Denylist
 
-Sai về nguyên tắc:
+Flawed in principle:
 
 ~~~text
 allow all target actions EXCEPT payment.release and password.change
 ~~~
 
-Khi hệ thống thêm action mới như **billing.bank_account.verify**, nó có thể mặc nhiên được mở.
+When the system adds a new action like **billing.bank_account.verify**, it may become open by default.
 
-Tốt hơn:
+Better:
 
 ~~~text
 allow only [orders.list, orders.read_summary, ui.preferences.read]
@@ -164,36 +164,36 @@ AND always deny [credentials.*, payments.*, roles.*, impersonation.*]
 AND default deny unknown actions
 ~~~
 
-**Allowlist cần dựa trên action catalog có version**; denylist bắt buộc bổ sung chặn hành động nhạy cảm ngay cả khi cấu hình bị sai. Không dùng chuỗi wildcard do client gửi làm danh sách quyền.
+**Allowlists should rely on a versioned action catalog**; mandatory denylists add defense-in-depth blocking sensitive actions even under misconfiguration. Never treat client-supplied wildcard strings as permission lists.
 
-## 4. Action matrix theo một tình huống hỗ trợ
+## 4. Action Matrix for a Support Scenario
 
-Với ticket **TCK-2049** hỗ trợ usr-an, phiên có allowlist ba action đọc.
+For ticket **TCK-2049** supporting usr-an, the session allowlists three read actions.
 
-| Action | Target có grant? | Trong session allowlist? | Điều kiện khác | Kết quả |
+| Action | Target Has Grant? | In Session Allowlist? | Other Conditions | Outcome |
 | --- | --- | --- | --- | --- |
-| orders.list tại north | Có | Có | Ticket/session hợp lệ | Có thể PERMIT |
-| orders.read_summary order-81 | Có | Có | Object đúng scope | Có thể PERMIT |
-| orders.read_summary order-s-99 tại south | Không | Có | Tenant khác | DENY |
-| orders.update order-81 | Có | Không | Chỉ cấp read | DENY |
-| payment.release | Có | Không | Hard deny | DENY |
-| account.mfa.disable | Có như self-service | Không | Security hard deny | DENY |
-| orders.export | Có | Không | Bulk/export không được cấp | DENY |
-| ui.preferences.read | Có | Có | Field projection hợp lệ | Có thể PERMIT |
-| impersonation.extend | N/A | Không | Privileged operation riêng | DENY |
-| impersonation.switch_target | N/A | Không | Chặn target switching | DENY |
+| orders.list in north | Yes | Yes | Ticket/session valid | May PERMIT |
+| orders.read_summary order-81 | Yes | Yes | Object in scope | May PERMIT |
+| orders.read_summary order-s-99 in south | No | Yes | Different tenant | DENY |
+| orders.update order-81 | Yes | No | Read-only grant | DENY |
+| payment.release | Yes | No | Hard deny | DENY |
+| account.mfa.disable | Yes as self-service | No | Security hard deny | DENY |
+| orders.export | Yes | No | Bulk/export not granted | DENY |
+| ui.preferences.read | Yes | Yes | Field projection valid | May PERMIT |
+| impersonation.extend | N/A | No | Separate privileged operation | DENY |
+| impersonation.switch_target | N/A | No | Target switching blocked | DENY |
 
-“Có thể PERMIT” không có nghĩa bỏ qua policy object/tenant/field. Mọi điều kiện bắt buộc vẫn phải được xác minh.
+"May PERMIT" does not mean bypassing object/tenant/field policies. All mandatory conditions must still be verified.
 
-### 4.1. Property projection là phần của giới hạn hành động
+### 4.1. Property Projection Is Part of Action Restriction
 
-**orders.read_summary** có thể trả **id, status, createdAt**, nhưng không được tự trả **paymentCardToken, customerPrivateNote, billingBankAccount**. Nếu serialized ORM entity có thêm field mới, field đó không được tự xuất hiện trong response.
+**orders.read_summary** may return **id, status, createdAt**, but must never automatically return **paymentCardToken, customerPrivateNote, billingBankAccount**. If a serialized ORM entity gains a new field, that field must not silently appear in responses.
 
-Phải dùng **DTO allowlist** hoặc serializer có field authorization, không chỉ ẩn tab ở UI.
+Use a **DTO allowlist** or field-authorizing serializer, not just hiding tabs in the UI.
 
-### 4.2. Scope, purpose, expiry
+### 4.2. Scope, Purpose, Expiry
 
-Một record server-side minh họa:
+An illustrative server-side record:
 
 ~~~json
 {
@@ -215,11 +215,11 @@ Một record server-side minh họa:
 }
 ~~~
 
-**Đây không phải request body hoặc client-signed token**. Actor, target, ticket, tenant, allowlist, status, purpose và expiry đều phải đến từ hệ thống có thẩm quyền. Không để client tự sửa các trường này sau khi cấp phiên.
+**This is not a request body or client-signed token.** Actor, target, ticket, tenant, allowlist, status, purpose, and expiry must all come from authoritative systems. Never let clients mutate these fields after session issuance.
 
-## 5. Kiểm tra khi bắt đầu impersonation
+## 5. Checks When Starting Impersonation
 
-Một phiên chỉ được tạo sau khi kiểm tra actor thật và mục đích:
+A session is created only after verifying the real actor and purpose:
 
 ~~~mermaid
 sequenceDiagram
@@ -245,90 +245,90 @@ sequenceDiagram
     end
 ~~~
 
-Cần xác minh:
+Must verify:
 
-1. **Actor** đã đăng nhập bằng danh tính riêng, còn active, đủ MFA/step-up.
-2. **Impersonation permission** của actor trong tenant/target scope; role support chung không đủ.
-3. **Target** tồn tại và đủ điều kiện; có thể cấm impersonation security admins, tenant owners, finance approvers hoặc tài khoản rủi ro cao.
-4. **Ticket/consent/approval** đúng policy, đang mở, thuộc actor/tenant và có lý do được cấp.
-5. **Action package** là tập tối thiểu, không mặc định mọi permission target.
-6. **Resource/field scope** không vượt những gì hỗ trợ thực sự cần.
-7. **Lifespan** ngắn, có absolute expiry, idle timeout, revoke và không tự extend/switch target.
-8. **Audit/notification** có actor và target thật, theo chính sách riêng tư và nhu cầu minh bạch.
+1. **Actor** logged in with their own identity, active, sufficient MFA/step-up.
+2. Actor's **impersonation permission** in tenant/target scope; generic support role is insufficient.
+3. **Target** exists and is eligible; may forbid impersonating security admins, tenant owners, finance approvers, or high-risk accounts.
+4. **Ticket/consent/approval** complies with policy, is open, belongs to actor/tenant, and has an authorized reason.
+5. **Action package** is minimal, never defaulting to all target permissions.
+6. **Resource/field scope** does not exceed what support genuinely needs.
+7. **Lifespan** is short, with absolute expiry, idle timeout, revocation, and no self-extend/switch target.
+8. **Audit/notification** includes real actor and target per privacy policies and transparency needs.
 
-Một admin tài chính ở tenant không tự có quyền impersonate mọi tài khoản; **admin role ≠ impersonation.start** nếu policy không cho phép.
+A tenant finance admin does not automatically have permission to impersonate any account; **admin role ≠ impersonation.start** unless policy permits.
 
-## 6. Runtime PEP phải kiểm tra từng action
+## 6. Runtime PEP Must Check Every Action
 
 ~~~mermaid
 flowchart TD
-    A["Request có restricted session"] --> B["Verify token/handle, binding, expiry"]
-    B --> C{"Session còn active?"}
-    C -->|"Không"| X["DENY / fail closed"]
-    C -->|"Có"| D["Resolve actor, target, resource thật"]
-    D --> E{"Action in allowlist và không hard deny?"}
-    E -->|"Không"| X
-    E -->|"Có"| F["Check actor still eligible + ticket/purpose"]
+    A["Request with restricted session"] --> B["Verify token/handle, binding, expiry"]
+    B --> C{"Session still active?"}
+    C -->|"No"| X["DENY / fail closed"]
+    C -->|"Yes"| D["Resolve real actor, target, resource"]
+    D --> E{"Action in allowlist and not hard denied?"}
+    E -->|"No"| X
+    E -->|"Yes"| F["Check actor still eligible + ticket/purpose"]
     F --> G["Check target permission RBAC/ABAC/ReBAC/ACL"]
     G --> H["Tenant/object/field scope + obligations"]
     H --> I{"All conditions PERMIT?"}
-    I -->|"Không/unknown"| X
-    I -->|"Có"| J["Execute restricted operation"]
+    I -->|"No/unknown"| X
+    I -->|"Yes"| J["Execute restricted operation"]
     J --> K["Audit actor + target + action + outcome"]
 ~~~
 
-PEP phải **ánh xạ endpoint/operation sang action nghiệp vụ do server định nghĩa**. Nếu client gửi body **action=orders.list** rồi truy cập route export, server vẫn phải coi thao tác đó là **orders.export**.
+The PEP must **map the endpoint/operation to a server-defined business action**. If the client sends body **action=orders.list** while hitting the export route, the server must still treat the operation as **orders.export**.
 
-### 6.1. Ràng buộc bắt buộc thắng PERMIT từ target
+### 6.1. Mandatory Constraints Override Target PERMIT
 
-Một PDP trả PERMIT cho target usr-an thực hiện payment.release **không được làm mất hard-deny của phiên impersonation**. Nếu policy engine có nhiều rule combining, cần thiết kế ràng buộc impersonation như một **mandatory guard** tại PEP, không phụ thuộc vào rule PERMIT rộng.
+A PDP returning PERMIT for target usr-an to perform payment.release **must not override the impersonation session's hard-deny**. If the policy engine combines multiple rules, implement impersonation constraints as a **mandatory guard** at the PEP rather than relying on broad PERMIT-combining rules.
 
-### 6.2. Thiếu dữ liệu không làm mở quyền
+### 6.2. Missing Data Must Never Open Access
 
-Nếu session store, ticket service, PDP, PIP hoặc resource store lỗi, **không tự suy** actor còn được hỗ trợ hoặc target còn grant. Kết quả **INDETERMINATE/unknown** phải khiến action được bảo vệ **không được thực thi**, thường trả lỗi tạm thời/forbidden theo API contract.
+If the session store, ticket service, PDP, PIP, or resource store fails, **never assume** the actor still holds support rights or the target still holds a grant. An **INDETERMINATE/unknown** result must prevent the protected action from executing, typically returning a temporary failure or forbidden per API contract.
 
-## 7. Kiến trúc session/capability không làm mất actor
+## 7. Session/Capability Architecture Preserving Actor Identity
 
-Một phiên impersonation cần được ràng buộc với cả **actor thật** và **target**. Có hai cách phổ biến:
+An impersonation session must bind both the **real actor** and the **target**. Two common approaches:
 
-1. **Opaque handle + server-side session record:** request dùng handle khó đoán; backend đọc bản ghi có actor, subject, tenant, action set, expiry, ticket, status và policy version. Dễ revoke trung tâm, nhưng cần kiểm soát session store.
-2. **Signed short-lived capability/token:** chứa claims đủ ràng buộc, kiểm chữ ký, issuer, audience, thời hạn và key rotation. Nếu cần revoke trước expiry, vẫn phải dùng revocation check/epoch hoặc TTL tương ứng.
+1. **Opaque handle + server-side session record:** requests carry an unpredictable handle; the backend reads a record holding actor, subject, tenant, action set, expiry, ticket, status, and policy version. Easy to revoke centrally, though requires managing the session store.
+2. **Signed short-lived capability/token:** carries sufficient binding claims, verifying signature, issuer, audience, expiry, and key rotation. If pre-expiry revocation is needed, pair with revocation checks/epochs or matching TTLs.
 
-Không nhất thiết phải chọn duy nhất một cách; có thể ký reference token và xác minh record server-side. **Không đặt secret hoặc quyền không thể thu hồi dài hạn vào URL**.
+You do not have to pick strictly one; you can sign a reference token and validate a server-side record. **Never place secrets or long-lived unrevocable permissions in URLs.**
 
-### 7.1. Những trường bắt buộc phải kiểm tra
+### 7.1. Mandatory Fields to Verify
 
-| Thuộc tính | Mục đích | Sai sót cần tránh |
+| Attribute | Purpose | Mistake to Avoid |
 | --- | --- | --- |
-| actorPrincipalId | Biết ai đang thao tác | Ghi audit chỉ có target |
-| subjectPrincipalId | Target nào được hỗ trợ | Cho phép tự đổi target qua query |
-| tenantId | Phạm vi tenant | Dựa vào header client tự khai |
-| allowedActions | Action nào có thể gọi | Cho phép wildcard tất cả action |
-| resourceScope | Object/project/tenant nào | Không xác minh tenant thật của object |
-| issuedAt, expiresAt | Thời hạn | Token không có expiry hoặc hết hạn quá dài |
-| sessionId/revocation state | Thu hồi độc lập | Dựa duy nhất vào JWT còn hạn |
-| ticketId/purpose | Bối cảnh nghiệp vụ | Ticket đã đóng vẫn còn quyền |
-| actorAuthStrength | MFA/step-up | Bỏ điều kiện MFA khi chuyển phiên |
-| policyVersion | Biết rule nào áp dụng | Token stale còn dùng sau policy thay đổi |
-| approval/consent ref | Bằng chứng khi policy yêu cầu | Client tự gửi approval=true |
+| actorPrincipalId | Know who is acting | Auditing only the target |
+| subjectPrincipalId | Which target is supported | Letting query params swap target |
+| tenantId | Tenant scope | Trusting client-declared headers |
+| allowedActions | Which actions can be invoked | Allowing wildcard over all actions |
+| resourceScope | Which object/project/tenant | Failing to verify resource's real tenant |
+| issuedAt, expiresAt | Validity window | Token without expiry or overly long expiry |
+| sessionId/revocation state | Independent revocation | Relying solely on unexpired JWT |
+| ticketId/purpose | Business context | Closed ticket still granting access |
+| actorAuthStrength | MFA/step-up | Dropping MFA check on mode switch |
+| policyVersion | Know which rules apply | Stale token usable after policy change |
+| approval/consent ref | Proof when policy requires | Client sending `approval=true` |
 
-Nếu yêu cầu bảo đảm hạn chế đúng **endpoint hành động**, server phải dùng **action cố định** của endpoint, không phải action client lấy từ token rồi tự khai.
+When enforcing exact **endpoint actions**, the server must use the endpoint's **fixed action**, not a client-taken or token-declared action string.
 
-### 7.2. Không cho nested impersonation hay session switching
+### 7.2. Disallow Nested Impersonation or Session Switching
 
-Ví dụ sup-binh đang impersonate usr-an rồi chọn **impersonation.start** tiếp sang usr-admin hoặc tenant south.
+For example, sup-binh impersonates usr-an and then invokes **impersonation.start** toward usr-admin or tenant south.
 
-**Mặc định DENY**. Nếu thực sự cần hỗ trợ user khác, phải **kết thúc phiên cũ và tạo phiên mới** sau khi actor thật được xác thực/đánh giá lại, gắn ticket và scope mới. Không cho actor đổi target bằng cách sửa local storage, cookie, path, header hoặc query.
+**DENY by default.** If supporting another user is genuinely required, **end the old session and create a new one** after re-authenticating/re-evaluating the real actor, bound to a new ticket and scope. Never let an actor swap targets by editing local storage, cookies, paths, headers, or query parameters.
 
-Một phiên target user không được dùng để đổi credential của target rồi đăng nhập **như target thật**, vì đó sẽ vượt qua cơ chế hạn chế action và audit.
+A target-user session must never be used to change the target's credentials and then log in **as the real target**, as that bypasses action restrictions and auditing.
 
-## 8. Ví dụ TypeScript: API đọc đơn hàng có impersonation guard
+## 8. TypeScript Example: Order Read API with Impersonation Guard
 
-Mẫu dưới đây chỉ triển khai **orders.read_summary**. Nó cố ý không tạo một hàm generic “execute any action” dễ bị gọi sai. Một PEP tương đương phải được đặt trên từng endpoint được phép dùng phiên impersonation.
+The pattern below implements **orders.read_summary** only. It deliberately avoids a generic "execute any action" helper that is easy to misuse. An equivalent PEP must sit on every endpoint eligible for impersonation sessions.
 
-Các dependency phải là thành phần **server-controlled**. Những tên kiểu có chữ **Verified** là hợp đồng lập trình, **không tự bảo đảm** rằng dữ liệu runtime được xác thực.
+Dependencies must be **server-controlled** components. Type names containing **Verified** are programming contracts, **not guarantees** that runtime inputs were validated.
 
-### 8.1. Interface
+### 8.1. Interfaces
 
 ~~~typescript
 type Decision = "PERMIT" | "DENY" | "NOT_APPLICABLE" | "INDETERMINATE";
@@ -367,7 +367,7 @@ type Order = {
   createdAt: string;
   deleted: boolean;
   version: number;
-  // Có thể còn các thuộc tính nội bộ không được trả cho client.
+  // Internal properties must not be returned to the client.
   paymentCardToken: string | null;
   privateNote: string | null;
 };
@@ -379,7 +379,7 @@ type OrderSummary = {
 };
 
 interface TrustedDependencies {
-  nowMs(): number; // Đồng hồ server
+  nowMs(): number; // Server clock
   loadRestrictedSession(handle: string): Promise<ImpersonationSession | null>;
   loadActorFromRealAuthentication(): Promise<Actor | null>;
   loadSubject(subjectId: string, tenantId: string): Promise<Subject | null>;
@@ -426,9 +426,9 @@ function sessionAllowsAction(
 }
 ~~~
 
-**ALWAYS_BLOCKED** chỉ là lớp bổ sung **cho action được liệt kê**. Các action nhạy cảm khác vẫn phải nằm ngoài allowlist. Để có chính sách production, dùng **action catalog/version + policy hard deny** được quản lý tập trung; không tự tin rằng mảng minh họa này liệt kê hết mọi nguy cơ.
+**ALWAYS_BLOCKED** is only an extra layer **for listed actions**. Other sensitive actions must still stay outside the allowlist. For production policies, use a centrally managed **versioned action catalog + policy hard deny**; never assume this illustrative set lists every hazard.
 
-### 8.2. Enforcement trên một route đọc
+### 8.2. Enforcement on a Read Route
 
 ~~~typescript
 async function readOrderSummaryAsImpersonated(
@@ -448,7 +448,7 @@ async function readOrderSummaryAsImpersonated(
   }
   if (!session.policyVersion || !session.ticketId) return null;
 
-  // Actor và tenant phải được ràng buộc với session hiện hành.
+  // Actor and tenant must be bound to the current session.
   if (session.actorId !== actor.id
       || session.tenantId !== actor.activeTenantId
       || session.resourceScope.type !== "tenant"
@@ -456,7 +456,7 @@ async function readOrderSummaryAsImpersonated(
     return null;
   }
 
-  // Không dùng action do client truyền.
+  // Never use client-supplied action.
   if (!sessionAllowsAction(session, ACTION)) return null;
 
   const subject = await deps.loadSubject(
@@ -482,12 +482,12 @@ async function readOrderSummaryAsImpersonated(
   }
   if (order.id !== requestedOrderId) return null;
 
-  // Target vẫn phải có permission cho đúng object/action.
+  // Target must still hold permission for exact object/action.
   if (await deps.subjectMayReadOrderSummary(
     subject, order
   ) !== "PERMIT") return null;
 
-  // Chỉ trả projection được phép, không trả raw ORM entity.
+  // Return only permitted projection, never raw ORM entity.
   const summary: OrderSummary = {
     id: order.id,
     status: order.status,
@@ -506,36 +506,36 @@ async function readOrderSummaryAsImpersonated(
 }
 ~~~
 
-### 8.3. Những ranh giới ví dụ chưa tự bảo đảm
+### 8.3. Boundaries This Example Does Not Automatically Guarantee
 
-1. **loadActorFromRealAuthentication** lấy actor từ phiên đăng nhập thực, không từ subject trong impersonation token. Nếu xác thực bên ngoài không kiểm đúng actor, toàn bộ phép kiểm sai.
-2. **loadRestrictedSession** phải xác minh handle/token, issuer/audience, session ID, revocation và việc session thuộc actor. String handle không chứng minh đáng tin nếu chỉ parse JSON.
-3. **actorMayImpersonate** xét grant hỗ trợ hiện hành trong scope và điều kiện bắt buộc; không phải boolean client có thể gửi.
-4. **subjectMayReadOrderSummary** phải xét RBAC/ABAC/ReBAC/ACL, owner, tenant, object trạng thái và các mandatory DENY thực. Nếu PDP lỗi, không coi là PERMIT.
-5. **ticketStillAuthorized** phải dùng nguồn ticket có thẩm quyền và chính sách consent/approval nếu cần. Ticket ID có format hợp lệ chưa chứng minh ticket hợp lệ.
-6. **Resource scope** chỉ là tenant trong ví dụ; production có thể giới hạn project hoặc một vài order, cần check resource membership trong scope này.
-7. **Projection** đã chủ động bỏ paymentCardToken và privateNote. Cần field-level rule nếu ngay cả status hoặc createdAt cũng nhạy cảm theo loại order.
-8. **Audit** trong ví dụ chỉ ghi PERMIT. Production phải audit DENY/revoke/session start/end và execution outcome bằng đường an toàn, không đòi request bị từ chối phải đọc dữ liệu ngoài quyền.
-9. **Thất bại của audit sink** cần policy rõ: action nhạy cảm có thể yêu cầu audit thành công trước khi thực hiện; không nên thực thi rồi âm thầm bỏ event bắt buộc.
-10. **TOCTOU** vẫn tồn tại nếu role, ticket, session hoặc order đổi giữa kiểm tra và trả. Hệ thống phải định nghĩa snapshot/freshness và cơ chế invalidation tương ứng.
-11. **Exception từ dependency** phải được handler server chuyển thành fail closed/lỗi tạm; không fallback sang đường đọc raw order.
-12. **Code cố tình chỉ minh họa read**. Việc cho phép write cần transaction, data validation, SoD và obligations phù hợp chứ không chỉ thêm action vào allowlist.
+1. **loadActorFromRealAuthentication** fetches the actor from the real login session, not from the subject in an impersonation token. If external authentication checks the wrong actor, all subsequent checks fail.
+2. **loadRestrictedSession** must verify handle/token, issuer/audience, session ID, revocation, and that the session belongs to the actor. A string handle proves nothing if merely parsed as JSON.
+3. **actorMayImpersonate** checks current support grants in scope and mandatory conditions; not a client-sent Boolean.
+4. **subjectMayReadOrderSummary** must evaluate RBAC/ABAC/ReBAC/ACL, owner, tenant, object status, and real mandatory DENYs. On PDP error, never treat as PERMIT.
+5. **ticketStillAuthorized** must consult an authoritative ticket source and consent/approval policies if needed. A well-formatted ticket ID does not prove a valid ticket.
+6. **Resource scope** is tenant-wide in this example; production may narrow to a project or specific orders, requiring membership checks in that scope.
+7. **Projection** deliberately omits paymentCardToken and privateNote. Apply field-level rules if even status or createdAt is sensitive for certain order types.
+8. **Audit** in the example logs only PERMIT. Production must audit DENY/revoke/session start/end and execution outcomes safely, without requiring denied requests to read unauthorized data.
+9. **Audit sink failures** need explicit policy: sensitive actions may require audit success before executing; never execute and silently drop mandatory events.
+10. **TOCTOU** remains possible if roles, tickets, sessions, or orders change between check and return. Define snapshots/freshness and corresponding invalidation.
+11. **Dependency exceptions** must be converted by the server handler into fail-closed/temporary errors; never fall back to a raw order-reading path.
+12. **Code deliberately illustrates read-only.** Allowing writes requires transactions, data validation, SoD, and obligations rather than simply adding an action to the allowlist.
 
-### 8.4. Trường hợp bị từ chối
+### 8.4. Denied Cases
 
-Không an toàn:
+Unsafe:
 
 ~~~typescript
-// SAI: user context từ impersonation bị dùng cho mọi route.
+// WRONG: user context from impersonation used across every route.
 const effectiveUserId = req.impersonatedUserId ?? req.realUserId;
 await payments.release(effectiveUserId, req.body.paymentId);
 ~~~
 
-Bảo vệ phải nằm ở PEP của route **payment.release**:
+Protection must sit at the PEP of the **payment.release** route:
 
 ~~~typescript
-// Pseudocode: decision từ một authorization service tin cậy.
-// Không có PERMIT -> không gọi money movement handler.
+// Pseudocode: decision from a trusted authorization service.
+// Without PERMIT -> do not invoke money movement handler.
 const decision = await authorization.check({
   actor: realAuthenticatedActor,
   subject: validatedImpersonationSubjectOrSelf,
@@ -548,11 +548,11 @@ if (decision !== "PERMIT") {
 }
 ~~~
 
-Trong chính sách mẫu này, **payment.release luôn bị DENY nếu đang impersonate**, kể cả actor là admin và target có quyền release. Tuyến tiền phải dùng workflow người dùng thật hoặc service authorization được cấp rõ, không tái sử dụng phiên support.
+In this sample policy, **payment.release is always DENIED while impersonating**, even if the actor is an admin and the target has release permission. Money movement must use real-user or explicitly granted service-authorization workflows, never reusing support sessions.
 
-## 9. SQL: kiểm tra quyền đọc đơn hàng từ phiên đã hạn chế
+## 9. SQL: Checking Order Read Permission from a Restricted Session
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ~~~text
 impersonation_sessions(
@@ -567,12 +567,12 @@ orders(id, tenant_id, owner_user_id, status, created_at, deleted_at)
 order_grants(tenant_id, order_id, principal_id, action, active)
 ~~~
 
-Một truy vấn **chỉ** lấy projection tóm tắt nếu phiên được phép gọi **orders.read_summary** và target có quan hệ owner hoặc ACL đọc:
+A query that fetches **only** the summary projection if the session is allowed to call **orders.read_summary** and the target holds an owner relationship or read ACL:
 
 ~~~sql
--- $1: verified session identifier, sau khi check handle/token
--- $2: authenticated real actor ID từ server
--- $3: requested order ID (client chỉ chọn đối tượng)
+-- $1: verified session identifier, after checking handle/token
+-- $2: authenticated real actor ID from server
+-- $3: requested order ID (client only selects target object)
 SELECT o.id, o.status, o.created_at
 FROM impersonation_sessions AS s
 JOIN tickets AS t
@@ -623,52 +623,52 @@ WHERE s.id = $1
   );
 ~~~
 
-Đây là **SQL học tập** chỉ xét **một action đọc** theo owner/direct grant. Nó không mô hình hóa đầy đủ policy action restrictions, group/role hierarchy, DENY, ABAC, consent, target classifications, exception workflow, rate limit, session policy version, ticket policy phức tạp hay revocation ở cache ngoài DB.
+This is **educational SQL** evaluating only **one read action** via owner/direct grant. It does not fully model action restriction policies, group/role hierarchies, DENYs, ABAC, consent, target classifications, exception workflows, rate limits, session policy versions, complex ticket policies, or external cache revocations.
 
-**Không dùng query này như authorization engine tổng quát.** Cần kết hợp PEP/PDP đủ điều kiện và data access transaction/snapshot phù hợp. Câu query cố ý không trả các cột nhạy cảm; điều đó hỗ trợ **data minimization**, nhưng không bảo đảm các endpoint khác đã an toàn.
+**Never use this query as a general authorization engine.** Pair it with a qualified PEP/PDP and appropriate data-access transactions/snapshots. The query intentionally omits sensitive columns, supporting **data minimization**, yet does not guarantee other endpoints are safe.
 
-### 9.1. Không để client tự chọn action trong SQL
+### 9.1. Do Not Let the Client Choose the Action in SQL
 
-Sai:
+Wrong:
 
 ~~~typescript
-// SAI: client đặt action=orders.read_summary cho một route export.
+// WRONG: client sets action=orders.read_summary for an export route.
 const permittedAction = request.body.action;
 ~~~
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ~~~typescript
-// Route handler xác định action từ chức năng đã được định nghĩa.
+// Route handler fixes the action from the defined operation.
 const permittedAction = "orders.export";
-// Session chỉ có orders.read_summary -> DENY trước export.
+// Session has only orders.read_summary -> DENY before exporting.
 ~~~
 
-Phải có kiểm tra **trên route/handler thực sự thực thi action**. Không coi việc query chứa một permission string là bằng chứng nếu có endpoint khác bỏ kiểm tra.
+Checks must sit **on the route/handler actually executing the action**. A query containing a permission string proves nothing if another endpoint skips the check.
 
-## 10. Chính sách cho write và side effects
+## 10. Policies for Writes and Side Effects
 
-Không phải mọi impersonation đều bắt buộc read-only, nhưng **write nên bị chặn mặc định**. Nếu sản phẩm thật sự cần hỗ trợ thao tác write, phải định nghĩa **hành động rất hẹp**:
+Not all impersonation must be strictly read-only, yet **writes should be blocked by default**. If the product genuinely needs support write operations, define **very narrow actions**:
 
-- **ui.preferences.reset_layout**: chỉ reset bố cục, không đổi bảo mật hoặc tài sản.
-- **draft.comment.add_support_note**: chỉ thêm comment đánh dấu rõ “do support”, không giả người dùng viết.
-- **support.resend_non_sensitive_notice**: phải kiểm tra người nhận, loại thông báo, giới hạn rate và không chứa secret.
+- **ui.preferences.reset_layout**: resets layout only, alters no security or assets.
+- **draft.comment.add_support_note**: adds only a comment clearly tagged "by support", never impersonating user authorship.
+- **support.resend_non_sensitive_notice**: must verify recipient, notice type, rate limits, and contain no secrets.
 
-Không dùng **profile.update** tổng quát nếu payload có thể sửa email, MFA, role hoặc owner. Tách các endpoint và writable property schema rõ ràng.
+Do not expose a generic **profile.update** if the payload can alter email, MFA, role, or owner. Separate endpoints and explicit writable property schemas.
 
-### 10.1. Ghi phải giữ actor thật trong lịch sử
+### 10.1. Writes Must Preserve the Real Actor in History
 
-Nếu support thao tác thay target trong một workflow, record không được chỉ chứa:
+If support modifies data for a target in a workflow, the record must not store only:
 
 ~~~text
 updatedBy = usr-an
 ~~~
 
-Cần giữ **actor=sup-binh**, **onBehalfOf=usr-an**, session/ticket ID, scope và timestamp. Nếu có trường “updatedBy” hiện hữu phục vụ UI, phải định nghĩa cách hiển thị để không gán nhầm trách nhiệm cho target.
+Preserve **actor=sup-binh**, **onBehalfOf=usr-an**, session/ticket ID, scope, and timestamp. If an existing `updatedBy` field serves UI display, define how it renders so accountability is never misattributed to the target.
 
-### 10.2. Không để support tự mở rộng quyền qua mutation
+### 10.2. Never Let Support Escalate Privileges via Mutation
 
-Một support agent có quyền đọc settings rồi gọi API:
+A support agent allowed to read settings calls the API:
 
 ~~~json
 {
@@ -680,17 +680,17 @@ Một support agent có quyền đọc settings rồi gọi API:
 }
 ~~~
 
-Nếu endpoint mass-assign toàn bộ object, action **profile.update** có thể gián tiếp cấp admin hoặc hạ bảo mật. Cần **field allowlist**, authorization từng property, policy transaction và từ chối toàn bộ payload chứa field trái quyền.
+If the endpoint mass-assigns the whole object, **profile.update** can indirectly grant admin or weaken security. Require **field allowlists**, per-property authorization, transaction policies, and rejecting entire payloads containing unauthorized fields.
 
-### 10.3. SoD và tài chính
+### 10.3. SoD and Finance
 
-Một target có quyền approve hoặc release payment **không cho support thực hiện thay** trong phiên impersonation vì có thể phá maker–checker, chữ ký nghiệp vụ và trách nhiệm giải trình. Trong trường hợp được phép tự động hóa thanh toán, phải có service/workflow được cấp riêng, kiểm soát phê duyệt và không ngụy trang thành user.
+A target having permission to approve or release payments **must not let support execute it on their behalf** during an impersonation session, because that breaks maker–checker, business signatures, and accountability. Where automated payment workflows exist, use dedicated authorized services/workflows with approval controls—never disguised as the user.
 
-## 11. Export, signed URL và các hành động có hiệu lực sau phiên
+## 11. Exports, Signed URLs, and Actions Outliving the Session
 
-Một lỗi tinh vi: phiên impersonation chỉ còn vài phút nhưng actor gọi action tạo **capability dài hạn**.
+A subtle flaw: the impersonation session has only minutes left, yet the actor invokes an action creating a **long-lived capability**.
 
-Ví dụ:
+Example:
 
 ~~~text
 imp-903: expires after 10 minutes
@@ -699,27 +699,27 @@ imp-903: expires after 10 minutes
      -> file download URL valid for 7 days
 ~~~
 
-Nếu job dùng toàn quyền target hoặc lưu kết quả có dữ liệu nhạy cảm, session expiry **không chặn được hậu quả**.
+If the job uses all of the target's privileges or saves sensitive results, session expiry **fails to stop the impact**.
 
-### 11.1. Những thao tác cần xem là privileged
+### 11.1. Operations to Treat as Privileged
 
-| Hành động | Tại sao nguy hiểm | Chính sách mẫu |
+| Action | Why Dangerous | Sample Policy |
 | --- | --- | --- |
-| CSV/Excel/PDF export | Tập trung nhiều object/field nhạy cảm | DENY mặc định |
-| Backup/snapshot | Tạo bản sao khó thu hồi | DENY |
-| Generate signed URL | Capability có thể dùng sau khi đóng phiên | DENY hoặc URL cực hẹp và kiểm toán riêng |
-| Create API key/OAuth grant | Quyền tồn tại vượt phiên | Hard DENY |
-| Create webhook/integration | Exfiltration theo thời gian | Hard DENY |
-| Schedule report/email | Dữ liệu được gửi về sau | DENY hoặc policy receiver/expiry riêng |
-| Bulk download/share | Khuếch đại dữ liệu và phạm vi | DENY mặc định |
-| Change notification recipient | Có thể chuyển dữ liệu đến attacker | DENY |
-| Start background job | Worker có thể bỏ qua action restriction | DENY cho job ngoài allowlist, kiểm tra lúc chạy |
+| CSV/Excel/PDF export | Concentrates many objects/sensitive fields | DENY by default |
+| Backup/snapshot | Creates hard-to-revoke copies | DENY |
+| Generate signed URL | Capability usable after session closes | DENY or ultra-narrow URL with separate audit |
+| Create API key / OAuth grant | Privileges outlive the session | Hard DENY |
+| Create webhook/integration | Ongoing exfiltration over time | Hard DENY |
+| Schedule report/email | Data delivered later | DENY or separate recipient/expiry policy |
+| Bulk download/share | Amplifies data and scope | DENY by default |
+| Change notification recipient | Can redirect data to attacker | DENY |
+| Start background job | Worker may skip action restrictions | DENY jobs outside allowlist; verify at runtime |
 
-Nếu một tác vụ đọc hợp lệ được gửi tới queue để tối ưu hệ thống, payload cần mang **provenance**, session/purpose/action và quyền được kiểm tra **tại thời điểm thực thi theo cam kết**. Không biến session handle thành một “ủy quyền vô thời hạn”.
+If a valid read task is queued for system performance, the payload must carry **provenance**, session/purpose/action, and permissions must be rechecked **at execution time per contract**. Never turn a session handle into an "unlimited delegation".
 
-### 11.2. Service principal và confused deputy
+### 11.2. Service Principals and Confused Deputy
 
-Giả sử **svc-report-worker** có quyền kỹ thuật đọc mọi tenant để xử lý export. Sup-binh tạo job ở ngữ cảnh usr-an, nhưng job chỉ mang:
+Suppose **svc-report-worker** holds technical privileges to read all tenants for reporting. Sup-binh creates a job in usr-an's context, yet the job carries only:
 
 ~~~json
 {
@@ -729,9 +729,9 @@ Giả sử **svc-report-worker** có quyền kỹ thuật đọc mọi tenant đ
 }
 ~~~
 
-Worker không biết actor thật và không biết request đến từ phiên impersonation. Nó có thể dùng quyền service rộng để xuất dữ liệu mà sup-binh không được phép yêu cầu — một dạng **confused deputy**.
+The worker does not know the real actor or that the request originated from an impersonation session. It may use its broad service permissions to export data sup-binh was forbidden to request—a classic **confused deputy**.
 
-Cần lưu và xác minh:
+Store and verify:
 
 ~~~text
 actor = support:sup-binh
@@ -739,14 +739,14 @@ subject = user:usr-an
 impersonationSession = imp-903
 requestedAction = report.export
 tenant/resource scope = north / verified resources
-decision = DENY nếu action không nằm trong allowlist
+decision = DENY if action not in allowlist
 ~~~
 
-**Worker identity dùng để vận hành không tự tạo quyền nghiệp vụ**. Nếu cần worker chạy thay một user thật, phải có delegation/capability được cấp rõ, đúng action, scope, thời hạn, người nhận và cơ chế revoke.
+**Operational worker identities never create business permissions.** If a worker must act on a real user's behalf, require an explicitly issued delegation/capability with exact action, scope, duration, recipient, and revocation mechanism.
 
-## 12. Phạm vi tenant, object và thuộc tính không được nới rộng
+## 12. Tenant, Object, and Attribute Scope Must Never Be Widened
 
-Impersonation không được biến một người có quyền xem màn hình north thành có quyền truy cập order của south.
+Impersonation must not let someone permitted to view north's screen access south's orders.
 
 ~~~text
 Session:
@@ -762,86 +762,86 @@ Client:
 Database:
   order-south-99.tenantId = south
 
-Kết quả: DENY
+Result: DENY
 ~~~
 
-Phải xác minh **resource tenant thật** và membership/grant thực của target. Path/header/body không phải nguồn quyết định có thẩm quyền.
+Verify the **actual resource tenant** and target's real membership/grants. Paths/headers/bodies are not authoritative decision sources.
 
-### 12.1. Object-level và field-level
+### 12.1. Object-Level and Field-Level
 
-Một user có thể được đọc **order-81** nhưng không được đọc **paymentCardToken**. Session cũng có thể có giới hạn chặt hơn target.
+A user may read **order-81** yet not **paymentCardToken**. A session may also impose stricter limits than the target.
 
 ~~~text
 Object-level: target may read order-81.
 Session action: orders.read_summary only.
 Field projection: id, status, createdAt only.
 
-Được trả: id, status, createdAt.
-Không được trả: paymentCardToken, privateNote, fullAddress.
+Returned: id, status, createdAt.
+Must not return: paymentCardToken, privateNote, fullAddress.
 ~~~
 
-Tránh **return raw ORM entity**, kể cả khi UI chỉ dùng một số field. Tài nguyên mới thêm field ở database không nên tự làm lộ dữ liệu mới trong API support.
+Avoid **returning raw ORM entities**, even if the UI uses only a few fields. Adding a new column in the database must never automatically expose new data in support APIs.
 
-### 12.2. Search/filter/count
+### 12.2. Search, Filter, and Count
 
-Nếu user không có quyền xem một số object, không được dùng **global totalHits, facets hoặc autocomplete** để tiết lộ chúng. Ngay cả với object được phép, session hỗ trợ có thể chỉ cho **orders.list** chứ không cho **orders.export**.
+If a user cannot view certain objects, never use **global totalHits, facets, or autocomplete** to reveal them. Even for permitted objects, a support session may allow **orders.list** without allowing **orders.export**.
 
-Search phải áp dụng scope filter do server tạo, rồi kiểm tra projection, counts/facets và metadata hiển thị theo chính sách. Không tính thống kê trên tập raw tất cả tenant rồi chỉ lọc items ở cuối.
+Search must apply server-generated scope filters first, then enforce projection, counts/facets, and displayed metadata per policy. Never compute aggregates over raw cross-tenant data and filter items only at the end.
 
-### 12.3. Chuyển resource hoặc target đổi quyền giữa phiên
+### 12.3. Moving Resources or Changing Target Permissions Mid-Session
 
-Nếu order-81 được chuyển project, target bị gỡ khỏi nhóm hoặc tenant membership bị revoke, quyết định cũ có thể không còn hợp lệ. Phải kiểm tra metadata/quyền hiện hành theo SLA, thay vì tin một PERMIT lúc bắt đầu session.
+If order-81 moves to another project, the target is removed from a group, or tenant membership is revoked, old decisions may no longer hold. Recheck current metadata/permissions per SLA rather than trusting a session-start PERMIT.
 
-## 13. Browser, token, CORS/CSRF và session switching
+## 13. Browsers, Tokens, CORS/CSRF, and Session Switching
 
-Action restrictions phải được enforce tại server, nhưng cách triển khai ở browser cũng quan trọng.
+Action restrictions must be enforced server-side, yet browser implementation still matters.
 
-### 13.1. Session riêng, không ghi đè identity thường
+### 13.1. Separate Sessions Without Overwriting Normal Identity
 
-Một thiết kế tốt không thay hẳn login session của support bằng session của target. Có thể dùng:
+A sound design does not replace support's login session with the target's session. Use:
 
-- Tab/cửa sổ có context hiển thị rõ **“Acting for usr-an”**.
-- Session/cookie hoặc token riêng được **bind với actor thực**, có issuer/audience và hạn.
-- PEP có thể phân biệt normal actor request với impersonated request.
-- Cơ chế **Stop impersonating** kết thúc session, revoke handle và chuyển về actor thật.
-- Không thể dùng restricted token để gọi endpoint yêu cầu **normal authenticated user** với quyền của target.
+- Tab/window with clear context indicator **"Acting for usr-an"**.
+- Dedicated session/cookie or token **bound to the real actor**, with issuer/audience and expiry.
+- PEP able to distinguish normal actor requests from impersonated requests.
+- **Stop impersonating** mechanism ending the session, revoking handles, and returning to the real actor.
+- Disallow using restricted tokens to call endpoints requiring a **normal authenticated user** with target privileges.
 
-**Không tin banner UI như một security boundary**. Banner giúp giảm lỗi thao tác và tăng minh bạch; API vẫn phải kiểm tra session thật.
+**Never trust UI banners as security boundaries.** Banners reduce operator mistakes and increase transparency; APIs must still validate real sessions.
 
-### 13.2. Session fixation và token replay
+### 13.2. Session Fixation and Token Replay
 
-Các rủi ro:
+Risks:
 
-- Reuse một session ID do client lựa chọn hoặc đoán được.
-- Token impersonation bị đánh cắp và sử dụng ngoài browser/context của actor.
-- Chuyển token giữa hai support agents.
-- Replay token sau khi actor mất role hoặc ticket đóng.
-- Dùng handle support tại một service có audience khác.
-- CSRF lợi dụng cookie để gọi một endpoint thay đổi trạng thái.
+- Reusing a client-chosen or guessable session ID.
+- Stolen impersonation token used outside the actor's browser/context.
+- Sharing tokens between two support agents.
+- Replaying tokens after the actor loses roles or the ticket closes.
+- Using a support handle against a service with a different audience.
+- CSRF leveraging cookies to invoke state-changing endpoints.
 
-Biện pháp:
+Controls:
 
-1. Tạo session ID ngẫu nhiên đủ mạnh và bảo vệ truyền qua TLS.
-2. Ràng buộc server-side session với actor/subject/tenant/action/expiry và xác minh mỗi request.
-3. Với token ký, xác minh issuer, audience, chữ ký, thời hạn, mục đích, session/revocation state.
-4. Dùng cookie **Secure, HttpOnly, SameSite** phù hợp và cơ chế chống CSRF cho request thay đổi trạng thái.
-5. Xử lý XSS, logging và referrer để tránh lộ token; không để restricted token trong URL hoặc log.
-6. Có revoke/rotation theo policy, step-up MFA cho start và không cho nested impersonation mặc định.
+1. Generate strong random session IDs and protect transport over TLS.
+2. Bind server-side sessions to actor/subject/tenant/action/expiry and verify on every request.
+3. For signed tokens, verify issuer, audience, signature, expiry, purpose, and session/revocation state.
+4. Use appropriate **Secure, HttpOnly, SameSite** cookies and CSRF protections for state-changing requests.
+5. Mitigate XSS, logging, and referer leaks; never put restricted tokens in URLs or logs.
+6. Enforce policy-based revocation/rotation, step-up MFA on start, and block nested impersonation by default.
 
-**Proof of possession, token binding hoặc hạn chế phiên theo thiết bị** có thể là lớp bổ sung nếu có hỗ trợ, nhưng không thay đối chiếu actor/session/action ở PEP.
+**Proof of possession, token binding, or device-bound sessions** can provide extra layers if supported, but never replace PEP checks of actor/session/action.
 
-### 13.3. Không nhầm hỗ trợ với self-service
+### 13.3. Never Confuse Support with Self-Service
 
-Nếu phiên support gọi **account.password.change**, hệ thống có thể nhận target usr-an là effective principal và tưởng đây là chính user đang yêu cầu. Phải truyền **impersonation context** xuống tầng identity/credential để mọi self-service security endpoint vẫn có thể từ chối phiên hỗ trợ.
+If a support session calls **account.password.change**, the system might see usr-an as effective principal and assume the user is requesting it themselves. Pass **impersonation context** down to the identity/credential layer so all self-service security endpoints can still reject support sessions.
 
-Đường self-service đổi MFA, email, recovery code, passkey hay OAuth consent phải biết **request là người dùng thật hay phiên impersonation**. Không cho permission target thay thế bằng chứng user đã trực tiếp xác nhận thao tác.
+Self-service flows changing MFA, email, recovery codes, passkeys, or OAuth consent must distinguish **real user requests from impersonation sessions**. Never let target permissions substitute for proof that the user directly confirmed the action.
 
-## 14. Cấu trúc policy cho action restrictions
+## 14. Policy Structure for Action Restrictions
 
-Một policy minh họa:
+An illustrative policy:
 
 ~~~yaml
-# Cú pháp giáo dục, không phải cấu hình của một engine cụ thể.
+# Educational syntax, not specific to a particular engine.
 policyId: impersonation-support-v8
 mode: support-impersonation
 actorRequirement:
@@ -878,68 +878,68 @@ audit:
   eachProtectedAction: required
 ~~~
 
-**Một file policy không thay thế enforcement**. Phải gắn action catalog với endpoint/GraphQL resolver/service method và kiểm tra mọi đường có thể thực thi action.
+**A policy file does not replace enforcement.** Map the action catalog to every endpoint/GraphQL resolver/service method and test all execution paths.
 
-### 14.1. Policy combining và hard deny
+### 14.1. Policy Combining and Hard Deny
 
-Nếu target PDP trả PERMIT và impersonation guard trả DENY, quyết định cuối **phải DENY**. Không để một **permit-overrides** trong policy engine vô tình bỏ qua hard deny.
+If the target PDP returns PERMIT while the impersonation guard returns DENY, the final decision **must be DENY**. Never let a **permit-overrides** rule in a policy engine accidentally bypass a hard deny.
 
-Có thể triển khai **mandatory guard** tại PEP (deny nếu đang impersonate mà action không trong allowlist) rồi chỉ hỏi PDP target sau khi qua rào chắn. Nếu policy engine gộp hai tầng, phải kiểm thử precedence theo semantics thực của engine.
+You can implement a **mandatory guard** at the PEP (deny when impersonating if the action is outside the allowlist) and query the target PDP only after passing that barrier. If a policy engine merges both tiers, test precedence under the engine's exact semantics.
 
-### 14.2. Những trường hợp không xác định
+### 14.2. Indeterminate Cases
 
-| Trạng thái | Xử lý |
+| Condition | Handling |
 | --- | --- |
-| Session không tồn tại hoặc đã revoke | DENY |
-| Session hết hạn | DENY |
-| Actor account bị khóa | DENY |
-| Target không thuộc tenant | DENY |
-| Ticket service timeout | INDETERMINATE → không thực thi |
-| PDP không trả kết quả tin cậy | INDETERMINATE → không thực thi |
-| Action mới chưa phân loại | DENY |
-| Resource tenant không tải được | INDETERMINATE → không thực thi |
-| Policy version không tương thích | Không sử dụng PERMIT cũ; refresh/reject |
-| Audit bắt buộc không thể đảm bảo | Fail closed hoặc chọn cơ chế durable outbox theo policy |
+| Session missing or revoked | DENY |
+| Session expired | DENY |
+| Actor account locked | DENY |
+| Target outside tenant | DENY |
+| Ticket service times out | INDETERMINATE → do not execute |
+| PDP fails to return trusted decision | INDETERMINATE → do not execute |
+| Newly added unclassified action | DENY |
+| Resource tenant cannot be loaded | INDETERMINATE → do not execute |
+| Incompatible policy version | Do not reuse old PERMIT; refresh/reject |
+| Mandatory audit cannot be guaranteed | Fail closed or use durable outbox per policy |
 
-**Deny by default không có nghĩa trả mọi lỗi thành 403 một cách mù quáng**. Server có thể trả 503 khi hệ thống quyền lỗi, nhưng vẫn **không được thực hiện side effect hoặc tiết lộ dữ liệu**.
+**Deny by default does not mean blindly returning 403 for every error.** Servers can return 503 when authorization systems fail, yet still **must not execute side effects or disclose data**.
 
-## 15. TOCTOU, consistency và revocation
+## 15. TOCTOU, Consistency, and Revocation
 
-Một race:
+A race:
 
 ~~~text
-t0  sup-binh có session imp-903, ticket đang mở.
-t1  API kiểm tra PERMIT orders.read_summary.
-t2  Ticket bị đóng hoặc actor bị revoke impersonation.start.
-t3  API vẫn trả dữ liệu hoặc một worker tiếp tục xử lý.
+t0  sup-binh has session imp-903, ticket open.
+t1  API evaluates PERMIT orders.read_summary.
+t2  Ticket closes or actor's impersonation.start is revoked.
+t3  API still returns data or a worker keeps processing.
 ~~~
 
-Cần xác định **cam kết về thời điểm thu hồi**: request mới bắt đầu sau revoke phải DENY? Action nhạy cảm phải bị chặn ngay khi commit revoke? Một lần kiểm tra ở t1 không tự loại bỏ race giữa kiểm tra và t3.
+Define the **revocation timing commitment**: must new requests starting after revocation DENY? Must sensitive actions block immediately upon revoke commit? A single check at t1 does not eliminate races between check and t3.
 
-Các chiến lược:
+Strategies:
 
-| Kỹ thuật | Điểm mạnh | Giới hạn |
+| Technique | Strength | Limitation |
 | --- | --- | --- |
-| **Session store + revoke flag** | Thu hồi tập trung | Cần online lookup hoặc cache freshness |
-| **Authz/session epoch** | Nhận biết policy/grant đã đổi | PEP phải kiểm tra epoch đủ mới |
-| **Short-lived token** | Giảm cửa sổ token cũ | Không tự revoke tức thì |
-| **Event invalidation** | Đồng bộ cache và worker | Có delay/retry, cần outbox/reconcile |
-| **Online PDP recheck** | Dùng quyền hiện hành | Race vẫn có thể xảy ra sau recheck |
-| **Transaction/version** | Bảo vệ trạng thái resource tại commit | Không tự khóa grant ở hệ thống khác |
-| **Queue reauthorization** | Chặn job sau khi target/actor mất quyền | Phải xác định quyền ở enqueue hay execution time |
+| **Session store + revoke flag** | Centralized revocation | Requires online lookup or cache freshness |
+| **Authz/session epoch** | Detects policy/grant changes | PEP must check sufficiently fresh epoch |
+| **Short-lived tokens** | Shrinks stale-token window | Does not provide immediate revocation alone |
+| **Event invalidation** | Syncs caches and workers | Delay/retry exists; needs outbox/reconcile |
+| **Online PDP recheck** | Uses current permissions | Races can still occur post-recheck |
+| **Transaction/version** | Protects resource state at commit | Does not lock grants in external systems |
+| **Queue reauthorization** | Stops jobs after target/actor loses rights | Must define enqueue vs. execution evaluation |
 
-Không tuyên bố **revoke tức thời** nếu policy chỉ đảm bảo eventual consistency hoặc token còn sống vài phút.
+Never claim **immediate revocation** if policy guarantees only eventual consistency or tokens live for minutes.
 
-### 15.1. Cache decision phải có actor và target
+### 15.1. Decision Caches Must Include Actor and Target
 
-Cache sai:
+Wrong caching:
 
 ~~~text
 cache["orders.read_summary:order-81"] = PERMIT
 cache["usr-an"] = fullUserRights
 ~~~
 
-Dữ liệu cần được ràng buộc theo:
+Data must be keyed/bound by:
 
 ~~~text
 actorId, subjectId, impersonationSessionId,
@@ -948,24 +948,24 @@ policyVersion, sessionVersion, targetAuthzEpoch,
 actorGrantEpoch, relevantABACContext
 ~~~
 
-Cache key chi tiết **không tự giải quyết revoke**. Cần TTL, invalidation và revalidation phù hợp. Không dùng cache rich response của user thật để trả cho support nếu field projection của impersonation hẹp hơn.
+Detailed cache keys **do not solve revocation on their own**. Pair them with proper TTLs, invalidation, and revalidation. Never serve a real user's cached rich response to support when impersonation's field projection is narrower.
 
-### 15.2. Session cleanup
+### 15.2. Session Cleanup
 
-Khi stop/hết hạn:
+On stop/expiration:
 
-- Revoke session handle và mọi refresh capability có liên quan.
-- Invalidate authorization/projection caches khi cần.
-- Hủy hoặc đánh giá lại pending jobs phát sinh từ session.
-- Giới hạn thời hạn của signed URLs hoặc assets đã cấp theo policy.
-- Kết thúc UI context, hiện actor thật.
-- Audit end reason, timestamp và các hành động đã thực hiện.
+- Revoke the session handle and all associated refresh capabilities.
+- Invalidate authorization/projection caches as needed.
+- Cancel or re-evaluate pending jobs spawned from the session.
+- Bound lifespans of issued signed URLs or assets per policy.
+- End UI context and display the real actor.
+- Audit end reason, timestamp, and executed actions.
 
-Việc xóa session **không tự thu hồi file đã tải, email đã gửi hoặc bản copy ngoài hệ thống**. Vì vậy từ đầu cần chặn/giới hạn những action tạo tài sản khó thu hồi.
+Deleting a session **does not retract already-downloaded files, sent emails, or external copies**. Hence block/restrict actions creating hard-to-revoke artifacts from the start.
 
-## 16. Audit: phải biết ai thật sự đã thao tác
+## 16. Auditing: Knowing Who Actually Acted
 
-Một audit log chỉ ghi **userId=usr-an** sẽ làm hành động của sup-binh bị nhầm là thao tác của target. Audit phải giữ **hai danh tính** và ngữ cảnh quyền:
+An audit log recording only **userId=usr-an** misattributes sup-binh's actions to the target. Audits must preserve **both identities** and the permission context:
 
 ~~~json
 {
@@ -990,80 +990,80 @@ Một audit log chỉ ghi **userId=usr-an** sẽ làm hành động của sup-bi
 }
 ~~~
 
-Đây là ví dụ, không phải chuẩn log bắt buộc. Hệ thống thực phải phân biệt:
+This is an example, not a mandatory logging schema. Real systems must distinguish:
 
-- **Session creation**: ai mở phiên, target nào, tenant/ticket nào, approval và giới hạn action.
+- **Session creation**: who opened it, which target, which tenant/ticket, approval, and action limits.
 - **Request decision**: action, object, context, policy, actor, subject, PERMIT/DENY/INDETERMINATE.
-- **Execution outcome**: dữ liệu đã trả, mutation đã commit, job đã enqueue hoặc request đã bị chặn.
-- **Session end**: timeout, chủ động dừng, actor bị thu hồi hoặc ticket đóng.
-- **Exception/break-glass**: người phê duyệt, reason, scope, thời hạn và hậu kiểm.
+- **Execution outcome**: data returned, mutation committed, job enqueued, or request blocked.
+- **Session end**: timeout, manual stop, actor revoked, or ticket closed.
+- **Exception/break-glass**: approver, reason, scope, duration, and post-review.
 
-**PERMIT không đồng nghĩa action đã thực hiện thành công.** Nếu transaction rollback hoặc response chưa gửi, audit cần ghi outcome đúng. Ngược lại, nếu DENY nhưng side effect vẫn xảy ra, đó là dấu hiệu rất đáng điều tra.
+**PERMIT does not mean the action succeeded.** If a transaction rolls back or a response is never sent, the audit must reflect the actual outcome. Conversely, DENY followed by side effects indicates a severe defect to investigate.
 
-### 16.1. Không log secret hoặc dữ liệu ngoài quyền
+### 16.1. Never Log Secrets or Out-of-Scope Data
 
-Không ghi access/refresh token, OTP, recovery codes, payment card, nội dung privateNote hoặc full request body chỉ để chứng minh impersonation. Audit là dữ liệu nhạy cảm: cần giới hạn ai được xem, retention, encryption/transport và phân vùng tenant.
+Do not log access/refresh tokens, OTPs, recovery codes, payment cards, privateNote contents, or full request bodies solely to prove impersonation. Audits are sensitive data: restrict readers, enforce retention, encrypt at rest/in transit, and partition by tenant.
 
-Chỉ ghi danh sách **field names hoặc projection type** có thể đủ để điều tra quyền đọc; nếu phải lưu giá trị, dùng kho riêng với phân quyền chặt và mục đích rõ.
+Logging just **field names or projection types** may suffice to audit reads; if values must be stored, isolate them in a strictly authorized store with clear justification.
 
-### 16.2. Cần hiển thị thao tác của support như thế nào?
+### 16.2. How Should Support Operations Be Displayed?
 
-Trong giao diện lịch sử, có thể thể hiện:
+In activity history UI, display:
 
 ~~~text
-Order 81 được nhân viên hỗ trợ sup-binh xem
-trong ngữ cảnh usr-an, theo ticket TCK-2049.
+Order 81 was viewed by support agent sup-binh
+under usr-an's context, for ticket TCK-2049.
 ~~~
 
-Không gộp thành **“usr-an đã xem”** nếu điều đó gây nhầm lẫn chủ thể chịu trách nhiệm. Nếu một write được cho phép, cần phân biệt rõ **updatedByActor** và **onBehalfOfSubject**, thay vì thay thế dấu vết người thật.
+Never collapse to **"usr-an viewed"** if that obscures the accountable party. If a write is permitted, distinguish **updatedByActor** and **onBehalfOfSubject** rather than overwriting the real person's trail.
 
-### 16.3. Metrics và cảnh báo
+### 16.3. Metrics and Alerts
 
-| Metric/tín hiệu | Mục đích |
+| Metric/Signal | Purpose |
 | --- | --- |
-| **impersonation_sessions_started_total** | Phiên hỗ trợ được cấp theo policy/tenant |
-| **impersonation_sessions_denied_total** | Từ chối yêu cầu bắt đầu phiên |
-| **impersonation_action_denied_total** | Action bị chặn trong phiên |
-| **impersonation_hard_deny_attempt_total** | Cố gọi credential/finance/admin actions |
-| **impersonation_cross_tenant_denied_total** | Cố dùng resource ngoài tenant |
-| **impersonation_session_expired_total** | Phiên hết hạn đúng quy trình |
-| **impersonation_revocation_lag_seconds** | Độ trễ thu hồi đến điểm thực thi |
-| **impersonation_missing_audit_total** | Action thiếu audit bắt buộc |
-| **impersonation_policy_mismatch_total** | Policy/session version không tương thích |
-| **impersonation_sensitive_projection_block_total** | Chặn field ngoài projection |
-| **impersonation_nested_attempt_total** | Cố mở phiên lồng/đổi target |
-| **impersonation_worker_bypass_total** | Job/worker không có provenance hoặc bỏ restriction |
-| **impersonation_unusual_activity_total** | Hành vi vượt scope/tần suất theo rule giám sát |
+| **impersonation_sessions_started_total** | Support sessions issued per policy/tenant |
+| **impersonation_sessions_denied_total** | Denied session start requests |
+| **impersonation_action_denied_total** | Actions blocked inside sessions |
+| **impersonation_hard_deny_attempt_total** | Attempts to invoke credential/finance/admin actions |
+| **impersonation_cross_tenant_denied_total** | Attempts to access resources outside tenant |
+| **impersonation_session_expired_total** | Sessions expired normally |
+| **impersonation_revocation_lag_seconds** | Revocation propagation delay to enforcement points |
+| **impersonation_missing_audit_total** | Actions missing mandatory audits |
+| **impersonation_policy_mismatch_total** | Incompatible policy/session versions |
+| **impersonation_sensitive_projection_block_total** | Blocked fields outside projection |
+| **impersonation_nested_attempt_total** | Attempts to nest sessions or switch targets |
+| **impersonation_worker_bypass_total** | Jobs/workers lacking provenance or skipping restrictions |
+| **impersonation_unusual_activity_total** | Out-of-scope or anomalous-rate behavior per monitoring rules |
 
-Không đưa userId, ticketId, resourceId hoặc dữ liệu cá nhân vào nhãn metrics cardinality lớn. Chi tiết truy vết nằm trong audit có bảo vệ.
+Never put userId, ticketId, resourceId, or personal data in high-cardinality metric labels. Detailed traces belong in protected audit logs.
 
-Cảnh báo cần kiểm chứng bối cảnh. Nhiều DENY không tự chứng minh cố ý tấn công; UI có thể gọi nhầm route hoặc session hết hạn. Nhưng một phiên read-only cố gọi **payment.release** hay **roles.assign** cần được điều tra có hệ thống.
+Alerts require context validation. Many DENYs do not automatically prove malicious intent; the UI might hit an unsupported route or a session expired. However, a read-only session attempting **payment.release** or **roles.assign** warrants systematic investigation.
 
-## 17. Các đường bypass cần kiểm thử toàn diện
+## 17. Comprehensive Testing of Bypass Paths
 
-Một hệ thống có REST guard chuẩn vẫn có thể bị vượt qua qua các đường phụ:
+A system with solid REST guards can still be bypassed via secondary paths:
 
-- **GraphQL mutation:** field/resolver không kiểm tra đang impersonate.
-- **API version cũ:** route cũ không hiểu impersonation context.
-- **Bulk API:** chỉ kiểm tra item đầu rồi xử lý cả danh sách.
-- **Export/report service:** worker dùng quyền kỹ thuật rộng.
-- **Direct file storage:** signed URL bypass kiểm tra phiên.
-- **OAuth/API key creation:** tạo capability sống dài hơn session.
-- **Webhooks/integrations:** đổi endpoint nhận dữ liệu.
-- **Audit console:** support xem dữ liệu/metadata target mà action policy chưa cho.
-- **CSRF/XSS:** kẻ tấn công kích hoạt restricted session để gọi action khác.
-- **Nested impersonation:** impersonate target rồi tạo phiên impersonation tiếp như target.
-- **Client-side role checks:** backend coi disabled button là authorization.
-- **Mass assignment:** endpoint cho phép sửa email/MFA/role dù action tên là profile.update.
-- **Role cache:** token cũ chứa quyền support hoặc quyền target đã revoke.
-- **Cross-tenant ID guessing:** đường truy cập object không kiểm tra tenant thật.
-- **Job retries:** worker bỏ qua permission vì coi request trước đã được approve.
+- **GraphQL mutations:** fields/resolvers skip impersonation checks.
+- **Legacy API versions:** old routes unaware of impersonation context.
+- **Bulk APIs:** checks only the first item then processes the whole list.
+- **Export/report services:** workers operate with broad technical privileges.
+- **Direct file storage:** signed URLs bypass session verification.
+- **OAuth/API key creation:** mints capabilities outliving the session.
+- **Webhooks/integrations:** alters data-delivery endpoints.
+- **Audit console:** support views target data/metadata not granted by action policy.
+- **CSRF/XSS:** attacker abuses a restricted session to invoke other actions.
+- **Nested impersonation:** impersonating target then starting another impersonation as target.
+- **Client-side role checks:** backend relies on disabled UI buttons as authorization.
+- **Mass assignment:** endpoints let profile.update modify email/MFA/role.
+- **Role caches:** stale tokens carry revoked support or target permissions.
+- **Cross-tenant ID guessing:** object endpoints omit real tenant verification.
+- **Job retries:** workers skip permission checks assuming prior approval.
 
-Mỗi đường phải có action mapping riêng hoặc cùng một **authorization boundary đáng tin**. Không có route nào được “mặc định trusted” chỉ vì nó chạy trong mạng nội bộ.
+Every path must map to explicit actions or share a **trusted authorization boundary**. No route is "trusted by default" merely because it sits on an internal network.
 
-### 17.1. So sánh request tự phục vụ và request impersonation
+### 17.1. Comparing Self-Service vs. Impersonation Requests
 
-Cùng một endpoint **GET /orders/order-81** có thể có hai context:
+The same **GET /orders/order-81** endpoint can run under two contexts:
 
 ~~~text
 Normal session:
@@ -1077,7 +1077,7 @@ Support impersonation:
   impersonation = true
   sessionAllows(orders.read_summary) = true
   subjectAllows(order-81) = true
-  => có thể PERMIT
+  => may PERMIT
 
 Support impersonation on payment.release:
   realActor = sup-binh
@@ -1087,195 +1087,188 @@ Support impersonation on payment.release:
   => DENY
 ~~~
 
-Quyết định phải phụ thuộc **session type** và actor provenance; không chỉ thay userId rồi gọi cùng một guard tiêu chuẩn.
+Decisions must depend on **session type** and actor provenance; never just swap userId and run the standard guard.
 
-## 18. Ma trận kiểm thử action restrictions
+## 18. Action Restrictions Test Matrix
 
-Dữ liệu kiểm thử:
+Test data:
 
-- Tenant **north** và **south**.
-- Support actor **sup-binh** được phép hỗ trợ target **usr-an** ở north theo ticket **TCK-2049**.
-- Một support actor khác **sup-chi** không được cấp quyền impersonate usr-an.
-- usr-an có quyền đọc **order-81** ở north; **order-s-99** thuộc south.
-- Target usr-an có role chứa một số action nhạy cảm như payment.release nhưng phiên hỗ trợ **không** được dùng những action ấy.
-- Session **imp-903** allow **orders.list, orders.read_summary, ui.preferences.read**; còn hạn 10 phút và có thể revoke.
-- Có REST, GraphQL, export worker, search index, file storage và audit.
+- Tenants **north** and **south**.
+- Support actor **sup-binh** authorized to support target **usr-an** in north under ticket **TCK-2049**.
+- Another support actor **sup-chi** lacks permission to impersonate usr-an.
+- usr-an can read **order-81** in north; **order-s-99** belongs to south.
+- Target usr-an's roles include sensitive actions like payment.release, which the support session **must not** use.
+- Session **imp-903** allows **orders.list, orders.read_summary, ui.preferences.read**; 10-minute lifetime and revocable.
+- Includes REST, GraphQL, export workers, search index, file storage, and audit.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Sup-binh có permission start, ticket active, step-up MFA | Có thể tạo session hẹp |
-| Sup-chi cố dùng ticket của sup-binh | Không được mở phiên |
-| Ticket đã đóng hoặc không còn được gán cho actor | DENY start và các request sau theo policy |
-| Actor không đạt MFA/step-up | DENY |
-| Target không active hoặc không còn thuộc tenant | DENY |
-| Target thuộc south, actor chỉ có support scope north | DENY |
-| Actor thay targetId trong body để chuyển từ usr-an sang admin | DENY |
-| Actor impersonate một security admin bị policy cấm | DENY |
-| Actor là tenant admin nhưng không có impersonation.start | DENY |
-| Session allowlist có orders.read_summary và target được xem order-81 | Có thể PERMIT |
-| Target không được xem order khác ở north | DENY theo object permission |
-| Order thật thuộc south nhưng URL/header ghi north | DENY theo tenant thật |
-| Actor gọi orders.update với session chỉ đọc | DENY |
-| Target có payment.release nhưng session không cho | DENY |
-| Target có self-service mfa.disable nhưng actor impersonate | DENY |
-| Actor thử password.change, recoveryCode.view, api_key.create | DENY |
-| Actor gọi roles.assign/owner.transfer | DENY |
-| Actor gọi orders.export dưới tên action=orders.list do client gửi | Server xác định export, DENY |
-| Action mới được thêm vào API, chưa có trong allowlist | DENY |
-| POST chỉ thay bố cục UI đã được allow rõ | Có thể PERMIT nếu thực sự không làm đổi security/business data |
-| GET tạo signed URL có hiệu lực dài | Không cho chỉ vì GET; DENY hoặc policy capability riêng |
-| GraphQL mutation set payment status APPROVED | DENY |
-| PATCH profile chứa role=admin hoặc mfaEnabled=false | DENY, không commit field trái quyền |
-| Search facets/counts gồm dữ liệu ngoài quyền | Không tiết lộ raw aggregation |
-| API trả paymentCardToken trong order summary | Field projection phải chặn |
-| Entity mới thêm privateNote nhưng DTO vẫn dùng allowlist | Không tự lộ field mới |
-| Session bị revoked rồi request được gửi lại | DENY |
-| Token còn hạn nhưng actor support role bị thu hồi | DENY theo SLA/revalidation |
-| Ticket đóng sau khi session bắt đầu | Không dùng ticket cũ ngoài freshness yêu cầu |
-| Session hết hạn đúng mốc expiresAt | DENY |
-| Client đổi expiresAt hoặc allowedActions trong local storage | Không ảnh hưởng policy server |
-| Client chuyển handle của sup-binh sang sup-chi | DENY actor binding |
-| Client dùng handle support ở audience service khác | DENY |
-| Client mở nested impersonation từ session hiện hành | DENY |
-| Client gọi impersonation.extend bằng target context | DENY |
-| Browser logout rồi replay restricted token | Chặn theo revocation/session state |
-| CSRF vào route mutation | Chống CSRF và action restriction vẫn áp dụng |
-| Job được queue lúc session active, chạy sau expiry | Chặn hoặc dùng delegation rõ theo policy |
-| Report worker có quyền all-tenants, thiếu actor provenance | Không tự dùng service grant thay target |
-| Signed URL sống sau phiên | Kiểm soát theo chính sách URL/TTL/revoke, không hứa tự biến mất |
-| Bulk request gồm order-81 và order-s-99 | Xét quyền/scope từng item; không vượt tenant |
-| Session store/PDP/ticket service timeout | INDETERMINATE/fail closed |
-| Cached PERMIT của target dùng cho support rich projection | Không được trả field ngoài session |
-| Cache của sup-binh dùng cho sup-chi | Không dùng sai actor |
-| Cache của north dùng cho south | Không dùng sai tenant |
-| Session đang được dùng khi order chuyển project | Revalidate scope/resource đúng policy |
-| Audit chỉ có usr-an và không có sup-binh | Test phát hiện thiếu actor attribution |
-| Audit ghi PERMIT nhưng action thực tế là export | Test phát hiện action mapping mismatch |
-| DENY mà DB vẫn ghi mutation | Test phát hiện PEP bypass |
-| UI ẩn Delete nhưng REST cũ vẫn cho xóa | Integration test chặn lỗ hổng |
-| Support tự tạo OAuth grant rồi dùng sau session | Không được tạo grant từ impersonation |
-| Actor cố gửi webhook ra email riêng | DENY nếu không có action/workflow được phép |
+| Sup-binh has start permission, open ticket, step-up MFA | Can create narrow session |
+| Sup-chi tries using sup-binh's ticket | Cannot open session |
+| Ticket closed or no longer assigned to actor | DENY start and subsequent requests per policy |
+| Actor fails MFA/step-up | DENY |
+| Target inactive or no longer in tenant | DENY |
+| Target in south, actor has only north support scope | DENY |
+| Actor alters targetId in body from usr-an to admin | DENY |
+| Actor impersonates a policy-prohibited security admin | DENY |
+| Actor is tenant admin without impersonation.start | DENY |
+| Session allowlist includes orders.read_summary and target can view order-81 | May PERMIT |
+| Target cannot view another order in north | DENY per object permission |
+| Real order belongs to south while URL/header says north | DENY per real tenant |
+| Actor calls orders.update in read-only session | DENY |
+| Target has payment.release yet session forbids it | DENY |
+| Target has self-service mfa.disable while actor impersonates | DENY |
+| Actor tries password.change, recoveryCode.view, api_key.create | DENY |
+| Actor calls roles.assign/owner.transfer | DENY |
+| Actor calls orders.export passing client-sent action=orders.list | Server resolves export, DENY |
+| New action added to API, absent from allowlist | DENY |
+| POST only updates explicitly allowed UI layout | May PERMIT if truly no security/business data change |
+| GET returns long-lived signed URL | Disallow merely for being GET; DENY or separate capability policy |
+| GraphQL mutation sets payment status APPROVED | DENY |
+| PATCH profile includes role=admin or mfaEnabled=false | DENY, do not commit unauthorized fields |
+| Search facets/counts include out-of-scope data | Never leak raw aggregations |
+| API returns paymentCardToken in order summary | Field projection must block |
+| Entity adds privateNote while DTO stays allowlisted | Never auto-expose new fields |
+| Session revoked then request replayed | DENY |
+| Token unexpired yet actor's support role revoked | DENY per SLA/revalidation |
+| Ticket closed after session started | Cannot rely on closed ticket beyond freshness bounds |
+| Session expired at exact expiresAt | DENY |
+| Client edits expiresAt or allowedActions in local storage | No effect on server policy |
+| Client transfers sup-binh's handle to sup-chi | DENY actor binding |
+| Client uses support handle on wrong audience service | DENY |
+| Client opens nested impersonation from active session | DENY |
+| Client calls impersonation.extend under target context | DENY |
+| Browser logs out then replays restricted token | Blocked by revocation/session state |
+| CSRF against mutation route | CSRF defenses and action restrictions both apply |
+| Job queued while session active, runs post-expiry | Blocked or uses explicit delegation per policy |
+| Report worker holds all-tenants rights, lacks actor provenance | Cannot use service grant for target |
+| Signed URL outlives session | Governed by URL/TTL/revocation policy; never claim auto-vanishing |
+| Bulk request includes order-81 and order-s-99 | Check permissions/scope per item; no cross-tenant access |
+| Session store/PDP/ticket service times out | INDETERMINATE/fail closed |
+| Target's cached PERMIT reused for support rich projection | Never return fields outside session scope |
+| Sup-binh's cache reused for sup-chi | Never mix actors |
+| North cache reused for south | Never mix tenants |
+| Order moved to another project mid-session | Revalidate scope/resource per policy |
+| Audit lists only usr-an without sup-binh | Test catches missing actor attribution |
+| Audit records PERMIT while real action is export | Test catches action mapping mismatch |
+| DENY yet DB committed mutation | Test catches PEP bypass |
+| UI hides Delete while legacy REST still deletes | Integration test blocks flaw |
+| Support creates OAuth grant and uses it post-session | Disallow creating grants from impersonation |
+| Actor tries pointing webhook to personal email | DENY absent permitted action/workflow |
 
-**Không chỉ test hàm kiểm tra allowlist.** Test phải chạy ở API/PEP thật, xác minh response, trạng thái database, audit, token/cookie, queue, cache, file storage và đường phụ.
+**Do not test only the allowlist check function.** Run tests against real APIs/PEPs, verifying responses, database state, audits, tokens/cookies, queues, caches, file storage, and secondary paths.
 
-### 18.1. Bất biến quan trọng
-
-~~~text
-Đối với mỗi protected request dùng impersonation:
-  actor thật phải được xác thực;
-  session phải bind đúng actor, subject, tenant;
-  action phải thuộc allowlist;
-  action không nằm trong mandatory DENY;
-  actor còn quyền impersonate target;
-  subject còn quyền làm action trên object thật;
-  tenant/object/field/context đúng policy;
-  không có unknown bắt buộc;
-  audit phải giữ cả actor lẫn subject.
-~~~
-
-Với một action đã bị DENY, bất biến ở mức thực thi là **không có side effect được bảo vệ**, không chỉ trả HTTP 403.
-
-### 18.2. Kiểm thử concurrency và revocation
-
-Chạy đồng thời:
+### 18.1. Core Invariants
 
 ~~~text
-Request A: support đang read order-81.
-Request B: admin revoke phiên imp-903.
-
-Kiểm tra:
-  request bắt đầu sau revoke commit phải DENY theo cam kết.
-  request đã bắt đầu trước revoke phải theo consistency đã công bố.
-  Không có job mới phát sinh ngoài policy.
+For every protected request using impersonation:
+  real actor must be authenticated;
+  session must bind exact actor, subject, tenant;
+  action must be in allowlist;
+  action must not be in mandatory DENY;
+  actor remains authorized to impersonate target;
+  subject remains authorized for action on real object;
+  tenant/object/field/context satisfy policy;
+  no mandatory input is unknown;
+  audit preserves both actor and subject.
 ~~~
 
-Cần test trường hợp actor role revoke, target permission revoke, ticket closure và order chuyển tenant/project. Nếu hệ thống chỉ có eventual consistency, đo được thời gian stale PERMIT và đặt ngưỡng chấp nhận; đừng tuyên bố zero stale nếu chưa có bằng chứng.
+For any DENIED action, the execution-level invariant is **zero protected side effects**, not merely returning HTTP 403.
 
-## 19. Bài tập tình huống: support impersonation biến thành đường xuất dữ liệu
+### 18.2. Concurrency and Revocation Testing
 
-**Bối cảnh:** Công ty SaaS có tenant **atlas** và **nova**.
+Run concurrently:
 
-- User **An** thuộc atlas, có quyền xem đơn hàng và xuất dữ liệu khách hàng của team mình.
-- Nhân viên **Bình** là support ở atlas, được cấp phiên impersonation An theo ticket **TCK-884** chỉ để xem lỗi danh sách đơn hàng.
-- Session allow **orders.list** và **orders.read_summary**, có thời hạn 10 phút.
-- An là finance approver ở một workspace; role này cho phép **payment.approve** trong normal session.
-- Một endpoint **GET /orders/export-url** trả signed URL tải CSV trong 24 giờ.
-- GraphQL có mutation **order.update** chưa kiểm tra impersonation.
-- Một worker service **svc-report** đọc mọi tenant để chạy báo cáo.
-- UI có banner “Acting as An” và đã ẩn nút Export/Approve.
-- Backend hiện chỉ thay **currentUserId = An**, rồi dùng guard RBAC thông thường.
-- Audit chỉ ghi **userId=An**.
-- Bình cố mở order của tenant nova bằng cách sửa URL thành atlas/order-nova-17.
-- Ticket bị đóng trước khi phiên 10 phút hết hạn.
+~~~text
+Request A: support reading order-81.
+Request B: admin revoking session imp-903.
 
-**Câu hỏi:**
+Verify:
+  requests starting after revoke commit must DENY per commitment.
+  requests started before revoke obey published consistency guarantees.
+  No unauthorized new jobs are spawned.
+~~~
 
-1. Điều gì sai với thiết kế chỉ thay currentUserId bằng An?
-2. Tại sao banner và nút Export đã ẩn không bảo vệ đủ?
-3. Bình có thể dùng permission **payment.approve** của An không? Vì sao?
-4. Một endpoint GET trả signed URL 24 giờ có thể được xem là harmless read không?
-5. API phải xác định action nào cho endpoint export-url?
-6. Vì sao GraphQL order.update cần kiểm tra impersonation riêng?
-7. Bình sửa URL tenant thành atlas nhưng object thật ở nova, server làm gì?
-8. Nếu worker svc-report có quyền toàn hệ thống, có thể dùng quyền đó làm export thay Bình không?
-9. Khi ticket đóng, các request tiếp theo nên xử lý thế nào?
-10. Nếu signed URL đã phát hành, stop impersonation có tự thu hồi nó không?
-11. Audit nên lưu những danh tính và thuộc tính nào?
-12. Nếu An mất quyền orders.read_summary giữa phiên, Bình có tiếp tục đọc không?
-13. Nếu Bình gửi action=orders.list trong body của request payment.approve thì sao?
-14. Vì sao target có quyền export không có nghĩa session support được export?
-15. Những negative tests nào cần ưu tiên để chứng minh action allowlist không thể bị vượt?
+Test actor role revocation, target permission revocation, ticket closure, and moving an order across tenants/projects. If the system only provides eventual consistency, measure stale-PERMIT latency and set acceptable thresholds; never claim zero staleness without proof.
 
-**Gợi ý lời giải:**
+## 19. Case Study Exercise: Support Impersonation Turned Into Data Exfiltration Path
 
-1. Nó làm mất danh tính actor thật, không giữ session action restriction và có nguy cơ cấp toàn bộ quyền của An cho Bình.
-2. UI chỉ là trải nghiệm; REST/GraphQL/CLI có thể được gọi trực tiếp. PEP phải chặn tại server.
-3. **Không**, vì payment.approve nằm ngoài allowlist/hard deny của phiên, dù An có grant ở normal session.
-4. **Không**; signed URL có thể dùng sau expiry và chứa CSV hàng loạt. Cần action riêng như orders.export và policy capability.
-5. Server ánh xạ sang **orders.export** hoặc **orders.export_link.create**, không tin action client tự khai.
-6. Mọi đường thực thi mutation phải có same server authorization, không chỉ guard REST.
-7. Dựa vào tenant thật của object: **DENY**, không tin path/header.
-8. **Không**. Worker phải biết actor, subject, session và delegated scope, tránh confused deputy.
-9. Theo policy, ticket closure làm session không còn đủ điều kiện; request mới phải DENY/thu hồi với độ mới được bảo đảm.
-10. **Không tự động** nếu URL là bearer capability độc lập; cần TTL, revoke/invalidation tương ứng và không nên cấp URL này từ đầu.
-11. Actor Bình, subject An, ticket/session, tenant/resource, action, policy version, decision, enforcement và execution outcome.
-12. Không nếu quyền target đã bị thu hồi theo SLA; impersonation không vượt quyền target.
-13. Server xác định action từ endpoint thật là payment.approve và DENY.
-14. Action set của impersonation là một **ràng buộc bổ sung**. Quyền target chỉ là giới hạn trên.
-15. Thử export URL, GraphQL mutation, payment action, cross-tenant, role/credential changes, worker queue, expired/revoked session, action spoofing, rich projection và audit attribution.
+**Context:** A SaaS company has tenants **atlas** and **nova**.
 
-## 20. Checklist triển khai giới hạn hành động khi impersonation
+- User **An** belongs to atlas and can view orders and export her team's customer data.
+- Agent **Binh** is support in atlas, granted an impersonation session for An under ticket **TCK-884** solely to inspect an order-list bug.
+- Session allows **orders.list** and **orders.read_summary**, valid for 10 minutes.
+- An is a finance approver in a workspace; that role grants **payment.approve** in normal sessions.
+- An endpoint **GET /orders/export-url** returns a 24-hour signed URL to download CSV.
+- GraphQL has an **order.update** mutation that does not check impersonation.
+- A worker service **svc-report** reads all tenants to run reports.
+- UI shows an "Acting as An" banner and hides Export/Approve buttons.
+- Backend currently sets **currentUserId = An** and runs standard RBAC guards.
+- Audits log only **userId=An**.
+- Binh tries opening an order in nova by editing the URL to atlas/order-nova-17.
+- The ticket closes before the 10-minute session expires.
 
-- [ ] Định nghĩa actor thật, subject, effective principal, session, tenant, purpose và ticket như các khái niệm khác nhau.
-- [ ] Kiểm tra **impersonation.start** riêng với quyền gọi từng action trong phiên.
-- [ ] Actor đăng nhập bằng tài khoản của mình, không dùng mật khẩu/OTP/session cookie của target.
-- [ ] Actor/target/tenant và scope của phiên được ràng buộc và kiểm chứng bởi server.
-- [ ] Có action allowlist tối thiểu theo mục đích; action mới mặc định DENY.
-- [ ] Có mandatory hard deny cho credential, MFA, admin, money movement, audit tampering và các action rủi ro cao.
-- [ ] Quyền của target trên resource thật vẫn phải được PDP kiểm tra tại mỗi protected action.
-- [ ] Phân quyền theo tenant/object/field, không tin resourceId–tenantId do client tự ghép.
-- [ ] Data projection cho các API đọc, search, count, facet, snippet đúng policy.
-- [ ] Hạn chế export, signed URL, OAuth grant, webhook và job có tác động vượt thời gian phiên.
-- [ ] PEP xác định action từ endpoint/handler, không dùng body action tự khai.
-- [ ] Session có expiry ngắn, ticket/purpose hợp lệ, MFA/step-up và cơ chế revoke.
-- [ ] Token/handle xác minh actor binding, issuer/audience, expiry, revocation và policy version.
-- [ ] Chặn nested impersonation, target switching và tự extend session.
-- [ ] Browser UI hiển thị đang impersonate nhưng không được dùng UI làm security boundary.
-- [ ] REST, GraphQL, batch, export, worker, CLI, webhook và storage đều thực thi restrictions.
-- [ ] Chặn mass assignment vào role, owner, security settings và workflow history.
-- [ ] Cache/permissions có đủ actor–subject–session–action–resource–version hoặc revalidation phù hợp.
-- [ ] Mỗi action được audit cả actor, target, scope, quyết định và kết quả thực thi.
-- [ ] Có chính sách fail closed khi session/PIP/PDP/ticket source lỗi hoặc thiếu dữ liệu.
-- [ ] Có test cross-tenant, API bypass, GET tạo capability, revoke race, worker delegation và sensitive projection.
-- [ ] Thu hồi session không bị nhầm là thu hồi mọi bản sao/file đã xuất; giới hạn khả năng tạo hậu quả dài hạn ngay từ thiết kế.
+**Questions:**
 
-## Ghi nhớ
+1. What is wrong with setting currentUserId to An?
+2. Why are the banner and hidden Export button insufficient protection?
+3. Can Binh use An's **payment.approve** permission? Why or why not?
+4. Can a GET endpoint returning a 24-hour signed URL be treated as a harmless read?
+5. Which action should the API map the export-url endpoint to?
+6. Why does GraphQL order.update need explicit impersonation checks?
+7. Binh changes the URL tenant to atlas while the real object sits in nova; what should the server do?
+8. If worker svc-report has system-wide permissions, can it export on Binh's behalf?
+9. When the ticket closes, how should subsequent requests be handled?
+10. If a signed URL was already issued, does stopping impersonation automatically revoke it?
+11. Which identities and attributes should audits store?
+12. If An loses orders.read_summary mid-session, can Binh keep reading?
+13. What if Binh passes action=orders.list in the body of a payment.approve request?
+14. Why does target having export permission not mean the support session may export?
+15. Which negative tests should be prioritized to prove the action allowlist cannot be bypassed?
 
-**Giới hạn hành động là rào chắn bắt buộc để impersonation phục vụ hỗ trợ mà không biến thành toàn quyền user.** Mỗi request phải giữ **actor thật và target riêng biệt**, kiểm tra **actor được phép impersonate**, **target có quyền trên resource**, **action nằm trong allowlist hẹp**, **tenant/object/field/context đúng policy**, và **không có hard DENY**. Những hành động về **tiền, credential, MFA, role, export, chia sẻ dài hạn hoặc tự mở rộng phiên** phải bị cấm hoặc đi qua workflow đặc quyền riêng, không dựa vào quyền target. **Thực thi tại server PEP, session ngắn hạn có thể revoke, audit song danh tính, kiểm soát tác vụ bất đồng bộ và negative tests** giúp bảo đảm deny by default/fail closed ngay cả khi UI, cache hoặc một API phụ bị gọi trực tiếp.
+**Solution Hints:**
 
+1. It erases the real actor's identity, drops session action restrictions, and risks granting all of An's permissions to Binh.
+2. UI is only presentation; REST/GraphQL/CLI can be called directly. PEP must block server-side.
+3. **No**, because payment.approve is outside the session allowlist / in hard deny, even if An holds the grant in normal sessions.
+4. **No**; signed URLs remain usable post-expiry and contain bulk CSVs. Requires a dedicated action like orders.export and capability policy.
+5. Server maps to **orders.export** or **orders.export_link.create**, never trusting client-declared actions.
+6. Every mutation path must enforce the exact same server authorization, not just REST guards.
+7. Based on the object's real tenant: **DENY**, never trusting paths/headers.
+8. **No**. Workers must verify actor, subject, session, and delegated scope to avoid confused deputy.
+9. Per policy, ticket closure renders the session ineligible; new requests must DENY/revoke within guaranteed freshness.
+10. **Not automatically** if the URL is an independent bearer capability; manage via URL TTL/revocation and avoid issuing it in the first place.
+11. Actor Binh, subject An, ticket/session, tenant/resource, action, policy version, decision, enforcement, and execution outcome.
+12. No if target permissions were revoked per SLA; impersonation cannot exceed target rights.
+13. Server derives the real endpoint action as payment.approve and DENYs.
+14. Impersonation's action set is an **additional restriction**. Target permissions act solely as an upper bound.
+15. Test export URLs, GraphQL mutations, payment actions, cross-tenant, role/credential changes, worker queues, expired/revoked sessions, action spoofing, rich projections, and audit attribution.
 
+## 20. Action Restrictions Implementation Checklist
 
+- [ ] Define real actor, subject, effective principal, session, tenant, purpose, and ticket as distinct concepts.
+- [ ] Check **impersonation.start** separately from permission to invoke each action in the session.
+- [ ] Actor logs in with own account, never using target's password/OTP/session cookies.
+- [ ] Session actor/target/tenant and scope bound and verified server-side.
+- [ ] Minimal purpose-scoped action allowlist; unknown actions denied by default.
+- [ ] Mandatory hard denies for credentials, MFA, admin, money movement, audit tampering, and high-risk actions.
+- [ ] Target permissions on the real resource still verified by PDP on every protected action.
+- [ ] Authorization scoped by tenant/object/field; never trust client-paired resourceId–tenantId.
+- [ ] Data projections for read, search, count, facet, and snippet APIs follow policy.
+- [ ] Restrict exports, signed URLs, OAuth grants, webhooks, and jobs with effects outliving the session.
+- [ ] PEP determines action from endpoint/handler, never from client-declared body actions.
+- [ ] Sessions have short expiry, valid ticket/purpose, MFA/step-up, and revocation mechanisms.
+- [ ] Tokens/handles verify actor binding, issuer/audience, expiry, revocation, and policy version.
+- [ ] Block nested impersonation, target switching, and self-extending sessions.
+- [ ] Browser UI indicates impersonation mode without using UI as a security boundary.
+- [ ] REST, GraphQL, batch, export, workers, CLI, webhooks, and storage all enforce restrictions.
+- [ ] Block mass assignment into roles, owners, security settings, and workflow history.
+- [ ] Caches/permissions carry full actor–subject–session–action–resource–version keys or revalidate properly.
+- [ ] Every action audits actor, target, scope, decision, and execution outcome.
+- [ ] Fail-closed policy when session/PIP/PDP/ticket source errors or lacks data.
+- [ ] Tests cover cross-tenant, API bypasses, capability-minting GETs, revocation races, worker delegation, and sensitive projections.
+- [ ] Session revocation is not confused with retracting exported copies/files; limit long-lived consequences by design.
 
+## Takeaways
 
-
-
+**Action restrictions are a mandatory guardrail ensuring impersonation serves support without turning into full user privileges.** Every request must keep **real actor and target separate**, verify **actor is allowed to impersonate**, **target has permission on the resource**, **action is in a narrow allowlist**, **tenant/object/field/context satisfy policy**, and **no hard DENY applies**. Actions involving **money, credentials, MFA, roles, exports, long-lived sharing, or self-extending sessions** must be blocked or routed through separate privileged workflows, never relying solely on target rights. **Server-side PEP enforcement, short revocable sessions, dual-identity auditing, async task controls, and negative tests** ensure deny-by-default/fail-closed behavior even when UI, caches, or secondary APIs are invoked directly.

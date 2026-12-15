@@ -1,106 +1,106 @@
-# Log resource: Ghi nhận tài nguyên trong nhật ký phân quyền
+# Log resource: Recording resources in authorization logs
 
-## 1. Mục tiêu của việc log tài nguyên
+## 1. Purpose of resource logging
 
-Trong phân quyền, một quyết định không chỉ liên quan đến **ai** gửi yêu cầu và **hành động** nào được thực hiện. Hệ thống còn phải biết hành động đó nhắm vào **tài nguyên nào** và ở **ngữ cảnh** nào. Mô hình cốt lõi:
+In authorization, a decision involves more than **who** sent a request and **what action** is performed. The system must also know **which resource** the action targets and in **what context**. The core model:
 
 ~~~text
 authorize(subject, action, resource, context)
   -> ALLOW | DENY | ERROR
 ~~~
 
-Ví dụ, An có quyền đọc tài liệu `doc-41` của tenant Acme nhưng không được xóa nó, và không được đọc `doc-98` của tenant Beta. Một log chỉ có `user=An action=read decision=DENY` không đủ cho điều tra vì không chỉ ra đối tượng mục tiêu, ranh giới tenant, chính sách áp dụng hoặc yêu cầu cụ thể. Ngược lại, log toàn bộ nội dung `doc-98` để giải thích lý do từ chối sẽ biến nhật ký thành một nguồn rò rỉ mới.
+For example, An has permission to read document `doc-41` in tenant Acme, cannot delete it, and cannot read `doc-98` in tenant Beta. A log with only `user=An action=read decision=DENY` is insufficient for investigation because it omits the target object, tenant boundary, applicable policy, and specific request. Conversely, logging the full contents of `doc-98` to explain why it was denied turns the log into a new leak vector.
 
-**Log resource** là cách ghi nhận thông tin về tài nguyên trong sự kiện truy cập và phân quyền sao cho có thể truy vết được quyết định, điều tra lỗ hổng và đáp ứng yêu cầu kiểm toán, đồng thời giới hạn thông tin nhạy cảm được lưu.
+**Log resource** is the practice of recording resource information in access and authorization events so decisions can be traced, vulnerabilities investigated, and audit requirements satisfied, while bounding stored sensitive data.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, bài này thuộc chương **Logging**. Nó kết nối chủ thể – hành động – tài nguyên – ngữ cảnh với RBAC, ABAC, ACL cấp đối tượng, tenant, thực thi tại server, quản lý chính sách và kiểm thử bảo mật.
+Within the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, this lesson belongs to the **Logging** chapter. It connects subject–action–resource–context with RBAC, ABAC, object-level ACLs, tenants, server-side enforcement, policy management, and security testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt ID tài nguyên do client yêu cầu với tài nguyên thực sự được server xác minh.
-- Xây schema log có `resource.type`, tham chiếu an toàn, tenant, scope và version.
-- Ghi lại ALLOW, DENY và lỗi chính sách mà không làm lộ metadata bị cấm.
-- Áp dụng cùng nguyên tắc cho object, collection, search, export, batch và background job.
-- Phân quyền truy cập log, tối thiểu hóa dữ liệu, chống log injection và kiểm tra tính đầy đủ của audit.
-- Kiểm thử được việc ghi log đúng tài nguyên và không vượt ranh giới tenant.
+- Distinguish a client-requested resource ID from the actual server-verified resource.
+- Build a log schema containing `resource.type`, safe references, tenant, scope, and version.
+- Record ALLOW, DENY, and policy errors without leaking forbidden metadata.
+- Apply the same principles to single objects, collections, search, export, batch, and background jobs.
+- Enforce log access control, minimize data, prevent log injection, and verify audit completeness.
+- Test accurate resource logging and tenant boundary isolation.
 
-## 2. Resource là gì trong sự kiện phân quyền?
+## 2. What is a resource in an authorization event?
 
-Resource là đối tượng hoặc tập đối tượng mà hành động đang được kiểm soát. Đường dẫn API có thể gợi ý resource nhưng không nhất thiết biểu diễn đầy đủ nó.
+A resource is the object or set of objects on which an action is controlled. The API path may hint at the resource, but does not always represent it completely.
 
-| Request | Action được kiểm tra | Resource |
+| Request | Action checked | Resource |
 | --- | --- | --- |
-| `GET /documents/41` | `document.read` | Một document có ID `41` |
-| `PATCH /projects/9/members/7` | `project.member.update` | Quan hệ thành viên trong project `9` |
-| `POST /payments/13/approve` | `payment.approve` | Lệnh thanh toán `13` |
-| `GET /documents/search` | `document.search` | Collection tài liệu thuộc tenant và từng kết quả |
-| `POST /documents/export` | `document.export` | Collection và job xuất dữ liệu |
-| `POST /roles/assign` | `role.grant` | Vai trò, người nhận và phạm vi được cấp |
+| `GET /documents/41` | `document.read` | A document with ID `41` |
+| `PATCH /projects/9/members/7` | `project.member.update` | Membership relationship in project `9` |
+| `POST /payments/13/approve` | `payment.approve` | Payment order `13` |
+| `GET /documents/search` | `document.search` | Tenant's document collection and each result |
+| `POST /documents/export` | `document.export` | Collection and export job |
+| `POST /roles/assign` | `role.grant` | Role, grantee, and granted scope |
 
-Một tài nguyên thường có những thuộc tính khác nhau:
+A resource typically has different attributes:
 
 - **Resource type:** document, payment, project, tenant, account, user membership.
-- **Resource reference:** ID hoặc tham chiếu được bảo vệ dùng để xác định đối tượng.
-- **Tenant/scope:** ranh giới tổ chức; tài nguyên có thể thuộc tenant hoặc hệ thống.
-- **Owner/parent:** quan hệ sở hữu hoặc cấp cha khi chính sách cần.
-- **Classification:** mức nhạy cảm phục vụ ABAC.
-- **Version:** phiên bản tài nguyên hoặc trạng thái lúc ra quyết định.
+- **Resource reference:** ID or protected reference identifying the object.
+- **Tenant/scope:** organizational boundary; resources may be tenant-scoped or system-scoped.
+- **Owner/parent:** ownership or parent hierarchy when required by policy.
+- **Classification:** sensitivity tier used by ABAC.
+- **Version:** resource version or state at decision time.
 
-Điểm quan trọng là phân biệt **thuộc tính sử dụng để ra quyết định** với **thuộc tính cần lưu trong log**. PDP có thể cần tên nhóm, owner, clearance hoặc nội dung nhạy cảm để đánh giá, nhưng log thường chỉ cần loại tài nguyên, tham chiếu an toàn, mã lý do và phiên bản chính sách.
+A key distinction is separating **attributes used to make the decision** from **attributes that should be stored in logs**. The PDP may inspect group names, owners, clearances, or sensitive content to evaluate policy, whereas logs usually only need resource type, a safe reference, reason code, and policy version.
 
-## 3. Log resource phục vụ những mục đích nào?
+## 3. Which purposes does resource logging serve?
 
-Có ba kênh dễ bị lẫn:
+Three channels are frequently confused:
 
-| Kênh | Mục đích | Thông tin resource thích hợp |
+| Channel | Purpose | Appropriate resource information |
 | --- | --- | --- |
-| Access log | Chẩn đoán request, HTTP status, latency | Route template `/documents/:id`, resource type; tránh raw URL/query |
-| Authorization decision log | Giải thích allow/deny đối với một action/resource | Resource reference, tenant đã xác minh, decision, policy version |
-| Business/security audit log | Truy vết ý định và kết quả nghiệp vụ | Resource version, actor, action, outcome, transaction/approval ID |
+| Access log | Request diagnostics, HTTP status, latency | Route template `/documents/:id`, resource type; avoid raw URL/query |
+| Authorization decision log | Explain allow/deny for an action/resource | Resource reference, verified tenant, decision, policy version |
+| Business/security audit log | Trace business intent and outcome | Resource version, actor, action, outcome, transaction/approval ID |
 
-Ví dụ, một lần `PATCH /documents/41` bị từ chối có thể dẫn đến access log `PATCH /documents/:id 403` và authorization event `document.update DENY`. **Không được sinh `document.updated`** vì tài liệu chưa bị sửa. Nếu policy cho phép cập nhật nhưng database thất bại, authorization event có thể là ALLOW, còn outcome là FAILED. Phải giữ hai ý nghĩa này tách biệt để người điều tra không kết luận sai.
+For example, a denied `PATCH /documents/41` may produce an access log `PATCH /documents/:id 403` and an authorization event `document.update DENY`. **Never emit `document.updated`** because the document was not modified. If policy allows the update but the database fails, the authorization event may be ALLOW while the outcome is FAILED. Keep these meanings distinct so investigators do not draw wrong conclusions.
 
-Không cần sao chép toàn bộ document sang cả ba kênh. Mỗi kênh có tập trường, người được phép đọc và thời hạn lưu riêng.
+Do not duplicate the entire document across all three channels. Each channel has its own field set, authorized readers, and retention period.
 
-## 4. Schema cấu trúc cho resource authorization log
+## 4. Structured schema for resource authorization logs
 
-Một thiết kế log có cấu trúc giúp tra cứu nhất quán. Các trường điển hình:
+A structured log design enables consistent querying. Typical fields:
 
-| Trường | Ý nghĩa | Nguồn đáng tin cậy |
+| Field | Meaning | Trustworthy source |
 | --- | --- | --- |
-| `event_id` | ID duy nhất của event để nhận biết trùng | Server |
-| `occurred_at` | Thời điểm quyết định theo UTC | Server |
-| `request_id` / `trace_id` | Liên kết request qua service | Middleware có kiểm soát |
-| `subject_id` / `actor_type` | Người, service hoặc job đã hành động | Auth context đã xác minh |
-| `action` | Hành động được kiểm tra | Tên action nội bộ, allowlist |
-| `resource.type` | Loại tài nguyên | Handler/policy |
-| `resource.ref` | Định danh hoặc bút danh an toàn | Resolver phía server |
-| `resource.scope` | Object, collection hoặc batch | Handler/service |
-| `resource.tenant_id` | Tenant của resource đã đối chiếu | Repository/PIP |
-| `resource.version` | Phiên bản dùng để ra quyết định | Repository |
-| `decision` | ALLOW, DENY, ERROR | PDP hoặc logic policy |
-| `reason_code` | Mã nguyên nhân nội bộ | PDP |
-| `policy_id` / `policy_version` | Chính sách được áp dụng | Policy engine |
-| `outcome` | Blocked, completed, failed, pending | Service thực thi |
-| `response_status` | Mã HTTP trả client, nếu có | HTTP adapter |
+| `event_id` | Unique event ID for deduplication | Server |
+| `occurred_at` | Decision timestamp in UTC | Server |
+| `request_id` / `trace_id` | Links requests across services | Controlled middleware |
+| `subject_id` / `actor_type` | Acting user, service, or job | Verified auth context |
+| `action` | Action evaluated | Internal action name, allowlist |
+| `resource.type` | Resource type | Handler/policy |
+| `resource.ref` | Identifier or safe pseudonym | Server-side resolver |
+| `resource.scope` | Object, collection, or batch | Handler/service |
+| `resource.tenant_id` | Matched tenant of the resource | Repository/PIP |
+| `resource.version` | Version used in decision | Repository |
+| `decision` | ALLOW, DENY, ERROR | PDP or policy logic |
+| `reason_code` | Internal reason code | PDP |
+| `policy_id` / `policy_version` | Policy applied | Policy engine |
+| `outcome` | Blocked, completed, failed, pending | Executing service |
+| `response_status` | HTTP status returned to client, if any | HTTP adapter |
 
-Đây là danh sách gợi ý, không phải mọi event đều bắt buộc có tất cả trường. Không điền giá trị giả để “đủ schema”. Một request chưa resolve được tài nguyên có thể thiếu `resource.tenant_id` hoặc `resource.version`.
+This is a suggested list; not every event must contain every field. Never fabricate values just to "fill the schema". A request where the resource could not be resolved may lack `resource.tenant_id` or `resource.version`.
 
-Đặc biệt, **không tin metadata tài nguyên do client gửi**. Có thể tách rõ:
+In particular, **do not trust client-supplied resource metadata**. Separate clearly:
 
 ~~~text
-requested_resource_id = giá trị ID client gửi, UNTRUSTED
-resolved_resource_ref = ID đã đối chiếu với database, TRUSTED
-requested_tenant_id   = giá trị client yêu cầu, UNTRUSTED
-effective_tenant_id   = tenant đã xác minh của subject
-resource_tenant_id    = tenant thực của resource, nếu đã resolve
+requested_resource_id = ID value sent by client, UNTRUSTED
+resolved_resource_ref = ID resolved against database, TRUSTED
+requested_tenant_id   = tenant value requested by client, UNTRUSTED
+effective_tenant_id   = verified tenant of subject
+resource_tenant_id    = actual tenant of resource, if resolved
 ~~~
 
-Người vận hành nhìn vào log phải phân biệt được giá trị tự khai với giá trị đã được server xác thực.
+Operators reading logs must be able to distinguish client-claimed values from server-verified values.
 
-## 5. Ví dụ một sự kiện quyết định trên document
+## 5. Example decision event on a document
 
-An thuộc tenant Acme có quyền xem tài liệu nhưng không được sửa. Một event nội bộ có thể như sau:
+An belongs to tenant Acme and has read access to a document, not edit access. An internal event may look like:
 
 ~~~json
 {
@@ -133,59 +133,59 @@ An thuộc tenant Acme có quyền xem tài liệu nhưng không được sửa.
 }
 ~~~
 
-`doc-pseudo-82a1` chỉ là giá trị minh họa; việc tạo bút danh phải dùng thuật toán và khóa phù hợp. `reason_code` chỉ dành cho kênh nội bộ có phân quyền. Response công khai có thể chỉ trả `403 ACCESS_DENIED` kèm request ID để hỗ trợ điều tra.
+`doc-pseudo-82a1` is illustrative; pseudonym generation must use proper algorithms and key management. `reason_code` is intended only for authorized internal channels. The public response may return only `403 ACCESS_DENIED` with a request ID for support investigation.
 
-Các thông tin **không nên tự động ghi** gồm: toàn bộ `document.body`, tiêu đề bí mật, đường dẫn đầy đủ có dữ liệu cá nhân, danh sách ACL, số tài khoản, mật khẩu, cookie, access token, OTP, payload upload hoặc biểu thức policy chi tiết. Những trường này có thể phục vụ đánh giá quyền nhưng không cần tồn tại trong log.
+Information that **should not be logged automatically** includes: full `document.body`, confidential titles, full paths containing personal data, ACL lists, account numbers, passwords, cookies, access tokens, OTPs, upload payloads, or detailed policy expressions. These may be used during evaluation, but do not belong in logs.
 
-## 6. Resource ID cũng có thể nhạy cảm
+## 6. Resource IDs can also be sensitive
 
-Ngay cả khi log không chứa document body, định danh tài nguyên vẫn có thể làm lộ dữ liệu:
+Even when logs omit document bodies, resource identifiers themselves can leak data:
 
-- ID tuần tự tiết lộ quy mô hoặc khả năng đoán các object khác.
-- Đường dẫn như `/customers/acme/medical-files/person-x` có thể chứa tên người và loại hồ sơ.
-- Tên file `salary-review-2026.xlsx` có thể tiết lộ chủ đề, thời điểm.
-- Email, số điện thoại, mã nhân viên hoặc tài khoản ngân hàng dùng làm key có thể là thông tin cá nhân.
-- Search query có thể chứa từ khóa dự án bí mật hoặc dữ liệu khách hàng.
+- Sequential IDs reveal scale or make other objects guessable.
+- Paths such as `/customers/acme/medical-files/person-x` can expose person names and record types.
+- Filenames like `salary-review-2026.xlsx` can reveal topics and dates.
+- Emails, phone numbers, employee IDs, or bank accounts used as keys are personal data.
+- Search queries may contain confidential project keywords or customer data.
 
-Lựa chọn biểu diễn phụ thuộc mục đích và người được xem log:
+Representation choices depend on purpose and log readers:
 
-| Phương án | Trường hợp dùng | Rủi ro/giới hạn |
+| Approach | Use case | Risks / limitations |
 | --- | --- | --- |
-| ID thực trong audit store bảo vệ | Cần truy hồi chính xác đối tượng | Phải có phân quyền và kiểm soát export chặt |
-| Surrogate ID nội bộ | Giảm lộ thông tin ngay trong tên/path | Vẫn có thể bị đối chiếu để suy ra người/đối tượng |
-| Token/bút danh qua service tin cậy | Cần tương quan sự kiện mà không lộ ID | Phải quản lý ánh xạ hoặc khóa |
-| HMAC theo định dạng chuẩn hóa | Cần so sánh các event cùng object trong kênh log ít đặc quyền | Bảo vệ và xoay khóa; cân nhắc phạm vi tenant và version |
-| Chỉ loại tài nguyên | Metrics/telemetry tổng hợp | Không đủ để điều tra đến object cụ thể |
+| Real ID in protected audit store | Need exact object recovery | Requires strict RBAC and export controls |
+| Internal surrogate ID | Reduces exposure in names/paths | Can still be correlated to infer users/objects |
+| Token/pseudonym via trusted service | Correlate events without exposing IDs | Requires mapping or key management |
+| Canonicalized HMAC | Compare events for same object in lower-privilege log channels | Protect and rotate keys; consider tenant and version scoping |
+| Resource type only | Aggregate metrics/telemetry | Insufficient to investigate specific objects |
 
-**Không xem `SHA256(resource_id)` là ẩn danh** với ID dễ đoán. Người có bản log có thể tính hash cho các ID từ 1 đến 100000 rồi đối chiếu. Nếu cần pseudonymization ổn định, một cấu trúc như `HMAC(secret, tenant_id || type || canonical_id)` hữu ích hơn khi khóa giữ bí mật. HMAC không phải mã hóa để giải mã về ID; nếu cần truy hồi ID gốc, dùng kho ánh xạ có kiểm soát riêng.
+**Do not treat `SHA256(resource_id)` as anonymous** for predictable IDs. Anyone with the log can compute hashes for IDs 1 through 100000 and match them. If stable pseudonymization is needed, a construct like `HMAC(secret, tenant_id || type || canonical_id)` is stronger when the key remains secret. HMAC is not reversible encryption; if original ID lookup is required, use a separately controlled mapping store.
 
-Đừng dùng resource ID, tên khách hàng hoặc email làm label metrics: điều đó làm tăng cardinality và phát tán dữ liệu sang hệ thống giám sát thường có nhiều người truy cập hơn audit store.
+Never use resource IDs, customer names, or emails as metric labels: that explodes cardinality and spreads sensitive data to monitoring systems with broader access than the audit store.
 
-## 7. Khi resource không tồn tại hoặc bị che giấu
+## 7. When the resource does not exist or is concealed
 
-Một số endpoint theo chính sách **che giấu sự tồn tại** sẽ trả cùng một phản hồi `404` cho “ID không tồn tại” và “tài nguyên tồn tại nhưng người gọi không có quyền biết”. Log nội bộ có thể phân biệt để điều tra, nhưng không được đưa nguyên thông tin đó ra client.
+Some endpoints follow an **existence-concealment** policy, returning the same `404` for "ID does not exist" and "resource exists, but caller lacks permission to know". Internal logs may distinguish these for investigation, but must never expose that distinction to the client.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /documents/999999
   public: 404 RESOURCE_NOT_FOUND
   internal: resource_resolution=NOT_FOUND
 
-GET /documents/41 (không được quyền nhìn thấy)
+GET /documents/41 (not permitted to view)
   public: 404 RESOURCE_NOT_FOUND
   internal: decision=DENY, disclosure=CONCEALED
 ~~~
 
-Sự khác biệt nội bộ chỉ hợp lệ nếu kênh log có phân quyền phù hợp. Không gửi `owner_id`, `resource_tenant_id`, `classification` hoặc reason code bí mật vào HTTP body, header, URL redirect hay dashboard mà người gọi có thể xem.
+The internal distinction is only valid if the log channel is properly access-controlled. Never send `owner_id`, `resource_tenant_id`, `classification`, or confidential reason codes in HTTP bodies, headers, redirect URLs, or caller-accessible dashboards.
 
-Một resource chưa resolve chỉ có **attempted reference**. Nếu client gửi `id=../../private`, không ghi như thể đó là object thực sự tồn tại. Giới hạn độ dài, escape ký tự điều khiển và đánh dấu nguồn là untrusted. Phần `resource.tenant_id` đã xác minh phải giữ `null` khi chưa có nguồn tin cậy.
+An unresolved resource only has an **attempted reference**. If a client sends `id=../../private`, do not log it as an actually existing object. Bound length, escape control characters, and mark the source as untrusted. The verified `resource.tenant_id` must remain `null` when no trusted source exists.
 
-Với request chưa đăng nhập, có thể không cần phân giải object để tránh xử lý hoặc tiết lộ metadata. Log lúc này ghi actor type `anonymous` và route chuẩn hóa, không cố lấy thông tin tenant từ đối tượng bị cấm.
+For unauthenticated requests, object resolution can often be skipped altogether to avoid processing or leaking metadata. Logs then record actor type `anonymous` and the normalized route, without attempting to fetch tenant metadata from restricted objects.
 
-## 8. Tài nguyên phân cấp và quan hệ
+## 8. Hierarchical and related resources
 
-Nhiều quyết định dựa trên quan hệ cha – con. Ví dụ:
+Many decisions rely on parent–child relationships. Example:
 
 ~~~text
 tenant/acme
@@ -194,7 +194,7 @@ tenant/acme
       -> comment/6
 ~~~
 
-Khi user xóa comment, PDP có thể cần xem quyền trên cả comment và document cha. Log resource có thể ghi một đối tượng chính cùng quan hệ thiết yếu:
+When a user deletes a comment, the PDP may evaluate permissions on both the comment and the parent document. The resource log can record a primary target alongside essential relationships:
 
 ~~~json
 {
@@ -213,9 +213,9 @@ Khi user xóa comment, PDP có thể cần xem quyền trên cả comment và do
 }
 ~~~
 
-Chỉ ghi parent nếu phục vụ điều tra hoặc policy cụ thể. Không sao chép toàn bộ cây folder, danh sách thành viên hoặc ACL khi không cần.
+Include the parent only when needed for investigation or specific policies. Do not copy entire folder trees, member lists, or ACLs unnecessarily.
 
-Với một thanh toán, resource chính là `payment/13`, nhưng còn có `source_account` và `beneficiary` là tài nguyên liên quan. Một cách biểu diễn là mảng `related_resources` có `relation` rõ ràng:
+For a payment, the primary resource is `payment/13`, while `source_account` and `beneficiary` are related resources. One representation uses a `related_resources` array with explicit `relation`:
 
 ~~~json
 {
@@ -227,13 +227,13 @@ Với một thanh toán, resource chính là `payment/13`, nhưng còn có `sour
 }
 ~~~
 
-Nếu các tài nguyên liên quan thuộc tenant khác nhau, phải kiểm tra từng ranh giới theo policy, không suy từ ID thanh toán rằng mọi quan hệ đã được cấp quyền.
+If related resources span different tenants, enforce policy checks on each boundary rather than assuming the payment ID authorizes all related entities.
 
-## 9. Collection, search, export và batch
+## 9. Collections, search, export, and batch operations
 
-### Collection và search
+### Collections and search
 
-`GET /documents/search?q=...` có resource phạm vi collection; mỗi hit lại là một resource riêng khi áp dụng quyền đọc. Log cho lượt search có thể ghi:
+`GET /documents/search?q=...` targets a collection-scoped resource; each hit becomes an individual resource when applying read permissions. Search logs may record:
 
 ~~~json
 {
@@ -250,15 +250,15 @@ Nếu các tài nguyên liên quan thuộc tenant khác nhau, phải kiểm tra 
 }
 ~~~
 
-Không mặc định log raw search query. Từ khóa có thể chứa tên khách hàng hoặc nội dung bí mật. `authorized_result_count` phải dựa trên kết quả đã lọc quyền; log không được trở thành lối tắt để công khai tổng số tài liệu cấm.
+Do not log raw search queries by default. Keywords can contain customer names or confidential terms. `authorized_result_count` must reflect permission-filtered results; logs must not become a shortcut exposing total restricted document counts.
 
 ### Export
 
-Với export, thay vì log hàng nghìn ID và toàn bộ dữ liệu xuất ra, có thể ghi `export_job_ref`, phạm vi tenant, chính sách, số bản ghi được phép, một manifest reference bảo vệ và digest để đối soát. Manifest cần có kho lưu, phân quyền và thời hạn giữ riêng. Đường tải export phải kiểm tra quyền tại thời điểm truy cập theo yêu cầu nghiệp vụ.
+For exports, instead of logging thousands of IDs and all exported data, record `export_job_ref`, tenant scope, policy, permitted record count, a protected manifest reference, and a digest for reconciliation. The manifest requires its own storage, access control, and retention. Download endpoints must check permissions at access time per business requirements.
 
 ### Batch
 
-Một batch xóa 100 tài liệu có thể có 85 tài liệu hợp lệ và 15 không được phép. Policy có thể là **all-or-nothing** hoặc **partial success**. Log cần phản ánh đúng ngữ nghĩa đã chọn:
+A bulk delete of 100 documents might include 85 valid targets and 15 unauthorized ones. Policy may be **all-or-nothing** or **partial success**. Logs must accurately reflect the chosen semantics:
 
 ~~~json
 {
@@ -276,33 +276,33 @@ Một batch xóa 100 tài liệu có thể có 85 tài liệu hợp lệ và 15 
 }
 ~~~
 
-Đây là **log nội bộ**, không phải JSON để trả nguyên cho client. Nếu sự tồn tại của 15 tài liệu bị cấm là bí mật, response công khai không thể tùy ý hiển thị con số đó. Với thao tác all-or-nothing, cần kiểm tra trước mọi tài nguyên rồi mới bắt đầu tác động để tránh thay đổi một phần trước khi gặp DENY.
+This is an **internal log**, never JSON to return verbatim to the client. If the existence of those 15 denied documents is secret, the public response cannot expose that count. For all-or-nothing operations, check all resources before mutating anything to avoid partial mutations before hitting a DENY.
 
-## 10. Logging tại điểm thực thi chính sách trên server
+## 10. Logging at the server-side policy enforcement point
 
-**PEP (Policy Enforcement Point)** là nơi chặn hoặc cho phép hành động; **PDP** quyết định quyền; **PIP** cung cấp thông tin về membership, ACL, classification và tenant. Resource logging nên gắn với PEP hoặc một thành phần chung gần điểm thực thi.
+The **PEP (Policy Enforcement Point)** blocks or allows the action; the **PDP** decides permissions; the **PIP** provides membership, ACL, classification, and tenant facts. Resource logging should sit at the PEP or a shared component close to enforcement.
 
 ~~~mermaid
 flowchart TD
-  A[HTTP hoặc Job request] --> B[Xác minh subject và tenant]
-  B --> C[Resolve resource phù hợp]
-  C --> D[PEP gọi PDP]
-  D --> E{Quyết định}
-  E -- ALLOW --> F[Xử lý nghiệp vụ]
-  E -- DENY --> G[Chặn request]
+  A[HTTP or Job request] --> B[Verify subject and tenant]
+  B --> C[Resolve appropriate resource]
+  C --> D[PEP calls PDP]
+  D --> E{Decision}
+  E -- ALLOW --> F[Business processing]
+  E -- DENY --> G[Block request]
   E -- ERROR --> H[Fail closed]
-  F --> I[Ghi nhận outcome]
+  F --> I[Record outcome]
   G --> J[Structured authorization event]
   H --> J
   I --> J
-  J --> K[Audit pipeline được bảo vệ]
+  J --> K[Protected audit pipeline]
 ~~~
 
-Một request có thể gọi nhiều lần authorize, ví dụ kiểm tra `document.read` rồi `document.update`. Dùng `decision_id` hoặc cùng `request_id` kết hợp `action` để biết các event là những quyết định riêng, không gộp nhầm chúng.
+A single request can invoke authorization multiple times, e.g., checking `document.read` and then `document.update`. Use `decision_id`, or `request_id` combined with `action`, to show events represent distinct decisions rather than conflating them.
 
-Cần quyết định thời điểm ghi event: khi PDP trả lời, khi nghiệp vụ hoàn tất, hoặc cả hai với liên kết rõ ràng. `ALLOW` chỉ có nghĩa được cấp quyền; không được suy ra `SUCCESS` khi database hoặc dịch vụ ngoài có thể gặp lỗi.
+Decide when events are emitted: when the PDP responds, when business execution finishes, or both with explicit linking. `ALLOW` only means permission was granted; never infer `SUCCESS` when databases or external services may still fail.
 
-Một ví dụ TypeScript được đơn giản hóa:
+A simplified TypeScript example:
 
 ~~~ts
 type DecisionKind = "ALLOW" | "DENY" | "ERROR";
@@ -312,7 +312,7 @@ async function updateDocument(
   id: string,
   patch: ValidatedDocumentPatch
 ) {
-  // tenant đến từ membership đã xác minh, không lấy từ body
+  // tenant comes from verified membership, never from request body
   const doc = await documents.findInTenant(id, ctx.tenantId);
 
   if (!doc) {
@@ -368,13 +368,13 @@ async function updateDocument(
 }
 ~~~
 
-Đây là pseudocode để diễn tả cách cấu trúc log. Trong sản phẩm thực tế phải bổ sung chính sách **che giấu sự tồn tại** khi người gọi không có quyền đọc document: một 403 chỉ phù hợp nếu có quyền biết đối tượng tồn tại. Cần kiểm tra quyền lại ở thời điểm commit khi dữ liệu có thể thay đổi giữa lúc kiểm tra và sử dụng (TOCTOU), và bảo vệ đường service khỏi các caller khác bỏ qua handler.
+This is pseudocode illustrating how to structure logs. Production systems must also enforce **existence-concealment** policies when the caller lacks read access: a 403 is only appropriate if the caller is permitted to know the object exists. Re-verify permissions at commit time when state may change between check and use (TOCTOU), and protect service paths from callers bypassing the handler.
 
-`audit.append` là thao tác quan trọng, nhưng không nên mặc định coi việc gửi event thành công là giao dịch nghiệp vụ thành công. Với các action bắt buộc phải có audit bền vững, cần cơ chế outbox/transaction hoặc một chiến lược đảm bảo ghi log trước khi commit.
+`audit.append` is important, but never treat successful event emission as a successful business transaction. For actions requiring mandatory durable auditing, use an outbox/transaction mechanism or a strategy guaranteeing logging before commit.
 
-## 11. Tính nhất quán giữa các service và tác vụ nền
+## 11. Consistency across services and background tasks
 
-Trong microservices, một request có thể đi qua gateway, API, PDP, worker và storage. Nếu mỗi nơi ghi resource khác kiểu hoặc mất correlation ID, người điều tra không tái hiện được hành vi.
+In microservices, a request may traverse the gateway, API, PDP, worker, and storage. If each service logs resources inconsistently or drops correlation IDs, investigators cannot reconstruct the flow.
 
 ~~~text
 Gateway         trace_id=tr-77 request_id=req-100
@@ -384,75 +384,75 @@ Export worker   job_id=job-55 initiator=user-17
 Storage service job_id=job-55 export_ref=exp-55
 ~~~
 
-Hãy thống nhất `resource.type`, phạm vi tenant, cách pseudonymize reference và `event schema version`. Không cần đưa raw ID đến mọi service; nếu một service chỉ cần job ID thì log job ID và correlation ID là đủ.
+Standardize `resource.type`, tenant scoping, reference pseudonymization, and `event schema version`. Not every service needs raw IDs; if a service only handles job IDs, logging the job ID and correlation ID suffices.
 
-Với tác vụ queue, phân biệt:
+For queued tasks, distinguish:
 
-- **Initiator:** chủ thể yêu cầu công việc.
-- **Executor:** danh tính service account đang xử lý.
-- **Resource:** tài nguyên hoặc batch mà worker tác động.
-- **Auth decision:** quyết định tại thời điểm tạo job và quyết định tại lúc thực thi, nếu policy yêu cầu kiểm tra lại.
-- **Outcome:** hoàn thành, bị từ chối, lỗi hoặc chưa rõ trạng thái.
+- **Initiator:** subject that requested the work.
+- **Executor:** service account identity performing the processing.
+- **Resource:** object or batch acted upon by the worker.
+- **Auth decision:** decision at job creation time and decision at execution time, if policy requires re-evaluation.
+- **Outcome:** completed, denied, failed, or unknown status.
 
-Ví dụ, người dùng được phép export lúc 10:00 nhưng mất membership lúc 10:05; worker bắt đầu lúc 10:10. Nếu chính sách đòi quyền tại lúc thực thi, phải kiểm tra lại. Log lúc tạo job không thể được dùng như giấy phép vô thời hạn.
+For instance, a user is permitted to export at 10:00 but loses membership at 10:05; the worker starts at 10:10. If policy requires authorization at execution time, it must re-check. A log entry at job creation time cannot serve as an indefinite permit.
 
-## 12. Tránh log injection và metadata giả mạo
+## 12. Preventing log injection and forged metadata
 
-Dữ liệu từ URL và request có thể chứa ký tự xuống dòng, dấu ngoặc, JSON hoặc chuỗi giả mạo một event khác. Cách dễ sai:
+URL and request data can contain newlines, quotes, JSON, or strings spoofing another event. An error-prone pattern:
 
 ~~~ts
 logger.info("Denied resource=" + request.params.id);
 ~~~
 
-Cách giảm nguy cơ:
+Mitigations:
 
-1. Dùng structured logger và JSON serializer chuẩn, không nối raw input vào chuỗi log.
-2. Validation cho loại ID, độ dài, encoding và các ký tự điều khiển.
-3. Không cho client chọn tên field, resource type, subject ID hoặc action code bằng body.
-4. Đánh dấu rõ `requested_*` là untrusted; `resolved_*` đến từ database/PDP có thẩm quyền.
-5. Sử dụng allowlist field khi thu nhận log; loại bỏ dữ liệu ngoài schema.
-6. Không ghi `Authorization` header, cookie, OTP, access token, raw body và file upload theo mặc định.
+1. Use a structured logger and standard JSON serializer; never concatenate raw input into log strings.
+2. Validate ID format, length, encoding, and control characters.
+3. Never allow clients to supply field names, resource types, subject IDs, or action codes via the body.
+4. Clearly mark `requested_*` as untrusted; `resolved_*` comes from authoritative databases/PDPs.
+5. Enforce a field allowlist at log ingestion; drop out-of-schema data.
+6. Never log `Authorization` headers, cookies, OTPs, access tokens, raw bodies, or file uploads by default.
 
-Structured logging giúp parser ổn định nhưng không làm input đáng tin cậy hơn. Vẫn cần kiểm soát nội dung và phân quyền hệ thống log.
+Structured logging keeps parsers reliable, but does not make inputs trustworthy. Content controls and log-system access controls remain essential.
 
-## 13. Độ bền audit: tránh mất hoặc đếm trùng sự kiện
+## 13. Audit durability: avoiding lost or duplicate events
 
-Với hành động nhạy cảm như chuyển tiền, cấp role admin hoặc xóa dữ liệu quan trọng, có thể cần cam kết **mỗi hành động được thực thi phải có dấu vết kiểm toán bền vững**. `console.log` rồi tiếp tục thực thi chưa đủ cho yêu cầu này.
+Sensitive actions such as fund transfers, admin role grants, or critical deletions often require guaranteeing **every executed action has a durable audit trail**. Calling `console.log` and continuing does not satisfy this requirement.
 
-Những cơ chế thường dùng:
+Common mechanisms:
 
-- **Transactional outbox:** ghi bản ghi thay đổi nghiệp vụ và bản ghi outbox trong cùng transaction; worker chuyển event sang audit sink.
-- **Append-only store:** lưu event theo hướng chỉ thêm và bảo vệ khỏi sửa/xóa trái phép.
-- **Idempotent ingestion:** event ID ổn định để nhận biết retry trùng.
-- **Giám sát pipeline:** theo dõi backlog, tỷ lệ lỗi, độ trễ, thiếu field bắt buộc.
-- **Fail closed khi cần:** nếu chính sách bắt buộc bảo đảm audit trước commit mà cơ chế đó không sẵn sàng, dừng thao tác nhạy cảm.
+- **Transactional outbox:** write the business update and outbox record in the same transaction; a worker relays the event to the audit sink.
+- **Append-only store:** store events append-only and protect against unauthorized edits/deletions.
+- **Idempotent ingestion:** stable event IDs to recognize duplicate retries.
+- **Pipeline monitoring:** track backlog, error rates, latency, and missing required fields.
+- **Fail closed when needed:** if policy mandates pre-commit audit guarantees and that mechanism is unavailable, halt the sensitive operation.
 
-Với thao tác chỉ đọc, có thể dùng logging bất đồng bộ để tránh tác động mạnh đến latency, nhưng phải xác định mức độ mất log chấp nhận được theo yêu cầu vận hành. Không ngầm hứa “không mất event” khi kiến trúc chỉ gửi best effort.
+For read-only operations, asynchronous logging can reduce latency impact, provided acceptable log loss is defined per operational requirements. Never implicitly promise "zero lost events" on a best-effort architecture.
 
-Trong pipeline phân tán, sự kiện có thể đến không đúng thứ tự. Dùng timestamp, sequence, resource version và correlation ID để khôi phục diễn biến; không chỉ dựa trên thời điểm hệ thống log nhận bản ghi.
+In distributed pipelines, events may arrive out of order. Use timestamps, sequences, resource versions, and correlation IDs to reconstruct ordering rather than relying solely on log ingestion time.
 
-## 14. Bảo mật kho log và giới hạn truy cập
+## 14. Securing the log store and restricting access
 
-Log resource có thể tiết lộ việc ai đã truy cập tài liệu, một tài khoản có tồn tại, tenant có bao nhiêu giao dịch hay người nào được phê duyệt. Vì thế **log là dữ liệu cần phân quyền**.
+Resource logs can reveal who accessed which documents, whether an account exists, how many transactions a tenant has, or who approved an action. Therefore, **logs themselves are resources requiring authorization**.
 
-| Rủi ro | Kiểm soát |
+| Risk | Control |
 | --- | --- |
-| Dashboard cho mọi nhân viên xem raw resource ID | RBAC/ABAC cho log reader và phạm vi tenant |
-| Log của Beta xuất hiện với người vận hành Acme | Cách ly index/tenant hoặc lọc chính sách server tại lúc query |
-| Dữ liệu nhạy cảm bị sao chép qua search index/snapshot | Áp quyền và retention nhất quán lên các bản sao |
-| Producer giả mạo event | Xác thực service, kiểm tra nguồn và schema ingestion |
-| Log bị sửa để xóa dấu vết | Phân quyền ghi/xóa, append-only, theo dõi tính toàn vẹn |
-| Log chứa token hoặc nội dung bí mật | Redaction tại nguồn, kiểm tra cả pipeline và destination |
-| Lưu vô thời hạn | Thời gian lưu theo mục đích, độ nhạy cảm và quy định áp dụng |
-| Export log không kiểm soát | Cấp quyền và audit chính hành động export log |
+| Dashboard letting all staff view raw resource IDs | RBAC/ABAC for log readers and tenant scoping |
+| Beta's logs visible to Acme operators | Index/tenant isolation or server-side query policy filtering |
+| Sensitive data replicated into search indexes/snapshots | Apply consistent access controls and retention to all copies |
+| Producers forging events | Authenticate services; verify source and ingestion schema |
+| Logs altered to erase tracks | Restrict write/delete permissions; append-only and integrity monitoring |
+| Logs containing tokens or confidential content | Redact at source; check pipeline and destinations |
+| Indefinite retention | Retention periods matching purpose, sensitivity, and regulations |
+| Uncontrolled log exports | Authorize and audit log export operations themselves |
 
-Giới hạn người được xem `resource.ref`, `reason_code` và `resource.tenant_id` ngay cả trong tổ chức. Có thể thiết kế một kho audit hạn chế chứa ID thực phục vụ điều tra và một luồng metrics/observability chỉ dùng dữ liệu đã giảm chi tiết.
+Restrict who can view `resource.ref`, `reason_code`, and `resource.tenant_id`, even internally. Consider maintaining a restricted audit store with real IDs for investigations alongside a reduced-detail metrics/observability stream.
 
-Không đặt một thời hạn lưu cố định áp dụng cho mọi tổ chức. Nhu cầu kiểm toán, hợp đồng, pháp luật và chính sách bảo vệ dữ liệu quyết định retention.
+Never impose a fixed retention duration across every organization. Audit obligations, contracts, laws, and data protection policies dictate retention.
 
-## 15. Monitoring từ resource logs
+## 15. Monitoring from resource logs
 
-Đối với metric, chỉ dùng label cardinality thấp như service, action, resource type, decision và mã lỗi tổng quát:
+For metrics, use only low-cardinality labels such as service, action, resource type, decision, and broad error codes:
 
 ~~~text
 authorization_decisions_total{
@@ -463,41 +463,41 @@ authorization_decisions_total{
 } 124
 ~~~
 
-Không thêm `resource_id`, email, document title, search query hoặc access token làm label. Ngoài rủi ro rò rỉ, số lượng nhãn quá lớn có thể gây tải cao và khiến metric khó sử dụng.
+Never attach `resource_id`, email, document title, search query, or access token as labels. Beyond leak risks, huge label sets cause high load and degrade metric usability.
 
-Những tín hiệu đáng theo dõi:
+Useful signals to monitor:
 
-- Tỷ lệ DENY theo action và resource type; thay đổi mạnh sau deploy policy.
-- Lỗi PDP và timeout theo service/tenant ở mức tổng hợp phù hợp.
-- Cùng một chủ thể liên tục thử nhiều object ID trong thời gian ngắn.
-- Quyền ACL bị thu hồi trước khi có truy cập mới.
-- Lượt export, xóa hoặc cấp quyền nhạy cảm tăng bất thường.
-- Độ trễ audit ingestion, backlog, event lỗi schema, số lần retry.
+- DENY rates by action and resource type; sharp shifts after policy deploys.
+- PDP errors and timeouts aggregated appropriately by service/tenant.
+- Same subject rapidly probing many object IDs.
+- ACL permissions revoked shortly before new access attempts.
+- Unusual spikes in exports, deletions, or sensitive permission grants.
+- Audit ingestion lag, backlog, schema validation failures, and retry counts.
 
-Bất thường là tín hiệu cần điều tra, không mặc định chứng minh hành vi tấn công. Ví dụ, tăng 403 có thể do client lỗi hoặc policy triển khai chưa đồng bộ.
+Anomalies are signals for investigation, not automatic proof of attack. For instance, a 403 spike may stem from a buggy client or staggered policy rollout.
 
-## 16. Bài tập kiểm thử resource logging
+## 16. Resource logging testing exercises
 
-Tạo fixture gồm hai tenant Acme/Beta; An và Bình trong Acme; document công khai trong tenant, document riêng tư, document cấp ACL cho An, document thuộc Beta và một ID không tồn tại.
+Create fixtures with two tenants Acme/Beta; An and Binh within Acme; a tenant-public document, a private document, a document shared via ACL to An, a Beta document, and a nonexistent ID.
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Check expected results |
 | --- | --- |
-| An đọc document có quyền | Event ghi đúng action và resource reference; decision ALLOW |
-| An sửa document chỉ có quyền đọc | DENY, outcome blocked, không có event `document.updated` |
-| An đọc document của Beta | Không nhận dữ liệu; log nội bộ không đánh dấu tenant input giả là verified |
-| ID không tồn tại | Chỉ có attempted reference; không tự tạo owner/tenant metadata |
-| An tự sửa `tenant_id` hoặc `user_id` trong body | Effective tenant/subject vẫn lấy từ auth context |
-| Người dùng bị thu hồi ACL | Decision mới phản ánh policy hiện hành; không ghi ALLOW từ cache hết hạn |
-| PDP timeout | Event ERROR và không thực thi; không ghi sai như policy DENY |
-| Search có từ khóa riêng tư | Log không lưu raw query trong hệ thống quan sát chung |
-| Export batch chứa tài liệu cấm | Log đúng scope batch và outcome; response không lộ metadata bị cấm |
-| ID chứa newline/JSON giả | Không tạo log event giả, schema vẫn parse được |
-| Request có cookie, bearer token hoặc OTP | Không xuất hiện trong log hoặc dashboard |
-| Worker retry cùng event | Event ID/correlation cho phép deduplicate |
-| Nhân viên Acme truy vấn audit tenant Beta | Bị từ chối ở server, không thấy resource metadata Beta |
-| Audit sink không sẵn sàng | Hành động nhạy cảm có audit bắt buộc không commit trái chính sách |
+| An reads a permitted document | Event records accurate action and resource reference; decision ALLOW |
+| An edits a read-only document | DENY, outcome blocked, no `document.updated` event |
+| An reads a Beta document | Receives no data; internal log does not mark forged tenant input as verified |
+| Nonexistent ID | Only attempted reference recorded; no fabricated owner/tenant metadata |
+| An alters `tenant_id` or `user_id` in body | Effective tenant/subject still comes from auth context |
+| User's ACL revoked | New decision reflects active policy; no ALLOW from stale cache |
+| PDP timeout | ERROR event and no execution; not falsely logged as policy DENY |
+| Search with private keywords | Logs do not store raw query in shared observability systems |
+| Batch export includes restricted documents | Logs accurate batch scope and outcome; response leaks no forbidden metadata |
+| ID contains newlines/fake JSON | No forged log event created; schema still parses cleanly |
+| Request carries cookie, bearer token, or OTP | Never appears in logs or dashboards |
+| Worker retries the same event | Event ID/correlation supports deduplication |
+| Acme staff queries Beta tenant audits | Denied by server; Beta resource metadata invisible |
+| Audit sink unavailable | Sensitive action requiring mandatory audit does not commit contrary to policy |
 
-Một số bất biến để tự động hóa:
+Invariants to automate:
 
 ~~~text
 for event in authorization_events:
@@ -515,29 +515,29 @@ for log_reader in test_users:
     assert log_reader.sees_only_authorized_audit_entries
 ~~~
 
-Test cả API đọc log và export audit. Ghi event đúng nhưng để user xem log của tenant khác vẫn là lỗi phân quyền nghiêm trọng.
+Also test log-reading and audit-export APIs. Recording accurate events while letting users view another tenant's logs remains a critical authorization flaw.
 
-## 17. Thực hành và checklist
+## 17. Practice and checklist
 
-**Bài tập:** Thiết kế `GET /documents/:id`, `PATCH /documents/:id` và `POST /documents/export` cho tenant Acme/Beta. Quyền truy cập phụ thuộc RBAC (role), ABAC (classification, membership), owner, ACL cấp đối tượng và tenant.
+**Exercise:** Design `GET /documents/:id`, `PATCH /documents/:id`, and `POST /documents/export` for tenants Acme/Beta. Access depends on RBAC (role), ABAC (classification, membership), ownership, object-level ACL, and tenant.
 
-Hãy thực hiện:
+Implement:
 
-1. Định nghĩa `AuthorizationEvent` có subject, action, resource, context, decision, outcome, policy version, request ID.
-2. Tách `requested_resource_id` với `resolved_resource_ref` và tenant từ server.
-3. Tạo helper pseudonymize/allowlist để không log nguyên nội dung hay metadata nhạy cảm.
-4. Ghi quyết định tại PEP cho ALLOW, DENY và ERROR; ghi outcome riêng khi thao tác thực sự hoàn tất.
-5. Gắn correlation ID cho luồng export job và worker, có retry idempotent.
-6. Viết integration test cho cross-tenant, ID không tồn tại, thiếu quyền sửa, thu hồi ACL, log injection và log reader không được phép.
+1. Define `AuthorizationEvent` with subject, action, resource, context, decision, outcome, policy version, and request ID.
+2. Separate `requested_resource_id` from `resolved_resource_ref` and server-derived tenant.
+3. Create pseudonymization/allowlist helpers so raw contents or sensitive metadata are never logged.
+4. Log decisions at the PEP for ALLOW, DENY, and ERROR; log outcomes separately when operations actually complete.
+5. Attach correlation IDs across the export job and worker flow, with idempotent retries.
+6. Write integration tests for cross-tenant access, nonexistent IDs, missing edit permissions, ACL revocation, log injection, and unauthorized log readers.
 
-Trước khi triển khai, tự xác nhận:
+Before deploying, verify:
 
-- Đối tượng nào là resource chính, đối tượng nào chỉ là quan hệ phụ?
-- Resource type, scope, tenant và version có định nghĩa nhất quán giữa service?
-- Có phân biệt ID do client yêu cầu và object đã được server resolve không?
-- Có trường nào đang log raw body, token, ACL hoặc dữ liệu cá nhân không cần thiết không?
-- Audit có phân biệt ALLOW/DENY/ERROR với thành công/thất bại nghiệp vụ không?
-- Các luồng batch, search, export, queue và quyền vừa bị thu hồi có được bao phủ không?
-- Quyền đọc, export và thời hạn lưu log có được kiểm tra và kiểm toán không?
+- Which object is the primary resource, and which are secondary relationships?
+- Are resource type, scope, tenant, and version defined consistently across services?
+- Are client-requested IDs clearly separated from server-resolved objects?
+- Are any fields unnecessarily logging raw bodies, tokens, ACLs, or personal data?
+- Do audits distinguish ALLOW/DENY/ERROR from business success/failure?
+- Are batch, search, export, queue, and recently revoked permission flows covered?
+- Are log read, export, and retention policies tested and audited?
 
-**Ghi nhớ:** Log resource làm rõ **đối tượng nào** đã được kiểm tra quyền trong một yêu cầu cụ thể. Một bản ghi tốt phải liên kết resource với chủ thể, hành động, tenant, quyết định, policy version và kết quả thực thi; một bản ghi an toàn phải tránh sao chép nội dung nhạy cảm, bảo vệ định danh tài nguyên và kiểm soát chặt quyền truy cập chính nhật ký.
+**Key takeaway:** Resource logging clarifies **which target object** was checked for authorization in a specific request. A solid record links the resource to the subject, action, tenant, decision, policy version, and execution outcome; a safe record avoids copying sensitive contents, protects resource identifiers, and strictly controls access to the logs themselves.

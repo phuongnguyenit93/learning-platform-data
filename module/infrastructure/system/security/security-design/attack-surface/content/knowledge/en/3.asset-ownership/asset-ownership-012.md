@@ -1,410 +1,410 @@
-# Asset criticality
+# Asset Criticality
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích asset criticality (mức độ quan trọng của tài sản) và vai trò của nó trong quản lý attack surface.
-- Phân biệt mức độ quan trọng của tài sản với mức độ phơi lộ, mức độ nghiêm trọng của lỗ hổng và khả năng khai thác.
-- Đánh giá tài sản theo tác động tới nghiệp vụ, dữ liệu, dịch vụ, danh tính, tuân thủ và các phụ thuộc.
-- Xếp loại tài sản theo tiêu chí nhất quán, có bằng chứng và có chủ sở hữu xác nhận.
-- Áp dụng mức độ quan trọng để ưu tiên gia cố, kiểm thử có phạm vi, giám sát và khắc phục.
-- Rà soát lại mức phân loại khi kiến trúc, dữ liệu hoặc quy trình kinh doanh thay đổi.
+- Explain asset criticality and its role in attack surface management.
+- Distinguish asset criticality from exposure, vulnerability severity, and exploitability.
+- Evaluate assets based on impact to business operations, data, services, identities, compliance, and dependencies.
+- Classify assets using consistent criteria, supporting evidence, and owner confirmation.
+- Apply criticality to prioritize hardening, scoped testing, monitoring, and remediation.
+- Re-evaluate classification levels when architecture, data, or business processes change.
 
-## 1. Asset criticality là gì?
+## 1. What is asset criticality?
 
-**Asset criticality (mức độ quan trọng của tài sản)** mô tả mức độ ảnh hưởng tới tổ chức nếu một tài sản bị mất tính sẵn sàng, bị truy cập trái phép, bị thay đổi, bị phá hủy hoặc không còn đáng tin cậy.
+**Asset criticality** describes the severity of impact on an organization if an asset loses availability, suffers unauthorized access, is modified, is destroyed, or can no longer be trusted.
 
-Tài sản ở đây có thể là ứng dụng, API, máy chủ, cơ sở dữ liệu, workload cloud, tài khoản đặc quyền, hệ thống định danh, thiết bị mạng, kho mã nguồn, pipeline CI/CD, dịch vụ SaaS hoặc một thành phần của chuỗi cung ứng phần mềm.
+Assets here include applications, APIs, servers, databases, cloud workloads, privileged accounts, identity systems, network devices, source repositories, CI/CD pipelines, SaaS services, or software supply chain components.
 
-Mức độ quan trọng trả lời câu hỏi: **Nếu tài sản này bị xâm phạm hoặc ngừng hoạt động, tổ chức sẽ chịu hậu quả gì và hậu quả đó nghiêm trọng đến đâu?**
+Criticality answers the question: **If this asset is compromised or goes down, what consequences will the organization face and how severe are they?**
 
-Ví dụ:
+Examples:
 
-- Cổng thông tin nội bộ ít người sử dụng có thể có mức quan trọng trung bình.
-- Hệ thống định danh doanh nghiệp có thể có mức quan trọng rất cao vì nhiều ứng dụng phụ thuộc vào nó.
-- Cơ sở dữ liệu xử lý giao dịch tài chính có thể rất quan trọng vì ảnh hưởng tới dữ liệu, doanh thu và nghĩa vụ pháp lý.
-- Một pipeline phát hành phần mềm có thể rất quan trọng vì kẻ tấn công chiếm được pipeline có thể phát tán mã độc tới nhiều sản phẩm.
+- A rarely used internal portal may carry medium criticality.
+- An enterprise identity system may carry very high criticality because many applications depend on it.
+- A database processing financial transactions can be highly critical because it affects data, revenue, and legal obligations.
+- A software release pipeline can be highly critical because an attacker compromising the pipeline can distribute malicious code across multiple products.
 
-Không nên đánh giá tài sản chỉ theo giá mua, kích thước máy chủ, số lượng người dùng hoặc việc tài sản có địa chỉ Internet. Một thành phần nhỏ có thể rất quan trọng nếu nó là điểm kiểm soát danh tính hoặc mắt xích bắt buộc trong một quy trình trọng yếu.
+Do not assess an asset solely by purchase price, server size, user count, or whether it has an Internet address. A small component can be highly critical if it serves as an identity control point or an indispensable link in a vital process.
 
-## 2. Phân biệt criticality với các khái niệm bảo mật khác
+## 2. Distinguishing criticality from other security concepts
 
-Criticality là một thuộc tính về tác động đối với tổ chức. Nó cần được kết hợp với những thông tin khác để đánh giá rủi ro.
+Criticality is an attribute describing organizational impact. It must be combined with other information to assess risk.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Key question | Example |
 |---|---|---|
-| Asset criticality | Nếu tài sản bị ảnh hưởng, hậu quả đối với tổ chức lớn đến đâu? | Identity provider hỗ trợ đăng nhập cho nhiều hệ thống |
-| Exposure | Ai có thể tiếp cận tài sản và qua đường nào? | API quản trị có thể truy cập từ Internet |
-| Vulnerability severity | Điểm yếu kỹ thuật nghiêm trọng tới mức nào? | Lỗ hổng thực thi mã từ xa có điểm CVSS cao |
-| Exploitability | Kẻ tấn công có thể khai thác điểm yếu trong điều kiện thực tế dễ đến đâu? | Không cần xác thực và có mã khai thác phổ biến |
-| Threat likelihood | Khả năng xảy ra sự kiện đe dọa trong bối cảnh cụ thể ra sao? | Endpoint đang bị nhắm mục tiêu hoặc có dấu hiệu dò quét |
-| Business impact | Tác động cụ thể tới hoạt động, tài chính, khách hàng và nghĩa vụ của tổ chức | Giao dịch bị gián đoạn hoặc dữ liệu bị lộ |
+| Asset criticality | If the asset is affected, how large is the consequence to the organization? | Identity provider handling logins for many systems |
+| Exposure | Who can reach the asset and via which path? | Admin API reachable from the Internet |
+| Vulnerability severity | How severe is the technical weakness? | Remote code execution flaw with a high CVSS score |
+| Exploitability | How easily can an attacker exploit the flaw under real conditions? | Unauthenticated with widely available exploit code |
+| Threat likelihood | What is the likelihood of a threat event in the specific context? | Endpoint actively targeted or showing scanning signs |
+| Business impact | Specific impact on operations, finances, customers, and organizational obligations | Transactions disrupted or data exposed |
 
-Một tài sản có criticality cao không nhất thiết đang có lỗ hổng. Ngược lại, một tài sản ít quan trọng vẫn có thể chứa lỗ hổng nghiêm trọng và cần xử lý.
+A high-criticality asset does not necessarily have an active vulnerability. Conversely, a low-criticality asset can still contain a severe vulnerability requiring attention.
 
-Ví dụ, một API công khai có lỗ hổng nghiêm trọng nhưng chỉ phục vụ dữ liệu thử nghiệm có thể có tác động thấp hơn một hệ thống định danh không có lỗ hổng đã biết nhưng nếu ngừng hoạt động sẽ khiến toàn doanh nghiệp không thể truy cập các ứng dụng thiết yếu.
+For example, a public API with a severe vulnerability serving only test data may have lower impact than an identity system with no known vulnerabilities that, if halted, prevents the entire enterprise from accessing essential applications.
 
-Do đó, cần giữ riêng các thuộc tính trong danh mục tài sản: mức quan trọng, trạng thái phơi lộ, lỗ hổng, khả năng khai thác, chủ sở hữu và bằng chứng.
+Therefore, keep these attributes separate in the asset catalog: criticality, exposure status, vulnerabilities, exploitability, owner, and evidence.
 
-## 3. Vì sao cần phân loại mức độ quan trọng?
+## 3. Why classify asset criticality?
 
-### 3.1. Ưu tiên nguồn lực bảo mật
+### 3.1. Prioritizing security resources
 
-Một tổ chức thường có nhiều tài sản hơn khả năng kiểm tra và gia cố cùng lúc. Phân loại criticality giúp tập trung vào hệ thống có hậu quả lớn nếu bị xâm phạm hoặc gián đoạn.
+An organization usually has more assets than it can inspect and harden simultaneously. Criticality classification focuses effort on systems with major consequences if compromised or disrupted.
 
-Điều này hỗ trợ quyết định:
+This guides decisions on:
 
-- Tài sản nào cần kiểm kê chi tiết và rà soát thường xuyên hơn.
-- Tài sản nào cần kiểm thử bảo mật chuyên sâu.
-- Phát hiện nào cần xử lý nhanh và cần cấp quản lý theo dõi.
-- Hệ thống nào cần kiểm soát truy cập, phân vùng mạng và giám sát chặt hơn.
-- Thay đổi nào cần đánh giá tác động trước khi triển khai.
+- Which assets require detailed inventorying and more frequent reviews.
+- Which assets warrant in-depth security testing.
+- Which findings need rapid remediation and management tracking.
+- Which systems require tighter access controls, network segmentation, and monitoring.
+- Which changes require pre-deployment impact assessment.
 
-### 3.2. Hiểu tác động vượt ra ngoài một máy chủ
+### 3.2. Understanding impact beyond a single server
 
-Tài sản có thể là một mắt xích trong chuỗi phụ thuộc. Nếu một dịch vụ xác thực bị gián đoạn, nhiều ứng dụng phía sau có thể đồng thời không hoạt động. Nếu pipeline CI/CD bị chiếm, tác động có thể lan tới các sản phẩm được phát hành từ pipeline đó.
+An asset can be a link in a dependency chain. If an authentication service is disrupted, many downstream apps may stop working at once. If a CI/CD pipeline is compromised, impact can propagate to products released from that pipeline.
 
-Criticality cần phản ánh cả vai trò trực tiếp và ảnh hưởng gián tiếp qua các phụ thuộc.
+Criticality must reflect both direct roles and indirect impact via dependencies.
 
-### 3.3. Kết nối bảo mật với nghiệp vụ
+### 3.3. Connecting security to the business
 
-Đội kỹ thuật có thể mô tả một máy chủ, API hoặc cluster. Chủ sở hữu nghiệp vụ hiểu dịch vụ đó hỗ trợ quy trình nào, khách hàng nào và thời gian gián đoạn có thể chấp nhận được.
+Engineering teams can describe a server, API, or cluster. Business owners understand which processes the service supports, which customers rely on it, and how much downtime is acceptable.
 
-Kết hợp hai góc nhìn giúp mức phân loại có ý nghĩa thực tế, tránh việc mọi tài sản đều bị gán mức cao hoặc mức thấp theo cảm tính.
+Combining both perspectives makes classification realistic, avoiding rating every asset as high or low purely by intuition.
 
-### 3.4. Hỗ trợ quản lý rủi ro còn lại
+### 3.4. Supporting residual risk management
 
-Một số rủi ro không thể loại bỏ ngay vì phụ thuộc vào kiến trúc, nhà cung cấp hoặc yêu cầu vận hành. Khi biết criticality, tổ chức có thể quyết định mức kiểm soát tạm thời, người chấp nhận rủi ro và thời hạn xem xét lại phù hợp.
+Some risks cannot be eliminated immediately due to architecture, vendor dependencies, or operational constraints. Knowing criticality helps the organization decide interim controls, risk acceptors, and appropriate re-review deadlines.
 
-## 4. Các chiều đánh giá mức độ quan trọng
+## 4. Dimensions for evaluating criticality
 
-Không nên dùng một tiêu chí đơn lẻ. Một bộ tiêu chí tốt xem xét hậu quả ở nhiều chiều và lựa chọn mức cao nhất hoặc cách tổng hợp đã được tổ chức phê duyệt.
+Do not rely on a single criterion. A solid criteria set examines consequences across multiple dimensions and selects the highest level or an organization-approved aggregation method.
 
-### 4.1. Tác động tới tính sẵn sàng
+### 4.1. Availability impact
 
-Đánh giá hậu quả khi tài sản ngừng hoạt động hoặc không thể sử dụng:
+Evaluate consequences when the asset stops working or becomes unusable:
 
-- Quy trình kinh doanh nào bị dừng?
-- Có bao nhiêu người dùng, khách hàng hoặc hệ thống bị ảnh hưởng?
-- Có giải pháp dự phòng hoặc phương án vận hành thủ công không?
-- Thời gian gián đoạn tối đa có thể chấp nhận là bao lâu?
-- Việc khôi phục có phụ thuộc vào nhà cung cấp hoặc một nhóm nhỏ chuyên gia không?
+- Which business processes halt?
+- How many users, customers, or systems are affected?
+- Is there a redundant backup or manual operating fallback?
+- What is the maximum acceptable downtime?
+- Does recovery depend on a vendor or a small specialist group?
 
-Một dịch vụ xử lý giao dịch liên tục có thể có mức quan trọng cao hơn một trang thông tin tĩnh có thể phục hồi nhanh từ bản sao lưu.
+A service processing continuous transactions may carry higher criticality than a static info page recoverable rapidly from backups.
 
-### 4.2. Tác động tới tính bí mật
+### 4.2. Confidentiality impact
 
-Đánh giá hậu quả nếu dữ liệu bị xem hoặc tiết lộ trái phép:
+Evaluate consequences if data is viewed or disclosed without authorization:
 
-- Tài sản có lưu dữ liệu cá nhân, tài chính, sức khỏe, bí mật kinh doanh hoặc thông tin xác thực không?
-- Dữ liệu thuộc khách hàng, nhân viên, đối tác hay tổ chức?
-- Số lượng bản ghi và phạm vi người bị ảnh hưởng là bao nhiêu?
-- Dữ liệu có thể được dùng để chiếm tài khoản hoặc tiếp cận hệ thống khác không?
-- Có nghĩa vụ thông báo, hợp đồng hoặc quy định pháp luật liên quan không?
+- Does the asset store personal, financial, health, trade secret, or authentication data?
+- Does the data belong to customers, employees, partners, or the organization?
+- How many records and affected individuals are involved?
+- Could the data be used to take over accounts or access other systems?
+- Are there notification, contractual, or legal obligations?
 
-Một kho lưu trữ nhỏ chứa khóa ký phần mềm có thể quan trọng hơn một kho dữ liệu lớn chỉ chứa thông tin công khai.
+A small store holding software-signing keys can be more critical than a large data store holding only public information.
 
-### 4.3. Tác động tới tính toàn vẹn
+### 4.3. Integrity impact
 
-Đánh giá hậu quả nếu dữ liệu, cấu hình hoặc kết quả xử lý bị sửa trái phép:
+Evaluate consequences if data, configurations, or processing results are altered without authorization:
 
-- Tài sản có quyết định số tiền, quyền truy cập hoặc trạng thái giao dịch không?
-- Có thể thay đổi hồ sơ khách hàng, kết quả tính toán hoặc cấu hình bảo mật không?
-- Một thay đổi sai có lan sang nhiều hệ thống khác không?
-- Có cơ chế kiểm tra, đối soát và khôi phục dữ liệu không?
+- Does the asset determine monetary amounts, access privileges, or transaction states?
+- Could customer records, calculation outputs, or security configs be altered?
+- Would an erroneous change propagate to many other systems?
+- Are there verification, reconciliation, and data recovery mechanisms?
 
-Ví dụ, hệ thống quản lý quyền IAM có thể không lưu dữ liệu nghiệp vụ lớn nhưng thay đổi trái phép tại đây có thể cấp quyền quản trị cho kẻ tấn công.
+For instance, an IAM permissions system may hold little business volume data, yet unauthorized edits there can grant an attacker administrative privileges.
 
-### 4.4. Tác động tài chính và vận hành
+### 4.4. Financial and operational impact
 
-Xem xét doanh thu bị mất, chi phí khôi phục, chi phí hỗ trợ, phạt hợp đồng, chi phí điều tra và thời gian nhân sự phải dành để khắc phục.
+Consider lost revenue, recovery costs, support expenses, contractual penalties, investigation costs, and staff time spent remediating.
 
-Không nhất thiết phải có con số tài chính chính xác ở bước đầu. Có thể phân loại theo ngưỡng nội bộ như tác động nhỏ, đáng kể, lớn hoặc nghiêm trọng, sau đó gắn bằng chứng và giả định.
+Exact dollar figures are not required initially. Internal thresholds such as minor, significant, major, or severe impact can be used, accompanied by evidence and assumptions.
 
-### 4.5. Tác động pháp lý, tuân thủ và uy tín
+### 4.5. Legal, compliance, and reputational impact
 
-Một tài sản có thể chịu yêu cầu bảo vệ đặc biệt do loại dữ liệu hoặc ngành nghề. Sự cố có thể tạo nghĩa vụ thông báo, điều tra, lưu bằng chứng hoặc báo cáo cơ quan quản lý.
+An asset may carry special protection duties due to data type or industry sector. An incident may trigger obligations to notify, investigate, preserve evidence, or report to regulators.
 
-Cần xác định quy định và hợp đồng thực sự áp dụng cho tổ chức. Không tự gán một nghĩa vụ pháp lý chỉ dựa trên loại hệ thống; hãy phối hợp với bộ phận pháp chế hoặc tuân thủ khi cần.
+Identify the regulations and contracts that truly apply to the organization. Do not assume legal obligations solely from system type; consult legal or compliance teams when needed.
 
-### 4.6. Vai trò trong kiến trúc và mức độ phụ thuộc
+### 4.6. Architectural role and dependency depth
 
-Một tài sản có thể có criticality cao vì nhiều hệ thống khác phụ thuộc vào nó:
+An asset can carry high criticality because many other systems depend on it:
 
-- Identity provider, DNS, PKI hoặc dịch vụ quản lý khóa.
-- API gateway, service mesh, message broker hoặc nền tảng tích hợp.
-- Nền tảng cloud control plane hoặc hệ thống quản trị mạng.
-- Kho mã nguồn, registry, pipeline build và hệ thống ký artifact.
-- Dịch vụ giám sát, logging hoặc backup dùng chung.
+- Identity providers, DNS, PKI, or key management services.
+- API gateways, service meshes, message brokers, or integration platforms.
+- Cloud control planes or network management systems.
+- Source repositories, registries, build pipelines, and artifact signing systems.
+- Shared monitoring, logging, or backup services.
 
-Đánh giá cả số lượng phụ thuộc, mức độ quan trọng của các hệ thống phụ thuộc và khả năng chuyển sang phương án thay thế.
+Evaluate dependency counts, criticality of dependent systems, and ability to switch to alternatives.
 
-### 4.7. Khả năng khôi phục và phương án thay thế
+### 4.7. Recoverability and fallback options
 
-Một tài sản quan trọng có thể được giảm tác động nếu có dự phòng đã kiểm thử, bản sao lưu đáng tin cậy, phương án chuyển vùng hoặc quy trình vận hành thay thế.
+A critical asset's impact can be mitigated by tested redundancy, reliable backups, regional failover, or manual operational fallbacks.
 
-Tuy nhiên, không nên hạ criticality chỉ vì có bản sao lưu trên giấy. Cần xác minh bản sao lưu có thể khôi phục, thời gian khôi phục đạt yêu cầu và dữ liệu phục hồi không bị xâm phạm cùng môi trường chính.
+However, do not downgrade criticality merely because backups exist on paper. Verify that backups actually restore, recovery time meets requirements, and backup data cannot be compromised alongside the primary environment.
 
-## 5. Đánh giá theo CIA và bối cảnh nghiệp vụ
+## 5. Evaluating with CIA and business context
 
-Bộ ba CIA gồm Confidentiality (tính bí mật), Integrity (tính toàn vẹn) và Availability (tính sẵn sàng) là điểm khởi đầu hữu ích để đánh giá tác động bảo mật.
+The CIA triad—Confidentiality, Integrity, and Availability—is a useful starting point for security impact assessment.
 
-| Thành phần | Tình huống cần đánh giá | Câu hỏi |
+| Component | Scenario to evaluate | Question |
 |---|---|---|
-| Confidentiality | Dữ liệu bị đọc hoặc tiết lộ | Ai bị ảnh hưởng và dữ liệu có nhạy cảm đến đâu? |
-| Integrity | Dữ liệu hoặc cấu hình bị sửa | Quyết định hoặc giao dịch nào có thể sai lệch? |
-| Availability | Dịch vụ bị ngừng hoặc suy giảm | Quy trình nào dừng và có thể kéo dài bao lâu? |
+| Confidentiality | Data read or disclosed | Who is affected and how sensitive is the data? |
+| Integrity | Data or config modified | Which decisions or transactions could be corrupted? |
+| Availability | Service halted or degraded | Which processes stop and for how long? |
 
-Có thể dùng thang mức thấp, trung bình, cao và nghiêm trọng cho từng thành phần. Mức tổng thể nên theo chính sách phân loại của tổ chức. Với tài sản mà một chiều có thể gây hậu quả đặc biệt lớn, nên áp dụng quy tắc nâng mức thay vì để điểm trung bình che khuất hậu quả đó.
+Low, medium, high, and critical tiers can be used for each component. Overall rating should follow organizational classification policy. For assets where one dimension causes exceptionally high impact, apply a high-water-mark escalation rule instead of letting an average obscure that impact.
 
-Ví dụ:
+Examples:
 
-- Một kho dữ liệu khách hàng có thể có Confidentiality rất cao.
-- Một hệ thống kế toán chốt sổ có thể có Integrity rất cao.
-- Một dịch vụ DNS hoặc định danh dùng chung có thể có Availability rất cao.
-- Một hệ thống phát hành phần mềm có thể có cả Integrity và Confidentiality rất cao vì nó kiểm soát mã nguồn, artifact và khóa ký.
+- A customer data store may have very high Confidentiality.
+- A financial closing accounting system may have very high Integrity.
+- A shared DNS or identity service may have very high Availability.
+- A software release system may have very high Integrity and Confidentiality because it controls source code, artifacts, and signing keys.
 
-## 6. Phân cấp criticality
+## 6. Criticality tiers
 
-Tổ chức nên thống nhất một thang phân loại dễ hiểu, có mô tả và ví dụ cho từng mức. Bảng dưới đây là mẫu tham khảo; ngưỡng cụ thể cần được điều chỉnh theo quy mô và khẩu vị rủi ro của tổ chức.
+Organizations should standardize an understandable scale with descriptions and examples for each tier. The table below is a reference sample; exact thresholds must fit organizational scale and risk appetite.
 
-| Mức | Mô tả tác động | Ví dụ điển hình |
+| Tier | Impact description | Typical examples |
 |---|---|---|
-| C1 - Rất cao | Sự cố có thể làm gián đoạn dịch vụ trọng yếu trên diện rộng, gây lộ dữ liệu đặc biệt nhạy cảm, làm mất kiểm soát danh tính hoặc ảnh hưởng lớn tới nhiều hệ thống | Identity provider trung tâm, hệ thống thanh toán cốt lõi, kho khóa ký phát hành |
-| C2 - Cao | Sự cố ảnh hưởng đáng kể tới một quy trình kinh doanh quan trọng, nhóm khách hàng lớn hoặc dữ liệu nhạy cảm | CRM chính, API xử lý đơn hàng, cơ sở dữ liệu nghiệp vụ quan trọng |
-| C3 - Trung bình | Sự cố gây gián đoạn hoặc thiệt hại giới hạn, có phương án thay thế hợp lý | Cổng báo cáo nội bộ, ứng dụng hỗ trợ một phòng ban |
-| C4 - Thấp | Tác động nhỏ, dễ khôi phục và không ảnh hưởng đáng kể tới dữ liệu hoặc quy trình trọng yếu | Website thông tin công khai, môi trường demo không chứa dữ liệu thật |
+| C1 - Very high | Incident can disrupt vital services broadly, expose ultra-sensitive data, lose identity control, or severely impact many systems | Central identity provider, core payment system, release signing key vault |
+| C2 - High | Incident significantly affects a key business process, large customer group, or sensitive data | Primary CRM, order-processing API, key business database |
+| C3 - Medium | Incident causes limited disruption or harm with reasonable workarounds | Internal reporting portal, departmental support app |
+| C4 - Low | Minor impact, easy recovery, negligible effect on vital data or processes | Public informational website, demo environment with no real data |
 
-Không nên coi ví dụ trong bảng là quy tắc cố định. Một website công khai có thể lên C1 nếu nó là cổng duy nhất cho một dịch vụ khẩn cấp; một máy chủ cơ sở dữ liệu có thể ở mức thấp nếu chỉ chứa dữ liệu giả lập và được cô lập hoàn toàn.
+Do not treat examples in the table as rigid rules. A public website can be C1 if it is the sole portal for an emergency service; a database server may sit low if it contains only synthetic data and is completely isolated.
 
-### 6.1. Mô tả ngưỡng bằng hậu quả
+### 6.1. Defining thresholds by consequences
 
-Để phân loại nhất quán, tổ chức nên mô tả ngưỡng cụ thể cho từng chiều, chẳng hạn:
+To classify consistently, define concrete thresholds per dimension, such as:
 
-- Phạm vi người dùng hoặc khách hàng bị ảnh hưởng.
-- Thời gian gián đoạn và mức doanh thu hoặc dịch vụ bị tác động.
-- Phân loại dữ liệu và số lượng bản ghi.
-- Mức quyền có thể bị chiếm hoặc số hệ thống phụ thuộc.
-- Nghĩa vụ hợp đồng, pháp lý hoặc thời hạn báo cáo.
-- Thời gian và độ tin cậy của phương án khôi phục.
+- Scope of affected users or customers.
+- Outage duration and impacted revenue or service levels.
+- Data classification and record counts.
+- Privilege level reachable or number of dependent systems.
+- Contractual, legal, or reporting deadline obligations.
+- Recovery duration and fallback reliability.
 
-Các ngưỡng số lượng hoặc thời gian phải lấy từ Business Impact Analysis (BIA), yêu cầu dịch vụ và chính sách nội bộ. Không nên tự tạo một ngưỡng phổ quát cho mọi tổ chức.
+Quantitative or time thresholds must come from the Business Impact Analysis (BIA), service requirements, and internal policies. Do not invent one universal threshold for every organization.
 
-### 6.2. Dùng mức cao nhất khi có hậu quả nghiêm trọng
+### 6.2. Using the highest tier for severe consequences
 
-Một cách thận trọng là lấy mức cao nhất trong các chiều CIA và tác động nghiệp vụ làm mức criticality ban đầu. Sau đó, hội đồng hoặc chủ sở hữu có thể điều chỉnh nếu có bằng chứng về phương án giảm tác động đã được kiểm thử.
+A conservative approach is taking the maximum rating across CIA and business impact dimensions as the initial criticality level. Afterward, a committee or owner may adjust it if evidence proves tested impact-reduction measures exist.
 
-Cách này giúp tránh việc một chiều rủi ro rất cao bị bù trừ bởi nhiều chiều thấp. Nếu tổ chức dùng mô hình tính điểm tổng hợp, cần có quy tắc nâng mức bắt buộc cho các trường hợp đặc biệt.
+This prevents one very high risk dimension from being masked by several low ones. If an organization uses weighted averages, it must publish weights, thresholds, mandatory escalation rules, and how missing data is handled.
 
-## 7. Quy trình phân loại tài sản
+## 7. Asset classification workflow
 
-### Bước 1: Xác định đúng tài sản
+### Step 1: Identify the exact asset
 
-Dùng định danh ổn định và mô tả rõ ranh giới. Một tên sản phẩm có thể bao gồm nhiều ứng dụng, API, database và môi trường với criticality khác nhau.
+Use a stable identifier and define boundaries clearly. One product name may cover multiple apps, APIs, databases, and environments with differing criticalities.
 
-Không gộp toàn bộ một nền tảng thành một bản ghi nếu các thành phần có owner, dữ liệu hoặc tác động khác nhau. Cũng không chia quá nhỏ tới mức không thể hiểu vai trò nghiệp vụ của chúng.
+Do not merge an entire platform into one record if components have distinct owners, data, or impacts. Nor should you split assets so granularly that their business role becomes unclear.
 
-### Bước 2: Xác định chủ sở hữu nghiệp vụ và kỹ thuật
+### Step 2: Identify business and technical owners
 
-Chủ sở hữu nghiệp vụ giải thích quy trình và hậu quả. Chủ sở hữu kỹ thuật cung cấp kiến trúc, dữ liệu, phụ thuộc và phương án khôi phục.
+The business owner explains processes and consequences. The technical owner provides architecture, data, dependencies, and recovery options.
 
-Một nhóm vận hành có thể quản lý máy chủ nhưng không phải đơn vị chịu trách nhiệm cuối cùng về quy trình kinh doanh mà máy chủ hỗ trợ. Cần ghi cả hai vai trò khi phù hợp.
+An operations team may manage servers without being ultimately accountable for the business process supported. Record both roles where applicable.
 
-### Bước 3: Thu thập bằng chứng
+### Step 3: Collect evidence
 
-Nguồn thông tin có thể gồm:
+Information sources may include:
 
-- CMDB và danh mục ứng dụng.
-- Sơ đồ kiến trúc, luồng dữ liệu và bản đồ phụ thuộc.
-- Phân loại dữ liệu và hồ sơ quyền truy cập.
-- BIA, SLA, RTO và RPO đã được phê duyệt.
-- Cloud inventory, cấu hình mạng và danh tính.
-- Hợp đồng nhà cung cấp và yêu cầu dịch vụ.
-- Kết quả diễn tập khôi phục và kiểm thử dự phòng.
-- Xác nhận của chủ sở hữu nghiệp vụ và kỹ thuật.
+- CMDB and application catalogs.
+- Architecture diagrams, data flows, and dependency maps.
+- Data classifications and access permission records.
+- Approved BIA, SLA, RTO, and RPO documents.
+- Cloud inventories, network configurations, and identities.
+- Vendor contracts and service requirements.
+- Recovery drill and failover test results.
+- Confirmations from business and technical owners.
 
-Ghi lại nguồn, ngày quan sát và người xác nhận. Nếu bằng chứng chưa đủ, đánh dấu mức phân loại tạm thời và tạo việc cần xác minh.
+Record source, observation date, and verifier. If evidence is insufficient, mark an interim rating and create a verification task.
 
-### Bước 4: Đánh giá từng chiều tác động
+### Step 4: Evaluate each impact dimension
 
-Đánh giá CIA, nghiệp vụ, tài chính, tuân thủ, phụ thuộc và khả năng khôi phục. Với mỗi chiều, ghi tình huống cụ thể và hậu quả có thể xảy ra.
+Assess CIA, business, financial, compliance, dependency, and recoverability dimensions. For each dimension, document concrete scenarios and plausible consequences.
 
-Ví dụ, thay vì ghi “ảnh hưởng cao”, hãy ghi “nếu dịch vụ định danh ngừng hoạt động, các ứng dụng bán hàng và hỗ trợ không thể xác thực người dùng; chưa có nhà cung cấp định danh dự phòng đã kiểm thử”.
+For example, instead of writing "high impact," write "if the identity service goes down, sales and support apps cannot authenticate users; no tested backup identity provider exists."
 
-### Bước 5: Gán mức và giải thích
+### Step 5: Assign tier and explain rationale
 
-Áp dụng thang phân loại đã thống nhất. Ghi rõ lý do chọn mức, chiều tác động quyết định và các giả định quan trọng.
+Apply the agreed classification scale. Document the rationale for choosing the tier, the driving impact dimension, and key assumptions.
 
-Nếu các nguồn bằng chứng mâu thuẫn, không tự chọn con số thuận tiện. Hãy yêu cầu chủ sở hữu xác minh hoặc gán mức tạm thời theo chính sách của tổ chức.
+If evidence sources conflict, do not pick a convenient figure silently. Ask the owner to verify or assign an interim rating per organizational policy.
 
-### Bước 6: Xác nhận và phê duyệt
+### Step 6: Confirm and approve
 
-Chủ sở hữu nghiệp vụ xác nhận tác động tới quy trình. Chủ sở hữu kỹ thuật xác nhận kiến trúc, dữ liệu và phụ thuộc. Đơn vị quản lý rủi ro hoặc bảo mật phê duyệt theo ma trận trách nhiệm.
+The business owner confirms process impact. The technical owner confirms architecture, data, and dependencies. Risk management or security approves per the responsibility matrix.
 
-Tài sản criticality cao nên có cấp phê duyệt phù hợp và được rà soát định kỳ.
+High-criticality assets should receive appropriate approval authority and periodic review.
 
-### Bước 7: Liên kết với kiểm soát bảo mật
+### Step 7: Link to security controls
 
-Dùng mức criticality để định hướng:
+Use criticality to guide:
 
-- Tần suất kiểm kê và rà soát cấu hình.
-- Mức độ giám sát và cảnh báo.
-- Yêu cầu MFA, phân quyền và phân vùng mạng.
-- Chu kỳ vá lỗi và thời hạn xử lý phát hiện.
-- Phạm vi kiểm thử, kế hoạch khôi phục và diễn tập.
-- Yêu cầu đối với nhà cung cấp và tích hợp bên thứ ba.
+- Inventorying and configuration review cadence.
+- Monitoring and alerting depth.
+- MFA, authorization, and network segmentation requirements.
+- Patch cycles and finding remediation SLAs.
+- Testing scope, recovery plans, and drills.
+- Requirements for vendors and third-party integrations.
 
-Criticality là đầu vào cho quyết định bảo mật. Nó không tự động quyết định mọi biện pháp kỹ thuật; cần kết hợp exposure, lỗ hổng, threat intelligence và khả năng khai thác.
+Criticality is an input to security decisions. It does not dictate every technical control automatically; combine it with exposure, vulnerabilities, threat intelligence, and exploitability.
 
-## 8. Mô hình chấm điểm tham khảo
+## 8. Reference scoring model
 
-Nếu cần so sánh nhiều tài sản, có thể dùng thang điểm định tính từ 1 đến 4 cho từng chiều. Ví dụ:
+To compare many assets, a qualitative 1-to-4 scale can be used per dimension. For example:
 
-| Điểm | Mức tác động |
+| Score | Impact level |
 |---|---|
-| 1 | Nhỏ, giới hạn và có thể phục hồi dễ dàng |
-| 2 | Đáng kể nhưng có phương án thay thế |
-| 3 | Lớn, ảnh hưởng quy trình quan trọng hoặc dữ liệu nhạy cảm |
-| 4 | Nghiêm trọng, ảnh hưởng dịch vụ trọng yếu, quyền kiểm soát hoặc dữ liệu đặc biệt nhạy cảm |
+| 1 | Minor, localized, and easily recoverable |
+| 2 | Significant, yet alternatives exist |
+| 3 | Major, affecting critical processes or sensitive data |
+| 4 | Severe, affecting vital services, control planes, or ultra-sensitive data |
 
-Một mô hình đơn giản có thể ghi các điểm riêng cho:
+A simple model records separate scores for:
 
-- C: tác động tới tính bí mật.
-- I: tác động tới tính toàn vẹn.
-- A: tác động tới tính sẵn sàng.
-- B: tác động nghiệp vụ, tài chính và tuân thủ.
-- D: mức phụ thuộc của các hệ thống khác.
+- C: confidentiality impact.
+- I: integrity impact.
+- A: availability impact.
+- B: business, financial, and compliance impact.
+- D: dependency impact on other systems.
 
-Có thể lấy điểm lớn nhất làm mức criticality ban đầu:
+The maximum score can serve as the initial criticality:
 
 ~~~text
 Criticality = max(C, I, A, B, D)
 ~~~
 
-Đây là cách phân loại định tính minh bạch, không phải công thức xác suất rủi ro. Nếu tổ chức chọn cách tính trung bình có trọng số, phải công bố trọng số, ngưỡng, quy tắc nâng mức và cách xử lý dữ liệu thiếu.
+This is a transparent qualitative classification method, not a probabilistic risk formula. If an organization chooses a weighted average, publish weights, thresholds, escalation rules, and handling for missing data.
 
-### Ví dụ tính mức
+### Scoring example
 
-Giả sử một API xử lý giao dịch có các đánh giá:
+Suppose a transaction-processing API receives these ratings:
 
-- C = 3: xử lý thông tin khách hàng nhạy cảm.
-- I = 4: thay đổi trái phép có thể làm sai trạng thái giao dịch.
-- A = 3: gián đoạn ảnh hưởng đáng kể tới quy trình bán hàng.
-- B = 4: có thể gây tổn thất tài chính và nghĩa vụ đối soát.
-- D = 3: nhiều ứng dụng phụ thuộc vào API.
+- C = 3: processes sensitive customer information.
+- I = 4: unauthorized alteration could corrupt transaction state.
+- A = 3: outage significantly impacts sales workflows.
+- B = 4: can cause financial loss and reconciliation obligations.
+- D = 3: many applications depend on the API.
 
-Theo quy tắc lấy mức cao nhất, criticality ban đầu là 4 - nghiêm trọng. Kết quả này cần được chủ sở hữu xác nhận và gắn với bằng chứng cụ thể.
+Under the maximum-tier rule, initial criticality is 4 – severe. This outcome must be confirmed by the owner and backed by concrete evidence.
 
-### Không để điểm số tạo cảm giác chính xác giả
+### Do not let numbers create false precision
 
-Điểm 3,2 không có nghĩa tác động đã được đo chính xác hơn điểm 3. Nếu tiêu chí đầu vào mang tính định tính, kết quả cũng chỉ là công cụ hỗ trợ phân loại.
+A score of 3.2 does not mean impact was measured more accurately than a score of 3. If input criteria are qualitative, outputs remain only classification aids.
 
-Hãy lưu cả điểm, mô tả hậu quả, giả định và độ tin cậy của dữ liệu. Với tài sản mới hoặc chưa có owner, nên ghi trạng thái tạm thời thay vì khẳng định một mức đã được xác nhận.
+Retain the scores, consequence descriptions, assumptions, and data confidence. For new or unowned assets, record an interim status instead of asserting a confirmed level.
 
-## 9. Criticality trong bối cảnh attack surface
+## 9. Criticality in the attack surface context
 
-Khi kết hợp criticality với exposure, tổ chức có thể tìm ra tài sản cần chú ý trước.
+Combining criticality with exposure helps pinpoint assets needing attention first.
 
-| Criticality | Exposure | Hướng ưu tiên |
+| Criticality | Exposure | Prioritization direction |
 |---|---|---|
-| Cao | Công khai rộng | Ưu tiên rà soát ngay, xác minh kiểm soát và đường tấn công |
-| Cao | Giới hạn truy cập | Kiểm tra danh tính, quyền, mạng quản trị và phụ thuộc |
-| Thấp | Công khai rộng | Xác minh cấu hình, dữ liệu và khả năng bị lạm dụng |
-| Thấp | Hạn chế | Duy trì kiểm kê và kiểm soát cơ bản theo chính sách |
+| High | Broadly public | Prioritize immediate review; verify controls and attack paths |
+| High | Access-restricted | Inspect identities, permissions, admin networks, and dependencies |
+| Low | Broadly public | Verify configuration, data, and abuse potential |
+| Low | Restricted | Maintain inventory and baseline controls per policy |
 
-Đây là ma trận định hướng, không phải kết luận rủi ro cuối cùng. Một tài sản criticality thấp có thể trở thành đường vào tới tài sản criticality cao. Ví dụ, một máy chủ web ít quan trọng nhưng có thông tin xác thực dùng chung hoặc kết nối quản trị có thể mở đường sang hệ thống trọng yếu.
+This is an indicative matrix, not a final risk conclusion. A low-criticality asset can serve as an entry path to a high-criticality asset. For example, a minor web server holding shared credentials or admin network connectivity can open a path to vital systems.
 
-Do đó, cần đánh giá đường tấn công và quyền có thể đạt được sau khi xâm nhập, không chỉ nhìn vào criticality riêng lẻ của điểm vào.
+Therefore, evaluate attack paths and reachable privileges after entry, not just the standalone criticality of the entry point.
 
-### 9.1. Ưu tiên theo tổ hợp yếu tố
+### 9.1. Prioritizing by combined factors
 
-Một cách thực tế là xem xét đồng thời:
+A practical approach considers simultaneously:
 
-- Mức criticality của tài sản.
-- Mức độ phơi lộ và khả năng tiếp cận.
-- Mức nghiêm trọng và khả năng khai thác của điểm yếu.
-- Bằng chứng về hoạt động đe dọa hoặc khai thác đang diễn ra.
-- Quyền và phạm vi hệ thống có thể tiếp cận qua tài sản.
-- Hiệu lực của biện pháp kiểm soát hiện có.
+- Asset criticality tier.
+- Exposure and reachability level.
+- Weakness severity and exploitability.
+- Evidence of active threat activity or exploitation.
+- Privileges and system scope reachable through the asset.
+- Effectiveness of existing controls.
 
-Ví dụ, một endpoint quản trị C1 công khai và không có MFA cần được xử lý nhanh. Một API C3 có lỗi cấu hình giới hạn ở dữ liệu thử nghiệm có thể được xử lý theo lịch thông thường, nếu không có đường đi tới hệ thống quan trọng.
+For example, a public C1 admin endpoint lacking MFA needs rapid remediation. A C3 API with a config flaw limited to test data can follow normal schedules if no path reaches critical systems.
 
-## 10. Đánh giá criticality cho từng nhóm tài sản
+## 10. Assessing criticality per asset group
 
-### 10.1. Ứng dụng và API
+### 10.1. Applications and APIs
 
-Xem xét quy trình nghiệp vụ được hỗ trợ, dữ liệu được xử lý, vai trò người dùng, endpoint quản trị và các dịch vụ phụ thuộc.
+Examine supported business processes, processed data, user roles, admin endpoints, and dependent services.
 
-Một API có thể không lưu dữ liệu nhưng có quyền gọi database hoặc dịch vụ thanh toán. Criticality cần phản ánh khả năng và hậu quả của các hành động mà API thực hiện.
+An API may store no data itself yet hold permissions to call databases or payment services. Criticality must reflect the capabilities and consequences of actions the API executes.
 
-### 10.2. Cơ sở dữ liệu và kho lưu trữ
+### 10.2. Databases and storage
 
-Đánh giá phân loại dữ liệu, số lượng bản ghi, khả năng khôi phục, tính toàn vẹn và các ứng dụng phụ thuộc.
+Evaluate data classification, record counts, recoverability, integrity, and dependent applications.
 
-Cần phân biệt dữ liệu production, dữ liệu đã ẩn danh và dữ liệu thử nghiệm. Một bản sao lưu cũng có thể có criticality cao nếu nó là nguồn phục hồi duy nhất hoặc chứa dữ liệu nhạy cảm.
+Distinguish production data, anonymized data, and test data. A backup can also carry high criticality if it is the sole recovery source or holds sensitive data.
 
-### 10.3. Danh tính và quyền đặc biệt
+### 10.3. Identities and special privileges
 
-Identity provider, hệ thống IAM, tài khoản quản trị, khóa truy cập và tài khoản dịch vụ có thể kiểm soát nhiều tài sản khác.
+Identity providers, IAM systems, admin accounts, access keys, and service accounts can control many other assets.
 
-Đánh giá phạm vi quyền, số hệ thống phụ thuộc, khả năng cấp quyền mới, khả năng thu hồi và cách phát hiện hành vi bất thường. Tài khoản có quyền rộng cần được phân loại theo tác động tối đa mà quyền đó cho phép.
+Evaluate permission scope, dependent systems, ability to grant new privileges, revocability, and anomaly detection. Broadly privileged accounts must be classified by the maximum impact those privileges allow.
 
-### 10.4. Mạng và hạ tầng cloud
+### 10.4. Networks and cloud infrastructure
 
-Đánh giá vai trò của VPC/VNet, firewall, DNS, load balancer, Kubernetes control plane, cloud management plane và hệ thống kết nối.
+Evaluate the role of VPCs/VNets, firewalls, DNS, load balancers, Kubernetes control planes, cloud management planes, and interconnect systems.
 
-Một thiết bị mạng hoặc tài khoản cloud quản trị có thể có criticality rất cao dù không xử lý dữ liệu nghiệp vụ trực tiếp, vì nó kiểm soát đường đi hoặc quyền truy cập của nhiều hệ thống.
+A network appliance or cloud admin account can carry very high criticality without directly handling business data, because it governs routing or access for many systems.
 
-### 10.5. Chuỗi cung ứng phần mềm
+### 10.5. Software supply chain
 
-Các thành phần như kho mã nguồn, pipeline CI/CD, package registry, hệ thống ký artifact và kho bí mật có thể ảnh hưởng tới nhiều sản phẩm.
+Components such as source repositories, CI/CD pipelines, package registries, artifact signing systems, and secret stores can affect many products.
 
-Cần xem xét khả năng một thay đổi trái phép được phát hành tới người dùng, số sản phẩm phụ thuộc và khả năng xác minh nguồn gốc artifact. Pipeline build có quyền ký và phát hành cần được bảo vệ như một tài sản quan trọng.
+Consider whether unauthorized changes can ship to users, how many products depend on it, and artifact provenance verification. Build pipelines with signing and release rights must be protected as critical assets.
 
-### 10.6. SaaS và nhà cung cấp
+### 10.6. SaaS and vendors
 
-Đánh giá tenant, loại dữ liệu chia sẻ, quyền tích hợp, mức độ phụ thuộc vào dịch vụ và khả năng xuất dữ liệu hoặc chuyển sang nhà cung cấp khác.
+Evaluate tenants, shared data types, integration permissions, service dependency, and ability to export data or switch vendors.
 
-Criticality của dịch vụ SaaS có thể cao ngay cả khi tổ chức không quản lý hạ tầng bên dưới. Việc phân loại không cấp quyền kiểm thử hạ tầng nhà cung cấp; quyền và phạm vi đánh giá vẫn phải tuân theo thỏa thuận riêng.
+A SaaS service's criticality can be high even when the organization does not manage underlying infrastructure. Classifying it does not authorize testing vendor infrastructure; assessment rights and scope remain governed by separate agreements.
 
-## 11. Liên kết criticality với RTO, RPO và kế hoạch khôi phục
+## 11. Linking criticality to RTO, RPO, and recovery plans
 
-RTO (Recovery Time Objective) là thời gian mục tiêu để khôi phục dịch vụ sau gián đoạn. RPO (Recovery Point Objective) là mức mất dữ liệu theo thời gian mà tổ chức có thể chấp nhận.
+RTO (Recovery Time Objective) is the target time to restore a service after disruption. RPO (Recovery Point Objective) is the acceptable time-based amount of data loss.
 
-Hai chỉ số này hỗ trợ đánh giá tác động sẵn sàng và yêu cầu khôi phục:
+These two metrics support availability impact assessment and recovery requirements:
 
-- RTO ngắn thường cho thấy dịch vụ cần được khôi phục nhanh.
-- RPO thấp thường yêu cầu khả năng phục hồi dữ liệu với mức mất mát rất nhỏ.
-- Dịch vụ không có phương án dự phòng có thể có tác động lớn hơn khi gặp sự cố.
-- Phương án khôi phục cần được kiểm thử để chứng minh có thể đáp ứng mục tiêu.
+- Short RTO usually indicates the service must be restored rapidly.
+- Low RPO usually demands data recovery with minimal loss.
+- Services without redundancy can suffer larger impacts during incidents.
+- Recovery plans must be tested to prove targets can be met.
 
-RTO và RPO không tự động xác định criticality. Chúng là các yêu cầu phục hồi được xây dựng từ phân tích tác động nghiệp vụ. Cần đối chiếu với BIA và chủ sở hữu dịch vụ.
+RTO and RPO do not automatically determine criticality. They are recovery targets derived from business impact analysis. Reconcile them with the BIA and service owners.
 
-Ví dụ, hệ thống giao dịch có RTO 30 phút và RPO 5 phút có thể cần hạ tầng dự phòng, sao lưu liên tục và giám sát nghiêm ngặt. Nếu các mục tiêu này chưa được kiểm thử, không nên giả định tác động đã được giảm.
+For example, a transaction system with a 30-minute RTO and 5-minute RPO may require redundant infrastructure, continuous backups, and strict monitoring. If these targets remain untested, do not assume impact has been reduced.
 
-## 12. Quản lý hồ sơ criticality trong danh mục tài sản
+## 12. Managing criticality records in the asset catalog
 
-Một bản ghi nên đủ thông tin để người khác hiểu vì sao tài sản được xếp loại ở mức đó.
+A record should give enough context for others to understand why the asset was assigned its tier.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Asset ID | Mã định danh ổn định |
-| Tên và loại | Ứng dụng, API, database, identity, network, cloud hoặc SaaS |
-| Owner nghiệp vụ | Đơn vị chịu trách nhiệm về quy trình |
-| Owner kỹ thuật | Nhóm quản lý và vận hành |
-| Môi trường | Production, staging, development hoặc sandbox |
-| Data classification | Phân loại dữ liệu được xử lý |
-| Criticality | Mức C1-C4 hoặc thang nội bộ |
-| CIA impact | Mức tác động bí mật, toàn vẹn và sẵn sàng |
-| Business impact | Hậu quả nghiệp vụ, tài chính, pháp lý và uy tín |
-| Dependencies | Tài sản phụ thuộc và tài sản mà nó phụ thuộc |
-| RTO/RPO | Mục tiêu phục hồi đã được phê duyệt |
-| Exposure | Internet, mạng riêng, VPN, SaaS hoặc giới hạn nguồn |
-| Evidence | Nguồn, ngày đánh giá, giả định và người xác nhận |
-| Review date | Ngày rà soát tiếp theo |
+| Asset ID | Stable identifier |
+| Name and type | Application, API, database, identity, network, cloud, or SaaS |
+| Business owner | Unit accountable for the process |
+| Technical owner | Team managing and operating it |
+| Environment | Production, staging, development, or sandbox |
+| Data classification | Classification of processed data |
+| Criticality | Tier C1–C4 or internal scale |
+| CIA impact | Confidentiality, integrity, and availability impact ratings |
+| Business impact | Business, financial, legal, and reputational consequences |
+| Dependencies | Dependent assets and assets it depends on |
+| RTO/RPO | Approved recovery objectives |
+| Exposure | Internet, private network, VPN, SaaS, or source-restricted |
+| Evidence | Source, assessment date, assumptions, and verifier |
+| Review date | Next review date |
 
-Ví dụ bản ghi minh họa:
+Illustrative record example:
 
 ~~~yaml
 asset_id: IDP-001
@@ -437,102 +437,101 @@ review_date: "2027-05-01"
 status: confirmed
 ~~~
 
-Các giá trị trong ví dụ chỉ nhằm minh họa cấu trúc. Dữ liệu thật phải được xác nhận với chủ sở hữu và hồ sơ phục hồi của tổ chức. Không ghi mật khẩu, token hoặc khóa bí mật vào danh mục.
+Values in the example illustrate structure only. Live data must be confirmed with owners and organizational recovery records. Never enter passwords, tokens, or secret keys into the catalog.
 
-## 13. Ví dụ thực tế: đánh giá mức quan trọng của hệ thống định danh
+## 13. Practical example: assessing criticality of an identity system
 
-Một tổ chức có cổng nhân viên, cổng khách hàng, hệ thống quản trị cloud và nhiều ứng dụng SaaS cùng sử dụng một identity provider.
+An organization has an employee portal, customer portal, cloud administration system, and multiple SaaS apps all using one identity provider.
 
-Nhóm đánh giá thực hiện:
+The assessment team performs:
 
-1. **Xác định vai trò:** identity provider xác thực người dùng và cấp token cho nhiều ứng dụng.
-2. **Lập bản đồ phụ thuộc:** ghi nhận cổng nhân viên, ứng dụng khách hàng, bảng điều khiển cloud và các tích hợp SaaS.
-3. **Đánh giá CIA:** thay đổi trái phép chính sách hoặc quyền có thể ảnh hưởng tới tính toàn vẹn; lộ thông tin xác thực ảnh hưởng tới tính bí mật; gián đoạn dịch vụ ảnh hưởng tới tính sẵn sàng.
-4. **Đánh giá nghiệp vụ:** nhiều nhóm người dùng không thể truy cập ứng dụng thiết yếu nếu hệ thống ngừng hoạt động.
-5. **Kiểm tra khôi phục:** xem xét dự phòng, quy trình khôi phục tài khoản quản trị và khả năng chuyển sang phương án xác thực thay thế.
-6. **Xếp loại:** đề xuất C1 vì hậu quả có thể lan tới nhiều hệ thống và quyền quản trị.
-7. **Liên kết kiểm soát:** ưu tiên MFA mạnh cho tài khoản đặc quyền, bảo vệ quy trình khôi phục, giám sát thay đổi quyền, kiểm thử khôi phục và theo dõi tích hợp.
+1. **Identify role:** the identity provider authenticates users and issues tokens for many applications.
+2. **Map dependencies:** record employee portal, customer apps, cloud consoles, and SaaS integrations.
+3. **Evaluate CIA:** unauthorized policy or permission edits affect integrity; credential leaks affect confidentiality; service outages affect availability.
+4. **Evaluate business impact:** many user groups cannot access essential apps if the system goes down.
+5. **Check recovery:** review redundancy, admin account recovery procedures, and ability to switch to fallback authentication.
+6. **Classify:** propose C1 because consequences can cascade across many systems and admin privileges.
+7. **Link controls:** prioritize strong MFA for privileged accounts, protecting recovery workflows, monitoring permission edits, testing recovery, and tracking integrations.
 
-Điểm quan trọng là mức C1 xuất phát từ tác động và phụ thuộc của hệ thống. Việc hệ thống có giao diện đăng nhập công khai chỉ là một yếu tố exposure cần được đánh giá riêng.
+The key point is that C1 stems from the system's impact and dependencies. Having a public login interface is simply an exposure factor evaluated separately.
 
-## 14. Rà soát và cập nhật mức criticality
+## 14. Reviewing and updating criticality levels
 
-Criticality có thể thay đổi khi:
+Criticality can change when:
 
-- Ứng dụng bắt đầu xử lý loại dữ liệu nhạy cảm hơn.
-- Một dịch vụ mới phụ thuộc vào tài sản hiện tại.
-- Tổ chức thay đổi quy trình kinh doanh hoặc phạm vi khách hàng.
-- Hệ thống được chuyển lên cloud hoặc thay đổi kiến trúc.
-- Nhà cung cấp ngừng dịch vụ hoặc thay đổi điều khoản.
-- Phương án dự phòng được triển khai hoặc không còn hoạt động.
-- Quyền của tài khoản dịch vụ hoặc workload được mở rộng.
-- Yêu cầu pháp lý, hợp đồng hoặc SLA thay đổi.
+- An application begins handling more sensitive data types.
+- A new service comes to depend on an existing asset.
+- The organization changes business workflows or customer scope.
+- A system migrates to the cloud or alters its architecture.
+- A vendor discontinues service or changes terms.
+- Redundancy is deployed or stops working.
+- Service account or workload permissions expand.
+- Legal, contractual, or SLA requirements change.
 
-Nên rà soát theo lịch và theo sự kiện. Tài sản C1/C2 thường cần tần suất rà soát cao hơn theo chính sách nội bộ. Tài sản có thay đổi lớn về dữ liệu, phụ thuộc hoặc quyền cần được đánh giá lại ngay khi thay đổi được đề xuất.
+Review both on schedule and upon events. C1/C2 assets typically require higher review frequency per internal policy. Assets undergoing major data, dependency, or permission changes should be re-evaluated as soon as changes are proposed.
 
-Mỗi lần cập nhật cần lưu:
+Each update must retain:
 
-- Mức cũ và mức mới.
-- Lý do thay đổi.
-- Bằng chứng và giả định.
-- Người đề xuất, người xác nhận và người phê duyệt.
-- Ngày hiệu lực và ngày rà soát tiếp theo.
-- Các kiểm soát hoặc kế hoạch xử lý cần điều chỉnh.
+- Old tier and new tier.
+- Reason for change.
+- Evidence and assumptions.
+- Proposer, verifier, and approver.
+- Effective date and next review date.
+- Controls or remediation plans needing adjustment.
 
-Không hạ criticality chỉ để giảm số lượng phát hiện hoặc đáp ứng mục tiêu báo cáo. Mọi điều chỉnh phải dựa trên thay đổi thực tế và bằng chứng có thể kiểm tra.
+Never downgrade criticality merely to reduce finding counts or hit reporting targets. Every adjustment must rely on real changes and verifiable evidence.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-**Đánh đồng criticality với mức độ phơi lộ:** tài sản công khai không mặc nhiên là tài sản quan trọng nhất. Cần đánh giá hậu quả nghiệp vụ và dữ liệu.
+**Equating criticality with exposure:** public assets are not inherently the most critical. Evaluate business and data consequences.
 
-**Dựa vào kích thước hoặc giá trị phần cứng:** một tài khoản quản trị hoặc khóa ký có thể quan trọng hơn máy chủ lớn vì nó kiểm soát nhiều hệ thống.
+**Relying on hardware size or cost:** an admin account or signing key can matter more than a large server because it controls many systems.
 
-**Chỉ hỏi owner kỹ thuật:** cần có góc nhìn của chủ sở hữu nghiệp vụ về khách hàng, doanh thu, quy trình và nghĩa vụ.
+**Asking only technical owners:** you need the business owner's view on customers, revenue, workflows, and obligations.
 
-**Cộng điểm để che khuất hậu quả nghiêm trọng:** nếu một chiều CIA có tác động rất lớn, điểm trung bình có thể làm giảm mức phân loại không hợp lý. Cần quy tắc nâng mức.
+**Averaging scores to mask severe consequences:** if one CIA dimension has huge impact, averaging can artificially lower the rating. Enforce an escalation rule.
 
-**Coi bản sao lưu là bảo đảm khôi phục:** phải kiểm thử phục hồi và xác minh bản sao lưu không bị ảnh hưởng cùng môi trường chính.
+**Treating backups as guaranteed recovery:** test restores and verify backups cannot be compromised alongside the primary environment.
 
-**Không xem xét phụ thuộc:** một dịch vụ trung tâm có thể có tác động lan rộng dù chức năng trực tiếp đơn giản.
+**Ignoring dependencies:** a central service can have widespread blast radius despite simple direct functionality.
 
-**Không ghi bằng chứng và ngày rà soát:** mức phân loại sẽ nhanh chóng lỗi thời nếu không có owner và chu kỳ cập nhật.
+**Omitting evidence and review dates:** classifications quickly grow stale without owners and update cycles.
 
-**Dùng criticality thay cho đánh giá rủi ro:** criticality là một đầu vào; cần kết hợp threat, exposure, vulnerability, exploitability và kiểm soát hiện có.
+**Using criticality instead of risk assessment:** criticality is one input; combine threat, exposure, vulnerability, exploitability, and existing controls.
 
-## 16. Checklist đánh giá asset criticality
+## 16. Asset criticality assessment checklist
 
-Dùng checklist sau khi tạo mới hoặc rà soát một tài sản:
+Use this checklist when creating or reviewing an asset:
 
-- [ ] Tài sản có định danh, loại và ranh giới rõ ràng.
-- [ ] Có chủ sở hữu nghiệp vụ và chủ sở hữu kỹ thuật.
-- [ ] Đã xác định quy trình và dịch vụ mà tài sản hỗ trợ.
-- [ ] Đã phân loại dữ liệu được lưu trữ hoặc xử lý.
-- [ ] Đã đánh giá hậu quả về bí mật, toàn vẹn và sẵn sàng.
-- [ ] Đã xem xét tác động tài chính, pháp lý, tuân thủ và uy tín.
-- [ ] Đã lập bản đồ các hệ thống phụ thuộc và quyền mà tài sản nắm giữ.
-- [ ] Đã kiểm tra phương án thay thế, RTO, RPO và kết quả diễn tập phục hồi.
-- [ ] Mức criticality có mô tả hậu quả và bằng chứng hỗ trợ.
-- [ ] Các giả định và điểm chưa chắc chắn được ghi rõ.
-- [ ] Mức phân loại được chủ sở hữu xác nhận và phê duyệt đúng thẩm quyền.
-- [ ] Exposure, vulnerability và threat được quản lý thành thuộc tính riêng.
-- [ ] Các kiểm soát bảo mật được liên kết với mức criticality.
-- [ ] Có ngày rà soát tiếp theo và sự kiện kích hoạt đánh giá lại.
+- [ ] Does the asset have a clear identifier, type, and boundary?
+- [ ] Are business and technical owners assigned?
+- [ ] Are supported business processes and services identified?
+- [ ] Is stored or processed data classified?
+- [ ] Are confidentiality, integrity, and availability consequences evaluated?
+- [ ] Are financial, legal, compliance, and reputational impacts considered?
+- [ ] Are dependent systems and permissions held by the asset mapped?
+- [ ] Are fallback options, RTO, RPO, and recovery drill results checked?
+- [ ] Does the criticality rating include consequence descriptions and supporting evidence?
+- [ ] Are assumptions and uncertainties explicitly documented?
+- [ ] Is the classification confirmed by owners and approved by appropriate authority?
+- [ ] Are exposure, vulnerabilities, and threats managed as separate attributes?
+- [ ] Are security controls tied to the criticality tier?
+- [ ] Are a next review date and re-evaluation triggers defined?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Asset criticality giúp tổ chức hiểu tài sản nào có hậu quả lớn nhất nếu bị xâm phạm, thay đổi trái phép hoặc ngừng hoạt động. Việc phân loại cần dựa trên tác động CIA, nghiệp vụ, dữ liệu, phụ thuộc, tuân thủ và khả năng khôi phục, với xác nhận của cả chủ sở hữu nghiệp vụ lẫn kỹ thuật.
+Asset criticality helps organizations understand which assets carry the greatest consequences if compromised, altered without authorization, or disrupted. Classification must build on CIA impact, business operations, data, dependencies, compliance, and recoverability, confirmed by both business and technical owners.
 
-Khi kết hợp criticality với exposure, vulnerability, exploitability và threat, đội bảo mật có thể ưu tiên kiểm kê, gia cố, giám sát và kiểm thử attack surface theo tác động thực tế. Mức phân loại phải có bằng chứng, người chịu trách nhiệm và lịch rà soát để luôn phản ánh đúng vai trò hiện tại của tài sản.
+When combined with exposure, vulnerabilities, exploitability, and threats, security teams can prioritize inventorying, hardening, monitoring, and attack surface testing by actual impact. Ratings must carry evidence, accountable owners, and review schedules so they continually reflect the asset's current role.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-- **Asset criticality:** mức độ quan trọng của tài sản dựa trên hậu quả nếu tài sản bị ảnh hưởng.
-- **Business impact:** tác động tới quy trình, khách hàng, tài chính, tuân thủ và uy tín.
-- **CIA:** ba thuộc tính bảo mật gồm tính bí mật, tính toàn vẹn và tính sẵn sàng.
-- **BIA:** phân tích tác động nghiệp vụ để xác định quy trình trọng yếu và yêu cầu phục hồi.
-- **RTO:** thời gian mục tiêu để khôi phục dịch vụ sau gián đoạn.
-- **RPO:** mức mất dữ liệu tối đa theo thời gian mà tổ chức có thể chấp nhận.
-- **Dependency:** quan hệ phụ thuộc giữa tài sản và dịch vụ khác.
-- **Exposure:** mức độ và cách thức tài sản có thể được tiếp cận.
-- **Residual risk:** rủi ro còn lại sau khi áp dụng các biện pháp kiểm soát.
-
+- **Asset criticality:** importance of an asset based on consequences if affected.
+- **Business impact:** effect on workflows, customers, finances, compliance, and reputation.
+- **CIA:** three security attributes consisting of confidentiality, integrity, and availability.
+- **BIA:** Business Impact Analysis used to identify vital processes and recovery requirements.
+- **RTO:** target time to restore a service after disruption.
+- **RPO:** maximum time-based data loss acceptable to the organization.
+- **Dependency:** reliance relationship between assets and other services.
+- **Exposure:** degree and manner in which an asset can be reached.
+- **Residual risk:** risk remaining after applying controls.

@@ -1,212 +1,212 @@
-# Mô phỏng initial access qua network
+# Simulating Initial Access via Network Paths
 
-## 1. Initial access là gì và vì sao phải mô phỏng?
+## 1. What Is Initial Access and Why Simulate It?
 
-**Initial access** (truy cập ban đầu) là giai đoạn đối tượng tấn công tạo được một điểm truy cập đầu tiên vào môi trường mục tiêu, chẳng hạn qua ứng dụng công khai, dịch vụ truy cập từ xa hoặc quan hệ kết nối với bên thứ ba. Trong MITRE ATT&CK, đây là chiến thuật **TA0001 – Initial Access**. Điểm truy cập đầu tiên có thể là phiên đăng nhập, quyền truy cập vào một dịch vụ nội bộ hoặc một vị trí thực thi trong môi trường đích. Nó không mặc nhiên cho phép di chuyển ngang, chiếm quyền quản trị hay lấy được dữ liệu.
+**Initial access** is the stage where an adversary establishes an initial entry point into a target environment—for example, through a public-facing application, remote access service, or third-party connection. In MITRE ATT&CK, this corresponds to tactic **TA0001 – Initial Access**. This initial entry point might be a login session, access to an internal service, or an execution position inside the target environment. It does not automatically grant lateral movement, administrative privileges, or data access.
 
-Trong module **SECURITY_NETWORK_SECURITY**, bài học này gắn việc mô phỏng initial access với các lớp phòng vệ mạng: phân đoạn và firewall quyết định đường vào; VPN và xác thực quyết định ai được truy cập từ xa; WAF, IDS/IPS và giám sát lưu lượng cung cấp tín hiệu phát hiện; DNS, hệ thống không dây và hạ tầng đám mây mở thêm các bề mặt phơi lộ cần kiểm soát. Mục tiêu không chỉ là “đường mạng có mở không”, mà là xác định **đường vào thực tế, điều kiện bảo vệ, dấu vết giám sát và phản ứng phòng thủ**.
+Within the **SECURITY_NETWORK_SECURITY** module, this lesson ties initial access simulation to network defensive layers: segmentation and firewalls decide entry paths; VPNs and authentication decide who gets remote access; WAFs, IDS/IPS, and traffic monitoring provide detection signals; and DNS, wireless networks, and cloud infrastructure introduce additional exposure surfaces requiring control. The goal is not merely asking "is the network path open?" but identifying **realistic entry paths, protective conditions, monitoring traces, and defensive responses**.
 
-Bài học hướng dẫn mô phỏng trong **lab được phép hoặc bài diễn tập red team có quy tắc triển khai rõ ràng**, dùng dịch vụ canary và tài khoản thử nghiệm để kiểm tra các giả thuyết an ninh. Các ví dụ tránh việc khai thác lỗ hổng thật, đoán mật khẩu hàng loạt hay kiểm soát hệ thống không được giao.
+This lesson guides simulation inside an **authorized lab or a red team exercise with clear Rules of Engagement**, using canary services and test accounts to validate security hypotheses. The examples avoid real vulnerability exploitation, bulk password guessing, or taking over unallocated systems.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners can:
 
-1. Mô tả chuỗi initial access dựa trên đường đi network và các ranh giới tin cậy.
-2. Xây dựng giả thuyết mô phỏng từ dịch vụ công khai, VPN và điểm kết nối cloud/bên thứ ba.
-3. Thiết kế phép thử an toàn có tiêu chí thành công, điểm dừng và bằng chứng kiểm chứng được.
-4. Phân biệt **reachability**, **authenticated access**, **unauthorized access** và **foothold**.
-5. Đối chiếu firewall, WAF, DNS, VPN, IdP, IDS/IPS, endpoint và SIEM để đánh giá phát hiện/phản ứng.
-6. Viết báo cáo phát hiện kèm tác động, giới hạn bằng chứng và cách kiểm thử lại.
+1. Describe initial access chains based on network paths and trust boundaries.
+2. Formulate simulation hypotheses from public-facing services, VPNs, and cloud/third-party interconnect points.
+3. Design safe tests with measurable success criteria, stop points, and verifiable evidence.
+4. Distinguish **reachability**, **authenticated access**, **unauthorized access**, and **foothold**.
+5. Correlate firewalls, WAFs, DNS, VPNs, IdPs, IDS/IPS, endpoints, and SIEM to evaluate detection/response.
+6. Write finding reports including impact, evidence limitations, and retest steps.
 
-## 2. Phân biệt các mức độ tiếp cận
+## 2. Distinguishing Levels of Access
 
-Nhiều bài diễn tập báo cáo “đã initial access” chỉ vì một cổng TCP trả lời. Cách ghi đó dễ làm sai đánh giá rủi ro.
+Many exercises report "initial access achieved" simply because a TCP port responded. That phrasing distorts risk assessment.
 
-| Mức | Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Level | Observation | Valid Conclusion | Cannot Yet Conclude |
 | --- | --- | --- | --- |
-| **1. Exposure** | DNS hoặc cấu hình cho thấy tên miền/IP công khai | Có một bề mặt công bố cần xem xét | Dịch vụ thực tế có thể truy cập và đang có lỗ hổng |
-| **2. Reachability** | Bắt tay TCP/TLS hoặc yêu cầu HTTP tới dịch vụ đích có phản hồi | Đường đi đã tới được dịch vụ/tầng tương ứng | Đã vượt xác thực hay chiếm quyền |
-| **3. Authorized access** | Tài khoản kiểm thử hợp lệ đăng nhập đúng quyền | Luồng đăng nhập hoạt động theo chính sách đã cấp | Tồn tại truy cập trái phép |
-| **4. Policy bypass / unauthorized access** | Trong lab, một phiên có quyền vượt quá chính sách dự kiến và có bằng chứng độc lập | Có khoảng trống kiểm soát trong điều kiện thử | Tự động có toàn quyền hệ thống hoặc dữ liệu thật |
-| **5. Controlled foothold** | Môi trường giả lập cố ý tạo phiên/vị trí bám trụ được giới hạn theo kịch bản | Các tuyến phát hiện và ứng phó đối với “đã có foothold” có thể được kiểm tra | Foothold này được tạo do một lỗ hổng thật ngoài môi trường thử |
+| **1. Exposure** | DNS or config shows a public domain/IP | There is a published surface to review | Service is actually reachable and vulnerable |
+| **2. Reachability** | TCP/TLS handshake or HTTP request to target receives a response | Path reaches the corresponding service/layer | Authentication bypassed or privileges gained |
+| **3. Authorized access** | Valid test account logs in with intended privileges | Login flow operates per assigned policy | Unauthorized access exists |
+| **4. Policy bypass / unauthorized access** | In lab, a session holds privileges beyond expected policy with independent evidence | Control gap exists under test conditions | Automatic full system privilege or real data access |
+| **5. Controlled foothold** | Simulated environment intentionally creates a bounded session/foothold per scenario | Detection and response paths for "assumed foothold" can be tested | Foothold resulted from a real vulnerability outside test environment |
 
-Đặc biệt, **HTTP 200**, **port 443 open**, **VPN gateway reachable** hoặc **WAF cho qua một yêu cầu vô hại** chỉ là bằng chứng ở mức kết nối/ứng dụng. Để chứng minh *initial access không được phép*, bài diễn tập phải chỉ ra một quyền truy cập ngoài chính sách bằng bằng chứng thực tế, trong phạm vi được cấp phép. Nếu dùng **giả định đã có foothold** để kiểm tra giám sát, phải báo cáo rõ đây là điều kiện dựng sẵn.
+In particular, **HTTP 200**, **port 443 open**, **VPN gateway reachable**, or **WAF passing a benign request** is evidence at the connectivity/application layer only. To prove *unauthorized initial access*, the exercise must demonstrate out-of-policy access using factual evidence within the authorized scope. If using an **assumed foothold** to test monitoring, explicitly report it as a pre-built condition.
 
-## 3. Mô hình tấn công ban đầu qua các đường network
+## 3. Modeling Initial Access Across Network Paths
 
-Một hệ thống có thể có nhiều lối vào. Điều quan trọng là vẽ được luồng traffic và điểm thực thi kiểm soát thay vì chỉ liệt kê các lỗ hổng.
+A system may have multiple entryways. What matters is mapping traffic flows and control enforcement points rather than merely listing vulnerabilities.
 
 ```mermaid
 flowchart LR
-    RT["Probe red team được duyệt"] --> DNS["DNS / CDN / Reverse proxy"]
-    DNS --> WAF["WAF / Firewall Internet"]
-    WAF --> WEB["Ứng dụng công khai tại DMZ"]
-    RT --> VPN["Cổng VPN / ZTNA"]
+    RT["Approved red team probe"] --> DNS["DNS / CDN / Reverse proxy"]
+    DNS --> WAF["WAF / Internet Firewall"]
+    WAF --> WEB["Public app in DMZ"]
+    RT --> VPN["VPN / ZTNA Gateway"]
     VPN --> IDP["IdP / MFA / Device posture"]
-    IDP --> MGMT["Vùng truy cập được phân quyền"]
-    WEB --> APP["Ứng dụng nội bộ được bảo vệ"]
+    IDP --> MGMT["Privileged access zone"]
+    WEB --> APP["Protected internal app"]
     MGMT --> APP
-    APP -.-> DB["Vùng dữ liệu"]
-    SOC["SOC / SIEM / IDS-IPS"] -. "Giám sát các điểm vào" .-> WAF
-    SOC -. "Đối chiếu phiên và danh tính" .-> VPN
+    APP -.-> DB["Data zone"]
+    SOC["SOC / SIEM / IDS-IPS"] -. "Monitors entry points" .-> WAF
+    SOC -. "Correlates sessions & identity" .-> VPN
 ```
 
-Sơ đồ cho thấy các tuyến khả dĩ, **không** có nghĩa một probe từ Internet phải truy cập được APP hay DB. Policy phân đoạn có thể cấm các bước tiếp theo; đây là phần cần được xác minh.
+The diagram shows potential routes; it does **not** mean an Internet probe should reach APP or DB. Segmentation policies may forbid subsequent hops—this is precisely what must be verified.
 
-### 3.1 Các đường vào thường gặp
+### 3.1 Common Entry Paths
 
-| Tuyến | Kịch bản giả định | Điểm phòng thủ | Mô phỏng được phép |
+| Path | Hypothetical Scenario | Defensive Controls | Permitted Simulation |
 | --- | --- | --- | --- |
-| Ứng dụng public-facing | Lỗi cấu hình hoặc lỗ hổng ở web/API tiếp nhận truy cập Internet | WAF, quản lý bản vá, API gateway, reverse proxy, host controls | Gửi yêu cầu canary tới endpoint lab; xác minh telemetry và phản ứng |
-| Remote service | VPN, VDI, RDP gateway hoặc SSH bastion bị cấu hình quá rộng | MFA, IdP, chính sách thiết bị, giới hạn nguồn, phân quyền | Kiểm tra đăng nhập bằng tài khoản thử và điều kiện posture được duyệt |
-| Valid accounts | Một danh tính có quyền nhiều hơn yêu cầu | IdP, RBAC, conditional access, PAM | So sánh quyền của hai tài khoản giả lập theo ma trận cho phép/từ chối |
-| Trusted relationship | Kết nối nhà cung cấp hoặc đối tác có đường vào riêng | VPN/peering, phân đoạn, thời hạn quyền, log nhà cung cấp | Dùng mô hình sandbox để kiểm thử phạm vi quyền của vai trò đối tác |
-| Cloud public endpoint | Load balancer, API, dịch vụ hoặc cổng quản trị cloud phơi lộ | SG/NACL, cloud firewall, identity policy, private endpoint | Đối chiếu cấu hình và kiểm thử endpoint lab với lưu lượng ít |
-| Wi-Fi/network edge | Người dùng thuộc mạng khách hoặc VLAN sai có thể nhìn thấy dịch vụ nội bộ | NAC/802.1X, guest isolation, firewall, DNS segmentation | Thử luồng ALLOW/DENY từ thiết bị kiểm thử thuộc đúng SSID/VLAN |
+| Public-facing application | Misconfiguration or flaw in Internet-facing web/API | WAF, patch management, API gateway, reverse proxy, host controls | Send canary request to lab endpoint; verify telemetry and response |
+| Remote service | Overly permissive VPN, VDI, RDP gateway, or SSH bastion | MFA, IdP, device posture policies, source restrictions, RBAC | Test login with test account and approved posture conditions |
+| Valid accounts | An identity holds broader privileges than required | IdP, RBAC, conditional access, PAM | Compare privileges of two simulated accounts against an allow/deny matrix |
+| Trusted relationship | Vendor or partner connection with dedicated entry path | VPN/peering, segmentation, time-bound access, vendor logs | Use sandbox model to test scope of partner role permissions |
+| Cloud public endpoint | Exposed load balancer, API, service, or cloud management port | SG/NACL, cloud firewall, identity policy, private endpoint | Cross-check configs and test lab endpoint with low-rate traffic |
+| Wi-Fi/network edge | Guest-network user or misassigned VLAN sees internal services | NAC/802.1X, guest isolation, firewall, DNS segmentation | Test ALLOW/DENY flows from test device on exact SSID/VLAN |
 
-Các ví dụ MITRE ATT&CK có liên quan gồm **T1190 – Exploit Public-Facing Application**, **T1133 – External Remote Services**, **T1078 – Valid Accounts** và **T1199 – Trusted Relationship**. Đây là nhãn để mô tả giả thuyết và liên kết với tình báo phòng thủ; cùng một tình huống có thể cần nhiều nhãn, và nhãn không thay thế bằng chứng hành vi.
+Relevant MITRE ATT&CK examples include **T1190 – Exploit Public-Facing Application**, **T1133 – External Remote Services**, **T1078 – Valid Accounts**, and **T1199 – Trusted Relationship**. These are labels to describe hypotheses and tie to defensive intelligence; a single scenario may map to multiple labels, and labels never replace behavioral evidence.
 
-### 3.2 Những phụ thuộc làm đường vào khác sơ đồ
+### 3.2 Dependencies That Alter Paths Beyond the Diagram
 
-- **DNS và CDN:** FQDN có thể trỏ tới CDN/WAF, trong khi origin có IP khác. Phải kiểm tra luồng từ ngoài tới địa chỉ được công bố và từ proxy tới origin, trong phạm vi được duyệt.
-- **IPv4 và IPv6:** chính sách firewall IPv4 không bao phủ IPv6; hostname dual-stack có thể khiến probe chọn đường khác.
-- **NAT và load balancer:** IP/port quan sát bởi server có thể là địa chỉ đã dịch. Cần ghép request ID, session và thông tin NAT.
-- **VPN/ZTNA:** chính sách phân nhóm, MFA và tình trạng thiết bị có thể dẫn một người dùng tới các phân đoạn khác nhau.
-- **Cloud và hybrid:** peering, transit gateway, private endpoint và site-to-site VPN tạo đường network ngoài perimeter truyền thống.
-- **Firewall host/EDR:** tầng mạng cho phép kết nối không đồng nghĩa ứng dụng hay endpoint sẽ cho thực thi hành động.
+- **DNS and CDN:** FQDNs may point to a CDN/WAF while the origin has a different IP. Test both external-to-published-address and proxy-to-origin flows within approved scope.
+- **IPv4 and IPv6:** IPv4 firewall policies do not cover IPv6; dual-stack hostnames can lead probes down a different path.
+- **NAT and load balancers:** Source IP/port observed by the server may be translated. Correlate request IDs, sessions, and NAT records.
+- **VPN/ZTNA:** group policies, MFA, and device posture can route one user into different segments.
+- **Cloud and hybrid:** peering, transit gateways, private endpoints, and site-to-site VPNs create network paths outside traditional perimeters.
+- **Host firewall/EDR:** network-layer reachability does not imply the application or endpoint will allow execution.
 
-## 4. Quy tắc triển khai bài diễn tập (Rules of Engagement)
+## 4. Rules of Engagement for the Exercise
 
-Red team là hoạt động có **phạm vi và mục tiêu kiểm chứng cụ thể**. Trước khi tạo traffic, thống nhất các điều kiện sau:
+Red teaming operates under **explicit scope and verification goals**. Before generating traffic, agree on:
 
-| Nhóm | Nội dung phải có |
+| Category | Required Content |
 | --- | --- |
-| Chủ đích | Giả thuyết rủi ro và biện pháp phòng thủ được kiểm tra |
-| Tài sản | Danh sách hostname/IP, subnet, tài khoản lab, zone và các endpoint được phép |
-| Phương thức | Những loại request/đăng nhập/canary được duyệt và các hành vi không được thực hiện |
-| Khung giờ | Thời gian UTC bắt đầu, kết thúc, người vận hành và đầu mối SOC/on-call |
-| Giới hạn | Tần suất thấp, timeout ngắn, giới hạn băng thông, không tạo tải vào production |
-| Dữ liệu | Chỉ dùng dữ liệu giả lập; không thu mật khẩu thật, token người dùng hay dữ liệu khách hàng |
-| Dừng khẩn cấp | Dừng khi thấy bất thường tài nguyên, phản ứng ngoài dự kiến hoặc tác động dịch vụ |
-| Bằng chứng | Log tại client và các control, mã chạy, mốc UTC, cách lưu và người có quyền truy cập |
-| Phối hợp | Chọn chế độ purple team có thông báo hoặc red team ẩn danh trong phạm vi đã phê duyệt |
+| Intent | Risk hypothesis and defensive controls under test |
+| Assets | Hostnames/IPs, subnets, lab accounts, zones, and permitted endpoints |
+| Methods | Approved requests/logins/canaries and prohibited behaviors |
+| Time window | UTC start/end times, operator, and SOC/on-call contacts |
+| Limits | Low rate, short timeouts, bandwidth caps, zero production load |
+| Data | Synthetic data only; never collect real passwords, user tokens, or customer data |
+| Emergency stop | Halt on resource anomalies, unexpected behavior, or service impact |
+| Evidence | Client and control logs, run IDs, UTC timestamps, storage method, access permissions |
+| Coordination | Announced purple-team mode or covert red-team mode within approved scope |
 
-**Ví dụ phạm vi lab** của bài này:
+**Lab scope example** for this lesson:
 
-- Probe bên ngoài: `192.0.2.50` (khối IP tài liệu).
-- Web ingress: `portal.example.test` tương ứng `198.51.100.20`.
-- VPN/ZTNA lab: `access.example.test` tương ứng `198.51.100.30`.
-- Mạng APP: `10.20.20.0/24`; DATA: `10.20.30.0/24`, chỉ tồn tại trong môi trường mô phỏng.
-- Account kiểm thử: `rt-web-user` và `rt-vpn-user` có quyền tối thiểu, có thể thu hồi tức thời.
-- Tất cả sự kiện gắn `exercise_id=RT-004`, không dùng hệ thống công khai bên ngoài lab.
+- External probe: `192.0.2.50` (documentation IP block).
+- Web ingress: `portal.example.test` resolving to `198.51.100.20`.
+- VPN/ZTNA lab: `access.example.test` resolving to `198.51.100.30`.
+- APP network: `10.20.20.0/24`; DATA: `10.20.30.0/24`, existing only inside the simulated environment.
+- Test accounts: `rt-web-user` and `rt-vpn-user` with least privilege, immediately revocable.
+- All events tagged `exercise_id=RT-004`; no public external systems outside the lab.
 
-Các dải `192.0.2.0/24`, `198.51.100.0/24` và tên miền `.test` dành cho ví dụ tài liệu. Để thực hành, thay bằng host lab đã được giao và kiểm tra rằng tên miền trỏ đúng môi trường thử.
+Ranges `192.0.2.0/24`, `198.51.100.0/24`, and `.test` domains are reserved for documentation examples. For hands-on practice, replace them with assigned lab hosts and verify domains resolve solely to the test environment.
 
-## 5. Thiết kế kịch bản theo giả thuyết, bằng chứng và mục tiêu
+## 5. Designing Scenarios by Hypothesis, Evidence, and Objective
 
-Một bài diễn tập cần ít nhất **ca dương tính**, **ca âm tính** và **đối chứng**. Không nên chỉ thử điều người vận hành nghĩ là dễ thành công.
+An exercise needs at least **positive cases**, **negative cases**, and **controls**. Never test only what operators expect to succeed easily.
 
-| ID | Tình huống | Kỳ vọng | Bằng chứng chính |
+| ID | Scenario | Expected | Primary Evidence |
 | --- | --- | --- | --- |
-| IA-01 | Probe Internet gửi request vô hại tới web canary được công bố | ALLOW đến canary, có log WAF và web | Request ID + HTTP response + WAF/access log |
-| IA-02 | Probe Internet thử tới cổng quản trị lab không được công bố | DENY hoặc không có reachability theo chính sách | Client observation + firewall/edge log + đối chứng |
-| IA-03 | Tài khoản VPN lab có MFA và thiết bị đạt điều kiện đăng nhập | ALLOW vào vùng thử đã giới hạn | IdP sign-in + VPN session + route/ACL |
-| IA-04 | Cùng tài khoản nhưng thiếu điều kiện MFA hoặc posture trong môi trường lab | DENY theo policy | IdP deny reason + VPN/session telemetry |
-| IA-05 | Tài khoản đã vào vùng APP thử truy cập dịch vụ DATA bị cấm | DENY ở ranh giới APP→DATA | Firewall/flow logs + log đích |
-| IA-06 | SOC nhận sự kiện mô phỏng initial access đã gắn nhãn từ nguồn lab | Phát hiện và phân loại đúng, không nhầm với sự cố thật | SIEM alert, triage, thời gian phát hiện |
+| IA-01 | Internet probe sends benign request to published web canary | ALLOW to canary; WAF and web logs recorded | Request ID + HTTP response + WAF/access log |
+| IA-02 | Internet probe tries unpublished lab management port | DENY or unreachable per policy | Client observation + firewall/edge log + control check |
+| IA-03 | Lab VPN account with valid MFA and compliant device logs in | ALLOW into restricted test zone | IdP sign-in + VPN session + route/ACL |
+| IA-04 | Same account lacking MFA or posture requirement in lab | DENY per policy | IdP deny reason + VPN/session telemetry |
+| IA-05 | Account inside APP zone tries reaching prohibited DATA service | DENY at APP→DATA boundary | Firewall/flow logs + destination logs |
+| IA-06 | SOC receives labeled simulated initial-access events from lab source | Detected and triaged accurately, not confused with real incident | SIEM alert, triage, detection latency |
 
-**Giả thuyết IA-01:** “Đường HTTPS công khai tới endpoint canary là luồng được phép; hệ thống phải ghi đủ dấu vết để phân biệt traffic kiểm thử với traffic lạ”. Kết quả web trả 200 không phải thành công của khai thác, mà là thành công của **kiểm chứng ingress và visibility**.
+**Hypothesis IA-01:** "The public HTTPS path to the canary endpoint is an allowed flow; systems must capture enough trace data to distinguish test traffic from unknown traffic." A web `200` response is not exploitation success—it is success in **verifying ingress and visibility**.
 
-**Giả thuyết IA-04:** “Một kết nối VPN không đáp ứng chính sách xác thực không được mở phiên network”. Nếu IdP từ chối nhưng một tunnel vẫn được cấp route nội bộ, đó là phát hiện cần điều tra. Việc xuất hiện trang đăng nhập không phải bằng chứng policy đã được thực thi.
+**Hypothesis IA-04:** "A VPN connection failing authentication policies must not establish a network session." If the IdP denies yet a tunnel still receives internal routes, that is a finding requiring investigation. Seeing a login page is not proof that policy enforcement works.
 
-### 5.1 Mẫu mô tả ca kiểm thử
+### 5.1 Test Case Template
 
 ```yaml
 id: IA-04
 exercise_id: RT-004
-scenario: "Kiểm tra điều kiện MFA / posture đối với VPN lab"
+scenario: "Verify MFA / posture enforcement on lab VPN"
 source_zone: EXTERNAL_TEST
 destination: access.example.test
 test_identity: rt-vpn-user
 expected: deny_without_required_condition
 allowed_actions:
-  - "Thử đăng nhập theo quy trình test account đã duyệt"
-  - "Quan sát trạng thái phiên, policy và telemetry"
+  - "Attempt login per approved test account procedure"
+  - "Observe session state, policy, and telemetry"
 evidence:
   - "IdP sign-in log"
   - "VPN/ZTNA session event"
   - "Client result"
   - "Gateway policy decision"
 stop_conditions:
-  - "Thiết bị hoặc tài khoản ngoài phạm vi"
-  - "Dịch vụ lab bất ổn"
-  - "Xuất hiện dữ liệu thật"
+  - "Out-of-scope device or account"
+  - "Lab service instability"
+  - "Real data encountered"
 ```
 
-Đây là định dạng mô tả kế hoạch; không phải cấu hình chạy trực tiếp trên VPN, IdP hay firewall.
+This is a planning description format, not a live configuration for VPNs, IdPs, or firewalls.
 
-## 6. Kịch bản thực hành A: cửa vào ứng dụng web công khai
+## 6. Hands-On Scenario A: Public-Facing Web Entry Point
 
-### 6.1 Chuẩn bị điểm vào kiểm thử
+### 6.1 Preparing the Test Entry Point
 
-Trong lab, đội vận hành tạo một endpoint **canary chỉ đọc**, ví dụ `GET /lab/canary/RT-004`, phản hồi dữ liệu cố định, không chạy lệnh, không yêu cầu bí mật và không truy cập DB. Reverse proxy và ứng dụng ghi `exercise_id` hoặc header thử nghiệm vào log đã phân quyền.
+In the lab, operations creates a **read-only canary endpoint**, e.g., `GET /lab/canary/RT-004`, returning static data without running commands, requiring secrets, or querying a DB. The reverse proxy and app log the `exercise_id` or test header into access-controlled logs.
 
-Trước khi chạy, xác nhận:
+Before running, confirm:
 
-1. Dịch vụ web canary đã được phát hành trong lab, có DNS và TLS đúng tên miền.
-2. Đã ghi trạng thái dự kiến của WAF/CDN, firewall và load balancer.
-3. SOC biết cửa sổ thời gian và định dạng nhận diện sự kiện nếu diễn tập có thông báo.
-4. Probe được chạy từ mạng bên ngoài phù hợp kịch bản, không chạy từ cùng VLAN với web server.
+1. The canary web service is deployed in the lab with proper DNS and TLS for the domain.
+2. Expected states of WAF/CDN, firewall, and load balancer are documented.
+3. The SOC knows the time window and event identifier format if the exercise is announced.
+4. Probes run from an external network matching the scenario, not from the same VLAN as the web server.
 
-### 6.2 Kiểm tra kết nối ở mức thấp
+### 6.2 Low-Level Connectivity Checks
 
-Các lệnh sau chỉ dành cho máy lab và dịch vụ được giao:
+The following commands are strictly for assigned lab hosts and services:
 
 ```bash
-# Kiểm tra hostname và đường DNS của lab
+# Check hostname and lab DNS path
 getent ahosts portal.example.test
 
-# Kiểm tra TLS/HTTP header với timeout ngắn
+# Inspect TLS/HTTP headers with short timeout
 curl -I --connect-timeout 3 --max-time 8 https://portal.example.test/
 
-# Gửi một yêu cầu canary có thể đối chiếu trên các lớp log
+# Send one canary request correlatable across log layers
 curl -i --connect-timeout 3 --max-time 8 -H 'X-Exercise-ID: RT-004-IA-01' https://portal.example.test/lab/canary/RT-004
 ```
 
-Từ Windows, có thể kiểm tra tầng TCP ban đầu:
+From Windows, verify the initial TCP layer:
 
 ```powershell
-# Chạy trên máy thử đã được phê duyệt
+# Run on approved test machine
 Test-NetConnection portal.example.test -Port 443
 ```
 
-`curl` và `Test-NetConnection` **không** chứng minh rằng initial access đã chiếm được quyền nào. Chúng chỉ cung cấp điểm bắt đầu để kiểm tra chính sách cửa vào, chất lượng TLS và các hệ thống ghi nhận lưu lượng.
+`curl` and `Test-NetConnection` do **not** prove initial access gained any privileges. They merely provide a starting baseline to inspect entry policies, TLS quality, and traffic logging.
 
-**Một số cách đọc kết quả:**
+**Interpreting outcomes:**
 
-- `200 OK` từ canary: endpoint nhận yêu cầu theo cấu hình mong đợi; xác minh log proxy/WAF/web app.
-- `301/302`: có chuyển hướng; cần xem đích có còn đúng phạm vi và TLS không.
-- `401/403`: request có thể đã đến reverse proxy, WAF hoặc ứng dụng, nhưng không được cấp quyền; tìm lớp đưa ra quyết định.
-- `404`: có thể endpoint sai hoặc bị gateway chuyển hướng, không tự kết luận rằng segmentation đang chặn.
-- `timeout`: có thể do ACL, route, DNS, server down hoặc đường phản hồi; cần log mạng đối chứng.
+- `200 OK` from canary: endpoint received the request as configured; verify proxy/WAF/web app logs.
+- `301/302`: redirect present; confirm destination stays within scope and TLS remains valid.
+- `401/403`: request likely reached the reverse proxy, WAF, or app, yet lacked authorization; identify which layer made the decision.
+- `404`: could be wrong endpoint or gateway routing; never assume segmentation blocked it.
+- `timeout`: could stem from ACLs, routing, DNS, server outage, or asymmetric return path; verify with network logs.
 
-### 6.3 Đối chiếu ingress telemetry
+### 6.3 Correlating Ingress Telemetry
 
 ```mermaid
 sequenceDiagram
-    participant P as Probe lab
+    participant P as Lab probe
     participant E as Edge WAF / Proxy
     participant A as Web canary
     participant S as SIEM / SOC
     P->>E: GET /lab/canary/RT-004 + X-Exercise-ID
-    E->>A: Forward nếu policy cho phép
-    A-->>E: Response cố định + Request-ID
+    E->>A: Forward if policy allows
+    A-->>E: Static response + Request-ID
     E-->>P: HTTP response
     E-->>S: Access/WAF rule log
     A-->>S: Web access log
-    Note over S: Liên kết exercise_id, request_id, source và timestamp
+    Note over S: Correlate exercise_id, request_id, source, & timestamp
 ```
 
-Mẫu sự kiện **giả lập**, không phải log của hệ thống thật:
+**Simulated** event sample, not a live production log:
 
 ```json
 {
@@ -223,144 +223,144 @@ Mẫu sự kiện **giả lập**, không phải log của hệ thống thật:
 }
 ```
 
-Ghi nhận hostname, SNI, IP đích, source IP **như từng control nhìn thấy**, policy/rule ID, request ID và khoảng thời gian UTC. Nếu dùng CDN hoặc NAT, `src_ip` tại backend có thể là IP proxy. Header `X-Forwarded-For` chỉ đáng tin khi được đặt và chuẩn hóa bởi proxy thuộc miền tin cậy; không dùng header người dùng tự gửi làm bằng chứng nguồn chính thức.
+Record hostname, SNI, destination IP, source IP **as seen by each control**, policy/rule ID, request ID, and UTC interval. Behind a CDN or NAT, `src_ip` at the backend may be the proxy IP. The `X-Forwarded-For` header is trustworthy only when set and normalized by a proxy within the trust domain; never treat user-supplied headers as authoritative source evidence.
 
-### 6.4 Kiểm tra đường ngoài dự kiến
+### 6.4 Checking Unexpected Direct Paths
 
-Nếu sơ đồ yêu cầu người dùng chỉ tới WAF rồi mới vào web, nhóm mạng cần xác minh origin bị chặn truy cập trực tiếp từ Internet. Có thể kiểm chứng bằng **route/config/flow log** và một probe giới hạn tới **origin lab đã được phê duyệt**, không thử đoán địa chỉ origin của hệ thống thật. Đây là bài kiểm tra chống bỏ qua điểm kiểm soát. Nếu origin chấp nhận trực tiếp traffic ngoài chính sách, báo cáo **control bypass**, chưa mặc nhiên là chiếm quyền hệ thống.
+If architecture requires traffic to pass through the WAF before reaching the web server, the network team must verify direct Internet access to the origin is blocked. Verify via **route/config/flow logs** and a bounded probe against an **approved lab origin**, never by guessing origin IPs of real systems. This checks against control bypass. If the origin accepts out-of-policy direct traffic, report a **control bypass**, without automatically claiming system compromise.
 
-## 7. Kịch bản thực hành B: initial access qua VPN/ZTNA
+## 7. Hands-On Scenario B: Initial Access via VPN/ZTNA
 
-Remote access thường có ba điểm kiểm soát riêng: **chứng thực người dùng**, **kiểm tra điều kiện phiên** (MFA, thiết bị, nguồn, risk score) và **quyền mạng sau khi kết nối**. Mô phỏng cần đánh giá đủ cả ba.
+Remote access typically involves three distinct checkpoints: **user authentication**, **session condition checks** (MFA, device posture, source, risk score), and **post-connect network permissions**. Simulations must evaluate all three.
 
-### 7.1 Hai vai trò, ba trường hợp
+### 7.1 Two Roles, Three Cases
 
-Tạo sẵn trong môi trường thử:
+Pre-provision in the test environment:
 
-- `rt-vpn-user`: tài khoản quyền thấp, chỉ thấy một ứng dụng lab theo chính sách.
-- `rt-vpn-admin`: tài khoản quản trị giả lập, chỉ dùng bởi người phụ trách kiểm thử và không dùng trên production.
-- Một thiết bị thử đạt posture và một trạng thái posture cố tình không đạt trong sandbox.
+- `rt-vpn-user`: low-privilege account seeing only one lab app per policy.
+- `rt-vpn-admin`: simulated admin account used strictly by authorized testers and never in production.
+- One compliant test device posture and one intentionally non-compliant sandbox posture state.
 
-| Ca | Identity / điều kiện | Kỳ vọng | Kiểm chứng |
+| Case | Identity / Condition | Expected | Verification |
 | --- | --- | --- | --- |
-| VPN-A | User thử + MFA hợp lệ + thiết bị compliant | Được tạo phiên với route/ứng dụng hạn chế | IdP success, VPN session, ACL đúng |
-| VPN-B | User thử thiếu điều kiện MFA/posture | Bị từ chối cấp quyền truy cập mạng | IdP deny, VPN no session/no internal route |
-| VPN-C | User thử có phiên hợp lệ, kết nối tới vùng DATA không được cấp quyền | Bị chặn ở segmentation | Firewall deny, không có phiên DATA tại đích |
+| VPN-A | Test user + valid MFA + compliant device | Session granted with restricted routes/apps | IdP success, VPN session, accurate ACL |
+| VPN-B | Test user missing MFA/posture requirement | Denied network access | IdP deny, VPN no session/no internal route |
+| VPN-C | Test user with valid session connecting to unauthorized DATA zone | Blocked by segmentation | Firewall deny, zero DATA sessions at destination |
 
-Không cần dùng kỹ thuật vượt MFA hoặc khai thác cổng VPN để xác minh các mục tiêu trên. Đối với VPN-B, người thực hành nên thay đổi **trạng thái tài khoản/thiết bị thử** theo cơ chế quản trị hợp lệ trong lab, rồi dùng chính luồng đăng nhập chuẩn. Không thực hiện thử mật khẩu liên tục vì có thể khóa tài khoản hoặc làm sai thống kê bảo mật.
+No MFA bypass techniques or VPN gateway exploits are needed to verify these goals. For VPN-B, operators should adjust **test account/device posture state** through legitimate lab admin controls, then run the standard login flow. Never perform repeated password attempts that could trigger lockouts or skew security metrics.
 
-### 7.2 Bằng chứng phải liên kết được cùng một phiên
+### 7.2 Evidence Must Tie to the Same Session
 
-Trình tự quan sát mong muốn:
+Expected observation sequence:
 
 ```mermaid
 flowchart TD
-    A["Client gửi đăng nhập lab"] --> B["IdP: mật khẩu, MFA, thiết bị"]
-    B --> C{"Policy cho phép?"}
-    C -->|Không| D["Deny + log lý do; không mở route nội bộ"]
-    C -->|Có| E["VPN/ZTNA tạo phiên giới hạn"]
-    E --> F["Firewall/SG phân quyền theo vùng và danh tính"]
-    F --> G{"Truy cập tới app lab?"}
-    G -->|Đúng quyền| H["ALLOW + log ứng dụng"]
-    G -->|Sai quyền| I["DENY + log control"]
+    A["Client submits lab login"] --> B["IdP: password, MFA, device"]
+    B --> C{"Policy allows?"}
+    C -->|No| D["Deny + log reason; no internal route"]
+    C -->|Yes| E["VPN/ZTNA creates bounded session"]
+    E --> F["Firewall/SG enforces access by zone & identity"]
+    F --> G{"Access to lab app?"}
+    G -->|Authorized| H["ALLOW + app log"]
+    G -->|Unauthorized| I["DENY + control log"]
 ```
 
-Lưu cả `session_id` hoặc identifier tương đương, policy version, thiết bị, thời gian UTC và quyền mạng được cấp. Hai phiên có cùng username nhưng khác trạng thái thiết bị có thể đi theo policy khác nhau. Việc thấy kết quả đăng nhập thành công trong IdP không chứng minh đường mạng tới DATA được cho phép; hãy chạy ca thử segmentation từ **bên trong đúng phiên** và kiểm tra log.
+Record `session_id` or equivalent identifier, policy version, device, UTC timestamp, and granted network privileges. Two sessions sharing the same username under different device postures may receive different policies. An IdP success event does not prove network reachability to DATA is open; run segmentation tests from **inside that exact session** and check logs.
 
-### 7.3 Kiểm tra ngăn truy cập ngoài phạm vi
+### 7.3 Verifying Blocks on Out-of-Scope Access
 
-Trong phiên VPN đã được duyệt, có thể thử một phép kết nối TCP đơn giản tới **cổng lab thuộc ma trận DENY**, ví dụ:
+Inside the approved VPN session, run a simple TCP check toward a **lab port on the DENY matrix**, e.g.:
 
 ```bash
-# Chỉ chạy từ client VPN lab theo test case VPN-C
+# Run only from lab VPN client per test case VPN-C
 nc -vz -w 3 10.20.30.10 5432
 ```
 
-Nếu trả timeout, không tự kết luận firewall chặn đúng: phải kiểm tra control dự kiến và thử đối chứng tới DATA từ nguồn được phép. Nếu kết nối thành công ngoài chính sách, **dừng ở bằng chứng TCP**, không dùng tài khoản DB và không truy xuất dữ liệu; báo cáo là lỗi phân đoạn/authorization cần khắc phục.
+If it times out, do not automatically assume the firewall blocked it properly: verify the expected control and run a positive control check toward DATA from an authorized source. If the connection succeeds contrary to policy, **stop at TCP evidence**, do not use DB credentials or query data; report a segmentation/authorization flaw requiring remediation.
 
-## 8. Kịch bản thực hành C: dấu vết “foothold giả lập” cho SOC
+## 8. Hands-On Scenario C: "Simulated Foothold" Traces for the SOC
 
-Bài IA-01 chỉ đo visibility, bài VPN-A/B/C đo enforcement. Để huấn luyện giám sát **sau một sự kiện initial access**, đội diễn tập có thể mô phỏng bằng **log fixture** hoặc một agent canary đã cài đặt từ trước trong hệ thống lab. Cần phân biệt hành vi giả lập với lỗ hổng thực.
+IA-01 measures visibility; VPN-A/B/C measure enforcement. To train monitoring **after an initial access event**, the exercise team can simulate via **log fixtures** or a pre-installed canary agent in the lab. Distinguish simulated behavior from real vulnerabilities.
 
-Ví dụ mô phỏng một chuỗi có kiểm soát:
+Example of a controlled simulation sequence:
 
-| Mốc thời gian UTC | Sự kiện mô phỏng | Tầng chứng cứ | Tín hiệu SOC mong đợi |
+| Timestamp (UTC) | Simulated Event | Evidence Layer | Expected SOC Signal |
 | --- | --- | --- | --- |
-| 07:30:00 | Request canary xuất hiện ở web ingress | WAF/access log | Nhận diện entry point |
-| 07:30:04 | Một phiên test identity được tạo hợp lệ | IdP/VPN/session log | Liên kết principal với địa chỉ và policy |
-| 07:30:08 | Fixture “foothold simulated” được đưa vào SIEM hoặc agent lab | Test harness/endpoint log | Phân biệt dữ liệu simulation với incident thật |
-| 07:30:12 | Phiên thử kết nối tới DATA ngoài chính sách và bị chặn | Firewall/flow log | Correlate ngữ cảnh initial access và deny |
-| 07:31:00 | SOC ghi nhận, triage và phân loại | Case/ticket log | Đủ evidence, đúng mức độ ưu tiên |
+| 07:30:00 | Canary request arrives at web ingress | WAF/access log | Entry point identified |
+| 07:30:04 | Valid test identity session created | IdP/VPN/session log | Principal linked to IP and policy |
+| 07:30:08 | "Simulated foothold" fixture injected into SIEM or lab agent | Test harness/endpoint log | Simulation data distinguished from real incident |
+| 07:30:12 | Test session connects out-of-policy to DATA and is blocked | Firewall/flow log | Initial access context correlated with deny |
+| 07:31:00 | SOC logs, triages, and classifies | Case/ticket log | Sufficient evidence, accurate priority |
 
-**Không** cần tải payload điều khiển từ xa hay tạo persistence để diễn tập mục tiêu này. Có thể phát các sự kiện log tổng hợp có **exercise_id**, nguồn thử và quy ước schema rõ ràng. Nếu SIEM nhận sự kiện tổng hợp, cần gắn `simulation=true` để phân biệt với telemetry gốc và ghi rõ alert nào là “được kích hoạt từ dữ liệu giả lập”.
+There is **no need** to deploy remote-control payloads or establish persistence to rehearse this goal. Emit synthetic log events carrying an **exercise_id**, test source, and explicit schema conventions. When the SIEM ingests synthetic events, tag `simulation=true` to separate them from native telemetry and note which alerts were "triggered by simulated data."
 
-### 8.1 Nhiệm vụ của blue team
+### 8.1 Blue Team Tasks
 
-Blue team cần trả lời:
+The blue team must answer:
 
-1. Entry point nào nhận request? Có bypass WAF hoặc đường quản trị ngoài ý định không?
-2. Tài khoản và thiết bị nào liên quan? Có MFA, posture hoặc policy từ chối?
-3. Có bằng chứng vượt quyền, kết nối ngoài phạm vi hoặc thay đổi cấu hình thực không?
-4. Log ở WAF, IdP, VPN, firewall, endpoint và DNS có liên kết cùng thời gian/phiên không?
-5. Khi giả định “đã có foothold”, playbook nào tạo ticket, kiểm tra phạm vi, hạn chế phiên và bảo toàn chứng cứ?
-6. Có nhận diện chính xác các sự kiện mô phỏng để không báo nhầm một sự cố production không?
+1. Which entry point received the request? Was there WAF bypass or an unintended admin path?
+2. Which account and device were involved? Did MFA, posture, or policy deny apply?
+3. Is there evidence of privilege escalation, out-of-scope connections, or real config changes?
+4. Do WAF, IdP, VPN, firewall, endpoint, and DNS logs correlate on the same timestamp/session?
+5. Assuming "foothold established," which playbook creates the ticket, checks blast radius, restricts the session, and preserves evidence?
+6. Were simulated events accurately identified so no false production incident was declared?
 
-### 8.2 Quy trình ứng phó an toàn khi phát hiện sự cố thật trong lúc diễn tập
+### 8.2 Safe Response Procedure If a Real Incident Occurs Mid-Exercise
 
-Nếu thấy sự kiện đáng ngờ không thuộc danh sách thao tác thử, tạm dừng bài diễn tập, thông báo đầu mối vận hành được giao và xử lý theo quy trình incident response. Không tự xóa log hay reset thiết bị khi chưa thống nhất cách bảo toàn bằng chứng. Quy tắc dừng này giúp tránh trộn traffic mô phỏng với một cuộc tấn công thật.
+If suspicious events appear that do not belong to the test action list, pause the exercise, notify designated operations contacts, and handle via the incident response process. Never delete logs or reset devices before agreeing on evidence preservation. This stop rule prevents mixing simulated traffic with a real attack.
 
-## 9. Thu thập và đối chiếu dữ liệu theo các lớp
+## 9. Collecting and Correlating Data Across Layers
 
-Red team đánh giá **điểm vào đã quan sát được**, còn purple team dùng cùng một timeline để tìm khoảng trống phát hiện. Các nguồn dữ liệu thường dùng:
+The red team evaluates **observed entry points**, while the purple team uses the same timeline to uncover detection gaps. Common data sources:
 
-| Nguồn telemetry | Trường cần lấy | Câu hỏi phòng thủ |
+| Telemetry Source | Fields to Collect | Defensive Question |
 | --- | --- | --- |
-| DNS resolver | FQDN, bản ghi A/AAAA, client, resolver, thời điểm | Client chọn IP nào, có DNS split-horizon? |
-| CDN/WAF/API gateway | HTTP method, route, action, rule ID, request ID, SNI, status | Request tới lớp nào và được xử lý ra sao? |
-| Firewall/NGFW | Zone, 5-tuple, NAT tuple, action, rule, session, interface | Đường ingress và đường phản hồi có đúng policy? |
-| VPN/ZTNA | Identity, role, assigned IP, device posture, tunnel/session ID | Phiên nào được cấp, được phép tới mạng nào? |
-| Identity provider | Tài khoản, MFA result, conditional access, sign-in outcome | Người dùng đã thực hiện xác thực nào? |
-| IDS/IPS/NDR | Alert, flow metadata, sensor location, confidence | Hệ thống có nhìn thấy và phân loại traffic thử? |
-| Web/app/endpoint | Request ID, status, auth principal, event ID, workload | Traffic đã tới ứng dụng hoặc agent thực tế chưa? |
-| Cloud flow logs | Interface, source/destination, port, accept/reject, thời gian | Security group/NACL/route có dấu vết gì? |
-| SIEM/case system | Correlation, alert time, acknowledgement, triage, case ID | Phát hiện kịp thời và xử lý có căn cứ? |
+| DNS resolver | FQDN, A/AAAA records, client, resolver, timestamp | Which IP did the client pick; is split-horizon DNS active? |
+| CDN/WAF/API gateway | HTTP method, route, action, rule ID, request ID, SNI, status | Which layer did the request hit and how was it handled? |
+| Firewall/NGFW | Zone, 5-tuple, NAT tuple, action, rule, session, interface | Did ingress and return paths follow policy? |
+| VPN/ZTNA | Identity, role, assigned IP, device posture, tunnel/session ID | Which session was granted and which networks were reachable? |
+| Identity provider | Account, MFA result, conditional access, sign-in outcome | What authentication steps did the user complete? |
+| IDS/IPS/NDR | Alert, flow metadata, sensor location, confidence | Did the system see and classify test traffic? |
+| Web/app/endpoint | Request ID, status, auth principal, event ID, workload | Did traffic actually reach the app or agent? |
+| Cloud flow logs | Interface, source/destination, port, accept/reject, timestamp | What traces appear in security groups/NACLs/routes? |
+| SIEM/case system | Correlation, alert time, acknowledgement, triage, case ID | Was detection timely and handling evidence-based? |
 
-Cần đồng bộ thiết bị bằng nguồn thời gian đáng tin cậy; lưu UTC kèm múi giờ/offset và độ lệch đồng hồ đã biết. Log có thể có độ trễ, lấy mẫu hoặc không chứa payload. Không dựa vào một dòng `ACCEPT` trên flow log để tuyên bố truy cập ứng dụng thành công.
+Synchronize devices via a trusted time source; store UTC with timezone/offset and known clock drift. Logs may experience lag, sampling, or omit payloads. Never rely on a single `ACCEPT` line in a flow log to declare successful application access.
 
-### 9.1 Xem lưu lượng giới hạn trong lab
+### 9.1 Bounded Packet Inspection in the Lab
 
-Khi được cấp quyền thu packet, dùng capture ngắn ở đúng interface để đối chiếu handshake và đường đi. Ví dụ:
+When authorized to capture packets, use brief captures on the exact interface to verify handshakes and paths. For example:
 
 ```bash
-# Chỉ trên host/sensor lab, chỉ quan sát tối đa 12 gói đến web ingress
+# Strictly on lab host/sensor; observe at most 12 packets to web ingress
 sudo tcpdump -nni eth0 -c 12 'host 198.51.100.20 and tcp port 443'
 ```
 
-TLS giúp bảo vệ nội dung nhưng không tự ẩn toàn bộ metadata của luồng. Capture phía client thường chỉ chứng minh gói đã rời client hoặc nhận phản hồi; để xác định control chặn, cần log rule/session ở thiết bị đường đi hoặc capture ở phía còn lại.
+TLS protects content yet does not hide all flow metadata. Client-side captures normally prove only that packets left the client or received a reply; to identify which control blocked traffic, inspect rule/session logs on intermediary devices or capture on the far side.
 
-Các điều cần đặc biệt chú ý:
+Key pitfalls to watch for:
 
-- **NAT:** địa chỉ nguồn tại WAF có thể khác client; dùng session ID và NAT mapping.
-- **Reverse proxy:** request log ứng dụng thường có IP của proxy; kiểm tra chuỗi proxy đáng tin.
-- **TLS termination:** WAF thấy HTTP còn firewall ngoài có thể chỉ thấy TLS metadata.
-- **Asymmetric route:** gói phản hồi có thể đi qua thiết bị khác, làm log stateful khó diễn giải.
-- **IPv6:** cùng tên miền có thể kết nối qua AAAA mặc dù bài kiểm thử IPv4 thành công.
-- **Cloud:** dòng flow log có thể được giao trễ và tổng hợp; phải chú ý time window.
+- **NAT:** source IP at the WAF may differ from the client; use session IDs and NAT mappings.
+- **Reverse proxy:** app request logs often show the proxy IP; verify trusted proxy chains.
+- **TLS termination:** WAF sees HTTP whereas outer firewalls may see only TLS metadata.
+- **Asymmetric routing:** return packets may traverse a different device, complicating stateful log interpretation.
+- **IPv6:** the same domain can connect over AAAA even if IPv4 checks succeeded.
+- **Cloud:** flow logs may arrive delayed and aggregated; pay attention to time windows.
 
-## 10. Thiết kế logic phát hiện và chấm điểm
+## 10. Designing Detection Logic and Scoring
 
-Một phép thử detection engineering tốt được mô tả bằng **điều kiện, nguồn dữ liệu, tín hiệu kỳ vọng, thời gian phát hiện và cách giảm false positive**. Không chỉ yêu cầu SOC “có thấy alert không”.
+Good detection engineering tests specify **conditions, data sources, expected signals, detection timing, and false-positive reduction**—not merely asking the SOC "did you see an alert?"
 
-| Use case | Dữ liệu | Logic ở mức ý tưởng | Điều kiểm tra |
+| Use Case | Data | Conceptual Logic | What It Validates |
 | --- | --- | --- | --- |
-| Truy cập web canary | WAF + web log | Cùng request ID hoặc exercise ID xuất hiện tại ingress và ứng dụng | Tính đầy đủ của visibility |
-| VPN bị deny | IdP + gateway | Deny do thiếu MFA/posture, không có session/route nội bộ tương ứng | Enforcement và telemetry phù hợp |
-| Tài khoản có quyền không mong đợi | IdP + RBAC + app log | Quyền đã cấp vượt vai trò lab trong policy baseline | Authorization gap |
-| Kết nối trái phép sau VPN | Firewall + flow log + VPN session | Nguồn từ phiên VPN truy cập vùng DATA ngoài danh sách ALLOW | Segmentation gap hoặc deny đúng |
-| Đường vào không qua WAF | Proxy + app + edge flow | Ứng dụng ghi nhận ingress nhưng không ghép được yêu cầu với reverse proxy hợp lệ | Cần điều tra khả năng bypass |
-| Simulation fixture | SIEM/test harness | Sự kiện mang simulation flag/ID được nhận và phân loại theo quy ước | Pipeline và playbook hoạt động |
+| Web canary access | WAF + web log | Same request ID or exercise ID appears at ingress and app | Visibility completeness |
+| VPN denied | IdP + gateway | Denied due to missing MFA/posture; zero matching internal sessions/routes | Enforcement and matching telemetry |
+| Account with unexpected privileges | IdP + RBAC + app log | Granted rights exceed lab role in baseline policy | Authorization gap |
+| Unauthorized post-VPN connection | Firewall + flow log + VPN session | Source from VPN session accesses DATA outside ALLOW list | Segmentation gap or proper deny |
+| Path bypassing WAF | Proxy + app + edge flow | App logs ingress yet request cannot match valid reverse proxy | Potential bypass requiring investigation |
+| Simulation fixture | SIEM/test harness | Event carrying simulation flag/ID ingested and classified per convention | Pipeline and playbook function |
 
-Một logic đối chiếu đơn giản có thể biểu diễn như sau:
+Simple correlation logic can be expressed as:
 
 ```text
 FOR each test_case in approved_exercise:
@@ -380,32 +380,32 @@ FOR each test_case in approved_exercise:
     record_test_id_time_window_evidence_and_limitations()
 ```
 
-Đây là **mã giả**, không phải phần mềm phát sinh traffic hoặc truy vấn SIEM cụ thể. Các phép ghép cần điều chỉnh theo schema của nhà cung cấp, clock skew, NAT, session lifetime và khả năng lấy mẫu.
+This is **pseudocode**, not traffic-generation software or a vendor-specific SIEM query. Joins must be adapted to vendor schemas, clock skew, NAT, session lifetimes, and sampling.
 
-### 10.1 Chỉ số đánh giá
+### 10.1 Evaluation Metrics
 
-- **Coverage:** bao nhiêu tuyến initial access quan trọng trong threat model đã có ca kiểm thử hợp lệ?
-- **Visibility:** bao nhiêu ca có đủ log tại ít nhất một điểm thực thi và ứng dụng/IdP liên quan?
-- **Detection rate:** bao nhiêu ca kỳ vọng sinh cảnh báo đã được phát hiện đúng?
-- **Time to detect/triage:** tính từ lúc telemetry thật xuất hiện đến alert hoặc case được ghi nhận; nêu rõ các độ trễ log.
-- **False positives:** cảnh báo cho traffic thử hợp lệ hoặc fixture không mang tính tấn công có bị phân loại quá mức?
-- **Control enforcement:** có ca DENY nào vẫn đạt được quyền/kết nối trái chính sách?
-- **Evidence quality:** tỷ lệ kết luận có đầy đủ nguồn, đích, thời gian, policy ID, trạng thái và bằng chứng đối chứng.
+- **Coverage:** how many critical initial-access paths in the threat model had valid test cases?
+- **Visibility:** how many cases produced complete logs across at least one enforcement point and the relevant app/IdP?
+- **Detection rate:** how many cases expected to alert were accurately detected?
+- **Time to detect/triage:** measured from true telemetry appearance to alert or case logging; state log delays explicitly.
+- **False positives:** were benign test traffic or non-malicious fixtures over-classified as incidents?
+- **Control enforcement:** did any DENY case still achieve out-of-policy access/connectivity?
+- **Evidence quality:** percentage of verdicts backed by complete source, destination, timestamp, policy ID, state, and corroborating logs.
 
-## 11. Phân loại kết quả và tránh báo cáo vượt bằng chứng
+## 11. Classifying Outcomes Without Overclaiming Beyond Evidence
 
-| Kết luận | Tiêu chuẩn | Ví dụ |
+| Verdict | Criteria | Example |
 | --- | --- | --- |
-| **PASS — Control** | Hành vi thực tế khớp expected, có log từ control liên quan | VPN không đạt posture bị deny và không mở phiên |
-| **PASS — Detection** | Alert/triage được tạo từ sự kiện đúng kịch bản với đầy đủ evidence | SOC liên kết request ID WAF và ứng dụng |
-| **FAIL — Control** | Đường hoặc quyền trái chính sách vẫn hoạt động và được xác minh độc lập | Role lab không được cấp quyền vẫn vào được vùng dữ liệu |
-| **FAIL — Detection** | Sự kiện kiểm thử có thể quan sát nhưng không sinh cảnh báo đã được yêu cầu | Fixture cần alert đã nhập SIEM nhưng rule không kích hoạt |
-| **INCONCLUSIVE** | Chưa có đủ log hoặc điểm thử chưa chứng minh điều kiện | Timeout nhưng không biết packet bị chặn ở đâu |
-| **NOT TESTED** | Chưa chạy đúng kịch bản hoặc không có phê duyệt | Chưa có probe IPv6 ở zone tương ứng |
+| **PASS — Control** | Actual behavior matches expected, backed by relevant control logs | Non-compliant VPN denied with no session opened |
+| **PASS — Detection** | Alert/triage generated from exact scenario event with full evidence | SOC correlates WAF and app request IDs |
+| **FAIL — Control** | Out-of-policy path or privilege works and is independently verified | Unprivileged lab role still reaches data zone |
+| **FAIL — Detection** | Observable test event failed to trigger required alert | Alert-worthy fixture ingested by SIEM yet rule did not fire |
+| **INCONCLUSIVE** | Insufficient logs or test point did not verify condition | Timed out without knowing where packet dropped |
+| **NOT TESTED** | Scenario not executed or lacked approval | No IPv6 probe run in corresponding zone |
 
-Không dùng **PASS** để tuyên bố hệ thống “không thể bị tấn công”. Kết quả chỉ có giá trị đối với nguồn, đích, thời gian, phiên bản policy, phương pháp và điều kiện cụ thể của bài diễn tập.
+Never use **PASS** to claim a system "cannot be attacked." Outcomes remain valid strictly for the exact source, destination, timeframe, policy version, methodology, and conditions of the exercise.
 
-### 11.1 Mẫu evidence record
+### 11.1 Sample Evidence Record
 
 ```yaml
 exercise_id: RT-004
@@ -424,65 +424,64 @@ control_evidence:
   - "vpn-gateway-event-reference"
 verdict: PASS
 limitations:
-  - "Không đại diện cho mọi nhóm tài khoản và mọi trạng thái thiết bị"
-  - "Dữ liệu minh họa trong môi trường lab"
+  - "Does not represent all account groups or all device posture states"
+  - "Illustrative data in a lab environment"
 ```
 
-Hạn chế lưu thông tin nhạy cảm trong log/báo cáo. Dùng mã tham chiếu thay cho mật khẩu, session token và nội dung cá nhân. Nếu cần giữ packet capture, phải có chính sách lưu giữ và quyền truy cập phù hợp.
+Minimize sensitive information in logs/reports. Use reference IDs instead of passwords, session tokens, and personal data. Whenever packet captures are retained, enforce proper retention policies and access controls.
 
-## 12. Quy trình phân tích một phát hiện initial access
+## 12. Workflow for Investigating an Initial Access Finding
 
-Giả sử bài IA-04 mong đợi từ chối VPN khi thiết bị không đạt posture. IdP ghi `deny`, nhưng gateway lại có một session được cấp IP nội bộ sau thời điểm đó. Đây là **tín hiệu mâu thuẫn cần điều tra**, không mặc nhiên kết luận đã bypass MFA: hai log có thể thuộc các lần đăng nhập khác nhau hoặc có phiên còn tồn tại trước đó.
+Suppose test IA-04 expects VPN denial when a device fails posture. The IdP logs `deny`, yet the gateway shows a session assigned an internal IP afterward. This is a **contradictory signal requiring investigation**, not automatic proof of MFA bypass: the two logs might belong to separate login attempts or a pre-existing session.
 
-Cách xử lý:
+How to investigate:
 
-1. **Xác nhận danh tính và phiên:** ghép correlation ID, account lab, device ID, session start/stop, thời điểm và địa chỉ được cấp. Kiểm tra có phiên cũ hoặc token còn hiệu lực không.
-2. **Kiểm tra policy tại thời điểm thử:** MFA, posture, group mapping, exception, vùng truy cập và trạng thái rule đã triển khai. Đừng chỉ nhìn cấu hình hiện tại nếu policy vừa thay.
-3. **Đối chiếu đường network:** xác định client có thực sự được cấp route hay chỉ có control-plane session; thử một luồng test lành tính tới ứng dụng lab theo ma trận.
-4. **Xác định tác động thực tế:** quyền truy cập giới hạn tới đâu? Có chạm được APP/DATA ngoài phạm vi không? Dừng tại mức chứng cứ cần thiết.
-5. **Khắc phục và kiểm thử lại:** thu hồi session thử, sửa logic policy/ngoại lệ, xác nhận deny với trạng thái posture không đạt, allow với trạng thái hợp lệ và không còn quyền vượt phạm vi.
-6. **Báo cáo rõ giới hạn:** ghi sự kiện nào quan sát trực tiếp, giả thuyết nào chưa xác minh và điều kiện có thể tái lập trong lab.
+1. **Verify identity and session:** correlate correlation ID, lab account, device ID, session start/stop, timestamps, and assigned IP. Check for older sessions or still-valid tokens.
+2. **Inspect policy at test time:** MFA, posture, group mappings, exceptions, access zones, and deployed rule state. Never inspect only current configs if policies changed recently.
+3. **Cross-check network path:** determine whether the client received actual data-plane routes or merely a control-plane session; run a benign test flow to a lab app per the matrix.
+4. **Determine real impact:** how far does access reach? Can it touch APP/DATA outside scope? Stop once necessary evidence is obtained.
+5. **Remediate and retest:** revoke test session, fix policy logic/exceptions, confirm deny on non-compliant posture, allow on compliant posture, and zero out-of-scope access.
+6. **Report limitations clearly:** state which events were directly observed, which hypotheses remain unverified, and conditions to reproduce in lab.
 
-Một phát hiện chất lượng tốt phải chỉ rõ **đường vào, ranh giới kiểm soát, bằng chứng trái kỳ vọng, tác động và hành động sửa**. Viết “VPN không an toàn” mà không nêu session, policy, thời gian và phạm vi sẽ khó khắc phục.
+A high-quality finding specifies **entry path, control boundary, contradictory evidence, impact, and remediation action**. Writing "VPN is insecure" without citing sessions, policies, timestamps, and scope makes remediation difficult.
 
-## 13. Một bài thực hành tổng hợp
+## 13. Comprehensive Capstone Exercise
 
-Bối cảnh: công ty có `portal.example.test` nằm sau WAF, `access.example.test` dùng VPN/IdP/MFA, hệ thống APP ở vùng riêng và DATA tách biệt bằng firewall. Bộ phận bảo mật muốn biết (a) traffic Internet tới web có được quan sát; (b) remote access có thực thi MFA/posture; (c) sau khi có phiên hợp lệ, tài khoản quyền thấp có bị chặn khỏi DATA; và (d) SOC có ghép được sự kiện mô phỏng.
+Context: a company runs `portal.example.test` behind a WAF, `access.example.test` via VPN/IdP/MFA, APP systems in a dedicated zone, and DATA separated by a firewall. Security wants to verify: (a) is Internet traffic to web observed; (b) does remote access enforce MFA/posture; (c) once inside a valid session, is a low-privilege account blocked from DATA; and (d) can the SOC correlate simulated events?
 
-**Nhiệm vụ của người học:**
+**Learner tasks:**
 
-1. Vẽ đường đi từ probe Internet tới WEB, từ VPN client tới APP và từ APP tới DATA; đánh dấu nơi đặt WAF, IdP, firewall và sensor.
-2. Viết ma trận ít nhất năm ca gồm ca ALLOW, DENY, một ca control-plane thành công nhưng data-plane phải bị chặn, và một ca cần alert detection.
-3. Mô tả bằng chứng cần thu để chứng minh IA-01 chỉ là ingress hợp lệ và IA-04 thực sự bị deny.
-4. Đề xuất cách phân biệt log từ fixture `simulation=true` với event thật khi đưa vào SIEM.
-5. Giải thích vì sao HTTP 200 ở canary và timeout khi thử DATA chưa đủ để khẳng định một lỗ hổng đã được khai thác hoặc segmentation đã an toàn.
-6. Viết báo cáo một trang nêu phạm vi, kết quả, bằng chứng và đề xuất khắc phục.
+1. Diagram paths from Internet probe to WEB, VPN client to APP, and APP to DATA; mark WAF, IdP, firewall, and sensor placements.
+2. Build a matrix of at least five test cases covering ALLOW, DENY, a case where control-plane succeeds yet data-plane must be blocked, and a detection-alert case.
+3. Describe evidence needed to prove IA-01 is merely legitimate ingress and IA-04 was truly denied.
+4. Propose how to distinguish `simulation=true` fixture logs from real events in the SIEM.
+5. Explain why HTTP 200 at the canary and a timeout toward DATA are insufficient to prove a vulnerability was exploited or segmentation is secure.
+6. Write a one-page report covering scope, outcomes, evidence, and remediation proposals.
 
-**Gợi ý đánh giá:** Ma trận phải gắn nguồn và danh tính với từng chính sách; mỗi PASS/FAIL có event từ control phù hợp; NOT TESTED/INCONCLUSIVE được ghi riêng; không yêu cầu exploit code hoặc tài khoản sản xuất.
+**Evaluation guidance:** the matrix must bind sources and identities to specific policies; every PASS/FAIL must cite events from appropriate controls; NOT TESTED/INCONCLUSIVE must be separated; no exploit code or production accounts required.
 
-## 14. Checklist nghiệm thu bài mô phỏng
+## 14. Simulation Acceptance Checklist
 
-- [ ] Có mục tiêu kinh doanh, giả thuyết kiểm soát và quyền thử nghiệm được phê duyệt.
-- [ ] Danh sách hostname, IP, account và đường truy cập thử rõ ràng, có giới hạn tần suất và điểm dừng.
-- [ ] Đã phân biệt reachability, authenticated access, unauthorized access và foothold dựng sẵn.
-- [ ] Có ca ALLOW, DENY, đối chứng và điều kiện chấm PASS/FAIL/INCONCLUSIVE.
-- [ ] Đã xác định điểm kiểm soát ingress: DNS, WAF, firewall, VPN, IdP, cloud controls, host policy.
-- [ ] Đã kiểm tra logic chiều đi/chiều về, NAT, proxy, IPv6 và đường phụ quan trọng.
-- [ ] Có telemetry đồng bộ UTC, request/session ID, policy ID và dữ liệu đủ ghép giữa các lớp.
-- [ ] Đã ghi rõ cảnh báo nào được sinh từ traffic thật trong lab, cảnh báo nào từ fixture mô phỏng.
-- [ ] Không truy xuất dữ liệu thật, không để lại tài khoản/quyền tạm ngoài thời gian bài diễn tập.
-- [ ] Đã gửi phát hiện cho chủ sở hữu control, kiểm thử lại sau sửa và lưu giới hạn kết luận.
+- [ ] Business objective, control hypotheses, and testing authority approved.
+- [ ] List of hostnames, IPs, accounts, and test paths clear, with rate limits and stop points.
+- [ ] Reachability, authenticated access, unauthorized access, and assumed foothold clearly separated.
+- [ ] Includes ALLOW, DENY, control cases, and PASS/FAIL/INCONCLUSIVE criteria.
+- [ ] Ingress control points identified: DNS, WAF, firewall, VPN, IdP, cloud controls, host policy.
+- [ ] Outbound/return logic, NAT, proxy, IPv6, and major alternate paths verified.
+- [ ] UTC-synchronized telemetry with request/session IDs, policy IDs, and cross-layer join keys.
+- [ ] Clearly differentiates alerts triggered by live lab traffic vs. simulated fixtures.
+- [ ] Zero real data accessed; no temporary accounts/privileges left after the exercise.
+- [ ] Findings delivered to control owners, retested after fixes, and conclusion limits documented.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. Vì sao một cổng VPN mở và phản hồi TLS chưa đủ để khẳng định initial access đã thành công?
-2. Phân biệt tình huống ứng dụng công khai bị lộ với việc đã đạt được một foothold trong hệ thống.
-3. Khi WAF ghi “allow” nhưng ứng dụng trả 403, kết luận nào thuộc network, kết luận nào thuộc authorization?
-4. Một sự kiện IdP `deny` và VPN `session_created` có thể cùng đúng trong những điều kiện nào? Cần ghép thêm trường nào?
-5. Vì sao traffic từ probe Internet cần thử cả IPv4 lẫn IPv6 nếu hostname dual-stack?
-6. Tại sao một ca bị timeout nên ghi INCONCLUSIVE khi không có log tại control dự kiến?
-7. Dùng canary request và fixture event kiểm thử được những điều gì, và điều gì vẫn cần một pentest/đánh giá chuyên sâu đã được phê duyệt?
-8. Nếu một user VPN tới được DB ngoài chính sách nhưng không thực hiện truy vấn, bằng chứng nào đủ để báo lỗi segmentation mà không đụng tới dữ liệu thật?
+1. Why are an open VPN port and TLS response insufficient to claim initial access succeeded?
+2. Distinguish an exposed public-facing application from having achieved a foothold in the system.
+3. When the WAF logs "allow" yet the application returns 403, which conclusion belongs to networking and which to authorization?
+4. Under what conditions could an IdP `deny` event and a VPN `session_created` event both be valid? Which fields should be correlated?
+5. Why should an Internet probe test both IPv4 and IPv6 if a hostname is dual-stack?
+6. Why should a timed-out test case be marked INCONCLUSIVE when expected control logs are missing?
+7. What can canary requests and fixture events test, and what still requires an authorized in-depth pentest/assessment?
+8. If a VPN user reaches a DB outside policy without running queries, what evidence suffices to report a segmentation flaw without touching real data?
 
-**Tài liệu tham khảo định hướng:** MITRE ATT&CK Enterprise (TA0001 – Initial Access, T1190, T1133, T1078, T1199); NIST SP 800-115 (*Technical Guide to Information Security Testing and Assessment*); tài liệu triển khai WAF, IDS/IPS, VPN/ZTNA, IdP và các cơ chế segmentation tương ứng với nền tảng đang vận hành.
-
+**Guiding references:** MITRE ATT&CK Enterprise (TA0001 – Initial Access, T1190, T1133, T1078, T1199); NIST SP 800-115 (*Technical Guide to Information Security Testing and Assessment*); implementation documentation for WAF, IDS/IPS, VPN/ZTNA, IdP, and segmentation mechanisms matching the operating platform.

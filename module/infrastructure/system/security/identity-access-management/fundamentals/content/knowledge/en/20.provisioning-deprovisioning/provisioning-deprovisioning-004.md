@@ -1,168 +1,168 @@
 # Manual provisioning
 
-## 1. Manual provisioning là gì?
+## 1. What is manual provisioning?
 
-**Manual provisioning** là việc một người được ủy quyền trực tiếp thực hiện những thao tác cấp phát danh tính hoặc quyền truy cập theo một yêu cầu đã được xác minh.
+**Manual provisioning** is when an authorized person directly performs identity or access provisioning operations based on a verified request.
 
-Thao tác có thể diễn ra trên cổng quản trị, công cụ dòng lệnh hoặc API quản trị. Điểm đặc trưng là con người còn chịu trách nhiệm chọn đối tượng, diễn giải yêu cầu, quyết định hoặc thực hiện các bước của từng lượt cấp phát.
+Operations can take place in an admin portal, command-line tool, or management API. The defining characteristic is that a human remains responsible for selecting targets, interpreting requests, making decisions, or executing steps for each provisioning run.
 
-Ví dụ:
+Example:
 
 ~~~text
-Một quản trị viên nhận yêu cầu cho cộng tác viên vào cổng báo cáo.
-Quản trị viên kiểm tra danh tính và phê duyệt.
-Quản trị viên tạo account ứng dụng nếu cần.
-Quản trị viên thêm membership tenant và gán quyền đã duyệt.
-Người kiểm tra xác nhận quyền thực tế rồi hoàn tất yêu cầu.
+An administrator receives a request to add a collaborator to the reporting portal.
+The administrator verifies identity and approvals.
+The administrator creates an application account if needed.
+The administrator adds tenant membership and assigns approved permissions.
+A verifier confirms effective access and closes the request.
 ~~~
 
-Cấp phát thủ công vẫn có thể dùng phần mềm để sinh ID, kiểm tra dữ liệu, ghi audit hoặc hỗ trợ một số bước. Mức độ thủ công được hiểu theo cách quy trình vận hành, không phải theo việc có dùng máy tính hay không.
+Manual provisioning can still use software to generate IDs, validate data, write audit logs, or assist with certain steps. Manualness is defined by how the operational workflow runs, not by whether a computer is used.
 
-Trong IAM, manual provisioning cần liên kết với xác thực, directory, membership, nhóm, RBAC/ABAC, SSO và vòng đời thu hồi. Tạo account là một phần của công việc; kết quả cần là **đúng chủ thể có đúng quyền, trong đúng phạm vi và thời hạn**.
+In IAM, manual provisioning must connect with authentication, directories, memberships, groups, RBAC/ABAC, SSO, and the revocation lifecycle. Creating an account is only part of the work; the required outcome is **the right subject holding the right permissions, in the right scope and timeframe**.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt tạo tài khoản với cấp quyền và chuẩn bị credential.
-- Xác định người yêu cầu, người thụ hưởng, người phê duyệt và người thực hiện.
-- Viết một yêu cầu cấp phát có phạm vi đủ rõ để thực thi.
-- Thực hiện runbook có kiểm tra trước, đọc lại trạng thái và xử lý lỗi.
-- Kiểm soát việc thay đổi yêu cầu sau phê duyệt.
-- Chuẩn bị thời hạn, rà soát và thu hồi quyền sau khi cấp.
+- Distinguish account creation from permission assignment and credential preparation.
+- Identify the requester, beneficiary, approver, and executor.
+- Write a provisioning request with clear enough scope to execute.
+- Execute a runbook with pre-checks, state readbacks, and error handling.
+- Control post-approval changes to requests.
+- Prepare expirations, reviews, and revocation after granting access.
 
-## 2. Cấp phát những đối tượng nào?
+## 2. What objects are provisioned?
 
-Một yêu cầu “tạo user” có thể bao gồm nhiều đối tượng khác nhau:
+A "create user" request can encompass several distinct objects:
 
-| Đối tượng | Ví dụ | Câu hỏi cần trả lời |
+| Object | Example | Question to answer |
 | --- | --- | --- |
-| Directory account | Tài khoản nội bộ `U-81` | Đã tồn tại chưa, thuộc đúng người không? |
-| Application account | Hồ sơ cục bộ trong cổng báo cáo | Có cần tạo riêng hay ứng dụng dùng liên kết SSO? |
-| Tenant membership | U-81 tham gia T-A | Trạng thái và phạm vi membership là gì? |
-| Role hoặc grant | `REPORT_VIEWER` | Quyền thực tế gồm hành động và tài nguyên nào? |
-| Group membership | Nhóm được policy dùng để cấp quyền | Nhóm có các quyền kế thừa nào? |
-| License/entitlement sử dụng | Được dùng một tính năng của sản phẩm | Có thực sự cần và có phù hợp phạm vi không? |
-| Credential hoặc liên kết đăng nhập | Phương thức đăng nhập được phép | Ai thiết lập, bàn giao và xác minh? |
-| Thời hạn truy cập | Grant hết hiệu lực vào một thời điểm | Cơ chế nào thực thi hoặc theo dõi việc thu hồi? |
+| Directory account | Internal account `U-81` | Does it already exist, and does it belong to the right person? |
+| Application account | Local profile in the reporting portal | Is separate creation needed, or does the app use SSO linking? |
+| Tenant membership | U-81 joins T-A | What are the membership state and scope? |
+| Role or grant | `REPORT_VIEWER` | Which actions and resources are actually included? |
+| Group membership | Group used by policy to grant access | What inherited permissions does the group carry? |
+| Usage license/entitlement | Access to a product feature | Is it genuinely needed and within scope? |
+| Credential or login link | Permitted sign-in method | Who sets it up, hands it over, and verifies it? |
+| Access duration | Grant expires at a specific timestamp | Which mechanism enforces or tracks revocation? |
 
-Có account trong directory không tự đồng nghĩa có membership trong mọi tenant. Có license cũng không tự chứng minh người dùng được đọc mọi dữ liệu.
+Having a directory account does not automatically mean having membership in every tenant. Having a license also does not prove a user may read all data.
 
-Ngược lại, thêm một người vào nhóm có thể trao nhiều quyền qua quan hệ kế thừa. Một thao tác quản trị nhìn đơn giản có thể tác động đến nhiều ứng dụng.
+Conversely, adding someone to a group can grant many permissions via inheritance. A seemingly simple admin action can impact multiple applications.
 
-Vì vậy, yêu cầu phải mô tả **trạng thái đích cần đạt**, không chỉ tên một nút cần bấm.
+Therefore, requests must describe the **desired target state**, not just the name of a button to click.
 
-## 3. Một tình huống xuyên suốt
+## 3. An end-to-end scenario
 
-Bài dùng một tổ chức giả định cần cấp quyền cho cộng tác viên trong 14 ngày. Các quy tắc dưới đây là chính sách của ví dụ, không phải yêu cầu thời gian áp dụng cho mọi doanh nghiệp.
+This lesson uses a hypothetical organization needing to grant a collaborator access for 14 days. The rules below are the example's policy, not universal duration requirements for every enterprise.
 
 ~~~text
-Người thụ hưởng:
-    Directory user U-81 đã được xác minh.
-    Danh tính đăng nhập được liên kết qua IdP đã cấu hình.
+Beneficiary:
+    Verified directory user U-81.
+    Login identity linked via configured IdP.
 
-Ứng dụng đích:
+Target application:
     reports-portal
 
 Tenant:
     T-A
 
-Trạng thái mong muốn:
-    Có account ứng dụng nếu hệ thống yêu cầu.
-    Có membership hợp lệ trong T-A.
-    Có REPORT_VIEWER chỉ cho R-100 và R-101.
+Desired state:
+    Application account exists if required by the system.
+    Valid membership in T-A.
+    REPORT_VIEWER for R-100 and R-101 only.
 
-Không thuộc phạm vi yêu cầu:
-    Xuất dữ liệu.
-    Sửa báo cáo.
-    Mời thành viên.
-    Quản trị tenant.
+Out of scope for this request:
+    Exporting data.
+    Editing reports.
+    Inviting members.
+    Tenant administration.
 
-Thời hạn:
-    Từ 2026-11-27 08:00 +07:00
-    Đến trước 2026-12-11 08:00 +07:00
+Duration:
+    From 2026-11-27 08:00 +07:00
+    Until before 2026-12-11 08:00 +07:00
 
-Chủ sở hữu nhu cầu:
+Need owner:
     Sponsor U-10
 
-Phê duyệt:
-    Người có thẩm quyền trên ứng dụng và phạm vi tài nguyên.
+Approval:
+    Person with authority over the application and resource scope.
 
-Thực hiện:
-    Quản trị viên được quyền cấp đúng loại truy cập đó.
+Execution:
+    Administrator authorized to grant that exact type of access.
 ~~~
 
-Các mốc ngày giờ chỉ phục vụ tình huống học tập.
+Dates and times serve only this learning scenario.
 
-Nếu ứng dụng chỉ hỗ trợ `REPORT_VIEWER` cho toàn bộ tenant mà không giới hạn được hai báo cáo, trạng thái đích chưa thể được đáp ứng bằng role đó. Quản trị viên cần làm rõ hoặc thay đổi phương án qua quy trình phù hợp; không tự cấp toàn tenant rồi ghi “đã xong”.
+If the application only supports `REPORT_VIEWER` tenant-wide without restricting to two reports, the target state cannot be satisfied by that role. The administrator must clarify or change the plan through the proper workflow; do not grant tenant-wide access and mark it "done."
 
-Tương tự, nếu việc thêm vào một group còn cho phép xuất dữ liệu, group đó không phù hợp với yêu cầu đã mô tả dù tên group có chữ “viewer”.
+Similarly, if adding someone to a group also allows exporting data, that group does not match the stated request even if the group name contains "viewer."
 
-## 4. Trách nhiệm và phạm vi thẩm quyền
+## 4. Responsibilities and scope of authority
 
-### 4.1. Các vai trò trong quy trình
+### 4.1. Roles in the process
 
-| Vai trò | Trách nhiệm trong ví dụ |
+| Role | Responsibility in the example |
 | --- | --- |
-| Requester — người yêu cầu | Gửi nhu cầu và dữ liệu định vị cần thiết |
-| Beneficiary — người thụ hưởng | Tài khoản nhận quyền |
-| Sponsor — người bảo trợ nhu cầu | Xác nhận lý do, thời hạn và theo dõi khi nhu cầu thay đổi |
-| Approver — người phê duyệt | Cho phép một thay đổi cụ thể trong phạm vi mình quản lý |
-| Executor — người thực hiện | Áp dụng thay đổi bằng quyền quản trị phù hợp |
-| Verifier — người xác minh | Đối chiếu trạng thái thực tế với yêu cầu đã duyệt |
-| Account/resource owner | Chịu trách nhiệm duy trì hoặc kết thúc quyền theo chính sách |
+| Requester | Submits the need and necessary locating details |
+| Beneficiary | Account receiving access |
+| Sponsor | Confirms reason, duration, and tracks when need changes |
+| Approver | Permits a specific change within their managed scope |
+| Executor | Applies the change using appropriate administrative access |
+| Verifier | Compares actual state against the approved request |
+| Account/resource owner | Accountable for maintaining or terminating access per policy |
 
-Một người có thể giữ nhiều vai trò nếu chính sách cho phép và rủi ro phù hợp. Với truy cập nhạy cảm, tổ chức có thể yêu cầu tách người phê duyệt và người thực hiện.
+One person may hold multiple roles if policy permits and risk is acceptable. For sensitive access, organizations may require separating approvers and executors.
 
-NIST SP 800-53 Rev. 5, điều khiển AC-2, đề cập việc xác định loại tài khoản, người quản lý, quyền được cấp, phê duyệt và quản lý vòng đời theo chính sách của tổ chức. Đây là một khung tham chiếu để thiết kế quy trình rõ trách nhiệm. [Nguồn: NIST SP 800-53 Rev. 5 — AC-2](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf).
+NIST SP 800-53 Rev. 5, control AC-2, covers defining account types, account managers, authorized access, approvals, and lifecycle management per organizational policy. It serves as a reference framework for designing clear accountability. [Source: NIST SP 800-53 Rev. 5 — AC-2](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf).
 
-### 4.2. Chức danh không tự quyết định mọi quyền phê duyệt
+### 4.2. Job titles do not automatically determine all approval authority
 
-Một trưởng nhóm có thể xác nhận nhu cầu công việc nhưng không nhất thiết được phê duyệt quyền quản trị nền tảng hoặc dữ liệu của tenant khác.
+A team lead may confirm a business need without necessarily being authorized to approve platform-wide admin rights or another tenant's data.
 
-Cần tách:
-
-~~~text
-Người này có nhu cầu hợp lệ.
-Người này được phép nhận quyền cụ thể.
-Người phê duyệt có thẩm quyền trên quyền/phạm vi đó.
-Người thực hiện được phép gán quyền/phạm vi đó.
-~~~
-
-Cả bốn điều kiện có thể cần được kiểm tra theo policy.
-
-Một người được phép tạo account cũng không mặc nhiên được gán role đặc quyền. Ví dụ, tài liệu Microsoft Entra phân biệt quyền cần cho tạo user, mời guest và gán vai trò quản trị. [Nguồn: Microsoft — Create, invite, and delete users](https://learn.microsoft.com/en-us/entra/fundamentals/how-to-create-delete-users).
-
-### 4.3. Kiểm soát việc tự nâng quyền
-
-Với tình huống giả định nhạy cảm, tổ chức yêu cầu người phê duyệt không đồng thời là người thụ hưởng hoặc người thực hiện.
-
-Quy tắc này phải được kiểm tra trong workflow, không chỉ ghi ở đầu runbook. Nếu một cổng quản trị cho phép sửa approver thành chính người đang thao tác sau khi yêu cầu đã duyệt, việc tách trách nhiệm chỉ còn trên giấy.
-
-Cơ chế khẩn cấp, nếu có, cần phạm vi và đường kiểm tra riêng. Không dùng từ “gấp” để tự biến một yêu cầu thông thường thành quyền bỏ mọi kiểm soát.
-
-## 5. Một yêu cầu cấp phát có thể thực thi
-
-### 5.1. Định danh đúng người và đúng môi trường
-
-Một yêu cầu nên định vị được:
+Separate:
 
 ~~~text
-Request ID và revision.
-Người yêu cầu.
-Người thụ hưởng bằng định danh ổn định.
-Nguồn xác nhận danh tính/người bảo trợ.
-Ứng dụng và môi trường đích.
-Tenant hoặc phạm vi quản trị.
-Role/nhóm/quyền cần cấp.
-Phạm vi tài nguyên.
-Thời điểm bắt đầu và kết thúc.
-Lý do nghiệp vụ.
-Người phê duyệt và phạm vi phê duyệt.
-Người chịu trách nhiệm rà soát/thu hồi.
+This person has a valid need.
+This person is eligible to receive the specific permission.
+The approver has authority over that permission/scope.
+The executor is permitted to assign that permission/scope.
 ~~~
 
-Không chỉ ghi “cấp giống anh Bình” hoặc “cho vào hệ thống như mọi người”. Hai người cùng chức danh có thể có quyền khác nhau do công việc, tenant hoặc ngoại lệ lịch sử.
+All four conditions may require policy checks.
 
-### 5.2. Mẫu ticket minh họa
+Someone permitted to create accounts is also not implicitly permitted to assign privileged roles. For instance, Microsoft Entra documentation distinguishes permissions needed to create users, invite guests, and assign administrative roles. [Source: Microsoft — Create, invite, and delete users](https://learn.microsoft.com/en-us/entra/fundamentals/how-to-create-delete-users).
+
+### 4.3. Controlling self-elevation
+
+In sensitive hypothetical scenarios, organizations require the approver to be neither the beneficiary nor the executor.
+
+This rule must be enforced in the workflow, not just written at the top of a runbook. If an admin portal allows editing the approver to be the acting executor after approval, separation of duties exists only on paper.
+
+Emergency mechanisms, if present, require separate scope and audit trails. Do not use the word "urgent" to turn a routine request into permission to bypass all controls.
+
+## 5. An actionable provisioning request
+
+### 5.1. Identifying the right person and environment
+
+A request should specify:
+
+~~~text
+Request ID and revision.
+Requester.
+Beneficiary via stable identifier.
+Identity verification source/sponsor.
+Target application and environment.
+Tenant or administrative scope.
+Role/group/permission to grant.
+Resource scope.
+Start and end timestamps.
+Business justification.
+Approver and approval scope.
+Person accountable for review/revocation.
+~~~
+
+Do not merely write "grant same as Binh" or "give system access like everyone else." Two people with the same title may hold different permissions due to tasks, tenants, or historical exceptions.
+
+### 5.2. Illustrative ticket template
 
 ~~~yaml
 requestId: REQ-204
@@ -185,126 +185,126 @@ scope:
 validFrom: "2026-11-27T08:00:00+07:00"
 validUntil: "2026-12-11T08:00:00+07:00"
 
-businessReason: "Đối chiếu báo cáo trong đợt hợp tác đã được xác nhận"
+businessReason: "Reconcile reports during confirmed collaboration phase"
 sponsorId: U-10
 approverId: U-20
 reviewOwnerId: U-10
 
 acceptance:
-  - "Đọc được R-100 và R-101 trong thời hạn"
-  - "Không được xuất hoặc sửa dữ liệu"
-  - "Không được truy cập tenant T-B"
+  - "Can read R-100 and R-101 within duration"
+  - "Cannot export or edit data"
+  - "Cannot access tenant T-B"
 ~~~
 
-Schema này do bài học tự định nghĩa, không phải một định dạng ticket chuẩn. Ticket không chứa password, activation token hoặc secret MFA.
+This schema is defined by the lesson itself, not a standard ticket format. Tickets must not contain passwords, activation tokens, or MFA secrets.
 
-`roleCatalogRevision` giúp xác định ý nghĩa role được dùng khi phê duyệt. Nếu role thay đổi quyền trong lúc ticket chờ thực hiện, cần xem lại tác động trước khi áp dụng.
+`roleCatalogRevision` identifies the role definition in effect at approval time. If the role's permissions change while the ticket awaits execution, review the impact before applying.
 
-### 5.3. Phê duyệt phải gắn với nội dung cụ thể
+### 5.3. Approvals must bind to specific content
 
-Một phê duyệt cho revision 3 không tự áp dụng cho revision 4 có thêm quyền export.
+An approval for revision 3 does not carry over to revision 4 that adds export rights.
 
-Nội dung cần được ràng buộc gồm:
+Content requiring binding includes:
 
 ~~~text
-Người thụ hưởng.
-Hệ thống/môi trường.
+Beneficiary.
+System/environment.
 Tenant.
-Role hoặc grant.
-Tài nguyên.
-Thời hạn.
-Phiên bản policy/quyền có liên quan.
+Role or grant.
+Resources.
+Duration.
+Relevant policy/permission version.
 ~~~
 
-Hệ thống có thể dùng snapshot có version hoặc cơ chế ràng buộc tương đương. Một dòng “approved” không có đối tượng và phạm vi rõ ràng không đủ để biết thay đổi nào được cho phép.
+Systems can use versioned snapshots or equivalent binding mechanisms. An "approved" line lacking clear targets and scope is insufficient to know what changes were authorized.
 
-Nếu yêu cầu đổi sau phê duyệt, cần đánh giá lại theo quy trình. Không sửa ticket để khớp quyền đã cấp rồi coi đó là bằng chứng phê duyệt trước.
+If a request changes after approval, re-evaluate through the workflow. Do not edit a ticket afterward to match granted access and treat it as prior approval evidence.
 
-## 6. Kiểm tra trước khi thao tác
+## 6. Checks before acting
 
-### 6.1. Xác nhận trạng thái hiện tại
+### 6.1. Confirming current state
 
-Trước khi tạo mới, cần biết:
+Before creating anything new, know:
 
-1. Account directory đã tồn tại và còn phù hợp không?
-2. Account ứng dụng đã tồn tại chưa?
-3. Liên kết danh tính có đúng không?
-4. Membership tenant hiện tại là gì?
-5. Người dùng đang có những quyền nào liên quan?
-6. Role/group dự định gán thực sự trao những quyền nào?
-7. Có ràng buộc xung đột quyền hoặc giới hạn tài khoản không?
-8. Yêu cầu và phê duyệt còn hiệu lực không?
+1. Does the directory account exist and remain suitable?
+2. Does the application account already exist?
+3. Are identity links accurate?
+4. What is the current tenant membership?
+5. Which relevant permissions does the user already hold?
+6. What permissions does the intended role/group actually confer?
+7. Are there conflicting-duty constraints or account limits?
+8. Are the request and approval still valid?
 
-Tra account theo định danh nguồn/ID ổn định phù hợp. Email và tên hiển thị có thể hỗ trợ tìm kiếm nhưng không tự đủ để kết luận hai account là một.
+Look up accounts using appropriate stable source/ID identifiers. Emails and display names can assist search but are not sufficient on their own to conclude two accounts are the same person.
 
-Nếu có account gần giống hoặc mapping mâu thuẫn, dừng phần cấp phát phụ thuộc vào kết luận đó để xử lý. Tạo thêm account cho nhanh có thể làm phân tán quyền và khó thu hồi.
+If near-matching accounts or conflicting mappings exist, pause provisioning steps dependent on that conclusion to resolve them. Creating extra accounts for speed can fragment permissions and hinder revocation.
 
-### 6.2. Xác minh quyền của người thực hiện
+### 6.2. Verifying executor authority
 
-Quản trị viên cần dùng danh tính quản trị được phép, trong đúng ứng dụng, môi trường và tenant.
+Administrators must use an authorized administrative identity in the correct application, environment, and tenant.
 
-Không dùng account quản trị chung nếu hệ thống cần truy vết theo từng người. Không mượn credential của người thụ hưởng để hoàn thành thao tác.
+Do not use shared admin accounts if individual attribution is required. Do not borrow the beneficiary's credentials to complete actions.
 
-Phiên quản trị có thể cần xác thực gần đây hoặc MFA theo chính sách. Việc được đăng nhập vào console chưa chứng minh người đó được gán mọi role có thể nhìn thấy.
+Admin sessions may require recent authentication or MFA per policy. Being able to log into a console does not prove the person is allowed to assign every visible role.
 
-### 6.3. Biết rõ công cụ sẽ tác động gì
+### 6.3. Knowing exactly what the tool will change
 
-Trước khi bấm lưu hoặc chạy lệnh quản trị, cần xác định:
+Before clicking save or running an admin command, verify:
 
 ~~~text
-Đang thao tác production hay môi trường thử nghiệm?
-Tenant đích đã đúng chưa?
-Thay đổi là thêm một grant hay thay toàn bộ danh sách?
-Nhóm được chọn có quyền kế thừa nào?
-Công cụ có gửi lời mời hoặc thông báo ngay không?
-Thời hạn được lưu để thực thi hay chỉ là ghi chú?
-Có bước nào làm account hoạt động trước khi đủ điều kiện không?
+Am I operating on production or a test environment?
+Is the target tenant correct?
+Does the change add one grant or replace the entire list?
+What inherited permissions does the selected group hold?
+Does the tool immediately send invitations or notifications?
+Is the expiration enforced or merely a note?
+Does any step activate the account before conditions are met?
 ~~~
 
-Một form “save groups” có thể thay cả tập group thay vì chỉ thêm một group. Không suy ra ngữ nghĩa từ nhãn nút nếu công cụ có tài liệu hoặc preview cho biết khác.
+A "save groups" form may replace the entire group set instead of adding just one. Do not infer semantics from button labels if documentation or previews indicate otherwise.
 
-## 7. Runbook cấp phát thủ công
+## 7. Manual provisioning runbook
 
-### 7.1. Luồng tổng thể
+### 7.1. Overall flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu có phạm vi] --> B[Xác minh danh tính và trạng thái hiện tại]
-    B --> C[Phê duyệt đúng nội dung và thẩm quyền]
-    C --> D[Thực hiện thay đổi đã được phép]
-    D --> E[Đọc lại trạng thái tại hệ thống đích]
-    E --> F[Hoàn tất điều kiện kích hoạt và bàn giao]
-    F --> G[Xác minh quyền hiệu lực và giới hạn]
-    G --> H[Ghi bằng chứng, chủ sở hữu và hạn thu hồi]
-    H --> I[Đóng yêu cầu theo điều kiện nghiệm thu]
+    A[Receive scoped request] --> B[Verify identity and current state]
+    B --> C[Approve exact content and authority]
+    C --> D[Execute authorized changes]
+    D --> E[Read back state at target system]
+    E --> F[Complete activation conditions and handover]
+    F --> G[Verify effective permissions and limits]
+    G --> H[Record evidence, owner, and revocation deadline]
+    H --> I[Close request per acceptance criteria]
 ~~~
 
-Nếu một bước thất bại, trạng thái cần phản ánh phần đã làm và phần chưa làm. Không chuyển thẳng sang “completed” vì một account đã xuất hiện trong danh sách.
+If a step fails, status must reflect what was done and what remains undone. Do not jump straight to "completed" simply because an account appeared in a list.
 
-### 7.2. Các bước thực hiện
+### 7.2. Execution steps
 
-| Bước | Thao tác trong ví dụ | Bằng chứng cần giữ |
+| Step | Action in the example | Evidence to retain |
 | --- | --- | --- |
-| 1 | Mở ticket đúng revision đã duyệt | Request ID, revision, người duyệt |
-| 2 | Xác nhận account U-81 và ứng dụng đích | ID nguồn và ID đích liên quan |
-| 3 | Tạo account ứng dụng nếu thật sự chưa có | ID account do hệ thống cấp |
-| 4 | Thiết lập liên kết SSO hoặc phương thức đăng nhập được phép | Tham chiếu liên kết, không lưu secret |
-| 5 | Thêm membership T-A theo policy | Membership ID/trạng thái |
-| 6 | Cấp role/phạm vi R-100, R-101 | Role, resource scope, thời hạn |
-| 7 | Áp dụng điều kiện truy cập cần thiết | Trạng thái policy phù hợp |
-| 8 | Đọc lại dữ liệu đích | Trạng thái lưu thực tế |
-| 9 | Bàn giao luồng kích hoạt cho đúng người | Kết quả giao nhận không chứa secret |
-| 10 | Xác minh quyền hiệu lực và giới hạn | Kết quả kiểm tra theo acceptance |
-| 11 | Ghi owner và cách kết thúc quyền | Chủ sở hữu, thời hạn, cơ chế thu hồi |
-| 12 | Đóng ticket khi đủ điều kiện | Kết quả và phần tồn đọng nếu có |
+| 1 | Open ticket at exact approved revision | Request ID, revision, approver |
+| 2 | Confirm account U-81 and target application | Related source ID and target ID |
+| 3 | Create app account if genuinely absent | System-assigned account ID |
+| 4 | Set up SSO link or allowed login method | Link reference, no secrets stored |
+| 5 | Add T-A membership per policy | Membership ID/status |
+| 6 | Grant role/scope R-100, R-101 | Role, resource scope, duration |
+| 7 | Apply required access conditions | Appropriate policy status |
+| 8 | Read back target data | Actual stored state |
+| 9 | Hand over activation flow to the right person | Delivery record without secrets |
+| 10 | Verify effective permissions and limits | Check outcomes per acceptance criteria |
+| 11 | Record owner and termination method | Owner, duration, revocation mechanism |
+| 12 | Close ticket when criteria met | Result and any outstanding items |
 
-Thứ tự cụ thể phụ thuộc hệ thống đích. Ví dụ, một IdP có thể cần user tồn tại trước khi gán ứng dụng; một ứng dụng khác tạo account khi đăng nhập lần đầu.
+Exact ordering depends on the target system. For example, an IdP may require a user to exist before assigning an application; another app creates the account on first login.
 
-Nếu có trạng thái `PENDING_ACTIVATION`, cần phân biệt việc chuẩn bị xong với việc người dùng đã được phép sử dụng. Không kích hoạt sớm hơn `validFrom` nếu trạng thái quyền yêu cầu chờ đến thời điểm đó.
+If a `PENDING_ACTIVATION` state exists, distinguish completion of preparation from the user being allowed to use it. Do not activate earlier than `validFrom` if the permission state requires waiting until that timestamp.
 
-### 7.3. Ghi lại trạng thái công việc và trạng thái account riêng
+### 7.3. Record work state and account state separately
 
-Có thể dùng trạng thái yêu cầu như:
+Request states might include:
 
 ~~~text
 SUBMITTED
@@ -317,95 +317,95 @@ NEEDS_REVIEW
 CANCELLED
 ~~~
 
-Account có thể mang trạng thái khác như `PENDING`, `ACTIVE` hoặc `SUSPENDED`.
+Accounts may carry different states such as `PENDING`, `ACTIVE`, or `SUSPENDED`.
 
-Một ticket `APPROVED` chưa có nghĩa account đã active. Account active cũng chưa chứng minh ticket đủ điều kiện nghiệm thu. Hai loại trạng thái phục vụ hai mục đích khác nhau.
+An `APPROVED` ticket does not mean the account is active. An active account also does not prove the ticket met acceptance criteria. Both state types serve distinct purposes.
 
-## 8. Cấp quyền tối thiểu và kiểm tra quyền hiệu lực
+## 8. Least privilege and checking effective access
 
-OWASP khuyến nghị quyền tối thiểu, từ chối mặc định và kiểm tra quyền phù hợp cho các yêu cầu truy cập. Trong cấp phát, điều này hỗ trợ việc mô tả rõ quyền nào được phép cấp thay vì cho role rộng làm mặc định. [Nguồn: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends least privilege, deny by default, and proper authorization checks for access requests. In provisioning, this supports explicitly describing allowed permissions instead of granting broad roles by default. [Source: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Với ví dụ REQ-204, cần đối chiếu cả quyền trực tiếp và quyền được thừa hưởng:
-
-~~~text
-Role trực tiếp.
-Group membership.
-Nhóm lồng nhau nếu hệ thống hỗ trợ.
-Grant ở tenant hoặc ứng dụng.
-Quan hệ sở hữu hoặc chia sẻ.
-Các rule ABAC có thể mở rộng/giới hạn quyền.
-~~~
-
-“Chỉ thêm viewer” có thể vẫn làm người dùng có export nếu họ đang thuộc một group khác. Kết quả cần kiểm tra là quyền hiệu lực theo policy, không chỉ danh sách thao tác vừa thực hiện.
-
-Không tự xóa các quyền có sẵn ngoài phạm vi yêu cầu để ép kết quả giống ticket. Nếu phát hiện quyền dư hoặc xung đột, cần xác định nguồn, owner và quy trình xử lý phù hợp.
-
-Sao chép toàn bộ quyền của một đồng nghiệp dễ mang theo grant tạm thời hoặc ngoại lệ không còn cần thiết. Nếu dùng mẫu quyền, mẫu cần được quản lý và có ý nghĩa rõ ràng.
-
-## 9. Chuẩn bị đăng nhập và bàn giao cho đúng người
-
-### 9.1. Ưu tiên đúng luồng xác thực đã thiết kế
-
-Nếu ứng dụng dùng SSO và người dùng đã có danh tính phù hợp tại IdP, việc cấp phát có thể chỉ cần account/mapping và quyền ứng dụng. Không cần tự tạo thêm password cục bộ nếu kiến trúc không yêu cầu.
-
-Nếu cần thiết lập credential mới, dùng luồng của hệ thống quản lý xác thực và chính sách tương ứng:
+For example REQ-204, cross-check both direct and inherited permissions:
 
 ~~~text
-Xác định đúng người nhận.
-Cấp lời mời hoặc phương thức kích hoạt được phép.
-Người nhận hoàn thành bước xác minh và thiết lập cần thiết.
-Áp dụng yêu cầu MFA hoặc điều kiện truy cập.
-Ghi nhận kết quả kích hoạt theo hợp đồng.
+Direct roles.
+Group memberships.
+Nested groups if supported by the system.
+Grants at tenant or application level.
+Ownership or sharing relationships.
+ABAC rules that may expand/restrict access.
 ~~~
 
-Có link kích hoạt không đồng nghĩa đã chứng minh đầy đủ danh tính của người nhận theo mọi mức bảo đảm. Luồng phải phù hợp với mức tin cậy mà ứng dụng cần.
+"Only adding viewer" can still give the user export rights if they belong to another group. What must be verified is effective access under policy, not just the list of actions just taken.
 
-### 9.2. Không đưa secret vào ticket hoặc bằng chứng thông thường
+Do not arbitrarily delete pre-existing out-of-scope permissions just to force results to match a ticket. If excess or conflicting permissions are found, identify their source, owner, and appropriate resolution workflow.
 
-Ticket có thể được nhiều người đọc, gửi qua email hoặc lưu lâu. Không nên chứa:
+Copying all permissions from a colleague easily carries over temporary grants or obsolete exceptions. If permission templates are used, templates must be governed and have clear semantics.
 
-- Password ban đầu hay password hiện tại.
-- Token kích hoạt hoặc reset còn dùng được.
-- Seed MFA hoặc recovery code.
-- Access token, refresh token hoặc secret API.
-- Ảnh chụp chứa các thông tin trên.
+## 9. Preparing login and handing over to the right person
 
-Nếu hệ thống yêu cầu password tạm, dùng cơ chế sinh và bàn giao được phép, áp dụng điều kiện sử dụng/đổi theo policy thực sự hỗ trợ. Không đặt một password chung cho cả đợt onboarding để dễ ghi nhớ.
+### 9.1. Prefer the designed authentication flow
 
-Không yêu cầu người dùng gửi lại password để chứng minh rằng đã nhận account.
+If the application uses SSO and the user already has an appropriate identity at the IdP, provisioning may need only the account/mapping and app permissions. No need to create local passwords if architecture does not require them.
 
-### 9.3. Luồng đặt hoặc đặt lại password
-
-Nếu thiết kế bàn giao có sử dụng reset token, OWASP hướng dẫn token reset cần được sinh an toàn, lưu an toàn, dùng một lần và hết hạn sau khoảng thời gian phù hợp. [Nguồn: OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
-
-Cần biết token ràng buộc với account nào, endpoint nào chấp nhận và kết quả sau khi dùng. Gửi lại thông báo không được làm quản trị viên vô tình chuyển credential sang một email khác chưa được xác minh.
-
-Đổi người nhận, thêm phương thức đăng nhập hoặc khôi phục account là các thay đổi danh tính nhạy cảm. Không thực hiện chỉ vì có người trả lời vào chuỗi email của ticket.
-
-### 9.4. Bàn giao khác với xác minh quyền
-
-Một email thông báo đã gửi không chứng minh người dùng đã hoàn tất activation. Activation thành công cũng chưa chứng minh role và phạm vi tài nguyên đúng.
-
-Nếu chưa đủ điều kiện kích hoạt, dùng trạng thái chờ phù hợp. Ghi rõ ai cần làm bước tiếp theo và khi nào phải rà soát lại; không đóng yêu cầu hoàn chỉnh theo một điều kiện chưa xảy ra.
-
-## 10. Guard Java cho phê duyệt gắn với đúng nội dung
-
-### 10.1. Mục tiêu của helper
-
-Một cổng quản trị có thể hỗ trợ manual provisioning bằng cách ngăn dùng phê duyệt cũ cho một kế hoạch đã sửa.
-
-Ví dụ Java 17 sau kiểm tra:
+If new credentials must be set up, use the authentication system's flow and corresponding policy:
 
 ~~~text
-Nội dung thực hiện trùng snapshot đã duyệt.
-Phê duyệt chưa hết hạn.
-Grant chưa hết thời gian nghiệp vụ.
-Role catalog vẫn đúng revision được duyệt.
-Người duyệt không là beneficiary hoặc executor
-theo quy tắc tách trách nhiệm của tình huống minh họa.
+Identify the right recipient.
+Issue an allowed invitation or activation method.
+Recipient completes required verification and setup steps.
+Apply MFA requirements or access conditions.
+Record activation outcome per contract.
 ~~~
 
-`StoredApproval` phải được đọc từ kho phê duyệt có thẩm quyền. Không tạo nó từ JSON “approved=true” do người gọi tự gửi.
+Having an activation link does not mean the recipient's identity has been verified to every assurance level. The flow must fit the trust level required by the application.
+
+### 9.2. Do not put secrets in tickets or routine evidence
+
+Tickets may be read by many people, emailed, or retained long-term. They should not contain:
+
+- Initial or current passwords.
+- Usable activation or reset tokens.
+- MFA seeds or recovery codes.
+- Access tokens, refresh tokens, or API secrets.
+- Screenshots showing any of the above.
+
+If a system requires a temporary password, use authorized generation and delivery mechanisms, enforcing usage/change conditions actually supported by policy. Do not set one shared password for an entire onboarding cohort for memorability.
+
+Do not ask users to send passwords back to prove they received the account.
+
+### 9.3. Setting or resetting passwords
+
+If handover design uses reset tokens, OWASP advises that reset tokens be securely generated, securely stored, single-use, and expire after an appropriate interval. [Source: OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+
+Know which account the token binds to, which endpoint accepts it, and the state after consumption. Resending notifications must not lead administrators to accidentally route credentials to an unverified alternate email.
+
+Changing recipients, adding login methods, or recovering accounts are sensitive identity changes. Do not perform them simply because someone replied to a ticket email thread.
+
+### 9.4. Handover differs from permission verification
+
+A sent notification email does not prove the user completed activation. Successful activation also does not prove roles and resource scope are right.
+
+If activation conditions are not yet met, use an appropriate waiting state. Record who holds the next step and when to review again; never close a request complete on a condition that has not yet occurred.
+
+## 10. Java guard for content-bound approval
+
+### 10.1. Purpose of the helper
+
+An admin portal can assist manual provisioning by preventing stale approvals from being used for modified plans.
+
+The following Java 17 example checks:
+
+~~~text
+Execution content matches approved snapshot.
+Approval has not expired.
+Grant has not exceeded its business timeframe.
+Role catalog still matches the approved revision.
+Approver is neither beneficiary nor executor
+per the separation-of-duties rule of the illustrative scenario.
+~~~
+
+`StoredApproval` must be read from an authoritative approval store. Never construct it from client-supplied JSON saying `"approved=true"`.
 
 ~~~java
 import java.time.Instant;
@@ -503,33 +503,33 @@ final class ManualProvisioningGuard {
 }
 ~~~
 
-### 10.2. Các giới hạn cần hiểu đúng
+### 10.2. Limits to understand accurately
 
-Helper không tự xác thực executor, không kiểm tra toàn bộ thẩm quyền approver và không cấp quyền tại hệ thống đích. Những kiểm tra đó thuộc workflow và policy tương ứng.
+The helper does not authenticate the executor, verify full approver authority, or provision permissions in the target system. Those checks belong to the respective workflow and policies.
 
-`currentRoleCatalogRevision` phải được server lấy từ cấu hình/quyền hiện tại đáng tin cậy, không nhận một chuỗi tùy ý của client rồi coi là bằng chứng.
+`currentRoleCatalogRevision` must be fetched server-side from trusted current configuration/permissions, not accepted as an arbitrary client string treated as proof.
 
-Helper cho phép kiểm tra một kế hoạch có `validFrom` trong tương lai để phục vụ chuẩn bị theo quy trình. Nó không cho phép bật quyền trước thời điểm bắt đầu. Điểm kích hoạt và backend thực thi grant vẫn cần tuân theo `validFrom`.
+The helper allows checking a plan with a future `validFrom` to support procedural preparation. It does not permit turning on permissions before the start time. Activation points and grant-enforcing backends must still honor `validFrom`.
 
-Nếu thay đổi role catalog không ảnh hưởng quyền đang xét, tổ chức có thể có quy tắc đánh giá khác. Ví dụ chọn yêu cầu review lại khi revision thay đổi để minh họa việc kiểm soát ý nghĩa quyền.
+If a role catalog change does not affect the permission under review, an organization may apply different evaluation rules. The example chooses to require re-review when the revision changes to illustrate controlling permission semantics.
 
-Các record và phép so sánh chỉ giúp tránh một nhóm sai sót. Chúng không thay thế bước đối chiếu quyền hiệu lực sau khi thao tác thủ công.
+Records and equality checks only prevent one class of mistakes. They do not replace verifying effective access after manual operations.
 
-## 11. Đọc lại trạng thái và xác minh kết quả
+## 11. Reading back state and verifying outcomes
 
-### 11.1. Phân biệt ba loại bằng chứng
+### 11.1. Distinguishing three types of evidence
 
-| Bằng chứng | Chứng minh được gì? | Chưa chứng minh được gì? |
+| Evidence | What does it prove? | What does it NOT yet prove? |
 | --- | --- | --- |
-| Ticket đã duyệt | Một thay đổi được phép theo phạm vi đã ghi | Thay đổi đã được áp dụng |
-| Console báo lưu thành công | Công cụ nhận hoặc thực hiện thao tác theo ngữ nghĩa của nó | Mọi điểm thực thi đã có quyền đúng |
-| Readback và kiểm tra quyền hiệu lực | Trạng thái quan sát được phù hợp acceptance tại thời điểm kiểm tra | Không cần theo dõi các thay đổi về sau |
+| Approved ticket | A change is authorized within recorded scope | The change has been applied |
+| Console reports saved successfully | The tool accepted or performed an action per its semantics | Every enforcement point holds the right permissions |
+| Readback and effective access check | Observed state matches acceptance at check time | No need to monitor future changes |
 
-Không dùng một ảnh chụp thông báo “success” thay cho kiểm tra account, tenant, role và thời hạn thực tế.
+Do not substitute a screenshot of a "success" toast for verifying the actual account, tenant, role, and duration.
 
-### 11.2. Đọc lại bằng định danh ổn định
+### 11.2. Reading back via stable identifiers
 
-Sau WRITE, tra lại đúng account/grant/membership được tác động:
+After a WRITE, look up the exact affected account/grant/membership again:
 
 ~~~text
 Target account ID.
@@ -538,316 +538,316 @@ Tenant ID.
 Membership state.
 Role/group/grant ID.
 Resource scope.
-validFrom và validUntil.
-Nguồn hoặc request tạo thay đổi nếu hệ thống hỗ trợ.
+validFrom and validUntil.
+Origin or request that created the change if supported by the system.
 ~~~
 
-Ưu tiên ID hệ thống cấp và các trường trạng thái thay vì chỉ tên hiển thị. Tên giống nhau không đủ để biết đã sửa đúng người.
+Prefer system-issued IDs and state fields over display names alone. Matching names do not confirm the right person was modified.
 
-Với hệ thống đồng bộ bất đồng bộ, ghi rõ trạng thái đã lưu, trạng thái đang lan truyền và trạng thái thực sự có hiệu lực. Không coi “đã đưa vào hàng đợi” là đã hoàn tất cấp quyền.
+With asynchronous synchronization, distinguish persisted state, propagating state, and actually effective state. Never equate "queued" with completed provisioning.
 
-### 11.3. Kiểm tra cả hành động được phép và giới hạn
+### 11.3. Verify both permitted actions and boundaries
 
-Với REQ-204:
+For REQ-204:
 
 ~~~text
-Dương:
-    Đọc được R-100, R-101 khi đủ điều kiện và trong thời hạn.
+Positive:
+    Can read R-100, R-101 when conditions are met and within duration.
 
-Âm:
-    Không được sửa.
-    Không được export.
-    Không được truy cập tenant T-B.
-    Không nhận role quản trị ngoài yêu cầu.
+Negative:
+    Cannot edit.
+    Cannot export.
+    Cannot access tenant T-B.
+    Does not receive unrequested administrative roles.
 ~~~
 
-Có thể dùng công cụ đánh giá quyền, tài nguyên kiểm thử hoặc quy trình xác minh được phép. Không cần xuất dữ liệu khách hàng thật hoặc mượn password beneficiary chỉ để kiểm tra một quyền bị cấm.
+You can use permission evaluators, test resources, or authorized verification workflows. Do not export real customer data or borrow the beneficiary's password solely to test a forbidden permission.
 
-Nếu người dùng có quyền export từ một grant khác, không đánh dấu đạt kiểm tra âm. Chuyển phần xung đột sang review và xác định nguồn quyền; không tự gỡ quyền ngoài phạm vi để làm kết quả đẹp.
+If the user holds export rights from another grant, do not mark the negative test as passed. Route the conflict to review and trace the grant origin; never silently delete out-of-scope permissions to make test results look clean.
 
-### 11.4. Điều kiện đóng yêu cầu
+### 11.4. Request closure conditions
 
-Trong quy trình minh họa, `COMPLETED` cần có:
+In the illustrative process, `COMPLETED` requires:
 
-1. Đúng beneficiary, ứng dụng, môi trường và tenant.
-2. Thay đổi thực tế phù hợp nội dung đã duyệt.
-3. Các điều kiện kích hoạt cần thiết đã hoàn tất.
-4. Kiểm tra quyền hiệu lực và giới hạn đạt acceptance.
-5. Owner, thời hạn và cách kết thúc quyền đã được xác định.
-6. Bằng chứng không chứa secret và không có lỗi tồn đọng chưa được giải quyết.
+1. Exact beneficiary, application, environment, and tenant.
+2. Actual changes match approved content.
+3. Necessary activation conditions are complete.
+4. Effective access and boundary checks pass acceptance.
+5. Owner, duration, and termination method are established.
+6. Evidence contains no secrets and no unresolved errors remain.
 
-Nếu một tổ chức chia việc chuẩn bị và kích hoạt thành hai yêu cầu, mỗi yêu cầu có thể có completion gate riêng. Cần ghi rõ kết quả nào đã được nghiệm thu, tránh dùng một nhãn “done” cho mọi giai đoạn.
+If an organization splits preparation and activation into two requests, each request can have its own completion gate. Record clearly which outcome was accepted, avoiding a single "done" label for all phases.
 
-## 12. Lỗi từng phần, trạng thái chưa biết và khắc phục
+## 12. Partial failures, unknown states, and remediation
 
-### 12.1. Tạo account thành công nhưng cấp quyền thất bại
+### 12.1. Account created successfully, but permission assignment fails
 
-Ví dụ:
+Example:
 
 ~~~text
-Account ứng dụng đã được tạo.
-Membership T-A chưa được thêm do lỗi.
-Lời mời chưa gửi.
+Application account created.
+T-A membership not yet added due to error.
+Invitation not yet sent.
 ~~~
 
-Ghi lại ID account đã tạo và phần chưa hoàn tất. Nếu chính sách cho phép trạng thái chờ không có quyền, có thể giữ account ở trạng thái đó để tiếp tục xử lý.
+Record the created account ID and incomplete portion. If policy permits a pending state with no permissions, the account can remain in that state while resolution continues.
 
-Không cấp một role rộng hơn chỉ để vượt lỗi của role đã duyệt. Không báo hoàn tất vì bước tạo account thành công.
+Do not grant a broader role just to work around an error with the approved role. Do not report completion merely because account creation succeeded.
 
-### 12.2. Timeout không chứng minh thao tác thất bại
+### 12.2. Timeouts do not prove failure
 
-Một lệnh lưu có thể đã thành công ở server nhưng client nhận timeout. Bấm tạo lại có thể tạo trùng account, gửi nhiều lời mời hoặc thêm grant ngoài dự định.
+A save command may have succeeded on the server while the client timed out. Clicking create again can duplicate accounts, send multiple invitations, or add unintended grants.
 
-Trước khi retry, tra trạng thái bằng request/correlation ID hoặc định danh ổn định của đối tượng. Phân biệt:
+Before retrying, check state using a request/correlation ID or the object's stable identifier. Distinguish:
 
 ~~~text
-Chưa thực hiện.
-Đã thực hiện.
-Đang xử lý.
-Không xác định được kết quả.
+Not yet executed.
+Already executed.
+In progress.
+Outcome undetermined.
 ~~~
 
-Nếu công cụ hỗ trợ idempotency, dùng theo hợp đồng của nó. Không tự cho rằng mọi API quản trị đều idempotent.
+If the tool supports idempotency, follow its contract. Do not assume every administrative API is idempotent.
 
-### 12.3. Chỉ khắc phục phần thay đổi thuộc lượt việc này
+### 12.3. Remediate only changes belonging to this work item
 
-Giả sử user đã có account và membership ở nhiều tenant. Ticket chỉ thêm một grant trong T-A.
+Suppose the user already holds accounts and memberships in multiple tenants. The ticket only adds one grant in T-A.
 
-Nếu cấp phát thất bại, không vô hiệu hóa toàn bộ user hoặc xóa account dùng chung làm cách rollback mặc định.
+If provisioning fails, do not disable the entire user or delete shared accounts as a default rollback.
 
-Cần biết:
+Determine:
 
 ~~~text
-Đối tượng nào đã có từ trước?
-Grant nào do lượt việc này tạo?
-Đối tượng có đang phục vụ nhu cầu khác không?
-Có thay đổi đồng thời nào từ nguồn khác không?
-Quyền nào có thể thu hồi trong phạm vi khắc phục?
+Which objects existed beforehand?
+Which grants did this work item create?
+Are objects serving other needs?
+Were there concurrent changes from other sources?
+Which permissions may be revoked within remediation scope?
 ~~~
 
-Ngay cả một membership cũng có thể được nhiều nhu cầu dựa vào. Việc gỡ nó cần xét ý nghĩa và nguồn cấp tương ứng, không chỉ dựa vào việc ticket vừa chạm tới membership.
+Even a membership may be relied upon by multiple needs. Removing it must consider semantics and corresponding grant sources, not just that the ticket touched the membership.
 
-### 12.4. Cấp nhầm tenant hoặc quá quyền
+### 12.4. Wrong tenant or excessive permissions granted
 
-Đây là sai lệch cần xử lý kịp thời theo quy trình vận hành:
+This is a deviation requiring timely resolution per operational procedures:
 
-1. Xác định chính xác grant hoặc đối tượng bị tác động.
-2. Chặn/thu hồi phần truy cập sai trong phạm vi được ủy quyền.
-3. Kiểm tra tác động ở các điểm thực thi liên quan.
-4. Ghi lại sự kiện và báo cho owner theo quy trình.
-5. Chỉ cấp lại trạng thái đúng sau khi có đủ điều kiện.
+1. Identify the exact affected grant or object.
+2. Block/revoke the erroneous access within authorized scope.
+3. Check impact across relevant enforcement points.
+4. Log the event and notify the owner per procedure.
+5. Re-apply the correct state only after prerequisites are met.
 
-Không sửa ticket để biến quyền cấp nhầm thành quyền đã được phê duyệt. Việc gỡ quyền sau đó không tự làm biến mất một lần đọc dữ liệu đã xảy ra.
+Do not edit the ticket to turn mistakenly granted access into approved access. Revoking access afterward does not erase a data read that already occurred.
 
-### 12.5. Không mở quyền khi chưa đủ thông tin
+### 12.5. Do not open access when information is insufficient
 
-Nếu không xác minh được beneficiary, không truy cập được nguồn phê duyệt hoặc role catalog đang nhập nhằng, không hoàn tất phần cấp quyền phụ thuộc vào thông tin đó.
+If the beneficiary cannot be verified, the approval source is unreachable, or the role catalog is ambiguous, do not complete provisioning parts dependent on that information.
 
-Có thể chuyển yêu cầu sang trạng thái cần xử lý tiếp, kèm nguyên nhân và owner. Tính khả dụng của quy trình không được tạo ra một nhánh “cứ cấp admin tạm rồi sửa sau”.
+Move the request to an action-required state with the reason and owner. Process availability must never create a branch that "just grants temporary admin and fixes it later."
 
-## 13. Thời hạn, gia hạn và liên kết với deprovisioning
+## 13. Durations, renewals, and ties to deprovisioning
 
-### 13.1. Ghi ngày hết hạn chưa đồng nghĩa tự hết quyền
+### 13.1. Recording an expiration date does not equal automatic revocation
 
-Có hai trường hợp khác nhau:
+Two cases differ:
 
-| Cách ghi thời hạn | Ý nghĩa thực tế |
+| How duration is recorded | Practical meaning |
 | --- | --- |
-| Backend thực thi `validUntil` của grant | Grant không được dùng ngoài khoảng hiệu lực theo policy triển khai |
-| Chỉ ghi ngày trong ticket hoặc ghi chú | Cần một quy trình khác thực hiện thu hồi; chưa có bảo đảm kỹ thuật tự chặn |
+| Backend enforces grant `validUntil` | Grant cannot be used outside the validity window per deployed policy |
+| Date written only in a ticket or note | Another process is required to execute revocation; no technical guarantee blocks access automatically |
 
-Nếu hệ thống đích không hỗ trợ expiry, cần chỉ định ai thu hồi, khi nào và cách phát hiện quá hạn. Không tuyên bố quyền tự hết chỉ vì ticket có trường ngày.
+If the target system lacks expiry support, specify who revokes, when, and how overdue access is detected. Never claim access expires automatically just because a ticket has a date field.
 
-Nếu nhu cầu yêu cầu hết quyền chính xác tại thời điểm kết thúc nhưng công cụ không đáp ứng được, cần chọn cơ chế thực thi phù hợp hoặc xử lý yêu cầu đó trước khi cấp.
+If requirements demand access ending at an exact cutoff that the tool cannot enforce, select an appropriate enforcement mechanism or resolve that gap before granting.
 
-### 13.2. Gia hạn là một thay đổi quyền
+### 13.2. Renewal is a permission change
 
-Với quyền 14 ngày, sửa ngày kết thúc thành không thời hạn là thay đổi ý nghĩa grant. Không thực hiện như một chỉnh sửa hành chính vô hại.
+For a 14-day permission, changing the end date to indefinite alters the meaning of the grant. Do not treat it as a harmless clerical edit.
 
-Gia hạn cần:
+Renewal requires:
 
 ~~~text
-Nhu cầu còn tồn tại.
-Beneficiary và phạm vi vẫn đúng.
-Role hiện tại vẫn phù hợp.
-Người phê duyệt có thẩm quyền.
-Thời hạn mới rõ ràng.
-Bằng chứng được cập nhật theo quy trình.
+Need still exists.
+Beneficiary and scope remain accurate.
+Current role remains appropriate.
+Approver holds authority.
+New duration is explicit.
+Evidence is updated per procedure.
 ~~~
 
-Không dùng một phê duyệt cũ mãi mãi cho các lần gia hạn tiếp theo.
+Do not reuse one old approval forever for subsequent extensions.
 
-### 13.3. Kết thúc một grant khác với đóng toàn bộ account
+### 13.3. Ending one grant differs from closing an entire account
 
-Trong ví dụ, khi công việc T-A kết thúc, có thể chỉ cần thu hồi role/phạm vi của đợt đó. Nếu U-81 còn nhiệm vụ khác, account và quyền khác cần được xử lý theo policy tương ứng.
+In the example, when T-A work concludes, only the role/scope for that engagement may need revocation. If U-81 holds other duties, other accounts and permissions must follow corresponding policies.
 
-Ngược lại, khi tài khoản phải kết thúc toàn cục, chỉ gỡ một role của reports-portal chưa đủ. Cần quy trình deprovisioning bao quát những ứng dụng, phiên, credential và quan hệ có liên quan.
+Conversely, when an account must terminate globally, removing one role in `reports-portal` is insufficient. Deprovisioning must span relevant apps, sessions, credentials, and relationships.
 
-Manual provisioning tốt để lại đủ định danh và nguồn cấp để người thực hiện deprovisioning biết cần thu hồi cái gì.
+Good manual provisioning leaves behind sufficient identifiers and grant sources so deprovisioning operators know precisely what to revoke.
 
-### 13.4. Rà soát cần có chủ sở hữu
+### 13.4. Reviews need an owner
 
-Người bảo trợ hoặc owner có thể thay đổi vị trí hoặc rời tổ chức. Quy trình nên xác định cách chuyển trách nhiệm và xử lý khi không còn owner hợp lệ.
+Sponsors or owners can change positions or leave the organization. Processes should define how accountability transfers and how to handle missing valid owners.
 
-Một danh sách account “có người theo dõi” chỉ hữu ích khi người đó còn được giao trách nhiệm và có cơ chế hành động khi nhu cầu kết thúc.
+An account list "with a watcher" is useful only when that person remains accountable and has a mechanism to act when the need ends.
 
-## 14. Audit và hồ sơ hoàn tất
+## 14. Audits and completion records
 
-Một hồ sơ công việc có thể ghi:
+A work record might capture:
 
 ~~~text
-requestId và revision
+requestId and revision
 beneficiaryId
 application/environment/tenant
-approvedRole và resourceScope
+approvedRole and resourceScope
 approvalReference
 approverId
 executorId
-verifierId nếu có
+verifierId if any
 targetAccountId
-membershipId/grantId đã tác động
-thời điểm bắt đầu/kết thúc thao tác
+affected membershipId/grantId
+operation start/end timestamps
 validFrom/validUntil
 readbackResult
 effectiveAccessVerification
-partialFailure hoặc remediationReference
+partialFailure or remediationReference
 reviewOwner
 outcome
 ~~~
 
-Các trường cần phù hợp quy trình thật; không bắt người vận hành chép dữ liệu không phục vụ xác minh hoặc truy vết.
+Fields should fit real workflows; do not force operators to copy data that serves neither verification nor traceability.
 
-Bằng chứng nên cho phép trả lời:
-
-~~~text
-Ai yêu cầu và ai cho phép?
-Cho tài khoản nào, ở hệ thống/tenant nào?
-Quyền gì và trong bao lâu?
-Ai thực hiện thao tác gì?
-Hệ thống đích thực sự lưu gì?
-Đã kiểm tra giới hạn nào?
-Ai chịu trách nhiệm kết thúc?
-~~~
-
-Không coi comment do executor tự viết là bằng chứng duy nhất rằng trạng thái backend đúng. Khi công cụ có audit hoặc ID giao dịch, nên liên kết những bằng chứng đó.
-
-Ảnh chụp có thể hỗ trợ ở công cụ không có xuất trạng thái tốt, nhưng cần che secret và thông tin ngoài phạm vi. Tên file ảnh hay timestamp không tự chứng minh nội dung không bị thay đổi; mức bằng chứng cần phù hợp yêu cầu của tổ chức.
-
-## 15. Giới hạn của quy trình thủ công và cách cải thiện
-
-### 15.1. Những điểm dễ sai khi khối lượng tăng
-
-- Chọn nhầm tenant hoặc account tên gần giống.
-- Quên một ứng dụng hoặc bước cấp/thu hồi.
-- Sao chép quyền đồng nghiệp có ngoại lệ.
-- Gia hạn mà không xem lại nhu cầu.
-- Đóng ticket trước khi quyền có hiệu lực đúng.
-- Để quyền tạm thời tồn tại lâu sau ngày kết thúc.
-- Thực hiện trùng do nhiều người cùng xử lý.
-
-Thêm nhiều thao tác chép tay không tự làm quy trình an toàn hơn. Các trường và bước kiểm tra cần có mục đích rõ ràng.
-
-### 15.2. Tự động hóa phần lặp lại nhưng giữ rõ thẩm quyền
-
-Có thể cải thiện dần bằng:
+Evidence should answer:
 
 ~~~text
-Danh mục role đã quản lý.
-Mẫu yêu cầu theo loại nhu cầu.
-Kiểm tra bắt buộc về beneficiary/tenant/time window.
-Ràng buộc phê duyệt với revision.
-Công cụ hiển thị diff trước khi apply.
-Readback có cấu trúc.
-Theo dõi expiry và lỗi tồn đọng.
-Đối soát định kỳ giữa yêu cầu và trạng thái đích.
+Who requested and who authorized it?
+For which account, in which system/tenant?
+What permissions and for how long?
+Who performed which actions?
+What does the target system actually store?
+Which boundaries were tested?
+Who is accountable for termination?
 ~~~
 
-Một thao tác chạy bằng script vẫn cần quyền phù hợp và phạm vi được phép. Tự động hóa không tự tạo ra nguồn có thẩm quyền hoặc làm yêu cầu mơ hồ trở nên đúng.
+Do not treat self-written executor comments as sole proof that backend state is right. When tools produce audit logs or transaction IDs, link that evidence.
 
-Khi chuyển sang provisioning tự động, có thể dùng quy trình thủ công đã chuẩn hóa để xác định dữ liệu đầu vào, policy, điều kiện thành công và cách khắc phục. Không chỉ tự động lặp lại các thao tác bấm vốn đang cấp quá quyền.
+Screenshots can assist with tools lacking good state exports, provided secrets and out-of-scope data are redacted. Image filenames or timestamps do not by themselves prove contents are unaltered; evidence rigor must meet organizational requirements.
 
-### 15.3. Đo chất lượng thay vì chỉ đếm ticket đóng
+## 15. Limits of manual processes and how to improve
 
-Các chỉ số có thể gồm:
+### 15.1. Common failure points as volume grows
 
-| Chỉ số | Câu hỏi vận hành |
+- Picking the wrong tenant or a similarly named account.
+- Forgetting an application or a grant/revocation step.
+- Copying a colleague's permissions containing exceptions.
+- Renewing without reviewing need.
+- Closing tickets before permissions take proper effect.
+- Leaving temporary access active long past end dates.
+- Duplicate execution by multiple handlers.
+
+Adding more manual copy-paste steps does not make a process safer. Fields and checks must serve clear purposes.
+
+### 15.2. Automating repetitive parts while preserving clear authority
+
+Incremental improvements include:
+
+~~~text
+Managed role catalog.
+Request templates by need type.
+Mandatory checks on beneficiary/tenant/time window.
+Binding approvals to revisions.
+Tools displaying diffs before apply.
+Structured readbacks.
+Tracking expirations and backlogged errors.
+Periodic reconciliation between requests and target state.
+~~~
+
+Scripted actions still require proper permissions and permitted scope. Automation does not conjure authoritative sources or make vague requests accurate.
+
+When transitioning to automated provisioning, standardized manual workflows help define inputs, policies, success conditions, and remediation. Do not merely automate repetitive clicks that were already over-provisioning.
+
+### 15.3. Measuring quality instead of counting closed tickets
+
+Metrics might include:
+
+| Metric | Operational question |
 | --- | --- |
-| Thời gian từ yêu cầu hợp lệ đến quyền được xác minh | Người dùng nhận đúng truy cập nhanh đến đâu? |
-| Tỷ lệ phải làm lại | Mức độ lỗi danh tính, scope hoặc thao tác là gì? |
-| Sai lệch sau đối soát | Trạng thái thực tế có khớp phê duyệt không? |
-| Quyền quá hạn chưa thu hồi | Chu trình kết thúc quyền có hoạt động không? |
-| Lỗi từng phần chưa xử lý | Có account/grant đang ở trạng thái không rõ không? |
-| Tỷ lệ quyền cấp ngoài mẫu | Có nhiều ngoại lệ cần xem lại thiết kế role không? |
+| Time from valid request to verified access | How fast do users receive accurate access? |
+| Rework rate | What is the rate of identity, scope, or execution mistakes? |
+| Drift found on reconciliation | Does actual state match approvals? |
+| Overdue unrevoked permissions | Is the access-termination cycle working? |
+| Unresolved partial failures | Are accounts/grants left in unknown states? |
+| Rate of out-of-template grants | Are many exceptions signaling a need to revisit role design? |
 
-Một ticket đóng nhanh nhưng quyền sai hoặc không được thu hồi đúng hạn không phải kết quả tốt.
+A ticket closed quickly with wrong permissions or unrevoked expiry is not a good outcome.
 
-## 16. Tình huống kiểm thử và diễn tập
+## 16. Testing and rehearsal scenarios
 
-Có thể diễn tập trên môi trường hoặc tài nguyên kiểm thử được phép:
+Rehearsals can run in permitted test environments or resources:
 
-| Tình huống | Kỳ vọng theo quy trình minh họa |
+| Scenario | Expectation under illustrative process |
 | --- | --- |
-| Ticket đủ thông tin, phê duyệt đúng scope | Được tiếp tục thực hiện và xác minh |
-| Beneficiary chỉ có tên/email nhập nhằng | Chưa cấp phần phụ thuộc định danh |
-| Chọn nhầm environment hoặc tenant | Bị phát hiện trước apply hoặc chuyển khắc phục nếu đã áp dụng |
-| Executor được tạo user nhưng không được gán role | Không thực hiện phần vượt quyền |
-| Request sửa resource scope sau phê duyệt | Không dùng phê duyệt snapshot cũ |
-| Role catalog đổi quyền sau phê duyệt | Review theo policy trước thực hiện |
-| Approver là beneficiary trong tình huống yêu cầu tách trách nhiệm | Bị chặn |
-| Approval đã hết hạn | Không được áp dụng |
-| validFrom ở tương lai | Có thể chuẩn bị nếu được phép, chưa bật quyền sớm |
-| Account đích đã tồn tại | Không tạo trùng chỉ vì ticket gọi là “new user” |
-| Lệnh tạo account timeout | Tra trạng thái trước retry |
-| Account tạo thành công, membership thất bại | Ghi lỗi từng phần, không báo hoàn tất |
-| Grant mới không có expiry backend | Không tuyên bố tự thu hồi theo ngày trong ticket |
-| Có quyền export từ một nguồn cũ | Không đánh dấu đạt acceptance cấm export |
-| Activation chưa hoàn tất | Giữ trạng thái chờ theo gate đã định nghĩa |
-| Ảnh chụp có token kích hoạt | Không lưu như bằng chứng thông thường |
-| Rollback một grant trong T-A | Không làm mất quyền hợp lệ ở tenant khác |
-| Quyền được gia hạn | Có nhu cầu và phê duyệt phù hợp cho thời hạn mới |
-| Grant đã tới ngày kết thúc | Cơ chế thực thi/thu hồi được kiểm tra theo hợp đồng |
-| Có thay đổi đồng thời ngoài ticket | Không ghi đè hoặc gỡ quyền không thuộc phạm vi |
+| Complete ticket, approval matches scope | Proceeds to execution and verification |
+| Beneficiary has only ambiguous name/email | Identity-dependent grants withheld |
+| Wrong environment or tenant selected | Caught before apply or routed to remediation if applied |
+| Executor allowed to create users but not assign roles | Over-privileged portion not executed |
+| Request edits resource scope post-approval | Old snapshot approval not used |
+| Role catalog changes permissions post-approval | Reviewed per policy before execution |
+| Approver is beneficiary when separation of duties applies | Blocked |
+| Approval expired | Not applied |
+| `validFrom` in the future | Can prepare if allowed, permissions not turned on early |
+| Target account already exists | No duplicate created merely because ticket says "new user" |
+| Create account command times out | State checked before retry |
+| Account succeeds, membership fails | Partial failure recorded, not marked complete |
+| New grant lacks backend expiry | Does not claim auto-revocation from ticket date |
+| Export permission exists from an old source | Negative acceptance forbidding export not marked passed |
+| Activation incomplete | Remains in waiting state per defined gate |
+| Screenshot contains activation token | Not stored as routine evidence |
+| Rollback a grant in T-A | Does not drop valid permissions in other tenants |
+| Permission renewed | Valid need and approval exist for new duration |
+| Grant reaches end date | Enforcement/revocation mechanism tested per contract |
+| Concurrent out-of-band change outside ticket | Does not overwrite or remove out-of-scope permissions |
 
-Với helper Java, các test cần có:
+For the Java helper, tests should cover:
 
-1. Snapshot giống hoàn toàn thì qua bước ràng buộc.
-2. Đổi beneficiary, tenant, môi trường, role, resource hoặc thời hạn thì không khớp.
-3. Tại đúng thời điểm hết hạn approval, helper từ chối.
-4. Tại đúng thời điểm hết hạn grant, helper từ chối.
-5. Sửa tập resource từ bên ngoài không làm thay đổi snapshot đã sao chép.
-6. Role catalog revision khác bị xử lý theo rule của ví dụ.
-7. Quy tắc approver khác executor/beneficiary được áp dụng.
+1. Exact matching snapshot passes binding checks.
+2. Changing beneficiary, tenant, environment, role, resource, or duration fails match.
+3. At exact approval expiry time, helper rejects.
+4. At exact grant expiry time, helper rejects.
+5. Mutating external resource sets does not alter the copied snapshot.
+6. Different role catalog revisions are handled per the example rule.
+7. Approver distinct from executor/beneficiary rule is enforced.
 
-Cần kiểm tra tích hợp riêng cho quyền executor, kho approval, thao tác đích, readback và hiệu lực grant. Một helper kiểm tra snapshot đạt không chứng minh toàn bộ provisioning thành công.
+Integration tests are still needed for executor permissions, approval stores, target operations, readbacks, and grant effectiveness. Passing a snapshot-check helper does not prove end-to-end provisioning succeeds.
 
-Những test trên là nội dung hướng dẫn, không phải báo cáo rằng ví dụ đã được chạy trên một hệ thống IAM thật.
+These tests are guidance content, not a report that the example was executed against a real IAM system.
 
-## 17. Bài tập vận dụng
+## 17. Applied exercise
 
-Một doanh nghiệp cần cấp quyền cho ba loại người dùng:
+An enterprise needs to grant access for three user types:
 
 ~~~text
-Nhân viên mới:
-    Tài khoản công ty và truy cập ứng dụng theo công việc.
+New employee:
+    Corporate account and job-based application access.
 
-Cộng tác viên:
-    Truy cập giới hạn một tenant và có ngày kết thúc.
+Collaborator:
+    Access restricted to one tenant with an end date.
 
-Quản trị viên tạm thời:
-    Quyền đặc biệt cho một thay đổi được phê duyệt.
+Temporary administrator:
+    Special access for an approved change.
 ~~~
 
-Hãy thiết kế một runbook manual provisioning cho từng loại, xác định:
+Design a manual provisioning runbook for each type, specifying:
 
-- Ai xác nhận danh tính và nhu cầu?
-- Đối tượng nào cần tạo mới, đối tượng nào chỉ cần liên kết?
-- Ai được phê duyệt và ai được thực hiện?
-- Scope và thời hạn nào phải được ràng buộc với phê duyệt?
-- Có group hoặc quyền kế thừa nào cần kiểm tra?
-- Credential được thiết lập và bàn giao bằng luồng nào?
-- Kết quả đọc lại và kiểm tra âm là gì?
-- Nếu chỉ một phần thao tác thành công, khắc phục thế nào?
-- Cơ chế nào chặn hoặc thu hồi quyền khi kết thúc?
-- Hồ sơ nào giúp người vận hành sau biết chính xác cần thu hồi gì?
+- Who verifies identity and need?
+- Which objects must be created anew, and which only linked?
+- Who approves and who executes?
+- Which scope and duration must bind to the approval?
+- Are there groups or inherited permissions to check?
+- Through which flow are credentials set up and delivered?
+- What are the readback outcomes and negative checks?
+- If only part of the operation succeeds, how is it remediated?
+- Which mechanism blocks or revokes access at termination?
+- Which records tell later operators precisely what to revoke?
 
-Một quy trình hoàn chỉnh phải nối được **nhu cầu hợp lệ**, **phê duyệt có phạm vi**, **thao tác đúng thẩm quyền**, **quyền thực tế đã xác minh** và **trách nhiệm kết thúc truy cập**.
+A complete process must connect **valid need**, **scoped approval**, **authorized execution**, **verified effective access**, and **termination accountability**.

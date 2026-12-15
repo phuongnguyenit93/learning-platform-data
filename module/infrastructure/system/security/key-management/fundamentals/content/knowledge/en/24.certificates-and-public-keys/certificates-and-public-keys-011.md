@@ -1,195 +1,195 @@
 # OCSP
 
-Khi một máy chủ trình bày chứng thư TLS, trình duyệt cần xác định chứng thư đó có được một CA tin cậy phát hành và còn được phép sử dụng hay không. Chữ ký của CA, thời hạn hiệu lực và tên miền trong chứng thư là những phần quan trọng, nhưng chúng chưa trả lời được một câu hỏi khác: **CA có thu hồi chứng thư này trước ngày hết hạn hay chưa?**
+When a server presents a TLS certificate, the browser must determine whether that certificate was issued by a trusted CA and is still permitted for use. The CA's signature, validity period, and domain name in the certificate are vital pieces, yet they do not answer another question: **Has the CA revoked this certificate prior to its expiration date?**
 
-OCSP (Online Certificate Status Protocol) là giao thức cho phép bên kiểm tra hỏi dịch vụ của CA về trạng thái thu hồi của một chứng thư X.509. OCSP kết nối trực tiếp việc phát hành, sử dụng và thu hồi chứng thư với hoạt động quản lý khóa: CA phải duy trì dữ liệu trạng thái chính xác, bảo vệ khóa ký phản hồi và cung cấp phản hồi đủ mới để bên nhận có thể tin cậy.
+OCSP (Online Certificate Status Protocol) is a protocol enabling a verifier to query a CA's service regarding the revocation status of an X.509 certificate. OCSP directly connects certificate issuance, usage, and revocation to key management operations: the CA must maintain accurate status data, protect response-signing keys, and provide responses fresh enough for recipients to trust.
 
-## 1. OCSP giải quyết vấn đề gì?
+## 1. What Problem Does OCSP Solve?
 
-Một chứng thư có thể vẫn nằm trong thời hạn `Not Before` và `Not After` nhưng không còn an toàn để sử dụng. Ví dụ:
+A certificate may still lie within its `Not Before` and `Not After` window yet no longer be safe to use. For example:
 
-- Khóa riêng tương ứng với chứng thư máy chủ bị lộ.
-- Máy chủ hoặc thiết bị được cấp chứng thư đã ngừng thuộc quyền quản lý của tổ chức.
-- Chứng thư được cấp nhầm hoặc thông tin định danh trong chứng thư không còn đúng.
-- CA phát hiện một sự cố khiến chứng thư cần bị thu hồi trước hạn.
+- The private key corresponding to a server certificate is exposed.
+- A server or device issued a certificate is no longer under the organization's control.
+- The certificate was issued in error, or identifying information in the certificate is no longer accurate.
+- The CA detects an incident requiring the certificate to be revoked before expiration.
 
-CA ghi nhận quyết định thu hồi và công bố trạng thái để các bên phụ thuộc vào chứng thư có thể kiểm tra. Nếu không có cơ chế kiểm tra, một bên có thể tiếp tục chấp nhận chứng thư đã bị thu hồi cho đến ngày hết hạn.
+The CA records the revocation decision and publishes status so parties relying on the certificate can check it. Without a checking mechanism, a party might continue accepting a revoked certificate until its expiration date.
 
-Trước OCSP, một cách phổ biến là tải **CRL (Certificate Revocation List)**, tức danh sách chứng thư đã bị thu hồi. OCSP cho phép hỏi trạng thái của một chứng thư cụ thể theo nhu cầu. Vì vậy, bên kiểm tra thường không phải tải toàn bộ danh sách thu hồi lớn chỉ để kiểm tra một chứng thư.
+Before OCSP, a common method was downloading a **CRL (Certificate Revocation List)**, i.e., a list of revoked certificates. OCSP allows querying the status of a specific certificate on demand. Thus, a verifier usually does not have to download an entire large revocation list just to check one certificate.
 
-OCSP chỉ cung cấp thông tin về trạng thái thu hồi. Nó **không thay thế** các bước xác minh chứng thư khác như xây dựng chuỗi tin cậy, kiểm tra chữ ký, thời hạn, mục đích sử dụng, tên máy chủ và chính sách của bên nhận.
+OCSP only provides revocation status information. It **does not replace** other certificate verification steps such as building a trust chain, checking signatures, validity, intended usage, hostname, and recipient policy.
 
-## 2. Các thành phần tham gia
+## 2. Participants
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Certificate holder | Máy chủ, người dùng hoặc thiết bị sở hữu chứng thư cần được kiểm tra. |
-| OCSP client | Trình duyệt, thư viện TLS, hệ điều hành hoặc ứng dụng gửi yêu cầu OCSP. |
-| OCSP responder | Dịch vụ nhận yêu cầu và trả về trạng thái chứng thư. Responder có thể do CA vận hành hoặc được CA ủy quyền. |
-| Issuing CA | CA đã phát hành chứng thư; chịu trách nhiệm về trạng thái thu hồi và việc ủy quyền responder. |
-| Relying party | Bên dựa vào chứng thư để thiết lập kết nối hoặc xác thực danh tính. Trong nhiều trường hợp, đây cũng là OCSP client. |
+| Certificate holder | Server, user, or device owning the certificate to be checked. |
+| OCSP client | Browser, TLS library, operating system, or application sending an OCSP request. |
+| OCSP responder | Service receiving requests and returning certificate status. The responder may be operated by the CA or delegated by the CA. |
+| Issuing CA | CA that issued the certificate; responsible for revocation status and authorizing responders. |
+| Relying party | Party relying on the certificate to establish a connection or authenticate an identity. In many cases, this is also the OCSP client. |
 
-Chứng thư X.509 thường chứa phần mở rộng **Authority Information Access (AIA)**. Trong AIA có thể có một URI với phương thức truy cập OCSP (`id-ad-ocsp`). OCSP client đọc URI này để biết nơi gửi yêu cầu. Không phải chứng thư nào cũng có AIA OCSP; ứng dụng cần xử lý theo chính sách của mình khi thông tin này vắng mặt.
+X.509 certificates often contain the **Authority Information Access (AIA)** extension. Within AIA, there may be a URI with the OCSP access method (`id-ad-ocsp`). The OCSP client reads this URI to know where to send requests. Not every certificate contains an OCSP AIA; applications must handle its absence according to policy.
 
-Yêu cầu OCSP nhận diện chứng thư bằng `CertID`. Thông tin này bao gồm thuật toán băm, giá trị băm tên issuer, giá trị băm khóa issuer và số sê-ri của chứng thư. Việc ghép issuer với số sê-ri giúp responder xác định đúng chứng thư cần tra cứu, kể cả khi các CA khác nhau có thể phát hành chứng thư với cùng số sê-ri.
+An OCSP request identifies a certificate by `CertID`. This information consists of a hash algorithm, hash of the issuer's name, hash of the issuer's key, and the certificate's serial number. Pairing issuer with serial number helps the responder locate the exact certificate to query, even when different CAs might issue certificates with identical serial numbers.
 
-## 3. Luồng kiểm tra OCSP
+## 3. OCSP Verification Flow
 
-Một luồng kiểm tra trực tiếp thường diễn ra như sau:
+A direct verification flow typically proceeds as follows:
 
 ```mermaid
 sequenceDiagram
     participant C as OCSP client
-    participant S as Máy chủ đích
+    participant S as Target server
     participant R as OCSP responder
     participant CA as Issuing CA
-    S-->>C: Gửi chứng thư X.509
-    C->>C: Đọc AIA và tạo CertID
-    C->>R: OCSPRequest cho CertID
-    R->>CA: Tra cứu dữ liệu trạng thái đã được CA quản lý
-    CA-->>R: Trạng thái thu hồi mới nhất
-    R-->>C: OCSPResponse có chữ ký
-    C->>C: Xác minh chữ ký, responder, CertID và thời gian
-    C->>S: Tiếp tục hoặc từ chối xác thực theo chính sách
+    S-->>C: Send X.509 certificate
+    C->>C: Read AIA and construct CertID
+    C->>R: OCSPRequest for CertID
+    R->>CA: Look up CA-managed status data
+    CA-->>R: Latest revocation status
+    R-->>C: Signed OCSPResponse
+    C->>C: Verify signature, responder, CertID, and timestamps
+    C->>S: Proceed with or reject authentication per policy
 ```
 
-Các bước chính:
+Key steps:
 
-1. Máy chủ gửi chứng thư trong quá trình bắt tay TLS hoặc trong một quy trình xác thực khác.
-2. Client đọc AIA để tìm OCSP responder, rồi tạo yêu cầu chứa `CertID` của chứng thư cần kiểm tra.
-3. Client gửi yêu cầu bằng HTTP GET hoặc HTTP POST. Với POST, nội dung thường là dữ liệu ASN.1 DER và kiểu nội dung `application/ocsp-request`.
-4. Responder tra cứu trạng thái và tạo `OCSPResponse`. Phản hồi thường được ký số; kiểu nội dung HTTP tương ứng là `application/ocsp-response`.
-5. Client xác minh phản hồi: chữ ký, danh tính và quyền của responder, `CertID`, trạng thái chứng thư và khoảng thời gian hiệu lực của thông tin.
-6. Client áp dụng chính sách để quyết định tiếp tục hay từ chối xác thực.
+1. The server sends its certificate during a TLS handshake or another authentication flow.
+2. The client reads AIA to locate the OCSP responder, then constructs a request containing the `CertID` of the certificate to check.
+3. The client sends the request using HTTP GET or HTTP POST. For POST, the body is typically ASN.1 DER data with content type `application/ocsp-request`.
+4. The responder looks up status and generates an `OCSPResponse`. The response is usually digitally signed; the corresponding HTTP content type is `application/ocsp-response`.
+5. The client verifies the response: signature, responder identity and authorization, `CertID`, certificate status, and information validity window.
+6. The client applies policy to decide whether to continue or reject authentication.
 
-Chữ ký số của phản hồi là yếu tố bảo vệ tính toàn vẹn và nguồn gốc dữ liệu. Việc truyền OCSP qua HTTPS có thể bổ sung bảo vệ đường truyền và quyền riêng tư, nhưng client vẫn phải xác minh chữ ký phản hồi theo quy tắc OCSP; chỉ dựa vào TLS của kết nối đến responder là chưa đủ.
+The response's digital signature protects data integrity and provenance. Transporting OCSP over HTTPS can add transport protection and privacy, yet the client must still verify the response signature under OCSP rules; relying solely on TLS of the connection to the responder is insufficient.
 
-## 4. Phân biệt trạng thái phản hồi và trạng thái chứng thư
+## 4. Distinguishing Response Status from Certificate Status
 
-OCSP có hai lớp trạng thái rất dễ bị nhầm lẫn.
+OCSP has two status layers that are easily confused.
 
-**Lớp thứ nhất là trạng thái xử lý yêu cầu (`OCSPResponseStatus`).** Nó cho biết responder có xử lý được thông điệp hay không.
+**The first layer is the request processing status (`OCSPResponseStatus`).** It indicates whether the responder could process the message.
 
-| Trạng thái giao thức | Ý nghĩa |
+| Protocol Status | Meaning |
 |---|---|
-| `successful` | Responder tạo được phản hồi OCSP. Client cần đọc tiếp trạng thái chứng thư bên trong. |
-| `malformedRequest` | Yêu cầu không đúng định dạng. |
-| `internalError` | Responder gặp lỗi nội bộ. |
-| `tryLater` | Responder đề nghị client thử lại sau. |
-| `sigRequired` | Responder yêu cầu yêu cầu phải có chữ ký. |
-| `unauthorized` | Responder không được phép xử lý yêu cầu đó. |
+| `successful` | Responder generated an OCSP response. Client must proceed to read the certificate status inside. |
+| `malformedRequest` | Request was malformed. |
+| `internalError` | Responder encountered an internal error. |
+| `tryLater` | Responder asks the client to try again later. |
+| `sigRequired` | Responder requires requests to be signed. |
+| `unauthorized` | Responder is not authorized to process that request. |
 
-**Lớp thứ hai là trạng thái chứng thư (`CertStatus`)**, xuất hiện trong một phản hồi xử lý thành công.
+**The second layer is the certificate status (`CertStatus`)**, which appears inside a successfully processed response.
 
-| Trạng thái chứng thư | Ý nghĩa và cách hiểu |
+| Certificate Status | Meaning and Interpretation |
 |---|---|
-| `good` | Responder không ghi nhận chứng thư đã bị thu hồi tại thời điểm trạng thái được xác định. Điều này không chứng minh chứng thư hợp lệ về mọi mặt, cũng không tự chứng minh chứng thư đã được phát hành đúng hoặc chuỗi tin cậy đáng tin cậy. |
-| `revoked` | Chứng thư đã bị thu hồi. Phản hồi có thể nêu thời điểm thu hồi và lý do thu hồi. Client cần từ chối chứng thư theo chính sách áp dụng. |
-| `unknown` | Responder không có đủ thông tin để xác định trạng thái của chứng thư. Không được diễn giải `unknown` thành `good`. |
+| `good` | Responder has no record that the certificate was revoked at the time status was determined. This does not prove the certificate is valid in every aspect, nor does it by itself prove the certificate was properly issued or that its trust chain is trustworthy. |
+| `revoked` | The certificate has been revoked. The response may state the revocation time and reason. The client must reject the certificate per applicable policy. |
+| `unknown` | Responder lacks sufficient information to determine that certificate's status. Do not interpret `unknown` as `good`. |
 
-Ví dụ, `OCSPResponseStatus=successful` chỉ có nghĩa là responder trả lời được yêu cầu. Nếu `CertStatus=revoked`, chứng thư vẫn bị thu hồi. Ngược lại, lỗi `tryLater` là lỗi xử lý yêu cầu, không phải kết luận rằng chứng thư đã bị thu hồi.
+For example, `OCSPResponseStatus=successful` merely means the responder answered the request. If `CertStatus=revoked`, the certificate is still revoked. Conversely, a `tryLater` error is a request-processing failure, not a conclusion that the certificate has been revoked.
 
-Một số lý do thu hồi thường gặp gồm `keyCompromise` (khóa riêng bị lộ), `cACompromise` (khóa CA bị lộ), `superseded` (được thay thế bởi chứng thư khác), `cessationOfOperation` (ngừng hoạt động) và `certificateHold` (tạm đình chỉ). Lý do thu hồi giúp hệ thống quản trị hiểu sự kiện và xử lý theo quy trình ứng phó tương ứng.
+Common revocation reasons include `keyCompromise` (private key exposed), `cACompromise` (CA key exposed), `superseded` (replaced by another certificate), `cessationOfOperation` (ceased operation), and `certificateHold` (temporarily suspended). Revocation reasons help governance systems understand the event and follow the corresponding response workflow.
 
-## 5. Chữ ký phản hồi và độ tin cậy của responder
+## 5. Response Signatures and Responder Trustworthiness
 
-OCSP response không chỉ là một chuỗi văn bản thông báo `good` hoặc `revoked`. Phản hồi cơ bản (`BasicOCSPResponse`) chứa dữ liệu trạng thái, thuật toán chữ ký, chữ ký số và có thể kèm chứng thư của responder. Phần dữ liệu trạng thái xác định responder, chứng thư được tra cứu, trạng thái và các mốc thời gian liên quan.
+An OCSP response is not simply a text string saying `good` or `revoked`. A basic response (`BasicOCSPResponse`) contains status data, signature algorithm, digital signature, and optionally the responder's certificate. The status data identifies the responder, queried certificate, status, and relevant timestamps.
 
-Có hai mô hình ký phản hồi phổ biến:
+Two common response-signing models exist:
 
-- **CA trực tiếp ký phản hồi:** khóa ký của CA được dùng để ký dữ liệu OCSP. Mô hình này đơn giản về quan hệ tin cậy nhưng làm tăng số hoạt động phải thực hiện bằng khóa CA.
-- **Responder được ủy quyền ký phản hồi:** CA cấp một chứng thư riêng cho OCSP responder. Chứng thư này phải cho phép mục đích ký OCSP, thường được biểu thị bằng Extended Key Usage `id-kp-OCSPSigning`. Client xác minh chứng thư responder và chữ ký phản hồi theo quy tắc OCSP, đồng thời kiểm tra responder được CA phát hành chứng thư gốc ủy quyền phù hợp.
+- **CA directly signs responses:** the CA's signing key is used to sign OCSP data. This model simplifies trust relationships but increases the number of operations performed with the CA key.
+- **Delegated responder signs responses:** the CA issues a dedicated certificate to the OCSP responder. This certificate must permit OCSP signing, typically expressed by the Extended Key Usage `id-kp-OCSPSigning`. The client verifies the responder certificate and response signature per OCSP rules, and checks that the responder is properly authorized by the issuing CA.
 
-Với responder được ủy quyền, khóa ký OCSP nên được tách khỏi khóa CA gốc. Tổ chức có thể đặt khóa này trong HSM hoặc dịch vụ KMS có khả năng ký phù hợp, giới hạn quyền gọi thao tác ký, ghi log người hoặc dịch vụ yêu cầu ký và giám sát bất thường. Việc tách khóa giúp giảm số nơi và số quy trình cần sử dụng khóa CA có mức ảnh hưởng rất lớn.
+With a delegated responder, the OCSP signing key should be separated from the root CA key. Organizations can place this key in an HSM or a KMS service with appropriate signing capabilities, restrict permissions to invoke signing operations, log users or services requesting signatures, and monitor anomalies. Separating keys reduces the number of places and processes requiring the high-impact CA key.
 
-Một số chứng thư responder có thể chứa phần mở rộng `id-pkix-ocsp-nocheck`. Phần mở rộng này cho biết client không cần thực hiện kiểm tra thu hồi đối với chính chứng thư responder theo cơ chế được quy định, nhằm tránh vòng lặp kiểm tra trạng thái. Đây là lựa chọn triển khai cần được cân nhắc trong chính sách PKI; nó không loại bỏ yêu cầu xác minh chữ ký và quyền ký OCSP của responder.
+Some responder certificates may contain the `id-pkix-ocsp-nocheck` extension. This extension indicates that clients do not need to check revocation on the responder certificate itself via the specified mechanism, avoiding status-checking loops. This is an implementation choice to weigh in PKI policy; it does not remove the requirement to verify the responder's signature and OCSP signing authorization.
 
-Nếu khóa ký responder bị xâm phạm, kẻ tấn công có thể tạo phản hồi giả trong phạm vi khóa đó được tin cậy. Vì vậy, khóa responder cần có chủ sở hữu, mục đích sử dụng, thời hạn, quyền truy cập, quy trình xoay vòng, giám sát và kế hoạch ứng phó sự cố rõ ràng giống các khóa quan trọng khác.
+If a responder's signing key is compromised, an attacker can forge responses within the scope where that key is trusted. Therefore, responder keys need clear owners, usage purposes, validity periods, access permissions, rotation schedules, monitoring, and incident response plans just like other critical keys.
 
-## 6. Thời gian hiệu lực, cache và nonce
+## 6. Validity Windows, Caching, and Nonce
 
-Trạng thái thu hồi thay đổi theo thời gian. Một phản hồi OCSP cần mang đủ thông tin thời gian để client đánh giá dữ liệu có còn mới hay không.
+Revocation status changes over time. An OCSP response must carry sufficient time information for clients to judge whether data is still fresh.
 
-| Trường thời gian | Ý nghĩa |
+| Time Field | Meaning |
 |---|---|
-| `producedAt` | Thời điểm responder tạo phản hồi. |
-| `thisUpdate` | Thời điểm trạng thái được xác định là đúng gần nhất. |
-| `nextUpdate` | Thời điểm dự kiến có thông tin trạng thái mới. Trường này có thể không xuất hiện; khi đó client phải áp dụng chính sách freshness của mình. |
+| `producedAt` | Timestamp when the responder generated the response. |
+| `thisUpdate` | Most recent timestamp at which the status was known to be correct. |
+| `nextUpdate` | Expected timestamp when new status information will be available. This field may be absent; in that case clients must apply their own freshness policy. |
 
-Client cần kiểm tra thời gian hệ thống, giới hạn độ lệch đồng hồ được chấp nhận và từ chối phản hồi quá cũ hoặc có mốc thời gian không hợp lý. Nếu client chấp nhận phản hồi cũ quá lâu, một chứng thư vừa bị thu hồi vẫn có thể được chấp nhận dựa trên trạng thái `good` trước đó.
+Clients must check system time, enforce acceptable clock skew limits, and reject responses that are too old or have unreasonable timestamps. If a client accepts overly stale responses, a recently revoked certificate might still be accepted based on a prior `good` status.
 
-OCSP responder và các thành phần trung gian có thể cache phản hồi để giảm tải. Cache phải tôn trọng `thisUpdate`, `nextUpdate` và chính sách freshness; không được kéo dài thời gian sử dụng vượt quá giới hạn mà client cho phép. Khi CA thu hồi chứng thư, dữ liệu trạng thái cần được cập nhật và các cache cần hết hạn hoặc được làm mới đủ nhanh theo mục tiêu vận hành.
+OCSP responders and intermediaries may cache responses to reduce load. Caching must respect `thisUpdate`, `nextUpdate`, and freshness policy; usage duration must not be extended beyond client-permitted limits. When a CA revokes a certificate, status data must be updated and caches must expire or refresh quickly enough to meet operational targets.
 
-OCSP có thể dùng phần mở rộng **nonce** để gắn yêu cầu với phản hồi tương ứng. Nonce giúp giảm nguy cơ kẻ tấn công phát lại một phản hồi cũ cho yêu cầu mới. Tuy nhiên, nonce làm giảm khả năng dùng chung cache vì mỗi yêu cầu có giá trị riêng; mức hỗ trợ cũng phụ thuộc vào client và responder. Do đó, cần cân nhắc giữa tính mới của phản hồi, khả năng tương thích và hiệu năng thay vì bật nonce một cách máy móc.
+OCSP can use the **nonce** extension to bind a request to its corresponding response. A nonce helps reduce the risk of an attacker replaying an old response for a new request. However, nonces reduce shared cacheability because each request carries a unique value; support also depends on clients and responders. Therefore, balance response freshness, compatibility, and performance rather than enabling nonces blindly.
 
-## 7. OCSP stapling
+## 7. OCSP Stapling
 
-Trong kiểm tra OCSP trực tiếp, mỗi client có thể phải liên hệ responder. Cách này tạo thêm độ trễ, tải cho responder và có thể tiết lộ cho CA biết client đang kiểm tra chứng thư nào. **OCSP stapling** giảm các vấn đề đó bằng cách để máy chủ lấy phản hồi OCSP đã ký trước, lưu trong thời gian phù hợp và gửi kèm phản hồi đó trong quá trình bắt tay TLS.
+In direct OCSP checking, every client may have to contact the responder. This adds latency, responder load, and can reveal to the CA which certificates clients are checking. **OCSP stapling** mitigates these issues by having the server fetch a signed OCSP response in advance, store it for an appropriate period, and attach that response during the TLS handshake.
 
 ```mermaid
 sequenceDiagram
-    participant S as Máy chủ TLS
+    participant S as TLS Server
     participant R as OCSP responder
-    participant C as Trình duyệt / client
-    S->>R: Lấy OCSP response đã ký
-    R-->>S: Phản hồi có thời hạn freshness
-    Note over S: Lưu cache và làm mới trước khi hết hạn
-    C->>S: Bắt đầu TLS handshake
-    S-->>C: Chứng thư và OCSP response được stapling
-    C->>C: Xác minh chữ ký và thời gian phản hồi
-    C->>S: Hoàn tất hoặc từ chối handshake
+    participant C as Browser / client
+    S->>R: Fetch signed OCSP response
+    R-->>S: Response with freshness window
+    Note over S: Cache and refresh before expiration
+    C->>S: Initiate TLS handshake
+    S-->>C: Certificate and stapled OCSP response
+    C->>C: Verify response signature and timestamps
+    C->>S: Complete or reject handshake
 ```
 
-Máy chủ không tự ký trạng thái. Nó chỉ chuyển tiếp phản hồi đã được OCSP responder ký, vì vậy client vẫn phải xác minh chữ ký và freshness như khi nhận phản hồi trực tiếp. Máy chủ cần tự động làm mới phản hồi trước khi hết hạn, theo dõi lỗi lấy phản hồi và cảnh báo khi phản hồi sắp hết hạn.
+The server does not sign the status itself. It only forwards the response already signed by the OCSP responder, so the client must still verify signature and freshness just as when receiving a direct response. The server must automatically refresh the response before expiration, monitor fetch failures, and alert when responses near expiry.
 
-Stapling giúp giảm số truy vấn trực tiếp từ client đến CA, cải thiện độ trễ và hạn chế việc CA quan sát từng lần client kiểm tra chứng thư. Nó cũng chuyển một phần trách nhiệm vận hành sang máy chủ TLS: nếu máy chủ không cập nhật phản hồi, nó có thể gửi trạng thái cũ hoặc không gửi được phản hồi.
+Stapling reduces direct queries from clients to the CA, improves latency, and limits the CA's visibility into individual client certificate checks. It also shifts part of the operational responsibility onto the TLS server: if the server fails to refresh responses, it may send stale status or omit the response altogether.
 
-Một số hệ thống hỗ trợ **TLS Feature `status_request`**, thường được gọi là *Must-Staple*, để yêu cầu client chỉ chấp nhận chứng thư khi máy chủ cung cấp OCSP response stapled hợp lệ. Cơ chế này có thể tăng mức bảo vệ trước tình huống không có phản hồi, nhưng cần xác nhận khả năng hỗ trợ của client và bảo đảm quy trình làm mới stapling ổn định. Nếu triển khai mà máy chủ thường xuyên thiếu phản hồi, kết nối hợp lệ có thể bị từ chối.
+Some systems support **TLS Feature `status_request`**, often called *Must-Staple*, to require clients to accept a certificate only when the server supplies a valid stapled OCSP response. This mechanism can strengthen protection against absent responses, yet client support must be confirmed and stapling refresh pipelines must be stable. If deployed while the server frequently lacks responses, legitimate connections can be rejected.
 
-## 8. OCSP và CRL khác nhau thế nào?
+## 8. How OCSP Differs from CRL
 
-| Tiêu chí | CRL | OCSP trực tiếp | OCSP stapling |
+| Criterion | CRL | Direct OCSP | OCSP Stapling |
 |---|---|---|---|
-| Dữ liệu nhận được | Danh sách nhiều chứng thư đã thu hồi | Trạng thái của chứng thư được hỏi | Phản hồi OCSP được máy chủ gửi kèm |
-| Cách phân phối | Client tải danh sách từ điểm phân phối CRL | Client gửi yêu cầu đến responder | Máy chủ TLS chủ động lấy và gửi phản hồi |
-| Tải mạng | Có thể lớn khi danh sách dài | Thường nhỏ cho mỗi truy vấn; tăng theo số client | Giảm truy vấn lặp lại từ từng client |
-| Độ mới | Phụ thuộc chu kỳ phát hành CRL và cache | Phụ thuộc thời gian cập nhật và freshness của phản hồi | Phụ thuộc chu kỳ làm mới của máy chủ và freshness của phản hồi |
-| Quyền riêng tư | Client tải danh sách, ít tiết lộ chứng thư đơn lẻ đang kiểm tra | Truy vấn có thể tiết lộ chứng thư client đang quan tâm | Giảm việc client liên hệ trực tiếp CA cho mỗi lần kiểm tra |
-| Vận hành | Phải phát hành, phân phối và cache danh sách | Phải duy trì responder sẵn sàng | Phải duy trì responder và tự động làm mới dữ liệu trên máy chủ |
+| Data received | List of many revoked certificates | Status of the queried certificate | OCSP response attached by the server |
+| Distribution method | Client downloads list from CRL distribution point | Client sends request to responder | TLS server proactively fetches and sends response |
+| Network load | Can be large when list grows | Usually small per query; scales with client count | Eliminates repeated queries from individual clients |
+| Freshness | Depends on CRL issuance cycle and cache | Depends on responder update time and response freshness | Depends on server refresh cycle and response freshness |
+| Privacy | Client downloads list, revealing less about individual checked certificates | Queries can reveal which certificate a client is interested in | Reduces clients contacting the CA directly on every check |
+| Operations | Must publish, distribute, and cache lists | Must keep responder highly available | Must maintain responder and automate server-side response refresh |
 
-Không có một lựa chọn phù hợp cho mọi hệ thống. CRL có thể thích hợp với môi trường cần phân phối danh sách theo lô hoặc khi client không hỗ trợ OCSP. OCSP phù hợp khi cần tra cứu từng chứng thư. Stapling thường hữu ích cho dịch vụ TLS có lưu lượng lớn và có khả năng quản lý phản hồi định kỳ. Một PKI có thể hỗ trợ nhiều cơ chế để phù hợp với các loại client khác nhau.
+No single choice fits every system. CRLs can suit environments requiring batch list distribution or when clients lack OCSP support. OCSP fits when per-certificate lookups are needed. Stapling is often useful for high-traffic TLS services capable of managing periodic response refreshes. A PKI can support multiple mechanisms to accommodate diverse client types.
 
-## 9. Xử lý lỗi và các rủi ro vận hành
+## 9. Error Handling and Operational Risks
 
-Không phải mọi lần kiểm tra OCSP đều nhận được một phản hồi hợp lệ. Responder có thể ngừng hoạt động, mạng có thể bị gián đoạn, phản hồi có thể quá hạn hoặc trạng thái có thể là `unknown`. Client và ứng dụng cần có chính sách rõ ràng cho từng tình huống.
+Not every OCSP check yields a valid response. Responders may go down, networks may break, responses may expire, or status may be `unknown`. Clients and applications need explicit policies for each scenario.
 
-Hai cách xử lý lỗi thường được nhắc đến là:
+Two common error-handling stances are:
 
-- **Soft-fail / fail-open:** nếu không thể lấy hoặc xác minh trạng thái OCSP, client vẫn có thể tiếp tục xác thực chứng thư. Cách này cải thiện khả năng sẵn sàng nhưng có nguy cơ chấp nhận chứng thư đã bị thu hồi trong thời gian responder gặp sự cố.
-- **Hard-fail / fail-closed:** nếu không có trạng thái đáng tin cậy, client từ chối chứng thư. Cách này giảm nguy cơ chấp nhận chứng thư bị thu hồi nhưng có thể làm gián đoạn kết nối khi responder hoặc mạng gặp sự cố.
+- **Soft-fail / fail-open:** if OCSP status cannot be retrieved or verified, the client still proceeds with certificate validation. This improves availability but risks accepting a revoked certificate during responder outages.
+- **Hard-fail / fail-closed:** without trustworthy status, the client rejects the certificate. This reduces the risk of accepting revoked certificates but can disrupt connectivity during responder or network outages.
 
-Chính sách phù hợp phụ thuộc mức độ nhạy cảm của dịch vụ, khả năng hỗ trợ của client và yêu cầu sẵn sàng. Hệ thống thanh toán, quản trị hạ tầng hoặc xác thực nội bộ có thể cần chính sách nghiêm ngặt hơn một website công khai. Dù chọn chính sách nào, `revoked`, `unknown`, lỗi giao thức, chữ ký sai và phản hồi quá hạn phải được phân biệt trong log và trong quyết định xác thực.
+The right policy depends on service sensitivity, client capabilities, and availability requirements. Payment systems, infrastructure administration, or internal authentication may need stricter policies than public websites. Whichever policy is chosen, `revoked`, `unknown`, protocol errors, invalid signatures, and expired responses must be distinguished in logs and validation decisions.
 
-Các rủi ro cần được quản lý gồm:
+Risks to manage include:
 
-1. **Responder không sẵn sàng:** theo dõi tỷ lệ lỗi, độ trễ, dung lượng và thời gian phục hồi; triển khai dự phòng khi cần.
-2. **Phản hồi quá cũ:** cảnh báo trước `nextUpdate`, tự động làm mới và đặt giới hạn tuổi tối đa cho dữ liệu cache.
-3. **Phát lại phản hồi cũ:** xác minh chữ ký, `CertID` và các mốc thời gian; cân nhắc nonce khi mô hình triển khai yêu cầu.
-4. **Khóa ký responder bị lộ:** bảo vệ khóa bằng HSM/KMS phù hợp, phân quyền tối thiểu, ghi audit, giới hạn tốc độ ký và có quy trình thu hồi chứng thư responder.
-5. **Lộ thông tin truy vấn:** cân nhắc OCSP stapling, chính sách log và bảo vệ dữ liệu truy vấn tại responder.
-6. **Sai lệch trạng thái giữa CA và responder:** bảo đảm sự kiện thu hồi được truyền đến hệ thống trạng thái đúng hạn, có kiểm tra đồng bộ và quy trình xử lý sự cố.
+1. **Responder unavailability:** monitor error rates, latency, capacity, and recovery time; deploy redundancy as needed.
+2. **Stale responses:** alert before `nextUpdate`, auto-refresh, and cap maximum cache age.
+3. **Replaying old responses:** verify signatures, `CertID`, and timestamps; consider nonces when deployment models require them.
+4. **Responder signing key exposure:** protect keys with appropriate HSM/KMS, least privilege, audit logging, signing rate limits, and responder certificate revocation procedures.
+5. **Query information leakage:** consider OCSP stapling, logging policies, and protecting query data at the responder.
+6. **Status divergence between CA and responder:** ensure revocation events propagate to the status system promptly, with sync checks and incident response procedures.
 
-Không nên xem một phản hồi `good` là bằng chứng duy nhất cho an toàn của kết nối. Client vẫn cần kiểm tra đầy đủ chuỗi chứng thư và các điều kiện xác thực khác. Tương tự, tổ chức vận hành PKI cần giám sát cả quy trình thu hồi ở CA lẫn dịch vụ OCSP để trạng thái được công bố đúng và kịp thời.
+A `good` response must not be viewed as the sole proof of connection security. Clients must still validate the full certificate chain and other authentication conditions. Likewise, PKI operators must monitor both CA revocation workflows and the OCSP service so status is published accurately and promptly.
 
-## 10. Thực hành kiểm tra bằng OpenSSL
+## 10. Practical Inspection with OpenSSL
 
-Giả sử có ba thông tin:
+Suppose you have three pieces of information:
 
-- `leaf.pem`: chứng thư cần kiểm tra.
-- `issuer.pem`: chứng thư CA đã phát hành `leaf.pem`.
-- `http://ocsp.example.test`: địa chỉ OCSP responder lấy từ AIA của chứng thư (địa chỉ ví dụ, cần thay bằng URI thực tế).
+- `leaf.pem`: certificate to inspect.
+- `issuer.pem`: CA certificate that issued `leaf.pem`.
+- `http://ocsp.example.test`: OCSP responder address obtained from the certificate's AIA (example address; replace with actual URI).
 
-Có thể gửi yêu cầu OCSP và hiển thị phản hồi bằng lệnh:
+You can send an OCSP request and print the response using:
 
 ```bash
 openssl ocsp \
@@ -200,9 +200,9 @@ openssl ocsp \
   -resp_text
 ```
 
-Trong đó, `-issuer` cung cấp chứng thư issuer để tạo `CertID`, `-cert` chỉ định chứng thư cần kiểm tra, `-url` chỉ định responder, `-CAfile` cung cấp CA tin cậy để xác minh phản hồi và `-resp_text` hiển thị nội dung phản hồi. Tùy cấu hình PKI, cần cung cấp đúng chuỗi CA và chứng thư responder được ủy quyền để xác minh thành công.
+Here, `-issuer` supplies the issuer certificate to construct `CertID`, `-cert` specifies the certificate to check, `-url` specifies the responder, `-CAfile` supplies trusted CAs to verify the response, and `-resp_text` prints the response content. Depending on PKI configuration, supply the right CA chain and delegated responder certificate for verification to succeed.
 
-Để kiểm tra máy chủ TLS có gửi OCSP stapling hay không, có thể dùng:
+To check whether a TLS server sends OCSP stapling, you can run:
 
 ```bash
 openssl s_client \
@@ -211,23 +211,23 @@ openssl s_client \
   -status
 ```
 
-Thay `example.com` bằng tên máy chủ cần kiểm tra. Tùy chọn `-status` yêu cầu máy chủ gửi OCSP response stapled nếu có. Đọc phần `OCSP response` trong kết quả để xem máy chủ có gửi phản hồi hay không và phản hồi có thông tin thời gian, trạng thái như mong đợi không. Việc lệnh hiển thị một phản hồi không tự thay thế toàn bộ quy trình xác minh của ứng dụng thực tế.
+Replace `example.com` with the hostname to check. The `-status` option requests the server to send a stapled OCSP response if available. Read the `OCSP response` section in the output to see whether the server sent a response and whether its timestamps and status match expectations. Seeing a command print a response does not replace the full validation pipeline of a real application.
 
-## 11. Checklist triển khai OCSP trong hệ thống
+## 11. Checklist for Deploying OCSP in Systems
 
-- Lấy URI responder từ AIA của chứng thư và xử lý trường hợp chứng thư không có URI OCSP.
-- Xác minh chữ ký phản hồi, danh tính responder, quyền ký OCSP và quan hệ với CA phát hành.
-- Đối chiếu `CertID` trong phản hồi với chứng thư đang được kiểm tra.
-- Phân biệt `good`, `revoked`, `unknown` với các lỗi `OCSPResponseStatus`.
-- Kiểm tra `thisUpdate`, `nextUpdate`, `producedAt` và độ lệch đồng hồ theo chính sách freshness.
-- Đặt giới hạn cache, timeout, retry và cơ chế dự phòng phù hợp với mức độ quan trọng của dịch vụ.
-- Xác định rõ cách xử lý khi responder không truy cập được hoặc phản hồi không hợp lệ.
-- Bảo vệ khóa ký responder, giới hạn quyền sử dụng, ghi audit và diễn tập quy trình xoay vòng hoặc thu hồi khóa.
-- Với OCSP stapling, tự động làm mới phản hồi, giám sát thời điểm hết hạn và kiểm tra hành vi của các client mục tiêu.
-- Theo dõi độ trễ, tỷ lệ phản hồi `unknown`, lỗi xác minh chữ ký, phản hồi hết hạn và độ trễ công bố trạng thái thu hồi.
+- Retrieve responder URI from the certificate's AIA and handle certificates lacking an OCSP URI.
+- Verify response signature, responder identity, OCSP signing authorization, and relationship to the issuing CA.
+- Match `CertID` in the response against the certificate under check.
+- Distinguish `good`, `revoked`, and `unknown` from `OCSPResponseStatus` errors.
+- Check `thisUpdate`, `nextUpdate`, `producedAt`, and clock skew against freshness policy.
+- Set cache limits, timeouts, retries, and fallbacks appropriate to service criticality.
+- Explicitly define behavior when the responder is unreachable or responses are invalid.
+- Protect responder signing keys, restrict usage permissions, maintain audit logs, and rehearse key rotation or revocation workflows.
+- For OCSP stapling, automate response refreshes, monitor expiration times, and test target client behavior.
+- Track latency, `unknown` response rate, signature verification errors, expired responses, and revocation status publication lag.
 
-## 12. Liên hệ OCSP với vòng đời quản lý khóa
+## 12. Relating OCSP to the Key Management Lifecycle
 
-OCSP là một phần của vòng đời chứng thư và PKI. Khi khóa riêng của một máy chủ bị lộ, tổ chức cần thu hồi chứng thư gắn với khóa đó, cập nhật trạng thái tại CA và bảo đảm responder công bố trạng thái mới. Khi khóa ký của responder bị lộ, tổ chức phải xử lý chứng thư responder, thay thế khóa ký và xác minh các phản hồi được phát hành trong khoảng thời gian có rủi ro.
+OCSP is part of the certificate and PKI lifecycle. When a server's private key is exposed, the organization must revoke the certificate tied to that key, update status at the CA, and ensure the responder publishes the updated status. When a responder's signing key is exposed, the organization must handle the responder certificate, replace the signing key, and audit responses issued during the at-risk window.
 
-Vì vậy, thiết kế OCSP cần gắn với các hoạt động quản lý khóa: phân tách khóa CA và khóa responder, lưu trữ khóa ký trong môi trường được bảo vệ, cấp quyền theo nguyên tắc tối thiểu, kiểm toán thao tác ký, xoay vòng đúng kế hoạch và có quy trình ứng phó khi khóa bị xâm phạm. Một dịch vụ OCSP chỉ có giá trị khi trạng thái thu hồi chính xác, phản hồi được ký bằng khóa đáng tin cậy và client có thể xác minh phản hồi đúng thời điểm.
+Therefore, OCSP design must tie into key management operations: separating CA keys and responder keys, storing signing keys in protected environments, granting least-privilege access, auditing signing operations, rotating on schedule, and having incident response procedures for key compromise. An OCSP service is only valuable when revocation status is accurate, responses are signed with trustworthy keys, and clients can verify responses in a timely manner.

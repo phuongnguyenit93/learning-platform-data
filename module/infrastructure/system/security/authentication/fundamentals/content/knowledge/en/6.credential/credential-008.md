@@ -1,219 +1,219 @@
-# Chu kỳ credential
+# Credential Lifecycle
 
-Một credential không an toàn chỉ vì nó đã được tạo bằng thuật toán mạnh. Bí mật có thể được cấp cho sai chủ thể, bị lộ khi triển khai, tiếp tục có hiệu lực sau khi người dùng mất thiết bị hoặc bị chấp nhận trong khoảng thời gian quá dài sau khi thu hồi. **Chu kỳ credential (credential lifecycle)** bao trùm toàn bộ việc **đăng ký/cấp phát → kích hoạt → sử dụng → bảo trì, gia hạn hoặc xoay vòng → vô hiệu hóa/thu hồi → hết hạn và tiêu hủy**; mỗi chặng đều phải bảo vệ danh tính và quyền truy cập.
+A credential is not secure merely because it was created with a strong algorithm. Secrets can be issued to the wrong subject, exposed during deployment, remain valid after a user loses a device, or continue being accepted for too long after revocation. The **credential lifecycle** spans the entire path of **enrollment/issuance → activation → usage → maintenance, renewal, or rotation → suspension/revocation → expiration and destruction**; every stage must protect identity and access rights.
 
-Ví dụ, một dịch vụ dùng API key để gọi cổng thanh toán. Key được tạo đúng chuẩn mật mã nhưng bị chép vào log CI, sau đó chỉ được “đổi” bằng cách thêm key mới mà không thu hồi key cũ. Kẻ tấn công vẫn có thể sử dụng key bị lộ. Tương tự, một người dùng xóa passkey khỏi giao diện nhưng máy chủ vẫn giữ đăng ký credential đó; thiết bị cũ có thể tiếp tục xác thực nếu các kiểm tra khác cho phép.
+For example, a service uses an API key to call a payment gateway. The key is cryptographically sound, yet leaks into CI logs, and is then "rotated" merely by adding a new key without revoking the old one. Attackers can still use the exposed key. Likewise, if a user removes a passkey in the UI while the server retains that credential registration, the old device can continue authenticating if other checks allow it.
 
-Trong nền tảng `SECURITY_AUTHENTICATION_FUNDAMENTALS`, hiểu chu kỳ credential giúp thiết kế xác thực cho mật khẩu, MFA, passkey, chứng chỉ, token và phiên; bảo vệ luồng liên kết danh tính và khôi phục tài khoản; đồng thời mô hình hóa ranh giới tin cậy, chống phishing, replay và lạm dụng đăng nhập.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` foundation, understanding the credential lifecycle enables designing authentication for passwords, MFA, passkeys, certificates, tokens, and sessions; securing identity linking and account recovery flows; and modeling trust boundaries against phishing, replay, and login abuse.
 
-## 1. Phân biệt credential, authenticator, danh tính và phiên
+## 1. Distinguishing Credential, Authenticator, Identity, and Session
 
-| Thành phần | Vai trò | Ví dụ | Quan hệ với vòng đời |
+| Component | Role | Example | Relationship to Lifecycle |
 | --- | --- | --- | --- |
-| **Subject/identity** | Chủ thể được công nhận trong một phạm vi tin cậy | `user_42`, service account `checkout` | Có thể tồn tại sau khi thay toàn bộ credential |
-| **Credential** | Dữ liệu mật mã hoặc bí mật gắn với subject, dùng trong xác thực | Password verifier, public key đã đăng ký của passkey, API key, chứng chỉ | Có trạng thái, hiệu lực và cơ chế thu hồi riêng |
-| **Authenticator** | Thành phần/thiết bị tạo bằng chứng xác thực | Security key, app TOTP, phần cứng giữ private key | Có thể bị mất, thay hoặc bị chiếm quyền |
-| **Authentication event** | Kết quả kiểm tra bằng chứng ở một thời điểm | Xác minh passkey thành công lúc đăng nhập | Có thời điểm và mức đảm bảo; không có hiệu lực mãi mãi |
-| **Session/token** | Cách mang kết quả xác thực hoặc quyền đã cấp sang yêu cầu tiếp theo | Session cookie, access token, refresh token | Có vòng đời riêng; cần xử lý khi credential bị thu hồi |
+| **Subject/identity** | Entity recognized within a trust scope | `user_42`, service account `checkout` | Can persist after replacing every credential |
+| **Credential** | Cryptographic material or secret bound to a subject for authentication | Password verifier, registered passkey public key, API key, certificate | Has its own state, validity, and revocation mechanism |
+| **Authenticator** | Component/device generating authentication evidence | Security key, TOTP app, hardware holding private key | Can be lost, replaced, or compromised |
+| **Authentication event** | Outcome of verifying evidence at a point in time | Successful passkey verification at login | Has a timestamp and assurance level; does not remain valid forever |
+| **Session/token** | Means of carrying an auth result or granted authority across subsequent requests | Session cookie, access token, refresh token | Has a separate lifecycle; must be handled when a credential is revoked |
 
-**Không đồng nhất credential với tài khoản.** Một tài khoản có thể đồng thời có mật khẩu, hai passkey, TOTP và recovery codes. Thu hồi một passkey không nhất thiết đóng tài khoản, nhưng phải ngăn passkey đó được dùng tiếp. Ngược lại, khi vô hiệu hóa tài khoản, các đường xác thực còn lại cũng phải bị chặn theo chính sách.
+**Never equate a credential with an account.** A single account may simultaneously hold a password, two passkeys, TOTP, and recovery codes. Revoking one passkey does not necessarily close the account, though it must block further use of that passkey. Conversely, when disabling an account, all remaining authentication paths must also be blocked per policy.
 
-Đối với mật khẩu, hệ thống thường **không lưu mật khẩu gốc** mà lưu giá trị kiểm chứng được tạo bằng hàm băm mật khẩu thích hợp. Với passkey/WebAuthn, server lưu **public key và metadata credential**; private key nằm ở authenticator. Với chứng chỉ client, server kiểm tra chuỗi chứng chỉ và bằng chứng sở hữu private key. Với bearer token, **ai nắm token hợp lệ có thể sử dụng token trong phạm vi hiệu lực**, nên bảo vệ và thu hồi token quan trọng không kém bước tạo token.
+For passwords, systems typically **do not store the original password**; instead, they store a verifier produced by a suitable password-hashing function. For passkeys/WebAuthn, the server stores the **public key and credential metadata** while the private key stays in the authenticator. For client certificates, the server checks the certificate chain and proof of private key possession. For bearer tokens, **anyone holding a valid token can use it within its validity scope**, making token protection and revocation just as critical as issuance.
 
-## 2. Mô hình trạng thái vòng đời
+## 2. Lifecycle State Model
 
-Các trạng thái dưới đây là mô hình khái niệm; không phải hệ thống nào cũng cần đúng tên hoặc đầy đủ các trạng thái này. Chúng giúp làm rõ **thời điểm một credential còn được chấp nhận**.
+The states below form a conceptual model; not every system needs these exact names or every state. They clarify **when a credential remains accepted**.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Tạo / bắt đầu đăng ký
-    PENDING --> ACTIVE: Kiểm chứng + kích hoạt
-    PENDING --> ABANDONED: Hết hạn / hủy đăng ký
-    ACTIVE --> ROTATING: Cấp credential thay thế
-    ROTATING --> ACTIVE: Hoàn tất chuyển đổi
-    ACTIVE --> SUSPENDED: Tạm khóa theo rủi ro
-    SUSPENDED --> ACTIVE: Khôi phục có kiểm soát
-    ACTIVE --> EXPIRED: Đến hạn hiệu lực
-    ROTATING --> REVOKED: Thu hồi credential cũ
-    ACTIVE --> REVOKED: Bị lộ / người dùng gỡ / đóng account
-    SUSPENDED --> REVOKED: Quyết định thu hồi
-    EXPIRED --> DESTROYED: Dọn dữ liệu và khóa
-    REVOKED --> DESTROYED: Dọn dữ liệu và khóa
-    ABANDONED --> DESTROYED: Dọn bản ghi đăng ký dở
+    [*] --> PENDING: Create / start enrollment
+    PENDING --> ACTIVE: Verify + activate
+    PENDING --> ABANDONED: Expired / canceled enrollment
+    ACTIVE --> ROTATING: Issue replacement credential
+    ROTATING --> ACTIVE: Cutover completed
+    ACTIVE --> SUSPENDED: Temporarily locked due to risk
+    SUSPENDED --> ACTIVE: Controlled restoration
+    ACTIVE --> EXPIRED: Validity period ended
+    ROTATING --> REVOKED: Old credential revoked
+    ACTIVE --> REVOKED: Compromised / user removed / account closed
+    SUSPENDED --> REVOKED: Decision to revoke
+    EXPIRED --> DESTROYED: Clean up data and keys
+    REVOKED --> DESTROYED: Clean up data and keys
+    ABANDONED --> DESTROYED: Clean up incomplete enrollment records
 ```
 
-Mô hình minh họa việc **thay credential đang hoạt động bằng một credential khác**; trên thực tế thao tác rotation thường tạo bản ghi credential mới có ID riêng, rồi đổi trạng thái bản ghi cũ. Không nên lấy credential đã `REVOKED` quay lại `ACTIVE`. Nếu cần cấp lại, dùng credential mới để có lịch sử audit rõ ràng.
+This model illustrates **replacing an active credential with another**; in practice, rotation creates a new credential record with its own ID and transitions the old record's state. Never move a `REVOKED` credential back to `ACTIVE`. When reissuance is needed, create a new credential to preserve a clean audit history.
 
-| Giai đoạn | Hành động chính | Điều kiện cần bảo đảm |
+| Stage | Primary Actions | Conditions to Guarantee |
 | --- | --- | --- |
-| **Đăng ký/cấp phát (enrollment/issuance)** | Tạo hoặc liên kết credential với subject | Đúng chủ thể, đúng tenant, nguồn cấp được tin cậy, quyền đăng ký hợp lệ |
-| **Kích hoạt (activation)** | Xác nhận proof of possession hoặc hoàn tất bước xác minh | Credential chưa bị giả mạo; giao dịch/challenge còn hạn và dùng một lần |
-| **Sử dụng (usage)** | Verifier kiểm tra bằng chứng trong từng lần yêu cầu | Đúng issuer, subject, audience/origin, thời gian và chính sách |
-| **Gia hạn/xoay vòng (renewal/rotation)** | Thay khóa, secret hoặc cập nhật thời hạn | Credential mới hợp lệ; đường dùng credential cũ được cắt theo kế hoạch |
-| **Tạm khóa (suspension)** | Ngăn sử dụng khi có rủi ro chưa được xử lý | Áp dụng thống nhất tại tất cả verifier liên quan |
-| **Thu hồi (revocation)** | Tuyên bố credential không còn được chấp nhận | Không tiếp tục chấp nhận do cache hoặc phiên liên quan bị bỏ quên |
-| **Hết hạn (expiration)** | Tự mất hiệu lực theo thời gian | Kiểm tra thời gian ở nơi xác minh; không “gia hạn” bằng cách bỏ kiểm tra |
-| **Hủy (destruction)** | Xóa secret, khóa và bản ghi không còn cần thiết | Không để lại bản sao còn dùng được; giữ metadata audit tối thiểu theo chính sách |
+| **Enrollment / issuance** | Create or bind credential to subject | Exact subject, exact tenant, trusted issuance source, valid enrollment authority |
+| **Activation** | Confirm proof of possession or complete verification step | Credential untampered; transaction/challenge unexpired and single-use |
+| **Usage** | Verifier checks evidence on each request | Valid issuer, subject, audience/origin, time, and policy |
+| **Renewal / rotation** | Replace key, secret, or extend validity | New credential valid; old credential path cut off on schedule |
+| **Suspension** | Block usage while unresolved risk exists | Enforced consistently across all relevant verifiers |
+| **Revocation** | Declare credential no longer accepted | No continued acceptance due to stale caches or overlooked sessions |
+| **Expiration** | Automatically lose validity over time | Enforce time checks at verification; never "extend" by skipping checks |
+| **Destruction** | Purge unnecessary secrets, keys, and records | Leave no usable copies behind; retain minimal audit metadata per policy |
 
-### Các bất biến phải giữ qua mọi trạng thái
+### Invariants Across Every State
 
-1. **Đúng chủ thể:** `credential_id` chỉ thuộc về một subject hợp lệ trong một phạm vi danh tính xác định; không tự liên kết bằng email hay dữ liệu client khai báo.
-2. **Đúng giao dịch:** challenge, code hoặc token xác nhận phải được ràng buộc với hành động, đối tượng, ngữ cảnh và thời hạn phù hợp; token một lần phải được tiêu thụ nguyên tử.
-3. **Chỉ credential đang được phép mới qua xác thực:** không chỉ kiểm tra chữ ký/hash, mà còn trạng thái, hạn và mục đích dùng.
-4. **Không vượt quyền:** credential chứng minh chủ thể; quyền gọi API hay truy cập dữ liệu vẫn phải được xác định theo chính sách.
-5. **Thu hồi có hiệu lực đo được:** phải biết từ lúc đánh dấu `REVOKED` đến lúc các dịch vụ thực sự từ chối credential mất bao lâu.
-6. **Không tái sử dụng danh tính credential đã hủy:** credential mới cần ID/version mới; tránh để token hoặc liên kết cũ vô tình được công nhận lại.
+1. **Right subject:** a `credential_id` belongs only to one valid subject within a defined identity scope; never auto-link via email or client-declared fields.
+2. **Right transaction:** challenges, codes, or confirmation tokens must be bound to the exact action, target, context, and lifetime; one-time tokens must be consumed atomically.
+3. **Only permitted credentials pass authentication:** check not only signatures/hashes, but also state, expiration, and intended purpose.
+4. **No privilege escalation:** credentials prove the subject; API permissions and data access must still be decided by policy.
+5. **Measurable revocation effectiveness:** know how long it takes from marking `REVOKED` until services actually reject the credential.
+6. **Never reuse destroyed credential IDs:** new credentials need fresh IDs/versions so old tokens or links cannot accidentally regain recognition.
 
-## 3. Cấp phát và đăng ký: chặng đầu tiên của ranh giới tin cậy
+## 3. Provisioning and Enrollment: The First Segment of the Trust Boundary
 
-Khi phát hành credential, hệ thống phải trả lời: **Ai yêu cầu? Credential sẽ thuộc về ai? Ai có quyền cấp? Bằng chứng nào cho thấy credential đã đến đúng nơi?** Đây là điểm tấn công phổ biến, vì kẻ tấn công có thể tìm cách đăng ký một yếu tố xác thực của mình vào tài khoản nạn nhân.
+When issuing a credential, the system must answer: **Who requested it? Whom will the credential belong to? Who has authority to issue? What evidence shows the credential reached the right destination?** This is a common attack target, as attackers seek to enroll their own authentication factor into a victim's account.
 
-### 3.1. Với người dùng
+### 3.1. For Human Users
 
-Ví dụ người dùng đã có mật khẩu muốn thêm passkey:
+Example: a user with a password wants to add a passkey:
 
-1. Máy chủ xác thực phiên đang hoạt động và yêu cầu **xác thực lại (step-up)** nếu thao tác có rủi ro cao hoặc phiên đã cũ.
-2. Server sinh challenge ngẫu nhiên, ràng buộc nó với account, tenant, phiên, loại hành động `REGISTER_PASSKEY` và thời hạn.
-3. Authenticator tạo cặp khóa và trả kết quả đăng ký WebAuthn. Server dùng thư viện kiểm chứng đáng tin để kiểm tra challenge, origin, RP ID, thông tin authenticator theo chính sách và tính duy nhất của credential ID.
-4. Server lưu public key/credential ID dưới **subject ID lấy từ phiên được xác minh**, không từ trường `userId` do client gửi.
-5. Ghi audit và thông báo sự kiện thêm phương thức xác thực cho chủ tài khoản; cân nhắc thông báo qua kênh tin cậy đã tồn tại để phát hiện chiếm đoạt.
+1. The server validates the active session and requires **reauthentication (step-up)** if the action is high-risk or the session is stale.
+2. The server generates a random challenge bound to the account, tenant, session, `REGISTER_PASSKEY` action type, and expiry.
+3. The authenticator creates a key pair and returns the WebAuthn registration result. The server uses a trusted verification library to check challenge, origin, RP ID, authenticator details per policy, and credential ID uniqueness.
+4. The server stores the public key / credential ID under the **subject ID obtained from the verified session**, never from a client-sent `userId` field.
+5. Record an audit event and notify the account owner of the added authentication method; consider notifying via an already-trusted channel to detect takeovers.
 
-Không nên tự động gắn passkey vào tài khoản chỉ vì thiết bị khai báo một email. Với đăng nhập liên kết, dùng định danh từ IdP đã kiểm chứng (chẳng hạn `(iss, sub)` với OIDC) và quy trình liên kết tài khoản phù hợp; email là thuộc tính liên hệ, có thể thay đổi hoặc trùng nhau.
+Never auto-bind a passkey to an account simply because a device reports an email. For federated login, use verified IdP identifiers (such as `(iss, sub)` in OIDC) and a proper account-linking flow; email is a contact attribute that can change or overlap.
 
-**Đăng ký TOTP/MFA** có thêm bước chứng minh authenticator đã nhận secret: sau khi hiển thị secret qua kênh bảo vệ, yêu cầu người dùng nhập một mã đúng trước khi đánh dấu MFA là `ACTIVE`. Secret TOTP phải được bảo vệ bằng mã hóa khi lưu trữ vì verifier cần khả năng tính mã tương ứng; không lưu plaintext trong log. **Recovery codes** nên được tạo ngẫu nhiên, hiển thị cho người dùng một lần và lưu dưới dạng giá trị kiểm chứng được bảo vệ thích hợp; mỗi mã chỉ dùng một lần.
+**TOTP/MFA enrollment** adds a step proving the authenticator received the secret: after displaying the secret over a protected channel, require the user to enter a valid code before marking MFA `ACTIVE`. TOTP secrets must be encrypted at rest because the verifier must compute matching codes; never log plaintext seeds. **Recovery codes** should be randomly generated, shown to the user once, and stored as appropriately protected verifiers; each code must be single-use.
 
-### 3.2. Với workload và dịch vụ
+### 3.2. For Workloads and Services
 
-API key hoặc chứng chỉ cấp cho service phải ràng buộc với **service identity**, môi trường, tenant/project và phạm vi quyền. Issuer cần dựa trên dữ liệu đáng tin từ nền tảng triển khai hoặc yêu cầu được ủy quyền, không chỉ dựa vào `serviceName` tự khai. Trong hệ thống tự động, ưu tiên credential ngắn hạn lấy qua workload identity, mTLS hoặc federation thay vì bí mật dùng chung lâu dài.
+API keys or certificates issued to services must bind to **service identity**, environment, tenant/project, and permission scope. Issuers must rely on trustworthy platform deployment metadata or authorized requests rather than self-declared `serviceName` strings. In automated systems, prefer short-lived credentials obtained via workload identity, mTLS, or federation over long-lived shared secrets.
 
-Ví dụ, `checkout` production không được xin chứng chỉ đại diện cho `billing` chỉ bằng cách truyền tham số `subject=billing`. Chính sách cấp phát phải xác minh workload đang chạy có quyền nhận subject đó.
+For example, production `checkout` must never be allowed to obtain a certificate representing `billing` merely by passing `subject=billing`. Issuance policy must verify that the running workload is authorized for that subject.
 
-### 3.3. Truyền credential tới nơi sử dụng
+### 3.3. Delivering Credentials to Their Destination
 
-Credential cần được bàn giao qua kênh bảo vệ, giảm tối đa cơ hội xuất hiện trong **URL, shell history, file cấu hình được commit, log, CI artifact hay thông báo lỗi**. API key tĩnh thường chỉ nên hiển thị secret đầy đủ **một lần** khi tạo; server có thể lưu giá trị kiểm chứng một chiều và một prefix/ID để tra cứu. Private key dùng cho mTLS nên được tạo/lưu trong kho khóa hoặc cơ chế bảo vệ thích hợp; với passkey, private key thông thường không rời authenticator.
+Credentials must be delivered over protected channels, minimizing exposure in **URLs, shell history, committed config files, logs, CI artifacts, or error messages**. Static API keys should normally display the full secret **once** at creation; the server can store a one-way verifier plus a prefix/ID for lookup. Private keys for mTLS should be generated/stored in a key vault or suitable protective store; with passkeys, private keys normally never leave the authenticator.
 
-## 4. Sử dụng credential: xác thực không chỉ là so khớp bí mật
+## 4. Using Credentials: Authentication Is More Than Matching Secrets
 
-Trong mỗi lần sử dụng, verifier phải kiểm tra không chỉ bằng chứng mật mã mà cả **ràng buộc ngữ cảnh** và trạng thái hiện tại.
+On every use, the verifier must check not just cryptographic evidence, but also **context bindings** and current status.
 
 ```mermaid
 sequenceDiagram
     participant C as Client / workload
     participant V as Verifier
-    participant R as Kho credential + trạng thái
+    participant R as Credential + status store
     participant P as Policy / account state
-    C->>V: Trình bằng chứng xác thực
-    V->>R: Tra credential ID / subject theo thông tin tin cậy
-    R-->>V: Verifier key/hash, subject, trạng thái, thời hạn
-    V->>V: Kiểm tra chữ ký / secret / challenge / audience
-    V->>P: Kiểm tra subject, tenant, policy, tình trạng account
-    alt Credential ACTIVE, đúng ngữ cảnh và được phép
-        V-->>C: Xác thực thành công; có thể cấp phiên/token phù hợp
-    else Credential đã thu hồi, sai đích hoặc không hợp lệ
-        V-->>C: Từ chối; không tạo phiên mới
+    C->>V: Present authentication evidence
+    V->>R: Look up credential ID / subject via trusted info
+    R-->>V: Verifier key/hash, subject, status, expiry
+    V->>V: Verify signature / secret / challenge / audience
+    V->>P: Check subject, tenant, policy, account status
+    alt Credential ACTIVE, right context, and permitted
+        V-->>C: Auth succeeded; may issue suitable session/token
+    else Credential revoked, wrong target, or invalid
+        V-->>C: Reject; do not create new session
     end
 ```
 
-| Loại credential | Bằng chứng và kiểm tra chính | Rủi ro cần chú ý |
+| Credential Type | Primary Evidence and Checks | Risks to Watch |
 | --- | --- | --- |
-| **Mật khẩu** | So khớp password verifier với KDF dành cho mật khẩu, hạn chế thử đoán | Credential stuffing, phishing, lộ password database |
-| **TOTP** | Kiểm tra mã trong cửa sổ thời gian nhỏ, gắn với tài khoản/phiên xác thực đang xử lý | Phishing thời gian thực, replay mã trong cùng bước thời gian, brute force |
-| **Passkey/WebAuthn** | Kiểm tra challenge, chữ ký, public key đã đăng ký, origin, RP ID và cờ UP/UV theo policy | Đăng ký nhầm tài khoản, chấp nhận challenge cũ, thiếu kiểm tra RP/origin |
-| **API key** | Tra theo ID/prefix, kiểm tra secret bằng giá trị verifier, status, scope, expiry | Lộ trong log, sử dụng lại từ môi trường khác, quyền quá rộng |
-| **Chứng chỉ X.509 client** | Xác minh mTLS, chuỗi CA, thời hạn, mục đích dùng, danh tính SAN và chính sách tin cậy/thu hồi | Tin nhầm CA, dùng sai trust domain, private key bị đánh cắp |
-| **Access token/JWT** | Kiểm tra chữ ký hoặc introspection, issuer, audience, `exp`/`nbf`, subject, quyền phù hợp | Token đúng chữ ký nhưng sai audience; bearer token bị phát lại |
+| **Password** | Match password verifier with a password KDF; limit guessing | Credential stuffing, phishing, password database leaks |
+| **TOTP** | Check code within a tight time window, bound to active auth account/session | Real-time phishing, replay within same time step, brute force |
+| **Passkey/WebAuthn** | Verify challenge, signature, registered public key, origin, RP ID, and UP/UV flags per policy | Wrong-account enrollment, stale challenge acceptance, missing RP/origin checks |
+| **API key** | Look up by ID/prefix; verify secret via verifier, status, scope, expiry | Log exposure, cross-environment reuse, overly broad privileges |
+| **X.509 client certificate** | Verify mTLS, CA chain, validity, key purpose, SAN identity, and trust/revocation policy | Trusting wrong CA, wrong trust domain, stolen private key |
+| **Access token/JWT** | Verify signature or introspection, issuer, audience, `exp`/`nbf`, subject, suitable permissions | Validly signed token with wrong audience; bearer token replay |
 
-**Chống phishing:** mật khẩu và TOTP có thể bị người dùng nhập vào trang giả. WebAuthn/passkey ràng buộc xác thực với RP/origin nên có khả năng chống phishing tốt hơn khi triển khai đúng. **Chống replay:** mã OTP, token bearer hoặc bằng chứng lấy được có thể bị sử dụng lại trong khoảng hiệu lực nếu không có ràng buộc bổ sung. Dùng challenge mới theo giao dịch, token một lần, hạn ngắn, giới hạn số lần thử và cơ chế proof-of-possession/kênh khi phù hợp.
+**Phishing resistance:** users can be tricked into entering passwords and TOTP codes on fake pages. WebAuthn/passkeys bind authentication to RP/origin, offering stronger phishing resistance when implemented properly. **Replay protection:** captured OTPs, bearer tokens, or evidence can be reused within their validity window without extra bindings. Enforce transaction-bound fresh challenges, one-time tokens, short lifetimes, attempt limits, and proof-of-possession/channel bindings where appropriate.
 
-**Phân biệt xác thực với phân quyền:** credential hợp lệ của `checkout` không cấp quyền `billing.admin`. API phải kiểm tra principal và scope/role theo chính sách hiện tại; không tin quyền chỉ do client tự khai.
+**Separating authentication from authorization:** a valid `checkout` credential does not grant `billing.admin` rights. APIs must check the principal and scope/roles against current policy; never trust client-asserted permissions.
 
-## 5. Chính sách thời hạn và xoay vòng theo từng loại
+## 5. Lifetime and Rotation Policies by Type
 
-Không có một thời hạn hoặc nhịp rotation phù hợp với mọi credential. Cần dựa vào mô hình đe dọa, khả năng thu hồi, mức thiệt hại khi lộ, độ sẵn sàng và thiết bị lưu trữ.
+No single expiration window or rotation cadence fits every credential. Decisions depend on threat model, revocation capability, compromise impact, availability, and storage hardware.
 
-| Loại | Cách quản lý thời hạn và thay thế | Điểm không nên làm |
+| Type | Lifetime and Replacement Management | What Not to Do |
 | --- | --- | --- |
-| **Mật khẩu người dùng** | Khuyến khích mật khẩu mạnh/duy nhất và trình quản lý mật khẩu; buộc đổi khi có bằng chứng bị lộ hoặc yêu cầu hợp lệ, lưu hash mới bằng KDF hiện đại | Ép đổi định kỳ một cách máy móc mà không có lý do; tái sử dụng mật khẩu cũ hoặc lưu plaintext |
-| **TOTP và recovery codes** | Thay secret khi thiết bị mất/bị lộ; cấp lại recovery codes khi khôi phục và vô hiệu hóa bộ cũ | Cho phép mã khôi phục dùng nhiều lần hoặc giữ đồng thời quá nhiều secret cũ |
-| **Passkey** | Có thể đăng ký nhiều credential; thêm credential mới bằng phiên được xác minh, gỡ credential mất/không tin cậy | Cho rằng đổi mật khẩu sẽ tự thu hồi mọi passkey; cho tài khoản không có phương thức recovery kiểm soát được |
-| **API key/client secret** | Có ngày hết hạn và scope; hỗ trợ thay key theo từng service, chồng lấn ngắn có kiểm soát khi triển khai | Dùng một secret vĩnh viễn cho nhiều hệ thống, không theo dõi nơi sử dụng |
-| **Chứng chỉ client** | Chứng chỉ có `notBefore`/`notAfter`; gia hạn tự động và phân phối khóa tin cậy; cân nhắc CRL/OCSP hoặc chứng chỉ sống ngắn theo kiến trúc | Chỉ kiểm tra CA, bỏ qua hạn và SAN; giữ khóa riêng cũ vô thời hạn |
-| **Access token** | Thời hạn tương đối ngắn, kiểm tra issuer/audience; thiết kế cơ chế xử lý thu hồi cần thiết | Cho token sống quá lâu hoặc cho phép token dùng ở mọi API |
-| **Refresh token** | Bảo vệ như credential nhạy cảm; rotation và phát hiện reuse khi phù hợp, thu hồi theo account/device/session | Coi nó chỉ là dữ liệu lưu trong client không cần bảo vệ |
-| **Session cookie/ID** | Sinh ngẫu nhiên khó đoán, thay khi đăng nhập/nâng đặc quyền, hết hạn và thu hồi server-side | Kéo dài phiên vô hạn hoặc giữ session ID cũ khi đổi trạng thái xác thực |
+| **User password** | Encourage strong/unique passwords and password managers; force change upon leak evidence or valid request; store new hash with modern KDF | Arbitrary periodic forced changes without cause; password reuse or plaintext storage |
+| **TOTP and recovery codes** | Rotate secret on lost/compromised device; reissue recovery codes on recovery and invalidate old set | Allowing multi-use recovery codes or keeping excessive old secrets active concurrently |
+| **Passkey** | Multiple credentials allowed; add new via verified session; remove lost/untrusted ones | Assuming password change revokes passkeys; leaving accounts without controlled recovery |
+| **API key / client secret** | Enforce expiry and scopes; rotate per service with short controlled overlap during rollout | Using a single immortal secret across many systems without tracking usage |
+| **Client certificate** | Enforce `notBefore`/`notAfter`; automate renewal and trusted key distribution; consider CRL/OCSP or short-lived certs by architecture | Checking only CA while ignoring expiry and SAN; keeping old private keys forever |
+| **Access token** | Relatively short lifetime; verify issuer/audience; design needed revocation checks | Allowing excessively long lifetimes or letting tokens work across all APIs |
+| **Refresh token** | Protect as sensitive credential; rotate and detect reuse where appropriate; revoke per account/device/session | Treating it as unprotected client-side storage data |
+| **Session cookie/ID** | Unpredictable random generation; rotate on login/privilege elevation; server-side expiry and revocation | Infinite sessions or keeping the same session ID across auth state transitions |
 
-### 5.1. Rotation không làm mất dịch vụ
+### 5.1. Zero-Downtime Rotation
 
-Đối với các hệ thống cần hoạt động liên tục, thay API key hoặc chứng chỉ thường cần một khoảng **chuyển tiếp có kiểm soát**:
+For continuously running systems, rotating an API key or certificate generally requires a **controlled overlap window**:
 
-1. **Inventory:** biết ứng dụng, môi trường, owner, scope và nơi nào đang dùng credential cũ.
-2. **Cấp credential mới:** tạo secret/khóa mới với ID hoặc version riêng, thời hạn rõ ràng; lưu vào secret manager và giới hạn người đọc.
-3. **Phân phối và xác minh:** cập nhật workload, kiểm tra nó gọi được hệ thống đích bằng credential mới; giám sát lỗi xác thực và metric sử dụng credential cũ.
-4. **Thu hồi credential cũ:** đặt deadline ngắn theo chính sách, từ chối key cũ sau khi hoàn tất chuyển đổi; không để hai credential cùng hiệu lực vô hạn.
-5. **Dọn và ghi nhận:** xóa secret cũ khỏi nơi lưu trữ không còn cần, cập nhật inventory và audit; cân nhắc các bản sao trong deployment history, cache, backup.
+1. **Inventory:** know the owning app, environment, owner, scopes, and everywhere the old credential is used.
+2. **Issue new credential:** generate a new secret/key with a distinct ID or version and clear expiry; store in the secret manager with restricted read access.
+3. **Distribute and verify:** update workloads, verify calls to target systems succeed with the new credential; monitor auth errors and old credential usage metrics.
+4. **Revoke old credential:** set a short policy deadline and reject the old key after cutover; never leave both valid indefinitely.
+5. **Clean up and record:** purge the old secret where no longer needed, update inventory and audits; account for copies in deployment history, caches, and backups.
 
-**Ví dụ:** `reporting` dùng API key `K1`; tạo `K2`, triển khai `K2` tới toàn bộ replicas, kiểm tra traffic đang dùng `K2`, sau đó thu hồi `K1`. Nếu `K1` **được xác định đã lộ**, không ưu tiên sự thuận tiện bằng cách giữ overlap dài: phải giới hạn hoặc cắt quyền ngay, chấp nhận xử lý gián đoạn theo kế hoạch ứng cứu.
+**Example:** `reporting` uses API key `K1`; create `K2`, roll out `K2` to all replicas, verify traffic uses `K2`, then revoke `K1`. If `K1` **is confirmed compromised**, do not prioritize convenience via a long overlap: cut or restrict access immediately, handling any controlled disruption per incident response plans.
 
-Với **chứng chỉ**, cần phân biệt xoay **chứng chỉ** (cấp chứng chỉ mới, có thể cùng khóa tùy chính sách) và xoay **khóa riêng** (tạo cặp khóa mới). Khi nghi private key lộ, chỉ cấp lại chứng chỉ cho cùng private key **không loại bỏ nguy cơ**; phải thay khóa, cắt hiệu lực khóa cũ và kiểm tra những nơi đã từng tin nó.
+For **certificates**, distinguish rotating the **certificate** (issuing a new cert, possibly reusing the key if policy permits) from rotating the **private key** (generating a new key pair). When private key exposure is suspected, reissuing a cert for the same key **does not remove the risk**; rotate the key, revoke the old key's trust, and audit everywhere it was trusted.
 
-### 5.2. Không nhầm "refresh" và "rotation"
+### 5.2. Do Not Confuse "Refresh" with "Rotation"
 
-Gia hạn access token bằng refresh token là một **luồng cấp token mới**, không nhất thiết thay credential gốc như passkey hoặc password. **Refresh token rotation** có nghĩa refresh token vừa dùng sẽ được thay bằng một refresh token mới; nếu token cũ bị sử dụng lại, hệ thống có thể xem đó là dấu hiệu bị đánh cắp và thu hồi token family theo chính sách. Cần xử lý cạnh tranh giữa các request làm mới hợp lệ, mất kết nối và retry để không tự khóa người dùng không cần thiết.
+Renewing an access token via a refresh token is a **new-token issuance flow**, not necessarily replacing a root credential like a passkey or password. **Refresh token rotation** means each used refresh token is replaced by a new refresh token; if an old token is reused, the system can treat it as theft and revoke the token family per policy. Concurrency across valid refresh requests, dropped connections, and retries must be handled gracefully so legitimate users are not needlessly locked out.
 
-## 6. Thu hồi và hết hạn: khi nào còn hiệu lực thực sự?
+## 6. Revocation and Expiration: When Is It Actually Still Valid?
 
-**Hết hạn** là thời điểm được quy định trước; **thu hồi** là quyết định làm credential mất hiệu lực trước khi hết hạn. Tạm khóa có thể phục hồi theo chính sách, còn credential đã thu hồi nên được thay bằng credential mới. Hệ thống phải xét cả hai tại nơi ra quyết định xác thực.
+**Expiration** occurs at a pre-defined timestamp; **revocation** is a decision to invalidate a credential before it expires. Suspension can be reversed per policy, whereas revoked credentials should be replaced with new ones. The system must evaluate both at authentication decision points.
 
-Các sự kiện thường kích hoạt thu hồi hoặc thay thế:
+Events commonly triggering revocation or replacement:
 
-- Người dùng báo mất thiết bị, lộ mật khẩu, bị phishing hoặc không nhận ra một lần đăng nhập.
-- Quản trị viên vô hiệu hóa tài khoản, thu hồi quyền, chấm dứt thành viên tenant hoặc nhân sự nghỉ việc.
-- Khóa riêng của service bị lộ, API key xuất hiện trong source repository hoặc log.
-- Phát hiện refresh token reuse, dấu hiệu session hijack hoặc đăng ký MFA/passkey trái phép.
-- Thay nhà cung cấp danh tính, đóng tài khoản hoặc kết thúc hợp đồng với service tích hợp.
+- User reports a lost device, leaked password, phishing incident, or unrecognized login.
+- Administrator disables an account, revokes privileges, ends tenant membership, or processes employee offboarding.
+- Service private key leaks, or an API key appears in a source repository or logs.
+- Refresh token reuse detected, signs of session hijacking, or unauthorized MFA/passkey enrollment.
+- Identity provider change, account closure, or termination of an integrated service contract.
 
-### 6.1. Thu hồi cần lan tới đâu?
+### 6.1. How Far Must Revocation Propagate?
 
-Một credential bị thu hồi có thể đã tạo ra **hậu quả xác thực đang tồn tại**: session người dùng, refresh token, access token hoặc token ủy quyền service. Vì thế cần chính sách lan truyền rõ:
+A revoked credential may have spawned **existing downstream auth artifacts**: user sessions, refresh tokens, access tokens, or service delegation tokens. Clear propagation policies are needed:
 
-| Sự kiện | Tối thiểu cần xem xét |
+| Event | Minimum Items to Review |
 | --- | --- |
-| Thu hồi passkey mất thiết bị | Từ chối credential ID đó; đánh giá các phiên trên thiết bị và phiên có rủi ro |
-| Đổi mật khẩu sau nghi chiếm tài khoản | Thay password verifier; cân nhắc thu hồi tất cả session/refresh token và yêu cầu xác thực lại |
-| Gỡ TOTP hoặc thay recovery codes | Ngừng chấp nhận seed/mã cũ; kiểm tra yêu cầu xác thực lại ở các luồng nhạy cảm |
-| Lộ API key | Thu hồi key, xoay secret, giảm quyền, điều tra log đã sử dụng, kiểm tra tác động |
-| Lộ private key của chứng chỉ | Thay cặp khóa, xử lý thu hồi/giảm TTL, cập nhật trust và các phiên liên quan khi cần |
-| Xóa hoặc khóa account | Từ chối credential còn lại; thu hồi session/refresh token; chặn access token theo mô hình kiểm soát quyền |
+| Revoking a lost-device passkey | Reject that credential ID; evaluate sessions on that device and risky sessions |
+| Password change after suspected takeover | Replace password verifier; consider revoking all sessions/refresh tokens and forcing reauthentication |
+| Removing TOTP or replacing recovery codes | Stop accepting old seeds/codes; enforce reauthentication checks in sensitive flows |
+| API key exposure | Revoke key, rotate secret, reduce privileges, audit usage logs, assess impact |
+| Certificate private key exposure | Rotate key pair, revoke/shorten TTL, update trust stores and related sessions as needed |
+| Deleting or locking an account | Reject all remaining credentials; revoke sessions/refresh tokens; block access tokens per access control model |
 
-Đối với token JWT **tự chứa** đã phát hành, thay trạng thái credential nguồn không tự làm chữ ký của token sai. Nếu API chỉ xác minh chữ ký và `exp`, token cũ vẫn có thể được chấp nhận. Để thu hồi sớm, lựa chọn có thể gồm token sống ngắn kết hợp kiểm tra trạng thái account/session, introspection, denylist theo `jti`, hoặc phiên bản xác thực (`auth_version`) được kiểm tra bằng nguồn đáng tin. Mỗi lựa chọn có chi phí độ trễ, cache và tính sẵn sàng; phải xác định **độ trễ thu hồi tối đa** chấp nhận được.
+For already-issued **self-contained JWTs**, changing the source credential's status does not invalidate the token's signature. If APIs check only the signature and `exp`, old tokens remain accepted. Early-revocation options include short-lived tokens paired with account/session status checks, introspection, `jti` denylists, or an `auth_version` checked against a trusted source. Each choice trades off latency, caching, and availability; define the **maximum acceptable revocation lag**.
 
-Đối với chứng chỉ X.509, cần quyết định cách sử dụng **CRL/OCSP**, chứng chỉ ngắn hạn hoặc một chính sách cấp chứng chỉ khác theo môi trường triển khai. Một số hệ thống mTLS dựa nhiều vào chứng chỉ sống ngắn và chính sách trust bundle thay vì tra thu hồi trên mỗi kết nối. Không thể chỉ đánh dấu chứng chỉ `REVOKED` trong một database nội bộ rồi cho rằng mọi peer sẽ ngừng tin nó ngay lập tức.
+For X.509 certificates, decide how to use **CRL/OCSP**, short-lived certificates, or an alternative issuance policy suitable for the deployment environment. Some mTLS setups lean heavily on short-lived certificates and trust bundle updates instead of per-connection revocation lookups. Never simply mark a certificate `REVOKED` in an internal database and assume every peer immediately stops trusting it.
 
-### 6.2. Cạnh tranh và cache ở ranh giới thu hồi
+### 6.2. Races and Caching at the Revocation Boundary
 
-Giả sử API request được kiểm tra credential ở thời điểm T1, quản trị viên thu hồi ở T2, và request thực thi nghiệp vụ ở T3. Đối với thao tác nhạy cảm, phải xác định rõ **điểm kiểm tra quyền cuối cùng** và xử lý race condition theo chính sách. Việc cập nhật trạng thái credential và xuất sự kiện nên có cơ chế nhất quán như transaction/outbox, các consumer idempotent, và cache có giới hạn thời gian. Mục tiêu không phải hứa mọi request đang chạy sẽ biến mất tức thời, mà là thiết kế một **cam kết cắt quyền có thể kiểm chứng**.
+Suppose an API request passes credential verification at time T1, an admin revokes the credential at T2, and business execution runs at T3. For sensitive actions, define the **final permission check point** and handle race conditions per policy. Updating credential status and emitting events should use consistent mechanisms such as transactions/outbox patterns, idempotent consumers, and time-bounded caches. The goal is not promising zero-millisecond cut-off for in-flight requests, but designing a **verifiable access-termination SLA**.
 
-## 7. Lưu trữ, bảo vệ và tiêu hủy credential
+## 7. Storage, Protection, and Destruction of Credentials
 
-Quy trình an toàn phải xét mọi nơi credential có thể xuất hiện, không chỉ database chính.
+Safe processes must account for every location a credential can appear, not just the primary database.
 
-| Nhóm dữ liệu | Cách bảo vệ phù hợp | Lưu ý khi dọn bỏ |
+| Data Group | Appropriate Protection | Cleanup Considerations |
 | --- | --- | --- |
-| Password verifier | Dùng Argon2id hoặc KDF mật khẩu hiện đại được cấu hình đúng, salt riêng; có thể dùng pepper được bảo vệ tách biệt theo kiến trúc | Không lưu password plaintext; xóa hash cũ khi thay nếu không còn nhu cầu hợp lệ |
-| TOTP seed | Mã hóa khi lưu, hạn chế truy cập/giải mã; bảo vệ đường enrollment | Thu hồi seed và mọi bản sao trong hệ thống; không đưa vào log |
-| Recovery codes | Secret ngẫu nhiên đủ mạnh, lưu dạng giá trị kiểm chứng phù hợp, tiêu thụ một lần | Dùng lại hoặc giữ bộ code cũ tạo đường truy cập phụ |
-| API key ngẫu nhiên | Hiển thị secret một lần, lưu hash/HMAC kiểm chứng, ID/prefix để tra cứu và giới hạn scope | Thu hồi key trước khi xóa bản ghi metadata cần cho audit |
-| Private key server/workload | Dùng kho khóa, secret manager, HSM hoặc cơ chế workload identity; tối thiểu hóa người/tiến trình có quyền đọc | Xoay/cắt quyền; việc xóa file không bảo đảm xóa mọi backup hoặc snapshot |
-| Public key, chứng chỉ | Không phải secret, nhưng phải bảo vệ **tính toàn vẹn** và ánh xạ đúng subject | Gỡ đăng ký/trust theo trạng thái, giữ audit tối thiểu nếu cần |
-| Session/refresh token | Lưu an toàn, token phía server dùng giá trị kiểm chứng phù hợp; cookie `Secure`, `HttpOnly`, `SameSite` theo bối cảnh | Thu hồi khi logout, rủi ro hoặc đóng tài khoản; không ghi token nguyên vẹn vào log |
+| Password verifier | Argon2id or properly configured modern password KDF with unique salt; optional separately protected pepper by architecture | Never store plaintext; remove old hashes upon change if no valid need remains |
+| TOTP seed | Encrypt at rest, restrict access/decryption; protect enrollment path | Revoke seed and all system copies; keep out of logs |
+| Recovery codes | Strong random secrets stored as proper verifiers, consumed once | Reuse or retaining old sets creates side entry paths |
+| Random API key | Show secret once; store verification hash/HMAC, ID/prefix for lookup, narrow scopes | Revoke key before purging metadata needed for audit trails |
+| Server/workload private key | Key vault, secret manager, HSM, or workload identity; minimize human/process read rights | Rotate/cut access; deleting a file does not wipe backups or snapshots |
+| Public keys, certificates | Not secret, yet protect **integrity** and accurate subject mapping | Unregister/untrust by state; keep minimal audit records if needed |
+| Session/refresh token | Store safely; server-side tokens use proper verifiers; cookies use `Secure`, `HttpOnly`, `SameSite` per context | Revoke on logout, risk, or account closure; never log full tokens |
 
-**Xóa vật lý không luôn tức thời** với dữ liệu được sao lưu hoặc ghi theo cơ chế bất biến. Nên hạn chế vòng đời backup, bảo vệ truy cập, và có quy trình xử lý bản phục hồi để trạng thái credential đã thu hồi **không bị hồi sinh**. Nếu có cơ chế hủy khóa mã hóa để làm dữ liệu không thể giải mã, phải xác minh phạm vi và các bản sao của khóa trước khi coi đó là tiêu hủy hiệu quả.
+**Physical deletion is rarely instantaneous** where backups or immutable logs exist. Limit backup retention, control access, and establish restore procedures so revoked credential states **are never resurrected**. If using cryptographic erasure by destroying encryption keys, verify the scope and all copies of those keys before treating destruction as effective.
 
-**Không log bí mật:** audit nên ghi `credential_id`/loại, subject, actor thực hiện, nguồn, trạng thái trước/sau, thời điểm và correlation ID; không log raw password, TOTP seed, recovery code, private key, session cookie, bearer token hoặc toàn bộ API key.
+**Never log secrets:** audits should record `credential_id`/type, subject, acting actor, source, prior/new status, timestamp, and correlation ID; never log raw passwords, TOTP seeds, recovery codes, private keys, session cookies, bearer tokens, or full API keys.
 
-## 8. Mẫu triển khai: quản lý API key có version và trạng thái
+## 8. Implementation Pattern: Versioned, Stateful API Key Management
 
-API key minh họa rõ một lifecycle vì vừa cần cấp phát, lưu secret an toàn, xác minh, xoay vòng vừa cần thu hồi. Ví dụ sau là **pseudocode Java**, mô tả trách nhiệm nghiệp vụ; các chi tiết xác thực request, xử lý mật mã, transaction và storage cần thực hiện bằng thư viện/nền tảng tin cậy trong hệ thống thật.
+API keys illustrate a full lifecycle clearly because they require issuance, secure secret storage, verification, rotation, and revocation. The following is **Java pseudocode** illustrating business responsibilities; request validation, cryptography, transactions, and storage in production must use vetted libraries and platforms.
 
 ```java
 enum CredentialState { PENDING, ACTIVE, SUSPENDED, REVOKED, EXPIRED }
@@ -222,30 +222,30 @@ record ApiCredential(
     String id,
     String subjectId,
     String tenantId,
-    byte[] secretVerifier,     // Ví dụ HMAC có khóa do server quản lý.
+    byte[] secretVerifier,     // E.g. server-keyed HMAC.
     CredentialState state,
     Instant expiresAt,
     Set<String> scopes,
     long version
 ) {}
 
-// Khi cấp key: sinh bí mật ngẫu nhiên đủ entropy bằng CSPRNG,
-// gắn với subject từ principal đã xác thực; trả secret cho caller một lần.
+// Issuance: generate high-entropy random secret via CSPRNG,
+// bind to subject from authenticated principal; return secret once to caller.
 IssuedKey createKey(Principal actor, Subject target, Set<String> scopes) {
     requireCanManageCredential(actor, target, scopes);
     requireRecentStrongAuth(actor, "CREATE_API_KEY");
 
     byte[] secret = secureRandomBytes(32);
     String id = newRandomCredentialId();
-    byte[] verifier = serverKeyedHmac(secret); // Khóa HMAC lưu tách biệt.
+    byte[] verifier = serverKeyedHmac(secret); // HMAC key stored separately.
     repository.insert(id, target.id(), target.tenantId(), verifier,
                       ACTIVE, policy.expiryFor(scopes), scopes);
     audit.recordWithoutSecret("API_KEY_CREATED", actor.id(), target.id(), id);
     return new IssuedKey(id, encodeForOneTimeDisplay(secret));
 }
 
-// Mọi request: trích principal từ credential đã kiểm chứng,
-// không lấy subject từ header do client tự khai.
+// Every request: extract principal from verified credential,
+// never from client-asserted subject headers.
 AuthenticatedPrincipal authenticateApiKey(String id, String presentedSecret) {
     ApiCredential credential = repository.findById(id);
     if (credential == null || credential.state() != ACTIVE) return DENY;
@@ -259,8 +259,8 @@ AuthenticatedPrincipal authenticateApiKey(String id, String presentedSecret) {
                                       credential.tenantId(), credential.scopes());
 }
 
-// Khi thu hồi: kiểm tra quyền quản lý của actor, chuyển trạng thái
-// bằng cập nhật có điều kiện để tránh hai lệnh đồng thời ghi đè nhau.
+// Revocation: verify actor's management permission, transition state
+// via conditional update to prevent concurrent overwrites.
 void revokeKey(Principal actor, String credentialId) {
     repository.transaction(() -> {
         ApiCredential current = repository.lockById(credentialId);
@@ -274,88 +274,88 @@ void revokeKey(Principal actor, String credentialId) {
 }
 ```
 
-**Các lưu ý quan trọng về mẫu:**
+**Important notes on this pattern:**
 
-- Secret phải đủ entropy, không tự sinh từ email, timestamp hoặc UUID thiếu bảo đảm về độ ngẫu nhiên. Với API key ngẫu nhiên mạnh, giá trị kiểm chứng HMAC một chiều có khóa server là một phương án; **mật khẩu do người dùng chọn cần KDF dành cho mật khẩu**, không thay bằng HMAC nhanh thông thường.
-- `decodeSecret`, `constantTimeEquals`, cấp scope, kiểm tra quota/rate limit và xử lý lỗi phải có triển khai đầy đủ. Đừng để thông báo lỗi tiết lộ key ID hoặc chủ thể nào tồn tại nếu không cần thiết.
-- Việc cập nhật state/version phải thực sự **nguyên tử** và kiểm tra kết quả cập nhật có điều kiện; nếu cập nhật thất bại vì version thay đổi, xử lý retry/xung đột có kiểm soát.
-- Nếu verifier cache trạng thái key, cần cơ chế invalidation hoặc TTL đáp ứng cam kết thu hồi. Chỉ gửi sự kiện `CredentialRevoked` mà không kiểm soát cache không bảo đảm thu hồi ngay.
-- Đối với rotation, tạo **credential ID mới**, xác minh workload đã chuyển sang key mới, rồi thu hồi key cũ theo deadline. Nếu nghi lộ key, thu hồi ngay theo quy trình ứng cứu.
-- Kiểm tra scope ở từng API/operation sau khi xác thực; `AuthenticatedPrincipal` không đồng nghĩa được phép truy cập mọi tài nguyên.
+- Secrets must have ample entropy; never derive them from emails, timestamps, or poorly seeded UUIDs. For strong random API keys, a server-keyed one-way HMAC verifier is an option; **user-chosen passwords require a password KDF**, not a fast general HMAC.
+- `decodeSecret`, `constantTimeEquals`, scope assignment, quota/rate-limit checks, and error handling must all be fully implemented. Do not leak which key IDs or subjects exist in error responses unnecessarily.
+- State/version updates must be genuinely **atomic** and check the conditional update count; if an update fails due to a version change, handle retries/conflicts cleanly.
+- If verifiers cache key state, enforce invalidation or TTLs aligned with revocation commitments. Merely emitting a `CredentialRevoked` event without controlling caches does not guarantee prompt revocation.
+- For rotation, generate a **new credential ID**, confirm workloads moved to the new key, then revoke the old key on schedule. If exposure is suspected, revoke immediately per incident response.
+- Check scopes at each API/operation post-auth; `AuthenticatedPrincipal` does not authorize access to all resources.
 
-## 9. Xử lý mất credential, bị lộ và recovery
+## 9. Handling Lost Credentials, Exposure, and Recovery
 
-### 9.1. Bị lộ khác với hết hạn tự nhiên
+### 9.1. Exposure Differs from Natural Expiration
 
-Nếu nghi password bị lộ, thay mật khẩu chỉ là một phần: nên xem xét phiên hiện có, refresh token, MFA vừa bị thay đổi và các dấu hiệu lạm dụng. Nếu private key của service bị lộ, cần tạo **khóa mới** và kiểm tra mọi nơi chấp nhận chứng chỉ cũ; việc gia hạn chứng chỉ dùng lại khóa bị lộ không giải quyết nguyên nhân.
+If password exposure is suspected, changing the password is only part of the response: review active sessions, refresh tokens, recently altered MFA, and signs of abuse. If a service's private key leaks, generate a **new key pair** and audit everywhere the old certificate was trusted; renewing a certificate with the same exposed key does not fix the root issue.
 
-### 9.2. Recovery cũng tạo ra đường xác thực mới
+### 9.2. Recovery Also Creates a New Authentication Path
 
-Người dùng mất authenticator có thể cần recovery, nhưng recovery yếu sẽ trở thành con đường vượt qua MFA/passkey mạnh. Một luồng recovery cần:
+Users who lose authenticators may need recovery, yet weak recovery becomes a bypass around strong MFA/passkeys. A recovery flow must:
 
-1. Xác định tài khoản mục tiêu mà không làm lộ thông tin nhạy cảm không cần thiết.
-2. Kiểm tra bằng chứng recovery phù hợp mức rủi ro; nếu dùng token xác nhận, token phải ngẫu nhiên, ngắn hạn, **một lần** và gắn với đúng subject/hành động.
-3. Giới hạn số lần thử, theo dõi bất thường và áp dụng thời gian chờ hoặc kiểm soát hỗ trợ khi cần.
-4. Đăng ký credential mới cho đúng subject; **thu hồi credential mất** và đánh giá phiên còn hoạt động.
-5. Thông báo tới kênh đã xác minh trước đó khi có thể; cung cấp đường xử lý nếu người dùng không nhận ra thay đổi.
+1. Identify the target account without leaking unnecessary sensitive details.
+2. Verify recovery evidence proportional to risk; if using confirmation tokens, make them random, short-lived, **single-use**, and bound to the exact subject/action.
+3. Rate-limit attempts, monitor anomalies, and apply waiting periods or assisted verification when warranted.
+4. Enroll the new credential for the exact subject; **revoke lost credentials** and evaluate active sessions.
+5. Notify via previously verified channels whenever possible; provide a clear recourse if the user does not recognize the change.
 
-Một email khôi phục không tự động chứng minh danh tính ngoài đời hoặc quyền kiểm soát mọi credential của tài khoản; mức đảm bảo của recovery phải được chọn từ mô hình rủi ro. Đặc biệt, yêu cầu thay MFA hoặc thêm passkey mới thường cần xác thực lại bằng một yếu tố còn tin cậy hoặc quy trình recovery đủ mạnh.
+A recovery email does not automatically prove real-world identity or control over all account credentials; recovery assurance must match the risk model. In particular, requests to change MFA or add a new passkey generally require reauthentication via a remaining trusted factor or a sufficiently strong recovery workflow.
 
-### 9.3. Phishing và replay qua giai đoạn đổi credential
+### 9.3. Phishing and Replay During Credential Changes
 
-Kẻ tấn công có thể gửi trang giả “credential sắp hết hạn” để lấy mật khẩu/OTP, hoặc đánh cắp link đổi mật khẩu rồi sử dụng lại. Dịch vụ cần dùng thông báo có thể kiểm chứng, không yêu cầu gửi bí mật qua email/chat, kiểm tra origin/RP với WebAuthn và tiêu thụ token một lần. Hành động đổi credential phải ràng buộc với **account và phiên/giao dịch đã được kiểm chứng**, không chỉ dựa vào một giá trị `userId` trong request.
+Attackers may send spoofed "credential expiring soon" pages to harvest passwords/OTPs, or steal password-reset links and replay them. Services need verifiable notices, must never ask for secrets via email/chat, must check WebAuthn origin/RP, and must consume tokens atomically once. Credential-change actions must bind to the **verified account and session/transaction**, not merely a `userId` parameter in a request.
 
-## 10. Vận hành và giám sát lifecycle
+## 10. Operating and Monitoring the Lifecycle
 
-Hệ thống quản lý credential tốt cần biết **ai sở hữu credential, nó dùng ở đâu, sắp hết hạn khi nào, có đang bị sử dụng bất thường không, và ai có quyền thu hồi**.
+A sound credential management system must know **who owns each credential, where it is used, when it expires, whether usage is anomalous, and who has authority to revoke it**.
 
-Một inventory tối thiểu cho credential service có thể gồm: `credential_id`, `subject_id`, `tenant`, `issuer`, `type`, `environment`, `created_at`, `activated_at`, `expires_at`, `last_used_at`, `state`, `rotation_due_at`, `owner`, `scopes` và thông tin audit. Không cần lưu raw secret để tạo inventory.
+A minimal inventory for a credential service can include: `credential_id`, `subject_id`, `tenant`, `issuer`, `type`, `environment`, `created_at`, `activated_at`, `expires_at`, `last_used_at`, `state`, `rotation_due_at`, `owner`, `scopes`, and audit info. Raw secrets are never needed to build an inventory.
 
-Nên có cảnh báo về credential sắp hết hạn, rotation thất bại, quá nhiều lần xác thực sai, key cũ vẫn được sử dụng sau cutover, token reuse và thao tác thay MFA/passkey bất thường. **`last_used_at`** hữu ích để biết key không còn dùng, nhưng không đủ để kết luận key an toàn: log hoặc cache có thể trễ hoặc thiếu sự kiện.
+Set alerts for approaching expirations, failed rotations, spikes in auth failures, old keys still in use past cutover, token reuse, and unusual MFA/passkey modifications. **`last_used_at`** helps detect idle keys, yet is insufficient on its own to declare a key safe: logs or caches can lag or drop events.
 
-Đối với hệ thống nhiều service, xác định rõ **nơi chịu trách nhiệm cuối cùng về trạng thái credential**. Nếu gateway xác thực token nhưng service đích có cache quyền, cần mô hình hóa sự lan truyền thu hồi và kiểm thử thời gian thực tế. Nếu một credential dùng chung nhiều service, việc thu hồi có thể gây gián đoạn diện rộng; tốt hơn nên cấp riêng theo service, môi trường và phạm vi quyền.
+In multi-service systems, clarify **who holds final authority over credential state**. If a gateway verifies tokens while downstream services cache permissions, model revocation propagation and test real-world latency. If one credential is shared across many services, revoking it can cause broad outages; issue separate credentials per service, environment, and permission scope instead.
 
-## 11. Kiểm thử vòng đời credential
+## 11. Testing the Credential Lifecycle
 
-Kiểm thử phải bao quát trạng thái và ranh giới tin cậy, không chỉ trường hợp đăng nhập thành công.
+Testing must cover states and trust boundaries, not just happy-path logins.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Behavior |
 | --- | --- |
-| Client gửi `subjectId` khác với account đã xác thực khi thêm passkey | Không đăng ký credential cho subject khác |
-| Dùng lại challenge đăng ký hoặc token reset đã tiêu thụ | Bị từ chối, không sinh credential mới |
-| TOTP đúng nhưng thuộc tài khoản khác hoặc phiên MFA khác | Không hoàn tất xác thực cho tài khoản hiện tại |
-| Credential `SUSPENDED` / `REVOKED` / `EXPIRED` có chữ ký hoặc secret đúng | Không được chấp nhận |
-| JWT đúng chữ ký nhưng sai `aud` hoặc `iss` | API từ chối |
-| API key cũ còn đang dùng sau ngày thu hồi | Bị từ chối, có tín hiệu giám sát thích hợp |
-| Hai yêu cầu thu hồi và gia hạn chạy đồng thời | Trạng thái cuối nhất quán; không hồi sinh credential đã thu hồi |
-| Mất private key rồi cấp chứng chỉ mới nhưng giữ nguyên khóa | Kiểm tra phát hiện kế hoạch rotation chưa loại bỏ rủi ro |
-| Khóa account trong lúc access token còn hạn | Các API áp dụng chính sách chặn account và giới hạn độ trễ thu hồi |
-| Khôi phục database từ backup cũ | Credential đã thu hồi không được kích hoạt lại ngoài ý muốn |
-| Người dùng mất toàn bộ MFA/passkey | Recovery được kiểm soát, không cho phép attacker thêm yếu tố mới chỉ bằng thông tin tự khai |
-| Log của ứng dụng, gateway và CI | Không chứa secret/token hoặc recovery code nguyên vẹn |
-| Đăng ký lại tài khoản bằng email cũ | Credential của subject cũ không tự động được liên kết sang subject mới |
+| Client sends `subjectId` different from authenticated account when adding a passkey | Credential is not registered to the other subject |
+| Reusing an already-consumed registration challenge or reset token | Rejected; no new credential created |
+| Valid TOTP belonging to another account or another MFA session | Does not complete authentication for current account |
+| `SUSPENDED` / `REVOKED` / `EXPIRED` credential with valid signature or secret | Not accepted |
+| Validly signed JWT with wrong `aud` or `iss` | API rejects |
+| Old API key still used after revocation date | Rejected, with appropriate monitoring signal |
+| Concurrent revocation and renewal requests | Consistent final state; revoked credential is never resurrected |
+| Private key leaked, then new certificate issued keeping the same key | Audit/check flags that rotation plan failed to eliminate risk |
+| Account locked while access tokens remain unexpired | APIs enforce account-blocking policy within revocation SLA bounds |
+| Database restored from an older backup | Previously revoked credentials are not unintentionally reactivated |
+| User loses all MFA/passkeys | Controlled recovery; attacker cannot add new factors via self-asserted info alone |
+| Application, gateway, and CI logs | Contain no raw secrets, tokens, or recovery codes |
+| Re-registering an account with an old email address | Old subject's credentials are never auto-bound to the new subject |
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Ứng dụng có hai service `order-service` và `invoice-service` cùng dùng một API key `K-legacy` không hết hạn. Tất cả replica đọc key từ biến môi trường, key có quyền vừa đọc đơn hàng vừa ghi hóa đơn. Sau một đợt triển khai, một bản log lộ key. Đội vận hành tạo `K-new`, nhưng hai tuần sau vẫn thấy request dùng `K-legacy` thành công.
+An application has two services `order-service` and `invoice-service` sharing a single non-expiring API key `K-legacy`. All replicas read the key from environment variables, and the key has permissions to both read orders and write invoices. After a deployment, a log file leaks the key. Operations creates `K-new`, yet two weeks later requests using `K-legacy` are still succeeding.
 
-**Yêu cầu:** Chỉ ra những lỗi thuộc chu kỳ credential và đề xuất phương án thay thế.
+**Task:** Identify the credential-lifecycle failures and propose a replacement plan.
 
-**Hướng giải:**
+**Solution guide:**
 
-1. **Kiểm kê phạm vi lộ:** xác định nơi lưu key, đường gọi API, các replica, quyền hiện có và khả năng đã bị dùng trái phép; coi `K-legacy` là credential bị lộ.
-2. **Thu hồi và ứng cứu:** ưu tiên cắt hoặc giới hạn quyền `K-legacy` ngay theo mức độ rủi ro; theo dõi truy cập và xử lý gián đoạn có kiểm soát. Chỉ tạo `K-new` là chưa hoàn tất rotation.
-3. **Tách danh tính và quyền:** cấp credential riêng cho `order-service` và `invoice-service`, scope tối thiểu theo nhiệm vụ, có owner, hạn và chính sách thu hồi riêng.
-4. **Đổi cơ chế cấp phát:** ưu tiên secret manager hoặc workload identity/federation cho credential ngắn hạn khi hạ tầng hỗ trợ; chặn việc in secret vào log và artifact CI.
-5. **Xác minh cutover:** kiểm tra traffic, từ chối credential cũ trên verifier, test bằng chính key cũ, theo dõi cache và audit để chứng minh thu hồi đã có hiệu lực.
+1. **Scope exposure:** identify everywhere the key is stored, API call paths, replicas, current permissions, and potential unauthorized usage; treat `K-legacy` as compromised.
+2. **Revoke and respond:** prioritize cutting or restricting `K-legacy` immediately per risk severity; monitor traffic and manage controlled service impact. Creating `K-new` alone does not complete rotation.
+3. **Separate identities and rights:** issue distinct credentials for `order-service` and `invoice-service` with least-privilege scopes per role, explicit owners, expirations, and separate revocation policies.
+4. **Upgrade provisioning:** prefer a secret manager or workload identity/federation for short-lived credentials where infrastructure allows; block printing secrets to logs and CI artifacts.
+5. **Verify cutover:** monitor live traffic, reject the old credential at verifiers, test using the old key directly, and inspect caches and audits to prove revocation took effect.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. **Vì sao credential vẫn có thể không an toàn dù thuật toán mật mã mạnh?** Vì nó có thể được cấp sai subject, lưu lộ bí mật, dùng sai ngữ cảnh, bị phát lại hoặc không được thu hồi sau khi lộ.
-2. **Đổi mật khẩu có tự động đăng xuất mọi phiên và thu hồi passkey không?** Không. Password verifier, passkey, session và token có vòng đời riêng; phải có chính sách thu hồi và xác thực lại rõ ràng.
-3. **Tại sao API key đã lộ cần được thu hồi, thay vì chỉ cấp thêm key mới?** Vì key cũ vẫn có thể xác thực tới khi bị từ chối ở nơi kiểm chứng.
-4. **Sự khác nhau giữa expiration và revocation?** Expiration xảy ra tại thời hạn định trước; revocation là quyết định làm credential mất hiệu lực sớm hơn.
-5. **Vì sao cần giới hạn audience, subject và thời hạn của token?** Để không dùng được token cấp cho dịch vụ/tài khoản/giao dịch khác và giảm khoảng thời gian có thể replay.
-6. **Khi nào rotation được coi là hoàn tất?** Khi credential mới vận hành đúng, credential cũ không còn được chấp nhận theo chính sách, các bản sao không cần thiết được xử lý và audit/giám sát xác nhận kết quả.
+1. **Why can a credential remain insecure despite strong cryptographic algorithms?** Because it may be issued to the wrong subject, leaked in storage, misused out of context, replayed, or left unrevoked after compromise.
+2. **Does changing a password automatically log out every session and revoke passkeys?** No. Password verifiers, passkeys, sessions, and tokens have independent lifecycles; explicit revocation and reauthentication policies are required.
+3. **Why must an exposed API key be revoked rather than simply issuing an additional new key?** Because the old key can keep authenticating until explicitly rejected at verification points.
+4. **What is the difference between expiration and revocation?** Expiration occurs at a pre-set time limit; revocation is an explicit decision to invalidate a credential earlier.
+5. **Why constrain a token's audience, subject, and lifetime?** To prevent tokens issued for one service/account/transaction from working elsewhere and to narrow the replay window.
+6. **When is rotation considered complete?** When the new credential works properly, the old credential is no longer accepted per policy, unneeded copies are handled, and audits/monitoring confirm the result.
 
-**Ghi nhớ:** Một credential chỉ đáng tin khi được **cấp cho đúng chủ thể, giữ bí mật hoặc bảo vệ khóa đúng cách, xác minh trong đúng ngữ cảnh, thay thế đúng thời điểm và ngừng được chấp nhận khi hết hạn hoặc thu hồi**. Quản lý vòng đời xuyên suốt credential, phiên/token và các hệ thống nhận danh tính là điều kiện thiết yếu để xác thực an toàn trong thực tế.
+**Remember:** A credential is trustworthy only when **issued to the right subject, kept secret or key-protected properly, verified in the right context, replaced at the right time, and rejected upon expiration or revocation**. Managing lifecycles across credentials, sessions/tokens, and identity systems is essential for real-world authentication security.

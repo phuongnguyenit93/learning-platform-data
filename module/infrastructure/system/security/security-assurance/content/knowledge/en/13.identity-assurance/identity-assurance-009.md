@@ -1,372 +1,372 @@
-# Identity recovery: Khôi phục danh tính mà không làm suy giảm assurance
+# Identity recovery: Restoring identity without degrading assurance
 
-## 1. Identity recovery là gì?
+## 1. What is identity recovery?
 
-**Identity recovery** là tập hợp các quy trình và security controls giúp một chủ thể hợp pháp **khôi phục khả năng chứng minh và sử dụng danh tính số của mình** khi mất quyền truy cập, mất thiết bị hoặc authenticator, bị khóa tài khoản, bị nghi xâm phạm hay khi hệ thống xác thực gặp sự cố. Một luồng recovery đúng cần giúp **đúng chủ thể** quay lại sử dụng dịch vụ, đồng thời **không tạo ra đường truy cập yếu hơn** để kẻ tấn công chiếm đoạt tài khoản.
+**Identity recovery** is the set of workflows and security controls enabling a legitimate subject to **regain the ability to prove and use their digital identity** when losing access, losing a device or authenticator, experiencing an account lock, facing suspected compromise, or during authentication system outages. A sound recovery flow must get the **right subject** back into the service while **never creating a weaker access path** for attackers to hijack accounts.
 
-Ví dụ: người dùng đã đăng ký **passkey hoặc ứng dụng TOTP** nhưng bị mất điện thoại. Họ không thể dùng yếu tố xác thực cũ để đăng nhập hoặc đăng ký thiết bị mới. Dịch vụ phải quyết định **bằng chứng thay thế nào đủ để xác nhận quyền kiểm soát tài khoản**, ai có thể phê duyệt khôi phục, cách giới hạn phiên khôi phục và cần làm gì với các session/token đang tồn tại.
+For example: a user registered a **passkey or TOTP app** yet lost their phone. They can no longer use the old factor to log in or enroll a new device. The service must decide **what alternative evidence suffices to confirm account control**, who may approve recovery, how recovery sessions are restricted, and what happens to active sessions/tokens.
 
-**Điểm cốt lõi:** khôi phục không chỉ là đổi một giá trị trong cơ sở dữ liệu. Nó có thể là **thay đổi danh tính xác thực được liên kết với tài khoản**, đặc biệt khi một thiết bị mới trở thành yếu tố được tin cậy để đăng nhập về sau.
+**Core principle:** recovery is not merely updating a database field. It can **change the authentication identity linked to an account**, especially when a new device becomes the trusted factor for future logins.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, Identity recovery cần được xem như một **chuỗi yêu cầu và kiểm chứng có bằng chứng**:
+In the **SECURITY_SECURITY_ASSURANCE** module, Identity recovery must be treated as an **evidence-based chain of requirements and verification**:
 
-**Risk scenario → mục tiêu bảo mật → recovery policy → recovery controls → kiểm thử và giám sát → bằng chứng assurance → phát hiện → khắc phục và tái đánh giá.**
+**Risk scenarios → security objectives → recovery policy → recovery controls → testing and monitoring → assurance evidence → detection → remediation and reassessment.**
 
-Một nút “Quên mật khẩu” hoạt động đúng theo giao diện **không đủ** để kết luận quy trình identity recovery an toàn. Phải kiểm chứng khả năng chống giả mạo, chống chiếm quyền, giới hạn scope, trạng thái sau recovery và chất lượng audit.
+A "Forgot Password" button working in the UI **is insufficient** to conclude identity recovery is secure. One must verify anti-spoofing, anti-takeover, scope limits, post-recovery states, and audit quality.
 
-### 1.1. Mục tiêu bảo mật và mục tiêu sử dụng
+### 1.1. Security goals vs. usability goals
 
-Một luồng recovery phải cân bằng:
+A recovery flow must balance:
 
-- **Khôi phục hợp pháp:** người có quyền thực sự có cách phục hồi khi mất thiết bị, mất authenticator hoặc không thể sử dụng một đường đăng nhập.
-- **Ngăn account takeover (ATO):** bên thứ ba không thể dùng email/điện thoại bị chiếm, thông tin cá nhân dễ biết hoặc thao túng hỗ trợ để tiếp quản tài khoản.
-- **Duy trì mức tin cậy:** bằng chứng recovery và cơ chế thêm authenticator mới tương xứng với rủi ro của tài khoản và hành động sau khôi phục.
-- **Giảm thời gian phơi nhiễm:** challenge, token, approval và recovery session phải có thời hạn, phạm vi và khả năng thu hồi.
-- **Truy vết và phản ứng:** có thể điều tra ai/đường nào đã yêu cầu, xử lý, phê duyệt, hoàn tất hoặc hủy recovery mà không làm lộ secret.
-- **Khả dụng và công bằng:** không tạo cơ chế loại bỏ vĩnh viễn người dùng hợp lệ chỉ vì mất một thiết bị, nhưng cũng không buộc phải cấp quyền khi bằng chứng quá yếu.
-- **Bảo vệ quyền riêng tư:** chỉ thu thập dữ liệu định danh cần thiết, hạn chế lưu giữ tài liệu nhạy cảm.
+- **Legitimate recovery:** rightful owners have a way to recover when losing devices, authenticators, or normal login paths.
+- **Preventing account takeover (ATO):** third parties cannot exploit compromised emails/phones, easily known personal info, or support manipulation to take over accounts.
+- **Maintaining trust levels:** recovery evidence and new-authenticator enrollment must align with account risk and post-recovery actions.
+- **Limiting exposure duration:** challenges, tokens, approvals, and recovery sessions must have lifetimes, scopes, and revocation mechanisms.
+- **Traceability and response:** ability to investigate who/which path requested, processed, approved, completed, or canceled recovery without leaking secrets.
+- **Availability and fairness:** avoid permanently locking out legitimate users just for losing one device, yet refuse to grant access when evidence is too weak.
+- **Privacy protection:** collect only necessary identifying data and restrict retention of sensitive documents.
 
-**Recovery thành công về mặt chức năng** khác **recovery đạt yêu cầu assurance**. Nếu ai biết ngày sinh và số điện thoại cũng có thể chiếm tài khoản, người dùng hợp lệ có thể dễ khôi phục nhưng hệ thống đang có lỗ hổng nghiêm trọng.
+**Functionally working recovery** differs from **assurance-compliant recovery**. If anyone knowing a birth date and phone number can take over an account, legitimate users recover easily while the system suffers a severe vulnerability.
 
-## 2. Phân biệt các tình huống thường bị gọi chung là recovery
+## 2. Distinguishing scenarios commonly lumped under "recovery"
 
-| Tình huống | Điều người dùng bị mất hoặc gặp lỗi | Mục tiêu xử lý | Rủi ro đáng chú ý |
+| Scenario | What the user lost or encountered | Handling objective | Notable risks |
 | --- | --- | --- | --- |
-| **Password reset** | Quên mật khẩu, còn recovery channel phù hợp | Đặt credential mới | Email hoặc kênh reset bị chiếm |
-| **Authenticator recovery** | Mất ứng dụng TOTP, khóa bảo mật hoặc passkey trên thiết bị | Thiết lập authenticator mới sau bằng chứng đủ mạnh | Bypass MFA hoặc hạ mức assurance |
-| **Account recovery** | Không còn đường đăng nhập bình thường | Khôi phục quyền kiểm soát tài khoản hợp lệ | Account takeover qua luồng thay thế |
-| **Identity re-proofing** | Không đủ căn cứ liên kết người yêu cầu với danh tính đã đăng ký | Xác minh lại danh tính theo mức rủi ro và quy định áp dụng | Giả mạo giấy tờ, dữ liệu không chính xác, lộ thông tin cá nhân |
-| **Account unlock** | Tài khoản bị khóa do chính sách hoặc hành vi bất thường | Mở khóa khi điều kiện an toàn được đáp ứng | Mở khóa cho kẻ đang thử chiếm account |
-| **Compromised-account recovery** | Có dấu hiệu tài khoản/credential/session bị xâm phạm | Cô lập quyền trái phép rồi tái lập quyền hợp lệ | Kẻ tấn công còn giữ session, OAuth grant hoặc yếu tố dự phòng |
-| **Federated identity recovery** | Không thể đăng nhập qua IdP doanh nghiệp/SSO | Khôi phục tại cấp thích hợp và đồng bộ trạng thái | Ứng dụng tự mở đường đăng nhập yếu ngoài IdP |
-| **Workload identity recovery** | Mất khóa/secret, certificate hết hạn, service principal bị compromise | Cấp lại danh tính máy và khôi phục dịch vụ | Cấp credential rộng, giữ credential bị lộ còn hiệu lực |
+| **Password reset** | Forgot password, suitable recovery channel intact | Set new credential | Email or reset channel compromised |
+| **Authenticator recovery** | Lost TOTP app, security key, or device passkey | Enroll new authenticator after sufficiently strong proof | MFA bypass or assurance downgrade |
+| **Account recovery** | No remaining normal login path | Restore rightful account control | Account takeover via alternate flow |
+| **Identity re-proofing** | Insufficient basis linking requester to registered identity | Re-verify identity per risk and applicable regulations | Document forgery, inaccurate data, PII exposure |
+| **Account unlock** | Account locked due to policy or anomalous behavior | Unlock once safe conditions are met | Unlocking for an attacker attempting takeover |
+| **Compromised-account recovery** | Signs of account/credential/session compromise | Isolate unauthorized access then restore legitimate rights | Attacker keeps lingering sessions, OAuth grants, or backup factors |
+| **Federated identity recovery** | Unable to log in via enterprise IdP/SSO | Recover at appropriate tier and sync state | App opens weak login path outside IdP |
+| **Workload identity recovery** | Lost key/secret, expired certificate, compromised service principal | Re-issue machine identity and restore service | Overbroad credentials, keeping exposed credentials active |
 
-Không phải mọi trường hợp đều cần **identity proofing lại từ đầu**. Nếu user vẫn đăng nhập bằng một authenticator mạnh còn lại, việc thêm yếu tố mới có thể đi qua cơ chế **step-up authentication** được phê duyệt. Nếu mất tất cả yếu tố, cần quy trình chứng minh quyền kiểm soát hoặc xác minh lại phù hợp mức assurance.
+Not every case requires **full identity re-proofing from scratch**. If a user can still log in with one remaining strong authenticator, adding a new factor can go through approved **step-up authentication**. If all factors are lost, a proof-of-control or re-verification workflow matching the assurance level is required.
 
-### 2.1. Identity proofing khác authentication và recovery
+### 2.1. Identity proofing vs. authentication and recovery
 
-- **Identity proofing:** quá trình thu thập và kiểm chứng bằng chứng để thiết lập hoặc xác nhận mối liên kết giữa một người và danh tính được khai báo. Không phải mọi ứng dụng đều yêu cầu danh tính pháp lý.
-- **Authentication:** chứng minh người đang truy cập kiểm soát authenticator liên kết với tài khoản.
-- **Authorization:** xác định những hành động người đó có quyền làm.
-- **Recovery:** thiết lập lại một hoặc nhiều phương tiện/chứng cứ để chủ thể có thể quay lại thực hiện authentication hợp lệ.
-- **Rebinding authenticator:** liên kết một authenticator mới với tài khoản; đây là thao tác nhạy cảm vì có thể tạo khả năng đăng nhập lâu dài.
+- **Identity proofing:** collecting and verifying evidence to establish or confirm the link between a person and a claimed identity. Not all apps require legal identity.
+- **Authentication:** proving the accessing person controls an authenticator bound to the account.
+- **Authorization:** determining which actions that person is permitted to perform.
+- **Recovery:** re-establishing one or more means/proofs so the subject can resume valid authentication.
+- **Rebinding authenticator:** linking a new authenticator to an account; a sensitive operation enabling long-term login capability.
 
-**Thay số điện thoại, email khôi phục, mật khẩu hoặc authenticator không phải hành động bình thường** nếu nó làm thay đổi ai có thể kiểm soát tài khoản. Các thay đổi này phải chịu chính sách và audit thích hợp.
+**Changing recovery phone numbers, emails, passwords, or authenticators is not an ordinary action** when it shifts who controls the account. Such edits must undergo appropriate policies and audits.
 
-## 3. Các khái niệm về mức bảo đảm danh tính
+## 3. Identity assurance level concepts
 
-Một tổ chức có thể phân loại mức tin cậy khác nhau theo rủi ro của ứng dụng, tài sản và phiên đăng nhập.
+Organizations may classify trust levels according to application, asset, and login session risk.
 
-Trong hệ thống thuật ngữ của **NIST SP 800-63**, thường phân biệt:
+In **NIST SP 800-63** terminology, distinctions include:
 
-| Khái niệm | Trọng tâm | Liên hệ với recovery |
+| Concept | Focus | Link to recovery |
 | --- | --- | --- |
-| **IAL – Identity Assurance Level** | Mức bảo đảm của hoạt động xác minh danh tính và gắn nó với chủ thể | Khi cần re-proofing, phải xác định loại bằng chứng và quy trình đủ cho mức mục tiêu |
-| **AAL – Authentication Assurance Level** | Mức tin cậy rằng người đang đăng nhập kiểm soát authenticator của tài khoản | Không cho một kênh recovery yếu trở thành con đường vô điều kiện vượt qua yêu cầu xác thực mạnh |
-| **FAL – Federation Assurance Level** | Mức bảo đảm của giao thức và bảo vệ thông tin xác thực trong liên kết giữa IdP và relying party | Khi IdP xử lý recovery, ứng dụng dựa vào IdP cần biết tín hiệu và phiên sau recovery có phù hợp rủi ro không |
+| **IAL – Identity Assurance Level** | Assurance level of verifying identity and binding it to a subject | When re-proofing is needed, define evidence types and flows sufficient for the target level |
+| **AAL – Authentication Assurance Level** | Confidence that the person logging in controls the account's authenticator | Prevent weak recovery channels from unconditionally bypassing strong auth requirements |
+| **FAL – Federation Assurance Level** | Assurance level of federation protocols and auth-data protection between IdP and RP | When IdP handles recovery, relying apps must know whether post-recovery signals/sessions fit risk |
 
-Tên và quy tắc chi tiết tùy **phiên bản tài liệu NIST**, loại hệ thống và hồ sơ tuân thủ áp dụng. Không tự kết luận một workflow đáp ứng cấp IAL/AAL/FAL chỉ dựa trên việc dùng email, SMS hay MFA. Phải tra tiêu chí chính thức của phiên bản được tổ chức lựa chọn và đánh giá bằng chứng theo đúng phạm vi.
+Exact names and rules depend on the **NIST document edition**, system type, and compliance profile. Never self-declare a workflow meets IAL/AAL/FAL levels merely for using email, SMS, or MFA. Consult the official criteria of the organization-selected edition and evaluate evidence within exact scope.
 
-### 3.1. Recovery assurance là “điểm yếu nhất”?
+### 3.1. Is recovery assurance the "weakest link"?
 
-Đường recovery có thể trở thành **đường tắt để chiếm tài khoản** nếu cho phép thay yếu tố xác thực mạnh bằng bằng chứng dễ giả mạo.
+Recovery paths can become a **shortcut to account takeover** if they allow replacing strong authentication factors using easily forged evidence.
 
-Ví dụ: tài khoản buộc dùng khóa bảo mật chống phishing, nhưng helpdesk cho reset toàn bộ yếu tố khi caller biết tên, ngày sinh và bốn chữ số cuối số điện thoại. Kẻ tấn công không cần vượt qua khóa bảo mật; họ có thể tấn công helpdesk.
+Example: an account mandates a phishing-resistant security key, yet helpdesk resets all factors when callers provide a name, birth date, and last four phone digits. Attackers need not defeat the security key—they attack the helpdesk.
 
-Vì vậy cần đánh giá **mức độ tin cậy của từng bước recovery so với mức rủi ro được bảo vệ**, chứ không chỉ đánh giá con đường đăng nhập bình thường.
+Evaluate the **trustworthiness of each recovery step relative to the protected risk**, not just normal login paths.
 
 ### 3.2. Step-up authentication
 
-**Step-up** yêu cầu chứng cứ xác thực mạnh hoặc bổ sung trước khi thao tác nhạy cảm như:
+**Step-up** demands strong or additional authentication proof before sensitive actions like:
 
-- Thêm/xóa authenticator.
-- Đổi email/điện thoại khôi phục.
-- Cấp quyền quản trị hoặc mở quyền dữ liệu nhạy cảm.
-- Đổi secret/certificate, thiết lập khóa đăng nhập mới.
-- Tắt MFA hoặc chuyển từ phương thức mạnh sang phương thức yếu hơn.
+- Adding/removing authenticators.
+- Changing recovery email/phone.
+- Granting admin rights or unlocking sensitive data access.
+- Rotating secrets/certificates, setting up new login keys.
+- Disabling MFA or downgrading from a strong method to a weaker one.
 
-Step-up phải được kiểm tra ở **server và phiên thực tế**; một nút UI hoặc thông báo “đã xác nhận” không đủ. Nếu người dùng đã mất tất cả authenticator, không thể chỉ yêu cầu lại **chính yếu tố đã mất**; phải có nhánh recovery thay thế với bằng chứng thích hợp và kiểm soát rủi ro cao hơn.
+Step-up must be checked at the **server and real session**; a UI button or "confirmed" alert is insufficient. If users lost all authenticators, you cannot ask for **the lost factor itself**; provide an alternate recovery branch with matching evidence and heightened risk controls.
 
-## 4. Threat modeling cho identity recovery
+## 4. Threat modeling for identity recovery
 
-Những kịch bản sau minh họa vì sao recovery cần được thiết kế như **security boundary**.
+The following scenarios show why recovery must be engineered as a **security boundary**.
 
-| ID | Threat scenario | Hậu quả | Điều cần kiểm soát |
+| ID | Threat scenario | Consequence | Controls needed |
 | --- | --- | --- | --- |
-| **REC-01** | Kẻ tấn công đã chiếm email yêu cầu reset mật khẩu rồi gắn MFA mới | Chiếm quyền lâu dài | Không mặc định email là bằng chứng đủ cho mọi loại tài khoản; thông báo ngoài kênh, risk assessment |
-| **REC-02** | SIM swap/chiếm số điện thoại làm lộ OTP SMS | Recovery trái phép | Cân nhắc giới hạn dùng SMS theo rủi ro, phát hiện tín hiệu bất thường |
-| **REC-03** | Caller giả mạo người dùng qua helpdesk bằng dữ liệu cá nhân công khai | Nhân viên hỗ trợ cấp quyền cho sai người | Quy trình xác minh mạnh, người duyệt độc lập cho trường hợp rủi ro cao, audit |
-| **REC-04** | Token reset dễ đoán, sống lâu, tái sử dụng hoặc bị lộ trong log/URL | Chiếm tài khoản | Token entropy cao, one-time, TTL, bảo vệ secret và log |
-| **REC-05** | Hai request cùng dùng một recovery token trước khi bị đánh dấu consumed | Replay do race condition | Consume nguyên tử, transaction/CAS, kiểm thử cạnh tranh |
-| **REC-06** | API trả “email không tồn tại” hoặc lộ metadata recovery | User enumeration, hỗ trợ phishing | Phản hồi không phân biệt, rate limit và log an toàn |
-| **REC-07** | Đổi authenticator thành công nhưng session bị chiếm vẫn tồn tại | Attacker duy trì truy cập | Session/token revocation theo threat, review OAuth grants và thiết bị |
-| **REC-08** | Kẻ tấn công gây nhiều request recovery để khóa người dùng hợp lệ | Denial of service, social engineering | Abuse protection, giới hạn phù hợp, chống lockout bị lạm dụng |
-| **REC-09** | Customer support có quyền bypass mọi MFA không cần kiểm tra | Insider risk hoặc chiếm helpdesk | Least privilege, SoD, approval, PAM và hậu kiểm |
-| **REC-10** | Tài khoản nhạy cảm được khôi phục qua đường yếu hơn chính sách | Downgrade assurance | Tier theo rủi ro, giới hạn hành động sau recovery và re-verification |
-| **REC-11** | Chủ tài khoản bị chiếm rồi attacker thay email recovery để chặn khôi phục | Khó khôi phục, chiếm quyền dài hạn | Kiểm tra thay đổi recovery contact, thông báo kênh cũ, quy trình tranh chấp |
-| **REC-12** | Liên kết tài khoản SSO với local account qua email trùng nhưng chưa được xác minh | Account linking takeover | Liên kết theo ID tin cậy, không dựa riêng vào email tự khai |
+| **REC-01** | Attacker who compromised email requests password reset and binds new MFA | Persistent takeover | Do not assume email is sufficient proof for all account types; out-of-band alerts, risk assessment |
+| **REC-02** | SIM swap/number hijacking exposes SMS OTP | Unauthorized recovery | Consider limiting SMS by risk, detecting anomalous signals |
+| **REC-03** | Caller impersonates user at helpdesk using public personal data | Support grants access to wrong person | Strong verification workflow, independent approver for high-risk cases, audits |
+| **REC-04** | Predictable, long-lived, reusable reset tokens, or tokens leaked in logs/URLs | Account takeover | High-entropy tokens, single-use, TTL, secret and log protection |
+| **REC-05** | Two requests use one recovery token before it is marked consumed | Race-condition replay | Atomic consumption, transaction/CAS, concurrency tests |
+| **REC-06** | API returns "email not found" or exposes recovery metadata | User enumeration, assists phishing | Indistinguishable responses, rate limits, and safe logging |
+| **REC-07** | Authenticator swapped yet hijacked sessions stay alive | Attacker retains access | Risk-based session/token revocation, review OAuth grants and devices |
+| **REC-08** | Attacker floods recovery requests to lock out legitimate user | Denial of service, social engineering | Abuse protection, appropriate thresholds, preventing lockout abuse |
+| **REC-09** | Customer support can bypass any MFA unchecked | Insider risk or helpdesk compromise | Least privilege, SoD, approvals, PAM, and post-audits |
+| **REC-10** | Sensitive account recovered via path weaker than policy | Assurance downgrade | Risk tiering, post-recovery action restrictions, and re-verification |
+| **REC-11** | Owner compromised and attacker alters recovery email to block recovery | Hard to recover, prolonged takeover | Verify recovery contact edits, notify old channel, dispute workflows |
+| **REC-12** | SSO account auto-linked to local account via matching unverified email | Account linking takeover | Bind via trusted IDs, never rely solely on self-declared email |
 
-Các kịch bản chỉ là giả thuyết để thiết kế và kiểm thử. **Threat modeling không tự chứng minh đã có lỗi**; cần kiểm tra hệ thống thực và ghi rõ bằng chứng.
+These scenarios are hypotheses for design and testing. **Threat modeling does not prove a bug exists**; inspect live systems and document explicit evidence.
 
-### 4.1. Rủi ro từ cùng một kênh kiểm soát
+### 4.1. Single-control-channel risks
 
-Nếu email là **cả phương tiện đăng nhập và phương tiện recovery**, việc chiếm email có thể đủ để vượt nhiều control. Tương tự, gửi OTP khôi phục tới số điện thoại vốn đang có dấu hiệu SIM swap có thể làm rủi ro tăng.
+If email serves as **both login factor and recovery mechanism**, compromising email may defeat multiple controls. Similarly, sending recovery OTPs to a phone number showing SIM-swap signs heightens risk.
 
-Nên xem:
+Examine:
 
-- Kênh recovery có **độc lập** với yếu tố bị mất/compromise?
-- Kẻ tấn công giả định có thể kiểm soát cùng lúc email, số điện thoại, thiết bị hoặc session?
-- Có cần nhiều chứng cứ **không cùng một điểm thất bại** cho tài khoản rủi ro cao?
-- Có cách phát hiện thay đổi recovery contact hoặc device binding bất thường?
-- Chính sách nào áp dụng khi người dùng không còn bất kỳ kênh đủ tin cậy nào?
+- Is the recovery channel **independent** of the lost/compromised factor?
+- Can an assumed attacker simultaneously control email, phone, device, or sessions?
+- Are multiple pieces of evidence **without a shared point of failure** needed for high-risk accounts?
+- Are unusual edits to recovery contacts or device bindings detected?
+- What policy applies when a user has zero remaining trusted channels?
 
-**Nhiều bước không đồng nghĩa nhiều bằng chứng độc lập**. Ví dụ gửi cả email và SMS đến cùng một điện thoại bị chiếm không bảo đảm độ mạnh tương đương hai kênh độc lập.
+**Multiple steps do not equal independent evidence.** Sending both email and SMS to the same compromised phone does not match the strength of two independent channels.
 
-## 5. Các phương thức identity recovery phổ biến
+## 5. Common identity recovery methods
 
-### 5.1. Recovery code dự phòng
+### 5.1. Backup recovery codes
 
-**Recovery codes** được cấp trước cho chủ tài khoản có thể cho phép khôi phục khi mất authenticator. Thiết kế an toàn thường cần:
+Pre-issued **recovery codes** let owners recover when losing an authenticator. Secure designs typically require:
 
-- Code do bộ sinh số ngẫu nhiên mật mã tạo ra, không dễ đoán.
-- Mỗi code **dùng một lần**, có phạm vi chức năng rõ.
-- Lưu **bản dẫn xuất an toàn** thay vì plaintext; hạn chế xem/khôi phục code ở phía server.
-- Hướng dẫn người dùng cất giữ an toàn, không gửi code vào chat hỗ trợ.
-- Tạo lại hoặc vô hiệu code cũ theo quy trình khi nghi lộ.
-- Giới hạn thử sai và chống enumeration/rate abuse.
-- Sau dùng code cần quy trình **bind authenticator mới** và xem xét session hiện hành.
+- Codes generated by a cryptographic random generator, unpredictable.
+- Each code **single-use**, with explicit functional scope.
+- Store **protected derivatives** rather than plaintext; restrict server-side viewing/retrieval.
+- Instruct users on safe storage—never send codes into support chats.
+- Regenerate or invalidate old codes per workflow upon suspected leaks.
+- Rate-limit guesses and prevent enumeration/rate abuse.
+- After using a code, require **binding a new authenticator** and reviewing active sessions.
 
-Nếu chỉ giữ code ở thiết bị đã bị mất, recovery trở nên vô dụng. Nếu hỗ trợ dễ dàng đọc lại mọi code từ hệ thống quản trị, code có thể trở thành điểm yếu.
+If codes are stored only on the lost device, recovery fails. If support can easily read every code from an admin panel, codes become a vulnerability.
 
-### 5.2. Authenticator dự phòng và passkey
+### 5.2. Backup authenticators and passkeys
 
-**Backup authenticator** có thể là khóa bảo mật thứ hai, passkey khác hoặc phương thức được phê duyệt. Người dùng có thể đăng ký từ trước nhiều authenticator để giảm nhu cầu dùng kênh recovery yếu.
+A **backup authenticator** can be a second security key, another passkey, or an approved method. Pre-registering multiple authenticators reduces reliance on weak recovery channels.
 
-Một số **passkey được đồng bộ** qua hệ sinh thái nhà cung cấp và có cơ chế khôi phục thiết bị riêng. Điều đó có thể giúp người dùng truy cập lại, nhưng **không tự chứng minh** mọi rủi ro recovery của tài khoản dịch vụ đã được xử lý: phải xem bảo vệ tài khoản đồng bộ, hành vi của authenticator và chính sách ứng dụng.
+Some **synced passkeys** replicate across provider ecosystems with their own device recovery flows. While aiding re-access, that **does not prove** all service-account recovery risks are solved: inspect sync account protection, authenticator behavior, and app policies.
 
-**Thêm authenticator mới** phải yêu cầu bằng chứng thích hợp, xác minh thiết bị/khóa mới bằng challenge tương ứng và lưu trạng thái audit.
+**Adding a new authenticator** must demand appropriate proof, verify the new device/key via matching challenges, and log audit state.
 
-### 5.3. Email recovery link hoặc OTP
+### 5.3. Email recovery links or OTPs
 
-Email có thể phù hợp với một số tài khoản có mức rủi ro thấp hoặc trong cơ chế recovery có điều kiện, nhưng phải đánh giá **độ tin cậy của mailbox** và hậu quả nếu tài khoản bị chiếm.
+Email may suit low-risk accounts or conditional recovery flows, yet **mailbox trustworthiness** and takeover consequences must be assessed.
 
-Một recovery link/token nên:
+A recovery link/token should:
 
-- Có **entropy cao** từ CSPRNG.
-- Có **hạn ngắn** dựa trên mục tiêu và rủi ro.
-- **Ràng buộc** với account, purpose và challenge.
-- **Dùng một lần**; consume nguyên tử.
-- Không xuất hiện trong analytics, access log, crash report, Referrer, telemetry hoặc third-party script.
-- Không tự thay đổi tài khoản qua request GET do email scanner/link preview có thể truy cập link.
-- Không tạo **phiên đăng nhập đầy đủ** ngay sau khi click link nếu còn bước xác minh và bind authenticator cần thiết.
+- Carry **high entropy** from a CSPRNG.
+- Carry a **short TTL** aligned with purpose and risk.
+- **Bind** to account, purpose, and challenge.
+- Be **single-use**; consumed atomically.
+- Never appear in analytics, access logs, crash reports, Referrers, telemetry, or third-party scripts.
+- Never alter account state via GET requests, as email scanners/link previews may fetch links.
+- Never create a **full login session** upon link click if verification and authenticator binding still remain.
 
-Giao diện nên phân biệt **link được mở** với **chủ thể đã hoàn tất proof và binding**. Một GET có thể chỉ hiển thị giao diện xác nhận; thao tác nhạy cảm nên cần một request có kiểm soát, bảo vệ CSRF/session theo kiến trúc.
+UIs should separate **opening a link** from **completing proof and binding**. A GET can render a confirmation screen; sensitive mutations require controlled requests protected by CSRF/session architecture.
 
 ### 5.4. SMS/voice recovery
 
-SMS và voice có thể bị tác động bởi **SIM swap, chuyển số, chiếm thiết bị, social engineering nhà mạng** và rủi ro khác. Tổ chức phải đánh giá chúng trong bối cảnh rủi ro và phiên bản tiêu chí bảo mật áp dụng, tránh mặc định OTP SMS tương đương authenticator chống phishing.
+SMS and voice can suffer **SIM swaps, number porting, device compromise, carrier social engineering**, and other risks. Organizations must evaluate them against risk context and applicable security standard editions, avoiding assuming SMS OTP equals phishing-resistant authenticators.
 
-Nếu được phép sử dụng:
+Where permitted:
 
-- Giới hạn mục đích và độ nhạy của tài khoản.
-- Có TTL, số lần thử, rate limit và chống replay.
-- Theo dõi thay đổi số điện thoại gần đây và những tín hiệu bất thường khi khả thi.
-- Cân nhắc trì hoãn/kiểm tra bổ sung trước khi thay authenticator hoặc giải phóng quyền nhạy cảm.
-- Không hiển thị toàn bộ số điện thoại và không đưa OTP vào log.
+- Limit purpose and account sensitivity.
+- Enforce TTLs, attempt caps, rate limits, and anti-replay.
+- Monitor recent phone number changes and anomalous signals where feasible.
+- Consider delays/extra checks before swapping authenticators or releasing sensitive rights.
+- Mask full phone numbers and keep OTPs out of logs.
 
-### 5.5. Helpdesk và assisted recovery
+### 5.5. Helpdesk and assisted recovery
 
-Khi người dùng mất mọi authenticator, có thể cần một **assisted recovery** qua bộ phận hỗ trợ được huấn luyện.
+When users lose all authenticators, **assisted recovery** via trained support may be necessary.
 
-Luồng này có nguy cơ **social engineering** đặc biệt cao. Các nguyên tắc gồm:
+This flow faces particularly high **social engineering** risks. Principles include:
 
-1. Phân loại tài khoản và mức hậu quả nếu cấp sai người.
-2. Xác minh theo quy trình được phê duyệt; không chỉ dùng tên, ngày sinh, địa chỉ hoặc câu hỏi bí mật dễ tìm.
-3. Giảm tối đa việc nhân viên hỗ trợ trực tiếp nhìn thấy secret hoặc tự đặt authenticator thay người dùng.
-4. Với tài khoản rủi ro cao, có thể yêu cầu **review độc lập/dual control** và bằng chứng bổ sung.
-5. Ghi case ID, nhân viên hỗ trợ, approval, phương pháp, giới hạn, thời gian và quyết định.
-6. Có khả năng tạm dừng/chuyển cấp khi có tín hiệu lừa đảo hoặc tranh chấp quyền sở hữu.
-7. Chỉ cấp **recovery-limited capability**, không tự động trao toàn quyền quản trị.
-8. Hậu kiểm và giám sát các yêu cầu bất thường của cùng nhân viên/cùng nhóm tài khoản.
+1. Tier accounts and consequences of granting to the wrong person.
+2. Verify via approved workflows; never rely solely on names, birth dates, addresses, or easily found security questions.
+3. Minimize support staff viewing secrets or setting authenticators on users' behalf.
+4. For high-risk accounts, require **independent review/dual control** and added evidence.
+5. Record case ID, support agent, approvals, methods, limits, timestamps, and decisions.
+6. Support pausing/escalating on fraud signals or ownership disputes.
+7. Grant only **recovery-limited capabilities**, never automatically full admin rights.
+8. Audit and monitor unusual request volumes by specific agents or account groups.
 
-Không nên xem ảnh giấy tờ tùy thân hoặc cuộc gọi video là **bằng chứng tuyệt đối**. Chất lượng tùy thuộc quy trình kiểm tra, tính xác thực, chống giả mạo và yêu cầu bảo vệ dữ liệu cá nhân.
+Never treat ID document photos or video calls as **infallible proof**. Quality depends on inspection procedures, authenticity checks, anti-spoofing, and personal data protections.
 
-### 5.6. Re-proofing khi không còn đường recovery đủ tin cậy
+### 5.6. Re-proofing when no trusted recovery path remains
 
-Nếu không còn authenticator hoặc kênh đã đăng ký đủ tin cậy, hệ thống có thể phải **xác minh lại danh tính** bằng nguồn chứng cứ khác. Quy trình này cần phù hợp với:
+If no sufficiently trusted authenticator or registered channel remains, systems may need **identity re-verification** via other evidence sources. This workflow must align with:
 
-- Loại tài khoản: ẩn danh, tài khoản có danh tính đã xác minh, tài khoản nhân viên, tài khoản quản trị.
-- Risk tier và các nghĩa vụ hiện hành.
-- Bằng chứng/nguồn xác minh được cho phép; mức tin cậy cần đạt.
-- Dữ liệu tối thiểu cần thu, cách bảo vệ, thời hạn lưu và quyền xóa.
-- Khả năng kháng giả mạo, chống social engineering và cơ chế khiếu nại.
-- Phân quyền phê duyệt và yêu cầu độc lập cho trường hợp đặc biệt.
+- Account type: anonymous, verified-identity, employee, or admin accounts.
+- Risk tier and current obligations.
+- Permitted evidence/verification sources and required confidence level.
+- Minimal data collected, protection, retention periods, and deletion rights.
+- Spoofing resistance, anti-social-engineering, and appeal mechanisms.
+- Approval authority and independence for special cases.
 
-Nếu không thể đạt mức tin cậy cần thiết, có thể phải **giữ tài khoản ở trạng thái hạn chế** và chuyển qua kênh hỗ trợ an toàn hơn. Không nên mặc định nới tiêu chuẩn chỉ để đảm bảo 100% yêu cầu recovery đều thành công.
+If required confidence cannot be achieved, **keep the account restricted** and route through safer support channels. Do not lower standards by default merely to ensure 100% of recovery requests succeed.
 
-## 6. Thiết kế một luồng recovery nhiều giai đoạn
+## 6. Designing a multi-stage recovery flow
 
-Một thiết kế thực dụng thường tách **yêu cầu recovery**, **xác minh chứng cứ**, **cấp khả năng bind hạn chế**, **đăng ký authenticator mới** và **xác minh trạng thái hậu recovery**.
+Practical designs separate **recovery requests**, **evidence verification**, **issuing limited binding capabilities**, **enrolling new authenticators**, and **post-recovery state checks**.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng yêu cầu recovery"] --> B["Phản hồi không tiết lộ tồn tại account"]
-    B --> C["Kiểm tra chống abuse / rủi ro / trạng thái tài khoản"]
-    C --> D["Chọn recovery path được policy cho phép"]
-    D --> E["Thu và xác minh chứng cứ hoặc approval"]
-    E --> F{"Chứng cứ đủ cho mức rủi ro?"}
-    F -- "Không" --> X["Từ chối, giới hạn hoặc chuyển assisted review"]
-    X --> Y["Audit và cơ chế hỗ trợ/khiếu nại"]
-    F -- "Có" --> G["Consume proof một lần"]
-    G --> H["Cấp recovery session chỉ có quyền bind"]
-    H --> I["Xác minh authenticator mới qua challenge"]
-    I --> J{"Binding thành công?"}
-    J -- "Không" --> K["Hủy/hết hạn grant, theo dõi và thử lại theo policy"]
-    J -- "Có" --> L["Hoàn tất thay đổi, kiểm tra session và factor cũ"]
-    L --> M["Thông báo qua kênh phù hợp, audit và giám sát"]
-    M --> N["Reassess risk và evidence"]
+    A["User requests recovery"] --> B["Response avoids disclosing account existence"]
+    B --> C["Anti-abuse / risk / account state checks"]
+    C --> D["Select policy-permitted recovery path"]
+    D --> E["Collect and verify evidence or approval"]
+    E --> F{"Evidence sufficient for risk level?"}
+    F -- "No" --> X["Deny, restrict, or escalate to assisted review"]
+    X --> Y["Audit and support/appeal mechanism"]
+    F -- "Yes" --> G["Consume proof once"]
+    G --> H["Issue bind-only recovery session"]
+    H --> I["Verify new authenticator via challenge"]
+    I --> J{"Binding succeeded?"}
+    J -- "No" --> K["Cancel/expire grant, monitor, retry per policy"]
+    J -- "Yes" --> L["Finalize change, review old sessions and factors"]
+    L --> M["Notify via right channels, audit, and monitor"]
+    M --> N["Reassess risk and evidence"]
 ~~~
 
-**Mọi bước quan trọng phải được kiểm tra tại server**. Trạng thái “đã xác minh” do client gửi lên không có giá trị nếu backend không lưu và kiểm tra bằng chứng.
+**Every critical step must be verified server-side.** A client-sent "verified" state holds zero value if the backend fails to store and verify evidence.
 
-### 6.1. Giai đoạn A – tiếp nhận yêu cầu
+### 6.1. Phase A – Receiving the request
 
-Đầu vào có thể là username, email hoặc mã định danh tài khoản. Không cho phản hồi khác biệt dễ nhận thấy giữa “có tài khoản” và “không tồn tại”.
+Inputs may be username, email, or account identifier. Return no distinguishable differences between "account exists" and "nonexistent."
 
-Ví dụ phản hồi:
+Example response:
 
-> “Nếu thông tin tương ứng với một tài khoản đủ điều kiện, chúng tôi sẽ gửi hướng dẫn khôi phục qua phương thức đã đăng ký.”
+> "If the details match an eligible account, we will send recovery instructions via your registered method."
 
-Cần lưu ý sự khác biệt **thời gian phản hồi, mã HTTP, nội dung email, kích thước response và ngưỡng giới hạn** có thể tạo enumeration gián tiếp. Không có giải pháp chỉ bằng một câu thông báo; phải kiểm tra cả hành vi kỹ thuật.
+Note that **response timing, HTTP codes, email contents, response sizes, and rate-limit thresholds** can create indirect enumeration. No single message string solves it alone; inspect technical behavior end to end.
 
-### 6.2. Giai đoạn B – risk assessment và chọn recovery path
+### 6.2. Phase B – Risk assessment and choosing the recovery path
 
-Có thể dựa vào:
+Base decisions on:
 
-- Loại tài khoản và quyền hiện có.
-- Authenticator vẫn còn tin cậy, nếu có.
-- Dấu hiệu đăng nhập/đổi recovery contact bất thường.
-- Đã có tranh chấp quyền sở hữu hoặc sự cố chưa được giải quyết không.
-- Loại tài sản/nghiệp vụ được bảo vệ.
-- Khả năng độc lập của kênh recovery.
-- Điều kiện của nhà cung cấp danh tính hoặc doanh nghiệp.
+- Account type and current privileges.
+- Any remaining trusted authenticators.
+- Unusual login or recovery-contact edit signals.
+- Active ownership disputes or unresolved incidents.
+- Types of protected assets/business functions.
+- Independence of the recovery channel.
+- Identity provider or enterprise constraints.
 
-Một tài khoản đọc nội dung ít nhạy cảm có thể dùng recovery path khác tài khoản quản trị cloud hoặc tài khoản có quyền thanh toán. **Risk-based branching phải được thiết kế, thử và giám sát**, không chỉ dựa vào cảm tính của helpdesk.
+An account viewing low-sensitivity content can take a different recovery path than a cloud admin or payment-authorized account. **Risk-based branching must be designed, tested, and monitored**, never left to helpdesk intuition.
 
-### 6.3. Giai đoạn C – xác minh proof và tạo capability có giới hạn
+### 6.3. Phase C – Verifying proof and issuing a bounded capability
 
-Khi proof hợp lệ, hệ thống có thể tạo một **recovery-limited session/capability** chỉ dùng để **hoàn tất đăng ký authenticator mới**. Nó không mặc định có quyền:
+Once proof is valid, issue a **recovery-limited session/capability** usable solely to **complete new authenticator enrollment**. By default, it grants zero permission to:
 
-- Đọc dữ liệu khách hàng.
-- Xuất dữ liệu hoặc thực hiện thanh toán.
-- Tạo API token hay cấp role quản trị.
-- Thay email/số điện thoại recovery không qua rule riêng.
-- Xóa các dấu vết bảo mật.
+- Read customer data.
+- Export data or execute payments.
+- Create API tokens or grant admin roles.
+- Alter recovery emails/phones outside dedicated rules.
+- Erase security audit trails.
 
-Capability cần **TTL ngắn, scope hẹp, ràng buộc tài khoản, chống replay và chống lạm dụng**. Hãy kiểm tra quyền ở từng endpoint, không phụ thuộc vào việc người dùng chỉ nhìn thấy trang recovery.
+Capabilities need **short TTLs, narrow scopes, account binding, anti-replay, and anti-abuse**. Enforce permissions at every endpoint rather than relying on users only seeing the recovery page.
 
-### 6.4. Giai đoạn D – binding và xác minh authenticator mới
+### 6.4. Phase D – Binding and verifying the new authenticator
 
-Thêm authenticator nên diễn ra qua cơ chế **challenge–response** của công nghệ tương ứng.
+Adding authenticators should occur via the technology's **challenge–response** mechanism.
 
-- Với passkey/WebAuthn: xác minh challenge, origin, RP ID, public key credential, các thuộc tính xác thực và ràng buộc account theo yêu cầu.
-- Với TOTP: kiểm tra mã sinh từ secret mới, chống replay theo thiết kế, lưu secret an toàn và hạn chế khả năng đọc.
-- Với thiết bị/khóa bảo mật khác: xác nhận sự tham gia thực của authenticator mới trước khi đánh dấu active.
+- Passkey/WebAuthn: validate challenge, origin, RP ID, public key credential, auth attributes, and account bindings per requirements.
+- TOTP: verify a code generated from the new secret, enforce anti-replay by design, store secrets securely, and restrict read access.
+- Other devices/security keys: confirm real participation of the new authenticator before marking it active.
 
-**Không chỉ lưu public key hoặc seed do client gửi rồi tuyên bố đăng ký đã được chứng minh**. Binding cần hoàn thành theo giao thức, ở server, và chống thao tác đăng ký thay người khác.
+**Never merely store a client-submitted public key or seed and declare enrollment proven.** Binding must complete per protocol, server-side, preventing registering on someone else's behalf.
 
-### 6.5. Giai đoạn E – kết thúc recovery và hậu xử lý
+### 6.5. Phase E – Finalizing recovery and post-processing
 
-Sau khi hoàn tất:
+Upon completion:
 
-1. Xác định các **authenticator cũ** phải giữ, thu hồi hoặc đánh dấu nghi compromise.
-2. Xác định session/token/OAuth grant nào phải chấm dứt theo tình huống và chính sách; trong incident có thể cần thu hồi rộng.
-3. Đánh giá việc quay lại mức quyền bình thường và yêu cầu **step-up** cho thao tác nhạy cảm.
-4. Gửi thông báo **không chứa secret** qua kênh phù hợp, bao gồm kênh cũ khi có lý do và khả năng.
-5. Cập nhật audit, rủi ro, device inventory và những flag đánh giá.
-6. Cho người dùng kênh báo cáo “tôi không thực hiện recovery này”.
-7. Đánh giá lại nếu có nhiều recovery liên tiếp hoặc dấu hiệu tấn công.
+1. Determine which **old authenticators** stay, revoke, or get flagged as suspected compromised.
+2. Determine which sessions/tokens/OAuth grants must terminate per scenario and policy; incidents may require broad revocation.
+3. Evaluate returning to normal privilege levels and require **step-up** for sensitive operations.
+4. Send **secret-free notifications** via right channels, including old channels when justified and feasible.
+5. Update audits, risks, device inventories, and review flags.
+6. Give users a channel to report "I did not perform this recovery."
+7. Reassess if consecutive recoveries or attack indicators occur.
 
-Thông báo không nên **là yếu tố duy nhất xác nhận recovery hợp lệ**; nó hỗ trợ phát hiện và phản ứng.
+Notifications should **never be the sole safeguard validating legitimate recovery**; they assist detection and response.
 
-## 7. Quy tắc bảo mật cho recovery token, code và session
+## 7. Security rules for recovery tokens, codes, and sessions
 
-### 7.1. Token phải đủ khó đoán
+### 7.1. Tokens must be unpredictable
 
-Recovery secret phải được tạo bằng **CSPRNG** với entropy phù hợp. Không dùng:
+Recovery secrets must come from a **CSPRNG** with sufficient entropy. Never use:
 
-- Mã tuần tự, timestamp, username hoặc email làm token.
-- Random có thể dự đoán hoặc mã vài chữ số dùng không có rate limit.
-- JWT lâu dài không có kiểm soát mục đích, revoke và replay phù hợp chỉ vì “dễ triển khai”.
+- Sequential IDs, timestamps, usernames, or emails as tokens.
+- Predictable PRNGs or short numeric codes lacking rate limits.
+- Long-lived JWTs lacking proper purpose, revocation, and replay controls simply because they're "easy."
 
-Một ví dụ thiết kế dùng **32 byte ngẫu nhiên** (256 bit entropy nguồn) và mã hóa thành token cho người dùng. Token có **purpose, subject, challenge ID, TTL và trạng thái one-time** ở phía server.
+One design uses **32 random bytes** (256 bits of source entropy) encoded as the user token. Tokens carry **purpose, subject, challenge ID, TTL, and server-side single-use state**.
 
-### 7.2. Không lưu token dạng plaintext có thể lấy lại
+### 7.2. Do not store retrievable plaintext tokens
 
-Lưu **bản dẫn xuất có bảo vệ** để so khớp token:
+Store **protected derivatives** to match tokens:
 
-- Với token ngẫu nhiên mạnh, có thể dùng digest được bảo vệ bằng **HMAC với secret phía server**; phải quản trị key và rotation.
-- Nếu dùng mã ngắn/entropy thấp, chỉ băm nhanh là không đủ bảo vệ trước dò offline; cần rate limit, lưu trữ và phương pháp bảo vệ phù hợp.
-- Không đưa token/code vào application log, analytics, tracing, exception, email template preview hoặc support ticket.
+- For high-entropy random tokens, use digests protected via **HMAC with server-side secrets**; manage keys and rotation.
+- For short/low-entropy codes, fast hashing alone cannot defeat offline guessing; enforce rate limits, storage protection, and suitable defenses.
+- Keep tokens/codes out of application logs, analytics, tracing, exceptions, email template previews, and support tickets.
 
-Chỉ băm token không giải quyết trường hợp mailbox bị chiếm. Cần xem **mô hình đe dọa của toàn bộ recovery channel**.
+Hashing tokens alone does not solve mailbox compromise. Evaluate the **threat model of the entire recovery channel**.
 
-### 7.3. One-time consumption phải nguyên tử
+### 7.3. Single-use consumption must be atomic
 
-Nếu hai request đồng thời gửi cùng token, chỉ **một request** được phép chuyển nó sang trạng thái consumed. Có thể dùng:
+If two concurrent requests submit the same token, **only one request** may transition it to consumed. Use:
 
-- Transaction với row lock.
-- Atomic compare-and-set (CAS) trong database.
-- Cập nhật có điều kiện theo trạng thái, expiry, purpose và digest; kiểm tra số bản ghi cập nhật.
+- Transactions with row locks.
+- Atomic compare-and-set (CAS) in the database.
+- Conditional updates checking state, expiry, purpose, and digest; verify updated row count.
 
-Phải test **race condition**, không chỉ gửi từng request theo thứ tự. Trạng thái một lần dùng phải được quản lý phía server, không chỉ ở client.
+Test **race conditions**, not just sequential requests. Single-use state must be enforced server-side, never just client-side.
 
-### 7.4. Giới hạn thử sai và tránh denial of service
+### 7.4. Attempt limits and avoiding denial of service
 
-Các giới hạn cần phân biệt:
+Distinguish limits by:
 
-- Theo account hoặc recovery identifier.
-- Theo IP/network/device và tín hiệu hành vi.
-- Theo challenge và số lần nhập code.
-- Theo số lần yêu cầu gửi lại link/code.
-- Theo helpdesk case và nhân viên có quyền thực hiện.
-- Theo thời gian cooldown và khả năng hỗ trợ người dùng thật.
+- Account or recovery identifier.
+- IP/network/device and behavioral signals.
+- Challenge and code-entry attempt counts.
+- Link/code resend counts.
+- Helpdesk cases and authorized staff actions.
+- Cooldown windows and legitimate user support capacity.
 
-Rate limit quá gắt có thể bị kẻ tấn công lợi dụng để **khóa người dùng liên tục**. Cần kết hợp phát hiện abuse, cách mở khóa an toàn và bảo vệ tính riêng tư.
+Overly harsh rate limits can be weaponized to **persistently lock out users**. Combine abuse detection, safe unlocking, and privacy protections.
 
-### 7.5. Chống rò rỉ token qua URL và browser
+### 7.5. Preventing token leaks via URLs and browsers
 
-Khi gửi magic link, phải xét:
+When sending magic links, account for:
 
-- Log của reverse proxy/CDN và web server.
-- Referrer tới tài nguyên bên thứ ba.
-- Browser history, clipboard và screenshot.
-- Email security scanner tự động mở link.
-- Redirect và open redirect.
-- Cache hoặc lưu trang recovery chứa secret.
-- Analytics/telemetry chạy trên trang recovery.
+- Reverse proxy/CDN and web server logs.
+- Referrers sent to third-party resources.
+- Browser history, clipboards, and screenshots.
+- Automated email security scanners fetching links.
+- Redirects and open redirects.
+- Caching or saving recovery pages containing secrets.
+- Analytics/telemetry scripts running on recovery pages.
 
-Hạn chế đưa token vào URL khi có thiết kế phù hợp; nếu URL là cần thiết, dùng TTL ngắn, thực hiện đổi token sang phiên hạn chế một cách an toàn, dọn URL và tránh tải tài nguyên bên thứ ba trước khi secret được xử lý. **Mở link qua GET không nên tự động hoàn tất thay authenticator hoặc chuyển quyền**.
+Avoid placing tokens in URLs where designs allow; if URLs are necessary, use short TTLs, safely exchange tokens into restricted sessions, scrub URLs, and block third-party loads before handling secrets. **Opening a link via GET must not automatically swap authenticators or transfer privileges.**
 
-## 8. Ví dụ thực hành Java/Spring Boot: khôi phục MFA cho Orders API
+## 8. Java/Spring Boot practical example: MFA recovery for Orders API
 
-### 8.1. Bối cảnh
+### 8.1. Context
 
-Một nền tảng đặt hàng có ứng dụng web và **Orders API** viết bằng **Java/Spring Boot**. Người dùng đã đăng ký MFA, nhưng mất thiết bị chứa authenticator. Hệ thống hỗ trợ recovery code cấp trước để tạo **phiên chỉ được đăng ký authenticator mới**, không cấp ngay quyền đọc đơn hàng hay đổi địa chỉ giao hàng.
+An ordering platform has a web app and an **Orders API** written in **Java/Spring Boot**. Users registered MFA, yet lost the device holding their authenticator. The system supports pre-issued recovery codes to establish a **session permitted solely to enroll a new authenticator**, granting no immediate rights to read orders or edit shipping addresses.
 
 **Security claim REC-CLAIM-01:**
 
-> “Một recovery code hợp lệ chỉ có thể được dùng một lần để tạo capability liên kết authenticator mới cho đúng tài khoản; người khác không thể tái sử dụng code, thay accountId hoặc truy cập chức năng nghiệp vụ bằng capability đó.”
+> "A valid recovery code can be used only once to create a new-authenticator-binding capability for the exact account; others cannot reuse codes, alter accountId, or access business functions using that capability."
 
 **Security claim REC-CLAIM-02:**
 
-> “Authenticator mới phải được kiểm chứng theo giao thức trước khi có hiệu lực; sau recovery phải có audit và xử lý session/authenticator cũ theo chính sách rủi ro.”
+> "New authenticators must be protocol-verified before taking effect; post-recovery must include audits and risk-policy handling of old sessions/authenticators."
 
-### 8.2. Mô hình ranh giới tin cậy
+### 8.2. Trust boundary model
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / Trình duyệt"] -->|"Yêu cầu recovery"| API["Recovery API - Spring Boot"]
+    U["User / Browser"] -->|"Request recovery"| API["Recovery API - Spring Boot"]
     API --> LIMIT["Abuse / Rate-limit control"]
     API --> DB[("Recovery Challenge Store")]
     API --> POLICY["Recovery Policy / Risk Engine"]
@@ -374,38 +374,38 @@ flowchart LR
     BIND --> AUTH[("Authenticator Registry")]
     API --> AUDIT[("Protected Audit Store")]
     BIND --> AUDIT
-    API -->|"Thông báo không kèm secret"| NOTIFY["Notification Service"]
+    API -->|"Secret-free notification"| NOTIFY["Notification Service"]
 ~~~
 
-Trust boundaries gồm **client → backend**, **backend → recovery store**, **backend → authenticator registry**, **notification channel** và **identity/session service**. Email hoặc user-provided account ID không được tự coi là danh tính đã được xác minh.
+Trust boundaries include **client → backend**, **backend → recovery store**, **backend → authenticator registry**, **notification channel**, and **identity/session service**. Emails or user-supplied account IDs must never be treated as verified identities on their own.
 
-### 8.3. State machine của recovery challenge
+### 8.3. Recovery challenge state machine
 
-Một mô hình trạng thái nên tránh việc nhảy trực tiếp từ “nhận yêu cầu” sang “tài khoản hoàn tất recovery”.
+A state model should avoid jumping straight from "request received" to "account recovery complete."
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> PROOF_PENDING
-    PROOF_PENDING --> PROOF_VERIFIED: Proof hợp lệ, consume một lần
-    PROOF_PENDING --> EXPIRED: Quá hạn
-    PROOF_PENDING --> REJECTED: Vượt số lần thử hoặc rủi ro
-    PROOF_VERIFIED --> BIND_PENDING: Cấp capability giới hạn
-    BIND_PENDING --> COMPLETED: Authenticator mới được xác minh
-    BIND_PENDING --> EXPIRED: Capability hết hạn
-    REQUESTED --> CANCELLED: Hủy hợp lệ
-    PROOF_PENDING --> CANCELLED: Hủy hợp lệ
+    PROOF_PENDING --> PROOF_VERIFIED: Valid proof, consumed once
+    PROOF_PENDING --> EXPIRED: Timed out
+    PROOF_PENDING --> REJECTED: Attempts or risk exceeded
+    PROOF_VERIFIED --> BIND_PENDING: Issue limited capability
+    BIND_PENDING --> COMPLETED: New authenticator verified
+    BIND_PENDING --> EXPIRED: Capability expired
+    REQUESTED --> CANCELLED: Valid cancellation
+    PROOF_PENDING --> CANCELLED: Valid cancellation
     COMPLETED --> [*]
     REJECTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
 ~~~
 
-**PROOF_VERIFIED** không tương đương **AUTHENTICATED_FOR_ALL_PURPOSES**. Capability trong **BIND_PENDING** chỉ được phép vào các endpoint phục vụ binding đã được bảo vệ.
+**PROOF_VERIFIED** does not equal **AUTHENTICATED_FOR_ALL_PURPOSES**. Capabilities in **BIND_PENDING** may reach only protected binding endpoints.
 
-### 8.4. Java code minh họa bảo toàn one-time proof
+### 8.4. Java code illustrating atomic single-use proof
 
-Giả sử recovery code được phát từ trước với entropy đủ cao và server lưu digest có bảo vệ. Phương thức sau chỉ thể hiện **invariant** của việc consume một lần.
+Assume recovery codes were pre-issued with high entropy and the server stores protected digests. The method below demonstrates only the **invariant** of single-use consumption.
 
 ~~~java
 @Service
@@ -439,11 +439,11 @@ public class RecoveryProofService {
             throw new RecoveryDeniedException();
         }
 
-        // Row lock + transaction: chi mot request consume thanh cong.
+        // Row lock + transaction: only one request consumes successfully.
         proof.markConsumed(now);
 
-        // Capability nay chi cho phep bat dau bind authenticator moi.
-        // Khong phai access token cho Orders API hay tai khoan admin.
+        // This capability only permits starting new authenticator binding.
+        // Not an access token for Orders API or admin accounts.
         RecoveryCapability capability =
             capabilityIssuer.issueBindingOnly(
                 proof.subjectId(), now.plus(Duration.ofMinutes(10)));
@@ -454,213 +454,213 @@ public class RecoveryProofService {
 }
 ~~~
 
-**Đây là mã định hướng thiết kế**, không phải module chạy độc lập. Cần triển khai RecoveryProofRepository, RecoverySecretVerifier, RecoveryCapabilityIssuer, RecoveryAudit, RecoveryDeniedException, transaction và persistence mapping; trường hợp lỗi/challenge invalid phải có **generic response, giới hạn thử sai và giám sát** ở tầng được bảo vệ.
+**This is design-illustrative code**, not a standalone runnable module. You must implement `RecoveryProofRepository`, `RecoverySecretVerifier`, `RecoveryCapabilityIssuer`, `RecoveryAudit`, `RecoveryDeniedException`, transactions, and persistence mappings; invalid challenges/errors must return **generic responses with attempt limits and monitoring** at protected layers.
 
-Các điểm cần triển khai cẩn thận:
+Implementation details requiring care:
 
-1. **findByIdForUpdate** phải thực sự có locking phù hợp database/transaction isolation. Cần test cạnh tranh với hai request, không suy tính atomic chỉ từ tên hàm.
-2. **Verifier** phải bảo vệ secret; đối với code có entropy thấp cần cơ chế bổ sung, không chỉ digest đơn giản.
-3. **Logging/Audit** phải bảo đảm không lưu submittedCode. Ghi audit theo transaction/outbox phù hợp để tránh sự kiện success không tương ứng commit hoặc mất audit.
-4. Cần ngăn attacker chọn **subjectId** của người khác; subject phải lấy từ challenge đã phát hành và chứng minh đúng.
-5. **RecoveryCapability** cần được ràng buộc server-side với scope, account, state, TTL, chống replay và endpoint cho phép. Việc issue không được mặc định tạo một user login session thông thường.
-6. Phải xem tình huống **transaction rollback sau khi phát capability**, cache/token phát ngoài DB và lỗi của audit service. Thiết kế thật nên bảo đảm capability không sử dụng được trước khi trạng thái proof đã commit hợp lệ.
-7. Logic quản lý **failed attempts** cần lưu bền vững theo cơ chế không bị rollback ngoài ý muốn; không chỉ tăng counter trong transaction rồi throw exception khiến mọi thay đổi bị hủy.
-8. Sau này authenticator binding phải xác minh challenge riêng và ghi commit thành công ở registry; không tự active chỉ từ proof.
+1. **`findByIdForUpdate`** must enforce genuine database/transaction isolation locking. Run concurrency tests with two requests—never assume atomicity from a method name.
+2. **`Verifier`** must protect secrets; low-entropy codes need extra controls, not simple digests.
+3. **Logging/Auditing** must ensure `submittedCode` is never stored. Write audits via transactions/outboxes so success events align with commits without losing trails.
+4. Prevent attackers from supplying another's **`subjectId`**; subjects must come from the issued, properly verified challenge.
+5. **`RecoveryCapability`** must bind server-side to scope, account, state, TTL, anti-replay, and permitted endpoints. Issuing it must never create a regular user login session by default.
+6. Handle **transaction rollbacks after issuing capabilities**, external token caches, and audit-service failures. Real designs must prevent capabilities from working before proof state commits cleanly.
+7. **Failed attempt counters** must persist via mechanisms immune to unintended rollbacks—never just increment inside a transaction and throw an exception that rolls back the counter.
+8. Subsequent authenticator binding must verify its own challenge and commit cleanly in the registry; never auto-activate solely from proof.
 
-### 8.5. API và authorization của recovery-limited session
+### 8.5. API and authorization for recovery-limited sessions
 
-Thiết kế endpoint minh họa:
+Illustrative endpoint design:
 
-| Endpoint | Danh tính/quyền yêu cầu | Hành vi phải bảo vệ |
+| Endpoint | Required identity/permission | Behavior to protect |
 | --- | --- | --- |
-| POST /recovery/requests | Không nhất thiết có login session | Generic response, rate limit, chống enumeration |
-| POST /recovery/proofs/verify | Challenge + proof hợp lệ theo policy | Verify một lần, giới hạn thử và ghi audit |
-| POST /recovery/authenticators/options | Recovery capability **BIND_ONLY** | Sinh binding challenge, ràng buộc account/session |
-| POST /recovery/authenticators/complete | BIND_ONLY + binding proof hợp lệ | Đăng ký authenticator mới, consume capability |
-| POST /recovery/cancel | Chính sách hủy phù hợp | Thu hồi/cancel challenge và audit |
-| GET /api/orders | **Login session bình thường** và quyền dữ liệu | BIND_ONLY không được truy cập nghiệp vụ |
-| POST /api/admin/roles | Admin quyền phù hợp, không chỉ BIND_ONLY | Không cấp đặc quyền qua recovery capability |
+| POST /recovery/requests | Not necessarily logged in | Generic responses, rate limits, anti-enumeration |
+| POST /recovery/proofs/verify | Challenge + policy-valid proof | Verify once, limit attempts, and audit |
+| POST /recovery/authenticators/options | Recovery capability **BIND_ONLY** | Generate binding challenge, bind account/session |
+| POST /recovery/authenticators/complete | BIND_ONLY + valid binding proof | Enroll new authenticator, consume capability |
+| POST /recovery/cancel | Appropriate cancel policy | Revoke/cancel challenge and audit |
+| GET /api/orders | **Regular login session** and data rights | BIND_ONLY cannot access business APIs |
+| POST /api/admin/roles | Appropriate admin rights, not BIND_ONLY | Cannot grant privileges via recovery capability |
 
-Đặc biệt, nếu hệ thống dùng JWT cho recovery capability, phải kiểm tra **audience, purpose/scope, issuer, expiry và trạng thái thu hồi** ở backend. Không được để cùng một authentication converter coi capability recovery là access token bình thường chỉ vì nó có claim “sub”.
+Specifically, if using JWTs for recovery capabilities, validate **audience, purpose/scope, issuer, expiry, and revocation status** on the backend. Never let one authentication converter treat a recovery capability as a standard access token merely because it carries a `"sub"` claim.
 
-### 8.6. Test cases cho Orders API
+### 8.6. Test cases for Orders API
 
-| Test case | Kết quả kỳ vọng | Điều chứng minh |
+| Test case | Expected outcome | Proves |
 | --- | --- | --- |
-| Recovery request cho email không tồn tại | Phản hồi công khai không tiết lộ tồn tại account | Chống enumeration ở response |
-| Recovery request liên tiếp | Giới hạn theo policy, không làm lộ dữ liệu | Abuse control |
-| Code sai hoặc hết hạn | Từ chối, không phát BIND_ONLY | Proof validation |
-| Code đúng cho tài khoản A | Capability gắn A, không phải B | Account binding |
-| Hai request dùng cùng code gần đồng thời | **Đúng một** request consume thành công | Replay/race protection |
-| Code dùng lại sau thành công | Từ chối | One-time enforcement |
-| BIND_ONLY gọi GET /api/orders | Từ chối truy cập nghiệp vụ | Least privilege của recovery session |
-| BIND_ONLY gọi thao tác đổi role | Từ chối | Ngăn escalation |
-| BIND_ONLY cố bind cho tài khoản B | Từ chối | Cross-account binding |
-| Binding challenge bị giả mạo/replay | Từ chối | Authenticator binding integrity |
-| Capability hết hạn trước binding | Từ chối, không active authenticator | TTL enforcement |
-| Recovery hoàn tất thành công | Authenticator mới được verify; audit có sự kiện | Workflow integrity |
-| Session/token cũ theo nhánh compromise | Bị thu hồi hoặc xử lý đúng policy | Post-recovery security |
-| Notification thất bại | Không tạo trạng thái recovery không nhất quán; có retry/giám sát phù hợp | Failure handling |
-| Helpdesk override trái quyền | Từ chối và audit | Governance/SoD |
+| Recovery request for nonexistent email | Public response reveals no account existence | Anti-enumeration in responses |
+| Repeated recovery requests | Rate-limited per policy without data leaks | Abuse control |
+| Wrong or expired code | Denied, no BIND_ONLY issued | Proof validation |
+| Valid code for Account A | Capability binds A, never B | Account binding |
+| Two near-simultaneous requests with same code | **Exactly one** request consumes successfully | Replay/race protection |
+| Code reused after success | Denied | One-time enforcement |
+| BIND_ONLY calls GET /api/orders | Business access denied | Recovery session least privilege |
+| BIND_ONLY attempts role change | Denied | Escalation prevention |
+| BIND_ONLY tries binding to Account B | Denied | Cross-account binding |
+| Forged/replayed binding challenge | Denied | Authenticator binding integrity |
+| Capability expires before binding | Denied, authenticator stays inactive | TTL enforcement |
+| Recovery completes successfully | New authenticator verified; audit logged | Workflow integrity |
+| Old sessions/tokens on compromise branch | Revoked or handled per policy | Post-recovery security |
+| Notification fails | No inconsistent recovery state; proper retry/monitoring | Failure handling |
+| Unauthorized helpdesk override | Denied and audited | Governance/SoD |
 
-Các ca cần chạy trên **phiên bản và cấu hình liên quan**, có test dương lẫn âm. Kết quả từ MockMvc chỉ đánh giá đường thử được cấu hình; không tự chứng minh hệ thống email, IdP, WebAuthn, cơ chế thu hồi token hay production hoàn toàn đúng.
+Cases must run against **relevant versions and configs** with both positive and negative tests. MockMvc results only verify the configured test path; they do not prove email, IdP, WebAuthn, token revocation, or production are completely accurate.
 
-## 9. Helpdesk recovery và quyền phê duyệt
+## 9. Helpdesk recovery and approval authority
 
-Assisted recovery cần xem như một **privileged operation**, vì nhân viên hỗ trợ có thể gián tiếp đổi ai kiểm soát một tài khoản.
+Assisted recovery must be treated as a **privileged operation**, because support staff can indirectly change who controls an account.
 
-| Vai trò | Trách nhiệm | Giới hạn |
+| Role | Responsibility | Limits |
 | --- | --- | --- |
-| **Người dùng/chủ tài khoản** | Cung cấp chứng cứ theo kênh bảo mật, báo nghi chiếm quyền | Không chia sẻ password hoặc recovery secret cho nhân viên |
-| **Support agent** | Tiếp nhận case, hướng dẫn quy trình, ghi trạng thái | Không tự vượt policy hoặc tự tạo authenticator thay người dùng |
-| **Recovery approver** | Phê duyệt trường hợp có điều kiện hoặc rủi ro cao | Phải có thẩm quyền và độc lập khi SoD được yêu cầu |
-| **Identity/IAM owner** | Thiết kế policy, identity proofing, binding, session và revoke | Không tự động có quyền chấp nhận residual risk của mọi hệ thống |
-| **Application/control owner** | Bảo đảm ứng dụng không có đường recovery bypass | Không mặc định tin mọi claim từ client/helpdesk |
-| **Risk owner** | Quyết định xử lý/chấp nhận rủi ro trong thẩm quyền | Không thay thế đánh giá kỹ thuật về tính xác thực của proof |
-| **Security assurance/auditor** | Xem chất lượng bằng chứng và phát hiện trong scope | Giữ độc lập phù hợp với mức rủi ro |
+| **User/account owner** | Supplies proof via secure channel, reports suspected takeover | Never shares passwords or recovery secrets with staff |
+| **Support agent** | Intakes cases, guides workflow, logs states | Cannot waive policies or enroll authenticators on user's behalf |
+| **Recovery approver** | Approves conditional or high-risk cases | Must hold authority and independence where SoD applies |
+| **Identity/IAM owner** | Designs policies, proofing, binding, sessions, and revocation | Does not hold blanket authority to accept residual risk across all systems |
+| **Application/control owner** | Ensures apps hold no recovery bypasses | Never blindly trusts client/helpdesk claims |
+| **Risk owner** | Decides risk treatment/acceptance within authority | Does not replace technical assessment of proof validity |
+| **Security assurance/auditor** | Inspects evidence quality and in-scope findings | Maintains independence aligned with risk |
 
-### 9.1. Những control cần có cho helpdesk
+### 9.1. Controls needed for helpdesk
 
-- **Least privilege:** nhân viên không thể tự đổi mọi authenticator của mọi khách hàng không có case hợp lệ.
-- **Step-up cho support:** yêu cầu xác thực mạnh và quyền tạm thời đối với thao tác nhạy cảm.
-- **Separation of duties:** yêu cầu review chéo cho tài khoản đặc quyền hoặc trường hợp có dấu hiệu gian lận.
-- **Case binding:** thao tác gắn với ticket, subject, scope, lý do và bằng chứng đã kiểm tra.
-- **No secret exposure:** support không đọc recovery code hoặc token mà người dùng cần giữ kín.
-- **Audit:** ghi actor, approver, action, subject, time, outcome và reason, tránh lưu giấy tờ/secret không cần thiết.
-- **Exception governance:** không tự gọi bypass là “ngoại lệ thường xuyên”; phải có giới hạn và phê duyệt.
-- **Monitoring:** phát hiện một support agent reset quá nhiều tài khoản, nhiều lần thất bại hoặc bất thường theo giờ/địa điểm.
+- **Least privilege:** staff cannot alter arbitrary customers' authenticators without valid cases.
+- **Support step-up:** require strong authentication and temporary privileges for sensitive actions.
+- **Separation of duties:** require peer reviews for privileged accounts or suspected fraud cases.
+- **Case binding:** actions tie to tickets, subjects, scopes, rationales, and checked evidence.
+- **No secret exposure:** support never reads recovery codes or tokens users must keep private.
+- **Auditing:** record actor, approver, action, subject, time, outcome, and rationale without storing unnecessary documents/secrets.
+- **Exception governance:** never treat bypasses as "routine exceptions"; require bounds and approvals.
+- **Monitoring:** detect support agents resetting excessive accounts, repeated failures, or time/location anomalies.
 
-### 9.2. Khi có tranh chấp quyền sở hữu tài khoản
+### 9.2. Account ownership disputes
 
-Nếu hai bên đều nhận mình là chủ tài khoản, hoặc tồn tại dấu hiệu compromise, **không nên đơn giản phục hồi cho người liên hệ gần nhất**. Cần:
+If two parties claim account ownership or signs of compromise exist, **do not simply restore to whoever contacted most recently**. Instead:
 
-1. Hạn chế hành động nhạy cảm nếu phù hợp.
-2. Bảo toàn audit và bằng chứng tranh chấp.
-3. Kích hoạt quy trình xác minh/phê duyệt có kiểm soát.
-4. Không tiết lộ dữ liệu tài khoản cho một bên khi chưa xác minh quyền.
-5. Thông báo và xử lý theo quy định, đồng thời hỗ trợ khiếu nại.
-6. Ghi quyết định, thẩm quyền, điều kiện và cách xem lại.
+1. Restrict sensitive actions where appropriate.
+2. Preserve audits and dispute evidence.
+3. Trigger a controlled verification/approval workflow.
+4. Disclose no account data to either party until rights are verified.
+5. Notify and process per regulations while supporting appeals.
+6. Record decisions, authority, conditions, and review paths.
 
-## 10. Recovery sau khi nghi ngờ tài khoản đã bị chiếm
+## 10. Recovery after suspected account compromise
 
-**Compromised-account recovery** không giống “quên mật khẩu”. Nguy cơ chính là kẻ tấn công có thể **còn giữ các đường truy cập khác** dù người dùng đã đổi một authenticator.
+**Compromised-account recovery** differs from "forgot password." The primary danger is attackers **still retaining alternate access paths** even after a user swaps one authenticator.
 
-Quy trình cần cân nhắc:
+Workflows should consider:
 
-- **Cô lập truy cập đáng ngờ:** revoke session/token, khóa các token/credential bị nghi compromise, giới hạn thao tác theo policy.
-- **Xem các yếu tố được đăng ký:** attacker đã thêm MFA, passkey, thiết bị tin cậy hay recovery contact mới?
-- **Kiểm tra ủy quyền bên thứ ba:** OAuth consent/grant, app password, API keys, delegation và session khác.
-- **Tái xác minh chủ tài khoản:** không dùng chính kênh/thiết bị bị nghi đã chiếm làm bằng chứng duy nhất.
-- **Bind authenticator sạch:** xác minh authenticator mới và điều kiện quyền sử dụng.
-- **Thu hồi thông tin/thiết bị đáng ngờ:** xác định phần nào phải xóa, block hoặc cảnh báo.
-- **Xem dữ liệu bị ảnh hưởng:** kiểm tra hoạt động thay đổi email, thanh toán, role, export, nội dung và nhu cầu ứng cứu/tuân thủ.
-- **Giám sát sau khôi phục:** phát hiện đăng nhập bất thường, lặp recovery hoặc tái chiếm.
+- **Isolating suspicious access:** revoke sessions/tokens, lock suspected compromised credentials, restrict actions per policy.
+- **Inspecting enrolled factors:** did attackers add MFA, passkeys, trusted devices, or new recovery contacts?
+- **Reviewing third-party grants:** OAuth consents/grants, app passwords, API keys, delegations, and other sessions.
+- **Re-verifying account owner:** never use the suspected compromised channel/device as sole proof.
+- **Binding clean authenticators:** verify new authenticators and usage rights.
+- **Removing suspicious info/devices:** determine what to delete, block, or alert on.
+- **Inspecting impacted data:** check edits to email, payments, roles, exports, content, and response/compliance obligations.
+- **Post-recovery monitoring:** detect anomalous logins, repeated recoveries, or re-takeover.
 
-Một trường hợp có thể cần **incident response** thay vì chỉ một ticket hỗ trợ. Khi có dấu hiệu dữ liệu nhạy cảm bị lộ, nhóm phải phối hợp các chủ thể có trách nhiệm và các nghĩa vụ thông báo thực sự áp dụng.
+Cases may require **incident response** rather than just a support ticket. When signs of sensitive data exposure exist, coordinate accountable parties and truly applicable notification obligations.
 
-## 11. Tài khoản đặc quyền, doanh nghiệp và federated identity
+## 11. Privileged, enterprise, and federated identity recovery
 
-### 11.1. Recovery tài khoản quản trị
+### 11.1. Admin account recovery
 
-Đối với tài khoản có thể sửa IAM, cloud, database, artifact hoặc thanh toán lớn, recovery cần bảo vệ trước:
+For accounts able to modify IAM, cloud, databases, artifacts, or major payments, recovery must defend against:
 
-- Social engineering helpdesk.
-- Giả mạo người phê duyệt.
-- Thêm authenticator rồi chiếm quyền ngay.
-- Downgrade phương thức chống phishing.
-- Grant đặc quyền tồn tại sau nghi compromise.
-- Audit bị người khôi phục sửa/xóa.
+- Helpdesk social engineering.
+- Impersonating approvers.
+- Adding authenticators to seize control immediately.
+- Downgrading phishing-resistant methods.
+- Lingering privileged grants after suspected compromise.
+- Audits altered/deleted by the recovering party.
 
-Có thể đòi hỏi **proof mạnh hơn, người phê duyệt độc lập, recovery-limited state, thời gian chờ hoặc kiểm tra bổ sung** theo mức rủi ro. Không đưa một khoảng thời gian chờ tùy ý thành quy tắc toàn cầu; policy phải giải thích mục tiêu và trường hợp khẩn cấp.
+Risk may warrant **stronger proofs, independent approvers, recovery-limited states, waiting periods, or extra checks**. Never turn arbitrary waiting periods into universal rules; policies must explain objectives and emergency exceptions.
 
-### 11.2. Identity recovery ở doanh nghiệp và SSO
+### 11.2. Enterprise and SSO identity recovery
 
-Khi ứng dụng dựa vào **Identity Provider (IdP)**:
+When applications rely on an **Identity Provider (IdP)**:
 
-- Recovery của **identity chính** nên được xử lý ở nơi có thẩm quyền quản lý danh tính.
-- Relying application không nên tự mở một **đường password fallback** yếu chỉ dựa vào email.
-- Ứng dụng cần kiểm tra claim, session và ngữ cảnh xác thực phù hợp với các hành động nhạy cảm.
-- Recovery tại IdP có thể làm thay đổi authentication context; relying party cần biết **khi nào phải reauthenticate/step-up** theo khả năng giao thức và policy.
-- Nên dùng định danh liên kết ổn định, không chỉ ghép tài khoản theo email trùng mà không xác minh.
+- Recovery of the **primary identity** should occur where identity authority resides.
+- Relying apps must never open a weak **email-only password fallback**.
+- Apps must inspect claims, sessions, and authentication contexts matching sensitive operations.
+- IdP-level recovery can alter authentication context; relying parties must know **when to enforce reauthentication/step-up** per protocol and policy.
+- Use stable linkage identifiers rather than unverified email matching.
 
-**Thông báo IdP recovery thành công không tự chứng minh** mọi session ở ứng dụng đã được thu hồi. Phải xem kiến trúc token/session thực tế.
+**IdP recovery success notices do not prove** all app sessions were revoked. Inspect real token/session architectures.
 
-### 11.3. Break-glass khác account recovery
+### 11.3. Break-glass differs from account recovery
 
-**Break-glass** là đường truy cập khẩn cấp để khôi phục khả năng quản trị khi cơ chế thông thường bị sự cố, có **kiểm soát, cảnh báo và hậu kiểm riêng**. **Account recovery** nhằm trả quyền kiểm soát tài khoản cho đúng chủ thể.
+**Break-glass** is emergency access to restore administration when normal systems fail, carrying **dedicated controls, alerts, and post-audits**. **Account recovery** restores control of an account to its rightful subject.
 
-Không dùng break-glass thành phương thức mặc định để nhân viên lấy lại tài khoản. Ngược lại, không yêu cầu một quy trình recovery chậm xử lý thay cho phương án incident response đã phê duyệt khi hệ thống gặp sự cố nghiêm trọng.
+Never use break-glass as a routine way for staff to regain accounts. Conversely, never force slow routine recovery workflows to replace approved incident response plans during critical outages.
 
 ### 11.4. Workload identity recovery
 
-Khi service account hoặc machine credential bị mất/compromise:
+When a service account or machine credential is lost/compromised:
 
-1. Xác định hệ thống, chủ sở hữu, phạm vi permission và blast radius.
-2. Tạo identity/credential mới qua cơ chế cấp phát tin cậy.
-3. Cập nhật phụ thuộc một cách có kiểm soát và kiểm thử dịch vụ.
-4. Thu hồi khóa/token/certificate cũ khi an toàn, phối hợp chuyển tiếp để tránh ngừng dịch vụ không cần thiết.
-5. Kiểm tra IAM scope, deployment artifacts và giám sát hành vi.
-6. Lưu bằng chứng rotation/revoke, không ghi secret nguyên bản trong ticket.
-7. Khi nghi compromise, điều tra việc credential đã được dùng ở đâu và xử lý rủi ro còn lại.
+1. Identify affected system, owner, permission scope, and blast radius.
+2. Create new identities/credentials via trusted provisioning mechanisms.
+3. Update dependencies in a controlled manner and test services.
+4. Revoke old keys/tokens/certificates when safe, coordinating cutovers to avoid needless outages.
+5. Check IAM scopes, deployment artifacts, and monitor behavior.
+6. Preserve rotation/revocation evidence without recording plaintext secrets in tickets.
+7. On suspected compromise, investigate where credentials were used and treat residual risk.
 
-Machine recovery không nên được thực hiện bằng cách gửi plaintext secret vào email hoặc chat nhóm.
+Machine recovery must never happen by pasting plaintext secrets into emails or team chats.
 
-## 12. Assurance: làm sao chứng minh recovery control hiệu quả?
+## 12. Assurance: how to prove recovery controls are effective?
 
-### 12.1. Ba lớp đánh giá
+### 12.1. Three assessment layers
 
-| Lớp | Câu hỏi | Bằng chứng có thể sử dụng |
+| Layer | Question | Available evidence |
 | --- | --- | --- |
-| **Design effectiveness** | Recovery path có chống account takeover và đủ mạnh cho risk tier? | Threat model, recovery policy, proofing/risk design, state machine, failure-mode review |
-| **Implementation effectiveness** | Token, session scope, retry, binding, approval và revoke được thực thi đúng? | Code/config review, integration tests, IAM settings, architecture evidence |
-| **Operating effectiveness** | Quy trình thực tế có xác minh, thu hồi, audit và xử lý ngoại lệ đúng trong kỳ? | Helpdesk cases, access/change logs, rebind events, review kết quả, incident records |
+| **Design effectiveness** | Does the recovery path resist takeover and match the risk tier? | Threat model, recovery policy, proofing/risk design, state machine, failure-mode reviews |
+| **Implementation effectiveness** | Are tokens, session scopes, retries, binding, approvals, and revocation properly built? | Code/config reviews, integration tests, IAM settings, architecture evidence |
+| **Operating effectiveness** | During the period, did real cases verify, revoke, audit, and handle exceptions cleanly? | Helpdesk cases, access/change logs, rebind events, review outcomes, incident records |
 
-Có recovery policy được ký **không chứng minh** hệ thống thực thi policy. Ngược lại, một integration test đạt trong môi trường thử nghiệm **không tự chứng minh** trạng thái production và những đường assisted recovery cũng đạt.
+Having a signed recovery policy **does not prove** the system enforces it. Conversely, passing integration tests in a test environment **does not prove** production state and assisted recovery paths pass.
 
-### 12.2. Security claims nên đo được
+### 12.2. Measurable security claims
 
-| Security claim | Control cần có | Bằng chứng tối thiểu |
+| Security claim | Required control | Minimum evidence |
 | --- | --- | --- |
-| Không thể đoán/đọc lại recovery secret từ dữ liệu lưu trữ | CSPRNG, protected digest, secret storage | Design review, kiểm tra triển khai và thử truy xuất DB |
-| Code/token chỉ dùng một lần | Atomic consumption, state transition | Concurrency test và replay test |
-| Challenge hết hạn đúng | TTL và server validation | Fake clock/time-bound test |
-| Không dùng BIND_ONLY truy cập tài nguyên nghiệp vụ | Scope/audience checks | Negative authorization tests |
-| Rebinding đúng chủ tài khoản | Subject binding, authenticator challenge | Cross-account test, WebAuthn/TOTP verification test |
-| Không bypass chính sách qua helpdesk | SoD, approval và least privilege | Case sampling, audit và role tests |
-| Recovery có thể được kiểm tra sau sự kiện | Protected audit trail và correlation | Log structure, integrity/access review |
-| Compromise không duy trì access trái quyền | Revoke theo policy, rà session/factor/grant | Test hậu recovery, incident drill |
-| Không enumeration tài khoản | Generic response, timing/abuse review | API behavior test, rate limit verification |
-| Đảm bảo chủ thể hợp lệ có đường hỗ trợ phù hợp | Backup path/re-proofing được phê duyệt | UX/operational test, case process review |
+| Recovery secrets cannot be guessed/read from storage | CSPRNG, protected digests, secret storage | Design review, implementation checks, DB read tests |
+| Codes/tokens usable only once | Atomic consumption, state transitions | Concurrency tests and replay tests |
+| Challenges expire properly | TTL and server validation | Clock-manipulation/time-bound tests |
+| BIND_ONLY cannot access business resources | Scope/audience checks | Negative authorization tests |
+| Rebinding targets exact account owner | Subject binding, authenticator challenges | Cross-account tests, WebAuthn/TOTP verification tests |
+| No policy bypass via helpdesk | SoD, approvals, and least privilege | Case sampling, audits, and role tests |
+| Recovery is auditable post-event | Protected audit trail and correlation | Log structure, integrity/access reviews |
+| Compromise leaves no lingering unauthorized access | Policy revocation, session/factor/grant audits | Post-recovery tests, incident drills |
+| No account enumeration | Generic responses, timing/abuse reviews | API behavior tests, rate-limit verification |
+| Legitimate subjects have appropriate support paths | Approved backup/re-proofing paths | UX/operational tests, case workflow reviews |
 
-### 12.3. Đánh giá bằng chứng và phạm vi
+### 12.3. Evaluating evidence and scope
 
-Bằng chứng phải:
+Evidence must be:
 
-- **Liên quan (relevant):** đúng security claim và threat.
-- **Có nguồn gốc:** ai/công cụ nào tạo, thời điểm và cách kiểm tra.
-- **Đúng phiên bản:** build, cấu hình, recovery policy và standard edition phù hợp.
-- **Đúng môi trường:** staging không tự đại diện production.
-- **Bao phủ hợp lý:** cả đường thành công, thất bại, replay, race, support override, session revoke và account compromise theo rủi ro.
-- **Có thể tái kiểm chứng:** lưu test run, case reference, kết quả và phương pháp.
-- **Được bảo vệ:** không lộ recovery token, PII, giấy tờ hoặc thông tin hỗ trợ dễ bị lạm dụng.
-- **Có review độc lập khi cần:** nhất là tài khoản có đặc quyền lớn.
+- **Relevant:** tied directly to security claims and threats.
+- **With provenance:** who/what tool generated it, when, and how verified.
+- **Version-accurate:** matching builds, configs, recovery policies, and standard editions.
+- **Environment-accurate:** staging does not automatically represent production.
+- **Reasonably broad:** covering success, failure, replay, races, support overrides, session revokes, and compromises per risk.
+- **Repeatable:** preserving test runs, case refs, outcomes, and methods.
+- **Protected:** avoiding leaks of recovery tokens, PII, documents, or exploitable support details.
+- **Independently reviewed where needed:** especially for high-privilege accounts.
 
-Nếu chỉ có test password reset qua email mà không kiểm tra helpdesk hay backup code, không được kết luận **toàn bộ Identity recovery hiệu quả**.
+Testing only email password resets without testing helpdesk or backup codes cannot justify concluding **full Identity recovery is effective**.
 
-### 12.4. Trạng thái kết luận
+### 12.4. Conclusion statuses
 
-- **Effective in assessed scope:** bằng chứng đủ cho các tiêu chí và đường recovery đã kiểm tra.
-- **Partially effective:** một số luồng đạt, còn thiếu hoặc có sai lệch ở đường khác.
-- **Ineffective:** có bằng chứng control không đạt claim quan trọng.
-- **Insufficient evidence:** chưa đủ cơ sở kết luận.
-- **Exception approved:** có quyết định ngoại lệ hợp lệ và residual risk; không tự biến thành “đạt”.
-- **Not applicable:** có căn cứ được phê duyệt yêu cầu không áp dụng.
+- **Effective in assessed scope:** sufficient evidence for checked criteria and recovery paths.
+- **Partially effective:** some flows pass, while gaps or deviations remain elsewhere.
+- **Ineffective:** evidence shows controls fail critical claims.
+- **Insufficient evidence:** lacking basis to conclude.
+- **Exception approved:** valid exception decision and residual risk; never morphs into "passing."
+- **Not applicable:** approved rationale why requirements do not apply.
 
-**Không có sự cố account takeover trong log không chứng minh recovery an toàn**, nhất là khi detection có thể chưa bao phủ toàn bộ hành vi.
+**Zero account takeover incidents in logs does not prove recovery is safe**, especially when detection may not cover all behavior.
 
-## 13. Mẫu hồ sơ đánh giá recovery
+## 13. Recovery assessment record template
 
-Mẫu YAML sau là **dữ liệu minh họa**, chưa có kết quả kiểm thử thực:
+The YAML below contains **illustrative data**, with no actual test outcomes yet:
 
 ~~~yaml
 assessment_id: "IDENTITY-RECOVERY-DEMO-009"
@@ -708,158 +708,158 @@ exception:
   approver: null
 ~~~
 
-Trong dự án thật, thêm **assessed_at, owner, reviewer, build ID, test run ID, môi trường, phạm vi dữ liệu, giới hạn, quyết định rủi ro, thời hạn và đường dẫn evidence được bảo vệ**. Không nên đưa recovery code hoặc giấy tờ người dùng thật vào hồ sơ kiểm toán thông thường.
+In real projects, add **assessed_at, owner, reviewer, build ID, test run ID, environment, data scope, limitations, risk decision, expiration, and protected evidence paths**. Never place real recovery codes or user documents into routine audit dossiers.
 
-## 14. Giám sát recovery bằng KPI/KRI
+## 14. Monitoring recovery via KPIs/KRIs
 
-| Chỉ số | Tín hiệu quản trị | Hạn chế cần nhớ |
+| Metric | Governance signal | Caveats to remember |
 | --- | --- | --- |
-| **Legitimate recovery completion** | Khả năng người dùng hợp lệ phục hồi qua những đường được phép | Tỷ lệ cao không tự chứng minh an toàn |
-| **Time to recover by risk tier** | Độ trễ người dùng hợp lệ gặp phải | Giảm thời gian không được đánh đổi bằng bypass |
-| **Suspicious recovery attempts** | Phát hiện yêu cầu bất thường, lặp lại, cross-account | Phụ thuộc chất lượng detection |
-| **Token replay rejection** | Test/giám sát code đã dùng không được dùng lại | Production có thể có biến thể race cần đánh giá riêng |
-| **Expired proof/capability rejection** | Độ hiệu quả kiểm soát TTL | Cần kiểm tra clock skew, cache và môi trường |
-| **Recovery-limited scope enforcement** | Capability không truy cập chức năng khác | Đếm test có mẫu số đúng |
-| **Factor rebind audit coverage** | Số lần rebind có audit event hợp lệ trên tổng số lần | Log đầy đủ chưa chứng minh đúng chủ thể |
-| **Session/revocation verification** | Khả năng chấm dứt quyền đáng ngờ sau recovery | Cần phân loại nhánh quên yếu tố và compromise |
-| **Helpdesk assisted recovery exceptions** | Khối lượng và tuổi ngoại lệ rủi ro cao | Phải đánh giá từng trường hợp, không chỉ số lượng |
-| **False denial / support burden** | Người dùng hợp lệ bị từ chối không phù hợp | Cần cơ chế khiếu nại không gây lộ dữ liệu |
-| **Repeated recovery and takeover signals** | Nguy cơ tái chiếm, recovery abuse | Phân biệt nhu cầu hợp lệ và tấn công |
+| **Legitimate recovery completion** | Ability of valid users to recover via permitted paths | High rates do not automatically prove security |
+| **Time to recover by risk tier** | Delay experienced by legitimate users | Speeding up must never trade away controls for bypasses |
+| **Suspicious recovery attempts** | Detecting anomalous, repeated, cross-account requests | Depends on detection quality |
+| **Token replay rejection** | Tests/monitoring showing used codes cannot be reused | Production may have race variants needing separate evaluation |
+| **Expired proof/capability rejection** | TTL control effectiveness | Inspect clock skew, caches, and environment |
+| **Recovery-limited scope enforcement** | Capabilities cannot access other functions | Count tests with accurate denominators |
+| **Factor rebind audit coverage** | Ratio of rebinds with valid audit events | Complete logs do not prove the rightful subject acted |
+| **Session/revocation verification** | Ability to terminate suspicious access post-recovery | Separate lost-factor vs. compromise branches |
+| **Helpdesk assisted recovery exceptions** | Volume and aging of high-risk exceptions | Inspect individual cases, not just counts |
+| **False denial / support burden** | Legitimate users improperly denied | Appeals must not leak data |
+| **Repeated recovery and takeover signals** | Re-takeover risks, recovery abuse | Distinguish legitimate needs from attacks |
 
-Ví dụ giả định: 100 lần kiểm thử token recovery, có 98 lần PASS và 2 lần cho phép dùng lại token sau consume. Không nên kết luận “hiệu quả 98%” nếu **hai lỗi replay** có thể dẫn đến chiếm tài khoản; phải ghi finding nghiêm trọng theo ảnh hưởng và khắc phục.
+Hypothetical example: out of 100 token recovery tests, 98 PASS and 2 permit reusing tokens after consumption. Never conclude "98% effective" if **two replay bugs** enable account takeover; log critical findings by impact and remediate.
 
-Một con số khác: 30 kịch bản recovery cần kiểm tra, mới có bằng chứng hợp lệ cho 20. **Coverage 20/30 = 66,7%** chỉ mô tả độ bao phủ của kiểm chứng, **không có nghĩa hệ thống an toàn 66,7%**.
+Another number: 30 recovery scenarios require checking, with valid evidence for 20. **20/30 = 66.7% coverage** describes verification completeness only—**never that the system is 66.7% secure**.
 
-## 15. Phân công trách nhiệm và quyết định rủi ro
+## 15. Responsibility assignment and risk decisions
 
-| Vai trò | Trách nhiệm | Điểm cần phân biệt |
+| Role | Responsibility | Distinctions to keep |
 | --- | --- | --- |
-| **Identity policy owner** | Xác định recovery requirements, risk tier và đường được phép | Không tự tuyên bố hệ thống vận hành đạt |
-| **Identity/IAM control owner** | Thiết kế và duy trì proof, grant, authenticator binding, revoke | Phải cung cấp bằng chứng về control thực tế |
-| **Application owner** | Không cho recovery token bypass business authorization | Chịu trách nhiệm những integration paths của ứng dụng |
-| **Support/helpdesk owner** | Đào tạo, quy trình assisted recovery, kiểm soát tác nhân hỗ trợ | Không được tùy ý bỏ qua proofing/approval |
-| **Security analyst/incident response** | Phát hiện gian lận, xử lý compromise, bảo toàn bằng chứng | Phối hợp nhưng không thay quyền risk owner |
-| **Risk owner** | Quyết định xử lý/chấp nhận residual risk trong thẩm quyền | Không thay thế kiểm chứng kỹ thuật |
-| **Assurance reviewer/auditor** | Đánh giá mức đủ và độc lập của bằng chứng, kết luận phạm vi | Không tự động là người khắc phục control |
-| **Privacy/compliance** | Rà soát dữ liệu định danh/giấy tờ, nghĩa vụ áp dụng | Không mặc định một giải pháp kỹ thuật là hợp lệ ở mọi phạm vi |
+| **Identity policy owner** | Defines recovery requirements, risk tiers, and allowed paths | Cannot self-declare system operations pass |
+| **Identity/IAM control owner** | Designs and maintains proofs, grants, authenticator binding, revocation | Must supply evidence of actual controls |
+| **Application owner** | Prevents recovery tokens from bypassing business authorization | Owns app integration paths |
+| **Support/helpdesk owner** | Training, assisted recovery workflows, support agent controls | Cannot arbitrarily skip proofing/approvals |
+| **Security analyst/incident response** | Fraud detection, compromise handling, preserving evidence | Coordinates without replacing risk owner authority |
+| **Risk owner** | Decides risk treatment/acceptance within authority | Does not substitute for technical verification |
+| **Assurance reviewer/auditor** | Evaluates evidence sufficiency and independence, scoped conclusions | Does not automatically remediate controls |
+| **Privacy/compliance** | Reviews identity/document data and applicable obligations | Never assumes one technical solution is valid across all scopes |
 
-Một sơ đồ **RACI** minh họa:
+Illustrative **RACI**:
 
-| Hoạt động | Identity owner | App owner | Helpdesk | Risk owner | Assurance reviewer |
+| Activity | Identity owner | App owner | Helpdesk | Risk owner | Assurance reviewer |
 | --- | --- | --- | --- | --- | --- |
-| Thiết kế recovery policy/control | **A/R** | C | C | C | C |
-| Enforce BIND_ONLY trong ứng dụng | C | **A/R** | I | I | C |
-| Assisted recovery theo workflow | C | I | **A/R** | C | C |
-| Kiểm tra evidence và kết luận độc lập | C | C | C | I | **A/R** |
-| Khắc phục gap identity platform | **A/R** | C | C | C | C |
-| Quyết định residual risk thuộc quyền risk owner | C | C | C | **A/R** | I |
+| Design recovery policies/controls | **A/R** | C | C | C | C |
+| Enforce BIND_ONLY inside apps | C | **A/R** | I | I | C |
+| Workflow-compliant assisted recovery | C | I | **A/R** | C | C |
+| Verify evidence and conclude independently | C | C | C | I | **A/R** |
+| Remediate identity platform gaps | **A/R** | C | C | C | C |
+| Risk decisions within risk owner authority | C | C | C | **A/R** | I |
 
-RACI cần điều chỉnh theo tổ chức; nếu cùng một người vừa phê duyệt assisted recovery vừa đánh giá chính mình, phải xem yêu cầu độc lập theo rủi ro.
+Adapt RACI to the organization; if the same person approves assisted recovery and reviews themselves, assess risk-based independence requirements.
 
-## 16. Các sai lầm phổ biến
+## 16. Common mistakes
 
-### 16.1. Biến recovery thành đường đăng nhập yếu hơn
+### 16.1. Turning recovery into a weaker login path
 
-**Sai:** tài khoản bắt buộc authenticator mạnh nhưng có thể thay MFA chỉ bằng thông tin cá nhân công khai.
+**Wrong:** accounts mandate strong authenticators yet allow resetting MFA with public personal info.
 
-**Đúng:** đánh giá từng recovery path theo rủi ro, yêu cầu chứng cứ phù hợp, giới hạn quyền trước khi bind và giám sát thay đổi.
+**Right:** evaluate every recovery path by risk, demand matching evidence, restrict rights prior to binding, and monitor edits.
 
-### 16.2. Coi email OTP là bằng chứng danh tính tuyệt đối
+### 16.2. Treating email OTP as absolute identity proof
 
-Mailbox có thể bị chiếm; email không tự chứng minh chủ tài khoản pháp lý hay quyền trên tenant. **Cần** đánh giá độ tin cậy và kênh độc lập theo rủi ro.
+Mailboxes can be hijacked; email does not prove legal owners or tenant rights. **Must** evaluate trustworthiness and independent channels by risk.
 
-### 16.3. Cho helpdesk toàn quyền đổi authenticator
+### 16.3. Giving helpdesk unrestricted power to swap authenticators
 
-Dễ bị social engineering, insider abuse và thiếu trách nhiệm giải trình. **Cần** least privilege, case binding, SoD, approval và audit.
+Vulnerable to social engineering, insider abuse, and weak accountability. **Need** least privilege, case binding, SoD, approvals, and audits.
 
-### 16.4. Gửi token mã hóa yếu hoặc không giới hạn thử sai
+### 16.4. Weak token cryptography or missing attempt limits
 
-Dễ dò, replay và abuse. **Cần** entropy đủ, TTL, one-time, rate limiting, bảo vệ lưu trữ và thiết kế chống race.
+Easy to guess, replay, and abuse. **Need** sufficient entropy, TTLs, single-use, rate limiting, safe storage, and anti-race design.
 
-### 16.5. Mở GET link là hoàn tất recovery
+### 16.5. Opening a GET link completes recovery
 
-Link scanner hoặc browser preview có thể kích hoạt ngoài ý muốn. **Cần** tách hiển thị/xác minh và thao tác nhạy cảm; không dùng GET để bind authenticator.
+Link scanners or browser previews can trigger unintended mutations. **Must** separate display/verification from sensitive edits; never use GET to bind authenticators.
 
-### 16.6. Recovery capability được coi là access token thường
+### 16.6. Treating recovery capabilities as normal access tokens
 
-Một claim subject có thể làm hệ thống cấp full user permissions. **Cần** purpose/audience/scope riêng, kiểm tra server-side và negative authorization test.
+A subject claim can trick systems into granting full user privileges. **Need** distinct purpose/audience/scopes, server-side enforcement, and negative authorization tests.
 
-### 16.7. Đổi mật khẩu xong nhưng bỏ lại phiên đã bị chiếm
+### 16.7. Resetting password while leaving hijacked sessions alive
 
-Kẻ tấn công vẫn có session/OAuth grant hoặc authenticator mới tự đăng ký. **Cần** quy trình compromised-account recovery, review sessions/factors và revoke phù hợp.
+Attackers retain sessions, OAuth grants, or self-registered authenticators. **Need** compromised-account recovery flows, session/factor reviews, and matching revocations.
 
-### 16.8. Đọc hoặc lưu recovery code trong ticket/log
+### 16.8. Viewing or storing recovery codes in tickets/logs
 
-Tạo nguồn lộ secret khác. **Cần** che và bảo vệ token, tách audit metadata khỏi thông tin bí mật.
+Creates secondary secret leaks. **Must** mask and protect tokens, keeping audit metadata separate from secret values.
 
-### 16.9. Chỉ kiểm thử đường thành công
+### 16.9. Testing only happy paths
 
-Không đánh giá replay, race, wrong account, expired token, helpdesk override, denied flow, browser scanner hoặc revoke. **Cần** test ma trận theo threat.
+Misses replays, races, wrong accounts, expired tokens, helpdesk overrides, denied flows, browser scanners, and revocations. **Need** threat-aligned test matrices.
 
-### 16.10. Khóa mọi người dùng khi có request lạ
+### 16.10. Locking out everyone on suspicious requests
 
-Kẻ tấn công có thể lặp request để gây DoS. **Cần** abuse protection có cân bằng usability và lộ trình hỗ trợ người dùng thật.
+Attackers can spam requests to cause DoS. **Need** abuse protection balancing usability and legitimate user recovery paths.
 
-### 16.11. Thấy không có alert thì kết luận an toàn
+### 16.11. Concluding safety from seeing zero alerts
 
-Rule có thể chưa đủ hoặc thiếu log. **Cần** mô phỏng detection và kiểm tra event routing, phản ứng theo kịch bản.
+Rules may be missing or logs dropped. **Must** simulate detections and test event routing and scenario responses.
 
-### 16.12. Dùng kết quả cũ cho luồng mới
+### 16.12. Reusing old results for new flows
 
-Sau khi thêm passkey, thay IdP, bổ sung support tool hoặc email provider, trust boundary thay đổi. **Cần** re-review design và retest đúng phiên bản.
+Adding passkeys, swapping IdPs, or changing support tools/email providers shifts trust boundaries. **Must** re-review designs and retest exact versions.
 
-## 17. Checklist thiết kế và đánh giá Identity recovery
+## 17. Identity recovery design and assessment checklist
 
-- [ ] Xác định loại tài khoản và mức rủi ro, bao gồm customer, staff, admin và workload.
-- [ ] Phân biệt rõ quên mật khẩu, mất authenticator, compromise và federated recovery.
-- [ ] Có **recovery policy**, phạm vi, điều kiện, thẩm quyền và phiên bản.
-- [ ] Mỗi recovery path có threat model và security claims có thể kiểm chứng.
-- [ ] Không coi thông tin cá nhân công khai là yếu tố chứng minh quyền kiểm soát.
-- [ ] Có backup authenticator/code hoặc đường thay thế phù hợp khi người dùng mất thiết bị.
-- [ ] Token/code có entropy và cơ chế lưu trữ phù hợp, giới hạn thử sai, TTL và one-time.
-- [ ] Việc consume recovery proof được kiểm chứng **nguyên tử**, chống replay và race.
-- [ ] Recovery request không tạo account enumeration dễ khai thác.
-- [ ] Client không thể tự chọn subject hoặc đánh dấu mình đã vượt qua proof.
-- [ ] Có **recovery-limited capability** với account binding, purpose và scope hẹp.
-- [ ] BIND_ONLY không gọi được API nghiệp vụ hoặc cấp quyền đặc biệt.
-- [ ] Authenticator mới được xác minh qua giao thức/challenge trước khi active.
-- [ ] Session, token, OAuth grant và authenticator cũ được xử lý theo loại recovery.
-- [ ] Có thông báo phù hợp, cơ chế báo thay đổi trái phép và hậu kiểm.
-- [ ] Helpdesk có least privilege, approval/SoD và case audit.
-- [ ] Với trường hợp không đủ bằng chứng, có đường chuyển cấp/hỗ trợ, không tự fail-open.
-- [ ] Các hệ thống SSO không có đường login fallback ngoài policy.
-- [ ] Recovery account quản trị có bảo vệ tương xứng với blast radius.
-- [ ] Evidence không chứa recovery secret hoặc giấy tờ/PII không cần thiết.
-- [ ] Kiểm thử bao gồm replay, race, wrong account, TTL, CSRF/browser preview và failure modes.
-- [ ] Kết luận assurance ghi phạm vi, environment, build, policy revision và giới hạn.
-- [ ] Findings có owner, thời hạn, tiêu chí retest và residual risk decision theo quyền.
-- [ ] Có trigger đánh giá lại khi thay authenticator, IdP, support workflow hoặc có incident.
+- [ ] Identified account types and risk levels, including customer, staff, admin, and workload.
+- [ ] Clearly distinguished forgotten passwords, lost authenticators, compromise, and federated recovery.
+- [ ] Maintained a **recovery policy** with scope, conditions, authority, and version.
+- [ ] Each recovery path has a threat model and testable security claims.
+- [ ] Public personal info is never accepted as proof of control.
+- [ ] Backup authenticators/codes or suitable paths exist when users lose devices.
+- [ ] Tokens/codes have adequate entropy and storage protection, attempt limits, TTLs, and single-use.
+- [ ] Consuming recovery proof is verified **atomically**, resisting replay and races.
+- [ ] Recovery requests avoid easily exploitable account enumeration.
+- [ ] Clients cannot pick subjects or mark themselves as having passed proof.
+- [ ] **Recovery-limited capabilities** have tight account bindings, purposes, and narrow scopes.
+- [ ] BIND_ONLY cannot invoke business APIs or grant special privileges.
+- [ ] New authenticators verify via protocol/challenges before activation.
+- [ ] Old sessions, tokens, OAuth grants, and authenticators are handled per recovery type.
+- [ ] Proper notifications, unauthorized-change reporting, and post-audits exist.
+- [ ] Helpdesk maintains least privilege, approvals/SoD, and case audits.
+- [ ] Cases lacking sufficient evidence route to escalation/support without silent fail-open.
+- [ ] SSO systems open no out-of-policy fallback login paths.
+- [ ] Admin account recovery carries protections commensurate with blast radius.
+- [ ] Evidence excludes recovery secrets or unnecessary documents/PII.
+- [ ] Tests cover replays, races, wrong accounts, TTLs, CSRF/browser previews, and failure modes.
+- [ ] Assurance conclusions state scope, environment, build, policy revision, and limitations.
+- [ ] Findings have owners, deadlines, retest criteria, and authorized residual risk decisions.
+- [ ] Reassessment triggers exist for changes to authenticators, IdPs, support workflows, or incidents.
 
-Checklist là công cụ tổ chức công việc; bản thân việc đánh dấu đủ ô **không phải bằng chứng** rằng mọi đường recovery đang an toàn.
+Checklists organize work; checking all boxes **is not proof** that all recovery paths are secure.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Identity recovery khác password reset và identity proofing ở đâu?
-2. Vì sao recovery channel có thể là điểm yếu nhất của một cơ chế đăng nhập MFA mạnh?
-3. Khi người dùng mất TOTP nhưng còn passkey đã đăng ký, có cần re-proofing bằng giấy tờ không? Cần dựa vào những điều kiện gì?
-4. AAL, IAL và FAL mô tả những khía cạnh nào; recovery có liên quan như thế nào?
-5. Vì sao nhiều bước qua cùng email/số điện thoại chưa chắc tạo ra bằng chứng độc lập?
-6. Một recovery code đã dùng một lần còn dùng được khi hai request gửi đồng thời không? Cần cơ chế nào để bảo vệ?
-7. Vì sao một recovery capability chỉ nên có quyền BIND_ONLY, không dùng để truy cập Orders API?
-8. Khi bind passkey mới, phía server cần kiểm chứng những thành phần nào theo giao thức?
-9. Nếu có dấu hiệu tài khoản bị chiếm, vì sao chỉ đổi mật khẩu có thể chưa đủ?
-10. Tại sao helpdesk được xem là một đường privileged access?
-11. Trả lời “tài khoản không tồn tại” ở endpoint recovery gây rủi ro gì? Ngoài body response còn kênh nào có thể làm lộ?
-12. Việc gửi token trong URL có những nguy cơ từ email scanner, Referrer, history và logs nào?
-13. Trong ví dụ Spring Boot, tại sao consume proof phải nguyên tử và việc phát capability phải tính tới transaction commit?
-14. Nếu notification service lỗi trong lúc hoàn tất recovery, hệ thống cần bảo vệ những invariant nào?
-15. Một kết quả integration test ở staging có đủ để tuyên bố production recovery đạt không?
-16. Khi mất mọi authenticator và không còn phương thức đáng tin, tổ chức nên dựa vào điều gì để quyết định recovery?
-17. Tài khoản admin, khách hàng thông thường và machine identity có nên dùng cùng workflow recovery không? Vì sao?
-18. Hãy viết security claim và 3 negative tests cho trường hợp email recovery bị chiếm.
-19. Vì sao ngoại lệ được phê duyệt không tự đồng nghĩa control recovery hiệu quả?
-20. Những thay đổi nào cần kích hoạt đánh giá lại identity recovery ngoài lịch định kỳ?
+1. How does identity recovery differ from password resets and identity proofing?
+2. Why can recovery channels be the weakest link in a strong MFA login mechanism?
+3. When a user loses TOTP yet still holds a registered passkey, is document re-proofing needed? On what conditions does that depend?
+4. Which dimensions do AAL, IAL, and FAL describe; how does recovery relate?
+5. Why might multiple steps over the same email/phone number fail to provide independent evidence?
+6. Can a single-use recovery code work twice under two concurrent requests? What mechanisms prevent that?
+7. Why should a recovery capability only hold `BIND_ONLY` rights rather than calling the Orders API?
+8. When binding a new passkey, what components must the server verify per protocol?
+9. If account compromise is suspected, why might merely changing the password be insufficient?
+10. Why is helpdesk considered a privileged access path?
+11. What risk arises from returning "account does not exist" on recovery endpoints? Beyond response bodies, what channels can leak it?
+12. What risks arise from email scanners, Referrers, history, and logs when sending tokens in URLs?
+13. In the Spring Boot example, why must proof consumption be atomic and capability issuance consider transaction commits?
+14. If the notification service fails while finalizing recovery, what invariants must the system protect?
+15. Are staging integration test results sufficient to declare production recovery compliant?
+16. When all authenticators are lost and no trusted method remains, what should organizations rely on to decide recovery?
+17. Should admin accounts, regular customers, and machine identities share the same recovery workflow? Why?
+18. Write a security claim and three negative tests for a compromised recovery email scenario.
+19. Why does an approved exception not automatically mean recovery controls are effective?
+20. What changes should trigger out-of-cycle reassessment of identity recovery?
 
-## 19. Tổng kết
+## 19. Summary
 
-**Identity recovery** là quá trình **khôi phục quyền kiểm soát danh tính số cho đúng chủ thể mà không mở ra đường chiếm tài khoản yếu hơn**. Thiết kế tốt cần phân biệt các tình huống mất mật khẩu, mất authenticator, account compromise, doanh nghiệp SSO và workload; lựa chọn recovery proof tương xứng với rủi ro; giới hạn token, thời hạn, quyền và số lần sử dụng; xác minh authenticator mới trước khi kích hoạt; xử lý session và credential cũ; bảo vệ helpdesk, audit và kênh phản ứng. Trong **SECURITY_SECURITY_ASSURANCE**, giá trị của quy trình chỉ được khẳng định khi có **security claim, negative tests, evidence về thiết kế–triển khai–vận hành và retest sau phát hiện**, với kết luận nêu đúng phạm vi và residual risk. Khôi phục tốt không chỉ giúp người dùng quay lại đăng nhập, mà còn bảo vệ toàn bộ niềm tin đã xây dựng quanh danh tính và quyền truy cập của họ.
+**Identity recovery** is the process of **restoring digital identity control to the rightful subject without opening weaker account takeover paths**. Sound design separates forgotten passwords, lost authenticators, account compromises, enterprise SSO, and workloads; selects recovery proofs commensurate with risk; bounds tokens, lifetimes, privileges, and reuse; verifies new authenticators before activation; handles old sessions and credentials; and safeguards helpdesk, audits, and response channels. In **SECURITY_SECURITY_ASSURANCE**, a workflow's worth is confirmed only through **security claims, negative tests, design–implementation–operations evidence, and post-finding retests**, with conclusions stating exact scope and residual risk. Good recovery does not just get users back in—it preserves all trust established around their identities and access rights.

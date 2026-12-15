@@ -1,10 +1,10 @@
-# Trim whitespace
+# Trim Whitespace
 
-## 1. Bài toán: khoảng trắng trong HTTP header ảnh hưởng chữ ký HMAC như thế nào?
+## 1. The Problem: How Does Whitespace in HTTP Headers Affect an HMAC Signature?
 
-Trong mô hình client–server, HTTP request có thể đi qua HTTP client, load balancer, reverse proxy, API gateway và framework trước khi đến bộ xác minh HMAC. Mỗi tầng có thể biểu diễn **khoảng trắng xung quanh giá trị HTTP header** khác nhau. Nếu client ký trực tiếp một giá trị có khoảng trắng đầu/cuối nhưng server đã loại khoảng trắng đó trước khi tính lại HMAC, hai bên tạo ra **signature input khác byte**, dù nhìn vào nghiệp vụ dường như cùng một header.
+In a client–server model, an HTTP request may pass through an HTTP client, load balancer, reverse proxy, API gateway, and framework before reaching the HMAC verifier. Each layer may represent **whitespace around HTTP header values** differently. If the client signs a value with leading/trailing whitespace directly, but the server strips that whitespace before recomputing the HMAC, both sides produce **byte-different signature inputs**, even though at the business level it appears to be the same header.
 
-Ví dụ, ba cách viết giá trị dưới đây có thể được ứng dụng hiểu là cùng `merchant-42`:
+For example, the three value spellings below might be understood by the application as the same `merchant-42`:
 
 ```http
 X-Client-Id: merchant-42
@@ -12,218 +12,218 @@ X-Client-Id:   merchant-42
 X-Client-Id: merchant-42  
 ```
 
-Ở mức chuỗi, chúng không giống nhau nếu lấy nguyên phần sau dấu hai chấm. Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng **shared secret** để xác thực HTTP request bằng **HMAC trên canonical request**. Vì vậy, hợp đồng ký phải định nghĩa chính xác **có trim whitespace hay không, trim ký tự gì, ở vị trí nào, tại tầng nào**.
+At the string level, they are not identical if you take everything after the colon verbatim. In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server use a **shared secret** to authenticate HTTP requests via **HMAC over a canonical request**. Therefore, the signing contract must define precisely **whether whitespace is trimmed, which characters are trimmed, at what positions, and at which layer**.
 
-Bài *Trim whitespace* thuộc chương **Header canonicalization**. Sau bài học, bạn cần:
+The *Trim whitespace* lesson belongs to the **Header canonicalization** chapter. After this lesson, you should be able to:
 
-- Hiểu *optional whitespace* (**OWS**) trong HTTP và phân biệt whitespace đầu/cuối với whitespace nằm bên trong giá trị.
-- Xây dựng quy tắc trim **cụ thể ở cấp byte** cho các header được ký.
-- Biết vì sao `String.trim()`, `String.strip()`, `replaceAll("\\s+", " ")` và việc chọn giá trị từ map header có thể làm sai hợp đồng hoặc che dữ liệu độc hại.
-- Kiểm tra header thiếu, header trùng không phân biệt hoa/thường, ký tự điều khiển, CR/LF và obs-fold.
-- Viết Java 17 canonicalize signed headers, tạo canonical request và xác minh HMAC-SHA256.
-- Kiểm thử proxy/gateway, timestamp/nonce, key rotation và phân biệt **authentication** với **authorization**.
+- Understand *optional whitespace* (**OWS**) in HTTP and distinguish leading/trailing whitespace from whitespace inside the value.
+- Build a **byte-level explicit** trimming rule for signed headers.
+- Know why `String.trim()`, `String.strip()`, `replaceAll("\\s+", " ")`, and picking a value from a header map can violate the contract or conceal malicious data.
+- Check for missing headers, case-insensitive duplicate headers, control characters, CR/LF, and obs-fold.
+- Write Java 17 code to canonicalize signed headers, construct a canonical request, and verify HMAC-SHA256.
+- Test proxy/gateway behavior, timestamp/nonce, key rotation, and distinguish **authentication** from **authorization**.
 
-**Thông điệp chính:** trim không chỉ là xử lý định dạng. Đó là **một phần của giao thức mật mã**: nếu hai phía không thống nhất, chữ ký thất bại; nếu trim quá mức, có thể vô tình biến hai thông điệp có ý nghĩa khác nhau thành cùng một thông điệp được ký.
+**Key message:** trimming is not merely formatting. It is **part of the cryptographic protocol**: if the two sides disagree, verification fails; if trimming is overly aggressive, two messages with different meanings can accidentally turn into the same signed message.
 
-## 2. OWS là gì? Trim ở đâu?
+## 2. What Is OWS? Where Is It Trimmed?
 
-Trong các quy tắc cú pháp HTTP, **OWS** viết tắt của *optional whitespace*, dùng hai loại ký tự:
+In HTTP syntax rules, **OWS** stands for *optional whitespace*, using two characters:
 
-| Ký tự | Tên | Mã byte ASCII | Biểu diễn trong Java |
+| Character | Name | ASCII byte code | Representation in Java |
 | --- | --- | --- | --- |
-| Dấu cách | **SP** | `0x20` | `' '` |
-| Tab ngang | **HTAB** | `0x09` | `'\t'` |
+| Space | **SP** | `0x20` | `' '` |
+| Horizontal tab | **HTAB** | `0x09` | `'\t'` |
 
-Điểm quan trọng là **OWS không đồng nghĩa mọi ký tự Unicode có khả năng hiển thị như khoảng trắng**. Ví dụ, non-breaking space (NBSP, U+00A0), em space (U+2003), xuống dòng `CR` (`\r`) hoặc `LF` (`\n`) **không được tự động coi là OWS** trong hợp đồng bài này.
+The crucial point is that **OWS is not synonymous with every Unicode character that visually looks like whitespace**. For example, non-breaking space (NBSP, U+00A0), em space (U+2003), line breaks `CR` (`\r`), or `LF` (`\n`) **must not automatically be treated as OWS** under this lesson's contract.
 
-Một trường header HTTP/1.1 minh họa:
+An illustrative HTTP/1.1 header field:
 
 ```text
 X-Client-Id:  merchant-42  \t
            ^^^^^^^^^^^^^^^^
-           Giá trị phía parser có thể có SP/HTAB hai đầu
+           Value from parser may have leading/trailing SP/HTAB
 ```
 
-Trong văn bản có escape `\t` là **một ký tự HTAB thực** khi gửi trên wire, không phải hai ký tự `\` và `t`.
+In the text above, the escaped `\t` represents **one actual HTAB character** sent on the wire, not the two characters `\` and `t`.
 
-### 2.1. Leading/trailing OWS khác internal whitespace
+### 2.1. Leading/Trailing OWS vs. Internal Whitespace
 
-Giả sử parser cung cấp chuỗi value:
+Suppose the parser supplies the value string:
 
 ```text
 " \tmerchant-42 \t"
 ```
 
-Theo hợp đồng **trim hai đầu**, canonical value là:
+Under a **trim both ends** contract, the canonical value is:
 
 ```text
 "merchant-42"
 ```
 
-Nhưng:
+However:
 
 ```text
 "monthly  settlement"
 ```
 
-có **hai dấu SP ở giữa**. Thuật toán chỉ trim ở hai đầu **phải giữ nguyên** chúng. Không được âm thầm gộp thành `"monthly settlement"` nếu hợp đồng không yêu cầu.
+has **two SP characters in the middle**. An algorithm that only trims both ends **must preserve** them. You must not silently collapse them into `"monthly settlement"` if the contract does not specify doing so.
 
-| Input value từ parser | Trim OWS ở hai đầu | Vì sao? |
+| Input value from parser | Trim OWS on both ends | Why? |
 | --- | --- | --- |
-| `"merchant-42"` | `"merchant-42"` | Không có OWS dư |
-| `"  merchant-42  "` | `"merchant-42"` | Bỏ SP đầu/cuối |
-| `"\t merchant-42 \t"` | `"merchant-42"` | Bỏ HTAB/SP đầu/cuối |
-| `"monthly  settlement"` | `"monthly  settlement"` | Hai SP ở giữa **không bị collapse** |
-| `"monthly \t settlement"` | **Từ chối trong hợp đồng v1** | V1 không hỗ trợ HTAB nằm giữa giá trị |
-| `"merchant-42\r\nX-Role: admin"` | **Từ chối** | Chứa CR/LF, không phải trim hợp lệ |
-| `"merchant-42\u00A0"` | **Từ chối trong v1** | Có ký tự Unicode ngoài tập ASCII |
-| `"\t \t"` | Chuỗi rỗng, sau đó **từ chối với header bắt buộc** | Có tên header nhưng không có giá trị hữu ích |
+| `"merchant-42"` | `"merchant-42"` | No extra OWS |
+| `"  merchant-42  "` | `"merchant-42"` | Remove leading/trailing SP |
+| `"\t merchant-42 \t"` | `"merchant-42"` | Remove leading/trailing HTAB/SP |
+| `"monthly  settlement"` | `"monthly  settlement"` | Two internal SPs are **not collapsed** |
+| `"monthly \t settlement"` | **Reject in v1 contract** | V1 does not support HTAB inside a value |
+| `"merchant-42\r\nX-Role: admin"` | **Reject** | Contains CR/LF, not valid for trimming |
+| `"merchant-42\u00A0"` | **Reject in v1** | Contains non-ASCII Unicode character |
+| `"\t \t"` | Empty string, then **reject for required header** | Header name exists but has no meaningful value |
 
-Hai kết quả **trim thành công** và **header hợp lệ theo schema** là hai quyết định khác nhau. Ví dụ, một `X-Client-Id` sau trim chứa khoảng trắng nội bộ có thể hợp lệ ở bước trim nhưng phải bị từ chối ở bước kiểm tra định dạng ID.
+**Successful trimming** and **schema-valid header** are two separate decisions. For example, an `X-Client-Id` containing internal spaces after trimming might pass the trim step but must be rejected at the ID format validation step.
 
-### 2.2. Trim ở lớp nào?
+### 2.2. At Which Layer Should Trimming Happen?
 
-Một pipeline hợp lý:
+A sound pipeline:
 
 ```mermaid
 flowchart TD
-    A["Raw HTTP headers tại ingress"] --> B["Parse cú pháp HTTP; giới hạn kích thước"]
-    B --> C["Phát hiện duplicate của signed headers trước khi bị gộp"]
-    C --> D["Chọn các header có tên đã công bố trong contract"]
-    D --> E["Kiểm tra control/CR/LF và charset"]
-    E --> F["Trim SP/HTAB ở hai đầu giá trị"]
-    F --> G["Validate schema riêng cho từng header"]
-    G --> H["Ghép canonical header lines theo thứ tự cố định"]
-    H --> I["Dựng canonical request và tính HMAC"]
+    A["Raw HTTP headers at ingress"] --> B["Parse HTTP syntax; enforce size limits"]
+    B --> C["Detect duplicates of signed headers before coalescing"]
+    C --> D["Select headers whose names are published in contract"]
+    D --> E["Check control/CR/LF and charset"]
+    E --> F["Trim SP/HTAB at both ends of value"]
+    F --> G["Validate per-header schema"]
+    G --> H["Assemble canonical header lines in fixed order"]
+    H --> I["Build canonical request and compute HMAC"]
 ```
 
-Nếu gateway đã **gộp hai header cùng tên** hoặc **chuyển đổi nội dung giá trị** trước khi bộ xác minh được đọc, không thể luôn tái dựng lại chính xác input ban đầu. Do đó, hợp đồng cần nói rõ verifier đặt **ở đâu** trong đường đi và tầng nào được quyền chuẩn hóa.
+If the gateway has already **merged two headers with the same name** or **transformed the value content** before the verifier reads it, the exact original input cannot always be reconstructed. Therefore, the contract must clearly state **where** the verifier sits on the request path and which layer is authorized to normalize.
 
-## 3. Những điều không nên làm khi trim
+## 3. What Not to Do When Trimming
 
-### 3.1. Không dùng `String.trim()` thay cho định nghĩa hợp đồng
+### 3.1. Do Not Use `String.trim()` as a Substitute for Contract Definition
 
-Trong Java, `String.trim()` loại bỏ các ký tự đầu/cuối có mã không lớn hơn U+0020 theo quy tắc riêng của Java, **rộng hơn** hai ký tự SP/HTAB của OWS. Ví dụ, `\r`, `\n` hoặc một số control characters ở rìa có thể bị `trim()` loại bỏ thay vì khiến input bị từ chối.
+In Java, `String.trim()` strips leading/trailing characters with code points less than or equal to U+0020 according to Java's own rule, which is **broader** than HTTP OWS's two characters SP/HTAB. For instance, `\r`, `\n`, or certain edge control characters may be stripped by `trim()` instead of causing the input to be rejected.
 
 ```java
 String dangerous = "\r\nmerchant-42\r\n";
 
-// SAI nếu hợp đồng yêu cầu reject CR/LF:
-String value = dangerous.trim(); // Có thể trở thành "merchant-42".
+// WRONG if the contract requires rejecting CR/LF:
+String value = dangerous.trim(); // May become "merchant-42".
 ```
 
-Một input chứa dấu xuống dòng phải **bị từ chối**, không được làm sạch thành một identity có vẻ hợp lệ. Đặc biệt với dữ liệu đi qua các HTTP parser khác nhau, nhận và sửa CR/LF có thể che một tình huống header injection hoặc parser disagreement.
+An input containing line breaks must **be rejected**, not sanitized into an apparently valid identity. Especially with data traversing different HTTP parsers, accepting and repairing CR/LF can mask header injection or parser disagreement.
 
-### 3.2. Không dùng `String.strip()` một cách vô thức
+### 3.2. Do Not Blindly Use `String.strip()`
 
-`String.strip()` dựa trên định nghĩa Unicode whitespace của Java; điều đó **không đồng nhất** với OWS. Hai nền tảng/language runtime khác nhau cũng có thể xử lý Unicode whitespace khác nhau.
+`String.strip()` relies on Java's definition of Unicode whitespace; that is **not identical** to OWS. Different platforms/language runtimes may also handle Unicode whitespace differently.
 
-Hợp đồng ký nên chỉ định byte được trim, ví dụ **SP/HTAB ASCII ở rìa**, thay vì chỉ ghi “strip whitespace” mà không định nghĩa chữ “whitespace”.
+The signing contract should specify exact bytes to trim, such as **leading/trailing ASCII SP/HTAB**, instead of vaguely stating "strip whitespace" without defining "whitespace".
 
-### 3.3. Không collapse whitespace nội bộ khi contract chỉ yêu cầu trim
+### 3.3. Do Not Collapse Internal Whitespace When the Contract Only Specifies Trimming
 
-Đoạn code sau thay đổi **cả khoảng trắng ở giữa**:
+The following code modifies **internal whitespace as well**:
 
 ```java
-// SAI với contract chỉ trim OWS ở rìa.
+// WRONG for a contract that only trims edge OWS.
 String normalized = value.trim().replaceAll("\\s+", " ");
 ```
 
-`"monthly  settlement"` sẽ khác `"monthly settlement"` trên wire, nhưng phép thay thế làm chúng tạo ra cùng canonical value. Điều này có thể vô hại với một header dạng nhãn hiển thị, nhưng rất nguy hiểm với header chứa token, giá trị phân cách hoặc string được handler hiểu theo quy tắc riêng.
+`"monthly  settlement"` differs from `"monthly settlement"` on the wire, yet replacement makes them yield the same canonical value. This might be harmless for a display label header, but very dangerous for headers carrying tokens, delimited values, or strings interpreted by handlers under specific rules.
 
-### 3.4. Không trim cả những thành phần không có quy tắc đó
+### 3.4. Do Not Trim Components That Do Not Have That Rule
 
-Header field name, HTTP method, path, raw query, authority và body là **những loại dữ liệu khác nhau**. Ví dụ:
+Header field name, HTTP method, path, raw query, authority, and body are **different types of data**. For example:
 
-- Header name được xác minh là HTTP token, không có nghĩa “trim tùy ý tên field” và chấp nhận cú pháp sai.
-- HTTP method `POST` là token phân biệt chữ hoa/thường, không phải string cần `strip()` hoặc uppercase vô điều kiện.
-- URI path `/v1/items/%20` chứa byte percent encoding có ý nghĩa; trim string path có thể làm thay đổi hoặc che lỗi.
-- Body JSON `{"note":"a  b"}` có hai SP trong giá trị; hash **exact body bytes** không cho phép trim hoặc serialize lại tùy tiện.
-- Chữ ký Base64url và nonce/key ID có schema riêng; trim tùy ý header chữ ký có thể tạo một encoding được chấp nhận khác với protocol đã công bố.
+- Header names are validated as HTTP tokens, which does not mean "arbitrarily trim the field name" and accept malformed syntax.
+- HTTP method `POST` is a case-sensitive token, not a string to `strip()` or unconditionally uppercase.
+- URI path `/v1/items/%20` contains meaningful percent-encoded bytes; trimming the path string can alter or hide errors.
+- JSON body `{"note":"a  b"}` has two SPs inside a value; hashing **exact body bytes** forbids arbitrary trimming or re-serialization.
+- Base64url signatures and nonces/key IDs have their own schemas; arbitrarily trimming a signature header can accept an encoding different from the published protocol.
 
-**Tư duy đúng:** mỗi thành phần của canonical request phải có **canonicalization rule riêng**, được ghi trong một protocol version cụ thể.
+**Correct mindset:** each component of the canonical request must have its **own canonicalization rule**, recorded in a specific protocol version.
 
-## 4. Trường hợp tấn công: trim và parser disagreement
+## 4. Attack Scenarios: Trimming and Parser Disagreement
 
-### 4.1. Header trùng tên nhưng khác chữ hoa/thường
+### 4.1. Duplicate Header Names with Different Casing
 
 ```http
 X-Client-Id: merchant-42
 x-client-id: admin
 ```
 
-Nếu gateway ký/xác minh giá trị đầu còn backend đọc giá trị cuối, attacker có thể gây nhầm identity. Hợp đồng phải xem hai tên header này là **cùng một field** do tên HTTP không phân biệt hoa/thường, và từ chối khi field bắt buộc có nhiều occurrence.
+If the gateway signs/verifies the first value while the backend reads the last value, an attacker can cause identity confusion. The contract must treat these two header names as **the same field** because HTTP names are case-insensitive, and reject when a required field has multiple occurrences.
 
-Ngay cả khi hai value giống nhau:
+Even when both values are identical:
 
 ```http
 X-Nonce: abcdefghijklmnop
 x-nonce: abcdefghijklmnop
 ```
 
-v1 vẫn từ chối. Cho phép duplicate gây phụ thuộc vào cách parser gộp và làm việc phát hiện/kiểm toán khó hơn. Hãy đếm occurrence **trước khi** framework biến chúng thành `Map<String,String>`.
+v1 still rejects it. Allowing duplicates creates dependency on how parsers merge them and makes detection/auditing harder. Count occurrences **before** the framework turns them into a `Map<String,String>`.
 
-### 4.2. Header gộp dấu phẩy
+### 4.2. Comma-Joined Headers
 
-Một intermediary có thể biến:
+An intermediary might transform:
 
 ```http
 X-Client-Id: merchant-42
 X-Client-Id: admin
 ```
 
-thành:
+into:
 
 ```http
 X-Client-Id: merchant-42, admin
 ```
 
-Đừng cố tách chuỗi này rồi chọn một giá trị để tính HMAC. `X-Client-Id` là header singleton trong hợp đồng và dấu phẩy **không thuộc schema**; kết quả phải bị từ chối. Những HTTP field có cú pháp danh sách thật sự cần **quy tắc riêng**, không dùng một hàm gộp chung.
+Do not try to split this string and pick one value to compute HMAC. `X-Client-Id` is a singleton header in the contract and commas **do not belong to the schema**; the result must be rejected. HTTP fields that genuinely have list syntax require **dedicated rules**, not a generic merge function.
 
-### 4.3. Obs-fold, CRLF và request/header smuggling
+### 4.3. Obs-fold, CRLF, and Request/Header Smuggling
 
-Cú pháp HTTP cũ từng có *obs-fold* (header folding bằng xuống dòng rồi whitespace). Trong các triển khai HTTP hiện đại, không nên dùng nó để truyền signed headers, vì các parser có thể **từ chối, gộp hoặc thay thế** theo cách không nhất quán.
+Legacy HTTP syntax once had *obs-fold* (header folding using a newline followed by whitespace). In modern HTTP deployments, it should not be used to transmit signed headers, because parsers may **reject, unfold, or replace** it inconsistently.
 
 ```text
 X-Client-Id: merchant-42\r\n
  \tX-Role: admin
 ```
 
-Đây là biểu diễn *minh họa ký tự escape*, không phải header hợp lệ trong hợp đồng v1. Nếu thấy CR, LF, ký tự điều khiển, obs-fold hoặc các dạng phân tích header không thống nhất, **từ chối tại ingress**. Không dùng trim/replace để “cứu” dữ liệu rồi cấp danh tính.
+This is an *escaped character illustration*, not a valid header under the v1 contract. If CR, LF, control characters, obs-fold, or inconsistent header parsing forms appear, **reject at ingress**. Do not use trim/replace to "salvage" the data and grant an identity.
 
-### 4.4. Cùng hiển thị, khác mã Unicode
+### 4.4. Visually Identical, Different Unicode Code Points
 
-Một dấu cách ASCII, NBSP và các ký tự Unicode trông giống khoảng trắng có thể hiển thị tương tự:
+An ASCII space, NBSP, and Unicode space-like characters can look similar visually:
 
 ```text
-"merchant-42 "       (ASCII SP ở cuối)
-"merchant-42\u00A0"  (NBSP ở cuối)
+"merchant-42 "       (trailing ASCII SP)
+"merchant-42\u00A0"  (trailing NBSP)
 ```
 
-Hợp đồng `HTTP-HMAC-TRIM-V1` dưới đây **chỉ cho phép byte ASCII** trong signed header values; NBSP bị từ chối. Đây là lựa chọn cố ý để không xảy ra mơ hồ giữa byte và cách hiển thị.
+The `HTTP-HMAC-TRIM-V1` contract below **permits only ASCII bytes** in signed header values; NBSP is rejected. This is a deliberate choice to eliminate ambiguity between bytes and visual rendering.
 
-Nếu sau này phải hỗ trợ Unicode trong header, cần định nghĩa rõ encoding, normalization, ký tự được phép và version hợp đồng mới. **Không** mở rộng tập whitespace được trim chỉ vì một thư viện cho kết quả tiện hơn.
+If Unicode in headers must be supported later, encoding, normalization, permitted characters, and a new contract version must be explicitly defined. **Do not** expand the set of trimmed whitespace merely because a library function makes it convenient.
 
-## 5. Chốt hợp đồng HTTP-HMAC-TRIM-V1
+## 5. Locking Down the `HTTP-HMAC-TRIM-V1` Contract
 
-Hợp đồng sau là **ví dụ cụ thể cho bài học**, không phải một chuẩn mặc định áp dụng cho mọi sản phẩm. Client, API gateway và verifier phải dùng **đúng một phiên bản hợp đồng**. Mục tiêu là cho phép OWS ở hai đầu một số signed header values mà vẫn ràng buộc chặt nội dung có ý nghĩa.
+The following contract is a **concrete example for this lesson**, not a default standard applicable to every product. The client, API gateway, and verifier must use the **exact same contract version**. The goal is to allow OWS at both ends of certain signed header values while tightly binding meaningful content.
 
-### 5.1. Quy tắc header
+### 5.1. Header Rules
 
-1. Tập signed header bắt buộc gồm **bảy** tên: `content-type`, `x-client-id`, `x-idempotency-key`, `x-key-id`, `x-nonce`, `x-purpose`, `x-timestamp`.
-2. Tên được đọc theo HTTP field-name token và chuẩn hóa thành **ASCII lowercase**. Mỗi signed header phải xuất hiện **đúng một lần**, kể cả nếu có nhiều bản viết hoa/thường.
-3. Mỗi value trước trim dài tối đa 1024 ký tự. Chỉ cho phép ASCII SP (`0x20`), ASCII hiển thị (`0x21–0x7E`) và HTAB (`0x09`). Mọi ký tự control khác, CR/LF, DEL và non-ASCII đều bị từ chối.
-4. **Trim toàn bộ SP/HTAB liên tiếp ở hai đầu**. Sau trim, **từ chối HTAB còn nằm ở giữa** value. Dấu SP ở giữa được giữ nguyên, không collapse.
-5. Kiểm tra schema sau trim: `Content-Type` đúng `application/json`; client ID, key ID và idempotency key chỉ gồm ký tự cho phép; timestamp là Unix seconds thập phân chuẩn; nonce đủ dài và đúng alphabet; purpose là chuỗi ASCII có thể chứa khoảng trắng nội bộ.
-6. Chỉ những value đã chuẩn hóa và hợp lệ mới vào canonical header lines, mỗi dòng dạng `lowercase-name:trimmed-value`.
-7. Sắp xếp header theo **danh sách tên cố định** ở mục 5.2, không theo thứ tự trên wire.
-8. Header `X-Signature` **không** nằm trong signed header lines (nó chở HMAC result), nhưng phải có đúng một value đúng encoding và độ dài theo protocol. Việc duplicate signature phải bị từ chối ở HTTP adapter.
+1. The required signed header set consists of **seven** names: `content-type`, `x-client-id`, `x-idempotency-key`, `x-key-id`, `x-nonce`, `x-purpose`, `x-timestamp`.
+2. Names are read as HTTP field-name tokens and normalized to **ASCII lowercase**. Each signed header must appear **exactly once**, including across capitalization variants.
+3. Each value before trimming has a maximum length of 1024 characters. Only ASCII SP (`0x20`), printable ASCII (`0x21–0x7E`), and HTAB (`0x09`) are permitted. All other control characters, CR/LF, DEL, and non-ASCII are rejected.
+4. **Trim all consecutive SP/HTAB at both ends**. After trimming, **reject any HTAB remaining in the middle** of the value. Internal SPs are preserved without collapsing.
+5. Validate post-trim schemas: `Content-Type` is exactly `application/json`; client ID, key ID, and idempotency key contain only allowed characters; timestamp is canonical decimal Unix seconds; nonce has sufficient length and matches the alphabet; purpose is an ASCII string that may contain internal spaces.
+6. Only normalized and valid values enter the canonical header lines, each formatted as `lowercase-name:trimmed-value`.
+7. Order headers according to the **fixed name list** in section 5.2, not wire order.
+8. Header `X-Signature` is **not** included in signed header lines (it carries the HMAC result), but must have exactly one value with valid protocol encoding and length. Duplicate signatures must be rejected at the HTTP adapter.
 
-Đối với `X-Purpose`, ví dụ quy định giá trị từ 1–64 ký tự trong tập chữ, số, dấu `.`, `_`, `-`, và ASCII SP; giá trị `"monthly  settlement"` hợp lệ và **giữ hai SP ở giữa**. Nếu một service khác quyết định collapse chúng khi xử lý nghiệp vụ, cần xử lý bất nhất đó trước khi dùng header để ra quyết định bảo mật.
+For `X-Purpose`, for instance, the rule specifies a 1–64 character value from letters, digits, `.`, `_`, `-`, and ASCII SP; `"monthly  settlement"` is valid and **retains both internal SPs**. If another service decides to collapse them during business processing, that inconsistency must be resolved before using the header for security decisions.
 
-### 5.2. Ví dụ header trước và sau trim
+### 5.2. Header Example Before and After Trimming
 
-Request ở public ingress:
+Request at public ingress:
 
 ```http
 POST /v1/settlements?currency=VND HTTP/1.1
@@ -240,7 +240,7 @@ X-Signature: <base64url-hmac-sha256>
 {"settlementId":"st-101","amount":250000}
 ```
 
-Parser tại ingress cung cấp các occurrence của signed headers. Sau khi **kiểm tra cấu trúc, từ chối duplicate và trim OWS**, canonical lines theo đúng thứ tự:
+The parser at ingress provides occurrences of the signed headers. After **checking structure, rejecting duplicates, and trimming OWS**, canonical lines in exact order are:
 
 ```text
 content-type:application/json
@@ -252,17 +252,17 @@ x-purpose:monthly  settlement
 x-timestamp:1790000000
 ```
 
-Dòng danh sách signed-header names:
+Signed-header names list line:
 
 ```text
 content-type;x-client-id;x-idempotency-key;x-key-id;x-nonce;x-purpose;x-timestamp
 ```
 
-**Các dấu cách giữa `monthly` và `settlement` phải giữ nguyên**. Dấu cách đầu/cuối chỉ được bỏ theo quy tắc trim OWS đã công bố. Các giá trị timestamp, nonce, key ID và purpose ở đây là dữ liệu minh họa; khi gửi request thật chúng phải hợp lệ theo policy runtime.
+**The spaces between `monthly` and `settlement` must be preserved**. Leading/trailing spaces are stripped only per the published OWS trim rule. The timestamp, nonce, key ID, and purpose values here are illustrative data; when sending real requests they must satisfy runtime policy.
 
-### 5.3. Đưa canonical headers vào canonical request
+### 5.3. Incorporating Canonical Headers into the Canonical Request
 
-Hợp đồng `HTTP-HMAC-TRIM-V1` chọn **14 dòng** (mỗi dòng nối bằng LF `\n`, không thêm LF cuối; encode UTF-8):
+The `HTTP-HMAC-TRIM-V1` contract chooses **14 lines** (each joined by LF `\n`, no trailing LF; UTF-8 encoded):
 
 ```text
 HTTP-HMAC-TRIM-V1
@@ -281,31 +281,31 @@ content-type;x-client-id;x-idempotency-key;x-key-id;x-nonce;x-purpose;x-timestam
 <lowercase-hex-sha256-of-exact-body-bytes>
 ```
 
-| Dòng | Thành phần |
+| Line | Component |
 | --- | --- |
 | 1 | Domain separation / protocol version: `HTTP-HMAC-TRIM-V1` |
 | 2–4 | HTTP method, raw URI path, raw query |
 | 5 | Canonical authority |
-| 6–12 | Bảy canonical signed-header lines |
-| 13 | Danh sách bảy tên đã ký, phân cách `;` |
-| 14 | SHA-256 lowercase hex của **đúng byte body** |
+| 6–12 | Seven canonical signed-header lines |
+| 13 | List of seven signed names, `;`-delimited |
+| 14 | Lowercase hex SHA-256 of **exact body bytes** |
 
-Dòng cuối là placeholder mô tả, không phải SHA-256 thực. Việc ký thật phải dùng digest 64 hex của exact body bytes. Với phần còn lại của request, v1 quy định:
+The last line is a descriptive placeholder, not a real SHA-256. Actual signing must use the 64-hex digest of exact body bytes. For the rest of the request, v1 specifies:
 
-- Method **`POST`** và path **`/v1/settlements`** là giá trị thực nhận theo endpoint cho phép.
-- Raw query giữ nguyên dạng `currency=VND` tại ingress; nếu không có query, dùng dòng rỗng. Adapter phải validate query và request target trước khi ký; v1 không tự canonicalize query theo map.
-- Authority là `api.example.test` đã được ingress kiểm tra; không dùng `X-Forwarded-Host` tự khai để thay thế.
-- Body digest tính từ byte body sau HTTP transfer decoding, trước khi JSON parser hoặc proxy biến đổi nội dung. V1 chỉ nhận không có content coding hoặc identity.
-- Shared secret được lấy theo `(clientId, keyId)` từ credential store, không lấy từ HTTP request. Thuật toán cố định **HmacSHA256** theo server policy.
-- Chữ ký truyền trong `X-Signature` dưới dạng Base64url không padding (HMAC-SHA256 32 bytes → 43 ký tự). Header này không được đưa vào input vì tạo phụ thuộc vòng tròn.
+- Method **`POST`** and path **`/v1/settlements`** are the actual received values per allowed endpoint.
+- Raw query stays as `currency=VND` at ingress; if no query is present, use an empty line. The adapter must validate query and request target before signing; v1 does not auto-canonicalize queries via a map.
+- Authority is `api.example.test` validated by ingress; do not use self-declared `X-Forwarded-Host` as a substitute.
+- Body digest is computed from body bytes after HTTP transfer decoding, before a JSON parser or proxy alters content. V1 only accepts no content coding or identity.
+- Shared secret is retrieved by `(clientId, keyId)` from the credential store, not from the HTTP request. Algorithm is fixed to **HmacSHA256** per server policy.
+- Signature is transmitted in `X-Signature` as unpadded Base64url (32-byte HMAC-SHA256 → 43 characters). This header must not be included in the input as it creates a circular dependency.
 
-**Hợp đồng không được phép “thử nhiều cách trim” cho đến khi HMAC khớp.** Chỉ một cách canonicalization được công bố cho mỗi protocol version. Nếu một client chưa tương thích, sửa client hoặc ban hành protocol version mới, thay vì nới lỏng verifier theo nhiều cách đoán.
+**The contract must not "try multiple trimming methods" until HMAC matches.** Only one canonicalization method is published per protocol version. If a client is incompatible, fix the client or release a new protocol version, rather than relaxing the verifier with multiple guesses.
 
-## 6. Java 17: triển khai trim OWS và canonical headers
+## 6. Java 17: Implementing OWS Trimming and Canonical Headers
 
-Mã dưới đây minh họa **một helper chỉ trim hai đầu** và một builder cho hợp đồng `HTTP-HMAC-TRIM-V1`. Đầu vào `List<Header>` phải giữ đủ occurrences từ HTTP adapter, **trước khi middleware coalesce duplicate**. Không dùng `Map<String,String>` thay thế nếu nguồn map đã làm mất các header lặp.
+The code below illustrates **a helper that trims only both ends** and a builder for the `HTTP-HMAC-TRIM-V1` contract. The input `List<Header>` must preserve all occurrences from the HTTP adapter, **before middleware coalesces duplicates**. Do not substitute `Map<String,String>` if the map source has already dropped repeated headers.
 
-### 6.1. Thuật toán trim OWS có kiểm tra
+### 6.1. Validated OWS Trimming Algorithm
 
 ```java
 public final class HttpSignedHeaderWhitespace {
@@ -320,7 +320,7 @@ public final class HttpSignedHeaderWhitespace {
             throw new IllegalArgumentException("Signed header length");
         }
 
-        // Reject CR/LF, controls, DEL và Unicode ngoài ASCII trước khi trim.
+        // Reject CR/LF, controls, DEL, and non-ASCII Unicode before trimming.
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             boolean printableAscii = c >= 0x20 && c <= 0x7E;
@@ -335,7 +335,7 @@ public final class HttpSignedHeaderWhitespace {
         while (start < end && ows(value.charAt(start))) start++;
         while (end > start && ows(value.charAt(end - 1))) end--;
 
-        // V1 chấp nhận HTAB ở rìa, không chấp nhận HTAB ở giữa.
+        // V1 accepts edge HTAB, rejects interior HTAB.
         for (int i = start; i < end; i++) {
             if (value.charAt(i) == '\t') {
                 throw new IllegalArgumentException(
@@ -347,11 +347,11 @@ public final class HttpSignedHeaderWhitespace {
 }
 ```
 
-Bằng cách **validate trước rồi trim**, input chứa `\r\n` bị từ chối ngay, không thể được “làm sạch” thành giá trị có vẻ hợp lệ. Thuật toán cũng không collapse dấu cách SP ở giữa.
+By **validating first and then trimming**, inputs containing `\r\n` are rejected immediately and cannot be "sanitized" into an apparently valid value. The algorithm also does not collapse internal SP spaces.
 
-Lưu ý về **HTTP/2 và HTTP/3**: các adapter/framework có thể có quy tắc riêng về giá trị bắt đầu/kết thúc bằng khoảng trắng và từ chối input từ trước. Hợp đồng canonicalization không có nghĩa mọi giao thức hoặc proxy **buộc phải chấp nhận** mọi biến thể OWS trên wire. Cần kiểm thử với đúng HTTP stack và cấu hình production.
+Note regarding **HTTP/2 and HTTP/3**: adapters/frameworks may have their own rules about values starting/ending with whitespace and reject inputs earlier. A canonicalization contract does not imply every protocol or proxy **is required to accept** all OWS variants on the wire. Always test with the exact HTTP stack and production configuration.
 
-### 6.2. Builder và HMAC verifier
+### 6.2. Builder and HMAC Verifier
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -370,7 +370,7 @@ public final class HmacTrimHeadersV1 {
     private static final String VERSION = "HTTP-HMAC-TRIM-V1";
     private static final String ALGORITHM = "HmacSHA256";
 
-    // Bảy header bắt buộc, thứ tự ASCII lowercase cố định.
+    // Seven required headers, fixed ASCII lowercase order.
     private static final List<String> SIGNED_NAMES = List.of(
         "content-type",
         "x-client-id",
@@ -482,8 +482,8 @@ public final class HmacTrimHeadersV1 {
             throw new IllegalArgumentException("Missing request/body");
         }
 
-        // Endpoint lab: method, path, raw query, authority cố định.
-        // Production phải có parser/validator tương ứng với contract.
+        // Lab endpoint: fixed method, path, raw query, authority.
+        // Production must have parser/validator matching the contract.
         if (!"POST".equals(p.method())
                 || !"/v1/settlements".equals(p.rawPath())
                 || !"currency=VND".equals(p.rawQuery())
@@ -545,7 +545,7 @@ public final class HmacTrimHeadersV1 {
         }
         if (received.length != 32) return false;
 
-        // Không chấp nhận nhiều encoding Base64url cho cùng tag.
+        // Reject multiple Base64url encodings for the same tag.
         String encoded = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(received);
         if (!encoded.equals(signedValue)) return false;
@@ -556,18 +556,18 @@ public final class HmacTrimHeadersV1 {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- Header names được kiểm tra cú pháp token ASCII và chuyển chữ hoa thành chữ thường **không phụ thuộc locale**.
-- `rawHeaders` phải chứa **từng occurrence** của các header từ request ở boundary; nếu gateway đã gộp chúng trước đó, helper không thể phát hiện được duplicate ban đầu. Cần phối hợp giữa parser và verifier.
-- Giá trị của các signed headers được **validate control chars trước**, trim SP/HTAB hai đầu, giữ SP nội bộ và validate schema từng field.
-- Header thiếu hoặc trùng bị từ chối. Các trường xác thực như `X-Client-Id` và `X-Key-Id` **chưa được tin** chỉ vì pass schema; cần tra credential và xác minh HMAC sau đó.
-- Canonical request gồm đúng **14 dòng**; digest body tính trên **exact body bytes**. Chữ ký HMAC được so sánh bằng `MessageDigest.isEqual`.
-- Mỗi phép tính tạo `Mac` instance riêng. Không chia sẻ một `Mac` có trạng thái giữa các request đồng thời. `NoSuchAlgorithmException` hay `InvalidKeyException` của JCA phải khiến verifier fail-closed.
-- Builder chỉ hỗ trợ đúng endpoint `POST /v1/settlements?currency=VND` tại `api.example.test` nhằm tránh che giấu phần validation HTTP phức tạp. Khi mở rộng route, phải xây dựng policy URI/query/authority đáng tin, kiểm thử proxy/gateway và giữ hợp đồng versioned.
-- Đoạn mã chỉ tính/kiểm tra HMAC; chưa có credential lookup, timestamp freshness, atomic nonce store, key state, authorization hay idempotency nghiệp vụ.
+- Header names are validated for ASCII token syntax and converted from uppercase to lowercase **independent of locale**.
+- `rawHeaders` must contain **each occurrence** of headers from the request at the boundary; if the gateway merged them earlier, the helper cannot detect original duplicates. Coordination between parser and verifier is required.
+- Signed header values are **validated for control chars first**, trimmed of edge SP/HTAB, keep internal SPs, and validated against per-field schemas.
+- Missing or duplicate headers are rejected. Authentication fields like `X-Client-Id` and `X-Key-Id` are **not yet trusted** merely for passing schema validation; credential lookup and HMAC verification must follow.
+- The canonical request consists of exactly **14 lines**; the body digest is computed over **exact body bytes**. The HMAC signature is compared using `MessageDigest.isEqual`.
+- Each computation creates its own `Mac` instance. Never share a stateful `Mac` across concurrent requests. JCA `NoSuchAlgorithmException` or `InvalidKeyException` must cause the verifier to fail closed.
+- The builder supports only the single endpoint `POST /v1/settlements?currency=VND` at `api.example.test` to avoid hiding complex HTTP validation. When expanding routes, you must build a trusted URI/query/authority policy, test proxies/gateways, and keep the contract versioned.
+- The snippet only computes/checks HMAC; it does not include credential lookup, timestamp freshness, atomic nonce store, key state, authorization, or business idempotency.
 
-### 6.3. Ví dụ sử dụng và điều bất biến cần kiểm thử
+### 6.3. Usage Example and Invariants to Test
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -575,7 +575,7 @@ import java.security.SecureRandom;
 import java.util.List;
 
 byte[] secret = new byte[32];
-new SecureRandom().nextBytes(secret); // Secret lab, không dùng production.
+new SecureRandom().nextBytes(secret); // Lab secret, do not use in production.
 
 HmacTrimHeadersV1.RequestParts req =
     new HmacTrimHeadersV1.RequestParts(
@@ -603,94 +603,94 @@ HmacTrimHeadersV1.RequestParts req =
 
 String tag = HmacTrimHeadersV1.sign(req, secret);
 boolean cryptoOk = HmacTrimHeadersV1.verify(req, secret, tag);
-// cryptoOk == true; test chỉ về mật mã, không về replay/quyền.
+// cryptoOk == true; tests cryptography only, not replay/permissions.
 ```
 
-Với yêu cầu lab trên, thay giá trị `" \tapplication/json \t"` bằng `"application/json"` **không** làm thay canonical bytes; đảo thứ tự header và đổi case tên header cũng vậy. Nhưng thay `"monthly  settlement"` thành `"monthly settlement"` sẽ làm canonical bytes/HMAC khác vì **hai SP nội bộ là dữ liệu được bảo vệ**.
+In the lab request above, replacing `" \tapplication/json \t"` with `"application/json"` **does not** change canonical bytes; reordering headers and changing header name casing behave the same way. However, changing `"monthly  settlement"` to `"monthly settlement"` will change canonical bytes/HMAC because **the two internal SPs are protected data**.
 
-**Lưu ý về test vector:** không chỉ kiểm tra `sign` rồi `verify` cùng một implementation. Hãy cố định **secret thử nghiệm**, full canonical bytes hex, body digest và expected HMAC do **implementation độc lập** tính. Nếu client/server cùng sai cùng một cách trim, test round-trip tự thân vẫn có thể pass.
+**Note on test vectors:** do not merely test `sign` and then `verify` with the same implementation. Fix a **test secret**, full canonical bytes hex, body digest, and expected HMAC computed by an **independent implementation**. If client and server share the same trimming bug, self-round-trip tests can still pass.
 
-## 7. Tương tác với gateway/proxy và các phiên bản HTTP
+## 7. Interaction with Gateways/Proxies and HTTP Versions
 
-### 7.1. Chuỗi biến đổi thường gặp
+### 7.1. Common Transformation Chain
 
 ```mermaid
 flowchart LR
-    C["Client dựng headers + canonical bytes"] -->|"HTTPS + HMAC"| G["Gateway: TLS/HTTP parser"]
-    G --> V["Verify HMAC tại public boundary"]
+    C["Client builds headers + canonical bytes"] -->|"HTTPS + HMAC"| G["Gateway: TLS/HTTP parser"]
+    G --> V["Verify HMAC at public boundary"]
     V --> P["Verified principal"]
-    P -->|"Kênh nội bộ đã xác thực"| S["Backend: authorization và nghiệp vụ"]
-    G -. "Nếu sửa/gộp header trước verify" .-> R["Rủi ro parser disagreement"]
+    P -->|"Authenticated internal channel"| S["Backend: authorization and business logic"]
+    G -. "If modifying/merging headers before verify" .-> R["Parser disagreement risk"]
 ```
 
-Một gateway có thể thay tên field thành lowercase hoặc loại OWS ở hai đầu. Theo **hợp đồng trim v1**, hai biến đổi này **không làm khác canonical value**, nếu mọi điều kiện validation khác vẫn giữ nguyên. Nhưng các biến đổi sau nguy hiểm:
+A gateway might lowercase field names or strip leading/trailing OWS. Under the **v1 trim contract**, these two transformations **do not change canonical values**, provided all other validation conditions still hold. However, the following transformations are dangerous:
 
-| Biến đổi | Điều xảy ra | Quy tắc bảo vệ |
+| Transformation | What happens | Protection rule |
 | --- | --- | --- |
-| Thêm/bớt SP/HTAB **ở rìa** | Canonical value giống nhau theo v1 | Chấp nhận chỉ khi parser/HTTP version hợp lệ và không có ambiguity |
-| Đổi dấu SP ở **giữa** | Canonical value khác | Không collapse; nếu thay sau khi ký HMAC phải fail |
-| HTAB chuyển thành SP **ở giữa** | Có thể khiến giá trị bị hiểu lại | Trong v1, HTAB nội bộ phải bị từ chối, không chuyển thành SP |
-| Gộp duplicate header | Có thể mất thông tin occurrence | Reject duplicate trước khi bị gộp |
-| Obs-fold `CRLF SP` | Có thể bị fold/unfold khác nhau | Từ chối tại parser/ingress, không normalize tùy ý |
-| Tự thêm `Content-Type` | Thay đổi trường được ký hoặc bù trường thiếu | Header thiếu phải bị reject, không tự mặc định trước verify |
-| Đổi hostname, port hoặc protocol | Authority có thể khác | Xác minh tại ingress hoặc truyền trusted authority đến verifier |
-| Gzip decompress hoặc JSON reserialize | Body digest thay đổi | Ký đúng body representation đã định nghĩa |
-| HTTP/1.1 → HTTP/2/3 | Cách biểu diễn header và OWS có thể thay đổi | Contract trên semantic components; test bằng protocol/stack thực |
-| Chèn `X-Verified-Client` | Backend có thể tin sai identity | Strip header ngoài; chỉ gateway đáng tin được cấp principal |
+| Adding/removing **edge** SP/HTAB | Canonical value stays identical under v1 | Accept only when parser/HTTP version is valid and unambiguous |
+| Changing **internal** SP | Canonical value differs | Do not collapse; if altered after signing, HMAC must fail |
+| Converting HTAB to SP **in the middle** | Can cause value reinterpretation | In v1, internal HTAB must be rejected, not converted to SP |
+| Merging duplicate headers | Can lose occurrence info | Reject duplicates before they are merged |
+| Obs-fold `CRLF SP` | Can be folded/unfolded differently | Reject at parser/ingress, do not normalize arbitrarily |
+| Auto-adding `Content-Type` | Alters signed field or fills missing field | Missing headers must be rejected, not defaulted before verify |
+| Changing hostname, port, or protocol | Authority may differ | Verify at ingress or pass trusted authority to verifier |
+| Gzip decompression or JSON re-serialization | Body digest changes | Sign exact defined body representation |
+| HTTP/1.1 → HTTP/2/3 | Header and OWS representations may change | Contract on semantic components; test with real protocol/stack |
+| Injecting `X-Verified-Client` | Backend may trust spoofed identity | Strip external headers; only trusted gateway issues principal |
 
-### 7.2. Nên verify trước hay sau proxy?
+### 7.2. Verify Before or After the Proxy?
 
-**Phương án dễ kiểm soát:** xác minh HMAC tại gateway/public ingress **trước khi** body, URI hoặc header có ý nghĩa bị rewrite. Gateway có khả năng kiểm tra duplicate, chuẩn hóa các signed headers và tạo verified principal.
+**Easier-to-control approach:** verify HMAC at the gateway/public ingress **before** meaningful bodies, URIs, or headers are rewritten. The gateway can check duplicates, normalize signed headers, and produce a verified principal.
 
-Nếu verifier nằm ở backend, proxy phải bảo toàn **đúng representation theo hợp đồng** hoặc cung cấp dữ liệu gốc qua một cơ chế **đã xác thực nguồn, chống spoofing**. Không tin `X-Original-URI`, `X-Forwarded-Host` hoặc `X-Verified-Client` do caller tự gửi.
+If the verifier resides in the backend, the proxy must preserve the **exact contract representation** or supply original data via an **origin-authenticated, anti-spoofing** mechanism. Do not trust caller-supplied `X-Original-URI`, `X-Forwarded-Host`, or `X-Verified-Client`.
 
-**Không** để hai tầng dùng hai quy tắc trim khác nhau hoặc thử nhiều canonical forms khi một form không khớp. Ví dụ gateway trim SP/HTAB còn backend dùng `String.strip()` sẽ tạo tập request được chấp nhận khác nhau. Hợp đồng chỉ có ý nghĩa khi tất cả verifier thực thi đúng một algorithm.
+**Do not** let two layers use two different trimming rules or try multiple canonical forms when one fails to match. For example, a gateway trimming SP/HTAB while the backend uses `String.strip()` creates different sets of accepted requests. A contract is only meaningful when all verifiers execute the exact same algorithm.
 
-### 7.3. HTTP/1.1, HTTP/2 và HTTP/3
+### 7.3. HTTP/1.1, HTTP/2, and HTTP/3
 
-Tên HTTP header là **case-insensitive** về mặt ngữ nghĩa; ở HTTP/2/3, field names được truyền ở dạng lowercase theo quy tắc protocol. Không ký toàn bộ text framing của HTTP/1.1 vì chuyển sang HTTP/2/3 sẽ làm representation khác.
+HTTP header names are semantically **case-insensitive**; in HTTP/2/3, field names are transmitted in lowercase per protocol rules. Do not sign the entire raw HTTP/1.1 text framing because transitioning to HTTP/2/3 changes the wire representation.
 
-Field `Host` trong HTTP/1.1 và pseudo-header `:authority` trong HTTP/2/3 phải được xử lý theo **quy tắc authority riêng**, không đơn thuần coi `:authority` là một signed header tên tùy ý. Khi authority quyết định tenant/route, nó phải nằm trong canonical request theo chuẩn hóa đã thống nhất hoặc được bảo vệ bởi cơ chế tin cậy khác.
+The `Host` field in HTTP/1.1 and `:authority` pseudo-header in HTTP/2/3 must be handled under a **dedicated authority rule**, rather than simply treating `:authority` as an arbitrarily named signed header. When authority determines tenant/routing, it must be included in the canonical request under an agreed normalization or protected by another trusted mechanism.
 
-## 8. Trim đúng vẫn chưa đủ để xác thực và phân quyền
+## 8. Correct Trimming Alone Is Not Enough for Authentication and Authorization
 
 ```mermaid
 flowchart TD
-    A["Nhận request qua TLS"] --> B["Validate HTTP/header duplicates/limits"]
-    B --> C["Trim OWS signed header values + canonicalize"]
-    C --> D["Tra credential theo client ID + key ID"]
-    D --> E{"Đúng owner, key ACTIVE, thuật toán HmacSHA256?"}
-    E -- "Không" --> F["Từ chối authentication"]
-    E -- "Có" --> G["Dựng canonical request với headers đã trim"]
-    G --> H{"HMAC hợp lệ?"}
-    H -- "Không" --> F
-    H -- "Có" --> I{"Timestamp đã ký nằm trong cửa sổ?"}
-    I -- "Không" --> F
-    I -- "Có" --> J{"Claim nonce đã ký nguyên tử thành công?"}
-    J -- "Không" --> F
-    J -- "Có" --> K["Verified principal từ credential đã kiểm tra"]
-    K --> L{"Authorization theo scope, action, resource?"}
-    L -- "Không" --> M["403 Forbidden"]
-    L -- "Có" --> N["Idempotency và nghiệp vụ"]
+    A["Receive request over TLS"] --> B["Validate HTTP/header duplicates/limits"]
+    B --> C["Trim OWS of signed header values + canonicalize"]
+    C --> D["Look up credential by client ID + key ID"]
+    D --> E{"Correct owner, ACTIVE key, HmacSHA256 algorithm?"}
+    E -- "No" --> F["Reject authentication"]
+    E -- "Yes" --> G["Build canonical request with trimmed headers"]
+    G --> H{"Valid HMAC?"}
+    H -- "No" --> F
+    H -- "Yes" --> I{"Signed timestamp within window?"}
+    I -- "No" --> F
+    I -- "Yes" --> J{"Atomic claim of signed nonce succeeded?"}
+    J -- "No" --> F
+    J -- "Yes" --> K["Verified principal from checked credential"]
+    K --> L{"Authorization by scope, action, resource?"}
+    L -- "No" --> M["403 Forbidden"]
+    L -- "Yes" --> N["Idempotency and business logic"]
 ```
 
-**Credential:** `X-Client-Id` và `X-Key-Id` sau trim vẫn là **dữ liệu caller tự khai** cho tới khi HMAC được xác minh. Server tra shared secret đúng với client/key ID, môi trường, thuật toán và trạng thái khóa. Tránh dùng header value sau trim làm quyền trực tiếp.
+**Credential:** `X-Client-Id` and `X-Key-Id` after trimming are still **caller-asserted data** until HMAC is verified. The server looks up the shared secret matching client/key ID, environment, algorithm, and key state. Avoid using trimmed header values directly as permissions.
 
-**Replay:** `X-Timestamp` và `X-Nonce` phải nằm trong dữ liệu đã ký. Server kiểm tra cửa sổ thời gian (chẳng hạn ±300 giây) rồi claim nonce bằng thao tác **nguyên tử trong kho chia sẻ** theo client; TTL bao phủ thời gian request còn được chấp nhận. Không claim nonce trước khi HMAC đúng, vì caller không có key có thể chiếm nonce của client hợp pháp.
+**Replay:** `X-Timestamp` and `X-Nonce` must be inside the signed data. The server checks the time window (e.g., ±300 seconds) and claims the nonce via an **atomic operation in a shared store** scoped per client; TTL must cover the period during which the request remains acceptable. Do not claim the nonce before HMAC succeeds, because a caller lacking the key could occupy a legitimate client's nonce.
 
-**Rotation:** key ID được ký và được tra với secret tương ứng. Trong rotation định kỳ có thể có giai đoạn chuyển đổi được giới hạn. Nếu key bị lộ phải thu hồi ngay, phân phối trạng thái `REVOKED` tới mọi instance; **không giữ chấp nhận secret đã lộ** chỉ để tránh gián đoạn.
+**Rotation:** the key ID is signed and looked up against its corresponding secret. During periodic rotation, a bounded transition window can exist. If a key is compromised, it must be revoked immediately, propagating `REVOKED` state to all instances; **do not keep accepting a compromised secret** merely to avoid disruption.
 
-**Phân quyền:** một request hợp lệ do `merchant-42` gửi có thể chỉ được tạo settlement cho account thuộc sở hữu của merchant đó. HMAC chứng minh sở hữu credential, không cấp quyền mọi tài nguyên. Sau authentication, kiểm tra principal/permissions, scope, account owner và hạn mức nghiệp vụ. Thiếu chữ ký hoặc signature sai thường cho `401`; xác thực thành công nhưng thiếu quyền thường cho `403`.
+**Authorization:** a valid request sent by `merchant-42` might only be allowed to create settlements for accounts owned by that merchant. HMAC proves possession of a credential, not permission across all resources. After authentication, check principal/permissions, scopes, account ownership, and business limits. Missing or invalid signatures typically return `401`; successful authentication lacking permissions typically returns `403`.
 
-**Idempotency:** `X-Idempotency-Key` đã ký giúp không bị sửa định danh retry, nhưng hệ thống vẫn cần kho idempotency và xử lý xung đột phù hợp. Nó không thay thế nonce và không tự bảo đảm thao tác nghiệp vụ chỉ thực hiện một lần.
+**Idempotency:** a signed `X-Idempotency-Key` prevents tampering with the retry identifier, but the system still needs an idempotency store and proper conflict handling. It does not replace nonces and does not automatically guarantee exactly-once business execution.
 
-**Lỗi hạ tầng:** khi verifier không có `HmacSHA256` provider hoặc kho nonce không hoạt động, endpoint nhạy cảm phải **fail-closed**. Không biến một lỗi hệ thống thành “xác thực thành công”.
+**Infrastructure errors:** when the verifier lacks the `HmacSHA256` provider or the nonce store malfunctions, sensitive endpoints must **fail closed**. Never turn a system error into "authentication succeeded".
 
-## 9. Thực hành: thiết kế bộ test cho Trim whitespace
+## 9. Practice: Designing a Test Suite for Trim Whitespace
 
-### 9.1. Test vector nên có gì?
+### 9.1. What Should a Test Vector Contain?
 
-Bộ test không nên chỉ chứa expected HTTP status. Để phát hiện mismatch, cần ít nhất:
+The test suite should not contain only expected HTTP statuses. To detect mismatches, include at least:
 
 ```yaml
 contract: HTTP-HMAC-TRIM-V1
@@ -716,99 +716,98 @@ expected:
   signatureBase64Url: <calculate-with-a-test-secret-only>
 ```
 
-Các field `expected` có dấu nhọn ở trên **chưa được tính**, nên đây chỉ là **khung để tự hoàn thiện**, không phải vector mật mã dùng ngay. Dùng secret test riêng, tính canonical bytes/digest/HMAC độc lập và “freeze” kết quả để kiểm thử xuyên Java, JavaScript hoặc một ngôn ngữ client khác.
+The `expected` fields in angle brackets above **have not been computed yet**, so this is only a **skeleton to complete yourself**, not a ready-to-use cryptographic vector. Use a dedicated test secret, compute canonical bytes/digest/HMAC independently, and "freeze" the results to test across Java, JavaScript, or another client language.
 
-### 9.2. Ma trận ca thử
+### 9.2. Test Case Matrix
 
-| Test | Input / thao tác | Kết quả kỳ vọng |
+| Test | Input / action | Expected outcome |
 | --- | --- | --- |
-| T01 | Header `X-Client-Id: merchant-42`, không OWS dư | Canonical = `x-client-id:merchant-42` |
-| T02 | Leading SP `"  merchant-42"` | Canonical giống T01 |
-| T03 | Trailing SP `"merchant-42  "` | Canonical giống T01 |
-| T04 | Leading HTAB `"\tmerchant-42"` | Canonical giống T01 nếu HTTP adapter chấp nhận cú pháp đó |
-| T05 | Trailing HTAB `"merchant-42\t"` | Canonical giống T01 nếu adapter chấp nhận |
-| T06 | Mixed OWS `" \t merchant-42 \t "` | Canonical giống T01 |
-| T07 | Giá trị `"monthly  settlement"` | Giữ **hai SP nội bộ**, không collapse |
-| T08 | Đổi `"monthly  settlement"` thành `"monthly settlement"` sau ký | HMAC không khớp |
-| T09 | HTAB nội bộ trong `"monthly\tsettlement"` | Từ chối theo v1 |
-| T10 | CR ở đầu hoặc cuối value | Từ chối, không trim thành hợp lệ |
-| T11 | LF ở đầu hoặc cuối value | Từ chối |
-| T12 | CRLF/obs-fold trong value | Từ chối tại HTTP parser/adapter |
-| T13 | NUL/DEL/control byte | Từ chối |
-| T14 | NBSP hoặc Unicode space ở rìa | Từ chối theo ASCII policy |
-| T15 | Header value chỉ chứa OWS | Trim thành rỗng rồi từ chối schema bắt buộc |
-| T16 | `Content-Type: application/json` và thêm OWS ngoài | Canonical giống nhau |
-| T17 | `Content-Type: application/json; charset=utf-8` | Từ chối theo exact Content-Type của v1 |
-| T18 | Header name `X-CLIENT-ID` khác case | Cùng canonical name `x-client-id` |
-| T19 | Đảo thứ tự bảy signed headers | Canonical input không đổi |
-| T20 | Hai `X-Client-Id` khác case và value khác nhau | Từ chối duplicate |
-| T21 | Hai `X-Key-Id` cùng giá trị | Vẫn từ chối duplicate |
-| T22 | Thiếu `X-Nonce` | Từ chối missing header |
-| T23 | Header đã coalesce duplicate trước verifier | Kiểm tra phải ở upstream; test phát hiện thiếu visibility |
-| T24 | Thêm `X-Debug` không nằm trong signed list | HMAC không đổi; backend không được dùng nó để thay đổi quyền |
-| T25 | Sửa key ID sau ký nhưng không sửa signature | HMAC mismatch hoặc lookup không hợp lệ |
-| T26 | Sửa timestamp sau ký | HMAC mismatch |
-| T27 | Sửa nonce sau ký | HMAC mismatch |
-| T28 | Sửa amount trong body sau ký | Body digest/HMAC thay đổi |
-| T29 | Gateway chỉ thay tên header case | Vẫn verify được theo lowercase contract |
-| T30 | Gateway chỉ bỏ OWS hợp lệ ở rìa | Vẫn verify được nếu input hợp đồng giống nhau |
-| T31 | Gateway collapse SP nội bộ | HMAC mismatch hoặc bị chặn do transform không hợp đồng |
-| T32 | Gateway rewrite authority/path trước verifier | Phát hiện canonical mismatch; xác minh đúng boundary |
-| T33 | Gửi lại cùng request đã ký, nonce trùng | HMAC đúng về toán học nhưng replay check từ chối |
-| T34 | Gửi cùng nonce đồng thời qua hai instance | Tối đa một claim nonce nguyên tử thành công |
-| T35 | Key ID đã `REVOKED`, HMAC vẫn đúng với secret cũ | Từ chối credential ở mọi verifier |
-| T36 | HMAC đúng, principal thiếu quyền settlement | Authentication pass, authorization trả `403` |
-| T37 | Client gửi `X-Verified-Client: admin` tự khai | Không cấp quyền; gateway loại header giả |
-| T38 | Signature Base64url malformed hoặc trùng header | Từ chối, không cấp principal |
-| T39 | JVM/provider không có `HmacSHA256` | Fail-closed, không fallback sang thuật toán khác |
-| T40 | Nonce store không thể ghi/đọc | Fail-closed cho endpoint nhạy cảm |
+| T01 | Header `X-Client-Id: merchant-42`, no extra OWS | Canonical = `x-client-id:merchant-42` |
+| T02 | Leading SP `"  merchant-42"` | Canonical identical to T01 |
+| T03 | Trailing SP `"merchant-42  "` | Canonical identical to T01 |
+| T04 | Leading HTAB `"\tmerchant-42"` | Canonical identical to T01 if HTTP adapter accepts that syntax |
+| T05 | Trailing HTAB `"merchant-42\t"` | Canonical identical to T01 if adapter accepts |
+| T06 | Mixed OWS `" \t merchant-42 \t "` | Canonical identical to T01 |
+| T07 | Value `"monthly  settlement"` | Preserves **two internal SPs**, no collapse |
+| T08 | Changing `"monthly  settlement"` to `"monthly settlement"` after signing | HMAC mismatch |
+| T09 | Internal HTAB in `"monthly\tsettlement"` | Reject per v1 |
+| T10 | CR at start or end of value | Reject, do not trim into valid value |
+| T11 | LF at start or end of value | Reject |
+| T12 | CRLF/obs-fold in value | Reject at HTTP parser/adapter |
+| T13 | NUL/DEL/control byte | Reject |
+| T14 | NBSP or Unicode space at edges | Reject per ASCII policy |
+| T15 | Header value containing only OWS | Trims to empty then rejected by required schema |
+| T16 | `Content-Type: application/json` plus edge OWS | Identical canonical |
+| T17 | `Content-Type: application/json; charset=utf-8` | Reject per v1 exact Content-Type |
+| T18 | Header name `X-CLIENT-ID` with different case | Same canonical name `x-client-id` |
+| T19 | Reordering the seven signed headers | Canonical input unchanged |
+| T20 | Two `X-Client-Id` with different case and different values | Reject duplicate |
+| T21 | Two `X-Key-Id` with identical value | Still reject duplicate |
+| T22 | Missing `X-Nonce` | Reject missing header |
+| T23 | Header already coalesced duplicates before verifier | Check must be upstream; test detects lack of visibility |
+| T24 | Adding `X-Debug` not in signed list | HMAC unchanged; backend must not use it to alter permissions |
+| T25 | Modifying key ID after signing without modifying signature | HMAC mismatch or invalid lookup |
+| T26 | Modifying timestamp after signing | HMAC mismatch |
+| T27 | Modifying nonce after signing | HMAC mismatch |
+| T28 | Modifying amount in body after signing | Body digest/HMAC changes |
+| T29 | Gateway only changes header name case | Still verifies under lowercase contract |
+| T30 | Gateway only strips valid edge OWS | Still verifies if contract input matches |
+| T31 | Gateway collapses internal SP | HMAC mismatch or blocked due to non-contract transform |
+| T32 | Gateway rewrites authority/path before verifier | Detect canonical mismatch; verify at proper boundary |
+| T33 | Replaying exact signed request, duplicate nonce | Mathematically valid HMAC but replay check rejects |
+| T34 | Sending same nonce concurrently via two instances | At most one atomic nonce claim succeeds |
+| T35 | Key ID is `REVOKED`, HMAC still matches old secret | Reject credential at all verifiers |
+| T36 | Valid HMAC, principal lacks settlement permission | Authentication passes, authorization returns `403` |
+| T37 | Client sends self-declared `X-Verified-Client: admin` | Do not grant permission; gateway strips fake header |
+| T38 | Malformed Base64url signature or duplicate header | Reject, do not grant principal |
+| T39 | JVM/provider lacks `HmacSHA256` | Fail closed, do not fall back to another algorithm |
+| T40 | Nonce store cannot write/read | Fail closed for sensitive endpoints |
 
-### 9.3. Tình huống A — “Thêm SP thì chữ ký có cần đổi?”
+### 9.3. Scenario A — "If SP Is Added, Must the Signature Change?"
 
-Một Java client ký `X-Client-Id: merchant-42`, nhưng HTTP library thêm hai dấu cách sau dấu hai chấm trước value. Server vẫn nhận client ID đúng.
+A Java client signs `X-Client-Id: merchant-42`, but the HTTP library inserts two spaces after the colon before the value. The server still receives the correct client ID.
 
-**Phân tích:** Theo hợp đồng v1, dấu SP ở **rìa value** bị trim, nên canonical header value giống nhau và HMAC có thể vẫn hợp lệ, miễn các thành phần khác không đổi. Nhưng nếu library thêm SP **vào bên trong** giá trị đã ký, HMAC sẽ khác hoặc schema từ chối.
+**Analysis:** Under the v1 contract, SPs at the **value edges** are trimmed, so the canonical header value is identical and HMAC can still succeed, provided other components remain unchanged. However, if the library inserts SP **inside** the signed value, HMAC will differ or the schema will reject it.
 
-### 9.4. Tình huống B — “String.trim() sửa được CRLF?”
+### 9.4. Scenario B — "Can `String.trim()` Fix CRLF?"
 
-Gateway chuyển chuỗi `"\r\nmerchant-42"` thành `"merchant-42"` bằng `trim()` rồi xác minh HMAC thành công.
+A gateway turns `"\r\nmerchant-42"` into `"merchant-42"` via `trim()` and then successfully verifies the HMAC.
 
-**Phân tích:** Đây là cách xử lý không an toàn. CR/LF là ký tự điều khiển, không thuộc tập OWS được cho phép. Hợp đồng yêu cầu **validate rồi reject**, không để một API trim chung biến input bất thường thành danh tính hợp lệ. Cần xem xét khả năng parser/header injection giữa các tầng.
+**Analysis:** This is unsafe handling. CR/LF are control characters, not part of the permitted OWS set. The contract requires **validate then reject**, not letting a generic trim API turn anomalous input into a valid identity. Potential parser/header injection across layers must be investigated.
 
-### 9.5. Tình huống C — “Một header tên, hai giá trị”
+### 9.5. Scenario C — "One Header Name, Two Values"
 
-Request có `X-Client-Id: merchant-42` và `x-client-id: admin`. Gateway dùng giá trị đầu để verify, service dùng giá trị cuối khi ghi nhận principal.
+A request has `X-Client-Id: merchant-42` and `x-client-id: admin`. The gateway uses the first value to verify, while the service uses the last value when recording the principal.
 
-**Phân tích:** Đây là lỗi **parser disagreement**, không thể sửa chỉ bằng trim. Từ chối mọi duplicate signed header trước khi bị coalesce; backend không tự lấy client ID từ request khi đã có principal do verifier xác thực.
+**Analysis:** This is a **parser disagreement** bug, unfixable by trimming alone. Reject any duplicate signed header before coalescing; the backend must not read client ID from the request directly when a principal has already been authenticated by the verifier.
 
-### 9.6. Tình huống D — “HMAC đúng nhưng nghiệp vụ dùng header đã sửa”
+### 9.6. Scenario D — "Valid HMAC, Yet Business Logic Uses Modified Header"
 
-Client gửi `X-Purpose: monthly  settlement` với hai SP nội bộ. Gateway tính HMAC đúng trên giá trị này nhưng middleware sau đó collapse thành `monthly settlement`; handler dùng purpose để chọn nhóm xử lý khác.
+The client sends `X-Purpose: monthly  settlement` with two internal SPs. The gateway computes HMAC properly on this value, but downstream middleware collapses it to `monthly settlement`; the handler uses purpose to choose a different processing group.
 
-**Phân tích:** Trường mà handler dùng đã **bị biến đổi sau bước xác minh**, có nguy cơ phá ý nghĩa của chữ ký. Cần bảo đảm handler dùng cùng canonical semantics đã ký hoặc không để middleware sửa giá trị có ý nghĩa bảo mật/nghiệp vụ sau authn.
+**Analysis:** The field used by the handler was **altered after verification**, risking breaking the signature's meaning. Ensure the handler uses the exact signed canonical semantics or prevent middleware from modifying security/business-relevant values after authn.
 
-### 9.7. Tình huống E — “Trim thành công có nghĩa được phép tạo settlement?”
+### 9.7. Scenario E — "Does Successful Trimming Mean Permission to Create a Settlement?"
 
-Một client có secret HMAC hợp lệ gửi `X-Client-Id: merchant-42` với OWS hợp lệ và được xác minh. Body yêu cầu tạo settlement cho tài khoản thuộc `merchant-73`.
+A client with a valid HMAC secret sends `X-Client-Id: merchant-42` with valid OWS and gets verified. The body requests creating a settlement for an account belonging to `merchant-73`.
 
-**Phân tích:** Trim/canonicalization chỉ giúp chữ ký được tính nhất quán; HMAC xác thực credential của `merchant-42`, **không phải quyền đối với tài khoản khác**. Authorization vẫn phải kiểm tra principal, scope và resource ownership, trả `403` khi không có quyền.
+**Analysis:** Trimming/canonicalization only makes signature computation consistent; HMAC authenticates `merchant-42`'s credential, **not authorization over another account**. Authorization must still check principal, scope, and resource ownership, returning `403` when unauthorized.
 
-## 10. Checklist triển khai Trim whitespace
+## 10. Trim Whitespace Implementation Checklist
 
-- [ ] Định nghĩa OWS chính xác là **SP/HTAB** ở rìa và ghi rõ chúng được trim hay bị cấm; không dùng khái niệm “whitespace” chung chung.
-- [ ] Validate control/CR/LF/DEL/non-ASCII theo protocol **trước khi trim**, từ chối obs-fold và parser ambiguity.
-- [ ] Phân biệt **trim** với **collapse** khoảng trắng nội bộ; giữ đúng byte có ý nghĩa nghiệp vụ.
-- [ ] Không dùng `String.trim()`, `String.strip()` hay regex whitespace vô điều kiện làm định nghĩa giao thức.
-- [ ] Tên header chuẩn hóa ASCII lowercase; signed header bắt buộc xuất hiện đúng một lần, kể cả case variants.
-- [ ] Duplicate signed headers phải bị phát hiện trước khi proxy/framework gộp; header thiếu hoặc giá trị rỗng không được tự điền.
-- [ ] Schema từng header được kiểm tra sau trim: content-type, client ID, key ID, timestamp, nonce, idempotency key và các trường nhạy cảm khác.
-- [ ] Canonical request có version/domain separation, method, URI/query, authority, canonical headers, danh sách signed names, exact body digest, LF và UTF-8 nhất quán.
-- [ ] Chỉ chấp nhận một canonicalization contract/version; không thử nhiều cách trim/collapse để “chữa” signature mismatch.
-- [ ] Kiểm thử proxy/gateway, HTTP/1.1→HTTP/2/3, casing, OWS, duplicate, obs-fold, Host rewrite và body transform.
-- [ ] Shared secret được tra theo client ID/key ID trong kho tin cậy, kiểm tra trạng thái, rotation/revocation và không ghi vào log.
-- [ ] Timestamp/nonce nằm trong input; kiểm tra freshness và claim nonce nguyên tử sau HMAC hợp lệ, fail-closed khi không thể chống replay.
-- [ ] Verified principal chỉ được cấp sau khi xác thực thành công; authorization độc lập theo scope/action/resource và idempotency ở nghiệp vụ.
-- [ ] Test vector chứa **exact canonical bytes** và expected HMAC độc lập, không chỉ round-trip trong cùng một implementation.
+- [ ] Define OWS precisely as edge **SP/HTAB** and explicitly state whether they are trimmed or forbidden; do not use a vague "whitespace" concept.
+- [ ] Validate control/CR/LF/DEL/non-ASCII per protocol **before trimming**, rejecting obs-fold and parser ambiguity.
+- [ ] Distinguish **trim** from **collapse** of internal whitespace; preserve exact business-meaningful bytes.
+- [ ] Do not use `String.trim()`, `String.strip()`, or unconditional whitespace regexes as protocol definitions.
+- [ ] Normalize header names to ASCII lowercase; required signed headers appear exactly once, including case variants.
+- [ ] Duplicate signed headers must be detected before proxies/frameworks merge them; missing headers or empty values must not be auto-filled.
+- [ ] Per-header schemas are checked after trimming: content-type, client ID, key ID, timestamp, nonce, idempotency key, and other sensitive fields.
+- [ ] Canonical request includes consistent version/domain separation, method, URI/query, authority, canonical headers, signed name list, exact body digest, LF, and UTF-8.
+- [ ] Accept only one canonicalization contract/version; do not try multiple trim/collapse methods to "cure" signature mismatches.
+- [ ] Test proxies/gateways, HTTP/1.1→HTTP/2/3, casing, OWS, duplicates, obs-fold, Host rewrites, and body transforms.
+- [ ] Shared secret is looked up by client ID/key ID in a trusted store, checking status, rotation/revocation, and never logged.
+- [ ] Timestamp/nonce are inside the signed input; check freshness and claim nonce atomically after valid HMAC, failing closed when replay protection fails.
+- [ ] Verified principal is issued only after successful authentication; independent authorization by scope/action/resource and business-level idempotency apply.
+- [ ] Test vectors include **exact canonical bytes** and independent expected HMAC, not just round-trips within one implementation.
 
-**Kết luận:** *Trim whitespace* trong HMAC request authentication là một quy tắc **byte-level của hợp đồng ký**, không phải thao tác “dọn chuỗi cho đẹp”. Chỉ khi client và verifier cùng thống nhất ký tự OWS nào được bỏ ở hai đầu, ký tự nào phải từ chối, và khoảng trắng nào được giữ nguyên ở giữa thì canonical headers mới ổn định qua các tầng HTTP. Kiểm soát duplicate/parser disagreement, chống replay, thu hồi khóa và phân quyền vẫn là những lớp bảo vệ độc lập không thể thiếu.
-
+**Conclusion:** *Trim whitespace* in HMAC request authentication is a **byte-level rule of the signing contract**, not a cosmetic "string cleanup" operation. Only when client and verifier agree on which OWS characters are stripped from both ends, which characters must be rejected, and which internal spaces are preserved will canonical headers remain stable across HTTP layers. Controlling duplicates/parser disagreement, preventing replay, revoking keys, and enforcing authorization remain indispensable independent layers of defense.

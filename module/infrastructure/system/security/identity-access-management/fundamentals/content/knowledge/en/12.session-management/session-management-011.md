@@ -1,88 +1,88 @@
-# Concurrent session — Quản lý nhiều phiên đồng thời
+# Concurrent Session — Managing Multiple Simultaneous Sessions
 
-## 1. Concurrent session là gì?
+## 1. What Is a Concurrent Session?
 
-Concurrent session là tình trạng một tài khoản có nhiều phiên đăng nhập còn hiệu lực trong cùng một khoảng thời gian. Ví dụ, một giảng viên đăng nhập nền tảng học tập trên laptop, điện thoại và một trình duyệt khác.
+A concurrent session is a situation where a single account has multiple active login sessions within the same timeframe. For example, an instructor logs in to the learning platform on a laptop, a phone, and another browser.
 
-Cho phép nhiều phiên là một quyết định thiết kế, không mặc nhiên là lỗi bảo mật. Hệ thống IAM cần xác định phiên nào được tính, giới hạn áp dụng ở đâu và xử lý thế nào khi một lần đăng nhập mới vượt giới hạn.
+Allowing multiple sessions is a design decision, not inherently a security flaw. An IAM system must define what counts as a session, where limits apply, and how to handle a new login that exceeds the limit.
 
-Sau bài học, người học có thể phân biệt số phiên với số request/thiết bị, chọn chính sách giới hạn phù hợp, thiết kế việc tiếp nhận phiên mới an toàn khi có cạnh tranh và hiểu phạm vi của cơ chế concurrent session trong Spring Security.
+After this lesson, learners can distinguish session count from request/device count, choose appropriate limit policies, design safe admission of new sessions under contention, and understand the scope of Spring Security's concurrent session mechanisms.
 
-| Tình huống | Có nhất thiết là nhiều phiên không? |
+| Scenario | Is It Necessarily Multiple Sessions? |
 | --- | --- |
-| Hai tab cùng trình duyệt, cùng cookie | Thường cùng một phiên |
-| Nhiều request HTTP/2 chạy song song | Có thể đều thuộc một phiên |
-| Một phiên mở thêm WebSocket | Không tự tạo thêm phiên đăng nhập |
-| Hai browser profile giữ cookie khác nhau | Có thể là hai phiên |
-| Điện thoại và laptop đăng nhập riêng | Thường là hai phiên theo mô hình sản phẩm |
-| Token truy cập được refresh nhiều lần | Không nhất thiết là nhiều phiên logic |
+| Two tabs in same browser, same cookie | Usually the same session |
+| Multiple parallel HTTP/2 requests | Can all belong to one session |
+| One session opens an additional WebSocket | Does not automatically create another login session |
+| Two browser profiles holding different cookies | Can be two sessions |
+| Phone and laptop logging in separately | Usually two sessions per product model |
+| Access token refreshed multiple times | Not necessarily multiple logical sessions |
 
-Định nghĩa phải dựa trên credential và trạng thái mà hệ thống quản lý. Không lấy số tab, số kết nối TCP hoặc số IP làm số phiên.
+Definitions must rest on credentials and state managed by the system. Do not use tab count, TCP connection count, or IP count as session count.
 
-OWASP xem việc cho phép đăng nhập đồng thời là quyết định của ứng dụng, đồng thời khuyến nghị khả năng xem và kết thúc các phiên hiện có. Tham khảo [OWASP — Simultaneous Session Logons](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#simultaneous-session-logons).
+OWASP treats allowing simultaneous logons as an application decision, while recommending the ability to view and terminate existing sessions. See [OWASP — Simultaneous Session Logons](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#simultaneous-session-logons).
 
-## 2. Chọn chính sách khi nhiều phiên cùng tồn tại
+## 2. Choosing a Policy When Multiple Sessions Coexist
 
-Một chính sách cần quy định cả giới hạn và hành động khi chạm giới hạn. Chỉ ghi “tối đa một phiên” mà không nói phiên nào được giữ sẽ tạo ra hành vi khó dự đoán.
+A policy must specify both the limit and the action when the limit is reached. Writing only "maximum one session" without stating which session is kept creates unpredictable behavior.
 
-| Chính sách | Khi có phiên đăng nhập mới vượt giới hạn | Điểm cần cân nhắc |
+| Policy | When New Login Exceeds Limit | Considerations |
 | --- | --- | --- |
-| Cho phép nhiều phiên | Nhận phiên mới | Trải nghiệm thuận tiện, cần khả năng quản lý và thu hồi |
-| Từ chối phiên mới | Giữ các phiên hiện tại, từ chối lần đăng nhập mới | Có đường xử lý phiên bị bỏ quên hoặc thiết bị mất |
-| Nhận mới, kết thúc phiên khác | Chọn phiên cũ theo quy tắc và thu hồi | Có thể làm người đang làm việc bị gián đoạn |
-| Cho người dùng chọn | Xác minh đủ rồi cho chọn phiên cần kết thúc | Quyền xem/quản lý danh sách phải được bảo vệ |
+| Allow multiple sessions | Admit new session | Convenient UX; requires management and revocation capabilities |
+| Reject new session | Keep existing sessions, reject new login | Need path to handle abandoned sessions or lost devices |
+| Admit new, terminate another | Select old session by rule and revoke | May interrupt someone currently working |
+| Let user choose | Verify sufficiently then let user pick session to end | Permission to view/manage list must be protected |
 
-Nếu chọn kết thúc phiên khác, cần nói rõ “phiên tạo sớm nhất”, “phiên ít hoạt động gần đây nhất” hay một quy tắc khác. Những khái niệm này không giống nhau. Thời gian hoạt động cũng cần nguồn server đáng tin cậy và có thể chịu ảnh hưởng của polling nền.
+If choosing to terminate another session, specify "earliest created session," "least recently active session," or another rule. Those concepts are not identical. Activity timestamps also require a trusted server source and can be affected by background polling.
 
-### 2.1. Không có con số phù hợp cho mọi tài khoản
+### 2.1. There Is No Single Number Suitable for Every Account
 
-Người học có thể cần dùng điện thoại và máy tính cùng lúc. Nhân viên hỗ trợ có thể cần nhiều cửa sổ nghiệp vụ. Một phiên quản trị đặc quyền có thể có giới hạn riêng và yêu cầu tái xác thực mới hơn.
+Learners may need to use a phone and a computer simultaneously. Support staff may need multiple operational windows. A privileged admin session may have a separate limit and require fresher reauthentication.
 
-Các con số như một, hai hoặc ba phiên là ví dụ chính sách sản phẩm, không tự chứng minh hệ thống đạt một mức bảo đảm xác thực cụ thể.
+Numbers such as one, two, or three sessions are illustrative product policies, not proof by themselves that the system meets a specific authentication assurance level.
 
-### 2.2. Đạt giới hạn không chứng minh đang có tấn công
+### 2.2. Reaching the Limit Does Not Prove an Attack Is Underway
 
-Người dùng có thể quên logout hoặc bị mất kết nối. Ngược lại, tài khoản chỉ có một phiên cũng có thể bị đối thủ dùng lại cùng credential phiên. Concurrent session control hỗ trợ quản lý rủi ro và vận hành, không thay thế MFA, bảo vệ session ID hoặc phát hiện chiếm phiên.
+Users may forget to log out or lose connectivity. Conversely, an account with only one session can still have an adversary reusing the exact same session credential. Concurrent session control supports risk and operational management; it does not replace MFA, session ID protection, or hijacking detection.
 
-### 2.3. Thay đổi giới hạn khi quyền thay đổi
+### 2.3. Changing Limits When Privileges Change
 
-Nếu một tài khoản được nâng quyền hoặc policy đổi từ ba phiên xuống một, cần quy định điều gì xảy ra với các phiên đang có. Có thể áp dụng ngay hoặc có một cách chuyển tiếp được thiết kế; không để mỗi node tự quyết khác nhau.
+If an account is elevated or policy changes from three sessions down to one, define what happens to existing sessions. It can take effect immediately or via a designed transition; do not let each node decide differently.
 
-Việc thay đổi giới hạn không tự cấp thêm quyền cho một phiên. Mỗi thao tác vẫn phải được đánh giá theo nguồn quyền hiện hành và ngữ cảnh xác thực cần thiết.
+Changing limits does not grant additional permissions to a session. Every operation must still be evaluated against current permission sources and required authentication context.
 
-## 3. Xác định đúng chủ thể và phạm vi đếm
+## 3. Identifying the Right Subject and Counting Scope
 
-### 3.1. Dùng định danh ổn định
+### 3.1. Use Stable Identifiers
 
-Một khóa policy có thể được xây từ tenant, subject và nhóm ứng dụng:
+A policy key can be built from tenant, subject, and application group:
 
 ```text
 session_limit_scope = (tenant_id, stable_subject_id, application_group)
 ```
 
-Đây là mô hình riêng của ví dụ. Trong hệ thống liên kết danh tính, subject cần được diễn giải cùng issuer và ánh xạ tài khoản đã được xác minh. Không gộp hai người chỉ vì email hoặc tên hiển thị trùng nhau.
+This is an example-specific model. In federated identity systems, subjects must be interpreted alongside issuer and a verified account mapping. Do not merge two people simply because email or display name collides.
 
-Username có thể đổi, email có thể được tái cấp và display name không duy nhất. Nếu dùng chúng làm khóa đếm mà thiếu quy tắc ổn định, có thể bỏ sót phiên hoặc áp nhầm giới hạn cho người khác.
+Usernames can change, emails can be reassigned, and display names are not unique. Using them as counting keys without stable rules can miss sessions or apply limits to the wrong person.
 
-### 3.2. Per application, per tenant hay toàn bộ tổ chức?
+### 3.2. Per Application, Per Tenant, or Organization-Wide?
 
-Giới hạn một phiên ở ứng dụng A không tự giới hạn phiên ở B. Giới hạn phiên IdP cũng không tự bằng tổng số phiên của mọi relying party.
+A one-session limit in application A does not automatically limit sessions in B. An IdP session limit also does not automatically equal the sum of all relying party sessions.
 
-Nếu sản phẩm muốn một hạn mức chung cho nhiều ứng dụng, cần một cơ chế xác định cùng chủ thể, registry chung và quy tắc thực thi tương ứng. Chỉ dùng chung một trang đăng nhập chưa đủ để có hạn mức toàn tổ chức.
+If a product wants a shared quota across multiple applications, it needs a mechanism identifying the same subject, a shared registry, and corresponding enforcement rules. Merely sharing one login page is insufficient for an organization-wide quota.
 
-### 3.3. Một thiết bị không luôn là một phiên
+### 3.3. One Device Is Not Always One Session
 
-Một máy có thể giữ nhiều browser profile hoặc nhiều ứng dụng. Một trình duyệt có thể dùng nhiều account ở các phạm vi cookie khác nhau. Device ID do client gửi không phải căn cứ để miễn giới hạn hoặc tự kết luận đó là phiên cũ.
+One machine can hold multiple browser profiles or multiple applications. One browser can use multiple accounts across different cookie scopes. A client-sent device ID is not grounds to exempt limits or automatically conclude it is an old session.
 
-Nhãn thiết bị, User-Agent và IP hữu ích cho giao diện/rủi ro, nhưng không phải định danh mật mã của thiết bị. Không dùng chúng thay quyền sở hữu phiên.
+Device labels, User-Agent, and IP are useful for UI/risk, but are not cryptographic device identifiers. Do not use them in place of session ownership.
 
-## 4. Mô hình phiên logic và vòng đời
+## 4. Logical Session Model and Lifecycle
 
-Một mô hình có thể tách ID quản lý phiên khỏi bearer secret dùng để truy cập:
+A model can separate the session management ID from the bearer secret used for access:
 
 ```text
-security_session_id: ID nội bộ để quản lý và kiểm toán
-session_credential:  secret hoặc cookie được dùng khi truy cập
+security_session_id: internal ID for management and auditing
+session_credential:  secret or cookie used when accessing
 tenant_id, subject_id, policy_scope
 state: RESERVED / ACTIVE / REVOKED / EXPIRED
 created_at, last_accepted_activity_at, overall_expires_at
@@ -90,145 +90,145 @@ authentication_time, authentication_context
 security_version, policy_version
 ```
 
-ID nội bộ không được tự trở thành credential đăng nhập. Việc đổi session ID để chống fixation có thể giữ nguyên một phiên logic, do đó không cần chiếm thêm một suất chỉ vì cookie được xoay.
+The internal ID must never become a login credential. Rotating the session ID to prevent fixation can preserve a single logical session, so it does not need to consume an extra slot merely because the cookie rotated.
 
-### 4.1. Phân biệt các trạng thái
+### 4.1. Distinguishing States
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Reserved: Đủ điều kiện tiếp nhận, giữ suất có thời hạn
-    Reserved --> Active: Hoàn tất tạo và cấp phiên
-    Reserved --> Expired: Không hoàn tất trong hạn
-    Active --> Revoked: Logout hoặc policy thu hồi
-    Active --> Expired: Hết hạn phiên
+    [*] --> Reserved: Eligible for admission, time-limited slot held
+    Reserved --> Active: Creation and session issuance completed
+    Reserved --> Expired: Not completed within deadline
+    Active --> Revoked: Logout or policy revocation
+    Active --> Expired: Session expired
     Revoked --> [*]
     Expired --> [*]
 ```
 
-`RESERVED` là một lựa chọn thiết kế khi tạo phiên phải qua nhiều bước. Nếu không cần reservation, có thể tạo `ACTIVE` ngay trong một giao dịch nguyên tử. Không thêm trạng thái chỉ để làm phức tạp quy trình.
+`RESERVED` is a design option when session creation spans multiple steps. If reservation is unnecessary, `ACTIVE` can be created immediately in one atomic transaction. Do not add states merely to complicate the flow.
 
-Nếu dùng reservation, nó cần được tính vào sức chứa đang giữ và có hạn dùng. Nếu chỉ đếm `ACTIVE`, hai request có thể cùng giữ suất cuối rồi đều chuyển sang active.
+If using reservations, they must count toward held capacity and have an expiration. Counting only `ACTIVE` lets two requests both grab the last slot and both transition to active.
 
-### 4.2. Phiên hết hạn về mặt logic khác bản ghi đã được dọn
+### 4.2. Logically Expired Sessions Differ from Cleaned-Up Records
 
-Một key còn trong kho dữ liệu chưa chắc là phiên còn hợp lệ. Việc đếm cần xét trạng thái và thời gian theo quy tắc server, không chỉ số hàng hoặc việc job cleanup đã chạy hay chưa.
+A key remaining in a data store is not necessarily an unexpired session. Counting must examine state and time per server rules, not simply row count or whether a cleanup job has run.
 
-Ngược lại, không được bỏ một phiên còn có thể truy cập khỏi bộ đếm chỉ vì một cache cục bộ không nhìn thấy nó. Định nghĩa trạng thái có hiệu lực phải thống nhất với nơi thực thi quyền.
+Conversely, a session still capable of access must not be omitted from the count merely because a local cache does not see it. The definition of active state must align with permission enforcement points.
 
-### 4.3. Pending MFA và recovery có hạn mức riêng
+### 4.3. Pending MFA and Recovery Have Separate Quotas
 
-Một giao dịch mới nhập username hoặc chỉ hoàn tất mật khẩu chưa phải phiên có đầy đủ MFA. Không để request chưa đủ bằng chứng chiếm hạn mức phiên authenticated lâu dài hoặc đẩy phiên hợp lệ ra ngoài.
+A transaction that only entered a username or completed a password is not yet a session with full MFA. Do not let insufficiently verified requests occupy long-lived authenticated session quotas or evict valid sessions.
 
-Giao dịch MFA, recovery và reservation vẫn cần giới hạn riêng về số lượng, thời hạn và lưu lượng để tránh lạm dụng. Việc không tính chúng như phiên đầy đủ không có nghĩa có thể tạo vô hạn.
+MFA, recovery, and reservation transactions still need separate limits on count, duration, and rate to prevent abuse. Not counting them as full sessions does not mean they can be created without bounds.
 
-## 5. Tiếp nhận phiên mới sau đúng mức bằng chứng
+## 5. Admitting New Sessions After Appropriate Evidence
 
-Một trình tự khái niệm:
+A conceptual sequence:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đăng nhập] --> B[Kiểm tra đầu vào và lưu lượng]
-    B --> C[Hoàn tất bằng chứng cần cho phiên]
-    C --> D[Đánh giá policy và hạn mức hiện hành]
-    D --> E{Còn suất hoặc có thể thay phiên?}
-    E -- Không --> F[Từ chối hoặc mở luồng chọn phiên có kiểm soát]
-    E -- Có --> G[Giữ suất và tạo phiên nguyên tử]
-    G --> H[Cấp credential phiên cho client]
-    G --> I[Thu hồi phiên bị thay và ghi audit theo quyết định]
+    A[Login request] --> B[Validate input and rate limits]
+    B --> C[Complete required evidence for session]
+    C --> D[Evaluate policy and current quota]
+    D --> E{Slot free or eviction possible?}
+    E -- No --> F[Reject or open controlled session-selection flow]
+    E -- Yes --> G[Reserve slot and create session atomically]
+    G --> H[Issue session credential to client]
+    G --> I[Revoke displaced session and audit decision]
 ```
 
-Nếu dùng chính sách “login mới thay login cũ”, phải thỏa điều kiện xác thực của phiên mới trước khi loại phiên hiện tại. Nếu chỉ cần biết username để gây thay phiên, đối thủ có thể liên tục đẩy chủ tài khoản ra ngoài.
+If using a "new login replaces old login" policy, the new session's authentication conditions must be satisfied before evicting the current session. If merely knowing a username triggers eviction, an adversary can repeatedly kick the account owner out.
 
-### 5.1. Đăng nhập lại ở cùng browser
+### 5.1. Re-Logging In on the Same Browser
 
-Đăng nhập lại hoặc tái xác thực một phiên có thể là cập nhật phiên logic thay vì tạo thêm suất. Cần xác định rõ điều này trong mô hình, không bỏ qua giới hạn chỉ vì client tự nói “đây là thiết bị cũ”.
+Logging in again or reauthenticating a session can update a logical session rather than consuming an additional slot. Define this clearly in the model, without bypassing limits simply because the client claims "this is the old device."
 
-### 5.2. Retry và việc client không nhận được cookie
+### 5.2. Retries and Client Missing the Cookie
 
-Một request có thể tạo phiên thành công nhưng response bị mất trên mạng. Nếu mỗi retry tạo phiên mới, bộ đếm có thể đầy dù người dùng chưa thấy lần đăng nhập nào hoàn tất.
+A request may succeed in creating a session yet the response gets lost on the network. If every retry creates a new session, the counter may fill up even though the user never saw a completed login.
 
-Một thiết kế có thể dùng ID giao dịch đăng nhập do server quản lý để nhận diện việc hoàn tất lặp. ID đó cần được ràng buộc với cùng giao dịch/chủ thể và không tự là quyền xác thực. Các phiên không được nhận cũng cần có chính sách hết hạn/dọn hợp lý.
+A design can use a server-managed login transaction ID to recognize duplicate completion. That ID must be bound to the same transaction/subject and not grant authentication privileges itself. Unclaimed sessions also need reasonable expiration/cleanup policies.
 
-### 5.3. Các đường xác thực khác cũng phải đi qua chính sách
+### 5.3. Other Authentication Paths Must Also Go Through Policy
 
-Form login, callback SSO, API xác thực tùy biến, remember-me và luồng nâng cấp từ recovery có thể tạo hoặc phục hồi phiên. Nếu chỉ giới hạn ở một controller, các đường khác có thể bỏ qua.
+Form login, SSO callbacks, custom authentication APIs, remember-me, and recovery-upgrade flows can all create or restore sessions. Restricting only one controller leaves other paths bypassing limits.
 
-Mỗi đường cần được tích hợp theo đúng framework và yêu cầu assurance. Không coi một cờ nhớ thiết bị hoặc một grant recovery là lý do tự tạo phiên đầy đủ ngoài quota.
+Each path must be integrated per the framework and assurance requirements. Do not treat a device-remembering flag or a recovery grant as a reason to create full sessions outside quota.
 
-## 6. Chống race condition khi nhiều login cùng đến
+## 6. Preventing Race Conditions When Multiple Logins Arrive Simultaneously
 
-Giả sử giới hạn là ba phiên, hiện có hai. Hai request A và B cùng đọc số lượng:
+Suppose the limit is three sessions, and two currently exist. Requests A and B both read the count:
 
 ```text
-A đọc 2, thấy còn một suất.
-B đọc 2, thấy còn một suất.
-A tạo phiên thứ ba.
-B tạo phiên thứ tư.
+A reads 2, sees one slot remaining.
+B reads 2, sees one slot remaining.
+A creates the third session.
+B creates the fourth session.
 ```
 
-Mỗi request đều “đã kiểm tra giới hạn”, nhưng giới hạn tổng thể vẫn bị vượt. Một thao tác đọc danh sách rồi ghi riêng không tự có tính nguyên tử.
+Both requests "checked the limit," yet the total limit is still exceeded. Reading a list and then writing separately is not atomic.
 
-### 6.1. Một điểm quyết định chung cho cùng phạm vi
+### 6.1. A Single Decision Point for the Same Scope
 
-Nếu yêu cầu hạn mức nghiêm ngặt, cần một thao tác có thể tuần tự hóa quyết định tiếp nhận cho cùng scope. Có thể dùng giao dịch và khóa hàng trong database, thao tác nguyên tử phù hợp tại kho chung hoặc một dịch vụ tiếp nhận chuyên trách.
+If strict quotas are required, an operation capable of serializing admission decisions for the same scope is needed. Database transactions with row locks, appropriate atomic operations in a shared store, or a dedicated admission service can be used.
 
-Một thuật toán minh họa:
+An illustrative algorithm:
 
 ```text
 BEGIN TRANSACTION
-    Khóa hàng policy/admission của (tenant, subject, application_group).
-    Đọc giới hạn và phiên bản policy đang có hiệu lực.
-    Xác định các phiên/reservation còn giữ suất theo thời gian hiện tại.
-    Nếu còn suất:
-        tạo phiên hoặc reservation gắn với giao dịch đăng nhập.
-    Nếu đầy và policy từ chối phiên mới:
-        không tạo phiên authenticated mới.
-    Nếu đầy và policy thay phiên:
-        chọn các phiên cần thu hồi theo quy tắc xác định.
-        thu hồi/đánh dấu mất quyền và giữ suất cho phiên mới.
-    Ghi sự kiện audit/outbox trong cùng quyết định.
+    Lock policy/admission row of (tenant, subject, application_group).
+    Read effective limit and policy version.
+    Determine sessions/reservations currently holding slots at current time.
+    If slot available:
+        create session or reservation bound to login transaction.
+    If full and policy rejects new session:
+        do not create new authenticated session.
+    If full and policy replaces session:
+        select sessions to revoke per deterministic rule.
+        revoke/mark loss of privileges and hold slot for new session.
+    Write audit/outbox event within the same decision.
 COMMIT
 ```
 
-Mọi đường tạo phiên trong scope đó phải tuân theo cùng cơ chế. Khóa cục bộ trong JVM chỉ điều phối được request của JVM đó; node khác không chịu khóa này.
+Every session-creating path in that scope must follow the same mechanism. A local lock inside a single JVM only coordinates requests of that JVM; other nodes do not obey that lock.
 
-### 6.2. Khóa phân tán cần đúng vòng đời
+### 6.2. Distributed Locks Need Proper Lifecycles
 
-Nếu dùng một distributed lock có lease, cần xử lý tình huống lease hết hạn khi tiến trình còn hoạt động. Chỉ thêm tên một khóa vào Redis không tự chứng minh tác vụ ghi sau đó vẫn có thẩm quyền.
+If using a distributed lock with a lease, handle lease expiration while a process is still running. Merely putting a lock name in Redis does not prove subsequent writes still hold authority.
 
-Thiết kế phải bảo đảm thao tác ghi được bảo vệ đúng lúc, có kiểm tra version hoặc cơ chế chống tác nhân cũ tiếp tục ghi khi cần. Mục tiêu là một quyết định nhất quán tại mốc được chọn, không phải chỉ có một lời gọi API tên “lock”.
+The design must ensure writes are protected at the right moment, with version checks or fencing mechanisms preventing stale actors from continuing to write when needed. The goal is a consistent decision at the chosen commit point, not merely an API call named "lock."
 
-### 6.3. Một counter không đủ nếu không gắn vòng đời
+### 6.3. A Counter Alone Is Insufficient Without Lifecycle Binding
 
-Bộ đếm tăng khi login nhưng không giảm khi timeout sẽ chặn người dùng hợp lệ. Bộ đếm giảm hai lần khi logout và nhận event trùng có thể âm hoặc cấp thừa suất.
+A counter that increments on login without decrementing on timeout will block valid users. A counter that decrements twice on logout or duplicate events can go negative or grant extra slots.
 
-Nếu dùng counter, cần trạng thái nguồn và quy tắc cập nhật idempotent. Các sự kiện đến lặp hoặc sai thứ tự phải được xét, cùng cơ chế đối soát. Đừng suy rằng TTL tự giải quyết mọi cạnh tranh giữa đếm, thu hồi và tạo phiên.
+If using a counter, source state and idempotent update rules are required. Duplicate or out-of-order events must be considered alongside reconciliation mechanisms. Do not assume TTL automatically solves all races between counting, revocation, and session creation.
 
-## 7. Quyết định thu hồi phải được thực thi khi truy cập
+## 7. Revocation Decisions Must Be Enforced Upon Access
 
-### 7.1. Registry không phải toàn bộ đường thực thi
+### 7.1. A Registry Is Not the Entire Enforcement Path
 
-Một hàng bị đánh dấu `REVOKED` chỉ có tác dụng bảo mật nếu nơi chấp nhận session/credential kiểm tra trạng thái đó. Nếu gateway hoặc resource server tiếp tục chấp nhận token cũ mà không có thông tin thu hồi, người dùng vẫn có quyền truy cập thực tế.
+A row marked `REVOKED` only has security effect if components accepting sessions/credentials check that status. If a gateway or resource server keeps accepting an old token without revocation data, the user retains actual access.
 
-Vì vậy, cần định nghĩa giới hạn đang nói đến số bản ghi được registry coi là active hay số ngữ cảnh thực tế còn được phép truy cập. Nếu yêu cầu không có khoảng chồng lấn quyền, cơ chế xác minh và thu hồi phải đáp ứng điều đó; một cập nhật registry đồng bộ với các cache theo kiểu eventual không tự bảo đảm tức thời.
+Therefore, clarify whether the limit refers to records considered active by the registry or contexts actually permitted to access. If zero privilege overlap is required, verification and revocation mechanisms must satisfy that; an eventually consistent registry update to caches does not guarantee immediacy.
 
-### 7.2. Request đang chạy và kết nối dài
+### 7.2. In-Flight Requests and Long-Lived Connections
 
-Thu hồi phiên không tự hủy một request đã được cho phép hoặc hoàn tác một giao dịch đã commit. Các thao tác đặc quyền có thể cần kiểm tra trạng thái tại điểm quyết định nghiệp vụ phù hợp.
+Session revocation does not automatically cancel an already-permitted request or roll back a committed transaction. Privileged operations may need state checks at appropriate business decision points.
 
-WebSocket, stream hoặc kết nối dài cần cơ chế kiểm tra lại hay đóng khi phiên không còn được phép. Chỉ giới hạn số lần login nhưng bỏ qua các kết nối còn mở sẽ không thực thi đầy đủ phạm vi đã hứa với người dùng.
+WebSockets, streams, or long-lived connections need mechanisms to re-check or close when the session is no longer allowed. Limiting logins while ignoring open connections fails to enforce the full scope promised to users.
 
-### 7.3. Hết hạn và logout phải giải phóng đúng trạng thái
+### 7.3. Expiration and Logout Must Release State Properly
 
-Logout, timeout, thu hồi thủ công và thay phiên có thể cùng tác động đến một bản ghi. Việc chuyển sang trạng thái kết thúc cần xử lý lặp an toàn để không giải phóng suất hai lần.
+Logout, timeout, manual revocation, and session replacement can all act on the same record. Transitioning to a terminal state must be idempotent so slots are not released twice.
 
-Nếu session cookie chỉ bị xóa ở client nhưng phiên server vẫn hoạt động, cả bảo mật lẫn số đếm có thể sai. Máy chủ phải là nơi quyết định hiệu lực và thời hạn; một trình duyệt đóng bất ngờ không bảo đảm đã có sự kiện logout.
+If the session cookie is only deleted on the client while the server session stays active, both security and counts can be wrong. The server must decide validity and expiration; a browser closing unexpectedly does not guarantee a logout event occurred.
 
-NIST mô tả timeout, tái xác thực và vòng đời phiên; các mốc hết hạn cần được thực thi theo chính sách ở relying party. Tham khảo [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+NIST describes timeouts, reauthentication, and session lifecycles; expiration milestones must be enforced per policy at the relying party. See [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-## 8. Ví dụ Spring Security: từ chối login mới khi đã đủ phiên
+## 8. Spring Security Example: Rejecting New Logins When Quota Is Full
 
-Ví dụ sau dành cho ứng dụng Spring Boot Servlet dùng form login và registry trong bộ nhớ. Nó minh họa chính sách một phiên hiện hành; không bao gồm triển khai MFA, registry phân tán hoặc cơ chế admission nguyên tử riêng.
+The following example is for a Spring Boot Servlet application using form login and an in-memory registry. It illustrates a single-active-session policy; it does not include MFA implementation, a distributed registry, or custom atomic admission.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -271,95 +271,95 @@ public class ConcurrentSessionConfig {
 }
 ```
 
-`maximumSessions(1)` đặt hạn mức cho user theo registry. `maxSessionsPreventsLogin(true)` chọn từ chối xác thực mới khi đạt hạn mức; với `false`, framework cho phép lần mới và làm hết hiệu lực một phiên hiện có theo chiến lược tương ứng. Tham khảo [Spring Security — ConcurrencyControlConfigurer](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/config/annotation/web/configurers/SessionManagementConfigurer.ConcurrencyControlConfigurer.html).
+`maximumSessions(1)` sets the per-user limit in the registry. `maxSessionsPreventsLogin(true)` chooses to reject new authentications when the limit is reached; with `false`, the framework permits the new one and invalidates an existing session per the corresponding strategy. See [Spring Security — ConcurrencyControlConfigurer](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/config/annotation/web/configurers/SessionManagementConfigurer.ConcurrencyControlConfigurer.html).
 
-`HttpSessionEventPublisher` giúp đưa sự kiện vòng đời HttpSession đến cơ chế Spring Security. Cần bảo đảm listener được đăng ký đúng trong kiểu triển khai đang dùng. Một listener không được kích hoạt đúng có thể để registry giữ trạng thái cũ. Xem [Spring Security — Configuring Concurrent Session Control](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html#ns-concurrent-sessions).
+`HttpSessionEventPublisher` delivers HttpSession lifecycle events to Spring Security mechanisms. Ensure the listener is properly registered in the deployment type in use. A listener not triggered properly can leave the registry holding stale state. See [Spring Security — Configuring Concurrent Session Control](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html#ns-concurrent-sessions).
 
-### 8.1. Principal phải được nhận diện nhất quán
+### 8.1. Principals Must Be Identified Consistently
 
-`SessionRegistryImpl` dùng đối tượng principal làm khóa trong bộ nhớ. Với `UserDetails` tùy biến, `equals()` và `hashCode()` cần phản ánh cùng một người dùng ổn định và phù hợp tenant. Không đưa thuộc tính biến đổi như thời điểm login vào equality khiến mỗi lần login bị coi là người khác.
+`SessionRegistryImpl` uses the principal object as a map key in memory. With a custom `UserDetails`, `equals()` and `hashCode()` must reflect the same stable user and match tenant. Do not include mutable attributes like login time in equality, which causes every login to be treated as a different person.
 
-### 8.2. Đánh dấu hết hiệu lực và xử lý ở request tiếp theo
+### 8.2. Marking Invalid and Handling on the Next Request
 
-Trong cơ chế registry/ConcurrentSessionFilter của Spring Security, phiên bị đánh dấu expired được xử lý khi request đi qua filter tương ứng. Không suy rằng thao tác đánh dấu đó đã lập tức hủy mọi kết nối, mọi request đang chạy hoặc token OAuth được phát bởi thành phần khác.
+In Spring Security's registry/`ConcurrentSessionFilter` mechanism, a session marked expired is handled when a request passes through the corresponding filter. Do not infer that marking it immediately cancels all connections, in-flight requests, or OAuth tokens issued by another component.
 
-### 8.3. Các luồng tùy biến cần tích hợp rõ
+### 8.3. Custom Flows Require Explicit Integration
 
-Nếu tự viết filter/controller để xác thực và lưu security context, không mặc định concurrent session control sẽ tự chạy như form login chuẩn. Cần tích hợp chiến lược và nơi lưu trạng thái theo framework.
+If writing custom filters/controllers to authenticate and persist the security context, do not assume concurrent session control automatically runs like standard form login. The session strategy and state store must be integrated per framework rules.
 
-Khi có MFA, thời điểm áp dụng policy cho phiên đầy đủ phải đúng với bằng chứng đã đạt. Đoạn cấu hình cơ sở ở trên không tự thêm MFA hoặc giải quyết mọi yêu cầu assurance của module IAM.
+With MFA, the point at which policy applies to a full session must match achieved evidence. The baseline configuration above does not add MFA or resolve all assurance requirements of the IAM module.
 
-## 9. Nhiều node: lưu phiên chung và tiếp nhận nguyên tử là hai yêu cầu
+## 9. Multiple Nodes: Shared Storage and Atomic Admission Are Two Requirements
 
-### 9.1. Registry trong bộ nhớ chỉ thấy trạng thái của nó
+### 9.1. In-Memory Registries Only See Their Own State
 
-Nếu node A và node B mỗi node dùng `SessionRegistryImpl`, một user có thể có một phiên được A nhìn thấy và một phiên được B nhìn thấy. Mỗi node có thể cho rằng mình chưa vượt giới hạn trong khi tổng hệ thống đã vượt.
+If node A and node B each use `SessionRegistryImpl`, a user can have one session visible to A and one visible to B. Each node may think it is under the limit while the system total already exceeds it.
 
-Sticky session có thể giữ một browser quay lại cùng node, nhưng login từ browser khác vẫn có thể đến node khác. Nó không thay thế nguồn trạng thái chung cho hạn mức toàn cluster.
+Sticky sessions can keep one browser returning to the same node, yet logins from another browser can still hit another node. They do not replace a shared state source for cluster-wide quotas.
 
-### 9.2. Registry dựa trên kho phiên chung
+### 9.2. Shared-Store-Backed Registries
 
-Spring Session cung cấp `SpringSessionBackedSessionRegistry`, lấy thông tin từ repository và hỗ trợ concurrent session management trong môi trường cluster. Cần repository có khả năng tìm session theo principal và ánh xạ principal nhất quán.
+Spring Session provides `SpringSessionBackedSessionRegistry`, retrieving information from the repository and supporting concurrent session management in clustered environments. The repository must be able to look up sessions by principal and map principals consistently.
 
-Tham khảo [Spring Session — SpringSessionBackedSessionRegistry](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/security/SpringSessionBackedSessionRegistry.html). Không chỉ thay nơi lưu cookie/session là đủ; registry được dùng bởi chính sách cũng phải đọc đúng nguồn.
+See [Spring Session — SpringSessionBackedSessionRegistry](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/security/SpringSessionBackedSessionRegistry.html). Merely changing where cookies/sessions are stored is insufficient; the registry used by policy must also read from the right source.
 
-### 9.3. Nguồn chung không tự loại bỏ read-then-write race
+### 9.3. A Shared Source Does Not Eliminate Read-Then-Write Races
 
-Ngay cả khi hai node nhìn cùng một danh sách, cả hai vẫn có thể cùng đọc còn một suất trước khi một node ghi. Nếu sản phẩm yêu cầu giới hạn nghiêm ngặt trong mọi lần tiếp nhận, phải kiểm tra cơ chế tuần tự hóa và mức nhất quán của toàn bộ thao tác admission.
+Even when two nodes view the same list, both can read one slot remaining before either writes. If the product requires strict limits on every admission, serialization mechanisms and consistency levels of the entire admission operation must be checked.
 
-Đây là yêu cầu kiến trúc bổ sung, không thể chứng minh chỉ từ việc hệ thống “dùng Redis” hoặc “dùng Spring Session”. Cần xác định điểm commit quyết định, xử lý retry, mất kết nối và failover.
+This is an additional architectural requirement and cannot be proven merely from the system "using Redis" or "using Spring Session." Commit decision points, retries, disconnects, and failover must be defined.
 
-### 9.4. Khi kho chung không sẵn sàng
+### 9.4. When the Shared Store Is Unavailable
 
-Nếu không thể xác định hạn mức và yêu cầu là nghiêm ngặt, không tự tạo phiên mới bằng một registry local trống. Cách fallback đó làm mất chính tính chất đang cần bảo vệ.
+If quotas cannot be determined and the requirement is strict, do not automatically create new sessions using an empty local registry. That fallback destroys the exact property being protected.
 
-Việc các phiên hiện có có được tiếp tục hay không còn phụ thuộc vào cơ chế xác minh trạng thái và chính sách sự cố. Phải có quyết định vận hành rõ ràng, không ngầm bỏ kiểm tra thu hồi chỉ để mọi request tiếp tục thành công.
+Whether existing sessions may continue depends on state verification mechanisms and incident policy. There must be an explicit operational decision, never silently skipping revocation checks just so requests continue succeeding.
 
-Cache và sự kiện giúp hiệu năng nhưng cần version, thời gian lưu và độ trễ thu hồi được xác định. Một notification đến chậm không được tự làm một phiên đã bị thu hồi trở thành active lại.
+Caches and events aid performance, yet require defined versions, lifetimes, and revocation latency. A late-arriving notification must not automatically make a revoked session active again.
 
-## 10. Concurrent session trong SSO và hệ thống token
+## 10. Concurrent Sessions in SSO and Token Systems
 
-### 10.1. Phiên IdP không đồng nhất với phiên relying party
+### 10.1. IdP Sessions Are Not Identical to Relying Party Sessions
 
-Một phiên IdP có thể cho phép tạo phiên ở nhiều ứng dụng. Ngược lại, một ứng dụng có thể giữ phiên của mình sau khi phiên IdP thay đổi, tùy cơ chế đã triển khai.
+An IdP session can allow creating sessions across multiple applications. Conversely, an application may retain its own session after the IdP session changes, depending on implemented mechanisms.
 
-Vì vậy, “một phiên ở IdP” không tự có nghĩa “một phiên cho toàn bộ hệ sinh thái”. Cần mô tả rõ giới hạn ở IdP, ở từng relying party hay ở một dịch vụ quản lý phiên chung. Các cơ chế logout/thu hồi phải đi đến nơi đang chấp nhận credential.
+Therefore, "one session at the IdP" does not automatically mean "one session for the entire ecosystem." Clearly specify whether limits apply at the IdP, at each relying party, or at a shared session management service. Logout/revocation mechanisms must reach wherever credentials are accepted.
 
-Khi callback SSO tạo một phiên ứng dụng mới, nó cũng phải đi qua chính sách của ứng dụng. Không bỏ qua hạn mức chỉ vì người dùng không nhập lại mật khẩu tại trang của relying party.
+When an SSO callback creates a new application session, it must also go through the application's policy. Do not skip quotas simply because the user did not re-enter a password on the relying party's page.
 
-### 10.2. Không đếm access token như đếm phiên
+### 10.2. Do Not Count Access Tokens as Sessions
 
-Một phiên logic có thể nhận nhiều access token qua refresh. Nếu đếm mỗi token như một phiên mới, người dùng có thể chạm quota sau vài lần refresh dù chỉ dùng một ứng dụng.
+One logical session may receive many access tokens via refresh. Counting each token as a new session can cause users to hit quotas after a few refreshes despite using only one application.
 
-Một mô hình có thể liên kết nhiều credential với cùng `security_session_id` hoặc grant quản lý trên server. Cách ánh xạ phải được xác thực và có vòng đời; client không được tự gửi một ID tùy ý để né quota.
+A model can link multiple credentials to the same `security_session_id` or server-managed grant. The mapping must be validated and have a lifecycle; clients must not send an arbitrary ID to evade quotas.
 
-Refresh token family, phiên ứng dụng và phiên IdP cũng không luôn là một đối tượng. Chính sách cần định nghĩa quan hệ thay vì suy từ tên trường.
+Refresh token families, application sessions, and IdP sessions are also not always the same object. Policy must define relationships rather than inferring from field names.
 
-### 10.3. Thu hồi phiên không tự làm JWT mất chữ ký
+### 10.3. Revoking a Session Does Not Strip a JWT's Signature
 
-Đánh dấu một phiên đã bị thay không tự khiến access token tự chứa dữ liệu hết hiệu lực trước `exp`. Nếu resource server chỉ kiểm tra chữ ký và thời gian, token cũ có thể vẫn được dùng trong cửa sổ còn lại.
+Marking a session displaced does not automatically invalidate self-contained access tokens before `exp`. If resource servers only check signatures and timestamps, old tokens may still be usable during the remaining window.
 
-Nếu yêu cầu từ chối ngay phiên cũ, cần cơ chế kiểm tra trạng thái/session version hoặc một mô hình thu hồi tương ứng trên đường truy cập. Nếu chấp nhận độ trễ đến khi access token hết hạn, phải xem đó là giới hạn thực tế của policy.
+If immediate rejection of old sessions is required, state/session-version checking or a corresponding revocation model on the access path is needed. If latency until access token expiration is accepted, treat that as a real policy limit.
 
-Thu hồi refresh token ngăn việc tạo access token mới theo điều kiện của grant, nhưng không tự chứng minh mọi access token cũ đã bị từ chối. Giới hạn số phiên và cơ chế token phải được thiết kế cùng nhau.
+Revoking refresh tokens prevents minting new access tokens per grant conditions, yet does not by itself prove all old access tokens are rejected. Session limits and token mechanisms must be designed together.
 
-## 11. Giao diện quản lý phiên, privacy và kiểm toán
+## 11. Session Management UI, Privacy, and Auditing
 
-### 11.1. Hiển thị đủ để người dùng nhận biết
+### 11.1. Display Enough for User Recognition
 
-Danh sách phiên có thể cho biết thời điểm đăng nhập, hoạt động gần đây, loại client và nhãn thiết bị. Nếu hiển thị vị trí, cần hiểu đó có thể là suy đoán từ mạng chứ không phải vị trí chính xác của người dùng.
+A session list can show login time, recent activity, client type, and device label. If displaying location, understand it may be a network-based estimate rather than the user's exact location.
 
-Không trả bearer session ID, cookie hoặc token trong API danh sách. Dùng ID quản lý riêng và kiểm tra rằng người gọi có quyền xem/thu hồi đúng phiên thuộc account và tenant.
+Do not return bearer session IDs, cookies, or tokens in the listing API. Use a separate management ID and verify the caller is authorized to view/revoke that exact session belonging to the account and tenant.
 
-Một endpoint `DELETE /sessions/<management-id>` không được cho phép kết thúc phiên người khác chỉ vì biết ID. Với thao tác có thay đổi trạng thái từ browser, áp dụng kiểm soát CSRF và xác thực lại khi chính sách yêu cầu.
+An endpoint `DELETE /sessions/<management-id>` must not allow ending someone else's session merely by knowing the ID. For state-changing browser actions, apply CSRF controls and reauthentication when policy requires.
 
-### 11.2. Thông báo khi đạt hạn mức
+### 11.2. Messaging When Quota Is Reached
 
-Trước khi xác minh đủ quyền, không công khai “tài khoản này đang có ba phiên trên thiết bị nào”. Sau khi đủ bằng chứng, có thể hướng dẫn người dùng kết thúc một phiên hoặc tiếp tục qua quy trình hỗ trợ phù hợp.
+Before verifying sufficient permissions, do not disclose "this account currently has three sessions on which devices." After sufficient evidence, guide the user to terminate a session or proceed through an appropriate support process.
 
-Nếu chọn phiên mới thay phiên cũ, nên thông báo rõ lý do phiên cũ kết thúc, tránh làm người dùng tưởng mật khẩu tự đổi hoặc mọi thao tác đang làm đã mất dữ liệu. Các biểu mẫu nghiệp vụ cần xử lý hết phiên có kiểm soát, không gửi lại tự động thao tác nhạy cảm dưới một account khác.
+If choosing a new session to replace an old one, clearly inform why the old session ended, avoiding making users think their password changed on its own or all in-progress work lost data. Business forms need controlled session-expiration handling, never auto-resubmitting sensitive actions under another account.
 
-### 11.3. Event và audit an toàn
+### 11.3. Safe Events and Auditing
 
 ```text
 event_type=SESSION_ADMISSION_REJECTED
@@ -372,49 +372,49 @@ active_slot_count=2
 login_attempt_id=attempt-internal-id
 ```
 
-Đây là dữ liệu nội bộ được bảo vệ, không phải toàn bộ JSON trả cho người chưa đăng nhập. Audit có thể ghi tiếp nhận, thay phiên, thu hồi, hết hạn và kết quả đồng bộ đến nơi thực thi.
+This is protected internal data, not full JSON returned to an unauthenticated user. Audits can log admission, replacement, revocation, expiration, and sync results to enforcement points.
 
-Không ghi cookie, session credential hoặc refresh token. Dữ liệu IP, client và thời gian hoạt động cũng cần phân quyền và thời gian lưu phù hợp. Giao diện quản trị phiên là một chức năng đặc quyền, không mở rộng cho mọi nhân viên hỗ trợ.
+Do not log cookies, session credentials, or refresh tokens. IP, client, and activity time data also need appropriate authorization and retention periods. Session administration UI is a privileged function, not open to every support staff member.
 
-### 11.4. Theo dõi chất lượng vận hành
+### 11.4. Monitoring Operational Quality
 
-Các chỉ số hữu ích gồm số lần bị từ chối do quota, số phiên bị thay, reservation hết hạn, độ trễ thu hồi và chênh lệch giữa registry với repository. Nhiều trường hợp “đủ phiên nhưng không còn thiết bị nào đăng nhập được” có thể cho thấy lỗi vòng đời hoặc retry.
+Useful metrics include quota rejections, displaced sessions, expired reservations, revocation latency, and drift between registry and repository. Many cases of "quota full yet no device can log in" can indicate lifecycle or retry bugs.
 
-Không chỉ dựa vào số counter đẹp trên dashboard. Cần hiểu liệu credential ngoài thực tế còn truy cập được hay không, đặc biệt khi có nhiều node hoặc token tự chứa dữ liệu.
+Do not rely solely on clean counter numbers on a dashboard. Understand whether credentials in the real world still have access, especially with multiple nodes or self-contained tokens.
 
-## 12. Những giới hạn cần hiểu của concurrent session control
+## 12. Limits to Understand About Concurrent Session Control
 
-Giới hạn một phiên không chặn hai bên dùng cùng bản sao cookie. Họ có thể cùng xuất hiện như một phiên logic. Việc phát hiện và ngăn session hijacking cần các kiểm soát bảo vệ credential, xác thực lại và rủi ro phù hợp.
+A one-session limit does not block two parties from using the same copy of a cookie. They can both appear as one logical session. Detecting and preventing session hijacking requires credential protection, reauthentication, and appropriate risk controls.
 
-Giới hạn cũng không chứng minh không có chia sẻ tài khoản. Một nhóm có thể luân phiên đăng nhập, hoặc cùng dùng một ngữ cảnh đã được sao chép. Không coi quota phiên là bằng chứng định danh duy nhất cho mỗi con người.
+Limits also do not prove there is no account sharing. A group can take turns logging in or share one copied context. Do not treat session quotas as proof of unique identity per human.
 
-Ngược lại, nhiều phiên không tự là hành vi đáng ngờ. Có thể đó là một người dùng hợp lệ cần truy cập từ điện thoại và laptop. Chính sách quá chặt có thể gây gián đoạn và tạo áp lực mở các đường bypass hỗ trợ.
+Conversely, multiple sessions are not inherently suspicious behavior. It could be a legitimate user needing access from a phone and laptop. Overly strict policies can cause disruption and pressure to open support bypasses.
 
-Một lựa chọn cân bằng có thể khác nhau giữa người học, người vận hành và tài khoản đặc quyền. Điều quan trọng là có định nghĩa rõ, phạm vi thực thi đúng và đường quản lý phiên đáng tin cậy, thay vì chọn một con số rồi bỏ qua vòng đời.
+A balanced choice may differ among learners, operators, and privileged accounts. What matters is clear definitions, proper enforcement scope, and reliable session management paths, rather than picking a number and ignoring the lifecycle.
 
-Với workload identity hoặc service account, cần mô hình grant/credential và sức chứa phù hợp cho máy. Không áp quota browser session của người dùng trực tiếp lên mọi process hoặc worker đang chạy dưới danh tính workload.
+For workload identities or service accounts, machine-appropriate grant/credential models and capacities are needed. Do not apply human browser session quotas directly to every process or worker running under a workload identity.
 
-## 13. Tình huống vận dụng và điểm cần kiểm chứng
+## 13. Applied Scenario and Verification Points
 
-Một cổng học tập cho phép tối đa hai phiên mỗi người. Hai node dùng chung nơi lưu session, nhưng mỗi node có registry trong bộ nhớ. Người dùng đang có một phiên, đồng thời login từ điện thoại và một browser profile khác.
+A learning portal allows up to two sessions per person. Two nodes share a session store, yet each node has an in-memory registry. A user already has one session and simultaneously logs in from a phone and another browser profile.
 
-Nếu mỗi node đọc trạng thái thiếu hoặc cùng quyết định từ số đếm cũ, tổng phiên có thể vượt hai. Chỉ dùng sticky session hoặc thêm thao tác đọc Redis trước khi tạo không chứng minh đã xử lý race.
+If each node reads incomplete state or both decide from a stale count, total sessions can exceed two. Relying only on sticky sessions or adding a Redis read before creation does not prove the race has been handled.
 
-Một phương án cần chỉ ra nguồn trạng thái, khóa scope, chính sách từ chối/thay phiên, và nơi credential cũ bị từ chối. Các tình huống sau giúp đánh giá thiết kế:
+A plan must indicate the state source, scope locking, reject/replace policy, and where old credentials are rejected. The following scenarios help evaluate the design:
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Target Outcome |
 | --- | --- |
-| Nhiều tab cùng cookie | Không tự tăng số phiên |
-| Nhiều request trong cùng một phiên | Không bị nhầm với nhiều login |
-| Hai login tranh suất cuối | Quyết định tiếp nhận tuân theo mức nhất quán đã yêu cầu |
-| Sai mật khẩu hoặc thiếu MFA | Không đẩy phiên authenticated hiện tại ra ngoài |
-| Reservation bị bỏ dở | Hết hạn và giải phóng đúng một lần |
-| Response login bị mất, client retry | Không tạo thừa phiên ngoài thiết kế |
-| Session ID được xoay chống fixation | Không bị đếm thành phiên logic mới không cần thiết |
-| Timeout/logout nhận event lặp | Trạng thái và số đếm không bị giảm sai |
-| Login ở node khác | Áp cùng chủ thể và policy scope |
-| Phiên bị thay còn giữ JWT hoặc WebSocket | Thực thi theo phạm vi và độ trễ thu hồi đã xác định |
-| Người dùng đổi username hoặc tenant khác có cùng email | Không gộp nhầm hoặc bỏ sót chủ thể |
-| Quota đầy nhưng kho chung gặp sự cố | Không tự bỏ giới hạn bằng fallback local không được thiết kế |
+| Multiple tabs with same cookie | Do not automatically increase session count |
+| Multiple requests in same session | Not mistaken for multiple logins |
+| Two logins compete for last slot | Admission decision obeys required consistency level |
+| Wrong password or missing MFA | Does not evict currently authenticated session |
+| Abandoned reservation | Expires and releases slot exactly once |
+| Login response lost, client retries | Does not create extra sessions outside design |
+| Session ID rotated against fixation | Not unnecessarily counted as a new logical session |
+| Timeout/logout receives duplicate events | State and counts are not erroneously decremented |
+| Login on another node | Applies same subject and policy scope |
+| Displaced session still holds JWT or WebSocket | Enforced within defined revocation scope and latency |
+| User changes username or another tenant has same email | Does not falsely merge or miss subjects |
+| Quota full while shared store fails | Does not silently drop limit via undesigned local fallback |
 
-Hãy chọn giữa từ chối phiên mới và thay phiên cũ cho hai nhóm: người học dùng điện thoại/laptop và quản trị viên thực hiện thao tác nhạy cảm. Với mỗi nhóm, xác định phạm vi quota, thời điểm tiếp nhận, cách xử lý request đồng thời, trải nghiệm khi hết phiên và trách nhiệm của các ứng dụng SSO liên quan.
+Choose between rejecting new sessions and replacing old sessions for two groups: learners using phones/laptops and administrators performing sensitive actions. For each group, define quota scope, admission timing, concurrent request handling, session-expiration UX, and responsibilities of related SSO applications.

@@ -1,76 +1,76 @@
-# Disable method invocation: Chặn lời gọi phương thức trong expression engine để giảm expression injection
+# Disable method invocation: Blocking method calls in expression engines to reduce expression injection
 
-## 1. Vì sao một biểu thức “chỉ để lọc dữ liệu” có thể nguy hiểm?
+## 1. Why can an expression "just for filtering data" be dangerous?
 
-Nhiều ứng dụng cho phép người dùng cấu hình biểu thức ngắn: điều kiện bật khuyến mãi, kiểm tra trạng thái đơn hàng, lọc danh sách, chọn nhánh workflow hoặc quyết định gửi thông báo. Ví dụ, quản trị viên muốn viết quy tắc:
+Many applications let users configure short expressions: promotion activation rules, order status checks, list filters, workflow branching, or notification triggers. For instance, an administrator wants to write a rule:
 
 ```text
 priority >= 3 and published
 ```
 
-Nhìn bên ngoài, biểu thức chỉ kiểm tra hai giá trị. Nhưng **expression engine** thường hỗ trợ nhiều hơn phép so sánh: đọc thuộc tính, truy cập phần tử, gọi phương thức, gọi hàm, tạo đối tượng, tham chiếu kiểu, gọi bean hoặc chạy những toán tử có chi phí lớn. Tập tính năng cụ thể phụ thuộc ngôn ngữ và cấu hình engine.
+On the surface, the expression checks just two values. However, an **expression engine** typically supports much more than comparisons: reading properties, indexing elements, calling methods, calling functions, instantiating objects, referencing types, invoking beans, or running expensive operators. The exact feature set depends on the language and engine configuration.
 
-Ví dụ, nếu một engine cho phép biểu thức dạng:
+For example, if an engine permits an expression like:
 
 ```text
 customer.getDisplayName()
 ```
 
-thì đó là **method invocation**: chương trình đánh giá biểu thức gọi phương thức của một object trong runtime. Việc này khác đáng kể với chỉ đọc một số nguyên `priority`. Nếu object được cung cấp có phương thức truy cập dữ liệu nội bộ hoặc thực hiện side effect, tác giả biểu thức có thể nhận được **năng lực của object**, chứ không chỉ kiểm tra một giá trị.
+that is **method invocation**: the expression evaluator calls a method on a runtime object. This differs significantly from simply reading an integer `priority`. If the provided object exposes methods that access internal data or trigger side effects, the expression author can acquire the **capabilities of the object**, rather than merely checking a value.
 
-**Disable method invocation** nghĩa là cấu hình môi trường đánh giá hoặc ngôn ngữ con sao cho biểu thức **không được trực tiếp gọi phương thức tùy ý** của các đối tượng được cung cấp. Đây là một biện pháp hữu ích giảm bề mặt **expression injection**, đặc biệt khi biểu thức đến từ request, dữ liệu bên ngoài, tenant admin hoặc bản ghi có thể bị thay đổi.
+**Disable method invocation** means configuring the evaluation environment or sub-language so expressions **cannot directly invoke arbitrary methods** on provided objects. This is a valuable measure to reduce **expression injection** surface, especially when expressions arrive from requests, external data, tenant admins, or modifiable records.
 
-Tuy nhiên, **cấm method call không đồng nghĩa expression engine an toàn tuyệt đối**. Việc đọc thuộc tính có thể gọi getter ngầm; toán tử, phép điều hướng object, regular expression, helper và quyền của host runtime vẫn có thể gây rủi ro. Với nghiệp vụ chỉ cần vài điều kiện, **không nhận biểu thức tự do** thường an toàn và dễ kiểm chứng hơn.
+However, **banning method calls does not make an expression engine completely safe**. Property reads can invoke getters implicitly; operators, object navigation, regular expressions, helpers, and host runtime privileges can still pose risks. When business logic needs only a few conditions, **not accepting free-form expressions** is usually safer and easier to verify.
 
-Bài thuộc chương **Expression injection** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu lỗ hổng khi dữ liệu chưa tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các lớp phòng vệ gồm parameterization, output encoding, kiểm thử và kiểm soát theo ngữ cảnh. Ở đây, ta đi sâu vào **lời gọi phương thức trong expression language**, cách vô hiệu hóa chúng, giới hạn của việc vô hiệu hóa, và thiết kế một ngôn ngữ quy tắc có khả năng được kiểm soát.
+This lesson belongs to the **Expression injection** chapter in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module examines vulnerabilities where untrusted data is interpreted as commands, queries, or execution syntax in SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection; defense layers include parameterization, output encoding, testing, and contextual controls. Here we examine **method calls in expression languages**, how to disable them, the limits of disabling them, and how to design a controllable rule language.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Phân biệt **giá trị dữ liệu**, **property access**, **explicit method invocation**, **function invocation**, **type/constructor reference** và **host capability**.
-2. Nhận diện ranh giới dữ liệu–cú pháp trong Spring Expression Language (SpEL) và các expression engine khác.
-3. Hiểu cách `SimpleEvaluationContext` hạn chế lời gọi phương thức so với context đa năng hơn của SpEL.
-4. Giải thích vì sao getter có side effect, object graph và biểu thức tốn tài nguyên vẫn cần hạn chế dù đã tắt method invocation.
-5. Ưu tiên **DSL/DTO có schema và allowlist** hoặc AST được kiểm soát cho yêu cầu nghiệp vụ hẹp.
-6. Thiết kế integration/unit tests xác minh những phương thức, dữ liệu và thao tác bị từ chối, bên cạnh kết quả hợp lệ.
-7. Kết hợp biện pháp với authorization, least privilege, bảo vệ đầu ra và giới hạn tài nguyên.
+1. Distinguish **data values**, **property access**, **explicit method invocation**, **function invocation**, **type/constructor references**, and **host capabilities**.
+2. Identify the data–syntax boundary in Spring Expression Language (SpEL) and other expression engines.
+3. Understand how `SimpleEvaluationContext` restricts method calls compared to SpEL's more general-purpose context.
+4. Explain why side-effecting getters, object graphs, and resource-intensive expressions still require bounds even after disabling method invocation.
+5. Prefer **schema-backed DSLs/DTOs with allowlists** or controlled ASTs for narrow business needs.
+6. Design integration/unit tests verifying disallowed methods, data, and operations are rejected alongside valid outcomes.
+7. Combine this measure with authorization, least privilege, output protection, and resource limits.
 
-## 2. Method invocation trong expression language là gì?
+## 2. What is method invocation in an expression language?
 
-Một ngôn ngữ biểu thức có thể chứa nhiều loại thao tác:
+An expression language can encompass many kinds of operations:
 
-| Dạng biểu thức | Ví dụ minh họa theo phong cách SpEL | Điều engine phải làm |
+| Expression form | Illustrative SpEL-style example | What the engine must do |
 | --- | --- | --- |
-| Hằng số | `3`, `true` | Trả về giá trị |
-| Toán tử logic/so sánh | `priority >= 3` | Đọc dữ liệu rồi so sánh |
-| Truy cập thuộc tính | `customer.name` | Resolve một property của object |
-| Truy cập phần tử | `items[0]` | Đọc phần tử theo chỉ mục |
-| Gọi phương thức | `customer.getName()` | Tìm và gọi method của object |
-| Gọi phương thức chuỗi | `name.toUpperCase()` | Thực thi method của string |
-| Tham chiếu kiểu tĩnh | `T(java.lang.String)` | Resolve một Java type nếu engine cho phép |
-| Tạo đối tượng | `new java.util.Date()` | Gọi constructor nếu được cho phép |
-| Tham chiếu bean | `@pricingService` | Resolve một bean nếu có bean resolver |
-| Gọi hàm đã đăng ký | `#approvedFunction(...)` | Gọi function được bind trong context |
-| Toán tử regex | `name matches '...'` | Dùng regex engine và tài nguyên CPU |
-| Phép chọn/projection | `items.?[published]` | Duyệt tập dữ liệu và đánh giá nhiều lần |
+| Constant | `3`, `true` | Return the value |
+| Logical/comparison operator | `priority >= 3` | Read data then compare |
+| Property access | `customer.name` | Resolve an object property |
+| Element access | `items[0]` | Read element by index |
+| Method call | `customer.getName()` | Look up and invoke an object's method |
+| String method call | `name.toUpperCase()` | Execute a string method |
+| Static type reference | `T(java.lang.String)` | Resolve a Java type if engine permits |
+| Object instantiation | `new java.util.Date()` | Call constructor if permitted |
+| Bean reference | `@pricingService` | Resolve a bean if a bean resolver exists |
+| Registered function call | `#approvedFunction(...)` | Call a function bound in context |
+| Regex operator | `name matches '...'` | Run regex engine and consume CPU |
+| Selection/projection | `items.?[published]` | Iterate collection and evaluate repeatedly |
 
-Ví dụ dùng cú pháp **theo phong cách Spring Expression Language**; mỗi engine khác có quy tắc, các tính năng và parser riêng. Không sao chép nguyên biểu thức này vào OGNL, JEXL, MVEL, JSP EL hay JavaScript mà không đọc tài liệu tương ứng.
+Examples use **Spring Expression Language style** syntax; every other engine has its own rules, features, and parsers. Do not copy these expressions verbatim into OGNL, JEXL, MVEL, JSP EL, or JavaScript without reading their documentation.
 
-**Lời gọi phương thức tường minh** thường có dạng `object.method(arguments)`. Nhưng **đường dẫn dẫn tới tác động** không giới hạn ở dấu ngoặc tròn: property resolver có thể gọi getter, một custom accessor có thể truy cập repository, hoặc operator có thể dùng một subsystem tốn tài nguyên.
+**Explicit method invocation** typically takes the form `object.method(arguments)`. Yet **paths to side effects** are not confined to parentheses: a property resolver can invoke a getter, a custom accessor can hit a repository, or an operator can drive an expensive subsystem.
 
-### Câu hỏi trọng tâm
+### Core question
 
-Khi expression chỉ cần trả lời **“priority có từ 3 trở lên không?”**, có cần cho tác giả biểu thức gọi bất kỳ phương thức Java nào không? Thông thường là **không**. Nếu vẫn bật method invocation, ta đang cấp một năng lực lớn hơn nhiều so với nhu cầu nghiệp vụ.
+When an expression only needs to answer **"is `priority` 3 or higher?"**, does the expression author need to invoke any Java method at all? Usually **no**. Leaving method invocation enabled grants vastly more capability than business logic needs.
 
-## 3. Expression injection xảy ra khi nào?
+## 3. When does expression injection occur?
 
-Expression injection xuất hiện khi ứng dụng coi **nội dung biểu thức không đáng tin** là source được engine phân tích và đánh giá trong một môi trường có khả năng truy cập dữ liệu hoặc gọi hành vi.
+Expression injection occurs when an application treats **untrusted expression content** as source parsed and evaluated by an engine in an environment capable of accessing data or invoking behavior.
 
-Mẫu dễ mắc lỗi:
+Error-prone pattern:
 
 ```java
-// KHÔNG NÊN: ruleExpression là biểu thức tùy ý do client gửi.
+// AVOID: ruleExpression is an arbitrary client-supplied expression.
 ExpressionParser parser = new SpelExpressionParser();
 StandardEvaluationContext context =
     new StandardEvaluationContext(domainObject);
@@ -78,55 +78,55 @@ StandardEvaluationContext context =
 Object value = parser.parseExpression(ruleExpression).getValue(context);
 ```
 
-Nếu `ruleExpression` từ request hoặc database mà người dùng có thể sửa, một tác giả rule có thể thử sử dụng mọi tính năng biểu thức mà parser và evaluation context cho phép. `StandardEvaluationContext` là môi trường SpEL giàu tính năng, không được xem là **sandbox mặc định cho biểu thức đối kháng**.
+If `ruleExpression` comes from a request or user-editable database field, a rule author can attempt to use every expression feature allowed by the parser and evaluation context. `StandardEvaluationContext` is a feature-rich SpEL environment and must not be treated as a **default sandbox for adversarial expressions**.
 
-Vấn đề cốt lõi có hai phần:
+The root issue has two parts:
 
-1. **Source:** dữ liệu do người ít tin cậy kiểm soát được parse như biểu thức thực thi.
-2. **Authority:** evaluation context/host trao cho expression những đối tượng, resolvers và capabilities không cần thiết.
+1. **Source:** data controlled by a less-trusted party is parsed as an executable expression.
+2. **Authority:** the evaluation context/host gives the expression unnecessary objects, resolvers, and capabilities.
 
-Cùng một rule có thể vô hại khi nằm trong mã do developer review, nhưng nguy hiểm khi được đưa thành **trường cấu hình mà tenant hoặc client được phép sửa**. Sự thay đổi **ai có quyền viết expression source** làm thay đổi threat model.
+The exact same rule may be harmless inside developer-reviewed code yet dangerous when turned into a **config field editable by tenants or clients**. Changing **who has permission to author expression source** changes the threat model.
 
-### 3.1. Điểm phát sinh phổ biến
+### 3.1. Common occurrence points
 
-- Rule engine cho người dùng viết điều kiện bằng chuỗi.
-- Trường cấu hình chọn biểu thức, được lưu trong DB rồi thực thi lại.
-- Annotation/SpEL vốn do developer viết nhưng bị thay thế bởi input runtime.
-- Template hoặc automation workflow cho nhập một đoạn expression.
-- Search/filter API nhận source expression thay vì DTO typed filter.
-- Tính năng pricing/eligibility tự lắp biểu thức từ form.
-- Plugin hoặc no-code platform cho tenant tự cấu hình rule.
-- Nội dung tạo bởi công cụ/LLM được đưa tới expression interpreter mà không có bước chính sách.
+- Rule engines letting users write conditions as strings.
+- Configuration fields selecting expressions, saved in DB and re-executed later.
+- Annotations/SpEL normally developer-written but replaced by runtime input.
+- Templates or automation workflows accepting expression snippets.
+- Search/filter APIs accepting source expressions instead of typed filter DTOs.
+- Pricing/eligibility features assembling expressions from forms.
+- Plugins or no-code platforms letting tenants configure custom rules.
+- Content generated by tools/LLMs passed to an expression interpreter without a policy step.
 
-Đừng đồng nhất tất cả thành code injection có thể chạy lệnh OS. **Tác động thực tế phụ thuộc năng lực được cấp**, nhưng đọc sai dữ liệu, thay đổi logic phê duyệt hoặc gây DoS đã là vấn đề bảo mật dù không có thực thi OS command.
+Do not equate all of these with code injection capable of running OS commands. **Actual impact depends on granted capabilities**, yet misreading data, altering approval logic, or causing DoS is already a security flaw without OS command execution.
 
-## 4. Trust boundary: expression được xem và được gọi những gì?
+## 4. Trust boundary: what can the expression see and call?
 
 ```mermaid
 flowchart TD
-    A["Client / tenant rule / dữ liệu từ DB"] --> B["Request parser + schema"]
-    B --> C{"Nhu cầu nghiệp vụ"}
-    C -->|"Điều kiện đơn giản"| D["DSL/DTO có kiểu và allowlist"]
-    C -->|"Cần expression engine"| E["Ngôn ngữ con + giới hạn grammar"]
-    D --> F["Evaluator code cố định"]
-    E --> G["Evaluation context hạn chế"]
-    G --> H["Chặn direct method invocation và các capability không cần"]
-    I["Principal và dữ liệu đã kiểm tra quyền"] --> J["View DTO thuần dữ liệu"]
+    A["Client / tenant rule / DB data"] --> B["Request parser + schema"]
+    B --> C{"Business need"}
+    C -->|"Simple conditions"| D["Typed DSL/DTO with allowlist"]
+    C -->|"Needs expression engine"| E["Sub-language + grammar limits"]
+    D --> F["Fixed code evaluator"]
+    E --> G["Restricted evaluation context"]
+    G --> H["Block direct method invocation and unneeded capabilities"]
+    I["Authorized principal and data"] --> J["Data-only view DTO"]
     J --> F
     J --> G
-    H --> K["Giới hạn thuộc tính, hàm, tài nguyên"]
-    K --> L["Kết quả bool/number/string theo hợp đồng"]
+    H --> K["Limit properties, functions, resources"]
+    K --> L["Contract-compliant bool/number/string result"]
     F --> L
-    L --> M["Service kiểm tra quyền trước khi quyết định tác động"]
+    L --> M["Service checks permissions before deciding action"]
 ```
 
-**Bất biến an toàn mong muốn:** một rule dùng để chọn kết quả boolean không thể tùy ý thay đổi tài khoản, truy vấn dữ liệu khác tenant, gọi HTTP, truy cập secret manager, thay đổi file, gửi email hoặc tạo tiến trình.
+**Desired security invariant:** a rule used to choose a boolean result must never arbitrarily modify accounts, query other tenants' data, make HTTP calls, access secret managers, alter files, send emails, or spawn processes.
 
-Muốn chứng minh điều đó, phải giới hạn **cả ngôn ngữ**, **dữ liệu trong context** và **các thao tác host có thể thực hiện**. Chỉ nhìn thấy một tùy chọn “disable methods” là chưa đủ.
+To prove that, you must constrain **the language**, **the data in context**, and **the operations the host can perform**. Seeing a single "disable methods" option is not enough.
 
-## 5. Phân biệt explicit method call với property getter
+## 5. Distinguishing explicit method calls from property getters
 
-Giả sử Java có class:
+Suppose Java has the class:
 
 ```java
 public final class TicketView {
@@ -148,55 +148,55 @@ public final class TicketView {
 }
 ```
 
-Một expression engine có thể cho đọc:
+An expression engine may allow reading:
 
 ```text
 priority >= 3 and published
 ```
 
-bằng **property accessor**. Đối với JavaBean, thao tác đọc `priority` có thể thực thi method `getPriority()` và `published` có thể thực thi `isPublished()` bên dưới.
+via a **property accessor**. For JavaBeans, reading `priority` can execute `getPriority()`, and `published` can execute `isPublished()` under the hood.
 
-Nhưng nếu expression cố gọi:
+Yet if the expression tries to call:
 
 ```text
 getPriority()
 ```
 
-đó là **explicit method invocation**. Một evaluation context có thể cho phép property read nhưng **không cho expression tự chọn/call method**.
+that is **explicit method invocation**. An evaluation context can allow property reads while **forbidding expressions from explicitly selecting/calling methods**.
 
-Đây là điểm tinh tế rất quan trọng:
+This is a very subtle, critical distinction:
 
-> **Disable method invocation thường chặn lời gọi method tường minh trong ngôn ngữ biểu thức; nó không nhất thiết cấm mọi method mà runtime hoặc property accessor gọi bên trong.**
+> **Disabling method invocation typically blocks explicit method calls in the expression language; it does not necessarily forbid every method the runtime or a property accessor invokes internally.**
 
-Vì vậy, **getter phải được xem như một thao tác có thể chạy code**. Không đưa một domain object có getter nạp dữ liệu từ DB, gọi dịch vụ ngoài, giải mã secret hoặc làm thay đổi trạng thái vào môi trường evaluate rule không đáng tin.
+Therefore, **getters must be treated as operations capable of executing code**. Never pass a domain object whose getters load data from a DB, call external services, decrypt secrets, or mutate state into an untrusted rule evaluation environment.
 
-### 5.1. Getter “read-only” vẫn có thể làm nhiều việc
+### 5.1. "Read-only" getters can still do a lot
 
 ```java
-// PSEUDOCODE: ví dụ getter không nên cấp vào context không tin cậy.
+// PSEUDOCODE: example getter that should not enter an untrusted context.
 public String getRiskSummary() {
     return remoteRiskService.query(accountId);
 }
 ```
 
-Biểu thức chỉ đọc `riskSummary` có thể kích hoạt một request mạng hoặc truy vấn tốn tài nguyên. Người viết rule không cần gọi `remoteRiskService.query(...)` trực tiếp.
+An expression merely reading `riskSummary` can trigger a network request or expensive query. The rule author never needs to call `remoteRiskService.query(...)` directly.
 
-Thiết kế tốt hơn:
-- Tầng service **quyết định dữ liệu nào cần tính trước**.
-- Kiểm tra quyền và giới hạn chi phí khi tạo dữ liệu.
-- Đưa vào evaluator một DTO có **getter đơn giản, không side effect** hoặc một cấu trúc value an toàn.
-- Chỉ mở những property thực sự cần cho rule.
+Better design:
+- The service layer **decides beforehand which data to compute**.
+- Check permissions and bound cost while constructing the data.
+- Pass into the evaluator a DTO with **simple, side-effect-free getters** or a safe value structure.
+- Expose only properties genuinely required by the rule.
 
-## 6. Spring SpEL: `StandardEvaluationContext` và `SimpleEvaluationContext`
+## 6. Spring SpEL: `StandardEvaluationContext` and `SimpleEvaluationContext`
 
-**Spring Expression Language (SpEL)** cho phép parse và evaluate biểu thức trong một `EvaluationContext`. Hai môi trường thường gặp có mục đích khác nhau:
+**Spring Expression Language (SpEL)** parses and evaluates expressions within an `EvaluationContext`. Two common environments serve different purposes:
 
-- **`StandardEvaluationContext`:** hỗ trợ hệ tính năng rộng của SpEL, có thể cấu hình property/method/constructor resolvers, type locator, bean resolver, functions... Nó phù hợp với expression đáng tin hoặc những chức năng ứng dụng có review, **không nên dùng mặc định cho source do client viết**.
-- **`SimpleEvaluationContext`:** được thiết kế cho một tập tính năng hạn chế theo mô hình data binding/đọc ghi thuộc tính. Nó **không hỗ trợ** những tính năng như Java type reference, constructor reference hoặc bean reference theo mô hình mặc định; hỗ trợ **instance method invocation chỉ khi được cho phép rõ ràng trong cấu hình builder**, và mức quyền còn phụ thuộc property accessors được chọn.
+- **`StandardEvaluationContext`:** supports SpEL's broad feature set, allowing configuration of property/method/constructor resolvers, type locators, bean resolvers, functions, etc. It fits trusted expressions or reviewed application features and **should not be used by default for client-authored sources**.
+- **`SimpleEvaluationContext`:** designed for a constrained feature set following a data-binding/property-read-write model. It **does not support** features like Java type references, constructor references, or bean references in its default model; **instance method invocation is supported only when explicitly enabled in builder configuration**, and privilege levels also depend on selected property accessors.
 
-Mức hỗ trợ cụ thể và API có thể thay đổi theo phiên bản Spring. Khi triển khai, phải **khóa/kiểm thử đúng phiên bản thư viện đang dùng**. Điều quan trọng là chọn một context có **tập năng lực hẹp**, không chỉ cố xóa một resolver khỏi môi trường vốn được thiết kế cho tính năng đầy đủ.
+Exact support and APIs can vary across Spring versions. When deploying, **pin/test the exact library version in use**. The key is choosing a context with a **narrow capability set**, rather than trying to strip one resolver out of an environment designed for full features.
 
-### 6.1. Ví dụ SpEL với read-only data binding, không bật method invocation
+### 6.1. SpEL example with read-only data binding, method invocation disabled
 
 ```java
 import org.springframework.expression.EvaluationContext;
@@ -213,7 +213,7 @@ public final class TicketRuleEvaluator {
         SimpleEvaluationContext.forReadOnlyDataBinding().build();
 
     public static boolean matches(TicketView view) {
-        // Biểu thức cố định được ứng dụng review.
+        // Fixed expression reviewed by the application.
         Expression rule = PARSER.parseExpression(
             "priority >= 3 and published"
         );
@@ -224,46 +224,46 @@ public final class TicketRuleEvaluator {
 }
 ```
 
-Ở ví dụ:
+In this example:
 
-1. `TicketView` là một view object nhỏ, chỉ có getter thuần dữ liệu.
-2. `forReadOnlyDataBinding()` chọn cơ chế property access phục vụ đọc dữ liệu binding.
-3. **Không gọi `withInstanceMethods()`**: biểu thức không được tự do gọi instance method theo cấu hình `SimpleEvaluationContext` mặc định này.
-4. Source expression được **server cố định**, nên rủi ro từ tác giả rule không đáng tin cũng được loại ở trường hợp minh họa này.
-5. Kết quả được kỳ vọng là `Boolean`; ứng dụng không dùng expression result như đối tượng có quyền hoặc một câu lệnh mới.
+1. `TicketView` is a small view object with data-only getters.
+2. `forReadOnlyDataBinding()` selects property access intended for reading binding data.
+3. **`withInstanceMethods()` is not called**: expressions cannot freely invoke instance methods under this default `SimpleEvaluationContext` config.
+4. The expression source is **server-fixed**, eliminating risks from untrusted rule authors in this illustrative case.
+5. The expected result is `Boolean`; the application never uses the expression result as a privileged object or a new command.
 
-**Chú ý:** điểm 4 là lớp bảo vệ mạnh hơn điểm 3. Một hệ thống cho phép user gửi bất kỳ SpEL expression nào **vẫn cần** giới hạn grammar, dữ liệu, output và tài nguyên ngay cả khi dùng `SimpleEvaluationContext`.
+**Note:** point 4 is a stronger protection than point 3. A system letting users submit arbitrary SpEL expressions **still needs** limits on grammar, data, output, and resources even when using `SimpleEvaluationContext`.
 
-### 6.2. Sai lầm: bật lại lời gọi method vì rule cũ không chạy
+### 6.2. Mistake: re-enabling method calls because a legacy rule failed
 
 ```java
-// CẨN THẬN: mở rộng quyền của expression language.
+// CAREFUL: expands the privileges of the expression language.
 SimpleEvaluationContext context =
     SimpleEvaluationContext.forReadOnlyDataBinding()
         .withInstanceMethods()
         .build();
 ```
 
-API `withInstanceMethods()` là một lựa chọn cho phép instance method invocation trong các phiên bản Spring hỗ trợ nó. Nếu rule đến từ người ít tin cậy, bật lựa chọn này làm ranh giới ngôn ngữ rộng hơn so với cấu hình không có method calls.
+`withInstanceMethods()` is an option permitting instance method invocation in Spring versions that support it. If rules originate from less-trusted sources, enabling this option widens the language boundary compared to a configuration without method calls.
 
-Khi một rule cần phép chuyển chữ hoa, định dạng ngày hay kiểm tra đặc thù, cách an toàn hơn thường là:
+When a rule needs uppercasing, date formatting, or specialized checks, safer approaches are usually:
 
-- Tính giá trị cần thiết ở **tầng service đáng tin cậy** rồi đưa vào DTO, hoặc
-- Bổ sung một toán tử nghiệp vụ cố định trong DSL/AST đã review.
+- Computing the needed value in the **trusted service layer** and putting it in the DTO, or
+- Adding a fixed business operator in a reviewed DSL/AST.
 
-Không mở toàn bộ phương thức của Java objects chỉ vì một chức năng nhỏ cần “format” hoặc “lookup”.
+Never expose all methods of Java objects merely because one small feature needs "format" or "lookup."
 
-### 6.3. Phân biệt cấu hình cho phép đọc property và viết property
+### 6.3. Distinguish read-property vs. write-property configurations
 
-`SimpleEvaluationContext` có những phương thức builder cho các nhu cầu data-binding khác nhau, chẳng hạn read-only. Chọn **read-only** khi rule chỉ có nhiệm vụ đánh giá điều kiện; không cấp quyền ghi thuộc tính nếu không có nhu cầu.
+`SimpleEvaluationContext` provides builder methods for different data-binding needs, such as read-only. Choose **read-only** when rules only evaluate conditions; never grant property-write access unless required.
 
-Tuy nhiên, read-only property access **không phải authorization** và không ngăn mọi side effect nội bộ của getter. Nếu evaluator được cấp một object có getter đọc secret, việc đọc property có thể đã là sai dù biểu thức không gọi method trực tiếp.
+However, read-only property access **is not authorization** and does not stop internal getter side effects. If the evaluator receives an object with a getter that reads a secret, reading the property is already flawed even without direct method calls.
 
-## 7. Test SpEL: kiểm tra lời gọi method thực sự bị từ chối
+## 7. Testing SpEL: verifying method calls are genuinely rejected
 
-Một test tốt không chỉ kiểm tra rule hợp lệ trả `true`. Nó phải có **negative tests** với biểu thức mà hệ thống đã quyết định không hỗ trợ.
+A good test does not only verify that valid rules return `true`. It must include **negative tests** for expressions the system decided not to support.
 
-Giả sử `TicketView` đã được định nghĩa như mục 5, và dùng Spring Test/JUnit Jupiter:
+Assuming `TicketView` is defined as in section 5, using Spring Test/JUnit Jupiter:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -313,54 +313,54 @@ class RestrictedSpelTest {
 }
 ```
 
-Điểm cần chứng minh là **method call/type access không được phép trong cấu hình và phiên bản engine đang triển khai**. Nếu một ví dụ bị chặn ngay lúc parse thay vì lúc evaluate, loại exception cụ thể có thể khác; test thực tế nên bắt **đúng kết quả “bị từ chối”** theo hợp đồng ứng dụng và phiên bản thư viện, không phụ thuộc một thông báo lỗi cố định.
+What must be proved is that **method calls/type access are disallowed in the deployed engine configuration and version**. If a case is rejected at parse time rather than evaluation time, the exact exception class may differ; real tests should catch the **expected "rejected" outcome** per the application contract and library version rather than depending on a fixed error message.
 
-**Không dùng test này để suy ra SpEL chỉ còn phép so sánh và không thể tiêu tốn tài nguyên.** Cấu trúc biểu thức, truy cập thuộc tính/collection, regex và ngữ nghĩa toán tử còn cần một lớp hạn chế riêng.
+**Do not use this test to conclude SpEL only allows comparisons and cannot consume excessive resources.** Expression structure, property/collection access, regexes, and operator semantics still require a separate layer of restrictions.
 
-## 8. Vì sao tắt method invocation vẫn chưa đủ?
+## 8. Why disabling method invocation is still not enough
 
-Một số đường đi khác nhau có thể còn hoạt động trong expression engine:
+Several other paths may remain active in an expression engine:
 
-| Bề mặt | Vì sao vẫn quan trọng? | Cách thu hẹp |
+| Surface | Why does it still matter? | How to narrow |
 | --- | --- | --- |
-| **Property getter** | Một lần đọc thuộc tính có thể gọi Java getter | DTO với getter thuần, không có secret/side effect |
-| **Nested object graph** | Expression đi sâu tới field nhạy cảm | Không truyền entity/request/config/DI container |
-| **Indexing / map keys** | Có thể đọc trường ngoài ý định | Chỉ cấp mapping với key công khai |
-| **Collection selection/projection** | Duyệt lượng dữ liệu lớn hoặc tập khác tenant | Giới hạn collection/DSL, pre-scope dữ liệu |
-| **Operators** | Regex/toán học có thể rất tốn tài nguyên | Allowlist operator và ngân sách |
-| **Functions** | Một function do host đăng ký có thể thao tác dữ liệu | Không đăng ký function tổng quát |
-| **Custom property accessor** | Accessor có thể truy vấn hoặc ghi dữ liệu | Review accessor, hạn chế object và quyền |
-| **Type/constructor references** | Có thể tạo hoặc truy cập loại object ngoài mong muốn | Chọn context ngăn type/constructor |
-| **Bean references** | Có thể tới service có quyền cao | Không cấp bean resolver cho rule ngoài |
-| **Result handling** | Kết quả bị dùng làm HTML, SQL, URL hoặc command | Kiểm tra type và encode tại sink kế tiếp |
-| **Runtime authority** | Engine cùng process với secret/DB credentials | Tách privilege/isolation khi rủi ro cao |
+| **Property getters** | Reading a property can invoke a Java getter | DTO with pure getters, no secrets/side effects |
+| **Nested object graph** | Expressions traverse deep to sensitive fields | Do not pass entities/requests/configs/DI container |
+| **Indexing / map keys** | Can read unintended fields | Supply only mappings with public keys |
+| **Collection selection/projection** | Scans large datasets or cross-tenant sets | Bound collections/DSL, pre-scope data |
+| **Operators** | Regex/math can be very expensive | Operator allowlists and budgets |
+| **Functions** | Host-registered functions can manipulate data | Do not register general-purpose functions |
+| **Custom property accessors** | Accessors may query or write data | Review accessors, restrict objects and permissions |
+| **Type/constructor references** | Can instantiate or reach unwanted object types | Select context blocking types/constructors |
+| **Bean references** | Can reach high-privilege services | Never attach bean resolver for external rules |
+| **Result handling** | Results used in HTML, SQL, URLs, or commands | Check types and encode at downstream sink |
+| **Runtime authority** | Engine shares process with secrets/DB credentials | Separate privileges/isolation when risk is high |
 
-Không nên viết một phép kiểm tra kiểu “không thấy dấu ngoặc tròn thì biểu thức an toàn”. Lời gọi method tường minh chỉ là **một kiểu syntax** trong hệ tính năng lớn hơn.
+Never write a check like "if there are no parentheses, the expression is safe." Explicit method calls are just **one syntactic form** in a larger feature system.
 
-### 8.1. Property navigation và secrets
+### 8.1. Property navigation and secrets
 
-Ví dụ một ứng dụng để `root` là đối tượng `request` hoặc `appConfig`. Biểu thức có thể đọc thuộc tính hoặc map keys mà template/engine cho phép, ngay cả khi method calls trực tiếp bị chặn. Kết quả có thể là cookie, thông tin khách hàng, token, hoặc cấu hình chưa nên xuất.
+For instance, an application sets `root` to the `request` or `appConfig` object. Expressions can read properties or map keys allowed by the template/engine even with direct method calls blocked. Results could be cookies, customer info, tokens, or unexposed configuration.
 
-**Giảm khả năng tiếp cận đối tượng nguy hiểm** là biện pháp mạnh hơn chỉ cố chặn từng biểu thức nghi vấn. Không đưa `request`, `session`, `config`, `secretManager` hoặc `repository` vào context của rule do client quyết định.
+**Reducing access to dangerous objects** is stronger than trying to block suspicious expressions individually. Never place `request`, `session`, `config`, `secretManager`, or `repository` in the context of client-decided rules.
 
-### 8.2. Property resolution có thể gọi code
+### 8.2. Property resolution can invoke code
 
-Ví dụ `invoice.total` có thể được resolve bằng một getter tính toán thuần. Nhưng nếu entity có lazy loading, getter có thể truy vấn database hoặc nạp quan hệ dữ liệu nhạy cảm. Dù biểu thức không có dấu `()`, việc đánh giá vẫn có thể làm CPU/IO và lấy dữ liệu mới.
+For example, `invoice.total` might be resolved by a pure computed getter. Yet if an entity uses lazy loading, a getter can query the database or load sensitive relationships. Even without `()`, evaluation can perform CPU/IO and pull new data.
 
-Tốt hơn là tạo **snapshot/view dữ liệu đã được truy xuất dưới quyền thích hợp**, rồi evaluate trên snapshot đó.
+Better to construct a **data snapshot/view already fetched under proper permissions**, then evaluate against that snapshot.
 
-### 8.3. Biểu thức có thể làm thay đổi logic mà không gọi method
+### 8.3. Expressions can alter logic without calling methods
 
-Một rule nhập bởi tenant có thể chỉ dùng hằng số và toán tử để trả `true` trong mọi trường hợp. Điều đó không phải sandbox escape, nhưng có thể phá nghiệp vụ nếu server dùng boolean ấy làm **quyết định cấp quyền, duyệt thanh toán hoặc bỏ qua bước kiểm tra**.
+A tenant-entered rule might use only constants and operators to return `true` in every case. That is not a sandbox escape, yet it can break business logic if the server uses that boolean to make **authorization decisions, approve payments, or skip checks**.
 
-**Không giao quyết định authorization trọng yếu cho biểu thức do chủ thể hưởng lợi tự sửa.** Khi cho người dùng cấu hình rule nghiệp vụ, phải tách rõ **quyền cấu hình** và **giới hạn mà rule được phép quyết định**.
+**Never delegate critical authorization decisions to expressions editable by the beneficiary.** When letting users configure business rules, separate **configuration privileges** from **the bounds the rule may decide**.
 
-## 9. Chặn method invocation bằng blacklist chuỗi là thiết kế yếu
+## 9. Blocking method invocation via string blacklists is weak design
 
-Một số code thử từ chối expression chứa dấu chấm, cặp ngoặc hoặc một vài tên method:
+Some code tries to reject expressions containing dots, parentheses, or specific method names:
 
 ```java
-// KHÔNG NÊN: blacklist cú pháp thay cho parser/policy.
+// AVOID: syntax blacklist instead of parser/policy.
 if (rule.contains("getClass")
         || rule.contains("Runtime")
         || rule.contains("exec")) {
@@ -368,24 +368,24 @@ if (rule.contains("getClass")
 }
 ```
 
-Cách này dễ mắc lỗi vì:
+This fails easily because:
 
-- Ngữ pháp engine có thể biểu diễn nhiều loại thao tác mà blacklist không xét.
-- Một method nguy hiểm có thể mang tên hoàn toàn khác.
-- Toán tử và property access vẫn có thể gây lộ dữ liệu/DoS.
-- Các biến thể viết hoa, escape, nối chuỗi và cách parser normalize có thể khác.
-- Khi nâng cấp engine, cú pháp mới có thể không nằm trong danh sách cũ.
-- Blacklist thường từ chối nhầm biểu thức hợp lệ mà vẫn bỏ sót ngữ nghĩa nguy hiểm.
+- Engine grammar can express many operations the blacklist omits.
+- A dangerous method can have an entirely different name.
+- Operators and property access can still cause data exposure/DoS.
+- Case variants, escaping, string concatenation, and parser normalization may differ.
+- After engine upgrades, new syntax may bypass old lists.
+- Blacklists frequently reject valid expressions while missing dangerous semantics.
 
-**Phương pháp đáng tin hơn** là chọn **một tập cú pháp được phép**: chỉ chấp nhận những expression nodes, trường và operator mà nghiệp vụ công bố; từ chối phần còn lại theo kiểu fail-closed.
+**A more reliable approach** is choosing **a permitted syntax set**: accept only expression nodes, fields, and operators published by the business logic; reject everything else fail-closed.
 
-Một expression không có method invocation vẫn có thể không được phép về nghiệp vụ. Vì vậy cần **method restriction + syntax allowlist + data scope + authorization**.
+An expression without method invocation can still be disallowed by business rules. Hence you need **method restriction + syntax allowlist + data scope + authorization**.
 
-## 10. Lựa chọn mạnh hơn: không nhận expression source, nhận DTO có kiểu
+## 10. Stronger option: reject expression sources, accept typed DTOs
 
-Nếu chức năng chỉ cho lọc ticket theo mức độ ưu tiên, không có lý do để cho client viết một ngôn ngữ biểu thức.
+If a feature only filters tickets by priority level, there is no reason to let clients write an expression language.
 
-Thay vì:
+Instead of:
 
 ```json
 {
@@ -393,7 +393,7 @@ Thay vì:
 }
 ```
 
-hãy nhận hợp đồng tường minh:
+accept an explicit contract:
 
 ```json
 {
@@ -403,16 +403,16 @@ hãy nhận hợp đồng tường minh:
 }
 ```
 
-Server kiểm tra:
-- `field` phải đúng `priority`.
-- `operator` phải nằm trong `eq`, `gte`, `lte`.
-- `value` phải là number nguyên trong miền được hỗ trợ.
-- Client không được gửi Java method, bean, function, type hoặc biểu thức tự do.
-- Ngữ nghĩa của bộ lọc nằm trong code server, không phụ thuộc cú pháp của một engine.
+The server validates:
+- `field` must be exactly `priority`.
+- `operator` must be in `eq`, `gte`, `lte`.
+- `value` must be an integer within the supported range.
+- Clients cannot submit Java methods, beans, functions, types, or free-form expressions.
+- Filter semantics reside in server code, independent of any engine's syntax.
 
-### 10.1. Ví dụ Java: quy tắc nghiệp vụ hoàn toàn không có method invocation
+### 10.1. Java example: business rule completely free of method invocation
 
-Mã sau minh họa một rule object sau bước parse/validate HTTP:
+The code below illustrates a rule object after HTTP parsing/validation:
 
 ```java
 public record PriorityRule(
@@ -448,41 +448,41 @@ public final class PriorityRules {
 }
 ```
 
-Ví dụ dùng Java hỗ trợ record và switch expression (chẳng hạn Java 17). **Không có expression parser ở sink này**; client chỉ chọn ba mã nghiệp vụ. Lời gọi `ticket.getPriority()` tồn tại **trong code server cố định**, không phải một method mà client được phép chọn/call. Đây là khác biệt quan trọng: **chặn method invocation của tác giả rule** không có nghĩa ứng dụng phải ngừng gọi mọi method trong code đã review.
+The example uses Java supporting records and switch expressions (e.g., Java 17). **There is no expression parser at this sink**; the client chooses only three business codes. The `ticket.getPriority()` call exists **in fixed server code**, not as a method the client can select/call. This is a key distinction: **blocking method invocation by rule authors** does not mean the application stops calling methods in reviewed code.
 
-### 10.2. Runtime validation vẫn bắt buộc
+### 10.2. Runtime validation remains mandatory
 
-Type `PriorityRule` không chứng minh JSON từ HTTP hợp lệ. Cần một adapter nhận JSON dưới dạng dữ liệu không tin cậy, xác thực:
+The `PriorityRule` type does not guarantee HTTP JSON is valid. An adapter treating JSON as untrusted data must verify:
 
-1. Object chỉ có ba key đã công bố.
-2. `field` và `operator` là string đúng enum, không phải array/object/null.
-3. `value` là số nguyên, không vượt miền và không bị ép kiểu tùy tiện.
-4. Giới hạn request size, độ sâu parse và số điều kiện.
-5. Không dùng spread/merge toàn payload vào một object evaluator có quyền.
-6. Không lấy `tenantId`, role hoặc authorization flags từ rule JSON.
+1. Object contains only the three published keys.
+2. `field` and `operator` are strings matching enums, not arrays/objects/nulls.
+3. `value` is an integer within bounds and not arbitrarily coerced.
+4. Request size, parse depth, and condition count limits.
+5. Never spread/merge the full payload into a privileged evaluator object.
+6. Never take `tenantId`, roles, or authorization flags from rule JSON.
 
-Nếu một ứng dụng có thư viện JSON Schema/Jakarta Bean Validation, có thể dùng chúng để cưỡng chế hợp đồng tại runtime. Điều quan trọng là **validation thực sự được chạy** và builder chỉ tiêu thụ dữ liệu đã xác minh.
+If an application uses JSON Schema/Jakarta Bean Validation, they can enforce contracts at runtime. What matters is that **validation actually runs** and builders consume only verified data.
 
-### 10.3. Tại sao DTO hẹp khác method blocking?
+### 10.3. Why does a narrow DTO differ from method blocking?
 
-| Lựa chọn | Biểu thức do client viết? | Những gì cần bảo vệ thêm |
+| Option | Client writes expressions? | What else needs protection? |
 | --- | --- | --- |
-| **DTO + code evaluator** | Không | Runtime schema, dữ liệu/authorization, quota |
-| **AST/DSL riêng có allowlist** | Có, nhưng grammar hẹp | Parser/AST, các toán tử, độ sâu, data scope |
-| **Expression engine hạn chế** | Có | Context, method/function/type/property access, giới hạn thực thi |
-| **Expression engine đầy đủ** | Có | Rủi ro lớn nhất khi user không đáng tin; cần kiến trúc khác |
+| **DTO + code evaluator** | No | Runtime schema, data/authorization, quotas |
+| **Custom AST/DSL with allowlist** | Yes, narrow grammar | Parser/AST, operators, depth, data scope |
+| **Restricted expression engine** | Yes | Context, method/function/type/property access, execution bounds |
+| **Full expression engine** | Yes | Highest risk when users are untrusted; needs different architecture |
 
-Với một vài phép toán so sánh, **DTO + code evaluator** thường là điểm khởi đầu dễ kiểm tra hơn việc phải duy trì một sandbox phức tạp.
+For a few comparison operations, **DTO + code evaluator** is usually an easier starting point to verify than maintaining a complex sandbox.
 
-## 11. Nếu buộc phải hỗ trợ expression: định nghĩa ngôn ngữ con
+## 11. If expressions must be supported: define a sub-language
 
-Một số sản phẩm thực sự cần điều kiện phức tạp hơn, chẳng hạn:
+Some products genuinely require richer conditions, such as:
 
 ```text
 priority >= 3 and published == true
 ```
 
-Thay vì mở mọi tính năng engine, hãy công bố grammar:
+Instead of opening all engine features, publish the grammar:
 
 ```text
 Allowed fields:
@@ -495,7 +495,7 @@ Allowed comparisons:
 
 Allowed boolean composition:
   and
-  (optional) or, với số nhánh tối đa
+  (optional) or, with max branch count
 
 Disallowed:
   method calls, function calls, constructors,
@@ -504,7 +504,7 @@ Disallowed:
   regex, scripts, assignments, custom class lookup
 ```
 
-Một AST có thể chứa những node như:
+An AST can contain nodes like:
 
 ```json
 {
@@ -526,42 +526,42 @@ Một AST có thể chứa những node như:
 }
 ```
 
-Hãy giới hạn:
-- Số node tổng cộng, độ sâu AST, số nhánh Boolean.
-- Field và operator theo kiểu dữ liệu.
-- Kích thước number/string và collection.
-- Kết quả boolean hoặc kiểu đã công bố.
-- Thời gian evaluate và số item được duyệt.
-- Không có callable hoặc object có side effect.
+Constrain:
+- Total node count, AST depth, Boolean branch count.
+- Fields and operators per data type.
+- Number/string sizes and collections.
+- Result as boolean or published type.
+- Evaluation time and scanned item count.
+- No callables or side-effecting objects.
 
-AST này là **định dạng dữ liệu do API định nghĩa**, không phải AST của SpEL được client gửi vào để engine tin trực tiếp. Một interpreter nhỏ chỉ đi qua những node biết trước giúp **không có method invocation theo thiết kế**, thay vì phải chặn nó sau khi parse một ngôn ngữ mạnh.
+This AST is an **API-defined data format**, not a SpEL AST sent by clients directly into a trusted engine. A small interpreter walking known nodes makes **method invocation nonexistent by design**, rather than trying to block it after parsing a powerful language.
 
-## 12. Nếu phải dùng AST của engine: kiểm tra đúng grammar và quyền
+## 12. If an engine's AST must be used: verify exact grammar and permissions
 
-Một số expression engine có API hiển thị AST hoặc hỗ trợ callback đánh giá node. Khi đó có thể cân nhắc **kiểm tra cấu trúc AST** trước evaluation, nhưng không nên giả định “chỉ cần tìm tên class `MethodReference` là đủ”.
+Some expression engines provide APIs exposing the AST or supporting node-evaluation callbacks. You can then consider **inspecting AST structure** before evaluation, yet never assume "just looking for a `MethodReference` class name is enough."
 
-Một chính sách AST cần:
+An AST policy requires:
 
-1. **Allowlist loại node**, thay vì chỉ chặn một loại method call.
-2. Chỉ cho field đơn thuộc schema, không tùy ý chuỗi nested properties.
-3. Chỉ cho phép literal với kiểu/độ lớn đã xác định.
-4. Chặn function, constructor, type/bean reference, assignment, regex hoặc collection projection nếu không có nhu cầu.
-5. Giới hạn node count/depth và các thao tác lặp.
-6. Kiểm tra parser/AST theo **phiên bản engine cụ thể**: nội bộ parser có thể thay đổi.
-7. Cưỡng chế lại bằng restricted evaluation context, không chỉ dựa vào pass AST.
-8. Bảo đảm code sử dụng **chính biểu thức đã kiểm tra**, không parse input lại dưới cấu hình khác.
+1. **Allowlisting node types**, rather than only blocking one kind of method call.
+2. Allowing only single schema fields, never arbitrary nested property chains.
+3. Allowing only literals with defined types/magnitudes.
+4. Blocking functions, constructors, type/bean references, assignments, regexes, or collection projections when unneeded.
+5. Bounding node count/depth and iterative operations.
+6. Testing parser/AST on the **specific engine version**: parser internals can change.
+7. Enforcing again via a restricted evaluation context, not relying solely on the AST pass.
+8. Ensuring code uses the **exact inspected expression**, never re-parsing input under another configuration.
 
-Nếu API AST của engine không được hỗ trợ ổn định, việc viết **DSL parser riêng** cho nhu cầu hẹp có thể là phương án ít rủi ro hơn.
+If the engine's AST API lacks stability guarantees, writing a **dedicated DSL parser** for narrow requirements may be lower risk.
 
-### 12.1. Không dùng regex để “parse” một expression language mạnh
+### 12.1. Do not use regex to "parse" a powerful expression language
 
-Một blacklist `.method(` hoặc một regex không cho ngoặc tròn không mô tả được grammar của SpEL/OGNL/MVEL hay các ngôn ngữ tương tự. Nếu grammar quá phức tạp để có thể giải thích và chứng minh, đó là dấu hiệu API **đang mở quá nhiều khả năng** so với nhu cầu.
+A `.method(` blacklist or a regex forbidding parentheses cannot capture the grammar of SpEL/OGNL/MVEL or similar languages. If a grammar is too complex to explain and prove, that is a sign the API **exposes far too many capabilities** for the requirement.
 
-## 13. Function invocation và helper cũng phải được kiểm soát
+## 13. Function invocations and helpers must also be controlled
 
-Cấm direct instance method calls mà vẫn cho các function đã đăng ký thực hiện I/O có thể tạo ra lỗ hổng cùng bản chất.
+Blocking direct instance method calls while letting registered functions perform I/O creates a vulnerability of the same essence.
 
-Ví dụ một rule environment có helper:
+For example, a rule environment has helpers:
 
 ```text
 fetchCustomer(customerId)
@@ -570,25 +570,25 @@ lookupConfig(key)
 sendNotification(address, content)
 ```
 
-Nếu rule có thể gọi những hàm này theo tham số bất kỳ, người viết expression có thể truy cập dữ liệu ngoài phạm vi hoặc tạo side effect mà không cần chạm Java method trực tiếp.
+If rules can call these functions with arbitrary arguments, expression authors can access out-of-scope data or cause side effects without touching Java methods directly.
 
-Bảo vệ:
+Defenses:
 
-- **Không đăng ký function** nếu chức năng rule không cần.
-- Nếu có function thuần tính toán, giới hạn input/output và chi phí.
-- Với function chạm dữ liệu, kiểm tra principal, tenant, action và resource trên **mỗi lần gọi**.
-- Không truyền repository/secret manager/API client vào root object.
-- Tắt bean/type/constructor resolution không cần thiết.
-- Giới hạn số function invocations, recursion và kết quả.
+- **Do not register functions** if rule features do not need them.
+- For pure computational functions, cap inputs/outputs and cost.
+- For functions touching data, check principal, tenant, action, and resource on **every invocation**.
+- Never put repositories/secret managers/API clients on the root object.
+- Disable unneeded bean/type/constructor resolution.
+- Cap function invocation counts, recursion, and results.
 
-**Một helper được phép không đồng nghĩa mọi lời gọi của nó được phép.** Một sandbox expression không tự hiểu người dùng có quyền duyệt, hoàn tiền hay đọc hồ sơ nào.
+**An allowed helper does not mean every call to it is allowed.** An expression sandbox does not inherently know which approvals, refunds, or records a user is authorized to access.
 
-## 14. Không truyền object graph đặc quyền vào evaluation context
+## 14. Do not pass privileged object graphs into evaluation contexts
 
-Một lỗi thiết kế phổ biến là để root object trỏ tới toàn bộ domain model hoặc request:
+A common design mistake is pointing the root object to the entire domain model or request:
 
 ```java
-// KHÔNG NÊN cho rule không tin cậy nhìn thấy object graph này.
+// AVOID exposing this object graph to untrusted rules.
 Map<String, Object> contextData = Map.of(
     "request", request,
     "session", session,
@@ -597,14 +597,14 @@ Map<String, Object> contextData = Map.of(
 );
 ```
 
-Rủi ro:
-- `request` hoặc `session` có thể có token, cookie, header và thông tin không cần.
-- `accountEntity` có thể có relationship/lazy loading tới dữ liệu riêng.
-- `config` có thể chứa credential, URL nội bộ hoặc các object service.
-- Getter và custom accessor có thể có side effects.
-- Nếu sau này thêm field mới, biểu thức có thể nhìn thấy field ấy mà không có review.
+Risks:
+- `request` or `session` may hold tokens, cookies, headers, and unnecessary details.
+- `accountEntity` may have relationships/lazy loading to private data.
+- `config` may contain credentials, internal URLs, or service objects.
+- Getters and custom accessors can trigger side effects.
+- If new fields are added later, expressions may see them without review.
 
-Thay bằng **value object** chỉ có trường cần evaluate:
+Replace with a **value object** containing only evaluated fields:
 
 ```java
 public final class TicketView {
@@ -621,199 +621,199 @@ public final class TicketView {
 }
 ```
 
-Nếu nhiều tenant cùng có rule, data view còn phải được tạo **sau** khi service đã xác thực và áp dụng quyền truy cập đối tượng. Một DTO đơn giản nhưng chứa dữ liệu của tenant khác vẫn sai authorization.
+If multiple tenants define rules, the data view must also be created **after** the service authenticates and enforces object access rights. A simple DTO containing another tenant's data is still an authorization failure.
 
-### 14.1. Getter nên là pure operation
+### 14.1. Getters should be pure operations
 
-Một view object phục vụ expression engine lý tưởng:
-- Có kiểu và tập property cố định.
-- Không giữ reference tới service, database session, file, socket hoặc secret manager.
-- Getter thuần lấy dữ liệu đã có, không gọi I/O hoặc thay đổi trạng thái.
-- Không tự lộ toàn bộ entity qua `getRaw()`, `getConfig()` hoặc property tương tự.
-- Không có thuộc tính nhạy cảm được thêm ngầm từ inheritance.
-- Được review khi thay đổi schema.
+An ideal view object for an expression engine:
+- Has fixed types and property set.
+- Holds no references to services, database sessions, files, sockets, or secret managers.
+- Pure getters read already populated data without I/O or state mutation.
+- Does not expose full entities via `getRaw()`, `getConfig()`, or similar properties.
+- Does not inherit sensitive properties implicitly.
+- Is reviewed whenever its schema changes.
 
-**Lỗi expression injection và rò rỉ dữ liệu có thể phát sinh chỉ vì “đưa một object tiện lợi vào context”**, không nhất thiết vì code engine bị viết sai.
+**Expression injection and data leaks can arise simply from "putting a convenient object in context,"** not necessarily from buggy engine code.
 
-## 15. Phân quyền: rule không được tự cấp phép cho hành động nhạy cảm
+## 15. Authorization: rules must not self-grant permission for sensitive actions
 
-Giả sử một người dùng có thể viết điều kiện giảm giá, nhưng hệ thống dùng cùng boolean result để quyết định **quyền phê duyệt thanh toán**. Dù rule không thể gọi method, tác giả có thể viết biểu thức luôn đúng, phá rào chắn nghiệp vụ.
+Suppose a user can write discount conditions, yet the system uses the same boolean result to decide **payment approval authority**. Even without calling methods, the author can write an expression that always evaluates to true, bypassing business guardrails.
 
-Phải phân tách:
+Separate:
 
-1. **Rule dùng để diễn đạt lựa chọn nghiệp vụ được ủy quyền** (ví dụ sắp xếp ticket, lọc mục đã được xem).
-2. **Authorization policy** do server sở hữu, dựa vào danh tính, action, resource và context đáng tin.
-3. **Guardrails** về mức giảm giá, số tiền, đối tượng nhận và trạng thái giao dịch không được do cùng tác giả rule tự bỏ.
-4. **Audit và phê duyệt** khi người quản trị cấu hình các rule có ảnh hưởng tài chính/an toàn.
+1. **Rules express authorized business choices** (e.g., sorting tickets, filtering already viewable items).
+2. **Authorization policies** owned by the server, based on trusted identity, action, resource, and context.
+3. **Guardrails** on discount amounts, sums, recipients, and transaction states cannot be overridden by the rule author.
+4. **Audit and approval** when admins configure rules with financial/safety impact.
 
-Ví dụ policy đúng hướng:
+Good policy example:
 
 ```text
-Rule khách hàng cấu hình:
+Customer-configured rule:
   priority >= 3
 
 Server authorization:
-  User có quyền đọc những ticket được lọc?
-  Rule thuộc tenant nào?
-  Có được thay đổi cấu hình rule này không?
+  Can the user read the filtered tickets?
+  Which tenant owns the rule?
+  Is editing this rule config permitted?
 
 Server business limits:
-  Không tiết lộ ticket ngoài quyền.
-  Không cho rule quyết định quyền truy cập dữ liệu khác tenant.
-  Không cho rule gọi hành động gửi tiền/xóa tài khoản.
+  Never disclose unauthorized tickets.
+  Never let rules decide cross-tenant data access.
+  Never let rules invoke money-transfer/account-deletion actions.
 ```
 
-**Disable method invocation giới hạn syntax và khả năng thực thi, không xác định một quyết định nghiệp vụ có hợp pháp hay không.**
+**Disabling method invocation restricts syntax and execution capabilities; it does not determine whether a business decision is legitimate.**
 
-## 16. Các engine khác: đừng suy ra tính năng bảo mật từ tên chung
+## 16. Other engines: do not infer security features from generic names
 
-### 16.1. Spring EL trong security và template
+### 16.1. Spring EL in security and templates
 
-SpEL xuất hiện ở nhiều hệ sinh thái Spring, bao gồm cơ chế authorization expression hoặc nơi binding dữ liệu. **Expression được viết bởi developer** trong annotation/cấu hình khác với **expression text đến từ client**.
+SpEL appears across Spring ecosystems, including authorization expressions and data-binding points. **Developer-written expressions** in annotations/configs differ from **client-supplied expression text**.
 
-Một annotation bảo mật có expression source cố định đã được review không đồng nghĩa API nên cho client sửa expression và dùng cùng context quyền cao. Nếu cho đối tác định nghĩa rule, hãy dùng DSL riêng hoặc evaluation context hẹp theo phiên bản Spring đang dùng.
+A security annotation with a fixed reviewed expression does not mean an API should let clients edit expressions under the same high-privilege context. If partners must define rules, use a separate DSL or a narrow evaluation context per your Spring version.
 
 ### 16.2. Apache Commons JEXL
 
-JEXL là một expression/script engine có cơ chế cấu hình feature và quyền introspection trong những phiên bản nhất định. Khi xử lý expression không đáng tin, cần đánh giá:
-- Cho phép method call, constructor và class reference hay không?
-- Những object/namespace/function nào được expose?
-- Quyền introspection có giới hạn ở những kiểu được duyệt không?
-- AST, loop, script statement và assignment có bị hạn chế không?
-- Cấu hình đã test với **chính phiên bản thư viện** chưa?
+JEXL is an expression/script engine offering configurable feature and introspection permissions in certain versions. When handling untrusted expressions, check:
+- Are method calls, constructors, and class references permitted?
+- Which objects/namespaces/functions are exposed?
+- Are introspection rights restricted to approved types?
+- Are ASTs, loops, script statements, and assignments constrained?
+- Has the configuration been tested on the **exact library version**?
 
-Không mặc định một cờ chỉ tắt method call sẽ chặn mọi truy cập property, namespace function hoặc tính toán nặng.
+Do not assume a single flag disabling method calls blocks all property accesses, namespace functions, or heavy computations.
 
-### 16.3. OGNL và MVEL
+### 16.3. OGNL and MVEL
 
-OGNL và MVEL có những khả năng biểu thức riêng, có thể truy cập thuộc tính, phương thức hoặc các dạng thực thi phức tạp tùy phiên bản/cấu hình. Một số framework dùng chúng trong binding, rule hoặc template.
+OGNL and MVEL have their own expression capabilities that can access properties, methods, or complex execution forms depending on version/config. Some frameworks use them in binding, rules, or templates.
 
-Khi source từ user:
-- Không trao toàn bộ domain model hoặc object framework.
-- Không dựa vào blacklist method name/class name.
-- Chọn chế độ đánh giá hẹp, introspection policy và class/member access phù hợp nếu engine cung cấp.
-- Ưu tiên một DSL riêng khi chỉ cần phép so sánh/lọc.
-- Kiểm tra thực tế các cơ chế traversal, function, constructor, reflection và output.
+When source comes from users:
+- Never hand over the full domain model or framework objects.
+- Never rely on method/class name blacklists.
+- Choose narrow evaluation modes, introspection policies, and class/member access restrictions if provided by the engine.
+- Prefer a custom DSL when only comparisons/filters are needed.
+- Test actual traversal, function, constructor, reflection, and output mechanisms.
 
-**Không có API “disable method invocation” phổ quát cho mọi expression engine**. Lệnh/cờ cấu hình phải theo phiên bản và điểm sử dụng thực tế, không sao chép tùy tiện từ SpEL.
+**There is no universal "disable method invocation" API across all expression engines.** Configuration calls/flags must match the actual version and usage site, never copied blindly from SpEL.
 
-### 16.4. JSP EL, template engine và `eval`
+### 16.4. JSP EL, template engines, and `eval`
 
-Một engine có tên “Expression Language” không mặc nhiên chỉ cho phép đọc property. Một số runtime hỗ trợ gọi method hoặc function. Nếu nội dung expression do client viết được đưa thẳng tới API evaluate, cần threat model tương tự.
+An engine named "Expression Language" does not default to read-only property access. Some runtimes support invoking methods or functions. If client-written expression content reaches an evaluate API directly, a similar threat model applies.
 
-Với JavaScript `eval`/`new Function` hoặc Python `eval`, không nên xem việc xóa một số global là tương đương cấu hình expression engine an toàn. Những runtime đó được thiết kế để thực thi ngôn ngữ lập trình rộng; với điều kiện nghiệp vụ nhỏ, dùng parser/DSL riêng.
+For JavaScript `eval`/`new Function` or Python `eval`, removing a few globals must not be equated with safely configuring an expression engine. Those runtimes are built to execute broad programming languages; for small business conditions, use a dedicated parser/DSL.
 
-## 17. Expression injection khác SQL injection và template injection ở đâu?
+## 17. How does expression injection differ from SQL injection and template injection?
 
-Cả ba cùng có mẫu **dữ liệu thành cú pháp**, nhưng bộ diễn giải và phòng vệ cụ thể khác nhau.
+All three share the **data becomes syntax** pattern, yet their interpreters and concrete defenses differ.
 
-| Sink | Dữ liệu bị hiểu thành gì? | Phòng vệ trọng tâm |
+| Sink | What is data interpreted as? | Core defense |
 | --- | --- | --- |
-| **Expression engine** | Property, operator, method/function/type/bean call | Cấu trúc/grammar hẹp, disable methods, context tối thiểu |
-| **SQL query** | SQL statement/operator/identifier | Prepared statements cho giá trị, allowlist cấu trúc |
-| **NoSQL query object** | Operator/filter/pipeline | Runtime schema và typed query builder |
-| **Template source** | Biến, biểu thức, vòng lặp hoặc gọi helper | Template cố định, binding dữ liệu, context tối thiểu |
-| **OS command** | Shell syntax hoặc CLI options | Không qua shell, argument list, option allowlist |
-| **LDAP/XPath** | Filter hoặc path expression | Escaping/binding theo parser, selector allowlist |
-| **HTML/JavaScript** | Markup/script source | Output encoding và DOM APIs phù hợp |
-| **LLM/prompt workflow** | Chỉ thị trong nội dung chưa tin cậy | Phân cấp tin cậy, tool authorization bằng code |
+| **Expression engine** | Property, operator, method/function/type/bean call | Narrow structure/grammar, disable methods, minimal context |
+| **SQL query** | SQL statement/operator/identifier | Prepared statements for values, structural allowlists |
+| **NoSQL query object** | Operator/filter/pipeline | Runtime schema and typed query builders |
+| **Template source** | Variables, expressions, loops, or helper calls | Fixed templates, data binding, minimal context |
+| **OS command** | Shell syntax or CLI options | Avoid shell, argument lists, option allowlists |
+| **LDAP/XPath** | Filter or path expression | Parser-specific escaping/binding, selector allowlists |
+| **HTML/JavaScript** | Markup/script source | Appropriate output encoding and DOM APIs |
+| **LLM/prompt workflow** | Instructions inside untrusted content | Trust hierarchy, code-enforced tool authorization |
 
-**Không dùng HTML escaping để “sanitize” SpEL** hoặc SQL parameterization để giải quyết method invocation. Dùng đúng biện pháp tại **expression evaluation sink**. Nếu kết quả expression sau đó được đưa vào HTML, SQL, shell hoặc prompt/tool, phải bảo vệ tại sink kế tiếp.
+**Do not use HTML escaping to "sanitize" SpEL** or SQL parameterization to fix method invocation. Apply the proper control at the **expression evaluation sink**. If expression results subsequently flow into HTML, SQL, shells, or prompts/tools, protect the downstream sink too.
 
-## 18. Expression nguồn từ database vẫn là dữ liệu không tin cậy
+## 18. Expressions sourced from databases remain untrusted data
 
-Một luồng phổ biến:
+A common flow:
 
 ```text
-Bước 1: Tenant admin lưu "ruleExpression" vào database.
-Bước 2: Worker nền đọc bản ghi rule.
-Bước 3: Worker evaluate rule với entity và context của server.
-Bước 4: Kết quả quyết định tạo email, xuất dữ liệu hoặc cập nhật trạng thái.
+Step 1: Tenant admin saves "ruleExpression" in the database.
+Step 2: Background worker reads the rule record.
+Step 3: Worker evaluates rule with server entities and context.
+Step 4: Result decides whether to send emails, export data, or update state.
 ```
 
-Việc lưu rule bằng prepared statement không biến expression source thành code đáng tin. Nếu user có quyền sửa rule tại bước 1, worker phải tiếp tục xem nó là **untrusted expression** khi đánh giá ở bước 3.
+Saving a rule via a prepared statement does not convert expression source into trusted code. If users can edit rules in step 1, the worker must continue treating them as **untrusted expressions** during step 3 evaluation.
 
-Biện pháp:
-- Lưu **schema/version của DSL hoặc AST** thay vì source của một ngôn ngữ mạnh khi có thể.
-- Kiểm tra quyền người sửa/đăng rule.
-- Validate lại và biên dịch bằng restricted engine khi worker sử dụng.
-- Không truyền credential, request object, repository hay tài khoản DB quản trị cho expression context.
-- Ràng buộc kết quả bởi authorization nghiệp vụ của worker.
-- Giới hạn thời gian, độ sâu, số phép toán và số job.
-- Audit lịch sử sửa rule và quyền phê duyệt khi rule ảnh hưởng tài chính.
+Measures:
+- Store **DSL/AST schema and version** instead of source in a powerful language whenever possible.
+- Check permissions of users editing/publishing rules.
+- Revalidate and compile using a restricted engine when the worker runs.
+- Never pass credentials, request objects, repositories, or admin DB accounts into the expression context.
+- Constrain outcomes by the worker's business authorization.
+- Bound duration, depth, operation count, and job count.
+- Audit rule edit history and approval rights when rules carry financial impact.
 
-**Second-order expression injection** thường không gây hậu quả khi dữ liệu được lưu, mà khi một context quyền cao hơn đọc nó và evaluate sau này.
+**Second-order expression injection** typically triggers impact not when data is stored, but later when a higher-privilege context reads and evaluates it.
 
-## 19. Regex, độ phức tạp và denial of service
+## 19. Regex, complexity, and denial of service
 
-Cấm method call vẫn có thể để lại toán tử regex, phép chọn trên collection hoặc biểu thức logic quá lớn. Một biểu thức không chứa lời gọi hàm vẫn có thể gây **tiêu thụ tài nguyên đáng kể**.
+Banning method calls can still leave regex operators, collection projections, or oversized logic expressions exposed. An expression without any function calls can still cause **significant resource consumption**.
 
-Ví dụ một ngôn ngữ cho phép:
+For example, a language allowing:
 
 ```text
 name matches 'some-pattern'
 ```
 
-Nếu pattern được client tự đặt, regex engine có thể phải xử lý pattern hoặc dữ liệu phức tạp. Với một số pattern và engine, chi phí match rất lớn. Đây là **semantic/resource risk** khác với direct method invocation.
+If clients specify the pattern, the regex engine may process complex patterns or inputs. With certain patterns and engines, matching cost is huge. This is a **semantic/resource risk** distinct from direct method invocation.
 
-Cần:
-- Chỉ cho regex khi nghiệp vụ cần; nếu chỉ cần tìm literal, dùng toán tử literal phù hợp.
-- Giới hạn pattern length, những tính năng được phép và độ dài dữ liệu đem match.
-- Giới hạn expression nodes, độ sâu và số lần evaluate.
-- Có timeout hoặc ngân sách thực thi thực sự; không giả định mọi regex engine có thể bị ngắt giữa chừng.
-- Áp dụng rate limits/quota theo principal.
-- Test trên dữ liệu có kích thước đại diện.
-- Cân nhắc engine biểu thức và regex có cơ chế giới hạn/độ phức tạp phù hợp nếu bắt buộc hỗ trợ.
+Required:
+- Enable regex only when business logic demands it; for literal matching, use literal operators.
+- Cap pattern length, permitted features, and length of matched data.
+- Bound expression nodes, depth, and evaluation counts.
+- Enforce real timeouts or execution budgets; do not assume every regex engine can be interrupted mid-match.
+- Apply per-principal rate limits/quotas.
+- Test against representative data sizes.
+- Consider expression and regex engines with suitable complexity bounds if support is mandatory.
 
-### 19.1. Không coi `length <= 256` là giới hạn đủ mạnh
+### 19.1. Do not treat `length <= 256` as a sufficient limit
 
-Giới hạn số ký tự giúp giảm input khổng lồ, nhưng một chuỗi ngắn vẫn có thể tạo AST sâu, chứa toán tử mạnh hoặc kích hoạt getter I/O. Cần **giới hạn cấu trúc và ngữ nghĩa**, không chỉ số byte/character.
+Character limits curb huge inputs, yet a short string can still produce a deep AST, use powerful operators, or trigger getter I/O. You need **structural and semantic limits**, not byte/character counts alone.
 
-### 19.2. Kết quả expression cũng phải có hợp đồng
+### 19.2. Expression results must also follow a contract
 
-Một evaluator dùng để quyết định Boolean nên từ chối hoặc xử lý rõ ràng kết quả `null`, string, object hoặc tập dữ liệu. Không serialize trực tiếp toàn bộ object do expression trả ra cho client, vì nó có thể chứa dữ liệu ngoài ý định.
+An evaluator used for Boolean decisions must reject or explicitly handle `null`, string, object, or dataset outputs. Never serialize an entire object returned by an expression directly to the client, as it may hold unintended data.
 
-## 20. Sandboxing và cô lập runtime: lớp phòng vệ cuối, không phải lời giải chính
+## 20. Sandboxing and runtime isolation: last line of defense, not primary solution
 
-Trong vài nền tảng, việc chạy expression do người ngoài kiểm soát là tính năng không thể bỏ. Khi đó có thể cân nhắc:
-- Chạy evaluation trên worker riêng với quyền OS tối thiểu.
-- Không cấp environment secrets hoặc credentials không cần.
-- File system read-only/isolated và network deny theo mặc định.
-- Không cho engine gọi bean/service đặc quyền.
-- Giới hạn CPU, memory, thread/process, timeout và output.
-- Cập nhật runtime/engine và review những cơ chế extension/custom resolver.
-- Cô lập job/tenant, dọn trạng thái giữa các lần đánh giá.
+On certain platforms, running externally controlled expressions is an unremovable feature. In such cases consider:
+- Running evaluation on a dedicated worker with minimal OS privileges.
+- Withholding unneeded environment secrets or credentials.
+- Read-only/isolated filesystem and default-deny network.
+- Preventing the engine from calling privileged beans/services.
+- Bounding CPU, memory, threads/processes, timeouts, and output.
+- Updating runtime/engine and reviewing extensions/custom resolvers.
+- Isolating jobs/tenants and clearing state between evaluations.
 
-**Sandbox không tuyệt đối.** Một rule dù bị cấm gọi method trực tiếp vẫn có thể lạm dụng dữ liệu đã được cấp, chọn điều kiện sai nghiệp vụ hoặc tiêu thụ tài nguyên. Ngược lại, nếu root context không có secret và chỉ chứa DTO thuần, phạm vi tác động được giảm đáng kể mà không cần một lớp “chặn tên method” mong manh.
+**Sandboxes are not absolute.** A rule blocked from direct method calls can still abuse granted data, choose flawed business conditions, or consume resources. Conversely, when the root context holds no secrets and only pure DTOs, impact drops dramatically without a fragile "block method names" layer.
 
-## 21. Kiểm thử có hệ thống: hợp lệ, bị chặn và ranh giới quyền
+## 21. Systematic testing: allowed, blocked, and privilege boundaries
 
-### 21.1. Ma trận kiểm thử
+### 21.1. Test matrix
 
-| Tình huống | Thuộc tính cần chứng minh | Kỳ vọng |
+| Scenario | Property to prove | Expected |
 | --- | --- | --- |
-| `priority >= 3 and published` | Property read và logic | Chấp nhận, trả Boolean |
-| `toString()` | Explicit instance method invocation | Bị từ chối trong context giới hạn |
-| `getPriority()` | Getter gọi tường minh | Bị từ chối, khác với đọc `priority` |
-| `T(java.lang.String)` | Type reference | Không được hỗ trợ trong restricted context |
-| `new java.util.Date()` | Constructor reference | Không được hỗ trợ |
-| `@someBean` | Bean reference | Không resolve bean cho untrusted rule |
-| Function do host đăng ký | Host capability | Không có function ngoài tập cho phép |
-| Property trỏ tới secret | Data minimization | Không có trong root view/context |
-| Property getter gọi DB | I/O side effects | Không đưa getter này vào view |
-| Map key nội bộ | Object graph | Không được truy cập qua DTO |
-| Rule trả string thay Boolean | Result type | Bị từ chối/không chấp nhận |
-| Rule có regex phức tạp | Availability | Bị giới hạn hoặc không hỗ trợ |
-| Rule quá dài/sâu | Resource budget | Từ chối trước evaluation |
-| Rule tenant A đọc object tenant B | Authorization | Không truy cập dữ liệu B |
-| Tenant sửa rule phê duyệt riêng | Business authorization | Không tự cấp quyền phê duyệt |
-| Rule được nạp từ DB | Second-order injection | Áp dụng cùng chính sách runtime |
-| Engine nâng phiên bản | Security regression | Tests quyền và parser chạy lại |
-| Expression output đưa vào HTML | Output sink | Escape theo ngữ cảnh |
-| Người dùng gây nhiều job | Quota | Giới hạn concurrency/chi phí |
-| Log lỗi evaluation | Information leakage | Không ghi secret/full context |
+| `priority >= 3 and published` | Property read and logic | Accepted, returns Boolean |
+| `toString()` | Explicit instance method invocation | Rejected in restricted context |
+| `getPriority()` | Explicit getter call | Rejected, unlike reading `priority` |
+| `T(java.lang.String)` | Type reference | Unsupported in restricted context |
+| `new java.util.Date()` | Constructor reference | Unsupported |
+| `@someBean` | Bean reference | No bean resolved for untrusted rules |
+| Host-registered function | Host capability | No functions outside allowed set |
+| Property pointing to secret | Data minimization | Absent from root view/context |
+| Property getter querying DB | I/O side effects | Getter excluded from view |
+| Internal map key | Object graph | Inaccessible through DTO |
+| Rule returns string instead of Boolean | Result type | Rejected/unaccepted |
+| Rule with complex regex | Availability | Bounded or unsupported |
+| Oversized/over-deep rule | Resource budget | Rejected before evaluation |
+| Tenant A rule reads tenant B object | Authorization | No access to B's data |
+| Tenant edits own approval rule | Business authorization | Cannot self-grant approval rights |
+| Rule loaded from DB | Second-order injection | Same runtime policy enforced |
+| Engine version upgrade | Security regression | Permission and parser tests re-run |
+| Expression output sent to HTML | Output sink | Contextually escaped |
+| User spawns many jobs | Quotas | Concurrency/cost limited |
+| Evaluation error logs | Information leakage | No secrets/full context logged |
 
-### 21.2. Unit test cho evaluator DTO không có expression engine
+### 21.2. Unit test for DTO evaluator without an expression engine
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -864,44 +864,44 @@ class PriorityRulesTest {
 }
 ```
 
-Test này cho thấy các lựa chọn của client chỉ có thể kích hoạt **những nhánh code cố định**. Nó vẫn chưa test parse JSON và quyền dữ liệu của người dùng; cần bổ sung ở tầng HTTP/service.
+This test shows client selections can trigger **only fixed code branches**. It does not yet test JSON parsing or user data permissions; supplement those at the HTTP/service layers.
 
-### 21.3. Integration test SpEL trong môi trường thực
+### 21.3. SpEL integration tests in a real environment
 
-Kiểm tra:
-1. Engine sử dụng **`SimpleEvaluationContext` không bật instance methods** ở đúng callsite.
-2. Một đường code khác không chuyển sang `StandardEvaluationContext` khi retry/cache/fallback.
-3. Không có bean resolver hoặc function/hàm tùy biến được cấp ngoài chính sách.
-4. Property access chỉ nhìn thấy view DTO đã allowlist.
-5. Getter không I/O, không lazy-load dữ liệu nhạy cảm, không có side effects.
-6. Các biểu thức bị cấm không trả kết quả hoặc dữ liệu nhạy cảm.
-7. DTO sai tenant không được đưa vào evaluator; nếu đưa nhầm, service không phát hành kết quả trái quyền.
-8. Rule lưu từ DB đi qua cùng validator/DSL/version policy.
-9. Giới hạn độ sâu, số phần tử, CPU/timeout và output thực sự được cưỡng chế.
-10. Logs, error response và trace không in raw object graph hoặc secret.
+Verify:
+1. Engine uses **`SimpleEvaluationContext` without instance methods enabled** at the exact callsite.
+2. No other code path falls back to `StandardEvaluationContext` on retry/cache/fallback.
+3. No bean resolvers or custom functions/helpers are granted outside policy.
+4. Property access sees only the allowlisted view DTO.
+5. Getters perform no I/O, no lazy loading of sensitive data, and no side effects.
+6. Disallowed expressions return no results or sensitive data.
+7. Wrong-tenant DTOs never enter the evaluator; if accidentally passed, the service emits no unauthorized result.
+8. Rules loaded from DB pass through the same validator/DSL/version policy.
+9. Depth, element count, CPU/timeout, and output limits are genuinely enforced.
+10. Logs, error responses, and traces never print raw object graphs or secrets.
 
-Nếu thư viện không expose trực tiếp danh sách method resolvers một cách có thể kiểm chứng, **negative tests trên engine thật** là tối thiểu để chứng minh cấu hình hoạt động như mong muốn. Test từ phiên bản/framework khác không thay thế test trong bản đang chạy.
+If the library does not directly expose a verifiable list of method resolvers, **negative tests against the real engine** are the minimum needed to prove the configuration works as intended. Tests from other versions/frameworks do not substitute for tests on the running version.
 
 ### 21.4. Fuzz/property-based testing
 
-Sinh những biểu thức có:
-- Chuỗi property navigation dài.
+Generate expressions containing:
+- Long property navigation chains.
 - Indexing, map keys, nested collections.
-- Dạng viết giống method/function call.
+- Method/function call syntax variants.
 - Type/constructor/bean syntax.
-- Regex và toán tử lặp.
-- Hằng số số rất lớn hoặc chuỗi dài.
-- Ký tự Unicode, khoảng trắng và biểu thức sai cú pháp.
-- Tham chiếu field không có trong schema.
+- Regexes and repeated operators.
+- Very large numeric constants or long strings.
+- Unicode characters, whitespace, and malformed expressions.
+- References to fields absent from the schema.
 
-Thuộc tính cần chứng minh: **một expression hoặc bị từ chối bởi grammar/context, hoặc chỉ đọc giá trị đã allowlist và trả kết quả kiểu hợp đồng trong ngân sách**. Không fuzz trong môi trường production hoặc với quyền dữ liệu thật.
+Property to prove: **an expression is either rejected by grammar/context, or reads only allowlisted values and returns a contract-typed result within budget**. Never fuzz in production or against real data permissions.
 
-## 22. Tình huống vận dụng: nền tảng rule giảm giá nhiều tenant
+## 22. Applied scenario: multi-tenant discount rule platform
 
-Một hệ thống bán hàng cho từng cửa hàng cấu hình điều kiện giảm giá theo tổng đơn, nhóm khách và trạng thái đơn. Thiết kế ban đầu:
+A retail system lets each store configure discount conditions based on order total, customer segment, and order status. Initial design:
 
 ```java
-// KHÔNG NÊN: biểu thức từ tenant chạy cùng context với domain object.
+// AVOID: tenant expression runs with context holding domain objects.
 String rule = database.loadRule(storeId);
 
 StandardEvaluationContext context =
@@ -913,74 +913,74 @@ Boolean eligible = parser.parseExpression(rule)
     .getValue(context, Boolean.class);
 ```
 
-Các rủi ro:
+Risks:
 
-- Tenant có thể tạo expression mạnh hơn điều kiện giá trị đơn thuần.
-- Context có entity, quan hệ, method và service giàu quyền.
-- Rule có thể đọc dữ liệu hoặc gọi hành động mà chức năng giảm giá không cần.
-- Quyền sửa rule và quyền được giảm giá có thể bị gộp.
-- Worker chạy rule sau đó với quyền DB cao hơn người tạo rule.
-- Nếu rule tốn tài nguyên, nhiều đơn hàng có thể bị chậm.
+- Tenants can craft expressions stronger than simple value conditions.
+- Context contains entities, relationships, methods, and privileged services.
+- Rules can read data or trigger actions unrelated to discounts.
+- Permission to edit rules and permission to receive discounts could be conflated.
+- Workers run rules later with higher DB privileges than the rule creator.
+- Expensive rules can slow down many orders.
 
-**Thiết kế phù hợp hơn:**
+**Better design:**
 
-1. **Hợp đồng rule:** tenant chọn `minTotal`, `customerSegment` và `orderStatus` qua JSON schema, không nhận SpEL source tự do.
-2. **Runtime validation:** số tiền/mã phân khúc/enum trạng thái đúng miền và kích thước.
-3. **Dữ liệu ít quyền:** tạo `DiscountRuleView` gồm tổng tiền, currency và segment đã tính từ đơn hàng của đúng tenant.
-4. **Evaluator hẹp:** code server hoặc DSL/AST chỉ có phép so sánh cần thiết; không có method/function/bean reference.
-5. **Giới hạn nghiệp vụ:** mức giảm tối đa, budget, sản phẩm áp dụng, số lần dùng do server cưỡng chế.
-6. **Authorization:** chỉ store admin có quyền mới được sửa rule, không sửa rule của tenant khác.
-7. **Lifecycle:** version, duyệt thay đổi quan trọng, lưu dấu người sửa và kiểm tra policy khi worker áp dụng.
-8. **Tài nguyên:** giới hạn số rule mỗi đơn, phép so sánh, deadline và retry.
-9. **Output:** chỉ dùng kết quả Boolean theo hợp đồng, không trả root object hoặc dữ liệu nội bộ.
-10. **Testing:** các trường hợp “always true”, nhập rule bất hợp lệ, nhiều tenant, trường nhạy cảm, kết quả và khả năng thực thi vượt quyền.
+1. **Rule contract:** tenants select `minTotal`, `customerSegment`, and `orderStatus` via a JSON schema, never submitting free-form SpEL source.
+2. **Runtime validation:** monetary values/segment codes/status enums match valid ranges and sizes.
+3. **Low-privilege data:** create `DiscountRuleView` with precomputed total, currency, and segment from the right tenant's order.
+4. **Narrow evaluator:** server code or a DSL/AST supporting only required comparisons; no method/function/bean references.
+5. **Business limits:** max discount, budgets, eligible products, and usage counts enforced server-side.
+6. **Authorization:** only authorized store admins can edit rules, never editing another tenant's rules.
+7. **Lifecycle:** versioning, approval for major changes, author audit trail, and policy rechecks when workers apply rules.
+8. **Resources:** cap rules per order, comparisons, deadlines, and retries.
+9. **Output:** consume only contract-typed Boolean results, never returning root objects or internal data.
+10. **Testing:** test "always true" cases, invalid rules, multi-tenancy, sensitive fields, outputs, and out-of-scope execution attempts.
 
-Nếu sản phẩm thật sự cần cú pháp biểu thức cho người dùng nâng cao, hãy kiểm soát **cả tập cú pháp lẫn evaluation context**. Việc chỉ gọi `withInstanceMethods(false)` theo một API giả định không phải giải pháp: phải dùng **cấu hình thật của phiên bản engine**, và test nó cùng dữ liệu/view/host environment thực tế.
+If the product genuinely requires expression syntax for power users, control **both the syntax set and the evaluation context**. Calling a hypothetical `withInstanceMethods(false)` API is not a fix: use the **actual configuration of the engine version**, and test it with real data/views/host environment.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao `priority` có thể đọc được nhưng `getPriority()` vẫn nên bị chặn?
-2. Một getter gọi database có phải “không thực thi method” chỉ vì expression không chứa dấu ngoặc không?
-3. `SimpleEvaluationContext` khác `StandardEvaluationContext` như thế nào về mục đích và phạm vi?
-4. Vì sao không nên bật `withInstanceMethods()` cho source expression do tenant quản lý?
-5. Nếu một rule chỉ có toán tử logic nhưng luôn trả `true`, rủi ro nào thuộc **business authorization**?
-6. Vì sao một biểu thức lấy từ database vẫn cần được xem là untrusted source?
-7. Một function do host đăng ký có thể gây tác động gì dù direct Java method calls đã bị chặn?
-8. Nếu chỉ cần lọc priority, tại sao DTO + switch thường rõ ràng hơn triển khai một sandbox SpEL?
-9. Một biểu thức không có method call có thể làm DoS qua những con đường nào?
-10. Làm sao chứng minh phiên bản engine đang dùng thực sự từ chối method/type/bean access?
+1. Why should `priority` be readable while `getPriority()` remains blocked?
+2. Is a getter that queries a database "method-free" merely because the expression has no parentheses?
+3. How do `SimpleEvaluationContext` and `StandardEvaluationContext` differ in purpose and scope?
+4. Why should `withInstanceMethods()` not be enabled for tenant-managed expression sources?
+5. If a rule uses only logical operators yet always returns `true`, what **business authorization** risk exists?
+6. Why must an expression loaded from a database still be treated as an untrusted source?
+7. What impact can a host-registered function cause even with direct Java method calls disabled?
+8. When only priority filtering is needed, why is DTO + switch clearer than deploying a SpEL sandbox?
+9. Through which paths can a method-free expression cause DoS?
+10. How do you prove the active engine version genuinely denies method/type/bean access?
 
-## 23. Checklist code review: Disable method invocation
+## 23. Code review checklist: Disable method invocation
 
-Trước khi triển khai expression engine nhận source ngoài, hãy kiểm tra:
+Before deploying an expression engine accepting external source, verify:
 
-1. **Ai có quyền viết expression source?** Developer, người dùng, tenant admin, webhook hay dữ liệu lưu trong DB?
-2. **Có thể loại bỏ expression source bằng DTO/DSL nghiệp vụ không?**
-3. **Engine và phiên bản chính xác là gì?** Những tính năng method/function/type/bean/constructor được cấu hình ra sao?
-4. **Direct instance method invocation đã bị chặn thật chưa?** Có negative tests không?
-5. **Custom method resolvers, extension functions hoặc namespace helpers** có còn cấp quyền ngoài ý định không?
-6. **Property accessors** có thể gọi getters/lazy loading/remote I/O không?
-7. **Root context** có chỉ là DTO thuần dữ liệu, không chứa request/session/config/repository/secret không?
-8. **Nested properties/map keys** có thể mở dữ liệu ngoài schema không?
-9. **AST/grammar** có allowlist node/field/operator, không chỉ blacklist method name không?
-10. **Regex, projection, collection traversal, numeric constants** có giới hạn chi phí không?
-11. **Result type** có được kiểm tra trước khi dùng trong nghiệp vụ không?
-12. **Authorization** có được server quyết định tách khỏi rule do người hưởng lợi sửa không?
-13. **Stored rules** có version, ownership, audit và được validate lại khi thực thi không?
-14. **Runtime** có quyền OS/DB/network/secrets tối thiểu không?
-15. **Timeout, CPU, memory, concurrency và output** có giới hạn được cưỡng chế không?
-16. **Error/logging** có tránh in toàn bộ expression context hoặc dữ liệu nhạy cảm không?
-17. **Kết quả expression** có đi vào HTML, SQL, shell, template hay workflow LLM cần bảo vệ tiếp không?
-18. **Nâng cấp framework/engine** có chạy lại regression tests về method access và type/bean/function resolution không?
+1. **Who can write expression source?** Developers, users, tenant admins, webhooks, or DB-stored data?
+2. **Can expression source be eliminated via business DTOs/DSLs?**
+3. **What are the exact engine and version?** How are method/function/type/bean/constructor features configured?
+4. **Is direct instance method invocation truly blocked?** Are negative tests present?
+5. **Do custom method resolvers, extension functions, or namespace helpers** still grant unintended privileges?
+6. **Can property accessors** trigger getters/lazy loading/remote I/O?
+7. **Is the root context** strictly a data-only DTO without requests/sessions/configs/repositories/secrets?
+8. **Can nested properties/map keys** expose out-of-schema data?
+9. **Does the AST/grammar** allowlist nodes/fields/operators rather than only blacklisting method names?
+10. **Are regexes, projections, collection traversals, and numeric constants** cost-bounded?
+11. **Is the result type** verified before business use?
+12. **Is authorization** decided by the server separately from rules editable by beneficiaries?
+13. **Do stored rules** have versions, ownership, audits, and runtime revalidation?
+14. **Does the runtime** hold minimal OS/DB/network/secret privileges?
+15. **Are timeouts, CPU, memory, concurrency, and output** bounds enforced?
+16. **Do error/logging paths** avoid printing full expression contexts or sensitive data?
+17. **Do expression results** flow into HTML, SQL, shells, templates, or LLM workflows needing downstream protection?
+18. **Do framework/engine upgrades** re-run regression tests for method access and type/bean/function resolution?
 
-**Một dòng cấu hình “disable method invocation” là cần thiết trong nhiều thiết kế, nhưng chỉ có ý nghĩa khi đi cùng một context tối thiểu và một ngôn ngữ được kiểm soát.**
+**A single configuration line to "disable method invocation" is necessary in many designs, yet meaningful only alongside a minimal context and a controlled language.**
 
-## 24. Tổng kết
+## 24. Summary
 
-**Disable method invocation** nhằm ngăn người viết biểu thức tự do gọi phương thức trên object có trong môi trường evaluate. Với Spring SpEL, cách tiếp cận phù hợp cho nhu cầu đọc dữ liệu đơn giản có thể dùng **`SimpleEvaluationContext.forReadOnlyDataBinding().build()`** mà **không bật `withInstanceMethods()`**, đồng thời sử dụng **view DTO chỉ có những thuộc tính công khai cần thiết**.
+**Disabling method invocation** aims to stop expression authors from freely invoking methods on objects in the evaluation environment. With Spring SpEL, a suitable approach for simple data reads can use **`SimpleEvaluationContext.forReadOnlyDataBinding().build()`** without enabling **`withInstanceMethods()`**, paired with a **view DTO exposing only needed public properties**.
 
-Tuy vậy, **property read có thể gọi getter bên trong runtime**; những biểu thức không chứa method call vẫn có thể truy cập dữ liệu ngoài phạm vi, tiêu thụ tài nguyên hoặc tạo kết quả sai nghiệp vụ. Vì thế, chặn method calls **không thay thế** allowlist grammar/AST, quyền dữ liệu, giới hạn tài nguyên, quyền runtime và output encoding.
+Nevertheless, **property reads can invoke getters inside the runtime**; expressions without method calls can still reach out-of-scope data, consume resources, or yield wrong business results. Therefore, blocking method calls **does not replace** grammar/AST allowlists, data permissions, resource bounds, runtime privileges, and output encoding.
 
-Khi nghiệp vụ chỉ cần một số điều kiện so sánh, ưu tiên **DTO/DSL có schema và evaluator do code server sở hữu**, không cần tiếp nhận source code expression mạnh. Nếu phải nhận expression, hãy ràng buộc **ai được viết rule**, **nó có thể đọc gì**, **nó có thể gọi gì** và **nó có thể quyết định hành động nào**, rồi kiểm thử cả trường hợp được phép lẫn bị từ chối.
+When business logic only needs comparison conditions, prefer **schema-backed DTOs/DSLs and server-owned code evaluators**, avoiding powerful expression source code. If expressions must be accepted, constrain **who can write rules**, **what they can read**, **what they can invoke**, and **which actions they can decide**, testing both permitted and rejected cases.
 
-Câu hỏi review quan trọng nhất: **“Biểu thức này chỉ có thể đánh giá những giá trị đã cho phép, hay thông qua method, property, function, type hoặc host API nó vẫn có thể thực hiện nhiều hơn chức năng nghiệp vụ cần?”**
+The most important review question: **"Can this expression evaluate only approved values, or can it still do more than business logic requires via methods, properties, functions, types, or host APIs?"**

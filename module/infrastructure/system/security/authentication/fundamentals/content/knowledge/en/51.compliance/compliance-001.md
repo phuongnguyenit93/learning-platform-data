@@ -1,547 +1,547 @@
-# Authentication control — Kiểm soát xác thực và bằng chứng tuân thủ
- 
-> **Chương:** Compliance  
-> **Chủ đề:** Authentication control
+# Authentication control — Authentication controls and compliance evidence
 
-**Authentication control** là tập hợp chính sách, quy trình, công nghệ và bằng chứng kiểm soát nhằm bảo đảm chỉ chủ thể phù hợp mới có thể chứng minh danh tính và thiết lập quyền truy cập vào hệ thống. Trong bối cảnh compliance, tổ chức cần chứng minh rằng các cơ chế xác thực được thiết kế phù hợp với rủi ro, được triển khai nhất quán, được vận hành liên tục và có thể kiểm tra độc lập.
+> **Chapter:** Compliance  
+> **Topic:** Authentication control
 
-Authentication control không chỉ là bật MFA hoặc đặt quy tắc password. Phạm vi bao gồm vòng đời danh tính và credential, enrollment, login, step-up, federation, session, recovery, privileged access, service identity, revocation, monitoring và xử lý ngoại lệ. Một control có thể được viết rất tốt trên tài liệu nhưng vẫn không hiệu quả nếu tài khoản dùng chung tồn tại, recovery bypass yếu, session không bị thu hồi hoặc bằng chứng vận hành không được lưu.
+**Authentication control** is the set of policies, processes, technologies, and control evidence that ensure only an appropriate principal can prove its identity and establish access to a system. In a compliance context, an organization needs to demonstrate that authentication mechanisms are designed appropriately for risk, deployed consistently, operated continuously, and independently testable.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, giúp người học hiểu nguyên lý xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, identity linking và account recovery. Trọng tâm compliance là chuyển yêu cầu kiểm soát thành control objective có thể kiểm chứng, gắn owner và phạm vi, thu thập evidence an toàn, đánh giá design/operating effectiveness và xử lý gap có trách nhiệm.
+Authentication control is not just enabling MFA or setting password rules. Its scope covers the identity and credential lifecycle, enrollment, login, step-up, federation, session, recovery, privileged access, service identity, revocation, monitoring, and exception handling. A control may be very well written on paper yet still be ineffective if shared accounts exist, recovery has a weak bypass, sessions are not revoked, or operational evidence is not retained.
 
-## 1. Kết quả học tập
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, helping learners understand identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. The compliance focus is on turning control requirements into verifiable control objectives, assigning owners and scope, collecting evidence safely, evaluating design/operating effectiveness, and addressing gaps responsibly.
 
-Sau bài học, người học có thể:
+## 1. Learning outcomes
 
-1. Giải thích authentication control và phân biệt authentication, authorization, identity governance và compliance evidence.
-2. Xây dựng control objective, control activity, owner, scope, frequency và evidence.
-3. Ánh xạ yêu cầu xác thực vào framework/standard phù hợp mà không nhầm mapping với chứng nhận tuân thủ.
-4. Đánh giá password, MFA, passkey, certificate, federation, session và recovery theo rủi ro.
-5. Thiết kế kiểm soát riêng cho privileged account, workforce, customer và workload identity.
-6. Kiểm tra enrollment, account lifecycle, access review, revocation và exception management.
-7. Phân biệt design effectiveness và operating effectiveness.
-8. Thu thập evidence có nguồn gốc, timestamp, scope và integrity mà không lưu secret.
-9. Thiết kế test of control, sampling, walkthrough và remediation tracking.
-10. Tránh các anti-pattern như shared account, MFA bypass, stale access, recovery yếu và evidence chỉ mang tính hình thức.
+After this lesson, learners can:
 
-## 2. Authentication control trong hệ thống quản trị
+1. Explain authentication control and distinguish between authentication, authorization, identity governance, and compliance evidence.
+2. Construct a control objective, control activity, owner, scope, frequency, and evidence.
+3. Map authentication requirements to appropriate frameworks/standards without confusing mapping with compliance certification.
+4. Evaluate passwords, MFA, passkeys, certificates, federation, sessions, and recovery according to risk.
+5. Design dedicated controls for privileged accounts, workforce, customer, and workload identities.
+6. Verify enrollment, account lifecycle, access reviews, revocation, and exception management.
+7. Distinguish between design effectiveness and operating effectiveness.
+8. Collect evidence with provenance, timestamps, scope, and integrity without storing secrets.
+9. Design tests of control, sampling, walkthroughs, and remediation tracking.
+10. Avoid anti-patterns such as shared accounts, MFA bypasses, stale access, weak recovery, and purely formal evidence.
 
-Authentication trả lời câu hỏi chủ thể chứng minh quyền kiểm soát credential như thế nào. Authorization quyết định chủ thể được làm gì trên resource. Identity governance quản lý việc tạo, thay đổi, xem xét và chấm dứt danh tính/quyền. Compliance đánh giá các hoạt động đó có đáp ứng tiêu chí và được chứng minh bằng evidence hay không.
+## 2. Authentication control in governance systems
 
-| Khái niệm | Câu hỏi | Ví dụ kiểm soát |
+Authentication answers the question of how a principal proves control over a credential. Authorization decides what a principal is allowed to do on a resource. Identity governance manages the creation, modification, review, and termination of identities/permissions. Compliance evaluates whether those activities meet criteria and are proven by evidence.
+
+| Concept | Question | Control example |
 | --- | --- | --- |
-| Authentication | Ai đang chứng minh danh tính? | MFA, passkey, certificate |
-| Authorization | Chủ thể được làm gì? | Role, permission, resource policy |
-| Identity governance | Ai được cấp và giữ account/quyền? | Joiner-mover-leaver, access review |
-| Session management | Quyền truy cập đã xác thực tồn tại bao lâu? | TTL, rotation, revocation |
-| Compliance | Control có đáp ứng tiêu chí và vận hành hiệu quả? | Policy, test, evidence, audit trail |
+| Authentication | Who is proving identity? | MFA, passkey, certificate |
+| Authorization | What is the principal allowed to do? | Role, permission, resource policy |
+| Identity governance | Who is granted and allowed to retain an account/permissions? | Joiner-mover-leaver, access review |
+| Session management | How long does authenticated access persist? | TTL, rotation, revocation |
+| Compliance | Does the control meet criteria and operate effectively? | Policy, test, evidence, audit trail |
 
-Một tổ chức không thể chứng minh kiểm soát xác thực chỉ bằng ảnh chụp màn hình trang cấu hình MFA. Cần chứng minh policy áp dụng cho đúng population, account thực tế được bảo vệ, ngoại lệ được phê duyệt, recovery không bypass và việc vận hành được giám sát.
+An organization cannot prove authentication controls solely with a screenshot of an MFA configuration page. It must prove that the policy applies to the right population, accounts are actually protected, exceptions are approved, recovery does not bypass the control, and operations are monitored.
 
-## 3. Từ yêu cầu compliance đến control objective
+## 3. From compliance requirements to control objectives
 
-Yêu cầu trong luật, hợp đồng, framework hoặc chính sách nội bộ thường được viết ở mức mục tiêu. Tổ chức cần chuyển chúng thành hoạt động có thể quan sát và kiểm tra.
+Requirements in laws, contracts, frameworks, or internal policies are often written at an objective level. Organizations must translate them into observable and testable activities.
 
-### 3.1. Cấu trúc một control
+### 3.1. Structure of a control
 
-Một control description tốt nên xác định:
+A good control description should define:
 
-- **Control ID:** mã duy nhất;
-- **Objective:** kết quả bảo mật cần đạt;
-- **Risk addressed:** rủi ro nếu không có control;
-- **Scope:** hệ thống, tenant, user population, environment và account class;
-- **Owner:** người chịu trách nhiệm thiết kế/vận hành;
-- **Operator:** nhóm thực hiện hoạt động;
-- **Frequency/trigger:** định kỳ hoặc theo sự kiện;
-- **Procedure:** các bước thực hiện;
-- **Evidence:** bằng chứng được tạo;
-- **Exception path:** cách phê duyệt và theo dõi ngoại lệ;
-- **Test procedure:** cách kiểm tra design và operation;
-- **Retention:** thời hạn lưu evidence theo policy.
+- **Control ID:** unique identifier;
+- **Objective:** security outcome to be achieved;
+- **Risk addressed:** risk if the control is absent;
+- **Scope:** systems, tenants, user population, environments, and account classes;
+- **Owner:** person accountable for design/operation;
+- **Operator:** team performing the activity;
+- **Frequency/trigger:** periodic or event-driven;
+- **Procedure:** execution steps;
+- **Evidence:** evidence generated;
+- **Exception path:** how exceptions are approved and tracked;
+- **Test procedure:** how design and operation are tested;
+- **Retention:** evidence retention period per policy.
 
-### 3.2. Ví dụ control objective
+### 3.2. Example control objective
 
-**Objective:** Tài khoản có quyền truy cập dữ liệu nhạy cảm phải sử dụng phương thức xác thực đáp ứng mức assurance đã được phê duyệt.
+**Objective:** Accounts with access to sensitive data must use an authentication method that meets the approved assurance level.
 
-**Control activity:** IAM service áp dụng policy theo account class và resource sensitivity; privileged account yêu cầu phishing-resistant MFA; việc thêm hoặc gỡ authenticator yêu cầu reauthentication và audit.
+**Control activity:** The IAM service enforces policy by account class and resource sensitivity; privileged accounts require phishing-resistant MFA; adding or removing an authenticator requires reauthentication and auditing.
 
-**Evidence:** Policy version, danh sách account trong scope, trạng thái authenticator đã giảm thiểu dữ liệu, event enrollment, exception approvals và kết quả test định kỳ.
+**Evidence:** Policy version, list of in-scope accounts, data-minimized authenticator status, enrollment events, exception approvals, and periodic test results.
 
-### 3.3. Control phải có thể kiểm chứng
+### 3.3. Controls must be testable
 
-Câu “mọi tài khoản phải an toàn” quá rộng. Cần chuyển thành các mệnh đề có thể kiểm tra, ví dụ:
-- Tài khoản nhân viên đang hoạt động có owner và trạng thái employment phù hợp;
-- Tài khoản đặc quyền được bảo vệ bằng MFA theo policy;
-- Account rời tổ chức bị disable trong SLA;
-- Recovery transaction chỉ dùng một lần;
-- Session bị thu hồi sau sự kiện compromise theo quy trình;
-- Ngoại lệ có approver, lý do và ngày hết hạn.
+A statement like "all accounts must be secure" is too broad. It must be converted into testable propositions, for example:
+- Active workforce accounts have an owner and an appropriate employment status;
+- Privileged accounts are protected by MFA per policy;
+- Departing accounts are disabled within SLA;
+- Recovery transactions are single-use;
+- Sessions are revoked after a compromise event per procedure;
+- Exceptions have an approver, justification, and expiration date.
 
-## 4. Control framework và cách ánh xạ
+## 4. Control frameworks and how to map them
 
-Các framework cung cấp tiêu chí để tổ chức xây dựng hoặc đánh giá control. Không phải framework nào cũng áp dụng cho mọi tổ chức, và một mapping không tự chứng minh compliance.
+Frameworks provide criteria for organizations to build or assess controls. Not every framework applies to every organization, and a mapping does not by itself prove compliance.
 
-| Framework/nguồn yêu cầu | Chủ đề liên quan tới authentication | Cách sử dụng |
+| Framework/requirement source | Authentication-related topics | How to use |
 | --- | --- | --- |
-| NIST SP 800-63 series | Identity proofing, authenticator, federation và lifecycle | Thiết kế assurance và technical requirements |
-| NIST SP 800-53 | Account management, identification/authentication, authenticator management, audit | Xây dựng control catalog và assessment procedure |
-| ISO/IEC 27001:2022 và 27002 | Access control, identity management, authentication information, access rights | ISMS risk treatment và control operation |
-| SOC 2 Trust Services Criteria | Logical access, credential protection, access removal và monitoring | Chứng minh control theo phạm vi engagement |
-| PCI DSS | User identification, authentication, MFA và access control trong môi trường cardholder data | Áp dụng theo scope và phiên bản PCI được đánh giá |
-| CIS Controls/Benchmarks | Account, access, secure configuration và audit | Baseline kỹ thuật và hardening |
-| Quy định bảo vệ dữ liệu/hợp đồng | Bảo vệ account và dữ liệu cá nhân | Xác định nghĩa vụ theo jurisdiction và contract |
+| NIST SP 800-63 series | Identity proofing, authenticators, federation, and lifecycle | Designing assurance and technical requirements |
+| NIST SP 800-53 | Account management, identification/authentication, authenticator management, audit | Building a control catalog and assessment procedures |
+| ISO/IEC 27001:2022 and 27002 | Access control, identity management, authentication information, access rights | ISMS risk treatment and control operation |
+| SOC 2 Trust Services Criteria | Logical access, credential protection, access removal, and monitoring | Demonstrating controls within engagement scope |
+| PCI DSS | User identification, authentication, MFA, and access control in cardholder data environments | Applying per assessed PCI scope and version |
+| CIS Controls/Benchmarks | Accounts, access, secure configuration, and audit | Technical baselines and hardening |
+| Data protection regulations/contracts | Protecting accounts and personal data | Identifying obligations by jurisdiction and contract |
 
-### 4.1. Mapping không đồng nghĩa compliance
+### 4.1. Mapping does not equal compliance
 
-Một control nội bộ có thể hỗ trợ nhiều tiêu chí, nhưng auditor vẫn cần kiểm tra phạm vi, cách triển khai, bằng chứng và thời gian vận hành. Một dòng mapping trong spreadsheet không chứng minh rằng control hoạt động.
+An internal control may support multiple criteria, but an auditor still needs to verify scope, implementation, evidence, and operating period. A mapping row in a spreadsheet does not prove that a control operates.
 
-### 4.2. Xác định phiên bản và phạm vi
+### 4.2. Specifying version and scope
 
-Khi dùng framework, ghi rõ:
-- Tên và phiên bản;
+When using a framework, explicitly record:
+- Name and version;
 - Control/criterion reference;
 - Applicability;
-- Hệ thống/tenant thuộc scope;
-- Shared responsibility với cloud/IdP/vendor;
-- Rationale nếu control không áp dụng;
-- Evidence source và test method.
+- In-scope systems/tenants;
+- Shared responsibility with cloud/IdP/vendors;
+- Rationale if a control is not applicable;
+- Evidence source and test method.
 
-Không trộn yêu cầu từ nhiều phiên bản mà không ghi nguồn. Với tiêu chuẩn có cập nhật, xác nhận phiên bản được hợp đồng, assessor hoặc cơ quan quản lý yêu cầu.
+Do not mix requirements from multiple versions without citing sources. For standards that receive updates, confirm the version required by contracts, assessors, or regulators.
 
-### 4.3. Không tuyên bố chứng nhận thay tổ chức
+### 4.3. Do not claim certification on behalf of an organization
 
-Việc triển khai một số control không tự làm tổ chức “đạt ISO”, “đạt SOC 2” hoặc “đạt PCI”. Chứng nhận/attestation phụ thuộc phạm vi, đánh giá độc lập, thời kỳ, bằng chứng và các tiêu chí khác ngoài authentication.
+Implementing a few controls does not automatically make an organization "ISO-certified," "SOC 2 compliant," or "PCI compliant." Certification/attestation depends on scope, independent assessment, review period, evidence, and criteria beyond authentication.
 
 ## 5. Risk-based control design
 
-Control cần tương xứng với rủi ro. Một tài khoản đọc nội dung công khai không có cùng yêu cầu với tài khoản quản trị hệ thống identity hoặc service account có quyền truy cập dữ liệu hàng loạt.
+Controls must be commensurate with risk. An account reading public content does not have the same requirements as an identity system administrator account or a service account with bulk data access.
 
-### 5.1. Các yếu tố đánh giá
+### 5.1. Assessment factors
 
-- Mức nhạy cảm và giá trị dữ liệu;
-- Quyền và blast radius của account;
-- Khả năng tác động tài chính/vận hành;
-- Threat model và khả năng phishing/credential theft;
-- Loại chủ thể: workforce, customer, partner, workload;
-- Thiết bị và môi trường truy cập;
-- Khả năng recovery và support;
-- Nghĩa vụ pháp lý, hợp đồng và framework;
-- Khả năng giám sát, phát hiện và thu hồi.
+- Data sensitivity and value;
+- Account privileges and blast radius;
+- Potential financial/operational impact;
+- Threat model and likelihood of phishing/credential theft;
+- Principal type: workforce, customer, partner, workload;
+- Access devices and environments;
+- Recovery and support capabilities;
+- Legal, contractual, and framework obligations;
+- Monitoring, detection, and revocation capabilities.
 
-### 5.2. Phân lớp account
+### 5.2. Account classification
 
-| Account class | Ví dụ | Control direction |
+| Account class | Example | Control direction |
 | --- | --- | --- |
-| Workforce standard | Nhân viên thông thường | MFA theo policy, lifecycle và access review |
-| Privileged | Admin, security operator | Phishing-resistant MFA, PAM/JIT, approval, audit |
-| Customer | Học viên, khách hàng | Assurance theo sensitivity và fraud risk |
-| Partner/vendor | Tài khoản bên thứ ba | Federation hoặc account riêng, scope và expiry |
-| Workload/service | API service, worker | Workload identity, short-lived credential, mTLS |
-| Emergency | Break-glass | Credential độc lập, scope hẹp, dual control và review |
+| Workforce standard | Regular employees | Policy-based MFA, lifecycle, and access reviews |
+| Privileged | Admins, security operators | Phishing-resistant MFA, PAM/JIT, approval, audit |
+| Customer | Learners, customers | Assurance aligned with sensitivity and fraud risk |
+| Partner/vendor | Third-party accounts | Federation or dedicated accounts, scope, and expiry |
+| Workload/service | API services, workers | Workload identity, short-lived credentials, mTLS |
+| Emergency | Break-glass | Independent credentials, narrow scope, dual control, and review |
 
-### 5.3. Không dùng một policy cho mọi account
+### 5.3. Do not use one policy for all accounts
 
-Một policy duy nhất có thể quá yếu cho admin hoặc quá cứng cho user ít rủi ro. Policy nên phân loại account và action, nhưng không được tạo ngoại lệ không kiểm soát.
+A single policy may be too weak for admins or too rigid for low-risk users. Policies should classify accounts and actions, while avoiding uncontrolled exceptions.
 
-## 6. Password và authenticator control
+## 6. Password and authenticator controls
 
 ### 6.1. Password storage
 
-Kiểm soát cần xác minh:
-- Password được lưu bằng password hashing/KDF thích hợp, có salt riêng;
-- Không lưu plaintext hoặc reversible encryption khi không có yêu cầu kiến trúc đặc biệt;
-- Có kiểm soát password yếu/bị lộ theo policy;
-- Reset token được bảo vệ và có TTL/one-time use;
-- Không ghi password vào log, trace, analytics hoặc support ticket;
-- Có rate limiting và monitoring cho authentication abuse.
+Controls should verify:
+- Passwords are stored using an appropriate password hashing/KDF scheme with a unique salt;
+- Plaintext or reversible encryption is not stored unless there is a specific architectural requirement;
+- Weak/breached passwords are screened per policy;
+- Reset tokens are protected and have a TTL/one-time use;
+- Passwords are not written to logs, traces, analytics, or support tickets;
+- Rate limiting and monitoring are in place for authentication abuse.
 
 ### 6.2. Password policy
 
-Policy cần dựa trên tiêu chuẩn được tổ chức chọn và threat model. Tránh áp dụng quy tắc thay đổi password định kỳ vô điều kiện nếu không có căn cứ; ưu tiên độ dài, password screening, MFA, phát hiện compromise và reset khi có dấu hiệu cần thiết. Không tuyên bố một cấu hình cụ thể là bắt buộc cho mọi framework.
+Policies should be based on the organization's chosen standard and threat model. Avoid imposing unconditional periodic password rotation rules without justification; prioritize length, password screening, MFA, compromise detection, and resets when indicators warrant. Do not claim a specific configuration is mandatory across all frameworks.
 
 ### 6.3. Authenticator lifecycle
 
-Mỗi authenticator cần:
-- Được đăng ký sau proofing phù hợp;
-- Gắn với principal cụ thể;
-- Có trạng thái active/revoked/lost;
-- Có owner hoặc account owner;
-- Có event enrollment và removal;
-- Có quy trình thay thế và revoke;
-- Có review theo risk.
+Each authenticator must:
+- Be enrolled after appropriate proofing;
+- Be bound to a specific principal;
+- Have an active/revoked/lost state;
+- Have an owner or account owner;
+- Have enrollment and removal events;
+- Have replacement and revocation procedures;
+- Be reviewed according to risk.
 
 ### 6.4. Secret management
 
-Credential bí mật phải có quyền truy cập tối thiểu, mã hóa khi lưu/truyền, rotation theo policy và quy trình xử lý compromise. Không đưa secret vào evidence package.
+Secret credentials must have least-privilege access, encryption at rest and in transit, rotation per policy, and compromise-handling procedures. Do not include secrets in evidence packages.
 
-## 7. MFA và phishing-resistant authentication
+## 7. MFA and phishing-resistant authentication
 
-MFA là một control quan trọng nhưng không phải mọi MFA đều có khả năng chống phishing như nhau.
+MFA is an important control, but not all MFA provides the same level of phishing resistance.
 
 ### 7.1. MFA control objective
 
-- Xác định account/action nào bắt buộc MFA;
-- Kiểm tra MFA được enforce server-side;
-- Xác định factor được chấp nhận;
-- Quản lý enrollment và recovery;
-- Ghi nhận bypass/exception;
-- Kiểm thử session sau MFA và step-up;
-- Theo dõi factor removal/replacement.
+- Identify which accounts/actions require MFA;
+- Verify MFA is enforced server-side;
+- Define acceptable factors;
+- Manage enrollment and recovery;
+- Record bypasses/exceptions;
+- Test post-MFA sessions and step-up;
+- Monitor factor removal/replacement.
 
-### 7.2. Phân biệt loại factor
+### 7.2. Distinguishing factor types
 
-SMS OTP, email OTP, TOTP và push thông thường có thể bị phishing hoặc relay. Passkey/WebAuthn và security key có thể chống phishing nhờ ràng buộc RP/origin khi triển khai đúng. Certificate/mTLS có thể bảo vệ service authentication nếu private key, peer identity và channel validation được cấu hình đúng.
+SMS OTP, email OTP, TOTP, and standard push notifications can be phished or relayed. Passkeys/WebAuthn and security keys can resist phishing via RP/origin binding when implemented properly. Certificates/mTLS can protect service authentication if private keys, peer identity, and channel validation are configured properly.
 
-Không đánh dấu một account là phishing-resistant chỉ vì nó có hai yếu tố.
+Do not mark an account as phishing-resistant simply because it has two factors.
 
 ### 7.3. Privileged access
 
-Với admin và thao tác có blast radius lớn, cân nhắc:
+For admins and high-blast-radius operations, consider:
 - Phishing-resistant MFA;
-- Security key dự phòng;
-- Privileged access workstation;
+- Backup security keys;
+- Privileged access workstations;
 - Just-in-time elevation;
 - Approval/dual control;
-- Reauthentication gần thời điểm thao tác;
-- Session recording/audit phù hợp;
-- Break-glass có kiểm soát.
+- Recent reauthentication close to the operation;
+- Appropriate session recording/auditing;
+- Controlled break-glass access.
 
-### 7.4. Bằng chứng MFA
+### 7.4. MFA evidence
 
-Evidence nên cho biết policy được áp dụng, account nằm trong scope và event xác thực đạt yêu cầu. Không cần thu thập OTP, biometric template hoặc private key để chứng minh MFA.
+Evidence should demonstrate that the policy is enforced, accounts are in scope, and authentication events meet requirements. There is no need to collect OTPs, biometric templates, or private keys to prove MFA.
 
-## 8. Passkey và WebAuthn control
+## 8. Passkey and WebAuthn controls
 
-Passkey là public-key credential. RP lưu public key và credential metadata; private key được bảo vệ bởi authenticator/platform.
+Passkeys are public-key credentials. The RP stores the public key and credential metadata; the private key is protected by the authenticator/platform.
 
-### 8.1. Control cần có
+### 8.1. Required controls
 
-- RP ID và origin allowlist được cấu hình chính xác;
-- Challenge ngẫu nhiên, có TTL và one-time consumption;
-- Server xác minh type, origin, RP ID hash, signature và flags;
-- User verification được yêu cầu theo policy;
-- Credential ID gắn với đúng principal;
-- Enrollment cần reauthentication/step-up phù hợp;
-- Credential removal và lost-device revocation có audit;
-- Recovery không yếu hơn mức assurance được yêu cầu.
+- RP ID and origin allowlist are configured accurately;
+- Challenges are random, have a TTL, and are consumed once;
+- The server verifies type, origin, RP ID hash, signature, and flags;
+- User verification is required per policy;
+- Credential IDs are bound to the correct principal;
+- Enrollment requires appropriate reauthentication/step-up;
+- Credential removal and lost-device revocation are audited;
+- Recovery is no weaker than the required assurance level.
 
-### 8.2. Synced passkey và device-bound
+### 8.2. Synced passkeys and device-bound credentials
 
-Synced passkey phụ thuộc bảo mật account đồng bộ và recovery của nền tảng. Device-bound credential có thể giảm một số rủi ro đồng bộ nhưng tăng nguy cơ lockout. Compliance evidence cần ghi loại policy được chấp nhận, không giả định mọi passkey có cùng đặc tính.
+Synced passkeys depend on the security of the sync account and platform recovery. Device-bound credentials can reduce certain sync risks but increase lockout risk. Compliance evidence should record which policy types are accepted, rather than assuming all passkeys have identical properties.
 
-### 8.3. Evidence an toàn
+### 8.3. Safe evidence
 
-Có thể lưu credential reference đã pseudonymize, registration timestamp, state, UV policy result và verifier version. Không lưu private key, biometric data hoặc assertion raw nếu không có nhu cầu đã được đánh giá.
+Pseudonymized credential references, registration timestamps, state, UV policy results, and verifier versions may be stored. Do not store private keys, biometric data, or raw assertions unless there is an assessed need.
 
-## 9. Certificate và workload identity control
+## 9. Certificate and workload identity controls
 
-Certificate authentication thường dùng cho mTLS, smart card, thiết bị hoặc workload. Control cần quản lý cả PKI lifecycle và authorization mapping.
+Certificate authentication is commonly used for mTLS, smart cards, devices, or workloads. Controls must manage both the PKI lifecycle and authorization mapping.
 
 ### 9.1. PKI lifecycle
 
-- CA và trust anchor được quản lý;
-- Enrollment có identity proofing;
-- Subject/SAN/EKU/key usage phù hợp;
-- Private key được bảo vệ;
-- Certificate có expiry và rotation;
-- Revocation được xử lý;
-- Certificate inventory có owner;
-- Certificate compromise có incident procedure.
+- CAs and trust anchors are managed;
+- Enrollment includes identity proofing;
+- Subject/SAN/EKU/key usage are appropriate;
+- Private keys are protected;
+- Certificates have expiry and rotation;
+- Revocation is handled;
+- Certificate inventory has owners;
+- Certificate compromise has an incident procedure.
 
 ### 9.2. Workload identity
 
-Service nên dùng identity riêng, credential ngắn hạn và audience/scope giới hạn. Không dùng shared API key vô thời hạn cho mọi service. mTLS chứng minh workload peer và bảo vệ kênh; backend vẫn cần authorization trên action/resource.
+Services should use dedicated identities, short-lived credentials, and restricted audiences/scopes. Do not use shared, non-expiring API keys for all services. mTLS authenticates the workload peer and protects the channel; the backend still needs authorization on actions/resources.
 
 ### 9.3. Evidence
 
-Evidence có thể gồm certificate inventory, issuance/revocation event, CA configuration review, rotation report và test kết nối với certificate revoked. Không đính kèm private key hoặc secret.
+Evidence may include certificate inventories, issuance/revocation events, CA configuration reviews, rotation reports, and connection tests using revoked certificates. Do not attach private keys or secrets.
 
-## 10. Federation, SSO và identity linking
+## 10. Federation, SSO, and identity linking
 
-Federation chuyển kết quả xác thực từ IdP sang relying party. Trust phải dựa trên cấu hình issuer, key, audience và protocol validation.
+Federation transfers authentication results from an IdP to a relying party. Trust must rely on configured issuers, keys, audiences, and protocol validation.
 
 ### 10.1. OIDC
 
-RP cần xác minh signature, issuer, audience, nonce, expiry và token type theo flow. ID token dành cho client OIDC; access token dành cho resource server. Claim như acr/amr/auth_time chỉ có ý nghĩa theo hợp đồng và mapping đã định nghĩa.
+The RP must verify signature, issuer, audience, nonce, expiry, and token type per the flow. ID tokens are intended for the OIDC client; access tokens are intended for the resource server. Claims such as acr/amr/auth_time only carry meaning according to defined agreements and mappings.
 
 ### 10.2. SAML
 
-SP cần kiểm tra signature, issuer, audience restriction, recipient/destination, time conditions và replay. AuthnContext phải được ánh xạ rõ với assurance policy; không tin một URI chỉ vì tên có vẻ mạnh.
+The SP must verify signature, issuer, audience restriction, recipient/destination, time conditions, and replay. AuthnContext must be explicitly mapped to the assurance policy; do not trust a URI merely because its name sounds strong.
 
 ### 10.3. Identity linking
 
-Không tự động liên kết account chỉ vì email trùng. Cần xác minh quyền kiểm soát identity hiện có và identity mới, giữ mapping issuer + subject, có audit và quy trình unlink/recovery.
+Do not automatically link accounts solely because emails match. Control over both the existing identity and the new identity must be verified, issuer + subject mappings retained, and auditing along with unlink/recovery procedures maintained.
 
 ### 10.4. Shared responsibility
 
-IdP bên thứ ba có thể chịu trách nhiệm một phần về authentication. Relying party vẫn phải xác minh token/assertion, kiểm tra account state, tenant membership, authorization và xử lý deprovisioning theo hợp đồng.
+A third-party IdP may be partially responsible for authentication. The relying party must still verify tokens/assertions, check account state, tenant membership, authorization, and handle deprovisioning per contract.
 
-## 11. Session và token control
+## 11. Session and token controls
 
-Authentication thành công thường tạo session hoặc token có thể tồn tại lâu hơn thao tác login.
+Successful authentication typically creates a session or token that can persist longer than the login action itself.
 
 ### 11.1. Session requirements
 
-- Session identifier đủ entropy và được rotate sau authentication/privilege change;
-- Cookie có Secure, HttpOnly và SameSite phù hợp;
-- Idle timeout và absolute lifetime được định nghĩa;
-- Logout/revocation có hiệu lực;
-- Session được liên kết với principal và authentication context;
-- Step-up cập nhật assurance đúng cách;
-- Session fixation và CSRF được kiểm soát.
+- Session identifiers have sufficient entropy and are rotated after authentication/privilege changes;
+- Cookies have appropriate Secure, HttpOnly, and SameSite attributes;
+- Idle timeouts and absolute lifetimes are defined;
+- Logout/revocation takes effect;
+- Sessions are bound to the principal and authentication context;
+- Step-up updates assurance properly;
+- Session fixation and CSRF are controlled.
 
 ### 11.2. Token requirements
 
-- Issuer, audience, signature, expiry và token type được xác minh;
-- Scope/claims tối thiểu;
-- Access token TTL phù hợp;
-- Refresh token rotation/reuse detection;
-- Key rotation và revocation policy;
-- Không đưa token vào URL hoặc log;
-- Sender-constrained token khi threat model yêu cầu.
+- Issuer, audience, signature, expiry, and token type are verified;
+- Scopes/claims are minimized;
+- Access token TTL is appropriate;
+- Refresh token rotation/reuse detection is in place;
+- Key rotation and revocation policies exist;
+- Tokens are not placed in URLs or logs;
+- Sender-constrained tokens are used when required by the threat model.
 
 ### 11.3. Evidence
 
-Lưu policy/version, cấu hình TTL, kết quả kiểm thử revocation, session event aggregate và exception. Không lưu token/cookie thật trong audit evidence.
+Retain policy/version, TTL configurations, revocation test results, aggregated session events, and exceptions. Do not store real tokens/cookies in audit evidence.
 
-## 12. Account lifecycle và access governance
+## 12. Account lifecycle and access governance
 
-Authentication control không thể tách khỏi việc quản lý account từ lúc tạo đến khi chấm dứt.
+Authentication controls cannot be separated from managing accounts from creation through termination.
 
 ### 12.1. Joiner-mover-leaver
 
-- Joiner: account được tạo từ nguồn HR/CRM/tenant authority có thẩm quyền;
-- Mover: thay đổi role/tenant/team kéo theo review quyền;
-- Leaver: account, session, token, API key và certificate bị thu hồi theo SLA.
+- Joiner: accounts are created from an authoritative HR/CRM/tenant source;
+- Mover: role/tenant/team changes trigger permission reviews;
+- Leaver: accounts, sessions, tokens, API keys, and certificates are revoked within SLA.
 
-### 12.2. Dormant và orphan account
+### 12.2. Dormant and orphan accounts
 
-Phát hiện account không còn owner, account không hoạt động quá thời hạn, service account không có người chịu trách nhiệm hoặc account vendor đã hết hợp đồng. Dormant account không nhất thiết phải xóa ngay, nhưng cần policy disable/review và retention.
+Detect accounts that no longer have an owner, accounts inactive past a threshold, service accounts without an accountable owner, or vendor accounts whose contracts have ended. Dormant accounts do not necessarily have to be deleted immediately, but require disable/review and retention policies.
 
 ### 12.3. Access review
 
-Owner phải xác nhận account và quyền còn cần thiết. Review nên bao gồm:
-- Principal và owner;
+Owners must confirm that accounts and permissions are still needed. Reviews should include:
+- Principal and owner;
 - Account class;
 - Tenant/role;
-- Privileged group;
+- Privileged groups;
 - Authenticator state;
-- Last activity và exception;
-- Decision: retain, modify, suspend hoặc revoke.
+- Last activity and exceptions;
+- Decision: retain, modify, suspend, or revoke.
 
-### 12.4. Shared account
+### 12.4. Shared accounts
 
-Shared account làm giảm accountability và gây khó chứng minh ai thực hiện action. Tránh dùng account chung cho người dùng. Nếu một trường hợp kỹ thuật bắt buộc, cần owner, checkout, secret rotation, attribution và exception approval; ưu tiên workload identity riêng.
+Shared accounts reduce accountability and make it hard to prove who performed an action. Avoid shared accounts for human users. If a technical scenario requires one, require an owner, checkout, secret rotation, attribution, and exception approval; prefer dedicated workload identities.
 
-## 13. Privileged access và emergency account
+## 13. Privileged access and emergency accounts
 
-Privileged account có tác động lớn nên cần control mạnh hơn account thông thường.
+Privileged accounts have high impact and therefore require stronger controls than standard accounts.
 
-- MFA chống phishing theo policy;
-- Tài khoản admin tách khỏi account dùng hằng ngày;
-- JIT elevation và thời hạn ngắn;
-- Approval/dual control cho action quan trọng;
-- Audit đầy đủ;
+- Phishing-resistant MFA per policy;
+- Admin accounts separated from daily-use accounts;
+- JIT elevation and short durations;
+- Approval/dual control for critical actions;
+- Comprehensive auditing;
 - Session/token revocation;
-- Review định kỳ;
-- Break-glass account riêng và được diễn tập.
+- Periodic reviews;
+- Dedicated break-glass accounts that are tested in drills.
 
-Break-glass không phải ngoại lệ vô thời hạn. Mỗi lần dùng phải có reason, actor, approver nếu policy yêu cầu, timestamp, scope, action và post-use review.
+Break-glass is not a permanent exception. Every use must have a reason, actor, approver if required by policy, timestamp, scope, actions taken, and post-use review.
 
-## 14. Recovery và exception management
+## 14. Recovery and exception management
 
-Recovery là điểm thường làm suy yếu authentication control.
+Recovery is a common point that weakens authentication controls.
 
-### 14.1. Recovery control
+### 14.1. Recovery controls
 
-- Identity proofing phù hợp risk;
-- Recovery token/code có entropy, TTL, subject/purpose binding;
-- One-time consumption và replay protection;
-- Helpdesk role/approval/dual control;
-- Notification tới channel đã xác minh;
-- Session/token cũ được xử lý;
-- Credential cũ bị revoke khi mất/compromise;
-- Audit evidence không chứa secret.
+- Risk-appropriate identity proofing;
+- Recovery tokens/codes with entropy, TTL, and subject/purpose binding;
+- One-time consumption and replay protection;
+- Helpdesk roles/approvals/dual control;
+- Notifications to verified channels;
+- Handling of existing sessions/tokens;
+- Revocation of old credentials upon loss/compromise;
+- Audit evidence containing no secrets.
 
-### 14.2. Exception
+### 14.2. Exceptions
 
-Mỗi exception cần:
-- Lý do và risk assessment;
-- Hệ thống/account trong scope;
-- Control thay thế;
-- Owner và approver;
-- Ngày bắt đầu và expiry;
-- Kế hoạch khắc phục;
-- Monitoring bổ sung;
-- Review và đóng exception.
+Each exception requires:
+- Justification and risk assessment;
+- In-scope systems/accounts;
+- Compensating controls;
+- Owner and approver;
+- Start date and expiry;
+- Remediation plan;
+- Additional monitoring;
+- Review and closure of the exception.
 
-Không cho phép “temporary exception” không có ngày hết hạn hoặc không có owner.
+Do not allow a "temporary exception" with no expiration date or no owner.
 
-### 14.3. Compensating control
+### 14.3. Compensating controls
 
-Nếu một yêu cầu không thể thực hiện ngay, compensating control cần giảm cùng rủi ro ở mức có thể giải thích. Ví dụ, giới hạn network không tự động tương đương MFA; một control bù phải được đánh giá theo threat model, scope và bằng chứng.
+If a requirement cannot be implemented immediately, a compensating control must reduce the same risk to a justifiable level. For example, network restrictions are not automatically equivalent to MFA; a compensating control must be evaluated against the threat model, scope, and evidence.
 
-## 15. Logging, monitoring và audit trail
+## 15. Logging, monitoring, and audit trail
 
-Authentication control cần có telemetry đủ để phát hiện và tái dựng sự kiện, nhưng không được lưu credential secret.
+Authentication controls require sufficient telemetry to detect and reconstruct events, while never storing credential secrets.
 
-### 15.1. Event nên ghi
+### 15.1. Events to record
 
-- Authentication success/failure và reason class;
+- Authentication success/failure and reason class;
 - Authenticator enrollment/removal/revocation;
-- Password reset và recovery outcome;
-- MFA challenge/step-up;
-- Token issue/refresh/revoke;
-- Session create/renew/revoke;
-- Privileged login/elevation;
-- Federation/IdP issuer và context;
-- Admin/helpdesk action;
-- Policy change và exception approval.
+- Password resets and recovery outcomes;
+- MFA challenges/step-up;
+- Token issuance/refresh/revocation;
+- Session creation/renewal/revocation;
+- Privileged logins/elevations;
+- Federation/IdP issuer and context;
+- Admin/helpdesk actions;
+- Policy changes and exception approvals.
 
-### 15.2. Integrity và access
+### 15.2. Integrity and access
 
-Audit log nên có quyền ghi/đọc tách biệt, bảo vệ integrity, timestamp đáng tin cậy, retention và alert khi logging bị gián đoạn. Truy cập log nhạy cảm cũng cần audit.
+Audit logs should have separated read/write permissions, integrity protection, reliable timestamps, retention, and alerts when logging is interrupted. Access to sensitive logs also requires auditing.
 
-### 15.3. Không log secrets
+### 15.3. Do not log secrets
 
-Không ghi password, OTP, recovery code, access/refresh token, session cookie, private key hoặc full secret-bearing assertion. Dùng reference/pseudonymized identifier và evidence link có authorization.
+Do not log passwords, OTPs, recovery codes, access/refresh tokens, session cookies, private keys, or full secret-bearing assertions. Use references/pseudonymized identifiers and authorized evidence links.
 
 ### 15.4. Monitoring
 
-Theo dõi brute force, spraying, credential stuffing, MFA fatigue, token reuse, session anomaly, recovery abuse, certificate expiry/revocation và admin activity. Alert cần owner, severity, runbook và disposition.
+Monitor for brute force, spraying, credential stuffing, MFA fatigue, token reuse, session anomalies, recovery abuse, certificate expiry/revocation, and admin activity. Alerts need an owner, severity, runbook, and disposition.
 
-## 16. Privacy và data minimization trong evidence
+## 16. Privacy and data minimization in evidence
 
-Evidence cho audit có thể chứa dữ liệu cá nhân. Chỉ thu thập thông tin cần thiết để chứng minh control.
+Audit evidence may contain personal data. Collect only the information necessary to prove the control.
 
-- Dùng aggregate hoặc pseudonymous reference khi có thể;
-- Giới hạn raw email, phone, IP và device details;
-- Có access control và audit cho evidence store;
-- Xác định retention và deletion;
-- Không đính kèm token/secret;
-- Mask dữ liệu trong screenshot/export;
-- Phân biệt evidence của auditor với dữ liệu vận hành chi tiết;
-- Có quy trình legal hold nếu được yêu cầu.
+- Use aggregates or pseudonymous references where possible;
+- Limit raw email, phone, IP, and device details;
+- Enforce access control and auditing for the evidence store;
+- Define retention and deletion;
+- Do not attach tokens/secrets;
+- Mask data in screenshots/exports;
+- Distinguish auditor evidence from detailed operational data;
+- Have a legal hold process if required.
 
-Pseudonymization không phải anonymization. Nếu tổ chức vẫn có thể liên kết reference với cá nhân, dữ liệu có thể vẫn là dữ liệu cá nhân theo quy định áp dụng.
+Pseudonymization is not anonymization. If the organization can still link a reference back to an individual, the data may still constitute personal data under applicable regulations.
 
-## 17. Design effectiveness và operating effectiveness
+## 17. Design effectiveness and operating effectiveness
 
-Đây là hai góc đánh giá khác nhau.
+These are two distinct evaluation perspectives.
 
 ### 17.1. Design effectiveness
 
-Control được thiết kế có đủ khả năng giảm rủi ro không?
+Is the control designed sufficiently to mitigate the risk?
 
-Ví dụ:
-- Policy yêu cầu MFA cho privileged account;
-- Recovery có proofing và one-time token;
-- Session có expiry và revocation;
-- Account lifecycle có SLA;
-- Exception có owner và expiry.
+Examples:
+- Policy requires MFA for privileged accounts;
+- Recovery has proofing and one-time tokens;
+- Sessions have expiry and revocation;
+- Account lifecycle has SLAs;
+- Exceptions have owners and expiry.
 
-Một policy có thể hợp lý trên giấy nhưng không được áp dụng vào hệ thống thật.
+A policy may look sound on paper yet not be enforced in the real system.
 
 ### 17.2. Operating effectiveness
 
-Control có thực sự vận hành như thiết kế trong thời kỳ được đánh giá không?
+Did the control actually operate as designed throughout the evaluated period?
 
-Ví dụ:
-- Lấy population admin trong kỳ và xác minh MFA;
-- Kiểm tra mẫu leaver account bị disable đúng SLA;
-- Kiểm tra event enrollment/recovery;
-- Kiểm tra session revoke thực sự có hiệu lực;
-- Xem xét access review đã được owner hoàn tất;
-- Kiểm tra exception hết hạn được đóng.
+Examples:
+- Pull the admin population during the period and verify MFA;
+- Test a sample of leaver accounts disabled within SLA;
+- Inspect enrollment/recovery events;
+- Verify session revocation actually takes effect;
+- Review that access reviews were completed by owners;
+- Verify expired exceptions were closed.
 
-### 17.3. Evidence phải bao phủ thời kỳ
+### 17.3. Evidence must cover the period
 
-Một screenshot tại ngày audit có thể chứng minh cấu hình tại thời điểm đó, nhưng không tự chứng minh control đã vận hành trong cả kỳ. Cần evidence theo thời gian, change history, event record và sample test.
+A screenshot on the audit date can prove configuration at that point in time, but does not by itself prove the control operated throughout the entire period. Time-series evidence, change history, event records, and sample tests are required.
 
-## 18. Evidence design và chain of custody
+## 18. Evidence design and chain of custody
 
-Một evidence package cần cho người đánh giá biết:
-- Control nào đang được chứng minh;
-- Nguồn tạo evidence;
-- Thời điểm và thời kỳ;
+An evidence package must show an assessor:
+- Which control is being demonstrated;
+- Source that generated the evidence;
+- Point in time and review period;
 - Population/scope;
-- Query/filter hoặc phương pháp trích xuất;
-- Ai thu thập và ai review;
-- Evidence có bị thay đổi không;
-- Các limitation hoặc missing data.
+- Query/filter or extraction method;
+- Who collected and who reviewed it;
+- Whether the evidence was altered;
+- Any limitations or missing data.
 
-### 18.1. Ví dụ evidence
+### 18.1. Evidence examples
 
-| Control objective | Evidence phù hợp |
+| Control objective | Appropriate evidence |
 | --- | --- |
-| MFA cho privileged account | Population admin, policy version, enrollment/status aggregate, sample login event |
+| MFA for privileged accounts | Admin population, policy version, aggregated enrollment/status, sample login events |
 | Credential lifecycle | Enrollment/revocation events, account owner inventory |
-| Leaver deprovisioning | HR termination sample và IAM disable timestamp |
-| Recovery protection | Recovery policy, test report, sample audit event đã redacted |
-| Session revocation | Revocation test result, propagation metrics |
-| Certificate lifecycle | Certificate inventory, expiry/rotation/revocation report |
-| Access review | Review population, owner decision, remediation record |
-| Exception governance | Exception register, approval, expiry và closure |
+| Leaver deprovisioning | HR termination sample and IAM disable timestamps |
+| Recovery protection | Recovery policy, test report, redacted sample audit events |
+| Session revocation | Revocation test results, propagation metrics |
+| Certificate lifecycle | Certificate inventory, expiry/rotation/revocation reports |
+| Access review | Review population, owner decisions, remediation records |
+| Exception governance | Exception register, approvals, expiry, and closure |
 
-### 18.2. Screenshot không đủ một mình
+### 18.2. Screenshots are not enough on their own
 
-Screenshot có thể minh họa cấu hình nhưng dễ thiếu context, timestamp, population và lịch sử. Kết hợp export có nguồn, audit log, configuration version, test result và reviewer sign-off.
+Screenshots can illustrate configuration, but easily lack context, timestamps, population, and history. Combine sourced exports, audit logs, configuration versions, test results, and reviewer sign-off.
 
 ### 18.3. Evidence integrity
 
-Dùng kho evidence có access control, versioning/retention và checksum hoặc cơ chế integrity phù hợp. Ghi lại ai xuất, khi nào và từ hệ thống nào. Không chỉnh sửa nội dung evidence mà không lưu nguồn và biến đổi.
+Use an evidence repository with access control, versioning/retention, and checksums or appropriate integrity mechanisms. Record who exported it, when, and from which system. Do not modify evidence contents without preserving the source and transformations.
 
-## 19. Kiểm thử control và sampling
+## 19. Control testing and sampling
 
-Một test of control cần có objective, population, sample method, procedure, expected result, exception criteria và conclusion.
+A test of control needs an objective, population, sampling method, procedure, expected result, exception criteria, and conclusion.
 
 ### 19.1. Population
 
-Ví dụ population:
-- Tất cả privileged account trong kỳ;
-- Tất cả recovery transaction;
-- Tất cả leaver account;
-- Tất cả certificate hết hạn/revoked;
-- Tất cả exception đang active;
-- Tất cả session revoke event thuộc incident.
+Example populations:
+- All privileged accounts in the period;
+- All recovery transactions;
+- All leaver accounts;
+- All expired/revoked certificates;
+- All active exceptions;
+- All session revocation events related to incidents.
 
-Population phải đầy đủ và được đối chiếu với nguồn authoritative. Nếu population không đầy đủ, kết luận test bị giới hạn.
+The population must be complete and reconciled against an authoritative source. If the population is incomplete, the test conclusion is limited.
 
 ### 19.2. Sampling
 
-Chọn mẫu theo risk và tiêu chí đánh giá. Có thể dùng random sampling, targeted sample cho privileged/high-risk hoặc test toàn bộ khi population nhỏ. Ghi rõ sample size, selection method và lý do; không chọn mẫu chỉ gồm trường hợp dễ chứng minh.
+Select samples based on risk and assessment criteria. Random sampling, targeted sampling for privileged/high-risk items, or full-population testing when the population is small may be used. Document sample size, selection method, and rationale; do not select samples consisting only of easy-to-prove cases.
 
 ### 19.3. Test procedure
 
-1. Xác định control objective và period.
-2. Lấy population từ nguồn được phê duyệt.
-3. Kiểm tra tính đầy đủ/chính xác của population.
-4. Chọn sample và ghi phương pháp.
-5. Thực hiện walkthrough và inspect evidence.
-6. Đối chiếu expected result với thực tế.
-7. Ghi exception và impact.
-8. Đánh giá nguyên nhân gốc.
-9. Giao remediation owner và due date.
-10. Retest và đóng finding khi có bằng chứng.
+1. Define the control objective and period.
+2. Pull the population from an approved source.
+3. Verify completeness/accuracy of the population.
+4. Select the sample and document the method.
+5. Perform walkthroughs and inspect evidence.
+6. Compare expected results against actuals.
+7. Record exceptions and impact.
+8. Assess root cause.
+9. Assign a remediation owner and due date.
+10. Retest and close the finding once evidence is available.
 
-## 20. Ví dụ control register
+## 20. Example control register
 
 | ID | Control objective/activity | Owner | Frequency | Evidence |
 | --- | --- | --- | --- | --- |
-| IAM-AUTH-01 | Workforce account có nguồn cấp và owner được phê duyệt | IAM | Theo event | Provisioning record |
-| IAM-AUTH-02 | Privileged account dùng phishing-resistant MFA | Security/IAM | Continuous + quarterly review | Policy, account population, test |
-| IAM-AUTH-03 | Recovery token one-time, TTL và purpose-bound | Product/IAM | Per transaction + quarterly test | Design, test report, audit |
-| IAM-AUTH-04 | Leaver account/session/credential bị revoke theo SLA | IAM/HR Ops | Theo event + monthly sample | HR/IAM timestamps |
-| IAM-AUTH-05 | Workload credential ngắn hạn và có rotation | Platform | Continuous + periodic review | Inventory, issuance/rotation logs |
-| IAM-AUTH-06 | Session/token có expiry và revocation | Application owner | Continuous + test | Config, revocation test |
-| IAM-AUTH-07 | Access review cho privileged identity | Control owner | Quarterly hoặc theo policy | Review sign-off |
-| IAM-AUTH-08 | Exception có approval, expiry và monitoring | Risk owner | Per exception + monthly review | Exception register |
-| IAM-AUTH-09 | Authentication event được audit và bảo vệ | Security Operations | Continuous | Log config, access audit |
-| IAM-AUTH-10 | Identity provider trust và federation mapping được review | IAM Architecture | Change-driven + periodic | Trust config, change record |
+| IAM-AUTH-01 | Workforce accounts have an approved provisioning source and owner | IAM | Event-driven | Provisioning records |
+| IAM-AUTH-02 | Privileged accounts use phishing-resistant MFA | Security/IAM | Continuous + quarterly review | Policy, account population, tests |
+| IAM-AUTH-03 | Recovery tokens are one-time, TTL-bound, and purpose-bound | Product/IAM | Per transaction + quarterly test | Design, test reports, audit |
+| IAM-AUTH-04 | Leaver accounts/sessions/credentials are revoked within SLA | IAM/HR Ops | Event-driven + monthly sample | HR/IAM timestamps |
+| IAM-AUTH-05 | Workload credentials are short-lived and rotated | Platform | Continuous + periodic review | Inventory, issuance/rotation logs |
+| IAM-AUTH-06 | Sessions/tokens have expiry and revocation | Application owner | Continuous + tests | Config, revocation tests |
+| IAM-AUTH-07 | Access reviews for privileged identities | Control owner | Quarterly or per policy | Review sign-off |
+| IAM-AUTH-08 | Exceptions have approval, expiry, and monitoring | Risk owner | Per exception + monthly review | Exception register |
+| IAM-AUTH-09 | Authentication events are audited and protected | Security Operations | Continuous | Log config, access audit |
+| IAM-AUTH-10 | Identity provider trust and federation mappings are reviewed | IAM Architecture | Change-driven + periodic | Trust config, change records |
 
-Đây là ví dụ cấu trúc, không phải bộ control bắt buộc. Tổ chức cần điều chỉnh owner, frequency và evidence theo risk, framework, contract và operating model.
+This is a structural example, not a mandatory control set. Organizations must tailor owners, frequencies, and evidence according to risk, frameworks, contracts, and operating models.
 
-## 21. Pseudocode đánh giá authentication control
+## 21. Pseudocode for assessing an authentication control
 
 ~~~text
 assess_authentication_control(control, period):
@@ -580,84 +580,84 @@ assess_authentication_control(control, period):
     assign_remediation_owner(exceptions)
 ~~~
 
-Pseudocode mô tả quy trình đánh giá. Thực tế cần independence phù hợp giữa người vận hành và người kiểm tra, sampling method được phê duyệt, evidence retention, access audit và quy tắc xử lý finding.
+The pseudocode illustrates the assessment workflow. In practice, appropriate independence between operators and testers, an approved sampling method, evidence retention, access auditing, and finding-handling rules are required.
 
-## 22. Những lỗi compliance thường gặp
+## 22. Common compliance mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Chỉ có policy, không có evidence | Không chứng minh được vận hành | Lưu event, sample và test result |
-| Mapping framework theo tên | Claim sai phạm vi | Ghi control reference, version và rationale |
-| MFA chỉ bật cho một nhóm nhỏ không xác định | Population bị bỏ sót | Xác định scope và đối chiếu account inventory |
-| Shared admin account | Không quy trách nhiệm | Named identity, PAM và exception có kiểm soát |
-| Recovery yếu hơn login | Bypass assurance | Recovery proofing và approval phù hợp |
-| Không revoke session khi leaver | Access tồn tại sau chấm dứt | Lifecycle automation và SLA test |
-| Screenshot duy nhất | Evidence thiếu thời kỳ/population | Kết hợp config history, logs và sampling |
-| Exception không expiry | Bypass trở thành vĩnh viễn | Owner, expiry, compensating control và review |
-| Log chứa token/OTP | Evidence store thành kho credential | Redaction và evidence minimization |
-| Không kiểm tra service identity | Workload access không được quản lý | Inventory, short-lived credential và mTLS |
-| Không review IdP trust | Federation trust cũ hoặc quá rộng | Trust inventory và change review |
-| Không kiểm thử revocation | Credential/session cũ vẫn dùng được | Integration test và propagation SLA |
-| Không ghi test limitation | Kết luận bị phóng đại | Scope, sample và missing evidence rõ ràng |
+| Policy only, no evidence | Cannot prove operation | Retain events, samples, and test results |
+| Framework mapping by name | Misleading scope claims | Record control references, versions, and rationale |
+| MFA enabled only for an undefined subset | Population gaps | Define scope and reconcile account inventory |
+| Shared admin accounts | No accountability | Named identities, PAM, and controlled exceptions |
+| Recovery weaker than login | Assurance bypass | Appropriate recovery proofing and approvals |
+| Not revoking sessions for leavers | Access persists after termination | Lifecycle automation and SLA testing |
+| Single screenshot | Evidence lacks period/population coverage | Combine config history, logs, and sampling |
+| Exceptions without expiry | Bypasses become permanent | Owners, expiry, compensating controls, and reviews |
+| Logs containing tokens/OTPs | Evidence store becomes a credential store | Redaction and evidence minimization |
+| Not checking service identities | Unmanaged workload access | Inventory, short-lived credentials, and mTLS |
+| Not reviewing IdP trust | Stale or overly broad federation trust | Trust inventory and change reviews |
+| Not testing revocation | Stale credentials/sessions still work | Integration tests and propagation SLAs |
+| Not recording test limitations | Overstated conclusions | Explicit scope, samples, and missing evidence |
 
-## 23. Checklist production và audit readiness
+## 23. Production and audit readiness checklist
 
-1. **Scope:** Account, system, tenant, data và environment thuộc phạm vi đã được xác định?
-2. **Risk:** Control objective gắn với threat/risk cụ thể?
-3. **Ownership:** Mỗi control có owner, operator và reviewer?
-4. **Policy:** Password, MFA, passkey, certificate và federation policy được phê duyệt?
-5. **Enrollment:** Credential được đăng ký theo proofing và authorization phù hợp?
-6. **Privileged access:** Admin có phishing-resistant MFA, JIT/approval và audit?
-7. **Lifecycle:** Joiner-mover-leaver, dormant và orphan account được xử lý?
-8. **Recovery:** Token/code có TTL, purpose, subject binding và one-time use?
-9. **Session/token:** Expiry, rotation, revocation và reuse detection được kiểm thử?
-10. **Federation:** Issuer, audience, key, claim mapping và deprovisioning được quản lý?
-11. **Workload:** Service identity có owner, scope, expiry và rotation?
-12. **Exceptions:** Có risk rationale, approver, compensating control và expiry?
-13. **Logging:** Event đủ để điều tra nhưng không chứa secret?
-14. **Privacy:** Evidence được tối thiểu hóa, phân quyền và retention?
-15. **Design effectiveness:** Control design giải quyết rủi ro đã xác định?
-16. **Operating effectiveness:** Có evidence chứng minh control chạy trong toàn kỳ?
-17. **Population:** Nguồn population đầy đủ và có thể tái lập?
-18. **Sampling:** Method, size và selection rationale được ghi?
-19. **Findings:** Gap có impact, root cause, owner, due date và retest?
-20. **Framework mapping:** Phiên bản, reference và applicability được xác định?
-21. **Shared responsibility:** Trách nhiệm của tổ chức, cloud, IdP và vendor được phân định?
-22. **Audit trail:** Thay đổi policy, approval, access review và evidence access có audit?
-23. **Testing:** Có test negative, replay, bypass, recovery, revocation và failure mode?
-24. **Governance:** Có periodic review, management sign-off và improvement process?
+1. **Scope:** Are in-scope accounts, systems, tenants, data, and environments defined?
+2. **Risk:** Are control objectives tied to specific threats/risks?
+3. **Ownership:** Does every control have an owner, operator, and reviewer?
+4. **Policy:** Are password, MFA, passkey, certificate, and federation policies approved?
+5. **Enrollment:** Are credentials enrolled with appropriate proofing and authorization?
+6. **Privileged access:** Do admins have phishing-resistant MFA, JIT/approval, and audit?
+7. **Lifecycle:** Are joiner-mover-leaver, dormant, and orphan accounts handled?
+8. **Recovery:** Do tokens/codes have TTL, purpose, subject binding, and one-time use?
+9. **Session/token:** Are expiry, rotation, revocation, and reuse detection tested?
+10. **Federation:** Are issuers, audiences, keys, claim mappings, and deprovisioning managed?
+11. **Workload:** Do service identities have owners, scopes, expiry, and rotation?
+12. **Exceptions:** Do they have risk rationale, approvers, compensating controls, and expiry?
+13. **Logging:** Are events sufficient for investigation without containing secrets?
+14. **Privacy:** Is evidence minimized, access-controlled, and retained appropriately?
+15. **Design effectiveness:** Does the control design address identified risks?
+16. **Operating effectiveness:** Is there evidence proving the control ran throughout the period?
+17. **Population:** Is the population source complete and reproducible?
+18. **Sampling:** Are method, size, and selection rationale documented?
+19. **Findings:** Do gaps have impact, root cause, owner, due date, and retest?
+20. **Framework mapping:** Are versions, references, and applicability defined?
+21. **Shared responsibility:** Are responsibilities across the organization, cloud, IdP, and vendors delineated?
+22. **Audit trail:** Are policy changes, approvals, access reviews, and evidence access audited?
+23. **Testing:** Are negative, replay, bypass, recovery, revocation, and failure-mode tests conducted?
+24. **Governance:** Are periodic reviews, management sign-off, and improvement processes in place?
 
-## 24. Bài tập tình huống
+## 24. Case study exercise
 
-Một nền tảng học tập nhiều tenant chuẩn bị đánh giá kiểm soát truy cập. Tổ chức có policy yêu cầu MFA cho admin nhưng không có danh sách population admin được kiểm chứng. Một số tài khoản dùng chung vẫn tồn tại. Password reset qua email không revoke session cũ. Service account dùng API key không expiry. Helpdesk có thể thêm passkey nếu người gọi cung cấp tên và email. Đội compliance chỉ lưu screenshot cấu hình MFA tại ngày đánh giá.
+A multi-tenant learning platform is preparing for an access control assessment. The organization has a policy requiring MFA for admins, but lacks a verified admin population list. Some shared accounts still exist. Email-based password resets do not revoke existing sessions. Service accounts use API keys with no expiration. The helpdesk can add a passkey if a caller provides a name and email. The compliance team only saved a screenshot of the MFA configuration on the assessment date.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **mười rủi ro/gap** trong design và operation.
-2. Viết control objective cho privileged authentication, recovery, service identity và session revocation.
-3. Xác định population và evidence cần thu thập để chứng minh MFA cho toàn bộ admin.
-4. Thiết kế test of control với sample và expected result.
-5. Đề xuất cách xử lý shared account, API key dài hạn và helpdesk override.
-6. Thiết kế evidence package có source, period, owner, integrity và privacy controls.
-7. Phân biệt design effectiveness với operating effectiveness.
-8. Xây dựng remediation plan có owner, due date, compensating control và retest.
-9. Giải thích vì sao screenshot MFA không đủ để kết luận toàn bộ authentication control hiệu quả.
+1. Identify at least **ten risks/gaps** in design and operation.
+2. Write control objectives for privileged authentication, recovery, service identity, and session revocation.
+3. Define the population and evidence needed to prove MFA across all admins.
+4. Design a test of control with sample and expected results.
+5. Propose how to remediate shared accounts, long-lived API keys, and helpdesk overrides.
+6. Design an evidence package with source, period, owner, integrity, and privacy controls.
+7. Distinguish design effectiveness from operating effectiveness.
+8. Build a remediation plan with owners, due dates, compensating controls, and retests.
+9. Explain why an MFA screenshot is insufficient to conclude that the entire authentication control is effective.
 
-**Gợi ý đối chiếu:** Cần population admin đầy đủ; account cá nhân và attribution; recovery assurance; session revocation; workload identity có expiry; helpdesk proofing/approval; evidence theo thời kỳ và sample test; ghi rõ scope và limitation.
+**Reference hints:** Need a complete admin population; individual accounts and attribution; recovery assurance; session revocation; expiring workload identities; helpdesk proofing/approval; period-covering evidence and sample tests; explicit scope and limitations.
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-- **Authentication control** là chính sách, quy trình, công nghệ và evidence bảo vệ việc chứng minh danh tính.
-- Compliance cần control objective có scope, owner, frequency, procedure, evidence và test method.
-- Framework mapping không đồng nghĩa chứng nhận hoặc kết luận compliance.
-- Control cần dựa trên risk và phân lớp workforce, customer, privileged, partner, workload và emergency account.
-- Password, MFA, passkey, certificate, federation, session và recovery đều thuộc vòng đời kiểm soát.
-- Recovery và exception không được trở thành đường bypass yếu hơn policy chính.
-- Account lifecycle, access review, revocation và workload identity phải được kiểm chứng.
-- Design effectiveness khác operating effectiveness; screenshot tại một thời điểm không chứng minh cả kỳ.
-- Evidence cần nguồn, timestamp, scope, integrity và quyền truy cập; tuyệt đối không chứa secret.
-- Sampling, test result, finding, remediation và retest phải có thể tái lập.
-- Privacy và data minimization áp dụng cả với audit evidence.
-- Mọi claim về framework phải nêu phiên bản, phạm vi và shared responsibility.
+- **Authentication control** encompasses policies, processes, technologies, and evidence that protect identity verification.
+- Compliance requires control objectives with scope, owner, frequency, procedure, evidence, and test methods.
+- Framework mapping does not equate to certification or compliance conclusions.
+- Controls must be risk-based and classify workforce, customer, privileged, partner, workload, and emergency accounts.
+- Passwords, MFA, passkeys, certificates, federation, sessions, and recovery all belong to the control lifecycle.
+- Recovery and exceptions must not become bypass paths weaker than the primary policy.
+- Account lifecycle, access reviews, revocation, and workload identities must be verified.
+- Design effectiveness differs from operating effectiveness; a point-in-time screenshot does not prove the entire period.
+- Evidence requires source, timestamp, scope, integrity, and access controls; it must never contain secrets.
+- Sampling, test results, findings, remediation, and retests must be reproducible.
+- Privacy and data minimization also apply to audit evidence.
+- Any claim about a framework must state the version, scope, and shared responsibility.
 
-Authentication control có giá trị compliance khi **tổ chức xác định rõ rủi ro cần kiểm soát, triển khai hoạt động phù hợp trên đúng population, chứng minh được việc vận hành trong thời kỳ đánh giá và xử lý minh bạch mọi ngoại lệ**. Bằng chứng phải đủ để kiểm tra nhưng không trở thành nơi lưu trữ credential hoặc dữ liệu cá nhân quá mức.
+Authentication controls have compliance value when **an organization clearly identifies the risks to control, deploys appropriate activities over the right population, proves operation across the assessment period, and handles all exceptions transparently**. Evidence must be sufficient for verification without becoming a repository of credentials or excessive personal data.

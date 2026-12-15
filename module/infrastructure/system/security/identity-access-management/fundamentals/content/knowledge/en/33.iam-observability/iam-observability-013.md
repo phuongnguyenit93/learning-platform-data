@@ -1,154 +1,154 @@
-# Correlation ID trong IAM
+# Correlation ID in IAM
 
-## 1. Vì sao một lần đăng nhập cần được liên kết xuyên hệ thống?
+## 1. Why must a single login be linked across systems?
 
-Một lần đăng nhập có thể đi qua reverse proxy, ứng dụng, dịch vụ IAM, nhà cung cấp danh tính, kho tài khoản, thành phần MFA và dịch vụ cấp token. Khi một bước thất bại, mỗi thành phần thường chỉ nhìn thấy một phần của hành trình.
+A single login can traverse a reverse proxy, application, IAM service, identity provider, account store, MFA component, and token-issuance service. When one step fails, each component typically sees only part of the journey.
 
-Ví dụ, ứng dụng ghi “đăng nhập không hoàn tất”, dịch vụ IAM ghi “hết thời gian chờ directory”, còn directory ghi một truy vấn chậm. Nếu không có cách liên kết, người vận hành phải dựa vào thời điểm gần nhau hoặc tên người dùng để phỏng đoán các sự kiện có thuộc cùng giao dịch hay không. Cách đó dễ sai khi có nhiều lượt đăng nhập đồng thời và còn làm tăng nhu cầu truy cập dữ liệu định danh.
+For example, the application logs “login incomplete,” the IAM service logs “directory timeout,” and the directory logs a slow query. Without a way to link them, operators must rely on close timestamps or usernames to guess whether events belong to the same transaction. That is error-prone under concurrent logins and increases the need to access identity data.
 
-**Correlation ID** là định danh dùng để liên kết các sự kiện thuộc cùng một phạm vi xử lý đã xác định. Trong IAM, phạm vi đó thường là một giao dịch xác thực, một yêu cầu kiểm tra quyền hoặc một công việc cấp phát tài khoản.
+A **Correlation ID** is an identifier used to link events belonging to a defined processing scope. In IAM, that scope is typically an authentication transaction, an authorization check request, or an account provisioning job.
 
-Correlation ID giúp trả lời: “Những sự kiện nào thuộc cùng hành trình?”. Nó không tự trả lời người dùng là ai, có quyền gì hay kết quả có đáng tin cậy hay không.
+Correlation ID answers: “Which events belong to the same journey?”. It does not by itself answer who the user is, what permissions they hold, or whether the outcome is trustworthy.
 
-## 2. Chọn phạm vi trước khi chọn định dạng
+## 2. Choosing scope before choosing format
 
-Thuật ngữ correlation ID có thể được các hệ thống sử dụng ở những phạm vi khác nhau. Vì vậy, cần công bố rõ ID đang liên kết một HTTP request hay cả giao dịch IAM gồm nhiều request.
+The term correlation ID can be used by different systems at different scopes. Therefore, explicitly state whether the ID links one HTTP request or an entire multi-request IAM transaction.
 
-Một mô hình có thể dùng các định danh tách biệt:
+One model can use separate identifiers:
 
-| Định danh | Phạm vi minh họa | Vai trò |
+| Identifier | Illustrative scope | Role |
 | --- | --- | --- |
-| `request_id` | Một HTTP request tại ranh giới đã chọn | Tra cứu một lần gọi cụ thể |
-| `correlation_id` | Một giao dịch IAM logic | Gom các request và sự kiện liên quan |
-| `trace_id` | Một trace trong hệ thống quan sát phân tán | Liên kết các span và quan hệ thực thi |
-| `span_id` | Một hoạt động trong trace | Chỉ ra bước nào thực hiện việc gì và mất bao lâu |
-| `event_id` | Một sự kiện được phát sinh | Nhận biết bản ghi sự kiện và hỗ trợ chống trùng khi có hợp đồng phù hợp |
+| `request_id` | One HTTP request at a chosen boundary | Look up one specific call |
+| `correlation_id` | One logical IAM transaction | Group related requests and events |
+| `trace_id` | One trace in distributed observability | Link spans and execution relationships |
+| `span_id` | One operation within a trace | Show which step did what and how long it took |
+| `event_id` | One emitted event | Identify the event record and aid deduplication under an appropriate contract |
 
-Không bắt buộc mọi hệ thống phải có toàn bộ các trường trên. Nhưng nếu dùng nhiều loại, ý nghĩa của chúng cần ổn định.
+Every system does not have to include all fields above. However, when multiple types are used, their meanings must remain stable.
 
-Một giao dịch đăng nhập qua trình duyệt có thể gồm request bắt đầu, chuyển hướng, callback và trao đổi phía sau giữa các server. Các request có thể có `request_id` khác nhau nhưng cùng `correlation_id` giao dịch.
+A browser login transaction may include an initial request, redirects, callbacks, and backend server-to-server exchanges. Requests can have different `request_id`s while sharing the same transaction `correlation_id`.
 
-Một công việc cấp phát tài khoản bất đồng bộ có thể trải qua nhiều lần thực thi, cách nhau nhiều phút. Nó có thể cần nhiều trace ngắn được nối với một ID công việc hoặc correlation ID chung. Không cần ép mọi hoạt động kéo dài vào một span duy nhất.
+An asynchronous account provisioning job may span multiple executions separated by minutes. It may need several short traces linked to a shared job ID or correlation ID. There is no need to force every long-running activity into a single span.
 
-Ngược lại, không dùng một correlation ID duy nhất cho toàn bộ vòng đời của một người dùng. ID kiểu đó khó tách giao dịch, tạo tập kết quả quá lớn và dễ trở thành định danh theo dõi lâu dài.
+Conversely, never use a single correlation ID for a user's entire lifecycle. That kind of ID cannot separate transactions, produces oversized result sets, and turns into a long-term tracking identifier.
 
-## 3. Correlation ID không thay thế dữ liệu bảo vệ giao thức
+## 3. Correlation ID does not replace protocol security material
 
-IAM đã có nhiều loại định danh và giá trị ngẫu nhiên. Chúng có thể nhìn giống nhau nhưng có hợp đồng khác nhau.
+IAM already uses many kinds of identifiers and random values. They may look alike yet carry different contracts.
 
-| Giá trị | Mục đích cần giữ riêng | Quan hệ với quan sát |
+| Value | Purpose to keep distinct | Relationship to observability |
 | --- | --- | --- |
-| Correlation ID | Liên kết sự kiện theo phạm vi vận hành | Dùng để tìm và đối chiếu sự kiện |
-| `state` trong luồng OAuth/OIDC sử dụng nó | Liên kết phản hồi với giao dịch phía client và thực hiện kiểm tra theo thiết kế luồng | Có thể ánh xạ nội bộ sang giao dịch; không thay bằng một nhãn log tùy ý |
-| `nonce` trong luồng OIDC sử dụng nó | Ràng buộc theo hợp đồng xác thực và kiểm tra của giao thức | Không tái sử dụng correlation ID như thể hai giá trị có cùng vai trò |
-| Định danh request/response trong liên kết danh tính | Phục vụ đối chiếu thông điệp theo giao thức đang dùng | Chỉ liên kết sau khi kiểm tra thông điệp theo quy định của giao thức |
-| Session ID hoặc token | Xác định hay mang thông tin của phiên/quyền truy cập theo cơ chế tương ứng | Không sao chép vào correlation ID hoặc ghi nguyên giá trị nhạy cảm vào log |
-| Khóa idempotency | Điều khiển cách xử lý lặp lại một thao tác theo hợp đồng API | Không mặc định correlation ID có khả năng chống thực thi trùng |
+| Correlation ID | Link events within an operational scope | Used to search and reconcile events |
+| `state` in OAuth/OIDC flows that use it | Bind response to client transaction and perform checks per flow design | Can be mapped internally to transaction; do not replace with an arbitrary log tag |
+| `nonce` in OIDC flows that use it | Binding per authentication and protocol verification contract | Do not reuse correlation ID as if both served the same role |
+| Request/response IDs in identity federation | Reconcile messages per active protocol | Link only after validating messages per protocol rules |
+| Session ID or token | Identify or carry session/access info per respective mechanism | Do not copy into correlation ID or log raw sensitive values |
+| Idempotency key | Control repeat-execution handling per API contract | Do not assume correlation ID prevents duplicate execution |
 
-Biết một correlation ID không được phép giúp người gọi truy cập tài khoản, lấy token, vượt MFA hay bỏ qua kiểm tra quyền. Nó cũng không phải bằng chứng rằng sự kiện đến từ một client đáng tin cậy.
+Knowing a correlation ID must never let a caller access an account, obtain a token, bypass MFA, or skip authorization checks. Nor is it proof that an event came from a trusted client.
 
-Nếu correlation ID được trả về cho người dùng để hỗ trợ tra cứu sự cố, giao diện hỗ trợ vẫn phải xác thực và phân quyền người xem dữ liệu. Không cung cấp API đọc toàn bộ log chỉ vì người gọi biết ID.
+If a correlation ID is returned to a user for troubleshooting support, the support interface must still authenticate and authorize the data viewer. Never expose an API reading all logs merely because the caller knows an ID.
 
-## 4. Tạo và tiếp nhận ID tại ranh giới tin cậy
+## 4. Generating and accepting IDs at trust boundaries
 
-Một điểm vào đáng tin cậy có thể tạo correlation ID khi khởi tạo giao dịch. ID nên không chứa thông tin nghiệp vụ hoặc thông tin cá nhân và có không gian giá trị đủ lớn để xác suất trùng thấp trong phạm vi sử dụng.
+A trusted entry point can generate a correlation ID when initializing a transaction. The ID should contain no business or personal information and have a value space large enough to keep collision probability low within its usage scope.
 
-Không tạo ID bằng cách ghép email, số điện thoại, tenant và thời điểm đăng nhập. Cấu trúc đó làm lộ dữ liệu, dễ bị đoán và gắn chặt quan sát với danh tính cá nhân. ID cũng không cần mã hóa quyền hay vai trò.
+Do not construct IDs by concatenating email, phone number, tenant, and login timestamp. That structure leaks data, is guessable, and tightly binds observability to personal identity. IDs also do not need to encode permissions or roles.
 
-### Khi request bên ngoài đã có ID
+### When an external request already carries an ID
 
-Một client có thể gửi header đề nghị ID để tra cứu. Giá trị này là dữ liệu không tin cậy cho tới khi được xử lý theo hợp đồng của hệ thống.
+A client may send a header proposing an ID for lookup. This value is untrusted data until processed according to system contracts.
 
-Một phương án dễ kiểm soát là:
+An easily controlled approach is:
 
-1. Tạo ID nội bộ tại điểm tiếp nhận giao dịch.
-2. Nếu cần phục vụ tích hợp, tiếp nhận ID do client gửi vào một trường riêng như `external_request_id`.
-3. Kiểm tra định dạng, chiều dài và ký tự của giá trị bên ngoài trước khi lưu hoặc trả lại.
-4. Chỉ cho phép thành phần nội bộ đã xác thực truyền tiếp ID nội bộ theo chính sách của tổ chức.
+1. Generate an internal ID at the transaction entry point.
+2. If needed for integration, accept the client-sent ID into a separate field like `external_request_id`.
+3. Validate format, length, and characters of the external value before storing or returning it.
+4. Permit only authenticated internal components to propagate internal IDs per organizational policy.
 
-Một tổ chức cũng có thể chọn kế thừa ID từ gateway đáng tin cậy. Khi đó phải có cách nhận biết gateway và xử lý header do client bên ngoài tự gắn vào; tên header không tự tạo ra sự tin cậy.
+An organization may also choose to inherit an ID from a trusted gateway. In that case, there must be a way to identify the gateway and handle headers attached by external clients; a header name alone does not establish trust.
 
-Giới hạn độ dài và tập ký tự giúp ngăn giá trị bất thường làm hỏng dữ liệu quan sát. Ví dụ, có thể chỉ chấp nhận một định dạng ID cố định theo hợp đồng tích hợp. Không chèn trực tiếp giá trị tùy ý vào dòng log văn bản hoặc câu truy vấn tìm kiếm.
+Bounding length and character sets prevents malformed values from corrupting observability data. For example, accept only a fixed ID format per integration contract. Never interpolate arbitrary values directly into text log lines or search queries.
 
-Kiểm tra cú pháp không bảo đảm ID là duy nhất hoặc đến từ nguồn có thẩm quyền. Hai client vẫn có thể cố tình gửi cùng một ID hợp lệ về mặt định dạng. Đây là lý do cần phân biệt ID ngoài với ID nội bộ và luôn giới hạn truy vấn theo phạm vi được phép.
+Syntax validation does not guarantee an ID is unique or from an authoritative source. Two clients can still intentionally send the same syntactically valid ID. That is why external IDs must be separated from internal IDs and queries always scoped to authorized boundaries.
 
-## 5. Truyền ngữ cảnh qua các bước IAM
+## 5. Propagating context across IAM steps
 
-### Gọi đồng bộ giữa các dịch vụ
+### Synchronous service-to-service calls
 
-Khi dịch vụ IAM gọi directory adapter, MFA adapter hoặc policy service, ngữ cảnh quan sát cần được gắn vào request theo hợp đồng nội bộ. Bên nhận ghi ID vào các sự kiện tương ứng và truyền tiếp khi thực hiện các bước con được phép.
+When the IAM service calls a directory adapter, MFA adapter, or policy service, observability context must be attached to requests per internal contract. The receiver logs the ID in corresponding events and forwards it when invoking permitted sub-steps.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng bắt đầu đăng nhập] --> B[IAM tạo giao dịch]
-    B --> C[Adapter tra cứu danh tính]
-    B --> D[Adapter MFA]
-    B --> E[Dịch vụ chính sách]
+    A[App starts login] --> B[IAM creates transaction]
+    B --> C[Identity lookup adapter]
+    B --> D[MFA adapter]
+    B --> E[Policy service]
     C --> F[Directory]
-    D --> G[Nhà cung cấp MFA]
+    D --> G[MFA provider]
 ```
 
-Correlation ID giao dịch có thể xuất hiện ở các thành phần do tổ chức kiểm soát. Không mặc định directory hoặc nhà cung cấp ngoài hỗ trợ cùng header hay cùng trường log. Adapter có thể lưu ánh xạ giữa ID giao dịch nội bộ và request ID mà nhà cung cấp trả về.
+Transaction correlation IDs can appear in components controlled by the organization. Do not assume external directories or providers support the same headers or log fields. Adapters can store mappings between internal transaction IDs and provider-returned request IDs.
 
-Các dịch vụ cần biết ngữ cảnh nào được phép truyền đi. Không chuyển toàn bộ metadata nội bộ, thuộc tính danh tính hoặc dữ liệu quan sát cho mọi đích bên ngoài chỉ vì request có ngữ cảnh tương quan.
+Services must know which context may be propagated outward. Do not forward all internal metadata, identity attributes, or observability data to every external target merely because the request carries correlation context.
 
-### Chuyển hướng trình duyệt và SSO
+### Browser redirects and SSO
 
-Trình duyệt thực hiện request mới sau mỗi lần chuyển hướng; không thể giả định header nội bộ tự đi theo toàn bộ hành trình. Việc liên kết giao dịch cần được thiết kế tại thành phần quản lý luồng xác thực.
+Browsers make fresh requests after each redirect; internal headers cannot be assumed to survive the whole journey. Transaction linking must be designed into the component managing the authentication flow.
 
-Một cách tiếp cận là lưu correlation ID trong trạng thái giao dịch phía server. Khi callback hợp lệ quay về, hệ thống tìm đúng giao dịch bằng cơ chế của giao thức, thực hiện đầy đủ các kiểm tra cần thiết rồi khôi phục ngữ cảnh quan sát.
+One approach stores the correlation ID in server-side transaction state. When a valid callback returns, the system locates the right transaction via protocol mechanisms, completes all required checks, and restores observability context.
 
-Không sửa ý nghĩa của `state`, `nonce`, chữ ký hay các kiểm tra đối chiếu thông điệp để thuận tiện cho logging. Không thêm thông tin định danh hoặc bí mật vào URL chuyển hướng để làm correlation: URL có thể xuất hiện trong lịch sử, log và các kênh quan sát khác.
+Do not alter the semantics of `state`, `nonce`, signatures, or message-matching checks for logging convenience. Never add identifiers or secrets into redirect URLs for correlation: URLs appear in histories, logs, and other observation channels.
 
-Nếu một đối tác SSO cung cấp request ID phục vụ hỗ trợ, ghi nhận nó dưới tên riêng sau khi kiểm tra phản hồi theo giao thức. Không coi một trường ID trong thông điệp chưa được kiểm tra là nguồn xác nhận danh tính.
+If an SSO partner supplies a support request ID, record it under a dedicated field name after validating the response per protocol. Never treat an ID field inside an unverified message as identity confirmation.
 
-### Hàng đợi và công việc bất đồng bộ
+### Queues and asynchronous jobs
 
-Một message có thể mang metadata tương quan cùng với ID sự kiện. Consumer khôi phục ngữ cảnh khi bắt đầu xử lý và ghi rõ lần thực thi.
+A message can carry correlation metadata alongside an event ID. Consumers restore context upon starting processing and record the specific execution attempt.
 
 ```text
-correlation_id: liên kết công việc IAM logic
-event_id: nhận biết sự kiện được phát đi
-execution_attempt: nhận biết lần xử lý của consumer
+correlation_id: links logical IAM work item
+event_id: identifies emitted event
+execution_attempt: identifies consumer processing attempt
 ```
 
-Nếu cùng một message được giao lại, correlation ID vẫn có thể giữ nguyên để nhìn thấy các lần thử thuộc cùng công việc. Điều đó không tự ngăn việc tạo tài khoản hai lần; chống thực thi trùng cần cơ chế idempotency riêng theo hợp đồng nghiệp vụ.
+If the same message is redelivered, correlation ID can remain the same to show attempts belonging to the same job. That does not by itself prevent creating an account twice; duplicate-execution prevention requires separate idempotency mechanisms per business contract.
 
-Khi một yêu cầu sinh nhiều công việc con, nên giữ ID riêng cho từng công việc và quan hệ với công việc cha. Một ID chung quá rộng có thể làm mất khả năng phân biệt các nhánh hoặc nguyên nhân retry.
+When one request spawns multiple child jobs, keep distinct IDs per child job linked to the parent job. One overly broad shared ID can erase visibility into separate branches or retry causes.
 
-## 6. Giữ ngữ cảnh đúng khi xử lý đồng thời
+## 6. Preserving correct context under concurrency
 
-Một dịch vụ có thể tiếp nhận hàng nghìn giao dịch đồng thời trên các thread hoặc tác vụ bất đồng bộ. Correlation ID phải gắn với ngữ cảnh của từng giao dịch, không phải biến dùng chung cho toàn bộ tiến trình.
+A service may handle thousands of concurrent transactions across threads or asynchronous tasks. Correlation ID must bind to each transaction's context, not a shared process-wide variable.
 
-Trong ứng dụng Java, không lưu ID hiện tại vào một trường `static` có thể bị mọi request thay đổi. Nếu dùng ngữ cảnh logging gắn với thread, cần hiểu rằng thread pool tái sử dụng thread, còn một luồng bất đồng bộ có thể chuyển sang thread khác.
+In Java applications, never store the current ID in a `static` field mutable by any request. When using thread-bound logging contexts, remember that thread pools reuse threads, while asynchronous flows can jump across threads.
 
-Hai lỗi điển hình là:
+Two classic bugs are:
 
-- Tác vụ con không được truyền ngữ cảnh nên log không có ID hoặc có ID không liên quan.
-- Ngữ cảnh không được dọn sau request trước, khiến request mới bị gán ID của người dùng khác.
+- Child tasks do not inherit context, leaving logs without an ID or with an unrelated ID.
+- Context is not cleared after the prior request, causing a new request to inherit another user's ID.
 
-Một mẫu xử lý ở mức ý tưởng:
+A conceptual handling pattern:
 
 ```text
-Tiếp nhận request
-  → xác định hoặc tạo ngữ cảnh giao dịch hợp lệ
-  → đặt ngữ cảnh cho phạm vi xử lý hiện tại
-  → truyền bản ngữ cảnh phù hợp vào tác vụ con
-  → ghi các sự kiện có cấu trúc
-  → khôi phục hoặc dọn ngữ cảnh trong finally
+Receive request
+  → resolve or create valid transaction context
+  → set context for current execution scope
+  → propagate appropriate context snapshot to child tasks
+  → write structured events
+  → restore or clear context in finally
 ```
 
-Với xử lý lồng nhau, cần khôi phục ngữ cảnh trước đó thay vì luôn xóa vô điều kiện. Việc truyền ngữ cảnh phải phù hợp với mô hình thực thi và công cụ quan sát của ứng dụng; không mặc định một cơ chế thread-local giải quyết mọi kiểu bất đồng bộ.
+For nested execution, restore prior context instead of unconditionally clearing. Context propagation must match the application's execution model and observability tools; do not assume a thread-local mechanism solves every asynchronous pattern.
 
-Ngữ cảnh xác thực và ngữ cảnh quan sát cũng có vai trò khác nhau. Truyền correlation ID không đồng nghĩa đã truyền principal hoặc chứng minh quyền. Mọi kiểm tra xác thực, phân quyền và tách tenant vẫn phải được thực hiện tại ranh giới thích hợp.
+Authentication context and observability context also serve different roles. Propagating a correlation ID does not mean propagating a principal or proving authorization. All authentication, authorization, and tenant-isolation checks must still run at appropriate boundaries.
 
-## 7. Ghi log có cấu trúc và có ý nghĩa
+## 7. Writing structured and meaningful logs
 
-Log tốt không chỉ có ID; nó còn cho biết hoạt động nào xảy ra và kết quả là gì. Một schema minh họa có thể gồm thời điểm, service, event, correlation ID, request ID, outcome, duration và nhóm lỗi.
+Good logs carry more than an ID; they state which activity occurred and what the outcome was. An illustrative schema may include timestamp, service, event, correlation ID, request ID, outcome, duration, and error category.
 
-Ví dụ sau sử dụng ID ngắn để dễ đọc, không nhằm mô tả định dạng ID dùng trong sản xuất:
+The examples below use short IDs for readability and do not prescribe production ID formats:
 
 ```json
 {
@@ -161,7 +161,7 @@ Ví dụ sau sử dụng ID ngắn để dễ đọc, không nhằm mô tả đ�
 }
 ```
 
-Một sự kiện khác thuộc cùng giao dịch:
+Another event belonging to the same transaction:
 
 ```json
 {
@@ -176,71 +176,71 @@ Một sự kiện khác thuộc cùng giao dịch:
 }
 ```
 
-Hai bản ghi giúp người vận hành tìm đúng giao dịch và nhận ra một lỗi phụ thuộc. Chúng không cần chứa mật khẩu, token, mã OTP, authorization code hay toàn bộ thuộc tính người dùng.
+These two records help operators find the right transaction and spot a dependency error. They do not need passwords, tokens, OTP codes, authorization codes, or full user attributes.
 
-Tên sự kiện nên biểu đạt mốc xử lý ổn định, chẳng hạn `authentication.started`, `mfa.challenge.completed`, `authorization.decided` hoặc `provisioning.completed`. Khi biểu diễn kết quả, phân biệt lỗi kỹ thuật với từ chối theo chính sách; không gom mọi trường hợp người dùng không đăng nhập được thành lỗi server.
+Event names should express stable processing milestones, such as `authentication.started`, `mfa.challenge.completed`, `authorization.decided`, or `provisioning.completed`. When expressing outcomes, separate technical errors from policy denials; do not lump every failed user login into a server error.
 
-Nếu một bước có thể chạy nhiều lần, ghi thêm thông tin lần thử phù hợp. Cùng correlation ID không có nghĩa mọi dòng log là bản sao. Ngược lại, nhiều bản ghi có nội dung giống nhau không chắc là nhiều lần thực thi; có thể do pipeline giao lại cùng sự kiện.
+If a step can run multiple times, record appropriate attempt information. Sharing a correlation ID does not mean every log line is a duplicate. Conversely, multiple identical records do not guarantee multiple executions; the pipeline may have redelivered the same event.
 
-## 8. Điều tra một giao dịch bằng correlation ID
+## 8. Investigating a transaction with a correlation ID
 
-Giả sử người dùng được trả một mã hỗ trợ tương ứng với correlation ID nội bộ. Người vận hành có quyền phù hợp thực hiện các bước:
+Suppose a user receives a support code corresponding to an internal correlation ID. An operator with appropriate permissions performs these steps:
 
-1. Xác định ứng dụng, môi trường và khoảng thời gian của sự cố.
-2. Tra cứu ID trong phạm vi được phép, không tìm rộng mọi tenant theo mặc định.
-3. Nhận diện các mốc bắt đầu, quyết định chính sách, phụ thuộc và kết thúc.
-4. Theo các trace hoặc request ID liên quan để xem thời lượng và đường gọi.
-5. Đối chiếu dữ liệu còn thiếu, retry và phiên bản triển khai trước khi kết luận.
+1. Identify the application, environment, and incident timeframe.
+2. Query the ID within authorized scope rather than searching across all tenants by default.
+3. Identify start, policy-decision, dependency, and completion milestones.
+4. Follow related trace or request IDs to examine duration and call paths.
+5. Check for missing data, retries, and deployed versions before concluding.
 
-Một bảng tái dựng minh họa:
+An illustrative reconstruction table:
 
-| Mốc | Thành phần | Kết quả | Điều có thể suy ra |
+| Milestone | Component | Outcome | What can be inferred |
 | --- | --- | --- | --- |
-| Bắt đầu | IAM login | Giao dịch được tiếp nhận | Request đã vào hệ thống |
-| Tra cứu danh tính | Directory adapter | Thành công | Bước tra cứu này đã hoàn tất |
-| Đánh giá chính sách | Policy service | Cần MFA | Luồng phải thực hiện xác minh bổ sung |
-| Phát hành challenge | MFA adapter | Lỗi phụ thuộc | Bước phát hành không hoàn tất theo hợp đồng |
-| Kết thúc | IAM login | Đăng nhập không hoàn tất | Có kết quả cuối để đối chiếu tác động |
+| Start | IAM login | Transaction admitted | Request entered the system |
+| Identity lookup | Directory adapter | Succeeded | This lookup step completed |
+| Policy evaluation | Policy service | MFA required | Flow must perform additional verification |
+| Challenge issuance | MFA adapter | Dependency error | Issuance step did not complete per contract |
+| End | IAM login | Login incomplete | Terminal outcome exists to assess impact |
 
-Correlation ID nối các mốc, nhưng thứ tự dòng log theo thời gian không tự chứng minh quan hệ nhân quả. Log có thể đến muộn, đồng hồ có thể lệch và các bước có thể chạy song song. Quan hệ gọi trong trace, ID quyết định và trạng thái giao dịch giúp củng cố kết luận.
+Correlation ID links milestones, yet chronological log order alone does not prove causality. Logs can arrive late, clocks can drift, and steps can run in parallel. Call relationships in traces, decision IDs, and transaction states strengthen conclusions.
 
-Không thấy sự kiện kết thúc cũng chưa đủ để khẳng định giao dịch bị treo. Có thể việc thu thập bị mất dữ liệu, sự kiện bị lọc hoặc ứng dụng kết thúc trước khi xuất log. Cần xem sức khỏe telemetry và trạng thái giao dịch nếu hệ thống lưu nó.
+Absence of a completion event is also insufficient to claim a transaction hung. Telemetry collection may have dropped data, events may have been filtered, or the application exited before flushing logs. Check telemetry health and transaction state if persisted.
 
-## 9. Tách vai trò của log, trace, metric và audit
+## 9. Separating roles of logs, traces, metrics, and audits
 
-| Loại dữ liệu | Correlation ID hỗ trợ gì? | Giới hạn cần nhớ |
+| Data type | How correlation ID helps | Limitations to remember |
 | --- | --- | --- |
-| Log | Tìm các sự kiện thuộc giao dịch | Log cần nội dung, phân quyền và chất lượng thu thập phù hợp |
-| Trace | Nối giao dịch với đường gọi và thời lượng | Trace có thể bị lấy mẫu hoặc tách qua ranh giới hệ thống |
-| Metric | Hỗ trợ đi từ biểu đồ tới dữ liệu chi tiết bằng cơ chế liên kết được kiểm soát | Không dùng ID giao dịch làm nhãn metric thông thường |
-| Audit event | Liên kết hành động và quyết định liên quan để điều tra | ID không tự bảo đảm tính toàn vẹn, nguồn gốc hoặc đầy đủ của audit |
+| Logs | Find events belonging to a transaction | Logs need appropriate content, permissions, and collection quality |
+| Traces | Connect transaction to call paths and durations | Traces may be sampled or split across system boundaries |
+| Metrics | Support pivoting from charts to detailed data via controlled linking | Do not use transaction IDs as regular metric labels |
+| Audit events | Link related actions and decisions for investigation | ID does not guarantee integrity, origin, or completeness of audits |
 
-Correlation ID có số lượng giá trị tăng theo giao dịch. Đưa nó vào nhãn metric như `login_total{correlation_id="..."}` thường tạo ra rất nhiều chuỗi thời gian. Metric tổng hợp nên dùng các chiều hữu hạn như môi trường, loại luồng và nhóm kết quả; dữ liệu chi tiết được tìm trong log hoặc trace.
+Correlation ID cardinality grows with every transaction. Putting it in metric labels like `login_total{correlation_id="..."}` typically creates huge numbers of time series. Aggregate metrics should use bounded dimensions such as environment, flow type, and outcome group; detailed data is looked up in logs or traces.
 
-Việc có correlation ID cũng không bảo đảm trace được lưu. Nếu hệ thống lấy mẫu trace, có thể chỉ còn log của giao dịch. Cần thiết kế khả năng tra cứu và chính sách lưu dữ liệu phù hợp thay vì giả định mọi ID đều mở ra một trace đầy đủ.
+Having a correlation ID also does not guarantee a trace was stored. If traces are sampled, only logs of the transaction may remain. Design lookup capabilities and retention policies accordingly rather than assuming every ID opens a full trace.
 
-Đối với audit, vẫn phải ghi các trường theo yêu cầu nghiệp vụ như chủ thể thực hiện, hành động, đối tượng và kết quả trong phạm vi được phép. Correlation ID bổ sung quan hệ giữa các sự kiện; nó không thay thế các trường đó hay cơ chế bảo vệ log kiểm toán.
+For audits, continue recording business-required fields such as actor, action, target, and outcome within permitted scope. Correlation ID supplements relationships across events; it neither replaces those fields nor audit-log protection mechanisms.
 
-## 10. Bảo vệ dữ liệu và ranh giới tenant
+## 10. Data protection and tenant boundaries
 
-Correlation ID thường không phải bí mật cấp quyền, nhưng tập sự kiện mà nó dẫn tới có thể nhạy cảm. Dữ liệu liên quan có thể tiết lộ thời điểm truy cập, tên ứng dụng, bước xác minh, trạng thái tài khoản hoặc hành động quản trị.
+Correlation IDs are usually not access-granting secrets, yet the events they link to can be sensitive. Related data can reveal access times, application names, verification steps, account states, or administrative actions.
 
-Vì vậy, cần tách quyền xem log theo vai trò và phạm vi tenant hoặc môi trường. Khi công cụ hỗ trợ tìm kiếm theo ID, hệ thống phải bổ sung điều kiện phân quyền từ ngữ cảnh của người tra cứu; không lấy tenant từ một tham số do người gọi tự khai rồi coi là đã được phép.
+Therefore, segregate log-viewing permissions by role and tenant or environment scope. When support tools search by ID, the system must enforce authorization filters from the querier's context; never take tenant from a caller-supplied parameter and assume it is authorized.
 
-ID gửi ra ngoài nên phục vụ đúng mục đích hỗ trợ. Không đưa chi tiết hạ tầng, tên tài khoản, vai trò hay lý do từ chối nhạy cảm vào cấu trúc ID. Nếu cần che ID nội bộ, có thể dùng mã hỗ trợ được ánh xạ theo thiết kế của hệ thống.
+IDs exposed externally should strictly serve support needs. Do not embed infrastructure details, account names, roles, or sensitive denial reasons inside ID structures. If internal IDs need hiding, use mapped support codes by system design.
 
-Ngay cả một ID ngẫu nhiên không chứa tên người dùng vẫn có thể liên kết gián tiếp với cá nhân qua dữ liệu khác. Chính sách lưu, truy cập, chia sẻ và xóa dữ liệu quan sát cần tính đến khả năng liên kết đó.
+Even a random ID containing no username can still link indirectly to an individual via other data. Retention, access, sharing, and deletion policies for observability data must account for that linkability.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý ở mức thiết kế |
+| Mistake | Consequence | Design-level fix |
 | --- | --- | --- |
-| Dùng một ID cho mọi request của một người dùng | Không tách được giao dịch và tăng khả năng theo dõi dài hạn | Xác định ID theo giao dịch hoặc công việc cụ thể |
-| Tin mọi ID gửi từ client | Có thể ghép nhầm hoặc cố tình làm nhiễu sự kiện | Tạo ID nội bộ, phân biệt giá trị ngoài và nguồn tin cậy |
-| Mỗi service tự tạo ID mới mà không lưu liên hệ | Đứt hành trình khi qua ranh giới dịch vụ | Truyền ngữ cảnh hoặc ghi quan hệ ánh xạ rõ ràng |
-| Truyền ID bằng biến dùng chung | Sự kiện của các giao dịch bị trộn | Gắn ngữ cảnh với phạm vi thực thi và dọn đúng lúc |
-| Dùng correlation ID thay `state` hoặc khóa idempotency | Sai hợp đồng giao thức hoặc xử lý lặp | Giữ vai trò từng loại giá trị và liên kết nội bộ khi cần |
-| Ghi token hoặc email vào ID | Rò rỉ dữ liệu qua nhiều kênh | Dùng ID không mang thông tin nhạy cảm |
-| Coi ID là bằng chứng audit | Kết luận vượt quá dữ liệu thực có | Kiểm tra nguồn gốc, tính đầy đủ và cơ chế bảo vệ audit |
+| Using one ID for every request of one user | Cannot separate transactions and enables long-term tracking | Scope IDs to specific transactions or jobs |
+| Trusting every ID sent by clients | Can mis-link or intentionally pollute events | Generate internal IDs; separate external values and trusted sources |
+| Every service generates a new ID without recording links | Journey breaks across service boundaries | Propagate context or explicitly log mapping relationships |
+| Passing IDs via shared mutable variables | Events from concurrent transactions mix | Bind context to execution scope and clean up properly |
+| Using correlation ID instead of `state` or idempotency keys | Breaks protocol contracts or duplicate-handling | Keep distinct roles per value type and link internally when needed |
+| Embedding tokens or emails in IDs | Data leaks across multiple channels | Use IDs carrying no sensitive data |
+| Treating ID as audit proof | Conclusions exceed actual evidence | Verify audit origin, completeness, and integrity protections |
 
-Một hệ thống quan sát IAM dùng correlation ID hiệu quả khi người vận hành có thể đi từ một giao dịch tới các bước liên quan, hiểu các ranh giới bị mất ngữ cảnh và phân biệt được điều đã quan sát với điều còn phải kiểm chứng. ID là điểm nối; chất lượng sự kiện, truyền ngữ cảnh và kiểm soát truy cập mới làm cho điểm nối đó hữu ích.
+An IAM observability system uses correlation IDs effectively when operators can follow a transaction across related steps, understand boundaries where context drops, and distinguish what was observed from what remains to be verified. The ID is the connector; event quality, context propagation, and access control are what make that connector useful.

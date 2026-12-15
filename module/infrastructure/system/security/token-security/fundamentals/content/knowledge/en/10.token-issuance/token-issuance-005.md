@@ -1,72 +1,72 @@
-# Thời điểm bắt đầu hiệu lực
+# Token Validity Start Time
 
-Một access token có chữ ký đúng và chưa hết hạn **chưa chắc đã được phép dùng ngay**. Authorization server có thể phát hành token lúc 10:00, nhưng chỉ cho phép dùng từ 10:00:30. Trong JWT, claim **`nbf` (*not before*)** biểu diễn ngưỡng thời gian này. Nếu API bỏ qua `nbf`, quyền truy cập có thể được sử dụng **trước thời điểm được cấp phép**. Nếu API kiểm tra sai đơn vị hoặc đồng hồ giữa các hệ thống lệch nhau, token hợp lệ lại có thể bị từ chối.
+An access token with a valid signature that has not expired **is not necessarily ready for immediate use**. An authorization server may issue a token at 10:00, yet permit its use only starting at 10:00:30. In JWTs, the **`nbf` (*not before*)** claim represents this time threshold. If an API ignores `nbf`, access privileges can be exercised **before the authorized time**. If an API checks the wrong unit or system clocks drift apart, valid tokens may be wrongly rejected.
 
-Trong chương **Token issuance**, bài học này giải thích cách xác định **thời điểm bắt đầu hiệu lực** trong vòng đời JWT và opaque token, phân biệt `nbf` với `iat`, `exp`, `auth_time` và `expires_in`, rồi áp dụng vào OAuth 2.0/OpenID Connect (OIDC). Đồng thời, bài đề cập việc xác minh issuer, audience, scope, thu hồi token và phòng chống token bị đánh cắp hoặc phát lại.
+Within the **Token issuance** chapter, this lesson explains how to determine the **validity start time** in the lifecycle of JWTs and opaque tokens, distinguishes `nbf` from `iat`, `exp`, `auth_time`, and `expires_in`, and applies these concepts to OAuth 2.0/OpenID Connect (OIDC). It also covers verifying issuer, audience, scope, token revocation, and protecting against token theft or replay.
 
-> **Nguyên tắc:** Thời gian trong token chỉ trở thành căn cứ bảo mật khi được lấy từ **token/metadata đã xác minh**. `nbf` không thay thế kiểm tra chữ ký, audience, quyền truy cập hoặc trạng thái thu hồi.
+> **Principle:** Timestamps inside a token become a security basis only after being extracted from a **verified token/metadata**. `nbf` does not replace signature verification, audience checks, access permissions, or revocation status.
 
-## 1. Thời điểm bắt đầu hiệu lực là gì?
+## 1. What Is Validity Start Time?
 
-Một credential có thể trải qua các thời điểm khác nhau:
+A credential may pass through distinct points in time:
 
-1. **Người dùng xác thực:** hệ thống định danh xác nhận user và có thể lập phiên đăng nhập.
-2. **Authorization server cấp quyền:** hệ thống xác định principal, client, resource, scope và thời hạn cho phép.
-3. **Token được phát hành:** token được tạo/ký hoặc ghi vào token store, có thời điểm `iat` nếu dùng JWT.
-4. **Token bắt đầu có thể được chấp nhận:** token đạt thời điểm `nbf` hoặc thời điểm active theo trạng thái của hệ thống.
-5. **Token hết hạn hoặc bị thu hồi:** resource server không được tiếp tục chấp nhận token theo chính sách.
+1. **User authenticates:** the identity system verifies the user and may establish a login session.
+2. **Authorization server grants access:** the system determines principal, client, resource, scope, and allowed lifetime.
+3. **Token is issued:** the token is created/signed or written to a token store, carrying an `iat` timestamp if using JWT.
+4. **Token becomes acceptable:** the token reaches `nbf` or an active state according to the system.
+5. **Token expires or is revoked:** the resource server must no longer accept the token per policy.
 
-Các mốc trên **không bắt buộc trùng nhau**. Thông thường, access token có hiệu lực gần như ngay sau khi phát hành. Một số nghiệp vụ lại cần **phát trước, dùng sau**, chẳng hạn quyền dành cho một đợt vận hành chỉ bắt đầu tại thời điểm đã phê duyệt.
+These milestones **do not necessarily coincide**. Typically, an access token becomes valid almost immediately upon issuance. Some business workflows, however, require **pre-issuance for later use**, such as access reserved for an operational window starting at an approved time.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00:00  Người dùng đã được xác thực và AS phát access token
+10:00:00  User authenticated and AS issues access token
            iat = 10:00:00
 
-10:00:30  Token bắt đầu có hiệu lực
+10:00:30  Token becomes valid
            nbf = 10:00:30
 
-10:15:30  Token hết hạn
+10:15:30  Token expires
            exp = 10:15:30
 
-Trước 10:00:30:  từ chối request dù token có chữ ký hợp lệ.
-Từ 10:00:30:    có thể chấp nhận nếu các điều kiện khác đều đạt.
-Từ 10:15:30:    từ chối token đã hết hạn.
+Before 10:00:30: deny request even if token has a valid signature.
+From 10:00:30:   may accept if all other checks pass.
+From 10:15:30:   reject expired token.
 ~~~
 
-Thời điểm bắt đầu hiệu lực **không phải một lời hứa chắc chắn rằng request sẽ thành công**. Tại hoặc sau `nbf`, API vẫn cần xác minh token, scope, tenant, ownership và các policy hiện hành. Token đã bị thu hồi hoặc được cấp cho audience khác phải bị từ chối dù đã đến giờ kích hoạt.
+The validity start time **is not a guarantee that a request will succeed**. At or after `nbf`, the API still needs to verify the token, scope, tenant, ownership, and active policies. A token that has been revoked or issued for a different audience must be rejected even after its activation time arrives.
 
-## 2. Phân biệt `nbf`, `iat`, `exp` và `auth_time`
+## 2. Distinguishing `nbf`, `iat`, `exp`, and `auth_time`
 
-| Trường | Tên đầy đủ | Ý nghĩa | Điều **không** được suy ra |
+| Field | Full Name | Meaning | What Must **Not** Be Inferred |
 | --- | --- | --- | --- |
-| **`nbf`** | Not Before | JWT **không được chấp nhận trước** thời điểm này, trừ độ lệch đồng hồ được chính sách cho phép | Không chứng minh user vừa đăng nhập hoặc có đủ quyền |
-| **`iat`** | Issued At | Thời điểm JWT được phát hành | Không mặc nhiên là lúc token **bắt đầu** hợp lệ hoặc lúc user vừa xác thực |
-| **`exp`** | Expiration Time | JWT **không được chấp nhận từ** thời điểm này trở đi, trừ leeway được cho phép | Không chứng minh token chưa bị thu hồi hoặc có scope phù hợp |
-| **`auth_time`** | Authentication Time (OIDC) | Lúc user đã được xác thực chủ động, khi claim được cung cấp theo OIDC | Không phải thời điểm phát hành/hiệu lực của access token |
-| **`expires_in`** | OAuth token response field | Thời lượng sống của access token tính bằng giây theo phản hồi token endpoint | Không phải claim JWT và không tự mô tả thời điểm `nbf` |
-| **`active`** | Token introspection response field | Token được introspection service đánh giá đang hoạt động tại thời điểm trả kết quả | Không miễn trừ kiểm tra audience, scope và policy của API |
+| **`nbf`** | Not Before | The JWT **must not be accepted before** this timestamp, except for policy-permitted clock skew | Does not prove the user just logged in or has sufficient permissions |
+| **`iat`** | Issued At | Timestamp when the JWT was issued | Does not automatically mean when the token **starts** being valid or when the user last authenticated |
+| **`exp`** | Expiration Time | The JWT **must not be accepted from** this timestamp onward, except for allowed leeway | Does not prove the token is unrevoked or carries an appropriate scope |
+| **`auth_time`** | Authentication Time (OIDC) | Time when the user actively authenticated, when provided per OIDC | Not the issuance/activation time of an access token |
+| **`expires_in`** | OAuth token response field | Lifetime of the access token in seconds per the token endpoint response | Not a JWT claim and does not describe `nbf` |
+| **`active`** | Token introspection response field | Token evaluated by the introspection service as active when returning the result | Does not exempt the API from checking audience, scope, and policy |
 
-Theo **RFC 7519**, `nbf`, `iat`, `exp` là các *Registered Claim Names*. **`nbf` là tùy chọn theo JWT tổng quát**; yêu cầu có hay không phụ thuộc profile token và hợp đồng giữa issuer và consumer. Việc claim không xuất hiện **không có nghĩa tự động phải từ chối mọi JWT** hoặc được phép bỏ các kiểm tra bắt buộc khác.
+Per **RFC 7519**, `nbf`, `iat`, and `exp` are *Registered Claim Names*. **`nbf` is optional in general JWTs**; whether it is required depends on the token profile and the contract between issuer and consumer. The absence of the claim **does not mean every JWT must automatically be rejected** or that other mandatory checks can be skipped.
 
-### 2.1. `iat` mới không có nghĩa user vừa xác thực
+### 2.1. A New `iat` Does Not Mean the User Just Authenticated
 
-Giả sử user đăng nhập lúc 08:00, sau đó client dùng refresh token xin access token mới lúc 10:00. Token mới có thể ghi `iat=10:00`, nhưng sự kiện xác thực người dùng vẫn xảy ra lúc 08:00 (`auth_time=08:00`, nếu thông tin này được đưa vào token/profile).
+Suppose a user logs in at 08:00, and the client uses a refresh token to obtain a new access token at 10:00. The new token may record `iat=10:00`, yet the user authentication event still occurred at 08:00 (`auth_time=08:00`, if included in the token/profile).
 
-Đối với **step-up authentication** yêu cầu xác thực trong vòng 5 phút, không được lấy `iat` hoặc `nbf` để thay `auth_time`. Tương tự, có một access token mới **không đồng nghĩa** user vừa thực hiện MFA.
+For **step-up authentication** requiring authentication within the last 5 minutes, never substitute `iat` or `nbf` for `auth_time`. Likewise, receiving a fresh access token **does not mean** the user recently completed MFA.
 
-### 2.2. `nbf` khác ngày bắt đầu một quyền nghiệp vụ
+### 2.2. `nbf` Differs From a Business Entitlement Start Date
 
-Một hợp đồng có thể cho phép truy cập dữ liệu từ 00:00 ngày mai. **Nếu ứng dụng chỉ dựa vào `nbf` của JWT**, nó còn phải xử lý trường hợp hợp đồng bị hủy sau khi token đã được phát. JWT được xác minh offline có thể tiếp tục có hiệu lực đến `exp` nếu không có thu hồi hoặc kiểm tra policy hiện hành.
+A contract might allow data access starting at 00:00 tomorrow. **If an application relies solely on a JWT's `nbf`**, it must still handle the case where the contract is canceled after the token was issued. A JWT verified offline can remain accepted until `exp` without revocation or live policy checks.
 
-Vì vậy, `nbf` là **điều kiện cần về thời gian cho token**, không tự bảo đảm mọi quy tắc thời gian của nghiệp vụ. Phân quyền theo hợp đồng, membership, tenant hoặc trạng thái giao dịch vẫn cần nguồn tin cậy và cách thu hồi phù hợp.
+Therefore, `nbf` is a **necessary time condition for the token**, not an automatic guarantee of all business timing rules. Authorization based on contracts, memberships, tenants, or transaction states still requires authoritative sources and appropriate revocation mechanisms.
 
-## 3. NumericDate: thời gian trong JWT được tính thế nào?
+## 3. NumericDate: How Is Time Calculated in JWTs?
 
-Các claim `nbf`, `iat`, `exp` sử dụng kiểu **NumericDate** theo RFC 7519: số giây kể từ **1970-01-01T00:00:00Z (UTC)** theo cách đếm tương thích thời gian POSIX/Unix, không tính giây nhuận như đơn vị giây bổ sung. Giá trị có thể là số không nguyên; trong nhiều hệ thống, mốc **giây nguyên** được dùng để dễ tương thích.
+The claims `nbf`, `iat`, and `exp` use the **NumericDate** type per RFC 7519: the number of seconds from **1970-01-01T00:00:00Z (UTC)** counted in a POSIX/Unix-compatible manner, without counting leap seconds as additional units. Values may be non-integers; in many systems, **whole seconds** are used for broad compatibility.
 
-Ví dụ payload JWT:
+Example JWT payload:
 
 ~~~json
 {
@@ -80,34 +80,34 @@ Ví dụ payload JWT:
 }
 ~~~
 
-Đây là **payload minh họa**, không phải token đã ký. Trong ví dụ:
+This is an **illustrative payload**, not a signed token. In the example:
 
-- Token phát hành ở giây `1800000000`.
-- Token **bắt đầu** có hiệu lực sau 30 giây, tại `1800000030`.
-- Token hết hạn 900 giây sau khi bắt đầu, tại `1800000930`.
+- The token is issued at second `1800000000`.
+- The token **starts** being valid 30 seconds later, at `1800000030`.
+- The token expires 900 seconds after activation, at `1800000930`.
 
-Một số client hoặc API nhầm **giây** với **mili-giây**. Java `System.currentTimeMillis()` trả mili-giây, còn JWT NumericDate thường được thư viện Java biểu diễn qua `Instant` hoặc epoch **seconds**. So sánh trực tiếp hai số khác đơn vị có thể khiến token tưởng như hết hạn ngay hoặc chưa bao giờ có hiệu lực.
+Some clients or APIs confuse **seconds** with **milliseconds**. Java's `System.currentTimeMillis()` returns milliseconds, whereas JWT NumericDate is typically represented by Java libraries via `Instant` or epoch **seconds**. Comparing two numbers in mismatched units can make a token appear immediately expired or never valid.
 
 ~~~java
 import java.time.Instant;
 
 long issuedAtSeconds = 1_800_000_000L;
-Instant issuedAt = Instant.ofEpochSecond(issuedAtSeconds); // ĐÚNG
+Instant issuedAt = Instant.ofEpochSecond(issuedAtSeconds); // CORRECT
 
-// Sai khi diễn giải giây JWT như mili-giây:
+// Wrong when interpreting JWT seconds as milliseconds:
 Instant incorrect = Instant.ofEpochMilli(issuedAtSeconds);
 ~~~
 
-Một số lưu ý:
+Keep in mind:
 
-- **Không dùng timezone của người dùng** để điều chỉnh NumericDate. Epoch seconds có cùng ý nghĩa toàn cầu; timezone chỉ ảnh hưởng cách **hiển thị**.
-- **Không dùng đồng hồ monotonic** như `System.nanoTime()` để làm epoch timestamp. Clock monotonic phù hợp đo khoảng thời gian, không đại diện thời gian UTC.
-- **Không làm tròn sai** khi token dùng NumericDate có phần thập phân; validator nên sử dụng parser thư viện và chính sách thời gian nhất quán.
-- Kiểm tra số quá lớn, quá nhỏ, giá trị sai kiểu hoặc không biểu diễn được; không cho phép dữ liệu thời gian bất thường gây overflow hoặc bỏ qua validation.
+- **Do not use the user's timezone** to adjust NumericDate. Epoch seconds have the same global meaning; timezones affect only **display**.
+- **Do not use a monotonic clock** like `System.nanoTime()` as an epoch timestamp. Monotonic clocks are suited for measuring elapsed durations, not representing UTC wall-clock time.
+- **Avoid rounding errors** when tokens use fractional NumericDate values; validators should use library parsers and consistent time policies.
+- Check for excessively large, excessively small, wrongly typed, or unrepresentable values; never allow anomalous timestamps to cause overflow or bypass validation.
 
-## 4. Quy tắc chấp nhận theo thời gian
+## 4. Time Acceptance Rules
 
-Nếu **không tính độ lệch đồng hồ**, JWT có `nbf` và `exp` chỉ đạt điều kiện thời gian khi:
+**Excluding clock skew**, a JWT with `nbf` and `exp` satisfies time conditions only when:
 
 \[
 \texttt{now} \geq \texttt{nbf}
@@ -115,37 +115,37 @@ Nếu **không tính độ lệch đồng hồ**, JWT có `nbf` và `exp` chỉ 
 \texttt{now} < \texttt{exp}
 \]
 
-Điều này có nghĩa:
+This means:
 
-- Tại **`now = nbf`**, token có thể được chấp nhận, nếu các kiểm tra khác đều đạt.
-- Tại **`now = exp`**, token đã hết hạn và phải bị từ chối.
-- Nếu `exp <= nbf`, khoảng hiệu lực không dương; trong một profile yêu cầu khoảng hiệu lực, token nên bị từ chối khi phát hành hoặc validation.
+- At **`now = nbf`**, the token may be accepted if all other checks pass.
+- At **`now = exp`**, the token has expired and must be rejected.
+- If `exp <= nbf`, the validity interval is non-positive; in profiles requiring a valid interval, the token should be rejected at issuance or validation.
 
-| `now` (giây) | So với `nbf=1800000030` và `exp=1800000930` | Kết quả thời gian, chưa có leeway |
+| `now` (seconds) | Compared to `nbf=1800000030` and `exp=1800000930` | Time Result, Without Leeway |
 | ---: | --- | --- |
-| 1800000000 | 30 giây trước `nbf` | Chưa hiệu lực |
-| 1800000029 | 1 giây trước `nbf` | Chưa hiệu lực |
-| 1800000030 | Chính bằng `nbf` | Hợp lệ về mốc bắt đầu |
-| 1800000600 | Nằm trong khoảng | Hợp lệ về thời gian |
-| 1800000929 | 1 giây trước `exp` | Hợp lệ về thời gian |
-| 1800000930 | Chính bằng `exp` | Đã hết hạn |
-| 1800001000 | Sau `exp` | Đã hết hạn |
+| 1800000000 | 30 seconds before `nbf` | Not yet valid |
+| 1800000029 | 1 second before `nbf` | Not yet valid |
+| 1800000030 | Exactly `nbf` | Valid start boundary |
+| 1800000600 | Within interval | Time-valid |
+| 1800000929 | 1 second before `exp` | Time-valid |
+| 1800000930 | Exactly `exp` | Expired |
+| 1800001000 | After `exp` | Expired |
 
 ~~~mermaid
 flowchart LR
-    A["Phát hành JWT<br/>iat"] --> B["Chưa được dùng<br/>now < nbf"]
-    B --> C["Bắt đầu hiệu lực<br/>now >= nbf"]
-    C --> D["Trong thời hạn<br/>now < exp"]
-    D --> E["Hết hạn<br/>now >= exp"]
+    A["Issue JWT<br/>iat"] --> B["Not yet usable<br/>now < nbf"]
+    B --> C["Starts validity<br/>now >= nbf"]
+    C --> D["Within lifetime<br/>now < exp"]
+    D --> E["Expired<br/>now >= exp"]
 ~~~
 
-**`iat` không phải điều kiện `now >= iat` được áp đặt giống nhau bởi mọi thư viện JWT.** Nó mô tả thời điểm phát hành; tùy profile, resource server có thể yêu cầu `iat` hiện diện, hợp lý và không nằm quá xa trong tương lai. Trong một hợp đồng cụ thể, nếu token có `iat > now` vượt sai số đồng hồ cho phép, đó là dấu hiệu thời gian phát hành bất thường và nên bị từ chối.
+**`iat` is not uniformly enforced as `now >= iat` by every JWT library.** It describes issuance time; depending on the profile, a resource server may require `iat` to be present, reasonable, and not too far in the future. Under a specific contract, if a token has `iat > now` beyond allowed clock skew, that indicates an anomalous issuance time and should be rejected.
 
-## 5. Clock skew và leeway: vì sao token vẫn có thể bị từ chối sát ngưỡng?
+## 5. Clock Skew and Leeway: Why Might a Token Still Be Rejected Near the Boundary?
 
-Authorization server và resource server có thể có đồng hồ lệch nhau vài giây. Token vừa được phát lúc 10:00:00 tại AS nhưng đồng hồ API đang ở 09:59:58 có thể bị coi là **chưa đến `nbf`**, dù hai bên đều hoạt động đúng về mặt nghiệp vụ.
+An authorization server and a resource server may have clocks differing by a few seconds. A token issued at 10:00:00 at the AS when the API clock reads 09:59:58 can be treated as **prior to `nbf`**, even though both parties are functioning normally.
 
-RFC 7519 cho phép validator dùng **leeway nhỏ** để bù sai số đồng hồ khi đánh giá `nbf` và `exp`. Với leeway \(\delta\) giây, kiểm tra thường có dạng tương đương:
+RFC 7519 allows validators to apply a **small leeway** to compensate for clock skew when evaluating `nbf` and `exp`. With a leeway of \(\delta\) seconds, the check typically takes an equivalent form:
 
 \[
 \texttt{now} + \delta \geq \texttt{nbf}
@@ -153,51 +153,51 @@ RFC 7519 cho phép validator dùng **leeway nhỏ** để bù sai số đồng h
 \texttt{now} - \delta < \texttt{exp}
 \]
 
-Leeway thường được chọn cỡ **vài giây hoặc vài chục giây** tùy độ chính xác đồng hồ và yêu cầu bảo mật; tiêu chuẩn không áp một giá trị cứng cho mọi ứng dụng. Với `nbf=10:00:30` và leeway 30 giây, API **có thể chấp nhận token ngay từ 10:00:00**. Điều này rất quan trọng khi nghiệp vụ đòi **không được dùng trước một thời điểm tuyệt đối**.
+Leeway is usually chosen on the order of **a few seconds or tens of seconds** depending on clock accuracy and security requirements; the standard does not impose a fixed value for all applications. With `nbf=10:00:30` and a 30-second leeway, an API **may accept the token as early as 10:00:00**. This is critical when business rules demand **no usage before an absolute point in time**.
 
-| Thiết lập | Lợi ích | Chi phí/rủi ro |
+| Setting | Benefit | Cost/Risk |
 | --- | --- | --- |
-| `leeway = 0` | Ranh giới chính xác theo đồng hồ của API | Dễ gặp từ chối giả nếu hai đồng hồ lệch |
-| Leeway nhỏ, được kiểm soát | Giảm lỗi gần `nbf`/`exp` | Có thể chấp nhận sớm hơn `nbf`, muộn hơn `exp` một chút |
-| Leeway quá lớn | Có vẻ ít lỗi thời gian | Mở rộng khoảng dùng token và cửa sổ replay; che giấu lỗi đồng bộ đồng hồ |
+| `leeway = 0` | Exact boundary per the API's clock | Prone to false rejections if two clocks drift |
+| Small, controlled leeway | Reduces failures near `nbf`/`exp` | May accept slightly earlier than `nbf` and slightly later than `exp` |
+| Excessively large leeway | Appears to reduce time errors | Expands token usability and replay window; masks clock synchronization bugs |
 
-### 5.1. Cách xử lý đồng hồ phân tán
+### 5.1. Handling Distributed Clocks
 
-1. Dùng dịch vụ đồng bộ thời gian đáng tin cậy cho AS, API gateway, resource server và cơ sở dữ liệu khi có liên quan.
-2. Đo chênh lệch giữa các nút, cảnh báo khi vượt ngưỡng; không tăng leeway vô hạn để che lỗi.
-3. Cấu hình leeway **nhất quán** trong các lớp xác minh token, hiểu chính xác thư viện áp dụng cho `nbf`, `exp` và có kiểm tra `iat` hay không.
-4. Nếu nghiệp vụ có giờ kích hoạt nghiêm ngặt, kiểm tra **thời điểm nghiệp vụ tại nguồn tin cậy**, có thể kết hợp trạng thái activation trong server-side store; không xem `nbf` với leeway như ranh giới tuyệt đối.
-5. Log **độ lệch thời gian và kết quả kiểm tra**, tránh log nguyên token hoặc thông tin đăng nhập.
+1. Use a reliable time synchronization service for the AS, API gateway, resource servers, and databases where relevant.
+2. Measure clock drift across nodes and alert when exceeding thresholds; do not increase leeway indefinitely to hide errors.
+3. Configure leeway **consistently** across token verification layers, understanding exactly how the library applies it to `nbf`, `exp`, and whether it checks `iat`.
+4. If the business logic has a strict activation hour, validate the **business time at an authoritative source**, optionally combined with server-side activation state; never treat `nbf` with leeway as an absolute boundary.
+5. Log **time skew and validation outcomes**, avoiding logging raw tokens or login credentials.
 
-**Độ lệch đồng hồ là một ngoại lệ được cho phép có giới hạn**, không phải quyền bỏ qua `nbf` và `exp`.
+**Clock skew is a bounded permitted exception**, not permission to ignore `nbf` and `exp`.
 
-## 6. Khi nào nên phát hành token có `nbf` trong tương lai?
+## 6. When Should a Token Be Issued With a Future `nbf`?
 
-Đa số luồng đăng nhập và API cần access token **có thể dùng ngay**. Đặt `nbf` tương lai không cần thiết sẽ khiến client nhận token nhưng lập tức bị `401`, dẫn đến retry hoặc trải nghiệm khó hiểu.
+Most login and API flows need access tokens **usable immediately**. Unnecessarily setting a future `nbf` causes clients to receive a token and immediately get `401`, triggering retries or confusing UX.
 
-Có thể cân nhắc thời điểm kích hoạt trong tương lai khi:
+Future activation times may be considered when:
 
-- Một quyền truy cập **đã được phê duyệt trước** và chỉ bắt đầu trong khung giờ cụ thể, ví dụ truy cập dữ liệu theo lịch kiểm toán.
-- Một hệ thống xử lý công việc theo lịch sử dụng credential riêng cho **cửa sổ vận hành** đã xác định.
-- Token dùng cho một **giai đoạn rollout** có thời điểm bắt đầu thống nhất giữa bên phát hành và bên tiêu thụ.
+- An access right **has been pre-approved** and starts only during a specific window, such as scheduled audit data access.
+- A scheduled job processing system uses dedicated credentials for a defined **operational window**.
+- A token serves a **rollout phase** with an agreed start time between issuer and consumer.
 
-Ngay cả trong các tình huống đó, cần trả lời:
+Even in those scenarios, answer these questions:
 
-| Câu hỏi thiết kế | Vì sao quan trọng? |
+| Design Question | Why Does It Matter? |
 | --- | --- |
-| Ai quyết định `notBefore`? | Client tự khai giờ kích hoạt không được trở thành nguồn quyền |
-| Có thể hủy quyền trước giờ bắt đầu không? | JWT ký sẵn có thể vẫn dùng được khi đến giờ nếu không có revocation |
-| Token sẽ hết hạn lúc nào? | `exp` phải được tính theo TTL được định nghĩa rõ |
-| Client biết token chưa active bằng cách nào? | Tránh gửi lại liên tục gây tải và làm lộ thông tin |
-| API nào chấp nhận token? | `aud` và scope phải được giới hạn, kể cả sau `nbf` |
-| Giới hạn clock skew bao nhiêu? | Leeway có thể cho phép dùng token **trước giờ dự kiến** |
-| Có cần kiểm tra policy lúc kích hoạt không? | Quyền/tenant/membership có thể bị thay đổi sau khi token được phát |
+| Who decides `notBefore`? | A client self-declaring an activation hour must not become a source of authority |
+| Can access be canceled before the start time? | A pre-signed JWT may still work once the time arrives without revocation |
+| When will the token expire? | `exp` must be computed from a clearly defined TTL |
+| How does the client know the token isn't active yet? | Avoids tight retry loops causing load and information leaks |
+| Which APIs accept the token? | `aud` and scope must be restricted, even after `nbf` |
+| What is the clock skew bound? | Leeway may allow using the token **before the intended hour** |
+| Are policy checks needed at activation time? | Permissions/tenants/memberships may change after the token was issued |
 
-**Không dùng token phát trước như bằng chứng không thể hủy ngang.** Nếu cần đảm bảo quyền chỉ hoạt động sau một quyết định nghiệp vụ tại thời điểm đó, mô hình **opaque token với lookup**, trạng thái server-side hoặc kết hợp kiểm tra policy hiện hành thường dễ thu hồi và kiểm soát hơn.
+**Do not use pre-issued tokens as irrevocable proof.** If you need to guarantee access activates only after a business decision at that moment, an **opaque token with lookup**, server-side state, or live policy checks is generally easier to revoke and control.
 
-## 7. Phát hành JWT với mốc bắt đầu có chủ đích
+## 7. Issuing JWTs With an Intentional Start Time
 
-Một authorization server cần xây dựng mốc thời gian từ **chính sách của server**, dùng **cùng nguồn thời gian** để tránh mâu thuẫn:
+An authorization server must construct timestamps from **server policy**, using the **same time source** to avoid inconsistencies:
 
 ~~~mermaid
 sequenceDiagram
@@ -206,36 +206,36 @@ sequenceDiagram
     participant AS as Authorization server
     participant P as Grant / policy store
     participant API as Resource server
-    C->>AS: Hoàn thành grant / token request
-    AS->>AS: Xác thực user/client theo luồng
-    AS->>P: Kiểm tra grant, scope, audience, quyền và thời điểm
-    P-->>AS: Policy được phép, thời điểm kích hoạt
-    AS->>AS: Đặt iat, nbf, exp; ký JWT bằng khóa được quản lý
-    AS-->>C: Access token + expires_in (theo hợp đồng)
-    C->>API: Gửi access token trước nbf
-    API-->>C: 401, chưa thể chấp nhận token
-    C->>API: Gửi lại sau nbf theo luồng hợp lệ
-    API->>API: Validate chữ ký, iss, aud, thời gian, scope, policy
-    API-->>C: Phản hồi theo quyền thực tế
+    C->>AS: Complete grant / token request
+    AS->>AS: Authenticate user/client per flow
+    AS->>P: Check grant, scope, audience, permissions, and timing
+    P-->>AS: Policy permitted, activation time
+    AS->>AS: Set iat, nbf, exp; sign JWT with managed key
+    AS-->>C: Access token + expires_in (per contract)
+    C->>API: Send access token before nbf
+    API-->>C: 401, token cannot be accepted yet
+    C->>API: Resend after nbf per valid flow
+    API->>API: Validate signature, iss, aud, time, scope, policy
+    API-->>C: Response per effective permissions
 ~~~
 
-**`nbf` không tạo ra quyền mới.** Trước khi phát token, AS vẫn phải kiểm tra principal, consent/grant, client registration, scope và audience. Nếu user bị khóa, tenant bị thu hồi quyền hoặc token bị đưa vào denylist, API phải từ chối dù đồng hồ đã vượt `nbf`.
+**`nbf` does not create new permissions.** Before issuing the token, the AS must still check principal, consent/grant, client registration, scope, and audience. If the user is locked, the tenant loses access, or the token is denylisted, the API must reject it even once the clock passes `nbf`.
 
-### 7.1. Cách tính TTL: từ `iat` hay từ `nbf`?
+### 7.1. Calculating TTL: From `iat` or From `nbf`?
 
-Có hai hợp đồng minh họa:
+Two illustrative contracts:
 
-**Phương án A — TTL từ lúc phát hành:** `exp = iat + 900`. Nếu `nbf = iat + 30`, khoảng sử dụng thực tế chỉ còn **870 giây**.
+**Option A — TTL from issuance:** `exp = iat + 900`. If `nbf = iat + 30`, the effective usage window is only **870 seconds**.
 
-**Phương án B — TTL từ lúc bắt đầu:** `exp = nbf + 900`. Nếu `nbf = iat + 30`, token dùng được trong **900 giây** sau khi có hiệu lực.
+**Option B — TTL from start time:** `exp = nbf + 900`. If `nbf = iat + 30`, the token is usable for **900 seconds** after becoming active.
 
-Không có quy tắc cho mọi tổ chức rằng phải chọn một trong hai. Điều cần thiết là **thống nhất với client và API**, bảo đảm `exp > nbf`, token không sống lâu bất thường, và `expires_in` trong token response không gây hiểu nhầm.
+There is no universal rule requiring every organization to choose one over the other. What matters is **agreeing with clients and APIs**, ensuring `exp > nbf`, preventing abnormally long-lived tokens, and keeping `expires_in` in the token response unambiguous.
 
-Theo OAuth 2.0, `expires_in` trong phản hồi token endpoint là **thời lượng sống tính bằng giây từ thời điểm phản hồi được tạo**. Nếu AS cấp token phát trước có `nbf` trong tương lai, nó phải phản ánh chính xác đời sống token trong `expires_in` theo định nghĩa giao thức; **không tự đặt `expires_in = exp - nbf`** khi response được tạo trước `nbf`. Client phải phân biệt thời gian sống còn lại với khoảng thời gian token được phép sử dụng.
+Per OAuth 2.0, `expires_in` in the token endpoint response is the **lifetime in seconds from the moment the response is generated**. If an AS issues a pre-dated token with a future `nbf`, it must accurately reflect the token's lifespan in `expires_in` per the protocol definition; **do not arbitrarily set `expires_in = exp - nbf`** when the response is generated prior to `nbf`. Clients must distinguish remaining lifespan from the active usage window.
 
-### 7.2. Ví dụ phát hành JWT bằng Java và Spring Security
+### 7.2. Example Issuing a JWT with Java and Spring Security
 
-Đoạn mã dưới đây minh họa **xây claims và ký JWT tại authorization server**. Nó không xử lý đầy đủ toàn bộ quy trình OAuth 2.0: authorization grant, client authentication, user authentication, consent và phân quyền phải được kiểm tra **trước** khi gọi hàm phát hành.
+The code snippet below illustrates **building claims and signing a JWT at the authorization server**. It does not handle the entire OAuth 2.0 workflow: authorization grant, client authentication, user authentication, consent, and authorization must be verified **before** calling the issuance method.
 
 ~~~java
 import java.time.Clock;
@@ -262,7 +262,7 @@ public final class ScheduledAccessTokenIssuer {
     }
 
     public String issueForApprovedGrant(String subject) {
-        // Chỉ gọi sau khi AS đã kiểm tra grant, audience, scope, policy.
+        // Call only after the AS has verified grant, audience, scope, and policy.
         Instant issuedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         Instant validFrom = issuedAt.plusSeconds(30);
         Instant expiresAt = validFrom.plusSeconds(15 * 60);
@@ -288,26 +288,26 @@ public final class ScheduledAccessTokenIssuer {
 }
 ~~~
 
-Trong ví dụ, `issuedAt` và `validFrom` được tính từ **`Clock` do server kiểm soát**; `exp` cách `nbf` 15 phút. Dùng `Clock` được inject giúp test các mốc thời gian ổn định. `JwtEncoder` phải được cấu hình khóa ký an toàn và cơ chế quản lý khóa/rotation phù hợp. Tên claim `scope` và header `typ=at+jwt` cần thống nhất với profile access token mà resource server chấp nhận.
+In this example, `issuedAt` and `validFrom` are calculated from a **server-controlled `Clock`**; `exp` is 15 minutes after `nbf`. Injecting `Clock` makes testing time boundaries deterministic. `JwtEncoder` must be configured with secure signing keys and an appropriate key management/rotation mechanism. The `scope` claim name and `typ=at+jwt` header must match the access token profile accepted by the resource server.
 
-**Không lấy `validFrom` trực tiếp từ request client rồi ký** nếu client chưa được cấp quyền yêu cầu lịch kích hoạt đó. Hạn tối đa, khoảng trì hoãn và audience phải do policy của AS kiểm soát.
+**Do not take `validFrom` directly from a client request and sign it** unless the client is authorized to request that activation schedule. Maximum lifetime, delay window, and audience must be controlled by AS policy.
 
-## 8. Resource server xác minh thời điểm bắt đầu hiệu lực thế nào?
+## 8. How Does a Resource Server Verify Validity Start Time?
 
-Một JWT có thể chứa `nbf` nhưng **API không được tin giá trị đó trước khi xác minh token**. Với JWT access token, quy trình đáng tin cậy bao gồm:
+A JWT may contain `nbf`, yet **the API must not trust that value before verifying the token**. For JWT access tokens, a trustworthy workflow includes:
 
-1. Lấy token từ kênh được hỗ trợ, thường `Authorization: Bearer ...`, qua HTTPS.
-2. Xác minh chữ ký bằng khóa/thuật toán được phép của **issuer đã cấu hình**; không dùng JWKS URL tùy ý từ token chưa đáng tin.
-3. Kiểm tra `iss`, `aud`, token type/profile và các claim bắt buộc.
-4. Kiểm tra `nbf`, `exp`, `iat` theo chính sách và leeway có giới hạn.
-5. Kiểm tra scope, principal type, tenant, trạng thái grant/thu hồi nếu policy yêu cầu.
-6. Kiểm tra quyền trên tài nguyên thực tế trước khi thực hiện tác vụ.
+1. Extract the token from a supported channel, typically `Authorization: Bearer ...`, over HTTPS.
+2. Verify the signature with an allowed key/algorithm of the **configured issuer**; never use an arbitrary JWKS URL from an untrusted token.
+3. Verify `iss`, `aud`, token type/profile, and mandatory claims.
+4. Verify `nbf`, `exp`, and `iat` per policy and bounded leeway.
+5. Check scope, principal type, tenant, and grant/revocation state if required by policy.
+6. Check permissions on the actual resource before executing the operation.
 
-Đối với JWT theo **RFC 9068**, resource server còn phải tuân các yêu cầu validation dành cho access token trong profile đó. **Không dùng ID token OIDC** có `nbf` hợp lệ làm access token cho API: ID token thường có audience là OIDC client, không phải resource server.
+For JWTs per **RFC 9068**, the resource server must also adhere to the validation requirements for access tokens in that profile. **Do not accept an OIDC ID token** with a valid `nbf` as an API access token: an ID token normally has the OIDC client as its audience, not the resource server.
 
-### 8.1. Ví dụ cấu hình timestamp validation trong Spring Security
+### 8.1. Example Timestamp Validation Configuration in Spring Security
 
-Đoạn cấu hình sau minh họa resource server dùng **Spring Security** và tập validator tường minh. `JwtTimestampValidator` xử lý `nbf`/`exp` có clock skew; các validator còn lại kiểm tra issuer, audience và cấu trúc thời gian theo hợp đồng của API.
+The following configuration illustrates a resource server using **Spring Security** and an explicit set of validators. `JwtTimestampValidator` handles `nbf`/`exp` with clock skew; the remaining validators check issuer, audience, and time structure per the API's contract.
 
 ~~~java
 import java.time.Duration;
@@ -349,8 +349,8 @@ public class OrdersJwtValidationConfig {
             );
         };
 
-        // Ví dụ hợp đồng riêng: access token phải có iat và exp.
-        // nbf tùy chọn theo JWT tổng quát nhưng khi có phải < exp.
+        // Custom contract example: access token must have iat and exp.
+        // nbf is optional in general JWTs, but when present must be < exp.
         OAuth2TokenValidator<Jwt> requiredTimeClaims = jwt -> {
             Instant iat = jwt.getIssuedAt();
             Instant exp = jwt.getExpiresAt();
@@ -381,26 +381,26 @@ public class OrdersJwtValidationConfig {
 }
 ~~~
 
-Đây là **ví dụ các kiểm tra thời gian chính**, chưa phải toàn bộ cấu hình resource server production. Cần bảo đảm khóa xác minh, thuật toán, header `typ`, hạn tối đa, scope và token profile được ràng buộc đúng. Nếu hợp đồng yêu cầu `nbf` **bắt buộc**, thêm điều kiện từ chối khi thiếu claim. Nếu profile yêu cầu `iat` **không được nằm trong tương lai vượt giới hạn**, thêm validator riêng với `Clock` và sai số cho phép.
+This is an **example of core timestamp checks**, not a complete production resource server configuration. Ensure verification keys, algorithms, the `typ` header, maximum lifetime, scope, and token profile are properly bound. If the contract requires `nbf` to be **mandatory**, add a condition rejecting tokens missing that claim. If the profile requires `iat` **not to lie in the future beyond a limit**, add a dedicated validator with a `Clock` and permitted skew.
 
-**Cẩn thận với leeway 30 giây**: nó có thể làm token được chấp nhận **trước** `nbf` 30 giây, hoặc **sau** `exp` một khoảng tương tự. Nếu thời điểm kích hoạt có ý nghĩa pháp lý/nghiệp vụ tuyệt đối, không chỉ dựa vào validator có leeway như một khóa thời gian chính xác.
+**Be careful with a 30-second leeway**: it can cause tokens to be accepted 30 seconds **before** `nbf`, or similarly **after** `exp`. If the activation time carries strict legal/business significance, do not rely solely on a leeway-enabled validator as an exact time lock.
 
-### 8.2. Vì sao `iat` cần validator riêng theo chính sách?
+### 8.2. Why Does `iat` Need a Separate Policy Validator?
 
-`JwtTimestampValidator` thường tập trung vào `nbf` và `exp`. Việc **token có `iat` rất xa trong tương lai** hoặc khoảng cách `exp-iat` quá dài cần được kiểm soát theo profile và yêu cầu riêng. Ví dụ một policy có thể từ chối:
+`JwtTimestampValidator` typically focuses on `nbf` and `exp`. Cases where **a token has an `iat` far in the future** or an overly long `exp - iat` interval must be controlled per profile and specific requirements. For instance, a policy may reject:
 
-- `iat > now + maxClockSkew` (phát hành trong tương lai vượt sai số đồng hồ).
-- `exp - iat` lớn hơn **TTL tối đa** mà hệ thống cho phép đối với loại access token đó.
-- `nbf` hoặc `exp` sai kiểu hoặc nằm ngoài khoảng giá trị thời gian hợp lệ.
+- `iat > now + maxClockSkew` (issued in the future beyond clock skew).
+- `exp - iat` exceeding the **maximum TTL** allowed by the system for that access token type.
+- `nbf` or `exp` having the wrong type or falling outside valid time bounds.
 
-Nếu cần, cũng có thể kiểm tra `nbf - iat` không vượt **khoảng phát trước tối đa**. Đây là **quy tắc sản phẩm**, không phải một định đề áp dụng cho mọi JWT.
+If needed, you can also check that `nbf - iat` does not exceed a **maximum pre-issuance lead time**. These are **product rules**, not a universal axiom applied to all JWTs.
 
-## 9. Opaque token và trạng thái kích hoạt phía server
+## 9. Opaque Tokens and Server-Side Activation State
 
-Với **opaque access token**, client chỉ mang một chuỗi không tự giải mã. Authorization server hoặc token store giữ thông tin bắt đầu hiệu lực, thời hạn, scope và trạng thái thu hồi:
+With an **opaque access token**, the client holds only an unreadable string. The authorization server or token store maintains the validity start time, expiration, scope, and revocation state:
 
 ~~~text
-Token store (minh họa, không ghi token thô vào log)
+Token store (illustrative; do not log raw tokens)
   token_hash    = <hash-or-reference>
   subject       = user-42
   audience      = orders-api
@@ -410,7 +410,7 @@ Token store (minh họa, không ghi token thô vào log)
   revoked       = false
 ~~~
 
-Resource server có thể dùng **OAuth 2.0 Token Introspection (RFC 7662)** để xác định token còn hoạt động. Một phản hồi minh họa khi token đã được chấp nhận theo chính sách:
+The resource server can use **OAuth 2.0 Token Introspection (RFC 7662)** to determine whether a token is currently active. An illustrative response when the token is accepted per policy:
 
 ~~~json
 {
@@ -425,68 +425,68 @@ Resource server có thể dùng **OAuth 2.0 Token Introspection (RFC 7662)** đ�
 }
 ~~~
 
-Trong introspection, `active` là kết luận của authorization server về trạng thái token. **Trước thời điểm được phép sử dụng**, dịch vụ nên trả `active=false` theo hợp đồng, hoặc cung cấp `nbf` để resource server thực thi chính sách thời gian tương ứng khi token đã đủ điều kiện và được trả về. Cách cung cấp metadata cụ thể phụ thuộc AS.
+In introspection, `active` is the authorization server's conclusion about token state. **Prior to the permitted usage time**, the service should return `active=false` per contract, or provide `nbf` for the resource server to enforce the corresponding timing policy once the token is eligible and returned. Exact metadata delivery depends on the AS.
 
-**Không tự coi `active=true` là quyền đọc mọi dữ liệu**: API vẫn cần kiểm tra `aud`, `scope`, principal, tenant và quyền trên resource. Nếu API cache kết quả introspection quá lâu, token bị thu hồi hoặc chưa active có thể gây sai lệch trạng thái giữa cache và AS. Thiết kế cache phải phù hợp yêu cầu thu hồi và activation.
+**Do not blindly treat `active=true` as permission to read all data**: the API must still check `aud`, `scope`, principal, tenant, and resource permissions. If the API caches introspection results too long, revoked or not-yet-active tokens can cause state discrepancies between the cache and the AS. Cache design must match revocation and activation requirements.
 
-### 9.1. Khi nào opaque token hữu ích hơn?
+### 9.1. When Are Opaque Tokens More Useful?
 
-Nếu nghiệp vụ yêu cầu **kích hoạt/thu hồi tức thì theo dữ liệu hiện hành**, opaque token với lookup tập trung có thể thuận tiện hơn JWT được kiểm tra offline. Tuy nhiên:
+If the business requires **instant activation/revocation based on live state**, opaque tokens with centralized lookup can be more convenient than offline-verified JWTs. However:
 
-- Mỗi lần lookup/introspection cần độ sẵn sàng, độ trễ và kiểm soát tải phù hợp.
-- Cache có thể kéo dài hiệu lực của kết quả cũ; phải quản lý invalidation và TTL.
-- Dịch vụ introspection phải xác thực resource server theo cấu hình và chỉ trả thông tin được phép.
-- Với JWT đã phát trước, một denylist, token version hoặc kiểm tra grant hiện hành có thể cung cấp quyền kiểm soát tương tự, kèm chi phí tra cứu.
+- Every lookup/introspection requires adequate availability, latency, and load control.
+- Caching can prolong stale outcomes; invalidation and TTL must be managed.
+- The introspection service must authenticate resource servers per configuration and return only permitted information.
+- For pre-issued JWTs, a denylist, token version, or live grant check can provide similar control, at the cost of a lookup.
 
-Lựa chọn JWT hay opaque phải dựa trên mô hình tin cậy, tần suất thu hồi, mức chấp nhận độ trễ và yêu cầu API, không chỉ vì sự hiện diện của `nbf`.
+Choosing JWT vs. opaque must be based on trust model, revocation frequency, latency tolerance, and API requirements, not merely the presence of `nbf`.
 
-## 10. Tác động tới OAuth 2.0 và OIDC
+## 10. Impact on OAuth 2.0 and OIDC
 
 ### 10.1. Authorization Code + PKCE
 
-Trong luồng authorization code, client đổi code lấy token tại token endpoint. **Authorization code**, **access token** và **ID token** là các đối tượng có vai trò/thời hạn khác nhau. Không lấy thời điểm code được phát, thời điểm trình duyệt được redirect hoặc thời điểm user click “Đăng nhập” làm `nbf` của access token nếu không có hợp đồng như vậy.
+In the authorization code flow, the client exchanges a code for tokens at the token endpoint. **Authorization code**, **access token**, and **ID token** are objects with distinct roles and lifetimes. Do not take the time the code was issued, the time the browser redirected, or the time the user clicked "Sign in" as the access token's `nbf` unless explicitly contracted that way.
 
-Nếu access token có `nbf` tương lai, client nên xử lý trạng thái chưa active rõ ràng. Nó không nên tự sửa JWT hay bỏ yêu cầu audience, cũng không nên làm mới token liên tục với hy vọng “đổi `iat` sẽ sửa `nbf`”. Authorization server quyết định giờ hiệu lực theo chính sách.
+If an access token has a future `nbf`, the client should handle the inactive state cleanly. It must not tamper with the JWT or drop audience requirements, nor continuously refresh the token hoping "changing `iat` will fix `nbf`." The authorization server determines activation time per policy.
 
-### 10.2. ID token và `auth_time`
+### 10.2. ID Token and `auth_time`
 
-ID token OIDC được gửi cho **OIDC client** để xác nhận sự kiện user authentication. ID token có `iat` và `exp` bắt buộc theo OIDC Core; nếu có `nbf` thì client phải diễn giải claim theo quy tắc JWT/profile. Khi client yêu cầu xác thực mới bằng `max_age`, nó kiểm tra `auth_time`; không thay bằng `nbf`.
+An OIDC ID token is sent to the **OIDC client** to confirm the user authentication event. An ID token has mandatory `iat` and `exp` per OIDC Core; if `nbf` is present, the client must interpret the claim per JWT/profile rules. When a client requests fresh authentication via `max_age`, it checks `auth_time`; never substitute `nbf`.
 
-**API không chấp nhận ID token chỉ vì `nbf` đã qua.** API yêu cầu **access token** đúng issuer, audience, loại và scope.
+**APIs must not accept an ID token merely because `nbf` has passed.** APIs require an **access token** with the right issuer, audience, type, and scope.
 
-### 10.3. Refresh token và grant
+### 10.3. Refresh Token and Grant
 
-Refresh token được dùng với authorization server để xin access token mới; refresh **không phải** một lần user authentication chủ động. Token mới có `iat` mới và `nbf` theo chính sách của AS, nhưng:
+A refresh token is used with the authorization server to obtain new access tokens; refreshing **is not** an active user authentication event. The new token gets a fresh `iat` and an `nbf` per AS policy, yet:
 
-- Refresh token không được tự biến một grant chưa active thành quyền có hiệu lực trước giờ.
-- Nếu quyền bị thu hồi hoặc membership không còn, AS phải áp policy khi cấp token mới.
-- Refresh token/authorization grant có vòng đời độc lập với access token; không suy ra refresh token được dùng chỉ vì JWT access token đã quá `nbf`.
+- A refresh token must not automatically convert an inactive grant into permissions active ahead of schedule.
+- If permissions were revoked or membership ended, the AS must enforce policy when issuing new tokens.
+- Refresh tokens/authorization grants have an independent lifecycle from access tokens; do not assume a refresh token is usable just because a JWT access token passed `nbf`.
 
-### 10.4. Scope, audience và tenant vẫn quyết định phạm vi quyền
+### 10.4. Scope, Audience, and Tenant Still Determine Privilege Boundaries
 
-`nbf` chỉ trả lời **“sớm nhất khi nào token có thể được chấp nhận?”**. Nó không trả lời:
+`nbf` only answers **"When is the earliest time this token may be accepted?"** It does not answer:
 
-- Token được cấp cho **API nào**? → kiểm tra `aud`.
-- Token do **issuer nào** phát hành? → kiểm tra `iss` và khóa tin cậy.
-- Token được cấp **loại thao tác nào**? → kiểm tra scope/permissions.
-- Token đại diện **người dùng hay dịch vụ**? → kiểm tra principal type/profile.
-- Token có quyền trên **đơn hàng/tenant nào**? → kiểm tra dữ liệu và resource policy.
+- Which **API** was the token issued for? → check `aud`.
+- Which **issuer** issued the token? → check `iss` and trusted keys.
+- Which **operations** were granted? → check scope/permissions.
+- Does the token represent a **user or a service**? → check principal type/profile.
+- Which **orders/tenant** can the token access? → check data and resource policy.
 
-Token có `nbf` đúng nhưng thiếu `orders.write` vẫn không được phép tạo đơn hàng. Token có `orders.read` của tenant Acme không được đọc tài nguyên Globex nếu quyền không cho phép.
+A token with a valid `nbf` but missing `orders.write` is still not allowed to create orders. A token with `orders.read` for tenant Acme cannot read Globex resources unless permissions allow it.
 
-## 11. Phân biệt các lỗi HTTP và cách client xử lý
+## 11. Distinguishing HTTP Errors and Client Handling
 
-| Trường hợp | Kết quả thông thường | Client xử lý thế nào? |
+| Case | Typical Result | How Should Client Handle? |
 | --- | --- | --- |
-| Không có token tại API bảo vệ | `401 Unauthorized` | Khởi động/khôi phục luồng nhận credential |
-| JWT có `nbf` tương lai vượt leeway | `401`, có thể `invalid_token` | Không retry dồn dập; nhận token hợp lệ/đợi theo chính sách |
-| JWT hết `exp` | `401`, thường `invalid_token` | Dùng refresh/authorization flow hợp lệ |
-| JWT sai chữ ký, issuer, audience hoặc token type | `401` | Không coi là vấn đề đồng hồ; sửa nguồn token/cấu hình |
-| Token hợp lệ về thời gian nhưng thiếu scope | `403 Forbidden`, có thể `insufficient_scope` | Xin quyền được phép, không sửa token ở client |
-| Token có scope đủ nhưng user không sở hữu resource | `403` hoặc `404` theo policy | Từ chối; không retry để vượt phân quyền |
-| Token đã bị thu hồi dù chưa đến `exp` | `401` hoặc từ chối theo thiết kế | Xử lý session/grant, không giả định JWT ký là đủ |
+| No token at protected API | `401 Unauthorized` | Initiate/restore credential acquisition flow |
+| JWT has future `nbf` beyond leeway | `401`, possibly `invalid_token` | Do not retry aggressively; obtain valid token/wait per policy |
+| JWT passed `exp` | `401`, usually `invalid_token` | Use valid refresh/authorization flow |
+| JWT wrong signature, issuer, audience, or token type | `401` | Do not treat as a clock problem; fix token source/configuration |
+| Time-valid token missing scope | `403 Forbidden`, possibly `insufficient_scope` | Request permitted privileges; do not alter token on client |
+| Token has enough scope but user does not own resource | `403` or `404` per policy | Reject; do not retry to bypass authorization |
+| Token revoked even before `exp` | `401` or reject per design | Handle session/grant; do not assume signed JWT suffices |
 
-Ví dụ Bearer challenge khi token chưa có hiệu lực:
+Example Bearer challenge when token is not yet valid:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -497,27 +497,27 @@ Content-Type: application/json
 {"error":"access_token_not_yet_valid"}
 ~~~
 
-`access_token_not_yet_valid` trong JSON ở đây là **mã lỗi ứng dụng minh họa**, không phải một error code chuẩn thay `invalid_token` của RFC 6750. Không nên trả nguyên token, các claims nhạy cảm hoặc cấu hình đồng hồ nội bộ cho client chưa được tin cậy.
+`access_token_not_yet_valid` in the JSON here is an **illustrative application error code**, not a standard error code replacing `invalid_token` from RFC 6750. Never return raw tokens, sensitive claims, or internal clock configuration to untrusted clients.
 
-### 11.1. Không retry vô hạn khi token chưa active
+### 11.1. Do Not Retry Infinitely When Token Is Inactive
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~text
-API: 401 vì nbf chưa tới
-Client: refresh token, gọi lại ngay
+API: 401 because nbf not reached
+Client: refresh token, retry immediately
 API: 401
-Client: refresh, gọi lại ngay
-... lặp vô hạn
+Client: refresh, retry immediately
+... infinite loop
 ~~~
 
-Client nên xử lý lỗi có giới hạn theo hợp đồng: giữ trạng thái chờ đến thời điểm hợp lý nếu được phép, dùng backoff, dừng khi token hết hạn, và yêu cầu một grant/token mới khi chính sách thay đổi. **Giải mã JWT tại client để hiển thị thời gian không biến các claims đó thành bằng chứng an toàn**; quyết định cuối cùng vẫn thuộc resource server.
+Clients should handle errors within bounded contract limits: wait until an appropriate time if permitted, use backoff, stop when the token expires, and request a new grant/token when policy changes. **Decoding a JWT on the client to display timestamps does not turn those claims into security proof**; the final decision still belongs to the resource server.
 
-## 12. Rủi ro bảo mật khi xác định giờ hiệu lực
+## 12. Security Risks When Determining Validity Start Time
 
-### 12.1. Chỉ giải mã `nbf` mà không xác minh JWT
+### 12.1. Decoding `nbf` Without Verifying the JWT
 
-Attacker tự tạo payload:
+Attacker fabricates a payload:
 
 ~~~json
 {
@@ -529,60 +529,60 @@ Attacker tự tạo payload:
 }
 ~~~
 
-Nếu API decode Base64url rồi tin những claim đó, attacker có thể đặt `nbf` rất sớm và `exp` rất xa. **Phải xác minh chữ ký, thuật toán, issuer, audience, loại token, thời gian và scope trước khi tin bất kỳ claim nào**. JWT có chữ ký giúp phát hiện sửa đổi, nhưng không mã hóa payload và không tự chống replay của token bị đánh cắp.
+If the API decodes Base64url and trusts those claims, the attacker can set `nbf` very early and `exp` far in the future. **Always verify signature, algorithm, issuer, audience, token type, timestamps, and scope before trusting any claim.** Signed JWTs detect tampering, but do not encrypt payloads and do not prevent replay of stolen tokens.
 
-### 12.2. Cho phép leeway quá lớn
+### 12.2. Allowing Excessively Large Leeway
 
-Một API dùng leeway 10 phút để tránh lỗi đồng hồ. Token dự kiến chỉ active sau 5 phút lại có thể được dùng **ngay lập tức**, và token đã hết hạn vẫn có thể được dùng thêm. Cần giảm leeway, sửa đồng hồ và dùng kiểm tra activation phía server cho nghiệp vụ có mốc tuyệt đối.
+An API uses a 10-minute leeway to avoid clock errors. A token intended to activate 5 minutes later can be used **immediately**, and expired tokens remain usable longer. Reduce leeway, fix clock synchronization, and use server-side activation checks for business flows with strict start times.
 
-### 12.3. Bỏ qua thu hồi trước khi token có hiệu lực
+### 12.3. Ignoring Revocation Before the Token Takes Effect
 
-Một user bị xóa khỏi organization lúc 10:00:20; JWT đã ký lúc 10:00:00 có `nbf=10:00:30`. Nếu resource server chỉ xác minh offline, nó có thể chấp nhận token lúc 10:00:30 dù membership đã bị thu hồi.
+A user is removed from an organization at 10:00:20; a JWT signed at 10:00:00 has `nbf=10:00:30`. If the resource server only verifies offline, it may accept the token at 10:00:30 even though membership was revoked.
 
-Giải pháp phù hợp có thể là **trạng thái grant hiện hành, denylist, opaque introspection hoặc token version**; chọn theo mức rủi ro. `nbf` không thay thế thu hồi.
+Appropriate solutions include **live grant status, denylists, opaque introspection, or token versions**, selected according to risk level. `nbf` does not replace revocation.
 
-### 12.4. Đặt `nbf` quá xa làm mất khả năng kiểm soát
+### 12.4. Setting `nbf` Too Far Out Loses Control
 
-Phát JWT dùng được vài ngày sau có thể tạo rủi ro credential bị rò rỉ và nằm chờ kích hoạt. Nếu quyền thay đổi giữa lúc ký và lúc bắt đầu, token offline có thể không phản ánh quyết định mới. Với tác vụ lên lịch, cân nhắc **chỉ phát token gần thời điểm cần dùng** hoặc dùng token tham chiếu với trạng thái kích hoạt được quản lý ở server.
+Issuing JWTs usable days later creates a risk of credentials leaking and sitting idle waiting to activate. If permissions change between signing and start time, offline tokens may not reflect the new decision. For scheduled tasks, consider **issuing tokens close to execution time** or using reference tokens with server-managed activation state.
 
-### 12.5. Token bị đánh cắp hoặc phát lại sau `nbf`
+### 12.5. Token Theft or Replay After `nbf`
 
-`nbf` ngăn token được sử dụng quá sớm theo đồng hồ của validator, nhưng **không ràng buộc token với thiết bị, client hay người đang cầm token**. Bearer access token bị đánh cắp có thể bị replay sau khi bắt đầu có hiệu lực. Cần TLS, hạn ngắn, tránh log token/URL, lưu trữ phù hợp, audience/scope tối thiểu và cân nhắc token ràng buộc bên gửi như **DPoP hoặc mTLS** khi phù hợp.
+`nbf` prevents a token from being used too early per the validator's clock, yet **does not bind the token to a device, client, or holder**. A stolen bearer access token can be replayed once its validity starts. TLS, short lifetimes, avoiding tokens in URLs/logs, proper storage, minimal audience/scope, and considering sender-constrained tokens such as **DPoP or mTLS** are required where appropriate.
 
-### 12.6. Cache và race condition quanh thời điểm kích hoạt
+### 12.6. Caching and Race Conditions Around Activation Time
 
-Nhiều API/gateway có thể đánh giá token hoặc cache introspection vào các thời điểm khác nhau. Nếu cache kết quả `active=false` quá lâu, token bị từ chối **sau** giờ kích hoạt; nếu cache `active=true` quá lâu, token bị thu hồi vẫn được dùng. Nên thiết kế TTL/cache invalidation và thử nghiệm request đồng thời sát mốc `nbf`/`exp`.
+Multiple APIs/gateways may evaluate tokens or cache introspection results at different times. If `active=false` is cached too long, tokens get rejected **after** activation time; if `active=true` is cached too long, revoked tokens remain usable. Design TTL/cache invalidation carefully and test concurrent requests right at the `nbf`/`exp` boundaries.
 
-## 13. Kiểm thử các mốc thời gian
+## 13. Testing Time Boundaries
 
-Ví dụ giả định `iat=1800000000`, `nbf=1800000030`, `exp=1800000930`, không leeway trừ khi nêu riêng:
+Assuming `iat=1800000000`, `nbf=1800000030`, `exp=1800000930`, with no leeway unless stated otherwise:
 
-| Trường hợp kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| `now=nbf-1` | Từ chối vì chưa hiệu lực |
-| `now=nbf` | Qua kiểm tra `nbf`, tiếp tục các kiểm tra khác |
-| `now=nbf+1` | Qua kiểm tra `nbf` |
-| `now=exp-1` | Vẫn hợp lệ về thời gian |
-| `now=exp` | Từ chối vì hết hạn |
-| `now=exp+1` | Từ chối |
-| `iat` nằm trong tương lai vượt policy | Từ chối theo quy tắc `iat` của issuer/consumer |
-| `nbf >= exp` | Từ chối vì khoảng hiệu lực không hợp lệ theo profile |
-| Thiếu `nbf` trong JWT cho phép claim tùy chọn | Áp chính sách của profile; không tự bịa mốc bắt đầu |
-| Thiếu `nbf` trong profile bắt buộc có claim | Từ chối |
-| `nbf` ghi mili-giây thay vì giây | Từ chối do sai schema/thời gian bất thường |
-| `nbf` là chuỗi thay vì NumericDate | Từ chối nếu schema/profile yêu cầu NumericDate |
-| `now=nbf-20s`, leeway 30s | Có thể vượt kiểm tra thời gian; kiểm thử rủi ro chấp nhận sớm |
-| `now=exp+20s`, leeway 30s | Có thể vượt kiểm tra thời gian; kiểm thử rủi ro chấp nhận muộn |
-| JWT có `nbf` đúng nhưng sai chữ ký | Từ chối |
-| JWT có `nbf` đúng nhưng sai audience | Từ chối |
-| Token active, nhưng thiếu scope hoặc sai tenant | Từ chối theo phân quyền |
-| JWT đã đến `nbf` nhưng bị revoke | Từ chối khi hệ thống yêu cầu kiểm tra thu hồi |
-| Opaque token bị cache `active=false` sau giờ kích hoạt | Phải xử lý TTL/invalidation, tránh lỗi lâu dài |
-| Hai resource server có clock skew khác nhau | Kết quả trong phạm vi policy đã định, có giám sát lệch đồng hồ |
+| `now=nbf-1` | Reject as not yet valid |
+| `now=nbf` | Pass `nbf` check, proceed to remaining checks |
+| `now=nbf+1` | Pass `nbf` check |
+| `now=exp-1` | Still time-valid |
+| `now=exp` | Reject as expired |
+| `now=exp+1` | Reject |
+| `iat` in the future beyond policy | Reject per issuer/consumer `iat` rules |
+| `nbf >= exp` | Reject due to invalid validity window per profile |
+| Missing `nbf` in JWT allowing optional claim | Apply profile policy; do not invent a start time |
+| Missing `nbf` in profile requiring the claim | Reject |
+| `nbf` encoded in milliseconds instead of seconds | Reject due to invalid schema/anomalous timestamp |
+| `nbf` is a string instead of NumericDate | Reject if schema/profile requires NumericDate |
+| `now=nbf-20s`, 30s leeway | May pass time check; test early-acceptance risk |
+| `now=exp+20s`, 30s leeway | May pass time check; test late-acceptance risk |
+| JWT has valid `nbf` but wrong signature | Reject |
+| JWT has valid `nbf` but wrong audience | Reject |
+| Active token, missing scope or wrong tenant | Reject per authorization |
+| JWT reached `nbf` yet revoked | Reject when system requires revocation check |
+| Opaque token cached `active=false` past activation hour | Must handle TTL/invalidation to avoid prolonged failures |
+| Two resource servers with differing clock skew | Outcome within defined policy, with drift monitoring |
 
-### 13.1. Dùng `Clock.fixed` để kiểm tra Java
+### 13.1. Using `Clock.fixed` in Java Tests
 
-Khi test logic thời gian riêng của ứng dụng, dùng **`Clock` có thể thay thế** để kiểm soát chính xác các mốc:
+When testing application-specific time logic, use a **replaceable `Clock`** to control boundaries accurately:
 
 ~~~java
 import java.time.Clock;
@@ -597,37 +597,37 @@ Clock clockBefore = Clock.fixed(before, ZoneOffset.UTC);
 Clock clockAtStart = Clock.fixed(atStart, ZoneOffset.UTC);
 Clock clockAtExpiry = Clock.fixed(atExpiry, ZoneOffset.UTC);
 
-// Test từng trường hợp bằng policy/validator nhận Clock;
-// tránh Thread.sleep() và phụ thuộc thời gian thật của máy.
+// Test each case using a policy/validator accepting Clock;
+// avoid Thread.sleep() and dependency on real machine wall time.
 ~~~
 
-Nếu test Spring Security bằng **mock JWT**, cần nhớ mock có thể **bỏ qua chữ ký và decoder thật**. Tách kiểm thử **business time policy** khỏi **integration test** của JWT decoder để chắc chắn chữ ký, issuer, audience, `nbf`, `exp` đều được xác minh như thiết kế.
+When testing Spring Security with **mock JWTs**, remember that mocks may **bypass real signature and decoder checks**. Separate **business time policy** tests from **integration tests** of the JWT decoder to ensure signature, issuer, audience, `nbf`, and `exp` are all verified as designed.
 
-## 14. Checklist thiết kế thời điểm bắt đầu hiệu lực
+## 14. Checklist for Designing Validity Start Time
 
-1. **Xác định yêu cầu nghiệp vụ:** token cần active ngay hay được phát trước rồi dùng sau? Nếu là giới hạn tuyệt đối, có cần kiểm tra activation server-side không?
-2. **Đặt nghĩa thống nhất cho các mốc:** `iat` là lúc phát hành; `nbf` là ngưỡng bắt đầu; `exp` là ngưỡng hết hạn; `auth_time` thuộc sự kiện xác thực user.
-3. **Chọn đơn vị đúng:** NumericDate thường tính bằng epoch **seconds**, không dùng mili-giây hay local timezone.
-4. **Xây claims từ policy của AS:** client không tự quyết định `nbf`, scope, audience hoặc ngày hết hạn vượt quyền.
-5. **Thống nhất TTL và `expires_in`:** xét `exp-iat`, `exp-nbf` và thời điểm tạo token response.
-6. **Xác minh đầy đủ tại API:** chữ ký/introspection, issuer, audience, loại token, `nbf`, `exp`, `iat` theo profile và các giới hạn bổ sung.
-7. **Kiểm soát leeway:** đồng bộ đồng hồ, đặt sai số nhỏ có chủ đích, hiểu rủi ro chấp nhận trước `nbf` và sau `exp`.
-8. **Giữ nguyên phân quyền:** kiểm tra scope, principal, tenant, membership, resource ownership và trạng thái grant sau khi qua thời gian.
-9. **Có đường thu hồi:** xử lý quyền bị rút trước giờ kích hoạt, access token JWT còn hạn, opaque cache và refresh token.
-10. **Không coi `nbf` là chống replay:** bảo vệ bearer token, TLS, log, lưu trữ và cân nhắc sender-constrained token.
-11. **Kiểm thử ranh giới:** `nbf-1`, `nbf`, `exp-1`, `exp`, skew, thiếu claim, sai kiểu, issuer khác và concurrent request.
-12. **Quan sát vận hành an toàn:** ghi mã lỗi, thời điểm máy chủ, độ lệch và token metadata đã lọc; không ghi nguyên credential.
+1. **Identify business needs:** should the token activate immediately or be pre-issued for later use? If it is an absolute restriction, are server-side activation checks needed?
+2. **Define consistent meanings for timestamps:** `iat` is issuance time; `nbf` is start threshold; `exp` is expiration threshold; `auth_time` belongs to the user authentication event.
+3. **Choose the right unit:** NumericDate is normally in epoch **seconds**, not milliseconds or local timezones.
+4. **Construct claims from AS policy:** clients must not dictate `nbf`, scopes, audience, or expiration beyond authority.
+5. **Align TTL and `expires_in`:** consider `exp - iat`, `exp - nbf`, and token response creation time.
+6. **Verify thoroughly at the API:** signature/introspection, issuer, audience, token type, `nbf`, `exp`, `iat` per profile, and additional constraints.
+7. **Control leeway:** synchronize clocks, set small intentional skew tolerances, and understand early-`nbf` and late-`exp` risks.
+8. **Maintain authorization boundaries:** check scope, principal, tenant, membership, resource ownership, and grant status after validity starts.
+9. **Provide a revocation path:** handle permissions withdrawn before activation time, unexpired JWT access tokens, opaque caches, and refresh tokens.
+10. **Do not treat `nbf` as replay prevention:** protect bearer tokens, TLS, logs, storage, and consider sender-constrained tokens.
+11. **Test boundaries:** `nbf-1`, `nbf`, `exp-1`, `exp`, skew, missing claims, wrong types, different issuers, and concurrent requests.
+12. **Ensure safe operational observability:** log error codes, server timestamps, skew, and filtered token metadata; never log raw credentials.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): các mục 2, 4.1.4, 4.1.5 và 4.1.6 định nghĩa NumericDate, `exp`, `nbf`, `iat`.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token và các yêu cầu phát hành/validation cho resource server.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): phạm vi cấp quyền, token response và ý nghĩa `expires_in`.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái `active`, `nbf`, `iat`, `exp` và metadata của token opaque.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền bearer token, `invalid_token` và `WWW-Authenticate`.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, `auth_time`, `max_age` và phân biệt xác thực user với phát hành token.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT, thuật toán, loại token và tránh token confusion.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access/refresh token, rủi ro token bị đánh cắp và vòng đời quyền.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): kiểm tra JWT trong resource server, `JwtTimestampValidator` và tùy biến validation.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Sections 2, 4.1.4, 4.1.5, and 4.1.6 defining NumericDate, `exp`, `nbf`, `iat`.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and issuance/validation requirements for resource servers.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): grant scope, token response, and meaning of `expires_in`.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active`, `nbf`, `iat`, `exp` state and metadata of opaque tokens.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): passing bearer tokens, `invalid_token`, and `WWW-Authenticate`.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, `auth_time`, `max_age`, and distinguishing user authentication from token issuance.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying JWTs, algorithms, token types, and avoiding token confusion.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access/refresh tokens, stolen token risks, and permission lifecycle.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT verification in resource servers, `JwtTimestampValidator`, and customizing validation.
 
-**Ghi nhớ:** `nbf` xác định **token sớm nhất có thể được chấp nhận**, `iat` xác định **token được phát hành khi nào**, còn `exp` xác định **khi nào token phải bị coi là hết hạn**. Độ lệch đồng hồ có thể làm ranh giới thực tế thay đổi; vì vậy phải chọn leeway có chủ đích. Chỉ cho phép request sau khi token đã được **xác minh toàn diện** và quyền đối với tài nguyên thực tế đã được kiểm tra; qua `nbf` không tự biến token thành quyền truy cập vô điều kiện.
+**Key takeaway:** `nbf` specifies **the earliest time a token may be accepted**, `iat` specifies **when the token was issued**, and `exp` specifies **when the token must be considered expired**. Clock skew can shift effective boundaries; therefore, choose leeway intentionally. Permit requests only after the token has been **comprehensively verified** and permissions on the actual resource have been checked; passing `nbf` does not turn a token into unconditional access.

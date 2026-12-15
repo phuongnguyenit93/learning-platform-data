@@ -1,61 +1,61 @@
 # Server-side template surface
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của server-side template engine và xác định nơi template được biên dịch, nạp và render.
-- Phân biệt server-side template injection (SSTI) với cross-site scripting (XSS) và các lỗi injection khác.
-- Nhận diện nguồn template, dữ liệu đầu vào, trust boundary, loader, helper và plugin làm tăng attack surface.
-- Phân tích nguyên nhân khiến dữ liệu không tin cậy bị diễn giải như cú pháp template hoặc expression.
-- Thiết kế cách render an toàn bằng template cố định, dữ liệu tách biệt, auto-escaping và quyền tối thiểu.
-- Hạn chế rủi ro từ sandbox escape, template loader, include, helper có side effect và cấu hình engine quá rộng.
-- Kiểm soát tài nguyên, cache, lỗi và log trong vòng đời template.
-- Kiểm thử server-side template surface trong phạm vi được phê duyệt và theo dõi thay đổi.
+- Explain the role of server-side template engines and identify where templates are compiled, loaded, and rendered.
+- Distinguish server-side template injection (SSTI) from cross-site scripting (XSS) and other injection flaws.
+- Recognize template sources, input data, trust boundaries, loaders, helpers, and plugins that expand the attack surface.
+- Analyze root causes that allow untrusted data to be interpreted as template syntax or expressions.
+- Design safe rendering using fixed templates, separated data, auto-escaping, and least privilege.
+- Mitigate risks from sandbox escapes, template loaders, includes, side-effecting helpers, and overly permissive engine configurations.
+- Control resources, caching, errors, and logging across the template lifecycle.
+- Test the server-side template surface within approved scope and track changes.
 
-## 1. Server-side template surface là gì?
+## 1. What is the server-side template surface?
 
-**Server-side template engine** là thành phần dùng mẫu (template) để tạo nội dung ở phía máy chủ. Ứng dụng thường kết hợp template với dữ liệu để tạo HTML, email, tài liệu, báo cáo, nội dung thông báo hoặc cấu hình.
+A **server-side template engine** is a component that uses templates to generate content on the server. Applications commonly combine templates with data to produce HTML, emails, documents, reports, notification content, or configurations.
 
-Ví dụ, một ứng dụng có template email cố định với các biến như tên người nhận, mã đơn hàng và đường dẫn hỗ trợ. Khi gửi email, backend cung cấp dữ liệu vào template rồi render thành nội dung cuối cùng.
+For example, an application maintains a fixed email template with variables such as recipient name, order code, and support URL. When sending an email, the backend supplies data to the template and renders the final message.
 
-**Server-side template surface** là tập hợp các điểm mà qua đó template, dữ liệu, biểu thức, helper, plugin hoặc cấu hình template có thể được tạo, thay đổi, nạp và thực thi. Bề mặt này bao gồm cả endpoint quản trị template, tính năng tùy biến nội dung, file loader, thư mục template, cache, pipeline biên dịch và các thành phần gọi hàm trong lúc render.
+The **server-side template surface** is the set of points through which templates, data, expressions, helpers, plugins, or template configurations can be created, modified, loaded, and executed. This surface includes template admin endpoints, content customization features, file loaders, template directories, caches, compilation pipelines, and components invoking functions during rendering.
 
-Rủi ro nổi bật là **Server-Side Template Injection (SSTI)**: dữ liệu do người dùng hoặc nguồn không tin cậy kiểm soát bị đưa vào vị trí được template engine diễn giải như cú pháp template. Tùy engine, cấu hình và quyền của process, SSTI có thể làm lộ dữ liệu, truy cập đối tượng ngoài dự kiến, đọc tệp, gọi dịch vụ hoặc dẫn tới thực thi mã.
+A prominent risk is **Server-Side Template Injection (SSTI)**: data controlled by users or untrusted sources is placed where the template engine interprets it as template syntax. Depending on the engine, configuration, and process privileges, SSTI can expose data, access unintended objects, read files, call services, or lead to code execution.
 
-Không phải mọi trường hợp dùng dữ liệu trong template đều là SSTI. Khi template là tài nguyên cố định và dữ liệu được truyền vào như giá trị, engine có thể xử lý chúng theo ngữ cảnh dữ liệu. Rủi ro xuất hiện khi dữ liệu được biến thành template source, expression, tên template hoặc chỉ thị điều khiển mà không có ranh giới tin cậy phù hợp.
+Not every use of data inside a template constitutes SSTI. When a template is a fixed asset and data is passed as values, the engine can handle it in a data context. Risk arises when data becomes template source, expressions, template names, or control directives without an appropriate trust boundary.
 
-### 1.1. Vì sao template engine có thể nhạy cảm?
+### 1.1. Why can template engines be sensitive?
 
-Template engine có thể hỗ trợ nhiều khả năng để phục vụ nhu cầu trình bày:
+Template engines may support numerous capabilities for presentation needs:
 
-- Thay thế biến và truy cập thuộc tính.
-- Điều kiện, vòng lặp và phép toán.
-- Include, import, kế thừa template và macro.
-- Filter, helper, function hoặc extension.
-- Truy cập một phần context hoặc object do ứng dụng truyền vào.
-- Nạp template từ filesystem, database, package hoặc dịch vụ từ xa.
-- Biên dịch và cache template để tăng hiệu năng.
+- Variable substitution and property access.
+- Conditionals, loops, and arithmetic/logical operations.
+- Includes, imports, template inheritance, and macros.
+- Filters, helpers, functions, or extensions.
+- Accessing portions of contexts or objects passed by the application.
+- Loading templates from filesystems, databases, packages, or remote services.
+- Compiling and caching templates for performance.
 
-Một số engine chỉ cung cấp biểu thức giới hạn; một số cho phép gọi method, truy cập object hoặc mở rộng bằng code. Nếu template không đáng tin có thể sử dụng các khả năng mạnh này, hậu quả có thể vượt khỏi việc hiển thị sai nội dung.
+Some engines support only limited expressions; others permit method calls, object access, or code extensions. If untrusted templates can leverage these powerful capabilities, consequences can extend far beyond distorted rendering.
 
-### 1.2. Những nơi thường có template
+### 1.2. Where templates commonly appear
 
-- Trang web render ở server.
-- Email giao dịch và email marketing.
-- Báo cáo PDF, hóa đơn, nhãn hoặc tài liệu.
-- Trang quản trị cho phép chỉnh sửa mẫu.
-- Hệ thống CMS, portal và nền tảng low-code.
-- Template thông báo, webhook hoặc message.
-- Tệp cấu hình được sinh động.
-- Template do khách hàng, đối tác hoặc tenant cung cấp.
-- Plugin, extension và hệ thống theme.
+- Server-rendered web pages.
+- Transactional and marketing emails.
+- PDF reports, invoices, labels, or documents.
+- Admin pages allowing template editing.
+- CMS systems, portals, and low-code platforms.
+- Notification, webhook, or message templates.
+- Dynamically generated configuration files.
+- Templates supplied by customers, partners, or tenants.
+- Plugin, extension, and theme systems.
 
-Không chỉ HTML template mới cần bảo vệ. Template email, PDF hoặc báo cáo cũng có thể truy cập dữ liệu nhạy cảm hoặc gọi helper có quyền cao.
+HTML templates are not the only ones requiring protection. Email, PDF, or report templates can also access sensitive data or invoke high-privilege helpers.
 
-## 2. Các thành phần và ranh giới tin cậy
+## 2. Components and trust boundaries
 
-Một luồng render thường đi qua nhiều thành phần:
+A rendering flow typically passes through several components:
 
 ~~~text
 Request / Admin / Content source
@@ -85,536 +85,535 @@ Request / Admin / Content source
        HTML / email / document
 ~~~
 
-Các ranh giới cần xác định:
+Boundaries to identify:
 
-1. Người dùng hoặc tenant gửi nội dung vào ứng dụng.
-2. Backend chọn template hoặc template version.
-3. Loader đọc template từ filesystem, database, object storage hoặc package.
-4. Engine biên dịch template thành cấu trúc thực thi.
-5. Engine render với context chứa dữ liệu và object.
-6. Helper hoặc plugin thực hiện thao tác phụ.
-7. Output được gửi tới browser, email provider, document renderer hoặc dịch vụ khác.
+1. Users or tenants submit content to the application.
+2. Backend selects the template or template version.
+3. Loader reads the template from filesystem, database, object storage, or package.
+4. Engine compiles the template into an executable structure.
+5. Engine renders using a context containing data and objects.
+6. Helpers or plugins perform auxiliary operations.
+7. Output is delivered to browsers, email providers, document renderers, or other services.
 
-Ở mỗi ranh giới, xác định ai có quyền ghi template, ai có quyền chọn template, dữ liệu nào được đưa vào context và helper nào có thể được gọi. Một template được lưu trong database không tự động đáng tin nếu user hoặc tenant có quyền chỉnh sửa nó.
+At each boundary, determine who can write templates, who can select templates, what data enters the context, and which helpers can be invoked. A template stored in a database is not automatically trusted if users or tenants have permission to edit it.
 
-### 2.1. Actor và nguồn template
+### 2.1. Actors and template sources
 
-| Actor / nguồn | Ví dụ | Điều cần xác minh |
+| Actor / source | Example | What to verify |
 |---|---|---|
-| Developer / release pipeline | Template đi cùng mã nguồn | Review, code ownership và quy trình phát hành |
-| Administrator | Chỉnh sửa email hoặc trang nội dung | Role, phê duyệt, audit và rollback |
-| Tenant / customer | Tùy biến branding hoặc thông báo | Cô lập tenant, khả năng template và giới hạn helper |
-| Content editor | CMS hoặc công cụ marketing | Quyền chỉnh sửa và phân quyền xuất bản |
-| External integration | Template hoặc theme do đối tác gửi | Nguồn, chữ ký, phiên bản và sandbox |
-| Runtime data | Tên, mô tả, comment hoặc field do user nhập | Luôn được coi là dữ liệu, không phải template source |
+| Developer / release pipeline | Templates shipped with source code | Review, code ownership, and release workflow |
+| Administrator | Editing emails or content pages | Roles, approvals, audits, and rollback |
+| Tenant / customer | Customizing branding or notifications | Tenant isolation, template capabilities, and helper limits |
+| Content editor | CMS or marketing tools | Edit permissions and publishing authorization |
+| External integration | Partner-supplied templates or themes | Provenance, signatures, versions, and sandboxing |
+| Runtime data | User-entered names, descriptions, comments, or fields | Always treated as data, never as template source |
 
-### 2.2. Tài sản cần bảo vệ
+### 2.2. Assets to protect
 
-- Template source và phiên bản đã biên dịch.
-- Dữ liệu trong render context.
-- Secret, credential và thông tin cấu hình của ứng dụng.
-- Filesystem, database, object storage và network mà process có thể truy cập.
-- Helper, plugin, extension và thư viện template.
-- Nội dung đầu ra và danh tính người nhận.
-- Quyền quản trị template và quyền xuất bản.
-- Cache, log, audit trail và bằng chứng thay đổi.
+- Template source and compiled versions.
+- Data inside the render context.
+- Application secrets, credentials, and configuration details.
+- Filesystems, databases, object storage, and networks reachable by the process.
+- Helpers, plugins, extensions, and template libraries.
+- Output content and recipient identities.
+- Template administration and publishing privileges.
+- Caches, logs, audit trails, and change evidence.
 
-## 3. Phân biệt SSTI với XSS
+## 3. Distinguishing SSTI from XSS
 
-SSTI và XSS có thể cùng xuất hiện trong một luồng render nhưng xảy ra ở những giai đoạn khác nhau.
+SSTI and XSS can appear in the same rendering pipeline yet occur at different stages.
 
-| Khái niệm | Xảy ra ở đâu? | Vấn đề chính | Tác động có thể có |
+| Concept | Where does it occur? | Core issue | Potential impact |
 |---|---|---|---|
-| SSTI | Phía server, khi template source hoặc expression bị điều khiển bởi input không tin cậy | Input bị template engine diễn giải như chỉ thị | Lộ dữ liệu server, truy cập object, gọi helper hoặc RCE tùy engine |
-| XSS | Trình duyệt, khi output được diễn giải thành script hoặc nội dung chủ động | Output không được encode/sanitize đúng ngữ cảnh | Script chạy trong origin của ứng dụng |
-| HTML injection | Output HTML bị thay đổi ngoài ý muốn | Nội dung được diễn giải thành markup | Thay đổi giao diện, phishing hoặc hỗ trợ XSS |
-| Command injection | Phía server, tại shell hoặc command interpreter | Input trở thành cú pháp lệnh | Thực thi lệnh với quyền process |
+| SSTI | Server-side, when template source or expressions are controlled by untrusted input | Input interpreted by the template engine as directives | Server data leakage, object access, helper calls, or RCE depending on engine |
+| XSS | Browser, when output is interpreted as script or active content | Output not contextually encoded/sanitized | Script execution inside application origin |
+| HTML injection | HTML output altered unexpectedly | Content interpreted as markup | UI defacement, phishing, or enabling XSS |
+| Command injection | Server-side, at a shell or command interpreter | Input becomes command syntax | Command execution with process privileges |
 
-Một ứng dụng có thể không mắc SSTI nhưng vẫn mắc XSS nếu dữ liệu được render không encode đúng. Ngược lại, template engine có thể xử lý template source không an toàn trước khi tạo HTML, ngay cả khi output cuối cùng được encode.
+An application may avoid SSTI yet remain vulnerable to XSS if rendered data is not encoded properly. Conversely, a template engine may evaluate unsafe template source before producing HTML, even if the final output is encoded.
 
-Auto-escaping thường giúp giảm XSS trong các context được hỗ trợ. Nó không ngăn SSTI nếu input đã bị đưa vào template source và được đánh giá như biểu thức.
+Auto-escaping generally helps mitigate XSS in supported contexts. It does not prevent SSTI if input has already entered template source and been evaluated as an expression.
 
-## 4. Nguyên nhân thường dẫn tới SSTI
+## 4. Common causes leading to SSTI
 
-### 4.1. Nối input vào template source
+### 4.1. Concatenating input into template source
 
-Một lỗi thiết kế phổ biến là tạo template mới bằng cách nối chuỗi do người dùng gửi rồi yêu cầu engine biên dịch hoặc render chuỗi đó. Khi đó input không còn là dữ liệu thông thường; nó có thể được phân tích như cú pháp template.
+A common design flaw is constructing a new template by concatenating user-submitted strings and instructing the engine to compile or render that string. Input is then no longer ordinary data; it can be parsed as template syntax.
 
-Mẫu an toàn là dùng template cố định và truyền dữ liệu qua context. Không biên dịch lại nội dung người dùng như template trừ khi sản phẩm thực sự cần chức năng đó và có một mô hình sandbox riêng được thiết kế, đánh giá và vận hành.
+The safe pattern uses fixed templates and passes data through context. Never recompile user content as a template unless the product genuinely requires that feature and implements a dedicated sandboxed architecture that has been designed, reviewed, and operated accordingly.
 
-### 4.2. Cho phép expression do người dùng cung cấp
+### 4.2. Allowing user-supplied expressions
 
-Một số tính năng cho phép người dùng viết biểu thức, công thức hoặc điều kiện hiển thị. Nếu biểu thức được đưa trực tiếp vào expression evaluator có quyền truy cập object hoặc method của ứng dụng, người dùng có thể vượt khỏi mục đích tính toán ban đầu.
+Some features allow users to write expressions, formulas, or display conditions. If expressions pass directly into an expression evaluator with access to application objects or methods, users can exceed the original calculation intent.
 
-Nếu cần biểu thức tùy biến, dùng ngôn ngữ biểu thức có grammar nhỏ, parser riêng, allowlist toán tử và hàm thuần. Không dùng template engine đầy đủ hoặc ngôn ngữ lập trình tổng quát chỉ để tính một vài điều kiện.
+When customizable expressions are needed, use an expression language with a small grammar, dedicated parser, operator allowlists, and pure functions. Never use a full template engine or general-purpose programming language just to evaluate a few conditions.
 
-### 4.3. Chọn template bằng tên do client kiểm soát
+### 4.3. Selecting templates via client-controlled names
 
-Một request có thể gửi template name, theme hoặc locale. Nếu backend ghép tên đó vào đường dẫn loader hoặc cho phép chọn template bất kỳ, có thể phát sinh truy cập template ngoài phạm vi, path traversal hoặc sử dụng template quản trị.
+A request may send a template name, theme, or locale. If the backend concatenates that name into a loader path or allows picking arbitrary templates, out-of-scope template access, path traversal, or execution of administrative templates can occur.
 
-Dùng ID template được server ánh xạ qua danh sách cho phép. Kiểm tra quyền truy cập theo tenant và chức năng; không lấy đường dẫn filesystem trực tiếp từ request.
+Use server-mapped template IDs backed by an allowlist. Verify access permissions by tenant and feature; never take filesystem paths directly from requests.
 
-### 4.4. Helper và object có quyền quá rộng
+### 4.4. Overprivileged helpers and objects
 
-Template có thể truy cập object được đưa vào context hoặc gọi helper. Nếu context chứa service container, request object, filesystem, database session, process environment hoặc object quản trị, template có thể tiếp cận quyền không cần thiết.
+Templates can access objects placed in context or invoke helpers. If the context exposes service containers, request objects, filesystems, database sessions, process environments, or admin objects, templates can exercise unnecessary privileges.
 
-Chỉ truyền dữ liệu đã chọn lọc và helper thuần phục vụ trình bày. Không truyền object có quyền rộng hoặc chứa secret vào context template.
+Pass only curated data and pure presentation helpers. Never pass broadly privileged objects or secret-bearing objects into template contexts.
 
-### 4.5. Template được chỉnh sửa bởi nhiều vai trò
+### 4.5. Templates edited by multiple roles
 
-Một trang quản trị cho phép biên tập email có thể được dùng bởi nhân viên marketing, support hoặc tenant admin. Nếu mọi vai trò đều có thể chỉnh sửa template có cùng khả năng thực thi, quyền biên tập nội dung có thể trở thành quyền tác động tới server.
+An admin panel enabling email editing may be used by marketing, support, or tenant admins. If every role can edit templates with identical execution capabilities, content-editing rights effectively grant server-influencing capabilities.
 
-Tách quyền chỉnh sửa nội dung khỏi quyền xuất bản template có logic động. Với nội dung tùy biến, ưu tiên các trường văn bản, theme và component được định nghĩa sẵn.
+Separate content-editing permissions from permissions to publish templates containing dynamic logic. For customizable content, prefer text fields, themes, and predefined components.
 
-## 5. Template engine và mức độ khả năng
+## 5. Template engines and capability levels
 
-Các engine khác nhau về cú pháp, sandbox, loader, cách truy cập object và helper. Không được suy luận cấu hình an toàn chỉ từ tên engine.
+Engines differ in syntax, sandboxing, loaders, object access, and helpers. Never infer a safe configuration solely from the engine's name.
 
-| Engine / hệ sinh thái | Use case thường gặp | Điểm cần rà soát |
+| Engine / ecosystem | Common use cases | Areas to review |
 |---|---|---|
-| Jinja2 | Python web, email và báo cáo | Autoescape, sandbox, globals, filters, loader và object trong context |
-| Twig | PHP web application | Sandbox policy, functions, filters, extensions và template loader |
-| FreeMarker | Java application | Object wrapper, exposed methods, template configuration và trusted template source |
-| Velocity | Java application | Context objects, tools, directives và resource loader |
-| Thymeleaf | Java/Spring web | Expression evaluation, dialect, preprocessing và object context |
-| Handlebars | JavaScript server rendering | Helpers, partials, context lookup và HTML escaping |
-| Liquid | CMS, commerce và theme | Filter, tag, custom extension và giới hạn sandbox theo triển khai |
+| Jinja2 | Python web, emails, and reports | Autoescape, sandbox, globals, filters, loaders, and context objects |
+| Twig | PHP web applications | Sandbox policies, functions, filters, extensions, and template loaders |
+| FreeMarker | Java applications | Object wrappers, exposed methods, template configuration, and trusted template sources |
+| Velocity | Java applications | Context objects, tools, directives, and resource loaders |
+| Thymeleaf | Java/Spring web | Expression evaluation, dialects, preprocessing, and object contexts |
+| Handlebars | JavaScript server rendering | Helpers, partials, context lookups, and HTML escaping |
+| Liquid | CMS, commerce, and themes | Filters, tags, custom extensions, and implementation-specific sandbox limits |
 
-Bảng này là định hướng rà soát. Phiên bản, extension và cấu hình thực tế quyết định khả năng và rủi ro. Cần đọc tài liệu bảo mật của engine đang dùng và kiểm tra cấu hình trong ứng dụng.
+This table guides review focus. Actual versions, extensions, and configurations dictate capabilities and risk. Read the security documentation for the engine in use and inspect live application configs.
 
-### 5.1. Kiểm kê khả năng engine
+### 5.1. Inventorying engine capabilities
 
-Ghi nhận:
+Record:
 
-- Engine và phiên bản.
-- Cấu hình autoescape và escaping strategy.
-- Loader được bật và các thư mục/nguồn có thể đọc.
-- Globals, filters, functions, helpers, extensions và custom tags.
-- Quyền truy cập object và method.
-- Chế độ sandbox hoặc restricted execution.
-- Cách compile và cache.
-- Quyền filesystem, network và environment của process render.
+- Engine and version.
+- Autoescape configuration and escaping strategy.
+- Enabled loaders and readable directories/sources.
+- Globals, filters, functions, helpers, extensions, and custom tags.
+- Object and method access permissions.
+- Sandbox or restricted execution mode.
+- Compilation and caching behavior.
+- Filesystem, network, and environment privileges of the rendering process.
 
-## 6. Thiết kế template cố định và tách dữ liệu
+## 6. Fixed template design and data separation
 
-Biện pháp ưu tiên là giữ template source trong nguồn được kiểm soát và truyền input dưới dạng data.
+The primary defense is keeping template source in controlled locations and passing inputs as data.
 
-### 6.1. Mẫu an toàn
+### 6.1. Safe pattern
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~python
-# Template được đóng gói và review cùng ứng dụng.
+# Template is packaged and reviewed alongside the application.
 template = environment.get_template("account-notice.html")
 
-# Giá trị người dùng được truyền như dữ liệu.
+# User values are passed strictly as data.
 output = template.render(
     display_name=validated_display_name,
     account_reference=account_reference
 )
 ~~~
 
-Template được chọn từ nguồn cố định; dữ liệu được truyền qua context. Engine có thể encode giá trị theo context đầu ra nếu cấu hình autoescape đúng.
+The template is selected from a fixed source; data passes through context. The engine can encode values per output context when autoescape is properly configured.
 
-### 6.2. Mẫu cần tránh
+### 6.2. Pattern to avoid
 
 ~~~python
-# Không dùng nội dung người dùng làm template source.
+# Do not use user content as template source.
 output = environment.from_string(user_supplied_content).render()
 ~~~
 
-Ví dụ này minh họa ranh giới không an toàn: dữ liệu do user kiểm soát bị biên dịch như template. Nếu chức năng cần cho phép người dùng tạo mẫu, phải dùng thiết kế riêng với khả năng biểu đạt hạn chế và cách ly mạnh, không dùng mặc định quyền của ứng dụng.
+This example illustrates an unsafe boundary: user-controlled data is compiled as a template. If a feature requires user-authored templates, use a dedicated design with restricted expressiveness and strong isolation rather than inheriting application privileges.
 
-### 6.3. Data transfer object cho template
+### 6.3. Data transfer objects for templates
 
-Tạo view model hoặc DTO chỉ chứa các trường trình bày:
+Build a view model or DTO containing only presentation fields:
 
-- Tên hiển thị đã kiểm tra.
-- Mã tham chiếu không nhạy cảm.
-- Ngày tháng đã định dạng.
-- Trạng thái đã ánh xạ sang enum hiển thị.
-- URL nội bộ đã được server tạo và kiểm tra.
+- Validated display names.
+- Non-sensitive reference codes.
+- Formatted dates.
+- Statuses mapped to display enums.
+- Internal URLs generated and validated by the server.
 
-Không truyền domain entity đầy đủ, request object, database session, service locator, filesystem handle, secret hoặc object có method tạo side effect.
+Never pass full domain entities, request objects, database sessions, service locators, filesystem handles, secrets, or objects with side-effecting methods.
 
-### 6.4. Tách dữ liệu khỏi logic
+### 6.4. Separating data from logic
 
-Nếu người dùng cần tùy biến nội dung, cho phép thay đổi phần văn bản hoặc chọn component có sẵn. Giữ điều kiện, quyền, truy vấn và thao tác hệ thống trong code server đã review.
+If users need to customize content, allow editing text segments or selecting predefined components. Keep conditionals, authorization, queries, and system operations in reviewed server code.
 
-Một template có thể được tùy biến về màu sắc, logo, tiêu đề hoặc đoạn văn bản mà không cần quyền gọi hàm hoặc truy cập object. Thiết kế sản phẩm nên giới hạn nhu cầu thay đổi template source tùy ý.
+A template can be customized for colors, logos, headings, or text paragraphs without needing permission to invoke functions or traverse objects. Product design should minimize the need for arbitrary template source modifications.
 
-## 7. Output encoding và auto-escaping
+## 7. Output encoding and auto-escaping
 
-Template engine thường hỗ trợ auto-escaping, nhưng cơ chế này phụ thuộc loại template và context.
+Template engines typically support auto-escaping, though behavior depends on template type and context.
 
-### 7.1. HTML text và attribute
+### 7.1. HTML text and attributes
 
-Khi hiển thị dữ liệu trong HTML text hoặc attribute, cần dùng escaping phù hợp. Không tắt autoescape toàn cục chỉ để hiển thị một trường đặc biệt. Nếu cần rich text, sanitize bằng thư viện chuyên dụng với allowlist tag và attribute.
+When rendering data inside HTML text or attributes, apply appropriate escaping. Never disable autoescape globally just to render one special field. If rich text is required, sanitize using a dedicated library with tag and attribute allowlists.
 
-### 7.2. JavaScript và CSS context
+### 7.2. JavaScript and CSS contexts
 
-HTML escaping không bảo vệ mọi ngữ cảnh. Dữ liệu chèn vào JavaScript, CSS hoặc URL cần cách xử lý tương ứng. Tốt nhất tránh nhúng dữ liệu động vào inline script hoặc style; dùng JSON serialization an toàn và thuộc tính DOM phù hợp.
+HTML escaping does not protect every context. Data inserted into JavaScript, CSS, or URLs requires context-specific handling. Ideally, avoid embedding dynamic data in inline scripts or styles; use safe JSON serialization and proper DOM properties.
 
-### 7.3. URL context
+### 7.3. URL contexts
 
-Nếu template tạo link, URL cần được kiểm tra scheme, host và mục đích. Encode URL không ngăn một scheme nguy hiểm hoặc redirect tới host ngoài dự kiến. Dùng URL do server tạo hoặc allowlist destination.
+If templates generate links, validate URL scheme, host, and destination. URL encoding does not block dangerous schemes or redirects to unexpected hosts. Use server-generated URLs or destination allowlists.
 
-### 7.4. Email và tài liệu
+### 7.4. Emails and documents
 
-Email HTML cũng có thể chứa HTML injection hoặc nội dung giả mạo. PDF renderer hoặc document engine có thể hỗ trợ link, ảnh hoặc tải tài nguyên ngoài. Cần kiểm soát URL, remote resource và quyền của renderer.
+HTML emails can also suffer from HTML injection or spoofed content. PDF renderers or document engines may support links, images, or remote resource fetching. Control URLs, remote resources, and renderer privileges.
 
-### 7.5. Autoescape không chống SSTI
+### 7.5. Autoescape does not stop SSTI
 
-Autoescape thường tác động tới cách dữ liệu được ghi vào output. Nếu input đã trở thành template source, engine có thể đánh giá biểu thức trước khi output encoding diễn ra. Vì vậy, cần ngăn việc biên dịch input không tin cậy và cấu hình engine an toàn ngay từ đầu.
+Autoescape generally governs how data is serialized into output. If input has already become template source, the engine can evaluate expressions before output encoding runs. Prevent compiling untrusted input and configure engines securely from the outset.
 
-## 8. Sandbox và giới hạn khả năng thực thi
+## 8. Sandboxing and restricting execution capabilities
 
-Một số engine có chế độ sandbox hoặc restricted environment để cho phép template không tin cậy thực hiện một tập thao tác hạn chế.
+Some engines offer a sandbox or restricted environment allowing untrusted templates to perform a bounded set of operations.
 
-Sandbox có thể giới hạn object, attribute, method, filter hoặc function. Tuy nhiên, sandbox không phải ranh giới bảo mật tuyệt đối.
+Sandboxes can restrict objects, attributes, methods, filters, or functions. However, a sandbox is not an absolute security boundary.
 
-### 8.1. Giới hạn của sandbox
+### 8.1. Limitations of sandboxes
 
-- Sandbox có thể có lỗi hoặc bypass trong một phiên bản cụ thể.
-- Custom helper hoặc extension có thể vô tình mở quyền.
-- Object được truyền vào có thể cung cấp đường truy cập gián tiếp.
-- Parser hoặc compiler có thể có lỗ hổng riêng.
-- Tài nguyên không giới hạn vẫn có thể bị lạm dụng để DoS.
-- Sandbox có thể không kiểm soát mọi hành vi của process hoặc thư viện bên ngoài.
+- Sandboxes may contain bugs or bypasses in specific versions.
+- Custom helpers or extensions may inadvertently expose privileges.
+- Passed objects may provide indirect traversal paths.
+- Parsers or compilers may carry their own vulnerabilities.
+- Unbounded resources can still be abused for DoS.
+- Sandboxes may not govern every behavior of external libraries or the host process.
 
-### 8.2. Nguyên tắc sandbox an toàn
+### 8.2. Safe sandboxing principles
 
-Nếu bắt buộc phải render template do người dùng kiểm soát:
+If rendering user-controlled templates is mandatory:
 
-- Dùng chế độ sandbox được nhà cung cấp hỗ trợ và duy trì.
-- Tạo allowlist rõ cho biến, filter, helper và phép toán.
-- Không cung cấp object có method hoặc quyền hệ thống.
-- Chạy render trong process/container riêng với quyền tối thiểu.
-- Giới hạn CPU, memory, thời gian, số vòng lặp và output size.
-- Chặn egress network và truy cập filesystem không cần thiết.
-- Không dùng secret hoặc credential của ứng dụng trong môi trường render.
-- Giữ template theo tenant và ngăn truy cập chéo.
-- Review thay đổi sandbox policy và kiểm thử sau mỗi lần nâng cấp.
+- Use a vendor-supported and actively maintained sandbox mode.
+- Maintain explicit allowlists for variables, filters, helpers, and operations.
+- Omit objects carrying methods or system privileges.
+- Run rendering inside separate processes/containers with least privilege.
+- Limit CPU, memory, execution time, loop iterations, and output size.
+- Block network egress and unnecessary filesystem access.
+- Keep application secrets and credentials out of the rendering environment.
+- Isolate templates per tenant and prevent cross-tenant access.
+- Review sandbox policy changes and re-test after every upgrade.
 
-### 8.3. Khi sandbox không phù hợp
+### 8.3. When a sandbox is unsuitable
 
-Nếu tính năng chỉ cần placeholder, conditional đơn giản hoặc định dạng văn bản, hãy dùng format dữ liệu hạn chế thay vì template engine đầy đủ. Ví dụ, định nghĩa các token placeholder cố định và thay thế bằng dữ liệu đã kiểm tra; nếu cần điều kiện, dùng grammar nhỏ và parser có giới hạn.
+If a feature requires only placeholders, simple conditionals, or text formatting, use a restricted data format instead of a full template engine. For instance, define fixed placeholder tokens and substitute validated data; if conditionals are required, use a small grammar and bounded parser.
 
-## 9. Template loader, include và path handling
+## 9. Template loaders, includes, and path handling
 
-Template loader quyết định engine lấy template từ đâu. Loader có thể đọc package, filesystem, database, object storage hoặc nguồn tùy chỉnh.
+Template loaders dictate where the engine fetches templates. Loaders may read from packages, filesystems, databases, object storage, or custom sources.
 
-### 9.1. Loader từ filesystem
+### 9.1. Filesystem loaders
 
-Nếu template name được tạo từ input, có thể phát sinh path traversal hoặc đọc template ngoài thư mục dự kiến. Không nối chuỗi request vào filesystem path.
+If template names are built from input, path traversal or loading out-of-scope templates can occur. Never concatenate request data into filesystem paths.
 
-- Ánh xạ template ID qua registry do server quản lý.
-- Dùng root directory cố định và kiểm tra canonical path.
-- Từ chối path tuyệt đối, separator hoặc thành phần traversal.
-- Không cho tenant đọc template của tenant khác.
-- Giới hạn thư mục loader chỉ chứa template đã được review.
-- Process render chỉ có quyền đọc các file cần thiết.
+- Map template IDs via a server-managed registry.
+- Use a fixed root directory and verify canonical paths.
+- Reject absolute paths, separators, and traversal components.
+- Prevent tenants from reading another tenant's templates.
+- Restrict loader directories to reviewed templates only.
+- Grant the rendering process read access only to required files.
 
-### 9.2. Include, import và inheritance
+### 9.2. Includes, imports, and inheritance
 
-Template có thể include hoặc kế thừa template khác. Nếu tên template con có thể bị điều khiển, người dùng có thể làm engine nạp tài nguyên ngoài dự kiến hoặc vượt qua phân vùng tenant.
+Templates can include or inherit from other templates. If child template names are controllable, users can force the engine to load unintended resources or cross tenant partitions.
 
-Dùng danh sách template được phép, kiểm tra quyền theo namespace và giới hạn độ sâu include. Không cho phép include URL tùy ý hoặc template từ thư mục có nội dung do user upload.
+Use lists of permitted templates, check namespace permissions, and cap include depth. Never allow including arbitrary URLs or templates from user-upload directories.
 
-### 9.3. Loader từ database hoặc object storage
+### 9.3. Database or object storage loaders
 
-Một template nằm trong database vẫn cần quyền ghi và quy trình review. Xác định ai có thể sửa bản ghi, cách publish version và cách rollback. Với object storage, dùng bucket riêng, ACL chặt, versioning và audit.
+A template stored in a database still requires write permissions and a review workflow. Define who can modify records, how versions are published, and how rollbacks occur. For object storage, use dedicated buckets, tight ACLs, versioning, and auditing.
 
-Không cho phép mọi user ghi vào bucket mà runtime loader tin cậy. Tách vùng draft do user chỉnh sửa khỏi vùng published mà renderer được phép đọc.
+Never allow general users to write into buckets trusted by the runtime loader. Separate user-editable draft zones from published zones readable by the renderer.
 
-### 9.4. Template name và tenant isolation
+### 9.4. Template names and tenant isolation
 
-Template ID nên được xác định trong phạm vi tenant. Khi truy xuất, server kiểm tra tenant context và owner. Không chỉ dựa vào ID khó đoán. Không dùng một loader global có thể tìm template theo tên mà không kiểm tra tenant.
+Template IDs should be scoped per tenant. On retrieval, the server verifies tenant context and owner. Never rely solely on hard-to-guess IDs. Avoid global loaders capable of looking up templates by name without tenant verification.
 
-## 10. Helper, filter, function và plugin
+## 10. Helpers, filters, functions, and plugins
 
-Helper giúp template định dạng ngày, tiền tệ, URL hoặc nội dung. Nhưng mỗi helper mở thêm khả năng mà template có thể sử dụng.
+Helpers enable templates to format dates, currencies, URLs, or content. Yet each helper expands the capabilities available to templates.
 
-### 10.1. Ưu tiên helper thuần
+### 10.1. Prefer pure helpers
 
-Helper an toàn nên nhận dữ liệu và trả kết quả, không thực hiện side effect. Ví dụ định dạng ngày hoặc đổi số thành chuỗi theo locale.
+Safe helpers take data and return formatted results without side effects—for example, formatting a date or localizing a number string.
 
-Tránh đưa vào template helper có thể:
+Avoid exposing helpers capable of:
 
-- Đọc hoặc ghi file.
-- Gọi database tùy ý.
-- Gửi HTTP request.
-- Đọc environment hoặc secret.
-- Thực thi command hoặc script.
-- Thay đổi quyền hoặc trạng thái nghiệp vụ.
-- Truy cập service container hoặc object quản trị.
+- Reading or writing files.
+- Running arbitrary database queries.
+- Sending HTTP requests.
+- Reading environment variables or secrets.
+- Executing commands or scripts.
+- Modifying permissions or business state.
+- Accessing service containers or admin objects.
 
-### 10.2. Allowlist và review
+### 10.2. Allowlisting and review
 
-- Chỉ đăng ký helper cần thiết cho từng template group.
-- Kiểm tra kiểu và giới hạn đối số.
-- Tách helper dành cho template tin cậy và template do user tùy biến.
-- Review extension/plugin như code ứng dụng.
-- Ghi nhận phiên bản và owner.
-- Không cho template tự tải plugin hoặc package từ Internet.
-- Kiểm tra side effect và quyền của helper khi thay đổi.
+- Register only helpers required for each template group.
+- Validate argument types and bounds.
+- Separate helpers for trusted templates from those for user-customized templates.
+- Review extensions/plugins like application code.
+- Record versions and owners.
+- Never allow templates to dynamically download plugins or packages from the Internet.
+- Re-check helper side effects and permissions whenever modified.
 
-### 10.3. Context object
+### 10.3. Context objects
 
-Không đưa toàn bộ application context vào template. Tạo view model chỉ có dữ liệu cần thiết. Nếu template engine cho phép truy cập thuộc tính hoặc method của object, kiểm tra chính xác những gì có thể truy cập và tránh object chứa quyền rộng.
+Never place the entire application context into a template. Create view models containing strictly needed data. If the template engine permits accessing object attributes or methods, verify exact reachability and exclude broadly privileged objects.
 
-## 11. Compile, cache và vòng đời template
+## 11. Compilation, caching, and template lifecycle
 
-Nhiều engine biên dịch template thành dạng trung gian hoặc lưu cache để giảm chi phí render. Cache và compile pipeline cũng là một phần của attack surface.
+Many engines compile templates into intermediate representations or cache them to lower rendering overhead. Compilation and caching pipelines are also part of the attack surface.
 
 ### 11.1. Template compilation
 
-Compile template từ nguồn đã được xác minh và review. Nếu template có thể chỉnh sửa, dùng quy trình draft → review → publish. Không compile ngay nội dung tùy ý từ request trong process production có quyền rộng.
+Compile templates only from verified, reviewed sources. If templates are editable, enforce a draft → review → publish pipeline. Never compile arbitrary request content inside a high-privilege production process.
 
 ### 11.2. Cache isolation
 
-Cache key cần phân biệt template ID, tenant, version và engine configuration khi phù hợp. Không dùng cache chung khiến template của tenant này được render trong context của tenant khác.
+Cache keys should distinguish template ID, tenant, version, and engine configuration as appropriate. Never share caches in ways that render one tenant's template within another tenant's context.
 
-Nếu cache chứa compiled template hoặc serialized object, kiểm soát quyền ghi và nguồn dữ liệu. Cache không tự động là trusted store.
+If caches store compiled templates or serialized objects, control write access and data sources. Caches are not inherently trusted stores.
 
-### 11.3. Invalidation và rollback
+### 11.3. Invalidation and rollback
 
-Khi template được cập nhật hoặc thu hồi, cần invalidate cache theo phiên bản. Có khả năng quay lại bản đã được review. Lưu audit gồm editor, reviewer, version, thời gian và lý do thay đổi.
+When a template is updated or revoked, invalidate caches by version. Maintain the ability to roll back to a previously reviewed revision. Keep audits recording editor, reviewer, version, timestamp, and reason for change.
 
-### 11.4. Dependency và engine upgrade
+### 11.4. Dependency and engine upgrades
 
-Nâng cấp engine, extension hoặc parser có thể thay đổi cú pháp, escaping, sandbox và cách xử lý object. Kiểm thử template regression, policy và giới hạn sau khi nâng cấp. Theo dõi advisory của nhà cung cấp và dependency.
+Upgrading engines, extensions, or parsers can alter syntax, escaping, sandboxing, and object handling. Run template regression, policy, and limit tests after upgrades. Track vendor and dependency security advisories.
 
-## 12. Giới hạn tài nguyên và chống template DoS
+## 12. Resource limits and preventing template DoS
 
-Template có thể tạo output lớn hoặc tiêu tốn CPU thông qua vòng lặp, recursion, include lồng nhau, expression phức tạp hoặc helper tốn thời gian.
+Templates can generate massive outputs or consume heavy CPU via loops, recursion, nested includes, complex expressions, or expensive helpers.
 
-Áp dụng giới hạn:
+Enforce limits:
 
-- Thời gian render tối đa.
-- CPU và memory cho mỗi job.
-- Kích thước output.
-- Độ sâu include và inheritance.
-- Số vòng lặp hoặc số phần tử được xử lý.
-- Số lần gọi helper và tổng thời gian helper.
-- Kích thước context và số object.
-- Số lần render đồng thời theo tenant.
-- Timeout cho remote resource nếu có tính năng tải nội dung.
+- Maximum render time.
+- Per-job CPU and memory limits.
+- Maximum output size.
+- Include and inheritance nesting depth.
+- Maximum loop iterations or processed items.
+- Helper invocation counts and cumulative helper time.
+- Context size and object counts.
+- Concurrent renders per tenant.
+- Timeouts for remote resources if fetching content is supported.
 
-Không cho template tự tạo vòng lặp không giới hạn hoặc recursion sâu. Nếu engine không hỗ trợ giới hạn thực thi, cân nhắc chạy render trong worker riêng có timeout cứng và giới hạn tài nguyên của hệ điều hành/container.
+Prevent templates from creating unbounded loops or deep recursion. If an engine lacks execution caps, run rendering inside an isolated worker with hard timeouts and OS/container resource limits.
 
-### 12.1. Queue và worker
+### 12.1. Queues and workers
 
-Render PDF, email hàng loạt hoặc báo cáo lớn nên được thực hiện bất đồng bộ. Worker cần concurrency, retry và deadline rõ ràng. Một template gây lỗi không được tạo vòng lặp retry vô hạn hoặc chặn queue của tenant khác.
+PDF rendering, bulk emails, or large reports should execute asynchronously. Workers need explicit concurrency caps, retry limits, and deadlines. A failing template must never trigger infinite retry loops or starve other tenants' queues.
 
-### 12.2. Remote resource
+### 12.2. Remote resources
 
-Một số renderer có thể tải ảnh, CSS, font hoặc URL được tham chiếu trong template. Điều này có thể tạo SSRF hoặc làm rò rỉ thông tin qua request ra ngoài.
+Some renderers fetch images, CSS, fonts, or URLs referenced in templates. This can introduce SSRF or leak data through outbound requests.
 
-Nếu không cần, tắt truy cập mạng từ renderer. Nếu cần, dùng proxy/allowlist host, chặn địa chỉ nội bộ và giới hạn response size, redirect và timeout.
+Disable network access from renderers if unneeded. If needed, use proxies/host allowlists, block internal IP ranges, and bound response sizes, redirects, and timeouts.
 
-## 13. Quản trị template do người dùng tùy biến
+## 13. Governing user-customized templates
 
-Một sản phẩm có thể cho phép tenant tùy biến email, theme hoặc nội dung trang. Cần phân biệt rõ khả năng tùy biến trình bày với khả năng thực thi logic.
+A product may allow tenants to customize emails, themes, or page content. Distinguish presentation customization from logic execution.
 
-### 13.1. Mức tùy biến an toàn hơn
+### 13.1. Safer customization levels
 
-- Chỉnh văn bản và nhãn.
-- Chọn logo, màu và bố cục từ danh sách.
-- Thay placeholder đã định nghĩa.
-- Chọn component có sẵn.
-- Sắp xếp block theo schema được hỗ trợ.
+- Editing text strings and labels.
+- Choosing logos, colors, and layouts from curated lists.
+- Filling predefined placeholders.
+- Selecting pre-built components.
+- Arranging blocks according to a supported schema.
 
-Các thao tác này có thể được biểu diễn bằng JSON schema hoặc cấu trúc nội dung giới hạn, sau đó renderer dùng template cố định để tạo output.
+These operations can be expressed via JSON schemas or constrained content structures, after which the renderer uses fixed templates to produce output.
 
-### 13.2. Nếu cần template source tùy ý
+### 13.2. When arbitrary template source is required
 
-Nếu sản phẩm thực sự yêu cầu người dùng viết template:
+If the product truly requires users to author template source:
 
-- Xác định use case và mức quyền cần thiết.
-- Dùng engine/sandbox dành riêng cho nội dung không tin cậy.
-- Chỉ cung cấp biến và helper đã allowlist.
-- Không chia sẻ process, secret hoặc filesystem với ứng dụng chính.
-- Cô lập tenant và version.
-- Giới hạn thời gian, memory, output và concurrency.
-- Có review, preview, publish, rollback và audit.
-- Có quy trình disable template khi phát hiện hành vi bất thường.
+- Define the use case and minimum necessary capability level.
+- Use an engine/sandbox built specifically for untrusted content.
+- Expose only allowlisted variables and helpers.
+- Never share processes, secrets, or filesystems with the main application.
+- Isolate tenants and versions.
+- Cap execution time, memory, output, and concurrency.
+- Enforce review, preview, publish, rollback, and auditing.
+- Maintain a process to disable templates upon anomalous behavior.
 
-Không cho phép một tenant sửa template được dùng chung bởi tenant khác hoặc template hệ thống.
+Never let one tenant edit templates shared across other tenants or system-wide templates.
 
-### 13.3. Review và phê duyệt
+### 13.3. Review and approval
 
-Template có thể ảnh hưởng đến email gửi khách hàng, thông báo bảo mật hoặc tài liệu pháp lý. Cần kiểm soát nội dung, recipient, link, dữ liệu hiển thị và quyền publish. Người có quyền sửa nội dung không nhất thiết có quyền xuất bản ngay lập tức.
+Templates can affect customer emails, security notifications, or legal documents. Control content, recipients, links, displayed data, and publish permissions. Content authors should not automatically hold immediate publishing authority.
 
-## 14. Logging, monitoring và incident response
+## 14. Logging, monitoring, and incident response
 
-### 14.1. Sự kiện cần ghi
+### 14.1. Events to log
 
-- Template ID, tenant, version và engine.
-- Nguồn template và loader.
-- Actor tạo, sửa, review hoặc publish.
-- Thời điểm compile và render.
-- Context schema hoặc danh sách trường được phép ở mức phù hợp.
-- Helper/extension được gọi theo policy.
-- Kết quả render, lỗi và correlation ID.
-- Thời gian, CPU, memory và output size.
-- Thay đổi sandbox, loader, autoescape hoặc engine config.
+- Template ID, tenant, version, and engine.
+- Template source and loader.
+- Actor creating, editing, reviewing, or publishing.
+- Compilation and rendering timestamps.
+- Context schema or allowed field list at an appropriate level.
+- Helpers/extensions invoked per policy.
+- Render outcomes, errors, and correlation IDs.
+- Duration, CPU, memory, and output size.
+- Changes to sandbox, loader, autoescape, or engine configurations.
 
-Không ghi toàn bộ template context nếu có thể chứa password, token, PII hoặc secret. Không ghi rendered email/document chứa dữ liệu khách hàng vào log vận hành nếu không có lý do và quyền phù hợp.
+Do not log full template contexts if they may contain passwords, tokens, PII, or secrets. Do not log rendered emails/documents containing customer data in operational logs without justification and access controls.
 
-### 14.2. Dấu hiệu cần cảnh báo
+### 14.2. Signals worth alerting on
 
-- Template source mới hoặc thay đổi ngoài quy trình publish.
-- Tenant cố truy cập template ID thuộc tenant khác.
-- Tăng đột biến compile error hoặc render failure.
-- Render time, memory hoặc output size vượt baseline.
-- Helper bị gọi ngoài allowlist.
-- Loader truy cập đường dẫn hoặc namespace không dự kiến.
-- Renderer cố tạo kết nối mạng ngoài policy.
-- Sandbox policy, autoescape hoặc extension thay đổi.
-- Template gửi nội dung hoặc URL tới recipient ngoài dự kiến.
+- New or modified template sources outside the publish workflow.
+- Tenants attempting to access template IDs belonging to other tenants.
+- Sudden spikes in compile errors or render failures.
+- Render time, memory, or output size exceeding baselines.
+- Helper invocations outside allowlists.
+- Loaders accessing unexpected paths or namespaces.
+- Renderers attempting outbound network connections against policy.
+- Changes to sandbox policies, autoescape, or extensions.
+- Templates sending content or URLs to unexpected recipients.
 
-### 14.3. Ứng phó sự cố
+### 14.3. Incident response
 
-1. Xác định template ID, version, tenant, actor và thời điểm.
-2. Giữ audit log, source version, engine version và cấu hình render.
-3. Disable hoặc rollback template nghi vấn.
-4. Dừng job render liên quan và cách ly worker nếu có dấu hiệu compromise.
-5. Xác định helper, file, network hoặc secret mà process có thể truy cập.
-6. Rà soát output đã gửi, người nhận và dữ liệu có thể bị lộ.
-7. Thu hồi credential nếu renderer có thể đã truy cập secret.
-8. Vá engine, extension, loader hoặc context; triển khai sandbox và giới hạn cần thiết.
-9. Kiểm thử lại bằng template thử nghiệm vô hại và xác minh bản cũ không còn được dùng.
+1. Identify template ID, version, tenant, actor, and timestamp.
+2. Preserve audit logs, source version, engine version, and render configuration.
+3. Disable or roll back the suspect template.
+4. Halt related render jobs and isolate workers if compromise is suspected.
+5. Determine which helpers, files, networks, or secrets the process could reach.
+6. Audit sent outputs, recipients, and potentially exposed data.
+7. Rotate credentials if renderers could have accessed secrets.
+8. Patch engines, extensions, loaders, or contexts; deploy required sandboxes and limits.
+9. Re-test with harmless test templates and verify stale versions are no longer active.
 
-Nếu có dấu hiệu thực thi mã hoặc truy cập hệ thống, xử lý như sự cố xâm nhập workload, bao gồm đánh giá credential, filesystem, network và các dịch vụ liên quan.
+If signs of code execution or system access appear, handle as a workload compromise incident, including assessing credentials, filesystems, networks, and connected services.
 
-## 15. Kiểm thử server-side template surface có phạm vi
+## 15. Scoped server-side template surface testing
 
-Kiểm thử phải xác định rõ ứng dụng, endpoint, template group, engine, tenant, role và môi trường. Chỉ dùng template thử nghiệm vô hại, dữ liệu giả và helper không có side effect. Không thử sandbox escape hoặc thực thi lệnh trên hệ thống ngoài phạm vi.
+Testing must clearly specify applications, endpoints, template groups, engines, tenants, roles, and environments. Use only harmless test templates, mock data, and side-effect-free helpers. Never attempt sandbox escapes or command execution on out-of-scope systems.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Verification case | Expected outcome |
 |---|---|---|
-| Source separation | Input người dùng được truyền vào template như data hay source? | Input không được biên dịch thành template |
-| Template selection | Client yêu cầu template ID không thuộc tenant | Bị từ chối |
-| Expression | Template user-controlled có thể truy cập object/method ngoài allowlist? | Bị giới hạn theo policy |
-| Autoescape | Dữ liệu được render trong HTML context | Được encode đúng ngữ cảnh |
-| URL handling | Template tạo link hoặc tham chiếu tài nguyên | Scheme/host theo allowlist |
-| Loader | Template name có thể truy cập file hoặc namespace ngoài? | Chỉ nạp template được phép |
-| Include/import | Template có thể include tài nguyên ngoài phạm vi? | Bị giới hạn |
-| Helpers | Template gọi helper có side effect hoặc quyền rộng? | Không có helper ngoài allowlist |
-| Sandbox | Restricted environment có đúng policy? | Không truy cập object hoặc capability bị cấm |
-| Tenant isolation | Tenant này đọc hoặc render template của tenant khác? | Bị từ chối |
-| Cache | Compiled template có bị dùng chéo tenant/version? | Cache key và invalidation đúng |
-| Resource limits | Template tạo output lớn hoặc render lâu | Bị giới hạn, worker vẫn phục hồi |
-| Remote resource | Renderer truy cập URL không được phép | Bị chặn theo egress policy |
-| Error handling | Template lỗi hoặc không hợp lệ | Không lộ stack trace, path hoặc secret |
-| Logging | Template/context chứa PII hoặc secret | Không ghi raw data nhạy cảm |
-| Change control | Template publish hoặc engine config thay đổi | Có owner, review và audit |
+| Source separation | Is user input passed to the template as data or source? | Input is never compiled as template |
+| Template selection | Client requests a template ID outside its tenant | Rejected |
+| Expressions | Can user-controlled templates access non-allowlisted objects/methods? | Restricted per policy |
+| Autoescape | Data rendered inside HTML contexts | Contextually encoded |
+| URL handling | Templates generate links or resource references | Schemes/hosts match allowlist |
+| Loaders | Can template names access external files or namespaces? | Loads only permitted templates |
+| Include/import | Can templates include out-of-scope resources? | Restricted |
+| Helpers | Can templates call side-effecting or broad-privilege helpers? | No non-allowlisted helpers |
+| Sandbox | Does restricted environment enforce policy? | Prohibited objects or capabilities unreachable |
+| Tenant isolation | Can one tenant read or render another tenant's template? | Rejected |
+| Caching | Are compiled templates reused across tenants/versions? | Cache keys and invalidation are accurate |
+| Resource limits | Template generates huge output or runs slowly | Bounded; worker recovers cleanly |
+| Remote resources | Renderer fetches disallowed URLs | Blocked by egress policy |
+| Error handling | Malformed or failing templates | No stack traces, paths, or secrets leaked |
+| Logging | Templates/contexts hold PII or secrets | Raw sensitive data excluded from logs |
+| Change control | Template publishes or engine configs change | Tracked with owner, review, and audit |
 
-### 15.1. Kiểm thử sau thay đổi
+### 15.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm template engine, loader hoặc extension.
-- Cho phép tenant hoặc người dùng chỉnh sửa template.
-- Thêm helper, filter, function hoặc object vào context.
-- Thay đổi autoescape, sandbox hoặc expression policy.
-- Thay đổi filesystem, storage hoặc template namespace.
-- Thay đổi cache, compile pipeline hoặc engine version.
-- Thêm tính năng preview, PDF, email hoặc remote resource.
-- Thay đổi quyền editor, reviewer hoặc publisher.
+- Adding template engines, loaders, or extensions.
+- Enabling tenant or user template editing.
+- Adding helpers, filters, functions, or objects to contexts.
+- Changing autoescape, sandbox, or expression policies.
+- Changing filesystems, storage, or template namespaces.
+- Changing caches, compilation pipelines, or engine versions.
+- Adding preview, PDF, email, or remote resource features.
+- Changing editor, reviewer, or publisher privileges.
 
-Mỗi phát hiện cần liên kết template, engine/version, tenant, nguồn, helper/loader, bằng chứng, owner và kết quả xác minh lại.
+Each finding must link the template, engine/version, tenant, source, helper/loader, evidence, owner, and re-verification result.
 
-## 16. Ví dụ: email template cho nhiều tenant
+## 16. Example: multi-tenant email templates
 
-Giả sử một nền tảng SaaS cho phép mỗi tenant tùy chỉnh email thông báo đơn hàng. Nền tảng có các biến như tên người nhận, mã đơn hàng và trạng thái giao hàng.
+Suppose a SaaS platform allows each tenant to customize order notification emails. The platform provides variables such as recipient name, order code, and shipping status.
 
-### 16.1. Thiết kế
+### 16.1. Design
 
-- Template nền được đóng gói cùng ứng dụng và review trong quy trình release.
-- Tenant chỉ thay văn bản, logo, màu và thứ tự các block được hỗ trợ.
-- Dữ liệu đơn hàng được đưa vào view model chỉ có các trường cần hiển thị.
-- Không truyền database session, request object, secret hoặc service container vào template.
-- URL hỗ trợ và link theo dõi do server tạo.
-- HTML output được escape theo context.
-- Template draft được lưu riêng; chỉ bản đã review mới được publish.
+- Base templates ship with the application and undergo release reviews.
+- Tenants modify only text, logos, colors, and ordering of supported blocks.
+- Order data passes into a view model holding only display fields.
+- Database sessions, request objects, secrets, and service containers are excluded from templates.
+- Support URLs and tracking links are generated server-side.
+- HTML output is contextually escaped.
+- Draft templates are stored separately; only reviewed versions publish.
 
-### 16.2. Luồng render
+### 16.2. Rendering flow
 
-1. Backend xác định tenant từ danh tính và object context đã xác minh.
-2. Lấy template version đã publish của tenant.
-3. Xác minh template thuộc namespace tenant đó.
-4. Tạo view model từ dữ liệu nghiệp vụ có thẩm quyền.
-5. Render bằng engine và helper allowlist.
-6. Giới hạn thời gian và kích thước output.
-7. Kiểm tra nội dung và recipient theo policy.
-8. Gửi email qua provider.
-9. Ghi audit event với template version và correlation ID.
+1. Backend derives tenant from verified identity and object context.
+2. Fetches the tenant's published template version.
+3. Verifies the template belongs to that tenant's namespace.
+4. Builds a view model from authoritative business data.
+5. Renders using the engine and helper allowlist.
+6. Enforces render timeout and output size caps.
+7. Checks content and recipients against policy.
+8. Sends email via provider.
+9. Logs audit event with template version and correlation ID.
 
-### 16.3. Rủi ro cần ngăn
+### 16.3. Risks to prevent
 
-- Tenant sửa template source để truy cập object hoặc helper nội bộ.
-- Tenant chọn template ID của tenant khác.
-- Template tạo link tới host giả mạo.
-- Template output chứa nội dung HTML không được escape.
-- Renderer tải remote image từ địa chỉ nội bộ.
-- Cache dùng nhầm compiled template giữa hai tenant.
-- Template lỗi làm worker retry liên tục hoặc tạo output quá lớn.
+- Tenants modifying template source to access internal objects or helpers.
+- Tenants selecting another tenant's template ID.
+- Templates injecting links to untrusted hosts.
+- Template outputs containing unescaped HTML.
+- Renderers fetching remote images from internal addresses.
+- Caches mixing compiled templates across two tenants.
+- Failing templates causing infinite worker retries or oversized outputs.
 
-### 16.4. Kiểm soát theo lớp
+### 16.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Template authoring | Component/schema giới hạn, draft/review/publish |
-| Tenant boundary | Template ID và cache namespace theo tenant |
-| Context | View model tối thiểu, không có object quyền cao |
-| Engine | Phiên bản được duy trì, autoescape và helper allowlist |
-| Loader | Chỉ đọc template đã publish trong namespace được phép |
-| Runtime | Timeout, memory, output limit và egress restriction |
-| Delivery | Recipient và URL được kiểm tra |
-| Operations | Audit, alert, rollback và incident response |
+| Template authoring | Constrained components/schemas, draft/review/publish |
+| Tenant boundary | Per-tenant template IDs and cache namespaces |
+| Context | Minimal view models, zero high-privilege objects |
+| Engine | Maintained version, autoescape, and helper allowlists |
+| Loader | Reads only published templates in permitted namespaces |
+| Runtime | Timeouts, memory, output limits, and egress restrictions |
+| Delivery | Validated recipients and URLs |
+| Operations | Audits, alerts, rollback, and incident response |
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-- **Nối input vào template source:** biến dữ liệu thành cú pháp được engine đánh giá.
-- **Cho rằng autoescape ngăn SSTI:** autoescape xử lý output, không ngăn source injection.
-- **Tin template trong database:** quyền ghi database có thể cho phép thay template được runtime tin cậy.
-- **Đưa toàn bộ application object vào context:** mở quyền truy cập tới service, file, database hoặc secret.
-- **Tin sandbox tuyệt đối:** sandbox có thể có lỗi, helper quá rộng hoặc giới hạn tài nguyên không đầy đủ.
-- **Cho client chọn đường dẫn template:** tạo nguy cơ path traversal và truy cập template ngoài phạm vi.
-- **Không kiểm soát include/import:** template có thể nạp nội dung không được phép.
-- **Đăng ký helper có side effect:** template có thể kích hoạt hành động ngoài mục đích trình bày.
-- **Dùng cache chung không phân tenant/version:** gây rò rỉ hoặc sử dụng nhầm template.
-- **Không giới hạn render:** template có thể làm cạn CPU, memory hoặc queue.
-- **Cho renderer truy cập Internet tùy ý:** tạo SSRF hoặc rò rỉ dữ liệu qua remote resource.
-- **Chỉ kiểm thử HTML:** bỏ quên email, PDF, báo cáo và nội dung do tenant tùy biến.
-- **Không audit publish:** khó xác định ai đã thay đổi template và nội dung nào đã được gửi.
+- **Concatenating input into template source:** turns data into syntax evaluated by the engine.
+- **Assuming autoescape stops SSTI:** autoescape governs output, not source injection.
+- **Trusting database-stored templates:** database write privileges could alter templates trusted at runtime.
+- **Passing full application objects into context:** exposes services, files, databases, or secrets.
+- **Trusting sandboxes unconditionally:** sandboxes can have bugs, overly broad helpers, or missing resource limits.
+- **Letting clients pick template paths:** creates path traversal and out-of-scope template access.
+- **Uncontrolled includes/imports:** templates can load unauthorized content.
+- **Registering side-effecting helpers:** templates can trigger actions beyond presentation.
+- **Sharing caches without tenant/version keys:** causes leakage or wrong template execution.
+- **Omitting render limits:** templates can exhaust CPU, memory, or queues.
+- **Letting renderers access the Internet freely:** creates SSRF or data leakage via remote resources.
+- **Testing only HTML:** overlooks emails, PDFs, reports, and tenant-customized content.
+- **Not auditing publishes:** makes it hard to identify who altered a template and what content was sent.
 
-## 18. Checklist rà soát Server-side template surface
+## 18. Server-side template surface review checklist
 
-- [ ] Engine, phiên bản, owner và use case được kiểm kê.
-- [ ] Template source được tách khỏi dữ liệu do người dùng cung cấp.
-- [ ] Input không tin cậy không được biên dịch thành template source mặc định.
-- [ ] Template ID và namespace được kiểm tra theo tenant và quyền.
-- [ ] Loader chỉ đọc nguồn template được phê duyệt.
-- [ ] Include/import và template inheritance bị giới hạn theo policy.
-- [ ] Context chỉ chứa view model tối thiểu, không có secret hoặc object quyền cao.
-- [ ] Helper, filter, function và extension được allowlist và review.
-- [ ] Autoescape được bật và cấu hình theo output context.
-- [ ] Rich text được sanitize theo allowlist nếu có hỗ trợ.
-- [ ] URL và remote resource được kiểm tra; egress bị giới hạn.
-- [ ] Sandbox được cấu hình và kiểm thử nếu xử lý template không tin cậy.
-- [ ] Render chạy với quyền tối thiểu và không truy cập secret không cần thiết.
-- [ ] Có giới hạn thời gian, CPU, memory, output, include depth và concurrency.
-- [ ] Cache tách theo tenant/template version và có invalidation/rollback.
-- [ ] Template có draft, review, publish và audit.
-- [ ] Lỗi render không lộ stack trace, path hoặc secret.
-- [ ] Log không chứa raw context hoặc dữ liệu cá nhân không cần thiết.
-- [ ] Có cảnh báo cho template drift, helper bất thường, render spike và egress ngoài policy.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Engines, versions, owners, and use cases are inventoried.
+- [ ] Template source is separated from user-supplied data.
+- [ ] Untrusted input is never compiled as template source by default.
+- [ ] Template IDs and namespaces are verified per tenant and authorization.
+- [ ] Loaders read only approved template sources.
+- [ ] Includes/imports and template inheritance are restricted by policy.
+- [ ] Context contains only minimal view models, without secrets or high-privilege objects.
+- [ ] Helpers, filters, functions, and extensions are allowlisted and reviewed.
+- [ ] Autoescape is enabled and configured for the output context.
+- [ ] Rich text is sanitized via allowlists if supported.
+- [ ] URLs and remote resources are validated; egress is restricted.
+- [ ] Sandboxes are configured and tested when processing untrusted templates.
+- [ ] Rendering runs with least privilege and no unnecessary secret access.
+- [ ] Limits bound time, CPU, memory, output size, include depth, and concurrency.
+- [ ] Caches partition by tenant/template version with invalidation/rollback.
+- [ ] Templates follow draft, review, publish, and auditing workflows.
+- [ ] Render errors never expose stack traces, paths, or secrets.
+- [ ] Logs exclude raw contexts or unnecessary personal data.
+- [ ] Alerts detect template drift, anomalous helpers, render spikes, and out-of-policy egress.
+- [ ] Tests execute within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Server-side template surface bao gồm nguồn template, dữ liệu render, loader, helper, plugin, cache và quyền của process thực thi. SSTI xuất hiện khi dữ liệu không tin cậy bị diễn giải như template source hoặc expression; hậu quả phụ thuộc engine, cấu hình và quyền runtime. Thiết kế an toàn ưu tiên template cố định, data binding tách biệt, context tối thiểu, output encoding đúng ngữ cảnh, loader và helper allowlist, sandbox có giới hạn cùng resource isolation. Khi template được quản lý theo tenant, version, owner và quy trình publish, tổ chức có thể giảm nguy cơ lộ dữ liệu, truy cập ngoài phạm vi và thực thi hành vi không mong muốn từ template.
-
+The server-side template surface spans template sources, render data, loaders, helpers, plugins, caches, and execution process privileges. SSTI arises when untrusted data is interpreted as template source or expressions; impact depends on the engine, configuration, and runtime rights. Safe design prioritizes fixed templates, separate data binding, minimal contexts, contextual output encoding, loader and helper allowlists, bounded sandboxes, and resource isolation. When templates are governed by tenant, version, owner, and publish workflows, organizations reduce the risk of data leakage, out-of-scope access, and unintended execution from templates.

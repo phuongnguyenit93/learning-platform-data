@@ -1,102 +1,102 @@
-# Refresh token expiry: thời hạn hiệu lực của refresh token
+# Refresh Token Expiry: Refresh Token Validity Lifetime
 
-Access token của một ứng dụng có thể chỉ sống 5–15 phút, nhưng người dùng vẫn mong muốn tiếp tục sử dụng ứng dụng trong nhiều ngày mà không phải đăng nhập lại sau mỗi lần access token hết hạn. **Refresh token** giải quyết nhu cầu này: client gửi refresh token đến **authorization server (AS)** để xin access token mới trong phạm vi ủy quyền cho phép. Vì refresh token thường tồn tại lâu hơn access token, việc giới hạn **khi nào refresh token hết hạn** là một quyết định bảo mật quan trọng.
+An application's access token may live for only 5–15 minutes, yet users still expect to continue using the app for days without logging in again every time the access token expires. A **refresh token** meets this need: the client sends the refresh token to the **authorization server (AS)** to request a new access token within the permitted authorization scope. Because refresh tokens generally outlive access tokens, bounding **when a refresh token expires** is a critical security decision.
 
-Giả sử refresh token bị đánh cắp vào ngày đầu tiên người dùng đăng nhập. Nếu token không có giới hạn thời gian, không bị thu hồi và không được ràng buộc với client, kẻ tấn công có thể tiếp tục xin access token mới rất lâu. Ngược lại, nếu thời hạn refresh token quá ngắn hoặc chính sách hết hạn thiếu nhất quán, người dùng có thể liên tục bị yêu cầu đăng nhập lại, ngay cả khi họ đang sử dụng ứng dụng bình thường.
+Suppose a refresh token is stolen on the first day a user logs in. If the token has no time limit, is not revoked, and is not bound to the client, an attacker can keep requesting new access tokens for a very long time. Conversely, if refresh token lifetimes are too short or expiration policies are inconsistent, users may repeatedly be forced to log in even during normal usage.
 
-Bài học thuộc chương **Refresh token** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Trọng tâm là cách thiết kế và kiểm tra **refresh token expiry**, phân biệt với vòng đời của access token, JWT và opaque token; xử lý absolute expiry, inactivity expiry, refresh token rotation, thu hồi, giới hạn scope/audience, OAuth 2.0/OpenID Connect (OIDC) và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Refresh token** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its focus is how to design and enforce **refresh token expiry**, distinguishing it from access token, JWT, and opaque token lifecycles; handling absolute expiry, inactivity expiry, refresh token rotation, revocation, scope/audience limits, OAuth 2.0/OpenID Connect (OIDC), and preventing token theft or replay.
 
-**Nguyên tắc cốt lõi:** refresh token không phải quyền truy cập vĩnh viễn. AS phải kiểm tra chính sách hiệu lực của refresh token **tại mỗi lần refresh**, kể cả khi token chưa bị dùng lại, có chữ ký hợp lệ hoặc client vẫn đang giữ một phiên ứng dụng.
+**Core principle:** a refresh token is not permanent access. The AS must verify refresh token validity policies **on every refresh**, even if the token has not been reused, has a valid signature, or the client still holds an application session.
 
-## 1. Refresh token expiry là gì?
+## 1. What is refresh token expiry?
 
-**Refresh token expiry** là thời điểm hoặc điều kiện sau đó AS **không còn chấp nhận** refresh token để đổi lấy access token mới. Các điều kiện có thể gồm:
+**Refresh token expiry** is the point in time or condition after which the AS **no longer accepts** the refresh token to exchange for a new access token. Conditions may include:
 
-- **Hết hạn tuyệt đối (absolute expiry):** đã vượt qua mốc thời gian cuối cùng được phép refresh.
-- **Hết hạn do không hoạt động (inactivity/idle expiry):** không có lần sử dụng refresh token hợp lệ nào trong khoảng thời gian quy định.
-- **Hết hiệu lực grant hoặc chính sách:** người dùng thu hồi consent, phiên/thiết bị bị thu hồi, client bị vô hiệu, quyền không còn hoặc tổ chức yêu cầu xác thực lại.
-- **Token đã bị thay thế:** trong cơ chế **refresh token rotation**, refresh token cũ không còn được dùng sau lần đổi thành công.
-- **Bằng chứng client không phù hợp:** token được cấp cho một client nhưng bị trình bởi client khác hoặc không có sender proof được yêu cầu.
+- **Absolute expiry:** the final permitted deadline for refreshing has passed.
+- **Inactivity/idle expiry:** no valid refresh token usage has occurred within a specified time window.
+- **Grant or policy expiration:** the user withdraws consent, the session/device is revoked, the client is disabled, permissions no longer exist, or the organization requires re-authentication.
+- **Token replaced:** under **refresh token rotation**, the old refresh token can no longer be used after a successful exchange.
+- **Invalid client evidence:** the token was issued to one client but presented by another, or lacks required sender proof.
 
-Điểm quan trọng: **expiry, revocation và rotation là các cơ chế khác nhau**. Một token có thể bị thu hồi hoặc bị dùng rồi ngay cả khi chưa tới mốc `expires_at`.
+Key point: **expiry, revocation, and rotation are distinct mechanisms**. A token may be revoked or already consumed even before reaching its `expires_at` timestamp.
 
-### 1.1. Phân biệt access token và refresh token
+### 1.1. Distinguishing access tokens and refresh tokens
 
-| Khía cạnh | Access token | Refresh token |
+| Aspect | Access token | Refresh token |
 | --- | --- | --- |
-| Vai trò | Chứng minh quyền truy cập resource server (RS) theo audience/scope | Là credential để client xin token mới từ AS |
-| Bên nhận | Resource server/API đúng audience | Authorization server, thông thường tại token endpoint |
-| Thời hạn | Thường tương đối ngắn | Có thể dài hơn, do AS quyết định và giới hạn |
-| Dùng lặp | Bearer access token thường dùng cho nhiều API request tới lúc hết hạn | Tùy thiết kế; với rotation, mỗi refresh token chỉ đổi thành công một lần |
-| Định dạng | JWT hoặc opaque | Thường opaque; cũng có thể là cấu trúc khác theo AS |
-| Thu hồi | JWT offline có thể cần cơ chế bổ sung; opaque có thể introspect | AS thường có trạng thái/grant để từ chối các lần refresh tiếp theo |
-| Rủi ro bị lộ | Truy cập API bằng quyền có trong token | Có thể xin thêm access token liên tục trong cửa sổ refresh còn hiệu lực |
+| Role | Proves permission to access a resource server (RS) per audience/scope | A credential for the client to request new tokens from the AS |
+| Recipient | Resource server/API with matching audience | Authorization server, typically at the token endpoint |
+| Lifetime | Usually relatively short | Can be longer, determined and bounded by the AS |
+| Repeat use | Bearer access tokens are normally used across many API requests until expiration | Depends on design; with rotation, each refresh token exchanges successfully only once |
+| Format | JWT or opaque | Typically opaque; may also have another AS-defined structure |
+| Revocation | Offline JWTs may need additional mechanisms; opaque tokens can be introspected | AS usually holds grant/state to reject further refreshes |
+| Exposure risk | API access using permissions inside the token | Continuous ability to request more access tokens while the refresh window remains valid |
 
-**Không gửi refresh token tới resource server**, không nhét refresh token vào header `Authorization: Bearer` khi gọi API nghiệp vụ. Refresh token có mục đích và bên nhận riêng. Việc một JWT có chữ ký hợp lệ hoặc chứa `sub`/`scope` không làm nó trở thành loại token khác.
+**Do not send refresh tokens to resource servers**, and do not put refresh tokens into the `Authorization: Bearer` header when calling business APIs. Refresh tokens have their own purpose and recipient. Having a valid JWT signature or containing `sub`/`scope` does not make it a different kind of token.
 
-### 1.2. OAuth 2.0 có bắt buộc phát refresh token không?
+### 1.2. Does OAuth 2.0 require issuing refresh tokens?
 
-**Không.** Theo OAuth 2.0, việc AS phát refresh token tùy grant, loại client và chính sách. AS cũng có quyền xác định vòng đời và điều kiện chấp nhận refresh token. Không có một TTL phổ quát của OAuth 2.0 như «mọi refresh token sống 30 ngày».
+**No.** Under OAuth 2.0, whether the AS issues a refresh token depends on the grant, client type, and policy. The AS also has authority to determine the lifecycle and acceptance conditions of refresh tokens. There is no universal OAuth 2.0 TTL such as "every refresh token lives for 30 days."
 
-Đặc biệt, **`expires_in` trong token response thường mô tả thời gian sống của access token**, không nên tự hiểu là thời hạn refresh token. Nếu AS công bố thời hạn refresh token qua trường bổ sung, tên trường, đơn vị và ngữ nghĩa phải được định nghĩa trong **hợp đồng cụ thể** với AS.
+In particular, **`expires_in` in a token response normally describes the access token's lifetime**, and must not be assumed to be the refresh token's lifetime. If an AS exposes refresh token lifetime via an extra field, the field name, units, and semantics must be defined in the **specific contract** with that AS.
 
-## 2. Ba mô hình thời hạn cần phân biệt
+## 2. Three expiration models to distinguish
 
-### 2.1. Absolute expiry: hạn cuối cố định
+### 2.1. Absolute expiry: fixed final deadline
 
-Khi một authorization grant hoặc token family được tạo lúc `T0` với tuổi thọ tối đa `30 ngày`:
+When an authorization grant or token family is created at `T0` with a maximum lifetime of `30 days`:
 
 ```text
 absolute_expires_at = family_created_at + max_absolute_lifetime
 ```
 
-Ví dụ:
+Example:
 
 ```text
 T0:                     2026-11-23 08:00 UTC
-Absolute lifetime:      30 ngày
+Absolute lifetime:      30 days
 Absolute expires_at:    2026-12-23 08:00 UTC
 ```
 
-Mặc dù client có thể refresh nhiều lần, **mốc 23/12 không tự dời đi** nếu chính sách lựa chọn absolute lifetime cố định. Đến `now >= absolute_expires_at`, mọi lần refresh thuộc family/grant đó phải bị từ chối hoặc yêu cầu một luồng ủy quyền/xác thực mới theo chính sách.
+Even though the client may refresh many times, **the December 23 deadline does not shift** if policy chooses a fixed absolute lifetime. At `now >= absolute_expires_at`, all refreshes belonging to that family/grant must be rejected or require a new authorization/authentication flow per policy.
 
-Ưu điểm: giới hạn **thời gian tối đa** một grant/chuỗi refresh token tồn tại mà không có bước tái xác thực hoặc tái ủy quyền. Nhược điểm: người dùng có thể phải đăng nhập lại dù hoạt động thường xuyên.
+Advantage: caps the **maximum duration** a grant/refresh token chain can exist without re-authentication or re-authorization. Disadvantage: users may have to log in again even when active regularly.
 
-### 2.2. Inactivity/idle expiry: hết hạn nếu quá lâu không refresh
+### 2.2. Inactivity/idle expiry: expires if not refreshed for too long
 
-AS ghi nhận lần **refresh thành công** cuối cùng, ví dụ `last_successful_refresh_at`. Với giới hạn không hoạt động `7 ngày`:
+The AS records the last **successful refresh**, e.g., `last_successful_refresh_at`. With an inactivity limit of `7 days`:
 
 ```text
 idle_expires_at = last_successful_refresh_at + idle_timeout
 ```
 
-Nếu người dùng không làm mới token trong bảy ngày, AS từ chối lần refresh tiếp theo. Nếu có lần refresh thành công trước deadline, **mốc idle có thể được dời về sau** theo chính sách.
+If the user does not refresh the token within seven days, the AS rejects the next refresh. If a valid refresh occurs before the deadline, **the idle deadline may be pushed forward** per policy.
 
-Để tránh hoạt động giả mạo kéo dài grant, chỉ tính **sự kiện hợp lệ** được AS chấp nhận; không dời `last_successful_refresh_at` khi:
+To prevent forged activity from extending a grant, count only **valid events** accepted by the AS; do not advance `last_successful_refresh_at` when:
 
-- Refresh token sai, hết hạn hoặc đã thu hồi.
-- Request có client authentication/sender proof không hợp lệ.
-- Bên gọi trình token cũ đã bị rotate.
-- AS từ chối do grant hoặc policy không đạt.
+- The refresh token is wrong, expired, or revoked.
+- The request has invalid client authentication or sender proof.
+- The caller presents an already-rotated old token.
+- The AS rejects due to grant or policy failure.
 
-Các hệ thống có thể định nghĩa «hoạt động» theo cách khác (ví dụ theo user session), nhưng phải viết rõ **sự kiện nào gia hạn idle timer** và bảo đảm sự kiện đó đủ tin cậy. Chỉ việc client mở ứng dụng, gửi heartbeat hoặc gọi API bằng access token **không mặc nhiên** gia hạn idle expiry của refresh token.
+Systems may define "activity" differently (e.g., per user session), but must explicitly specify **which event extends the idle timer** and ensure that event is trustworthy. Merely opening the app, sending heartbeats, or calling APIs with an access token **does not automatically** extend the refresh token's idle expiry.
 
-### 2.3. Sliding expiry: gia hạn khi có hoạt động hợp lệ
+### 2.3. Sliding expiry: extending on valid activity
 
-**Sliding expiration** là cách deadline có thể dịch về sau sau mỗi lần hoạt động được phép. Với refresh token, nó thường áp dụng cho **idle expiry**, không nhất thiết cho mốc absolute expiry.
+**Sliding expiration** is how a deadline shifts forward after each permitted activity. For refresh tokens, it typically applies to **idle expiry**, not necessarily to the absolute expiry deadline.
 
-Hai mô hình:
+Two models:
 
-| Mô hình | Công thức khái quát | Đặc điểm |
+| Model | Conceptual formula | Characteristics |
 | --- | --- | --- |
-| **Sliding không có absolute cap** | `expires_at = last_use + idle_timeout` | Một client hoạt động liên tục có thể kéo dài phiên refresh rất lâu; rủi ro cao nếu token bị chiếm |
-| **Sliding có absolute cap** | `effective_expiry = min(absolute_deadline, last_use + idle_timeout)` | Vừa cắt phiên không hoạt động, vừa có hạn cuối bắt buộc |
+| **Sliding without an absolute cap** | `expires_at = last_use + idle_timeout` | An active client can keep a refresh session alive indefinitely; high risk if the token is compromised |
+| **Sliding with an absolute cap** | `effective_expiry = min(absolute_deadline, last_use + idle_timeout)` | Cuts off idle sessions while enforcing a mandatory final limit |
 
-**Khuyến nghị thiết kế:** cân nhắc **idle timeout + absolute cap** cho các luồng có refresh token dài hạn. Đừng dùng sliding vô hạn chỉ vì nó tiện cho trải nghiệm người dùng; đánh giá loại client, rủi ro và yêu cầu phiên của hệ thống.
+**Design recommendation:** consider **idle timeout + absolute cap** for flows with long-lived refresh tokens. Never adopt unbounded sliding purely for UX convenience; evaluate client type, risk, and system session requirements.
 
-### 2.4. Thời điểm hết hạn có tính bao gồm không?
+### 2.4. Is the expiration timestamp inclusive?
 
-Một quy tắc rõ ràng là:
+A clear rule is:
 
 ```text
 token_active =
@@ -107,40 +107,40 @@ token_active =
     AND client_and_sender_binding_valid
 ```
 
-Tại **`now == expires_at`**, token **đã hết hạn**. Dùng khoảng thời gian `[issued_at, expires_at)` giúp kiểm thử ranh giới chính xác. Đồng hồ phải là đồng hồ đáng tin phía AS; không lấy `now` do client tự gửi.
+At **`now == expires_at`**, the token **is expired**. Using the half-open interval `[issued_at, expires_at)` makes boundary testing exact. The clock must be a trusted AS-side clock; never accept `now` submitted by the client.
 
-## 3. Vòng đời một refresh token có thời hạn
+## 3. Lifecycle of an expiring refresh token
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Issued: AS cấp refresh token
-    Issued --> Presented: Client gửi refresh
-    Presented --> Rejected: Sai client / sai token / grant bị thu hồi
+    [*] --> Issued: AS issues refresh token
+    Issued --> Presented: Client sends refresh
+    Presented --> Rejected: Wrong client / wrong token / grant revoked
     Presented --> Expired: now >= deadline
-    Presented --> Rotated: Refresh thành công và bật rotation
-    Presented --> Issued: Refresh thành công, giữ token theo policy không rotation
-    Issued --> Revoked: Thu hồi / sự kiện bảo mật
-    Issued --> Expired: Hết idle hoặc absolute TTL
-    Rotated --> [*]: Token cũ không còn dùng
+    Presented --> Rotated: Refresh succeeds with rotation enabled
+    Presented --> Issued: Refresh succeeds, token retained under non-rotation policy
+    Issued --> Revoked: Revocation / security event
+    Issued --> Expired: Idle or absolute TTL reached
+    Rotated --> [*]: Old token no longer usable
     Rejected --> [*]
     Revoked --> [*]
     Expired --> [*]
 ```
 
-Với rotation, AS **phát token con mới** sau lần refresh thành công. Token cũ chuyển sang trạng thái đã dùng, nhưng **family có thể tiếp tục tồn tại** đến khi đạt idle deadline, absolute deadline hoặc bị thu hồi.
+With rotation, the AS **issues a new child token** after a successful refresh. The old token transitions to a consumed state, while the **family can continue to exist** until reaching the idle deadline, absolute deadline, or revocation.
 
-Không nên nhầm:
+Do not confuse:
 
-- **Một token cụ thể hết hiệu lực do rotation:** token `R1` không còn dùng được sau khi phát `R2`.
-- **Một token family hết hạn:** toàn bộ chuỗi `R0 → R1 → R2` không thể gia hạn nữa sau mốc absolute/idle expiry.
-- **Grant bị thu hồi:** bất kể timestamp còn xa, AS dừng cấp token mới theo grant đó.
+- **A specific token becoming invalid due to rotation:** token `R1` can no longer be used after `R2` is issued.
+- **A token family expiring:** the entire chain `R0 → R1 → R2` can no longer be renewed past the absolute/idle expiry.
+- **A revoked grant:** regardless of how far away timestamps are, the AS stops issuing new tokens under that grant.
 
-## 4. Ví dụ có cả absolute và idle expiry
+## 4. Example combining absolute and idle expiry
 
-Giả sử AS định nghĩa:
+Suppose the AS defines:
 
 ```yaml
-# Cấu hình minh họa, không phải cấu hình chuẩn OAuth.
+# Illustrative configuration, not a standard OAuth config.
 refresh_token_policy:
   max_absolute_lifetime: 30d
   inactivity_timeout: 7d
@@ -149,53 +149,53 @@ refresh_token_policy:
   expire_at_boundary: "now >= deadline"
 ```
 
-Chuỗi sự kiện:
+Event sequence:
 
-| Sự kiện | Mốc UTC | Absolute deadline | Idle deadline sau sự kiện |
+| Event | UTC timestamp | Absolute deadline | Idle deadline after event |
 | --- | --- | --- | --- |
-| Đăng nhập, phát `R0` | 23/11/2026 08:00 | 23/12/2026 08:00 | 30/11/2026 08:00 |
-| Dùng `R0` hợp lệ, nhận `R1` | 25/11/2026 08:00 | **Không đổi** | 02/12/2026 08:00 |
-| Dùng `R1` hợp lệ, nhận `R2` | 01/12/2026 08:00 | **Không đổi** | 08/12/2026 08:00 |
-| Không dùng `R2` cho đến 09/12 | 09/12/2026 08:00 | Chưa tới 23/12 | **Đã hết idle** |
+| Login, issue `R0` | 2026-11-23 08:00 | 2026-12-23 08:00 | 2026-11-30 08:00 |
+| Valid use of `R0`, receive `R1` | 2026-11-25 08:00 | **Unchanged** | 2026-12-02 08:00 |
+| Valid use of `R1`, receive `R2` | 2026-12-01 08:00 | **Unchanged** | 2026-12-08 08:00 |
+| `R2` unused until 2026-12-09 | 2026-12-09 08:00 | Before 2026-12-23 | **Idle expired** |
 
-Kết luận: tại ngày 09/12, AS phải từ chối dùng `R2` dù absolute deadline chưa tới. Nếu client refresh `R2` hợp lệ vào 07/12, idle deadline có thể được dời tiếp, nhưng vẫn không được vượt mốc 23/12 theo **chính sách absolute cap** trên.
+Conclusion: on December 9, the AS must reject `R2` even though the absolute deadline has not arrived. If the client validly refreshed `R2` on December 7, the idle deadline could be shifted further, yet still must not exceed December 23 under the **absolute cap policy** above.
 
-Ví dụ khác: người dùng hoạt động hằng ngày đến ngày 23/12, nhưng lần refresh lúc đúng 08:00 UTC ngày 23/12 vẫn bị từ chối vì **absolute expiry đã đạt**. Khi này client cần bắt đầu lại luồng ủy quyền/xác thực phù hợp thay vì vòng lặp gọi token endpoint.
+Another example: a user stays active daily until December 23, yet a refresh attempt at exactly 08:00 UTC on December 23 is still rejected because **absolute expiry has been reached**. At that point, the client must restart an appropriate authorization/authentication flow rather than looping calls to the token endpoint.
 
-## 5. Rotation ảnh hưởng thế nào tới expiry?
+## 5. How does rotation affect expiry?
 
-**Refresh token rotation** là cơ chế AS phát refresh token mới khi một refresh token hợp lệ được sử dụng, đồng thời vô hiệu hóa token vừa sử dụng. Cơ chế này giúp phát hiện trường hợp **refresh token cũ bị trình lại**.
+**Refresh token rotation** is a mechanism where the AS issues a new refresh token when a valid refresh token is used, while invalidating the just-used token. This helps detect cases where **an old refresh token is re-presented**.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client hợp lệ
+    participant C as Legitimate Client
     participant AS as Authorization Server
     participant DB as Refresh Grant Store
-    actor A as Kẻ có token cũ
+    actor A as Holder of old token
 
-    C->>AS: POST /token dùng R1
-    AS->>DB: Kiểm R1, client, expiry, family rồi rotate nguyên tử
+    C->>AS: POST /token using R1
+    AS->>DB: Check R1, client, expiry, family then rotate atomically
     DB-->>AS: R1 consumed; R2 active
-    AS-->>C: Access token mới + refresh token R2
-    A->>AS: POST /token dùng lại R1
-    AS->>DB: Phát hiện R1 đã consumed
-    DB-->>AS: Reuse trong family
-    AS-->>A: Từ chối (invalid_grant)
-    Note over AS,DB: Chính sách có thể revoke active family và yêu cầu đăng nhập lại
+    AS-->>C: New access token + refresh token R2
+    A->>AS: POST /token reusing R1
+    AS->>DB: Detect R1 already consumed
+    DB-->>AS: Reuse in family
+    AS-->>A: Reject (invalid_grant)
+    Note over AS,DB: Policy may revoke active family and require re-login
 ```
 
-### 5.1. Không được gia hạn vô hạn absolute deadline chỉ vì rotate
+### 5.1. Do not extend absolute deadlines indefinitely just because of rotation
 
-Một lỗi thiết kế:
+A design flaw:
 
 ```text
-Đăng nhập lúc T0 -> refresh R0 hết hạn T0 + 30 ngày
-Ngày 29 dùng R0 -> phát R1 hết hạn ngày 29 + 30 ngày
-Ngày 58 dùng R1 -> phát R2 hết hạn ngày 58 + 30 ngày
+Login at T0 -> refresh R0 expires T0 + 30 days
+Day 29 use R0 -> issue R1 expiring Day 29 + 30 days
+Day 58 use R1 -> issue R2 expiring Day 58 + 30 days
 ...
 ```
 
-Nếu ý định ban đầu là **grant có hạn tối đa 30 ngày**, cách cấp token con như trên đã làm mất absolute cap. Cần phân biệt:
+If the original intent was a **grant with a 30-day maximum lifetime**, issuing child tokens this way eliminates the absolute cap. Distinguish:
 
 ```text
 family.absolute_expires_at = fixed_at_initial_grant
@@ -204,65 +204,65 @@ R_next.effective_expires_at =
         family.last_successful_refresh_at + idle_timeout)
 ```
 
-Ngay cả nếu refresh token con có định dạng tự mang timestamp, AS vẫn phải bảo đảm **không token con nào vượt qua deadline của family** khi chính sách quy định family lifetime cố định.
+Even if child refresh tokens carry self-contained timestamps, the AS must still ensure **no child token exceeds the family deadline** when policy mandates a fixed family lifetime.
 
-Một sản phẩm khác có thể chủ ý cho phép renewable grant vô hạn với các điều kiện mạnh, nhưng đó là **chính sách khác**, phải được nêu rõ và đánh giá rủi ro; không vô tình đạt được bằng cách reset `expires_at` của mỗi token.
+Another product might intentionally allow indefinitely renewable grants under strong conditions, but that is a **different policy** that must be explicitly stated and risk-assessed—not accidentally achieved by resetting `expires_at` on every token.
 
-### 5.2. Reuse detection có liên quan gì tới expiry?
+### 5.2. How does reuse detection relate to expiry?
 
-Nếu `R1` đã dùng để nhận `R2`, kẻ tấn công có `R1` vẫn có thể gửi nó. AS phát hiện token **đã tiêu thụ**, không phải chỉ «hết hạn».
+If `R1` was already used to obtain `R2`, an attacker holding `R1` might still submit it. The AS detects a **consumed** token, not merely an "expired" one.
 
-Phải phân biệt ba kết quả:
+Three outcomes must be distinguished:
 
-| Trạng thái trình lên | Ý nghĩa | Xử lý |
+| Presented state | Meaning | Handling |
 | --- | --- | --- |
-| **Active nhưng đã tới deadline** | Hết hạn theo thời gian | Từ chối refresh, yêu cầu grant mới khi cần |
-| **Consumed vì đã rotate** | Có trình lại refresh token cũ | Từ chối; xem xét revoke family theo chính sách reuse |
-| **Revoked do sự kiện bảo mật** | Grant/token bị quản trị hoặc phát hiện tấn công vô hiệu | Từ chối; không cấp access token mới |
+| **Active but reached deadline** | Time-expired | Reject refresh, require a new grant when needed |
+| **Consumed due to rotation** | Old refresh token re-presented | Reject; consider revoking family per reuse policy |
+| **Revoked due to security event** | Grant/token invalidated by admin or attack detection | Reject; issue no new access tokens |
 
-Một token **đã hết hạn nhưng chưa từng được dùng** không tự chứng minh đã có tấn công replay. Ngược lại, token **đã consumed** xuất hiện trở lại cần được xử lý cẩn thận, có thể do đánh cắp hoặc client retry/concurrency; hệ thống phải có chính sách xử lý hợp lệ, không cho phép token cũ cấp thêm quyền.
+A token that **expired without ever being used** does not by itself prove a replay attack. Conversely, a **consumed** token reappearing must be handled carefully, as it could indicate theft or client retry/concurrency; the system must enforce a valid policy and never let old tokens grant additional access.
 
-### 5.3. Hai request refresh đồng thời
+### 5.3. Two concurrent refresh requests
 
-Nếu client phát hai refresh request song song với cùng `R1`:
+If a client issues two parallel refresh requests with the same `R1`:
 
-1. Request A đến AS instance 1.
-2. Request B đến AS instance 2 trước khi A hoàn tất.
-3. Nếu cả hai đều thấy `R1 active` và cùng cấp token con, rotation **không còn đúng tính một lần**.
+1. Request A reaches AS instance 1.
+2. Request B reaches AS instance 2 before A finishes.
+3. If both see `R1 active` and both issue child tokens, rotation **is no longer single-use**.
 
-Giải pháp phía AS là **transaction/conditional update nguyên tử** hoặc primitive nhất quán tương đương trong store, khiến **tối đa một request** có thể tiêu thụ `R1`. Client cũng nên **single-flight refresh**: chỉ một tác vụ làm mới token cho mỗi phiên tại một thời điểm.
+The AS-side solution is an **atomic transaction/conditional update** or equivalent consistent primitive in the store, ensuring **at most one request** can consume `R1`. Clients should also perform **single-flight refresh**: only one token-refresh task per session at a time.
 
-Nếu request thành công nhưng response chứa `R2` bị mất, client có thể retry bằng `R1` và bị phát hiện reuse. Chính sách xử lý cần cân bằng an toàn với khả năng hồi phục. Một số hệ thống cân nhắc khoảng grace hạn chế hoặc cơ chế request idempotency được bảo vệ, nhưng **không cho phép cùng token cũ tạo ra nhiều token con độc lập**; grace không được trở thành lỗ hổng replay. Trong nhiều hệ thống rủi ro cao, yêu cầu đăng nhập lại an toàn hơn tự động chấp nhận token cũ.
+If the request succeeds but the response containing `R2` is lost, the client may retry using `R1` and trigger reuse detection. Handling policies must balance security with recoverability. Some systems consider a narrow grace window or protected request idempotency, but **never allow the same old token to spawn multiple independent child tokens**; grace must not become a replay hole. In many high-risk systems, requiring re-login is safer than automatically accepting old tokens.
 
-## 6. Expiry không giống revocation, logout hay session timeout
+## 6. Expiry is not the same as revocation, logout, or session timeout
 
-| Cơ chế | Kích hoạt | Điều gì mất hiệu lực? | Có cần đợi `expires_at` không? |
+| Mechanism | Trigger | What becomes invalid? | Must wait for `expires_at`? |
 | --- | --- | --- | --- |
-| **Absolute expiry** | Đến mốc deadline cố định | Token/family theo chính sách | Không; chính mốc deadline quyết định |
-| **Idle expiry** | Không refresh hợp lệ trong thời hạn | Token/family theo chính sách | Không; deadline do hoạt động cuối tạo ra |
-| **Refresh token rotation** | Một token được đổi thành công | Token cũ vừa dùng | Không |
-| **Revocation** | Người dùng, AS, admin hoặc sự kiện bảo mật thu hồi | Token hoặc cả grant/family theo chính sách | Không |
-| **Client disable** | Client bị vô hiệu | Quyền refresh theo client/grant | Không |
-| **OIDC session logout** | Đăng xuất phiên tại OP/RP | Session liên quan, tùy triển khai và chính sách | Không tự bảo đảm refresh token bị thu hồi |
-| **Access token expiry** | Access token đạt `exp` | Khả năng gọi RS bằng token đó | Không tự làm refresh token hết hạn |
+| **Absolute expiry** | Fixed deadline reached | Token/family per policy | No; the deadline itself governs |
+| **Idle expiry** | No valid refresh within window | Token/family per policy | No; deadline set by last activity |
+| **Refresh token rotation** | A token is exchanged successfully | The old token just used | No |
+| **Revocation** | User, AS, admin, or security event revokes | Token or entire grant/family per policy | No |
+| **Client disable** | Client is disabled | Refresh capability for that client/grant | No |
+| **OIDC session logout** | Session logout at OP/RP | Related session, depending on implementation and policy | Does not automatically guarantee refresh tokens are revoked |
+| **Access token expiry** | Access token reaches `exp` | Ability to call RS using that token | Does not automatically expire the refresh token |
 
-Khi người dùng đổi mật khẩu, khóa tài khoản, rút consent hoặc báo mất thiết bị, AS có thể cần thu hồi refresh token ngay theo chính sách. **Chỉ chờ idle/absolute expiry có thể để lại cửa sổ rủi ro dài**.
+When a user changes their password, locks their account, withdraws consent, or reports a lost device, the AS may need to revoke refresh tokens immediately per policy. **Simply waiting for idle/absolute expiry can leave a long risk window.**
 
-Ngược lại, thu hồi refresh token **không tự làm mọi JWT access token đã phát hành bị RS từ chối ngay**, nếu RS xác minh offline và không có denylist/introspection/kiểm tra trạng thái. Thiết kế logout và thu hồi cần xét **cả access token lẫn refresh token**.
+Conversely, revoking a refresh token **does not automatically cause all already-issued JWT access tokens to be rejected immediately by the RS**, if the RS verifies offline without a denylist/introspection/state check. Logout and revocation designs must consider **both access tokens and refresh tokens**.
 
-### 6.1. OAuth token revocation và introspection
+### 6.1. OAuth token revocation and introspection
 
-**RFC 7009** định nghĩa token revocation endpoint. Khi được hỗ trợ, client có thể yêu cầu AS thu hồi refresh token hoặc access token theo quy tắc và chính sách. AS quyết định phạm vi ảnh hưởng, ví dụ các token khác thuộc cùng grant.
+**RFC 7009** defines the token revocation endpoint. When supported, clients can ask the AS to revoke refresh tokens or access tokens per rules and policies. The AS determines the scope of impact, such as other tokens belonging to the same grant.
 
-**RFC 7662** quy định token introspection: RS có thể hỏi AS về trạng thái access token, nhất là opaque token. Kết quả `active=false` thường được dùng để từ chối token. **Refresh token vẫn chỉ được dùng tại AS**, không trở thành bearer credential gọi API vì endpoint introspection tồn tại.
+**RFC 7662** specifies token introspection: an RS can query the AS about an access token's state, particularly for opaque tokens. An `active=false` result is normally used to reject the token. **Refresh tokens remain usable only at the AS** and do not become API bearer credentials merely because an introspection endpoint exists.
 
-Nếu AS hoặc RS cache trạng thái, cần có TTL/invalidation phù hợp để yêu cầu thu hồi được phản ánh trong khoảng thời gian bảo đảm đã thống nhất.
+If the AS or RS caches state, appropriate TTL/invalidation is needed so revocation requests take effect within the agreed-upon guarantee window.
 
-## 7. Thiết kế token và trạng thái expiry phía AS
+## 7. Designing tokens and expiry state on the AS side
 
-### 7.1. Opaque refresh token thường đơn giản hơn
+### 7.1. Opaque refresh tokens are often simpler
 
-Một lựa chọn phổ biến là phát **opaque refresh token ngẫu nhiên, khó đoán**, ví dụ 32 byte từ CSPRNG, mã hóa Base64URL để truyền. AS lưu **digest** của token và metadata; không cần công bố nội dung grant cho client.
+A common choice is issuing a **random, unpredictable opaque refresh token**, e.g., 32 bytes from a CSPRNG, Base64URL-encoded for transport. The AS stores a **digest** of the token along with metadata, without needing to expose grant contents to the client.
 
 ```java
 import java.security.SecureRandom;
@@ -272,7 +272,7 @@ public final class RefreshSecrets {
     private static final SecureRandom RNG = new SecureRandom();
 
     public static String newRefreshToken() {
-        byte[] random = new byte[32]; // 256 bit entropy
+        byte[] random = new byte[32]; // 256 bits of entropy
         RNG.nextBytes(random);
         return Base64.getUrlEncoder()
                 .withoutPadding()
@@ -281,17 +281,17 @@ public final class RefreshSecrets {
 }
 ```
 
-Trong kho trạng thái, có thể dùng SHA-256 digest đối với **token thật sự ngẫu nhiên có entropy cao**, hoặc HMAC với khóa phía server theo kiến trúc bảo vệ. Không áp dụng suy luận «SHA-256 là đủ» cho OTP ngắn/dễ đoán. **Không ghi raw refresh token vào log, cache key, trace hoặc database nếu không thật sự cần thiết**.
+In the state store, a SHA-256 digest can be used for **genuinely random, high-entropy tokens**, or an HMAC with a server-side key depending on the protection architecture. Do not apply "SHA-256 is enough" reasoning to short/guessable OTPs. **Do not record raw refresh tokens in logs, cache keys, traces, or databases unless strictly necessary.**
 
-### 7.2. Refresh token dạng JWT có an toàn hơn không?
+### 7.2. Are JWT-formatted refresh tokens safer?
 
-**Không mặc định.** Một JWT có chữ ký và `exp` có thể chứng minh token chưa bị sửa, nhưng **không tự chứng minh** grant chưa bị thu hồi, token chưa bị rotate hoặc client hiện vẫn được phép refresh. Nếu muốn rotation, reuse detection, thu hồi theo thiết bị và idle expiry, AS thường vẫn phải giữ **trạng thái phía server**, kể cả khi refresh token là JWT.
+**Not by default.** A JWT with a signature and `exp` proves the token has not been tampered with, yet **does not by itself prove** the grant has not been revoked, the token has not been rotated, or the client is still permitted to refresh. To achieve rotation, reuse detection, per-device revocation, and idle expiry, the AS still generally must maintain **server-side state**, even when the refresh token is a JWT.
 
-Không nhầm **JWT access token** (ví dụ profile RFC 9068) với refresh token có cấu trúc JWT do AS thiết kế riêng. Resource server phải từ chối refresh token, bất kể có `iss` hoặc chữ ký hợp lệ.
+Do not confuse a **JWT access token** (e.g., RFC 9068 profile) with a custom AS-designed JWT-structured refresh token. Resource servers must reject refresh tokens regardless of a valid `iss` or signature.
 
-### 7.3. Metadata tối thiểu cần lưu
+### 7.3. Minimum metadata to store
 
-Một thiết kế tham khảo:
+A reference design:
 
 ```text
 RefreshGrantFamily {
@@ -320,13 +320,13 @@ RefreshTokenRecord {
 }
 ```
 
-Các thông tin này không bắt buộc phải đúng tên trường như trên; đây là **mô hình trạng thái** để dễ kiểm soát token family, absolute expiry và idle expiry. Ngoài ra cần trạng thái consent, client, device/session, audit và ràng buộc khóa/chứng chỉ nếu dùng sender-constrained token.
+These fields do not have to use these exact names; this is a **state model** to ease controlling token families, absolute expiry, and idle expiry. Consent state, client state, device/session info, audit logs, and key/certificate bindings (if using sender-constrained tokens) are also needed.
 
-Metadata `granted_scope` và `allowed_resources` **giới hạn** access token được phát trong những lần refresh sau. Refresh token còn hạn **không được dùng để nâng scope/audience tùy ý**.
+The `granted_scope` and `allowed_resources` metadata **constrain** access tokens issued in later refreshes. An unexpired refresh token **must not be used to arbitrarily escalate scope/audience**.
 
-## 8. Giao thức refresh: request, response và lỗi hết hạn
+## 8. Refresh protocol: requests, responses, and expiration errors
 
-Client dùng grant type `refresh_token` tại token endpoint:
+Clients use the `refresh_token` grant type at the token endpoint:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -336,19 +336,19 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<secret>&scope=orders%3Aread
 ```
 
-Request trên là ví dụ rút gọn. Trong thực tế cần dùng **HTTPS**, xác thực confidential client khi áp dụng, hoặc sender binding theo profile; không dùng placeholder như credential thực và không gửi token vào URL.
+The request above is a simplified example. In practice, **HTTPS**, confidential client authentication where applicable, or sender binding per profile are required; never use placeholders as real credentials and never put tokens in URLs.
 
-AS kiểm tra:
+The AS verifies:
 
-1. Token tồn tại và thuộc AS, không bị sửa/giả mạo.
-2. **Client binding**: token được cấp cho client đang thực hiện request; client authentication hoặc bằng chứng tương ứng hợp lệ.
-3. **Grant/family** còn hoạt động; chưa bị revocation hoặc reuse policy vô hiệu.
-4. `now < absolute_expires_at` và `now < idle_expires_at`; nếu đang dùng rotation, token trình lên đúng **generation đang hoạt động**.
-5. Scope yêu cầu **không vượt phạm vi grant ban đầu**; resource/audience được phép.
-6. Áp dụng chính sách rủi ro, trạng thái chủ thể, thiết bị hoặc yêu cầu xác thực lại.
-7. Nếu chấp nhận, cấp access token và, khi rotation bật, cấp refresh token mới; cập nhật trạng thái **nguyên tử**.
+1. The token exists, belongs to the AS, and has not been altered/forged.
+2. **Client binding**: the token was issued to the client making the request; client authentication or equivalent proof is valid.
+3. **Grant/family** is active; not invalidated by revocation or reuse policy.
+4. `now < absolute_expires_at` and `now < idle_expires_at`; if rotation is enabled, the presented token matches the **active generation**.
+5. Requested scope **does not exceed the original grant**; resource/audience is permitted.
+6. Risk policies, subject status, device status, or re-authentication requirements are applied.
+7. If accepted, issue an access token and, when rotation is enabled, a new refresh token; update state **atomically**.
 
-Phản hồi thành công tham khảo:
+Reference successful response:
 
 ```json
 {
@@ -360,9 +360,9 @@ Phản hồi thành công tham khảo:
 }
 ```
 
-**`expires_in: 600` ở đây là thời hạn access token: 600 giây**, không phải refresh token. Nếu AS trả thêm trường như `refresh_token_expires_in`, đó phải là thuộc tính được **profile/nhà cung cấp định nghĩa**; không suy diễn mọi OAuth server đều trả hoặc dùng chung cách tính.
+**`expires_in: 600` here is the access token's lifetime: 600 seconds**, not the refresh token's. If the AS returns an extra field like `refresh_token_expires_in`, that must be a **profile/provider-defined** property; do not assume every OAuth server returns it or calculates it the same way.
 
-Nếu refresh token hết hạn, bị thu hồi, không thuộc client hoặc không hợp lệ, token endpoint thường trả lỗi OAuth **`invalid_grant`** trong các trường hợp tương ứng, chẳng hạn:
+If the refresh token is expired, revoked, belongs to another client, or is invalid, the token endpoint typically returns the OAuth **`invalid_grant`** error in corresponding cases, such as:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -373,19 +373,19 @@ Pragma: no-cache
 {"error":"invalid_grant"}
 ```
 
-Không cần tiết lộ quá chi tiết ra bên gọi rằng token thuộc user nào hoặc vì sao đã bị vô hiệu; phía AS có thể ghi audit lý do cụ thể. Nếu lỗi là xác thực confidential client sai, cần dùng cơ chế/error phù hợp như **`invalid_client`**, không gộp mọi lỗi bảo mật thành `invalid_grant`.
+There is no need to disclose to the caller which user the token belonged to or why it was invalidated; the AS can audit the specific reason internally. If the error is incorrect confidential client authentication, use the appropriate mechanism/error such as **`invalid_client`**, rather than lumping all security errors into `invalid_grant`.
 
-### 8.1. Client nên làm gì khi refresh token expired?
+### 8.1. What should a client do when a refresh token is expired?
 
-- **Không retry vô hạn** cùng refresh token; điều đó không kéo dài expiry và có thể kích hoạt reuse detection/rate limit.
-- Nếu AS trả `invalid_grant`, client nên coi refresh credential hiện tại **không còn khả dụng**, xóa/tránh dùng lại giá trị đã lưu theo chính sách và bắt đầu luồng authorization/login mới khi cần.
-- Nếu là lỗi mạng hoặc `5xx`, không tự kết luận token đã hết hạn. Xử lý retry có giới hạn, kiểm soát race/lost response, cân nhắc rotation đã có thể thành công ở AS dù client chưa nhận response.
-- Với nhiều tab hoặc worker trong cùng ứng dụng, dùng **single-flight refresh** và cập nhật token mới một cách nhất quán.
-- Bảo đảm màn hình đăng nhập lại không tạo vòng lặp redirect hoặc tự lặp token refresh.
+- **Do not retry indefinitely** with the same refresh token; that does not extend expiry and can trigger reuse detection/rate limits.
+- If the AS returns `invalid_grant`, the client should treat the current refresh credential as **no longer usable**, clear/avoid reusing the stored value per policy, and start a new authorization/login flow when needed.
+- For network errors or `5xx`, do not assume the token has expired. Perform bounded retries, manage races/lost responses, and consider that rotation may have succeeded at the AS even though the client did not receive the response.
+- With multiple tabs or workers in the same app, use **single-flight refresh** and update new tokens consistently.
+- Ensure the re-login screen does not cause redirect loops or auto-loop token refreshes.
 
-## 9. Lưu trữ expiry và rotation an toàn trong database
+## 9. Storing expiry and rotation safely in a database
 
-Ví dụ schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema example:
 
 ```sql
 CREATE TABLE refresh_families (
@@ -411,25 +411,25 @@ CREATE TABLE refresh_tokens (
 );
 ```
 
-Schema được giản lược để tập trung vào **expiry và rotation**: hệ thống thực cần quản lý grant/scope, resource, sender binding, consent, audit và lifecycle/retention. Không nên lưu raw refresh token. Lưu timestamp dưới dạng **UTC instant** với kiểu dữ liệu timezone-aware; thời hạn tuyệt đối và idle phải được tính bởi AS hoặc database tin cậy, không phụ thuộc đồng hồ client.
+The schema is simplified to focus on **expiry and rotation**: real systems must manage grants/scopes, resources, sender binding, consent, auditing, and lifecycle/retention. Raw refresh tokens should not be stored. Store timestamps as **UTC instants** with timezone-aware types; absolute and idle lifetimes must be calculated by the AS or a trusted database, never relying on the client's clock.
 
-### 9.1. Quy trình transaction nguyên tử
+### 9.1. Atomic transaction workflow
 
-Một cách đơn giản khi dùng cùng database:
+A straightforward approach using the same database:
 
 ```sql
 BEGIN;
 
--- Lấy family và khóa row, bảo đảm các refresh cùng family được xử lý tuần tự.
+-- Fetch family and lock the row, ensuring refreshes for the same family serialize.
 SELECT *
 FROM refresh_families
 WHERE family_id = :family_id
 FOR UPDATE;
 
--- Đọc token theo digest và đối chiếu generation/consumed/revoked.
--- Kiểm tra client binding, grant, now < absolute_expires_at,
+-- Read token by digest and compare generation/consumed/revoked.
+-- Check client binding, grant, now < absolute_expires_at,
 -- now < last_refresh_at + idle_timeout_secs,
--- và không có dấu hiệu reuse.
+-- and absence of reuse signs.
 
 UPDATE refresh_tokens
 SET consumed_at = CURRENT_TIMESTAMP
@@ -440,20 +440,20 @@ WHERE token_digest = :current_digest
   AND revoked_at IS NULL
 RETURNING token_digest;
 
--- CHỈ khi đúng 1 hàng: INSERT token con có digest mới.
--- UPDATE family active_generation và last_refresh_at.
--- Nếu một bước lỗi: ROLLBACK.
+-- ONLY if exactly 1 row: INSERT child token with new digest.
+-- UPDATE family active_generation and last_refresh_at.
+-- If any step fails: ROLLBACK.
 
 COMMIT;
 ```
 
-**Đây là SQL/pseudocode từng bước, không phải script production chạy trực tiếp.** Trước lệnh `UPDATE` cần đánh giá điều kiện ở transaction trên dữ liệu đã khóa, và mọi bước phải được phối hợp bằng code thực tế. Nếu `UPDATE` trả **0 hàng**, không được tiếp tục cấp token.
+**This is step-by-step SQL/pseudocode, not a directly runnable production script.** Before the `UPDATE`, conditions must be evaluated inside the transaction on locked data, and all steps must be coordinated by actual application code. If `UPDATE` returns **0 rows**, do not proceed to issue tokens.
 
-Nếu triển khai thông qua các database/service khác nhau, một transaction SQL đơn lẻ không bao phủ tất cả bước; phải có thiết kế trạng thái/atomicity riêng, chẳng hạn một kho trạng thái nhất quán hoặc state machine bảo đảm **không có hai nhánh active**.
+If implemented across separate databases/services, a single SQL transaction will not cover every step; a dedicated state/atomicity design is required, such as a consistent state store or state machine guaranteeing **no two active branches**.
 
-### 9.2. Quy tắc khó nhưng cần thiết
+### 9.2. Strict but necessary rules
 
-Ở thời điểm xử lý, AS phải dùng **thời gian hiện tại** để so với cả:
+At processing time, the AS must compare the **current time** against both:
 
 ```text
 absoluteDeadline = family.absolute_expires_at
@@ -462,34 +462,34 @@ idleDeadline = family.last_refresh_at + family.idle_timeout
 accept_only_if now < min(absoluteDeadline, idleDeadline)
 ```
 
-Lúc cập nhật, `last_refresh_at` chỉ thay đổi **sau một lần refresh thành công**. Không kéo dài deadline nếu kiểm tra không đạt. Nếu request A và B đến cùng lúc, việc khóa family/atomic compare-and-swap phải tránh cả hai cùng nhận token mới.
+When updating, `last_refresh_at` changes **only after a successful refresh**. Do not extend deadlines if validation fails. If requests A and B arrive concurrently, family locking or atomic compare-and-swap must prevent both from receiving new tokens.
 
-### 9.3. Hết hạn token nhưng bản ghi vẫn còn trong database?
+### 9.3. Token expired yet the record still exists in the database?
 
-Hoàn toàn có thể. Một bản ghi hết hạn **không bắt buộc bị xóa ngay**. AS phải từ chối theo timestamp trước, còn cleanup là công việc riêng:
+Completely normal. An expired record **does not have to be deleted immediately**. The AS must reject based on timestamps first, while cleanup is a separate task:
 
-- Dọn dữ liệu cũ theo chính sách retention.
-- Giữ metadata tối thiểu phục vụ phát hiện reuse và kiểm toán trong thời gian hợp lý.
-- Không để bản ghi hết hạn vẫn được chấp nhận chỉ vì job cleanup chưa chạy.
-- Không xóa quá sớm dấu vết family đã rotate nếu việc xóa làm mất khả năng nhận diện replay hoặc điều tra sự cố.
+- Purge old data according to retention policy.
+- Retain minimal metadata for reuse detection and auditing for a reasonable window.
+- Never allow an expired record to be accepted simply because the cleanup job has not run yet.
+- Do not purge traces of rotated families too early if deletion removes the ability to recognize replay or investigate incidents.
 
-Nếu dùng Redis TTL, bản ghi tự biến mất sau TTL không thay thế việc kiểm tra **absolute/idle deadline và trạng thái family**; các instance/region phải có tính nhất quán đủ mạnh cho rotation.
+If using Redis TTLs, records disappearing automatically after TTL do not replace checking **absolute/idle deadlines and family state**; instances/regions must have sufficiently strong consistency for rotation.
 
-## 10. Ví dụ Java kiểm tra expiry và rotation
+## 10. Java example checking expiry and rotation
 
-Đoạn sau là **pseudocode gần Java**, minh họa cách tách việc kiểm tra expiry, revocation, client binding và atomic update. Các interface `RefreshStore`, `RefreshFamily`, `RefreshRecord` và `TokenIssuer` không phải API có sẵn của framework.
+The following is **Java-like pseudocode**, illustrating how to separate expiry checking, revocation, client binding, and atomic updates. Interfaces such as `RefreshStore`, `RefreshFamily`, `RefreshRecord`, and `TokenIssuer` are not built-in framework APIs.
 
 ```java
 RefreshResponse refresh(
     String rawRefreshToken,
     AuthenticatedClient caller
 ) {
-    // Không lưu hoặc log rawRefreshToken.
+    // Do not store or log rawRefreshToken.
     byte[] digest = refreshDigester.digest(rawRefreshToken);
     Instant now = clock.instant();
 
     return refreshStore.inTransaction(() -> {
-        // family row được lock theo protocol của store.
+        // family row is locked per the store's protocol.
         RefreshRecord old = refreshStore.findAndLockByDigest(digest);
         if (old == null) {
             throw invalidGrant();
@@ -508,7 +508,7 @@ RefreshResponse refresh(
         Instant idleDeadline = family.lastSuccessfulRefreshAt()
                 .plus(family.inactivityTimeout());
 
-        // "now == deadline" nghĩa là đã hết hạn.
+        // "now == deadline" means expired.
         if (!now.isBefore(absoluteDeadline)
                 || !now.isBefore(idleDeadline)) {
             throw invalidGrant();
@@ -517,7 +517,7 @@ RefreshResponse refresh(
         if (old.consumedAt() != null
                 || old.revokedAt() != null
                 || old.generation() != family.activeGeneration()) {
-            // Có thể cần đánh giá reuse và revoke family theo chính sách.
+            // May need to evaluate reuse and revoke family per policy.
             refreshStore.recordSuspectedReuse(family.id(), old.id());
             throw invalidGrant();
         }
@@ -527,7 +527,7 @@ RefreshResponse refresh(
                 family, caller
         );
 
-        // Phải đảm bảo thao tác consume chỉ thắng một lần.
+        // Must ensure the consume operation wins only once.
         boolean consumed = refreshStore.markConsumedIfActive(
                 old.id(), now, family.activeGeneration()
         );
@@ -546,7 +546,7 @@ RefreshResponse refresh(
                 family.id(), family.activeGeneration() + 1, now
         );
 
-        // Token mới không kéo dài absolute deadline của family.
+        // New token does not extend the family's absolute deadline.
         AccessToken access = tokenIssuer.issueAccessToken(
                 grant.allowedScope(), grant.audience(), now
         );
@@ -555,138 +555,138 @@ RefreshResponse refresh(
 }
 ```
 
-**Điều kiện tích hợp quan trọng:**
+**Important integration conditions:**
 
-1. Nếu phát token hoặc ký token thành công nhưng **transaction rollback**, access token chưa được giao ra cho client và hệ thống phải tránh lộ/tiếp tục sử dụng output đó. Cần thiết kế ranh giới commit và phản hồi an toàn.
-2. Cách **recordSuspectedReuse** trong transaction bị rollback có thể làm mất audit nếu chỉ ghi trong transaction đó; triển khai thực tế phải lưu event theo cơ chế không bị mất, đồng thời tránh cho attacker vô hiệu hóa tùy ý nhiều family.
-3. Giới hạn thời gian được tính theo **database/server clock nhất quán**. Nếu xử lý kéo dài, có thể cần đọc lại thời gian ngay trước commit và áp dụng quy tắc deadline rõ ràng.
-4. Không cấp scope/audience mới rộng hơn grant; `grantPolicy.checkCurrentGrant` phải xét quyền hiện hành, client và resource.
-5. **Từ chối token sau expiry** là quyết định bảo mật; thông báo lỗi public không cần phân biệt chi tiết token hết hạn, sai hoặc thuộc người khác.
+1. If issuing or signing a token succeeds yet the **transaction rolls back**, the access token must not be delivered to the client and the system must avoid leaking/continuing to use that output. Commit and response boundaries must be safely designed.
+2. Calling **recordSuspectedReuse** inside a rolled-back transaction can lose the audit if written only inside that transaction; real implementations must persist events reliably while preventing attackers from arbitrarily invalidating many families.
+3. Time limits are computed against a **consistent database/server clock**. If processing takes noticeable time, re-reading the clock right before commit and applying clear deadline rules may be necessary.
+4. Do not issue new scopes/audiences wider than the grant; `grantPolicy.checkCurrentGrant` must evaluate current permissions, client, and resources.
+5. **Rejecting tokens past expiry** is a security decision; public error messages do not need to distinguish in detail between expired, wrong, or someone else's token.
 
-Ví dụ hướng dẫn cho một AS có rotation, không có mục đích thay thế framework OAuth đã được kiểm thử.
+This example illustrates a rotation-enabled AS and is not intended to replace a battle-tested OAuth framework.
 
-## 11. Chính sách expiry phụ thuộc vào loại client
+## 11. Expiry policies depend on client type
 
-Không có một thời hạn phù hợp cho mọi ứng dụng. Các yếu tố nên cân nhắc gồm: khả năng bảo vệ credential, rủi ro nghiệp vụ, thiết bị lưu token, offline use, phạm vi scope và khả năng phát hiện token bị lộ.
+No single lifetime fits all applications. Factors to consider include credential protection capability, business risk, device holding the token, offline use, scope breadth, and ability to detect token compromise.
 
-| Loại client | Ngữ cảnh | Chính sách cần xem xét |
+| Client type | Context | Policies to consider |
 | --- | --- | --- |
-| **Confidential backend/web BFF** | Giữ credential phía server có kiểm soát, dùng cookie session an toàn tới browser | Absolute/idle TTL theo mức rủi ro; ràng buộc client, mã hóa dữ liệu lưu, rotation/revocation |
-| **SPA/public browser client** | Không giữ an toàn `client_secret` trong JavaScript; XSS có thể làm lộ token | Chỉ phát refresh token nếu chính sách AS cho phép và có bảo vệ phù hợp (rotation hoặc sender constraint theo OAuth BCP); TTL hạn chế và phòng chống XSS |
-| **Native mobile client** | Có secure storage của OS nhưng có thể bị malware/rooted device | Rotation/sender binding nếu hỗ trợ, lưu trong Keychain/Keystore, hạn theo thiết bị và khả năng thu hồi từng thiết bị |
-| **CLI/desktop client** | Có thể sử dụng không thường xuyên và cần đăng nhập thiết bị | Idle TTL hợp lý, storage của OS, khả năng logout/revoke token trên máy cũ |
-| **Machine-to-machine** | Thường dùng `client_credentials` và không có người dùng đăng nhập | Không mặc định cần refresh token; nhiều AS chỉ cấp access token khi client xác thực lại |
-| **Ứng dụng tài chính/quản trị** | Quyền nhạy cảm, rủi ro nếu credential bị chiếm | TTL ngắn hơn, absolute cap rõ, step-up theo giao dịch, thu hồi nhanh, thiết bị và assurance được kiểm tra |
+| **Confidential backend/web BFF** | Holds credentials server-side under control, uses secure session cookies to browser | Risk-based absolute/idle TTL; client binding, encryption at rest, rotation/revocation |
+| **SPA/public browser client** | Cannot safely keep `client_secret` in JavaScript; XSS can expose tokens | Issue refresh tokens only if AS policy permits and appropriate protections exist (rotation or sender constraint per OAuth BCP); bounded TTL and XSS defenses |
+| **Native mobile client** | Has OS secure storage, though vulnerable to malware/rooted devices | Rotation/sender binding if supported, store in Keychain/Keystore, per-device limits and per-device revocation |
+| **CLI/desktop client** | May be used infrequently and needs device login | Reasonable idle TTL, OS storage, ability to log out/revoke tokens on old machines |
+| **Machine-to-machine** | Typically uses `client_credentials` with no logged-in user | Does not normally need refresh tokens; many ASes simply issue access tokens on client re-authentication |
+| **Financial/admin apps** | Sensitive permissions, high impact if credentials are taken over | Shorter TTLs, strict absolute caps, transaction step-up, rapid revocation, verified device and assurance |
 
-Đây là nguyên tắc lựa chọn **không phải các con số TTL tiêu chuẩn**. Một hệ thống có thể chọn idle 7 ngày/absolute 30 ngày, nơi khác chọn khác, miễn phù hợp threat model và chính sách được kiểm thử.
+These are selection principles, **not standard TTL numbers**. One system might choose 7-day idle/30-day absolute while another chooses differently, as long as it fits the threat model and tested policies.
 
-### 11.1. OAuth security BCP và public client
+### 11.1. OAuth security BCP and public clients
 
-Khuyến nghị bảo mật OAuth hiện đại (RFC 9700) chú trọng chống sử dụng refresh token bị đánh cắp. Đối với **public clients**, AS cần sử dụng **refresh token rotation** hoặc **sender-constrained refresh token** để phát hiện/hạn chế phát lại theo yêu cầu của profile/chính sách áp dụng.
+Modern OAuth security guidance (RFC 9700) emphasizes preventing the use of stolen refresh tokens. For **public clients**, the AS must use **refresh token rotation** or **sender-constrained refresh tokens** to detect/limit replay per applicable profile/policy requirements.
 
-Hết hạn refresh token do không hoạt động cũng là một biện pháp quan trọng giúp giới hạn credential không còn sử dụng. Tuy nhiên, **expiry không tự chứng minh token thuộc đúng client** và **rotation không tự chống được kẻ tấn công dùng token đánh cắp trước client**. Cần kết hợp ràng buộc client/thiết bị, phạm vi grant, phát hiện rủi ro và thu hồi.
+Inactivity expiration of refresh tokens is also an important measure to limit stale credentials. However, **expiry does not prove a token belongs to the right client**, and **rotation does not stop an attacker from using a stolen token before the client**. Client/device binding, grant boundaries, risk detection, and revocation must be combined.
 
-### 11.2. Lưu refresh token ở đâu?
+### 11.2. Where should refresh tokens be stored?
 
-- **Server-side/BFF:** dùng kho bí mật phía server có phân quyền, mã hóa và quy trình rotation; trình duyệt nên giữ session cookie có `HttpOnly`, `Secure` và `SameSite` phù hợp thay vì expose refresh token qua JavaScript.
-- **Mobile:** ưu tiên cơ chế bảo vệ của hệ điều hành như Keychain/Keystore; không lưu raw token vào log, clipboard hoặc file cấu hình không bảo vệ.
-- **SPA:** tránh tưởng tượng rằng `localStorage` là kho bí mật an toàn trước XSS. Nếu buộc giữ token trong browser, cần threat model, hardening, hạn chế scope và cơ chế bảo vệ theo khả năng của AS.
-- **Mọi client:** bảo vệ token khi truyền (HTTPS), tránh đưa refresh token vào query string, URL lịch sử, analytics hoặc các công cụ crash reporting.
+- **Server-side/BFF:** use a server-side secret store with access control, encryption, and rotation workflows; the browser should hold a session cookie with appropriate `HttpOnly`, `Secure`, and `SameSite` rather than exposing refresh tokens to JavaScript.
+- **Mobile:** prefer OS protection mechanisms such as Keychain/Keystore; never put raw tokens in logs, clipboards, or unprotected config files.
+- **SPA:** avoid imagining that `localStorage` is a secure vault against XSS. If tokens must be kept in the browser, perform threat modeling, hardening, scope restriction, and protections according to AS capabilities.
+- **All clients:** protect tokens in transit (HTTPS), avoid placing refresh tokens in query strings, URL history, analytics, or crash reporting tools.
 
-Không có storage nào loại bỏ được mọi rủi ro. **Expiry** là lớp hạn chế hậu quả khi token bị lộ, không thay cho phòng ngừa rò rỉ.
+No storage eliminates all risks. **Expiry** is a damage-limiting layer when a token leaks, not a substitute for leak prevention.
 
-## 12. OIDC, `offline_access` và SSO session khác refresh expiry
+## 12. OIDC, `offline_access`, and SSO sessions differ from refresh expiry
 
-Trong OIDC, client có thể yêu cầu scope `offline_access` để xin quyền sử dụng token trong lúc người dùng không hiện diện, tùy điều kiện consent, grant và chính sách OP/AS. **`offline_access` không bảo đảm chắc chắn AS sẽ cấp refresh token**, cũng không đặt ra một TTL mặc định.
+In OIDC, a client may request the `offline_access` scope to request token usability while the user is not present, subject to consent, grant, and OP/AS policy conditions. **`offline_access` does not guarantee that the AS will issue a refresh token**, nor does it set a default TTL.
 
-Phải tách:
+Separate these lifetimes:
 
-| Thời hạn | Đơn vị được quản lý bởi | Ý nghĩa |
+| Lifetime | Managed by | Meaning |
 | --- | --- | --- |
-| **AS/OP login session** | Identity provider | Người dùng còn phiên SSO để thực hiện authorization flow hay không |
-| **RP/application session** | Ứng dụng client | Cookie/phiên của ứng dụng còn chấp nhận request hay không |
-| **Access token lifetime** | AS; RS xác minh | Access token hiện tại có còn dùng được tại API hay không |
-| **Refresh token lifetime** | AS | Client còn được đổi refresh token lấy token mới hay không |
-| **Authentication freshness** (`auth_time`) | OP theo OIDC | Người dùng đã thực sự xác thực từ bao lâu; phục vụ `max_age`/step-up |
+| **AS/OP login session** | Identity provider | Whether the user still has an SSO session to perform authorization flows |
+| **RP/application session** | Client application | Whether the app's cookie/session still accepts requests |
+| **Access token lifetime** | AS; verified by RS | Whether the current access token is still usable at the API |
+| **Refresh token lifetime** | AS | Whether the client may still exchange the refresh token for new tokens |
+| **Authentication freshness** (`auth_time`) | OP per OIDC | How long ago the user actually authenticated; used for `max_age`/step-up |
 
-Một refresh token có thể còn hạn khi phiên SSO đã hết, tùy AS policy. Một phiên SSO có thể còn hạn khi refresh token đã hết hoặc bị thu hồi. Một access token mới được phát từ refresh token **không nhất thiết chứng minh người dùng vừa xác thực lại**: `iat` của access token mới và `auth_time` của sự kiện đăng nhập là hai mốc khác nhau.
+A refresh token may still be valid when the SSO session has ended, depending on AS policy. An SSO session may still be valid when a refresh token has expired or been revoked. A new access token issued from a refresh token **does not necessarily prove the user just re-authenticated**: the new access token's `iat` and the login event's `auth_time` are two different timestamps.
 
-Đối với thao tác nhạy cảm, AS/RP có thể yêu cầu step-up authentication, `max_age` hoặc ACR phù hợp, **không coi một lần refresh thành công là tương đương MFA mới**.
+For sensitive actions, the AS/RP may require step-up authentication, `max_age`, or an appropriate ACR, **never treating a successful refresh as equivalent to a fresh MFA**.
 
-## 13. Sai lầm phổ biến khi thiết kế refresh expiry
+## 13. Common mistakes when designing refresh expiry
 
-| Anti-pattern | Rủi ro | Biện pháp |
+| Anti-pattern | Risk | Mitigation |
 | --- | --- | --- |
-| Refresh token không có TTL và không có idle policy | Token lộ có thể bị dùng kéo dài | Có thời hạn rõ, thu hồi và ràng buộc client |
-| Cứ rotate là đặt lại absolute `expires_at=now+30d` | Grant tồn tại mãi dù thiết kế muốn hạn tối đa | Lưu deadline trên family/grant và giữ cố định |
-| Chỉ kiểm `exp` của JWT refresh token | Không biết token đã rotate/revoked hoặc grant đổi | Kiểm tra trạng thái AS, family, client và policy |
-| Chỉ kiểm access token `exp` để quyết định refresh token | Nhầm hai vòng đời | AS kiểm expiry riêng của refresh credential |
-| Hiểu `expires_in` của token response là refresh TTL | Client dự đoán sai hạn, logout/refresh bất thường | Phân biệt access TTL và metadata refresh do AS quy định |
-| Gia hạn idle deadline khi request refresh thất bại | Attacker có thể nuôi sống credential bằng request giả | Chỉ dời idle sau refresh được chấp nhận |
-| Hai refresh cùng token cùng được chấp nhận | Token family phân nhánh, mất replay detection | Atomic consume/rotation, locking hoặc CAS nhất quán |
-| Retry tự động bằng token cũ sau khi rotate | Kích hoạt reuse, revoke family, trải nghiệm lỗi | Single-flight client, phân loại timeout và xử lý lost response |
-| Coi expired token là bằng chứng attacker đã replay | False positive và tự động khóa phiên không cần thiết | Tách expired, consumed, revoked và audit |
-| Cho phép reuse grace quá rộng | Token đã bị đánh cắp vẫn có thể sinh thêm quyền | Giới hạn chặt hoặc không grace; thiết kế recovery riêng |
-| Không bind token với client | Token của client A dùng ở client B | Kiểm tra client authentication/ID và sender binding |
-| Refresh token được chuyển cho RS | Lộ credential dài hạn cho nhiều service | Chỉ gửi refresh token đến AS token endpoint |
-| Coi access token JWT tự hết hạn nghĩa là refresh cũng hết | Client vẫn có thể xin thêm token | Chính sách riêng cho refresh grant |
-| Logout RP nhưng refresh grant vẫn còn và bị lộ | Session có thể được khôi phục trái ý | Xác định rõ revocation khi logout và khả năng thu hồi trên AS |
-| Client lưu raw refresh token trong log | Bên đọc log có credential dài hạn | Redaction, digest/HMAC lưu trạng thái, phân quyền logs |
-| AS cache `grant_active=true` quá lâu | Token bị revoke hoặc hết deadline vẫn được dùng | Kiểm tra thời điểm/thu hồi mới, TTL và invalidation phù hợp |
+| Refresh token with no TTL and no idle policy | Exposed token can be used for prolonged periods | Enforce clear lifetimes, revocation, and client binding |
+| Resetting absolute `expires_at=now+30d` on every rotation | Grant lives forever despite intended maximum cap | Store deadline on family/grant and keep it fixed |
+| Checking only `exp` of a JWT refresh token | Unaware of rotation/revocation or grant changes | Check AS state, family, client, and policy |
+| Checking only access token `exp` to decide refresh token validity | Confuses two lifecycles | AS checks refresh credential expiry separately |
+| Interpreting `expires_in` in token response as refresh TTL | Client mispredicts expiry, abnormal logout/refresh behavior | Distinguish access TTL from AS-defined refresh metadata |
+| Extending idle deadline on failed refresh requests | Attackers can keep credentials alive with bogus requests | Advance idle only after an accepted refresh |
+| Accepting two concurrent refreshes of the same token | Token family branches, breaking replay detection | Atomic consume/rotation, locking, or consistent CAS |
+| Auto-retrying old token after rotation | Triggers reuse, revokes family, causes user errors | Client single-flight, timeout classification, and lost-response handling |
+| Treating an expired token as proof of attacker replay | False positives and unnecessary session lockouts | Separate expired, consumed, revoked, and audit states |
+| Allowing an overly wide reuse grace window | Stolen token can still mint additional privileges | Tightly bound or zero grace; design dedicated recovery |
+| Not binding tokens to clients | Client A's token used at client B | Verify client authentication/ID and sender binding |
+| Forwarding refresh tokens to RS | Exposes long-lived credential to many services | Send refresh tokens only to AS token endpoint |
+| Assuming access token JWT expiry means refresh also expired | Client can still request more tokens | Dedicated policy for refresh grants |
+| Logging out of RP while refresh grant remains valid and exposed | Session can be restored unexpectedly | Define logout revocation clearly and ensure AS revocation capability |
+| Client logging raw refresh tokens | Log readers gain long-lived credentials | Redaction, digest/HMAC state storage, log access controls |
+| AS caching `grant_active=true` for too long | Revoked or past-deadline tokens remain usable | Check fresh timestamps/revocations, appropriate TTLs and invalidation |
 
-## 14. Kiểm thử ranh giới thời gian và race condition
+## 14. Testing time boundaries and race conditions
 
-Đối với expiry, hãy dùng đồng hồ giả lập/inject được và xác định rõ điểm biên `now == expires_at`. Với rotation, phải thử nhiều request đồng thời qua nhiều node AS; unit test tuần tự không chứng minh tính nguyên tử.
+For expiry, use a mockable/injectable clock and explicitly define the boundary `now == expires_at`. For rotation, test concurrent requests across multiple AS nodes; sequential unit tests do not prove atomicity.
 
-| Trường hợp | Dữ liệu/điều kiện | Kết quả mong đợi |
+| Case | Data/condition | Expected result |
 | --- | --- | --- |
-| Trước absolute deadline | `now=deadline-1s`, idle còn hạn | Có thể refresh nếu các điều kiện khác đạt |
-| Đúng absolute deadline | `now=deadline` | Từ chối |
-| Sau absolute deadline | `now=deadline+1s` | Từ chối |
-| Idle deadline đến trước absolute | `now>=last_refresh+idle_timeout` | Từ chối dù absolute còn xa |
-| Refresh trước idle deadline | Token active, client hợp lệ | Thành công; dời idle theo policy |
-| Token đã rotate | Trình `R1` sau khi nhận `R2` | Từ chối token cũ; xử lý reuse theo policy |
-| Hai refresh đồng thời | Cùng `R1` qua hai AS instance | Tối đa một request được rotate thành công |
-| Rotation sát absolute deadline | `R1` dùng ngay trước deadline | Token mới không vượt absolute cap |
-| Refresh đúng lúc idle boundary | `now=idle_expires_at` | Từ chối, không gia hạn trễ |
-| Client khác dùng token | `client_id`/client authentication không khớp | Từ chối |
-| Sender-bound token sai thiết bị/khóa | Chứng chỉ hoặc proof không phù hợp | Từ chối |
-| Grant bị revoke | Token còn hạn thời gian | Từ chối |
-| Scope refresh vượt grant | Xin `orders:refund` từ grant chỉ có `orders:read` | Không cấp quyền mới |
-| Resource khác | Xin token cho API không nằm trong grant/policy | Từ chối hoặc giới hạn theo contract |
-| User bị khóa | Refresh còn hạn nhưng policy user inactive | Từ chối theo chính sách |
-| Mất response sau commit | Client chưa nhận `R2`, thử lại `R1` | Không tạo nhánh thứ hai; recovery theo policy |
-| Token expired nhưng cleanup chưa chạy | Bản ghi vẫn tồn tại | Từ chối dựa timestamp |
-| Đồng hồ AS lệch | Hai node có thời gian khác nhau | Chính sách clock/transaction nhất quán, không cấp token sau deadline |
-| OIDC SSO còn nhưng refresh đã hết | User có cookie OP hợp lệ | Refresh thất bại; có thể làm authorization flow mới |
-| Access token đã hết nhưng refresh còn | Access `exp` quá hạn, refresh hợp lệ | AS có thể cấp access token mới |
-| `expires_in` trả về 600 | Access TTL là 600 giây | Không suy ra refresh token TTL bằng 600 giây |
-| Refresh token bị lộ và dùng trước client | Attacker có token active | Chính sách có các lớp bảo vệ; one-time rotation không bảo đảm ngăn lần sử dụng đầu |
-| Logout/đổi mật khẩu | Revocation được yêu cầu theo policy | Family/token liên quan bị vô hiệu trong thời gian cam kết |
+| Before absolute deadline | `now=deadline-1s`, idle still valid | Can refresh if other conditions pass |
+| Exactly at absolute deadline | `now=deadline` | Reject |
+| After absolute deadline | `now=deadline+1s` | Reject |
+| Idle deadline reached before absolute | `now>=last_refresh+idle_timeout` | Reject even though absolute is far away |
+| Refresh before idle deadline | Token active, client valid | Succeed; advance idle per policy |
+| Already-rotated token | Present `R1` after receiving `R2` | Reject old token; handle reuse per policy |
+| Two concurrent refreshes | Same `R1` across two AS instances | At most one request rotates successfully |
+| Rotation near absolute deadline | `R1` used right before deadline | New token does not exceed absolute cap |
+| Refresh right at idle boundary | `now=idle_expires_at` | Reject, do not extend late |
+| Different client uses token | Mismatched `client_id`/client authentication | Reject |
+| Sender-bound token wrong device/key | Mismatched certificate or proof | Reject |
+| Grant revoked | Token still within time validity | Reject |
+| Refresh scope exceeds grant | Requests `orders:refund` from `orders:read`-only grant | Grant no new permissions |
+| Different resource | Requests token for API outside grant/policy | Reject or restrict per contract |
+| User locked | Refresh unexpired but user policy inactive | Reject per policy |
+| Response lost after commit | Client did not receive `R2`, retries `R1` | Do not create a second branch; recover per policy |
+| Token expired but cleanup hasn't run | Record still exists | Reject based on timestamp |
+| AS clock skew | Two nodes have different times | Consistent clock/transaction policy, never issue past deadline |
+| OIDC SSO valid while refresh expired | User has valid OP cookie | Refresh fails; can run new authorization flow |
+| Access token expired while refresh valid | Access `exp` passed, refresh valid | AS may issue new access token |
+| `expires_in` returns 600 | Access TTL is 600 seconds | Do not infer refresh token TTL equals 600 seconds |
+| Refresh token leaked and used before client | Attacker holds active token | Policy has defense layers; single-use rotation does not guarantee stopping first use |
+| Logout/password change | Revocation required per policy | Related family/token invalidated within committed window |
 
-Ngoài unit test, cần có integration test AS–database cho **atomic refresh**, test restart/rolling deployment, failover database, event revocation và client nhiều tab; kiểm tra không log raw token. Đối với các vùng địa lý khác nhau, deadline nên dùng **UTC instant**, không dựa múi giờ local hoặc thời điểm DST.
+In addition to unit tests, include AS–database integration tests for **atomic refresh**, restart/rolling deployment tests, database failover, revocation events, and multi-tab clients; verify no raw tokens are logged. Across geographic regions, deadlines should use **UTC instants**, not local timezones or DST-sensitive timestamps.
 
-## 15. Checklist triển khai trước production
+## 15. Pre-production deployment checklist
 
-1. **Định nghĩa rõ thời hạn:** AS có absolute TTL, idle timeout, cả hai hoặc một chính sách khác? Viết rõ điều kiện `now >= deadline`.
-2. **Grant/family:** deadline tuyệt đối được lưu và giữ đúng khi rotation; token con không làm vượt absolute cap ngoài ý định?
-3. **Idle activity:** chỉ hành động refresh được chấp nhận mới dời idle deadline? Có xử lý client không hoạt động lâu ngày?
-4. **Validation:** token, client binding, trạng thái grant, expiry, sender proof, scope và audience đều được kiểm ở **AS**?
-5. **Rotation/replay:** có atomic consume, reuse detection và chính sách revoke family khi token cũ bị trình lại? Có chống phân nhánh khi hai request đồng thời?
-6. **Client reliability:** có single-flight refresh, lưu token con an toàn, xử lý timeout/lost response và `invalid_grant` mà không retry vô hạn?
-7. **Định dạng:** phân biệt refresh token opaque/JWT với access token/ID token; RS không bao giờ chấp nhận refresh credential?
-8. **OAuth/OIDC:** `expires_in` được hiểu đúng là access TTL; `offline_access` không được mặc định bảo đảm refresh; authentication freshness không bị nhầm với token issuance?
-9. **Thu hồi:** logout, password reset, client disable, revoke consent và thiết bị mất có chính sách vô hiệu token/family phù hợp?
-10. **Lưu trữ:** token ngẫu nhiên đủ mạnh, digest an toàn, không lộ raw token vào log/cache/URL; client dùng kho lưu trữ phù hợp?
-11. **Clock/data:** dùng UTC instant và đồng hồ đáng tin, kiểm thử boundary, không phụ thuộc job cleanup để xác định token hết hạn?
-12. **Threat model:** tuổi thọ được chọn theo độ nhạy API, loại client, rủi ro bị đánh cắp; có sender constraint, monitoring và cơ chế phản ứng sự cố khi cần?
-13. **Quan sát:** có metric refresh success, expired, invalid_grant, suspected reuse, family revoke, rotation conflict và độ trễ revocation, nhưng không ghi bí mật?
-14. **Kiểm thử:** đã thử tuyệt đối/idle, concurrency, rotation sát deadline, refresh sai client, grant bị thu hồi và access token còn hạn sau refresh revoke?
+1. **Clearly define lifetimes:** Does the AS have absolute TTL, idle timeout, both, or another policy? Document `now >= deadline` explicitly.
+2. **Grant/family:** Is the absolute deadline stored and preserved across rotation; do child tokens avoid unintentionally exceeding the absolute cap?
+3. **Idle activity:** Does only an accepted refresh advance the idle deadline? Are long-inactive clients handled?
+4. **Validation:** Are token, client binding, grant status, expiry, sender proof, scope, and audience all checked at the **AS**?
+5. **Rotation/replay:** Are atomic consume, reuse detection, and family revocation on old-token replay implemented? Is branching prevented under concurrent requests?
+6. **Client reliability:** Are single-flight refresh, safe child-token storage, timeout/lost-response handling, and non-infinite-retry `invalid_grant` handling in place?
+7. **Format:** Are opaque/JWT refresh tokens distinguished from access tokens/ID tokens; do RSes never accept refresh credentials?
+8. **OAuth/OIDC:** Is `expires_in` properly understood as access TTL; is `offline_access` not assumed to guarantee refresh; is authentication freshness not confused with token issuance?
+9. **Revocation:** Do logout, password reset, client disable, consent withdrawal, and lost-device events have appropriate token/family invalidation policies?
+10. **Storage:** Are tokens sufficiently random, digests secure, and raw tokens kept out of logs/caches/URLs; do clients use appropriate storage?
+11. **Clock/data:** Are UTC instants and reliable clocks used, boundaries tested, and token expiration independent of cleanup jobs?
+12. **Threat model:** Are lifetimes chosen according to API sensitivity, client type, and theft risk; are sender constraints, monitoring, and incident response in place when needed?
+13. **Observability:** Are metrics tracked for refresh success, expired, `invalid_grant`, suspected reuse, family revoke, rotation conflict, and revocation latency without logging secrets?
+14. **Testing:** Have absolute/idle limits, concurrency, rotation near deadline, wrong-client refresh, revoked grants, and unexpired access tokens after refresh revocation been tested?
 
-## Tổng kết
+## Summary
 
-**Refresh token expiry** quyết định **khi nào client không còn được sử dụng refresh token để xin access token mới**. Một hệ thống thường cần phân biệt **absolute expiry** (hạn cuối của grant/token family), **idle expiry** (không có hoạt động refresh hợp lệ quá lâu), **rotation** (vô hiệu token đã dùng) và **revocation** (vô hiệu theo sự kiện/chính sách). Khi kết hợp absolute cap và idle timeout, mốc hiệu lực là giới hạn sớm hơn; các token con được rotate không được vô tình kéo dài family vượt hạn cuối.
+**Refresh token expiry** determines **when a client is no longer permitted to use a refresh token to request new access tokens**. A system typically needs to distinguish **absolute expiry** (final deadline of a grant/token family), **idle expiry** (too long without valid refresh activity), **rotation** (invalidating used tokens), and **revocation** (event/policy-driven invalidation). When combining an absolute cap and an idle timeout, the effective deadline is the earlier limit; rotated child tokens must not accidentally extend the family past its final cap.
 
-Việc refresh thành công **không chứng minh người dùng vừa đăng nhập lại**, refresh token còn hạn **không cho phép mở rộng scope hoặc audience**, và refresh token **không được dùng gọi resource server**. Để tránh token bị đánh cắp hoặc phát lại, AS cần kiểm tra client/grant mỗi lần refresh, bảo vệ lưu trữ, áp dụng rotation nguyên tử hoặc sender constraint khi thích hợp, theo dõi reuse và có khả năng thu hồi. TTL là một giới hạn quan trọng, nhưng chỉ là **một lớp** trong mô hình tin cậy và vòng đời token an toàn.
+A successful refresh **does not prove the user just re-authenticated**, an unexpired refresh token **does not permit expanding scope or audience**, and a refresh token **must not be used to call resource servers**. To prevent token theft or replay, the AS must verify client/grant on every refresh, protect storage, apply atomic rotation or sender constraints where appropriate, monitor reuse, and support revocation. TTL is an important limit, yet only **one layer** in a secure trust model and token lifecycle.
 
-**Tài liệu tham khảo:** RFC 6749 (OAuth 2.0 Authorization Framework, Refreshing an Access Token); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 7009 (OAuth 2.0 Token Revocation); RFC 7662 (OAuth 2.0 Token Introspection); RFC 7636 (Proof Key for Code Exchange); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9449 (DPoP); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); OpenID Connect Core 1.0 (offline access và authentication context).
+**References:** RFC 6749 (OAuth 2.0 Authorization Framework, Refreshing an Access Token); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 7009 (OAuth 2.0 Token Revocation); RFC 7662 (OAuth 2.0 Token Introspection); RFC 7636 (Proof Key for Code Exchange); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9449 (DPoP); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); OpenID Connect Core 1.0 (offline access and authentication context).

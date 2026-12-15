@@ -1,41 +1,41 @@
 # Migration evidence
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **migration evidence** (chứng cứ di chuyển dữ liệu) là tập hồ sơ có thể đối chiếu, tái hiện và kiểm toán cho **quyết định, phạm vi, biến đổi, truyền tải, đối soát, thực thi kiểm soát, cutover, rollback và dọn dẹp** trong một đợt migration cụ thể.
-- Xác định **migration unit**, source/target scope, classification, data category, purpose, legal/contractual basis, tenant boundaries và owner trước khi chuyển dữ liệu.
-- Phân biệt **source snapshot**, migration manifest, transform run, target ingest receipt, reconciliation result, authorization check, security verification và **completion approval**; không coi job status `SUCCESS` là toàn bộ chứng cứ hoàn tất.
-- Lập **control–assertion–evidence matrix** cho các giai đoạn discovery, design, dry-run, extraction, transformation, load, verification, cutover, stabilization, decommission và rollback.
-- Ghi version/lineage và traceability theo **source asset, source revision, target asset, transform version, run/batch/event IDs, schema version, policy version, cutover time**.
-- Dùng **counts, keyed reconciliation, checksums/hashes, schema/constraint tests, business-semantic validation, referential integrity, classification inheritance, negative access tests** với giới hạn đúng, thay vì chỉ so tổng số dòng.
-- Thiết kế **migration theo tối thiểu hóa dữ liệu**: chỉ chuyển approved fields/rows/copies, dùng masking hoặc pseudonymization đúng mục đích, kiểm free-text/OCR/metadata/hidden fields và không tạo data lake phụ từ staging/logs.
-- Xử lý **CDC, dual-write, retries, DLQ, idempotency, source revisions, tombstones, late events và deletion/retention/legal hold** mà không hồi sinh dữ liệu đã xóa.
-- Kiểm chứng **IAM/ABAC/RBAC, tenant isolation, approved recipients, network/region, encryption/key lifecycle, logging, storage, backups và test copies** tại cả source và target.
-- Lập **cutover/rollback evidence gates** có owner, tiêu chí định lượng, exceptions, sign-off, residual risk và tính hợp lệ của restore/backfill.
-- Quản lý evidence provenance, integrity, timestamps, confidentiality, retention và audit package, không đưa raw PII/secrets vào bảng metrics hoặc báo cáo.
-- Xây **YAML migration policy, JSON Schema evidence manifest, PostgreSQL queries, Python reconciliation/tests và Java/Spring Boot boundary example**, cùng test matrix, synthetic canary và case study có số liệu kiểm được.
-- Diễn đạt **PASS/FAIL/PARTIAL/PENDING/UNKNOWN** theo phạm vi, phương pháp và độ phủ; không tuyên bố mọi historical copies đã xóa chỉ vì target ứng dụng hoạt động.
+- Explain **migration evidence** as a reconcilable, reproducible, and auditable record of **decisions, scopes, transformations, transfers, reconciliations, control enforcement, cutover, rollback, and cleanup** in a specific migration run.
+- Identify the **migration unit**, source/target scopes, classifications, data categories, purposes, legal/contractual bases, tenant boundaries, and owners prior to moving data.
+- Distinguish **source snapshots**, migration manifests, transform runs, target ingest receipts, reconciliation results, authorization checks, security verifications, and **completion approvals**; never treat job status `SUCCESS` as complete proof of closure.
+- Build a **control–assertion–evidence matrix** across discovery, design, dry-run, extraction, transformation, load, verification, cutover, stabilization, decommission, and rollback.
+- Record versions/lineage and traceability across **source assets, source revisions, target assets, transform versions, run/batch/event IDs, schema versions, policy versions, and cutover timestamps**.
+- Apply **counts, keyed reconciliation, checksums/hashes, schema/constraint tests, business-semantic validation, referential integrity, classification inheritance, and negative access tests** with accurate boundaries instead of comparing total row counts alone.
+- Design **data-minimization migrations**: transferring only approved fields/rows/copies, applying masking or pseudonymization per purpose, checking free-text/OCR/metadata/hidden fields, and avoiding creating secondary data lakes from staging/logs.
+- Handle **CDC, dual-writes, retries, DLQs, idempotency, source revisions, tombstones, late events, and deletion/retention/legal holds** without resurrecting deleted data.
+- Verify **IAM/ABAC/RBAC, tenant isolation, approved recipients, networks/regions, encryption/key lifecycles, logging, storage, backups, and test copies** across both source and target.
+- Establish **cutover/rollback evidence gates** with owners, quantitative criteria, exceptions, sign-offs, residual risks, and restore/backfill validity.
+- Manage evidence provenance, integrity, timestamps, confidentiality, retention, and audit packages without exposing raw PII/secrets in metric tables or reports.
+- Build **YAML migration policies, JSON Schema evidence manifests, PostgreSQL queries, Python reconciliation/tests, and a Java/Spring Boot boundary example**, alongside a test matrix, synthetic canaries, and a quantitative case study.
+- Express **PASS/FAIL/PARTIAL/PENDING/UNKNOWN** bounded by scope, method, and coverage; never claim all historical copies were deleted merely because the target app runs.
 
-Bài thuộc chương **Migration** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm, mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa, logs, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời. **Migration evidence** phải nối được toàn bộ chuỗi đó khi dữ liệu thay đổi nơi lưu, hình dạng, người xử lý, quyền truy cập và thời hạn sống.
+This lesson belongs to the **Migration** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. The module designs data classification and minimization policies from inventory, sensitivity labels, purposes, and sharing scopes through masking, collection limitation, retention, deletion, logs, copies, and test data across the entire lifecycle. **Migration evidence** must connect that entire chain whenever data changes storage, shape, processors, permissions, and lifespan.
 
-> **Nguyên tắc:** “Đã chuyển hết dữ liệu” không đồng nghĩa “đã chuyển đúng dữ liệu, đúng phạm vi, không phơi lộ, không phá retention/xóa và không còn bản sao cũ.” Migration cần chứng cứ **đúng của từng loại khẳng định**, không gom mọi thứ thành một dấu tick “done”.
+> **Principle:** "All data transferred" does not equal "the right data transferred within proper scope, without exposure, preserving retention/deletion, and leaving zero stale copies." Migration requires **evidence matched to each specific assertion type**, never collapsing everything into one "done" checkbox.
 
-## 1. Migration evidence là gì?
+## 1. What is migration evidence?
 
-**Migration evidence** là thông tin được tạo/thu thập một cách có kiểm soát để chứng minh rằng một đợt chuyển dữ liệu thực hiện theo **approved migration plan**, bảo toàn hoặc thay đổi có chủ đích các thuộc tính dữ liệu, đáp ứng chính sách bảo mật/vòng đời và đạt **acceptance criteria** trong một scope xác định.
+**Migration evidence** is information generated/collected under controlled processes to prove a data move followed an **approved migration plan**, preserved or intentionally modified data properties, complied with security/lifecycle policies, and met **acceptance criteria** within a defined scope.
 
-Nó gồm ít nhất bốn lớp:
+It spans at least four layers:
 
-1. **Intent/authorization:** Vì sao chuyển, ai duyệt, những dữ liệu/recipients/transform nào được phép?
-2. **Execution/lineage:** Đã extract/transform/load những assets, versions, batches nào, vào targets nào?
-3. **Target verification:** Nội dung/nhãn/quan hệ/quyền/retention/deletion ở target đúng không?
-4. **Lifecycle/governance closure:** Cutover, cleanup, rollback safety, copy reconciliation, exceptions và handoff đã được phê duyệt chưa?
+1. **Intent/authorization:** Why move, who approved, which data/recipients/transforms are permitted?
+2. **Execution/lineage:** Which assets, versions, and batches were extracted/transformed/loaded, and into which targets?
+3. **Target verification:** Are content/labels/relations/permissions/retention/deletion accurate at target?
+4. **Lifecycle/governance closure:** Are cutover, cleanup, rollback safety, copy reconciliation, exceptions, and handoff approved?
 
-Một migration thường có nhiều bài toán đồng thời: **data correctness, privacy, security, operational recovery, compliance evidence và business continuity**. Một byte count chỉ chạm phần nhỏ trong đó.
+A migration typically solves multiple problems concurrently: **data correctness, privacy, security, operational recovery, compliance evidence, and business continuity**. A byte count touches only a tiny fraction of that.
 
-## 2. Một ví dụ migration tưởng thành công
+## 2. An example migration that looks successful
 
 ```text
 Legacy customer DB -> New multi-tenant PostgreSQL
@@ -46,58 +46,58 @@ Dashboard:
   rows loaded    = 100000
   jobs SUCCESS   = 3/3
 
-Nhưng:
-  target tenantRef bị map sai 25 records
-  free-text note chuyển cả thông tin không cần thiết
-  source record đã deleted bị CDC replay
-  old object versions còn public ở staging bucket
-  processing purpose/retention không được chuyển
-  target logs ghi raw contactEmail trong error path
-  source backup và vendor exports chưa có cleanup owner
+Yet:
+  target tenantRef mis-mapped 25 records
+  free-text notes migrated unnecessary information
+  deleted source record replayed via CDC
+  old object versions stayed public in staging bucket
+  processing purpose/retention failed to propagate
+  target logs recorded raw contactEmail on error paths
+  source backups and vendor exports lack cleanup owners
 
-Kết luận:
+Conclusion:
   row_count PASS
   migration acceptance = NOT_MET
 ```
 
-**Đếm đủ số lượng không chứng minh đúng bản ghi, đúng owner, đúng tenant, đúng nhãn hoặc đúng quyền xử lý.**
+**Matching counts does not prove accurate records, right owners, right tenants, right labels, or permitted processing.**
 
-## 3. Các loại migration cần phân biệt
+## 3. Types of migration to distinguish
 
-| Kịch bản | Rủi ro đặc thù | Evidence bổ sung |
+| Scenario | Specific risks | Additional evidence |
 | --- | --- | --- |
 | Same-engine DB upgrade | Schema/extension, query/security semantics | DDL diffs, query/test parity |
-| Cross-engine DB migration | Data types, collation, timezone, NULL, encoding | Type conversion matrix, value tests |
-| Monolith → microservices | Split ownership, duplication, events | Domain/source-to-service lineage |
-| Data warehouse move | Joins, aggregates, partitions, exports | Measure reconciliation, purpose/projection |
-| On-prem → cloud | Region, IAM, transfer path, object permissions | Network/encryption/account boundary |
-| Cloud provider/region change | Cross-border transfer, key lifecycle | Region/processor approval, key evidence |
-| SaaS tenant/account move | External recipients, logs/backups | Contract/settings/share/attestations |
-| File/object repository move | Metadata, versions, public links, EXIF | Object manifest, ACL/version tests |
-| AI/RAG/vector store migration | Source linkage, embeddings, retrieval ACL | Chunk lineage, tenant negative tests |
-| Backup/DR restoration migration | Stale policy/deletion/hold state | Restore gate and quarantine checks |
-| Schema normalization/dedup | Record merges/splits, subject linkage | Mapping rules, collision review |
-| Historical decommission | Old source, exports, copies, retention | Cleanup/retention/hold and evidence |
+| Cross-engine DB migration | Data types, collations, timezones, NULLs, encoding | Type conversion matrix, value tests |
+| Monolith -> microservices | Split ownership, duplication, events | Domain/source-to-service lineage |
+| Data warehouse move | Joins, aggregates, partitions, exports | Measure reconciliation, purpose/projections |
+| On-prem -> cloud | Regions, IAM, transfer paths, object permissions | Network/encryption/account boundaries |
+| Cloud provider/region change | Cross-border transfers, key lifecycles | Region/processor approvals, key evidence |
+| SaaS tenant/account move | External recipients, logs/backups | Contracts/settings/shares/attestations |
+| File/object repository move | Metadata, versions, public links, EXIF | Object manifests, ACL/version tests |
+| AI/RAG/vector store migration | Source linkage, embeddings, retrieval ACLs | Chunk lineage, tenant negative tests |
+| Backup/DR restoration migration | Stale policies/deletions/hold states | Restore gates and quarantine checks |
+| Schema normalization/dedup | Record merges/splits, subject linkage | Mapping rules, collision reviews |
+| Historical decommission | Old sources, exports, copies, retention | Cleanup/retention/hold and evidence |
 
-Không dùng cùng tiêu chí “100% rows copied” cho các trường hợp split, aggregation, data minimization hoặc de-identification vì **expected target population có thể khác nguồn một cách hợp lệ**.
+Never apply the same "100% rows copied" bar to splits, aggregations, data minimization, or de-identification because **the expected target population may legitimately differ from source**.
 
-## 4. Migration unit và “đã hoàn tất” nghĩa là gì?
+## 4. Migration units and what does "completed" mean?
 
-Một migration có thể đếm theo:
+A migration can count by:
 
-- **Logical asset**: hồ sơ/tài liệu/dataset.
+- **Logical asset**: dossier/document/dataset.
 - **Record/entity**: row/business object.
-- **Field**: cột/attribute trong source-to-target map.
+- **Field**: column/attribute in a source-to-target map.
 - **Object version**: versioned file/media.
-- **Partition/batch**: ngày, tenant, shard, topic.
+- **Partition/batch**: day, tenant, shard, topic.
 - **Event/offset**: CDC/stream transition.
-- **Subject**: cá nhân, có thể có nhiều records.
-- **Tenant**: vùng cô lập theo khách hàng/tổ chức.
+- **Subject**: individual person, possibly spanning many records.
+- **Tenant**: customer/organization isolation boundary.
 - **Target copy**: DB, cache, index, AI, vendor, backup.
-- **Migration job/run**: attempt kỹ thuật.
-- **Control assertion**: một yêu cầu chứng cứ phải PASS.
+- **Migration job/run**: technical attempt.
+- **Control assertion**: an evidence requirement that must PASS.
 
-### Các trạng thái
+### States
 
 ```text
 PLANNED
@@ -117,36 +117,36 @@ Failure/exception branches:
   FAILED | PARTIAL | BLOCKED | UNKNOWN | ROLLBACK_PENDING
 ```
 
-**Một batch LOADED không tự hoàn tất control về legal hold, access, processor hoặc old backups**. Completion nên có **control-level gates**, không chỉ process status.
+**A LOADED batch does not complete controls for legal holds, access, processors, or old backups.** Completion requires **control-level gates**, not merely process states.
 
-## 5. Scope contract: chính xác chuyển cái gì và không chuyển gì?
+## 5. Scope contract: exactly what moves and what stays out?
 
-Một migration contract tối thiểu ghi:
+A minimal migration contract records:
 
-1. `migrationRef`, business purpose và project owner.
-2. `sourceSystemRef/targetSystemRef` cùng environment/account/region.
+1. `migrationRef`, business purpose, and project owner.
+2. `sourceSystemRef/targetSystemRef` with environment/account/region.
 3. `sourceAssetRefs`, tenants, partition/time boundaries.
-4. `classificationCategories` và authoritative policy versions.
-5. `purposeRefs`/processing activities cho từng dữ liệu.
+4. `classificationCategories` and authoritative policy versions.
+5. `purposeRefs`/processing activities per data item.
 6. `fieldInclusion/exclusion`, transform/masking/aggregation rules.
-7. `retentionPolicyRef`, age/expiry/hold và deleted tombstone rules.
+7. `retentionPolicyRef`, age/expiry/hold, and deleted tombstone rules.
 8. `recipientProcessorRefs`/SaaS/AI providers.
-9. `sourceSnapshotRef`, LSN/offset hoặc version/cutoff watermark.
-10. `targetSchemaRef` và data mapping/lineage.
-11. `acceptedEvidenceMethods` cho từng control.
-12. `expectedOutputCardinality` và tolerance đã duyệt theo use case.
+9. `sourceSnapshotRef`, LSN/offset, or version/cutoff watermark.
+10. `targetSchemaRef` and data mapping/lineage.
+11. `acceptedEvidenceMethods` per control.
+12. `expectedOutputCardinality` and use-case-approved tolerances.
 13. `securityInvariants`: IAM/tenant/region/egress/no raw logs.
 14. `preflight/dryRun/cutover/rollbackAcceptance`.
-15. `oldCopies/temporaryDataCleanup` và evidence retention.
-16. `owners/approvers`, time window, change freeze.
-17. `exceptions/knownGaps` và handling UNKNOWN.
-18. `auditPackageRef`/version/review history.
+15. `oldCopies/temporaryDataCleanup` and evidence retention.
+16. `owners/approvers`, time windows, change freezes.
+17. `exceptions/knownGaps` and handling UNKNOWNs.
+18. `auditPackageRef`/versions/review history.
 
-Không ghi cả bảng source đầy đủ vào “scope JSON” chỉ để mô tả migration. **Manifest dùng opaque identifiers và metadata tối thiểu**, raw samples ở restricted review boundary khi thật cần.
+Never dump full source tables into a "scope JSON" just to describe a migration. **Manifests use opaque identifiers and minimal metadata**, with raw samples restricted inside review boundaries only when truly necessary.
 
-## 6. Một migration có thể cố ý loại nhiều dữ liệu
+## 6. A migration can intentionally exclude substantial data
 
-Dữ liệu nguồn có thể chứa field hoặc records không cần cho purpose đích:
+Source data may hold fields or records unneeded for the target purpose:
 
 ```text
 Legacy record:
@@ -177,76 +177,76 @@ Must not copy:
   internalAgentNote
 ```
 
-Vì thế, số target fields ít hơn nguồn **có thể là PASS về minimization**, không tự báo migration data loss. Nhưng **fields bắt buộc** bị mất hoặc biến đổi sai thì vẫn là FAIL.
+Thus, fewer target fields than source **can be a minimization PASS**, never an automatic migration data-loss error. However, losing or corrupting **required fields** remains FAIL.
 
-### Ba đối chiếu cần tách
+### Three reconciliations to keep separate
 
-- **Expected included data:** đối soát completeness/value correctness.
-- **Expected excluded data:** đối soát **absence at targets/secondary sinks**.
-- **Legitimately retained separately:** hold/audit/backup theo policy, không gộp vào target serving data.
+- **Expected included data:** reconcile completeness/value correctness.
+- **Expected excluded data:** verify **absence across targets/secondary sinks**.
+- **Legitimately retained separately:** holds/audits/backups per policy, kept separate from target serving data.
 
-## 7. Control–assertion–evidence matrix theo từng giai đoạn
+## 7. Control–assertion–evidence matrix per phase
 
-| Giai đoạn | Assertion | Evidence cần |
+| Phase | Assertion | Required evidence |
 | --- | --- | --- |
-| Discovery | Inventory nguồn và copies đủ scope | Catalog, cloud/SaaS discovery, reconciled gaps |
-| Eligibility | Mỗi asset có purpose và retention basis | Policy/activity/hold refs và owner approval |
-| Design | Mapping không tăng trường dữ liệu vô cớ | Approved field matrix, transform spec |
-| Preflight | Source baseline và metadata version đáng tin | Snapshot/LSN/row/object manifests |
-| Dry-run | Synthetic cases và negative tests PASS | Fixture run/version/results |
-| Extract | Chỉ tập approved được đọc | Query/filter version, execution audit |
-| Transfer | Đúng receiver/region/encryption boundary | Route/config/key/transport evidence |
-| Transform | Values, labels, subjects và categories đúng | Deterministic versioned transforms + tests |
-| Load | Target đúng namespace/schema/quota | Ingest manifest, idempotency evidence |
-| Reconcile | Counts/keys/content/relations đáp ứng | Full/sampled checks, allowed tolerances |
-| Access | Không mở quyền mới ngoài policy | Effective IAM/tenant/purpose negative tests |
-| Sharing | Vendor nhận đúng scope | Contracts, processor account, outbound tests |
-| Privacy | PII/secrets không rò staging/logs | Synthetic no-raw sink tests |
-| Retention | Expiry/hold được chuyển đúng | Policy/TTL/hold mapping checks |
-| Deletion | Tombstone thắng stale data | CDC/replay/restore tests, source revisions |
-| Cutover | Gating criteria và sign-off đạt | Cutover decision with evidence bundle |
-| Stabilization | Late events/reconciliation được theo dõi | Runtime monitoring, backlog exceptions |
-| Cleanup | Temporary/old copies được xử lý | Per-target deletion/hold/backup inventory |
-| Decommission | Source access và workloads đã chặn đúng | Read-only state, revoke, archive/retention |
-| Rollback | Không tái lộ hoặc hồi sinh dữ liệu | Restore quarantine, current ledger checks |
+| Discovery | Source and copy inventories cover scope | Catalogs, cloud/SaaS discovery, reconciled gaps |
+| Eligibility | Every asset carries purpose and retention basis | Policy/activity/hold refs and owner approvals |
+| Design | Mapping does not expand fields unnecessarily | Approved field matrix, transform specs |
+| Preflight | Source baseline and metadata versions are trustworthy | Snapshot/LSN/row/object manifests |
+| Dry-run | Synthetic cases and negative tests PASS | Fixture runs/versions/results |
+| Extract | Only the approved subset is read | Query/filter versions, execution audits |
+| Transfer | Right receiver/region/encryption boundaries | Route/config/key/transport evidence |
+| Transform | Values, labels, subjects, and categories accurate | Deterministic versioned transforms + tests |
+| Load | Target enforces namespace/schema/quotas | Ingest manifests, idempotency evidence |
+| Reconcile | Counts/keys/content/relations meet spec | Full/sampled checks, approved tolerances |
+| Access | Zero new privileges outside policy | Effective IAM/tenant/purpose negative tests |
+| Sharing | Vendors receive exact approved scope | Contracts, processor accounts, outbound tests |
+| Privacy | PII/secrets do not leak into staging/logs | Synthetic no-raw sink tests |
+| Retention | Expiries/holds migrate accurately | Policy/TTL/hold mapping checks |
+| Deletion | Tombstones beat stale data | CDC/replay/restore tests, source revisions |
+| Cutover | Gating criteria and sign-offs met | Cutover decisions with evidence bundles |
+| Stabilization | Late events/reconciliations monitored | Runtime monitoring, backlog exceptions |
+| Cleanup | Temporary/old copies handled | Per-target deletion/hold/backup inventory |
+| Decommission | Legacy access and workloads blocked properly | Read-only states, revocations, archive/retention |
+| Rollback | Never re-exposes or resurrects data | Restore quarantines, current ledger checks |
 
-Bảng chỉ là *khung*: mỗi control phải gắn **population, period, method, required thresholds, evidenceRef, reviewer và limitations**; không coi một screenshot là PASS cho tất cả.
+This table is a *framework*: every control needs **population, period, method, required thresholds, evidenceRef, reviewer, and limitations**; never treat one screenshot as PASS for everything.
 
-## 8. Nguồn chứng cứ và độ tin cậy
+## 8. Evidence sources and reliability
 
-| Nguồn | Chứng minh được | Chưa tự chứng minh |
+| Source | What it proves | What it does not prove alone |
 | --- | --- | --- |
-| Approved migration plan | Ý định/phạm vi/owner | Runtime làm đúng |
-| Source snapshot manifest | Tập nguồn tại cutoff | Mọi shadow copies |
-| CDC log/offset | Event stream đã đọc tới mốc | Consumer đã apply an toàn |
-| ETL job report | Job chạy theo logic được ghi | Schema/value semantics đúng |
-| Target row count | Cardinality tương ứng | Đúng keys/tenant/labels |
-| Checksums | So sánh bytes/canonical values | Business meaning/authorization |
-| Data contract tests | Kiểu/schema/constraints | Không có data thừa ngoài paths đã test |
-| Negative authz test | Đường/actor đã test bị chặn | Mọi edge/recipient đều bị chặn |
-| Vendor ACK | Bên nhận đã nhận yêu cầu | Mọi copy đã xóa |
-| Deletion target verification | Một target đáp ứng method | Mọi backup/copy ngoài scope |
-| Backup restore-gate test | Restore path synthetic có guard | Mọi snapshot đã purge |
-| Reviewer sign-off | Thẩm quyền duyệt trên evidence | Evidence không có gap |
-| Audit evidence package | Tập artifacts có nguồn, hạn chế | Chứng nhận compliance toàn tổ chức |
+| Approved migration plan | Intent/scope/owner | Correct runtime execution |
+| Source snapshot manifest | Source set at cutoff | All shadow copies |
+| CDC log/offset | Event stream read up to position | Safe application by consumer |
+| ETL job report | Job executed recorded logic | Accurate schema/value semantics |
+| Target row count | Matching cardinality | Right keys/tenants/labels |
+| Checksums | Matching bytes/canonical values | Business meaning/authorization |
+| Data contract tests | Types/schemas/constraints | Absence of excess data outside tested paths |
+| Negative authz tests | Tested paths/actors blocked | All edges/recipients blocked |
+| Vendor ACK | Recipient received request | All copies erased |
+| Deletion target verification | One target satisfied method | Out-of-scope backups/copies |
+| Backup restore-gate test | Synthetic restore path guarded | All snapshots purged |
+| Reviewer sign-off | Authority approving evidence | Evidence lacks gaps |
+| Audit evidence package | Provenanced artifacts with limitations | Organization-wide compliance certification |
 
-**Không có nguồn nào một mình đủ cho tất cả assertions**. Cần đối chiếu độc lập và giữ trạng thái chưa chắc chắn.
+**No single source suffices for all assertions.** Cross-check independently and preserve explicit uncertainty states.
 
-## 9. Lineage: chứng minh dữ liệu đã đi theo đường nào
+## 9. Lineage: proving the path data traveled
 
-Một lineage đủ dùng cần có:
+Adequate lineage must capture:
 
-- `sourceAssetRef` và source environment/account/tenant.
+- `sourceAssetRef` and source environment/account/tenant.
 - `sourceRevisionRef`, snapshot/partition/cutoff.
-- `migrationRunRef`/batch/event id và idempotency.
-- `transformRef`/version, field mapping và projection.
+- `migrationRunRef`/batch/event IDs and idempotency.
+- `transformRef`/version, field mapping, and projection.
 - `targetAssetRef`/target region/tenant/storage type.
-- `derivedAssetRefs`: cache, index, AI, analytics, logs, backups.
-- `processorRelationshipRef`/contract and purpose.
-- `classificationBefore/After` và approver khi downgrade.
-- `retentionBefore/After`, holdRef, deletion/tombstone.
-- `evidenceRefs` theo extract/load/verify/copy cleanup.
-- `verificationScopeRef` và state.
+- `derivedAssetRefs`: caches, indexes, AI, analytics, logs, backups.
+- `processorRelationshipRef`/contracts and purposes.
+- `classificationBefore/After` and approvers for any downgrade.
+- `retentionBefore/After`, holdRef, deletions/tombstones.
+- `evidenceRefs` across extract/load/verify/copy cleanup.
+- `verificationScopeRef` and state.
 
 ```mermaid
 flowchart LR
@@ -265,28 +265,28 @@ flowchart LR
   B --> A
 ```
 
-**Lineage metadata** được bảo vệ như một data asset: stable subject identifiers, object keys hay processing refs có thể nhạy cảm nếu liên kết được với người thật.
+**Lineage metadata** must be protected as a data asset: stable subject identifiers, object keys, and processing refs can be sensitive if linkable to real people.
 
-## 10. Source snapshot và chứng cứ về điểm cắt
+## 10. Source snapshots and cutoff evidence
 
-Khi dữ liệu thay đổi liên tục, phải định nghĩa *“nguồn tại thời điểm nào?”*.
+When data mutates continuously, you must define *"source as of when?"*.
 
-### Các phương pháp thường gặp
+### Common methods
 
 - Consistent DB snapshot / transaction snapshot.
 - LSN/WAL/binlog position/CDC offset.
 - Object storage generation/version IDs.
-- Partition boundary theo event time với watermark.
-- API export pagination + cursor/ETag/version.
-- Business freeze/change window có owner.
-- Backup snapshot timestamp, integrity ref.
-- Source-of-truth revision cho từng asset.
+- Event-time partition boundaries with watermarks.
+- API export pagination + cursors/ETags/versions.
+- Owner-governed business freeze/change windows.
+- Backup snapshot timestamps and integrity refs.
+- Authoritative source-of-truth revision per asset.
 
-### Rủi ro
+### Risks
 
-Một source count đo lúc 09:00 còn target count đo lúc 10:00, dữ liệu mới vẫn phát sinh, nên số không khớp dù migration đúng. Ngược lại, số khớp có thể do một record bỏ sót và một record trùng.
+Measuring source counts at 09:00 and target counts at 10:00 while new records arrive produces mismatches despite a working migration. Conversely, matching totals can mask one dropped record plus one duplicate.
 
-### Evidence nên ghi
+### Evidence to record
 
 ```yaml
 source_baseline:
@@ -303,24 +303,24 @@ source_baseline:
   owner_approval_ref: APPROVAL-TEST-104
 ```
 
-Dữ liệu ở đây là **synthetic illustration**. Source baseline là điều kiện để có phép đối soát meaningful, không tự là bằng chứng target correct.
+Values here are **synthetic illustrations**. A source baseline enables meaningful reconciliation without proving target correctness by itself.
 
-## 11. Migration manifests phải chỉ rõ phạm vi được phép chuyển
+## 11. Migration manifests must declare the exact allowed scope
 
-Một manifest tốt tách:
+A strong manifest separates:
 
 1. **Approved included assets/fields/records**.
-2. **Excluded/expired/deleted data** với reason.
-3. **Restricted-on-hold data**, chỉ chuyển vào boundary được phép nếu policy yêu cầu.
-4. **Derived copies** dự kiến tạo ra ở target.
-5. **Temporary staging and retry copies** cần TTL/cleanup.
-6. **Vendor/processor copies** và contracts.
-7. **Unknown/missing inventory items** cần owner.
-8. **Data classifications** và exact source revisions.
-9. **Acceptance/verification methods** theo từng group.
-10. **Scope change workflow** khi bổ sung data.
+2. **Excluded/expired/deleted data** with rationales.
+3. **Restricted-on-hold data**, transferred strictly into authorized boundaries if required by policy.
+4. **Derived copies** expected to materialize at target.
+5. **Temporary staging and retry copies** requiring TTLs/cleanup.
+6. **Vendor/processor copies** and contracts.
+7. **Unknown/missing inventory items** needing owners.
+8. **Data classifications** and exact source revisions.
+9. **Acceptance/verification methods** per group.
+10. **Scope change workflows** when adding data.
 
-### Ví dụ
+### Example
 
 ```text
 Run MIG-TEST-104
@@ -338,34 +338,34 @@ Run MIG-TEST-104
     one SaaS export outside inventory, owner to reconcile
 ```
 
-**Không tự “migrate everything now, minimize later”** nếu đang tạo thêm bản sao PII và thiếu cơ sở xử lý. Chỉ chuyển tập cần thiết, hoặc chứng minh vì sao staged full copy là bắt buộc, có thẩm quyền, thời hạn và controls nghiêm ngặt.
+**Never "migrate everything now, minimize later"** if that creates extra PII copies lacking a lawful basis. Move only what is needed—or prove why staged full copies are unavoidable with explicit authority, timelines, and strict controls.
 
-## 12. Chứng cứ về data classification trước và sau migration
+## 12. Data classification evidence before and after migration
 
-Một migration có thể làm sai classification bằng cách:
+A migration can break classification by:
 
-- Đổi tên cột nhưng không chuyển sensitivity tag.
-- Flatten nested JSON làm mất field-level labels.
-- Mapping `RESTRICTED` về `INTERNAL` do target không hỗ trợ level.
-- Copy OCR text ra bảng analytics mà không kế thừa nhãn.
-- Lẫn data của hai tenants trong một shared schema.
-- Tách file và metadata, làm đứt source lineage.
-- Sử dụng `PUBLIC` làm default khi label missing.
-- Biến hash/token thành “anonymous” không có review.
-- Thay đổi mục đích hoặc recipients nhưng không reclassify.
-- Tạo audit logs chứa raw restricted fields.
+- Renaming columns without migrating sensitivity tags.
+- Flattening nested JSON and losing field-level labels.
+- Mapping `RESTRICTED` down to `INTERNAL` because target lacks that tier.
+- Copying OCR text into analytics tables without label inheritance.
+- Mixing two tenants inside a shared schema.
+- Splitting files from metadata, severing source lineage.
+- Using `PUBLIC` as the default when labels are missing.
+- Calling hashes/tokens "anonymous" without review.
+- Changing purposes or recipients without reclassifying.
+- Generating audit logs containing raw restricted fields.
 
 ### Assertions
 
-- Rule/taxonomy compatibility và versioned mapping.
-- Source authoritative label được ghi cùng revision.
-- Target label không hạ trái authority.
-- Unknown/conflict xử lý **restrict/review**, không default public.
-- Derived artifacts có classification inheritance/review.
-- Label changes propagate to caches/events/AI/vendor flows.
-- Public outputs phải có approval exact transformation/version.
-- Negative tests cho client-supplied false label.
-- Mapping exceptions và owner được ghi.
+- Rule/taxonomy compatibility and versioned mappings.
+- Authoritative source labels recorded alongside revisions.
+- Target labels never downgraded without proper authority.
+- Unknowns/conflicts handled as **restrict/review**, never defaulting to public.
+- Derived artifacts undergo classification inheritance/review.
+- Label updates propagate to caches/events/AI/vendor flows.
+- Public outputs hold exact transformation/version approvals.
+- Negative tests reject client-supplied false labels.
+- Mapping exceptions and owners recorded.
 
 ### Counterexample
 
@@ -381,113 +381,113 @@ Expected:
   MIGRATION_CLASSIFICATION_GATE_FAIL / REVIEW_REQUIRED
 ```
 
-## 13. Field-to-purpose mapping và minimization evidence
+## 13. Field-to-purpose mapping and minimization evidence
 
-Xây ma trận:
+Build a matrix:
 
 | Source field | Target field | Purpose | Operation | Evidence |
 | --- | --- | --- | --- | --- |
 | `caseId` | `caseRef` | Case processing | Opaque reference | Approved transform |
 | `verificationStatus` | `statusCode` | Status notify | Copy/enum map | Enum parity test |
-| `contactEmail` | `recipientTokenRef` | Notify | Tokenize in secure boundary | No-raw sink test |
-| `identityImage` | — | Không cần notify | Exclude | Target/sink absence test |
-| `sessionCookie` | — | Hết mục đích | Exclude/delete | Source/target version check |
+| `contactEmail` | `recipientTokenRef` | Notify | Tokenize inside secure boundary | No-raw sink test |
+| `identityImage` | — | Unneeded for notify | Exclude | Target/sink absence test |
+| `sessionCookie` | — | Purpose ended | Exclude/delete | Source/target version check |
 | `oldAgentNote` | — | Not approved | Exclude/review | Free-text scan + manifest |
 | `retentionClass` | policy metadata | Lifecycle | Map policy ref | Target TTL/hold test |
 | `sourceRevision` | `sourceRevisionRef` | Ordering | Preserve | CDC/replay test |
 
-**Mỗi target field phải có justification**, không chỉ target schema hỗ trợ. Một field mới do target team thêm sau freeze phải qua change approval và tests; không cho silently expand export population.
+**Every target field needs a justification**, not merely target schema support. Any new field added by target teams post-freeze requires change approval and tests; never silently widen export populations.
 
-## 14. Chứng cứ đối soát số lượng: hữu ích nhưng chưa đủ
+## 14. Quantity reconciliation evidence: useful but insufficient
 
-Một migration có thể báo:
+A migration can assert:
 
 \[
 N_{\text{source eligible}} = N_{\text{target expected}}
 \]
 
-chỉ khi mapping **1:1** và cutoff/filters ổn định. Nếu có dedup, split, aggregate hoặc exclusion hợp lệ, phải xây expected cardinality theo transform.
+only when mapping is **1:1** with stable cutoffs/filters. When legitimate dedup, splits, aggregates, or exclusions apply, compute expected cardinality from the transform.
 
-### Ví dụ
+### Example
 
-- Source có 120.000 records.
-- 5.000 expired/out-of-purpose không được chuyển.
-- 2.000 đã deleted theo authoritative tombstone.
-- 3.000 records duplicate được hợp nhất thành 1.500 logical entities.
+- Source contains 120,000 records.
+- 5,000 expired/out-of-purpose records are excluded.
+- 2,000 deleted records are excluded per authoritative tombstones.
+- 3,000 duplicate records collapse into 1,500 logical entities.
 
-Giả sử ba tập trên **không giao nhau**, expected target là:
+Assuming these three sets are **mutually disjoint**, expected target count is:
 
 \[
 120000 - 5000 - 2000 - (3000-1500) = 111500.
 \]
 
-**Không thể kết luận target sai vì ít hơn source 8.500 rows** nếu các reductions được policy/transform chấp thuận và có evidence. Ngược lại, nếu 3.000 duplicates được gộp sai làm mất người/tenant khác thì mặc dù số lượng khớp 111.500 vẫn FAIL.
+**Do not conclude target is wrong because it has 8,500 fewer rows than source** when those reductions follow approved policy/transforms with evidence. Conversely, if merging 3,000 duplicates falsely collapses different people/tenants, matching 111,500 still FAILS.
 
-### Bằng chứng bổ sung
+### Supplementary evidence
 
 - Per-partition/per-tenant counts.
-- Included/excluded/merged/split counts với reason.
+- Included/excluded/merged/split counts with rationales.
 - Constraint/foreign-key violations.
 - Duplicate/fan-out analysis.
 - Source-to-target mapping completeness.
 - Exception/error/retry queues.
-- Independent sampling, risk-based content checks.
+- Independent sampling and risk-based content checks.
 - Classification/retention/access tests.
 
-## 15. Keyed reconciliation và integrity checks
+## 15. Keyed reconciliation and integrity checks
 
-### Không chỉ `COUNT(*)`
+### Beyond `COUNT(*)`
 
-Đếm khóa nghiệp vụ và phiên bản:
+Compare business keys and versions:
 
-- Missing source keys đã approved include.
-- Unexpected target keys không tồn tại ở eligible source.
+- Missing source keys approved for inclusion.
+- Unexpected target keys absent from eligible source.
 - Duplicate target keys.
 - Cross-tenant collisions/joins.
-- Source version mismatch.
-- Changed values ngoài transform rules.
-- Referential integrity giữa parent/child.
-- Wrong category/classification/retention.
-- Records đáng lẽ deleted nhưng target còn.
+- Source version mismatches.
+- Value mutations outside transform rules.
+- Referential integrity between parents and children.
+- Wrong categories/classifications/retention.
+- Records slated for deletion still present at target.
 - Rows outside approved purpose.
 
 ### Canonical checksums
 
-Hash có thể hỗ trợ so sánh **canonical serialization** khi:
+Hashes can assist **canonical serialization** comparisons when:
 
-1. Dùng cùng encoding/collation/normalization và null semantics.
-2. Định nghĩa field order, type-specific format, timestamp precision/timezone.
-3. Có record identity/context (tenant/source revision).
-4. Không hash raw PII vào dashboard công khai.
-5. Source/target canonical values được tạo trong protected boundary.
-6. Hash algorithm được phê duyệt, digest source/provenance đáng tin.
-7. Hash của data đã transform được so với **expected transformed source**, không raw source.
+1. Same encoding/collation/normalization and null semantics apply.
+2. Field order, type formatting, and timestamp precision/timezone are fixed.
+3. Record identity/context (tenant/source revision) is included.
+4. Raw PII is never hashed into public dashboards.
+5. Canonical source/target payloads stay within protected boundaries.
+6. Approved hash algorithms and trusted digest provenance are used.
+7. Hashes of transformed target data compare against **expected transformed source**, not raw source.
 
-**Một hash match không chứng minh đúng business semantics hoặc mọi bản sao chưa xuất hiện ở nơi khác.** Nếu transform intentionally changes data, so raw hashes là test sai.
+**Matching hashes never prove business semantics or that extra copies do not exist elsewhere.** Where transforms intentionally alter data, comparing raw hashes tests the wrong thing.
 
-## 16. Referential integrity và business-semantic correctness
+## 16. Referential integrity and business-semantic correctness
 
-Đối soát phải xét:
+Reconciliation must verify:
 
-- Foreign keys/case↔customer/document links.
-- Tenant ownership và row-level permissions.
+- Foreign keys and case<->customer/document links.
+- Tenant ownership and row-level permissions.
 - Nullable vs missing fields.
-- Enum mappings và default values.
-- Precision decimal, money/currency fields.
-- Dates/timezones/DST, timestamps rounding.
-- Unicode normalization, collation và casefolding.
-- JSON key duplication, array order và nested data.
-- Binary/blob/object links, MIME, filename/EXIF.
-- Pseudonymization token mapping và key lifecycle.
-- Multi-valued contacts, consent/purpose flags.
+- Enum mappings and defaults.
+- Decimal precision and monetary/currency fields.
+- Dates/timezones/DST and timestamp rounding.
+- Unicode normalization, collation, and casefolding.
+- JSON key duplication, array ordering, and nested data.
+- Binary/blob/object links, MIME types, filenames/EXIF.
+- Pseudonymization token mappings and key lifecycles.
+- Multi-valued contacts and consent/purpose flags.
 - Data dedup/merge/split semantics.
-- Aggregates, group size và re-identification risks.
+- Aggregates, group sizes, and re-identification risks.
 - Soft deletes vs hard deletes.
 - Historical versions/active views.
 - Out-of-order CDC events.
-- Generated IDs, sequence gaps và uniqueness.
+- Generated IDs, sequence gaps, and uniqueness.
 
-### Ví dụ
+### Example
 
 ```text
 Source amount: 10.005 (precise decimal, approved context)
@@ -497,42 +497,42 @@ Row count: PASS
 Business parity: FAIL unless rounding rule explicitly approved.
 ```
 
-Với dữ liệu identity/case status, “gần đúng” thường không đủ; threshold phải do business owner/risk owner xác nhận. Với aggregate analytics, tolerance có thể hợp lệ nếu được định nghĩa rõ.
+For identity/case status data, "close enough" rarely suffices; thresholds need business/risk owner signoff. For analytics aggregates, tolerances can be valid when explicitly defined.
 
-## 17. Migration security evidence: nguồn, đường truyền và đích
+## 17. Migration security evidence: source, transit, and target
 
-### Boundary phải kiểm
+### Boundaries to verify
 
-1. **Source query permissions:** read only approved assets/fields/tenants.
-2. **Extract host identity:** service account scoped, time-limited.
-3. **Transport:** TLS/channel auth, target identity, network route.
-4. **Transfer location/region:** đúng approved data residency và contract.
-5. **Staging storage:** encrypted/access limited/TTL and no public link.
-6. **Transform runtime:** logs no raw, temporary files controlled.
+1. **Source query permissions:** reads only approved assets/fields/tenants.
+2. **Extract host identity:** scoped, time-limited service accounts.
+3. **Transport:** TLS/channel auth, target identity, network routes.
+4. **Transfer location/region:** compliant data residency and contracts.
+5. **Staging storage:** encrypted/access-limited/TTL with zero public links.
+6. **Transform runtime:** no raw logs; temporary files controlled.
 7. **Target IAM:** tenant/purpose/RBAC/ABAC/row-level security.
 8. **Target encryption/key lifecycle:** KMS grants/rotation/migration.
-9. **Processor/egress:** only approved OCR/AI/SaaS recipients.
-10. **Backup/DR:** copies/restore roles, snapshot retention.
+9. **Processor/egress:** approved OCR/AI/SaaS recipients only.
+10. **Backup/DR:** copies/restore roles and snapshot retention.
 11. **CI/dev/test:** synthetic only or separately approved compliant data.
-12. **Monitoring:** metadata-only audit, exposure checks.
-13. **Emergency admin:** break-glass approval, expiry and review.
+12. **Monitoring:** metadata-only audits and exposure checks.
+13. **Emergency admin:** break-glass approvals, expiries, and reviews.
 14. **Post-migration revocation:** source/test transfer credentials disabled.
 
 ### Negative tests
 
-- Tenant B cannot read tenant A migrated asset.
-- Untrusted client cannot change classification/purpose to gain access.
-- Raw identityImage cannot appear in notification event.
-- Restricted object not anonymous accessible at target/CDN.
-- Old source export link no longer usable after approved decommission.
-- Source owner hold prevents unauthorized purge.
-- Restore cannot serve deleted/reclassified record before reconciliation.
+- Tenant B cannot read migrated tenant A assets.
+- Untrusted clients cannot alter classification/purpose to gain access.
+- Raw identityImage never appears in notification events.
+- Restricted objects are not anonymously reachable at target/CDN.
+- Old source export links stop working post-approved decommission.
+- Source owner holds block unauthorized purges.
+- Restores cannot serve deleted/reclassified records prior to reconciliation.
 
-**Chứng cứ security cần phân biệt config available, effective permission và observed result.** Một policy trong Git không chứng minh effective runtime ở cloud target.
+**Security evidence must distinguish config present, effective permissions, and observed behavior.** A policy committed to Git does not prove runtime enforcement in the cloud target.
 
-## 18. Transfer, staging và temporary copies
+## 18. Transfer, staging, and temporary copies
 
-Một đợt migration thường phát sinh nhiều bản ngoài source/target:
+A migration commonly spawns extra copies outside source/target:
 
 ```text
 source
@@ -547,34 +547,34 @@ source
   -> backup of target
 ```
 
-### Bằng chứng phải có
+### Required evidence
 
-- Staging/copy inventory với owner, classification và purpose.
-- Approved expiry/deletion schedule hoặc hold.
-- Encryption/access grants và public exposure checks.
-- Logs và error handling không raw PII.
-- Failed batch artifacts/poison records đã có quarantine policy.
-- Transfer checksum/delivery receipt.
-- Copy deletion request + target-specific verification.
-- Processor/vendor temporary data contract/attestation.
-- Cost/size/TTL guardrails không thay privacy controls.
-- Rerun/retry không nhân bản uncontrolled copies.
+- Staging/copy inventories with owners, classifications, and purposes.
+- Approved expiry/deletion schedules or holds.
+- Encryption/access grants and public exposure checks.
+- Logs and error handling free of raw PII.
+- Failed-batch artifacts/poison records under quarantine policies.
+- Transfer checksums/delivery receipts.
+- Copy deletion requests + target-specific verification.
+- Processor/vendor temporary data contracts/attestations.
+- Cost/size/TTL guardrails do not replace privacy controls.
+- Reruns/retries do not spawn uncontrolled duplicate copies.
 
-**Temporary không tự có nghĩa an toàn hoặc sẽ biến mất.** TTL config cần hiệu lực/health monitoring và evidence expiry; tránh vô tình giữ staging dumps trong CI artifacts hoặc support tickets.
+**"Temporary" never guarantees safe or self-deleting.** TTL configs need runtime enforcement/health monitoring and expiration evidence; avoid leaving staging dumps in CI artifacts or support tickets.
 
-## 19. CDC, dual-write và delta reconciliation
+## 19. CDC, dual-write, and delta reconciliation
 
-Với migration online, snapshot ban đầu thường không đủ vì source tiếp tục nhận writes.
+In online migrations, an initial snapshot is rarely enough while source keeps taking writes.
 
-### Các mốc cần xác định
+### Milestones to anchor
 
-- `snapshotAt` và consistent source position `LSN0`.
-- `cdcStartPosition`/`cdcEndPosition` của batch.
-- Source schema/transform/policy versions trong mỗi event.
-- `targetAppliedPosition` theo partition và consumer.
-- Event time, ingestion time và processing time.
-- Source revision/sequence per entity.
-- Catch-up/liveness lag và cutover watermark.
+- `snapshotAt` and consistent source position `LSN0`.
+- Batch `cdcStartPosition`/`cdcEndPosition`.
+- Source schema/transform/policy versions inside every event.
+- `targetAppliedPosition` per partition and consumer.
+- Event time, ingestion time, and processing time.
+- Per-entity source revisions/sequences.
+- Catch-up/liveness lag and cutover watermarks.
 - Duplicate/retry/DLQ/drop metrics.
 - Tombstones/legal hold/classification change events.
 - Final freeze/dual-write boundary.
@@ -593,30 +593,30 @@ flowchart TD
   CAUGHT -- "Yes" --> CUT["Cutover decision and evidence"]
 ```
 
-### Không nhầm offset với dữ liệu đã apply
+### Never confuse read offsets with applied data
 
-Consumer `readOffset=9000` không chứng minh tất cả events `<=9000` đã **committed** vào target hoặc derivative sinks. Có thể có batches failed, retries, out-of-order, DLQ và target transaction rollback. Evidence cần ghi **applied and verified watermark** theo partition/table, không chỉ latest fetched offset.
+Consumer `readOffset=9000` does not prove all events `<=9000` **committed** to target or derived sinks. Failed batches, retries, out-of-order messages, DLQs, and target rollbacks can occur. Evidence must record **applied and verified watermarks** per partition/table, not only latest fetched offsets.
 
 ### Dual-write
 
-Dual-write có thể tạo trạng thái không đồng nhất nếu một sink commit thành công, sink kia thất bại. Cần outbox/transaction semantics hoặc reconciler, idempotency key và **observed parity evidence**; không tuyên bố atomicity giữa hai databases nếu thiết kế không bảo đảm.
+Dual-writes create divergence when one sink commits while the other fails. Require outbox/transaction semantics or reconcilers, idempotency keys, and **observed parity evidence**; never claim cross-database atomicity when the architecture lacks it.
 
-## 20. Idempotency, duplicate và out-of-order evidence
+## 20. Idempotency, duplicate, and out-of-order evidence
 
-Một source event có thể bị giao nhiều lần. Migration nên có:
+Source events may arrive multiple times. Migration requires:
 
 - Stable eventRef/batchRef.
-- Source aggregate revision.
-- Target idempotency key trong correct tenant/scope.
-- Dedupe trong thời hạn/retry window.
-- Exactly-once *effect* nếu claim có cơ sở, không suy broker delivery semantics.
-- Dead-letter retention/owner và reprocessing plan.
-- Conflict resolution không hạ classification hoặc revive deletion.
+- Source aggregate revisions.
+- Target idempotency keys scoped properly by tenant.
+- Deduplication across retry/time windows.
+- Exactly-once *effects* only when design supports it, never assumed from broker delivery semantics.
+- Dead-letter retention/owners and reprocessing plans.
+- Conflict resolution that never downgrades classification or resurrects deletions.
 - Target transaction commit evidence.
-- Negative tests khi duplicate delivered/replayed.
+- Negative tests for duplicate delivery/replay.
 - Event version/ordering gap detection.
 
-### Ví dụ
+### Example
 
 ```text
 Source DOC-TEST-104:
@@ -634,15 +634,15 @@ Expected:
   evidence records stale replay attempts and target verification
 ```
 
-Một **COUNT DISTINCT eventRef** không chắc đủ nếu hai events của cùng operation có ID khác; cần business idempotency/canonical source revision.
+**COUNT DISTINCT eventRef** can still fail if two events for the same operation carry distinct IDs; enforce business idempotency and canonical source revisions.
 
-## 21. Migration và deletion ledger: chống hồi sinh dữ liệu
+## 21. Migration and the deletion ledger: preventing data resurrection
 
-Một đợt migration thường dùng snapshot quá khứ nên có nguy cơ mang lại dữ liệu đã bị xóa.
+Migrations often read historical snapshots, risking reintroducing deleted records.
 
-### Bất biến cơ bản
+### Fundamental invariant
 
-Nếu record bị deletion decision có hiệu lực tại thời điểm serving target, dữ liệu đó **không được xuất hiện ở active serving paths** chỉ vì snapshot cũ chứa nó.
+Whenever a record holds an effective deletion decision at target serving time, that data **must never appear on active serving paths** simply because an older snapshot contained it.
 
 ```mermaid
 flowchart TD
@@ -660,35 +660,35 @@ flowchart TD
 ### Evidence
 
 - Source record ID + latest authoritative source revision.
-- Delete tombstone/version/subject scope.
-- Retention/purpose expiry và hold exceptions.
-- Reconciliation job/run result per target.
-- Target not-found/read-denial hoặc authorized alternate method.
-- Cache/search/AI index/processor/backup status.
-- Replay guard and restore gate test results.
-- PENDING/UNKNOWN với owner khi copy không thể quan sát.
-- Post-cutover monitoring to catch regressions.
+- Delete tombstones/versions/subject scope.
+- Retention/purpose expiries and hold exceptions.
+- Per-target reconciliation run results.
+- Target not-found/read-denial or authorized alternate proof.
+- Caches/search/AI indexes/processors/backups statuses.
+- Replay guard and restore gate test outcomes.
+- PENDING/UNKNOWN with owner wherever copies cannot be observed.
+- Post-cutover monitoring catching regressions.
 
-### Trường hợp hold
+### Legal hold handling
 
-Một record dưới legal hold không nhất thiết được phục vụ lại cho business purpose. Cần target restricted storage/limited processing theo hold basis và current access policy; không gộp với migration active dataset nếu policy không cho phép.
+Records under legal hold should not necessarily return to general business serving. Route them to restricted preservation storage/limited processing per hold basis and current access policies rather than mixing into active serving datasets when disallowed.
 
-## 22. Retention-policy migration: không copy TTL sai
+## 22. Retention-policy migration: never copy the wrong TTL
 
-Dữ liệu nguồn có thể có **collectedAt**, **purposeEndAt**, **retentionClass**, **holdRef** và **expiryAt**. Khi chuyển sang target, đừng:
+Source records may carry **collectedAt**, **purposeEndAt**, **retentionClass**, **holdRef**, and **expiryAt**. During target migration, avoid:
 
-- Đặt `createdAt=now()` rồi khởi động lại thời hạn retention.
-- Chuyển mọi records sang default retention dài nhất.
-- Quên policy hiệu lực tại source/country/processing activity.
-- Đánh dấu `UNKNOWN` như never-expire.
-- Mất timezone/precision làm xóa sớm hoặc muộn.
-- Cho một stale source field override current hold decision.
-- Rút ngắn retention trái preservation obligation.
-- Đổi storage class nhưng không đổi access/expiry.
-- Dùng TTL cache làm bằng chứng physical erase backups.
-- Không theo dõi object versions và derivative data.
+- Setting `createdAt=now()` and restarting retention clocks.
+- Defaulting all records to the longest retention tier.
+- Dropping source/country/processing-activity policies.
+- Treating `UNKNOWN` as never-expire.
+- Losing timezone/precision and triggering premature or late deletion.
+- Letting stale source fields override current hold decisions.
+- Shortening retention in breach of preservation duties.
+- Changing storage classes without adjusting access/expiry.
+- Using cache TTLs as proof of physical backup erasure.
+- Losing track of object versions and derived data.
 
-### Ví dụ
+### Example
 
 ```text
 Source:
@@ -706,283 +706,283 @@ Correct:
   verify target scheduling and restrictions.
 ```
 
-**Không giả định một universal retention duration**; phải ghi `retentionPolicyRef` và approved exception semantics cho từng data class/purpose.
+**Never assume one universal retention duration**; record `retentionPolicyRef` and approved exception semantics per data class and purpose.
 
-## 23. Legal hold và regulatory/contract obligations trong migration
+## 23. Legal holds and regulatory/contractual obligations in migration
 
-Migration có thể tác động hồ sơ cần được giữ:
+Migrations can affect records requiring preservation:
 
-- Kế toán/tài chính theo nghĩa vụ cụ thể.
+- Accounting/financial records under specific mandates.
 - Investigation/forensic artifacts.
-- Records thuộc dispute/litigation hold.
+- Records under dispute/litigation holds.
 - Contract/processor termination obligations.
 - Regulatory preservation constraints.
-- Privacy/subject-right requests pending.
-- Historic versions cần kiểm theo retention policy.
-- Incident evidence trong restricted vault.
+- Pending privacy/subject-rights requests.
+- Historical versions retained per policy.
+- Incident evidence in restricted vaults.
 
-### Bắt buộc tách outcome
+### Mandatory outcome separation
 
-| Tình trạng | Target disposition | Evidence |
+| Condition | Target disposition | Evidence |
 | --- | --- | --- |
-| Approved migrate for active purpose | Active target đúng scope | Approval, mapping, runtime tests |
-| Expired and no hold | Exclude/delete | Policy ref, tombstone, target absence |
-| Legal hold valid | Restricted preservation target | Hold authority/scope/access |
+| Approved migrate for active purpose | Scoped active target | Approval, mapping, runtime tests |
+| Expired without hold | Exclude/delete | Policy ref, tombstone, target absence |
+| Valid legal hold | Restricted preservation target | Hold authority/scope/access |
 | Hold expired/released | Re-evaluate deletion/migration | Revisioned decision |
-| Incomplete legal decision | Quarantine/UNKNOWN | Owner, no silent serving |
+| Incomplete legal decision | Quarantine/UNKNOWN | Owner; no silent serving |
 | Processor copy subject to contract | Scoped request/restriction | ACK/attestation/visibility |
 
-**“Không migrate” không đồng nghĩa “đã xóa source”**; vẫn cần separate source retention/disposal proof. Ngược lại, nếu hold hợp lệ, team không được xóa tài liệu bắt buộc bảo quản chỉ để đạt zero copies.
+**"Not migrated" does not mean "source deleted"**; separate source retention/disposal proof is still required. Conversely, under a valid hold, teams must never erase preserved records just to reach zero copies.
 
-## 24. Access migration: policies và effective permissions
+## 24. Access migration: policies and effective permissions
 
-Đổi IAM/role mappings có thể vô tình mở rộng quyền:
+Changing IAM/role mappings can unintentionally widen access:
 
-- Legacy role `viewer` có semantics khác target `reader`.
-- Target IAM default permissions khác.
-- Row-level security chưa được bật.
-- Tenant discriminator không được chuyển đúng.
-- Service account có wildcard access.
-- Audit/service principal không bị giới hạn purpose.
-- Signed share URLs bị tái sử dụng.
-- Public CDN website hosting tự bật.
-- Debug endpoints/DB snapshots mở public.
-- Processor support/admin access thay đổi.
-- Backup restore account dùng privileged defaults.
-- Data export endpoint không kiểm classification trước serving.
+- Legacy `viewer` role carries different semantics from target `reader`.
+- Target IAM defaults differ.
+- Row-level security remains disabled.
+- Tenant discriminators failed to migrate accurately.
+- Service accounts hold wildcard permissions.
+- Audit/service principals lack purpose constraints.
+- Signed share URLs get reused.
+- Public CDN website hosting enables by default.
+- Debug endpoints/DB snapshots turn public.
+- Processor support/admin access shifts.
+- Backup restore accounts inherit privileged defaults.
+- Data export endpoints omit classification checks prior to serving.
 
 ### Evidence gates
 
-1. Mapping legacy role→target role được review.
-2. Effective IAM/RBAC/ABAC policies theo target account/region.
-3. Synthetic allow/deny tests theo actor/tenant/purpose.
-4. Cross-tenant IDOR/BOLA negative tests.
-5. Sensitive field masking/projection tests.
-6. Break-glass policy và audit.
-7. Old/source credentials expiry/revocation.
-8. Public exposure surface scan trong approved scope.
-9. Logs không chứa raw tokens/auth headers.
-10. Change/deployment evidence gắn đúng revision.
+1. Legacy->target role mappings reviewed.
+2. Effective IAM/RBAC/ABAC policies inspected per target account/region.
+3. Synthetic allow/deny tests run per actor/tenant/purpose.
+4. Cross-tenant IDOR/BOLA negative tests passed.
+5. Sensitive field masking/projection tests passed.
+6. Break-glass policies and audits in place.
+7. Legacy/source credentials expired/revoked.
+8. Public exposure surfaces scanned within approved scope.
+9. Logs contain no raw tokens/auth headers.
+10. Change/deployment evidence tied to exact revisions.
 
-**Một target đã mã hóa không thay authorization.** Encryption at rest giảm một số rủi ro nhưng không ngăn application admin/user tải data không được phép qua API.
+**An encrypted target does not replace authorization.** Encryption at rest lowers certain risks without stopping application admins/users from downloading unauthorized data via APIs.
 
-## 25. Encryption và key migration evidence
+## 25. Encryption and key migration evidence
 
-Chuyển key có thể cần:
+Key transitions require verifying:
 
-- KMS/HSM/key alias identity và ownership.
-- Approved encryption algorithms/protocol versions.
-- Source/target key grants và principals.
+- KMS/HSM/key alias identities and ownership.
+- Approved encryption algorithms and protocol versions.
+- Source/target key grants and principals.
 - Key material exportability/protection assumptions.
 - Key wrapping/rewrapping operations.
-- Cryptographic integrity/MAC của ciphertext.
-- Envelope encryption metadata/version.
-- Rotation schedule và revoked legacy access.
+- Cryptographic integrity/MAC of ciphertexts.
+- Envelope encryption metadata/versions.
+- Rotation schedules and revoked legacy access.
 - Backup/replica key dependencies.
-- Crypto-erasure feasibility và independent plaintext copies.
+- Crypto-erasure feasibility and independent plaintext copies.
 - Regional/processor access boundaries.
-- Recovery drills và disaster scenarios.
+- Recovery drills and disaster scenarios.
 
-### Không overclaim
+### Do not overclaim
 
-- **Encrypted transfer** không bảo đảm đúng recipient và purpose.
-- **Key rotated** không chứng minh old plaintext/logs đã bị xóa.
-- **Key destroyed** không tự chứng minh physical erasure của mọi independent plaintext copies.
-- **Checksum ciphertext pass** không chứng minh schema/tenant/labels chính xác.
-- **Signed manifest** không chứng minh signer's authorization nếu key trust không được xét.
+- **Encrypted transfer** does not guarantee authorized recipients and purposes.
+- **Key rotated** does not prove old plaintexts/logs were erased.
+- **Key destroyed** does not automatically prove physical erasure across all independent plaintext copies.
+- **Ciphertext checksum passing** does not verify schema/tenant/label accuracy.
+- **Signed manifest** does not prove signer authority if key trust goes unverified.
 
-Một KMS grant quá rộng có thể tạo data exposure dù target storage policy private.
+An overly broad KMS grant can cause exposure even when target bucket storage policies look private.
 
-## 26. Object migration: versions, metadata, CDN và attachments
+## 26. Object migration: versions, metadata, CDN, and attachments
 
-Đối với ảnh giấy tờ/PDF/log archive:
+For ID scans/PDFs/log archives:
 
-| Thuộc tính | Kiểm tra |
+| Property | Verification |
 | --- | --- |
-| Logical object identity | Source objectRef ↔ targetRef ổn định |
-| Version/generation | Chuyển đúng các versions có purpose/hold |
-| Content integrity | Canonical bytes/digest qua trusted boundary |
-| Metadata | EXIF/PDF/filename/signed tags đã được kiểm |
-| Classification | Source label kế thừa/review đúng |
-| Access | ACL/tenant/source grant và signed URL semantics |
-| Region | Approved location/processor/replication |
-| Retention | Object lifecycle noncurrent versions/expiry |
-| CDN/cache | Không public unintended cached previews |
-| Thumbnails/OCR | Derived outputs và source lineage |
-| Deletion | Tombstone và old versions/backup rules |
+| Logical object identity | Source objectRef <-> targetRef stays stable |
+| Version/generation | Migrate exact versions carrying valid purpose/holds |
+| Content integrity | Canonical bytes/digests verified across trust boundaries |
+| Metadata | EXIF/PDF/filenames/signed tags inspected |
+| Classification | Source labels inherited/reviewed accurately |
+| Access | ACLs/tenant/source grants and signed URL semantics |
+| Region | Approved locations/processors/replication |
+| Retention | Object lifecycle noncurrent versions/expiries |
+| CDN/cache | Zero unintended public cached previews |
+| Thumbnails/OCR | Derived outputs and source lineage |
+| Deletion | Tombstones and old versions/backup rules |
 | Cleanup | Staging copies, export links, processor files |
-| Evidence | Manifest + per-target tests và unknown |
+| Evidence | Manifests + per-target tests and unknowns |
 
-### Lỗi thường gặp
+### Common mistake
 
-Migrate object current v5 nhưng để v2 ở public old bucket; source decommission báo complete nhưng public path v2 vẫn tồn tại. **Target migration success và source decommission completeness phải là hai claims riêng.**
+Migrating current object v5 while leaving v2 in an old public bucket; source decommission reports complete while v2 remains publicly reachable. **Target migration success and source decommission completeness must be separate claims.**
 
 ## 27. API/message contract migration evidence
 
-Thay đổi schema producer/consumer có thể tạo data leak:
+Changing producer/consumer schemas can leak data:
 
-- Legacy full entity event → target status-only event.
-- Old API responses với extra identity fields.
-- Unknown JSON properties được preserve tự động.
-- Headers/URLs chứa tokens trong telemetry.
-- Events chứa stale classification/tenant context.
-- DLQ giữ raw payload ngoài retention.
-- Replay từ Kafka/CDC hồi sinh tombstoned data.
-- Dual-publish làm data xuất hiện ở hai vendors.
-- Consumer fails open khi missing purpose/label.
-- Old API version được dùng sau cutover.
-- Webhook recipients thay account/region.
+- Legacy full-entity event -> target status-only event.
+- Old API responses leaking extra identity fields.
+- Unknown JSON properties preserved automatically.
+- Headers/URLs leaking tokens in telemetry.
+- Events carrying stale classification/tenant context.
+- DLQs retaining raw payloads past retention.
+- Kafka/CDC replays resurrecting tombstoned data.
+- Dual-publishing replicating data across two vendors.
+- Consumers failing open when purpose/labels are absent.
+- Old API versions used post-cutover.
+- Webhook recipients switching accounts/regions.
 
 ### Validation
 
-- Contract test của approved projection.
-- Negative tests cho extra/untrusted fields.
+- Contract tests for approved projections.
+- Negative tests for extra/untrusted fields.
 - Source revision/classification/tenant bindings.
 - Event schema version compatibility.
-- Producer/consumer inventory and subscriptions.
-- Outbox/CDC/dedup applied watermark.
-- Dead-letter retention and replay guard.
-- Egress policy + processor approved list.
-- Sink-side synthetic evidence nơi được phép.
-- Deprecation/retirement proof cho old endpoints.
-- Không raw PII trong errors, traces và metrics labels.
+- Producer/consumer inventories and subscriptions.
+- Outbox/CDC/dedup applied watermarks.
+- Dead-letter retention and replay guards.
+- Egress policies + approved processor lists.
+- Sink-side synthetic evidence where permitted.
+- Deprecation/retirement proof for old endpoints.
+- Zero raw PII in errors, traces, and metric labels.
 
-### Câu hỏi
+### Question
 
-**Nếu API trả đúng dữ liệu nhưng access logs ghi full Authorization header, migration có PASS về security/minimization không?** Không; cần remediation và evidence no-raw ở log path.
+**If an API returns the exact right payload yet access logs capture the full Authorization header, does migration PASS security/minimization?** No; remediation and no-raw log-path evidence are required.
 
 ## 28. Analytics/AI/RAG migration evidence
 
-Với analytics và AI:
+For analytics and AI:
 
-- Data source/model lineage và approved use/training settings.
+- Data source/model lineage and approved usage/training settings.
 - Query/view projections, row filters, tenant partitioning.
 - Aggregation/small-group re-identification controls.
 - RAG document/chunk/embedding sourceRefs.
-- Vector index permissions và retrieval filters.
-- Prompt/tool/eval/test artifacts, provider logs.
-- Dataset release approval, field/category labels.
-- Deletion propagation sang derived outputs.
-- Provider/subprocessor storage account/tier/region.
-- Model version và behavior drift trong retrieval.
+- Vector index permissions and retrieval filters.
+- Prompt/tool/eval/test artifacts and provider logs.
+- Dataset release approvals and field/category labels.
+- Deletion propagation to derived outputs.
+- Provider/subprocessor storage accounts/tiers/regions.
+- Model versions and retrieval behavior drift.
 - Public demo endpoints/BI dashboard exports.
 - Staging/benchmark synthetic fixture provenance.
 
-### Những claim cần tách
+### Claims to keep separate
 
-1. **Feature data parity**: approved features đúng giá trị/ngữ nghĩa.
-2. **Purpose and minimization**: không mang extra raw identifiers.
-3. **Access parity**: không cho unauthorized retrieval/cross-tenant.
-4. **Deletion compliance**: tombstoned source không còn phục vụ từ index.
-5. **Processor obligations**: approved routing và retention.
-6. **Model unlearning**: không được suy từ xóa source file/index nếu model đã được train; cần method và vendor/technical scope riêng.
+1. **Feature data parity**: approved features carry accurate values/semantics.
+2. **Purpose and minimization**: no extra raw identifiers carried along.
+3. **Access parity**: no unauthorized or cross-tenant retrieval.
+4. **Deletion compliance**: tombstoned sources stop serving from indexes.
+5. **Processor obligations**: approved routing and retention.
+6. **Model unlearning**: never infer unlearning from deleting source files/indexes once a model trained on them; require distinct technical methods and vendor scopes.
 
-Một vector embedding có thể còn khả năng liên kết tới sensitive source. Không gắn `PUBLIC` mặc định chỉ vì không có raw identity number trong embedding.
+A vector embedding can remain linkable to sensitive sources. Never default it to `PUBLIC` merely because raw national ID numbers are absent from the embedding.
 
-## 29. Migration với dữ liệu dev/test và quality environments
+## 29. Migration with dev/test data and quality environments
 
-**Dry-run không mặc định cho phép copy production dataset sang QA.**
+**Dry-runs do not implicitly authorize copying production datasets to QA.**
 
-### Lựa chọn an toàn
+### Safe options
 
-- Synthetic fixtures thể hiện cùng schema/business invariants.
-- Synthetic tenant A/B, fake identity docs và fake tokens.
-- Generated edge cases cho Unicode/NULL/duplicate/decimal.
-- Metamorphic tests/properties trên fake datasets.
-- Hash/count aggregate verification trong restricted production boundary khi cần.
-- Controlled restricted sampling theo approval, không trích raw rows vào CI logs.
-- Isolated backup/restore test và cleanup.
-- Policy-approved de-identification với residual-risk review, nếu mục đích thực cần.
-- Developer access/use audit, TTL và nonprod inventory.
+- Synthetic fixtures mirroring schema/business invariants.
+- Synthetic tenants A/B, fake ID documents, and fake tokens.
+- Generated edge cases covering Unicode/NULLs/duplicates/decimals.
+- Metamorphic/property tests over synthetic datasets.
+- Aggregate hash/count verification inside restricted production boundaries when required.
+- Controlled restricted sampling under approval, never dumping raw rows into CI logs.
+- Isolated backup/restore tests and cleanup.
+- Policy-approved de-identification with residual-risk reviews when purpose truly demands it.
+- Developer access/use audits, TTLs, and nonprod inventories.
 
-### Bằng chứng
+### Evidence
 
-- Synthetic generator version và source provenance.
-- No prod→dev unauthorized transfer gates.
-- Pre/post test environment scan.
-- CI artifacts/logs retention và no-raw policies.
-- Temporary fake object/broker DLQ purge.
-- Test processor account/region allowlist.
-- Test review report và visibility limitations.
+- Synthetic generator versions and source provenance.
+- No prod->dev unauthorized transfer gates.
+- Pre/post test environment scans.
+- CI artifact/log retention and no-raw policies.
+- Temporary fake object/broker DLQ purges.
+- Test processor account/region allowlists.
+- Test review reports and visibility limitations.
 
-Một file tên `masked-prod-2026.csv` **không tự anonymous**; còn stable IDs, rare attributes hoặc mapping tables có thể tái nhận diện.
+A file named `masked-prod-2026.csv` is **not automatically anonymous**; stable IDs, rare attributes, or mapping tables may allow re-identification.
 
-## 30. Third-party, cross-region và migration agreements
+## 30. Third-party, cross-region, and migration agreements
 
-Migration có thể đổi:
+Migrations can alter:
 
-- Cloud provider, legal entity, subprocessor chain.
-- Data residency/region.
+- Cloud providers, legal entities, subprocessor chains.
+- Data residency/regions.
 - Data usage/training/retention settings.
-- Access support roles.
+- Support access roles.
 - Logging and diagnostic exports.
 - Encryption KMS ownership.
-- Deletion SLA/contract.
-- Availability of export/return/delete functionality.
+- Deletion SLAs/contracts.
+- Availability of export/return/delete features.
 - Backup/DR locations and immutable periods.
-- Data transfer mechanism.
-- Incident/notification contact.
+- Data transfer mechanisms.
+- Incident/notification contacts.
 
 ### Evidence requirements
 
-1. Approved processing activity và legal/contract basis.
-2. Effective DPA/service terms và exact account/product/tier.
-3. Data field/category projection allowlist.
-4. Cross-region transfer assessment khi áp dụng.
-5. Processor/subprocessor inventory.
+1. Approved processing activities and legal/contractual bases.
+2. Effective DPAs/service terms and exact accounts/products/tiers.
+3. Data field/category projection allowlists.
+4. Cross-region transfer assessments where applicable.
+5. Processor/subprocessor inventories.
 6. Secure transfer/read/egress control evidence.
 7. Target access/retention/deletion settings.
-8. Vendor import and data acceptance receipt.
-9. Vendor active-data completion/old-system deletion attestation.
+8. Vendor import and data acceptance receipts.
+9. Vendor active-data completion/legacy deletion attestations.
 10. Known backups/support copies/limitations.
 11. Contract termination and access revocation evidence.
-12. Owner risk decision cho unknown copies.
+12. Owner risk decisions for unknown copies.
 
-**Vendor's “migration successful” email không chứng minh old source, backups hay logs đã được xử lý**. Gắn attestation đúng time/product/scope và giữ unknown statuses.
+**A vendor's "migration successful" email does not prove old sources, backups, or logs were handled.** Tie attestations to exact timestamps/products/scopes and preserve unknown states.
 
-## 31. Cutover gates: khi nào cho phép chuyển traffic?
+## 31. Cutover gates: when may traffic switch?
 
-Cutover không nên chỉ là “row count PASS” hoặc “app health 200”.
+Cutover requires more than "row count PASS" or "app health 200".
 
-| Gate | Acceptance criterion (ví dụ) | Evidence |
+| Gate | Acceptance criterion (example) | Evidence |
 | --- | --- | --- |
-| Scope | Approved manifest/version và exceptions | ApprovalRef |
+| Scope | Approved manifest/version and exceptions | ApprovalRef |
 | Source baseline | Consistent snapshot/watermark | SnapshotRef |
-| Data completeness | Keyed reconciliation đạt điều kiện duyệt | ReconcileRef |
-| Data correctness | Schema, values, relations, null/precision | TestRunRef |
+| Data completeness | Keyed reconciliation meets approved criteria | ReconcileRef |
+| Data correctness | Schemas, values, relations, nulls/precision | TestRunRef |
 | Classification | Labels/categories inherited/reviewed | Policy/LabelTestRef |
-| Minimization | Forbidden fields không có ở target/sinks | NegativeTestRef |
-| Tenant access | Cross-tenant denied theo test scope | AuthzTestRef |
-| Sharing | Approved recipients and region only | EgressTestRef |
-| Retention/hold | Current policies và exceptions mapped | LifecycleTestRef |
-| Deletion | Tombstones/replay/restore gate tested | DeleteGateRef |
+| Minimization | Forbidden fields absent from target/sinks | NegativeTestRef |
+| Tenant access | Cross-tenant denied within test scope | AuthzTestRef |
+| Sharing | Approved recipients and regions only | EgressTestRef |
+| Retention/hold | Current policies and exceptions mapped | LifecycleTestRef |
+| Deletion | Tombstones/replay/restore gates tested | DeleteGateRef |
 | Monitoring | No-raw telemetry, alerts, error budgets | ObservabilityRef |
-| Recovery | Rollback plan và recovery methods tested | RollbackTestRef |
-| Residual risk | PENDING/UNKNOWN có owner và approval | ExceptionRef |
-| Cutover sign-off | Required approvers with effective time | DecisionRef |
+| Recovery | Rollback plan and recovery methods tested | RollbackTestRef |
+| Residual risk | PENDING/UNKNOWN have owners and approvals | ExceptionRef |
+| Cutover sign-off | Required approvers with effective timestamps | DecisionRef |
 
-### Không có một threshold chung
+### No single universal threshold
 
-- Với identity/finance, một cross-tenant mismatch có thể là **hard stop** dù error rate nhỏ.
-- Với aggregate analytics, sai số rất nhỏ có thể được chấp nhận nếu rule/impact đã duyệt.
-- Với security invariants (public exposure, raw secrets, tombstone resurrection), **không lấy tỷ lệ overall PASS để che failure nghiêm trọng**.
-- Legal hold và processor gaps có thể cần hold traffic/copy until evidence.
-- Business availability tradeoffs phải được review, không tự bỏ privacy gate.
+- For identity/finance, one cross-tenant mismatch can be a **hard stop** regardless of tiny error rates.
+- For aggregate analytics, tiny variances may be acceptable when rules/impacts are approved.
+- For security invariants (public exposure, raw secrets, tombstone resurrection), **never let overall PASS rates mask critical failures**.
+- Legal holds and processor gaps may hold traffic/copies pending evidence.
+- Business availability tradeoffs require review rather than unilaterally dropping privacy gates.
 
-## 32. Rollback evidence: quay lại không được làm mất policy mới
+## 32. Rollback evidence: reverting must not strip new policies
 
-Rollback có thể phục hồi chức năng nhưng cũng:
+Rollback can restore functionality while also:
 
-- Mở lại identity fields đã masked ở target.
-- Phục hồi snapshots có records đã deleted.
-- Chuyển traffic qua source dùng IAM cũ.
-- Gửi event tới processor đã offboarded.
-- Đổi retention/hold theo policy cũ.
-- Reconnect CDN public old objects.
-- Reenable debug logs raw data.
-- Duplicate writes hoặc double notify.
-- Mất event offsets/transaction consistency.
-- Tạo thêm temporary backups/exports.
+- Re-exposing identity fields masked at target.
+- Restoring snapshots holding deleted records.
+- Routing traffic through legacy IAM.
+- Sending events to offboarded processors.
+- Reverting retention/hold rules to legacy defaults.
+- Reconnecting public CDNs to old objects.
+- Re-enabling debug raw-data logs.
+- Triggering duplicate writes or double notifications.
+- Losing event offsets/transaction consistency.
+- Spawning extra temporary backups/exports.
 
 ### Rollback acceptance
 
@@ -1006,27 +1006,27 @@ After rollback:
   record incident/exception/approval/evidence
 ```
 
-**Rollback plan exists** không chứng minh rollback an toàn; cần controlled drill/test và timestamped artifact trong scope.
+**"Rollback plan exists" does not prove rollback is safe**; run controlled drills/tests generating timestamped scoped artifacts.
 
-## 33. Source decommission và old copies
+## 33. Source decommission and legacy copies
 
-Hoàn tất migration phải xét số phận source:
+Completing migration requires deciding the legacy source's fate:
 
-- Source DB có còn accepting writes?
-- Old API versions/credentials/cached exports còn accessible?
-- Legacy service owners/access grants đã revoke?
-- Processor vẫn nhận events từ source?
-- Object versions và replicas còn public?
-- Historical backups cần giữ hợp lệ đến khi nào?
-- Logs/telemetry có raw fields bị bỏ quên?
-- Data retention/hold ở source đã xét chưa?
-- Old dev/test clones/extracted dumps đã cleanup?
-- Archive/DR có phục vụ read ngoài approved purpose?
-- Evidence vault có quyền và retention riêng?
-- Contract termination yêu cầu return/delete notices?
-- Có owner cho UNKNOWN copies ngoài inventory?
+- Is the source DB still accepting writes?
+- Are old API versions/credentials/cached exports reachable?
+- Were legacy service owners/access grants revoked?
+- Do processors still receive source events?
+- Are object versions and replicas still public?
+- Until when must historical backups validly remain?
+- Do logs/telemetry contain forgotten raw fields?
+- Were source retention/holds reviewed?
+- Were old dev/test clones/extracted dumps cleaned up?
+- Do archives/DR paths serve reads outside approved purposes?
+- Does the evidence vault enforce separate access and retention?
+- Do contract terminations require return/delete notices?
+- Do UNKNOWN copies outside inventory have owners?
 
-### Trạng thái theo target
+### Per-target status
 
 ```text
 SOURCE_ACTIVE_WRITES: STOPPED_VERIFIED
@@ -1039,27 +1039,27 @@ UNREGISTERED_EXPORT: UNKNOWN_OWNER_ASSIGNED
 OVERALL: CLOSED_WITH_LIMITATIONS or PENDING per approved policy
 ```
 
-Không nói **all copies erased** nếu immutable backup còn hoặc unexplored export có evidence thiếu. Tách **migration cutover complete** với **source/data lifecycle decommission complete**.
+Never claim **all copies erased** while immutable backups remain or unexplored exports lack evidence. Keep **migration cutover complete** separate from **source/data lifecycle decommission complete**.
 
-## 34. Migration evidence chain và chain-of-custody
+## 34. Migration evidence chain and chain-of-custody
 
-Một evidence record nên có:
+An evidence record should contain:
 
 - Unique `evidenceRef`, `migrationRef`, assertion/control.
 - Source system/target system/tenant/region.
-- Actor/collector/verifier identity.
-- Source baseline ref, data category và classification.
-- Transformation/query/job version.
-- Source event time, observation/capture/ingestion/review times.
-- Snapshot/LSN/offset và target applied watermark.
-- Artifact location **opaque ref**, not raw signed URL.
-- Integrity digest/signature với trusted baseline khi applicable.
+- Actor/collector/verifier identities.
+- Source baseline ref, data categories, and classifications.
+- Transformation/query/job versions.
+- Source event time and observation/capture/ingestion/review times.
+- Snapshot/LSN/offset and target applied watermarks.
+- Artifact location as an **opaque ref**, never raw signed URLs.
+- Integrity digests/signatures against trusted baselines when applicable.
 - Sample population/selection/denominator.
-- Result enum, exceptions và limitations.
-- Retention/hold, processor recipient, access grants.
-- Prior evidenceRef/correction history và reviewer.
+- Result enum, exceptions, and limitations.
+- Retention/holds, processor recipients, access grants.
+- Prior evidenceRef/correction history and reviewer.
 
-### Một chain
+### A chain
 
 ```text
 Approved data scope / policy decision
@@ -1073,22 +1073,22 @@ Approved data scope / policy decision
   -> cutover and aftercare evidence package
 ```
 
-**Hash của payload không xác minh data source trung thực hoặc mapping đủ.** Signed manifest cũng không đảm bảo test đã chạy đủ trên target. Chain-of-custody phải kết hợp provenance, authorization, version và method.
+**Payload hashes do not prove source truthfulness or sufficient mappings.** Even a signed manifest does not guarantee enough target tests ran. Chain-of-custody must unite provenance, authorization, versions, and methods.
 
-## 35. Evidence privacy: không tạo kho PII mới khi chứng minh migration
+## 35. Evidence privacy: avoid building a new PII store while proving migration
 
-Một số cách thu chứng cứ gây phản tác dụng:
+Certain evidence practices backfire:
 
-- Export full source+target dumps vào review spreadsheet.
-- Gắn email/phone/ID người thật vào test failure tickets.
-- Log full SQL bind values và request headers.
-- Đưa raw customer records vào CI snapshot artifacts.
-- Tải sample lên external AI/tool không approved.
-- Gửi signed cloud URLs qua chat để auditor đọc.
-- Tạo permanent mapping file của pseudonymized IDs.
-- Giữ unredacted PDF screenshots không có retention.
-- Gửi backup key material vào runbook.
-- Dùng public dashboard để hiển thị exposed object paths.
+- Exporting full source+target dumps into review spreadsheets.
+- Pasting real emails/phones/IDs into test failure tickets.
+- Logging full SQL bind values and request headers.
+- Embedding raw customer records inside CI snapshot artifacts.
+- Uploading samples to unapproved external AI tools.
+- Sharing signed cloud URLs via chat for auditors.
+- Saving permanent mapping tables of pseudonymized IDs.
+- Retaining unredacted PDF screenshots without retention rules.
+- Pasting backup key material into runbooks.
+- Displaying exposed object paths on public dashboards.
 
 ### Metadata-safe alternative
 
@@ -1109,11 +1109,11 @@ Một số cách thu chứng cứ gây phản tác dụng:
 }
 ```
 
-Đây là **dữ liệu giả**. Trong production, access đến evidence vault phải có purpose/role/expiry/audit và evidence cũng được phân loại, retained/deleted theo policy.
+This is **synthetic data**. In production, evidence vault access requires purpose/role/expiry/audit, and evidence itself is classified and retained/deleted per policy.
 
-## 36. YAML: migration evidence policy và acceptance gates
+## 36. YAML: migration evidence policy and acceptance gates
 
-Mẫu sau là **specification cần review**, không phải workflow chạy được nếu chưa gắn vào hệ thống thực:
+The template below is a **specification requiring review**, not an executable workflow unless wired into live systems:
 
 ```yaml
 migration_evidence:
@@ -1202,11 +1202,11 @@ migration_evidence:
       - migration-operations
 ```
 
-### Giải thích các nhánh chưa rõ
+### Clarifying ambiguous branches
 
-`required_or_unknown` có nghĩa **thiếu visibility thì ghi UNKNOWN**, không phải được bỏ qua. `approval_ref: null` cho biết ví dụ chưa được duyệt. Những gates như `classification_no_unauthorized_downgrade` phải được chuyển thành rules và negative tests theo taxonomy của hệ thực, không chỉ YAML.
+`required_or_unknown` means **missing visibility records UNKNOWN**, never ignored. `approval_ref: null` marks the example as unapproved. Gates like `classification_no_unauthorized_downgrade` must translate into enforceable rules and negative tests aligned with live taxonomies, not YAML alone.
 
-## 37. YAML manifest của một batch migration
+## 37. YAML manifest for a migration batch
 
 ```yaml
 migration_batch:
@@ -1254,9 +1254,9 @@ migration_batch:
     evidence_package_ref: EVID-PACK-TEST-104
 ```
 
-Các số minh họa đúng theo giả định **ba tập loại trừ không giao nhau**. `observed_target: null` chưa có kết quả thì không được đánh PASS. Cần lưu intermediate counts/merge rules để biết vì sao target dự kiến ít hơn nguồn.
+Illustrative counts rely on the **three exclusions being disjoint**. `observed_target: null` has no result yet and must never PASS. Save intermediate counts and merge rules to explain why expected target differs from source.
 
-## 38. JSON Schema: một migration verification event
+## 38. JSON Schema: a migration verification event
 
 ```json
 {
@@ -1314,24 +1314,24 @@ Các số minh họa đúng theo giả định **ba tập loại trừ không gi
 }
 ```
 
-**Schema pass chỉ xác nhận dữ liệu có cấu trúc phù hợp một số rules**. Production cần kiểm thêm:
+**Passing the schema checks only structural conformance against selected rules.** Production must also enforce:
 
-- Authenticated collector/verifier có quyền gửi event/declare PASS.
-- Source/target/tenant/snapshot/transform/policy versions khớp approved run.
-- Method được chấp nhận cho assertion và có evidence thật.
-- Source snapshot/watermark vẫn hợp lệ, event chưa bị superseded.
-- Reviewer/approver độc lập đúng mức và time-valid.
-- `NOT_APPLICABLE` có exception basis/authority, không do scanner tự tạo.
-- ArtifactRefs resolve qua restricted vault và no raw token URLs.
+- Authenticated collector/verifier permissions to submit events/declare PASS.
+- Matching approved run versions for source/target/tenants/snapshots/transforms/policies.
+- Accepted verification methods for the assertion backed by real evidence.
+- Source snapshots/watermarks remain valid and unsuperseded.
+- Sufficiently independent, time-valid reviewer/approver credentials.
+- Authority/exception basis behind `NOT_APPLICABLE`, never self-assigned by scanners.
+- ArtifactRefs resolve via restricted vaults without raw token URLs.
 - Duplicate-key JSON/parser/Unicode/timestamp validation.
-- Prevent replay/out-of-order overwrites, idempotency on eventRef.
-- Completeness population/source inventory.
-- Retention/hold của evidence.
-- Unknown targets không tự loại khỏi cutover decision.
+- Anti-replay/out-of-order overwrite prevention and eventRef idempotency.
+- Complete population/source inventory.
+- Retention/holds on evidence itself.
+- Unknown targets never dropped automatically from cutover decisions.
 
-## 39. PostgreSQL: migration registry và evidence model
+## 39. PostgreSQL: migration registry and evidence model
 
-Schema là **ví dụ học tập**. Trong môi trường thật cần access controls, partitioning, immutable event log, data retention, code/review và validation.
+This schema is a **learning example**. Production needs access controls, partitioning, immutable event logs, data retention, code/review, and validation.
 
 ```sql
 CREATE TABLE migration_runs (
@@ -1413,23 +1413,23 @@ CREATE TABLE migration_copy_cleanup (
 );
 ```
 
-### Những ràng buộc còn phải bổ sung
+### Constraints still needed
 
-- Asset scope should key stable source identity + correct tenant; nếu sourceAssetRef không unique globally, namespace.
-- Effective source-to-target mapping có thể **1:n/n:1**; bảng minh họa không đủ cho merge/split, nên có mapping bridge và event history.
-- Target observation snapshot theo batch/cutoff, không dùng current state để reconstruct historical runs tùy tiện.
-- Reviewer/evidence events không được client tự set PASS mà thiếu authority.
-- Chứng cứ source data phải có read-only/nonraw semantics.
-- Immutable corrections thay overwrite `run_state` nếu cần audit history.
-- Relational constraints không phát hiện shadow copies/processor exports.
-- Dữ liệu refs vẫn có thể nhạy cảm và cần RLS/access audit.
-- Bảng `migration_copy_cleanup` cần per-target verification method và separate ACK/physical expiry states trong production.
+- Asset scope should key on stable source identities + right tenants; if sourceAssetRef is not globally unique, namespace it.
+- Effective source-to-target mappings can be **1:n/n:1**; sample tables alone cannot handle merges/splits, requiring mapping bridges and event history.
+- Target observation snapshots must bind to batch/cutoffs rather than reconstructing historical runs from live current state arbitrarily.
+- Clients must not self-declare reviewer/evidence PASS events lacking authority.
+- Source data evidence requires read-only/non-raw semantics.
+- Use immutable corrections instead of overwriting `run_state` where audit history is needed.
+- Relational constraints do not catch shadow copies/processor exports.
+- Reference IDs can still be sensitive and need RLS/access audits.
+- `migration_copy_cleanup` needs per-target verification methods and separate ACK/physical expiry states in production.
 
-## 40. SQL: phát hiện missing, unexpected và cross-tenant targets
+## 40. SQL: detecting missing, unexpected, and cross-tenant targets
 
-Giả sử một batch mapping 1:1 được duyệt, `migration_asset_scope` chứa eligible rows có `inclusion_decision='INCLUDE'` và expected target key. Queries chỉ dùng refs, không xuất raw production values.
+Assuming an approved 1:1 mapping batch, `migration_asset_scope` stores eligible rows with `inclusion_decision='INCLUDE'` and expected target keys. Queries operate on refs only, outputting zero raw production values.
 
-### Source assets thiếu ở target
+### Source assets missing at target
 
 ```sql
 SELECT
@@ -1447,7 +1447,7 @@ WHERE s.run_ref = 'RUN-TEST-104'
   AND t.target_asset_ref IS NULL;
 ```
 
-### Target records không có approved scope
+### Target records outside approved scope
 
 ```sql
 SELECT
@@ -1464,7 +1464,7 @@ WHERE t.run_ref = 'RUN-TEST-104'
   AND s.source_asset_ref IS NULL;
 ```
 
-### Detect mapping cross-tenant (illustrative)
+### Detect cross-tenant mappings (illustrative)
 
 ```sql
 SELECT
@@ -1480,11 +1480,11 @@ WHERE s.run_ref = 'RUN-TEST-104'
   AND s.tenant_scope_ref <> t.tenant_scope_ref;
 ```
 
-**Giới hạn:** Nếu target ID cố ý split/merge hoặc được ánh xạ khác, cần approved mapping bridge. Nếu một record target có tenant sai nhưng trùng ID, query cross-tenant vẫn hữu ích để phát hiện; queries missing/unexpected không tự đảm bảo mọi sourceRevision, value, label, retention đúng. Các joins phải theo đúng run/snapshot/version, và source population đã đủ inventory. Không kết luận “0 missing = migration đúng hoàn toàn”.
+**Limitations:** If target IDs intentionally split/merge or re-map differently, an approved mapping bridge is needed. When a target row gets assigned the wrong tenant under a colliding ID, cross-tenant queries remain helpful; missing/unexpected queries alone never guarantee all sourceRevisions, values, labels, and retention align. Joins must respect run/snapshot/version and assume complete source inventory. Never conclude "0 missing = migration completely accurate".
 
-## 41. Python: đối soát semantic trên synthetic source–target
+## 41. Python: semantic reconciliation on synthetic source–target
 
-Ví dụ sau kiểm **source eligible → target expected**, gồm identity/tenant, classification, projection, tombstones, unexpected keys và value semantics. Đây là code mô phỏng, không chạy/đọc production datasets.
+The example below checks **source eligible -> target expected**, covering identity/tenants, classifications, projections, tombstones, unexpected keys, and value semantics. This is simulated code and does not run against or read production datasets.
 
 ```python
 from dataclasses import dataclass
@@ -1609,20 +1609,20 @@ assert not any((
 ))
 ```
 
-### Giới hạn nghiêm túc
+### Critical limitations
 
-- Không dùng `dict comprehension` trên source có duplicate keys mà không detect; ví dụ assume unique source.
-- Level ranks chỉ là **taxonomy minh họa**; sensitivity có categories/tenant/purpose constraints không thể so bằng một số.
-- Một approved declassification exact-output có thể hợp lệ nhưng đòi workflow riêng.
-- Kiểm fields dựa `TargetRow.fields` đã khai báo là không đủ; phải lấy **schema/runtime sink evidence trusted**.
-- Dữ liệu ngoài inventory không có trong input có thể không phát hiện; cần inventory reconciliation.
-- Chỉ có status parity không chứng minh business semantic của mọi dữ liệu.
-- Không kiểm processor, caches, backups, access, encryption, hold trong hàm mẫu.
-- Không tự chạy code trên production PII; dùng synthetic fixtures và restricted metadata-only checks.
+- Never build a `dict comprehension` over sources holding duplicate keys without checking first; this fixture assumes unique sources.
+- Level ranks are an **illustrative taxonomy**; sensitivities carry categories/tenant/purpose constraints unexpressible by a single rank integer.
+- Approved exact-output declassification may be lawful yet requires its own workflow.
+- Checking fields solely via self-declared `TargetRow.fields` is insufficient; rely on **trusted schema/runtime sink evidence**.
+- Out-of-inventory data absent from inputs goes undetected; inventory reconciliation is still required.
+- Status parity alone never proves full business semantics across all attributes.
+- This sample function ignores processors, caches, backups, access, encryption, and holds.
+- Never run against production PII; rely on synthetic fixtures and restricted metadata-only checks.
 
-## 42. Unit tests: đếm đủ nhưng vẫn FAIL
+## 42. Unit tests: matching counts still FAIL
 
-Tiếp tục definitions ở mục 41:
+Continuing from definitions in Section 41:
 
 ```python
 def src(asset, status="PENDING", level="RESTRICTED",
@@ -1697,11 +1697,11 @@ for fn in (
     fn()
 ```
 
-**Các tests là ví dụ tác giả mô tả, không phải một suite đã chạy trong nhiệm vụ viết bài này.** Chúng thể hiện bất biến: dù counts khớp, wrong value/label/field/tenant/revision vẫn phải FAIL; và số target tăng do duplicate không được âm thầm qua.
+**These tests are author-written illustrative examples, not a suite executed while writing this lesson.** They demonstrate the invariant: even when counts match, wrong values/labels/fields/tenants/revisions must FAIL; and inflated target counts caused by duplicates must never slip past silently.
 
-## 43. Java/Spring Boot: evidence intake không tự duyệt PASS
+## 43. Java/Spring Boot: evidence intake never self-approves PASS
 
-Một migration worker có thể gửi kết quả “reconciled”. Service nhận callback không cho client tự tăng trạng thái `CUTOVER_APPROVED`.
+A migration worker may post a "reconciled" result. The callback service must never let clients promote state to `CUTOVER_APPROVED`.
 
 ```java
 package example.migration;
@@ -1730,7 +1730,7 @@ public record EvidenceReceipt(
 ) {}
 ```
 
-Service boundary minh họa:
+Illustrative service boundary:
 
 ```java
 package example.migration;
@@ -1788,72 +1788,72 @@ public final class MigrationEvidenceIntake {
 }
 ```
 
-Các interfaces bên ngoài ba records và service minh họa **chưa biên dịch độc lập**. Production cần mTLS/signed identity, idempotency, approved run version/tenant/region, trusted event source timestamps, vault reference validation, no raw PII, authorization separation, reviewer decisions, durable transaction/outbox, timeout/fail-safe rules, audit/history và anomaly alerts.
+The external interfaces referenced alongside the three records and service **do not compile standalone**. Production needs mTLS/signed identities, idempotency, approved run versions/tenants/regions, trusted event source timestamps, vault reference validation, zero raw PII, authorization separation, reviewer decisions, durable transactions/outbox, timeout/fail-safe rules, audit/history, and anomaly alerts.
 
-### Nếu callback báo “100% success”
+### If a callback reports "100% success"
 
-Nó chỉ là **claim từ worker**, chưa thành cutover decision. Reviewer/gate service phải so target evidence, phương pháp, source/target versions, coverage, hard stops và exceptions được phê duyệt trước khi chấp nhận.
+That is solely a **claim from the worker**, not a cutover decision. Reviewers/gate services must verify target evidence, methods, source/target versions, coverage, hard stops, and approved exceptions prior to acceptance.
 
-## 44. Monitoring sau cutover: nghiệm thu không kết thúc ở thời điểm đổi traffic
+## 44. Post-cutover monitoring: acceptance does not stop at traffic switch
 
-Một migration có thể PASS tại cutover nhưng phát sinh regression do:
+A migration may PASS at cutover yet suffer regressions from:
 
-- CDC lag và retries chưa dừng.
-- Legacy producer gửi events vào old/new target.
-- Cache/search rebuild từ stale source.
-- Access grants/secret sharing đổi sau cutover.
-- Retention TTL job chạy trên clock mới.
-- Backup restore hoặc failover dùng old snapshots.
-- Processor webhook reroute sang account cũ.
-- Model/AI index còn dữ liệu source đã xóa.
-- Staging bucket chưa được purge.
-- Incident remediation reopen path.
-- New tenant được onboard nhưng policy chưa cover.
-- Schema evolution làm classification tags mất.
+- CDC lag and retries failing to stop.
+- Legacy producers emitting events into old/new targets.
+- Caches/search rebuilding from stale sources.
+- Access grants/secret sharing drifting post-cutover.
+- Retention TTL jobs running on new clocks.
+- Backup restores or failovers loading old snapshots.
+- Processor webhooks routing back to old accounts.
+- Model/AI indexes retaining deleted source data.
+- Unpurged staging buckets.
+- Incident remediation reopening old paths.
+- Newly onboarded tenants uncovered by policy.
+- Schema evolution stripping classification tags.
 
-### Chỉ số vận hành nên theo dõi
+### Operational metrics to track
 
-| Metric | Câu hỏi | Bẫy |
+| Metric | Question | Pitfall |
 | --- | --- | --- |
-| `migrated_assets_verified` | Bao nhiêu assets đạt checks? | Không bằng total copies clean |
-| `eligible_source_coverage` | Inventory/filters đủ chưa? | Missing data không auto zero |
-| `keyed_reconciliation_mismatch` | Thiếu/thừa/sai khóa? | Count-only miss |
-| `value_semantic_mismatch` | Business values/precision đúng? | Threshold phải có approval |
-| `cross_tenant_mismatch` | Tenant mapping có sai? | Một lỗi có thể hard stop |
-| `classification_downgrade_findings` | Label inheritance lỗi? | Unknown không được public |
-| `forbidden_field_exposures` | Data dư trong API/log/processor? | Sink coverage hạn chế |
-| `cdc_applied_lag` | Target apply tới mốc nào? | Read offset khác commit |
-| `out_of_order_rejected` | Events cũ bị chặn? | Count cao có thể là attack/bug |
-| `deleted_asset_reintroduction` | Tombstone bị phá? | Critical finding |
-| `retention_hold_mismatches` | TTL/hold sai? | Không tự restart retention |
-| `processor_copy_unknown` | Bên thứ ba còn gì? | ACK chưa đủ |
-| `staging_cleanup_pending` | Temp copies có owner? | TTL configured ≠ verified |
-| `source_decommission_backlog` | Old paths/grants còn? | Cutover ≠ decommission |
-| `evidence_freshness_gap` | Checks còn đúng với revision hiện tại? | Pass cũ có thể stale |
-| `cutover_gate_exceptions` | Hard stops/waivers tồn tại? | Exclusion làm đẹp số |
-| `rollback_readiness` | Quarantine/ledger gates test? | Plan tồn tại không đủ |
-| `backup_restore_regressions` | Old snapshots revive data? | DR path ít được kiểm |
+| `migrated_assets_verified` | How many assets passed checks? | Not equal to total clean copies |
+| `eligible_source_coverage` | Are inventories/filters complete? | Missing data is not zero |
+| `keyed_reconciliation_mismatch` | Any missing/extra/mismatched keys? | Missed by counts alone |
+| `value_semantic_mismatch` | Are business values/precision right? | Tolerances require approval |
+| `cross_tenant_mismatch` | Are any tenant mappings wrong? | Single error can hard-stop |
+| `classification_downgrade_findings` | Broken label inheritance? | Unknown never defaults public |
+| `forbidden_field_exposures` | Excess data in APIs/logs/processors? | Limited sink coverage |
+| `cdc_applied_lag` | Up to where has target applied? | Read offset differs from commit |
+| `out_of_order_rejected` | Were stale events blocked? | High counts signal attacks/bugs |
+| `deleted_asset_reintroduction` | Were tombstones violated? | Critical finding |
+| `retention_hold_mismatches` | Wrong TTL/hold? | Never auto-restart retention |
+| `processor_copy_unknown` | What do third parties retain? | ACK is insufficient |
+| `staging_cleanup_pending` | Do temp copies have owners? | Configured TTL ≠ verified |
+| `source_decommission_backlog` | Old paths/grants lingering? | Cutover ≠ decommission |
+| `evidence_freshness_gap` | Do checks match current revisions? | Old passes turn stale |
+| `cutover_gate_exceptions` | Do hard stops/waivers remain? | Exclusions inflate metrics |
+| `rollback_readiness` | Are quarantine/ledger gates tested? | Having a plan is insufficient |
+| `backup_restore_regressions` | Do old snapshots revive data? | DR paths stay under-tested |
 
-**Đừng tối ưu chỉ target row count hoặc throughput.** Một đợt migration có thể rất nhanh và mất ít dữ liệu nhưng vi phạm privacy nếu mọi record mới được mở cho all authenticated users.
+**Never optimize solely for target row counts or throughput.** A fast migration with tiny data loss still breaches privacy if all new records open up to all authenticated users.
 
 ### Alerts
 
-- Source/target count drift vượt **điều kiện được duyệt**.
-- New restricted asset có effective target label thấp.
-- Synthetic cross-tenant canary read thành công trái quyền.
-- Tombstoned record được phục vụ lại.
-- CDC lag vượt cutover gate hoặc DLQ tăng.
-- Unknown data category/object version được chuyển mà không review.
-- New processor destination không thuộc allowlist.
-- Staging temp copy quá TTL hoặc public-exposure candidate.
-- Source backup/restore path thiếu current deletion ledger.
-- Evidence collector mất quyền khiến PASS coverage không được cập nhật.
+- Source/target count drift exceeding **approved criteria**.
+- New restricted asset showing a lowered effective target label.
+- Synthetic cross-tenant canary read succeeding unauthorized.
+- Tombstoned record served again.
+- CDC lag breaching cutover gates or DLQs rising.
+- Unknown data category/object version transferred unreviewed.
+- New processor destination outside allowlists.
+- Staging temporary copy past TTL or flagged public-exposure candidate.
+- Source backup/restore paths lacking the current deletion ledger.
+- Evidence collector losing permissions, stalling PASS coverage updates.
 
-Cảnh báo gắn **owner, severity/risk tier, evidenceRef, action và current confidence**; không đưa raw customer IDs/credentials vào alerts.
+Alerts carry **owner, severity/risk tier, evidenceRef, action, and current confidence**, omitting raw customer IDs/credentials.
 
-## 45. Synthetic canary cho migration evidence
+## 45. Synthetic canaries for migration evidence
 
-Thay vì copy dữ liệu production làm test, tạo các assets giả cố ý có thuộc tính cần bảo vệ:
+Instead of copying production data for testing, craft fake assets intentionally carrying protected properties:
 
 ```json
 {
@@ -1873,7 +1873,7 @@ Thay vì copy dữ liệu production làm test, tạo các assets giả cố ý 
 }
 ```
 
-### Assertions E2E
+### E2E assertions
 
 ```text
 GIVEN a source asset with authoritative RESTRICTED_TEST label
@@ -1916,189 +1916,189 @@ THEN coverage decreases and UNKNOWN is reported
  AND no global 100% migration claim is produced
 ```
 
-### Giới hạn của canary
+### Canary limitations
 
-- Canary chỉ kiểm đúng **paths/methods/versions/regions/tenants** đã chạy.
-- Exact marker search không phát hiện mọi encoded/hashed/derived copy.
-- Test account không đồng nhất với production policy ở mọi edge.
-- Không dùng live secret, customer email hay ảnh giấy tờ thật.
-- Không tạo public cloud bucket chứa production assets để minh họa lỗi.
-- Vendor/processor test cần account/purpose/contract được phép.
-- Evidence test cũng có retention/cleanup và access policy.
-- Snapshot/quarantine restore không được tự mở serving API.
+- Canaries check strictly the **executed paths/methods/versions/regions/tenants**.
+- Exact marker searches do not spot every encoded/hashed/derived copy.
+- Test accounts do not guarantee identical production policies along every edge.
+- Never use live secrets, real customer emails, or real ID photos.
+- Never create public cloud buckets holding production assets just to demonstrate a bug.
+- Vendor/processor tests need authorized accounts/purposes/contracts.
+- Test evidence carries its own retention/cleanup and access policies.
+- Snapshot/quarantine restores must never auto-open serving APIs.
 
-## 46. Ma trận kiểm thử Migration evidence
+## 46. Migration evidence test matrix
 
-| ID | Điều kiện | Expected assertion |
+| ID | Condition | Expected assertion |
 | --- | --- | --- |
-| ME-001 | Manifest không có approved source scope | BLOCK/REVIEW |
-| ME-002 | Data owner approval không khớp purpose | NOT_APPROVED |
-| ME-003 | Source snapshot thiếu consistent watermark | Evidence insufficient |
-| ME-004 | Target count bằng source nhưng wrong row keys | FAIL |
-| ME-005 | Target count khớp nhưng tenant bị tráo | FAIL/HARD_STOP |
-| ME-006 | Approved field projection loại field thừa | PASS nếu target parity đúng |
-| ME-007 | Legacy secret được copy sang target log | FAIL |
-| ME-008 | Target default label PUBLIC khi source unknown | FAIL/RESTRICT |
-| ME-009 | RESTRICTED source thành INTERNAL không approval | FAIL |
-| ME-010 | Hash/token của PII bị coi tự anonymous | Review linkability |
-| ME-011 | Transformation version khác được duyệt | Gate FAIL |
-| ME-012 | Source schema thay sau freeze | Rebaseline/review |
-| ME-013 | Source revision thay nhưng target stale | FAIL |
-| ME-014 | Source count 120k, approved target 111.5k | Có thể PASS theo transform |
-| ME-015 | Exclusion counts overlap không báo | Reconcile FAIL |
-| ME-016 | Dedup gộp sai hai tenant cùng hash | FAIL |
-| ME-017 | Decimal rounding ngoài tolerance | FAIL |
-| ME-018 | UTC offset/conversion làm sai deadline | FAIL |
-| ME-019 | NULL và missing bị đồng nhất trái schema | FAIL |
-| ME-020 | Nested JSON PII field không mapped | Review/minimization FAIL |
-| ME-021 | Free text vẫn chứa restricted ID | Detection/label review |
-| ME-022 | Object EXIF chứa sensitive location | Metadata review |
-| ME-023 | Old noncurrent object version public | FAIL/cleanup |
-| ME-024 | CDN path vẫn phục vụ old preview | FAIL current path |
-| ME-025 | Source snapshots giữ hợp lệ vì hold | Restricted target, no auto purge |
+| ME-001 | Manifest lacks approved source scope | BLOCK/REVIEW |
+| ME-002 | Data owner approval mismatches purpose | NOT_APPROVED |
+| ME-003 | Source snapshot lacks consistent watermark | Evidence insufficient |
+| ME-004 | Target count equals source yet row keys differ | FAIL |
+| ME-005 | Target count matches yet tenants swapped | FAIL/HARD_STOP |
+| ME-006 | Approved field projection removes unneeded fields | PASS if target parity holds |
+| ME-007 | Legacy secret copied into target logs | FAIL |
+| ME-008 | Target defaults to PUBLIC when source is unknown | FAIL/RESTRICT |
+| ME-009 | RESTRICTED source becomes INTERNAL unapproved | FAIL |
+| ME-010 | Hash/token of PII treated as anonymous | Review linkability |
+| ME-011 | Transformation version differs from approved version | Gate FAIL |
+| ME-012 | Source schema changed post-freeze | Rebaseline/review |
+| ME-013 | Source revision changed while target is stale | FAIL |
+| ME-014 | Source count 120k, approved target 111.5k | May PASS under transform |
+| ME-015 | Exclusion counts overlap without disclosure | Reconcile FAIL |
+| ME-016 | Dedup wrongly merges two tenants sharing a hash | FAIL |
+| ME-017 | Decimal rounding exceeds tolerance | FAIL |
+| ME-018 | UTC offset/conversion corrupts deadlines | FAIL |
+| ME-019 | NULL and missing equated against schema | FAIL |
+| ME-020 | Nested JSON PII field unmapped | Review/minimization FAIL |
+| ME-021 | Free text still contains restricted ID | Detection/label review |
+| ME-022 | Object EXIF contains sensitive location | Metadata review |
+| ME-023 | Old noncurrent object version stays public | FAIL/cleanup |
+| ME-024 | CDN path still serves old preview | FAIL current path |
+| ME-025 | Source snapshots retained validly for hold | Restricted target; no auto-purge |
 | ME-026 | Retention ends reset to migration date | FAIL |
-| ME-027 | HoldRef bị mất sau transfer | FAIL |
-| ME-028 | Deleted record trong snapshot được load active | FAIL |
-| ME-029 | Tombstone rev13 thắng stale event rev11 | PASS test scope |
-| ME-030 | Source CDC offset advanced, target apply fail | NOT_CAUGHT_UP |
-| ME-031 | Duplicate event không idempotent | FAIL |
-| ME-032 | Kafka DLQ raw payload không retention | FAIL |
-| ME-033 | Dual write chỉ commit một side | Reconcile and repair |
-| ME-034 | Event ordering stale classification overrides new | FAIL |
-| ME-035 | Unknown processor added without approval | Gate BLOCK |
-| ME-036 | Vendor HTTP 202 nhập file | Not import verification |
-| ME-037 | Processor ACK “deleted” nhưng backup unknown | Scoped only |
-| ME-038 | Region mới ngoài approved data residency | FAIL/REVIEW |
-| ME-039 | Target encrypted nhưng all users read | Access FAIL |
+| ME-027 | HoldRef lost post-transfer | FAIL |
+| ME-028 | Deleted record in snapshot loaded active | FAIL |
+| ME-029 | Tombstone rev13 beats stale event rev11 | PASS test scope |
+| ME-030 | Source CDC offset advanced while target apply failed | NOT_CAUGHT_UP |
+| ME-031 | Duplicate event non-idempotent | FAIL |
+| ME-032 | Kafka DLQ raw payload lacks retention | FAIL |
+| ME-033 | Dual write commits one side only | Reconcile and repair |
+| ME-034 | Event ordering lets stale classification override new | FAIL |
+| ME-035 | Unknown processor added unapproved | Gate BLOCK |
+| ME-036 | Vendor HTTP 202 on file ingest | Not import verification |
+| ME-037 | Processor ACKs "deleted" while backups remain unknown | Scoped only |
+| ME-038 | New region outside approved data residency | FAIL/REVIEW |
+| ME-039 | Target encrypted yet all users can read | Access FAIL |
 | ME-040 | Cross-tenant API read succeeds | HARD_STOP |
 | ME-041 | Client header `classification=PUBLIC` trusted | FAIL |
-| ME-042 | Target IAM default too broad | FAIL |
-| ME-043 | Legacy service account tồn tại sau decommission | Cleanup PENDING |
-| ME-044 | Source URL public old file sau cutover | FAIL |
-| ME-045 | Target key rewrap pass nhưng wrong KMS grant | Security FAIL |
-| ME-046 | Staging object TTL set but cleanup not verified | PENDING |
+| ME-042 | Target IAM defaults too broad | FAIL |
+| ME-043 | Legacy service account survives post-decommission | Cleanup PENDING |
+| ME-044 | Old file URL stays public post-cutover | FAIL |
+| ME-045 | Target key rewrap passes with wrong KMS grant | Security FAIL |
+| ME-046 | Staging object TTL configured, cleanup unverified | PENDING |
 | ME-047 | Debug log writes raw customer identity | FAIL |
-| ME-048 | CI sample chứa production records | No-prod-copy policy FAIL |
-| ME-049 | Masked dataset vẫn stable userRef linkable | Privacy review |
-| ME-050 | RAG retrieval bỏ tenant filter | FAIL |
-| ME-051 | Source deleted nhưng vector chunk còn | Deletion FAIL |
-| ME-052 | Model file deletion được báo model unlearning | Unsupported claim |
-| ME-053 | Analytics aggregate group size 1 | Re-identification review |
-| ME-054 | Expected 1:n split nhưng query 1:1 | Wrong reconciliation method |
-| ME-055 | Foreign-key relation bị đứt | FAIL |
-| ME-056 | Import job success nhưng target transaction rollback | FAIL |
-| ME-057 | Scanner thiếu IAM permission | UNKNOWN/coverage gap |
-| ME-058 | Test sample chỉ lấy successful batches | Denominator bias |
-| ME-059 | Digest đúng nhưng source log thiếu events | Completeness FAIL |
-| ME-060 | Evidence source version khác kỳ | Stale/invalid |
-| ME-061 | Vendor attestation khác product/account | Scope mismatch |
-| ME-062 | Reviewer không có cutover authority | Deny |
-| ME-063 | Cutover rule có critical gate FAIL nhưng aggregate 99% | BLOCK |
-| ME-064 | Cutover approved dù no rollback test | Policy exception required |
-| ME-065 | Rollback phục hồi deleted record | Gate FAIL |
-| ME-066 | Rollback tái mở public object version | Security FAIL |
-| ME-067 | Source decommission nhưng backup vẫn giữ theo policy | Separate scoped outcome |
-| ME-068 | Old transfer credentials chưa revoke | Cleanup PENDING |
-| ME-069 | Hash baseline do cùng untrusted worker sửa | Integrity assurance limited |
-| ME-070 | Evidence packet có raw signed URL | Reject/redact |
+| ME-048 | CI sample includes production records | No-prod-copy policy FAIL |
+| ME-049 | Masked dataset still linkable via stable userRef | Privacy review |
+| ME-050 | RAG retrieval drops tenant filter | FAIL |
+| ME-051 | Source deleted while vector chunks survive | Deletion FAIL |
+| ME-052 | Model file delete reported as model unlearning | Unsupported claim |
+| ME-053 | Analytics aggregate has group size 1 | Re-identification review |
+| ME-054 | Expected 1:n split queried as 1:1 | Wrong reconciliation method |
+| ME-055 | Foreign-key relationship broken | FAIL |
+| ME-056 | Import job succeeds while target DB tx rolled back | FAIL |
+| ME-057 | Scanner lacks IAM permission | UNKNOWN/coverage gap |
+| ME-058 | Test sample draws only from successful batches | Denominator bias |
+| ME-059 | Digest matches yet source log missed events | Completeness FAIL |
+| ME-060 | Evidence source version differs from period | Stale/invalid |
+| ME-061 | Vendor attestation mismatches product/account | Scope mismatch |
+| ME-062 | Reviewer lacks cutover authority | Deny |
+| ME-063 | Cutover rule has failed hard stop yet aggregate 99% | BLOCK |
+| ME-064 | Cutover approved despite zero rollback test | Policy exception required |
+| ME-065 | Rollback revives deleted record | Gate FAIL |
+| ME-066 | Rollback reopens public object version | Security FAIL |
+| ME-067 | Source decommissioned while backups kept per policy | Separate scoped outcome |
+| ME-068 | Old transfer credentials unrevoked | Cleanup PENDING |
+| ME-069 | Hash baseline editable by the same untrusted worker | Integrity assurance limited |
+| ME-070 | Evidence packet leaks raw signed URL | Reject/redact |
 | ME-071 | Job completion report lacks target ledger | No all-copy claim |
-| ME-072 | New copy discovered after closure | Reopen/reconcile |
-| ME-073 | SLO met but processor copy unknown | Incomplete assurance |
-| ME-074 | Duplicate failure notices tạo 2 incidents | Dedup by canonical incident |
-| ME-075 | Synthetic canary missing only in one log | Scoped PASS, not global proof |
-| ME-076 | Audit reviewer only receives green cases | Package completeness FAIL |
+| ME-072 | New copy discovered post-closure | Reopen/reconcile |
+| ME-073 | SLO met while processor copies remain unknown | Incomplete assurance |
+| ME-074 | Duplicate failure alerts spawn 2 incidents | Deduplicate to canonical incident |
+| ME-075 | Synthetic canary missing from one log only | Scoped PASS, not global proof |
+| ME-076 | Audit reviewer handed green cases only | Package completeness FAIL |
 | ME-077 | Invalid hold used to exclude records | Authority review/FAIL |
-| ME-078 | Data source missing from catalog | Discovery gap |
-| ME-079 | Approved PUBLIC brochure migrated with exact scope | Allowed public |
+| ME-078 | Data source absent from catalog | Discovery gap |
+| ME-079 | Approved PUBLIC brochure migrated within exact scope | Allowed public |
 | ME-080 | Publication version changes to include identity field | Re-review/block |
 | ME-081 | Data deleted then historical snapshot restored | Current ledger guard required |
-| ME-082 | Evidence timestamps out of order from clock skew | Source revision/time review |
-| ME-083 | Target change after verification | Refresh/recheck evidence |
-| ME-084 | Vendor deletes active but not logs/backups | Scoped disposition, pending copies |
-| ME-085 | Same record has two approved destinations | Lineage both, dedup properly |
-| ME-086 | One target version cannot be read due lack of permission | UNKNOWN not PASS |
-| ME-087 | Reclassification policy upgraded sensitivity post-load | Reconcile labels/access |
-| ME-088 | Data source expired during long migration | Re-evaluate eligibility |
-| ME-089 | Source metrics dashboard says 0 errors but reports missing | Coverage invalid |
-| ME-090 | Evidence readback passes but not security tests | Technical write ≠ academic QA |
+| ME-082 | Evidence timestamps out of order via clock skew | Source revision/time review |
+| ME-083 | Target mutated post-verification | Refresh/recheck evidence |
+| ME-084 | Vendor deletes active records, skips logs/backups | Scoped disposition, pending copies |
+| ME-085 | Same record has two approved destinations | Track lineage to both; dedup properly |
+| ME-086 | Target version unreadable due missing permissions | UNKNOWN not PASS |
+| ME-087 | Reclassification policy escalates sensitivity post-load | Reconcile labels/access |
+| ME-088 | Data source expires during prolonged migration | Re-evaluate eligibility |
+| ME-089 | Source dashboard reads 0 errors while reports vanish | Invalid coverage |
+| ME-090 | Evidence readback passes without security checks | Technical write ≠ academic QA |
 
 ### Test design
 
-- **Positive:** đúng schema/field projection, source revision, idempotent CDC, authorized paths, current tombstones.
-- **Negative:** wrong tenant, fake labels, unexpected fields, missing holds, stale payloads, public staging, unauthorized vendor.
-- **Fault injection:** collector IAM revoked, queue duplicates, partial commits, retry exhaustion, KMS restrictions.
-- **End-to-end:** extract→transform→load→verify→cutover→stabilize→cleanup.
-- **Governance:** approved population/exception, reviewer authority, evidence method, correct limitations.
+- **Positive:** accurate schemas/field projections, source revisions, idempotent CDC, authorized paths, current tombstones.
+- **Negative:** wrong tenants, spoofed labels, unexpected fields, missing holds, stale payloads, public staging, unauthorized vendors.
+- **Fault injection:** revoked collector IAM, duplicate queues, partial commits, exhausted retries, KMS constraints.
+- **End-to-end:** extract->transform->load->verify->cutover->stabilize->cleanup.
+- **Governance:** approved populations/exceptions, reviewer authorities, evidence methods, accurate limitations.
 
-Không mặc định 90 tests là đủ hết mọi tổ hợp. Đánh giá theo **risk, data categories, population, versions, flow paths và coverage**; ghi rõ combinations chưa kiểm.
+Never assume 90 tests cover every combination. Assess against **risk, data categories, populations, versions, flow paths, and coverage**, explicitly documenting untested combinations.
 
-## 47. Incident response khi migration làm lộ hoặc hồi sinh dữ liệu
+## 47. Incident response when migration leaks or resurrects data
 
-### Dấu hiệu
+### Warning signs
 
-- Public bucket/CDN chứa staging extract.
-- Raw restricted field bị gửi sang processor ngoài approved purpose.
-- Cross-tenant access sau schema migration.
-- Deleted subject được CDC replay sau cutover.
-- Target logs ghi secret từ legacy payload.
-- Wrong classification downgrade trên derived OCR/RAG.
-- Backup restore phục vụ snapshot cũ không qua ledger gate.
-- Retention reset làm dữ liệu tồn tại quá hạn.
-- Audit evidence bị giả, mất hoặc bất nhất.
-- Processor/subprocessor chuyển dữ liệu sang region không được duyệt.
+- Public bucket/CDN exposing staging extracts.
+- Raw restricted fields sent to an unapproved processor.
+- Cross-tenant access after schema migration.
+- Deleted subjects replayed by CDC post-cutover.
+- Target logs capturing secrets from legacy payloads.
+- Wrong classification downgrades across derived OCR/RAG.
+- Backup restores serving old snapshots without ledger gates.
+- Reset retention causing data to outlive limits.
+- Forged, missing, or inconsistent audit evidence.
+- Processors/subprocessors moving data into unapproved regions.
 
 ### Runbook
 
-1. **Contain** unsafe serving/egress/copy propagation bằng quyền được duyệt.
-2. Preserve minimal forensic evidence có integrity/access controls.
-3. Gắn incidentRef với migrationRun, source/target versions và timeline.
-4. Xác định classification, categories, subject/tenant scope và purpose.
-5. Tìm data-copy graph: staging, backup, CDC, logs, CI, AI, vendors.
-6. Đánh giá actual access/transfer vs potential config exposure, không suy khi thiếu logs.
-7. Review retention/legal hold và các nghĩa vụ theo luật/hợp đồng với privacy/legal.
-8. Fix transform/IAM/mapping/CDC event gating.
-9. Reprocess idempotently và kiểm không hồi sinh/hạ nhãn.
-10. Verify target-specific negative tests, old versions, vendor ACK/attestation.
-11. Decide cutover pause/rollback/forward fix theo approved gates.
-12. Lưu PENDING/UNKNOWN owners, không gọi mọi copy đã xóa.
-13. Cập nhật metrics/incident snapshot với correction provenance.
-14. Thêm synthetic regression tests, review root-cause và policy design.
-15. Handoff audit package gồm supported claims và limitations.
+1. **Contain** unsafe serving/egress/copy propagation under approved authority.
+2. Preserve minimal forensic evidence with integrity and access controls.
+3. Link incidentRef to migrationRun, source/target versions, and timelines.
+4. Identify classifications, categories, subject/tenant scopes, and purposes.
+5. Map the data-copy graph: staging, backups, CDC, logs, CI, AI, vendors.
+6. Assess actual access/transfers vs potential config exposure without guessing where logs are absent.
+7. Review retention/legal holds and statutory/contractual duties with privacy/legal.
+8. Fix transforms/IAM/mappings/CDC event gating.
+9. Reprocess idempotently and verify zero resurrection/downgrades.
+10. Verify target-specific negative tests, old versions, and vendor ACKs/attestations.
+11. Decide cutover pause/rollback/fix-forward per approved gates.
+12. Track PENDING/UNKNOWN owners instead of calling all copies erased.
+13. Update metrics/incident snapshots with correction provenance.
+14. Add synthetic regression tests; review root causes and policy design.
+15. Hand off an audit package detailing supported claims and limitations.
 
-**Không tạo bản copy production rộng hơn chỉ để điều tra**, đặc biệt khi việc đó có thể nhân thêm tài sản nhạy cảm.
+**Never spin up broader production copies just to investigate**, especially if doing so multiplies sensitive assets.
 
-## 48. Case study: migration data minimization và deletion safety
+## 48. Case study: migration data minimization and deletion safety
 
-### Kiến trúc giả lập
+### Simulated architecture
 
-Một nền tảng xác minh hồ sơ chuyển từ legacy monolith sang dịch vụ quản lý case, object storage, search/RAG và notification.
+A case-verification platform migrates from a legacy monolith to a case-management service, object storage, search/RAG, and notifications.
 
-- **A — Source legacy DB:** hồ sơ, profile, notes, raw documents.
+- **A — Source legacy DB:** dossiers, profiles, notes, raw documents.
 - **B — Source object storage:** identity images, old versions.
-- **C — Approved extract/staging:** read-only snapshot, restricted TTL.
-- **D — Transformation worker:** schema mapping, purpose projection, masking.
-- **E — Target PostgreSQL:** tenant-isolated case data.
+- **C — Approved extract/staging:** read-only snapshots, restricted TTL.
+- **D — Transformation worker:** schema mapping, purpose projections, masking.
+- **E — Target PostgreSQL:** tenant-isolated case records.
 - **F — Target object store:** versioned approved files.
 - **G — Kafka/CDC/DLQ:** delta updates/tombstones.
-- **H — Search/analytics/RAG:** derived data.
+- **H — Search/analytics/RAG:** derived datasets.
 - **I — Notification processor:** status-only outbound events.
 - **J — OCR processor/subprocessor:** approved identity processing.
 - **K — Logs/APM/CI:** restricted metadata only.
-- **L — Backup/DR:** snapshots và restore gate.
-- **M — Evidence/control registry:** manifest, validation, audit.
-- **N — Privacy/security/data owners:** cutover, exceptions, incident.
+- **L — Backup/DR:** snapshots and restore gates.
+- **M — Evidence/control registry:** manifests, validation, audits.
+- **N — Privacy/security/data owners:** cutover, exceptions, incidents.
 
-Mọi mã/khối dữ liệu trong ví dụ **đều là dữ liệu tổng hợp giả lập**.
+All IDs and data blocks in this scenario are **simulated synthetic data**.
 
-### 48.1. Policy và expected population
+### 48.1. Policy and expected population
 
-Nguồn A có **120.000 records** tại consistent snapshot. Các tập:
+Source A holds **120,000 records** at a consistent snapshot. Subsets:
 
-- **5.000** records expired/no longer needed → excluded.
-- **2.000** records deleted bằng authoritative tombstone → excluded.
-- **3.000** duplicate records của cùng entities sau kiểm tenant/purpose, được gộp thành **1.500** target entities.
-- Ba tập không giao nhau.
-- Các records còn lại phải chuyển theo approved field projection.
+- **5,000** records expired/no longer needed -> excluded.
+- **2,000** records deleted by authoritative tombstones -> excluded.
+- **3,000** duplicate records of identical entities post tenant/purpose validation, merged into **1,500** target entities.
+- All three sets are mutually disjoint.
+- Remaining records must migrate under the approved field projection.
 
 Expected:
 
@@ -2108,7 +2108,7 @@ Expected:
 
 ### 48.2. Observed load
 
-Worker trả:
+The worker reports:
 
 ```text
 source_rows_seen:               120000
@@ -2121,270 +2121,270 @@ target_entities_loaded:        111500
 job_status:                   SUCCESS
 ```
 
-**Count parity = PASS**, nhưng chưa cho phép cutover.
+**Count parity = PASS**, yet cutover remains blocked.
 
 ### 48.3. Negative reconciliation findings
 
-Đợt kiểm trong phạm vi đã duyệt phát hiện:
+Verification within the approved scope uncovered:
 
-- 4 records sai tenantRef (cross-tenant mapping bug).
-- 2 records target có classification `INTERNAL` trong khi source `RESTRICTED`.
-- 3 old CDC revisions sau tombstone không được guard, một synthetic test record tái xuất.
-- 1 legacy identity field không thuộc purpose được giữ lại trong target exporter.
-- 1 APM error path lưu raw synthetic token.
-- 1 public staging object version đang anonymous readable.
-- 1 processor subscription cũ vẫn nhận full payload.
-- Immutable backup source còn theo retention hợp lệ, nhưng restore gate chưa verified.
+- 4 records with wrong tenantRef (cross-tenant mapping bug).
+- 2 target records labeled `INTERNAL` despite `RESTRICTED` at source.
+- 3 old CDC revisions post-tombstone lacked guards; one synthetic test record reappeared.
+- 1 out-of-purpose legacy identity field retained in target exporter.
+- 1 APM error path logging raw synthetic tokens.
+- 1 public staging object version remaining anonymously readable.
+- 1 legacy processor subscription still receiving full payloads.
+- Source immutable backups remain under valid retention, yet the restore gate stays unverified.
 - 2 missing subprocessor copy attestations.
-- Negative tests của phần còn lại chỉ trong selected tenants/path/version.
+- Remaining negative tests ran only across selected tenants/paths/versions.
 
 ### 48.4. Assertion-level report
 
-| Gate | Result | Điều kiện còn thiếu |
+| Gate | Result | Outstanding condition |
 | --- | --- | --- |
-| Approved source snapshot | PASS | Correct consistent snapshot and cutoff |
-| Expected count | PASS | 111.500 expected/observed |
+| Approved source snapshot | PASS | Accurate consistent snapshot and cutoff |
+| Expected count | PASS | 111,500 expected/observed |
 | Keyed/tenant reconciliation | FAIL | 4 wrong tenant mappings |
 | Classification inheritance | FAIL | 2 unauthorized downgrades |
 | Deletion/replay safety | FAIL | Stale CDC resurrects synthetic data |
 | Field-to-purpose minimization | FAIL | Legacy identity field in exporter |
 | Log minimization | FAIL | Raw synthetic marker in APM |
 | Staging public exposure | FAIL | One publicly readable version |
-| Processor egress | FAIL | Legacy subscription full payload |
-| Backup restore gate | PENDING | Isolated test not completed |
+| Processor egress | FAIL | Legacy subscription receiving full payload |
+| Backup restore gate | PENDING | Isolated test incomplete |
 | Vendor/subprocessor copies | UNKNOWN | Two attestations missing |
-| Evidence retention/access | PENDING | Need review of staging/vault expiry |
+| Evidence retention/access | PENDING | Needs staging/vault expiry review |
 | Cutover sign-off | NOT_APPROVED | Hard stops unresolved |
 
 ### 48.5. Remediation plan
 
-1. Fix tenant mapping và kiểm **all affected keyed population**, không chỉ 4 findings.
-2. Reconcile authoritative label/current policy, enforce no client downgrade.
-3. Implement tombstone/source revision guard trước consumer/restore serving.
-4. Remove unapproved identity field from exporter và verify at sink.
-5. Turn off raw APM capture, inspect relevant log copies, retest.
-6. Block public staging path + old version/CDN checks.
-7. Remove legacy processor subscription, verify routing/purpose/recipient.
-8. Test isolated backup restore gate, current hold/deletion/reclassification.
-9. Request scoped subprocessor evidence, report UNKNOWN until resolved.
-10. Update manifests, rerun full impacted suite, obtain owner approvals.
-11. Verify temporary data cleanup and post-cutover monitoring.
-12. Only then consider cutover decision; report residual risk objectively.
+1. Fix tenant mappings and verify **the full affected keyed population**, not just the 4 findings.
+2. Reconcile authoritative labels/current policies; block client downgrades.
+3. Enforce tombstone/source-revision guards prior to consumer/restore serving.
+4. Strip the unapproved identity field from the exporter and verify at sinks.
+5. Disable raw APM capture, inspect impacted log copies, and retest.
+6. Block the public staging path plus audit old versions/CDNs.
+7. Remove the legacy processor subscription and verify routing/purposes/recipients.
+8. Test the isolated backup restore gate against current holds/deletions/reclassifications.
+9. Request scoped subprocessor evidence; report UNKNOWN until resolved.
+10. Update manifests, re-run full impacted suites, and secure owner approvals.
+11. Verify temporary copy cleanup and post-cutover monitoring.
+12. Only then weigh the cutover decision, reporting residual risk objectively.
 
-### 48.6. Correct conclusion
+### 48.6. Accurate conclusion
 
-> **Migration data count meets approved cardinality, but cutover acceptance fails security/privacy and deletion/lineage gates.** Các findings về cross-tenant, classification, tombstone, minimization và public staging phải được xử lý, kiểm lại với evidence trước khi chuyển traffic. Backup/processor gaps vẫn PENDING/UNKNOWN. Không có cơ sở công bố “migration complete and all old copies erased”.
+> **Migration data counts match approved cardinality, yet cutover acceptance fails security/privacy and deletion/lineage gates.** Findings across cross-tenant mapping, classification, tombstones, minimization, and public staging must be remediated and re-verified with evidence prior to switching traffic. Backup/processor gaps remain PENDING/UNKNOWN. No basis exists to announce "migration complete and all old copies erased".
 
-### 48.7. Thực hành cho người học
+### 48.7. Learner exercises
 
-1. Tính expected target count, giải thích giả định không giao nhau.
-2. Viết field-to-purpose mapping cho notification projection.
-3. Xác định **critical hard stops** bất kể row parity.
-4. Viết SQL tìm missing/unexpected/cross-tenant target keys.
-5. Thiết kế synthetic fake identity fixtures (không production dump).
-6. Viết Python tests for label weakening và stale source revision.
-7. Định nghĩa allowed exclusions và chứng cứ của 5.000 expired records.
-8. Chứng minh 2.000 deleted records không được migrate/restore.
-9. Vẽ CDC watermarks và event ordering for tombstones.
-10. Lập object version/backup/CDN evidence target manifest.
-11. Ghi sai lệch về retention/classification không bị che bởi count parity.
-12. Thiết kế log-no-raw test từ source đến APM/processor sink.
-13. Thiết kế vendor account/region/subprocessor verification.
-14. Viết gate report PASS/FAIL/PENDING/UNKNOWN.
-15. Đề xuất risk owner và remediation expiry for each finding.
-16. Xác định cách rollback mà không revive deleted records.
-17. Chuẩn bị audit package với privacy-safe evidence refs.
-18. Thiết kế post-cutover drift/reopen monitoring.
-19. Chọn kiểm lại full affected population vs sampling khi có sai tenant.
-20. Trình bày conclusion không gọi technical write/readback là academic QA.
+1. Compute the expected target count and explain the disjointness assumption.
+2. Author field-to-purpose mappings for the notification projection.
+3. Identify **critical hard stops** independent of row parity.
+4. Write SQL locating missing/unexpected/cross-tenant target keys.
+5. Design synthetic fake identity fixtures (zero production dumps).
+6. Write Python tests catching label weakening and stale source revisions.
+7. Define allowable exclusions and evidence for the 5,000 expired records.
+8. Prove the 2,000 deleted records are neither migrated nor restored.
+9. Diagram CDC watermarks and event ordering around tombstones.
+10. Build an object-version/backup/CDN target evidence manifest.
+11. Document retention/classification discrepancies unmasked by count parity.
+12. Design end-to-end log-no-raw tests from source to APM/processor sinks.
+13. Design vendor account/region/subprocessor verification.
+14. Produce a PASS/FAIL/PENDING/UNKNOWN gate report.
+15. Propose risk owners and remediation due dates per finding.
+16. Define rollback guards preventing resurrecting deleted records.
+17. Prepare an audit package using privacy-safe evidence refs.
+18. Design post-cutover drift/reopen monitoring.
+19. Justify full affected-population rechecks vs sampling when tenants mis-map.
+20. Formulate conclusions without confusing technical write/readback with academic QA.
 
-## 49. Checklist triển khai và nghiệm thu
+## 49. Implementation and acceptance checklist
 
-### Trước migration
+### Before migration
 
-- [ ] Có business purpose/data owner và signed migration scope.
-- [ ] Source inventory/processing activity/tenant boundaries đầy đủ trong phạm vi.
-- [ ] Source snapshot/CDC cutoff chính xác, source revision/version rõ.
-- [ ] Source-to-target schema/field mapping và exclusion reason approved.
-- [ ] Classification/taxonomy compatibility và downgrade review.
-- [ ] Retention/hold/deletion ledger, tombstone protocol defined.
-- [ ] Secure transfer, staging, region, KMS, processor allowlist.
-- [ ] Synthetic fixture catalogs, negative tests, QA permission controls.
-- [ ] Cutover/rollback gates, owners, hard stops and communication plan.
-- [ ] Evidence registry/vault access/retention được duyệt.
+- [ ] Business purposes/data owners and signed migration scope established.
+- [ ] Source inventories/processing activities/tenant boundaries complete within scope.
+- [ ] Source snapshots/CDC cutoffs accurate; source revisions/versions clear.
+- [ ] Source-to-target schemas/field mappings and exclusion reasons approved.
+- [ ] Classification/taxonomy compatibility and downgrade reviews completed.
+- [ ] Retention/hold/deletion ledgers and tombstone protocols defined.
+- [ ] Secure transfers, staging, regions, KMS, and processor allowlists set.
+- [ ] Synthetic fixture catalogs, negative tests, and QA permissions enforced.
+- [ ] Cutover/rollback gates, owners, hard stops, and communication plans ready.
+- [ ] Evidence registry/vault access and retention approved.
 
-### Trong migration
+### During migration
 
-- [ ] Extract read scopes chỉ approved fields/assets.
-- [ ] Record events, source revisions, watermarks, transform and target commit.
-- [ ] Keyed/semantic/tenant reconciliation, not only counts.
-- [ ] No-raw logs/error handling and temp copy controls.
-- [ ] Dedup/idempotency, out-of-order/late event handling.
-- [ ] Classification/purpose/deletion and hold invariants.
-- [ ] Processor/region/tenant access and negative tests.
-- [ ] Fail/unknown data không tự được phục vụ.
-- [ ] Exceptions có owner/evidence, không bị bỏ khỏi denominator.
+- [ ] Extract reads scoped strictly to approved fields/assets.
+- [ ] Events, source revisions, watermarks, transforms, and target commits recorded.
+- [ ] Keyed/semantic/tenant reconciliation running beyond counts alone.
+- [ ] No-raw logs/error handling and temp-copy controls active.
+- [ ] Dedup/idempotency and out-of-order/late-event handling enforced.
+- [ ] Classification/purpose/deletion and hold invariants maintained.
+- [ ] Processor/region/tenant access and negative tests executed.
+- [ ] Failed/unknown data prevented from self-serving.
+- [ ] Exceptions carry owners/evidence without dropping from denominators.
 
-### Sau migration
+### After migration
 
-- [ ] Current/source deletion/retention/hold ledger applied at serving.
-- [ ] Cutover sign-off gắn exact test/baseline/target versions.
-- [ ] Post-cutover CDC/dual-write/backfill reconciliation.
-- [ ] Read access/tenant/caches/search/AI/processor correctness.
-- [ ] Staging/DLQ/CI/temp exports purge target verification.
-- [ ] Old source access/credential/decommission decisions.
-- [ ] Backups/restore gate/immutable expiry/holds recorded.
-- [ ] Processor and subprocessor evidence scope reconciled.
+- [ ] Current/source deletion/retention/hold ledgers enforced at serving.
+- [ ] Cutover sign-offs bound to exact test/baseline/target versions.
+- [ ] Post-cutover CDC/dual-write/backfill reconciliations active.
+- [ ] Read permissions/tenants/caches/search/AI/processors verified accurate.
+- [ ] Staging/DLQ/CI/temp-export purges verified per target.
+- [ ] Legacy source access/credentials/decommission decisions resolved.
+- [ ] Backups/restore gates/immutable expiries/holds recorded.
+- [ ] Processor and subprocessor evidence scopes reconciled.
 - [ ] Evidence artifact retention/copy access restricted.
-- [ ] Findings and residual PENDING/UNKNOWN tracked to closure.
+- [ ] Findings and residual PENDING/UNKNOWN items tracked to closure.
 
-## 50. Những sai lầm migration evidence phổ biến
+## 50. Common migration evidence mistakes
 
-1. **100% rows loaded = migration complete**, bỏ semantic/security.
-2. **Không có snapshot/LSN cutoff**, so dữ liệu hai thời điểm.
-3. **Nguồn chưa inventory đủ**, missing assets bị gọi nonexistent.
-4. **Chỉ dùng COUNT(*)**, bỏ wrong keys.
-5. **Same row count nên business data chính xác**, có thể bù thiếu/thừa.
-6. **Quên tenantRef trong join/dedup**, cross-tenant collisions.
-7. **Dùng checksum raw trên transformed target**, so sai mục tiêu.
-8. **Hash match = compliance**, thiếu scope/permission.
-9. **Không kiểm Decimal/Unicode/timezone/NULL**, semantic drift.
-10. **Không lập relation checks**, foreign keys hỏng.
-11. **Migrate full entity rồi minimize sau**, tạo bản sao thừa.
-12. **Coi masked field là anonymous**, còn stable linkability.
-13. **Không test nested/metadata/free text**, PII lọt qua.
-14. **Coi target supports field là được phép chuyển**, thiếu purpose.
-15. **Không gắn classification với source revision**, stale labels.
-16. **Default PUBLIC khi unknown**, unauthorized disclosure.
-17. **Coi transform hạ nhãn tự động hợp lệ**, thiếu authority.
-18. **Chỉ kiểm source permissions**, bỏ target IAM.
-19. **Có TLS là đủ bảo mật**, bỏ identity/region/recipient.
-20. **Target encrypted nên all users read không sao**, nhầm.
-21. **Không tách processor/vendor copies**, mù scope.
-22. **Vendor ACK là target verified**, overclaim.
-23. **Không xét subprocessor logs/backups**, shadow copies.
-24. **Không xét public CDN/object versions**, old paths.
-25. **Staging TTL configured = files purged**, thiếu verification.
-26. **Logs giữ raw request/error trong migration**, secondary leak.
-27. **Dùng production docs làm fixtures**, vi phạm test minimization.
-28. **Không kiểm CI artifacts/DLQ**, copies tồn tại lâu.
-29. **Chỉ đọc CDC offset, không applied watermark**, catch-up giả.
-30. **Out-of-order event override tombstone**, dữ liệu sống lại.
-31. **Không dedup retries**, duplicate target writes.
-32. **Dual-write assumed atomic**, sai khi partial failure.
-33. **Source delete marker = mọi versions xóa**, sai.
-34. **Reset retention dựa loadAt**, kéo dài thời gian lưu.
-35. **Giữ hold bằng boolean không authority**, governance thiếu.
-36. **Xóa held records để đạt 0 copies**, sai preservation.
-37. **Không test restore gate**, snapshot cũ phục vụ lại.
-38. **AI/RAG chunk không xem là copy có lineage**, deletion leak.
-39. **Xóa vector index = model unlearned**, unsupported.
-40. **Không review provider training/config/region**, risk.
-41. **Báo cutover PASS khi hard stop fail**, aggregate score che nguy hiểm.
-42. **Rollback chỉ chú trọng availability**, tái mở rights cũ.
-43. **Không pin source/target/policy versions tại sign-off**, khó audit.
-44. **Không có correction history**, evidence stale/overwritten.
-45. **Không kiểm reviewer authorization**, forged PASS.
-46. **Dùng raw URLs/tokens trong evidence registry**, lộ data.
-47. **Không phân biệt execution vs target verification**, receipt giả hoàn tất.
-48. **Không report UNKNOWN**, dashboard green giả.
-49. **Chỉ sample successful batches**, selection bias.
-50. **Scan mất quyền nhưng count 0**, false assurance.
-51. **Old source credentials còn active sau cutover**, mở attack path.
-52. **Old source backup còn nhưng claim all erased**, sai scope.
-53. **Một synthetic canary pass ⇒ all production paths safe**, overclaim.
-54. **No test of reclassification after migration**, labels stale.
-55. **Dùng một rate cho requests/assets/copies/jobs**, unit mismatch.
-56. **Không có owner cho remediation/decommission**, backlog treo.
-57. **Coi cutover complete là decommission complete**, nhầm scope.
-58. **Không có post-cutover monitoring**, regression bị bỏ qua.
-59. **Sửa metric bằng cách loại records sai**, che findings.
-60. **Nói readback Markdown là QA/hệ đã deploy**, nhầm quy trình.
+1. **100% rows loaded = migration complete**, ignoring semantics/security.
+2. **No snapshot/LSN cutoffs**, comparing two different points in time.
+3. **Incomplete source inventory**, calling missed assets nonexistent.
+4. **Using COUNT(*) only**, missing faulty keys.
+5. **Equal row counts mean business accuracy**, masking compensating missing/extra rows.
+6. **Omitting tenantRef in joins/dedups**, triggering cross-tenant collisions.
+7. **Checking raw checksums on transformed targets**, testing the wrong thing.
+8. **Hash match = compliance**, overlooking scope/permissions.
+9. **Skipping Decimal/Unicode/timezone/NULL checks**, hiding semantic drift.
+10. **Skipping relation checks**, breaking foreign keys.
+11. **Migrating full entities then minimizing later**, spawning unnecessary copies.
+12. **Treating masked fields as anonymous**, ignoring stable linkability.
+13. **Skipping nested/metadata/free-text tests**, leaking PII.
+14. **Assuming target supporting a field authorizes copying it**, ignoring purpose.
+15. **Detaching classifications from source revisions**, leaving stale labels.
+16. **Defaulting UNKNOWN to PUBLIC**, causing unauthorized disclosure.
+17. **Assuming transforms auto-downgrade sensitivity legitimately**, lacking authority.
+18. **Verifying source permissions only**, neglecting target IAM.
+19. **Assuming TLS equals full security**, neglecting identities/regions/recipients.
+20. **Assuming encrypted target lets all users read safely**, flawed assumption.
+21. **Failing to track processor/vendor copies**, leaving blind scopes.
+22. **Treating vendor ACK as verified target completion**, overclaiming.
+23. **Ignoring subprocessor logs/backups**, missing shadow copies.
+24. **Ignoring public CDNs/object versions**, leaving legacy paths exposed.
+25. **Assuming configured staging TTL means files purged**, lacking verification.
+26. **Logs holding raw requests/errors during migration**, creating secondary leaks.
+27. **Using production docs as test fixtures**, breaking test minimization.
+28. **Overlooking CI artifacts/DLQs**, letting copies linger long-term.
+29. **Reading CDC offsets instead of applied watermarks**, faking catch-up.
+30. **Out-of-order events overriding tombstones**, resurrecting deleted data.
+31. **Not deduplicating retries**, producing duplicate target writes.
+32. **Assuming dual-writes are atomic**, breaking under partial failures.
+33. **Assuming object delete markers purge all versions**, false.
+34. **Resetting retention based on loadAt**, extending retention unlawfully.
+35. **Tracking holds via authority-free booleans**, lacking governance.
+36. **Deleting held records to achieve 0 copies**, breaking preservation.
+37. **Skipping restore gate testing**, letting old snapshots serve stale data.
+38. **Not treating AI/RAG chunks as lineage copies**, leaking deleted records.
+39. **Claiming vector index delete equals model unlearning**, unsupported.
+40. **Skipping checks on provider training/config/region settings**, inviting risk.
+41. **Passing cutover while hard stops fail**, hiding danger inside aggregate scores.
+42. **Focusing rollbacks solely on availability**, reopening legacy rights.
+43. **Failing to pin source/target/policy versions at sign-off**, breaking audits.
+44. **Lacking correction histories**, overwriting stale evidence silently.
+45. **Skipping reviewer authorization checks**, allowing forged PASS statuses.
+46. **Storing raw URLs/tokens in evidence registries**, leaking credentials.
+47. **Confusing execution with target verification**, mistaking receipts for completion.
+48. **Hiding UNKNOWNs**, generating fake green dashboards.
+49. **Sampling only successful batches**, introducing selection bias.
+50. **Collector losing permissions and emitting 0 errors**, creating false assurance.
+51. **Old source credentials staying active post-cutover**, leaving open attack paths.
+52. **Old source backups persisting while claiming all erased**, overstating scope.
+53. **One synthetic canary passing => all production paths safe**, overclaiming.
+54. **Not testing post-migration reclassification**, keeping stale labels.
+55. **Mixing requests/assets/copies/jobs into one rate**, mismatching units.
+56. **Leaving remediation/decommission unowned**, stalling backlogs.
+57. **Equating cutover complete with decommission complete**, conflating scopes.
+58. **Omitting post-cutover monitoring**, missing regressions.
+59. **Tampering with metrics by dropping failing records**, concealing findings.
+60. **Calling Markdown readback QA or a deployed live system**, confusing processes.
 
-## 51. Câu hỏi tự kiểm tra
+## 51. Self-check questions
 
-1. Migration evidence có cần chứng minh đúng dữ liệu và quyền, không chỉ job status?
-2. `COUNT(source)=COUNT(target)` có tự bảo đảm đúng keys và tenants không?
-3. Một migration minimization hợp lệ có thể giảm số fields/rows không?
-4. Cần cùng snapshot/cutoff khi so source và target không?
-5. Hash match có tự chứng minh business semantics và privacy không?
-6. Nhãn nguồn RESTRICTED có được mặc định đổi INTERNAL nếu detector không thấy PII không?
-7. Chuyển data vào staging có tự được phép giữ lâu hơn retention không?
-8. Source-to-target lineage cần version/transform/sourceRef không?
-9. CDC read offset có đủ chứng minh events đã apply thành công không?
-10. Event duplicate có nên được xử lý idempotently không?
-11. Source tombstone mới có nên thắng stale event không?
-12. Legal hold hợp lệ có nên được xử lý theo restricted scope không?
-13. LoadAt có nên mặc định restart retention clock không?
-14. Row-level security/tenant authz ở target có cần negative tests không?
-15. TLS transport có tự thay access policy/purpose không?
-16. Object current delete marker có tự purge all versions không?
-17. Vendor `202 Accepted` có tự chứng minh migration/data deletion complete không?
-18. Processor attestation cần product/account/region/scope limitations không?
-19. RAG index có thể giữ derived copies và source classification không?
-20. AI model file deletion có tự chứng minh model unlearning không?
-21. Một source deleted trong snapshot được phục vụ ở target có thể là FAIL không?
-22. Backup restore có cần kiểm current deletion/hold/classification ledger không?
-23. Public staging bucket chứa raw data có thể hard stop cutover không?
-24. Raw production data có nên copy vào QA chỉ để dry-run không?
-25. Evidence registry nên dùng opaque refs, không raw signed URLs không?
-26. Một audit evidence PASS trong test scope có chứng minh mọi historical prod copies safe không?
-27. Cutover gate cần gắn approval/evidence/source-target revision không?
-28. Rollback có thể làm hồi sinh data hoặc mở quyền cũ không?
-29. Decommission source và hoàn tất cutover có nhất thiết cùng thời điểm không?
-30. Missing processor/subprocessor evidence có nên tự trở thành PASS không?
-31. Một target value mismatch có thể xảy ra khi counts bằng nhau không?
-32. Chỉ báo một tỷ lệ overall 99% có thể che critical tenant failure không?
-33. Sampling population và source coverage có cần minh bạch không?
-34. CI synthetic canary có thể thay dữ liệu người thật trong nhiều negative tests không?
-35. Markdown readback kỹ thuật có tự là Content QA chuyên môn không?
+1. Does migration evidence need to prove accurate data and permissions, not merely job status?
+2. Does `COUNT(source)=COUNT(target)` automatically guarantee right keys and tenants?
+3. Can a valid minimization migration legitimately reduce fields or rows?
+4. Do you need an aligned snapshot/cutoff when comparing source and target?
+5. Do matching hashes automatically prove business semantics and privacy?
+6. Should a RESTRICTED source label default to INTERNAL if detectors spot no PII?
+7. Does moving data into staging automatically allow keeping it past retention?
+8. Does source-to-target lineage need versions/transforms/sourceRefs?
+9. Is a CDC read offset sufficient proof that events applied successfully?
+10. Should duplicate events be handled idempotently?
+11. Should a newer source tombstone override a stale event?
+12. Should valid legal holds be handled within a restricted scope?
+13. Should loadAt restart retention clocks by default?
+14. Do target row-level security/tenant authorization controls require negative tests?
+15. Does TLS transport replace access policies and purpose limits?
+16. Does an object's current delete marker purge all historical versions?
+17. Does a vendor `202 Accepted` automatically prove migration/data deletion completed?
+18. Do processor attestations need product/account/region/scope limitations?
+19. Can RAG indexes retain derived copies and source classifications?
+20. Does deleting AI model input files prove model unlearning?
+21. Can serving a record deleted in a source snapshot at target count as FAIL?
+22. Must backup restores check the current deletion/hold/classification ledger?
+23. Can a public staging bucket holding raw data hard-stop cutover?
+24. Should raw production data be copied into QA merely for dry runs?
+25. Should evidence registries store opaque refs rather than raw signed URLs?
+26. Does an audit evidence PASS in a test scope prove all historical prod copies are safe?
+27. Do cutover gates need to bind approvals/evidence/source-target revisions?
+28. Can rollbacks resurrect data or reopen legacy permissions?
+29. Must source decommission and cutover completion occur simultaneously?
+30. Should missing processor/subprocessor evidence automatically turn into PASS?
+31. Can a target value mismatch occur even when row counts match?
+32. Can reporting a single 99% overall score conceal a critical tenant failure?
+33. Do sampling populations and source coverages require transparency?
+34. Can CI synthetic canaries replace real customer records in many negative tests?
+35. Does technical Markdown readback constitute specialized Content QA on its own?
 
-**Đáp án:** Câu **1, 3, 4, 8, 10–12, 14, 18, 19, 21–23, 25, 27, 28, 31–34** là **có**. Các câu **2, 5–7, 9, 13, 15–17, 20, 24, 26, 29, 30, 35** là **không**.
+**Answers:** Items **1, 3, 4, 8, 10–12, 14, 18, 19, 21–23, 25, 27, 28, 31–34** are **yes**. Items **2, 5–7, 9, 13, 15–17, 20, 24, 26, 29, 30, 35** are **no**.
 
-Ở câu 29, cutover có thể xong trong khi decommission nguồn/backup vẫn PENDING có kiểm soát. Ở câu 23, public staging chứa restricted data là critical risk cần contain; mức gate cụ thể do chính sách được duyệt quy định. Ở câu 33, transparency không chỉ là lấy mẫu bao nhiêu mà còn là **đã bao phủ hệ thống nào và bỏ sót gì**.
+For question 29, cutover can finish while controlled source/backup decommission remains PENDING. For question 23, public staging containing restricted data poses a critical risk requiring containment; exact gate levels depend on approved policy. For question 33, transparency covers not only sample size but also **which systems were covered and what was missed**.
 
-## 52. Thuật ngữ và ghi nhớ
+## 52. Glossary and takeaways
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Migration evidence** | Bằng chứng kiểm các quyết định, xử lý và outcome của chuyển dữ liệu |
-| **Migration manifest** | Phạm vi/versions/targets/permissions được phê duyệt |
-| **Source baseline** | Snapshot/watermark nhất quán tại mốc nguồn |
-| **Source revision** | Version có thẩm quyền của asset |
-| **Lineage** | Quan hệ source→transform→target→derived copies |
-| **Projection** | Chỉ chọn approved fields cần cho mục đích |
-| **Reconciliation** | Đối soát expected vs observed keys/values/semantics |
-| **Cardinality** | Số đơn vị expected, thay đổi hợp lệ sau split/merge |
-| **CDC** | Change Data Capture cho updates phát sinh trong migration |
-| **Applied watermark** | Vị trí event đã thật sự apply/commit và xác minh |
-| **Dual-write** | Ghi đồng thời source/target, cần kiểm partial failure |
-| **Idempotency** | Retry không tạo thêm tác động không mong muốn |
-| **Tombstone** | Quyết định/marker xóa có revision chống resurrection |
-| **Legal hold** | Nghĩa vụ giữ có thẩm quyền/phạm vi, access bị giới hạn |
-| **Cutover gate** | Bộ điều kiện trước chuyển traffic |
-| **Rollback gate** | Điều kiện an toàn khi trở lại target trước |
-| **Decommission evidence** | Bằng chứng khóa/thu hồi/dọn nguồn và copies cũ |
-| **Target verification** | Kiểm chính xác trạng thái một target/path |
-| **Synthetic canary** | Dữ liệu giả để kiểm transformation và security |
-| **Evidence vault** | Nơi lưu artifacts theo phân quyền và retention |
-| **Evidence package** | Bộ assertions, refs, methods, findings và limitations |
-| **UNKNOWN/PENDING** | Thiếu kiểm chứng/đang xử lý; không là PASS |
+| **Migration evidence** | Verifiable proof of decisions, processing, and outcomes of moving data |
+| **Migration manifest** | Approved scope/versions/targets/permissions |
+| **Source baseline** | Consistent snapshot/watermark anchored at source |
+| **Source revision** | Authoritative asset version |
+| **Lineage** | Relationships spanning source->transform->target->derived copies |
+| **Projection** | Selecting strictly approved fields needed for purpose |
+| **Reconciliation** | Comparing expected vs observed keys/values/semantics |
+| **Cardinality** | Expected unit counts, legitimately altered by splits/merges |
+| **CDC** | Change Data Capture for updates occurring during migration |
+| **Applied watermark** | Event position truly applied/committed and verified |
+| **Dual-write** | Writing concurrently to source/target; requires partial-failure checks |
+| **Idempotency** | Retries cause zero unwanted extra mutations |
+| **Tombstone** | Revisioned deletion decision/marker preventing resurrection |
+| **Legal hold** | Authorized/scoped preservation obligation with restricted access |
+| **Cutover gate** | Conditions enforced prior to switching traffic |
+| **Rollback gate** | Safety conditions enforced when reverting to an earlier target |
+| **Decommission evidence** | Proof of locking/revoking/disposing old sources and copies |
+| **Target verification** | Confirming exact state of a target/path |
+| **Synthetic canary** | Fake data testing transforms and security controls |
+| **Evidence vault** | Access- and retention-governed artifact store |
+| **Evidence package** | Complete set of assertions, refs, methods, findings, and limitations |
+| **UNKNOWN/PENDING** | Missing verification or still processing; never equals PASS |
 
-### Checklist cuối
+### Final checklist
 
-- [ ] Chọn đúng migration unit, purpose, scope và approved target fields.
-- [ ] Source snapshot/cutoff, CDC positions và source revisions rõ.
-- [ ] Có transforms/lineage và expected cardinality có giải thích.
-- [ ] So sánh keyed values, semantics, classifications, tenant identities.
-- [ ] Negative tests cho forbidden fields, access, external processor và logs.
-- [ ] Retention, deletion, hold và replay/restore gates được áp.
-- [ ] Không copy production data vào QA ngoài thẩm quyền.
-- [ ] Staging/CI/DLQ/CDN/old versions có inventory và cleanup evidence.
-- [ ] Provider/subprocessor/region/backup assumptions đúng scope.
-- [ ] Cutover/rollback có hard stops, reviewer và evidence bundle.
-- [ ] Source decommission tách với target cutover và có owner.
-- [ ] Audit evidence chỉ giữ metadata cần thiết và unknown coverage minh bạch.
+- [ ] Chosen accurate migration unit, purpose, scope, and approved target fields.
+- [ ] Source snapshots/cutoffs, CDC positions, and source revisions explicit.
+- [ ] Transforms/lineage and expected cardinalities explained.
+- [ ] Keyed values, semantics, classifications, and tenant identities compared.
+- [ ] Negative tests cover forbidden fields, access, external processors, and logs.
+- [ ] Retention, deletion, holds, and replay/restore gates enforced.
+- [ ] Zero production data copied into QA without proper authority.
+- [ ] Staging/CI/DLQs/CDNs/old versions hold inventories and cleanup evidence.
+- [ ] Provider/subprocessor/region/backup assumptions properly scoped.
+- [ ] Cutover/rollback enforce hard stops, reviewers, and evidence bundles.
+- [ ] Source decommission tracked separately from target cutover with owners.
+- [ ] Audit evidence retains strictly needed metadata with transparent unknown coverage.
 
-### Ghi nhớ
+### Remember
 
-**Migration evidence không chỉ trả lời “đã copy được bao nhiêu?” mà trả lời “đã chuyển đúng những gì được phép, theo phiên bản và mục đích nào, có đối soát đầy đủ và có kiểm soát mọi bản sao/phơi lộ hay chưa?”.** Bắt đầu từ **approved source/target population, classification, field-to-purpose mapping, retention/hold/deletion ledger**, lấy consistent snapshot/watermark và ghi **sourceRevision → transform → targetRevision → derived copies**. Kiểm **counts đúng theo expected transformations**, đồng thời đối soát **keys, tenant, values, schema, classification, forbidden fields, access và business meaning**. Với migration online, kiểm **CDC applied watermark, dual-write drift, retries, DLQ, idempotency và tombstone anti-resurrection**. Bảo vệ transfer/staging/log/CI/vendors/AI/backups bằng minimization, access, encryption, no-raw telemetry, expiry và copy inventory; không dùng production PII làm test fixture. **Cutover chỉ PASS khi hard gates đạt với evidence và owner**, rollback phải qua current deletion/hold/access policy, còn decommission nguồn là một nghĩa vụ riêng. Mọi bằng chứng cần provenance, method, period/version, confidence, reviewer, integrity khi phù hợp và **PENDING/UNKNOWN** cho những paths chưa kiểm. Một báo cáo có count parity đẹp nhưng sai tenant, hạ nhãn hoặc hồi sinh dữ liệu đã xóa **không phải một migration thành công về an toàn dữ liệu**.
+**Migration evidence does not merely answer "how much copied?"—it answers "did we move the right authorized data under which versions and purposes, reconcile it thoroughly, and govern all copies and exposures?".** Start from **approved source/target populations, classifications, field-to-purpose mappings, and retention/hold/deletion ledgers**, capture consistent snapshots/watermarks, and track **sourceRevision -> transform -> targetRevision -> derived copies**. Verify **counts matching expected transformations** alongside reconciling **keys, tenants, values, schemas, classifications, forbidden fields, permissions, and business meanings**. For online migrations, verify **CDC applied watermarks, dual-write drift, retries, DLQs, idempotency, and tombstone anti-resurrection**. Protect transfers, staging, logs, CI, vendors, AI, and backups via minimization, access controls, encryption, no-raw telemetry, expiries, and copy inventories—never using production PII as test fixtures. **Cutover PASSES only when hard gates succeed with evidence and owners**, rollbacks pass through current deletion/hold/access policies, and source decommission stays an independent obligation. Every piece of evidence needs provenance, method, period/version, confidence, reviewer, integrity where applicable, and **PENDING/UNKNOWN** for uninspected paths. A report boasting pretty count parity while breaking tenant isolation, downgrading labels, or resurrecting deleted data **is never a data-protection migration success**.

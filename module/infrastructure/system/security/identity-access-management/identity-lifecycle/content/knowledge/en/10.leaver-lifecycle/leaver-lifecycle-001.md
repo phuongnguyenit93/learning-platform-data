@@ -1,201 +1,201 @@
-# Leaver là gì trong quản lý vòng đời danh tính IAM?
+# What Is a Leaver in IAM Identity Lifecycle Management?
 
-Trong quản lý danh tính và truy cập (*Identity and Access Management* — **IAM**), **Leaver** là giai đoạn một người hoặc danh tính không còn đủ điều kiện tiếp tục sử dụng các quyền truy cập đã được cấp do quan hệ làm việc, hợp đồng, nhiệm vụ hoặc tư cách tham gia tổ chức kết thúc. Leaver là chữ **L** trong mô hình **Joiner–Mover–Leaver (JML)**: Joiner chuẩn bị và cấp quyền cho người gia nhập; Mover điều chỉnh quyền khi vai trò thay đổi; Leaver chấm dứt quyền khi căn cứ cấp quyền không còn hợp lệ.
+In **Identity and Access Management (IAM)**, a **Leaver** is the stage in which a person or identity is no longer eligible to continue using previously granted access rights because their employment relationship, contract, assignment, or organizational affiliation has ended. Leaver is the **L** in the **Joiner–Mover–Leaver (JML)** model: Joiner prepares and provisions access for someone joining; Mover adjusts access when roles change; Leaver terminates access when the basis for granting that access is no longer valid.
 
-Trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, Leaver được nghiên cứu như một **quy trình phối hợp giữa dữ liệu nhân sự, xác minh danh tính, IdP, SSO, SCIM, RBAC/ABAC, chủ ứng dụng, danh tính dịch vụ và kiểm toán**. Mục tiêu là hạn chế *quyền truy cập tồn dư* (*residual access*): tài khoản, phiên đăng nhập, token, nhóm, đặc quyền hoặc khóa kỹ thuật vẫn có thể sử dụng sau thời điểm phải thu hồi.
+In the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module, Leaver is studied as a **coordinated workflow across HR data, identity verification, IdP, SSO, SCIM, RBAC/ABAC, application owners, service identities, and auditing**. The goal is to limit *residual access*: accounts, login sessions, tokens, groups, privileges, or technical keys that can still be used after the time they should have been revoked.
 
-Leaver **không chỉ là xóa tài khoản**. Có trường hợp cần khóa ngay việc đăng nhập nhưng tiếp tục lưu giữ dữ liệu công việc, bằng chứng giao dịch và nhật ký theo chính sách. Ngược lại, xóa một bản ghi người dùng khỏi danh bạ trung tâm cũng không bảo đảm các ứng dụng hoặc token cũ đã mất khả năng truy cập.
+Leaver **is not just deleting an account**. There are cases where login must be blocked immediately while work data, transaction evidence, and logs continue to be retained under policy. Conversely, deleting a user record from the central directory does not guarantee that target applications or old tokens have lost the ability to access resources.
 
-Sau bài học, bạn có thể xác định một sự kiện Leaver hợp lệ, phân biệt các loại chấm dứt, mô tả quy trình thu hồi từ nguồn HR đến ứng dụng đích, giải thích vì sao cần đối soát nhiều đường truy cập và đề xuất các tiêu chí để chứng minh offboarding hoàn tất.
+After this lesson, you can identify a valid Leaver event, distinguish between termination types, describe the revocation workflow from HR source to target applications, explain why multiple access paths must be reconciled, and propose criteria to prove that offboarding is complete.
 
-## 1. Khi nào một danh tính được xem là Leaver?
+## 1. When Is an Identity Considered a Leaver?
 
-Leaver thường xuất phát từ một **sự kiện nghiệp vụ có thẩm quyền** làm thay đổi điều kiện sử dụng tài nguyên. Nguồn có thể là HRIS (*Human Resources Information System*) đối với nhân viên, hệ thống quản lý nhà thầu đối với cộng tác viên, hoặc quy trình quản lý đối tác có người chịu trách nhiệm. Điểm chung là phải biết **danh tính nào bị ảnh hưởng, căn cứ chấm dứt là gì và quyết định có hiệu lực từ khi nào**.
+A Leaver typically originates from an **authoritative business event** that changes eligibility to use resources. The source may be an HRIS (*Human Resources Information System*) for employees, a contractor management system for contingent workers, or a partner management workflow with an accountable owner. What they share is the need to know **which identity is affected, what the basis for termination is, and when the decision takes effect**.
 
-| Trường hợp | Tín hiệu có thể kích hoạt Leaver | Phạm vi xem xét |
+| Case | Signal that may trigger Leaver | Scope of review |
 | --- | --- | --- |
-| Nhân viên nghỉ việc theo lịch | Ngày kết thúc hợp đồng đã được phê duyệt | Tài khoản, nhóm, ứng dụng, VPN, thiết bị, đặc quyền và tài nguyên công việc |
-| Chấm dứt hợp đồng khẩn cấp | Chỉ thị hợp lệ yêu cầu chặn truy cập ngay | Ưu tiên ngăn truy cập nhanh, sau đó hoàn thành các bước dọn dẹp và kiểm toán |
-| Nhà thầu hết thời hạn | Ngày hết hạn hợp đồng hoặc xác nhận từ người bảo trợ | Các quyền và tài khoản phát sinh từ hợp đồng; rà soát thông tin xác thực liên quan |
-| Đối tác kết thúc hợp tác | Hủy tư cách đối tác hoặc quyền tham gia dự án | Truy cập cổng đối tác, API, dữ liệu chia sẻ và quyền được ủy quyền |
-| Danh tính tạm thời hết hạn | Phiếu cấp quyền hoặc tư cách tham gia đã hết hạn theo chính sách | Quyền tạm thời; có thể cần đánh giá thêm trước khi vô hiệu hóa toàn bộ danh tính |
+| Scheduled employee departure | Approved contract/employment end date | Accounts, groups, applications, VPN, devices, privileges, and work resources |
+| Emergency termination | Valid directive requiring immediate access block | Prioritize rapid access blocking, then complete cleanup and audit steps |
+| Contractor expiration | Contract expiration date or sponsor confirmation | Access and accounts originating from the contract; review related credentials |
+| Partner collaboration end | Revocation of partner status or project participation rights | Partner portal access, APIs, shared data, and delegated permissions |
+| Temporary identity expiration | Access request or affiliation expired per policy | Temporary access; may require additional evaluation before disabling the entire identity |
 
-**Phân biệt Mover với Leaver:** người chuyển bộ phận nhưng vẫn làm việc thường thuộc Mover. Họ cần gỡ quyền cũ và cấp quyền mới, nhưng danh tính tổ chức có thể vẫn hoạt động. Người rời tổ chức thường thuộc Leaver, cần chấm dứt các quyền dựa trên quan hệ đó. Với người có **nhiều quan hệ hợp lệ cùng lúc** (ví dụ vừa là nhân viên vừa là thành viên một tổ chức đối tác), chấm dứt một quan hệ phải được đánh giá theo chính sách; không mặc định xóa mọi quyền độc lập còn có căn cứ.
+**Distinguishing Mover from Leaver:** someone who transfers departments while remaining employed typically falls under Mover. They need old permissions removed and new permissions granted, while the organizational identity may remain active. Someone leaving the organization typically falls under Leaver, requiring termination of access based on that relationship. For someone holding **multiple concurrently valid relationships** (for example, both an employee and a member of a partner organization), terminating one relationship must be evaluated per policy; do not blindly delete all independent permissions that still have a valid basis.
 
-**Tạm nghỉ không tự động đồng nghĩa Leaver.** Nghỉ thai sản, nghỉ phép dài hạn, tạm đình chỉ hoặc thay đổi trạng thái hợp đồng có thể có chính sách riêng. Nếu một hệ thống chỉ thấy `status != ACTIVE` rồi tự xóa tài khoản, nó có thể làm gián đoạn sai đối tượng. Cần định nghĩa ngữ nghĩa trạng thái HR và điều kiện chuyển trạng thái rõ ràng.
+**Temporary leave does not automatically mean Leaver.** Parental leave, extended leave of absence, temporary suspension, or contract status changes may have dedicated policies. If a system simply sees `status != ACTIVE` and automatically deletes the account, it can wrongly disrupt active users. HR status semantics and clear state-transition conditions must be defined.
 
-## 2. Mục tiêu bảo mật và nghiệp vụ của Leaver
+## 2. Security and Business Objectives of Leaver
 
-Quy trình Leaver tốt phải đạt cả hai nhóm kết quả:
+A sound Leaver workflow must achieve both sets of outcomes:
 
-**Bảo mật và kiểm soát:**
+**Security and control:**
 
-- Chặn đăng nhập hoặc thao tác mới của danh tính không còn hợp lệ theo mốc hiệu lực.
-- Thu hồi những quyền đã cấp qua nhóm, vai trò, quyền trực tiếp, đặc quyền và cơ chế ủy quyền.
-- Xử lý phiên, refresh token, API key, chứng chỉ và những đường truy cập không phụ thuộc vào đăng nhập SSO khi có liên quan.
-- Phát hiện quyền hoặc tài khoản còn tồn dư tại ứng dụng đích bằng kiểm tra độc lập.
-- Có bằng chứng đủ để chứng minh ai phát sinh quyết định, ai thực thi và tài nguyên nào còn ngoại lệ.
+- Block new logins or operations by an identity that is no longer eligible as of the effective timestamp.
+- Revoke permissions granted via groups, roles, direct entitlements, privileges, and delegation mechanisms.
+- Handle sessions, refresh tokens, API keys, certificates, and access paths that do not depend on SSO login where applicable.
+- Detect residual permissions or accounts at target applications through independent verification.
+- Maintain sufficient evidence to prove who initiated the decision, who executed it, and which resources remain under exceptions.
 
-**Liên tục nghiệp vụ và quản trị:**
+**Business continuity and governance:**
 
-- Bàn giao tài sản, thiết bị, công việc, quy trình phê duyệt và quyền sở hữu tài nguyên.
-- Giữ dữ liệu hoặc nhật ký cần thiết theo chính sách lưu trữ, pháp lý và trách nhiệm tổ chức.
-- Đảm bảo dịch vụ tự động không bị ngừng do xóa nhầm tài khoản máy còn cần thiết.
-- Xử lý ngoại lệ có chủ sở hữu, thời hạn và cơ chế nâng mức xử lý.
+- Hand over assets, devices, work items, approval workflows, and resource ownership.
+- Retain necessary data or logs in accordance with retention, legal, and organizational accountability policies.
+- Ensure automated services are not disrupted by mistakenly deleting machine accounts that are still required.
+- Manage exceptions with assigned owners, deadlines, and escalation mechanisms.
 
-Ví dụ, một nhân viên là người sở hữu thư mục dự án và đang vận hành dịch vụ chạy theo lịch. Khi họ nghỉ việc, tổ chức có thể cần chuyển quyền sở hữu dữ liệu và quy trình vận hành sang người được duyệt. **Giữ dữ liệu công việc không phải lý do để giữ nguyên quyền đăng nhập của người đã rời đi.**
+For example, an employee owns a project folder and operates a scheduled service. When they leave, the organization may need to transfer data ownership and operational workflows to an approved successor. **Retaining work data is not a reason to keep the departing person's login access active.**
 
-## 3. Các khái niệm cần phân biệt khi offboarding
+## 3. Concepts to Distinguish During Offboarding
 
-| Khái niệm | Ý nghĩa | Vì sao chưa đủ khi đứng một mình? |
+| Concept | Meaning | Why it is insufficient on its own |
 | --- | --- | --- |
-| **Vô hiệu hóa danh tính tại IdP** | Ngăn hoặc hạn chế xác thực mới qua nhà cung cấp định danh | Ứng dụng có thể còn phiên riêng, tài khoản cục bộ hoặc token đã phát hành |
-| **Gỡ nhóm/role RBAC** | Loại bỏ các quyền được thừa hưởng theo vai trò | Quyền trực tiếp, ngoại lệ, cache phân quyền hoặc API key có thể vẫn còn |
-| **Điều kiện ABAC** | Từ chối khi thuộc tính như `employmentStatus` không còn hợp lệ | Chỉ có hiệu lực nếu điểm thực thi chính sách thực sự đánh giá thuộc tính hiện hành |
-| **SCIM deprovisioning** | Gửi lệnh vô hiệu hóa, cập nhật hoặc xóa người dùng/nhóm ở hệ thống đích hỗ trợ | Mức hỗ trợ và thời điểm áp dụng khác nhau; không mặc nhiên kết thúc session |
-| **Thu hồi phiên/token** | Làm mất khả năng tiếp tục sử dụng phiên hoặc thông tin xác thực đã cấp | Không phải mọi token hoặc ứng dụng đều hỗ trợ thu hồi tức thời |
-| **Xóa tài khoản** | Gỡ một đối tượng tài khoản ở hệ thống nhất định | Có thể mất liên kết kiểm toán/dữ liệu; vẫn bỏ sót các tài khoản/khóa độc lập |
-| **Thu hồi thiết bị** | Nhận lại, khóa hoặc xử lý dữ liệu trên tài sản | Một người vẫn có thể truy cập từ thiết bị khác nếu quyền tài khoản chưa bị chặn |
-| **Đối soát (reconciliation)** | So sánh trạng thái quyền thực tế với tập quyền kỳ vọng | Phát hiện sai lệch nhưng cần thêm quy trình khắc phục để đóng rủi ro |
+| **Disabling identity at IdP** | Prevents or restricts new authentication through the identity provider | Applications may still hold local sessions, local accounts, or previously issued tokens |
+| **Removing RBAC groups/roles** | Removes permissions inherited through roles | Direct grants, exceptions, authorization caches, or API keys may still remain |
+| **ABAC conditions** | Denies access when attributes such as `employmentStatus` are no longer valid | Effective only if the policy enforcement point actually evaluates current attributes |
+| **SCIM deprovisioning** | Sends disable, update, or delete commands for users/groups to supporting target systems | Support levels and timing vary; does not inherently terminate active sessions |
+| **Session/token revocation** | Invalidates the continued use of issued sessions or credentials | Not every token or application supports immediate revocation |
+| **Account deletion** | Removes an account object in a specific system | May break audit/data links; still misses independent accounts or keys |
+| **Device retrieval** | Reclaims, locks, or sanitizes data on physical assets | A person may still access resources from another device if account access has not been blocked |
+| **Reconciliation** | Compares actual access state against the expected permission set | Detects drift, but requires remediation workflows to close the risk |
 
-Leaver là **một tập hợp các thay đổi có kiểm soát**, thường thực thi qua nhiều hệ thống không có giao dịch chung. Vì vậy, “gửi lệnh thành công” và “không còn khả năng truy cập” là hai trạng thái phải đo riêng.
+Leaver is **a set of controlled changes**, typically executed across multiple systems without a shared transaction. Therefore, "command sent successfully" and "no longer able to access" are two states that must be measured separately.
 
-## 4. Các mốc thời gian quyết định quyền truy cập
+## 4. Timestamps That Govern Access Decisions
 
-Một hồ sơ Leaver nên phân biệt các mốc:
+A Leaver record should distinguish the following timestamps:
 
-| Mốc | Diễn giải |
+| Timestamp | Interpretation |
 | --- | --- |
-| `occurredAt` | Khi quyết định/sự kiện được ghi nhận tại nguồn có thẩm quyền |
-| `receivedAt` | Khi IAM tiếp nhận sự kiện hoặc yêu cầu hợp lệ |
-| `effectiveAt` | Khi căn cứ cấp quyền kết thúc về mặt nghiệp vụ |
-| `requestedAt` | Khi IAM yêu cầu từng hệ thống đích thực hiện thay đổi |
-| `enforcedAt` | Khi đích thực sự áp dụng việc chặn hoặc thu hồi |
-| `verifiedAt` | Khi kiểm tra xác nhận trạng thái thực tế đã đạt yêu cầu |
+| `occurredAt` | When the decision/event is recorded at the authoritative source |
+| `receivedAt` | When IAM receives the valid event or request |
+| `effectiveAt` | When the basis for granting access ends from a business perspective |
+| `requestedAt` | When IAM requests each target system to perform the change |
+| `enforcedAt` | When the target actually applies the block or revocation |
+| `verifiedAt` | When verification confirms that the actual state meets requirements |
 
-**Nghỉ việc theo lịch:** nếu `effectiveAt` là 17:00 thứ Sáu, tổ chức có thể chuẩn bị trước danh mục quyền và các tác vụ thu hồi. Tuy nhiên, việc chặn đăng nhập phải theo thời điểm và chính sách được phê duyệt, tránh khóa quá sớm khiến người dùng không hoàn thành bàn giao.
+**Scheduled departure:** if `effectiveAt` is 17:00 on Friday, the organization can prepare the entitlement inventory and revocation tasks in advance. However, blocking login must follow the approved timing and policy to avoid locking out the user too early before they complete handover.
 
-**Chấm dứt khẩn cấp:** một chỉ thị hợp lệ có thể yêu cầu thực thi ngay, không chờ lịch xử lý theo lô. Nếu sự kiện đến lúc 15:10 nhưng có hiệu lực từ 15:00, IAM cần xử lý ngay, ghi nhận khoảng truy cập vượt thời điểm mong đợi và tìm hiểu lý do đến muộn.
+**Emergency termination:** a valid directive may require immediate execution without waiting for a scheduled batch run. If an event arrives at 15:10 with an effective time of 15:00, IAM must process it immediately, record the window of access past the expected cutoff, and investigate why the notice arrived late.
 
-Timestamp phải có thông tin múi giờ; khi chỉ nhận ngày kết thúc (không có giờ), tổ chức cần quy định rõ mốc hiệu lực tương ứng theo địa điểm và loại hợp đồng. Không nên mặc định 00:00 UTC khi quy trình nhân sự sử dụng giờ địa phương.
+Timestamps must include timezone information; when only an end date (without a time) is received, the organization must clearly specify the corresponding effective timestamp by location and contract type. Do not default to 00:00 UTC when HR processes operate in local time.
 
-## 5. Quy trình Leaver từ quyết định nhân sự đến trạng thái đã kiểm chứng
+## 5. Leaver Workflow from HR Decision to Verified State
 
 ```mermaid
 flowchart TD
-    A[HR / nguồn có thẩm quyền phát sự kiện Leaver] --> B[Xác thực nguồn, danh tính, trạng thái và thời điểm]
-    B --> C{Đủ căn cứ thực thi?}
-    C -- Không --> D[Chuyển xác minh khẩn theo mức rủi ro]
-    C -- Có --> E[Lập danh mục quyền và đường truy cập]
-    E --> F[Chặn đăng nhập trung tâm theo effectiveAt]
-    F --> G[Thu hồi nhóm, quyền, phiên và token hỗ trợ thu hồi]
-    G --> H[SCIM / API / connector và xử lý ứng dụng cục bộ]
-    H --> I[Đối soát quyền thực tế ở từng đích]
-    I --> J{Đã đạt chính sách thu hồi?}
-    J -- Không --> K[Cảnh báo, retry và xử lý ngoại lệ]
+    A[HR / authoritative source emits Leaver event] --> B[Verify source, identity, status, and timestamp]
+    B --> C{Sufficient basis to execute?}
+    C -- No --> D[Escalate for urgent verification by risk level]
+    C -- Yes --> E[Inventory permissions and access paths]
+    E --> F[Block central login at effectiveAt]
+    F --> G[Revoke groups, permissions, sessions, and revocable tokens]
+    G --> H[SCIM / API / connectors and local application handling]
+    H --> I[Reconcile actual access at each target]
+    I --> J{Revocation policy satisfied?}
+    J -- No --> K[Alert, retry, and handle exceptions]
     K --> I
-    J -- Có --> L[Đóng hồ sơ với bằng chứng và bàn giao]
+    J -- Yes --> L[Close case with evidence and handover]
 ```
 
-Sơ đồ là luồng khái niệm. Trong tình huống khẩn cấp, bước **chặn truy cập nhanh** thường được kích hoạt ngay sau khi xác minh đủ danh tính và chỉ thị, trong khi lập danh mục chi tiết hoặc bàn giao tiếp tục song song. Không nên chờ mọi thuộc tính HR ít liên quan được điền đủ mới bắt đầu kiểm soát nguy cơ cao.
+This diagram shows the conceptual flow. In emergency situations, **rapid access blocking** is typically triggered immediately after sufficient identity and directive verification, while detailed inventorying or handover continues in parallel. High-risk controls should not wait for every low-impact HR attribute to be populated.
 
-### Bước 1 — Xác minh đúng người và sự kiện
+### Step 1 — Verify the Right Person and Event
 
-Đối chiếu `sourceSystem`, định danh nhân sự ổn định (`sourcePersonId`), `identityId` nội bộ, tình trạng hợp đồng, phiên bản thay đổi, người/nguồn có thẩm quyền và `effectiveAt`. Việc ghép chỉ bằng họ tên hoặc email có thể gây **khóa nhầm tài khoản** nếu trùng tên hoặc địa chỉ email được tái sử dụng.
+Match `sourceSystem`, stable HR identifier (`sourcePersonId`), internal `identityId`, contract status, change version, authoritative actor/source, and `effectiveAt`. Matching solely by full name or email can cause **wrongful account lockouts** if names collide or email addresses are reused.
 
-Nếu sự kiện thiếu định danh duy nhất, cần chuyển xử lý gấp theo chính sách, không tự đoán đối tượng. Với chỉ thị khẩn cấp, có thể kích hoạt các biện pháp bảo vệ tạm thời được phê duyệt sau khi xác minh mức cần thiết; mọi quyết định phải có dấu vết.
+If an event lacks a unique identifier, escalate urgently per policy rather than guessing the subject. For emergency directives, approved interim protective measures may be triggered after the required level of verification; every decision must leave an audit trail.
 
-### Bước 2 — Xác định phạm vi quyền cần thu hồi
+### Step 2 — Determine the Scope of Access to Revoke
 
-Phạm vi thường gồm: tài khoản IdP/directory, nhóm, role và entitlement, ứng dụng SaaS, VPN, email và cộng tác, máy chủ, công cụ phát triển, kho mã nguồn, hạ tầng đám mây, phiên đặc quyền, tài khoản cục bộ và quyền được gán thủ công. Ngoài ra cần xem tài khoản dịch vụ, khóa API, lịch trình tự động hoặc tích hợp do người nghỉ việc sở hữu.
+Scope typically includes: IdP/directory accounts, groups, roles and entitlements, SaaS applications, VPN, email and collaboration tools, servers, developer tools, source code repositories, cloud infrastructure, privileged sessions, local accounts, and manually assigned permissions. Service accounts, API keys, scheduled jobs, or integrations owned by the departing person must also be reviewed.
 
-Tập quyền kỳ vọng cần đến từ **chính sách và trạng thái nghiệp vụ**, không chỉ từ danh sách group IdP. Các quyền ngoài quy trình trung tâm phải được phát hiện qua đối soát ứng dụng đích và quy trình rà soát của chủ ứng dụng.
+The expected permission set must derive from **policy and business status**, not merely from the IdP group list. Permissions granted outside the central workflow must be discovered via target application reconciliation and application owner review processes.
 
-### Bước 3 — Chặn đăng nhập và thu hồi quyền
+### Step 3 — Block Login and Revoke Access
 
-Tùy hạ tầng, IAM có thể thực thi các công việc sau:
+Depending on the infrastructure, IAM may execute the following tasks:
 
-1. Vô hiệu hóa hoặc hạn chế tài khoản tại IdP/directory, chặn đăng nhập SSO mới.
-2. Thu hồi session, refresh token, quyền sử dụng khóa hoặc phương thức xác thực mà nền tảng cho phép.
-3. Xóa người dùng khỏi nhóm và các vai trò liên quan, kể cả đặc quyền quản trị và quyền JIT đang có hiệu lực.
-4. Gửi lệnh SCIM/API đến các ứng dụng tương thích để vô hiệu hóa tài khoản hoặc cập nhật entitlement.
-5. Xử lý tài khoản cục bộ, API key hoặc cơ chế đăng nhập không đi qua IdP; phối hợp chủ hệ thống khi cần.
-6. Ghi trạng thái xử lý riêng cho từng mục; hệ thống thất bại phải có retry, cảnh báo và người xử lý.
+1. Disable or restrict the account at the IdP/directory, blocking new SSO logins.
+2. Revoke sessions, refresh tokens, key usage rights, or authentication methods supported by the platform.
+3. Remove the user from groups and related roles, including administrative privileges and currently active JIT access.
+4. Send SCIM/API commands to compatible applications to deactivate accounts or update entitlements.
+5. Handle local accounts, API keys, or login mechanisms that bypass the IdP; coordinate with system owners when needed.
+6. Record processing status individually for each item; failed targets must have retries, alerts, and assigned handlers.
 
-**Không phải mọi thao tác đều có thể đảo ngược hoặc đồng bộ ngay.** Khi một connector thất bại, hệ thống không nên tuyên bố hoàn tất toàn bộ Leaver. Với quyền quan trọng, cần đánh giá biện pháp bù trừ hoặc chặn khẩn cấp tại chính ứng dụng đích.
+**Not every operation is reversible or synchronous.** When a connector fails, the system must not declare the entire Leaver complete. For critical permissions, evaluate compensating controls or emergency blocking directly at the target application.
 
-### Bước 4 — Xác minh quyền truy cập thực tế
+### Step 4 — Verify Actual Access State
 
-Mỗi đích nên có một trạng thái kỳ vọng và **bằng chứng quan sát**. Ví dụ, API cho biết `active=false`, group đã được gỡ, thử đăng nhập mới bị chặn hoặc hệ thống xác nhận phiên được thu hồi. Việc kiểm tra phải phù hợp khả năng từng hệ thống và không cần tạo lại đăng nhập thật bằng thông tin xác thực của người nghỉ việc.
+Each target should have an expected state and **observed evidence**. For example, the API reports `active=false`, groups have been removed, new login attempts are blocked, or the system confirms sessions were revoked. Verification must fit each system's capabilities and should not require performing a real login using the departing user's credentials.
 
-**Lưu ý về token:** access token tự chứa, chẳng hạn JWT, có thể vẫn được một ứng dụng chấp nhận đến khi hết hạn nếu không có cơ chế thu hồi trực tuyến, denylist, rút ngắn thời hạn hoặc thay đổi điểm thực thi. Việc vô hiệu hóa IdP thường ngăn cấp token mới, nhưng không mặc nhiên vô hiệu hóa tất cả token cũ. Đây là lý do phải quan sát **đường truy cập thực tế**, không chỉ trạng thái tài khoản trong IdP.
+**Note on tokens:** self-contained access tokens, such as JWTs, may still be accepted by an application until expiration if there is no online revocation check, denylist, shortened lifetime, or enforcement-point change. Disabling the IdP usually prevents new token issuance, but does not inherently invalidate all previously issued tokens. This is why **actual access paths**, not just the IdP account status, must be observed.
 
-### Bước 5 — Bàn giao, lưu trữ và đóng hồ sơ
+### Step 5 — Handover, Retention, and Case Closure
 
-Thu hồi máy tính, thẻ, khóa bảo mật và tài sản công việc có thể thực hiện song song với chặn truy cập. Dữ liệu thuộc tổ chức, hộp thư, hồ sơ giao dịch hoặc nhật ký có thể được lưu theo chính sách và chuyển cho người được phép tiếp nhận; **không cần giữ tài khoản người nghỉ việc ở trạng thái đăng nhập được để bảo toàn dữ liệu**.
+Reclaiming laptops, badges, security keys, and work assets can proceed in parallel with access blocking. Organizational data, mailboxes, transaction records, or logs can be retained under policy and transferred to authorized recipients; **there is no need to keep the departing user's account in a login-enabled state to preserve data**.
 
-Chỉ nên đóng hồ sơ khi các kiểm soát thuộc phạm vi đã được kiểm chứng hoặc các sai lệch còn lại được ghi nhận, phân công và quản trị theo quy trình. “Đã gửi đủ yêu cầu” không phải bằng chứng “đã thu hồi đủ”.
+A case should be closed only once in-scope controls have been verified or remaining discrepancies are recorded, assigned, and governed under policy. "All requests sent" is not evidence that "all access was revoked."
 
-## 6. Các hệ thống và vai trò tham gia
+## 6. Participating Systems and Roles
 
-| Bên / hệ thống | Đầu việc chính | Đầu ra cần xác nhận |
+| Party / System | Primary deliverables | Outputs to confirm |
 | --- | --- | --- |
-| **HR / quản lý nhà thầu** | Công bố sự kiện và mốc hiệu lực hợp lệ | Định danh, trạng thái, thời điểm và nguồn quyết định |
-| **IAM / Identity Governance** | Xác minh, tính quyền kỳ vọng, điều phối, theo dõi SLA và đối soát | Hồ sơ Leaver và trạng thái từng công việc |
-| **IdP / SSO** | Chặn xác thực mới; thu hồi phiên/chứng thực khi hỗ trợ | Người dùng không còn được đăng nhập qua đường trung tâm |
-| **SCIM / provisioning connector** | Cập nhật tài khoản, nhóm/entitlement đến đích | Phản hồi và trạng thái đích được kiểm chứng |
-| **Chủ ứng dụng** | Xử lý quyền cục bộ, API, phiên, dữ liệu cần bàn giao và ngoại lệ | Bằng chứng thu hồi hoặc lý do chưa xử lý được |
-| **ITAM / MDM / endpoint** | Thu hồi thiết bị, bảo vệ dữ liệu và tài sản | Tình trạng thiết bị, bàn giao và biện pháp khắc phục |
-| **Security Operations / PAM** | Xử lý truy cập đặc quyền, sự cố và chấm dứt khẩn cấp | Ghi nhận biện pháp chặn và mức rủi ro còn lại |
-| **Quản lý trực tiếp / chủ quy trình** | Bàn giao công việc và quyền sở hữu tài sản số | Người tiếp nhận hợp lệ và phê duyệt liên quan |
+| **HR / contractor management** | Publish valid event and effective timestamp | Identity, status, timestamp, and decision source |
+| **IAM / Identity Governance** | Verify, compute expected access, orchestrate, track SLAs, and reconcile | Leaver record and status of each task |
+| **IdP / SSO** | Block new authentication; revoke sessions/credentials where supported | User can no longer authenticate via central paths |
+| **SCIM / provisioning connectors** | Update accounts and groups/entitlements at targets | Responses and verified target state |
+| **Application owners** | Handle local permissions, APIs, sessions, data handover, and exceptions | Revocation evidence or reason not yet resolved |
+| **ITAM / MDM / endpoint** | Reclaim devices, protect data and assets | Device status, handover, and remediation actions |
+| **Security Operations / PAM** | Handle privileged access, incidents, and emergency terminations | Record of blocking controls and residual risk level |
+| **Direct manager / process owner** | Hand over work and digital asset ownership | Valid successor and related approvals |
 
-Trong tổ chức nhỏ, một nhóm có thể thực hiện nhiều vai trò; điều quan trọng là trách nhiệm và bằng chứng rõ ràng, không có “khoảng trống” giữa HR, IAM và đội ứng dụng.
+In small organizations, one team may perform multiple roles; what matters is clear accountability and evidence, with no "gaps" between HR, IAM, and application teams.
 
-## 7. Tình huống Leaver theo lịch và Leaver khẩn cấp
+## 7. Scheduled Leaver vs. Emergency Leaver Scenarios
 
-| Tiêu chí | Leaver theo lịch | Leaver khẩn cấp |
+| Criterion | Scheduled Leaver | Emergency Leaver |
 | --- | --- | --- |
-| **Nguồn** | Kết thúc hợp đồng hoặc quyết định đã lên kế hoạch | Chỉ thị bảo mật/nhân sự hợp lệ yêu cầu hành động ngay |
-| **Thời gian chuẩn bị** | Có thể lập lịch thu hồi, kiểm kê quyền, đặt lịch bàn giao | Thường phải chặn nhanh, tiếp tục kiểm kê và làm sạch sau |
-| **Ưu tiên đầu tiên** | Đảm bảo quyền kết thúc đúng mốc được phê duyệt | Giảm ngay khả năng truy cập nguy hiểm theo SLA |
-| **Thực thi** | Tác vụ bền vững chạy theo `effectiveAt`, có xử lý đổi lịch | Luồng ưu tiên, không phụ thuộc hoàn toàn vào xử lý lô định kỳ |
-| **Bằng chứng** | Mốc kế hoạch, trạng thái thực tế, đối soát và bàn giao | Thời điểm tiếp nhận, chặn truy cập, những đích còn mở và xử lý khẩn |
+| **Source** | Planned contract end or scheduled departure decision | Valid security/HR directive requiring immediate action |
+| **Preparation window** | Can schedule revocation, inventory entitlements, and arrange handover | Often requires immediate blocking first, with inventorying and cleanup following |
+| **First priority** | Ensure access ends accurately at the approved timestamp | Immediately reduce high-risk access capability per SLA |
+| **Execution** | Durable tasks scheduled for `effectiveAt`, supporting rescheduling | Priority path, not wholly dependent on periodic batch processing |
+| **Evidence** | Planned timestamp, actual state, reconciliation, and handover | Receipt time, access block time, targets still open, and emergency handling |
 
-**Ví dụ A — nghỉ việc đã báo trước:** hợp đồng của nhân viên kết thúc lúc 17:00 ngày 30/11. Ngày 28/11, IAM chuẩn bị danh mục quyền, phân công chủ ứng dụng và kế hoạch bàn giao. Đến 17:00, tài khoản trung tâm được vô hiệu hóa theo chính sách; các quyền tại hệ thống đích được thu hồi và xác minh. Nếu quyết định nghỉ việc được thay đổi trước mốc hiệu lực, lịch xử lý phải được cập nhật có kiểm soát để tránh khóa sai.
+**Example A — planned departure:** an employee's contract ends at 17:00 on November 30. On November 28, IAM prepares the entitlement inventory, assigns application owners, and plans handover. At 17:00, the central account is disabled per policy; permissions in target systems are revoked and verified. If the departure decision is modified before the effective time, the scheduled workflow must be updated in a controlled manner to avoid wrongful lockouts.
 
-**Ví dụ B — chấm dứt khẩn cấp:** lúc 14:12, đội được ủy quyền gửi yêu cầu chặn một tài khoản đặc quyền ngay. IAM xác minh định danh và thẩm quyền, khóa đường đăng nhập liên quan, thu hồi các phiên có thể thu hồi, phối hợp chủ hệ thống chặn quyền sản xuất và theo dõi mọi đích còn rủi ro. Việc thu hồi thiết bị hoặc chuyển giao dữ liệu có thể tiếp tục sau hành động chặn ưu tiên.
+**Example B — emergency termination:** at 14:12, an authorized team submits a request to block a privileged account immediately. IAM verifies identity and authority, locks relevant login paths, revokes revocable sessions, coordinates with system owners to block production permissions, and tracks all remaining at-risk targets. Device retrieval or data transfer can continue after priority blocking actions.
 
-Đây là ví dụ về trình tự, không phải SLA chuẩn bắt buộc cho mọi tổ chức. Thời hạn thực thi phải được quy định theo tính nhạy cảm và khả năng kỹ thuật của từng hệ thống.
+These examples illustrate sequencing, not mandatory SLAs for every organization. Execution deadlines must be defined according to resource sensitivity and each system's technical capabilities.
 
-## 8. Các vấn đề dễ gây quyền truy cập tồn dư
+## 8. Issues That Commonly Cause Residual Access
 
-### 8.1. IdP đã khóa nhưng ứng dụng vẫn cho truy cập
+### 8.1. IdP Is Locked, but Applications Still Allow Access
 
-Một người đã bị khóa trong IdP có thể còn cookie phiên của một ứng dụng SaaS hoặc token hợp lệ. Nếu ứng dụng chỉ kiểm tra quyền lúc đăng nhập đầu, phiên đã mở có thể tiếp tục truy cập cho đến khi hết hạn hoặc được vô hiệu hóa riêng.
+A user locked in the IdP may still hold a SaaS application session cookie or a valid token. If the application checks permissions only at initial login, an open session can continue accessing resources until it expires or is invalidated separately.
 
-Hướng xử lý gồm thiết kế quản lý session, hỗ trợ revoke khi có, kiểm tra quyền tại thời điểm truy cập, thời hạn token phù hợp với rủi ro và đối soát trạng thái ứng dụng sau lệnh deprovisioning.
+Remediation approaches include session management design, revocation support where available, access-time authorization checks, risk-appropriate token lifetimes, and target application state reconciliation after deprovisioning commands.
 
-### 8.2. Có quyền cấp trực tiếp ngoài RBAC
+### 8.2. Direct Grants Outside RBAC
 
-Nhóm IdP bị gỡ nhưng người dùng vẫn có `project.admin` do chủ dự án cấp thủ công tại ứng dụng. Việc chỉ so sánh nhóm trung tâm sẽ bỏ sót quyền đó. Cần danh mục tài khoản, entitlement và cơ chế đối soát **quyền thực tế với quyền kỳ vọng**, kể cả tài khoản cục bộ, nhóm lồng nhau hoặc ngoại lệ còn hiệu lực.
+IdP groups are removed, yet the user still has `project.admin` manually granted by a project owner inside the application. Comparing only central groups misses this entitlement. An inventory of accounts and entitlements plus **actual-vs-expected access reconciliation** is required, including local accounts, nested groups, and active exceptions.
 
-### 8.3. Mất sự kiện hoặc nhận sai thứ tự
+### 8.3. Lost or Out-of-Order Events
 
-Một sự kiện Mover cũ đến sau sự kiện Leaver mới có thể vô tình tạo lại nhóm và quyền, nếu pipeline không kiểm tra phiên bản. Luồng JML cần xử lý **idempotency**, sự kiện trùng, thông điệp đến muộn và quy tắc trạng thái hiện hành. Sự kiện đã hoàn tất của người nghỉ việc không được bị một bản ghi cũ tự ý đảo ngược.
+An older Mover event arriving after a newer Leaver event can accidentally recreate groups and permissions if the pipeline does not check versions. JML flows must handle **idempotency**, duplicate events, late-arriving messages, and authoritative current-state rules. A completed Leaver decision must never be arbitrarily reversed by a stale record.
 
-### 8.4. Danh tính máy, API key và tài khoản dịch vụ
+### 8.4. Machine Identities, API Keys, and Service Accounts
 
-Một nhân viên rời tổ chức nhưng vẫn là chủ sở hữu duy nhất của tài khoản dịch vụ, secret CI/CD, khóa triển khai hoặc tích hợp đối tác. Quyền của các danh tính này có thể không hiện trong hồ sơ người dùng IdP. Cần kiểm kê quyền sở hữu và thực hiện chuyển giao, xoay vòng hoặc thu hồi thông tin xác thực theo mức rủi ro.
+An employee leaves the organization while remaining the sole owner of a service account, CI/CD secret, deployment key, or partner integration. Permissions of these identities may not appear in the user's IdP profile. Ownership inventorying is required, followed by transfer, rotation, or revocation of credentials based on risk level.
 
-**Không nên xóa tùy tiện một service account còn phục vụ dịch vụ sống**, vì có thể gây gián đoạn sản xuất. Đồng thời cũng không thể bỏ qua nó vô thời hạn: phải có chủ sở hữu mới, kế hoạch xoay vòng và xác minh tài khoản không giữ quyền không cần thiết.
+**Do not arbitrarily delete a service account still serving a live service**, as doing so can cause production outages. At the same time, it cannot be left unaddressed indefinitely: it must get a new owner, a rotation plan, and verification that the account retains no unnecessary permissions.
 
-### 8.5. Tài khoản đối tác, nhà thầu và người có nhiều tư cách
+### 8.5. Partner, Contractor, and Multi-Affiliation Accounts
 
-Hệ thống HR chỉ chứa nhân viên chính thức có thể không biết tài khoản nhà thầu hoặc quyền truy cập được cấp qua một tổ chức đối tác. Leaver của một hợp đồng phải kích hoạt xử lý những quyền liên quan. Trường hợp có nhiều tư cách còn hợp lệ cần chính sách phân biệt để tránh xóa nhầm quyền độc lập nhưng cũng không để lại quyền từ quan hệ đã kết thúc.
+An HR system containing only regular employees may be unaware of contractor accounts or access granted through a partner organization. A Leaver on one contract must trigger handling of related permissions. Cases with multiple still-valid affiliations require policies that distinguish them to avoid deleting valid independent permissions while still removing access from the ended relationship.
 
-## 9. Theo dõi trạng thái và chống lỗi khi thực thi Leaver
+## 9. Tracking Status and Preventing Errors During Leaver Execution
 
-Một thiết kế theo dõi nên tránh dùng duy nhất cờ `completed=true`. Cần quan sát **đúng danh tính**, **đúng từng đích** và **đúng loại quyền**. Ví dụ trạng thái vận hành:
+A tracking design should avoid relying solely on a `completed=true` flag. It must observe **the exact identity**, **each target**, and **each permission type**. Example operational state:
 
 ```yaml
 eventId: hr-leaver-1042
@@ -215,61 +215,61 @@ targets:
     verified: false
 ```
 
-Dữ liệu này chỉ minh họa mô hình trạng thái, không phải schema chuẩn của sản phẩm IAM cụ thể. `processingStatus: IN_PROGRESS` là phù hợp vì CRM chưa được xác minh dù IdP đã chặn.
+This data illustrates a state model only, not a standard schema for any specific IAM product. `processingStatus: IN_PROGRESS` is appropriate because CRM has not yet been verified even though the IdP is blocked.
 
-Với mỗi tác vụ, hệ thống cần biết mã yêu cầu, thời điểm gửi, kết quả connector, lần retry, trạng thái thực tế, lỗi và người xử lý. Các thay đổi nên **idempotent**: gửi lại lệnh vô hiệu hóa không mở tài khoản trở lại hoặc tạo tài khoản mới. Nếu đích tạm thời ngoại tuyến, cần lưu công việc để thử lại, cảnh báo và đặt thời hạn; không lặng lẽ bỏ qua.
+For each task, the system should track request ID, dispatch time, connector result, retry count, actual state, error details, and assigned handler. Changes should be **idempotent**: resending a disable command must neither re-enable the account nor create a new one. If a target is temporarily offline, persist the task for retry, alert, and set a deadline; never silently ignore it.
 
-## 10. Đo chất lượng quy trình Leaver
+## 10. Measuring Leaver Process Quality
 
-| Chỉ số | Cách diễn giải | Lý do cần đo |
+| Metric | Interpretation | Why measure it |
 | --- | --- | --- |
-| Độ trễ nhận sự kiện | `receivedAt - occurredAt` | Phát hiện lỗi hoặc chậm từ nguồn HR |
-| Độ trễ chặn truy cập | `enforcedAt - effectiveAt` theo từng đích | Xác định khoảng quyền tồn dư sau mốc phải thu hồi |
-| Độ trễ xác minh | `verifiedAt - effectiveAt` | Đo thời điểm thực sự có bằng chứng đầu cuối |
-| Tỷ lệ thu hồi trong SLA | Số trường hợp được xác minh đúng hạn / tổng trường hợp áp dụng | Theo dõi khả năng vận hành theo mức rủi ro |
-| Quyền tồn dư | Số quyền/tài khoản còn hiệu lực trái chính sách | Ưu tiên xử lý các đích có rủi ro cao |
-| Ngoại lệ quá hạn | Số mục chưa hoàn tất sau thời hạn quy định | Kiểm soát các trường hợp bị bỏ quên |
-| Tài khoản không có chủ sở hữu | Danh tính máy/ứng dụng không còn người chịu trách nhiệm | Phát hiện rủi ro liên quan thay đổi nhân sự |
+| Event ingestion latency | `receivedAt - occurredAt` | Detect failures or delays from HR sources |
+| Access block latency | `enforcedAt - effectiveAt` per target | Quantify the residual-access window past the revocation cutoff |
+| Verification latency | `verifiedAt - effectiveAt` | Measure when end-to-end evidence actually exists |
+| Within-SLA revocation rate | Cases verified on time / total applicable cases | Track operational capability by risk tier |
+| Residual entitlements | Permissions/accounts still active in violation of policy | Prioritize remediation on high-risk targets |
+| Overdue exceptions | Items incomplete past the defined deadline | Control forgotten or stalled cases |
+| Unowned accounts | Machine/application identities lacking an accountable owner | Detect risks tied to personnel changes |
 
-Không nên chỉ dựa vào **trung bình**: một tài khoản đặc quyền còn truy cập suốt một ngày có thể nghiêm trọng hơn hàng trăm tài khoản thông thường bị chặn trong vài giây. Cần theo dõi các trường hợp vượt SLA, độ trễ p95/p99, độ nhạy của tài nguyên và những bước thu hồi chưa được xác minh.
+Do not rely solely on **averages**: one privileged account retaining access for a full day can be far more severe than hundreds of standard accounts blocked within seconds. Track SLA breaches, p95/p99 latency, resource sensitivity, and unverified revocation steps.
 
-### Kiểm toán cần ghi gì?
+### What Should Auditing Record?
 
-Lưu nguồn và phiên bản sự kiện, người hoặc quy trình có thẩm quyền, identity ID, thời điểm hiệu lực, các chính sách được áp dụng, quyền trước/sau, thao tác ở từng hệ thống, bằng chứng xác minh và chủ sở hữu ngoại lệ. Log phải được bảo vệ theo quyền truy cập và chính sách lưu trữ; **không sao chép mật khẩu, access token, refresh token hoặc bí mật API vào nhật ký**.
+Record the event source and version, authoritative person or process, identity ID, effective timestamp, applied policies, before/after permissions, actions at each system, verification evidence, and exception owners. Logs must be protected by access controls and retention policies; **never copy passwords, access tokens, refresh tokens, or API secrets into logs**.
 
-## 11. Tình huống tổng hợp và câu hỏi tự kiểm tra
+## 11. Synthesis Scenario and Self-Check Questions
 
-Giả sử một nhân viên hỗ trợ khách hàng được chấm dứt hợp đồng lúc **17:00 thứ Sáu**. Người này có tài khoản IdP, CRM qua SSO, VPN, quyền quản trị dự án do cấp trực tiếp và quyền sở hữu một công việc tự động chạy bằng API key.
+Suppose a customer support employee's contract is terminated at **17:00 on Friday**. This person has an IdP account, CRM via SSO, VPN, directly granted project admin permissions, and ownership of an automated job running with an API key.
 
-| Mốc | Hành động / kết quả | Nhận định |
+| Time | Action / outcome | Assessment |
 | --- | --- | --- |
-| 16:30 | HR xác nhận quyết định và mốc 17:00 | Có nguồn và thời điểm hiệu lực để chuẩn bị Leaver |
-| 17:00 | IdP từ chối đăng nhập mới | Một lớp truy cập đã được chặn; chưa chứng minh mọi quyền đã mất |
-| 17:01 | SCIM gửi yêu cầu vô hiệu hóa tài khoản CRM | Có tác vụ kỹ thuật, cần xác minh trạng thái thực tế và phiên |
-| 17:04 | VPN và quyền trực tiếp ở dự án được xác nhận đã thu hồi | Hai đường truy cập được xử lý |
-| 17:10 | CRM vẫn cho sử dụng phiên đăng nhập cũ | **Leaver chưa hoàn tất:** phải xử lý session/cache và rủi ro còn lại |
-| 17:15 | Công việc tự động vẫn dùng API key cũ | Cần xác định chủ sở hữu mới và thực hiện luân chuyển/thu hồi khóa phù hợp |
+| 16:30 | HR confirms the decision and 17:00 cutoff | Valid source and effective time available to prepare Leaver |
+| 17:00 | IdP rejects new logins | One access layer blocked; does not yet prove all access is gone |
+| 17:01 | SCIM sends CRM account deactivation request | Technical task issued; actual state and sessions still need verification |
+| 17:04 | VPN and direct project permissions confirmed revoked | Two access paths addressed |
+| 17:10 | CRM still allows use of an old login session | **Leaver incomplete:** session/cache and residual risk must be handled |
+| 17:15 | Automated job still uses the old API key | Need to assign a new owner and perform appropriate key rotation/revocation |
 
-**Câu hỏi 1:** Nếu IdP đã vô hiệu hóa tài khoản lúc 17:00, có thể báo “Leaver hoàn tất” ngay không?
+**Question 1:** If the IdP disabled the account at 17:00, can "Leaver complete" be reported immediately?
 
-**Trả lời:** Không. Cần kiểm tra các ứng dụng, phiên/token, tài khoản cục bộ, quyền trực tiếp và các đường truy cập khác theo phạm vi đã xác định.
+**Answer:** No. Applications, sessions/tokens, local accounts, direct permissions, and other access paths within the defined scope must be checked.
 
-**Câu hỏi 2:** Quyền cấp trực tiếp trong một ứng dụng không được quản lý qua SCIM có tự mất khi nhóm IdP bị gỡ không?
+**Question 2:** Does a permission granted directly inside an application not managed via SCIM automatically disappear when IdP groups are removed?
 
-**Trả lời:** Không thể mặc định như vậy. Chủ ứng dụng hoặc cơ chế tích hợp riêng phải xử lý và xác minh quyền đó.
+**Answer:** You cannot assume so. The application owner or a dedicated integration mechanism must handle and verify that permission.
 
-**Câu hỏi 3:** Nhân viên nghỉ việc nhưng cần lưu hộp thư phục vụ bàn giao. Có cần giữ tài khoản đăng nhập được không?
+**Question 3:** A departing employee's mailbox must be retained for handover. Does their account need to remain login-enabled?
 
-**Trả lời:** Không. Việc giữ dữ liệu và cấp quyền tiếp nhận cho người được duyệt là quy trình khác với quyền đăng nhập của người đã rời tổ chức.
+**Answer:** No. Data retention and granting access to an approved successor are separate workflows from the departing person's login access.
 
-**Câu hỏi 4:** Một sự kiện Mover cũ đến sau Leaver mới có được phép kích hoạt lại quyền không?
+**Question 4:** Should an older Mover event arriving after a newer Leaver event be allowed to re-enable permissions?
 
-**Trả lời:** Không. Hệ thống phải dựa vào phiên bản/trạng thái có thẩm quyền, chống áp dụng sự kiện cũ hoặc trùng, và bảo vệ quyết định thu hồi hiện hành.
+**Answer:** No. The system must rely on authoritative versions/states, prevent applying stale or duplicate events, and protect the active revocation decision.
 
-**Câu hỏi 5:** Vì sao cần rà soát service account khi một người nghỉ việc?
+**Question 5:** Why must service accounts be reviewed when someone leaves?
 
-**Trả lời:** Người đó có thể là chủ sở hữu hoặc đang giữ bí mật của tích hợp tự động. Cần chuyển giao trách nhiệm, kiểm tra quyền và xoay vòng credential hoặc thu hồi danh tính kỹ thuật theo nhu cầu thực tế.
+**Answer:** That person may be the owner or hold secrets for automated integrations. Responsibility must be transferred, permissions checked, and credentials rotated or technical identities revoked according to actual need.
 
-## Kết luận
+## Conclusion
 
-**Leaver là giai đoạn kết thúc quyền truy cập dựa trên quan hệ, vai trò hoặc tư cách không còn hợp lệ**, không đơn thuần là xóa một username. Quy trình phải bắt đầu từ sự kiện đáng tin cậy, xác định đúng danh tính và thời điểm, phối hợp IdP/SSO, SCIM, RBAC/ABAC và chủ ứng dụng để chặn truy cập, thu hồi quyền/phiên/credential phù hợp, rồi đối soát kết quả. Với tài sản, dữ liệu và tài khoản dịch vụ, việc bàn giao và lưu giữ có thể diễn ra song song theo chính sách. Khi từng đường truy cập đều được kiểm chứng hoặc có ngoại lệ được kiểm soát, tổ chức mới có căn cứ để kết luận Leaver hoàn tất và giảm quyền truy cập tồn dư trong toàn bộ vòng đời Joiner–Mover–Leaver.
+**Leaver is the stage that terminates access rights based on relationships, roles, or statuses that are no longer valid**, not merely deleting a username. The workflow must start from a trusted event, identify the exact identity and effective timestamp, coordinate IdP/SSO, SCIM, RBAC/ABAC, and application owners to block access and revoke appropriate permissions/sessions/credentials, and then reconcile the results. For assets, data, and service accounts, handover and retention can proceed in parallel under policy. Only when every access path is verified or remaining exceptions are governed can an organization conclude that Leaver is complete and minimize residual access across the entire Joiner–Mover–Leaver lifecycle.

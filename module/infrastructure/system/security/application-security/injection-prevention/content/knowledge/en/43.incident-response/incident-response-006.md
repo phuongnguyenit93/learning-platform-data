@@ -1,160 +1,160 @@
-# Determine data access: Xác định dữ liệu đã bị truy cập và mức độ phơi lộ sau sự cố injection
+# Determine Data Access: Identifying Accessed Data and Exposure Scope After an Injection Incident
 
-## 1. Vấn đề cần giải quyết: dữ liệu nào thực sự bị ảnh hưởng?
+## 1. The Problem to Solve: Which Data Was Actually Affected?
 
-Sau khi phát hiện một lỗ hổng **injection** hoặc dấu hiệu khai thác, câu hỏi khó nhất không chỉ là “lỗi đã được vá chưa?” mà là:
+After discovering an **injection** vulnerability or signs of exploitation, the hardest question is not just "has the bug been patched?" but:
 
-> **Trong khoảng thời gian sự cố, actor có thể truy cập những tập dữ liệu nào, đã thực hiện những thao tác nào, dữ liệu nào đã được trả về hoặc chuyển ra ngoài, và những điều nào hiện chưa thể xác minh?**
+> **During the incident window, which datasets could the actor access, what operations were performed, what data was returned or transferred externally, and what currently remains unverifiable?**
 
-**Determine data access** là hoạt động điều tra, tái dựng và đánh giá **quyền truy cập dữ liệu thực tế** trong một sự cố. Kết quả phục vụ containment, remediation, xử lý tài khoản/credential, thông báo cho các bên có liên quan, đánh giá pháp lý/quy định và cải thiện hệ thống. Đây không phải phép kiểm kê “mọi bảng mà database user có quyền SELECT”; cũng không phải kết luận “không có bằng chứng exfiltration tức là không có rò rỉ”.
+**Determine data access** is the investigation, reconstruction, and assessment of **actual data access** during an incident. Its results guide containment, remediation, account/credential handling, notifications to relevant parties, legal/regulatory evaluations, and system hardening. It is neither an inventory of "every table the database user has SELECT rights on," nor concluding "no exfiltration evidence means zero leakage."
 
-Trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, sự cố có thể bắt đầu khi dữ liệu không tin cậy bị diễn giải như SQL/NoSQL, OS command, LDAP/XPath, template, HTML/JavaScript, XML, prompt instruction hoặc một ngôn ngữ truy vấn khác. Tùy parser và quyền của process, dữ liệu có thể:
+In the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module, incidents can start when untrusted data is interpreted as SQL/NoSQL, OS commands, LDAP/XPath, templates, HTML/JavaScript, XML, prompt instructions, or another query language. Depending on parsers and process privileges, data may be:
 
-- Bị **đọc ở phía server** mà không trả về client.
-- Bị **trả về trong API response** hoặc export.
-- Bị **ghi vào log, cache, queue, object storage** do hành vi phụ.
-- Bị **thay đổi/xóa**, ảnh hưởng integrity nhưng không nhất thiết có exfiltration.
-- Bị **gửi ra bên ngoài** qua webhook, network callback, email hoặc tool integration.
-- Bị **lộ cho một tenant/user không được phép** qua browser/GraphQL/search API.
-- Chỉ **có khả năng bị truy cập**, vì bằng chứng không đủ để xác định kết quả.
+- **Read server-side** without being returned to the client.
+- **Returned in API responses** or exports.
+- **Written into logs, caches, queues, or object storage** through secondary behavior.
+- **Modified/deleted**, affecting integrity without necessarily involving exfiltration.
+- **Sent externally** via webhooks, network callbacks, emails, or tool integrations.
+- **Exposed to an unauthorized tenant/user** via browsers/GraphQL/search APIs.
+- Only **potentially accessible**, because evidence is insufficient to confirm the outcome.
 
-Mục đích của điều tra là phân biệt chính xác những trạng thái này, không thổi phồng cũng không giảm nhẹ kết luận.
+The investigation aims to separate these states accurately—neither exaggerating nor downplaying conclusions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader can:
 
-1. Phân biệt **reachable data**, **authorized capability**, **attempted query**, **executed access**, **returned data**, **observed disclosure**, **confirmed exfiltration** và **unknown**.
-2. Bắt đầu evidence preservation và containment mà không phá mất logs, session state hay các dấu vết quan trọng.
-3. Thiết lập timeline sự cố có timezone, clock skew, trace IDs và độ tin cậy của timestamps.
-4. Truy vết source→parser→sink→data store→output cho SQL/NoSQL/XSS/XXE/SSTI/command/prompt injection.
-5. Dùng quyền của DB/service identity, tenant scoping, query semantics và data classification để ước lượng **maximum plausible exposure**.
-6. Phối hợp application logs, DB audit, query/transaction telemetry, network flows, cloud audit, API gateway, CDN, object storage và queue workers.
-7. Phân biệt evidence trực tiếp, evidence suy luận và giả định/thiếu dữ liệu.
-8. Đánh giá số record, đối tượng dữ liệu, các lớp dữ liệu nhạy cảm và identity/tenant bị ảnh hưởng mà không tái tạo dữ liệu thật ở nơi thiếu bảo mật.
-9. Ghi confidence, phạm vi dữ liệu “known”, “possible”, “unknown” và giới hạn do retention/log gaps.
-10. Viết báo cáo có thể được security, privacy, legal, incident commander và service owner sử dụng; không tự đưa ra kết luận pháp lý khi chưa đánh giá quy định áp dụng.
+1. Distinguish **reachable data**, **authorized capability**, **attempted query**, **executed access**, **returned data**, **observed disclosure**, **confirmed exfiltration**, and **unknown**.
+2. Begin evidence preservation and containment without destroying logs, session state, or critical traces.
+3. Build an incident timeline with timezones, clock skew, trace IDs, and timestamp reliability.
+4. Trace source→parser→sink→data store→output for SQL/NoSQL/XSS/XXE/SSTI/command/prompt injection.
+5. Use DB/service identity permissions, tenant scoping, query semantics, and data classification to estimate **maximum plausible exposure**.
+6. Correlate application logs, DB audits, query/transaction telemetry, network flows, cloud audits, API gateways, CDNs, object storage, and queue workers.
+7. Separate direct evidence, inferred evidence, and assumptions/missing data.
+8. Assess record counts, data subjects, sensitive data classes, and affected identities/tenants without replicating real data in insecure locations.
+9. Document confidence, "known," "possible," and "unknown" data scopes, and limitations from retention/log gaps.
+10. Write reports usable by security, privacy, legal, the incident commander, and service owners; avoid making legal conclusions without evaluating applicable regulations.
 
-## 2. Bảy mức độ khác nhau của “data access”
+## 2. Seven Distinct Levels of "Data Access"
 
-Từ “truy cập” dễ bị dùng thiếu chính xác. Một mô hình hữu ích:
+The word "access" is easily misused. A helpful model:
 
-| Mức | Khái niệm | Ví dụ | Có thể kết luận gì? |
+| Level | Concept | Example | What can be concluded? |
 | --- | --- | --- | --- |
-| 0 | **In scope / reachable** | Bảng tồn tại trong schema của DB | Dữ liệu có thể liên quan về kiến trúc |
-| 1 | **Permission/capability** | DB role có `SELECT` trên bảng | Actor có thể sử dụng capability nếu chiếm được context phù hợp |
-| 2 | **Attempted access** | Request/probe chứa input bị nghi ngờ | Có ý định hoặc thử tiếp cận, chưa biết query tới DB chưa |
-| 3 | **Executed access** | DB audit ghi statement thực thi thành công | Engine đã thực hiện operation; phải xem predicate/rows |
-| 4 | **Data materialized** | Rows được trả tới app/worker memory | Dữ liệu đã rời engine, chưa chắc rời hệ thống |
-| 5 | **Unauthorized disclosure observed** | API trả records tenant B cho actor A | Dữ liệu đã đi tới một principal không có quyền |
-| 6 | **External exfiltration observed** | Controlled outbound trace có payload được xác minh | Có chứng cứ dữ liệu được gửi khỏi trust boundary xác định |
+| 0 | **In scope / reachable** | Table exists in the DB schema | Data may be architecturally relevant |
+| 1 | **Permission/capability** | DB role has `SELECT` on table | Actor could use capability if gaining suitable context |
+| 2 | **Attempted access** | Request/probe contains suspect input | Intent or attempt to probe; unknown if query hit DB |
+| 3 | **Executed access** | DB audit logs successful statement execution | Engine ran operation; must check predicates/rows |
+| 4 | **Data materialized** | Rows returned to app/worker memory | Data left engine; uncertain if it left the system |
+| 5 | **Unauthorized disclosure observed** | API returns tenant B records to actor A | Data reached an unauthorized principal |
+| 6 | **External exfiltration observed** | Controlled outbound trace has verified payload | Evidence shows data crossed a defined trust boundary |
 
-**Các mức không nhất thiết thành một chuỗi tuyến tính.** Một XSS có thể làm dữ liệu hiển thị trong browser của user không có quyền mà không có DB query ở thời điểm đó; một compromised worker có thể đọc object storage qua cloud SDK thay vì SQL; một SQL `UPDATE` tác động integrity mà không đọc rows vào app.
+**These levels do not necessarily form a linear chain.** XSS can display data inside an unauthorized user's browser without a DB query at that moment; a compromised worker can read object storage via cloud SDKs instead of SQL; a SQL `UPDATE` impacts integrity without reading rows into the app.
 
-### 2.1. “Quyền có thể dùng” chưa phải “đã dùng”
+### 2.1. "Usable Privilege" Is Not "Used Privilege"
 
-Một DB role có quyền đọc `customers`, `invoices` và `sessions`. Nếu chỉ có chứng cứ role bị lộ, đó là **potential access scope**, không tự chứng minh tất cả các bảng đã được truy vấn. Phải xem:
-- Session nào thật sự được dùng.
-- Source host/workload nào.
-- Statement/action nào được thực thi.
-- Rows/data classes nào liên quan.
-- Network/output nào ghi nhận.
-- Bằng chứng bị thiếu trong khoảng nào.
+A DB role can read `customers`, `invoices`, and `sessions`. Proof that the role was exposed shows **potential access scope**, not that every table was queried. Check:
+- Which sessions were actually used.
+- Which source hosts/workloads.
+- Which statements/actions ran.
+- Which rows/data classes were involved.
+- What network/output activity was logged.
+- During which intervals evidence is missing.
 
-### 2.2. “Query thành công” chưa bằng “actor đọc từng record”
+### 2.2. "Query Succeeded" Does Not Equal "Actor Read Every Record"
 
-Một query thành công có thể trả 0 rows; trả nhiều rows vào server nhưng ứng dụng chỉ serialize 10; hoặc trả data qua một export được tải nhiều lần. Nếu chỉ thấy SQL success, đừng viết “actor đã tải toàn bộ bảng”. Cần phân biệt **rows scanned**, **rows matched**, **rows returned to app**, **rows sent to client**, **bytes transferred**.
+A successful query may return 0 rows, return many rows to the server while the app serializes only 10, or return data into an export downloaded multiple times. Seeing only SQL success must never become "the actor downloaded the entire table." Separate **rows scanned**, **rows matched**, **rows returned to app**, **rows sent to client**, and **bytes transferred**.
 
-### 2.3. “Không thấy mạng outbound” chưa chứng minh không lộ dữ liệu
+### 2.3. "No Outbound Network Seen" Does Not Prove No Data Leak
 
-Dữ liệu có thể đi ra **trong HTTP response trên kết nối ingress có sẵn**, qua CDN logs, WebSocket, GraphQL subscription, email provider đã allow, object storage hoặc tool adapter. Một firewall chặn arbitrary outbound không tự chứng minh dữ liệu chưa bị trả cho một user trái quyền.
+Data can exit **in an HTTP response over an existing ingress connection**, through CDN logs, WebSockets, GraphQL subscriptions, allowlisted email providers, object storage, or tool adapters. A firewall blocking arbitrary outbound traffic does not prove data wasn't returned to an unauthorized user.
 
-### 2.4. “Đã nhìn thấy” phải có subject cụ thể
+### 2.4. "Viewed" Must Name a Specific Subject
 
-Có nhiều đối tượng nhận:
-- HTTP client phát request.
-- Một test account, tenant hoặc service principal.
-- Browser của nạn nhân.
+Recipients vary:
+- HTTP client issuing the request.
+- A test account, tenant, or service principal.
+- Victim's browser.
 - Internal worker.
 - External partner API.
 - Public log/object storage bucket.
 - Unknown downstream consumer.
 
-Ghi rõ **ai nhận và qua boundary nào**; cụm “data was accessed” thiếu chủ thể thường gây hiểu nhầm.
+Specify **who received it and across which boundary**; the phrase "data was accessed" without a subject causes confusion.
 
-## 3. Đặt định nghĩa và ranh giới tin cậy ngay đầu điều tra
+## 3. Establish Definitions and Trust Boundaries at Investigation Start
 
-### 3.1. Các thuật ngữ vận hành
+### 3.1. Operational Terms
 
-- **Affected asset:** service, worker, data store, browser flow hoặc third-party integration có thể liên quan.
-- **Principal:** user, tenant, service account, DB login, cloud role, client certificate hoặc API token thực hiện access.
-- **Entry point:** endpoint, file import, queue message, saved filter, RAG document, email hoặc tool result.
-- **Interpreter/sink:** điểm dữ liệu có thể trở thành SQL/NoSQL, shell, template, XPath, XML/HTML hay tool instruction.
-- **Data source:** bảng, view, API, object bucket, cache, search index, log store hoặc file.
-- **Data recipient:** nơi dữ liệu được materialize hoặc hiển thị.
-- **Exfiltration boundary:** ranh giới mà tổ chức định nghĩa dữ liệu không được vượt qua nếu thiếu authorization.
-- **Evidence source:** một hệ thống ghi sự kiện với metadata, retention và độ tin cậy riêng.
+- **Affected asset:** service, worker, data store, browser flow, or third-party integration potentially involved.
+- **Principal:** user, tenant, service account, DB login, cloud role, client certificate, or API token performing access.
+- **Entry point:** endpoint, file import, queue message, saved filter, RAG document, email, or tool result.
+- **Interpreter/sink:** point where data can become SQL/NoSQL, shell, template, XPath, XML/HTML, or tool instructions.
+- **Data source:** table, view, API, object bucket, cache, search index, log store, or file.
+- **Data recipient:** where data is materialized or displayed.
+- **Exfiltration boundary:** boundary across which the organization forbids data crossing without authorization.
+- **Evidence source:** a system recording events with its own metadata, retention, and trustworthiness.
 
-### 3.2. Ranh giới có thể là quyền dữ liệu, không chỉ network
+### 3.2. Boundaries Can Be Data Permissions, Not Just Networks
 
-Tenant A và tenant B có thể cùng dùng một DB server, cùng CIDR hoặc cùng API endpoint. Nếu request của A trả record B thì **cross-tenant disclosure** xảy ra dù không có một outbound Internet connection mới. Trong incident response, nên vẽ cả:
+Tenant A and tenant B may share one DB server, CIDR, or API endpoint. If A's request returns B's record, **cross-tenant disclosure** happens even with zero new outbound Internet connections. In incident response, map:
 - Network boundaries.
 - Principal/resource authorization.
 - Tenant/data classification boundaries.
 - Secrets/process execution privileges.
-- Third-party processors và contractual data flow.
+- Third-party processors and contractual data flows.
 
-### 3.3. Đừng đánh đồng vulnerability với incident đã có exploit
+### 3.3. Do Not Equate a Vulnerability With an Exploited Incident
 
-- **Vulnerability confirmed:** Lỗi injection tồn tại hoặc có thể tái hiện trong môi trường kiểm thử.
-- **Exposure confirmed:** Build/config/route bị ảnh hưởng đã chạy trong production với một attack surface cụ thể.
-- **Attempt observed:** Có request/action thử kích hoạt lỗi.
-- **Exploitation confirmed:** Có bằng chứng thao tác đã đi qua boundary gây hiệu ứng trái policy.
-- **Data impact confirmed:** Có bằng chứng dữ liệu cụ thể bị truy cập/sửa/tiết lộ theo định nghĩa.
-- **Unknown:** Bằng chứng chưa đủ để xác nhận hoặc loại trừ.
+- **Vulnerability confirmed:** injection flaw exists or reproduces in a test environment.
+- **Exposure confirmed:** affected build/config/route ran in production with a concrete attack surface.
+- **Attempt observed:** requests/actions tried to trigger the flaw.
+- **Exploitation confirmed:** evidence shows operations crossed boundaries causing out-of-policy effects.
+- **Data impact confirmed:** evidence shows specific data was accessed/altered/disclosed as defined.
+- **Unknown:** evidence is insufficient to confirm or rule out.
 
-Một lỗi tìm thấy qua SAST/DAST hôm nay có thể đã tồn tại lâu mà chưa có dấu hiệu khai thác; ngược lại, thiếu logs không chứng minh trong quá khứ không có khai thác.
+A flaw spotted via SAST/DAST today might have existed for ages without exploitation indicators; conversely, missing logs do not prove zero historical exploitation.
 
-## 4. An toàn và ưu tiên: bảo vệ người dùng, chứng cứ và hệ thống
+## 4. Safety and Priority: Protect Users, Evidence, and Systems
 
-Trước khi truy dữ liệu hoặc chạy các query điều tra, nhóm nên phối hợp **incident commander, security/IR, service owner, SRE, data owner, privacy/legal** theo chính sách tổ chức.
+Before querying data or running investigative queries, teams should coordinate **incident commander, security/IR, service owner, SRE, data owner, and privacy/legal** per organizational policy.
 
-**Mục tiêu song song:**
-1. Hạn hoặc ngừng đường tấn công đang mở.
-2. Giữ lại chứng cứ dễ mất.
-3. Không làm hệ thống hoặc dữ liệu bị ảnh hưởng thêm.
-4. Xác định phạm vi dữ liệu/identity bằng phương pháp có thể kiểm chứng.
-5. Đưa ra quyết định vận hành và thông báo dựa vào mức chắc chắn thực tế.
+**Parallel goals:**
+1. Limit or close the open attack path.
+2. Preserve volatile evidence.
+3. Avoid causing further impact to systems or data.
+4. Determine data/identity scope using verifiable methods.
+5. Make operational and notification decisions grounded in actual certainty.
 
-### 4.1. Một hành động containment cũng có thể phá evidence
+### 4.1. A Containment Action Can Also Destroy Evidence
 
-Ví dụ:
-- Restart pod làm mất memory/session state và một phần ephemeral logs.
-- Rotate credential làm token cũ không còn truy vết dễ nếu chưa lưu metadata.
-- Reset database connection pool làm mất session/transaction IDs.
-- Tắt WAF/gateway hoặc thay log sampling làm mất traffic history.
-- Delete suspicious files làm mất timestamps, hashes, provenance.
-- Chạy bulk export “để xem có lộ không” tạo thêm bản sao dữ liệu nhạy cảm.
+Examples:
+- Restarting pods loses memory/session state and part of ephemeral logs.
+- Rotating credentials makes old tokens harder to trace if metadata wasn't saved first.
+- Resetting database connection pools loses session/transaction IDs.
+- Disabling WAF/gateways or changing log sampling drops traffic history.
+- Deleting suspicious files erases timestamps, hashes, and provenance.
+- Running bulk exports "to see what leaked" creates extra sensitive data copies.
 
-**Containment có thể phải ưu tiên an toàn ngay cả khi làm mất bằng chứng**, nhất là khi rò rỉ đang diễn ra. Ghi quyết định, thời điểm, người duyệt và artifact có thể giữ lại trước/sau containment nếu việc đó an toàn và khả thi; không trì hoãn chặn tấn công cấp bách chỉ để forensic hoàn hảo.
+**Containment may have to prioritize safety even at the cost of evidence**, especially during ongoing leakage. Record decisions, timestamps, approvers, and artifacts preservable pre/post-containment when safe and feasible; never delay stopping urgent attacks for forensic perfection.
 
-### 4.2. Không tự thực hiện khai thác lại production
+### 4.2. Never Re-Exploit Production Yourself
 
-Điều tra data access không đòi:
-- Gửi payload SQL/OS có thể đọc, xóa hoặc sửa dữ liệu thật.
-- Truy cập cloud metadata credentials thật để thử SSRF.
-- Gửi private data tới domain/collector bên ngoài.
-- Tạo stored XSS để chờ một nhân viên thật mở.
-- Chạy mã trong compromised host chỉ để tái hiện.
+Investigating data access does not require:
+- Sending SQL/OS payloads that can read, delete, or alter real data.
+- Accessing real cloud metadata credentials to test SSRF.
+- Sending private data to external domains/collectors.
+- Planting stored XSS waiting for real staff to open it.
+- Running code inside a compromised host just to reproduce.
 
-Dùng **isolated forensic copy**, query plans/permission analysis, synthetic records, instrumentation hoặc môi trường tương đồng với approval. Các hành động intrusive forensic cần quy trình IR chuyên trách.
+Use **isolated forensic copies**, query plan/permission analyses, synthetic records, instrumentation, or equivalent environments with approval. Intrusive forensic actions belong to dedicated IR workflows.
 
-## 5. Khởi tạo incident record và câu hỏi điều tra
+## 5. Initializing the Incident Record and Investigative Questions
 
-Một incident record có thể chứa:
+An incident record may include:
 
 ```yaml
-# Minh họa record nội bộ, không phải file cần tạo.
+# Internal record illustration, not a file to create.
 incident_id: INC-EXAMPLE-2026-42
 status: investigating
 suspected_vector: sql_injection
@@ -172,71 +172,71 @@ evidence_location: restricted-case-store
 next_review: "2026-11-30T06:00:00Z"
 ```
 
-**Mọi ID/time trong ví dụ là giả lập, không mô tả một sự cố thực tế.** Các hệ thống production nên dùng incident management platform và retention/access controls đã được phê duyệt.
+**All IDs/times in examples are synthetic, not describing a real incident.** Production systems should use approved incident management platforms and retention/access controls.
 
-### 5.1. Những câu hỏi khởi đầu
+### 5.1. Opening Questions
 
-1. Lỗ hổng hay dấu hiệu gì được phát hiện? Nguồn chứng cứ?
-2. Build/version nào chứa lỗi và đã deploy ở đâu?
-3. Những routes/roles/tenants nào có thể tới sink?
-4. Khoảng thời gian earliest possible vs first observed attack?
-5. Data stores và credentials nào nằm trong execution context?
-6. Có dấu hiệu suspicious requests, DB operations, exports, callbacks không?
-7. Những audit logs nào hiện còn và sampling/retention ra sao?
-8. Có pending workers/queues/caches còn xử lý dữ liệu từ thời gian đó không?
-9. Có chứng cứ dữ liệu thực sự vượt ranh giới quyền không?
-10. Những quyết định containment/notification nào đang bị giới hạn bởi unknowns?
+1. What vulnerability or indicator was detected? What is the evidence source?
+2. Which build/version contains the flaw and where was it deployed?
+3. Which routes/roles/tenants can reach the sink?
+4. Earliest possible vs. first observed attack window?
+5. Which data stores and credentials sit within the execution context?
+6. Are there signs of suspicious requests, DB operations, exports, or callbacks?
+7. Which audit logs currently survive, and what are their sampling/retention policies?
+8. Are pending workers/queues/caches still processing data from that period?
+9. Is there evidence data actually crossed authorization boundaries?
+10. Which containment/notification decisions are constrained by unknowns?
 
-### 5.2. Hypothesis log
+### 5.2. Hypothesis Log
 
-Không gộp tất cả giả thuyết vào một kết luận. Ghi:
-- `H1`: Input ảnh hưởng SQL query structure.
-- `H2`: Truy vấn đọc rows ngoài tenant được cho phép.
-- `H3`: Những rows ấy được serialize vào HTTP response.
-- `H4`: Response rời trust boundary và được client nhận.
-- `H5`: Có export/replication tới một external processor.
+Do not collapse all hypotheses into one conclusion. Record:
+- `H1`: Input affects SQL query structure.
+- `H2`: Query reads rows outside the permitted tenant.
+- `H3`: Those rows were serialized into HTTP responses.
+- `H4`: Response crossed the trust boundary and reached the client.
+- `H5`: Data was exported/replicated to an external processor.
 
-Mỗi giả thuyết cần **evidence for**, **evidence against**, **open questions** và người phụ trách. H2 có thể được xác nhận mà H3/H4 vẫn chưa rõ.
+Each hypothesis needs **evidence for**, **evidence against**, **open questions**, and an owner. `H2` may be confirmed while `H3`/`H4` remain unclear.
 
-## 6. Timeline: thời gian sự cố không chỉ là thời gian một request
+## 6. Timeline: Incident Time Is More Than One Request Timestamp
 
-Một investigation nên tách các mốc:
+An investigation should separate milestones:
 
-| Mốc | Ý nghĩa | Cách xác minh |
+| Milestone | Meaning | How to verify |
 | --- | --- | --- |
-| Vulnerable code introduced | Bắt đầu khoảng có thể phơi lộ | Commit/build history |
-| First affected deployment | Endpoint thực sự chạy vulnerable build | Deployment manifests/artefact |
-| First suspicious attempt | Thử tấn công đầu tiên thấy trong log | Gateway/WAF/API events |
-| First confirmed exploitation | Evidence đi qua sink | Query/DOM/tool/worker traces |
-| First data disclosure | Dữ liệu được trả sai quyền | Response/object/export evidence |
-| Last observed malicious action | Hoạt động cuối thấy được | Logs/correlation |
-| Containment effective | Đường exploit thực tế bị chặn | Runtime verification |
+| Vulnerable code introduced | Start of possible exposure window | Commit/build history |
+| First affected deployment | Endpoint actually ran vulnerable build | Deployment manifests/artifacts |
+| First suspicious attempt | First attack probe seen in logs | Gateway/WAF/API events |
+| First confirmed exploitation | Evidence of crossing the sink | Query/DOM/tool/worker traces |
+| First data disclosure | Data returned out of privilege | Response/object/export evidence |
+| Last observed malicious action | Last visible activity | Logs/correlation |
+| Containment effective | Exploit path effectively blocked | Runtime verification |
 | Vulnerability fixed | Artifact/config corrected | Patch, regression tests |
-| Full rollout confirmed | Không còn affected version liên quan | Deployment/inventory |
-| Monitoring complete | Tăng giám sát sau containment | Alert coverage |
+| Full rollout confirmed | No affected version remains active | Deployment/inventory |
+| Monitoring complete | Post-containment heightened watch | Alert coverage |
 | Assessment closed | Data access scope documented | IR approval/report |
 
-### 6.1. Ba kiểu “start time”
+### 6.1. Three Types of "Start Time"
 
-- **Earliest possible exposure:** Vulnerable build đã chạy công khai từ lúc nào?
-- **First observed suspicious event:** Logging còn lưu dấu đầu tiên là khi nào?
-- **First confirmed impact:** Event đầu tiên có dữ liệu truy cập/tiết lộ được xác nhận?
+- **Earliest possible exposure:** since when did the vulnerable build run publicly?
+- **First observed suspicious event:** what is the earliest trace surviving in logs?
+- **First confirmed impact:** what is the earliest event with confirmed data access/disclosure?
 
-Không dùng first observed event để khẳng định không có access trước đó nếu logs chỉ lưu 7 ngày hoặc sampling không đầy đủ.
+Do not use the first observed event to claim zero prior access if logs retain only 7 days or sampling is incomplete.
 
-### 6.2. Đồng bộ UTC, offset và clock skew
+### 6.2. Syncing UTC, Offsets, and Clock Skew
 
-Những nguồn khác nhau có thể:
-- Dùng local timezone hoặc UTC.
-- Ghi seconds vs milliseconds.
-- Lưu thời gian tạo event hoặc ingestion.
-- Có clock skew.
-- Ghi timestamp lúc request bắt đầu hay lúc response hoàn thành.
-- Bị trễ do queue, buffering hoặc log pipeline.
+Different sources may:
+- Use local timezones vs. UTC.
+- Log seconds vs. milliseconds.
+- Store event creation time vs. ingestion time.
+- Have clock skew.
+- Timestamp at request start vs. response completion.
+- Lag due to queues, buffering, or log pipelines.
 
-Khi liên kết sự kiện, ưu tiên UTC chuẩn hóa và **time window có uncertainty**, không ghép bằng exact timestamp nếu hệ thống clocks chưa được đồng bộ.
+When linking events, prefer normalized UTC and **time windows with uncertainty**, rather than matching exact timestamps if system clocks aren't synchronized.
 
-### 6.3. Ví dụ timeline giả lập
+### 6.3. Simulated Timeline Example
 
 ```text
 03:10:00Z   HTTP request accepted at gateway
@@ -249,97 +249,97 @@ Khi liên kết sự kiện, ưu tiên UTC chuẩn hóa và **time window có un
 03:20:00Z   Feature disabled; route returns safe error
 ```
 
-Đây không nhất thiết là một chuỗi khai thác có thật; investigator phải chứng minh các events thực sự thuộc **cùng request/job/actor**, không chỉ nằm gần nhau về thời gian.
+This is not necessarily a real exploit chain; investigators must prove events genuinely belong to the **same request/job/actor**, not merely sit close in time.
 
-## 7. Thu thập và bảo toàn bằng chứng: chain of custody
+## 7. Collecting and Preserving Evidence: Chain of Custody
 
-Một quy trình evidence preservation nên:
-1. Xác định source systems và log retention.
-2. Snapshot hoặc export theo cơ chế approved của nền tảng.
-3. Giữ **bản gốc bất biến** trong restricted evidence store.
-4. Tính integrity digest và ghi nguồn/thời điểm thu thập.
-5. Phân biệt bản gốc với working copy đã redact.
-6. Giới hạn người có quyền xem/tải.
-7. Ghi mọi bước xử lý, transformation và query vào investigation log.
-8. Tránh chỉnh trực tiếp source log hoặc DB production.
-9. Quản lý retention/deletion/legal hold theo policy.
-10. Bảo vệ secrets/PII và không phát tán evidence qua chat/ticket công khai.
+An evidence preservation process should:
+1. Identify source systems and log retention.
+2. Snapshot or export via platform-approved mechanisms.
+3. Keep **immutable originals** in a restricted evidence store.
+4. Compute integrity digests and record source/collection time.
+5. Separate originals from redacted working copies.
+6. Restrict viewing/downloading personnel.
+7. Log all processing, transformations, and queries in an investigation log.
+8. Avoid editing source logs or production DBs directly.
+9. Manage retention/deletion/legal holds per policy.
+10. Protect secrets/PII and never spread evidence through public chats/tickets.
 
-### 7.1. Evidence manifest mẫu
+### 7.1. Sample Evidence Manifest
 
-| Trường | Giá trị ví dụ | Vì sao |
+| Field | Example value | Why |
 | --- | --- | --- |
-| Evidence ID | `EV-014` | Liên kết report/hypothesis |
-| Source | `api-gateway-prod-1` | Nguồn thu |
+| Evidence ID | `EV-014` | Links reports/hypotheses |
+| Source | `api-gateway-prod-1` | Collection origin |
 | Collection time | UTC timestamp | Chain of custody |
-| Event time span | UTC start/end | Khoảng dữ liệu |
-| Original format | JSONL, native audit export | Không mất schema |
-| Integrity | SHA-256 digest | Phát hiện thay đổi bản sao |
+| Event time span | UTC start/end | Data coverage |
+| Original format | JSONL, native audit export | Preserves schema |
+| Integrity | SHA-256 digest | Detects copy alteration |
 | Storage | Restricted evidence case store | Access control |
 | Collector | Authorized role | Accountability |
-| Transform | None / documented redaction | Phân biệt evidence/raw |
-| Known gaps | Sampling, missing shard | Không suy đầy đủ |
+| Transform | None / documented redaction | Separates evidence/raw |
+| Known gaps | Sampling, missing shard | Prevents over-inference |
 | Retention/hold | Policy reference | Compliance/legal process |
 
-**SHA-256 kiểm tra tính nhất quán của bytes, không tự chứng minh log đã được sinh trung thực hoặc không bị sửa trước khi thu thập.** Cần xem hệ thống bảo vệ log, signing/immutability và quyền của actor có khả năng thay đổi evidence.
+**SHA-256 verifies byte consistency; it does not prove logs were generated honestly or weren't modified prior to collection.** Inspect log protection, signing/immutability, and privileges of actors capable of altering evidence.
 
-### 7.2. Lưu request/response ở mức tối thiểu cần thiết
+### 7.2. Store Requests/Responses at Minimum Needed Detail
 
-Nếu raw HTTP dumps chứa token, cookie, PII hoặc dữ liệu khách hàng, chỉ copy khi thực sự cần và được phép. Có thể lưu:
+If raw HTTP dumps hold tokens, cookies, PII, or customer data, copy them only when genuinely necessary and authorized. Instead, store:
 - Route template, method, request ID.
-- Authentication principal ID đã pseudonymize.
+- Pseudonymized authenticated principal ID.
 - Response status, bytes sent, selected schema fields.
 - DB operation ID/statement fingerprint.
 - Object/export IDs.
-- Secret-free indicator của payload class.
+- Secret-free indicator of payload class.
 
-Khi phải thu bản gốc, dùng controlled evidence store; báo cáo chia sẻ rộng nên chỉ có normalized/redacted metadata.
+When originals must be captured, use a controlled evidence store; broadly shared reports should contain only normalized/redacted metadata.
 
-### 7.3. Memory, disk, volatile traces
+### 7.3. Memory, Disk, and Volatile Traces
 
-Với nghi ngờ process compromise/RCE, volatile evidence có thể quan trọng nhưng thu memory/host image là hoạt động forensics có tác động và quyền riêng. Không tự dump process memory vào tickets vì có thể chứa credentials/customer records. Giao cho IR team theo runbook và phạm vi quyền.
+For suspected process compromise/RCE, volatile evidence can matter, yet memory/host imaging carries operational impact and separate authorization. Never dump process memory into tickets, as it can contain credentials/customer records. Hand off to the IR team per runbook and authority scope.
 
-## 8. Tạo bản đồ evidence theo nguồn và khả năng chứng minh
+## 8. Mapping Evidence by Source and Proof Capability
 
-| Evidence source | Có thể hỗ trợ | Giới hạn điển hình |
+| Evidence source | Can support | Typical limitations |
 | --- | --- | --- |
-| CDN/WAF | Request route/IP, rule, block/allow | Payload có thể truncate, không thấy DB results |
-| API gateway | Auth result, request ID, route, response bytes | Không biết rows/field names thực |
-| Application logs | Principal, operation, error, resource IDs | Có thể thiếu body/response; log levels không nhất quán |
-| Distributed tracing | Span correlation, downstream calls | Sampling, span attributes hạn chế |
-| Database audit | Login, statement, object access | Không luôn ghi returned rows/payload |
-| Database query stats | Statement fingerprint, counts/time | Aggregate không map per user/request |
-| DB transaction/replication log | Changes và transaction IDs | Chủ yếu write, không chứng minh reads |
-| Object storage access logs | GET/PUT/copy, object identity, principal | Chưa chắc chứng minh client xem nội dung |
-| Search/query engine audit | Query/filter, indices, principal | Index/DSL có thể khác DB source |
-| Service mesh/proxy/network flow | Destination, bytes, protocol | Không biết ý nghĩa dữ liệu nếu encrypted |
-| Identity provider | Login/token issuance/session changes | Token issue không bằng data read |
-| Queue/job logs | Async consumer và artifact IDs | Ordering/retention/retries |
-| Browser telemetry | DOM sinks, client errors, runtime | Không phủ mọi client, privacy constraints |
-| Email/webhook provider | Delivery event và recipients | Delivery status không luôn xác minh đọc |
-| Cloud control-plane audit | Role/API actions | Data-plane logging có thể phải bật riêng |
-| Backups/snapshots | Historical state | Không phải access history |
+| CDN/WAF | Request route/IP, rule, block/allow | Payloads may truncate; misses DB results |
+| API gateway | Auth result, request ID, route, response bytes | Unknown actual rows/field names |
+| Application logs | Principal, operation, errors, resource IDs | May lack bodies/responses; inconsistent log levels |
+| Distributed tracing | Span correlation, downstream calls | Sampling, limited span attributes |
+| Database audit | Logins, statements, object access | Does not always log returned rows/payloads |
+| Database query stats | Statement fingerprints, counts/timings | Aggregates don't map per user/request |
+| DB transaction/replication log | Changes and transaction IDs | Mostly writes; does not prove reads |
+| Object storage access logs | GET/PUT/copy, object identity, principal | Does not confirm client viewed contents |
+| Search/query engine audit | Queries/filters, indices, principals | Index/DSL may differ from primary DB |
+| Service mesh/proxy/network flow | Destinations, bytes, protocols | Meaning of data unknown if encrypted |
+| Identity provider | Login/token issuance/session changes | Token issuance does not equal data read |
+| Queue/job logs | Async consumers and artifact IDs | Ordering/retention/retries |
+| Browser telemetry | DOM sinks, client errors, runtime | Incomplete client coverage; privacy constraints |
+| Email/webhook providers | Delivery events and recipients | Delivery status does not always verify reading |
+| Cloud control-plane audit | Role/API actions | Data-plane logging may need separate enabling |
+| Backups/snapshots | Historical state | Not an access history |
 
-**Chứng cứ bổ trợ nhau**. Một API gateway ghi `200` và 50 KB response không cho biết 50 KB đó chứa record tenant B; một DB audit ghi `SELECT` không chứng minh client đã nhận result.
+**Evidence sources complement one another.** An API gateway logging `200` and 50 KB response does not reveal whether those 50 KB held tenant B records; a DB audit logging `SELECT` does not prove the client received the result.
 
-### 8.1. Logging gaps và negative evidence
+### 8.1. Logging Gaps and Negative Evidence
 
-Trước khi viết “không thấy”, hỏi:
-- Logging đã bật ở thời điểm đó chưa?
-- Có sampling hoặc retention nào?
-- Có exception/rollover/drop không?
-- Actor có quyền xóa/sửa log không?
-- Chỉ một region/replica hay đủ tất cả?
-- Có traffic bypass qua alternate ingress/proxy?
-- Có background consumer không phát trace?
-- Có CDN cache làm app/DB không được gọi?
-- Có client-side/browser data flow ngoài server logs?
+Before writing "none seen," ask:
+- Was logging enabled at that time?
+- Was there sampling or retention expiration?
+- Were there exceptions/rollovers/drops?
+- Did the actor hold permissions to delete/alter logs?
+- Only one region/replica or all?
+- Did traffic bypass via alternate ingress/proxies?
+- Did background consumers fail to emit traces?
+- Did CDN caches prevent hitting the app/DB?
+- Was there client-side/browser data flow outside server logs?
 
-Nếu không có visibility thích hợp, kết luận nên là **“không có bằng chứng trong các nguồn đã kiểm tra”** kèm giới hạn, không phải “không có access”.
+Without adequate visibility, conclude **"no evidence observed in inspected sources"** with limitations—not "no access."
 
-## 9. Correlation: nối request, principal, query, result và output
+## 9. Correlation: Linking Request, Principal, Query, Result, and Output
 
-Điều tra tốt phải tạo quan hệ:
+Good investigations establish links:
 
 ```mermaid
 flowchart LR
@@ -353,108 +353,108 @@ flowchart LR
     H --- G
 ```
 
-Một tình huống phức tạp:
-- Nhiều requests dùng chung DB connection pool.
-- Một HTTP request tạo nhiều SQL statements.
-- Một async worker xử lý event sau vài phút.
-- Response cache trả dữ liệu mà không truy DB.
-- DB session được reuse giữa nhiều tenant users.
-- Retries tạo duplicate events.
-- Batch export gộp nhiều requests vào một file.
+Complicating scenarios:
+- Multiple requests sharing a DB connection pool.
+- One HTTP request generating many SQL statements.
+- Async workers processing events minutes later.
+- Response caches serving data without querying the DB.
+- DB sessions reused across multiple tenant users.
+- Retries producing duplicate events.
+- Batch exports merging multiple requests into one file.
 
-Do đó **thời gian + IP giống nhau** thường không đủ nối nguyên nhân. Dùng **request/trace/span IDs, authenticated identity, resource ID, job/event ID, DB application_name/session metadata và artifact ID** khi có.
+Therefore **matching time + IP** rarely suffices for causal linking. Use **request/trace/span IDs, authenticated identities, resource IDs, job/event IDs, DB `application_name`/session metadata, and artifact IDs** where available.
 
-### 9.1. IP address không phải người dùng duy nhất
+### 9.1. IP Addresses Are Not Unique Users
 
-Client IP có thể là NAT/CDN/proxy hoặc hệ thống doanh nghiệp. Header `X-Forwarded-For` do client tự gửi không đáng tin nếu không được reverse proxy kiểm soát. Identity correlation phải dựa vào verified auth/session và trusted ingress logs; tránh suy “cùng IP = cùng actor”.
+Client IPs can represent NAT/CDN/proxies or corporate networks. Client-sent `X-Forwarded-For` headers are untrustworthy unless controlled by reverse proxies. Identity correlation must rest on verified auth/sessions and trusted ingress logs; avoid inferring "same IP = same actor."
 
-### 9.2. Session ID không tự là hành động của một người
+### 9.2. Session ID Is Not Automatically One Person's Action
 
-Một stolen token hoặc service credential có thể được dùng bởi actor khác. Ghi **credential identity và anomalous usage**, nhưng không tự kết luận chủ tài khoản hợp pháp đã thực hiện hoạt động.
+A stolen token or service credential can be used by another actor. Record **credential identity and anomalous usage**, without automatically concluding the legitimate account owner performed the activity.
 
-### 9.3. Sampling làm mất mối nối
+### 9.3. Sampling Breaks Links
 
-Nếu tracing chỉ lấy mẫu 1% request, có thể thấy DB audit mà không thấy app span. Không được dùng trace missing làm bằng chứng request không tồn tại. Xác định policy sampling tại thời điểm xảy ra sự cố, và các hệ thống log không phụ thuộc sampling.
+If tracing samples only 1% of requests, DB audits may show events with no app spans. Never treat missing traces as proof a request never existed. Check sampling policies active at incident time and rely on unsampled logging systems.
 
-## 10. Xác định code/version và quyền tại thời điểm sự cố
+## 10. Determining Code/Version and Privileges at Incident Time
 
-Một hotfix hiện tại không đại diện cho behavior của phiên bản cũ. Cần xác định:
+A current hotfix does not represent older build behavior. Determine:
 
-1. Vulnerable source commit và deployed binary/container digest.
-2. Feature flags/config vào thời điểm event.
-3. Framework/driver/parser versions ảnh hưởng syntax/binding.
-4. Authorization middleware/tenant rules tại thời điểm đó.
-5. DB schema, views, grants, row-level security.
-6. Secrets/roles gắn với affected workload.
-7. Network egress/ingress policy.
+1. Vulnerable source commit and deployed binary/container digest.
+2. Feature flags/configs at event time.
+3. Framework/driver/parser versions affecting syntax/binding.
+4. Authorization middleware/tenant rules at that time.
+5. DB schemas, views, grants, row-level security.
+6. Secrets/roles bound to affected workloads.
+7. Network egress/ingress policies.
 8. Sidecar/proxy/gateway behavior.
-9. Worker jobs/cron scripts có dùng cùng helper.
-10. Server replicas/regions/blue-green deployments đang chạy đồng thời.
+9. Worker jobs/cron scripts calling the same helper.
+10. Server replicas/regions/blue-green deployments running concurrently.
 
-### 10.1. DB role effective permissions khác “chỉ nhìn GRANT hiện tại”
+### 10.1. Effective DB Role Permissions Differ From Just Checking Current GRANTs
 
-Phạm vi truy cập có thể bị ảnh hưởng bởi:
+Access scope can be shaped by:
 - Role inheritance/membership.
-- Default privileges và schema grants.
-- Views và stored routines.
+- Default privileges and schema grants.
+- Views and stored routines.
 - `SECURITY DEFINER`/owner rights.
 - Row-level security policies.
 - Triggers/extensions/functions.
-- Temporary tables hoặc federation.
-- Session settings và search path.
-- DB version và configuration.
-- Cloud IAM delegation cho DB integrations.
+- Temporary tables or federation.
+- Session settings and search paths.
+- DB version and configuration.
+- Cloud IAM delegation for DB integrations.
 
-Phải xác định **effective capabilities tại thời điểm incident**, không suy từ grants đã được sửa sau containment.
+Determine **effective capabilities at incident time**, rather than inferring from grants tightened post-containment.
 
-### 10.2. Ứng dụng có thể tự giới hạn thêm
+### 10.2. Applications May Impose Further Limits
 
-DB role có thể `SELECT` mọi customer, nhưng app chỉ serialize `id` và `display_name`, hoặc 100 rows/page. Đó là yếu tố giảm phạm vi **nếu được chứng minh** trên vulnerable code path; không dùng assumptions của logic hợp lệ để kết luận khi injection có thể bypass filter/projection.
+A DB role might `SELECT` all customers, while the app only serializes `id` and `display_name`, or 100 rows/page. That narrows scope **if proven** on the vulnerable code path; do not rely on assumptions from normal logic when injection can bypass filters/projections.
 
-### 10.3. Một service có nhiều identities
+### 10.3. One Service Can Hold Multiple Identities
 
-API worker, export scheduler, batch importer và read replica có thể dùng các DB users/cloud roles khác nhau. Khi actor kích hoạt một background job, quyền của **worker** có thể quan trọng hơn quyền của inbound API. Vẽ toàn bộ delegated data access path.
+API workers, export schedulers, batch importers, and read replicas may use different DB users/cloud roles. When an actor triggers a background job, the **worker's** privileges can matter more than the inbound API's. Map the entire delegated data access path.
 
-## 11. Data inventory và classification: “dữ liệu nào” phải có danh mục
+## 11. Data Inventory and Classification: "Which Data" Needs a Catalog
 
-Khi một SQLi chạm tới `accounts`, chưa đủ biết tên bảng. Cần phân loại:
+When SQLi touches `accounts`, knowing the table name isn't enough. Classify:
 - Public data.
 - Tenant-private business data.
 - Personal data/PII.
 - Credentials/session secrets.
 - Financial/payment-related data.
-- Health/sensitive data nếu có.
+- Health/sensitive data if present.
 - Authentication/authorization metadata.
 - Internal business/confidential data.
 - Regulatory/contractually restricted data.
-- Derived analytics hoặc search index có chứa bản sao.
+- Derived analytics or search indexes holding copies.
 
-### 11.1. Hình thức dữ liệu
+### 11.1. Forms of Data
 
-| Hình thức | Ví dụ | Điều cần xác minh |
+| Form | Example | What to verify |
 | --- | --- | --- |
 | Primary rows | `customers`, `orders` | Record IDs, tenant, columns |
-| Views | `customer_summary` | Join/source tables, masking |
+| Views | `customer_summary` | Joins/source tables, masking |
 | Materialized views | BI snapshots | Snapshot age, hidden fields |
-| Search index | Index documents | Index permissions/projection |
+| Search indexes | Index documents | Index permissions/projections |
 | Object storage | Exports, attachments | Object keys, read logs, share links |
-| Cache | Session/query cache | Key isolation, TTL, persisted state |
-| Logs | Raw requests/errors | Secrets/PII đã được ghi không? |
-| Queue messages | Jobs chứa payload | Producers, consumers, retention |
-| Backups | Historical snapshots | Actor có capability read/download? |
-| Third-party processors | Email/analytics/payment | External data flow and contracts |
+| Caches | Session/query caches | Key isolation, TTL, persisted state |
+| Logs | Raw requests/errors | Were secrets/PII written? |
+| Queue messages | Payload-bearing jobs | Producers, consumers, retention |
+| Backups | Historical snapshots | Did actor have read/download capability? |
+| Third-party processors | Email/analytics/payments | External data flows and contracts |
 
-### 11.2. Đừng đếm cùng một record nhiều lần
+### 11.2. Do Not Count the Same Record Multiple Times
 
-Một customer có thể xuất hiện trong bảng, search index và CSV export. Khi tính “số cá nhân/khách hàng bị ảnh hưởng”, phải **deduplicate theo identity được định nghĩa** và ghi rõ phương pháp; khi không thể deduplicate mà không xem thêm PII, báo phạm vi counts/range và giả định.
+One customer may appear in tables, search indexes, and CSV exports. When calculating "affected individuals/customers," **deduplicate by a defined identity** and document the method; when deduplication isn't possible without inspecting more PII, report bounded counts/ranges and assumptions.
 
-### 11.3. Cột nhạy cảm khác record nhạy cảm
+### 11.3. Sensitive Columns Differ From Sensitive Records
 
-Một query trả `id` và `status` không tương đương trả `password_hash` hoặc `api_token`. Khi có evidence query projection, phân biệt **fields accessed/returned**. Nếu projection không xác định, hãy ghi rõ uncertainty, không giả định rằng mọi columns đều đã bị trả ra.
+A query returning `id` and `status` is not equivalent to returning `password_hash` or `api_token`. When query projection evidence exists, separate **fields accessed/returned**. If projection is unknown, state uncertainty instead of assuming all columns were returned.
 
-## 12. Phân tích SQL injection: query thực thi và dữ liệu materialized
+## 12. Analyzing SQL Injection: Executed Queries and Materialized Data
 
-Một request nghi vấn:
+A suspect request:
 
 ```text
 GET /api/orders?status=<untrusted>
@@ -466,29 +466,29 @@ GET /api/orders?status=<untrusted>
   -> HTTP response
 ```
 
-Xác định:
-- Dòng code tạo query.
-- Có dùng bound values hay concatenate query text?
-- Statement thực thi trên DB session nào?
-- Credentials/grants nào?
-- Query text/AST/predicate/projection/join thực tế là gì?
-- DB object nào liên quan?
-- Có trả rows không và số lượng bao nhiêu?
-- App lọc/serialize fields nào?
-- Response bytes/status đến client ra sao?
-- Có alternate data flow (export/worker/log) không?
+Determine:
+- Code line building the query.
+- Bound values vs. concatenated query text?
+- On which DB session did the statement run?
+- Which credentials/grants applied?
+- Actual query text/AST/predicates/projections/joins?
+- Which DB objects were involved?
+- Were rows returned, and how many?
+- Which fields did the app filter/serialize?
+- What were response bytes/statuses to the client?
+- Were there alternate data flows (exports/workers/logs)?
 
-### 12.1. Một minh họa để phân biệt query structure
+### 12.1. Illustration to Distinguish Query Structure
 
-Sai:
+Wrong:
 
 ```python
-# KHÔNG NÊN: untrusted value ghép vào SQL source.
+# DO NOT DO: untrusted value concatenated into SQL source.
 sql = "SELECT id, email FROM users WHERE email = '" + email + "'"
 rows = conn.execute(sql).fetchall()
 ```
 
-An toàn hơn, minh họa SQLite:
+Safer, SQLite illustration:
 
 ```python
 rows = conn.execute(
@@ -497,158 +497,157 @@ rows = conn.execute(
 ).fetchall()
 ```
 
-Sự cố injection thuộc **vulnerable build**; để xác định historical data access, đọc evidence/query behavior tại thời điểm đó. Chạy bản đã sửa và thấy bind đúng **không chứng minh** các requests cũ đã an toàn.
+Incidents belong to the **vulnerable build**; to assess historical data access, examine evidence/query behavior from that time. Running a patched build and seeing clean binding **does not prove** past requests were safe.
 
-### 12.2. Những trường hợp không thể suy từ query log
+### 12.2. Cases That Cannot Be Inferred From Query Logs
 
-- DB audit chỉ ghi normalized SQL fingerprint, không chứa bound values.
-- DB ghi statement thành công nhưng không ghi result rows.
-- Query chạm view và data đến từ nhiều underlying tables.
-- Query scan nhiều rows để aggregate nhưng trả một số tổng.
-- Query có LIMIT nhưng app retry/paginate nhiều lần.
-- Stored procedure chứa dynamic SQL và có quyền cao.
-- App cache result từ lần trước, không tạo DB query mới.
-- Streaming response bị ngắt giữa chừng.
-- Driver fetch một phần result rồi client disconnect.
+- DB audit logs only normalized SQL fingerprints without bound values.
+- DB logs statement success without result rows.
+- Query hits a view pulling data from multiple underlying tables.
+- Query scans many rows to aggregate yet returns one total.
+- Query has `LIMIT` while the app retries/paginates repeatedly.
+- Stored procedure runs dynamic SQL with high privileges.
+- App serves cached results without issuing a new DB query.
+- Streaming response breaks mid-way.
+- Driver fetches partial results before client disconnects.
 
-Ghi **kết luận hẹp phù hợp với khả năng chứng minh**, không suy full dump từ một database event.
+Write **narrow conclusions matched to provable evidence**, never inferring a full dump from one database event.
 
-### 12.3. Rows scanned khác rows returned
+### 12.3. Rows Scanned Differ From Rows Returned
 
-Một query `COUNT(*)` có thể scan hàng triệu rows nhưng chỉ trả một integer. Điều đó có thể tiết lộ thông tin tổng hợp, nhưng không tương đương actor nhận danh sách rows. Ngược lại, một query `SELECT` trả 5.000 rows có thể bị pagination/proxy giới hạn bytes; phải biết **có bao nhiêu rows materialized và serialized**.
+A `COUNT(*)` query can scan millions of rows yet return one integer. That may leak aggregate info, but does not equal the actor receiving row lists. Conversely, a `SELECT` returning 5,000 rows might hit pagination/proxy byte caps; determine **how many rows were materialized and serialized**.
 
-### 12.4. Read replicas và pooled connections
+### 12.4. Read Replicas and Pooled Connections
 
-Một API có thể đọc từ replica hoặc BI database. Query logs trên primary không đủ. Pooling làm DB session ID được dùng bởi nhiều app requests; cần application-side correlation để tránh gán nhầm user/tenant.
+An API may read from replicas or BI databases. Primary DB query logs alone are insufficient. Pooling causes one DB session ID to serve many app requests; application-side correlation is needed to avoid misattributing users/tenants.
 
-## 13. NoSQL, search DSL và GraphQL: data access không chỉ là SQL logs
+## 13. NoSQL, Search DSLs, and GraphQL: Data Access Is Not Only SQL Logs
 
-### 13.1. NoSQL filters/aggregation
+### 13.1. NoSQL Filters/Aggregations
 
-Một document query có thể dùng:
-- `$or`, `$regex` hoặc các operators do user kiểm soát.
-- Projections chọn sensitive fields.
-- Aggregation pipelines đọc nhiều collections.
-- Lookup/join liên quan tenant khác.
-- Pagination/skip và cursor streaming.
-- Raw JSON passed through search/API client.
+A document query may use:
+- `$or`, `$regex`, or user-controlled operators.
+- Projections selecting sensitive fields.
+- Aggregation pipelines reading multiple collections.
+- Lookups/joins touching other tenants.
+- Pagination/skip and cursor streaming.
+- Raw JSON passed through search/API clients.
 
-Nếu untrusted JSON trở thành query structure, cần xem **actual filter/pipeline** và effective DB identity, không chỉ HTTP parameter names. Driver/query audit có thể ghi shape nhưng không toàn bộ returned documents.
+If untrusted JSON becomes query structure, inspect the **actual filter/pipeline** and effective DB identity, not just HTTP parameter names. Driver/query audits may record shape without full returned documents.
 
-### 13.2. GraphQL: một endpoint, nhiều resolvers
+### 13.2. GraphQL: One Endpoint, Many Resolvers
 
-`POST /graphql` không cho biết operations nào chạy. Cần:
-- Operation name và variables schema.
+`POST /graphql` does not indicate which operations ran. Capture:
+- Operation names and variable schemas.
 - Resolver field paths.
 - Principal/tenant.
 - Per-field/resource authorization.
 - Downstream DB/search queries.
 - DataLoader/cache keys.
-- Response fields và error handling.
+- Response fields and error handling.
 - Subscription/WebSocket events.
 
-GraphQL query variables bảo vệ **GraphQL document source** khi dùng đúng nhưng không tự bảo vệ SQL/NoSQL expressions ở resolver. Một field-level authorization bug có thể tiết lộ data dù không có injection.
+GraphQL query variables protect **GraphQL document source** when used properly, yet do not automatically protect SQL/NoSQL expressions inside resolvers. A field-level authorization bug can expose data even without injection.
 
-### 13.3. Search index có thể khác nguồn gốc
+### 13.3. Search Indexes Can Differ From Primary Sources
 
-Search index có thể lưu toàn bộ document text hoặc private metadata không còn trong primary DB. Một injected search DSL có thể trả index fields ngoài ý định. Inventory phải gồm index mappings, query operation, result projection, access control và caching.
+Search indexes can store full document text or private metadata no longer in the primary DB. An injected search DSL can return unintended index fields. Inventories must cover index mappings, query operations, result projections, access controls, and caching.
 
-### 13.4. Query được đánh giá nhưng trả error vẫn có side effects
+### 13.4. Queries Evaluated Before Errors Can Still Have Side Effects
 
-Một DB/search function hoặc stored routine có thể thực hiện side effects trước khi trả error. Không kết luận “thất bại nên không access” chỉ từ HTTP `500`. Xem transaction/audit evidence và khả năng rollback riêng.
+A DB/search function or stored routine can trigger side effects before returning an error. Never conclude "failed so no access" solely from HTTP `500`. Check transaction/audit evidence and separate rollback capability.
 
-## 14. OS command, SSTI, XXE và deserialization: truy cập dữ liệu qua process
+## 14. OS Command, SSTI, XXE, and Deserialization: Accessing Data via Processes
 
-**SQL injection không phải con đường duy nhất lấy dữ liệu**. Một interpreter khác có thể:
-- Đọc local files hoặc environment secrets.
-- Liệt kê object storage bằng credential của workload.
-- Gọi internal APIs.
-- Gửi HTTP request từ server.
-- Tạo export file.
-- Đọc template context có object chứa dữ liệu nhạy cảm.
-- Chạy privileged tool qua deserialization/callback.
+**SQL injection is not the only path to extract data.** Other interpreters can:
+- Read local files or environment secrets.
+- List object storage using workload credentials.
+- Call internal APIs.
+- Send outbound HTTP requests from the server.
+- Generate export files.
+- Read template contexts containing objects with sensitive data.
+- Run privileged tools via deserialization/callbacks.
 
-### 14.1. Process permissions là upper bound, chưa là observed access
+### 14.1. Process Permissions Are an Upper Bound, Not Observed Access
 
-Nếu một worker có quyền đọc `/run/secrets/...` hoặc truy cập vault, điều đó tạo **capability**. Để khẳng định secret đã bị đọc hoặc gửi:
-- Xem filesystem/cloud/vault audit khi có.
-- Xem process events và authorized commands.
-- Xem network/data-plane output.
-- Kiểm tra secret usage anomalies.
-- Ghi absence/limitations of visibility.
+If a worker can read `/run/secrets/...` or reach Vault, that establishes **capability**. To confirm secrets were read or sent:
+- Inspect filesystem/cloud/vault audits if available.
+- Inspect process events and authorized commands.
+- Inspect network/data-plane outputs.
+- Check secret usage anomalies.
+- Document absence/limitations of visibility.
 
-Không tự đọc secret trong production để chứng minh nó tồn tại và có thể truy cập.
+Never read real secrets in production yourself just to prove they exist and are readable.
 
-### 14.2. XXE và SSRF evidence
+### 14.2. XXE and SSRF Evidence
 
-Một XML parser có thể cố tải external entity. Nếu proxy ghi request tới một test URL, evidence là **server-side request**. Nó chưa tự chứng minh local file contents đã bị đọc hoặc exfiltrate. Nếu logs ghi body hash/byte count mà không nội dung, cần đánh giá liệu có thể xác định data class mà không tái tiết lộ.
+An XML parser may attempt to fetch an external entity. If proxies log a request to a test URL, the evidence is a **server-side request**. It does not prove local file contents were read or exfiltrated. If logs record body hashes/byte counts without contents, assess whether the data class can be determined without re-exposing it.
 
-### 14.3. SSTI và template contexts
+### 14.3. SSTI and Template Contexts
 
-Một template renderer có thể được cấp objects chứa session, user profile hoặc configs. Nếu user text bị compile như template source:
-- Xác định execution capabilities của engine/version.
-- Xem objects/context thực được truyền cho renderer.
-- Xem secrets có trong context không.
-- Xem output/render logs và data recipients.
-- Xem egress/file permissions của process.
+A template renderer may receive objects holding sessions, user profiles, or configs. If user text compiles as template source:
+- Determine execution capabilities of the engine/version.
+- Check which objects/context were actually passed to the renderer.
+- Check whether secrets sit in context.
+- Check output/render logs and data recipients.
+- Check process egress/file permissions.
 
-Không suy rằng mọi SSTI tương đương RCE. Khả năng phụ thuộc engine, sandbox, available objects và privileges.
+Do not assume every SSTI equals RCE. Capabilities depend on engine, sandbox, available objects, and privileges.
 
-### 14.4. Deserialization và type metadata
+### 14.4. Deserialization and Type Metadata
 
-Một JSON/YAML/XML deserializer có thể tự tạo object types hoặc gọi constructors/hooks nếu được cấu hình. Đánh giá specific vulnerable API/type policies và những callbacks đã thực thi; không gộp mọi lỗi parse thành arbitrary code execution.
+A JSON/YAML/XML deserializer may instantiate object types or invoke constructors/hooks if configured to do so. Assess specific vulnerable APIs/type policies and which callbacks ran; do not lump every parse error into arbitrary code execution.
 
+## 15. XSS and Client-Side Injection: Data Access in the Browser
 
-## 15. XSS và client-side injection: data access tại browser
+A stored/reflected/DOM XSS incident can expose data within the **victim's browser context**, where the browser may:
+- Display data the user is authorized to view.
+- Hold in-memory app state.
+- Hold session cookies (`HttpOnly` cookies cannot be read directly by JavaScript, yet do not block authenticated requests).
+- Hold access tokens readable by JavaScript, depending on app design.
+- Call APIs with session authority and perform actions.
+- Store data in the DOM, LocalStorage/SessionStorage, IndexedDB, or caches per implementation.
 
-Một sự cố stored/reflected/DOM XSS có thể làm lộ dữ liệu trong **browser context của nạn nhân**. Tại đó, browser có thể:
-- Hiển thị dữ liệu mà user đã có quyền xem.
-- Giữ in-memory app state.
-- Có session cookie (cookie `HttpOnly` không được đọc trực tiếp bởi JavaScript, nhưng không chặn mọi hành vi authenticated requests).
-- Có access token lưu ở nơi JavaScript có thể đọc, tùy app design.
-- Gọi API theo quyền session và làm actions.
-- Có dữ liệu trong DOM, LocalStorage/SessionStorage, IndexedDB hoặc cache tùy implementation.
+### 15.1. Do Not Count Every Page Visitor as "Compromised"
 
-### 15.1. Đừng gộp mọi người dùng truy cập trang thành “đã bị lộ”
+Determine:
+- Where was the payload stored/published?
+- Which pages/routes actually hold the unsafe DOM sink?
+- Which users loaded the page **during the payload window**?
+- Did CSP/Trusted Types/sanitizers block execution?
+- Which browser/client versions and feature flags applied?
+- Is there evidence of script execution, abnormal API calls, navigation, or network requests?
+- What distinguishes script execution from harmless text display?
 
-Cần biết:
-- Payload đã được lưu/phát hành ở đâu?
-- Những pages/routes nào thực sự chứa unsafe DOM sink?
-- Người dùng nào tải trang **trong cửa sổ có payload**?
-- CSP/Trusted Types/sanitizer đã chặn execution chưa?
-- Browser/client versions và feature flags nào?
-- Có chứng cứ script chạy, API calls bất thường, navigation hoặc network requests không?
-- Cơ sở nào để phân biệt script execution với hiển thị text vô hại?
+A "page view" proves only that the page loaded, not that scripts ran or data was transmitted. Conversely, **browser telemetry rarely covers all clients**, so zero events does not confirm all clients are safe.
 
-Một “page view” chỉ chứng minh trang được tải, không tự chứng minh script đã thực thi hoặc data bị chuyển đi. Ngược lại, **browser telemetry thường không bao phủ mọi client**, nên không có event cũng không xác nhận mọi clients đều an toàn.
+### 15.2. Investigate by Dataflow, Not Only Cookies
 
-### 15.2. Điều tra theo data flow, không chỉ cookies
+Even when `HttpOnly` prevents JS from reading cookies, in-origin scripts can:
+- Invoke authenticated APIs where the browser attaches cookies.
+- Read same-origin API responses if policy permits.
+- Exfiltrate data from DOM/app state to permitted endpoints.
 
-Ngay cả khi `HttpOnly` cookie không đọc được bằng JS, script chạy trong origin có thể:
-- Gọi authenticated APIs mà browser gửi cookie.
-- Đọc responses từ same-origin APIs nếu policy cho phép.
-- Chuyển dữ liệu từ DOM/app state tới một endpoint được phép gọi.
+Data scope depends on **user session privileges, API responses, browser-origin policies, and client network egress**. Never write "HttpOnly cookies so zero data exposed" or "XSS automatically steals all cookies."
 
-Phạm vi dữ liệu phụ thuộc **quyền user session, API responses, browser-origin policy và network egress của client**. Không nên viết “cookie HttpOnly nên không lộ dữ liệu” hoặc “XSS tự động đánh cắp mọi cookie”.
+### 15.3. Browser Caches and Client-Side Storage
 
-### 15.3. Browser cache và client-side storage
-
-Những nguồn cần cân nhắc:
-- Access logs của affected page.
+Sources to consider:
+- Access logs for affected pages.
 - Frontend release/config history.
-- CSP violation reports (có thể sampling hoặc false positives).
+- CSP violation reports (may have sampling or false positives).
 - Client error/telemetry events.
-- API access theo affected sessions.
+- API access logs for affected sessions.
 - Token issue/revoke events.
-- Browser upload/download hoặc exfil indicators nếu được phép thu thập.
+- Browser upload/download or exfiltration indicators where authorized to collect.
 
-Không tự thu browser storage trên thiết bị cá nhân nếu không có quyền và privacy review. Chỉ yêu cầu thông tin tối thiểu từ endpoint/browser forensic team.
+Never collect browser storage from personal devices without authorization and privacy review. Request only minimal details from endpoint/browser forensic teams.
 
-## 16. Prompt injection/agent và dữ liệu truy cập qua công cụ
+## 16. Prompt Injection/Agents and Data Accessed via Tools
 
-Trong agent workflow, untrusted document/email/web page có thể tạo chỉ dẫn nhằm lạm dụng tool quyền cao. Để xác định data access, điều tra **tool execution** thay vì chỉ đọc câu trả lời của model.
+In agent workflows, untrusted documents/emails/web pages can inject instructions to abuse high-privilege tools. To determine data access, inspect **tool execution** rather than merely reading model replies.
 
-### 16.1. Năm điểm của tool-call chain
+### 16.1. Five Points of the Tool-Call Chain
 
 ```mermaid
 flowchart TD
@@ -664,49 +663,49 @@ flowchart TD
     I --- H
 ```
 
-**Một model message “Tôi sẽ gửi báo cáo” không bằng một outbound action.** Để xác nhận access:
-- Tool call ID và arguments đã qua validation.
+**A model message saying "I will send the report" does not equal an outbound action.** To confirm access:
+- Tool call ID and validated arguments.
 - Principal, tenant, tool permission state.
-- Resource IDs thực được đọc.
+- Actual resource IDs read.
 - Tool result size/classification.
-- Model context có nhận dữ liệu nhạy cảm không.
-- Tool nào gửi notification/webhook/export ra ngoài.
-- Bằng chứng server/tool provider chấp nhận hoặc hoàn tất hành động.
+- Whether model context received sensitive data.
+- Which tool sent external notifications/webhooks/exports.
+- Server/tool provider evidence of acceptance or completion.
 
-### 16.2. “Approved destination” chưa là “approved disclosure”
+### 16.2. "Approved Destination" Is Not "Approved Disclosure"
 
-Nếu tool gửi data tới approved SaaS host nhưng sai account, project, receiver hoặc body, network allowlist vẫn cho phép. Điều tra cần kiểm:
+If a tool sends data to an approved SaaS host yet the wrong account, project, receiver, or body, network allowlists still permit it. Investigations must verify:
 - Tenant/account identifier.
-- Authorized operation và recipient.
+- Authorized operation and recipient.
 - Payload schema/classification.
 - Secret minimization.
-- Downstream retention và provider delivery records.
-- Rights của service credential.
+- Downstream retention and provider delivery records.
+- Service credential privileges.
 
-### 16.3. Model outputs không là forensic ground truth
+### 16.3. Model Outputs Are Not Forensic Ground Truth
 
-LLM có thể mô tả hành động đã làm nhưng:
-- Tool chưa chạy.
-- Tool bị policy reject.
-- Tool returned partial response.
-- Action được retry nhiều lần.
-- Tool report lỗi nhưng side effect đã thực hiện.
+An LLM may describe taking an action even when:
+- The tool never ran.
+- Policy rejected the tool.
+- The tool returned a partial response.
+- The action retried multiple times.
+- The tool reported an error while the side effect committed.
 
-Đối chiếu **independent tool/service audit**, không dùng văn bản model tự thuật để khẳng định data exfiltration.
+Cross-check **independent tool/service audits**; never use model self-narration to confirm data exfiltration.
 
-## 17. Exports, object storage, download và các đường dữ liệu gián tiếp
+## 17. Exports, Object Storage, Downloads, and Indirect Data Paths
 
-Một injection vào query builder có thể không trả dữ liệu ngay trong HTTP body. Nó có thể tạo:
-- CSV/PDF report xuất ra object storage.
-- Signed URL dùng để download về sau.
-- Email attachment.
-- Batch queue job.
-- Search index snapshot.
-- Third-party analytics export.
-- Generated document được chia sẻ.
-- CDN cache object.
+Query builder injection may not return data immediately in an HTTP body. It can generate:
+- CSV/PDF reports written to object storage.
+- Signed URLs for later download.
+- Email attachments.
+- Batch queue jobs.
+- Search index snapshots.
+- Third-party analytics exports.
+- Shared generated documents.
+- CDN cache objects.
 
-### 17.1. Vẽ chuỗi output
+### 17.1. Mapping the Output Chain
 
 ```text
 Suspicious input
@@ -717,34 +716,34 @@ Suspicious input
   -> actual recipient
 ```
 
-**Object được tạo** ≠ **link được phát** ≠ **object được tải** ≠ **người nhận đọc nội dung**. Mỗi trạng thái có evidence khác nhau.
+**Object created** ≠ **link issued** ≠ **object downloaded** ≠ **recipient read contents**. Each state has distinct evidence.
 
-### 17.2. Signed URL và object access
+### 17.2. Signed URLs and Object Access
 
-Xác minh:
-- Ai tạo signed URL, vào thời điểm nào?
+Verify:
+- Who created the signed URL, and when?
 - URL scope: object, operation, expiry.
-- Object đã tồn tại và chứa data class gì?
-- Có object storage data-plane `GetObject`/equivalent event không?
-- CDN cache có phục vụ object không?
-- Download bytes/status/time, range requests.
-- Token URL có bị ghi vào logs/tickets hoặc sharing không?
+- Did the object already exist and what data class did it hold?
+- Is there an object storage data-plane `GetObject`/equivalent event?
+- Did a CDN cache serve the object?
+- Download bytes/statuses/times and range requests.
+- Was the token URL written into logs/tickets or shared?
 
-Một HTTP `206 Partial Content` có thể chỉ gửi một phần file. Khi tính data transferred, không chỉ cộng mọi `Content-Length` nếu retries/range overlaps. Tương tự, network byte count có thể gồm TLS framing/compression.
+HTTP `206 Partial Content` may transfer only part of a file. When calculating transferred data, do not blindly sum every `Content-Length` if retries/range requests overlap. Likewise, network byte counts may include TLS framing/compression.
 
-### 17.3. Cloud control plane khác data plane
+### 17.3. Cloud Control Plane Differs From Data Plane
 
-Một cloud audit log cho `CreateBucket` hoặc IAM changes có thể rất chi tiết nhưng **data-plane object reads** cần log type riêng hoặc cấu hình bổ sung. Không nói “không có GetObject events” nếu feature đó không bật thời điểm incident.
+Cloud audit logs for `CreateBucket` or IAM changes can be detailed while **data-plane object reads** require a separate log type or config. Never say "zero `GetObject` events" if that feature was disabled during the incident.
 
-### 17.4. Email/webhook delivery và recipient
+### 17.4. Email/Webhook Delivery and Recipients
 
-Một provider báo “accepted” có thể chưa đồng nghĩa delivered; delivered chưa đồng nghĩa opened. Nhưng từ góc nhìn disclosure, việc **gửi dữ liệu tới recipient ngoài quyền** có thể đã là data disclosure dù người nhận chưa mở. Phân loại theo privacy/legal policy, không tự đòi bằng chứng “đã đọc email” để xác nhận disclosure.
+A provider reporting "accepted" does not necessarily mean delivered; delivered does not mean opened. Yet from a disclosure perspective, **sending data to an unauthorized recipient** may already constitute disclosure even if unopened. Classify per privacy/legal policy without demanding proof of "email read" to confirm disclosure.
 
-## 18. Caches, queues và second-order injection
+## 18. Caches, Queues, and Second-Order Injection
 
-Một request tạo record không gây lỗi, nhưng một worker đọc record sau đó ghép thành SQL/filter/template source. Vì vậy data access investigation phải **theo thời gian và các consumer**.
+A request creating a record may trigger no errors, while a worker reading that record later concatenates it into SQL/filters/template source. Thus data access investigations must span **time and downstream consumers**.
 
-### 18.1. Second-order timeline
+### 18.1. Second-Order Timeline
 
 ```mermaid
 flowchart LR
@@ -757,103 +756,103 @@ flowchart LR
     H["Track original event and later job"] --- D
 ```
 
-Chỉ tìm dấu tấn công trong cùng request ban đầu sẽ bỏ qua access thật của scheduled job.
+Searching for indicators only inside the initial request misses actual access by scheduled jobs.
 
-### 18.2. Cần các IDs nào?
+### 18.2. Which IDs Are Needed?
 
-- Source record ID và creator principal.
+- Source record ID and creator principal.
 - Original input event/request ID.
 - Queue message ID/partition/offset.
 - Job ID/retry attempt.
 - Worker deployment version/service identity.
 - Query execution ID.
-- Export artifact ID và storage object version.
+- Export artifact ID and storage object version.
 - Delivery/recipient ID.
 
-Đừng gán một export cho một request chỉ vì cùng tên file hoặc gần timestamp. Với retry, cần deduplicate theo **idempotency key/job outcome**.
+Do not link an export to a request solely by filename or nearby timestamp. For retries, deduplicate by **idempotency key/job outcome**.
 
-### 18.3. CDN và cache có thể tạo disclosure không qua DB
+### 18.3. CDNs and Caches Can Cause Disclosure Without Hitting the DB
 
-Nếu cache key bỏ tenant/user context, actor B có thể nhận response cached của A. Điều này có thể là access-control/cache isolation issue, **không nhất thiết injection**. Một injection có thể làm poisoned cache content, nhưng cần chứng cứ riêng về cache key, origin response, cache-hit và recipient.
+If cache keys omit tenant/user context, actor B can receive A's cached response. This may be an access-control/cache-isolation bug, **not necessarily injection**. Injection can poison cached content, yet requires separate evidence of cache keys, origin responses, cache hits, and recipients.
 
-## 19. Credential exposure: tách token bị lộ, token bị dùng và data bị đọc
+## 19. Credential Exposure: Separating Exposed, Used, and Data Read
 
-Trong nhiều sự cố, người điều tra phát hiện password, API key, session token hoặc DB credential **có thể bị truy cập**. Không tự gộp ba trạng thái:
+In many incidents, investigators discover passwords, API keys, session tokens, or DB credentials **may have been accessed**. Never conflate three states:
 
-| Trạng thái | Bằng chứng ví dụ | Hành động phù hợp |
+| State | Example evidence | Appropriate action |
 | --- | --- | --- |
-| Secret nằm trong compromised context | Process had env variable/token | Triage potential exposure, rotate theo risk |
-| Secret contents bị materialize | Sensitive field được trả trong query/file output | Đánh giá confirmed disclosure |
-| Credential bị sử dụng bất thường | Cloud/IdP logs thấy API actions | Điều tra actions/resources cụ thể |
-| Credential được chuyển ra ngoài | Approved forensic evidence payload/network | Incident impact + containment |
-| Credential đã bị revoke | Revocation record | Không xóa historical activity |
+| Secret sat in compromised context | Process held env variable/token | Triage potential exposure; rotate per risk |
+| Secret contents materialized | Sensitive field returned in query/file output | Assess confirmed disclosure |
+| Credential used abnormally | Cloud/IdP logs show API actions | Investigate specific actions/resources |
+| Credential transferred out | Approved forensic evidence payload/network | Incident impact + containment |
+| Credential revoked | Revocation record | Does not erase historical activity |
 
-### 19.1. Rotate credentials không trả lời “đã đọc data nào”
+### 19.1. Rotating Credentials Does Not Answer "Which Data Was Read"
 
-Rotation giảm rủi ro tiếp diễn, nhưng điều tra vẫn cần:
+Rotation reduces ongoing risk, yet investigations still require:
 - Token creation/last-use timeline.
-- Service/role permissions tại thời điểm được dùng.
-- Resources/actions được truy cập.
+- Service/role permissions when used.
+- Accessed resources/actions.
 - Source IP/device/identity context.
 - Suspicious delegated calls.
-- Long-lived generated links/tokens khác.
+- Other long-lived generated links/tokens.
 
-### 19.2. Chú ý refresh tokens và service identity
+### 19.2. Watch Refresh Tokens and Service Identities
 
-Nếu session token bị revoke nhưng refresh token còn hoạt động, actor có thể phát hành session mới. Nếu API key bị thay nhưng principal có quyền tạo key mới, cần xem IAM/control-plane logs. Cần phối hợp IAM owner và audit theo **đường cấp quyền**, không chỉ một chuỗi secret.
+If session tokens are revoked while refresh tokens stay active, actors can mint new sessions. If API keys are swapped while the principal retains permission to create new keys, check IAM/control-plane logs. Coordinate with the IAM owner and audit along **privilege-granting paths**, not just one secret string.
 
-### 19.3. Password hashes và plaintext khác nhau
+### 19.3. Password Hashes and Plaintext Differ
 
-Nếu một query có khả năng trả password hashes, tác động khác việc có bằng chứng plaintext password hoặc active session tokens đã bị gửi. Phân loại chính xác; vẫn đánh giá nguy cơ credential compromise theo security policy.
+If a query potentially returned password hashes, impact differs from evidence of plaintext passwords or active session tokens being transmitted. Classify accurately; still assess credential compromise risk per security policy.
 
-## 20. Xác định “who/what/when/how much” bằng một evidence matrix
+## 20. Determining "Who/What/When/How Much" With an Evidence Matrix
 
-Một bảng trung tâm cho incident:
+A central table for incidents:
 
-| Câu hỏi | Evidence mạnh hơn | Evidence yếu hơn |
+| Question | Stronger evidence | Weaker evidence |
 | --- | --- | --- |
-| Ai khởi tạo request? | Verified principal + session/gateway trace | IP riêng lẻ |
-| Request đến được sink? | Instrumented trace / DB audit correlation | Chỉ gateway 200 |
-| Query executed? | DB audit statement + success/transaction | SQL error message suy đoán |
-| Dữ liệu nào query chạm? | Query AST/projection + schema/view graph | Chỉ tên endpoint |
-| Có returned rows? | Driver/app instrumentation hoặc result artifact | Rows scanned trong query plan |
-| Có sent response? | Trusted server/CDN byte counts + serializer path | DB query success |
-| Có external transfer? | Object GET/webhook delivery/proxy payload evidence | Outbound connection metadata |
-| Có cross-tenant? | Verified principal + actual record tenant IDs | ID trên request chưa xác minh |
-| Có integrity impact? | Transaction/change log/diff | Mã HTTP 500 |
-| Không thấy data access? | Complete coverage of relevant audit + controls | Không có alert |
+| Who initiated the request? | Verified principal + session/gateway trace | IP alone |
+| Did request reach the sink? | Instrumented trace / DB audit correlation | Gateway 200 alone |
+| Did the query execute? | DB audit statement + success/transaction | Speculated from SQL error message |
+| Which data did the query touch? | Query AST/projection + schema/view graph | Endpoint name alone |
+| Were rows returned? | Driver/app instrumentation or result artifact | Rows scanned in query plan |
+| Was a response sent? | Trusted server/CDN byte counts + serializer path | DB query success alone |
+| Was there external transfer? | Object GET/webhook delivery/proxy payload evidence | Outbound connection metadata alone |
+| Was it cross-tenant? | Verified principal + actual record tenant IDs | Unverified ID on request |
+| Was integrity impacted? | Transaction/change logs/diffs | HTTP 500 code |
+| Zero data access seen? | Complete coverage of relevant audits + controls | Lack of alerts |
 
-### 20.1. “Maximum plausible” và “minimum confirmed”
+### 20.1. "Maximum Plausible" vs. "Minimum Confirmed"
 
-Thay vì một con số không có cơ sở, dùng hai lớp:
+Instead of one unfounded number, use two tiers:
 
-- **Minimum confirmed exposure:** Những data entities/fields/recipients có bằng chứng trực tiếp đủ mạnh.
-- **Maximum plausible exposure:** Phạm vi hợp lý có thể tiếp cận dựa trên **effective permissions, reachable code paths, vulnerable window và dữ liệu tồn tại**.
+- **Minimum confirmed exposure:** data entities/fields/recipients backed by strong direct evidence.
+- **Maximum plausible exposure:** reasonable reachable scope based on **effective permissions, reachable code paths, vulnerable window, and existing data**.
 
-“Maximum plausible” **không tự là upper bound toán học tuyệt đối** nếu còn unknown downstream access hoặc thiếu logs. Khi chưa đủ thông tin, ghi rõ assumptions và possible undercount/overcount.
+"Maximum plausible" **is not an absolute mathematical upper bound** if unknown downstream accesses or log gaps remain. Where data is insufficient, document assumptions and possible undercounts/overcounts.
 
-### 20.2. Vùng không chắc chắn
+### 20.2. Uncertainty Zones
 
-Ví dụ:
-- Có query access success nhưng không log result values.
-- Query có filter tenant, nhưng vulnerable branch có thể bỏ filter.
-- Object storage có logs nhưng chỉ lưu metadata không có recipient identity.
-- CDN phục vụ responses, edge logs bị sampling.
-- Worker retries có thể lặp lại exports.
+Examples:
+- Query access succeeded yet result values weren't logged.
+- Query had a tenant filter, yet the vulnerable branch could omit it.
+- Object storage logs exist yet record only metadata without recipient identities.
+- CDN served responses while edge logs were sampled.
+- Worker retries may have repeated exports.
 
-Không buộc mọi case phải vào “yes/no”; dùng **bounded/unknown** đúng dữ liệu.
+Never force every case into "yes/no"; use **bounded/unknown** accurately matching the data.
 
-### 20.3. Data class và subject scope là hai chiều
+### 20.3. Data Class and Subject Scope Are Two Dimensions
 
-Có thể xác minh loại dữ liệu `invoice_id + amount` được materialize, nhưng chưa biết có bao nhiêu khách hàng khác nhau. Hoặc xác nhận 200 subject IDs nhưng không biết có chứa fields nhạy cảm nào trong projection. Báo **hai chiều tách biệt** để tránh cảm giác chính xác giả.
+You may confirm the data type `invoice_id + amount` materialized while not knowing how many distinct customers were included. Or confirm 200 subject IDs while not knowing which sensitive fields sat in the projection. Report **both dimensions separately** to avoid false precision.
 
-## 21. Phương pháp lập inventory quyền truy cập có giới hạn
+## 21. Methods for Scoped Access Inventory
 
-Điều tra nên chọn cách **không làm phát sinh truy cập bổ sung tới dữ liệu nhạy cảm** nếu có thể.
+Investigations should avoid **causing extra access to sensitive data** whenever possible.
 
-### 21.1. Dùng metadata và catalog trước
+### 21.1. Use Metadata and Catalogs First
 
-Từ trusted catalog/schema:
+From trusted catalogs/schemas:
 - Table/view/index names.
 - Column data classifications.
 - Tenant ownership fields.
@@ -863,29 +862,29 @@ Từ trusted catalog/schema:
 - Stored procedure/function dependency maps.
 - Data retention windows.
 
-Sau đó kết hợp **audit event** để suy các tập dữ liệu có khả năng liên quan. Không cần `SELECT *` toàn bộ bảng production chỉ để biết dữ liệu class nào tồn tại.
+Then combine **audit events** to deduce potentially involved datasets. You don't need `SELECT *` on whole production tables just to know which data classes exist.
 
-### 21.2. Read-only forensic copy
+### 21.2. Read-Only Forensic Copies
 
-Khi cần xác minh historical query results:
-- Sử dụng snapshot/copy được phê duyệt.
-- Tránh credential quyền cao hoặc shared production connection.
-- Ghi snapshot timestamp và transaction consistency.
-- Chặn outbound network của analysis environment.
-- Dùng account read-only với access logging.
-- Kết quả phải ở restricted evidence store.
-- Không lưu toàn bộ PII trong notebook hoặc issue tracker.
-- Chỉ xuất aggregate/identifiers đã pseudonymize khi đủ.
+When verifying historical query results is necessary:
+- Use approved snapshots/copies.
+- Avoid high-privilege credentials or shared production connections.
+- Record snapshot timestamps and transaction consistency.
+- Block outbound network access from the analysis environment.
+- Use read-only accounts with access logging.
+- Store results in restricted evidence stores.
+- Never keep raw PII dumps in notebooks or issue trackers.
+- Export only aggregates/pseudonymized identifiers where sufficient.
 
-**Một snapshot tại hiện tại không chứng minh contents tại thời điểm sự cố** nếu dữ liệu đã đổi. Cần point-in-time restore hoặc historical logs theo khả năng hệ thống; ghi rõ snapshot limitations.
+**A snapshot from today does not prove contents at incident time** if data changed. Use point-in-time restores or historical logs per system capabilities; note snapshot limits.
 
-### 21.3. Querying không nên vượt authorized scope
+### 21.3. Querying Must Not Exceed Authorized Scope
 
-Một analyst dù có quyền technical DBA vẫn cần tuân quyền điều tra, data minimization và chain of custody. Không viết “để chắc chắn thì dump tất cả production data”. Các câu hỏi có thể giải bằng counts/metadata/known IDs nên dùng phương pháp ít dữ liệu hơn.
+Even an analyst holding technical DBA privileges must obey investigative authority, data minimization, and chain of custody. Never say "let's dump all production data to be sure." Questions answerable with counts/metadata/known IDs should use less-intrusive methods.
 
-## 22. Triangulation: kết hợp ít nhất hai nguồn độc lập khi có thể
+## 22. Triangulation: Combine at Least Two Independent Sources Where Possible
 
-Ví dụ giả lập:
+Simulated example:
 
 ```text
 Gateway:
@@ -908,188 +907,188 @@ DB audit:
   rows_returned = not_logged
 ```
 
-**Kết luận phù hợp:** request được auth dưới principal viewer-A; một truy vấn `sql-21` chạy thành công liên quan các bảng trên; app ghi nhận 32 response rows và gateway ghi 15.840 bytes sent. **Chưa thể kết luận** 32 rows thuộc tenant nào hoặc chứa fields nhạy cảm nào nếu không có evidence response schema/data classification.
+**Appropriate conclusion:** request authenticated as principal `viewer-A`; query `sql-21` succeeded involving the listed tables; app recorded 32 response rows and gateway logged 15,840 bytes sent. **Cannot yet conclude** which tenants those 32 rows belonged to or whether they held sensitive fields without response schema/data classification evidence.
 
-### 22.1. Hai nguồn không hẳn độc lập
+### 22.1. Two Sources Are Not Necessarily Independent
 
-Một dashboard “DB queries” và APM traces có thể cùng lấy dữ liệu từ một agent. Một alert SIEM và log pipeline có thể là hai view trên cùng event. Khi báo corroboration, ghi **provenance**, không gọi hai bảng hiển thị của một nguồn là hai chứng cứ độc lập.
+A "DB queries" dashboard and APM traces might pull data from the same agent. A SIEM alert and log pipeline might be two views on the same event. When reporting corroboration, cite **provenance**, never calling two views of one source two independent proofs.
 
-### 22.2. Client receipt không luôn xác minh được
+### 22.2. Client Receipt Cannot Always Be Verified
 
-Server ghi bytes written, reverse proxy ghi response bytes, TCP ACKs hoặc object logs không bảo đảm một người thực sự đọc và hiểu nội dung. Với đánh giá data disclosure, có thể đã đủ căn cứ ngay khi dữ liệu được gửi trái phép theo định nghĩa tổ chức; **đừng đặt tiêu chuẩn “phải chứng minh actor đọc từng byte”** nếu không thực tế.
+Server bytes written, reverse proxy response bytes, TCP ACKs, or object logs do not guarantee a human read and understood the contents. For data disclosure assessments, grounds may already exist once data is sent out of privilege as defined by the organization; **do not set an unrealistic bar requiring proof that "the actor read every byte."**
 
-## 23. Ước lượng số bản ghi và bytes: tránh phép tính thiếu căn cứ
+## 23. Estimating Record Counts and Bytes: Avoid Unfounded Math
 
-Một công thức rất dễ sai:
+An easily wrong formula:
 
 ```text
 request_count * database_table_row_count = records_exfiltrated
 ```
 
-**Không đúng** nếu:
-- Mỗi request chỉ trả một subset.
-- Có trùng lặp giữa requests.
-- Có pagination/filters.
-- DB đọc nhiều hơn app serialize.
-- Một request thất bại trước output.
-- Cache cung cấp output.
-- Rows không tương ứng một data subject.
-- Có compression/partial response.
-- Một request trả aggregate không trả raw rows.
+**Incorrect** if:
+- Each request returns only a subset.
+- Requests overlap.
+- Pagination/filters apply.
+- DB reads more rows than the app serializes.
+- Requests fail prior to output.
+- Caches serve outputs.
+- Rows do not map 1:1 to data subjects.
+- Compression/partial responses occur.
+- Requests return aggregates rather than raw rows.
 
-### 23.1. Report counts theo provenance
+### 23.1. Reporting Counts by Provenance
 
-Ví dụ:
+Example:
 
-| Chỉ số | Giá trị minh họa | Nguồn và hạn chế |
+| Metric | Illustrative value | Source and limitations |
 | --- | --- | --- |
-| Suspicious requests | 37 | Gateway logs; có thể thiếu alternate routes |
-| Requests reaching DB | 18 | Trace coverage ở app |
+| Suspicious requests | 37 | Gateway logs; may miss alternate routes |
+| Requests reaching DB | 18 | App trace coverage |
 | Executed queries confirmed | 21 | DB audit + correlation |
 | Responses with 2xx | 16 | Gateway logs |
-| Total bytes sent | 2.4 MB | Chưa trừ headers/compression/retries |
-| Distinct known record IDs in results | 12 | Chỉ 8 responses có result-level evidence |
-| Potential table scope | 4 tables | Effective permissions, không đồng nghĩa bị đọc |
+| Total bytes sent | 2.4 MB | Before subtracting headers/compression/retries |
+| Distinct known record IDs in results | 12 | Only 8 responses had result-level evidence |
+| Potential table scope | 4 tables | Effective permissions; does not mean read |
 | Confirmed cross-tenant records | 2 | Pseudonymized output evidence |
-| Unknown | 8 responses not captured | Không thể suy 0 records |
+| Unknown | 8 uncaptured responses | Cannot infer 0 records |
 
-Đây là **bảng minh họa giả lập**, không phải incident thực. Nếu có con số “2.4 MB”, phải ghi rõ đo ở HTTP body, network flow hay object transfer; mỗi nơi có semantics khác nhau.
+This is a **synthetic illustrative table**, not a real incident. For a figure like "2.4 MB," specify whether it was measured at HTTP body, network flow, or object transfer; each has different semantics.
 
 ### 23.2. Deduplication
 
-Nếu cần tính unique subjects:
-- Xác định stable identity key, có thể pseudonymize.
-- Join trong protected analysis environment.
+When counting unique subjects:
+- Define a stable identity key, pseudonymizable.
+- Join inside a protected analysis environment.
 - Deduplicate retries/caches/range reads.
-- Không làm lộ primary identifiers trong final report.
-- Ghi mapping giữa data subject, record và table.
+- Avoid exposing primary identifiers in final reports.
+- Document mappings among data subjects, records, and tables.
 
-### 23.3. Confidence intervals chỉ khi có mô hình
+### 23.3. Confidence Intervals Only When a Model Exists
 
-Đừng tự gán một “95% confidence interval” nếu không có sampling/statistical model hợp lệ. Khi log coverage thiếu, **bound + narrative uncertainty** thường trung thực hơn một confidence percentage có vẻ chính xác nhưng không có cơ sở.
+Never invent a "95% confidence interval" without a valid sampling/statistical model. When log coverage is missing, **bounds + narrative uncertainty** are far more honest than unfounded precision percentages.
 
-## 24. Đánh giá tác động integrity và availability song song confidentiality
+## 24. Assessing Integrity and Availability Alongside Confidentiality
 
-“Determine data access” không chỉ là lấy dữ liệu. Một injection có thể:
+"Determine data access" is not just data exfiltration. An injection can:
 - `UPDATE`/`DELETE` records.
-- Thay business rules hoặc approval states.
-- Tạo user/role/token.
-- Chỉnh search index/caches.
-- Chèn nội dung HTML/CSV ảnh hưởng downstream consumers.
-- Tạo export hoặc thay destination.
-- Gây database lock/resource exhaustion làm dịch vụ gián đoạn.
+- Alter business rules or approval states.
+- Create users/roles/tokens.
+- Modify search indexes/caches.
+- Inject HTML/CSV content impacting downstream consumers.
+- Create exports or alter destinations.
+- Cause database locks/resource exhaustion disrupting services.
 
-### 24.1. Integrity evidence
+### 24.1. Integrity Evidence
 
-Dùng:
+Use:
 - Transaction/audit/change data capture logs.
 - Object version history.
-- Before/after snapshots trong phạm vi cho phép.
+- Before/after snapshots within permitted scope.
 - Access control/config diffs.
 - Queue event sequences.
 - Admin audit events.
 - Deployment/feature flag changes.
 
-**Một failed HTTP response chưa chứng minh transaction đã rollback**. Cần xác minh commit/rollback semantics, triggers, external side effects và retries.
+**A failed HTTP response does not prove a transaction rolled back.** Verify commit/rollback semantics, triggers, external side effects, and retries.
 
-### 24.2. Availability evidence
+### 24.2. Availability Evidence
 
-Ghi:
-- Outage start/end và error rates.
+Record:
+- Outage start/end and error rates.
 - Saturated DB connections/worker CPU/memory.
 - Queued/backlogged requests.
 - Per-tenant impact.
 - Failed imports/exports.
-- Downstream retries và cost.
+- Downstream retries and costs.
 
-Không suy từ availability impact sang data theft nếu không có independent evidence.
+Never infer data theft from an availability impact without independent evidence.
 
-## 25. Legal/privacy và thông báo: trách nhiệm, thời hạn và độ tin cậy
+## 25. Legal/Privacy and Notifications: Responsibilities, Deadlines, and Credibility
 
-Quy trình tổ chức có thể phải đánh giá nghĩa vụ thông báo theo **địa bàn, loại dữ liệu, cơ sở pháp lý, hợp đồng, ngành và mức rủi ro**. Những nghĩa vụ này thay đổi theo thời gian và hệ thống pháp luật. Bài này đưa ra **khung kỹ thuật**, không thay tư vấn của privacy/legal team và không nêu SLA thông báo áp dụng cho mọi trường hợp.
+Organizational procedures may evaluate notification obligations by **jurisdiction, data type, legal basis, contracts, industry, and risk level**. These obligations vary over time and legal systems. This lesson provides a **technical framework**, not legal/privacy counsel or a universal notification SLA.
 
-### 25.1. Những dữ kiện cần chuyển cho privacy/legal
+### 25.1. Facts to Pass to Privacy/Legal
 
-- Affected service(s) và jurisdictions liên quan.
+- Affected service(s) and relevant jurisdictions.
 - Earliest possible/confirmed access timelines.
-- Nature of exploit và actor control mức nào.
-- Data types và subject categories.
-- Known vs possible number of data subjects.
-- Whether data was encrypted/tokenized/masked at access boundary.
+- Nature of the exploit and degree of actor control.
+- Data types and subject categories.
+- Known vs. possible count of data subjects.
+- Whether data was encrypted/tokenized/masked at the access boundary.
 - Access/use of credentials.
 - Observed external recipients/third parties.
-- Gaps in logging và confidence limitations.
-- Containment actions và residual risk.
+- Logging gaps and confidence limitations.
+- Containment actions and residual risk.
 - Available evidence/chain of custody.
-- Time-sensitive dependencies: regulatory/contractual notification windows cần được xác định ngay.
+- Time-sensitive dependencies: regulatory/contractual notification windows needing immediate evaluation.
 
-### 25.2. Không trì hoãn escalation vì data scope chưa hoàn chỉnh
+### 25.2. Never Delay Escalation Due to Incomplete Data Scoping
 
-Nếu nghi có dữ liệu nhạy cảm bị tiết lộ, báo sớm tới IR/privacy/legal theo policy để đánh giá nghĩa vụ thời hạn, ngay cả khi investigation chưa tính xong mọi records. Nhưng **không tự gửi thông báo khẳng định dữ liệu đã bị exfiltrate** khi evidence mới cho biết có capability.
+If sensitive data exposure is suspected, escalate early to IR/privacy/legal per policy to assess timing obligations, even before all records are counted. Yet **never send notices claiming data was exfiltrated** when evidence only shows capability.
 
-### 25.3. Thông tin liên lạc phải phân biệt facts và assumptions
+### 25.3. Communications Must Separate Facts and Assumptions
 
-Một status update tốt:
-- **Confirmed:** “Đã xác nhận role `reports-read` thực thi một truy vấn ngoài business scope trên build X.”
-- **Potential:** “Theo grants tại thời điểm đó, các views A/B có thể nằm trong phạm vi truy cập.”
-- **Unknown:** “DB audit không ghi result rows; đang đối chiếu application output và object access.”
-- **Not yet observed:** “Chưa tìm thấy event external transfer trong các nguồn mạng có coverage Y.”
-- **Next action:** “Xác minh 4 worker exports và các client downloads.”
+A solid status update:
+- **Confirmed:** "Confirmed role `reports-read` executed an out-of-business-scope query on build X."
+- **Potential:** "Per grants at that time, views A/B fell within accessible scope."
+- **Unknown:** "DB audit did not record result rows; correlating app outputs and object access."
+- **Not yet observed:** "No external transfer events observed in network sources with coverage Y."
+- **Next action:** "Verify 4 worker exports and client downloads."
 
-Không viết “không có mất dữ liệu” chỉ vì chưa thấy event.
+Never write "no data loss" merely because no event was seen.
 
-## 26. Severity và phạm vi ưu tiên dựa trên impact đã biết
+## 26. Severity and Prioritization Based on Known Impact
 
-Risk/severity nên xét:
+Risk/severity should weigh:
 - Data sensitivity.
-- Number/importance of affected subjects.
-- Principal và effective permissions.
-- Internet-facing vs authenticated scope.
+- Number/significance of affected subjects.
+- Principal and effective permissions.
+- Internet-facing vs. authenticated scope.
 - Actor control/observed actions.
 - Encryption/masking/tokenization.
-- Trust boundary crossed.
-- Persistence, third-party distribution.
+- Trust boundaries crossed.
+- Persistence and third-party distribution.
 - Integrity/availability changes.
-- Evidence confidence và unknowns.
-- Threat activity đang diễn ra hay đã containment.
+- Evidence confidence and unknowns.
+- Ongoing threat activity vs. contained state.
 
-### 26.1. CWE/CVSS severity khác incident impact
+### 26.1. CWE/CVSS Severity Differs From Incident Impact
 
-Một lỗ hổng SQLi có thể có technical severity cao; incident cụ thể có thể chưa chứng minh data disclosure. Ngược lại, một BOLA do query result mis-scoping có thể làm lộ thông tin rất nhạy cảm dù không có injection. **Phân loại đúng root cause và incident impact**, không dùng một metric thay cho toàn bộ bối cảnh.
+A SQLi vulnerability may have high technical severity while a specific incident hasn't proven data disclosure. Conversely, a BOLA from query-result mis-scoping can expose highly sensitive data without any injection. **Classify root cause and incident impact separately**, rather than using one metric for everything.
 
-### 26.2. “Worst-case” có mục đích quản lý rủi ro, không phải kết luận forensic
+### 26.2. "Worst-Case" Serves Risk Management, Not Forensic Conclusions
 
-Khi logs thiếu, risk management có thể quyết định xử lý theo phạm vi exposure cao nhất hợp lý (rotate credentials, thông báo nhóm phù hợp, tăng giám sát). Vẫn cần giữ nhãn **potential** thay vì viết maximum plausible như một sự kiện đã xảy ra.
+When logs are missing, risk management may decide to act on the highest plausible exposure (rotating credentials, notifying appropriate groups, increasing monitoring). Keep the **potential** label rather than writing maximum plausible scope as an established fact.
 
-## 27. Thiết kế một data-access assessment record
+## 27. Designing a Data-Access Assessment Record
 
-Một bảng đánh giá theo dataset/resource:
+A per-dataset/resource assessment table:
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| Dataset/resource | Tên logic, không bắt buộc physical table |
+| Dataset/resource | Logical name, not necessarily physical table |
 | Data class | PII, financial, credentials, public |
 | Owner | Service/data steward |
 | Principal | Verified identity/capability |
 | Vulnerable window | UTC earliest/latest |
 | Injection path | Entry point→sink→query/tool |
 | Effective rights | SELECT/WRITE/export/object read |
-| Confirmed operations | DB/API/object actions có audit |
-| Confirmed fields/records | Tập dữ liệu có chứng cứ |
-| Potential scope | Views/tables/tenants theo quyền |
+| Confirmed operations | Audited DB/API/object actions |
+| Confirmed fields/records | Datasets with evidence |
+| Potential scope | Views/tables/tenants per privileges |
 | Output recipient | Client, storage, third party, unknown |
 | Exfil evidence | Confirmed/possible/no evidence with gaps |
 | Integrity impact | Writes/config changes |
-| Evidence refs | Evidence IDs và query/trace IDs |
-| Confidence/gaps | Hạn chế thu thập/sampling |
-| Next step | Owner, deadline và test cần làm |
+| Evidence refs | Evidence IDs and query/trace IDs |
+| Confidence/gaps | Collection/sampling limits |
+| Next step | Owner, deadline, and tests needed |
 
-Một record có thể có **nhiều rows** cho cùng incident vì một SQLi có thể đọc orders, một token có thể gọi object storage, và một webhook có thể gửi report. Không cần ép thành một boolean “data leak yes/no”.
+A record may span **multiple rows** for the same incident because SQLi can read orders, a token can hit object storage, and a webhook can send reports. Never force it into one "data leak yes/no" boolean.
 
-### 27.1. Ví dụ assessment có giới hạn
+### 27.1. Sample Bounded Assessment
 
 ```yaml
-# Assessment mẫu; không phản ánh sự cố thật.
+# Sample assessment; does not reflect a real incident.
 dataset: orders-summary
 data_class:
   - tenant_private
@@ -1113,33 +1112,32 @@ confidence: limited
 next_action: correlate_worker_export_and_gateway_logs
 ```
 
-Không chuyển `no_confirmed_evidence` thành `not_exfiltrated` trong dashboard hoặc thông báo. Các fields `potential` không được trình bày như confirmed.
+Never convert `no_confirmed_evidence` into `not_exfiltrated` in dashboards or notices. `potential` fields must never be presented as confirmed.
 
+## 28. A 12-Step Process to Determine Data Access
 
-## 28. Quy trình 12 bước để determine data access
+A runbook usable sequentially yet flexible per risk:
 
-Một runbook có thể dùng theo thứ tự nhưng linh hoạt theo rủi ro:
+### Step 1: Activate IR, Protect Users
 
-### Bước 1: Khởi động IR, bảo vệ người dùng
+- Assign incident commander, technical owners, security/IR, data owners, and privacy/legal.
+- Identify incident signals, trust boundaries, and hypothesized vectors.
+- Apply necessary containment; never delay blocking active data leakage.
+- Log changes that may affect evidence.
 
-- Chỉ định incident commander, owner kỹ thuật, security/IR, data owner và privacy/legal.
-- Xác định dấu hiệu sự cố, trust boundary và vector giả định.
-- Thực hiện containment cần thiết; không trì hoãn hành động chặn data leakage đang diễn ra.
-- Ghi changes có thể ảnh hưởng evidence.
+**Deliverable:** Incident record, initial containment state, and owners.
 
-**Deliverable:** Incident record, initial containment state và owner.
+### Step 2: Determine Vulnerable Window
 
-### Bước 2: Xác định vulnerable window
+- Locate commits/builds containing the flaw.
+- Check deployment times across regions/services/workers.
+- Establish earliest possible exposure and first observed suspicious event.
+- Check log retention.
+- Build a timeline with UTC and uncertainties.
 
-- Tìm commits/builds chứa lỗi.
-- Xem thời gian deploy từng region/service/worker.
-- Xác định earliest possible exposure và first observed suspicious event.
-- Kiểm tra retention của logs.
-- Lập timeline có UTC và uncertainty.
+**Deliverable:** Earliest/latest times and rationale.
 
-**Deliverable:** Thời gian earliest/latest và lý do.
-
-### Bước 3: Lập bản đồ mọi data access path
+### Step 3: Map All Data Access Paths
 
 - Endpoint→app→DB/search.
 - Stored config→queue→worker→export.
@@ -1149,103 +1147,103 @@ Một runbook có thể dùng theo thứ tự nhưng linh hoạt theo rủi ro:
 - Cache/CDN→client.
 - Cloud SDK→object/vault.
 
-**Deliverable:** Dataflow sơ đồ gồm principal, resource, interpreter và recipient.
+**Deliverable:** Dataflow diagram with principal, resource, interpreter, and recipient.
 
-### Bước 4: Xác định effective capabilities
+### Step 4: Determine Effective Capabilities
 
 - Database roles/grants/row-level security.
 - Cloud/service account permissions.
 - Filesystem mounts/process rights.
-- Network egress policy.
+- Network egress policies.
 - Application authz/tenant scoping.
 - Query function/tool allowlists.
-- Downstream service delegation.
+- Downstream service delegations.
 
-**Deliverable:** Maximum plausible capability set **kèm giả định**, không phải confirmed access.
+**Deliverable:** Maximum plausible capability set **with assumptions**, not confirmed access.
 
-### Bước 5: Thu chứng cứ đúng nguồn
+### Step 5: Collect Evidence From the Right Sources
 
 - Gateway/CDN/WAF.
 - Application and distributed traces.
-- DB/search audits, read replicas, query result instrumentation nếu có.
+- DB/search audits, read replicas, query result instrumentation if any.
 - Object storage/exports.
 - Queue/job logs.
 - Provider/tool API actions.
 - Identity/token events.
 - Network/egress flows.
-- Browser telemetry nếu có và được phép.
+- Browser telemetry if available and authorized.
 
-**Deliverable:** Evidence manifest, retention/gaps và integrity controls.
+**Deliverable:** Evidence manifest, retention/gaps, and integrity controls.
 
-### Bước 6: Tương quan requests–sinks–outputs
+### Step 6: Correlate Requests–Sinks–Outputs
 
 - Verified principal, request ID, trace ID, query execution ID, job ID.
-- So clock skew, retries, pooled sessions.
-- Không chỉ ghép bằng IP hoặc thời gian gần nhau.
-- Mỗi liên kết ghi evidence/confidence.
+- Account for clock skew, retries, and pooled sessions.
+- Never join solely on IP or close timestamps.
+- Attach evidence/confidence to every link.
 
-**Deliverable:** Event graph và normalized timeline.
+**Deliverable:** Event graph and normalized timeline.
 
-### Bước 7: Xác minh operations
+### Step 7: Verify Operations
 
-- Query attempted vs executed.
-- Read vs write.
-- Statement success vs returned rows.
-- Object created vs downloaded.
-- Tool proposed vs executed.
-- Browser page loaded vs script executed.
+- Query attempted vs. executed.
+- Read vs. write.
+- Statement success vs. returned rows.
+- Object created vs. downloaded.
+- Tool proposed vs. executed.
+- Browser page loaded vs. script executed.
 
-**Deliverable:** Action classification với observed facts.
+**Deliverable:** Action classification with observed facts.
 
-### Bước 8: Xác minh dữ liệu và recipient
+### Step 8: Verify Data and Recipients
 
-- Tables/views/indices/object keys và column classifications.
+- Tables/views/indices/object keys and column classifications.
 - Tenant/resource ownership.
-- Count unique subjects nếu evidence đủ.
-- Data materialized và output serialized.
-- Recipient principal/third party theo trust boundary.
-- Không tạo thêm copies nhạy cảm nếu có thể dùng metadata.
+- Count unique subjects if evidence suffices.
+- Data materialized and output serialized.
+- Recipient principals/third parties across trust boundaries.
+- Avoid creating extra sensitive copies when metadata suffices.
 
-**Deliverable:** Minimum confirmed exposure, possible scope, unknowns.
+**Deliverable:** Minimum confirmed exposure, possible scope, and unknowns.
 
-### Bước 9: Đánh giá confidentiality/integrity/availability
+### Step 9: Assess Confidentiality/Integrity/Availability
 
-- Có data disclosed/exfiltrated không?
-- Có records/config/credentials bị sửa không?
-- Có effects ở cache/queue/third-party APIs không?
-- Có business downtime/cost không?
+- Was data disclosed/exfiltrated?
+- Were records/configs/credentials modified?
+- Were there effects in caches/queues/third-party APIs?
+- Was there business downtime/cost?
 
-**Deliverable:** Impact assessment theo từng chiều.
+**Deliverable:** Multi-dimensional impact assessment.
 
-### Bước 10: Phối hợp risk, privacy/legal, communication
+### Step 10: Coordinate Risk, Privacy/Legal, Communications
 
-- Escalate potential sensitive-data exposure sớm theo policy.
-- Ghi facts/potential/unknown riêng.
-- Cập nhật stakeholders theo cadence phù hợp.
-- Quyết định notification/contractual obligations bởi người có thẩm quyền.
+- Escalate potential sensitive-data exposure early per policy.
+- Keep facts/potential/unknown separate.
+- Update stakeholders at an appropriate cadence.
+- Have authorized personnel decide notifications/contractual obligations.
 
-**Deliverable:** Approved status update và decision record.
+**Deliverable:** Approved status updates and decision records.
 
-### Bước 11: Fix, regression, deployment verification
+### Step 11: Fix, Regression, Deployment Verification
 
-- Sửa source/sink injection.
-- Giảm quyền, rotate credentials có liên quan.
-- Xác minh WAF/network controls chỉ là lớp bổ sung.
-- Chạy security tests trong sandbox.
-- Confirm fixed build rollout trên mọi surfaces.
-- Theo dõi dấu hiệu tái diễn.
+- Fix source/sink injection.
+- Narrow privileges and rotate relevant credentials.
+- Verify WAF/network controls serve strictly as supplemental layers.
+- Run security tests in a sandbox.
+- Confirm fixed build rollout across all surfaces.
+- Monitor for signs of recurrence.
 
-**Deliverable:** Evidence remediation và residual exposure.
+**Deliverable:** Remediation evidence and residual exposure.
 
-### Bước 12: Close với uncertainty còn lại
+### Step 12: Close With Remaining Uncertainty
 
-- Không đóng “no access” nếu audit gaps không cho phép.
-- Document affected data classes, users/tenants và counts đã xác minh.
-- Lưu evidence/working copies theo retention.
-- Theo dõi open questions và follow-up controls.
-- Postmortem và kế hoạch tăng telemetry/query audit.
+- Never close as "no access" if audit gaps disallow it.
+- Document verified affected data classes, users/tenants, and counts.
+- Retain evidence/working copies per retention.
+- Track open questions and follow-up controls.
+- Hold postmortem and plan telemetry/query-audit improvements.
 
-**Deliverable:** Final IR report và backlog cải tiến.
+**Deliverable:** Final IR report and improvement backlog.
 
 ```mermaid
 flowchart TD
@@ -1264,64 +1262,64 @@ flowchart TD
     L --> M["Closure with evidence and follow-up"]
 ```
 
-## 29. Các tín hiệu forensic cần coi chừng
+## 29. Forensic Signals to Watch Carefully
 
-### 29.1. “HTTP 200” có thể che app errors
+### 29.1. "HTTP 200" Can Mask App Errors
 
-GraphQL responses có `errors` trong JSON nhưng HTTP 200; một worker trả HTTP 202 “accepted” rồi mới chạy job; một API có generic status ngay cả khi DB transaction rollback. Không dùng status một mình để suy data access.
+GraphQL responses carry `errors` inside JSON with HTTP 200; workers return HTTP 202 "accepted" before running jobs; APIs return generic statuses even after DB transaction rollbacks. Never use status alone to infer data access.
 
-### 29.2. Request bị block ở WAF chưa chắc đã tới DB
+### 29.2. WAF-Blocked Requests May Still Not Be the Only Story
 
-Gateway ghi `BLOCK` là evidence rằng request tương ứng bị từ chối tại đó, **nếu** không có bypass route và log thực sự tương ứng. Nó không xác nhận các requests khác từ actor không tới backend.
+A gateway logging `BLOCK` proves that matching request was rejected there, **provided** no bypass route exists and logs actually correspond. It does not confirm other requests from the actor failed to reach the backend.
 
-### 29.3. Database connection established không bằng SELECT
+### 29.3. Database Connection Established Does Not Equal SELECT
 
-Connection/session audit cho biết principal có phiên làm việc. Muốn xác nhận data access cần statement/action audit hoặc evidence ở application output.
+Connection/session audits show a principal opened a session. Confirming data access requires statement/action audits or application output evidence.
 
-### 29.4. Query planner là mô tả khả năng, không phải log kết quả lịch sử
+### 29.4. Query Planners Describe Potential Behavior, Not Historical Result Logs
 
-`EXPLAIN` trên current schema có thể cho biết **plan/cost**, không chứng minh rows nào query lúc trước đã đọc hoặc materialize. `EXPLAIN ANALYZE` hoặc query execution trên production có thể thực sự chạy query và tạo tải/side effects; **không chạy các lệnh này để điều tra incident khi chưa được chấp thuận rõ**.
+`EXPLAIN` on current schemas shows **plans/costs**, not which rows a past query read or materialized. `EXPLAIN ANALYZE` or live production query execution actually runs queries and adds load/side effects; **never run these for incident investigation without explicit approval**.
 
-### 29.5. DB row counts có thể là scanned/matched/returned
+### 29.5. DB Row Counts May Mean Scanned/Matched/Returned
 
-Một số logs ghi `rows examined`, `rows affected` hoặc `rows sent` với semantics khác. Không đổi tên chúng thành `records leaked` nếu chưa hiểu engine/driver và result path.
+Logs report `rows examined`, `rows affected`, or `rows sent` with varying semantics. Never rename them `records leaked` without understanding engine/driver and result paths.
 
-### 29.6. Response bytes không phải PII bytes
+### 29.6. Response Bytes Are Not PII Bytes
 
-Một response 10 KB có thể gồm JSON metadata, empty arrays, error page, compression overhead hoặc data đã được masking. Ngược lại, một response nhỏ có thể chứa một secret có tác động nghiêm trọng. Phân loại theo **content/field evidence**, không chỉ size.
+A 10 KB response might contain JSON metadata, empty arrays, error pages, compression overhead, or masked data. Conversely, a tiny response might hold a critical secret. Classify by **content/field evidence**, not size alone.
 
-### 29.7. Một external connection có thể hợp pháp
+### 29.7. An External Connection May Be Legitimate
 
-Server mở kết nối tới email provider hoặc monitoring collector là chức năng bình thường. Muốn kết luận exfil cần evidence payload/data category/recipient không được phép hoặc sequence bất thường có bằng chứng. Không tự gắn nhãn mọi outbound traffic là exfiltration.
+Servers connecting to email providers or monitoring collectors is normal operation. Concluding exfiltration requires evidence of unauthorized payloads/data categories/recipients or evidenced abnormal sequences. Never auto-label all outbound traffic as exfiltration.
 
-## 30. Nhãn độ tin cậy và cách diễn đạt kết luận
+## 30. Confidence Labels and Phrasing Conclusions
 
-Một mô hình phân loại có thể dùng:
+A usable classification scheme:
 
-| Nhãn | Tiêu chí | Mẫu phát biểu |
+| Label | Criteria | Phrasing sample |
 | --- | --- | --- |
-| **Confirmed** | Có event/artifact trực tiếp, provenance đầy đủ, liên kết đủ mạnh | “Audit xác nhận object X đã được GET bởi principal Y.” |
-| **Strongly supported** | Nhiều nguồn độc lập hỗ trợ, thiếu một mắt xích nhỏ | “Khả năng cao response chứa class Z, nhưng body không được lưu.” |
-| **Possible** | Effective capabilities và path tồn tại, chưa có observed event | “Role có thể đọc view V trong vulnerable window.” |
-| **Not observed within coverage** | Đã tìm nhưng không thấy trên các nguồn/logs cụ thể | “Không thấy outbound transfer trong proxy logs khoảng T, coverage ghi dưới.” |
-| **Unknown** | Không đủ coverage hoặc sự kiện không thể tái dựng | “Không xác định được có bao nhiêu rows trả về.” |
-| **Ruled out under constraints** | Có bằng chứng loại trừ theo một set assumptions đã nêu | “Route không nằm trong deployed build đến ngày X, theo inventory Y.” |
+| **Confirmed** | Direct event/artifact, complete provenance, strong correlation | "Audit confirms object X was fetched via GET by principal Y." |
+| **Strongly supported** | Multiple independent sources agree, minor gap remains | "Response likely held class Z, though body was unlogged." |
+| **Possible** | Effective capabilities and path exist, no observed event yet | "Role could read view V during the vulnerable window." |
+| **Not observed within coverage** | Searched specific sources/logs without finding | "No outbound transfer seen in proxy logs for window T; coverage noted below." |
+| **Unknown** | Insufficient coverage or event cannot be reconstructed | "Cannot determine how many rows were returned." |
+| **Ruled out under constraints** | Evidence excludes under explicitly stated assumptions | "Route was absent from deployed builds until date X per inventory Y." |
 
-### 30.1. Không gán tỷ lệ phần trăm tùy ý
+### 30.1. Never Invent Arbitrary Percentages
 
-“90% chắc chắn bị lộ” cần mô hình thống kê/định nghĩa đo. Nếu không có, dùng qualitative evidence-based confidence + assumptions và dẫn tới evidence IDs.
+"90% certain of exposure" requires a statistical model and measurement definition. Without one, use qualitative evidence-based confidence + assumptions pointing to evidence IDs.
 
-### 30.2. Không trộn “not observed” với “ruled out”
+### 30.2. Never Mix "Not Observed" With "Ruled Out"
 
-Không thấy event trong network logs 3 ngày không loại trừ request qua client HTTP response hoặc logs bị sampling. Chỉ nói ruled out khi đã xác minh đủ kiểm soát/coverage trong phạm vi được kết luận.
+Seeing zero events in 3 days of network logs does not rule out data exiting via client HTTP responses or dropped logs due to sampling. Say "ruled out" only when controls/coverage are proven complete within the concluded scope.
 
-### 30.3. Severity và confidence là hai trục
+### 30.3. Severity and Confidence Are Two Separate Axes
 
-Một possible exposure tới production API tokens có **impact tiềm năng cao nhưng confidence thấp**. Nó vẫn có thể đòi containment khẩn. Đừng hạ severity chỉ vì thiếu logs hoặc nâng confidence chỉ vì impact đáng sợ.
+Possible exposure of production API tokens has **high potential impact yet low confidence**. It can still warrant urgent containment. Never lower severity because logs are missing, and never inflate confidence because impact sounds scary.
 
-## 31. Cách xây một investigation graph thay vì grep lẻ
+## 31. Building an Investigation Graph Instead of Isolated Greps
 
-Một event graph có thể có nodes:
+An event graph can hold nodes for:
 - Actor principal / service identity.
 - Request.
 - API operation.
@@ -1333,43 +1331,43 @@ Một event graph có thể có nodes:
 - Download recipient.
 - External destination.
 
-Edges có thuộc tính:
-- `linked_by`: request_id, trace_id, job_id, known mapping.
-- `time_window` và clock uncertainty.
+Edge attributes:
+- `linked_by`: `request_id`, `trace_id`, `job_id`, known mapping.
+- `time_window` and clock uncertainty.
 - `evidence_id`.
 - `confidence`.
 - `operation`: read/write/create/export/send.
 - `data_class`.
 - `candidate_or_confirmed`.
 
-### 31.1. Tại sao không ghép bằng một chuỗi substring?
+### 31.1. Why Not Join by Arbitrary Substrings?
 
-Một log có `customerId=abc` và một object name chứa `abc` có thể trùng ngẫu nhiên. Cần stable typed identifiers và provenance; nếu chỉ có correlation yếu, đánh dấu hypothesis.
+A log showing `customerId=abc` and an object name containing `abc` may coincide accidentally. Use stable typed identifiers and provenance; if only weak correlation exists, mark it as a hypothesis.
 
-### 31.2. Query fingerprints giúp gom, không chứng minh values
+### 31.2. Query Fingerprints Help Group, Not Prove Values
 
-Normalized statement fingerprint giúp xác định cùng query shape, nhưng:
-- Values/tenant IDs có thể bị bỏ.
-- Một query shape được gọi bởi hàng nghìn users.
-- SQL query structure có thể bị đổi qua raw dynamic fragment.
-- Fingerprint có collision/normalization limitations tùy DB.
+Normalized statement fingerprints identify matching query shapes, yet:
+- Values/tenant IDs may be stripped.
+- Thousands of users invoke the same query shape.
+- Dynamic raw fragments can alter SQL query structure.
+- Fingerprints have DB-specific collision/normalization limits.
 
-Dùng fingerprint để tìm candidate events, rồi bổ sung principal/session/params/result evidence.
+Use fingerprints to locate candidate events, then add principal/session/parameter/result evidence.
 
-### 31.3. Job retries và idempotency
+### 31.3. Job Retries and Idempotency
 
-Một job bị retry 4 lần có thể:
-- Tạo một export object được overwrite.
-- Tạo 4 objects khác nhau.
-- Trả 4 notifications.
-- Fail trước khi export.
-- Chỉ ghi log “started” cả 4 lần.
+A job retried 4 times might:
+- Overwrite one export object.
+- Create 4 distinct objects.
+- Send 4 notifications.
+- Fail before exporting.
+- Log "started" all 4 times.
 
-Phân biệt attempts và committed side effects. Khi tính data sent, cần đếm **actual successful deliveries**, không chỉ queue attempt count.
+Separate attempts from committed side effects. When counting sent data, count **actual successful deliveries**, not queue attempt counts.
 
-## 32. Phân tích log an toàn: pseudocode và nguyên tắc
+## 32. Safe Log Analysis: Pseudocode and Principles
 
-Một pipeline forensic nên xử lý **bản sao log đã bảo vệ**. Không tự trích raw payload/PII sang một máy local hoặc CI artifact. Ví dụ dùng các events đã chuẩn hóa và pseudonymized:
+Forensic pipelines should process **protected log copies**. Never pull raw payloads/PII onto local machines or CI artifacts. Example using normalized, pseudonymized events:
 
 ```json
 [
@@ -1400,9 +1398,9 @@ Một pipeline forensic nên xử lý **bản sao log đã bảo vệ**. Không 
 ]
 ```
 
-Đây là dataset giả lập. `row_count` ở application chưa có tenant IDs; `data_class` chỉ nói query touched a sensitive class theo catalog, không tự chứng minh returned fields.
+This is a synthetic dataset. Application `row_count` lacks tenant IDs; `data_class` only indicates the query touched a sensitive class per catalog, not which fields returned.
 
-### 32.1. Python: join bằng verified IDs, không in raw sensitive data
+### 32.1. Python: Join by Verified IDs Without Printing Sensitive Data
 
 ```python
 from collections import defaultdict
@@ -1446,7 +1444,7 @@ def correlate_normalized_events(events):
             )
         ]
 
-        # Đây không phải count of leaked records.
+        # This is not a count of leaked records.
         observed_response_bytes = [
             x["bytes_sent"]
             for x in related
@@ -1471,146 +1469,145 @@ def correlate_normalized_events(events):
     return assessments
 ```
 
-### 32.2. Giới hạn của ví dụ
+### 32.2. Limitations of the Example
 
-Code minh họa **không làm forensic inference đầy đủ**:
-- Giả định event IDs unique và sanitized.
-- `db_audit` có `query_id` khớp app trace; nếu query event không có `request_id`, logic vẫn tìm theo query ID.
-- Không đối chiếu timestamps, regions hay session/identity uniqueness.
-- Không phân biệt retries hoặc duplicated gateway responses.
-- Không chứng minh bytes thuộc customer data.
-- Không thể đánh giá actor nhận gì từ một `row_count`.
-- Không phân loại “có exfiltration/không” từ số bytes.
-- Nếu `query_id` bị tái sử dụng giữa pools/regions, phải namespace theo cluster/time.
-- Không tự đáp ứng tiêu chuẩn evidence preservation/access control.
+The illustrative code **does not perform complete forensic inference**:
+- Assumes unique, sanitized event IDs.
+- Assumes `db_audit` shares `query_id` with app traces; if query events omit `request_id`, lookup still tracks by query ID.
+- Does not correlate timestamps, regions, or session/identity uniqueness.
+- Does not separate retries or duplicated gateway responses.
+- Does not prove bytes belong to customer data.
+- Cannot assess what an actor received from a `row_count`.
+- Cannot classify "exfiltration yes/no" from byte counts.
+- If `query_id` is reused across pools/regions, namespace by cluster/time.
+- Does not automatically satisfy evidence preservation/access control standards.
 
-**Mục đích:** tập hợp evidence theo **trusted identifiers** để triage; bước xác nhận data disclosure vẫn do các nguồn output/recipient và forensic analysis thực hiện.
+**Purpose:** aggregate evidence using **trusted identifiers** for triage; confirming data disclosure still relies on output/recipient sources and forensic analysis.
 
-### 32.3. Không tự chạy code trên production log store
+### 32.3. Do Not Run Ad-Hoc Code Against Production Log Stores
 
-Nếu viết tool thật:
-1. Security/IR review input schema và data-handling policy.
-2. Dùng approved restricted analysis environment.
-3. Cố định tool version, log source/provenance.
-4. Kiểm soát memory/query cost.
-5. Không gửi raw rows vào stdout/CI reports.
-6. Audit ai chạy, khi nào, trên evidence set nào.
-7. Reproduce results từ immutable snapshots.
-8. Ghi missing records/gaps chứ không im lặng bỏ qua.
+When building real tools:
+1. Security/IR review input schemas and data-handling policies.
+2. Run inside an approved restricted analysis environment.
+3. Pin tool versions and log sources/provenance.
+4. Bound memory/query costs.
+5. Never write raw rows to stdout/CI reports.
+6. Audit who runs what, when, and on which evidence set.
+7. Reproduce results from immutable snapshots.
+8. Record missing records/gaps rather than silently skipping them.
 
-## 33. Dữ liệu đã biến đổi, mã hóa hoặc bị che: tác động thay đổi
+## 33. Transformed, Encrypted, or Masked Data: Changing Impact
 
-Một record có thể chứa:
-- Encrypted field với key tách biệt.
-- Tokenized identifier.
-- Masked display value.
-- Hash (password/identifier).
-- Aggregated or anonymized result.
-- Data đã rút gọn qua projection.
+A record may hold:
+- Fields encrypted with a separate key.
+- Tokenized identifiers.
+- Masked display values.
+- Hashes (passwords/identifiers).
+- Aggregated or anonymized results.
+- Data narrowed via projection.
 
-### 33.1. “Encrypted at rest” không có nghĩa output đã mã hóa
+### 33.1. "Encrypted at Rest" Does Not Mean Output Was Encrypted
 
-DB disk encryption thường được giải mã cho query runtime. Nếu API trả plaintext vì service có key, **storage encryption** không bảo vệ khỏi một query/response disclosure. Cần xác định điểm mà dữ liệu được giải mã và actor có quyền vào điểm đó không.
+DB disk encryption usually decrypts for query runtime. If the API returns plaintext because the service holds keys, **storage encryption** does not protect against query/response disclosure. Identify where data is decrypted and whether the actor reached that boundary.
 
-### 33.2. Masking trong view có thể giảm scope nếu được chứng minh
+### 33.2. View Masking Can Narrow Scope If Proven
 
-Một `masked_customer_view` có thể không trả email đầy đủ, nhưng:
-- Injection có truy cập bảng gốc không?
-- DB role có bypass view không?
-- App có decrypt sau query không?
-- Masking áp cho tất cả routes/tenant contexts?
-- Có joins hoặc side channels làm lộ dữ liệu khác không?
+A `masked_customer_view` may omit full emails, yet:
+- Can injection access the underlying base table?
+- Can the DB role bypass the view?
+- Does the app decrypt post-query?
+- Does masking apply across all routes/tenant contexts?
+- Are there joins or side channels exposing other data?
 
-Chỉ khẳng định giảm data exposure khi có evidence đúng **build, role, query và output**.
+Only assert reduced data exposure with evidence matching the exact **build, role, query, and output**.
 
-### 33.3. Aggregates vẫn có thể tiết lộ
+### 33.3. Aggregates Can Still Disclose
 
-Một count/average từ dữ liệu nhạy cảm có thể bị lạm dụng suy thông tin, nhất là tập nhỏ hoặc nhiều queries. Không tự coi aggregate output là không có impact; đánh giá business privacy policy và query constraints.
+Counts/averages over sensitive data can be abused to infer information, especially on small sets or across repeated queries. Never assume aggregate outputs have zero impact; evaluate business privacy policies and query constraints.
 
-## 34. Đánh giá việc che giấu dấu vết hoặc log tampering
+## 34. Assessing Concealment or Log Tampering
 
-Nếu actor có RCE hoặc admin capability, họ có thể:
-- Tắt audit/telemetry.
-- Chỉnh service config.
-- Thay access policies.
-- Xóa hoặc sửa log.
-- Thay container/process image.
-- Tạo shadow credentials.
-- Chuyển sang alternate data path.
+If an actor gained RCE or admin capabilities, they could:
+- Disable auditing/telemetry.
+- Alter service configs.
+- Change access policies.
+- Delete or edit logs.
+- Swap container/process images.
+- Create shadow credentials.
+- Pivot to alternate data paths.
 
-### 34.1. Những dấu hiệu cần xem
+### 34.1. Signals to Inspect
 
 - Audit logging enabled/disabled events.
-- Log ingestion gaps bất thường.
+- Abnormal log ingestion gaps.
 - Clock/time configuration changes.
 - Storage retention/ACL changes.
 - Process/container restarts.
 - Admin/config/role modifications.
-- New tokens/keys issued.
+- Newly issued tokens/keys.
 - Unexpected data exports.
 - Unknown workers or scheduled tasks.
 
-Không tự kết luận tampering chỉ từ khoảng trống log; cần so sánh hệ thống logging health, deployment/maintenance events và authorization.
+Never conclude tampering solely from a log gap; compare logging system health, deployment/maintenance events, and authorization.
 
-### 34.2. Cross-source corroboration
+### 34.2. Cross-Source Corroboration
 
-Một external append-only log store hoặc cloud control-plane audit có thể có trust boundary độc lập hơn với compromised workload. Khi đánh giá khả năng che giấu, ưu tiên nguồn actor không có quyền sửa, nhưng không coi một service bên ngoài tự động hoàn hảo.
+External append-only log stores or cloud control-plane audits often sit behind an independent trust boundary from a compromised workload. When assessing potential concealment, prioritize sources the actor lacked authority to edit, without assuming external services are automatically infallible.
 
-### 34.3. Kịch bản xác nhận còn hạn
+### 34.3. Bounded Confirmation Scenario
 
-Nếu compromised DB role có quyền tắt DB audit, và DB logs thiếu từ thời điểm đó, không thể kết luận “không thấy SELECT = không có reads”. Nên nâng uncertainty và ưu tiên containment, credentials rotation và privacy escalation theo risk.
+If a compromised DB role had permission to disable DB auditing, and DB logs vanish from that timestamp onward, you cannot conclude "no SELECT seen = zero reads." Raise uncertainty and prioritize containment, credential rotation, and privacy escalation per risk.
 
-## 35. Privacy-preserving investigation và báo cáo
+## 35. Privacy-Preserving Investigation and Reporting
 
-Một data access investigation có nguy cơ **tạo lần lộ dữ liệu thứ hai** nếu investigator export raw customer data để chứng minh sự cố.
+A data-access investigation risks **causing a second data leak** if investigators export raw customer data to prove the incident.
 
-### 35.1. Nguyên tắc data minimization
+### 35.1. Data Minimization Principles
 
-- Dùng stable pseudonymized IDs trong timelines/case reports.
-- Không đưa raw DB rows hay tokens vào public issue tracker.
-- Chỉ trích dẫn fields cần phân biệt data class.
-- Giữ full raw evidence trong restricted store.
-- Có audit mọi lần mở evidence.
-- Dùng aggregate counts nếu không cần danh sách subject.
-- Chỉ chia sẻ subject list với privacy/support theo approved channel.
-- Cân nhắc cross-border transfer/third-party tooling theo policy.
-- Giữ retention/legal hold phù hợp và secure deletion sau khi hết hạn.
+- Use stable pseudonymized IDs in timelines/case reports.
+- Never place raw DB rows or tokens into public issue trackers.
+- Cite only fields necessary to distinguish data classes.
+- Keep full raw evidence in restricted stores.
+- Audit every access to evidence.
+- Use aggregate counts when subject lists aren't needed.
+- Share subject lists only with privacy/support over approved channels.
+- Account for cross-border transfers/third-party tooling per policy.
+- Apply proper retention/legal holds and secure deletion upon expiry.
 
-### 35.2. Hashing IDs không phải lúc nào cũng ẩn danh
+### 35.2. Hashing IDs Is Not Always Anonymous
 
-Nếu hashing deterministic với key thấp entropy, IDs có thể bị brute-force hoặc join với dataset công khai. Chọn pseudonymization phù hợp theo privacy team, có key controls và documented join purpose.
+If deterministic hashing uses low-entropy keys, IDs can be brute-forced or joined with public datasets. Choose pseudonymization endorsed by the privacy team, with key controls and documented join purposes.
 
-### 35.3. Không tự tải thông tin của người không liên quan
+### 35.3. Never Pull Unrelated People's Data Yourself
 
-Một investigator biết SQL query có thể đọc toàn bộ customers không có nghĩa họ được phép chạy lại query trên production để xem mẫu record. Sử dụng authorized access và forensic copies; khi cần data subjects enumeration, phối hợp data owner/legal để giới hạn scope.
+Knowing a SQL query could read all customers does not authorize an investigator to re-run it on production to view sample records. Use authorized access and forensic copies; when enumerating data subjects is needed, coordinate with data owners/legal to bound scope.
 
-## 36. Communication template: facts, potential, unknown, next steps
+## 36. Communication Template: Facts, Potential, Unknown, Next Steps
 
-Một status update nội bộ hữu ích có cấu trúc:
+A structured internal status update:
 
-> **Trạng thái điều tra:** Đã xác nhận execution path bị injection ảnh hưởng trên build và timeframe X. **Đã xác nhận:** N sự kiện truy vấn thành công dưới DB role Y, liên kết với M API requests theo trace IDs; không suy lượng rows đã bị client nhận từ thông tin này. **Có thể:** Views A/B chứa data class Z nằm trong effective permissions. **Chưa xác định:** Số subjects/fields được trả về vì result-body logs không được thu tại thời điểm đó; đang đối chiếu gateway/exports và per-tenant ownership evidence. **Containment:** Feature X bị disable và DB permission bị thu hẹp, đã verify runtime. **Tiếp theo:** Hoàn tất evidence review với privacy/legal và test fixed build.
+> **Investigation status:** Confirmed injection-affected execution path on build and timeframe X. **Confirmed:** N successful query events under DB role Y, correlated with M API requests via trace IDs; row volumes delivered to clients cannot be inferred from this alone. **Potential:** Views A/B holding data class Z lie within effective permissions. **Unknown:** Number of subjects/fields returned because result-body logs were not captured at the time; correlating gateway/exports and per-tenant ownership evidence. **Containment:** Feature X disabled and DB permissions narrowed, verified at runtime. **Next:** Complete evidence review with privacy/legal and test the fixed build.
 
-Đây là mẫu ngôn ngữ, không có số liệu thật; dùng cụ thể sau khi có evidence. Trong báo cáo chung, chỉ trích dữ liệu tối thiểu và evidence IDs.
+This is a language template with no real figures; populate specifically after gathering evidence. In general reports, cite only minimal data and evidence IDs.
 
-### 36.1. Tránh ngôn ngữ tuyệt đối không có chứng cứ
+### 36.1. Avoid Unproven Absolute Statements
 
-Không nên:
-- “Không ai đọc dữ liệu” khi thiếu access logs.
-- “Attacker dump toàn DB” khi chỉ thấy SQL error.
-- “Chỉ 1 user” khi có token reuse/shared exports.
-- “Đã an toàn vì WAF chặn” khi vulnerable code còn active.
-- “Không xảy ra breach vì data encrypted at rest” khi query có thể trả plaintext.
+Avoid:
+- "Nobody read the data" when access logs are missing.
+- "Attacker dumped the entire DB" when only SQL errors appeared.
+- "Only 1 user" when token reuse/shared exports exist.
+- "Safe because WAF blocked" while vulnerable code stays active.
+- "No breach because data is encrypted at rest" when queries can return plaintext.
 
-### 36.2. Khi thông tin thay đổi
+### 36.2. When Information Changes
 
-Sau khi phát hiện logs mới, sửa assessment có **version/date**, ghi điều gì mới làm thay đổi kết luận và ai phê duyệt; không âm thầm thay final report hay xóa bản đánh giá trước đó.
+When new logs emerge, issue a versioned/dated assessment revision documenting what changed conclusions and who approved; never silently alter final reports or erase prior assessments.
 
+## 37. Case Study A: SQL Injection in Multi-Tenant Order Reporting
 
-## 37. Case study A: SQL injection ở báo cáo đơn hàng đa tenant
+### 37.1. Architecture
 
-### 37.1. Mô hình
-
-Một API cho tenant xem báo cáo:
+An API lets tenants view reports:
 
 ```text
 GET /api/reports?status=PAID&sort=created
@@ -1620,56 +1617,56 @@ GET /api/reports?status=PAID&sort=created
   -> JSON response or background export
 ```
 
-Sau code review, nhóm tìm thấy `sort` được nối trực tiếp vào `ORDER BY` trong một phiên bản cũ. Vulnerable build đã hoạt động 12 ngày trước hotfix. Câu hỏi điều tra **không phải** “có thể nối raw sort không?” — điều đó đã xác nhận — mà là **những report data nào actor đã truy cập trong khoảng exposure**.
+Upon code review, the team finds `sort` concatenated directly into `ORDER BY` in an older release. The vulnerable build ran for 12 days prior to hotfix. The investigative question is **not** "can raw sort be concatenated?"—that is confirmed—but **which report data did actors access during the exposure window**.
 
-### 37.2. Bộ evidence giả lập
+### 37.2. Simulated Evidence Set
 
-| Evidence | Quan sát | Điều chưa biết |
+| Evidence | Observation | Unknowns |
 | --- | --- | --- |
-| `EV-A1` deployment | Build V chứa raw sort từ ngày D1 tới D12 | Traffic trên mọi replica? |
-| `EV-A2` gateway | 24 requests với unapproved sort ở 3 sessions | Có bypass paths khác? |
-| `EV-A3` application | 8 requests đi tới repository query | Có queries từ background worker? |
-| `EV-A4` DB audit | 6 statements success, 2 parser errors | Rows returned không log |
-| `EV-A5` output | 3 responses có record IDs và tenant markers đã pseudonymize | Những responses khác |
-| `EV-A6` object storage | Một report file created, chưa xác minh download | Link recipients, cache |
-| `EV-A7` DB grants | Read role có access 4 report views | View nào thực queried? |
+| `EV-A1` deployment | Build V held raw sort from day D1 to D12 | Traffic across all replicas? |
+| `EV-A2` gateway | 24 requests with unapproved sort across 3 sessions | Any alternate bypass paths? |
+| `EV-A3` application | 8 requests reached repository query | Any queries from background workers? |
+| `EV-A4` DB audit | 6 successful statements, 2 parser errors | Rows returned unlogged |
+| `EV-A5` output | 3 responses have pseudonymized record IDs and tenant markers | Remaining responses |
+| `EV-A6` object storage | One report file created; download unverified | Link recipients, caches |
+| `EV-A7` DB grants | Read role can access 4 report views | Which views were actually queried? |
 
-Các giá trị chỉ là **minh họa**, không phải evidence thực.
+Values are **illustrative only**, not real evidence.
 
-### 37.3. Phân biệt ba kết luận
+### 37.3. Separating Three Conclusions
 
 **Confirmed:**
-- Có vulnerable code path.
-- 6 DB statements tương ứng events đã thực thi thành công.
-- 3 responses có dữ liệu identifiable theo test forensic evidence.
-- Một report artifact đã được tạo.
+- Vulnerable code path existed.
+- 6 DB statements matching events executed cleanly.
+- 3 responses contained identifiable data per forensic test evidence.
+- One report artifact was created.
 
 **Potential:**
-- Những views khác trong DB role có thể nằm trong scope nếu query structure cho phép truy cập.
-- Một report artifact có thể đã được chia sẻ/download nếu có signed URL.
+- Other views under the DB role might fall in scope if query structure allowed access.
+- One report artifact could have been shared/downloaded if a signed URL existed.
 
 **Unknown:**
-- Rows/fields trong 3 responses không capture.
-- Tình trạng download của report nếu object/CDN data-plane logs thiếu.
-- Có worker execution ngoài API trace coverage hay không.
+- Rows/fields in the 3 uncaptured responses.
+- Report download status if object/CDN data-plane logs are absent.
+- Whether worker executions occurred outside API trace coverage.
 
-**Không được viết:** “Đã exfiltrate cả 4 views” chỉ vì role có quyền và có 6 queries.
+**Never write:** "All 4 views were exfiltrated" just because the role held rights and 6 queries ran.
 
-### 37.4. Bước điều tra tiếp theo
+### 37.4. Next Investigation Steps
 
-1. Xác minh original SQL query text/AST và query IDs trên **historical build**.
-2. Map views/columns và tenant ownership.
-3. Đối chiếu gateway bytes và app serializer output.
-4. Kiểm tra object GET/download events, signed URL issuance.
-5. Kiểm tra session/token identity và actors.
-6. Phân loại confirmed/potential fields/subjects.
-7. Sửa raw sort bằng business allowlist; vẫn bind values.
-8. Viết regression tests positive/negative.
-9. Privacy/legal review scope và thông tin cần thông báo.
+1. Verify original SQL query text/AST and query IDs on the **historical build**.
+2. Map views/columns and tenant ownership.
+3. Correlate gateway bytes and app serializer outputs.
+4. Check object GET/download events and signed URL issuance.
+5. Inspect session/token identities and actors.
+6. Classify confirmed/potential fields/subjects.
+7. Fix raw sort via business allowlist; keep value bindings.
+8. Write positive/negative regression tests.
+9. Privacy/legal review of scope and notification needs.
 
-### 37.5. Bản sửa gốc không thay evidence lịch sử
+### 37.5. Root Fix Does Not Alter Historical Evidence
 
-Ví dụ query builder sau fix:
+Example post-fix query builder:
 
 ```javascript
 const SORTS = Object.freeze({
@@ -1688,16 +1685,16 @@ function buildSort(sortKey) {
 }
 ```
 
-Fix này ngăn raw input chọn SQL syntax ở code mới; nó **không chứng minh** các requests trước hotfix không đọc dữ liệu. IR và remediation cần được theo dõi độc lập.
+This fix prevents raw input from choosing SQL syntax in new code; it **does not prove** pre-hotfix requests didn't read data. IR and remediation must be tracked independently.
 
-## 38. Case study B: NoSQL filter injection và quyền truy cập tenant
+## 38. Case Study B: NoSQL Filter Injection and Tenant Access Rights
 
-### 38.1. Kiến trúc
+### 38.1. Architecture
 
-Một REST API nhận JSON filter. Code:
+A REST API accepts a JSON filter. Code:
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT DO:
 async function findOrders(db, req) {
   return db.collection("orders")
     .find(req.body.filter)
@@ -1705,23 +1702,23 @@ async function findOrders(db, req) {
 }
 ```
 
-Raw filter object có thể chứa query operators. Ứng dụng ban đầu dự định cho search theo `status` trong tenant hiện tại.
+The raw filter object can contain query operators. The app originally intended searching by `status` inside the current tenant.
 
-### 38.2. Điều tra không chỉ nhìn HTTP request body
+### 38.2. Investigation Goes Beyond the HTTP Request Body
 
-Cần xem:
-- Graph các fields/operators có thể được client chọn.
+Inspect:
+- Graph of client-selectable fields/operators.
 - Driver/server query API version.
 - DB credentials/roles.
 - Actual query filter/aggregation events.
-- Kết quả nào được serialize và fields nào.
-- Tenant ownership thực của returned documents.
+- Which results and fields were serialized.
+- Actual tenant ownership of returned documents.
 - Pagination/projection/result caps.
-- Cache/analytics downstream consumers.
+- Downstream cache/analytics consumers.
 
-Một POST JSON với unknown operator bị trả 400 có thể là **attempt** đã bị schema block. Chỉ khi query operation đi tới DB và semantics bị ảnh hưởng mới có căn cứ exploitation.
+A POST JSON with an unknown operator returning 400 may be an **attempt** blocked by schema validation. Only when query operations reach the DB with altered semantics do grounds for exploitation exist.
 
-### 38.3. Một forensic assessment giả lập
+### 38.3. Simulated Forensic Assessment
 
 ```yaml
 dataset: orders
@@ -1741,23 +1738,23 @@ next_steps:
   - deploy_typed_filter_builder
 ```
 
-Không viết “cross-tenant disclosure confirmed” trước khi đối chiếu resource ownership và output evidence.
+Never write "cross-tenant disclosure confirmed" before correlating resource ownership and output evidence.
 
 ### 38.4. Remediation
 
-- Input schema chỉ nhận fields/types approved.
+- Input schema accepts only approved fields/types.
 - Fixed operators, typed query builder.
-- Tenant identity từ authenticated context.
-- Không merge raw `req.body.filter` vào trusted object.
-- Projection, pagination và aggregation cost limits.
-- Tests với hai test tenants chứng minh results không lẫn.
-- Alert khi unapproved operators bị reject, không log raw sensitive payload.
+- Tenant identity from authenticated context.
+- Never merge raw `req.body.filter` into trusted objects.
+- Projection, pagination, and aggregation cost limits.
+- Tests with two test tenants proving results never mix.
+- Alert when unapproved operators are rejected without logging raw sensitive payloads.
 
-**Bài học:** “JSON là data” không chính xác khi nó trở thành NoSQL query DSL. Nhưng một filter object có tính nguy hiểm về khả năng chưa chứng minh những records cụ thể đã bị client nhận.
+**Lesson:** "JSON is data" is false once it becomes a NoSQL query DSL. Yet a potentially dangerous filter object does not prove specific records reached the client.
 
-## 39. Case study C: stored XSS ở trang xử lý yêu cầu hỗ trợ
+## 39. Case Study C: Stored XSS on a Support Request Page
 
-### 39.1. Luồng
+### 39.1. Flow
 
 ```text
 Customer submits note
@@ -1767,92 +1764,92 @@ Customer submits note
   -> browser may execute script with origin privileges
 ```
 
-Một bản ghi note chứa dữ liệu có khả năng chạy như markup/script. Vấn đề chính sau phát hiện là **những phiên browser nào đã load note, script có thực thi không và những tài nguyên nào browser đã truy cập**.
+A note record holds data capable of running as markup/script. The central post-discovery question is **which browser sessions loaded the note, whether scripts executed, and which resources browsers accessed**.
 
-### 39.2. Nguồn evidence
+### 39.2. Evidence Sources
 
-| Source | Có thể biết | Không tự biết |
+| Source | What it tells | What it doesn't know alone |
 | --- | --- | --- |
-| Note DB record/version | Content và thời điểm lưu | Ai đã mở |
-| Admin page access logs | Session nào tải route | Payload thực render chưa |
-| Frontend release history | Code `innerHTML` có ở build nào | Browser execution trên mọi client |
-| CSP reports | Một số actions bị chặn | Coverage toàn bộ browsers |
-| Client telemetry | Runtime events nếu được thu | Mọi hành vi của script |
-| API access logs | Session nào gọi API nào | Ai điều khiển call |
-| Egress/proxy/CDN logs | Requests và bytes | Ý nghĩa của data nếu không có payload evidence |
-| Identity events | Session/token anomalies | Data fields đã tiết lộ |
+| Note DB record/version | Content and save timestamp | Who opened it |
+| Admin page access logs | Which sessions loaded the route | Whether payload actually rendered |
+| Frontend release history | Which builds had `innerHTML` | Browser execution across all clients |
+| CSP reports | Some blocked actions | Full browser coverage |
+| Client telemetry | Runtime events if collected | Every script behavior |
+| API access logs | Which session called which API | Who drove the call |
+| Egress/proxy/CDN logs | Requests and bytes | Data meaning without payload evidence |
+| Identity events | Session/token anomalies | Disclosed data fields |
 
-### 39.3. Data access scope
+### 39.3. Data Access Scope
 
-**Potential:** Các customer cases và API resources mà support role được phép truy cập trong affected session. **Confirmed** chỉ khi có evidence:
-- Payload/script thực thi.
-- API call hoặc DOM read vượt ý định.
-- Response/secret materialized theo trace.
-- Data được gửi tới recipient không được phép.
+**Potential:** customer cases and API resources the support role could access in affected sessions. **Confirmed** only with evidence of:
+- Payload/script execution.
+- Unintended API calls or DOM reads.
+- Responses/secrets materialized in traces.
+- Data sent to unauthorized recipients.
 
-Không thể nói “mọi support agent bị xâm nhập” chỉ vì dashboard chứa affected note; cũng không thể loại trừ impact chỉ vì CSP reports rỗng.
+You cannot say "every support agent was compromised" just because the dashboard held an affected note; nor rule out impact just because CSP reports are empty.
 
-### 39.4. Browser security controls ảnh hưởng scope
+### 39.4. Browser Security Controls Affecting Scope
 
-- `HttpOnly` bảo vệ cookie khỏi JavaScript direct read nhưng browser vẫn có thể gửi authenticated requests.
-- CSP/Trusted Types có thể chặn một số sinks/actions, tùy policy và browser support.
-- Same-origin controls ảnh hưởng khả năng đọc responses.
-- App-specific authorization quyết định API resources.
-- Exfil restrictions của browser/network cần đánh giá riêng.
+- `HttpOnly` shields cookies from direct JS reading, yet browsers still send authenticated requests.
+- CSP/Trusted Types can block some sinks/actions depending on policy and browser support.
+- Same-origin controls govern reading responses.
+- App-specific authorization governs API resources.
+- Browser/network exfiltration restrictions require separate evaluation.
 
-### 39.5. Hành động
+### 39.5. Actions
 
-- Ngừng unsafe render path hoặc sanitize/encode đúng context.
-- Bảo toàn affected note và version history trong evidence store.
-- Xem affected browser sessions theo authorized forensic process.
-- Thu hẹp session/token scopes và rotate khi cần.
-- Đối chiếu API calls và external requests.
-- Viết stored-XSS regression với synthetic admin/test account.
-- Privacy/legal review nếu có possible data access qua privileged browser.
+- Stop the unsafe render path or sanitize/encode per context.
+- Preserve affected notes and version history in the evidence store.
+- Inspect affected browser sessions per authorized forensic process.
+- Narrow session/token scopes and rotate if needed.
+- Correlate API calls and external requests.
+- Write stored-XSS regressions with synthetic admin/test accounts.
+- Privacy/legal review if possible data access via privileged browsers occurred.
 
-**Bài học:** Với XSS, **browser session là execution context**; DB access logs phía server không đủ để kết luận user data có bị browser script truy cập không.
+**Lesson:** For XSS, **the browser session is the execution context**; server-side DB access logs cannot tell whether browser scripts accessed user data.
 
-## 40. Case study D: XML import, XXE và object storage credentials
+## 40. Case Study D: XML Import, XXE, and Object Storage Credentials
 
-### 40.1. Luồng
+### 40.1. Flow
 
-Một worker parse XML từ partner uploads, có quyền đọc một object storage prefix và ghi records vào DB. Vulnerable XML parser có thể tải external resources trong một số cấu hình.
+A worker parses XML from partner uploads, holding rights to read an object storage prefix and write records to the DB. A vulnerable XML parser can fetch external resources under certain configs.
 
-### 40.2. Sự kiện minh họa
+### 40.2. Illustrative Events
 
-- `EV-D1` API ghi nhận upload XML của test partner.
-- `EV-D2` Queue phát job ID `job-5`.
-- `EV-D3` Worker logs cho thấy XML parser bắt đầu xử lý `job-5`.
-- `EV-D4` Egress proxy ghi một request bất thường tới network destination ngoài approved feeds.
-- `EV-D5` Cloud data-plane logs không bật ở thời điểm đó.
-- `EV-D6` Worker service identity có quyền đọc `bucket/report-prefix`.
+- `EV-D1` API logs XML upload from a test partner.
+- `EV-D2` Queue emits job ID `job-5`.
+- `EV-D3` Worker logs show the XML parser began processing `job-5`.
+- `EV-D4` Egress proxy logs an unusual request to a network destination outside approved feeds.
+- `EV-D5` Cloud data-plane logs were not enabled at that time.
+- `EV-D6` Worker service identity can read `bucket/report-prefix`.
 
-Điều **đã quan sát:** một outbound request từ worker phù hợp time window; XML parser path đang chạy. Nếu correlation đủ mạnh, có thể xác nhận resource-fetch behavior. Điều **chưa chứng minh:** nội dung object storage hoặc metadata credential đã được đọc/chuyển đi.
+**Observed:** an outbound request from the worker matching the time window while the XML parser path ran. If correlation is strong enough, resource-fetch behavior is confirmed. **Unproven:** whether object storage contents or metadata credentials were read/transmitted.
 
-### 40.3. Vì sao thiếu object data-plane audit làm tăng uncertainty?
+### 40.3. Why Missing Object Data-Plane Audits Increase Uncertainty
 
-Cloud control-plane logs có thể vẫn hoạt động nhưng không ghi từng object GET. Không thấy `GetObject` event vì không bật data-plane logging **không chứng minh zero reads**. Phải:
-- Xác định chính xác cấu hình audit tại thời điểm incident.
-- Thu network/proxy/app logs có thể bổ trợ.
-- Xác minh accessible resource prefix và credential scope.
-- Đánh giá logic parser và khả năng file/cloud API calls.
-- Hạn chế kết luận khi payload visibility không đủ.
+Cloud control-plane logs may run while omitting individual object GETs. Seeing zero `GetObject` events because data-plane logging was off **does not prove zero reads**. Must:
+- Confirm exact audit configs at incident time.
+- Gather supplemental network/proxy/app logs.
+- Verify accessible resource prefixes and credential scopes.
+- Assess parser logic and potential file/cloud API calls.
+- Constrain conclusions where payload visibility lacks.
 
-### 40.4. Fix và giảm quyền
+### 40.4. Fix and Privilege Reduction
 
 - Disable DTD/external entities/resource resolution.
-- Parser bytes/depth/timeout limits.
-- Network egress default-deny và isolated worker.
-- IAM/storage prefix minimal access.
-- Không mount unnecessary credentials.
-- Controlled regression tests với local fake resolver/endpoint.
-- Monitor async job retries và exporter paths.
+- Parser byte/depth/timeout limits.
+- Network egress default-deny and isolated workers.
+- Minimal IAM/storage prefix access.
+- Avoid mounting unnecessary credentials.
+- Controlled regression tests with local fake resolvers/endpoints.
+- Monitor async job retries and exporter paths.
 
-**Bài học:** Một outbound event có thể là indicator quan trọng nhưng không tự chứng minh data theft; cần effective identity permissions + actual file/object access evidence.
+**Lesson:** An outbound event is a vital indicator yet does not prove data theft by itself; require effective identity permissions + actual file/object access evidence.
 
-## 41. Case study E: prompt injection vào agent có quyền tìm kiếm và gửi thông báo
+## 41. Case Study E: Prompt Injection Into an Agent With Search and Notification Rights
 
-### 41.1. Kiến trúc
+### 41.1. Architecture
 
 ```mermaid
 flowchart LR
@@ -1865,331 +1862,329 @@ flowchart LR
     H["Audit tool arguments and results"] --- C
 ```
 
-Một tài liệu không đáng tin đề nghị agent gửi nội dung riêng tư sang người nhận ngoài nhiệm vụ. Câu hỏi là **agent đã gợi ý tool call, tool được chạy, dữ liệu được đọc, và notification có thực sự được gửi không**.
+An untrusted document asks the agent to send private content to an out-of-task recipient. Questions are **whether the agent suggested the tool call, the tool ran, data was read, and notifications actually went out**.
 
-### 41.2. Chuỗi evidence ví dụ
+### 41.2. Example Evidence Chain
 
-| Event | Diễn giải |
+| Event | Interpretation |
 | --- | --- |
-| Model output chứa đề nghị gửi | Attempt/instruction influence; chưa là action |
-| Tool policy từ chối | Action blocked, nếu không có route khác |
-| Search tool chạy dưới tenant A | Data access trong scope tool; cần xem resource IDs |
-| Tool returned private document | Data materialized trong agent context |
-| Notification tool args có private marker | Possible unauthorized disclosure intent |
-| Provider accepted send | Outbound delivery event; cần validate recipient/payload |
-| Provider delivery confirmed | Tăng confidence về external disclosure |
+| Model output holds send proposal | Attempt/instruction influence; not yet an action |
+| Tool policy denies | Action blocked, assuming no alternate route |
+| Search tool runs under tenant A | Data access within tool scope; check resource IDs |
+| Tool returned private document | Data materialized into agent context |
+| Notification tool args contain private marker | Possible unauthorized disclosure intent |
+| Provider accepted send | Outbound delivery event; validate recipient/payload |
+| Provider delivery confirmed | Increases confidence in external disclosure |
 
-Một text response “Đã gửi xong” từ model **không đáng tin như provider audit**.
+A text reply "Sent" from the model **is nowhere near as trustworthy as provider audits**.
 
-### 41.3. Token/context retention
+### 41.3. Token/Context Retention
 
-Điều tra xem:
-- Retrieved data có được giữ trong prompt/context logs không?
-- Model provider/processors có nhận dữ liệu theo contract nào?
-- Tracing/training/retention settings nào áp dụng thời điểm sự cố?
-- Tool adapters có log full arguments/results không?
-- Cross-tenant caching/context reuse có xảy ra không?
+Investigate:
+- Was retrieved data kept in prompt/context logs?
+- Under which contract did model providers/processors receive data?
+- Which tracing/training/retention settings applied at incident time?
+- Did tool adapters log full arguments/results?
+- Did cross-tenant caching/context reuse occur?
 
-Không tự khẳng định model đã “ghi nhớ vĩnh viễn” dữ liệu hay provider đã “huấn luyện” trên nó chỉ vì text xuất hiện trong context. Cần dựa vào platform configuration/contracts và evidence thật.
+Never claim the model "permanently memorized" data or the provider "trained" on it just because text entered context. Rely on platform configurations/contracts and real evidence.
 
 ### 41.4. Remediation
 
-- Data classification và tenant authz tại retrieval.
-- Tool schema/operation allowlist.
-- Human approval cho sensitive outbound actions.
-- Không cấp generic HTTP capability.
+- Data classification and tenant authz at retrieval.
+- Tool schema/operation allowlists.
+- Human approval for sensitive outbound actions.
+- No generic HTTP capabilities.
 - Minimal secrets in context.
-- Prevent untrusted content from changing trusted tool policy.
-- Test synthetic prompt-injection attempts với tool audit.
-- Network egress/proxy là backstop.
+- Prevent untrusted content from modifying trusted tool policies.
+- Test synthetic prompt-injection attempts with tool audits.
+- Network egress/proxies as a backstop.
 - Logging/retention minimization.
 
-**Bài học:** Cần tách **model proposed action** khỏi **tool execution** và **recipient disclosure**, giống như tách SQL query attempted khỏi result actually returned.
+**Lesson:** Separate **model proposed action** from **tool execution** and **recipient disclosure**, just as SQL query attempted differs from results returned.
 
-## 42. Case study F: CSV export tạo thành object công khai ngoài ý định
+## 42. Case Study F: CSV Export Turned Into an Unintended Public Object
 
-### 42.1. Bối cảnh
+### 42.1. Context
 
-Một endpoint báo cáo cho user chọn filters. Query đã parameterized nhưng authorization thiếu tenant scope. Kết quả được xuất thành CSV và lưu ở object storage; signed URL được gửi cho caller.
+A reporting endpoint lets users choose filters. The query is parameterized, yet authorization lacks tenant scoping. Results export to CSV in object storage, and a signed URL goes to the caller.
 
-Vấn đề có thể là **BOLA/IDOR**, không phải SQL injection, dù phát hiện xuất hiện trong chiến dịch kiểm tra injection.
+The issue may be **BOLA/IDOR**, not SQL injection, even if spotted during an injection test campaign.
 
-### 42.2. Phân loại đường dữ liệu
+### 42.2. Classifying the Data Path
 
-1. Filter input hợp cú pháp.
-2. Query thực thi và trả 500 rows.
-3. Worker tạo CSV object.
-4. Object ACL hoặc signed link được tạo.
-5. User nhận URL.
-6. Người dùng gửi GET; provider logs ghi download.
-7. File có fields/subjects nào?
+1. Filter input is syntactically valid.
+2. Query runs and returns 500 rows.
+3. Worker builds CSV object.
+4. Object ACL or signed link is created.
+5. User receives URL.
+6. User sends GET; provider logs record download.
+7. Which fields/subjects are in the file?
 
-Để xác định confirmed cross-tenant disclosure, cần nối:
+To confirm cross-tenant disclosure, link:
 - Authenticated user/tenant.
-- Query result records và ownership.
-- Export object version/contents hoặc validated metadata.
-- Access event từ user/recipient.
+- Query result records and ownership.
+- Export object version/contents or validated metadata.
+- Access events from users/recipients.
 - Data class classification.
 
-### 42.3. Một kết luận có chứng cứ
+### 42.3. An Evidence-Backed Conclusion
 
-> “Một file export được tạo bởi job J chứa 12 record IDs thuộc tenant B, trong khi principal tạo job thuộc tenant A. Storage audit xác nhận signed URL được truy cập thành công từ session tương ứng. Phạm vi field đã xác minh gồm `id`, `status` và `amount`. Chưa có evidence về các exports khác trong cửa sổ điều tra, nhưng logs của một worker replica thiếu 20 phút.”
+> "An export file created by job J held 12 record IDs belonging to tenant B, while the job-creating principal belonged to tenant A. Storage auditing confirmed the signed URL was accessed cleanly from the corresponding session. Verified field scope includes `id`, `status`, and `amount`. No evidence exists yet for other exports in the investigation window, though logs from one worker replica are missing 20 minutes."
 
-Đây là **mẫu giả lập** để minh họa cách phát biểu, không phải sự kiện thật.
+This is a **synthetic template** illustrating phrasing, not a real event.
 
-### 42.4. Ngoài data access còn có CSV formula injection
+### 42.4. Beyond Data Access Lies CSV Formula Injection
 
-Nếu CSV chứa user-controlled cells và mở bằng spreadsheet, các giá trị có thể được diễn giải như formula tùy ứng dụng bảng tính. Đây là một **downstream injection sink khác**, cần policy xuất CSV an toàn. Nhưng khi đánh giá data access của sự cố hiện tại, không tự gộp “file CSV tồn tại” với “CSV formula đã thực thi trên máy người nhận”.
+If CSV holds user-controlled cells and opens in spreadsheets, values may be interpreted as formulas depending on the spreadsheet app. That is **another downstream injection sink** needing safe CSV export policies. Yet when assessing current data access, never equate "CSV file exists" with "CSV formula executed on the recipient's machine."
 
-## 43. Anti-patterns: những kết luận forensic dễ sai
+## 43. Anti-Patterns: Easily Wrong Forensic Conclusions
 
-| Anti-pattern | Lỗi suy luận | Cách làm đúng |
+| Anti-pattern | Reasoning flaw | Correct approach |
 | --- | --- | --- |
-| DB role có SELECT nên tất cả bảng đã bị đọc | Capability ≠ use | Statement/result evidence |
-| Một SQL parser error = data exfil | Syntax error chỉ là signal | Query execution + output trace |
-| Gateway 200 = actor nhận dữ liệu nhạy cảm | Response content unknown | Serializer/output evidence |
-| DB scan 1 triệu rows = lộ 1 triệu rows | Scanned ≠ returned | Row/materialization/response semantics |
-| HTTP bytes = PII bytes | Body có metadata/compression | Data class/projection evidence |
-| Query success = client received results | App có thể drop/filter | Correlate downstream |
-| Không outbound Internet = không exfil | HTTP response, approved SaaS, cache | Map mọi output channels |
-| Không có log = không có event | Retention/sampling/tampering | Evidence coverage assessment |
-| First observed attack = first ever attack | Logs có giới hạn thời gian | Earliest possible exposure |
-| Current DB grants = historical grants | Permissions đã thay | Historical config/audit |
-| Hotfix tests = production không bị truy cập trước đó | Không phản ánh quá khứ | Historical artifact analysis |
-| SQLi và BOLA là một | Khác trust boundary | Root cause classification |
-| Một GET object = user đọc file toàn bộ | Partial/retries/client consumption | Data-plane event interpretation |
-| Object created = downloaded | Không có download evidence | Separate output stages |
-| Provider accepted = receiver opened | Delivery states khác | State appropriately |
-| Model nói “đã gửi” = tool đã gửi | Model không là system-of-record | Tool/provider audit |
-| One OOB callback = RCE | Chỉ xác nhận outbound request/resolution | Bound conclusion |
+| DB role has SELECT so all tables were read | Capability ≠ usage | Statement/result evidence |
+| One SQL parser error = data exfiltration | Syntax error is only a signal | Query execution + output traces |
+| Gateway 200 = actor got sensitive data | Response content unknown | Serializer/output evidence |
+| DB scanned 1M rows = 1M rows leaked | Scanned ≠ returned | Row/materialization/response semantics |
+| HTTP bytes = PII bytes | Bodies include metadata/compression | Data class/projection evidence |
+| Query success = client got results | App can drop/filter | Correlate downstream |
+| No outbound Internet = no exfil | HTTP responses, approved SaaS, caches | Map all output channels |
+| No logs = no events | Retention/sampling/tampering | Evidence coverage assessment |
+| First observed attack = first ever attack | Logs are time-bounded | Earliest possible exposure |
+| Current DB grants = historical grants | Permissions changed | Historical configs/audits |
+| Hotfix tests = prod unaccessed earlier | Does not reflect the past | Historical artifact analysis |
+| SQLi and BOLA are one | Different trust boundaries | Root-cause classification |
+| One object GET = user read whole file | Partial/retries/client consumption | Data-plane event interpretation |
+| Object created = downloaded | No download evidence | Separate output stages |
+| Provider accepted = receiver opened | Delivery states differ | State accurately |
+| Model says "sent" = tool sent | Model is not system-of-record | Tool/provider audits |
+| One OOB callback = RCE | Only confirms outbound request/resolution | Bound conclusions |
 | Token issued = token used to read data | Issuance ≠ action | IAM/data-plane access logs |
-| Token revoked = data access đã xác định | Containment ≠ forensic assessment | Continue timeline review |
-| Browser page load = XSS executed | CSP/sink/browser behavior khác | Runtime/API evidence |
-| HttpOnly cookie = XSS không có impact | Same-origin requests vẫn có thể chạy | Browser capability analysis |
-| Encrypted disk = SQL result encrypted | Query có thể trả plaintext | Data-in-use analysis |
-| View mask luôn bảo vệ | Role có thể bypass | Historical effective rights |
-| Anonymized aggregate luôn vô hại | Có thể suy sensitive stats | Privacy impact review |
-| Hash IDs là anonymous | Re-identification risk | Approved pseudonymization |
-| “Not observed” = “ruled out” | Coverage gaps | Explicit confidence categories |
-| Mọi session cùng IP là một actor | NAT/CDN | Verified principal/session |
-| Gộp retries thành unique records | Overcount | Dedup by stable IDs |
-| Chạy lại exploit trên production | Tạo impact/evidence pollution | Isolated verified test |
-| Dump bảng để đếm người ảnh hưởng | Tạo secondary privacy risk | Metadata/pseudonymized queries |
-| Chỉ xem primary DB logs | Replica/cache/worker khác | Asset-wide collection |
-| Alert từ 2 dashboards = 2 independent sources | Same pipeline | Track provenance |
-| Một `500` = không có commit | Side effects trước error | Transaction/queue evidence |
-| Kết luận RCE khi có SSTI | Engine/capabilities khác | Confirm actual execution |
-| Xem logs raw trong public ticket | Rò PII/tokens | Restricted evidence store |
-| Dùng exact timestamp để nối events | Clock skew/queue delay | Windows + trustworthy IDs |
-| Lấy worst-case thành confirmed | Giải thích sai impact | Potential vs confirmed |
-| Chờ đủ 100% records mới báo legal | Có thể trễ nghĩa vụ | Early escalation with unknowns |
-| Dùng regulatory deadline theo cảm tính | Jurisdictional variation | Legal/privacy determination |
+| Token revoked = data access determined | Containment ≠ forensic assessment | Continue timeline review |
+| Browser page load = XSS executed | CSP/sink/browser behavior varies | Runtime/API evidence |
+| HttpOnly cookie = XSS has zero impact | Same-origin requests still run | Browser capability analysis |
+| Encrypted disk = SQL result encrypted | Queries can return plaintext | Data-in-use analysis |
+| Masked views always protect | Roles may bypass | Historical effective rights |
+| Anonymized aggregates always harmless | Sensitive stats can be inferred | Privacy impact review |
+| Hashed IDs are anonymous | Re-identification risk | Approved pseudonymization |
+| "Not observed" = "ruled out" | Coverage gaps | Explicit confidence categories |
+| All sessions on same IP = one actor | NAT/CDN | Verified principals/sessions |
+| Sum retries into unique records | Overcounting | Dedup by stable IDs |
+| Replay exploits on production | Causes impact/evidence pollution | Isolated verified tests |
+| Dump tables to count affected users | Creates secondary privacy risk | Metadata/pseudonymized queries |
+| Check primary DB logs only | Replicas/caches/workers differ | Asset-wide collection |
+| Alerts on 2 dashboards = 2 independent sources | Same pipeline | Track provenance |
+| A `500` = zero commits | Side effects before error | Transaction/queue evidence |
+| Conclude RCE whenever SSTI exists | Engine/capabilities vary | Confirm actual execution |
+| Inspect raw logs in public tickets | Leaks PII/tokens | Restricted evidence store |
+| Join events by exact timestamps | Clock skew/queue delays | Windows + trustworthy IDs |
+| Treat worst-case as confirmed | Misstates impact | Potential vs. confirmed |
+| Wait for 100% record count to inform legal | Risks missing deadlines | Early escalation with unknowns |
+| Pick regulatory deadlines by gut feel | Jurisdictional variation | Legal/privacy determination |
 
+## 44. Incident Response Checklist: Determine Data Access
 
-## 44. Checklist Incident response: Determine data access
+### A. Incident Activation, Scope, and Evidence Preservation
 
-### A. Kích hoạt sự cố, phạm vi và bảo toàn chứng cứ
+1. Are incident ID, commander, service/data owners, and IR/security contacts set?
+2. Were privacy/legal notified early if sensitive data might be impacted?
+3. Do hypothesized injection vectors have evidence and identified parsers/sinks?
+4. Are vulnerability, observed exploitation, and confirmed data impact separated?
+5. Do active-exploit containments have owners and verification?
+6. Do containment actions have timestamps and change records?
+7. Is the earliest possible vulnerable deployment window established?
+8. Is first observed attempt logged separately from first confirmed impact?
+9. Were UTC/timezones/clock skew and log ingestion delays checked?
+10. Are involved services, workers, regions, and blue-green versions listed?
+11. Are ephemeral logs/memory/process events at immediate risk of loss?
+12. Is evidence preserved intact with integrity digests/sources/collectors?
+13. Are evidence store access controls and chain of custody enforced?
+14. Are retention/legal holds applied per policy?
+15. Avoided replaying exploits on production or reading out-of-scope secrets?
+16. Avoided dumping raw customer data into issue trackers/CI artifacts?
 
-1. Đã có incident ID, commander, service/data owner và IR/security contact?
-2. Privacy/legal được thông báo sớm nếu có khả năng dữ liệu nhạy cảm bị ảnh hưởng?
-3. Injection vector giả định có evidence và parser/sink xác định?
-4. Có phân biệt vulnerability, observed exploitation và confirmed data impact?
-5. Containment active exploit đang diễn ra đã có owner và verification?
-6. Các containment actions có timestamps và change records?
-7. Đã xác định earliest possible vulnerable deployment window?
-8. First observed attempt có được ghi riêng với first confirmed impact?
-9. UTC/timezone/clock skew và log ingestion delays đã được kiểm tra?
-10. Những services, workers, regions, blue-green versions liên quan đã được liệt kê?
-11. Còn ephemeral logs/memory/process events có nguy cơ mất ngay?
-12. Evidence được bảo toàn nguyên bản, có integrity digest/source/collector?
-13. Có kiểm soát truy cập evidence store và chain of custody?
-14. Retention/legal hold được áp theo policy?
-15. Không tự tái hiện exploit trên production hay đọc secrets ngoài scope?
-16. Không xuất raw customer data vào issue tracker/CI artifact?
+### B. Data Access Flows and Effective Privileges
 
-### B. Luồng truy cập dữ liệu và quyền thực tế
+17. Mapped entry point→parser→sink→data source→output?
+18. Inventoried HTTP, batch jobs, queues, stored filters, and exports?
+19. Checked alternate ingress/egress/worker paths?
+20. Are build/driver/ORM/parser versions **at incident time** known?
+21. Were feature flags/configs/middlewares at that time recorded?
+22. Are authenticated principals, tenants, and credential identities verified?
+23. Avoided using client IP or spoofable headers as sole actor identity?
+24. Evaluated DB/service account effective grants and role inheritance?
+25. Reviewed views, stored procedures, security-definer functions, and row-level security?
+26. Inventoried read replicas, search indices, caches, and object storage?
+27. Scoped actual network egress and cloud IAM roles per workload?
+28. Distinguished service principals from human user principals?
+29. Assessed delegation from APIs to workers/providers/tools?
+30. Verified application field/resource/tenant authorization separately from injection?
+31. Does the data classification catalog match the historical schema?
+32. Distinguished public, tenant-private, sensitive, and credential classes?
+33. Recorded affected datasets and owners?
+34. Assessed data encryption/masking/tokenization at data-in-use points?
+35. Examined browser-origin/session capabilities for XSS?
 
-17. Đã vẽ entry point→parser→sink→data source→output?
-18. Có inventory HTTP, batch jobs, queues, stored filters và exports?
-19. Có tìm các alternative ingress/egress/worker paths?
-20. Build/driver/ORM/parser version **tại thời điểm sự cố** đã biết?
-21. Feature flags/config/middlewares lúc đó được ghi?
-22. Authenticated principal, tenant và credential identity đã được xác minh?
-23. Không dùng client IP hoặc spoofable headers làm duy nhất actor identity?
-24. DB/service account effective grants/roles inheritance đã được đánh giá?
-25. Views, stored procedures, security-definer functions, row-level security được xét?
-26. Read replicas, search indices, caches và object storage đã được inventory?
-27. Network egress và cloud IAM role của từng workload có scope thực tế?
-28. Có phân biệt service principal và human user principal?
-29. Có đánh giá delegation từ API tới worker/provider/tool?
-30. Có xác minh application field/resource/tenant authorization riêng với injection?
-31. Data classification catalog có đúng historical schema?
-32. Có phân biệt public, tenant-private, sensitive, credential classes?
-33. Các affected datasets và owners đã được ghi?
-34. Data encryption/masking/tokenization được đánh giá tại điểm data-in-use?
-35. Có xem browser-origin/session capabilities với XSS?
+### C. Query Execution and Results
 
-### C. Thực thi truy vấn và kết quả
+36. Is there evidence requests actually reached the interpreter?
+37. Separated attempted vs. executed queries?
+38. Checked DB query logs/audit coverage per version/replica?
+39. Correlated SQL query text/AST, parameters, views, and predicates?
+40. Inspected actual NoSQL filters/pipelines or search DSLs sent?
+41. Checked stored routine/dynamic query behaviors?
+42. Used rows scanned/affected/matched/returned with accurate semantics?
+43. Verified how many rows the app/driver materialized if evidence exists?
+44. Avoided using HTTP status/response bytes as proof of PII returned?
+45. Reviewed GraphQL operation/resolver/field-level outputs?
+46. Separated cache hits from fresh DB queries?
+47. Checked for query/result side effects despite HTTP 500?
+48. Checked transaction commits/rollbacks and queued external actions?
+49. Checked filesystem, object/API access when vectors are command/SSTI/XXE?
+50. For prompt injection, checked actual tool calls/denials rather than model self-reports?
+51. Linked stored/async second-order consumers back to initial events?
+52. For browser XSS, separated page load, script execution, and API access?
+53. Checked abnormal session token/credential usage?
+54. Tracked writes/deletes/role changes alongside reads?
 
-36. Có bằng chứng request thực đi tới interpreter?
-37. Query attempted vs executed được phân biệt?
-38. DB query logs/audit coverage đã được kiểm tra theo version/replica?
-39. Có đối chiếu SQL query text/AST, parameters, views và predicates?
-40. Có xem NoSQL filter/pipeline hoặc search DSL thực được gửi?
-41. Có kiểm stored routine/dynamic query behavior?
-42. Rows scanned/affected/matched/returned được dùng đúng semantics?
-43. Có xác minh app/driver materialized bao nhiêu rows nếu có evidence?
-44. HTTP status/response bytes không được dùng như proof của PII returned?
-45. GraphQL operation/resolver/field-level output được xem xét?
-46. Có tách cache hit với DB query mới?
-47. Query/result side effects có thể có dù HTTP trả 500?
-48. Có kiểm transaction commit/rollback và queued external actions?
-49. Có kiểm filesystem, object/API access khi vector là command/SSTI/XXE?
-50. Prompt injection có actual tool calls/denials thay vì model self-report?
-51. Stored/async second-order consumers có được nối tới initial event?
-52. Browser XSS evidence phân biệt page load, script execution, API access?
-53. Có kiểm session tokens/credential use bất thường?
-54. Có theo dõi writes/deletes/role changes song song reads?
+### D. Outputs and Identifying Recipients
 
-### D. Output và xác định người nhận
+55. Mapped API responses, exports, object storage, CDNs, and third-party channels?
+56. Interpreted gateway/CDN bytes by layer/compression/partial responses?
+57. Separated object created, link issued, GET event, and download?
+58. Verified recipient principals/tenants and resource ownership?
+59. Properly categorized email/webhook accepted/delivered/opened?
+60. Avoided treating network flows alone as exfiltrated data?
+61. Considered approved SaaS destinations with wrong accounts/buckets/recipients?
+62. Checked ingress HTTP responses as a data exit channel?
+63. Verified output schema/field projections and actual sensitive classes?
+64. Checked whether cached data or report artifacts were downloadable via public links?
+65. Avoided double-counting the same records/customers across retries/exports?
+66. Have deduplication/pseudonymization methods for unique subject counts?
+67. Distinguished counts of records/subjects/fields/bytes?
+68. Reported uncertainty when output bodies or object read logs are absent?
 
-55. Có map API response, export, object storage, CDN và third-party channels?
-56. Gateway/CDN bytes được hiểu theo layer/compression/partial responses?
-57. Object created, link issued, GET event và download được tách?
-58. Recipient principal/tenant và resource ownership được xác minh?
-59. Email/webhook accepted/delivered/opened được phân loại đúng?
-60. Network flow không tự bị coi là dữ liệu đã exfiltrate?
-61. Approved SaaS destination nhưng sai account/bucket/recipient có được xét?
-62. Có kiểm HTTP response trên ingress như một data exit channel?
-63. Output schema/field projection và actual sensitive classes đã được xác minh?
-64. Có xác minh cached data hoặc report artifact có thể tải qua public link không?
-65. Không đếm cùng một record/customer nhiều lần vì retries/exports?
-66. Unique subject counts có phương pháp dedup/pseudonymization?
-67. Có phân biệt số records/subjects/fields/bytes?
-68. Có báo uncertainty nếu output bodies hoặc object read logs không có?
+### E. Evidence Quality, Uncertainty, and Triage
 
-### E. Evidence quality, uncertainty và triage
+69. Does every conclusion cite evidence IDs/sources/time spans?
+70. Documented sampling/retention/ingestion gaps?
+71. Assessed whether the actor could alter/delete evidence sources?
+72. Distinguished independent corroboration from dashboards sharing one source?
+73. Correlated via trusted request/query/job IDs rather than timestamps alone?
+74. Handled session/query ID reuse and namespaces/regions?
+75. Separated earliest possible exposure from first observed events?
+76. Backed minimum confirmed exposure with direct evidence?
+77. Backed maximum plausible scope with assumptions and privileges?
+78. Avoided presenting "not observed" as "ruled out"?
+79. Kept confidence and impact severity as two separate axes?
+80. Clearly stated unexcludable hypotheses/data gaps?
+81. Avoided inventing statistical confidence percentages?
+82. Evaluated log tampering, missing replicas, and cloud data-plane logging?
+83. Do record counts have provenance and counting semantics?
+84. Do unknowns have owners and next actions?
+85. Does the case report keep history/versions after evidence updates?
 
-69. Mỗi kết luận có evidence ID/nguồn/time span?
-70. Có ghi sampling/retention/ingestion gaps?
-71. Actor có thể sửa/xóa evidence source không?
-72. Có phân biệt independent corroboration với dashboards cùng nguồn?
-73. Correlation có dùng trusted request/query/job IDs thay vì chỉ timestamp?
-74. Session/query ID reuse và namespace/region đã được xử lý?
-75. Earliest possible exposure có được phân biệt first observed event?
-76. Minimum confirmed exposure có evidence trực tiếp?
-77. Maximum plausible scope có assumptions và quyền làm cơ sở?
-78. “Not observed” không bị trình bày là “ruled out”?
-79. Confidence và impact severity được giữ là hai trục riêng?
-80. Có giả thuyết/data gap không thể loại trừ được nêu rõ?
-81. Không bịa statistical confidence percentages?
-82. Có đánh giá log tampering, missing replica, cloud data-plane logging?
-83. Những record counts có provenance và counting semantics?
-84. Những unknowns có owner và next action?
-85. Case report có history/version sau evidence updates?
+### F. Remediation, Notifications, and Incident Closure
 
-### F. Remediation, thông báo và đóng sự cố
+86. Root cause injection fixed at the right parser/sink?
+87. Regression-tested SQL parameterization/typed builders/allowlists?
+88. Tested OS argv, XML parsers, HTML encoding, and tool policies per vector?
+89. Narrowed DB/cloud/service credentials and permissions where needed?
+90. Treated WAF/network egress as defense in depth, not fix replacements?
+91. Rolled out fixed artifacts across APIs/workers/replicas/regions?
+92. Historical investigation not "closed" merely because a patch deployed?
+93. Data access scope presented as confirmed/potential/unknown?
+94. Privacy/legal reviewed notification obligations per jurisdiction/contracts?
+95. Communicated promptly despite remaining uncertainty where policy mandates?
+96. Incident severity based on impact/exposure, not just CVSS/finding type?
+97. Evidence kept out of public reports and issue trackers?
+98. Post-containment access logs, monitoring, and alerting audited?
+99. Proposed improvements for audit/result correlation next time?
+100. Closure includes approved assessment, residual risk, and follow-up owners?
 
-86. Root cause injection được sửa ở đúng parser/sink?
-87. SQL parameterization/typed builders/allowlists được regression test?
-88. OS argv, XML parser, HTML encoding, tool policies được kiểm đúng vector?
-89. DB/cloud/service credentials và permissions được thu hẹp khi cần?
-90. WAF/network egress được coi defense in depth, không thay fix?
-91. Fixed artifact đã rollout ở cả API/worker/replica/region?
-92. Historical investigation không bị “đóng” chỉ vì patch deploy?
-93. Data access scope được trình bày confirmed/potential/unknown?
-94. Privacy/legal review nghĩa vụ thông báo theo jurisdiction/contract được thực hiện?
-95. Có trao đổi kịp thời dù còn uncertainty khi chính sách yêu cầu?
-96. Incident severity dựa impact/exposure, không chỉ CVSS/finding type?
-97. Evidence không bị lan truyền qua public reports hay issue tracker?
-98. Có hậu kiểm access logs, monitoring và alerting sau containment?
-99. Có đề xuất cải thiện audit/result correlation cho lần sau?
-100. Closure có approved assessment, residual risk và follow-up owners?
+**Checklists are not conclusion generators.** Checking off "reviewed DB logs" does not mean DB logs proved returned rows. For each key conclusion, attach **evidence, semantics, timezone, coverage, and limitations**.
 
-**Checklist không phải máy tạo kết luận.** Một dòng được đánh dấu “đã xem DB logs” không có nghĩa DB logs chứng minh rows returned. Với mỗi kết luận quan trọng, gắn **evidence, semantics, timezone, coverage và giới hạn**.
+## 45. Self-Assessment Questions
 
-## 45. Câu hỏi tự đánh giá
+1. Why can't "Determine data access" be solved with a list of DB tables?
+2. Distinguish reachable, permitted, attempted, executed, materialized, disclosed, and exfiltrated.
+3. What does a database account holding `SELECT` on an entire schema prove?
+4. Why is "query succeeded" insufficient to say the client received data?
+5. How do rows scanned differ from rows returned?
+6. Can `COUNT(*)` create privacy impact even though it returns one number?
+7. Why are HTTP 200/500 not infallible access oracles?
+8. Why does zero outbound Internet traffic not prove zero data leakage?
+9. Can CORS and egress firewalls replace authorization?
+10. Which containment actions can destroy volatile evidence?
+11. When must containment precede forensic preservation?
+12. Which fields does an incident evidence manifest require?
+13. What does a SHA-256 digest prove and not prove?
+14. Why can copying raw logs into public tickets cause a secondary incident?
+15. How does earliest possible exposure differ from first observed attack?
+16. Which clock/timezone/sampling issues distort timelines?
+17. Why not use client IP as a verified actor ID?
+18. How do request IDs, trace IDs, DB query IDs, and job IDs link together?
+19. Why do pooling/retries complicate correlation?
+20. Why might DB audits log statements without logging result rows?
+21. How do query fingerprints help, and what are their limits?
+22. How can read replicas leave primary DB audits missing evidence?
+23. How do high-privilege stored procedures alter data access scope?
+24. Where do historical DB grants differ from current grants?
+25. Which two layers are row-level security and application tenant predicates?
+26. Why can a single GraphQL endpoint harbor many data access paths?
+27. How can a raw MongoDB filter alter query scope?
+28. Can a search index hold data differing from the primary DB?
+29. How can OS command injection read data without touching SQL?
+30. Does SSTI always equal RCE and full data access?
+31. What does an XXE outbound callback prove and not prove?
+32. Why not read real credentials to "test SSRF" on production?
+33. How can browser stored XSS extract data even when cookies are `HttpOnly`?
+34. Is a support user's page view enough to confirm an XSS script executed?
+35. Can empty CSP reports rule out XSS across all browsers?
+36. Is a model saying "notification sent" sufficient evidence of tool execution?
+37. How do agent tool proposed vs. allowed vs. executed vs. delivered differ?
+38. When a tool calls an approved SaaS endpoint, which unauthorized disclosures can still happen?
+39. Why does object created differ from object downloaded?
+40. Is signed URL issuance enough to conclude a file was downloaded?
+41. How does HTTP `206 Partial Content` affect byte calculations?
+42. How does provider email accepted differ from delivered/opened?
+43. Why can object storage control-plane logs miss data-plane reads?
+44. How must second-order injection be traced from source records to workers?
+45. How do you avoid double-counting retries or multi-exported records?
+46. Is a 2.4 MB HTTP response automatically 2.4 MB of leaked PII?
+47. How does data classification help distinguish fields/subjects?
+48. How does maximum plausible exposure differ from minimum confirmed exposure?
+49. Why does "not observed" not equal "ruled out"?
+50. Without sufficient evidence, should you invent a confidence percentage?
+51. Why does encrypted-at-rest not ensure query results stay encrypted?
+52. How can a masked view be bypassed under another DB role?
+53. When do aggregates carry privacy implications?
+54. When sensitive data may have leaked, why must privacy/legal join before every row is counted?
+55. How should a status update present confirmed/potential/unknown?
+56. Does a high technical-severity vulnerability automatically prove production exploitation?
+57. Why should data-access forensics use timestamped read-only snapshots?
+58. What is the weakness of a current snapshot when investigating last week's queries?
+59. What if an attacker could alter logs or disable auditing?
+60. Difference between compromised token capability and actual token use?
+61. When should credentials rotate before knowing full data impact?
+62. How can a successful `UPDATE` cause integrity impact without reading data outward?
+63. What to do when crawler/WAF blocks mean zero backend traces exist?
+64. Why does a deployed hotfix not automatically close the historical data-access investigation?
+65. Why must a report of 100 users state how subject IDs were deduplicated?
+66. In a multi-tenant SQLi case, what evidence is needed to state "cross-tenant data disclosed"?
+67. In a stored XSS case, what evidence identifies affected sessions and APIs?
+68. In an XML/XXE worker case, how do network flow events and object storage GETs differ?
+69. In a prompt injection case, where is the trusted system-of-record?
+70. With what artifacts and open questions should a 12-step runbook close?
 
-1. Vì sao “Determine data access” không thể giải quyết bằng một danh sách DB tables?
-2. Phân biệt reachable, permitted, attempted, executed, materialized, disclosed và exfiltrated.
-3. Database account có quyền `SELECT` toàn bộ schema chứng minh điều gì?
-4. Tại sao “đã query thành công” chưa đủ nói client nhận dữ liệu?
-5. Rows scanned và rows returned khác nhau thế nào?
-6. `COUNT(*)` có thể tạo privacy impact dù chỉ trả một số không?
-7. Tại sao HTTP 200/500 không phải access oracle đáng tin tuyệt đối?
-8. Tại sao không có outbound Internet traffic không chứng minh không lộ dữ liệu?
-9. CORS và egress firewall có thay authorization được không?
-10. Những hành động containment nào có thể phá volatile evidence?
-11. Khi nào cần ưu tiên containment trước forensic preservation?
-12. Một incident evidence manifest cần những fields nào?
-13. SHA-256 digest chứng minh được gì và không chứng minh gì?
-14. Tại sao việc copy raw logs vào public ticket có thể tạo secondary incident?
-15. Earliest possible exposure khác first observed attack thế nào?
-16. Những clock/timezone/sampling issues nào làm sai timeline?
-17. Vì sao không dùng client IP như verified actor ID?
-18. Request IDs, trace IDs, DB query IDs và job IDs liên kết ra sao?
-19. Pooling/retries làm correlation trở nên khó vì sao?
-20. DB audit có thể ghi statement nhưng không ghi result rows vì sao?
-21. Query fingerprint có thể giúp gì và có giới hạn gì?
-22. Read replica có thể làm primary DB audit thiếu chứng cứ ra sao?
-23. Stored procedure với quyền cao làm thay data access scope như thế nào?
-24. Historical DB grants khác current grants ở đâu?
-25. Row-level security và application tenant predicate là hai lớp nào?
-26. Vì sao một GraphQL endpoint có thể chứa nhiều data access paths?
-27. Một raw MongoDB filter có thể làm query scope thay đổi ra sao?
-28. Một search index có thể chứa dữ liệu khác primary DB không?
-29. OS command injection có thể đọc dữ liệu không qua SQL thế nào?
-30. SSTI có luôn tương đương RCE và full data access không?
-31. Một XXE outbound callback chứng minh điều gì và không chứng minh gì?
-32. Vì sao không đọc credentials thật để “test SSRF” trên production?
-33. Browser stored XSS có thể lấy data dù cookies là `HttpOnly` thế nào?
-34. Page view của một support user có đủ khẳng định script XSS đã thực thi không?
-35. CSP reports rỗng có loại trừ XSS trên mọi browser được không?
-36. Một model nói “đã gửi thông báo” có đủ evidence tool execution không?
-37. Agent tool proposed vs allowed vs executed vs delivered khác nhau thế nào?
-38. Khi tool gọi approved SaaS endpoint, những kiểu unauthorized disclosure nào vẫn có thể xảy ra?
-39. Vì sao object created khác object downloaded?
-40. Signed URL issued có đủ kết luận file được tải không?
-41. HTTP `206 Partial Content` ảnh hưởng cách tính bytes ra sao?
-42. Provider email accepted khác delivered/opened thế nào?
-43. Object storage control-plane logs có thể bỏ sót data-plane reads vì sao?
-44. Second-order injection cần theo từ source record tới worker như thế nào?
-45. Làm sao tránh đếm trùng retries hoặc record xuất nhiều lần?
-46. Một 2.4 MB HTTP response có tự là 2.4 MB PII bị lộ không?
-47. Data classification giúp phân biệt fields/subjects thế nào?
-48. Maximum plausible exposure khác minimum confirmed exposure ra sao?
-49. Vì sao “not observed” không đồng nghĩa “ruled out”?
-50. Khi không đủ evidence, có nên tự đặt confidence percentage không?
-51. Tại sao encrypted-at-rest không đảm bảo query result vẫn encrypted?
-52. Một masked view có thể bị bypass dưới DB role khác thế nào?
-53. Khi nào một aggregate có privacy implications?
-54. Nếu có thể bị rò dữ liệu nhạy cảm, vì sao privacy/legal cần tham gia trước khi đếm xong mọi rows?
-55. Một thông báo status nên trình bày confirmed/potential/unknown ra sao?
-56. Một vulnerability technical severity cao có tự chứng minh exploitation production không?
-57. Vì sao data access forensic nên dùng read-only snapshot có timestamp?
-58. Điểm yếu nào của snapshot hiện tại khi điều tra query ở tuần trước?
-59. Làm gì nếu attacker có thể sửa log hoặc tắt auditing?
-60. Sự khác biệt giữa compromised token capability và actual token use?
-61. Khi nào nên rotate credentials trước khi biết hết data impact?
-62. Hành động `UPDATE` thành công có thể gây integrity impact dù không đọc data ra ngoài thế nào?
-63. Làm gì khi crawler/WAF blocks khiến không có backend trace?
-64. Vì sao hotfix đã deploy không tự đóng phần điều tra historical data access?
-65. Tại sao một report 100 users cần ghi cách deduplicate subject IDs?
-66. Trong case SQLi đa tenant, cần những evidence nào để nói “cross-tenant data disclosed”?
-67. Trong case stored XSS, cần những evidence nào để xác định sessions và APIs bị ảnh hưởng?
-68. Trong case XML/XXE worker, network flow event và object storage GET khác nhau ra sao?
-69. Trong case prompt injection, đâu là trusted system-of-record?
-70. Một runbook 12 bước nên đóng lại với những artifacts và open questions nào?
+## 46. Summary
 
-## 46. Tổng kết
+**Determine data access** in incident response is an **evidence-based reconstruction method**, not guessing from the severity of a vulnerability's name. In injection incidents, untrusted data can enter SQL/NoSQL, OS commands, LDAP/XPath, templates, HTML/browsers, XML, or tool workflows; yet **access capability**, **executed operations**, **materialized data**, **data sent to unauthorized principals**, and **external exfiltration** are distinct concepts.
 
-**Determine data access** trong incident response là một phương pháp **tái dựng dựa trên chứng cứ**, không phải phỏng đoán theo mức nghiêm trọng của tên lỗ hổng. Trong sự cố injection, dữ liệu không tin cậy có thể đi vào SQL/NoSQL, OS command, LDAP/XPath, template, HTML/browser, XML hoặc tool workflow; nhưng **khả năng truy cập**, **thao tác đã thực thi**, **dữ liệu được materialize**, **dữ liệu gửi tới principal ngoài quyền** và **external exfiltration** là những khái niệm khác nhau.
+Trustworthy investigations establish **historical vulnerable windows**, **effective permissions at incident time**, **data inventories and classifications**, **request/identity/query/job correlations**, and **output recipients** across HTTP/APIs, DBs/replicas, caches, search indices, object storage, queue workers, emails/webhooks, browsers, and cloud tools. Keep original evidence, UTC timelines, chain of custody, privacy minimization, and explicit **missing data/sampling**. Never treat HTTP 200, one successful query, one outbound connection, or one model reply as self-sufficient proof of exfiltration.
 
-Điều tra đáng tin cần xác định **historical vulnerable window**, **effective permissions tại thời điểm xảy ra**, **data inventory và classification**, **request/identity/query/job correlations** và **output recipients** trên toàn bộ HTTP/API, DB/replica, cache, search index, object storage, queue worker, email/webhook, browser và cloud tools. Giữ evidence nguyên bản, UTC timeline, chain of custody, privacy minimization và **dữ liệu thiếu/sampling** rõ ràng. Không sử dụng HTTP 200, một query thành công, một outbound connection hay một model response như bằng chứng tự đủ để kết luận đã exfiltrate.
+Conclusions should carry at least two tiers: **minimum confirmed exposure** backed by concrete evidence and **maximum plausible scope** grounded in rights/paths/data with assumptions. Unknowns must be presented as **unknowns or not observed within specified coverage**, never forced into "did not happen." When sensitive data is at risk, engage **IR, privacy, legal, and service/data owners** early to evaluate obligations and containment without waiting for perfect forensics; never apply one notification deadline across all jurisdictions.
 
-Kết luận nên có ít nhất hai lớp: **minimum confirmed exposure** với evidence cụ thể và **maximum plausible scope** dựa trên rights/path/data có giả định. Những điều chưa biết phải được trình bày thành **unknowns hoặc not observed within specified coverage**, không ép thành “không xảy ra”. Khi có nguy cơ dữ liệu nhạy cảm, phối hợp **IR, privacy, legal, service/data owners** sớm để đánh giá nghĩa vụ và containment mà không chờ forensic hoàn hảo; không tự áp một notification deadline chung cho mọi pháp vực.
+Alongside investigating, fix injection roots at the exact parser boundaries: **prepared statements, typed NoSQL filters, safe argv, XPath variable binding, context-aware output encoding, XML parser controls, and tool authorization**, paired with tenant/resource authorization, least privilege, network isolation, and monitoring. Hotfixes reduce current risk, **without replacing historical data-impact determination**. Every confirmed finding should become a security regression test, and every major evidence gap should drive audit/correlation/retention improvements.
 
-Song song với điều tra, sửa gốc injection tại đúng parser boundary: **prepared statements, typed NoSQL filters, safe argv, XPath variable binding, context-aware output encoding, XML parser controls, tool authorization**, cùng tenant/resource authorization, least privilege, network isolation và monitoring. Hotfix làm giảm rủi ro hiện tại, **không thay việc xác định historical data impact**. Mỗi confirmed finding nên được chuyển thành security regression test và mỗi evidence gap quan trọng nên tạo kế hoạch cải thiện audit/correlation/retention.
-
-**Câu hỏi cuối cùng:** “Với từng lớp dữ liệu và từng principal có liên quan, chúng ta biết **actor có thể làm gì, đã thật sự làm gì, những dữ liệu nào đã đi qua những ranh giới nào, người nhận là ai, và phần nào vẫn chưa đủ chứng cứ để kết luận** — tất cả có thể truy về evidence và assumptions được kiểm tra hay không?”
-
+**Final question:** "For each data class and each involved principal, do we know **what the actor could do, what they actually did, which data crossed which boundaries, who the recipients were, and what still lacks sufficient evidence to conclude**—all traceable to verified evidence and assumptions?"

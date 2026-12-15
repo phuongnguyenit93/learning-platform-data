@@ -1,70 +1,70 @@
 # Field-level authorization
 
-## 1. Quyền trên đối tượng chưa đủ để bảo vệ từng trường
+## 1. Object-level permissions are not enough to protect individual fields
 
-**Field-level authorization** là kiểm soát quyền theo từng trường hoặc thuộc tính của dữ liệu. Một chủ thể có thể được truy cập một hồ sơ nhưng chỉ được đọc một phần nội dung, xem một trường ở dạng che, hoặc sửa một tập trường xác định.
+**Field-level authorization** is controlling permissions on individual fields or attributes of data. A subject may be allowed to access a record yet permitted only to read part of its content, see a field masked, or edit a defined subset of fields.
 
-Ví dụ, giảng viên được xem hồ sơ đăng ký học của lớp đang phụ trách, nhưng chỉ thấy số điện thoại đã che. Học viên được sửa số điện thoại của mình, nhưng không được sửa điểm cuối kỳ. Quyền đọc hồ sơ không tự kéo theo quyền đọc đầy đủ mọi trường; quyền đọc một trường cũng không tự kéo theo quyền sửa trường đó.
+For example, an instructor can view enrollment records of their assigned class yet see only a masked phone number. A learner can edit their own phone number yet cannot edit their final exam score. Permission to read a record does not imply full read access to every field; permission to read a field also does not imply permission to edit it.
 
-Trong chương **Yêu cầu authorization**, mục tiêu là biến các điều kiện như vậy thành đặc tả đo được: trường nào, thao tác nào, ai được thực hiện, trong bối cảnh nào, tại đâu thực thi và kiểm chứng bằng bằng chứng gì.
+In the **Authorization requirements** chapter, the goal is turning such conditions into measurable specifications: which fields, which operations, who may perform them, in which context, where enforcement occurs, and what evidence verifies compliance.
 
-Phân biệt các cơ chế liên quan:
+Distinguish related mechanisms:
 
-| Cơ chế | Câu hỏi được giải quyết | Giới hạn cần nhớ |
+| Mechanism | Question addressed | Limitation to remember |
 | --- | --- | --- |
-| Quyền theo đối tượng hoặc hàng | Chủ thể có được truy cập hồ sơ này không? | Không tự quyết định quyền trên từng trường |
-| Quyền theo trường | Chủ thể được đọc, che, sửa hoặc sử dụng thuộc tính nào? | Vẫn phải kết hợp quyền trên đối tượng |
-| Ẩn thành phần giao diện | Người dùng nhìn thấy ô nào trên màn hình? | Không bảo vệ dữ liệu đã nằm trong response hoặc DOM |
-| Mã hóa dữ liệu | Dữ liệu có được bảo vệ trên đường truyền hoặc khi lưu không? | Dịch vụ có thể giải mã rồi vẫn trả sai người |
-| Masking — che dữ liệu | Phiên bản nào của giá trị được hiển thị? | Là một cách thực hiện quyết định, không thay thế chính sách cấp quyền |
+| Object- or row-level permission | May the subject access this record? | Does not decide per-field permissions |
+| Field-level permission | Which attributes may the subject read, mask, edit, or use? | Still must combine with object-level permissions |
+| Hiding UI elements | Which inputs does the user see on screen? | Does not protect data already inside responses or the DOM |
+| Data encryption | Is data protected in transit or at rest? | Services can decrypt and still return to the wrong person |
+| Masking | Which version of the value is displayed? | A way to carry out a decision, not a replacement for permission policies |
 
-Một API trả số điện thoại nguyên vẹn rồi dùng JavaScript thay bằng dấu sao chưa thực hiện bảo vệ theo trường tại ranh giới API. Bí mật đã đến trình duyệt trước bước che.
+An API returning a full phone number and using JavaScript to swap it with asterisks has not enforced field protection at the API boundary. The secret already reached the browser before masking.
 
-## 2. Xác định tài sản, đường truy cập và mô hình đe dọa
+## 2. Identifying assets, access paths, and threat model
 
-Xét nền tảng học tập phục vụ nhiều tenant. Một hồ sơ đăng ký học gắn với học viên, học phần và đơn vị đào tạo. Dữ liệu được dùng qua API chi tiết, danh sách, báo cáo và tác vụ hỗ trợ.
+Consider a multi-tenant learning platform. An enrollment record links a learner, a course, and a training unit. Data is accessed through detail APIs, lists, reports, and support tasks.
 
-Các nhóm chủ thể trong ví dụ:
+Subject groups in the example:
 
-- Học viên đang hoạt động, truy cập đúng hồ sơ của mình.
-- Giảng viên còn được phân công phụ trách học phần.
-- Nhân viên hỗ trợ có hồ sơ hỗ trợ được giao, đúng mục đích và còn hiệu lực.
-- Dịch vụ nghiệp vụ thực hiện một tác vụ đã được cấp phạm vi.
+- Active learners accessing their own records.
+- Instructors currently assigned to oversee the course.
+- Support staff holding an assigned, purposeful, currently valid support ticket.
+- Business services executing a scoped task.
 
-Quản trị hạ tầng hoặc quản trị thành viên không mặc nhiên được đọc mọi dữ liệu học tập. Nếu cần quyền đặc biệt, phải đặc tả riêng thay vì coi nhãn “admin” là lý do bỏ qua tất cả kiểm tra.
+Infrastructure admins or membership admins do not automatically get to read all learning data. If special permissions are needed, specify them separately rather than treating the “admin” label as grounds to bypass all checks.
 
-### 2.1. Danh mục trường và quyền mẫu
+### 2.1. Sample field and permission catalog
 
-| Trường logic | Đọc | Ghi | Điều kiện đáng chú ý |
+| Logical field | Read | Write | Notable conditions |
 | --- | --- | --- | --- |
-| displayName | Học viên, giảng viên phụ trách, hỗ trợ đúng phạm vi | Học viên qua luồng cập nhật thông tin | Không dùng tên hiển thị làm định danh quyền |
-| contact.phone | Học viên thấy đầy đủ; giảng viên thấy bản che; hỗ trợ chỉ thấy đầy đủ khi được cấp | Học viên qua lệnh đổi liên hệ | Quyền xem che khác quyền xem đầy đủ |
-| contact.email | Học viên và hỗ trợ được cấp phạm vi phù hợp | Qua luồng đổi email có xác minh riêng | Không mở quyền sửa trực tiếp chỉ vì đọc được |
-| learning.progress | Học viên và giảng viên phụ trách | Chỉ dịch vụ tính tiến độ | Không nhận giá trị tự khai để thay kết quả hệ thống |
-| assessment.finalScore | Giảng viên phụ trách; học viên chỉ khi đã công bố | Giảng viên đủ điều kiện khi còn ở trạng thái cho phép sửa | Không cho chủ thể tự sửa điểm của chính mình |
-| internalNote | Cán bộ được cấp quyền nghiệp vụ cụ thể | Cán bộ được phép theo học phần và trạng thái | Không đưa vào response học viên |
-| tenantId, learnerId, courseId | Theo hợp đồng định danh của API | Do máy chủ hoặc lệnh chuyển có quyền riêng quản lý | Không sửa bằng một PATCH hồ sơ thông thường |
+| `displayName` | Learner, assigned instructor, scoped support | Learner via profile update flow | Do not use display name as a permission identifier |
+| `contact.phone` | Learner sees full; instructor sees masked; support sees full only when granted | Learner via contact change command | Masked read permission differs from full read permission |
+| `contact.email` | Learner and suitably scoped support | Via separate verified email change flow | Do not open direct edit just because readable |
+| `learning.progress` | Learner and assigned instructor | Progress calculation service only | Never accept self-declared values to replace system results |
+| `assessment.finalScore` | Assigned instructor; learner only after publication | Eligible instructor while still in editable state | Never let subject edit their own score |
+| `internalNote` | Staff with specific business permission | Permitted staff per course and state | Exclude from learner responses |
+| `tenantId`, `learnerId`, `courseId` | Per API identifier contract | Managed by server or dedicated transfer commands | Never editable via ordinary profile PATCH |
 
-Đây là chính sách minh họa. Mỗi hệ thống phải xác nhận lại các chủ thể, luồng nghiệp vụ và mức nhạy cảm. Tên trường logic không bắt buộc trùng cột cơ sở dữ liệu; một trường API có thể tổng hợp từ nhiều nguồn.
+This is an illustrative policy. Each system must confirm its own subjects, business flows, and sensitivity levels. Logical field names need not match database columns; one API field may aggregate multiple sources.
 
-### 2.2. Các rủi ro cần liên kết
+### 2.2. Risks to link
 
-| Mã | Tình huống | Tác động | Nhóm yêu cầu |
+| ID | Scenario | Impact | Requirement group |
 | --- | --- | --- | --- |
-| R-FL-01 | API trả cả entity rồi giao diện tự ẩn trường | Lộ dữ liệu riêng tư | Chiếu trường tại máy chủ |
-| R-FL-02 | Client thêm trường ngoài giao diện vào request | Sửa điểm, đổi chủ sở hữu hoặc tenant | Danh sách trường ghi được phép |
-| R-FL-03 | Đổi tên, alias, đường dẫn lồng nhau hoặc endpoint | Đi vòng qua bộ lọc trường | Hợp đồng tên trường và mọi điểm thực thi |
-| R-FL-04 | Lọc, sắp xếp hoặc tổng hợp theo trường bị giấu | Suy ra giá trị nhạy cảm | Quyền sử dụng trường trong truy vấn |
-| R-FL-05 | Cache dùng chung một response cho nhiều người | Trả view có quyền rộng cho người quyền hẹp | Phạm vi cache và thu hồi |
-| R-FL-06 | Export, job nền hoặc log lấy dữ liệu đầy đủ | Rò rỉ ngoài API chính | Phạm vi theo trường xuyên suốt luồng dữ liệu |
-| R-FL-07 | Trạng thái hoặc quyền đổi giữa kiểm tra và ghi | Ghi vào trường đã hết quyền | Kiểm tra phiên bản và giao dịch |
-| R-FL-08 | Thêm một trường mới mà serializer tự xuất | Mở quyền ngoài ý muốn | Mặc định không công bố trường mới |
+| R-FL-01 | API returns full entity and UI hides fields | Privacy leak | Server-side field projection |
+| R-FL-02 | Client adds non-UI fields to requests | Alters scores, owner, or tenant | Writable field allowlist |
+| R-FL-03 | Renaming, aliases, nested paths, or alternate endpoints | Bypasses field filters | Canonical field contract and all enforcement points |
+| R-FL-04 | Filtering, sorting, or aggregating by hidden fields | Infers sensitive values | Permission to use fields in queries |
+| R-FL-05 | Shared cache serves one response across users | Serves broad view to narrow-right caller | Cache scoping and revocation |
+| R-FL-06 | Exports, background jobs, or logs capture full data | Leaks outside main API | Field scope across the entire data pipeline |
+| R-FL-07 | State or permissions change between check and write | Writes to a field no longer permitted | Version checks and transactions |
+| R-FL-08 | New field added and serializer auto-exposes it | Unintended permission expansion | Default non-disclosure for new fields |
 
-Danh mục đường truy cập phải bao gồm cả REST, GraphQL nếu có, thông điệp, file, thông báo, trang quản trị và công cụ hỗ trợ. Chỉ kiểm tra màn hình chính không bao phủ mô hình đe dọa.
+Access path inventories must cover REST, GraphQL if present, messages, files, notifications, admin pages, and support tools. Checking only primary screens misses the threat model.
 
-## 3. Viết hợp đồng quyền theo thao tác, trường và ngữ cảnh
+## 3. Writing permission contracts by operation, field, and context
 
-Có thể biểu diễn quyết định theo trường như sau:
+Per-field decisions can be represented as:
 
 ~~~text
 fieldDecision = evaluate(
@@ -78,34 +78,34 @@ fieldDecision = evaluate(
 )
 ~~~
 
-Quyền theo đối tượng là điều kiện nền. Sau đó mới xét từng trường trong phạm vi được truy cập. Chủ thể không có quyền với hồ sơ không được nhận một phần dữ liệu chỉ vì có quyền đọc cùng tên trường trên hồ sơ khác.
+Object-level permission is the baseline condition. Only then evaluate individual fields within accessed scope. A subject lacking permission on a record must not receive partial data just because they hold read access to that field name on another record.
 
-### 3.1. Tách các khả năng sử dụng trường
+### 3.1. Separating field usage capabilities
 
-| Khả năng | Ví dụ | Vì sao cần phân biệt |
+| Capability | Example | Why distinguish |
 | --- | --- | --- |
-| Đọc đầy đủ | Xem số điện thoại của mình | Cho phép nhận giá trị nguyên vẹn |
-| Đọc bản che | Giảng viên thấy bốn số cuối | Chỉ cho nhận một biểu diễn giới hạn |
-| Ghi | Đổi số điện thoại | Tạo tác động khác với đọc |
-| Xóa giá trị | Đặt trường về null | Có thể làm mất dữ liệu hoặc vô hiệu kiểm soát |
-| Dùng để lọc | Tìm hồ sơ theo số điện thoại | Có thể kiểm tra một giá trị có tồn tại hay không |
-| Dùng để sắp xếp | Xếp theo điểm chưa công bố | Có thể làm lộ thứ tự dù không trả điểm |
-| Tổng hợp | Tính thống kê trên điểm | Phạm vi và nguy cơ suy luận khác đọc chi tiết |
-| Export | Đưa trường vào file tải về | Dữ liệu có thể tồn tại lâu và được chia sẻ tiếp |
+| Full read | View own phone number | Allows receiving exact unmasked value |
+| Masked read | Instructor sees last four digits | Allows receiving only a bounded representation |
+| Write | Change phone number | Creates impact distinct from reading |
+| Clear value | Set field to null | Can lose data or disable controls |
+| Use in filters | Search records by phone number | Can probe whether a value exists |
+| Use in sorting | Sort by unpublished scores | Can expose ordering even without returning scores |
+| Aggregate | Compute statistics on scores | Different scope and inference risks than detail reads |
+| Export | Include field in downloadable file | Data can persist long-term and be reshared |
 
-Không nhất thiết phải xây dựng một quyền rời cho mọi ô trong bảng nếu sản phẩm không có nhu cầu. Nhưng đặc tả phải nói rõ quyền nào bao gồm khả năng nào; không suy ra rằng đọc bản che đồng nghĩa được tìm kiếm theo giá trị đầy đủ.
+You do not need separate permissions for every cell if the product does not require them. Yet specifications must state which permission covers which capability; never assume masked read implies searching by full value.
 
-### 3.2. Thuộc tính dùng quyết định phải có nguồn đáng tin
+### 3.2. Decision attributes must have trusted sources
 
-Các điều kiện như đúng chủ sở hữu, cùng tenant, được phân công học phần và có vụ việc hỗ trợ đang hoạt động phải lấy từ nguồn có thẩm quyền. Client có thể gửi ID để yêu cầu thao tác, nhưng không được tự khai quyền sở hữu hay trạng thái công bố.
+Conditions like matching owner, same tenant, course assignment, and active support case must come from authoritative sources. Clients can send IDs to request operations, yet must not self-assert ownership or publication state.
 
-Với ghi dữ liệu, chính sách có thể cần cả giá trị cũ và thay đổi đề xuất. Ví dụ, quyền sửa điểm chỉ hiệu lực khi hồ sơ đang DRAFT và người sửa không phải học viên sở hữu kết quả. Kiểm tra vai trò “giảng viên” đơn lẻ chưa diễn đạt được yêu cầu đó.
+For writes, policies may need both old values and proposed changes. For example, score-edit permission holds only while the record is DRAFT and the editor is not the learner owning the result. Checking an “instructor” role alone cannot express that requirement.
 
-Kiểu dữ liệu, enum, thời hạn và độ mới của thuộc tính cần được xác định. Nếu không đọc được trạng thái hồ sơ, không được mặc định rằng nó còn cho sửa. Nếu không xác nhận được vụ việc hỗ trợ, không cấp quyền xem liên hệ đầy đủ.
+Specify attribute data types, enums, expirations, and freshness. If record state cannot be read, never assume it remains editable. If a support case cannot be confirmed, do not grant full contact read access.
 
-### 3.3. Kết quả phải đủ rõ để thực thi
+### 3.3. Outcomes must be explicit enough to enforce
 
-Đối với đọc, hệ thống có thể giải quyết chính sách thành một kế hoạch hiển thị:
+For reads, the system can resolve policy into a view plan:
 
 ~~~yaml
 viewPlan:
@@ -123,215 +123,215 @@ viewPlan:
       mode: OMIT
 ~~~
 
-FULL, MASK và OMIT lần lượt là trả đầy đủ, trả bản che đã xác định và không phát hành trường. Đây là định dạng minh họa, không phải cú pháp của một thư viện cụ thể.
+FULL, MASK, and OMIT mean return full value, return defined masked representation, and omit field from release, respectively. This is an illustrative format, not syntax of a specific library.
 
-Quy tắc cấm bắt buộc phải có ưu tiên rõ ràng. Nếu nhiều quy tắc tạo ra kết quả xung đột mà hợp đồng chưa định nghĩa cách giải quyết, không được tự chọn kết quả rộng nhất. Thuộc tính thiếu hoặc lỗi đánh giá không trở thành FULL.
+Mandatory forbid rules must have clear precedence. If multiple rules yield conflicting outcomes and the contract lacks resolution rules, never pick the broadest outcome automatically. Missing attributes or evaluation errors never become FULL.
 
-Đối với ghi, máy chủ cần một tập đường dẫn và hành động được phép, cùng các điều kiện trên trạng thái. Kế hoạch đọc không được dùng lại như danh sách cho phép ghi.
+For writes, the server needs a permitted set of paths and actions, plus state conditions. Read plans must never be reused as writable field allowlists.
 
-## 4. Đặc tả hành vi đọc và che dữ liệu
+## 4. Specifying read and masking behavior
 
-### 4.1. Lựa chọn cách phản hồi
+### 4.1. Response handling options
 
-Có nhiều hợp đồng hợp lệ, nhưng cần chọn có chủ đích:
+Multiple contracts are valid, yet one must be chosen intentionally:
 
-| Cách phản hồi | Khi phù hợp | Điều phải làm rõ |
+| Response style | When suitable | What to clarify |
 | --- | --- | --- |
-| Bỏ trường | View theo quyền không hứa có mọi thuộc tính | Trường bị cấm luôn vắng mặt, không phụ thuộc giá trị thật có tồn tại |
-| Trả biểu diễn che | Chủ thể được phép biết một phần thông tin | Thuật toán che và lượng thông tin được phép lộ |
-| Trả null | Schema có ngữ nghĩa rõ cho dữ liệu không hiển thị | Không gây nhầm với giá trị nghiệp vụ thật là null |
-| Từ chối yêu cầu | Client yêu cầu rõ một trường không được phép hoặc dữ liệu không thể tách an toàn | Không đưa giá trị thật vào lỗi |
+| Omit field | Permissioned view does not promise all attributes | Forbidden fields are always absent, regardless of whether a real value exists |
+| Return masked representation | Subject is allowed partial information | Masking algorithm and how much info may leak |
+| Return null | Schema has clear semantics for hidden data | Must not be confused with an actual business value of null |
+| Reject request | Client explicitly requests a forbidden field or data cannot be safely separated | Never put real values in errors |
 
-Trong tình huống mẫu, response chi tiết hoặc danh sách mặc định bỏ trường không được phép. Nếu API có tham số chọn trường rõ ràng và client yêu cầu một trường bị cấm, từ chối toàn bộ yêu cầu theo hợp đồng đã công bố. Không lúc bỏ, lúc báo lỗi tùy việc giá trị thật đang có hay chưa.
+In the sample scenario, detail or list responses omit unauthorized fields by default. If an API offers an explicit field-selection parameter and the client requests a forbidden field, reject the entire request per published contract. Never alternate between omitting and erroring depending on whether a real value is currently populated.
 
-Với GraphQL hoặc schema có ràng buộc hiện diện khác, cần chọn hành vi tương thích với schema và giao thức. Không ép một quy tắc bỏ trường của REST vào mọi giao thức mà không xác định cấu trúc dữ liệu và lỗi.
+For GraphQL or schemas with different presence constraints, pick behavior compatible with the schema and protocol. Never force a REST field-omission rule onto every protocol without defining data structures and error semantics.
 
-### 4.2. Masking phải chạy trước khi dữ liệu ra khỏi ranh giới được phép
+### 4.2. Masking must execute before data crosses authorized boundaries
 
-Một quy tắc PHONE_LAST4 có thể được đặc tả:
+A `PHONE_LAST4` rule can be specified as:
 
-> Chỉ trả tiền tố che cố định và tối đa bốn chữ số cuối của giá trị điện thoại hợp lệ đã chuẩn hóa. Với giá trị có không quá bốn chữ số, trả ký hiệu che chung thay vì trả nguyên giá trị. Quy tắc không phát hành giá trị gốc trong trường phụ, tooltip, thuộc tính HTML, metadata hoặc lỗi.
+> Return only a fixed masking prefix and at most the last four digits of a valid normalized phone value. For values with four or fewer digits, return a generic mask token rather than returning the original value. The rule never releases the original value in auxiliary fields, tooltips, HTML attributes, metadata, or errors.
 
-Bốn chữ số cuối cũng là dữ liệu được phát hành có chủ đích. Nhóm nghiệp vụ cần xác nhận nó có đủ cơ sở sử dụng và có thể làm tăng khả năng suy luận đến mức nào. Không coi chuỗi có dấu sao là dữ liệu vô điều kiện công khai.
+Those last four digits are still intentionally released data. Business owners must confirm legitimate need and evaluate inference risk. Never treat asterisked strings as unconditionally public data.
 
-Mã hóa trong cơ sở dữ liệu hoặc TLS không thay đổi nghĩa vụ này. Nếu máy chủ giải mã, tạo JSON đầy đủ rồi client mới che, ranh giới đã bị vượt.
+Database encryption or TLS does not change this obligation. If the server decrypts, builds full JSON, and lets the client mask later, the boundary was already crossed.
 
-### 4.3. Giá trị suy dẫn có thể mang cùng bí mật
+### 4.3. Derived values can carry the same secrets
 
-Một trường không xuất hiện trực tiếp vẫn có thể lộ qua:
+An unreturned field can still leak via:
 
-- Thông báo mô tả lại giá trị.
-- Đường dẫn hoặc tên file chứa giá trị.
-- Một nhãn được tính trực tiếp từ dữ liệu bị giấu.
-- Thuộc tính HTML, dữ liệu hydration hoặc nội dung analytics.
-- Lỗi validation hoặc trace ghi giá trị thật.
+- Messages paraphrasing the value.
+- Paths or filenames containing the value.
+- A label calculated directly from hidden data.
+- HTML attributes, hydration payloads, or analytics events.
+- Validation errors or traces logging real values.
 
-Trường tính toán cần được phân loại theo thông tin nó tiết lộ. Ví dụ, cho phép biết nhóm tuổi nhưng không biết ngày sinh có thể là một quyết định nghiệp vụ hợp lệ; phải đặc tả phép biến đổi và quyền đọc kết quả đó. Không tự công bố mọi trường suy dẫn chỉ vì chúng không trùng cột dữ liệu gốc.
+Computed fields must be classified by what information they disclose. For instance, revealing age bracket without revealing birth date can be a valid business choice; specify the transformation and read permissions for that result. Never auto-publish derived fields just because their names differ from source columns.
 
-## 5. Đặc tả quyền ghi và chống mass assignment
+## 5. Specifying write permissions and preventing mass assignment
 
-**Mass assignment** là tình huống dữ liệu client được gắn vào đối tượng nghiệp vụ quá rộng, khiến các thuộc tính ngoài ý định cũng bị cập nhật. Giao diện chỉ gửi contact.phone không ngăn người gọi API thêm tenantId hoặc assessment.finalScore.
+**Mass assignment** happens when client input binds too broadly onto business objects, updating unintended attributes. A UI sending only `contact.phone` does not stop an API caller from adding `tenantId` or `assessment.finalScore`.
 
-Yêu cầu ghi cần bao phủ cả tạo mới và cập nhật. Một lệnh tạo hồ sơ cũng không được cho phép client tự cấp quyền, chọn tenant ngoài phạm vi hoặc thiết lập trạng thái đã phê duyệt.
+Write requirements must cover both creation and updates. A record-creation command must also disallow clients from self-granting permissions, choosing out-of-scope tenants, or setting approved status.
 
-### 5.1. Trình tự xử lý mẫu
+### 5.1. Sample processing sequence
 
 ~~~text
 handle_update(request):
-    xac_thuc_chu_the_va_actor()
-    parse_request_theo_schema_khong_mo_ho()
-    load_resource_va_context_dang_tin()
-    kiem_tra_quyen_voi_doi_tuong()
+    authenticate_subject_and_actor()
+    parse_request_against_unambiguous_schema()
+    load_trusted_resource_and_context()
+    check_object_level_permission()
 
-    changedPaths = xac_dinh_duong_dan_va_loai_thay_doi(request)
-    kiem_tra_quyen_ghi_cho_moi_changedPath()
-    kiem_tra_dieu_kien_trang_thai_va_gia_tri_de_xuat()
-    validate_du_lieu_nghiep_vu_duoc_phep()
+    changedPaths = identify_changed_paths_and_change_types(request)
+    check_write_permission_for_every_changedPath()
+    check_state_conditions_and_proposed_values()
+    validate_permitted_business_data()
 
-    ghi_co_dieu_kien_theo_version()
-    tao_response_tu_ke_hoach_doc_hien_tai()
+    conditional_write_with_version()
+    build_response_from_current_read_plan()
 ~~~
 
-Đây là mã giả mô tả các nghĩa vụ. Kiểm tra định dạng và giới hạn đầu vào cơ bản vẫn cần trước khi xử lý sâu; ví dụ không có nghĩa là bỏ qua bảo vệ parser.
+This pseudocode describes obligations. Basic format checking and input limits are still required before deep processing; examples do not mean skipping parser protections.
 
-Khi request chứa một trường bị cấm, tình huống mẫu từ chối toàn bộ cập nhật và không tạo tác động nghiệp vụ. Không âm thầm áp dụng những trường còn lại, trừ khi API đã có một hợp đồng cập nhật từng phần riêng và các bên sử dụng hiểu rõ kết quả.
+When a request includes a forbidden field, the sample scenario rejects the entire update with no business side effects. Never silently apply remaining fields unless the API has a distinct partial-update contract understood by all consumers.
 
-### 5.2. Trường vắng mặt khác trường có null
+### 5.2. Absent fields differ from null fields
 
-| Dữ liệu gửi | Nghĩa cần đặc tả |
+| Submitted data | Semantics to specify |
 | --- | --- |
-| Không gửi trường | Giữ nguyên hoặc xử lý theo hợp đồng của loại lệnh |
-| Gửi null | Xin xóa hoặc đặt rỗng theo schema; cần quyền tương ứng |
-| Gửi chuỗi rỗng | Một giá trị cụ thể, không tự đồng nghĩa thiếu trường |
-| Gửi lại giá trị cũ | Vẫn phải qua quyền đối với trường được đề nghị ghi |
-| Gửi giá trị che từ màn hình | Không được ghi chuỗi che đè lên dữ liệu thật |
+| Field omitted | Keep unchanged or handle per command type contract |
+| `null` sent | Requests clearing or nulling per schema; requires corresponding permission |
+| Empty string sent | A concrete value, not automatically equivalent to omitting the field |
+| Resending old value | Still must pass permissions for the proposed writable field |
+| Sending masked display value from screen | Must never overwrite real data with the masked string |
 
-Một form chỉ nhìn thấy một phần đối tượng không nên được phép gửi lại cả entity để thay thế dữ liệu mà nó không biết. Với PUT hoặc một API thay thế toàn bộ, phải định nghĩa chính xác cách giữ các trường do máy chủ quản lý; không xóa chúng chỉ vì client không nhận được khi đọc.
+A form viewing only part of an object should not be permitted to resubmit the entire entity and overwrite fields it cannot see. For PUT or full-replacement APIs, define exactly how server-managed fields are preserved; never wipe them merely because the client omitted them on read.
 
-Nếu dùng chuỗi che làm placeholder, cần tách nó khỏi dữ liệu nhập. Phương án rõ ràng hơn là chỉ gửi lệnh đổi trường khi người dùng thực sự cung cấp giá trị mới, không dùng quy ước mơ hồ “dấu sao nghĩa là giữ nguyên” cho mọi giá trị.
+When using masked strings as placeholders, separate them from input values. A clearer approach is sending field-change commands only when the user supplies a genuinely new value, rather than relying on an ambiguous “asterisks mean keep unchanged” convention for every value.
 
-### 5.3. Quyền ghi không thay thế quy trình nghiệp vụ
+### 5.3. Write permissions do not replace business workflows
 
-Quyền đọc email không bao gồm quyền đổi email tức thời. Luồng đổi có thể yêu cầu xác thực lại và xác minh địa chỉ mới. Tương tự, sửa điểm nháp không đồng nghĩa được công bố điểm hoặc bỏ qua người duyệt.
+Permission to read email does not imply permission to change email immediately. Change flows may require re-authentication and verifying the new address. Similarly, editing draft scores does not imply publishing scores or bypassing approvers.
 
-Các trường như owner, tenant, role, trạng thái phê duyệt và dữ liệu do hệ thống tính nên được quản lý qua lệnh có mục đích rõ. Nếu có một luồng chuyển chủ sở hữu hợp lệ, nó cần quyền và tiêu chí riêng; không mở trường đó trong mọi PATCH.
+Fields like owner, tenant, role, approval status, and system-computed metrics should be managed via explicit-purpose commands. If a valid ownership transfer flow exists, give it dedicated permissions and criteria; do not expose that field in every PATCH.
 
-Validation kiểm tra giá trị có hợp lệ, còn authorization kiểm tra chủ thể có quyền thực hiện thay đổi. Một giá trị điểm nằm trong khoảng hợp lệ vẫn không được chấp nhận từ học viên tự sửa kết quả của mình.
+Validation checks whether a value is well-formed, whereas authorization checks whether the subject has permission to make that change. A score within valid numeric range must still be rejected if submitted by a learner editing their own result.
 
-## 6. Trường lồng nhau, alias và các đường ghi tương đương
+## 6. Nested fields, aliases, and equivalent write paths
 
-Một trường logic có thể xuất hiện dưới nhiều biểu diễn: contact.phone, đường dẫn /contact/phone, alias trong truy vấn hoặc tên do serializer ánh xạ. Chính sách cần dùng danh mục trường chuẩn và ánh xạ có kiểm soát, không suy đoán bằng cách so chuỗi tùy ý.
+One logical field can appear under multiple representations: `contact.phone`, JSON Pointer `/contact/phone`, query aliases, or serializer-mapped names. Policies must use a canonical field catalog and controlled mappings rather than arbitrary string matching.
 
-Yêu cầu cần xác định:
+Requirements must define:
 
-- Tên và đường dẫn chuẩn của từng trường bảo mật.
-- Cách ánh xạ tên API, tên miền nghiệp vụ và cột lưu trữ.
-- Hành vi với tên không biết, khóa trùng lặp hoặc biểu diễn không hợp lệ.
-- Quyền khi thay cả đối tượng cha so với sửa một trường con.
-- Cách kiểm tra phần tử mảng và danh tính đối tượng con.
+- Canonical names and paths of every security-relevant field.
+- How API names, business domain names, and storage columns map.
+- Behavior for unknown names, duplicate keys, or invalid representations.
+- Permissions when replacing an entire parent object vs. editing one child field.
+- How array elements and child object identities are checked.
 
-Cho phép sửa /contact không được tự động mở mọi trường con hiện tại và tương lai. Khi thay đối tượng cha, phải tính tập thay đổi ở các trường con được kiểm soát; không chỉ kiểm tra tiền tố.
+Allowing edits to `/contact` must not automatically open all current and future child fields. When replacing parent objects, compute changes across controlled child fields rather than checking only prefixes.
 
-Nếu API hỗ trợ thao tác patch như copy hoặc move, cần kiểm tra cả quyền đọc nguồn và quyền ghi đích, cùng điều kiện của thao tác. Không chỉ kiểm tra đường dẫn đích rồi sao chép một trường bí mật sang nơi người dùng đọc được.
+If an API supports patch operations like `copy` or `move`, check both source read permission and destination write permission, plus operation conditions. Never check only the destination path and copy a secret field somewhere the caller can read it.
 
-Vị trí phần tử mảng không phải định danh ổn định. Nếu client đổi thứ tự hoặc phần tử đã thay đổi giữa hai lần đọc, kiểm tra theo index đơn lẻ có thể tác động nhầm đối tượng. Cần gắn quyền với phần tử thật hoặc danh tính nghiệp vụ, cùng điều kiện phiên bản phù hợp.
+Array index positions are not stable identifiers. If a client reorders elements or items change between reads, index-only checks can mutate the wrong object. Bind permissions to actual elements or business IDs alongside suitable version checks.
 
-Alias và fragment của truy vấn không được tạo quyền mới. Quyền phải được đánh giá trên trường logic đích và tài nguyên thực, không dựa vào tên client chọn để hiển thị kết quả.
+Query aliases and fragments must never create new permissions. Permissions must be evaluated on the target logical field and real resource, not the alias the client chose for rendering results.
 
-## 7. Chống lộ qua lọc, sắp xếp, tổng hợp và metadata
+## 7. Preventing leakage via filtering, sorting, aggregation, and metadata
 
-Không trả một cột chưa đủ nếu người dùng có thể đặt câu hỏi về chính cột đó. Ví dụ, điểm chưa công bố bị bỏ khỏi JSON nhưng người dùng lọc finalScore > 8 vẫn có thể suy ra thông tin.
+Omitting a column is insufficient if users can ask questions about that very column. For example, unpublished scores are omitted from JSON yet users filtering `finalScore > 8` can still infer values.
 
-| Bề mặt | Ví dụ rò rỉ | Yêu cầu cần xét |
+| Surface | Leak example | Requirement to examine |
 | --- | --- | --- |
-| Bộ lọc | Thử số điện thoại đầy đủ để xem có kết quả không | Quyền dùng trường làm điều kiện tìm |
-| Sắp xếp | Xếp theo điểm chưa công bố | Quyền dùng trường và độ chi tiết thứ tự |
-| Count hoặc thống kê | Đếm một nhóm rất nhỏ theo thuộc tính nhạy cảm | Phạm vi tổng hợp và rủi ro suy luận |
-| Thông báo lỗi | “Giá trị hiện tại là ...” | Không nhúng giá trị bị cấm |
-| Metadata phiên bản | Biết một trường ẩn vừa thay đổi | Đánh giá tín hiệu từ version, ETag và thời gian sửa |
-| Báo cáo hoặc biểu đồ | Dùng cùng dữ liệu qua đường trình bày khác | Áp chính sách tương ứng cho kết quả suy dẫn |
+| Filters | Probing full phone numbers to see if results match | Permission to use fields as search predicates |
+| Sorting | Sorting by unpublished scores | Permission to use fields and ordering granularity |
+| Counts or statistics | Counting a tiny cohort by sensitive attribute | Aggregation scope and inference risk |
+| Error messages | “Current value is ...” | Never embed forbidden values |
+| Version metadata | Detecting a hidden field just changed | Evaluate signals from `version`, `ETag`, and `updatedAt` |
+| Reports or charts | Accessing same data through another presentation path | Apply matching policy to derived results |
 
-Cần phân biệt việc **hệ thống nội bộ** dùng một thuộc tính để giới hạn đúng dữ liệu với việc **client được quyền truy vấn** thuộc tính đó. Máy chủ có thể cần dùng tenantId hoặc trạng thái công bố để lọc an toàn dù các trường đó không được đưa ra response. Điều này không mở quyền cho client tự tìm trên mọi trường nội bộ.
+Distinguish **internal system use** of an attribute to scope queries from **client permission to query** that attribute. The server may use `tenantId` or publication state to filter safely even when omitted from responses. That does not grant clients freedom to query arbitrary internal fields.
 
-Một API thống kê có thể cho phép kết quả tổng hợp mà không cho phép xem từng dòng. Đó phải là một chính sách riêng có phạm vi và đánh giá suy luận; không mặc định rằng aggregate luôn vô hại. Việc giảm độ chi tiết hoặc đặt ngưỡng nhóm là quyết định thiết kế cần kiểm chứng, không phải một con số áp dụng chung.
+A statistics API might allow aggregate results without allowing row-level views. That must be a distinct scoped policy with inference evaluation; never assume aggregates are harmless. Reducing precision or setting minimum group thresholds are design choices needing verification, not universal numbers.
 
-Hợp đồng phản hồi nên mô tả quyền trên count, phân trang và kết quả tìm kiếm. Không lấy tổng số từ tập dữ liệu rộng hơn tập mà người gọi được phép biết.
+Response contracts should describe permissions on counts, pagination, and search results. Never take totals from a dataset broader than what the caller is allowed to know.
 
-## 8. Kiến trúc thực thi: từ chính sách đến dữ liệu phát hành
+## 8. Enforcement architecture: from policy to released data
 
-Một thiết kế có thể tách các trách nhiệm:
+A design can separate responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Điểm quyết định chính sách | Xác định quyền theo đối tượng, trường, thao tác và ngữ cảnh |
-| Nguồn thuộc tính | Cung cấp quyền sở hữu, tenant, phân công, trạng thái và bằng chứng hỗ trợ |
-| Điểm thực thi nghiệp vụ | Chặn thao tác và gắn quyết định với tài nguyên thật |
-| Lớp truy xuất | Giới hạn hàng, cột và điều kiện ghi cần thiết |
-| Lớp tạo response | Thực hiện chiếu trường, che và loại bỏ dữ liệu không được phép |
-| Điểm phát hành | Trả API, tạo file, gửi thông báo hoặc truyền dữ liệu sang bên nhận |
+| Policy decision point | Determines permissions by object, field, operation, and context |
+| Attribute source | Supplies ownership, tenant, assignments, state, and supporting evidence |
+| Business enforcement point | Blocks operations and binds decisions to real resources |
+| Data access layer | Restricts rows, columns, and required write conditions |
+| Response builder | Performs field projection, masking, and omission of disallowed data |
+| Release point | Returns API responses, generates files, sends notifications, or transmits data to recipients |
 
-Các trách nhiệm có thể cùng nằm trong một ứng dụng. Không bắt buộc thêm dịch vụ riêng chỉ để có một sơ đồ nhiều tầng.
+Responsibilities may live inside one application. It is unnecessary to add separate services just to create a multi-tier diagram.
 
 ~~~mermaid
 flowchart LR
-    C["Client"] --> E["API / lệnh nghiệp vụ"]
-    E --> P["Quyết định quyền đối tượng và trường"]
-    P --> A["Nguồn thuộc tính có thẩm quyền"]
-    E --> Q["Truy xuất / ghi có điều kiện"]
-    Q --> D["Kho dữ liệu"]
-    P --> V["Kế hoạch view hoặc tập trường ghi"]
-    Q --> S["DTO và serializer"]
+    C["Client"] --> E["API / business command"]
+    E --> P["Object and field permission decision"]
+    P --> A["Authoritative attribute source"]
+    E --> Q["Conditional read / write"]
+    Q --> D["Data store"]
+    P --> V["View plan or writable field set"]
+    Q --> S["DTO and serializer"]
     V --> S
-    S --> O["Response / file trong phạm vi quyền"]
-    E --> L["Audit không chứa giá trị bí mật"]
+    S --> O["Response / file within permission scope"]
+    E --> L["Audit without secret values"]
 ~~~
 
-DTO là hợp đồng dữ liệu được trả hoặc nhận tại một ranh giới, không phải một bản sao tự động của toàn bộ entity. Hệ thống nên có ánh xạ rõ ràng cho từng loại lệnh và view. Một trường thêm vào entity không được tự xuất hiện trong DTO công khai.
+DTOs are data contracts returned or accepted at a boundary, not automatic copies of full entities. Systems should maintain explicit mappings for each command and view. Fields added to entities must not automatically appear in public DTOs.
 
-Chiếu cột từ kho dữ liệu giúp giảm lượng dữ liệu nhạy cảm đi qua ứng dụng. Lớp tạo response vẫn cần cưỡng chế đúng view để tránh join, resolver hoặc serializer đưa dữ liệu trở lại. Nhiều lớp bảo vệ phải dùng cùng ngữ nghĩa quyền, không tự diễn giải khác nhau.
+Projecting columns at the data store reduces sensitive data flowing through the app. The response layer still must enforce the right view so joins, resolvers, or serializers do not bring data back. Multiple protection layers must share identical permission semantics rather than inventing divergent interpretations.
 
-Nếu quyết định được truyền giữa các dịch vụ, bằng chứng phải gắn với subject, actor, resource, thao tác, các trường, phiên bản và thời hạn. Một header “đã kiểm tra quyền” không đủ nếu bên nhận không xác minh nguồn và phạm vi.
+If decisions pass between services, evidence must bind to subject, actor, resource, operations, fields, version, and expiration. An “already checked permissions” header is insufficient if the recipient cannot verify provenance and scope.
 
-Khi thiếu thuộc tính, bộ quyết định timeout hoặc kế hoạch view không hợp lệ, tình huống mẫu không phát hành dữ liệu theo một view mặc định rộng. Cần trả lỗi có kiểm soát hoặc từ chối theo hợp đồng. Nếu phép che bắt buộc không chạy được, không dùng giá trị gốc làm phương án dự phòng.
+When attributes are missing, the decision point times out, or view plans are invalid, the sample scenario never releases data under a broad default view. Return a controlled error or deny per contract. If mandatory masking fails, never fall back to raw values.
 
-## 9. Cache và thu hồi quyền đối với từng trường
+## 9. Caching and permission revocation at the field level
 
-### 9.1. Một tài nguyên có nhiều view bảo mật
+### 9.1. One resource has multiple security views
 
-Cùng một hồ sơ có thể tạo ra response khác nhau cho học viên, giảng viên và hỗ trợ. Nếu cache chỉ dùng resource ID, response dành cho hỗ trợ có thể bị trả cho giảng viên hoặc học viên.
+The same record can produce different responses for learners, instructors, and support staff. If a cache keys only on resource ID, a support response might be served to an instructor or learner.
 
-Một cache view phải gắn với đủ phạm vi tạo ra kết quả: tenant, chủ thể hoặc nhóm quyền được chứng minh tương đương, actor nếu có, loại view, policy version, resource version và các điều kiện còn hiệu lực. Nếu không biểu diễn được biến thể an toàn, không dùng chung cache response đó.
+A view cache must bind to sufficient dimensions producing the result: tenant, subject or proven-equivalent permission group, actor if any, view type, policy version, resource version, and active conditions. If variants cannot be safely represented, do not share response caches.
 
-Cần phân biệt:
+Distinguish:
 
-- Cache dữ liệu gốc trong vùng nội bộ được phép: vẫn phải tạo view theo quyền khi phát hành.
-- Cache quyết định hoặc kế hoạch view: phải xét thời hạn quyền và thuộc tính.
-- Cache response đã lọc: không được dùng cho ngữ cảnh có quyền khác.
-- Cache trình duyệt hoặc trung gian: phải có hợp đồng phù hợp với dữ liệu riêng tư.
+- Internal raw data caches in permitted zones: still must build permissioned views on release.
+- Decision or view-plan caches: must factor permission and attribute expirations.
+- Filtered response caches: must never be reused across different permission contexts.
+- Browser or intermediary caches: must have contracts suitable for private data.
 
-Đặt header cache đúng chỉ là một phần; cần kiểm tra cấu hình thực tế của CDN, reverse proxy và client. Không để một tuyến nhạy cảm được cache công khai vì kế thừa cấu hình chung.
+Setting cache headers is only one part; verify real behavior of CDNs, reverse proxies, and clients. Never let sensitive routes cache publicly by inheriting global configs.
 
-### 9.2. Độ trễ thu hồi phải đo từ nguồn
+### 9.2. Revocation latency must be measured from the source
 
-Tình huống mẫu yêu cầu: sau khi quyền xem liên hệ đầy đủ bị thu hồi và commit tại nguồn, mọi lần phát hành mới phải ngừng trả giá trị đầy đủ trong tối đa 60 giây. Đây là mục tiêu minh họa, không phải thời hạn mặc định của field-level authorization.
+The sample scenario requires: after permission to view full contacts is revoked and committed at the source, all new releases must stop returning full values within at most 60 seconds. This is an illustrative target, not a default timeframe for field-level authorization.
 
-Để đạt được, phải tính tổng ảnh hưởng của cache thuộc tính, cache quyết định, cache response và dịch vụ phát hành. Dữ liệu lấy lại từ cache không được tự nhận thời điểm mới để kéo dài hiệu lực. Thời hạn gốc của bằng chứng hỗ trợ hoặc quyền được cấp vẫn phải được giữ.
+To achieve it, sum impacts across attribute caches, decision caches, response caches, and release services. Data pulled from caches must never receive fresh timestamps extending validity. Original expirations of support evidence or granted permissions must be preserved.
 
-Thông báo xóa cache có thể giúp phản ứng nhanh nhưng cần xử lý mất thông báo. Nếu không xác nhận được view còn hiệu lực sau giới hạn, không phát hành bản đầy đủ cũ.
+Cache eviction notifications help react quickly, yet dropped messages must be handled. If valid view freshness cannot be confirmed past the limit, do not release stale full values.
 
-Một phản hồi 304 hoặc cơ chế tái sử dụng nội dung cũ cũng cần đánh giá quyền hiện tại theo hợp đồng. Không chỉ kiểm tra rằng bản ghi chưa thay đổi rồi cho tiếp tục dùng một view đã hết quyền.
+`304` responses or stale-content revalidation also must evaluate current permissions per contract. Never check only that the record didn't change and let callers keep using an expired-permission view.
 
-Nếu ETag hoặc updatedAt được tạo từ toàn bộ entity, chúng có thể làm lộ việc một trường ẩn thay đổi. Cần xác định tín hiệu đó có được phép hay tạo metadata từ view được cấp; trường hợp không cần thì không công bố metadata gây tiết lộ.
+If `ETag` or `updatedAt` derives from the full entity, they can reveal that a hidden field changed. Decide whether that signal is acceptable or derive metadata from the granted view; when unnecessary, avoid publishing leaking metadata.
 
-Quyền đã thu hồi không xóa được dữ liệu người dùng từng tải hợp lệ. Cam kết cần nói rõ đang bảo vệ lần phát hành mới, tác vụ đang chạy hay file còn có thể tải, thay vì hứa thu hồi mọi bản sao.
+Revoking permissions does not delete data users already validly downloaded. Commitments must state whether they cover new releases, running jobs, or still-downloadable files, rather than promising to recall every copy.
 
-## 10. Cập nhật đồng thời, bulk và tác vụ nền
+## 10. Concurrent updates, bulk operations, and background tasks
 
-### 10.1. Kiểm tra quyền phải gắn với trạng thái thực thi
+### 10.1. Permission checks must bind to execution state
 
-Giả sử giảng viên được sửa finalScore khi hồ sơ còn DRAFT ở version 7. Một giao dịch khác công bố hồ sơ ở version 8 trước khi lệnh sửa ghi dữ liệu. Nếu chỉ kiểm tra quyền lúc đầu, thay đổi có thể xảy ra trên trạng thái đã không còn cho phép.
+Suppose an instructor is permitted to edit `finalScore` while a record is DRAFT at version 7. Another transaction publishes the record at version 8 before the edit writes. If checking permissions only at the start, mutation can occur on a state no longer permitting it.
 
-Một điều kiện cập nhật minh họa:
+An illustrative update condition:
 
 ~~~sql
 UPDATE enrollment_assessment
@@ -343,35 +343,35 @@ WHERE enrollment_id = :authorizedEnrollment
   AND version = :authorizedVersion;
 ~~~
 
-Điều kiện SQL không thay thế việc kiểm tra chủ thể và trường. Nó liên kết thao tác ghi với trạng thái và phiên bản được đánh giá. Khi không cập nhật được hàng nào, không tự thử lại bằng cách bỏ điều kiện; cần đánh giá lại hoặc trả xung đột.
+SQL conditions do not replace subject and field checks. They bind writes to evaluated state and version. When zero rows update, never retry by dropping conditions; re-evaluate or return a conflict.
 
-Các điều kiện trên nhiều trường cũng cần giữ tính nhất quán. Không cho thay một trường phụ để làm điều kiện của trường nhạy cảm trở thành hợp lệ rồi ghi trong cùng request nếu chính sách không cho phép chuyển trạng thái đó.
+Cross-field conditions must also stay consistent. Do not allow changing a secondary field to make a sensitive field's condition true and writing both in one request if policy forbids that state transition.
 
-Với thuộc tính quyền ở dịch vụ khác, phải nêu mô hình độ mới và thu hồi. Giao dịch trong cơ sở dữ liệu hồ sơ không tự bảo đảm rằng mọi nguồn quyền bên ngoài đã được đồng bộ tức thời.
+For permission attributes in external services, state the freshness and revocation model. Transactions in the record database do not automatically ensure external permission sources are synchronized instantaneously.
 
-### 10.2. Bulk cần xác định đơn vị thành công
+### 10.2. Bulk requires defining the unit of success
 
-Một yêu cầu chứa nhiều hồ sơ và nhiều trường phải được kiểm tra theo từng tài nguyên và tập thay đổi tương ứng. Tình huống mẫu chọn **tất cả hoặc không có gì** cho lệnh ghi bulk: nếu một thay đổi không được phép, không áp dụng bất kỳ thay đổi nghiệp vụ nào trong lệnh.
+A request containing multiple records and fields must be checked per resource and corresponding change set. The sample scenario chooses **all or nothing** for bulk write commands: if one change is unauthorized, apply no business changes from the command.
 
-Nếu sản phẩm chọn kết quả từng phần, phải định nghĩa phần tử thành công, lỗi, tác động đã commit và cách thử lại. Không vừa trả lỗi chung vừa âm thầm ghi một số trường.
+If a product chooses partial results, define succeeded elements, failures, committed effects, and retry handling. Never return a generic error while silently writing some fields.
 
-Export không tự kế thừa toàn bộ quyền của endpoint đọc chi tiết. Nó cần tập hàng và trường được cấp cho hành động xuất, cùng quyền của bên nhận. Tính đúng phải giữ cả trong file CSV, bảng tính, PDF, metadata và các cột ẩn nếu định dạng có chúng.
+Exports do not automatically inherit all permissions of detail-read endpoints. They need granted row and field sets for the export action plus recipient permissions. Accuracy must hold across CSV, spreadsheets, PDFs, metadata, and hidden columns if formats support them.
 
-### 10.3. Job nền phải giữ và đánh giá đúng ngữ cảnh
+### 10.3. Background jobs must preserve and properly evaluate context
 
-Một job xuất báo cáo hoặc gửi thông báo cần biết ai yêu cầu, actor thực hiện, tenant, mục đích, phạm vi trường và nguồn phê duyệt. Quyền kỹ thuật đọc cơ sở dữ liệu của worker không tự trở thành quyền phát hành mọi trường.
+Report export or notification jobs must know requester, executing actor, tenant, purpose, field scope, and approval source. A worker's technical database read permission does not grant release rights for every field.
 
-Quyền cần được xét ở các điểm có ý nghĩa: lúc nhận job, lúc thực thi và lúc người dùng nhận hoặc tải kết quả. Nếu có thu hồi trong khoảng đó, xử lý theo cam kết đã định nghĩa; không giữ quyền vô hạn bằng bản chụp “đã được cho phép” từ lúc tạo job.
+Evaluate permissions at meaningful points: at intake, at execution, and when users retrieve or download results. If revocation occurs meanwhile, handle per committed guarantees rather than keeping endless permissions via a creation-time “already allowed” snapshot.
 
-Email, webhook và thông báo phải có view theo bên nhận. Một trường không được phép trong API vẫn có thể rò rỉ qua nội dung thư hoặc tên tệp đính kèm nếu dùng template đầy đủ.
+Emails, webhooks, and notifications must use recipient-appropriate views. Fields blocked in APIs can still leak through email bodies or attachment filenames if full templates are used.
 
-Liên kết tải có thời hạn cần được đánh giá theo khả năng thu hồi thực tế. Nếu cơ chế phát hành không kiểm tra lại quyền, thời hạn liên kết phải nằm trong cam kết hoặc phải chọn cơ chế phù hợp hơn.
+Time-limited download links must be evaluated against real revocability. If release mechanisms do not re-check permissions, link expiration must fit commitments or a more suitable mechanism must be chosen.
 
-## 11. Audit, lỗi và thay đổi schema
+## 11. Auditing, errors, and schema changes
 
-### 11.1. Ghi đủ bằng chứng, không sao chép dữ liệu nhạy cảm
+### 11.1. Log sufficient evidence without copying sensitive data
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ~~~json
 {
@@ -387,105 +387,105 @@ Một sự kiện minh họa:
 }
 ~~~
 
-Ví dụ dùng dữ liệu giả. Audit cần cho biết ai yêu cầu, đối tượng, thao tác, nhóm trường, kết quả và phiên bản chính sách. Không ghi mật khẩu, token, số điện thoại đầy đủ, ghi chú nội bộ hoặc body nguyên vẹn chỉ để giải thích quyết định.
+Examples use dummy data. Audits should show requester, object, operation, field group, outcome, and policy version. Never log passwords, tokens, full phone numbers, internal notes, or raw request bodies just to explain decisions.
 
-Tên trường cũng có thể nhạy cảm trong một số miền nghiệp vụ. Khi cần, dùng mã trường hoặc mã nhóm được quản lý và giới hạn quyền đọc audit. Nếu phải lưu lịch sử giá trị nghiệp vụ, đó là một kho có chính sách bảo vệ riêng, không phải lý do đưa mọi giá trị vào log chung.
+Field names themselves can be sensitive in some domains. When needed, use managed field codes or group codes and restrict audit read access. If business value history must be retained, store it in a separately protected vault rather than dumping all values into general logs.
 
-Đường lỗi, debug, APM và bản ghi hỗ trợ phải cùng tuân thủ. Một response đúng nhưng trace chứa entity đầy đủ vẫn là rò rỉ.
+Error paths, debug logs, APMs, and support records must obey the same rules. A clean response paired with traces holding full entities is still a leak.
 
-### 11.2. Phản hồi lỗi không được mang giá trị bị cấm
+### 11.2. Error responses must not carry forbidden values
 
-Lỗi có thể thông báo loại vi phạm hoặc yêu cầu không hợp lệ mà không trả giá trị hiện tại của trường. Nếu schema công khai cho phép biết tên trường, việc chỉ ra đường dẫn lỗi có thể phù hợp; nếu tên hoặc sự tồn tại là nhạy cảm, phải giảm chi tiết theo hợp đồng.
+Errors can indicate violation type or invalid requests without returning current field values. If public schemas allow knowing field names, indicating the failing path may be appropriate; if names or existence are sensitive, minimize details per contract.
 
-Trình tự kiểm tra cần tránh xác nhận dữ liệu bí mật cho người không có quyền. Ví dụ, không báo “số điện thoại giống số đang lưu” trước khi xác định chủ thể có quyền đổi liên hệ đó. Không trả entity đầy đủ trong thông báo xung đột hoặc validation.
+Check ordering should avoid confirming secret data to unauthorized callers. For example, do not report “phone number matches stored number” before confirming the subject holds permission to change that contact info. Never return full entities in conflict or validation messages.
 
-### 11.3. Trường mới phải có quyết định công bố rõ ràng
+### 11.3. New fields require explicit release decisions
 
-Thêm một cột, thuộc tính entity hoặc resolver mới là thay đổi bề mặt dữ liệu. Yêu cầu quản trị cần xác định chủ sở hữu phân loại, quyền đọc/ghi, phép che, quyền truy vấn và các bên nhận.
+Adding a column, entity property, or resolver changes the data surface. Governance requirements must specify classification owner, read/write permissions, masking rules, query rights, and recipients.
 
-Trường chưa có trong danh mục được duyệt không được tự động đọc, ghi hoặc export. Mặc định này cần giữ trong serializer, mapper, schema, query builder và mẫu báo cáo.
+Fields missing from approved catalogs must not be automatically read, written, or exported. Maintain this default across serializers, mappers, schemas, query builders, and report templates.
 
-Policy và schema phải được phát hành tương thích. Khi rollback, phải xét cache view và các client cũ; khôi phục một file chính sách nhưng giữ response quyền rộng trong cache chưa tạo ra trạng thái bảo vệ đúng.
+Policies and schemas must release compatibly. On rollback, account for view caches and older clients; reverting a policy file while leaving broad responses in cache does not establish proper protection.
 
-Có thể dùng đánh giá song song để quan sát khác biệt của policy ứng viên. Quyết định thử không được phát hành thêm dữ liệu cho người dùng thật.
+Shadow evaluation can observe differences of candidate policies. Experimental decisions must never release extra data to real users.
 
-## 12. Viết yêu cầu có ID, chủ sở hữu và bằng chứng
+## 12. Writing requirements with IDs, owners, and evidence
 
-Một yêu cầu hoàn chỉnh nên chỉ ra trường logic, hành động, chủ thể, điều kiện, điểm cưỡng chế, hành vi lỗi và tiêu chí nghiệm thu.
+Complete requirements should specify logical field, action, subject, conditions, enforcement points, error behavior, and acceptance criteria.
 
-| Trường đặc tả | Ví dụ |
+| Specification field | Example |
 | --- | --- |
 | ID | SR-FIELD-02 |
-| Mục tiêu | Ngăn giảng viên nhận số điện thoại đầy đủ ngoài quyền |
-| Rủi ro | R-FL-01, R-FL-03, R-FL-06 |
-| Phạm vi | Chi tiết, danh sách, truy vấn lồng nhau và báo cáo cho giảng viên |
-| Nghĩa vụ | Khi có quyền với hồ sơ, contact.phone chỉ được phát hành qua PHONE_LAST4; không kèm giá trị gốc ở trường phụ hoặc metadata |
-| Điều kiện | Cùng tenant, phân công học phần còn hiệu lực, không có quyền riêng cho đọc đầy đủ |
-| Điểm thực thi | Kế hoạch view, serializer và điểm phát hành báo cáo |
-| Hành vi lỗi | Không tạo được bản che hợp lệ thì không phát hành giá trị gốc |
-| Chủ sở hữu | Nhóm nghiệp vụ duyệt phạm vi; nhóm API thực thi; nhóm báo cáo áp dụng cùng hợp đồng |
-| Bằng chứng | So sánh payload, file, lỗi, DOM và telemetry bằng dữ liệu tổng hợp |
-| Giới hạn | Bốn số cuối là phần thông tin được cấp có chủ đích; dữ liệu đã tải không thể tự thu hồi |
-| Ngoại lệ | Có phạm vi, căn cứ, người chịu trách nhiệm và thời hạn được duyệt |
+| Goal | Prevent instructors from receiving full phone numbers outside permissions |
+| Risks | R-FL-01, R-FL-03, R-FL-06 |
+| Scope | Detail, list, nested queries, and reports for instructors |
+| Obligation | When holding record access, `contact.phone` is released only via PHONE_LAST4; raw value excluded from secondary fields or metadata |
+| Conditions | Same tenant, active course assignment, lacking dedicated full-read permission |
+| Enforcement point | View plan, serializer, and report release points |
+| Failure behavior | Inability to produce valid masked value means raw value is never released |
+| Owners | Business team approves scope; API team enforces; reporting team applies matching contract |
+| Evidence | Compare payloads, files, errors, DOM, and telemetry using synthetic data |
+| Limits | Last four digits are intentionally disclosed info; already downloaded data cannot self-revoke |
+| Exceptions | Have approved scope, rationale, accountable owner, and expiration |
 
-Ma trận yêu cầu mẫu:
+Sample requirement matrix:
 
-| ID | Nghĩa vụ | Liên kết kiến trúc và bằng chứng |
+| ID | Obligation | Architectural link and evidence |
 | --- | --- | --- |
-| SR-FIELD-01 | Quyền theo đối tượng và tenant là điều kiện nền | Kiểm tra tài nguyên thật trước quyền trường; ca đổi ID/tenant |
-| SR-FIELD-02 | Đọc đầy đủ, che và bỏ trường có nghĩa rõ ràng | View plan và serializer; payload không chứa giá trị ngoài quyền |
-| SR-FIELD-03 | Ghi chỉ trên tập trường và thao tác được cấp | DTO lệnh và điểm ghi; ca mass assignment, null và trường hệ thống |
-| SR-FIELD-04 | Đường dẫn, alias, trường lồng nhau và patch dùng cùng danh mục | Mapper, resolver và parser; ca thay đối tượng cha/copy/move |
-| SR-FIELD-05 | Lọc, sắp xếp và tổng hợp không đi vòng quyền | Query planner và API thống kê; ca suy luận qua tập kết quả |
-| SR-FIELD-06 | Mọi điểm phát hành dùng view phù hợp bên nhận | API, job, file, email; kiểm kê tuyến và kiểm tra nội dung |
-| SR-FIELD-07 | Cache và thu hồi giữ giới hạn phát hành mới 60 giây của tình huống | Các tầng cache; đo từ commit thu hồi đến response cuối |
-| SR-FIELD-08 | Ghi gắn với trạng thái và phiên bản được đánh giá | Giao dịch hoặc điều kiện cập nhật; ca cạnh tranh |
-| SR-FIELD-09 | Audit và lỗi không chứa giá trị ngoài quyền | Log, trace, lỗi và công cụ hỗ trợ; dữ liệu đánh dấu tổng hợp |
-| SR-FIELD-10 | Trường mới mặc định chưa được công bố hoặc ghi | Schema, serializer, export; thêm thuộc tính giả để kiểm tra |
+| SR-FIELD-01 | Object and tenant permissions are the baseline condition | Check real resource before field permissions; ID/tenant swap cases |
+| SR-FIELD-02 | Full read, masked read, and omission have unambiguous semantics | View plans and serializers; payloads hold no out-of-scope values |
+| SR-FIELD-03 | Writes limited to granted field sets and operations | Command DTOs and write points; mass assignment, null, and system field cases |
+| SR-FIELD-04 | Paths, aliases, nested fields, and patches share one catalog | Mappers, resolvers, and parsers; parent replacement/copy/move cases |
+| SR-FIELD-05 | Filtering, sorting, and aggregations do not bypass permissions | Query planner and stats APIs; result-set inference cases |
+| SR-FIELD-06 | Every release point uses recipient-appropriate views | APIs, jobs, files, emails; route inventory and content checks |
+| SR-FIELD-07 | Caches and revocation uphold scenario's 60-second new-release limit | Cache tiers; measure from revocation commit to last response |
+| SR-FIELD-08 | Writes bind to evaluated state and version | Transactions or conditional updates; concurrency races |
+| SR-FIELD-09 | Audits and errors exclude unauthorized values | Logs, traces, errors, and support tools; tagged synthetic data |
+| SR-FIELD-10 | New fields default to non-published and non-writable | Schemas, serializers, exports; add mock property to verify |
 
-Các ngưỡng, ID và hợp đồng trong bài là cấu trúc minh họa cho một bộ yêu cầu. Việc viện dẫn một nguyên tắc như đặc quyền tối thiểu vẫn cần được chuyển thành các trường, thao tác và bằng chứng cụ thể của sản phẩm.
+Thresholds, IDs, and contracts here illustrate specification structure. Invoking a principle like least privilege still requires translating into concrete product fields, operations, and evidence.
 
-## 13. Kế hoạch nghiệm thu theo bề mặt dữ liệu
+## 13. Acceptance plan by data surface
 
-Các ca sau là kế hoạch kiểm thử, không phải kết quả đã chạy.
+Cases below are a test plan, not executed test results.
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Operation | Expected outcome |
 | --- | --- | --- |
-| AT-FL-01 | Học viên đọc hồ sơ của mình | Chỉ các trường được cấp; điểm chưa công bố và ghi chú nội bộ không xuất hiện |
-| AT-FL-02 | Giảng viên phụ trách đọc liên hệ | Chỉ có bản che đã quy định; không có giá trị gốc trong trường phụ |
-| AT-FL-03 | Đổi ID hồ sơ hoặc tenant nhưng giữ tên trường hợp lệ | Không nhận dữ liệu của đối tượng ngoài quyền |
-| AT-FL-04 | Hỗ trợ không có vụ việc hoặc phạm vi phù hợp yêu cầu liên hệ đầy đủ | Không được cấp FULL |
-| AT-FL-05 | Thêm finalScore, owner hoặc tenant vào lệnh sửa liên hệ | Từ chối toàn bộ lệnh; không có thay đổi nghiệp vụ |
-| AT-FL-06 | Gửi null, chuỗi rỗng và trường vắng mặt | Đúng từng ngữ nghĩa; không xóa ngầm dữ liệu |
-| AT-FL-07 | Gửi chuỗi che từ form trong khi không có lệnh đổi liên hệ | Không ghi đè giá trị thật bằng chuỗi hiển thị |
-| AT-FL-08 | PUT từ client chỉ nhìn thấy một phần đối tượng | Không làm mất hoặc thay đổi trường ngoài quyền |
-| AT-FL-09 | Thay contact ở cấp cha, dùng alias và trường lồng nhau | Mỗi thay đổi quy về trường logic đúng và chịu quyền tương ứng |
-| AT-FL-10 | Copy/move từ trường không được đọc hoặc vào trường không được ghi | Bị từ chối, không có bản sao rò rỉ |
-| AT-FL-11 | Dùng lọc hoặc sắp xếp theo điểm chưa công bố | Không có kênh truy vấn ngoài quyền đã định nghĩa |
-| AT-FL-12 | Lấy count, phân trang hoặc thống kê nhóm nhỏ | Chỉ trả thông tin trong chính sách của loại kết quả |
-| AT-FL-13 | Mở payload, DOM, dữ liệu hydration, lỗi và trace | Không có giá trị ngoài view được cấp |
-| AT-FL-14 | Prime cache bằng view hỗ trợ rồi đọc với tài khoản giảng viên | Không nhận view có quyền rộng hơn |
-| AT-FL-15 | Thu hồi quyền khi cache đang nóng, làm mất thông báo vô hiệu hóa | Sau tối đa 60 giây không phát hành mới giá trị đầy đủ dựa trên quyền cũ |
-| AT-FL-16 | Dùng revalidation hoặc 304 sau khi quyền thay đổi | Không giữ khả năng sử dụng view cũ ngoài hợp đồng |
-| AT-FL-17 | Chuyển hồ sơ khỏi DRAFT giữa kiểm tra và cập nhật điểm | Không ghi bằng quyết định gắn với trạng thái cũ |
-| AT-FL-18 | Một phần tử bulk chứa trường cấm | Không ghi phần tử nào theo hợp đồng tất cả hoặc không có gì |
-| AT-FL-19 | Export, gửi email hoặc chạy job sau thu hồi quyền | Giữ đúng scope trường và các điểm kiểm tra đã cam kết |
-| AT-FL-20 | Thêm thuộc tính mới vào entity hoặc schema | Không tự xuất hiện trong response, request ghi hoặc file |
-| AT-FL-21 | Bộ quyết định timeout hoặc phép che lỗi | Không có nhánh trả entity đầy đủ để dự phòng |
-| AT-FL-22 | Dùng dữ liệu tổng hợp đánh dấu trên đường thành công và lỗi | Không có giá trị nhạy cảm ngoài quyền trong telemetry và công cụ hỗ trợ |
+| AT-FL-01 | Learner reads own record | Only granted fields; unpublished scores and internal notes absent |
+| AT-FL-02 | Assigned instructor reads contact | Only specified masked format; no raw value in secondary fields |
+| AT-FL-03 | Swap record ID or tenant while keeping valid field names | Receives no data from out-of-scope objects |
+| AT-FL-04 | Support lacking valid case or scope requests full contact | Not granted FULL |
+| AT-FL-05 | Add `finalScore`, owner, or tenant to contact edit command | Rejects entire command; zero business changes |
+| AT-FL-06 | Send null, empty string, and omitted field | Exact semantics for each; no silent data deletion |
+| AT-FL-07 | Send masked string from form without a contact change command | Never overwrites real value with display mask |
+| AT-FL-08 | PUT from client seeing only partial object | Does not lose or alter unauthorized fields |
+| AT-FL-09 | Replace parent `contact`, use aliases and nested fields | Every change resolves to right logical field and undergoes matching checks |
+| AT-FL-10 | Copy/move from unreadable field or to unwritable field | Rejected, zero leaked copies |
+| AT-FL-11 | Filter or sort by unpublished scores | No query channel outside defined permissions |
+| AT-FL-12 | Fetch counts, pagination, or small-cohort statistics | Returns only info allowed by policy for that result type |
+| AT-FL-13 | Inspect payload, DOM, hydration data, errors, and traces | Zero values outside granted view |
+| AT-FL-14 | Prime cache with support view then read with instructor account | Never receives broader-permission view |
+| AT-FL-15 | Revoke permission while caches warm and drop invalidation notices | After at most 60s, no new releases return full values based on old permissions |
+| AT-FL-16 | Use revalidation or 304 after permissions change | Cannot continue using stale views outside contract |
+| AT-FL-17 | Transition record out of DRAFT between check and score update | Never writes under decision bound to stale state |
+| AT-FL-18 | One bulk element contains forbidden field | Writes zero elements per all-or-nothing contract |
+| AT-FL-19 | Export, send email, or run job after permission revocation | Keeps exact field scope and committed check points |
+| AT-FL-20 | Add new property to entity or schema | Does not auto-appear in responses, write requests, or files |
+| AT-FL-21 | Decision engine timeout or masking failure | No fallback branch returning full entity |
+| AT-FL-22 | Use tagged synthetic data on success and error paths | Zero unauthorized sensitive values in telemetry and support tools |
 
-Mỗi ca cần kiểm tra cả dữ liệu trả về lẫn tác động lưu trữ. Một mã 403 không chứng minh an toàn nếu cơ sở dữ liệu đã bị cập nhật trước khi trả lỗi. Tương tự, một mã 200 không chứng minh sai nếu hợp đồng cho phép view một phần và dữ liệu trả đúng phạm vi.
+Every case must check both returned data and storage side effects. A `403` does not prove safety if the database updated before returning the error. Likewise, a `200` does not mean failure if the contract allows partial views and returned data matches scope.
 
-Các ca bị từ chối cần đi cùng ca được phép để chứng minh hệ thống vẫn hỗ trợ nghiệp vụ hợp lệ. Với masking, kiểm tra cả giá trị ngắn, giá trị thiếu và dữ liệu không hợp lệ theo hợp đồng để tránh rơi về nguyên văn.
+Denied cases must pair with allowed cases to prove the system still supports valid business workflows. For masking, test short values, missing values, and invalid inputs per contract to avoid falling back to plaintext.
 
-Với thu hồi và cạnh tranh cập nhật, cần điều khiển thời điểm và đo qua từng tầng liên quan. Không chỉ thực hiện hai thao tác tuần tự rồi kết luận cửa sổ cạnh tranh đã được xử lý.
+For revocation and concurrent updates, control timing and measure across every relevant layer. Never run two operations sequentially and conclude race windows are handled.
 
-## 14. Duy trì yêu cầu theo vòng đời dữ liệu và phát triển
+## 14. Maintaining requirements across data and development lifecycles
 
-Ở giai đoạn phân tích, lập danh mục trường và các bên sử dụng; gắn mỗi quyền với mục tiêu nghiệp vụ và rủi ro. Ở giai đoạn thiết kế, xác định ngữ nghĩa đọc/che/ghi, nguồn thuộc tính và mọi điểm phát hành.
+During analysis, inventory fields and consumers; tie every permission to business goals and risks. During design, define read/mask/write semantics, attribute sources, and all release points.
 
-Khi triển khai, tách hợp đồng lệnh khỏi view đọc và tránh ánh xạ toàn bộ entity ra ngoài. Khi nghiệm thu, nối từng yêu cầu với payload, tác động dữ liệu và kịch bản lỗi. Trong vận hành, theo dõi quyết định bị từ chối bất thường, lỗi tạo view, độ trễ thu hồi và tuyến phát hành mới.
+During implementation, separate command contracts from read views and avoid mapping whole entities outward. During acceptance, tie each requirement to payloads, data side effects, and failure scenarios. In operations, monitor anomalous denials, view-building errors, revocation latency, and new release paths.
 
-Những thay đổi cần đánh giá lại gồm thêm trường, đổi tên hoặc cấu trúc lồng nhau, mở truy vấn linh hoạt, thêm export, thay template thông báo, dùng cache mới hoặc cho dịch vụ xử lý thay người dùng. Một cột được thêm chỉ để vận hành vẫn có thể thành rò rỉ nếu serializer hoặc báo cáo tự xuất mọi thuộc tính.
+Changes requiring re-evaluation include adding fields, renaming or nesting structures, opening flexible queries, adding exports, changing notification templates, introducing new caches, or letting services process on users' behalf. A column added solely for operations can still become a leak if serializers or reports automatically emit all properties.
 
-Field-level authorization hoàn chỉnh là hợp đồng xuyên suốt: chủ thể chỉ nhận đúng biểu diễn được cấp, chỉ sửa đúng trường được phép, và không vượt chính sách bằng một đường truy vấn hay phát hành khác. Bằng chứng phải nối được quyền theo trường với tài nguyên thật, điểm thực thi, hành vi khi lỗi và dữ liệu thực sự đi qua ranh giới hệ thống.
+Complete field-level authorization is an end-to-end contract: subjects receive only their granted representation, modify only their permitted fields, and cannot bypass policy via alternate queries or release paths. Evidence must connect field permissions to real resources, enforcement points, error behaviors, and actual data crossing system boundaries.

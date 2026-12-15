@@ -1,110 +1,110 @@
-# Confirmation binding: gắn xác nhận với đúng hành động có rủi ro cao
+# Confirmation binding: Binding Confirmation to the Exact High-Risk Action
 
-Một hộp thoại “Bạn có chắc chắn?” không bảo đảm rằng hệ thống sẽ thực thi **đúng hành động người dùng vừa xem và đồng ý**. Trong khoảng thời gian từ khi hiển thị nội dung xác nhận đến khi xử lý lệnh, tham số có thể bị sửa, phiên đăng nhập có thể thay đổi, quyền có thể bị thu hồi hoặc cùng một yêu cầu có thể bị gửi lại. **Confirmation binding** là cơ chế liên kết một lượt xác nhận với **ý định thao tác cụ thể**, gồm ai thực hiện, trong tenant nào, hành động gì, tác động lên đối tượng nào, với tham số nào và trong thời hạn nào.
+An "Are you sure?" dialog does not guarantee the system will execute the **exact action the user just reviewed and agreed to**. Between displaying confirmation details and processing the command, parameters can be altered, the login session can change, permissions can be revoked, or the same request can be submitted again. **Confirmation binding** is the mechanism that ties a confirmation act to a **specific operational intent**—covering who acts, in which tenant, which action, affecting which object, with which parameters, and within which time window.
 
-Bài thuộc chương **High-risk action** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Mục tiêu là áp dụng các khái niệm subject–action–resource–context, RBAC/ABAC, quyền theo đối tượng và tenant vào luồng xác nhận các thao tác nhạy cảm; thực thi quyền phía server, lưu dấu kiểm toán và kiểm thử khả năng vượt quyền.
+This lesson belongs to the **High-risk action** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. The goal is to apply subject–action–resource–context, RBAC/ABAC, and object- and tenant-level permissions to sensitive confirmation flows; enforce permissions server-side, preserve audit trails, and test privilege bypass vectors.
 
-## 1. Bài toán: xác nhận một việc nhưng thực thi một việc khác
+## 1. The problem: confirming one thing yet executing another
 
-Giả sử một nền tảng quản lý tổ chức cho phép chủ sở hữu tenant cấp vai trò **admin** cho thành viên khác. Đây là thao tác có thể mở rộng quyền truy cập trên phạm vi lớn.
+Suppose an organization-management platform lets tenant owners grant the **admin** role to another member. This operation expands privileges across a broad scope.
 
-Luồng thiếu an toàn có thể diễn ra như sau:
+An insecure flow might unfold as follows:
 
-1. Giao diện hiển thị: “Cấp quyền admin cho **Bình** trong **Tổ chức A**?”
-2. Người thao tác bấm **Xác nhận**.
-3. Trình duyệt gửi yêu cầu cuối cùng kèm `targetUserId`, `tenantId`, `newRole` từ trạng thái đang giữ trên client.
-4. Server chỉ kiểm tra `confirmed: true` rồi cập nhật cơ sở dữ liệu.
+1. The UI displays: "Grant admin role to **Binh** in **Organization A**?"
+2. The operator clicks **Confirm**.
+3. The browser sends the final request with `targetUserId`, `tenantId`, and `newRole` from client-held state.
+4. The server checks only `confirmed: true` and updates the database.
 
-Nếu trạng thái client bị sửa từ `targetUserId=Binh` thành một tài khoản khác, từ `newRole=editor` thành `admin`, hoặc đổi tenant, server có thể thực thi một lệnh không tương ứng với nội dung đã hiển thị. Nếu xác nhận chỉ là một cờ boolean, cờ này cũng có thể được tái sử dụng cho một hành động khác.
+If client state is modified from `targetUserId=Binh` to another account, from `newRole=editor` to `admin`, or across tenants, the server may execute a command mismatching what was shown. If confirmation is merely a boolean flag, that flag can also be reused for an entirely different action.
 
-Cần phân biệt bốn cơ chế liên quan:
+Distinguish four related mechanisms:
 
-| Cơ chế | Câu hỏi cần trả lời | Điều cơ chế đó **không** tự bảo đảm |
+| Mechanism | Question to answer | What that mechanism does **not** guarantee by itself |
 |---|---|---|
-| **Authorization** | Chủ thể có quyền làm hành động này trên tài nguyên này ngay bây giờ không? | Người dùng đã chủ động xác nhận ý định |
-| **Confirmation binding** | Lượt xác nhận này có đúng với ý định thao tác đã chốt không? | Chủ thể vẫn có quyền tại lúc thực thi |
-| **Step-up authentication** | Người đang thực hiện đã chứng minh danh tính ở mức bảo đảm phù hợp chưa? | Bằng chứng xác thực đã được liên kết với *giao dịch cụ thể* |
-| **Replay / idempotency control** | Cùng ý định có bị thực thi hai lần không? | Mọi tham số hoặc quyền đều hợp lệ |
+| **Authorization** | Does the subject have permission to perform this action on this resource right now? | That the user intentionally confirmed the action |
+| **Confirmation binding** | Does this confirmation match the exact frozen operational intent? | That the subject still holds permission at execution time |
+| **Step-up authentication** | Has the actor proven identity at an appropriate assurance level? | That the authentication proof was bound to *this specific transaction* |
+| **Replay / idempotency control** | Is the same intent prevented from executing twice? | That all parameters or permissions are valid |
 
-Vì vậy, một lượt xác nhận hợp lệ **không thay thế** việc kiểm tra authorization. Khi thực thi vẫn phải đánh giá lại quyền RBAC/ABAC và trạng thái của bản ghi.
+Therefore, a valid confirmation **does not replace** authorization checks. At execution time, RBAC/ABAC permissions and record state must still be re-evaluated.
 
-## 2. Các thành phần phải được liên kết
+## 2. Components that must be bound together
 
-Hãy coi một yêu cầu xác nhận là một **pending intent** (ý định thao tác đang chờ). Server tạo ý định này sau khi đã xác thực người gọi và chuẩn hóa tham số. Một bản ghi chờ có thể gồm:
+Treat a confirmation request as a **pending intent**. The server creates this intent after authenticating the caller and normalizing parameters. A pending record may contain:
 
-| Trường | Tác dụng |
+| Field | Purpose |
 |---|---|
-| `confirmationId` | ID ngẫu nhiên, khó đoán, dùng để tham chiếu một lượt xác nhận duy nhất |
-| `actorId` | Chủ thể đã tạo ý định, lấy từ phiên xác thực |
-| `sessionBinding` | Dấu nhận diện phiên hoặc ngữ cảnh xác thực đã được server quản lý; hạn chế xác nhận từ phiên khác |
-| `tenantId` | Ranh giới tenant đã xác minh |
-| `action` | Động từ nghiệp vụ chính xác, chẳng hạn `membership.promote_to_admin` |
-| `resourceId`, `targetId` | Đối tượng bị tác động và người nhận quyền |
-| `payload` | Tham số nghiệp vụ bất biến, ví dụ `newRole=admin` |
-| `expectedVersion` | Phiên bản bản ghi đích ở lúc chuẩn bị; phát hiện dữ liệu đã đổi |
-| `expiresAt` | Thời điểm hết hiệu lực của xác nhận |
-| `status`, `consumedAt` | Trạng thái `pending` / `consumed` / `expired` / `cancelled` |
-| `intentDigest` (tùy chọn) | Dấu vân tay của ý định đã chuẩn hóa, phục vụ liên kết bằng chứng step-up và audit |
+| `confirmationId` | Random, unpredictable ID referencing a unique confirmation flow |
+| `actorId` | Subject who created the intent, taken from the verified session |
+| `sessionBinding` | Server-managed session identifier or authentication context; restricts confirming from another session |
+| `tenantId` | Verified tenant boundary |
+| `action` | Exact business verb, e.g., `membership.promote_to_admin` |
+| `resourceId`, `targetId` | Affected object and privilege recipient |
+| `payload` | Immutable business parameters, e.g., `newRole=admin` |
+| `expectedVersion` | Target record version at preparation time; detects stale data |
+| `expiresAt` | Confirmation expiration timestamp |
+| `status`, `consumedAt` | State: `pending` / `consumed` / `expired` / `cancelled` |
+| `intentDigest` (optional) | Fingerprint of the canonicalized intent for binding step-up proofs and audits |
 
-Cần liên kết các thành phần ở cả **thời điểm chuẩn bị** và **thời điểm thực thi**. Ví dụ, một xác nhận “cấp admin cho Bình tại tenant A” không được dùng để cấp admin cho An, cấp quyền trong tenant B, xóa tài khoản, hoặc đổi quyền của một bản ghi khác.
+These components must be bound at both **preparation time** and **execution time**. For instance, confirming "grant admin to Binh in tenant A" must not be usable to grant admin to An, grant privileges in tenant B, delete an account, or modify another record's role.
 
-`confirmationId` không phải là credential cho phép vượt quyền. Kể cả khi người khác có được ID này, server vẫn phải xác minh actor, tenant, session, quyền và các điều kiện còn hiệu lực. Một ID khó đoán chỉ là một phần của phòng vệ.
+`confirmationId` is not a credential granting privilege bypass. Even if someone obtains this ID, the server must still verify actor, tenant, session, permissions, and active conditions. An unpredictable ID is only one layer of defense.
 
-### Nên cố định những gì?
+### What should be frozen?
 
-- **Đối tượng:** ID tài nguyên đích và các quan hệ nghiệp vụ có ý nghĩa.
-- **Hành động:** tên action, phương thức nghiệp vụ, cấp quyền hoặc mức độ tác động.
-- **Giá trị:** các trường làm thay đổi kết quả, chẳng hạn vai trò mới, số tiền/người nhận khi chuyển khoản, danh sách bản ghi khi xóa hàng loạt.
-- **Ngữ cảnh có liên quan:** tenant, actor, session, phương thức step-up, thời hạn.
-- **Điều kiện thực thi:** version hoặc trạng thái mong đợi để từ chối một ý định đã cũ.
+- **Object:** target resource ID and meaningful business relationships.
+- **Action:** action name, business operation, privilege tier, or impact level.
+- **Values:** fields that change outcomes, such as new role, transfer amount/recipient, or explicit record list in bulk deletion.
+- **Relevant context:** tenant, actor, session, step-up method, deadline.
+- **Execution preconditions:** expected version or state to reject stale intents.
 
-Không cần lưu toàn bộ HTTP request. Nên lưu **payload nghiệp vụ đã chuẩn hóa và được server kiểm tra**, bởi các khác biệt như thứ tự trường JSON, cách viết Unicode hoặc giá trị mặc định dễ làm việc băm request thô thiếu nhất quán. Nếu dùng digest, tính nó từ định dạng chuẩn đã định nghĩa rõ và vẫn lưu hoặc xác minh được nội dung gốc.
+You do not need to store the entire raw HTTP request. Store the **server-validated, canonicalized business payload**, since variations in JSON key order, Unicode forms, or defaults easily make raw-request hashing inconsistent. When using a digest, compute it from a well-defined canonical format and still retain or verify the original content.
 
-## 3. Luồng chuẩn bị → hiển thị → xác nhận → thực thi
+## 3. Flow: prepare → display → confirm → execute
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Client
     participant S as Server
     participant D as Database
 
-    U->>C: Chọn cấp admin cho thành viên
+    U->>C: Choose grant admin to member
     C->>S: POST prepare (action + target)
-    S->>D: Kiểm tra role, tenant, trạng thái
-    S->>D: Lưu pending intent bất biến
+    S->>D: Check role, tenant, state
+    S->>D: Save immutable pending intent
     S-->>C: confirmationId + summary + expiresAt
-    C-->>U: Hiển thị đúng summary của server
-    U->>C: Xác nhận (và step-up nếu yêu cầu)
+    C-->>U: Display exact server summary
+    U->>C: Confirm (and step-up if required)
     C->>S: POST confirm (confirmationId + proof)
-    S->>D: Khóa intent, kiểm tra session, TTL, proof
-    S->>D: Kiểm tra lại quyền, version; cập nhật + consume
-    D-->>S: Commit hoặc rollback
-    S-->>C: Kết quả/biên nhận
+    S->>D: Lock intent, check session, TTL, proof
+    S->>D: Re-check permissions, version; update + consume
+    D-->>S: Commit or rollback
+    S-->>C: Outcome/receipt
 ~~~
 
-**Giai đoạn prepare:**
+**Prepare phase:**
 
-1. Xác thực người gọi, xác định tenant và kiểm tra quyền ban đầu.
-2. Kiểm tra dữ liệu đầu vào, xác minh người nhận/đối tượng thuộc đúng tenant.
-3. Tạo bản ghi pending chứa action và payload **bất biến**; tạo ID ngẫu nhiên bằng bộ sinh ngẫu nhiên an toàn; đặt TTL ngắn, chẳng hạn 5 phút (giá trị tùy rủi ro sản phẩm).
-4. Tạo **summary từ chính pending intent** để hiển thị: “Bạn sẽ cấp quyền Admin cho Bình (ID …) trong Tổ chức A”. Hệ thống nên hiển thị tên dễ hiểu và định danh đủ phân biệt hai đối tượng cùng tên.
+1. Authenticate caller, determine tenant, and check initial permissions.
+2. Validate input data and verify recipient/object belongs to the exact tenant.
+3. Create a pending record with **immutable** action and payload; generate random ID via a secure CSPRNG; set a short TTL, such as 5 minutes (value depends on product risk).
+4. Generate a **summary from the exact pending intent** for display: "You are about to grant Admin role to Binh (ID …) in Organization A." Display friendly names alongside distinguishing identifiers to disambiguate same-named entities.
 
-**Giai đoạn confirm:**
+**Confirm phase:**
 
-1. Chỉ nhận `confirmationId` và bằng chứng xác nhận/step-up cần thiết. Không cho client thay role, target hay tenant của intent đang chờ.
-2. Xác thực request và chống CSRF nếu dựa trên cookie phiên; kiểm tra actor, session, tenant, action, TTL và trạng thái chưa sử dụng.
-3. Nếu thao tác yêu cầu step-up, kiểm tra bằng chứng hợp lệ **cho chính pending intent**.
-4. Đọc lại dữ liệu và quyết định cấp quyền **ngay trước khi ghi**. Nếu quyền, trạng thái hoặc version thay đổi không còn thỏa điều kiện, từ chối và yêu cầu tạo ý định mới.
-5. Thực hiện cập nhật, tiêu thụ intent một lần và ghi audit **trong cùng giao dịch** đối với các dữ liệu nội bộ có thể giao dịch cùng nhau.
+1. Accept only `confirmationId` and necessary confirmation/step-up evidence. Never let the client alter role, target, or tenant of a pending intent.
+2. Authenticate the request and enforce CSRF protection if using session cookies; verify actor, session, tenant, action, TTL, and unconsumed state.
+3. If the operation requires step-up, verify valid evidence **for this exact pending intent**.
+4. Re-read data and authorization decisions **immediately before writing**. If permissions, status, or version changed so conditions no longer hold, reject and require creating a new intent.
+5. Perform the update, consume the intent once, and write audit logs **within the same transaction** for internal data that shares transactional boundaries.
 
-Nếu người dùng thay đổi lựa chọn trên UI (chọn người khác, sửa vai trò, đổi tenant), phải **prepare lại** và hiển thị lại nội dung. Không dùng xác nhận cũ cho payload mới.
+If the user changes their selection in the UI (picks someone else, edits role, switches tenant), they must **re-prepare** and view fresh content. Never reuse an old confirmation for a new payload.
 
-## 4. Ví dụ API: cấp quyền quản trị tenant
+## 4. API example: granting tenant administrator privileges
 
-Ví dụ dưới đây dùng hai bước để cấp admin cho thành viên `u_binh` trong tenant `t_a`. Đường dẫn và cấu trúc là thiết kế minh họa, không phụ thuộc framework.
+The example below uses two steps to grant admin to member `u_binh` in tenant `t_a`. Paths and structures are framework-agnostic illustrations.
 
-### Bước 1: chuẩn bị ý định
+### Step 1: prepare the intent
 
 ~~~http
 POST /tenants/t_a/high-risk-actions/prepare
@@ -116,24 +116,24 @@ Content-Type: application/json
 }
 ~~~
 
-Server xác định `actorId` từ phiên, xác minh actor là **owner đang active** của tenant A và thành viên đích hợp lệ, rồi lưu intent có `targetUserId=u_binh`, `newRole=admin` và version hiện tại của thành viên. Vai trò `admin` được ràng buộc bởi **action đã khai báo ở server**; client không thể tùy ý nâng vai trò bằng cách thêm trường ngoài hợp đồng API.
+The server resolves `actorId` from the session, verifies the actor is an **active owner** of tenant A and the target member is valid, then saves an intent with `targetUserId=u_binh`, `newRole=admin`, and the member's current version. The `admin` role is fixed by the **server-declared action**; clients cannot arbitrarily escalate roles by injecting extra fields outside the API contract.
 
 ~~~json
 {
   "confirmationId": "ci_7nDqvU9r",
   "expiresAt": "2026-11-28T12:10:00Z",
   "summary": {
-    "action": "Cấp quyền quản trị",
-    "tenant": "Tổ chức A",
-    "target": "Bình (u_binh)",
+    "action": "Grant administrative privileges",
+    "tenant": "Organization A",
+    "target": "Binh (u_binh)",
     "newRole": "admin"
   }
 }
 ~~~
 
-ID và thời điểm chỉ mang tính minh họa. Summary cần được render an toàn (escape dữ liệu người dùng) để tránh XSS. Trong thực tế, ID nên được tạo bằng bộ sinh số ngẫu nhiên mật mã, đủ entropy.
+IDs and timestamps are illustrative only. Summaries must be rendered safely (escaping user data) to prevent XSS. In production, IDs should use cryptographic random generators with sufficient entropy.
 
-### Bước 2: xác nhận
+### Step 2: confirm
 
 ~~~http
 POST /tenants/t_a/high-risk-actions/confirm
@@ -146,13 +146,13 @@ X-CSRF-Token: <valid-token>
 }
 ~~~
 
-Server tải bản ghi pending theo `confirmationId`, lấy **target và role từ server storage**, rồi kiểm tra lại actor, session, tenant, action, version và điều kiện phân quyền. Không tin vào payload cấp quyền gửi lại từ client ở bước confirm.
+The server loads the pending record by `confirmationId`, reads **target and role from server storage**, and re-checks actor, session, tenant, action, version, and authorization conditions. Never trust privilege-granting payloads sent back from the client during confirm.
 
-Một trường `confirmed: true`, một checkbox được bật hoặc việc client gửi lại nguyên body cũ **không phải** bằng chứng ràng buộc ý định đủ an toàn.
+A `confirmed: true` field, a checked box, or the client resending the original request body is **not** secure intent-binding evidence.
 
-## 5. Thiết kế lưu trữ và thực thi một lần
+## 5. Storage design and single-use execution
 
-Có thể triển khai pending intent bằng một bảng dữ liệu:
+Pending intents can be backed by a database table:
 
 ~~~sql
 CREATE TABLE pending_confirmations (
@@ -173,15 +173,15 @@ CREATE TABLE pending_confirmations (
 );
 ~~~
 
-Các kiểu UUID giả định hệ thống đang dùng UUID; nếu hệ thống dùng kiểu ID khác thì thay tương ứng. `session_hash` là giá trị ràng buộc phiên được tạo phía server, không nên ghi raw access token hay secret vào database hoặc audit. Cột `intent_digest` có thể dùng để liên kết challenge step-up với bản ghi; bản thân hash **không cấp quyền**.
+UUID types assume the system uses UUIDs; adjust if using other ID formats. `session_hash` is a server-generated session-binding value; never write raw access tokens or secrets to the database or audit logs. `intent_digest` can link step-up challenges to the record; the hash itself **does not grant permission**.
 
-Mã giả TypeScript sau làm rõ nơi bắt buộc kiểm tra. Các phương thức `tx.*` là **giao diện nghiệp vụ minh họa**, không phải API có sẵn của một ORM:
+The TypeScript pseudocode below clarifies mandatory check points. `tx.*` methods are **illustrative business interfaces**, not built-in ORM APIs:
 
 ~~~typescript
 type Principal = {
-  userId: string;           // từ phiên đã xác thực
-  tenantId: string;         // tenant hiện tại đã kiểm tra
-  sessionBinding: string;  // định danh phiên do server quản lý
+  userId: string;           // from verified session
+  tenantId: string;         // verified active tenant
+  sessionBinding: string;   // server-managed session identifier
 };
 
 async function preparePromoteAdmin(
@@ -221,7 +221,7 @@ async function preparePromoteAdmin(
 }
 ~~~
 
-Khi confirm, lấy intent, kiểm tra bảo đảm xác thực bước hai đã liên kết đúng `intentDigest` / `confirmationId`, rồi khóa và cập nhật dữ liệu trong transaction. Không tin vào role được nhúng trong session từ lâu nếu ứng dụng cho phép thu hồi quyền tức thời.
+On confirm, load the intent, verify second-factor authentication binds the exact `intentDigest` / `confirmationId`, then lock and update data inside a transaction. Never trust roles embedded long ago in a session if the application supports immediate revocation.
 
 ~~~typescript
 async function confirmPromoteAdmin(
@@ -230,13 +230,13 @@ async function confirmPromoteAdmin(
   confirmationId: string,
   stepUpProof: StepUpProof
 ) {
-  // verifyIntentProof kiểm tra và ghi nhận bằng chứng theo đúng intent.
-  // Phần tạo challenge/đối chiếu chữ ký triển khai riêng, không do client tự xác nhận.
+  // verifyIntentProof verifies and records proof for exact intent.
+  // Challenge generation/signature verification is implemented separately, never client-confirmed.
   const verified = await verifyIntentProof(actor, confirmationId, stepUpProof);
 
   return db.transaction(async (tx) => {
     const intent = await tx.pendingConfirmations.lockById(confirmationId);
-    // lockById tương ứng SELECT ... FOR UPDATE.
+    // lockById corresponds to SELECT ... FOR UPDATE.
 
     if (!intent || intent.status !== "pending" ||
         intent.expiresAt <= clock.now()) {
@@ -253,8 +253,8 @@ async function confirmPromoteAdmin(
       throw new ForbiddenError();
     }
 
-    // Bằng chứng step-up phải thuộc đúng ý định, chưa bị tiêu thụ,
-    // có đủ độ mạnh và được kiểm tra một lần tại server.
+    // Step-up evidence must belong to exact intent, be unconsumed,
+    // meet required strength, and be verified once server-side.
     await tx.stepUpProofs.requireAndConsume({
       verified,
       actorId: actor.userId,
@@ -278,7 +278,7 @@ async function confirmPromoteAdmin(
       throw new StaleOrUnauthorizedError();
     }
 
-    // Cập nhật có kiểm tra version để tránh dùng snapshot cũ.
+    // Version-checked update prevents acting on stale snapshots.
     const changed = await tx.memberships.promoteToAdminIfVersion(
       intent.tenantId,
       intent.targetMemberId,
@@ -300,108 +300,108 @@ async function confirmPromoteAdmin(
 }
 ~~~
 
-Trong hệ thống thật, **mọi** đường cập nhật role cần tuân thủ khóa/giao dịch và kiểm tra policy đồng nhất. Phương thức `promoteToAdminIfVersion` cần kiểm tra version trong điều kiện UPDATE, tăng version sau khi cập nhật, và không được chuyển `owner` thành `admin`. Các thành phần khác của chính sách (chẳng hạn giới hạn số owner, trạng thái tenant, policy version, phân quyền theo đối tượng) cũng cần được đánh giá lại. Nếu chính sách thay đổi sau prepare, nên từ chối intent cũ và buộc prepare lại.
+In a real system, **every** role-update path must follow consistent locking/transactions and policy checks. `promoteToAdminIfVersion` must check version in its UPDATE predicate, increment version afterward, and never demote an `owner` to `admin`. Other policy rules (such as owner caps, tenant status, policy version, object-level permissions) must also be re-evaluated. If policy changed after prepare, reject the old intent and force re-preparation.
 
-**Vì sao dùng transaction và khóa hàng?** Hai request confirm gửi gần như đồng thời không được cùng thấy `pending` rồi cùng thực thi. Với `SELECT ... FOR UPDATE`, request thứ hai phải chờ request thứ nhất hoàn tất; sau đó nó thấy `consumed` và không cập nhật lần nữa. Điều kiện version bảo vệ thêm cho bản ghi đích trước cập nhật. Nếu transaction thất bại, cập nhật role và đánh dấu consumed đều rollback.
+**Why use transactions and row locks?** Two nearly simultaneous confirm requests must not both observe `pending` and execute. With `SELECT ... FOR UPDATE`, the second request waits for the first to finish; it then observes `consumed` and performs no duplicate update. Version predicates further protect the target record before modification. If the transaction fails, both the role update and consumption marker roll back.
 
-Nếu thao tác bao gồm tác dụng phụ ngoài database (gửi thông báo, gọi nhà cung cấp thanh toán, xóa tài nguyên cloud), không thể giả định transaction database tự rollback được tác vụ bên ngoài. Nên ghi **outbox event trong cùng transaction**, xử lý bên ngoài bằng consumer có idempotency key và cơ chế retry thích hợp.
+If the operation involves side effects outside the database (sending notifications, calling payment providers, deleting cloud resources), do not assume the database transaction rolls back external calls. Record an **outbox event in the same transaction**, and process externally using consumers with idempotency keys and proper retry logic.
 
-## 6. Step-up phải liên kết với đúng giao dịch khi cần bảo đảm mạnh
+## 6. Step-up must bind to the exact transaction when strong assurance is needed
 
-Một số thao tác đòi hỏi xác thực bổ sung, chẳng hạn đổi chủ sở hữu, hạ mức bảo vệ dữ liệu, cấp role quyền lực cao, xoá toàn bộ tenant hoặc chuyển tiền.
+Certain operations require additional authentication, such as transferring ownership, lowering data protection, granting powerful roles, deleting entire tenants, or transferring funds.
 
-**Chỉ kiểm tra “đã làm MFA trong 10 phút”** có thể đáp ứng một chính sách reauthentication theo phiên, nhưng chưa chứng minh rằng người dùng đã xác nhận **đúng nội dung giao dịch đang thực hiện**. Nếu sản phẩm yêu cầu *transaction-specific confirmation*, cần liên kết bằng chứng step-up với intent bất biến:
+**Checking only "completed MFA within 10 minutes"** may satisfy a session-based reauthentication policy, yet fails to prove the user confirmed the **exact content of the current transaction**. If the product requires *transaction-specific confirmation*, bind step-up evidence to the immutable intent:
 
-1. Server tạo challenge gắn với `confirmationId`, `intentDigest`, actor và phiên; challenge có TTL, chỉ sử dụng một lần.
-2. Giao diện hiển thị nội dung mà server sẽ thực thi. Với thao tác nhạy cảm, cần xác nhận đúng các trường trọng yếu như người nhận, số tiền, tenant hoặc role.
-3. Server kiểm tra proof/chữ ký/challenge theo phương thức xác thực được chọn, gắn kết quả với **chính intent** rồi đánh dấu proof đã sử dụng một lần.
-4. Sau đó kiểm tra lại authorization và tình trạng tài nguyên trước khi commit.
+1. Server generates a challenge bound to `confirmationId`, `intentDigest`, actor, and session; the challenge has a TTL and single-use semantics.
+2. The UI displays the exact content the server will execute. For sensitive operations, confirm critical fields such as recipient, amount, tenant, or role.
+3. Server verifies proof/signature/challenge per the chosen authentication method, binds the result to the **exact intent**, and marks the proof consumed once.
+4. Afterward, re-check authorization and resource state before committing.
 
-Ví dụ, WebAuthn có thể chứng minh người dùng kiểm soát một authenticator và đã đáp ứng user verification khi được yêu cầu. Ứng dụng có thể lưu quan hệ giữa challenge WebAuthn và digest của intent phía server để kiểm tra sự liên kết. Tuy nhiên, **WebAuthn thông thường không tự bảo đảm authenticator đã hiển thị nội dung giao dịch**; nếu cần bằng chứng người dùng xem và duyệt chính các trường đó trên thiết bị tin cậy, phải thiết kế thêm quy trình hiển thị/ký giao dịch phù hợp.
+For example, WebAuthn proves the user controls an authenticator and satisfied user verification when required. The application can store the association between the WebAuthn challenge and the server-side intent digest to verify binding. However, **standard WebAuthn does not guarantee the authenticator displayed the transaction content**; if you need proof that the user viewed and signed those exact fields on a trusted device, build a dedicated transaction-display/signing flow.
 
-SMS OTP hoặc TOTP chỉ được nhập lại trong phiên, không ràng buộc riêng với intent, cũng không tự trở thành bằng chứng đồng ý với mọi trường của giao dịch. Phân biệt rõ mức bảo đảm của từng thiết kế và mô hình đe dọa đã chọn.
+SMS OTP or TOTP merely re-entered in a session, without specific binding to the intent, does not constitute proof of consent to every transaction field. Clearly distinguish the assurance guarantees of each design and chosen threat model.
 
-## 7. Những trường hợp dễ làm đứt liên kết
+## 7. Common pitfalls that break binding
 
-| Sai sót | Rủi ro | Cách xử lý |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Confirm gửi lại `targetId`, `newRole` và server dùng trực tiếp | Thay người nhận hoặc nâng quyền ngoài nội dung đã duyệt | Lưu payload ở server, confirm chỉ tra pending intent |
-| Chỉ lưu `confirmed: true` theo user | Dùng xác nhận của thao tác này cho thao tác khác | Tạo confirmationId riêng cho mỗi ý định đã cố định |
-| Intent không ràng buộc actor/session | Người khác dùng ID để xác nhận | Kiểm tra actor, tenant, sessionBinding, proof |
-| Không có TTL hoặc cờ consumed | Xác nhận bị gửi lại, gửi muộn | Giới hạn thời gian và consume nguyên tử |
-| UI tự dựng summary khác payload server | Người dùng thấy một việc, server làm việc khác | Summary tạo từ cùng bản ghi ý định bất biến |
-| Check role tại prepare, không check khi confirm | Quyền bị thu hồi nhưng lệnh vẫn được thực thi | Tái kiểm tra RBAC/ABAC/tenant tại commit |
-| Resource đổi sau khi prepare | Xử lý nhầm trạng thái hoặc giá trị mới | Kiểm tra version/trạng thái, từ chối stale intent |
-| Step-up dùng chung cho mọi action | Proof của ý định A xác nhận ý định B | Gắn proof với action + intentDigest và chống replay |
-| Chỉ xác nhận ở frontend | API bị gọi trực tiếp hoặc vượt qua JS | Bắt buộc kiểm tra ở server |
-| Dùng signed token nhưng không theo dõi replay | Token hợp lệ bị dùng nhiều lần | Có trạng thái one-time/revocation hoặc kho lưu consumed |
-| Batch chỉ ràng buộc số lượng, không ràng buộc tập đối tượng | Đổi các đối tượng bị tác động giữ nguyên count | Chốt danh sách ID/điều kiện chọn và version hoặc snapshot rõ ràng |
+| Confirm resends `targetId`, `newRole` and server uses them directly | Swaps recipient or escalates privilege outside approved content | Store payload server-side; confirm looks up pending intent only |
+| Stores only `confirmed: true` per user | Reuses confirmation of one action for another | Issue distinct `confirmationId` for each frozen intent |
+| Intent unbound to actor/session | Someone else uses the ID to confirm | Check actor, tenant, `sessionBinding`, and proof |
+| Missing TTL or consumed flag | Replayed or stale confirmation | Enforce time limits and atomic consumption |
+| UI builds summary independently of server payload | User sees one thing, server executes another | Generate summary from the same immutable intent record |
+| Checks role at prepare, skips check at confirm | Revoked permissions still execute | Re-check RBAC/ABAC/tenant at commit |
+| Resource changes after prepare | Operates on wrong state or values | Check version/state, reject stale intents |
+| Shared step-up across all actions | Proof for intent A confirms intent B | Bind proof to action + `intentDigest` and prevent replay |
+| Frontend-only confirmation | API called directly or JS bypassed | Enforce checks server-side |
+| Uses signed tokens without replay tracking | Valid token used multiple times | Maintain one-time/revocation state or consumed store |
+| Batch binds only item count, not target set | Swaps affected objects while keeping count identical | Freeze exact ID list/selection criteria and versions or snapshot |
 
-Với thao tác hàng loạt, cần xác định nghĩa của “đã chọn”: tập ID cụ thể hay một bộ lọc thay đổi theo thời gian. Nếu giao diện hiển thị 27 bản ghi đã chọn, việc server chạy lại một truy vấn động rồi xóa 31 bản ghi sau đó là **thay đổi ý định**, dù người dùng vẫn bấm nút xác nhận như cũ. Thiết kế cần đóng băng tập mục tiêu hoặc cảnh báo khi kết quả thay đổi và yêu cầu xác nhận lại.
+For bulk operations, define what "selected" means: a specific set of IDs versus a filter whose results shift over time. If the UI displays 27 selected records and the server later re-runs a dynamic query and deletes 31 records, that **alters the intent**, even though the user clicked the same confirm button. Freeze the target set or warn when results change and require re-confirmation.
 
-Nếu chọn dùng **token tự chứa có chữ ký** thay cho pending intent trong database, token phải xác thực toàn vẹn tất cả trường ràng buộc, kiểm tra `aud`/`purpose`, actor, tenant, thời hạn và cách sử dụng một lần. Chữ ký **không tự giải quyết replay, thu hồi quyền hoặc trạng thái dữ liệu cũ**; hệ thống vẫn cần biện pháp server-side tương ứng.
+If choosing **self-contained signed tokens** instead of database pending intents, the token must integrity-protect all bound fields and validate `aud`/`purpose`, actor, tenant, expiration, and single-use consumption. Signatures **do not automatically solve replay, permission revocation, or stale data states**; the system still needs corresponding server-side controls.
 
-## 8. Thiết kế phản hồi, kiểm toán và trải nghiệm người dùng
+## 8. Designing responses, auditing, and user experience
 
-Giao diện xác nhận nên trình bày các thuộc tính tác động trực tiếp đến quyết định: **hành động, tài nguyên, người chịu tác động, tenant, giá trị mới, hậu quả và tính khó khôi phục**. Không dùng thông báo chung chung “Tiếp tục?” cho mọi thao tác. Nếu có tên trùng, nên có thêm ID hoặc email đã che phù hợp để phân biệt. Dữ liệu render phải được escape chống XSS.
+Confirmation UIs should present attributes that directly inform the decision: **action, resource, affected person, tenant, new value, consequences, and irreversibility**. Avoid generic "Continue?" prompts for all operations. When names collide, display IDs or appropriately masked emails to disambiguate. Rendered data must be escaped against XSS.
 
-Khi intent hết hạn hoặc dữ liệu đã đổi, trả phản hồi rõ ràng, ví dụ “Nội dung hoặc quyền truy cập đã thay đổi. Vui lòng kiểm tra và xác nhận lại.” Không âm thầm tạo một intent khác và tiếp tục xử lý bằng cú nhấp cũ.
+When an intent expires or data changes, return a clear response, such as "Content or access permissions have changed. Please review and confirm again." Never silently create another intent and proceed using the old click.
 
-Một quy ước API khả thi:
+A workable API convention:
 
-- **401 Unauthorized:** không có phiên xác thực hợp lệ.
-- **403 Forbidden:** người gọi hiện không có quyền thao tác.
-- **404 Not Found:** có thể dùng khi muốn che giấu sự tồn tại của một resource/intent không thuộc quyền người gọi.
-- **409 Conflict:** dữ liệu hoặc version của tài nguyên đã thay đổi, cần tạo intent mới.
-- **410 Gone** hoặc **409 Conflict:** intent đã hết hạn hoặc đã tiêu thụ; chọn quy ước nhất quán và tránh rò rỉ thông tin.
-- **200/201/204:** hoàn thành; nếu nhận lại request sau khi phản hồi thành công bị mất, có thể trả biên nhận đã xử lý **cho đúng actor và intent**, không thực thi lại.
+- **401 Unauthorized:** no valid authenticated session.
+- **403 Forbidden:** caller currently lacks permission for the operation.
+- **404 Not Found:** usable when hiding the existence of an unauthorized resource/intent.
+- **409 Conflict:** resource data or version changed; a new intent is required.
+- **410 Gone** or **409 Conflict:** intent expired or already consumed; choose one consistent convention and avoid info leaks.
+- **200/201/204:** completed; if a request arrives again because a success response was lost, you may return the processed receipt **for the exact actor and intent** without re-executing.
 
-Audit cần lưu tối thiểu các trường thích hợp: `actorId`, `tenantId`, `action`, `targetId`, `confirmationId`, dấu vân tay ý định, thời điểm prepare/confirm, kết quả, lý do từ chối đã chuẩn hóa và correlation ID. **Không ghi raw OTP, WebAuthn secret, session token hoặc thông tin nhạy cảm không cần thiết**. Quyền xem audit và thời gian lưu cũng là thành phần của chính sách bảo mật.
+Audit logs should capture at minimum appropriate fields: `actorId`, `tenantId`, `action`, `targetId`, `confirmationId`, intent fingerprint, prepare/confirm timestamps, outcome, normalized denial reasons, and correlation ID. **Never log raw OTPs, WebAuthn secrets, session tokens, or unnecessary sensitive details.** Audit read permissions and retention periods are also part of security policy.
 
-Việc giảm số lượt xác nhận lặp lại là mục tiêu UX hợp lý, nhưng không nên bỏ liên kết đối với thao tác thực sự có rủi ro cao. Mức step-up, TTL và nội dung summary cần phù hợp với mức ảnh hưởng của action.
+Reducing repetitive confirmation prompts is a reasonable UX goal, yet never drop binding for genuinely high-risk operations. Step-up strength, TTL, and summary detail should match the action's impact.
 
-## 9. Ma trận kiểm thử confirmation binding
+## 9. Confirmation binding test matrix
 
-Kiểm thử trên API thực tế với ít nhất hai tenant, hai chủ thể, nhiều phiên và nhiều bản ghi đích. Không chỉ kiểm tra một hàm so sánh token trong unit test.
+Test against real APIs with at least two tenants, two subjects, multiple sessions, and multiple target records—not merely unit-testing a token comparison helper.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Owner tenant A chuẩn bị và xác nhận đúng target, cùng session, còn hạn | Thành công đúng một lần |
-| Cùng confirmationId gửi hai lần liên tiếp | Chỉ một lần thay đổi dữ liệu |
-| Hai request confirm đồng thời | Chỉ một giao dịch được ghi; request còn lại không lặp tác động |
-| Attacker thay `targetUserId` hoặc `newRole` trong confirm | Không ảnh hưởng payload đã lưu; tốt hơn là reject field ngoài schema |
-| Dùng ID xác nhận của tenant A trong tenant B | Từ chối |
-| Người B lấy confirmationId của người A | Từ chối, không tiết lộ dữ liệu của A |
-| Cùng actor nhưng session khác khi policy yêu cầu ràng buộc phiên | Từ chối |
-| Confirmation đã quá hạn | Không thực thi, yêu cầu prepare lại |
-| Owner bị thu hồi quyền sau prepare | Từ chối ở confirm |
-| Thành viên đích đổi role/version sau prepare | Từ chối stale intent |
-| Step-up proof tạo cho intent khác | Từ chối |
-| Step-up proof đã được sử dụng | Từ chối |
-| Thiếu CSRF token khi dùng cookie phiên | Từ chối request gây thay đổi |
-| Xác nhận thành công nhưng client không nhận response | Retry không làm lặp tác động |
-| Audit hoặc outbox trong transaction thất bại | Rollback nhất quán theo chính sách |
-| Batch target thay đổi sau prepare | Không tác động lên tập mục tiêu ngoài phần đã xác nhận |
+| Tenant A owner prepares and confirms valid target, same session, unexpired | Succeeds exactly once |
+| Same `confirmationId` sent twice consecutively | Data mutated at most once |
+| Two concurrent confirm requests | Only one transaction recorded; the other produces no duplicate effect |
+| Attacker alters `targetUserId` or `newRole` in confirm | Cannot alter stored payload; better to reject off-schema fields |
+| Tenant A confirmation ID used in tenant B | Denied |
+| User B obtains user A's `confirmationId` | Denied, reveals none of A's data |
+| Same actor in different session when session binding required | Denied |
+| Expired confirmation | Does not execute; requires re-prepare |
+| Owner loses privileges after prepare | Denied at confirm |
+| Target member changes role/version after prepare | Reject stale intent |
+| Step-up proof generated for another intent | Denied |
+| Step-up proof already consumed | Denied |
+| Missing CSRF token with cookie session | Reject state-changing request |
+| Confirm succeeds yet client drops response | Retry causes no duplicate effect |
+| Audit or outbox fails inside transaction | Consistent rollback per policy |
+| Batch target set changes after prepare | No side effects outside confirmed target set |
 
-Ngoài trường hợp hợp lệ, cần có thử nghiệm fuzz dữ liệu đầu vào, nhiều action có cấu trúc payload gần giống nhau, chuyển user/tenant giữa các bước, tái sử dụng ID sau logout, thay đổi quyền trong khi confirm, và kiểm thử bằng đúng role database của ứng dụng (nếu dùng Row-Level Security).
+Beyond happy paths, run input fuzzing, multiple actions with similar payload shapes, switching users/tenants mid-flow, reusing IDs post-logout, modifying permissions during confirm, and testing under the application's actual database role (if using Row-Level Security).
 
-## 10. Checklist triển khai
+## 10. Implementation checklist
 
-1. **Chuẩn hóa và đóng băng intent phía server** ngay tại prepare; tạo summary từ chính intent đó.
-2. **Ràng buộc đủ subject–action–resource–context**: actor, tenant, session, action, target và toàn bộ tham số nghiệp vụ quan trọng.
-3. **Đặt TTL và giới hạn sử dụng một lần**; tạo ID/challenge có độ ngẫu nhiên an toàn.
-4. **Xác nhận lại authorization tại thời điểm thực thi**, bao gồm vai trò tenant, quyền đối tượng, trạng thái và version cần thiết.
-5. **Gắn step-up proof với intent** nếu cần xác nhận riêng cho giao dịch; phân biệt khả năng xác thực danh tính và xác thực ý định.
-6. **Khóa/consume/cập nhật nguyên tử**, thiết kế idempotency cho retry, dùng outbox cho hiệu ứng ngoài database.
-7. **Chống CSRF, XSS, rò rỉ qua lỗi/log** và kiểm tra mọi trường hợp cross-user/cross-tenant/replay/race.
-8. **Từ chối khi có thay đổi**, hiển thị thông tin mới và yêu cầu người dùng xác nhận lại.
+1. **Canonicalize and freeze intent server-side** at prepare; build summaries from that exact intent.
+2. **Bind full subject–action–resource–context:** actor, tenant, session, action, target, and all critical business parameters.
+3. **Enforce TTLs and single-use:** generate IDs/challenges with cryptographically secure randomness.
+4. **Re-verify authorization at execution time**, including tenant roles, object permissions, status, and required versions.
+5. **Bind step-up proofs to the intent** when transaction-specific confirmation is needed; distinguish identity verification from intent verification.
+6. **Lock/consume/update atomically**, design idempotency for retries, and use an outbox for off-database effects.
+7. **Defend against CSRF, XSS, error/log leakage**, and test all cross-user/cross-tenant/replay/race cases.
+8. **Reject on change**, surface updated details, and require fresh user confirmation.
 
-### Tự kiểm tra
+### Self-check
 
-- Vì sao một hộp thoại có hai nút “Hủy” và “Đồng ý” chưa bảo đảm confirmation binding?
-- Nếu người dùng đã hoàn tất MFA 5 phút trước, điều đó chứng minh được những gì và chưa chứng minh được những gì về yêu cầu cấp admin hiện tại?
-- Khi actor bị mất quyền owner hoặc member đích đổi role sau khi chuẩn bị, server phải xử lý xác nhận cũ thế nào?
-- Làm thế nào để bảo đảm hai request confirm đồng thời không dẫn đến hai lần chuyển tiền, cấp quyền hoặc xóa dữ liệu?
-- Vì sao dùng chữ ký HMAC cho payload mà không theo dõi one-time state vẫn có thể dẫn tới replay?
+- Why does a dialog with "Cancel" and "Agree" buttons not guarantee confirmation binding?
+- If a user completed MFA 5 minutes ago, what does that prove and what does it fail to prove about the current admin-grant request?
+- When an actor loses owner privileges or the target member changes roles after preparation, how must the server handle the old confirmation?
+- How do you ensure two concurrent confirm requests do not trigger two fund transfers, role grants, or deletions?
+- Why can signing a payload with HMAC without tracking one-time state still allow replay?
 
-**Điểm cần ghi nhớ:** một xác nhận đáng tin cậy phải chỉ đến **một ý định bất biến, còn hiệu lực, của đúng chủ thể và ngữ cảnh**, và được kiểm tra lại quyền trước khi thực thi. Ràng buộc này biến thao tác “người dùng vừa bấm Đồng ý” thành một quyết định có thể đối chiếu, kiểm toán và thực thi an toàn ngay cả khi client, quyền hoặc dữ liệu thay đổi giữa hai bước.
+**Key takeaway:** a trustworthy confirmation must point to **one immutable, active intent belonging to the right subject and context**, with permissions re-checked before execution. This binding turns "the user just clicked Agree" into a verifiable, auditable, and safely executable decision even if clients, permissions, or data change between steps.

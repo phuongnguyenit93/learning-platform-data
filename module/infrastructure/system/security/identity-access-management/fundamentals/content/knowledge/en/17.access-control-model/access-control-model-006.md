@@ -1,129 +1,129 @@
 # Coarse-grained access
 
-## 1. Coarse-grained access là gì?
+## 1. What is coarse-grained access?
 
-Coarse-grained access là cách kiểm soát truy cập ở phạm vi tương đối rộng, chẳng hạn một ứng dụng, phân hệ, nhóm chức năng hoặc loại thao tác. Thay vì quyết định riêng cho từng bản ghi hoặc từng trường dữ liệu, hệ thống trả lời những câu hỏi như:
+Coarse-grained access is access control applied at a relatively broad scope, such as an application, module, feature group, or operation category. Rather than deciding separately for each record or field, the system answers questions like:
 
-- Người dùng có được mở phân hệ thanh toán không?
-- Danh tính này có được sử dụng chức năng xuất hóa đơn không?
-- Nhân viên hỗ trợ có được truy cập công cụ quản lý ticket không?
-- Tài khoản dịch vụ có được gọi nhóm API báo cáo không?
+- Is the user allowed to open the billing module?
+- Is this identity allowed to use the invoice-export feature?
+- Is the support staff member allowed to access the ticket management tool?
+- Is the service account allowed to call the reporting API group?
 
-“Coarse” mô tả độ hạt của quyết định, không có nghĩa quyết định đó được triển khai sơ sài. Một quy tắc cho phép đọc toàn bộ tài liệu công khai có thể hoàn toàn phù hợp với yêu cầu. Ngược lại, một kiểm tra vai trò rất ngắn có thể không đủ khi người dùng chỉ được đọc những hồ sơ được giao.
+“Coarse” describes the granularity of the decision, not sloppy implementation. A rule allowing access to all public documentation may fit requirements completely. Conversely, a short role check is insufficient when users may read only records assigned to them.
 
-Ví dụ, Lan có permission invoice.read trong tenant A. Kiểm tra permission này cho biết Lan được tham gia chức năng đọc hóa đơn theo hợp đồng của ứng dụng. Nó chưa tự nói Lan được đọc hóa đơn nào nếu quyền dữ liệu còn bị giới hạn theo khách hàng, bộ phận hoặc quan hệ phân công.
+For example, Lan holds `invoice.read` in tenant A. Checking this permission establishes that Lan can participate in the invoice-reading feature per the application contract. It does not specify which invoices Lan may read if data access is further restricted by customer, department, or assignment.
 
-Phân biệt chính cần giữ là:
-
-~~~text
-Quyền sử dụng chức năng
-khác với
-quyền trên từng đối tượng và dữ liệu mà chức năng xử lý.
-~~~
-
-Trong nền tảng IAM, coarse-grained access thường là một lớp kiểm soát ban đầu giúp giới hạn khả năng sử dụng hệ thống. Với những chức năng có yêu cầu chi tiết hơn, nó được phối hợp với tenant scope, ownership, thuộc tính hoặc quan hệ tài nguyên.
-
-## 2. Độ hạt có nhiều chiều
-
-Không có một số lượng bản ghi cố định để phân loại mọi chính sách thành coarse hay fine. Cần xét điều gì được phân biệt trong quyết định.
-
-| Chiều phân biệt | Quy tắc tương đối coarse | Quy tắc chi tiết hơn |
-| --- | --- | --- |
-| Chức năng | Được vào phân hệ Billing | Được đọc, điều chỉnh hoặc xuất hóa đơn theo từng action |
-| Tài nguyên | Được đọc hóa đơn trong một phạm vi rộng | Chỉ đọc hóa đơn được giao |
-| Dữ liệu trả về | Được xem báo cáo | Chỉ xem một số cột hoặc dữ liệu đã che |
-| Ngữ cảnh | Có permission hiện hành | Còn cần mức bảo đảm phiên hoặc điều kiện thao tác |
-| Phạm vi quản trị | Là admin ứng dụng | Chỉ quản lý thành viên của một tenant cụ thể |
-
-Một chính sách có thể chi tiết theo action nhưng rộng theo dữ liệu. Chẳng hạn invoice.export phân biệt rõ thao tác xuất, nhưng có thể cho phép xuất toàn bộ hóa đơn của tenant khi nghiệp vụ đã cấp phạm vi ấy.
-
-Tên permission không tự định nghĩa độ rộng dữ liệu. Cần mô tả cả action, resource scope và những điều kiện cần thiết.
-
-### 2.1. Ví dụ quyền rộng nhưng hợp lệ
-
-Nhân viên kế toán phụ trách toàn tenant có thể được đọc mọi hóa đơn của tenant đó. Nếu đây là yêu cầu đã được xác nhận, hệ thống không cần giả lập một điều kiện “owner phải là người gọi” chỉ để làm chính sách trông chi tiết hơn.
-
-Tuy nhiên, vẫn phải xác định:
+The key distinction to keep clear is:
 
 ~~~text
-Mọi hóa đơn của tenant nào?
-Loại dữ liệu nào được đọc?
-Có bao gồm hóa đơn lưu trữ hoặc đặc biệt nhạy cảm không?
-Có được tải file hoặc xuất hàng loạt không?
-Quyền có còn hiệu lực với request hiện tại không?
+Permission to use a feature
+differs from
+permission on each specific object and data handled by that feature.
 ~~~
 
-Quyền rộng có chủ đích vẫn cần phạm vi rõ ràng. Nó không phải quyền đọc mọi dữ liệu trong toàn nền tảng.
+In an IAM platform, coarse-grained access is often an initial control layer limiting system capabilities. For features needing finer distinctions, it is paired with tenant scope, ownership, attributes, or resource relationships.
 
-### 2.2. Ví dụ coarse gate chỉ là điều kiện ban đầu
+## 2. Granularity has multiple dimensions
 
-Nhân viên xử lý hóa đơn có invoice.read, nhưng chỉ được xem những hóa đơn được giao. Trong trường hợp này:
+There is no fixed record count separating coarse from fine policies. Examine what distinctions the decision actually makes.
+
+| Dimension | Relatively coarse rule | Finer-grained rule |
+|---|---|---|
+| Feature | Allowed to enter Billing module | Allowed to read, adjust, or export invoices per action |
+| Resource | Allowed to read invoices across a broad scope | Read only assigned invoices |
+| Returned data | Allowed to view report | View only selected columns or masked fields |
+| Context | Holds active permission | Also requires session assurance or operational conditions |
+| Admin scope | Application admin | Manages members only within one specific tenant |
+
+A policy can be fine-grained on actions yet broad on data. For example, `invoice.export` clearly distinguishes the export action, yet may permit exporting all tenant invoices when business rules grant that scope.
+
+A permission’s name does not define data breadth automatically. Document actions, resource scopes, and required conditions explicitly.
+
+### 2.1. Example of broad yet valid access
+
+An accountant covering an entire tenant may be allowed to read every invoice in that tenant. If that is a confirmed requirement, the system does not need to invent an “owner must be the caller” condition just to appear more granular.
+
+Still, clarify:
 
 ~~~text
-Có invoice.read
-    -> được xét tiếp quyền trên hóa đơn
-    -> chỉ trả dữ liệu nếu phân công và những điều kiện khác hợp lệ
+All invoices of which tenant?
+Which types of data are readable?
+Are archived or highly sensitive invoices included?
+Are file downloads or bulk exports allowed?
+Is the permission still valid for the current request?
 ~~~
 
-Nếu bỏ kiểm tra phân công, permission ở cấp chức năng đã bị sử dụng vượt ý nghĩa được thiết kế.
+Intentional broad access still needs clear boundaries. It is not permission to read all data across the entire platform.
 
-## 3. Coarse-grained access khác gì RBAC, ABAC và ReBAC?
+### 2.2. Example where a coarse gate is only an initial check
 
-RBAC, ABAC và ReBAC mô tả những cách tổ chức căn cứ cấp quyền. Coarse-grained và fine-grained mô tả mức độ phân biệt của quyết định. Hai nhóm khái niệm không phải các lựa chọn loại trừ nhau.
+An invoice processor holds `invoice.read`, yet may view only assigned invoices. In that case:
 
-| Mô hình | Có thể dùng ở mức coarse | Có thể dùng ở mức chi tiết |
-| --- | --- | --- |
-| RBAC | Role BillingViewer có quyền mở phân hệ | Role gắn với một dự án hoặc phạm vi cụ thể |
-| ABAC | Cho nhân viên đang hoạt động dùng công cụ nội bộ | Kết hợp thuộc tính chủ thể, hóa đơn và môi trường |
-| ReBAC | Member tổ chức được vào workspace | Người được giao hoặc cộng tác viên được đọc tài liệu |
-| Permission trực tiếp | Danh tính được gọi API báo cáo | Danh tính được cấp một action trên một tài nguyên |
+~~~text
+Holds invoice.read
+    -> proceed to evaluate invoice-level permissions
+    -> return data only if assignment and other conditions hold
+~~~
 
-Không nên đồng nhất “có role” với coarse hoặc “có policy engine” với fine. Một policy engine vẫn có thể đánh giá một cờ isAdmin rất rộng. Một mô hình role theo tài nguyên có thể diễn đạt quyền khá chi tiết.
+Skipping the assignment check stretches a feature-level permission beyond its intended meaning.
 
-Cũng cần phân biệt với vị trí triển khai. Một kiểm tra tập trung ở gateway không tự là coarse, và một kiểm tra trong service không tự là fine. Độ hạt phụ thuộc thông tin và ngữ nghĩa được dùng để quyết định.
+## 3. How does coarse-grained access differ from RBAC, ABAC, and ReBAC?
 
-## 4. Vai trò của coarse access trong kiến trúc IAM
+RBAC, ABAC, and ReBAC describe ways to organize authorization criteria. Coarse-grained and fine-grained describe how finely a decision distinguishes cases. These two groups are not mutually exclusive choices.
 
-### 4.1. Xác thực trước, phân quyền theo chức năng sau
+| Model | Can be used coarsely | Can be used finely |
+|---|---|---|
+| RBAC | Role `BillingViewer` can open the module | Roles bound to specific projects or scopes |
+| ABAC | Allow active employees to use internal tools | Combine subject, invoice, and environmental attributes |
+| ReBAC | Organization members enter workspace | Assignees or collaborators read documents |
+| Direct permission | Identity may call reporting APIs | Identity granted one action on one specific resource |
 
-Xác thực xác định danh tính đang thực hiện yêu cầu. Coarse authorization xác định danh tính đó có được sử dụng nhóm chức năng đang yêu cầu hay không.
+Do not equate “uses roles” with coarse or “uses a policy engine” with fine. A policy engine can still evaluate a very broad `isAdmin` flag. A resource-scoped role model can express quite detailed permissions.
 
-Token hợp lệ không có nghĩa mọi endpoint đều được phép gọi. Tương tự, danh tính thuộc tenant A chưa tự có quyền xuất dữ liệu của A.
+Also distinguish granularity from deployment location. A centralized check at a gateway is not inherently coarse, and an in-service check is not inherently fine. Granularity depends on the facts and semantics used in the decision.
 
-Một luồng tham khảo là:
+## 4. Role of coarse access in an IAM architecture
+
+### 4.1. Authenticate first, authorize features next
+
+Authentication establishes which identity makes the request. Coarse authorization determines whether that identity is allowed to use the requested feature group.
+
+A valid token does not mean every endpoint is open. Likewise, belonging to tenant A does not automatically grant permission to export A’s data.
+
+A reference flow:
 
 ~~~mermaid
 flowchart TD
-    A["Request"] --> B["Xác thực và dựng ngữ cảnh tin cậy"]
-    B --> C["Kiểm tra quyền chức năng"]
-    C -->|"Không đạt"| D["Không thực hiện thao tác"]
-    C -->|"Đạt"| E["Xác định tài nguyên và phạm vi dữ liệu"]
-    E --> F["Áp dụng chính sách dữ liệu phù hợp"]
-    F -->|"Không đạt hoặc lỗi"| D
-    F -->|"Đạt"| G["Thực hiện thao tác và trả dữ liệu được phép"]
+    A["Request"] --> B["Authenticate and build trusted context"]
+    B --> C["Check functional permission"]
+    C -->|"Denied"| D["Do not execute operation"]
+    C -->|"Passed"| E["Identify resource and data scope"]
+    E --> F["Apply appropriate data policy"]
+    F -->|"Denied or error"| D
+    F -->|"Passed"| G["Execute operation and return permitted data"]
 ~~~
 
-Nếu yêu cầu nghiệp vụ thực sự cho phép toàn bộ dữ liệu trong phạm vi đã xác định, chính sách ở bước dữ liệu có thể kiểm tra đúng phạm vi ấy. Không bắt buộc mỗi tài nguyên phải có một ACL riêng.
+If business rules genuinely allow all data within the resolved scope, the data-layer policy simply enforces that scope. Not every resource needs a separate per-item ACL.
 
-### 4.2. Chặn sớm có ích gì?
+### 4.2. How early blocking helps
 
-Một actor không có invoice.export có thể bị chặn trước khi hệ thống xây dựng báo cáo hoặc đọc nhiều dữ liệu. Điều này làm rõ ranh giới chức năng và có thể tránh những xử lý không cần thiết.
+An actor lacking `invoice.export` can be blocked before the system builds reports or reads bulk data. That clarifies functional boundaries and avoids unnecessary work.
 
-Tuy nhiên, “đạt kiểm tra ban đầu” không được ghi nhận như quyết định cuối cùng khi các bước sau vẫn có thể từ chối. Một kết quả gate passed chỉ nói lớp coarse đã đạt.
+However, “passed initial check” must not be recorded as the final decision when later steps can still deny. A gate-passed result means only that the coarse layer succeeded.
 
-### 4.3. Quy tắc mặc định
+### 4.3. Default rule
 
-Chức năng mới hoặc permission không được nhận diện cần có cách xử lý rõ ràng. Không nên cấp quyền chỉ vì một route chưa được gán vào bảng permission hoặc một nhánh kiểm tra chưa được viết.
+New features or unrecognized permissions require explicit handling. Never grant access merely because a route has not been mapped in a permission table or a check branch has not been written yet.
 
-OWASP khuyến nghị mặc định từ chối và xác minh quyền cho mỗi request. [Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends default deny and verifying permissions on every request. [Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Điều đó không có nghĩa mỗi request cần gọi một máy chủ IAM từ xa. Kiểm tra có thể dùng một snapshot quyền còn hiệu lực, thư viện hoặc dịch vụ tùy kiến trúc; yêu cầu là cơ chế thực thi giữ đúng hợp đồng quyền và độ mới dữ liệu.
+That does not require calling a remote IAM server on every request. Checks can use a valid permission snapshot, library, or service depending on architecture; the requirement is that enforcement preserves the authorization contract and data freshness.
 
-## 5. Thiết kế permission ở cấp chức năng
+## 5. Designing feature-level permissions
 
-### 5.1. Gọi tên theo khả năng nghiệp vụ
+### 5.1. Name after business capabilities
 
-Một bộ permission minh họa cho phân hệ hóa đơn:
+An illustrative permission set for an invoicing module:
 
 ~~~text
 billing.access
@@ -133,94 +133,94 @@ invoice.export
 membership.manage
 ~~~
 
-Ý nghĩa cần được mô tả:
+Meanings must be documented:
 
-- billing.access cho phép mở phần chức năng Billing theo thiết kế, không tự cấp quyền đọc mọi hóa đơn.
-- invoice.read là điều kiện sử dụng chức năng đọc; phạm vi hóa đơn được phép còn do chính sách dữ liệu xác định.
-- invoice.adjust cho phép xét thao tác điều chỉnh, không mặc nhiên cho phép sửa mọi hóa đơn ở mọi trạng thái.
-- invoice.export là quyền riêng cho thao tác xuất.
-- membership.manage quản lý thành viên trong phạm vi được cấp, không tự trao quyền nghiệp vụ kế toán.
+- `billing.access` allows opening the Billing section per design, without granting access to read all invoices.
+- `invoice.read` is a prerequisite to use the read feature; permitted invoices are still governed by data policies.
+- `invoice.adjust` permits evaluating adjustment operations, not modifying every invoice in every state.
+- `invoice.export` is a separate permission for exports.
+- `membership.manage` manages members within granted scope, without granting accounting privileges.
 
-Đây là quy ước của ví dụ, không phải danh sách permission chuẩn cho mọi hệ thống.
+These are example conventions, not a universal permission list for all systems.
 
-Không nhất thiết phải có cả permission mở phân hệ và permission của mọi thao tác. Nếu billing.access chỉ phục vụ điều hướng giao diện, backend vẫn phải kiểm tra các action thực sự có tác động đến dữ liệu.
+You do not always need both a module-open permission and permissions for every action. If `billing.access` serves only UI navigation, the backend must still enforce the concrete actions that affect data.
 
-### 5.2. Ánh xạ role sang permission
+### 5.2. Mapping roles to permissions
 
-| Role trong tenant | Permission minh họa |
-| --- | --- |
-| BillingViewer | billing.access, invoice.read |
-| BillingOperator | billing.access, invoice.read, invoice.adjust |
-| BillingExporter | billing.access, invoice.read, invoice.export |
-| MembershipAdmin | membership.manage |
+| Role in tenant | Illustrative permissions |
+|---|---|
+| `BillingViewer` | `billing.access`, `invoice.read` |
+| `BillingOperator` | `billing.access`, `invoice.read`, `invoice.adjust` |
+| `BillingExporter` | `billing.access`, `invoice.read`, `invoice.export` |
+| `MembershipAdmin` | `membership.manage` |
 
-Role chỉ là cách gom những permission phù hợp với công việc. Role MembershipAdmin không tự có invoice.read chỉ vì tên chứa Admin.
+Roles merely group permissions suited to a job function. `MembershipAdmin` does not gain `invoice.read` just because its name contains “Admin”.
 
-Role assignment cần gắn với phạm vi. Lan có BillingViewer ở tenant A không có nghĩa Lan mang cùng role ở tenant B.
+Role assignments must carry scope. Lan holding `BillingViewer` in tenant A does not mean Lan holds the same role in tenant B.
 
-Nếu một người có nhiều role, việc hợp permission phải tuân theo chính sách đã chọn. Sự tồn tại của một permission cũng chưa giải quyết những điều kiện tách biệt nhiệm vụ, chẳng hạn người tạo điều chỉnh không được tự phê duyệt điều chỉnh đó.
+If a user holds multiple roles, permission union must obey the chosen policy. Holding a permission also does not satisfy separation-of-duties rules, such as preventing the creator of an adjustment from approving it.
 
-### 5.3. Tránh permission “làm mọi thứ”
+### 5.3. Avoid “do-everything” permissions
 
-Một permission như billing.manage có thể dễ triển khai ban đầu nhưng khó duy trì khi phân hệ phát triển thêm xóa hàng loạt, hoàn tiền hoặc đổi tài khoản nhận tiền.
+A permission like `billing.manage` may feel convenient initially, yet becomes hard to maintain once the module adds bulk deletion, refunds, or payout-account edits.
 
-Nếu mọi chức năng mới tự được đưa vào một wildcard hiện hữu, người đã được cấp role cũ có thể nhận thêm quyền mà không qua đánh giá lại.
+If every new feature automatically falls under an existing wildcard, holders of legacy roles gain new privileges without re-evaluation.
 
-Nên định nghĩa rõ action nào thuộc permission rộng, cách thay đổi phạm vi và ai có quyền duyệt. Không cần tạo permission cho từng nút giao diện, nhưng những thao tác khác biệt đáng kể về tác động cần được phân biệt phù hợp.
+Define explicitly which actions belong to broad permissions, how scope evolves, and who approves expansions. You do not need one permission per UI button, yet actions differing substantially in impact should be separated appropriately.
 
-## 6. Ví dụ xuyên suốt: quyền đọc hóa đơn
+## 6. End-to-end example: reading invoices
 
-Xét ba nhân viên cùng tenant A:
+Consider three employees in tenant A:
 
-| Người dùng | Quyền chức năng | Phạm vi dữ liệu được cấp |
-| --- | --- | --- |
-| Lan | invoice.read | Những hóa đơn được giao cho Lan |
-| Minh | invoice.read | Mọi hóa đơn của tenant A theo nghiệp vụ |
-| Hà | invoice.export nhưng không có invoice.read | Theo quy định riêng của tác vụ xuất |
+| User | Functional permission | Granted data scope |
+|---|---|---|
+| Lan | `invoice.read` | Invoices assigned to Lan |
+| Minh | `invoice.read` | All tenant A invoices per business role |
+| Ha | `invoice.export` without `invoice.read` | Per export job rules |
 
-Bảng chỉ minh họa việc tách quyền chức năng và phạm vi dữ liệu. Các điều kiện trạng thái tài khoản, phiên và tenant vẫn phải hợp lệ.
+This table illustrates separating functional permission from data scope. Account status, session, and tenant checks must still hold.
 
-### 6.1. Cùng coarse permission, khác quyền dữ liệu
+### 6.1. Same coarse permission, different data rights
 
-Lan và Minh đều vượt qua kiểm tra invoice.read. Khi đọc hóa đơn inv-42:
+Both Lan and Minh pass the `invoice.read` check. When reading `inv-42`:
 
 ~~~text
 Lan:
-    có invoice.read
-    AND inv-42 thuộc tenant A
-    AND inv-42 được giao cho Lan
+    holds invoice.read
+    AND inv-42 belongs to tenant A
+    AND inv-42 is assigned to Lan
 
 Minh:
-    có invoice.read
-    AND được cấp data scope TENANT_INVOICES trong A
-    AND inv-42 thuộc tenant A
+    holds invoice.read
+    AND granted data scope TENANT_INVOICES in A
+    AND inv-42 belongs to tenant A
 ~~~
 
-Nếu inv-42 được giao cho người khác, Lan có thể bị từ chối còn Minh được phép. Kết quả này không mâu thuẫn: coarse permission giống nhau, chính sách dữ liệu khác nhau.
+If `inv-42` is assigned to someone else, Lan is denied while Minh is permitted. There is no contradiction: same coarse permission, different data policy.
 
-TENANT_INVOICES là tên scope do ví dụ đặt. Scope ấy phải đến từ grant được quản trị và được giới hạn ở tenant A. Không lấy một cờ đọc mọi hóa đơn do client tự gửi làm bằng chứng.
+`TENANT_INVOICES` is a scope name invented for this example. That scope must originate from governed grants restricted to tenant A. Never accept a client-sent flag claiming all-invoice access.
 
-### 6.2. Khi coarse policy là chính sách phù hợp
+### 6.2. When a coarse policy is sufficient
 
-Một hệ thống đơn giản có thể quy định mọi người được cấp BillingViewer đều đọc được tất cả hóa đơn của tenant nơi role được gán. Khi đó, không cần thêm phân công theo từng hóa đơn nếu nghiệp vụ không yêu cầu.
+A simple system might specify that everyone assigned `BillingViewer` reads all invoices in the tenant where the role is assigned. In that case, per-invoice assignment adds no value if business rules do not require it.
 
-Quyền cuối vẫn phải giữ đúng ý nghĩa: role trong A, tài nguyên thuộc A, đúng thao tác đọc và đúng tập dữ liệu đã được cấp. Không bỏ tenant lookup vì role đã là điều kiện rộng.
+The effective authority must still hold its boundaries: role in A, resource in A, exact read action, and exact granted dataset. Never skip the tenant filter simply because the role is broad.
 
-Khi phát sinh yêu cầu “chỉ được đọc khách hàng mình phụ trách”, cần thay đổi hoặc bổ sung chính sách dữ liệu. Không giữ nguyên logic đọc toàn tenant rồi chỉ lọc danh sách ở giao diện.
+When a new requirement arises—“read only assigned customers”—update or add the data policy. Do not leave tenant-wide read logic intact and merely filter the list in the UI.
 
-### 6.3. Các action không tự bao hàm nhau
+### 6.3. Actions do not implicitly imply one another
 
-Hà có invoice.export không nhất thiết được dùng endpoint đọc hóa đơn tương tác. Quan hệ giữa export và read phải được định nghĩa trong chính sách.
+Ha holding `invoice.export` does not necessarily permit using the interactive invoice-read endpoint. Relationships between `export` and `read` must be specified in policy.
 
-Nếu tổ chức muốn export bao hàm read, cần cấu hình điều đó một cách rõ ràng. Nếu không, không tự suy ra từ tên action hoặc từ việc cả hai đều lấy dữ liệu.
+If the organization wants `export` to imply `read`, configure that explicitly. Otherwise, never infer it from action names or because both retrieve data.
 
-Tương tự, có invoice.adjust không tự có invoice.export. Quyền ghi, xem và xuất có những tác động khác nhau.
+Similarly, holding `invoice.adjust` does not imply `invoice.export`. Writing, viewing, and exporting carry different risks.
 
-## 7. Java minh họa cổng kiểm tra chức năng
+## 7. Java illustration of a functional gate
 
-Đoạn code sau dùng Java 17 trở lên và chỉ minh họa coarse gate. Nó không xác thực token, không tải role assignment và không triển khai chính sách dữ liệu trên từng hóa đơn.
+The following code targets Java 17+ and illustrates only the coarse gate. It does not validate tokens, load role assignments, or enforce per-invoice data policies.
 
-Tên TrustedContext biểu diễn tiền điều kiện: ngữ cảnh phải được backend dựng từ những nguồn đã kiểm chứng. Constructor không tự làm một dữ liệu do client gửi trở nên đáng tin cậy.
+The name `TrustedContext` expresses a precondition: the backend must construct it from verified sources. A constructor never makes client-supplied data trustworthy.
 
 ~~~java
 import java.util.Objects;
@@ -296,7 +296,7 @@ public class CoarseAccessExample {
 }
 ~~~
 
-Kết quả kỳ vọng của ví dụ theo thứ tự:
+Expected output in order:
 
 ~~~text
 OBJECT_POLICY_REQUIRED
@@ -304,13 +304,13 @@ DENIED
 DENIED
 ~~~
 
-OBJECT_POLICY_REQUIRED được chọn để nhấn mạnh rằng vượt gate chưa phải quyết định đọc tài nguyên. Trong mô hình khác, tên kết quả có thể khác, nhưng ranh giới trách nhiệm vẫn cần rõ.
+`OBJECT_POLICY_REQUIRED` is chosen to emphasize that passing the gate is not yet a decision to read a resource. Other models may name the outcome differently, yet the boundary between responsibilities must stay clear.
 
-Set.copyOf giữ tập permission bất biến ở mức collection của ví dụ và từ chối phần tử null. Nó không xác minh permission có còn hiệu lực, đến từ tenant đúng hay được cấp bởi ai; những điều đó thuộc bước dựng ngữ cảnh.
+`Set.copyOf` keeps the permission set immutable within this example and rejects null elements. It does not verify whether permissions are still valid, belong to the right tenant, or who granted them; those belong to context construction.
 
-### 7.1. Kết hợp với thao tác đọc tài nguyên
+### 7.1. Combining with resource reads
 
-Một luồng service bằng mã giả:
+A service flow in pseudocode:
 
 ~~~text
 readInvoice(session, selectedTenant, invoiceId):
@@ -334,233 +334,233 @@ readInvoice(session, selectedTenant, invoiceId):
     return allowedInvoiceProjection(context, invoice)
 ~~~
 
-Nếu chính sách dữ liệu cho phép toàn tenant, invoicePolicy kiểm tra grant phạm vi đó và những điều kiện liên quan. Nếu chỉ cho phép hóa đơn được giao, nó kiểm tra quan hệ phân công.
+If the data policy permits the entire tenant, `invoicePolicy` verifies that scoped grant and related conditions. If it permits only assigned invoices, it verifies the assignment relationship.
 
-Không dùng một tham số khác chưa kiểm tra để chọn hóa đơn ở bước trả dữ liệu. Quyết định cần bảo vệ đúng tài nguyên được sử dụng.
+Never use another unchecked parameter to select the invoice when returning data. Decisions must protect the exact resource used.
 
-### 7.2. Phân biệt lỗi đánh giá với thiếu quyền
+### 7.2. Distinguishing evaluation errors from lacking permissions
 
-Không có permission là một kết quả phân quyền. Không tải được snapshot quyền hoặc policy service timeout là một lỗi không đánh giá được.
+Lacking a permission is an authorization outcome. Failing to load a permission snapshot or a policy service timeout is an indeterminate failure.
 
-Cả hai có thể khiến thao tác không được thực hiện, nhưng audit và phản hồi vận hành cần phân biệt. Không đổi lỗi hạ tầng thành quyền đọc mặc định hoặc coi một tập permission rỗng do lỗi là bằng chứng rằng tài khoản thực sự không có quyền nào.
+Both may stop the operation, yet audits and operations must distinguish them. Never turn an infrastructure error into default read permission or treat an empty error-fallback permission set as proof the account truly holds no permissions.
 
-Ví dụ Java nhận một tập quyền đã được cung cấp thành công. Nó không định nghĩa mã HTTP hoặc toàn bộ cơ chế xử lý lỗi của ứng dụng.
+The Java example accepts an already-loaded permission set. It does not define HTTP codes or the application’s full error-handling flow.
 
-## 8. Coarse gate nên được thực thi ở đâu?
+## 8. Where should coarse gates be enforced?
 
-### 8.1. Giao diện phục vụ trải nghiệm
+### 8.1. UI for user experience
 
-Ẩn menu Billing hoặc nút Export giúp người dùng không thấy chức năng không phù hợp. Điều đó không ngăn họ gọi endpoint trực tiếp.
+Hiding a Billing menu or Export button keeps users from seeing unavailable features. It does not prevent calling endpoints directly.
 
-Backend phải thực thi quyền tương ứng. Cũng không nên tải toàn bộ dữ liệu về trình duyệt rồi dựa vào việc ẩn cột hoặc ẩn tab để giữ bí mật.
+The backend must enforce corresponding permissions. Never ship all data to the browser and rely on hiding columns or tabs to keep secrets.
 
-### 8.2. Gateway và lớp route
+### 8.2. Gateways and routing layers
 
-Gateway hoặc middleware có thể kiểm tra danh tính, audience phù hợp, quyền gọi nhóm API hoặc action được ánh xạ từ route. Đây là vị trí hữu ích cho những điều kiện chung.
+A gateway or middleware can check identity, matching audience, API-group access, or route-mapped actions. This is a useful place for common prerequisites.
 
-Tuy nhiên, một gateway thường không có đủ thông tin về phân công, trạng thái tài nguyên hoặc dữ liệu cụ thể. Nếu yêu cầu cần những điều kiện đó, service bảo vệ tài nguyên phải đánh giá tiếp.
+However, gateways rarely know assignments, resource state, or record details. If requests require those conditions, the service guarding the resource must evaluate further.
 
-Nếu service còn có đường gọi nội bộ, tác vụ nền hoặc một endpoint khác, cần bảo đảm các đường đó cũng thực thi chính sách. Không dựa vào giả định mọi request đều đi qua một route đã được kiểm tra khi kiến trúc không bảo đảm điều ấy.
+If the service also has internal calls, background tasks, or alternate endpoints, ensure those paths enforce policy too. Never assume every request traverses one checked route unless architecture guarantees it.
 
-### 8.3. Service nghiệp vụ
+### 8.3. Business services
 
-Service có thể xác định action thực sự và tài nguyên sẽ được đọc hoặc thay đổi. Một method nghiệp vụ được nhiều controller sử dụng nên có ranh giới phân quyền phù hợp, tránh chỉ bảo vệ một controller rồi bỏ sót các đường gọi khác.
+The service knows the real action and the exact resource to be read or mutated. A business method invoked by multiple controllers needs an enforcement boundary so alternate paths cannot bypass one controller’s check.
 
-Không nhất thiết lặp lại cùng một lệnh kiểm tra ở mọi tầng. Cần xác định tầng nào bảo đảm điều kiện nào và không để một đường thực thi bỏ qua điều kiện bắt buộc.
+You do not need to duplicate identical checks at every layer. Decide which layer guarantees which condition and ensure no execution path skips mandatory checks.
 
-Ngữ cảnh actor truyền giữa các dịch vụ phải được bảo vệ theo cơ chế tin cậy của hệ thống. Một header tự đặt role=Admin từ client không trở thành quyền chỉ vì service nhận được nó.
+Actor context passed between services must be protected per the system’s trust boundary. A client-set `role=Admin` header never becomes authority merely because a service receives it.
 
-## 9. Scope OAuth có phải coarse permission không?
+## 9. Are OAuth scopes coarse permissions?
 
-Một scope như invoices.read hoặc reports.export thường được sử dụng để giới hạn khả năng mà access token đại diện. Nó có thể tham gia kiểm tra chức năng ở resource server.
+A scope such as `invoices.read` or `reports.export` often limits capabilities delegated to an access token. It can participate in functional checks at the resource server.
 
-OAuth 2.0 quy định scope là những chuỗi có ý nghĩa do authorization server xác định; không có một danh sách quyền nghiệp vụ chung áp dụng cho mọi API. [RFC 6749, mục 3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3).
+OAuth 2.0 defines scopes as strings whose semantics are set by the authorization server; there is no universal business permission list across all APIs. [RFC 6749, Section 3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3).
 
-Vì vậy, cần phân biệt:
-
-~~~text
-Token được dùng cho API và scope phù hợp
-khác với
-người hoặc ứng dụng được quyền trên mọi hóa đơn được yêu cầu.
-~~~
-
-Trong một luồng đại diện người dùng, quyết định có thể còn phụ thuộc quyền của người dùng và phạm vi ủy quyền cho ứng dụng. Với workload tự hành động, phải xét grant của chính workload theo tenant và resource scope được cấp.
-
-Không yêu cầu mọi access token phải chứa toàn bộ role, ownership hoặc graph quan hệ. Có thể tra thêm dữ liệu ở phía resource server theo thiết kế.
-
-Tên scope cũng không thay thế kiểm tra tính hợp lệ và đối tượng nhận của token. Một token có chuỗi invoices.read từ nguồn không được tin cậy không phải bằng chứng phân quyền.
-
-## 10. Hai loại lỗi mà coarse check dễ bị hiểu nhầm
-
-### 10.1. Vượt quyền ở cấp chức năng
-
-Nếu một người chỉ được đọc hóa đơn nhưng vẫn gọi được endpoint quản lý thành viên hoặc endpoint xuất dành riêng cho nhóm khác, hệ thống đã thiếu hoặc áp dụng sai kiểm tra quyền chức năng.
-
-OWASP mô tả truy cập những chức năng không được phép, đặc biệt chức năng quản trị, trong Broken Function Level Authorization. [OWASP API5:2023](https://api-security.owasp.org/editions/2023/en/0xa5-broken-function-level-authorization/).
-
-Không suy ra endpoint an toàn chỉ từ đường dẫn có chữ admin. Cũng không mặc định tất cả HTTP GET đều là đọc ít nhạy cảm hoặc tất cả POST đều có cùng permission.
-
-### 10.2. Vượt quyền trên đối tượng
-
-Lan được sử dụng endpoint đọc hóa đơn nhưng chỉ được đọc hóa đơn được giao. Nếu thay invoiceId thành một hóa đơn của người khác mà vẫn được đọc, coarse gate có thể đã hoạt động đúng còn kiểm tra object bị thiếu.
-
-OWASP mô tả rủi ro thao túng object ID để truy cập đối tượng không được phép trong Broken Object Level Authorization. [OWASP API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
-
-ID ngẫu nhiên hoặc khó đoán không thay thế quyền object. Khi người dùng biết ID qua email, log hoặc một liên kết, backend vẫn phải xử lý đúng phạm vi.
-
-Hai nhóm lỗi cần được kiểm tra riêng. Chặn được endpoint quản trị không chứng minh mọi object bên trong endpoint đọc đều được bảo vệ.
-
-## 11. Khi nào nên dùng quyền coarse?
-
-### 11.1. Những trường hợp phù hợp
-
-Coarse-grained access phù hợp khi các đối tượng trong phạm vi có cùng yêu cầu quyền đối với nhóm được cấp, hoặc khi cần một lớp điều kiện chung trước các kiểm tra khác.
-
-Ví dụ:
-
-- Nhân viên đang hoạt động được đọc một bộ hướng dẫn nội bộ dùng chung.
-- Một nhóm kế toán được đọc toàn bộ báo cáo tiêu chuẩn của tenant mình phụ trách.
-- Chỉ operator được mở công cụ vận hành, sau đó từng thao tác vẫn có chính sách riêng.
-- Một tài khoản dịch vụ được dùng chức năng tạo báo cáo trong một tập tenant được cấp.
-
-Điều cần xác nhận là phạm vi rộng có phản ánh yêu cầu thật hay chỉ là giải pháp tạm vì hệ thống chưa lưu ownership hoặc phân công.
-
-### 11.2. Những dấu hiệu cần bổ sung độ chi tiết
-
-Nếu câu trả lời cho một trong những câu hỏi sau khác nhau giữa các tài nguyên hoặc ngữ cảnh, quyền chức năng đơn lẻ có thể chưa đủ:
+Therefore, distinguish:
 
 ~~~text
-Có được đọc hồ sơ của khách hàng khác không?
-Có được chỉnh sửa sau khi hồ sơ đã duyệt không?
-Có được xem số tài khoản đầy đủ không?
-Có được thực hiện thay người dùng khác không?
-Có được truy cập dữ liệu ở tenant khác không?
-Có được xuất cùng dữ liệu mà mình được xem từng bản ghi không?
+Token is valid for the API and appropriate scope
+differs from
+the user or app holds rights on every requested invoice.
 ~~~
 
-Không nhất thiết giải quyết tất cả bằng cách tạo thêm hàng trăm role. Có thể giữ role cho chức năng và dùng điều kiện dữ liệu, grant theo phạm vi hoặc quan hệ tài nguyên cho phần còn lại.
+In a user-delegated flow, decisions may depend on both the user’s permissions and the scope delegated to the client app. When a workload acts autonomously, check the workload’s own grants within its assigned tenant and resource scope.
 
-### 11.3. Chi phí và lợi ích cần cân bằng
+You do not have to pack every role, ownership link, or relation graph into every access token. The resource server can fetch additional data by design.
 
-| Khía cạnh | Quyền coarse rõ phạm vi | Quyền chi tiết hơn |
-| --- | --- | --- |
-| Hiểu danh mục chức năng | Thường dễ đọc và giao tiếp | Cần thêm diễn giải về dữ liệu và điều kiện |
-| Số lượng assignment | Có thể gom theo nhóm công việc | Có thể cần grant hoặc quan hệ riêng |
-| Khả năng diễn đạt ngoại lệ | Hạn chế nếu chỉ có vài cờ quyền | Biểu diễn khác biệt giữa các object hoặc ngữ cảnh |
-| Nguy cơ cấp quá rộng | Cao nếu phạm vi không được mô tả | Vẫn tồn tại nếu policy hoặc dữ liệu sai |
-| Kiểm thử | Tập trung ma trận chức năng và phạm vi | Cần thêm tổ hợp đối tượng, thuộc tính và quan hệ |
-| Vận hành | Cần quản lý role, scope và thu hồi | Còn phải quản lý dữ liệu phục vụ quyết định |
+Scope names also do not replace token validity and audience validation. A token carrying `invoices.read` from an untrusted source is not authorization evidence.
 
-Không thể kết luận mọi coarse check đều nhanh hoặc mọi fine check đều chậm. Một kiểm tra role vẫn có thể phải gọi nhiều nguồn từ xa; một policy chi tiết có thể chạy trên snapshot cục bộ hoặc được đẩy vào truy vấn dữ liệu.
+## 10. Two vulnerability classes often confused with coarse checks
 
-Chọn độ hạt theo yêu cầu quyền trước, rồi tối ưu cách thực thi mà vẫn giữ ngữ nghĩa.
+### 10.1. Function-level authorization bypass
 
-## 12. Cache và vòng đời quyền chức năng
+If someone permitted only to read invoices can call member-management endpoints or an export endpoint reserved for another group, the system lacks or misapplies function-level checks.
 
-### 12.1. Snapshot permission không có hiệu lực vô thời hạn
+OWASP describes unauthorized access to functions, especially administrative ones, as Broken Function Level Authorization. [OWASP API5:2023](https://api-security.owasp.org/editions/2023/en/0xa5-broken-function-level-authorization/).
 
-Một access token hoặc session có thể chứa role tại thời điểm phát hành. Nếu người dùng đổi công việc hoặc bị gỡ khỏi tenant, snapshot đó có thể không còn phản ánh quyền hiện tại.
+Never assume an endpoint is safe merely because its path lacks “admin”. Nor assume all HTTP `GET` requests are low-sensitivity reads or all `POST` requests share one permission.
 
-Cần quy định độ mới được chấp nhận, thời hạn cache và cách xử lý thu hồi. Chữ ký token chứng minh nguồn phát hành và tính toàn vẹn theo cơ chế đã kiểm chứng; nó không chứng minh mọi assignment bên ngoài chưa thay đổi sau đó.
+### 10.2. Object-level authorization bypass
 
-Với thao tác nhạy cảm như điều chỉnh hoặc xuất dữ liệu lớn, thiết kế có thể cần kiểm tra trạng thái mới hơn hoặc yêu cầu mức bảo đảm phiên phù hợp. Điều này là một phần chính sách của thao tác, không tự được cung cấp bởi coarse permission.
+Lan may use the invoice-reading endpoint yet read only assigned invoices. If changing `invoiceId` lets Lan read someone else’s invoice, the coarse gate worked while object-level authorization failed.
 
-### 12.2. Không cache nhầm kết quả gate thành quyền tài nguyên
+OWASP describes manipulating object IDs to reach unauthorized objects as Broken Object Level Authorization. [OWASP API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
 
-Một khóa coarse gate có thể phụ thuộc:
+Random or hard-to-guess IDs do not replace object permissions. When a user learns an ID via email, logs, or a link, the backend must still enforce scope.
+
+Both vulnerability classes require separate testing. Blocking admin endpoints does not prove objects inside read endpoints are protected.
+
+## 11. When should coarse access be used?
+
+### 11.1. Suitable cases
+
+Coarse-grained access fits when all objects in scope share the same access rule for the granted group, or as a common prerequisite gate ahead of finer checks.
+
+Examples:
+
+- Active employees read a shared internal handbook.
+- An accounting group reads all standard reports of its assigned tenant.
+- Only operators can open an operations console, while individual actions enforce their own policies.
+- A service account uses report-generation features across granted tenants.
+
+Confirm whether broad access reflects genuine business requirements rather than a shortcut because the system has not yet modeled ownership or assignments.
+
+### 11.2. Signs finer granularity is needed
+
+If the answer to any of the following varies across resources or contexts, a standalone functional permission may be insufficient:
+
+~~~text
+May the caller read another customer's record?
+May they edit after the record is approved?
+May they view full bank account numbers?
+May they act on behalf of another user?
+May they access data in another tenant?
+May they bulk-export the same data they view record-by-record?
+~~~
+
+You do not need to solve all of these by creating hundreds of roles. Keep roles for functions and use data conditions, scoped grants, or resource relationships for the rest.
+
+### 11.3. Balancing tradeoffs
+
+| Aspect | Clearly scoped coarse rights | Finer-grained rights |
+|---|---|---|
+| Comprehensibility of catalog | Often easier to read and discuss | Requires explaining data rules and conditions |
+| Assignment volume | Can group by job function | May need per-object grants or relations |
+| Expressing exceptions | Limited with only a few flags | Models differences across objects and contexts |
+| Over-privilege risk | High if scope is left vague | Still present if policies or facts are wrong |
+| Testing | Focuses on feature-by-scope matrix | Adds combinations of objects, attributes, and relations |
+| Operations | Manage roles, scopes, and revocations | Must also govern decision data sources |
+
+You cannot conclude every coarse check is fast or every fine check is slow. A role check may hit several remote stores; a fine policy may run on local snapshots or push filters into queries.
+
+Choose granularity from authorization requirements first, then optimize execution while preserving semantics.
+
+## 12. Caching and lifecycle of functional permissions
+
+### 12.1. Permission snapshots do not remain valid forever
+
+An access token or session may hold roles as of issuance time. If a user switches jobs or is removed from a tenant, that snapshot may no longer reflect current rights.
+
+Specify acceptable staleness, cache lifetimes, and revocation handling. A token signature proves issuer and integrity under verification rules; it does not prove external assignments stayed unchanged afterward.
+
+For sensitive actions like adjustments or bulk exports, design may require fresher state checks or higher session assurance. That belongs to action policy, not something coarse permissions provide automatically.
+
+### 12.2. Do not cache a gate result as resource permission
+
+A coarse gate cache key may depend on:
 
 ~~~text
 subject identity
 + tenant scope
 + permission required
 + authorization state version
-+ những điều kiện ngữ cảnh được dùng trong gate
++ context conditions used by the gate
 ~~~
 
-Kết quả đó chỉ áp dụng cho gate. Không dùng nó như quyền đọc một invoiceId bất kỳ nếu chính sách dữ liệu còn yêu cầu kiểm tra phân công.
+That result applies only to the gate. Never reuse it as permission to read an arbitrary `invoiceId` when data policies require checking assignment.
 
-Cache của quyết định object cần tính thêm object và mọi đầu vào ảnh hưởng đến quyết định. Hai lớp cache có phạm vi khác nhau và cần được đặt tên, ghi log đúng ý nghĩa.
+Object-decision caches must include the object and every input affecting the decision. Both cache layers have different scopes and must be named and logged accurately.
 
-Cũng cần quản lý quyền mới được cấp: một cache Deny quá lâu có thể khiến người dùng tiếp tục bị chặn. TTL là một giới hạn thời gian, không tự bảo đảm cập nhật tức thời.
+Also handle newly granted rights: caching Deny too long can keep blocking authorized users. TTL bounds time; it does not guarantee instant updates.
 
-### 12.3. Cấp quyền và review định kỳ
+### 12.3. Granting and periodic reviews
 
-Quyền coarse thường mở một tập chức năng đáng kể, nên quá trình cấp cần có căn cứ công việc và phạm vi rõ ràng.
+Coarse rights often unlock substantial feature sets, so granting needs clear business justification and explicit scope.
 
-Có thể ghi nhận ai cấp role, tenant được áp dụng, lý do, thời điểm và thời hạn nếu có. Khi nhân viên chuyển bộ phận, cần xem lại những role tích lũy, thay vì chỉ thêm role mới.
+Record who granted the role, target tenant, reason, timestamp, and expiration if any. When staff transfer departments, review accumulated roles rather than only adding new ones.
 
-Không dùng một role Admin duy nhất làm cách xử lý mọi yêu cầu thiếu quyền. Những yêu cầu lặp lại có thể cho thấy mô hình cần tách action hoặc data scope, chứ không phải người dùng cần quyền toàn hệ thống.
+Avoid using a single `Admin` role to resolve every missing-permission request. Repeated requests often show the model needs finer action or data-scope separation, not universal privileges.
 
-## 13. Mở rộng từ coarse sang chính sách chi tiết
+## 13. Expanding from coarse to fine policies
 
-Giả sử phiên bản đầu cho BillingViewer đọc mọi hóa đơn của tenant. Sau đó sản phẩm cần nhân viên xử lý chỉ được đọc hóa đơn được giao, còn kế toán tổng hợp vẫn đọc toàn tenant.
+Suppose v1 allowed `BillingViewer` to read all tenant invoices. Later, the product requires processors to read only assigned invoices while general accountants continue reading tenant-wide.
 
-Một hướng thay đổi tham khảo:
+A reference migration path:
 
-1. Mô tả chính xác hai phạm vi dữ liệu: được giao và toàn tenant.
-2. Xác định dữ liệu nguồn cho quan hệ phân công và grant đọc toàn tenant.
-3. Giữ kiểm tra invoice.read làm điều kiện chức năng nếu còn phù hợp.
-4. Bổ sung policy dữ liệu vào mọi đường đọc liên quan.
-5. Kiểm tra danh sách, xem chi tiết, file đính kèm, tìm kiếm và tác vụ export.
-6. Xem lại các grant cũ trước khi gán chúng vào phạm vi mới.
-7. Theo dõi cả các quyền bị thu hẹp có chủ đích và các trường hợp nghiệp vụ hợp lệ bị chặn.
+1. Define both data scopes precisely: assigned and tenant-wide.
+2. Identify authoritative data sources for assignment relations and tenant-wide read grants.
+3. Keep `invoice.read` as a functional check if still appropriate.
+4. Add data policy across every read path.
+5. Verify listings, detail views, attachments, search, and export jobs.
+6. Review legacy grants before mapping them into the new scopes.
+7. Monitor both intended narrowing and legitimate workflows unexpectedly blocked.
 
-Không thể thu hẹp quyền thực sự bằng cách chỉ thay nhãn role hoặc bổ sung một trường scope nhưng không dùng nó khi truy vấn.
+You cannot narrow effective permissions simply by renaming roles or adding a scope field unused by queries.
 
-Cũng không nên coi mọi grant cũ đều đã được phê duyệt cho quyền toàn tenant mới nếu ý nghĩa cũ vốn không rõ ràng. Cần xác định lại căn cứ và phạm vi theo yêu cầu đã thống nhất.
+Nor should every legacy grant automatically convert to the new tenant-wide scope if its historical meaning was ambiguous. Re-establish basis and scope against agreed requirements.
 
-### 13.1. Giữ sự nhất quán giữa các đường truy cập
+### 13.1. Keep access paths consistent
 
-Nếu trang danh sách đã lọc theo phân công nhưng endpoint xem chi tiết vẫn chỉ kiểm tra role, người dùng có thể bỏ qua danh sách và gọi trực tiếp.
+If the listing page filters by assignment while the detail endpoint checks only the role, users can bypass the list and call details directly.
 
-Nếu xem chi tiết đã kiểm tra phân công nhưng export vẫn lấy toàn tenant, quyền dữ liệu mới chưa được thực thi đồng nhất.
+If detail checks assignment yet export still pulls the entire tenant, the new data policy is not enforced uniformly.
 
-Có thể xây dựng một thành phần policy dùng chung hoặc đẩy điều kiện vào truy vấn phù hợp. Dù cách triển khai nào, cần bảo đảm chính sách áp dụng trên mọi đường thực hiện thao tác.
+You can extract a shared policy component or push predicates into queries cleanly. Regardless of approach, ensure policy governs every path executing the action.
 
-### 13.2. Không đánh mất ngữ nghĩa khi kết hợp policy
+### 13.2. Preserve semantics when combining policies
 
-Một mẫu kết hợp trong ví dụ là:
+A combination pattern in the example is:
 
 ~~~text
-quyền chức năng
-AND tenant scope hợp lệ
-AND chính sách dữ liệu
-AND điều kiện thực thi bổ sung
+functional permission
+AND valid tenant scope
+AND data policy
+AND additional enforcement conditions
 ~~~
 
-Nếu đổi một phép AND thành OR, người có role chức năng có thể bỏ qua điều kiện dữ liệu hoặc người đúng phân công có thể bỏ qua quyền chức năng. Việc kết hợp phải phản ánh yêu cầu nghiệp vụ, không chỉ ghép những boolean thuận tiện.
+Changing an `AND` to `OR` lets someone with the functional role skip data constraints, or someone with an assignment skip functional permissions. Combining operators must reflect business requirements rather than convenient booleans.
 
-Một số hệ thống có nhiều grant thay thế hợp lệ, chẳng hạn owner hoặc người được giao. Các nhánh ấy có thể được kết hợp bằng OR bên trong policy dữ liệu, trong khi những ràng buộc bắt buộc như tenant vẫn nằm ngoài theo thiết kế.
+Some systems have alternative valid grant paths, such as owner or assignee. Those branches can be `OR`-ed inside the data policy while mandatory boundaries like tenant remain outside by design.
 
-## 14. Kiểm thử và audit
+## 14. Testing and auditing
 
-### 14.1. Ma trận kiểm thử tham khảo
+### 14.1. Reference test matrix
 
-Các kết quả dưới đây là kỳ vọng của bài học, không phải báo cáo thực thi một ứng dụng cụ thể.
+The outcomes below are lesson expectations, not test reports from a concrete application.
 
-| Tình huống | Điều cần khẳng định |
-| --- | --- |
-| Chưa xác thực gọi chức năng được bảo vệ | Không được thực hiện thao tác |
-| Có danh tính nhưng thiếu invoice.read | Không vượt gate đọc |
-| Có invoice.read nhưng thiếu invoice.export | Không vượt gate export nếu không có quy tắc bao hàm |
-| Role chỉ được gán ở tenant A | Không dùng role ấy trong tenant B |
-| Lan có invoice.read, hóa đơn không được giao | Policy dữ liệu từ chối theo phạm vi của Lan |
-| Minh được đọc toàn tenant A | Đọc được hóa đơn hợp lệ của A theo grant đã cấp |
-| Minh yêu cầu hóa đơn của B | Không sử dụng grant A để đọc B |
-| Có quyền mở menu nhưng thiếu action thực sự | Backend vẫn chặn action |
-| Thay HTTP method hoặc dùng route khác | Không bỏ qua quyền của thao tác thực sự |
-| Route mới chưa có ánh xạ permission | Không tự được cấp quyền |
-| Snapshot quyền không tải được | Không chuyển lỗi thành Allow |
-| Role bị thu hồi nhưng cache còn dữ liệu cũ | Hết hiệu lực theo cam kết freshness |
-| Endpoint danh sách được lọc đúng | Endpoint chi tiết và export vẫn được kiểm tra riêng |
-| Workload gọi API | Dùng grant đúng của workload và phạm vi ủy quyền |
-| Chỉ có tenant membership | Không tự có toàn bộ chức năng nghiệp vụ |
+| Scenario | What to assert |
+|---|---|
+| Unauthenticated call to protected feature | Operation does not execute |
+| Valid identity lacking `invoice.read` | Does not pass read gate |
+| Holds `invoice.read` without `invoice.export` | Does not pass export gate unless policy defines implication |
+| Role assigned only in tenant A | Cannot be used in tenant B |
+| Lan holds `invoice.read`, invoice unassigned | Data policy denies per Lan’s scope |
+| Minh holds tenant-wide read in A | Reads valid invoices in A per grant |
+| Minh requests invoice in B | Grant in A cannot read B |
+| Allowed to open menu yet lacks real action permission | Backend still blocks the action |
+| Swaps HTTP method or calls alternate route | Cannot bypass permission for the actual operation |
+| New route lacks permission mapping | Does not grant access automatically |
+| Permission snapshot fails to load | Error does not turn into Allow |
+| Role revoked while cache holds stale data | Expires within published freshness guarantees |
+| Listing endpoint filters properly | Detail and export endpoints still check independently |
+| Workload calls API | Uses workload’s own grants and delegation scope |
+| Only tenant membership | Does not automatically unlock all business features |
 
-Kiểm thử cần đi qua backend, không chỉ kiểm tra menu được ẩn. Các ca âm có giá trị vì chúng chỉ ra chính xác nơi quyền rộng phải dừng lại.
+Tests must hit the backend rather than checking only whether menu items are hidden. Negative cases matter because they pinpoint where broad rights must stop.
 
-### 14.2. Ghi log đúng tầng quyết định
+### 14.2. Logging at the right decision layer
 
-Một sự kiện coarse gate có thể ghi:
+A coarse-gate event might log:
 
 ~~~json
 {
@@ -575,49 +575,49 @@ Một sự kiện coarse gate có thể ghi:
 }
 ~~~
 
-Đây là schema minh họa. PASSED không đồng nghĩa invoice đã được trả về.
+This is an illustrative schema. `PASSED` does not mean an invoice was returned.
 
-Một sự kiện thực thi cuối cần phản ánh tài nguyên, action, kết quả policy dữ liệu và hành vi thực sự. Khi Lan vượt gate nhưng bị từ chối vì không được giao hóa đơn, log không nên nói “đã cho phép đọc” chỉ dựa trên sự kiện đầu.
+Final enforcement events must reflect resource, action, data-policy outcome, and actual execution. When Lan passes the gate yet is denied because the invoice is unassigned, logs must not state “read permitted” based solely on the first event.
 
-Nguyên nhân thiếu permission và lỗi nguồn quyền nên được phân biệt nội bộ. Không ghi access token, mật khẩu hoặc dữ liệu hóa đơn đầy đủ vào log chỉ để giải thích một coarse decision.
+Missing-permission causes and permission-source errors should remain distinct internally. Never dump access tokens, passwords, or full invoice records into logs just to explain a coarse decision.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
-| --- | --- | --- |
-| Coi đăng nhập là được vào mọi chức năng | Người dùng gọi được action không được cấp | Kiểm tra permission chức năng |
-| Coi role Admin là toàn quyền ở mọi phạm vi | Quyền tenant hoặc nghiệp vụ bị mở rộng | Gắn role với scope và action rõ ràng |
-| Vượt coarse gate là được đọc mọi object | Bỏ qua ownership hoặc phân công | Áp dụng chính sách dữ liệu theo yêu cầu |
-| Chỉ ẩn menu hoặc nút | Có thể gọi trực tiếp endpoint | Thực thi ở backend |
-| Dùng một wildcard cho mọi tính năng tương lai | Grant cũ tự nhận thêm quyền nhạy cảm | Review phạm vi khi bổ sung action |
-| Chỉ bảo vệ đường gọi qua gateway | Đường nội bộ hoặc job bỏ qua kiểm tra | Bảo vệ mọi đường thực thi liên quan |
-| Cache permission như một quyền object | Kết quả bị dùng quá phạm vi | Phân biệt gate cache và object decision |
-| Gộp lỗi hạ tầng với thiếu quyền | Khó điều tra và có thể xử lý sai | Giữ hợp đồng kết quả và lỗi rõ ràng |
+| Mistake | Consequence | Correction |
+|---|---|---|
+| Treating login as entry to every feature | Users invoke ungranted actions | Check functional permissions |
+| Treating `Admin` role as universal across all scopes | Tenant or domain privileges expand | Bind roles to explicit scopes and actions |
+| Assuming passing a coarse gate allows reading every object | Bypasses ownership or assignments | Enforce data policies per requirements |
+| Only hiding menus or buttons | Direct endpoint calls succeed | Enforce in the backend |
+| Using one wildcard for all future features | Legacy grants silently gain sensitive actions | Review scope whenever adding actions |
+| Protecting only gateway routes | Internal calls or jobs bypass checks | Protect every relevant execution path |
+| Caching gate permissions as object rights | Results reused beyond scope | Separate gate caches from object decisions |
+| Merging infrastructure failures with missing permissions | Hard to investigate and risks wrong handling | Keep decision and error contracts distinct |
 
-## 16. Bài tập vận dụng
+## 16. Practice exercises
 
-### Bài 1: Quyền đọc và quyền xuất
+### Exercise 1: Read vs. export permissions
 
-Lan có invoice.read, không có invoice.export. Nút Export bị ẩn nhưng một URL export vẫn gọi được nếu sửa request.
+Lan holds `invoice.read`, not `invoice.export`. The Export button is hidden, yet an export URL still works if requested directly.
 
-Xác định đây là thiếu kiểm tra ở tầng nào và vì sao việc đã kiểm tra quyền đọc hóa đơn chưa đủ để cấp quyền xuất.
+Identify which layer lacks enforcement and why checking invoice-read permission does not suffice to grant export.
 
-### Bài 2: Cùng role, khác tài nguyên
+### Exercise 2: Same role, different resources
 
-Lan có role đọc hóa đơn trong A. Một hóa đơn thuộc A được giao cho Lan, một hóa đơn khác được giao cho Hà.
+Lan holds an invoice-reading role in A. One invoice in A is assigned to Lan; another is assigned to Ha.
 
-Hãy xác định khi nào coarse policy đủ để cho Lan đọc cả hai, và khi nào bắt buộc phải thêm kiểm tra phân công. Câu trả lời phải dựa vào nghĩa của grant, không dựa vào tên role đơn lẻ.
+Determine when a coarse policy suffices to let Lan read both, and when an assignment check is mandatory. Base your answer on grant semantics, not role name alone.
 
-### Bài 3: Một permission quá rộng
+### Exercise 3: An overly broad permission
 
-Hệ thống dùng billing.manage cho xem hóa đơn, điều chỉnh, hoàn tiền và đổi tài khoản thanh toán. Một nhóm nhân viên chỉ cần xem và xuất báo cáo.
+A system uses `billing.manage` for viewing invoices, adjusting, refunding, and changing payout accounts. One group of staff only needs to view and export reports.
 
-Đề xuất cách tách action và phạm vi phù hợp, đồng thời giải thích vì sao không cần tạo một role riêng cho từng hóa đơn.
+Propose appropriate action and scope separations, and explain why you do not need a separate role per invoice.
 
-### Bài 4: Gate pass nhưng request bị từ chối
+### Exercise 4: Gate passes yet request is denied
 
-Audit cho thấy gate invoice.read của Lan là PASSED, nhưng response không trả dữ liệu vì hóa đơn thuộc tenant khác.
+Audits show Lan’s `invoice.read` gate was `PASSED`, yet the response returned no data because the invoice belonged to another tenant.
 
-Giải thích vì sao hai kết quả không mâu thuẫn. Xác định những trường thông tin cần có để phân biệt quyền chức năng, phạm vi dữ liệu và kết quả thực thi cuối.
+Explain why the two outcomes do not contradict each other. Identify the fields needed to distinguish functional rights, data scope, and final enforcement outcome.
 
-Coarse-grained access có giá trị khi quyền chức năng và phạm vi của nó được định nghĩa đúng. Trong những luồng cần phân biệt tài nguyên hoặc ngữ cảnh, hãy dùng kết quả coarse như một điều kiện của quyết định đầy đủ, rồi thực thi đúng chính sách trên dữ liệu thực sự được sử dụng.
+Coarse-grained access is valuable when functional permissions and their scope are accurately defined. In flows requiring resource or context distinctions, treat coarse outcomes as one prerequisite of the full decision, then enforce policy on the exact data actually accessed.

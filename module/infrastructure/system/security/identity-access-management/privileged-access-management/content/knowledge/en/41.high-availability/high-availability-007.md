@@ -1,456 +1,456 @@
-# RTO của PAM
+# PAM RTO
 
-## 1. RTO trả lời câu hỏi gì?
+## 1. What Question Does RTO Answer?
 
-Khi hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM) gặp sự cố, đội vận hành cần biết sau bao lâu họ có thể quản trị lại những hệ thống quan trọng bằng một luồng truy cập được kiểm soát. Đó là vấn đề mà Recovery Time Objective (RTO) giúp làm rõ.
+When a Privileged Access Management (PAM) system suffers an outage, the operations team needs to know how soon they can manage critical systems again via a controlled access path. That is the question Recovery Time Objective (RTO) helps clarify.
 
-**RTO là mục tiêu thời gian khôi phục một dịch vụ hoặc năng lực đã xác định sau gián đoạn.** Với PAM, năng lực ấy có thể là mở một phiên quản trị qua bastion, cấp quyền JIT, lấy credential từ vault cho một workload hoặc thu hồi một quyền đặc biệt đang tồn tại.
+**RTO is the target time for restoring a defined service or capability after an interruption.** For PAM, that capability may be opening an administrative session through a bastion, issuing a JIT grant, retrieving credentials from the vault for a workload, or revoking an existing privilege.
 
-Một phát biểu như “RTO của PAM là 10 phút” chỉ hữu ích khi có thêm phạm vi và điều kiện:
+A statement such as "PAM RTO is 10 minutes" is useful only with added scope and conditions:
 
-> Trong kịch bản mất một vùng phục vụ, luồng mở phiên SSH quản trị mới đến nhóm máy chủ trọng yếu phải được khôi phục trong 10 phút kể từ khi luồng đó bắt đầu không đáp ứng tiêu chí dịch vụ. Luồng phục hồi phải xác thực người dùng, áp dụng chính sách quyền, ghi bằng chứng phiên và phục vụ được tải tối thiểu đã thỏa thuận.
+> In a scenario where one serving zone is lost, the flow for opening new administrative SSH sessions to the critical server group must be restored within 10 minutes from when that flow first stops meeting service criteria. The restored flow must authenticate users, enforce authorization policies, record session evidence, and serve the agreed minimum load.
 
-Các con số trong bài là ví dụ để thực hành, không phải mức RTO mặc định cho mọi tổ chức. Mục tiêu thực tế phải xuất phát từ tác động nghiệp vụ, khả năng vận hành và năng lực phục hồi đã được kiểm chứng.
+Numbers in this lesson are practice examples, not default RTO targets for every organization. Real targets must stem from business impact, operational capability, and verified recovery capacity.
 
-Trong chương High availability, RTO là cầu nối giữa kiến trúc dự phòng và nhu cầu sử dụng. Có nhiều node hoặc nhiều vùng là đặc tính của thiết kế; phục hồi đúng thời gian, đúng năng lực và đúng kiểm soát mới là kết quả cần đo.
+In the High Availability chapter, RTO bridges redundant architecture and usage needs. Having multiple nodes or zones is a design trait; recovering on time, at required capacity, and with controls intact is what must be measured.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định điểm bắt đầu và điều kiện kết thúc của phép đo RTO cho một luồng PAM.
-- Phân biệt RTO với thời gian phục hồi thực tế, RPO và chỉ tiêu availability.
-- Lập ngân sách thời gian phục hồi dựa trên chuỗi phụ thuộc.
-- Phân biệt khôi phục dịch vụ chuẩn với truy cập khẩn cấp có giới hạn.
-- Thiết kế diễn tập và lưu bằng chứng đủ để kết luận đạt hoặc chưa đạt RTO.
+- Define start points and completion conditions of an RTO measurement for a PAM flow.
+- Distinguish RTO from actual recovery time, RPO, and availability metrics.
+- Build a recovery time budget based on dependency chains.
+- Distinguish standard service recovery from bounded emergency access.
+- Design drills and store sufficient evidence to conclude whether RTO was met or missed.
 
-## 2. Phân biệt các chỉ tiêu dễ bị nhầm
+## 2. Distinguishing Commonly Confused Metrics
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong PAM |
+| Concept | Core Question | Example in PAM |
 |---|---|---|
-| RTO | Cần khôi phục năng lực đã định trong bao lâu? | Mở phiên quản trị Tier 0 trong tối đa 10 phút sau gián đoạn thuộc phạm vi |
-| Thời gian phục hồi thực tế | Lần sự cố hoặc diễn tập này mất bao lâu? | Luồng mở phiên đạt đủ tiêu chí sau 8 phút 20 giây |
-| RPO — Recovery Point Objective | Có thể chấp nhận mất dữ liệu đến mức nào, diễn đạt theo khoảng thời gian? | Mục tiêu mất không quá một phút cập nhật đối với loại dữ liệu đã xác định |
-| Availability | Dịch vụ đáp ứng tiêu chí sẵn sàng trong bao nhiêu phần thời gian đo? | Tỷ lệ khoảng thời gian luồng mở phiên thành công trong tháng |
-| Thời gian phát hiện | Sau khi gián đoạn bắt đầu, mất bao lâu để nhận biết? | Cảnh báo phát hiện luồng truy cập lỗi sau 25 giây |
-| Thời gian phục hồi thành phần | Một thành phần trở lại hoạt động sau bao lâu? | Vault trả lời health check sau bốn phút |
+| RTO | Within how long must the defined capability be restored? | Opening Tier 0 admin sessions within max 10 minutes after in-scope outage |
+| Actual recovery time | How long did this specific incident or drill take? | Session-opening flow met all criteria after 8 minutes 20 seconds |
+| RPO — Recovery Point Objective | How much data loss is acceptable, expressed in time? | Target loss of no more than one minute of updates for defined data class |
+| Availability | For what fraction of the measurement period did the service meet readiness criteria? | Fraction of intervals where session-opening flow succeeded in a month |
+| Detection time | After interruption begins, how long until recognized? | Alert detects access flow failure after 25 seconds |
+| Component recovery time | How long until one component returns to operation? | Vault answers health checks after four minutes |
 
-RTO là mục tiêu; thời gian phục hồi thực tế là kết quả quan sát. Việc một lần diễn tập đạt 8 phút không tự biến RTO đã phê duyệt thành 8 phút.
+RTO is a target; actual recovery time is an observed result. One drill finishing in 8 minutes does not automatically turn the approved RTO into 8 minutes.
 
-RTO và RPO tác động lẫn nhau nhưng không thay thế cho nhau. Một vault có thể phục hồi rất nhanh từ bản sao cũ, trong khi credential tại máy đích đã được rotation. Vault mở được không đồng nghĩa credential đọc ra còn sử dụng được. Nếu policy thu hồi mới nhất chưa có trên bản sao phục hồi, hệ thống còn có nguy cơ cho phép quyền vốn đã bị thu hồi.
+RTO and RPO interact yet do not replace each other. A vault can recover very quickly from an old replica while target credentials have already rotated. An open vault does not guarantee retrieved credentials still work. If the latest revocation policy is absent from the recovered copy, the system also risks permitting previously revoked access.
 
-Availability cũng không suy ra trực tiếp RTO. Hai hệ thống có tổng thời gian gián đoạn bằng nhau trong một kỳ có thể khác hẳn: một hệ thống bị nhiều lần ngắn, hệ thống còn lại có một lần kéo dài. Muốn biết có đáp ứng nhu cầu phục hồi hay không, phải nhìn từng kịch bản và thời gian của từng luồng.
+Availability also does not directly imply RTO. Two systems with equal total downtime in a period can behave starkly differently: one suffers many brief blips, the other suffers one long outage. To know whether recovery needs are met, examine specific scenarios and per-flow timings.
 
-Nếu tổ chức sử dụng giới hạn gián đoạn tối đa có thể chịu đựng, cần làm rõ giới hạn ấy bao gồm những gì. Ngân sách phục hồi PAM thường chỉ là một phần của thời gian mà dịch vụ nghiệp vụ cần để trở lại hoạt động.
+If an organization uses a maximum tolerable downtime limit, clarify what that limit encompasses. PAM's recovery budget is usually only a portion of the total time a business service needs to return to operation.
 
-## 3. Đặt RTO theo năng lực, không theo màn hình đăng nhập
+## 3. Setting RTO by Capability, Not by Login Screen
 
-PAM không phải một ứng dụng đơn lẻ. Một người dùng có thể đăng nhập portal thành công nhưng không được mở phiên đến máy đích. Một workload có thể kết nối vault nhưng không lấy được credential hợp lệ. Một phiên có thể mở được nhưng thiếu ghi bằng chứng bắt buộc.
+PAM is not a single application. A user may log into the portal successfully yet fail to open a session to a target host. A workload may reach the vault yet fail to retrieve valid credentials. A session may open yet lack mandatory evidence recording.
 
-Vì vậy, cần chọn đơn vị đo gắn với công việc thật.
+Therefore, select measurement units tied to real work.
 
-| Năng lực | Điều kiện phục hồi có ý nghĩa |
+| Capability | Meaningful Recovery Conditions |
 |---|---|
-| Mở phiên quản trị mới | Người đúng quyền xác thực được, policy được áp dụng, phiên tới đích thành công, bằng chứng được lưu theo yêu cầu |
-| Cấp quyền JIT | Yêu cầu được xét duyệt đúng, quyền xuất hiện tại hệ đích, TTL và cơ chế hết hạn hoạt động |
-| Lấy secret cho workload | Workload xác thực được, nhận secret đúng phiên bản, dùng được tại đích trong phạm vi quyền đã định |
-| Thu hồi quyền hoặc kết thúc phiên | Yêu cầu thu hồi có hiệu lực tại điểm thực thi, có bằng chứng xác nhận kết quả |
-| Rotation credential | Đổi credential tại đích và cập nhật trạng thái liên quan nhất quán, kiểm tra sử dụng lại thành công |
-| Tra cứu bằng chứng | Người có quyền truy xuất được dữ liệu cần cho điều tra hoặc vận hành theo thời gian yêu cầu |
+| Open new admin session | Authorized user authenticates, policy enforced, target session succeeds, evidence saved per policy |
+| Issue JIT privilege | Request approved properly, privilege appears on target, TTL and expiration work |
+| Retrieve secret for workload | Workload authenticates, gets right secret version, works on target within granted scope |
+| Revoke access or terminate session | Revocation takes effect at enforcement point with confirming outcome evidence |
+| Rotate credentials | Credential changed on target and related state synced consistently; reuse verified |
+| Retrieve evidence | Authorized user retrieves data needed for investigation or operations within required time |
 
-Những năng lực này có thể có RTO khác nhau. Không nên tự đặt cùng một mục tiêu cho portal báo cáo, cấp quyền mới và thu hồi quyền đang bị lạm dụng.
+These capabilities may have different RTOs. Do not blindly assign one target to reporting portals, new privilege issuance, and revoking an abused privilege.
 
-Ví dụ, trong một sự cố an ninh, khả năng **ngăn tiếp tục sử dụng quyền** có thể khẩn cấp hơn khả năng cấp một phiên mới. Nếu chỉ đo mở phiên, báo cáo “PAM đã phục hồi” có thể che khuất việc đội ứng phó vẫn chưa thu hồi được phiên nghi vấn.
+For instance, during a security incident, the ability to **stop continued privilege use** can be more urgent than issuing a new session. Measuring only session creation can let "PAM recovered" hide the fact that responders still cannot terminate a suspicious session.
 
-### 3.1. Phiên đang chạy và phiên mới là hai đối tượng khác nhau
+### 3.1. Running Sessions and New Sessions Are Two Different Objects
 
-Khi control plane bị gián đoạn, một số phiên đang mở có thể tiếp tục chạy. Điều đó không chứng minh rằng:
+When the control plane is interrupted, some open sessions may continue running. That does not prove that:
 
-- Người quản trị khác có thể tạo phiên mới.
-- Phiên đang chạy vẫn bị kết thúc được khi cần.
-- Bằng chứng phiên vẫn được ghi đầy đủ.
-- Quyền tạm thời sẽ được thu hồi đúng hạn.
-- Credential hết hạn có thể được gia hạn hoặc thay thế hợp lệ.
+- Other administrators can create new sessions.
+- Running sessions can still be terminated when needed.
+- Session evidence continues to be recorded completely.
+- Temporary grants will be revoked on schedule.
+- Expiring credentials can be validly renewed or replaced.
 
-Nên theo dõi riêng tính liên tục của phiên hiện hữu, thời gian khôi phục mở phiên mới và thời gian khôi phục thu hồi quyền. Kết luận phục hồi cần nêu rõ năng lực nào đã đạt.
+Track continuity of existing sessions, recovery time for opening new sessions, and recovery time for privilege revocation separately. Recovery conclusions must state exactly which capabilities were achieved.
 
-### 3.2. Tải tối thiểu cũng là một phần của định nghĩa
+### 3.2. Minimum Load Is Also Part of the Definition
 
-Một phiên kiểm thử thành công chưa đủ nếu đội vận hành cần 30 phiên đồng thời để xử lý sự cố hạ tầng.
+A single successful test session is insufficient if operations needs 30 concurrent sessions to fix an infrastructure incident.
 
-Ví dụ tiêu chí có thể yêu cầu:
+Example criteria might require:
 
-- Phục vụ tối thiểu 20 phiên quản trị đồng thời đến tập đích trọng yếu.
-- Thời gian mở phiên nằm trong ngưỡng được thỏa thuận.
-- Tài khoản thiếu quyền vẫn bị từ chối.
-- Đường thu hồi và bằng chứng hoạt động.
-- Hệ thống duy trì trạng thái đạt yêu cầu trong một khoảng quan sát đã định trước.
+- Serving at least 20 concurrent admin sessions to the critical target set.
+- Session open latency within agreed thresholds.
+- Unauthorized accounts still denied.
+- Revocation and evidence paths functional.
+- System sustaining compliant state across a predefined observation window.
 
-Giá trị tải và khoảng quan sát phải được quyết định trước phép thử. Nếu thay tiêu chí sau khi đã thấy kết quả, phép đo không còn chứng minh được mục tiêu ban đầu.
+Load numbers and observation windows must be fixed before the test. Changing criteria after seeing results invalidates proof of the original target.
 
-## 4. Chọn mốc thời gian để không đo thiếu
+## 4. Choosing Timestamps to Avoid Under-Measuring
 
-Trong bài này, sử dụng hai mốc:
+This lesson uses two markers:
 
-- `t0`: thời điểm luồng thuộc phạm vi bắt đầu không đáp ứng tiêu chí dịch vụ.
-- `tR`: thời điểm hoàn tất xác nhận rằng luồng đã trở lại trạng thái phục hồi được chấp nhận, bao gồm khoảng quan sát nếu tiêu chí yêu cầu.
+- `t0`: when the in-scope flow first stops meeting service criteria.
+- `tR`: when confirmation completes that the flow returned to acceptable recovered state, including any required observation window.
 
-Khi đó:
+Then:
 
 ```text
-Thời gian phục hồi thực tế = tR - t0
+Actual recovery time = tR - t0
 
-Đạt mục tiêu thời gian khi:
-    (tR - t0) <= RTO đã phê duyệt
+Time target met when:
+    (tR - t0) <= approved RTO
 
-Đạt toàn bộ mục tiêu phục hồi khi:
-    đạt mục tiêu thời gian
-    và đạt điều kiện chức năng, kiểm soát, dữ liệu, tải đã định
+Overall recovery target met when:
+    time target met
+    and defined functional, control, data, and load conditions met
 ```
 
-Nếu tổ chức dùng quy ước bắt đầu khác, chẳng hạn từ lúc tuyên bố sự cố, cần ghi rõ quy ước và đo thêm thời gian từ gián đoạn đến tuyên bố. Không được dùng con số nhỏ hơn để thay thế thời gian gián đoạn người dùng thực sự trải qua.
+If an organization uses another start convention, such as incident declaration time, state that convention explicitly and also measure the gap from interruption to declaration. Never substitute a smaller figure for the outage duration users actually experienced.
 
-### 4.1. Những mốc thường bị bỏ sót
+### 4.1. Commonly Missed Time Intervals
 
-**Phát hiện:** Người dùng đã không mở được phiên từ 09:00 nhưng cảnh báo xuất hiện lúc 09:02. Hai phút đó vẫn thuộc thời gian phục hồi nếu `t0` là lúc gián đoạn bắt đầu.
+**Detection:** Users could not open sessions starting at 09:00, yet alerts fired at 09:02. Those two minutes still count toward recovery time if `t0` is interruption start.
 
-**Ra quyết định:** Cần người có thẩm quyền xác nhận chuyển vùng, mở khóa phục hồi hoặc kích hoạt quy trình khẩn cấp. Khoảng chờ này phải có trong ngân sách.
+**Decision-making:** An authorized person must confirm region switchover, recovery unsealing, or emergency activation. This waiting time belongs in the budget.
 
-**Đường truy cập đến hệ đích:** Vault và portal đã lên nhưng DNS, tuyến mạng, connector hoặc bastion vẫn hỏng. Luồng quản trị chưa được phục hồi.
+**Path to targets:** Vault and portal are up, yet DNS, routes, connectors, or bastions remain broken. The administrative flow has not recovered.
 
-**Khôi phục kiểm soát:** Đăng nhập được nhưng policy hoặc bằng chứng chưa đạt yêu cầu. Chưa thể kết thúc phép đo của dịch vụ chuẩn nếu các kiểm soát ấy là điều kiện bắt buộc.
+**Control restoration:** Logins work, yet policies or evidence fall short of requirements. Standard service measurement cannot end if those controls are mandatory conditions.
 
-**Ổn định và tải:** Một lần thử thành công ngay sau promote có thể là thành công ngẫu nhiên. Khoảng xác nhận ổn định phải được tính theo tiêu chí đã đặt.
+**Stability and load:** One successful try immediately after promotion could be a fluke. The stability verification window must count per established criteria.
 
-### 4.2. Đồng bộ thời gian và độ không chắc chắn
+### 4.2. Time Synchronization and Uncertainty
 
-Các mốc có thể đến từ synthetic probe, hệ thống giám sát, log của vault, bastion và máy đích. Nếu đồng hồ lệch nhau, phép trừ timestamp dễ cho kết quả sai.
+Timestamps may come from synthetic probes, monitoring systems, vault logs, bastions, and target hosts. If clocks drift apart, subtracting timestamps easily misleads.
 
-Khi thu thập bằng chứng:
+When gathering evidence:
 
-- Lưu timezone hoặc chuẩn hóa timestamp về cùng một chuẩn.
-- Ghi nguồn phát sinh của từng mốc.
-- Lưu chu kỳ chạy probe và độ trễ ghi nhận cảnh báo.
-- Phân biệt thời điểm sự kiện xảy ra với thời điểm log đến hệ thống tập trung.
-- Trong một tiến trình đo, có thể dùng đồng hồ đơn điệu để tính elapsed time; vẫn cần timestamp có thể đối chiếu giữa các hệ thống.
+- Store timezones or normalize timestamps to a single standard.
+- Record the generating source of each marker.
+- Record probe interval and alert ingestion delay.
+- Distinguish when an event occurred from when logs reached central storage.
+- Within a single measuring process, use monotonic clocks for elapsed intervals while retaining cross-system correlatable timestamps.
 
-Nếu probe chạy mỗi 30 giây, thời điểm phát hiện lỗi đầu tiên không nhất thiết là thời điểm lỗi bắt đầu chính xác. Báo cáo phải nêu sai số hoặc khoảng ước lượng, thay vì tuyên bố độ chính xác đến mili giây.
+If probes run every 30 seconds, first failure detection is not necessarily exact failure start. Reports must state margin of error or estimation intervals instead of claiming millisecond precision.
 
-## 5. Từ tác động nghiệp vụ đến mục tiêu PAM
+## 5. From Business Impact to PAM Targets
 
-RTO cần bắt đầu từ câu hỏi: công việc nào sẽ không thể hoàn tất nếu PAM bị gián đoạn?
+RTO should start from the question: which work cannot finish if PAM is interrupted?
 
-Giả sử một dịch vụ thanh toán phải phục hồi trong 30 phút. Đội cơ sở dữ liệu cần tối đa 12 phút thao tác sau khi đã có quyền quản trị, còn kiểm tra nghiệp vụ cần 5 phút. Nếu các công việc này thực sự nối tiếp nhau, chỉ còn tối đa 13 phút cho việc phục hồi đường truy cập và các phụ thuộc đi trước, chưa tính dự phòng.
+Suppose a payment service must recover within 30 minutes. The database team needs up to 12 minutes of hands-on work after getting admin access, and business validation needs 5 minutes. If these steps are genuinely sequential, at most 13 minutes remain for restoring the access path and preceding dependencies, before reserve margin.
 
-Không thể đặt PAM RTO bằng đúng 30 phút rồi kết luận đã hỗ trợ mục tiêu nghiệp vụ. Đội sửa dịch vụ cần quyền truy cập đủ sớm để còn thời gian thực hiện công việc.
+One cannot set PAM RTO to 30 minutes and claim it supports the business target. Service fixers need access early enough to still have time to perform repairs.
 
-Cách làm thực tế:
+Practical method:
 
-1. Xác định dịch vụ nghiệp vụ và giới hạn gián đoạn có thể chịu đựng.
-2. Liệt kê thao tác đặc quyền bắt buộc để khôi phục dịch vụ đó.
-3. Xác định nhóm người, workload và tập đích cần phục vụ trước.
-4. Vẽ quan hệ trước–sau giữa truy cập PAM và thao tác sửa chữa.
-5. Phân bổ ngân sách phục hồi cho từng đường đi.
-6. Kiểm tra khả năng đáp ứng bằng diễn tập.
-7. Phê duyệt mục tiêu cùng giới hạn và phần rủi ro còn lại.
+1. Identify business services and maximum tolerable interruption.
+2. List mandatory privileged operations to restore those services.
+3. Identify priority people, workloads, and target sets.
+4. Draw precedence relationships between PAM access and repair actions.
+5. Allocate recovery budgets along each path.
+6. Verify feasibility via drills.
+7. Approve targets along with constraints and residual risk.
 
-### Ví dụ phân tầng mục tiêu
+### Example Tiered Targets
 
-| Phạm vi minh họa | Mục tiêu minh họa | Điều kiện đáng chú ý |
+| Illustrative Scope | Illustrative Target | Notable Conditions |
 |---|---|---|
-| Truy cập sửa hạ tầng định danh và mạng trọng yếu | 10 phút | Tập người và đích được định danh trước; có bằng chứng và thu hồi |
-| Secret cho workload nghiệp vụ ưu tiên | 15 phút | Secret khớp trạng thái tại đích; tải tối thiểu được kiểm tra |
-| Truy cập quản trị hệ thống hỗ trợ | 60 phút | Khôi phục sau luồng trọng yếu |
-| Báo cáo quản trị không khẩn cấp | 4 giờ | Có thể phục hồi sau các năng lực điều khiển quyền |
+| Access to repair critical identity and network infra | 10 minutes | Pre-identified people and targets; evidence and revocation active |
+| Secrets for priority business workloads | 15 minutes | Secrets match target state; minimum load tested |
+| Admin access for supporting systems | 60 minutes | Restored after critical flows |
+| Non-urgent management reporting | 4 hours | Can recover after access-control capabilities |
 
-Bảng chỉ minh họa phương pháp phân tầng. Cùng một portal có thể phục vụ nhiều nhóm luồng với độ ưu tiên khác nhau; việc phân tầng không nhất thiết đồng nghĩa phải triển khai nhiều sản phẩm PAM.
+The table illustrates only the tiering method. A single portal may serve multiple flow tiers with distinct priorities; tiering does not automatically imply deploying separate PAM products.
 
-Mục tiêu cũng nên chỉ rõ kịch bản: mất node, mất vùng, mất dịch vụ định danh, hỏng dữ liệu và xâm nhập hệ thống có thể cần phương án phục hồi khác nhau.
+Targets should also name scenarios: node loss, zone loss, identity provider outage, data corruption, and system compromise may require different recovery plans.
 
-## 6. RTO phụ thuộc cả chuỗi truy cập
+## 6. RTO Depends on the Entire Access Chain
 
-Một luồng truy cập đặc quyền có thể đi qua:
+A privileged access flow may pass through:
 
 ```text
-Người quản trị
-  -> thiết bị quản trị được phép
-  -> định danh / MFA
-  -> đánh giá policy / phê duyệt
-  -> vault / cấp credential hoặc chứng thư ngắn hạn
+Administrator
+  -> permitted admin workstation
+  -> identity / MFA
+  -> policy evaluation / approval
+  -> vault / credential or short-lived cert issuance
   -> connector / bastion / session proxy
-  -> hệ thống đích
+  -> target system
 
-Phụ thuộc đi kèm:
-  DNS, đồng bộ thời gian, mạng, khóa giải mã,
-  dữ liệu policy, bằng chứng, đội trực và kênh điều phối
+Accompanying dependencies:
+  DNS, time sync, networking, decryption keys,
+  policy data, evidence, on-call staff, and coordination channels
 ```
 
-Không phải hệ thống nào cũng có đầy đủ các thành phần trên. Cần vẽ đúng đường đi đang triển khai, bao gồm các phụ thuộc do tổ chức hoặc nhà cung cấp khác sở hữu.
+Not every system contains all components above. Draw the exact deployed path, including dependencies owned by other teams or providers.
 
-### 6.1. Những vòng phụ thuộc làm hỏng kế hoạch
+### 6.1. Circular Dependencies That Break Plans
 
-Một số vòng phụ thuộc điển hình:
+Typical circular dependencies:
 
-- Muốn sửa dịch vụ định danh phải mở phiên qua PAM, nhưng PAM chỉ chấp nhận đăng nhập qua dịch vụ định danh đang hỏng.
-- Muốn khôi phục vault phải lấy credential từ chính vault đó.
-- Muốn chuyển tuyến mạng phải dùng tài khoản quản trị mà credential chỉ có ở vùng đã mất.
-- Muốn phê duyệt break-glass phải dùng hệ thống ticket nằm trong phạm vi sự cố.
-- Muốn mở khóa bản phục hồi cần người giữ khóa chưa có trong lịch trực hoặc không có kênh liên lạc độc lập.
+- Fixing the identity provider requires opening a session through PAM, yet PAM only accepts logins through that broken identity provider.
+- Recovering the vault requires fetching credentials from that very vault.
+- Switching network routes requires an admin account whose credentials live only in the lost region.
+- Approving break-glass requires a ticketing system inside the outage scope.
+- Unsealing recovery copies requires key holders absent from on-call schedules or lacking independent comms channels.
 
-Các vòng này không được giải quyết chỉ bằng thêm một node dự phòng. Cần thiết kế trước đường bootstrap có phạm vi nhỏ, được quản lý riêng và được diễn tập.
+These loops are not solved by adding another standby node. Pre-design a narrow-scope, separately managed, drilled bootstrap path.
 
-Một đường bootstrap hợp lệ cần xác định người được dùng, điều kiện kích hoạt, cơ chế bảo vệ credential, TTL nếu có, bằng chứng sử dụng và công việc thu hồi hoặc rotation sau đó. Đường này phải đủ độc lập với thành phần có thể hỏng nhưng vẫn chịu kiểm soát.
+A valid bootstrap path must define authorized users, activation conditions, credential protection, TTL if any, usage evidence, and subsequent revocation or rotation. It must be independent enough of failing components while remaining controlled.
 
-### 6.2. Quorum và fencing có thể chiếm thời gian
+### 6.2. Quorum and Fencing Take Time
 
-Chuyển sang node khác không chỉ là bật dịch vụ. Hệ thống có trạng thái cần bảo đảm node cũ không tiếp tục ghi trái với node mới.
+Switching to another node is not just starting a service. Stateful systems must ensure the old node does not continue writing inconsistently with the new node.
 
-Nếu mạng phân vùng, việc không liên lạc được với node cũ không chứng minh node đó đã ngừng phục vụ. Quá trình cô lập quyền ghi hoặc bảo đảm chỉ còn một bên có thẩm quyền thường được gọi là fencing.
+During a network partition, being unable to reach the old node does not prove it stopped serving. Isolating write authority or guaranteeing a single authoritative writer is commonly called fencing.
 
-Trong kế hoạch RTO, cần tính cả thời gian xác nhận điều kiện chuyển vai trò an toàn. Không được cắt bước này chỉ để giảm số phút báo cáo, vì hai bên cùng cấp hoặc thay đổi credential có thể tạo trạng thái không nhất quán.
+In RTO planning, include time to verify safe role-transition conditions. Never cut this step just to shave minutes off reports, because dual writers granting or changing credentials can corrupt state.
 
-### 6.3. Khóa giải mã và dữ liệu khôi phục là hai phụ thuộc riêng
+### 6.3. Decryption Keys and Recovery Data Are Separate Dependencies
 
-Có bản sao dữ liệu vault chưa đủ nếu không thể truy cập khóa cần thiết để mở dữ liệu đó. Ngược lại, có khóa nhưng dữ liệu không hợp lệ cũng không phục hồi được.
+Having a vault data copy is insufficient without access to keys needed to open it. Conversely, having keys without valid data fails recovery too.
 
-Kế hoạch cần kiểm chứng:
+Plans must verify:
 
-- Bản sao và phiên bản dữ liệu nào sẽ được sử dụng.
-- Ai hoặc thành phần nào có thể cung cấp vật liệu mở khóa.
-- Khóa có sử dụng được trong địa điểm hoặc vùng phục hồi hay không.
-- Các bước phê duyệt và phân tách nhiệm vụ cần bao lâu.
-- Dữ liệu, policy và credential có còn nhất quán với hệ đích hay không.
+- Which replica and data version will be used.
+- Who or what component supplies unseal/unlock material.
+- Whether keys are usable in the recovery site or region.
+- How long approvals and separation-of-duties steps take.
+- Whether data, policies, and credentials remain consistent with target systems.
 
-Không ghi khóa hoặc secret thực vào tài liệu diễn tập và bằng chứng đo RTO.
+Never record real keys or secrets in drill docs and RTO measurement evidence.
 
-## 7. Lập ngân sách thời gian phục hồi
+## 7. Building a Recovery Time Budget
 
-Một ngân sách mẫu cho mục tiêu 10 phút có thể như sau:
+A sample budget for a 10-minute target might look like:
 
-| Công đoạn trên đường đi găng minh họa | Ngân sách |
+| Stage on Illustrative Critical Path | Budget |
 |---|---:|
-| Phát hiện và nhận cảnh báo | 40 giây |
-| Phân loại, nhận trách nhiệm và quyết định phục hồi | 60 giây |
-| Cô lập bên lỗi, xác nhận điều kiện chuyển vai trò | 100 giây |
-| Khôi phục vault và thành phần phục vụ cần thiết | 120 giây |
-| Xác minh luồng truy cập cùng các kiểm soát | 100 giây |
-| Đạt tải tối thiểu và hoàn tất quan sát ổn định | 120 giây |
-| Tổng công đoạn | 540 giây |
-| Dự phòng trong mục tiêu 600 giây | 60 giây |
+| Detection and alert receipt | 40 seconds |
+| Triage, ownership pickup, and recovery decision | 60 seconds |
+| Isolate failed side, verify transition conditions | 100 seconds |
+| Restore vault and required serving components | 120 seconds |
+| Verify access flow alongside controls | 100 seconds |
+| Reach minimum load and complete stability watch | 120 seconds |
+| Stage subtotal | 540 seconds |
+| Margin inside 600-second target | 60 seconds |
 
-Đây là ví dụ các công đoạn được mô hình hóa nối tiếp để dễ theo dõi. Trong thực tế, một số việc có thể diễn ra đồng thời.
+This models stages sequentially for clarity. In practice, some tasks run concurrently.
 
 ```text
-Nếu các bước nối tiếp:
+If steps are sequential:
     T = T1 + T2 + ... + Tn
 
-Nếu hai nhánh độc lập thực sự chạy song song
-và cả hai đều phải xong trước bước tiếp theo:
-    T_nhanh = max(T_A, T_B)
+If two independent branches truly run in parallel
+and both must finish before the next step:
+    T_branch = max(T_A, T_B)
 
-Tổng thời gian đến phục hồi:
-    thời gian của đường phụ thuộc dài nhất
-    cộng các bước chung trước và sau đường đó
+Total time to recovery:
+    duration of longest dependency path
+    plus shared steps before and after that path
 ```
 
-Không lấy tổng thời gian của mọi đội cộng lại nếu họ làm song song. Cũng không lấy giá trị lớn nhất nếu đội B thực tế phải đợi kết quả từ đội A.
+Do not sum all team durations if they work concurrently. Equally, do not take just the maximum if team B actually has to wait for team A's output.
 
-Ví dụ, chuẩn bị máy đích kiểm thử và kiểm tra kênh điều phối có thể chạy đồng thời. Nhưng mở dữ liệu vault rồi kiểm tra credential lấy từ dữ liệu đó có quan hệ trước–sau.
+For instance, prepping test target hosts and checking coordination channels can run concurrently. However, opening vault data and verifying credentials extracted from it have a strict precedence relation.
 
-### 7.1. Tìm nút thắt từ bằng chứng
+### 7.1. Finding Bottlenecks from Evidence
 
-Nếu ngân sách dự kiến cho mở khóa là 2 phút nhưng ba lần diễn tập đều mất khoảng 7 phút vì chờ hai người giữ khóa, nút thắt nằm ở quy trình và khả năng sẵn sàng của con người.
+If budgeted unseal time is 2 minutes yet three drills took ~7 minutes waiting for two key holders, the bottleneck lies in process and human availability.
 
-Hướng cải thiện có thể là bố trí lịch trực phù hợp, chuẩn bị kênh phê duyệt độc lập hoặc điều chỉnh cơ chế phục hồi đã được phê duyệt. Không tự loại bỏ yêu cầu hai người chỉ để đạt chỉ tiêu.
+Improvements might include better on-call rotations, independent approval channels, or approved recovery mechanism adjustments. Never drop dual-custody requirements merely to hit the metric.
 
-Tương tự, thêm CPU cho vault không giải quyết được 5 phút chờ DNS hoặc 8 phút chờ người có quyền chuyển vùng.
+Likewise, adding CPU to the vault will not fix 5 minutes waiting on DNS or 8 minutes waiting for someone authorized to switch regions.
 
-### 7.2. RTO phải có phần dự phòng
+### 7.2. RTO Needs Reserve Margin
 
-Một kế hoạch sử dụng hết 600 giây trong điều kiện thuận lợi sẽ dễ trượt khi có độ trễ mạng, người trực nhận việc muộn hoặc tải cao.
+A plan consuming all 600 seconds under ideal conditions will easily slip under network latency, delayed on-call pickup, or high load.
 
-Dự phòng phải dựa trên độ biến thiên quan sát được và mức rủi ro được chấp nhận. Không có một tỷ lệ dự phòng chung áp dụng cho mọi hệ thống PAM.
+Reserve margin should reflect observed variance and accepted risk. There is no universal buffer percentage for all PAM systems.
 
-## 8. Ví dụ đo một lần phục hồi đầu cuối
+## 8. Example End-to-End Recovery Measurement
 
-Một tổ chức đặt mục tiêu 10 phút cho luồng mở phiên quản trị mới đến nhóm máy chủ Tier 0 khi mất vùng phục vụ chính.
+An organization sets a 10-minute target for opening new admin sessions to Tier 0 servers upon losing the primary serving zone.
 
-Điều kiện phục hồi đã được thống nhất trước diễn tập:
+Recovery acceptance criteria agreed before the drill:
 
-- Người dùng hợp lệ xác thực bằng cơ chế được phê duyệt.
-- Policy cấp đúng quyền cho đúng tập đích.
-- Một phép thử thiếu quyền bị từ chối.
-- Phiên quản trị mở thành công; lệnh kiểm tra vô hại trả kết quả mong đợi.
-- Bằng chứng phiên được lưu hoặc được đệm bền vững theo chính sách đã phê duyệt.
-- Thử kết thúc phiên thành công.
-- Đạt 20 phiên đồng thời trong khoảng quan sát 60 giây đã định.
-- Không phát hiện hai bên cùng có thẩm quyền ghi trạng thái.
+- Valid user authenticates via approved mechanism.
+- Policy grants exact privileges to the exact target set.
+- An unauthorized test attempt is denied.
+- Admin session opens; benign test command returns expected output.
+- Session evidence saved or durably buffered per approved policy.
+- Session termination test succeeds.
+- Achieves 20 concurrent sessions across the defined 60-second observation window.
+- No dual write authorities detected.
 
-Nếu chính sách không chấp nhận đệm bằng chứng tại chỗ, phải xác nhận nơi lưu tập trung hoạt động. Không dùng khả năng đệm như một giả định tự phát.
+If policy disallows local evidence buffering, confirm central storage works. Do not assume buffering casually without approval.
 
-### Dòng thời gian quan sát
+### Observed Timeline
 
-| Mốc | Sự kiện | Thời gian từ t0 |
+| Timestamp | Event | Time from t0 |
 |---|---|---:|
-| 09:00:00 | Luồng bắt đầu không đáp ứng tiêu chí; đây là t0 | 0 giây |
-| 09:00:25 | Giám sát nhận biết và phát cảnh báo | 25 giây |
-| 09:01:10 | Đội trực nhận việc và quyết định phục hồi | 70 giây |
-| 09:02:10 | Hoàn tất cô lập quyền ghi của bên lỗi | 130 giây |
-| 09:04:20 | Thành phần phục vụ tại vùng phục hồi sẵn sàng | 260 giây |
-| 09:06:40 | Kiểm tra chức năng, policy, bằng chứng và kết thúc phiên đạt | 400 giây |
-| 09:08:20 | Đạt tải yêu cầu và hoàn tất quan sát ổn định; đây là tR | 500 giây |
+| 09:00:00 | Flow stops meeting criteria; this is t0 | 0 seconds |
+| 09:00:25 | Monitoring detects and fires alert | 25 seconds |
+| 09:01:10 | On-call acknowledges and decides recovery | 70 seconds |
+| 09:02:10 | Write isolation of failed side completes | 130 seconds |
+| 09:04:20 | Serving components in recovery zone ready | 260 seconds |
+| 09:06:40 | Function, policy, evidence, and session-kill checks pass | 400 seconds |
+| 09:08:20 | Required load reached and stability watch ends; this is tR | 500 seconds |
 
-Kết quả:
-
-```text
-Thời gian phục hồi thực tế = 500 giây = 8 phút 20 giây
-RTO mục tiêu               = 600 giây = 10 phút
-Phần thời gian còn lại     = 100 giây
-
-Kết luận:
-  Đạt mục tiêu của kịch bản và phạm vi đã thử,
-  với điều kiện toàn bộ tiêu chí chức năng và kiểm soát đều có bằng chứng.
-```
-
-Không lấy mốc 09:04:20 để tuyên bố RTO đạt 4 phút 20 giây: lúc đó mới có thành phần phục vụ sẵn sàng, chưa xác nhận năng lực đầu cuối.
-
-Kết quả này cũng không chứng minh hệ thống có thể phục hồi trong 10 phút khi toàn bộ nền tảng định danh bị mất hoặc khi dữ liệu vault bị phá hoại. Đó là những kịch bản khác cần phép thử riêng.
-
-## 9. Khôi phục nhanh vẫn phải giữ tính đúng đắn của quyền
-
-### 9.1. Kiểm tra trạng thái quyền và credential sau phục hồi
-
-Sau khi chuyển sang bản sao hoặc khôi phục backup, cần đánh giá các trạng thái có thể đã thay đổi:
-
-- Credential đã rotation tại máy đích nhưng chưa được cập nhật vào bản phục hồi.
-- Quyền JIT còn xuất hiện trong dữ liệu cũ dù đã hết hạn hoặc bị thu hồi.
-- Một yêu cầu phê duyệt chưa hoàn tất bị hiểu nhầm thành đã được duyệt.
-- Lease đã hết hạn trong thời gian gián đoạn.
-- Lệnh kết thúc phiên chưa tới điểm thực thi.
-- Job rotation hoặc thu hồi bị chạy lại do retry.
-- Phiên tại proxy cũ vẫn tồn tại ngoài khả năng quan sát của control plane mới.
-
-Các kiểm tra này phải có tiêu chí rõ. Nếu chưa xác nhận được trạng thái, nên giới hạn năng lực theo chính sách đã phê duyệt và ghi rõ dịch vụ chưa phục hồi hoàn toàn.
-
-Không có cơ sở để mặc định mọi job đều có thể replay an toàn. Khả năng xử lý lặp phải được thiết kế theo từng thao tác và điểm thực thi.
-
-### 9.2. TTL hỗ trợ giới hạn quyền, nhưng không thay thế thu hồi
-
-Quyền hoặc credential có thời hạn có thể hạn chế thời gian tồn tại của một số quyền trong lúc control plane gián đoạn. Hiệu quả thực tế tùy thuộc điểm thực thi có kiểm tra hết hạn hay không.
-
-Ví dụ, một chứng thư hết hạn có thể ngăn phiên đăng nhập mới nhưng không nhất thiết tự kết thúc phiên đã mở. Vì vậy, “credential chỉ sống 5 phút” chưa chứng minh mọi quyền đều biến mất sau 5 phút.
-
-Bài kiểm tra phục hồi phải đánh giá hành vi thật của hệ đích và session proxy thay vì chỉ nhìn TTL trong cấu hình.
-
-### 9.3. Khi sự cố có dấu hiệu xâm nhập
-
-Sự cố mất nguồn và sự cố bị chiếm quyền có thể cần quy trình khác nhau. Nếu hệ thống PAM bị nghi xâm nhập, node dự phòng đồng bộ hoàn hảo vẫn có thể chứa policy hoặc dữ liệu đã bị thay đổi trái phép.
-
-Phục hồi trong trường hợp này cần xác nhận độ tin cậy của môi trường, khóa, dữ liệu và quyền quản trị liên quan. Có thể phải thu hồi phiên, rotation credential bị ảnh hưởng hoặc khôi phục từ điểm dữ liệu đã được xác minh.
-
-Nếu việc bảo đảm độ tin cậy làm vượt RTO, báo cáo phải ghi nhận trượt mục tiêu và nguyên nhân. Không được bỏ qua dấu hiệu xâm nhập để đánh dấu “đã phục hồi đúng hạn”.
-
-## 10. Break-glass và chế độ suy giảm được đo thế nào?
-
-Break-glass là đường truy cập khẩn cấp dành cho hoàn cảnh được định nghĩa trước. Nó có thể giúp đội ứng phó bắt đầu sửa hệ thống khi luồng PAM chuẩn chưa phục hồi.
-
-Cần tách hai phép đo:
+Outcome:
 
 ```text
-T_khan_cap:
-    từ gián đoạn đến khi người được phép sử dụng được
-    đường khẩn cấp theo điều kiện riêng
+Actual recovery time = 500 seconds = 8 minutes 20 seconds
+Target RTO           = 600 seconds = 10 minutes
+Remaining margin     = 100 seconds
 
-T_chuan:
-    từ gián đoạn đến khi luồng PAM chuẩn đạt đầy đủ tiêu chí
-
-Có T_khan_cap ngắn không tự chứng minh T_chuan đạt RTO.
+Conclusion:
+  Met target for tested scenario and scope,
+  provided all functional and control criteria have evidence.
 ```
 
-Ví dụ, đội hạ tầng có thể dùng đường khẩn cấp sau 3 phút, nhưng PAM chuẩn cần 18 phút mới phục hồi. Với mục tiêu chuẩn 10 phút, lần này vẫn chưa đạt, dù đường khẩn cấp đã giảm tác động nghiệp vụ.
+Do not use 09:04:20 to claim RTO met at 4 minutes 20 seconds: components were only ready then; end-to-end capability was not yet verified.
 
-### Điều kiện cần ghi cho đường khẩn cấp
+This result also does not prove recovery within 10 minutes if the entire identity platform fails or vault data is corrupted. Those are distinct scenarios needing separate tests.
 
-| Nội dung | Ví dụ điều kiện |
+## 9. Fast Recovery Must Still Preserve Authorization Correctness
+
+### 9.1. Checking Privilege and Credential State Post-Recovery
+
+After switching to a replica or restoring a backup, assess states that may have shifted:
+
+- Credentials rotated on target machines but not yet updated in the recovered copy.
+- JIT privileges still present in old data despite having expired or been revoked.
+- Pending approval requests misconstrued as approved.
+- Leases that expired during the outage.
+- Session termination commands that never reached enforcement points.
+- Rotation or revocation jobs re-executed by retries.
+- Sessions on old proxies surviving outside the new control plane's visibility.
+
+These checks need clear criteria. If state cannot be confirmed, restrict capabilities per approved policy and state clearly that the service has not fully recovered.
+
+There is no basis to assume all jobs replay safely. Replay behavior must be designed per operation and enforcement point.
+
+### 9.2. TTL Helps Bound Access, Yet Does Not Replace Revocation
+
+Time-bounded privileges or credentials can cap how long some rights survive while the control plane is down. Actual effectiveness depends on whether enforcement points check expiration.
+
+For instance, an expired certificate may block new logins without necessarily disconnecting an already-open session. Thus "credentials live only 5 minutes" does not prove all access vanishes after 5 minutes.
+
+Recovery tests must check real behavior of target systems and session proxies rather than just reading TTLs in config files.
+
+### 9.3. When Incidents Show Signs of Compromise
+
+Power/network loss and compromise can require different procedures. If PAM is suspected compromised, a perfectly synced standby node may still hold tampered policies or data.
+
+Recovery then requires verifying integrity of environments, keys, data, and administrative privileges. Terminating sessions, rotating impacted credentials, or restoring from a verified clean point may be necessary.
+
+If verifying trustworthiness pushes past RTO, reports must record the missed target and cause. Never ignore compromise indicators just to mark "recovered on time."
+
+## 10. How Are Break-Glass and Degraded Modes Measured?
+
+Break-glass is an emergency access path for predefined circumstances. It can help responders start fixing infrastructure before standard PAM flows recover.
+
+Separate two measurements:
+
+```text
+T_emergency:
+    from interruption until authorized personnel can use
+    the emergency path under dedicated conditions
+
+T_standard:
+    from interruption until standard PAM flows meet all criteria
+
+A short T_emergency does not automatically prove T_standard met RTO.
+```
+
+For example, infrastructure staff may enter via emergency access in 3 minutes while standard PAM takes 18 minutes to recover. Against a 10-minute standard target, that run still missed, even though emergency access reduced business impact.
+
+### Conditions to Document for Emergency Paths
+
+| Item | Example Condition |
 |---|---|
-| Người sử dụng | Danh sách trực đã được phê duyệt, xác minh danh tính bằng kênh độc lập |
-| Phạm vi | Chỉ tập đích cần để khôi phục dịch vụ, quyền tối thiểu đủ thao tác |
-| Kích hoạt | Có sự cố phù hợp, ghi nhận người kích hoạt và người chấp thuận theo chính sách |
-| Thời hạn | Hạn sử dụng hoặc thời điểm rà soát bắt buộc |
-| Bằng chứng | Phương thức ghi nhận vẫn khả dụng khi hệ thống chính hỏng |
-| Kết thúc | Thu hồi quyền, kiểm tra phiên, rotation credential khi cần và đối soát hành động |
+| Users | Approved on-call roster, identity verified via independent channel |
+| Scope | Only targets needed to restore service, least privilege sufficient to act |
+| Activation | Qualifying incident, activator and approver logged per policy |
+| Lifetime | Expiration or mandatory review checkpoint |
+| Evidence | Logging method remaining available when primary systems fail |
+| Closure | Revoke access, inspect sessions, rotate credentials as needed, reconcile actions |
 
-Không thể định nghĩa thành công là “bất kỳ ai cũng đăng nhập được”. Chế độ suy giảm phải có tiêu chí riêng, giới hạn rõ và thẩm quyền chấp nhận.
+Success cannot be defined as "anyone can log in." Degraded modes need distinct criteria, explicit bounds, and approval authority.
 
-Một số tổ chức cho phép lưu bằng chứng bền vững tại vùng phục hồi rồi chuyển lên hệ thống tập trung sau. Nếu được phê duyệt, cần đo cả khả năng đệm, giới hạn dung lượng và thời gian đối soát. Nếu chưa có cơ chế này, không coi mất ghi bằng chứng là một ngoại lệ mặc nhiên.
+Some organizations permit durable evidence buffering in the recovery zone followed by central upload. If approved, measure buffer capacity, space limits, and reconciliation time. Without an approved mechanism, do not treat missing evidence as a tacit exception.
 
-## 11. Thiết kế diễn tập để kiểm chứng RTO
+## 11. Designing Drills to Verify RTO
 
-Phép thử cần tái hiện đường phục hồi thực tế trong phạm vi được phép. Môi trường lab có thể giúp tìm lỗi sớm; để dùng kết quả cho cam kết vận hành, phải đánh giá độ tương đồng về dữ liệu, tải, mạng, nhân sự và các phụ thuộc.
+Tests must replicate real recovery paths within authorized scope. Lab environments find bugs early; to use results for operational commitments, assess fidelity across data, load, networking, staffing, and dependencies.
 
-### 11.1. Xác định hợp đồng của phép thử
+### 11.1. Defining the Test Contract
 
-Trước khi bắt đầu, ghi rõ:
+Before starting, record:
 
-1. Kịch bản lỗi và ranh giới ảnh hưởng.
-2. Luồng PAM, người dùng thử và hệ đích thử.
-3. RTO, t0, tR và cách xác định từng mốc.
-4. Điều kiện chức năng, quyền, dữ liệu, bằng chứng và tải.
-5. Người chỉ huy, người phục hồi và người xác nhận kết quả.
-6. Giới hạn tác động, điều kiện dừng và phương án đưa hệ thống về trạng thái đã biết.
-7. Nguồn log, định danh phép thử và cách bảo vệ dữ liệu thu thập.
+1. Failure scenario and blast-radius boundaries.
+2. PAM flows, test users, and test targets.
+3. RTO, `t0`, `tR`, and how each marker is determined.
+4. Functional, authorization, data, evidence, and load criteria.
+5. Incident lead, recovery operators, and result verifier.
+6. Impact bounds, abort conditions, and plan to return the system to a known state.
+7. Log sources, test identifiers, and protection of collected data.
 
-Tài khoản thử nên có phạm vi tối thiểu, dùng đích chuyên dụng và thực hiện thao tác vô hại. Không dùng credential thật trong bản ghi công khai, không tạo quyền quản trị thường trực chỉ để probe dễ chạy.
+Test accounts should have minimal scope, use dedicated targets, and run benign commands. Never put real credentials in public logs, and never grant permanent admin rights merely to make probes easy to run.
 
-### 11.2. Ma trận kịch bản minh họa
+### 11.2. Illustrative Scenario Matrix
 
-| Kịch bản | Câu hỏi phép thử phải trả lời |
+| Scenario | Question the Test Must Answer |
 |---|---|
-| Mất một node phục vụ | Phát hiện, chuyển tải và giữ khả năng thực thi policy mất bao lâu? |
-| Mất một vùng | Dữ liệu, khóa, tuyến mạng và công suất vùng còn lại có đủ không? |
-| Mất IdP hoặc MFA chính | Đường khôi phục hạ tầng định danh có vòng phụ thuộc không? |
-| Đứt kết nối giữa các thành phần | Hệ thống phân biệt mất kết nối với mất node thế nào; có tránh hai bên cùng ghi không? |
-| Không truy cập được nơi lưu bằng chứng | Luồng có bị chặn theo policy hay vào chế độ suy giảm đã duyệt? |
-| Khôi phục dữ liệu cũ trong lab | Credential, policy, lease và trạng thái thu hồi được đối soát ra sao? |
-| Thiếu một người có thẩm quyền mở khóa | Lịch trực và cơ chế thay thế có đáp ứng ngân sách không? |
-| Tải tăng khi đang phục hồi | Tập luồng ưu tiên có đạt công suất tối thiểu không? |
+| Loss of one serving node | How long do detection, failover, and policy enforcement preservation take? |
+| Loss of one zone | Are data, keys, routes, and capacity in the remaining zone sufficient? |
+| Loss of primary IdP or MFA | Does the identity-infra recovery path suffer a circular dependency? |
+| Link cut between components | How does the system distinguish link loss from dead nodes; are dual writers prevented? |
+| Evidence store unreachable | Is the flow blocked per policy or moved into approved degraded mode? |
+| Restoring old data in lab | How are credentials, policies, leases, and revocations reconciled? |
+| One unseal authority unavailable | Do on-call schedules and alternates fit within the budget? |
+| Load surge during recovery | Do priority flows meet minimum capacity? |
 
-Không thực hiện hành vi phá hoại dữ liệu hoặc làm gián đoạn sản xuất chỉ vì muốn có phép đo. Chọn cơ chế mô phỏng, cô lập hoặc diễn tập đã được chủ hệ thống cho phép.
+Never destroy data or disrupt production merely to get a measurement. Pick simulation, isolation, or drill methods approved by system owners.
 
-### 11.3. Thực hiện theo runbook, ghi cả thao tác ngoài dự kiến
+### 11.3. Follow Runbooks, Record Unplanned Actions
 
-Runbook cần mô tả:
+Runbooks should describe:
 
-- Dấu hiệu nhận biết và phân loại sự cố.
-- Điều kiện được chuyển vai trò hoặc chuyển vùng.
-- Cách cô lập bên lỗi.
-- Thứ tự phục hồi phụ thuộc.
-- Luồng kiểm tra hợp lệ và kiểm tra từ chối.
-- Điều kiện công bố phục hồi.
-- Cách xử lý khi không đạt tiêu chí.
-- Các việc hoàn nguyên và đối soát sau diễn tập.
+- Detection signals and incident classification.
+- Conditions permitting role or region switchover.
+- How to isolate the failing side.
+- Dependency recovery order.
+- Allow-testing and deny-testing flows.
+- Recovery declaration criteria.
+- Handling when criteria fail.
+- Post-drill cleanup and reconciliation tasks.
 
-Nếu người trực phải gọi một chuyên gia không nằm trong runbook hoặc tự tìm một khóa chưa được chuẩn bị, ghi lại cả thời gian lẫn nguyên nhân. Không loại những đoạn đó khỏi phép đo chỉ vì “lần sau sẽ biết”.
+If an operator had to call an unlisted specialist or hunt down an unprepared key, record both the time and the reason. Never edit those intervals out of measurements assuming "next time we'll know."
 
-### 11.4. Hoàn nguyên là một giai đoạn riêng
+### 11.4. Failback Is a Separate Phase
 
-Phục hồi sang vùng dự phòng và đưa hệ thống trở lại cấu hình vận hành mong muốn là hai việc khác nhau.
+Recovering to a standby zone and returning the system to desired steady-state configuration are two separate efforts.
 
-Sau khi luồng đã đạt tiêu chí tại vùng phục hồi, có thể kết thúc phép đo RTO theo hợp đồng đã đặt. Sau đó vẫn cần:
+Once flows pass criteria in the recovery zone, RTO measurement may conclude per contract. Afterward, still complete:
 
-- Đối soát dữ liệu và bằng chứng còn tồn.
-- Kiểm tra phiên, lease và quyền phát sinh trong chế độ suy giảm.
-- Khôi phục mức dự phòng.
-- Thu hồi hoặc rotation credential khẩn cấp theo quy trình.
-- Lên kế hoạch chuyển lại nếu cần, với điều kiện kiểm tra riêng.
+- Reconciling remaining data and evidence.
+- Checking sessions, leases, and grants created in degraded mode.
+- Restoring redundancy levels.
+- Revoking or rotating emergency credentials per procedure.
+- Planning failback if needed, with separate verification criteria.
 
-Một lần chuyển lại gây gián đoạn mới phải được ghi nhận theo quy tắc đo sự cố đã thống nhất; không giấu trong kết quả phục hồi trước đó.
+A failback causing fresh interruption must be recorded under agreed incident metrics; never hide it inside the earlier recovery result.
 
-## 12. Lưu bằng chứng để kết luận có thể kiểm tra lại
+## 12. Storing Re-Auditable Evidence
 
-Báo cáo tốt phải cho người khác tái dựng được phép đo mà không cần xem secret hoặc nội dung nhạy cảm của phiên.
+Good reports enable others to reconstruct the measurement without viewing secrets or sensitive session content.
 
-Một cấu trúc báo cáo minh họa:
+An illustrative report structure:
 
 ```yaml
 exerciseId: pam-rto-zone-loss-01
@@ -480,133 +480,133 @@ limitations:
   - does-not-cover-compromised-vault-recovery
 ```
 
-Đây là mẫu mô tả học tập, không phải cấu hình để nạp vào một sản phẩm PAM cụ thể. Mốc thời gian chi tiết và các định danh log liên quan phải được lưu trong bằng chứng của lần chạy; ví dụ trên chỉ thể hiện các trường chính.
+This is a learning description sample, not a configuration file for any PAM product. Detailed timestamps and log IDs must sit in the run's evidence bundle; the example shows only core fields.
 
-### Bằng chứng nên có
+### Evidence to Include
 
-- Timestamp cùng nguồn chứng minh t0 và tR.
-- Log phát hiện, nhận trách nhiệm và quyết định phục hồi.
-- Bằng chứng cô lập hoặc bảo đảm quyền ghi.
-- Kết quả kiểm tra xác thực, cấp quyền và từ chối.
-- Kết quả mở và kết thúc phiên đến đích thử.
-- Bằng chứng secret hoặc credential sử dụng được mà không tiết lộ giá trị.
-- Kết quả tải và khoảng quan sát.
-- Tình trạng dữ liệu và các ngoại lệ.
-- Danh sách bước thực hiện khác runbook.
-- Người xác nhận kết quả và phạm vi kết luận.
+- Timestamps and sources proving `t0` and `tR`.
+- Logs of detection, acknowledgment, and recovery decision.
+- Evidence of write-authority isolation or protection.
+- Authentication, allow, and deny test outputs.
+- Session open and termination outputs on test targets.
+- Proof secrets/credentials worked without exposing values.
+- Load results and observation window records.
+- Data state and exceptions.
+- List of actions deviating from runbooks.
+- Result sign-off owner and conclusion scope.
 
-Áp dụng quyền truy cập phù hợp cho bằng chứng. Log có thể chứa thông tin hệ đích, danh tính quản trị hoặc metadata nhạy cảm dù không có mật khẩu.
+Apply appropriate access controls to evidence. Logs may contain target host details, admin identities, or sensitive metadata even without passwords.
 
-### Không suy luận quá mức từ số lần thử ít
+### Do Not Over-Generalize from Few Runs
 
-Một lần đạt mục tiêu là bằng chứng cho lần đó, chưa chứng minh hệ thống luôn đạt trong mọi điều kiện.
+Meeting the target once proves it for that run, not under all conditions.
 
-Nếu mới có ba lần diễn tập, hãy báo từng kết quả, phạm vi, điều kiện và độ biến thiên. Một con số p95 từ lượng mẫu quá ít dễ tạo cảm giác chắc chắn không có cơ sở.
+With only three drills, report individual outcomes, scopes, conditions, and variance. A p95 calculated from tiny samples conveys false precision.
 
-Các lần thử trượt mục tiêu hoặc dừng do điều kiện kiểm soát không đạt vẫn thuộc lịch sử kiểm chứng. Chúng không được xóa khỏi báo cáo để làm đẹp kết quả.
+Runs that missed targets or aborted due to control failures remain part of verification history. Never delete them from reports to polish metrics.
 
-## 13. Cách giảm thời gian phục hồi có kiểm soát
+## 13. Reducing Recovery Time Safely
 
-Cải thiện nên nhắm vào công đoạn đã được đo là nút thắt.
+Improvements should target stages measured as bottlenecks.
 
-| Nút thắt quan sát | Hướng cải thiện | Điều phải kiểm chứng lại |
+| Observed Bottleneck | Improvement Direction | What Must Be Re-Verified |
 |---|---|---|
-| Phát hiện muộn | Probe đầu cuối và điều chỉnh đường cảnh báo | Probe đo đúng luồng, cảnh báo tới đúng người |
-| Chờ người ra quyết định | Làm rõ thẩm quyền, lịch trực và điều kiện kích hoạt | Người thay thế có thể thực hiện theo quy trình |
-| Thiếu vật liệu mở khóa | Chuẩn bị khả năng truy cập khóa tại vùng phục hồi | Giữ phân tách nhiệm vụ và bằng chứng |
-| Vùng dự phòng thiếu công suất | Dự trù tải hoặc bố trí công suất phù hợp | Đạt tải tối thiểu trong sự cố thật sự |
-| DNS hoặc tuyến mạng chậm | Chuẩn bị cách chuyển hướng và kiểm tra phụ thuộc | Client và connector sử dụng đường mới đúng |
-| Xác minh thủ công kéo dài | Tự động hóa kiểm tra chức năng và kiểm soát | Không bỏ phép thử từ chối, thu hồi và bằng chứng |
-| Runbook thiếu bước | Bổ sung hướng dẫn từ các lần diễn tập | Người trực khác vẫn thực hiện được |
-| Dữ liệu phục hồi không khớp đích | Làm rõ cơ chế nhất quán và đối soát | Credential, policy và trạng thái thu hồi đúng |
+| Late detection | End-to-end probes and tuned alerting paths | Probes measure real flows; alerts reach right owners |
+| Waiting for decision makers | Clarify authority, on-call schedules, activation rules | Backup staff can execute via procedure |
+| Missing unseal material | Prepare key accessibility in recovery zone | Preserve separation of duties and audit |
+| Standby zone lacks capacity | Pre-allocate load or arrange suitable capacity | Meets minimum load during real outages |
+| Slow DNS or routing | Prepare redirection and check dependencies | Clients and connectors actually adopt new paths |
+| Long manual verification | Automate functional and control checks | Keep deny, revocation, and evidence tests intact |
+| Incomplete runbooks | Add instructions discovered during drills | Other on-call staff can execute cleanly |
+| Recovered data mismatches targets | Clarify consistency and reconciliation mechanisms | Credentials, policies, and revocation states match |
 
-Tự động hóa có thể rút ngắn thời gian nhưng cũng làm lỗi lan nhanh hơn. Một quy trình tự chuyển vùng cần điều kiện kích hoạt rõ, bảo đảm quyền ghi và cơ chế dừng khi bằng chứng không đủ.
+Automation can shorten times yet also spread mistakes faster. Automated zone switchover needs strict triggers, write-authority guarantees, and circuit breakers when evidence is insufficient.
 
-Đổi kiến trúc, thay nhà cung cấp định danh, thêm loại secret, đổi đường mạng hoặc thay cơ chế lưu bằng chứng đều có thể làm phép đo cũ không còn đại diện. Cần kiểm chứng lại những luồng bị ảnh hưởng.
+Architectural changes, identity provider swaps, new secret types, network changes, or evidence-store updates can invalidate old measurements. Re-verify affected flows.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### “Vault đã xanh nên PAM đã phục hồi”
+### "Vault is green so PAM has recovered"
 
-Health check chứng minh được điều mà nó thực sự kiểm tra. Nếu chỉ kiểm tra tiến trình trả lời HTTP, nó không chứng minh người quản trị tới được máy đích hoặc hệ thống thu hồi được quyền.
+Health checks prove only what they check. Checking only HTTP process responses does not prove admins reach target machines or the system revokes privileges.
 
-**Cách xử lý:** bổ sung kiểm tra đầu cuối và xác định rõ điều kiện kết thúc phép đo.
+**Fix:** add end-to-end checks and define measurement completion conditions clearly.
 
-### “Chỉ tính từ lúc bắt đầu thao tác khôi phục”
+### "Measuring only from when recovery actions start"
 
-Cách tính này bỏ mất thời gian người dùng bị gián đoạn trước khi đội trực hành động.
+This omits interruption time users suffered before on-call took action.
 
-**Cách xử lý:** lưu t0 theo hợp đồng dịch vụ, giữ các mốc phát hiện và nhận việc để phân tích từng đoạn.
+**Fix:** record `t0` per service contract, retaining detection and acknowledgment timestamps for stage analysis.
 
-### “Có backup là bảo đảm đạt RTO”
+### "Having backups guarantees meeting RTO"
 
-Backup phải được tìm thấy, truy cập được, giải mã được, khôi phục được và dùng được với trạng thái hệ đích. Mỗi việc đều có thời gian và phụ thuộc.
+Backups must be found, accessed, decrypted, restored, and reconciled with target states. Every step takes time and has dependencies.
 
-**Cách xử lý:** thử toàn bộ quy trình phục hồi, gồm cả khóa, policy và kiểm tra credential.
+**Fix:** test full restore flows, including keys, policies, and credential validation.
 
-### “Có break-glass thì có thể đánh dấu dịch vụ chuẩn đã phục hồi”
+### "Break-glass lets us mark standard service recovered"
 
-Đường khẩn cấp có phạm vi và rủi ro riêng.
+Emergency paths carry distinct scopes and risks.
 
-**Cách xử lý:** báo riêng thời gian đến truy cập khẩn cấp, thời gian đến dịch vụ chuẩn và các công việc thu hồi sau đó.
+**Fix:** report time to emergency access, time to standard service, and subsequent cleanup tasks separately.
 
-### “Giảm kiểm soát để đạt RTO rồi bổ sung sau”
+### "Relax controls to meet RTO and fix later"
 
-Nếu các kiểm soát là điều kiện phục hồi đã cam kết, bỏ chúng đi nghĩa là chưa đạt điều kiện đó.
+If controls are committed recovery conditions, dropping them means failing those conditions.
 
-**Cách xử lý:** chỉ dùng chế độ suy giảm đã được định nghĩa và phê duyệt; ghi rõ giới hạn cùng trạng thái phục hồi thực tế.
+**Fix:** use only predefined, approved degraded modes; explicitly record limits and true recovery status.
 
-### “Một lần diễn tập tốt đủ cho mọi kịch bản”
+### "One good drill covers every scenario"
 
-Mất node không tương đương mất vùng, mất IdP hoặc xâm nhập vault.
+Node loss does not equal zone loss, IdP outage, or vault compromise.
 
-**Cách xử lý:** duy trì ma trận kịch bản và giới hạn kết luận theo phạm vi đã kiểm chứng.
+**Fix:** maintain a scenario matrix and limit conclusions to verified scope.
 
-## 15. Bài tập tình huống
+## 15. Case Exercises
 
-### Tình huống A — Đạt thời gian nhưng thiếu bằng chứng
+### Case A — Time Target Met Yet Evidence Missing
 
-PAM có RTO 10 phút cho luồng quản trị máy chủ trọng yếu. Sau sự cố, người dùng mở được phiên ở phút thứ 7. Đường ghi bằng chứng bắt buộc chỉ hoạt động ở phút thứ 13. Chính sách hiện tại không chấp nhận phiên không có bằng chứng hoặc phương án đệm thay thế.
+PAM has a 10-minute RTO for critical server management. After an outage, users open sessions at minute 7. The mandatory evidence pipeline works only at minute 13. Current policy forbids unrecorded sessions and allows no buffering workaround.
 
-**Câu hỏi:** Có đạt RTO của luồng đã định không?
+**Question:** Was the defined flow's RTO met?
 
-**Gợi ý phân tích:** Không. Mốc phục hồi không thể là phút thứ 7 vì còn thiếu điều kiện bắt buộc. Nếu đến phút thứ 13 mới đạt toàn bộ tiêu chí và không còn vấn đề khác, thời gian phục hồi thực tế là 13 phút, vượt mục tiêu 10 phút. Cần lưu cả việc phiên đã được mở trước khi điều kiện bằng chứng đạt để xử lý theo quy trình.
+**Analysis Hint:** No. Recovery cannot mark at minute 7 because a mandatory condition was unmet. If all criteria pass at minute 13 with no other issues, actual recovery time is 13 minutes, exceeding the 10-minute target. Also log that sessions opened before evidence readiness for procedural handling.
 
-### Tình huống B — Thành phần nhanh, luồng chậm
+### Case B — Fast Component, Slow Flow
 
-Vault dự phòng phục vụ sau 3 phút. Tuy nhiên, connector còn dùng tuyến mạng cũ đến phút thứ 8, còn máy đích chỉ chấp nhận credential mới sau đối soát ở phút thứ 11. Mục tiêu đầu cuối là 10 phút.
+The standby vault serves after 3 minutes. However, connectors use stale routes until minute 8, and targets accept new credentials only after reconciliation at minute 11. The end-to-end target is 10 minutes.
 
-**Câu hỏi:** Nên báo kết quả nào?
+**Question:** Which result should be reported?
 
-**Gợi ý phân tích:** Có thể báo thời gian vault sẵn sàng là 3 phút, nhưng thời gian phục hồi luồng chưa thể dưới 11 phút. Nếu các tiêu chí còn lại chỉ hoàn tất muộn hơn, phải dùng mốc muộn hơn đó. Nút thắt cần xử lý nằm ở đường kết nối và nhất quán credential, không chỉ ở tốc độ khởi động vault.
+**Analysis Hint:** Vault readiness can be reported as 3 minutes, yet flow recovery cannot be under 11 minutes. If remaining criteria finish later, use the later timestamp. Bottlenecks to address lie in network routing and credential consistency, not vault startup speed.
 
-### Tình huống C — Ngân sách nghiệp vụ không đủ
+### Case C — Insufficient Business Budget
 
-Dịch vụ nghiệp vụ cần trở lại trong 25 phút. Sau khi có quyền quản trị, đội trực cần 10 phút sửa chữa và 5 phút xác minh. Kế hoạch PAM đặt RTO là 20 phút.
+A business service must return within 25 minutes. After getting admin access, on-call needs 10 minutes to repair and 5 minutes to verify. The PAM plan sets RTO at 20 minutes.
 
-**Câu hỏi:** Kế hoạch đã hỗ trợ mục tiêu nghiệp vụ chưa?
+**Question:** Does the plan support the business target?
 
-**Gợi ý phân tích:** Nếu các giai đoạn nối tiếp, tổng dự kiến là 35 phút nên chưa hỗ trợ mục tiêu 25 phút. Cần làm rõ phần nào có thể chạy song song và giảm thời gian trên đường đi găng. Với giả định nối tiếp hoàn toàn, phần thời gian còn lại cho phục hồi truy cập chỉ là 10 phút trước khi tính dự phòng.
+**Analysis Hint:** If stages are sequential, expected total is 35 minutes, missing the 25-minute target. Clarify what can parallelize and trim time along the critical path. Under strict sequential assumptions, remaining access recovery budget is only 10 minutes before margin.
 
-### Tình huống D — Phiên còn chạy nhưng không thu hồi được
+### Case D — Sessions Alive Yet Unrevocable
 
-Trong lúc control plane gián đoạn, các phiên quản trị hiện hữu vẫn tiếp tục. Có dấu hiệu một phiên đang bị lạm dụng nhưng cơ chế kết thúc phiên không khả dụng.
+During a control plane outage, existing admin sessions stay alive. Signs indicate one session is being abused, yet session termination is unavailable.
 
-**Câu hỏi:** Có thể báo “PAM không bị ảnh hưởng” không?
+**Question:** Can you report "PAM unaffected"?
 
-**Gợi ý phân tích:** Không. Tính liên tục của phiên không đại diện cho toàn bộ năng lực PAM. Phải ghi nhận gián đoạn của khả năng thu hồi, kích hoạt phương án ứng phó đã định và đo thời gian khôi phục thực thi thu hồi riêng.
+**Analysis Hint:** No. Session continuity does not represent full PAM capability. Record the revocation outage, trigger defined incident response measures, and measure revocation enforcement recovery separately.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-1. RTO của một luồng mở phiên khác thời gian khởi động lại vault ở điểm nào?
-2. Vì sao cần ghi rõ t0 và tR trước khi diễn tập?
-3. Khi nào phải đưa thời gian phê duyệt hoặc mở khóa vào ngân sách phục hồi?
-4. Vì sao một bản sao dữ liệu mới không tự bảo đảm mọi credential dùng được tại máy đích?
-5. Một phiên quản trị còn sống có chứng minh cơ chế thu hồi quyền vẫn hoạt động không?
-6. Nếu hai công việc phục hồi chạy song song, cần tính thời gian thế nào?
-7. Khi nào truy cập break-glass được tính là một năng lực phục hồi riêng?
-8. Những bằng chứng nào giúp phân biệt “thành phần đã lên” với “luồng đã khôi phục”?
-9. Vì sao kết quả diễn tập mất node không đủ để cam kết RTO khi vault bị xâm nhập?
-10. Sau khi đạt RTO tại vùng dự phòng, còn những công việc đối soát nào cần hoàn tất?
+1. How does RTO of a session-open flow differ from vault restart time?
+2. Why define `t0` and `tR` clearly before running a drill?
+3. When must approval or unsealing time be included in the recovery budget?
+4. Why does a fresh data replica not guarantee every credential works on target machines?
+5. Does a surviving admin session prove privilege revocation still works?
+6. If two recovery tasks run in parallel, how should duration be calculated?
+7. When is break-glass access counted as a separate recovery capability?
+8. What evidence distinguishes "components are up" from "flow is recovered"?
+9. Why is a node-loss drill insufficient to promise RTO under vault compromise?
+10. After achieving RTO in the standby zone, which reconciliation tasks remain?
 
-Điểm cần nắm vững là cách phát biểu một mục tiêu có thể đo: **khôi phục năng lực nào, cho ai, đến tập đích nào, trong kịch bản nào, với những kiểm soát và tải tối thiểu nào**. Khi các điều kiện này rõ ràng, RTO trở thành cơ sở để thiết kế, diễn tập và cải thiện khả năng phục hồi truy cập đặc quyền.
+The essential takeaway is stating a measurable target: **restore which capability, for whom, to which targets, under which scenario, with what mandatory controls and minimum load.** When these conditions are clear, RTO becomes the basis for designing, drilling, and improving privileged access resilience.

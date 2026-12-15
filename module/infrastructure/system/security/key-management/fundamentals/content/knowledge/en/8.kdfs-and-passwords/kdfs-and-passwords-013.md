@@ -1,113 +1,113 @@
-# Xóa secret trung gian khỏi memory: Giảm thời gian tồn tại của key material
+# Erasing intermediate secrets from memory: Minimizing key material lifetime
 
-Một dịch vụ Java nhận mật khẩu, thực hiện KDF để tạo khóa, sau đó dùng khóa đó mã hóa dữ liệu bằng AES-GCM. Dịch vụ đã lưu bản mã an toàn, không ghi khóa vào database và đã hoàn tất tác vụ. Nhưng **mật khẩu, input keying material, khóa trung gian và những bản sao của chúng có thể vẫn còn trong bộ nhớ tiến trình**. Nếu ứng dụng bị đọc bộ nhớ, xuất heap dump hoặc ghi lại secret trong diagnostic log, bảo vệ ở tầng lưu trữ không còn đủ.
+A Java service receives a password, runs a KDF to derive a key, and uses that key to encrypt data with AES-GCM. It persists the ciphertext safely, never writes the key to the database, and finishes the job. Yet **passwords, input keying material, intermediate keys, and copies of them may still linger in process memory**. If memory is read, a heap dump is captured, or secrets slip into diagnostic logs, storage-tier protections are no longer enough.
 
-**Xóa secret trung gian khỏi memory** là thực hành **giới hạn thời gian sống của dữ liệu bí mật** và **xóa những vùng nhớ có thể kiểm soát ngay khi không còn cần sử dụng**. Trong Java, việc ghi đè các mảng **byte[]** hoặc **char[]** bằng số 0 là một biện pháp *best effort*, **không phải cam kết rằng toàn bộ bản sao đã biến mất khỏi heap, native memory, register, swap hoặc hệ thống ghi log**.
+**Erasing intermediate secrets from memory** is the practice of **limiting how long sensitive data lives** and **overwriting controllable memory regions as soon as they are no longer needed**. In Java, zeroing **`byte[]`** or **`char[]`** arrays is a *best-effort* measure—**never a guarantee that every copy has vanished from the heap, native memory, CPU registers, swap, or logging pipelines**.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, nguyên tắc này gắn với vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy**. Khi thiết kế với KDF, mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM và envelope encryption, cần xác định đâu là key material thực sự, ai được phép sử dụng và secret có thể đi qua những miền bộ nhớ nào.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this principle ties directly to the key lifecycle across **generation, provisioning, storage, usage, rotation, revocation, and destruction**. When designing with KDFs, symmetric/asymmetric cryptography, digital signatures, KMS/HSM, and envelope encryption, determine what counts as real key material, who is authorized to use it, and which memory regions secrets traverse.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện secret gốc, secret trung gian và bản sao nhạy cảm trong một luồng KDF hoặc giải mã.
-2. Giải thích giới hạn của **garbage collection (GC)**, **Arrays.fill**, **String**, **SecretKeySpec** và **PBEKeySpec.clearPassword**.
-3. Viết mã Java có **phạm vi sống ngắn**, xử lý ngoại lệ bằng **try/finally** và xóa các byte/char do mình sở hữu.
-4. Phân biệt xóa bộ nhớ trong tiến trình với **crypto-erasure**, hủy khóa trong KMS/HSM và thu hồi quyền truy cập.
-5. Thiết kế các lớp phòng vệ cho heap dump, crash dump, swap, buffer pool, cache, log và quyền gọi API mật mã.
-6. Đánh giá một quy trình KDF/HKDF hoặc envelope encryption để giảm nơi xuất hiện key material bản rõ.
+1. Identify root secrets, intermediate secrets, and sensitive copies in a KDF or decryption flow.
+2. Explain the limits of **garbage collection (GC)**, **`Arrays.fill`**, **`String`**, **`SecretKeySpec`**, and **`PBEKeySpec.clearPassword`**.
+3. Write Java code with **short secret lifetimes**, exception handling via **`try/finally`**, and cleanup of application-owned bytes/chars.
+4. Distinguish in-process memory clearing from **crypto-erasure**, key destruction in KMS/HSM, and access revocation.
+5. Design layered defenses for heap dumps, crash dumps, swap, buffer pools, caches, logs, and crypto API permissions.
+6. Evaluate a KDF/HKDF or envelope encryption flow to minimize where plaintext key material appears.
 
-## 2. Secret trung gian là gì?
+## 2. What are intermediate secrets?
 
-Không chỉ private key hoặc mật khẩu mới cần bảo vệ. Những byte tồn tại **giữa các bước** của một giao thức cũng có thể đủ để kẻ tấn công giải mã dữ liệu hoặc tạo giá trị xác thực giả.
+Not only private keys or passwords need protection. Bytes existing **between steps** of a protocol can also be enough for an attacker to decrypt data or forge authentication values.
 
-| Thành phần | Ví dụ | Mức độ nhạy cảm và thời gian sống |
+| Component | Example | Sensitivity and lifetime |
 |---|---|---|
-| **Mật khẩu đầu vào** | char[] nhận từ giao diện đăng nhập | Bí mật; giữ ngắn nhất có thể cho password hashing và xác thực |
-| **IKM – Input Keying Material** | Shared secret ECDH hoặc seed ngẫu nhiên từ KMS | Bí mật; chỉ các bước được cấp phép mới được xử lý |
-| **PRK – Pseudorandom Key** | Đầu ra của HKDF-Extract | Key material trung gian; nên hủy bản sao ứng dụng sau khi Expand |
-| **OKM – Output Keying Material** | AES key hoặc HMAC key từ HKDF-Expand | Khóa dẫn xuất; vòng đời phụ thuộc tác vụ và policy |
-| **DEK bản rõ** | Khóa AES được KMS trả tạm thời | Bí mật; tránh lưu lâu và không log |
-| **Khóa phiên/tạm thời** | Secret từ ECDH hoặc khóa AEAD một phiên | Bí mật; xóa sau khi phiên kết thúc theo giao thức |
-| **Private-key material** | RSA private exponent, EC scalar, Ed25519 seed | Bí mật; ưu tiên không cho ứng dụng xuất byte thô |
-| **Plaintext nhạy cảm** | Hồ sơ khách hàng sau giải mã | Không phải key material nhưng vẫn có giá trị cao với đối thủ đọc memory |
-| **Salt, nonce, key ID** | Salt HKDF, IV GCM, key version | Thông thường không cần giữ bí mật; vẫn cần chính xác và bảo vệ tính toàn vẹn |
-| **Wrapped DEK** | DEK được mã hóa bằng KEK | Key material đã được bảo vệ; không thể coi là hoàn toàn vô hại |
+| **Input password** | `char[]` received from login UI | Secret; keep as brief as possible for password hashing and auth |
+| **IKM – Input Keying Material** | ECDH shared secret or random seed from KMS | Secret; only authorized steps may process it |
+| **PRK – Pseudorandom Key** | Output of HKDF-Extract | Intermediate key material; wipe app copies after Expand |
+| **OKM – Output Keying Material** | AES key or HMAC key from HKDF-Expand | Derived key; lifecycle depends on task and policy |
+| **Plaintext DEK** | AES key briefly returned by KMS | Secret; avoid long retention and never log |
+| **Session / ephemeral key** | ECDH secret or per-session AEAD key | Secret; clear once session terminates per protocol |
+| **Private-key material** | RSA private exponent, EC scalar, Ed25519 seed | Secret; prefer preventing raw byte export to apps |
+| **Sensitive plaintext** | Decrypted customer record | Not key material, yet high-value if an adversary reads memory |
+| **Salt, nonce, key ID** | HKDF salt, GCM IV, key version | Usually non-secret; still requires accuracy and integrity protection |
+| **Wrapped DEK** | DEK encrypted by KEK | Protected key material; still cannot be treated as harmless |
 
-**Không phải dữ liệu nào xuất hiện trong phép toán mật mã cũng cần zeroize**. Salt, nonce và public key thông thường có thể công khai. Tập trung vào **bí mật đầu vào, khóa phát sinh, những bản sao chứa plaintext và các buffer trung gian nhạy cảm**; việc xóa metadata công khai không giúp giải quyết nguy cơ chính.
+**Not every datum appearing in a cryptographic operation needs zeroization.** Salts, nonces, and public keys can normally be public. Focus on **input secrets, derived keys, plaintext copies, and sensitive intermediate buffers**; wiping public metadata fails to address the primary risk.
 
-### 2.1. Một luồng HKDF có thể tạo nhiều bản sao
+### 2.1. An HKDF flow can produce multiple copies
 
 ~~~mermaid
 flowchart TD
     I["IKM / shared secret"] --> E["HKDF-Extract"]
-    S["Salt (thường không bí mật)"] --> E
-    E --> P["PRK (bí mật)"]
-    P --> X["HKDF-Expand với info"]
-    X --> K1["OKM cho AES-GCM"]
-    X --> K2["OKM cho HMAC"]
+    S["Salt (usually non-secret)"] --> E
+    E --> P["PRK (secret)"]
+    P --> X["HKDF-Expand with info"]
+    X --> K1["OKM for AES-GCM"]
+    X --> K2["OKM for HMAC"]
     K1 --> A["JCA Cipher / SecretKeySpec"]
     K2 --> M["JCA Mac / SecretKeySpec"]
     A --> C["Ciphertext + tag"]
     M --> T["MAC tag"]
-    I -.-> Z["Xóa bản sao mình kiểm soát khi hết nhu cầu"]
+    I -.-> Z["Wipe controllable copies once no longer needed"]
     P -.-> Z
     K1 -.-> Z
     K2 -.-> Z
 ~~~
 
-Trong luồng này, **PRK** nên tồn tại đủ lâu để dẫn xuất các khóa con được yêu cầu, rồi được xóa khỏi mảng do ứng dụng quản lý. Các **OKM** được xóa sau khi hoàn thành thao tác dùng khóa. Nhưng một provider Java có thể **sao chép key bytes vào cấu trúc riêng**, nên việc xóa mảng gốc không chứng minh được toàn bộ key material trong tiến trình đã bị hủy.
+In this flow, **PRK** should live only long enough to derive the required child keys, then be wiped from application-owned arrays. **OKM** arrays are wiped once key-using operations finish. Still, a Java provider may **copy key bytes into internal structures**, so clearing the caller's array does not prove every process copy was destroyed.
 
-## 3. Mô hình đe dọa: Xóa memory bảo vệ trước điều gì?
+## 3. Threat model: what does memory clearing protect against?
 
-| Nguy cơ | Zeroization hỗ trợ tới đâu? | Phòng vệ bổ sung |
+| Threat | How far does zeroization help? | Additional defenses |
 |---|---|---|
-| **Đọc heap dump sau khi tác vụ kết thúc** | Có thể giảm số bản sao còn tìm được nếu đã ghi đè được vùng nhớ | Tắt/giới hạn heap dump production, phân quyền và bảo vệ dump |
-| **Crash dump chứa secret** | Giảm cơ hội secret còn trong vùng kiểm soát, không chắc chắn | Kiểm soát crash/core dump, mã hóa nơi lưu và retention |
-| **Quét heap trong lúc khóa còn được dùng** | Không chặn được vì secret phải có mặt cho thao tác | Giảm scope, IAM, cô lập tiến trình và hạn chế exposure |
-| **Đọc native/off-heap memory** | Arrays.fill trên Java heap không tác động vùng native khác | Buffer có cơ chế hủy chuyên biệt, provider/HSM phù hợp |
-| **Secret bị ghi vào log/trace** | Xóa RAM không thu hồi được bản đã log | Redaction, secret scanning, policy log và hạn chế telemetry |
-| **Snapshot/swap/page file** | Không đảm bảo bản sao đã ghi xuống đĩa được xóa | Cấu hình OS/hypervisor phù hợp, mã hóa swap/disk, hardening |
-| **Tài khoản có quyền KMS Decrypt/Sign** | Không ngăn được thao tác API hợp lệ nhưng bị lạm dụng | Least privilege, workload identity, kiểm soát purpose, audit |
-| **Khóa đã bị sao chép ra ngoài trước khi xóa** | Không thu hồi được bản sao đối thủ đã giữ | Rotate, re-encrypt, revoke và ứng phó sự cố |
+| **Reading a heap dump after task completion** | Can reduce surviving copies if memory was overwritten | Disable/restrict prod heap dumps, enforce ACLs and protect dumps |
+| **Crash dump containing secrets** | Lowers odds secrets remain in controlled buffers, not guaranteed | Control crash/core dumps, encrypt dump storage and retention |
+| **Scanning heap while key is in active use** | Cannot prevent, since the secret must exist for computation | Narrow scope, IAM, process isolation, and minimize exposure |
+| **Reading native/off-heap memory** | `Arrays.fill` on Java heap does not touch external native buffers | Buffers with dedicated wipe mechanisms, suitable providers/HSMs |
+| **Secrets written to logs/traces** | Clearing RAM does not recall already-logged copies | Redaction, secret scanning, log policies, curb telemetry |
+| **Snapshots/swap/page files** | Cannot guarantee copies flushed to disk are erased | Proper OS/hypervisor config, encrypted swap/disk, hardening |
+| **Account holding KMS Decrypt/Sign rights** | Does not stop valid-yet-abused API calls | Least privilege, workload identity, purpose checks, auditing |
+| **Key already exfiltrated before wiping** | Cannot revoke copies the adversary already holds | Rotate, re-encrypt, revoke, and execute incident response |
 
-**Mục tiêu hợp lý:** giảm số bản sao secret, giảm thời gian có thể bị phát hiện khi thu thập memory *sau* tác vụ, và giảm hệ quả của lỗi vận hành. **Không phải mục tiêu có thể bảo đảm chỉ bằng Java:** ngăn một đối thủ toàn quyền đọc bộ nhớ của tiến trình đang hoạt động hoặc bảo đảm không còn bất kỳ bản sao nào trong hệ thống.
+**Realistic objective:** reduce secret copies, shrink the window when memory capture *after* an operation can find secrets, and limit operational slip-ups. **Not achievable via Java alone:** stopping an adversary with full live process memory access, or guaranteeing zero copies exist anywhere on the system.
 
-## 4. Vì sao GC không đồng nghĩa xóa secret?
+## 4. Why garbage collection does not equal erasing secrets
 
-**Garbage collector** quản lý bộ nhớ của các object không còn được tham chiếu. Nó **không đưa ra hợp đồng bảo mật** rằng các byte của object bị thu hồi sẽ được ghi đè ngay lập tức, cũng không hứa tất cả bản sao phát sinh do di chuyển/biên dịch tối ưu đã được xóa.
+The **garbage collector** reclaims memory of unreferenced objects. It **makes no security contract** that bytes inside reclaimed objects are immediately overwritten, nor that copies made during compaction or JIT optimization are cleared.
 
 ~~~text
-Object chứa DEK được tạo
+Object holding DEK created
         |
-DEK được đưa vào API Cipher hoặc SecretKeySpec
+DEK passed into Cipher or SecretKeySpec API
         |
-Object ban đầu hết reference
+Original object becomes unreferenced
         |
-GC có thể thu hồi vùng nhớ khi thích hợp
+GC may reclaim memory when convenient
         |
-KHÔNG có bảo đảm tất cả bản sao key bytes được zeroize
+NO guarantee all copies of key bytes are zeroized
 ~~~
 
-Gọi **System.gc()** không phải phương pháp xóa khóa. Nó chỉ là yêu cầu gợi ý cho runtime và không cung cấp kiểm chứng nào về zeroization của key material. Việc gán **secret = null** chỉ bỏ một tham chiếu; bản thân thao tác ấy không ghi đè dữ liệu.
+Calling **`System.gc()`** is not key erasure. It is merely an advisory hint to the runtime and offers zero verification of key-material zeroization. Setting **`secret = null`** drops only a reference; the assignment itself overwrites no data.
 
-### 4.1. String là lựa chọn rủi ro cho secret
+### 4.1. `String` is a risky choice for secrets
 
-**String** bất biến (*immutable*) theo API Java: ứng dụng không có thao tác sửa các byte/ký tự bên trong nó theo cách được bảo đảm. Một mật khẩu bị biến thành String có thể tồn tại trong heap cho đến khi GC và có thể xuất hiện ở bản sao hoặc diagnostic.
+**`String`** is immutable in Java: applications have no guaranteed API to overwrite its internal bytes/characters. A password turned into a `String` can linger on the heap until GC and surface in copies or diagnostics.
 
-Không nên:
+Avoid doing this:
 
 ~~~java
 String password = request.getParameter("password");
 byte[] secret = password.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-// Không có cách tin cậy để xóa password String đã tạo.
+// No reliable way to erase the created password String.
 ~~~
 
-Ở các API không tránh được String (ví dụ một số giao diện framework), phải **ghi nhận giới hạn bảo mật**, tránh nhân bản, log, cache, đưa vào exception và rút ngắn thời gian sống. Đối với dữ liệu nhập mật khẩu mà API cho phép, ưu tiên **char[]** hoặc vùng byte có thể ghi đè và tránh chuyển qua String.
+Where `String` is unavoidable (such as certain framework interfaces), **document the security limitation**, avoid duplicating, logging, caching, or putting it in exceptions, and keep its lifetime short. Whenever APIs allow `char[]` or mutable byte regions for password input, prefer them and avoid converting through `String`.
 
-### 4.2. byte[] và char[] tốt hơn ở điểm nào?
+### 4.2. How are `byte[]` and `char[]` better?
 
-Với một mảng do ứng dụng trực tiếp sở hữu:
+For an array owned directly by the application:
 
 ~~~java
 byte[] intermediateSecret = obtainSecretBytes();
@@ -118,35 +118,35 @@ try {
 }
 ~~~
 
-**Arrays.fill** ghi đè **những phần tử của chính mảng đó**, tạo điều kiện xóa sớm hơn thời điểm GC. Tuy nhiên:
+**`Arrays.fill`** overwrites **the elements of that specific array**, clearing it sooner than GC. However:
 
-1. Mảng có thể đã được **copy**, chuyển thành String, bao trong object khác hoặc lưu vào buffer khác.
-2. Compiler/JIT, runtime, provider và cơ chế thu gom bộ nhớ **không cam kết bảo mật zeroization xuyên mọi bản sao**; không coi thao tác thông thường là secure erase đã được chứng minh.
-3. Nếu đã truyền secret vào API, việc xóa mảng của ứng dụng **không nhất thiết xóa bản sao bên trong thư viện**.
-4. Trong lúc thực hiện phép toán, dữ liệu vẫn có thể tồn tại ở register, stack frame, native memory hoặc nơi khác.
-5. Một thread khác có thể đã đọc, snapshot hoặc giữ bản sao trước khi xóa.
+1. The array may already have been **copied**, converted to a `String`, wrapped inside another object, or buffered elsewhere.
+2. Compilers/JIT, runtimes, providers, and memory collectors **do not promise zeroization across every copy**; never treat ordinary operations as proven secure erasure.
+3. Once a secret is passed into an API, clearing the application's array **does not necessarily wipe internal copies inside the library**.
+4. During computation, values may reside in CPU registers, stack frames, native memory, or elsewhere.
+5. Another thread may have read, snapshotted, or retained a copy prior to wiping.
 
-Vì vậy cần kết hợp **sở hữu dữ liệu rõ ràng, hạn chế sao chép, try/finally, thư viện bảo vệ secret phù hợp và chính sách môi trường**.
+Therefore combine **clear data ownership, minimal copying, `try/finally`, appropriate secret-handling libraries, and environment hardening**.
 
-## 5. Những API Java dễ tạo bản sao bí mật
+## 5. Java APIs prone to copying secrets
 
-| Cấu trúc/API | Điều nên biết | Cách giảm rủi ro |
+| Structure / API | What to know | How to reduce risk |
 |---|---|---|
-| **byte[]** | Có thể sửa bằng Arrays.fill; reference và alias vẫn cần kiểm soát | Cố gắng chỉ một owner; xóa trong finally |
-| **char[]** | Có thể ghi đè mật khẩu sau sử dụng | Đừng chuyển không cần thiết sang String |
-| **String** | Bất biến; không có API xóa nội dung đáng tin cậy | Tránh dùng cho secret nếu API cho phép |
-| **SecretKeySpec** | Có thể giữ bản sao key bytes bên trong object; xóa mảng truyền vào không đồng nghĩa xóa object | Giới hạn scope, dùng provider có cơ chế quản lý/hủy khóa rõ ràng |
-| **Key.getEncoded()** | Có thể trả về **bản sao key material** nếu key được phép export | Hạn chế gọi; xóa byte[] trả về khi hết sử dụng |
-| **PBEKeySpec** | Có thể sở hữu bản sao mật khẩu riêng; hỗ trợ **clearPassword()** | Gọi clearPassword trong finally và xóa mảng password do caller sở hữu |
-| **SecretKeyFactory/Signature/Mac/Cipher** | Provider có thể giữ state hoặc sao chép khóa trong heap/native | Tuân thủ provider contract; không giả định hủy mảng gốc sẽ hủy state |
-| **ByteBuffer (heap/direct)** | Có thể có backing memory, slice hoặc vùng native; zeroize không đồng nghĩa mọi view/copy được xóa | Sở hữu vùng nhớ rõ ràng; dùng API cleanup của thư viện/native phù hợp |
-| **ByteArrayOutputStream** | Tạo buffer bên trong rồi có thể copy khi toByteArray() | Không dùng bừa để tích lũy secret; nếu bắt buộc, đánh giá vùng nhớ nội bộ |
-| **ThreadLocal, pool, cache** | Reference sống lâu hoặc buffer được tái sử dụng | Không cache secret ngoài yêu cầu; xóa entry, wipe vùng dùng xong |
-| **JNI/native/OpenSSL binding** | Secret có thể nằm ngoài Java heap và bị sao chép | Dùng secure-memory API được hỗ trợ, quản lý vòng đời native chính xác |
+| **`byte[]`** | Mutable via `Arrays.fill`; references and aliases still need control | Keep single owner where possible; wipe in `finally` |
+| **`char[]`** | Can overwrite passwords after use | Avoid unnecessary conversion to `String` |
+| **`String`** | Immutable; no reliable content-wiping API | Avoid for secrets wherever APIs allow |
+| **`SecretKeySpec`** | May retain internal copy of key bytes; wiping caller array does not wipe the object | Limit scope; consider providers with explicit key-destruction contracts |
+| **`Key.getEncoded()`** | May return a **copy of key material** if the key is exportable | Avoid calling unnecessarily; wipe returned `byte[]` once done |
+| **`PBEKeySpec`** | Holds its own copy of password; provides **`clearPassword()`** | Call `clearPassword` in `finally` and wipe caller's `char[]` |
+| **`SecretKeyFactory`/`Signature`/`Mac`/`Cipher`** | Providers may keep internal state or copy keys in heap/native | Read provider contracts; never assume wiping source arrays clears provider state |
+| **`ByteBuffer` (heap/direct)** | May have backing arrays, slices, or native regions; zeroing one view may miss copies | Maintain strict memory ownership; use proper library/native cleanup APIs |
+| **`ByteArrayOutputStream`** | Grows internal buffer and copies on `toByteArray()` | Avoid accumulating secrets here; if forced, account for internal buffers |
+| **`ThreadLocal`, pools, caches** | Long-lived references or reused buffers | Never cache secrets unnecessarily; clear entries and wipe pooled buffers |
+| **JNI/native/OpenSSL bindings** | Secrets may reside off the Java heap and get copied | Use supported secure-memory APIs and manage native lifecycles accurately |
 
-### 5.1. PBEKeySpec.clearPassword giải quyết một phần
+### 5.1. `PBEKeySpec.clearPassword` solves only part of the problem
 
-**PBEKeySpec** dùng trong một số API PBKDF2. Nếu caller tạo char[] mật khẩu, constructor có thể tạo **bản sao** để lưu ở object spec. **clearPassword()** giúp xóa bản sao do spec quản lý, nhưng **không tự xóa char[] của caller**, không xóa bản sao của thư viện khác và không xử lý mọi dạng secret ngoài memory.
+**`PBEKeySpec`** is used in PBKDF2 APIs. When passed a `char[]`, the constructor can retain a **copy** inside the spec object. **`clearPassword()`** wipes the copy held by `PBEKeySpec`, yet **does not clear the caller's `char[]`**, other library copies, or non-memory copies.
 
 ~~~java
 char[] password = readPasswordAsChars();
@@ -154,7 +154,7 @@ javax.crypto.spec.PBEKeySpec spec = null;
 try {
     spec = new javax.crypto.spec.PBEKeySpec(
             password, publicSalt, configuredIterations, 256);
-    // Chỉ dùng cơ chế/password KDF theo policy của hệ thống.
+    // Use only the system's policy-approved password KDF mechanism.
     consumePasswordSpec(spec);
 } finally {
     if (spec != null) {
@@ -164,19 +164,19 @@ try {
 }
 ~~~
 
-Đây là **đoạn pseudocode Java có các hàm và biến ứng dụng giả định**, không phải chương trình độc lập. **publicSalt** không cần zeroize vì nó thông thường không bí mật; còn derived password key/verifier cần được quản lý theo mục đích sử dụng. Với password storage nên ưu tiên **Argon2id** khi nền tảng/chính sách phù hợp, hoặc scrypt/PBKDF2 theo yêu cầu; **HKDF không thay thế password hashing có work factor**.
+This is **Java pseudocode using hypothetical app functions and variables**, not a standalone program. **`publicSalt`** needs no zeroization because it is normally non-secret; derived password keys/verifiers must be managed according to their role. For password storage, prefer **Argon2id** where platform/policy permit, or scrypt/PBKDF2 as required; **HKDF never replaces cost-tunable password hashing**.
 
-### 5.2. Destroyable có phải giải pháp chung?
+### 5.2. Is `Destroyable` a universal solution?
 
-Một số đối tượng key/provider hỗ trợ giao diện hoặc phương thức **destroy()** theo contract riêng. Việc nó có được gọi, được hỗ trợ và thực sự xóa những bản sao nào **phụ thuộc implementation/provider**. Không coi mọi **SecretKey**, **PrivateKey** hoặc **SecretKeySpec** là một secure-memory object chỉ vì interface cung cấp phương thức liên quan đến hủy khóa.
+Some key/provider objects implement **`Destroyable`** (`destroy()`) under specific contracts. Whether it is supported, invoked, and which copies it actually wipes **depends on the implementation/provider**. Never assume every **`SecretKey`**, **`PrivateKey`**, or **`SecretKeySpec`** behaves as secure memory merely because the interface exposes destruction methods.
 
-Với yêu cầu assurance cao, cần **đọc contract, đánh giá implementation, kiểm thử hành vi phù hợp** và cân nhắc giữ secret trong HSM hoặc môi trường cô lập nơi ứng dụng chỉ dùng **key handle**.
+For high-assurance needs, **read the provider contract, inspect implementations, test behavior**, and consider keeping secrets inside an HSM or isolated boundary where apps operate only on **key handles**.
 
-## 6. Mẫu Java 17: Xóa IKM, PRK và OKM bằng try/finally
+## 6. Java 17 pattern: wiping IKM, PRK, and OKM with `try/finally`
 
-Ví dụ sau tạo **IKM** ngẫu nhiên, dùng **HKDF-HMAC-SHA-256** để dẫn xuất một khóa AES-256, rồi thực hiện một phép mã hóa AES-GCM duy nhất. Sau đó các mảng chứa secret do ứng dụng sở hữu được ghi đè trong **finally**, kể cả khi thao tác gặp lỗi.
+This example generates random **IKM**, runs **HKDF-HMAC-SHA-256** to derive an AES-256 key, and performs a single AES-GCM encryption. Application-owned secret arrays are then overwritten in **`finally`**, even if an error occurs.
 
-**Giới hạn quan trọng:** đây là **best-effort cleanup**, không phải một cơ chế **secure zeroization được chứng minh** trong JVM. Mac, Cipher và SecretKeySpec có thể có state/bản sao riêng mà ứng dụng không xóa được bằng các lệnh Arrays.fill ở ví dụ.
+**Critical limitation:** this is **best-effort cleanup**, not **provably secure zeroization** inside the JVM. `Mac`, `Cipher`, and `SecretKeySpec` may hold internal state/copies untouched by the `Arrays.fill` calls here.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -199,7 +199,7 @@ public final class IntermediateSecretCleanupDemo {
         }
     }
 
-    // HKDF-Extract của RFC 5869.
+    // RFC 5869 HKDF-Extract.
     private static byte[] extract(byte[] salt, byte[] ikm)
             throws Exception {
         Mac hmac = Mac.getInstance(HMAC_ALG);
@@ -207,7 +207,7 @@ public final class IntermediateSecretCleanupDemo {
         return hmac.doFinal(ikm);
     }
 
-    // HKDF-Expand; ví dụ chỉ cần một block tối đa 32 byte.
+    // HKDF-Expand; demo needs only one block up to 32 bytes.
     private static byte[] expandOneBlock(
             byte[] prk, byte[] info, int length) throws Exception {
         if (length <= 0 || length > HASH_LEN) {
@@ -227,7 +227,7 @@ public final class IntermediateSecretCleanupDemo {
 
     public static void main(String[] args) throws Exception {
         byte[] ikm = new byte[32];
-        byte[] salt = new byte[32]; // Salt HKDF thường không bí mật
+        byte[] salt = new byte[32]; // HKDF salt is usually non-secret
         RANDOM.nextBytes(ikm);
         RANDOM.nextBytes(salt);
 
@@ -243,13 +243,13 @@ public final class IntermediateSecretCleanupDemo {
                     .getBytes(StandardCharsets.UTF_8);
             aesKeyBytes = expandOneBlock(prk, info, 32);
 
-            // IKM không còn cần cho Expand; PRK cũng có thể xóa
-            // sau khi đã dẫn xuất hết các khóa con được yêu cầu.
+            // IKM is no longer needed for Expand; PRK can also be wiped
+            // once all required child keys have been derived.
             wipe(ikm);
             wipe(prk);
 
             byte[] nonce = new byte[12];
-            RANDOM.nextBytes(nonce); // Một lần encrypt trong demo
+            RANDOM.nextBytes(nonce); // Single encryption in demo
             plaintext = "demo-only".getBytes(StandardCharsets.UTF_8);
 
             Cipher encryptor = Cipher.getInstance("AES/GCM/NoPadding");
@@ -266,240 +266,240 @@ public final class IntermediateSecretCleanupDemo {
 
             System.out.println("Round trip valid: "
                     + MessageDigest.isEqual(plaintext, recovered));
-            // Không in IKM, PRK, OKM hoặc plaintext thật ra log.
+            // Never print IKM, PRK, OKM, or real plaintext to logs.
         } finally {
             wipe(ikm);
             wipe(prk);
             wipe(aesKeyBytes);
             wipe(plaintext);
             wipe(recovered);
-            // Bản mã thường không cần xóa vì không phải plaintext.
-            // Xóa ciphertext nếu chính sách dữ liệu yêu cầu.
+            // Ciphertext normally needs no wiping since it is not plaintext.
+            // Wipe ciphertext if required by data policy.
         }
     }
 }
 ~~~
 
-Lưu thành **IntermediateSecretCleanupDemo.java**, chạy với **JDK 17+**:
+Save as **IntermediateSecretCleanupDemo.java** and run with **JDK 17+**:
 
 ~~~bash
 javac IntermediateSecretCleanupDemo.java
 java IntermediateSecretCleanupDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Round trip valid: true
 ~~~
 
-### 6.1. Các điểm đáng chú ý trong mã
+### 6.1. Key points in the code
 
-1. **IKM, PRK và OKM có biến riêng:** dễ nhìn thấy khi nào chúng không còn cần thiết.
-2. **finally chạy cả khi lỗi:** một exception ở Cipher hoặc HKDF không bỏ qua việc ghi đè các mảng đang được sở hữu.
-3. **Xóa sớm IKM và PRK:** không phải chờ toàn bộ tác vụ mã hóa kết thúc mới xóa mọi secret.
-4. **Không in key material:** chỉ in boolean minh họa; trong vận hành còn phải tránh log secret ở exception, trace, debug và metrics tag.
-5. **Bản sao từ API:** hàm **Arrays.copyOf** tạo một OKM riêng; hàm xóa **block** trung gian. **SecretKeySpec** có thể lưu bản sao khóa khác; cleanup tại đây không bảo đảm xóa bản sao đó.
-6. **Không chứng minh erasure toàn cục:** kết quả **Round trip valid: true** chỉ chứng minh giải mã thành công, **không phải kiểm thử an ninh rằng memory đã sạch**.
-7. **Giới hạn nonce:** demo mã hóa một lần; với AES-GCM production, nonce phải duy nhất trong phạm vi **cùng khóa** và phải quản lý tổng số lần mã hóa theo key.
-8. **Info HKDF:** demo dùng chuỗi cố định chỉ để dễ đọc. Một hệ thống nhiều tenant cần encoding **không nhập nhằng, có version và lấy tenant/purpose từ ngữ cảnh đã xác thực**.
+1. **IKM, PRK, and OKM have separate variables:** makes it easy to spot when each is no longer needed.
+2. **`finally` executes even on errors:** an exception in `Cipher` or HKDF will not skip wiping owned arrays.
+3. **Early wiping of IKM and PRK:** do not wait until the entire encryption task finishes to wipe earlier secrets.
+4. **Never print key material:** only an illustrative boolean is printed; in operations, also keep secrets out of exceptions, traces, debug output, and metric tags.
+5. **API copies:** **`Arrays.copyOf`** creates a separate OKM array; the helper wipes the intermediate **`block`**. **`SecretKeySpec`** may store another copy; cleanup here does not guarantee erasing it.
+6. **Does not prove global erasure:** **`Round trip valid: true`** only proves decryption succeeded, **not a security test that memory is clean**.
+7. **Nonce limits:** the demo encrypts once; production AES-GCM requires unique nonces under the **same key** and managing total encryptions per key.
+8. **HKDF info:** the demo uses a fixed string for readability. Multi-tenant systems need **unambiguous, versioned encoding with tenant/purpose sourced from authenticated context**.
 
-**Không nên đưa mã tự triển khai HKDF này vào production mà không đánh giá.** Hãy ưu tiên thư viện/provider HKDF đã được kiểm chứng, có test vectors của RFC 5869 và contract xử lý key material rõ ràng.
+**Do not ship this custom HKDF snippet to production without proper review.** Prefer vetted HKDF libraries/providers tested against RFC 5869 test vectors with clear key-material contracts.
 
-## 7. Xóa mật khẩu: char[], KDF và password verifier
+## 7. Wiping passwords: `char[]`, KDFs, and password verifiers
 
-Luồng xử lý mật khẩu khác với luồng KDF từ một secret ngẫu nhiên. **Mật khẩu thường có entropy thấp**, nên khi lưu mật khẩu đăng nhập cần dùng **Argon2id**, scrypt hoặc PBKDF2 theo chính sách, với salt riêng cho mỗi verifier và work factor phù hợp.
+Password flows differ from KDFs fed by random secrets. **Passwords typically have low entropy**, so storing login passwords requires **Argon2id**, scrypt, or PBKDF2 per policy, with unique salts per verifier and appropriate work factors.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Auth service
     participant K as Password KDF
     participant DB as User database
-    U->>A: Nhập mật khẩu qua kênh được bảo vệ
-    A->>A: Nhận vào buffer có thể xóa nếu API cho phép
+    U->>A: Submit password over protected channel
+    A->>A: Read into erasable buffer if API allows
     A->>K: Password + salt + parameters
     K-->>A: Password verifier
-    A->>DB: Lưu verifier + salt + parameters + version
-    A->>A: Xóa password buffer do mình sở hữu trong finally
-    Note over A,K: Provider có thể còn bản sao; phải quản lý theo contract
+    A->>DB: Store verifier + salt + parameters + version
+    A->>A: Wipe app-owned password buffer in finally
+    Note over A,K: Provider may retain copies; manage per contract
 ~~~
 
-### 7.1. Điều nên tránh
+### 7.1. What to avoid
 
-- Giữ mật khẩu trong **String static**, session cache, debug log hoặc exception message.
-- Ghi raw password hoặc derived secret vào request tracing và error telemetry.
-- Trả về mật khẩu hoặc key material trong response API.
-- Xem việc gọi **spec.clearPassword()** là đủ dù char[] caller vẫn còn.
-- Chuyển mật khẩu qua nhiều lần **getBytes()**, StringBuilder/StringWriter hay serialize JSON mà không đánh giá bản sao.
-- Dùng HKDF trực tiếp như giải pháp thay thế password hashing có chi phí tính toán chủ đích.
+- Keeping passwords in **static `String`s**, session caches, debug logs, or exception messages.
+- Writing raw passwords or derived secrets into request tracing and error telemetry.
+- Returning passwords or key material in API responses.
+- Treating **`spec.clearPassword()`** as sufficient while the caller's `char[]` remains unwiped.
+- Repeatedly passing passwords through **`getBytes()`**, `StringBuilder`/`StringWriter`, or JSON serialization without accounting for copies.
+- Using HKDF directly as a substitute for deliberately costly password hashing.
 
-### 7.2. Salt, pepper và derived secret
+### 7.2. Salt, pepper, and derived secrets
 
-**Salt** của password hashing thường là giá trị công khai, ngẫu nhiên, riêng từng mật khẩu. Nó cần được lưu cùng verifier; không xóa salt khiến verifier không thể kiểm tra lại.
+Password hashing **salt** is typically public, random, and unique per password. It must be persisted alongside the verifier; wiping salt makes verifiers impossible to re-check.
 
-**Pepper** là secret bổ sung có thể được quản lý bằng KMS/HSM tùy kiến trúc, không thay thế salt. Nếu pepper được sử dụng, phải có policy lưu trữ, rotation, phục hồi và xử lý sự cố riêng. Việc xóa buffer pepper sau mỗi lần sử dụng không tự thay thế cơ chế bảo vệ secret gốc.
+**Pepper** is an optional secret managed via KMS/HSM depending on architecture and never replaces salt. When used, pepper requires storage, rotation, recovery, and incident policies. Wiping the local pepper buffer after each use never replaces protecting the root secret.
 
-Đối với derived verifier/hash được lưu ở database, việc **không xóa** kết quả là có chủ đích, vì nó cần được sử dụng để đối chiếu lần đăng nhập sau. Nhưng các **bản sao không cần thiết** của password, secret trung gian, pepper và thông điệp nhạy cảm nên được loại bỏ khỏi memory theo khả năng.
+For persisted derived verifiers/hashes, **not wiping** the stored output is intentional, since it must be retrieved for future login checks. Still, **unnecessary copies** of passwords, intermediate secrets, peppers, and sensitive messages should be cleared from memory wherever feasible.
 
-## 8. KMS/HSM và envelope encryption có thể giảm secret trong RAM như thế nào?
+## 8. How KMS/HSM and envelope encryption reduce secrets in RAM
 
-### 8.1. Hai mô hình quản lý DEK
+### 8.1. Two models for DEK management
 
-| Mô hình | Nơi có plaintext DEK | Hệ quả với xóa memory |
+| Model | Where plaintext DEK lives | Memory-clearing implication |
 |---|---|---|
-| **Ứng dụng gọi GenerateDataKey rồi tự AES-GCM** | KMS/ứng dụng theo contract; ứng dụng có thể nhận DEK bản rõ | Phải giảm lifetime, tránh log, xóa buffer/derived key trong ứng dụng |
-| **KMS/HSM thực hiện cryptographic operation bằng key handle** | Key material có thể ở trong ranh giới KMS/HSM, không xuất ra JVM | Giảm key exposure trong tiến trình ứng dụng; vẫn phải bảo vệ plaintext payload và quyền API |
+| **App calls `GenerateDataKey` then runs AES-GCM locally** | KMS/app per contract; app may receive plaintext DEK | Must shorten lifetime, avoid logs, wipe buffers/derived keys in app |
+| **KMS/HSM executes crypto ops via key handle** | Key material can stay inside KMS/HSM boundary, never entering JVM | Shrinks key exposure in app process; still must protect plaintext payloads and API access |
 
-**Non-exportable key** giúp giảm khả năng ứng dụng lấy byte thô của private key hoặc KEK. Nhưng nếu workload có quyền **Decrypt/Unwrap** trả plaintext DEK cho ứng dụng, DEK vẫn xuất hiện trong memory của workload. Nếu KMS trả plaintext khách hàng sau phép **Decrypt**, chính **plaintext ấy** vẫn phải được bảo vệ.
+**Non-exportable keys** prevent apps from extracting raw private keys or KEK bytes. Yet if a workload holds **`Decrypt`/`Unwrap`** rights returning plaintext DEKs to the app, DEKs still appear in workload memory. When KMS returns customer plaintext from **`Decrypt`**, that **plaintext itself** still needs protection.
 
-### 8.2. Không nhầm xóa memory với hủy khóa
+### 8.2. Never confuse wiping memory with key destruction
 
-**Xóa một mảng DEK trong Java** là xóa một bản sao đang nằm trong tiến trình. **Disable key trong KMS** là thay đổi khả năng sử dụng qua dịch vụ đó. **Destroy key material** là xử lý vòng đời khóa theo chính sách của HSM/KMS. **Crypto-erasure** nhằm làm dữ liệu đã mã hóa trở nên không thể khôi phục bằng cách hủy material cần thiết, nhưng chỉ có ý nghĩa nếu không còn bản sao khóa/đường phục hồi khác.
+**Zeroing a DEK array in Java** clears one in-process copy. **Disabling a key in KMS** changes API usability through that service. **Destroying key material** executes key lifecycle deletion per HSM/KMS policy. **Crypto-erasure** aims to make encrypted data unrecoverable by destroying the required key material—meaningful only when no key copies or alternate recovery paths survive.
 
 ~~~text
-Arrays.fill(localDek)          -> cố xóa một mảng local
-KMS DisableKey                -> chặn/giới hạn API sử dụng key
-KMS scheduled key deletion    -> quy trình hủy theo nhà cung cấp
-Crypto-erasure                -> yêu cầu không còn khả năng phục hồi
-                                 khóa cần thiết cho ciphertext
+Arrays.fill(localDek)          -> attempts to clear one local array
+KMS DisableKey                 -> blocks/restricts API key usage
+KMS scheduled key deletion     -> provider-managed destruction workflow
+Crypto-erasure                 -> requires zero remaining paths to recover
+                                  keys needed for the ciphertext
 ~~~
 
-Những thao tác trên **không tương đương**. Việc giữ **root secret** có thể tái dẫn xuất DEK đã xóa cũng khiến “xóa derived DEK để hủy dữ liệu” chưa chắc đạt crypto-erasure.
+These operations are **not equivalent**. Retaining a **root secret** capable of re-deriving a deleted DEK means "deleting the derived DEK to erase data" does not achieve crypto-erasure.
 
-### 8.3. Key rotation và bản sao đã cache
+### 8.3. Key rotation and cached copies
 
-Giả sử một hệ thống rotate **KEK-v3 → KEK-v4**. Các DEK đã unwrap bằng v3 và đang nằm trong JVM không tự biến mất vì KMS đã đổi alias sang v4. Dịch vụ cần có **TTL, phạm vi cache, cơ chế invalidation, xử lý workload đang chạy và audit**.
+Suppose a system rotates **KEK-v3 → KEK-v4**. DEKs already unwrapped under v3 and sitting in JVM memory do not vanish just because KMS switched an alias to v4. Services need **TTLs, scoped caches, invalidation mechanisms, handling for running workloads, and auditing**.
 
-Nếu DEK bị lộ, chỉ **rewrap DEK bằng KEK mới** không làm DEK đã lộ an toàn trở lại; phải cân nhắc **thay DEK và re-encrypt dữ liệu**. Nếu root/PRK của cây HKDF bị lộ, đổi **info label** mà giữ nguyên secret gốc cũng không khắc phục được sự cố.
+If a DEK was compromised, merely **rewrapping the DEK under a new KEK** does not make the leaked DEK safe again; evaluate **rotating the DEK and re-encrypting data**. If an HKDF tree's root/PRK leaks, swapping the **`info` label** while keeping the leaked root secret does not resolve the breach.
 
-## 9. Thiết kế giảm secret lifetime theo từng lớp
+## 9. Layered design to minimize secret lifetime
 
 ~~~mermaid
 flowchart TD
-    A["Nhận secret theo kênh/identity tin cậy"] --> B["Giữ ở vùng nhớ tối thiểu cần thiết"]
-    B --> C["Dẫn xuất hoặc thực hiện phép mật mã"]
-    C --> D["Hủy sớm bản sao trung gian đã hết vai trò"]
-    D --> E["Hoàn thành output được phép"]
-    E --> F["Xóa local buffer trong finally/cleanup API"]
-    F --> G["Giải phóng reference, không cache/không log"]
-    G --> H["Giám sát và kiểm soát dump, backup, quyền truy cập"]
+    A["Receive secret over trusted channel/identity"] --> B["Hold in minimal necessary memory region"]
+    B --> C["Derive or perform cryptographic operation"]
+    C --> D["Wipe intermediate copies early once spent"]
+    D --> E["Produce permitted output"]
+    E --> F["Wipe local buffers in finally/cleanup APIs"]
+    F --> G["Drop references, never cache or log"]
+    G --> H["Monitor and restrict dumps, backups, and access"]
 ~~~
 
-### 9.1. Lớp ứng dụng
+### 9.1. Application layer
 
-1. **Sở hữu buffer rõ ràng:** quy định hàm nào tạo, nhận bản sao và chịu trách nhiệm xóa. Không xóa một mảng mà caller vẫn cần hoặc một mảng được chia sẻ giữa thread.
-2. **Phạm vi sống ngắn:** tạo byte[] khi gần cần sử dụng, xóa ngay sau khi hoàn tất; tránh field/static/cache không cần thiết.
-3. **Dùng try/finally:** không đặt cleanup chỉ sau dòng thành công vì exception có thể khiến mã bỏ qua cleanup.
-4. **Giảm bản sao:** tránh String, Base64 của secret, toString(), JSON serialize, deep copy và debug serializer không cần thiết.
-5. **Không xuất khóa nếu không cần:** dùng key handle/API của provider có policy phù hợp.
-6. **Tách secret với metadata:** chỉ log key ID, version, operation, actor và kết quả, không log raw material.
+1. **Explicit buffer ownership:** define which function allocates, copies, and wipes buffers. Never wipe an array still needed by callers or shared across threads.
+2. **Short scope:** allocate `byte[]` right before use and wipe right after completion; avoid unnecessary fields, statics, or caches.
+3. **Use `try/finally`:** never place cleanup only on the happy path where exceptions bypass wiping.
+4. **Minimize copies:** avoid `String`, Base64-encoding secrets, `toString()`, JSON serialization, deep copies, and debug serializers.
+5. **Avoid exporting keys unnecessarily:** prefer key handles and provider APIs with strict policies.
+6. **Separate secrets from metadata:** log only key ID, version, operation, actor, and outcome—never raw material.
 
-### 9.2. Lớp thư viện và JVM
+### 9.2. Library and JVM layer
 
-- Hiểu **contract của SecretKeySpec, PBEKeySpec, Mac, Cipher, KeyStore và native provider**; các lớp có thể sao chép bí mật hoặc giữ state.
-- Không giả định **close()** của mọi object đồng nghĩa khóa đã zeroize.
-- Với công việc có assurance cao, xem xét **provider/native secure memory** có cơ chế wipe được tài liệu hóa, nhưng cần đánh giá giới hạn của heap, register, native copy và failover.
-- Không tin rằng một **unit test đọc lại mảng toàn số 0** chứng minh heap dump hoặc native memory không còn secret.
-- Những thao tác như tắt mọi GC hoặc gọi System.gc liên tục không phải giải pháp hủy bí mật.
+- Understand the **contracts of `SecretKeySpec`, `PBEKeySpec`, `Mac`, `Cipher`, `KeyStore`, and native providers**; these classes can copy secrets or retain internal state.
+- Never assume **`close()`** on an object guarantees key zeroization.
+- For high-assurance workloads, evaluate **provider/native secure memory** with documented wipe mechanics, while noting limits around heap, registers, native copies, and failover.
+- Never believe a **unit test reading back an all-zero array** proves heap dumps or native memory contain no secrets.
+- Tricks like disabling GC or calling `System.gc()` repeatedly are not valid secret-destruction strategies.
 
-### 9.3. Lớp hệ điều hành và vận hành
+### 9.3. OS and operations layer
 
-- Giới hạn **heap dump, crash dump/core dump**, quyền thu thập diagnostic và quyền tải dump từ môi trường production.
-- Kiểm soát **swap/page file**, container/VM snapshot, backup, memory telemetry và quyền quản trị máy chủ.
-- Đặt **retention, encryption at rest và access control** cho mọi artifact chẩn đoán có thể chứa secret.
-- Giảm khả năng tiếp cận tiến trình bằng hardening, phân tách workload, least privilege và security monitoring.
-- Không đưa credential/key vào command-line arguments hoặc biến môi trường nếu không đánh giá cách runtime, platform và công cụ quan sát có thể phơi bày chúng. Một số môi trường buộc dùng env vars; khi đó phải quản lý quyền và hạn chế log/dump.
+- Restrict **heap dumps, crash/core dumps**, diagnostic collection rights, and downloading dumps from production.
+- Govern **swap/page files**, container/VM snapshots, backups, memory telemetry, and host admin privileges.
+- Enforce **retention, encryption at rest, and access control** on any diagnostic artifact that might hold secrets.
+- Reduce process access via hardening, workload isolation, least privilege, and security monitoring.
+- Avoid passing credentials/keys via CLI arguments or environment variables without assessing how runtimes, platforms, and observability tools expose them. Where env vars are unavoidable, lock down permissions and curb logs/dumps.
 
-**Memory locking** hoặc secure allocator có thể giảm một số nguy cơ paging, nhưng không phải “phép màu”: cần giới hạn hệ điều hành, đặc quyền, khả năng portable và bảo đảm cleanup của implementation. Không tự viết cơ chế native để thay thế một provider đã được kiểm chứng nếu chưa có đánh giá an ninh.
+**Memory locking** or secure allocators can reduce certain paging risks, yet are no silver bullet: weigh OS limits, privileges, portability, and implementation cleanup guarantees. Never write custom native code to replace a vetted provider without a formal security review.
 
-## 10. Các lỗi thường gặp và biện pháp
+## 10. Common mistakes and mitigations
 
-| Sai lầm | Vì sao không an toàn | Hướng xử lý |
+| Mistake | Why it is unsafe | Mitigation |
 |---|---|---|
-| **secret = null** rồi kết luận đã xóa | Chỉ mất reference, dữ liệu vẫn có thể còn trong memory | Xóa buffer do mình quản lý, giảm copies và lifetime |
-| Gọi **System.gc()** để “hủy khóa” | GC không hứa zeroize toàn bộ bản sao | try/finally, API cleanup và môi trường bảo vệ |
-| Đổi byte[] thành **String** rồi cố wipe mảng | String vẫn có thể chứa secret | Tránh String khi có thể, quản lý API nhập liệu |
-| Chỉ wipe mảng gốc sau **SecretKeySpec** | Provider/object có thể có bản sao key bytes | Giới hạn scope, contract provider, key handle |
-| **clearPassword()** nhưng không wipe char[] đầu vào | Caller vẫn giữ bản sao mật khẩu | Xóa cả spec và caller buffer theo ownership |
-| Wipe trước khi thao tác async hoàn tất | Thread/callback có thể cần dữ liệu đã bị ghi đè | Thiết kế ownership và lifetime theo async completion |
-| Đưa secret vào cache/ThreadLocal lâu dài | Tăng thời gian và vị trí key exposure | TTL chặt, invalidation, tránh cache nếu không cần |
-| Đưa secret vào log, exception hoặc debug | Bản sao tồn tại ngoài process, không thể sửa bằng Arrays.fill | Redact, hạn chế telemetry và kiểm toán |
-| Cho phép dump production không kiểm soát | Dump có thể chứa key/plaintext | Kiểm soát quyền và retention artifact |
-| Nhầm xóa local DEK với crypto-erasure | Root/KEK/bản sao khác vẫn phục hồi được dữ liệu | Thiết kế hủy theo toàn bộ đường khôi phục |
-| Đổi KEK nhưng giữ DEK đã lộ | Rewrap không thu hồi plaintext DEK bị lộ | Rotate DEK, đánh giá re-encrypt và sự cố |
-| Tin **HSM non-exportable** là đã chặn mọi rủi ro | Workload có quyền Sign/Decrypt vẫn lạm dụng API được | IAM, key policy, audit, hạn mức, xác thực nghiệp vụ |
-| Tự code “secure zeroization” bằng mẹo reflection/unsafe | Không bảo đảm portable, dễ làm hỏng runtime/GC | API/provider được hỗ trợ, threat model và đánh giá |
+| Setting **`secret = null`** and assuming it is erased | Drops reference only; bytes may persist in memory | Wipe app-managed buffers, minimize copies and lifetime |
+| Calling **`System.gc()`** to "destroy keys" | GC never guarantees zeroizing all copies | `try/finally`, cleanup APIs, and environment hardening |
+| Converting `byte[]` to **`String`** then trying to wipe the array | `String` still holds the secret | Avoid `String` where possible; manage ingestion APIs |
+| Wiping only source array after **`SecretKeySpec`** | Object/provider may retain a copy of key bytes | Restrict scope, check provider contracts, use key handles |
+| Calling **`clearPassword()`** without wiping input `char[]` | Caller still holds a password copy | Clear both spec and caller buffer per ownership |
+| Wiping before async work finishes | Threads/callbacks may read overwritten buffers | Tie ownership and lifetime to async completion |
+| Putting secrets into caches/`ThreadLocal` long-term | Expands duration and locations of exposure | Tight TTLs, invalidation, avoid caching if unneeded |
+| Writing secrets to logs, exceptions, or debug output | Copies leave the process beyond `Arrays.fill`'s reach | Redaction, restricted telemetry, and auditing |
+| Allowing unrestricted production dumps | Dumps can capture keys and plaintext | Enforce permissions and artifact retention |
+| Confusing wiping a local DEK with crypto-erasure | Roots/KEKs/other copies can recover data | Design destruction across all recovery paths |
+| Rotating KEK while keeping a leaked DEK | Rewrapping does not revoke leaked plaintext DEKs | Rotate DEK, evaluate re-encryption and incident response |
+| Assuming **non-exportable HSM** prevents all risks | Workloads with Sign/Decrypt rights can still abuse APIs | IAM, key policies, auditing, quotas, business validation |
+| Hacking "secure zeroization" via reflection/Unsafe | Non-portable, risks corrupting runtime/GC | Supported APIs/providers, threat model, and formal review |
 
-## 11. Tình huống thực tế: Dịch vụ giải mã dữ liệu theo yêu cầu
+## 11. Real-world scenario: On-demand data decryption service
 
-Giả sử **Customer Service** lưu hồ sơ bằng **AES-GCM**; mỗi bản ghi có **wrapped DEK, nonce, authentication tag, key version và AAD**. KEK được quản lý trong KMS. Một request hợp lệ cần đọc hồ sơ của tenant cụ thể.
+Suppose **Customer Service** stores records using **AES-GCM**; each record includes a **wrapped DEK, nonce, authentication tag, key version, and AAD**. The KEK resides in KMS. A valid request needs to read a specific tenant's record.
 
-**Luồng đề xuất:**
+**Proposed flow:**
 
-1. **Xác thực và phân quyền:** từ workload identity và thông tin người dùng đã xác thực, dịch vụ kiểm tra tenant, record ID, mục đích đọc và key policy trước khi gọi KMS.
-2. **Resolve key reference:** lấy wrapped DEK và metadata đã kiểm tra, gọi KMS Decrypt/Unwrap đúng KEK version và encryption context nếu hệ thống có yêu cầu.
-3. **Nhận DEK trong scope hẹp:** nếu KMS trả DEK bản rõ, lưu trong buffer được quản lý có vòng đời ngắn; không đưa vào ThreadLocal lâu dài hoặc log.
-4. **AES-GCM Verify/Decrypt:** cung cấp đúng nonce, ciphertext/tag và AAD tái dựng từ ngữ cảnh tin cậy; chỉ sử dụng plaintext **sau khi xác thực tag thành công**.
-5. **Xử lý nghiệp vụ và cleanup:** kết thúc xử lý plaintext trong phạm vi cần thiết, xóa những byte[] do ứng dụng sở hữu trong finally; ghi nhận những bản sao do framework/provider có thể sinh.
-6. **Audit:** ghi principal, operation, tenant, key ID/version, request ID và kết quả mà không ghi key material hay nội dung hồ sơ.
-7. **Vận hành:** hạn chế dump/diagnostic, bảo vệ trace/log/backup; xác định cách thu hồi quyền và hủy cache khi sự cố xảy ra.
+1. **Authentication and authorization:** using authenticated workload identity and user claims, verify tenant, record ID, read purpose, and key policy before calling KMS.
+2. **Resolve key reference:** load validated wrapped DEK and metadata, invoke KMS `Decrypt`/`Unwrap` with the exact KEK version and encryption context if required.
+3. **Hold DEK in narrow scope:** if KMS returns a plaintext DEK, hold it in a short-lived managed buffer; never place it in long-lived `ThreadLocal`s or logs.
+4. **AES-GCM Verify/Decrypt:** supply exact nonce, ciphertext/tag, and AAD rebuilt from trusted context; consume plaintext **only after tag verification succeeds**.
+5. **Business processing and cleanup:** keep plaintext handling strictly scoped, wipe application-owned `byte[]` arrays in `finally`, and document potential framework/provider copies.
+6. **Audit:** log principal, operation, tenant, key ID/version, request ID, and outcome without logging key material or record contents.
+7. **Operations:** restrict dumps/diagnostics, protect traces/logs/backups, and define permission revocation and cache invalidation for incidents.
 
-Trong luồng này, **xóa local DEK** là một lớp giảm rủi ro. Các lớp còn lại gồm **KMS policy, IAM, data authorization, AES-GCM authentication, audit, rotation và vận hành an toàn**. Nếu một service có quyền Decrypt bị chiếm khi đang chạy, zeroization sau tác vụ có thể không ngăn việc nó yêu cầu giải mã dữ liệu khác.
+Here, **wiping the local DEK** is one risk-reduction layer. Remaining layers include **KMS policy, IAM, data authorization, AES-GCM authentication, auditing, rotation, and hardened operations**. If a service authorized to call `Decrypt` is compromised while running, post-task zeroization will not stop it from requesting decryption of other records.
 
-### 11.1. Lựa chọn kiến trúc để giảm lượng secret chảy qua ứng dụng
+### 11.1. Architectural options to reduce secrets flowing through the app
 
-Nếu yêu cầu tránh đưa raw DEK vào JVM là rất cao, hãy đánh giá **mô hình gọi phép toán mật mã trong ranh giới KMS/HSM** hoặc một crypto service cô lập, nếu nhà cung cấp hỗ trợ và hiệu năng/chi phí phù hợp. Khi ấy ứng dụng vẫn phải bảo vệ plaintext nghiệp vụ, danh tính caller và các API có thể bị lạm dụng.
+When avoiding raw DEKs in the JVM is a strict requirement, evaluate **running cryptographic operations inside KMS/HSM boundaries** or an isolated crypto service, if vendor APIs, latency, and cost permit. The application must still protect business plaintext, caller identities, and abuse-prone APIs.
 
-Việc chọn giữa **local crypto với DEK tạm thời** và **remote crypto operation qua key handle** phải cân bằng kích thước dữ liệu, độ trễ, chi phí, khả năng retry, quy định nội bộ, mức độ nhạy cảm và threat model. Không thể khẳng định một mô hình luôn tối ưu cho mọi hệ thống.
+Choosing between **local crypto with ephemeral DEKs** and **remote crypto via key handles** balances payload size, latency, cost, retry semantics, internal rules, sensitivity, and threat models. Neither pattern is universally optimal across every system.
 
-## 12. Checklist review secret lifetime
+## 12. Secret lifetime review checklist
 
-1. **Inventory:** đã liệt kê mọi secret, IKM, PRK, OKM, DEK, HMAC key, password, private key và plaintext nhạy cảm chưa?
-2. **Ownership:** hàm, thread, module hoặc provider nào sở hữu buffer và chịu trách nhiệm cleanup?
-3. **Bản sao:** secret có bị chuyển sang String, toByteArray, getEncoded, Base64, serialization, native memory, pool hoặc log không?
-4. **Thời điểm xóa:** có xóa bản sao trung gian ngay sau khi hết nhu cầu, kể cả khi exception xảy ra?
-5. **Async:** có bảo đảm không wipe trước khi consumer bất đồng bộ sử dụng xong?
-6. **API contract:** thư viện/KMS/HSM có thực hiện copy, có hỗ trợ cleanup/destroy đúng nghĩa và giới hạn nào?
-7. **Password handling:** có tránh String nếu được, clear PBEKeySpec và char[] caller, dùng password hashing thích hợp?
-8. **KDF:** root/IKM/PRK/OKM được dùng và loại bỏ đúng lúc; domain separation có version và context đáng tin?
-9. **Encryption:** AES-GCM có nonce duy nhất theo DEK, AAD đúng, tag được xác minh; plaintext được giữ ngắn?
-10. **Key hierarchy:** xoay/hủy root, KEK, DEK có tác động thế nào đến derived keys, cache và backup?
-11. **Runtime/OS:** heap dump, core dump, swap, snapshot, diagnostic và telemetry đã được hạn chế/phân quyền?
-12. **Incident response:** nếu key material nghi bị lộ, có kế hoạch rotate, revoke, re-encrypt và kiểm tra dữ liệu bị ảnh hưởng?
+1. **Inventory:** listed every secret—IKM, PRK, OKM, DEK, HMAC key, password, private key, and sensitive plaintext?
+2. **Ownership:** clear which function, thread, module, or provider owns each buffer and must clean it up?
+3. **Copies:** could secrets copy into `String`, `toByteArray`, `getEncoded`, Base64, serialization, native memory, pools, or logs?
+4. **Timing:** are intermediate copies wiped right after use finishes, even when exceptions occur?
+5. **Async:** guaranteed not to wipe buffers before async consumers finish?
+6. **API contracts:** do libraries/KMS/HSM copy bytes, support true cleanup/destroy, and have documented limits?
+7. **Password handling:** avoiding `String` where possible, clearing both `PBEKeySpec` and caller `char[]`, using proper password hashing?
+8. **KDF:** root/IKM/PRK/OKM used and cleared at the right moments; versioned domain separation from trusted context?
+9. **Encryption:** unique AES-GCM nonces per DEK, valid AAD, verified tags, short plaintext lifetime?
+10. **Key hierarchy:** how do rotating/destroying root, KEK, or DEK affect derived keys, caches, and backups?
+11. **Runtime/OS:** heap dumps, core dumps, swap, snapshots, diagnostics, and telemetry restricted and permissioned?
+12. **Incident response:** if key material is suspected leaked, ready to rotate, revoke, re-encrypt, and scope affected data?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Sau khi sử dụng DEK, gán **dek = null** rồi gọi System.gc(). Có thể kết luận DEK đã bị xóa hoàn toàn khỏi memory không?
+**Question 1.** After using a DEK, you set **`dek = null`** and call `System.gc()`. Can you conclude the DEK is completely erased from memory?
 
-**Trả lời:** **Không.** Đây không phải hợp đồng secure erase; object hoặc bản sao có thể còn trong heap/native/provider. Cần quản lý buffer, xóa best effort và giảm exposure bằng nhiều lớp.
+**Answer:** **No.** That is not a secure-erasure contract; objects or copies may remain in heap, native memory, or providers. Manage buffers, perform best-effort wiping, and reduce exposure through defense in depth.
 
-**Câu 2.** Vì sao char[] thường được ưu tiên hơn String để nhận mật khẩu trong Java khi API cho phép?
+**Question 2.** Why is `char[]` generally preferred over `String` for ingesting passwords in Java when APIs allow?
 
-**Trả lời:** Có thể ghi đè từng phần tử của char[] khi không còn cần, còn String bất biến và không có API xóa nội dung được bảo đảm. Dù vậy, char[] không loại trừ bản sao hoặc rủi ro dump.
+**Answer:** Individual elements of `char[]` can be overwritten once no longer needed, whereas `String` is immutable with no guaranteed content-erasure API. Even so, `char[]` does not eliminate copies or dump risks.
 
-**Câu 3.** **PBEKeySpec.clearPassword()** có tự xóa char[] đã truyền vào constructor không?
+**Question 3.** Does **`PBEKeySpec.clearPassword()`** automatically clear the `char[]` passed into its constructor?
 
-**Trả lời:** **Không nên giả định.** PBEKeySpec có thể giữ bản sao riêng; caller vẫn phải xóa char[] do mình sở hữu và quản lý các bản sao khác.
+**Answer:** **Never assume so.** `PBEKeySpec` can maintain its own internal copy; callers must still wipe the `char[]` they own and manage other copies.
 
-**Câu 4.** Xóa mảng **prk** sau HKDF-Expand có tự xóa khóa nằm trong SecretKeySpec và Mac không?
+**Question 4.** Does wiping the **`prk`** array after HKDF-Expand automatically clear the key inside `SecretKeySpec` and `Mac`?
 
-**Trả lời:** **Không có bảo đảm.** Provider/object có thể giữ key material riêng. Việc xóa prk giúp giảm lifetime của mảng caller, không chứng minh mọi bản sao đã bị hủy.
+**Answer:** **No guarantee.** Providers and objects may retain their own key material. Wiping `prk` shortens the caller array's lifetime without proving all copies are gone.
 
-**Câu 5.** Nếu một DEK đã từng bị lộ và được lưu lại bởi đối thủ, xóa DEK khỏi JVM và rewrap cùng DEK bằng KEK mới có khôi phục bí mật không?
+**Question 5.** If a DEK was leaked and saved by an adversary, does wiping the DEK from the JVM and rewrapping that same DEK under a new KEK restore confidentiality?
 
-**Trả lời:** **Không.** Đối thủ vẫn có DEK đã lộ. Cần đánh giá thay DEK, re-encrypt dữ liệu và ứng phó sự cố theo phạm vi ảnh hưởng.
+**Answer:** **No.** The adversary already holds the leaked DEK. Evaluate rotating the DEK, re-encrypting data, and executing incident response for affected scope.
 
-**Câu 6.** Khi private key trong HSM không xuất được, liệu workload có quyền Decrypt quá rộng còn là nguy cơ không?
+**Question 6.** When an HSM private key is non-exportable, does a workload holding overly broad Decrypt permissions still pose a risk?
 
-**Trả lời:** **Có.** Workload có thể yêu cầu HSM thực hiện phép giải mã. Cần IAM, key policy, kiểm tra nghiệp vụ và audit ngoài việc bảo vệ byte khóa.
+**Answer:** **Yes.** The workload can ask the HSM to perform unauthorized decryptions. You still need IAM, key policies, business checks, and auditing beyond protecting raw key bytes.
 
-**Câu 7.** Xóa derived key của record khi root secret và context vẫn còn có đạt crypto-erasure độc lập cho record không?
+**Question 7.** Does deleting a record's derived key while the root secret and context remain achieve independent crypto-erasure for that record?
 
-**Trả lời:** **Chưa chắc.** Nếu có thể tái dẫn xuất derived key từ root và context, khóa có thể được phục hồi. Kiến trúc cần bảo đảm material cần thiết thực sự không còn đường phục hồi.
+**Answer:** **Not reliably.** If the derived key can be recomputed from the root and context, the key can be reconstructed. Ensure required material truly has no recovery path.
 
-**Câu 8.** Kết quả unit test cho thấy byte[] sau Arrays.fill toàn số 0. Có thể tuyên bố không còn secret trong heap dump không?
+**Question 8.** A unit test shows a `byte[]` is all zeros after `Arrays.fill`. Can you claim no secrets remain in a heap dump?
 
-**Trả lời:** **Không.** Test chỉ quan sát chính mảng ấy. Secret có thể nằm ở String, mảng khác, provider, native heap, snapshot hoặc log.
+**Answer:** **No.** The test checks only that single array. Secrets may remain in `String`s, other arrays, providers, native heaps, snapshots, or logs.
 
-**Điểm cốt lõi:** **Xóa secret trung gian khỏi memory** là thực hành **giảm phạm vi và thời gian tồn tại của key material**, không phải phép hủy dữ liệu tuyệt đối trong Java. Hãy sở hữu buffer rõ ràng, hạn chế sao chép, dùng **try/finally** để xóa các mảng có thể kiểm soát, ưu tiên **KMS/HSM và key handle** khi phù hợp, đồng thời bảo vệ hệ điều hành, log, quyền API và toàn bộ vòng đời khóa. Chỉ khi các lớp này phối hợp, nguy cơ secret bị thu thập từ bộ nhớ mới được giảm một cách có ý nghĩa.
+**Key takeaway:** **Erasing intermediate secrets from memory** is the practice of **shrinking the scope and lifetime of key material**, not absolute data destruction in Java. Enforce clear buffer ownership, minimize copies, wipe controllable arrays inside **`try/finally`**, favor **KMS/HSM and key handles** where appropriate, and harden the OS, logs, API permissions, and full key lifecycle. Only when these layers work together is the risk of secret extraction from memory meaningfully reduced.

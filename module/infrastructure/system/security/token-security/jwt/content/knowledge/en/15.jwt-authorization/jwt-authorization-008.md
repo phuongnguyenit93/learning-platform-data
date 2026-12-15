@@ -1,50 +1,50 @@
-# Phối hợp claims trong token với dữ liệu phân quyền cập nhật
+# Coordinating Token Claims with Live Authorization Data
 
-## 1. Vì sao cần kết hợp token với dữ liệu quyền hiện hành?
+## 1. Why Combine Tokens with Live Authorization Data?
 
-JSON Web Token (JWT) thường mang những thông tin đã được issuer xác nhận tại thời điểm phát hành, chẳng hạn chủ thể, audience, scope, role, permission hoặc tenant context. Resource server có thể xác minh chữ ký và đọc claims để đưa ra quyết định mà không cần gọi lại issuer trong mọi request.
+JSON Web Tokens (JWT) typically carry assertions confirmed by an issuer at issuance time, such as subject, audience, scope, roles, permissions, or tenant context. Resource servers can verify the signature and read claims to decide without calling back to the issuer on every request.
 
-Tuy nhiên, trạng thái phân quyền của ứng dụng có thể thay đổi sau khi token được cấp:
+However, application authorization state can change after a token is issued:
 
-- Người dùng vừa bị gỡ khỏi một tenant.
-- Role phê duyệt vừa bị thu hồi.
-- Một tài liệu vừa được chia sẻ cho người dùng khác hoặc share cũ vừa bị hủy.
-- Hóa đơn vừa chuyển từ PENDING sang APPROVED.
-- Người dùng vừa bị khóa hoặc phiên đăng nhập bị kết thúc.
-- Hạn mức giao dịch hoặc chính sách rủi ro vừa thay đổi.
+- A user was just removed from a tenant.
+- An approval role was just revoked.
+- A document was just shared with another user, or an existing share was revoked.
+- An invoice just transitioned from PENDING to APPROVED.
+- A user account was just locked or a login session terminated.
+- Transaction limits or risk policies just changed.
 
-JWT cũ vẫn chứa claims đã ký trước đó. Nếu API chỉ dựa vào token, nó có thể dùng một ảnh chụp quyền không còn phản ánh trạng thái hiện hành. Ngược lại, nếu API chỉ đọc dữ liệu quyền hiện hành mà bỏ qua giới hạn được cấp trong token, một token vốn chỉ được cấp scope hẹp có thể bị mở rộng ngoài ý định ban đầu.
+The old JWT still holds the previously signed claims. If an API relies solely on the token, it acts on a stale snapshot that no longer reflects current state. Conversely, if an API reads only live authorization data while ignoring the limits granted in the token, a token originally issued with a narrow scope might be expanded beyond its intended grant.
 
-Vì vậy, hệ thống cần định nghĩa cách **phối hợp claims đã xác minh trong token với dữ liệu phân quyền cập nhật**. Câu hỏi không chỉ là “token có role gì?” mà còn là:
+Therefore, systems must define how to **coordinate verified token claims with live authorization data**. The question is not just "which roles are in the token?" but also:
 
-1. Claim nào được dùng làm bằng chứng về danh tính hoặc giới hạn quyền?
-2. Dữ liệu nào là nguồn sự thật hiện hành?
-3. Khi token và dữ liệu hiện hành khác nhau, quy tắc nào có quyền quyết định?
-4. Dữ liệu quyền được cập nhật nhanh đến đâu và cache có thể cũ bao lâu?
-5. Quyết định được kiểm tra tại thời điểm nào so với lúc thao tác tài nguyên?
+1. Which claims serve as evidence of identity or privilege ceilings?
+2. Which data sources serve as the live source of truth?
+3. When token claims and live data diverge, which rule takes precedence?
+4. How quickly does authorization data propagate, and how stale can caches be?
+5. At what moment is the decision evaluated relative to the resource mutation?
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-> **Token cung cấp bằng chứng đã ký trong phạm vi và thời điểm phát hành; nguồn phân quyền hiện hành cung cấp trạng thái động. API phải kết hợp chúng theo một hợp đồng rõ ràng, có quy tắc khi dữ liệu thiếu, cũ hoặc mâu thuẫn.**
+> **The token provides signed evidence bounded by its issuance scope and time; live authorization sources provide dynamic state. The API must combine them under an explicit contract with clear rules for missing, stale, or conflicting data.**
 
-Bài này thuộc phạm vi Security chung của JSON Web Token (JWT), áp dụng cho API, resource server và hệ thống phân quyền phân tán. Nội dung không phụ thuộc một ngôn ngữ lập trình hoặc framework cụ thể.
+This article falls under general Security for JSON Web Tokens (JWT), applying to APIs, resource servers, and distributed authorization systems. The content is independent of any specific programming language or framework.
 
-## 2. Phân biệt claims trong JWT và dữ liệu phân quyền cập nhật
+## 2. Distinguishing JWT Claims from Live Authorization Data
 
-Hai nguồn dữ liệu có vòng đời và mức độ tin cậy khác nhau.
+These two data sources have different lifecycles and trust characteristics.
 
-| Nguồn | Ví dụ | Đặc điểm |
+| Source | Example | Characteristics |
 | --- | --- | --- |
-| **Claims trong JWT đã xác minh** | iss, sub, aud, exp, scope, roles, permissions, tenant_id | Được issuer ký; phản ánh thông tin tại thời điểm phát hành; không tự cập nhật khi trạng thái bên ngoài đổi. |
-| **Dữ liệu danh tính hiện hành** | Trạng thái tài khoản, trạng thái phiên, loại principal | Có thể thay đổi sau khi token được cấp; thường lấy từ identity/session store hoặc dịch vụ có thẩm quyền. |
-| **Dữ liệu membership** | Thành viên tenant, nhóm, phòng ban, trạng thái thành viên | Có thể được thêm, gỡ, tạm khóa hoặc thay đổi theo thời gian. |
-| **Dữ liệu quyền hiện hành** | Role assignment, permission grant, delegation, ACL, policy version | Phản ánh quyền đang có hiệu lực theo nguồn quản trị quyền. |
-| **Dữ liệu tài nguyên** | Owner, tenant, trạng thái hóa đơn, phân loại tài liệu | Thuộc dịch vụ sở hữu resource; phải được lấy từ nguồn dữ liệu có thẩm quyền. |
-| **Ngữ cảnh request** | Action, thời gian, thiết bị, mức xác thực, risk signal | Thay đổi theo request; có thể ảnh hưởng quyết định chính sách. |
+| **Claims in verified JWT** | iss, sub, aud, exp, scope, roles, permissions, tenant_id | Signed by issuer; reflects issuance-time info; does not auto-update when external state changes. |
+| **Live identity data** | Account status, session status, principal type | Can change after token issuance; typically queried from an identity/session store or authoritative service. |
+| **Membership data** | Tenant members, groups, departments, membership status | Can be added, removed, suspended, or modified over time. |
+| **Live privilege data** | Role assignments, permission grants, delegations, ACLs, policy versions | Reflects currently effective privileges per the privilege management source. |
+| **Resource data** | Owner, tenant, invoice state, document classification | Owned by the resource service; must be fetched from an authoritative data source. |
+| **Request context** | Action, time, device, authentication level, risk signal | Varies per request; can influence policy decisions. |
 
-### 2.1. Claims trong token không phải bản ghi hiện hành
+### 2.1. Token Claims Are Not Live Records
 
-Ví dụ access token:
+Example access token:
 
 ~~~json
 {
@@ -61,23 +61,23 @@ Ví dụ access token:
 }
 ~~~
 
-Đây là payload minh họa sau khi giải mã, không phải JWT hoàn chỉnh có chữ ký thực. Các claim roles, permissions, tenant_id và authz_version là quy ước của hợp đồng ứng dụng ví dụ.
+This is an illustrative decoded payload, not a complete JWT with a real signature. The claims roles, permissions, tenant_id, and authz_version follow the example application contract.
 
-Token phản ánh rằng tại lúc phát hành, issuer đã cấp những scope, role và permission này trong tenant company-a. Nó không tự chứng minh rằng:
+The token shows that at issuance time, the issuer granted those scopes, roles, and permissions within company-a. It does not by itself prove that:
 
-- User-514 vẫn còn là thành viên company-a.
-- Role invoice_approver chưa bị thu hồi.
-- Permission invoice.approve vẫn còn hiệu lực.
-- Hóa đơn đang ở trạng thái cho phép duyệt.
-- Phiên hoặc tài khoản chưa bị vô hiệu hóa.
+- User-514 is still a member of company-a.
+- The invoice_approver role has not been revoked.
+- The invoice.approve permission remains active.
+- The invoice is in an approvable state.
+- The session or account has not been disabled.
 
-Các dữ kiện này cần được kiểm tra từ nguồn hiện hành nếu chính sách yêu cầu.
+These facts must be checked against live sources if policy requires.
 
-### 2.2. Dữ liệu hiện hành không thay thế việc xác minh JWT
+### 2.2. Live Data Does Not Replace JWT Verification
 
-Một API không nên bỏ qua JWT rồi chỉ tìm user bằng một header hoặc ID client gửi. Dữ liệu hiện hành phải được gắn với principal đã được xác minh.
+An API must never skip verifying the JWT and merely look up a user from a client-supplied header or ID. Live data must always be tied to the verified principal.
 
-Ví dụ:
+Example:
 
 ~~~text
 Verified principal = (iss, sub)
@@ -86,55 +86,55 @@ Verified principal = (iss, sub)
     -> evaluate requested action on actual resource
 ~~~
 
-Không được dùng dữ liệu quyền của user-999 nếu JWT đã xác minh đại diện user-514. Cặp issuer và subject là cơ sở để ánh xạ principal; các thuộc tính khác cần được lấy từ nguồn có thẩm quyền.
+Never load permissions for user-999 when the verified JWT represents user-514. The issuer and subject pair anchors principal resolution; all other attributes must come from authoritative sources.
 
-## 3. Xác định vai trò của từng nguồn trước khi kết hợp
+## 3. Defining Each Source's Role Before Combining Them
 
-Trước khi viết logic authorization, hãy phân loại claims và dữ liệu động theo vai trò.
+Before writing authorization logic, classify claims and dynamic data by role.
 
-### 3.1. Token làm bằng chứng danh tính và giới hạn API
+### 3.1. Token as Proof of Identity and API Ceiling
 
-Một thiết kế có thể giữ trong token:
+A design might keep in the token:
 
-- Issuer và subject.
-- Audience và mục đích token.
-- Thời hạn.
-- Client hoặc actor nếu profile yêu cầu.
-- Scope được cấp cho API.
-- Tenant context hoặc permission snapshot nếu hợp đồng cần.
-- Phiên bản hợp đồng hoặc phiên bản quyền.
+- Issuer and subject.
+- Audience and token purpose.
+- Expiration bounds.
+- Client or actor if required by profile.
+- API-granted scopes.
+- Tenant context or permission snapshot if required by contract.
+- Contract version or authorization version.
 
-Token giúp resource server biết request đến từ một principal đã được issuer xác nhận và quyền tối đa nào đã được cấp cho access token.
+The token informs the resource server that the request comes from an issuer-verified principal and specifies the maximum capabilities granted to that access token.
 
-### 3.2. Nguồn hiện hành làm sự thật về trạng thái có thể thay đổi
+### 3.2. Live Sources as Truth for Mutable State
 
-Các dữ liệu sau thường nên được đọc từ nguồn hiện hành nếu cần phản ánh thay đổi nhanh:
+The following data should normally be read from live sources when rapid updates matter:
 
-- Tài khoản còn active hay đã disabled.
-- Membership trong tenant còn hiệu lực hay đã revoked.
-- Role/permission assignment mới nhất.
-- Delegation hoặc share đã hết hạn/bị thu hồi.
-- Resource owner, tenant và trạng thái nghiệp vụ.
-- Policy version hoặc trạng thái rủi ro hiện tại.
+- Whether the account is active or disabled.
+- Whether tenant membership is active or revoked.
+- Latest role and permission assignments.
+- Whether delegations or shares expired or were revoked.
+- Resource owner, tenant, and business state.
+- Policy version or current risk state.
 
-### 3.3. Không có một quy tắc cố định cho mọi claim
+### 3.3. There Is No Single Fixed Rule for Every Claim
 
-Một số hệ thống dùng JWT chỉ để xác thực; quyền nghiệp vụ được tính hoàn toàn từ nguồn hiện hành. Hệ thống khác đưa permission vào token và dùng dữ liệu hiện hành để thu hẹp quyền. Cả hai cách có thể hợp lệ nếu hợp đồng nói rõ.
+Some systems use JWTs solely for authentication, computing business permissions entirely from live sources. Others embed permissions in the token and use live data to narrow them. Either approach can be valid if the contract states it clearly.
 
-Điều không an toàn là để từng API tự đoán:
+What is unsafe is letting individual APIs guess:
 
-- API A coi roles trong token là nguồn sự thật.
-- API B coi database role mới nhất là nguồn duy nhất.
-- API C lấy hợp của hai tập quyền.
-- API D bỏ qua permission claim khi dịch vụ quyền lỗi.
+- API A treats token roles as truth.
+- API B treats the latest database roles as the sole source.
+- API C takes the union of both sets.
+- API D ignores permission claims when the privilege service errors.
 
-Các cách hiểu khác nhau có thể tạo ra kết quả phân quyền không nhất quán giữa các dịch vụ.
+Conflicting interpretations produce inconsistent authorization results across services.
 
-## 4. Mô hình phối hợp: token là giới hạn quyền, dữ liệu hiện hành thu hẹp thêm
+## 4. Coordination Model: Token as Ceiling, Live Data Narrows Further
 
-Khi JWT chứa scope hoặc permission đã được cấp, một mô hình bảo thủ là coi chúng như **trần quyền của token**. Dữ liệu hiện hành có thể thu hẹp quyền đó, nhưng không tự mở rộng quyền vượt quá những gì token được cấp.
+When a JWT carries granted scopes or permissions, a conservative model treats them as the **token's privilege ceiling**. Live data can narrow those privileges further, but cannot expand them beyond what the token was granted.
 
-Ví dụ:
+Example:
 
 ~~~text
 Token permissions:
@@ -148,66 +148,66 @@ Effective permissions:
     invoice.read
 ~~~
 
-Permission invoice.approve đã bị thu hồi trong nguồn hiện hành nên request duyệt phải bị từ chối, dù claim cũ vẫn còn trong JWT.
+The invoice.approve permission was revoked in the live store, so approval requests must be denied even though the stale claim remains in the JWT.
 
-Có thể biểu diễn:
+Expressed mathematically:
 
 \[
 P_{\text{effective}} =
 P_{\text{token}} \cap P_{\text{current}}
 \]
 
-Đây là mô hình phù hợp khi cả token và nguồn hiện hành đều là các giới hạn bắt buộc của quyền. Không phải mọi kiến trúc đều bắt buộc dùng phép giao; nếu token chỉ mang danh tính và không mang permission, nguồn hiện hành có thể là nơi quyết định quyền. Điều quan trọng là hợp đồng phải chọn một mô hình rõ ràng.
+This model fits when both the token and live store act as mandatory privilege bounds. Not every architecture must use intersection; if the token carries only identity and no permissions, live state can decide permissions. What matters is choosing one clear model in the contract.
 
-### 4.1. Bảng quyết định cho mô hình giới hạn
+### 4.1. Decision Table for the Ceiling Model
 
-| Token snapshot | Quyền hiện hành | Quyết định ví dụ |
+| Token Snapshot | Live Permissions | Example Decision |
 | --- | --- | --- |
-| Có invoice.read | Có invoice.read | Có thể tiếp tục đánh giá resource policy. |
-| Có invoice.approve | Không còn invoice.approve | DENY. |
-| Không có invoice.export | Hiện tại có invoice.export | DENY hoặc yêu cầu cấp token mới theo hợp đồng. |
-| Không có invoice.delete | Có invoice.delete | Không tự mở rộng token cũ. |
-| Có invoice.update | Tài khoản bị disabled | DENY. |
-| Có invoice.approve | Permission hiện hành còn nhưng hóa đơn đã PAID | DENY theo resource policy. |
+| Has invoice.read | Has invoice.read | Proceed to resource policy evaluation. |
+| Has invoice.approve | No longer has invoice.approve | DENY. |
+| Lacks invoice.export | Currently has invoice.export | DENY or require a new token per contract. |
+| Lacks invoice.delete | Has invoice.delete | Do not expand the old token automatically. |
+| Has invoice.update | Account is disabled | DENY. |
+| Has invoice.approve | Live permission active, yet invoice is PAID | DENY per resource policy. |
 
-### 4.2. Vì sao không nên lấy hợp (union) quyền?
+### 4.2. Why Not Take the Union of Privileges?
 
-Giả sử:
+Suppose:
 
 ~~~text
 Token permissions:   [invoice.read]
 Current permissions: [invoice.read, invoice.delete]
 ~~~
 
-Nếu API lấy hợp hai tập, token cũ có thể tự nhiên nhận invoice.delete dù token không được cấp quyền đó. Điều này biến dữ liệu hiện hành thành cơ chế nâng quyền mà không có một lần cấp token mới hoặc quyết định ủy quyền rõ ràng.
+If an API takes the union of both sets, the old token automatically gains invoice.delete even though it was never granted that privilege. That turns live data into an implicit privilege-escalation path without a fresh token issuance or explicit delegation decision.
 
-Phép hợp chỉ có thể được dùng nếu thiết kế chủ đích quy định token không mang quyền nghiệp vụ mà chỉ xác thực danh tính, và nguồn hiện hành là nguồn duy nhất cấp quyền. Khi đó cần thể hiện rõ điều này trong hợp đồng; không được vô tình dùng union giữa hai nguồn có ngữ nghĩa khác nhau.
+Union-like behavior only makes sense if the design intentionally defines the token as carrying zero business permissions—authenticating identity only—with live data acting as the sole source of permissions. That choice must be stated explicitly in the contract rather than accidentally uniting two sources with different semantics.
 
-### 4.3. Scope, role và permission có thể có vai trò khác nhau
+### 4.3. Scope, Role, and Permission Can Play Distinct Roles
 
-Ví dụ:
+For example:
 
-- Scope giới hạn API action mà access token được phép yêu cầu.
-- Role hiện hành mô tả trách nhiệm hiện tại của user trong tenant.
-- Permission hiện hành được tính từ role, ACL hoặc policy.
-- Resource policy kiểm tra owner, trạng thái và thuộc tính object.
+- Scope limits which API actions the access token may request.
+- Live role describes the user's current responsibility in the tenant.
+- Live permission is computed from roles, ACLs, or policy.
+- Resource policy checks owner, state, and object attributes.
 
-Một quyết định có thể cần tất cả điều kiện:
+A decision may require all conditions:
 
 ~~~text
-ALLOW khi:
-    token có scope invoice:approve
-    AND token permission snapshot có invoice.approve
-    AND current membership active
-    AND current permission có invoice.approve
-    AND resource thuộc tenant được phép
+ALLOW when:
+    token has scope invoice:approve
+    AND token permission snapshot has invoice.approve
+    AND current membership is active
+    AND current permissions include invoice.approve
+    AND resource belongs to allowed tenant
     AND resource state = PENDING
-    AND business policy cho phép principal duyệt
+    AND business policy allows principal to approve
 ~~~
 
-## 5. Khi token chỉ mang danh tính, quyền được tính hoàn toàn từ nguồn hiện hành
+## 5. When the Token Carries Identity Only, Computed Entirely from Live Sources
 
-Không phải JWT nào cũng cần chứa roles hoặc permissions. Một mô hình khác là access token chỉ mang:
+Not every JWT needs to contain roles or permissions. Another pattern uses access tokens carrying only:
 
 ~~~json
 {
@@ -218,27 +218,27 @@ Không phải JWT nào cũng cần chứa roles hoặc permissions. Một mô h�
 }
 ~~~
 
-Resource server xác minh token, ánh xạ principal rồi lấy membership, role, permission và resource policy từ nguồn có thẩm quyền.
+The resource server verifies the token, resolves the principal, and queries membership, roles, permissions, and resource policies from authoritative sources.
 
-### 5.1. Ưu điểm
+### 5.1. Advantages
 
-- Giảm nguy cơ claims role/permission cũ trong token.
-- Có thể thay đổi quyền mà không cần phát hành lại token chỉ vì thay role.
-- Token nhỏ hơn và chứa ít dữ liệu phân quyền hơn.
-- Quy tắc quyền có thể được tập trung trong policy service hoặc nguồn quyền dùng chung.
+- Reduces stale role/permission claim risks inside tokens.
+- Privileges can change without re-issuing tokens just for a role change.
+- Smaller tokens containing less authorization metadata.
+- Authorization rules can be centralized in a policy service or shared privilege store.
 
-### 5.2. Giới hạn
+### 5.2. Limitations
 
-- Mỗi request có thể cần truy vấn dịch vụ quyền hoặc cache.
-- API phụ thuộc vào tính sẵn sàng và độ trễ của nguồn dữ liệu hiện hành.
-- Cần bảo vệ tính nhất quán giữa các dịch vụ và vùng triển khai.
-- Phải xác định cách xử lý khi dịch vụ quyền không khả dụng.
+- Every request may need to query the authorization service or cache.
+- APIs depend on the availability and latency of live data sources.
+- Cross-service and cross-region consistency must be protected.
+- Behavior when the privilege service is unavailable must be defined.
 
-### 5.3. Không để scope bị mất ý nghĩa
+### 5.3. Do Not Render Scope Meaningless
 
-Ngay cả khi permission nghiệp vụ được tính động, scope vẫn có thể giới hạn API capability. Nếu token chỉ có scope invoice:read, dữ liệu quyền hiện hành có invoice.approve không tự cho phép API thực hiện duyệt nếu hợp đồng yêu cầu scope tương ứng.
+Even when business permissions are computed dynamically, scope can still constrain API capabilities. If a token only carries scope invoice:read, live privileges containing invoice.approve do not allow the API to execute approval when the contract requires the matching scope.
 
-Ví dụ:
+Example:
 
 ~~~text
 JWT:
@@ -256,91 +256,91 @@ Decision:
     DENY because the access token was not granted the required API scope.
 ~~~
 
-Nếu thiết kế không dùng scope làm giới hạn, phải mô tả rõ token chỉ xác thực danh tính và quyền API được xác định từ nguồn hiện hành. Không được để các API tự diễn giải khác nhau.
+If the design does not use scopes as constraints, explicitly document that tokens authenticate identity only and API privileges come purely from live sources. Never let services interpret this differently.
 
-## 6. Nguồn sự thật và quyền sở hữu dữ liệu
+## 6. Source of Truth and Data Ownership
 
-Khi phối hợp nhiều nguồn, cần xác định ai là chủ sở hữu của từng loại dữ liệu. Một dịch vụ không nên tự suy ra hoặc ghi đè dữ liệu mà nó không có thẩm quyền.
+When combining multiple sources, define who owns each data category. A service should never invent or override data outside its authority.
 
-| Dữ liệu | Nguồn có thẩm quyền thường gặp | Resource server cần làm gì? |
+| Data | Typical Authoritative Source | What Should the Resource Server Do? |
 | --- | --- | --- |
-| Danh tính subject và issuer | Identity Provider | Xác minh JWT và ánh xạ principal. |
-| Trạng thái tài khoản | Identity/account service | Kiểm tra active/disabled nếu chính sách yêu cầu thu hồi nhanh. |
-| Tenant membership | Membership service hoặc hệ thống quản trị tổ chức | Đọc membership hiện hành và tenant context. |
-| Role assignment | Hệ thống quản trị quyền | Dùng role theo đúng tenant/domain và phiên bản. |
-| Permission/ACL | Authorization store hoặc policy service | Đánh giá quyền hiện hành cho action. |
-| Owner và resource state | Dịch vụ sở hữu dữ liệu | Tải object thực tế và kiểm tra thuộc tính. |
-| Policy definition | Policy administration/source control có thẩm quyền | Dùng phiên bản policy được triển khai và hỗ trợ. |
-| Risk/session state | Risk hoặc session service | Áp dụng theo yêu cầu của hành động. |
+| Subject and issuer identity | Identity Provider | Verify JWT and map principal. |
+| Account status | Identity/account service | Check active/disabled if policy requires rapid revocation. |
+| Tenant membership | Membership service or org management system | Read live membership and tenant context. |
+| Role assignments | Authorization management system | Apply roles within exact tenant/domain and version. |
+| Permissions/ACLs | Authorization store or policy service | Evaluate live privileges for the action. |
+| Owner and resource state | Data-owning service | Load actual object and verify attributes. |
+| Policy definitions | Authoritative policy admin/source control | Use deployed, supported policy version. |
+| Risk/session state | Risk or session service | Apply per action requirements. |
 
-### 6.1. Một claim có thể có nhiều cách diễn giải
+### 6.1. One Claim Can Have Multiple Interpretations
 
-Claim roles có thể là:
+A roles claim might mean:
 
-- Role được cấp tại thời điểm phát hành token.
-- Role toàn cục của user.
-- Role trong một tenant.
-- Role của client/service.
-- Role chỉ có ý nghĩa trong một API.
+- Roles granted at token issuance time.
+- Global user roles.
+- Roles within one tenant.
+- Client/service roles.
+- Roles meaningful only within one API.
 
-Nếu hợp đồng không phân biệt, API có thể hiểu role administrator ở phạm vi toàn cục trong khi issuer chỉ định nghĩa nó trong tenant company-a.
+If the contract leaves this ambiguous, an API might treat administrator as global while the issuer only meant it within company-a.
 
-Nên định nghĩa namespace, phạm vi và nguồn của role/permission. Khi nhiều issuer cùng phát hành token, không giả định cùng tên claim có cùng ngữ nghĩa.
+Define namespaces, scopes, and origins for roles/permissions. When multiple issuers issue tokens, never assume identical claim names carry identical semantics.
 
-### 6.2. Không dùng token làm nguồn sự thật cho dữ liệu tài nguyên
+### 6.2. Never Treat Tokens as Source of Truth for Resource Data
 
-JWT có thể mang tenant_id hoặc resource_id như ngữ cảnh, nhưng owner, trạng thái, phân loại và quan hệ hiện tại phải được kiểm tra từ dịch vụ quản lý tài nguyên nếu chúng có thể thay đổi.
+A JWT can carry tenant_id or resource_id as context, yet current owner, state, classification, and relationships must be verified from the resource management service whenever they are mutable.
 
-Ví dụ token có tenant_id = company-a không chứng minh hóa đơn INV-200 thuộc company-a. API cần tải hóa đơn và xác minh tenant thật.
+For instance, a token carrying tenant_id = company-a does not prove invoice INV-200 belongs to company-a. The API must load the invoice and verify its true tenant.
 
-## 7. Kiến trúc phối hợp: Policy Enforcement, Decision, Information và Administration
+## 7. Coordination Architecture: Policy Enforcement, Decision, Information, and Administration
 
-Một kiến trúc phân quyền có thể chia trách nhiệm thành các thành phần logic:
+An authorization architecture can split responsibilities into logical components:
 
-- **Policy Enforcement Point (PEP):** điểm thực thi kiểm tra và áp dụng quyết định trước khi cho request đi tiếp.
-- **Policy Decision Point (PDP):** thành phần đánh giá chính sách và trả ALLOW/DENY hoặc kết quả có điều kiện.
-- **Policy Information Point (PIP):** nguồn cung cấp thuộc tính và trạng thái như membership, owner, risk hoặc resource state.
-- **Policy Administration Point (PAP):** nơi quản lý, phê duyệt và phát hành chính sách.
+- **Policy Enforcement Point (PEP):** enforcement point that checks and applies decisions before allowing requests to proceed.
+- **Policy Decision Point (PDP):** component evaluating policy and returning ALLOW/DENY or conditional decisions.
+- **Policy Information Point (PIP):** provider of attributes and state such as membership, owner, risk, or resource state.
+- **Policy Administration Point (PAP):** place where policies are authored, approved, and published.
 
-Các tên gọi này thường gặp trong mô hình kiểm soát truy cập theo chính sách, chẳng hạn kiến trúc ABAC. Chúng là vai trò logic; một hệ thống có thể triển khai chúng trong một dịch vụ hoặc nhiều thành phần.
+These names are standard in policy-based access control such as ABAC architectures. They are logical roles; a system may deploy them inside one service or across multiple components.
 
 ~~~mermaid
 flowchart LR
     R["API Request"] --> PEP["PEP: Enforcement"]
-    PEP --> V["Xác minh JWT"]
+    PEP --> V["Verify JWT"]
     V --> PDP["PDP: Policy Decision"]
     PDP --> PIP["PIP: Current attributes"]
     PAP["PAP: Policy administration"] --> PDP
     PIP --> PDP
     PDP -->|ALLOW| PEP
     PDP -->|DENY| PEP
-    PEP --> O["Thực thi hoặc từ chối"]
+    PEP --> O["Execute or reject"]
 ~~~
 
-### 7.1. Trách nhiệm của PEP
+### 7.1. Responsibilities of the PEP
 
-PEP nằm trên đường request và bảo đảm:
+The PEP sits on the request path and ensures:
 
-- JWT được xác minh trước khi claims được dùng.
-- Principal và action được xác định đúng.
-- Request không thể bỏ qua bước authorization.
-- Kết quả DENY không tạo side effect.
-- Quyết định được áp dụng trước khi trả dữ liệu hoặc ghi thay đổi.
+- JWT is verified before claims are used.
+- Principal and action are accurately identified.
+- Requests cannot bypass authorization.
+- DENY outcomes produce zero side effects.
+- Decisions are enforced before returning data or committing mutations.
 
-### 7.2. Trách nhiệm của PDP
+### 7.2. Responsibilities of the PDP
 
-PDP kết hợp:
+The PDP combines:
 
-- Claims đã xác minh từ token.
-- Dữ liệu hiện hành từ PIP.
-- Policy đang có hiệu lực từ PAP.
-- Action, resource và context của request.
+- Verified claims from the token.
+- Live attributes from the PIP.
+- Active policies from the PAP.
+- Request action, resource, and context.
 
-PDP cần trả quyết định rõ ràng, không để PEP tự đoán khi PDP trả lỗi hoặc thiếu dữ liệu.
+The PDP must return explicit decisions rather than leaving the PEP to guess when errors or missing data occur.
 
-### 7.3. Trách nhiệm của PIP
+### 7.3. Responsibilities of the PIP
 
-PIP cung cấp thuộc tính hiện hành, ví dụ:
+The PIP supplies live attributes, for example:
 
 ~~~json
 {
@@ -363,54 +363,54 @@ PIP cung cấp thuộc tính hiện hành, ví dụ:
 }
 ~~~
 
-Đây là dữ liệu minh họa đã lấy từ các nguồn hiện hành, không phải claims JWT. PDP cần biết nguồn nào có thẩm quyền cho từng thuộc tính và thời điểm dữ liệu được đọc.
+This is illustrative data fetched from live sources, not JWT claims. The PDP must know which source is authoritative for each attribute and when the data was read.
 
-### 7.4. Trách nhiệm của PAP
+### 7.4. Responsibilities of the PAP
 
-PAP quản lý policy và phiên bản:
+The PAP governs policies and versions:
 
-- Ai được thay đổi chính sách?
-- Thay đổi cần phê duyệt nào?
-- Policy được triển khai đến PDP nào?
-- Làm sao rollback nếu policy sai?
-- API nào hỗ trợ phiên bản hiện tại?
+- Who may modify policies?
+- Which approvals are required for changes?
+- Which PDPs receive published policies?
+- How is a faulty policy rolled back?
+- Which APIs support the current version?
 
-Không để một client hoặc request runtime tự gửi policy rồi yêu cầu PDP áp dụng như một nguồn có thẩm quyền.
+Never let a client or runtime request supply its own policy and ask the PDP to treat it as authoritative.
 
-## 8. Quy tắc kết hợp claims và dữ liệu hiện hành
+## 8. Rules for Combining Claims and Live Data
 
-Một hợp đồng phân quyền nên định nghĩa rõ thứ tự và điều kiện.
+An authorization contract should explicitly define ordering and conditions.
 
-### 8.1. Xác minh token trước
+### 8.1. Verify the Token First
 
-Trước khi đọc claims cho mục đích authorization, API phải xác minh:
+Before reading claims for authorization, the API must verify:
 
-- Chữ ký và thuật toán được cho phép.
-- Issuer tin cậy.
-- Audience dành cho API hiện tại.
-- Thời gian exp, nbf và các điều kiện thời gian liên quan.
-- Token đúng loại/profile.
-- Claims bắt buộc đúng kiểu và schema.
+- Signature and allowed algorithms.
+- Trusted issuer.
+- Audience matching the current API.
+- exp, nbf, and time constraints.
+- Token type/profile.
+- Required claim types and schema.
 
-Giải mã payload mà không xác minh chữ ký không tạo ra principal đáng tin.
+Decoding payloads without verifying signatures never yields a trusted principal.
 
-### 8.2. Xác định principal và ngữ cảnh
+### 8.2. Resolve Principal and Context
 
-Ánh xạ cặp (iss, sub) sang principal nội bộ. Xác định client/actor nếu request là service-to-service hoặc delegated. Tenant context phải theo hợp đồng và được đối chiếu với membership.
+Map (iss, sub) to an internal principal. Identify client/actor if the request is service-to-service or delegated. Tenant context must follow the contract and cross-check against membership.
 
-### 8.3. Đọc trạng thái hiện hành cần thiết
+### 8.3. Fetch Necessary Live State
 
-Không nhất thiết truy vấn mọi nguồn dữ liệu cho mọi request. Chỉ lấy các thuộc tính mà policy cần, nhưng phải có chủ sở hữu dữ liệu và yêu cầu freshness rõ:
+You do not need to query every data store on every request. Fetch only attributes required by policy, with clear data owners and freshness guarantees:
 
-- Tài khoản active?
-- Membership còn hiệu lực?
-- Permission hoặc role còn hiệu lực?
-- Delegation/share có bị thu hồi?
-- Resource có thuộc tenant và trạng thái hợp lệ?
+- Is the account active?
+- Is membership active?
+- Are roles or permissions still valid?
+- Have delegations or shares been revoked?
+- Does the resource match the tenant and valid state?
 
-### 8.4. Đánh giá theo action và resource
+### 8.4. Evaluate by Action and Resource
 
-Không chỉ kiểm tra quyền chung của principal. PDP/PEP cần đánh giá action cụ thể trên object thực tế:
+Do not check only general principal privileges. PDP/PEP must evaluate the specific action on the actual object:
 
 ~~~text
 Decision = Policy(
@@ -423,44 +423,44 @@ Decision = Policy(
 )
 ~~~
 
-### 8.5. Áp dụng kết quả một cách nhất quán
+### 8.5. Enforce Results Consistently
 
-Nếu quyết định là DENY, không trả dữ liệu và không tạo side effect. Nếu quyết định là ALLOW, thao tác vẫn cần tuân thủ các điều kiện về trạng thái, version và tính nhất quán ở thời điểm thực thi.
+If the decision is DENY, return no data and cause zero side effects. If the decision is ALLOW, execution must still respect state, version, and consistency rules at commit time.
 
-## 9. Mâu thuẫn giữa token và dữ liệu hiện hành
+## 9. Conflicts Between Token and Live Data
 
-Mâu thuẫn là tình huống thường gặp và phải có quy tắc đã định nghĩa trước.
+Conflicts are routine and must have predefined resolution rules.
 
-| Token | Dữ liệu hiện hành | Hành vi an toàn theo mô hình token-ceiling |
+| Token | Live Data | Safe Behavior Under Token-Ceiling Model |
 | --- | --- | --- |
-| Role invoice_approver | Role đã bị gỡ | DENY; không tin role cũ. |
-| Permission invoice.approve | Permission hiện hành không có | DENY. |
-| Không có invoice.delete | Hiện tại có invoice.delete | Không mở rộng token cũ; yêu cầu cấp token mới nếu token permission là giới hạn. |
-| Tenant company-a | Membership company-a đã revoked | DENY. |
-| Account active tại lúc phát hành | Account hiện disabled | DENY. |
-| Có scope invoice:read | Current permission không có invoice.read | DENY. |
-| Có permission invoice.approve | Resource đã PAID | DENY theo resource policy. |
-| authz_version = 12 | Current version = 13 | Từ chối token hoặc yêu cầu cấp lại theo hợp đồng. |
+| Role invoice_approver | Role removed | DENY; do not trust stale role. |
+| Permission invoice.approve | Absent in live permissions | DENY. |
+| Lacks invoice.delete | Live store has invoice.delete | Do not widen old token; require new token if token permission is ceiling. |
+| Tenant company-a | company-a membership revoked | DENY. |
+| Account active at issuance | Account currently disabled | DENY. |
+| Has scope invoice:read | Live permissions lack invoice.read | DENY. |
+| Has permission invoice.approve | Resource is already PAID | DENY per resource policy. |
+| authz_version = 12 | Current version = 13 | Reject token or require re-issuance per contract. |
 
-### 9.1. Token có nhiều quyền hơn trạng thái hiện tại
+### 9.1. Token Has More Privileges Than Current State
 
-Đây là trường hợp cần ngăn quyền cũ tiếp tục được dùng. Nguồn hiện hành có thể thu hẹp quyền hoặc đánh dấu token không còn phù hợp.
+This is the case where stale privileges must be stopped. Live state narrows permissions or marks the token invalid.
 
-### 9.2. Token có ít quyền hơn trạng thái hiện tại
+### 9.2. Token Has Fewer Privileges Than Current State
 
-Nếu token mang permission snapshot làm trần quyền, dữ liệu hiện hành không được tự mở rộng token. Client cần lấy token mới để nhận quyền mới đã được cấp.
+If the token carries a permission snapshot as a ceiling, live data must not automatically expand the old token. The client must acquire a new token to receive newly granted privileges.
 
-Nếu token chỉ mang danh tính và quyền hoàn toàn do nguồn hiện hành quyết định, quyền mới có thể có hiệu lực ngay theo chính sách. Nhưng hợp đồng phải nói rõ token không phải nơi chứa giới hạn permission.
+If the token carries identity only and live data governs all privileges, new privileges may take effect immediately per policy. However, the contract must explicitly state that the token is not a permission ceiling.
 
-### 9.3. Nguồn dữ liệu mâu thuẫn với nhau
+### 9.3. Live Data Sources Disagree With Each Other
 
-Ví dụ membership service báo ACTIVE nhưng authorization store báo membership đã revoked. Hệ thống phải xác định nguồn có thẩm quyền hoặc version mới hơn; không lấy giá trị thuận tiện hơn để cho phép.
+For example, the membership service reports ACTIVE while the authorization store reports membership revoked. The system must designate the authoritative source or newer version; never pick whichever source happens to allow access.
 
-Nếu không thể xác định trạng thái đúng, thao tác nhạy cảm nên bị từ chối hoặc tạm dừng cho đến khi có bằng chứng đáng tin cậy.
+When true state cannot be determined, sensitive operations should be denied or paused until trustworthy evidence is available.
 
-## 10. Versioning để phát hiện claims cũ
+## 10. Versioning to Detect Stale Claims
 
-Một cách kết hợp token và dữ liệu hiện hành là đưa phiên bản quyền vào JWT, rồi so sánh với phiên bản hiện tại.
+One way to coordinate tokens and live data is embedding an authorization version in the JWT and comparing it against the current version.
 
 Token:
 
@@ -473,7 +473,7 @@ Token:
 }
 ~~~
 
-Nguồn quyền hiện hành:
+Live privilege source:
 
 ~~~json
 {
@@ -483,17 +483,17 @@ Nguồn quyền hiện hành:
 }
 ~~~
 
-Nếu hợp đồng yêu cầu version bằng nhau:
+When the contract requires matching versions:
 
 ~~~text
 token.authz_version != current.authz_version
-    -> token snapshot không còn phù hợp
-    -> từ chối hoặc yêu cầu cấp token mới
+    -> token snapshot is stale
+    -> reject or require fresh token
 ~~~
 
-### 10.1. Phạm vi version
+### 10.1. Version Scopes
 
-Version có thể được quản lý theo:
+Versions can be tracked by:
 
 - User authorization version.
 - Tenant membership version.
@@ -502,43 +502,43 @@ Version có thể được quản lý theo:
 - Resource ACL version.
 - Policy version.
 
-Không nhất thiết mọi hệ thống cần tất cả các version. Chọn phạm vi theo sự kiện nào phải làm token hoặc quyết định cũ mất hiệu lực.
+Not every system needs all of these. Choose scopes matching which events must invalidate older tokens or cached decisions.
 
-### 10.2. Tăng version khi nào?
+### 10.2. When to Increment Versions?
 
-Hợp đồng cần liệt kê các thay đổi làm tăng version, ví dụ:
+The contract must enumerate changes that bump versions, such as:
 
-- Gỡ role hoặc permission.
-- Thay đổi tenant membership.
-- Khóa tài khoản.
-- Thu hồi delegation.
-- Thu hồi grant của client.
-- Thay đổi chính sách làm thay đổi quyền đã tính.
+- Removing roles or permissions.
+- Modifying tenant membership.
+- Locking an account.
+- Revoking a delegation.
+- Revoking a client grant.
+- Updating policies that alter derived privileges.
 
-Nếu một sự kiện bị bỏ sót, version có thể vẫn bằng nhau dù quyền thực tế đã đổi.
+Omitting an event leaves versions equal even though real privileges changed.
 
-### 10.3. Version không thay thế resource policy
+### 10.3. Versions Do Not Replace Resource Policies
 
-Authorization version bằng nhau không chứng minh user được truy cập mọi object. API vẫn phải kiểm tra owner, tenant, trạng thái, quan hệ và action cụ thể.
+Matching authorization versions do not prove a user can access every object. APIs must still check owner, tenant, state, relationships, and specific actions.
 
-## 11. Cache dữ liệu phân quyền hiện hành
+## 11. Caching Live Authorization Data
 
-Truy vấn nguồn quyền ở mọi request có thể tốn chi phí. Cache giúp giảm tải, nhưng cũng có thể giữ lại quyền đã bị thu hồi.
+Querying privilege stores on every request can be expensive. Caching cuts load, yet can also preserve revoked privileges.
 
-### 11.1. Các loại dữ liệu có thể cache
+### 11.1. Cacheable Data Types
 
-- Membership theo principal và tenant.
-- Role/permission assignment.
-- Authorization version.
-- Policy evaluation result.
-- Resource relationship hoặc ACL.
-- Trạng thái introspection/session.
+- Membership per principal and tenant.
+- Role/permission assignments.
+- Authorization versions.
+- Policy evaluation results.
+- Resource relationships or ACLs.
+- Introspection/session states.
 
-Mỗi loại cache cần TTL, key, nguồn cập nhật và chính sách invalidation riêng.
+Each cache type needs its own TTL, key structure, update source, and invalidation policy.
 
-### 11.2. Cache key phải chứa ngữ cảnh làm thay đổi quyết định
+### 11.2. Cache Keys Must Include Decision-Changing Context
 
-Ví dụ cache policy result:
+Example policy-result cache key:
 
 ~~~text
 issuer
@@ -551,36 +551,36 @@ policy_version
 relevant_context
 ~~~
 
-Không cache kết quả ALLOW chỉ theo user ID nếu quyền còn phụ thuộc tenant, action hoặc resource. Quyết định cho user-514 đọc INV-100 không được dùng cho user-514 xóa INV-100 hoặc đọc INV-200.
+Never cache ALLOW decisions keyed solely by user ID when permissions depend on tenant, action, or resource. A decision allowing user-514 to read INV-100 must never apply to deleting INV-100 or reading INV-200.
 
-### 11.3. TTL và cửa sổ stale authorization
+### 11.3. TTL and the Stale Authorization Window
 
-Nếu cache permission có TTL 60 giây, quyền vừa bị thu hồi có thể vẫn được chấp nhận trong khoảng cache còn hiệu lực nếu invalidation chưa tới. Thời gian thực tế còn phụ thuộc replication, event delivery và cơ chế refresh.
+If a permission cache uses a 60-second TTL, newly revoked privileges may remain accepted while cached entries stay live if invalidation has not arrived. Real latency also depends on replication, event delivery, and refresh behavior.
 
-Vì vậy, cần đặt SLO cho độ trễ cập nhật quyền:
+Therefore, set an SLO for authorization update latency:
 
 ~~~text
-T0 = thời điểm thu hồi được commit
-T1 = nguồn quyền cập nhật version
-T2 = API nhận event hoặc đọc version mới
-T3 = cache cũ bị vô hiệu
-T4 = request tiếp theo bị từ chối
+T0 = time revocation was committed
+T1 = privilege store updates version
+T2 = API receives event or reads new version
+T3 = stale cache invalidated
+T4 = next request rejected
 
 Revocation latency = T4 - T0
 ~~~
 
-SLO phải được đo ở các API và vùng triển khai thực tế, không chỉ ở authorization service.
+Measure this SLO across actual APIs and deployment regions, not solely inside the authorization service.
 
-### 11.4. Cache âm và cache dương
+### 11.4. Negative Caching and Positive Caching
 
-- **Positive cache:** lưu kết quả ALLOW. Nếu stale, có thể cho phép quá lâu.
-- **Negative cache:** lưu kết quả DENY. Nếu stale, có thể từ chối quyền mới được cấp.
+- **Positive cache:** stores ALLOW results. If stale, may allow for too long.
+- **Negative cache:** stores DENY results. If stale, may reject newly granted permissions.
 
-Cả hai đều có ảnh hưởng tới tính đúng đắn. TTL có thể khác nhau theo rủi ro và loại dữ liệu. Không dùng một thời gian cache chung cho mọi quyết định.
+Both affect correctness. TTLs may differ by risk and data type. Do not apply one blanket cache TTL to every decision.
 
-### 11.5. Invalidation bằng sự kiện
+### 11.5. Event-Driven Invalidation
 
-Khi quyền đổi, nguồn quản trị có thể phát sự kiện:
+When privileges change, the privilege management source can emit an event:
 
 ~~~json
 {
@@ -593,103 +593,103 @@ Khi quyền đổi, nguồn quản trị có thể phát sự kiện:
 }
 ~~~
 
-Đây là event nội bộ minh họa, không phải JWT claim hoặc định dạng chuẩn OAuth.
+This is an illustrative internal event, not a JWT claim or OAuth standard format.
 
-Consumer cần:
+Consumers must:
 
-- Xác thực producer và tính toàn vẹn event.
-- Xử lý idempotent khi event được gửi lại.
-- Không áp dụng version cũ sau version mới.
-- Có replay/recovery khi consumer mất kết nối.
-- Có cơ chế đối chiếu snapshot nếu event bị bỏ lỡ.
-- Đo thời gian event đến và cache được invalidated.
+- Authenticate producers and verify event integrity.
+- Handle duplicate deliveries idempotently.
+- Never apply an older version after a newer version.
+- Support replay/recovery after disconnects.
+- Reconcile snapshots if events are missed.
+- Measure event arrival and cache invalidation latency.
 
-## 12. Freshness và consistency của dữ liệu quyền
+## 12. Freshness and Consistency of Authorization Data
 
-Không phải mọi thuộc tính quyền đều cần mức nhất quán giống nhau.
+Not all authorization attributes require identical consistency guarantees.
 
-| Dữ liệu | Ví dụ yêu cầu freshness | Lý do |
+| Data | Example Freshness Requirement | Reason |
 | --- | --- | --- |
-| Trạng thái khóa tài khoản | Rất mới cho thao tác nhạy cảm | Người dùng bị khóa không nên tiếp tục thực hiện hành động quan trọng. |
-| Tenant membership | Mới theo SLO thu hồi | Người đã rời tổ chức không nên tiếp tục truy cập dữ liệu tenant. |
-| Permission phê duyệt giao dịch | Gần thời điểm thực thi | Thu hồi quyền có thể ảnh hưởng trực tiếp đến tài chính. |
-| Quan hệ chia sẻ tài liệu | Theo độ nhạy dữ liệu | Share đã bị thu hồi không nên tồn tại quá lâu trong cache. |
-| Nhãn phân loại tài liệu | Theo quy trình cập nhật dữ liệu | Policy có thể thay đổi khi resource được phân loại lại. |
-| Role ít nhạy cảm cho nội dung công khai | Có thể chấp nhận cache dài hơn | Hậu quả của stale state thấp hơn. |
+| Account lock state | Very fresh for sensitive ops | Locked users should not keep executing critical actions. |
+| Tenant membership | Fresh per revocation SLO | Departed users should not keep accessing tenant data. |
+| Transaction approval permission | Near execution time | Revocation directly impacts financial integrity. |
+| Document sharing relationships | Proportional to data sensitivity | Revoked shares should not linger in caches. |
+| Document classification labels | Per data update workflow | Policies may change when resources are reclassified. |
+| Low-sensitivity roles for public content | Longer caching acceptable | Lower consequence of stale state. |
 
-Các mức consistency có thể là:
+Consistency levels may include:
 
-- **Strong/linearizable read:** đọc trạng thái mới nhất theo bảo đảm của kho dữ liệu.
-- **Read-after-write:** sau khi thay đổi được xác nhận, bên thực hiện có thể đọc thấy thay đổi.
-- **Eventual consistency:** các bản sao cập nhật sau một khoảng thời gian.
-- **Bounded staleness:** hệ thống chấp nhận dữ liệu cũ trong giới hạn được đo.
+- **Strong/linearizable reads:** reads the latest committed state per data-store guarantees.
+- **Read-after-write:** after a mutation commits, subsequent reads by that writer observe it.
+- **Eventual consistency:** replicas converge after a delay.
+- **Bounded staleness:** system tolerates stale reads within a measured bound.
 
-Chọn mức consistency dựa trên hậu quả của quyết định ALLOW sai. Không nên dùng eventual consistency không giới hạn cho quyền có yêu cầu thu hồi gần tức thì.
+Choose consistency based on the impact of a false ALLOW decision. Never use unbounded eventual consistency for permissions requiring near-immediate revocation.
 
-## 13. Fail-closed, fail-open và dữ liệu quyền không khả dụng
+## 13. Fail-Closed, Fail-Open, and Unavailable Authorization Data
 
-Khi nguồn hiện hành không truy cập được, API cần biết liệu nó có đủ bằng chứng để cho phép hay không.
+When live sources are unreachable, APIs must know whether sufficient evidence exists to allow access.
 
-### 13.1. Fail-closed
+### 13.1. Fail-Closed
 
-Không thực hiện hành động khi không thể xác minh điều kiện bắt buộc.
+Do not execute the action when mandatory conditions cannot be verified.
 
-Phù hợp với:
+Appropriate for:
 
-- Duyệt giao dịch.
-- Chuyển tiền hoặc hoàn tiền.
-- Thay đổi quyền quản trị.
-- Truy cập dữ liệu nhạy cảm.
-- Thao tác phụ thuộc membership vừa có thể bị thu hồi.
+- Transaction approvals.
+- Transfers or refunds.
+- Administrative privilege changes.
+- Sensitive data access.
+- Operations depending on recently revocable memberships.
 
-Ưu điểm là giảm nguy cơ cấp quyền dựa trên trạng thái cũ. Giới hạn là có thể làm giảm availability khi dịch vụ quyền gặp sự cố.
+The advantage is minimizing stale-privilege decisions; the trade-off is reduced availability if privilege services fail.
 
-### 13.2. Fail-open
+### 13.2. Fail-Open
 
-Tiếp tục dùng dữ liệu cache hoặc token snapshot khi nguồn hiện hành không khả dụng.
+Continue using cached data or token snapshots when live sources are unavailable.
 
-Chỉ nên cân nhắc khi:
+Consider only when:
 
-- Hành động có rủi ro thấp.
-- Cache có giới hạn tuổi rõ ràng.
-- Có thể chứng minh token và policy vẫn nằm trong thời hạn chấp nhận.
-- Hệ thống có monitoring và cơ chế phục hồi.
-- Chủ sở hữu nghiệp vụ chấp nhận rủi ro còn lại.
+- The action is low-risk.
+- Caches enforce explicit age limits.
+- Tokens and policies remain provably within acceptable bounds.
+- Monitoring and recovery mechanisms exist.
+- Business owners accept the residual risk.
 
-Không được biến lỗi timeout thành ALLOW mặc định.
+Never let timeouts turn into implicit ALLOW by default.
 
-### 13.3. Phân biệt DENY với INDETERMINATE
+### 13.3. Distinguishing DENY from INDETERMINATE
 
-PDP có thể trả ba kết quả:
+A PDP can return three outcomes:
 
-- **PERMIT/ALLOW:** đủ bằng chứng và policy cho phép.
-- **DENY:** policy xác định request không được phép.
-- **INDETERMINATE:** không thể đánh giá do thiếu dữ liệu, timeout, lỗi nguồn hoặc policy không khả dụng.
+- **PERMIT/ALLOW:** sufficient evidence and policy permits.
+- **DENY:** policy determines the request is forbidden.
+- **INDETERMINATE:** cannot evaluate due to missing data, timeout, source error, or unavailable policy.
 
-PEP phải có quy tắc rõ cho INDETERMINATE. Với thao tác nhạy cảm, thường từ chối hoặc trả lỗi tạm thời. Không được tự chuyển INDETERMINATE thành ALLOW.
+The PEP must define explicit handling for INDETERMINATE. For sensitive operations, deny or return a temporary failure. Never silently convert INDETERMINATE into ALLOW.
 
-## 14. Kiểm tra quyền tại thời điểm thực thi và tránh TOCTOU
+## 14. Checking Permissions at Execution Time and Preventing TOCTOU
 
-Ngay cả khi API đọc quyền hiện hành ở đầu request, quyền hoặc resource state vẫn có thể thay đổi trước lúc thao tác được ghi.
+Even when an API reads live permissions at the start of a request, privileges or resource state can still change before mutation commits.
 
-Ví dụ:
+Example:
 
-1. 09:10:00.000, PDP xác nhận user còn invoice.approve.
-2. 09:10:00.050, quản trị viên thu hồi permission.
-3. 09:10:00.100, API ghi hóa đơn thành APPROVED dựa trên kết quả cũ.
+1. 09:10:00.000: PDP confirms user still holds invoice.approve.
+2. 09:10:00.050: administrator revokes the permission.
+3. 09:10:00.100: API marks invoice APPROVED based on the stale check.
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**.
+This is a **time-of-check to time-of-use (TOCTOU)** flaw.
 
-Với thao tác nhạy cảm:
+For sensitive operations:
 
-- Kiểm tra quyền sát thời điểm ghi.
-- Dùng transaction hoặc cơ chế đồng bộ phù hợp.
-- Kiểm tra version của resource và authorization state nếu có.
-- Dùng conditional update để chỉ ghi khi trạng thái còn hợp lệ.
-- Nếu thao tác nhiều bước, xác định thời điểm phải đánh giá lại quyền.
-- Ghi audit kết quả thực thi và dữ liệu quyết định.
+- Check permissions close to write time.
+- Use transactions or proper synchronization boundaries.
+- Check resource version and authorization state version if available.
+- Use conditional updates so writes succeed only while state remains valid.
+- For multi-step operations, define when permissions must be re-evaluated.
+- Audit both execution outcomes and decision inputs.
 
-Ví dụ điều kiện ghi:
+Example conditional write:
 
 ~~~sql
 UPDATE invoices
@@ -702,11 +702,11 @@ WHERE invoice_id = :invoice_id
   AND version = :expected_resource_version;
 ~~~
 
-Truy vấn minh họa kiểm tra tenant, trạng thái và resource version ở thời điểm ghi. Nó không tự thay thế kiểm tra permission của principal; hệ thống cần ràng buộc quyết định quyền với thao tác ghi theo mô hình consistency đã chọn.
+This query illustrates verifying tenant, state, and resource version at write time. It does not replace verifying principal permissions; the system must bind authorization decisions to writes under its chosen consistency model.
 
-## 15. Pseudocode: phối hợp JWT, quyền hiện hành và resource policy
+## 15. Pseudocode: Coordinating JWT, Live Permissions, and Resource Policy
 
-Ví dụ sau dùng mô hình token-ceiling: scope và permission trong JWT giới hạn quyền tối đa của access token; membership, permission hiện hành và resource policy có thể thu hẹp thêm.
+The following example uses the token-ceiling model: scopes and permissions in the JWT bound maximum token capabilities, while live membership, live permissions, and resource policies can narrow further.
 
 ~~~text
 function authorizeInvoice(request, action):
@@ -766,15 +766,15 @@ function authorizeInvoice(request, action):
     return ALLOW
 ~~~
 
-Đây là pseudocode minh họa, không phải thư viện hoặc giao thức triển khai hoàn chỉnh. Hợp đồng phải xác định version mismatch trả lỗi nào, dữ liệu hiện hành được cache bao lâu, policy service lỗi được xử lý ra sao và thao tác ghi có cần đánh giá lại quyền trong transaction hay không.
+This is illustrative pseudocode, not a complete library or implementation protocol. The contract must define which error version mismatch maps to, how long live data may be cached, how policy service errors are handled, and whether writes re-evaluate permissions inside a transaction.
 
-Nếu hệ thống dùng JWT chỉ để xác thực, có thể bỏ bước kiểm tra permission snapshot và để nguồn hiện hành quyết định quyền. Khi đó không được giả vờ rằng token có một permission ceiling không tồn tại trong hợp đồng.
+If a system uses JWTs solely for authentication, drop the permission snapshot check and let live sources decide privileges. In that case, never pretend the token enforces a permission ceiling that does not exist in the contract.
 
-## 16. Audit: ghi lại dữ liệu nào tạo nên quyết định?
+## 16. Auditing: Which Data Produced the Decision?
 
-Khi phối hợp nhiều nguồn, audit nên đủ để trả lời vì sao request được ALLOW hoặc DENY.
+When coordinating multiple sources, audits should explain why a request resulted in ALLOW or DENY.
 
-Một bản ghi quyết định minh họa:
+Illustrative decision record:
 
 ~~~json
 {
@@ -793,138 +793,138 @@ Một bản ghi quyết định minh họa:
 }
 ~~~
 
-Đây là dữ liệu audit minh họa, không phải JWT. Không ghi nguyên bearer token hoặc refresh token. Chỉ ghi các claim và định danh cần thiết theo chính sách bảo vệ dữ liệu.
+This is illustrative audit data, not a JWT. Never log raw bearer tokens or refresh tokens. Record only necessary claims and identifiers per data-protection policy.
 
-### 16.1. Những trường nên xem xét
+### 16.1. Fields to Consider
 
-- Issuer và subject đã được xác minh.
-- Client hoặc actor nếu có delegation.
-- Audience và loại token.
+- Verified issuer and subject.
+- Client or actor if delegated.
+- Audience and token type.
 - Tenant context.
-- Action và resource ID.
-- Token version và current version.
+- Action and resource ID.
+- Token version and current version.
 - Policy version.
-- Dữ liệu freshness hoặc source version cần thiết.
-- Decision và reason code.
-- Thời điểm và service/region thực hiện quyết định.
+- Freshness data or source version where needed.
+- Decision and reason code.
+- Timestamp and service/region making the decision.
 
-### 16.2. Không ghi quá mức
+### 16.2. Avoid Over-Logging
 
-Audit không nên trở thành nơi lưu token hoặc dữ liệu cá nhân không cần thiết. Dùng định danh đã được kiểm soát, che thông tin nhạy cảm và giới hạn quyền truy cập log.
+Audit logs should not become a repository for tokens or unnecessary personal data. Use controlled identifiers, redact sensitive fields, and restrict log access.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách phòng tránh |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Coi role trong JWT là quyền hiện hành mãi mãi | Token cũ tiếp tục cấp quyền sau khi role bị gỡ. | Kiểm tra quyền hiện hành hoặc giới hạn tuổi snapshot. |
-| Bỏ qua permission trong token khi dữ liệu hiện hành cấp thêm quyền | Quyền vượt quá grant ban đầu của token. | Xác định token-ceiling hoặc identity-only contract. |
-| Lấy union của token và current permissions | Một nguồn có thể vô tình mở rộng quyền của nguồn còn lại. | Dùng quy tắc intersection khi cả hai là giới hạn; nếu quyền động là nguồn duy nhất, ghi rõ. |
-| Dùng dữ liệu hiện hành nhưng không xác minh principal | Quyền của user khác có thể bị áp dụng nhầm. | Ánh xạ từ issuer và subject đã xác minh. |
-| Không xác định source of truth | API khác nhau có kết quả ALLOW/DENY khác nhau. | Gán chủ sở hữu dữ liệu và ngữ nghĩa cho từng claim/attribute. |
-| Cache ALLOW quá lâu | Quyền bị thu hồi nhưng API vẫn cho phép. | TTL, invalidation, version và SLO rõ ràng. |
-| Cache theo user nhưng bỏ tenant/action/resource | Quyết định của một ngữ cảnh bị dùng cho ngữ cảnh khác. | Cache key chứa các thuộc tính làm thay đổi quyết định. |
-| Không phân biệt DENY và INDETERMINATE | Timeout hoặc thiếu dữ liệu bị biến thành cho phép. | Định nghĩa kết quả PDP và xử lý lỗi tại PEP. |
-| Tăng version không đầy đủ | Một số thay đổi quyền không làm token cũ mất hiệu lực. | Liệt kê mọi sự kiện làm tăng version. |
-| Đọc current permission nhưng không kiểm tra resource | User có quyền chung vẫn truy cập object ngoài phạm vi. | Kết hợp resource policy và object-level authorization. |
-| Kiểm tra quyền quá sớm rồi mới ghi | TOCTOU khi quyền hoặc trạng thái thay đổi. | Kiểm tra sát thời điểm thực thi và dùng conditional write. |
-| Không audit phiên bản dữ liệu/policy | Khó giải thích vì sao request được cho phép. | Ghi version và reason code cần thiết. |
+| Treating JWT roles as permanently valid | Old tokens keep granting access after roles are removed. | Check live privileges or bound snapshot age. |
+| Ignoring token permissions when live data grants more | Privileges exceed the token's original grant. | Define a token-ceiling or identity-only contract. |
+| Taking the union of token and live permissions | One source unintentionally expands the other. | Use intersection when both are limits; if dynamic state is sole truth, document it. |
+| Using live data without verifying the principal | Another user's privileges get applied mistakenly. | Resolve from verified issuer and subject. |
+| Not defining sources of truth | Different APIs return conflicting ALLOW/DENY outcomes. | Assign data owners and semantics for every claim/attribute. |
+| Caching ALLOW decisions too long | Revoked permissions stay allowed in APIs. | Define explicit TTLs, invalidation, versions, and SLOs. |
+| Caching by user without tenant/action/resource | Decisions from one context bleed into another. | Key caches on all decision-changing attributes. |
+| Conflating DENY and INDETERMINATE | Timeouts or missing data get turned into allows. | Define PDP outcomes and PEP error handling. |
+| Incomplete version increments | Some permission changes fail to invalidate old tokens. | Enumerate every event that bumps versions. |
+| Reading live permissions without checking the resource | Users with general permissions access out-of-scope objects. | Combine resource policies with object-level authorization. |
+| Checking permissions too early before writing | TOCTOU allows actions after privileges or states change. | Check close to execution and use conditional writes. |
+| Not auditing data/policy versions | Hard to explain why a request was allowed. | Log relevant versions and reason codes. |
 
-## 18. Kịch bản kiểm thử phối hợp token và dữ liệu hiện hành
+## 18. Test Scenarios for Coordinating Tokens and Live Data
 
-Kiểm thử phải bao gồm trường hợp token và nguồn hiện hành nhất quán, mâu thuẫn, lỗi hoặc bị stale.
+Tests must cover consistent, conflicting, failing, and stale states across tokens and live sources.
 
-### 18.1. Kiểm thử token-ceiling
-
-~~~text
-Token có invoice.read
-Current có invoice.read
-    -> tiếp tục đánh giá resource policy
-
-Token có invoice.approve
-Current đã thu hồi invoice.approve
-    -> DENY
-
-Token không có invoice.delete
-Current vừa cấp invoice.delete
-    -> không tự mở rộng token cũ; yêu cầu token mới
-
-Token có invoice.read
-Current có invoice.read và invoice.delete
-    -> chỉ invoice.read nằm trong token ceiling
-~~~
-
-### 18.2. Kiểm thử identity-only token
+### 18.1. Token-Ceiling Tests
 
 ~~~text
-JWT chỉ xác thực danh tính
-Current permissions có invoice.read
-    -> ALLOW nếu resource policy cũng cho phép
+Token has invoice.read
+Live store has invoice.read
+    -> proceed to resource policy evaluation
 
-JWT chỉ xác thực danh tính
-Current permissions không có invoice.approve
+Token has invoice.approve
+Live store revoked invoice.approve
     -> DENY
 
-JWT hợp lệ nhưng account hiện disabled
-    -> DENY theo chính sách trạng thái hiện hành
+Token lacks invoice.delete
+Live store newly granted invoice.delete
+    -> do not widen old token; require fresh token
+
+Token has invoice.read
+Live store has invoice.read and invoice.delete
+    -> only invoice.read falls within token ceiling
 ~~~
 
-### 18.3. Kiểm thử version và cache
+### 18.2. Identity-Only Token Tests
 
-- Token version bằng current version.
-- Token version thấp hơn current version.
-- Event version đến sai thứ tự.
-- Cache chứa version cũ sau khi event được phát.
-- Một region mất kết nối và bỏ lỡ event.
-- Cache positive và negative có TTL khác nhau.
-- Resource ACL thay đổi nhưng policy result cache chưa invalidated.
+~~~text
+JWT authenticates identity only
+Live permissions include invoice.read
+    -> ALLOW if resource policy also permits
 
-### 18.4. Kiểm thử dữ liệu thiếu và lỗi
+JWT authenticates identity only
+Live permissions lack invoice.approve
+    -> DENY
 
-- Membership service timeout.
-- Authorization store trả dữ liệu không đầy đủ.
-- Policy version không được API hỗ trợ.
-- Claims bắt buộc sai kiểu hoặc thiếu.
-- Hai nguồn dữ liệu đưa ra trạng thái mâu thuẫn.
-- PDP trả INDETERMINATE.
+Valid JWT, yet account currently disabled
+    -> DENY per live status policy
+~~~
 
-Xác minh API không tự chuyển các trường hợp thiếu bằng chứng thành ALLOW.
+### 18.3. Version and Cache Tests
 
-### 18.5. Kiểm thử TOCTOU và audit
+- Token version equals current version.
+- Token version is lower than current version.
+- Version events arrive out of order.
+- Cache still holds old version after event emission.
+- A region disconnects and misses events.
+- Positive and negative caches have distinct TTLs.
+- Resource ACL changes while policy result cache has not invalidated.
 
-- Permission bị thu hồi giữa lúc kiểm tra và ghi.
-- Resource chuyển trạng thái trước khi cập nhật.
-- Owner hoặc tenant thay đổi khi request đang xử lý.
-- Audit ghi đúng token version, current version và policy version.
-- Request DENY không tạo side effect.
+### 18.4. Missing Data and Failure Tests
 
-## 19. Checklist thiết kế
+- Membership service times out.
+- Authorization store returns incomplete data.
+- Policy version is unsupported by the API.
+- Required claims are mistyped or missing.
+- Two data sources report conflicting states.
+- PDP returns INDETERMINATE.
 
-Trước khi phối hợp JWT với dữ liệu quyền hiện hành, hãy trả lời:
+Verify the API never defaults missing-evidence scenarios to ALLOW.
 
-1. **Token semantics:** token chỉ xác thực danh tính hay còn mang scope/permission làm giới hạn quyền?
-2. **Claim contract:** roles, permissions, tenant và version có kiểu, phạm vi và issuer rõ ràng không?
-3. **Source of truth:** nguồn nào có thẩm quyền cho account, membership, role, permission, resource và policy?
-4. **Combination rule:** token và dữ liệu hiện hành dùng intersection, identity-only lookup hay quy tắc khác?
-5. **Conflict:** token rộng hơn hoặc hẹp hơn trạng thái hiện tại thì xử lý thế nào?
-6. **Freshness:** dữ liệu nào cần đọc trực tiếp; dữ liệu nào được cache và tối đa cũ bao lâu?
-7. **Versioning:** sự kiện nào làm tăng authorization/session/tenant/policy version?
-8. **Architecture:** PEP, PDP, PIP và PAP nằm ở đâu; thành phần nào chịu trách nhiệm quyết định?
-9. **Failure:** DENY và INDETERMINATE được xử lý ra sao khi dịch vụ quyền lỗi?
-10. **Resource policy:** owner, tenant, relationship và trạng thái object có được kiểm tra không?
-11. **Consistency:** quyết định quyền có nhất quán với thời điểm thao tác ghi không?
-12. **Audit:** có thể tái dựng quyết định từ các version và reason code mà không lưu token không?
-13. **Testing:** có test stale claims, quyền mới, quyền thu hồi, cache, event ordering, lỗi nguồn và TOCTOU không?
+### 18.5. TOCTOU and Audit Tests
 
-## 20. Ghi nhớ trọng tâm
+- Permission revoked between check and write.
+- Resource transitions state prior to update.
+- Owner or tenant changes while request is in flight.
+- Audit logs record exact token version, current version, and policy version.
+- DENY requests produce zero side effects.
 
-- Claims trong JWT là dữ liệu đã ký tại thời điểm phát hành; chúng không tự cập nhật theo trạng thái quyền hiện hành.
-- Nguồn dữ liệu hiện hành phải được gắn với principal từ token đã xác minh, không được tra quyền theo ID client tự gửi.
-- Nếu token mang permission làm giới hạn, một mô hình bảo thủ là lấy giao giữa quyền trong token và quyền hiện hành; dữ liệu hiện hành không tự mở rộng token cũ.
-- Nếu token chỉ mang danh tính, nguồn hiện hành có thể là nơi quyết định quyền, nhưng hợp đồng phải nói rõ.
-- Cần xác định source of truth cho account, membership, role, permission, resource và policy.
-- Version, cache và event invalidation giúp phát hiện trạng thái cũ nhưng phải có SLO freshness và cơ chế recovery.
-- Khi không đủ dữ liệu để quyết định, phân biệt DENY với INDETERMINATE; không mặc định cho phép.
-- Kiểm tra quyền phải gắn với action và resource, đồng thời đủ nhất quán với thời điểm thực thi.
-- Audit nên ghi nguồn, version và lý do quyết định; không lưu bearer token.
+## 19. Design Checklist
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); NIST SP 800-162 (Guide to Attribute Based Access Control); NIST SP 800-207 (Zero Trust Architecture); NIST SP 800-53 (Security and Privacy Controls, các nhóm access control và audit). Các tài liệu này cung cấp nền tảng về token, thuộc tính và kiến trúc kiểm soát truy cập; quy tắc phối hợp claims và nguồn quyền hiện hành phải được từng ứng dụng định nghĩa thành hợp đồng có thể kiểm thử.
+Before coordinating JWTs with live authorization data, answer:
+
+1. **Token semantics:** does the token only authenticate identity or also carry scopes/permissions as ceilings?
+2. **Claim contract:** do roles, permissions, tenant, and versions have explicit types, scope, and issuers?
+3. **Source of truth:** who is authoritative for account, membership, role, permission, resource, and policy?
+4. **Combination rule:** do token and live data use intersection, identity-only lookup, or another rule?
+5. **Conflicts:** how are tokens broader or narrower than current state handled?
+6. **Freshness:** which data must be read live; which data may be cached and how stale can it get?
+7. **Versioning:** which events bump authorization/session/tenant/policy versions?
+8. **Architecture:** where do PEP, PDP, PIP, and PAP live; which component owns decisions?
+9. **Failures:** how are DENY and INDETERMINATE handled when privilege services error?
+10. **Resource policy:** are owner, tenant, relationships, and object state checked?
+11. **Consistency:** are authorization decisions consistent with write execution time?
+12. **Audit:** can decisions be reconstructed from versions and reason codes without logging tokens?
+13. **Testing:** have you tested stale claims, new privileges, revoked privileges, caching, event ordering, source errors, and TOCTOU?
+
+## 20. Key Takeaways
+
+- Claims in a JWT are data signed at issuance time; they do not update automatically with live authorization state.
+- Live data sources must be tied to the principal from a verified token, never looked up using client-supplied IDs.
+- If a token carries permissions as bounds, a conservative pattern takes the intersection of token and live privileges; live data does not expand old tokens.
+- If a token carries identity only, live sources can decide privileges, provided the contract states so explicitly.
+- Designate sources of truth for account, membership, role, permission, resource, and policy.
+- Versions, caches, and event invalidation detect stale state, yet require freshness SLOs and recovery paths.
+- When data is insufficient to decide, distinguish DENY from INDETERMINATE; never allow by default.
+- Authorization checks must bind to action and resource while remaining sufficiently consistent with execution time.
+- Audit logs should record sources, versions, and decision reasons without storing bearer tokens.
+
+**Technical references:** RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); NIST SP 800-162 (Guide to Attribute Based Access Control); NIST SP 800-207 (Zero Trust Architecture); NIST SP 800-53 (Security and Privacy Controls, access control and audit families). These references provide foundations on tokens, attributes, and access control architectures; rules combining claims and live privilege sources must still be defined per application as a testable contract.

@@ -1,193 +1,193 @@
-# Update action trong Authorization
+# Update action in Authorization
 
-## 1. Update action là gì?
+## 1. What is an update action?
 
-Trong hệ thống **authorization (phân quyền)**, **update action** là hành động **thay đổi trạng thái hoặc dữ liệu của một tài nguyên đã tồn tại**. Ví dụ: sửa tiêu đề tài liệu, cập nhật người phụ trách công việc, thay đổi địa chỉ giao hàng hoặc chỉnh sửa cấu hình của một tenant.
+In an **authorization** system, an **update action** is an operation that **changes the state or data of an existing resource**. Examples include editing a document's title, updating a task assignee, changing a shipping address, or modifying a tenant's configuration.
 
-Một yêu cầu cập nhật không chỉ hỏi *"người dùng này có quyền sửa hay không?"* mà cần hỏi đầy đủ:
+An update request does not merely ask *"does this user have permission to edit?"*—it needs to ask completely:
 
-> **Chủ thể nào** muốn **thay đổi những gì**, trên **đối tượng nào**, từ **trạng thái hiện tại** sang **trạng thái mới**, trong **ngữ cảnh nào**?
+> **Which subject** wants to **change what**, on **which object**, from **what current state** to **what new state**, in **what context**?
 
-Ví dụ, Bình có vai trò `editor` trong tenant `T1`. Bình được sửa phần nội dung của tài liệu nháp `D12` mà mình sở hữu, nhưng chưa chắc được sửa tài liệu đã phát hành, đổi chủ sở hữu, hạ mức bảo mật hay sửa tài liệu của tenant `T2`.
+For example, Binh has the `editor` role in tenant `T1`. Binh is allowed to edit the content of draft document `D12` that he owns, but may not necessarily be allowed to edit published documents, change the owner, downgrade security classification, or edit documents in tenant `T2`.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, update action giúp kết nối mô hình **subject – action – resource – context** với RBAC, ABAC, phân quyền mức đối tượng và tenant, đồng thời yêu cầu kiểm soát ngay tại server, quản lý policy, kiểm toán và kiểm thử các lỗ hổng truy cập.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the update action connects the **subject – action – resource – context** model with RBAC, ABAC, object-level and tenant authorization, while requiring server-side enforcement, policy management, auditing, and testing for access vulnerabilities.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt quyền cập nhật với quyền đọc, tạo, xóa và với các thao tác nghiệp vụ đặc biệt.
-2. Xác định đối tượng, trường dữ liệu và quá trình chuyển trạng thái mà policy phải kiểm tra trước khi cập nhật.
-3. Viết policy cập nhật kết hợp role, tenant, quyền trên từng đối tượng và các thuộc tính hiện tại.
-4. Thực thi quyền cập nhật tại server, giới hạn trường được phép sửa và ngăn thay đổi trái phép qua request body.
-5. Kiểm thử các lỗi như **BOLA/IDOR**, **mass assignment**, leo thang đặc quyền, lỗi phân quyền ở mức trường và **TOCTOU**.
+1. Distinguish update permissions from read, create, delete, and special business operations.
+2. Identify the object, data fields, and state transitions that a policy must check before updating.
+3. Write update policies combining role, tenant, per-object permissions, and current attributes.
+4. Enforce update permissions on the server, restrict modifiable fields, and prevent unauthorized changes via the request body.
+5. Test for vulnerabilities such as **BOLA/IDOR**, **mass assignment**, privilege escalation, missing field-level authorization, and **TOCTOU**.
 
-## 2. Một yêu cầu update gồm những gì?
+## 2. What does an update request contain?
 
-Giả sử API nhận:
+Suppose the API receives:
 
 ```http
 PATCH /api/tenants/T1/documents/D12
 Content-Type: application/json
 
 {
-  "title": "Hướng dẫn vận hành mới",
-  "body": "Nội dung đã chỉnh sửa"
+  "title": "New Operations Guide",
+  "body": "Revised content"
 }
 ```
 
-Mô hình kiểm tra quyền:
+Authorization check model:
 
 ```text
 decision = authorize(
-  subject,       // người đã xác thực + membership / role
+  subject,       // authenticated user + membership / role
   action,        // document:update-content
-  resource,      // document D12 với dữ liệu gốc đáng tin cậy
-  proposedChange,// tập trường và giá trị dự kiến thay đổi
-  context        // tenant, MFA, phiên, thời điểm, ...
+  resource,      // document D12 with trusted original data
+  proposedChange,// set of fields and proposed new values
+  context        // tenant, MFA, session, timestamp, ...
 )
 ```
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| **Subject** | Ai đang sửa? Họ có membership hiệu lực ở đâu? | `user:Binh`, role `editor` tại `T1` |
-| **Action** | Thực sự muốn làm thao tác gì? | `document:update-content` |
-| **Resource** | Sửa đối tượng cụ thể nào? Trạng thái trước cập nhật là gì? | `D12`, thuộc `T1`, `ownerId=Binh`, `status=draft` |
-| **Proposed change** | Những trường nào sẽ được đổi, sang giá trị nào? | `title`, `body`; không có `ownerId` |
-| **Context** | Điều kiện phiên hoặc nghiệp vụ nào có hiệu lực? | Tenant đang làm việc được xác minh, phiên hợp lệ |
-| **Policy** | Điều kiện nào cho phép hoặc từ chối? | `editor` được sửa nội dung bản nháp do mình sở hữu, cùng tenant |
+| **Subject** | Who is editing? Where do they have active membership? | `user:Binh`, role `editor` in `T1` |
+| **Action** | What operation is actually intended? | `document:update-content` |
+| **Resource** | Which specific object is being edited? What is its pre-update state? | `D12`, belongs to `T1`, `ownerId=Binh`, `status=draft` |
+| **Proposed change** | Which fields will be changed, and to what values? | `title`, `body`; no `ownerId` |
+| **Context** | Which session or business conditions apply? | Verified active tenant, valid session |
+| **Policy** | What conditions allow or deny? | `editor` may edit content of a draft they own, in the same tenant |
 
-`Proposed change` có thể được coi là **thuộc tính của action**, **ngữ cảnh yêu cầu** hoặc **trạng thái dự kiến của resource**, tùy cách thiết kế engine. Điều quan trọng là policy có thể đánh giá được **trường bị sửa** và **ảnh hưởng của giá trị mới**, chứ không chỉ biết rằng request dùng phương thức `PATCH`.
+`Proposed change` can be treated as an **action attribute**, **request context**, or **intended resource state**, depending on engine design. What matters is that the policy can evaluate **which fields are modified** and **the impact of the new values**, rather than only knowing the request uses `PATCH`.
 
-### Phân biệt HTTP method và authorization action
+### Distinguishing HTTP methods and authorization actions
 
-| API/HTTP | Hành động quyền nên cân nhắc | Vì sao? |
+| API/HTTP | Permission action to consider | Why? |
 | --- | --- | --- |
-| `GET /documents/D12` | `document:read` | Chỉ truy cập dữ liệu; không cấp quyền sửa |
-| `PATCH /documents/D12` để đổi `title` | `document:update-content` | Chỉnh sửa dữ liệu thông thường |
-| `PATCH /documents/D12` để đổi `ownerId` | `document:transfer-ownership` | Chuyển quyền kiểm soát đối tượng, rủi ro cao hơn |
-| `PATCH /documents/D12` để đổi `classification` | `document:change-classification` | Có thể làm lộ hoặc hạn chế dữ liệu nhạy cảm |
-| `POST /documents/D12/publish` | `document:publish` | Thay đổi trạng thái nghiệp vụ với điều kiện riêng |
-| `DELETE /documents/D12` | `document:delete` | Hậu quả và điều kiện khác với sửa nội dung |
+| `GET /documents/D12` | `document:read` | Data access only; grants no edit rights |
+| `PATCH /documents/D12` to change `title` | `document:update-content` | Routine data editing |
+| `PATCH /documents/D12` to change `ownerId` | `document:transfer-ownership` | Transfers object control, higher risk |
+| `PATCH /documents/D12` to change `classification` | `document:change-classification` | May expose or restrict sensitive data |
+| `POST /documents/D12/publish` | `document:publish` | Business state change with separate conditions |
+| `DELETE /documents/D12` | `document:delete` | Different consequences and conditions from editing content |
 
-Phương thức `PUT`, `PATCH` hoặc `POST` **không tự quyết định permission**. Một API có thể dùng `PATCH` cho nhiều thay đổi có mức nhạy cảm rất khác nhau. Việc gộp chúng vào một quyền `update` rộng có thể khiến người được sửa nội dung đồng thời được đổi chủ sở hữu hoặc hạ mức bảo mật. Vì thế, **đặt tên action theo ý nghĩa nghiệp vụ và mức quyền cần thiết**, thay vì chỉ theo HTTP method.
+The `PUT`, `PATCH`, or `POST` method **does not determine the permission by itself**. One API may use `PATCH` for many changes with vastly different sensitivity levels. Bundling them into a single broad `update` permission can allow someone permitted to edit content to also change ownership or lower security classification. Therefore, **name actions by business meaning and required privilege level**, rather than only by HTTP method.
 
-## 3. Các lớp điều kiện cần kiểm tra trước khi cập nhật
+## 3. Layers of conditions to check before updating
 
-### 3.1. Xác thực và quyền của chủ thể
+### 3.1. Authentication and subject permissions
 
-Server phải xác minh phiên/token, xác định `subjectId` đáng tin cậy và tải role hoặc entitlement còn hiệu lực ở phạm vi phù hợp. **Authentication** chỉ chứng minh phiên hợp lệ; **authorization** mới quyết định chủ thể có thể sửa resource cụ thể.
+The server must verify the session/token, determine a trusted `subjectId`, and load active roles or entitlements at the appropriate scope. **Authentication** only proves a valid session; **authorization** decides whether the subject can modify a specific resource.
 
-Quyền `document:update-content` thường được cấp qua role (`editor`, `admin`), ACL, nhóm, quan hệ `owner` hoặc sự kết hợp của chúng. Role tại tenant `T1` không có hiệu lực mặc định ở `T2`.
+The `document:update-content` permission is typically granted via role (`editor`, `admin`), ACL, group, `owner` relationship, or a combination thereof. A role in tenant `T1` has no default effect in `T2`.
 
-### 3.2. Đúng đối tượng và đúng tenant
+### 3.2. Right object and right tenant
 
-Đối tượng phải được tra cứu từ dữ liệu đáng tin cậy. Nếu request chứa `documentId=D12` hoặc `tenantId=T1`, các chuỗi này là **tham số chọn đối tượng/phạm vi**, không phải bằng chứng cấp quyền.
+The object must be looked up from trusted data. If a request contains `documentId=D12` or `tenantId=T1`, these strings are **object/scope selector parameters**, not proof of authorization.
 
-Hai điều kiện cần được xem xét riêng:
+Two conditions must be examined separately:
 
-1. Membership của subject có hiệu lực tại tenant đang làm việc đã được server xác minh.
-2. Resource thực sự thuộc tenant đó và các quan hệ cha/con được dùng trong policy là hợp lệ.
+1. The subject's membership is active in the working tenant verified by the server.
+2. The resource actually belongs to that tenant and any parent/child relationships used in the policy are valid.
 
-Chỉ kiểm tra role mà không kiểm tra ID đối tượng có thể gây **Broken Object Level Authorization (BOLA/IDOR)**: người dùng thay `D12` bằng ID của tài liệu khác rồi sửa nội dung ngoài quyền.
+Checking only the role without checking the object ID can cause **Broken Object Level Authorization (BOLA/IDOR)**: a user replaces `D12` with another document's ID and edits content beyond their permissions.
 
-### 3.3. Trạng thái hiện tại và chuyển trạng thái
+### 3.3. Current state and state transitions
 
-Quyền update có thể phụ thuộc vào `status`, `lock`, `version`, `classification`, `assigneeId`, `ownerId` hoặc quy trình phê duyệt.
+Update permissions may depend on `status`, `lock`, `version`, `classification`, `assigneeId`, `ownerId`, or approval workflows.
 
-Ví dụ:
+Example:
 
 ```text
-ALLOW document:update-content KHI:
-  membership đang có hiệu lực tại tenant đã xác minh
+ALLOW document:update-content WHEN:
+  membership is active in the verified tenant
   AND document.tenantId == activeTenantId
   AND (
     role == admin
     OR (role == editor AND document.ownerId == subject.id)
   )
   AND document.status == draft
-  AND proposedChange chỉ gồm [title, body]
+  AND proposedChange contains only [title, body]
 
-MẶC ĐỊNH: DENY
+DEFAULT: DENY
 ```
 
-Nếu tài liệu đã `published` hoặc `archived`, có thể cần hành động khác như `document:create-revision` thay vì cho sửa trực tiếp. Nếu thao tác đổi trạng thái từ `draft` sang `published`, hãy viết quy tắc riêng cho **chuyển trạng thái hợp lệ** và chủ thể được phép phê duyệt. Không cho phép client tự đổi trường `status` bằng một lệnh cập nhật nội dung thông thường.
+If a document is already `published` or `archived`, a different action such as `document:create-revision` may be required instead of allowing direct edits. If an operation changes status from `draft` to `published`, write a separate rule for **valid state transitions** and who is allowed to approve them. Do not allow clients to change the `status` field via a general content update command.
 
-### 3.4. Trường được phép sửa và giá trị mới
+### 3.4. Allowed fields and new values
 
-Hai người cùng có quyền `document:update-content` có thể có giới hạn trường khác nhau. Chẳng hạn, `editor` được sửa `title` và `body`; `admin` có thể cập nhật thêm metadata, nhưng việc đổi `classification`, `ownerId` hoặc `tenantId` vẫn cần policy và action cụ thể.
+Two users who both have `document:update-content` may have different field restrictions. For instance, an `editor` may edit `title` and `body`; an `admin` may also update metadata, yet changing `classification`, `ownerId`, or `tenantId` still requires specific policies and actions.
 
-Chính sách cần trả lời cả hai câu:
+The policy must answer both questions:
 
-- **Field-level authorization:** chủ thể có được sửa trường này không?
-- **Value / transition authorization:** giá trị mới có được phép không và chuyển đổi từ trạng thái cũ có hợp lệ không?
+- **Field-level authorization:** is the subject allowed to modify this field?
+- **Value / transition authorization:** is the new value allowed and is the transition from the old state valid?
 
-Ví dụ, người dùng được đổi `assigneeId` không có nghĩa họ được phân công sang một user thuộc tenant khác. Người được đổi `classification` có thể chỉ được tăng mức bảo mật; việc hạ từ `restricted` xuống `public` cần phê duyệt khác.
+For example, being allowed to change `assigneeId` does not mean a user can assign it to a user in a different tenant. Someone allowed to change `classification` might only be allowed to raise security levels; downgrading from `restricted` to `public` needs separate approval.
 
-## 4. RBAC, ABAC, ACL và quyền ở cấp trường cho update
+## 4. RBAC, ABAC, ACL, and field-level permissions for update
 
-| Cách kiểm tra | Dữ kiện cần có | Quy tắc update minh họa |
+| Check mechanism | Required facts | Illustrative update rule |
 | --- | --- | --- |
-| **RBAC** | Role của subject theo scope | `editor` có `document:update-content` |
-| **ABAC** | Thuộc tính subject, resource, context | Chỉ sửa khi `document.status=draft` và phiên đạt mức bảo đảm cần thiết |
-| **ACL** | Quyền gán trực tiếp theo đối tượng | `(subjectId, documentId, write)` đang có hiệu lực |
-| **ReBAC** | Quan hệ subject – resource | Chủ sở hữu hoặc cộng tác viên có quan hệ `can_edit` |
-| **Tenant isolation** | Membership và tenant thực của resource | `membership.tenantId = document.tenantId = activeTenantId` |
-| **Field-level policy** | Danh sách trường và giá trị dự định sửa | `editor` chỉ sửa `title`, `body`; đổi `ownerId` cần quyền khác |
+| **RBAC** | Subject's role by scope | `editor` has `document:update-content` |
+| **ABAC** | Subject, resource, context attributes | Edit only when `document.status=draft` and session meets required assurance level |
+| **ACL** | Direct permissions assigned per object | `(subjectId, documentId, write)` is active |
+| **ReBAC** | Subject – resource relationship | Owner or collaborator with `can_edit` relation |
+| **Tenant isolation** | Membership and actual tenant of resource | `membership.tenantId = document.tenantId = activeTenantId` |
+| **Field-level policy** | List of fields and proposed values | `editor` edits only `title`, `body`; changing `ownerId` needs a different permission |
 
-Các cơ chế này bổ sung cho nhau. Chính sách vừa có thể yêu cầu `editor` (RBAC), vừa yêu cầu `ownerId` phù hợp (thuộc tính/quan hệ), tài liệu còn `draft` (ABAC), nằm trong tenant của người dùng và tập trường cập nhật không vượt phạm vi được phép.
+These mechanisms complement one another. A policy can simultaneously require `editor` (RBAC), matching `ownerId` (attribute/relation), document still `draft` (ABAC), belonging to the user's tenant, and updated fields within the allowed set.
 
-**Quyền đã được cấp (entitlement)** như role `editor` chỉ là một đầu vào. **Quyết định authorization** phải được tính theo yêu cầu update đang xảy ra, tài nguyên hiện tại và ngữ cảnh. Có entitlement không tự động cho phép sửa mọi resource.
+**A granted entitlement** such as the `editor` role is only one input. **The authorization decision** must be computed based on the ongoing update request, the current resource, and the context. Having an entitlement does not automatically allow editing every resource.
 
-## 5. Ví dụ nghiệp vụ: sửa tài liệu trong SaaS đa tenant
+## 5. Business example: editing documents in a multi-tenant SaaS
 
-Giả sử có hai tenant `T1` và `T2`. Tài liệu có các thuộc tính `id`, `tenantId`, `ownerId`, `status`, `classification`, `title`, `body`, `version`.
+Suppose there are two tenants `T1` and `T2`. A document has attributes `id`, `tenantId`, `ownerId`, `status`, `classification`, `title`, `body`, `version`.
 
-Quy định nghiệp vụ của **ví dụ minh họa**:
+Business rules of the **illustrative example**:
 
-1. Người dùng phải có membership còn hiệu lực tại tenant đang làm việc.
-2. Tài liệu phải thuộc chính tenant đó.
-3. Chỉ `editor` sở hữu tài liệu hoặc `admin` của tenant được sửa **`title` và `body`** khi tài liệu ở trạng thái `draft`.
-4. Đổi `ownerId`, `tenantId`, `classification` hoặc `status` không thuộc `document:update-content`; phải có action riêng và quy trình riêng.
-5. Khi cập nhật, phải kiểm tra phiên bản/trạng thái để tránh ghi đè một phiên bản đã thay đổi.
+1. The user must have an active membership in the active tenant.
+2. The document must belong to that exact tenant.
+3. Only the `editor` who owns the document or an `admin` of the tenant may edit **`title` and `body`** when the document is in `draft` status.
+4. Changing `ownerId`, `tenantId`, `classification`, or `status` is not part of `document:update-content`; it must have a separate action and workflow.
+5. When updating, version/status must be checked to avoid overwriting a version that has changed.
 
-| Chủ thể | Resource / thay đổi dự kiến | Kết quả | Giải thích |
+| Subject | Resource / proposed change | Outcome | Explanation |
 | --- | --- | --- | --- |
-| Bình: `editor` ở `T1` | Tài liệu nháp của Bình ở `T1`; đổi `title` | `ALLOW` | Role, owner, trạng thái và trường đều hợp lệ |
-| Bình: `editor` ở `T1` | Tài liệu nháp của An ở `T1`; đổi `body` | `DENY` | Không phải owner |
-| Bình: `editor` ở `T1` | Tài liệu nháp của Bình ở `T2`; đổi `title` | `DENY` | Vi phạm ranh giới tenant |
-| An: `admin` ở `T1` | Tài liệu nháp người khác ở `T1`; đổi `body` | `ALLOW` | Admin trong đúng tenant được sửa nội dung |
-| An: `admin` ở `T1` | Tài liệu `published` ở `T1`; đổi `title` | `DENY` | Không cho sửa trực tiếp tài liệu đã phát hành |
-| Bình: `editor` ở `T1` | Tài liệu của Bình ở `T1`; đổi `ownerId` | `DENY` | Trường này đòi action khác |
-| An: `admin` ở `T1` | Tài liệu nháp ở `T1`; đổi `classification` qua API sửa nội dung | `DENY` | Phải dùng quy tắc riêng để thay đổi phân loại |
-| An: `admin` ở `T1` | Tài liệu nháp ở `T1`; phiên bản đã lỗi thời | Xung đột, không ghi đè | Quyền có thể hợp lệ nhưng precondition ghi không còn đúng |
+| Binh: `editor` in `T1` | Binh's draft document in `T1`; change `title` | `ALLOW` | Role, owner, status, and field are all valid |
+| Binh: `editor` in `T1` | An's draft document in `T1`; change `body` | `DENY` | Not the owner |
+| Binh: `editor` in `T1` | Binh's draft document in `T2`; change `title` | `DENY` | Violates tenant boundary |
+| An: `admin` in `T1` | Someone else's draft document in `T1`; change `body` | `ALLOW` | Admin in the right tenant can edit content |
+| An: `admin` in `T1` | `published` document in `T1`; change `title` | `DENY` | Direct editing of published documents is disallowed |
+| Binh: `editor` in `T1` | Binh's document in `T1`; change `ownerId` | `DENY` | This field requires another action |
+| An: `admin` in `T1` | Draft document in `T1`; change `classification` via content edit API | `DENY` | Must use a separate rule to change classification |
+| An: `admin` in `T1` | Draft document in `T1`; stale version | Conflict, do not overwrite | Permission may be valid, but write precondition no longer holds |
 
-Trường hợp cuối cần phân biệt: **authorization cho phép** không có nghĩa **lệnh ghi chắc chắn thành công**. Lệnh cập nhật còn phải tuân thủ ràng buộc dữ liệu, phiên bản và trạng thái thực tế tại thời điểm ghi.
+The last case highlights a distinction: **authorization allowing** does not mean **the write command is guaranteed to succeed**. The update command must still obey data constraints, version checks, and actual state at write time.
 
-## 6. Thiết kế điểm thực thi update ở server
+## 6. Designing the server-side update enforcement point
 
-Hệ thống có thể tách **Policy Decision Point (PDP)** – nơi đánh giá chính sách – và **Policy Enforcement Point (PEP)** – nơi bắt buộc thực thi quyết định. Trong ứng dụng nhỏ, cả hai có thể nằm trong cùng service; điều quan trọng là không có đường cập nhật nào bỏ qua PEP.
+A system can separate the **Policy Decision Point (PDP)**—which evaluates policies—and the **Policy Enforcement Point (PEP)**—which enforces the decision. In small applications, both can live in the same service; what matters is that no update path bypasses the PEP.
 
 ```mermaid
 flowchart TD
-    A["Client gửi ID + nội dung cập nhật"] --> B["PEP: xác thực phiên và tenant"]
-    B --> C["Parse/validate payload theo action"]
-    C --> D["Tải membership và resource từ server"]
-    D --> E["PDP đánh giá subject + action + resource + changes + context"]
-    E --> F{"Quyết định ALLOW?"}
-    F -->|Không| G["Từ chối, không ghi dữ liệu"]
-    F -->|Có| H["Ghi có ràng buộc tenant, trạng thái, version"]
-    H --> I{"Điều kiện ghi còn đúng?"}
-    I -->|Không| J["409 Conflict / xử lý thử lại phù hợp"]
-    I -->|Có| K["Lưu cập nhật thành công"]
-    G --> L["Log quyết định / kết quả phù hợp"]
+    A["Client sends ID + update content"] --> B["PEP: authenticate session and tenant"]
+    B --> C["Parse/validate payload by action"]
+    C --> D["Load membership and resource from server"]
+    D --> E["PDP evaluates subject + action + resource + changes + context"]
+    E --> F{"Decision ALLOW?"}
+    F -->|No| G["Deny, do not write data"]
+    F -->|Yes| H["Write with tenant, status, version constraints"]
+    H --> I{"Write conditions still hold?"}
+    I -->|No| J["409 Conflict / appropriate retry handling"]
+    I -->|Yes| K["Save update successfully"]
+    G --> L["Log decision / appropriate result"]
     J --> L
     K --> L
 ```
 
-### 6.1. Hàm policy thuần (TypeScript)
+### 6.1. Pure policy function (TypeScript)
 
-Mã dưới đây mô hình hóa **quyết định** đối với `document:update-content` và chỉ chấp nhận tập trường `title`, `body`. Việc xác thực, truy vấn database và cập nhật được thực hiện bên ngoài hàm:
+The code below models the **decision** for `document:update-content` and accepts only the `title` and `body` fields. Authentication, database queries, and updates happen outside the function:
 
 ```ts
 type Role = "viewer" | "editor" | "admin";
@@ -237,7 +237,7 @@ function authorizeContentUpdate(input: {
     (membership.role === "editor" && resource.ownerId === subjectId);
   if (!mayEdit) return deny("insufficient-permission");
 
-  // Kiểm tra phòng vệ; API còn phải xác thực kiểu/giá trị thực tế.
+  // Defensive check; the API must still validate actual types/values.
   const keys = Object.keys(patch);
   if (
     keys.length === 0 ||
@@ -248,11 +248,11 @@ function authorizeContentUpdate(input: {
 }
 ```
 
-**Lưu ý:** `ContentPatch` là kiểu TypeScript chỉ hỗ trợ lúc biên dịch; một client độc hại vẫn có thể gửi JSON chứa các trường bổ sung. Server phải **parse, kiểm tra kiểu, giới hạn trường và giá trị ở runtime** trước khi truyền dữ liệu vào policy và trước khi ghi vào database.
+**Note:** `ContentPatch` is a TypeScript type that only assists at compile time; a malicious client can still send JSON containing extra fields. The server must **parse, type-check, and restrict fields and values at runtime** before passing data into the policy and before writing to the database.
 
-### 6.2. Parse payload theo danh sách trường được phép
+### 6.2. Parsing payload against an allowlist of fields
 
-Ví dụ hàm kiểm tra dữ liệu đầu vào dưới đây từ chối payload có trường lạ; không tự trải toàn bộ JSON đầu vào vào đối tượng lưu trữ:
+The input validation example below rejects payloads containing unknown fields; never spread raw input JSON directly into a persistence object:
 
 ```ts
 function parseContentPatch(raw: unknown): ContentPatch {
@@ -286,11 +286,11 @@ function parseContentPatch(raw: unknown): ContentPatch {
 }
 ```
 
-Đây là ví dụ tối giản; triển khai thực tế còn phải tính đến chuẩn hóa chuỗi, giới hạn kích thước request, cấu trúc JSON lồng nhau, kiểm tra logic nghiệp vụ và lớp bảo vệ khi hiển thị nội dung. Không dựa vào việc frontend đã ẩn các trường nhạy cảm.
+This is a minimal example; real implementations must also account for string normalization, request size limits, nested JSON structures, business logic validation, and output encoding/XSS protection when rendering content. Do not rely on the frontend hiding sensitive fields.
 
-### 6.3. Điểm kiểm tra quyền trong API
+### 6.3. Permission check point in the API
 
-Các hàm truy cập dữ liệu dưới đây là **giao diện minh họa**, không phải thư viện có sẵn:
+The data access functions below are **illustrative interfaces**, not built-in libraries:
 
 ```ts
 async function updateDocumentContent(request: Request, documentId: string) {
@@ -322,7 +322,7 @@ async function updateDocumentContent(request: Request, documentId: string) {
     throw new ForbiddenError();
   }
 
-  // Hàm ghi phải kiểm tra lại các điều kiện DB ở cùng thời điểm cập nhật.
+  // The write function must re-verify DB conditions at update time.
   const updated = await updateDraftDocumentWithVersion({
     tenantId: activeTenantId,
     documentId: resource.id,
@@ -342,13 +342,13 @@ async function updateDocumentContent(request: Request, documentId: string) {
 }
 ```
 
-Việc tìm đối tượng trong phạm vi tenant và kiểm tra tenant tại policy tạo hai lớp bảo vệ. Hàm `updateDraftDocumentWithVersion` còn phải cập nhật theo `tenantId`, `id`, `status=draft`, `version=expectedVersion`; nếu hệ thống cần bảo đảm việc thu hồi quyền có hiệu lực ngay trong lúc ghi, phải thiết kế cơ chế kiểm tra membership/quyền trong cùng phạm vi nhất quán với thao tác cập nhật, thay vì chỉ dùng snapshot cũ.
+Looking up the object within tenant scope and checking the tenant in the policy provides two layers of defense. The `updateDraftDocumentWithVersion` function must also update matching `tenantId`, `id`, `status=draft`, and `version=expectedVersion`; if the system must guarantee that permission revocation takes effect immediately during a write, it must design a mechanism to check membership/permissions consistently with the update operation rather than relying only on a stale snapshot.
 
-`toAuthorizedDocumentView` cũng cần áp dụng quyền **đọc các trường** trước khi trả kết quả; quyền sửa một trường không đồng nghĩa được xem mọi trường khác của resource.
+`toAuthorizedDocumentView` must also apply **field-level read permissions** before returning the result; permission to edit one field does not automatically mean permission to view every other field of the resource.
 
-### 6.4. Ràng buộc điều kiện ở database
+### 6.4. Conditional constraints in the database
 
-Ví dụ SQL thể hiện nguyên tắc kiểm tra tại thời điểm ghi, sử dụng **tham số bind** và bản ghi đã được xác thực:
+The SQL example demonstrates the principle of checking at write time, using **bound parameters** and a verified record:
 
 ```sql
 UPDATE documents
@@ -362,66 +362,66 @@ WHERE id = :document_id
 RETURNING id, tenant_id, owner_id, status, version;
 ```
 
-Ví dụ này giả định `null` nghĩa là **không thay đổi**; vì thế nếu nghiệp vụ cho phép xóa giá trị bằng `null`, cần thiết kế cơ chế nhận biết *trường không xuất hiện* khác với *trường được đặt thành null*, thay vì sử dụng `COALESCE`. Tham số `:verified_tenant_id` phải do server xác minh, không lấy trực tiếp từ JSON. Mệnh đề `version` giúp phát hiện cập nhật đồng thời, nhưng không thay thế việc kiểm tra policy.
+This example assumes `null` means **no change**; therefore, if the business logic allows clearing a value with `null`, you must distinguish *an omitted field* from *a field set to null*, rather than using `COALESCE`. The `:verified_tenant_id` parameter must be verified by the server, not taken directly from JSON. The `version` clause detects concurrent updates, but does not replace policy evaluation.
 
-Đối với hệ thống có yêu cầu ngăn thu hồi quyền trong lúc giao dịch, có thể bổ sung kiểm tra quyền trong transaction, ràng buộc dữ liệu hoặc cơ chế đồng bộ thích hợp. Không tự giả định rằng việc kiểm tra quyền trước một thao tác bất đồng bộ sẽ bảo đảm quyền còn hiệu lực ở lúc ghi.
+For systems requiring prevention of writes after concurrent permission revocation, transaction-level permission checks, data constraints, or appropriate synchronization mechanisms can be added. Never assume that checking permissions before an asynchronous operation guarantees permissions remain valid at write time.
 
-## 7. Các kiểu update đặc biệt và vì sao nên tách action
+## 7. Special update types and why actions should be separated
 
-| Update nghiệp vụ | Action đề xuất | Điều kiện ngoài quyền sửa nội dung |
+| Business update | Suggested action | Conditions beyond content editing permission |
 | --- | --- | --- |
-| Sửa tiêu đề/nội dung | `document:update-content` | Đúng owner/role, tenant, `status=draft`, trường được phép |
-| Đổi owner | `document:transfer-ownership` | Người thực hiện có quyền chuyển; chủ mới hợp lệ trong phạm vi cho phép |
-| Đổi phân loại dữ liệu | `document:change-classification` | Quyền quản trị dữ liệu, MFA/phê duyệt khi cần; kiểm tra giá trị mới |
-| Gửi phê duyệt | `document:submit-review` | Chuyển từ `draft` sang `in-review` hợp lệ theo workflow |
-| Phát hành | `document:publish` | Chỉ role được phép, tài liệu đủ điều kiện và đã phê duyệt |
-| Khóa tài liệu | `document:lock` | Quyền quản lý, kiểm tra trạng thái hiện tại |
-| Thay đổi quyền chia sẻ | `document:manage-access` | Không tự cấp cho mình quyền cao hơn hoặc chia sẻ ngoài chính sách |
-| Cập nhật cấu hình tenant | `tenant-settings:update` | Chỉ admin của tenant đúng phạm vi, có thể cần MFA |
+| Edit title/body | `document:update-content` | Correct owner/role, tenant, `status=draft`, allowed fields |
+| Change owner | `document:transfer-ownership` | Actor has transfer rights; new owner is valid within allowed scope |
+| Change data classification | `document:change-classification` | Data governance permission, MFA/approval if needed; validate new value |
+| Submit for review | `document:submit-review` | Valid workflow transition from `draft` to `in-review` |
+| Publish | `document:publish` | Allowed role only, document eligible and approved |
+| Lock document | `document:lock` | Management permission, check current state |
+| Change sharing permissions | `document:manage-access` | Cannot grant oneself higher rights or share outside policy |
+| Update tenant settings | `tenant-settings:update` | Tenant admin of the exact scope only, may require MFA |
 
-Tách action giúp **nguyên tắc ít đặc quyền nhất (least privilege)** rõ ràng hơn. Các hành động nhạy cảm có thể cần policy đặc biệt, xác thực mạnh, phê duyệt, nhật ký riêng hoặc cơ chế bảo đảm tính nhất quán cao hơn.
+Separating actions makes the **principle of least privilege** clearer. Sensitive operations can have dedicated policies, strong authentication, approvals, separate logs, or stronger consistency guarantees.
 
-### Update trên resource cha/con
+### Updates on parent/child resources
 
-Giả sử người dùng cập nhật task `K5` trong project `P9`:
+Suppose a user updates task `K5` in project `P9`:
 
 ```text
 PATCH /tenants/T1/projects/P9/tasks/K5
 ```
 
-Server phải xác minh `K5` thực sự thuộc `P9` và cả hai thuộc phạm vi được phép. Không được tin chuỗi `P9` trong URL rồi áp quyền của project ấy cho bất kỳ task nào có ID `K5`. Nếu task di chuyển sang project khác, điều kiện phân quyền theo cha phải được đánh giá theo quan hệ hiện tại.
+The server must verify that `K5` actually belongs to `P9` and that both belong to the allowed scope. Do not trust the string `P9` in the URL and apply that project's permissions to just any task with ID `K5`. If a task moves to another project, parent-based authorization conditions must be evaluated against the current relationship.
 
-### Update hàng loạt
+### Bulk updates
 
-Với `PATCH /tasks/bulk-update`, từng phần tử có thể thuộc owner, project, tenant hoặc trạng thái khác nhau. Không được kiểm tra quyền trên phần tử đầu tiên rồi cập nhật tất cả. Policy phải được đánh giá với **từng resource và từng thay đổi**; hệ thống phải định nghĩa rõ giao dịch **toàn bộ thành công hoặc thất bại**, hay **cho phép một phần**, đồng thời bảo đảm không cập nhật bất kỳ resource bị từ chối nào.
+With `PATCH /tasks/bulk-update`, each item may belong to a different owner, project, tenant, or status. Do not check permission on the first item and then update all of them. Policy must be evaluated for **each resource and each change**; the system must clearly define **all-or-nothing** transactions vs. **partial success**, while ensuring no denied resource is ever updated.
 
-## 8. Các lỗ hổng phổ biến quanh update action
+## 8. Common vulnerabilities around update actions
 
-| Lỗ hổng/sai lầm | Biểu hiện | Cách phòng tránh |
+| Vulnerability/mistake | Manifestation | Mitigation |
 | --- | --- | --- |
-| **BOLA/IDOR** | Thay `documentId` để sửa tài liệu của người khác | Kiểm tra resource instance, owner/ACL và tenant trên server |
-| **Broken Function Level Authorization** | Người dùng thường gọi endpoint cập nhật của admin | Bảo vệ action/endpoint theo role và policy, không chỉ ẩn nút UI |
-| **Mass assignment / overposting** | Thêm `isAdmin`, `ownerId` hoặc `tenantId` trong JSON để thay đổi quyền/phạm vi | Parse payload theo allowlist, tách action cho trường nhạy cảm |
-| **Field-level authorization thiếu** | Có quyền sửa tiêu đề nhưng đổi được `classification` | Kiểm tra tập trường và giá trị mới; giới hạn trường ghi trong DB |
-| **Truy cập chéo tenant** | Role `editor` ở `T1` sửa resource `T2` | Ràng buộc tenant tại membership, truy vấn và policy |
-| **Chuyển trạng thái trái phép** | Gửi `status=published` qua API sửa nội dung | Workflow action riêng với kiểm tra trạng thái cũ/mới |
-| **TOCTOU / race condition** | Tài liệu bị khóa hoặc đổi owner sau lúc kiểm tra, trước lúc ghi | Transaction, điều kiện cập nhật, version và kiểm tra lại khi cần |
-| **Stale entitlement/cache** | Người đã bị thu hồi quyền vẫn dùng role cũ để sửa | Đồng bộ thu hồi, kiểm tra quyền đáng tin cậy, TTL/invalidation phù hợp |
-| **Kiểm tra frontend thay server** | Ẩn nút sửa, nhưng gọi API trực tiếp vẫn sửa được | Server phải đóng vai trò PEP cho mọi đường ghi |
-| **Không kiểm soát đường cập nhật phụ** | Import, background job, webhook, GraphQL mutation bỏ qua policy | Thiết kế policy và service guard chung, kiểm thử mọi điểm ghi |
+| **BOLA/IDOR** | Swapping `documentId` to edit someone else's document | Check resource instance, owner/ACL, and tenant on the server |
+| **Broken Function Level Authorization** | Regular user calls an admin update endpoint | Protect action/endpoint by role and policy, not just hiding UI buttons |
+| **Mass assignment / overposting** | Adding `isAdmin`, `ownerId`, or `tenantId` in JSON to alter permissions/scope | Parse payload using an allowlist, separate actions for sensitive fields |
+| **Missing field-level authorization** | Has permission to edit title yet can change `classification` | Check allowed field set and new values; restrict written columns in DB |
+| **Cross-tenant access** | `editor` role in `T1` edits resource in `T2` | Bind tenant at membership, queries, and policy |
+| **Unauthorized state transition** | Sending `status=published` via content edit API | Dedicated workflow actions with old/new state checks |
+| **TOCTOU / race condition** | Document is locked or changes owner after check, before write | Transactions, conditional updates, version checks, and re-verification when needed |
+| **Stale entitlement/cache** | Revoked user still uses old role to edit | Synchronize revocation, check trusted permissions, appropriate TTL/invalidation |
+| **Frontend check instead of server** | Edit button hidden, yet direct API call still updates | Server must act as PEP for every write path |
+| **Unprotected secondary update paths** | Imports, background jobs, webhooks, GraphQL mutations bypass policy | Design shared policies and service guards, test all write entry points |
 
-**CSRF** cũng cần xét nếu API dùng cookie tự động gửi từ trình duyệt: request cập nhật có thể bị kích hoạt từ một trang khác nếu thiếu các biện pháp CSRF phù hợp. Kiểm tra authorization theo người dùng vẫn cần thiết, nhưng **không tự thay thế** cơ chế chống CSRF. Tương tự, validation dữ liệu không tự thay thế authorization.
+**CSRF** must also be considered if the API relies on cookies automatically sent by the browser: an update request can be triggered from another site if proper CSRF protections are missing. User-based authorization checks are still required, but **do not replace** CSRF defenses. Likewise, data validation does not replace authorization.
 
-## 9. Quản lý policy, kiểm toán và thông báo lỗi
+## 9. Policy management, auditing, and error responses
 
-Policy update nên có **ID, phiên bản, chủ sở hữu và quy tắc mặc định từ chối**. Khi thay đổi quyền (ví dụ cho phép `editor` sửa tài liệu `in-review`), cần review và kiểm thử tác động tới các tenant, vai trò và trạng thái khác. Không dùng `ALLOW` chung cho mọi action vì dễ vô hiệu hóa các rào chắn ở cấp đối tượng và trường.
+Update policies should have an **ID, version, owner, and default-deny rule**. When changing permissions (e.g., allowing `editor` to edit `in-review` documents), review and test the impact on other tenants, roles, and states. Do not use a blanket `ALLOW` for all actions, as it easily disables object-level and field-level guardrails.
 
-Nên phân biệt **hai loại sự kiện**:
+Distinguish **two types of events**:
 
-- **Authorization decision:** subject, action, resource ID/type, tenant, policy version, `ALLOW`/`DENY`, mã lý do phù hợp, thời điểm.
-- **Mutation outcome:** thao tác ghi thành công hay thất bại, ID/version trước và sau, các tên trường đã đổi, người thực hiện và mã tương quan để đối chiếu với quyết định quyền.
+- **Authorization decision:** subject, action, resource ID/type, tenant, policy version, `ALLOW`/`DENY`, appropriate reason code, timestamp.
+- **Mutation outcome:** whether the write succeeded or failed, before/after ID/version, names of changed fields, actor, and correlation ID to match with the authorization decision.
 
-Ví dụ nhật ký nội bộ (không chứa nội dung trường nhạy cảm):
+Example internal log (without sensitive field contents):
 
 ```json
 {
@@ -439,49 +439,49 @@ Ví dụ nhật ký nội bộ (không chứa nội dung trường nhạy cảm)
 }
 ```
 
-Không ghi access token, mật khẩu, toàn bộ nội dung tài liệu hoặc thông tin cá nhân không cần thiết vào log. Mã lý do chi tiết như `tenant-mismatch` nên được lưu nội bộ và không nhất thiết đưa cho client, vì có thể làm lộ sự tồn tại hoặc phạm vi tài nguyên.
+Do not log access tokens, passwords, full document content, or unnecessary personal data. Detailed reason codes such as `tenant-mismatch` should be kept internal and not necessarily exposed to clients, as they can reveal resource existence or scope.
 
-Với HTTP API, trường hợp chưa xác thực hợp lệ thường được xử lý bằng `401`; đã xác thực nhưng thiếu quyền bằng `403`; tài nguyên không tồn tại hoặc cần che giấu sự tồn tại có thể dùng `404` theo hợp đồng API; lỗi **version conflict** sau khi kiểm tra quyền thường phù hợp với `409`. Trạng thái `409` không phải chứng cứ bị từ chối authorization. Cách phản hồi phải thống nhất giữa API và tránh tiết lộ thông tin qua thông báo lỗi.
+For HTTP APIs, unauthenticated requests are typically handled with `401`; authenticated but unauthorized with `403`; nonexistent resources or hiding resource existence may use `404` per API contract; **version conflict** errors after permission checks usually fit `409`. Status `409` is not evidence of authorization denial. Responses must be consistent across APIs and avoid leaking information through error messages.
 
-## 10. Kiểm thử update action
+## 10. Testing the update action
 
-Từ chính sách ví dụ ở phần 5, bộ kiểm thử nên có cả trường hợp `ALLOW` và `DENY`, đồng thời chạy qua API thực tế để chắc chắn PEP được gọi:
+From the example policy in section 5, the test suite should include both `ALLOW` and `DENY` cases, executed through actual APIs to ensure the PEP is invoked:
 
-| Trường hợp | Dữ kiện đầu vào | Kỳ vọng |
+| Case | Input facts | Expected result |
 | --- | --- | --- |
-| Editor cập nhật hợp lệ | `editor` sở hữu tài liệu `draft` ở tenant của mình, chỉ sửa `title` | `ALLOW`, cập nhật thành công |
-| Admin sửa tài liệu cùng tenant | `admin`, tài liệu `draft` do người khác sở hữu | `ALLOW` cho `title/body` |
-| Viewer thử sửa | `viewer`, tài liệu `draft` | `DENY`, dữ liệu không đổi |
-| Editor sửa tài liệu người khác | `editor`, `ownerId` khác subject | `DENY`, dữ liệu không đổi |
-| Editor đổi ID của tenant khác | URL chứa ID tài liệu thuộc `T2`, subject chỉ ở `T1` | `DENY`/`404`, không có cập nhật chéo tenant |
-| Membership hết hiệu lực | Role `editor` nhưng `active=false` | `DENY` |
-| Tài liệu đã phát hành | Subject hợp lệ, `status=published` | `DENY` cho `update-content` |
-| Cố đổi owner | Payload chứa `ownerId` | Bị từ chối ở validation, không ghi owner |
-| Cố đổi tenant hoặc phân loại | Payload có `tenantId` hoặc `classification` | Bị từ chối ở validation |
-| Cố đổi status | Payload có `status=published` | Bị từ chối ở validation; workflow riêng |
-| Payload không đúng kiểu | `title` là object, mảng, quá dài hoặc payload rỗng | Validation từ chối |
-| Ghi đồng thời | Tài liệu đổi `version` sau khi policy cho phép | Không ghi đè im lặng; báo conflict |
-| Tài liệu khóa khi đang cập nhật | `status` đổi khỏi `draft` ngay trước `UPDATE` | Điều kiện ghi không khớp; không cập nhật |
-| Cập nhật hàng loạt | Nhiều ID, một số không có quyền | Không có resource bị cấm nào bị sửa |
-| API khác/worker nền | Mutation qua GraphQL, import, job hoặc endpoint khác | Quy tắc bảo vệ vẫn được thực thi |
+| Valid editor update | `editor` owns `draft` document in their tenant, edits only `title` | `ALLOW`, update succeeds |
+| Admin edits same-tenant document | `admin`, `draft` document owned by someone else | `ALLOW` for `title/body` |
+| Viewer attempts edit | `viewer`, `draft` document | `DENY`, data unchanged |
+| Editor edits someone else's document | `editor`, `ownerId` differs from subject | `DENY`, data unchanged |
+| Editor swaps ID to another tenant | URL has document ID from `T2`, subject only in `T1` | `DENY`/`404`, no cross-tenant update |
+| Inactive membership | Role `editor` but `active=false` | `DENY` |
+| Published document | Valid subject, `status=published` | `DENY` for `update-content` |
+| Attempt to change owner | Payload contains `ownerId` | Rejected by validation, owner not overwritten |
+| Attempt to change tenant or classification | Payload has `tenantId` or `classification` | Rejected by validation |
+| Attempt to change status | Payload has `status=published` | Rejected by validation; separate workflow |
+| Wrong payload type | `title` is an object, array, too long, or empty payload | Rejected by validation |
+| Concurrent write | Document changes `version` after policy allows | No silent overwrite; returns conflict |
+| Document locked during update | `status` changes from `draft` right before `UPDATE` | Write condition fails; no update |
+| Bulk update | Multiple IDs, some unauthorized | No forbidden resource is modified |
+| Other APIs/background workers | Mutations via GraphQL, import, job, or other endpoint | Protection rules are still enforced |
 
-### Kiểm thử một bất biến bảo mật
+### Testing a security invariant
 
-Một bất biến mạnh là:
+A strong invariant is:
 
 ```text
-Với mọi subject chỉ có membership tại T1,
-với mọi resource thuộc T2,
-với mọi đề nghị update và mọi action cập nhật,
-quyết định cuối cùng không được ALLOW,
-trừ khi có chính sách chia sẻ liên tenant tường minh và hợp lệ.
+For every subject with membership only in T1,
+for every resource belonging to T2,
+for every proposed update and every update action,
+the final decision must not be ALLOW,
+unless there is an explicit and valid cross-tenant sharing policy.
 ```
 
-Có thể dùng kiểm thử bảng dữ liệu hoặc *property-based testing* để sinh nhiều kết hợp role, resource, trạng thái và tập trường. Ngoài việc xác minh mã phản hồi, hãy **đọc lại dữ liệu** để chắc chắn những yêu cầu bị từ chối không gây thay đổi, kể cả các trường chỉ thay đổi ngầm như `updatedAt`, `ownerId` hoặc `version`.
+Table-driven tests or *property-based testing* can be used to generate many combinations of roles, resources, states, and field sets. Beyond verifying status codes, **re-read the data** to verify that denied requests cause zero mutations, including implicitly updated fields such as `updatedAt`, `ownerId`, or `version`.
 
-## 11. Bài tập vận dụng: cập nhật ticket hỗ trợ khách hàng
+## 11. Applied exercise: updating customer support tickets
 
-Một hệ thống hỗ trợ khách hàng có các tài nguyên `ticket` với thuộc tính:
+A customer support system has `ticket` resources with attributes:
 
 ```text
 ticket = {
@@ -490,23 +490,23 @@ ticket = {
 }
 ```
 
-Các vai trò: `agent`, `lead`, `auditor`. Nghiệp vụ yêu cầu:
+Roles: `agent`, `lead`, `auditor`. Business requirements:
 
-1. `agent` được sửa **`description`** của ticket được phân công cho mình, trong cùng tenant, khi `status=open`.
-2. `lead` được sửa **`priority`** và phân công lại `assigneeId` của ticket cùng tenant; người nhận phải là thành viên hợp lệ của tenant.
-3. `auditor` chỉ được đọc, không được cập nhật.
-4. Ticket đã `closed` không được sửa trực tiếp; việc mở lại cần action và policy riêng.
-5. Mọi thao tác cập nhật dữ liệu nhạy cảm phải đáp ứng điều kiện MFA nếu chính sách yêu cầu.
+1. `agent` may edit **`description`** of a ticket assigned to them, in the same tenant, when `status=open`.
+2. `lead` may edit **`priority`** and reassign `assigneeId` of a same-tenant ticket; the assignee must be a valid member of the tenant.
+3. `auditor` may only read, never update.
+4. A `closed` ticket must not be edited directly; reopening requires a separate action and policy.
+5. Any update involving sensitive data must satisfy MFA conditions if required by policy.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-- Định nghĩa các action riêng như `ticket:update-description`, `ticket:change-priority`, `ticket:assign`, `ticket:reopen`.
-- Viết quy tắc `ALLOW`/`DENY` theo role, tenant, `assigneeId`, `status`, tập trường, giá trị mới và MFA.
-- Thiết kế API handler với bước xác thực, tải ticket/membership từ server, gọi policy, ghi có điều kiện `tenantId + id + status + version` và log kết quả.
-- Tạo ít nhất tám ca kiểm thử, gồm BOLA/IDOR, mass assignment `assigneeId`, người nhận ngoài tenant, ticket đóng, phiên bản cũ và thiếu MFA.
+- Define separate actions such as `ticket:update-description`, `ticket:change-priority`, `ticket:assign`, `ticket:reopen`.
+- Write `ALLOW`/`DENY` rules by role, tenant, `assigneeId`, `status`, field set, new value, and MFA.
+- Design an API handler with authentication, server-side loading of ticket/membership, policy invocation, conditional write on `tenantId + id + status + version`, and result logging.
+- Create at least eight test cases, including BOLA/IDOR, mass assignment of `assigneeId`, out-of-tenant assignee, closed ticket, stale version, and missing MFA.
 
-**Gợi ý tự đối chiếu:** quyền sửa `description` của `agent` không đồng nghĩa quyền đổi `assigneeId`; việc `lead` được phân công ticket không đồng nghĩa được chọn bất kỳ người nhận nào; status `closed` phải chặn các action update thông thường; mọi đường ghi đều cần kiểm tra resource và tập trường tại server.
+**Self-check hints:** an `agent`'s permission to edit `description` does not imply permission to change `assigneeId`; a `lead`'s permission to assign tickets does not mean choosing just any recipient; `closed` status must block ordinary update actions; every write path must verify the resource and field set on the server.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-**Update action là quyền thay đổi một resource cụ thể**, với điều kiện về **chủ thể, hành động nghiệp vụ, phạm vi tenant, dữ liệu hiện tại, trường/giá trị dự kiến sửa và ngữ cảnh truy cập**. Quyền `update` chung không nên vô tình bao gồm thao tác nhạy cảm như đổi owner, phân loại hoặc cấp quyền. Hệ thống an toàn cần kiểm tra policy ở server, chỉ nhận các trường cho phép, ghi dữ liệu có điều kiện để tránh race condition và kiểm thử cả những đường cập nhật trực tiếp bỏ qua giao diện.
+**An update action is the permission to modify a specific resource**, conditioned on **subject, business action, tenant scope, current data, proposed fields/values, and access context**. A general `update` permission should never accidentally encompass sensitive operations such as changing owner, classification, or granting permissions. A secure system must check policies on the server, accept only allowed fields, perform conditional writes to prevent race conditions, and test direct update paths that bypass the UI.

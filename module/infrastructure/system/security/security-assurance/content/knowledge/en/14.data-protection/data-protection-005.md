@@ -1,196 +1,196 @@
-# Data minimization – Tối thiểu hóa dữ liệu trong thiết kế và security assurance
+# Data Minimization – Minimizing Data in Design and Security Assurance
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **data minimization (tối thiểu hóa dữ liệu)** và phân biệt với purpose limitation, retention, masking, pseudonymization, anonymization, access control và mã hóa.
-- Xác định **mục đích xử lý rõ ràng** rồi chứng minh vì sao mỗi trường dữ liệu, tập bản ghi, độ chi tiết, khoảng thời gian và điểm sao chép là cần thiết.
-- Nhận diện dữ liệu bị thu thập hoặc lan truyền quá mức trong form, API, database, message queue, log/trace, analytics, export, backup và tích hợp bên thứ ba.
-- Thiết kế **security controls có thể kiểm tra** cho Java/Spring Boot, phân tách DTO, giới hạn truy vấn, dữ liệu trong log và thông điệp bất đồng bộ.
-- Đánh giá rủi ro khi tối thiểu hóa không đúng: lộ bí mật, vượt ranh giới tenant, tăng blast radius, sử dụng sai mục đích hoặc xóa nhầm thông tin còn cần thiết.
-- Xây dựng **chuỗi bằng chứng** từ mục tiêu bảo mật và risk scenario đến requirements, control implementation, test, runtime evidence, finding và remediation/retest.
-- Duy trì data minimization trong thay đổi schema, triển khai tính năng mới, dữ liệu phục vụ vận hành, kiểm toán và vòng đời phát triển liên tục.
+- Explain **data minimization** and distinguish it from purpose limitation, retention, masking, pseudonymization, anonymization, access control, and encryption.
+- Define **explicit processing purposes** and justify why each data field, record set, granularity, timeframe, and replication point is necessary.
+- Identify over-collected or over-propagated data across forms, APIs, databases, message queues, logs/traces, analytics, exports, backups, and third-party integrations.
+- Design **verifiable security controls** for Java/Spring Boot, DTO separation, query scoping, log contents, and asynchronous messages.
+- Assess risks of improper minimization: secret leakage, cross-tenant boundary breaches, expanded blast radius, purpose misuse, or accidental deletion of still-needed information.
+- Build an **evidence chain** from security objectives and risk scenarios to requirements, control implementation, tests, runtime evidence, findings, and remediation/retests.
+- Sustain data minimization through schema changes, new feature rollouts, operational data usage, audits, and the continuous development lifecycle.
 
-## 1. Data minimization là gì?
+## 1. What Is Data Minimization?
 
-**Data minimization** là nguyên tắc và thực hành **giới hạn dữ liệu được thu thập, tạo ra, sử dụng, truy cập, chia sẻ và giữ lại ở mức phù hợp, liên quan và cần thiết cho mục đích xử lý đã xác định**. Tối thiểu hóa không đồng nghĩa luôn chọn ít trường nhất bằng mọi giá; điều quan trọng là **có thể giải thích và kiểm chứng nhu cầu sử dụng dữ liệu**.
+**Data minimization** is the principle and practice of **limiting data collected, generated, used, accessed, shared, and retained to what is adequate, relevant, and necessary for a defined processing purpose**. Minimization does not mean blindly picking the fewest fields at all costs; what matters is being able to **justify and verify the need for using the data**.
 
-Ví dụ: một khách hàng yêu cầu tra cứu trạng thái giao hàng. API hỗ trợ chỉ cần xác định **đơn hàng được quyền truy cập** và trả về trạng thái, thời điểm cập nhật. Nếu API lấy cả số thẻ thanh toán, địa chỉ thanh toán đầy đủ, lịch sử truy cập và số điện thoại rồi gửi sang ứng dụng hỗ trợ, đó có thể là **dữ liệu thừa** cho chức năng tra cứu trạng thái.
+Example: A customer checks delivery status. The support API only needs to identify the **authorized order** and return status and update timestamp. If the API pulls payment card numbers, full billing addresses, access history, and phone numbers and forwards them to the support app, that may represent **excess data** for status lookup.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, câu hỏi không dừng ở “chúng tôi tuân thủ minimization”. Phải đánh giá **có bằng chứng** hệ thống đáp ứng mục tiêu bảo mật bằng cách nối:
-**risk assessment → data requirements → security controls → tests → audit/evidence → findings → remediation và retest**. Một tài liệu kiến trúc ghi “chỉ sử dụng dữ liệu cần thiết” không chứng minh response production, queue message hoặc log thật đang làm đúng.
+In the **SECURITY_SECURITY_ASSURANCE** module, the inquiry does not stop at "we follow minimization." We must evaluate **with evidence** that the system satisfies security objectives by linking:
+**risk assessment -> data requirements -> security controls -> tests -> audit/evidence -> findings -> remediation and retest**. An architecture doc stating "only necessary data is used" does not prove live production responses, queue messages, or logs comply.
 
-### Tối thiểu hóa trên nhiều chiều
+### Minimizing Across Multiple Dimensions
 
-| Chiều cần giảm | Câu hỏi đúng | Ví dụ |
+| Dimension to Reduce | Right Question | Example |
 | --- | --- | --- |
-| **Thuộc tính/trường** | Có cần từng trường dữ liệu này không? | API chỉ trả `orderId` và `status`, không trả số điện thoại |
-| **Số lượng bản ghi** | Có cần tất cả khách hàng hay chỉ tập liên quan? | Truy vấn một đơn được ủy quyền, không xuất toàn bảng |
-| **Độ chi tiết** | Có thể dùng giá trị tổng hợp/phân nhóm thay dữ liệu gốc không? | Thống kê theo ngày thay từng giao dịch cá nhân |
-| **Độ chính xác** | Có cần ngày giờ/địa chỉ tới mức chi tiết nào? | Tháng sinh thay ngày sinh đầy đủ nếu mục tiêu chỉ cần nhóm tuổi |
-| **Tần suất** | Mỗi request phải gửi lại dữ liệu hay chỉ khi cần? | Không đính kèm profile vào mọi event trạng thái |
-| **Khoảng thời gian** | Dữ liệu cần tồn tại bao lâu tại mỗi nơi? | Xóa file export tạm theo lịch riêng |
-| **Số bản sao/điểm nhận** | Hệ thống nào thực sự cần một bản sao? | Không chép toàn bộ hồ sơ vào queue/log |
-| **Số chủ thể được tiếp cận** | Những dịch vụ/nhân sự nào phải thấy dữ liệu? | Chỉ service có nhiệm vụ được đọc trường nhạy cảm |
-| **Dữ liệu phái sinh** | Derived data có thể tái liên kết hoặc tái nhận dạng không? | Embeddings, hash, feature vector cũng cần phân loại |
-| **Khả năng liên kết** | Có cần một ID toàn cục trên mọi hệ thống không? | Dùng ID cục bộ/phạm vi mục đích khi thích hợp |
+| **Attributes/fields** | Is every single one of these fields needed? | API returns `orderId` and `status` only, omitting phone number |
+| **Record count** | Are all customers needed or just the relevant subset? | Query one authorized order instead of exporting the whole table |
+| **Granularity** | Can aggregated/bucketed values replace raw data? | Daily statistics instead of individual transactions |
+| **Precision** | How precise do timestamps/addresses need to be? | Birth month instead of full date of birth if only age bracket is needed |
+| **Frequency** | Must every request resend data or only when needed? | Do not attach full profile to every status event |
+| **Duration** | How long must data exist at each location? | Delete temporary export files on a dedicated schedule |
+| **Copy/recipient count** | Which systems genuinely require a copy? | Avoid copying entire profiles into queues/logs |
+| **Accessible subjects** | Which services/personnel must view the data? | Only services with that duty read sensitive fields |
+| **Derived data** | Can derived data be re-linked or re-identified? | Embeddings, hashes, feature vectors also require classification |
+| **Linkability** | Is a global ID needed across every system? | Use local/purpose-scoped IDs where appropriate |
 
-Vì dữ liệu đi qua nhiều ranh giới, **minimization không chỉ là thiết kế giao diện form**. Một ứng dụng không yêu cầu số điện thoại ở form mới nhưng lại ghi nguyên payload cũ vào log cũng chưa đạt mục tiêu.
+Because data crosses multiple boundaries, **minimization is not just form UI design**. An app that omits phone numbers from a new form yet writes entire legacy payloads to logs still fails the objective.
 
-## 2. Phân biệt với những biện pháp bảo vệ dữ liệu khác
+## 2. Distinguishing Minimization from Other Data Protection Measures
 
-| Khái niệm | Mục tiêu chính | Quan hệ với minimization |
+| Concept | Primary Goal | Relationship to Minimization |
 | --- | --- | --- |
-| **Purpose limitation** | Sử dụng dữ liệu cho mục đích đã xác định, hợp lệ trong bối cảnh áp dụng | Mục đích là cơ sở để quyết định dữ liệu nào thực sự cần |
-| **Data minimization** | Giảm loại, lượng, mức chi tiết, đường lan truyền và phạm vi xử lý | Phải áp dụng trong toàn vòng đời |
-| **Retention limitation** | Không giữ dữ liệu lâu hơn điều kiện/mục đích/nghĩa vụ được phê duyệt | Một phần liên quan tới chiều **thời gian**, không thay giảm dữ liệu khi thu |
-| **Encryption** | Bảo vệ tính bí mật của dữ liệu khi lưu hoặc truyền | Dữ liệu được mã hóa vẫn có thể là dữ liệu thu thập thừa |
-| **Access control** | Giới hạn ai có thể sử dụng dữ liệu và hành động nào | Không hợp thức hóa việc thu thập/lan truyền không cần thiết |
-| **Masking/redaction** | Che/bỏ giá trị nhạy cảm tại một đầu ra hoặc bản sao | Cần kiểm tra nguồn gốc và nơi khác còn dữ liệu nguyên |
-| **Pseudonymization** | Thay định danh trực tiếp nhưng còn khả năng liên kết lại | Dữ liệu có thể vẫn nhạy cảm và thuộc nghĩa vụ bảo vệ |
-| **Anonymization** | Làm dữ liệu không còn nhận dạng được theo tiêu chí/khả năng thực tế | Cần đánh giá rủi ro tái nhận dạng; không mặc định chỉ đổi tên là ẩn danh |
-| **Aggregation** | Tổng hợp nhiều bản ghi thành số liệu | Có thể giảm chi tiết, nhưng nhóm quá nhỏ hoặc kết hợp dữ liệu khác vẫn gây lộ |
-| **Data loss prevention** | Phát hiện/ngăn dữ liệu rời phạm vi không cho phép | Hỗ trợ phát hiện nhưng không thay quyết định có nên thu dữ liệu ngay từ đầu |
-| **Deletion/purge** | Xóa khi không còn lý do giữ và đúng điều kiện | Bước kết thúc; không bù được thiệt hại do đã chia sẻ dữ liệu thừa |
+| **Purpose limitation** | Use data only for defined, valid purposes within applicable context | Purpose provides the basis to decide which data is genuinely needed |
+| **Data minimization** | Reduce types, volume, detail, propagation paths, and processing scope | Must be applied across the entire lifecycle |
+| **Retention limitation** | Do not keep data longer than approved conditions/purposes/obligations | Addresses the **time** dimension; does not replace reducing collection |
+| **Encryption** | Protect data confidentiality at rest or in transit | Encrypted data can still be over-collected data |
+| **Access control** | Restrict who can use data and which actions they may take | Does not legitimize unnecessary collection/propagation |
+| **Masking/redaction** | Hide/strip sensitive values at an output or copy | Must check origins and whether raw data persists elsewhere |
+| **Pseudonymization** | Replace direct identifiers while retaining re-linking capability | Data may remain sensitive and subject to protection obligations |
+| **Anonymization** | Render data unidentifiable per practical criteria/capabilities | Requires re-identification risk assessment; renaming fields is not anonymization |
+| **Aggregation** | Summarize multiple records into statistics | Can reduce detail, yet small groups or joined data still cause exposure |
+| **Data loss prevention** | Detect/prevent data leaving unauthorized boundaries | Aids detection; does not replace deciding whether to collect upfront |
+| **Deletion/purge** | Delete when no retention reason remains and conditions are met | Final step; cannot undo harm from having shared excess data |
 
-**Mã hóa toàn bộ payload không làm payload trở thành tối thiểu.** Nếu một microservice chỉ cần trạng thái đơn hàng mà nhận cả hồ sơ khách hàng, TLS chỉ bảo vệ đường truyền; dữ liệu vẫn bị lan truyền đến một bên nhận không cần thiết.
+**Encrypting the entire payload does not make the payload minimal.** If a microservice only needs order status yet receives full customer profiles, TLS only protects transit; data still spreads to an unnecessary recipient.
 
-**Tối thiểu hóa cũng không thay xác thực/phân quyền.** Một API chỉ trả hai trường vẫn có thể gây lộ thông tin nếu người dùng tenant A đọc được đơn hàng tenant B.
+**Minimization also does not replace authentication/authorization.** An API returning just two fields can still leak information if a tenant A user reads a tenant B order.
 
-### Nguyên tắc “cần thiết” có điều kiện
+### Conditional "Necessity" Principle
 
-Có những dữ liệu ít được dùng nhưng có lý do phải giữ, như bằng chứng giao dịch theo nghĩa vụ áp dụng, thông tin đối soát hoặc log bảo mật phục vụ điều tra. Không nên xóa hoặc cắt trường theo cảm tính nếu sẽ phá hỏng tính toàn vẹn chứng cứ hoặc khả năng khôi phục. Việc quyết định phải xét **nghĩa vụ, mục đích, rủi ro và quyền của người có thẩm quyền**.
+Some rarely used data has valid reasons to be kept, such as transaction evidence under applicable obligations, reconciliation data, or security logs for investigation. Never delete or strip fields on a whim if doing so breaks evidence integrity or recoverability. Decisions must weigh **obligations, purpose, risk, and authorized decision-makers**.
 
-Bài học không quy định một thời hạn hoặc căn cứ pháp lý chung cho mọi hệ thống. Khi áp dụng quy định quyền riêng tư hoặc nghĩa vụ ngành, cần đối chiếu văn bản, phạm vi và tư vấn của người phụ trách Legal/Privacy/Compliance thích hợp.
+This lesson does not prescribe a universal retention period or legal basis across all systems. When applying privacy regulations or sector obligations, consult applicable texts, scopes, and appropriate Legal/Privacy/Compliance specialists.
 
-## 3. Bắt đầu bằng mục đích, không bắt đầu bằng schema
+## 3. Start with Purpose, Not with the Schema
 
-Một bảng `customers` có 35 cột không có nghĩa mọi service xử lý khách hàng đều cần 35 cột. Quy trình đúng nên đi từ **business use case và mục đích** tới tập dữ liệu tối thiểu.
+A 35-column `customers` table does not mean every service handling customers needs 35 columns. The right flow starts from **business use case and purpose** to arrive at the minimal dataset.
 
-### Các câu hỏi phải trả lời cho từng trường
+### Questions to Answer for Each Field
 
-1. **Mục đích rõ ràng là gì?** Ví dụ hiển thị trạng thái vận chuyển, không phải “phục vụ phân tích tương lai”.
-2. **Tác vụ nào dùng trường này?** Cần ở bước xử lý nào? Có dùng thật trong code không?
-3. **Không có trường này, tác vụ có còn hoàn thành đúng không?** Có đường thay thế ít dữ liệu hơn không?
-4. **Có thể dùng dữ liệu ít chi tiết hơn?** Nhóm tuổi, tổng giá trị hoặc cờ đúng/sai thay giá trị gốc?
-5. **Ai cần xem và trong bao lâu?** Backend có quyền không đồng nghĩa UI, log, nhà cung cấp đều cần.
-6. **Dữ liệu đến từ đâu và được cập nhật thế nào?** Có thể lấy từ nguồn đáng tin khi thật sự cần, thay vì lưu thêm bản sao?
-7. **Rủi ro nếu bị lộ hoặc sai?** Tài sản, tenant, hành vi gian lận, độ nhạy cảm, khả năng kết hợp.
-8. **Có ràng buộc phải lưu hoặc kiểm tra không?** Chỉ giữ đúng trường/hồ sơ cần cho nghĩa vụ đó.
-9. **Ai xác nhận nhu cầu?** Data Owner, Product Owner, Security, Legal/Privacy tùy phạm vi.
-10. **Bằng chứng nào chứng minh quy tắc đang đúng?** Contract, query, test, schema, runtime sampling đã làm sạch.
+1. **What is the explicit purpose?** E.g., displaying shipping status—not "for future analytics."
+2. **Which task uses this field?** Where in processing is it needed? Is it actually used in code?
+3. **Without this field, can the task still complete properly?** Is there a lower-data alternative?
+4. **Can less detailed data be used?** Age bracket, total value, or boolean flag instead of raw values?
+5. **Who needs to view it and for how long?** Backend permission does not mean UI, logs, and vendors all need it.
+6. **Where does it come from and how is it updated?** Can it be fetched from a trusted source when truly needed rather than storing an extra copy?
+7. **Risk if leaked or corrupted?** Assets, tenants, fraud vectors, sensitivity, combinability.
+8. **Are there retention or audit obligations?** Keep only the exact fields/records required for that obligation.
+9. **Who confirms the need?** Data Owner, Product Owner, Security, Legal/Privacy depending on scope.
+10. **What evidence proves the rule works?** Contracts, queries, tests, schemas, sanitized runtime sampling.
 
-### Purpose–Data Matrix
+### Purpose-Data Matrix
 
-Giả sử chức năng chăm sóc khách hàng có ba use case:
+Suppose customer support has three use cases:
 
-| Trường dữ liệu | Kiểm tra trạng thái đơn | Xác minh khi thay địa chỉ giao | Điều tra gian lận được phê duyệt |
+| Data Field | Check Order Status | Verify Delivery Address Change | Approved Fraud Investigation |
 | --- | --- | --- | --- |
-| `orderId` | Cần | Cần | Có thể cần |
-| `orderStatus` | Cần | Có thể cần | Tùy kịch bản |
-| `deliveryAddress` | Không cần để chỉ hiển thị trạng thái | Cần theo quy trình bảo vệ phù hợp | Chỉ nếu nằm trong phạm vi điều tra |
-| `customerPhone` | Không cần mặc định | Có thể cần cho kênh giao nhận cụ thể | Chỉ theo phạm vi được phê duyệt |
-| `paymentCardNumber` | Không cần | Không cần | Không mặc định; cần giải pháp/nguồn dữ liệu có căn cứ đặc biệt |
-| `createdAt` | Có thể cần bản rút gọn | Tùy workflow | Theo câu hỏi điều tra |
-| `internalFraudScore` | Không cần gửi ra UI | Không mặc định | Chỉ người/hệ thống được cấp quyền và mục đích phù hợp |
+| `orderId` | Needed | Needed | May be needed |
+| `orderStatus` | Needed | May be needed | Scenario-dependent |
+| `deliveryAddress` | Not needed just to show status | Needed via proper protection workflow | Only if within investigation scope |
+| `customerPhone` | Not needed by default | May be needed for specific delivery channel | Only within approved scope |
+| `paymentCardNumber` | Not needed | Not needed | Not by default; requires special justified solution/source |
+| `createdAt` | Truncated version may suffice | Workflow-dependent | Per investigative question |
+| `internalFraudScore` | Not needed on UI | Not by default | Only authorized personnel/systems and valid purpose |
 
-**“Cần” không tự cho phép chia sẻ**: mỗi trường vẫn phải được kiểm tra theo quyền của người gọi, mục đích cụ thể và chính sách dữ liệu. Mục đích mới hoặc dữ liệu mới cần review, không tự dựa vào chấp thuận cũ.
+**"Needed" does not automatically permit sharing:** every field must still pass caller permission checks, specific purpose, and data policies. New purposes or new data require review rather than relying on prior approvals.
 
-### Kết quả mong muốn
+### Expected Output
 
-Mỗi field cần có **decision record**: giữ, bỏ, giảm chi tiết, chuyển tính toán vào nơi khác, chỉ truy cập khi được ủy quyền, hoặc đánh giá thêm. Ghi rationale và người có trách nhiệm, tránh quyết định dựa hoàn toàn vào cảm giác “trường này có lẽ hữu ích”.
+Each field needs a **decision record**: keep, drop, reduce precision, compute elsewhere, restrict to authorized access only, or evaluate further. Record rationale and accountable parties, avoiding decisions driven solely by "this field might come in handy."
 
-## 4. Data inventory và data flow: tìm dữ liệu bị nhân bản
+## 4. Data Inventory and Data Flow: Finding Replicated Data
 
-Muốn tối thiểu hóa, trước tiên phải biết dữ liệu tồn tại ở đâu và **đi qua những nơi nào**. Chỉ nhìn database chính thường bỏ sót log, tracing, cache, event bus, data lake, backup, file export và tích hợp.
+To minimize, you must first know where data resides and **where it travels**. Looking only at the primary database commonly misses logs, tracing, caches, event buses, data lakes, backups, file exports, and integrations.
 
-### DFD cho use case “xem trạng thái đơn hàng”
+### DFD for "View Order Status" Use Case
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng tenant A/B"] --> GW["API Gateway"]
+    U["Tenant A/B User"] --> GW["API Gateway"]
     GW --> API["Spring Boot orders-api"]
     API --> DB[("Orders Database")]
-    API --> CACHE[("Cache trạng thái")]
-    API --> LOG["Log / Trace / Metrics"]
+    API --> CACHE[("Status Cache")]
+    API --> LOG["Logs / Traces / Metrics"]
     API --> EVENT["Event Bus"]
     EVENT --> ANALYTICS["Analytics / Warehouse"]
-    API --> VENDOR["Đối tác giao nhận"]
+    API --> VENDOR["Shipping Partner"]
     DB --> BACKUP[("Backup / Replica")]
     API --> U
 ~~~
 
-**Đánh dấu ranh giới tin cậy**: client–API, tenant A–tenant B, ứng dụng–database, ứng dụng–đối tác, production–analytics, production–log collector, dữ liệu sống–backup/DR. Với mỗi mũi tên, hỏi:
+**Mark trust boundaries:** client-API, tenant A-tenant B, app-database, app-partner, production-analytics, production-log collector, live data-backup/DR. For each arrow, ask:
 
-- Payload **thực tế** là gì? Chỉ `orderId/status` hay toàn bộ `Customer`?
-- Bên nhận làm **hành động gì** với trường đó? Có căn cứ cho mọi field không?
-- Có cache/retry/dead-letter queue/replay/backup chứa bản gốc không?
-- Bản sao có vòng đời, owner và quyền khác nguồn chính không?
-- Có dùng dữ liệu thật ở non-prod hoặc công cụ quan sát bên thứ ba không?
-- Có đủ bằng chứng về luồng ở **phiên bản production hiện chạy** hay chỉ tài liệu thiết kế?
+- What is the **actual** payload? Just `orderId/status` or the entire `Customer`?
+- What **action** does the recipient take with that field? Is every field justified?
+- Do caches/retries/dead-letter queues/replays/backups retain raw originals?
+- Do copies have different lifecycles, owners, and permissions than the primary source?
+- Is real data used in non-prod or third-party observability tools?
+- Is there sufficient evidence about flows in the **currently running production version** rather than only design docs?
 
-### Inventory cấp luồng
+### Flow-Level Inventory
 
-| Flow ID | Nguồn → đích | Mục đích | Dữ liệu cần thiết | Dữ liệu thừa cần kiểm tra |
+| Flow ID | Source -> Destination | Purpose | Needed Data | Excess Data to Inspect |
 | --- | --- | --- | --- | --- |
-| FLOW-01 | Browser → orders-api | Xem trạng thái | ID đơn từ route; identity từ session hợp lệ | Số điện thoại/địa chỉ do client gửi không cần |
-| FLOW-02 | orders-api → database | Tra cứu đơn được phép | ID, tenant/owner và trạng thái | `SELECT *` kéo cả payment, address, notes |
-| FLOW-03 | orders-api → browser | Trả trạng thái | ID, status, timestamp cần thiết | Trả nguyên Entity/Customer profile |
-| FLOW-04 | orders-api → logs | Truy vết vận hành | Correlation ID, action, outcome, tối thiểu metadata | JSON body, Authorization header, PII |
-| FLOW-05 | orders-api → analytics | Số liệu hiệu suất | Event/aggregate cần cho chỉ số đã duyệt | Toàn bộ địa chỉ và hồ sơ khách |
-| FLOW-06 | orders-api → vendor | Yêu cầu giao nhận | Chỉ dữ liệu cần hoàn tất vận chuyển | Lịch sử mua, scoring nội bộ, token user |
-| FLOW-07 | production → backup | Khôi phục theo chính sách | Tập dữ liệu trong phạm vi backup đã duyệt | Các dump/test copy không owner và không hạn |
+| FLOW-01 | Browser -> orders-api | View status | Order ID from route; identity from valid session | Unnecessary phone/address sent by client |
+| FLOW-02 | orders-api -> database | Look up authorized order | ID, tenant/owner, and status | `SELECT *` pulling payment, address, notes |
+| FLOW-03 | orders-api -> browser | Return status | ID, status, needed timestamp | Returning full Entity/Customer profile |
+| FLOW-04 | orders-api -> logs | Operational tracing | Correlation ID, action, outcome, minimal metadata | JSON bodies, Authorization headers, PII |
+| FLOW-05 | orders-api -> analytics | Performance metrics | Events/aggregates needed for approved KPIs | Full addresses and customer profiles |
+| FLOW-06 | orders-api -> vendor | Shipping request | Only data required to complete delivery | Purchase history, internal scoring, user tokens |
+| FLOW-07 | production -> backup | Policy-driven recovery | Datasets within approved backup scope | Ownerless, unbounded dumps/test copies |
 
-Đây là bảng **đề xuất mô hình**. Khi đánh giá, cần đối chiếu code, database query, message schema, middleware, storage lifecycle và **payload đã làm sạch** từ luồng thực tế được phép quan sát.
+This is a **model template**. When assessing, reconcile code, database queries, message schemas, middleware, storage lifecycles, and **sanitized payloads** from authorized observable live flows.
 
-## 5. Thiết kế theo “minimum necessary”, không chỉ theo “minimum technically possible”
+## 5. Designing for "Minimum Necessary," Not Just "Minimum Technically Possible"
 
-### 5.1. Chỉ thu thập khi có nhu cầu đã được xác định
+### 5.1. Collect Only When a Defined Need Exists
 
-Không đặt trường bổ sung trong form chỉ vì “có thể cần cho tương lai”. Nếu chức năng tra cứu đơn dùng định danh người dùng đã có từ phiên đăng nhập, không yêu cầu nhập lại email, ngày sinh hoặc số giấy tờ nếu không có mục đích độc lập được phê duyệt.
+Do not add extra form fields simply because "we might need them later." If order lookup uses user identity already available from the login session, do not ask them to re-enter email, date of birth, or ID numbers without an independent approved purpose.
 
-**Progressive collection** có thể giúp: thu dữ liệu ở đúng thời điểm thực hiện tác vụ cần nó, thay vì thu mọi thứ khi đăng ký. Nhưng không dùng “thu sau” để né yêu cầu phải có mục đích/điều kiện áp dụng.
+**Progressive collection** helps: collect data at the exact moment a task requires it rather than collecting everything at sign-up. However, never use "collect later" to evade purpose/eligibility requirements.
 
-### 5.2. Không sao chép dữ liệu chỉ để tránh thiết kế API
+### 5.2. Do Not Copy Data Just to Avoid API Design
 
-Một worker cần biết **job ID, loại công việc, tài nguyên đã được cấp quyền và thông tin xử lý tối thiểu**. Nó thường không cần nhận nguyên customer profile trong queue. Nếu phải tra cứu thêm, cần đánh giá rủi ro phát sinh vì request liên dịch vụ và thiết kế authorization hợp lệ.
+A worker needs **job ID, job type, authorized resource, and minimal processing context**. It typically does not need an entire customer profile inside the queue. If additional lookups are needed, evaluate risks from inter-service calls and design valid authorization.
 
-Không có một cách đúng tuyệt đối giữa **mang dữ liệu trong message** và **tham chiếu dữ liệu bằng ID**. Tham chiếu có thể giảm lượng dữ liệu ở queue nhưng tạo yêu cầu về tính sẵn sàng, consistency và quyền đọc ở downstream. Phải đánh giá mục tiêu nghiệp vụ và rủi ro chứ không tự tuyên bố pattern nào luôn an toàn.
+There is no absolute rule between **carrying data in messages** versus **referencing data by ID**. Referencing reduces queue data volume yet introduces availability, consistency, and downstream read-permission demands. Evaluate business goals and risks rather than declaring one pattern universally safe.
 
-### 5.3. Chỉ hiển thị dữ liệu cần cho vai trò hiện tại
+### 5.3. Expose Only Data Needed for the Current Role
 
-Một API sử dụng cùng Entity cho nhân viên hỗ trợ, khách hàng và admin dễ trả thừa trường. Thiết kế **response DTO riêng theo use case/actor** giúp làm rõ hợp đồng dữ liệu. Tuy nhiên, DTO có ít field vẫn cần kiểm tra **được phép xem bản ghi nào**.
+An API reusing the same Entity for support staff, customers, and admins easily returns excess fields. Designing **separate response DTOs per use case/actor** clarifies data contracts. Still, a DTO with fewer fields must still verify **which records may be viewed**.
 
-### 5.4. Giảm độ chính xác khi phù hợp
+### 5.4. Reduce Precision Where Appropriate
 
-Nếu một biểu đồ chỉ cần số lượng khách theo vùng rộng, có thể dùng vùng thay địa chỉ chính xác. Nếu đo mức hoạt động theo ngày, không cần timestamp tới millisecond cho mọi bản ghi chuyển sang analytics. Nhưng giảm độ chính xác phải được kiểm tra có làm sai nghiệp vụ hoặc gây bias không.
+If a chart only needs customer counts by broad region, use regions rather than exact street addresses. When measuring daily activity, millisecond timestamps are unnecessary for every record shipped to analytics. Yet precision reduction must be tested so it neither breaks business logic nor introduces bias.
 
-### 5.5. Cảnh giác với dữ liệu dễ tái liên kết
+### 5.5. Watch Out for Easily Re-Linkable Data
 
-Thay email bằng một hash lặp lại ở mọi service có thể vẫn cho phép **liên kết hành vi của cùng một người** và có nguy cơ bị suy đoán nếu không có bảo vệ phù hợp. ID giả danh nhưng dùng chung ở logs, analytics và CRM cũng có thể hình thành hồ sơ chi tiết.
+Replacing email with a consistent hash across all services may still allow **correlating one individual's behavior** and risks guessing attacks without proper safeguards. Pseudonymous IDs shared across logs, analytics, and CRM can also assemble detailed profiles.
 
-Một thiết kế minimization cần xét cả **join keys, metadata, thời gian và dữ liệu ngoại lai**, không chỉ các cột dễ nhận biết như `fullName`, `email`.
+Minimization designs must evaluate **join keys, metadata, timestamps, and outlier data**, not only obvious columns like `fullName` and `email`.
 
-## 6. Kiểm soát dữ liệu ở API Java/Spring Boot
+## 6. Controlling Data in Java/Spring Boot APIs
 
-Một anti-pattern phổ biến là cho framework deserialize trực tiếp toàn bộ JSON vào JPA entity, sau đó serialize entity trở lại. Điều đó gây nguy cơ **over-posting/mass assignment**, trả thừa field và làm luồng dữ liệu khó audit.
+A common anti-pattern is letting frameworks deserialize full JSON straight into a JPA entity and then serialize that entity back out. This creates risks of **over-posting/mass assignment**, leaking excess fields, and making data flows hard to audit.
 
-### 6.1. Thiết kế hợp đồng API tối thiểu
+### 6.1. Designing Minimal API Contracts
 
-Use case: khách hàng đã đăng nhập tạo yêu cầu hỗ trợ về đơn hàng. Chỉ cần `orderId`, loại vấn đề và mô tả rút gọn. Identity khách được lấy từ **security context đã được xác thực**, không lấy từ `userId` do client tự khai.
+Use case: An authenticated customer creates a support request regarding an order. Only `orderId`, issue category, and a brief description are needed. Customer identity is read from the **verified security context**, never from a client-supplied `userId`.
 
-Request được duyệt:
+Approved request:
 
 ~~~json
 {
   "orderId": "ORD-132",
   "category": "DELIVERY_DELAY",
-  "message": "Đơn chưa được giao theo lịch"
+  "message": "Order has not been delivered on schedule"
 }
 ~~~
 
-Response được duyệt:
+Approved response:
 
 ~~~json
 {
@@ -199,9 +199,9 @@ Response được duyệt:
 }
 ~~~
 
-Không cần trả nguyên customer entity, địa chỉ giao hàng, token, phương thức thanh toán hoặc ghi payload vào log để hoàn thành tác vụ.
+No need to return the entire customer entity, shipping address, tokens, payment methods, or log the payload to complete the task.
 
-### 6.2. Ví dụ DTO với validation và boundary rõ ràng
+### 6.2. DTO Example with Clear Validation and Boundaries
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -217,7 +217,7 @@ public record NewSupportTicketResponse(
         String status) {}
 ~~~
 
-Controller minh họa:
+Illustrative controller:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -243,8 +243,8 @@ public class SupportTicketController {
             @Valid @RequestBody NewSupportTicketRequest request,
             Authentication authenticatedActor) {
 
-        // Subject lấy từ Authentication đã được Spring Security xác minh;
-        // không dùng trường userId do client đưa trong request.
+        // Subject comes from Spring Security-verified Authentication;
+        // do not use a client-supplied userId field in the request.
         String actorId = authenticatedActor.getName();
         String ticketId = tickets.createForAuthorizedOrder(
                 actorId,
@@ -258,15 +258,15 @@ public class SupportTicketController {
 }
 ~~~
 
-Ví dụ giả định **`SupportTicketService` có phương thức và logic authorization phù hợp**, Spring Validation được cấu hình và endpoint đã được bảo vệ bởi Spring Security. Đoạn code này là **mảnh thiết kế minh họa**, không phải ứng dụng độc lập có thể chạy ngay.
+The example assumes **`SupportTicketService` implements appropriate methods and authorization logic**, Spring Validation is configured, and the endpoint is protected by Spring Security. This code is an **illustrative design snippet**, not a standalone runnable app.
 
-**Điểm mạnh của DTO:** API contract công khai chỉ chứa các trường được lựa chọn. **Giới hạn cần nhớ:** một field `message` dạng tự do vẫn có thể chứa dữ liệu cá nhân hoặc bí mật do người dùng chủ động điền. Cần kiểm soát UI guidance, kích thước, quyền truy cập, xử lý nội dung và thời hạn phù hợp; không khẳng định hệ thống đã tối thiểu tuyệt đối chỉ vì DTO có ba field.
+**Strength of DTOs:** The public API contract contains only chosen fields. **Limitation to remember:** a free-text `message` field may still carry personal data or secrets typed voluntarily by users. Manage UI guidance, size limits, access permissions, content handling, and appropriate retention; never assert absolute minimization merely because the DTO has three fields.
 
-### 6.3. Tránh mass assignment và field ngoài hợp đồng
+### 6.3. Avoiding Mass Assignment and Out-of-Contract Fields
 
-Nếu client gửi thêm `isAdmin`, `customerPhone`, `paymentToken`, chương trình cần có **chính sách xử lý field ngoài hợp đồng** rõ. DTO giới hạn các giá trị service chủ động dùng, nhưng việc request chứa trường lạ được **im lặng bỏ qua hay bị từ chối** còn phụ thuộc cấu hình JSON.
+If a client also sends `isAdmin`, `customerPhone`, or `paymentToken`, the application needs an explicit **policy for handling unexpected fields**. DTOs constrain what services actively bind, yet whether requests with extra properties are **silently ignored or rejected** depends on JSON configuration.
 
-Trong ứng dụng Spring Boot sử dụng Jackson, một lựa chọn để **từ chối thuộc tính không biết** là bật tính năng thích hợp trong phạm vi được kiểm thử:
+In Spring Boot apps using Jackson, one option to **reject unknown properties** is enabling the appropriate feature within a tested scope:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -284,48 +284,48 @@ class JsonContractConfiguration {
 }
 ~~~
 
-Cấu hình ở ví dụ tác động đến các mapper do builder tương ứng tạo ra; nếu ứng dụng có custom mapper, nhiều client hoặc API tương thích cũ, phải **xác minh phạm vi thực** và đánh giá ảnh hưởng. Chính sách có thể thay bằng schema validation phù hợp; điều quan trọng là **field được client đưa không âm thầm trở thành quyền hay dữ liệu lưu thêm**.
+This configuration affects mappers created by the corresponding builder; if an app has custom mappers, diverse clients, or legacy backward-compatible APIs, **verify actual scope** and assess impact. The policy can alternatively use appropriate schema validation; what matters is that **client-supplied fields never silently become privileges or extra persisted data**.
 
-### 6.4. Dùng response DTO, không serialize Entity
+### 6.4. Use Response DTOs; Do Not Serialize Entities
 
-Không trả trực tiếp `Customer` hoặc `OrderEntity` chỉ vì framework có thể chuyển chúng thành JSON. Một Entity có thể chứa:
-- Các trường quản trị như `fraudFlag`, `internalNote`.
-- Quan hệ JPA được lazy/eager load.
-- Địa chỉ, email, số điện thoại, token đã băm hoặc metadata kỹ thuật.
-- Trường mới được thêm trong tương lai mà API contract không dự định công bố.
+Never return `Customer` or `OrderEntity` directly just because the framework can serialize them to JSON. An Entity may contain:
+- Administrative fields like `fraudFlag`, `internalNote`.
+- Lazy/eager loaded JPA relationships.
+- Addresses, emails, phone numbers, hashed tokens, or technical metadata.
+- Future added fields that the API contract never intended to expose.
 
-Response DTO phải có **allowlist trường công khai** theo mục đích và test chống phát tán dữ liệu khi Entity được mở rộng.
+Response DTOs must enforce a **purpose-based public field allowlist** alongside regression tests guarding against data leakage if the Entity expands.
 
-## 7. Query-level minimization: lấy đúng hàng và đúng cột
+## 7. Query-Level Minimization: Fetch Only Needed Rows and Columns
 
-Ngay cả khi API response tối thiểu, backend có thể **đọc quá nhiều** từ database, đưa dữ liệu nhạy cảm vào memory, ORM cache hoặc log khi debug. Cần giảm dữ liệu **trên đường truy vấn** nếu phù hợp.
+Even when API responses are minimal, the backend might **read too much** from the database, loading sensitive data into memory, ORM caches, or debug logs. Minimize data **on the query path** where appropriate.
 
-### 7.1. So sánh truy vấn
+### 7.1. Comparing Queries
 
-Cách dễ gây over-fetch:
+Over-fetching approach:
 
 ~~~sql
--- Minh họa anti-pattern: lấy toàn bộ cột/hàng không cần thiết
+-- Anti-pattern illustration: fetching all unnecessary columns/rows
 SELECT *
 FROM orders;
 ~~~
 
-Cách gần mục đích “xem trạng thái một đơn” hơn:
+Closer to the "view one order's status" purpose:
 
 ~~~sql
--- tenantId phải xuất phát từ trusted authorization context.
--- orderId được parameter binding, không nối chuỗi SQL tùy ý.
+-- tenantId must originate from trusted authorization context.
+-- orderId uses parameter binding, never arbitrary SQL concatenation.
 SELECT o.id, o.status, o.last_updated_at
 FROM orders o
 WHERE o.id = :orderId
   AND o.tenant_id = :tenantId;
 ~~~
 
-**Chưa đủ để kết luận an toàn:** `tenantId` nếu lấy trực tiếp từ header client không được kiểm chứng thì bộ lọc này có thể bị bypass theo nghiệp vụ. Cần dùng danh tính đã xác thực và policy xác định actor thuộc tenant nào, và kiểm tra object ownership/role theo yêu cầu.
+**Insufficient to conclude safety:** if `tenantId` comes directly from an unverified client header, this filter can be bypassed logically. Use authenticated identity and policies determining the actor's tenant, and enforce object ownership/role checks as required.
 
-### 7.2. Projection DTO trong Spring Data JPA
+### 7.2. DTO Projections in Spring Data JPA
 
-Giả sử domain model và repository đã được định nghĩa:
+Assume domain model and repository are defined:
 
 ~~~java
 public record OrderStatusView(
@@ -334,7 +334,7 @@ public record OrderStatusView(
         java.time.Instant lastUpdatedAt) {}
 ~~~
 
-Một repository có thể sử dụng query projection dựa trên mapping cụ thể:
+A repository can use a query projection based on explicit mapping:
 
 ~~~java
 import java.util.Optional;
@@ -355,21 +355,21 @@ interface OrderRepository extends JpaRepository<OrderEntity, String> {
 }
 ~~~
 
-Tên package, Entity, kiểu của `status` và các property trong code là **giả định**. Khi triển khai thật phải đồng bộ mapping/query với JPA model. **Không dùng ví dụ để cho phép client tự quyết định tenantId**; service gọi repository cần có bước authorization từ trusted context.
+Package names, Entities, `status` types, and properties in code are **hypothetical**. Real implementations must synchronize mappings/queries with the JPA model. **Never use this example to let clients dictate `tenantId`**; services calling the repository must run authorization from trusted context.
 
-Projection là cách minh bạch hóa các cột được đọc, không tự chứng minh truy vấn giới hạn đủ hàng, không bảo vệ được toàn bộ database qua các đường truy vấn khác và không thay cơ chế phân quyền.
+Projections make read columns transparent; they do not inherently prove row filtering is sufficient, do not protect the entire database across other query paths, and do not replace authorization.
 
-### 7.3. Đừng nhầm “không trả” với “không xử lý”
+### 7.3. Do Not Confuse "Not Returned" with "Not Processed"
 
-Một API có thể load Entity lớn rồi map sang DTO nhỏ. Điều này giảm trường truyền ra client, nhưng backend vẫn có thể truy cập các cột không cần thiết. Với dữ liệu nhạy cảm, nên xem **data access patterns, query projections, lưu cache, ORM dirty tracking, query logs và các đường xuất khác**. Tối ưu hóa hiệu năng có thể đồng thời giúp minimization, nhưng phải đánh giá trade-off nếu thêm truy vấn làm tăng quyền hay tải hệ thống.
+An API may load a large Entity and map it down to a small DTO. This reduces fields sent to clients, yet the backend still touches unnecessary columns. For sensitive data, inspect **data access patterns, query projections, caching, ORM dirty tracking, query logs, and alternate export paths**. Performance optimizations can reinforce minimization, though trade-offs must be evaluated if extra queries broaden privileges or system load.
 
-## 8. Minimization trong message, queue và event-driven architecture
+## 8. Minimization in Messaging, Queues, and Event-Driven Architecture
 
-Một message thường đi qua broker, retry storage, dead-letter queue (DLQ), consumer logs và nhiều subscriber. Do đó một field nhạy cảm đưa vào event có thể được **nhân bản rộng hơn dự kiến**.
+A message often passes through brokers, retry stores, dead-letter queues (DLQs), consumer logs, and multiple subscribers. Consequently, one sensitive field put into an event can **replicate far wider than intended**.
 
-### 8.1. Anti-pattern và thiết kế phù hợp mục đích
+### 8.1. Anti-Pattern vs. Purpose-Aligned Design
 
-Event quá rộng:
+Overly broad event:
 
 ~~~json
 {
@@ -386,7 +386,7 @@ Event quá rộng:
 }
 ~~~
 
-Event tối thiểu cho mục đích cập nhật trạng thái:
+Minimal event for status-update purposes:
 
 ~~~json
 {
@@ -398,162 +398,162 @@ Event tối thiểu cho mục đích cập nhật trạng thái:
 }
 ~~~
 
-Đây là mẫu về **trường dữ liệu**, không phải khẳng định ai nhận event đều được phép nhìn `orderId`. Nếu người nhận cần biết tenant/ownership, phải thiết kế context đã được bảo vệ và kiểm tra quyền tại mỗi trust boundary.
+This models **data fields**, not an assertion that every event recipient may see `orderId`. If recipients need tenant/ownership info, design protected context and verify permissions at each trust boundary.
 
-### 8.2. Event schema không nên là toàn bộ entity
+### 8.2. Event Schemas Must Not Mirror Entire Entities
 
-Một schema event cần có:
-- **Business purpose và consumer được phê duyệt**.
-- Danh sách field allowlist; phân loại nhạy cảm và rationale.
-- Versioning và review khi thêm trường.
-- Owner và time-to-live cho message, retry, DLQ, replay.
-- Quyền consumer theo topic/queue, không chỉ producer.
-- Cách xử lý schema evolution, log, tracing và bản sao phân tích.
-- Bằng chứng về dữ liệu thật ở đường production được quan sát có kiểm soát.
+An event schema needs:
+- **Business purpose and approved consumers**.
+- Field allowlist; sensitivity classification and rationale.
+- Versioning and reviews when adding fields.
+- Owners and time-to-live for messages, retries, DLQs, and replays.
+- Consumer permissions per topic/queue, not just producers.
+- Handling for schema evolution, logs, tracing, and analytics copies.
+- Evidence from actual data along controlled observable production paths.
 
-Không nên gửi dữ liệu cá nhân chỉ để **“consumer nào đó có thể cần”**. Nếu consumer mới cần dữ liệu, thực hiện review mục đích và cách cấp quyền, cân nhắc API truy xuất có kiểm soát hoặc topic/chế độ phân phối riêng.
+Never emit personal data just because **"some consumer might need it."** If a new consumer needs data, review purpose and authorization; consider controlled lookup APIs or dedicated topics/delivery modes.
 
-### 8.3. Message reference cũng cần bảo vệ
+### 8.3. Message References Also Require Protection
 
-Nếu event chỉ gửi `orderId` để downstream tra cứu, identity của consumer phải có quyền **đọc đúng đơn**. Không dùng service account wildcard rồi nói minimization đã đạt vì message ngắn. Giảm dữ liệu ở queue và phân quyền tại API/database là **hai control khác nhau**.
+If an event sends only `orderId` for downstream lookup, the consumer's identity must hold permission to **read that specific order**. Never use wildcard service accounts and claim minimization passed because messages are short. Reducing data in queues and authorizing at APIs/databases are **two distinct controls**.
 
-## 9. Logs, tracing, metrics và hỗ trợ vận hành
+## 9. Logs, Tracing, Metrics, and Operational Support
 
-Hệ thống quan sát thường là nguồn dữ liệu sao chép ít được kiểm soát hơn database nguồn, đặc biệt nếu nhiều đội được xem hoặc có tích hợp SaaS.
+Observability systems are frequently less strictly controlled copies than source databases, especially when multiple teams view them or SaaS tools are integrated.
 
-### 9.1. Những gì nên tránh đưa vào log
+### 9.1. What to Keep Out of Logs
 
-- Raw `Authorization` header, access token, refresh token, API key, password, cookie phiên.
-- JSON request/response chứa thông tin định danh, địa chỉ, dữ liệu giao dịch hoặc nội dung tin nhắn không cần cho điều tra.
-- Tham số query chứa dữ liệu nhạy cảm; URL có token.
-- Stack trace chứa payload/SQL parameters hoặc thông tin ngoài mục tiêu giám sát.
-- Full object dump qua `toString()`, log ORM, debug middleware và trace attributes tự động.
-- Nội dung file import/export hoặc dữ liệu đưa vào AI/analytics phục vụ debug khi không có căn cứ.
+- Raw `Authorization` headers, access tokens, refresh tokens, API keys, passwords, session cookies.
+- JSON requests/responses containing identifiers, addresses, transaction details, or message bodies unnecessary for investigation.
+- Query parameters holding sensitive data; URLs containing tokens.
+- Stack traces carrying payloads/SQL parameters or info beyond monitoring needs.
+- Full object dumps via `toString()`, ORM logs, debug middleware, and automatic trace attributes.
+- Import/export file contents or data piped to AI/analytics for debugging without justification.
 
-Không phải mọi log có `userId` đều bị cấm; cần xác định **mục đích an ninh/khả năng truy vết**, dữ liệu tối thiểu, quyền, hạn lưu và giải pháp giảm khả năng liên kết khi phù hợp.
+Not every log containing `userId` is prohibited; establish **security/traceability purpose**, minimal data, permissions, retention limits, and linkability-reduction measures where suitable.
 
-### 9.2. Ví dụ logging có chủ đích
+### 9.2. Purposeful Logging Example
 
-Tránh:
+Avoid:
 
 ~~~java
-// Anti-pattern: object có thể chứa thông tin cá nhân hoặc bí mật.
+// Anti-pattern: object may contain personal data or secrets.
 log.info("Create ticket request: {}", request);
 ~~~
 
-Ưu tiên log **sự kiện và kết quả** với metadata cần thiết:
+Prefer logging **events and outcomes** with necessary metadata:
 
 ~~~java
-// Giá trị traceId cần được lấy từ tracing context được kiểm soát.
-// Không đưa message hoặc token vào event.
+// traceId must come from a controlled tracing context.
+// Do not include message or tokens in the event.
 log.info("support_ticket_created traceId={} category={} result={}",
         traceId, validatedCategory, "success");
 ~~~
 
-Trong code thật, `traceId` và `validatedCategory` phải được định nghĩa và bảo đảm không chứa dữ liệu nhạy cảm không cần thiết. Nếu `category` là trường do client đưa, cần kiểm tra/chuẩn hóa thành tập giá trị được duyệt. Không được coi log ví dụ là “bảo mật” chỉ vì không có email trong format string.
+In real code, `traceId` and `validatedCategory` must be defined and verified free of unnecessary sensitive data. If `category` is client-supplied, validate/normalize against an approved value set. Never assume a sample log is "secure" merely because `email` is absent from the format string.
 
-### 9.3. “Redaction” có giới hạn
+### 9.3. Limitations of "Redaction"
 
-Log pipeline redaction là một lớp bảo vệ hữu ích, nhưng:
-- Request có thể đã được ghi ở agent, proxy, queue hoặc debug file **trước khi** vào collector.
-- Mẫu regex có thể bỏ sót định dạng mới, value đã mã hóa hoặc trường lồng nhau.
-- Một số trường ít nhạy cảm riêng lẻ trở nên nhạy cảm khi kết hợp.
-- Để lại payload thừa ở nguồn rồi trông chờ collector che là **bảo vệ ở bước muộn**.
+Log pipeline redaction is a helpful defense layer, yet:
+- Requests may already be written at agents, proxies, queues, or debug files **before** reaching the collector.
+- Regex patterns can miss new formats, encoded values, or nested fields.
+- Fields non-sensitive individually become sensitive when combined.
+- Leaving excess payloads at the source and relying on collector masking is **late-stage protection**.
 
-Ưu tiên **không thu thập** ngay tại nguồn; dùng redaction làm lớp bổ sung, kiểm thử theo schema và đường vận hành thực tế.
+Prioritize **not logging at the source**; use redaction as an added layer tested against schemas and actual operational paths.
 
-## 10. Data minimization cho analytics, machine learning và báo cáo
+## 10. Data Minimization for Analytics, Machine Learning, and Reporting
 
-Analytics có thể cần dữ liệu phục vụ KPI, phát hiện gian lận hoặc vận hành. Mục tiêu cần nêu **dữ liệu nào, tần suất, độ chi tiết, nhóm người dùng, thời hạn và quyền liên kết**.
+Analytics may need data for KPIs, fraud detection, or operations. Goals must state **which data, frequency, granularity, audience, retention, and linking rights**.
 
-### 10.1. Từ raw events tới aggregate
+### 10.1. From Raw Events to Aggregates
 
-Ví dụ nhóm sản phẩm muốn biết tỷ lệ giao hàng đúng hạn theo ngày và khu vực. Họ có thể chỉ cần:
-- Ngày hoặc bucket thời gian.
-- Khu vực ở mức đã phê duyệt.
-- Số đơn giao đúng hạn/tổng số đơn.
-- Các bộ lọc nghiệp vụ tối thiểu.
+Suppose the product team wants on-time delivery rates by day and region. They may only need:
+- Date or time bucket.
+- Region at an approved granularity.
+- Count of on-time orders / total orders.
+- Minimal business filters.
 
-Không mặc định cần tên, số điện thoại, địa chỉ cụ thể, giá trị thanh toán từng cá nhân hoặc raw payload lịch sử.
+By default, names, phone numbers, exact street addresses, individual payment amounts, or raw historical payloads are unnecessary.
 
-### 10.2. Rủi ro tái nhận dạng
+### 10.2. Re-Identification Risk
 
-**Aggregate không tự bảo đảm ẩn danh.** Một ô tổng hợp có đúng một khách hàng hoặc kết hợp với dữ liệu khác có thể lộ hành vi của người đó. Có thể cần:
-- Ngưỡng kích thước nhóm, gộp vùng/thời gian hoặc ẩn nhóm quá nhỏ.
-- Giới hạn truy vấn lặp/chồng chéo cho dữ liệu nhạy cảm.
-- Pseudonymization có quản trị khóa/ánh xạ và giới hạn liên kết.
-- Đánh giá nguy cơ tái nhận dạng theo dữ liệu thực và threat model.
-- Kỹ thuật thống kê/bảo vệ riêng tư phù hợp nếu yêu cầu, được review tính hữu dụng và rủi ro.
+**Aggregates do not automatically guarantee anonymity.** A summary cell containing a single customer or combined with other data can expose that person's behavior. Controls may include:
+- Group size thresholds, region/time bucketing, or suppressing overly small groups.
+- Limiting repetitive/overlapping queries on sensitive datasets.
+- Pseudonymization with managed keys/mappings and linkability restrictions.
+- Re-identification risk assessments using real datasets and threat models.
+- Appropriate statistical/privacy-preserving techniques if required, reviewed for utility and risk.
 
-Không nên tuyên bố “đã dùng hash nên dữ liệu không còn nhạy cảm”, cũng không hứa bảo đảm tuyệt đối khi chỉ thấy bảng aggregate.
+Never declare "we used hashes so data is no longer sensitive," nor promise absolute guarantees merely from seeing an aggregate table.
 
-### 10.3. Dữ liệu phái sinh, embedding và feature store
+### 10.3. Derived Data, Embeddings, and Feature Stores
 
-Vector embedding, feature profile, score hay metadata có thể **lưu dấu thông tin người dùng hoặc cho phép suy luận ngược/kết hợp**. Cần có inventory, classification, purpose, access control, hạn lưu và cơ chế xử lý yêu cầu xóa phù hợp. Minimization áp dụng cả **dữ liệu tạo ra trong xử lý**, không chỉ dữ liệu gốc thu ở form.
+Vector embeddings, feature profiles, scores, or metadata can **retain user traces or enable reverse inference/linking**. Require inventories, classification, purposes, access controls, retention limits, and mechanisms handling deletion requests. Minimization applies equally to **data generated during processing**, not only raw form inputs.
 
-### 10.4. Sampling có chủ đích
+### 10.4. Intentional Sampling
 
-Có thể dùng sampling để giảm dữ liệu quan sát và phân tích, nhưng sampling cũng có rủi ro **bỏ sót sự kiện an ninh trọng yếu**. Ví dụ audit event cho thao tác quản trị có thể cần giữ theo yêu cầu, trong khi debug tracing mức chi tiết cao có thể được lấy mẫu. Phân biệt **business analytics telemetry**, **performance traces** và **security audit logs** trước khi giảm số lượng.
+Sampling can reduce observability and analytics volume, yet also risks **dropping critical security events**. For example, audit events for administrative actions may need complete retention per requirements, while high-detail debug traces can be sampled. Separate **business analytics telemetry**, **performance traces**, and **security audit logs** before reducing volume.
 
-## 11. Minimization trong hệ thống đa tenant
+## 11. Minimization in Multi-Tenant Systems
 
-Một vấn đề đặc biệt nguy hiểm là **thu thập, xử lý hoặc trả dữ liệu của tenant khác**. Đó vừa là lỗi phân quyền, vừa mở rộng population dữ liệu ngoài mục đích.
+A particularly dangerous flaw is **collecting, processing, or returning another tenant's data**. It is both an authorization failure and an expansion of the data population beyond purpose.
 
-### Các đường gây hại cần kiểm tra
+### Harm Paths to Check
 
-| Đường | Ví dụ lỗi | Control phối hợp |
+| Path | Failure Example | Paired Control |
 | --- | --- | --- |
-| Query database | Truy vấn theo order ID nhưng không giới hạn tenant | Trusted tenant scope, data access policy, query tests |
-| API response | DTO trả danh sách đơn của nhiều tenant | Object-level authorization, response contract |
-| Export | Worker tạo CSV từ toàn bộ bảng thay vì bộ lọc được duyệt | Verified job ownership và export scope |
-| Cache | Cache key chỉ dùng order ID, không gắn context cần thiết | Cache isolation, access checks trước khi trả |
-| Queue | Message chứa toàn bộ customer profile nhiều tenant | Minimal event schema, producer/consumer policy |
-| Logs | Một tenant được phép tải debug trace tenant khác | Log segregation/authorization và content minimization |
-| Analytics | Dashboard aggregate nhưng drill-down tới record ngoài quyền | Dataset/row/column scope và query controls |
-| Support tooling | Operator thấy mọi trường hồ sơ mặc dù chỉ cần status | Role/field-level access và review business purpose |
+| Database query | Query by order ID without tenant filter | Trusted tenant scope, data access policies, query tests |
+| API response | DTO returns orders across multiple tenants | Object-level authorization, response contracts |
+| Export | Worker builds CSV from entire table instead of approved filter | Verified job ownership and export scope |
+| Cache | Cache key uses order ID only, omitting necessary context | Cache isolation, access checks prior to return |
+| Queue | Message carries full customer profiles across tenants | Minimal event schemas, producer/consumer policies |
+| Logs | One tenant allowed to download another tenant's debug trace | Log segregation/authorization and content minimization |
+| Analytics | Aggregate dashboard allows drill-down to unauthorized records | Dataset/row/column scope and query controls |
+| Support tooling | Operator sees full profile fields when only status is needed | Role/field-level access and business purpose reviews |
 
-**Minimization không sửa được authorization**, và authorization đúng cũng không tự chứng minh dữ liệu được thu tối thiểu. Hai mục tiêu cần kiểm chứng độc lập trong cùng một luồng.
+**Minimization does not fix authorization**, and proper authorization does not prove data was minimally collected. Both objectives require independent verification along the same flow.
 
-### Ví dụ risk scenario
+### Example Risk Scenario
 
-**RISK-DM-01:** một API `GET /orders/{orderId}/status` trả thêm email, địa chỉ và lịch sử thanh toán qua một DTO dùng lại cho nhiều use case; một client hợp lệ hoặc log proxy có thể thu được dữ liệu không cần cho chức năng, làm tăng tác động nếu client/token/log bị lộ.
+**RISK-DM-01:** A `GET /orders/{orderId}/status` API returns email, address, and payment history via a DTO shared across multiple use cases; a valid client or proxy log can obtain data unnecessary for the feature, amplifying impact if the client/token/log is compromised.
 
-- **Asset:** dữ liệu khách hàng và thông tin đơn hàng.
-- **Actor:** client được phép xem trạng thái, hoặc actor truy cập log ngoài mục đích.
-- **Trust boundary:** backend → client; API → log collector.
-- **Primary objective:** chỉ trả các trường cần thiết cho truy vấn trạng thái và chỉ cho actor được ủy quyền.
-- **Control:** response DTO allowlist, entity projection, logging policy, authentication/authorization.
-- **Test:** contract response, cross-tenant negative test, log sampling đã làm sạch, query review.
-- **Residual risk:** có thể còn bản sao cache, trace, analytics hoặc endpoint cũ chưa được kiểm chứng.
+- **Asset:** Customer data and order details.
+- **Actor:** Client authorized to view status, or actor accessing logs out of purpose.
+- **Trust boundary:** Backend -> client; API -> log collector.
+- **Primary objective:** Return only fields needed for status lookup and only to authorized actors.
+- **Controls:** Response DTO allowlist, entity projection, logging policy, authentication/authorization.
+- **Tests:** Response contract, cross-tenant negative test, sanitized log sampling, query review.
+- **Residual risk:** Caches, traces, analytics, or legacy endpoints may hold unverified copies.
 
-## 12. Xây dựng requirements và controls cho data minimization
+## 12. Building Requirements and Controls for Data Minimization
 
-Mỗi requirement nên có **điểm đo được**, không chỉ “thu thập hợp lý”. Bảng dưới đây là bộ yêu cầu minh họa, cần điều chỉnh theo risk assessment và chính sách của tổ chức.
+Every requirement needs a **measurable criterion**, not merely "collect reasonably." The table below is an illustrative requirement set to adapt per organizational risk assessments and policies.
 
-| Requirement ID | Yêu cầu có thể kiểm chứng | Control | Test/evidence chính |
+| Requirement ID | Verifiable Requirement | Control | Primary Test/Evidence |
 | --- | --- | --- | --- |
-| **DM-REQ-01** | Mỗi field dữ liệu nhạy cảm trong luồng trọng yếu có mục đích và owner được ghi nhận | Purpose–Data Matrix, data inventory, approval | Review field catalog và schema diff |
-| **DM-REQ-02** | API xem trạng thái chỉ chấp nhận và trả các trường thuộc hợp đồng đã phê duyệt | Request/response DTO, schema validation | API contract tests, unexpected-field negative tests |
-| **DM-REQ-03** | Query chỉ đọc hàng/thuộc tính cần thiết ở use case và tenant được phép | Projection, query scope, authorization | SQL/JPA review, integration tests |
-| **DM-REQ-04** | Queue/event không truyền field ngoài schema/consumer purpose đã duyệt | Event schema allowlist và compatibility checks | Contract tests, sample message đã làm sạch |
-| **DM-REQ-05** | Logs/traces không chứa secret hoặc trường PII ngoài phạm vi được duyệt | Structured events, logging redaction at source | Synthetic event, collector sampling, field scan |
-| **DM-REQ-06** | Export chỉ tạo đúng population/cột được cấp quyền; bản tạm có vòng đời | Export policy, job ownership, storage lifecycle | Positive/negative export test, object checks |
-| **DM-REQ-07** | Tích hợp bên thứ ba chỉ nhận dữ liệu đã duyệt cho mục đích cụ thể | Vendor contract mapping, outbound schema | Contract, API payload test, data-flow review |
-| **DM-REQ-08** | Analytics dùng mức tổng hợp/chi tiết phù hợp mục tiêu và quản lý join keys | Dataset governance, aggregation rules | Data product review, query/data tests |
-| **DM-REQ-09** | Dữ liệu đã bị loại khỏi use case được xử lý ở bản sao và pipeline liên quan theo policy | Inventory, retention/purge, reconciliation | Copy inventory, deletion/retention evidence |
-| **DM-REQ-10** | Thêm field hoặc consumer kích hoạt review mục đích, risk và control | Schema change gate, owner review | PR, approval, updated DFD, runtime retest |
-| **DM-REQ-11** | Không có đường truy cập cross-tenant làm mở rộng dữ liệu ngoài mục đích | Authorization theo actor/resource/tenant | Negative access tests, deployment evidence |
-| **DM-REQ-12** | Bằng chứng có môi trường/phiên bản/phạm vi, thiếu dữ liệu được ghi thành gap | Evidence register và assurance review | Assessment record, source completeness, finding |
+| **DM-REQ-01** | Every sensitive data field in critical flows has documented purpose and owner | Purpose-Data Matrix, data inventory, approvals | Field catalog and schema diff reviews |
+| **DM-REQ-02** | Status lookup API accepts and returns only fields in the approved contract | Request/response DTOs, schema validation | API contract tests, unexpected-field negative tests |
+| **DM-REQ-03** | Queries read only rows/attributes needed for the authorized use case and tenant | Projections, query scoping, authorization | SQL/JPA reviews, integration tests |
+| **DM-REQ-04** | Queues/events transmit no fields beyond approved schema/consumer purpose | Event schema allowlists and compatibility checks | Contract tests, sanitized message samples |
+| **DM-REQ-05** | Logs/traces contain no secrets or PII outside approved scope | Structured events, source-level logging redaction | Synthetic events, collector sampling, field scans |
+| **DM-REQ-06** | Exports generate only authorized populations/columns; temporary copies have lifecycles | Export policies, job ownership, storage lifecycles | Positive/negative export tests, object checks |
+| **DM-REQ-07** | Third-party integrations receive only approved data for specific purposes | Vendor contract mapping, outbound schemas | Contracts, API payload tests, data-flow reviews |
+| **DM-REQ-08** | Analytics uses aggregation/granularity aligned with goals and governs join keys | Dataset governance, aggregation rules | Data product reviews, query/data tests |
+| **DM-REQ-09** | Data retired from a use case is handled across copies and pipelines per policy | Inventory, retention/purge, reconciliation | Copy inventory, deletion/retention evidence |
+| **DM-REQ-10** | Adding fields or consumers triggers purpose, risk, and control reviews | Schema change gates, owner reviews | PRs, approvals, updated DFDs, runtime retests |
+| **DM-REQ-11** | No cross-tenant access paths expand data outside purpose | Actor/resource/tenant authorization | Negative access tests, deployment evidence |
+| **DM-REQ-12** | Evidence specifies environment/version/scope; missing data recorded as gaps | Evidence register and assurance reviews | Assessment records, source completeness, findings |
 
-**Điểm cốt lõi:** không thể kết luận DM-REQ-05 đạt chỉ vì API response DTO đã rút gọn; log ở gateway, worker hoặc connector có thể vẫn ghi nguyên payload.
+**Core point:** Never conclude DM-REQ-05 passes just because the API response DTO was trimmed; gateway, worker, or connector logs may still capture full payloads.
 
-## 13. Kiểm thử tối thiểu hóa: không chỉ đếm số trường
+## 13. Testing Minimization: Beyond Counting Fields
 
-Một phép kiểm tra đơn giản có thể xác minh output contract. Tuy nhiên, rủi ro còn ở **dataflow và bản sao**, nên cần nhiều lớp kiểm thử.
+Simple checks can verify output contracts. However, risks also reside in **dataflows and copies**, requiring multi-layered testing.
 
-### 13.1. Unit/contract tests cho response
+### 13.1. Unit/Contract Tests for Responses
 
-Với `OrderStatusView` và Jackson `ObjectMapper` được cấu hình phù hợp:
+With `OrderStatusView` and an appropriately configured Jackson `ObjectMapper`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -592,86 +592,86 @@ class OrderStatusViewContractTest {
 }
 ~~~
 
-Ví dụ kiểm tra trường JSON do record xuất ra; trong dự án thật phải có dependency Jackson JavaTimeModule phù hợp và **test response qua HTTP** theo cấu hình mapper đang dùng. Test này không chứng minh code đã không đọc dữ liệu thừa từ database hoặc không ghi dữ liệu vào log.
+This example tests JSON fields emitted by the record; real projects require the Jackson `JavaTimeModule` dependency and **HTTP response tests** under the active mapper configuration. This test does not prove the code avoided reading excess database columns or writing data to logs.
 
-### 13.2. Test API, database, queue và logging
+### 13.2. API, Database, Queue, and Logging Tests
 
-| Test ID | Thử nghiệm | Kết quả mong đợi |
+| Test ID | Test | Expected Outcome |
 | --- | --- | --- |
-| **DM-T01** | Gọi status API với user hợp lệ | Response chỉ có các trường được phép |
-| **DM-T02** | Cố gửi thêm `isAdmin`, `customerEmail` trong request không hỗ trợ | Bị từ chối hoặc bỏ qua an toàn theo chính sách đã duyệt; không thay đổi quyền/dữ liệu lưu |
-| **DM-T03** | Đọc trạng thái đơn tenant B từ user tenant A | Không trả dữ liệu trái quyền |
-| **DM-T04** | Review query/projection và đo kết quả lấy từ database | Không đọc hàng/cột nhạy cảm ngoài scope cần thiết theo tiêu chí đã đặt |
-| **DM-T05** | Publish event với schema mới/thêm field nhạy cảm | CI schema/purpose review phát hiện field ngoài hợp đồng |
-| **DM-T06** | Tạo synthetic request có marker test nhạy cảm an toàn | Marker không xuất hiện trái quy định trong API logs/traces/collector |
-| **DM-T07** | Chạy export từ một tenant với bộ lọc được cấp | CSV chỉ chứa cột/record được duyệt |
-| **DM-T08** | Hết hạn file export hoặc DLQ có payload | Bản sao được xử lý theo lifecycle và hold phù hợp |
-| **DM-T09** | Đưa một trường mới vào JPA Entity | Public API contract không tự mở rộng |
-| **DM-T10** | Đổi cấu hình APM/logging trong deployment | Không bật lại raw body/header logging trái policy |
-| **DM-T11** | API gọi vendor với order cần giao | Vendor chỉ nhận trường được duyệt, không có token user hoặc scoring nội bộ |
-| **DM-T12** | Dùng một aggregate với nhóm rất nhỏ | Chính sách bảo vệ kết quả nhạy cảm được áp dụng, đánh giá khả năng tái nhận dạng |
-| **DM-T13** | Collector/scan mất quyền đọc một số nguồn | Không kết luận PASS từ dữ liệu trống, báo INCONCLUSIVE và finding |
-| **DM-T14** | Tái triển khai bản cũ hoặc đường API legacy | Không còn đường response/queue ngoài scope đã duyệt |
+| **DM-T01** | Call status API as valid user | Response includes only permitted fields |
+| **DM-T02** | Send extra `isAdmin`, `customerEmail` in unsupported request | Rejected or safely ignored per approved policy; does not alter permissions or saved data |
+| **DM-T03** | Read tenant B order status as tenant A user | Returns no unauthorized data |
+| **DM-T04** | Review queries/projections and measure DB retrieval | Reads no sensitive rows/columns outside needed scope per defined criteria |
+| **DM-T05** | Publish event with new schema / added sensitive field | CI schema/purpose review catches out-of-contract field |
+| **DM-T06** | Send synthetic request with safe sensitive test marker | Marker never appears improperly in in-scope API logs/traces/collectors |
+| **DM-T07** | Run export from one tenant with granted filter | CSV contains only approved columns/records |
+| **DM-T08** | Export file expires or DLQ holds payload | Copies handled per appropriate lifecycle and holds |
+| **DM-T09** | Add new field to JPA Entity | Public API contract does not automatically expand |
+| **DM-T10** | Change APM/logging config on deployment | Does not re-enable raw body/header logging against policy |
+| **DM-T11** | API calls vendor for deliverable order | Vendor receives only approved fields; no user tokens or internal scoring |
+| **DM-T12** | Query an aggregate with a very small group | Sensitive-output protection policy applied; re-identification risk assessed |
+| **DM-T13** | Collector/scanner loses read permission on some sources | Never report PASS from empty results; report INCONCLUSIVE and log finding |
+| **DM-T14** | Redeploy legacy build or legacy API route | No out-of-scope response/queue paths remain active |
 
-### 13.3. Dữ liệu test cho minimization cũng phải được tối thiểu hóa
+### 13.3. Test Data for Minimization Must Also Be Minimized
 
-Không lấy bảng khách hàng thật để test “API có lộ thông tin không” khi có thể dùng **dữ liệu giả hoặc bộ fixture đã được phê duyệt**. Tránh đưa dữ liệu cá nhân vào báo cáo CI, screenshot hoặc ticket. Nếu một test cần kiểm tra công cụ redaction, dùng **marker được tạo để thử nghiệm**, không dùng secret đang hoạt động.
+Never copy real customer tables to test "does the API leak data" when **mock data or approved fixtures** suffice. Avoid placing personal data into CI reports, screenshots, or tickets. If a test verifies redaction tools, use **synthetic test markers**, never active secrets.
 
-### 13.4. Negative tests và quyền
+### 13.4. Negative Tests and Permissions
 
-Một response gồm đúng ba trường có thể vẫn rò trạng thái của đơn hàng khác tenant. Test cần gồm **điều kiện được phép và không được phép**, đặc biệt khi xử lý export, support access và worker async. Minimization là một thuộc tính của **payload và population**; authorization là thuộc tính của **quyền actor**. Cần xác minh đồng thời nhưng báo cáo riêng.
+A three-field response can still leak the status of another tenant's order. Tests must include **permitted and denied conditions**, especially for exports, support access, and async workers. Minimization is a property of **payloads and populations**; authorization is a property of **actor permissions**. Verify both concurrently while reporting them separately.
 
-## 14. Chỉ số đo tối thiểu hóa và điều dễ gây hiểu nhầm
+## 14. Minimization Metrics and Common Misinterpretations
 
-| Chỉ số | Hữu ích để theo dõi | Giới hạn |
+| Metric | Useful to Track | Limitation |
 | --- | --- | --- |
-| Tỷ lệ field có purpose/owner | Mức kiểm kê và khả năng giải thích dữ liệu | Field có owner không chứng minh nó cần thiết |
-| Số field nhạy cảm ở API/queue contract | Diện dữ liệu có thể đi qua ranh giới | Đếm field không biểu thị mức nhạy cảm hoặc số record |
-| Số data stores/consumer có bản sao | Độ lan truyền của dữ liệu | Một nguồn ít bản sao nhưng quyền rộng vẫn có rủi ro lớn |
-| Tỷ lệ API dùng response allowlist DTO | Mức thực hành contract minimization | DTO vẫn có thể bao gồm trường thừa hoặc query over-fetch |
-| Số flow chưa xác nhận purpose | Khoảng trống cần xử lý | Giảm số lượng bằng cách loại khỏi inventory là sai |
-| Tỷ lệ logging checks không có trường nhạy cảm | Mức quan sát mẫu log | Không bảo đảm mọi đường hoặc chế độ debug được kiểm tra |
-| Tỷ lệ change thêm field được review | Tính bền của kiểm soát qua release | Approve hình thức không chứng minh quyết định đúng |
-| Data retention/deletion backlog | Khả năng xử lý bản sao đến hạn | Xóa nhiều không đồng nghĩa minimize đúng hoặc không xóa nhầm |
-| Rủi ro tái liên kết ở analytics | Tín hiệu nguy cơ từ datasets được ghép | Không thể quy về một con số chung dễ hiểu mà thiếu phương pháp |
+| % fields with documented purpose/owner | Inventory level and data explainability | Having an owner does not prove necessity |
+| Count of sensitive fields in API/queue contracts | Surface area crossing boundaries | Field count ignores sensitivity weight or record volume |
+| Count of data stores/consumers holding copies | Data propagation breadth | One store with few copies yet broad permissions poses high risk |
+| % APIs using response allowlist DTOs | Contract minimization adoption | DTOs may still include excess fields or rely on over-fetching queries |
+| Count of flows lacking confirmed purpose | Gaps needing closure | Lowering the count by excluding from inventory is invalid |
+| % logging checks free of sensitive fields | Log sampling coverage | Does not guarantee every path or debug mode was inspected |
+| % field-adding changes reviewed | Control durability across releases | Rubber-stamp approvals do not prove sound decisions |
+| Data retention/deletion backlog | Ability to process expired copies | Deleting lots of rows does not prove proper minimization or no accidental deletions |
+| Re-linking risk in analytics | Risk signal from joined datasets | Cannot be distilled into one intuitive number without methodology |
 
-Một KPI như “giảm 50% trường dữ liệu” **không trực tiếp chứng minh giảm 50% rủi ro**. Một trường chứa tài khoản thanh toán có thể quan trọng hơn nhiều trường trạng thái. Cần ưu tiên theo **tài sản, mục đích, độ nhạy, số người có quyền và đường tác động**.
+A KPI like "50% fewer data fields" **does not directly prove a 50% risk reduction**. One payment account field can outweigh ten status fields. Prioritize by **asset, purpose, sensitivity, access audience, and harm paths**.
 
-### Đo coverage thay vì chỉ đếm lỗi
+### Measuring Coverage Rather Than Just Counting Defects
 
-Cần tách:
-- **Total flows in scope:** bao nhiêu API/queue/logging/export/vendor/data product cần kiểm tra?
-- **Flows assessed:** bao nhiêu luồng đã có design + runtime evidence?
-- **Flows PASS/FAIL/INCONCLUSIVE:** kết quả đánh giá.
-- **Known exclusions:** ngoại lệ được phê duyệt và giới hạn.
-- **Last verified:** bằng chứng có còn phản ánh version và môi trường hiện tại không?
+Separate:
+- **Total flows in scope:** How many APIs/queues/logging/exports/vendors/data products need checking?
+- **Flows assessed:** How many flows have both design and runtime evidence?
+- **Flows PASS/FAIL/INCONCLUSIVE:** Assessment outcomes.
+- **Known exclusions:** Approved exceptions and limitations.
+- **Last verified:** Does evidence still reflect the active version and environment?
 
-Không đưa một flow vào trạng thái PASS khi connector trả danh sách rỗng do mất quyền hoặc vì lần kiểm tra mới chỉ dựa trên OpenAPI chưa đối chiếu actual routes.
+Never move a flow to PASS when a connector returns an empty list due to missing permissions or because inspection relied solely on OpenAPI without checking actual routes.
 
-## 15. Hồ sơ evidence cho security assurance
+## 15. Evidence Records for Security Assurance
 
-Một kết luận tốt cần nêu rõ **claim** thay vì khẳng định chung rằng “chúng tôi thu thập tối thiểu”.
+Strong conclusions state a clear **claim** rather than asserting broadly "we collect minimally."
 
-### Ví dụ assurance case
+### Example Assurance Case
 
-| Mắt xích | Nội dung |
+| Link | Content |
 | --- | --- |
-| **RISK-DM-01** | Status API truyền dữ liệu khách hàng không cần thiết, làm tăng nguy cơ lộ qua client/log. |
-| **OBJ-CONF-01** | Chỉ tiết lộ và xử lý thuộc tính liên quan chức năng xem trạng thái cho actor được cấp quyền. |
-| **DM-REQ-02** | Request/response của status API tuân theo allowlist đã duyệt. |
-| **DM-REQ-03** | Data access chỉ lấy hàng/cột cần thiết cho use case và tenant hợp lệ. |
-| **CTRL-DM-01** | Response DTO, JPA projection, authorization và schema review. |
-| **CTRL-DM-02** | Structured logging không chứa payload, logging policy tại gateway/APM. |
+| **RISK-DM-01** | Status API transmits unnecessary customer data, heightening leakage risks via clients/logs. |
+| **OBJ-CONF-01** | Disclose and process only attributes relevant to status lookup for authorized actors. |
+| **DM-REQ-02** | Status API requests/responses strictly match the approved allowlist. |
+| **DM-REQ-03** | Data access retrieves only rows/columns needed for the valid use case and tenant. |
+| **CTRL-DM-01** | Response DTOs, JPA projections, authorization, and schema reviews. |
+| **CTRL-DM-02** | Structured logging omitting payloads; gateway/APM logging policies. |
 | **TEST-DM-01** | Contract tests + negative cross-tenant + payload/log inspection. |
-| **EV-DM-01** | OpenAPI/schema, PR, CI run, deployment, test report, sanitized runtime evidence. |
-| **FIND-DM-01** | Nếu gateway vẫn log raw response hoặc API cũ trả entity thừa. |
-| **RETEST-DM-01** | Xác minh cả API/gateway/collector trên đúng bản triển khai sau sửa. |
+| **EV-DM-01** | OpenAPI/schemas, PRs, CI runs, deployments, test reports, sanitized runtime evidence. |
+| **FIND-DM-01** | Raised if gateway still logs raw responses or legacy APIs return full entities. |
+| **RETEST-DM-01** | Verify API/gateway/collectors on the exact post-fix deployment. |
 
-Nếu DM-REQ-02 PASS nhưng DM-REQ-03 chưa kiểm tra, không ghi “toàn bộ xử lý dữ liệu của status use case đã tối thiểu”. Cần tách claim theo lớp rồi kết luận phạm vi hợp lý.
+If DM-REQ-02 PASSES while DM-REQ-03 remains untested, never record "all data processing for the status use case is minimized." Split claims by layer and conclude within justified scope.
 
-### Mẫu evidence record
+### Sample Evidence Record
 
-Dữ liệu trong dấu `<...>` là placeholder; bản ghi này **chưa phải bằng chứng thực tế**:
+Values inside `<...>` are placeholders; this record **is not actual evidence**:
 
 ~~~yaml
 assessment_id: DM-ASSURANCE-001
@@ -715,199 +715,199 @@ reassessment_triggers:
   - "Tenant policy, ingress, incident or finding change"
 ~~~
 
-**Giữ dữ liệu minh chứng không được làm mất mục tiêu minimization.** Bằng chứng có thể dùng **field names, schema hashes, số lượng, marker giả, kết quả query đã làm sạch và version/config references** thay vì lưu full payload khách hàng. Kho evidence phải có quyền, retention, integrity và owner.
+**Retaining evidence must not undermine minimization goals.** Evidence can store **field names, schema hashes, counts, synthetic markers, sanitized query outputs, and version/config references** instead of full customer payloads. Evidence stores require access controls, retention, integrity, and owners.
 
-### Ba lớp bằng chứng
+### Three Evidence Layers
 
-| Lớp | Cần chứng minh | Không thể tự suy ra |
+| Layer | Must Prove | Cannot Be Auto-Inferred |
 | --- | --- | --- |
-| **Design** | Mục đích, danh mục field, data flow, phân loại và policy được duyệt | Code/run-time đang áp dụng |
-| **Implementation/test** | DTO/schema/query, CI tests, review và image build | Production không có đường legacy hoặc drift |
-| **Operational effectiveness** | Response thực tế, queue/log/vendored fields trong phạm vi, quyền, version | Mọi bản sao, mọi ngày và đường chưa kiểm tra đều an toàn |
+| **Design** | Approved purpose, field catalog, data flows, classification, and policies | Code/runtime actually enforces them |
+| **Implementation/testing** | DTOs/schemas/queries, CI tests, reviews, and image builds | Production lacks legacy routes or drift |
+| **Operational effectiveness** | Actual responses, in-scope queue/log/vendor fields, permissions, versions | Every copy, every day, and unexamined paths are safe |
 
-Chỉ có kết quả **unit test DTO** không chứng minh CDN, gateway hoặc tracing library không ghi toàn bộ response sau khi serialize. Assessor phải gắn bằng chứng với **bản triển khai và ranh giới thật**.
+**DTO unit test results** alone do not prove CDNs, gateways, or tracing libraries avoid logging entire post-serialization responses. Assessors must tie evidence to **live deployments and real boundaries**.
 
-## 16. Cách quản trị thay đổi schema và dữ liệu
+## 16. Governing Schema and Data Changes
 
-Một feature mới thường thêm field theo nhu cầu trước mắt; qua nhiều release, một Entity/DTO/event có thể trở thành tập dữ liệu tích lũy mà không còn ai xác nhận mục đích của từng trường.
+New features frequently add fields for immediate needs; over several releases, an Entity/DTO/event can balloon into an accumulated dataset where no one can verify why each field exists.
 
-### Gate trước khi thêm field
+### Pre-Addition Gate for Fields
 
-Một Pull Request thêm thuộc tính `customerBirthDate` vào service nên trả lời:
+A Pull Request adding `customerBirthDate` to a service should answer:
 
-1. User story/tác vụ nào đòi hỏi giá trị này? **Bằng chứng về nhu cầu** là gì?
-2. Field là dữ liệu cá nhân hoặc nhạy cảm tới mức nào?
-3. Có thể tính hoặc lấy ít chi tiết hơn, chỉ khi cần không?
-4. Ai nhận dữ liệu qua API, event, log, export, analytics và nhà cung cấp?
-5. Có thay đổi quyền/tenant/retention hoặc hệ thống lưu mới không?
-6. Có cần di chuyển/xóa data cũ hoặc xử lý bản sao đã phát sinh?
-7. Có tăng khả năng liên kết tập dữ liệu hoặc nguy cơ tái nhận dạng không?
-8. Những positive/negative tests và bằng chứng runtime nào cần cập nhật?
-9. Data Owner, Security, Legal/Privacy hoặc owner hệ thống nào cần review?
-10. Nếu trường bị bỏ sau thử nghiệm, **cách xóa hoặc dừng thu** là gì?
+1. Which user story/task requires this value? What is the **evidence of need**?
+2. To what extent is the field personal or sensitive data?
+3. Can it be computed or fetched with lower precision, only when needed?
+4. Who receives the data across APIs, events, logs, exports, analytics, and vendors?
+5. Does it alter permissions/tenants/retention or introduce a new storage system?
+6. Must legacy data be migrated/deleted or existing copies handled?
+7. Does it increase dataset linkability or re-identification risk?
+8. Which positive/negative tests and runtime evidence require updating?
+9. Which Data Owner, Security, Legal/Privacy, or system owners must review?
+10. If the field is retired after an experiment, **how is it deleted or stopped from collection**?
 
-Một schema change approval có ý nghĩa khi **đã đọc field semantics, consumer list và risk**; không phải chỉ check code style.
+A schema change approval is meaningful only when **field semantics, consumer lists, and risks have been read**—not merely checking code formatting.
 
-### CI/CD và policy-as-code
+### CI/CD and Policy-as-Code
 
-Có thể tự động kiểm tra:
-- So sánh OpenAPI/JSON schema để phát hiện field mới ở endpoint nhạy cảm.
-- Phát hiện JPA Entity được serialize trực tiếp ở controller.
-- Quét code/log pattern có nguy cơ ghi secret hoặc raw body.
-- Kiểm tra event schema/contract so với allowlist được duyệt.
-- Test JSON output và regression khi model thay đổi.
-- Tạo report thay đổi data flows và bắt buộc review khi có consumer/vendor mới.
+Automated checks can:
+- Diff OpenAPI/JSON schemas to spot new fields on sensitive endpoints.
+- Detect JPA Entities serialized directly in controllers.
+- Scan code/log patterns risking secret or raw body logging.
+- Check event schemas/contracts against approved allowlists.
+- Run JSON output tests and regression checks on model changes.
+- Generate data-flow change reports requiring reviews for new consumers/vendors.
 
-Automation hỗ trợ khám phá nhưng **không tự quyết định tính cần thiết của dữ liệu**: chỉ Business/Data Owner mới có ngữ cảnh mục đích, và Security/Privacy đánh giá các rủi ro/bắt buộc tương ứng.
+Automation supports discovery yet **cannot decide data necessity on its own**: only Business/Data Owners hold purpose context, while Security/Privacy evaluate corresponding risks and mandatory obligations.
 
-### Tình huống drift
+### Drift Scenarios
 
-IaC có thể quy định “không log request body” nhưng một debug flag production, APM agent hoặc proxy cấu hình ngoài pipeline vẫn ghi. Cần so **desired state với actual state**, thu event thử, kiểm tra điểm tiếp nhận và đánh dấu gap nếu chưa đủ bằng chứng.
+IaC might state "do not log request bodies," yet a production debug flag, APM agent, or out-of-band proxy configuration still records them. Compare **desired state vs. actual state**, send synthetic test events, inspect collection sinks, and mark gaps when evidence falls short.
 
-## 17. Retention và xóa dữ liệu thừa đã tồn tại
+## 17. Retention and Purging Pre-Existing Excess Data
 
-Giảm thu thập hôm nay không xử lý được mọi bản sao của dữ liệu đã thu hôm qua. Nếu quyết định một trường không còn cần thiết:
+Reducing collection today does not clean up copies of data already collected yesterday. Once a field is deemed unnecessary:
 
-- Ngừng thu và truyền trường đó ở nguồn, bao gồm API cũ.
-- Xác định những nơi đã lưu/truyền: database, search, analytics, cache, log, object storage, queue, DLQ, backup và vendor.
-- Xác định nghĩa vụ/hold và retention áp dụng trước khi xóa; **không xóa mù** bằng chứng hoặc hồ sơ cần giữ.
-- Lập kế hoạch xóa, ẩn danh hoặc giảm độ chi tiết ở từng store/consumer, bảo vệ tính toàn vẹn dữ liệu và khả năng khôi phục.
-- Với bản sao bất biến/backup, mô tả lifecycle và giới hạn xóa đúng theo cơ chế thực; xem xét nguy cơ dữ liệu đã xóa xuất hiện lại khi restore.
-- Đối chiếu kết quả và lưu bằng chứng **không sao chép lại toàn bộ thông tin nhạy cảm**.
+- Stop collecting and transmitting that field at the source, including legacy APIs.
+- Identify all places stored/transmitted: databases, search, analytics, caches, logs, object storage, queues, DLQs, backups, and vendors.
+- Identify applicable holds and retention obligations prior to deletion; **never blindly wipe** evidence or records required to be kept.
+- Plan deletion, anonymization, or precision reduction at each store/consumer while protecting data integrity and recoverability.
+- For immutable copies/backups, document real lifecycle mechanics and deletion limits; address the risk of deleted data reappearing on restore.
+- Reconcile outcomes and retain evidence **without re-copying full sensitive details**.
 
-Nếu chỉ thay response DTO mà data lake/warehouse và log chứa dữ liệu cũ vẫn được mọi người truy cập, minimization ở tầng giao diện có thể đã cải thiện nhưng **chưa đủ để kết luận xử lý dữ liệu toàn vòng đời đạt**.
+If only the response DTO changes while the data lake/warehouse and logs retain legacy data accessible to everyone, UI-tier minimization may have improved, yet **full lifecycle handling cannot be claimed complete**.
 
-### Tách ba kết luận
+### Separating Three Conclusions
 
-- **Collection minimized:** dữ liệu mới được thu ở mức đã duyệt.
-- **Processing/sharing minimized:** từng luồng và bên nhận chỉ xử lý dữ liệu cần.
-- **Retention/removal verified:** dữ liệu trong các store/bản sao được giữ và xử lý cuối vòng đời theo chính sách.
+- **Collection minimized:** New data is collected within approved bounds.
+- **Processing/sharing minimized:** Each flow and recipient processes only necessary data.
+- **Retention/removal verified:** Data across stores/copies is retained and disposed of end-of-lifecycle per policy.
 
-Một claim có thể PASS trong một phần và INCONCLUSIVE/FAIL ở phần khác. Không gộp lại chỉ vì cùng thuộc “data protection”.
+A claim may PASS in one aspect and be INCONCLUSIVE/FAIL in another. Never lump them together simply under "data protection."
 
-## 18. Phân vai và quyền ra quyết định
+## 18. Roles and Decision Authority
 
-| Vai trò | Trách nhiệm | Bằng chứng/đầu ra |
+| Role | Responsibility | Evidence / Output |
 | --- | --- | --- |
-| **Business/Product Owner** | Xác định chức năng/mục đích, tiêu chí dữ liệu cần cho nghiệp vụ | Use case, acceptance criteria, purpose decision |
-| **Data Owner / Steward** | Phân loại dữ liệu, quyết định trường/tập dữ liệu phục vụ mục đích và owner các bản sao | Data catalog, Purpose–Data Matrix, approval |
-| **Developer / Tech Lead** | Thiết kế DTO, query projection, event schema, logging và test | Source/PR, contract tests, integration results |
-| **Ops/SRE/Platform** | Quản lý gateway, APM, queue, data stores, backup, runtime config và evidence | Actual state, pipeline config, deployment, monitoring |
-| **Security/AppSec** | Threat model, risk scenario, control objective, test âm/dương, remediation | Risk assessment, control/test plan, findings |
-| **Legal/Privacy/Compliance** | Đánh giá căn cứ, nghĩa vụ, quyền dữ liệu, điều kiện dùng/giữ/chia sẻ | Review ý kiến và yêu cầu phù hợp |
-| **Risk/Service Owner** | Quyết định ưu tiên xử lý hoặc residual risk trong thẩm quyền | Risk treatment, exception và deadline |
-| **Assessor/Audit** | Xác minh claim, phạm vi, nguồn chứng cứ, finding và retest | Assessment và audit trail |
+| **Business/Product Owner** | Defines features/purposes and business data criteria | Use cases, acceptance criteria, purpose decisions |
+| **Data Owner / Steward** | Classifies data, approves fields/datasets for purpose, owns copy governance | Data catalog, Purpose-Data Matrix, approvals |
+| **Developer / Tech Lead** | Designs DTOs, query projections, event schemas, logging, and tests | Source/PRs, contract tests, integration results |
+| **Ops/SRE/Platform** | Manages gateways, APM, queues, data stores, backups, runtime configs, and evidence | Actual state, pipeline configs, deployments, monitoring |
+| **Security/AppSec** | Threat models, risk scenarios, control objectives, positive/negative tests, remediation | Risk assessments, control/test plans, findings |
+| **Legal/Privacy/Compliance** | Evaluates legal bases, obligations, data rights, and usage/retention/sharing terms | Advisory reviews and applicable requirements |
+| **Risk/Service Owner** | Decides remediation priorities or residual risk within authority | Risk treatments, exceptions, and deadlines |
+| **Assessor/Audit** | Verifies claims, scope, evidence sources, findings, and retests | Assessments and audit trails |
 
-**Người viết DTO không tự có quyền quyết định trường dữ liệu nào được phép giữ**, đặc biệt khi liên quan dữ liệu cá nhân, nghĩa vụ hoặc mục đích thứ cấp. Ngược lại, Data Owner xác định nhu cầu nhưng cần Developer/Ops chứng minh hệ thống thực sự thực hiện.
+**The developer writing a DTO does not unilaterally hold authority over which data fields may be kept**, especially regarding personal data, obligations, or secondary purposes. Conversely, Data Owners define necessity, while Developers/Ops must prove the system genuinely enforces it.
 
-## 19. Case study: Một endpoint hỗ trợ làm phình dữ liệu
+## 19. Case Study: A Support Endpoint Causing Data Bloat
 
-### Bối cảnh
+### Context
 
-Nền tảng thương mại điện tử dùng `orders-api` (Spring Boot), `support-service`, event bus và data warehouse. Nhóm chăm sóc khách hàng cần tra cứu trạng thái giao hàng. Để phát triển nhanh, team tạo endpoint `GET /support/orders/{id}` trả nguyên `OrderEntity`, trong đó có địa chỉ, email, số điện thoại, điểm đánh giá gian lận và trường nội bộ. Support UI chỉ hiển thị trạng thái và địa chỉ rút gọn; gateway có access log lưu response body khi debug. Một consumer analytics sử dụng lại event `OrderUpdated` chứa toàn bộ customer profile.
+An e-commerce platform runs `orders-api` (Spring Boot), `support-service`, an event bus, and a data warehouse. Customer care needs to check delivery status. To ship fast, the team builds `GET /support/orders/{id}` returning the raw `OrderEntity`, containing address, email, phone number, fraud score, and internal notes. The Support UI displays only status and a truncated address; the gateway access log dumps response bodies when debugging. An analytics consumer reuses the `OrderUpdated` event carrying the full customer profile.
 
-Các kiểm tra bảo mật ban đầu đều “PASS” vì API có authentication và đường truyền TLS.
+Initial security checks all "PASSED" because the API requires authentication and TLS transit.
 
-### Phân tích rủi ro
+### Risk Analysis
 
-| Phát hiện | Tại sao liên quan minimization? | Điều cần xác minh |
+| Finding | Why Does It Relate to Minimization? | What Must Be Verified? |
 | --- | --- | --- |
-| **F-DM-01:** API trả nguyên Entity | Backend tiết lộ nhiều trường không cần cho trạng thái đơn | Response schema, actor/tenant, field classification |
-| **F-DM-02:** gateway ghi response body | Bản sao dữ liệu nhạy cảm xuất hiện trong kho log | Runtime logging config, log sample an toàn, quyền và retention |
-| **F-DM-03:** event chứa customer profile | Consumer nhận dữ liệu vượt mục đích, nhiều bản sao | Event schema, subscriber inventory, DLQ/replay |
-| **F-DM-04:** query load toàn bộ Entity | Backend xử lý nhiều cột ngoài nhu cầu | SQL/JPA path, logs và cache |
-| **F-DM-05:** access tests chỉ kiểm tra HTTP 200 | Không chứng minh data minimization và tenant boundary | Negative tests, response allowlist và scope |
-| **F-DM-06:** dữ liệu đã lan sang warehouse | Sửa endpoint không xóa dữ liệu cũ | Data catalog, purpose, lifecycle và access controls |
+| **F-DM-01:** API returns raw Entity | Backend exposes many fields unneeded for order status | Response schema, actor/tenant, field classification |
+| **F-DM-02:** Gateway logs response bodies | Sensitive data copies appear in log stores | Runtime logging config, safe log samples, permissions, and retention |
+| **F-DM-03:** Event contains customer profile | Consumers receive data beyond purpose across multiple copies | Event schema, subscriber inventory, DLQ/replay |
+| **F-DM-04:** Query loads entire Entity | Backend processes columns beyond need | SQL/JPA paths, logs, and caches |
+| **F-DM-05:** Access tests only check HTTP 200 | Does not prove data minimization or tenant boundaries | Negative tests, response allowlists, and scope |
+| **F-DM-06:** Data already spread to warehouse | Fixing the endpoint does not remove historical data | Data catalog, purpose, lifecycle, and access controls |
 
-### Phương án cải tiến
+### Improvement Plan
 
-1. **Khoanh vùng mục đích:** Product/Data Owner xác định trường cần cho “hiển thị trạng thái giao hàng” theo từng vai trò.
-2. **Lập data flow thực tế:** liệt kê endpoint, query, cache, gateway/APM, event subscribers, warehouse, backup và owner.
-3. **Tạo response DTO riêng:** chỉ `orderId/status/lastUpdatedAt` (và trường nào khác có lý do được duyệt), không trả nguyên Entity.
-4. **Thu hẹp truy vấn:** chọn đúng cột, hàng thuộc tenant và đối tượng đã được phép; kiểm tra query/authorization riêng.
-5. **Giảm event:** chia thành schema có mục đích, cập nhật consumer và loại bỏ customer profile không cần.
-6. **Điều chỉnh logging:** tắt raw response body ở những đường không có căn cứ; dùng structured security events và test collector.
-7. **Xử lý bản sao cũ:** theo policy retention và nghĩa vụ, lập kế hoạch xóa/giảm chi tiết trong warehouse, DLQ và cache; quản lý backup riêng.
-8. **Triển khai và retest:** CI contract/negative tests, kiểm tra actual gateway, deployment ID, dataset và log với marker test.
-9. **Audit/đóng finding:** assessor đối chiếu phạm vi đã sửa; nếu warehouse chưa thể xử lý, ghi finding/residual risk và thời hạn riêng.
+1. **Scope purpose:** Product/Data Owner specifies exact fields needed for "displaying delivery status" by role.
+2. **Map actual data flows:** List endpoints, queries, caches, gateway/APM, event subscribers, warehouse, backups, and owners.
+3. **Create dedicated response DTO:** Only `orderId/status/lastUpdatedAt` (plus any explicitly justified approved fields), never returning raw Entities.
+4. **Narrow queries:** Select exact columns and rows belonging to authorized tenants and objects; verify query/authorization separately.
+5. **Slim down events:** Split into purpose-specific schemas, update consumers, and drop unnecessary customer profiles.
+6. **Adjust logging:** Disable raw response body logging where unjustified; use structured security events and test collectors.
+7. **Handle legacy copies:** Per retention policies and obligations, plan deletion/detail-reduction across warehouse, DLQs, and caches; manage backups separately.
+8. **Deploy and retest:** CI contract/negative tests, check live gateway, deployment ID, datasets, and logs with test markers.
+9. **Audit/close findings:** Assessor verifies fixed scope; if the warehouse remains unaddressed, track a separate finding/residual risk with a deadline.
 
-### Vì sao authentication và TLS không đủ?
+### Why Authentication and TLS Are Not Enough
 
-AuthN chứng minh danh tính của client, TLS bảo vệ đường truyền; cả hai **không trả lời field nào cần hiển thị** và **có bao nhiêu nơi nhận dữ liệu**. Một client hoàn toàn hợp lệ vẫn có thể nhận dữ liệu thừa hoặc một log processor được ủy quyền nhưng không có nhu cầu nghiệp vụ lại nhận toàn bộ response.
+AuthN verifies client identity, and TLS protects transit; neither **answers which fields should be shown** nor **how many destinations receive the data**. A fully valid client can still receive excess fields, or an authorized log processor lacking business need can capture full responses.
 
-### Một claim có thể kiểm chứng
+### A Verifiable Claim
 
-> **CLAIM-DM-01:** Ở bản triển khai production đã đánh giá, endpoint xem trạng thái đơn cho actor được phép chỉ trả những trường trong allowlist được Data Owner duyệt, không ghi body vào các log pipeline nằm trong phạm vi đã kiểm tra, và truy vấn chỉ lấy hàng/cột cần thiết. Những data stores và consumer ngoài phạm vi được liệt kê riêng.
+> **CLAIM-DM-01:** In the evaluated production deployment, the order status endpoint returns to authorized actors strictly the fields in the Data Owner-approved allowlist, does not log bodies into inspected logging pipelines, and queries retrieve only needed rows/columns. Out-of-scope data stores and consumers are listed separately.
 
-Đây là cách viết **đúng phạm vi**, không khẳng định toàn bộ dữ liệu production đã được tối thiểu khi một số bản sao chưa được kiểm tra.
+This phrasing stays **truthfully scoped**, avoiding claiming all production data is minimized while uninspected copies remain.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercise
 
-**Tình huống:** một team bổ sung tính năng “theo dõi hành trình đơn hàng” cho ứng dụng Java/Spring Boot. Yêu cầu người dùng chỉ cần xem trạng thái và thời gian dự kiến. Dữ liệu hiện đang chảy qua:
-- Form nhập `orderId`, email, số điện thoại và ngày sinh.
-- API gọi `SELECT *` trên database đơn hàng.
-- API trả nguyên `OrderEntity` chứa địa chỉ, lịch sử thanh toán, ghi chú hỗ trợ và `riskScore`.
-- Event `TrackingUpdated` gửi toàn bộ thông tin khách hàng tới năm consumers.
-- Gateway/tracing lưu raw request/response cho “debug”.
-- Analytics lưu mã định danh dùng chung và vị trí giao nhận chi tiết.
-- Worker export có quyền đọc toàn bộ đơn hàng đa tenant.
-- Backup và DLQ có dữ liệu tích lũy từ nhiều năm.
+**Scenario:** A team adds an "order journey tracking" feature to a Java/Spring Boot application. Users only need to see status and estimated delivery time. Data currently flows as follows:
+- Form collects `orderId`, email, phone number, and date of birth.
+- API runs `SELECT *` on the orders database.
+- API returns raw `OrderEntity` holding address, payment history, support notes, and `riskScore`.
+- Event `TrackingUpdated` pushes full customer details to five consumers.
+- Gateway/tracing stores raw requests/responses for "debugging."
+- Analytics stores shared global identifiers and precise delivery coordinates.
+- Export worker has permissions to read all orders across tenants.
+- Backups and DLQs hold years of accumulated data.
 
-### Yêu cầu
+### Requirements
 
-1. Viết **mục đích xử lý** và tạo Purpose–Data Matrix cho tối thiểu sáu field.
-2. Chỉ ra ít nhất **sáu điểm dữ liệu thừa/đường lan truyền** và rủi ro tương ứng.
-3. Thiết kế input/output DTO và query projection phù hợp với chức năng theo dõi; giải thích vì sao vẫn cần authorization.
-4. Đề xuất schema event **chỉ chứa thông tin cần cho consumer cụ thể**; nêu phương án nếu một consumer cần thêm dữ liệu có quyền.
-5. Thiết kế **năm security controls** và **tám tests**, trong đó có request field injection, cross-tenant, log/trace, queue/DLQ, export và data warehouse.
-6. Lập evidence record gồm mục đích, owner, approved fields, build/deployment, sources, test run, reviewer và giới hạn chưa kiểm tra.
-7. Trình bày cách xử lý dữ liệu cũ ở backups và warehouse mà không xóa nhầm dữ liệu chịu nghĩa vụ lưu giữ.
-8. Nêu ai được quyết định thêm trường `customerBirthDate` vào feature sau này; những thay đổi nào kích hoạt review lại?
+1. Write the **processing purpose** and build a Purpose-Data Matrix for at least six fields.
+2. Point out at least **six areas of excess data/propagation** and their corresponding risks.
+3. Design input/output DTOs and query projections aligned with tracking; explain why authorization is still necessary.
+4. Propose an event schema **containing only info needed for specific consumers**; outline an approach if one consumer legitimately needs additional authorized data.
+5. Design **five security controls** and **eight tests**, covering request field injection, cross-tenant, logs/traces, queue/DLQ, exports, and the data warehouse.
+6. Draft an evidence record capturing purpose, owner, approved fields, build/deployment, sources, test runs, reviewer, and untested limitations.
+7. Explain how to handle historical data in backups and the warehouse without accidentally deleting data subject to retention obligations.
+8. Specify who may approve adding `customerBirthDate` to the feature later, and which changes trigger reassessment.
 
-### Hướng giải mẫu
+### Sample Guidance
 
-| Vấn đề | Hướng xử lý | Evidence cần có |
+| Issue | Remediation Direction | Required Evidence |
 | --- | --- | --- |
-| Form thu ngày sinh/số điện thoại | Bỏ nếu không có nhu cầu độc lập, dùng identity/`orderId` theo quy trình | Form contract, API request validation, field decision |
-| `SELECT *` | Query projection đúng cột/hàng, giới hạn tenant từ authenticated context | SQL/JPA review, integration query test |
-| Trả Entity | Tạo DTO status tối thiểu, schema allowlist và negative tests | JSON contract tests, deployment evidence |
-| Event quá rộng | Phân loại consumer, schema theo mục đích, tránh profile mặc định | Event schema, queue/payload sampling đã làm sạch |
-| Logs/traces raw body | Tắt tại nguồn, structured events, kiểm tra gateway/APM | Synthetic marker, collector/trace inspection |
-| Analytics có vị trí chi tiết | Đánh giá mục đích và aggregation, mức độ chi tiết/tái nhận dạng | Data product review, query/dataset assessment |
-| Worker toàn quyền | Thu hẹp IAM và job scope, kiểm tra tenant/resource | Effective policy, allowed/denied tests |
-| Backup/DLQ dữ liệu cũ | Inventory, retention/hold và lifecycle riêng, reconciliation | Backup policy, purge/restore test, gap record |
+| Form collects DOB/phone | Remove unless independently justified; use session identity/`orderId` per workflow | Form contract, API request validation, field decision |
+| `SELECT *` | Query projection for exact columns/rows, tenant-scoped from authenticated context | SQL/JPA review, integration query tests |
+| Returning Entity | Minimal status DTO, schema allowlist, and negative tests | JSON contract tests, deployment evidence |
+| Overly broad events | Segregate consumers, purpose-driven schemas, avoid default profiles | Event schemas, sanitized queue/payload sampling |
+| Raw body in logs/traces | Disable at source, structured events, inspect gateway/APM | Synthetic markers, collector/trace inspection |
+| Detailed location in analytics | Assess purpose and aggregation, granularity/re-identification | Data product review, query/dataset assessment |
+| Over-privileged worker | Narrow IAM and job scope; enforce tenant/resource checks | Effective policies, allowed/denied tests |
+| Old data in backups/DLQs | Inventory, retention/holds, dedicated lifecycles, reconciliation | Backup policy, purge/restore tests, gap records |
 
-**Câu hỏi nâng cao:** Nếu nhóm đã đổi API thành DTO chỉ có hai field nhưng backend vẫn lưu nguyên request vào log và gửi thông tin khách qua event, liệu có được ghi `DATA_MINIMIZATION=PASS` không?
+**Advanced question:** If the team switches the API to a two-field DTO while the backend still logs raw requests and emits customer details in events, can `DATA_MINIMIZATION=PASS` be recorded?
 
-**Định hướng:** chỉ có thể đánh giá **response contract** đã cải thiện; **flow end-to-end** chưa đạt hoặc chưa đủ bằng chứng. Phải sửa log, event, data access/bản sao và test lại theo scope rồi mới kết luận mức độ đáp ứng.
+**Guidance:** Only **response contract** minimization improved; the **end-to-end flow** fails or lacks evidence. Logs, events, data access/copies must be fixed and retested within scope before concluding compliance.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-| Nhận định thiếu căn cứ | Vì sao nguy hiểm? | Cách làm tốt hơn |
+| Unfounded Claim | Why Is It Dangerous? | Better Practice |
 | --- | --- | --- |
-| “Đã mã hóa dữ liệu nên thu bao nhiêu cũng được.” | Encryption không chứng minh cần thu hoặc chia sẻ | Purpose–Data Matrix, giới hạn trường và bản sao |
-| “Đã có authentication nên trả Entity không sao.” | Actor hợp lệ vẫn có thể nhận dữ liệu vượt mục đích | Response allowlist và quyền cấp tài nguyên |
-| “Chỉ bỏ trường trên UI là đã tối thiểu.” | API, logs, storage, queue vẫn có dữ liệu | Kiểm tra toàn data flow, không chỉ màn hình |
-| “Trả DTO nhỏ nên backend không xử lý thừa.” | Entity có thể đã load toàn bộ và ghi vào memory/log | Query projection, data access review |
-| “Hash email nghĩa là dữ liệu đã ẩn danh.” | Hash cố định có thể hỗ trợ suy đoán/liên kết | Đánh giá khả năng tái nhận dạng, governance của join keys |
-| “Dùng aggregate thì không còn rủi ro riêng tư.” | Nhóm nhỏ/truy vấn chồng chéo có thể lộ dữ liệu | Aggregation policy và rủi ro tái nhận dạng |
-| “Tất cả event consumers đều đáng tin.” | Trusted transport không có nghĩa bên nhận cần toàn bộ field | Consumer purpose và topic/schema separation |
-| “Redaction ở collector xử lý mọi lộ log.” | Dữ liệu có thể đã lưu ở nguồn/proxy trước đó | Không ghi dữ liệu thừa từ nguồn, test end-to-end |
-| “Trường mới trong Entity không ảnh hưởng API.” | Serialize Entity hoặc generic mapper có thể tự thêm field | Explicit DTO, contract regression tests |
-| “Không thấy dữ liệu nhạy cảm trong scan tức là không có.” | Nguồn scan thiếu quyền, sample không bao phủ | Kiểm tra health/completeness, dùng INCONCLUSIVE |
-| “Dữ liệu giả danh hoàn toàn vô hại.” | Có thể tái liên kết qua nhiều tập dữ liệu | Hạn chế linkability, permission và retention |
-| “Chỉ cần xóa database row để hoàn thành minimization.” | Backup, log, cache, warehouse, DLQ vẫn có bản sao | Copy inventory, retention/purge và đối soát |
-| “Đã có exception thì yêu cầu đã PASS.” | Risk acceptance không thay đổi control kỹ thuật | Tách status, residual risk, reviewer và hạn |
-| “Giảm số trường đồng nghĩa giảm rủi ro theo cùng tỷ lệ.” | Rủi ro phụ thuộc dữ liệu/actor/đường gây hại | Đánh giá theo asset, sensitivity và threat scenarios |
-| “Không được giảm security logs vì phục vụ audit.” | Log vẫn có thể và nên giảm payload nhạy cảm không cần | Phân loại event, giữ metadata đủ chứng minh, retention đúng |
-| “Review schema một lần là đủ.” | Feature, consumer, APM, policy và data store thay đổi | Trigger theo change, runtime verification và retest |
+| "Data is encrypted, so we can collect as much as we want." | Encryption does not justify collection or sharing | Purpose-Data Matrix, limit fields and copies |
+| "Authentication exists, so returning the Entity is fine." | Valid actors can still receive data beyond purpose | Response allowlists and resource-level authorization |
+| "Hiding fields on the UI achieves minimization." | APIs, logs, storage, and queues still hold the data | Inspect entire data flows, not just UI screens |
+| "Returning a small DTO means the backend processes minimally." | The Entity may still be fully loaded into memory/logs | Query projections, data access reviews |
+| "Hashing email makes data anonymous." | Static hashes enable guessing and cross-linking | Assess re-identification risk, govern join keys |
+| "Using aggregates eliminates privacy risk." | Small groups/overlapping queries can still leak data | Aggregation policies and re-identification assessment |
+| "All event consumers are trusted." | Trusted transport does not mean recipients need all fields | Consumer purposes and topic/schema separation |
+| "Collector redaction catches all log leaks." | Data may already be saved at sources/proxies upstream | Avoid logging excess at source; test end-to-end |
+| "Adding Entity fields won't affect the API." | Direct Entity serialization or generic mappers auto-expose fields | Explicit DTOs, contract regression tests |
+| "Scan found no sensitive data, so none exists." | Scanner lacked permissions or sampling missed coverage | Check health/completeness; use INCONCLUSIVE |
+| "Pseudonymous data is completely harmless." | Can be re-linked across multiple datasets | Restrict linkability, permissions, and retention |
+| "Deleting a database row finishes minimization." | Backups, logs, caches, warehouses, and DLQs keep copies | Copy inventories, retention/purging, and reconciliation |
+| "An exception makes the requirement PASS." | Risk acceptance does not alter technical controls | Separate statuses, residual risk, reviewer, and expiry |
+| "Fewer fields cut risk proportionally." | Risk depends on data sensitivity, actors, and harm paths | Assess by asset, sensitivity, and threat scenarios |
+| "Security logs cannot be minimized because of audits." | Logs can and should strip unnecessary sensitive payloads | Classify events, keep sufficient audit metadata, set proper retention |
+| "Reviewing schemas once is enough." | Features, consumers, APM, policies, and stores evolve | Change-driven triggers, runtime checks, and retests |
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Data minimization** là giới hạn dữ liệu theo **mục đích, trường, tập bản ghi, độ chi tiết, thời gian, số bản sao, khả năng liên kết và đối tượng nhận** trong toàn vòng đời.
-- **Mục đích xử lý phải được xác định trước**, sau đó mới quyết định field nào cần thiết; một trường không có rationale không tự có quyền tồn tại vì đã nằm trong database.
-- **Encryption, access control, pseudonymization và retention** hỗ trợ bảo vệ dữ liệu nhưng không thay thế quyết định có cần thu/lan truyền dữ liệu hay không.
-- API Java/Spring Boot nên dùng **request/response DTO rõ ràng, giới hạn dữ liệu được query**, kiểm tra authorization và quản lý schema/event/log; không serialize nguyên Entity mặc định.
-- **Log, trace, queue, analytics, export, backup và vendor** đều có thể tạo bản sao ngoài mục đích; sửa API response là chưa đủ để chứng minh flow đã tối thiểu.
-- Bằng chứng cần nối **risk → requirement → control → positive/negative tests → runtime evidence → finding → remediation/retest**, có owner, version, môi trường, thời điểm và giới hạn rõ.
-- **Security assurance phải diễn ra liên tục** khi thêm field, API, consumer, role, data store hoặc đổi logging/config; control có thể drift và kết luận PASS cũ có thể không còn hiệu lực.
+- **Data minimization** limits data across **purpose, fields, record sets, granularity, duration, copy counts, linkability, and recipients** throughout the lifecycle.
+- **Processing purposes must be defined first**, then determine which fields are needed; a field lacking rationale does not deserve to stay merely because it sits in a database.
+- **Encryption, access control, pseudonymization, and retention** support data protection yet do not replace deciding whether data should be collected or propagated.
+- Java/Spring Boot APIs should use **explicit request/response DTOs, constrained database queries**, authorization checks, and managed schemas/events/logs; never serialize raw Entities by default.
+- **Logs, traces, queues, analytics, exports, backups, and vendors** can all create out-of-purpose copies; fixing API responses alone is insufficient to prove a flow is minimized.
+- Evidence must link **risk -> requirement -> control -> positive/negative tests -> runtime evidence -> findings -> remediation/retest**, with clear owners, versions, environments, timestamps, and limitations.
+- **Security assurance must operate continuously** whenever fields, APIs, consumers, roles, or data stores are added or logging/configs change; controls can drift, invalidating past PASS conclusions.

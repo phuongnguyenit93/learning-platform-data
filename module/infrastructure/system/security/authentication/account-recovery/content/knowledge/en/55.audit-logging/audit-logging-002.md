@@ -1,14 +1,14 @@
 # Recovery actor recording
 
-## 1. Ghi nhận actor để trả lời đúng câu hỏi “ai đã làm?”
+## 1. Recording the actor to accurately answer "who did it?"
 
-Trong khôi phục tài khoản, tài khoản bị thay đổi không nhất thiết là danh tính của người gửi yêu cầu. Một người nhập email của Lan có thể là Lan, một người nhầm địa chỉ hoặc kẻ đang tìm cách chiếm tài khoản. Nếu nhật ký ngay lập tức ghi người gửi là Lan, hệ thống đã biến một lời khai thành kết luận danh tính.
+In account recovery, the account being modified is not necessarily the identity of the person submitting the request. Someone entering Lan's email could be Lan, someone mistyping an address, or an attacker attempting to take over the account. If the log immediately records the sender as Lan, the system has turned a claim into an identity conclusion.
 
-Recovery actor recording là việc ghi nhận chủ thể tham gia từng hành động khôi phục, nguồn xác định chủ thể và những giới hạn của kết luận đó. Mục tiêu là dựng lại diễn biến mà không làm người đọc hiểu quá mức bằng chứng hệ thống thực sự có.
+Recovery actor recording is the practice of recording the subject participating in each recovery action, the source that identified that subject, and the limits of that conclusion. The goal is to reconstruct the sequence of events without causing readers to over-interpret the evidence the system actually holds.
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes) hướng dẫn ghi đủ thông tin về thời điểm, nơi xảy ra, chủ thể và hành động của sự kiện. Trong luồng khôi phục, phần “chủ thể” cần bao gồm cả trường hợp chưa biết người yêu cầu là ai.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes) guides recording sufficient information about when, where, who, and what happened for an event. In a recovery flow, the "who" must cover cases where the requester's identity is not yet known.
 
-Ví dụ sai:
+Incorrect example:
 
 ```json
 {
@@ -17,98 +17,98 @@ Ví dụ sai:
 }
 ```
 
-Nếu giá trị được suy ra chỉ từ email người gọi nhập, bản ghi này không chứng minh Lan đã yêu cầu khôi phục.
+If the value is inferred solely from the email entered by the caller, this record does not prove Lan requested recovery.
 
-Một mô tả thận trọng hơn là: “một người yêu cầu chưa xác thực đã gửi yêu cầu liên quan đến tài khoản này”. Khả năng liên kết yêu cầu với tài khoản và khả năng xác định danh tính người gửi là hai việc riêng.
+A more careful description is: "an unauthenticated requester submitted a request related to this account". The ability to associate a request with an account and the ability to identify the sender are two separate things.
 
-## 2. Phân biệt actor, subject và bên thực thi
+## 2. Distinguishing actor, subject, and executing party
 
-Một sự kiện có thể liên quan nhiều danh tính. Không nên ép tất cả vào một trường `userId`.
+An event may involve multiple identities. Do not force all of them into a single `userId` field.
 
-| Vai trò trong bản ghi | Ý nghĩa | Ví dụ |
+| Role in record | Meaning | Example |
 | --- | --- | --- |
-| Actor | Chủ thể trực tiếp khởi tạo hành động đang được ghi | Người yêu cầu, nhân viên hỗ trợ hoặc tác vụ tự động |
-| Subject hoặc target | Tài khoản hay đối tượng bị tác động | Tài khoản đang được thay MFA |
-| Approver | Chủ thể phê duyệt theo quy trình | Nhân viên thứ hai chấp thuận thao tác ngoại lệ |
-| Executed by | Danh tính kỹ thuật thực thi thay đổi | Dịch vụ recovery xử lý command |
-| Recorded by | Thành phần phát sinh hoặc thu nhận bản ghi | Ứng dụng hoặc bộ thu audit |
+| Actor | The subject directly initiating the action being recorded | Requester, support agent, or automated job |
+| Subject or target | The account or object being acted upon | The account having its MFA replaced |
+| Approver | The subject approving per workflow policy | Second staff member approving an exception operation |
+| Executed by | Technical identity executing the change | Recovery service processing the command |
+| Recorded by | Component generating or ingesting the record | Application or audit collector |
 
-Một người dùng có thể tự khởi tạo thay đổi trên tài khoản của mình. Khi đó actor và subject có thể cùng trỏ tới một danh tính tài khoản, nhưng sự trùng nhau cần có cơ sở xác thực phù hợp.
+A user may self-initiate a change on their own account. In that case, actor and subject may point to the same account identity, but that equivalence requires appropriate authentication backing.
 
-Trong một thao tác hỗ trợ, actor có thể là nhân viên hỗ trợ và subject là tài khoản khách hàng. Nếu dịch vụ ghi actor bằng ID khách hàng chỉ vì đang thao tác “thay mặt khách”, trách nhiệm của nhân viên sẽ biến mất khỏi nhật ký.
+In a support operation, the actor may be the support agent and the subject the customer account. If the service records the customer ID as the actor simply because it is acting "on behalf of the customer", agent accountability disappears from the log.
 
-Tương tự, khi một dịch vụ thực thi command đã được phê duyệt, danh tính dịch vụ không nên che mất người khởi tạo. Ngược lại, không được ghi một người dùng như thể chính họ trực tiếp thực thi các bước tự động mà không nêu thành phần xử lý.
+Similarly, when a service executes an approved command, the service identity should not obscure the initiator. Conversely, a user must not be recorded as though they directly executed automated steps without naming the processing component.
 
-Tên trường cụ thể có thể khác nhau. Điều quan trọng là schema diễn đạt rõ vai trò và được sử dụng nhất quán.
+Specific field names may vary. What matters is that the schema clearly expresses the roles and is used consistently.
 
-## 3. Không gán danh tính vượt quá mức đã biết
+## 3. Do not assign identity beyond what is known
 
-Trạng thái của người yêu cầu thay đổi theo từng bước. Nhật ký phải phản ánh thông tin có thẩm quyền tại thời điểm sự kiện xảy ra.
+The requester's state changes step by step. Logs must reflect authoritative information at the time the event occurred.
 
-| Tình huống | Điều có thể ghi nhận | Điều chưa được suy ra |
+| Situation | What can be recorded | What may not be inferred |
 | --- | --- | --- |
-| Người gọi nhập email | Có một tương tác yêu cầu khôi phục với dữ liệu khai báo | Người gọi là chủ email hoặc chủ tài khoản |
-| Người gọi trình token chưa được kiểm tra | Có một lần trình bằng chứng | Token hợp lệ hoặc người gọi có quyền thay credential |
-| Một mã dùng một lần được chấp nhận | Một điều kiện của quy trình đã đạt trong phạm vi được định nghĩa | Mọi yêu cầu khôi phục đều hoàn tất |
-| Chính sách khôi phục chấp nhận đủ bằng chứng | Người yêu cầu có quyền thực hiện các hành động khôi phục cụ thể | Người đó có toàn bộ quyền của một session đăng nhập thông thường |
-| Một principal đã được xác thực | Hệ thống đã xác nhận credential hoặc ngữ cảnh xác thực tương ứng | Có bằng chứng chắc chắn về cá nhân đang cầm thiết bị |
-| Nhân viên hỗ trợ được xác thực | Hành động gắn với principal của nhân viên | Nhân viên được phép thực hiện mọi thao tác trên mọi tài khoản |
+| Caller enters an email | A recovery request interaction occurred with claimed data | The caller is the email owner or account owner |
+| Caller presents an unchecked token | A proof presentation occurred | The token is valid or the caller is authorized to change credentials |
+| A one-time code is accepted | A workflow condition was met within the defined scope | All recovery requirements are complete |
+| Recovery policy accepts sufficient evidence | The requester is authorized for specific recovery actions | The person has all privileges of a regular sign-in session |
+| A principal is authenticated | The system verified the corresponding credential or auth context | Definitive proof of the physical person holding the device |
+| Support agent is authenticated | Action is tied to the agent's principal | The agent is allowed to perform every operation on every account |
 
-Có thể cấp một `recoveryActorRef` riêng cho tương tác khôi phục để liên kết các sự kiện khi chưa có principal đăng nhập. Đây là định danh tham chiếu do máy chủ quản lý, không phải token cấp quyền.
+A dedicated `recoveryActorRef` can be issued for the recovery interaction to correlate events before a logged-in principal exists. This is a server-managed reference identifier, not an authorization token.
 
-Không mặc định cùng IP, cookie hay trình duyệt nghĩa là cùng một con người. Tín hiệu đó có thể giúp đối chiếu nhưng không đủ để kết luận danh tính.
+Do not assume the same IP, cookie, or browser means the same physical person. Those signals can aid correlation but are insufficient to conclude identity.
 
-Nếu người yêu cầu được xác minh ở bước sau, giữ nguyên ý nghĩa của các bản ghi trước. Có thể thêm sự kiện liên kết hoặc đánh giá mới, nêu rõ từ thời điểm nào và bằng căn cứ nào quan hệ được chấp nhận. Không sửa ngược lịch sử để mọi hành động ban đầu đều mang nhãn “đã xác thực”.
+If the requester is verified in a later step, preserve the meaning of earlier records. New linking or evaluation events can be added, explicitly stating from when and on what basis the relationship was accepted. Do not rewrite history retroactively so that all initial actions bear an "authenticated" label.
 
-## 4. Lấy thông tin actor từ nguồn có thẩm quyền
+## 4. Obtaining actor information from authoritative sources
 
-Thông tin trong payload do người gọi gửi có thể là dữ liệu khai báo, không phải bằng chứng actor.
+Information in a caller-submitted payload may be claimed data, not actor evidence.
 
-Những giá trị như `actorId`, `role=admin`, `approvedBy` hoặc `onBehalfOf` không được tin chỉ vì xuất hiện trong JSON, query hoặc header. Máy chủ cần lấy danh tính từ security context đã được kiểm tra và đối chiếu quyền tại nơi xử lý hành động.
+Values such as `actorId`, `role=admin`, `approvedBy`, or `onBehalfOf` must not be trusted merely because they appear in JSON, query parameters, or headers. The server must obtain identity from a verified security context and check authorization where the action is processed.
 
-Các nguồn có thể dùng tùy kiến trúc:
+Usable sources depend on the architecture:
 
-- Principal người dùng đã được tầng xác thực của ứng dụng kiểm tra.
-- Ngữ cảnh phiên khôi phục được máy chủ quản lý, kèm phạm vi hành động được cấp.
-- Principal nhân viên từ hệ thống hỗ trợ có kiểm soát truy cập.
-- Danh tính workload đã được dịch vụ đích xác thực.
-- Bản ghi phê duyệt và ủy quyền đã được xác nhận, còn phù hợp với thao tác.
+- User principal verified by the application's authentication layer.
+- Server-managed recovery session context, along with the granted action scope.
+- Staff principal from an access-controlled support system.
+- Workload identity authenticated by the target service.
+- Verified approval and delegation records still valid for the operation.
 
-Các header chuyển tiếp danh tính chỉ có giá trị trong một ranh giới tin cậy được thiết lập và kiểm soát. Không mặc định mọi header mang tên nội bộ đều do gateway đáng tin cậy tạo ra.
+Identity-forwarding headers are only valid within an established and controlled trust boundary. Do not assume every header with an internal-sounding name was generated by a trusted gateway.
 
-Xác thực kết nối giữa hai dịch vụ cho biết bên gọi kỹ thuật là ai; nó không tự chứng minh mọi danh tính người dùng mà bên gọi đính kèm. Nếu cần truyền danh tính khởi tạo, phải có hợp đồng kiểm tra nguồn, tính toàn vẹn, mục đích và phạm vi sử dụng của ngữ cảnh đó.
+Authenticating the connection between two services identifies the technical caller; it does not automatically prove every user identity attached by the caller. If initiating identity must be propagated, there must be a contract verifying the source, integrity, purpose, and usage scope of that context.
 
-Theo [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request), quyền cần được kiểm tra cho từng request. Bản ghi actor đã xác thực không thay thế quyết định cho phép hành động cụ thể trên tài khoản cụ thể.
+Per the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request), permissions must be validated on every request. An authenticated actor record does not replace the authorization decision for a specific action on a specific account.
 
-Không suy ra mức đảm bảo xác thực chỉ từ tên phương thức hoặc một cờ giao diện. Nếu ghi mức đảm bảo, phải lấy từ cơ chế đánh giá được định nghĩa và có thể đối chiếu.
+Do not infer authentication assurance level solely from a method name or a UI flag. If an assurance level is recorded, it must come from a defined, verifiable evaluation mechanism.
 
-## 5. Thông tin nào giúp diễn giải actor?
+## 5. What information helps interpret the actor?
 
-Schema dưới đây là thiết kế minh họa cho bài học, không phải định dạng bắt buộc của một tiêu chuẩn.
+The schema below is an illustrative design for this lesson, not a mandatory standard format.
 
-| Nhóm dữ liệu | Trường minh họa | Mục đích |
+| Data group | Illustrative field | Purpose |
 | --- | --- | --- |
-| Phân loại chủ thể | `actor.kind` | Phân biệt người yêu cầu, người dùng đã xác thực, nhân viên và máy |
-| Định danh | `actor.principalRef`, `actor.recoveryActorRef` | Tham chiếu danh tính đã biết hoặc tương tác chưa gắn principal |
-| Không gian danh tính | `actor.issuerRef`, `actor.tenantRef` | Tránh nhầm ID giữa nhà phát hành hoặc tenant |
-| Nguồn nhận diện | `actor.identitySource` | Cho biết nguồn có thẩm quyền của thông tin actor |
-| Ngữ cảnh xác thực | `actor.authenticationState`, `authContextRef` | Diễn giải actor đã đáp ứng điều kiện gì tại thời điểm đó |
-| Quyền hành động | `authorization.decisionRef`, `policyVersion` | Đối chiếu quyết định cho phép hoặc từ chối |
-| Đối tượng bị tác động | `subject.accountRef`, `subject.tenantRef` | Tách tài khoản mục tiêu khỏi người thực hiện |
-| Liên kết nghiệp vụ | `recoveryRequestRef`, `interactionRef` | Nối các sự kiện trong cùng quá trình |
-| Trách nhiệm kỹ thuật | `executedBy`, `recordedBy` | Tách người khởi tạo khỏi dịch vụ thực thi và nơi ghi |
+| Subject classification | `actor.kind` | Distinguish requester, authenticated user, staff, and machine |
+| Identifier | `actor.principalRef`, `actor.recoveryActorRef` | Reference a known identity or an unattached interaction |
+| Identity namespace | `actor.issuerRef`, `actor.tenantRef` | Avoid ID collisions across issuers or tenants |
+| Identification source | `actor.identitySource` | Indicate the authoritative source of actor information |
+| Authentication context | `actor.authenticationState`, `authContextRef` | Interpret what conditions the actor met at that time |
+| Action authorization | `authorization.decisionRef`, `policyVersion` | Cross-check the allow or deny decision |
+| Affected object | `subject.accountRef`, `subject.tenantRef` | Separate target account from acting party |
+| Business correlation | `recoveryRequestRef`, `interactionRef` | Link events within the same process |
+| Technical accountability | `executedBy`, `recordedBy` | Separate initiator from executing service and recorder |
 
-ID cần có phạm vi rõ ràng. Chuỗi `1234` có thể là khách hàng ở tenant này nhưng là nhân viên ở hệ thống khác. Dùng tham chiếu ổn định và không tái sử dụng theo cách khiến lịch sử gắn sang người mới.
+IDs need clear scoping. The string `1234` might be a customer in one tenant and an employee in another system. Use stable references and do not reuse them in ways that attach history to a new person.
 
-Tên hiển thị, email và vai trò hiện tại có thể thay đổi. Khi cần biết quyền của actor tại thời điểm hành động, lưu tham chiếu quyết định hoặc dữ liệu tóm tắt được kiểm soát tại thời điểm đó, thay vì luôn tra vai trò hiện tại rồi coi đó là sự thật lịch sử.
+Display names, emails, and current roles can change. When it is necessary to know the actor's permissions at the time of action, store a decision reference or controlled summary snapshot from that moment, rather than always looking up current roles and treating them as historical fact.
 
-Không cần sao chép toàn bộ profile, danh sách quyền hoặc credential vào log. Chọn thông tin đủ để điều tra và giữ phần chi tiết cần bảo vệ trong kho phù hợp.
+There is no need to copy the full profile, permission list, or credentials into logs. Select enough information for investigation and keep protected details in an appropriate store.
 
-Nếu chưa biết principal, để giá trị không có một cách có chủ đích và ghi trạng thái chưa xác thực. Không điền ID tài khoản mục tiêu chỉ để tránh một trường null.
+If the principal is not yet known, intentionally leave the value absent and record the unauthenticated state. Do not populate the target account ID just to avoid a null field.
 
-## 6. Ví dụ người yêu cầu có quyền khôi phục giới hạn
+## 6. Example of a requester with limited recovery authorization
 
-Giả sử người yêu cầu mất MFA và đã đáp ứng các điều kiện cần thiết để thay phương thức đó. Hệ thống cấp quyền giới hạn cho đúng request, chưa tạo session có toàn quyền.
+Suppose a requester lost MFA and met the necessary conditions to replace that method. The system grants limited authority for that specific request without creating a full-privilege session.
 
 ```json
 {
@@ -142,111 +142,111 @@ Giả sử người yêu cầu mất MFA và đã đáp ứng các điều kiệ
 }
 ```
 
-Các giá trị chỉ mang tính minh họa. `RECOVERY_AUTHORIZED` diễn đạt quyền giới hạn theo workflow trong ví dụ, không phải một mức đảm bảo xác thực chuẩn hóa.
+The values are illustrative only. `RECOVERY_AUTHORIZED` expresses workflow-scoped limited authorization in the example, not a standardized authentication assurance level.
 
-Bản ghi nói rằng một tương tác được cấp quyền thay MFA đã tạo thay đổi trên tài khoản mục tiêu. Nó không khẳng định chỉ từ bằng chứng này rằng đã xác minh danh tính pháp lý của một cá nhân hoặc người đó được phép làm mọi việc khác.
+The record states that an interaction authorized to replace MFA produced a change on the target account. It does not assert from this evidence alone that an individual's legal identity was verified or that the person is permitted to do everything else.
 
-`authContextRef` và `decisionRef` phải dẫn tới dữ liệu mà thành phần có thẩm quyền đã tạo. Không chấp nhận chuỗi do client tự khai rồi coi đó là chứng cứ.
+`authContextRef` and `decisionRef` must point to data generated by an authoritative component. Do not accept client-supplied strings and treat them as evidence.
 
-Nếu thao tác bị từ chối, ghi kết quả từ chối và căn cứ phù hợp. Không dùng loại sự kiện có chữ `Committed` cho một lần thử thất bại.
+If the operation is denied, record the denial outcome and appropriate basis. Do not use an event type containing `Committed` for a failed attempt.
 
-## 7. Hỗ trợ thủ công, phê duyệt và hành động thay mặt
+## 7. Manual support, approval, and acting on behalf
 
-Một quy trình hỗ trợ có thể có ba người hoặc hệ thống tham gia:
+A support workflow may involve three people or systems:
 
 ```text
-Nhân viên A đề xuất thay MFA cho tài khoản C
-  -> nhân viên B phê duyệt theo chính sách
-  -> dịch vụ recovery thực thi khi điều kiện còn đúng
+Agent A proposes replacing MFA for account C
+  -> Agent B approves per policy
+  -> Recovery service executes while conditions remain valid
 ```
 
-Cần ghi riêng hành động đề xuất, hành động phê duyệt và hành động thực thi, cùng các tham chiếu liên kết. Một ticket hỗ trợ giải thích mục đích công việc, nhưng không tự chứng minh rằng B thực sự đã phê duyệt.
+The proposal action, approval action, and execution action must be recorded separately, along with linking references. A support ticket explains the business purpose, but does not by itself prove that B actually approved it.
 
-Ở sự kiện đề xuất, actor là A và subject là C. Ở sự kiện phê duyệt, actor là B. Ở sự kiện thực thi tự động, có thể ghi dịch vụ là actor trực tiếp và giữ `initiatedBy`, `approvalRef` hoặc quan hệ nguyên nhân để truy về A và B.
+In the proposal event, the actor is A and the subject is C. In the approval event, the actor is B. In the automated execution event, the service can be recorded as the direct actor while retaining `initiatedBy`, `approvalRef`, or causal links to trace back to A and B.
 
-Cách biểu diễn nào cũng phải giữ được chuỗi trách nhiệm. Không đổi actor thành C trong cả ba sự kiện vì nhân viên đang “làm thay khách hàng”.
+Any representation must preserve the chain of accountability. Do not change the actor to C across all three events simply because staff are "acting on behalf of the customer".
 
-Nếu có chế độ impersonation, cần lưu cả principal nhân viên thực tế lẫn ngữ cảnh tài khoản mà hệ thống đang đại diện. Không chỉ giữ effective user rồi làm mất danh tính nhân viên.
+If an impersonation mode exists, store both the actual staff principal and the account context being represented. Do not keep only the effective user and lose the staff identity.
 
-Với tài khoản dùng chung hoặc tài khoản khẩn cấp, khả năng quy trách nhiệm cá nhân thường yếu hơn. Ghi rõ loại principal và tham chiếu quy trình sử dụng; không bịa một cá nhân khi dữ liệu hiện có chỉ chứng minh tài khoản dùng chung đã được dùng.
+With shared or emergency accounts, individual attribution is usually weaker. Explicitly record the principal type and usage procedure reference; do not fabricate an individual when available data only proves a shared account was used.
 
-Một engine tự động chấp nhận bằng chứng không phải người phê duyệt thủ công. Ghi đúng nguồn quyết định, phiên bản chính sách và principal kỹ thuật tương ứng.
+An automated engine accepting evidence is not a manual human approver. Record the accurate decision source, policy version, and corresponding technical principal.
 
-## 8. Duy trì actor qua xử lý bất đồng bộ
+## 8. Preserving actor across asynchronous processing
 
-Một request khôi phục có thể được gửi tới hàng đợi rồi mới thực thi. Nếu chỉ dựa vào biến ngữ cảnh của request HTTP ban đầu, worker có thể mất danh tính khởi tạo hoặc ghi nhầm principal của tác vụ trước.
+A recovery request may be sent to a queue before execution. If relying solely on the context variables of the initial HTTP request, the worker may lose the initiating identity or mistakenly record the principal from a previous job.
 
-Cần tạo ngữ cảnh actor được kiểm soát tại lúc chấp nhận command và lưu hoặc truyền cùng tham chiếu có bảo vệ. Khi xử lý:
+A controlled actor context must be created when accepting the command and stored or passed along with protected references. When processing:
 
-1. Xác thực nguồn command và kiểm tra cấu trúc ngữ cảnh.
-2. Đối chiếu request, tài khoản, tenant và phạm vi hành động.
-3. Kiểm tra các điều kiện cấp quyền còn phải đúng tại thời điểm thực thi.
-4. Ghi danh tính dịch vụ thực thi riêng với thông tin người khởi tạo.
-5. Liên kết sự kiện bằng định danh command, request và nguyên nhân.
+1. Authenticate the command source and validate the context structure.
+2. Reconcile the request, account, tenant, and action scope.
+3. Verify that authorization conditions still hold at execution time.
+4. Record the executing service identity separately from the initiator details.
+5. Link events via command, request, and causal identifiers.
 
-Ngữ cảnh actor lịch sử không có nghĩa quyền được cấp sẽ tồn tại mãi. Nếu quyền nhân viên bị thu hồi, request đã hết hạn hoặc tài khoản đã đổi trạng thái, chính sách thực thi phải quyết định lại theo hợp đồng của thao tác.
+A historical actor context does not mean the granted permission remains valid forever. If staff permissions are revoked, the request expires, or the account changes state, execution policy must re-decide per the operation contract.
 
-Một lần retry nên giữ quan hệ với cùng command, nhưng có thể có một lần thực thi kỹ thuật riêng. Không ghi thành nhiều lần thay MFA thành công nếu thực tế chỉ có một thay đổi đã commit.
+A retry should preserve its relationship to the same command, though it may have a separate technical execution attempt. Do not record multiple successful MFA replacements if only one change actually committed.
 
-Nếu callback đến từ nhà cung cấp xác minh danh tính, actor kỹ thuật của callback là phía tích hợp đã được kiểm tra. Kết luận xác minh là dữ liệu cần đối chiếu với giao dịch dự kiến, không phải quyền để nhà cung cấp tùy ý thay credential.
+If a callback arrives from an identity verification provider, the technical actor of the callback is the verified integration party. The verification outcome is data to reconcile against the intended transaction, not authority for the provider to arbitrarily alter credentials.
 
-## 9. Ghi đúng actor mà không tạo kho bí mật mới
+## 9. Recording the right actor without creating a new secret store
 
-Dữ liệu actor giúp điều tra nhưng có thể chứa thông tin cá nhân. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude) cảnh báo việc ghi trực tiếp mật khẩu, access token, giá trị định danh session và dữ liệu nhạy cảm. Thiết kế dưới đây ưu tiên tham chiếu nội bộ thay cho sao chép credential.
+Actor data aids investigation but can contain personal information. The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude) warns against directly logging passwords, access tokens, session identifier values, and sensitive data. The design below favors internal references over copying credentials.
 
-Không ghi:
+Do not log:
 
-- OTP hoặc mã khôi phục đã trình, kể cả khi mã bị từ chối.
-- Token khôi phục, bearer token, cookie hoặc URL chứa bí mật.
-- Seed TOTP, private key, QR thiết lập phương thức.
-- Ảnh giấy tờ hoặc toàn bộ kết quả xác minh danh tính trong trường actor.
-- Toàn bộ request hoặc security context chỉ để tiện debug.
+- Presented OTPs or recovery codes, even when rejected.
+- Recovery tokens, bearer tokens, cookies, or URLs containing secrets.
+- TOTP seeds, private keys, or factor setup QR codes.
+- Document images or full identity verification results inside actor fields.
+- Full requests or security contexts solely for debugging convenience.
 
-Nếu cần nối với session, dùng tham chiếu audit không có khả năng xác thực hoặc cơ chế định danh được thiết kế riêng. Không tạo “tham chiếu” bằng cách lưu lại chính session token.
+If correlation with a session is needed, use an unauthenticatable audit reference or a purpose-built identifier mechanism. Do not create a "reference" by storing the session token itself.
 
-Không mặc định hash một mã ngắn là đủ an toàn để ghi log. Không gian giá trị nhỏ có thể bị dò; thường chỉ cần tham chiếu bản ghi challenge và kết quả kiểm tra, không cần lưu mã hoặc bản biến đổi của mã.
+Do not assume hashing a short code is safe enough to log. Small value spaces can be guessed; usually only a reference to the challenge record and verification result are needed, without storing the code or a transformation of the code.
 
-Định danh liên hệ khai báo, IP và user agent đều có giới hạn tin cậy. Chỉ lưu khi có mục đích rõ ràng, giới hạn độ dài và bảo vệ quyền truy cập. Không dùng email người gọi nhập làm nhãn actor đã xác thực.
+Claimed contact identifiers, IPs, and user agents all have trust limitations. Store them only with a clear purpose, length limits, and protected access. Do not use a caller-entered email as an authenticated actor label.
 
-Trường chuỗi cần được serialize theo cấu trúc và xử lý ký tự điều khiển để không cho người gọi chèn bản ghi giả. Nếu một thuộc tính bổ sung không hợp lệ, giữ phần sự kiện an toàn và đánh dấu lỗi thuộc tính; không thay principal đáng tin bằng chuỗi do client cung cấp.
+String fields must be structured-serialized and sanitized for control characters so callers cannot inject forged records. If an extra attribute is invalid, keep the safe part of the event and flag the attribute error; do not replace a trusted principal with a client-supplied string.
 
-## 10. Bảo vệ ý nghĩa và tính toàn vẹn của bản ghi
+## 10. Protecting record meaning and integrity
 
-Actor, action, subject và outcome cần gắn với cùng sự kiện nghiệp vụ. Có thể lưu sự kiện audit hoặc ý định phát audit trong cùng transaction với thay đổi nhạy cảm khi chúng thuộc cùng phạm vi lưu trữ.
+Actor, action, subject, and outcome must be bound to the same business event. Audit events or emission intents can be stored in the same transaction as the sensitive change when they share the same storage boundary.
 
-Khi thay đổi rollback, không để lại kết luận “đã thay phương thức thành công”. Một bản ghi về lần thử vẫn có thể cần tồn tại, nhưng phải nêu đó là lần thử hoặc lỗi, không phải kết quả đã commit.
+When a change rolls back, do not leave behind a conclusion stating "factor replaced successfully". An attempt record may still need to exist, but it must state that it was an attempt or failure, not a committed outcome.
 
-Phân biệt `occurredAt` và `recordedAt` giúp người đọc hiểu độ trễ thu thập. Thứ tự nhận ở bộ thu không tự chứng minh thứ tự nghiệp vụ; cần tham chiếu request, phiên bản hoặc quan hệ nguyên nhân phù hợp.
+Distinguishing `occurredAt` and `recordedAt` helps readers understand collection latency. Collector arrival order does not by itself prove business order; appropriate request, version, or causal references are needed.
 
-Những biện pháp bảo vệ có thể gồm:
+Protective measures can include:
 
-- Tách quyền ghi ứng dụng khỏi quyền sửa hoặc xóa lịch sử.
-- Hạn chế quyền tra cứu và xuất dữ liệu actor.
-- Ghi dấu vết các lần truy cập hoặc xuất audit nhạy cảm.
-- Theo dõi lỗi thu thập, mất liên kết và sự kiện trùng.
-- Đặt thời hạn lưu và quản lý dữ liệu liên kết theo mục đích sử dụng.
-- Có cách bổ sung đính chính rõ nguồn thay vì âm thầm sửa actor trong sự kiện cũ.
+- Separating application write permissions from permissions to modify or delete history.
+- Restricting query and export permissions for actor data.
+- Auditing sensitive audit reads or exports.
+- Monitoring collection failures, broken links, and duplicate events.
+- Setting retention periods and managing correlation data by purpose.
+- Providing a way to append sourced corrections rather than silently editing actors in old events.
 
-Không gọi nhật ký là bằng chứng không thể chối bỏ chỉ vì đã ghi một user ID. Principal có thể bị chiếm, dịch vụ phát log có thể có lỗi và thông tin nguồn có thể thiếu. Kết luận điều tra cần xét các giới hạn đó.
+Do not call logs non-repudiable proof merely because a user ID was recorded. A principal may be compromised, the logging service may have bugs, and source data may be incomplete. Investigative conclusions must account for those limits.
 
-Nếu thành phần audit gặp lỗi, phải có chính sách cho từng loại hành động, cơ chế lưu bền hoặc cảnh báo phù hợp. Không tự bỏ yêu cầu kiểm soát của thao tác nhạy cảm, và cũng không biến mọi lỗi của hệ thống thu log thành việc khóa toàn bộ dịch vụ mà chưa có thiết kế.
+If the audit component fails, there must be a per-action policy, durable buffering, or appropriate alerting. Do not silently drop control requirements for sensitive operations, nor turn every log-ingestion hiccup into locking out the entire service without deliberate design.
 
-## 11. Tình huống minh họa
+## 11. Illustrative scenarios
 
-### Một người nhập email của người khác
+### Someone enters another person's email
 
-Hệ thống ghi một người yêu cầu chưa xác thực, tương tác và dữ liệu mục tiêu được phép lưu nội bộ. Nó không ghi chủ tài khoản là actor. Phản hồi công khai vẫn không được tiết lộ thông tin nội bộ giúp dò tài khoản.
+The system records an unauthenticated requester, the interaction, and the internally allowed target metadata. It does not record the account owner as the actor. The public response must still avoid disclosing internal information that enables account enumeration.
 
-### Người dùng còn passkey nhưng mất mật khẩu
+### User still has a passkey but lost their password
 
-Nếu một principal đã được xác thực bằng phương thức còn dùng được, ghi ngữ cảnh xác thực có thẩm quyền và quyền cụ thể cho thao tác đặt lại mật khẩu. Không suy ra quyền chỉ từ việc account ID trong request trùng tên người dùng.
+If a principal is authenticated via a still-usable method, record the authoritative authentication context and specific permission for the password reset operation. Do not infer authorization solely because the account ID in the request matches the username.
 
-### Nhân viên xử lý ticket khôi phục MFA
+### Staff agent handles an MFA recovery ticket
 
-Actor của thao tác hỗ trợ là principal nhân viên. Subject là tài khoản khách hàng; ticket, quyết định quyền và phê duyệt là những quan hệ riêng. Người đọc có thể truy ai đề xuất, ai chấp thuận và dịch vụ nào thực thi.
+The actor for the support action is the staff principal. The subject is the customer account; the ticket, permission decision, and approval are separate relationships. Readers can trace who proposed, who approved, and which service executed.
 
-### Điều tra cho thấy principal bị chiếm
+### Investigation reveals the principal was compromised
 
-Giữ nguyên sự kiện rằng principal đó đã được hệ thống chấp nhận tại thời điểm hành động, rồi bổ sung kết quả điều tra có nguồn và thời gian. Không đổi lịch sử thành kết luận cá nhân mà hệ thống chưa từng chứng minh.
+Preserve the historical event that the principal was accepted by the system at the time of the action, then append sourced and timestamped investigation findings. Do not rewrite history into an individual conclusion that the system never proved.
 
-Ghi nhận recovery actor có giá trị khi mỗi bản ghi nói rõ điều hệ thống biết về người thực hiện, cách biết điều đó và phạm vi quyền của họ. Sự tách biệt giữa lời khai, principal, tài khoản mục tiêu và dịch vụ thực thi giúp dựng lại luồng khôi phục mà không làm sai trách nhiệm.
+Recovery actor recording is valuable when each record clearly states what the system knew about the actor, how it knew it, and the scope of their authority. Separating claims, principals, target accounts, and executing services allows reconstructing the recovery flow without distorting accountability.

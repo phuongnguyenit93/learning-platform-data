@@ -1,62 +1,62 @@
 # Downgrade and plain method policy
 
-## 1. Vì sao chính sách PKCE method là một quyết định bảo mật?
+## 1. Why is PKCE method policy a security decision?
 
-Trong chương **PKCE** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài này giải thích một lớp lỗi dễ bị bỏ sót: hệ thống đã *có PKCE* nhưng vẫn cho phép **hạ cấp xuống phương thức `plain`** hoặc **bỏ qua kiểm tra PKCE** trong một số nhánh. Đối với OAuth 2.0 Authorization Code flow, điều đó có thể khiến authorization code bị đánh cắp được đổi thành access token.
+In the **PKCE** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this lesson explains an easily overlooked class of bugs: a system claims to *support PKCE*, yet still permits **downgrading to the `plain` method** or **skipping PKCE checks** on certain branches. For the OAuth 2.0 Authorization Code flow, that can allow a stolen authorization code to be exchanged for an access token.
 
-Xét ứng dụng **Shop Mobile** truy cập **Orders API**. Client tạo một bí mật tạm thời `code_verifier`, gửi giá trị suy ra `code_challenge` trong authorization request, sau đó gửi `code_verifier` đến token endpoint khi đổi code. Với **S256**, challenge được tính bằng SHA-256; với **plain**, challenge chính là verifier. Chọn phương thức sai có thể làm lộ ngay bí mật vốn được kỳ vọng chỉ xuất hiện khi đổi code.
+Consider the **Shop Mobile** app accessing **Orders API**. The client generates an ephemeral secret `code_verifier`, sends a derived value `code_challenge` in the authorization request, and later sends `code_verifier` to the token endpoint when exchanging the code. With **S256**, the challenge is computed with SHA-256; with **plain**, the challenge is the verifier itself. Choosing the wrong method can immediately expose the secret intended to appear only during code exchange.
 
-Trong bài này, **downgrade** là việc một luồng lẽ ra phải được bảo vệ bằng PKCE S256 bị chuyển sang `plain`, không có PKCE, hoặc có PKCE trên danh nghĩa nhưng token endpoint không còn thực thi kiểm tra. Đây không chỉ là chuyện tương thích thuật toán: nó thay đổi **bằng chứng mà bên đang giữ authorization code phải cung cấp để được cấp token**.
+In this lesson, **downgrade** means a flow that ought to be protected by PKCE S256 gets shifted to `plain`, no PKCE at all, or nominally carries PKCE while the token endpoint stops enforcing validation. This is not merely an algorithm compatibility detail: it changes **the proof a party holding an authorization code must supply to receive tokens**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `code_verifier`, `code_challenge`, `code_challenge_method` và vì sao S256 mạnh hơn `plain` trước nguy cơ code interception.
-2. Nêu rõ ranh giới giữa **hỗ trợ kỹ thuật theo RFC 7636** và **chính sách chỉ cho phép S256** của một Authorization Server (AS).
-3. Nhận diện các đường hạ cấp: bỏ challenge, bỏ tham số method, thay method/challenge, bỏ kiểm tra ở token endpoint và fallback im lặng.
-4. Thiết kế policy theo client và grant, bao gồm client cũ, migration, audit và cách từ chối an toàn.
-5. Viết kiểm thử end-to-end bảo đảm code được ràng buộc với đúng method/challenge và chỉ đổi một lần.
-6. Liên hệ PKCE với client authentication, state/issuer, redirect URI, access token, refresh token và quyền resource/action.
+1. Distinguish `code_verifier`, `code_challenge`, `code_challenge_method`, and why S256 is stronger than `plain` against code interception.
+2. Clearly delineate **technical support per RFC 7636** from an Authorization Server's (AS) **S256-only policy**.
+3. Identify downgrade vectors: stripping the challenge, stripping the method parameter, swapping method/challenge, bypassing token endpoint checks, and silent fallbacks.
+4. Design policies by client and grant, covering legacy clients, migrations, auditing, and safe rejection.
+5. Write end-to-end tests ensuring codes remain bound to the right method/challenge and are exchanged only once.
+6. Connect PKCE to client authentication, state/issuer, redirect URIs, access tokens, refresh tokens, and resource/action permissions.
 
-### 1.2. Phạm vi và thuật ngữ
+### 1.2. Scope and terminology
 
-**PKCE** là viết tắt của *Proof Key for Code Exchange* (RFC 7636), dùng cho **Authorization Code flow**. Hai phương thức challenge chuẩn được định nghĩa trong RFC 7636 là `plain` và `S256`. PKCE **không phải** thuật toán ký JWT, không phải cơ chế mã hóa access token và không phải cách xác thực người dùng.
+**PKCE** stands for *Proof Key for Code Exchange* (RFC 7636), used with the **Authorization Code flow**. The two standard challenge methods defined in RFC 7636 are `plain` and `S256`. PKCE is **not** a JWT signing algorithm, not an access token encryption mechanism, and not a user authentication method.
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| `code_verifier` | Giá trị ngẫu nhiên có entropy cao, client giữ riêng cho **một** authorization request |
-| `code_challenge` | Giá trị gửi trong authorization request, được suy ra từ verifier |
-| `code_challenge_method` | Cách tính challenge: `S256` hoặc `plain` theo RFC 7636 |
-| Authorization code | Credential ngắn hạn dùng một lần, AS trả qua browser redirect rồi client đổi ở token endpoint |
-| Code interception | Bên khác đọc được authorization code trước khi client hợp lệ đổi code |
-| Downgrade | Luồng bị nới yêu cầu bảo vệ từ S256 xuống plain/không PKCE, hoặc PKCE không được thực thi |
-| Method policy | Quy tắc của AS/client về phương thức PKCE **được phép** cho từng loại client/flow |
+| `code_verifier` | High-entropy random value kept secret by client for **one** authorization request |
+| `code_challenge` | Value sent in authorization request, derived from verifier |
+| `code_challenge_method` | Challenge calculation method: `S256` or `plain` per RFC 7636 |
+| Authorization code | Short-lived, single-use credential returned by AS via browser redirect and exchanged by client at token endpoint |
+| Code interception | Another party reads the authorization code before the legitimate client exchanges it |
+| Downgrade | Flow protection weakened from S256 to plain/no-PKCE, or PKCE enforcement skipped |
+| Method policy | AS/client rules governing which PKCE methods are **allowed** per client/flow type |
 
-**Ghi nhớ:** hỗ trợ một phương thức trong giao thức **không đồng nghĩa** AS nên cho phép phương thức ấy với mọi client.
+**Remember:** supporting a method in the protocol **does not mean** an AS should allow that method for every client.
 
-## 2. PKCE hoạt động thế nào khi dùng S256 và plain?
+## 2. How does PKCE operate with S256 and plain?
 
-Trước khi điều hướng trình duyệt tới authorization endpoint, client sinh một verifier mật mã riêng biệt. RFC 7636 quy định verifier gồm **43–128 ký tự** trong tập unreserved `[A-Z] [a-z] [0-9] "-" "." "_" "~"` và đủ entropy để khó đoán.
+Before directing the browser to the authorization endpoint, the client generates a distinct cryptographic verifier. RFC 7636 specifies the verifier consists of **43–128 characters** from the unreserved set `[A-Z] [a-z] [0-9] "-" "." "_" "~"` with enough entropy to be unpredictable.
 
-### 2.1. S256: gửi hash của verifier qua front channel
+### 2.1. S256: sending the hash of the verifier over the front channel
 
-Với `S256`, client tính:
+With `S256`, the client computes:
 
 ~~~text
-code_verifier = chuỗi ngẫu nhiên, khó đoán và chỉ dùng cho một request
+code_verifier = random, unpredictable string used for one request only
 code_challenge = BASE64URL_NO_PADDING(SHA256(ASCII(code_verifier)))
 code_challenge_method = S256
 ~~~
 
-Ví dụ authorization request (giá trị được rút gọn để minh họa):
+Illustrative authorization request (values abbreviated):
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=shop-mobile&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&scope=orders%3Aread&state=<RANDOM_STATE>&code_challenge=<S256_CHALLENGE>&code_challenge_method=S256 HTTP/1.1
 Host: login.example.com
 ~~~
 
-AS lưu challenge và method **gắn với authorization code được cấp**. Sau khi nhận code từ redirect URI, client gửi:
+The AS persists the challenge and method **bound to the issued authorization code**. Upon receiving the code from the redirect URI, the client sends:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -66,221 +66,221 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<AUTHORIZATION_CODE>&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&client_id=shop-mobile&code_verifier=<ORIGINAL_CODE_VERIFIER>
 ~~~
 
-AS tính lại S256 từ verifier và so với **challenge lưu từ authorization request**. Bên chỉ thấy `code_challenge` trên front channel thông thường không thể suy ra verifier đủ mạnh bằng phép đảo SHA-256.
+The AS recomputes S256 from the verifier and compares against the **challenge saved from the authorization request**. A party seeing only `code_challenge` on the front channel normally cannot deduce a strong verifier by inverting SHA-256.
 
-### 2.2. plain: gửi nguyên verifier trong authorization request
+### 2.2. plain: sending the raw verifier in the authorization request
 
-Với `plain`:
+With `plain`:
 
 ~~~text
 code_challenge = code_verifier
 code_challenge_method = plain
 ~~~
 
-Nghĩa là giá trị chứng minh ở token endpoint đã **xuất hiện nguyên dạng trong authorization request**. Đường đi minh họa:
+That means the value proving possession at the token endpoint has **already appeared verbatim in the authorization request**. Illustrative path:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Public client
     participant B as Browser
     participant AS as Authorization Server
-    participant X as Bên đọc được request/code
-    C->>C: Sinh verifier V
+    participant X as Party reading request/code
+    C->>C: Generate verifier V
     C->>B: /authorize?code_challenge=V&method=plain
-    B->>AS: Authorization request mang V
-    X-->>X: Đọc được V từ front channel/log
-    AS-->>B: Redirect với code C1
-    X-->>X: Chiếm được C1 qua đường yếu
+    B->>AS: Authorization request carrying V
+    X-->>X: Reads V from front channel/logs
+    AS-->>B: Redirect with code C1
+    X-->>X: Captures C1 via weak path
     X->>AS: POST /token: code=C1, verifier=V
-    Note over AS: Nếu không còn ràng buộc khác ngăn, X có thể đổi code
+    Note over AS: If no other bindings block, X can exchange code
 ~~~
 
-Không phải mọi người nhìn thấy URL đều tự động đổi được code: attacker còn phải **lấy authorization code**, đáp ứng client/redirect binding, client authentication nếu áp dụng, TTL và trạng thái code. Tuy nhiên với **public client**, chỉ có `client_id` không phải bằng chứng bí mật. Khi cả code và challenge plain bị lộ, PKCE plain không tạo được lớp bảo vệ như S256 đối với tình huống đó.
+Not everyone who sees the URL can automatically exchange the code: an attacker still needs to **capture the authorization code**, satisfy client/redirect bindings, client authentication if applicable, TTL, and code state. However, for a **public client**, `client_id` alone is no secret proof. Once both the code and plain challenge leak, PKCE plain offers none of S256's defense for that scenario.
 
-### 2.3. So sánh đúng trọng tâm bảo mật
+### 2.3. Security-focused comparison
 
-| Đặc điểm | `S256` | `plain` |
+| Characteristic | `S256` | `plain` |
 |---|---|---|
-| Challenge xuất hiện ở front channel | Hash Base64url của verifier | **Chính verifier** |
-| Người đọc challenge có suy được verifier? | Không khả thi về mặt tính toán nếu verifier có entropy phù hợp | **Có ngay** |
-| Bảo vệ khi attacker quan sát authorization request **và** lấy code | Có ích, nếu verifier không bị lộ theo đường khác | Không tạo lớp bí mật bổ sung |
-| Cách AS kiểm tra ở token endpoint | Hash verifier rồi so challenge đã lưu | So verifier với challenge đã lưu |
-| Mức khuyến nghị cho client mới | **Bắt buộc theo policy an toàn của bài này** | Không cho phép mặc định |
-| Tính tương thích giao thức RFC 7636 | Có, là phương thức phải triển khai hỗ trợ theo RFC | Có thể hỗ trợ theo chuẩn, nhưng cần hạn chế chính sách |
+| Challenge appearing on front channel | Base64url hash of verifier | **The verifier itself** |
+| Can someone reading the challenge deduce the verifier? | Computationally infeasible if verifier has proper entropy | **Immediately yes** |
+| Protection if attacker observes authorization request **and** steals code | Helpful, assuming verifier does not leak elsewhere | Adds no extra secrecy layer |
+| How AS checks at token endpoint | Hash verifier then compare to stored challenge | Compare verifier directly to stored challenge |
+| Recommendation for new clients | **Mandatory per this lesson's secure policy** | Disallowed by default |
+| RFC 7636 protocol compatibility | Yes; mandatory to implement per RFC | Allowed by spec, yet needs policy restrictions |
 
-**RFC 7636 quy định S256 là phương thức bắt buộc AS hỗ trợ; `plain` là tùy chọn.** Client có khả năng dùng S256 phải dùng S256; `plain` chỉ dành cho tình huống client có lý do kỹ thuật không hỗ trợ S256 và biết qua cấu hình ngoài luồng rằng AS hỗ trợ `plain`. Trong hệ thống hiện đại có thể tính SHA-256, **không có lý do thông thường để phát hành client mới với `plain`**.
+**RFC 7636 requires AS support for S256; `plain` is optional.** Clients capable of S256 must use S256; `plain` exists only when a client has technical reasons preventing S256 support and knows out-of-band that the AS supports `plain`. In modern systems capable of SHA-256, **there is no typical reason to ship new clients with `plain`**.
 
-### 2.4. PKCE không biến authorization request thành bí mật
+### 2.4. PKCE does not make authorization requests confidential
 
-Authorization request đi qua user agent và có thể được ghi tại browser, reverse proxy, observability hoặc các thành phần xử lý redirect. Với S256, challenge **không phải verifier**, nhưng vẫn có thể là dữ liệu correlation nên không cần log nguyên URL nếu không phục vụ mục đích an toàn. Với plain, chính URL ấy có thể chứa verifier; log challenge tương đương lưu credential để đổi code.
+Authorization requests traverse the user-agent and can be recorded in browsers, reverse proxies, observability pipelines, or redirect handlers. With S256, the challenge **is not the verifier**, yet it still serves as correlation data so full URLs need not be logged unless required for security. With plain, that very URL can contain the verifier; logging the challenge equals storing the credential to redeem the code.
 
-TLS vẫn bắt buộc, nhưng **HTTPS không bảo vệ dữ liệu khỏi các thành phần đã nhận và giải mã request**. Đây là lý do S256 quan trọng ngay cả khi hệ thống đã có HTTPS.
+TLS remains mandatory, yet **HTTPS does not protect data from components that receive and decrypt the request**. That is why S256 matters even when HTTPS is enabled.
 
-## 3. Bốn kiểu downgrade thường gặp
+## 3. Four common downgrade vectors
 
-Cần phân biệt **thiếu PKCE**, **plain được chấp nhận**, **method/challenge bị thay** và **server không kiểm tra verifier**. Những lỗi này có điểm khắc phục khác nhau.
+Distinguish **missing PKCE**, **accepted plain**, **altered method/challenge**, and **server skipping verifier validation**. These flaws have different fixes.
 
-### 3.1. Downgrade loại A: authorization request mất code_challenge
+### 3.1. Downgrade Type A: authorization request loses code_challenge
 
-Client dự định gửi:
+The client intended to send:
 
 ~~~text
 code_challenge=<HASH_OF_V>
 code_challenge_method=S256
 ~~~
 
-nhưng vì SDK lỗi, cấu hình proxy, client cũ hoặc kẻ tấn công có khả năng sửa request, request thực tế tới AS lại **không có `code_challenge`**. Nếu AS cho phép tiếp tục cấp code không ràng buộc PKCE, client vô tình đi vào Authorization Code flow yếu hơn.
+yet due to a buggy SDK, proxy config, old client, or an attacker able to alter requests, the request reaching the AS **lacks `code_challenge`**. If the AS still issues an unbound code, the client silently drops into a weaker Authorization Code flow.
 
-**Kiểm soát:** AS có policy yêu cầu PKCE cho client/grant thuộc phạm vi cần bảo vệ; **từ chối ngay tại authorization endpoint** khi thiếu challenge hoặc method bắt buộc. Không đợi tới token endpoint rồi thử đổi code theo nhánh "legacy" không PKCE.
+**Control:** AS enforces policy requiring PKCE for protected clients/grants; **reject immediately at the authorization endpoint** if mandatory challenge or method is missing. Never wait until the token endpoint and fall back to a "legacy" non-PKCE exchange branch.
 
-### 3.2. Downgrade loại B: plain được chọn thay vì S256
+### 3.2. Downgrade Type B: plain chosen instead of S256
 
-Ví dụ một client có hỗ trợ S256 nhưng do cấu hình fallback gửi:
+For example, an S256-capable client hits a fallback config and sends:
 
 ~~~text
 code_challenge=<RAW_VERIFIER>
 code_challenge_method=plain
 ~~~
 
-Nếu AS chấp nhận mặc dù registration yêu cầu S256, verifier xuất hiện trên front channel. Một attacker có thể đọc được challenge và lấy code sẽ có điều kiện thuận lợi để đổi code.
+If the AS accepts it despite registration requiring S256, the verifier appears on the front channel. An attacker able to read the challenge and steal the code gains an easy path to redeem it.
 
-**Kiểm soát:** AS kiểm tra **giá trị method ở authorization endpoint** so với allowlist của client; với client yêu cầu S256, phải từ chối `plain`, không chỉ cảnh báo. Client cũng tự kiểm tra cấu hình SDK và không retry tự động bằng plain khi gặp lỗi.
+**Control:** AS checks **method value at the authorization endpoint** against the client's allowlist; for S256-required clients, reject `plain` rather than merely logging a warning. Clients should also audit SDK configs and never auto-retry with plain on error.
 
-### 3.3. Downgrade loại C: thay method hoặc challenge trên đường đi
+### 3.3. Downgrade Type C: tampering with method or challenge in transit
 
-Kẻ tấn công có khả năng can thiệp authorization request có thể muốn đổi:
+An attacker able to tamper with the authorization request may try changing:
 
 ~~~text
-Trước:
+Before:
     code_challenge = S256(V_client)
     code_challenge_method = S256
 
-Sau (bị sửa):
+After (tampered):
     code_challenge = V_attacker
     code_challenge_method = plain
 ~~~
 
-Nếu AS chấp nhận plain và code sau đó cũng bị attacker lấy, attacker có thể biết verifier tương ứng với **challenge mà AS thực sự lưu**. Trường hợp này đòi hỏi attacker có khả năng **thay đổi authorization request** và thu thập code; không nên mô tả nó là kết quả tự động của việc chỉ thay chuỗi method.
+If the AS accepts plain and the attacker later captures the code, the attacker knows the verifier matching the **challenge the AS actually stored**. This scenario requires the attacker to **alter the authorization request** and capture the code; do not describe it as an automatic consequence of swapping only the method string.
 
-Nếu chỉ đổi method từ S256 sang plain nhưng giữ nguyên challenge là hash, client hợp lệ sẽ gửi verifier gốc và **không khớp**; thông thường kết quả có thể là **DoS** chứ chưa đủ để attacker lấy token. Để mạo danh thành công, attacker cần kiểm soát các giá trị và ranh giới phù hợp.
+If only the method is changed from S256 to plain while keeping the hashed challenge, the legitimate client will submit its original verifier and **mismatch**; typically that causes a **DoS** rather than immediately letting an attacker take tokens. Successful impersonation requires controlling the corresponding values and boundaries.
 
-**Kiểm soát:** chính sách S256 từ chối plain, client/AS phải giữ request binding, và với threat model cần chống sửa tham số mạnh hơn có thể sử dụng **PAR** (Pushed Authorization Requests, RFC 9126) và **JAR** (JWT-Secured Authorization Request, RFC 9101) theo profile phù hợp để bảo vệ request integrity.
+**Control:** S256 policy rejects plain, client/AS maintain request binding, and threat models needing stronger anti-parameter-tampering can adopt **PAR** (Pushed Authorization Requests, RFC 9126) and **JAR** (JWT-Secured Authorization Request, RFC 9101) per profile to protect request integrity.
 
-### 3.4. Downgrade loại D: token endpoint bỏ kiểm tra PKCE
+### 3.4. Downgrade Type D: token endpoint skips PKCE verification
 
-Mẫu code sai nghiêm trọng:
+Critically flawed code pattern:
 
 ~~~java
-// SAI: code đã có challenge nhưng token endpoint bỏ qua nếu thiếu verifier.
+// WRONG: code has a challenge yet token endpoint skips check if verifier missing.
 if (request.codeVerifier() == null) {
     return issueTokenFromCode(request.code());
 }
 ~~~
 
-Một phiên bản nguy hiểm khác:
+Another dangerous variant:
 
 ~~~java
-// SAI: client gửi lại method ở token endpoint để yêu cầu
-// kiểm tra theo phương thức khác hoặc bỏ qua kiểm tra.
+// WRONG: client re-sends method at token endpoint to ask for
+// another verification rule or skip checks.
 String method = request.pkceMethodOrDefault("plain");
 if (method.equals("plain")) {
     return issueTokenAfterWeakOrNoCheck();
 }
 ~~~
 
-**Token endpoint không được để caller chọn lại method.** Method/challenge là thuộc tính của **authorization request đã được AS chấp nhận và gắn với code**. Nếu code có PKCE challenge, thiếu/sai verifier phải bị từ chối. Không có nhánh "đã xác thực client nên bỏ PKCE" cho một code đã được cấp với PKCE.
+**The token endpoint must never let callers reselect the method.** Method/challenge are properties of the **accepted authorization request bound to the code**. When a code carries a PKCE challenge, missing/wrong verifiers must be rejected. There is no "client authenticated so skip PKCE" branch for a PKCE-bound code.
 
-### 3.5. Tóm tắt theo đúng điểm chặn
+### 3.5. Summary by interception point
 
-| Lỗi | Điểm chặn đầu tiên | Điểm chặn tiếp theo |
+| Failure | First enforcement point | Secondary enforcement point |
 |---|---|---|
-| Thiếu challenge | Authorization endpoint kiểm tra PKCE required | Không phát code không PKCE |
-| Method là plain | Authorization endpoint kiểm tra allowed methods | Không tự downgrade sau lỗi |
-| Challenge/method bị thay | AS policy, request integrity theo profile | Code binding, state/issuer, PKCE check |
-| Thiếu/sai verifier khi exchange | Token endpoint kiểm tra method/challenge **đã lưu** | Không phát token, audit lỗi |
-| Code bị đổi hai lần | Token endpoint tiêu thụ code nguyên tử | Phát hiện replay và xử lý grant |
+| Missing challenge | Authorization endpoint checks PKCE required | Issue no unbound code |
+| Method is plain | Authorization endpoint checks allowed methods | No auto-downgrade after error |
+| Challenge/method tampered | AS policy, request integrity per profile | Code binding, state/issuer, PKCE check |
+| Missing/wrong verifier on exchange | Token endpoint checks **stored** method/challenge | Issue no tokens, audit error |
+| Code exchanged twice | Token endpoint consumes code atomically | Detect replay and handle grant |
 
-## 4. Quy tắc bắt buộc theo chuẩn và policy riêng của hệ thống
+## 4. Mandatory standard rules vs. system-specific policy
 
-Việc "giao thức có định nghĩa plain" thường bị hiểu nhầm thành "server phải cho plain hoạt động". Cần phân biệt:
+"The protocol defines plain" is often misunderstood as "the server must let plain run". Distinguish:
 
-**Điều RFC 7636 yêu cầu về khả năng tương thích:** S256 được định nghĩa và là phương thức cần hỗ trợ; plain có thể được triển khai vì lý do tương thích. Với một authorization request có challenge, token endpoint kiểm tra verifier theo **method gắn với request ban đầu**. Khi tham số `code_challenge_method` không được gửi, RFC 7636 quy định **giá trị mặc định là plain**.
+**What RFC 7636 requires for interoperability:** S256 is defined and must be supported; plain may be implemented for compatibility. For an authorization request carrying a challenge, the token endpoint validates the verifier using the **method bound to the initial request**. When `code_challenge_method` is omitted, RFC 7636 specifies **the default value is plain**.
 
-**Điều policy mới an toàn nên áp dụng:** client phải có challenge, phải gửi rõ `code_challenge_method=S256`, và AS chỉ chấp nhận S256 cho registration này. Vì RFC mặc định thiếu method thành plain, **đừng để thiếu method vô tình được diễn giải và chấp nhận** trong policy S256-only.
+**What a secure modern policy should enforce:** clients must supply a challenge, explicitly send `code_challenge_method=S256`, and the AS accepts only S256 for that registration. Because the RFC defaults omitted methods to plain, **never let a missing method be silently interpreted and accepted** under an S256-only policy.
 
-### 4.1. Bảng policy gợi ý
+### 4.1. Suggested policy table
 
-| Authorization request | AS theo policy S256-only |
+| Authorization request | AS under S256-only policy |
 |---|---|
-| Challenge hợp lệ + `code_challenge_method=S256` | Có thể tiếp tục nếu các điều kiện khác đạt |
-| Challenge hợp lệ + `code_challenge_method=plain` | **Từ chối** |
-| Challenge có nhưng không gửi method | **Từ chối** vì mặc định giao thức là plain |
-| Có method S256 nhưng thiếu challenge | **Từ chối** |
-| Method viết sai, ví dụ `s256` | **Từ chối**; method identifier phải đúng giá trị đã định nghĩa |
-| Method không được hỗ trợ | **Từ chối**, không fallback |
-| Challenge sai tập ký tự hoặc độ dài | **Từ chối** |
-| Không có cả challenge và method | **Từ chối** |
-| Có hai giá trị `code_challenge_method` mâu thuẫn | **Từ chối** request mơ hồ |
+| Valid challenge + `code_challenge_method=S256` | May proceed if other checks pass |
+| Valid challenge + `code_challenge_method=plain` | **Reject** |
+| Challenge present yet method omitted | **Reject** because protocol default is plain |
+| Method S256 present yet challenge missing | **Reject** |
+| Misspelled method, e.g., `s256` | **Reject**; method identifier must match exact defined value |
+| Unsupported method | **Reject**, no fallback |
+| Challenge fails charset or length | **Reject** |
+| Both challenge and method absent | **Reject** |
+| Two conflicting `code_challenge_method` values | **Reject** ambiguous request |
 
-Auth-scheme HTTP như Bearer có quy tắc chữ hoa khác với PKCE method identifier. **Không tự chuẩn hóa `s256`, `S-256`, `SHA256` thành `S256`** nếu chuẩn/client registration chỉ cho đúng `S256`.
+HTTP auth-schemes like Bearer follow different case rules than PKCE method identifiers. **Never normalize `s256`, `S-256`, or `SHA256` to `S256`** when the spec/client registration strictly accepts `S256`.
 
-### 4.2. RFC 9700 và ranh giới hạ cấp
+### 4.2. RFC 9700 and downgrade boundaries
 
-OAuth 2.0 Security Best Current Practice (RFC 9700) thúc đẩy dùng PKCE trong Authorization Code flow, đặc biệt cho public clients, và đặt ra yêu cầu bảo vệ khỏi các downgrade khiến PKCE không còn được kiểm tra. Các chính sách ở bài này được trình bày theo hướng **nghiêm ngặt hơn mức tương thích tối thiểu**: bật bắt buộc PKCE và S256 cho mọi client Authorization Code mới, không chấp nhận plain chỉ vì khả năng hỗ trợ kỹ thuật của AS.
+OAuth 2.0 Security Best Current Practice (RFC 9700) promotes PKCE in Authorization Code flows, especially for public clients, and mandates protections against downgrades bypassing PKCE validation. The policies presented in this lesson are **stricter than minimum compatibility**: mandate PKCE and S256 for every new Authorization Code client, rejecting plain regardless of technical AS support.
 
-Với confidential client, PKCE **bổ sung** bảo vệ code interception/injection; nó **không thay** client authentication đã đăng ký như `client_secret_basic`, `private_key_jwt` hoặc mTLS.
+For confidential clients, PKCE **complements** code interception/injection defenses; it **does not replace** registered client authentication such as `client_secret_basic`, `private_key_jwt`, or mTLS.
 
-### 4.3. Chính sách phải được thực thi ở cả hai endpoint
+### 4.3. Policy must be enforced at both endpoints
 
 **Authorization endpoint:**
 
-- Chỉ chấp nhận client đã đăng ký, grant type `authorization_code`, redirect URI hợp lệ.
-- Khi policy yêu cầu S256, từ chối request thiếu challenge, method hoặc dùng plain/unknown method.
-- Lưu exact challenge và method đã chấp nhận cùng code, client, redirect URI, grant, TTL.
-- Không cấp code trước rồi kỳ vọng token endpoint đoán ra rằng client đáng lẽ dùng PKCE.
+- Accept only registered clients, `authorization_code` grant type, and valid redirect URIs.
+- When policy mandates S256, reject requests missing challenge, missing method, or specifying plain/unknown methods.
+- Persist the exact accepted challenge and method alongside code, client, redirect URI, grant, and TTL.
+- Never issue a code first hoping the token endpoint guesses the client should have used PKCE.
 
 **Token endpoint:**
 
-- Xác thực confidential client, hoặc nhận diện public client theo registration và kiểm tra code-to-client binding.
-- Kiểm tra code còn hạn, chưa dùng, thuộc đúng client, redirect URI và issuer.
-- Đọc **method/challenge đã lưu từ code**, không nhận method mới để hạ cấp.
-- Kiểm tra verifier đúng định dạng và S256, nếu sai trả lỗi theo OAuth; không phát token.
-- Tiêu thụ code chỉ một lần bằng transaction/compare-and-swap phù hợp.
-- Chỉ cấp subject, scope, resource/audience theo grant được phê duyệt.
+- Authenticate confidential clients, or identify public clients per registration and check code-to-client binding.
+- Check code is unexpired, unused, and matches client, redirect URI, and issuer.
+- Read **stored method/challenge from the code**, rejecting new methods attempting downgrade.
+- Check verifier format and S256; on failure return OAuth error and issue zero tokens.
+- Consume the code exactly once using suitable transactions/compare-and-swap.
+- Issue only approved subject, scope, and resource/audience per grant.
 
 **Client SDK:**
 
-- Chỉ tạo S256, dùng verifier ngẫu nhiên riêng cho một request.
-- Lưu verifier và issuer/state/redirect URI trong pending authorization context được bảo vệ.
-- Không tự thử plain hoặc bỏ PKCE khi token request bị từ chối.
-- Không gửi verifier qua URL authorization request, log hoặc analytics.
+- Generate only S256, using a fresh random verifier per request.
+- Persist verifier and issuer/state/redirect URI in a protected pending authorization context.
+- Never automatically retry with plain or drop PKCE if a token request fails.
+- Keep the verifier out of authorization request URLs, logs, or analytics.
 
-### 4.4. Vì sao client và AS đều phải có policy?
+### 4.4. Why must both client and AS enforce policy?
 
-Nếu client chỉ tự cam kết S256 nhưng AS vẫn nhận plain, client khác, bản build lỗi hoặc request bị can thiệp có thể dùng phương thức yếu. Nếu AS chỉ kiểm tra ở authorization endpoint nhưng token endpoint bỏ verifier, challenge đã lưu trở thành trang trí. **Phải bảo vệ cả bước cấp code lẫn bước đổi code.**
+If only the client commits to S256 while the AS still accepts plain, other clients, buggy builds, or tampered requests can use the weaker method. If the AS checks only at the authorization endpoint while the token endpoint ignores verifiers, stored challenges become decorative. **Both code issuance and code exchange must be protected.**
 
-## 5. Cấu hình PKCE theo client registration
+## 5. Configuring PKCE per client registration
 
-Một AS có thể phục vụ SPA, native mobile, backend web, BFF và client cũ. Không nên dùng một biến toàn cục `pkceOptional=true` không phân biệt loại client. Hãy xác định policy từ **client registration, grant và môi trường bảo mật**, đồng thời ghi nhận phiên bản/chính sách áp dụng.
+One AS may serve SPAs, native mobile apps, web backends, BFFs, and legacy clients. Avoid a single global `pkceOptional=true` toggle across all client types. Derive policy from **client registration, grant, and security posture**, recording policy versions applied.
 
-### 5.1. Ma trận client type và chính sách đề xuất
+### 5.1. Client type matrix and recommended policy
 
-| Client | Cách giữ secret | PKCE cho Authorization Code | `plain` |
+| Client | Secret storage | PKCE for Authorization Code | `plain` |
 |---|---|---|---|
-| SPA/browser public client mới | Không có client secret bảo mật dài hạn | **Bắt buộc S256** | **Không cho phép** |
-| Native/mobile public client mới | Secret nhúng trong app không đáng tin | **Bắt buộc S256** | **Không cho phép** |
-| BFF/confidential web app mới | Backend giữ client credential | **Bắt buộc S256 theo policy** và xác thực client | **Không cho phép** |
-| Confidential backend tích hợp lâu năm | Có secret/khóa được bảo vệ | Migration sang S256 + client auth | Chỉ xem xét ngoại lệ có kiểm soát nếu thực sự chưa thể chuyển |
-| Legacy public client không hỗ trợ S256 | Không giữ bí mật mạnh | **Chưa đạt mục tiêu S256-only** | Không mặc định cho phép; ưu tiên nâng cấp hoặc chặn |
-| Machine-to-machine `client_credentials` | Workload authentication | **Không áp dụng PKCE** vì không có authorization code | Không áp dụng |
+| New SPA/browser public client | No long-term confidential secret | **Mandatory S256** | **Disallowed** |
+| New native/mobile public client | App-embedded secrets untrusted | **Mandatory S256** | **Disallowed** |
+| New BFF/confidential web app | Backend holds client credentials | **Mandatory S256 per policy** + client auth | **Disallowed** |
+| Long-lived confidential backend | Protected secret/key | Migrate to S256 + client auth | Consider controlled exception only if genuinely unable to migrate yet |
+| Legacy public client lacking S256 | Holds no strong secret | **Falls short of S256-only goal** | Do not allow by default; prioritize upgrade or block |
+| Machine-to-machine `client_credentials` | Workload authentication | **PKCE not applicable** (no authorization code) | Not applicable |
 
-**Chú ý về bảng:** đây là **chính sách khuyến nghị cho hệ thống mới**, không phải khẳng định RFC bắt buộc tất cả confidential client đang tồn tại phải dùng S256 trong mọi profile. Việc nâng policy cần được thực thi nhất quán với khả năng thực tế của client và AS.
+**Note on table:** this is **recommended policy for new systems**, not a claim that RFCs compel all existing confidential clients to use S256 in every profile. Raising policy strictness must align with actual client and AS capabilities.
 
-### 5.2. Ví dụ registration metadata nội bộ
+### 5.2. Internal registration metadata example
 
 ~~~yaml
-# Dữ liệu minh họa nội bộ của Authorization Server, KHÔNG phải
-# schema/thuộc tính chuẩn của OAuth hay Spring Authorization Server.
+# Illustrative internal Authorization Server metadata, NOT a
+# standard schema/property set of OAuth or Spring Authorization Server.
 client_id: shop-mobile
 client_type: public
 allowed_grant_types:
@@ -297,24 +297,24 @@ allowed_resources:
   - https://orders.example.com
 ~~~
 
-Ý nghĩa: dù một phiên bản thư viện Authorization Server có hỗ trợ cả `plain`, hệ thống vẫn **từ chối** `plain` cho `shop-mobile` ngay khi nhận authorization request.
+Meaning: even if the Authorization Server library version technically supports `plain`, the system **rejects** `plain` for `shop-mobile` right at the authorization request.
 
-Không được đưa tùy chọn như `pkce_required=false` vào authorization request để client tự quyết định tắt policy của chính mình. Policy phải được đọc từ cấu hình tin cậy ở AS, không dựa vào tham số do browser gửi.
+Never put toggles like `pkce_required=false` in the authorization request letting clients opt themselves out of policy. Policy must come from trusted AS-side configuration, never browser-supplied parameters.
 
-### 5.3. Thay đổi policy sau khi đã cấp authorization code
+### 5.3. Policy changes after an authorization code was issued
 
-Giả sử code C1 đã được cấp theo S256. Sau đó quản trị viên thay policy của client. Khi C1 được đổi, AS vẫn phải kiểm tra **S256 challenge được gắn với chính C1**; không được coi policy hiện tại là lý do bỏ verifier.
+Suppose code C1 was issued under S256. Later an admin updates client policy. When C1 is exchanged, the AS must still check the **S256 challenge bound to C1 itself**; never treat the new policy as an excuse to drop the verifier.
 
-Ngược lại, nếu hệ thống vừa chuyển từ plain sang S256-only, những code cũ đang còn sống theo plain cần được xử lý có chủ đích:
+Conversely, if a system just switched from plain to S256-only, any live plain codes must be handled intentionally:
 
-- **An toàn nhất:** không cấp code plain mới; cân nhắc vô hiệu hóa code plain còn tồn tại.
-- Nếu có giai đoạn chuyển tiếp ngắn, phải quy định ranh giới thời gian/issuer/client và không trộn method giữa các code.
-- Không bao giờ tái diễn giải một code đã cấp với method plain thành method S256; điều đó thường khiến verifier của client không khớp và làm sai bất biến.
-- Không hạ policy tại token endpoint theo báo lỗi do client gửi.
+- **Safest:** stop issuing new plain codes; consider invalidating remaining plain codes.
+- If a brief transition window exists, define strict time/issuer/client boundaries and never mix methods across codes.
+- Never reinterpret a code issued under `plain` as `S256`; that breaks client verifier matching and violates invariants.
+- Never relax token endpoint policy based on client-reported errors.
 
-### 5.4. Mọi callback vẫn cần request binding
+### 5.4. Every callback still needs request binding
 
-PKCE kiểm tra bên đổi code biết verifier. Client cũng phải biết **authorization response thuộc request nào**. Trong OIDC, thêm yêu cầu nonce/ID token verification khi tương ứng theo profile. Với nhiều Authorization Server, phải ràng buộc issuer của response với issuer đã chọn.
+PKCE checks that the exchanger knows the verifier. The client must also know **which request an authorization response belongs to**. In OIDC, add nonce/ID token verification where profile-applicable. With multiple Authorization Servers, bind the response issuer to the selected issuer.
 
 ~~~text
 pending_authorization:
@@ -328,71 +328,66 @@ pending_authorization:
     consumed = false
 ~~~
 
-Không dùng một verifier cố định cho nhiều tab hoặc nhiều user; một biến toàn cục có thể bị ghi đè khiến client lẫn request. **PKCE không thay thế state/CSRF protection hoặc issuer mix-up protection.**
+Never share one fixed verifier across tabs or users; a global variable can be overwritten, mixing up client requests. **PKCE does not replace state/CSRF protection or issuer mix-up protection.**
 
-## 6. Ngoại lệ `plain` và kế hoạch loại bỏ client legacy
+## 6. `plain` exceptions and legacy client deprecation plan
 
-Trong thực tế có thể tồn tại client rất cũ dùng `plain`, hoặc AS trước đây cho phép thiếu PKCE. Đây là một vấn đề **thay đổi hợp đồng bảo mật**, không nên giải quyết bằng cách nới toàn hệ thống.
+In reality, very old clients using `plain` or ASs that previously skipped PKCE may exist. That is a **security-contract change**, never solved by weakening the entire system.
 
-### 6.1. Khi nào được cân nhắc ngoại lệ?
+### 6.1. When may an exception be considered?
 
-Chỉ cân nhắc khi đồng thời:
+Consider only when ALL hold:
 
-1. Đã xác minh client **thực sự** không thể hỗ trợ S256 vì nguyên nhân kỹ thuật cụ thể, không chỉ do cấu hình sai.
-2. Đã đánh giá dữ liệu/tài nguyên có thể truy cập nếu authorization code bị chặn, loại client và độ tin cậy kênh redirect.
-3. Có lý do nghiệp vụ và **ngày chấm dứt ngoại lệ**, owner chịu trách nhiệm và kế hoạch nâng cấp.
-4. Ngoại lệ **chỉ gắn với client_id/registration cụ thể** và được ghi vào policy AS ở phía server.
-5. Đã triển khai biện pháp giảm rủi ro thích hợp, đồng thời thừa nhận rằng các biện pháp ấy **không biến plain thành S256**.
+1. Verified the client **genuinely** cannot support S256 for a concrete technical reason, not mere misconfiguration.
+2. Assessed data/resources accessible if an authorization code is intercepted, client type, and redirect channel trustworthiness.
+3. Documented business justification, **exception expiration date**, accountable owner, and upgrade plan.
+4. Exception is **scoped strictly to a specific `client_id`/registration** and recorded in server-side AS policy.
+5. Appropriate risk mitigations are deployed while acknowledging they **do not turn plain into S256**.
 
-Với **public client** có thể bị lộ cả code và authorization request, cho plain hoạt động có thể không đạt mục tiêu phòng code interception. Đối với dữ liệu nhạy cảm hoặc mối đe dọa đã xác định, **từ chối client cũ** có thể là quyết định cần thiết.
+For a **public client** where both code and authorization request can leak, allowing plain may fail code-interception protection entirely. For sensitive data or known threats, **blocking the legacy client** may be necessary.
 
-### 6.2. Những biện pháp giảm rủi ro không thay thế S256
+### 6.2. Mitigations that do not replace S256
 
-| Biện pháp | Lợi ích | Không giải quyết |
+| Mitigation | Benefit | Does not solve |
 |---|---|---|
-| HTTPS/TLS | Chống nghe lén thụ động trên kênh truyền | Bản sao URL/log sau TLS |
-| Code TTL ngắn | Giảm cửa sổ đổi code | Attacker đổi code nhanh khi biết verifier plain |
-| Code dùng một lần | Chặn lần đổi thứ hai | Attacker có thể đổi **trước** client thật |
-| Client authentication | Bảo vệ confidential client nếu secret/khóa chưa lộ | Public client không có bí mật dài hạn |
-| Redirect URI binding | Hạn chế dùng code sai redirect/client | Không giấu verifier plain trong authorization request |
-| Scope/audience tối thiểu | Giới hạn tác động access token nếu được cấp | Không ngăn code bị đổi trái phép |
-| PAR/JAR theo profile | Có thể giảm sửa tham số authorization request | Không bảo đảm plain chống lộ verifier trong mọi bối cảnh |
-| Logging redaction | Giảm bản sao credential bị lưu | Không biến plain challenge thành hash một chiều |
+| HTTPS/TLS | Stops passive wire eavesdropping | URL/log copies after TLS termination |
+| Short code TTL | Shrinks code exchange window | Attacker exchanges fast once knowing plain verifier |
+| Single-use code | Blocks second redemption | Attacker can exchange **before** legitimate client |
+| Client authentication | Protects confidential clients if secret/key unexposed | Public clients lack long-term secrets |
+| Redirect URI binding | Limits code misuse across wrong redirects/clients | Does not hide plain verifier in authorization request |
+| Least-privilege scope/audience | Limits blast radius of issued access token | Does not prevent unauthorized code exchange |
+| PAR/JAR per profile | Reduces tampering with authorization request params | Does not guarantee plain hides verifier in all contexts |
+| Logging redaction | Reduces stored copies of credentials | Does not turn plain challenge into a one-way hash |
 
-Kết hợp các biện pháp giúp phòng thủ sâu hơn, nhưng **rủi ro cấu trúc của plain vẫn tồn tại** khi attacker quan sát được authorization request/challenge và authorization code.
+Combining controls yields defense in depth, yet **plain's structural flaw remains** whenever an attacker observes both the authorization request/challenge and the authorization code.
 
-### 6.3. Quy trình migration gợi ý
+### 6.3. Recommended migration procedure
 
-1. **Kiểm kê:** xác định client sử dụng `plain`, thiếu method hoặc không có challenge. Chỉ ghi `client_id`, method, số lượng, phiên bản SDK và mã kết quả, **không log challenge/verifier/code thô**.
+1. **Inventory:** identify clients sending `plain`, omitting method, or lacking challenges. Record only `client_id`, method, counts, SDK version, and outcome codes—**never log raw challenges/verifiers/codes**.
+2. **Announce change:** publish mandatory `code_challenge_method=S256` contract, cutoff date, and expected error codes; provide per-platform samples.
+3. **Pilot:** turn on S256-only in test environments and for selected clients; verify code exchange, refresh, multi-tab logins, and logout.
+4. **Block plain in waves:** disable plain per registration; never re-enable globally just because one client fails.
+5. **Monitor:** track `invalid_request`, `invalid_grant`, rejected method types, and authorization success rates without collecting raw secrets.
+6. **Retire exceptions:** revoke plain allowances, check live codes, and remove expired compatibility configs.
 
-2. **Thông báo thay đổi:** công bố hợp đồng bắt buộc `code_challenge_method=S256`, thời hạn chuyển đổi và mã lỗi kỳ vọng; cung cấp ví dụ cho từng nền tảng.
+**Rollback:** if an operational incident forces rollback, roll back strictly within approved scope with risk review and audit. Never auto-fall back to plain "to restore logins" without a security decision.
 
-3. **Thử nghiệm:** bật S256-only ở môi trường kiểm thử và với client được chọn, kiểm tra việc đổi code, refresh, đăng nhập nhiều tab và logout.
+### 6.4. Legacy implementation bugs to catch
 
-4. **Chặn plain theo nhóm:** tắt method plain theo từng registration, không bật lại toàn cục chỉ vì một client thất bại.
-
-5. **Giám sát:** theo dõi lỗi `invalid_request`, `invalid_grant`, loại method bị từ chối, tỷ lệ authorization thành công mà không thu thập raw secrets.
-
-6. **Loại bỏ ngoại lệ:** thu hồi quyền dùng plain, kiểm tra code đang sống và xóa cấu hình tương thích đã hết hạn.
-
-**Rollback:** nếu cần khôi phục do sự cố vận hành, chỉ rollback theo phạm vi đã phê duyệt, có đánh giá rủi ro và audit. Không tự động fallback sang plain để "cho đăng nhập hoạt động lại" mà không có quyết định bảo mật.
-
-### 6.4. Một số lỗi triển khai legacy nên phát hiện
-
-| Dấu hiệu | Khả năng gốc |
+| Symptom | Likely root cause |
 |---|---|
-| Client gửi challenge nhưng thiếu method | SDK kỳ vọng RFC mặc định plain |
-| Client gửi `S256` nhưng AS trả unsupported | AS cũ/cấu hình sai, không được AS hỗ trợ đúng chuẩn |
-| Client dùng method `SHA256` hoặc `s256` | Tên method sai định nghĩa |
-| Client gửi `code_challenge=code_verifier` dù method `S256` | Chưa hash verifier hoặc hash sai |
-| Client gửi hash hex | Sai encoding; cần Base64url không padding |
-| Client dùng Base64 thường với `+`, `/`, `=` | Sai biểu diễn chuẩn của S256 challenge |
-| Client dùng verifier của request trước | Lỗi lưu trữ/pending request hoặc multi-tab |
-| Token endpoint chấp nhận code khi bỏ verifier | Lỗi kiểm tra PKCE ở AS, phải sửa ngay |
+| Client sends challenge yet omits method | SDK expects RFC plain default |
+| Client sends `S256` yet AS returns unsupported | Outdated/misconfigured AS lacking standard support |
+| Client sends method `SHA256` or `s256` | Non-standard method name |
+| Client sends `code_challenge=code_verifier` despite method `S256` | Forgot to hash verifier or wrong hash |
+| Client sends hex hash | Wrong encoding; needs unpadded Base64url |
+| Client uses standard Base64 with `+`, `/`, `=` | Non-compliant S256 challenge encoding |
+| Client sends previous request's verifier | Pending request storage or multi-tab bug |
+| Token endpoint accepts code when verifier omitted | Missing AS PKCE check; fix immediately |
 
-## 7. Sinh verifier và challenge S256 đúng bằng Java
+## 7. Generating compliant verifiers and S256 challenges in Java
 
-Ví dụ Java tự chứa cho việc tính **S256**. Ứng dụng thực tế nên sử dụng OAuth/OIDC SDK/framework đã được duy trì để quản lý toàn bộ Authorization Code flow thay vì tự ghép redirect và token request.
+Self-contained Java example for computing **S256**. Production apps should use a maintained OAuth/OIDC SDK/framework to drive the full Authorization Code flow rather than hand-crafting redirects and token requests.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -406,10 +401,10 @@ public final class PkceS256 {
     public record Pair(String verifier, String challenge) {}
 
     public static Pair createForOneAuthorizationRequest() throws Exception {
-        byte[] random = new byte[32]; // 256 bit entropy
+        byte[] random = new byte[32]; // 256-bit entropy
         SECURE_RANDOM.nextBytes(random);
 
-        // 32 byte ngẫu nhiên -> 43 ký tự Base64url không padding.
+        // 32 random bytes -> 43 unpadded Base64url chars.
         String verifier = Base64.getUrlEncoder()
             .withoutPadding()
             .encodeToString(random);
@@ -426,29 +421,29 @@ public final class PkceS256 {
 }
 ~~~
 
-### 7.1. Tại sao chọn 32 byte từ SecureRandom?
+### 7.1. Why pick 32 bytes from SecureRandom?
 
-- `SecureRandom` là nguồn ngẫu nhiên mật mã phù hợp trong Java nếu môi trường hệ thống được cấu hình an toàn.
-- 32 byte tạo **256 bit entropy đầu vào**; Base64url không padding thường ra 43 ký tự, đạt độ dài tối thiểu verifier theo RFC 7636.
-- Không dùng `Math.random()`, timestamp, user ID, UUID tự dựng thiếu kiểm chứng hay cùng một verifier cố định cho nhiều authorization requests.
-- Một verifier phải được lưu an toàn và **liên kết với đúng state/authorization request**, rồi xóa khi hoàn tất/hết hạn.
+- `SecureRandom` is Java's appropriate cryptographic randomness source when the system environment is securely configured.
+- 32 bytes yield **256 bits of input entropy**; unpadded Base64url produces 43 characters, meeting RFC 7636's minimum verifier length.
+- Never use `Math.random()`, timestamps, user IDs, unvetted custom UUIDs, or a single static verifier across authorization requests.
+- Each verifier must be stored safely, **bound to the right state/authorization request**, and deleted on completion/expiry.
 
-Ví dụ không tự cài đặt browser redirect, callback state, client authentication hoặc token storage; đó là trách nhiệm của thư viện OAuth/OIDC và kiến trúc ứng dụng.
+This snippet does not handle browser redirects, callback state, client authentication, or token storage; those belong to OAuth/OIDC libraries and app architecture.
 
-### 7.2. Tạo URL authorization request
+### 7.2. Constructing the authorization request URL
 
-Client tạo request có method S256 **một cách tường minh**:
+Client constructs the request with S256 **explicitly**:
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=shop-mobile&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&state=<RANDOM_STATE>&code_challenge=<BASE64URL_SHA256_OF_VERIFIER>&code_challenge_method=S256 HTTP/1.1
 Host: login.example.com
 ~~~
 
-Không nối URL một cách thủ công thiếu mã hóa tham số trong production. Dùng URI builder/SDK chuẩn để bảo vệ các ký tự đặc biệt và tránh duplicate/malformed query parameters.
+Never manually concatenate URLs without parameter encoding in production. Use standard URI builders/SDKs to safeguard special characters and prevent duplicate/malformed query parameters.
 
-### 7.3. Token request không được chọn lại method
+### 7.3. Token request cannot reselect method
 
-Sau khi callback được kiểm tra, client gửi:
+After verifying the callback, the client sends:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -458,13 +453,13 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<AUTHORIZATION_CODE>&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&client_id=shop-mobile&code_verifier=<ORIGINAL_VERIFIER>
 ~~~
 
-**Không thêm `code_challenge_method=plain` ở token endpoint** để đổi cách so khớp. AS phải dùng method/challenge đã lưu theo code. Với confidential client, request còn có **client authentication** đã đăng ký ngoài PKCE.
+**Never add `code_challenge_method=plain` at the token endpoint** to alter matching rules. The AS must apply the method/challenge stored with the code. Confidential clients also send registered **client authentication** alongside PKCE.
 
-## 8. Java pseudocode: enforce method policy và fail closed
+## 8. Java pseudocode: enforcing method policy and fail closed
 
-Đây là **pseudocode định hướng thiết kế**, không phải API/class có sẵn của Spring Authorization Server. Các kiểu `ClientRegistration`, `AuthorizationRequest`, `AuthorizationCodeRecord`, `OAuthError` và `TokenIssuer` được giả định để minh họa.
+This is **design-guiding pseudocode**, not actual Spring Authorization Server APIs/classes. Types `ClientRegistration`, `AuthorizationRequest`, `AuthorizationCodeRecord`, `OAuthError`, and `TokenIssuer` are assumed for illustration.
 
-### 8.1. Authorization endpoint từ chối downgrade
+### 8.1. Authorization endpoint rejects downgrades
 
 ~~~java
 void validatePkceForNewCode(
@@ -474,7 +469,7 @@ void validatePkceForNewCode(
     require(client.allowedGrant("authorization_code"));
     require(client.registeredRedirectUri(request.redirectUri()));
 
-    // Policy do AS lưu, không lấy từ query của browser.
+    // Policy stored by AS, never taken from browser query.
     if (client.pkceS256Required()) {
         if (request.codeChallenge() == null
                 || !"S256".equals(request.codeChallengeMethod())) {
@@ -484,20 +479,20 @@ void validatePkceForNewCode(
     }
 
     require(pkceSyntax.isValidChallenge(request.codeChallenge()));
-    // Code phải lưu cả challenge và method đã được chấp nhận.
+    // Code must store both accepted challenge and method.
 }
 ~~~
 
-Trong cấu hình S256-only, **thiếu `code_challenge_method` cũng phải từ chối**. Dù RFC 7636 định nghĩa default là `plain`, policy S256-only không được im lặng cho request đó đi tiếp.
+In an S256-only setup, **omitting `code_challenge_method` must also be rejected**. Although RFC 7636 defaults it to `plain`, an S256-only policy must not silently let that request proceed.
 
-### 8.2. Token endpoint không kiểm tra method do client tự khai
+### 8.2. Token endpoint ignores client-asserted methods
 
 ~~~java
 void verifyPkceAtTokenEndpoint(
         AuthorizationCodeRecord code,
         String presentedVerifier) {
 
-    // Method chỉ được lấy từ record đã cấp với code.
+    // Method comes strictly from the record issued with the code.
     String storedMethod = code.codeChallengeMethod();
 
     if (!"S256".equals(storedMethod)) {
@@ -518,14 +513,14 @@ void verifyPkceAtTokenEndpoint(
 }
 ~~~
 
-Chú thích:
+Notes:
 
-- `sha256`, `base64url` và `constantTime` là **helpers giả định**.
-- Kiểm tra `storedMethod` trước khi xác minh; không coi method thiếu là S256.
-- Client không được sửa method/challenge bằng tham số gửi khi đổi code.
-- Nếu hỗ trợ plain cho client legacy có ngoại lệ, AS phải có nhánh **riêng, có policy rõ ràng**, không đi chung vào nhánh S256 rồi tự hạ cấp.
+- `sha256`, `base64url`, and `constantTime` are **assumed helpers**.
+- Check `storedMethod` prior to verification; never treat a missing method as S256.
+- Client cannot modify method/challenge via parameters sent during code exchange.
+- If `plain` is supported for a legacy exception client, the AS must isolate it on an **explicitly policy-gated branch**, never mixing it into the S256 branch as a silent fallback.
 
-### 8.3. Gắn PKCE với kiểm tra code một lần
+### 8.3. Coupling PKCE with single-use code checks
 
 ~~~java
 TokenResponse exchange(
@@ -559,26 +554,26 @@ TokenResponse exchange(
 }
 ~~~
 
-Mã này chỉ biểu diễn logic. Trong production, phải có **atomic consume**, trạng thái grant/token nhất quán, bảo đảm không ký/trả hai bộ token từ cùng code, định nghĩa error response và xử lý rollback, revoke/audit đúng. Một cách triển khai thực tế thường dùng **framework Authorization Server** đáng tin thay vì tự tạo token endpoint.
+This code expresses logic only. Production requires **atomic consumption**, consistent grant/token state, guarantees against signing/returning two token sets for one code, proper error responses, rollback handling, and revocation/auditing. Practical deployments use a **trusted Authorization Server framework** rather than hand-coding a token endpoint.
 
-**Lỗi cần tránh:** nếu phát hiện code đã USED rồi tạo audit/revoke trong transaction nhưng ném exception khiến toàn transaction rollback, hành động bảo mật có thể không được ghi nhận. Cần ranh giới transaction đảm bảo thay đổi trạng thái được commit **trước khi phản hồi lỗi** khi policy yêu cầu.
+**Pitfall to avoid:** if detecting an already-USED code triggers audit/revocation inside the transaction yet throwing an exception rolls back the whole transaction, the security action might never persist. Structure transaction boundaries so state changes commit **before returning the error** when required by policy.
 
-## 9. Spring Security và Spring Authorization Server: policy ở đúng vị trí
+## 9. Spring Security and Spring Authorization Server: policy in the right place
 
-Trong ứng dụng Java/Spring, cần phân biệt **bên tạo PKCE request** và **bên kiểm tra PKCE rồi phát token**.
+In Java/Spring apps, distinguish the **side creating PKCE requests** from the **side validating PKCE and issuing tokens**.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Spring Security OAuth2 Client / OAuth2 Login** | Client tạo authorization request, lưu verifier, xử lý callback và đổi code |
-| **Spring Authorization Server** | AS nhận authorization request, áp PKCE/client policy, lưu code challenge/method, xử lý token endpoint |
-| **Spring Security OAuth2 Resource Server** | Orders API nhận access token, kiểm tra JWT/opaque token và quyền trên resource |
+| **Spring Security OAuth2 Client / OAuth2 Login** | Client builds authorization requests, saves verifiers, handles callbacks, and exchanges codes |
+| **Spring Authorization Server** | AS receives authorization requests, enforces PKCE/client policy, stores code challenge/method, handles token endpoint |
+| **Spring Security OAuth2 Resource Server** | Orders API receives access tokens, validates JWT/opaque tokens and resource permissions |
 
-Việc Shop Web đã cấu hình `oauth2Login` **không đảm bảo** một AS bên ngoài từ chối plain. Ngược lại, AS có policy S256-only nhưng client không tạo challenge đúng sẽ bị từ chối. Phải cấu hình cả hai đầu phù hợp.
+Configuring `oauth2Login` on Shop Web **does not guarantee** an external AS rejects plain. Conversely, an AS with an S256-only policy will reject a client that fails to build challenges properly. Both ends must be configured consistently.
 
-### 9.1. Ví dụ client registration cho web backend
+### 9.1. Client registration example for a web backend
 
 ~~~yaml
-# application.yml - cấu hình OAuth2 client minh họa.
+# application.yml - illustrative OAuth2 client configuration.
 spring:
   security:
     oauth2:
@@ -599,13 +594,13 @@ spring:
             issuer-uri: https://login.example.com
 ~~~
 
-Đây là cấu hình **client**, không phải khai báo chính sách allowed PKCE methods trên AS. Client secret phải được giữ trong secret manager/backend, không commit vào repository. Với những AS không hỗ trợ OIDC discovery, cấu hình provider có thể cần authorization URI, token URI và metadata khác.
+This configures the **client**, not the AS's allowed PKCE methods policy. Keep the client secret in a secret manager/backend, never committed to the repo. For ASs without OIDC discovery, provider config may require explicit authorization URI, token URI, and metadata.
 
-Trong Spring Security, cách kích hoạt PKCE và tùy biến authorization request **phụ thuộc phiên bản/framework và loại client**. Với public client, client framework thường có hỗ trợ PKCE; với confidential client, **cần xác minh S256 đã được bật** thay vì mặc định suy rằng client secret đồng nghĩa mọi flow đã có PKCE.
+In Spring Security, how PKCE is enabled and authorization requests customized **depends on framework version and client type**. For public clients, client frameworks often support PKCE; for confidential clients, **verify S256 is actually enabled** rather than assuming client secrets imply PKCE is active on every flow.
 
-### 9.2. Kiểm tra client gửi ra giá trị gì
+### 9.2. Inspecting what the client sends
 
-Trong môi trường test, có thể kiểm tra authorization request từ client:
+In test environments, inspect the outbound authorization request from the client:
 
 ~~~text
 response_type=code
@@ -616,32 +611,32 @@ code_challenge_method=S256
 state=<REQUEST_SPECIFIC_VALUE>
 ~~~
 
-**Không cần ghi raw verifier** để kiểm thử. Test có thể sử dụng fixture verifier giả hoặc truy cập kho test được bảo vệ để tính expected challenge mà không đưa secret production vào trace.
+**Never log raw verifiers** to test. Tests can use synthetic verifier fixtures or protected test stores to compute expected challenges without putting production secrets into traces.
 
-Một assertion hữu ích:
+Useful assertion:
 
 ~~~java
-// Pseudocode kiểm thử trên authorization request đã parse:
+// Pseudocode asserting on parsed authorization request:
 assertEquals("S256", request.codeChallengeMethod());
 assertTrue(request.codeChallenge() != null);
 assertEquals(43, request.codeChallenge().length());
 assertFalse(request.hasParameter("code_verifier"));
 ~~~
 
-Độ dài 43 là kết quả Base64url không padding của SHA-256 32 byte. Nó là điều kiện hữu ích để bắt lỗi format S256, **không thay kiểm tra chính challenge có được tính từ verifier đúng hay không**.
+Length 43 results from unpadded Base64url of 32-byte SHA-256. It is a useful sanity check catching S256 formatting mistakes, **though it does not replace checking that the challenge actually derives from the right verifier**.
 
-### 9.3. Cấu hình Spring Authorization Server
+### 9.3. Configuring Spring Authorization Server
 
-Spring Authorization Server có các thành phần/provider xử lý authorization code request và token exchange, đồng thời cung cấp cơ chế validator/customizer tùy phiên bản. Khi hệ thống muốn bắt buộc S256:
+Spring Authorization Server provides components/providers handling authorization code requests and token exchanges, plus validator/customizer hooks depending on version. To mandate S256:
 
-1. Xác định client registrations có thể dùng authorization_code.
-2. Tại **authorization endpoint validation**, yêu cầu challenge và exact method `S256`.
-3. Không cấp code nếu request thiếu/chứa plain/sai cú pháp.
-4. Ghi challenge và method đã được chấp nhận vào authorization/code state.
-5. Tại **token endpoint**, để provider xác minh verifier dựa trên dữ liệu đã lưu, không tự tạo nhánh fallback.
-6. Kiểm thử bằng HTTP thật và nhiều AS instances; không chỉ unit test method parser.
+1. Identify client registrations permitted `authorization_code`.
+2. In **authorization endpoint validation**, mandate a challenge and exact method `S256`.
+3. Issue no codes if requests omit PKCE, specify `plain`, or fail syntax.
+4. Persist accepted challenge and method into authorization/code state.
+5. At the **token endpoint**, let the provider verify the verifier against persisted data without adding fallback branches.
+6. Test over real HTTP across multiple AS instances rather than unit-testing a method parser alone.
 
-Ví dụ mô hình kiểm tra policy (pseudocode, không phải API cụ thể của Spring):
+Illustrative policy-check model (pseudocode, not specific Spring APIs):
 
 ~~~java
 void validateAuthorizationRequest(
@@ -649,35 +644,35 @@ void validateAuthorizationRequest(
         ParsedAuthorizationRequest request) {
 
     if (!"authorization_code".equals(request.responseType())) {
-        return; // Các flow khác có validator riêng.
+        return; // Other flows have their own validators.
     }
 
     require(client.isAllowedForAuthorizationCode());
     require(client.isRedirectUriAllowed(request.redirectUri()));
 
-    // Mặc định cho client mới: PKCE S256 luôn bắt buộc.
+    // Default for new clients: PKCE S256 always required.
     require("S256".equals(request.codeChallengeMethod()));
     require(pkceSyntax.isValidS256Challenge(request.codeChallenge()));
 }
 ~~~
 
-Không sao chép các tên type giả định trên để biên dịch như class thật. **Cần đối chiếu API extension/validation thực tế của Spring Authorization Server phiên bản đang sử dụng**. Nếu framework đã có check PKCE chuẩn, customization nên **bổ sung policy**, không thay thế và vô tình bỏ những kiểm tra mặc định về redirect/client/consent.
+Do not copy the hypothetical type names above expecting them to compile as real classes. **Consult the exact extension/validation APIs for your Spring Authorization Server version**. Where the framework already enforces standard PKCE checks, customizations should **supplement policy**, never replace and inadvertently disable default redirect/client/consent checks.
 
-### 9.4. Lỗi cấu hình hay gặp trong migration
+### 9.4. Common configuration mismatches during migration
 
 ~~~text
 Spring OAuth2 Client:
-    code_challenge_method = S256  (đúng)
+    code_challenge_method = S256  (correct)
 
 AS:
     pkceRequired = false
     allowPlain = true
 
-=> Client hiện tại có thể hoạt động, nhưng AS vẫn nhận request plain
-   hoặc không có PKCE cho client khác/cấu hình lỗi.
+=> Current client works, yet AS still accepts plain requests
+   or non-PKCE flows from other clients/misconfigurations.
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~text
 AS:
@@ -685,20 +680,20 @@ AS:
     allowedMethods = [S256]
 
 Client:
-    code_challenge_method vắng mặt
+    code_challenge_method omitted
 
-=> AS từ chối; không hạ AS xuống plain để chữa lỗi client.
+=> AS rejects; never downgrade AS to plain to mask a client bug.
 ~~~
 
-Khi debug, phân biệt **lỗi ở request đầu tiên** và **lỗi tại token exchange**; một `invalid_grant` do verifier sai không nên được xử lý bằng cách tắt PKCE.
+When debugging, separate **initial request errors** from **token exchange errors**; an `invalid_grant` due to a wrong verifier must never be resolved by disabling PKCE.
 
-## 10. Error handling: từ chối đúng điểm, không tiết lộ bí mật
+## 10. Error handling: reject at the right point without leaking secrets
 
-### 10.1. Authorization endpoint nhận request không đạt policy
+### 10.1. Authorization endpoint receives a non-compliant request
 
-Với authorization request thiếu challenge hoặc dùng method sai, AS nên từ chối request bằng **OAuth error response thích hợp** với `invalid_request` hoặc lỗi tương ứng theo profile.
+For authorization requests missing a challenge or using an invalid method, the AS should reject using an **appropriate OAuth error response** with `invalid_request` or profile-matching error.
 
-Ví dụ mô tả nội bộ:
+Illustrative internal record:
 
 ~~~text
 Authorization request:
@@ -714,11 +709,11 @@ Decision:
   category=PKCE_METHOD_DISALLOWED
 ~~~
 
-Phản hồi cho client nên ngắn và không ghi lại raw verifier/challenge. Khi **redirect URI không hợp lệ**, không chuyển error hoặc code đến URI đó. Cách trả lỗi ở authorization endpoint còn phụ thuộc trạng thái URI hợp lệ và chuẩn OAuth.
+Responses to clients must be concise and never echo raw verifiers/challenges. When **redirect URI is invalid**, never redirect errors or codes to that URI. Exact error delivery at the authorization endpoint depends on redirect URI validity and OAuth standards.
 
-### 10.2. Token endpoint nhận verifier sai hoặc thiếu
+### 10.2. Token endpoint receives a wrong or missing verifier
 
-Với code đã ràng buộc S256 nhưng token request thiếu/sai verifier, AS phải **không cấp token**. Một mẫu phản hồi:
+For codes bound to S256 whose token request lacks/fails the verifier, the AS must **issue zero tokens**. Sample response:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -731,16 +726,16 @@ Pragma: no-cache
 }
 ~~~
 
-Trong thực tế, `invalid_grant` thường bao phủ code sai, đã dùng, hết hạn, sai redirect/client hoặc verifier không khớp theo profile/implementation. Không nên đưa chính giá trị `code_verifier` vào `error_description` để debug.
+In practice, `invalid_grant` often covers invalid, used, expired, wrong-redirect/client codes, or mismatched verifiers per profile/implementation. Never place the actual `code_verifier` in `error_description` for debugging.
 
-Nếu **confidential client authentication** sai, lỗi phù hợp thường là `invalid_client` (có quy tắc status và `WWW-Authenticate` riêng theo RFC 6749), không tự đổi sang public client để retry.
+If **confidential client authentication** fails, the appropriate error is typically `invalid_client` (with dedicated status and `WWW-Authenticate` rules per RFC 6749); never switch to public client mode to retry.
 
-### 10.3. Không fallback theo lỗi
+### 10.3. Never fall back on error
 
-Ví dụ client sai:
+Wrong client pattern:
 
 ~~~javascript
-// SAI: không thử plain khi authorization request S256 thất bại.
+// WRONG: never try plain when an S256 authorization request fails.
 try {
   await beginAuthorization("S256");
 } catch (_) {
@@ -748,91 +743,91 @@ try {
 }
 ~~~
 
-Nếu AS từ chối S256 do không hỗ trợ, nguyên nhân cần được sửa ở issuer/registration hoặc SDK; **không tự động giảm method chỉ để tiếp tục đăng nhập**. Nếu một ngoại lệ plain đã được phê duyệt, client phải có cấu hình rõ với owner/expiry, không tùy ý chuyển dựa trên response lỗi chưa xác minh.
+If an AS rejects S256 as unsupported, fix the root cause in issuer/registration or SDK; **never automatically downgrade the method just to keep login going**. If a plain exception was approved, the client must carry an explicit owner-tracked, time-bound configuration rather than switching dynamically on unverified error responses.
 
-### 10.4. Đừng để thông tin lỗi hỗ trợ dò code/verifier
+### 10.4. Do not let error details assist guessing codes/verifiers
 
-| Chi tiết trong response/log | Rủi ro |
+| Detail in response/log | Risk |
 |---|---|
-| "Verifier đúng 35 ký tự đầu" | Tiết lộ thông tin secret |
-| Ghi đầy đủ verifier/challenge plain | Tạo bản sao credential |
-| In raw authorization code | Có thể bị người có quyền xem log dùng trước expiry |
-| Ghi raw client secret/private_key_jwt | Rò credential xác thực confidential client |
-| In scope/tenant ngoài quyền | Rò thông tin chính sách hoặc dữ liệu |
+| "First 35 chars of verifier matched" | Leaks secret information |
+| Printing full plain verifier/challenge | Creates credential copies |
+| Printing raw authorization code | Usable by log readers before expiry |
+| Logging raw client secret/private_key_jwt | Compromises confidential client authentication |
+| Printing out-of-policy scopes/tenants | Leaks policy or data details |
 
-AS có thể ghi event với `requestId`, `clientId`, `method`, `reasonCode`, `authRequestId` đã bảo vệ; không cần credential thật để phân tích downgrade.
+The AS may log events with `requestId`, `clientId`, `method`, `reasonCode`, and protected `authRequestId`; real credentials are unnecessary for downgrade analysis.
 
-### 10.5. Lỗi ở token endpoint khác lỗi ở Orders API
+### 10.5. Token endpoint errors vs. Orders API errors
 
-PKCE được kiểm tra khi **đổi authorization code**. Khi client đã có access token, Orders API kiểm tra token theo loại và ràng buộc của resource server:
+PKCE is checked when **exchanging the authorization code**. Once the client holds an access token, Orders API validates the token per resource server type and bindings:
 
 ~~~text
 Authorization Code exchange:
-    invalid_grant -> Không phát access token.
+    invalid_grant -> No access token issued.
 
 Orders API resource request:
-    invalid_token / HTTP 401 -> Access token không được chấp nhận.
-    insufficient_scope / HTTP 403 -> Token hợp lệ nhưng thiếu scope.
-    resource authorization / HTTP 403 hoặc 404 -> Không có quyền trên object.
+    invalid_token / HTTP 401 -> Access token rejected.
+    insufficient_scope / HTTP 403 -> Token valid yet lacks scope.
+    resource authorization / HTTP 403 or 404 -> Lacks object permissions.
 ~~~
 
-**Đừng thêm kiểm tra code_verifier vào mỗi request API nghiệp vụ.** PKCE không phải cơ chế proof-of-possession cho bearer access token đã cấp. Nếu cần chống replay của access token, cân nhắc DPoP/mTLS sender constraint theo profile thích hợp.
+**Never add `code_verifier` checks to every business API request.** PKCE is not a proof-of-possession mechanism for already-issued bearer access tokens. If access token replay prevention is needed, consider DPoP/mTLS sender constraints per appropriate profile.
 
-## 11. Kiểm thử đầy đủ downgrade và plain policy
+## 11. Comprehensive testing of downgrade and plain policy
 
-### 11.1. Authorization endpoint: positive và negative cases
+### 11.1. Authorization endpoint: positive and negative cases
 
-| Test | Policy S256-only mong đợi |
+| Test | Expected S256-only policy outcome |
 |---|---|
-| S256 challenge 43 ký tự hợp lệ + method S256 | Qua kiểm tra PKCE, tiếp tục điều kiện authorization khác |
-| Challenge thiếu, method thiếu | **Từ chối**, không cấp code |
-| Challenge có, method thiếu | **Từ chối** vì mặc định RFC sẽ là plain |
-| Method S256, challenge thiếu | **Từ chối** |
-| Method plain, challenge hợp lệ | **Từ chối** |
-| Method `s256` hoặc `SHA256` | **Từ chối**, không tự normalize |
-| Method không biết | **Từ chối** |
-| Challenge sai tập ký tự | **Từ chối** |
-| Challenge S256 không có đúng độ dài | **Từ chối** |
-| Tham số method/challenge bị trùng | **Từ chối** trường hợp mơ hồ |
-| Request cố tự đặt `allow_plain=true` | Không nới policy AS |
-| Client registration khác thử dùng client_id của client S256-only | Áp policy theo client thực đã đăng ký/xác minh, không theo claim tùy ý |
-| Client dùng grant không phải authorization_code | PKCE không tự áp; dùng validator của grant tương ứng |
+| Valid 43-char S256 challenge + method S256 | Passes PKCE check, proceeds to other authorization checks |
+| Missing challenge, missing method | **Reject**, issue no code |
+| Challenge present, missing method | **Reject** because RFC default would be plain |
+| Method S256, missing challenge | **Reject** |
+| Method plain, valid challenge | **Reject** |
+| Method `s256` or `SHA256` | **Reject**, no silent normalization |
+| Unknown method | **Reject** |
+| Challenge invalid charset | **Reject** |
+| S256 challenge wrong length | **Reject** |
+| Duplicate method/challenge parameters | **Reject** ambiguous request |
+| Request attempts `allow_plain=true` | Does not relax AS policy |
+| Another client registration tries using S256-only client's `client_id` | Enforces policy of actual registered/verified client, not arbitrary claims |
+| Client uses non-authorization_code grant | PKCE not auto-applied; runs matching grant's validator |
 
-**Một request có challenge đúng 43 ký tự vẫn có thể bị giả** nếu người gửi tự chọn chuỗi; bước token endpoint phải xác minh verifier thực sự tạo ra challenge ấy.
+**A request with a valid 43-char challenge can still be forged** if the sender picked an arbitrary string; the token endpoint must prove the verifier actually produces that challenge.
 
-### 11.2. Token endpoint: verifier và method binding
+### 11.2. Token endpoint: verifier and method binding
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Code S256 còn hạn + đúng client + đúng verifier | Có thể phát token trong grant |
-| Verifier thiếu | Từ chối |
-| Verifier sai | Từ chối |
-| Verifier 42 ký tự hoặc 129 ký tự | Từ chối theo RFC |
-| Verifier chứa ký tự không hợp lệ | Từ chối |
-| Verifier hash ra challenge khác | Từ chối |
-| Verifier đúng nhưng token request khai method plain | Bỏ qua/từ chối trường method không hợp lệ theo contract; không đổi method lưu |
-| Challenge của code A, verifier của code B | Từ chối |
-| Code của client A dùng tại client B | Từ chối |
-| Confidential client có secret đúng nhưng verifier sai | Từ chối; không bỏ PKCE |
-| Code đã được sử dụng trước đó | Từ chối, theo policy replay |
-| Hai request đồng thời dùng một code | Tối đa một lần tiêu thụ và cấp token |
-| Redirect URI token request khác URI ban đầu | Từ chối theo quy tắc OAuth |
-| Code hết hạn | Từ chối |
+| Unexpired S256 code + right client + right verifier | May issue tokens within grant |
+| Missing verifier | Reject |
+| Wrong verifier | Reject |
+| 42-char or 129-char verifier | Reject per RFC |
+| Verifier containing invalid chars | Reject |
+| Verifier hashing to different challenge | Reject |
+| Right verifier yet token request sends method plain | Ignore/reject out-of-contract method field; keep stored method |
+| Code A's challenge, Code B's verifier | Reject |
+| Client A's code submitted by Client B | Reject |
+| Confidential client with valid secret yet wrong verifier | Reject; do not skip PKCE |
+| Previously used code | Reject per replay policy |
+| Two concurrent requests using same code | At most one consumption and token issuance |
+| Token request redirect URI differs from initial URI | Reject per OAuth rules |
+| Expired code | Reject |
 
-### 11.3. Test downgrade đường đi
+### 11.3. Path downgrade tests
 
-Mô phỏng **bốn biến thể**:
+Simulate **four variants**:
 
-1. Client tạo request S256 nhưng trước AS challenge bị bỏ; AS phải từ chối **ngay authorization endpoint**.
-2. Request S256 bị thay bằng `plain`, challenge vẫn là hash; AS phải từ chối thay vì chỉ gây mismatch ở token endpoint.
-3. Request bị thay cả method `plain` và challenge thành verifier do attacker biết; AS phải từ chối **dựa trên policy**, không chờ xem attacker có lấy được code hay không.
-4. Authorization request S256 được AS chấp nhận, sau đó token request bỏ verifier hoặc cố yêu cầu method plain; AS phải từ chối **ở token endpoint**.
+1. Client builds an S256 request yet the challenge is stripped before reaching the AS; AS must reject **right at the authorization endpoint**.
+2. S256 request is swapped to `plain` while keeping the hashed challenge; AS must reject rather than merely causing a token-endpoint mismatch.
+3. Both method `plain` and challenge are replaced with an attacker-known verifier; AS must reject **by policy**, without waiting to see if the attacker steals the code.
+4. AS accepts an S256 authorization request, then token request omits verifier or tries requesting method plain; AS must reject **at the token endpoint**.
 
-Các bài test cần dùng client registration S256-only thật tại AS, không chỉ mock một hàm utility ở client.
+Tests must target real S256-only client registrations on the AS, not merely mock a client utility function.
 
-### 11.4. Test với mã chứng minh từ RFC 7636
+### 11.4. Testing with the RFC 7636 proof vector
 
-RFC 7636 Appendix B cung cấp test vector:
+RFC 7636 Appendix B supplies the test vector:
 
 ~~~text
 code_verifier:
@@ -842,144 +837,144 @@ S256 code_challenge:
 E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
 ~~~
 
-Client helper Java và token endpoint validator có thể dùng cặp giá trị này để xác minh SHA-256 + Base64url **không padding**. Nó chỉ kiểm tra tính toán S256, **không thay kiểm thử policy từ chối plain hoặc code replay**.
+Both the Java client helper and token endpoint validator can use this pair to verify SHA-256 + unpadded Base64url. It checks only S256 calculation, **not plain-rejection policy or code replay**.
 
-### 11.5. Browser, BFF và nhiều tab
+### 11.5. Browser, BFF, and multi-tab
 
-- Mỗi authorization request phải có verifier/state riêng, không dùng shared mutable global chung cho tất cả tab.
-- Callback tab B không được dùng verifier tab A.
-- Nếu user từ chối consent hoặc callback báo lỗi, client không đổi code giả/sai.
-- Client không gửi verifier qua authorization request URL; không đưa code/challenge plain/verifier vào client logs.
-- Nếu BFF giữ pending request ở server, browser không được tự gửi verifier khác để "sửa lỗi".
-- Khi callback sai issuer, client không gửi code sang token endpoint của issuer do URL callback tự khai.
-- Khi token request timeout sau khi AS đã commit code=USED, không cho retry vô hạn cùng code.
+- Every authorization request must have its own verifier/state, never a shared mutable global across tabs.
+- Tab B's callback must never use Tab A's verifier.
+- If the user denies consent or callback reports an error, the client must not exchange fake/wrong codes.
+- Client never puts verifier in authorization request URLs or logs codes/plain challenges/verifiers.
+- When a BFF holds pending requests server-side, the browser cannot submit a different verifier to "fix errors".
+- When a callback has the wrong issuer, the client never sends the code to a token endpoint self-asserted in the callback URL.
+- When a token request times out after the AS committed `code=USED`, disallow infinite retries with the same code.
 
-### 11.6. Test resource server và vòng đời token
+### 11.6. Resource server and token lifecycle tests
 
-Ngay cả khi PKCE đạt:
+Even when PKCE passes:
 
-- JWT access token sai chữ ký, issuer, audience, thời gian hoặc loại token phải bị từ chối.
-- Opaque token inactive phải bị từ chối theo introspection/policy.
-- ID token OIDC không được dùng thay access token ở Orders API.
-- Token `orders:read` không cho Alice đọc đơn hàng Bob ngoài quyền.
-- Refresh token cho public client phải có cơ chế chống replay phù hợp (rotation hoặc sender constraint).
-- Token revocation và JWT offline expiry phải hoạt động đúng thiết kế, không suy PKCE đã chống replay của access token.
+- JWT access tokens with invalid signature, issuer, audience, timestamps, or token type must be rejected.
+- Inactive opaque tokens must be rejected per introspection/policy.
+- OIDC ID tokens must never substitute for access tokens at Orders API.
+- An `orders:read` token must not let Alice read Bob's orders outside permissions.
+- Refresh tokens for public clients need replay defenses (rotation or sender constraints).
+- Token revocation and offline JWT expiry must operate as designed; never assume PKCE blocks access token replay.
 
-## 12. Tình huống suy luận về downgrade
+## 12. Reasoning scenarios on downgrade
 
-### Tình huống A — client không gửi method
+### Scenario A — client omits method
 
-Shop Mobile gửi `code_challenge=<VALUE>` nhưng bỏ `code_challenge_method`, vì lập trình viên cho rằng AS tự dùng SHA-256.
+Shop Mobile sends `code_challenge=<VALUE>` without `code_challenge_method`, because the developer assumed the AS defaults to SHA-256.
 
-**Câu hỏi:** Theo RFC 7636, AS sẽ hiểu method nào nếu chỉ dùng mặc định giao thức? Với policy S256-only phải làm gì?
+**Question:** Under RFC 7636, how does the AS interpret the method if using protocol defaults? What must an S256-only policy do?
 
-**Trả lời:** Khi method bị bỏ, RFC 7636 định nghĩa mặc định là **`plain`**, không phải `S256`. AS có policy S256-only phải **từ chối**, yêu cầu client gửi tường minh `code_challenge_method=S256`.
+**Answer:** When method is omitted, RFC 7636 defines the default as **`plain`**, not `S256`. An AS with an S256-only policy must **reject**, requiring the client to send `code_challenge_method=S256` explicitly.
 
-### Tình huống B — fallback khi nhận unsupported challenge method
+### Scenario B — fallback on unsupported challenge method
 
-SDK client gửi S256 và được AS cấu hình sai trả lỗi, rồi tự retry với plain để người dùng đăng nhập được.
+A client SDK sends S256, receives an error from a misconfigured AS, and automatically retries with plain so the user can log in.
 
-**Câu hỏi:** Fallback có nên được chấp nhận không?
+**Question:** Should fallback be permitted?
 
-**Trả lời:** Không. Đây là downgrade. Client nên dừng, báo lỗi cấu hình/khả năng của AS, kiểm tra issuer và nâng cấp AS/SDK. Một ngoại lệ plain cần quyết định chính sách riêng, giới hạn client và có ngày chấm dứt; không phát sinh tự động từ một response lỗi.
+**Answer:** No. That is a downgrade. The client should halt, report an AS configuration/capability error, verify the issuer, and upgrade the AS/SDK. Any plain exception requires an explicit policy decision, limited client scope, and an expiration date—never dynamic creation from an error response.
 
-### Tình huống C — verifier plain lọt vào access log
+### Scenario C — plain verifier leaks into access logs
 
-Một client legacy dùng `code_challenge_method=plain` và reverse proxy ghi đầy đủ URL authorization request. Attacker lấy được cả URL và authorization code.
+A legacy client uses `code_challenge_method=plain` and a reverse proxy logs the full authorization request URL. An attacker steals both the URL and the authorization code.
 
-**Câu hỏi:** PKCE plain còn bảo vệ bước exchange như S256 không?
+**Question:** Does PKCE plain still protect code exchange like S256?
 
-**Trả lời:** Không. Challenge chính là verifier nên URL đã tiết lộ giá trị cần trình ở token endpoint. Nếu attacker cũng đáp ứng được các điều kiện khác như code/client/redirect binding và code chưa được đổi, họ có thể thử đổi code trước client hợp lệ.
+**Answer:** No. The challenge is the verifier itself, so the URL exposed the value required at the token endpoint. If the attacker also meets other bindings like code/client/redirect and the code is unconsumed, they can attempt to exchange it before the legitimate client.
 
-### Tình huống D — AS chấp nhận S256 nhưng token endpoint có nhánh bỏ kiểm tra
+### Scenario D — AS accepts S256 yet token endpoint has a bypass branch
 
-Authorization request có S256 challenge đúng. Token endpoint phát token khi không gửi verifier nếu code có trạng thái ACTIVE.
+The authorization request carries a valid S256 challenge. The token endpoint issues tokens without a verifier whenever the code has status ACTIVE.
 
-**Câu hỏi:** Chính sách S256 ở authorization endpoint có đủ chưa?
+**Question:** Is an S256 policy at the authorization endpoint sufficient?
 
-**Trả lời:** Không. Đó là PKCE trên danh nghĩa. Token endpoint phải kiểm tra verifier theo **challenge và method đã lưu gắn với code**; nếu thiếu/sai phải từ chối, dù client đã được xác thực.
+**Answer:** No. That is PKCE in name only. The token endpoint must check the verifier against the **stored challenge and method bound to the code**; missing/wrong verifiers must be rejected even when the client authenticated.
 
-### Tình huống E — chỉ sửa method mà giữ challenge
+### Scenario E — altering only method while keeping challenge
 
-Request gốc có challenge S256(V). Attacker đổi method thành plain nhưng giữ challenge là hash S256(V). Client gửi verifier V đúng như trước.
+The original request had challenge S256(V). An attacker changes method to plain while leaving challenge as hash S256(V). The client sends the original verifier V as before.
 
-**Câu hỏi:** Có thể khẳng định attacker đã đổi được code thành token không?
+**Question:** Can we claim the attacker succeeded in exchanging the code for tokens?
 
-**Trả lời:** Không thể kết luận vậy. Với method plain, AS sẽ so V với hash S256(V), thường **không khớp**, nên có thể gây DoS. Muốn dùng plain để chiếm token, attacker còn cần kiểm soát challenge tương ứng và có code/đáp ứng các ràng buộc khác. Dù sao AS policy S256-only phải từ chối request plain ngay từ đầu.
+**Answer:** No. Under `plain`, the AS compares V against hash S256(V), which normally **mismatches**, causing a DoS. To capture tokens via plain, the attacker would also need to control the matching challenge, hold the code, and satisfy other bindings. Either way, an S256-only AS policy must reject plain upfront.
 
-### Tình huống F — confidential client có secret tốt
+### Scenario F — confidential client with strong secret
 
-Shop Web dùng `client_secret_basic` qua HTTPS; đội phát triển muốn bỏ PKCE vì cho rằng client secret đã đủ.
+Shop Web uses `client_secret_basic` over HTTPS; the dev team wants to drop PKCE thinking the client secret is sufficient.
 
-**Câu hỏi:** Có thể bỏ mọi yêu cầu PKCE không?
+**Question:** Can all PKCE requirements be dropped?
 
-**Trả lời:** PKCE và client authentication bảo vệ những ranh giới khác nhau. Secret giúp AS xác thực confidential client, còn PKCE ràng buộc code với request có verifier. Với hệ thống mới có policy S256-only, hãy áp dụng **cả hai** và không cho một yếu tố "miễn" kiểm tra yếu tố còn lại.
+**Answer:** PKCE and client authentication protect distinct boundaries. The secret lets the AS authenticate the confidential client, whereas PKCE binds the code to the request holding the verifier. For new systems under an S256-only policy, enforce **both** and never let one factor waive the other.
 
-### Tình huống G — public client tự khai chính sách
+### Scenario G — public client self-declares policy
 
-Authorization request thêm `pkce_required=false`, còn registration của client yêu cầu S256.
+The authorization request adds `pkce_required=false`, while client registration requires S256.
 
-**Câu hỏi:** AS nên tin cấu hình nào?
+**Question:** Which configuration should the AS trust?
 
-**Trả lời:** Policy từ client registration và cấu hình bảo mật **phía AS**. Tham số trong request do caller/browser kiểm soát không được phép nới ràng buộc bắt buộc.
+**Answer:** Policy from **AS-side** client registration and security config. Parameters in caller/browser-controlled requests must never relax mandatory bindings.
 
-### Tình huống H — code đã dùng ở một node khác
+### Scenario H — code already used on another node
 
-AS chạy ba instances, dùng cache cục bộ để lưu trạng thái consumed. Node A đổi code và cấp token; node B chưa nhận cập nhật nên cũng phát token khi cùng code được gửi lần nữa.
+An AS runs three instances using local caches for consumed status. Node A exchanges the code and issues tokens; Node B has not synced yet and also issues tokens when the same code arrives again.
 
-**Câu hỏi:** PKCE đúng có ngăn lỗi này không?
+**Question:** Does proper PKCE stop this bug?
 
-**Trả lời:** Không. Một verifier đúng có thể được trình lại. Authorization code cần **single-use nguyên tử trên toàn cụm**; PKCE không thay thế transaction, locking hoặc compare-and-swap nhất quán.
+**Answer:** No. A valid verifier can be presented twice. Authorization codes require **cluster-wide atomic single-use**; PKCE does not replace transactions, locks, or consistent compare-and-swap.
 
-### Tình huống I — bật S256-only làm client legacy lỗi
+### Scenario I — enabling S256-only breaks a legacy client
 
-Một app mobile cũ không hỗ trợ SHA-256 theo SDK hiện tại, trong khi API chỉ cung cấp dữ liệu có độ nhạy cao.
+An old mobile app's current SDK lacks SHA-256 support, while the API serves highly sensitive data.
 
-**Câu hỏi:** Giữ plain để tránh gián đoạn luôn là lựa chọn tốt nhất?
+**Question:** Is keeping plain to avoid disruption always the best choice?
 
-**Trả lời:** Không. Cần đánh giá rủi ro, khả năng nâng cấp, phạm vi quyền và cam kết bảo mật. Có thể **không cấp tiếp token** cho client cũ cho đến khi nâng cấp. Một ngoại lệ plain nếu được chấp nhận phải có owner, thời hạn và kiểm soát bổ sung, không nới toàn AS.
+**Answer:** No. Evaluate risk, upgrade feasibility, privilege scope, and security commitments. It may be necessary to **stop issuing tokens** to the old client until upgraded. If a plain exception is granted, assign an owner, deadline, and extra controls rather than loosening the entire AS.
 
-### Tình huống J — PKCE đúng nhưng access token có audience rộng
+### Scenario J — valid PKCE yet broad access token audience
 
-Client đổi code bằng S256 thành công, AS trả JWT có audience gồm mọi API trong tổ chức và scope không đúng grant.
+A client exchanges a code via S256 successfully; the AS returns a JWT whose audience covers every API in the org with scopes exceeding the grant.
 
-**Câu hỏi:** PKCE có khiến token đó an toàn không?
+**Question:** Does PKCE make that token safe?
 
-**Trả lời:** Không. PKCE bảo vệ **code exchange**, không quyết định quyền phát hành. AS phải cấp token đúng subject, client, scope, audience và TTL; resource server phải kiểm tra quyền trên từng object/action.
+**Answer:** No. PKCE protects **code exchange**, not issuance authorization. The AS must mint tokens with proper subject, client, scope, audience, and TTL; resource servers must enforce per-object/action permissions.
 
-### Tình huống K — token endpoint được lấy từ query callback
+### Scenario K — token endpoint pulled from callback query
 
-Một client hỗ trợ hai AS. Callback có `issuer=other` và `token_endpoint=https://attacker.example/token`; code và verifier được gửi tới endpoint này.
+A client supports two ASs. The callback includes `issuer=other` and `token_endpoint=https://attacker.example/token`; code and verifier are sent to that endpoint.
 
-**Câu hỏi:** Vấn đề gì xảy ra?
+**Question:** What went wrong?
 
-**Trả lời:** Đây là nguy cơ mix-up và lộ secret. Token endpoint phải đến từ **metadata tin cậy** của issuer gắn với pending request; client cần kiểm tra issuer authorization response theo profile. Không chuyển code, verifier hay client secret tới endpoint từ URL callback tự khai.
+**Answer:** Mix-up and secret exposure risk. The token endpoint must come from **trusted metadata** for the issuer bound to the pending request; the client must verify the authorization response issuer per profile. Never forward codes, verifiers, or client secrets to an endpoint self-asserted in callback URLs.
 
-### Tình huống L — refresh token bị lộ sau login
+### Scenario L — refresh token leaked post-login
 
-Ứng dụng dùng PKCE S256 đúng nhưng ghi refresh token vào crash report.
+An app uses PKCE S256 properly yet writes the refresh token into crash reports.
 
-**Câu hỏi:** PKCE có ngăn replay refresh token không?
+**Question:** Does PKCE block refresh token replay?
 
-**Trả lời:** Không. Refresh token cần secret storage, redaction, client/grant binding, rotation hoặc sender constraint theo threat model, TTL và revocation. PKCE không phải cơ chế chống replay cho refresh token đã cấp.
+**Answer:** No. Refresh tokens require secure storage, redaction, client/grant binding, rotation or sender constraints per threat model, TTL, and revocation. PKCE is not a replay defense for issued refresh tokens.
 
-## 13. Xử lý sự cố khi phát hiện AS chấp nhận downgrade
+## 13. Incident response when AS accepts downgrades
 
-Nếu kiểm thử chứng minh AS cấp authorization code không PKCE hoặc `plain` cho một client được yêu cầu S256, hãy xử lý như **lỗ hổng trong boundary phát hành**, không chỉ là lỗi hiển thị thông báo đăng nhập.
+If testing proves the AS issued non-PKCE or `plain` authorization codes for a client required to use S256, treat it as an **issuance boundary vulnerability**, not merely a login UI error.
 
-1. **Xác định phạm vi:** client registrations, issuer, endpoint, phiên bản AS, thời gian bật cấu hình, những grant bị ảnh hưởng.
-2. **Ngừng cấp code yếu:** từ chối method plain/thiếu challenge theo policy; không sửa bằng cách tự cho token endpoint nhận method mới.
-3. **Xác định các authorization codes còn sống:** cân nhắc vô hiệu hóa code không đạt policy, bảo đảm không ảnh hưởng code S256 hợp lệ ngoài phạm vi.
-4. **Đánh giá token đã phát hành:** scope/audience/subject, các lần code reuse, sự kiện đổi code bất thường, khả năng thu hồi grants/tokens.
-5. **Rà soát log/telemetry:** authorization URL có `code_challenge` plain, callback code, token endpoint verifier, client secret và token response đã được lưu ở đâu.
-6. **Thông báo và nâng cấp client:** loại bỏ fallback, đồng bộ registration policy và kiểm thử end-to-end.
-7. **Khôi phục kiểm soát:** thêm test chặn downgrade ở authorization endpoint **và** token endpoint, giám sát lỗi/hành vi bất thường.
+1. **Scope impact:** affected client registrations, issuers, endpoints, AS versions, configuration timeframe, and impacted grants.
+2. **Stop issuing weak codes:** enforce policy rejecting plain/missing challenges; do not patch by letting the token endpoint accept new methods.
+3. **Identify live authorization codes:** consider invalidating non-compliant codes without disrupting valid out-of-scope S256 codes.
+4. **Assess issued tokens:** scopes/audiences/subjects, code reuse events, anomalous code exchanges, and potential grant/token revocation.
+5. **Audit logs/telemetry:** check where authorization URLs with plain `code_challenge`, callback codes, token endpoint verifiers, client secrets, and token responses were stored.
+6. **Notify and upgrade clients:** remove fallbacks, align registration policies, and verify end-to-end.
+7. **Restore controls:** add anti-downgrade tests at **both** authorization and token endpoints, and monitor anomalies/errors.
 
-**Lưu ý revocation:** nếu refresh token/grant bị thu hồi, một JWT access token đã cấp và được resource server xác minh offline có thể tiếp tục hợp lệ tới `exp` khi không có cơ chế denylist/session state. Ứng cứu phải đánh giá cả **quyền đang hoạt động tại API**, không chỉ trạng thái refresh token.
+**Revocation note:** if refresh tokens/grants are revoked, an already-issued JWT access token validated offline by a resource server can remain valid until `exp` without a denylist/session state. Response must evaluate **active API access**, not just refresh token status.
 
-### 13.1. Quan sát mà không lưu secret
+### 13.1. Observability without storing secrets
 
-Các metric/event gợi ý:
+Recommended metrics/events:
 
 ~~~text
 issuerId
@@ -993,99 +988,99 @@ policyVersion
 requestId
 ~~~
 
-Không ghi `code_verifier`, raw authorization code, token response, client assertion, private key hoặc full URL chứa credential. Nếu dùng hashed event identifiers để liên kết sự cố, cần đánh giá chính sách dữ liệu và khả năng truy vết người dùng.
+Never record `code_verifier`, raw authorization codes, token responses, client assertions, private keys, or full URLs containing credentials. If using hashed event identifiers for incident correlation, assess data policy and user-tracking implications.
 
-### 13.2. Ngăn policy drift khi triển khai nhiều môi trường
+### 13.2. Preventing policy drift across environments
 
-Có thể production từ chối plain nhưng staging lại cho phép vì thiếu cấu hình. Khi phát hành SDK mới, test cần xác nhận:
+Production might reject plain while staging accidentally permits it due to missing config. When shipping new SDKs, tests must verify:
 
-- Mọi AS instances/regions dùng cùng registration policy.
-- Môi trường test phản ánh tính bắt buộc của S256, không có nhánh khác biệt che lỗi.
-- Token endpoint không cho verify method khác challenge đã lưu.
-- Deploy/rollback không tạo cửa sổ chấp nhận plain ngoài phạm vi được duyệt.
-- Bộ test downgrade được chạy trong CI với client fixtures riêng, không sử dụng production tokens.
+- All AS instances/regions share identical registration policies.
+- Test environments enforce S256 strictly, with no relaxed branches hiding bugs.
+- Token endpoint refuses to verify with any method differing from the stored challenge.
+- Deployments/rollbacks never open unapproved windows accepting plain.
+- Anti-downgrade suites run in CI with dedicated test client fixtures, never production tokens.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why is it dangerous? | Fix |
 |---|---|---|
-| Nghĩ thiếu method nghĩa là S256 | RFC 7636 mặc định thiếu method là **plain** | Yêu cầu khai báo `S256` tường minh |
-| Chấp nhận plain với mọi client vì RFC có định nghĩa | Verifier lộ ngay trong challenge | Chỉ cho S256 với client mới |
-| Client tự fallback sang plain khi lỗi S256 | Nới yếu phương thức dưới tác động lỗi/can thiệp | Fail closed, sửa AS/SDK |
-| Authorization endpoint cấp code khi thiếu PKCE | Code có thể đổi không cần verifier | Bắt buộc challenge theo registration |
-| Token endpoint bỏ verifier nếu client đã xác thực | Bỏ qua bảo vệ code-specific | Áp đồng thời client auth và PKCE |
-| Token endpoint đọc method từ request đổi code | Attacker có thể yêu cầu hạ phương thức | Dùng method được lưu cùng code |
-| Lưu challenge nhưng không lưu method | Không biết kiểm tra verifier thế nào | Lưu cả hai và chính sách gốc |
-| Một verifier dùng chung nhiều tab/người dùng | Lẫn request và tăng rủi ro lộ | Verifier riêng từng authorization |
-| Sinh verifier bằng timestamp/Math.random | Dễ dự đoán | CSPRNG đủ entropy |
-| Dùng hash hex làm S256 challenge | Không đúng RFC encoding | SHA-256 rồi Base64url không padding |
-| Chỉ kiểm tra PKCE ở client | AS vẫn có thể cấp token sai | AS cưỡng chế chính sách |
-| Phát token trước khi đánh dấu code USED | Race đổi code thành công nhiều lần | Atomic single-use, transaction |
-| Log URL authorization request chứa plain verifier | Tạo bản sao secret | Loại plain, redact URL/secret |
-| Dùng PKCE như bằng chứng đăng nhập OIDC | Sai vai trò của PKCE | Xác minh ID token và nonce khi áp dụng |
-| Dùng PKCE thay audience/scope checks | Token có thể được cấp quá quyền | Grant policy và RS authorization |
-| Cho rằng PKCE chống replay access token | Bearer token vẫn có thể bị dùng lại | TTL, token storage, DPoP/mTLS khi phù hợp |
+| Assuming missing method means S256 | RFC 7636 defaults missing method to **plain** | Require explicit `S256` |
+| Accepting plain for all clients because RFC defines it | Challenge immediately exposes verifier | Enforce S256-only for new clients |
+| Client auto-falls back to plain on S256 error | Weakens method under errors/tampering | Fail closed, fix AS/SDK |
+| Authorization endpoint issues code without PKCE | Code can be exchanged without verifier | Enforce challenge per registration |
+| Token endpoint skips verifier if client authenticated | Bypasses code-specific protection | Enforce client auth and PKCE together |
+| Token endpoint reads method from exchange request | Attacker can request weaker method | Use method stored with code |
+| Storing challenge without storing method | Unknown how to verify verifier | Store both and original policy |
+| One verifier shared across tabs/users | Mixes requests and widens exposure | Dedicated verifier per authorization |
+| Generating verifier with timestamp/Math.random | Predictable | High-entropy CSPRNG |
+| Using hex hash as S256 challenge | Non-compliant RFC encoding | SHA-256 then unpadded Base64url |
+| Checking PKCE only on client | AS can still issue rogue tokens | Server-side AS enforcement |
+| Issuing tokens before marking code USED | Race exchanges same code multiple times | Atomic single-use, transaction |
+| Logging authorization URL containing plain verifier | Creates secret copies | Eliminate plain, redact URLs/secrets |
+| Treating PKCE as OIDC login proof | Misunderstands PKCE's role | Verify ID token and nonce where applicable |
+| Substituting PKCE for audience/scope checks | Tokens may be over-privileged | Grant policy and RS authorization |
+| Believing PKCE prevents access token replay | Bearer tokens can still be replayed | TTL, token storage, DPoP/mTLS when appropriate |
 
-## 15. Checklist kết thúc bài
+## 15. Lesson wrap-up checklist
 
-Khi thiết kế một client và AS triển khai Authorization Code + PKCE:
+When designing a client and AS implementing Authorization Code + PKCE:
 
-1. **Client type:** xác định public/confidential; confidential client phải xác thực ở token endpoint theo phương thức đăng ký.
-2. **Method:** client mới **chỉ phát S256**; AS từ chối plain, thiếu method, thiếu challenge, method lạ theo policy.
-3. **Verifier:** CSPRNG, 43–128 ký tự trong tập unreserved; riêng từng request, giữ trong pending state được bảo vệ.
-4. **Challenge:** `BASE64URL_NO_PADDING(SHA256(ASCII(verifier)))`; không gửi verifier ở authorization endpoint.
-5. **Binding:** code gắn client ID, redirect URI, challenge+method, issuer, grant, expiry và trạng thái single-use.
-6. **Token exchange:** HTTP POST qua TLS, kiểm tra client, code, redirect URI và verifier theo **method đã lưu**.
-7. **Fail closed:** không fallback plain, không bỏ verifier khi thiếu, không đổi code đã USED/hết hạn.
-8. **Concurrency:** atomic consume code trên mọi AS nodes; xử lý retry/network timeout và revocation/audit.
-9. **Request context:** state/CSRF, issuer binding, OIDC nonce khi phù hợp; không suy endpoint từ callback.
-10. **Token issuance:** subject/scope/audience/TTL và client binding đúng grant; không tăng quyền tại token endpoint.
-11. **Token usage:** access token đúng API, JWT/opaque validation, resource/action/tenant authorization.
-12. **Refresh/lifecycle:** bảo vệ refresh token và phát hiện reuse; PKCE không thay refresh rotation.
-13. **Observability:** giám sát method/rejection/attempts nhưng không log code, verifier, access/refresh token.
-14. **Legacy:** ngoại lệ plain có owner, thời hạn, giới hạn registration và kế hoạch nâng cấp; ưu tiên chặn nếu rủi ro vượt ngưỡng.
-15. **Kiểm thử:** authorization endpoint, token endpoint, multi-tab, multi-AS, replay, scope/audience và anti-downgrade end-to-end.
+1. **Client type:** classify public/confidential; confidential clients must authenticate at the token endpoint per registered method.
+2. **Method:** new clients **emit only S256**; AS rejects plain, missing method, missing challenge, and unknown methods per policy.
+3. **Verifier:** CSPRNG, 43–128 unreserved characters; unique per request, stored in protected pending state.
+4. **Challenge:** `BASE64URL_NO_PADDING(SHA256(ASCII(verifier)))`; never send verifier to authorization endpoint.
+5. **Binding:** code binds client ID, redirect URI, challenge+method, issuer, grant, expiry, and single-use status.
+6. **Token exchange:** HTTP POST over TLS, verifying client, code, redirect URI, and verifier per **stored method**.
+7. **Fail closed:** no plain fallback, no skipping missing verifiers, no redeeming USED/expired codes.
+8. **Concurrency:** atomic code consumption across all AS nodes; handle retries/network timeouts and revocation/auditing.
+9. **Request context:** state/CSRF, issuer binding, OIDC nonce when applicable; never infer endpoints from callbacks.
+10. **Token issuance:** subject/scope/audience/TTL and client binding strictly match grant; never elevate privileges at token endpoint.
+11. **Token usage:** access token sent to right API, JWT/opaque validation, resource/action/tenant authorization.
+12. **Refresh/lifecycle:** protect refresh tokens and detect reuse; PKCE does not replace refresh rotation.
+13. **Observability:** monitor methods/rejections/attempts while never logging codes, verifiers, or access/refresh tokens.
+14. **Legacy:** plain exceptions have owners, deadlines, registration scope, and upgrade plans; prefer blocking if risk exceeds threshold.
+15. **Testing:** authorization endpoint, token endpoint, multi-tab, multi-AS, replay, scope/audience, and end-to-end anti-downgrade.
 
-### Ghi nhớ trong một phút
+### One-minute summary
 
 ~~~text
 S256:
     Authorization request  -> code_challenge = BASE64URL(SHA256(verifier))
     Token request          -> code_verifier = verifier
-    AS                    -> tính lại S256 và so với challenge đã lưu
+    AS                    -> recomputes S256 and matches stored challenge
 
 plain:
-    Authorization request  -> code_challenge = verifier (lộ trên front channel)
+    Authorization request  -> code_challenge = verifier (exposed on front channel)
     Token request          -> code_verifier = verifier
-    => Không bảo vệ như S256 khi code và request bị quan sát.
+    => Does not protect like S256 when code and request are observed.
 
 S256-only policy:
     missing challenge/method -> DENY
     method=plain             -> DENY
     method unknown           -> DENY
-    verifier sai/thiếu       -> DENY
+    wrong/missing verifier   -> DENY
     code USED/expired        -> DENY
 ~~~
 
-**Kết luận:** PKCE chỉ có ý nghĩa bảo mật khi **AS bắt buộc method phù hợp, lưu method/challenge gắn với code và kiểm tra verifier khi đổi code**. Với hệ thống mới, chọn **S256-only** thay vì cho phép `plain` hoặc tự hạ cấp vì lỗi tương thích. Ngay cả khi S256 hoạt động đúng, vẫn cần **client authentication khi áp dụng, state/issuer/redirect binding, code single-use, scope/audience phù hợp, bảo vệ access/refresh token và authorization trên tài nguyên**.
+**Conclusion:** PKCE provides meaningful security only when **the AS enforces the appropriate method, persists method/challenge bound to the code, and verifies the verifier at code exchange**. For new systems, choose **S256-only** rather than permitting `plain` or silently downgrading over compatibility errors. Even with S256 working properly, **client authentication where applicable, state/issuer/redirect binding, single-use codes, proper scopes/audiences, access/refresh token protection, and resource-level authorization** remain required.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients](https://www.rfc-editor.org/rfc/rfc7636): cú pháp verifier/challenge, phương thức S256/plain, yêu cầu hỗ trợ và Appendix B test vector.
-- [RFC 7636, §4.3 — Client Sends the Code Challenge with Authorization Request](https://www.rfc-editor.org/rfc/rfc7636#section-4.3): tham số `code_challenge`, `code_challenge_method` và mặc định `plain`.
-- [RFC 7636, §4.6 — Server Verifies code_verifier](https://www.rfc-editor.org/rfc/rfc7636#section-4.6): xác minh verifier theo method gắn với code.
+- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients](https://www.rfc-editor.org/rfc/rfc7636): verifier/challenge syntax, S256/plain methods, support requirements, and Appendix B test vector.
+- [RFC 7636, §4.3 — Client Sends the Code Challenge with Authorization Request](https://www.rfc-editor.org/rfc/rfc7636#section-4.3): `code_challenge`, `code_challenge_method` parameters, and `plain` default.
+- [RFC 7636, §4.6 — Server Verifies code_verifier](https://www.rfc-editor.org/rfc/rfc7636#section-4.6): verifying verifier using method bound to code.
 - [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): PKCE, downgrade, code interception/injection, refresh token replay.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Authorization Code Grant, client authentication, redirect URI, token endpoint và lỗi.
-- [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): chống authorization server mix-up.
-- [RFC 9101 — The OAuth 2.0 Authorization Framework: JWT-Secured Authorization Request](https://www.rfc-editor.org/rfc/rfc9101): JAR và tính toàn vẹn của authorization request khi áp dụng.
-- [RFC 9126 — OAuth 2.0 Pushed Authorization Requests](https://www.rfc-editor.org/rfc/rfc9126): PAR và back-channel request registration.
-- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): native redirect, external user agent và PKCE.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): khám phá issuer và endpoints đáng tin.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): issuer, audience và các claims access token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái opaque access token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token sau sự cố.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens chống access token replay.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, nonce và liên kết với OIDC Authorization Code flow.
-- [Spring Security Reference — OAuth 2.0 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): authorized client và Authorization Code flow trên Java.
-- [Spring Authorization Server Reference](https://docs.spring.io/spring-authorization-server/reference/): authorization endpoint, token endpoint và custom validation.
-- [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): hướng dẫn thực hành phòng ngừa OAuth code/token leakage.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): Authorization Code Grant, client authentication, redirect URIs, token endpoint, and errors.
+- [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): preventing authorization server mix-up.
+- [RFC 9101 — The OAuth 2.0 Authorization Framework: JWT-Secured Authorization Request](https://www.rfc-editor.org/rfc/rfc9101): JAR and authorization request integrity where applicable.
+- [RFC 9126 — OAuth 2.0 Pushed Authorization Requests](https://www.rfc-editor.org/rfc/rfc9126): PAR and back-channel request registration.
+- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): native redirects, external user-agent, and PKCE.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): discovering trusted issuers and endpoints.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): issuer, audience, and access token claims.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque access token status.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking tokens after incidents.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens against access token replay.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, nonce, and integration with OIDC Authorization Code flow.
+- [Spring Security Reference — OAuth 2.0 Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html): authorized clients and Authorization Code flow in Java.
+- [Spring Authorization Server Reference](https://docs.spring.io/spring-authorization-server/reference/): authorization endpoint, token endpoint, and custom validation.
+- [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): practical guidance preventing OAuth code/token leakage.

@@ -1,146 +1,146 @@
-# Approval service trong kiến trúc PAM
+# Approval service in PAM architecture
 
-## 1. Approval service giải quyết vấn đề gì?
+## 1. What problem does an approval service solve?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), một người có thể đã đăng nhập thành công, thuộc nhóm vận hành và có nhu cầu xử lý sự cố, nhưng vẫn chưa được phép mở phiên quản trị vào hệ thống production. Quyền thành viên trả lời người đó thuộc nhóm nào; quy trình phê duyệt trả lời một câu hỏi hẹp hơn: **ai cho phép chủ thể này thực hiện tác vụ nào, trên tài nguyên nào, trong khoảng thời gian nào và với điều kiện gì?**
+In Privileged Access Management (PAM), someone may already be authenticated, belong to an operations team, and have an incident to resolve, yet still not be allowed to open an administrative session on a production system. Group membership answers which team they belong to; an approval workflow answers a narrower question: **who authorizes this principal to perform which task, on which resource, during what window, and under what conditions?**
 
-Approval service là thành phần điều phối yêu cầu và quyết định phê duyệt cho quyền đặc biệt. Nó lưu yêu cầu, xác định người có thẩm quyền, thu thập quyết định, áp dụng quy tắc phân tách trách nhiệm và cung cấp kết quả để hệ thống PAM thực thi. Một kết quả phê duyệt phải đủ cụ thể để liên kết với quyền được cấp và bằng chứng sử dụng quyền sau đó.
+The approval service orchestrates requests and approval decisions for privileged access. It persists requests, identifies authorized approvers, collects decisions, enforces separation of duties, and provides outcomes for the PAM system to enforce. An approval outcome must be specific enough to correlate with granted access and subsequent usage evidence.
 
-Ví dụ, kỹ sư trực cần xem thông tin chẩn đoán trên cơ sở dữ liệu thanh toán production trong 20 phút. Approval service có thể yêu cầu chủ sở hữu dịch vụ và người trực an ninh cùng phê duyệt. Sau đó, PAM cấp một phiên chỉ đọc, giới hạn đúng cơ sở dữ liệu, gắn với danh tính kỹ sư và hết hạn sau thời lượng cho phép. Người dùng không cần nhận mật khẩu tài khoản quản trị dùng chung.
+For example, an on-call engineer needs diagnostic visibility on the production payments database for 20 minutes. The approval service may require both the service owner and security on-call to approve. PAM then grants a read-only session scoped strictly to that database, bound to the engineer's identity, expiring after the permitted duration. The user does not need a shared administrative password.
 
-Bài học thuộc phần kiến trúc PAM, tập trung vào tài khoản quản trị, danh tính dịch vụ và hạ tầng nhạy cảm. Mục tiêu là hiểu cách thiết kế approval service để hỗ trợ least privilege, cấp quyền vừa đúng lúc (JIT), giới hạn tác vụ hoặc quyền thực thi (JEA), tích hợp vault và giám sát phiên, đồng thời giữ được bằng chứng cho kiểm toán và ứng phó sự cố.
+This lesson belongs to the PAM architecture section, focusing on administrative accounts, service identities, and sensitive infrastructure. The goal is to understand how to design an approval service supporting least privilege, Just-in-Time (JIT) access, Just Enough Administration (JEA), vault integration, and session monitoring, while preserving evidence for audit and incident response.
 
-## 2. Phân biệt phê duyệt, đánh giá chính sách và thực thi quyền
+## 2. Distinguishing approval, policy evaluation, and access enforcement
 
-Ba chức năng này liên quan nhưng không thay thế nhau:
+These functions are related yet do not replace one another:
 
-| Chức năng | Câu hỏi chính | Ví dụ kết quả |
+| Function | Core question | Example outcome |
 |---|---|---|
-| Xác thực danh tính | Ai đang gửi yêu cầu hoặc phê duyệt? | Danh tính người dùng đã được xác thực với mức bảo đảm cần thiết |
-| Đánh giá chính sách | Tác vụ có phù hợp với quy tắc hiện hành không? | Được yêu cầu phiên chẩn đoán, cần hai nhóm phê duyệt, tối đa 20 phút |
-| Phê duyệt | Người có thẩm quyền có chấp thuận yêu cầu cụ thể không? | Chủ dịch vụ và an ninh chấp thuận phiên cho tài nguyên xác định |
-| Thực thi | Có cho phép hành động này ngay lúc này không? | Session broker mở phiên giới hạn sau khi kiểm tra grant |
+| Identity authentication | Who is submitting the request or approval? | Verified user identity with required assurance level |
+| Policy evaluation | Does the task comply with active rules? | Diagnostic session request permitted, requires two approval groups, max 20 minutes |
+| Approval | Do authorized individuals consent to this specific request? | Service owner and security approve session for specified resource |
+| Enforcement | Is this action permitted right now? | Session broker opens constrained session after verifying the grant |
 
-Approval service có thể gọi một policy engine riêng hoặc tích hợp một bộ quy tắc nội bộ. Điểm quan trọng là giữ rõ trách nhiệm: sự đồng ý của con người là một đầu vào của quyết định cấp quyền; nó không tự vô hiệu hóa giới hạn bắt buộc của chính sách.
+The approval service may invoke a separate policy engine or embed an internal ruleset. The key is keeping responsibilities distinct: human consent is one input to a grant decision; it does not override mandatory policy limits.
 
-Nếu chính sách cấm truy cập từ thiết bị không đạt yêu cầu, một lần bấm “Approve” không được biến thiết bị đó thành hợp lệ. Tương tự, phê duyệt quyền chẩn đoán không cho phép người yêu cầu đổi sang tài khoản có quyền ghi dữ liệu.
+If policy prohibits access from non-compliant devices, clicking "Approve" must not make that device compliant. Likewise, approving diagnostic access does not let the requester switch to an account with write privileges.
 
-Các tác vụ rủi ro thấp có thể được chính sách cho phép tự động khi đủ điều kiện. Khi đó, hệ thống cần ghi rõ quyết định tự động, phiên bản chính sách và ngữ cảnh đánh giá; không tạo bản ghi giả rằng một người đã phê duyệt.
+Low-risk tasks may be auto-approved by policy when conditions are met. In that case, log the automated decision, policy version, and evaluation context explicitly; do not fabricate a record pretending a human approved it.
 
-## 3. Vị trí trong kiến trúc PAM
+## 3. Position in PAM architecture
 
 ```mermaid
 flowchart LR
-    U[Người yêu cầu] --> G[Cổng PAM / API gateway]
-    A[Người phê duyệt] --> G
+    U[Requester] --> G[PAM portal / API gateway]
+    A[Approver] --> G
     I[IdP / MFA] --> G
     G --> AS[Approval service]
     AS --> P[Policy engine]
-    AS --> O[Danh mục tài nguyên và chủ sở hữu]
-    AS --> D[(Yêu cầu, quyết định, grant, outbox)]
-    AS --> N[Thông báo]
-    B[Session broker / PEP] -->|Kiểm tra và nhận quyền sử dụng grant| AS
-    B --> V[Vault / cấp credential ngắn hạn]
-    B --> T[Hệ thống đích]
-    AS --> E[Kho bằng chứng kiểm toán]
+    AS --> O[Resource and owner catalog]
+    AS --> D[(Requests, decisions, grants, outbox)]
+    AS --> N[Notifications]
+    B[Session broker / PEP] -->|Verify and consume grant| AS
+    B --> V[Vault / ephemeral credential issuer]
+    B --> T[Target system]
+    AS --> E[Audit evidence store]
     B --> E
 ```
 
-PEP (Policy Enforcement Point) là điểm thực thi quyền. Trong ví dụ này, session broker kiểm tra và dùng grant trước khi mở kết nối; hệ thống đích tiếp tục thực thi quyền tài khoản, vai trò hoặc các giới hạn tác vụ tương ứng.
+The PEP (Policy Enforcement Point) is where authorization is enforced. In this example, the session broker checks and consumes the grant before opening the connection; the target system continues enforcing account permissions, roles, or corresponding task limits.
 
-Các ranh giới tin cậy cần được giữ rõ:
+Trust boundaries to maintain:
 
-- Trình duyệt và ứng dụng khách cung cấp yêu cầu, không tự xác nhận vai trò phê duyệt, độ tin cậy của thiết bị hay trạng thái “đã được duyệt”.
-- API xác thực danh tính người dùng; approval service kiểm tra quyền của người yêu cầu và người phê duyệt đối với từng tài nguyên.
-- Liên kết thông báo chỉ đưa người dùng về giao diện quyết định đã xác thực. Việc mở liên kết bằng phương thức GET không được tạo quyết định phê duyệt.
-- Session broker dùng danh tính dịch vụ được xác thực để kiểm tra grant. Một thông điệp “approved” trên hàng đợi chưa đủ để mở phiên.
-- Vault chỉ phục vụ thành phần đã được cho phép theo chính sách tích hợp. Người phê duyệt không cần quyền xem secret để duyệt một yêu cầu.
+- Browsers and client apps submit requests; they do not self-assert approver roles, device trust, or "approved" status.
+- The API authenticates user identity; the approval service verifies requester and approver authority per resource.
+- Notification links only take users to an authenticated decision UI. Opening a link via an HTTP GET request must never cast an approval decision.
+- The session broker uses an authenticated service identity to verify grants. An "approved" message on a queue is insufficient to open a session.
+- The vault serves only authorized components per integration policy. Approvers do not need secret-viewing rights to approve a request.
 
-Nếu người dùng vẫn có đường SSH, RDP hoặc kết nối cơ sở dữ liệu trực tiếp bằng tài khoản đặc quyền thường trực, approval service có thể bị đi vòng. Vì vậy, thiết kế PAM phải đồng thời quản lý đường mạng, tài khoản, credential và điểm thực thi quyền.
+If users still have direct SSH, RDP, or database connections using standing privileged accounts, the approval service can be bypassed. Therefore, PAM design must manage network paths, accounts, credentials, and enforcement points together.
 
-## 4. Dữ liệu nào cần được gắn vào một yêu cầu?
+## 4. What data must be attached to a request?
 
-Một yêu cầu kiểu “xin quyền admin trong hôm nay” quá rộng để kiểm soát. Approval service cần diễn đạt rõ phạm vi và điều kiện.
+A request like "need admin access today" is too broad to control. The approval service must capture explicit scope and conditions.
 
-| Nhóm dữ liệu | Nội dung cần xác định | Ý nghĩa kiểm soát |
+| Data group | Required content | Control significance |
 |---|---|---|
-| Chủ thể | Người khởi tạo, người hưởng quyền, loại danh tính | Phân biệt người gửi yêu cầu với tài khoản thực sự được cấp quyền |
-| Tài nguyên | ID tài nguyên ổn định, môi trường, ranh giới tenant | Tránh đổi từ staging sang production hoặc từ hệ thống này sang hệ thống khác |
-| Tác vụ | Mẫu quyền, vai trò, tập hành động được phép | Hỗ trợ least privilege và JEA |
-| Mục đích | Lý do, mã sự cố hoặc thay đổi, điều kiện công việc | Tạo cơ sở để người phê duyệt đánh giá |
-| Thời gian | Cửa sổ được bắt đầu, thời lượng phiên tối đa, hạn yêu cầu | Tách thời điểm kích hoạt khỏi thời lượng sử dụng |
-| Chính sách | Phiên bản, ngữ cảnh rủi ro, quy tắc phê duyệt | Giải thích vì sao yêu cầu cần các quyết định cụ thể |
-| Quyết định | Danh tính người duyệt, kết quả, thời điểm, căn cứ thẩm quyền | Chứng minh ai đã quyết định và quyết định trong phạm vi nào |
-| Thực thi | Grant, lần kích hoạt, phiên, lần thu hồi | Nối sự đồng ý với quyền đã được sử dụng |
+| Subject | Initiator, beneficiary, identity type | Distinguishes who submitted the request from who actually receives access |
+| Resource | Stable resource ID, environment, tenant boundary | Prevents pivoting from staging to production or across systems |
+| Task | Permission template, role, allowed action set | Supports least privilege and JEA |
+| Purpose | Justification, incident or change ID, work context | Gives approvers a basis for evaluation |
+| Timing | Activation window, max session duration, request expiry | Separates activation time from usage duration |
+| Policy | Version, risk context, approval rule | Explains why the request needed specific decisions |
+| Decision | Approver identity, outcome, timestamp, authority basis | Proves who decided and within what authority |
+| Execution | Grant, activation, session, revocation | Links consent to actual privilege usage |
 
-Các thuộc tính bảo mật như môi trường, chủ sở hữu và quan hệ tài nguyên nên được lấy hoặc xác minh từ nguồn có thẩm quyền phía máy chủ. Không tin trường `environment` do ứng dụng khách gửi chỉ vì nó ghi “development”. Mã ticket cũng cần được kiểm tra theo chính sách phù hợp; một chuỗi có hình thức giống mã sự cố không chứng minh sự cố tồn tại hay người yêu cầu được tham gia.
+Security attributes such as environment, owner, and resource relationships should be fetched or verified from server-side authoritative sources. Do not trust a client-sent `environment` field merely because it says "development." Ticket IDs also require policy-appropriate verification; a string shaped like an incident ID does not prove the incident exists or that the requester is assigned to it.
 
-Sau khi gửi duyệt, phần nội dung xác định quyền phải bất biến theo từng phiên bản yêu cầu. Nếu đổi tài nguyên, vai trò, người hưởng quyền, khoảng thời gian hoặc phạm vi hành động, phải tạo phiên bản hoặc yêu cầu mới và đánh giá lại các quyết định liên quan. Một phê duyệt cho phiên bản cũ không được tự động chuyển sang phiên bản rộng hơn.
+Once submitted for approval, the permission-defining content must be immutable per request version. Changing the resource, role, beneficiary, time window, or action scope must create a new version or request and re-evaluate associated decisions. An approval for an old version must not carry over to a broader version.
 
-Có thể dùng digest của biểu diễn chuẩn hóa để ràng buộc quyết định và grant với nội dung yêu cầu. Digest hỗ trợ phát hiện thay đổi; nó không thay thế xác thực, kiểm soát truy cập hay kho lưu trữ đáng tin cậy.
+A digest of a canonical representation can bind decisions and grants to request content. Digests help detect tampering; they do not replace authentication, access control, or trusted storage.
 
-## 5. Luồng từ yêu cầu đến phiên đặc quyền
+## 5. Flow from request to privileged session
 
-Một luồng triển khai điển hình gồm các bước sau:
+A typical deployment flow comprises:
 
-1. **Tiếp nhận:** xác thực người yêu cầu, kiểm tra tenant và quyền gửi yêu cầu cho tài nguyên. Máy chủ chuẩn hóa ID và mẫu quyền.
-2. **Đánh giá ban đầu:** policy engine xác định tác vụ có được phép yêu cầu không, mức rủi ro, giới hạn thời gian và các nhóm phê duyệt cần thiết.
-3. **Đóng băng phiên bản:** lưu nội dung cần duyệt và phiên bản chính sách; đưa yêu cầu vào trạng thái chờ. Gửi thông báo bằng một cơ chế có thể thử lại.
-4. **Thu thập quyết định:** mỗi người phê duyệt được xác thực, được kiểm tra thẩm quyền và xem đúng phạm vi cần quyết định. Lưu chấp thuận hoặc từ chối cùng căn cứ.
-5. **Tổng hợp:** chỉ chuyển sang được duyệt khi đáp ứng đúng số lượng, nhóm vai trò và điều kiện phân tách trách nhiệm. Chính sách phải quy định rõ hiệu lực của một lần từ chối.
-6. **Kích hoạt:** người hưởng quyền đề nghị bắt đầu phiên. Approval service và PEP kiểm tra lại điều kiện động trước khi nhận quyền sử dụng grant.
-7. **Cấp quyền thực tế:** broker lấy credential từ vault, xin credential ngắn hạn hoặc tạo quyền JIT theo cơ chế của hệ thống đích. Phạm vi thực tế phải nằm trong phạm vi đã duyệt.
-8. **Theo dõi và kết thúc:** giám sát phiên, thực thi hạn thời gian, dọn quyền tạm thời, thu hồi credential khi phù hợp và liên kết bằng chứng với yêu cầu gốc.
+1. **Intake:** authenticate requester, check tenant and permission to request the resource. Server normalizes IDs and permission templates.
+2. **Initial evaluation:** policy engine determines whether the task may be requested, risk level, time limits, and required approval groups.
+3. **Version freeze:** persist content to be approved and policy version; place request in pending state. Dispatch notifications via a retryable mechanism.
+4. **Decision collection:** each approver is authenticated, verified for authority, and shown the exact scope to decide upon. Record approval or denial with basis.
+5. **Aggregation:** transition to approved only when required counts, role groups, and separation-of-duties conditions are satisfied. Policy must clearly define the effect of a single denial.
+6. **Activation:** the beneficiary requests to start a session. Approval service and PEP re-check dynamic conditions before consuming the grant.
+7. **Actual provisioning:** the broker retrieves a credential from the vault, requests a short-lived credential, or provisions JIT privileges per target mechanisms. Actual scope must stay within approved scope.
+8. **Monitoring and termination:** monitor the session, enforce time bounds, clean up temporary privileges, revoke credentials where applicable, and link evidence back to the original request.
 
-Một lần phê duyệt không đồng nghĩa người dùng được quyền truy cập ngay lập tức trong mọi hoàn cảnh. Tại thời điểm kích hoạt, tài khoản có thể đã bị vô hiệu hóa, tài nguyên đã đổi chủ, thiết bị không còn đạt yêu cầu hoặc sự cố đã kết thúc. Các thay đổi đó phải được xét theo chính sách hiện hành.
+An approval does not grant immediate access under all circumstances. By activation time, the account may have been disabled, resource ownership changed, device non-compliant, or the incident closed. Such changes must be evaluated under active policy.
 
-## 6. Thiết kế quy tắc phê duyệt và phân tách trách nhiệm
+## 6. Designing approval rules and separation of duties
 
-### 6.1. Người có thẩm quyền phải gắn với tài nguyên
+### 6.1. Authority must be bound to the resource
 
-Không nên chỉ kiểm tra người duyệt có một vai trò chung tên là `approver`. Họ cần có thẩm quyền đối với đúng tài nguyên, môi trường và loại yêu cầu. Một người có thể được duyệt hệ thống thử nghiệm nhưng không được duyệt hệ thống thanh toán production.
+Do not check merely that an approver has a generic `approver` role. They must hold authority over the specific resource, environment, and request type. Someone authorized to approve test environments may not be authorized for production payments.
 
-Nguồn xác định chủ sở hữu và người trực cần có quy trình cập nhật. Nếu không tìm được người có thẩm quyền hoặc dữ liệu không còn đủ mới theo chính sách, yêu cầu cần được giữ chờ hoặc chuyển tuyến theo quy trình xác định, không tự động chấp thuận.
+Sources identifying owners and on-call personnel need update procedures. If no authorized approver can be found or data fails freshness checks, keep the request pending or route per defined escalation procedures—never auto-approve.
 
-### 6.2. Tách người yêu cầu, người hưởng quyền và người duyệt
+### 6.2. Separating requester, beneficiary, and approver
 
-Trường hợp trợ lý vận hành gửi yêu cầu thay một kỹ sư cho thấy ba danh tính này có thể khác nhau. Quy tắc chống tự duyệt phải xem cả người khởi tạo lẫn người hưởng quyền, đồng thời xét các quan hệ xung đột do tổ chức quy định.
+An operations assistant submitting a request on behalf of an engineer illustrates that these three identities can differ. Anti-self-approval rules must check both the initiator and the beneficiary, as well as organization-defined conflict relationships.
 
-Nếu yêu cầu cần hai người duyệt, phải đếm hai danh tính thực sự khác nhau. Hai tài khoản của cùng một người hoặc một người đồng thời thuộc hai nhóm không đương nhiên đáp ứng yêu cầu hai người độc lập. Cần quy định cách ánh xạ tài khoản về danh tính nhân sự và cách xử lý người giữ nhiều vai trò.
+If a request requires two approvers, count two genuinely distinct human identities. Two accounts belonging to one person or one person sitting in two groups does not automatically satisfy a two-independent-person requirement. Define how accounts map to personnel identities and how dual-hatted individuals are handled.
 
-| Mức nhạy cảm minh họa | Yêu cầu phê duyệt có thể áp dụng | Giới hạn đi kèm |
+| Illustrative sensitivity | Possible approval requirement | Accompanying limits |
 |---|---|---|
-| Chẩn đoán môi trường thử nghiệm | Tự động theo chính sách hoặc chủ tài nguyên | Mẫu quyền hẹp, thời lượng ngắn |
-| Chẩn đoán production | Chủ dịch vụ và người trực được chỉ định | Phiên chỉ đọc, xác thực tăng cường khi cần |
-| Thay đổi cấu hình production | Chủ dịch vụ và người phê duyệt thay đổi độc lập | Ticket hợp lệ, cửa sổ thay đổi, giám sát phiên |
-| Truy cập tài khoản quản trị nền tảng | Quy trình nghiêm ngặt theo rủi ro | Phân tách trách nhiệm, hạn chế đường truy cập, bằng chứng đầy đủ |
+| Test-environment diagnostics | Auto-approved by policy or resource owner | Narrow permission template, short duration |
+| Production diagnostics | Service owner and designated on-call | Read-only session, step-up auth when needed |
+| Production config change | Service owner and independent change approver | Valid ticket, change window, session monitoring |
+| Platform admin account access | Strict risk-based workflow | Separation of duties, restricted access paths, full evidence |
 
-Bảng này minh họa cách thiết kế; số người duyệt và thời lượng phải do chính sách của tổ chức xác định, không phải một giá trị cố định cho mọi hệ thống.
+This table illustrates design patterns; approver counts and durations must be set by organizational policy, not fixed values across all systems.
 
-### 6.3. Ủy quyền và chuyển cấp
+### 6.3. Delegation and escalation
 
-Ủy quyền cần có người ủy quyền, người nhận, phạm vi, thời hạn và điều kiện áp dụng. Người nhận ủy quyền vẫn phải qua kiểm tra xung đột lợi ích. Hệ thống ghi cả người thực hiện quyết định và căn cứ ủy quyền.
+Delegation requires a delegator, delegatee, scope, lifetime, and applicable conditions. The delegatee must still pass conflict-of-interest checks. The system logs both the person making the decision and the delegation basis.
 
-Khi quá thời gian phản hồi, hệ thống có thể nhắc việc hoặc chuyển tới người có thẩm quyền khác. Chuyển cấp không có nghĩa tự duyệt khi hết giờ. Việc giảm yêu cầu từ hai người xuống một người phải là một chính sách ngoại lệ riêng, có điều kiện và bằng chứng rõ ràng.
+Upon response timeout, the system may send reminders or escalate to other authorized individuals. Escalation does not mean auto-approving when time runs out. Reducing a two-person requirement to one person must be an explicit exception policy with clear conditions and evidence.
 
-## 7. Trạng thái yêu cầu và vòng đời grant
+## 7. Request state and grant lifecycle
 
-Nên phân biệt trạng thái quyết định của yêu cầu với trạng thái sử dụng quyền. Việc giữ hai vòng đời riêng giúp giải thích trường hợp đã được duyệt nhưng chưa mở phiên, hoặc phiên đã kết thúc trong khi lịch sử phê duyệt vẫn còn.
+Distinguish the request's decision state from the privilege usage state. Maintaining two separate lifecycles explains cases where a request is approved yet no session opened, or a session ended while the approval history remains.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Gửi phiên bản yêu cầu hợp lệ
-    PENDING --> APPROVED: Đủ quyết định và điều kiện
-    PENDING --> DENIED: Quy tắc từ chối có hiệu lực
-    PENDING --> CANCELLED: Hủy yêu cầu
-    PENDING --> EXPIRED: Hết hạn chờ
-    APPROVED --> REVOKED: Thu hồi trước hoặc trong khi sử dụng
-    APPROVED --> EXPIRED: Hết hiệu lực cho lần kích hoạt mới
+    [*] --> PENDING: Submit valid request version
+    PENDING --> APPROVED: Required decisions and conditions met
+    PENDING --> DENIED: Denial rule takes effect
+    PENDING --> CANCELLED: Request cancelled
+    PENDING --> EXPIRED: Waiting timeout expired
+    APPROVED --> REVOKED: Revoked before or during use
+    APPROVED --> EXPIRED: Expired for new activations
 ```
 
-Sơ đồ mô tả trạng thái nghiệp vụ chính; lịch sử các quyết định vẫn phải được giữ sau khi hết hạn hoặc thu hồi. Một yêu cầu bị từ chối không được quay về được duyệt chỉ bằng một thông báo cũ đến muộn. Việc mở lại, nếu có, phải theo quy tắc rõ ràng và tạo lịch sử hoặc phiên bản mới.
+The diagram depicts primary business states; decision history must still be retained after expiration or revocation. A denied request must not flip back to approved due to a late-arriving stale message. Reopening, if allowed, must follow explicit rules and create new history or versions.
 
-Với grant chỉ cho phép một lần kích hoạt, vòng đời có thể là:
+For single-activation grants, the lifecycle may be:
 
 ```text
 AVAILABLE -> RESERVED -> ACTIVE -> CLOSED
@@ -148,40 +148,40 @@ AVAILABLE -> RESERVED -> ACTIVE -> CLOSED
     +-> EXPIRED +-> FAILED  +-> REVOKED
 ```
 
-`RESERVED` biểu thị một lần kích hoạt đã nhận quyền sử dụng grant nhưng quá trình mở phiên chưa hoàn tất. Đặt trạng thái này và gắn `activation_id` phải là thao tác nguyên tử. Khi broker thử lại sau lỗi mạng, nó tiếp tục cùng lần kích hoạt thay vì tạo thêm phiên.
+`RESERVED` indicates an activation has claimed the right to consume the grant while session establishment is not yet complete. Setting this state and binding `activation_id` must be atomic. When a broker retries after a network error, it resumes the same activation instead of creating another session.
 
-Nếu không biết phiên ở hệ thống đích đã được tạo hay chưa, không tự đưa grant về `AVAILABLE`. Cần đối soát theo `activation_id` hoặc định danh tương đương của hệ thống đích. Nếu phải thử lại bằng một lần kích hoạt mới, chính sách phải xác nhận lần trước đã được vô hiệu hóa và ghi rõ lịch sử. Không nên hứa hẹn “thực hiện đúng một lần” trên nhiều hệ thống chỉ nhờ một giao dịch cơ sở dữ liệu cục bộ.
+If it is unknown whether the target session was created, do not revert the grant to `AVAILABLE`. Reconcile using `activation_id` or the target's equivalent identifier. If retrying requires a new activation, policy must ensure the prior attempt is invalidated and history explicitly recorded. Do not promise "exactly-once execution" across multiple systems based solely on a local database transaction.
 
-## 8. Grant phải hẹp, có thời hạn và kiểm tra được
+## 8. Grants must be narrow, time-bound, and verifiable
 
-Grant là kết quả cho phép một hành động trong phạm vi cụ thể. Nó có thể được biểu diễn bằng bản ghi máy chủ và một tham chiếu khó đoán, hoặc bằng token có chữ ký kèm cơ chế xác minh phù hợp.
+A grant represents authorization for an action within a concrete scope. It may be represented by a server-side record with an unpredictable reference, or a signed token with appropriate verification mechanisms.
 
-Một thiết kế cần ràng buộc ít nhất:
+A design should bind at least:
 
-- Yêu cầu và phiên bản nội dung đã được duyệt.
-- Danh tính hưởng quyền, tenant và tài nguyên đích.
-- Tác vụ, mẫu quyền và các giới hạn bắt buộc.
-- Thời điểm sớm nhất được dùng và hạn được kích hoạt.
-- Thời lượng tối đa của phiên hoặc quyền JIT sau kích hoạt.
-- Số lần kích hoạt cho phép; định danh duy nhất để chống sử dụng lặp ngoài ý muốn.
-- Thành phần được phép nhận và đổi grant, chẳng hạn một nhóm session broker cụ thể.
-- Trạng thái thu hồi và các điều kiện phải kiểm tra lại.
+- Approved request and content version.
+- Beneficiary identity, tenant, and target resource.
+- Task, permission template, and mandatory constraints.
+- Earliest valid start time and activation deadline.
+- Maximum session or JIT privilege duration after activation.
+- Allowed activation count; unique ID to prevent unintended replay.
+- Components permitted to receive and redeem the grant, such as a specific session broker pool.
+- Revocation status and conditions requiring re-verification.
 
-Tham chiếu khó đoán không tự thay thế kiểm tra quyền. Bên gọi vẫn phải được xác thực và được phép đổi grant. Với token có chữ ký, chữ ký bảo vệ tính toàn vẹn; để thu hồi ngay và ngăn dùng lại, thường vẫn cần kiểm tra trạng thái có thẩm quyền hoặc một cơ chế kiểm soát tương đương. Không đưa mật khẩu hay private key vào grant.
+An unpredictable reference does not replace authorization checks. The caller still must be authenticated and authorized to redeem the grant. For signed tokens, signatures protect integrity; immediate revocation and replay prevention typically still require authoritative state checks or equivalent controls. Never place passwords or private keys inside a grant.
 
-Cần phân biệt ba loại thời gian:
+Distinguish three time boundaries:
 
-| Mốc | Câu hỏi |
+| Boundary | Question |
 |---|---|
-| Hạn chờ quyết định | Người có thẩm quyền phải quyết định trước lúc nào? |
-| Cửa sổ kích hoạt | Người hưởng quyền được bắt đầu phiên trong khoảng nào? |
-| Hạn sử dụng thực tế | Phiên hoặc quyền JIT phải kết thúc lúc nào? |
+| Decision deadline | By when must authorized approvers decide? |
+| Activation window | During what window may the beneficiary start the session? |
+| Actual usage deadline | When must the session or JIT privilege end? |
 
-Ví dụ, được bắt đầu trong khoảng 09:05–09:15 và được dùng tối đa 20 phút khác với quyền kết thúc tuyệt đối lúc 09:25. Nếu chính sách có cả hai điều kiện, hạn kết thúc phiên phải lấy giới hạn sớm hơn. Đánh giá thời gian bằng đồng hồ đáng tin cậy phía máy chủ và có quy tắc xử lý độ lệch; không dựa vào giờ trên trình duyệt.
+For example, being allowed to start between 09:05–09:15 and use for up to 20 minutes differs from an absolute end time of 09:25. If policy specifies both, the session deadline must take the earlier limit. Evaluate time using trusted server clocks with skew-handling rules; never rely on browser clocks.
 
-## 9. Ví dụ yêu cầu chẩn đoán production
+## 9. Example production diagnostics request
 
-Giả sử kỹ sư trực cần chẩn đoán độ trễ của cơ sở dữ liệu thanh toán. Yêu cầu đã được máy chủ chuẩn hóa có thể có dạng minh họa sau; đây không phải đặc tả API của một sản phẩm PAM cụ thể.
+Suppose an on-call engineer needs to diagnose query latency on the payments database. A server-normalized request might take the following illustrative form; this is not an API specification of any concrete PAM product.
 
 ```json
 {
@@ -193,7 +193,7 @@ Giả sử kỹ sư trực cần chẩn đoán độ trễ của cơ sở dữ l
   "resource_id": "db-payments-prod-01",
   "action": "database.session.open",
   "role_template": "diagnostic-readonly",
-  "purpose": "Chan doan do tre truy van",
+  "purpose": "Diagnose query latency",
   "incident_id": "INC-00521",
   "start_not_before": "2026-11-26T09:05:00+07:00",
   "start_before": "2026-11-26T09:15:00+07:00",
@@ -205,19 +205,19 @@ Giả sử kỹ sư trực cần chẩn đoán độ trễ của cơ sở dữ l
 }
 ```
 
-Trước khi chấp thuận, giao diện hiển thị rõ production, đúng ID tài nguyên, vai trò chỉ đọc, thời lượng, người hưởng quyền và mã sự cố. Người duyệt phải có đủ thông tin để hiểu tác động; không chỉ thấy một nút đồng ý với tiêu đề chung chung.
+Before consenting, the UI clearly displays production status, exact resource ID, read-only role, duration, beneficiary, and incident ID. Approvers need enough context to grasp impact; do not show only a generic title with an approve button.
 
-Nếu hai người có thẩm quyền duyệt và kỹ sư kích hoạt lúc 09:12, hạn kết thúc là thời điểm sớm hơn giữa 09:32 và 09:30, tức 09:30. Người dùng kích hoạt lúc 09:16 thì bị từ chối dù hạn kết thúc tuyệt đối vẫn chưa đến.
+If both authorized approvers consent and the engineer activates at 09:12, the end deadline is the earlier of 09:32 and 09:30, namely 09:30. If the user attempts activation at 09:16, it is denied even though the absolute access deadline has not yet passed.
 
-Sau khi nhận grant, broker yêu cầu vault hoặc dịch vụ danh tính cấp credential đúng mẫu `diagnostic-readonly`. Hệ thống cơ sở dữ liệu phải thực sự giới hạn quyền đọc và phạm vi dữ liệu; tên mẫu không tự tạo ra giới hạn kỹ thuật. Broker liên kết session ID với yêu cầu, ghi nhận diễn biến theo chính sách và kết thúc quyền đúng hạn.
+Upon receiving the grant, the broker asks the vault or identity service to issue credentials matching the `diagnostic-readonly` template. The database itself must actually restrict read permissions and data scope; a template name does not create technical enforcement on its own. The broker ties the session ID to the request, records activity per policy, and terminates access on time.
 
-Nếu credential là mật khẩu dùng chung được lấy từ vault, thiết kế phải kiểm soát việc lộ mật khẩu và việc tiếp tục sử dụng sau phiên. Tùy hệ thống, cần luân chuyển credential, thu hồi quyền tạm hoặc áp dụng giới hạn từ phía đích. Xóa một grant trong approval service không tự làm mật khẩu cũ mất hiệu lực.
+If the credential is a shared password retrieved from a vault, design controls against password exposure and post-session reuse. Depending on the system, rotate credentials, revoke temporary privileges, or apply target-side limits. Deleting a grant in the approval service does not invalidate an old password.
 
-## 10. Kích hoạt an toàn và xử lý cạnh tranh
+## 10. Safe activation and concurrency handling
 
-Khoảng cách giữa lúc được duyệt và lúc mở phiên tạo ra nguy cơ TOCTOU: điều kiện được kiểm tra trước đó có thể đã thay đổi khi quyền được sử dụng. Các kiểm tra động cần diễn ra gần thời điểm thực thi, với thời hạn hiệu lực rõ ràng.
+The gap between approval time and session launch introduces TOCTOU risk: conditions verified earlier may have changed by the time access is used. Dynamic checks must happen close to execution, with clear validity lifetimes.
 
-Mã giả sau minh họa ranh giới xử lý, không phải mã triển khai hoàn chỉnh:
+The following pseudocode illustrates processing boundaries, not complete production code:
 
 ```text
 activate(grant_ref, activation_key, authenticated_context):
@@ -248,109 +248,108 @@ activate(grant_ref, activation_key, authenticated_context):
     return result
 ```
 
-Một triển khai thực tế cần xác định cách lấy và kiểm tra độ mới của ngữ cảnh, phiên bản chính sách và tín hiệu thu hồi. Không nên giữ khóa cơ sở dữ liệu trong khi chờ người duyệt hoặc một lời gọi mạng kéo dài. Có thể lấy ngữ cảnh trước, rồi trong giao dịch kiểm tra phiên bản và hạn hiệu lực đã ràng buộc; nếu dữ liệu đã đổi hoặc không đủ mới thì đánh giá lại trước khi cấp quyền.
+A real implementation must specify how context, policy version, and revocation signals are fetched and freshness-checked. Avoid holding database locks while waiting for human approval or long network calls. Context can be fetched beforehand, then bound versions and freshness limits checked inside the transaction; if data changed or is stale, re-evaluate before granting access.
 
-Khóa hàng, cập nhật có điều kiện hoặc kiểm tra phiên bản giúp ngăn hai broker cùng đổi một grant một lần. `activation_key` phải gắn với cùng grant, cùng chủ thể và cùng tham số; dùng lại khóa với nội dung khác phải bị từ chối. Cần ràng buộc duy nhất trong kho dữ liệu, không chỉ kiểm tra bằng mã ứng dụng trước khi ghi.
+Row locking, conditional updates, or optimistic version checks prevent two brokers from redeeming a single-use grant concurrently. `activation_key` must bind to the same grant, same principal, and same parameters; reusing a key with different content must be rejected. Enforce uniqueness in the datastore itself, not merely via an application read-before-write check.
 
-Việc gọi hệ thống đích nằm ngoài giao dịch cục bộ. Broker cần khả năng thử lại có kiểm soát, xác định kết quả đang chờ, đối soát phiên đã tạo và dọn quyền còn sót. Nếu nền tảng đích không hỗ trợ tạo phiên hoặc quyền theo cách có thể đối soát, phải thiết kế giới hạn và quy trình xử lý phù hợp trước khi tuyên bố an toàn khi thử lại.
+Calling target systems sits outside local transactions. Brokers need controlled retries, pending-outcome tracking, session reconciliation, and cleanup of leftover access. If a target platform does not support reconcilable session or privilege creation, design appropriate limits and handling workflows before claiming retry safety.
 
-## 11. Thông báo, hàng đợi và tính nhất quán
+## 11. Notifications, queues, and consistency
 
-Thông báo giúp người duyệt biết có việc cần xử lý; kho trạng thái của approval service mới là căn cứ ra quyết định. Email, ứng dụng chat hoặc thông điệp trên hàng đợi có thể đến chậm, lặp hoặc sai thứ tự.
+Notifications alert approvers to pending work; the approval service's state store remains the authoritative decision source. Emails, chat apps, or queue messages may arrive late, duplicate, or out of order.
 
-Một mẫu triển khai hữu ích là transactional outbox: cập nhật trạng thái yêu cầu, ghi sự kiện kiểm toán cục bộ và ghi sự kiện chờ phát trong cùng giao dịch. Tiến trình phát sự kiện có thể gửi lại; bên nhận xử lý trùng bằng event ID hoặc phiên bản. Điều này giảm nguy cơ trạng thái đã đổi nhưng sự kiện bị mất giữa lúc ghi và gửi, nhưng không làm việc giao nhận trên toàn hệ thống tự động trở thành đúng một lần.
+A useful implementation pattern is the transactional outbox: update request state, write local audit events, and insert outbound events within one transaction. A separate publisher can retry delivery; consumers deduplicate by event ID or version. This reduces the risk of state changing while events are lost between commit and publish, though it does not automatically make cross-system delivery exactly-once.
 
-Khi nhận sự kiện “approved”, broker phải kiểm tra lại trạng thái có thẩm quyền trước khi mở phiên. Sự kiện thu hồi có thể đến trước một sự kiện phê duyệt cũ; phiên bản tăng dần và quy tắc chuyển trạng thái phải ngăn sự kiện cũ làm sống lại quyền đã bị thu hồi.
+Upon receiving an "approved" event, the broker must still verify authoritative state before opening a session. A revocation event might arrive before a delayed stale approval event; monotonically increasing versions and state-transition rules must prevent stale events from resurrecting revoked access.
 
-Giao diện cũng cần hiển thị kết quả thật từ máy chủ. Nếu người dùng bấm duyệt rồi mất kết nối, lần thử lại phải trả về quyết định đã lưu hoặc trạng thái đang xử lý. Không tạo thêm một người duyệt hoặc cộng thêm một phiếu chỉ vì cùng một yêu cầu HTTP được gửi lại.
+The UI must also reflect true server state. If a user clicks approve and loses connectivity, retries must return the saved decision or in-progress status. Do not create an extra approver record or add an extra vote simply because the same HTTP request was resent.
 
-## 12. Lỗi dịch vụ và quyền truy cập khẩn cấp
+## 12. Service outages and emergency access
 
-Với đường cấp quyền thông thường, nếu không xác minh được một điều kiện bắt buộc thì không cấp phiên mới. Tuy nhiên, cần phân biệt lỗi thông báo với lỗi kiểm tra thẩm quyền: mất dịch vụ gửi email không nhất thiết ngăn một người đã đăng nhập vào cổng PAM xử lý yêu cầu hợp lệ.
+For standard access paths, if a mandatory condition cannot be verified, do not open new sessions. However, distinguish notification failures from authority-check failures: losing an email relay need not block an already-logged-in user from acting on valid requests in the PAM portal.
 
-| Tình huống | Hành vi cần thiết kế |
+| Scenario | Behavior to design |
 |---|---|
-| Không gửi được thông báo | Giữ yêu cầu, thử gửi lại, cho phép xem hàng chờ qua cổng đã xác thực |
-| Không xác minh được chính sách bắt buộc | Chưa cấp quyền mới; nếu dùng cache thì phải có chính sách về độ mới và phạm vi |
-| Không xác minh được danh tính hoặc thẩm quyền người duyệt | Không nhận quyết định mới |
-| Hai người duyệt cùng lúc | Cập nhật có kiểm soát cạnh tranh, tính lại điều kiện từ dữ liệu đã lưu |
-| Lưu quyết định thành công nhưng phản hồi bị mất | Lần thử lại trả kết quả cũ dựa trên khóa chống trùng |
-| Được duyệt nhưng vault không cấp credential | Ghi kích hoạt lỗi hoặc đang chờ; đối soát trước khi cho thử lại |
-| Approval service ngừng khi phiên đang chạy | PEP và hệ thống đích vẫn giữ giới hạn đã thiết lập; áp dụng quy tắc kiểm tra tiếp hoặc kết thúc theo chính sách |
-| Thu hồi nhưng broker chưa nhận được sự kiện | Dùng cơ chế kiểm tra trạng thái hoặc lease theo thiết kế; có đường chặn quyền phía đích và cảnh báo |
+| Notification delivery fails | Retain request, retry delivery, allow viewing queue via authenticated portal |
+| Mandatory policy cannot be verified | Do not grant new access; if caching is used, enforce freshness and scope policies |
+| Approver identity or authority unverifiable | Reject new decisions |
+| Two approvers act concurrently | Concurrency-controlled updates, recompute conditions from persisted data |
+| Decision saved but response lost | Retries return prior result via idempotency key |
+| Approved, yet vault fails to issue credential | Record failed or pending activation; reconcile before allowing retry |
+| Approval service stops while session is active | PEP and target retain established limits; apply policy rules for re-checks or termination |
+| Revoked, yet broker misses event | Rely on state polling or leases per design; include target-side blocking and alerting |
 
-Không thể hứa thu hồi tức thì chỉ bằng một sự kiện bất đồng bộ. Thiết kế phải nêu rõ độ trễ phát hiện, tần suất kiểm tra, thành phần thực thi chấm dứt và thời gian sống tối đa của quyền ở hệ thống đích.
+Instant revocation cannot be promised via an asynchronous event alone. Designs must specify detection lag, polling frequency, terminating component, and maximum privilege lifetime on target systems.
 
-Break-glass là đường truy cập khẩn cấp được thiết kế trước cho tình huống cần duy trì vận hành hoặc ứng cứu khi đường thông thường không đáp ứng được. Nó cần danh tính đủ mạnh, phạm vi và thời gian hẹp, người chịu trách nhiệm, ghi nhận bằng chứng, thông báo và hậu kiểm. Đường này cũng cần được chuẩn bị cho loại sự cố dự kiến; một cơ chế hoàn toàn phụ thuộc vào approval service đang ngừng hoạt động không giải quyết được chính sự cố đó.
+Break-glass is a pre-designed emergency path for sustaining operations or recovery when normal paths fail. It needs strong identity, narrow scope and duration, accountable owners, evidence logging, notifications, and post-event review. This path must also be built for the expected outage type; a mechanism wholly dependent on an unreachable approval service will not resolve that outage.
 
-Không biến mọi timeout thành break-glass tự động. Nếu dùng credential khẩn cấp, phải kiểm soát lưu giữ, truy xuất và luân chuyển sau sử dụng; nếu dùng quyền JIT khẩn cấp, phải chứng minh việc hết hạn và dọn quyền. Ngoại lệ phải để lại lịch sử riêng, không sửa lịch sử thành “đã được phê duyệt bình thường”.
+Do not turn every timeout into automatic break-glass. If emergency credentials are used, govern storage, retrieval, and post-use rotation; if emergency JIT privileges are used, prove expiration and cleanup. Exceptions must leave dedicated history—never rewrite history to look "normally approved."
 
-## 13. Phê duyệt cho danh tính dịch vụ
+## 13. Approvals for service identities
 
-Không chỉ con người sử dụng quyền đặc biệt. Pipeline triển khai, tác vụ sao lưu hoặc công cụ tự động cũng có thể cần quyền trên hạ tầng nhạy cảm.
+Humans are not the only consumers of privileged access. Deployment pipelines, backup jobs, or automation tools may also need access to sensitive infrastructure.
 
-Với workload, yêu cầu nên gắn với danh tính dịch vụ đã xác thực, môi trường, tài nguyên, phạm vi tác vụ và ngữ cảnh thực thi có thể xác minh. Nếu dùng mã phiên bản phần mềm, job ID hoặc digest artifact làm điều kiện, máy chủ phải kiểm tra chúng từ nguồn đáng tin cậy thay vì chỉ nhận chuỗi do bên gọi khai báo.
+For workloads, requests should bind to verified service identity, environment, resource, task scope, and verifiable execution context. If software versions, job IDs, or artifact digests are used as conditions, the server must verify them from trusted sources rather than trusting caller-supplied strings.
 
-Ví dụ, một thay đổi triển khai production được người có thẩm quyền duyệt cho đúng workload và cửa sổ thay đổi. Khi pipeline chạy, PAM cấp credential ngắn hạn cho workload đó, giới hạn đúng tài nguyên; người bấm duyệt không được nhận secret của pipeline. Nếu pipeline chuyển sang workload, artifact hoặc phạm vi ngoài điều kiện đã duyệt, hệ thống cần đánh giá lại theo chính sách.
+For example, a production deployment change is approved by authorized personnel for a specific workload and change window. When the pipeline runs, PAM issues short-lived credentials for that workload, scoped to the right resource; the approver does not receive the pipeline's secret. If the pipeline shifts to a different workload, artifact, or scope outside approved conditions, the system must re-evaluate per policy.
 
-Tác vụ định kỳ có thể dùng chính sách cho phép tự động với phạm vi ổn định, chủ sở hữu rõ ràng và lịch rà soát. Không nên yêu cầu một người bấm duyệt liên tục đến mức họ bỏ qua nội dung; cũng không nên dùng một lần phê duyệt rộng làm quyền quản trị thường trực cho mọi lần chạy về sau.
+Recurring jobs can use policy-based auto-approval with stable scope, clear owners, and review schedules. Do not force humans to click approve so often that they rubber-stamp requests; nor should a single broad approval serve as permanent administrative access for all future runs.
 
-## 14. Bằng chứng kiểm toán và ứng phó sự cố
+## 14. Audit evidence and incident response
 
-Một chuỗi bằng chứng hữu ích phải nối được:
+A useful evidence chain must connect:
 
 ```text
-Yêu cầu + phiên bản
-    -> chính sách và ngữ cảnh đánh giá
-    -> từng quyết định và căn cứ thẩm quyền
-    -> grant và lần kích hoạt
-    -> credential/lease hoặc quyền JIT được cấp
-    -> phiên đặc quyền và hành động quan sát được
-    -> hết hạn, thu hồi, dọn quyền và kết quả
+Request + version
+    -> policy and evaluation context
+    -> individual decisions and authority basis
+    -> grant and activation attempt
+    -> issued credential/lease or JIT access
+    -> privileged session and observed actions
+    -> expiration, revocation, cleanup, and outcome
 ```
 
-Mỗi sự kiện nên có event ID, request ID, phiên bản yêu cầu, danh tính hành động, thời điểm phía máy chủ, kết quả và mã lý do. Với sự kiện liên quan, thêm grant ID, activation ID, session ID và correlation ID. Nội dung cần đủ để trả lời “ai duyệt điều gì” mà không phải suy đoán từ một thông báo chung chung.
+Each event should include event ID, request ID, request version, acting identity, server-side timestamp, outcome, and reason code. Where relevant, include grant ID, activation ID, session ID, and correlation ID. Content should answer "who approved what" without guessing from generic messages.
 
-Kho bằng chứng cần kiểm soát quyền đọc, quyền ghi, thời gian lưu và bảo vệ khỏi sửa hoặc xóa trái phép. Log ở máy chủ ứng dụng có thể bị thay đổi không tự là bằng chứng bất biến. Có thể kết hợp ghi bổ sung, lưu trữ chống sửa theo thiết kế và tách quyền quản trị kho bằng chứng khỏi quyền vận hành approval service.
+The evidence store needs read controls, write controls, retention periods, and protection against unauthorized tampering or deletion. Application server logs that can be altered do not inherently constitute immutable evidence. Combine append-only writes, tamper-evident storage per design, and separation between evidence-store admin and approval-service operation.
 
-Không ghi secret, token có thể sử dụng hoặc nội dung nhạy cảm không cần thiết vào log. Lý do yêu cầu và nội dung phiên có thể chứa dữ liệu nhạy cảm; cần giới hạn dữ liệu, phân quyền truy xuất và lưu theo chính sách. Việc ghi hình hoặc ghi lệnh cũng cần phù hợp với giao thức và khả năng kỹ thuật thực tế.
+Never log secrets, usable tokens, or unnecessary sensitive content. Request justifications and session content may hold sensitive data; enforce data minimization, access controls, and policy-based retention. Video or command recording must also align with protocols and real technical capabilities.
 
-Trong ứng phó sự cố, nhóm điều tra cần truy được từ một phiên bất thường về quyết định phê duyệt, rồi xác định các grant và phiên khác liên quan. Thu hồi phải dẫn tới hành động thực thi: ngăn kích hoạt mới, chặn hoặc kết thúc phiên theo chính sách, thu hồi quyền phía đích và xử lý credential có thể đã lộ. Lưu cả kết quả thành công lẫn thất bại của từng bước.
+During incident response, investigators must trace from an anomalous session back to the approval decision, then identify other related grants and sessions. Revocation must drive enforcement: block new activations, block or terminate sessions per policy, revoke target-side privileges, and handle potentially exposed credentials. Record both successes and failures of every step.
 
-## 15. Rủi ro thiết kế thường gặp
+## 15. Common design pitfalls
 
-| Sai sót | Hậu quả | Hướng xử lý |
+| Pitfall | Consequence | Remediation |
 |---|---|---|
-| Duyệt một nhãn tài nguyên có thể bị đổi nghĩa | Quyền được dùng cho đích khác với đích người duyệt thấy | Dùng ID ổn định, ràng buộc phiên bản và xác minh ánh xạ |
-| Cho phép sửa phạm vi sau khi duyệt | Quyết định hẹp biến thành quyền rộng | Đóng băng nội dung; thay đổi thì duyệt lại |
-| Chỉ kiểm tra người duyệt ở giao diện | Có thể gọi API để bỏ qua quy tắc | Kiểm tra thẩm quyền và phân tách trách nhiệm phía máy chủ |
-| Đếm số lần bấm thay vì danh tính độc lập | Một người có thể đáp ứng nhiều phiếu | Đếm danh tính và nhóm theo chính sách rõ ràng |
-| Xem ticket hoặc MFA là đủ để phê duyệt | Bỏ qua phạm vi và thẩm quyền | Dùng chúng như điều kiện, kết hợp quyết định chính sách |
-| Cho phép dùng lại grant tùy ý | Một lần duyệt tạo nhiều phiên ngoài dự kiến | Ràng buộc số lần dùng, thao tác nguyên tử và khóa chống trùng |
-| Tin thông báo đã duyệt mà không kiểm tra lại | Mở phiên từ trạng thái cũ hoặc đã thu hồi | Kiểm tra trạng thái có thẩm quyền khi kích hoạt |
-| Chỉ hết hạn trong approval service | Phiên, token hoặc quyền ở đích vẫn tồn tại | Thực thi hạn tại broker và hệ thống đích, đối soát việc dọn quyền |
-| Để quản trị approval service tự sửa quyết định | Có thể tự cấp quyền và xóa dấu vết | Tách quyền quản trị, kiểm soát thay đổi, bảo vệ bằng chứng |
-| Duyệt hàng loạt mà không thấy phạm vi từng yêu cầu | Người duyệt khó nhận ra yêu cầu bất thường | Hiển thị rủi ro và nội dung cụ thể; giới hạn thao tác hàng loạt |
+| Approving a mutable resource label | Privilege used on a different target than approver saw | Use stable IDs, bind versions, and verify mappings |
+| Allowing scope edits after approval | Narrow consent turns into broad access | Freeze content; re-approve on changes |
+| Checking approvers only in UI | Rules bypassed via direct API calls | Enforce authority and separation of duties server-side |
+| Counting clicks instead of distinct identities | One person satisfies multiple votes | Count distinct identities and groups per clear policy |
+| Treating a ticket or MFA as sufficient approval | Ignores scope and authority | Use them as prerequisites combined with policy decisions |
+| Allowing arbitrary grant reuse | One approval spawns unintended sessions | Bound activation count, use atomic updates and idempotency keys |
+| Trusting approval messages without re-checking | Sessions opened from stale or revoked state | Check authoritative state at activation |
+| Expiring only inside the approval service | Sessions, tokens, or target privileges persist | Enforce limits at broker and target, reconcile cleanup |
+| Letting approval-service admins edit decisions | Self-granting and trail erasure | Separate admin roles, control changes, protect evidence |
+| Bulk approving without per-request scope visibility | Approvers miss anomalous requests | Surface risk and concrete scope; restrict bulk actions |
 
-## 16. Bài thực hành thiết kế
+## 16. Design exercise
 
-Thiết kế luồng phê duyệt cho yêu cầu xem chẩn đoán cơ sở dữ liệu production trong ví dụ trên. Không cần truy cập hệ thống thật; có thể mô tả bằng sơ đồ và bảng quyết định.
+Design an approval flow for the production database diagnostic request in the scenario above. No real system access is required; describe it with diagrams and decision tables.
 
-1. Liệt kê người khởi tạo, người hưởng quyền, hai nhóm phê duyệt và các điều kiện khiến một người không được quyết định.
-2. Xác định ID tài nguyên, mẫu quyền chỉ đọc, cửa sổ kích hoạt, hạn kết thúc tuyệt đối và số lần kích hoạt.
-3. Vẽ trạng thái yêu cầu và grant. Chỉ ra nơi đóng băng nội dung, nơi kiểm tra lại chính sách và nơi ghi bằng chứng.
-4. Mô tả cách session broker nhận quyền sử dụng grant, lấy credential đúng phạm vi và giới hạn phiên tại đích.
-5. Xử lý trường hợp phản hồi kích hoạt bị mất sau khi phiên đã được tạo; chỉ rõ cách tránh mở phiên thứ hai khi thử lại.
-6. Xử lý việc thu hồi lúc phiên đang chạy và trường hợp broker mất kết nối với approval service.
+1. List the initiator, beneficiary, two approval groups, and conditions disqualifying someone from deciding.
+2. Specify resource ID, read-only permission template, activation window, absolute end deadline, and activation count.
+3. Diagram request and grant states. Show where content freezes, where policy is re-checked, and where evidence is written.
+4. Describe how the session broker redeems the grant, retrieves scoped credentials, and constrains the target session.
+5. Handle the case where the activation response is lost after the session was created; specify how to avoid opening a second session on retry.
+6. Handle mid-session revocation and loss of connectivity between the broker and approval service.
 
-Tự kiểm tra thiết kế bằng các tình huống sau:
+Self-check your design against these scenarios:
 
-- Người yêu cầu cũng thuộc một nhóm phê duyệt: quy tắc xung đột phải được áp dụng trước khi ghi nhận phiếu hợp lệ.
-- Người dùng đổi từ chỉ đọc sang quản trị sau khi có một phiếu: phiên bản cũ không được dùng để cấp quyền mới.
-- Hai broker đồng thời đổi cùng một grant: chỉ một lần kích hoạt mới được nhận quyền sử dụng; lần thử lại hợp lệ theo cùng khóa phải nối với lần đó.
-- Sự kiện phê duyệt cũ đến sau sự kiện thu hồi: không được làm quyền sống lại.
-- Phiên được mở sát hạn cuối: hạn thực tế phải tuân thủ mọi giới hạn thời gian liên quan.
-- Vault báo timeout sau khi cấp lease: cần đối soát và xử lý lease, không tự coi là chưa cấp gì.
+- Requester also belongs to an approval group: conflict rules apply before recording a valid vote.
+- User switches from read-only to admin after one vote: the old version cannot grant new access.
+- Two brokers redeem the same grant concurrently: only one activation receives usage rights; valid retries with the same key attach to that attempt.
+- Stale approval event arrives after revocation event: must not resurrect privilege.
+- Session starts near the end deadline: actual deadline obeys all relevant time limits.
+- Vault times out after issuing a lease: reconcile and handle the lease rather than assuming nothing was issued.
 
-Một thiết kế hoàn chỉnh cần chỉ ra thành phần thực thi cho từng giới hạn, cách xử lý khi thành phần đó lỗi và bằng chứng chứng minh kết quả. Đó là cơ sở để approval service trở thành một phần kiểm soát quyền thực tế trong PAM, thay vì chỉ là nơi lưu các lần bấm đồng ý.
-
+A complete design must identify the enforcing component for each limit, failure handling when that component breaks, and evidence proving outcomes. That is how an approval service becomes genuine access control in PAM, rather than merely a log of consent clicks.

@@ -1,85 +1,85 @@
-# Vendor audit – Kiểm toán nhà cung cấp theo dữ liệu, quyền và bằng chứng thực tế
+# Vendor audit — Auditing vendors by real data flows, permissions, and evidence
 
-**Vendor audit** trong quản trị bảo vệ dữ liệu là hoạt động đánh giá có phạm vi, bằng chứng và kết luận đối với một **nhà cung cấp, đối tác, nhà thầu, nền tảng SaaS, cloud provider, đơn vị xử lý dữ liệu phụ hoặc công cụ tích hợp** đang hoặc sẽ **nhận, lưu, truy cập, xử lý, truyền tiếp, sao lưu hay xóa dữ liệu** thay mặt hoặc cùng với một tổ chức. Khác với việc hỏi “vendor có chứng chỉ bảo mật không?”, audit phải xác định **dữ liệu gì đi qua vendor, tại sao cần, ai và hệ thống nào có thể đọc, quyền hạn và mục đích thực tế, những bản sao nào tồn tại, rủi ro tồn dư nào được chấp nhận và làm thế nào kiểm chứng các cam kết**.
+A **vendor audit** in data-protection governance is a scoped, evidence-backed evaluation of a **vendor, partner, contractor, SaaS platform, cloud provider, subprocessor, or integration tool** that currently or potentially **receives, stores, accesses, processes, forwards, backs up, or deletes data** on behalf of or alongside an organization. Rather than simply asking `"does the vendor hold a security certificate?"`, an audit determines **which data traverses the vendor, why it is necessary, who and which systems can read it, actual privileges and purposes, what copies exist, which residual risks are accepted, and how commitments are verified**.
 
-Ví dụ, doanh nghiệp thuê một SaaS để hỗ trợ chăm sóc khách hàng. SaaS chỉ cần ticketRef, trạng thái, nội dung đã được duyệt và contact relay phục vụ xử lý ticket. Nếu connector mặc định đồng bộ toàn CustomerProfile, notes, location, payment metadata và document links, một bảng questionnaire “đã mã hóa dữ liệu at rest” không chứng minh rằng việc chia sẻ là **tối thiểu, đúng mục đích** hoặc rằng bản sao trong export, log, AI feature và backup được xử lý đúng vòng đời.
+For example, an enterprise subscribes to a customer support SaaS. The SaaS needs only `ticketRef`, status, approved message text, and a contact relay to handle tickets. If the connector defaults to syncing the full `CustomerProfile`, notes, location, payment metadata, and document links, a questionnaire checkbox stating `"data encrypted at rest"` proves neither that sharing is **minimal and purpose-bound** nor that copies in exports, logs, AI features, and backups follow proper lifecycles.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chương **Third-party**, bài **Vendor audit** gắn trực tiếp với **data inventory, classification và labeling, mục đích và phạm vi chia sẻ, masking/tokenization, hạn chế thu thập và quyền truy cập, retention, deletion, backup/copies, logs, dữ liệu test và việc chuyển dữ liệu cho subprocessors**. Người học cần chuyển từ “vendor tự tuyên bố” sang **auditable data-flow controls** và có khả năng đưa ra quyết định **APPROVE / APPROVE_WITH_CONDITIONS / RESTRICT / REJECT / SUSPEND** theo bối cảnh.
+In the **Third-party** chapter of **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **Vendor audit** links directly to **data inventories, classification and labeling, sharing purposes and scopes, masking/tokenization, collection and access restrictions, retention, deletion, backups/copies, logs, test data, and subprocessor transfers**. Learners must shift from `"vendor self-claims"` to **auditable data-flow controls** and issue grounded verdicts: **`APPROVE` / `APPROVE_WITH_CONDITIONS` / `RESTRICT` / `REJECT` / `SUSPEND`**.
 
-> **Nguyên tắc trung tâm:** đánh giá vendor dựa trên **luồng dữ liệu thực, mục đích và người nhận cụ thể, quyền có hiệu lực và bằng chứng có thể kiểm tra**. Chứng chỉ, hợp đồng và câu trả lời khảo sát là **các lớp bằng chứng khác nhau**; không lớp nào một mình chứng minh rằng dữ liệu đang được tối thiểu, không có shadow copies hay đã bị xóa hoàn toàn. Khi không đủ bằng chứng, ghi rõ **UNKNOWN, NOT_VERIFIED, PARTIAL_COVERAGE hoặc EXCEPTION**, không tự nâng thành PASS.
+> **Core principle:** Assess vendors based on **live data flows, exact purposes and recipients, effective privileges, and verifiable evidence**. Certificates, contracts, and questionnaire replies represent **distinct evidence layers**; no single layer proves data is minimized, shadow copies are absent, or deletion completed cleanly. When evidence falls short, record **`UNKNOWN`, `NOT_VERIFIED`, `PARTIAL_COVERAGE`, or `EXCEPTION`** — never upgrade gaps to `PASS`.
 
-## 1. Vendor audit là gì và không phải là gì?
+## 1. What a vendor audit is — and is not
 
-Một cuộc kiểm toán vendor trả lời: **“Quan hệ xử lý dữ liệu này có phù hợp và đang vận hành đúng phạm vi được phép không?”**. Nó có thể thực hiện ở nhiều thời điểm: trước khi ký hợp đồng, trước một integration, định kỳ theo rủi ro, sau thay đổi material và khi kết thúc hợp tác.
+A vendor audit answers: **"Is this data-processing relationship appropriate and operating strictly within its authorized scope?"** It runs at multiple points: pre-contract, pre-integration, periodically by risk, post-material change, and at contract exit.
 
-| Hoạt động | Trả lời chính | Không tự chứng minh |
+| Activity | Primary question answered | What it does not prove alone |
 | --- | --- | --- |
-| **Vendor selection / procurement** | Có nên mua dịch vụ này? | Mọi tính năng và luồng data đã được kiểm soát. |
-| **Security due diligence** | Vendor tuyên bố/có bằng chứng về controls nào? | Chính connector của tổ chức dùng đúng quyền/field. |
-| **Privacy / data-sharing assessment** | Dữ liệu nào, purpose, roles, recipient, onward sharing? | Implementation đang chạy đúng những ràng buộc đó. |
-| **Contract / DPA review** | Trách nhiệm, thông báo, assistance, subprocessors và disposition được thống nhất ra sao? | Vendor đã thực hiện mọi cam kết tại thời điểm audit. |
-| **Technical integration audit** | OAuth scopes, payloads, ACL, data region, logs và exports thực thế nào? | Vendor internal storage/processes không còn copy khác. |
-| **Evidence review** | Báo cáo/attestation/test/log/cấu hình hỗ trợ claim nào? | Mọi hệ thống/period/region/feature đều nằm trong scope. |
-| **Continuous monitoring** | Có drift, incident, new subprocessor, retention exception? | Không có thay đổi bên ngoài những nguồn quan sát. |
-| **Exit / offboarding audit** | Access revoke, data return, deletion/copy handling và evidence? | Bản sao của bên thứ ba đã vật lý biến mất nếu không có proof tương ứng. |
+| **Vendor selection / procurement** | Should we purchase this service? | That all features and data flows are governed. |
+| **Security due diligence** | Which controls does the vendor assert or evidence? | That our connector enforces least privilege/fields. |
+| **Privacy / data-sharing assessment** | Which data, purposes, roles, recipients, and onward flows? | That runtime enforces those bounds accurately. |
+| **Contract / DPA review** | How are duties, notices, assistance, subprocessors, and disposal agreed? | That the vendor fulfills every obligation live. |
+| **Technical integration audit** | What do OAuth scopes, payloads, ACLs, regions, logs, and exports actually do? | That vendor internal storage holds zero extra copies. |
+| **Evidence review** | Which claims do reports, attestations, tests, logs, and configs back? | That every system, period, region, and feature is in scope. |
+| **Continuous monitoring** | Has drift, an incident, a new subprocessor, or a retention gap occurred? | That nothing changed outside observed channels. |
+| **Exit / offboarding audit** | Are access revoked, data returned, copies handled, and evidence captured? | That third-party bytes vanished physically without proof. |
 
-### Audit không có nghĩa truy cập trái phép
+### Audits never authorize unauthorized intrusion
 
-Kiểm toán không cho phép tự scan hệ thống vendor, cố bypass login, truy cập data của tenant khác hoặc lấy bảng log của vendor không được cấp phép. Mỗi kiểm chứng kỹ thuật cần **scope, môi trường thử, dữ liệu synthetic, người chịu trách nhiệm và quyền được chấp thuận**. Với hệ thống vendor không thể tự kiểm tra, dùng bằng chứng phù hợp và ghi hạn chế thay vì tự khẳng định đã verify nội bộ.
+Auditing never grants license to scan vendor infra unsolicited, bypass auth, touch foreign tenants, or pull unauthorized vendor log tables. Every technical check requires defined **scope, test environment, synthetic fixtures, accountable owners, and written permission**. For unobservable vendor internals, rely on scoped assurances and document explicit limits rather than claiming internal verification.
 
-### Bản chất “đúng vendor” nhưng “sai data sharing”
+### "Right vendor" can still mean "wrong data sharing"
 
-Một nhà cung cấp có quy trình an ninh trưởng thành vẫn có thể nhận quá nhiều trường dữ liệu vì connector tích hợp sai. **Audit supplier controls và audit integration-specific data flow là hai lớp bắt buộc kết hợp**, không thay thế nhau.
+A vendor with mature internal security can still ingest excessive fields due to misconfigured connectors. **Supplier control audits and integration-specific data-flow audits are two mandatory complementary layers** — neither replaces the other.
 
-## 2. Vì sao Vendor audit đặc biệt quan trọng trong data minimization?
+## 2. Why vendor audits are critical to data minimization
 
-Khi dữ liệu ra khỏi boundary trực tiếp, tổ chức có thể mất bớt khả năng quan sát và điều khiển **bản sao, thời hạn lưu, quyền nội bộ vendor, các bên xử lý tiếp và quá trình phục hồi từ backup**. Một lần chia sẻ thừa có thể tạo nhiều downstream copies ngay cả khi API nguồn sau đó đã sửa.
+Once data leaves direct custody, organizations lose visibility and control over **derivative copies, retention durations, vendor staff privileges, onward subprocessors, and backup restores**. One over-shared sync spawns downstream copies even after origin APIs get patched later.
 
-| Rủi ro | Ví dụ | Hệ quả |
+| Risk | Example | Consequence |
 | --- | --- | --- |
-| **Over-sharing** | Full Customer object thay vì ticket summary | Vendor nhận PII không cần. |
-| **Over-broad access** | OAuth token đọc mọi contact/list | Blast radius cao, dễ sai mục đích. |
-| **Shadow processing** | Tính năng AI analysis bật theo mặc định | Dữ liệu chảy qua workflow/subprocessor mới. |
-| **Untracked copies** | Logs, export CSV, cache, backups, DLQ | Không biết xóa/sửa ở đâu. |
-| **Onward transfer** | Vendor thuê thêm support/analytics providers | Recipient mới nhận dữ liệu mà chưa review. |
-| **Region drift** | Backup/telemetry/remote support ở region khác | Mâu thuẫn data-location restriction. |
-| **Tenant isolation failure** | Vendor workspace chia sẻ nhầm ticket | Lộ dữ liệu chéo khách hàng. |
-| **Weak deletion proof** | Vendor chỉ trả “we deleted it” | Không biết production/derived/backup scope. |
-| **Excessive retention** | Data còn vì trial/debugging/default analytics | Tiếp tục xử lý sau khi mục đích kết thúc. |
-| **Opaque incident reporting** | Không biết category/tenants/time affected | Khó đánh giá và phản ứng đúng phạm vi. |
+| **Over-sharing** | Full `Customer` object sent instead of ticket summary | Vendor ingests unneeded PII. |
+| **Over-broad access** | OAuth token can read all contacts/lists | High blast radius and purpose creep. |
+| **Shadow processing** | AI analysis toggle enabled by default | Data flows through unvetted models/subprocessors. |
+| **Untracked copies** | Logs, CSV exports, caches, backups, DLQs | Unknown where deletes/corrections must reach. |
+| **Onward transfers** | Vendor hires new support/analytics subcontractors | Unreviewed recipients ingest organizational data. |
+| **Region drift** | Backups, telemetry, or remote support run elsewhere | Violates data-location restrictions. |
+| **Tenant isolation failures** | Vendor workspace exposes cross-tenant tickets | Cross-customer data exposure. |
+| **Weak deletion proof** | Vendor replies only `"we deleted it"` | Live vs derived vs backup scopes unclear. |
+| **Excessive retention** | Data lingers in trials, debug dumps, default analytics | Processing continues post-purpose expiry. |
+| **Opaque incident reporting** | Unclear categories, tenants, or exposure windows | Slows scoping and accurate breach response. |
 
-### Phân loại nguồn không biến mất tại vendor
+### Source classification survives transfer to vendors
 
-Nếu nguồn là CONFIDENTIAL, một file CSV upload sang vendor vẫn chứa dữ liệu ấy. **Mã hóa trong transit hoặc lưu ở nhà cung cấp có chứng chỉ** không tự hạ nhãn dữ liệu. Một output đã giảm field/aggregate có thể đánh giá riêng, nhưng **bản gốc, mapping, logs và backup** phải giữ classification phù hợp.
+If source data is `CONFIDENTIAL`, uploading it in a CSV keeps that classification. **Encryption in transit or hosting with certified vendors** never downgrades source sensitivity. Reduced projections or aggregates can undergo separate classification, yet **originals, mappings, logs, and backups** preserve proper labels.
 
-## 3. Những loại vendor và quan hệ dữ liệu cần audit
+## 3. Vendor types and data relationships to audit
 
-Vendor có thể đóng nhiều vai trò và khả năng xử lý dữ liệu không đồng nhất:
+Vendors play varied roles and exhibit widely differing data-handling capabilities:
 
-| Loại | Luồng dữ liệu minh họa | Điểm cần audit |
+| Type | Illustrative data flow | Audit focus |
 | --- | --- | --- |
-| **Cloud infrastructure** | VM, object storage, managed DB, backup | IAM, region, encryption/key, snapshots, logging, support access. |
-| **SaaS business platform** | CRM, ticketing, HR, marketing | Data fields, workspaces, sharing, exports, feature flags, retention. |
-| **Payment service** | Payment instrument/token, transaction status | Token boundaries, PCI-related scope khi áp dụng, logs, refunds, data retention. |
-| **Messaging provider** | Email/SMS/push recipient và content | Template minimization, test mode, delivery logs, downstream routes. |
-| **Analytics/observability** | Events, traces, errors, IP/device IDs | Raw payload capture, identifier labels, region, replay, vendor SDK defaults. |
-| **AI/ML provider** | Prompts, attachments, tool results, embeddings | Model access, storage/training controls, retention, tools, subprocessing. |
-| **Data enrichment provider** | Hashes, contact records, scores | Linkability, secondary use, matching, lawful scope và deletion. |
-| **BPO/support contractor** | Staff remote access to tickets/docs | Human access, scope, audit, exports, devices, offboarding. |
-| **Security scanning service** | Source, secrets, artifacts, DLP findings | Scanner trở thành recipient của dữ liệu/credentials. |
-| **Backup/DR vendor** | Full DB snapshots, replicas, WAL | Restore-point classification, key scope, deletion, ransomware recovery. |
+| **Cloud infrastructure** | VMs, object storage, managed DBs, backups | IAM, regions, encryption/keys, snapshots, logging, support access. |
+| **SaaS business platforms** | CRM, ticketing, HR, marketing | Field scope, workspaces, sharing, exports, feature flags, retention. |
+| **Payment services** | Payment tokens, transaction statuses | Token boundaries, applicable PCI scope, logs, refunds, retention. |
+| **Messaging providers** | Email/SMS/push recipients and bodies | Template minimization, sandbox isolation, delivery logs, downstream routes. |
+| **Analytics/observability** | Events, traces, errors, IP/device IDs | Raw payload capture, identifier labels, regions, replay, default SDK behaviors. |
+| **AI/ML providers** | Prompts, attachments, tool outputs, embeddings | Model access, storage/training toggles, retention, tools, subprocessing. |
+| **Data enrichment providers** | Hashes, contact records, scores | Linkability, secondary reuse, matching, lawful scope, deletion. |
+| **BPO/support contractors** | Staff accessing tickets/docs remotely | Human privileges, scopes, audits, exports, endpoints, offboarding. |
+| **Security scanning services** | Code, secrets, artifacts, DLP matches | Scanners themselves become recipients of sensitive payloads/secrets. |
+| **Backup/DR vendors** | Full DB snapshots, replicas, WAL logs | Restore-point classification, key scopes, deletion, ransomware recovery. |
 
-### Vendor khác subprocessor
+### Vendors vs subprocessors
 
-Một vendor mà doanh nghiệp ký hợp đồng có thể thuê những bên khác để thực hiện một phần xử lý. **Subprocessor** không phải mọi đối tác của vendor theo nghĩa chung; vai trò, hợp đồng và dữ liệu thực cần xác định theo quan hệ và quy định áp dụng. Audit phải có **danh sách onward recipients có liên quan đến data flow cụ thể**, không chỉ sơ đồ tổ chức chung.
+Contracted vendors engage downstream providers to run subsets of processing. **Subprocessor** does not blindly mean every supplier a vendor buys from; roles, contracts, and data paths hinge on concrete relationships and laws. Audits need an **onward recipient register mapped to exact data flows**, not a generic vendor org chart.
 
-### Không đánh đồng processor/controller trong mọi trường hợp
+### Never collapse processor/controller roles universally
 
-Trách nhiệm pháp lý phụ thuộc **ai quyết định mục đích/phương tiện xử lý, thỏa thuận và pháp luật áp dụng**; vendor có thể xử lý theo chỉ dẫn cho một use case nhưng có vai trò khác đối với dữ liệu riêng của họ. Bài học đưa ra **khung audit kỹ thuật và governance**, không khẳng định một mô hình trách nhiệm pháp lý áp dụng cho mọi khu vực.
+Legal obligations depend on **who dictates processing purposes and means, contractual terms, and applicable law**; a vendor may act on instructions in one use case while acting independently for its own product data. This lesson teaches a **technical and governance audit framework**, without asserting one legal liability model globally.
 
-## 4. Audit unit: một quan hệ vendor không phải một nhãn PASS chung
+## 4. Audit unit: one vendor relationship is not one blanket `PASS` label
 
-Đơn vị kiểm toán hữu ích nên là **vendor + service/feature + integration/tenant/workspace + data category + purpose + recipient + region + thời điểm/contract version**.
+Effective audit units combine **vendor + service/feature + integration/tenant/workspace + data category + purpose + recipient + region + timeframe/contract version**.
 
 ~~~text
 vendorAuditScope = {
@@ -97,65 +97,65 @@ vendorAuditScope = {
 }
 ~~~
 
-Một báo cáo vendor của năm trước có thể chỉ áp cho **dịch vụ lưu trữ**, không gồm tính năng AI mới bật sau đó. Không tái sử dụng PASS trên toàn vendor cho mọi feature, region hoặc recipient.
+Last year's report may have covered **core storage only**, omitting a newly toggled AI add-on. Never carry over a vendor-wide `PASS` across unvetted features, regions, or recipients.
 
-### Cần version hóa
+### Version everything
 
-- **Data contract version**: field/path nào được phép sync.
-- **Integration config version**: OAuth scopes, workspace, API endpoint, feature flag.
-- **Vendor service/version**: những controls/regions/features nào có trong scope.
-- **Policy/risk version**: label taxonomy, data purpose và handling restrictions.
-- **Evidence period**: chứng cứ kiểm tra thời điểm nào, có còn hiệu lực cho scope hiện tại?
+- **Data contract version:** allowed fields and JSON paths.
+- **Integration config version:** OAuth scopes, workspace, endpoints, feature flags.
+- **Vendor service/version:** controls, regions, and features covered in scope.
+- **Policy/risk version:** label taxonomy, purposes, and handling restrictions.
+- **Evidence period:** exact window verified and whether coverage remains current.
 
-## 5. Data classification là đầu vào trọng yếu
+## 5. Data classification is an essential input
 
-Vendor audit không thể quyết định chia sẻ nếu chưa biết **dữ liệu là gì và nhạy cảm ra sao**. Cần nối label với business meaning, khả năng liên kết, owner, mục đích, record class, retention và quyền sử dụng.
+Vendor audits cannot evaluate sharing without knowing **what data is transmitted and how sensitive it is**. Tie labels to business semantics, linkability, owners, purposes, record classes, retention, and usage permissions.
 
-| Data category | Ví dụ | Câu hỏi kiểm toán |
+| Data category | Examples | Audit questions |
 | --- | --- | --- |
-| **CONTACT** | email, phone, support relay | Vendor có thực cần raw contact không? Có relay/token thay thế? |
-| **IDENTITY** | document number, document image/ref | Ai được đọc/download, có copy/thumbnail không? |
-| **LOCATION** | full shipping address, GPS | Chỉ cần region hay full precise location? |
-| **PAYMENT** | payment instrument ref, billing details | Có token scope đúng? Không log PAN/secret ngoài xử lý được duyệt? |
-| **AUTH_SECRET** | API key, OAuth token, session | Credential có dùng đúng scope, vault, rotation và không vào logs? |
-| **SUPPORT_FREE_TEXT** | tickets, chat transcripts | PII/secrets trong notes, attachments, AI indexing? |
-| **INFERRED_PROFILE** | fraud score, predictive segment | Recipient có purpose rõ và được phép nhận inference? |
-| **LINKABLE_IDENTIFIER** | customerRef, deviceId, hashed email | Có thể join ngược ra cá nhân với vendor data? |
-| **OPERATIONAL** | orderStatus, retryCount | Có cần linked person/tenant ID không? |
-| **DERIVED_DATA** | aggregate report, embeddings | Có risk reidentification/membership/secondary use? |
+| **CONTACT** | Email, phone, support relay | Does the vendor truly need raw contacts, or will a relay/token suffice? |
+| **IDENTITY** | Document numbers, ID images/refs | Who can read/download? Do previews or thumbnails persist? |
+| **LOCATION** | Full street address, GPS | Is coarse region sufficient instead of exact location? |
+| **PAYMENT** | Payment instrument refs, billing details | Properly tokenized? Keep PANs/secrets out of general logs? |
+| **AUTH_SECRET** | API keys, OAuth tokens, sessions | Scoped, vaulted, rotated, and kept out of logs? |
+| **SUPPORT_FREE_TEXT** | Tickets, chat transcripts | Hidden PII/secrets inside notes, attachments, or AI indexes? |
+| **INFERRED_PROFILE** | Fraud scores, predictive segments | Clear purpose and authority to share inferred attributes? |
+| **LINKABLE_IDENTIFIER** | `customerRef`, `deviceId`, hashed emails | Can vendor datasets join these back to real people? |
+| **OPERATIONAL** | `orderStatus`, `retryCount` | Are personal or tenant identifiers needed alongside? |
+| **DERIVED_DATA** | Aggregate reports, embeddings | Re-identification, membership inference, or secondary reuse risks? |
 
-### Nhãn mức độ không thay chính sách chi tiết
+### Severity labels do not replace granular policies
 
-Giả sử organization dùng PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED. Một record RESTRICTED có thể yêu cầu stricter access, nhưng **không suy region hoặc retention từ nhãn** nếu không có policy riêng. Hai datasets cùng nhãn CONFIDENTIAL có thể khác nhau về **mục đích, legal hold, onward transfer và thời hạn**.
+Assuming `PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED`, `RESTRICTED` demands tighter access, yet **you cannot infer region or retention directly from a label** without specific policies. Two `CONFIDENTIAL` datasets can differ sharply in **purpose, legal holds, onward transfers, and retention windows**.
 
-### Một field link có thể có sức mạnh như nội dung
+### Reference links can carry payload-equivalent power
 
-documentRef, presigned URL hoặc signed download token có thể cho phép vendor truy xuất nội dung nhạy cảm. Không gọi chúng “metadata vô hại” nếu là **capability hoặc lookup key**. Cần audit cả **dereference API/permissions, expiry và logs**.
+A `documentRef`, presigned URL, or signed download link lets recipients fetch underlying sensitive files. Never dismiss them as `"harmless metadata"` when they act as **capabilities or lookup keys** — audit **dereferencing APIs/ACLs, TTLs, and logs**.
 
-## 6. Trách nhiệm, owner và mô hình RACI của Vendor audit
+## 6. Accountability, owners, and RACI in vendor audits
 
-Vendor audit cần rõ **ai quyết định nghiệp vụ, ai cung cấp chứng cứ, ai xác minh kỹ thuật, ai chấp nhận rủi ro tồn dư và ai theo dõi điều kiện sau phê duyệt**.
+Vendor audits must clearly establish **who holds business need, who supplies evidence, who verifies technically, who accepts residual risk, and who tracks post-approval conditions**.
 
-| Vai trò | Trách nhiệm minh họa |
+| Role | Illustrative responsibility |
 | --- | --- |
-| **Business sponsor** | Lý do cần vendor, tiêu chí thành công, purpose/necessity và ngân sách. |
-| **Data owner** | Phân loại nguồn, mức field tối thiểu, recipients, retention/record classes. |
-| **Privacy/legal** | DPA/terms, role mapping, transfer restrictions/requirements áp dụng và quyền của subject. |
-| **Security/vendor risk** | Threat model, control mapping, evidence quality, finding và risk treatment. |
-| **Integration owner/engineering** | API field projection, OAuth scopes, feature flags, logging, tests và rollback. |
-| **Identity/IAM owner** | Principal, least privilege, tenant scoping, admin/vendor support access. |
-| **Procurement/contract manager** | Thỏa thuận, subcontracting, audit rights, exit và commercial dependencies. |
-| **Compliance/internal audit** | Kiểm tra độc lập theo charter, traceability và closure evidence khi áp dụng. |
-| **Vendor control owner** | Chứng cứ/cấu hình/nhân sự/training/retention và incident response. |
-| **Risk acceptor có thẩm quyền** | Chấp thuận tồn dư có thời hạn, giới hạn và điều kiện theo governance. |
+| **Business sponsor** | Justification, success criteria, purpose/necessity, budget. |
+| **Data owner** | Source classification, minimum fields, recipients, retention/record classes. |
+| **Privacy/legal** | DPAs/terms, role mapping, applicable transfer rules, data subject rights. |
+| **Security/vendor risk** | Threat models, control mapping, evidence quality, findings, risk treatment. |
+| **Integration owner/engineering** | API field projections, OAuth scopes, feature flags, logging, tests, rollbacks. |
+| **Identity/IAM owner** | Principals, least privilege, tenant isolation, vendor/admin support access. |
+| **Procurement/contract manager** | Agreements, subcontracting, audit rights, exit terms, commercial lock-in. |
+| **Compliance/internal audit** | Independent charter-aligned checks, traceability, closure verification. |
+| **Vendor control owner** | Live settings, staff controls, training, retention evidence, breach response. |
+| **Authorized risk acceptor** | Approving strictly time-boxed, scoped, conditional residual risk. |
 
 ### Separation of duties
 
-Một integration developer không nên có quyền **tự hạ sensitivity của payload rồi tự ký audit PASS** cho chính connector đó. Không phải mọi quyết định cần hội đồng lớn, nhưng **rủi ro cao, ngoại lệ lâu dài hoặc phát dữ liệu raw RESTRICTED** cần cơ chế owner/reviewer độc lập phù hợp tổ chức.
+An integration developer must never unilaterally **downgrade payload sensitivity and self-sign audit `PASS`** on their own connector. While not every routine check needs a formal committee, **high-risk flows, persistent exceptions, and raw `RESTRICTED` transfers** require independent owner/reviewer sign-off.
 
-## 7. Bản đồ luồng dữ liệu và copy lineage
+## 7. Data flow maps and copy lineage
 
-Trước khi đánh giá controls, vẽ **source → transform/projection → egress → vendor ingress/storage → internal tools/subprocessors → outputs/copies → deletion/return**.
+Before testing controls, map **source -> transform/projection -> egress -> vendor ingress/storage -> internal tools/subprocessors -> outputs/copies -> deletion/return**.
 
 ~~~mermaid
 flowchart TD
@@ -178,118 +178,118 @@ flowchart TD
     LIFE --> OFF["Exit, return, revoke, delete/reconcile"]
 ~~~
 
-### Đừng để “Vendor SaaS” là một hộp đen duy nhất
+### Never treat "Vendor SaaS" as a single black box
 
-Một hệ thống có thể xử lý dữ liệu ở **search index, knowledge base, ticket attachments, customer portal, AI summaries, audit logs, cold storage, export tools và backup**. Nếu vendor chưa cung cấp sơ đồ/capability, ghi phần thiếu là **EVIDENCE_GAP** và hạn chế data fields/features trong lúc chờ.
+A SaaS platform processes data inside **search indexes, knowledge bases, ticket attachments, portals, AI summaries, audit logs, cold storage, export generators, and backups**. Wherever vendors fail to map internals, mark **`EVIDENCE_GAP`** and restrict shared fields/features meanwhile.
 
-### Mapping nguồn và bản dẫn xuất
+### Mapping sources to derived copies
 
-| Source | Recipient/use case | Derived/copies cần kiểm |
+| Source | Recipient / use case | Derived copies to inspect |
 | --- | --- | --- |
-| customer.contactEmail | Support SaaS – liên hệ chủ động nếu được duyệt | Search index, notification logs, agent export, CRM sync. |
-| support.message | Support SaaS – giải quyết ticket | AI summary, attachment preview, audit/history, analytics vendor. |
-| order.status | Merchant webhook – trạng thái | Retry, dead-letter queue, broker replay, vendor logs. |
-| paymentRef | Payment processor – fulfillment | Ledger, settlement reports, chargeback/support. |
-| identityDocRef | Verification provider | Media previews, OCR text, human review, backup và result callbacks. |
+| `customer.contactEmail` | Support SaaS — approved proactive outreach | Search indexes, notification logs, agent exports, CRM syncs. |
+| `support.message` | Support SaaS — ticket resolution | AI summaries, attachment previews, audit histories, analytics tools. |
+| `order.status` | Merchant webhook — status updates | Retries, dead-letter queues, broker replays, vendor logs. |
+| `paymentRef` | Payment processor — fulfillment | Ledgers, settlement reports, chargebacks/support logs. |
+| `identityDocRef` | Verification provider | Media previews, OCR text, human review queues, backups, callbacks. |
 
-### Copy lineage không cần lưu dữ liệu thật
+### Copy lineage needs zero live customer records
 
-Data map nên ghi **opaque datasetRef/fieldRef/copyRef, category, version, owner, policy, region và lifecycle state**; không biến công cụ kiểm kê thành kho chứa toàn customer emails hoặc raw payload.
+Inventories record **opaque `datasetRef`/`fieldRef`/`copyRef`, categories, versions, owners, policies, regions, and lifecycle states** — never turn audit registries into shadow archives of raw emails or payloads.
 
-## 8. Xác định field necessity trước khi gửi questionnaire
+## 8. Verifying field necessity before sending questionnaires
 
-Một audit hiệu quả bắt đầu bằng câu hỏi **“Tại sao vendor cần field này?”**, không phải “vendor có chống lộ field này tốt không?”.
+Effective audits ask **"Why does the vendor need this field?"** before asking `"How well does the vendor protect this field?"`
 
-| Field ứng viên | CRM support use case | Quyết định thử nghiệm |
+| Candidate field | CRM support use case | Preliminary decision |
 | --- | --- | --- |
-| ticketRef | Liên kết ticket | Giữ opaque reference. |
-| status, priority | Phân luồng/tác vụ | Có khi cần, theo contract. |
-| contactEmail | Liên hệ khách | Ưu tiên relay hoặc scoped contact khi thực sự cần. |
-| deliveryAddress | Không cần xử lý ticket trạng thái chung | Omit; riêng carrier workflow phải review khác. |
-| paymentToken | Không phục vụ support | Prohibit. |
-| identityDocumentRef | Không phục vụ ticket thường | Prohibit, case-scoped exception nếu có. |
-| freeTextTicket | Có thể cần, nhưng chứa thông tin không định trước | Field classification, redaction/permissions/retention. |
-| internalFraudRiskScore | Không thuộc support thông thường | Không export. |
-| tenantRef/customerRef | Phục vụ lookup/isolation | Dùng opaque scoped refs, không làm auth proof. |
+| `ticketRef` | Ticket correlation | Keep as opaque reference. |
+| `status`, `priority` | Routing/triage | Permitted when needed under contract. |
+| `contactEmail` | Customer outreach | Prefer contact relays or narrowly scoped contacts where truly needed. |
+| `deliveryAddress` | Irrelevant to generic ticket statuses | Omit; separate carrier workflows demand distinct reviews. |
+| `paymentToken` | Never needed for general support | Prohibit. |
+| `identityDocumentRef` | Outside routine support tickets | Prohibit; tight case-scoped exception if justified. |
+| `freeTextTicket` | Potentially needed, carries unpredictable inputs | Classify fields; enforce redaction, tight ACLs, retention. |
+| `internalFraudRiskScore` | Outside routine support scope | Do not export. |
+| `tenantRef`/`customerRef` | Lookup/isolation correlation | Pass opaque scoped refs; never treat as auth proof. |
 
-**Không nên đi từ “vendor có khả năng lưu dữ liệu nhạy cảm” đến “có thể gửi dữ liệu nhạy cảm”.** Nếu chưa có approved purpose/necessary field list, hoãn connection hoặc chỉ sử dụng synthetic/minimal data để thử nghiệm.
+**Never jump from `"the vendor can secure sensitive data"` to `"let's send sensitive data."`** Hold integrations or test solely with synthetics/minimal data until purposes and field necessity are formally approved.
 
-## 9. Audit khác audit vendor chung: scope theo data actions
+## 9. Action-scoped audits vs generic vendor audits
 
-Cùng một principal/recipient có thể được cấp quyền **READ_STATUS** nhưng không được **EXPORT_CONTACT_LIST, REPROCESS_ALL_TICKETS hoặc RUN_AI_SUMMARY_ON_RAW_DOCS**.
+A single service principal may be allowed **`READ_STATUS`** while banned from **`EXPORT_CONTACT_LIST`, `REPROCESS_ALL_TICKETS`, or `RUN_AI_SUMMARY_ON_RAW_DOCS`**.
 
-| Action | Rủi ro đặc biệt | Điều cần xác minh |
+| Action | Distinct risk | What to verify |
 | --- | --- | --- |
-| **INGEST** | Thu quá nhiều trường hoặc toàn bản ghi | Payload schema allowlist và source projection. |
-| **READ/SEARCH** | Vendor agents có thể đọc raw PII | Role, tenant/record scope, field masking. |
-| **EDIT/CORRECT** | Vendor giữ bản sai hoặc overwrites source | SoR/correction sync và event order. |
-| **EXPORT** | Bulk download ngoài mục đích | Approval/volume/recipient và logs. |
-| **SYNC** | Tự động copy toàn dataset theo lịch | Incremental projection, filters, scope changes. |
-| **SHARE/INVITE** | External collaboration/workspace access | Guest permissions và link expiry. |
-| **AI_PROCESS** | Prompt/chunk đến model/subprocessor | Opt-in/feature controls, labels và telemetry. |
-| **BACKUP/RESTORE** | Historical sensitive data tồn tại lại | Retention, restore isolation/current decisions. |
-| **DELETE/RETURN** | Copies không được quản lý | Per-copy state, holds, proof và vendor constraints. |
+| **INGEST** | Pulling excess fields or whole entities | Payload schema allowlists and source projections. |
+| **READ/SEARCH** | Vendor staff viewing raw PII | Roles, tenant/record bounds, field masking. |
+| **EDIT/CORRECT** | Vendor storing stale edits or overwriting source | SoR/correction propagation and event ordering. |
+| **EXPORT** | Bulk downloads outside approved purpose | Explicit approval, volume caps, recipients, logs. |
+| **SYNC** | Scheduled full-dataset cloning | Incremental projections, filters, scope-change gates. |
+| **SHARE/INVITE** | External guest/workspace collaboration | Guest ACLs and link expiries. |
+| **AI_PROCESS** | Prompts/chunks hitting models/subprocessors | Opt-in/feature gates, classification, telemetry limits. |
+| **BACKUP/RESTORE** | Sensitive historical records resurfacing | Retention schedules, restore isolation, current decision ledgers. |
+| **DELETE/RETURN** | Unmanaged lingering copies | Per-copy states, holds, proof, vendor limits. |
 
-### Một service account không có “quyền mục đích” mặc định
+### Service accounts carry zero implied "purpose rights"
 
-OAuth token có scope API đúng kỹ thuật vẫn có thể cho phép **đọc fields/records không cần** cho workflow đã duyệt. Audit phải kiểm **actual fields, row filters, recipient permissions và effective access**, không dừng ở scope name có chữ read.
+An OAuth token holding technically valid scopes can still query **out-of-scope fields or rows**. Audits inspect **actual serialized fields, row filters, recipient ACLs, and effective runtime permissions** rather than reading `"read"` in a scope string.
 
-## 10. Vòng đời kiểm toán: trước hợp đồng, triển khai, vận hành, thay đổi, thoát
+## 10. Audit lifecycle: pre-contract, onboarding, operations, change, and exit
 
-**Vendor audit không phải checklist làm một lần vào lúc mua dịch vụ.** Cần những điểm kiểm soát có thời điểm rõ:
+**Vendor audits are never one-time procurement checkboxes.** Embed explicit gates across the lifecycle:
 
-| Giai đoạn | Câu hỏi | Đầu ra mong đợi |
+| Phase | Key question | Expected output |
 | --- | --- | --- |
-| **Discovery/shortlist** | Vendor cần dữ liệu nào; có thể thay bằng công cụ ít dữ liệu hơn? | Inventory, necessity matrix, preliminary risk tier. |
-| **Due diligence** | Có controls, roles, subprocessors và evidence gì? | Evidence register, gaps, findings/conditions. |
-| **Contract approval** | Scope, onward sharing, retention, incident/exit terms có rõ? | Approved terms/attachments, owner decision. |
-| **Technical onboarding** | Configuration và payload có đúng approved scope? | Scoped credentials, synthetic tests, egress field checks. |
-| **Go-live gate** | Đã kiểm chứng critical controls/contract version chưa? | APPROVE/CONDITIONAL/RESTRICT/REJECT decision. |
-| **Operate/monitor** | Tăng fields, quyền, feature, recipient hay region? | Drift alerts, periodic evidence refresh, issue tracking. |
-| **Material change** | New AI feature, acquisition, subprocessor, incident, new category? | Event-triggered reassessment với changed scope. |
-| **Offboarding** | Thu hồi quyền, return data, xử lý copies và holds? | Exit checklist, disposal evidence, unresolved scope. |
+| **Discovery/shortlist** | Which data does it require; is a lower-exposure alternative viable? | Inventory, necessity matrix, initial risk tier. |
+| **Due diligence** | Which controls, roles, subprocessors, and evidence exist? | Evidence register, gaps, findings/conditions. |
+| **Contract approval** | Are scope, onward transfers, retention, incident, and exit clear? | Approved agreements/schedules, owner sign-off. |
+| **Technical onboarding** | Do live configs and payloads enforce approved scope? | Scoped credentials, synthetic tests, egress allowlists. |
+| **Go-live gate** | Are critical controls and contract versions verified? | `APPROVE` / `CONDITIONAL` / `RESTRICT` / `REJECT` decision. |
+| **Operate/monitor** | Have fields, privileges, features, recipients, or regions drifted? | Drift alerts, periodic evidence refreshes, finding tracking. |
+| **Material change** | New AI add-on, M&A, subprocessor, breach, or new category? | Event-driven reassessment on altered scope. |
+| **Offboarding** | Access revoked, data returned, copies/holds handled? | Exit checklist, disposal evidence, documented unresolved scope. |
 
-### Gắn việc chuyển trạng thái với điều kiện
+### Bind state transitions to explicit conditions
 
-Ví dụ, **APPROVED_FOR_SANDBOX** không cho phép production data tự chạy qua connector. **APPROVED_WITH_CONDITIONS** chỉ hợp lệ khi điều kiện được gắn với action cụ thể và được enforce; không phải một nhãn “xanh” chung. Một vendor có thể **được duyệt cho order-status events nhưng bị RESTRICT đối với contact exports**.
+For example, **`APPROVED_FOR_SANDBOX`** never allows live customer traffic across the connector. **`APPROVED_WITH_CONDITIONS`** holds only while conditions remain strictly attached and enforced on concrete actions — never a generic green badge. A vendor can be **approved for order-status webhooks while `RESTRICT`ed against contact CSV exports**.
 
-## 11. Risk tiering: phân nhóm theo exposure và năng lực kiểm soát
+## 11. Risk tiering by exposure and control capability
 
-Mức độ kiểm toán nên phụ thuộc **mức nhạy cảm của dữ liệu, khả năng truy cập, lượng dữ liệu, độc quyền/thiết yếu, onward transfers và mức thiếu chứng cứ**, không chỉ chi phí hợp đồng hoặc danh tiếng vendor.
+Audit rigor scales with **data sensitivity, access reach, record volume, criticality, onward transfers, and missing evidence** — not contract price or vendor fame.
 
-### Các chiều risk
+### Risk dimensions
 
-| Chiều | Câu hỏi |
+| Dimension | Questions |
 | --- | --- |
-| **Data sensitivity** | Có RESTRICTED identity, auth secrets, sensitive free text hay derived inference không? |
-| **Population/volume** | Bao nhiêu subjects/tenants/records; có thể bulk export không? |
-| **Privilege/action** | Vendor chỉ nhận event trạng thái, hay có read/write/admin/export rights? |
-| **Purpose/secondary use** | Phục vụ một flow hay có reuse cho analytics/model training? |
-| **Data exposure duration** | Dữ liệu ephemeral hay có backup, long retention và restores? |
-| **Recipient/subprocessors** | Có nhiều nhân viên, guest access, downstream vendors không? |
-| **Residency/transfer** | Region và access từ xa có phù hợp restriction không? |
-| **Isolation and reversibility** | Tenant boundaries, masking, pseudonymization, keys có hiệu lực? |
-| **Criticality/availability** | Sự cố vendor có chặn nghiệp vụ hoặc deletion/restore không? |
-| **Evidence confidence** | Evidence có kiểm chứng, đúng scope, mới và đủ coverage? |
+| **Data sensitivity** | Involves `RESTRICTED` IDs, auth secrets, sensitive free text, or derived inferences? |
+| **Population/volume** | How many subjects, tenants, or records; possible bulk exports? |
+| **Privilege/action** | Status-only webhook vs read/write/admin/export power? |
+| **Purpose/secondary use** | Single operational flow vs analytics or model training reuse? |
+| **Exposure lifetime** | Ephemeral transit vs backups, multi-year storage, and restores? |
+| **Recipients/subprocessors** | Large support teams, guest links, nested vendors? |
+| **Residency/transfers** | Do locations and remote access satisfy rules? |
+| **Isolation & reversibility** | Effective tenant fences, masking, pseudonymization, key separation? |
+| **Criticality/availability** | Would vendor failure halt operations, deletions, or restores? |
+| **Evidence confidence** | Is proof verifiable, correctly scoped, fresh, and thorough? |
 
-### Tầng đánh giá minh họa
+### Illustrative tiering model
 
-| Tier | Quan hệ điển hình | Audit effort |
+| Tier | Typical relationship | Audit effort |
 | --- | --- | --- |
-| **LOW** | Status webhook không có PII, recipient scoped và TTL ngắn | Baseline security/privacy + payload proof. |
-| **MODERATE** | SaaS nhận contact theo purpose hẹp | Questionnaire, config/field tests, retention/subprocessors evidence. |
-| **HIGH** | SaaS lưu free-text ticket, attachments và nhiều agents | Deep scope review, controls tests, subprocessors/backup/incident/exit evidence. |
-| **CRITICAL** | Vendor xử lý raw identity/secret hoặc bulk customer data, có critical access | Governance/independent review, deeper assurance, strict go-live and continuous controls. |
+| **LOW** | PII-free status webhook, narrow recipient, short TTL | Baseline security/privacy checks + payload validation. |
+| **MODERATE** | SaaS ingesting contacts for narrow approved purpose | Questionnaire, config/field tests, retention/subprocessor checks. |
+| **HIGH** | SaaS holding free-text tickets, attachments, multi-agent pools | Deep scope review, control testing, subprocessor/backup/incident/exit proof. |
+| **CRITICAL** | Vendors touching raw IDs/secrets, bulk customer stores, or privileged roles | Governance/independent review, deep assurance, strict go-live & continuous gates. |
 
-**Tên tier chỉ là ví dụ; không mặc định áp một công thức điểm hoặc một chu kỳ kiểm toán cho mọi ngành.** Một quan hệ LOW có **known leak** vẫn cần xử lý incident; HIGH không nhất thiết bị reject nếu controls/risks phù hợp và được duyệt.
+**Tier labels are examples only — never apply universal scores or fixed audit cycles across all industries.** Even a `LOW` integration with a **confirmed leak** demands incident response; a `HIGH` vendor isn't auto-rejected if justified controls and risks pass governance approval.
 
-### Risk exposure không được tính bằng “có chứng chỉ = trừ mọi điểm”
+### Never let certifications cancel out over-sharing risk
 
-Một báo cáo audit độc lập có thể nâng độ tin cậy về một số controls, nhưng nếu connector gửi **full identity records sai mục đích**, evidence vendor không làm biến mất over-sharing. **Risk treatment có thể cần giảm dữ liệu thay vì chỉ tăng controls.**
+Independent reports raise confidence over internal vendor controls, yet if your connector ships **full identity records unnecessarily**, vendor certs cannot undo over-sharing. **Mitigation often means shrinking emitted data rather than demanding more paperwork.**
 
-## 12. Mô hình inherent risk, control effectiveness và residual risk
+## 12. Inherent risk, control effectiveness, and residual risk
 
-**Inherent risk** là rủi ro của data flow khi chưa xét các controls giảm thiểu cụ thể. **Control effectiveness** đánh giá hiệu quả kiểm soát thực tế; **residual risk** là phần còn lại sau khi kiểm chứng chúng.
+**Inherent risk** reflects exposure before controls; **control effectiveness** weighs verified controls in practice; **residual risk** captures what remains afterward.
 
 ~~~text
 Data-flow inherent risk:
@@ -306,317 +306,317 @@ Decision:
   APPROVE | APPROVE_WITH_CONDITIONS | RESTRICT | REJECT | SUSPEND
 ~~~
 
-### Đừng đánh đồng điểm số với quyết định pháp lý
+### Never confuse risk scores with legal permission
 
-Một ma trận likelihood × impact có thể giúp xếp ưu tiên nhưng **không xác nhận việc chia sẻ là hợp lệ**. Nếu purpose không được phép hoặc không có căn cứ xử lý cần thiết, **không lấy điểm rủi ro thấp để tự mở data flow**. Tương tự, một critical control “bắt buộc” có thể là **go/no-go**, không cho bù bằng nhiều control phụ.
+Likelihood × impact matrices guide prioritization, yet **never establish lawful authority to share**. Whenever purpose or processing grounds fail, **never approve flows because a numeric risk score looks low**. Treat mandatory go/no-go controls as hard blockers uncompensable by peripheral features.
 
-### Ví dụ finding
+### Example audit finding
 
-Audit phát hiện vendor hỗ trợ IP allowlisting, TLS và encryption-at-rest; nhưng OAuth connector đang có **read-all-contacts** và vendor AI add-on dùng transcript ngoài approved purpose. Kết luận hợp lý có thể là **SUSPEND việc sync free text hoặc RESTRICT xuống ticket metadata**, trong khi khắc phục scopes và xác nhận feature/recipient. Không cần chấm “vendor hoàn toàn thất bại” cho mọi use case.
+An audit confirms IP allowlists, TLS, and encryption at rest, yet finds OAuth scopes holding **`read-all-contacts`** and an AI add-on reading transcripts beyond approved purposes. The sound decision is **`SUSPEND` free-text syncing or `RESTRICT` to ticket metadata** while fixing scopes and reviewing AI features — without having to condemn every legitimate use case wholesale.
 
-## 13. Evidence taxonomy: assertion, configuration, observation, independent report
+## 13. Evidence taxonomy: assertion, configuration, observation, and independent reports
 
-Không phải bằng chứng nào cũng chứng minh cùng điều. Cần ghi **claim, source, timeframe, scope, trust level, validity và limitations**.
+Different evidence types prove fundamentally different things. Record **claim, source, timeframe, scope, trust tier, validity, and limitations**.
 
-| Evidence type | Ví dụ | Chứng minh tốt điều gì | Hạn chế |
+| Evidence type | Example | What it proves well | Limitations |
 | --- | --- | --- | --- |
-| **Self-attestation** | Vendor questionnaire/letter | Tuyên bố chính thức, owner và cam kết | Có thể thiếu chi tiết hoặc chưa kiểm chứng. |
-| **Contractual commitment** | DPA, data schedule, SOW | Nghĩa vụ và quyền theo thỏa thuận | Không chứng minh triển khai runtime. |
-| **Independent assurance** | SOC report, ISO audit/certification | Controls trong scope/period được đánh giá | Có ngoại lệ, carve-outs, CUECs và scope limits. |
-| **Configuration evidence** | Screenshot/API settings export | Một cấu hình tại thời điểm chụp | Có thể đổi; không tự chứng minh runtime. |
-| **Technical test** | Synthetic tenant/field export test | Hiệu lực ở paths/roles đã thử | Không kiểm vendor backups/internal workflow. |
-| **Access/flow logs** | Connector events, delivery metadata | Hành động/thời điểm/recipient quan sát được | Thiếu log không đồng nghĩa chưa từng có access. |
-| **Data inventory/lineage** | Vendor architecture and copy map | Declared processing locations/flows | Có thể stale hoặc thiếu shadow copies. |
-| **Deletion evidence** | Job result, provider letter, storage lifecycle report | Một bước disposition theo scope | Không mặc định chứng minh mọi backup vật lý bị xóa. |
-| **Incident/postmortem** | Timeline, affected categories, remediation | Khả năng phản ứng và cải tiến | Có thể thiếu visibility hoặc chưa đóng findings. |
+| **Self-attestation** | Vendor questionnaire/letter | Official claims, owners, and commitments | May lack detail or independent testing. |
+| **Contractual commitment** | DPA, data schedule, SOW | Binding legal obligations and rights | Does not prove runtime execution. |
+| **Independent assurance** | SOC report, ISO audit/cert | Controls audited within scope/period | Carve-outs, exceptions, CUECs, and scope limits apply. |
+| **Configuration evidence** | Settings screenshot / API export | Configuration state at capture time | May drift; proves config, not runtime enforcement. |
+| **Technical tests** | Synthetic tenant/field export probes | Real behavior on tested paths/roles | Leaves vendor backups/internals unseen. |
+| **Access/flow logs** | Connector events, delivery metadata | Observed actions, timings, recipients | Missing logs never guarantee zero access. |
+| **Data inventory/lineage** | Vendor architecture & copy diagrams | Declared processing locations/flows | Can go stale or miss shadow copies. |
+| **Deletion evidence** | Job results, provider letters, lifecycle logs | Scoped disposition step executed | Rarely proves every physical backup block wiped. |
+| **Incident/postmortem** | Timelines, affected categories, fixes | Response maturity and remediation | May miss visibility or leave findings open. |
 
-### Evidence grading theo coverage
+### Evidence grading by coverage
 
-Có thể ghi **OBSERVED, INDEPENDENTLY_ASSESSED, VENDOR_ATTESTED, CONFIGURED_NOT_TESTED, NOT_VERIFIED, UNSUPPORTED** theo từng claim. Một claim được vendor attested không nên được trình bày như kỹ sư đã kiểm tra trực tiếp bên trong vendor.
+Tag claims individually as **`OBSERVED`, `INDEPENDENTLY_ASSESSED`, `VENDOR_ATTESTED`, `CONFIGURED_NOT_TESTED`, `NOT_VERIFIED`, or `UNSUPPORTED`**. Never report a vendor-attested claim as if your engineers directly inspected vendor servers.
 
-### Đúng scope quan trọng hơn file PDF dài
+### Exact scope beats thick PDFs
 
-Báo cáo bảo đảm của cloud provider cho vùng data center không tự bao gồm **application SaaS, khách hàng misconfiguration, AI feature, contractor access hoặc connector của doanh nghiệp**. Audit cần map từng claim tới **service, environment, control owner, period và data assets**.
+A cloud provider's data-center SOC report covers zero aspects of **third-party SaaS apps, customer misconfigurations, AI add-ons, contractor tools, or your buggy connector**. Map every claim directly to **service, environment, control owner, audit period, and covered datasets**.
 
-## 14. Cách đọc SOC/ISO và third-party assurance report
+## 14. Reading SOC/ISO and third-party assurance reports properly
 
-Những tài liệu như **SOC 2 reports, ISO 27001 certification/audit statements và penetration-test summaries** có thể hỗ trợ đánh giá, nhưng cần đọc **scope, trust-service/control criteria, observation period, exceptions, subservice organizations và customer responsibilities**.
+**SOC 2 reports, ISO 27001 certificates/SoAs, and pentest summaries** assist reviews only when inspected closely for **scope, criteria, observation windows, exceptions, subservice orgs, and customer responsibilities (CUECs)**.
 
-### Những câu hỏi kiểm chứng
+### Verification questions
 
-1. Tài liệu có bao gồm **đúng pháp nhân/vendor, sản phẩm, dịch vụ, region và feature** được dùng không?
-2. Kỳ đánh giá kết thúc khi nào? Có **bridge letter/changes** hoặc audit mới không?
-3. Có **qualified opinion, exceptions, deviations hoặc management responses** cần treatment không?
-4. Subservice organization nào được **carve out** hay included theo cách nào?
-5. Có **Complementary User Entity Controls** hoặc cấu hình khách hàng phải thực hiện?
-6. Evidence đề cập đến **privacy, retention, encryption, logical access** hay chỉ một nhóm controls?
-7. Có chứng minh **xóa từng customer record**, hạn payload hoặc tenant isolation với connector cụ thể không?
-8. Ai được phép đọc/tải báo cáo? Có NDA hoặc giới hạn phân phối làm audit evidence store cần phân quyền không?
+1. Does the report cover the **exact vendor entity, product, service, region, and features** we use?
+2. When did the period end? Are **bridge letters** or fresh audits current?
+3. Are there **qualified opinions, deviations, exceptions, or management responses** needing mitigation?
+4. Which **subservice organizations** are carved out vs inclusive?
+5. Which **Complementary User Entity Controls (CUECs)** fall on our engineering team?
+6. Do criteria cover **privacy, retention, encryption, and logical access**, or purely infrastructure availability?
+7. Does it verify **per-customer record deletion**, payload limits, or tenant isolation on our exact connector?
+8. Who may access the report? Do NDAs mandate locked-down evidence vaults?
 
-### Không khẳng định “có ISO = đáp ứng mọi quyền riêng tư”
+### Never claim "ISO certified = full privacy compliance"
 
-Chứng chỉ và báo cáo có thể phản ánh **hệ thống quản lý hoặc controls trong một scope xác định**; chúng **không tự xác nhận legal basis, minimization cho từng field, hay vendor chưa có access ngoài purpose**. Tương tự, một pentest summary không thay review DPA/retention/offboarding.
+Certifications cover **management systems or defined controls inside bounded scopes**; they **never establish legal bases, field-level minimization, or absence of out-of-purpose vendor access**. Likewise, pentest summaries never replace DPA, retention, or offboarding reviews.
 
 ### Evidence freshness
 
-Đặt **reviewDueAt hoặc reviewTrigger** theo tier và thay đổi thực tế. Một báo cáo còn trong kỳ hiệu lực hình thức nhưng vendor vừa bật subprocessor/AI feature mới vẫn cần **impact review**; không chờ kỳ audit tiếp theo.
+Tie **`reviewDueAt` or `reviewTrigger`** to risk tiers and material events. A technically unexpired report turns stale the moment a vendor launches a new subprocessor or AI feature — review immediately rather than waiting for next year's audit cycle.
 
-## 15. Contract, DPA, SOW và data processing schedule
+## 15. Contracts, DPAs, SOWs, and data processing schedules
 
-Thỏa thuận cần kết nối **business scope và data-flow reality**. **DPA** (nếu áp dụng cho quan hệ) hoặc điều khoản tương đương thường mô tả các nghĩa vụ xử lý; **SOW/service order** quy định features, services, data categories và mục đích cụ thể.
+Agreements must align **commercial scope with data-flow reality**. **DPAs** (where applicable) capture processing duties, while **SOWs/order forms** govern exact features, data categories, and business purposes.
 
-### Nội dung cần đối chiếu với triển khai
+### Alignment checks against live implementation
 
-| Mục | Audit question |
+| Topic | Audit question |
 | --- | --- |
-| **Purpose/instructions** | Dữ liệu được xử lý cho tác vụ nào? Có secondary use hoặc marketing/model improvement? |
-| **Data categories/subjects** | Contact, identifiers, tickets, payment, secrets, free text có được nêu đúng? |
-| **Processing operations** | Ingest, store, export, analytics, support access, AI, backups, deletion? |
-| **Technical/organizational measures** | IAM, encryption, segmentation, monitoring, personnel, vulnerability? |
-| **Subprocessors** | Danh sách, thay đổi, thông báo/approval mechanism theo thỏa thuận? |
-| **Location/transfer** | Region/remote support/access locations, dữ liệu lưu và replicated? |
-| **Retention/disposal** | End-of-purpose triggers, backup cycle, holds và return/delete options? |
-| **Assistance** | Xử lý access/correction/deletion requests, investigations, breach response? |
-| **Incident reporting** | Kênh, timing, categories, cooperation và evidence? |
-| **Audit rights** | Loại evidence, self-assessment, independent report hoặc permitted tests? |
-| **Exit/data portability** | Export format, schema, migration assistance và xóa residual copies? |
+| **Purpose/instructions** | Which tasks are authorized? Any secondary analytics/marketing/training rights? |
+| **Categories/subjects** | Do contacts, IDs, tickets, payments, secrets, and free text match actual flows? |
+| **Processing operations** | Ingest, store, export, analytics, support access, AI, backups, deletions? |
+| **Technical/org measures** | IAM, encryption, segmentation, monitoring, vetting, vulnerability patching? |
+| **Subprocessors** | Lists, change tracking, notice/objection/approval mechanisms? |
+| **Locations/transfers** | Hosting, backup, remote support, and cross-border conditions? |
+| **Retention/disposal** | End-of-purpose triggers, backup cycles, holds, return/delete options? |
+| **Assistance** | Subject access/correction/erasure requests, audits, breach support? |
+| **Incident reporting** | Channels, timelines, affected scopes, cooperation, evidence? |
+| **Audit rights** | Evidence types, self-assessments, independent reports, authorized tests? |
+| **Exit/portability** | Export formats, schemas, transition aid, residual copy erasure? |
 
-### Không bịa thời hạn pháp lý
+### Never invent universal legal deadlines
 
-Thông báo sự cố trong **bao lâu**, giữ dữ liệu **bao nhiêu ngày**, hay có bắt buộc một hình thức DPA/consent cụ thể hay không phụ thuộc **jurisdiction, role, contract, regulator và record class**. Không đặt số giờ/ngày phổ quát trong policy trừ khi có nguồn ràng buộc được xác định và phê duyệt.
+Exact breach-notice hours, retention ceilings, or formal DPA/consent rules depend on **jurisdiction, role, contracts, regulators, and record classes**. Never hardcode arbitrary global day/hour thresholds without authoritative sign-off.
 
-### “De-identified” trong hợp đồng cần định nghĩa
+### Contracts claiming "de-identified data" require strict definitions
 
-Vendor có thể nói được sử dụng “de-identified data” cho product analytics. Audit cần hỏi **phương pháp, khả năng join, điều kiện re-identification, retention, use rights, output review và dữ liệu dẫn xuất**. Không mặc định một trường đã hash hay mask là anonymous.
+Vendors frequently seek rights over `"de-identified data"` for product analytics. Audits must demand **exact transformation methods, join risks, non-re-identification commitments, retention, usage limits, output reviews, and derivative controls** — never treat hashed or masked fields as automatically anonymous.
 
-## 16. Subprocessors và onward transfer
+## 16. Subprocessors and onward transfers
 
-Data có thể đi qua **subprocessor, platform dependency, remote support contractor, observability vendor, data hosting và AI model provider**. Cần **mapping cụ thể cho service/feature đã bật**.
+Data flows through **subprocessors, cloud dependencies, remote support contractors, observability vendors, hosting layers, and AI providers**. Build **specific mappings for active enabled services/features**.
 
-### Subprocessor register nên có
+### Subprocessor register fields
 
-- **PartyRef/pháp nhân, processing role và service/feature**.
-- **Data category và dataset paths thực tế**, tránh chỉ ghi “customer data” chung.
-- **Purpose, operations và recipients**, kể cả onward transfers tiếp theo khi relevant.
-- **Primary region, backups, remote human access** và được phép theo restriction nào.
-- **Vendor change notification/approval process** theo hợp đồng.
-- **Bằng chứng controls và evidence validity** của bên tiếp theo.
-- **Retention/return/deletion capability** và owner xử lý inquiries.
-- **Ngày/phạm vi change review**, affected tenants và xử lý opt-out/stop sync khi áp dụng.
+- **PartyRef / legal entity, processing role, and service/feature**.
+- **Exact data categories and dataset paths**, avoiding vague `"customer data"` labels.
+- **Purposes, operations, and recipients**, including downstream onward hops where relevant.
+- **Primary regions, backup sites, remote human access locations**, and restrictions.
+- **Change notification/approval rules** per contract.
+- **Control evidence and assurance validity** for the downstream party.
+- **Retention/return/deletion capabilities** and inquiry owners.
+- **Review dates/scopes**, impacted tenants, and opt-out/stop-sync workflows.
 
-### Một new feature tạo recipient mới
+### New features spawn new recipients
 
-Ví dụ SaaS ticketing bật tính năng generative summary. Dữ liệu **ticket body, attachments và context** có thể được gửi tới model provider khác với nơi lưu CRM. Dù vendor chính không đổi, **data flow/recipient/retention/training and logging controls** phải review lại. Không cho “vendor approved” tự mở tất cả AI features.
+Turning on generative ticket summaries inside an approved helpdesk routes **ticket text, attachments, and context** to external AI model providers distinct from core CRM hosts. Even with the same primary vendor, **data flows, recipients, retention, training, and logging** require fresh review — `"approved vendor"` never auto-approves AI add-ons.
 
-### Remote support cũng là access
+### Remote support constitutes access too
 
-Subprocessor không chỉ là nơi có máy chủ. Nhân sự hỗ trợ của vendor có thể **remote read/export** dữ liệu từ region khác; audit cần xem access paths, JIT, approval, audit logs và session controls trong khả năng hợp đồng/provider.
+Subprocessing extends beyond server locations. Overseas vendor staff may **remotely view or export** records; audit access paths, JIT controls, approvals, logs, and session boundaries wherever contracts permit.
 
-## 17. Cross-border, residency và remote access
+## 17. Cross-border flows, residency, and remote access
 
-**Data residency** thường nói nơi lưu một bản dữ liệu; **cross-border processing** có thể bao gồm transmission, remote human access, backup, analytics, model calls và support diagnostics. Hai khái niệm liên quan nhưng không tương đương.
+**Data residency** describes storage placement; **cross-border processing** covers transmission, remote human views, backups, analytics, AI inference, and support diagnostics. Related, yet fundamentally distinct.
 
-| Đường dữ liệu | Cần xác định | Rủi ro |
+| Data path | What to verify | Risk |
 | --- | --- | --- |
-| **Primary storage** | Data center/region thực tế | Không đúng approved region. |
-| **Replica/backup** | Copy locations, disaster recovery site | Bản sao ở vùng khác. |
-| **Telemetry** | Traces/errors/SDK logs đi đâu | PII vào observability ngoài region. |
-| **AI inference** | Model endpoint, subprocessor storage/logging | Prompt/attachment ra ngoài scope. |
-| **Support personnel** | Remote access from location nào | Access location khác storage location. |
-| **Export/download** | Vendor user/client retrieves files | Controlled region bị bypass qua tải file. |
-| **CDN/edge** | Cached personalized content ở đâu | Tràn dữ liệu qua edge cache. |
+| **Primary storage** | Exact physical data center / cloud region | Violates approved region rules. |
+| **Replicas/backups** | Secondary copy sites and DR regions | Unapproved regional copies. |
+| **Telemetry** | Where traces, errors, and SDK logs land | Raw PII escapes to foreign observability. |
+| **AI inference** | Model endpoint, provider storage/logging | Prompts/attachments leave approved scope. |
+| **Support personnel** | Geographic location of remote staff | Access location diverges from storage region. |
+| **Exports/downloads** | Where vendor/client users download files | File downloads bypass region locks. |
+| **CDN/edge** | Where personalized responses cache | Sensitive edges leak across regions. |
 
-**Không suy region compliant chỉ vì control panel hiển thị “EU/Asia hosting”.** Kiểm tra data categories, operations, backups/remote access và applicable contractual/legal restrictions với owner có thẩm quyền. Bài không xác định một quy tắc chuyển dữ liệu xuyên biên giới áp dụng cho mọi quốc gia.
+**Never declare residency compliant simply because a dashboard displays `"EU/Asia hosting."`** Verify categories, operations, backups, remote access, and legal/contract restrictions with authorized owners — no single global cross-border rule applies everywhere.
 
-## 18. IAM, OAuth scopes, SSO và vendor human access
+## 18. IAM, OAuth scopes, SSO, and vendor human access
 
-Vendor audit cần nhìn **effective rights**, không chỉ màn hình mô tả role. Các quyền nhạy cảm thường gồm **read-all, bulk export, impersonate, user management, create share link, grant subprocessor access, configure integration, delete/restore**.
+Vendor audits evaluate **effective privileges**, not marketing descriptions of UI roles. High-risk rights include **`read-all`, bulk exports, user impersonation, user admin, share-link creation, subprocessor grants, integration setup, and delete/restore**.
 
-### Những kiểm soát cần xem
+### Controls to audit
 
 | Control | Audit question |
 | --- | --- |
-| **SSO/MFA** | Accounts/vendor staff được xác thực thế nào; break-glass và service accounts? |
-| **Least privilege** | Connector scopes và RBAC theo field/record/action hay toàn workspace? |
-| **Tenant isolation** | User/vendor staff không truy cập tenant khác trong test có scope? |
-| **Provisioning/deprovisioning** | Người nghỉ/chuyển nhóm bị revoke đúng thời điểm? |
-| **JIT elevation** | Truy cập dữ liệu cao có approval, TTL và audit? |
-| **OAuth token handling** | Tokens nằm ở đâu, rotate/revoke ra sao, logs có capture không? |
-| **API credentials** | Dedicated accounts, owner, no shared key, scope và rotation? |
-| **Guest/external collaborators** | Invitations, link sharing, export/download rights? |
-| **Support access** | Vendor engineer truy cập data khách khi incident có kiểm soát? |
-| **Audit trails** | Principal/action/resource/time/decision đủ, không log raw fields? |
+| **SSO/MFA** | How do staff/vendor accounts authenticate? Are break-glass and service accounts covered? |
+| **Least privilege** | Are connector scopes and RBAC bound to fields/records/actions rather than full workspaces? |
+| **Tenant isolation** | Do scoped tests confirm one tenant/staff member cannot read another tenant? |
+| **Provisioning/deprovisioning** | Are leavers and role-changers revoked promptly? |
+| **JIT elevation** | Do privileged reads carry approvals, TTLs, and full audit trails? |
+| **OAuth token security** | Where live tokens reside, how are they rotated/revoked, and kept out of logs? |
+| **API credentials** | Dedicated service accounts, clear owners, no shared keys, tight scopes/rotation? |
+| **Guest/external sharing** | External invites, public links, and export/download guards? |
+| **Support access** | Are vendor engineers strictly governed when inspecting customer workspaces on tickets? |
+| **Audit trails** | Do events log actor, action, resource, timestamp, and decision without raw PII? |
 
-### Mẫu kiểm tra kết hợp
+### Joint isolation verification example
 
-Chọn **synthetic tenant A/B** và một role vendor đã được phép kiểm thử. Xác minh role A chỉ đọc đúng ticket A; không gọi được export danh sách contact; không xem attachment nhạy cảm; revoke tài khoản/token thì API tiếp tục từ chối. **Không dùng dữ liệu tenant thật để chứng minh phân tách** nếu synthetic case có thể làm được.
+Using **synthetic Tenants A/B** and an authorized test role, verify Role A reads solely Ticket A, fails bulk contact exports, cannot open out-of-scope sensitive attachments, and loses all API access post-revocation. **Never touch live tenant data to test isolation** whenever synthetics work.
 
-### Quyền từ khách hàng có thể gây bypass
+### Customer-side misconfigurations bypass vendor controls
 
-Một vendor SaaS có thể hỗ trợ RBAC, nhưng nếu tenant admin cấp toàn quyền cho một app integration thì data-flow vẫn nguy hiểm. Audit bao gồm **complementary customer controls**: cấu hình mà chính tổ chức phải thực hiện và giám sát, không đổ mọi trách nhiệm cho vendor.
+Even if a vendor ships granular RBAC, a customer admin handing out wildcard scopes re-exposes everything. Audit **complementary customer controls** owned internally rather than blaming vendors for customer configuration drift.
 
-## 19. Encryption, keys và giới hạn của “data encrypted”
+## 19. Encryption, keys, and limits of "data encrypted"
 
-Mã hóa dữ liệu at rest/in transit hỗ trợ giảm một số rủi ro, nhưng không tự chứng minh **chỉ đúng người nhận và mục đích được phép mới đọc được nội dung**. Audit phải hỏi **ở đâu plaintext có thể xuất hiện, ai có quyền decrypt, khóa nào được dùng, bản sao/log có được bảo vệ tương ứng và có thể hủy một dataset/subject ra sao**.
+Transit and storage encryption reduce specific threats yet never guarantee **that only authorized recipients and purposes read plaintext**. Audits ask **where plaintext exists, who holds decrypt rights, which keys protect it, whether copies/logs share equivalent safeguards, and how deletion works**.
 
-### Phân biệt các mô hình
+### Distinguishing cryptographic models
 
-| Mô hình | Chứng cứ cần | Giới hạn |
+| Model | Required evidence | Limitation |
 | --- | --- | --- |
-| **TLS transport** | Endpoint/protocol/config và transport test được duyệt | Vendor nhận plaintext sau khi giải mã. |
-| **Storage/volume encryption** | Service coverage, keys/access, backup encryption | Application role đọc plaintext hợp lệ. |
-| **Database TDE** | Storage layer/control và scope, restore keys | Query/log/export có thể plaintext. |
-| **Field-level encryption** | Columns/paths, encryption before send/after read, key custody | Authorized decrypt roles vẫn thấy dữ liệu. |
-| **Envelope encryption/KMS** | DEK/KEK, key ownership, rotation, grant scope | Key dùng chung có blast radius/erasure dependencies. |
-| **Client-side encryption** | Decrypt ở đâu, metadata/keys và feature limitations | Vendor vẫn có thể thấy metadata hoặc nhận plaintext sau client action. |
-| **Pseudonymization/tokenization** | Mapping/key vault, reversibility, recipient access | Linkability và lifecycle của mapping vẫn cần bảo vệ. |
+| **TLS transport** | Approved endpoints, protocols, configs, transport tests | Vendor sees plaintext immediately post-TLS termination. |
+| **Storage/volume encryption** | Service coverage, key access, backup encryption | Application roles read plaintext normally. |
+| **Database TDE** | Storage-layer controls, scope, restore keys | Queries, logs, and exports emit plaintext. |
+| **Field-level encryption** | Specific columns/paths, pre-send encryption, key custody | Authorized decryptors read plaintext. |
+| **Envelope encryption / KMS** | DEK/KEK design, key ownership, rotation, grant scopes | Shared keys create blast-radius and erasure dependencies. |
+| **Client-side encryption** | Decryption boundary, metadata/keys, feature trade-offs | Vendors may still view metadata or client-decrypted outputs. |
+| **Pseudonymization/tokenization** | Mapping/key vaults, reversibility, recipient access | Linkability and mapping lifecycles still need protection. |
 
-### Vendor nói “BYOK/CMEK” cần hỏi thêm
+### Probing "BYOK/CMEK" claims
 
-Customer-managed key có thể hỗ trợ quản lý quyền, nhưng không mặc nhiên có **end-to-end secrecy hoặc deletion-by-revocation**. Audit phải xem **plaintext ingest, index/search, backups, alternate keys, service grants, restore/cold copies và support tools**. Hủy key chung để xóa một subject có thể làm mất dữ liệu của nhiều subject khác.
+Customer-managed keys bolster grant governance without guaranteeing **end-to-end confidentiality or erasure-via-revocation**. Audit **plaintext ingestion, search indexes, backups, fallback keys, service grants, restores/cold storage, and support tools**. Destroying a shared key to erase one person destroys valid records of others.
 
-### Scope của field không đổi vì ciphertext
+### Encryption never lowers underlying field sensitivity
 
-contactEmail được mã hóa vẫn có source category CONTACT. Nếu vendor API trả lại email theo quyền, classification của trường khi readable không tự hạ. Nếu cần gửi hashed email để match, phải đánh giá **tính dò đoán/liên kết và secondary use**, không tuyên bố anonymous.
+Encrypted `contactEmail` retains source category `CONTACT`. Whenever vendor APIs decrypt it back into readable form, sensitivity never drops. If sending hashed emails for matching, assess **dictionary/linkage exposure and secondary reuse** — never call hashes anonymous.
 
-## 20. Minimize first: masking, tokenization và scoped projections
+## 20. Minimize first: masking, tokenization, and scoped projections
 
-Biện pháp hiệu quả nhất nhiều khi là **không gửi field**. Nếu support SaaS chỉ cần order status, không cần truyền contactPhone rồi masking ở giao diện. Chọn **narrow projection trước egress**, còn masking/tokenization dành cho workflow cần một dạng dữ liệu thay thế.
+Often the strongest safeguard is **omitting the field**. If Support SaaS needs order status, omit `contactPhone` upfront instead of passing it and masking in the UI. Apply **narrow source projections before egress**, reserving masking/tokenization where substitutes are genuinely required.
 
-| Phương án | Khi phù hợp | Cần kiểm |
+| Option | When appropriate | What to verify |
 | --- | --- | --- |
-| **Field omission** | Vendor không cần trường | Server-side allowlist, không vào logs/headers/exports. |
-| **Row/tenant scoping** | Vendor chỉ xử lý assignment/tenant | Trusted identity, authorization/filters, không tin client-supplied scope. |
-| **Precision reduction** | BI/vendor chỉ cần region/time bucket | Inference from small groups và repeated queries. |
-| **Static masking** | QA/analytics copy không cần raw values | Free text/JSON/attachments/history còn PII? |
-| **Dynamic masking** | Vendor user chỉ cần một phần tín hiệu | Raw table/export/admin path có bypass không? |
-| **Tokenization/contact relay** | Vendor cần gửi thông báo hoặc correlate trong scope | Mapping/key vault, TTL và không thể link xuyên purpose ngoài quyền. |
-| **Aggregation** | Dashboard/trend data | Unique cohorts, differencing và auxiliary data. |
-| **Synthetic substitution** | Proof of concept, test, demo, audit validation | Không dùng data thật hoặc secrets còn hiệu lực. |
+| **Field omission** | Vendor does not need the field | Server allowlists; absent from logs, headers, exports. |
+| **Row/tenant scoping** | Vendor handles assigned records/tenants only | Trusted identities, authz filters; reject client-asserted scopes. |
+| **Precision reduction** | BI needs coarse region or time buckets only | Small-cohort inference and differencing queries. |
+| **Static masking** | QA/analytics copies need no raw values | Residual PII inside free text, JSON, attachments, histories? |
+| **Dynamic masking** | Vendor roles need partial signals only | Can raw tables, exports, or admin paths bypass masks? |
+| **Tokenization / contact relay** | Vendor triggers notices or correlates within scope | Vault security, TTLs, blocking cross-purpose re-linking. |
+| **Aggregation** | Dashboards and trends | Unique cells, differencing, auxiliary linkability. |
+| **Synthetic substitution** | PoCs, QA, demos, audit probes | Zero real customer records or live credentials. |
 
-### Test egress bằng output thực
+### Verify egress using actual output inspection
 
-Tạo **synthetic account và data canaries không có hiệu lực** ở các trường cấm; gọi connector đúng flow rồi kiểm tra **serialized payload tại network gateway, vendor receipt và storage nếu được phép**. Chỉ kiểm code DTO chưa chứng minh SaaS SDK không thêm metadata hoặc client fallback dùng raw entity.
+Inject **inert synthetic canary values** into prohibited fields, execute approved connector flows, and inspect **serialized gateway payloads, vendor receipts, and permitted storage views**. Checking DTO code alone misses SaaS SDK metadata auto-capture or raw-entity fallbacks.
 
-### Trước mỗi thay đổi
+### Before every change
 
-Thêm field mới vào source model hoặc bật webhook export có thể gây **schema drift**. Audit nên yêu cầu review **new field/JSON path, source classification, recipient necessity, API permission, contract version và tests**, không để SELECT * hoặc full-entity JSON tự phát cho vendor.
+Adding fields to origin tables or enabling new webhooks triggers **schema drift**. Require audits over **new JSON paths, classifications, recipient necessity, API permissions, contract versions, and tests** — banning `SELECT *` or blind full-entity dumps.
 
-## 21. Vendor application security và isolation controls
+## 21. Vendor application security and isolation controls
 
-Một data flow được tối thiểu vẫn cần chống **unauthorized reads, broken tenant isolation, excessive export, vulnerable integration, weak session handling và malware/ransomware**.
+Even minimized data flows still require defense against **unauthorized reads, broken tenant boundaries, over-exports, integration flaws, weak sessions, and malware/ransomware**.
 
-### Các control groups
+### Core control groups
 
-| Nhóm | Evidence cần xem |
+| Group | Evidence to review |
 | --- | --- |
-| **Secure development** | Review/test quy trình phát hành, dependency policies và flaw remediation trong scope. |
-| **Vulnerability management** | Triage, ownership, remediation/exception evidence phù hợp risk; không suy chỉ từ “scan enabled”. |
-| **Application authorization** | Object-level, field-level, tenant-level và action-level checks. |
-| **Session/token security** | MFA/SSO, rotation, revocation, short-lived grants và logging controls. |
-| **Configuration hardening** | External sharing, public links, default AI analytics, export settings. |
-| **Network exposure** | API gateway, allowed origins/egress, service endpoints và private connectivity khi có. |
-| **Segmentation** | Data planes/tenants/production-test separation, privileged admin boundary. |
-| **Change management** | Evidence configuration/feature changes được review và rollback. |
-| **Penetration testing** | Report scope/timing, critical findings, corrective evidence; permissioned tests only. |
-| **Data-plane audit** | Read/export/delete/privilege change events, integrity, access và retention. |
+| **Secure development** | SDLC reviews/tests, dependency governance, flaw remediation within scope. |
+| **Vulnerability management** | Triage SLAs, ownership, risk-aligned remediation/exceptions — not just `"scans enabled"`. |
+| **Application authorization** | Object, field, tenant, and action-level checks. |
+| **Session/token security** | MFA/SSO, rotation, revocation, short TTLs, log sanitization. |
+| **Configuration hardening** | External sharing, public links, default AI analytics, export toggles. |
+| **Network exposure** | API gateways, origin/egress allowlists, private connectivity where available. |
+| **Segmentation** | Data plane, tenant, prod/non-prod isolation, privileged admin boundaries. |
+| **Change management** | Reviewed approvals and rollbacks for feature and config shifts. |
+| **Penetration testing** | Scoped reports, audit dates, critical findings, retests (authorized tests only). |
+| **Data-plane auditing** | Read/export/delete/privilege events with integrity, access ACLs, and retention. |
 
-### Không đánh đồng “vulnerability score=0” với an toàn
+### Never equate "zero known vulnerabilities" with full safety
 
-Vendor có thể có pentest report sạch trên web UI nhưng không bao gồm **API export, legacy tenant migration, media processing hoặc connector-specific OAuth flow**. Nêu scope gap và dùng test được phép để đánh giá đường data thực.
+A vendor holding a clean web-UI pentest may still leave **API exports, legacy migrations, media processors, or connector OAuth flows** out of scope. Document scope gaps and run authorized checks along actual integration paths.
 
-## 22. Vendor logging, telemetry, support diagnostics và hidden sinks
+## 22. Vendor logging, telemetry, support diagnostics, and hidden sinks
 
-Logs của vendor có thể lưu **request/response body, query values, tokens, screenshots, traces, ticket content, model prompts hoặc object versions**. Chúng có thể lưu ở hệ thống khác và có retention khác dữ liệu chính.
+Vendor telemetry stores **request/response bodies, query params, bearer tokens, screenshots, traces, ticket notes, AI prompts, and object versions** — often inside separate infrastructures with independent retention.
 
-| Source | Câu hỏi audit |
+| Source | Audit questions |
 | --- | --- |
-| **API gateway access logs** | Có URL params/email/token? Header/body logging có bật? |
-| **Application error logs** | Exception có echo raw payload hoặc ORM bind values không? |
-| **APM/tracing** | Span attributes có customerRef/phone/SQL? Data gửi provider nào? |
-| **Support diagnostics** | Agent có thể tải raw customer workspace hay screenshot không? |
-| **Search index** | Support notes/attachments có được replicate và retention ra sao? |
-| **AI telemetry** | Prompt/tool response/model output có được lưu/chia sẻ/training? |
-| **Retry/DLQ** | Original events/historical payloads được giữ ở đâu? |
-| **Audit event store** | Ghi action metadata hay full before/after document? |
-| **Client/SDK telemetry** | Browser/mobile SDK có gửi thêm device IDs/URLs không? |
+| **API gateway access logs** | Capture URL params, emails, or tokens? Full header/body logging enabled? |
+| **Application error logs** | Do exceptions dump raw payloads or ORM bind variables? |
+| **APM / tracing** | Do span attributes record `customerRef`, phones, or SQL? Which third party hosts them? |
+| **Support diagnostics** | Can agents dump live workspaces or raw screenshots? |
+| **Search indexes** | How do support notes/attachments index and expire? |
+| **AI telemetry** | Are prompts, tool outputs, and responses logged, shared, or trained on? |
+| **Retries / DLQs** | Where do failed payloads and historical retries sit? |
+| **Audit event stores** | Record action metadata only or full before/after snapshots? |
+| **Client/SDK telemetry** | Do web/mobile SDKs auto-emit device IDs or URLs? |
 
-### Bằng chứng kỹ thuật nên dùng synthetic canary
+### Use synthetic canaries for technical verification
 
-Chèn **giá trị giả có marker không dùng được làm token thực** vào test flow có scope, rồi hỏi vendor hoặc kiểm qua log access được duyệt xem marker xuất hiện ở sinks nào. Đảm bảo test không gửi email/SMS/payment đến người thật. Nếu vendor không cấp raw log visibility, ghi **vendor attestation + limitations**; không tự chạy truy cập trái phép.
+Push **inert synthetic marker strings** safely through scoped test flows, then inspect permitted logs or query the vendor on which sinks captured the markers — ensuring zero real emails, SMS, or payments fire. Where vendor raw logs stay hidden, document **`vendor attestation + limitations`** without unauthorized probing.
 
-### Audit log không miễn data minimization
+### Audit logs are not exempt from minimization
 
-Những bản audit hợp lệ cần integrity và truy vết nhưng vẫn phải **tối thiểu nội dung, cấp quyền hẹp, giữ theo record class và hạn raw PII**. Không mặc định mọi sự kiện phải chứa full payload hoặc thời hạn vô hạn chỉ vì gọi là “security log”.
+Legitimate audits require integrity and traceability while staying **minimal in content, tightly permissioned, retention-bound per record class, and free of needless raw PII**. Never dump full payloads forever under `"security logging."`
 
-## 23. Storage copies: primary, search, cache, export, snapshot, backup
+## 23. Storage copies: primary, search, caches, exports, snapshots, and backups
 
-Một thao tác xóa hoặc sửa ở vendor SaaS có thể cập nhật primary store nhưng **search index, event archive, cold backup, user export hoặc SaaS subprocessors** tiếp tục giữ dữ liệu. Vendor audit cần bản đồ từng lớp.
+Updates or deletes inside a SaaS primary database leave **search indexes, event archives, cold backups, user CSV exports, and subprocessor stores** untouched unless coordinated. Audits require mapping every layer.
 
-### Câu hỏi theo asset
+### Per-asset inspection questions
 
-| Asset | Phân loại/copy question |
+| Asset | Copy & classification questions |
 | --- | --- |
-| **Primary DB** | Record/field nào, tenant isolation, encryption và access policy? |
-| **Object/attachment storage** | Raw document, thumbnails, OCR text, metadata, object versions? |
-| **Search/vector index** | Derived text/embeddings, ACL, erasure/reindex mechanism? |
-| **Cache/CDN** | Personalized response, private/shared cache keys, invalidation? |
-| **CSV/report exports** | Người dùng tải được data gì; stored file TTL và recipient? |
-| **Snapshots/replicas** | Region, restore rights, backup retention, key scope và current labels? |
-| **WAL/PITR/log segments** | Historical rows/corrections/deletions còn bao lâu theo policy? |
-| **Message queues/DLQ** | Replay windows, payload versions, tenant-specific retention? |
-| **Third-party integrations** | Downstream storage, logs, data processing và exit behavior? |
+| **Primary DB** | Stored records/fields, tenant isolation, encryption, ACLs? |
+| **Object/attachment stores** | Raw files, thumbnails, OCR text, metadata, object versions? |
+| **Search/vector indexes** | Derived text/embeddings, ACLs, erasure/reindexing behavior? |
+| **Caches / CDNs** | Personalized payloads, private/shared keys, cache invalidation? |
+| **CSV/report exports** | Exportable fields, staged file TTLs, downstream recipients? |
+| **Snapshots/replicas** | Regions, restore ACLs, backup TTLs, key scope, current labels? |
+| **WAL/PITR/log segments** | How long deleted/corrected histories remain recoverable? |
+| **Message queues / DLQs** | Replay windows, stored versions, tenant-scoped retention? |
+| **Third-party integrations** | Downstream storage, logs, processing, and exit handling? |
 
-### Một bảng copies chưa có chính sách riêng = finding
+### Unmapped copy tiers are audit findings
 
-Không chỉ xem vendor retention configuration của primary table. Nếu AI summary index hoặc attachment preview không nằm trong lifecycle map, ghi **COPY_INVENTORY_INCOMPLETE**. Nếu vendor không cung cấp physical deletion proof của backups, ghi rõ **backup expire/restore-suppression behavior và hạn chế bằng chứng**.
+Do not audit retention solely on the primary table. If AI summaries or attachment previews lack lifecycle mapping, log **`COPY_INVENTORY_INCOMPLETE`**. Where vendors lack physical backup erasure proof, document **backup expiry windows, restore-suppression gates, and evidence limits**.
 
-## 24. Retention: purpose, record class, trigger và legal hold
+## 24. Retention: purposes, record classes, triggers, and legal holds
 
-Không tồn tại một thời hạn retention duy nhất tự đúng cho mọi data category. **Classification cho biết mức bảo vệ**, còn **retention policy** dựa vào **record class, approved purpose, trigger, nghĩa vụ và valid hold**.
+No single universal retention window fits every category. **Classification dictates protection tier**, while **retention policies** bind **record classes, approved purposes, triggers, legal duties, and valid holds**.
 
-### Audit cần kiểm những gì?
+### What audits must check
 
-1. **Purpose/record class**: ticket, transaction, delivery evidence, billing record, security event khác nhau.
-2. **Start/stop triggers**: account closure, ticket resolved, contract terminated, case closed, subject request.
-3. **Retention policy version**: cấu hình có áp đúng dataset/tenant/region không?
-4. **Tiered storage**: hot primary, archive, backups, diagnostics, vendor subprocessors.
-5. **Valid holds**: scope records/case, authority, reason, expiry/review; không giữ mọi dữ liệu vô hạn.
-6. **Deletion mechanism**: logical delete, purge, snapshot rotation, key erasure nếu phù hợp.
-7. **Restore behavior**: data cũ được phục hồi có bị phục vụ lại không?
-8. **Evidence**: job outcome, sample verification, provider attestation và outstanding copies.
+1. **Purpose / record class:** tickets, transactions, delivery proof, billing logs, and security events follow distinct schedules.
+2. **Start/stop triggers:** account close, ticket resolved, contract end, case closure, subject erasure request.
+3. **Policy version alignment:** matching configured rules to exact datasets, tenants, and regions.
+4. **Tiered storage:** hot primaries, archives, backups, diagnostics, and subprocessors.
+5. **Valid holds:** record/case scope, authority, rationale, review/expiry — blocking indefinite tenant-wide holds.
+6. **Deletion mechanics:** logical delete, hard purge, snapshot aging, or key destruction where valid.
+7. **Restore handling:** preventing erased records from re-serving post-restore.
+8. **Evidence:** job outcomes, readback samples, attestations, and outstanding copy backlogs.
 
-### “Giữ 30 ngày” không có nghĩa các bản sao đều như nhau
+### "Retain 30 days" rarely covers all layers equally
 
-Nếu primary ticket được xóa theo policy trong khi **backup cycle dài hơn và log retention khác**, vendor phải nêu **scope của từng retention layer** và liệu data có thể được phục vụ từ restore hay không. Không tự chấp nhận câu “xóa trong 30 ngày” nếu không biết thuật ngữ được áp cho những copies nào; cũng không giả định quy định chung bắt buộc 30 ngày.
+When active tickets purge while **backups outlive them and logs differ**, vendors must document **layer-by-layer retention scopes** and restore behavior. Never accept `"deleted in 30 days"` without checking which layers it governs — nor invent static statutory timelines.
 
-## 25. Deletion, correction, access requests và subject lifecycle
+## 25. Deletion, correction, access requests, and subject lifecycles
 
-Một doanh nghiệp có thể nhận yêu cầu hợp lệ về **access, correction, erasure/restriction hoặc export** đối với dữ liệu đã gửi vendor. Audit cần xác định khả năng hỗ trợ của vendor theo **record class và dữ liệu thực** thay vì chỉ xem có nút Delete.
+Organizations must handle valid **access, correction, deletion/restriction, or portability** requests extending into vendor stores. Audits evaluate live vendor capabilities per **record class and stored payload** instead of trusting a UI Delete button.
 
 | Operation | Expected capability | Failure mode |
 | --- | --- | --- |
-| **Find records** | Lookup subject qua trusted source/mapping trong scope | Vendor không có keys hoặc phải export toàn dataset mới tra được. |
-| **Correct** | Sửa primary và derived views, không tạo conflict | Old value còn trong search/AI/cache. |
-| **Delete/Restrict** | Execute current decision theo records/copies được phép | Soft-delete rồi tiếp tục indexing/training. |
-| **Handle hold** | Không xóa trái một valid hold scoped; review khi hold kết thúc | Hold áp toàn tenant vô hạn. |
-| **Vendor-to-subprocessor propagation** | Yêu cầu/scope được truyền tới recipients relevant | Một processor phụ không có delete API. |
-| **Confirm result** | Evidence theo task/copy/version/timestamp | “Done” không chỉ rõ scope. |
-| **Restore reconciliation** | Apply current restrictions trước khi serving | Backup cũ hồi sinh giá trị đã xóa/correct. |
+| **Record discovery** | Query subjects via trusted scoped IDs | Vendor lacks indexes or requires full dumps to search. |
+| **Corrections** | Propagate updates cleanly to primary and derived stores | Stale values linger in search, AI summaries, or caches. |
+| **Deletion / restriction** | Act on active policies across permitted copies | Soft-deletes stay exposed to search indexing or training. |
+| **Hold preservation** | Pause wipes strictly inside valid scoped holds | Blanket holds freeze entire tenants forever. |
+| **Subprocessor cascade** | Route scoped instructions downstream accurately | Subprocessor lacks APIs or refuses requests. |
+| **Outcome proof** | Task/copy/version/timestamp-bound evidence | `"Done"` omits scope details. |
+| **Restore reconciliation** | Reapply current restrictions before serving | Stale backups resurrect deleted/corrected values. |
 
-### Không gửi identifier không cần để thực hiện deletion
+### Avoid sharing extra identifiers just to delete
 
-Vendor có thể dùng **opaque subjectRef** hoặc mapping do tổ chức quản lý; không tự gửi full identity document để yêu cầu xóa một ticket khi một key ít nhạy cảm đã đủ. Nếu mapping vẫn cho phép lookup, nó tiếp tục cần classification và quyền.
+Prefer **opaque `subjectRef`** lookups or internally managed mappings rather than sending identity documents just to erase one support ticket when narrow keys suffice. Keep lookup mappings themselves classified and locked down.
 
-### Khả năng khác với quyền xử lý
+### Capability != authorization
 
-Vendor có API deleteAll không có nghĩa tổ chức được phép xóa mọi lịch sử có nghĩa vụ giữ; dữ liệu trong valid hold phải được xử lý theo phạm vi được duyệt. Ngược lại, vendor không hỗ trợ granular deletion có thể làm **service/feature không phù hợp** với use case ngay từ onboarding.
+Holding a vendor `deleteAll` API never grants permission to wipe legally held histories; conversely, lacking granular subject deletion may disqualify a **service or feature at onboarding**.
 
-## 26. Backups và restore: test quyền khôi phục và reactivation risk
+## 26. Backups and restores: auditing recovery access and resurrection risk
 
-Các câu hỏi chỉ có “backup encrypted?” hoặc “RPO/RTO bao nhiêu?” chưa đủ cho bảo vệ dữ liệu. Một restore từ bản cũ có thể đem lại **PII đã correction, data đã deletion hoặc quyền/labels đã thay đổi**.
+Checking `"backups encrypted?"` and `"RPO/RTO"` leaves major blind spots: restoring old snapshots brings back **corrected PII, deleted users, and stale labels/permissions**.
 
-### Kiểm toán restore workflow
+### Auditing restore workflows
 
 ~~~text
 Proposed restore
@@ -630,190 +630,190 @@ Proposed restore
   -> Only then enable intended service or test access
 ~~~
 
-### Bằng chứng cần
+### Evidence required
 
-Vendor có thể cung cấp **procedure, tabletop/restore test summaries, run logs theo scope, key-access policy, backup retention schedule và restore reconciliation process**. Đừng yêu cầu production customer data chỉ để chứng minh restore: dùng **synthetic dataset có deletion markers/tenant A-B** và xác minh không phục vụ lại dữ liệu bị hạn chế.
+Review **procedures, DR/tabletop drill summaries, scoped execution logs, key policies, backup TTLs, and reconciliation steps**. Never demand production customer datasets to prove DR works — validate with **synthetic deletion markers and multi-tenant A/B fixtures** instead.
 
-### RPO/RTO và dữ liệu nhạy cảm
+### RPO/RTO vs privacy compliance
 
-Recovery objective phục vụ availability nhưng không thay **privacy requirements**. Một bản restore nhanh mà làm lộ data tenant B hoặc khôi phục raw deleted PII có thể fail Vendor audit dù hạ tầng đạt target thời gian.
+Meeting tight availability SLAs fails an audit if quick restores leak Tenant B data or serve wiped production PII live.
 
-## 27. Incident notification, containment và vendor cooperation
+## 27. Incident notifications, containment, and vendor cooperation
 
-Audit cần biết vendor phát hiện và xử lý **unauthorized data access, accidental export, misconfiguration, compromised credential, cross-tenant leakage, wrong region transfers và subprocessor incidents** thế nào.
+Audits probe how vendors detect and handle **unauthorized reads, mis-exports, misconfigurations, leaked secrets, cross-tenant leaks, wrong-region transfers, and subprocessor breaches**.
 
-### Cần xác định
+### Key questions
 
-| Hạng mục | Câu hỏi |
+| Area | Questions |
 | --- | --- |
-| **Detection coverage** | Những control nào alert trên read/export/egress abnormal? |
-| **Escalation ownership** | Ai gọi ai, qua kênh nào, khi nào theo contract applicable? |
-| **Affected data scope** | Categories/subjects/tenants/records/regions/features và exposure window? |
-| **Containment** | Revoke OAuth, disable export/feature, block destination, rotate keys? |
-| **Forensics** | Có evidence của actor/action/time/copy mà không phát thêm raw PII? |
-| **Subprocessor cooperation** | Vendor có nhận báo cáo từ bên xử lý tiếp và chia sẻ đủ phạm vi? |
-| **Remediation** | Root cause, fixes, regression tests, monitoring improvements? |
-| **Customer assistance** | Thông tin cần cho đánh giá nghĩa vụ thông báo/khắc phục theo pháp luật và hợp đồng? |
-| **Post-incident review** | Risk tier/feature approval có được xem lại? |
+| **Detection coverage** | Which controls alert on anomalous reads, bulk exports, or egress spikes? |
+| **Escalation ownership** | Who notifies whom, via which channels, under what contract terms? |
+| **Affected data scope** | Can the vendor pinpoint categories, subjects, tenants, records, regions, features, and windows? |
+| **Containment** | Fast OAuth revocations, feature/export kills, destination blocks, key rotations? |
+| **Forensics** | Actor/action/timestamp/copy evidence without duplicating raw PII? |
+| **Subprocessor cooperation** | Do downstream breaches flow cleanly to the vendor and onward to you? |
+| **Remediation** | Root-cause fixes, regression tests, monitoring hardening? |
+| **Customer assistance** | Supplies facts required for statutory/contractual breach notices? |
+| **Post-incident review** | Triggers reassessment of risk tiers and feature approvals? |
 
-### Không bịa thời gian thông báo
+### Never fabricate notification timelines
 
-Thời hạn thông báo sự cố phụ thuộc thỏa thuận và quy định áp dụng. Audit ghi **contractual commitment Ref và applicable requirement Ref**; không tuyên bố tất cả vendor bắt buộc báo trong một số giờ cố định.
+Breach notice windows depend on law and contracts. Audits reference exact **contractual commitment refs and statutory authority refs** — never asserting uniform deadlines across all vendors.
 
-### Cẩn thận với claim “no breach”
+### Scrutiny over "no breach occurred" claims
 
-Nếu logs thiếu hoặc vendor chỉ kiểm tra primary DB mà không xét exports/subprocessors, “không tìm thấy sự cố” cần được diễn giải trong **observability scope**. Không suy **absence of evidence = evidence of absence**.
+Missing logs or checks confined to primary DBs mean `"no incident spotted"` applies strictly within **that observability scope**. Never mistake **absence of evidence for evidence of absence**.
 
-## 28. Availability, business continuity và vendor concentration risk
+## 28. Availability, continuity, and vendor concentration risk
 
-Vendor audit còn phải xét **mất khả năng xử lý dữ liệu, mất access để thực hiện deletion/correction, rủi ro dùng chung một provider và vendor exit**. Tuy nhiên khả năng phục hồi không được ưu tiên bằng cách phá các hạn chế về dữ liệu.
+Vendor audits also address **processing outages, blocked deletion/correction workflows, single-vendor concentration, and vendor insolvency/exit** — while prohibiting privacy bypasses during emergencies.
 
-| Rủi ro | Audit question |
+| Risk | Audit questions |
 | --- | --- |
-| **Outage** | Trong downtime, customer data có bị đẩy vào retry queues/logs không? |
-| **Disaster recovery** | Restore ở vùng nào, ai duyệt, có duplicate data stores? |
-| **Concentration** | Nhiều ứng dụng/critical workflows phụ thuộc cùng vendor/subprocessor? |
-| **Vendor insolvency/exit** | Có khả năng export ở format usable, lấy lại keys, revocation và deletion? |
-| **Data portability** | Có API/data dictionary để trả về đúng các field/records được phép? |
-| **Delayed processing** | Những request deletion/correction bị backlog có được xử lý sau recovery? |
-| **Ransomware** | Có immutable backups/restore tests và key controls phù hợp? |
-| **SaaS feature shutdown** | Có bảo đảm data lifecycle khi feature bị ngừng? |
+| **Outages** | Do queues/logs buffer raw customer payloads unsafely during downtime? |
+| **Disaster recovery** | Where restore targets spin up, who approves, and do extra copies persist? |
+| **Concentration** | How many critical apps rely on one shared vendor/subprocessor? |
+| **Insolvency / exit** | Usable export schemas, key custody recovery, clean revocation, deletion support? |
+| **Data portability** | APIs/dictionaries returning exact authorized fields/records cleanly? |
+| **Backlog recovery** | Do delayed deletion/correction queues execute accurately post-recovery? |
+| **Ransomware** | Immutable backups, tested isolated restores, robust key protections? |
+| **Feature sunsetting** | Governed data disposition whenever SaaS features retire? |
 
-### Business continuity không miễn quyền riêng tư
+### Business continuity never suspends privacy
 
-Trong tình huống incident, có thể cần **temporary alternate provider**; đó vẫn là **recipient mới**. Đừng tự gửi full customer database qua vendor dự phòng mà chưa review purpose, fields, security, jurisdiction và retention. Thiết kế **minimal contingency data contract** trước khi khủng hoảng sẽ tốt hơn điều chỉnh vội trong sự cố.
+Spinning up an **emergency fallback vendor** creates a **new external recipient**. Never dump full customer DBs into emergency replacements unreviewed — pre-design **minimal contingency data contracts** before crises hit.
 
-## 29. Offboarding audit: thu hồi, trả dữ liệu, xóa và đối soát
+## 29. Offboarding audits: revocation, data return, deletion, and reconciliation
 
-**Exit plan nên có trước khi go-live.** Nếu vendor chỉ hỗ trợ export toàn bộ tenant và không thể xóa một subject/copy, integration có thể không phù hợp ngay từ đầu.
+**Plan exits prior to go-live.** Vendors offering only tenant-wide exports without selective erasure may fail business fit before signing contracts.
 
-### Bảng kiểm offboarding
+### Offboarding checklist
 
-| Bước | Evidence mong đợi |
+| Step | Expected evidence |
 | --- | --- |
-| **Freeze writes/sync** | Integration disabled theo scope, không tạo copy mới. |
-| **Data export/return** | Approved fields, format, integrity, owner và destination. |
-| **Transfer to successor** | Vendor mới có purpose/recipient assessment riêng. |
-| **Revoke connections** | OAuth tokens/keys, webhooks, SSO/SCIM accounts, service principals. |
-| **Revoke human access** | Guests, vendor agents, support impersonation/remote access. |
-| **Delete primary** | Job/outcome theo object/dataset/tenant/case có thể chứng minh. |
-| **Purge derived copies** | Search/AI caches, summaries, attachments, exports, replays, DLQs. |
-| **Handle backup retention** | Backup timeline, restore-suppression controls, expiry evidence. |
-| **Handle valid holds** | Scope, lawful authority khi áp dụng, review dates, access isolation. |
-| **Subprocessor disposition** | Forwarded deletion/return confirmation trong phạm vi thích hợp. |
-| **Verify access after exit** | Synthetic token/role tests: API calls denied, no active exports. |
-| **Close audit record** | Outstanding unknowns/attestations và residual risk sign-off. |
+| **Freeze writes/syncs** | Scoped integrations halted; zero fresh copies spawned. |
+| **Data return/export** | Approved fields, schemas, integrity checks, owners, verified targets. |
+| **Successor transition** | Separate purpose/recipient audit completed for incoming vendor. |
+| **Revoke machine access** | OAuth tokens/keys, webhooks, SSO/SCIM apps, service principals disabled. |
+| **Revoke human access** | Guests, vendor agents, impersonation, and remote support sessions terminated. |
+| **Delete primaries** | Verifiable job outcomes scoped by object/dataset/tenant/case. |
+| **Purge derived copies** | Search/AI caches, summaries, attachments, exports, replay queues, DLQs addressed. |
+| **Handle backup lifecycles** | Expiry windows, restore suppression controls, lifecycle proof tracked. |
+| **Manage valid holds** | Scoped authorities, review dates, strict access isolation preserved. |
+| **Subprocessor disposition** | Downstream delete/return receipts gathered within contract bounds. |
+| **Post-exit access verification** | Synthetic credential/role probes confirm APIs deny and exports stopped. |
+| **Close audit dossier** | Residual unknowns, attestations, and risk sign-offs archived cleanly. |
 
-### “Revoked connection” không đồng nghĩa “data deleted”
+### "Connection revoked" != "data deleted"
 
-OAuth revoke ngăn việc **truy cập tiếp** nhưng vendor có thể đã lưu dữ liệu trước đó. Phải theo dõi **data return, retention, backup/restore, offline exports và subprocessor stores**. Không hứa “đã xóa hết” khi chỉ thấy trạng thái API connection disconnected.
+Disabling OAuth blocks **future reads**, leaving previously synced tables, backups, exports, and subprocessor copies intact. Track full **return, retention, backup/restore, offline files, and downstream chains** rather than closing exits upon disconnect.
 
-### Bằng chứng cần phân cấp
+### Graded exit evidence
 
-Ghi **PRIMARY_PURGED_VERIFIED**, **SEARCH_INDEX_REINDEXED**, **EXPORTS_DISPOSITION_PENDING**, **BACKUPS_EXPIRE_PER_POLICY**, **SUBPROCESSOR_ATTESTED**, **UNKNOWN_COPIES** theo phạm vi. Một vendor letter có thể là evidence “attested” nhưng không được viết lại thành “physically verified all storage blocks erased”.
+Record exact per-layer states: **`PRIMARY_PURGED_VERIFIED`, `SEARCH_INDEX_REINDEXED`, `EXPORTS_DISPOSITION_PENDING`, `BACKUPS_EXPIRE_PER_POLICY`, `SUBPROCESSOR_ATTESTED`, `UNKNOWN_COPIES`**. Never paraphrase a vendor attestation letter as `"every physical storage block wiped clean."`
 
-## 30. Vendor access trong development, support, testing và sandbox
+## 30. Vendor access across dev, support, QA, and sandboxes
 
-Vendor thường có **sandbox, demo tenant, QA/support tools hoặc preview environments**. Những môi trường này có thể có quyền rộng, log chi tiết và retention dài để debug.
+Vendors maintain **sandboxes, demo tenants, QA tools, and preview workspaces** — frequently with looser controls, verbose debug logging, and prolonged retention.
 
-### Nguy cơ
+### Key hazards
 
-| Hành vi | Rủi ro | Cách kiểm |
+| Practice | Risk | Control |
 | --- | --- | --- |
-| Copy production CRM sang SaaS sandbox | Raw PII sang môi trường yếu hơn | Synthetic/approved masked data, no raw copy. |
-| Bật recording API trong support mode | Token/PII đi vào diagnostics | Test-only HTTP fixtures, redaction và evidence. |
-| Dùng customer screenshot làm bug report | PII qua issue/vendor support | Synthetic reproduction, media/metadata review. |
-| SaaS có AI eval tool | Ticket thật đến model provider/subprocessor | Minimal tool input, approval/retention controls. |
-| Load test vendor bằng real contacts | SMS/email side effects | Test domains, mock/inert endpoints, egress deny. |
-| Trial kết thúc nhưng data không xóa | Data tồn tại sau purpose | Trial expiry/disposition workflow. |
+| Cloning production CRM to SaaS sandbox | Exposes raw PII in weaker tiers | Use synthetics or vetted masks; ban raw prod clones. |
+| Enabling HTTP recording in support mode | Captures tokens/PII in traces | Use synthetic test fixtures, redaction, evidence reviews. |
+| Attaching customer screenshots to bugs | Leaks live PII into vendor trackers | Reproduce synthetically; strip metadata/media. |
+| Testing live tickets in AI eval sandboxes | Routes real PII to external models | Strict input minimization, approvals, retention bounds. |
+| Load testing with live contacts | Fires real emails/SMS/charges | Dedicated test domains, inert sinks, egress locks. |
+| Leaving data post-trial expiry | Data lingers past trial end | Enforce trial expiry and cleanup gates. |
 
-### Không dùng “demo” làm ngoại lệ
+### Never grant "demo exceptions"
 
-Đối tác hoặc khách hàng xem demo có thể quay màn hình/tải CSV. Chỉ dùng **verified synthetic data** hoặc output đã review đủ an toàn theo recipient, không dựa câu “chỉ hiển thị vài phút”.
+Viewers record demos and save exports. Rely strictly on **verified synthetic data** or thoroughly vetted safe outputs rather than `"it's only up for five minutes."`
 
-## 31. Vendor AI features và dữ liệu thứ cấp
+## 31. Vendor AI features and secondary data flows
 
-Nhà cung cấp có thể sử dụng AI để **tóm tắt ticket, tạo recommendations, semantic search, fraud scoring, phân loại tài liệu hoặc chăm sóc khách hàng**. Audit phải đi theo **prompt, retrieved context, attachments, embeddings, model outputs và telemetry**.
+Vendors embed AI for **ticket summaries, recommendations, semantic search, fraud scoring, document triage, and chatbots**. Audits must trace **prompts, RAG contexts, attachments, embeddings, outputs, and telemetry**.
 
-### Các câu hỏi AI audit
+### AI audit questions
 
-1. **Feature enabled?** Bật mặc định, opt-in, theo tenant hay user?
-2. **Data categories:** những fields nào vào prompt/tool result/retrieval context?
-3. **Purpose and reuse:** dữ liệu có dùng để improve/training/analytics không, theo terms/config nào?
-4. **Recipients:** model provider, vector DB, evaluation tool, moderators và subprocessors?
-5. **Storage:** prompts, outputs, embeddings, caches, feedback và logs giữ ở đâu, trong bao lâu?
-6. **Field/tenant ACL:** retrieval có lọc theo source label/quyền trước model không?
-7. **Model outputs:** summary có tái tiết lộ PII/identity document content không?
-8. **Deletion:** khi source ticket bị xóa/sửa, vector index/model cache/derived summary xử lý thế nào?
-9. **Data location:** inference endpoint và remote support từ region nào?
-10. **Verification:** có thể thử bằng synthetic canary/tenant separation với quyền được duyệt?
+1. **Feature state:** Enabled by default, opt-in, per tenant, or per user?
+2. **Data categories:** Which exact fields enter prompts, tool calls, and retrieved chunks?
+3. **Purposes and reuse:** Any product-improvement, analytics, or training reuse under live terms/settings?
+4. **Recipients:** Model providers, vector DBs, eval tools, human moderators, subprocessors?
+5. **Storage:** Where do prompts, outputs, embeddings, caches, feedback, and traces sit, and for how long?
+6. **Field/tenant ACLs:** Does retrieval filter by source labels and user permissions *before* hitting the model?
+7. **Model outputs:** Can summaries re-expose extracted PII or ID-document details?
+8. **Deletions:** When tickets erase or update, how do vector indexes, caches, and summaries update?
+9. **Residency:** From which regions run inference endpoints and remote support?
+10. **Verification:** Can authorized teams verify behavior via synthetic canaries and tenant isolation checks?
 
-### Prompt policy không thay data minimization
+### Prompt instructions never replace data minimization
 
-Chỉ dặn model “đừng tiết lộ PII” không giúp dữ liệu không cần thiết **không bị gửi tới model provider**. Nếu task chỉ cần ticket category, tạo **narrow input projection**, loại contact/identity fields trước invocation. Model-generated summary vẫn cần classification theo nội dung nếu có thể suy ra hoặc lặp dữ liệu nhạy cảm.
+Telling an LLM `"never leak PII"` does not stop excess fields from **leaving to the model provider**. Where tasks need ticket categories, build **narrow input projections** stripping contacts and IDs upfront, and classify generated summaries whenever sensitive links remain.
 
-### Không suy mọi vendor AI service cùng chính sách
+### Never generalize policies across AI vendor brands
 
-Khả năng retention/training controls khác nhau theo **product, plan, deployment, region và contract**; audit không dựa tên thương hiệu để suy được hay không được training. Lưu settings/evidence version cho **service thực tế đang dùng**.
+Retention and training rules shift across **SKUs, enterprise plans, deployments, regions, and contract addenda**. Verify settings and versioned evidence against the **exact running service** rather than trusting brand reputations.
 
-## 32. Vendor audit questionnaire theo data-flow, không chỉ yes/no
+## 32. Data-flow-driven vendor questionnaires (beyond Yes/No)
 
-Questionnaire tốt liên kết mỗi câu hỏi với **claim/evidence, control owner và dataset/use case**. Một câu “Do you encrypt customer data?” chỉ trả được một phần.
+Effective questionnaires anchor every prompt to **claims, evidence types, control owners, and exact datasets/use cases** rather than bare checkboxes like `"Do you encrypt customer data?"`
 
-| Chủ đề | Câu hỏi cần giải thích và cung cấp evidence |
+| Domain | Questions demanding explanations + evidence |
 | --- | --- |
-| **Inventory** | Những data fields/categories, subjects, tenants và datasets nào vendor thực nhận? |
-| **Purpose** | Mỗi flow phục vụ use case nào; secondary use được cấu hình/từ chối thế nào? |
-| **Onward sharing** | Subprocessors và API recipients nào, features nào kích hoạt? |
-| **Access** | Human/service access: RBAC, JIT, tenant, object, field, export controls ra sao? |
-| **Encryption** | Plaintext ở đâu; ai/role nào decrypt; backup, support và KMS access? |
-| **Masking** | Có thể nhận reduced fields; có data minimization trước ingestion không? |
-| **Location** | Primary/replicas/backups/telemetry/AI inference và remote support ở đâu? |
-| **Retention** | Những stores nào giữ record đến trigger nào; raw logs/exports có TTL? |
-| **Deletion** | Khả năng xóa field/record/subject, propagate, backup suppression và proof? |
-| **Correction** | Khi source cập nhật value, derived stores có invalidate/update không? |
-| **Logs** | Có capture body, tokens, ticket text hoặc PII trong error/AI traces không? |
-| **Admin/support** | Session approvals, access log scope, offboarding và incident access? |
-| **Incident** | Detection, reporting, affected data evidence và cooperation? |
-| **BCP/DR** | Restore có kiểm tenant/data deletion/permissions hiện hành? |
-| **Security testing** | Báo cáo scope/period/exceptions, remediation và complementary controls? |
-| **Change** | Vendor thông báo new subprocessors/regions/features/retention changes thế nào? |
-| **Exit** | Data export format, revoke access, copy disposal, attestation limitations? |
+| **Inventory** | Exact fields, categories, subjects, tenants, and datasets ingested? |
+| **Purposes** | Exact purpose per flow; how are secondary uses disabled or denied? |
+| **Onward sharing** | Exact subprocessors, API recipients, and enabled features? |
+| **Access** | Human/workload controls: RBAC, JIT, tenant/object/field/export bounds? |
+| **Encryption** | Where does plaintext appear; who decrypts; backup, support, and KMS rights? |
+| **Masking** | Supports minimal projections and pre-ingestion dropping? |
+| **Locations** | Primary stores, replicas, backups, telemetry, AI inference, remote support sites? |
+| **Retention** | Which stores retain per trigger; explicit TTLs on raw logs and exports? |
+| **Deletion** | Field/record/subject deletion granularity, cascade, backup suppression, proof? |
+| **Corrections** | Do source edits invalidate or update derived stores/indexes cleanly? |
+| **Logging** | Are bodies, bearer tokens, ticket notes, or PII captured in error/AI traces? |
+| **Admin/support** | Session approvals, log coverage, offboarding speed, breach access? |
+| **Incidents** | Detection, breach timelines, affected-scope forensics, cooperation? |
+| **BCP/DR** | Do restores enforce current tenants, erasures, and access grants? |
+| **Security testing** | Report scope, periods, exceptions, remediation timelines, CUECs? |
+| **Changes** | Advance notices for subprocessors, regions, AI add-ons, retention shifts? |
+| **Exit** | Export schemas, revocation speed, copy disposal, attestation limits? |
 
-### Follow-up bắt buộc khi câu trả lời “Yes”
+### Mandatory follow-ups on "Yes" answers
 
-Nếu vendor trả lời “Yes, we support deletion”, hỏi **xóa được loại dữ liệu nào, stores nào, trigger, thời gian/ngoại lệ theo hợp đồng, backup restore reactivation và evidence được cung cấp ra sao**. Không biến yes/no thành PASS khi còn unknown scope.
+If a vendor replies `"Yes, we delete data,"` probe **which categories, which stores, triggers, contractual SLAs/exceptions, restore safeguards, and exact proof provided**. Never mark `PASS` while scope stays murky.
 
-### Vendor từ chối cung cấp tài liệu nhạy cảm
+### Handling vendors withholding sensitive internals
 
-Không mặc định vendor không hợp tác là không an toàn; có thể có giới hạn báo cáo do bảo mật. Dùng **redacted report, controlled viewing, independent attestation hoặc agreed audit rights** nếu phù hợp. Nhưng nếu essential requirement không thể xác minh ở bất kỳ mức nào, ghi **UNVERIFIED** và áp risk treatment tương ứng, không tự bỏ finding.
+Reluctance to publish raw internals often reflects legitimate confidentiality rather than malice. Leverage **redacted reports, supervised viewing rooms, independent attestations, or contractual audit rights**. Still, whenever essential controls lack any verification tier, flag **`UNVERIFIED`** with formal risk treatment instead of dropping the finding.
 
-## 33. Audit test plan: kiểm chứng bằng synthetic data và quyền được phép
+## 33. Audit test plans: verifying safely with synthetics and authorization
 
-Với các đường kỹ thuật mà bên mua kiểm soát, dùng **test principals, synthetic records và môi trường có approval**, kiểm **actual egress and recipient behavior**.
+For pipelines under buyer control, exercise **test identities, synthetic records, and approved sandboxes** to test **live egress and recipient behavior**.
 
-### Ví dụ test plan
+### Illustrative test plan
 
-| Test | Setup | Expected result |
+| Test | Setup | Expected outcome |
 | --- | --- | --- |
-| **Field minimization** | Synthetic ticket có identityDocumentRef giả và contactPhone giả | Vendor chỉ nhận approved fields; banned field không có trong serialized payload. |
-| **Tenant isolation** | Workspace tenant A/B, role scoped | A không đọc/search/export B. |
-| **OAuth scope** | Token dành cho status sync | Không gọi được API bulk contacts/attachments ngoài scope. |
-| **Export restriction** | Support role thử export toàn tenant | Deny hoặc cần approved export action, có metadata audit. |
-| **Revocation** | Token/agent access bị revoke | API read/export denied sau revocation theo policy. |
-| **Retention configuration** | Synthetic ticket expiry | Primary/search/cache/xác nhận scope phù hợp; backups theo policy. |
-| **Deletion** | Delete synthetic subject/case | Không phục vụ lại data từ primary, index, views sau reconciliation. |
-| **Restore test** | Old synthetic snapshot chứa record đã xóa | Apply current deletion/restriction trước serving. |
-| **AI feature controls** | Synthetic prompt/attachment canary | Không gửi fields cấm và recipients/telemetry theo approved feature. |
-| **Logging** | Inert canary marker qua connector | Không xuất hiện raw ở sinks bị cấm trong phạm vi quan sát. |
-| **Region/residency** | Service region config và flow metadata | Data destinations phù hợp vùng/transfer policy. |
-| **Webhook replay** | Event cũ có field deprecated | Replay gate không tái gửi raw field đã bị cấm. |
+| **Field minimization** | Synthetic ticket carrying fake `identityDocumentRef` and `contactPhone` | Only approved fields emit; banned fields absent from serialized wire JSON. |
+| **Tenant isolation** | Sandboxes for Tenant A/B with scoped roles | Role A blocked from reading, searching, or exporting B. |
+| **OAuth scopes** | Token scoped purely to status sync | Blocked from bulk contact or attachment endpoints. |
+| **Export limits** | Support role attempts full tenant CSV dump | Denied or routed through approved export gate with metadata logs. |
+| **Revocation** | Revoke service token / agent account | Subsequent API reads/exports fail per revocation policy. |
+| **Retention rules** | Trigger synthetic ticket expiry | Primary/search/cache honor scope; backups match policy. |
+| **Deletion** | Delete synthetic subject/case | Unretrievable across primary, index, and views post-reconciliation. |
+| **Restore test** | Stale synthetic snapshot carrying deleted record | Current deletions/holds reapply prior to serving. |
+| **AI feature gates** | Synthetic prompt/attachment canary | Banned fields stripped pre-egress; telemetry honors feature bounds. |
+| **Logging sinks** | Send inert synthetic token marker | Absent across prohibited observable log sinks. |
+| **Residency** | Check live regional config and routing | Flows hit approved destinations only. |
+| **Webhook replays** | Re-emit legacy v1 payload carrying deprecated fields | Replay gate strips banned fields. |
 
-**Không tự kiểm tra tenant thật của vendor, không brute force, không lấy dữ liệu khách hàng thực**. Nếu không thể kiểm bên trong vendor, dùng evidence/attestation có scope đúng và ghi rõ giới hạn. Audit thực hiện trong phạm vi được phép, không biến thành penetration testing ngoài ủy quyền.
+**Never probe foreign vendor tenants, brute-force endpoints, or inject real customer data.** Where vendor interiors stay off-limits, rely strictly on scoped attestations and document boundaries clearly — audits stay strictly inside written test authorizations.
 
-## 34. Quản lý findings: severity, owner, mitigation và expiry
+## 34. Managing findings: severity, owners, mitigations, and expiries
 
-Mỗi finding nên là **một khoảng cách giữa required control và evidence hiệu lực** trong scope audit, không phải ý kiến mơ hồ “vendor chưa ổn”.
+Findings must pinpoint **concrete gaps between required controls and live evidence** inside audit scope — never vague complaints like `"vendor feels risky."`
 
 ~~~text
 finding:
@@ -838,21 +838,21 @@ finding:
   status: IN_REMEDIATION
 ~~~
 
-### Severity phải có lý do
+### Severity requires rationale
 
-Chấm HIGH hay CRITICAL dựa theo **data category, quantity, access/recipient, likelihood, impact, exploitability và business context**. Không gán từ một cột Excel bất biến cho mọi vendor. Nếu finding về **unapproved purpose** thì có thể là go/no-go bất kể score.
+Rate `HIGH` or `CRITICAL` from **categories, volume, reach, likelihood, impact, exploitability, and business context** — never static spreadsheet lookups. Findings exposing **unapproved purposes** can trigger immediate `NO-GO` blockers regardless of score.
 
-### Exception cần có scope và hạn
+### Bound every exception by scope and expiry
 
-Một exception không nên làm “accept all risk for 1 year”. Ghi **vendor/service/feature, categories, actions, recipients, owner, compensating controls, expiry/review trigger và người có quyền phê duyệt**. Kết thúc exception phải có reassessment, không tự gia hạn.
+Avoid `"accept all vendor risk for 1 year."` Bind exceptions strictly to **vendor/service/feature, categories, actions, recipients, accountable owner, compensating controls, expiry/review triggers, and authorized sign-off**, forcing fresh reassessment rather than silent auto-renewals.
 
-### Closure dựa bằng chứng mới
+### Close strictly on fresh proof
 
-Vendor thông báo “fixed” là một tín hiệu; closure cần **configuration/behavior verification hoặc independent attestation** theo khả năng và severity. Không kết thúc issue khi chỉ đổi trạng thái ticket mà chưa test egress/permissions/copies.
+A vendor email saying `"fixed"` triggers verification — closure requires **updated config checks, re-tests, or fresh attestations** matching severity. Never close findings purely because ticket statuses changed.
 
-## 35. Evidence manifest JSON: buộc claim với scope và nguồn
+## 35. Evidence manifest JSON: binding claims to scope and sources
 
-Thay vì một file vendor-audit-passed.pdf, tạo **manifest versioned cho từng audit scope, control claim và evidence**. Ví dụ dưới đây minh họa một integration SaaS hỗ trợ khách hàng với dữ liệu tổng hợp; các refs và ngày là giả lập phục vụ học tập.
+Replace flat `vendor-audit-passed.pdf` files with **versioned manifests tying audit scope, control claims, evidence, and limits together**. Below illustrates a synthetic support SaaS audit using placeholder refs and dates.
 
 ~~~json
 {
@@ -927,17 +927,17 @@ Thay vì một file vendor-audit-passed.pdf, tạo **manifest versioned cho từ
 }
 ~~~
 
-### Không đưa dữ liệu thật vào manifest
+### Keep live sensitive data out of manifests
 
-Evidence manifest chứa **metadata refs**, không chứa API keys, PII samples, raw report contents hoặc full credential URLs. Báo cáo assurance có thể mang thông tin bảo mật của vendor; lưu trong **evidence store có ACL/expiry và phân phối theo agreement**, chứ không paste vào mọi pull request.
+Manifests store **metadata refs** — never API secrets, PII samples, raw audit PDFs, or signed URLs. Store vendor confidential assurance reports inside **ACL-governed vaults** matching contract redistribution bounds rather than attaching them to public pull requests.
 
-### Vì sao cần limitations?
+### Why document explicit limitations?
 
-“Field allowlist enforced” chỉ được quan sát trên **API test path**; evidence đó không chứng minh vendor **AI, manual export, backup và logs** cũng tối thiểu. Việc ghi limitations làm cho quyết định phản ánh đúng **độ phủ của chứng cứ**.
+`"Field allowlist enforced"` observed on an API test leaves **vendor AI pipelines, manual CSV exports, backups, and telemetry** unverified. Stating limits anchors approvals accurately to **real evidence coverage**.
 
 ## 36. Policy-as-data YAML: Vendor data audit baseline
 
-Đây là chính sách khái niệm dùng cho **governance registry và release gates**, không phải cấu hình tự chạy của cloud/SaaS/Java. Enforcement phải được triển khai bằng **contracts, IAM/connector config, service API, data catalog, CI tests và reviewer actions**.
+This conceptual model guides **governance registries and release gates** — never drop-in config for cloud IAM, SaaS platforms, or Java runtimes. Enforcement relies on **contracts, connector configs, API projections, catalogs, CI suites, and reviewer controls**.
 
 ~~~yaml
 vendorDataAuditPolicy:
@@ -1048,17 +1048,17 @@ vendorDataAuditPolicy:
     - vendor_exit_or_service_termination
 ~~~
 
-### Ý nghĩa của quyết định có điều kiện
+### Meaning of conditional approvals
 
-**APPROVE_WITH_CONDITIONS** chỉ nên cho phép **action và fields đã kiểm**; các mục còn lại bị RESTRICT cho đến khi evidence đủ. Một policy file có trạng thái APPROVED không tự làm connector an toàn: phải đối chiếu **actual OAuth scopes, serialized payload, runtime recipient/region và access controls**.
+**`APPROVE_WITH_CONDITIONS`** should unlock **strictly tested actions and fields**, holding everything else `RESTRICT`ed until evidenced. Marking a YAML policy `APPROVED` secures nothing by itself — reconcile **live OAuth scopes, serialized payloads, runtime recipients/regions, and ACLs**.
 
-### Fail-safe không có nghĩa tắt mọi dịch vụ
+### Fail-safe does not demand shutting down everything
 
-Khi evidence cho tính năng AI chưa đủ, có thể **tắt AI raw-ticket sync** nhưng vẫn cho phép **minimal ticket status update** nếu đã được duyệt, đáp ứng riêng các điều kiện thiết yếu. Đây là **progressive authorization theo luồng dữ liệu**, không phải mở toàn bộ vì một phần đã PASS.
+When AI evidence lags, **disable raw-ticket AI sync** while allowing **minimal ticket status updates** that passed independent checks — **progressive flow-level authorization** rather than bundling everything under one green/red switch.
 
-## 37. SQL audit catalog: vendor, data flow, evidence, findings và copies
+## 37. SQL audit catalog: vendors, flows, evidence, findings, and copies
 
-Ví dụ PostgreSQL mô hình hóa **metadata quản trị**. Đây không phải schema production hoàn chỉnh về authorization, row-level access, concurrency, constraints hoặc backups. Mục tiêu là thể hiện cách gắn **evidence/control/decision với một vendor flow và version**.
+This PostgreSQL model illustrates **governance metadata** — not complete production DDL for authz, RLS, concurrency, constraints, or backups. It shows how to tie **evidence, controls, and verdicts to versioned vendor flows**.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS vendor_governance;
@@ -1146,18 +1146,18 @@ CREATE TABLE vendor_governance.vendor_audit_decision (
 );
 ~~~
 
-### Schema mở rộng theo mô hình dữ liệu thật
+### Extending the schema cleanly
 
-Một flow có thể xử lý nhiều data categories/recipients; trong thực tế có thể tách thành **mapping tables** thay vì nhân nhiều dòng hoặc ghi một string danh sách. Cần thêm **vendor_subprocessor, finding_history, review_schedule, immutable audit logs và authorization** theo yêu cầu. Đừng để reporting user SELECT toàn evidence stores không cần thiết.
+Flows spanning multiple categories or recipients need normalized **junction tables** rather than duplicated rows or comma-separated strings. Add **`vendor_subprocessor`, `finding_history`, `review_schedule`, immutable audit logs, and strict authz** in production, preventing reporting users from dumping entire evidence tables needlessly.
 
-### Tính nhạy cảm của evidence catalog
+### Sensitivity of governance catalogs
 
-Chi tiết vendor có vulnerabilities/roles/keys hoặc control gaps là thông tin nhạy cảm của cả hai bên. Lưu **opaque identifiers/evidence refs** và áp **need-to-know, audit access, retention** phù hợp; không chèn report raw hoặc secrets vào bảng metadata.
+Catalogs documenting vendor vulnerabilities, weak IAM, keys, or open findings are sensitive for both parties. Store **opaque identifiers/evidence refs** behind need-to-know ACLs, read auditing, and bounded retention without embedding raw secrets or vendor PDFs inline.
 
-## 38. SQL truy vấn audit gap, stale evidence và offboarding backlog
+## 38. SQL queries for audit gaps, stale evidence, and offboarding backlogs
 
 ~~~sql
--- Data flows chưa có bằng chứng kiểm soát đã kiểm tra.
+-- Data flows lacking verified control evidence.
 SELECT
     f.flow_ref,
     f.vendor_service_ref,
@@ -1175,7 +1175,7 @@ WHERE NOT EXISTS (
       )
 );
 
--- Evidences chưa được review hoặc chỉ là cấu hình chưa được test.
+-- Unreviewed evidence or unverified configs.
 SELECT
     flow_ref,
     control_ref,
@@ -1191,7 +1191,7 @@ WHERE reviewed_at IS NULL
        'UNSUPPORTED'
    );
 
--- Critical/high findings chưa đóng có bằng chứng phù hợp.
+-- Open critical/high findings lacking verified closure proof.
 SELECT
     flow_ref,
     finding_ref,
@@ -1206,7 +1206,7 @@ WHERE severity_ref IN ('CRITICAL', 'HIGH')
        OR closure_evidence_ref IS NULL
   );
 
--- Copies chưa có disposition confirmation theo scope.
+-- Copies lacking scoped disposition confirmation.
 SELECT
     flow_ref,
     copy_ref,
@@ -1223,21 +1223,21 @@ WHERE disposition_state IN (
 )
    OR verified_at IS NULL;
 
--- Flows chưa được đối chiếu runtime kể từ khi được đăng ký.
+-- Flows never reconciled against runtime since registration.
 SELECT flow_ref, vendor_service_ref, integration_version_ref
 FROM vendor_governance.vendor_data_flow
 WHERE last_verified_at IS NULL;
 ~~~
 
-### SQL report không tự kết luận compliance
+### SQL checks never prove compliance alone
 
-Không có rows trong query “evidence gap” không chứng minh **control đúng ở mọi nơi**; nó chỉ có nghĩa catalog chứa ít nhất một evidence ở các states đã liệt kê. Cần kiểm **claim-to-evidence mapping theo control, coverage và thời điểm**, không lấy một SOC report để thay evidence toàn bộ controls.
+Zero rows in an `"evidence gap"` query does not mean **every control passed** — it merely shows at least one evidence entry exists in the listed states. Inspect **claim-to-evidence mappings per control, scope coverage, and dates** rather than reusing one SOC report across everything.
 
-### Không dùng query “age > 90 ngày = stale” không có policy
+### Never hardcode `age > 90 days = stale` without policy
 
-Thời gian tái đánh giá theo **risk tier, contract, feature change, incident và review policy**. Dùng **reviewDueAt được owner xác nhận** hoặc trigger-driven reassessment; các ngưỡng ví dụ không phải nghĩa vụ mặc định.
+Reassessment intervals vary by **risk tier, contracts, feature updates, incidents, and policy**. Drive alerts off **owner-approved `reviewDueAt` dates** and material event triggers rather than arbitrary universal day thresholds.
 
-## 39. Mã giả: đánh giá Vendor audit theo data-flow và control evidence
+## 39. Pseudocode: evaluating vendor audits by data flow and control evidence
 
 ~~~text
 function evaluateVendorDataFlow(flowRef, requestedActions, actor):
@@ -1308,15 +1308,15 @@ function evaluateVendorDataFlow(flowRef, requestedActions, actor):
     return APPROVAL_ONLY_FOR_SCOPED_ACTIONS(decision.ref)
 ~~~
 
-### Không chuyển UNKNOWN thành APPROVE
+### Never turn `UNKNOWN` into `APPROVE`
 
-Một trường source chưa phân loại, vendor feature mới chưa có subprocessor mapping hoặc retention của AI summary không rõ **không tự được phép xử lý raw data**. Có thể duyệt **subset đã verify** trong khi giữ feature/action còn lại ở trạng thái RESTRICT; đó là **quyết định theo hành động**, không phải vendor-level bypass.
+Unclassified source columns, unmapped new AI subprocessor flows, and unclear summary retention **must never receive raw data silently**. Approve strictly **verified subsets** while holding unverified actions `RESTRICT`ed — enforcing **action-level decisions** rather than vendor-wide bypasses.
 
-### Không dùng mô hình điểm để hợp pháp hóa mục đích không được duyệt
+### Never use risk scores to legitimize unapproved purposes
 
-Risk score chỉ giúp đánh giá phần tồn dư **sau các điều kiện hợp lệ**. Khi purpose, recipient hoặc contract không được duyệt, không cho qua chỉ vì TLS/mã hóa tốt hoặc vendor có assurance report nổi tiếng.
+Risk scoring weighs residual exposure **strictly after core legitimacy prerequisites pass**. Never greenlight unapproved purposes, recipients, or contracts simply because TLS/encryption looks solid or a vendor holds famous assurance badges.
 
-## 40. Sơ đồ go-live gate và continuous audit
+## 40. Go-live gate and continuous audit workflow
 
 ~~~mermaid
 flowchart TD
@@ -1341,137 +1341,137 @@ flowchart TD
     EXIT --> PROOF["Per-copy disposition evidence and unresolved scope"]
 ~~~
 
-### Ba bước không thể gộp
+### Three phases that cannot be collapsed
 
-**Design approval** xác nhận lý do/mục đích/bộ trường tối thiểu; **configuration deployment** đưa scopes/policies vào đúng integration; **runtime verification** chứng minh payload, quyền, copy và recipients trong phạm vi thực sự hoạt động đúng. Không báo go-live audit PASS chỉ vì hợp đồng ký xong hoặc OAuth connection thành công.
+**Design approval** verifies purposes and minimal fieldsets; **configuration deployment** applies exact scopes/policies to integrations; **runtime verification** proves live payloads, roles, copies, and recipients match. Never stamp go-live `PASS` purely from a signed contract or successful OAuth handshake.
 
-### Review luôn là theo scope
+### Reviews always bind strictly to scope
 
-Nếu connector chỉ có quyền tạo ticket metadata, có thể cho go-live trong scope đó sau khi hoàn tất kiểm chứng, đồng thời **giữ bulk export, AI transcript processing và raw document upload ở trạng thái blocked** cho tới khi có quyết định riêng.
+If a connector strictly creates ticket metadata, approve go-live for that narrow flow once verified while **keeping bulk exports, AI transcript summarization, and raw document uploads blocked** until separately evaluated.
 
-## 41. Continuous monitoring: khi vendor thay đổi sau audit
+## 41. Continuous monitoring: handling vendor drift post-audit
 
-Audit có hiệu lực phụ thuộc **version của data flow, quyền, vendor feature và evidence**. Một thay đổi nhỏ như thêm column, mở GraphQL field hoặc bật webhook mới có thể làm payload đi ra ngoài khác hợp đồng.
+Audit validity tracks exact **versions of data flows, permissions, vendor features, and evidence**. Adding one source column, enabling a GraphQL field, or flipping a webhook toggle can breach contracts silently.
 
-### Trigger và reaction
+### Triggers and responses
 
-| Trigger | Rủi ro | Cách phản ứng |
+| Trigger | Risk | Response |
 | --- | --- | --- |
-| **New source field** | SELECT * hoặc serializer tự xuất cột nhạy cảm | CI contract/field-set gate, reclassify before egress. |
-| **OAuth permission expansion** | Vendor đọc rộng hơn use case | Block/review scopes và principals. |
-| **New vendor subprocessor** | Recipient/region/retention thay | Risk/legal/privacy impact review. |
-| **AI feature enabled** | Prompts/attachments đến model | Feature gate, data-flow/contract update. |
-| **New data region** | Replica/support/telemetry location khác | Revalidate restriction/evidence. |
-| **Vendor acquisition/restructure** | Processing entity/contract/control changes | Reassess roles, agreements và subprocessors. |
-| **Incident/advisory** | Unusual access/copy exposure | Contain relevant actions, request scoped evidence. |
-| **Retention settings changed** | Dữ liệu giữ lâu hoặc thiếu xóa | Compare with record-class policy, disable unapproved options. |
-| **Vendor staff/export privilege change** | Access mở rộng | IAM review, JIT/role tests. |
-| **Data owner/purpose changed** | Existing processing không còn cần | Reduce fields/recipient, revise retention/offboard. |
-| **Contract/assurance expired** | Evidence không còn đúng scope/period | Conditional restriction/refresh per risk tier. |
-| **Vendor exit initiated** | Old copies và user access còn | Offboarding/disposition tracking. |
+| **New source field** | `SELECT *` or serializer emits sensitive column | CI contract/field gates; classify pre-egress. |
+| **OAuth scope expansion** | Vendor gains broader reads than needed | Block/review scopes and service principals. |
+| **New vendor subprocessor** | Recipient, region, or retention shifts | Legal/privacy/risk impact review. |
+| **AI feature enabled** | Prompts/attachments route to external models | Feature gate; update flow/contract/evidence. |
+| **New data region** | Replicas, support, or telemetry shift | Revalidate location restrictions and safeguards. |
+| **Vendor M&A / restructuring** | Receiving legal entity or controls change | Reassess roles, contracts, and subprocessors. |
+| **Incident / advisory** | Anomalous reads or exposed copies | Contain affected actions; demand scoped evidence. |
+| **Retention setting shift** | Extended retention or skipped purges | Reconcile against record-class policy; fix toggles. |
+| **Staff/export privilege shift** | Broadened agent download rights | IAM audit, JIT/role retesting. |
+| **Owner/purpose change** | Existing processing no longer justified | Trim fields/recipients, revise retention/offboard. |
+| **Contract/assurance expiry** | Evidence period or terms lapsed | Apply conditional limits and refresh per tier. |
+| **Vendor exit initiated** | Lingering copies and accounts | Track full offboarding/disposition. |
 
-### Automation không thay approval
+### Automation assists — it never approves
 
-CI hay audit bot có thể **phát hiện schema drift, credential scope thay đổi, evidence đến hạn, new subprocessor hoặc data export bất thường**; nhưng quyết định **hạ nhãn, mở recipient mới hoặc chấp nhận residual risk** cần governance được ủy quyền. Không cho bot tự chuyển UNKNOWN thành APPROVE vì không thấy finding.
+CI checks and audit bots **spot schema drift, scope expansions, expiring evidence, new subprocessors, and export spikes**, yet **downgrading labels, approving new recipients, or accepting residual risk** demands human authority. Never let bots flip `UNKNOWN -> APPROVE` from zero alerts.
 
-### Kiểm soát “scope creep”
+### Curbing "scope creep"
 
-Mỗi feature mới nên trả lời lại: **chúng ta còn cần data này không, bộ field ít hơn có đủ không, subprocessor nào nhận, retention/AI processing có thay và có thể tắt riêng tính năng không?** Đây là cách Vendor audit giúp data minimization liên tục, thay vì tăng controls sau khi đã gửi thừa.
+Every added feature must re-answer: **do we still need this data; will fewer fields work; which subprocessors receive it; did retention/AI reuse shift; and can we toggle the risky sub-feature off independently?** This keeps vendor audits driving proactive minimization rather than slapping patches atop bloated flows.
 
-## 42. Metrics/KRI cho chương trình Vendor audit
+## 42. Metrics and KRIs for vendor audit programs
 
-Đo **độ bao phủ data flow, chất lượng bằng chứng, khả năng thực thi controls và lifecycle**, không chỉ số vendor “đã gửi questionnaire”.
+Measure **data-flow coverage, evidence strength, control enforcement, and lifecycle closure** — not how many questionnaires vendors returned.
 
-| Metric/KRI | Ý nghĩa | Dấu hiệu điều tra |
+| Metric / KRI | Meaning | Investigation signal |
 | --- | --- | --- |
-| **Vendor flow inventory coverage** | Vendor integrations có source/feature/purpose/recipient | Shadow SaaS, unowned OAuth app. |
-| **Field necessity approval coverage** | Trường thực gửi có reason/owner | Full-entity export, undefined purpose. |
-| **Unknown subprocessor/region count** | Onward flows chưa được verify | Data-sharing boundary bị bỏ qua. |
-| **Evidence coverage per critical control** | Control có evidence đúng scope/period | SOC report không bao gồm feature. |
-| **Vendor-attested-only control share** | Các kết luận chưa có kiểm chứng trực tiếp | Assurance gap cần risk treatment. |
-| **Critical findings open** | Go/no-go controls chưa đóng | Sensitive egress vẫn hoạt động. |
-| **Excessive OAuth scopes** | Integration có quyền ngoài nhiệm vụ | Least privilege drift. |
-| **Forbidden field egress findings** | Actual payload chứa field không duyệt | Serializer/schema/connector drift. |
-| **Cross-tenant negative test pass** | Không đọc tenant khác trong các paths đã kiểm | Isolation regression. |
-| **Raw payload telemetry findings** | Logs/APM/vendor capture PII/secret | Data copies ngoài primary. |
-| **Unapproved AI feature activity** | Prompt/attachment đi tới model ngoài scope | Shadow processing. |
-| **Vendor export volumes by category** | Bulk data disclosure surface | Action/recipient misuse. |
-| **Copy lineage completeness** | Backups, indexes, DLQ, exports, subprocessor copies | Retention/deletion gap. |
-| **Deletion/disposition backlog** | Copies hết purpose chưa xử lý/attested | Vendor cannot purge/hold confusion. |
-| **Access revoke verification rate** | Tokens/accounts đã bị vô hiệu thật | Offboarding incomplete. |
-| **Evidence refresh overdue** | Reports/config/conditions stale | Existing approval không còn đúng state. |
-| **Review trigger response** | Material changes được đánh giá lại | New feature bật trước approval. |
-| **Incident cooperation completeness** | Vendor cung cấp data categories/time/affected scope | Không đủ thông tin phản ứng. |
-| **Residual risk exceptions aging** | Ngoại lệ kéo dài hoặc mở rộng | Risk acceptance creep. |
+| **Vendor flow inventory coverage** | Integrations mapping source, feature, purpose, recipient | Shadow SaaS, unowned OAuth apps. |
+| **Field necessity approval coverage** | Emitted fields backed by rationale and owner | Full-entity exports, undefined purposes. |
+| **Unknown subprocessor/region count** | Onward flows lacking verification | Unreviewed sharing boundaries. |
+| **Critical control evidence coverage** | Controls carrying period-valid scoped proof | SOC reports omitting active features. |
+| **Vendor-attested-only share** | Findings resting solely on self-claims | Assurance gaps needing risk treatment. |
+| **Open critical findings** | Blocked go/no-go controls remaining unresolved | Live sensitive egress still running. |
+| **Excessive OAuth scopes** | Connectors holding privileges beyond use case | Least-privilege drift. |
+| **Forbidden field egress hits** | Live payloads emitting unapproved columns | Serializer/schema/connector drift. |
+| **Cross-tenant negative pass rate** | Scoped isolation checks blocking foreign reads | Isolation regressions. |
+| **Raw payload telemetry hits** | Logs/APM/vendors capturing PII/secrets | Shadow data copies outside primary DBs. |
+| **Unapproved AI feature traffic** | Prompts/files hitting models out of scope | Shadow AI processing. |
+| **Vendor export volume by category** | Bulk disclosure surface trends | Action/recipient misuse. |
+| **Copy lineage completeness** | Mapped backups, indexes, DLQs, exports, subprocessors | Retention/deletion blind spots. |
+| **Disposition backlog** | Expired copies awaiting purge/attestation | Missing delete support or hold confusion. |
+| **Revocation verification rate** | Disabled tokens/accounts negative-tested | Incomplete offboarding. |
+| **Overdue evidence refreshes** | Stale reports, configs, or conditions | Approvals out of sync with reality. |
+| **Review trigger SLA rate** | Material shifts reassessed promptly | New features enabled pre-approval. |
+| **Incident cooperation quality** | Vendors delivering categories, timings, scope clearly | Missing breach forensics. |
+| **Aging residual-risk exceptions** | Long-lived or expanding risk waivers | Governance erosion. |
 
-### Không biến metrics thành kho PII
+### Keep PII out of metrics
 
-Tạo labels theo **vendorRef, serviceRef, dataCategoryRef, controlRef, decisionRef, outcome, severity và time window**; tránh metric labels là email, customer phone hay raw document IDs. Audit reports có thể chứa security posture của vendor nên cần **ACL và retention riêng**.
+Tag metrics by **`vendorRef`, `serviceRef`, `dataCategoryRef`, `controlRef`, `decisionRef`, outcome, severity, and time window** — never put emails, phones, or raw document IDs into metric labels. Lock down audit reports exposing vendor security postures under dedicated **ACLs and retention**.
 
-### “100% vendor audited” không đủ
+### "100% vendors audited" proves little
 
-Một vendor được đánh giá từ năm trước với **feature/region/contract đã đổi** không thể tự giữ PASS cho mọi flow. KPI nên phân biệt **active verified scope, conditional scope, unverified critical controls và outstanding copies**, chứ không chỉ check có report PDF.
+An assessment from last year whose **features, regions, and contracts shifted** cannot sustain blanket `PASS` ratings. KPIs must break out **verified active scope, conditional scope, unverified critical controls, and open copy backlogs** instead of counting PDF attachments.
 
-## 43. Ma trận kiểm thử Vendor audit theo tình huống
+## 43. Scenario-based vendor audit testing matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Vendor SaaS chỉ cần ticket status | Output không chứa address/payment/identity fields. |
-| Connector sử dụng SELECT * / full entity | Detect over-sharing, gate/restrict egress. |
-| Source thêm identityNumber | Contract/field review bắt trước khi publish. |
-| JSON nested path mới xuất hiện trong metadata | UNKNOWN_FIELD/REVIEW_REQUIRED, không auto pass. |
-| Vendor có ISO certificate nhưng AI add-on chưa được audit | Không duyệt AI raw-data flow chỉ từ certificate. |
-| SOC report không gồm service/region đang dùng | Evidence scope gap được ghi và xử lý. |
-| Vendor questionnaire trả “encrypt=true” | Không suy tenant isolation/retention đã PASS. |
-| OAuth token chỉ dùng status nhưng có contacts.read.all | Finding excessive permission và remediation. |
-| Role user A query tenant B | Deny, log metadata-only; test bằng synthetic records. |
-| Vendor support engineer tải toàn bộ workspace | JIT/approval/export scope review. |
-| Vendor guest invitation public link | Restrict/treat external sharing theo approved purpose. |
-| Admin revoke OAuth token | API calls và sync tiếp tục bị deny sau revoke. |
-| Human account deprovision | Không còn read/export ở affected workspaces. |
-| Key quản lý bởi khách hàng nhưng app decrypt rộng | Không hạ classification, review KMS grants. |
-| Field đã hash email và vendor join với own dataset | Linkability risk review, không auto anonymous. |
-| Synthetic canary trong HTTP payload cấm | Không xuất ở vendor receipt/logs trong test scope. |
-| Vendor request log chứa bearer header | Raw-token logging finding và remediation. |
-| Free text support note có ID document link | Content/attachment classification và controls. |
-| Vendor có AI summary mặc định bật | New purpose/recipient/retention review trước send. |
-| Model provider/subprocessor mới được thêm | Trigger material change review. |
-| External analytics kết nối với CRM | Không có onward export ngoài approved data categories. |
-| Vendor data center đúng region, logs sang region khác | Residency/cross-border gap không được bỏ qua. |
-| Remote support access từ vùng khác | Review human access location và applicable restrictions. |
-| Backup được mã hóa nhưng restore cũ chứa deleted record | Restore current-policy reconciliation test. |
-| Vendor soft-delete primary ticket | Không báo all-copies deleted. |
-| Search index vẫn trả deleted contact | Deletion/derived copy finding. |
-| DLQ/replay giữ event v1 với raw fields | Apply version-aware retention/suppression. |
-| Vendor không hỗ trợ granular subject deletion | Critical functional fit review, không mặc định approve. |
-| Valid hold áp một case | Chỉ giữ records đúng scope, không giữ toàn tenant vô hạn. |
-| Vendor letter “all data deleted” thiếu backup scope | Attested only, limitations còn ghi. |
-| Exit đã revoke SSO nhưng export files còn | Offboarding chưa complete, copy backlog. |
-| Vendor outage tạo manual CSV workaround | New sharing path cần review/action scope. |
-| Vendor incident không có affected record count | Evidence gap và incident cooperation assessment. |
-| Repeated reports không có data owner | Không có approval có thẩm quyền cho field necessity. |
-| Audit findings high chưa có closure evidence | Không chuyển VERIFIED_CLOSED. |
-| Reviewer cấp exception không expiry | Exception governance fail. |
-| Partner bulk export trong khi chỉ có READ | Deny/approve EXPORT riêng. |
-| CI tests chạy với production PII | Yêu cầu synthetic data và isolation. |
-| Vendor pen-test summary ở sản phẩm khác | Không dùng làm evidence cho integration này. |
-| Audit report được public share link | Evidence confidentiality finding. |
-| Active integration version khác audit manifest | Approval stale, require reassessment. |
-| Contract chấm dứt nhưng SaaS trial giữ records | Offboarding/retention finding. |
+| SaaS vendor only needs ticket status | Wire payloads exclude address, payment, and identity fields. |
+| Connector executes `SELECT *` / full entity | Over-sharing flagged; egress blocked/restricted. |
+| Source table adds `identityNumber` | Contract/field checks halt emission pre-release. |
+| New JSON key appears inside nested metadata | Flagged `UNKNOWN_FIELD`/`REVIEW_REQUIRED`; never auto-passes. |
+| ISO-certified vendor lacks audit over AI add-on | Block AI raw-data sync; cert alone never approves it. |
+| SOC report excludes live service or region | Log explicit evidence scope gap for treatment. |
+| Questionnaire checks `encrypt=true` | Never mark tenant isolation or retention `PASS`. |
+| Status connector holds `contacts.read.all` | Log excessive-privilege finding and remediate. |
+| Role A queries Tenant B | Denied with metadata-only logs using synthetic fixtures. |
+| Vendor support engineer downloads full workspace | Trigger JIT/approval/export-scope review. |
+| Vendor guest invite enables public sharing | Restrict external shares strictly to approved purpose. |
+| Admin revokes OAuth token | Subsequent API calls and syncs remain denied. |
+| Human account deprovisioned | Zero read/export access survives across workspaces. |
+| Customer-managed key used while app decrypts broadly | Preserve high classification; review KMS grants. |
+| Vendor joins hashed emails against external datasets | Flag linkability risk; reject `"anonymous"` label. |
+| Synthetic canary placed in prohibited payload field | Absent from permitted vendor receipts/logs in test scope. |
+| Vendor request logs capture bearer headers | Flag raw-token logging finding and remediate. |
+| Free-text ticket note embeds ID scan URL | Trigger content/attachment classification and controls. |
+| Vendor enables AI summary by default | Enforce purpose/recipient/retention review pre-egress. |
+| New model provider or subprocessor onboarded | Fire material-change reassessment trigger. |
+| External analytics connects to CRM | Block onward exports outside approved categories. |
+| Primary DB sits in approved region; logs go abroad | Surface cross-border/residency gap explicitly. |
+| Remote support operates from another region | Evaluate human access location and transfer rules. |
+| Encrypted snapshot restores a previously deleted row | Verify restore applies current deletion/restriction ledger. |
+| Vendor soft-deletes primary ticket | Bar claiming all copies deleted. |
+| Search index still hits erased contact | Flag derived-copy deletion finding. |
+| DLQ replays stale v1 event carrying raw PII | Enforce version-aware retention and suppression. |
+| Vendor lacks granular per-subject deletion | Flag critical functional gap instead of auto-approving. |
+| Active hold covers one case | Preserve strictly scoped rows; block tenant-wide freeze. |
+| Vendor letter says `"all deleted"` omitting backups | Mark attested-only with backup scope caveats. |
+| Exit revokes SSO while CSV exports linger | Keep offboarding open with copy backlog. |
+| Vendor outage spawns manual CSV workaround | Trigger rapid sharing-path/scope review. |
+| Breach report omits impacted record count | Log evidence gap and escalate vendor cooperation. |
+| Recurring exports lack an assigned data owner | Fail field-necessity authority check. |
+| High finding lacks closure verification proof | Block `VERIFIED_CLOSED` transition. |
+| Reviewer approves exception lacking expiration | Fail exception governance gate. |
+| Read-only partner initiates bulk export | Deny; mandate separate `EXPORT` authorization. |
+| CI test suite reads production PII | Enforce synthetic fixtures and isolation. |
+| Vendor pentest summary covers a different SKU | Reject as irrelevant evidence for this integration. |
+| Audit report uploaded to public link | Trigger evidence-confidentiality finding. |
+| Live integration version diverges from audit manifest | Flag stale approval requiring reassessment. |
+| Contract terminates while SaaS trial retains data | Open offboarding/retention finding. |
 
-### Cách tổ chức bộ test
+### Organizing test suites
 
-**Governance tests:** ownership, purpose, classification, evidence coverage, risk sign-off. **Technical integration:** payload allowlist, auth/tenant, scopes, errors, logs, export, cache, AI and region. **Lifecycle tests:** correction/delete, backup/restore suppression, offboarding, subprocessor/copy evidence. **Negative tests** phải chủ động kiểm role bị deny và field bị cấm, không chỉ chứng minh approved action chạy thành công.
+**Governance tests:** owners, purposes, classifications, evidence coverage, risk approvals. **Technical integration:** payload allowlists, auth/tenant isolation, scopes, errors, telemetry, exports, caches, AI, regions. **Lifecycle tests:** corrections/deletions, backup/restore suppression, offboarding, subprocessors/copies. **Negative tests** actively probe forbidden roles and fields rather than merely running happy paths.
 
-### Phạm vi không thể quan sát phải được nêu
+### Unobservable boundaries must stay explicit
 
-Ví dụ tổ chức có thể test **connector egress và SaaS APIs** nhưng không truy cập vendor cold storage. Kết luận nên nêu **technical observation cho egress/roles**, **attestation/independent evidence cho internal backups**, và **UNKNOWN nếu thiếu bằng chứng**. Không claim kiểm thử end-to-end toàn bộ vendor chỉ vì synthetic API test PASS.
+If you can test **connector egress and SaaS APIs** while vendor cold backups remain off-limits, conclude **technical observation over egress/roles**, **attestation/independent evidence over backups**, and **`UNKNOWN` wherever proof fails**. Never claim whole-vendor E2E verification just because one synthetic API call passed.
 
-## 44. Bài tập tình huống: Vendor audit cho nền tảng CRM/support SaaS
+## 44. Case study: vendor audit for a CRM/support SaaS platform
 
-Một doanh nghiệp thương mại điện tử sử dụng Spring Boot và PostgreSQL để quản lý nhiều tenant, tích hợp một **CRM/support SaaS (Vendor A)** cho ticket khách hàng. Vendor A có cloud hosting, AI summary add-on, analytics service và một số subprocessors. Bộ phận kinh doanh muốn bật tính năng mới để rút ngắn thời gian xử lý ticket.
+A multi-tenant e-commerce platform using Spring Boot and PostgreSQL integrates a **CRM/support SaaS (Vendor A)** for customer ticketing. Vendor A uses cloud hosting, an AI summary add-on, analytics, and multiple subprocessors. Business wants to turn on the AI add-on to speed up ticket handling.
 
-### Hạ tầng và data map hiện tại
+### Current architecture and data map
 
 ~~~text
 Source systems:
@@ -1563,198 +1563,198 @@ Initial proposed decision:
   review new AI partner at next annual audit
 ~~~
 
-### Yêu cầu thực hành
+### Tasks
 
-1. Xây **vendor data-flow inventory** cho source, approved purpose, fields, actions, recipients, regions, vendors B/C/D và copies.
-2. Phân loại **source fields và effective payload**, nêu rủi ro của customerRef, contact relay, free text và documentRef.
-3. Đánh giá **full-entity serialization, OAuth contacts.read.all/reports.export và agent CSV export** so với necessity.
-4. Chỉ rõ **bằng chứng questionnaire, assurance report và DPA** hỗ trợ những controls nào, còn gaps nào.
-5. Thiết kế **synthetic tenant A/B test** để xác minh object/tenant-level permissions và egress allowlist.
-6. Xem xét việc AI add-on mở **purpose/recipient/region/retention/copy graph** mới; xác định go-live gate.
-7. Thiết kế **subprocessor register** có scope cho Vendor B/C/D và remote support.
-8. Đánh giá **vendor logs, search index, attachment previews, webhook retries và backups** như những copy độc lập.
-9. Xây **correction/deletion workflow** phù hợp primary, index, AI summary, backup và hold.
-10. Phân biệt **tính năng được phép tiếp tục** và **tính năng phải RESTRICT/SUSPEND** khi evidence chưa đủ.
-11. Lập **finding/owner/severity/condition/closure evidence** cho ít nhất năm vấn đề.
-12. Đề xuất **risk-based monitoring và trigger review** thay vì chờ một kỳ audit cố định.
-13. Thiết kế **offboarding/contract renewal plan**: return, revoke, deletion, subprocessor và evidence.
-14. Xác định các **đường có khả năng rò dữ liệu qua log/exports/AI** cần contain ngay.
-15. Viết báo cáo kiểm toán không quá khẳng định: phân biệt **OBSERVED, ATTESTED, UNKNOWN, NOT_VERIFIED**.
+1. Build a **vendor data-flow inventory** spanning sources, purposes, fields, actions, recipients, regions, Vendors B/C/D, and copies.
+2. Classify **source fields and live payloads**, highlighting risks in `customerRef`, contact relays, free text, and `documentRef`.
+3. Evaluate **full-entity serialization, OAuth `contacts.read.all`/`reports.export`, and agent CSV exports** against necessity.
+4. Map precisely what **questionnaires, assurance reports, and DPAs** verify vs remaining gaps.
+5. Design **synthetic Tenant A/B tests** proving object/tenant authorization and egress allowlists.
+6. Assess how the AI add-on spawns a new **purpose/recipient/region/retention/copy graph**, defining the go-live gate.
+7. Build a **subprocessor register** scoping Vendors B/C/D and remote support.
+8. Evaluate **logs, search indexes, previews, webhook retries, and backups** as independent copies.
+9. Design a **correction/deletion workflow** covering primaries, indexes, AI summaries, backups, and holds.
+10. Separate **continuable features** from features requiring **`RESTRICT`/`SUSPEND`** pending proof.
+11. Draft **findings, owners, severities, conditions, and closure criteria** for at least five gaps.
+12. Replace fixed annual cycles with **risk-based monitoring and event triggers**.
+13. Plan **offboarding/contract renewal** covering return, revocation, erasure, subprocessors, and evidence.
+14. Pinpoint **log/export/AI leak channels** needing immediate containment.
+15. Write a disciplined audit report distinguishing **`OBSERVED`, `ATTESTED`, `UNKNOWN`, and `NOT_VERIFIED`**.
 
-## 45. Hướng giải tham khảo cho tình huống
+## 45. Reference solution guidance
 
-### Bước 1 – Định nghĩa audit scope theo từng luồng
+### Step 1 — Define audit scope per flow
 
-Chia ra: **ticket create/update**, **order-status response**, **contact relay**, **ticket attachment upload**, **AI summary processing**, **CSV export**, **analytics/logging**, **deletion/restore**. Không đưa mọi chức năng vào một quyết định APPROVE chung.
+Split flows: **ticket create/update**, **order-status replies**, **contact relays**, **attachment uploads**, **AI summaries**, **CSV exports**, **analytics/logging**, and **deletion/restoration**. Never lump all features into one blanket `APPROVE`.
 
-Audit unit gắn **sourceSchemaVersion, Vendor A service/feature version, tenant/workspace, Vendor B/C/D, data category/recipient/region và contract evidence**. Mỗi luồng có own finding/decision và **copy lineage**.
+Anchor each audit unit to **`sourceSchemaVersion`, Vendor A feature/service version, tenant/workspace, Vendors B/C/D, data categories/recipients/regions, and contract evidence**, maintaining distinct findings, decisions, and **copy lineage** per flow.
 
-### Bước 2 – Sửa source egress trước khi tăng control vendor
+### Step 2 — Fix source egress before adding vendor controls
 
-Không gửi full CustomerEntity/OrderEntity/TicketEntity. Tạo **SupportTicketSyncDTO** chỉ chứa ticketRef, category, status, message đã qua owner review và optional contact relay; order-status path chỉ gửi status/approved orderRef. **identityDocumentRef, paymentRef, internalRiskScore, fullAddress** bị cấm theo mục đích ticket thường. Nếu free text thật sự cần, phải đánh giá field/category và khả năng PII/secret trong nội dung.
+Stop serializing full `CustomerEntity`/`OrderEntity`/`TicketEntity`. Introduce **`SupportTicketSyncDTO`** carrying solely `ticketRef`, category, status, owner-vetted messages, and optional contact relays; order updates emit strictly status and approved `orderRef`. Prohibit `identityDocumentRef`, `paymentRef`, `internalRiskScore`, and `fullAddress` for routine tickets, classifying and guarding free text carefully.
 
-Thiết kế **explicit projection ở SQL/service mapper**, không SELECT *; **schema/contract tests** phát hiện fields mới trước release. Nếu business sau này cần identityDocumentRef, đó là **new high-risk data flow** phải có purpose/recipient/technical controls/evidence riêng, không tự add field.
+Enforce **explicit SQL/mapper projections** (no `SELECT *`) plus **CI schema/contract tests** catching unexpected fields pre-release. Any future demand for `identityDocumentRef` opens a distinct **high-risk flow review** rather than silently editing a DTO.
 
-### Bước 3 – Thu hẹp IAM và tenant isolation
+### Step 3 — Tighten IAM and tenant isolation
 
-Thay OAuth read-all-contacts/reports.export bằng **scopes tối thiểu có thể** mà provider hỗ trợ; nếu provider không có quyền đủ hẹp, cân nhắc **scoped API proxy/alternate design hoặc vendor fit review**, không cấp quyền rộng mà thiếu compensating controls. Giới hạn vendor agents theo team/assigned tickets, chặn external share links không duyệt, kiểm role membership/export.
+Replace `contacts.read.all` and `reports.export` with **minimum viable scopes**; if the SaaS lacks granular scopes, insert a **scoped API proxy, re-architect, or re-evaluate vendor fit** rather than granting wildcard access lacking compensating controls. Scope vendor agents to teams/assigned tickets, kill unapproved public share links, and audit export memberships.
 
-Synthetic tenant A/B test đã thấy cross-tenant access, đây là **serious authorization finding**; hạn/tạm dừng những action liên quan, phối hợp vendor khắc phục và test lại bằng test identities trước khi mở data nhạy cảm. Không dùng production data trong thử nghiệm.
+Since synthetic Tenant A/B probes exposed cross-tenant reads — a **critical authorization flaw** — freeze impacted actions, fix isolation with the vendor, and re-verify solely via synthetic test identities before live sensitive traffic runs.
 
-### Bước 4 – Phân biệt bằng chứng vendor với controls thực
+### Step 4 — Separate vendor assertions from real controls
 
-**Encryption self-attestation** hỗ trợ claim về encryption nhưng không chứng minh tenant isolation, data minimization, region hoặc xóa. **Assurance report** chỉ bao phủ core platform theo phạm vi, **không chứng minh AI add-on**. **DPA core support** cần đối chiếu với AI use, secondary processing, Vendor C/D và retention; nếu chưa bao gồm, không suy nó tự hợp thức hóa mọi luồng mới.
+**Encryption self-attestations** back storage encryption without proving tenant isolation, minimization, residency, or erasure. **Assurance reports** cover core services within bounds while **explicitly excluding the AI add-on**. Check the **core DPA** against AI data reuse, Vendors C/D, and retention; absent coverage leaves new flows unapproved.
 
-Ghi **assurance source, period, service/feature exclusions, deviations và customer responsibility**. Những gì chưa test hoặc chưa có evidence phải ghi **NOT_VERIFIED/UNKNOWN**, không PASS.
+Record **sources, periods, feature carve-outs, deviations, and CUECs**, leaving unverified items **`NOT_VERIFIED`/`UNKNOWN`** instead of `PASS`.
 
-### Bước 5 – Dừng hoặc hạn chế các luồng rủi ro cao
+### Step 5 — Restrict or suspend high-risk flows
 
-Một quyết định tham khảo là **RESTRICT/SUSPEND full-entity sync và cross-tenant data access** cho đến khi khắc phục. **RESTRICT AI raw-ticket summary và identityDocumentRef sync** vì purpose/subprocessor/region/retention/technical path chưa được duyệt. Có thể **APPROVE_WITH_CONDITIONS một ticket metadata-only flow** khi đã xác minh object/tenant enforcement, connector allowlist, quyền và đúng terms; nếu chưa verify điều kiện thiết yếu thì chưa go-live.
+Recommend **`RESTRICT`/`SUSPEND` on full-entity syncs and cross-tenant paths** pending fixes. **`RESTRICT` AI raw-ticket summaries and `identityDocumentRef` syncs** until purpose, subprocessor, region, retention, and technical paths pass. Allow **`APPROVE_WITH_CONDITIONS` on minimal ticket metadata syncs** only after verifying object/tenant ACLs, field allowlists, permissions, and contract terms.
 
-### Bước 6 – Đóng gaps ở vendor copies và subprocessors
+### Step 6 — Close copy and subprocessor blind spots
 
-Map Vendor B/C/D theo **data fields/categories, purpose, processing location, remote access, contract/notification mechanism, retention và deletion capability**. Kiểm raw ticket trong **search index, attachment preview, AI prompt/output, observability D, webhook retry/DLQ, CSV exports, cold backup**. Primary deletion chưa đủ nếu các copies vẫn có thể được search/phục vụ.
+Map Vendors B/C/D across **fields, purposes, locations, remote access, notices, retention, and deletion limits**. Inspect **search indexes, previews, AI prompts/outputs, observability D, DLQs, CSV exports, and cold backups** — primary deletes alone leave searchable summaries intact.
 
-### Bước 7 – Xử lý correction/deletion có kết quả trung thực
+### Step 7 — Deliver honest correction and deletion outcomes
 
-Khi contact bị sửa/xóa theo quyết định có thẩm quyền, propagation phải tìm đúng records ở Vendor A và các downstream copies, áp **current restriction/correction** cho index/AI summary/exports có thể update; backup/hold theo vòng đời riêng và restore suppression khi cần. Vendor delete API trả 200 chỉ chứng minh **request được phản hồi theo API semantics**, chưa phải evidence đã xóa mọi copy. Ghi **PENDING_VENDOR_ATTESTATION/PARTIAL_VERIFIED/UNKNOWN_BACKUP_SCOPE** khi phù hợp.
+Propagate authorized corrections/deletions to Vendor A and downstream copies cleanly across indexes, AI summaries, and exports; isolate backups/holds under governed lifecycles and restore suppression. HTTP 200 proves **API request receipt only** — report **`PENDING_VENDOR_ATTESTATION` / `PARTIAL_VERIFIED` / `UNKNOWN_BACKUP_SCOPE`** honestly.
 
-### Bước 8 – Kiểm soát logs và sự cố có thể đã xảy ra
+### Step 8 — Contain telemetry leaks and trace impact
 
-Synthetic phone marker trong telemetry cho thấy **payload data có đường đi tới log/observability**; yêu cầu containment, giảm raw capture, xét data region/vendor D/retention và quét các bản log liên quan theo quyền. Không đưa raw contact vào audit ticket. Việc user A đọc ticket B từ synthetic test là **control failure**, cần đánh giá có khả năng ảnh hưởng dữ liệu thật và trigger incident process theo evidence.
+Seeing synthetic phone markers inside error telemetry proves **payload leakage to observability sinks**. Contain raw captures immediately, inspect Vendor D's region and retention, and sweep affected logs under authorization without dumping raw PII into audit tickets. Treat synthetic cross-tenant reads as a **control failure** requiring investigation for real-data exposure and incident escalation.
 
-### Bước 9 – Bằng chứng hoàn thành và quyết định
+### Step 9 — Closure criteria and approval conditions
 
-Để mở ticket status flow, cần **approved field contract, revised scopes/roles, tenant negative tests PASS, vendor terms/recipient map, verified egress, log sanitization test, export controls và copy/retention plan**. Những câu trả lời của vendor chưa thể tự kiểm cần **assurance state và limitations**; residual risk nếu có phải được chấp nhận đúng thẩm quyền/scope/hạn.
+Opening ticket status syncs demands **approved field contracts, narrowed scopes/roles, passing tenant negative tests, updated subprocessor/terms maps, verified egress, sanitized logs, export guards, and copy/retention plans**. Unverifiable vendor assurances stay marked with **assurance tiers and limits**, while residual risk requires explicit time-boxed sign-off.
 
-### Bước 10 – Continuous review và exit plan
+### Step 10 — Continuous reviews and exit plans
 
-Tạo triggers cho **new source field, vendor AI partner, retention/location change, OAuth expansion, incident và subject requests**. Chuẩn bị **export/return có contract, revoke OAuth/SSO/guest, xóa primary/index/exports và đối soát backup/subprocessor copies** khi kết thúc hợp tác. Không chờ hợp đồng hết hạn mới phát hiện vendor không có cơ chế trả/xóa dữ liệu.
+Wire triggers for **new source fields, AI vendor switches, retention/location shifts, OAuth growth, breaches, and DSRs**. Prepare **contracted exports/returns, OAuth/SSO/guest revocations, primary/index/export purges, and backup/subprocessor checks** upfront rather than discovering missing deletion paths at contract expiry.
 
-### Báo cáo ra quyết định ví dụ
+### Illustrative verdict summary
 
-| Luồng/action | Decision tham khảo | Điều kiện/giới hạn |
+| Flow / action | Reference decision | Conditions / limits |
 | --- | --- | --- |
-| **Ticket metadata-only sync** | CONDITIONAL | Chỉ sau IAM/tenant/payload checks, không nhận raw profile. |
-| **Order-status update** | CONDITIONAL | Narrow fields, scoped record/recipient, no full entity. |
-| **Raw full-entity customer sync** | RESTRICT | Thay mapper/source projection và review necessity. |
-| **Bulk contact CSV export** | RESTRICT | Cấp EXPORT riêng, volume/approval/audit/recipient. |
-| **AI summary trên raw tickets** | SUSPEND/RESTRICT | Vendor C/region/purpose/training/retention and ACL gap. |
-| **IdentityDocumentRef sharing** | REJECT for current purpose | Phải tạo request/purpose khác nếu có căn cứ. |
-| **Cross-tenant ticket read** | BLOCK until fixed | Verify root cause và negative tests. |
-| **Primary ticket deletion** | PARTIAL evidence | Không đồng nghĩa search/AI/backups đã xóa. |
+| **Ticket metadata-only sync** | `CONDITIONAL` | Post IAM/tenant/payload fixes only; zero raw profiles. |
+| **Order-status updates** | `CONDITIONAL` | Narrow fields, scoped records/recipients; no full entities. |
+| **Raw full-entity sync** | `RESTRICT` | Replace mappers with source projections; recheck necessity. |
+| **Bulk contact CSV export** | `RESTRICT` | Separate `EXPORT` authorization, caps, audits, recipients. |
+| **AI summary over raw tickets** | `SUSPEND`/`RESTRICT` | Open gaps on Vendor C, regions, purpose, training, retention, ACLs. |
+| **`IdentityDocumentRef` sharing** | `REJECT` (current purpose) | Needs distinct authorized request/purpose if grounded. |
+| **Cross-tenant ticket read** | `BLOCK` until fixed | Verify root cause and pass negative isolation suites. |
+| **Primary ticket deletion** | `PARTIAL` evidence | Does not establish erasure across search, AI, or backups. |
 
-Đây là **hướng giải thiết kế**, không phải quyết định pháp lý hoặc security acceptance cho một vendor có thật. Người có thẩm quyền cần đánh giá **evidence thực và obligations applicable** trước khi dùng trong sản phẩm.
+This is **design guidance**, not a legal ruling or security sign-off on any live vendor. Competent authorities must weigh **live evidence and applicable duties** before production rollout.
 
-## 46. Anti-pattern và sai lầm phổ biến trong Vendor audit
+## 46. Common anti-patterns and vendor audit mistakes
 
-| Anti-pattern | Vấn đề | Cách sửa |
+| Anti-pattern | Issue | Fix |
 | --- | --- | --- |
-| Vendor có chứng chỉ nên APPROVE mọi feature | Scope của chứng chỉ có giới hạn | Map service/feature/period và customer controls. |
-| Questionnaire toàn “Yes” là bằng chứng | Self-attestation không chứng minh runtime | Yêu cầu evidence/case-specific tests. |
-| Chỉ audit một lần lúc procurement | Data flow, feature, region và terms có thể thay | Event-driven/periodic monitoring theo risk. |
-| Audit theo brand thay vì integration | Cùng vendor có nhiều sản phẩm/recipients | Scope theo service, workspace, feature và flow. |
-| Không xác định data owner | Không ai phê duyệt field necessity | Gắn owner, purpose, action và evidence. |
-| Data classification chỉ ở cấp database | Field RESTRICTED trong bảng hỗn hợp bị bỏ qua | Field/JSON/record class inventory. |
-| “Mã hóa” là đủ để chia sẻ mọi dữ liệu | Vendor vẫn có plaintext/decrypt | Minimize first + IAM/key/recipient review. |
-| Chỉ xét contract mà không test payload | SDK/serializer vẫn gửi full entity | Synthetic egress và exact field-set tests. |
-| OAuth scope read-all cho tiện | Access nhiều hơn tác vụ cần | Least privilege/scoped proxy/vendor-fit review. |
-| Role có READ thì có EXPORT | Bulk export có rủi ro khác | Action-specific export controls. |
-| Được đọc một ticket nên được đọc tenant | Tenant/record ownership không được enforce | Negative tenant tests, scoped role. |
-| Client-supplied tenantRef là trusted | Người gọi có thể giả mạo | Server-side trusted authorization. |
-| Hash contactEmail nghĩa là anonymous | Dễ dò/link với vendor dataset | Linkability/privacy risk review. |
-| UI masking đã bảo vệ primary store | Admin/exports/backups còn raw | Source minimization + effective access tests. |
-| Data ở approved region là mọi processing ở đó | Logs/AI/remote access/backup có thể khác | Map mọi access/copy location. |
-| SaaS vendor được duyệt tức AI add-on được duyệt | Model provider/purpose/retention mới | Separate feature & subprocessor review. |
-| Chỉ giữ danh sách vendor, bỏ subprocessors | Onward data recipients không được đánh giá | Versioned onward sharing register. |
-| Vendor staff support không tính là data transfer | Remote access là một processing path | Human access/location/JIT review. |
-| Không có incident log = không incident | Có thể thiếu visibility | Evidence coverage/limitations rõ. |
-| DPA có điều khoản delete = data đã xóa | Contract không chứng minh execution | Per-store deletion and attestation evidence. |
-| API delete 200 = all copies gone | Search, cache, backup, DLQ vẫn còn | Copy-level lifecycle & restore suppression. |
-| Revoke OAuth xong là offboard xong | Vendor có historical data/exports | Return/delete/backup/subprocessor workflow. |
-| Giữ backup vô hạn “để an toàn” | Vượt mục đích và tăng rủi ro | Record-class retention, scoped holds. |
-| Xóa full backup để xóa một subject | Có thể phá recovery/records khác | Scoped decision and backup reconciliation. |
-| Audit logs luôn được giữ vô hạn | Logs có PII/secret và copies | Minimized event schema, approved retention. |
-| Ping vendor không thấy trả lời thì auto PASS | Critical gaps vẫn tồn tại | UNKNOWN/RESTRICT và assigned follow-up. |
-| Self-scanning vendor không xin phép | Có thể trái ủy quyền/thỏa thuận | Permissioned synthetic tests and attestation. |
-| Use production customer samples để audit | Tạo egress/leak mới | Synthetic canaries và controlled evidence. |
-| Đưa SOC report vào public issue | Có thể lộ security posture/vendor confidential | Restricted evidence store. |
-| Chỉ xem score, bỏ mandatory control failures | Critical purpose/tenant gap bị “bù điểm” | Go/no-go controls independent from score. |
-| APPROVE_WITH_CONDITIONS nhưng không enforce | Raw actions vẫn chạy | Feature/action scopes và technical gate. |
-| Một exception dùng cho mọi tenant | Risk acceptance quá rộng | Principal/service/category/expiry-specific. |
-| Finding closed vì vendor nói fixed | Không có test/control evidence mới | Closure criteria và retest/attestation. |
-| Data map chỉ có primary DB | Search/AI/telemetry/backups bị bỏ sót | Derived copy lineage and retention. |
-| Source correction không đến vendor AI summary | Old information tiếp tục được phục vụ | Propagation and reindexing/deletion plan. |
-| Chỉ định một chu kỳ audit bất biến | Material change xảy ra bất cứ lúc nào | Risk-based + event-triggered review. |
-| Không có exit plan trước go-live | Vendor có thể khóa dữ liệu hoặc không hỗ trợ purge | Test data portability/deletion early. |
-| Vendor support test là permission to pentest | Có thể vượt phạm vi cho phép | Written test authorization/scope. |
-| Không biết physical backup erasure nhưng báo verified | Đánh đồng attestation với observation | Separate evidence state and limitations. |
-| Security pass = legal basis pass | Hai nhóm quyết định khác nhau | Privacy/legal review theo applicable purpose. |
-| Chỉ dùng tên vendor trong metrics | Không theo service/data flow/feature drift | Opaque flowRefs và per-control coverage. |
+| Certified vendor -> auto-`APPROVE` all features | Certs hold narrow scope bounds | Map exact services, features, periods, CUECs. |
+| All-"Yes" questionnaire = verified proof | Self-claims don't verify runtime | Demand scoped evidence and synthetic tests. |
+| Auditing once at procurement | Flows, features, regions, and terms drift | Enforce risk-based periodic & event triggers. |
+| Auditing by vendor brand instead of integration | Vendors span diverse products/tenants | Scope per service, workspace, feature, flow. |
+| Missing data owners | Nobody vets field necessity | Bind owners, purposes, actions, evidence. |
+| Classifying only at table/DB level | `RESTRICTED` columns hidden inside mixed tables slip out | Maintain field/JSON/record inventories. |
+| "Encrypted" justifies sharing everything | Vendors hold plaintext/decrypt paths | Minimize upfront + audit IAM/keys/recipients. |
+| Checking contracts without testing live payloads | SDKs/serializers emit full entities anyway | Inspect live synthetic egress fieldsets. |
+| Granting read-all OAuth scopes for speed | Excess reach beyond tasks | Enforce least privilege / proxies / vendor fit checks. |
+| `READ` automatically grants `EXPORT` | Bulk exports amplify blast radius | Separate action-specific export controls. |
+| One ticket access grants whole tenant | Missing object/tenant boundaries | Run negative tenant tests and scope roles. |
+| Trusting client-supplied `tenantRef` | Callers forge tenant headers | Enforce server-side trusted authz. |
+| Calling hashed `contactEmail` anonymous | Easily cracked/joined against vendor tables | Evaluate linkability and privacy risk. |
+| UI masking secures primary data | Admins, exports, and backups stay raw | Minimize at source + test effective access. |
+| Primary data in approved region = everything local | Logs, AI, remote support, backups cross borders | Map every access and copy location. |
+| Core SaaS approved -> AI add-on auto-approved | Introduces new models, purposes, retention | Trigger separate feature & subprocessor audits. |
+| Listing primary vendors without subprocessors | Downstream recipients escape review | Maintain versioned onward registers. |
+| Ignoring vendor remote support as a transfer | Remote views represent active processing | Audit human access, locations, JIT sessions. |
+| Zero logged incidents = zero breaches | Logs may simply lack coverage | Document evidence bounds/limitations openly. |
+| DPA delete clause = verified erasure | Contracts do not run deletes | Capture per-store deletion and attestation proof. |
+| API `200` on delete = all copies gone | Search, caches, backups, DLQs survive | Track copy lifecycles and restore suppression. |
+| OAuth revoked = offboarding done | Historical tables and exports persist | Execute full return/delete/backup/subprocessor exit. |
+| Indefinite backups `"for safety"` | Breaches purpose limits and widens risk | Enforce record-class retention and scoped holds. |
+| Wiping whole backups for one subject | Breaks recovery and destroys others' data | Apply scoped decisions and backup reconciliation. |
+| Retaining audit logs forever unminimized | Logs hoard PII/secrets/copies | Minimize schemas and bound retention. |
+| Vendor silent -> auto-`PASS` | Critical blind spots persist | Mark `UNKNOWN`/`RESTRICT`; assign follow-ups. |
+| Unsolicited pentesting/scanning vendors | Violates authorization and agreements | Use permissioned synthetic tests and attestations. |
+| Using live customer PII in audit probes | Causes fresh unauthorized leaks | Use inert synthetic canaries and controlled proof. |
+| Pasting SOC reports into public tickets | Exposes confidential security postures | Lock inside ACL-governed evidence vaults. |
+| Letting numeric scores excuse failed blockers | High scores mask missing purpose/tenant gates | Enforce independent go/no-go controls. |
+| `APPROVE_WITH_CONDITIONS` unenforced in runtime | Raw risky syncs keep running | Enforce feature/action gates in code/IAM. |
+| Tenant-wide blanket exceptions | Overbroad risk waivers | Scope by principal, service, category, expiry. |
+| Closing findings on vendor `"fixed"` replies | Unverified claims mask persistent flaws | Verify closure criteria via retests/attestations. |
+| Mapping primary DBs only | Omits search, AI, telemetry, backups | Build full derived lineage and retention. |
+| Source edits fail to update vendor AI summaries | Stale data keeps surfacing | Wire correction propagation and reindexing. |
+| Fixed calendar audit cycles only | Material shifts hit mid-cycle | Pair risk cadence with event triggers. |
+| Launching without exit plans | Vendor lock-in blocks returns or purges | Validate portability and deletion pre-launch. |
+| Treating support sandboxes as pentest scope | Exceeds authorized boundaries | Require explicit written test scopes. |
+| Claiming verified backup wipes unproven | Conflates vendor letters with proof | Separate evidence tiers and limits. |
+| Security `PASS` = legal basis `PASS` | Security controls never confer lawful processing | Obtain legal/privacy sign-off per purpose. |
+| Aggregating KPIs by vendor name alone | Misses service/flow/feature drift | Track opaque `flowRef` and per-control coverage. |
 
-## 47. Checklist tự đánh giá cho một Vendor audit
+## 47. Self-assessment checklist for a vendor audit
 
-- Tôi xác định đúng **vendor, pháp nhân, service, feature, tenant, integration và phiên bản** cần audit?
-- Tôi phân biệt **vendor audit, security due diligence, DPA review, technical integration test và exit audit**?
-- Tôi đã lập **source→projection→vendor→subprocessor→copy→deletion data map**?
-- Tôi xác định **data categories, sensitivity, linkability, purpose, record class và owner**?
-- Tôi hiểu phân loại **field và free text/attachment** thay vì chỉ gắn nhãn toàn database?
-- Tôi chứng minh **từng field cần thiết với task/recipient**, không chấp nhận full entity vì dễ tích hợp?
-- Tôi đã xét **precision, population, volume, time window và recipient** của data sharing?
-- Một field documentRef/presigned link có được xem là **khả năng truy cập nội dung nhạy cảm**?
-- Tôi kiểm tra **READ, SEARCH, EXPORT, SHARE, AI_PROCESS, BACKUP, DELETE** như những actions khác nhau?
-- Tôi có **field contract version và allowed output paths** cho API/webhook/ETL?
-- Tôi có **owner phê duyệt purpose và data necessity** độc lập với developer integration?
-- Tôi biết **liên hệ giữa risk tier, inherent risk, controls/evidence và residual risk**?
-- Tôi không dùng **một điểm thấp** để bù cho unapproved purpose hoặc mandatory control fail?
-- Tôi hiểu **SOC/ISO/pentest report** có service, period, exception và CUEC/scope limitations?
-- Tôi phân biệt **VENDOR_ATTESTED, OBSERVED, INDEPENDENTLY_ASSESSED, NOT_VERIFIED**?
-- Tôi không biến một self-attestation **encryption=true** thành PASS cho mọi data controls?
-- DPA/SOW/terms đã nêu đúng **categories, processing operations, purpose, recipient, onward sharing, incident, exit**?
-- Tôi không bịa **thời hạn thông báo/retention pháp lý chung** nếu chưa rõ jurisdiction/contract?
-- Tôi có **subprocessor inventory** cho những flows/features đang hoạt động?
-- Khi có new AI add-on/model provider, tôi có **reassessment purpose/region/retention/recipient**?
-- Tôi đã xét **primary/backup/telemetry/AI/remote support locations**, không chỉ hosting region?
-- IAM/OAuth có **least privilege, tenant isolation, field/action-level restrictions và revoke**?
-- Tôi đã thử **synthetic tenant A/B** và denied roles trong phạm vi được phép?
-- Tôi biết **vendor có RBAC** nhưng customer connector có thể cấp scopes quá rộng?
-- Tôi đã kiểm **KMS/key custody, decrypt grants, backups, plaintext logs**, không chỉ TLS?
-- Tôi ưu tiên **omit/project** trước khi gửi; masking/tokenization không tự hạ source classification?
-- Tôi có kiểm **headers, URLs, free text, attachments, JSON paths và serializer drift**?
-- Tôi biết **log/APM/error tracking/search index/AI transcript/DLQ** là bản sao dữ liệu?
-- Tôi đã kiểm **raw response logging, debugging, webhook retry và DLQ retention**?
-- Vendor có **data map cho primary, derived, search, cache, exports, backups, versions và subprocessors**?
-- Retention dựa **record class/purpose/trigger/valid hold**, không chỉ sensitivity level?
-- Vendor có thể hỗ trợ **access/correction/deletion/restriction** đúng record scope?
-- Tôi hiểu **delete API success** không tự xác minh mọi backup/copy đã xóa?
-- Restore process có **apply current deletion/correction/labels/access restrictions** trước phục vụ?
-- Có **incident response/cooperation process** và thông tin affected data scope phù hợp?
-- Tôi không suy **absence of logs = no access**?
-- Business continuity/vendor fallback có **narrow data contracts**, không chia full DB khi khẩn cấp?
-- Offboarding có **data return, credential/SSO revoke, copy disposition và subprocessor follow-up**?
-- Evidence manifest ghi **claim, exact service/feature/period, evidence type, assurance và limitations**?
-- Audit finding có **controlRef, affected categories, severity, owner, action, closure evidence**?
-- Một **APPROVE_WITH_CONDITIONS** có quyền được giới hạn và enforced ở runtime?
-- Critical UNKNOWN gây **RESTRICT/REVIEW**, không mặc định PASS?
-- Review triggers bao gồm **new field, scope, AI, subprocessor, region, incident, retention và contract change**?
-- Tôi có metrics theo **flows/field necessity/evidence coverage/permission drift/copy backlog**, không chỉ số PDF audit?
-- Tôi không gửi **PII, secrets hoặc confidential vendor reports** vào test/log/issue không được duyệt?
-- Tôi có thể chỉ ra **điều đã quan sát, điều vendor attested, phần còn UNKNOWN** trong report cuối?
-- Tôi có thể giải thích **vì sao một vendor được phép xử lý status metadata nhưng không được phép nhận raw identity documents**?
+- Did I identify the exact **vendor entity, service, feature, tenant, integration, and version** in scope?
+- Did I distinguish **vendor audits, security due diligence, DPA reviews, technical tests, and exit audits**?
+- Did I map **source -> projection -> vendor -> subprocessor -> copy -> deletion** end-to-end?
+- Did I bind **data categories, sensitivity, linkability, purposes, record classes, and owners**?
+- Did I classify **individual fields, free text, and attachments** instead of labeling tables broadly?
+- Did I justify **each field's necessity per task/recipient**, rejecting full entities sent for convenience?
+- Did I weigh **precision, cohort size, volumes, time bounds, and recipients**?
+- Did I treat `documentRef`/presigned links as **capabilities exposing underlying sensitive content**?
+- Did I evaluate **`READ`, `SEARCH`, `EXPORT`, `SHARE`, `AI_PROCESS`, `BACKUP`, and `DELETE`** separately?
+- Did I enforce **versioned field contracts and output allowlists** on APIs, webhooks, and ETLs?
+- Is **purpose and field necessity approval** independent of connector developers?
+- Do I connect **risk tiers, inherent exposure, evidenced controls, and residual risk** cleanly?
+- Do I prevent **numeric scores** from waiving unapproved purposes or failed go/no-go gates?
+- Do I inspect **SOC/ISO/pentest reports** for service scope, periods, exceptions, and CUECs?
+- Do I separate **`VENDOR_ATTESTED`, `OBSERVED`, `INDEPENDENTLY_ASSESSED`, and `NOT_VERIFIED`**?
+- Do I reject upgrading `encryption=true` self-claims into whole-control `PASS` ratings?
+- Do DPAs/SOWs align **categories, operations, purposes, recipients, onward chains, breaches, and exits**?
+- Do I avoid inventing **generic notice/retention timelines** lacking jurisdiction/contract authority?
+- Do I keep an up-to-date **subprocessor inventory** mapped to active flows and features?
+- Do new AI add-ons or model swaps trigger **purpose, region, retention, and recipient reassessments**?
+- Did I map **primary, backup, telemetry, AI, and remote support locations**, beyond hosting dropdowns?
+- Do IAM/OAuth setups enforce **least privilege, tenant fences, field/action caps, and revocation**?
+- Did I run **synthetic Tenant A/B isolation and negative role tests** inside authorized scopes?
+- Do I audit **customer-owned connector scopes** alongside vendor RBAC capabilities?
+- Did I verify **KMS/key custody, decrypt rights, backups, and plaintext logs** rather than stopping at TLS?
+- Do I prioritize **dropping/projecting upfront**, preserving sensitivity under masking/tokenization?
+- Did I check **headers, URLs, free text, attachments, JSON paths, and serializer drift**?
+- Do I track **logs, APMs, crash trackers, search indexes, AI traces, and DLQs** as persistent copies?
+- Did I inspect **raw response logs, debug modes, webhook retries, and DLQ TTLs**?
+- Does the vendor inventory cover **primaries, derivatives, search, caches, exports, backups, versions, and subprocessors**?
+- Do retention rules anchor to **record classes, purposes, triggers, and holds** instead of labels alone?
+- Can the vendor execute **access, correction, deletion, and restriction** cleanly per record scope?
+- Do I recognize **API delete success** never verifies backup or derivative copy erasure?
+- Do DR restores **reapply current deletions, corrections, labels, and ACLs** pre-serving?
+- Are **incident notifications, cooperation, and affected-scope forensics** cleanly defined?
+- Do I avoid equating **missing logs with zero access**?
+- Do emergency continuity fallbacks preserve **narrow data contracts** rather than dumping full DBs?
+- Do exit plans enforce **returns, OAuth/SSO/guest revocations, copy disposal, and subprocessor checks**?
+- Do evidence manifests bind **claims, exact services/periods, evidence types, assurances, and limits**?
+- Do findings cite **`controlRef`, affected categories, severity, owners, remediation, and closure proof**?
+- Are **`APPROVE_WITH_CONDITIONS`** limits technically enforced at runtime?
+- Do critical `UNKNOWN` gaps trigger **`RESTRICT`/`REVIEW`** rather than default `PASS`?
+- Do triggers cover **new fields, scopes, AI features, subprocessors, regions, breaches, retention, and contracts**?
+- Do metrics measure **flows, field necessity, coverage, permission drift, and copy backlogs** instead of PDF counts?
+- Did I keep **live PII, secrets, and confidential vendor reports** out of open logs and QA tickets?
+- Does my final report separate **observed facts, vendor attestations, and `UNKNOWN` gaps**?
+- Can I explain clearly **why a vendor can handle status metadata while remaining barred from raw identity documents**?
 
-## 48. Kết quả học tập và bộ hồ sơ Vendor audit tối thiểu
+## 48. Learning outcomes and minimum vendor audit dossier
 
-Một nhóm triển khai Vendor audit phục vụ **Security Data Protection – Classification & Minimization** nên có ít nhất bốn nhóm artifact:
+Teams applying vendor audits within **Security Data Protection – Classification & Minimization** should maintain at least four core artifact groups:
 
-1. **Vendor data-flow inventory và field necessity matrix:** vendor/service/feature, source category và labels, purpose/action, fields/records, tenants, recipients/subprocessors/regions, copy lineage.
-2. **Contract/assurance/evidence register:** DPA/SOW, control requirements, independent assurance scope, configuration/technical test results, claims/limitations, evidence review periods.
-3. **Policy/decision/finding records:** risk tier/inherent và residual risk, go/no-go controls, APPROVE/CONDITIONAL/RESTRICT/REJECT/SUSPEND scope, owners, remediation/exception/expiry và closure evidence.
-4. **Runtime/lifecycle/exit verification:** actual egress payload, IAM/OAuth roles, data location/log/AI/backup, retention/correction/deletion/restore tests, continuous monitoring, data return và offboarding disposition.
+1. **Vendor data-flow inventory and field necessity matrix:** vendors/services/features, source categories and labels, purposes/actions, fields/rows, tenants, recipients/subprocessors/regions, and copy lineage.
+2. **Contract/assurance/evidence register:** DPAs/SOWs, required controls, independent assurance scopes, configuration/technical test results, claims/limitations, and evidence review cadences.
+3. **Policy/decision/finding records:** risk tiers, inherent vs residual risk, go/no-go blockers, `APPROVE`/`CONDITIONAL`/`RESTRICT`/`REJECT`/`SUSPEND` scopes, owners, mitigations/exceptions/expiries, and closure proof.
+4. **Runtime/lifecycle/exit verification:** live egress payloads, IAM/OAuth entitlements, locations/logs/AI/backups, retention/correction/deletion/restore checks, drift monitoring, data returns, and offboarding outcomes.
 
-Nếu thiếu **(1)**, không biết vendor thực sự nhận gì; nếu thiếu **(2)**, dễ suy một chứng chỉ đáp ứng mọi control; nếu thiếu **(3)**, findings không chuyển thành giới hạn quyền thực tế; nếu thiếu **(4)**, dữ liệu có thể tiếp tục tồn tại hoặc bị dùng sai sau khi policy và hợp đồng đã được duyệt.
+Without **(1)**, you never know what vendors truly receive; without **(2)**, certificates create false comfort; without **(3)**, findings fail to curb runtime permissions; without **(4)**, excess copies linger and get misused long after approvals settle.
 
-### Kết quả học tập mong đợi
+### Expected outcomes
 
-Người học có thể **xác định phạm vi Vendor audit theo từng luồng dữ liệu**, đọc và đối chiếu classification với purpose/recipient, vẽ lineage qua vendor và subprocessors, đánh giá **necessity/minimization, IAM, encryption, masking, telemetry, region, retention, deletion, backup/restore, incident response và offboarding**, phân biệt **tự khai, hợp đồng, báo cáo bảo đảm và test kỹ thuật**, đồng thời xây dựng **policy YAML, evidence manifest JSON, SQL audit catalog, decision pseudocode, Mermaid approval workflow, ma trận kiểm thử, metrics/KRI và case study** để đưa ra kết luận có bằng chứng và giới hạn rõ ràng.
+Learners can **scope vendor audits per concrete data flow**, align classifications against purposes and recipients, map vendor/subprocessor copy lineage, evaluate **necessity/minimization, IAM, encryption, masking, telemetry, residency, retention, deletion, backup/restore, breach response, and offboarding**, separate **self-assertions, contracts, assurance reports, and technical tests**, and author **YAML policies, JSON evidence manifests, SQL governance catalogs, decision pseudocode, Mermaid workflows, test matrices, KRIs, and case studies** yielding strictly evidenced, clearly bounded conclusions.
 
-**Kết luận:** Vendor audit không phải việc điền bảng câu hỏi một lần hoặc sưu tầm chứng chỉ. Nó là một **vòng kiểm soát dữ liệu theo quan hệ và thời điểm**, bắt đầu bằng **giảm tối đa dữ liệu cần gửi**, tiếp tục bằng **kiểm chứng quyền, mục đích, bên nhận, các bản sao và bằng chứng**, và kết thúc bằng **theo dõi thay đổi, xử lý nghĩa vụ vòng đời và offboarding có thể đối soát**. Mỗi luồng cần trả lời được: **đúng dữ liệu, đúng người nhận, đúng mục đích, đúng phạm vi và đúng thời hạn có thể kiểm chứng**.
+**Conclusion:** A vendor audit is neither a one-time procurement survey nor a folder of PDF certificates. It is a **continuous, relationship- and version-scoped data control loop** starting with **minimizing shared data upfront**, continuing through **verifying privileges, purposes, recipients, copies, and evidence**, and closing with **change tracking, lifecycle compliance, and auditable offboarding**. Every outbound flow must prove **right data, right recipient, right purpose, right scope, and verifiable duration**.

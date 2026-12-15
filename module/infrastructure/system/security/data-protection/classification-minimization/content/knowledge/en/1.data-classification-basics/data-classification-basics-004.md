@@ -1,71 +1,71 @@
-# Mục tiêu của persistent label
+# Purpose of Persistent Labels
 
-Trong bảo vệ dữ liệu, việc phân loại chỉ có giá trị khi các hệ thống tiếp tục **nhận biết được mức độ nhạy cảm và nghĩa vụ xử lý của dữ liệu** sau khi dữ liệu được lưu, truyền, sao chép hoặc biến đổi. Đây là lý do cần *persistent label* (nhãn phân loại có tính duy trì).
+In data protection, classification is only valuable when systems continue to **recognize the sensitivity level and handling obligations of data** after it is stored, transmitted, copied, or transformed. This is why *persistent labels* are needed.
 
-Bài học thuộc chương **Khái niệm phân loại** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mục tiêu của module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu: từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Data Classification Basics** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's goal is to design data classification and minimization policies: from inventory, sensitivity labeling, defining usage purposes and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the entire lifecycle.
 
-Sau bài học, người học có thể giải thích mục tiêu của persistent label; phân biệt nhãn duy trì với nhãn chỉ tồn tại tạm thời; xác định điểm cần kế thừa, cập nhật và thực thi nhãn trong luồng dữ liệu; đồng thời kiểm tra liệu dữ liệu nhạy cảm có bị mất nhãn khi đi qua nhiều hệ thống hay không.
+After this lesson, learners can explain the purpose of persistent labels; distinguish persistent labels from transient labels; identify points where labels must be inherited, updated, and enforced across data flows; and verify whether sensitive data loses its labels when passing through multiple systems.
 
-## 1. Persistent label là gì?
+## 1. What Is a Persistent Label?
 
-**Persistent label** là thông tin phân loại được **gắn một cách bền vững và có thể truy vết** với đối tượng dữ liệu, để hệ thống vẫn biết dữ liệu thuộc loại nào và phải tuân theo chính sách nào trong các giai đoạn xử lý tiếp theo.
+A **persistent label** is classification information **durably and traceably bound** to a data object so systems continue to know what kind of data it is and which policies it must obey in subsequent processing stages.
 
-Đối tượng mang nhãn có thể là một tập dữ liệu, bảng, cột, bản ghi, tệp hoặc đối tượng lưu trữ. Với một trường dữ liệu có mức độ nhạy cảm cao, nhãn ở cấp cột/trường thường hữu ích hơn chỉ gắn một nhãn chung cho cả hệ thống. Tùy công nghệ, nhãn có thể được lưu trong metadata của đối tượng, data catalog, bảng quản lý nhãn, schema registry hoặc một bản ghi metadata đi kèm (*sidecar*). Điều quan trọng là liên kết giữa nhãn và dữ liệu vẫn xác định được khi hệ thống hoạt động trở lại hoặc dữ liệu chuyển sang chặng tiếp theo.
+The labeled object may be a dataset, table, column, record, file, or storage object. For a highly sensitive field, column/field-level labels are often more useful than a single broad label for the entire system. Depending on the technology, labels may be stored in object metadata, a data catalog, a label management table, a schema registry, or an accompanying metadata record (*sidecar*). What matters is that the link between the label and the data remains resolvable after restarts or when data moves to the next stage.
 
-Ví dụ, một trường `customer.email` được gắn `RESTRICTED` ở bước nhập dữ liệu. Nếu bản ghi sau đó được đưa từ API vào cơ sở dữ liệu, hàng đợi sự kiện và kho phân tích, các thành phần downstream cần giữ hoặc tái lập được nhãn tương ứng để quyết định ai được đọc, có cần che giá trị hay không và mục đích xử lý nào được chấp nhận.
+For example, a `customer.email` field is tagged `RESTRICTED` at ingestion. If that record later flows from an API into a database, event queue, and analytics warehouse, downstream components must preserve or re-establish the corresponding label to decide who can read it, whether masking is required, and which processing purposes are acceptable.
 
-Cần phân biệt ba ý:
+Three concepts must be distinguished:
 
-- **Persistent** nói về khả năng duy trì và truy xuất liên kết nhãn–dữ liệu qua thời gian và các thao tác, không có nghĩa là nhãn phải bất biến vĩnh viễn.
-- **Classification label** mô tả độ nhạy cảm, loại dữ liệu hoặc các ràng buộc xử lý. Bản thân chuỗi `RESTRICTED` chưa tự động mã hóa, che hay chặn việc đọc dữ liệu.
-- **Policy enforcement** là cơ chế riêng sử dụng nhãn cùng danh tính, vai trò, mục đích, ngữ cảnh và quy định để cho phép, từ chối hoặc biến đổi dữ liệu.
+- **Persistent** refers to maintaining and retrieving the label–data binding across time and operations, not that the label must remain immutable forever.
+- **Classification label** describes sensitivity, data category, or handling constraints. The string `RESTRICTED` by itself does not automatically encrypt, mask, or block reading the data.
+- **Policy enforcement** is a separate mechanism that combines the label with identity, role, purpose, context, and rules to allow, deny, or transform data.
 
-Một ô màu đỏ trên giao diện hoặc một biến `isSensitive = true` chỉ tồn tại trong bộ nhớ không đủ được xem là persistent label nếu thông tin đó mất khi dữ liệu được lưu, xuất hoặc chuyển tiếp.
+A red badge on a UI or an in-memory variable `isSensitive = true` is not sufficient to be considered a persistent label if that information is lost when data is saved, exported, or forwarded.
 
-## 2. Những mục tiêu chính của persistent label
+## 2. Primary Objectives of Persistent Labels
 
-| Mục tiêu | Vấn đề cần giải quyết | Kết quả mong đợi |
+| Objective | Problem to Solve | Expected Outcome |
 |---|---|---|
-| Giữ ngữ cảnh nhạy cảm | Dữ liệu rời khỏi hệ thống ban đầu và mất thông tin phân loại | Bên nhận vẫn nhận diện được độ nhạy cảm và nghĩa vụ xử lý |
-| Thực thi chính sách nhất quán | Cùng dữ liệu được xử lý khác nhau giữa API, database, analytics và export | Các điểm kiểm soát cùng dựa trên nhãn và phiên bản chính sách phù hợp |
-| Hỗ trợ tối thiểu hóa dữ liệu | Thu thập, chia sẻ hoặc lưu quá nhiều dữ liệu so với mục đích | Mục đích và phạm vi sử dụng được đối chiếu trước thao tác; dữ liệu thừa bị hạn chế |
-| Ngăn rò rỉ qua bản sao | Dữ liệu nhạy cảm đi vào log, backup, file CSV hay môi trường test | Những luồng phụ cũng có quy tắc giữ nhãn, loại bỏ hoặc masking |
-| Quản lý vòng đời | Không biết dữ liệu cần rà soát, lưu giữ hoặc xóa theo quy tắc nào | Có thông tin để xác định retention, thực hiện xóa và kiểm tra các bản sao |
-| Kiểm toán và xử lý sự cố | Khó truy ra dữ liệu xuất phát từ đâu, ai đổi phân loại, đã đi đâu | Có dấu vết nguồn gốc, thay đổi nhãn và quyết định xử lý |
+| Preserve sensitivity context | Data leaves the origin system and loses classification info | Recipients still recognize sensitivity and handling obligations |
+| Consistent policy enforcement | The same data is handled differently across API, database, analytics, and export | Control points evaluate against aligned labels and policy versions |
+| Support data minimization | Collecting, sharing, or storing excessive data relative to purpose | Purpose and usage scope are checked before operations; excess data is constrained |
+| Prevent leaks via copies | Sensitive data enters logs, backups, CSVs, or test environments | Secondary flows also have rules to preserve labels, strip data, or mask values |
+| Lifecycle management | Not knowing which rules govern review, retention, or deletion | Information exists to determine retention, execute deletion, and check copies |
+| Auditing and incident response | Difficulty tracing where data came from, who changed classification, where it went | Traceability of provenance, label changes, and handling decisions |
 
-### 2.1. Tránh mất ngữ cảnh khi dữ liệu di chuyển
+### 2.1. Avoiding Context Loss When Data Moves
 
-Một hệ thống đăng ký tài khoản biết email là dữ liệu cá nhân. Tuy nhiên, tiến trình xuất dữ liệu có thể chỉ tạo file CSV gồm cột `email`, không có metadata. Khi file này đến dịch vụ phân tích hoặc nhà cung cấp khác, ngữ cảnh bảo vệ dễ bị mất.
+An account-registration system knows email is personal data. However, an export job might generate a CSV containing only an `email` column with no metadata. When that file reaches an analytics service or another vendor, protection context is easily lost.
 
-Persistent label nhằm giữ được mối liên hệ: **đây là dữ liệu gì, nhạy cảm đến mức nào, do đâu mà có và bị ràng buộc bởi chính sách nào**. Hệ thống có thể nhúng nhãn vào định dạng xuất, gửi metadata kèm theo hoặc duy trì liên kết trong data catalog. Nếu đích nhận không hỗ trợ nhãn, cổng xuất dữ liệu phải áp dụng biện pháp tương đương như chặn, masking hoặc cung cấp metadata trong định dạng mà đích có thể sử dụng; không nên giả định việc sao chép tự động giữ nhãn.
+Persistent labels aim to preserve the link: **what this data is, how sensitive it is, where it originated, and what policies bind it**. Systems can embed labels into export formats, send accompanying metadata, or maintain links in a data catalog. If a destination does not support labels, the export gateway must apply equivalent safeguards such as blocking, masking, or supplying metadata in a consumable format; never assume copying automatically preserves labels.
 
-### 2.2. Cung cấp đầu vào tin cậy cho kiểm soát truy cập và chia sẻ
+### 2.2. Providing Trusted Input for Access and Sharing Controls
 
-Quy tắc minh họa có thể là: chỉ nhóm phụ trách vận hành tài khoản được đọc email gốc để gửi thông báo; nhóm phân tích chỉ nhận giá trị đã giảm định danh trong phạm vi mục đích đã duyệt; không được ghi email gốc vào log ứng dụng.
+An illustrative rule might be: only the account-operations team can read raw emails to send notifications; analytics receives only de-identified values within an approved purpose; raw emails must not be written to application logs.
 
-Nhãn giúp hệ thống xác định dữ liệu cần xử lý đặc biệt. Nhưng quyết định cuối cùng vẫn phụ thuộc vào **chính sách, chủ thể, mục đích và ngữ cảnh**. Không thể kết luận “có nhãn `INTERNAL` thì mọi nhân viên đều được truy cập”. Việc gắn nhãn không thay thế phân quyền, mã hóa, xác thực, cơ sở xử lý hợp lệ hay kiểm tra quyền chia sẻ.
+Labels help systems identify data requiring special handling. Yet the final decision still depends on **policy, actor, purpose, and context**. One cannot conclude "labeled `INTERNAL`, so every employee has access." Labeling does not replace authorization, encryption, authentication, lawful processing bases, or sharing checks.
 
-### 2.3. Hỗ trợ giới hạn thu thập và retention
+### 2.3. Supporting Collection Limits and Retention
 
-Nhãn có thể liên kết dữ liệu với mục đích sử dụng và quy tắc retention. Nhờ đó, khi mục đích kết thúc hoặc điều kiện xóa được kích hoạt, hệ thống có thể tìm dữ liệu và các bản sao liên quan để xử lý.
+Labels can link data to usage purposes and retention rules. As a result, when a purpose ends or a deletion trigger fires, systems can locate the data and related copies for handling.
 
-Ví dụ: nếu tính năng chỉ cần địa chỉ email để gửi thông báo tài khoản, nhãn và chính sách giúp hạn chế tái sử dụng email cho mục đích tiếp thị khi chưa đủ điều kiện. Tuy vậy, **gắn nhãn không hợp thức hóa việc thu thập**: trước hết phải xác định có thật sự cần trường đó hay không. Thời hạn lưu giữ cần suy ra từ quy định và ngữ cảnh thực tế, không thể chỉ suy từ cấp `RESTRICTED`.
+For example, if a feature only needs an email address to send account notifications, labels and policies help prevent reusing that email for marketing when criteria are not met. Still, **labeling does not legitimize collection**: first determine whether the field is genuinely needed. Retention periods must derive from regulations and real context, not merely from the `RESTRICTED` tier.
 
-## 3. Một nhãn nên mang những thông tin nào?
+## 3. What Information Should a Label Carry?
 
-Tùy yêu cầu, nên tách những chiều thông tin thường bị gộp nhầm:
+Depending on requirements, dimensions that are commonly conflated should be separated:
 
-| Chiều metadata | Câu hỏi cần trả lời | Ví dụ minh họa |
+| Metadata Dimension | Question to Answer | Illustrative Example |
 |---|---|---|
-| Độ nhạy cảm | Nếu lộ hoặc bị dùng sai, mức độ ảnh hưởng là gì? | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` |
-| Loại dữ liệu | Dữ liệu thuộc nhóm nào? | `PERSONAL_DATA`, `CONTACT_DATA` |
-| Mục đích được phép | Dữ liệu được xử lý cho công việc nào? | `account_notification` |
-| Chủ sở hữu/đơn vị quản lý | Ai chịu trách nhiệm phân loại và phê duyệt thay đổi? | `customer-platform` |
-| Nguồn và lineage | Dữ liệu có nguồn gốc hoặc được tạo từ tài sản nào? | `signup-api`, `customer.email` |
-| Quy tắc vòng đời | Dùng quy tắc giữ/xóa nào, điều kiện nào kích hoạt? | `ACCOUNT_CONTACT_RETENTION_V2` |
-| Phiên bản và thời điểm | Nhãn được tạo, sửa, rà soát theo chính sách nào? | `label_version: 3` |
+| Sensitivity | If exposed or misused, what is the impact? | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` |
+| Data category | What group does the data belong to? | `PERSONAL_DATA`, `CONTACT_DATA` |
+| Allowed purposes | For which tasks may the data be processed? | `account_notification` |
+| Owner / steward unit | Who is accountable for classification and change approvals? | `customer-platform` |
+| Source and lineage | Which asset did the data originate or derive from? | `signup-api`, `customer.email` |
+| Lifecycle rules | Which keep/delete rule and trigger apply? | `ACCOUNT_CONTACT_RETENTION_V2` |
+| Version and timestamp | Under which policy was the label created, edited, or reviewed? | `label_version: 3` |
 
-Một biểu diễn JSON mang tính minh họa:
+An illustrative JSON representation:
 
 ```json
 {
@@ -82,61 +82,61 @@ Một biểu diễn JSON mang tính minh họa:
 }
 ```
 
-Ở ví dụ này, `resource_id` là tên tài sản/trường dữ liệu, không phải email thực tế của khách hàng. Hệ thống lưu thêm mã định danh hoặc khóa liên kết ở cấp bản ghi nếu cần áp dụng khác nhau cho từng bản ghi. Không nên đưa giá trị dữ liệu cá nhân, bí mật hoặc thông tin không cần thiết vào nội dung nhãn vì **metadata cũng có thể trở thành nguồn rò rỉ**.
+In this example, `resource_id` is the data asset/field name, not an actual customer email. The system stores an additional record ID or join key if per-record granularity is required. Never place personal data values, secrets, or unnecessary details inside label contents because **metadata itself can become a leak source**.
 
-Bốn cấp `PUBLIC` đến `RESTRICTED` chỉ là một thang phân loại minh họa; tổ chức cần định nghĩa ý nghĩa, người phê duyệt và hành động tương ứng. Các chiều “độ nhạy cảm”, “mục đích” và “thời hạn lưu giữ” có liên quan nhưng không thể thay thế cho nhau.
+The four levels `PUBLIC` to `RESTRICTED` are only an illustrative classification scale; organizations must define meanings, approvers, and corresponding actions. The dimensions "sensitivity," "purpose," and "retention period" are related but cannot substitute for one another.
 
-## 4. “Duy trì” nhãn trong một vòng đời dữ liệu
+## 4. "Persisting" Labels Across a Data Lifecycle
 
 ```mermaid
 flowchart LR
-    A["Thu thập dữ liệu"] --> B["Phân loại và gắn nhãn"]
-    B --> C["Lưu dữ liệu + liên kết nhãn"]
-    C --> D["Sao chép / truyền / biến đổi"]
-    D --> E{"Bên nhận có nhãn hợp lệ?"}
-    E -- "Có" --> F["Kiểm tra chính sách theo nhãn"]
-    E -- "Không" --> G["Chặn hoặc chuyển kiểm tra"]
-    F --> H["Dùng / chia sẻ có kiểm soát"]
-    H --> I["Retention, rà soát và xóa"]
-    D -. "Kế thừa / tính lại nhãn" .-> C
+    A["Data collection"] --> B["Classify and label"]
+    B --> C["Store data + label binding"]
+    C --> D["Copy / transfer / transform"]
+    D --> E{"Does recipient have valid label?"}
+    E -- "Yes" --> F["Evaluate policy by label"]
+    E -- "No" --> G["Block or route for review"]
+    F --> H["Controlled use / sharing"]
+    H --> I["Retention, review, and deletion"]
+    D -. "Inherit / recompute label" .-> C
 ```
 
-Sơ đồ nhấn mạnh rằng dữ liệu có thể đi qua nhiều chặng. Chặng nào làm mất khả năng tra cứu hoặc diễn giải nhãn là một **điểm đứt gãy kiểm soát**.
+The diagram emphasizes that data can pass through many stages. Any stage that breaks the ability to look up or interpret the label is a **control breakdown point**.
 
-| Chặng | Việc cần làm để nhãn tiếp tục có hiệu lực |
+| Stage | Actions to Keep Labels Effective |
 |---|---|
-| Thu thập | Phân loại theo nguồn, nội dung và mục đích đã xác định; gắn nhãn trước khi phân phối |
-| Lưu vào cơ sở dữ liệu | Ghi nhãn hoặc liên kết metadata bền vững; thiết kế sao cho có thể truy ngược tới bản ghi/cột/tài sản |
-| Truyền qua API hoặc message broker | Đưa metadata vào hợp đồng dữ liệu, envelope hoặc hệ thống tra cứu chung; xác minh bên nhận hiểu nhãn |
-| ETL, join, tổng hợp | Kế thừa hoặc tính lại nhãn dựa trên đầu vào và nguy cơ tái nhận diện; ghi lineage |
-| Xuất báo cáo/tệp | Áp dụng policy trước khi xuất, giữ metadata nếu định dạng hỗ trợ; tránh xuất dữ liệu gốc trái mục đích |
-| Log, backup, môi trường test | Giảm dữ liệu nhạy cảm ngay từ nguồn; nhãn hoặc kiểm soát bản sao phải đủ để áp dụng masking, quyền truy cập và retention |
-| Rà soát, lưu giữ, xóa | Theo dõi phiên bản nhãn, kiểm tra mục đích, thực hiện quy tắc retention và xử lý bản sao liên quan |
+| Collection | Classify by source, content, and defined purpose; attach label before distribution |
+| Database storage | Record labels or durable metadata links; design for traceability back to record/column/asset |
+| API or message broker transfer | Include metadata in data contracts, envelopes, or shared registries; verify consumers understand labels |
+| ETL, join, aggregation | Inherit or recompute labels based on inputs and re-identification risk; record lineage |
+| Report / file export | Evaluate policy before export, retain metadata if format supports it; prevent out-of-purpose raw exports |
+| Logs, backups, test environments | Minimize sensitive data at the source; labels or copy controls must suffice for masking, access, and retention |
+| Review, retention, deletion | Track label versions, verify purpose, execute retention rules, and handle related copies |
 
-## 5. Quy tắc kế thừa và thay đổi nhãn
+## 5. Rules for Label Inheritance and Change
 
-**Persistent không đồng nghĩa với cố định.** Giá trị dữ liệu, ngữ cảnh sử dụng, chính sách và mức rủi ro đều có thể thay đổi. Thiết kế tốt phải vừa giữ được nhãn, vừa cho phép **thay đổi có kiểm soát và có lịch sử**.
+**Persistent does not mean static.** Data values, usage contexts, policies, and risk levels can all change. A sound design both preserves labels and allows **controlled, audited changes**.
 
-Một số quy tắc thiết kế hữu ích:
+Several useful design rules:
 
-1. **Sao chép nguyên bản:** bản sao thường cần giữ cùng cấp độ nhạy cảm và các ràng buộc của nguồn, kể cả khi đổi định dạng hoặc nơi lưu.
-2. **Kết hợp nhiều nguồn:** kết quả phải được đánh giá ít nhất theo ràng buộc nghiêm ngặt nhất có liên quan. Nếu các mục đích được phép không tương thích, thao tác phải bị chặn hoặc qua phê duyệt phù hợp. Không lấy trung bình mức nhạy cảm.
-3. **Masking/pseudonymization:** che bớt ký tự hoặc thay định danh bằng token chưa chắc làm dữ liệu hết nhạy cảm, vì vẫn có thể nối lại, suy luận hoặc tái nhận diện.
-4. **Tổng hợp/anonymization:** chỉ hạ cấp nhãn sau khi có phương pháp, kiểm chứng và quyền phê duyệt phù hợp. Một thống kê có nhóm quá nhỏ vẫn có thể làm lộ cá nhân.
-5. **Đổi chính sách hoặc sai phân loại:** cho phép người có thẩm quyền sửa nhãn, ghi lý do, thời điểm, phiên bản và cập nhật các bản sao/cổng thực thi có liên quan.
-6. **Thiếu nhãn, nhãn sai schema hoặc không xác minh được:** với luồng nhạy cảm, ưu tiên từ chối hoặc cách ly để phân loại lại; không tự mặc định là `PUBLIC`.
+1. **Direct copy:** copies generally must preserve the source's sensitivity level and constraints, even when format or storage location changes.
+2. **Combining multiple sources:** the result must be evaluated against at least the strictest relevant constraints. If allowed purposes are incompatible, the operation must be blocked or pass appropriate approval. Never average sensitivity levels.
+3. **Masking / pseudonymization:** hiding characters or replacing identifiers with tokens does not necessarily render data non-sensitive, because linkage, inference, or re-identification may remain possible.
+4. **Aggregation / anonymization:** downgrade labels only after applying vetted methods, verification, and proper approval. Statistics with overly small groups can still expose individuals.
+5. **Policy changes or misclassification:** allow authorized roles to update labels, record reason, timestamp, and version, and propagate updates to relevant copies and enforcement gates.
+6. **Missing, malformed, or unverifiable labels:** for sensitive flows, prefer denying or quarantining for reclassification; never default automatically to `PUBLIC`.
 
-Ví dụ trường `customer.email` được sao chép vào `order_notification.email` để gửi trạng thái đơn hàng. Việc đổi tên cột không làm dữ liệu bớt nhạy cảm. Nếu một báo cáo chỉ xuất tổng số khách hàng theo tháng, nhóm dữ liệu mới có thể được đánh giá lại dựa trên nguy cơ suy luận và quy trình phê duyệt, chứ không tự động hạ cấp chỉ vì đã dùng hàm `COUNT`.
+For example, `customer.email` is copied to `order_notification.email` to send order statuses. Renaming the column does not make the data less sensitive. If a report outputs only monthly customer counts, the new dataset may be re-evaluated based on inference risk and approval workflows rather than downgraded automatically just because `COUNT` was used.
 
-## 6. Tình huống thực tế: từ API đăng ký đến báo cáo
+## 6. Practical Scenario: From Registration API to Reporting
 
-Giả sử dịch vụ đăng ký thu thập email để quản lý tài khoản. Dữ liệu được lưu trong PostgreSQL, sự kiện được phát qua message broker, một pipeline đưa một phần thông tin sang kho phân tích và hệ thống tạo backup định kỳ.
+Suppose a registration service collects emails for account management. Data is stored in PostgreSQL, events are emitted via a message broker, a pipeline sends part of the data to an analytics warehouse, and the system creates periodic backups.
 
-**Nếu không duy trì nhãn:** nhóm phát triển có thể đã đánh dấu email là nhạy cảm trong tài liệu API, nhưng bảng phân tích hoặc bản CSV xuất ra chỉ còn giá trị email gốc. Một nhân viên phân tích không biết đây là dữ liệu hạn chế và đưa file vào nơi chia sẻ rộng.
+**Without persistent labels:** the engineering team may have marked email as sensitive in API docs, yet analytics tables or exported CSVs hold only raw email values. An analyst unaware it is restricted data places the file in a broadly shared folder.
 
-**Khi có persistent label:** hệ thống đăng ký ghi metadata phân loại ở đúng mức chi tiết; sự kiện truyền kèm định danh nhãn hoặc metadata được kiểm chứng; pipeline xác định mục đích nhận dữ liệu, loại bỏ email nếu chỉ cần tổng hợp và chỉ xuất các trường được phép. Bản sao lưu được bảo vệ theo mức nhạy cảm của dữ liệu bên trong. Quy tắc xóa tài khoản có cách nhận diện nơi cần xóa hoặc lập lịch xóa, kể cả dữ liệu được nhân bản.
+**With persistent labels:** the registration system records classification metadata at the right granularity; events carry label identifiers or verified metadata; the pipeline checks the receiving purpose, strips email if only aggregates are needed, and exports only allowed fields. Backups are protected according to the sensitivity of the contained data. Account-deletion rules can identify where deletion or deletion scheduling is needed, including replicated data.
 
-Một cổng xuất dữ liệu có thể áp dụng luồng quyết định sau; đây là **pseudocode minh họa**, không phải thư viện hoặc hệ thống phân quyền hoàn chỉnh:
+An export gateway might apply the following decision flow; this is **illustrative pseudocode**, not a complete library or authorization system:
 
 ```text
 export(dataset, actor, requestedPurpose, destination):
@@ -159,64 +159,64 @@ export(dataset, actor, requestedPurpose, destination):
           action="export", decision="allow")
 ```
 
-Các điểm quan trọng trong ví dụ:
+Key points in this example:
 
-- Quyết định xuất dựa trên **nhãn đã xác minh**, vai trò/ngữ cảnh và mục đích.
-- `minimizeAndMask` thể hiện bước chỉ giữ dữ liệu thực sự cần và che dữ liệu theo policy; đầu ra vẫn cần nhãn được đánh giá.
-- `saveOutputAndLabelTogether` nêu yêu cầu tránh tình trạng dữ liệu đã được lưu nhưng metadata chưa được lưu. Cách bảo đảm tính nhất quán phụ thuộc nền tảng thực tế.
-- Bản ghi audit chỉ cần định danh tài sản, phiên bản nhãn, thao tác và quyết định; **không ghi giá trị email gốc vào log**.
+- The export decision relies on a **verified label**, role/context, and purpose.
+- `minimizeAndMask` represents retaining only genuinely needed data and masking per policy; the output still needs an evaluated label.
+- `saveOutputAndLabelTogether` highlights avoiding a state where data is saved before metadata is persisted. How consistency is guaranteed depends on the actual platform.
+- The audit record needs only asset identifier, label version, action, and decision; **never write raw email values into logs**.
 
-## 7. Yêu cầu kỹ thuật để đạt mục tiêu
+## 7. Technical Requirements to Achieve the Goal
 
-Một triển khai persistent label cần bảo đảm nhiều hơn việc có thêm cột `classification`:
+A persistent label implementation requires more than adding a `classification` column:
 
-**Liên kết chính xác.** Nhãn phải chỉ tới đúng dữ liệu. Nếu nhãn ở cấp bảng nhưng một cột đặc biệt nhạy cảm, hệ thống phải có cơ chế nhãn cấp cột hoặc chính sách đủ chặt cho toàn bảng. Nếu có nhiều nhãn, phải xác định thứ tự ưu tiên và quy tắc kết hợp.
+**Accurate binding.** Labels must point to the exact data. If a label is at table level while one column is especially sensitive, the system must support column-level labels or apply sufficiently strict policy to the whole table. When multiple labels apply, precedence and combination rules must be defined.
 
-**Tính bền vững và khả năng khôi phục.** Sau khi khởi động lại, khôi phục backup, chuyển vùng hoặc xuất dữ liệu, hệ thống vẫn tra cứu được nhãn đúng phiên bản. Thiết kế lưu metadata riêng cần xử lý nguy cơ mất liên kết, đồng bộ trễ và metadata mồ côi.
+**Durability and recoverability.** Across restarts, backup restores, region migrations, or data exports, systems must still resolve the right label version. Designs storing metadata externally must handle broken links, sync lag, and orphaned metadata.
 
-**Tính toàn vẹn.** Người dùng thường không được tự sửa `RESTRICTED` thành `PUBLIC`. Cần phân quyền thay đổi nhãn, kiểm tra dữ liệu đầu vào, ghi audit và cân nhắc chữ ký/xác minh nguồn metadata khi truyền qua miền tin cậy khác.
+**Integrity.** Ordinary users must not be able to change `RESTRICTED` to `PUBLIC`. Label changes require authorization, input validation, auditing, and potentially signatures or provenance verification when crossing trust boundaries.
 
-**Khả năng tương tác.** API, schema sự kiện, ETL và công cụ downstream phải có quy ước chung về tên, phiên bản, cách tra cứu và cách xử lý nhãn không nhận diện được. Đưa nhãn vào HTTP header thôi chưa đủ nếu tiến trình xử lý sau đó bỏ qua header.
+**Interoperability.** APIs, event schemas, ETL jobs, and downstream tools must share conventions for names, versions, lookup mechanisms, and handling unrecognized labels. Putting a label in an HTTP header is insufficient if downstream processors ignore that header.
 
-**Khả năng thực thi.** Những nơi ra quyết định quan trọng — truy vấn, chia sẻ, xuất file, pipeline, log và test data — cần thực sự đọc nhãn và áp dụng rule. Data catalog chỉ hiển thị nhãn để người xem biết là hữu ích, nhưng chưa bảo đảm ràng buộc được thực thi.
+**Enforceability.** Key decision points—queries, sharing, file exports, pipelines, logs, and test data—must actively read labels and apply rules. A data catalog that merely displays labels for human awareness is helpful, but does not ensure constraints are enforced.
 
-**Quản lý vòng đời.** Nhãn cần có cách cập nhật khi dữ liệu đổi mục đích hoặc được phân loại lại. Khi dữ liệu phải xóa, cần xử lý metadata, cache, bản sao và backup theo lịch/cơ chế được quy định; phần audit được giữ lại chỉ ở mức cần thiết để chứng minh thao tác.
+**Lifecycle management.** Labels must support updates when purposes change or data is reclassified. When data must be deleted, metadata, caches, copies, and backups must be handled per defined schedules/mechanisms; retained audit records should keep only what is needed to prove the operation.
 
-## 8. Kiểm thử và đo lường hiệu quả
+## 8. Testing and Measuring Effectiveness
 
-Dưới đây là các tình huống kiểm thử có thể áp dụng trong bài thực hành:
+Below are test cases applicable in practical exercises:
 
-| Kiểm thử | Thao tác | Kết quả đạt yêu cầu |
+| Test Case | Action | Passing Outcome |
 |---|---|---|
-| Khôi phục | Ghi một bản ghi có nhãn, khởi động lại dịch vụ và đọc lại | Nhãn được truy xuất đúng, gắn với đúng bản ghi/trường |
-| Truyền dữ liệu | Gửi dữ liệu qua API/message broker sang một dịch vụ khác | Bên nhận đọc được nhãn hợp lệ hoặc từ chối có kiểm soát |
-| Bản sao | Export dữ liệu sang file và kho phân tích | Nhãn/biện pháp tương đương còn hiệu lực; dữ liệu gốc không lộ trái policy |
-| Biến đổi | Join hai nguồn khác mức nhạy cảm | Kết quả được đánh giá theo ràng buộc phù hợp và lưu lineage |
-| Hạ cấp nhãn | Người dùng thông thường yêu cầu đổi `RESTRICTED` thành `PUBLIC` | Từ chối; thay đổi hợp lệ phải có thẩm quyền và audit |
-| Thiếu metadata | Bỏ nhãn khỏi sự kiện hoặc đưa phiên bản lạ | Không có đường xử lý mặc định như dữ liệu công khai |
-| Log và test | Gây lỗi hoặc tạo bộ dữ liệu test từ dữ liệu thật | Log không chứa giá trị nhạy cảm; dữ liệu test được tổng hợp/masking theo quy trình |
-| Retention và xóa | Kích hoạt điều kiện hết hạn/xóa dữ liệu | Dữ liệu và bản sao thuộc phạm vi được xử lý; có chứng cứ vận hành phù hợp |
+| Recovery | Write a labeled record, restart the service, and read it back | Label is retrieved accurately and bound to the right record/field |
+| Data transfer | Send data over API/message broker to another service | Recipient reads valid label or rejects in a controlled manner |
+| Copies | Export data to file and analytics warehouse | Label or equivalent safeguard remains effective; raw data does not leak against policy |
+| Transformation | Join two sources with different sensitivity levels | Output is evaluated against appropriate constraints and lineage is recorded |
+| Label downgrade | Ordinary user requests changing `RESTRICTED` to `PUBLIC` | Denied; valid changes require authorization and audit |
+| Missing metadata | Strip label from event or supply unknown version | No fallback path treats it as public data |
+| Logs and tests | Trigger errors or generate test dataset from real data | Logs contain no sensitive values; test data is synthesized/masked per procedure |
+| Retention and deletion | Trigger expiration/deletion condition | In-scope data and copies are handled; appropriate operational evidence exists |
 
-Những chỉ số theo dõi hữu ích gồm: tỷ lệ tài sản dữ liệu có nhãn hợp lệ, tỷ lệ bản ghi/sự kiện thiếu nhãn, số lần export bị chặn vì mất nhãn, thời gian đồng bộ khi nhãn thay đổi, số nhãn mồ côi, số lần downgrade được phê duyệt và tỷ lệ hoàn thành tác vụ xóa ở từng vị trí lưu.
+Useful tracking metrics include: percentage of data assets with valid labels, percentage of records/events missing labels, count of exports blocked due to lost labels, sync latency after label updates, orphaned label count, approved downgrades count, and deletion completion rate across storage locations.
 
-Không chỉ đo “bao nhiêu nhãn đã được gắn”; cần đo liệu **hệ thống có hành xử đúng theo nhãn** khi dữ liệu đi qua các luồng có nguy cơ cao hay không.
+Do not measure only "how many labels have been applied"; measure whether **systems behave correctly according to labels** as data traverses high-risk flows.
 
-## 9. Sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Nhầm nhãn hiển thị với nhãn duy trì.** Đánh dấu dữ liệu “confidential” trên giao diện nhưng không lưu hoặc không truyền metadata xuống các lớp xử lý sau.
-- **Mặc định công cụ tự giữ nhãn.** Việc export CSV, copy bảng, tải file hoặc chuyển qua một dịch vụ khác có thể làm mất metadata nếu chưa có tích hợp cụ thể.
-- **Cho rằng masking luôn hạ cấp độ nhạy cảm.** Dữ liệu còn liên kết hoặc có khả năng tái nhận diện vẫn có thể chịu ràng buộc gần như dữ liệu gốc.
-- **Chỉ gắn nhãn nguồn chính.** Log, backup, dữ liệu kiểm thử, cache và các bảng trung gian trở thành đường vòng vượt chính sách.
-- **Dùng nhãn thay cho bảo vệ thực tế.** Nhãn không tự cấp/thu hồi quyền, kiểm soát mục đích, mã hóa hay xóa dữ liệu.
-- **Giữ nhãn vô thời hạn và không rà soát.** Phân loại sai hoặc chính sách cũ có thể tiếp tục lan truyền; cần quy trình cập nhật có thẩm quyền.
-- **Thu thập dữ liệu thừa rồi mới gắn nhãn.** Bảo vệ dữ liệu bắt đầu từ lựa chọn không thu thập những trường không cần cho mục đích đã xác định.
+- **Confusing display labels with persistent labels.** Marking data "confidential" in a UI without storing or propagating metadata to downstream layers.
+- **Assuming tools automatically preserve labels.** CSV exports, table copies, file downloads, or transfers to another service can strip metadata unless specifically integrated.
+- **Assuming masking always lowers sensitivity.** Data that remains linkable or re-identifiable may still carry constraints nearly identical to raw data.
+- **Labeling only primary sources.** Logs, backups, test data, caches, and intermediate tables become policy-bypass channels.
+- **Using labels in place of actual protection.** Labels do not by themselves grant/revoke permissions, enforce purposes, encrypt, or delete data.
+- **Keeping labels indefinitely without review.** Misclassifications or outdated policies continue propagating; an authorized update workflow is required.
+- **Collecting excess data and labeling afterward.** Data protection starts by choosing not to collect fields unnecessary for the defined purpose.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Một file CSV được xuất từ bảng chứa dữ liệu `RESTRICTED` nhưng không còn bất kỳ thông tin nào về nhãn. Đâu là rủi ro, và có những phương án kỹ thuật nào để xử lý?
-2. Tại sao việc thay email thật bằng chuỗi đã che một phần không đủ căn cứ để tự động đổi nhãn từ `RESTRICTED` sang `PUBLIC`?
-3. Nhãn liên kết với dữ liệu có thể thay đổi trong những trường hợp nào? Ai có quyền phê duyệt và cần giữ lại dấu vết gì?
-4. Nếu dịch vụ nhận một sự kiện chứa dữ liệu nhưng không tra cứu được nhãn, hệ thống nên quyết định thế nào trước khi chia sẻ tiếp?
-5. Làm sao kiểm chứng persistent label còn hữu ích ở log, backup, môi trường test và trong tiến trình xóa dữ liệu?
+1. A CSV file is exported from a table containing `RESTRICTED` data, yet retains no label information. What is the risk, and what technical options exist to address it?
+2. Why is replacing real emails with partially masked strings insufficient grounds to automatically change a label from `RESTRICTED` to `PUBLIC`?
+3. Under what circumstances can a label bound to data change? Who has approval authority, and what audit trail must be preserved?
+4. If a service receives an event containing data whose label cannot be resolved, how should the system decide before sharing further?
+5. How can you verify that persistent labels remain effective in logs, backups, test environments, and during data deletion?
 
-**Ghi nhớ:** Mục tiêu của persistent label là bảo toàn **ngữ cảnh phân loại và nghĩa vụ xử lý** khi dữ liệu đi qua thời gian, hệ thống và các phép biến đổi. Nhãn phải được lưu, gắn đúng đối tượng, kế thừa hoặc đánh giá lại, và được các điểm thực thi chính sách sử dụng. Khi kết hợp với phân quyền, masking, tối thiểu hóa, retention và xóa dữ liệu, persistent label giúp việc bảo vệ dữ liệu nhất quán trong toàn bộ vòng đời.
+**Takeaway:** The goal of persistent labels is to preserve **classification context and handling obligations** as data moves across time, systems, and transformations. Labels must be stored, bound to the right objects, inherited or re-evaluated, and consumed by policy enforcement points. Combined with access control, masking, minimization, retention, and deletion, persistent labels keep data protection consistent throughout the entire lifecycle.

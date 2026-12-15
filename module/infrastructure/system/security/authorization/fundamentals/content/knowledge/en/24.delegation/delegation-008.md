@@ -1,33 +1,33 @@
-# Delegation audit: kiểm toán vòng đời và việc sử dụng quyền ủy quyền
+# Delegation Audit: Auditing the Lifecycle and Use of Delegated Authority
 
-Một quản lý tài chính nghỉ phép và ủy quyền cho đồng nghiệp duyệt hóa đơn trong **ba ngày**, giới hạn **tenant T-ALPHA**, **project P-10** và số tiền không quá **10 triệu VND**. Hai ngày sau xuất hiện một lệnh duyệt hóa đơn mà người quản lý khẳng định mình không thực hiện. Nếu log chỉ ghi **approvedBy=U-29** hoặc **role=Approver**, đội vận hành có thể không trả lời được: Ai thực sự đăng nhập? Ai đã cấp ủy quyền? Quyền có còn hiệu lực? Hóa đơn thuộc tenant nào? PDP đã đánh giá chính sách nào? Lệnh duyệt có thật sự được ghi vào database hay chỉ được API chấp nhận?
+A finance manager goes on leave and delegates invoice approval to a colleague for **three days**, restricted to **tenant T-ALPHA**, **project P-10**, and amounts up to **10 million VND**. Two days later, an invoice approval appears that the manager insists they never performed. If logs record only **approvedBy=U-29** or **role=Approver**, the operations team may be unable to answer: Who actually logged in? Who issued the delegation? Was the authority still active? Which tenant did the invoice belong to? Which policy did the PDP evaluate? Was the approval actually written to the database, or merely accepted by the API?
 
-**Delegation audit** là hoạt động ghi nhận, bảo vệ, liên kết và khai thác bằng chứng về **quá trình cấp, thay đổi, chấp nhận (nếu cần), sử dụng, từ chối, thu hồi và kết thúc ủy quyền**. Một bản ghi kiểm toán tốt cần phân biệt **người ủy quyền (delegator)**, **người nhận ủy quyền (delegate)**, **người thật hoặc workload đang thực thi (actual actor)**, **chủ thể được đại diện (effective/on-behalf-of subject)**, **phạm vi quyền** và **kết quả thực thi thực tế**.
+**Delegation audit** is the practice of recording, protecting, correlating, and querying evidence about **granting, modifying, accepting (if required), using, denying, revoking, and terminating delegations**. A sound audit record must distinguish **the delegator**, **the delegate**, **the actual human or workload executing (actual actor)**, **the represented principal (effective/on-behalf-of subject)**, **permission scope**, and **actual execution outcome**.
 
-**Nguyên tắc nền tảng:** Bản ghi audit chứng minh hệ thống đã ghi nhận một sự kiện; **audit không tự cấp quyền**. Mỗi request dùng delegation vẫn cần được **xác thực và phân quyền tại server**, đối chiếu subject – action – resource – context, tenant và quyền trên object. Cần liên kết audit với quyết định PEP/PDP và với thay đổi trạng thái thực tế để tránh log “cho phép” trong khi giao dịch không commit hoặc ngược lại.
+**Foundational principle:** An audit record proves the system logged an event; **audit never grants permission by itself**. Every request using a delegation still requires **authentication and authorization on the server**, checking subject – action – resource – context, tenant, and object-level permissions. Audits must link to PEP/PDP decisions and actual state changes so logs never claim "permitted" when a transaction rolled back, or vice versa.
 
-Bài thuộc chương **Delegation** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**: nền tảng xác thực/phân quyền, RBAC và ABAC, object-level/tenant authorization, quản lý policy, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Delegation** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module: authentication/authorization fundamentals, RBAC and ABAC, object-level/tenant authorization, policy governance, auditing, and access vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **delegation audit** và vì sao ghi **userId/action** đơn thuần không đủ để điều tra hành động nhân danh người khác.
-2. Phân biệt **delegator**, **delegate**, **actual actor**, **effective subject**, **target principal**, **workload** và người phê duyệt.
-3. Thiết kế danh mục sự kiện: request/grant/accept/use/deny/revoke/expire/suspend/modify và các trạng thái thực thi.
-4. Ghi chính xác **scope** theo tenant, action, resource, thời gian, mục đích, policy version và chứng cứ approval khi cần.
-5. Liên kết **authentication context → authorization decision → enforcement outcome → domain side effect** bằng các ID tin cậy.
-6. Dùng append-only audit/outbox, transaction, idempotency, ordering và bảo vệ toàn vẹn với giới hạn thực tế.
-7. Không log token/secret hoặc payload nhạy cảm; áp dụng least privilege, retention, privacy và phân quyền đọc audit.
-8. Theo dõi ủy quyền lồng nhau, impersonation, on-behalf-of, job nền, khóa API, revoke và attribute freshness.
-9. Xây dựng ví dụ PostgreSQL, TypeScript, JSON, Mermaid và bộ kiểm thử đảm bảo **Deny không có side effect**.
-10. Điều tra một sự kiện nghi ngờ mà không suy diễn quá mức từ log thiếu dữ liệu hoặc đồng hồ không đồng bộ.
+1. Explain **delegation audit** and why logging **userId/action** alone is insufficient to investigate actions taken on someone else's behalf.
+2. Distinguish **delegator**, **delegate**, **actual actor**, **effective subject**, **target principal**, **workload**, and approver.
+3. Design an event taxonomy: request/grant/accept/use/deny/revoke/expire/suspend/modify and execution outcomes.
+4. Accurately log **scope** across tenant, action, resource, time, purpose, policy version, and approval evidence when needed.
+5. Link **authentication context → authorization decision → enforcement outcome → domain side effect** via trusted IDs.
+6. Use append-only audit/outbox, transactions, idempotency, ordering, and integrity protection with realistic bounds.
+7. Never log tokens/secrets or sensitive payloads; apply least privilege, retention, privacy, and audit read access control.
+8. Trace nested delegation, impersonation, on-behalf-of, background jobs, API keys, revocation, and attribute freshness.
+9. Build PostgreSQL, TypeScript, JSON, Mermaid examples and tests ensuring **Deny produces zero side effects**.
+10. Investigate suspicious events without over-inferring from incomplete logs or unsynchronized clocks.
 
-## 2. Ôn lại: delegation là gì và audit nằm ở đâu?
+## 2. Review: What Is Delegation and Where Does Audit Fit?
 
-**Delegation (ủy quyền)** là việc một chủ thể có thẩm quyền cấp hoặc cho phép chủ thể khác thực hiện **một tập hành động được giới hạn** theo hợp đồng, trong một khoảng thời gian hoặc điều kiện nhất định. Nó không có nghĩa người nhận trở thành người ủy quyền, được sao chép toàn bộ role hay được bỏ qua policy.
+**Delegation** is when an authorized principal grants or allows another principal to perform **a bounded set of actions** per contract, within a specified window or set of conditions. It does not mean the recipient becomes the delegator, copies all roles, or bypasses policy.
 
-Một delegation grant ví dụ:
+An example delegation grant:
 
 ~~~text
 delegationId: DEL-701
@@ -42,102 +42,102 @@ expiresAt: 2026-12-04T00:00:00Z
 status: active
 ~~~
 
-Khi U-29 gọi **invoice:approve** trên I-101 thuộc P-10, PDP vẫn phải xác minh grant này còn hiệu lực và đủ cụ thể; hóa đơn phải thuộc đúng tenant/project, số tiền đáp ứng hạn mức, người gọi không bị cấm tự duyệt, và **không có explicit Deny ưu tiên**.
+When U-29 invokes **invoice:approve** on I-101 in P-10, the PDP must still verify that this grant remains active and sufficiently specific; the invoice belongs to the right tenant/project, the amount meets the cap, the caller is not barred from self-approval, and **no higher-priority explicit Deny applies**.
 
-**Delegation audit** trả lời thêm: grant DEL-701 được ai yêu cầu/cấp, đã qua approval gì, được dùng lúc nào, ai thực sự gọi, PDP quyết định ra sao, thay đổi dữ liệu có được commit không, đã bị thu hồi khi nào, và các sự kiện có đáng tin để điều tra không.
+**Delegation audit** additionally answers: who requested/issued grant DEL-701, what approvals it passed, when it was used, who actually called, how the PDP decided, whether data changes committed, when it was revoked, and whether the events are trustworthy for investigation.
 
-### 2.1. Delegation khác role assignment và impersonation
+### 2.1. Delegation Differs from Role Assignment and Impersonation
 
-| Khái niệm | Bản chất | Cần ghi audit |
+| Concept | Nature | Must Be Audited |
 |---|---|---|
-| **Role assignment** | Gán role/permission trong scope cho một principal | Ai gán, role nào, scope, thời hạn, approval, revoke |
-| **Delegation grant** | Ủy quyền có phạm vi từ delegator tới delegate | Hai chủ thể, nguồn quyền, action/resource, thời gian, chain |
-| **Impersonation** | Hành động thay mặt hoặc trong phiên giả lập của user khác | **Real actor** và **effective subject**, lý do, scope |
-| **On-behalf-of (OBO)** | Workload thay mặt user đi qua nhiều service | User gốc, client/workload, audience, token exchange context, chain |
-| **Share/ACL grant** | Cho principal quyền đối với object | Ai cấp share, object, quyền, tenant, thay đổi/revoke |
-| **Audit event** | Bản ghi về hành động và kết quả | Không phải grant hoặc token có thể sử dụng |
+| **Role assignment** | Assigns role/permission in a scope to a principal | Who assigned, which role, scope, duration, approval, revocation |
+| **Delegation grant** | Scoped authority from delegator to delegate | Both principals, authority source, action/resource, timing, chain |
+| **Impersonation** | Acting on behalf of or in a simulated session of another user | **Real actor** and **effective subject**, justification, scope |
+| **On-behalf-of (OBO)** | Workload acting for a user across multiple services | Original user, client/workload, audience, token exchange context, chain |
+| **Share/ACL grant** | Grants a principal access to an object | Who shared, object, permission, tenant, changes/revocation |
+| **Audit event** | Record of an action and its outcome | Never a usable grant or token |
 
-Một hệ thống có thể vừa dùng delegation vừa có role assignment, share và OBO. Không gộp tất cả thành **role=Admin** trong log; điều đó làm mất đường giải thích vì sao một action được Permit.
+A system may combine delegation, role assignment, sharing, and OBO. Never collapse all of them into **role=Admin** in logs; that destroys the explanation of why an action received Permit.
 
-### 2.2. Audit khác operational log
+### 2.2. Audit Differs from Operational Logs
 
-**Operational log** giúp chẩn đoán timeout, latency, exception, retry. **Security audit** cần cấu trúc có thể truy vấn và bảo vệ: danh tính, quyền, đối tượng, căn cứ quyết định, phiên bản policy, thay đổi và outcome. Không nên lấy toàn bộ log debug làm audit vì chứa secret, khó bảo đảm tính toàn vẹn và retention.
+**Operational logs** diagnose timeouts, latency, exceptions, and retries. **Security audits** need queryable, protected structure: identities, authority, target object, decision basis, policy version, changes, and outcome. Avoid treating raw debug logs as audits because they contain secrets and lack integrity and retention guarantees.
 
-## 3. Tình huống xuyên suốt: kế toán và hai tenant
+## 3. Running Scenario: Accounting and Two Tenants
 
-Giả sử nền tảng thanh toán SaaS có dữ liệu giả:
+Suppose a SaaS billing platform has synthetic fixtures:
 
-| Principal | Identity | Tenant, role | Diễn giải |
+| Principal | Identity | Tenant, Role | Interpretation |
 |---|---|---|---|
 | U-17 / An | Human H-17 | FinanceManager T-ALPHA | Delegator |
-| U-29 / Bình | Human H-29 | FinanceStaff T-ALPHA | Delegate |
-| U-34 / Chi | Human H-34 | FinanceReviewer T-ALPHA | Approver độc lập nếu policy yêu cầu |
-| U-70 / Dũng | Human H-70 | FinanceStaff T-BETA | Không thuộc grant T-ALPHA |
-| W-9 / billing-worker | Workload | Job processor hạn chế | Thực thi job, không phải human thứ hai |
+| U-29 / Binh | Human H-29 | FinanceStaff T-ALPHA | Delegate |
+| U-34 / Chi | Human H-34 | FinanceReviewer T-ALPHA | Independent approver if policy requires |
+| U-70 / Dung | Human H-70 | FinanceStaff T-BETA | Outside T-ALPHA grant |
+| W-9 / billing-worker | Workload | Restricted job processor | Job executor, not a second human |
 
-Tài nguyên:
+Resources:
 
 | Invoice | Tenant | Project | AmountMinor | Creator | Status |
-|---|---|---|---:|---|---|
-| I-101 | T-ALPHA | P-10 | 5.000.000 | U-34 | pending |
-| I-102 | T-ALPHA | P-10 | 15.000.000 | U-34 | pending |
-| I-103 | T-ALPHA | P-20 | 3.000.000 | U-34 | pending |
-| I-201 | T-BETA | P-90 | 2.000.000 | U-70 | pending |
+|---|---|---|---|---|---|
+| I-101 | T-ALPHA | P-10 | 5,000,000 | U-34 | pending |
+| I-102 | T-ALPHA | P-10 | 15,000,000 | U-34 | pending |
+| I-103 | T-ALPHA | P-20 | 3,000,000 | U-34 | pending |
+| I-201 | T-BETA | P-90 | 2,000,000 | U-70 | pending |
 
-Grant DEL-701 cho Bình: chỉ invoice:read/approve, chỉ P-10, tối đa 10.000.000 minor units, trong thời gian hiệu lực và khi hai principal vẫn đáp ứng policy.
+Grant DEL-701 for Binh: only invoice:read/approve, only P-10, max 10,000,000 minor units, within validity window and while both principals satisfy policy.
 
-| Sự kiện sử dụng | Quyết định giả định | Audit phải thể hiện |
+| Usage Event | Assumed Decision | What Audit Must Show |
 |---|---|---|
-| Bình duyệt I-101 | Có thể Permit | Actual actor U-29, delegator U-17, DEL-701, I-101, commit |
-| Bình duyệt I-102 | Deny do vượt amount | Scope kiểm tra, reason, không có side effect |
-| Bình duyệt I-103 | Deny do sai project | Resource thực P-20, không ghi sai là P-10 |
-| Bình duyệt I-201 | Deny cross-tenant | T-ALPHA grant không áp dụng T-BETA |
-| An tự duyệt I-101 qua session của Bình | Phụ thuộc actor identity, thường vi phạm SoD | Real actor khác effective identity phải được kiểm tra |
-| Worker thực thi job của Bình sau revoke | Không tự Permit vì job đã queued | Job, delegated actor, revoke/version và outcome |
+| Binh approves I-101 | May Permit | Actual actor U-29, delegator U-17, DEL-701, I-101, commit |
+| Binh approves I-102 | Deny due to amount limit | Checked scope, reason, zero side effects |
+| Binh approves I-103 | Deny due to wrong project | Real resource P-20, never mislogged as P-10 |
+| Binh approves I-201 | Deny cross-tenant | T-ALPHA grant does not apply to T-BETA |
+| An self-approves I-101 via Binh's session | Depends on actor identity, usually violates SoD | Real actor differing from effective identity must be inspected |
+| Worker runs Binh's job after revocation | Does not Permit merely because job was queued | Job, delegated actor, revocation/version, and outcome |
 
-**Mục đích của audit không chỉ đếm lần sử dụng grant**. Nó phải chứng minh những yêu cầu bị từ chối **không biến thành ghi dữ liệu** và những thao tác đã thực hiện có căn cứ quyền hợp lệ tại thời điểm được định nghĩa.
+**The purpose of auditing is not merely counting grant uses.** It must prove denied requests **never turned into data writes** and executed operations had valid authority at the defined moment.
 
-## 4. Những câu hỏi một hệ thống audit phải trả lời được
+## 4. Questions an Audit System Must Be Able to Answer
 
-Khi điều tra một thao tác nhân danh người khác, đội bảo mật cần xác định:
+When investigating an action taken on another's behalf, security teams need to establish:
 
-1. **Ai thực sự thực hiện request?** User thực, workload hay service đã xác thực?
-2. **Nhân danh ai?** Có effective subject hoặc delegator nào được sử dụng để xét quyền?
-3. **Ai cấp delegation?** Grant có thật, có permission grant, phê duyệt và evidence thích hợp?
-4. **Grant cho phép điều gì?** Actions, object, tenant, mục đích, hạn mức và validity window?
-5. **Quyền có còn hợp lệ không?** Grant status/version, membership, role, policy và revocation?
-6. **Yêu cầu muốn làm gì?** Action, resourceType, resourceId và thuộc tính quan trọng?
-7. **PDP/PEP đã quyết định gì?** Permit, Deny, NotApplicable, Indeterminate cùng reason?
-8. **Điều gì thực sự xảy ra?** DB updated, job queued, file exported, provider called hay rollback?
-9. **Có chain hoặc actor khác không?** Proxy, OBO token exchange, nested delegation, impersonation?
-10. **Dấu vết có còn toàn vẹn?** Audit writer, commit, event ordering, hash/checkpoint và quyền truy cập?
-11. **Có vi phạm dữ liệu riêng tư không?** Token, secret, nội dung hóa đơn có bị log quá mức?
-12. **Có thể chứng minh không có side effect trái quyền?** Đối chiếu transaction, queue, ledger và output.
+1. **Who actually executed the request?** Real user, workload, or authenticated service?
+2. **On whose behalf?** Was an effective subject or delegator used in evaluating authority?
+3. **Who issued the delegation?** Was the grant real, holding grant permission, approved, with proper evidence?
+4. **What did the grant allow?** Actions, objects, tenant, purpose, caps, and validity window?
+5. **Was the authority still valid?** Grant status/version, memberships, roles, policy, and revocation?
+6. **What did the request attempt to do?** Action, resourceType, resourceId, and key attributes?
+7. **What did the PDP/PEP decide?** Permit, Deny, NotApplicable, Indeterminate, plus reason?
+8. **What actually happened?** DB updated, job queued, file exported, provider called, or rolled back?
+9. **Was there a chain or other actor?** Proxy, OBO token exchange, nested delegation, impersonation?
+10. **Is the trail intact?** Audit writer, commits, event ordering, hashes/checkpoints, and access controls?
+11. **Was privacy violated?** Were tokens, secrets, or invoice contents over-logged?
+12. **Can we prove zero unauthorized side effects?** Cross-check transactions, queues, ledgers, and outputs.
 
-Một event đơn lẻ hiếm khi trả lời đủ. Thiết kế cần **correlation ID và resource identity nhất quán** giữa từng điểm.
+A single event rarely suffices. Design for **consistent correlation IDs and resource identities** across every hop.
 
-## 5. Những danh tính phải phân biệt
+## 5. Identities That Must Be Distinguished
 
-Trong delegation, **actor** là từ rất dễ gây mơ hồ. Nên quy ước rõ trong schema.
+In delegation, **actor** is an easily overloaded term. Standardize clearly in the schema.
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| **authenticatedPrincipalId** | U-29 | Principal vượt qua AuthN tại entry point |
-| **realActorId / realHumanId** | U-29 / H-29 | Người thực đang thao tác; hữu ích khi impersonation |
-| **delegatorId** | U-17 | Người hoặc entity đã ủy quyền |
-| **delegateId** | U-29 | Principal được cấp delegation |
-| **effectiveSubjectId** | U-17 | Subject có ngữ nghĩa được đại diện, nếu mô hình policy cần |
-| **requesterId** | U-29 | Ai tạo job/request; có thể khác executor |
-| **executorWorkloadId** | W-9 | Workload thực thi bất đồng bộ |
-| **approverId** | U-34 | Người duyệt delegation nếu cần |
-| **targetPrincipalId** | U-70 | Người nhận role/quyền nếu action là cấp quyền |
-| **tenantId** | T-ALPHA | Tenant đã xác minh áp dụng quyết định |
+| **authenticatedPrincipalId** | U-29 | Principal passing AuthN at entry point |
+| **realActorId / realHumanId** | U-29 / H-29 | Real person acting; vital during impersonation |
+| **delegatorId** | U-17 | Person or entity that delegated authority |
+| **delegateId** | U-29 | Principal granted the delegation |
+| **effectiveSubjectId** | U-17 | Semantically represented subject, if policy model uses one |
+| **requesterId** | U-29 | Who created the job/request; may differ from executor |
+| **executorWorkloadId** | W-9 | Workload executing asynchronously |
+| **approverId** | U-34 | Who approved delegation if required |
+| **targetPrincipalId** | U-70 | Recipient of role/permission if action is granting rights |
+| **tenantId** | T-ALPHA | Verified tenant under which the decision applies |
 
-**Không phải hệ thống nào cũng có effectiveSubjectId=delegatorId.** Một số mô hình đánh giá quyền dựa trên grant được trao cho delegate, không giả làm delegator. Nếu dùng effective subject, cần ghi rõ semantic và bảo đảm log luôn có **real actor** để tránh quy hết hành động của delegate cho delegator.
+**Not every system sets `effectiveSubjectId=delegatorId`.** Some models evaluate permissions based on a grant given to the delegate without pretending to be the delegator. If using an effective subject, document the semantics clearly and always retain the **real actor** so delegate actions are never misattributed to the delegator.
 
-### 5.1. Real actor và effective subject trong impersonation
+### 5.1. Real Actor and Effective Subject in Impersonation
 
-Ví dụ nhân viên hỗ trợ H-34 impersonate U-17 trong một phiên có approval:
+Example: support staff H-34 impersonates U-17 in an approved session:
 
 ~~~text
 realActorId: support-U-34
@@ -147,48 +147,48 @@ authorizationSource: support-impersonation-grant
 reasonCode: SUPPORT_CASE_SCOPED
 ~~~
 
-Audit **không được chỉ ghi actor=U-17** rồi khiến hệ thống hiểu An tự thực hiện. Mọi thao tác qua phiên impersonation cần có scope, expiry, lý do, người phê duyệt và dấu vết khả năng thu hồi riêng.
+Audits **must never record only `actor=U-17`** making it look as though An acted personally. Every action in an impersonation session needs scope, expiry, justification, approver, and separate revocation tracking.
 
-### 5.2. Một người có nhiều tài khoản
+### 5.2. One Person Holding Multiple Accounts
 
-Hai user IDs có thể thuộc cùng human identity. Với kiểm soát **two-person rule** hoặc chống self-approval, ghi **canonical humanId** khi được thu thập hợp lệ, dùng kiểm tra độc lập thật, không chỉ so hai user IDs. Không suy cùng người dựa trên email/IP một cách thiếu căn cứ.
+Two user IDs can belong to the same human identity. For **two-person rule** controls or anti-self-approval, record a **canonical humanId** when legitimately collected, checking true independence rather than comparing two user IDs alone. Never guess same-person identity purely from email/IP without basis.
 
-### 5.3. Không tin client tự khai danh tính
+### 5.3. Never Trust Client-Declared Identities
 
-Các trường JSON **delegatorId**, **realActorId**, **approvedBy**, **effectiveSubjectId** hoặc header **X-Acting-As** chưa được xác minh không phải chứng cứ quyền. Chúng có thể là request hint, nhưng identity dùng cho PDP và audit phải đến từ AuthN/token exchange/authorization service tin cậy.
+Unverified JSON fields **delegatorId**, **realActorId**, **approvedBy**, **effectiveSubjectId**, or header **X-Acting-As** are not proof of authority. They may be request hints, whereas identities fed to the PDP and audit must come from trusted AuthN / token exchange / authorization services.
 
-## 6. Danh mục sự kiện Delegation audit
+## 6. Delegation Audit Event Taxonomy
 
-Nên có **event taxonomy** ổn định. Mỗi event phải phân biệt ý định, kết quả quyết định và hiệu quả thực tế.
+Maintain a stable **event taxonomy**. Every event must separate intent, decision result, and actual effect.
 
-| Event type minh họa | Thời điểm | Ý nghĩa |
+| Illustrative Event Type | Timing | Meaning |
 |---|---|---|
-| **DelegationRequested** | Có đề nghị cấp ủy quyền | Chưa có quyền dùng |
-| **DelegationGrantAuthorized** | PDP cho phép cấp | Quyết định, chưa chắc grant đã commit |
-| **DelegationGranted** | Record grant đã commit | Grant được tạo, có scope/version |
-| **DelegationAccepted** | Delegate chấp nhận nếu policy yêu cầu | Không tự bỏ qua thời hạn/approval |
-| **DelegationModified** | Thay scope/expiry theo workflow | Tăng version, không sửa lịch sử |
-| **DelegationSuspended** | Tạm khóa grant | Không Permit trong thời gian suspend |
-| **DelegationUseEvaluated** | PDP/PEP xét use | Có decision, chưa chắc side effect |
-| **DelegationUsed** | Hành động đã thực thi theo định nghĩa | Gắn domain outcome và transaction |
-| **DelegationUseDenied** | PEP chặn request | Reason, không có side effect |
-| **DelegationRevoked** | Thu hồi có hiệu lực theo contract | Cần bảo vệ downstream cache/job |
-| **DelegationExpired** | Hết cửa sổ hiệu lực, nếu có event | Hết hạn thường cũng được suy từ timestamp |
-| **DelegationRejected/Cancelled** | Workflow bị từ chối/hủy | Không tạo quyền ngoài ý muốn |
-| **DelegationChainEvaluated** | Có chuỗi delegate nhiều bước | Phải kiểm tra từng hop |
-| **DelegationAuditFailure** | Không thể ghi/đẩy evidence | Sự cố vận hành cần xử lý riêng |
+| **DelegationRequested** | Delegation proposed | Not yet usable |
+| **DelegationGrantAuthorized** | PDP permits issuance | Decision only; grant not necessarily committed |
+| **DelegationGranted** | Grant record committed | Grant created with scope/version |
+| **DelegationAccepted** | Delegate accepts if policy requires | Does not waive duration/approval |
+| **DelegationModified** | Scope/expiry changed via workflow | Increments version, never edits history |
+| **DelegationSuspended** | Grant temporarily paused | No Permit while suspended |
+| **DelegationUseEvaluated** | PDP/PEP evaluates usage | Decision exists; side effect not guaranteed |
+| **DelegationUsed** | Action executed per definition | Tied to domain outcome and transaction |
+| **DelegationUseDenied** | PEP blocks request | Reason, zero side effects |
+| **DelegationRevoked** | Revocation effective per contract | Downstream caches/jobs must be protected |
+| **DelegationExpired** | Validity window ended, if logged | Expiry is also normally derived from timestamp |
+| **DelegationRejected/Cancelled** | Workflow rejected/canceled | Creates no unintended authority |
+| **DelegationChainEvaluated** | Multi-hop delegation chain evaluated | Every hop must be checked |
+| **DelegationAuditFailure** | Unable to persist/emit evidence | Operational incident needing separate handling |
 
-Đặt tên theo convention của tổ chức. Điều quan trọng hơn tên là **ngữ nghĩa không nhập nhằng**. Đặc biệt, **Granted không đồng nghĩa Used**, **Permit không đồng nghĩa Committed**, **Accepted không đồng nghĩa Authorized Forever**, và **Expired không luôn đòi scheduler tạo event**.
+Follow organizational naming conventions. More important than names is **unambiguous semantics**. Specifically, **Granted ≠ Used**, **Permit ≠ Committed**, **Accepted ≠ Authorized Forever**, and **Expired does not always require a scheduler to emit an event**.
 
-### 6.1. Sự kiện Expired có thể là trạng thái suy diễn
+### 6.1. Expired Events Can Be Derived State
 
-Grant có **expiresAt=12:00 UTC** hết hạn tự động khi thời gian hiện tại vượt ngưỡng. Hệ thống có thể không ghi event **DelegationExpired** đúng 12:00 mà evaluator vẫn phải Deny sau mốc đó. Audit expiry event nếu có chủ yếu giúp quan sát vòng đời; **không phụ thuộc scheduler chạy đúng giờ mới từ chối grant hết hạn**.
+A grant with **expiresAt=12:00 UTC** expires automatically once current time crosses that threshold. Even if the system did not emit **DelegationExpired** right at 12:00, evaluators must Deny past that point. An expiry audit event, if emitted, aids lifecycle observability; **never depend on a scheduler running on time to reject expired grants**.
 
-### 6.2. Không log “used” khi chỉ có request
+### 6.2. Never Log "Used" Merely Upon Receiving a Request
 
-Một PEP có thể ghi **DelegationUseEvaluated effect=Permit** trước khi handler UPDATE. Nếu UPDATE thất bại hoặc transaction rollback, cần **executionOutcome=FAILED/ROLLED_BACK**, không tạo kết luận “delegation đã được sử dụng thành công”. Nên định nghĩa event **DelegationUsed** chỉ cho hiệu quả đã commit hoặc có semantics riêng **ATTEMPTED/COMMITTED**.
+A PEP may log **DelegationUseEvaluated effect=Permit** before the handler runs UPDATE. If the UPDATE fails or the transaction rolls back, record **executionOutcome=FAILED/ROLLED_BACK**, rather than concluding "delegation was successfully used." Define **DelegationUsed** strictly for committed effects, or distinguish **ATTEMPTED/COMMITTED** explicitly.
 
-## 7. Chuỗi sự kiện hoàn chỉnh của một grant
+## 7. Complete Event Sequence of a Grant
 
 ~~~mermaid
 sequenceDiagram
@@ -201,7 +201,7 @@ sequenceDiagram
 
     D->>API: Grant DEL-701 scope P-10
     API->>PDP: Check delegation:create
-    PDP-->>API: Permit theo tenant/action/scope
+    PDP-->>API: Permit per tenant/action/scope
     API->>DB: Transaction insert grant + outbox
     DB->>O: DelegationGranted
     API-->>D: Grant committed
@@ -219,64 +219,64 @@ sequenceDiagram
     DB->>O: DelegationRevoked
 ~~~
 
-**Audit và workflow đi cùng nhau**, nhưng mô hình này không có nghĩa mọi thao tác luôn nằm chung một database. Nếu có hệ thống ngoài DB như payment provider, phải ghi rõ trạng thái pending/confirmed và dùng idempotency/reconciliation.
+**Auditing and workflows move together**, though this model does not require every operation to live in one database. When external systems like payment providers are involved, record pending/confirmed states explicitly and use idempotency/reconciliation.
 
-### 7.1. Mạch sự kiện trong một transaction
+### 7.1. Event Chain Within a Single Transaction
 
-Với hành động ghi nhạy cảm, ưu tiên:
+For sensitive write operations, prefer:
 
-1. Xác thực principal và lấy delegation context.
-2. Đánh giá quyền sử dụng grant.
-3. Kiểm tra object, tenant, action, hạn mức và state.
-4. Ghi nghiệp vụ có điều kiện trong transaction.
-5. Ghi audit/outbox **trong cùng transaction** nếu thuộc yêu cầu nhất quán.
-6. Commit; chỉ sau commit mới publish event bên ngoài.
-7. Worker audit collector gửi event với retry/deduplication.
+1. Authenticate principal and load delegation context.
+2. Evaluate grant usage permission.
+3. Verify object, tenant, action, caps, and state.
+4. Perform conditional business write inside a transaction.
+5. Write audit/outbox **within the same transaction** if required for consistency.
+6. Commit; publish external events only after commit.
+7. Audit collector worker delivers events with retry/deduplication.
 
-Nếu bước 5 thất bại và audit là điều kiện bắt buộc, transaction phải rollback; không để DB đổi mà báo “audit không ghi được” rồi xem là giao dịch tuân thủ.
+If step 5 fails and auditing is mandatory, roll back the transaction; never mutate the DB, log "audit failed," and treat the transaction as compliant.
 
-## 8. Schema audit event: những trường tối thiểu và hữu ích
+## 8. Audit Event Schema: Minimum and Useful Fields
 
-Một event envelope có thể gồm:
+An event envelope may contain:
 
-| Nhóm | Trường | Mục đích |
+| Group | Fields | Purpose |
 |---|---|---|
-| Identity | eventId, eventType, schemaVersion | Định danh, kiểu và phiên bản event |
-| Time | occurredAt, recordedAt | Thời điểm xảy ra và được lưu |
-| Correlation | requestId, traceId, jobId, causationId | Liên kết nhiều service |
-| Actor | authenticatedPrincipalId, realActorId, actorType | Ai thực sự gọi |
-| Delegation | delegationId, delegationVersion, delegatorId, delegateId | Bản ủy quyền cụ thể |
-| Acting-as | effectiveSubjectId, chainId, impersonationId | Ngữ nghĩa đại diện/hop |
-| Scope | verifiedTenantId, action, resourceType, resourceId | Quyền trên tài nguyên |
-| Grant | scopeDigest, validFrom, expiresAt, grantStatus | Ràng buộc quyền |
-| Decision | decisionId, effect, reasonCode, policyVersion | Vì sao Permit/Deny |
-| Attributes | attributeVersions/freshness metadata | Căn cứ quan trọng |
-| Enforcement | enforcementOutcome, domainTransactionId | Side effect thực |
-| Approval | approvedBy, approvalId, approvalRevision | Chứng cứ cấp grant nhạy cảm |
-| Security | assuranceLevel, clientId, workloadId | Context khi cần và được phép |
-| Integrity | eventSequence, previousHash, eventHash | Bằng chứng toàn vẹn có giới hạn |
+| Identity | eventId, eventType, schemaVersion | Identifier, type, and schema version |
+| Time | occurredAt, recordedAt | When it happened and when persisted |
+| Correlation | requestId, traceId, jobId, causationId | Cross-service correlation |
+| Actor | authenticatedPrincipalId, realActorId, actorType | Who actually invoked |
+| Delegation | delegationId, delegationVersion, delegatorId, delegateId | Exact delegation record |
+| Acting-as | effectiveSubjectId, chainId, impersonationId | Representation/hop semantics |
+| Scope | verifiedTenantId, action, resourceType, resourceId | Authority over resource |
+| Grant | scopeDigest, validFrom, expiresAt, grantStatus | Permission bounds |
+| Decision | decisionId, effect, reasonCode, policyVersion | Why Permit/Deny |
+| Attributes | attributeVersions/freshness metadata | Critical evaluation basis |
+| Enforcement | enforcementOutcome, domainTransactionId | Real side effect |
+| Approval | approvedBy, approvalId, approvalRevision | Evidence for sensitive grant issuance |
+| Security | assuranceLevel, clientId, workloadId | Context when needed and permitted |
+| Integrity | eventSequence, previousHash, eventHash | Bounded integrity evidence |
 
-Một hệ thống không nhất thiết phải lưu mọi trường cho mọi event. **Bắt buộc phải đủ để tái lập logic quan trọng**, bảo vệ dữ liệu cá nhân và có schema/version rõ. Đừng sử dụng cùng một field **actorId** cho cả người ủy quyền, người nhận và executor.
+A system does not need every field on every event. **It must capture enough to reconstruct critical logic**, protect personal data, and carry clear schema/versions. Never overload a single **actorId** field for delegator, recipient, and executor alike.
 
-### 8.1. Phân biệt ba loại thời gian
+### 8.1. Distinguishing Three Timestamps
 
-- **occurredAt:** Thời điểm domain/decision thực sự xảy ra theo nguồn tin cậy.
-- **recordedAt:** Thời điểm audit storage ghi nhận.
-- **publishedAt:** Thời điểm event được gửi thành công cho consumer, nếu có.
+- **occurredAt:** When the domain/decision event actually happened per trusted source.
+- **recordedAt:** When audit storage persisted the record.
+- **publishedAt:** When the event was successfully delivered to consumers, if applicable.
 
-Chúng có thể khác nhau do outbox lag, retry hoặc xử lý bất đồng bộ. Không xếp thứ tự sự kiện trên nhiều hệ thống chỉ bằng timestamp nếu không có ordering guarantee; sử dụng **sequence/version** theo entity khi cần.
+These can differ due to outbox lag, retries, or async processing. Never order events across services solely by timestamp lacking ordering guarantees; use entity-scoped **sequence/version** numbers where needed.
 
-### 8.2. Resource và tenant phải lấy từ dữ liệu thật
+### 8.2. Resource and Tenant Must Come from Authoritative Data
 
-Một request chứa **tenantId=T-BETA** không chứng minh user có authorized tenant T-BETA. Audit nên phân biệt **requestedTenant**, **verifiedTenant** và **resourceTenant** khi khác nhau, không ghi giả là cùng scope. Với object ngoài quyền, không trả resourceTenant/owner cho caller chỉ vì audit nội bộ đã biết.
+A request containing **tenantId=T-BETA** does not prove the user is authorized in T-BETA. Audits should distinguish **requestedTenant**, **verifiedTenant**, and **resourceTenant** when they differ, never falsely logging them as matching scope. For unauthorized objects, never return `resourceTenant`/owner to the caller merely because internal audits know it.
 
-### 8.3. Reason code và dữ liệu bổ trợ
+### 8.3. Reason Codes and Supplementary Data
 
-Reason như **DELEGATION_EXPIRED**, **ACTION_OUT_OF_SCOPE**, **TENANT_MISMATCH**, **NO_DELEGATION_GRANT**, **REVOKED**, **PDP_UNAVAILABLE** giúp điều tra. Tránh gắn bản dump toàn bộ permission, token, PII hoặc policy secret vào mỗi event.
+Reasons like **DELEGATION_EXPIRED**, **ACTION_OUT_OF_SCOPE**, **TENANT_MISMATCH**, **NO_DELEGATION_GRANT**, **REVOKED**, **PDP_UNAVAILABLE** aid investigation. Avoid dumping full permission sets, tokens, PII, or policy secrets into every event.
 
-## 9. Ví dụ JSON: cấp và sử dụng delegation
+## 9. JSON Examples: Issuing and Using a Delegation
 
-**Sự kiện grant đã commit:**
+**Committed grant event:**
 
 ~~~json
 {
@@ -305,7 +305,7 @@ Reason như **DELEGATION_EXPIRED**, **ACTION_OUT_OF_SCOPE**, **TENANT_MISMATCH**
 }
 ~~~
 
-**Sự kiện use đã commit:**
+**Committed use event:**
 
 ~~~json
 {
@@ -334,7 +334,7 @@ Reason như **DELEGATION_EXPIRED**, **ACTION_OUT_OF_SCOPE**, **TENANT_MISMATCH**
 }
 ~~~
 
-**Sự kiện bị từ chối:**
+**Denied event:**
 
 ~~~json
 {
@@ -358,13 +358,13 @@ Reason như **DELEGATION_EXPIRED**, **ACTION_OUT_OF_SCOPE**, **TENANT_MISMATCH**
 }
 ~~~
 
-**Các bản ghi giả định**, không phải event của hệ thống thật. Grant trên minh họa tại thời điểm bắt đầu hiệu lực; nếu phải chờ acceptance thì **status phải là pending**, không được gọi **Granted active** khi chưa có bước bắt buộc.
+**These are synthetic records**, not real production events. The grant above illustrates the start of its active window; if acceptance is required, **status must be pending**, never logging **Granted active** before mandatory steps complete.
 
-### 9.1. Không ghi bản sao bearer token
+### 9.1. Never Log Copies of Bearer Tokens
 
-Thay vì lưu **Authorization: Bearer ...**, có thể lưu **tokenId (jti) nếu được phép**, hash tham chiếu đến credential/token do server tính, keyId, issuer/audience và authentication context ở mức cần thiết. Hash token cũng có thể là dữ liệu nhạy cảm/có khả năng liên kết, nên cần retention và quyền đọc; không mặc định hash mọi token rồi log vô thời hạn.
+Instead of storing **Authorization: Bearer ...**, store **tokenId (jti) if permitted**, a server-computed reference hash of the credential/token, keyId, issuer/audience, and authentication context only as needed. Even token hashes can be sensitive/linkable data requiring retention and read access controls; never hash and log every token indefinitely by default.
 
-## 10. Quản lý vòng đời delegation qua audit
+## 10. Managing Delegation Lifecycle Through Audits
 
 ~~~mermaid
 stateDiagram-v2
@@ -383,61 +383,61 @@ stateDiagram-v2
     Rejected --> [*]
 ~~~
 
-**Đây là state machine học thuật**. Nếu có acceptance/dual approval trước khi active, cần thêm các trạng thái. Audit phải ghi **transition thực tế** và không tạo trạng thái mới chỉ vì client gửi **status=active**.
+**This is an academic state machine.** If acceptance or dual approval is required before activation, add intermediate states. Audits must record **actual transitions**, never inventing a new state merely because a client sent **status=active**.
 
-### 10.1. Khi sửa scope: tăng version hay cấp grant mới?
+### 10.1. When Modifying Scope: Bump Version or Issue a New Grant?
 
-Một số hệ thống cho **DelegationModified v2**; hệ thống rủi ro cao có thể bắt revoke DEL-701 rồi cấp grant DEL-702. Dù cách nào, audit cần giữ phiên bản cũ, lý do, actor, approval mới và **không áp rộng scope từ v1 cho những use đã được xét v1**.
+Some systems allow **DelegationModified v2**; high-risk systems may require revoking DEL-701 and issuing DEL-702. Either way, audits must preserve the old version, reason, actor, new approval, and **never retroactively apply v1's broader scope to uses evaluated after v2**.
 
-### 10.2. Revoke và thời điểm hiệu lực
+### 10.2. Revocation and Effective Timing
 
-Sự kiện **DelegationRevoked** nên mang timestamp/version có thẩm quyền, actor/reason và outcome commit. Sau revoke, các PEP/worker phải ngừng Permit trong **revocation latency contract**. Log “revoked” không chứng minh mọi cache đã invalidated; cần quan sát propagation và test.
+A **DelegationRevoked** event should carry an authoritative timestamp/version, actor/reason, and commit outcome. Post-revocation, PEPs/workers must stop returning Permit within the **revocation latency contract**. A "revoked" log does not prove every cache invalidated; monitor propagation and test it.
 
-### 10.3. Không xóa lịch sử khi grant kết thúc
+### 10.3. Never Delete History When a Grant Ends
 
-Xóa record active grant có thể cần theo chính sách dữ liệu, nhưng **lịch sử audit** vẫn có thể phải giữ trong retention window để giải thích các action đã diễn ra. Giữ bằng chứng tối thiểu có kiểm soát, không dùng bảng audit như bảng cấp quyền runtime.
+Deleting active grant records may be required by data policies, yet **audit history** often must be retained for the retention window to explain past actions. Keep controlled minimal evidence, and never use audit tables as runtime authorization tables.
 
-## 11. Authorization cho việc cấp, sử dụng và thu hồi
+## 11. Authorization for Issuing, Using, and Revoking
 
-**Không phải mọi người có permission bất kỳ đều được ủy quyền permission ấy.** Policy cần giới hạn nguồn quyền, phạm vi và khả năng tái ủy quyền.
+**Not everyone holding a permission may delegate that permission.** Policy must bound source authority, scope, and re-delegation capability.
 
-### 11.1. Cấp delegation
+### 11.1. Issuing Delegations
 
-Một request cấp grant phải kiểm tra:
+A grant-issuance request must verify:
 
-- Delegator đã xác thực, còn active, có permission **delegation:create** trong tenant.
-- Delegator thực sự có quyền **được phép ủy quyền**, không chỉ có quyền sử dụng.
-- Grant không vượt **delegable subset** của quyền gốc theo action/resource/tenant/hạn mức.
-- Delegate đủ điều kiện theo policy, không thuộc tenant khác nếu không có sharing/delegation cross-tenant được chấp thuận.
-- TTL không vượt max allowed; thời điểm validFrom/expiresAt hợp lệ.
-- Nếu cần consent, approval hoặc step-up, phải hoàn thành trước active.
-- SoD/deny và conflict-of-interest không bị bypass.
+- Delegator is authenticated, active, and holds **delegation:create** in the tenant.
+- Delegator actually holds **delegable** authority, not just usage permission.
+- Grant does not exceed the **delegable subset** of source authority across action/resource/tenant/caps.
+- Delegate is eligible per policy and does not belong to another tenant without approved cross-tenant sharing/delegation.
+- TTL does not exceed max allowed; validFrom/expiresAt are valid.
+- If consent, approval, or step-up is required, it completes prior to activation.
+- SoD/denies and conflicts of interest are not bypassed.
 
-Audit grant phải giữ **sourcePermissionVersion**, grant scope/version và **chứng cứ approval** khi có. Nếu grant bị từ chối, có thể ghi event Deny nhưng không tạo active delegation.
+Grant issuance audits must capture **sourcePermissionVersion**, grant scope/version, and **approval evidence** when applicable. If the grant is denied, log a Deny event without creating an active delegation.
 
-### 11.2. Sử dụng delegation
+### 11.2. Using Delegations
 
-Một request dùng grant cần kiểm tra đồng thời:
+A grant-usage request must concurrently verify:
 
-- Caller đúng **delegate** hoặc actor được đại diện theo hợp đồng.
-- Grant chưa suspended/revoked/expired, có source binding đáng tin.
-- Action và resource nằm trong scope, đúng tenant và thuộc tính ABAC.
-- Delegator có còn căn cứ quyền cần thiết hay grant được thiết kế là snapshot có thời hạn theo policy.
-- Không có explicit Deny, SoD hay owner/resource restriction mới.
-- Policy và attributes đủ mới, quyết định được PEP thực thi đúng.
-- Bất kỳ side effect nào chỉ xảy ra sau Permit.
+- Caller matches **delegate** or contract-allowed acting party.
+- Grant is not suspended/revoked/expired, with trusted source binding.
+- Action and resource fall within scope, exact tenant, and ABAC attributes.
+- Delegator still retains necessary source authority, or grant is a time-bounded snapshot per policy.
+- No new explicit Deny, SoD, or owner/resource restriction applies.
+- Policy and attributes are sufficiently fresh; PEP enforces the decision properly.
+- Any side effects occur strictly after Permit.
 
-**Audit không thay thế bất kỳ bước nào**. Một log “DEL-701 exists” không phải căn cứ cho Permit.
+**Auditing replaces none of these steps.** A log saying "DEL-701 exists" is never grounds for Permit.
 
-### 11.3. Thu hồi delegation
+### 11.3. Revoking Delegations
 
-Ai được revoke? Có thể là delegator, delegate (từ chối/cancel), tenant owner hoặc security admin có quyền riêng. Cần kiểm tra **delegation:revoke** theo scope của grant; không cho một người tự thu hồi grant của tenant khác chỉ bằng ID.
+Who may revoke? Potentially the delegator, delegate (decline/cancel), tenant owner, or security admin with dedicated permission. Check **delegation:revoke** scoped to the grant; never let someone revoke another tenant's grant solely by ID.
 
-Audit revoke lưu **realActor**, **reasonCode**, old/new status/version, sự kiện commit và hoạt động invalidation sau đó. Không coi API trả 200 nhưng DB không đổi là thành công.
+Revocation audits record **realActor**, **reasonCode**, old/new status/version, commit event, and subsequent invalidation activity. Never treat an API returning 200 without modifying the DB as success.
 
-## 12. Các trường identity/provenance cho chuỗi delegation
+## 12. Identity/Provenance Fields for Delegation Chains
 
-Một chuỗi có thể như sau:
+A chain may look like:
 
 ~~~text
 User U-17 --grants DEL-701--> User U-29
@@ -445,32 +445,32 @@ User U-29 --requests JOB-801--> report-worker W-9
 W-9 --calls--> invoice-service
 ~~~
 
-Tại invoice-service, cần biết:
+At invoice-service, we need to know:
 
-- User gốc nào đã tạo quyền/ủy quyền?
-- Ai thực sự gửi yêu cầu cuối cùng?
-- Job được tạo ở tenant nào, action/resource nào?
-- Workload có được phép xử lý loại job đó không?
-- DEL-701 có cho phép tiếp tục qua job không, và có bị revoke không?
-- Các hop có ràng buộc audience, expiry, delegation scope và provenance không?
+- Which original user created the authority/delegation?
+- Who actually sent the final request?
+- In which tenant, and for what action/resource, was the job created?
+- Is the workload allowed to process that job type?
+- Did DEL-701 permit onward execution via a job, and was it revoked?
+- Do hops enforce audience, expiry, delegation scope, and provenance bindings?
 
-### 12.1. Chained delegation không phải mở rộng quyền
+### 12.1. Chained Delegation Does Not Widen Permissions
 
-Nếu policy cho phép A → B → C, scope hiệu lực ở mỗi hop phải **không rộng hơn scope hợp lệ của chuỗi**, đồng thời cần giới hạn độ sâu, thời hạn và nguy cơ privilege escalation. Không cấp C toàn bộ quyền của A chỉ vì chuỗi có một grant đầu.
+If policy allows A → B → C, effective scope at each hop must be **no broader than the valid chain scope**, while bounding depth, duration, and privilege escalation risk. Never grant C all of A's permissions just because the chain starts with one grant.
 
-**Bảng audit** có thể lưu **delegationChainId**, **parentDelegationId**, **depth** và tham chiếu từng hop. Tránh copy token hoặc thông tin nhạy cảm không cần vào event; giữ ID có thể truy vấn qua kho dữ liệu được bảo vệ.
+**Audit tables** can store **delegationChainId**, **parentDelegationId**, **depth**, and references to each hop. Avoid copying tokens or unnecessary sensitive data into events; keep IDs queryable in protected stores.
 
-### 12.2. Không đếm worker như một human reviewer
+### 12.2. Never Count a Worker as a Human Reviewer
 
-Với quy tắc two-person hoặc phê duyệt độc lập, W-9 là executor workload, **không phải người phê duyệt thứ hai**. Nếu delegation được dùng trong workflow có two-person rule, audit phải liên kết cả approval của các human reviewer độc lập, không dùng count của service principal.
+Under two-person rules or independent approvals, W-9 is an executor workload, **not a second human approver**. If delegation is used in workflows with two-person rules, audits must link independent human reviewer approvals rather than counting a service principal.
 
-### 12.3. OBO/token exchange
+### 12.3. OBO / Token Exchange
 
-Trong kiến trúc dùng **on-behalf-of token** hoặc token exchange, token có thể chứa chuỗi chủ thể/actor tùy cơ chế và profile hệ thống. Cần xác minh issuer/audience, signature, expiry, scope và policy ở từng hop, không tin header actor tự khai. Audit lưu **provenance đã được xác minh**, không sao chép toàn bộ access token vào logs.
+In architectures using **on-behalf-of tokens** or token exchange, tokens may carry principal/actor chains depending on the mechanism and system profile. Verify issuer/audience, signature, expiry, scope, and policy at every hop, never trusting self-declared actor headers. Audits record **verified provenance**, never copying raw access tokens into logs.
 
-## 13. PostgreSQL: dữ liệu grant và append-only audit
+## 13. PostgreSQL: Grant Data and Append-Only Audits
 
-Một lược đồ minh họa, đơn giản hóa các bảng IAM/tenants và policy engine:
+An illustrative schema, simplifying IAM/tenant tables and the policy engine:
 
 ~~~sql
 CREATE TABLE delegations (
@@ -533,30 +533,30 @@ CREATE INDEX delegation_audit_by_request
 ON delegation_audit_events (request_id, occurred_at);
 ~~~
 
-**Hạn chế chủ ý của ví dụ:** Không phải SQL hoàn chỉnh cho production. Có thể có **event Deny** khi delegationId không tồn tại hoặc khác tenant nên delegation_id được cho phép NULL; không nên nối FK đến ID giả do caller gửi nếu chưa xác minh. Một số audit records phải được giữ sau khi grant active bị xóa; vì vậy thực tế có thể **không dùng FK cứng** đến bảng grant, hoặc dùng tombstone/retention phù hợp. Việc chọn FK có đánh đổi giữa tính toàn vẹn và lifecycle: phải thiết kế rõ để không làm mất audit lịch sử.
+**Intentional limitations of the example:** Not production-ready SQL. **Deny events** can occur when `delegationId` does not exist or belongs to another tenant, so `delegation_id` is nullable; never link an FK to an unverified caller-supplied ID. Some audit records must outlive active grant deletion; thus production designs may **omit a hard FK** to the grants table, or use tombstones/retention. Choosing FKs involves trade-offs between integrity and lifecycle: design deliberately so historical audits are never lost.
 
-### 13.1. Không cho UPDATE/DELETE audit tùy ý
+### 13.1. Disallow Arbitrary Audit UPDATE/DELETE
 
-Một **append-only audit store** nên dùng database role hạn chế và API ghi sự kiện riêng:
+An **append-only audit store** should use restricted database roles and a dedicated event-writing API:
 
-- App domain có quyền INSERT qua giao diện đã kiểm soát, không được tùy ý sửa event cũ.
-- Reader được cấp SELECT theo nhu cầu, tenant/scope và field policy.
-- Archiver/retention service có quyền quản lý xóa theo quy trình riêng, có audit.
-- Không dùng service account có superuser/BYPASSRLS rộng cho request thông thường.
+- Application domain holds INSERT via controlled interfaces, never modifying old events.
+- Readers hold SELECT scoped to need, tenant/scope, and field policies.
+- Archiver/retention service manages deletions via an approved, audited workflow.
+- Never use broad superuser/BYPASSRLS service accounts for normal requests.
 
-**Append-only ở ứng dụng** chưa đồng nghĩa chống admin DB có quyền xóa; có thể bổ sung lưu trữ WORM/tamper-evident checkpoint bên ngoài và quyền quản trị tách biệt theo threat model.
+**Application-level append-only** alone does not prevent a privileged DB admin from deleting rows; add external WORM/tamper-evident checkpoints, separated admin duties, and periodic verification per your threat model.
 
-### 13.2. Tenant scoping của audit
+### 13.2. Tenant Scoping of Audits
 
-Audit chứa dữ liệu nhạy cảm về hoạt động quyền. Một TenantAuditor của T-ALPHA không được SELECT event T-BETA bằng eventId. Khi truy vấn cần **verifiedTenantId**, role **audit:read**, có thể thêm field restrictions cho IP/device/identities. Nếu có support cross-tenant, đó là chức năng tách biệt có approval và lý do.
+Audits contain sensitive permission-activity data. A TenantAuditor of T-ALPHA must never SELECT T-BETA events by eventId. Queries require **verifiedTenantId**, role **audit:read**, plus field restrictions on IPs/devices/identities. If cross-tenant support exists, isolate it behind explicit approvals and justification.
 
-### 13.3. Index và dữ liệu nhạy cảm
+### 13.3. Indexes and Sensitive Data
 
-Index theo tenant, delegationId, occurredAt giúp điều tra chuỗi sự kiện; nhưng truy vấn cần phân trang, retention/partitioning và hạn mức để tránh audit trở thành nguồn rò rỉ. JSON event_payload không được chứa dữ liệu tùy tiện do client truyền không kiểm soát.
+Indexing by tenant, delegationId, and occurredAt aids event-chain investigation; yet queries need pagination, retention/partitioning, and quotas so audits do not become an exfiltration vector. JSON `event_payload` must never store arbitrary unvalidated client input.
 
-## 14. SQL: thay đổi grant và outbox trong cùng transaction
+## 14. SQL: Grant Mutation and Outbox in One Transaction
 
-Khi revoke một grant, thao tác cập nhật và bản ghi sự kiện nghiệp vụ nên nhất quán.
+When revoking a grant, the update and business event record should be consistent.
 
 ~~~sql
 BEGIN;
@@ -571,9 +571,9 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :expected_grant_version
 RETURNING tenant_id, id, version;
 
--- Nếu không đúng một row: không coi là revoke thành công mới.
--- Sau khi policy delegation:revoke đã Permit, tạo audit/outbox
--- trong CÙNG transaction với UPDATE.
+-- If not exactly one row: do not treat as a new successful revocation.
+-- After delegation:revoke policy returned Permit, write audit/outbox
+-- in the SAME transaction as UPDATE.
 INSERT INTO audit_outbox (
   event_id, tenant_id, aggregate_id, event_type, payload_json
 ) VALUES (
@@ -587,19 +587,19 @@ INSERT INTO audit_outbox (
 COMMIT;
 ~~~
 
-Đây là **phác thảo giao dịch**. Code transaction phải kiểm tra số row UPDATE và quyết định **COMMIT/ROLLBACK**, không chạy insert + commit vô điều kiện. **audit_outbox** là bảng mô tả khái niệm; schema cụ thể có thể khác. Không lấy audit payload hoặc tenantId trực tiếp từ body chưa xác minh.
+This is a **transaction sketch**. Transaction code must inspect the UPDATE row count and decide **COMMIT/ROLLBACK**, never inserting and committing unconditionally. `audit_outbox` is a conceptual table; concrete schemas vary. Never take audit payloads or `tenantId` straight from unverified request bodies.
 
-### 14.1. Revocation cần propagation
+### 14.1. Revocation Requires Propagation
 
-Sau commit, outbox publisher có thể gửi **DelegationRevoked(version=4)**. Mỗi PEP/PIP/cache dùng monotonic version và phải không giữ Permit cũ vượt revocation contract. **Sự kiện audit xác nhận commit revoke**, không chứng minh mọi worker nhận event đúng lúc; theo dõi consumer lag và kiểm thử.
+Post-commit, the outbox publisher can emit **DelegationRevoked(version=4)**. Every PEP/PIP/cache uses monotonic versions and must not retain old Permits past the revocation contract. **An audit event confirms revocation committed**, not that every worker received it on time; monitor consumer lag and test it.
 
-### 14.2. Audit Deny không có domain transaction
+### 14.2. Auditing Denies Has No Domain Transaction
 
-Một use bị Deny không nên bắt đầu UPDATE. Có thể lưu **DelegationUseDenied** qua kênh audit độc lập (sau khi xác thực/kiểm tra hợp lệ) và ghi **enforcementOutcome=BLOCKED**. Nếu audit store không sẵn sàng, cần policy rõ: hành động nhạy cảm phải chặn hay có vùng đệm bền vững đã duyệt; không được biến lỗi audit thành Permit.
+A denied usage must never start an UPDATE. Persist **DelegationUseDenied** via an independent audit channel (after valid authentication/validation) with **enforcementOutcome=BLOCKED**. If the audit store is unavailable, define clear policy: sensitive actions must either block or use an approved durable buffer; never turn audit failures into Permit.
 
-## 15. TypeScript: mô hình dữ liệu và helper phát audit
+## 15. TypeScript: Data Model and Audit Helper
 
-Mã dưới là ví dụ **hợp đồng giữa policy evaluator, enforcement và audit**, không phải thư viện production có thể sao chép nguyên xi.
+The code below illustrates the **contract between policy evaluator, enforcement, and auditing**, not a copy-paste production library.
 
 ~~~ts
 type Effect = "Permit" | "Deny" | "Indeterminate";
@@ -608,7 +608,7 @@ type Principal = {
   userId: string;
   humanId: string;
   enabled: boolean;
-  activeTenantId: string; // Đã được server xác minh
+  activeTenantId: string; // Verified by server
 };
 
 type Grant = {
@@ -672,17 +672,17 @@ function safeAuditEvent(
 }
 ~~~
 
-### 15.1. Không lấy audit identity từ payload
+### 15.1. Never Take Audit Identities from Payloads
 
-**realActorId** phải đến từ principal đã AuthN; **delegationId** nên được resolve qua grant store theo tenant và actor; **resourceId/tenantId** từ resource metadata hoặc nguồn đã được kiểm tra. Hàm safeAuditEvent chỉ đóng khung event, không thực hiện xác minh; nếu caller truyền dữ liệu giả vào args, audit vẫn sai. Tầng service phải chịu trách nhiệm trust boundary.
+**realActorId** must come from the authenticated principal; **delegationId** should be resolved from the grant store by tenant and actor; **resourceId/tenantId** from verified resource metadata or checked sources. `safeAuditEvent` only wraps the event without verifying inputs; if callers pass forged data in `args`, audits are still wrong. The service layer owns the trust boundary.
 
-### 15.2. Không ép Deny thành lỗi thành công
+### 15.2. Never Turn Deny Into a Success Event
 
-Một decision **Deny** hay **Indeterminate** có thể được ghi vào event với reason và outcome **BLOCKED**. Không phát **DelegationUsed(COMMITTED)** cho request bị từ chối.
+A **Deny** or **Indeterminate** decision can be logged with reason and outcome **BLOCKED**. Never emit **DelegationUsed(COMMITTED)** for a denied request.
 
-## 16. TypeScript/Express: PEP sử dụng delegation và audit
+## 16. TypeScript/Express: Usage PEP and Auditing
 
-Giả sử endpoint **POST /api/invoices/:id/approve**. Middleware **requireAuthentication** đã xác minh principal, không nhận identity từ request body. Request có thể chỉ ra delegationId dưới dạng selector; server **không tin selector là quyền**.
+Suppose endpoint **POST /api/invoices/:id/approve**. Middleware **requireAuthentication** has verified the principal without reading identities from the request body. The request may specify `delegationId` as a selector; the server **never trusts the selector as permission**.
 
 ~~~ts
 app.post(
@@ -691,7 +691,7 @@ app.post(
   async (req, res) => {
     const actor = req.principal as Principal;
     const delegationId = String(req.body?.delegationId ?? "");
-    const requestId = req.requestId; // Do edge/server sinh, được xác minh
+    const requestId = req.requestId; // Edge/server-generated, verified
 
     if (!/^DEL-[0-9]+$/.test(delegationId)) {
       return res.status(422).json({ code: "INVALID_DELEGATION" });
@@ -728,7 +728,7 @@ app.post(
         context: { tenantId, nowMs: clock.nowMs() }
       });
     } catch {
-      // Không thể xác định Permit; cũng ghi telemetry lỗi audit nếu được.
+      // Unable to determine Permit; emit audit-error telemetry if possible.
       return res.status(503).json({ code: "AUTHZ_UNAVAILABLE" });
     }
 
@@ -745,7 +745,7 @@ app.post(
           policyVersion: decision.policyVersion
         });
       } catch {
-        // Policy audit failure quyết định response/alert riêng.
+        // Audit failure policy governs dedicated response/alerting.
       }
       if (decision.effect === "Deny") return res.sendStatus(403);
       return res.status(503).json({ code: "AUTHZ_UNAVAILABLE" });
@@ -765,7 +765,7 @@ app.post(
           throw new Error("INVOICE_OR_DELEGATION_CHANGED");
         }
 
-        // Audit/outbox cùng transaction với thay đổi invoice.
+        // Audit/outbox in the same transaction as the invoice mutation.
         await tx.auditOutbox.insert({
           eventType: "DelegationUsed",
           requestId,
@@ -788,34 +788,34 @@ app.post(
       if (!updated) return res.sendStatus(409);
       return res.status(200).json({ approved: true });
     } catch {
-      // Transaction rollback; không ghi DelegationUsed COMMITTED.
+      // Transaction rolled back; do not record DelegationUsed COMMITTED.
       return res.status(409).json({ code: "NOT_COMPLETED" });
     }
   }
 );
 ~~~
 
-**Lưu ý quan trọng:** Đây là mô hình minh họa, không phải handler production hoàn chỉnh. **approveIfCurrent** phải thật sự ràng buộc trạng thái invoice, tenant, version, quy tắc self-approval/amount và **grant validity/version** theo consistency contract; một điều kiện expectedGrantVersion được truyền vào hàm không có tác dụng bảo mật nếu repository bỏ qua. Nếu grant sống ở service khác DB invoice, transaction local **không khóa được grant từ xa**: cần revocation version fence/lease, reauthorization gần điểm ghi hoặc kiến trúc phù hợp.
+**Important note:** This is an illustrative model, not a complete production handler. `approveIfCurrent` must genuinely enforce invoice state, tenant, version, self-approval/amount rules, and **grant validity/version** per the consistency contract; passing `expectedGrantVersion` has zero security value if the repository ignores it. When grants live in a separate service from the invoice DB, local transactions **cannot lock remote grants**: use revocation version fences/leases, near-write reauthorization, or appropriate architecture.
 
-**Phần audit Deny cũng cần quy định rõ:** Đoạn ví dụ không xử lý đủ lỗi của mọi nhánh log. Với action đòi audit bắt buộc, lỗi audit phải được phân loại và áp dụng fail-safe. Không nuốt lỗi audit rồi mặc nhiên cho phép action nhạy cảm, đặc biệt khi hệ thống không có vùng đệm bền vững.
+**Deny auditing also needs explicit rules:** The snippet does not handle errors across every logging branch. For actions requiring mandatory auditing, classify audit failures and apply fail-safe handling. Never swallow audit failures and implicitly allow sensitive operations, especially when no durable buffer exists.
 
-### 16.1. Lỗi PIP không phải Deny do thiếu quyền
+### 16.1. PIP Errors Are Not Permission Denials
 
-Trong audit, một exception do role store unavailable cần reason **AUTHZ_DEPENDENCY_UNAVAILABLE** và effect **Indeterminate**, không ghi **NO_PERMISSION** như thể có quyết định Deny chắc chắn. Nếu không thể ghi audit event, phải có telemetry/cảnh báo sự cố và cơ chế vận hành riêng.
+In audits, an exception from an unavailable role store needs reason **AUTHZ_DEPENDENCY_UNAVAILABLE** and effect **Indeterminate**, never **NO_PERMISSION** as if a deterministic Deny occurred. Whenever an audit event cannot be written, emit incident telemetry/alerts and follow operational procedures.
 
-### 16.2. Ngữ nghĩa 403, 404, 409
+### 16.2. Semantics of 403, 404, 409
 
-- **403/404:** Không đủ quyền hoặc che sự tồn tại resource ngoài phạm vi theo contract.
-- **409:** Resource/grant state đã thay đổi hoặc thao tác không thể commit an toàn.
-- **503:** PDP/PIP hoặc nguồn quyền không sẵn sàng, chưa có Permit.
+- **403/404:** Insufficient permissions or hiding existence of out-of-scope resources per contract.
+- **409:** Resource/grant state changed or operation could not commit safely.
+- **503:** PDP/PIP or authority source unavailable; no Permit obtained.
 
-Đừng chỉ dựa vào status để kết luận có side effect. Kiểm tra DB, outbox, queue và provider result.
+Never infer side effects from status codes alone. Inspect DB, outbox, queues, and provider outcomes.
 
-## 17. Worker, queue và on-behalf-of audit
+## 17. Workers, Queues, and On-Behalf-Of Auditing
 
-Một job có thể được tạo khi Bình còn quyền, nhưng thực thi sau khi An thu hồi DEL-701. Nếu log worker chỉ ghi **actor=billing-worker**, khó điều tra người dùng nào đã yêu cầu và grant nào được dùng.
+A job may be created while Binh holds permission, yet execute after An revokes DEL-701. If worker logs record only **actor=billing-worker**, it becomes hard to investigate which user requested it and which grant was used.
 
-Một **trusted job envelope** có thể lưu:
+A **trusted job envelope** may store:
 
 ~~~json
 {
@@ -833,31 +833,31 @@ Một **trusted job envelope** có thể lưu:
 }
 ~~~
 
-**Hợp đồng của worker:**
+**Worker contract:**
 
-1. Xác minh nguồn job, chữ ký/queue trust, integrity và identity workload.
-2. Resolve tenant và resource từ dữ liệu đáng tin, không từ body chưa kiểm chứng.
-3. Kiểm tra delegation hiện hành hoặc authorization snapshot có scope/expiry/revocation theo chính sách.
-4. Re-evaluate từng resource/action trước thực thi khi cần.
-5. Audit cả **requestedBy**, **executorWorkload**, delegation chain và kết quả thực.
-6. Idempotency khi retry; không biến job bị Deny thành executed.
-7. File/result/job status cũng có object-level authorization khi được xem/tải.
+1. Verify job source, signature/queue trust, integrity, and workload identity.
+2. Resolve tenant and resources from trusted data, never unverified bodies.
+3. Check current delegation or an authorization snapshot with policy-defined scope/expiry/revocation.
+4. Re-evaluate each resource/action prior to execution when needed.
+5. Audit **requestedBy**, **executorWorkload**, delegation chain, and real outcome.
+6. Idempotency on retries; never turn a Denied job into executed.
+7. File/result/job status views also enforce object-level authorization.
 
-### 17.1. Job accepted khác job executed
+### 17.1. Job Accepted Differs from Job Executed
 
-API có thể trả **202 Accepted** sau khi tạo job. Audit event tương ứng là **DelegationJobSubmitted** hoặc **DelegationUseRequested**, không phải **DelegationUsed(COMMITTED)** cho toàn bộ hóa đơn. Khi worker thành công, tạo event execution riêng có **causationId=job submit event**.
+The API may return **202 Accepted** after creating a job. The corresponding audit event is **DelegationJobSubmitted** or **DelegationUseRequested**, not **DelegationUsed(COMMITTED)** for all invoices. When the worker succeeds, emit a separate execution event with **causationId=job submit event**.
 
-### 17.2. Khi revoke trong lúc queue chờ
+### 17.2. When Revoked While Queued
 
-Một **DelegationRevoked** xảy ra sau submit nhưng trước execute. Worker phải xử lý theo policy revoke: thường là reauthorize và block, hoặc dùng delegation snapshot còn hiệu lực nếu chính sách cho phép. Không tự kết luận “job đã vào queue nên còn Permit”.
+A **DelegationRevoked** occurs after submission yet before execution. The worker must follow revocation policy: typically reauthorize and block, or honor a still-valid delegation snapshot if policy permits. Never conclude "the job entered the queue so Permit still holds."
 
-### 17.3. Batch job có nhiều item
+### 17.3. Multi-Item Batch Jobs
 
-Batch có thể có một item được phép, một item bị cấm. Audit cần nêu **executionMode=atomic/partial**, requestedCount/committedCount/deniedCount và outcome từng item hoặc tham chiếu bảng item audit được bảo vệ. Không ghi **COMMITTED 3** nếu chỉ 1 item thành công.
+A batch may contain one permitted item and one forbidden item. Audits must record **executionMode=atomic/partial**, requestedCount/committedCount/deniedCount, and per-item outcomes or references to protected item-audit tables. Never log **COMMITTED 3** if only 1 item succeeded.
 
-## 18. Các yêu cầu bảo mật của audit pipeline
+## 18. Security Requirements of the Audit Pipeline
 
-Một pipeline audit thường có:
+An audit pipeline typically includes:
 
 ~~~mermaid
 flowchart LR
@@ -871,11 +871,11 @@ flowchart LR
     STORE --> ALERT["Security detection"]
 ~~~
 
-Với các request Deny không có domain transaction, có thể có kênh audit riêng; phải xác định độ bền, bảo vệ integrity và hành vi nếu kênh đó unavailable.
+For Deny requests having no domain transaction, use a dedicated audit channel; specify durability, integrity protection, and behavior when that channel is unavailable.
 
-### 18.1. Tamper evidence khác immutability tuyệt đối
+### 18.1. Tamper Evidence Differs from Absolute Immutability
 
-Một event có thể được gắn **hash chain** hoặc ký ở một audit checkpoint. Ví dụ:
+An event can carry a **hash chain** or be signed at an audit checkpoint. For example:
 
 ~~~text
 eventHash[n] =
@@ -887,310 +887,310 @@ eventHash[n] =
   )
 ~~~
 
-Thiết kế này **có thể giúp phát hiện sửa đổi trong chuỗi**, nhưng **không tự chống được** một quản trị viên có quyền xóa/sửa toàn bộ dữ liệu và tái tính hash. Muốn chống giả mạo tốt hơn cần checkpoint/ký bởi chủ thể độc lập, bảo vệ khóa, quyền quản trị tách biệt, lưu trữ append-only/WORM và cơ chế kiểm tra định kỳ.
+This design **can help detect tampering within a chain**, yet **cannot by itself stop** an administrator with privileges to delete/rewrite all data and recompute hashes. Stronger tamper resistance requires external independent checkpointing/signing, key protection, separated admin duties, append-only/WORM storage, and periodic verification.
 
-### 18.2. Sequence/ordering
+### 18.2. Sequencing / Ordering
 
-Sự kiện từ nhiều service và region có thể đến out of order. Với từng delegation, sử dụng **delegationVersion** hoặc event sequence có thứ tự khi thực sự được bảo đảm. Không suy thứ tự toàn hệ thống chỉ từ **occurredAt** nếu đồng hồ và network khác nhau.
+Events from multiple services and regions can arrive out of order. Per delegation, use **delegationVersion** or guaranteed ordered event sequences where available. Never infer global order solely from **occurredAt** across differing clocks and networks.
 
-### 18.3. At-least-once delivery
+### 18.3. At-Least-Once Delivery
 
-Outbox thường được publish/retry và event có thể xuất hiện nhiều lần. Collector phải **deduplicate theo eventId/aggregate/version** phù hợp, không tạo hai “use” chỉ vì nhận cùng event hai lần. Trên dashboard, thống kê phải tách **delivery attempts** khỏi **domain executions**.
+Outboxes are often published/retried and events may arrive multiple times. Collectors must **deduplicate by eventId/aggregate/version** appropriately, never counting two "uses" just because the same event arrived twice. Dashboards must separate **delivery attempts** from **domain executions**.
 
-### 18.4. Backpressure và mất audit
+### 18.4. Backpressure and Audit Loss
 
-Audit collector có thể chậm hoặc unavailable. Cần giám sát backlog, last acknowledged event, retention outbox, retry budget và alert. Không xóa outbox trước khi có acknowledgement tin cậy theo contract. Khi dung lượng outbox đầy, có thể phải chặn các hành động yêu cầu audit bắt buộc; đưa ra quyết định dựa trên rủi ro và chính sách đã được phê duyệt.
+Audit collectors can slow down or become unavailable. Monitor backlog, last acknowledged event, outbox retention, retry budgets, and alerts. Never purge outbox entries prior to trusted acknowledgement per contract. When outbox capacity fills up, sensitive actions requiring mandatory audit may need to be blocked; decide based on risk and approved policy.
 
-## 19. Bảo vệ dữ liệu audit: bí mật, riêng tư và retention
+## 19. Protecting Audit Data: Secrets, Privacy, and Retention
 
-Delegation audit có thể tiết lộ ai thao tác gì, người thay thế ai, tổ chức nào, đối tượng nào, đôi khi cả nguyên nhân nhạy cảm. Cần **data minimization** và field-level access control.
+Delegation audits can reveal who did what, who substituted for whom, which organization, which objects, and sometimes sensitive reasons. Apply **data minimization** and field-level access control.
 
-### 19.1. Không được log những dữ liệu nào?
+### 19.1. What Must Never Be Logged?
 
-Tránh ghi:
+Avoid recording:
 
-- Access token, refresh token, API key, session cookie, private key.
-- Password, OTP, recovery code hoặc mã MFA.
-- Thông tin ngân hàng đầy đủ, PII hoặc dữ liệu y tế không cần thiết.
-- Toàn bộ payload hóa đơn/tài liệu nếu chỉ cần resourceId và digest.
-- Token OBO được chuyển tiếp, signed URL còn hiệu lực.
-- Header chứa secret hoặc raw HTTP request không qua redaction.
-- Dữ liệu identity linking quá chi tiết nếu humanId đủ cho SoD audit.
+- Access tokens, refresh tokens, API keys, session cookies, private keys.
+- Passwords, OTPs, recovery codes, or MFA codes.
+- Full bank account details, unnecessary PII, or medical data.
+- Full invoice/document payloads when resourceId and digest suffice.
+- Forwarded OBO tokens or still-valid signed URLs.
+- Headers containing secrets or unredacted raw HTTP requests.
+- Overly granular identity-linking data when `humanId` suffices for SoD audits.
 
-Một số trường có thể cần lưu theo quy định nghiệp vụ; khi đó phải có lý do, encryption, retention và quyền đọc riêng, không “log tất cả để tiện debug”.
+Certain fields may be required by business regulations; if so, document justification, encrypt, apply retention, and restrict read access—never "log everything for easy debugging."
 
-### 19.2. Phân quyền đọc audit
+### 19.2. Audit Read Access Control
 
-| Vai trò | Quyền nên có |
+| Role | Appropriate Permissions |
 |---|---|
-| TenantAuditor T-ALPHA | Đọc event trong tenant A và field được phép |
-| SecurityInvestigator | Điều tra theo incident scope, có logging việc truy vấn |
-| TenantUser | Có thể xem lịch sử delegation của chính mình với dữ liệu đã lọc |
-| PlatformSupport | Chỉ xem audit cross-tenant khi có workflow hỗ trợ phù hợp |
-| AuditWriter | Append event, không được sửa/xóa hoặc tùy ý đọc secret |
-| RetentionService | Xóa/ẩn danh theo policy có approval và dấu vết |
+| TenantAuditor T-ALPHA | Read events in tenant A and permitted fields |
+| SecurityInvestigator | Investigate within incident scope, with query logging |
+| TenantUser | May view their own delegation history with filtered data |
+| PlatformSupport | View cross-tenant audits only via approved support workflow |
+| AuditWriter | Append events; cannot edit/delete or read arbitrary secrets |
+| RetentionService | Purge/anonymize per approved, audited policy |
 
-**Audit API cũng có thể bị BOLA/field-level exposure.** GET /delegation-audit/:eventId phải kiểm tra tenant, action và quyền đọc của caller. Không trả full audit event chứa humanId, IP, device, role hoặc reason nội bộ cho mọi người có link.
+**Audit APIs are also vulnerable to BOLA/field-level exposure.** `GET /delegation-audit/:eventId` must check tenant, action, and caller read permissions. Never return full audit events containing humanId, IP, device, role, or internal reasons to anyone holding a link.
 
-### 19.3. Retention và xóa dữ liệu cá nhân
+### 19.3. Retention and Personal Data Erasure
 
-Giữ audit đủ cho điều tra, đối soát và nghĩa vụ áp dụng, nhưng không vô hạn nếu không cần. Chính sách có thể dùng retention theo loại event, tenant, sensitivity, legal hold và yêu cầu xóa/ẩn danh. Không nêu một số ngày mặc định cho mọi ngành; hãy dựa trên hợp đồng, quy định và threat model.
+Retain audits long enough for investigations, reconciliation, and applicable obligations, yet not indefinitely without reason. Policies may set retention by event type, tenant, sensitivity, legal hold, and deletion/anonymization requests. Avoid picking a default day count across all industries; base it on contracts, regulations, and threat models.
 
-### 19.4. Bảo vệ audit khi export
+### 19.4. Protecting Exported Audits
 
-Một bản CSV/PDF audit là **tài nguyên mới**. Người có quyền xem event không nhất thiết có quyền bulk-export toàn lịch sử. Cần action **audit:export**, row/field scope, watermark/correlation, file access, expiry, audit việc tải và kiểm tra dữ liệu trước khi phát hành.
+A CSV/PDF audit export is a **new resource**. Someone permitted to view events does not automatically have permission to bulk-export full history. Require **audit:export**, row/field scope, watermarking/correlation, file access controls, expiry, download auditing, and data checks before release.
 
-## 20. Attribute freshness, revocation và policy drift
+## 20. Attribute Freshness, Revocation, and Policy Drift
 
-Dữ liệu dùng cho delegation có thể thay đổi:
+Data driving delegation can change:
 
-- Delegator bị thu hồi quyền gốc hoặc rời tenant.
-- Delegate bị khóa account.
-- Delegation bị revoke/suspended.
-- Resource chuyển owner, tenant, project hoặc classification.
-- Policy mới cấm một action hoặc hạ hạn mức.
-- Role assignment, consent hoặc approval hết hiệu lực.
-- Identity binding phát hiện hai accounts thuộc một humanId.
-- Job dùng cached grant version cũ.
+- Delegator has source authority revoked or leaves tenant.
+- Delegate account is locked.
+- Delegation is revoked/suspended.
+- Resource changes owner, tenant, project, or classification.
+- New policy bans an action or lowers caps.
+- Role assignment, consent, or approval expires.
+- Identity binding discovers two accounts share one humanId.
+- Job uses an outdated cached grant version.
 
-### 20.1. Audit cần phiên bản nguồn
+### 20.1. Audits Need Source Versions
 
-Ghi **delegationVersion**, **policyVersion**, **membershipVersion**, **resourceVersion**, timestamp/freshness của các thuộc tính quan trọng khi phù hợp. Khi điều tra, team cần biết PDP đã đánh giá trên dữ liệu nào, không chỉ biết **Permit**.
+Record **delegationVersion**, **policyVersion**, **membershipVersion**, **resourceVersion**, and timestamps/freshness of key attributes where relevant. During investigations, teams need to know which data snapshot the PDP evaluated, not only **Permit**.
 
-### 20.2. Freshness contract phải rõ
+### 20.2. Freshness Contracts Must Be Explicit
 
-Ví dụ permission tiền bạc yêu cầu source membership/grant đủ mới và revoke có hiệu lực theo giới hạn ngắn. Nếu PIP cache quá cũ, PDP không trả Permit. Audit nên ghi **STALE_ATTRIBUTE** hoặc **MIN_POLICY_VERSION_NOT_MET**, không đánh đồng với **NO_GRANT**.
+For example, monetary permissions require fresh source membership/grant data and tight revocation enforcement. If the PIP cache is too stale, the PDP must not return Permit. Audits should log **STALE_ATTRIBUTE** or **MIN_POLICY_VERSION_NOT_MET**, rather than conflating them with **NO_GRANT**.
 
-### 20.3. Event revoke không đủ để bảo đảm tức thời
+### 20.3. Revocation Events Do Not Guarantee Immediacy
 
-Một event có thể đến chậm; nếu PEP vẫn dùng stale Permit trong khoảng đó, ghi audit đầy đủ chỉ giúp phát hiện sau sự cố. Cần control tại enforcement: recheck, version fence hoặc decision lease phù hợp.
+An event can arrive late; if the PEP keeps using a stale Permit during that window, thorough auditing only enables post-incident detection. Enforce at runtime: recheck, version fences, or appropriate decision leases.
 
-## 21. Cách dùng audit để phát hiện hành vi bất thường
+## 21. Using Audits to Detect Anomalous Behavior
 
-Security monitoring có thể đặt cảnh báo có điều kiện:
+Security monitoring can configure conditional alerts:
 
-| Dấu hiệu | Ý nghĩa có thể | Cần xác minh |
+| Signal | Possible Meaning | What to Verify |
 |---|---|---|
-| Nhiều Deny vì cross-tenant | ID bị thay hoặc UI chọn sai tenant | Actor, request context, scope |
-| Delegate dùng grant sát lúc hết hạn | Có thể hợp lệ hoặc đáng ngờ | Time, resource, business context |
-| Một grant được dùng cho rất nhiều object | Scope/batch vượt dự kiến | Limit, authorized item set |
-| Delegation mới cấp quyền rộng bất thường | Có thể leo thang đặc quyền | Delegable subset, approval |
-| Grant bị revoke nhưng sau đó vẫn có Permit/commit | Nguy cơ stale cache hoặc race | Version, timestamp, contract |
-| Actor dùng nhiều account để nhận ủy quyền | Có thể lách SoD hoặc tài khoản hợp lệ | Canonical identity, lifecycle |
-| Audit Granted không có domain grant | Lỗi pipeline/transaction | Outbox/DB consistency |
-| Domain update không có matching audit | Bypass enforcement hoặc audit loss | Transaction log, service path |
-| Job dùng delegationId của tenant khác | Scope mismatch | Job origin, PEP, queue |
-| Worker xử lý sau policy change | Quyền có thể lỗi thời | Minimum version, reauth |
-| Audit export lớn | Có thể phục vụ điều tra hoặc lộ dữ liệu | Approver, scope, file access |
+| Frequent cross-tenant Denies | Swapped IDs or UI picking wrong tenant | Actor, request context, scope |
+| Delegate uses grant right near expiry | Legitimate or suspicious | Time, resource, business context |
+| One grant used across unusually many objects | Scope/batch wider than expected | Limits, authorized item set |
+| New delegation grants unusually broad rights | Potential privilege escalation | Delegable subset, approval |
+| Permits/commits continue after grant revocation | Risk of stale cache or race | Version, timestamp, contract |
+| Actor uses multiple accounts to receive grants | Potential SoD bypass or legitimate accounts | Canonical identity, lifecycle |
+| Audited Granted lacking domain grant | Pipeline/transaction bug | Outbox/DB consistency |
+| Domain update lacking matching audit | Enforcement bypass or audit loss | Transaction logs, service paths |
+| Job uses delegationId from another tenant | Scope mismatch | Job origin, PEP, queue |
+| Worker executes after policy change | Potentially stale permissions | Minimum version, reauth |
+| Large audit export | Legitimate investigation or data exfiltration | Approver, scope, file access |
 
-**Cảnh báo không phải kết luận.** Có thể do nhân viên chuyển nhóm, lỗi UI, migration hoặc sự cố đồng bộ. Điều tra phải đối chiếu nguồn quyền, thời điểm và side effect, tránh cáo buộc chỉ từ pattern.
+**Alerts are not conclusions.** Causes can include team transfers, UI bugs, migrations, or sync glitches. Investigations must verify authority sources, timing, and side effects rather than accusing from patterns alone.
 
-### 21.1. Metric nên đo
+### 21.1. Metrics to Measure
 
-- Số grants mới, revoked, expired theo tenant/action.
-- Số use Permit/Deny/Indeterminate theo grant/actor/resource.
-- Tỷ lệ dùng delegation gần expiry hoặc sau revoke version.
-- Độ trễ audit outbox và collector; event bị trùng/mất.
-- Số request có realActor khác effectiveSubject.
-- Tỷ lệ missing/stale identity hoặc policy attributes.
-- Số job bị blocked sau revoke hoặc policy drift.
-- Số delegation vượt thời hạn/maximum scope bị ngăn.
-- Tỷ lệ domain side effect thiếu audit correlation.
+- New, revoked, and expired grants by tenant/action.
+- Permit/Deny/Indeterminate uses by grant/actor/resource.
+- Rate of delegation usage near expiry or past revoked versions.
+- Audit outbox and collector lag; duplicate/dropped events.
+- Requests where `realActor` differs from `effectiveSubject`.
+- Rate of missing/stale identity or policy attributes.
+- Jobs blocked due to revocation or policy drift.
+- Blocked delegations exceeding max duration/scope.
+- Rate of domain side effects missing audit correlation.
 
-Phải giới hạn cardinality của metric: không đưa thẳng userId, tokenId hoặc resourceId vào nhãn metric có cardinality vô hạn. Dữ liệu chi tiết nên nằm trong audit store/trace được bảo vệ.
+Bound metric cardinality: never place raw `userId`, `tokenId`, or `resourceId` into unbounded metric labels. Detailed data belongs in protected audit stores/traces.
 
-## 22. Hướng dẫn điều tra một sự kiện DelegationUsed đáng ngờ
+## 22. Guide to Investigating a Suspicious DelegationUsed Event
 
-Giả sử audit nói **U-29** dùng DEL-701 để duyệt **I-101** lúc 08:10 UTC. Các bước kiểm tra có thể đi theo thứ tự:
+Suppose audits show **U-29** used DEL-701 to approve **I-101** at 08:10 UTC. Follow a structured check:
 
-1. **Bảo toàn bằng chứng:** Lưu event ID, log liên quan, trace, outbox, DB transaction reference; giới hạn người truy cập.
-2. **Xác minh grant:** DEL-701 có tồn tại, có tenant/action/scope/expiry/version tương ứng và đã commit không?
-3. **Xác minh actor:** Ai được AuthN, có impersonation/OBO/alternate account không? RealHumanId có đáng tin?
-4. **Tái dựng timeline:** Granted → Accepted (nếu có) → UseEvaluated → Used → Revoked/Expired.
-5. **Kiểm tra policy:** PDP đánh giá version nào, membership/role/SoD nào, có explicit Deny hoặc stale data không?
-6. **Kiểm tra resource:** I-101 thuộc tenant/project nào, amount/status/version lúc thực thi, không dựa chỉ vào input.
-7. **Đối soát side effect:** Invoice DB có update, job hay payment provider thực sự chuyển trạng thái không?
-8. **Kiểm tra replay/duplicate:** Có cùng eventId/requestId/jobId/idempotency key nhiều lần không?
-9. **Kiểm tra consistency:** Audit outbox và downstream consumer có lag, event đến sai thứ tự hoặc mất correlation không?
-10. **Đánh giá mức độ ảnh hưởng:** Những object nào bị động tới, có tenant/field ngoài scope không?
-11. **Ứng phó theo quy trình:** Thu hồi grant hoặc khóa account nếu có căn cứ; cô lập worker/job, bảo vệ evidence.
-12. **Khắc phục và phòng ngừa:** Sửa PEP/PDP/permission, bổ sung test, monitor và chính sách retention.
+1. **Preserve evidence:** capture event ID, related logs, traces, outbox, DB transaction references; restrict access.
+2. **Verify the grant:** did DEL-701 exist, with matching tenant/action/scope/expiry/version, and was it committed?
+3. **Verify the actor:** who passed AuthN, was impersonation/OBO/alternate account involved? Is `realHumanId` trustworthy?
+4. **Reconstruct timeline:** Granted → Accepted (if any) → UseEvaluated → Used → Revoked/Expired.
+5. **Inspect policy:** which version did the PDP evaluate, which memberships/roles/SoD, any explicit Deny or stale data?
+6. **Inspect the resource:** I-101's actual tenant/project, amount/status/version at execution—never rely solely on inputs.
+7. **Reconcile side effects:** did the invoice DB update, or did a job/payment provider actually transition state?
+8. **Check replay/duplicates:** are the same eventId/requestId/jobId/idempotency key repeated?
+9. **Check consistency:** did audit outbox or downstream consumers lag, reorder events, or drop correlations?
+10. **Assess blast radius:** which objects were touched; were any out-of-scope tenants/fields affected?
+11. **Respond per playbook:** revoke grants or lock accounts if warranted; isolate workers/jobs, protect evidence.
+12. **Remediate and prevent:** fix PEP/PDP/permissions, add tests, monitoring, and adjust retention.
 
-**Cẩn trọng khi kết luận:** Nếu thiếu log thực thi, không mặc nhiên nói invoice chưa bị sửa; nếu chỉ có Permit, không mặc nhiên nói đã commit. Cần đối chiếu domain DB/ledger/outbox và nguồn authoritative.
+**Exercise caution in conclusions:** missing execution logs do not automatically mean the invoice wasn't modified; seeing only Permit does not automatically mean it committed. Reconcile domain DBs/ledgers/outboxes with authoritative sources.
 
-## 23. Các sai lầm thường gặp trong Delegation audit
+## 23. Common Mistakes in Delegation Auditing
 
-### Lỗi 1: Chỉ ghi effective user
+### Mistake 1: Logging Only Effective User
 
 ~~~json
 { "actorId": "U-17", "action": "invoice:approve" }
 ~~~
 
-Bình thực hiện thay An nhưng audit ghi An như người trực tiếp thao tác. **Sửa:** Ghi authenticated principal/real actor, delegator, delegate, effective subject và delegationId có ngữ nghĩa rõ.
+Binh acted for An, yet the audit logs An as acting directly. **Fix:** Log authenticated principal/real actor, delegator, delegate, effective subject, and delegationId with unambiguous semantics.
 
-### Lỗi 2: Ghi “DelegationUsed” ngay khi PDP trả Permit
+### Mistake 2: Logging "DelegationUsed" As Soon As PDP Returns Permit
 
-Transaction sau đó rollback hoặc provider từ chối nhưng audit vẫn nói thành công. **Sửa:** Phân biệt **decision effect** với **enforcementOutcome**, có event commit tương ứng.
+The transaction later rolls back or a provider rejects, yet audit claims success. **Fix:** Distinguish **decision effect** from **enforcementOutcome**, emitting a matching commit event.
 
-### Lỗi 3: Chỉ log “delegationId exists”
+### Mistake 3: Logging Only "delegationId exists"
 
-Một ID hợp lệ không cho phép mọi action/object. **Sửa:** Ghi scope, resource, tenant, policy decision và reason.
+A valid ID does not authorize every action/object. **Fix:** Log scope, resource, tenant, policy decision, and reason.
 
-### Lỗi 4: Tin actor/delegator từ JSON
+### Mistake 4: Trusting Actor/Delegator from JSON
 
-Client gửi actorId=TenantAdmin để log trông hợp lệ. **Sửa:** Danh tính từ AuthN và nguồn server; reject/audit input mâu thuẫn khi cần.
+Client sends `actorId=TenantAdmin` to make logs look valid. **Fix:** Derive identities from AuthN and server sources; reject/audit conflicting inputs when needed.
 
-### Lỗi 5: Không ghi token issuer/audience provenance
+### Mistake 5: Omitting Token Issuer/Audience Provenance
 
-OBO từ client khác được chấp nhận nhưng không thể truy nguồn, hoặc token sai audience. **Sửa:** Xác minh token exchange và ghi metadata được phép, không raw token.
+OBO from another client is accepted without traceability, or a wrong-audience token is used. **Fix:** Verify token exchange and log permitted metadata, not raw tokens.
 
-### Lỗi 6: Log raw JWT và PII
+### Mistake 6: Logging Raw JWTs and PII
 
-Đội vận hành vô tình làm lộ secret khi tìm kiếm audit. **Sửa:** Data minimization, structured audit và redaction.
+Operations staff inadvertently expose secrets while searching audits. **Fix:** Data minimization, structured audits, and redaction.
 
-### Lỗi 7: Revoke không có event và propagation
+### Mistake 7: Revoking Without Event and Propagation
 
-Grant bị thu hồi nhưng cache Permit tiếp tục hoạt động, audit không cho biết bản revoke nào. **Sửa:** Version, outbox, monitoring và kiểm tra thời gian hiệu lực.
+Grant is revoked yet cached Permits stay active, and audits omit which revocation applied. **Fix:** Versioning, outbox, monitoring, and checking effective cutoffs.
 
-### Lỗi 8: Audit dữ liệu chéo tenant
+### Mistake 8: Cross-Tenant Audit Exposure
 
-TenantAuditor T-ALPHA đọc được event T-BETA bằng eventId. **Sửa:** Object-level và field-level policy ở audit query API.
+TenantAuditor T-ALPHA reads T-BETA events by eventId. **Fix:** Object-level and field-level policies on audit query APIs.
 
-### Lỗi 9: Sửa event cũ thay vì append event mới
+### Mistake 9: Updating Old Events Instead of Appending New Ones
 
-Khi grant bị thay scope, hệ thống UPDATE bản audit Granted cũ. **Sửa:** Append **DelegationModified** với old/new version hoặc tham chiếu bảo vệ; không xóa lịch sử cần giữ.
+When a grant's scope changes, the system UPDATEs the original Granted audit row. **Fix:** Append **DelegationModified** with old/new versions or protected references; never overwrite required history.
 
-### Lỗi 10: Dùng log debug làm bằng chứng duy nhất
+### Mistake 10: Treating Debug Logs as the Sole Evidence
 
-Log có thể bị rotate, mất do sampling hoặc chứa chỉ một phần context. **Sửa:** Audit pipeline có durability, schema, retention và correlation riêng.
+Logs can rotate, drop via sampling, or miss context. **Fix:** Dedicated audit pipeline with durability, schema, retention, and correlation.
 
-### Lỗi 11: Một event bị gửi hai lần được tính là hai lần sử dụng
+### Mistake 11: Redelivered Events Counted as Two Uses
 
-Outbox retry nhưng dashboard đếm đôi. **Sửa:** Dedup theo eventId và phân biệt attempt với commit.
+Outbox retries cause dashboards to double-count. **Fix:** Deduplicate by eventId and separate attempts from commits.
 
-### Lỗi 12: Không có binding revision khi job chạy
+### Mistake 12: Missing Revision Binding When Jobs Run
 
-Job được chấp thuận cho action/resource ban đầu, sau đó payload bị thay. **Sửa:** Digest/revision, integrity của job và reauthorization.
+Job was approved for initial action/resource, then payload changed. **Fix:** Digest/revision, job integrity, and reauthorization.
 
-### Lỗi 13: Grant nằm trong tenant A nhưng resource thuộc tenant B
+### Mistake 13: Grant in Tenant A Yet Resource in Tenant B
 
-Audit chỉ ghi tenantId từ body, không nhận ra mismatch. **Sửa:** Audit verifiedTenantId và resourceTenantId từ source of truth, kiểm tra cross-tenant.
+Audit logs `tenantId` from request body, missing the mismatch. **Fix:** Audit `verifiedTenantId` and `resourceTenantId` from sources of truth, checking cross-tenant isolation.
 
-### Lỗi 14: Không kiểm tra actual executor
+### Mistake 14: Ignoring the Actual Executor
 
-Một worker có service credential rộng xử lý mọi job và audit chỉ ghi requestedBy. **Sửa:** Ghi executorWorkloadId, jobId, delegated actor, delegation/policy state.
+A worker with broad service credentials processes all jobs while audits log only `requestedBy`. **Fix:** Log `executorWorkloadId`, `jobId`, delegated actor, and delegation/policy state.
 
-### Lỗi 15: Dùng audit event để khôi phục quyền runtime
+### Mistake 15: Using Audit Events to Reconstruct Runtime Permissions
 
-Một consumer thấy DelegationGranted nhưng không xem Revoked mới hơn, rồi cấp Permit. **Sửa:** Authorization runtime phải dựa vào source policy authoritative/consistent version, không từ một event cũ.
+A consumer sees `DelegationGranted` without seeing a newer `Revoked`, and grants Permit. **Fix:** Authorization runtime must rely on authoritative/consistent source state, never replaying stale events.
 
-### Lỗi 16: Gộp mọi lỗi thành NO_PERMISSION
+### Mistake 16: Collapsing All Errors Into NO_PERMISSION
 
-PDP unavailable bị log Deny như người dùng cố tình truy cập sai. **Sửa:** Phân biệt **Deny**, **Indeterminate**, timeout và fail-safe enforcement.
+Unavailable PDP gets logged as Deny as if the user attempted unauthorized access. **Fix:** Distinguish **Deny**, **Indeterminate**, timeouts, and fail-safe enforcement.
 
-### Lỗi 17: Token còn hạn được coi là grant còn hạn
+### Mistake 17: Treating Unexpired Tokens as Unexpired Grants
 
-Grant bị revoke hoặc membership thay đổi nhưng cached token/claim vẫn chứa permission. **Sửa:** Revoke/freshness contract và version fences; audit bối cảnh phiên bản.
+Grant is revoked or membership changes while cached token/claims retain permissions. **Fix:** Revocation/freshness contracts and version fences; audit version context.
 
-### Lỗi 18: Không có cảnh báo khi audit sink hỏng
+### Mistake 18: No Alerting When the Audit Sink Fails
 
-Domain actions vẫn chạy trong khi outbox đầy, không có evidence bắt buộc. **Sửa:** Theo dõi audit health, phân cấp hành động cần chặn và quy trình khôi phục.
+Domain actions keep executing while the outbox fills up, lacking mandatory evidence. **Fix:** Monitor audit health, classify actions requiring blocking, and maintain recovery procedures.
 
-## 24. Ma trận kiểm thử Delegation audit
+## 24. Delegation Audit Test Matrix
 
-Dùng dữ liệu giả DEL-701, tenant T-ALPHA, delegator U-17, delegate U-29, invoice I-101/I-102/I-103/I-201. Test phải xác nhận **audit event, authorization effect và trạng thái dữ liệu thực**, không chỉ status HTTP.
+Use synthetic fixtures DEL-701, tenant T-ALPHA, delegator U-17, delegate U-29, invoices I-101/I-102/I-103/I-201. Tests must verify **audit events, authorization effect, and actual data state**, not HTTP statuses alone.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 |---|---|---|
-| 1 | U-17 cấp grant hợp lệ cho U-29 trong T-ALPHA | Có DelegationGranted sau commit, đúng scope/version |
-| 2 | Grant request bị PDP Deny | Không có active grant, ghi Deny theo contract |
-| 3 | Grant được Permit nhưng DB insert rollback | Không có Granted COMMITTED |
-| 4 | Client gửi delegatorId khác principal | Không giả mạo actor/delegator |
-| 5 | Client gửi approvedBy hoặc isApproved=true | Không tự hợp thức hóa grant |
-| 6 | U-17 không có quyền delegation:create | Deny và không tạo grant |
-| 7 | Grant yêu cầu action vượt delegable subset | Deny, reason/action scope được ghi |
-| 8 | Grant yêu cầu project T-BETA | Không grant cross-tenant trái quyền |
-| 9 | Grant expiresAt vượt TTL tối đa | Reject theo policy, không active |
-| 10 | Delegate chưa active membership | Không cấp/không dùng grant trái policy |
-| 11 | Grant cần acceptance nhưng chưa được nhận | Không ghi grant active/used sớm |
-| 12 | Grant cần approval độc lập nhưng chưa đủ | Không active, evidence được bảo vệ |
-| 13 | U-29 dùng DEL-701 approve I-101 | Permit nếu đủ điều kiện; audit Use có actor/delegator |
-| 14 | U-29 approve I-102 vượt amount | Deny, no side effect, reason phù hợp |
-| 15 | U-29 approve I-103 sai project | Deny, resource scope đúng |
-| 16 | U-29 approve I-201 tenant B | Deny, không lộ metadata B |
-| 17 | U-70 dùng delegationId DEL-701 | Không dùng grant của delegate khác |
-| 18 | Token của U-29 hợp lệ nhưng membership bị thu hồi | Không dùng stale claim vượt contract |
-| 19 | Grant bị revoked trước request | Deny, có version/source phù hợp |
-| 20 | Grant expired nhưng expiry scheduler chưa chạy | Vẫn Deny dựa trên time |
-| 21 | Grant suspended | Deny cho use |
-| 22 | Grant modified thu hẹp scope | Use phải tuân version mới |
-| 23 | Policy mới thêm explicit Deny | Không dùng Permit cũ trái minimum version |
-| 24 | Resource owner/project/status đổi sau metadata lookup | Check/update có điều kiện không sai |
-| 25 | PDP unavailable lúc use | Indeterminate, không commit |
-| 26 | PIP missing delegate identity | Không tự Permit, không ghi audit sai |
-| 27 | Resource bị xóa sau Permit | Không ghi Used COMMITTED nếu update fail |
-| 28 | API trả 403 nhưng DB invoice đã approved | Test FAIL: side effect trái phép |
-| 29 | API trả 200 nhưng transaction rollback | Test FAIL: response/audit sai |
-| 30 | Audit outbox bắt buộc lỗi | Transaction rollback theo policy |
-| 31 | Audited Use có policyVersion và decisionId | Truy vết được căn cứ |
-| 32 | Audit Used thiếu realActorId | Test FAIL hoặc đánh dấu integrity gap |
-| 33 | Audit chỉ ghi delegator, không có delegate | Test FAIL khi use cần attribution |
-| 34 | Impersonation support account thay user | Ghi real actor và effective subject |
-| 35 | Delegated user có hai tài khoản cùng humanId | SoD/identity không bị bypass |
-| 36 | Worker xử lý JOB-801 cho T-ALPHA | Có requestedBy, workload, job, grant scope |
-| 37 | Worker dùng job bị sửa tenantId | Không xử lý trái scope |
-| 38 | Job queued trước revoke, chạy sau revoke | Reauthorize/contract, không tự Permit |
-| 39 | Worker nhận job chưa có grant hợp lệ | Không coi queue là authorization |
-| 40 | Batch có item ngoài tenant | Không commit item cấm; audit count chính xác |
-| 41 | GraphQL mutation bỏ qua REST PEP | Test phát hiện bypass |
-| 42 | Internal API dùng workload credential rộng | Vẫn ràng buộc business delegation/scope |
-| 43 | Một event outbox publish hai lần | Audit store deduplicate, không đếm use đôi |
-| 44 | Audit event đến sai thứ tự sau revoke | Không khôi phục state/grant cũ |
-| 45 | Timestamp từ region B lệch clock | Điều tra dùng version/order khi có |
-| 46 | Revoke request không đủ permission | Không đổi grant; audit Deny phù hợp |
-| 47 | Revoke commit thành công | Audit có actor, old/new version và outcome |
-| 48 | Revoke UPDATE 0 row nhưng API báo success mới | Test FAIL |
-| 49 | Grace period sau revoke vượt contract | Cảnh báo và test fail |
-| 50 | TenantAuditor A GET event tenant B | Deny, không lộ audit payload |
-| 51 | User thường export toàn audit | Không có quyền audit:export |
-| 52 | Log chứa raw JWT/refresh token | Test FAIL: secret exposure |
-| 53 | Log chứa account number đầy đủ không cần | Test FAIL hoặc yêu cầu redaction |
-| 54 | Hash chain bị sửa một event | Verification phát hiện khi checkpoint bảo vệ |
-| 55 | Administrator có thể xóa mọi checkpoint | Đánh giá threat model/permissions, không giả an toàn |
-| 56 | Audit sink unavailable khi action bắt buộc audit | Fail-safe, không commit thiếu evidence |
-| 57 | Collector lag tăng vượt SLO | Alert, không xóa outbox chưa ack |
-| 58 | Điều tra tìm theo requestId/jobId | Liên kết decision và domain outcome |
-| 59 | Use bị Deny nhưng reasonCode là NO_PERMISSION do PIP timeout | Test FAIL: phân loại sai |
-| 60 | Gọi delegation audit với eventId hợp lệ nhưng sai tenant | Không truy cập cross-tenant |
-| 61 | Cached Permit theo delegationId nhưng không actor | Test FAIL nếu cho actor khác dùng |
-| 62 | Delegation A → B → C vượt max depth | Chặn và audit chain denial |
-| 63 | Chain A → B → C mở action ngoài parent scope | Deny, không privilege expansion |
-| 64 | Revoke parent delegation làm child invalid theo policy | Không dùng child trái grant chain |
-| 65 | Audit Granted khác grant record trong DB | Reconciliation phát hiện mismatch |
-| 66 | Audit Used COMMITTED nhưng không có domain transaction | Kiểm tra và cảnh báo inconsistency |
-| 67 | Audit denial log tự chứa secret từ raw request | Test phát hiện và chặn |
-| 68 | Job đã executed bị retry | Không sinh domain side effect lần hai |
-| 69 | Token exchange ở service B sai audience | AuthN/authorization chặn, audit metadata an toàn |
-| 70 | Actor đổi tenant selection giữa request | Context verified không bị trộn |
-| 71 | SQL query audit thiếu tenant filter | Test phát hiện lộ event của B |
-| 72 | Audit retention hết hạn với legal hold | Áp dụng retention/hold policy nhất quán |
+| 1 | U-17 issues valid grant to U-29 in T-ALPHA | DelegationGranted after commit, accurate scope/version |
+| 2 | Grant request Denied by PDP | No active grant, Deny logged per contract |
+| 3 | Grant Permitted yet DB insert rolls back | No Granted COMMITTED |
+| 4 | Client sends delegatorId differing from principal | Cannot spoof actor/delegator |
+| 5 | Client sends approvedBy or isApproved=true | Does not auto-validate grant |
+| 6 | U-17 lacks `delegation:create` | Deny and do not create grant |
+| 7 | Grant requests action beyond delegable subset | Deny, reason/action scope recorded |
+| 8 | Grant requests project in T-BETA | No unauthorized cross-tenant grant |
+| 9 | Grant expiresAt exceeds max TTL | Reject per policy, not active |
+| 10 | Delegate lacks active membership | Do not issue/use grant against policy |
+| 11 | Grant requires acceptance yet unaccepted | Do not record active/used prematurely |
+| 12 | Grant requires independent approval yet incomplete | Not active, evidence protected |
+| 13 | U-29 uses DEL-701 to approve I-101 | Permit if conditions hold; Use audit includes actor/delegator |
+| 14 | U-29 approves I-102 over amount cap | Deny, zero side effects, accurate reason |
+| 15 | U-29 approves I-103 wrong project | Deny, exact resource scope |
+| 16 | U-29 approves I-201 in tenant B | Deny, leak no tenant B metadata |
+| 17 | U-70 uses delegationId DEL-701 | Cannot use another delegate's grant |
+| 18 | U-29 token valid yet membership revoked | Do not use stale claims violating contract |
+| 19 | Grant revoked prior to request | Deny, accurate version/source |
+| 20 | Grant expired yet expiry scheduler hasn't run | Still Deny based on time |
+| 21 | Grant suspended | Deny usage |
+| 22 | Grant modified narrowing scope | Usage must obey new version |
+| 23 | New policy adds explicit Deny | Cannot use stale Permit below minimum version |
+| 24 | Resource owner/project/status changes after metadata lookup | Conditional check/update prevents error |
+| 25 | PDP unavailable at use time | Indeterminate, no commit |
+| 26 | PIP missing delegate identity | Never auto-Permit, never write false audit |
+| 27 | Resource deleted after Permit | Never log Used COMMITTED if update fails |
+| 28 | API returns 403 yet invoice approved in DB | Test FAIL: unauthorized side effect |
+| 29 | API returns 200 yet transaction rolled back | Test FAIL: false response/audit |
+| 30 | Mandatory audit outbox fails | Transaction rolls back per policy |
+| 31 | Audited Use includes policyVersion and decisionId | Basis is traceable |
+| 32 | Audit Used omits realActorId | Test FAIL or flagged integrity gap |
+| 33 | Audit logs only delegator, omitting delegate | Test FAIL when attribution required |
+| 34 | Support impersonates user account | Logs real actor and effective subject |
+| 35 | Delegated user holds two accounts under same humanId | SoD/identity not bypassed |
+| 36 | Worker processes JOB-801 for T-ALPHA | Captures requestedBy, workload, job, grant scope |
+| 37 | Worker runs job with tampered tenantId | Never processes out of scope |
+| 38 | Job queued before revoke, runs after revoke | Reauthorize/contract, never auto-Permit |
+| 39 | Worker receives job lacking valid grant | Never treats queue as authorization |
+| 40 | Batch contains out-of-tenant item | Forbidden item uncommitted; accurate audit counts |
+| 41 | GraphQL mutation bypasses REST PEP | Test detects bypass |
+| 42 | Internal API uses broad workload credential | Still bound to business delegation/scope |
+| 43 | Outbox event published twice | Audit store deduplicates, no double use count |
+| 44 | Audit events arrive out of order post-revocation | Never reverts to stale state/grant |
+| 45 | Clock skew from region B | Investigations use version/ordering where present |
+| 46 | Revoke request lacks permission | Grant unchanged; appropriate Deny audit |
+| 47 | Revoke commits successfully | Audit captures actor, old/new version, outcome |
+| 48 | Revoke UPDATE affects 0 rows yet API reports new success | Test FAIL |
+| 49 | Post-revoke grace period exceeds contract | Alert and test fail |
+| 50 | TenantAuditor A GETs tenant B event | Deny, leak no audit payload |
+| 51 | Normal user exports entire audit | Lacks `audit:export` permission |
+| 52 | Logs contain raw JWT/refresh token | Test FAIL: secret exposure |
+| 53 | Logs contain unnecessary full account numbers | Test FAIL or require redaction |
+| 54 | Hash chain event tampered | Verification detects when checkpoint protected |
+| 55 | Admin can wipe all checkpoints | Re-evaluate threat model/permissions, no false security |
+| 56 | Audit sink unavailable on audit-mandatory action | Fail-safe, never commit lacking evidence |
+| 57 | Collector lag exceeds SLO | Alert, never purge unacked outbox |
+| 58 | Investigation searches by requestId/jobId | Links decision and domain outcome |
+| 59 | Use Denied yet reasonCode is NO_PERMISSION on PIP timeout | Test FAIL: misclassified |
+| 60 | Queries delegation audit with valid eventId yet wrong tenant | No cross-tenant access |
+| 61 | Permit cached by delegationId omitting actor | Test FAIL if usable by another actor |
+| 62 | Delegation A → B → C exceeds max depth | Block and audit chain denial |
+| 63 | Chain A → B → C expands action beyond parent scope | Deny, no privilege expansion |
+| 64 | Revoking parent delegation invalidates child per policy | Cannot use child violating chain |
+| 65 | Audited Granted differs from DB grant record | Reconciliation detects mismatch |
+| 66 | Audit Used COMMITTED lacks domain transaction | Inspect and alert on inconsistency |
+| 67 | Denial audit log echoes secret from raw request | Test detects and blocks |
+| 68 | Already-executed job retried | Zero duplicate domain side effects |
+| 69 | Token exchange at service B has wrong audience | AuthN/authorization blocks, safe audit metadata |
+| 70 | Actor switches tenant selection mid-request | Verified context remains isolated |
+| 71 | Audit SQL query lacks tenant filter | Test catches tenant B event leak |
+| 72 | Audit retention expires under legal hold | Consistently enforce retention/hold policy |
 
-### 24.1. Kiểm thử cả tính chính xác lẫn tính bảo mật của log
+### 24.1. Testing Both Log Accuracy and Log Security
 
-Một test tốt xác minh:
+A solid test verifies:
 
-- Không tạo grant khi Deny/Indeterminate.
-- Không tạo approval/side effect nếu action ngoài scope.
-- Không có **DelegationUsed COMMITTED** khi DB update rollback.
-- Grant Used phải có real actor, delegate, delegator, action/resource/tenant.
-- Revoke event và downstream propagation có version/time traceable.
-- Audit reader không truy cập event tenant khác.
-- Không có token, secret, payload nhạy cảm trong event/log.
-- Retry/delivery không làm đếm gấp đôi domain execution.
+- Zero grants created on Deny/Indeterminate.
+- Zero approvals/side effects if action is out of scope.
+- Zero **DelegationUsed COMMITTED** when DB update rolls back.
+- Grant Used captures real actor, delegate, delegator, action/resource/tenant.
+- Revoke events and downstream propagation have traceable versions/timestamps.
+- Audit readers cannot access another tenant's events.
+- Zero tokens, secrets, or sensitive payloads in events/logs.
+- Retries/redeliveries never double-count domain executions.
 
-**HTTP 403 không chứng minh side effect đã bị chặn**; cần đọc trạng thái DB, outbox, queue và provider call trong test fixture.
+**HTTP 403 does not prove side effects were blocked**; assert DB state, outbox, queues, and provider calls in test fixtures.
 
-## 25. Ví dụ integration test với dữ liệu giả
+## 25. Integration Test Examples with Synthetic Data
 
 ~~~ts
 describe("Delegation audit", () => {
@@ -1249,20 +1249,20 @@ describe("Delegation audit", () => {
 });
 ~~~
 
-Các TEST_TOKEN và ID là placeholder cho fixture cô lập. Test production cần xác minh thêm event outbox/collector có retry; không mặc định một event đã publish ngay khi response 200 nếu hệ thống dùng outbox bất đồng bộ.
+`TEST_TOKEN`s and IDs are placeholders for isolated fixtures. Production tests must additionally verify retrying outbox/collector flows; never assume an event was published immediately upon a 200 response in an async outbox architecture.
 
-## 26. Bài tập thực hành: điều tra quyền ủy quyền dùng sai
+## 26. Practice Exercise: Investigating Misused Delegated Authority
 
-Một hệ thống quản lý hóa đơn có:
+An invoicing system has:
 
 ~~~text
 DEL-701: U-17 -> U-29, T-ALPHA, P-10,
-         invoice:approve <= 10.000.000, expiry 12:00 UTC.
-I-101: T-ALPHA, P-10, amount 5.000.000.
-I-201: T-BETA, P-90, amount 2.000.000.
+         invoice:approve <= 10,000,000, expiry 12:00 UTC.
+I-101: T-ALPHA, P-10, amount 5,000,000.
+I-201: T-BETA, P-90, amount 2,000,000.
 ~~~
 
-Nhân viên vận hành xem được ba dòng log:
+An operator inspects three log lines:
 
 ~~~json
 [
@@ -1290,75 +1290,75 @@ Nhân viên vận hành xem được ba dòng log:
 ]
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vì sao ba dòng log không đủ kết luận ai đã được cấp quyền và action nào commit?
-2. Với hành động 11:55, cần thêm ít nhất mười trường audit nào?
-3. Hành động 12:01 có hợp lệ khi grant expiry lúc 12:00 không? Cần kiểm tra mốc thời gian và hợp đồng nào?
-4. Worker lúc 12:03 có thể đang hành động thay ai? Làm sao xác minh job/tenant và không tự kết luận?
-5. Những dữ liệu nào không nên ghi vào audit dù muốn điều tra nhanh?
-6. Thiết kế JSON audit cho một **DelegationUseDenied** và một **DelegationUsed COMMITTED**.
-7. Thiết kế xử lý grant revoke trước khi job chạy nhưng sau khi job được submit.
-8. Nếu collector nhận một event hai lần, dashboard không đếm double use bằng cách nào?
-9. Nếu log và domain DB không khớp, quy trình ứng phó và bảo toàn bằng chứng ra sao?
-10. Viết ít nhất sáu test âm tính chứng minh delegation audit không làm lộ tenant B.
+1. Why are these three log lines insufficient to conclude who was authorized and which actions committed?
+2. For the 11:55 action, which at least ten audit fields should be added?
+3. Is the 12:01 action valid when the grant expires at 12:00? Which timestamps and contracts must be checked?
+4. Who could the worker at 12:03 be acting on behalf of? How do you verify the job/tenant without jumping to conclusions?
+5. Which data must not be logged into audits despite wanting fast investigations?
+6. Design JSON audits for one **DelegationUseDenied** and one **DelegationUsed COMMITTED**.
+7. Design handling when a grant is revoked before a job runs yet after job submission.
+8. If a collector receives an event twice, how does the dashboard avoid double-counting uses?
+9. If logs and the domain DB disagree, what are the response and evidence-preservation steps?
+10. Write at least six negative tests proving delegation audits never leak tenant B.
 
-### Gợi ý trả lời
+### Reference Answers
 
-**1.** Log thiếu delegationId, delegator, verifiedTenant, decisionId/policy version, resource metadata và enforcementOutcome. **ALLOW** có thể chỉ là PDP Permit trước giao dịch; **SUCCESS** của worker có thể chỉ là job accepted hoặc domain commit.
+**1.** The logs lack delegationId, delegator, verifiedTenant, decisionId/policy version, resource metadata, and enforcementOutcome. `ALLOW` may be merely a pre-transaction PDP Permit; the worker's `SUCCESS` may be just job acceptance or a domain commit.
 
 **2.** eventId, schemaVersion, requestId, realActorId, delegateId, delegatorId, delegationId/version, action, resourceType/id, verifiedTenant, decision/effect, policyVersion, grant validity/freshness, transactionId, enforcementOutcome.
 
-**3.** Nếu thực thi sau expiresAt và không có cơ chế snapshot/delegation lease được phê duyệt, phải Deny. Cần xem occurredAt thực tế, clock, job submittedAt/executedAt, policy và hiệu lực expiry, không suy từ log time duy nhất.
+**3.** If executed past expiresAt without an approved snapshot/delegation lease mechanism, it must Deny. Inspect actual occurredAt, clocks, job submittedAt/executedAt, policy, and expiry semantics rather than relying solely on log time.
 
-**4.** Worker là workload; phải kiểm tra jobId, source, requestedBy, delegation grant, tenant, resource tenant và output. I-201 thuộc T-BETA, không thể dùng DEL-701 của T-ALPHA chỉ vì job mang một string tenantId.
+**4.** The worker is a workload; check jobId, origin, requestedBy, delegation grant, tenant, resource tenant, and outputs. I-201 belongs to T-BETA and cannot use T-ALPHA's DEL-701 merely because a job carries a tenantId string.
 
-**5.** Bearer token, refresh token, secret, password/OTP, tài khoản ngân hàng đầy đủ, toàn bộ invoice và PII không cần.
+**5.** Bearer tokens, refresh tokens, secrets, passwords/OTPs, full bank accounts, entire invoices, and unnecessary PII.
 
-**6.** Denied event có realActor U-29, DEL-701, effect Deny, reason DELEGATION_EXPIRED, BLOCKED, no transaction. Used event có đúng delegate/delegator, tenant, resource, policy, domainTransactionId và COMMITTED.
+**6.** Denied event has realActor U-29, DEL-701, effect Deny, reason DELEGATION_EXPIRED, BLOCKED, no transaction. Used event has matching delegate/delegator, tenant, resource, policy, domainTransactionId, and COMMITTED.
 
-**7.** Worker phải re-authorize hoặc tuân theo snapshot có scope/expiry/revoke được định nghĩa. Thông thường revoke chặn execution mới; audit job blocked với reason phù hợp.
+**7.** Worker must re-authorize or adhere to an explicitly defined scoped/expiring/revocable snapshot. Normally revocation blocks new executions; audit the blocked job with an accurate reason.
 
-**8.** Mỗi logical event có eventId ổn định và collector idempotent; phân biệt outbox delivery attempt với domain execution.
+**8.** Give every logical event a stable eventId and make the collector idempotent; distinguish outbox delivery attempts from domain executions.
 
-**9.** Bảo toàn log/outbox/DB evidence, kiểm tra transaction và version, audit pipeline health; điều tra có kiểm soát, không sửa event cũ.
+**9.** Preserve log/outbox/DB evidence, inspect transactions and versions, check audit pipeline health; investigate under access control, never altering historical events.
 
-**10.** Test cross-tenant API, audit query BOLA, GraphQL, job tamper, replay, audit export, field-level leakage và không có side effect sau Deny.
+**10.** Test cross-tenant APIs, audit query BOLA, GraphQL, job tampering, replay, audit export, field-level leakage, and zero side effects after Deny.
 
-## 27. Checklist triển khai Delegation audit
+## 27. Delegation Audit Implementation Checklist
 
-- [ ] Phân biệt delegation, role assignment, sharing, impersonation và OBO.
-- [ ] Định nghĩa chính xác delegator, delegate, real actor, effective subject, executor.
-- [ ] Ghi loại sự kiện và schemaVersion, không dùng event type mơ hồ.
-- [ ] Audit grant/request/accept/modify/use/deny/revoke/expiry theo vòng đời thực.
-- [ ] Không coi audit event là bằng chứng cấp quyền runtime.
-- [ ] Grant scope có tenant, action, resource, điều kiện ABAC, thời hạn và version.
-- [ ] Role/delegable subset và delegated privilege không vượt quyền gốc theo policy.
-- [ ] AuthN/PEP/PDP/PIP kiểm tra actor, delegation và object trước mỗi use.
-- [ ] Ghi decisionId/effect/reason/policyVersion, phân biệt Deny và Indeterminate.
-- [ ] Phân biệt decision Permit với execution COMMITTED/ROLLED_BACK.
-- [ ] Các thao tác nhạy cảm có audit/outbox trong cùng transaction khi bắt buộc.
-- [ ] Không publish Granted/Used COMMITTED trước commit thật.
-- [ ] Denial logging có kênh riêng an toàn và không chứa payload nhạy cảm.
-- [ ] RequestId/traceId/jobId/causationId liên kết các service và provider.
-- [ ] Dùng server-generated eventId và event dedup khi outbox retry.
-- [ ] Tenant scope và resource tenant đến từ nguồn tin cậy, không lấy raw body.
-- [ ] Revoke/expire/suspend có version và freshness contract rõ.
-- [ ] Cache/jobbing/worker không tái dùng Permit quá hiệu lực.
-- [ ] Nếu có delegation chains, lưu parent/chain ID, depth, effective scope.
-- [ ] Impersonation giữ real actor; workload không bị tính như human checker.
-- [ ] Audit store append-only, có least-privilege writer/reader/retention roles.
-- [ ] Xem xét hash/checkpoint/WORM theo threat model, không tuyên bố chống giả mạo tuyệt đối.
-- [ ] Audit query API có object/field/tenant authorization riêng.
-- [ ] Không log token, password, raw signed URL, secret hay PII không cần.
-- [ ] Retention, legal hold, data export và masking có policy rõ.
-- [ ] Giám sát collector lag, outbox backlog, lost/duplicate events và version drift.
-- [ ] Kiểm thử BOLA, Deny side effects, rollback, async worker, revoke, audit reader.
-- [ ] Đối soát audit với domain DB, queue và provider; có runbook ứng phó sự cố.
-- [ ] Các thay đổi schema/event/policy được review, version hóa và kiểm thử.
+- [ ] Distinguish delegation, role assignment, sharing, impersonation, and OBO.
+- [ ] Accurately define delegator, delegate, real actor, effective subject, executor.
+- [ ] Record event types and schemaVersion; avoid ambiguous event types.
+- [ ] Audit grant/request/accept/modify/use/deny/revoke/expiry across the real lifecycle.
+- [ ] Never treat audit events as runtime authorization proof.
+- [ ] Grant scope includes tenant, action, resource, ABAC conditions, duration, and version.
+- [ ] Role/delegable subset and delegated privileges never exceed source authority per policy.
+- [ ] AuthN/PEP/PDP/PIP verify actor, delegation, and object before every use.
+- [ ] Log decisionId/effect/reason/policyVersion, distinguishing Deny from Indeterminate.
+- [ ] Separate decision Permit from execution COMMITTED/ROLLED_BACK.
+- [ ] Sensitive operations write audit/outbox in the same transaction when mandatory.
+- [ ] Never publish Granted/Used COMMITTED prior to real commit.
+- [ ] Denial logging uses a safe dedicated channel free of sensitive payloads.
+- [ ] RequestId/traceId/jobId/causationId correlate across services and providers.
+- [ ] Use server-generated eventIds and deduplication on outbox retries.
+- [ ] Tenant scope and resource tenant come from trusted sources, not raw body.
+- [ ] Revoke/expire/suspend have clear versioning and freshness contracts.
+- [ ] Caches/jobs/workers never reuse Permits past validity.
+- [ ] When delegation chains exist, record parent/chain ID, depth, effective scope.
+- [ ] Impersonation preserves real actor; workloads never count as human checkers.
+- [ ] Audit store is append-only with least-privilege writer/reader/retention roles.
+- [ ] Consider hashing/checkpointing/WORM per threat model without claiming absolute tamper-proofing.
+- [ ] Audit query API enforces its own object/field/tenant authorization.
+- [ ] Never log tokens, passwords, raw signed URLs, secrets, or unnecessary PII.
+- [ ] Retention, legal hold, data export, and masking have explicit policies.
+- [ ] Monitor collector lag, outbox backlog, lost/duplicate events, and version drift.
+- [ ] Test BOLA, Deny side effects, rollbacks, async workers, revocation, and audit readers.
+- [ ] Reconcile audits against domain DBs, queues, and providers; maintain incident runbooks.
+- [ ] Schema/event/policy changes are reviewed, versioned, and tested.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Delegation audit phải kể lại đúng ai ủy quyền cho ai, ai thực sự hành động nhân danh ai, quyền được dùng trên action/resource/tenant nào, quyết định nào đã được đưa ra, và side effect có thật sự được commit hay không.** Không ghi một field actor mơ hồ; không coi Grant, Permit, JobSubmitted và Committed là một sự kiện. Hãy liên kết danh tính, delegation scope/version, policy/attribute freshness, request/decision/job/transaction IDs bằng audit có cấu trúc, bảo vệ toàn vẹn và quyền đọc.
+**Delegation audits must faithfully recount who delegated what to whom, who actually acted on whose behalf, which action/resource/tenant was touched, what decision was reached, and whether side effects truly committed.** Never log a single ambiguous actor field; never conflate Grant, Permit, JobSubmitted, and Committed into one event. Tie identities, delegation scope/version, policy/attribute freshness, and request/decision/job/transaction IDs together through structured auditing with integrity and read access controls.
 
-Một audit trail tốt giúp phát hiện sai phạm, nhưng **không thay thế authorization tại PEP**. Với mỗi use, vẫn cần kiểm tra subject – action – resource – context, RBAC/ABAC, tenant/object scope, revoke/expiry, fail closed khi thiếu Permit, chống TOCTOU/replay và kiểm thử không có side effect trái quyền. Dữ liệu audit cần được ghi bền vững và tối thiểu, không để việc theo dõi delegation trở thành một nguồn rò rỉ secret hoặc thông tin của tenant khác.
+A thorough audit trail helps detect violations, yet **never replaces PEP authorization**. Every usage still requires checking subject – action – resource – context, RBAC/ABAC, tenant/object scope, revocation/expiry, failing closed without Permit, preventing TOCTOU/replay, and testing for zero unauthorized side effects. Audit data must be durable and minimal so delegation tracking never leaks secrets or cross-tenant information.

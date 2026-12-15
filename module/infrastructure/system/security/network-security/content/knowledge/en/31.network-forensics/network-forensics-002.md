@@ -1,130 +1,130 @@
-# Bảo toàn log và chain of custody trong điều tra số trên mạng
+# Log Preservation and Chain of Custody in Network Forensics
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong một sự cố an ninh mạng, dấu vết có thể xuất hiện đồng thời ở firewall, VPN, DNS, IDS/IPS, load balancer, thiết bị mạng, máy chủ, cloud audit, SIEM và file PCAP. Chúng giúp xác định máy nào liên lạc với đích đáng ngờ, chính sách nào cho phép hoặc chặn kết nối, thời điểm phát hiện và diễn biến của cuộc tấn công. Nhưng nếu log bị ghi đè, dữ liệu được xuất thiếu, timestamp bị diễn giải sai hoặc nhiều người cùng sửa file, kết luận điều tra có thể không kiểm chứng được.
+During a cybersecurity incident, traces may appear simultaneously across firewalls, VPNs, DNS, IDS/IPS, load balancers, network devices, servers, cloud audits, SIEMs, and PCAP files. They help identify which host communicated with a suspicious destination, which policy allowed or blocked the connection, when detection occurred, and how the attack unfolded. However, if logs are overwritten, exported incompletely, timestamps are misinterpreted, or multiple people modify files, investigative conclusions may become unverifiable.
 
-**Bảo toàn log (log preservation)** là tập hợp phương pháp nhận diện, thu thập, kiểm tra, lưu giữ và bảo vệ bản ghi cùng ngữ cảnh cần thiết, sao cho dữ liệu vẫn có thể được kiểm chứng trong suốt vòng đời vụ việc.
+**Log preservation** is the set of practices for identifying, collecting, verifying, storing, and protecting log records along with their necessary context so the data remains verifiable throughout the incident lifecycle.
 
-**Chain of custody (chuỗi quản lý, bàn giao chứng cứ)** là hồ sơ theo dõi người hoặc hệ thống nắm quyền quản lý chứng cứ: ai thu, ai nhận, vào lúc nào, ở đâu, để làm gì, bằng cách nào, có tác động gì và kết quả kiểm tra tính toàn vẹn ra sao.
+**Chain of custody** is the record tracking every person or system holding custody of evidence: who collected it, who received it, when, where, for what purpose, by what method, what actions were taken, and what integrity verification results were observed.
 
-Đây là kiến thức nền tảng của chương **Điều tra số trên mạng** thuộc module **SECURITY_NETWORK_SECURITY**. Nó bổ trợ cho phân đoạn mạng, firewall, VPN, IDS/IPS, giám sát xâm nhập, bảo vệ DNS, mạng không dây và cloud security; một capture hay cảnh báo chỉ thực sự có ích khi hiểu nguồn quan sát và giới hạn của nó.
+This is foundational knowledge for the **Network Forensics** chapter of the **SECURITY_NETWORK_SECURITY** module. It complements network segmentation, firewalls, VPNs, IDS/IPS, intrusion monitoring, DNS protection, wireless networks, and cloud security; a capture or alert is only truly useful when its observation source and limitations are understood.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt dữ liệu nguồn, bản thu thập gốc, bản làm việc và dữ liệu dẫn xuất.
-- Xác định log dễ mất và thu thập theo độ khẩn cấp, phạm vi cho phép.
-- Ghi hash, metadata, manifest và các bản ghi bàn giao có khả năng kiểm toán.
-- Phân tích vấn đề timestamp, thiếu log, sampling, NAT, đa vùng và pipeline SIEM.
-- Tổ chức kho chứng cứ với quyền truy cập, mã hóa, retention và legal hold phù hợp.
-- Giải thích kết luận dựa trên bằng chứng, nêu rõ mức tin cậy và phần chưa xác minh.
+- Distinguish source data, initial acquisition artifacts, working copies, and derived data.
+- Identify volatile logs and collect them according to urgency and authorized scope.
+- Record hashes, metadata, manifests, and auditable handoff records.
+- Analyze issues involving timestamps, missing logs, sampling, NAT, multi-region environments, and SIEM pipelines.
+- Organize an evidence repository with appropriate access controls, encryption, retention, and legal holds.
+- Explain evidence-based conclusions, explicitly stating confidence levels and unverified gaps.
 
-> **Nguyên tắc:** Thu đúng phạm vi; giữ bản gốc và metadata; dùng bản làm việc để phân tích; ghi mọi thay đổi/bàn giao quan trọng; đưa ra kết luận có thể kiểm chứng độc lập.
+> **Principle:** Collect within scope; preserve originals and metadata; use working copies for analysis; record all significant modifications/handoffs; draw independently verifiable conclusions.
 
-## 2. Bảy thuộc tính quan trọng của chứng cứ số
+## 2. Seven Essential Properties of Digital Evidence
 
-| Thuộc tính | Câu hỏi | Cách kiểm tra hỗ trợ |
+| Property | Question | Supporting Verification |
 |---|---|---|
-| **Nguồn gốc (provenance)** | Log phát sinh ở thiết bị, hệ thống, tài khoản, sensor nào? | Asset ID, collector ID, export job, cấu hình và nhật ký nguồn |
-| **Toàn vẹn (integrity)** | Byte của bản đang lưu có bị thay đổi không? | Hash, object version, write protection, định kỳ kiểm tra |
-| **Xác thực (authenticity)** | Có căn cứ tin dữ liệu thực sự đến từ nguồn đã khai báo không? | Xác thực nguồn, bảo vệ đường truyền, chữ ký khi có, đối chiếu độc lập |
-| **Đầy đủ (completeness)** | Có mất record, mất packet hoặc thiếu một khoảng thời gian? | Log rotation, cursor/offset, sequence, packet drop, ingest counters |
-| **Liên quan (relevance)** | Bản ghi có hỗ trợ giả thuyết điều tra cụ thể? | Incident scope, time range, device mapping, correlation ID |
-| **Truy vết (accountability)** | Ai truy cập, tạo bản sao hoặc chuyển dữ liệu? | Chain of custody, audit trail, phê duyệt |
-| **Tái lập (reproducibility)** | Người khác có thể chạy lại thao tác phân tích? | Raw data, tool/version, query/filter, đầu vào/đầu ra, hash |
+| **Provenance** | Which device, system, account, or sensor generated the log? | Asset ID, collector ID, export job, configuration, and source logs |
+| **Integrity** | Have the bytes of the stored copy been altered? | Hash, object version, write protection, periodic checks |
+| **Authenticity** | Is there basis to trust the data truly came from the declared source? | Source authentication, transport protection, signatures when available, independent corroboration |
+| **Completeness** | Are records or packets missing, or is a time interval absent? | Log rotation, cursor/offset, sequence numbers, packet drops, ingest counters |
+| **Relevance** | Does the record support a specific investigative hypothesis? | Incident scope, time range, device mapping, correlation ID |
+| **Accountability** | Who accessed, copied, or transferred the data? | Chain of custody, audit trail, approvals |
+| **Reproducibility** | Can someone else re-run the analysis steps? | Raw data, tool/version, query/filter, inputs/outputs, hashes |
 
-Cần tránh đồng nhất các thuộc tính:
+Avoid conflating these properties:
 
-1. **Hash khớp không chứng minh log đúng sự thật.** Hash SHA-256 chứng minh byte chưa thay đổi so với giá trị hash tin cậy, nhưng attacker có thể tạo một log giả và tính hash chính xác cho nó.
-2. **Mã hóa không đồng nghĩa bất biến.** Mã hóa bảo vệ tính bí mật; người được cấp quyền có thể giải mã và tạo phiên bản mới nếu quyền không được hạn chế.
-3. **Lưu bất biến không sửa được dữ liệu sai đã ghi.** WORM hoặc object lock chỉ hạn chế thay đổi sau khi ghi; pipeline vẫn có thể thu thiếu hoặc parse sai.
-4. **Chain of custody không thay thế phân tích kỹ thuật.** Có hồ sơ bàn giao đầy đủ không đảm bảo mọi sensor đều quan sát đúng đường đi của gói tin.
-5. **Không thấy sự kiện không có nghĩa là sự kiện không xảy ra.** Log có thể bị cắt, bị lấy mẫu, collector lỗi, lệch đồng hồ hoặc không bật trước thời điểm cần điều tra.
+1. **A matching hash does not prove a log is truthful.** A SHA-256 hash proves bytes have not changed relative to a trusted hash value, but an attacker could fabricate a fake log and compute an accurate hash for it.
+2. **Encryption does not equal immutability.** Encryption protects confidentiality; authorized users can decrypt and create new versions if permissions are not restricted.
+3. **Immutable storage cannot fix bad data already written.** WORM or object lock only restricts post-write modification; pipelines can still miss records or misparse fields.
+4. **Chain of custody does not replace technical analysis.** Having a complete handoff record does not guarantee every sensor accurately observed the packet path.
+5. **Not seeing an event does not mean the event never occurred.** Logs may be truncated, sampled, dropped by a faulty collector, affected by clock skew, or not enabled prior to the investigation window.
 
-## 3. Phân biệt bản nguồn, bản thu và bản làm việc
+## 3. Distinguishing Source Data, Acquired Copies, and Working Copies
 
-Một hệ thống đang chạy liên tục tạo log mới. Không thể luôn “đóng băng” nguồn; điều tra cần mô tả chính xác loại vật chứng:
+An operational system continuously generates new logs. You cannot always "freeze" the source; investigations must accurately describe each artifact type:
 
-- **Nguồn đang hoạt động:** firewall/session table, DNS resolver, syslog, event log, buffer packet capture hoặc một cơ sở dữ liệu log đang thay đổi.
-- **Bản thu thập (acquisition artifact):** file đầu tiên export/snapshot từ nguồn với phạm vi và phương pháp đã ghi rõ. Đây có thể là bản xuất đầu tiên, chứ không phải bản gốc bất biến đã tồn tại trong hệ thống.
-- **Bản bảo quản (preserved copy):** bản đã kiểm tra tính toàn vẹn, phân loại và lưu vào kho có quyền hạn chế, có manifest và custodian.
-- **Bản làm việc (working copy):** bản sao để lọc, tìm kiếm, decode, dựng timeline; mỗi phép biến đổi cần ghi rõ.
-- **Bản dẫn xuất (derived artifact):** CSV, báo cáo, đồ thị, tập PCAP đã lọc, dữ liệu chuẩn hóa hoặc bản redact. Có hash và ID riêng, liên kết nguồn.
-- **Báo cáo kết luận:** nêu bằng chứng hỗ trợ, thời điểm, độ tin cậy và giới hạn; không tự động trở thành bằng chứng gốc.
+- **Live source:** a running firewall/session table, DNS resolver, syslog, event log, packet capture ring buffer, or active log database.
+- **Acquisition artifact:** the first file exported/snapshotted from the source with documented scope and method. This may be the first export rather than an immutable original already sitting on the system.
+- **Preserved copy:** a copy whose integrity has been verified, classified, and stored in an access-restricted repository with a manifest and custodian.
+- **Working copy:** a copy used for filtering, searching, decoding, and timeline building; each transformation must be documented.
+- **Derived artifact:** CSVs, reports, graphs, filtered PCAP subsets, normalized datasets, or redacted copies. Each carries its own hash and ID linked to its source.
+- **Conclusion report:** states supporting evidence, timestamps, confidence, and limitations; it does not automatically become raw evidence.
 
-Không sửa, sắp xếp hoặc xóa trường ngay trên bản bảo quản. Công cụ mở file có thể tạo metadata hoặc cache, còn việc copy bằng lệnh thông thường không bảo toàn mọi ACL, extended attributes, journal hoặc metadata của filesystem. Nếu cần forensic disk image hay bộ nhớ, dùng quy trình/công cụ chuyên dụng đúng phạm vi.
+Never edit, sort, or delete fields directly on the preserved copy. Tools opening a file may create metadata or caches, while ordinary copy commands do not preserve all ACLs, extended attributes, journals, or filesystem metadata. If forensic disk imaging or memory capture is needed, use specialized, properly scoped procedures and tools.
 
-## 4. Vòng đời quản lý và luồng bàn giao
+## 4. Management Lifecycle and Handoff Flow
 
 ~~~mermaid
 flowchart TD
-    A["Incident và quyền thu thập"] --> B["Xác định nguồn, ưu tiên dữ liệu dễ mất"]
-    B --> C["Acquisition có ghi phương pháp, UTC và phạm vi"]
-    C --> D["Chốt snapshot/export, hash và manifest"]
-    D --> E["Kho mã hóa, phân quyền, audit và retention"]
-    E --> F["Tạo bản làm việc; phân tích và lưu query"]
-    F --> G["Kết quả có tham chiếu evidence ID"]
-    G --> H{"Cần giữ hoặc chuyển giao?"}
-    H -->|"Bàn giao"| I["Người nhận xác thực và đối chiếu hash"]
+    A["Incident and collection authorization"] --> B["Identify sources, prioritize volatile data"]
+    B --> C["Acquisition recording method, UTC, and scope"]
+    C --> D["Finalize snapshot/export, hash, and manifest"]
+    D --> E["Encrypted vault, RBAC, audit, and retention"]
+    E --> F["Create working copy; analyze and save queries"]
+    F --> G["Results referencing evidence IDs"]
+    G --> H{"Retain or transfer?"}
+    H -->|"Handoff"| I["Recipient validates and verifies hash"]
     I --> E
-    H -->|"Legal hold hợp lệ"| J["Khóa xóa đúng phạm vi, định kỳ rà soát"]
+    H -->|"Valid legal hold"| J["Lock deletion within scope, review periodically"]
     J --> E
-    H -->|"Hết hạn được phép"| K["Xóa bản sao/phiên bản và lưu biên bản"]
+    H -->|"Authorized expiration"| K["Delete copies/versions and archive disposal record"]
 ~~~
 
-Mỗi đối tượng cần `incident_id` (vụ việc) và `evidence_id` (vật chứng). Tránh thư mục chứa nhiều PCAP tên `final2.pcap` hoặc log không rõ nguồn và thời hạn.
+Every object requires an `incident_id` and an `evidence_id`. Avoid directories full of PCAPs named `final2.pcap` or logs with unknown origin and retention terms.
 
-### 4.1. Kế hoạch trước khi thu
+### 4.1. Pre-Collection Plan
 
-Ghi rõ các quyết định:
+Document the following decisions:
 
-1. **Mục đích:** phát hiện truy cập trái phép, truy vết DNS tunneling, đối chiếu bất thường VPN hay điều tra kết nối?
-2. **Phạm vi:** hệ thống, segment, IP, user/session, thời gian, cổng/giao thức, tài khoản cloud và tenant được phép.
-3. **Thẩm quyền:** ai phê duyệt, ai thực hiện, ai là evidence custodian, có yêu cầu phối hợp pháp chế/bảo vệ dữ liệu hay không?
-4. **Mức độ dễ mất:** buffer có bị overwrite, container có bị thay thế, thiết bị có log rotation, index SIEM có hết hạn?
-5. **Tác động thao tác:** export API có giới hạn, snapshot có làm tải tăng, có cần dừng/restart dịch vụ hay không?
-6. **Bảo vệ:** nơi lưu đã mã hóa, IAM, MFA, audit, retention, pháp lý và yêu cầu xử lý secret.
+1. **Purpose:** detect unauthorized access, trace DNS tunneling, correlate VPN anomalies, or investigate connections?
+2. **Scope:** authorized systems, segments, IPs, users/sessions, timeframe, ports/protocols, cloud accounts, and tenants.
+3. **Authority:** who approves, who collects, who serves as evidence custodian, and whether legal/data protection coordination is needed.
+4. **Volatility:** might buffers overwrite, containers be replaced, devices rotate logs, or SIEM indices expire?
+5. **Operational impact:** are export APIs rate-limited, will snapshots increase load, or must any service stop/restart?
+6. **Protection:** encrypted storage location, IAM, MFA, auditing, retention, legal requirements, and secret-handling rules.
 
-Khi phải xử lý nguy cơ tức thời, an toàn và containment có thể được ưu tiên hơn bảo toàn tuyệt đối hiện trường. Ghi lại hành động đã làm và tác động đã biết; không cố trì hoãn ứng cứu chỉ để có bộ log hoàn hảo.
+When handling an immediate threat, safety and containment may take precedence over absolute scene preservation. Record actions taken and known impacts; do not delay incident response merely to obtain a perfect log set.
 
-## 5. Bản đồ các nguồn log cần bảo toàn
+## 5. Map of Log Sources to Preserve
 
-| Nguồn | Thông tin hữu ích | Giới hạn và rủi ro mất |
+| Source | Useful Information | Limitations and Loss Risks |
 |---|---|---|
-| Firewall/NGFW/IDS/IPS | Rule ID/version, allow/deny, signature, NAT, session | Rotation, policy change, sampling, session timeout |
-| Router, switch, SD-WAN | Interface errors/drop, flow records, routing/BGP event | Reset counters, export delay, packet/flow sampling |
-| DNS | Query/response, rcode, client, resolver, TTL | Cache, DoH/DoT, retention ngắn, domain nhạy cảm |
-| VPN/ZTNA/IAM | Login, session ID, assigned IP, user/device, tunnel | IP lease tái dùng, NAT, xác thực và tunnel events khác thời điểm |
-| Proxy, WAF, LB, CDN | Request ID, status, upstream latency, security decision | Proxy chấm dứt TCP/TLS, log chưa bật đủ, khác múi giờ |
-| SIEM/NDR/EDR | Alert, nguồn event, normalized fields, analyst action | Parser đổi cấu trúc, index thiếu, ingest delay |
-| PCAP/PCAPNG | Packet bytes, timestamp, capture point, snaplen | Packet drop, SPAN oversubscription, capture một chiều, offload |
-| Host Linux/Windows | Auth log, system log, Event Log, process/network events | Buffer, rotation, log cleared, host compromised |
-| Cloud/Kubernetes | Control-plane audit, flow logs, pod/container lifecycle | Ephemeral resources, region, API pagination, log bật theo cấu hình |
-| Application/database | Request ID, trace, exception, connection pool, query | Sampling, PII trong payload, log không đồng bộ |
+| Firewall/NGFW/IDS/IPS | Rule ID/version, allow/deny, signatures, NAT, sessions | Rotation, policy changes, sampling, session timeouts |
+| Router, switch, SD-WAN | Interface errors/drops, flow records, routing/BGP events | Counter resets, export delays, packet/flow sampling |
+| DNS | Query/response, rcode, client, resolver, TTL | Caching, DoH/DoT, short retention, sensitive domains |
+| VPN/ZTNA/IAM | Login, session ID, assigned IP, user/device, tunnel | IP lease reuse, NAT, auth and tunnel events with differing timestamps |
+| Proxy, WAF, LB, CDN | Request ID, status, upstream latency, security decisions | Proxy terminates TCP/TLS, incomplete logging, differing timezones |
+| SIEM/NDR/EDR | Alerts, source events, normalized fields, analyst actions | Parser schema changes, missing indices, ingest delay |
+| PCAP/PCAPNG | Packet bytes, timestamps, capture point, snaplen | Packet drops, SPAN oversubscription, unidirectional capture, offloading |
+| Linux/Windows hosts | Auth logs, system logs, Event Logs, process/network events | Buffer limits, rotation, log clearing, compromised host |
+| Cloud/Kubernetes | Control-plane audits, flow logs, pod/container lifecycle | Ephemeral resources, region scope, API pagination, optional logging |
+| Application/database | Request ID, trace, exceptions, connection pool, queries | Sampling, PII in payloads, unsynchronized logs |
 
-**Các nguồn thường khác nhau về mức độ tin cậy.** Firewall ghi `allow` chỉ phản ánh quyết định tại điểm firewall, không chứng minh application đã nhận request. IDS cảnh báo là dấu hiệu cần triage, chưa tự chứng minh compromise. PCAP là tập các gói sensor đã ghi nhận, chưa chắc là mọi gói trên đường.
+**Sources frequently vary in reliability.** A firewall `allow` reflects only the decision at the firewall point and does not prove the application received the request. An IDS alert is a triage indicator, not automatic proof of compromise. A PCAP is the set of packets captured by the sensor, not necessarily every packet on the wire.
 
-Với NAT, proxy và VPN, cần giữ mapping theo thời gian: IP nội bộ, IP/port đã dịch, session ID, 5-tuple, thiết bị, source zone và sensor location. Không dùng một địa chỉ IP đơn lẻ để gán danh tính một người nếu địa chỉ có thể tái cấp phát.
+For NAT, proxies, and VPNs, preserve time-bounded mappings: internal IP, translated IP/port, session ID, 5-tuple, device, source zone, and sensor location. Never use a single IP address to attribute identity to a person if addresses can be reassigned.
 
-## 6. Dữ liệu dễ mất và thứ tự thu thập
+## 6. Volatile Data and Collection Order
 
-| Loại dữ liệu | Vì sao dễ mất | Gợi ý bảo toàn |
+| Data Type | Why It Is Volatile | Preservation Guidance |
 |---|---|---|
-| Session table/NAT mapping | Timeout, eviction, restart | Snapshot và ghi mốc UTC, thiết bị, lệnh/API |
-| PCAP ring buffer | File cũ bị ghi đè | Chốt hoặc xuất đúng cửa sổ cần thiết, lưu capture stats |
-| Syslog/Windows Event Log | Size limit, log rotation, clearing | Export tập file/bản ghi liên quan, bảo toàn metadata |
-| RAM/process/cache | Reboot, process exit | Phương pháp live forensics có thẩm quyền, ghi tác động |
-| Pod/container logs | Auto scaling, pod replacement | Lưu UID/container ID và export kịp thời |
-| SIEM/flow indexes | Retention, pagination, quota | Export có kiểm tra đủ page/offset và timestamp |
-| DNS caches/TTL | Entry tự hết hạn | Ghi hiện trạng kèm nguồn, thời điểm và hạn chế |
+| Session tables/NAT mappings | Timeouts, eviction, restarts | Snapshot and record UTC mark, device, command/API |
+| PCAP ring buffers | Old files get overwritten | Seal or export the target window promptly, save capture stats |
+| Syslog/Windows Event Logs | Size limits, rotation, clearing | Export relevant files/records, preserve metadata |
+| RAM/processes/caches | Reboots, process exits | Authorized live forensics methods, record impact |
+| Pod/container logs | Autoscaling, pod replacement | Save UID/container ID and export promptly |
+| SIEM/flow indices | Retention, pagination, quotas | Export verifying full pages/offsets and timestamps |
+| DNS caches/TTLs | Entries expire automatically | Record current state along with source, time, and limits |
 
-Không có thứ tự cứng đúng cho mọi tình huống. Ưu tiên theo **giá trị điều tra × tính dễ mất × độ rủi ro thao tác**, phối hợp với incident commander. Lệnh đọc hoặc snapshot trên hệ thống live có thể tạo audit event hoặc làm đổi trạng thái; cần ghi nhận điều đó.
+There is no rigid order valid for every situation. Prioritize by **investigative value × volatility × operational risk**, in coordination with the incident commander. Read or snapshot commands on live systems may generate audit events or alter state; document this.
 
-### 6.1. Mẫu kế hoạch thu thập
+### 6.1. Sample Collection Plan
 
 ~~~yaml
 incident_id: INC-2026-031
-purpose: "Kiểm tra lưu lượng DNS bất thường qua VPN"
+purpose: "Investigate anomalous DNS traffic over VPN"
 scope:
   start_utc: "2026-11-28T02:00:00Z"
   end_utc: "2026-11-28T04:00:00Z"
@@ -133,77 +133,77 @@ approver_role: incident-commander
 collector_role: security-forensics
 classification: restricted
 priority:
-  - "DNS raw log trước khi rotation"
-  - "NAT/session mapping trước timeout"
-  - "SIEM raw export để đối chiếu"
+  - "DNS raw logs before rotation"
+  - "NAT/session mappings before timeout"
+  - "SIEM raw export for corroboration"
 storage: encrypted-evidence-vault
 retention_review_utc: "2026-12-05T00:00:00Z"
 legal_hold: false
 ~~~
 
-Đây là **metadata minh họa**, không phải cấu hình đang áp dụng. Phạm vi, thời hạn và quyền cần theo chính sách tổ chức. Khi cần mở rộng từ log sang full-packet capture hoặc decrypt TLS, phải xét riêng thẩm quyền và dữ liệu nhạy cảm.
+This is **illustrative metadata**, not a live production configuration. Scope, retention, and permissions must follow organizational policy. Expanding from logs to full-packet capture or TLS decryption requires separate authorization and sensitive-data review.
 
-## 7. Thu thập và niêm phong log
+## 7. Collecting and Sealing Logs
 
-### 7.1. Ghi ngữ cảnh acquisition
+### 7.1. Recording Acquisition Context
 
-Trước hoặc trong khi export, ghi:
+Before or during export, record:
 
-- Nguồn: hostname, asset ID, tenant/account/region, interface, loại log và nơi quan sát trong topology.
-- Thiết lập: phiên bản phần mềm, logging config, timezone, đồng bộ NTP, filter, sampling, rotation/retention.
-- Acquisition: người thực hiện, thời gian bắt đầu/kết thúc UTC, công cụ/phiên bản, API/lệnh, quyền truy cập, mục đích.
-- Output: file/export job ID, time range, số record, số trang/chunk, byte count, query/filters, cảnh báo/lỗi.
-- Giới hạn: dropped packets, missing files, log gaps, collector down, clock offset, data redaction hoặc parser transformation.
+- Source: hostname, asset ID, tenant/account/region, interface, log type, and observation location in topology.
+- Settings: software version, logging config, timezone, NTP synchronization, filters, sampling, rotation/retention.
+- Acquisition: collector identity, UTC start/end time, tool/version, API/command, access role, purpose.
+- Output: file/export job ID, time range, record count, page/chunk count, byte count, queries/filters, warnings/errors.
+- Limitations: dropped packets, missing files, log gaps, collector downtime, clock offset, data redaction, or parser transformations.
 
-Nếu nguồn đang ghi liên tục, **không hash một file đang thay đổi rồi coi đó là snapshot cố định**. Sử dụng export/snapshot nhất quán theo khả năng công cụ; khi nguồn không thể đóng băng, ghi rõ phương pháp lấy và tính đầy đủ chưa thể xác nhận.
+If a source is actively writing, **do not hash a changing file and treat it as a fixed snapshot**. Use consistent export/snapshot mechanisms supported by the tool; when a source cannot be frozen, record the acquisition method and note that completeness cannot be confirmed.
 
-### 7.2. Ví dụ bảo quản bản export trên Linux
+### 7.2. Preserving an Export on Linux Example
 
-Giả sử đã được phép export một log DNS ổn định, với môi trường GNU/Linux và kho mã hóa đã triển khai:
+Assuming an authorized export of a stabilized DNS log in a GNU/Linux environment with an encrypted vault already provisioned:
 
 ~~~bash
-# Chỉ dùng trong môi trường điều tra có thẩm quyền.
+# Use only in an authorized investigative environment.
 umask 077
 mkdir -p -- /secure-evidence/INC-2026-031/raw
 
-# Copy từ file export đã chốt, không phải log đang ghi.
+# Copy from a finalized export file, not an actively written log.
 cp -- /staging-export/dns-20261128.jsonl \
    /secure-evidence/INC-2026-031/raw/dns-20261128.jsonl
 
-# Kiểm tra số byte, mốc giờ file và SHA-256.
+# Check byte count, file timestamps, and SHA-256.
 stat -c '%n | bytes=%s | mtime=%y' \
   /secure-evidence/INC-2026-031/raw/dns-20261128.jsonl
 sha256sum -- /secure-evidence/INC-2026-031/raw/dns-20261128.jsonl
 date -u '+%Y-%m-%dT%H:%M:%SZ'
 ~~~
 
-Cách copy đơn giản này **không phải forensic imaging** và không bảo toàn mọi ACL, ownership, extended attribute, alternate data stream hoặc filesystem metadata. Khi những thuộc tính đó cần thiết, dùng giải pháp acquisition phù hợp và so sánh metadata. Nguồn `staging-export` cũng phải được bảo vệ, kiểm soát thời hạn xóa và tránh để plaintext trên ổ không mã hóa.
+This simple copy **is not forensic imaging** and does not preserve all ACLs, ownership, extended attributes, alternate data streams, or filesystem metadata. When those attributes are required, use appropriate acquisition solutions and compare metadata. The `staging-export` source must also be protected, subject to deletion schedules, and kept off unencrypted disks in plaintext.
 
-### 7.3. Thu log qua stream/API
+### 7.3. Collecting Logs via Stream/API
 
-Với syslog, Kafka, cloud streaming, SIEM hoặc audit API:
+For syslog, Kafka, cloud streaming, SIEM, or audit APIs:
 
-- Ghi stream/topic, partition, offset/cursor, query, page size, limit và job ID.
-- Ghi các batch thất bại, retry, timestamp của nguồn và collector, số record dự kiến/nhận được nếu có.
-- Lưu original message bytes khi có thể. Nếu normalized/enriched, giữ bản đó riêng và ghi phép biến đổi.
-- Chốt từng chunk, tính hash sau khi đóng, lưu index/sequence để phát hiện thiếu hoặc trùng.
-- Kiểm tra semantics: at-least-once có thể có duplicate, best-effort có thể mất, ingest lag có thể làm event đến sau khi export.
-- Không khẳng định “đã thu toàn bộ” nếu không có cơ chế xác nhận completeness.
+- Record stream/topic, partition, offset/cursor, query, page size, limit, and job ID.
+- Record failed batches, retries, source and collector timestamps, and expected/received record counts if available.
+- Save original message bytes when possible. If normalized/enriched, store that copy separately and document transformations.
+- Finalize each chunk, compute hashes after closing, and record indices/sequences to detect gaps or duplicates.
+- Verify delivery semantics: at-least-once may introduce duplicates, best-effort may drop records, and ingest lag may cause events to arrive after export.
+- Do not assert "all data collected" without a mechanism verifying completeness.
 
-## 8. Chuẩn hóa timestamp mà vẫn giữ nguyên bản
+## 8. Normalizing Timestamps While Preserving Originals
 
-Trong điều tra mạng cần phân biệt:
+In network investigations, distinguish:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_time` | Thời điểm thiết bị/app ghi sự kiện, tùy đồng hồ nguồn |
-| `receive_time` | Thời điểm collector nhận message |
-| `ingest_time` | Thời điểm dữ liệu được index, có thể chậm hơn nhiều |
-| `collection_time` | Thời điểm analyst export snapshot/file |
-| `normalized_utc` | Bản chuẩn hóa ở dữ liệu làm việc, có ghi cách chuyển |
-| `clock_uncertainty` | Sai số đồng hồ ước lượng hoặc chưa biết |
+| `event_time` | When the device/app recorded the event, per the source clock |
+| `receive_time` | When the collector received the message |
+| `ingest_time` | When the data was indexed, which may lag significantly |
+| `collection_time` | When the analyst exported the snapshot/file |
+| `normalized_utc` | Normalized time in working data, with conversion method documented |
+| `clock_uncertainty` | Estimated or unknown clock error |
 
-Ví dụ:
+Example:
 
 ~~~text
 original_event_time   = "2026-11-28 09:31:15 +0700"
@@ -214,37 +214,37 @@ source                = "vpn-gateway-a"
 clock_uncertainty     = "+/- 2 seconds"
 ~~~
 
-Không ghi đè timestamp gốc. Thu thông tin về timezone, NTP/PTP status, độ phân giải (giây/ms/µs/ns), thay đổi múi giờ, daylight saving và cấu hình hệ thống. Syslog truyền thống có thể thiếu năm, timezone; suy luận dựa trên ngữ cảnh phải được ghi rõ.
+Do not overwrite original timestamps. Gather information on timezone, NTP/PTP status, resolution (seconds/ms/µs/ns), timezone changes, daylight saving time, and system configuration. Traditional syslog may omit year and timezone; context-based inferences must be explicitly noted.
 
-Khi hai nguồn sai khác 3 giây nhưng độ bất định đồng hồ mỗi nguồn là ±5 giây, không thể khẳng định sự kiện A chắc chắn trước B chỉ bằng thứ tự timestamp. Dùng thêm sequence, packet capture, request ID, collector time và nguồn độc lập.
+When two sources differ by 3 seconds but each clock has ±5 seconds of uncertainty, you cannot prove event A occurred before B solely by timestamp order. Use sequence numbers, packet captures, request IDs, collector times, and independent sources.
 
-## 9. Hash, manifest và kiểm tra tính toàn vẹn
+## 9. Hashes, Manifests, and Integrity Checks
 
-### 9.1. SHA-256 trả lời câu hỏi gì?
+### 9.1. What Question Does SHA-256 Answer?
 
-SHA-256 tạo digest đại diện cho byte đầu vào. Khi hash hai bản trùng nhau và giá trị chuẩn ban đầu được bảo vệ, ta có cơ sở rất mạnh cho thấy byte không đổi. Nếu hash khác nhau, không tự kết luận có kẻ tấn công: có thể copy thiếu, file đổi trong lúc đọc, chuyển đổi encoding/line ending hoặc lấy sai object version. Cần bảo toàn cả hai bản và điều tra sai khác.
+SHA-256 produces a digest representing input bytes. When hashes of two copies match and the original baseline value is protected, there is strong evidence that the bytes have not changed. If hashes differ, do not immediately assume an attacker tampered with them: the copy may be incomplete, the file may have changed while being read, encoding/line endings may have been converted, or the wrong object version may have been retrieved. Preserve both copies and investigate the discrepancy.
 
-Quy trình:
+Procedure:
 
-1. Chốt bản export hoặc snapshot ở trạng thái ổn định.
-2. Ghi kích thước, digest SHA-256, thời điểm, người, công cụ và evidence ID.
-3. Lưu digest vào manifest **có quyền và audit độc lập** với quyền sửa dữ liệu.
-4. Sau khi truyền, copy, bàn giao hoặc restore, người nhận tính lại và so sánh.
-5. Ghi kết quả xác minh, ngày, người thực hiện, công cụ và xử lý nếu không khớp.
+1. Finalize the export or snapshot in a stable state.
+2. Record byte size, SHA-256 digest, timestamp, collector, tool, and evidence ID.
+3. Store the digest in a manifest with **access rights and audits independent** of permissions to modify the data.
+4. After transfer, copying, handoff, or restore, the recipient recomputes and compares the digest.
+5. Record verification results, date, performer, tool, and handling if mismatched.
 
 ~~~bash
 cd /secure-evidence/INC-2026-031/raw
 
-# Sau khi đã chốt acquisition artifact.
+# After finalizing the acquisition artifact.
 sha256sum -- dns-20261128.jsonl > ../checksums.sha256
 
-# Người nhận kiểm tra lại từ manifest tin cậy.
+# Recipient re-verifies against the trusted manifest.
 sha256sum -c -- ../checksums.sha256
 ~~~
 
-Manifest lưu cạnh dữ liệu **không tự động đáng tin** nếu cùng một tài khoản có thể sửa cả file lẫn hash. Cần phân tách quyền, lưu bất biến, audit và khi phù hợp ký số manifest với khóa do tổ chức quản lý. Chữ ký số chứng minh byte được ký bởi khóa phù hợp, vẫn không tự chứng minh sự kiện trong log là đúng.
+A manifest stored alongside the data **is not automatically trustworthy** if the same account can alter both the file and the hash. Enforce separation of duties, immutable storage, auditing, and where appropriate, digitally sign manifests with organization-managed keys. A digital signature proves the bytes were signed by the corresponding key, still not that the events inside the log are truthful.
 
-### 9.2. Manifest mẫu
+### 9.2. Sample Manifest
 
 ~~~yaml
 incident_id: INC-2026-031
@@ -256,323 +256,323 @@ acquisition_method: "approved-export-api"
 export_job_id: "export-193"
 query: "resolver-a, 02:00Z..04:00Z"
 record_count: 18420
-completeness: "partial; chưa xác minh toàn bộ nguồn"
+completeness: "partial; full source completeness unverified"
 files:
   - evidence_id: EV-031-001
     name: dns-20261128.jsonl
     size_bytes: 15426812
-    sha256: "<digest thực tế sau khi thu>"
+    sha256: "<actual digest measured after collection>"
     derived: false
   - evidence_id: EV-031-001-D01
     name: dns-summary.csv
-    sha256: "<digest thực tế của output>"
+    sha256: "<actual digest of output>"
     derived_from: EV-031-001
 retention_policy_ref: "organization-evidence-policy"
 legal_hold: false
 custodian_role: security-forensics
 ~~~
 
-Mọi giá trị là ví dụ; `sha256` phải được điền bằng giá trị đo được, không tự tạo. Đảm bảo bản manifest được bảo vệ và có revision history nếu cập nhật.
+All values are examples; `sha256` must be populated with measured values, never fabricated. Ensure the manifest is protected and maintains a revision history if updated.
 
-## 10. Chain of custody: ai giữ, ai giao, ai nhận?
+## 10. Chain of Custody: Who Holds, Who Transfers, Who Receives?
 
-Một hồ sơ chain of custody nên ghi tối thiểu:
+A chain-of-custody record should capture at minimum:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Incident/evidence ID | Định danh duy nhất, tên file/nhóm đối tượng |
-| Nguồn và phạm vi | Device/tenant/sensor, time range, query, định dạng |
-| Người thu | ID người thực hiện, ngày giờ UTC, phương thức thu |
-| Fingerprint | Size, SHA-256 và metadata kỹ thuật |
-| Nơi lưu | Bucket/volume và object version/đường dẫn đủ để truy vết |
-| Quyền | Classification, custodian, nhóm/role được truy cập |
-| Chuyển giao | Người gửi, người nhận, thời điểm, lý do, xác nhận |
-| Kiểm tra | Hash tại điểm nhận, trạng thái, ngoại lệ và cách giải quyết |
-| Bản dẫn xuất | Ai tạo, từ file nào, filter/tool/version, hash output |
-| Vòng đời | Retention review, legal hold, gia hạn, xóa có biên bản |
+| Incident/evidence ID | Unique identifier, filename/object group |
+| Source and scope | Device/tenant/sensor, time range, query, format |
+| Collector | Performer ID, UTC date/time, collection method |
+| Fingerprint | Size, SHA-256, and technical metadata |
+| Storage location | Bucket/volume and object version/path sufficient for tracing |
+| Permissions | Classification, custodian, authorized groups/roles |
+| Transfer | Sender, recipient, timestamp, reason, confirmation |
+| Verification | Hash at receipt, status, exceptions, and resolution |
+| Derived artifacts | Who created it, from which file, filter/tool/version, output hash |
+| Lifecycle | Retention review, legal hold, extension, documented disposal |
 
-### 10.1. Ví dụ nhật ký bàn giao
+### 10.1. Sample Handoff Log
 
 ~~~text
 Incident: INC-2026-031
 Evidence: EV-031-001 (DNS export)
 Source: resolver-a, range 02:00Z - 04:00Z
-Hash: <SHA-256 đã được xác minh>
+Hash: <verified SHA-256>
 Classification: RESTRICTED
 
 05:10Z  ACQUIRED
 Actor: analyst-17
 Method: resolver export API, job export-193
-Action: export đã chốt, ghi size/hash, tạo manifest
+Action: finalized export, recorded size/hash, created manifest
 Storage: encrypted-staging/INC-2026-031
-Result: success; giới hạn completeness đã ghi
+Result: success; completeness limits recorded
 
 05:20Z  HANDOFF
 From: analyst-17
 To: evidence-custodian-2
-Reason: chuyển vào kho chứng cứ theo case
-Action: người nhận tự tính SHA-256, so với manifest
-Result: MATCH, nhận quyền custodian
+Reason: transfer into case evidence vault
+Action: recipient independently computed SHA-256, compared to manifest
+Result: MATCH, custodian responsibility accepted
 Storage: evidence-vault/INC-2026-031/EV-031-001
 
 06:00Z  WORKING_COPY
 Actor: investigator-3
-Input: EV-031-001, đã xác minh hash
+Input: EV-031-001, hash verified
 Output: EV-031-001-W01
-Purpose: đối chiếu DNS query với VPN session
-Permission: time-bound theo incident
-Result: success, bản gốc không thay đổi
+Purpose: correlate DNS queries with VPN sessions
+Permission: time-bound to incident
+Result: success, original unchanged
 ~~~
 
-Ghi cả truy cập đọc, tải, giải mã, tạo bản sao, thay quyền, xuất báo cáo, chuyển vùng lưu, restore từ backup và hành vi break-glass. Khi có hai người bàn giao, người nhận nên xác nhận định danh đối tượng, số byte, hash và nơi lưu mới.
+Record read accesses, downloads, decryptions, copy creations, permission changes, report exports, storage migrations, backup restores, and break-glass actions. During a two-party handoff, the recipient should verify object identity, byte size, hash, and new storage location.
 
-**Nhật ký hệ thống không luôn thay thế biên bản chain of custody:** một audit event “object downloaded” có thể không biết mục đích, bản copy đi đâu, ai chính thức nhận trách nhiệm quản lý. Kết hợp audit tự động với biểu mẫu/case workflow.
+**System audit logs do not always replace chain-of-custody records:** an "object downloaded" audit event may omit the purpose, where the copy went, and who formally assumed custody. Combine automated audits with case workflows/forms.
 
-### 10.2. Nếu hash không khớp sau bàn giao
+### 10.2. If Hashes Do Not Match After Handoff
 
-1. Không ghi “verified” hoặc thay giá trị hash chuẩn để hợp thức hóa.
-2. Cách ly bản có sai khác và giữ lại bản gốc/manifest tin cậy.
-3. So sánh file size, hash, object version, đường truyền, định dạng, encoding và trạng thái lúc tính hash.
-4. Kiểm tra audit access, thao tác tools, sự cố storage và người đã thực hiện.
-5. Ghi sự kiện vào chain record; xác định bản nào được chấp nhận dùng tiếp theo quy trình.
-6. Nếu có bằng chứng bị xâm phạm, chuyển nhóm ứng cứu thích hợp và bảo toàn thêm logs liên quan.
+1. Do not mark "verified" or alter the baseline hash to legitimize it.
+2. Quarantine the mismatched copy and retain the original/trusted manifest.
+3. Compare file size, hash, object version, transfer path, format, encoding, and state at hash time.
+4. Check access audits, tool operations, storage incidents, and actors involved.
+5. Record the event in the chain record; determine which copy is accepted for continued use per procedure.
+6. If tampering is evidenced, escalate to the appropriate response team and preserve additional relevant logs.
 
-Không xóa dữ liệu sai khác trước khi kết thúc đánh giá vì chính sai khác có thể là chứng cứ của sự cố.
+Do not delete the mismatched data before completing the assessment, as the discrepancy itself may be incident evidence.
 
-## 11. Kho lưu trữ và kiểm soát truy cập
+## 11. Evidence Vault and Access Controls
 
-Thiết kế kho chứng cứ theo lớp:
+Design the evidence repository in layers:
 
-- **At rest:** mã hóa volume/object, quản lý khóa riêng phù hợp KMS/HSM và quyền giải mã giới hạn.
-- **In transit:** truyền bằng giao thức bảo mật có xác thực hai đầu khi áp dụng; không chuyển raw PCAP qua link công khai.
-- **IAM/RBAC:** quyền theo case, nguyên tắc ít quyền nhất, MFA, cấp quyền có hạn và phê duyệt khi xuất dữ liệu.
-- **Role separation:** analyst phân tích working copy; custodian quản lý bản gốc và vòng đời; auditor kiểm tra lịch sử không nhất thiết được đọc payload.
-- **Tamper resistance:** immutable storage hoặc versioning đúng phạm vi, retention lock, audit log ở trust boundary khác nếu có thể.
-- **Monitoring:** cảnh báo download bất thường, thay retention, xóa, thay quyền, truy cập từ vùng lạ hoặc export hàng loạt.
-- **Periodic checks:** kiểm tra hash, object count, orphan files, trạng thái replica, tính đúng của lịch hết hạn.
-- **Disaster recovery:** backup phải bảo vệ tương đương, và retention/hold được duy trì khi restore.
+- **At rest:** volume/object encryption, separate key management via KMS/HSM, and restricted decryption rights.
+- **In transit:** transfer over mutually authenticated secure protocols where applicable; never send raw PCAPs over public links.
+- **IAM/RBAC:** case-scoped access, least privilege, MFA, time-bound grants, and approval for data exports.
+- **Role separation:** analysts examine working copies; custodians manage originals and lifecycles; auditors inspect history without necessarily reading payloads.
+- **Tamper resistance:** appropriately scoped immutable storage or versioning, retention locks, and audit logs in a separate trust boundary where possible.
+- **Monitoring:** alert on anomalous downloads, retention changes, deletions, permission changes, unusual region access, or bulk exports.
+- **Periodic checks:** verify hashes, object counts, orphan files, replica status, and expiration schedule accuracy.
+- **Disaster recovery:** backups must receive equivalent protection, and retention/holds must be preserved upon restore.
 
-Mã hóa ổ đĩa không ngăn người được cấp quyền đọc plaintext. WORM không ngăn dữ liệu giả được đưa vào từ đầu. Cần kiểm soát cả nguồn, collector, kho và danh tính người truy cập.
+Disk encryption does not prevent authorized users from reading plaintext. WORM does not prevent fabricated data from being ingested initially. Controls must cover sources, collectors, vaults, and accessing identities.
 
-## 12. Phân tích từ bản làm việc và tái lập kết quả
+## 12. Analyzing Working Copies and Reproducing Results
 
-Một báo cáo điều tra tốt cho biết **điều gì đã được làm với dữ liệu nào**. Mẫu provenance của phép phân tích:
+A sound forensic report explains **what was done to which data**. Sample analysis provenance:
 
 ~~~text
-Input: EV-031-001, sha256=<hash đã xác minh>
+Input: EV-031-001, sha256=<verified hash>
 Working copy: EV-031-001-W01
 Tool: parser-name/version
 Scope: 2026-11-28T02:00:00Z..04:00:00Z
 Method:
-  - đọc JSONL, giữ raw timestamp
-  - tạo normalized UTC trong bản làm việc
-  - join với VPN lease theo session ID và khoảng thời gian hợp lệ
-  - nhóm DNS query theo source device và domain
+  - read JSONL, preserve raw timestamps
+  - generate normalized UTC in working copy
+  - join with VPN leases by session ID and valid timeframe
+  - group DNS queries by source device and domain
 Output: EV-031-001-D01 / summary.csv
-Output SHA-256: <digest thực tế>
-Limits: DNS cache/DoH không hiển thị; clock skew chưa đo đủ
+Output SHA-256: <actual digest>
+Limits: DNS cache/DoH invisible; clock skew insufficiently measured
 ~~~
 
-Nếu giải nén, redact IP, chuyển format, giải mã hoặc lọc gói, byte đầu ra khác byte đầu vào nên hash khác là bình thường. Phải tạo evidence/derived ID mới và ghi bản gốc đã được dùng, điều kiện biến đổi và phiên bản công cụ.
+If decompressing, redacting IPs, converting formats, decrypting, or filtering packets, output bytes will differ from input bytes, so differing hashes are normal. Assign a new evidence/derived ID and record the original used, transformation criteria, and tool version.
 
-### 12.1. Đặc thù của PCAP
+### 12.1. PCAP Specifics
 
-- Ghi capture point/interface, BPF filter, snaplen, link-layer type, start/end UTC và tool/version.
-- Giữ counters captured/received/dropped khi có; packet loss tại sensor khác packet loss trên dây.
-- Ghi tình trạng SPAN/TAP, tunnel, VLAN, NAT, proxy, checksum/segmentation offload, lưu lượng bất đối xứng.
-- PCAPNG có thể chứa interface names, comments, name-resolution blocks, cần bảo vệ metadata đó.
-- Display filter Wireshark chỉ thay phần hiển thị, không xóa byte khỏi file gốc.
-- Phân tích trên file copy, ghi filter, stream ID và hash bản exported packets.
+- Record capture point/interface, BPF filter, snaplen, link-layer type, start/end UTC, and tool/version.
+- Retain captured/received/dropped counters when available; sensor packet loss differs from wire packet loss.
+- Document SPAN/TAP state, tunnels, VLANs, NAT, proxies, checksum/segmentation offloading, and asymmetric traffic.
+- PCAPNG may contain interface names, comments, and name-resolution blocks; protect that metadata.
+- Wireshark display filters only alter what is displayed, without removing bytes from the source file.
+- Analyze on a file copy; record filters, stream IDs, and hashes of exported packet subsets.
 
 ~~~bash
-# Đọc bản làm việc khi được phép; không sửa bản gốc.
+# Read the authorized working copy; never modify the original.
 tcpdump -nn -r /secure-evidence/INC-2026-031/working/sample.pcap \
   'host 192.0.2.10 and port 443'
 
-# Kiểm tra metadata file capture bằng công cụ tương ứng nếu có.
+# Inspect capture file metadata with the appropriate tool if available.
 capinfos /secure-evidence/INC-2026-031/working/sample.pcap
 ~~~
 
-`192.0.2.10` là địa chỉ tài liệu TEST-NET. Một bản PCAP không thấy gói có thể do sensor đặt sai, capture filter bỏ qua, traffic đi đường khác hoặc gói bị rơi ở sensor. Không tự kết luận gói không tồn tại.
+`192.0.2.10` is a TEST-NET documentation address. A PCAP not showing a packet may result from a misplaced sensor, an excluding capture filter, alternate routing, or sensor drops. Do not automatically conclude the packet did not exist.
 
-### 12.2. Đặc thù của SIEM/cloud query
+### 12.2. SIEM/Cloud Query Specifics
 
-Khi xuất kết quả từ SIEM, lưu query text, index/dataset, tenant/account/region, timezone, time field được tìm, query time, page/cursor, limit, record count, parser/enrichment version nếu biết. Một screenshot không thay thế raw export.
+When exporting results from a SIEM, save the query text, index/dataset, tenant/account/region, timezone, searched time field, query execution time, page/cursor, limit, record count, and parser/enrichment version if known. A screenshot does not replace a raw export.
 
-Với cloud log, ghi rõ logging đã bật trước sự kiện hay chưa, nguồn control-plane/data-plane, region, API pagination, ingest lag, export job, object generation/version và thời gian giữ. Một số cloud services ghi logs theo chế độ tùy chọn; không được giả định nhà cung cấp đã lưu mọi event cần điều tra.
+For cloud logs, record whether logging was enabled prior to the event, control-plane/data-plane source, region, API pagination, ingest lag, export job, object generation/version, and retention period. Some cloud services log optionally; never assume the provider retained every event needed for an investigation.
 
-## 13. Phát hiện log gap, sai lệch thời gian và nguồn bị xâm phạm
+## 13. Detecting Log Gaps, Time Skew, and Compromised Sources
 
-| Dấu hiệu | Các khả năng | Cần đối chiếu |
+| Symptom | Possibilities | What to Cross-Check |
 |---|---|---|
-| Mất nhiều phút log | Collector down, rotation, filter, attacker tắt logging | Collector health, syslog sender, audit config, nguồn khác |
-| Timestamp nhảy/đảo | NTP step, timezone sai, buffer/retry, chỉnh đồng hồ | NTP log, ingest time, event ID/sequence |
-| Record count giảm bất thường | Sampling, lỗi export, ingestion drop | Counters, flow volume, API pages, system logs |
-| Hash thay đổi | Khác phiên bản, sửa dữ liệu, copy thiếu, hỏng file | Object version, audit, manifest tin cậy |
-| Duplicate events | Retry, at-least-once delivery, replay | Message ID, partition/offset, collector logs |
-| NAT mapping không khớp | IP/port tái sử dụng, thiếu thời gian, tunnel khác | Session ID, lease, full 5-tuple, clock uncertainty |
-| SIEM thiếu một field quan trọng | Parser/schema version hoặc raw event không có | Raw message, pipeline config, mapping |
+| Multiple minutes of missing logs | Collector down, rotation, filter, attacker disabled logging | Collector health, syslog sender, audit config, other sources |
+| Timestamps jump/invert | NTP step, wrong timezone, buffering/retries, clock tampering | NTP logs, ingest time, event ID/sequence |
+| Abnormal drop in record count | Sampling, export error, ingestion drop | Counters, flow volume, API pages, system logs |
+| Hash changed | Different version, data modification, incomplete copy, file corruption | Object version, audit, trusted manifest |
+| Duplicate events | Retries, at-least-once delivery, replay | Message ID, partition/offset, collector logs |
+| NAT mapping mismatch | IP/port reuse, missing time window, different tunnel | Session ID, lease, full 5-tuple, clock uncertainty |
+| SIEM missing a critical field | Parser/schema version or absent in raw event | Raw message, pipeline config, mapping |
 
-Khi nghi ngờ nguồn bị thao túng, bảo toàn dữ liệu hiện có và log về thay đổi quyền/cấu hình, đối chiếu nguồn độc lập. Không xóa bản bị nghi giả để “làm sạch”; bản này có thể là bằng chứng của việc che giấu hành vi. Kết luận phải ghi rõ “không phát hiện trong phạm vi đã kiểm tra” khi chưa thể chứng minh toàn bộ hệ thống không có sự kiện.
+When source tampering is suspected, preserve existing data and permission/configuration change logs, and correlate with independent sources. Do not delete suspected fabricated records to "clean up"; they may be evidence of cover-up activity. Conclusions must explicitly state "not detected within the examined scope" when system-wide absence cannot be proven.
 
-## 14. Dữ liệu nhạy cảm, retention và legal hold
+## 14. Sensitive Data, Retention, and Legal Hold
 
-Log mạng có thể chứa IP cá nhân, username, tên thiết bị, domain, URL, cookie, API token, mật khẩu truyền rõ, dữ liệu kinh doanh hoặc payload được giải mã. Khóa TLS/SSLKEYLOGFILE và memory dump có thể còn nhạy cảm hơn log thông thường.
+Network logs may contain personal IPs, usernames, device names, domains, URLs, cookies, API tokens, cleartext passwords, business data, or decrypted payloads. TLS keys/`SSLKEYLOGFILE` and memory dumps can be even more sensitive than routine logs.
 
-Thực hành bảo vệ:
+Protective practices:
 
-- Chỉ thu theo mục đích, hạn chế time range, source/segment, volume; không tự động bật full capture toàn mạng.
-- Gắn classification phù hợp cho file gốc, metadata, bản dẫn xuất, screenshot và phụ lục báo cáo.
-- Quản lý quyền đọc/tải, mã hóa, khóa giải mã, audit và các bản sao lưu.
-- Redact trên bản làm việc/xuất báo cáo khi có căn cứ; giữ bản gốc trong kho được kiểm soát nếu cần phục vụ điều tra.
-- Xác định thời hạn retention theo chính sách, pháp luật/hợp đồng và mục đích hợp lệ, không tự đặt “giữ mãi”.
-- Nếu có **legal hold**, ghi căn cứ, phạm vi, owner, thời điểm review và cơ chế giải phóng khi không còn hiệu lực.
-- Khi hết hạn và không có nghĩa vụ giữ lại, xóa theo quy trình đối với object version, replica, cache, snapshot, working copy và backup; ghi biên bản và xác minh.
+- Collect purposefully, limiting time range, source/segment, and volume; never enable indiscriminate network-wide full capture.
+- Apply appropriate classification to raw files, metadata, derived artifacts, screenshots, and report appendices.
+- Control read/download permissions, encryption, decryption keys, auditing, and backups.
+- Redact on working/report copies when justified; retain originals in a controlled vault if needed for investigation.
+- Define retention periods per policy, law/contracts, and legitimate purpose—never default to "keep forever".
+- If under a **legal hold**, record the basis, scope, owner, review date, and release mechanism when no longer in force.
+- Upon expiration with no retention obligation, delete per procedure across object versions, replicas, caches, snapshots, working copies, and backups; document and verify disposal.
 
-Xóa object chính chưa đảm bảo đã xóa bản sao hoặc phiên bản cũ. Crypto-erasure chỉ có ý nghĩa khi tất cả bản cần xóa thực sự phụ thuộc khóa đã bị hủy và không có plaintext copy độc lập.
+Deleting the primary object does not guarantee copies or prior versions are deleted. Crypto-erasure is only meaningful when all copies to be deleted truly depend on the destroyed key and no independent plaintext copies remain.
 
-## 15. Tình huống thực tế: nghi vấn DNS tunneling qua VPN
+## 15. Real-World Scenario: Suspected DNS Tunneling Over VPN
 
-Giả sử IDS cảnh báo DNS query có nhãn dài, tần suất cao từ một IP VPN tới domain đáng ngờ. Mục tiêu điều tra là xác định phiên VPN, thiết bị liên quan, luồng bị firewall xử lý như thế nào và khả năng dữ liệu thoát ra ngoài.
+Suppose an IDS alerts on DNS queries with long labels and high frequency from a VPN IP to a suspicious domain. The investigative objective is to identify the VPN session, involved device, how the firewall handled the flow, and the likelihood of data exfiltration.
 
-**Bằng chứng cần giữ:** IDS alert và rule version; DNS resolver query/raw response; VPN auth, session/assigned IP; NGFW NAT/allow/deny; SIEM raw events và trạng thái parser; PCAP vòng đệm tại sensor nếu còn và thuộc phạm vi được phép.
+**Evidence to preserve:** IDS alert and rule version; DNS resolver raw queries/responses; VPN auth, session/assigned IP; NGFW NAT/allow/deny logs; SIEM raw events and parser state; sensor ring-buffer PCAP if still available and within authorized scope.
 
-**Thứ tự thao tác:** chốt case và quyền, ưu tiên DNS log/PCAP ring buffer/NAT table sắp mất, export các nguồn khác, ghi source time/config, tính hash sau khi export ổn định, lập manifest, chuyển kho, tạo working copy và tương quan bằng session ID + IP/port + khoảng thời gian hiệu lực.
+**Order of operations:** lock down the case and permissions, prioritize volatile DNS logs/PCAP ring buffer/NAT tables, export other sources, record source time/config, compute hashes once exports stabilize, create manifest, transfer to vault, create working copy, and correlate via session ID + IP/port + validity window.
 
-### 15.1. Timeline minh họa
+### 15.1. Illustrative Timeline
 
-| UTC | Nguồn | Sự kiện | Giới hạn |
+| UTC | Source | Event | Limitation |
 |---|---|---|---|
-| 02:24:30 | VPN | Máy D nhận IP 10.20.1.5 | Phải kiểm tra session và lease validity |
-| 02:31:13 | DNS | Query tên miền đáng ngờ | Chưa biết clock offset resolver |
-| 02:31:15 | IDS | Alert nghi vấn DNS tunneling | Signature có thể false positive |
-| 02:31:16 | Firewall | NAT mapping của flow tương ứng | Cần full 5-tuple và thời gian |
-| 02:35:00 | SIEM | Analyst nhận cảnh báo | Đây là mốc nhận, không phải mốc bắt đầu |
-| 05:10:00 | Custodian | Export log, chốt SHA-256 | Mốc thu thập, khác event time |
+| 02:24:30 | VPN | Host D assigned IP 10.20.1.5 | Must verify session and lease validity |
+| 02:31:13 | DNS | Query to suspicious domain | Resolver clock offset unknown |
+| 02:31:15 | IDS | Suspected DNS tunneling alert | Signature may be a false positive |
+| 02:31:16 | Firewall | NAT mapping for corresponding flow | Requires full 5-tuple and timestamp |
+| 02:35:00 | SIEM | Analyst received alert | This is receipt time, not start time |
+| 05:10:00 | Custodian | Exported logs, finalized SHA-256 | Collection time, distinct from event time |
 
-**Điều có thể nói:** trong phạm vi logs đã thu, những query và flow liên quan xuất hiện theo mốc trên; nếu VPN session mapping đủ, có thể quy về thiết bị/phiên tương ứng. **Điều chưa được chứng minh:** exfiltration đã thành công, toàn bộ DNS traffic đã được quan sát, chính người sở hữu tài khoản là người thao tác, hoặc payload đã ra khỏi mạng. Cần thêm bằng chứng phù hợp trước khi kết luận.
+**What can be stated:** within the collected logs, the relevant queries and flows appear at the timestamps above; if VPN session mapping is sufficient, they can be attributed to the corresponding device/session. **What is not proven:** that exfiltration succeeded, that all DNS traffic was observed, that the account owner personally operated the keyboard, or that payloads exited the network. Obtain appropriate additional evidence before concluding.
 
-Khi chuyển dữ liệu cho nhóm khác, không gửi toàn bộ PCAP qua email nhóm. Cấp quyền theo case, ghi nhận người nhận, mục đích, thời điểm, hash tại hai đầu và nơi lưu mới; báo cáo phổ biến chỉ đưa dữ kiện đã rà soát và tham chiếu tới evidence ID.
+When transferring data to another team, never email full PCAPs to a group distribution list. Grant case-scoped access, record recipient, purpose, timestamp, hashes at both ends, and new storage location; widely distributed reports should include only reviewed facts referencing evidence IDs.
 
-## 16. Runbook thực hành từ đầu đến cuối
+## 16. End-to-End Practical Runbook
 
 ~~~text
 1. TRIAGE:
-   incident_id, phạm vi, người phê duyệt, người thu, custodian.
+   incident_id, scope, approver, collector, custodian.
 
 2. INVENTORY:
-   nguồn dữ liệu, thiết bị, lưu lượng quan sát được,
-   retention/rotation, log gaps, dữ liệu dễ mất.
+   data sources, devices, observable traffic,
+   retention/rotation, log gaps, volatile data.
 
 3. ACQUIRE:
-   export/snapshot theo quyền và phương pháp đã duyệt;
-   ghi UTC, command/API, query/filter, tool, version, lỗi.
+   export/snapshot per approved authority and method;
+   record UTC, command/API, query/filter, tool, version, errors.
 
 4. SEAL:
-   chốt file, kiểm tra size/record/page/offset,
-   tính SHA-256, tạo evidence_id và manifest.
+   finalize file, verify size/records/pages/offsets,
+   compute SHA-256, create evidence_id and manifest.
 
 5. STORE:
-   kho mã hóa, IAM ít quyền, audit truy cập,
-   retention/hold, ghi bàn giao và hash người nhận.
+   encrypted vault, least-privilege IAM, access audit,
+   retention/hold, record handoff and recipient hash.
 
 6. ANALYZE:
-   tạo working copy, ghi tool/query/transform,
-   so nguồn độc lập, chuẩn hóa timestamp có giới hạn.
+   create working copy, record tool/query/transforms,
+   correlate independent sources, normalize timestamps with bounds.
 
 7. REPORT:
-   timeline, phát hiện, chứng cứ, độ tin cậy,
-   unknowns, kết luận và đề xuất tiếp theo.
+   timeline, findings, evidence, confidence,
+   unknowns, conclusions, and next recommendations.
 
 8. CLOSE:
-   xử lý legal hold, retention, các bản copy/backup,
-   biên bản xóa hoặc gia hạn có phê duyệt.
+   handle legal hold, retention, copies/backups,
+   approved deletion record or extension.
 ~~~
 
-### 16.1. Điều kiện có thể đánh dấu việc bảo toàn là hoàn thành
+### 16.1. Conditions for Marking Preservation Complete
 
-- Tệp và đối tượng trong manifest tồn tại, số byte/hash được ghi trên bản export ổn định.
-- Source, time range, method, query/filter và công cụ được lưu đủ để hiểu phép thu.
-- Đã kiểm tra hoặc ghi rõ giới hạn pagination, record count, packet drop, sampling và log gap.
-- Timestamp gốc được giữ, timezone/clock uncertainty được đánh giá; không tự ý đổi mốc trên bản nguồn.
-- Custodian và các lần bàn giao có record, quyền đọc/ghi phù hợp.
-- Dữ liệu gốc, bản làm việc và derived artifacts có thể phân biệt và truy vết.
-- Retention/hold, bản sao và yêu cầu xóa được xác định theo chính sách.
+- Files and objects in the manifest exist, and byte counts/hashes were recorded on finalized exports.
+- Source, time range, method, query/filter, and tools are documented sufficiently to understand the acquisition.
+- Limits regarding pagination, record counts, packet drops, sampling, and log gaps were checked or explicitly noted.
+- Original timestamps are preserved and timezone/clock uncertainty is assessed; source records were not arbitrarily altered.
+- Custodian and all handoffs are recorded with appropriate read/write permissions.
+- Raw data, working copies, and derived artifacts are distinguishable and traceable.
+- Retention/hold, copies, and deletion requirements are defined per policy.
 
-Nếu chưa đáp ứng một điều kiện, ghi chính xác phần chưa xác minh; không tự gắn nhãn “đầy đủ” cho chứng cứ.
+If any condition is unmet, record the exact unverified part; never label evidence as "complete" prematurely.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-1. Chỉ chụp dashboard SIEM, không lưu raw export, query, limit và pagination.
-2. Dùng trình soạn thảo sửa timestamp, lọc hoặc xóa field trong bản gốc.
-3. Hash file log còn đang ghi, rồi coi giá trị là bằng chứng ổn định.
-4. Cho phép cùng một admin sửa file chứng cứ lẫn manifest và audit log.
-5. Đồng nhất clock time của thiết bị với event time chính xác, không xét NTP offset.
-6. Lấy IP VPN/NAT làm danh tính cố định, không xét lease và session.
-7. Giả định chỉ số `allow` ở firewall chứng minh ứng dụng đã nhận request.
-8. Giả định thiếu IDS alert tức là chắc chắn không có xâm nhập.
-9. Cho rằng PCAP đầy đủ, bỏ qua dropped packets, offload, snaplen và sensor location.
-10. Quên ghi tool version, SIEM parser, filter, ngày xuất hoặc output hash.
-11. Chuyển dữ liệu qua email/link rộng quyền mà không ghi người nhận và bản sao.
-12. Xóa log cần giữ hoặc giữ dữ liệu nhạy cảm vô thời hạn vì không rõ retention.
-13. Nhầm integrity, authenticity và completeness là cùng một thuộc tính.
-14. Chỉ ghi “bản đã kiểm tra” nhưng không có bằng chứng checksum, actor và thời điểm.
+1. Capturing only a SIEM dashboard screenshot without saving raw exports, queries, limits, and pagination.
+2. Using an editor to modify timestamps, filter, or delete fields in the original file.
+3. Hashing an actively written log file and treating the value as stable evidence.
+4. Allowing the same administrator to alter evidence files, manifests, and audit logs.
+5. Equating a device's clock time with exact event time without assessing NTP offset.
+6. Treating a VPN/NAT IP as a fixed identity without checking leases and sessions.
+7. Assuming a firewall `allow` proves the application received the request.
+8. Assuming the absence of IDS alerts proves no compromise occurred.
+9. Assuming PCAPs are complete, ignoring dropped packets, offloading, snaplen, and sensor location.
+10. Forgetting to record tool version, SIEM parser, filter, export date, or output hash.
+11. Sending data over email/broad-access links without recording recipients and copies.
+12. Deleting logs that must be preserved, or keeping sensitive data indefinitely due to unclear retention.
+13. Confusing integrity, authenticity, and completeness as the same property.
+14. Writing only "copy verified" without checksum evidence, actor, and timestamp.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-### Trước khi thu
+### Before Collection
 
-- [ ] Có incident ID, scope, mục tiêu và quyền thu thập hợp lệ.
-- [ ] Có inventory log, điểm đặt sensor, NAT/LB/proxy mapping và retention.
-- [ ] Đã ưu tiên session table, ring buffer, ephemeral logs và nguồn dễ mất.
-- [ ] Đã xác định dữ liệu nhạy cảm, kho mã hóa, custodian, quyền và thời hạn giữ.
+- [ ] Incident ID, scope, objective, and valid collection authority established.
+- [ ] Log inventory, sensor placement, NAT/LB/proxy mappings, and retention mapped.
+- [ ] Session tables, ring buffers, ephemeral logs, and volatile sources prioritized.
+- [ ] Sensitive data, encrypted vault, custodian, permissions, and retention period identified.
 
-### Trong lúc thu và bàn giao
+### During Collection and Handoff
 
-- [ ] Ghi source, UTC, tool/version, command/API, query, filter, người thực hiện.
-- [ ] Ghi số record, pagination/offset, export errors, packet drops và clock offset.
-- [ ] Chốt export, ghi size, SHA-256, manifest và giá trị hash được bảo vệ.
-- [ ] Người nhận kiểm tra size/hash và xác nhận chain of custody.
-- [ ] Không thay đổi bản gốc; working copy và output có định danh/hạn lưu riêng.
+- [ ] Recorded source, UTC time, tool/version, command/API, query, filter, and performer.
+- [ ] Recorded record count, pagination/offset, export errors, packet drops, and clock offset.
+- [ ] Finalized export, recorded size, SHA-256, manifest, and protected hash values.
+- [ ] Recipient verified size/hash and confirmed chain of custody.
+- [ ] Originals untouched; working copies and outputs given separate IDs and retention limits.
 
-### Trong lúc phân tích và đóng vụ việc
+### During Analysis and Case Closure
 
-- [ ] Lưu query/transform/parser version, input/output hash và đánh giá tính đầy đủ.
-- [ ] Phân biệt event time, ingest time, collection time và sai số đồng hồ.
-- [ ] Tương quan nhiều nguồn và nêu giới hạn chứng cứ trong kết luận.
-- [ ] Chỉ chia sẻ dữ liệu giảm nhạy cảm theo phạm vi; kiểm soát quyền và audit.
-- [ ] Kiểm tra legal hold, retention, object versions, bản sao và biên bản xóa.
+- [ ] Saved queries/transforms/parser versions, input/output hashes, and completeness assessment.
+- [ ] Distinguished event time, ingest time, collection time, and clock uncertainty.
+- [ ] Correlated multiple independent sources and stated evidence limits in conclusions.
+- [ ] Shared only minimized data within scope; enforced permissions and auditing.
+- [ ] Checked legal holds, retention, object versions, copies, and disposal records.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Tính SHA-256 cho bản log DNS đã đủ chứng minh dữ liệu đó là thật và đầy đủ chưa?**
+**1. Is computing SHA-256 for a DNS log sufficient to prove the data is authentic and complete?**
 
-Chưa. Hash xác minh byte so với chuẩn tin cậy, không khẳng định nguồn gốc hoặc đầy đủ. Phải xem cách thu, cấu hình logging, số record, gap, clock và các nguồn độc lập.
+No. A hash verifies bytes against a trusted baseline; it does not confirm provenance or completeness. You must review collection methods, logging config, record counts, gaps, clocks, and independent sources.
 
-**2. Một PCAP được gửi qua email, người nhận tính hash khớp. Chain of custody đã đủ chưa?**
+**2. A PCAP is sent via email and the recipient confirms the hash matches. Is chain of custody complete?**
 
-Chưa chắc. Cần ghi danh tính, lúc gửi/nhận, mục đích, nơi lưu, xác nhận bàn giao, các bản sao email và chính sách xử lý chúng. Hash không thay thế lịch sử truy cập.
+Not necessarily. You must record identities, send/receive timestamps, purpose, storage location, handoff confirmation, email copies, and their handling policy. A hash does not replace access history.
 
-**3. Firewall ghi allow nhưng server không có log request. Có thể khẳng định server nhận gói không?**
+**3. The firewall logs allow, but the server has no request log. Can we conclude the server received the packet?**
 
-Không. Kiểm tra đường đi, NAT, proxy, PCAP tại các điểm quan sát và server logs. Allow chỉ phản ánh một quyết định tại firewall.
+No. Check routing, NAT, proxies, PCAPs at observation points, and server logs. Allow reflects only one decision at the firewall.
 
-**4. Một log có mốc 09:00 +0700 và log khác là 09:00Z. Có đồng thời không?**
+**4. One log shows 09:00 +0700 and another shows 09:00Z. Were they simultaneous?**
 
-Không. Mốc 09:00 +0700 tương ứng 02:00Z; chuẩn hóa UTC trong bản làm việc và xét clock skew.
+No. 09:00 +0700 corresponds to 02:00Z; normalize to UTC in working data and account for clock skew.
 
-**5. SIEM export trả đúng hash nhưng chỉ lấy tối đa 10.000 event. Dữ liệu đã bảo toàn đầy đủ chưa?**
+**5. A SIEM export returns a matching hash but fetches a maximum of 10,000 events. Is the data fully preserved?**
 
-Chưa. Cần biết tổng record, pagination/cursor, bộ lọc, sampling, ingestion delay và các trang/chunk còn thiếu.
+Not yet. You must know total records, pagination/cursor, filters, sampling, ingestion delay, and any missing pages/chunks.
 
-**6. WORM storage có làm cho chain of custody trở nên không cần thiết?**
+**6. Does WORM storage make chain of custody unnecessary?**
 
-Không. WORM giảm nguy cơ sửa sau khi ghi, nhưng nguồn có thể không đáng tin và vẫn phải ghi người đọc, bàn giao, tạo bản sao, giải mã, phân tích, retention và xử lý hold.
+No. WORM reduces post-write tampering risk, yet the source could be untrusted and you must still log readers, handoffs, copies, decryptions, analysis, retention, and hold handling.
 
-**7. Khi legal hold kết thúc có thể xóa ngay mọi log không?**
+**7. When a legal hold ends, can all logs be deleted immediately?**
 
-Chỉ khi không còn nghĩa vụ giữ hợp lệ khác và chính sách cho phép. Cần rà soát bản chính, version, backup, snapshot và ghi biên bản xử lý.
+Only when no other valid retention obligations remain and policy permits. Review primary copies, versions, backups, snapshots, and document disposal.
 
 ---
 
-**Ghi nhớ:** Chất lượng điều tra mạng phụ thuộc vào **nguồn và ngữ cảnh log**, **tính toàn vẹn của byte và metadata**, **chuỗi trách nhiệm khi thu/bàn giao**, và **khả năng tái lập phân tích**. Giữ bản gốc, bảo vệ manifest, kiểm tra giới hạn dữ liệu và ghi chain of custody từ acquisition đến khi kết thúc vòng đời.
+**Remember:** The quality of a network investigation depends on **log provenance and context**, **byte and metadata integrity**, **accountability during collection/handoff**, and **analysis reproducibility**. Keep originals, protect manifests, verify data limits, and maintain chain of custody from acquisition through end of lifecycle.

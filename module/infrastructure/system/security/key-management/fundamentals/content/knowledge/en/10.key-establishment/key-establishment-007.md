@@ -1,25 +1,25 @@
-# Encapsulation (Đóng gói bí mật dùng để thiết lập khóa)
+# Encapsulation (Key/Secret Encapsulation for Key Establishment)
 
-Trong chương **Key establishment** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **encapsulation** thường nói đến thao tác **đóng gói khóa/bí mật dùng chung bằng một Key Encapsulation Mechanism (KEM)**. KEM cho phép một bên dùng **public encapsulation key** của người nhận tạo ra một **shared secret** và một **encapsulation ciphertext**; người nhận dùng **private decapsulation key** tương ứng để khôi phục cùng shared secret. Từ bí mật chung này, giao thức có thể dẫn xuất khóa phiên để mã hóa dữ liệu bằng AES-GCM hoặc AEAD tương đương.
+In the **Key establishment** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, **encapsulation** typically refers to the operation of **encapsulating a shared key/secret using a Key Encapsulation Mechanism (KEM)**. A KEM lets one party use the recipient's **public encapsulation key** to produce a **shared secret** and an **encapsulation ciphertext**; the recipient uses their corresponding **private decapsulation key** to recover the same shared secret. From this shared secret, the protocol can derive session keys to encrypt data with AES-GCM or an equivalent AEAD.
 
-Điểm quan trọng: **KEM không phải phép mã hóa dữ liệu tùy ý, và encapsulation không có nghĩa là lấy một khóa AES có sẵn rồi mã hóa trực tiếp nó bằng public key**. Việc mã hóa/bọc một DEK đã có sẵn là bài toán *key transport* hoặc *key wrapping*; một KEM đúng nghĩa thường sinh ra shared secret **trong lúc encapsulation**. Hai cách có thể được kết hợp khi xây dựng **envelope encryption** nhưng không nên nhập nhằng.
+Key point: **A KEM is not an arbitrary data encryption algorithm, and encapsulation does not mean taking an existing AES key and encrypting it directly with a public key**. Encrypting/wrapping an existing DEK is *key transport* or *key wrapping*; a true KEM normally generates the shared secret **during encapsulation**. The two approaches can be combined when building **envelope encryption**, yet should not be conflated.
 
-Đối với quản lý khóa, thiết kế an toàn còn phải xử lý xác thực public key, KDF, AEAD, bối cảnh giao thức, xử lý ciphertext giả mạo, quyền `Encapsulate`/`Decapsulate` thực tế của SDK, KMS/HSM, xoay vòng khóa và khả năng mở dữ liệu cũ. Bài này đi từ nguyên lý đến triển khai, vận hành và các lỗi bảo mật thường gặp.
+For key management, a secure design must also address public-key authentication, KDF, AEAD, protocol context, handling forged ciphertexts, actual `Encapsulate`/`Decapsulate` permissions of SDKs and KMS/HSMs, key rotation, and keeping old data readable. This lesson moves from principles to implementation, operations, and common security pitfalls.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mô tả ba thuật toán **KeyGen**, **Encaps** và **Decaps**, cùng vai trò `pk`, `sk`, `ct` và `ss`.
-- Phân biệt **KEM**, **ECDH/DHKEM**, **RSA-OAEP key transport**, **key wrapping**, **HKDF** và **AEAD**.
-- Giải thích điều KEM cung cấp và những điều **không tự bảo đảm**, nhất là xác thực người gửi, chống replay và forward secrecy.
-- Hiểu các vấn đề lựa chọn thuật toán cổ điển và hậu lượng tử, bao gồm **ML-KEM** và cơ chế kết hợp hybrid có chuẩn.
-- Phân tích kiến trúc tạo khóa phiên/DEK, dùng KMS/HSM, IAM, audit, key ID và rotation mà không làm mất khả năng đọc ciphertext lịch sử.
-- Nhận diện lỗi decapsulation, xử lý ciphertext độc hại, khóa sai miền tin cậy và nguy cơ khi private key bị lộ.
+- Describe the three algorithms **KeyGen**, **Encaps**, and **Decaps**, along with the roles of `pk`, `sk`, `ct`, and `ss`.
+- Distinguish **KEM**, **ECDH/DHKEM**, **RSA-OAEP key transport**, **key wrapping**, **HKDF**, and **AEAD**.
+- Explain what a KEM provides and what it **does not automatically guarantee**, especially sender authentication, replay protection, and forward secrecy.
+- Understand classical and post-quantum algorithm selection issues, including **ML-KEM** and standardized hybrid combination mechanisms.
+- Analyze architectures that generate session keys/DEKs, using KMS/HSM, IAM, auditing, key IDs, and rotation without losing the ability to read historical ciphertexts.
+- Identify decapsulation errors, malicious ciphertext handling, out-of-trust-domain keys, and risks when private keys are compromised.
 
-## 2. Mô hình KEM tối giản
+## 2. Minimal KEM model
 
-Một KEM có ba thao tác khái niệm:
+A KEM has three conceptual operations:
 
 ```text
 KeyGen() -> (pk, sk)
@@ -28,173 +28,173 @@ Encaps(pk) -> (ct, ss_sender)
 
 Decaps(sk, ct) -> ss_recipient
 
-Khi key pair và ciphertext hợp lệ:
+When key pair and ciphertext are valid:
     ss_sender == ss_recipient
 ```
 
-Ở đây:
+Here:
 
-| Ký hiệu | Ý nghĩa | Cần bí mật? |
+| Symbol | Meaning | Must remain secret? |
 | --- | --- | --- |
-| `pk` | Public key để **encapsulate**; thuộc đúng người nhận và thuật toán. | Không bí mật, **nhưng phải xác thực nguồn gốc**. |
-| `sk` | Private key để **decapsulate**. | **Có**; cần quyền tối thiểu, bảo vệ trong KMS/HSM/keystore phù hợp. |
-| `ct` | Encapsulation ciphertext, phần gửi cho người nhận để hai bên tạo cùng secret. | Thường công khai; phải được xử lý như **đầu vào không đáng tin**. |
-| `ss` | Shared secret do thuật toán KEM tạo ra. | **Có**; không log và không truyền rõ. |
-| `enc` | Một số giao thức như HPKE gọi dữ liệu encapsulated key là `enc`. | Công khai; không nhầm với ciphertext dữ liệu ứng dụng. |
-| `K_session` | Khóa phiên dẫn xuất từ `ss` qua KDF của giao thức. | **Có**; chỉ sử dụng đúng purpose. |
+| `pk` | Public key for **encapsulation**; belongs to the right recipient and algorithm. | Not secret, **yet its origin must be authenticated**. |
+| `sk` | Private key for **decapsulation**. | **Yes**; requires least privilege, protected in appropriate KMS/HSM/keystore. |
+| `ct` | Encapsulation ciphertext, sent to the recipient so both sides derive the same secret. | Usually public; must be treated as **untrusted input**. |
+| `ss` | Shared secret produced by the KEM algorithm. | **Yes**; never log and never transmit in plaintext. |
+| `enc` | Some protocols like HPKE call the encapsulated key data `enc`. | Public; do not confuse with application data ciphertext. |
+| `K_session` | Session key derived from `ss` via the protocol's KDF. | **Yes**; use only for its intended purpose. |
 
 ```mermaid
 sequenceDiagram
-    participant R as Người nhận
-    participant S as Người gửi
+    participant R as Recipient
+    participant S as Sender
     Note over R: KeyGen -> public pk, private sk
-    R->>S: Công bố pk qua kênh được xác thực
+    R->>S: Publish pk over an authenticated channel
     S->>S: Encaps(pk) -> ct, ss_sender
     S->>S: KDF(ss_sender, context) -> K_session
-    S->>R: ct + ciphertext/tag của dữ liệu
+    S->>R: ct + data ciphertext/tag
     R->>R: Decaps(sk, ct) -> ss_recipient
-    R->>R: KDF(ss_recipient, context) -> cùng K_session
-    R->>R: AEAD verify/decrypt dữ liệu
+    R->>R: KDF(ss_recipient, context) -> same K_session
+    R->>R: AEAD verify/decrypt data
 ```
 
-**Tính đúng đắn (correctness)** của KEM có nghĩa khi tạo key pair và encapsulation hợp lệ, `Decaps(sk, ct)` cho cùng secret mà sender có được. Bảo mật được định nghĩa chặt chẽ hơn qua các mô hình tấn công; không thể lấy việc hai bên tạo cùng secret để suy ra **tính xác thực của mọi thông điệp**.
+**Correctness** of a KEM means that when generating a valid key pair and encapsulation, `Decaps(sk, ct)` yields the same secret the sender obtained. Security is defined more strictly through attack models; two sides computing the same secret cannot be taken to imply **authenticity of every message**.
 
-### 2.1. Vì sao có thể trao đổi bí mật mà không gửi bí mật?
+### 2.1. Why can a secret be exchanged without sending the secret?
 
-Người gửi không cần biết `sk`. Thuật toán `Encaps(pk)` sinh `ct` và `ss`; với public key cùng các tham số chuẩn, đối thủ quan sát `ct` không dễ suy ra `ss`. Người nhận sở hữu private key tương ứng có thể xử lý `ct` và lấy `ss`.
+The sender does not need to know `sk`. `Encaps(pk)` generates `ct` and `ss`; given the public key and standard parameters, an adversary observing `ct` cannot feasibly deduce `ss`. The recipient holding the corresponding private key can process `ct` and recover `ss`.
 
-Cơ chế bảo mật dựa trên thuật toán KEM, tham số, nguồn ngẫu nhiên và triển khai đúng. Public key không phải secret, nhưng nếu bên gửi nhận **nhầm public key của kẻ tấn công**, bên đó sẽ tạo bí mật mà đối thủ có thể decapsulate bằng private key của mình.
+The security mechanism relies on the KEM algorithm, parameters, randomness source, and correct implementation. The public key is not a secret, yet if the sender receives **an attacker's substituted public key**, the sender produces a secret the adversary can decapsulate with their own private key.
 
-### 2.2. KEM không tự mã hóa payload
+### 2.2. A KEM does not encrypt payloads on its own
 
-KEM cung cấp **khóa/bí mật chung**, không tự cung cấp tính toàn vẹn của JSON, tệp PDF hay thông điệp nghiệp vụ. Để bảo vệ dữ liệu, giao thức thường:
+A KEM supplies a **shared key/secret**, not integrity for JSON, PDFs, or business messages. To protect data, a protocol normally:
 
-1. Thực hiện `Encaps(pk)` để có `ct` và `ss`.
-2. Áp dụng KDF như HKDF hoặc **key schedule được bộ giao thức chỉ định** để tạo khóa phiên, nonce base và/hoặc khóa phụ trợ.
-3. Mã hóa dữ liệu bằng **AEAD**, ví dụ AES-GCM.
-4. Truyền `ct`, metadata thuật toán, nonce, ciphertext và authentication tag.
-5. Bên nhận decapsulate, dẫn xuất lại khóa và **chỉ sử dụng plaintext sau khi AEAD xác thực thành công**.
+1. Runs `Encaps(pk)` to obtain `ct` and `ss`.
+2. Applies a KDF such as HKDF or a **key schedule designated by the protocol suite** to produce session keys, base nonces, and/or auxiliary keys.
+3. Encrypts data with **AEAD**, e.g., AES-GCM.
+4. Transmits `ct`, algorithm metadata, nonce, ciphertext, and authentication tag.
+5. The recipient decapsulates, re-derives the keys, and **uses plaintext only after AEAD verification succeeds**.
 
-Nếu `ss` có đủ entropy nhưng không có key schedule và context đúng, các bên có thể dùng nhầm một khóa cho nhiều mục đích hoặc không ràng buộc danh tính/phiên.
+Even if `ss` has sufficient entropy, without a proper key schedule and context, parties can misuse one key across purposes or fail to bind identities/sessions.
 
-## 3. Encapsulation khác key transport, ECDH và key wrapping ra sao?
+## 3. How does encapsulation differ from key transport, ECDH, and key wrapping?
 
-Các thuật ngữ gần nhau nhưng khác bản chất:
+Related terms differ fundamentally:
 
-| Cơ chế | Bên gửi bắt đầu với gì? | Đầu ra chính | Ghi chú |
+| Mechanism | What does the sender start with? | Primary output | Notes |
 | --- | --- | --- | --- |
-| **KEM** | Public key người nhận và nguồn ngẫu nhiên theo thuật toán. | `ct` + **shared secret mới được tạo**. | Định nghĩa `KeyGen/Encaps/Decaps`, có mô hình bảo mật riêng. |
-| **RSA-OAEP key transport** | **Một DEK/secret đã có**, public RSA key người nhận. | RSA ciphertext bọc secret đầu vào. | Không tự động là một KEM tiêu chuẩn; cần đúng OAEP parameters/metadata. |
-| **ECDH** | Private key của một phía và public key phía còn lại. | Shared secret từ phép thỏa thuận khóa. | ECDH thuần không xác thực người còn lại; thường cần HKDF. |
-| **DHKEM** | Public key người nhận, ephemeral sender key pair, KDF. | Encapsulation `enc` và shared secret theo giao thức. | Có thể được định nghĩa dựa trên ECDH; **HPKE** dùng các DHKEM suite. |
-| **Symmetric key wrap** | DEK có sẵn và KEK bí mật. | Wrapped DEK. | Bảo vệ khóa khi lưu/vận chuyển trong hệ dùng key đối xứng. |
-| **AEAD như AES-GCM** | Key đối xứng, nonce, plaintext và AAD. | Ciphertext + tag. | Bảo vệ **payload**, không tự tạo public-key shared secret. |
-| **HKDF** | Input key material có entropy phù hợp và context. | Key material dẫn xuất. | Không phải phép encapsulation hoặc mã hóa payload. |
+| **KEM** | Recipient's public key and randomness per algorithm. | `ct` + **newly generated shared secret**. | Defines `KeyGen/Encaps/Decaps` with its own security model. |
+| **RSA-OAEP key transport** | **An existing DEK/secret**, recipient's public RSA key. | RSA ciphertext wrapping the input secret. | Not automatically a standard KEM; requires exact OAEP parameters/metadata. |
+| **ECDH** | One side's private key and the other side's public key. | Shared secret from key agreement. | Raw ECDH does not authenticate the peer; typically requires HKDF. |
+| **DHKEM** | Recipient public key, ephemeral sender key pair, KDF. | Encapsulation `enc` and shared secret per protocol. | Can be defined atop ECDH; **HPKE** uses DHKEM suites. |
+| **Symmetric key wrap** | Existing DEK and secret KEK. | Wrapped DEK. | Protects keys in storage/transit in symmetric-key systems. |
+| **AEAD such as AES-GCM** | Symmetric key, nonce, plaintext, and AAD. | Ciphertext + tag. | Protects **payloads**, does not establish public-key shared secrets. |
+| **HKDF** | High-entropy input keying material and context. | Derived keying material. | Not an encapsulation operation or payload encryption. |
 
-**Ví dụ dễ nhầm:** hệ thống tạo ngẫu nhiên AES-256 DEK rồi RSA-OAEP encrypt 32 byte DEK. Đây là **bọc/chuyển DEK bằng RSA-OAEP**. Hệ thống khác gọi `Encaps(pk)`, lấy `ss` và `ct` rồi HKDF dẫn xuất AES key. Đây là **KEM-based key establishment**. Cả hai có thể xây được cơ chế mã hóa lai, nhưng cần kiểm chứng bảo đảm mật mã theo **giao thức cụ thể**, không tự gọi mọi phép RSA encrypt là một KEM.
+**Commonly confused example:** a system randomly generates an AES-256 DEK and RSA-OAEP encrypts the 32 DEK bytes. That is **DEK wrapping/transport via RSA-OAEP**. Another system calls `Encaps(pk)`, takes `ss` and `ct`, and derives an AES key with HKDF. That is **KEM-based key establishment**. Both can build hybrid encryption, yet cryptographic guarantees must be verified per **the specific protocol**, rather than calling every RSA encryption a KEM.
 
-### 3.1. Sơ đồ mã hóa lai (hybrid encryption)
+### 3.1. Hybrid encryption diagram
 
 ```mermaid
 flowchart LR
-    PK["Recipient public key đáng tin"] --> KEM["KEM Encaps(pk)"]
+    PK["Trusted recipient public key"] --> KEM["KEM Encaps(pk)"]
     KEM --> CT["Encapsulation ciphertext ct"]
     KEM --> SS["Shared secret ss"]
     SS --> KDF["KDF / key schedule + context"]
     KDF --> KEY["AEAD session key"]
     M["Plaintext + AAD"] --> ENC["AEAD Encrypt"]
     KEY --> ENC
-    NONCE["Nonce theo giao thức"] --> ENC
+    NONCE["Protocol nonce"] --> ENC
     ENC --> PAY["Data ciphertext + tag"]
     CT --> MSG["Hybrid envelope"]
     PAY --> MSG
     NONCE --> MSG
 ```
 
-Trong mô hình này có **hai phần dữ liệu dễ nhầm**: `ct` là **encapsulation ciphertext**, còn `PAY` là **ciphertext dữ liệu**. Chúng phục vụ mục đích khác nhau và cần lưu/serialise rõ ràng.
+In this model there are **two easily confused data components**: `ct` is the **encapsulation ciphertext**, while `PAY` is the **data ciphertext**. They serve different purposes and must be stored/serialized clearly.
 
-## 4. Tiêu chí bảo mật của KEM
+## 4. Security criteria for a KEM
 
-### 4.1. Confidentiality trước đối thủ quan sát
+### 4.1. Confidentiality against passive observers
 
-Một KEM an toàn phải khiến đối thủ chỉ biết `pk` và `ct` không suy ra được `ss` với xác suất đáng kể. Tính ngẫu nhiên và thuật toán đúng là thiết yếu; một seed tầm thường hoặc cặp khóa được sinh sai có thể phá bảo mật.
+A secure KEM must ensure an adversary knowing only `pk` and `ct` cannot deduce `ss` with non-negligible probability. Proper randomness and algorithm execution are essential; a trivial seed or badly generated key pair can break security.
 
-Đừng đồng nhất “`ct` không đọc được bằng mắt” với tính an toàn. Phải dùng primitive đã được đánh giá và tham số chính xác.
+Never equate "`ct` looks unreadable to the naked eye" with security. Use evaluated primitives and exact parameters.
 
 ### 4.2. Chosen-ciphertext resistance: IND-CCA
 
-Khi bên nhận xử lý `ct` do mạng cung cấp, attacker có thể tạo **encapsulation ciphertext giả mạo** và quan sát phản hồi. Các ứng dụng thực thường cần **IND-CCA** (*indistinguishability under chosen-ciphertext attacks*) cho KEM, hoặc tính an toàn tương đương do giao thức chỉ định.
+When the recipient processes network-supplied `ct`, an attacker can craft **forged encapsulation ciphertexts** and observe responses. Real applications normally require **IND-CCA** (*indistinguishability under chosen-ciphertext attacks*) for the KEM, or equivalent security specified by the protocol.
 
-Các nguyên tắc triển khai:
+Implementation principles:
 
-- Dùng **KEM/SDK đã được chuẩn hóa và kiểm thử**, không tự viết phép toán modulo, lattice hoặc quy tắc decapsulation.
-- Kiểm tra độ dài và encoding đầu vào theo spec, tránh giải mã hoặc cấp phát không giới hạn.
-- Không trả **shared secret, vật liệu trung gian, thông tin nhạy cảm** hoặc tín hiệu phân biệt lỗi ở mức có thể tạo oracle.
-- Phải xử lý ciphertext không hợp lệ theo **đúng quy tắc thuật toán**; không tự chế “nếu lỗi thì trả secret toàn zero” hoặc một chuỗi cố định.
-- Lớp AEAD phải **fail closed**: tag sai hoặc context sai thì không trả plaintext.
+- Use **standardized, tested KEMs/SDKs**; never write custom modular, lattice, or decapsulation rules.
+- Validate input lengths and encodings per spec to avoid unbounded decoding or allocations.
+- Never return **shared secrets, intermediate material, sensitive info**, or distinguishable error signals capable of creating an oracle.
+- Handle invalid ciphertexts according to **the exact algorithm rules**; never invent "on error return an all-zero secret" or a fixed string.
+- The AEAD layer must **fail closed**: invalid tag or context must never return plaintext.
 
-**Đặc biệt với ML-KEM:** cơ chế decapsulation chuẩn có quy tắc **implicit rejection** cho một số ciphertext không hợp lệ, có thể dẫn tới một secret giả ngẫu nhiên thay vì báo lỗi trực tiếp. Ứng dụng không được suy ra “decapsulation trả về bytes” nghĩa là đối tác hợp lệ; lớp xác thực dữ liệu/chốt khóa ở giao thức phía trên vẫn cần được kiểm tra. Không tự thay quy tắc rejection của thư viện.
+**Specifically for ML-KEM:** standard decapsulation specifies **implicit rejection** for certain invalid ciphertexts, yielding a pseudorandom secret instead of reporting an explicit error. Applications must never infer "decapsulation returned bytes" means the peer is valid; data authentication/key-confirmation layers above must still be checked. Never override the library's rejection rules.
 
-### 4.3. KEM thuần không xác thực người gửi
+### 4.3. Raw KEM does not authenticate the sender
 
-Đối thủ bất kỳ biết public key của người nhận thường có thể gọi `Encaps(pk)` để tạo một shared secret và gửi `ct` cho người nhận. Điều đó **không chứng minh danh tính người gửi**.
+Any adversary knowing the recipient's public key can normally call `Encaps(pk)` to produce a shared secret and send `ct` to the recipient. That **does not prove the sender's identity**.
 
-Nếu cần xác thực:
+If authentication is needed:
 
-- Bên gửi phải xác thực **public key của người nhận** (chứng chỉ X.509, trust store, pinning hoặc danh bạ khóa có bảo vệ).
-- Bên nhận có thể cần xác thực sender qua **chữ ký số**, chứng thực kênh, khóa chia sẻ trước hoặc một chế độ authenticated KEM/HPKE phù hợp.
-- Context/AAD nên ràng buộc `senderId`, `recipientId`, `tenantId`, `protocolVersion`, key references và mục đích khi giao thức cho phép; **metadata không được xác thực vẫn có thể bị tráo**.
-- Nếu ứng dụng dễ bị phát lại thông điệp cũ, cần **replay protection** ở tầng giao thức/nghiệp vụ; AEAD tag hợp lệ không tự chứng minh thông điệp chưa từng được gửi.
+- The sender must authenticate the **recipient's public key** (X.509 certificate, trust store, pinning, or protected key directory).
+- The recipient may need to authenticate the sender via **digital signatures**, channel authentication, pre-shared keys, or an appropriate authenticated KEM/HPKE mode.
+- Context/AAD should bind `senderId`, `recipientId`, `tenantId`, `protocolVersion`, key references, and purpose when allowed by the protocol; **unauthenticated metadata can still be swapped**.
+- If the application is vulnerable to replaying old messages, add **replay protection** at the protocol/business layer; a valid AEAD tag does not prove a message was never sent before.
 
-Một shared secret giống nhau ở hai phía không bằng chứng rằng một bên đã được **ủy quyền gửi lệnh thanh toán**.
+Matching shared secrets on both sides is no proof that a party was **authorized to issue a payment command**.
 
-### 4.4. Forward secrecy không mặc định
+### 4.4. Forward secrecy is not guaranteed by default
 
-Giả sử một bản tin được encapsulate tới **public key tĩnh** của người nhận và `ct` được ghi lại. Nếu **private decapsulation key tĩnh bị lộ trong tương lai**, đối thủ có `ct` đã lưu thường có thể decapsulate và khôi phục secret quá khứ theo cơ chế đó. Việc sender đã dùng ngẫu nhiên khi encapsulate **không tự tạo forward secrecy đối với rò rỉ private recipient key**.
+Suppose a message is encapsulated to a **static** recipient public key and `ct` is recorded. If the **static private decapsulation key is compromised in the future**, an adversary holding recorded `ct` can usually decapsulate and recover past secrets under that scheme. The sender having used fresh randomness during encapsulation **does not create forward secrecy against recipient private key compromise**.
 
-Forward secrecy đòi hỏi thiết kế giao thức phù hợp, chẳng hạn một hình thức **ephemeral authenticated key exchange** có vòng đời khóa phiên đúng. Một số cơ chế kết hợp KEM với khóa tạm thời hoặc prekeys có thể đạt tính chất khác nhau; không tự gắn nhãn “forward secret” cho mọi KEM-based encryption.
+Forward secrecy requires an appropriate protocol design, such as an **ephemeral authenticated key exchange** with proper session-key lifecycles. Some mechanisms combining KEMs with ephemeral keys or prekeys achieve different properties; never label all KEM-based encryption as "forward secret."
 
-## 5. Thuật toán và chuẩn thường gặp
+## 5. Common algorithms and standards
 
-### 5.1. DHKEM: encapsulation dựa trên Diffie–Hellman
+### 5.1. DHKEM: Diffie–Hellman-based encapsulation
 
-Một **Diffie–Hellman-based KEM (DHKEM)** có thể dùng ECDH/X25519 bên trong:
+A **Diffie–Hellman-based KEM (DHKEM)** can use ECDH/X25519 internally:
 
-1. Người nhận tạo cặp khóa tĩnh `(skR, pkR)` theo suite.
-2. Người gửi tạo **ephemeral key pair** `(skE, pkE)`.
-3. Người gửi tính ECDH với `skE` và `pkR`, sử dụng KDF theo suite để tạo shared secret.
-4. Người gửi truyền `pkE` được mã hóa theo giao thức làm `enc`.
-5. Người nhận tính ECDH từ `skR` với `pkE` để dẫn xuất cùng secret.
+1. Recipient generates static key pair `(skR, pkR)` per suite.
+2. Sender creates an **ephemeral key pair** `(skE, pkE)`.
+3. Sender computes ECDH with `skE` and `pkR`, applying the suite's KDF to produce the shared secret.
+4. Sender transmits protocol-encoded `pkE` as `enc`.
+5. Recipient computes ECDH from `skR` and `pkE` to derive the same secret.
 
-Đây là **mô hình khái niệm**. Không thể tự thay bằng `HKDF(ECDH)` chung chung rồi khẳng định tương thích **DHKEM của HPKE**: chuẩn còn quy định encoding, validation, KEM context, suite ID, salt/info và key schedule. Đối với **X25519**, thư viện/giao thức phải xử lý giá trị shared secret **all-zero** đúng quy định.
+This is a **conceptual model**. You cannot substitute generic `HKDF(ECDH)` and claim compatibility with **HPKE's DHKEM**: the standard also specifies encoding, validation, KEM context, suite IDs, salt/info, and key schedule. For **X25519**, libraries/protocols must properly handle **all-zero** shared secret outputs.
 
-### 5.2. ML-KEM: cơ chế KEM hậu lượng tử
+### 5.2. ML-KEM: post-quantum KEM mechanism
 
-**ML-KEM (Module-Lattice-Based Key Encapsulation Mechanism)** là cơ chế KEM dựa trên bài toán lattice, được NIST chuẩn hóa trong **FIPS 203**. Bộ tham số gồm **ML-KEM-512**, **ML-KEM-768** và **ML-KEM-1024** với mục tiêu mức an toàn khác nhau theo tiêu chuẩn.
+**ML-KEM (Module-Lattice-Based Key-Encapsulation Mechanism)** is a lattice-based KEM standardized by NIST in **FIPS 203**. Parameter sets include **ML-KEM-512**, **ML-KEM-768**, and **ML-KEM-1024** with different target security levels per the standard.
 
-| Bộ tham số ML-KEM | Public encapsulation key (byte) | Encapsulation ciphertext (byte) | Shared secret (byte) |
+| ML-KEM parameter set | Public encapsulation key (bytes) | Encapsulation ciphertext (bytes) | Shared secret (bytes) |
 | --- | ---: | ---: | ---: |
 | ML-KEM-512 | 800 | 768 | 32 |
 | ML-KEM-768 | 1184 | 1088 | 32 |
 | ML-KEM-1024 | 1568 | 1568 | 32 |
 
-Các giá trị trong bảng giúp hình dung **chi phí lưu trữ và truyền dữ liệu** của ML-KEM; không phải chỉ tiêu chọn cấu hình duy nhất. Cần xét mức an toàn, hiệu năng, hỗ trợ của thư viện, quy định chuẩn và toàn bộ giao thức.
+Values in the table help visualize **storage and transmission overhead** of ML-KEM; they are not the sole configuration selection criterion. Consider security level, performance, library support, standard mandates, and the full protocol.
 
-**ML-KEM không phải chữ ký số.** Để xác thực người gửi hoặc ký chứng cứ, cần thêm signature scheme/chứng chỉ hoặc cơ chế xác thực phù hợp. Chuyển thuật toán thỏa thuận khóa sang ML-KEM cũng không tự thay **RSA-PSS, ECDSA, Ed25519**, và không tự biến mọi giao thức thành giải pháp hậu lượng tử hoàn chỉnh.
+**ML-KEM is not a digital signature.** To authenticate senders or sign evidence, add an appropriate signature scheme/certificate or authentication mechanism. Switching key agreement to ML-KEM also does not replace **RSA-PSS, ECDSA, Ed25519**, nor automatically make an entire protocol a complete post-quantum solution.
 
-### 5.3. So sánh theo use case
+### 5.3. Comparison by use case
 
-| Tình huống | Lựa chọn xem xét | Điểm kiểm tra |
+| Scenario | Option to consider | Verification checklist |
 | --- | --- | --- |
-| Hệ thống đang có HPKE dùng X25519 | **DHKEM(X25519, HKDF-SHA256)** theo suite HPKE tương ứng. | Xác thực recipient key; dùng thư viện HPKE, không viết key schedule riêng. |
-| Cần bảo vệ trao đổi secret trước rủi ro lượng tử dài hạn | **ML-KEM** theo tiêu chuẩn và hệ sinh thái hỗ trợ. | Lưu trữ lớn hơn ECC, version/algorithm ID, chính sách mật mã hậu lượng tử. |
-| Giai đoạn chuyển tiếp classical + post-quantum | **Hybrid/composite key establishment** theo giao thức đã được đánh giá. | Kết hợp secret an toàn, phân tách context, kiểm tra cả hai nhánh, chống downgrade. |
-| Ứng dụng Java 17 muốn bọc một DEK bằng RSA | **RSA-OAEP key transport** (không gọi là KEM chuẩn). | OAEP hash/MGF parameters, RSA key size, xử lý lỗi/AEAD và tin cậy public key. |
-| Chỉ cần mã hóa bản ghi trong một dịch vụ với KMS | **AES-GCM + symmetric DEK/KEK envelope** có thể đơn giản hơn. | KMS `GenerateDataKey`, quản lý nonce, quyền unwrap, rewrap/re-encrypt. |
+| System already uses HPKE with X25519 | **DHKEM(X25519, HKDF-SHA256)** per matching HPKE suite. | Authenticate recipient key; use an HPKE library rather than writing custom key schedules. |
+| Need to protect secret exchange against long-term quantum risk | **ML-KEM** per standard and ecosystem support. | Larger payloads than ECC, version/algorithm IDs, post-quantum crypto policy. |
+| Classical + post-quantum transition phase | **Hybrid/composite key establishment** per evaluated protocol. | Secure secret combiner, context separation, verify both branches, anti-downgrade. |
+| Java 17 app needs to wrap a DEK with RSA | **RSA-OAEP key transport** (do not call it a standard KEM). | OAEP hash/MGF parameters, RSA key size, error/AEAD handling, and public-key trust. |
+| Only encrypting records within one service with KMS | **AES-GCM + symmetric DEK/KEK envelope** may be simpler. | KMS `GenerateDataKey`, nonce management, unwrap permissions, rewrap/re-encrypt. |
 
-### 5.4. Kết hợp hybrid classical + post-quantum
+### 5.4. Combining classical + post-quantum hybrid
 
-Một thiết kế hybrid có thể kết hợp một shared secret từ cơ chế cổ điển (ví dụ ECDH/DHKEM) và một secret từ ML-KEM, sau đó dẫn xuất khóa cuối qua **combiner/KDF được đặc tả và phân tích**.
+A hybrid design can combine a shared secret from a classical mechanism (e.g., ECDH/DHKEM) and a secret from ML-KEM, then derive the final key via a **specified and analyzed combiner/KDF**.
 
 ```text
 Classical branch:    ss_classical
@@ -208,71 +208,71 @@ Post-quantum branch: ss_pq
                   final session key
 ```
 
-**Không tự nối `ss_classical || ss_pq` rồi tùy tiện SHA-256 nếu không có đặc tả bảo mật.** Quy tắc kết hợp phải bảo vệ độ dài/encoding, chống tráo transcript, phân biệt miền thuật toán và xử lý lỗi từng nhánh. Bên nhận cần từ chối việc bên kia ép dùng chỉ nhánh yếu hơn khi chính sách yêu cầu hybrid (*downgrade protection*).
+**Do not concatenate `ss_classical || ss_pq` and call an arbitrary SHA-256 without a security specification.** The combination rule must protect lengths/encoding, prevent transcript substitution, separate algorithm domains, and handle per-branch errors. Recipients must reject peers forcing fallback to only the weaker branch when policy requires hybrid (*downgrade protection*).
 
-Cơ chế hybrid không tự bảo đảm **sender authentication**, bảo vệ ciphertext dữ liệu, tính sẵn sàng của KMS hay an toàn vòng đời private key.
+Hybrid mechanisms do not automatically ensure **sender authentication**, data ciphertext protection, KMS availability, or private key lifecycle safety.
 
-## 6. HPKE: KEM chỉ là một phần của mã hóa lai chuẩn
+## 6. HPKE: KEM is only one part of standard hybrid encryption
 
-**Hybrid Public Key Encryption (HPKE)** định nghĩa cách kết hợp KEM, KDF và AEAD thành bộ giao thức mã hóa công khai có chuẩn. Trong HPKE, thao tác như `SetupBaseS` và `SetupBaseR` tạo ngữ cảnh sender/recipient, từ đó dùng `Seal`/`Open` cho dữ liệu.
+**Hybrid Public Key Encryption (HPKE)** defines how to combine KEM, KDF, and AEAD into a standardized public-key encryption protocol suite. In HPKE, operations like `SetupBaseS` and `SetupBaseR` create sender/recipient contexts, from which `Seal`/`Open` protect data.
 
 ```mermaid
 flowchart TD
-    PKR["Recipient public key pkR đã xác thực"] --> KEM["HPKE KEM: enc, shared_secret"]
+    PKR["Authenticated recipient public key pkR"] --> KEM["HPKE KEM: enc, shared_secret"]
     KEM --> KS["HPKE key schedule: suite, info, mode, context"]
     KS --> A["AEAD key + nonce state"]
     A --> SEAL["Seal(AAD, plaintext)"]
-    SEAL --> OUT["enc + ciphertext/tag + metadata giao thức"]
+    SEAL --> OUT["enc + ciphertext/tag + protocol metadata"]
     OUT --> OPEN["Recipient Setup + Open"]
     SKR["Recipient private key skR"] --> OPEN
-    OPEN --> P{"Tag và policy hợp lệ?"}
-    P -->|"Có"| OK["Trả plaintext"]
-    P -->|"Không"| FAIL["Từ chối"]
+    OPEN --> P{"Tag and policy valid?"}
+    P -->|"Yes"| OK["Return plaintext"]
+    P -->|"No"| FAIL["Reject"]
 ```
 
-HPKE có nhiều **mode** với mức bảo đảm khác nhau. **Base mode** giúp sender mã hóa đến recipient public key đã biết, nhưng **không tự xác thực danh tính người gửi**. Các mode có xác thực người gửi hoặc PSK có điều kiện và yêu cầu quản lý khóa khác; chọn mode theo mô hình tin cậy và policy.
+HPKE has multiple **modes** with different guarantees. **Base mode** lets a sender encrypt to a known recipient public key, yet **does not authenticate the sender's identity**. Modes with sender authentication or PSKs have distinct conditions and key management requirements; choose modes per trust model and policy.
 
-Khi dùng HPKE production:
+When using HPKE in production:
 
-- Chọn **suite** (KEM ID, KDF ID, AEAD ID) tương thích và được hỗ trợ.
-- Xác thực recipient public key qua kênh đáng tin; nếu cần sender authentication, dùng **mode/kiến trúc phù hợp**.
-- Ràng buộc `info`, AAD và context vào tenant, vai trò, protocol version và đối tượng nghiệp vụ theo chuẩn.
-- Không tự sinh/đặt lại nonce của ngữ cảnh HPKE ngoài quy tắc được định nghĩa; tránh reuse state sai.
-- Xử lý sai tag, sai context, sai public key hoặc dữ liệu lỗi theo nguyên tắc fail closed.
-- Lưu và version hóa dữ liệu `enc` và metadata cần thiết nếu ciphertext phải được giải mã sau nhiều năm.
+- Pick compatible, supported **suites** (KEM ID, KDF ID, AEAD ID).
+- Authenticate the recipient public key via a trusted channel; if sender authentication is needed, use an **appropriate mode/architecture**.
+- Bind `info`, AAD, and context to tenant, role, protocol version, and business object per standard.
+- Never generate/reset HPKE context nonces outside defined rules; avoid invalid state reuse.
+- Fail closed on bad tags, bad contexts, wrong public keys, or malformed inputs.
+- Store and version `enc` and required metadata if ciphertexts must be decrypted years later.
 
-## 7. KEM và envelope encryption trong hệ thống lưu trữ
+## 7. KEM and envelope encryption in storage systems
 
-Một thiết kế dùng **KEM để bảo vệ DEK** thường có hai lớp khóa:
+A design using a **KEM to protect DEKs** typically has two key layers:
 
-- **DEK** ngẫu nhiên dùng AES-GCM để mã hóa tài liệu.
-- **KEM-derived wrapping key** được tạo nhờ Encaps với public key người nhận, sau đó bảo vệ DEK bằng một AEAD khác.
+- Random **DEK** using AES-GCM to encrypt the document.
+- **KEM-derived wrapping key** created via Encaps with the recipient's public key, protecting the DEK with another AEAD.
 
 ```mermaid
 sequenceDiagram
-    participant App as Dịch vụ ghi dữ liệu
+    participant App as Data writer service
     participant KMS as KMS/HSM
-    participant DB as Kho dữ liệu
+    participant DB as Data Store
     App->>App: CSPRNG -> DEK
-    App->>App: AES-GCM encrypt payload bằng DEK
-    App->>KMS: Lấy recipient public key đã được xác thực
-    KMS-->>App: pkR + keyRef + thuật toán
+    App->>App: AES-GCM encrypt payload with DEK
+    App->>KMS: Fetch authenticated recipient public key
+    KMS-->>App: pkR + keyRef + algorithm
     App->>App: Encaps(pkR) -> ctKEM, ss
     App->>App: KDF(ss, context) -> Kwrap
-    App->>App: AEAD-wrap DEK bằng Kwrap + nonceWrap
+    App->>App: AEAD-wrap DEK using Kwrap + nonceWrap
     App->>DB: payload ciphertext/tag/nonce + ctKEM + wrappedDEK/tag + metadata
-    DB-->>KMS: Khi đọc: ctKEM, wrappedDEK, metadata theo kênh đã kiểm soát
-    KMS->>KMS: Decaps(skR, ctKEM) theo quyền
-    KMS-->>App: Shared secret hoặc kết quả unwrap theo API, tùy chính sách
-    App->>App: Dẫn xuất Kwrap, kiểm tra tag của wrapped DEK
-    App->>App: AES-GCM decrypt payload bằng DEK
+    DB-->>KMS: On read: ctKEM, wrappedDEK, metadata over controlled channel
+    KMS->>KMS: Decaps(skR, ctKEM) per permissions
+    KMS-->>App: Shared secret or unwrap result per API/policy
+    App->>App: Derive Kwrap, verify wrapped DEK tag
+    App->>App: AES-GCM decrypt payload with DEK
 ```
 
-Sơ đồ minh họa **khái niệm**, không khẳng định một API KMS cụ thể hỗ trợ thao tác `Decaps` hoặc trả shared secret. Có hệ thống chỉ hỗ trợ wrapping đối xứng hoặc ký, có HSM cho phép derivation trong thiết bị, và có sản phẩm hỗ trợ các thuật toán KEM nhất định.
+The diagram illustrates a **concept**, without claiming a specific KMS API supports a `Decaps` operation or returns shared secrets. Some systems support only symmetric wrapping or signing, some HSMs allow in-device derivation, and some products support specific KEM algorithms.
 
-### 7.1. Metadata cần lưu trong envelope
+### 7.1. Metadata to store in the envelope
 
-Ví dụ cấu trúc logic:
+Illustrative logical structure:
 
 ```json
 {
@@ -290,48 +290,48 @@ Ví dụ cấu trúc logic:
 }
 ```
 
-Đây là **schema minh họa, không phải một chuẩn có thể triển khai trực tiếp**. Những chuỗi `profile-defined-...` phải được thay bằng **suite ID đã đăng ký và kiểm soát phía ứng dụng**. Bộ mã hóa cần bảo vệ hoặc xác thực các trường ảnh hưởng bảo mật bằng KDF context/AAD theo định dạng không mơ hồ; không để attacker tự chọn một thuật toán yếu hơn bằng cách sửa JSON.
+This is an **illustrative schema, not a directly deployable standard**. Strings like `profile-defined-...` must be replaced with **application-controlled, registered suite IDs**. Encoders must protect or authenticate security-relevant fields via KDF context/AAD in an unambiguous format; never let attackers force weaker algorithms by modifying JSON.
 
-**Hai lớp AEAD khác nhau** cần hai miền dùng khóa/nonce phù hợp: lớp bọc DEK dùng `Kwrap`, lớp mã hóa payload dùng `DEK`. Không lấy cùng một khóa và cùng nonce để dùng cho cả hai lớp. Nên dùng một thư viện/protocol có đặc tả serialization nếu có thể.
+**Two separate AEAD layers** require two distinct key/nonce domains: DEK wrapping uses `Kwrap`, while payload encryption uses `DEK`. Never reuse the same key and nonce across both layers. Prefer a library/protocol with specified serialization when possible.
 
-### 7.2. Rotation recipient key
+### 7.2. Rotating recipient keys
 
-Khi đổi cặp `(pkR, skR)` sang cặp mới:
+When rotating `(pkR, skR)` to a new pair:
 
-1. Public key mới phải được công bố và xác thực trước khi bên gửi bắt đầu encapsulate.
-2. Phần **bản mã mới** dùng recipient key ID mới.
-3. Dữ liệu cũ vẫn cần private decapsulation key cũ **hoặc** đã được chuyển lớp bảo vệ DEK sang recipient key mới.
-4. Nếu chỉ chuyển **encapsulation/wrapping layer** mà giữ DEK, ciphertext payload có thể không đổi, nếu giao thức hỗ trợ và dữ liệu DEK cũ chưa bị lộ.
-5. Nếu **recipient private key cũ bị lộ và các encapsulation ciphertext cũ đã bị thu thập**, coi những DEK có thể được mở bọc bằng khóa cũ là bị đe dọa; **chỉ rewrap DEK không làm mất kiến thức của đối thủ**. Cần đánh giá phạm vi lộ và **re-encrypt bằng DEK mới** khi cần khôi phục tính bí mật cho dữ liệu còn bảo vệ.
+1. New public key must be published and authenticated before senders begin encapsulating to it.
+2. **New ciphertexts** use the new recipient key ID.
+3. Old data still requires the old private decapsulation key **or** migration of the DEK protection layer to the new recipient key.
+4. Migrating only the **encapsulation/wrapping layer** while retaining the DEK can leave the payload ciphertext unchanged if the protocol permits and the old DEK was never compromised.
+5. If the **old recipient private key was compromised and old encapsulation ciphertexts were collected**, treat DEKs unwrappable under the old key as threatened; **merely rewrapping the DEK does not erase the adversary's knowledge**. Assess exposure scope and **re-encrypt with a fresh DEK** when confidentiality must be restored for protected data.
 
-**Phân biệt rõ:** rotation theo lịch bảo trì có thể giữ khả năng mở ciphertext cũ; rotation do compromise đòi hỏi đánh giá nguy cơ dữ liệu lịch sử. Một KEM với recipient private key dài hạn bị lộ không tự che được bản mã quá khứ mà attacker đã ghi lại.
+**Distinguish clearly:** scheduled maintenance rotation can preserve readability of old ciphertexts; compromise rotation demands assessing historical data risk. A KEM with a compromised long-term recipient private key cannot hide past ciphertexts an attacker recorded.
 
-### 7.3. Key lifecycle và phụ thuộc backup
+### 7.3. Key lifecycle and backup dependencies
 
-| Giai đoạn | Việc cần làm |
+| Stage | Actions required |
 | --- | --- |
-| **Generate** | Sinh `pk/sk` theo suite phù hợp, bằng nguồn random an toàn/provider/KMS. |
-| **Register** | Gắn `keyId`, version, purpose, owner, tenant, thuật toán, thời hạn và trạng thái. |
-| **Publish** | Phân phối public key có xác thực, có cơ chế thay đổi khóa đáng tin. |
-| **Encapsulate** | Chỉ dùng đúng recipient public key và suite; ràng buộc context. |
-| **Decapsulate** | Bảo vệ private key, áp dụng IAM, kiểm tra đầu vào và giới hạn sử dụng. |
-| **Rotate** | Công bố khóa mới, chuyển traffic mới, xử lý ciphertext lịch sử. |
-| **Revoke/disable** | Ngăn dùng private key nghi bị lộ; cập nhật trust/cert/quyền theo hệ thống. |
-| **Destroy** | Kiểm kê ciphertext, key backup và phụ thuộc trước khi xóa private key. |
+| **Generate** | Generate `pk/sk` per matching suite using secure randomness/provider/KMS. |
+| **Register** | Attach `keyId`, version, purpose, owner, tenant, algorithm, expiration, and state. |
+| **Publish** | Distribute public keys with authentication and trustworthy key-change mechanisms. |
+| **Encapsulate** | Use only exact trusted recipient public key and suite; bind context. |
+| **Decapsulate** | Protect private key, enforce IAM, validate inputs, and limit usage. |
+| **Rotate** | Publish new key, shift new traffic, handle historical ciphertexts. |
+| **Revoke/disable** | Block use of suspected compromised private key; update trust/certs/permissions across systems. |
+| **Destroy** | Inventory ciphertexts, key backups, and dependencies before deleting private key. |
 
-Không hủy `skR` cũ chỉ vì không còn nhận ciphertext mới, nếu chưa có bản giải mã/unwrap hợp lệ cho dữ liệu cần lưu lâu dài. Một hệ thống lưu ciphertext trong backup có thể cần phương án khôi phục private key phù hợp; với non-exportable HSM key, phải dùng cơ chế backup/replication đã được nhà cung cấp và chính sách cho phép.
+Never destroy old `skR` merely because it no longer receives new ciphertexts if valid unwraps/migrations do not exist for data requiring long retention. A system storing ciphertexts in backups needs an appropriate private-key recovery path; for non-exportable HSM keys, use backup/replication mechanisms authorized by the vendor and policy.
 
-## 8. Ví dụ Java 17: bọc DEK bằng RSA-OAEP và mã hóa dữ liệu
+## 8. Java 17 Example: wrapping a DEK with RSA-OAEP and encrypting data
 
-**Java 17 tiêu chuẩn không cung cấp API KEM tổng quát như `javax.crypto.KEM` của các JDK mới hơn.** Do đó ví dụ chạy được bằng JCA dưới đây minh họa **key transport bằng RSA-OAEP**, một ý tưởng gần với cách mã hóa lai nhưng **không phải hiện thực một KEM chuẩn**. Khi cần ML-KEM/DHKEM/HPKE, hãy dùng provider và thư viện tương thích, đã được đánh giá, đúng bộ tham số và đúng giao thức.
+**Standard Java 17 lacks a general KEM API like `javax.crypto.KEM` in newer JDKs.** Therefore, the runnable JCA example below demonstrates **key transport via RSA-OAEP**, an idea close to hybrid encryption yet **not an implementation of a standard KEM**. When ML-KEM/DHKEM/HPKE is needed, use compatible, evaluated providers and libraries matching the exact parameter sets and protocols.
 
-### 8.1. Quy trình ví dụ
+### 8.1. Example flow
 
-1. Người nhận có cặp khóa RSA 3072 bit; public key đã được xác thực.
-2. Sender tạo ngẫu nhiên **DEK AES-256**.
-3. Sender dùng **RSA-OAEP-SHA256 với MGF1-SHA256** bọc DEK.
-4. Sender dùng **AES-GCM** mã hóa payload, AAD và nonce mới.
-5. Recipient dùng private RSA key mở bọc DEK, sau đó AES-GCM verify/decrypt payload.
+1. Recipient holds a 3072-bit RSA key pair; public key is authenticated.
+2. Sender generates a random **AES-256 DEK**.
+3. Sender uses **RSA-OAEP-SHA256 with MGF1-SHA256** to wrap the DEK.
+4. Sender uses **AES-GCM** to encrypt payload, AAD, and a fresh nonce.
+5. Recipient uses the private RSA key to unwrap the DEK, then AES-GCM verifies/decrypts the payload.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -418,7 +418,7 @@ public class RsaOaepTransportDemo {
         byte[] recovered = decrypt(sealed, aad, recipient.getPrivate());
         System.out.println(new String(recovered, StandardCharsets.UTF_8));
 
-        // Thay AAD sẽ khiến xác thực AES-GCM thất bại.
+        // Changing AAD causes AES-GCM authentication to fail.
         byte[] wrongAad = "tenant=t18|record=r99|schema=v1"
                 .getBytes(StandardCharsets.UTF_8);
         try {
@@ -431,112 +431,112 @@ public class RsaOaepTransportDemo {
 }
 ```
 
-Ví dụ dùng `OAEPParameterSpec` để **khóa chính xác cả hash OAEP và MGF1-SHA256**, tránh dựa vào mặc định provider. DEK có entropy từ `KeyGenerator`, không phải mật khẩu. GCM cung cấp tag xác thực nội dung. Nếu AAD thay đổi, bước giải mã dữ liệu sẽ thất bại.
+The example uses `OAEPParameterSpec` to **lock down both OAEP hash and MGF1-SHA256**, avoiding reliance on provider defaults. The DEK derives entropy from `KeyGenerator`, not a password. GCM provides an authentication tag for content. If AAD changes, data decryption fails.
 
-**Giới hạn học thuật/production:**
+**Academic/production limitations:**
 
-- Đây là **RSA-OAEP key transport**, **không phải một KEM `Encaps/Decaps` tiêu chuẩn** và không dùng để chứng minh an toàn của ML-KEM.
-- Public RSA key phải được liên kết với recipient đáng tin; ví dụ chỉ tạo cặp khóa trong cùng tiến trình để minh họa.
-- Không phân phối private key bằng cách `getEncoded()` rồi ghi log/file không bảo vệ; production ưu tiên HSM/KMS khi yêu cầu.
-- Với ciphertext độc hại, một ứng dụng thực phải kiểm soát định dạng, phiên bản, kích thước, loại lỗi và hành vi phản hồi để tránh padding/error oracles; ví dụ đơn giản vẫn có thể rò loại lỗi nếu dùng trực tiếp làm API trả ra Internet.
-- `record Envelope` giữ các mảng byte có thể bị sửa; code production nên dùng định dạng serialization đã kiểm soát và sao chép phòng sửa đổi ngoài ý muốn.
-- Bài viết không chạy Java/Gradle trong STEP 4; cần kiểm tra provider/JDK và đưa test vectors, negative tests vào quy trình kiểm thử trước khi vận hành.
-- Với dữ liệu lớn hoặc luồng, cần thiết kế streaming, giới hạn dung lượng, protocol versioning và bảo vệ toàn bộ metadata có ý nghĩa bảo mật.
+- This is **RSA-OAEP key transport**, **not a standard `Encaps/Decaps` KEM**, and does not prove ML-KEM security.
+- The public RSA key must bind to a trusted recipient; the example creates the key pair in-process only for illustration.
+- Never distribute private keys via `getEncoded()` into unprotected logs/files; production prefers HSM/KMS where required.
+- For malicious ciphertexts, a real application must control format, version, size, error types, and response behavior to prevent padding/error oracles; the simple example could leak error distinctions if exposed directly as an Internet-facing API.
+- `record Envelope` holds mutable byte arrays; production code should use controlled serialization and defensive copying.
+- This article did not run Java/Gradle in STEP 4; verify JDK/provider compatibility and include test vectors and negative tests in testing before production use.
+- For large data or streams, design streaming, capacity limits, protocol versioning, and protection of all security-relevant metadata.
 
-### 8.2. Vì sao không tự viết "ML-KEM trong Java" ở tầng ứng dụng?
+### 8.2. Why not hand-write "ML-KEM in Java" at the application layer?
 
-ML-KEM có cấu trúc và quy tắc sinh/decapsulation chặt chẽ; một ví dụ vài dòng tự tạo ma trận hoặc hash không thể thay thư viện chuẩn. Nếu cần API Java trong sản phẩm:
+ML-KEM has strict structure and generation/decapsulation rules; a few lines generating matrices or hashes cannot replace a standard library. When needing a Java API in production:
 
-1. Chọn provider hỗ trợ **đúng ML-KEM suite** được cho phép và nắm rõ phiên bản JDK/API.
-2. Dùng API **KEM `encapsulate`/`decapsulate`** của provider hoặc giao thức HPKE/hybrid được hỗ trợ.
-3. Giữ shared secret trong miền tin cậy, đưa vào đúng key schedule và không xuất ra log.
-4. Xác minh ciphertext có đúng suite, key reference, format và giới hạn kích thước.
-5. Kiểm tra AEAD/authentication layer, phản hồi lỗi và thao tác rotation với dữ liệu lịch sử.
+1. Select a provider supporting the **exact approved ML-KEM suite** and verify JDK/API versions.
+2. Use the provider's **KEM `encapsulate`/`decapsulate` API** or a supported HPKE/hybrid protocol.
+3. Keep shared secrets within a trusted boundary, feed them into the right key schedule, and never log them.
+4. Verify ciphertexts match the exact suite, key reference, format, and size limits.
+5. Verify the AEAD/authentication layer, error responses, and rotation operations on historical data.
 
-Đừng biến “có một library ML-KEM” thành khẳng định “giao thức của tôi kháng lượng tử và xác thực”. Giao thức còn phụ thuộc sender authentication, trust model, AEAD, key lifecycle và lựa chọn hybrid.
+Do not turn "having an ML-KEM library" into a claim that "my protocol is quantum-resistant and authenticated." The protocol also depends on sender authentication, trust model, AEAD, key lifecycle, and hybrid choices.
 
-## 9. KMS/HSM, IAM và giới hạn lạm dụng
+## 9. KMS/HSM, IAM, and abuse prevention
 
-Một thiết kế tốt cần trả lời **ai được phép encapsulate**, **ai có quyền decapsulate**, và **ai được quyền thay public key hoặc xóa private key**.
+A sound design must answer **who is allowed to encapsulate**, **who is allowed to decapsulate**, and **who is allowed to change public keys or delete private keys**.
 
-| Vai trò | Quyền nên có | Quyền không cấp mặc định |
+| Role | Permissions to grant | Permissions NOT granted by default |
 | --- | --- | --- |
-| Sender/encrypt workload | Lấy **public key đã xác thực**, encapsulate/mã hóa theo policy. | Trích xuất recipient private key, tự sửa trust anchor, xóa key. |
-| Recipient/decrypt workload | Decapsulate/unwrap cho đúng tenant, object và purpose. | Quản trị policy hoặc đọc mọi khóa của tenant khác. |
-| Security key administrator | Tạo cặp khóa, quản lý version, rotate, disable/destroy theo xét duyệt. | Trực tiếp giải mã dữ liệu nghiệp vụ nếu không được cấp riêng. |
-| Auditor | Xem key ID, thuật toán, thao tác quản trị, số lần thành công/thất bại. | Lấy shared secret/private key hay plaintext dữ liệu. |
-| Backup/recovery operator | Sao lưu ciphertext, metadata và phục hồi thông qua quy trình có quyền. | Vượt policy để xuất private key hoặc tự ý hủy key. |
+| Sender/encrypt workload | Read **authenticated public keys**, encapsulate/encrypt per policy. | Extract recipient private key, alter trust anchors, delete keys. |
+| Recipient/decrypt workload | Decapsulate/unwrap for exact tenant, object, and purpose. | Administer policies or read any other tenant's keys. |
+| Security key administrator | Create key pairs, manage versions, rotate, disable/destroy per approval. | Directly decrypt business data unless explicitly authorized separately. |
+| Auditor | View key IDs, algorithms, administrative actions, success/failure counts. | Retrieve shared secrets/private keys or data plaintext. |
+| Backup/recovery operator | Back up ciphertexts, metadata, and restore through authorized workflows. | Bypass policies to export private keys or unilaterally destroy keys. |
 
-**Audit hữu ích** có thể có `actor`, `operation`, `keyId`, `algorithmSuite`, `tenant`, `requestId`, `timestamp`, `result`; không log `ss`, private key, plaintext DEK hoặc nội dung nhạy cảm. Đừng log một KEM ciphertext rồi tự coi việc đó là bí mật; ciphertext được thiết kế có thể công khai, nhưng metadata liên quan vẫn có thể nhạy cảm và cần chính sách lưu/ẩn phù hợp.
+**Useful audits** include `actor`, `operation`, `keyId`, `algorithmSuite`, `tenant`, `requestId`, `timestamp`, `result`; never log `ss`, private keys, plaintext DEKs, or sensitive content. Do not log a KEM ciphertext assuming it is secret; ciphertexts are designed to be public, yet related metadata can still be sensitive and require appropriate retention/masking policies.
 
-**HSM không thể ngăn mọi lạm dụng:** workload bị chiếm quyền có thể gọi API `Decapsulate`/`Decrypt` nếu vẫn có quyền. Phải kiểm soát cả **quyền nghiệp vụ**, chứng cứ truy cập, hạn mức, bộ lọc tenant và hành vi bất thường.
+**HSMs cannot prevent all abuse:** a compromised workload can invoke `Decapsulate`/`Decrypt` APIs if it retains permission. Enforce **business authorization**, access evidence, rate limits, tenant filters, and anomaly monitoring.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Gọi RSA-OAEP encrypt một DEK có sẵn là KEM chuẩn. | Nhầm mô hình bảo mật và API, triển khai sai giao thức. | Phân biệt key transport/key wrap với `Encaps/Decaps` đúng spec. |
-| Tin public key lấy từ request chưa xác thực. | Sender encapsulate cho attacker, làm lộ session key cho đối thủ. | Xác thực recipient key bằng trust store/PKI/định danh cố định. |
-| Coi KEM chứng minh ai gửi dữ liệu. | Ai biết public key đều có thể encapsulate, gửi thông điệp giả mạo. | Sender authentication/chữ ký/chế độ HPKE phù hợp, kiểm tra ủy quyền. |
-| Dùng `ss` trực tiếp và tái sử dụng cho nhiều mục đích. | Thiếu domain separation và khả năng liên thông an toàn. | Dùng KDF/key schedule theo chuẩn, context và nhãn purpose. |
-| Bỏ AEAD authentication tag hoặc dùng plaintext trước verify. | Dữ liệu có thể bị sửa/misuse. | AEAD fail closed; xác thực metadata và payload trước sử dụng. |
-| Không ràng buộc suite và key ID trong context được xác thực. | Tráo metadata, downgrade, nhầm recipient/tenant. | Protocol version, AAD/KDF context rõ và suite allowlist. |
-| Tự tạo phản hồi lỗi khác nhau cho OAEP/decapsulation khi nhận ciphertext từ mạng. | Có thể hình thành error oracle trong một số thiết kế. | Theo spec của primitive, lỗi thống nhất ở biên API, hạn chế quan sát không cần thiết. |
-| Tự thay implicit rejection của ML-KEM bằng secret zero cố định. | Phá tính chất bảo mật đã được đánh giá. | Dùng thư viện chuẩn, không sửa xử lý ciphertext không hợp lệ. |
-| Dùng một KEM key tĩnh và tuyên bố có forward secrecy. | Khi private key lộ, ciphertext quá khứ đã ghi lại có thể bị mở. | Thiết kế ephemeral authenticated key exchange khi cần FS. |
-| Tự nối classical + PQ secret rồi hash không có spec. | Rủi ro thiếu context binding, downgrade hoặc combiner sai. | Dùng hybrid key establishment được phân tích/chuẩn hóa. |
-| Hủy recipient private key ngay sau rotation. | Dữ liệu cũ không thể decapsulate để giải mã. | Kiểm kê dữ liệu, backup và chuyển lớp bảo vệ hoặc giữ key theo policy. |
-| Khi private key bị lộ chỉ rewrap DEK cũ rồi tuyên bố dữ liệu an toàn. | Attacker đã có secret/DEK có thể tiếp tục đọc dữ liệu tương ứng. | Đánh giá phạm vi lộ, thay DEK và re-encrypt khi cần. |
-| Log shared secret, plaintext DEK hoặc private key. | Rò vật liệu khóa vượt qua mục tiêu KMS/HSM. | Chỉ ghi metadata thao tác, xóa secret trong bộ nhớ khi khả thi. |
-| Trộn encapsulation ciphertext và payload ciphertext trong cùng trường. | Lỗi parsing, chuyển đổi giao thức và audit. | Envelope có schema rõ, version, lengths, key reference, nonce/tag riêng. |
+| Calling RSA-OAEP encryption of an existing DEK a standard KEM. | Wrong security model and API assumptions; flawed protocol implementation. | Distinguish key transport/wrapping from spec-compliant `Encaps/Decaps`. |
+| Trusting a public key taken from an unauthenticated request. | Sender encapsulates to attacker, exposing session key to adversary. | Authenticate recipient keys via trust store/PKI/fixed identifiers. |
+| Treating KEM as proof of who sent the data. | Anyone knowing the public key can encapsulate and send forged messages. | Appropriate sender auth/signatures/HPKE mode and authorization checks. |
+| Using `ss` directly and reusing it across purposes. | Lacks domain separation and safe interoperability. | Standardized KDF/key schedule with context and purpose labels. |
+| Skipping AEAD authentication tag or using plaintext before verify. | Data can be tampered/misused. | AEAD fail closed; verify metadata and payload before use. |
+| Not binding suite and key ID inside authenticated context. | Metadata swap, downgrade, wrong recipient/tenant. | Explicit protocol version, AAD/KDF context, and suite allowlist. |
+| Returning distinct OAEP/decapsulation errors for network ciphertexts. | Can form an error oracle in certain designs. | Follow primitive spec, uniform errors at API boundary, limit observability. |
+| Replacing ML-KEM implicit rejection with a fixed all-zero secret. | Breaks analyzed security properties. | Use standard library; never alter invalid-ciphertext handling. |
+| Using a static KEM key while claiming forward secrecy. | If private key leaks, recorded past ciphertexts can be opened. | Design ephemeral authenticated key exchange when FS is needed. |
+| Concatenating classical + PQ secrets and hashing ad-hoc. | Risks missing context binding, downgrade, or broken combiner. | Use analyzed/standardized hybrid key establishment. |
+| Destroying old recipient private key right after rotation. | Old data cannot be decapsulated for decryption. | Dependency inventory, migration, and verification prior to destruction. |
+| Rewrapping old DEKs after private key compromise and claiming safety. | Attacker already holding secret/DEK can still read corresponding data. | Assess compromise scope, replace DEKs, and re-encrypt where needed. |
+| Logging shared secrets, plaintext DEKs, or private keys. | Leaks keying material outside protection boundary. | Log only operation metadata; clear in-memory secrets where feasible. |
+| Mixing encapsulation ciphertext and payload ciphertext in one field. | Parsing, protocol migration, and auditing errors. | Clear envelope schema, version, lengths, key reference, separate nonces/tags. |
 
-## 11. Kịch bản áp dụng: dịch vụ chia sẻ tài liệu giữa hai tổ chức
+## 11. Application scenario: document-sharing service between two organizations
 
-Một hệ thống A gửi tệp đến tổ chức B. B có public encapsulation key đã được công bố qua trust registry được kiểm soát. A muốn bảo vệ nội dung tệp, nhưng **B chỉ nên giải mã khi đúng tenant và chính sách truy cập**.
+System A sends files to organization B. B has a public encapsulation key published through a controlled trust registry. A wants to protect file contents, while **B should decrypt only for the right tenant and access policy**.
 
-1. B tạo recipient key pair theo một KEM suite được phép. Private key nằm trong KMS/HSM hoặc vùng bí mật được bảo vệ; public key gắn với organization ID và key ID.
-2. A xác thực public key B và suite từ trust registry; không tin URL key tự khai trong yêu cầu.
-3. A tạo DEK AES ngẫu nhiên, mã hóa tệp bằng AEAD, tính tag cho dữ liệu và metadata quan trọng.
-4. A encapsulate tới B, dẫn xuất khóa bọc qua KDF, bọc DEK bằng AEAD và tạo envelope có version.
-5. A có thể **ký manifest** hoặc sử dụng một chế độ xác thực người gửi đã được thỏa thuận để B biết dữ liệu thực sự từ A; **KEM thuần không đảm bảo điều đó**.
-6. B kiểm tra quyền truy cập, tenant, thông tin issuer/trust và cấu trúc envelope trước khi gọi decapsulation.
-7. B dẫn xuất khóa bọc, xác thực wrapped DEK, lấy DEK rồi giải mã payload sau khi kiểm tra AEAD tag.
-8. Audit ghi key ID/version, danh tính workload, đối tượng dữ liệu, kết quả; không ghi DEK/private key/`ss`.
-9. Khi đổi khóa B, tài liệu mới dùng public key mới, tài liệu cũ được chuyển/lưu quyền mở theo chính sách và kiểm thử bản backup.
-10. Nếu khóa riêng của B bị lộ, A/B điều tra bản mã đã phát hành và cân nhắc tạo DEK mới/re-encrypt, không chỉ đổi public key cho dữ liệu mới.
+1. B generates a recipient key pair under an approved KEM suite. The private key stays in KMS/HSM or protected custody; the public key binds organization ID and key ID.
+2. A authenticates B's public key and suite from the trust registry; never trust self-asserted key URLs in requests.
+3. A generates a random AES DEK, encrypts the file with AEAD, and computes tags covering data and critical metadata.
+4. A encapsulates to B, derives a wrapping key via KDF, wraps the DEK with AEAD, and builds a versioned envelope.
+5. A can **sign a manifest** or use an agreed sender-authentication mode so B knows the package truly came from A; **raw KEM does not guarantee that**.
+6. B checks access permissions, tenant, issuer/trust info, and envelope structure before calling decapsulation.
+7. B derives the wrapping key, verifies wrapped DEK, recovers DEK, and decrypts payload after verifying the AEAD tag.
+8. Audits record key ID/version, workload identity, data object, and outcome; never DEK/private key/`ss`.
+9. When rotating B's key, new documents use the new public key; old documents are migrated/kept decryptable per policy and backup tests.
+10. If B's private key leaks, A/B investigate issued ciphertexts and consider fresh DEKs/re-encryption, not merely switching public keys for new data.
 
-Sơ đồ vai trò giúp tách **bí mật**, **xác thực**, **ủy quyền** và **khả năng phục hồi**: một primitive không giải quyết tất cả.
+Role separation decouples **confidentiality**, **authentication**, **authorization**, and **recoverability**: no single primitive solves everything.
 
-## 12. Checklist triển khai Encapsulation an toàn
+## 12. Secure encapsulation implementation checklist
 
-1. **Xác định nhu cầu:** thật sự cần KEM hay chỉ cần RSA-OAEP key transport / symmetric key wrap / TLS?
-2. **Chọn suite:** thuật toán KEM, KDF, AEAD, version và khả năng tương thích đã được đặc tả và cho phép?
-3. **Key generation:** cặp `pk/sk` được sinh đúng thuật toán, CSPRNG/entropy phù hợp, có provenance và owner?
-4. **Trust:** public key recipient gắn đúng danh tính, tenant và purpose thông qua PKI/trust store/cấu hình tin cậy?
-5. **Sender authentication:** nếu nghiệp vụ cần, đã có chữ ký/mode xác thực phù hợp; không nhầm `Encaps(pk)` với chứng minh người gửi?
-6. **Context binding:** `keyId`, suite, tenant, recipient, object ID và protocol version có được ràng buộc vào dữ liệu xác thực?
-7. **KDF/AEAD:** shared secret được dùng đúng key schedule, nonce/tag theo giao thức, ciphertext sai bị từ chối trước khi dùng plaintext?
-8. **Ciphertext validation:** có giới hạn độ dài, encoding, xử lý lỗi/implicit rejection đúng spec và chống oracle không?
-9. **Private key control:** decapsulation private key ở HSM/KMS/keystore phù hợp, quyền ít nhất, phân tách admin và workload?
-10. **Rotation:** có giai đoạn công bố khóa mới, chuyển sender và duy trì giải mã ciphertext cũ trong thời gian cần thiết?
-11. **Compromise response:** đã phân biệt routine rotation với rò private key; có kế hoạch re-encrypt DEK/payload nếu bí mật lịch sử đã bị lộ?
-12. **Audit và backup:** ghi thao tác, key version, actor, kết quả; tránh log secret, kiểm thử phục hồi và hủy khóa có kiểm kê?
-13. **Migration:** nếu chuyển sang ML-KEM/hybrid, có thiết kế chống downgrade và giao thức combiner được đánh giá?
-14. **Kiểm thử:** đã thử sai key, sai tag, tampered ciphertext/context, input quá cỡ, provider không sẵn sàng và rotation lịch sử?
+1. **Determine need:** is a KEM truly needed, or are RSA-OAEP key transport / symmetric key wrap / TLS sufficient?
+2. **Choose suite:** are KEM, KDF, AEAD algorithms, versions, and interoperability specified and approved?
+3. **Key generation:** are `pk/sk` pairs generated with right algorithm, CSPRNG/entropy, provenance, and owner?
+4. **Trust:** does recipient public key bind the right identity, tenant, and purpose via PKI/trust store/trusted config?
+5. **Sender authentication:** if required by business logic, are signatures/authenticated modes present; never confuse `Encaps(pk)` with sender proof?
+6. **Context binding:** are `keyId`, suite, tenant, recipient, object ID, and protocol version bound into authenticated data?
+7. **KDF/AEAD:** is the shared secret processed via the protocol's key schedule with proper nonces/tags, rejecting bad ciphertexts before using plaintext?
+8. **Ciphertext validation:** are length limits, encodings, spec-compliant error/implicit-rejection handling, and anti-oracle protections enforced?
+9. **Private key control:** is the decapsulation private key in HSM/KMS/keystore with least privilege, separating admin and workload?
+10. **Rotation:** is there a phased rollout of new public keys, sender cutover, and retention of old-ciphertext decryption as long as needed?
+11. **Compromise response:** is routine rotation distinguished from private key leakage; is there a plan to re-encrypt DEKs/payloads if historical secrets leaked?
+12. **Audit and backup:** are operations, key versions, actors, and outcomes logged without secrets; are recovery tested and keys inventoried before destruction?
+13. **Migration:** when moving to ML-KEM/hybrid, are anti-downgrade controls and an evaluated combiner protocol in place?
+14. **Testing:** have wrong keys, bad tags, tampered ciphertexts/contexts, oversized inputs, unavailable providers, and historical rotations been tested?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Viết ba thao tác `KeyGen`, `Encaps`, `Decaps` và mô tả vì sao người nhận tạo được cùng shared secret mà không nhận secret dưới dạng rõ.
-2. Phân biệt **KEM encapsulation ciphertext** và **AEAD ciphertext** của payload. Tại sao cần cả hai trong mã hóa lai?
-3. Vì sao bọc một DEK đã có sẵn bằng RSA-OAEP là key transport chứ không tự động là KEM chuẩn?
-4. Nếu người gửi encapsulate đến public key giả mạo, chuyện gì xảy ra dù thuật toán ML-KEM hoàn toàn đúng?
-5. Vì sao **KEM không tự xác thực sender**, và cần thêm cơ chế nào trong hệ thống thanh toán?
-6. IND-CCA quan trọng thế nào khi attacker có thể gửi ciphertext không hợp lệ vào API decapsulation? Vì sao không nên tự thay quy tắc implicit rejection của ML-KEM?
-7. HPKE base mode có tự chứng minh danh tính người gửi không? Các thành phần KEM, KDF, AEAD trong HPKE làm nhiệm vụ gì?
-8. Tại sao dùng recipient KEM private key tĩnh thường không đem lại forward secrecy trước việc key bị lộ trong tương lai?
-9. Trong envelope encryption dùng KEM, vì sao cần phân tách `Kwrap` và `DEK`? Rotation recipient key khác re-encrypt payload ở đâu?
-10. Nếu recipient private key đã bị lộ và attacker lưu các encapsulation ciphertext cũ, chỉ rewrap các DEK dưới public key mới đã đủ khôi phục bí mật chưa?
-11. Một hệ thống muốn kết hợp ECDH và ML-KEM: vì sao không nên tự nối secret rồi hash tùy ý, và cần kiểm soát downgrade ra sao?
-12. Một HSM giữ private decapsulation key non-exportable: tại sao workload bị chiếm quyền vẫn là nguy cơ và IAM/audit cần giới hạn gì?
+1. Write the three operations `KeyGen`, `Encaps`, `Decaps` and explain why the recipient derives the same shared secret without receiving the secret in plaintext.
+2. Distinguish **KEM encapsulation ciphertext** from payload **AEAD ciphertext**. Why are both needed in hybrid encryption?
+3. Why is wrapping an existing DEK with RSA-OAEP key transport rather than automatically a standard KEM?
+4. If the sender encapsulates to a spoofed public key, what happens even though the ML-KEM algorithm is completely valid?
+5. Why does **a KEM not authenticate the sender on its own**, and what additional mechanism is needed in a payment system?
+6. How important is IND-CCA when an attacker can submit invalid ciphertexts to a decapsulation API? Why should you never override ML-KEM's implicit rejection rule?
+7. Does HPKE base mode prove the sender's identity? What roles do KEM, KDF, and AEAD play in HPKE?
+8. Why does using a static recipient KEM private key generally fail to provide forward secrecy against future key compromise?
+9. In envelope encryption using a KEM, why separate `Kwrap` and `DEK`? How does rotating the recipient key differ from re-encrypting the payload?
+10. If the recipient private key was compromised and the attacker saved old encapsulation ciphertexts, is merely rewrapping DEKs under a new public key enough to restore confidentiality?
+11. A system wants to combine ECDH and ML-KEM: why avoid ad-hoc secret concatenation and hashing, and how should downgrades be prevented?
+12. An HSM holds a non-exportable private decapsulation key: why is a compromised workload still a risk, and what should IAM/auditing restrict?
 
-**Ghi nhớ:** **encapsulation trong key establishment là cơ chế tạo và đóng gói một shared secret để người nhận khôi phục bằng private key**, không phải thuật toán mã hóa payload hay bảo đảm xác thực người gửi. Thiết kế an toàn phải kết hợp **KEM đúng chuẩn, public-key trust, KDF/key schedule, AEAD, kiểm soát truy cập, audit và vòng đời khóa**; đặc biệt cần phân biệt rotation thông thường với việc xử lý bí mật đã bị lộ và bảo vệ dữ liệu lịch sử.
+**Remember:** **encapsulation in key establishment is the mechanism that creates and encapsulates a shared secret for the recipient to recover with a private key**, not a payload encryption algorithm or sender-authentication guarantee. Secure design must combine **standard KEMs, public-key trust, KDF/key schedules, AEAD, access controls, auditing, and key lifecycles**; especially distinguishing routine rotation from handling compromised secrets and protecting historical data.

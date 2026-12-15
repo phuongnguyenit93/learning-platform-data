@@ -1,104 +1,104 @@
-# Error message cho operator
+# Error messages for operators
 
-## 1. Thông báo lỗi phải hỗ trợ một quyết định vận hành
+## 1. Error messages must support an operational decision
 
-Operator là người hoặc nhóm chịu trách nhiệm giám sát, tiếp nhận sự cố và khôi phục hoạt động theo quyền được giao. Thông báo lỗi cho operator cần giúp họ hiểu điều đã quan sát, phạm vi ảnh hưởng, trạng thái của tác vụ và bước xử lý tiếp theo.
+Operators are the people or teams responsible for monitoring, triaging incidents, and restoring service under assigned permissions. Operator error messages must help them understand what was observed, the blast radius, job state, and next steps.
 
-Ví dụ, một dịch vụ không gọi được hệ thống kiểm tra phân quyền. Dòng “Internal error” thiếu thông tin để phân biệt lỗi này với database chậm. Nhưng việc đưa toàn bộ exception, token và cấu hình kết nối vào một kênh chat vận hành cũng có thể làm lộ dữ liệu.
+For example, a service fails to reach the authorization checker. A line saying "Internal error" lacks the information to distinguish that failure from a slow database. Yet dumping full exceptions, tokens, and connection strings into an operational chat channel risks exposing sensitive data.
 
-Trong module yêu cầu bảo mật, mục tiêu cần được đặc tả thành một contract:
+In a security requirements module, the objective must be specified as a contract:
 
-> Với từng nhóm lỗi có ý nghĩa vận hành, hệ thống cung cấp mã ổn định, ngữ cảnh đủ để đối soát, tác động đã biết, trạng thái thực thi và hướng dẫn được phê duyệt; dữ liệu chỉ được hiển thị cho đúng chủ thể và kênh được phép.
+> For each operationally significant error group, the system provides a stable code, sufficient correlation context, known impact, execution state, and approved guidance; data is exposed only to authorized principals and channels.
 
-Một operator cần trả lời được ít nhất:
+An operator needs to answer at least:
 
-- Hành động hoặc thành phần nào đang gặp vấn đề?
-- Điều gì đã được quan sát và điều gì còn chưa xác định?
-- Dữ liệu, người dùng hoặc chức năng nào có thể bị ảnh hưởng?
-- Tác vụ chưa bắt đầu, đã thất bại hay kết quả còn chưa biết?
-- Có thể thử lại theo điều kiện nào, cần đối soát gì trước?
-- Xem bằng chứng ở đâu và chuyển cho nhóm nào nếu chưa xử lý được?
+- Which action or component is experiencing an issue?
+- What was observed and what remains indeterminate?
+- Which data, users, or capabilities may be impacted?
+- Did the operation not start, fail, or have an unknown outcome?
+- Under what conditions may it be retried, and what must be reconciled first?
+- Where is evidence stored, and which team receives escalations if unresolved?
 
-OWASP mô tả rủi ro lộ chi tiết triển khai qua thông báo lỗi và nhu cầu xử lý lỗi có kiểm soát. Xem [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html). Thiết kế cho operator cần bảo toàn khả năng chẩn đoán trong một ranh giới truy cập phù hợp.
+OWASP describes the risks of leaking implementation details via error messages and the need for controlled error handling. See the [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html). Operator-facing design must preserve diagnostic utility within an appropriate access boundary.
 
-## 2. Phân biệt người nhận và kênh nhận thông tin
+## 2. Distinguishing recipients and delivery channels
 
-### 2.1. “Nội bộ” chưa đủ để quyết định mức chi tiết
+### 2.1. "Internal" is insufficient to determine detail level
 
-Một nhân viên hỗ trợ, kỹ sư trực vận hành và người điều tra bảo mật có nhu cầu khác nhau. Quyền đọc dashboard không mặc nhiên bao gồm quyền xem dữ liệu khách hàng, thông tin xác thực hoặc mọi trace.
+Support staff, on-call operations engineers, and security investigators have different needs. Permission to read a dashboard does not automatically grant permission to view customer data, credentials, or full traces.
 
-| Người nhận hoặc kênh | Thông tin thường cần | Kiểm soát cần đặc tả |
+| Recipient or channel | Information typically needed | Controls to specify |
 |---|---|---|
-| Client hoặc người dùng dịch vụ | Thông báo phù hợp hành động, mã hỗ trợ nếu cần | Không trả chi tiết nội bộ ngoài contract của API |
-| Nhân viên hỗ trợ | Mã lỗi, tác động tới vụ việc, trạng thái xử lý | Giới hạn tenant, trường dữ liệu và khả năng mở bằng chứng |
-| Operator trực hệ thống | Dịch vụ, môi trường, thời gian, phạm vi, runbook | Xác thực, phân quyền, mức chi tiết theo vai trò |
-| Kỹ sư điều tra | Ngữ cảnh kỹ thuật và bằng chứng bổ sung đã được xử lý dữ liệu | Quyền nâng cao có phạm vi, thời hạn và audit |
-| Kênh cảnh báo dùng chung | Tóm tắt tác động và đường dẫn tra cứu được bảo vệ | Nội dung tối thiểu, người nhận được quản lý |
-| Công cụ bên ngoài | Dữ liệu phục vụ mục đích đã được chấp thuận | Kiểm soát chuyển dữ liệu, retention và quyền truy cập |
+| Client or service user | Actionable message, support code if needed | Return no internal details outside the API contract |
+| Support staff | Error code, case impact, processing status | Restrict tenants, fields, and ability to open evidence |
+| On-call operator | Service, environment, timestamp, scope, runbook | Authentication, authorization, role-based detail levels |
+| Investigative engineer | Technical context and sanitized supplemental evidence | Elevated permissions with scope, expiration, and audit |
+| Shared alert channel | Impact summary and protected lookup link | Minimal content, managed channel membership |
+| External tools | Data serving an approved purpose | Data-transfer controls, retention, and access controls |
 
-Thông tin phù hợp trong kho điều tra hạn chế quyền có thể không phù hợp trên pager, email, màn hình lớn hoặc ticket được chia sẻ rộng.
+Information appropriate in a restricted investigative store may be inappropriate in pagers, emails, wallboards, or broadly shared tickets.
 
-### 2.2. Tách biểu diễn theo audience từ một phân loại lỗi
+### 2.2. Separating per-audience representations from one classification
 
-Cùng một lỗi có thể có biểu diễn công khai và biểu diễn vận hành. Hai biểu diễn cần liên kết qua reference, nhưng không nên trả cả hai trong cùng response rồi trông chờ giao diện che phần nội bộ.
+The same failure can have both a public representation and an operational representation. Link both via references, rather than returning both in one response and relying on the UI to hide internal parts.
 
-Ví dụ API công khai có thể trả một phản hồi lỗi đã đặc tả, còn operator xem sự kiện có mã nguyên nhân kỹ thuật và runbook qua dịch vụ có authorization.
+For example, a public API returns a specified error response, while operators view an event with technical cause codes and runbooks through an authorized service.
 
-RFC 9457 mô tả Problem Details cho HTTP API và nhấn mạnh định dạng này không phải công cụ debug cho triển khai bên dưới. Nếu dùng nó, nội dung phản hồi vẫn phải được giới hạn theo interface và người nhận. Xem [RFC 9457, mục 4 và 5](https://www.rfc-editor.org/rfc/rfc9457.html#section-4).
+RFC 9457 describes Problem Details for HTTP APIs and stresses that the format is not a debugging tool for underlying implementations. If used, response content must still be bounded by interface and recipient. See [RFC 9457, Sections 4 and 5](https://www.rfc-editor.org/rfc/rfc9457.html#section-4).
 
-Một instance ID hoặc correlation ID là khóa đối soát, không phải credential cho phép bất kỳ ai mở chi tiết lỗi. API hoặc trang tra cứu vẫn phải kiểm tra quyền.
+An instance ID or correlation ID is a reconciliation key, not a credential permitting anyone to view error details. Lookup APIs or pages must still enforce authorization.
 
-## 3. Nội dung tối thiểu của một thông báo hữu ích
+## 3. Minimum contents of a useful message
 
-### 3.1. Các thành phần cần được chọn có chủ đích
+### 3.1. Deliberately selected components
 
-| Thành phần | Ví dụ giả lập | Ý nghĩa cần quy định |
+| Component | Synthetic example | Semantics to specify |
 |---|---|---|
-| Mã lỗi | `AUTHZ_DEPENDENCY_TIMEOUT` | Nhóm lỗi ổn định để tra cứu và tự động hóa |
-| Tóm tắt | “Không nhận được quyết định phân quyền trong thời hạn” | Mô tả quan sát, tránh khẳng định nguyên nhân chưa được chứng minh |
-| Nguồn | Dịch vụ, môi trường, vùng, phiên bản triển khai | Xác định đúng thành phần và phạm vi |
-| Thời gian | Thời điểm xảy ra và thời điểm được quan sát | Phân biệt lỗi mới với dữ liệu đến trễ |
-| Tác động | Yêu cầu export bị từ chối trước khi tạo job | Nêu ảnh hưởng đã biết, không tự suy rộng toàn hệ thống |
-| Trạng thái thực thi | `NOT_STARTED`, `FAILED`, `UNKNOWN` | Giúp quyết định đối soát hoặc retry |
-| Liên kết | Event ID, request ID, trace ID nếu có | Tra cứu bằng chứng với quyền phù hợp |
-| Hành động tiếp theo | Kiểm tra sức khỏe dependency theo runbook | Bước cụ thể và giới hạn thao tác |
-| Điều kiện retry | Chỉ sau khi đáp ứng kiểm tra đã định | Không suy ra chỉ từ HTTP status hoặc tên exception |
-| Chủ sở hữu | Nhóm trực hoặc mã dịch vụ trong danh mục | Xác định nơi xử lý và escalation |
-| Bằng chứng bổ sung | Reference tới chi tiết đã được kiểm soát | Tách nội dung lớn hoặc hạn chế quyền khỏi tóm tắt |
+| Error code | `AUTHZ_DEPENDENCY_TIMEOUT` | Stable error category for lookup and automation |
+| Summary | "Authorization decision not received within deadline" | States observation; avoids unproven root-cause claims |
+| Source | Service, environment, region, deployment version | Pinpoints exact component and scope |
+| Timestamps | Occurrence time and observation time | Distinguishes fresh errors from delayed telemetry |
+| Impact | Export request rejected before job creation | States known impact without assuming system-wide outage |
+| Execution state | `NOT_STARTED`, `FAILED`, `UNKNOWN` | Guides reconciliation or retry decisions |
+| Correlation links | Event ID, request ID, trace ID if present | Look up evidence under appropriate permissions |
+| Next action | Check dependency health per runbook | Concrete steps and operational boundaries |
+| Retry conditions | Only after defined checks pass | Never inferred solely from HTTP status or exception name |
+| Owner | On-call rotation or service ID in catalog | Identifies handling team and escalation path |
+| Supplemental evidence | Reference to controlled details | Separates large or restricted content from summaries |
 
-Không phải event nào cũng cần mọi trường. Dự án cần danh mục nhóm lỗi và schema tương ứng, với cách biểu diễn trường chưa biết.
+Not every event needs every field. Projects need an error-group catalog and matching schemas, including how unknown fields are represented.
 
-### 3.2. Nêu đúng mức chắc chắn
+### 3.2. Stating the accurate level of certainty
 
-“Timeout khi gọi dịch vụ phân quyền” là một quan sát. “Database phân quyền đã chết” là kết luận cần bằng chứng khác. Thông báo có thể nêu giả thuyết hoặc dependency nghi vấn, nhưng phải phân biệt với nguyên nhân đã xác minh.
+"Timeout calling the authorization service" is an observation. "The authorization database is dead" is a conclusion needing separate evidence. Messages may note hypotheses or suspected dependencies, but must distinguish them from verified causes.
 
-Tương tự, chưa thấy lỗi trên các node khác không chứng minh tác động chỉ giới hạn một node. Có thể ghi “đã quan sát trên node X, phạm vi toàn dịch vụ chưa xác định” khi đó là trạng thái thực tế.
+Similarly, seeing no errors on other nodes does not prove impact is isolated to one node. State "observed on node X, service-wide impact indeterminate" when that reflects reality.
 
-Không lấp chỗ trống bằng các giá trị như “không ảnh hưởng dữ liệu” hoặc “retry an toàn” nếu hệ thống không đủ bằng chứng để kết luận.
+Never fill gaps with claims like "no data affected" or "safe to retry" when the system lacks evidence to conclude so.
 
-## 4. Ví dụ thông báo lỗi cho operator
+## 4. Examples of operator error messages
 
-### 4.1. Tình huống kiểm tra quyền bị timeout
+### 4.1. Authorization check timeout scenario
 
-Giả sử ứng dụng yêu cầu quyết định phân quyền trước khi tạo export. Dependency không trả lời trong thời hạn, nên ứng dụng không tạo job.
+Suppose an application requires an authorization decision before creating an export. The dependency does not reply within the deadline, so the application does not create the job.
 
-Thông báo tóm tắt có thể là:
+A summary message might read:
 
 ```text
 [ERROR] AUTHZ_DEPENDENCY_TIMEOUT
-Dịch vụ: customer-export / production / region-example-a
-Quan sát: không nhận được quyết định phân quyền trong 2.000 ms.
-Tác động: yêu cầu hiện tại bị từ chối trước khi tạo job export.
-Trạng thái tác vụ: NOT_STARTED.
-Theo dõi: event-example-104 / request-example-83.
-Bước tiếp theo: mở runbook AUTHZ-DEP-01, kiểm tra sức khỏe dependency
-và lỗi kết nối trong cùng khoảng thời gian.
-Giới hạn: không bỏ qua kiểm tra quyền để tiếp tục export.
+Service: customer-export / production / region-example-a
+Observation: authorization decision not received within 2,000 ms.
+Impact: current request rejected before export job creation.
+Job state: NOT_STARTED.
+Tracking: event-example-104 / request-example-83.
+Next step: open runbook AUTHZ-DEP-01, inspect dependency health
+and connection errors in the same time window.
+Constraint: do not bypass authorization checks to proceed with export.
 ```
 
-Thời hạn 2.000 ms là giả định của ví dụ. Trạng thái `NOT_STARTED` chỉ được dùng nếu hệ thống thực sự biết không tạo job hoặc tác động nghiệp vụ liên quan.
+The 2,000 ms timeout is an example assumption. `NOT_STARTED` is used only when the system actually knows no job or related business effect was created.
 
-### 4.2. Biểu diễn có cấu trúc
+### 4.2. Structured representation
 
 ```json
 {
@@ -106,7 +106,7 @@ Thời hạn 2.000 ms là giả định của ví dụ. Trạng thái `NOT_START
   "eventId": "event-example-104",
   "errorCode": "AUTHZ_DEPENDENCY_TIMEOUT",
   "severity": "ERROR",
-  "summary": "Không nhận được quyết định phân quyền trong thời hạn",
+  "summary": "Authorization decision not received within deadline",
   "occurredAt": "2026-11-27T08:00:00Z",
   "service": "customer-export",
   "environment": "production",
@@ -125,132 +125,132 @@ Thời hạn 2.000 ms là giả định của ví dụ. Trạng thái `NOT_START
 }
 ```
 
-Schema là lựa chọn của ứng dụng, không phải định dạng OpenTelemetry bắt buộc. Các giá trị đều giả lập. Reference phải được giải quyết qua các dịch vụ kiểm tra quyền, không trở thành link công khai chứa token.
+The schema is an application choice, not a mandatory OpenTelemetry format. Values are synthetic. References must resolve through authorization-enforcing services rather than becoming public tokenized links.
 
-Thông điệp phục vụ con người có thể được dịch; `errorCode` và ý nghĩa các trường dùng cho máy cần ổn định. Không buộc automation phải phân tích câu tiếng Việt để nhận biết loại lỗi.
+Human-facing prose can be localized; `errorCode` and machine-readable field semantics must remain stable. Never force automation to parse localized sentences to identify error types.
 
-### 4.3. Liên kết log và trace
+### 4.3. Correlating logs and traces
 
-OpenTelemetry Logs Data Model phân biệt thời gian sự kiện với thời gian hệ thống quan sát, đồng thời có các trường trace context và severity. Có thể dùng các khái niệm này để chuẩn hóa việc liên kết. Xem [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/).
+The OpenTelemetry Logs Data Model distinguishes event time from observed time and includes trace context and severity fields. These concepts can standardize correlation. See [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/).
 
-Trace ID giúp tìm một chuỗi xử lý nhưng không chứng minh trace luôn có sẵn. Sampling, lỗi thu thập hoặc tác vụ không có trace cần một đường đối soát thay thế đã định.
+Trace IDs help locate a call chain but do not guarantee a trace always exists. Sampling, collection failures, or traceless tasks require a defined alternative reconciliation path.
 
-Request ID nhận từ bên ngoài cần được kiểm tra định dạng và độ dài. Danh tính người gọi, tenant và quyền truy cập bằng chứng phải lấy từ ngữ cảnh được xác thực phù hợp, không suy ra từ ID do client tự khai.
+Externally supplied request IDs require format and length validation. Caller identity, tenant, and evidence access rights must come from authenticated context, never inferred from client-supplied IDs.
 
-## 5. Mức chi tiết và bảo vệ dữ liệu
+## 5. Detail levels and data protection
 
-### 5.1. Operator vẫn cần nguyên tắc quyền tối thiểu
+### 5.1. Operators still follow least privilege
 
-Không mặc định đưa vào thông báo:
+Exclude by default from general notifications:
 
-- Mật khẩu, access token, cookie phiên, khóa hoặc chuỗi kết nối có credential.
-- Request hoặc response nguyên vẹn chứa dữ liệu cá nhân.
-- URL có chữ ký, query chứa bí mật hoặc nội dung tài liệu.
-- Thông tin của tenant khác không thuộc phạm vi xử lý.
-- Environment dump, cấu hình đầy đủ hoặc bộ nhớ tiến trình.
+- Passwords, access tokens, session cookies, keys, or connection strings with credentials.
+- Raw requests or responses containing personal data.
+- Signed URLs, queries containing secrets, or document contents.
+- Information about other tenants outside handling scope.
+- Environment dumps, full configs, or process memory.
 
-Một số thông tin kỹ thuật như tên thành phần, vùng hoặc phiên bản có thể cần thiết cho operator. Dự án phải xác định chúng được phép xuất hiện ở kênh nào, thay vì mở mọi chi tiết vì kênh được gọi là “nội bộ”.
+Technical fields like component names, regions, or versions may be necessary for operators. Projects must specify which channels permit them rather than opening all details because a channel is labeled "internal."
 
-### 5.2. Exception không phải nội dung đã được làm sạch
+### 5.2. Exceptions are not sanitized content
 
-Thông điệp exception có thể chứa SQL, địa chỉ người dùng, endpoint có credential hoặc một phần payload. Việc gọi `exception.getMessage()` trong Java không tự tạo một thông báo an toàn.
+Exception messages can contain SQL, user addresses, endpoints with credentials, or payload snippets. Calling `exception.getMessage()` in Java does not produce a safe message.
 
-Stack trace và các exception lồng nhau cũng cần chính sách. Có thể giữ một phần bằng chứng đã được xử lý ở kho hạn chế quyền, với reference từ thông báo tóm tắt. Không gửi toàn bộ chain tới mọi kênh cảnh báo theo mặc định.
+Stack traces and nested exceptions also require policy. Sanitized evidence may reside in a restricted-access store referenced from summary notifications. Never blast full chains to every alert channel by default.
 
-Cần kiểm tra cả thư viện và middleware tự ghi lỗi. Việc handler của ứng dụng đã làm sạch không xử lý bản raw mà reverse proxy hoặc SDK đã gửi trước đó.
+Check libraries and middleware that auto-log errors. Application handler sanitization does not clean raw copies already emitted earlier by reverse proxies or SDKs.
 
-### 5.3. Dữ liệu không đáng tin và đường dẫn hỗ trợ
+### 5.3. Untrusted data and support links
 
-Thông báo lỗi có thể chứa giá trị do client hoặc dependency cung cấp. Cần schema, giới hạn kích thước, encode theo kênh hiển thị và quy tắc loại bỏ dữ liệu nhạy cảm.
+Error messages can hold values supplied by clients or dependencies. Enforce schemas, size limits, channel-appropriate encoding, and sensitive-data stripping rules.
 
-Không render HTML từ exception như nội dung đáng tin. Không tự tải hoặc mở một runbook URL do upstream trả về. Ưu tiên `runbookRef` trong danh mục được kiểm soát và kiểm tra quyền khi truy cập.
+Never render HTML from exceptions as trusted content. Never auto-fetch or open a runbook URL returned by an upstream. Prefer `runbookRef` values from a controlled catalog with access checks.
 
-Nếu nội dung bị giới hạn độ dài, hãy thực hiện xử lý dữ liệu nhạy cảm trước khi phân phối; cắt ngắn không phải biện pháp bảo mật. Phần bị cắt cũng không được tự chuyển nguyên vẹn sang log dự phòng.
+When truncating content to length limits, strip sensitive data before distribution; truncation is not a security control. Truncated segments must also not be routed verbatim into fallback logs.
 
-## 6. Phân loại lỗi, severity và danh mục thông báo
+## 6. Error classification, severity, and message catalogs
 
-### 6.1. Mã lỗi cần có ý nghĩa lâu dài
+### 6.1. Error codes need durable semantics
 
-Một danh mục có thể gồm:
+A catalog may include:
 
-| Mã minh họa | Điều kiện nhận diện | Điều operator cần biết |
+| Illustrative code | Detection condition | What operators need to know |
 |---|---|---|
-| `AUTHZ_DEPENDENCY_TIMEOUT` | Không nhận được quyết định quyền trong thời hạn | Hành động có bị chặn, phạm vi ảnh hưởng và kiểm tra dependency |
-| `CREDENTIAL_PROVIDER_UNAVAILABLE` | Không lấy được credential hợp lệ từ nguồn được phép | Tác vụ có bắt đầu chưa; không dùng credential mặc định để tiếp tục |
-| `UPSTREAM_RESULT_UNKNOWN` | Đã gửi tác vụ có tác động nhưng không biết kết quả | Đối soát trước khi thử lại theo contract |
-| `EXPORT_ARTIFACT_WRITE_FAILED` | Không hoàn tất ghi artifact | Có object một phần không, còn cho tải không và đường dọn dữ liệu |
-| `AUDIT_DURABILITY_UNAVAILABLE` | Không đạt điều kiện ghi bền audit bắt buộc | Hành động nào đang chờ hoặc bị từ chối theo policy |
-| `INTEGRITY_CHECK_FAILED` | Bằng chứng kiểm tra toàn vẹn không đạt | Cách cô lập phạm vi, bảo toàn bằng chứng và chuyển nhóm phù hợp |
+| `AUTHZ_DEPENDENCY_TIMEOUT` | No permission decision within deadline | Whether action was blocked, blast radius, dependency checks |
+| `CREDENTIAL_PROVIDER_UNAVAILABLE` | Cannot obtain valid credential from permitted source | Whether job started; never proceed with default credential |
+| `UPSTREAM_RESULT_UNKNOWN` | Side-effecting operation sent, outcome unknown | Reconcile per contract before retrying |
+| `EXPORT_ARTIFACT_WRITE_FAILED` | Artifact write did not finish | Whether partial objects exist, download status, cleanup path |
+| `AUDIT_DURABILITY_UNAVAILABLE` | Mandatory audit durability condition unmet | Which actions are queued or denied per policy |
+| `INTEGRITY_CHECK_FAILED` | Integrity verification evidence failed | How to isolate scope, preserve evidence, and escalate |
 
-Danh mục cần chủ sở hữu, ý nghĩa, schema, biểu diễn theo audience, điều kiện retry và runbook. Một mã không nên đổi sang nghĩa khác chỉ vì triển khai nội bộ thay đổi.
+Catalogs need owners, meanings, schemas, per-audience views, retry conditions, and runbooks. A code's meaning must not change merely because internal implementation changed.
 
-Lỗi chưa phân loại vẫn cần fallback có mã ổn định, reference và nội dung an toàn. Không đưa raw exception cho operator thay cho một nhánh chưa được thiết kế.
+Unclassified errors still require a fallback with a stable code, reference, and safe content. Never hand raw exceptions to operators in place of an unimplemented branch.
 
-### 6.2. Severity khác với mức ưu tiên sự cố
+### 6.2. Severity differs from incident priority
 
-Một event ở mức `ERROR` cho biết có lỗi theo quy ước logging. Mức ưu tiên sự cố còn phụ thuộc tác động, phạm vi, thời gian, chức năng và khả năng khôi phục.
+An `ERROR`-level event indicates a failure per logging convention. Incident priority also depends on impact, scope, duration, capability, and recoverability.
 
-Một lỗi lặp lại trên nhiều request có thể cần gom thành một incident. Một lỗi đơn lẻ liên quan toàn vẹn hoặc truy cập trái quyền có thể cần xử lý riêng. HTTP 500 hoặc tên exception không đủ để tự quyết định mọi mức khẩn cấp.
+A recurring error across many requests may warrant grouping into an incident. A single integrity or unauthorized-access error may require dedicated handling. HTTP 500 or exception names alone are insufficient to determine urgency.
 
-Cần tài liệu hóa cách ánh xạ severity giữa các nguồn và điều kiện tạo cảnh báo. Không tăng mọi lỗi lên mức khẩn cấp chỉ để chắc chắn operator nhìn thấy.
+Document severity mappings across sources and alerting thresholds. Do not mark every error urgent just to make sure operators notice it.
 
-## 7. Hướng dẫn xử lý phải đi cùng trạng thái tác vụ
+## 7. Remediation guidance must accompany operation state
 
-### 7.1. Timeout không tự có nghĩa là chưa thực hiện
+### 7.1. Timeouts do not automatically mean non-execution
 
-Giả sử dịch vụ đã gửi lệnh tạo giao dịch sang một dependency và không nhận được phản hồi. Có thể dependency chưa nhận lệnh, đang xử lý, đã hoàn tất hoặc đã thất bại. Chỉ từ timeout, bên gọi chưa biết trường hợp nào đúng.
+Suppose a service sent a transaction-creation command to a dependency and received no reply. The dependency might never have received it, might be processing it, might have completed it, or might have failed. From the timeout alone, the caller cannot tell which occurred.
 
-Nếu thông báo ghi “giao dịch thất bại, tạo lại ngay”, operator có thể tạo tác động lặp. Trạng thái phù hợp có thể là `UNKNOWN`, cùng hướng dẫn đối soát bằng reference của thao tác trước đó.
+If a message says "transaction failed, recreate immediately," operators may trigger duplicate effects. An appropriate state may be `UNKNOWN`, paired with instructions to reconcile using the prior operation's reference.
 
-| Trạng thái được xác minh | Thông tin cần nêu | Điều kiện cho bước tiếp theo |
+| Verified state | Information to report | Conditions for next step |
 |---|---|---|
-| `NOT_STARTED` | Chưa phát sinh tác động nghiệp vụ thuộc contract | Retry chỉ theo policy và sau khi điều kiện gây lỗi được xử lý |
-| `FAILED` | Bước nào đã thất bại và có tác động phụ nào còn lại | Xác minh việc rollback hoặc dọn phần chưa hoàn tất nếu có |
-| `PARTIAL` | Những đích hoặc phần nào đã xong, phần nào chưa | Tiếp tục theo kế hoạch có khả năng chạy lại an toàn |
-| `UNKNOWN` | Đã gửi thao tác nhưng chưa xác định được kết quả | Đối soát hoặc dùng cơ chế idempotency đã được chứng minh |
-| `SUCCEEDED_WITH_FOLLOWUP_FAILURE` | Nghiệp vụ đã xong nhưng bước sau bị lỗi | Không tự phát lại toàn bộ nghiệp vụ chỉ để sửa bước sau |
+| `NOT_STARTED` | No contract business effect occurred | Retry only per policy after root error condition is addressed |
+| `FAILED` | Which step failed and any lingering side effects | Verify rollback or cleanup of incomplete parts if applicable |
+| `PARTIAL` | Which targets or segments finished and which did not | Resume via safely re-runnable plan |
+| `UNKNOWN` | Operation sent but outcome unconfirmed | Reconcile or use proven idempotency mechanisms |
+| `SUCCEEDED_WITH_FOLLOWUP_FAILURE` | Core business action completed; subsequent step failed | Do not replay the whole business action just to fix the follow-up |
 
-Tên trạng thái là lựa chọn minh họa. Cần có bằng chứng để gắn trạng thái, không suy ra máy móc từ lớp exception.
+State names are illustrative choices. Require evidence to assign a state rather than mechanically inferring from exception classes.
 
-### 7.2. Retry cần dựa trên ngữ nghĩa thao tác
+### 7.2. Retries must follow operation semantics
 
-Thông báo nên tham chiếu một policy retry đã định, bao gồm điều kiện, giới hạn số lần, khoảng chờ và cách tránh khuếch đại tải. Với tác vụ có tác động, phải xác định idempotency và cách xử lý kết quả chưa biết.
+Messages should reference a defined retry policy covering conditions, attempt limits, wait intervals, and load-amplification prevention. For side-effecting jobs, define idempotency and unknown-outcome handling.
 
-RFC 9110 phân biệt tính idempotent của phương thức và giới hạn việc tự động retry request không idempotent nếu chưa biết thao tác có thể lặp an toàn hoặc chưa được áp dụng. Xem [RFC 9110, mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
+RFC 9110 distinguishes idempotent methods and restricts automatically retrying non-idempotent requests unless safety or non-application is established. See [RFC 9110, Section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
 
-Một header hoặc thông điệp “thử lại sau” không tự bảo đảm tác động nghiệp vụ sẽ không bị lặp. Nếu hệ thống có idempotency key, việc dùng lại, thời hạn và phạm vi của key phải theo contract; không tạo key mới theo phản xạ để vượt qua kết quả cũ chưa được đối soát.
+A "try again later" header or message does not guarantee business effects will not duplicate. When using idempotency keys, reuse, expiration, and scope must obey the contract; never reflexively mint new keys to bypass an unreconciled prior result.
 
-Thông báo có thể dùng `retryPolicyRef` hoặc một trường có cấu trúc như `retryMode: RECONCILE_FIRST`. Automation cần dựa trên schema đã định, không dựa vào một câu mô tả tự do.
+Messages can carry `retryPolicyRef` or structured fields like `retryMode: RECONCILE_FIRST`. Automation must rely on defined schemas, never free-form prose.
 
-### 7.3. Không hướng dẫn bỏ qua kiểm soát bảo mật
+### 7.3. Never instruct bypassing security controls
 
-Khi dịch vụ phân quyền lỗi, không gợi ý “cho phép tạm mọi người dùng”. Khi không lấy được khóa, không ghi plaintext ra đĩa để giữ tiến trình chạy. Khi kiểm tra chữ ký token lỗi, không tắt xác minh để khôi phục lưu lượng.
+When authorization fails, never suggest "temporarily allow all users." When keys are unavailable, never write plaintext to disk to keep running. When token signature verification fails, never disable verification to restore traffic.
 
-Runbook có thể có nhánh khôi phục khẩn cấp được phê duyệt, nhưng phải nêu điều kiện, quyền, phạm vi, thời hạn, audit và cách trở về trạng thái bình thường. Một message không tự cấp quyền làm theo mọi hành động mà nó nhắc tới.
+Runbooks may contain approved emergency-recovery paths, provided they specify conditions, authority, scope, duration, audit, and return to normal state. A message does not itself grant authority to run every action it mentions.
 
-Nút thao tác trong dashboard hoặc CLI hỗ trợ operator cũng cần kiểm tra quyền phía máy chủ. Việc người dùng đọc được thông báo không đồng nghĩa họ được chạy tác vụ khôi phục có tác động rộng.
+Action buttons in operator dashboards or CLIs also require server-side authorization. Reading a notification does not imply permission to run high-impact recovery actions.
 
-## 8. Thiết kế pipeline tạo và phân phối thông báo
+## 8. Designing the message generation and distribution pipeline
 
-### 8.1. Một luồng xử lý minh họa
+### 8.1. An illustrative processing flow
 
 ```mermaid
 flowchart LR
-    A["Lỗi được quan sát"] --> B["Phân loại và xác định trạng thái"]
-    B --> C["Trích xuất ngữ cảnh được phép"]
-    C --> D["Tạo event theo schema"]
-    D --> E["Biểu diễn công khai đã giới hạn"]
-    D --> F["Biểu diễn cho operator"]
-    F --> G["Log và dashboard có phân quyền"]
-    F --> H["Tóm tắt cảnh báo theo policy"]
-    F --> I["Reference tới bằng chứng hạn chế quyền"]
+    A["Observed failure"] --> B["Classify and determine state"]
+    B --> C["Extract permitted context"]
+    C --> D["Build schema-bound event"]
+    D --> E["Bounded public representation"]
+    D --> F["Operator representation"]
+    F --> G["Authorized logs and dashboards"]
+    F --> H["Policy-driven alert summary"]
+    F --> I["Reference to restricted evidence"]
 ```
 
-Luồng cần xử lý dữ liệu trước khi phân phối. Các kênh có thể nhận những tập trường khác nhau theo audience; không mặc định dùng cùng một object đầy đủ cho API, pager và kho điều tra.
+Pipelines must process data before distribution. Channels can receive distinct field subsets per audience; never send the same full object to APIs, pagers, and investigative stores by default.
 
-### 8.2. Handler cần có fallback an toàn
+### 8.2. Handlers need safe fallbacks
 
-Mã giả dưới đây mô tả trách nhiệm, không phải implementation đầy đủ:
+The pseudocode below outlines responsibilities, not a complete implementation:
 
 ```text
 onFailure(error, trustedContext):
@@ -264,168 +264,168 @@ onFailure(error, trustedContext):
     return buildPublicError(classification.publicCode, safeFacts.requestRef)
 ```
 
-Việc trích xuất không có nghĩa lấy mọi thuộc tính của exception. Các trường cần allowlist, kiểu rõ ràng và giới hạn kích thước.
+Extraction does not mean copying every property of an exception. Fields need allowlists, explicit types, and size limits.
 
-Nếu khâu phân loại hoặc tạo thông báo cũng lỗi, fallback chỉ nên chứa mã chung, reference hợp lệ và hướng dẫn tra cứu tối thiểu. Không dùng raw exception của handler làm response dự phòng.
+If classification or message creation itself fails, fallbacks should contain only a generic code, valid reference, and minimal lookup guidance. Never use raw handler exceptions as fallback responses.
 
-Một lỗi ghi log không được biến quyết định từ chối thành cho phép. Hành vi tiếp tục, giữ chờ hay từ chối một tác vụ khi telemetry hoặc audit lỗi phải theo contract của chính tác vụ đó.
+A logging failure must not turn a denial into an allowance. Whether to proceed, hold, or deny an operation when telemetry or audit fails must follow that operation's own contract.
 
-### 8.3. Liên kết phải bền nhưng không tạo quyền truy cập
+### 8.3. Links must be durable without granting access
 
-Event ID nhận diện một quan sát. Request ID nối các bước của một request. Incident ID có thể gom nhiều event. Những ID này không nhất thiết có cùng vòng đời hoặc quan hệ một-một.
+Event IDs identify single observations. Request IDs tie steps of a request together. Incident IDs may group multiple events. These IDs do not necessarily share lifecycles or one-to-one mappings.
 
-Nếu không có trace vì sampling hoặc gián đoạn, message cần nêu khả năng tra cứu thay thế. Không hiển thị một nút “xem trace” như thể chắc chắn dữ liệu đã tồn tại.
+When traces are absent due to sampling or outages, messages should mention alternative lookup paths. Never display a "view trace" button as if the data definitely exists.
 
-Một link trong thông báo nên trỏ tới dịch vụ tra cứu có authorization. Tránh URL chứa token hoặc thông tin cá nhân. Người có ID vẫn phải được kiểm tra quyền đối với nội dung và tenant liên quan.
+Links inside notifications should point to authorization-enforcing lookup services. Avoid URLs containing tokens or personal data. Users holding an ID must still be authorized for the associated content and tenant.
 
-## 9. Từ error event đến cảnh báo có thể hành động
+## 9. From error events to actionable alerts
 
-### 9.1. Tách sự kiện riêng lẻ với incident
+### 9.1. Separating individual events from incidents
 
-Một lỗi có thể được ghi nhận mà chưa cần gọi người trực ngay. Một incident có thể được tạo từ nhiều event, metric và kiểm tra tác động.
+An error may be logged without immediately paging an on-call engineer. An incident may be formed from multiple events, metrics, and impact checks.
 
-Tóm tắt cảnh báo nên có:
+Alert summaries should include:
 
-- Chức năng hoặc dịch vụ bị ảnh hưởng và phạm vi đã quan sát.
-- Khoảng thời gian, số lần xảy ra và thông tin dữ liệu có còn mới hay không.
-- Mức ưu tiên theo policy, trạng thái tác vụ và điều còn chưa biết.
-- Owner, runbook và đường dẫn tới chi tiết được bảo vệ.
-- Hành động ưu tiên hoặc điều kiện escalation.
+- Affected capability or service and observed scope.
+- Timeframe, occurrence count, and data freshness.
+- Priority per policy, operation state, and remaining unknowns.
+- Owner, runbook, and link to protected details.
+- Priority action or escalation conditions.
 
-Google SRE nhấn mạnh tính có thể hành động của cảnh báo và tác động của việc cảnh báo quá nhiều lên người trực. Có thể tham khảo [Google SRE — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) khi thiết kế điều kiện gọi operator.
+Google SRE emphasizes alert actionability and the toll of excessive paging on responders. Refer to [Google SRE — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) when designing operator paging conditions.
 
-### 9.2. Gom nhóm và giới hạn tải
+### 9.2. Grouping and load bounding
 
-Có thể gom cảnh báo theo mã lỗi, dịch vụ, môi trường và vùng. Không tạo một nhóm riêng cho mỗi token, email hoặc request ID. Các giá trị có độ phân biệt cao vừa tăng chi phí vừa có thể làm dữ liệu nhạy cảm lan ra hệ thống giám sát.
+Group alerts by error code, service, environment, and region. Never create a distinct group per token, email, or request ID. High-cardinality values both drive up cost and spread sensitive data across monitoring systems.
 
-Gom nhóm không được xóa mất bằng chứng cần giữ. Tóm tắt có thể có số lượng, lần đầu, lần cuối và reference tới các event thuộc nhóm theo quyền.
+Grouping must not discard required evidence. Summaries can hold counts, first-seen, last-seen, and authorized references to constituent events.
 
-Cần kiểm soát một lỗi tạo bão cảnh báo, đồng thời có đường riêng cho trường hợp cần xử lý ngay theo rủi ro. Việc mute một nhóm phải có phạm vi, thời hạn và dấu vết thay đổi; không làm mất tín hiệu ở mọi kênh ngoài ý định.
+Control alert storms from cascading errors while keeping dedicated paths for risk-critical immediate alerts. Silencing a group requires scope, duration, and change audit; never accidentally suppress signals across unintended channels.
 
-Không kết luận sự cố đã hết chỉ vì không nhận thêm event. Có thể producer hoặc collector đã ngừng hoạt động. Trạng thái phục hồi cần tín hiệu kiểm tra phù hợp với thiết kế.
+Do not conclude an incident ended simply because new events stopped arriving. The producer or collector may have stopped working. Recovery state requires design-appropriate health checks.
 
-### 9.3. Runbook là một phần của contract vận hành
+### 9.3. Runbooks are part of the operational contract
 
-Một runbook hữu ích cần nêu cách xác nhận lỗi, tác động đã biết, bước đối soát, hành động trong quyền, dấu hiệu phải dừng, kiểm tra sau khôi phục và nhóm escalation.
+A useful runbook states how to verify the error, known impacts, reconciliation steps, authorized actions, stop conditions, post-recovery checks, and escalation contacts.
 
-Reference cần trỏ tới phiên bản phù hợp hoặc tài liệu có cơ chế quản lý phiên bản. Runbook của bản triển khai cũ có thể hướng operator tới thao tác không còn đúng.
+References should point to matching versions or version-controlled docs. Runbooks for older deployments can steer operators toward outdated actions.
 
-Một câu “restart service” không đủ nếu restart có thể làm mất tác vụ chưa đối soát hoặc che bằng chứng. Hướng dẫn phải gắn với điều kiện và cách xác minh trạng thái nghiệp vụ.
+A single instruction to "restart service" is insufficient if restarting drops unreconciled jobs or erases evidence. Guidance must tie to conditions and business-state verification.
 
-## 10. Cấu hình, quyền xem và vòng đời dữ liệu chẩn đoán
+## 10. Configuration, read access, and diagnostic data lifecycle
 
-### 10.1. Không dùng một công tắc debug để mở mọi chi tiết
+### 10.1. Never use one debug switch to unlock all details
 
-Đặc tả cần kiểm soát việc thay log level, mở chẩn đoán bổ sung hoặc xem stack trace. Có thể yêu cầu quyền riêng, phạm vi dịch vụ, thời hạn tự hết và audit.
+Specifications must govern log-level changes, extra diagnostics, or stack-trace access. Require dedicated permissions, service scoping, automatic expiration, and auditing.
 
-Chẩn đoán bổ sung vẫn phải loại bỏ bí mật và tôn trọng ranh giới dữ liệu. Không cho phép bật một cờ làm API công khai trả cấu hình hoặc exception nguyên vẹn trong production.
+Supplemental diagnostics must still strip secrets and respect data boundaries. Never allow a flag to make public APIs return configurations or raw exceptions in production.
 
-Nếu chế độ điều tra hết hạn, cần chứng minh hệ thống trở về mức thu thập bình thường. Các dữ liệu đã thu trước đó vẫn cần retention và quyền truy cập phù hợp.
+When investigative mode expires, prove the system reverts to normal collection levels. Data collected beforehand still requires appropriate retention and access controls.
 
-### 10.2. Retention theo loại thông tin
+### 10.2. Retention by information class
 
-Thông báo tóm tắt, chi tiết kỹ thuật, trace, attachment điều tra và báo cáo incident có thể cần thời hạn khác nhau. Phải xét các bản sao tại collector, index, kênh cảnh báo, ticket, export và backup.
+Summaries, technical details, traces, investigative attachments, and incident reports may need different retention periods. Account for copies across collectors, indices, alert channels, tickets, exports, and backups.
 
-Không giữ mọi chi tiết chỉ vì một incident còn mở. Nếu cần hold, phải xác định phạm vi dữ liệu, chủ sở hữu và thời điểm đánh giá lại.
+Do not retain every detail indefinitely simply because an incident remains open. Legal or incident holds require defined data scope, owner, and review date.
 
-Một message chỉ chứa reference vẫn có thể liên quan tới cá nhân hoặc sự kiện nhạy cảm. Quyền tra cứu và retention của mapping cũng cần được quản lý.
+Even a message holding only references may relate to individuals or sensitive events. Mapping lookup permissions and retention also require management.
 
-### 10.3. Đảm bảo công cụ vận hành không tạo thêm sự cố
+### 10.3. Ensuring operational tools do not introduce new failures
 
-Thông báo và nội dung từ dependency cần được encode đúng khi hiển thị. Tệp hoặc nội dung được đính kèm không được tự chạy, còn hành động gợi ý không được thực thi chỉ vì nó có mặt trong trường văn bản.
+Dependency messages and content require proper output encoding on display. Attached files or payloads must never auto-execute, and suggested actions must never run merely by appearing in text fields.
 
-Hệ thống phải giới hạn kích thước và tần suất, bảo vệ kho lưu trước tình huống lỗi lặp gây đầy đĩa hoặc queue. Thông báo fallback cũng cần hoạt động trong các điều kiện đó theo phạm vi đã thiết kế.
+Systems must cap sizes and rates, protecting stores from repeated errors filling disks or queues. Fallback messages must also operate under those constraints within designed scope.
 
-## 11. Ví dụ yêu cầu đo được và ma trận nghiệm thu
+## 11. Sample measurable requirements and acceptance matrix
 
-### 11.1. Bối cảnh và các ngưỡng minh họa
+### 11.1. Context and illustrative thresholds
 
-Giả sử một cổng quản trị có API công khai, dashboard operator, kho log và kênh trực vận hành. Dự án chọn:
+Suppose an admin portal has a public API, operator dashboard, log store, and on-call channel. The project chooses:
 
-- Mỗi nhóm lỗi quan trọng có mã, owner, schema, trạng thái tác vụ và runbook trong danh mục.
-- Tóm tắt không quá 200 ký tự Unicode theo quy tắc đếm đã thống nhất; event JSON sau xử lý không quá 16 KiB UTF-8.
-- Event thuộc phạm vi bắt buộc có thể tra cứu trong 60 giây từ mốc ghi bền tại nguồn khi hệ thống hoạt động bình thường.
-- Với điều kiện sự cố đã đạt ngưỡng tạo page trong policy, cảnh báo đến kênh trực trong tối đa 2 phút theo mô hình lỗi và kênh được kiểm tra.
-- Metadata vận hành giữ 30 ngày; dữ liệu chẩn đoán chi tiết giữ 7 ngày, trừ phần có quyết định giữ riêng.
-- Chế độ chẩn đoán bổ sung có phạm vi và tự hết trong 15 phút theo cấu hình minh họa.
+- Each critical error group defines code, owner, schema, operation state, and runbook in the catalog.
+- Summaries do not exceed 200 Unicode characters under an agreed counting rule; processed JSON events do not exceed 16 KiB UTF-8.
+- Mandatory in-scope events are queryable within 60 seconds of durable source write during normal operation.
+- When incident conditions hit paging thresholds in policy, alerts reach the on-call channel within 2 minutes under tested failure models and channels.
+- Operational metadata is retained 30 days; detailed diagnostic data is retained 7 days unless separately held.
+- Supplemental diagnostics are scoped and auto-expire in 15 minutes per illustrative config.
 
-**Đây là các lựa chọn của ví dụ, không phải ngưỡng bắt buộc từ OWASP, OpenTelemetry hoặc RFC.** Dự án cần xác định các mốc đo, kiểu lỗi và điều kiện áp dụng, kể cả khi kênh thu thập bị gián đoạn.
+**These are example choices, not mandatory thresholds from OWASP, OpenTelemetry, or RFCs.** Projects must specify measurements, error types, and applicability conditions, including collection outages.
 
-Giới hạn kích thước không được làm mất mã lỗi, trạng thái tác vụ hoặc reference tối thiểu. Nếu cần bỏ bớt chi tiết, sự kiện phải thể hiện điều đó thay vì tạo ra nội dung có vẻ đầy đủ.
+Size limits must never strip error codes, operation states, or minimal references. If details must be dropped, the event must indicate truncation rather than pretending to be complete.
 
-### 11.2. Ma trận rủi ro, yêu cầu và bằng chứng
+### 11.2. Matrix of risks, requirements, and evidence
 
-| Mã | Rủi ro | Yêu cầu cụ thể | Bằng chứng nghiệm thu |
+| ID | Risk | Concrete requirement | Acceptance evidence |
 |---|---|---|---|
-| OE-01 | Operator không biết xử lý từ đâu | Mỗi lỗi quan trọng có mã ổn định, tóm tắt quan sát, nguồn, owner và runbook | Gây từng loại lỗi trong danh mục; thông báo có đủ trường và dẫn tới tài liệu phù hợp |
-| OE-02 | Chi tiết nội bộ đi ra client | Tạo biểu diễn riêng theo audience; không đưa trường operator ngoài quyền vào response công khai | So sánh API và dashboard cho cùng một request; response không có stack trace, topology hoặc chi tiết hạn chế |
-| OE-03 | Bí mật hoặc dữ liệu cá nhân bị ghi | Chỉ trích xuất trường cho phép; xử lý mọi kênh và nhánh fallback | Dùng token, URL ký và payload giả lập có dấu hiệu nhận biết; không tìm thấy giá trị raw ở các đích không được phép |
-| OE-04 | Thử lại gây tác động lặp | Chỉ gợi ý retry theo trạng thái và policy; kết quả chưa biết yêu cầu đối soát | Timeout sau khi dependency đã commit tạo trạng thái UNKNOWN; message không hướng dẫn tạo thao tác mới ngay |
-| OE-05 | Khôi phục bằng cách bỏ kiểm soát | Hướng dẫn không cấp quyền tạm hoặc tắt kiểm tra ngoài quy trình được phê duyệt | Mô phỏng lỗi authorization, credential và integrity; không có nhánh gợi ý bỏ kiểm soát để thành công |
-| OE-06 | Không nối được các quan sát | Có event ID và reference theo contract; trace thiếu có đường đối soát thay thế | Kiểm tra khi có và không có trace, event đến trễ và request ID đầu vào không hợp lệ |
-| OE-07 | Người đọc ngoài phạm vi mở chi tiết | Dashboard, API chẩn đoán và export kiểm tra vai trò, tenant và quyền trên bằng chứng | Người biết diagnostic ID nhưng thiếu quyền không xem được nội dung; đổi tenant không mở rộng phạm vi |
-| OE-08 | Nội dung lỗi giả mạo hoặc làm hỏng công cụ | Encode, kiểm tra schema và giới hạn độ dài; link hành động lấy từ danh mục đáng tin | Chuỗi CR/LF, HTML, delimiter và URL lạ không tạo dòng giả, script hoặc link tự động được tin |
-| OE-09 | Bão cảnh báo che khuất tác động | Gom nhóm và rate control theo policy; giữ đường điều tra các event liên quan | Sinh nhiều lỗi cùng nhóm; có cảnh báo được gom, số đếm và thời gian đúng, không mất sự kiện bắt buộc |
-| OE-10 | Telemetry lỗi làm thay đổi quyết định bảo mật | Fallback không trả raw exception hoặc biến từ chối thành cho phép | Làm hỏng serializer, mất collector và đầy buffer; kiểm tra response, trạng thái tác vụ và đường đối soát |
-| OE-11 | Chi tiết chẩn đoán bị giữ hoặc mở quá lâu | Retention theo lớp; debug bổ sung tự hết sau 15 phút và có audit | Kiểm tra hết hạn ở log, index và các bản sao thuộc policy; quyền debug không tồn tại ngoài thời hạn |
-| OE-12 | Thông báo khiến operator kết luận sai | Phân biệt quan sát, giả thuyết, phạm vi chưa biết và trạng thái UNKNOWN | Diễn tập lỗi dependency với nhiều kết quả; operator xác định đúng bằng chứng cần kiểm tra trước khi hành động |
+| OE-01 | Operators lack starting guidance | Critical errors carry stable code, observed summary, source, owner, and runbook | Trigger each catalog error; notifications contain required fields and link to right docs |
+| OE-02 | Internal details leak to clients | Separate per-audience views; never put restricted operator fields in public responses | Compare API and dashboard for the same request; responses omit stack traces, topology, or restricted details |
+| OE-03 | Secrets or personal data logged | Extract only approved fields; cover all channels and fallback paths | Inject synthetic tokens, signed URLs, and marked payloads; zero raw values in prohibited sinks |
+| OE-04 | Retries cause duplicate effects | Suggest retries only per state and policy; unknown outcomes require reconciliation | Post-commit dependency timeout yields `UNKNOWN`; message avoids instructing immediate re-creation |
+| OE-05 | Recovery bypasses controls | Guidance never grants ad-hoc privileges or disables checks outside approved workflows | Simulate authz, credential, and integrity errors; zero branches suggesting control bypass to succeed |
+| OE-06 | Observations cannot be linked | Provide contract event IDs and references; missing traces have alternative lookup paths | Test with and without traces, delayed events, and invalid inbound request IDs |
+| OE-07 | Out-of-scope readers open details | Dashboards, diagnostic APIs, and exports verify roles, tenants, and evidence permissions | Holders of diagnostic IDs lacking permissions cannot read contents; switching tenants does not expand scope |
+| OE-08 | Forged content corrupts tools | Encode, validate schemas, and bound lengths; action links come from trusted catalogs | CR/LF, HTML, delimiters, and rogue URLs produce no forged lines, scripts, or auto-trusted links |
+| OE-09 | Alert storms hide impact | Group and rate-control per policy; retain investigative links to constituent events | Generate burst of same-group errors; grouped alert has accurate counts/timestamps without dropping mandatory events |
+| OE-10 | Telemetry failures alter security decisions | Fallbacks never emit raw exceptions or convert denials to allowances | Break serializer, kill collector, fill buffers; inspect responses, job states, and reconciliation paths |
+| OE-11 | Diagnostics kept or left open too long | Tiered retention; extra debug auto-expires in 15 minutes with audit | Verify expiration across logs, indices, and policy copies; debug access gone past deadline |
+| OE-12 | Messages mislead operators | Distinguish observations, hypotheses, unknown scope, and `UNKNOWN` state | Tabletop/drill on dependency faults with varied outcomes; operators identify right evidence before acting |
 
-Mỗi yêu cầu cần gắn với thành phần thực thi, người sở hữu và bằng chứng kiểm tra. Không kết luận chỉ từ việc thông báo “trông đủ chi tiết” trên một ảnh chụp dashboard.
+Each requirement must bind to enforcement components, owners, and test evidence. Never conclude adequacy from a dashboard screenshot looking "detailed enough."
 
-### 11.3. Tiêu chí chấp nhận cho kết quả chưa xác định
-
-```gherkin
-Given dependency da ghi nhan thao tac co tac dong
-And phan hoi bi mat truoc khi dich vu goi nhan duoc
-When handler tao thong bao cho operator
-Then executionState la UNKNOWN theo contract cua luong
-And huong dan yeu cau doi soat thao tac cu truoc
-And khong goi y tao thao tac moi voi dinh danh moi de thu lai ngay
-And thong bao chi co reference duoc phep, khong co credential
-```
-
-### 11.4. Tiêu chí chấp nhận cho lỗi phân quyền
+### 11.3. Acceptance criteria for indeterminate outcomes
 
 ```gherkin
-Given he thong phai co quyet dinh phan quyen truoc khi tao export
-When dependency phan quyen timeout
-Then job export khong duoc tao
-And operator nhan ma AUTHZ_DEPENDENCY_TIMEOUT voi trang thai NOT_STARTED
-And response cong khai chi chua cac truong theo contract API
-And runbook khong huong dan bo qua kiem tra quyen
+Given the dependency recorded a side-effecting operation
+And the response was lost before reaching the calling service
+When the handler builds an operator notification
+Then executionState is UNKNOWN per the flow contract
+And guidance requires reconciling the prior operation first
+And it does not suggest creating a new operation with a fresh ID to retry immediately
+And the notification contains only permitted references and no credentials
 ```
 
-Các đoạn trên là tiêu chí để dự án xây dựng kiểm thử, không phải thông báo rằng một hệ thống thực tế đã vượt qua chúng.
+### 11.4. Acceptance criteria for authorization failures
 
-## 12. Kiểm thử khả năng sử dụng và quản lý thay đổi
+```gherkin
+Given the system requires an authorization decision before creating an export
+When the authorization dependency times out
+Then no export job is created
+And the operator receives code AUTHZ_DEPENDENCY_TIMEOUT with state NOT_STARTED
+And the public response contains only API-contract fields
+And the runbook does not instruct bypassing permission checks
+```
 
-### 12.1. Kiểm tra nhiều hơn đường thành công của handler
+These clauses are criteria for projects to build tests, not claims that any real system passes them.
 
-Kế hoạch nên bao phủ lỗi chưa phân loại, exception có dữ liệu nhạy cảm, exception lồng nhau, failure khi render, mất trace, message đến trễ, retry, task hoàn tất một phần và dịch vụ chẩn đoán không hoạt động.
+## 12. Usability testing and change management
 
-Cần kiểm tra cả API công khai, log cục bộ, collector, dashboard, pager, ticket và export thuộc phạm vi. Một kênh được làm sạch không chứng minh mọi kênh khác cũng đúng.
+### 12.1. Testing beyond the handler's happy path
 
-Diễn tập có thể yêu cầu operator xác định mã lỗi, phạm vi đã biết, trạng thái tác vụ, runbook và điều kiện retry từ một thông báo. Kết quả cho biết thông báo có phục vụ quyết định thực tế hay chỉ chứa nhiều thuật ngữ.
+Plans should cover unclassified errors, exceptions containing sensitive data, nested exceptions, rendering failures, missing traces, delayed messages, retries, partial task completion, and diagnostic service outages.
 
-### 12.2. Thay đổi mã và runbook cần được quản lý
+Verify public APIs, local logs, collectors, dashboards, pagers, tickets, and in-scope exports. Cleaning one channel does not prove all other channels are clean.
 
-Khi thêm dependency, đổi transaction boundary, triển khai idempotency hoặc chuyển từ xử lý đồng bộ sang job nền, ý nghĩa trạng thái có thể thay đổi. Cần cập nhật classifier, thông điệp, schema, runbook và kiểm thử tương ứng.
+Drills can ask operators to identify error code, known scope, job state, runbook, and retry conditions from a single notification. Results show whether messages support real decisions or merely pack in jargon.
 
-Nếu một mã từng mang nghĩa “chưa bắt đầu” nhưng nay lỗi có thể xảy ra sau tác động, không giữ nguyên hướng dẫn retry cũ. Phiên bản triển khai trong event giúp đối chiếu cách diễn giải lịch sử.
+### 12.2. Code and runbook changes must be managed
 
-Owner và runbook cũng cần được kiểm tra khi tổ chức thay đổi. Một reference không còn người chịu trách nhiệm làm tăng thời gian xử lý ngay cả khi schema vẫn hợp lệ.
+Adding dependencies, shifting transaction boundaries, implementing idempotency, or moving from synchronous handling to background jobs can change state semantics. Update classifiers, messages, schemas, runbooks, and tests accordingly.
 
-### 12.3. Những câu đặc tả cần viết rõ hơn
+If a code previously meant "not started" but failures can now occur post-effect, do not keep old retry instructions. Deployment versions inside events aid historical interpretation.
 
-| Câu còn mơ hồ | Điều cần bổ sung |
+Owners and runbooks also need updates during organizational shifts. Unowned references increase resolution times even if schemas remain valid.
+
+### 12.3. Specification phrases needing clarification
+
+| Vague phrase | What to add |
 |---|---|
-| “Log lỗi đầy đủ cho operator” | Nhóm lỗi, dữ liệu cho phép, audience, kênh và mục tiêu quyết định |
-| “Hiển thị exception chi tiết” | Phần nào cần cho chẩn đoán, cách xử lý dữ liệu và quyền xem |
-| “Lỗi tạm thời thì thử lại” | Trạng thái tác động, idempotency, đối soát, giới hạn và điều kiện retry |
-| “Có request ID để hỗ trợ” | Nguồn ID, kiểm tra đầu vào, đường tra cứu và authorization |
-| “Mọi lỗi đều báo trực” | Severity, tác động, điều kiện tạo page và cơ chế gom nhóm |
-| “Runbook hướng dẫn khôi phục” | Điều kiện áp dụng, quyền, điểm dừng, kiểm tra kết quả và escalation |
-| “Bật debug khi có sự cố” | Phạm vi, thời hạn, audit, dữ liệu bị cấm và cách tự trở về cấu hình thường |
-| “Handler an toàn” | Nhánh fallback, lỗi logging, dữ liệu không đáng tin và hành vi bảo mật khi lỗi |
+| "Log full errors for operators" | Error groups, permitted data, audience, channels, and decision goals |
+| "Show detailed exceptions" | Which diagnostic parts are needed, data sanitization, and read permissions |
+| "Retry transient errors" | Effect state, idempotency, reconciliation, limits, and retry conditions |
+| "Include request ID for support" | ID provenance, input validation, lookup path, and authorization |
+| "Page on every error" | Severity, impact, paging conditions, and grouping mechanisms |
+| "Runbook guides recovery" | Applicability conditions, permissions, stop criteria, result checks, and escalation |
+| "Enable debug during incidents" | Scope, duration, audit, prohibited data, and automatic revert to normal |
+| "Safe handler" | Fallback branches, logging failures, untrusted data, and fail-safe security behavior |
 
-Một đặc tả error message cho operator cần nối được **quan sát lỗi → tác động và trạng thái tác vụ → dữ liệu được phép → người nhận → bằng chứng → hành động an toàn → kiểm thử**. Với chuỗi này, thông báo giúp người vận hành khôi phục dịch vụ mà vẫn duy trì các yêu cầu bảo mật của hệ thống.
+An operator error-message specification must connect **error observation → impact and job state → permitted data → recipient → evidence → safe action → testing**. Through this chain, messages help operators restore service while upholding system security requirements.

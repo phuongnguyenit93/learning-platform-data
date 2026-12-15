@@ -1,82 +1,82 @@
-# Cache key metadata: tối ưu HMAC key lookup mà không làm yếu bảo mật
+# Key Metadata Caching: Optimizing HMAC Key Lookup Without Weakening Security
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` hướng dẫn xác thực HTTP request bằng **HMAC với shared secret**. Client và server thống nhất một **canonical request** bao gồm phương thức HTTP, URI/query, các header và/hoặc body theo hợp đồng ký. Server tìm khóa phù hợp, xác minh signature, kiểm tra timestamp/nonce chống replay, quản lý key rotation, xử lý các biến đổi do proxy/gateway và sau cùng mới quyết định quyền truy cập.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module covers authenticating HTTP requests via **HMAC with a shared secret**. Client and server agree on a **canonical request** comprising the HTTP method, URI/query, headers, and/or body per the signing contract. The server locates the matching key, verifies the signature, checks timestamp/nonce for replay protection, manages key rotation, handles proxy/gateway transformations, and only then decides access rights.
 
-Trong quy trình này, key lookup có thể trở thành điểm nghẽn. Nếu mỗi HTTP request đều truy vấn database hoặc secret registry từ xa để lấy metadata của HMAC key, thời gian xác thực tăng theo độ trễ mạng, pool kết nối và tải hệ thống. **Cache key metadata** giúp giảm số lần lookup đắt đỏ, nhưng dữ liệu cache bị cũ cũng có thể khiến một key đã bị thu hồi vẫn được chấp nhận hoặc một key mới được kích hoạt vẫn bị xem là không tồn tại.
+In this workflow, key lookup can become a bottleneck. If every HTTP request queries a remote database or secret registry for HMAC key metadata, authentication latency rises with network delay, connection pool saturation, and system load. **Key metadata caching** cuts expensive lookups, yet stale cached entries can let a revoked key continue authenticating or cause a newly activated key to appear nonexistent.
 
-Bài thuộc chương **Performance**, với chủ đề trực tiếp **Cache key metadata**. Nội dung tập trung vào **cache metadata quản lý khóa HMAC**, không phải “mã cache key” dùng để khóa một đối tượng bất kỳ. Sau bài học, người học có thể:
+This lesson belongs to the **Performance** chapter, specifically addressing **Key Metadata Caching**. It focuses on **caching HMAC key-management metadata**, not arbitrary "cache keys" used to index generic objects. After this lesson, learners can:
 
-1. Phân biệt metadata, secret material, key identifier, authentication result và nonce state.
-2. Chọn phạm vi cache, cache key, TTL, negative caching và eviction phù hợp với key rotation.
-3. Hiểu chính xác những gì TTL và invalidation **không bảo đảm**, nhất là khi cần emergency revoke.
-4. Áp dụng Caffeine/Spring để giảm lookup đồng bộ và thiết kế cache bất đồng bộ cho WebFlux.
-5. Tránh cache stampede, rò dữ liệu nhạy cảm, nhầm tenant và mở rộng cardinality vô hạn.
-6. Đo hit/miss/latency, kiểm thử race giữa refresh/revoke và xác minh lại 401/403.
+1. Distinguish metadata, secret material, key identifiers, authentication results, and nonce state.
+2. Select cache scope, cache key, TTL, negative caching, and eviction suited to key rotation.
+3. Understand precisely what TTL and invalidation **do not guarantee**, especially for emergency revocation.
+4. Apply Caffeine/Spring to cut synchronous lookups and design asynchronous caches for WebFlux.
+5. Avoid cache stampedes, sensitive data leaks, tenant confusion, and unbounded cardinality growth.
+6. Measure hits/misses/latency, test refresh-vs-revoke races, and re-verify 401/403 behavior.
 
-> Ví dụ dùng Java 17+, Spring Security 6.x, Spring Boot 3.x và thư viện Caffeine. Giá trị TTL, giới hạn bộ nhớ và khoảng overlap chỉ là **tham số minh họa**, không phải chuẩn bắt buộc cho production. Chính sách độ mới phải xuất phát từ yêu cầu thu hồi key thực tế.
+> Examples use Java 17+, Spring Security 6.x, Spring Boot 3.x, and Caffeine. TTL values, memory caps, and overlap durations are **illustrative parameters**, not mandatory production standards. Freshness policies must derive from actual key revocation requirements.
 
-## 2. Key lookup nằm ở đâu trong luồng HMAC?
+## 2. Where Does Key Lookup Sit in the HMAC Flow?
 
 ```mermaid
 flowchart TD
-    A["Client gửi method, URI, headers, body và HMAC"] --> B["Gateway / proxy nếu có"]
+    A["Client sends method, URI, headers, body, and HMAC"] --> B["Gateway / proxy if present"]
     B --> C["Spring Security authentication filter"]
-    C --> D["Validate key ID và signed metadata"]
+    C --> D["Validate key ID and signed metadata"]
     D --> E{"Metadata cache"}
-    E -- "HIT" --> H["Key metadata ứng viên"]
+    E -- "HIT" --> H["Candidate key metadata"]
     E -- "MISS" --> F["Authoritative key registry"]
     F --> G{"FOUND?"}
-    G -- "Không" --> X["Authentication rejected"]
-    G -- "Có" --> E2["Cache nếu policy cho phép"]
+    G -- "No" --> X["Authentication rejected"]
+    G -- "Yes" --> E2["Cache if policy permits"]
     E2 --> H
-    H --> I{"State, scope, hiệu lực, policy revision?"}
-    I -- "Không hợp lệ" --> X
-    I -- "Hợp lệ" --> J["Lấy secret an toàn và kiểm HMAC"]
-    J --> K{"Signature, timestamp, nonce đều hợp lệ?"}
-    K -- "Không" --> X
-    K -- "Có" --> L["Authentication đã xác thực"]
+    H --> I{"State, scope, validity, policy revision?"}
+    I -- "Invalid" --> X
+    I -- "Valid" --> J["Fetch secret safely and verify HMAC"]
+    J --> K{"Signature, timestamp, nonce all valid?"}
+    K -- "No" --> X
+    K -- "Yes" --> L["Authenticated Authentication"]
     L --> M{"Authority / tenant / resource?"}
-    M -- "Không" --> N["403 Forbidden"]
-    M -- "Có" --> O["Handler / service"]
-    X --> P["401 theo authentication contract"]
+    M -- "No" --> N["403 Forbidden"]
+    M -- "Yes" --> O["Handler / service"]
+    X --> P["401 per authentication contract"]
 ```
 
-Một kết quả `metadata cache HIT` chỉ nói rằng resolver tìm được **bản ghi ứng viên**. Nó **không chứng minh**:
+A `metadata cache HIT` only states that the resolver found a **candidate record**. It **does not prove**:
 
-- Key hiện còn được phép sử dụng.
-- Client thực sự biết shared secret tương ứng.
-- Canonical request và chữ ký HMAC hợp lệ.
-- Timestamp còn trong cửa sổ cho phép và nonce chưa bị dùng.
-- Client có quyền thực hiện thao tác trên endpoint/tenant/resource.
+- The key is currently permitted for use.
+- The client actually possesses the corresponding shared secret.
+- The canonical request and HMAC signature are valid.
+- The timestamp is within the allowed window and the nonce is unused.
+- The client has authority for the operation on the endpoint/tenant/resource.
 
-Hệ thống không được tạo `Authentication` chỉ từ `keyId` hoặc từ việc cache trả một bản ghi. Key ID đến từ HTTP header là **input chưa đáng tin**, kể cả khi gateway chuyển tiếp nguyên vẹn.
+Never construct `Authentication` solely from `keyId` or from a cached record. A key ID from an HTTP header is **untrusted input**, even when forwarded intact by a gateway.
 
-## 3. Dữ liệu nào được cache, dữ liệu nào không?
+## 3. What Gets Cached, and What Does Not?
 
-### 3.1. Phân loại dữ liệu
+### 3.1. Data Classification
 
-| Dữ liệu | Ví dụ | Có nên cache trong key-metadata cache? |
+| Data | Example | Should It Be Cached in Key-Metadata Cache? |
 | --- | --- | --- |
-| **Opaque key reference** | `key_version_004` | Có, dùng nội bộ; kiểm scope và hạn mức |
-| **Client/key family reference** | `client_35a`, `family_b7` | Có, dưới dạng metadata được quản lý |
-| **Key lifecycle state** | `ACTIVE`, `RETIRING`, `REVOKED` | Có nhưng **rất nhạy với độ mới** |
-| **Thời gian hiệu lực** | `notBefore`, `acceptUntil` | Có, phải kiểm với đồng hồ server cho từng request |
-| **Policy/config revision** | `revision=187` | Có, dùng để phát hiện cache lạc hậu |
-| **Quyền hoặc scope đã được registry cấp** | `ORDER_READ`, tenant scope | Có thể cache ngắn, nhưng cần invalidation riêng khi quyền đổi |
-| **Secret reference tới vault** | Opaque vault identifier | Có thể, với quyền truy cập phù hợp; không log giá trị nhạy cảm |
-| **Shared secret plaintext** | HMAC signing bytes | **Không đưa vào metadata cache theo mặc định** |
-| **HMAC signature / expected signature** | Hex/base64 MAC | Không; phải tính/kiểm cho từng request |
-| **Full canonical request / raw body** | Method + URI + signed data | Không; có thể chứa dữ liệu nhạy cảm |
-| **Nonce đã sử dụng** | Nonce của request trước | Không; dùng replay store với atomic check-and-record |
-| **SecurityContext/Authentication của request** | Principal đã xác thực | Không; phải xác thực từng HTTP request |
+| **Opaque key reference** | `key_version_004` | Yes, used internally; verify scope and bounds |
+| **Client/key family reference** | `client_35a`, `family_b7` | Yes, as managed metadata |
+| **Key lifecycle state** | `ACTIVE`, `RETIRING`, `REVOKED` | Yes, but **highly freshness-sensitive** |
+| **Validity window** | `notBefore`, `acceptUntil` | Yes; must check against server clock on every request |
+| **Policy/config revision** | `revision=187` | Yes, used to detect stale cache entries |
+| **Registry-assigned permissions or scopes** | `ORDER_READ`, tenant scope | Can be short-cached, but needs separate invalidation on permission changes |
+| **Vault secret reference** | Opaque vault identifier | Yes, with proper access controls; never log sensitive values |
+| **Plaintext shared secret** | HMAC signing bytes | **Do not put in metadata cache by default** |
+| **HMAC signature / expected signature** | Hex/base64 MAC | No; must compute/verify per request |
+| **Full canonical request / raw body** | Method + URI + signed data | No; may contain sensitive data |
+| **Used nonces** | Nonces from prior requests | No; use a replay store with atomic check-and-record |
+| **Request `SecurityContext`/Authentication** | Authenticated principal | No; every HTTP request must be authenticated |
 
-**Điểm mấu chốt:** Key metadata cache và secret-material cache có ranh giới rủi ro khác nhau. Bài này ưu tiên lưu **metadata và reference**, không lưu shared secret. Nếu yêu cầu hiệu năng buộc phải cache secret trong memory, đó là một quyết định bảo mật riêng: giới hạn quyền/process, TTL, mã hóa/kiểm soát hạ tầng, xóa hoặc thay reference khi revoke, core dump/swap/heap dump policy, GC và kiểm thử rò rỉ. Không nhầm `byte[]` có thể bị overwrite với một cơ chế xóa sạch bộ nhớ JVM được bảo đảm.
+**Key point:** A key metadata cache and a secret-material cache have different risk boundaries. This lesson prioritizes caching **metadata and references**, not shared secrets. If performance requirements force in-memory secret caching, treat it as a separate security decision: restrict permissions/processes, TTL, encryption/infrastructure controls, clearing or swapping references on revocation, core-dump/swap/heap-dump policies, GC, and leak testing. Do not mistake overwriting a `byte[]` for guaranteed JVM memory erasure.
 
-### 3.2. Vì sao chỉ cache metadata chưa giải quyết toàn bộ latency?
+### 3.2. Why Caching Metadata Alone Does Not Solve All Latency
 
-Độ trễ một request HMAC có thể được mô hình hóa:
+Latency of an HMAC request can be modeled as:
 
 ```text
 T_authn =
@@ -89,60 +89,60 @@ T_authn =
   + T_context_setup
 ```
 
-Chỉ `T_metadata_lookup` được giảm trực tiếp khi áp dụng metadata cache. Nếu secret vẫn được lấy từ vault từ xa ở **mọi request**, `T_secret_resolution` có thể tiếp tục chi phối latency. Nếu nonce store hoặc HMAC canonicalization mới là bottleneck, tăng cache TTL sẽ không giải quyết được nguyên nhân và còn tăng rủi ro stale key.
+Only `T_metadata_lookup` shrinks directly when metadata caching is added. If the secret is still fetched from a remote Vault on **every request**, `T_secret_resolution` can continue dominating latency. If the nonce store or HMAC canonicalization is the bottleneck, lengthening cache TTL will not fix the root cause and will raise stale-key risk.
 
-### 3.3. Không cache authentication decision
+### 3.3. Never Cache Authentication Decisions
 
-Hai request có thể có cùng `keyId` nhưng method, path, body, signature, timestamp và nonce khác nhau. Vì vậy:
+Two requests can share the same `keyId` while differing in method, path, body, signature, timestamp, and nonce. Therefore:
 
 ```text
-cache[keyId] -> KeyMetadata             // Có thể, nếu policy cho phép
-cache[signature] -> "authenticated"     // Không
-cache[clientId] -> SecurityContext      // Không
-cache[nonce] -> "safe to replay"        // Không
+cache[keyId] -> KeyMetadata             // Allowed, if policy permits
+cache[signature] -> "authenticated"     // No
+cache[clientId] -> SecurityContext      // No
+cache[nonce] -> "safe to replay"        // No
 ```
 
-Một key metadata `ACTIVE` không miễn kiểm tra HMAC hoặc replay. Caching kết quả `Authentication` theo key ID sẽ phá ý nghĩa “mỗi request phải được ký” và có thể cấp quyền từ request trước cho request khác.
+An `ACTIVE` key metadata record does not exempt a request from HMAC or replay checks. Caching `Authentication` outcomes by key ID breaks "every request must be signed" and can grant authority from a prior request to another.
 
-## 4. Mô hình hiệu năng: lợi ích và chi phí của cache
+## 4. Performance Model: Cache Benefits and Costs
 
-Giả sử một resolver có:
+Suppose a resolver has:
 
-- `L_hit`: thời gian đọc metadata từ local cache.
-- `L_miss`: thời gian đọc metadata qua registry, bao gồm network/decode.
-- `h`: xác suất cache hit, trong khoảng `[0, 1]`.
+- `L_hit`: time to read metadata from the local cache.
+- `L_miss`: time to read metadata from the registry, including network/decoding.
+- `h`: cache hit probability, in `[0, 1]`.
 
-Khi không tính biến động concurrency, thời gian lookup trung bình xấp xỉ:
+Ignoring concurrency variance, mean lookup time is roughly:
 
 \[
 E[T_{\text{lookup}}] \approx h\,L_{\text{hit}} + (1-h)\,L_{\text{miss}}
 \]
 
-Ví dụ **chỉ để minh họa**: cache lookup 0,1 ms, registry lookup 20 ms và hit ratio 95% sẽ cho:
+**Purely illustrative** example: 0.1 ms cache lookup, 20 ms registry lookup, and 95% hit ratio yield:
 
 \[
-0{,}95 \times 0{,}1 + 0{,}05 \times 20 = 1{,}095\ \text{ms}
+0.95 \times 0.1 + 0.05 \times 20 = 1.095\ \text{ms}
 \]
 
-Đó không phải dự báo cố định cho mọi hệ thống. P95/P99 có thể vẫn tăng mạnh trong những đợt cache miss đồng thời; một lượng nhỏ miss đắt đỏ có thể khiến tail latency, connection pool và timeout trở thành vấn đề lớn. Cần đo cả **logical lookup** (cache + store) lẫn **physical store call**.
+This is not a universal forecast. P95/P99 can still spike sharply during concurrent cache misses; a small fraction of expensive misses can turn tail latency, connection pools, and timeouts into major issues. Measure both **logical lookups** (cache + store) and **physical store calls**.
 
-Cache còn có chi phí:
+Caching also carries costs:
 
-| Lợi ích | Chi phí/rủi ro |
+| Benefit | Cost/Risk |
 | --- | --- |
-| Giảm round trip đến key registry | Metadata có thể lạc hậu khi revoke hoặc thay quyền |
-| Giảm tải database/vault | Memory footprint và GC pressure |
-| Giảm latency xác thực trong giờ cao điểm | Cache stampede sau eviction/TTL hàng loạt |
-| Chống quá tải registry khi client traffic tăng | Negative cache có thể từ chối key mới sau activation |
-| Tăng tính sẵn sàng khi registry chập chờn trong phạm vi policy | Không được coi cache cũ là bằng chứng key vẫn an toàn |
+| Fewer round-trips to the key registry | Metadata can go stale upon revocation or permission changes |
+| Lower database/Vault load | Memory footprint and GC pressure |
+| Lower authentication latency at peak | Cache stampede after bulk eviction/TTL expiry |
+| Protects registry under traffic spikes | Negative caching can reject new keys after activation |
+| Improves availability during brief registry blips within policy | Stale cache must never be treated as proof a key is still safe |
 
-**Performance là bài toán có ràng buộc bảo mật:** lựa chọn TTL phải cân bằng cache hit ratio với **maximum revocation staleness** mà hệ thống chấp nhận, thay vì chỉ tối ưu throughput.
+**Performance is a security-constrained problem:** choosing a TTL must balance cache hit ratio against **maximum accepted revocation staleness**, rather than optimizing throughput alone.
 
-## 5. Cache key, phân vùng tenant và chống nhập nhằng danh tính
+## 5. Cache Keys, Tenant Partitioning, and Preventing Identity Ambiguity
 
-### 5.1. Key ID là một identifier, không phải principal
+### 5.1. Key ID Is an Identifier, Not a Principal
 
-Client có thể gửi:
+A client may send:
 
 ```http
 X-Hmac-Key-Id: billing-2026-b
@@ -151,41 +151,41 @@ X-Hmac-Nonce: 4a896d64-1af5-4d9e-a31c-00e46f3bc2cf
 X-Hmac-Signature: <base64-signature>
 ```
 
-Key ID chỉ giúp chọn secret ứng viên; request vẫn có thể do attacker gửi. Resolver phải validate format/độ dài/duplicate header trước khi dùng identifier làm cache key, và **không gắn raw key ID vào metric tags**.
+The key ID only selects a candidate secret; the request might still come from an attacker. The resolver must validate format/length/duplicate headers before using the identifier as a cache key, and **never attach raw key IDs to metric tags**.
 
-### 5.2. Cache key phải phản ánh namespace có thẩm quyền
+### 5.2. Cache Keys Must Reflect an Authoritative Namespace
 
-Nếu registry bảo đảm `keyId` **duy nhất toàn hệ thống**, cache có thể dùng identifier đã chuẩn hóa. Nếu identifier chỉ duy nhất **trong một tenant**, cache key phải chứa tenant namespace **được xác lập từ ranh giới tin cậy**, ví dụ:
+If the registry guarantees `keyId` is **globally unique**, the cache may use the normalized identifier. If identifiers are only unique **within a tenant**, the cache key must include a tenant namespace **established from a trusted boundary**, for instance:
 
 ```text
 (trusted_tenant_namespace, key_id, protocol_version)
 ```
 
-Không dùng `X-Tenant-Id` do client tự gửi làm namespace đáng tin rồi mặc định kết quả lookup đó là quyền truy cập tenant. Nếu tenant là input cho lookup, bước xác minh HMAC vẫn phải ràng buộc tenant, client và key owner theo metadata registry/route policy. Không bao giờ cho key của tenant A trở thành key của tenant B do cache collision.
+Never use a client-supplied `X-Tenant-Id` as a trusted namespace and assume the lookup result grants tenant access. Even when tenant is an input to lookup, HMAC verification must still bind tenant, client, and key owner against registry metadata and route policy. Never let tenant A's key resolve to tenant B via cache collision.
 
-Tránh những lỗi sau:
+Avoid these mistakes:
 
-- Chuyển key ID về lowercase nếu hệ thống định nghĩa ID **case-sensitive**; normalization chỉ được thực hiện theo hợp đồng của registry.
-- Xây cache key từ đường dẫn chứa raw query hoặc signature; vừa không ổn định vừa tạo cardinality lớn.
-- Ghép nhiều trường bằng dấu phân cách không có escaping, khiến hai bộ giá trị khác nhau có thể cho cùng chuỗi.
-- Dùng `HashMap` hoặc singleton mutable field không thread-safe để lưu metadata theo key.
-- Ghi toàn bộ cache key vào log khi nó chứa client/tenant ID nhạy cảm.
+- Lowercasing key IDs when the system defines IDs as **case-sensitive**; normalize strictly per the registry contract.
+- Building cache keys from paths containing raw queries or signatures; unstable and creates massive cardinality.
+- Joining multiple fields with unescaped delimiters such that two different tuples produce the same string.
+- Using a non-thread-safe `HashMap` or mutable singleton field to store per-key metadata.
+- Logging entire cache keys when they contain sensitive client/tenant IDs.
 
-### 5.3. Giới hạn không gian key do client điều khiển
+### 5.3. Bounding Client-Controlled Key Space
 
-Một attacker có thể gửi hàng loạt key ID chưa tồn tại để tạo miss và làm quá tải registry/cache. Cần có:
+An attacker can send floods of nonexistent key IDs to trigger misses and overload the registry/cache. Put in place:
 
-1. Giới hạn số bytes/format của header key ID ngay ở ingress và backend.
-2. Giới hạn memory/size và policy eviction cho cache.
-3. Rate limit theo nguồn/route đã được xác minh hợp lý ở gateway, không coi IP là danh tính HMAC.
-4. Timeout, concurrency limit và circuit breaker cho registry.
-5. Theo dõi `not_found`, `cache_miss` và `store_error` với nhãn hữu hạn.
+1. Byte/format caps on the key ID header at both ingress and backend.
+2. Cache memory/size bounds and eviction policies.
+3. Reasonable rate limits by verified source/route at the gateway, without treating IP as HMAC identity.
+4. Timeouts, concurrency limits, and circuit breakers for the registry.
+5. Monitoring `not_found`, `cache_miss`, and `store_error` with bounded labels.
 
-## 6. TTL, độ mới và revocation: điểm khó nhất
+## 6. TTL, Freshness, and Revocation: The Hardest Part
 
-### 6.1. TTL giúp giảm stale nhưng không bảo đảm thu hồi tức thời
+### 6.1. TTL Limits Staleness but Does Not Guarantee Immediate Revocation
 
-Giả sử key A được cache với trạng thái `ACTIVE` lúc 10:00:00, có `expireAfterWrite=30s`. Ở authoritative registry, operator revoke key A lúc 10:00:05. Nếu cache local chưa được invalidate, verifier có thể vẫn đọc bản `ACTIVE` cũ tới lúc cache hết hạn.
+Suppose key A is cached as `ACTIVE` at 10:00:00 with `expireAfterWrite=30s`. At the authoritative registry, an operator revokes key A at 10:00:05. Until local caches are invalidated, verifiers can still read the stale `ACTIVE` record until expiration.
 
 ```mermaid
 sequenceDiagram
@@ -193,33 +193,33 @@ sequenceDiagram
     participant V as Verifier cache
     participant R as Registry
     participant K as Rotation control
-    C->>V: Request ký bằng key A
+    C->>V: Request signed with key A
     V->>R: Cache miss, load ACTIVE
     R-->>V: ACTIVE / revision 17
     K->>R: Revoke key A / revision 18
-    Note over V: Cache vẫn giữ ACTIVE / revision 17
-    C->>V: Request ký mới bằng key A
-    Note over V: Nếu chỉ dựa vào TTL, có thể chấp nhận sai
-    R-->>K: State REVOKED đã commit
+    Note over V: Cache still holds ACTIVE / revision 17
+    C->>V: New request signed with key A
+    Note over V: Relying only on TTL can falsely accept
+    R-->>K: REVOKED state committed
 ```
 
-Vì vậy `expireAfterWrite` **chỉ giới hạn tuổi của bản ghi cache trong điều kiện bình thường**, không tự đồng bộ với thời điểm revoke. Với key compromise nghiêm trọng, 30 giây chấp nhận key bị revoke có thể không đáp ứng chính sách.
+Hence `expireAfterWrite` **only caps cache record age under normal operation**; it does not synchronize with revocation timing. For a severe key compromise, accepting a revoked key for 30 seconds may violate policy.
 
-### 6.2. Những mức bảo đảm khác nhau
+### 6.2. Different Levels of Assurance
 
-| Cách thiết kế | Tính chất | Hạn chế |
+| Design | Characteristics | Limitations |
 | --- | --- | --- |
-| TTL cục bộ ngắn | Đơn giản, giảm số lần registry lookup | Có cửa sổ stale khi revoke; không biết event đã đến mọi node |
-| TTL + invalidation event | Phản ứng nhanh hơn khi state đổi | Event mất/trễ và race với lookup đang chạy |
-| TTL + revision watermark | Phát hiện metadata cũ hơn revision đã biết | Chỉ tốt nếu watermark có nguồn đáng tin và cập nhật kịp |
-| Cache + authoritative revocation check | Thu hồi mạnh hơn nếu kiểm tra đủ mới trên mỗi request | Thêm độ trễ/độ phụ thuộc vào store, cần xử lý outage |
-| Cache + đồng bộ có barrier/ack trước khi tuyên bố revoke hiệu lực | Có thể đáp ứng policy nghiêm ngặt khi triển khai đúng | Phức tạp, phải xử lý node không phản hồi, mạng phân vùng, đường bypass |
+| Short local TTL | Simple, cuts registry lookups | Stale window on revocation; no guarantee events reached all nodes |
+| TTL + invalidation event | Faster reaction to state changes | Lost/delayed events and races with in-flight lookups |
+| TTL + revision watermark | Detects metadata older than a known revision | Only as strong as watermark source trust and timeliness |
+| Cache + authoritative revocation check | Stronger revocation if checked freshly per request | Adds store latency/dependency; must handle outages |
+| Cache + synchronized barrier/ack before declaring revoke effective | Can satisfy strict policy when properly built | Complex; must handle unresponsive nodes, partitions, bypass paths |
 
-Không mô tả “cache có invalidation pub/sub” như một **bảo đảm** rằng mọi verifier ngừng chấp nhận key tức thì. Event có thể bị mất, tới không theo thứ tự, hoặc một `load` bắt đầu trước invalidate rồi hoàn thành sau, ghi lại snapshot cũ.
+Never describe "a cache with pub/sub invalidation" as a **guarantee** that all verifiers stop accepting a key immediately. Events can be dropped, arrive out of order, or an in-flight `load` that started before invalidation can finish afterward and write a stale snapshot back.
 
-### 6.3. Thiết kế fail-closed khi metadata không đủ mới
+### 6.3. Fail-Closed Design When Metadata Freshness Is Insufficient
 
-Nếu chính sách yêu cầu **revocation freshness bắt buộc**, verifier phải có một điều kiện được xác minh từ nguồn có thẩm quyền hoặc trạng thái đã được đồng bộ đủ mạnh:
+If policy mandates **strict revocation freshness**, the verifier must have an authoritative check or sufficiently strong synchronized state:
 
 ```text
 candidate metadata found in cache
@@ -237,108 +237,108 @@ check key state + effective times + client scope
 verify HMAC + timestamp + nonce atomically
 ```
 
-**Không fallback sang “dùng cache cũ để cho qua”** khi hệ thống không xác định được trạng thái revoke mà policy yêu cầu kiểm tra tức thời. Phân biệt lỗi credential (thường 401) với outage của registry/revocation check (thường 5xx theo API contract) để vận hành xử lý đúng, nhưng cả hai đều **không được tạo Authentication**.
+**Never fall back to "serve stale cache to let requests through"** when revocation state cannot be determined and policy requires real-time checking. Distinguish credential errors (usually 401) from registry/revocation outages (usually 5xx per API contract) for operations, yet **neither may create an `Authentication`**.
 
-### 6.4. Kiểm thời gian hiệu lực ở mỗi request
+### 6.4. Checking Validity Times on Every Request
 
-Ngay cả khi bản ghi metadata còn trong cache, verifier phải so với **đồng hồ server ở request hiện tại**:
+Even while a metadata record remains in cache, the verifier must evaluate against the **current request's server clock**:
 
-- `notBefore`: key chưa đến thời điểm hiệu lực thì chưa được dùng.
-- `acceptUntil`: key hết hạn chấp nhận phải bị từ chối, dù cache entry chưa expire.
-- `REVOKED`: luôn từ chối, không được “kích hoạt lại” do một cache load cũ.
-- `RETIRING`: chỉ có thể chấp nhận trong overlap được xác định rõ.
+- `notBefore`: key must not be used before it takes effect.
+- `acceptUntil`: expired keys must be rejected even if the cache entry has not expired.
+- `REVOKED`: always reject; never "re-enable" due to a stale cache load.
+- `RETIRING`: acceptable only within its explicitly defined overlap window.
 
-Không đồng nhất `cache TTL` với thời gian chấp nhận key. TTL là **thời gian lưu bản ghi**, còn lifecycle policy là **quyết định bảo mật** độc lập.
+Do not equate `cache TTL` with key acceptance lifetime. TTL is **record retention duration**, whereas lifecycle policy is an independent **security decision**.
 
-## 7. Rotation và invalidation qua nhiều instance/gateway
+## 7. Rotation and Invalidation Across Multiple Instances/Gateways
 
-### 7.1. Quy trình thay khóa có kiểm soát
+### 7.1. Controlled Key Rotation Workflow
 
-Một rotation có thể diễn ra qua các bước:
+A rotation may proceed through these steps:
 
-1. Sinh key version mới, lưu trong vault/secret store; metadata bắt đầu ở `STAGED`.
-2. Phân phối secret mới cho client qua kênh riêng an toàn.
-3. Đổi state new key thành `ACTIVE` và old key thành `RETIRING` với overlap có thời hạn, commit revision mới.
-4. Phát event policy/invalidation **sau khi transaction commit**, hoặc dùng outbox đáng tin.
-5. Kiểm tra các verifier node và gateway đã áp dụng revision mới; theo dõi traffic còn dùng key cũ.
-6. Đến deadline hoặc khi cần emergency, chuyển old key thành `REVOKED`; invalidation và xác nhận phạm vi hiệu lực theo policy.
+1. Generate a new key version in the vault/secret store; metadata starts as `STAGED`.
+2. Deliver the new secret to the client over a separate secure channel.
+3. Switch new key state to `ACTIVE` and old key to `RETIRING` with a bounded overlap, committing a new revision.
+4. Emit policy/invalidation events **after transaction commit**, or via a reliable outbox.
+5. Verify verifier nodes and gateways have applied the new revision; monitor traffic still using the old key.
+6. At the deadline or in an emergency, transition the old key to `REVOKED`; invalidate and confirm propagation per policy.
 
-Trong overlap, old và new key có thể được chấp nhận theo policy nhưng **mỗi HTTP request vẫn phải được ký và chống replay**. Việc key mới dùng cùng client identity không cho phép bỏ kiểm nonce, không thay thế idempotency cho request ghi dữ liệu.
+During overlap, both old and new keys may be accepted per policy, yet **every HTTP request must still be signed and replay-protected**. Sharing the same client identity does not allow skipping nonce checks or replacing idempotency on write requests.
 
-### 7.2. Cache các trạng thái khác nhau
+### 7.2. Caching Different Key States
 
-| Registry transition | Rủi ro của cache cũ | Hành động |
+| Registry Transition | Stale Cache Risk | Action |
 | --- | --- | --- |
-| `STAGED` → `ACTIVE` | Cache lưu `STAGED`/negative entry gây 401 giả | Invalidate entry hoặc xác minh revision trước khi từ chối lâu dài |
-| `ACTIVE` → `RETIRING` | Cache chưa biết deadline/overlap mới | Invalidate/refetch; kiểm `acceptUntil` trên mỗi request |
-| `RETIRING` → `REVOKED` | Cache cũ chấp nhận key đã bị revoke | Cơ chế revocation freshness và fail-closed theo policy |
-| Thay client scope/authorities | Cache có quyền cũ | Invalidate scope/permission metadata hoặc tra policy đủ mới |
-| Đổi `secretRef`/key version | Nhầm key material nếu dùng cache key không chứa version | Chọn version mới độc lập; xóa snapshot cũ đúng scope |
+| `STAGED` → `ACTIVE` | Cached `STAGED`/negative entry causes false 401s | Invalidate entry or check revision before prolonged rejections |
+| `ACTIVE` → `RETIRING` | Cache lacks new deadline/overlap | Invalidate/refetch; enforce `acceptUntil` on every request |
+| `RETIRING` → `REVOKED` | Stale cache accepts revoked key | Revocation freshness check and fail-closed per policy |
+| Client scope/authorities change | Cache holds stale permissions | Invalidate scope/permission metadata or query sufficiently fresh policy |
+| `secretRef`/key version changes | Wrong key material if cache key omits version | Select new version independently; evict properly scoped old snapshot |
 
-### 7.3. Race giữa load, invalidate và event out-of-order
+### 7.3. Races Between Load, Invalidation, and Out-of-Order Events
 
-Một tình huống khó:
+A subtle race:
 
 ```text
-T1: Node bắt đầu load metadata revision=41
-T2: Registry commit revoke revision=42
-T3: Node nhận invalidate/revision=42
-T4: Tác vụ load T1 hoàn thành và ghi revision=41 vào cache
-T5: Request mới đọc cache revision=41
+T1: Node begins loading metadata revision=41
+T2: Registry commits revoke revision=42
+T3: Node receives invalidate/revision=42
+T4: Load from T1 completes and writes revision=41 into cache
+T5: New request reads cached revision=41
 ```
 
-Chỉ gọi `cache.invalidate(keyId)` tại T3 **chưa đủ**. Để giảm race, có thể dùng policy watermark/revision tăng đơn điệu và kiểm tra loaded revision trước khi dùng/cài lại cache. Với yêu cầu mạnh, những quyết định không đủ fresh phải được chặn thay vì xem revision thấp là hợp lệ.
+Calling `cache.invalidate(keyId)` at T3 **is not enough**. To mitigate races, use monotonically increasing policy watermarks/revisions and verify loaded revisions before using or populating the cache. Under strict requirements, decisions lacking sufficient freshness must be blocked rather than treating lower revisions as valid.
 
-Một watermark chỉ có ý nghĩa khi **nguồn và độ mới của watermark** đáng tin. Nếu node đã mất kết nối với control plane, nó không thể suy ra chắc chắn “không có revoke mới”. Cần xác định thời gian được phép chạy offline và hành vi fail-closed trong incident.
+A watermark is only meaningful if the **source and freshness of the watermark** are trustworthy. If a node loses connectivity to the control plane, it cannot safely assume "no new revocations occurred." Define allowed offline durations and fail-closed incident behavior.
 
-### 7.4. Multi-region và điểm verify tại gateway
+### 7.4. Multi-Region and Verification at the Gateway
 
-Nếu gateway tự xác minh HMAC, metadata cache có thể nằm **ở cả gateway và backend**. Mỗi nơi có revision, TTL và trust boundary riêng. Một key bị revoke tại backend nhưng gateway còn cache ACTIVE có thể là đường bypass nếu backend tin `X-Verified-Client` do gateway gửi mà không kiểm gateway identity và propagation.
+If the gateway verifies HMAC itself, metadata caches may exist **at both the gateway and backend**. Each has its own revision, TTL, and trust boundary. A key revoked at the backend while still cached `ACTIVE` at the gateway creates a bypass if the backend trusts gateway-sent `X-Verified-Client` without verifying gateway identity and propagation.
 
-Thiết kế phải xác định **ai là nguồn sự thật của key state**, điểm nào verify signature, và ai chịu trách nhiệm revoke/invalidation. Log/audit nên ghi key rotation ID, revision được áp dụng và trạng thái propagation, không log shared secret hay raw key ID không cần thiết.
+Design must define **who is the source of truth for key state**, where signatures are verified, and who owns revocation/invalidation. Logs/audits should record key rotation ID, applied revision, and propagation status—not shared secrets or unnecessary raw key IDs.
 
-## 8. Cache stampede, negative caching và circuit breaker
+## 8. Cache Stampede, Negative Caching, and Circuit Breakers
 
-### 8.1. Cache stampede khi key nóng hết hạn
+### 8.1. Cache Stampede When a Hot Key Expires
 
-Một key thường dùng có thể đại diện hàng nghìn request/giây. Nếu 1.000 request cùng phát hiện cache miss và cùng truy registry, một lần TTL expiry có thể gây **thundering herd**.
+A single popular key can account for thousands of requests/second. If 1,000 requests simultaneously hit a cache miss and query the registry, one TTL expiry causes a **thundering herd**.
 
-Cách giảm tải:
+Load-shedding techniques:
 
-- Dùng **single-flight per key**: chỉ một load đang chạy cho một cache key trong một instance, các request khác cùng chờ kết quả.
-- Giới hạn concurrency/pool connection đối với registry.
-- Áp bounded timeout/retry với jitter; không retry vô hạn.
-- Tránh expire đồng loạt bằng phân bố thời điểm refresh/TTL phù hợp.
-- Cân nhắc `refreshAfterWrite`/stale-while-revalidate **chỉ khi** chính sách chấp nhận metadata stale; tuyệt đối không dùng như đường bỏ qua revoke.
-- Theo dõi physical registry calls, cache load duration và timeouts, không chỉ hit ratio.
+- Use **per-key single-flight**: only one in-flight load per cache key inside an instance; concurrent callers await the same result.
+- Bound registry concurrency and connection pools.
+- Apply bounded timeouts/retries with jitter; never retry indefinitely.
+- Avoid synchronized expiry via staggered refresh/TTL jitter.
+- Consider `refreshAfterWrite`/stale-while-revalidate **only when** policy permits stale metadata; never use it as a way around revocation.
+- Track physical registry calls, cache load duration, and timeouts—not just hit ratio.
 
-Single-flight **cục bộ** không bảo đảm chỉ một load trên toàn cụm. Nếu 100 instance cùng cold-start, registry vẫn có thể chịu 100 loads cho một key; cần công suất, rate limit và startup warmup được thiết kế phù hợp.
+**Local** single-flight does not guarantee one load cluster-wide. If 100 instances cold-start together, the registry can still receive 100 loads for a key; plan capacity, rate limits, and startup warmup accordingly.
 
-### 8.2. Negative caching
+### 8.2. Negative Caching
 
-Một key ID chưa tồn tại có thể được trả `NOT_FOUND`. Cache ngắn kết quả âm giúp giảm lặp truy vấn khi attacker hoặc client lỗi liên tục gọi cùng ID, nhưng có rủi ro:
+A nonexistent key ID may return `NOT_FOUND`. Briefly caching negative results reduces repeated queries when an attacker or misconfigured client loops on the same ID, but introduces risks:
 
-1. Key mới được stage/activate sau khi kết quả `NOT_FOUND` đã cache có thể bị từ chối cho tới hết TTL.
-2. Attacker tạo vô hạn key IDs khác nhau khiến negative cache bị lấp đầy.
-3. Caching key ID sai format thay vì reject trước lookup làm tăng nguy cơ bị khai thác.
-4. Nhầm timeout/registry error với not-found rồi cache lỗi như “không tồn tại” có thể che giấu outage.
+1. A key staged/activated after `NOT_FOUND` was cached may be rejected until TTL expires.
+2. An attacker sending endless distinct key IDs can fill the negative cache.
+3. Caching malformed key IDs instead of rejecting before lookup increases abuse surface.
+4. Confusing timeouts/registry errors with not-found and caching errors as "does not exist" masks outages.
 
-Chính sách an toàn thường là **không negative-cache lúc đầu**, đo tải `not_found` trước, rồi chỉ bổ sung TTL ngắn, capacity riêng và invalidation khi activation thực sự có nhu cầu. Không cache `ERROR` thành `NOT_FOUND`.
+Safe policy usually starts **without negative caching**, measures `not_found` load first, and only adds short-TTL, separately bounded negative entries with activation invalidation if genuinely needed. Never cache `ERROR` as `NOT_FOUND`.
 
-### 8.3. Circuit breaker và fail closed
+### 8.3. Circuit Breakers and Fail Closed
 
-Khi registry bị outage, circuit breaker có thể ngăn thêm calls gây quá tải. Tuy nhiên:
+During a registry outage, a circuit breaker prevents cascading overload. However:
 
-- Không nên trả một key `ACTIVE` cũ vô thời hạn chỉ vì circuit đang open.
-- Nếu metadata freshness bắt buộc và không thể xác định trạng thái hiện tại, từ chối xác thực an toàn, trả 5xx theo policy nếu đó là lỗi dependency.
-- Không cho phép request không có signature đi tiếp chỉ vì cache/store lỗi.
-- Log reason ở mức đã che dữ liệu và metric `store_unavailable` để phân biệt với credential invalid.
+- Never keep returning an old `ACTIVE` key indefinitely just because the circuit is open.
+- If metadata freshness is mandatory and current state cannot be verified, safely reject authentication and return 5xx per policy for dependency errors.
+- Never allow unsigned requests through just because the cache/store failed.
+- Log scrubbed reasons and emit `store_unavailable` metrics to distinguish outages from invalid credentials.
 
-## 9. Ví dụ Java: cache metadata bằng Caffeine
+## 9. Java Example: Caching Metadata with Caffeine
 
-Ví dụ này chỉ cache **metadata**, không chứa shared secret. Một `KeySecretProvider` riêng (không triển khai ở đây) vẫn chịu trách nhiệm cung cấp key material an toàn cho HMAC verifier sau bước policy.
+This example caches **metadata only**, without shared secrets. A separate `KeySecretProvider` (omitted here) remains responsible for securely supplying key material to the HMAC verifier after policy checks.
 
-### 9.1. Model metadata bất biến
+### 9.1. Immutable Metadata Model
 
 ```java
 import java.time.Instant;
@@ -358,9 +358,9 @@ record HmacKeyMetadata(
 ) {}
 ```
 
-`record` làm việc truyền snapshot trong JVM rõ ràng hơn nhưng **không tự làm dữ liệu an toàn để log**. Không gọi `log.info("{}", metadata)` trong production; reference của client/tenant vẫn có thể thuộc phạm vi dữ liệu nhạy cảm. Các giá trị phải đến từ registry đáng tin và được validate trước khi đưa vào quyết định bảo mật.
+Using a `record` makes snapshot passing inside the JVM explicit, but **does not automatically make the data safe to log**. Never call `log.info("{}", metadata)` in production; client/tenant references may still be sensitive. Values must originate from a trusted registry and be validated before entering security decisions.
 
-### 9.2. Cache bounded, TTL ngắn và không cache lỗi
+### 9.2. Bounded Cache, Short TTL, No Error Caching
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -423,20 +423,20 @@ public final class CachedKeyMetadataResolver {
 }
 ```
 
-Ở đây:
+Here:
 
-- `maximumSize` giới hạn số entry, không phải tổng heap bytes chính xác.
-- `expireAfterWrite` đặt tuổi cache theo thời điểm load/write, không theo timestamp HMAC của client.
-- `recordStats` phục vụ hit/miss/eviction statistics với chi phí quan sát cần được đo.
-- `cache.get(key, mappingFunction)` có khả năng phối hợp concurrent loads cho cùng cache key trong **một cache instance**, giúp giảm stampede cục bộ.
-- Khi repository trả `Optional.empty()`, mapping function trả `null`; trong ví dụ này **không giữ negative entry**.
-- Nếu repository ném exception, code không đổi exception thành `null`/not-found; caller phải phân loại dependency failure và fail closed.
+- `maximumSize` bounds entry count, not exact total heap bytes.
+- `expireAfterWrite` ages cache entries from write/load time, not from the client's HMAC timestamp.
+- `recordStats` enables hit/miss/eviction statistics with observation overhead that should be measured.
+- `cache.get(key, mappingFunction)` coordinates concurrent loads for the same cache key within **one cache instance**, curbing local stampedes.
+- When the repository returns `Optional.empty()`, the mapping function returns `null`; this example **does not retain negative entries**.
+- If the repository throws an exception, the code does not turn it into `null`/not-found; callers must classify dependency failures and fail closed.
 
-**Giới hạn bảo mật của snippet:** Resolver chỉ cho một **metadata candidate snapshot**. Nó **chưa bảo đảm revocation freshness**. Khi triển khai phải có cơ chế kiểm state, effective time, policy revision/invalidation đủ mạnh theo yêu cầu thu hồi; không coi `invalidateKey` đơn lẻ là đủ chống race hoặc mất event.
+**Security limitation of this snippet:** The resolver yields only a **candidate metadata snapshot**. It **does not yet guarantee revocation freshness**. Implementations must add state checks, effective-time checks, and sufficiently strong policy revision/invalidation checks per revocation requirements; do not treat `invalidateKey` alone as sufficient against races or dropped events.
 
-### 9.3. Kiểm state và deadline trên mọi request
+### 9.3. Checking State and Deadlines on Every Request
 
-Ví dụ helper kiểm các điều kiện thời gian **sau khi đã xác định snapshot đủ mới**:
+Example helper checking time conditions **after confirming the snapshot is fresh enough**:
 
 ```java
 import java.time.Clock;
@@ -471,31 +471,31 @@ final class HmacKeyLifecyclePolicy {
 }
 ```
 
-Điểm này tách **điều kiện time/state** khỏi **tính mới của snapshot**. Nếu metadata `ACTIVE` đang cache nhưng authoritative registry đã revoke, helper vẫn có thể trả `true`. Vì vậy phải kiểm **freshness/revocation policy trước khi tin state**. Không dùng helper như cơ chế bảo vệ hoàn chỉnh trong môi trường yêu cầu revoke tức thời.
+This separates **time/state rules** from **snapshot freshness**. If cached metadata is `ACTIVE` while the authoritative registry has already revoked it, this helper can still return `true`. Therefore verify **freshness/revocation policy before trusting state**. Never rely on this helper as complete protection where immediate revocation is required.
 
-Một verifier có thể thực hiện theo thứ tự:
+A verifier may execute in this order:
 
 ```text
-1. Match route/method cần HMAC.
-2. Parse và validate signed metadata, key ID, signature format.
-3. Resolve HmacKeyMetadata candidate (cache hoặc registry).
-4. Đảm bảo metadata revision/freshness đạt yêu cầu bảo mật.
-5. Kiểm lifecycle, time window, key owner/tenant/scope.
-6. Resolve secret an toàn; dựng canonical request và kiểm HMAC.
-7. Kiểm timestamp và atomic check-and-record nonce.
-8. Xây Authentication từ registry-side principal/authorities.
-9. Authorization kiểm quyền route và resource/tenant.
+1. Match route/method requiring HMAC.
+2. Parse and validate signed metadata, key ID, signature format.
+3. Resolve candidate HmacKeyMetadata (cache or registry).
+4. Ensure metadata revision/freshness meets security requirements.
+5. Check lifecycle, time window, key owner/tenant/scope.
+6. Safely resolve secret; build canonical request and verify HMAC.
+7. Check timestamp and atomically check-and-record nonce.
+8. Construct Authentication from registry-side principal/authorities.
+9. Authorization checks route and resource/tenant permissions.
 ```
 
-Một số hệ thống chọn kiểm signature trước freshness hoặc timestamp trước lookup để giảm chi phí tấn công; thứ tự có thể khác theo threat model. Nhưng **không bước nào được bỏ qua**, và không công khai chi tiết key tồn tại hay đã revoke trong response khi điều đó có thể giúp enumeration.
+Some systems verify the signature before freshness, or timestamp before lookup, to reduce attack cost; ordering may vary with threat model. However, **no step may be skipped**, and never expose whether a key exists or is revoked in responses where it aids enumeration.
 
-## 10. WebFlux: cache async, không block event loop
+## 10. WebFlux: Async Caching Without Blocking the Event Loop
 
-Trong Spring WebFlux, key lookup thực hiện trong `WebFilter`/`ReactiveAuthenticationManager` nên phải **compose** publisher với request pipeline. Không dùng `.block()` trên Netty event loop và không gọi `.subscribe()` độc lập để điền cache rồi cho request đi tiếp.
+In Spring WebFlux, key lookup occurs inside a `WebFilter`/`ReactiveAuthenticationManager` and must **compose** publishers into the request pipeline. Never call `.block()` on the Netty event loop and never call a standalone `.subscribe()` just to populate a cache while letting the request proceed.
 
-### 10.1. Dùng AsyncCache cho repository bất đồng bộ
+### 10.1. Using `AsyncCache` for Asynchronous Repositories
 
-Nếu key registry có Java `CompletableFuture` API, Caffeine hỗ trợ `AsyncCache`:
+If the key registry exposes a Java `CompletableFuture` API, Caffeine supports `AsyncCache`:
 
 ```java
 import com.github.benmanes.caffeine.cache.AsyncCache;
@@ -506,7 +506,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import reactor.core.publisher.Mono;
 
 interface AsyncHmacKeyRegistry {
-    // null biểu thị not found, exception biểu thị dependency error.
+    // null indicates not found, exception indicates dependency error.
     CompletableFuture<HmacKeyMetadata> findById(String keyId);
 }
 
@@ -523,8 +523,8 @@ public final class ReactiveCachedKeyMetadataResolver {
     }
 
     Mono<HmacKeyMetadata> resolve(String candidateKeyId) {
-        // Phải validate candidateKeyId bằng cùng format/length policy
-        // trước khi gọi method này.
+        // Must validate candidateKeyId with the same format/length policy
+        // before calling this method.
         return Mono.defer(() -> Mono.fromFuture(
             cache.get(candidateKeyId,
                 (keyId, executor) -> registry.findById(keyId))
@@ -535,15 +535,15 @@ public final class ReactiveCachedKeyMetadataResolver {
 }
 ```
 
-Ví dụ chỉ minh họa **cache async theo key**; không xử lý vòng đời, phân quyền hay cách body được ký. `AsyncCache` có thể chia sẻ in-flight load cho cùng key trên một instance, giúp giảm số calls. Với `null` result, Caffeine không giữ một positive entry; lỗi future không được biến thành “key không tồn tại”.
+This example illustrates only **per-key async caching**; it does not handle lifecycle, authorization, or body signing. `AsyncCache` can share an in-flight load for the same key per instance, cutting duplicate calls. On a `null` result, Caffeine retains no positive entry; failed futures must never be turned into "key does not exist."
 
-**Lưu ý cancellation:** Khi nhiều subscriber dùng chung một `CompletableFuture` từ async cache, hành vi cancellation của adapter Reactor có thể tác động future chung tùy phiên bản/operator. Cần dùng cách bọc future/adapter có chính sách **không hủy shared load vì một request disconnect** và kiểm thử điều đó; nếu dùng phiên bản Reactor hỗ trợ, cân nhắc overload `Mono.fromFuture(future, true)` để suppress cancellation tới future. Không để một client cancel làm hỏng lookup đang được các request hợp lệ khác chờ.
+**Cancellation caveat:** When multiple subscribers share a `CompletableFuture` from an async cache, Reactor adapter cancellation behavior can affect the shared future depending on version/operators. Wrap the future/adapter with a policy that **does not cancel shared loads when one request disconnects** and test it explicitly; on Reactor versions that support it, consider `Mono.fromFuture(future, true)` to suppress cancellation propagation to the future. Never let one client cancellation break a lookup awaited by other legitimate requests.
 
-Nếu registry có sẵn `Mono<HmacKeyMetadata>` thay vì Future, không chuyển nó thành blocking API. Thiết kế một adapter bất đồng bộ hoặc per-key coalescing bằng các primitive phù hợp với framework, kiểm soát cancel/retry và eviction rõ ràng.
+If the registry already returns `Mono<HmacKeyMetadata>` instead of a `Future`, do not convert it into a blocking API. Build an asynchronous adapter or per-key coalescing using framework-appropriate primitives, explicitly controlling cancellation, retries, and eviction.
 
-### 10.2. Reactor Context không được cache theo key
+### 10.2. Reactor Context Must Not Be Cached by Key
 
-Sau khi xác minh HMAC thành công, Spring Security WebFlux đặt danh tính vào Reactor Context:
+After successful HMAC verification, Spring Security WebFlux stores the identity in the Reactor Context:
 
 ```java
 return chain.filter(exchange)
@@ -552,32 +552,32 @@ return chain.filter(exchange)
     );
 ```
 
-Đây là scope của **request subscription hiện tại**, không phải một dữ liệu cache theo key ID. Hai request dùng cùng HMAC key vẫn cần signature/timestamp/nonce riêng. Không lưu `Authentication` hay `SecurityContext` trong `AsyncCache` để tái sử dụng giữa nhiều request.
+This is scoped to the **current request subscription**, not data cached by key ID. Two requests using the same HMAC key still require distinct signatures/timestamps/nonces. Never store `Authentication` or `SecurityContext` in `AsyncCache` for reuse across requests.
 
-## 11. Giám sát cache: metric và log nào hữu ích?
+## 11. Monitoring Caches: Which Metrics and Logs Help?
 
-### 11.1. Định nghĩa những phép đo khác nhau
+### 11.1. Distinguishing Different Measurements
 
-| Metric | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Notes |
 | --- | --- | --- |
-| `hmac_key_metadata_cache_hit_total` | Cache trả metadata ứng viên | Chưa chứng minh key được phép dùng |
-| `hmac_key_metadata_cache_miss_total` | Không có entry hợp lệ trong local cache | Có thể dẫn tới registry call |
-| `hmac_key_metadata_cache_eviction_total` | Eviction bởi size/TTL/policy | Không đồng nghĩa revoke |
-| `hmac_key_metadata_cache_load_duration_seconds` | Thời gian load từ registry cho miss | Đo riêng physical store latency |
-| `hmac_key_registry_errors_total` | Lỗi registry/vault | Không trộn với not-found |
-| `hmac_key_policy_revision_applied` | Revision policy node đang dùng | Theo dõi stale nodes/gateway |
-| `hmac_key_policy_refresh_age_seconds` | Thời gian kể từ lần policy refresh thành công | Giúp alert mất đồng bộ |
-| `hmac_key_state_rejections_total` | Từ chối `revoked/expired/not_active` | Phát hiện client key cũ, không nói lỗi cache |
-| `hmac_authentication_total` | Signature/timestamp/nonce thành công hoặc thất bại | Phân biệt với cache hit |
-| `hmac_authorization_denied_total` | HMAC đã xác thực nhưng thiếu quyền | Thường liên quan 403, không phải lookup error |
+| `hmac_key_metadata_cache_hit_total` | Cache returned candidate metadata | Does not yet prove the key is permitted |
+| `hmac_key_metadata_cache_miss_total` | No valid entry in local cache | May trigger a registry call |
+| `hmac_key_metadata_cache_eviction_total` | Eviction due to size/TTL/policy | Not synonymous with revocation |
+| `hmac_key_metadata_cache_load_duration_seconds` | Time to load from registry on miss | Measure physical store latency separately |
+| `hmac_key_registry_errors_total` | Registry/Vault errors | Do not mix with not-found |
+| `hmac_key_policy_revision_applied` | Policy revision currently applied by node | Detect stale nodes/gateways |
+| `hmac_key_policy_refresh_age_seconds` | Time since last successful policy refresh | Enables alerts on sync loss |
+| `hmac_key_state_rejections_total` | Rejections for `revoked/expired/not_active` | Detects stale client keys, not cache bugs |
+| `hmac_authentication_total` | Signature/timestamp/nonce successes or failures | Distinct from cache hits |
+| `hmac_authorization_denied_total` | Valid HMAC but missing permissions | Typically maps to 403, not lookup error |
 
-Micrometer có binder cho Caffeine:
+Micrometer provides a binder for Caffeine:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.cache.CaffeineCacheMetrics;
 
-// Gọi sau khi tạo cache và bật recordStats().
+// Call after creating the cache with recordStats() enabled.
 CaffeineCacheMetrics.monitor(
     meterRegistry,
     cachedResolver.cacheForMetrics(),
@@ -585,20 +585,20 @@ CaffeineCacheMetrics.monitor(
 );
 ```
 
-Đoạn này là fragment trong nơi có `meterRegistry` và `cachedResolver` đã khởi tạo. Tên series Prometheus thực sự phụ thuộc Micrometer exporter, version và cấu hình. Không mặc định một bộ counter có nhãn `keyId` xuất hiện hoặc cần thiết.
+This is a fragment where `meterRegistry` and `cachedResolver` are already initialized. Exact Prometheus series names depend on the Micrometer exporter, version, and configuration. Do not assume counters tagged with `keyId` exist or are desirable.
 
-### 11.2. Tỷ lệ cache hit và lookup error
+### 11.2. Cache Hit Ratio and Lookup Error Ratio
 
-Tỷ lệ hit định nghĩa theo window:
+Hit ratio over a window is defined as:
 
 \[
 \text{hit ratio} =
 \frac{\text{cache hits}}{\text{cache hits} + \text{cache misses}}
 \]
 
-Nếu hệ thống có negative cache hoặc nhiều tầng L1/L2, cần xác định có tính negative hit và mỗi tier riêng hay không. Một “hit ratio 99%” có thể vẫn che lỗi **old key được accept sau revoke**.
+If the system uses negative caching or multiple L1/L2 tiers, define whether negative hits are counted and measure each tier separately. A "99% hit ratio" can still mask a bug where **old keys remain accepted after revocation**.
 
-Khi có Prometheus metrics `hmac_key_lookup_attempts_total` do ứng dụng định nghĩa, có thể xem error ratio:
+Given an application-defined Prometheus counter `hmac_key_lookup_attempts_total`, you can compute the error ratio:
 
 ```promql
 sum(rate(hmac_key_lookup_attempts_total{outcome="error"}[5m]))
@@ -609,45 +609,45 @@ clamp_min(
 )
 ```
 
-Đây là **lỗi lookup hạ tầng**, không phải authentication failure ratio; `not_found`, `signature_invalid` và `nonce_replay` cần metric riêng. Truy vấn phải được điều chỉnh theo metric names thực và các nhãn `stage` khi ứng dụng đo cả logical và physical lookups.
+This measures **infrastructure lookup errors**, not authentication failure rate; `not_found`, `signature_invalid`, and `nonce_replay` require separate metrics. Adjust queries to your real metric names and `stage` labels when measuring both logical and physical lookups.
 
-### 11.3. Không tạo cardinality vô hạn hoặc làm lộ secret
+### 11.3. Avoid Unbounded Cardinality or Leaking Secrets
 
-Các nhãn an toàn thường có thể là `cache_tier=L1`, `outcome=hit/miss/error`, `region` cố định và `policy_state` thuộc enum. Tránh nhãn:
+Safe tags are typically `cache_tier=L1`, `outcome=hit/miss/error`, fixed `region`, and enum `policy_state`. Avoid tags like:
 
 ```text
-keyId, clientId chưa xác thực, tenantId tùy ý, nonce,
+keyId, unauthenticated clientId, arbitrary tenantId, nonce,
 signature, bodyDigest, rawUri, requestId, exceptionMessage
 ```
 
-Ngay cả khi hash key ID, cardinality vẫn có thể tăng theo số key khác nhau mà attacker gửi. Hãy dùng audit log có kiểm soát/opaque reference khi cần truy tìm key cụ thể; metrics dành cho thống kê tổng hợp có nhãn hữu hạn.
+Even hashed key IDs can grow cardinality unboundedly with the number of keys an attacker invents. Use access-controlled audit logs/opaque references when tracing a specific key; reserve metrics for aggregate statistics with bounded labels.
 
-## 12. Kiểm thử cache: đúng hiệu năng và không bỏ qua revoke
+## 12. Testing Caches: Right Performance Without Bypassing Revocation
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| Tình huống | Cache/lookup mong đợi | Bảo mật mong đợi |
+| Scenario | Expected Cache/Lookup | Expected Security |
 | --- | --- | --- |
-| Key `ACTIVE` lần đầu, metadata hợp lệ | MISS → registry load | Vẫn kiểm HMAC + timestamp + nonce |
-| Cùng key, request mới hợp lệ | HIT | Không tái sử dụng Authentication của request trước |
-| Key ID không tồn tại | MISS → not-found; không positive cache | 401 theo contract, không tiết lộ key tồn tại |
-| Key ID dài/bất thường/duplicate header | Từ chối trước lookup | Không tạo cache entry hoặc metric tag theo input |
-| Registry timeout | Lookup error, không lưu như not-found | Fail closed; 5xx theo policy |
-| Key `STAGED` còn trong cache nhưng vừa ACTIVE | Invalidation/refetch hoặc freshness barrier | Chấp nhận key mới đúng thời điểm policy cho phép |
-| Key `ACTIVE` trong cache nhưng registry đã REVOKED | Snapshot stale phải bị phát hiện theo guarantee đã chọn | Không xác thực bằng key bị thu hồi ngoài freshness budget |
-| Key `RETIRING` quá `acceptUntil` | Cache có thể HIT | Vẫn từ chối theo đồng hồ hiện tại |
-| Thay authorities/client scope | Refetch/invalidation theo policy | Không giữ quyền cũ sau thời hạn cho phép |
-| Hai tenant có cùng local key ID | Namespace/cache key không collision | Tenant A không dùng nhầm metadata tenant B |
-| Nhiều request cùng miss một hot key | Coalesce per-key, store calls được giới hạn | Không fallback cho qua vì quá tải |
-| Một nghìn key ID không tồn tại khác nhau | Bounded cache, cardinality hữu hạn | Không gây memory/metrics DoS |
-| Load cũ hoàn thành sau revoke event | Revision guard phát hiện snapshot cũ | Không “hồi sinh” key đã bị revoke |
-| Gateway verify và backend verify cùng key | Policy revision được quan sát ở cả hai | Không còn một hop dùng key cũ ngoài policy |
-| Request HMAC đúng nhưng thiếu authority | Metadata HIT/FOUND | 403 sau authorization, không coi cache lỗi |
-| WebFlux request bị cancel khi shared async load | Shared load khác không bị hỏng | Không làm ảnh hưởng request đồng thời |
+| First `ACTIVE` key request, valid metadata | MISS → registry load | Still verifies HMAC + timestamp + nonce |
+| Same key, new valid request | HIT | Never reuses prior request's `Authentication` |
+| Nonexistent key ID | MISS → not-found; no positive cache | 401 per contract, never discloses key existence |
+| Overlong/malformed key ID / duplicate header | Rejected before lookup | No cache entry or input-derived metric tag created |
+| Registry timeout | Lookup error, not stored as not-found | Fail closed; 5xx per policy |
+| Cached `STAGED` key just transitioned to `ACTIVE` | Invalidation/refetch or freshness barrier | Accepts new key promptly per policy |
+| Cached `ACTIVE` key `REVOKED` in registry | Stale snapshot caught per chosen guarantee | Never authenticates with revoked key outside freshness budget |
+| `RETIRING` key past `acceptUntil` | Cache may HIT | Still rejected against current clock |
+| Authorities/client scope changed | Refetch/invalidation per policy | Does not retain old permissions past allowed lag |
+| Two tenants share the same local key ID | Namespaced cache keys do not collide | Tenant A cannot accidentally use tenant B metadata |
+| Many concurrent misses on a hot key | Coalesced per key, store calls bounded | Never falls back to passing under overload |
+| One thousand distinct nonexistent key IDs | Bounded cache, bounded cardinality | No memory/metrics DoS |
+| Stale load finishes after revoke event | Revision guard catches stale snapshot | Never "resurrects" revoked key |
+| Both gateway and backend verify the same key | Policy revision observed at both | Neither hop uses stale key outside policy |
+| Valid HMAC but insufficient authority | Metadata HIT/FOUND | 403 after authorization, not treated as cache error |
+| WebFlux request cancelled during shared async load | Other shared loads remain intact | Does not disrupt concurrent requests |
 
-### 12.2. Test TTL không dùng sleep
+### 12.2. Testing TTL Without `sleep`
 
-Caffeine cho phép custom `Ticker` để điều khiển đồng hồ TTL trong test. Ví dụ:
+Caffeine supports a custom `Ticker` to control TTL clocks in tests. Example:
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -672,46 +672,46 @@ assertThat(cache.getIfPresent("key-version-a"))
     .isNull();
 ```
 
-Đoạn trên là fragment trong một test class dùng AssertJ. Nó chỉ chứng minh **TTL eviction semantics**, không chứng minh toàn bộ cơ chế revoke. Muốn kiểm `notBefore`/`acceptUntil`, dùng `Clock.fixed`/clock điều khiển riêng cho lifecycle policy; đừng dùng cache ticker thay cho thời gian thực của key.
+This snippet is a fragment inside an AssertJ test class. It proves only **TTL eviction semantics**, not the entire revocation mechanism. To test `notBefore`/`acceptUntil`, inject a dedicated `Clock.fixed`/controllable clock for lifecycle policy; do not substitute the cache ticker for real key validity time.
 
-### 12.3. Kiểm thử race và key revocation
+### 12.3. Testing Races and Key Revocation
 
-Để tái hiện race có chủ đích:
+To reproduce the race intentionally:
 
-1. Registry trả revision 10 và giữ một async load chưa hoàn thành.
-2. Control plane commit revoke revision 11.
-3. Node nhận invalidation/revision watermark 11.
-4. Cho async load cũ revision 10 hoàn thành sau event.
-5. Gửi request HMAC mới và xác minh policy **không chấp nhận** snapshot revision 10 theo guarantee.
+1. Registry returns revision 10 while holding an unfinished async load.
+2. Control plane commits revoke revision 11.
+3. Node receives invalidation/revision watermark 11.
+4. Allow the old async load (revision 10) to complete after the event.
+5. Send a new HMAC request and verify the policy **rejects** the revision 10 snapshot per guarantee.
 
-Nếu chỉ gọi `cache.invalidate(...)` mà test vẫn cho request bằng key cũ thành công, thiết kế chưa đáp ứng yêu cầu revocation freshness. Cần sửa policy/revision gate, chứ không chỉ giảm TTL để che race trong test.
+If calling `cache.invalidate(...)` still lets the test request with the old key succeed, the design does not satisfy revocation freshness. Fix the policy/revision gate rather than merely lowering TTL to mask the race in tests.
 
-### 12.4. Load test và latency
+### 12.4. Load Testing and Latency
 
-Một bài benchmark hữu ích phải giữ cân bằng những biến:
+A useful benchmark holds these variables constant:
 
-- Cùng phân bố key IDs và số request/giây giữa các cấu hình.
-- Tỷ lệ cache hit/miss/negative-hit và tỉ lệ lỗi registry.
-- Kích thước metadata, concurrency, số instance và giới hạn memory.
-- Separate latency của metadata cache, secret provider, HMAC CPU và nonce store.
-- Thời điểm rotate/revoke và cách event propagation diễn ra.
-- P50/P95/P99 của authentication pipeline, HTTP error ratio và throughput.
+- Identical key ID distribution and requests/second across configurations.
+- Cache hit/miss/negative-hit ratios and registry error rate.
+- Metadata size, concurrency, instance count, and memory limits.
+- Separate latencies of metadata cache, secret provider, HMAC CPU, and nonce store.
+- Timing of rotation/revocation and how event propagation occurs.
+- Authentication pipeline p50/p95/p99, HTTP error ratio, and throughput.
 
-Không coi “tăng throughput” là thành công nếu test phát hiện key `REVOKED` vẫn được chấp nhận. Hiệu năng chỉ hợp lệ khi **các invariant bảo mật giữ nguyên**.
+Never declare "higher throughput" a success if tests detect `REVOKED` keys still being accepted. Performance is valid only when **security invariants hold**.
 
-## 13. Checklist triển khai Cache key metadata
+## 13. Key Metadata Caching Implementation Checklist
 
-1. **Chọn dữ liệu cache:** chỉ metadata/reference được phép; tách secret material, nonce store và per-request Authentication.
-2. **Định nghĩa cache key đúng scope:** key ID unique hay tenant-scoped, protocol version, không tin tenant/client header trước xác thực.
-3. **Validate input trước lookup:** giới hạn độ dài/format/duplicate header, không dùng raw input làm metric label.
-4. **Thiết lập capacity và TTL:** có maximum size, đo memory/GC và cache hit/miss; TTL không phải thời hạn key.
-5. **Chốt revocation freshness guarantee:** TTL-only hay cần invalidation/revision/barrier/authoritative check; fail closed khi không đủ độ mới theo policy.
-6. **Kiểm lifecycle mỗi request:** `STAGED`, `ACTIVE`, `RETIRING`, `REVOKED`, `notBefore` và `acceptUntil` từ dữ liệu tin cậy.
-7. **Thiết kế rotation và invalidate an toàn:** commit state, phát event đáng tin, theo dõi revision trên mọi verifier/gateway và xử lý race load-after-invalidate.
-8. **Giảm stampede:** single-flight per key, registry concurrency limit, timeout/backoff và kiểm cold-start toàn cụm.
-9. **Cân nhắc negative caching:** không cache lỗi hạ tầng thành not-found; giới hạn TTL/capacity và làm mới khi activation.
-10. **Giữ xác thực theo từng request:** vẫn kiểm canonical request/HMAC, timestamp/nonce nguyên tử, key owner/scope và authorization 401/403 rõ ràng.
-11. **Instrument vừa đủ:** cache metrics, store latency, revocation propagation, authn/authz outcomes; không log hoặc export secret/keyId/nonce/signature.
-12. **Kiểm thử security và performance cùng nhau:** TTL, stale snapshot, revoke tức thời theo policy, concurrency, WebFlux cancellation, gateway rewrite và load test.
+1. **Choose cached data:** only permitted metadata/references; separate secret material, nonce store, and per-request `Authentication`.
+2. **Scope cache keys properly:** globally unique vs tenant-scoped key IDs, protocol version, never trusting pre-auth tenant/client headers.
+3. **Validate inputs before lookup:** length/format/duplicate header bounds, never using raw input as a metric label.
+4. **Configure capacity and TTL:** maximum size, measure memory/GC and hit/miss; TTL is not key validity lifetime.
+5. **Lock down revocation freshness guarantee:** TTL-only vs invalidation/revision/barrier/authoritative check; fail closed when freshness does not meet policy.
+6. **Check lifecycle on every request:** `STAGED`, `ACTIVE`, `RETIRING`, `REVOKED`, `notBefore`, and `acceptUntil` from trusted data.
+7. **Design safe rotation and invalidation:** commit state, emit reliable events, monitor revisions across all verifiers/gateways, and handle load-after-invalidate races.
+8. **Mitigate stampedes:** per-key single-flight, registry concurrency limits, timeouts/backoff, and cluster-wide cold-start testing.
+9. **Weigh negative caching:** never cache infrastructure errors as not-found; cap TTL/capacity and refresh on activation.
+10. **Keep authentication per request:** always verify canonical request/HMAC, timestamp/atomic nonce, key owner/scope, and clear 401/403 authorization.
+11. **Instrument just enough:** cache metrics, store latency, revocation propagation, authn/authz outcomes; never log or export secrets/`keyId`/nonces/signatures.
+12. **Test security and performance together:** TTL, stale snapshots, immediate revocation per policy, concurrency, WebFlux cancellation, gateway rewrites, and load tests.
 
-**Điểm cần nhớ:** **Cache key metadata** tối ưu một bước của xác thực HMAC: tìm **metadata ứng viên** của shared-secret key. Cache hit không phải bằng chứng request đã xác thực; TTL không phải bảo đảm thu hồi key; còn secret, timestamp/nonce và quyền của client vẫn phải được kiểm tra theo từng request. Một thiết kế tốt cải thiện latency nhưng vẫn giới hạn dữ liệu nhạy cảm, giữ độ mới của key policy trong mức được phép và **từ chối an toàn** khi không thể xác nhận trạng thái key.
+**Key takeaway:** **Key metadata caching** optimizes one step of HMAC authentication: locating **candidate metadata** for a shared-secret key. A cache hit is not proof of an authenticated request; TTL is not a key revocation guarantee; and secrets, timestamps/nonces, and client permissions must still be verified on every request. A solid design lowers latency while bounding sensitive data exposure, keeping key policy freshness within allowed limits, and **safely rejecting** when key state cannot be confirmed.

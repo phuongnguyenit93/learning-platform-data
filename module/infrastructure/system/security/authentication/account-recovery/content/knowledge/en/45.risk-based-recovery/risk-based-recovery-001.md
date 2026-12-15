@@ -1,67 +1,67 @@
 # Recovery risk score
 
-## 1. Điểm rủi ro phục hồi tài khoản dùng để làm gì?
+## 1. What is an account recovery risk score used for?
 
-Recovery risk score là điểm tổng hợp tín hiệu về một yêu cầu khôi phục tài khoản, dùng để chọn mức kiểm soát phù hợp trước khi cho phép thay đổi thông tin xác thực. Trong bài này, thang điểm chạy từ 0 đến 100; điểm cao hơn biểu thị bối cảnh đáng lo hơn.
+A recovery risk score is an aggregated signal score about an account recovery request, used to select an appropriate level of control before allowing credential changes. In this lesson, the score scale runs from 0 to 100; a higher score indicates a more concerning context.
 
-Người dùng có thể quên mật khẩu, mất điện thoại chứa TOTP, mất khóa bảo mật hoặc không còn truy cập được passkey. Chính các tình huống hợp lệ này thường tạo ra thiết bị mới, địa chỉ mạng mới và thiếu yếu tố xác thực quen thuộc. Hệ thống cần phát hiện chiếm đoạt tài khoản mà vẫn cung cấp đường phục hồi khả thi cho chủ tài khoản.
+Users may forget their password, lose the phone containing TOTP, lose a security key, or no longer have access to a passkey. These legitimate situations themselves often create a new device, a new network address, and a lack of familiar authentication factors. The system needs to detect account takeover while still providing a viable recovery path for the account owner.
 
-Điểm số hỗ trợ trả lời: **yêu cầu này cần thêm điều kiện nào trước khi được tiếp tục?** Quyền thay mật khẩu, đặt lại MFA hoặc đăng ký passkey mới phải dựa trên bằng chứng và chính sách riêng của thao tác.
+The score helps answer: **what additional conditions does this request need before it can proceed?** Permission to change a password, reset MFA, or register a new passkey must be based on evidence and the policy specific to the operation.
 
-Theo NIST SP 800-63B-4, chỉ báo gian lận không thay thế yếu tố xác thực và không tự thay đổi mức AAL của giao dịch. Vì vậy, IP quen thuộc và điểm thấp không thể biến một yêu cầu chưa xác minh thành yêu cầu đã đủ bằng chứng. [NIST SP 800-63B-4, mục 2](https://pages.nist.gov/800-63-4/sp800-63b.html#aal)
+According to NIST SP 800-63B-4, fraud indicators do not replace authentication factors and do not by themselves change the AAL level of a transaction. Therefore, a familiar IP and a low score cannot turn an unverified request into a request with sufficient evidence. [NIST SP 800-63B-4, Section 2](https://pages.nist.gov/800-63-4/sp800-63b.html#aal)
 
-**Phạm vi minh họa:** các trọng số, ngưỡng điểm, cửa sổ thời gian và tên trạng thái dưới đây là thiết kế giả định phục vụ học tập. Chúng không phải công thức của NIST hoặc OWASP và cần được hiệu chỉnh theo dịch vụ thực tế.
+**Illustrative scope:** the weights, score thresholds, time windows, and state names below are hypothetical designs for learning purposes. They are not formulas from NIST or OWASP and must be calibrated for the actual service.
 
-## 2. Tách ba câu hỏi trước khi xây dựng công thức
+## 2. Separate three questions before building a formula
 
-| Câu hỏi | Dữ liệu cần xem | Kết quả |
+| Question | Data to inspect | Result |
 | --- | --- | --- |
-| Yêu cầu có dấu hiệu bị lạm dụng không? | Tần suất, thiết bị, mạng, thay đổi gần đây, tín hiệu gian lận | Điểm rủi ro và mã lý do |
-| Người yêu cầu đã chứng minh được điều gì? | Kết quả xác minh recovery code, authenticator còn dùng được, quy trình xác minh được chấp nhận | Hồ sơ bằng chứng có phạm vi và thời hạn |
-| Nếu phục hồi sai thì thiệt hại ra sao? | Quyền quản trị, quyền truy cập dữ liệu, khả năng chuyển tài sản | Mức kiểm soát tối thiểu theo thao tác và tài khoản |
+| Does the request show signs of abuse? | Frequency, device, network, recent changes, fraud signals | Risk score and reason codes |
+| What has the requester proven? | Verification results of recovery codes, still-usable authenticators, accepted verification processes | Evidence record with scope and expiration |
+| What is the damage if recovery is wrong? | Administrative privileges, data access permissions, ability to transfer assets | Minimum control level by operation and account |
 
-Không gộp cả ba câu hỏi thành một số duy nhất rồi cho phép tất cả thao tác khi số đó thấp.
+Do not collapse all three questions into a single number and then allow all operations when that number is low.
 
-Ví dụ, tài khoản quản trị và tài khoản đọc tin có cùng điểm 18 vẫn có thể đi theo hai quy trình khác nhau. Tài khoản quản trị chịu mức kiểm soát tối thiểu cao hơn vì hậu quả của một quyết định sai lớn hơn.
+For example, an administrator account and a news-reader account with the same score of 18 can still follow two different workflows. The administrator account is subject to a higher minimum control level because the consequence of a wrong decision is greater.
 
-Tương tự, OTP gửi đến email vừa được xác minh chỉ chứng minh quyền truy cập hộp thư tại thời điểm đó. Phạm vi bằng chứng này không mặc nhiên bao gồm quyền gỡ MFA hoặc thay khóa passkey của tài khoản.
+Similarly, an OTP sent to an email just verified only proves access to the mailbox at that point in time. This evidence scope does not implicitly include permission to remove MFA or replace the account's passkey.
 
-Một quyết định phục hồi có thể mô hình hóa như sau:
+A recovery decision can be modeled as follows:
 
 ~~~text
-Quyết định =
-    điều kiện bắt buộc của thao tác
-    + bằng chứng đã xác minh
-    + mức ảnh hưởng của tài khoản
-    + đánh giá rủi ro hiện tại
-    + trạng thái của hồ sơ phục hồi
+Decision =
+    mandatory conditions of the operation
+    + verified evidence
+    + account impact level
+    + current risk assessment
+    + recovery case state
 ~~~
 
-## 3. Chọn tín hiệu và xác định nguồn tin cậy
+## 3. Select signals and identify trusted sources
 
-Trước khi đặt trọng số, cần biết mỗi tín hiệu do ai cung cấp, đo lúc nào và có thể bị giả mạo đến đâu.
+Before assigning weights, it is necessary to know who provides each signal, when it is measured, and to what extent it can be spoofed.
 
-| Nhóm tín hiệu | Ví dụ | Cách diễn giải |
+| Signal group | Example | Interpretation |
 | --- | --- | --- |
-| Thiết bị và môi trường | Thiết bị chưa từng xuất hiện; dấu hiệu tự động hóa | Thiết bị mới làm tăng bất định; fingerprint không phải bằng chứng sở hữu |
-| Mạng | IP có liên quan tới lạm dụng; vị trí khác thường | Dùng như tín hiệu ngữ cảnh; VPN, NAT và chuyển mạng có thể tạo cảnh báo nhầm |
-| Kênh phục hồi | Email hoặc số điện thoại vừa thay; cảnh báo chuyển SIM | Đánh giá lịch sử kênh trên máy chủ, không tin lời khai “đây là số cũ” |
-| Tần suất | Nhiều lần nhập sai mã trong cửa sổ thời gian | Kết hợp theo hồ sơ, tài khoản và nguồn yêu cầu |
-| Thay đổi bảo mật | Vừa thêm authenticator rồi yêu cầu xóa yếu tố cũ | Xem chuỗi sự kiện và bằng chứng đã cho phép từng thay đổi |
-| Mức mất quyền truy cập | Mất một yếu tố hoặc mất toàn bộ yếu tố và kênh dự phòng | Phản ánh độ khó của phục hồi, không kết luận người dùng gian lận |
-| Chất lượng dữ liệu | Nguồn tín hiệu hết hạn, timeout hoặc chưa có lịch sử | Ghi trạng thái thiếu dữ liệu, không coi là an toàn |
+| Device and environment | Never-before-seen device; automation indicators | A new device increases uncertainty; a fingerprint is not proof of possession |
+| Network | IP associated with abuse; unusual location | Used as a contextual signal; VPN, NAT, and network switching can cause false alerts |
+| Recovery channel | Email or phone number recently changed; SIM swap alert | Evaluate channel history on the server; do not trust the claim "this is my old number" |
+| Frequency | Multiple wrong code entries within a time window | Combine by case, account, and request source |
+| Security changes | Just added an authenticator then requested deletion of the old factor | Inspect the event sequence and the evidence that authorized each change |
+| Level of access loss | Lost one factor or lost all factors and backup channels | Reflects the difficulty of recovery; does not conclude user fraud |
+| Data quality | Signal source expired, timed out, or has no history yet | Record missing-data state; do not treat as safe |
 
-### 3.1. Chỉ máy chủ xây dựng đầu vào quyết định
+### 3.1. Only the server constructs decision inputs
 
-Trình duyệt có thể gửi thông tin hỗ trợ, nhưng máy chủ phải xác minh và chuẩn hóa trước khi đưa vào bộ đánh giá.
+The browser may send supporting information, but the server must verify and normalize it before passing it into the evaluation engine.
 
-Các giá trị như “trustedDevice=true”, “riskScore=0” hoặc “emailVerified=true” trong request của client không có giá trị làm căn cứ. Máy chủ lấy sự kiện đã xác minh từ kho dữ liệu của mình và dịch vụ tín hiệu được tin cậy.
+Values such as "trustedDevice=true", "riskScore=0", or "emailVerified=true" in a client request have no evidentiary value. The server retrieves verified events from its own data store and trusted signal services.
 
-Địa chỉ IP cũng cần được xác định qua chuỗi proxy đã cấu hình. Không đọc tùy ý header do client gửi rồi coi đó là IP thật.
+The IP address also needs to be determined through the configured proxy chain. Do not arbitrarily read headers sent by the client and treat them as the real IP.
 
-### 3.2. Tách trạng thái không biết khỏi trạng thái không có rủi ro
+### 3.2. Separate unknown state from no-risk state
 
-Một tín hiệu nên có ít nhất các trạng thái:
+A signal should have at least the following states:
 
 ~~~text
 PRESENT(value, observedAt, source)
@@ -70,93 +70,93 @@ UNKNOWN(reason)
 STALE(lastObservedAt, source)
 ~~~
 
-“Không tìm thấy sự kiện đổi SIM trong nguồn dữ liệu đã trả lời hợp lệ” khác với “dịch vụ kiểm tra đổi SIM đang timeout”. Trạng thái thứ hai không cung cấp bằng chứng rằng số điện thoại an toàn.
+"No SIM swap event found in a data source that returned a valid response" is different from "the SIM swap check service is timing out". The second state does not provide evidence that the phone number is safe.
 
-Không phải dịch vụ nào cũng có dữ liệu nhà mạng hoặc lịch sử thiết bị. Với tín hiệu chưa được triển khai, chính sách phải quy định rõ đường xử lý thay thế và giới hạn áp dụng.
+Not every service has carrier data or device history. For signals not yet implemented, the policy must clearly specify fallback handling paths and applicability limits.
 
-## 4. Xây dựng mô hình điểm có thể giải thích
+## 4. Build an explainable scoring model
 
-Bắt đầu bằng mô hình quy tắc đơn giản thường giúp nhóm vận hành hiểu được quyết định. Một mô hình minh họa:
+Starting with a simple rule-based model often helps the operations team understand decisions. An illustrative model:
 
 ~~~text
 R = min(100, 10 + E + C + V + H + L + U)
 
-E: môi trường thiết bị và mạng, từ 0 đến 25
-C: độ bất định của kênh phục hồi, từ 0 đến 30
-V: mức lạm dụng theo tần suất, từ 0 đến 25
-H: thay đổi bảo mật gần đây, từ 0 đến 25
-L: mức mất phương tiện xác thực, từ 0 đến 15
-U: dữ liệu bắt buộc cho đánh giá bị thiếu hoặc hết hạn, 0 hoặc 15
+E: device and network environment, from 0 to 25
+C: recovery channel uncertainty, from 0 to 30
+V: abuse level by frequency, from 0 to 25
+H: recent security changes, from 0 to 25
+L: loss level of authentication methods, from 0 to 15
+U: required evaluation data missing or expired, 0 or 15
 ~~~
 
-Ví dụ quy tắc tính các thành phần:
+Example rules for calculating components:
 
-| Thành phần | Quy tắc minh họa |
+| Component | Illustrative rule |
 | --- | --- |
-| E | Thiết bị mới cộng 15, mạng đáng ngờ cộng 15; tổng nhóm tối đa 25 |
-| C | Kênh vừa đổi cộng 20, cảnh báo kênh có thể bị chiếm quyền cộng 30; nhóm tối đa 30 |
-| V | Dựa trên số lần xác minh thất bại trong cửa sổ 15 phút: 0–2 lần là 0; 3–5 lần là 10; từ 6 lần là 25 |
-| H | Có thay đổi bảo mật nhạy cảm trong 24 giờ trước yêu cầu thì cộng 20 |
-| L | Mất toàn bộ authenticator khả dụng thì cộng 15 |
-| U | Thiếu hoặc hết hạn tín hiệu mà chính sách yêu cầu thì cộng 15 và đánh dấu cần xử lý bất định |
+| E | New device adds 15, suspicious network adds 15; group cap 25 |
+| C | Channel recently changed adds 20, potential channel takeover alert adds 30; group cap 30 |
+| V | Based on failed verification attempts in a 15-minute window: 0–2 attempts is 0; 3–5 attempts is 10; 6 or more attempts is 25 |
+| H | Sensitive security change within 24 hours before the request adds 20 |
+| L | Loss of all usable authenticators adds 15 |
+| U | Missing or expired signal required by policy adds 15 and flags for uncertainty handling |
 
-Giới hạn điểm theo nhóm giảm ảnh hưởng của việc cộng nhiều chỉ báo gần như cùng một nguyên nhân. Tuy nhiên, cần xem cả tương quan giữa các nhóm. Ví dụ, cùng một lần đổi email có thể xuất hiện trong C và H; phải quyết định có chủ ý xem đó là một tín hiệu hay một tổ hợp thực sự làm tăng rủi ro.
+Capping scores per group reduces the effect of adding multiple indicators that stem from nearly the same cause. However, correlation between groups must also be considered. For example, the same email change event might appear in both C and H; a deliberate decision must be made whether to treat it as a single signal or a combination that genuinely increases risk.
 
-Ở mô hình này, thiết bị quen không được trừ điểm để bù cho một kênh có dấu hiệu bị chiếm quyền. Nếu sau này bổ sung yếu tố giảm điểm, cần giới hạn mức giảm và giữ nguyên các điều kiện bắt buộc.
+In this model, a familiar device does not subtract points to offset a channel showing signs of takeover. If score-reducing factors are added later, the reduction cap must be bounded and mandatory conditions must remain intact.
 
-### 4.1. Điểm 70 không đồng nghĩa xác suất gian lận 70%
+### 4.1. A score of 70 does not mean a 70% probability of fraud
 
-Thang điểm quy tắc chỉ biểu thị thứ tự ưu tiên và mức kiểm soát do hệ thống định nghĩa. Không gọi điểm 70 là xác suất 70% nếu chưa có mô hình được hiệu chỉnh và kiểm chứng theo định nghĩa kết quả rõ ràng.
+A rule-based score scale only represents priority order and control levels defined by the system. Do not call a score of 70 a 70% probability unless there is a calibrated and validated model against a clear outcome definition.
 
-Nếu dùng mô hình xác suất, phải xác định sự kiện dự đoán, chẳng hạn “yêu cầu bị xác nhận chiếm đoạt trong vòng 30 ngày”. Xác suất này vẫn khác thiệt hại kỳ vọng: một yêu cầu ít khả năng gian lận nhưng có hậu quả rất lớn vẫn cần kiểm soát mạnh.
+If using a probabilistic model, the predicted event must be defined, such as "request confirmed as account takeover within 30 days". This probability still differs from expected damage: a request with low likelihood of fraud but very large consequences still requires strong controls.
 
-### 4.2. Đặt điều kiện bắt buộc ngoài phép cộng
+### 4.2. Place mandatory conditions outside addition
 
-Một số sự kiện làm cho đường tự phục vụ hiện tại không còn đủ điều kiện, bất kể tổng điểm:
+Certain events make the current self-service path no longer eligible, regardless of the total score:
 
-- Token không hợp lệ, hết hạn hoặc đã dùng: từ chối thao tác sử dụng token đó.
-- Bằng chứng chưa đủ cho việc thay MFA: tiếp tục xác minh bằng phương thức được chính sách cho phép.
-- Kênh nhận mã được xác nhận bị chiếm quyền: ngừng dùng kênh đó cho hồ sơ và chuyển sang đường độc lập.
-- Tài khoản có yêu cầu kiểm soát đặc biệt: áp dụng quy trình tối thiểu đã định, có thể gồm xử lý thủ công.
-- Có báo cáo chiếm đoạt đã được xác minh: chuyển sang quy trình xử lý sự cố.
+- Invalid, expired, or already-used token: reject the operation using that token.
+- Insufficient evidence for changing MFA: continue verifying using a method permitted by policy.
+- Code delivery channel confirmed compromised: stop using that channel for the case and switch to an independent path.
+- Account with special control requirements: apply the defined minimum workflow, which may include manual processing.
+- Verified compromise report exists: route to the incident response workflow.
 
-Không nhầm một báo cáo chưa được xác minh từ người lạ với bằng chứng đủ để khóa tài khoản. Kẻ tấn công có thể lợi dụng chính điểm vào recovery để gây từ chối dịch vụ.
+Do not confuse an unverified report from a stranger with sufficient evidence to lock an account. Attackers can exploit the recovery entry point itself to cause denial of service.
 
-## 5. Chuyển điểm số thành hành động hữu hạn
+## 5. Translate scores into finite actions
 
-Giả sử hệ thống sử dụng bảng chính sách sau:
+Suppose the system uses the following policy table:
 
-| Điểm | Nhánh xử lý minh họa | Điều kiện tiếp tục |
+| Score | Illustrative handling branch | Condition to continue |
 | --- | --- | --- |
-| 0–24 | Tiếp tục đường phục hồi tiêu chuẩn | Bằng chứng phải đạt yêu cầu của đúng thao tác |
-| 25–59 | Yêu cầu xác minh bổ sung | Có phương thức bổ sung khả dụng và đủ độc lập |
-| 60–100 | Đưa sang quy trình kiểm soát tăng cường | Xác minh thủ công hoặc quy trình thay thế đã được phê duyệt |
-| Bất kỳ điểm nào nhưng dữ liệu bắt buộc chưa đủ | Tạm hoãn quyết định tự phục vụ | Thu thập lại dữ liệu hoặc chuyển sang đường thay thế có kiểm soát |
-| Bất kỳ điểm nào nhưng vi phạm điều kiện bắt buộc | Không thực hiện thao tác hiện tại | Xử lý đúng nguyên nhân; không dùng điểm để bỏ qua |
+| 0–24 | Continue standard recovery path | Evidence must meet the requirements of the exact operation |
+| 25–59 | Require additional verification | An additional method is available and sufficiently independent |
+| 60–100 | Route to enhanced control workflow | Manual verification or approved alternative workflow |
+| Any score but required data is insufficient | Pause self-service decision | Re-collect data or switch to a controlled alternative path |
+| Any score but violates mandatory condition | Do not execute current operation | Address the exact cause; do not use the score to bypass |
 
-“Tiếp tục” có thể chỉ là cho phép sang màn hình nhập mật khẩu mới. Nó không tự cấp phiên đăng nhập đầy đủ, cho phép chuyển tiền hoặc xóa toàn bộ yếu tố xác thực.
+"Continue" may simply mean allowing navigation to the new password entry screen. It does not by itself grant a full login session, allow fund transfers, or delete all authentication factors.
 
-Xác minh bổ sung cần phù hợp với thứ người dùng còn có. Nếu người dùng mất điện thoại TOTP, yêu cầu nhập TOTP từ chính điện thoại đó không tạo ra đường phục hồi hữu ích. Có thể chuyển sang recovery code đã cấp trước, authenticator khác còn kiểm soát được hoặc quy trình thay thế phù hợp.
+Additional verification must match what the user still has. If the user lost their TOTP phone, requiring a TOTP from that same phone does not create a useful recovery path. The system can switch to previously issued recovery codes, another still-controlled authenticator, or an appropriate alternative workflow.
 
-Hai mã gửi đến cùng một hộp thư vẫn phụ thuộc vào cùng một hộp thư. Gửi thêm OTP qua kênh đó không tạo ra hai bằng chứng độc lập.
+Two codes sent to the same mailbox still depend on the same mailbox. Sending another OTP through that channel does not create two independent pieces of evidence.
 
-OWASP khuyến nghị xem việc thay MFA là thao tác rủi ro cao, kiểm tra lại xác thực thay vì chỉ dựa vào phiên đang mở, và thông báo cho người dùng khi yếu tố thay đổi. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
+OWASP recommends treating MFA changes as high-risk operations, re-checking authentication rather than relying solely on an open session, and notifying the user when factors change. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
 
-## 6. Ví dụ tính điểm và diễn giải quyết định
+## 6. Scoring examples and decision interpretation
 
-### Trường hợp A: Mất mật khẩu nhưng còn phương tiện khác
+### Case A: Lost password but still has another method
 
-Người dùng dùng thiết bị quen, không có cảnh báo mạng, kênh không vừa thay, không có lần nhập sai gần đây và dữ liệu đầy đủ.
+The user uses a familiar device, has no network alerts, the channel has not recently changed, there are no recent failed attempts, and data is complete.
 
 ~~~text
 R = 10 + 0 + 0 + 0 + 0 + 0 + 0 = 10
 ~~~
 
-Hệ thống có thể tiếp tục đường tiêu chuẩn. Người dùng vẫn phải hoàn tất bằng chứng mà chính sách đặt lại mật khẩu yêu cầu. Nếu còn authenticator mạnh hợp lệ, ưu tiên sử dụng nó theo chính sách của dịch vụ.
+The system can continue the standard path. The user must still complete the evidence required by the password reset policy. If a valid strong authenticator remains, prefer using it per the service's policy.
 
-### Trường hợp B: Mất toàn bộ authenticator và dùng máy mới
+### Case B: Lost all authenticators and using a new machine
 
-Thiết bị mới, mạng không đáng ngờ, kênh phục hồi không vừa thay, có bốn lần xác minh sai trong cửa sổ đo, không có thay đổi bảo mật khác.
+New device, non-suspicious network, recovery channel not recently changed, four failed verifications in the measurement window, no other security changes.
 
 ~~~text
 E = 15
@@ -169,11 +169,11 @@ U = 0
 R = 10 + 15 + 0 + 10 + 0 + 15 + 0 = 50
 ~~~
 
-Nhánh được đề xuất là xác minh bổ sung. Nếu không còn phương thức đủ mạnh nào khả dụng, hệ thống chuyển sang đường xử lý khác theo chính sách; không tự hạ yêu cầu để hoàn thành hồ sơ.
+The recommended branch is additional verification. If no sufficiently strong method remains available, the system switches to another handling path per policy; do not lower requirements just to complete the case.
 
-### Trường hợp C: Kênh vừa đổi và có dấu hiệu chiếm quyền
+### Case C: Channel recently changed and signs of takeover
 
-Thiết bị mới và mạng đáng ngờ; email phục hồi vừa đổi và kênh có cảnh báo; bảy lần xác minh sai; có thay đổi bảo mật gần đây; mất toàn bộ authenticator.
+New device and suspicious network; recovery email recently changed and channel has an alert; seven failed verifications; recent security change; lost all authenticators.
 
 ~~~text
 E = min(25, 15 + 15) = 25
@@ -186,22 +186,22 @@ U = 0
 R = min(100, 10 + 25 + 30 + 25 + 20 + 15) = 100
 ~~~
 
-Nếu trạng thái bị chiếm quyền của kênh đã được xác nhận, điều kiện bắt buộc ngăn sử dụng kênh đó được áp dụng trước. Điểm 100 giúp xếp ưu tiên kiểm tra, còn lý do dừng đường hiện tại là kênh không còn phù hợp.
+If the channel's compromised status has been confirmed, the mandatory condition blocking use of that channel is applied first. The score of 100 helps prioritize review, while the reason for stopping the current path is that the channel is no longer suitable.
 
-### Trường hợp D: Không lấy được dữ liệu
+### Case D: Unable to retrieve data
 
-Các tín hiệu đã có không bất thường, nhưng nguồn lịch sử thay đổi bảo mật bắt buộc đang timeout.
+Available signals are not unusual, but the required security change history source is timing out.
 
 ~~~text
 R = 10 + 15 = 25
 dataComplete = false
 ~~~
 
-Nhánh thiếu dữ liệu được áp dụng, không coi 25 là đủ để dùng một bước OTP thay thế mọi kiểm tra. Có thể thử lại có giới hạn hoặc chuyển sang quy trình khác; tránh chờ vô hạn.
+The incomplete-data branch is applied; 25 is not treated as sufficient to use a single OTP step to replace all checks. Bounded retries or switching to another workflow may be used; avoid waiting indefinitely.
 
-## 7. Ví dụ Java: bộ định tuyến chính sách
+## 7. Java example: policy router
 
-Đoạn mã dưới đây chỉ minh họa cách tách điểm khỏi điều kiện bắt buộc. Nó không xác minh token, không thực hiện identity proofing và không thay đổi tài khoản. Đầu vào phải do máy chủ tạo sau khi chuẩn hóa dữ liệu.
+The code snippet below only illustrates separating the score from mandatory conditions. It does not verify tokens, perform identity proofing, or modify the account. Inputs must be generated by the server after normalizing data.
 
 ~~~java
 public final class RecoveryRiskPolicy {
@@ -290,36 +290,36 @@ public final class RecoveryRiskPolicy {
 }
 ~~~
 
-Ví dụ sử dụng record yêu cầu Java 16 trở lên. Những nhánh “review” là kết quả định tuyến; một nhân viên hỗ trợ vẫn phải làm theo quy trình và lưu bằng chứng, không được tùy ý bỏ qua điều kiện.
+The example uses records, requiring Java 16 or higher. The "review" branches are routing outcomes; a support agent must still follow the workflow and record evidence, and must not arbitrarily bypass conditions.
 
-Bộ điều phối bên ngoài cần quản lý việc đã hoàn thành step-up, phạm vi bằng chứng và chuyển trạng thái hồ sơ. Không gọi lặp evaluate rồi yêu cầu người dùng làm lại cùng một challenge mãi. Sau step-up, hệ thống kiểm tra bộ yêu cầu của nhánh tăng cường đã đạt hay chưa; điểm gốc có thể vẫn cao.
+The external orchestrator needs to manage step-up completion, evidence scope, and case state transitions. Do not repeatedly call `evaluate` and ask the user to repeat the same challenge endlessly. After step-up, the system checks whether the requirements of the elevated branch have been satisfied; the base score may still remain high.
 
-Nếu ưu tiên xử lý có nhiều điều kiện cùng lúc, cần ghi toàn bộ mã lý do liên quan trong audit. Route duy nhất trong ví dụ chỉ biểu diễn hành động tiếp theo.
+If multiple priority conditions apply simultaneously, all relevant reason codes must be recorded in the audit log. The single `Route` in the example only represents the next action.
 
-## 8. Đánh giá theo vòng đời hồ sơ
+## 8. Evaluation across the case lifecycle
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu phục hồi] --> B[Tạo hồ sơ và chống lạm dụng]
-    B --> C[Thu thập dữ liệu và đánh giá rủi ro]
-    C --> D{Đường xử lý được phép}
-    D --> E[Xác minh tiêu chuẩn]
-    D --> F[Xác minh bổ sung]
-    D --> G[Kiểm soát tăng cường hoặc tạm hoãn]
-    E --> H[Đánh giá lại trước thay đổi]
+    A[Recovery request] --> B[Create case and anti-abuse controls]
+    B --> C[Collect data and assess risk]
+    C --> D{Permitted handling path}
+    D --> E[Standard verification]
+    D --> F[Additional verification]
+    D --> G[Enhanced control or pause]
+    E --> H[Re-evaluate before change]
     F --> H
     G --> H
-    H --> I{Đủ bằng chứng và đủ điều kiện hiện tại?}
-    I -->|Có| J[Thực hiện thay đổi trong giao dịch]
-    I -->|Chưa| K[Thu thập thêm hoặc kết thúc hồ sơ]
-    J --> L[Thông báo và kiểm soát phiên]
+    H --> I{Sufficient evidence and current conditions met?}
+    I -->|Yes| J[Execute change in transaction]
+    I -->|Not yet| K[Collect more or close case]
+    J --> L[Notify and control sessions]
 ~~~
 
-Các đường bị từ chối hoặc tạm hoãn chỉ được đến bước đánh giá lại sau khi nguyên nhân tương ứng được xử lý.
+Rejected or paused paths only reach the re-evaluation step after the corresponding cause has been resolved.
 
-Đánh giá ít nhất khi tiếp nhận hồ sơ, sau khi có bằng chứng quan trọng mới và ngay trước thay đổi nhạy cảm. Giữa hai thời điểm, người dùng có thể báo bị chiếm tài khoản, một kênh có thể bị đổi hoặc hồ sơ có thể hết hạn.
+Evaluate at least upon case intake, after new significant evidence is provided, and immediately before a sensitive change. Between two points in time, the user might report account takeover, a channel might be changed, or the case might expire.
 
-Một snapshot đánh giá nên có:
+An assessment snapshot should include:
 
 ~~~text
 caseId
@@ -335,84 +335,84 @@ requiredProofs
 route
 ~~~
 
-Đây là bản ghi nội bộ gắn với hồ sơ. Không gửi toàn bộ snapshot cho client như một giấy phép có thể tự sửa.
+This is an internal record bound to the case. Do not send the entire snapshot to the client as a self-modifiable permit.
 
-Ví dụ, yêu cầu được đánh giá lúc 10:00, nhưng lúc 10:02 tài khoản bị ghi nhận thay đổi email. Khi người dùng nộp mã lúc 10:03, server kiểm tra revision và đánh giá lại thay vì dùng kết quả 10:00. Nếu dữ liệu bắt buộc lúc đó không lấy được, áp dụng nhánh thiếu dữ liệu.
+For example, a request is evaluated at 10:00, but at 10:02 an email change is recorded on the account. When the user submits the code at 10:03, the server checks the revision and re-evaluates instead of using the 10:00 result. If required data is unavailable at that moment, apply the incomplete-data branch.
 
-### 8.1. Điểm số không ngăn được race condition
+### 8.1. A score does not prevent race conditions
 
-Trước lúc hoàn tất, một giao dịch hoặc cơ chế kiểm soát đồng thời tương đương cần bảo đảm:
+Before completion, a transaction or equivalent concurrency control mechanism must ensure:
 
-1. Hồ sơ còn hiệu lực và chưa hoàn tất.
-2. Bằng chứng gắn với đúng tài khoản, đúng hồ sơ và đúng mục đích.
-3. Điều kiện hiện tại vẫn phù hợp với quyết định.
-4. Token dùng một lần được đánh dấu đã dùng cùng với thay đổi credential.
-5. Trạng thái bảo mật và yêu cầu kiểm soát phiên được cập nhật nhất quán.
+1. The case is still valid and not yet completed.
+2. Evidence is bound to the exact account, exact case, and exact purpose.
+3. Current conditions still match the decision.
+4. One-time tokens are marked as used together with the credential change.
+5. Security state and session control requirements are updated consistently.
 
-Có thể dùng kiểm tra revision để phát hiện thay đổi cạnh tranh. Khi revision khác dự kiến, tải lại trạng thái và đánh giá lại, không âm thầm áp dụng quyết định cũ.
+Revision checks can be used to detect concurrent changes. When the revision differs from expected, reload state and re-evaluate; do not silently apply the old decision.
 
-Nếu thông báo hoặc vô hiệu phiên nằm ở hệ thống khác, lưu sự kiện bền vững cùng giao dịch, chẳng hạn transactional outbox, rồi xử lý có retry và tính idempotent. Việc hạn chế quyền phải có hiệu lực phù hợp với yêu cầu an toàn trước khi tài khoản được sử dụng đầy đủ.
+If notifications or session invalidation reside in another system, persist a durable event alongside the transaction, such as a transactional outbox, and process it with retries and idempotency. Permission restrictions must take effect in line with security requirements before the account can be used fully.
 
-## 9. Giữ các kiểm soát nền tảng ở mọi mức điểm
+## 9. Maintain foundational controls at every score level
 
-Điểm thấp không cho phép bỏ qua tính toàn vẹn của token hoặc biện pháp chống lạm dụng. OWASP khuyến nghị token reset được tạo ngẫu nhiên bằng thuật toán mật mã, đủ khó đoán, lưu an toàn, có hạn dùng và chỉ dùng một lần; phản hồi khởi tạo cần nhất quán để hạn chế dò tài khoản. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+A low score does not permit bypassing token integrity or anti-abuse measures. OWASP recommends that reset tokens be cryptographically randomly generated, sufficiently unpredictable, stored securely, have an expiration, and be single-use; initiation responses should be consistent to limit account enumeration. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Đối với thiết kế trong bài này:
+For the design in this lesson:
 
-- Chỉ cho phép token thực hiện mục đích đã gắn, không dùng token đặt lại mật khẩu làm quyền gỡ MFA.
-- Giới hạn thử mã và gửi lại theo nhiều chiều; rate limit chỉ theo IP dễ ảnh hưởng người dùng chung mạng và có thể bị né bằng nhiều IP.
-- Giữ phản hồi công khai ở mức cần thiết cho người dùng; không trả trọng số chi tiết, kết quả tra cứu tài khoản hoặc tín hiệu gian lận nội bộ.
-- Dừng hoặc làm chậm yêu cầu đáng ngờ theo phạm vi phù hợp; không khóa đăng nhập hợp lệ chỉ vì ai đó gửi nhiều yêu cầu reset.
-- Sau thay đổi, áp dụng chính sách về phiên và refresh token theo loại sự cố; sự cố chiếm quyền cần đường xử lý mạnh hơn một lần quên mật khẩu thông thường.
-- Dùng phiên phục hồi với quyền hẹp khi cần, và yêu cầu xác thực phù hợp trước thao tác nhạy cảm tiếp theo.
+- Only allow a token to perform its bound purpose; do not use a password reset token as permission to remove MFA.
+- Limit code attempts and resends across multiple dimensions; IP-only rate limits easily affect users sharing a network and can be bypassed with multiple IPs.
+- Keep public responses to what is necessary for the user; do not return detailed weights, account lookup results, or internal fraud signals.
+- Stop or throttle suspicious requests within an appropriate scope; do not lock legitimate logins just because someone sends many reset requests.
+- After changes, apply session and refresh token policies according to incident type; a takeover incident requires a stronger handling path than an ordinary forgotten password.
+- Use a narrowly scoped recovery session when needed, and require appropriate authentication before subsequent sensitive operations.
 
-NIST SP 800-63B-4 mô tả các nhóm phương thức phục hồi và yêu cầu thông báo khi recovery diễn ra. Lựa chọn cụ thể vẫn phải phù hợp với mức bảo đảm và hoàn cảnh của tài khoản. [NIST SP 800-63B-4, mục 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+NIST SP 800-63B-4 describes recovery method categories and notification requirements when recovery occurs. Specific choices must still match the assurance level and context of the account. [NIST SP 800-63B-4, Section 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-## 10. Hiệu chỉnh mô hình bằng dữ liệu phù hợp
+## 10. Calibrate the model with appropriate data
 
-Bắt đầu bằng chạy quan sát: tính điểm và ghi quyết định đề xuất trong khi quy trình đang có vẫn quyết định kết quả. Sau đó đánh giá theo từng loại phục hồi, quyền tài khoản và nhóm người dùng.
+Start by running in observation mode: compute scores and log proposed decisions while the existing workflow still determines the outcome. Then evaluate by recovery type, account privilege, and user group.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ chiếm đoạt sau phục hồi | Đánh giá sự cố được xác nhận trong cửa sổ quan sát đã định |
-| Tỷ lệ hồ sơ hợp lệ bị chặn nhầm | Đo mức ảnh hưởng tới chủ tài khoản thực |
-| Tỷ lệ hoàn thành và bỏ cuộc | Phát hiện đường phục hồi quá khó hoặc không khả dụng |
-| Thời gian hoàn tất và khối lượng hỗ trợ | Đánh giá chi phí vận hành |
-| Tỷ lệ thiếu dữ liệu theo nguồn | Nhận diện timeout hoặc độ phủ thấp của tín hiệu |
-| Phân bố điểm theo phiên bản | Phát hiện thay đổi bất thường khi triển khai chính sách mới |
+| Post-recovery takeover rate | Evaluates confirmed incidents within a defined observation window |
+| Legitimate case false-block rate | Measures impact on real account owners |
+| Completion and drop-off rates | Detects recovery paths that are too difficult or unusable |
+| Completion time and support volume | Evaluates operational cost |
+| Missing-data rate by source | Identifies timeouts or low signal coverage |
+| Score distribution by version | Detects anomalous shifts when deploying a new policy |
 
-Một yêu cầu đã hoàn thành không tự động là nhãn “hợp lệ”. Chủ tài khoản có thể phát hiện chiếm đoạt nhiều ngày sau. Yêu cầu bị chặn cũng thường thiếu nhãn kết quả vì không có cơ hội hoàn tất; dữ liệu chỉ từ hồ sơ được duyệt có thiên lệch chọn mẫu.
+A completed request is not automatically a "legitimate" label. Account owners may discover a takeover days later. Blocked requests also often lack outcome labels because they had no chance to complete; data solely from approved cases suffers from selection bias.
 
-Nếu sử dụng mô hình học máy, chia dữ liệu theo thời gian và kiểm soát việc cùng tài khoản xuất hiện ở cả tập học lẫn tập đánh giá. Không dùng sự kiện chỉ có sau quyết định làm đặc trưng đầu vào.
+If using a machine learning model, split data chronologically and control for the same account appearing in both training and evaluation sets. Do not use events only available after the decision as input features.
 
-Xem riêng người thường xuyên đi lại, người dùng VPN, thiết bị hỗ trợ tiếp cận và người mới chưa có lịch sử. Thiếu lịch sử không phải bằng chứng gian lận. Ngưỡng cần cân bằng khả năng phát hiện với khả năng phục hồi hợp lệ, đồng thời giữ nguyên điều kiện bắt buộc của từng thao tác.
+Review frequent travelers, VPN users, accessibility-assistive devices, and new users without history separately. Lack of history is not evidence of fraud. Thresholds must balance detection capability with legitimate recoverability, while preserving mandatory conditions for each operation.
 
-Trong quá trình hiệu chỉnh, tăng độ khó ở đường self-service cần đi kèm đường thay thế thực sự hoạt động; chuyển mọi trường hợp sang hỗ trợ thủ công không bảo đảm an toàn nếu bộ phận hỗ trợ thiếu quy trình.
+During calibration, increasing difficulty on the self-service path must be accompanied by an alternative path that actually works; routing everything to manual support does not guarantee safety if support lacks procedures.
 
-## 11. Audit, quyền riêng tư và khả năng giải thích
+## 11. Audit, privacy, and explainability
 
-Bản ghi quyết định cần đủ để trả lời ai hoặc thành phần nào đưa ra quyết định, dựa trên dữ liệu tại thời điểm nào, dùng chính sách phiên bản nào và vì sao.
+Decision records must be sufficient to answer who or which component made the decision, based on data at what point in time, using which policy version, and why.
 
-Có thể ghi các mã lý do như NEW_DEVICE, RECENT_CHANNEL_CHANGE, RECOVERY_FAILURE_BURST hoặc REQUIRED_SIGNAL_UNAVAILABLE. Với điều chỉnh thủ công, lưu danh tính người duyệt, lý do, bằng chứng được tham chiếu và phạm vi ngoại lệ được phép.
+Reason codes such as `NEW_DEVICE`, `RECENT_CHANNEL_CHANGE`, `RECOVERY_FAILURE_BURST`, or `REQUIRED_SIGNAL_UNAVAILABLE` can be logged. For manual overrides, store the approver's identity, reason, referenced evidence, and permitted exception scope.
 
-Không ghi mật khẩu, OTP, recovery code hay token reset vào log. Dữ liệu vị trí và thiết bị cần có mục đích sử dụng, giới hạn truy cập và thời hạn lưu rõ ràng. Tránh thu thập fingerprint quá chi tiết chỉ vì có thể thu thập.
+Do not log passwords, OTPs, recovery codes, or reset tokens. Location and device data need a clear usage purpose, access restrictions, and retention limits. Avoid collecting overly granular fingerprints just because they can be collected.
 
-Nếu bản ghi lịch sử cho biết tài khoản đang bị chiếm quyền, không cập nhật thiết bị hoặc hành vi của giai đoạn đó thành baseline đáng tin. Chỉ thay baseline theo quy trình đã xác định để giảm nguy cơ kẻ tấn công làm “quen hóa” hành vi của mình.
+If historical records indicate the account was compromised, do not update devices or behaviors from that period into the trusted baseline. Only update the baseline through defined workflows to reduce the risk of attackers "acclimating" their behavior.
 
-## 12. Những sai lầm dễ biến recovery thành đường chiếm tài khoản
+## 12. Mistakes that easily turn recovery into an account takeover path
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho reset khi điểm dưới ngưỡng dù chưa đủ bằng chứng | Bối cảnh quen bị coi là danh tính | Giữ cổng bằng chứng độc lập |
-| Cộng rất nhiều tín hiệu cùng nguyên nhân | Điểm tăng giả tạo | Nhóm tín hiệu và xem tương quan |
-| Cho điểm tốt bù điểm cảnh báo nghiêm trọng | Một dấu hiệu quen che mất sự cố | Đặt điều kiện bắt buộc ngoài điểm |
-| Timeout được đổi thành điểm 0 | Lỗi hạ tầng làm giảm bảo vệ | Biểu diễn dữ liệu không biết |
-| Dùng kết quả cũ xuyên suốt hồ sơ | Bỏ qua thay đổi xảy ra sau đánh giá | Kiểm tra revision và đánh giá lại |
-| Hạ yêu cầu vì người dùng không còn yếu tố | Tạo đường bỏ qua MFA | Cung cấp quy trình thay thế đã định |
-| Gửi nhiều mã tới cùng kênh rồi coi là step-up | Bằng chứng vẫn có chung điểm thất bại | Kiểm tra tính độc lập của phương thức |
-| Khóa cả tài khoản do request reset bất thường | Kẻ tấn công gây từ chối dịch vụ | Giới hạn đúng yêu cầu và đường phục hồi |
-| Nhân viên hỗ trợ có thể bỏ qua mọi gate | Quy trình thủ công trở thành cửa hậu | Ràng buộc thẩm quyền, bằng chứng và audit |
+| Allowing reset when score is below threshold despite insufficient evidence | Familiar context is treated as identity | Keep an independent evidence gate |
+| Adding up many signals with the same root cause | Artificially inflated score | Group signals and check correlation |
+| Letting good points offset severe warning points | One familiar sign masks an incident | Place mandatory conditions outside the score |
+| Turning timeouts into a score of 0 | Infrastructure failure reduces protection | Represent unknown data explicitly |
+| Reusing an old result throughout the case | Ignores changes occurring after assessment | Check revisions and re-evaluate |
+| Lowering requirements because the user has no factors left | Creates an MFA bypass path | Provide a defined alternative workflow |
+| Sending multiple codes to the same channel and treating it as step-up | Evidence still shares a single point of failure | Verify independence of methods |
+| Locking the whole account due to abnormal reset requests | Attackers cause denial of service | Restrict only the specific request and recovery path |
+| Support staff can bypass every gate | Manual workflow becomes a backdoor | Constrain authority, evidence, and audit |
 
-Điểm rủi ro có ích khi nó dẫn đến hành động rõ ràng, giải thích được và có đường xử lý dữ liệu thiếu. Điều kiện hoàn tất phục hồi vẫn là đủ bằng chứng, đúng phạm vi quyền, trạng thái hiện tại hợp lệ và thay đổi được thực hiện nhất quán.
+A risk score is useful when it leads to clear, explainable actions and has a handling path for missing data. The conditions for completing recovery remain sufficient evidence, proper permission scope, valid current state, and consistently executed changes.

@@ -1,115 +1,115 @@
 # Login endpoint
 
-Login endpoint là điểm tiếp nhận yêu cầu xác thực để người dùng hoặc hệ thống thiết lập danh tính trước khi truy cập ứng dụng. Nó có thể là biểu mẫu đăng nhập bằng mật khẩu, API xác thực cho ứng dụng di động, điểm khởi tạo đăng nhập một lần (SSO), hoặc endpoint callback nhận kết quả từ nhà cung cấp danh tính. Vì đây thường là điểm vào công khai và xử lý thông tin xác thực, login endpoint là một phần có mức độ quan trọng cao trong bề mặt tấn công danh tính.
+A login endpoint is the entry point that receives authentication requests so a user or system can establish identity before accessing an application. It can be a password login form, an authentication API for a mobile application, a Single Sign-On (SSO) initiation point, or a callback endpoint that receives results from an identity provider. Because it is usually publicly exposed and processes authentication credentials, the login endpoint is a high-criticality part of the identity attack surface.
 
-Một lỗi ở luồng đăng nhập có thể cho phép kẻ tấn công chiếm tài khoản, dò tìm người dùng, thử lại mật khẩu hàng loạt, vượt qua xác thực nhiều yếu tố hoặc tạo phiên đăng nhập không an toàn. Ngược lại, kiểm soát quá cứng như khóa tài khoản vô thời hạn có thể bị lợi dụng để làm gián đoạn quyền truy cập của người dùng hợp lệ. Do đó, thiết kế cần cân bằng khả năng chống lạm dụng, tính sẵn sàng, trải nghiệm người dùng và khả năng điều tra.
+A flaw in the login flow can allow an attacker to take over accounts, enumerate users, brute-force passwords at scale, bypass multi-factor authentication, or establish insecure sessions. Conversely, overly rigid controls such as indefinite account lockout can be abused to disrupt access for legitimate users. Therefore, the design must balance abuse resistance, availability, user experience, and investigability.
 
-Bài học này hướng dẫn cách nhận diện login endpoint trong attack surface inventory, mô hình hóa luồng xác thực, bảo vệ mật khẩu và thông tin đăng nhập, áp dụng MFA, quản lý session, tích hợp SSO/OIDC, kiểm soát lưu lượng, ghi log và kiểm thử trong phạm vi được phê duyệt.
+This lesson guides you through identifying login endpoints in the attack surface inventory, modeling the authentication flow, protecting passwords and login credentials, applying MFA, managing sessions, integrating SSO/OIDC, controlling traffic, logging, and testing within an approved scope.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định các endpoint và thành phần tạo nên bề mặt đăng nhập của ứng dụng.
-- Mô tả luồng xác thực từ client qua identity provider tới session hoặc token.
-- Nhận diện rủi ro enumeration, brute force, credential stuffing, password spraying và MFA fatigue.
-- Thiết kế phản hồi đăng nhập, rate limit và xác minh mật khẩu an toàn.
-- Áp dụng MFA, passkey và quy trình khôi phục tài khoản phù hợp.
-- Quản lý cookie, session, access token và refresh token sau đăng nhập.
-- Kiểm tra cấu hình OAuth/OIDC và SSO tại điểm khởi tạo cùng callback.
-- Xác định log, chỉ số và kịch bản kiểm thử giúp phát hiện hoặc ngăn chặn lạm dụng login endpoint.
+- Identify the endpoints and components that make up an application's login surface.
+- Describe the authentication flow from the client through the identity provider to a session or token.
+- Recognize risks of enumeration, brute force, credential stuffing, password spraying, and MFA fatigue.
+- Design secure login responses, rate limiting, and password verification.
+- Apply MFA, passkeys, and appropriate account recovery workflows.
+- Manage cookies, sessions, access tokens, and refresh tokens after login.
+- Review OAuth/OIDC and SSO configurations at both initiation and callback points.
+- Define logs, metrics, and test scenarios to detect or prevent login endpoint abuse.
 
-## 1. Login endpoint trong bề mặt tấn công danh tính
+## 1. Login endpoint in the identity attack surface
 
-Login endpoint là giao diện kỹ thuật mà client sử dụng để bắt đầu hoặc hoàn tất một luồng xác thực. Nó thường nằm trước các chức năng nghiệp vụ và có thể được gọi từ Internet, ứng dụng di động, SPA, thiết bị hoặc hệ thống tích hợp.
+A login endpoint is the technical interface a client uses to initiate or complete an authentication flow. It typically sits in front of business functions and may be called from the Internet, mobile applications, SPAs, devices, or integrated systems.
 
-Một hệ thống có thể có nhiều điểm đăng nhập:
+A system may have multiple login entry points:
 
-| Loại endpoint | Ví dụ | Vai trò |
+| Endpoint type | Example | Role |
 |---|---|---|
-| Đăng nhập bằng mật khẩu | POST /login hoặc POST /api/auth/session | Xác minh tên người dùng và mật khẩu |
-| Khởi tạo SSO | /auth/oidc/start hoặc /sso/login | Chuyển người dùng tới Identity Provider |
-| OIDC callback | /auth/oidc/callback | Nhận authorization code và hoàn tất đăng nhập |
-| SAML Assertion Consumer Service | /saml/acs | Nhận SAML response từ Identity Provider |
-| MFA challenge | /auth/mfa/verify | Xác minh yếu tố bổ sung |
-| Passkey/WebAuthn | /auth/webauthn/assertion | Xác minh thông tin xác thực khóa công khai |
-| Khôi phục tài khoản | /password/forgot và /password/reset | Khởi tạo hoặc hoàn tất quy trình đặt lại mật khẩu |
-| Đổi hoặc xác minh danh tính | /auth/reauth hoặc /auth/verify | Xác thực lại trước thao tác nhạy cảm |
+| Password login | POST /login or POST /api/auth/session | Verify username and password |
+| SSO initiation | /auth/oidc/start or /sso/login | Redirect user to the Identity Provider |
+| OIDC callback | /auth/oidc/callback | Receive authorization code and complete login |
+| SAML Assertion Consumer Service | /saml/acs | Receive SAML response from the Identity Provider |
+| MFA challenge | /auth/mfa/verify | Verify additional factor |
+| Passkey/WebAuthn | /auth/webauthn/assertion | Verify public-key credentials |
+| Account recovery | /password/forgot and /password/reset | Initiate or complete the password reset workflow |
+| Identity switch or re-verification | /auth/reauth or /auth/verify | Re-authenticate before sensitive operations |
 
-Không phải mọi endpoint trên đều trực tiếp nhận mật khẩu, nhưng chúng thuộc cùng bề mặt xác thực và cần được inventory cùng nhau. Nếu chỉ ghi nhận trang /login mà bỏ qua MFA, callback, reset password hoặc endpoint cấp session, tổ chức có thể bỏ sót những đường đi cho phép thiết lập danh tính.
+Not all of the endpoints above directly accept passwords, but they belong to the same authentication surface and must be inventoried together. Recording only the `/login` page while omitting MFA, callbacks, password reset, or session issuance endpoints can cause an organization to miss paths that allow identity establishment.
 
-### 1.1. Các thành phần và ranh giới tin cậy
+### 1.1. Components and trust boundaries
 
-| Thành phần | Trách nhiệm | Câu hỏi bảo mật |
+| Component | Responsibility | Security questions |
 |---|---|---|
-| Browser/mobile client | Thu thập thông tin đăng nhập và gửi yêu cầu | Có truyền credential qua HTTPS và tránh lưu trữ không an toàn không? |
-| Edge/WAF/API gateway | Chuyển tiếp, lọc và giới hạn lưu lượng | Có rate limit và nhận diện nguồn lạm dụng không? |
-| Login service | Điều phối xác thực và chính sách đăng nhập | Có kiểm tra mọi điều kiện ở phía server không? |
-| User directory | Lưu định danh và trạng thái tài khoản | Có bảo vệ dữ liệu và tránh tiết lộ tài khoản tồn tại không? |
-| Password verifier | So khớp mật khẩu với password hash | Có dùng thuật toán băm mật khẩu phù hợp không? |
-| MFA service | Xác minh yếu tố bổ sung | Có chống replay và ràng buộc challenge đúng phiên không? |
-| Identity Provider | Xác thực người dùng trong SSO | Có xác minh issuer, audience, signature và nonce không? |
-| Session/token service | Tạo và quản lý phiên | Có xoay vòng, hết hạn và thu hồi đúng cách không? |
-| Audit/SIEM | Ghi nhận và phát hiện hành vi bất thường | Có ghi đủ ngữ cảnh mà không lưu credential không? |
+| Browser/mobile client | Collect credentials and submit requests | Are credentials transmitted over HTTPS and protected from insecure storage? |
+| Edge/WAF/API gateway | Forward, filter, and throttle traffic | Are rate limiting and abuse-source detection in place? |
+| Login service | Orchestrate authentication and login policy | Are all conditions verified server-side? |
+| User directory | Store identities and account state | Is data protected and account existence disclosure avoided? |
+| Password verifier | Match password against password hash | Is an appropriate password hashing algorithm used? |
+| MFA service | Verify additional factors | Is replay prevented and is the challenge bound to the right session? |
+| Identity Provider | Authenticate users in SSO | Are issuer, audience, signature, and nonce verified? |
+| Session/token service | Create and manage sessions | Are rotation, expiration, and revocation handled properly? |
+| Audit/SIEM | Record and detect anomalous behavior | Is sufficient context logged without storing credentials? |
 
-Ranh giới quan trọng nằm giữa dữ liệu do client kiểm soát và dữ liệu được xác minh bởi server hoặc Identity Provider. Tên đăng nhập, tenant, vai trò, redirect URL và trạng thái xác thực gửi từ client đều cần được kiểm tra. Không được xem một trường trong request là bằng chứng danh tính chỉ vì nó có định dạng hợp lệ.
+The critical boundary lies between client-controlled data and data verified by the server or Identity Provider. Username, tenant, role, redirect URL, and authentication state sent from the client must all be validated. Never treat a field in a request as proof of identity merely because it has a valid format.
 
-## 2. Kiểm kê login endpoint
+## 2. Inventorying login endpoints
 
-Một inventory hữu ích phải mô tả endpoint, giao thức, môi trường, danh tính được chấp nhận và thành phần phụ thuộc. Cần rà soát từ API gateway, route của ứng dụng, cấu hình SSO, tài liệu API, repository, mobile app và log truy cập.
+A useful inventory must describe the endpoint, protocol, environment, accepted identities, and dependencies. Review API gateways, application routes, SSO configurations, API documentation, repositories, mobile apps, and access logs.
 
-Các trường nên ghi nhận:
+Fields to record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Endpoint ID | Mã định danh ổn định |
-| URL/route | Hostname, path và phiên bản API |
-| Method | GET, POST hoặc phương thức được thiết kế |
-| Authentication mode | Password, SSO, passkey, certificate hoặc service identity |
-| Client type | Browser, SPA, mobile, desktop hoặc service |
-| Identity provider | Hệ thống quản lý danh tính và issuer |
-| Environment | Production, staging, development hoặc sandbox |
-| Exposure | Public, partner, internal hoặc restricted |
-| MFA policy | Bắt buộc, theo điều kiện hoặc không áp dụng |
+| Endpoint ID | Stable identifier |
+| URL/route | Hostname, path, and API version |
+| Method | GET, POST, or designed method |
+| Authentication mode | Password, SSO, passkey, certificate, or service identity |
+| Client type | Browser, SPA, mobile, desktop, or service |
+| Identity provider | Identity management system and issuer |
+| Environment | Production, staging, development, or sandbox |
+| Exposure | Public, partner, internal, or restricted |
+| MFA policy | Required, conditional, or not applicable |
 | Session/token type | Cookie session, access token, refresh token |
-| Rate-limit policy | Giới hạn theo tài khoản, IP, thiết bị hoặc tenant |
-| Recovery flow | Endpoint reset, recovery code và hỗ trợ |
-| Owner | Asset Owner, Identity Owner và nhóm vận hành |
+| Rate-limit policy | Limits by account, IP, device, or tenant |
+| Recovery flow | Reset endpoints, recovery codes, and support |
+| Owner | Asset Owner, Identity Owner, and operations team |
 | Dependencies | Directory, MFA provider, email/SMS, WAF, SIEM |
-| Review date | Thời điểm rà soát gần nhất |
+| Review date | Most recent review date |
 
-### 2.1. Phát hiện endpoint bị bỏ sót
+### 2.1. Discovering missed endpoints
 
-Nguồn inventory có thể gồm:
+Inventory sources may include:
 
-- API gateway, ingress, reverse proxy và WAF route.
-- Source code, route definition và OpenAPI document.
-- Cấu hình OAuth/OIDC, SAML và Identity Provider.
-- Cấu hình mobile app, deep link và universal link.
-- DNS, certificate inventory và log truy cập.
-- Hệ thống IAM, user directory, MFA và session store.
-- Endpoint khôi phục tài khoản và xác minh lại danh tính.
+- API gateway, ingress, reverse proxy, and WAF routes.
+- Source code, route definitions, and OpenAPI documents.
+- OAuth/OIDC, SAML, and Identity Provider configurations.
+- Mobile app configurations, deep links, and universal links.
+- DNS, certificate inventory, and access logs.
+- IAM systems, user directories, MFA, and session stores.
+- Account recovery and re-authentication endpoints.
 
-Khi phát hiện endpoint mới, xác minh chủ sở hữu, môi trường và mục đích trước khi kiểm thử chủ động. Một endpoint có thể chỉ phục vụ callback hoặc health check; không suy đoán chức năng từ tên route.
+When discovering a new endpoint, verify its owner, environment, and purpose before active testing. An endpoint may only serve callbacks or health checks; do not guess functionality from the route name.
 
-## 3. Luồng đăng nhập tham chiếu
+## 3. Reference login flow
 
-Một luồng password login thường có các bước:
+A password login flow typically consists of the following steps:
 
-1. Client mở trang đăng nhập qua HTTPS.
-2. Người dùng nhập định danh và mật khẩu.
-3. Client gửi credential trong request body qua kênh mã hóa.
-4. Login service kiểm tra định dạng, giới hạn lưu lượng và trạng thái yêu cầu.
-5. Server tìm tài khoản bằng định danh đã chuẩn hóa theo chính sách.
-6. Password verifier so sánh mật khẩu với hash đã lưu.
-7. Server kiểm tra trạng thái tài khoản, chính sách đăng nhập và yêu cầu MFA.
-8. Nếu cần, server xác minh MFA challenge.
-9. Server tạo session hoặc token mới, xoay vòng session ID và trả kết quả.
-10. Audit service ghi nhận quyết định đăng nhập cùng thông tin cần thiết.
+1. The client opens the login page over HTTPS.
+2. The user enters an identifier and password.
+3. The client sends credentials in the request body over an encrypted channel.
+4. The login service validates format, traffic limits, and request state.
+5. The server looks up the account using the identifier normalized according to policy.
+6. The password verifier compares the password against the stored hash.
+7. The server checks account status, login policy, and MFA requirements.
+8. If required, the server verifies the MFA challenge.
+9. The server creates a new session or token, rotates the session ID, and returns the result.
+10. The audit service records the login decision along with necessary metadata.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Browser/App
     participant E as Edge/WAF
     participant L as Login Service
@@ -117,366 +117,366 @@ sequenceDiagram
     participant V as Password Verifier
     participant M as MFA Service
     participant S as Session Service
-    U->>C: Nhập định danh và mật khẩu
-    C->>E: POST login qua HTTPS
-    E->>E: Kiểm tra lưu lượng và giới hạn
-    E->>L: Chuyển yêu cầu hợp lệ
-    L->>D: Tìm tài khoản
-    D-->>L: Metadata tài khoản và password hash
-    L->>V: Xác minh mật khẩu
-    V-->>L: Kết quả xác minh
-    alt Cần MFA
-        L-->>C: Yêu cầu MFA challenge
-        C->>M: Gửi mã hoặc assertion
-        M-->>L: Kết quả MFA
+    U->>C: Enter identifier and password
+    C->>E: POST login over HTTPS
+    E->>E: Check traffic and limits
+    E->>L: Forward valid request
+    L->>D: Look up account
+    D-->>L: Account metadata and password hash
+    L->>V: Verify password
+    V-->>L: Verification result
+    alt MFA required
+        L-->>C: Request MFA challenge
+        C->>M: Submit code or assertion
+        M-->>L: MFA result
     end
-    alt Xác thực thành công
-        L->>S: Tạo session mới
+    alt Authentication succeeded
+        L->>S: Create new session
         S-->>L: Session ID
-        L-->>C: Set-Cookie hoặc token
-    else Xác thực thất bại
-        L-->>C: Phản hồi lỗi chung
+        L-->>C: Set-Cookie or token
+    else Authentication failed
+        L-->>C: Generic error response
     end
 ~~~
 
-SSO có thêm bước chuyển hướng tới Identity Provider và callback. Trong cả hai trường hợp, chỉ tạo session ứng dụng sau khi đã xác minh đầy đủ danh tính, trạng thái tài khoản và các chính sách cần áp dụng.
+SSO adds a redirect step to the Identity Provider and a callback. In both cases, create the application session only after fully verifying identity, account status, and applicable policies.
 
-## 4. Các mối đe dọa thường gặp
+## 4. Common threats
 
-Login endpoint thường bị tấn công tự động vì có thể tiếp cận từ xa và phản hồi trực tiếp về trạng thái xác thực.
+Login endpoints are frequently targeted by automated attacks because they are remotely reachable and respond directly regarding authentication state.
 
-| Mối đe dọa | Cách xảy ra | Rủi ro |
+| Threat | How it occurs | Risk |
 |---|---|---|
-| Account enumeration | Phân biệt phản hồi khi tài khoản tồn tại và không tồn tại | Lập danh sách tài khoản hợp lệ |
-| Brute force | Thử nhiều mật khẩu cho một tài khoản | Đoán được mật khẩu yếu |
-| Credential stuffing | Thử cặp username/password bị lộ từ dịch vụ khác | Chiếm tài khoản do tái sử dụng mật khẩu |
-| Password spraying | Thử một số mật khẩu phổ biến trên nhiều tài khoản | Né khóa tài khoản theo từng user |
-| MFA fatigue | Gửi nhiều yêu cầu MFA để người dùng chấp thuận nhầm | Vượt qua yếu tố bổ sung |
-| Session fixation | Ép nạn nhân dùng session ID do kẻ tấn công biết | Chiếm phiên sau khi đăng nhập |
-| Login CSRF | Dẫn trình duyệt đăng nhập vào tài khoản do kẻ khác kiểm soát | Gắn nhầm phiên hoặc dữ liệu vào tài khoản |
-| OAuth/OIDC flow abuse | State, nonce, redirect URI hoặc issuer được xác minh sai | Gắn nhầm danh tính hoặc chiếm phiên |
-| Authentication bypass | Nhánh kiểm tra bị bỏ qua hoặc tin dữ liệu client | Truy cập không cần xác thực |
-| Resource exhaustion | Tạo nhiều yêu cầu xác minh mật khẩu hoặc MFA | Tăng tải CPU, directory và dịch vụ |
-| Credential leakage | Mật khẩu hoặc token xuất hiện trong log, URL hay telemetry | Lộ thông tin đăng nhập |
+| Account enumeration | Differentiating responses when an account exists vs. does not exist | Building a list of valid accounts |
+| Brute force | Trying many passwords against one account | Guessing weak passwords |
+| Credential stuffing | Trying username/password pairs leaked from other services | Account takeover due to password reuse |
+| Password spraying | Trying a few common passwords across many accounts | Evading per-user account lockout |
+| MFA fatigue | Sending many MFA prompts so the user accidentally approves | Bypassing the additional factor |
+| Session fixation | Forcing a victim to use a session ID known to the attacker | Session hijacking after login |
+| Login CSRF | Tricking a browser into logging into an attacker-controlled account | Binding the wrong session or data to an account |
+| OAuth/OIDC flow abuse | Incorrect validation of state, nonce, redirect URI, or issuer | Wrong identity binding or session takeover |
+| Authentication bypass | Bypassed validation branch or trusting client-supplied data | Unauthenticated access |
+| Resource exhaustion | Generating heavy password or MFA verification requests | Exhausting CPU, directory, and service capacity |
+| Credential leakage | Passwords or tokens appearing in logs, URLs, or telemetry | Exposure of login credentials |
 
-Mô hình đe dọa cần xem xét cả tấn công từ Internet và rủi ro nội bộ. Một tài khoản có quyền thấp vẫn có thể là bước đầu để mở rộng truy cập nếu session hoặc token được cấp quá rộng.
+The threat model must consider both Internet-based attacks and insider risks. Even a low-privilege account can serve as an initial stepping stone to expand access if sessions or tokens are overly scoped.
 
-## 5. Chống account enumeration
+## 5. Preventing account enumeration
 
-Account enumeration xảy ra khi phản hồi của hệ thống giúp người gửi xác định một định danh có tồn tại hay không. Ví dụ, thông báo “không tìm thấy người dùng” khác với “mật khẩu sai” có thể tiết lộ danh sách tài khoản.
+Account enumeration occurs when system responses help a sender determine whether an identifier exists. For example, a "user not found" message differing from "wrong password" can disclose an account list.
 
-Các biện pháp:
+Controls:
 
-- Dùng thông báo chung như “Thông tin đăng nhập không hợp lệ” cho các trường hợp không xác thực được.
-- Giữ mã trạng thái và cấu trúc phản hồi nhất quán khi phù hợp.
-- Tránh khác biệt thời gian xử lý quá rõ giữa tài khoản tồn tại và không tồn tại.
-- Với tài khoản không tồn tại, có thể thực hiện phép xác minh hash giả có chi phí tương đương để giảm chênh lệch thời gian.
-- Không tiết lộ trạng thái khóa, vô hiệu hóa hoặc chưa kích hoạt trong luồng công khai.
-- Ghi nguyên nhân chi tiết trong audit log nội bộ có kiểm soát quyền truy cập.
+- Use a generic message such as "Invalid login credentials" for authentication failures.
+- Keep status codes and response structures consistent where appropriate.
+- Avoid noticeable processing time differences between existing and non-existing accounts.
+- For non-existing accounts, perform a dummy hash verification with equivalent cost to reduce timing differences.
+- Do not disclose locked, disabled, or unactivated status in public flows.
+- Log the detailed reason in internal audit logs with access control.
 
-Thông báo chung không có nghĩa bỏ qua thông tin cho người dùng. Có thể cung cấp hướng dẫn khôi phục an toàn mà không xác nhận tài khoản có tồn tại. Ví dụ, luồng quên mật khẩu có thể thông báo rằng nếu địa chỉ phù hợp với một tài khoản, hướng dẫn sẽ được gửi tới địa chỉ đó.
+Generic messages do not mean omitting guidance for users. Safe recovery instructions can be provided without confirming account existence. For example, a forgot-password flow can state that if the address matches an account, instructions will be sent to that address.
 
-## 6. Chống brute force, credential stuffing và password spraying
+## 6. Preventing brute force, credential stuffing, and password spraying
 
-Các kiểu tấn công này có mẫu lưu lượng khác nhau, vì vậy cần kết hợp nhiều tín hiệu thay vì chỉ đếm request từ một IP.
+These attack patterns have different traffic characteristics, so multiple signals must be combined rather than only counting requests from a single IP.
 
-### 6.1. Rate limit nhiều chiều
+### 6.1. Multi-dimensional rate limiting
 
-Có thể áp dụng giới hạn theo:
+Limits can be applied by:
 
-- Tài khoản hoặc định danh đã chuẩn hóa.
-- Địa chỉ IP và dải mạng nguồn.
-- Thiết bị hoặc session trước xác thực nếu có tín hiệu đáng tin cậy.
-- Tenant, ứng dụng client và endpoint.
-- Số lần thất bại trong một cửa sổ thời gian.
-- Tần suất yêu cầu MFA hoặc reset password.
+- Account or normalized identifier.
+- Source IP address and network range.
+- Pre-authentication device or session if reliable signals exist.
+- Tenant, client application, and endpoint.
+- Number of failures within a time window.
+- Frequency of MFA or password reset requests.
 
-Không chỉ giới hạn theo IP vì nhiều người dùng hợp lệ có thể dùng chung NAT, proxy hoặc mạng doanh nghiệp. Không chỉ giới hạn theo tài khoản vì password spraying phân tán yêu cầu trên nhiều tài khoản.
+Do not rate limit solely by IP, because many legitimate users may share NAT, proxies, or corporate networks. Do not rate limit solely by account, because password spraying distributes attempts across many accounts.
 
-### 6.2. Progressive delay và step-up
+### 6.2. Progressive delay and step-up
 
-Khi có dấu hiệu thử sai, hệ thống có thể tăng thời gian chờ, yêu cầu CAPTCHA phù hợp, xác minh bổ sung hoặc MFA theo rủi ro. Cần tránh tạo cơ chế khóa tài khoản vô thời hạn chỉ từ số lần nhập sai, vì kẻ tấn công có thể cố ý khóa tài khoản của người khác.
+When repeated failed attempts are detected, the system can increase wait times, require an appropriate CAPTCHA, additional verification, or risk-based MFA. Avoid indefinite account lockout triggered solely by failed attempts, as an attacker can intentionally lock out other users' accounts.
 
-Một chính sách có thể gồm:
+A policy may include:
 
-- Giới hạn tốc độ ban đầu ở edge.
-- Tăng dần độ trễ sau các lần thất bại liên tiếp.
-- Áp dụng thử thách bổ sung khi tín hiệu rủi ro tăng.
-- Tạm hạn chế nguồn có hành vi tự động rõ ràng.
-- Thông báo cho người dùng khi phát hiện đăng nhập đáng ngờ.
-- Cung cấp quy trình mở khóa và hỗ trợ có xác minh danh tính.
+- Initial rate limits at the edge.
+- Progressive delays after consecutive failures.
+- Additional challenges when risk signals increase.
+- Temporary throttling of sources exhibiting clear automated behavior.
+- User notifications when suspicious logins are detected.
+- Identity-verified unlock and support workflows.
 
-CAPTCHA chỉ là một lớp chống tự động hóa. Nó không thay thế xác minh mật khẩu, MFA, rate limit hoặc phát hiện hành vi bất thường.
+CAPTCHA is only an anti-automation layer. It does not replace password verification, MFA, rate limiting, or anomaly detection.
 
-### 6.3. Phát hiện credential stuffing
+### 6.3. Detecting credential stuffing
 
-Tín hiệu có thể gồm:
+Signals may include:
 
-- Nhiều tài khoản khác nhau được thử từ một nguồn trong thời gian ngắn.
-- Một tài khoản được thử từ nhiều nguồn hoặc vị trí bất thường.
-- Nhiều cặp credential thất bại rồi một cặp thành công.
-- Tỷ lệ thất bại tăng đột ngột sau khi xuất hiện dữ liệu rò rỉ công khai.
-- Dấu hiệu tự động hóa trong header, thiết bị hoặc mẫu thời gian.
-- Đăng nhập thành công tiếp theo là đổi mật khẩu, đổi MFA hoặc tải dữ liệu bất thường.
+- Many different accounts tested from a single source in a short period.
+- One account tested from multiple unusual sources or locations.
+- Many failed credential pairs followed by a single success.
+- Sudden spikes in failure rates after public data breaches emerge.
+- Automation indicators in headers, devices, or timing patterns.
+- Successful login immediately followed by password change, MFA change, or unusual data downloads.
 
-Tín hiệu IP hoặc vị trí địa lý không đủ để kết luận tài khoản bị xâm nhập. Cần kết hợp với thiết bị, lịch sử sử dụng, MFA và hoạt động sau đăng nhập.
+IP or geolocation signals alone are insufficient to conclude account compromise. Combine them with device, usage history, MFA, and post-login activity.
 
-## 7. Mật khẩu và lưu trữ thông tin xác thực
+## 7. Passwords and credential storage
 
-Nếu ứng dụng tự quản lý mật khẩu, cần lưu password hash bằng thuật toán chuyên dụng cho mật khẩu. Không lưu mật khẩu dạng rõ, không dùng mã hóa có thể giải ngược làm phương pháp lưu trữ chính và không dùng hash nhanh tổng quát như SHA-256 đơn lẻ.
+If the application manages passwords itself, password hashes must be stored using a dedicated password hashing algorithm. Never store plaintext passwords, do not use reversible encryption as the primary storage method, and do not use standalone fast general-purpose hashes like SHA-256.
 
 ### 7.1. Password hashing
 
-Các lựa chọn thường dùng gồm:
+Common choices include:
 
-- Argon2id: lựa chọn phù hợp cho hệ thống mới khi thư viện và môi trường hỗ trợ.
-- scrypt: hàm dẫn xuất khóa có chi phí bộ nhớ.
-- bcrypt: lựa chọn phổ biến trong nhiều hệ thống hiện hữu.
-- PBKDF2: có thể phù hợp khi cần tương thích hoặc theo yêu cầu nền tảng.
+- Argon2id: suitable for new systems when supported by libraries and environments.
+- scrypt: memory-hard key derivation function.
+- bcrypt: widely used option in many existing systems.
+- PBKDF2: suitable when compatibility or platform compliance requires it.
 
-Chọn tham số chi phí dựa trên năng lực máy chủ, tải đăng nhập và khuyến nghị bảo mật hiện hành. Đo kiểm trên hạ tầng thực tế để tránh cấu hình quá thấp hoặc làm login service dễ bị cạn tài nguyên.
+Select cost parameters based on server capacity, login load, and current security recommendations. Benchmark on real infrastructure to avoid configurations that are too weak or leave the login service vulnerable to resource exhaustion.
 
-Mỗi mật khẩu cần salt ngẫu nhiên, duy nhất. Nếu dùng pepper, lưu pepper trong secret manager hoặc HSM phù hợp và có quy trình xoay vòng. Không lưu pepper cùng cơ sở dữ liệu chứa password hash.
+Each password needs a unique random salt. If using a pepper, store it in an appropriate secret manager or HSM with a rotation procedure. Never store the pepper in the same database containing password hashes.
 
-### 7.2. Chính sách mật khẩu
+### 7.2. Password policy
 
-Chính sách nên khuyến khích mật khẩu dài, duy nhất và khó đoán. Có thể kiểm tra mật khẩu mới với danh sách mật khẩu phổ biến hoặc đã bị lộ theo cách bảo vệ quyền riêng tư. Không nên áp đặt quy tắc thành phần ký tự phức tạp mà không có căn cứ, buộc đổi định kỳ vô điều kiện hoặc âm thầm cắt ngắn mật khẩu.
+Policies should encourage long, unique, and unpredictable passwords. New passwords can be checked against lists of common or breached passwords in a privacy-preserving manner. Do not enforce arbitrary character composition rules, unconditional periodic rotation, or silent password truncation.
 
-Cần quy định giới hạn độ dài hợp lý và nhất quán giữa giao diện, API và thuật toán. Hỗ trợ Unicode theo cách xác định, không tự ý trim hoặc biến đổi mật khẩu ngoài chính sách đã công bố.
+Define reasonable and consistent length limits across the UI, API, and hashing algorithm. Support Unicode deterministically without silently trimming or altering passwords outside published policy.
 
-### 7.3. Bảo vệ credential trên đường truyền
+### 7.3. Protecting credentials in transit and handling
 
-- Chỉ gửi thông tin xác thực qua HTTPS với TLS được cấu hình phù hợp.
-- Không gửi mật khẩu trong URL, query string hoặc fragment.
-- Không ghi mật khẩu, OTP, recovery code, cookie hay token vào log.
-- Không đưa credential vào analytics, crash report hoặc telemetry.
-- Hạn chế quyền đọc password hash và audit mọi truy cập quản trị.
-- Xóa credential khỏi bộ nhớ hoặc buffer khi framework cho phép và phù hợp.
+- Only transmit credentials over HTTPS with properly configured TLS.
+- Never send passwords in URLs, query strings, or fragments.
+- Never write passwords, OTPs, recovery codes, cookies, or tokens to logs.
+- Exclude credentials from analytics, crash reports, or telemetry.
+- Restrict read access to password hashes and audit all administrative access.
+- Clear credentials from memory or buffers when the framework supports and warrants it.
 
-## 8. MFA, passkey và xác minh bổ sung
+## 8. MFA, passkeys, and additional verification
 
-MFA giảm nguy cơ chiếm tài khoản khi mật khẩu bị lộ. Mức bảo vệ phụ thuộc loại yếu tố, cách enrollment, quy trình recovery và khả năng chống phishing.
+MFA reduces the risk of account takeover when passwords are compromised. Protection depends on factor type, enrollment method, recovery workflow, and phishing resistance.
 
-| Phương pháp | Đặc điểm | Lưu ý |
+| Method | Characteristics | Considerations |
 |---|---|---|
-| TOTP authenticator | Mã dùng một lần dựa trên thời gian | Chống replay và giới hạn cửa sổ thời gian |
-| Push notification | Xác nhận đăng nhập trên thiết bị | Chống MFA fatigue bằng number matching và thông tin ngữ cảnh |
-| WebAuthn/passkey | Khóa công khai gắn với origin và thiết bị | Có khả năng chống phishing mạnh khi triển khai đúng |
-| Security key | Thiết bị phần cứng xác thực | Phù hợp tài khoản đặc quyền và rủi ro cao |
-| SMS OTP | Mã gửi qua mạng viễn thông | Dễ chịu rủi ro SIM swap và chuyển tiếp; không nên là lựa chọn mạnh nhất |
+| TOTP authenticator | Time-based one-time code | Prevent replay and limit time window |
+| Push notification | Approve login on device | Mitigate MFA fatigue using number matching and context info |
+| WebAuthn/passkey | Public key bound to origin and device | Strong phishing resistance when implemented properly |
+| Security key | Hardware authentication device | Suitable for privileged and high-risk accounts |
+| SMS OTP | Code sent over telecom network | Vulnerable to SIM swap and forwarding; should not be the strongest option |
 
-### 8.1. Bảo vệ MFA challenge
+### 8.1. Protecting the MFA challenge
 
-Challenge cần gắn với đúng phiên đăng nhập, principal, mục đích và thời hạn. Mã xác minh phải hết hạn, giới hạn số lần thử và chỉ được sử dụng một lần. Không chấp nhận OTP của một tài khoản cho challenge của tài khoản khác.
+Challenges must bind to the exact login session, principal, purpose, and expiration window. Verification codes must expire, have attempt limits, and be single-use. Never accept an OTP from one account for another account's challenge.
 
-Với TOTP, cần chống việc sử dụng lại mã trong cùng cửa sổ hợp lệ khi chính sách yêu cầu. Với push, hiển thị thông tin thiết bị hoặc vị trí ở mức phù hợp và dùng number matching để người dùng xác nhận đúng yêu cầu.
+For TOTP, prevent code reuse within the same valid time window when policy requires it. For push notifications, display appropriate device or location context and use number matching so users confirm the exact request.
 
-### 8.2. Enrollment và recovery
+### 8.2. Enrollment and recovery
 
-Việc thêm, thay hoặc xóa yếu tố MFA là thao tác nhạy cảm. Cần xác minh lại danh tính, thông báo qua kênh đã đăng ký và ghi audit event. Recovery code cần có entropy đủ mạnh, chỉ hiển thị khi tạo, lưu dạng hash và vô hiệu hóa sau khi sử dụng.
+Adding, replacing, or removing an MFA factor is a sensitive operation. Require re-authentication, notify through a registered channel, and log an audit event. Recovery codes must have sufficient entropy, be displayed only upon creation, be stored hashed, and be invalidated after use.
 
-Quy trình hỗ trợ không được bỏ qua MFA chỉ dựa trên thông tin dễ biết như tên, email hoặc ngày sinh. Thay đổi số điện thoại, email khôi phục hoặc thiết bị MFA cần kiểm tra danh tính phù hợp với mức rủi ro.
+Support workflows must not bypass MFA based solely on easily known details such as name, email, or date of birth. Changing phone numbers, recovery emails, or MFA devices requires identity verification commensurate with risk.
 
-## 9. Session và token sau đăng nhập
+## 9. Post-login sessions and tokens
 
-Xác thực chỉ an toàn khi phiên được tạo và quản lý đúng. Sau khi đăng nhập thành công, session hoặc token trở thành thông tin có khả năng cho phép truy cập tài nguyên.
+Authentication is only secure when sessions are properly created and managed. After successful login, the session or token becomes a credential granting access to resources.
 
-### 9.1. Session ID
+### 9.1. Session IDs
 
-- Tạo session ID mới sau khi xác thực thành công và sau khi nâng quyền.
-- Không chấp nhận session ID do client tự chọn làm phiên đã xác thực.
-- Dùng giá trị ngẫu nhiên có entropy cao.
-- Hết hạn theo idle timeout và absolute lifetime.
-- Thu hồi session khi logout, đổi mật khẩu, thay đổi MFA hoặc phát hiện rủi ro theo chính sách.
-- Có khả năng kết thúc các phiên khác khi người dùng yêu cầu hoặc khi xảy ra sự cố.
+- Generate a new session ID after successful authentication and after privilege elevation.
+- Never accept a client-chosen session ID as an authenticated session.
+- Use high-entropy random values.
+- Expire sessions based on idle timeout and absolute lifetime.
+- Revoke sessions upon logout, password change, MFA change, or risk detection per policy.
+- Provide the ability to terminate other sessions when requested by the user or during an incident.
 
-### 9.2. Cookie bảo vệ session
+### 9.2. Session protection cookies
 
-Với browser session, cookie thường cần các thuộc tính:
+For browser sessions, cookies typically need these attributes:
 
-- Secure: chỉ gửi qua HTTPS.
-- HttpOnly: JavaScript phía client không đọc được cookie.
-- SameSite: chọn Lax, Strict hoặc None theo luồng điều hướng và yêu cầu cross-site.
-- Path và Domain: giới hạn phạm vi cookie ở mức cần thiết.
-- Thời hạn: phù hợp với idle timeout và absolute lifetime của session.
+- Secure: transmit only over HTTPS.
+- HttpOnly: prevent client-side JavaScript from reading the cookie.
+- SameSite: choose Lax, Strict, or None depending on navigation flows and cross-site requirements.
+- Path and Domain: scope the cookie as narrowly as needed.
+- Lifetime: align with session idle timeout and absolute lifetime.
 
-SameSite không thay thế hoàn toàn CSRF protection. Với thao tác thay đổi trạng thái, cần token chống CSRF hoặc cơ chế tương đương phù hợp với kiến trúc.
+SameSite does not completely replace CSRF protection. State-changing operations require anti-CSRF tokens or equivalent architectural mechanisms.
 
-### 9.3. Access token và refresh token
+### 9.3. Access tokens and refresh tokens
 
-Nếu dùng token:
+If using tokens:
 
-- Giới hạn audience, scope và thời hạn.
-- Không đưa token vào URL.
-- Lưu token phía client theo mô hình giảm nguy cơ XSS và truy cập trái phép.
-- Dùng refresh token rotation và phát hiện reuse nếu nền tảng hỗ trợ.
-- Có cơ chế thu hồi hoặc giảm thời gian hiệu lực khi tài khoản bị xâm nhập.
-- Không nhầm ID token dùng cho đăng nhập với access token dùng để gọi API.
+- Restrict audience, scope, and lifetime.
+- Never put tokens in URLs.
+- Store tokens client-side using a model that minimizes XSS and unauthorized access risks.
+- Use refresh token rotation and reuse detection where supported by the platform.
+- Provide mechanisms to revoke or shorten lifetimes upon account compromise.
+- Do not confuse an ID token used for login with an access token used to call APIs.
 
-Với SPA, cần cân nhắc mô hình backend-for-frontend hoặc cookie session để giảm việc lưu token dài hạn trong JavaScript. Lựa chọn phụ thuộc kiến trúc, nhưng phải đánh giá XSS, CSRF và khả năng thu hồi.
+For SPAs, consider a backend-for-frontend (BFF) or cookie session pattern to reduce storing long-lived tokens in JavaScript. The choice depends on architecture, but XSS, CSRF, and revocation capabilities must be evaluated.
 
-## 10. Login CSRF và bảo vệ trình duyệt
+## 10. Login CSRF and browser protection
 
-Login CSRF xảy ra khi kẻ tấn công khiến trình duyệt của nạn nhân đăng nhập vào tài khoản do kẻ tấn công kiểm soát. Nạn nhân có thể tải lên hoặc lưu dữ liệu vào tài khoản đó mà không nhận ra, dẫn tới lộ dữ liệu hoặc nhầm lẫn danh tính.
+Login CSRF occurs when an attacker forces a victim's browser to log into an attacker-controlled account. The victim may unknowingly upload or save data into that account, causing data exposure or identity confusion.
 
-Biện pháp phù hợp có thể gồm:
+Appropriate mitigations may include:
 
-- Dùng CSRF token hoặc cơ chế chống request giả mạo cho luồng đăng nhập dựa trên cookie.
-- Kiểm tra Origin hoặc Referer theo chính sách và khi có thể.
-- Dùng SameSite cookie phù hợp.
-- Không cho endpoint đăng nhập chấp nhận cross-origin credentialed request tùy tiện.
-- Yêu cầu xác nhận rõ tài khoản khi chuyển đổi giữa các phiên hoặc tenant.
-- Xóa hoặc thay session cũ khi bắt đầu luồng đăng nhập mới.
+- Using CSRF tokens or anti-forgery mechanisms for cookie-based login flows.
+- Validating Origin or Referer headers per policy when available.
+- Using appropriate SameSite cookie attributes.
+- Disallowing arbitrary cross-origin credentialed requests to login endpoints.
+- Requiring explicit account confirmation when switching between sessions or tenants.
+- Clearing or replacing old sessions when starting a new login flow.
 
-CORS không phải cơ chế xác thực và không thay thế CSRF protection. Chỉ cho phép origin cần thiết, đồng thời kiểm tra credentials và phương thức theo thiết kế.
+CORS is not an authentication mechanism and does not replace CSRF protection. Only allow necessary origins while validating credentials and methods per design.
 
-## 11. OAuth, OpenID Connect và SSO
+## 11. OAuth, OpenID Connect, and SSO
 
-Đối với SSO, login endpoint thường khởi tạo authorization request và nhận callback từ Identity Provider. Sai cấu hình có thể cho phép gắn nhầm tài khoản, chấp nhận token sai issuer hoặc chuyển mã xác thực tới redirect URI không tin cậy.
+For SSO, the login endpoint typically initiates an authorization request and receives a callback from the Identity Provider. Misconfiguration can allow wrong account binding, acceptance of tokens from wrong issuers, or forwarding authorization codes to untrusted redirect URIs.
 
-### 11.1. Khởi tạo authorization request
+### 11.1. Initiating the authorization request
 
-- Dùng Authorization Code Flow với PKCE cho public client.
-- Tạo state ngẫu nhiên, ràng buộc với browser session và kiểm tra khi callback.
-- Dùng nonce khi áp dụng OIDC và xác minh nonce trong ID token.
-- Dùng redirect URI đã đăng ký chính xác; tránh wildcard hoặc so khớp chuỗi lỏng lẻo.
-- Chỉ yêu cầu scope cần thiết.
-- Không đưa credential hoặc dữ liệu nhạy cảm vào state.
-- Bảo vệ luồng khỏi open redirect và mix-up giữa các Identity Provider.
+- Use Authorization Code Flow with PKCE for public clients.
+- Generate random state bound to the browser session and validate it on callback.
+- Use nonce when applying OIDC and verify the nonce inside the ID token.
+- Use exact registered redirect URIs; avoid wildcards or loose string matching.
+- Request only necessary scopes.
+- Never put credentials or sensitive data inside state.
+- Protect the flow against open redirects and Identity Provider mix-up.
 
-### 11.2. Xác minh callback và token
+### 11.2. Validating the callback and token
 
-Khi nhận callback:
+When receiving the callback:
 
-1. Xác minh state và liên kết với yêu cầu đăng nhập đã khởi tạo.
-2. Trao đổi authorization code qua token endpoint đúng issuer.
-3. Xác minh chữ ký ID token bằng khóa phù hợp.
-4. Kiểm tra issuer, audience, thời hạn, nonce và các claim bắt buộc.
-5. Ánh xạ danh tính bằng subject ổn định cùng issuer, không chỉ dựa vào email.
-6. Áp dụng chính sách tài khoản, tenant và MFA của ứng dụng.
-7. Tạo session mới sau khi mọi bước xác minh hoàn tất.
+1. Verify state and bind it to the initiated login request.
+2. Exchange the authorization code via the token endpoint of the exact issuer.
+3. Verify the ID token signature using the appropriate key.
+4. Check issuer, audience, expiration, nonce, and required claims.
+5. Map identity using a stable subject together with the issuer, not by email alone.
+6. Enforce the application's account, tenant, and MFA policies.
+7. Create a new session only after all verification steps succeed.
 
-Không tin claim chỉ vì token được gửi tới callback. Không chấp nhận token từ issuer không được cấu hình hoặc token có audience không dành cho ứng dụng.
+Never trust claims simply because a token arrived at the callback. Never accept tokens from unconfigured issuers or tokens whose audience is not intended for the application.
 
-### 11.3. SAML và liên kết danh tính
+### 11.3. SAML and identity binding
 
-Với SAML, xác minh chữ ký, issuer, audience, recipient, destination, thời hạn và điều kiện chống replay. Ánh xạ NameID hoặc thuộc tính theo cấu hình đã xác minh. Không chấp nhận assertion không được ký hoặc không ràng buộc đúng service provider theo chính sách.
+For SAML, verify signature, issuer, audience, recipient, destination, validity window, and replay prevention conditions. Map NameID or attributes according to verified configuration. Never accept unsigned assertions or assertions not properly bound to the service provider per policy.
 
-Nếu ứng dụng hỗ trợ nhiều Identity Provider, cần xác định issuer được phép cho từng tenant và tránh để client tự chọn issuer tùy ý.
+If the application supports multiple Identity Providers, determine allowed issuers per tenant and prevent clients from arbitrarily choosing an issuer.
 
-## 12. Khôi phục tài khoản và đặt lại mật khẩu
+## 12. Account recovery and password reset
 
-Password reset thường có thể thiết lập lại khả năng đăng nhập nên cần được bảo vệ tương đương login endpoint.
+Password reset can usually re-establish login capability, so it must be protected on par with the login endpoint.
 
-Một luồng an toàn nên:
+A secure flow should:
 
-- Trả phản hồi chung để không tiết lộ tài khoản có tồn tại.
-- Tạo token ngẫu nhiên đủ mạnh, gắn với tài khoản và mục đích reset.
-- Token chỉ dùng một lần, có thời hạn ngắn và được lưu an toàn.
-- Gửi liên kết qua kênh đã đăng ký; không đưa token vào log hoặc analytics.
-- Kiểm tra token ở server trước khi cho phép đặt mật khẩu mới.
-- Thu hồi token reset sau khi sử dụng hoặc khi tạo token mới theo chính sách.
-- Thu hồi hoặc đánh giá lại session và refresh token hiện có sau khi đổi mật khẩu.
-- Thông báo cho người dùng về thay đổi đã hoàn tất.
+- Return a generic response so account existence is not disclosed.
+- Generate a strong random token bound to the account and reset purpose.
+- Make the token single-use, short-lived, and securely stored.
+- Send the link via a registered channel; exclude the token from logs or analytics.
+- Validate the token server-side before allowing a new password to be set.
+- Revoke the reset token after use or when a new token is generated per policy.
+- Revoke or re-evaluate existing sessions and refresh tokens after password change.
+- Notify the user about the completed change.
 
-Không tự động đăng nhập người dùng bằng một session có quyền cao ngay sau reset nếu không có thiết kế và kiểm soát rõ ràng. Quy trình recovery cho tài khoản đặc quyền cần xác minh mạnh hơn và có thể yêu cầu phê duyệt độc lập.
+Do not automatically log the user into a high-privilege session immediately after a reset without explicit design and controls. Recovery workflows for privileged accounts require stronger verification and may require independent approval.
 
-## 13. Log, giám sát và phát hiện hành vi bất thường
+## 13. Logging, monitoring, and anomaly detection
 
-Login service cần ghi lại quyết định xác thực đủ để điều tra, nhưng không được ghi credential.
+The login service must record enough authentication decision context for investigation without logging credentials.
 
-Một audit event có thể gồm:
+An audit event may include:
 
-- Thời điểm và request ID.
-- Account identifier đã được chuẩn hóa hoặc mã tham chiếu bảo vệ quyền riêng tư.
-- Kết quả: success, failure, MFA required, throttled hoặc blocked.
-- Lý do nội bộ được phân loại, chẳng hạn invalid credential, disabled account hoặc risk policy.
-- IP nguồn, user agent và device signal ở mức cần thiết.
-- Identity Provider, issuer và client ID khi dùng SSO.
-- MFA method và kết quả, không ghi OTP hoặc recovery code.
-- Session ID dạng fingerprint hoặc mã tham chiếu, không ghi cookie/token.
-- Tenant, ứng dụng và endpoint liên quan.
+- Timestamp and request ID.
+- Normalized account identifier or privacy-preserving reference ID.
+- Outcome: success, failure, MFA required, throttled, or blocked.
+- Categorized internal reason, such as invalid credential, disabled account, or risk policy.
+- Source IP, user agent, and device signals as necessary.
+- Identity Provider, issuer, and client ID when using SSO.
+- MFA method and result, without logging OTPs or recovery codes.
+- Session ID fingerprint or reference ID, without logging cookies/tokens.
+- Tenant, application, and relevant endpoint.
 
-### 13.1. Dấu hiệu cần theo dõi
+### 13.1. Indicators to monitor
 
-- Tỷ lệ đăng nhập thất bại tăng nhanh.
-- Nhiều tài khoản bị thử từ một nguồn.
-- Một tài khoản bị thử từ nhiều nguồn khác nhau.
-- Đăng nhập thành công sau chuỗi thất bại bất thường.
-- MFA push bị từ chối nhiều lần hoặc có yêu cầu lặp.
-- Thay đổi email, số điện thoại hoặc yếu tố MFA ngay sau đăng nhập mới.
-- Đăng nhập từ thiết bị mới kết hợp hành vi nhạy cảm.
-- Refresh token reuse hoặc session hoạt động sau khi thu hồi.
-- Callback OIDC/SAML có state, issuer hoặc audience không hợp lệ.
+- Rapid spike in login failure rates.
+- Multiple accounts attempted from a single source.
+- Single account attempted from multiple diverse sources.
+- Successful login following an unusual series of failures.
+- Repeated MFA push rejections or repeated requests.
+- Changes to email, phone number, or MFA factors immediately after a new login.
+- Logins from new devices combined with sensitive actions.
+- Refresh token reuse or session activity after revocation.
+- OIDC/SAML callbacks with invalid state, issuer, or audience.
 
-Cần xây dựng baseline theo loại người dùng và môi trường. Một địa chỉ IP dùng chung trong văn phòng có thể tạo nhiều lần đăng nhập hợp lệ; không nên tự động xem đó là tấn công chỉ từ số lượng tài khoản.
+Establish baselines by user type and environment. A shared office IP address may produce many legitimate logins; do not automatically classify it as an attack based solely on account count.
 
-## 14. Kiểm thử login endpoint trong phạm vi được duyệt
+## 14. Testing login endpoints within an approved scope
 
-Kiểm thử cần dùng tài khoản thử nghiệm, mật khẩu tổng hợp, tenant và môi trường đã được phê duyệt. Không thử credential thật bị rò rỉ, không thực hiện password spraying trên người dùng thật và không tạo tải vượt giới hạn.
+Testing must use approved test accounts, synthetic passwords, tenants, and environments. Never test real leaked credentials, never perform password spraying against real users, and never generate load exceeding approved thresholds.
 
-### 14.1. Xác thực và phản hồi
+### 14.1. Authentication and responses
 
-- Thử đăng nhập với tài khoản thử nghiệm hợp lệ và mật khẩu sai.
-- Thử định danh không tồn tại và so sánh nội dung phản hồi.
-- Thử tài khoản bị vô hiệu hóa hoặc chưa kích hoạt theo kịch bản đã chuẩn bị.
-- Kiểm tra không tiết lộ stack trace, password hash hoặc thông tin directory.
-- Kiểm tra mật khẩu không xuất hiện trong URL, log hoặc telemetry.
+- Attempt login with a valid test account and an incorrect password.
+- Attempt a non-existent identifier and compare response contents.
+- Test disabled or unactivated accounts according to prepared scenarios.
+- Verify no stack traces, password hashes, or directory information are disclosed.
+- Verify passwords do not appear in URLs, logs, or telemetry.
 
-### 14.2. Rate limit và chống tự động hóa
+### 14.2. Rate limiting and anti-automation
 
-- Kiểm tra giới hạn theo tài khoản và nguồn trong môi trường thử nghiệm.
-- Xác minh progressive delay hoặc step-up được áp dụng đúng chính sách.
-- Kiểm tra một nguồn không thể thử hàng loạt tài khoản mà không bị phát hiện.
-- Xác minh người dùng hợp lệ không bị khóa vô thời hạn bởi người khác.
-- Kiểm tra CAPTCHA hoặc thử thách bổ sung không thể bỏ qua bằng cách gọi API trực tiếp.
+- Verify per-account and per-source limits in the test environment.
+- Verify progressive delay or step-up is applied per policy.
+- Verify a single source cannot test accounts in bulk without detection.
+- Verify legitimate users cannot be indefinitely locked out by someone else.
+- Verify CAPTCHA or additional challenges cannot be bypassed by calling the API directly.
 
-### 14.3. MFA và recovery
+### 14.3. MFA and recovery
 
-- Thử mã MFA hết hạn, sai và đã sử dụng.
-- Xác minh challenge gắn với đúng tài khoản và phiên.
-- Kiểm tra số lần thử bị giới hạn.
-- Kiểm tra recovery code chỉ dùng một lần.
-- Xác minh thay đổi MFA yêu cầu xác thực lại và tạo audit event.
+- Test expired, incorrect, and already-used MFA codes.
+- Verify challenges bind to the correct account and session.
+- Verify attempt limits are enforced.
+- Verify recovery codes are single-use.
+- Verify MFA changes require re-authentication and generate audit events.
 
-### 14.4. Session và SSO
+### 14.4. Sessions and SSO
 
-- Xác minh session ID thay đổi sau đăng nhập.
-- Kiểm tra cookie có Secure, HttpOnly và SameSite phù hợp.
-- Xác minh logout và thu hồi session có hiệu lực.
-- Thử state hoặc nonce không hợp lệ trong môi trường được duyệt.
-- Kiểm tra redirect URI không cho phép chuyển hướng tới host ngoài danh sách.
-- Xác minh issuer, audience, chữ ký và thời hạn token.
-- Kiểm tra token không bị ghi vào log hoặc URL.
+- Verify session ID rotates after login.
+- Verify cookies have appropriate Secure, HttpOnly, and SameSite flags.
+- Verify logout and session revocation take effect.
+- Test invalid state or nonce in an approved environment.
+- Verify redirect URIs do not allow redirection to hosts outside the allowlist.
+- Verify token issuer, audience, signature, and expiration.
+- Verify tokens are not written to logs or URLs.
 
-### 14.5. Điều kiện dừng
+### 14.5. Stop conditions
 
-Dừng kiểm thử khi phát hiện tài khoản thật ngoài bộ dữ liệu, hệ thống tăng lỗi hoặc độ trễ vượt ngưỡng, MFA notification được gửi tới người dùng không tham gia, request đi tới Identity Provider ngoài scope hoặc xuất hiện dấu hiệu truy cập không được phép. Ghi lại thời điểm, trạng thái và thông báo đầu mối theo Rules of Engagement.
+Halt testing if real accounts outside the test dataset are encountered, system errors or latency exceed thresholds, MFA notifications are sent to non-participating users, requests hit out-of-scope Identity Providers, or signs of unauthorized access appear. Record the timestamp, state, and notify contacts per the Rules of Engagement.
 
-## 15. Ví dụ: login endpoint cho ứng dụng đa tenant
+## 15. Example: login endpoint for a multi-tenant application
 
-Một ứng dụng quản lý tài liệu phục vụ nhiều doanh nghiệp. Người dùng đăng nhập bằng email và mật khẩu; một số tenant dùng SSO. Sau khi xác thực, ứng dụng tạo session cookie và yêu cầu MFA cho tài khoản có quyền quản trị.
+A document management application serves multiple enterprises. Users log in with email and password; some tenants use SSO. After authentication, the application creates a session cookie and requires MFA for administrative accounts.
 
-Các điểm cần xác định:
+Points to define:
 
-| Thành phần | Thiết kế tham chiếu |
+| Component | Reference design |
 |---|---|
-| Password login | POST qua HTTPS, credential trong request body |
-| Tenant selection | Xác định theo domain hoặc cấu hình đã đăng ký, xác minh phía server |
-| Password verifier | Argon2id hoặc thuật toán phù hợp theo chính sách |
-| Enumeration | Phản hồi công khai chung cho thông tin đăng nhập không hợp lệ |
-| Rate limit | Kết hợp principal, IP, tenant và tín hiệu thiết bị |
-| MFA | Bắt buộc với admin; step-up theo rủi ro cho tài khoản khác |
-| SSO | OIDC Authorization Code + PKCE, state và nonce |
-| Session | ID mới sau đăng nhập, cookie Secure/HttpOnly/SameSite |
-| Recovery | Token một lần, thời hạn ngắn, audit và thu hồi session theo chính sách |
-| Logging | Principal tham chiếu, kết quả, request ID; không lưu mật khẩu hoặc token |
+| Password login | POST over HTTPS, credentials in request body |
+| Tenant selection | Determined by domain or registered configuration, verified server-side |
+| Password verifier | Argon2id or policy-compliant algorithm |
+| Enumeration | Generic public response for invalid credentials |
+| Rate limit | Combined principal, IP, tenant, and device signals |
+| MFA | Mandatory for admins; risk-based step-up for other accounts |
+| SSO | OIDC Authorization Code + PKCE, state, and nonce |
+| Session | New ID after login, Secure/HttpOnly/SameSite cookie |
+| Recovery | Single-use short-lived token, audited, and session revocation per policy |
+| Logging | Principal reference, outcome, request ID; no passwords or tokens stored |
 
-Nếu người dùng nhập email thuộc tenant A nhưng cố thay tenant ID trong request thành tenant B, backend phải xác minh domain, issuer và membership theo cấu hình của tenant. Không chấp nhận tenant do client tự chọn nếu danh tính chưa được liên kết hợp lệ.
+If a user enters an email belonging to tenant A but tries to tamper with the tenant ID in the request to tenant B, the backend must verify domain, issuer, and membership against tenant configuration. Never accept a client-chosen tenant unless the identity is validly bound.
 
-## 16. Mẫu hồ sơ kiểm soát login endpoint
+## 16. Login endpoint control profile template
 
-Mẫu YAML sau minh họa cách mô tả một endpoint đăng nhập. Các giá trị cần được điều chỉnh theo kiến trúc, chính sách và nhà cung cấp danh tính thực tế.
+The following YAML template illustrates how to describe a login endpoint. Values should be adapted to the actual architecture, policy, and identity provider.
 
 ~~~yaml
 login_endpoint:
@@ -536,70 +536,70 @@ login_endpoint:
     review_date: "2026-11-28"
 ~~~
 
-Các giá trị timeout và thời hạn reset trong ví dụ chỉ để minh họa cấu trúc. Cần chọn theo mức rủi ro, yêu cầu nghiệp vụ, chính sách session và khả năng của nền tảng. Không sao chép cấu hình ví dụ thành mặc định áp dụng cho mọi ứng dụng.
+Timeout and reset expiry values in the example are only to illustrate structure. Choose them according to risk level, business requirements, session policy, and platform capabilities. Do not copy example configurations as defaults across all applications.
 
-## 17. Chỉ số vận hành và chất lượng kiểm soát
+## 17. Operational and control quality metrics
 
-Có thể theo dõi các chỉ số sau:
+The following metrics can be tracked:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Login success/failure rate | Tỷ lệ đăng nhập thành công và thất bại theo endpoint |
-| Failed attempts per account | Số lần thử sai theo tài khoản trong cửa sổ thời gian |
-| Distinct accounts per source | Số tài khoản được thử từ một nguồn |
-| Credential stuffing signal rate | Số cụm hành vi có dấu hiệu sử dụng credential bị lộ |
-| MFA challenge completion | Tỷ lệ challenge được hoàn tất và bị từ chối |
-| MFA fatigue indicators | Số chuỗi push bị lặp hoặc bị từ chối |
-| Account recovery volume | Số yêu cầu reset và thay đổi yếu tố khôi phục |
-| Session revocation latency | Thời gian từ quyết định thu hồi tới khi session mất hiệu lực |
-| Enumeration consistency | Mức nhất quán của phản hồi cho các trường hợp không xác thực được |
-| Audit coverage | Tỷ lệ quyết định đăng nhập có log đầy đủ và an toàn |
+| Login success/failure rate | Ratio of successful and failed logins per endpoint |
+| Failed attempts per account | Number of failed attempts per account within a time window |
+| Distinct accounts per source | Number of accounts attempted from a single source |
+| Credential stuffing signal rate | Number of behavioral clusters indicating leaked credential usage |
+| MFA challenge completion | Ratio of completed vs. rejected challenges |
+| MFA fatigue indicators | Number of repeated or rejected push sequences |
+| Account recovery volume | Number of reset requests and recovery factor changes |
+| Session revocation latency | Time from revocation decision until session invalidation |
+| Enumeration consistency | Consistency of responses across authentication failure cases |
+| Audit coverage | Ratio of login decisions with complete and safe logging |
 
-Định nghĩa rõ mẫu số, cửa sổ thời gian và cách phân nhóm. Tỷ lệ thất bại cao có thể do người dùng quên mật khẩu, thay đổi thiết bị hoặc sự cố Identity Provider; cần kết hợp nhiều tín hiệu trước khi kết luận có tấn công.
+Clearly define denominators, time windows, and grouping criteria. A high failure rate may stem from forgotten passwords, device changes, or Identity Provider outages; correlate multiple signals before concluding an attack.
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-**Chỉ bảo vệ trang đăng nhập.** API login, SSO callback, MFA và reset password cũng có thể tạo hoặc khôi phục danh tính. Kiểm kê toàn bộ luồng.
+**Protecting only the login page.** Login APIs, SSO callbacks, MFA, and password reset can also establish or recover identity. Inventory the entire flow.
 
-**Phân biệt tài khoản tồn tại trong thông báo.** Phản hồi khác nhau giúp kẻ tấn công xây dựng danh sách người dùng. Dùng phản hồi công khai nhất quán và log lý do nội bộ.
+**Differentiating account existence in error messages.** Varying responses help attackers build user lists. Use consistent public responses and log internal reasons.
 
-**Chỉ rate limit theo IP.** NAT và proxy có thể gom nhiều người dùng hợp lệ; password spraying có thể phân tán nguồn. Kết hợp nhiều tín hiệu.
+**Rate limiting solely by IP.** NAT and proxies aggregate many legitimate users; password spraying distributes sources. Combine multiple signals.
 
-**Khóa tài khoản vô thời hạn sau vài lần nhập sai.** Kẻ tấn công có thể làm gián đoạn tài khoản người khác. Dùng progressive delay, step-up và quy trình mở khóa có xác minh.
+**Indefinite account lockout after a few wrong attempts.** Attackers can disrupt others' accounts. Use progressive delays, step-up, and verified unlock workflows.
 
-**Lưu mật khẩu bằng hash nhanh.** SHA-256 đơn lẻ không phù hợp để lưu mật khẩu. Dùng password hashing có salt và tham số chi phí phù hợp.
+**Storing passwords with fast hashes.** Standalone SHA-256 is unsuitable for storing passwords. Use salted password hashing with appropriate cost parameters.
 
-**MFA chỉ là một bước giao diện.** Nếu API challenge không ràng buộc phiên, tài khoản và thời hạn, yếu tố bổ sung có thể bị replay hoặc ghép nhầm.
+**Treating MFA as only a UI step.** If challenge APIs do not bind session, account, and expiration, the additional factor can be replayed or mismatched.
 
-**Không xoay session sau đăng nhập.** Session ID cũ có thể bị lợi dụng trong session fixation. Tạo session mới sau xác thực và nâng quyền.
+**Failing to rotate sessions after login.** Old session IDs can be exploited in session fixation. Issue a new session after authentication and privilege elevation.
 
-**Tin email là định danh duy nhất trong SSO.** Email có thể thay đổi hoặc trùng giữa issuer. Dùng cặp issuer và subject ổn định theo cấu hình.
+**Trusting email as a unique identifier in SSO.** Emails can change or collide across issuers. Use stable issuer and subject pairs per configuration.
 
-**Chấp nhận redirect URI quá rộng.** Wildcard hoặc so khớp lỏng có thể tạo open redirect và rò rỉ authorization code. Đăng ký URI chính xác.
+**Accepting overly broad redirect URIs.** Wildcards or loose matching can create open redirects and leak authorization codes. Register exact URIs.
 
-**Ghi credential vào log.** Mật khẩu, OTP, cookie, token hoặc URL callback có thể trở thành dữ liệu chiếm tài khoản. Lọc và che thông tin nhạy cảm ở mọi lớp.
+**Logging credentials.** Passwords, OTPs, cookies, tokens, or callback URLs can become account takeover material. Filter and redact sensitive data at every layer.
 
-**Bỏ qua quy trình recovery.** Kẻ tấn công có thể bỏ qua MFA nếu reset password hoặc thay đổi yếu tố khôi phục yếu hơn đăng nhập chính. Bảo vệ recovery theo mức rủi ro tương đương.
+**Neglecting the recovery flow.** Attackers can bypass MFA if password reset or recovery factor changes are weaker than primary login. Protect recovery commensurately with risk.
 
-## 19. Quy trình rà soát login endpoint
+## 19. Login endpoint review process
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can follow this sequence:
 
-1. Thu thập route đăng nhập, API, SSO initiation/callback, MFA, re-authentication và recovery.
-2. Xác định client, hostname, môi trường, Identity Provider, tenant và Asset Owner.
-3. Vẽ luồng từ client qua edge, login service, directory, MFA và session/token service.
-4. Xác minh TLS, cách truyền credential, password hashing và quyền truy cập directory.
-5. Kiểm tra account enumeration, rate limit, brute force, credential stuffing và password spraying.
-6. Rà soát MFA enrollment, challenge, recovery code và quy trình khôi phục.
-7. Kiểm tra session rotation, cookie flags, timeout, logout và thu hồi token.
-8. Xác minh OAuth/OIDC state, nonce, issuer, audience, redirect URI và PKCE.
-9. Kiểm tra log, cảnh báo, dữ liệu nhạy cảm và khả năng điều tra.
-10. Thực hiện kiểm thử bằng tài khoản và dữ liệu đã được phê duyệt.
-11. Ghi phát hiện, bằng chứng, Owner, mức ưu tiên và thời hạn khắc phục.
-12. Kiểm tra lại sau khi sửa và cập nhật attack surface inventory.
+1. Collect login routes, APIs, SSO initiation/callbacks, MFA, re-authentication, and recovery endpoints.
+2. Identify clients, hostnames, environments, Identity Providers, tenants, and Asset Owners.
+3. Diagram the flow from client through edge, login service, directory, MFA, and session/token service.
+4. Verify TLS, credential transport, password hashing, and directory access controls.
+5. Check account enumeration, rate limiting, brute force, credential stuffing, and password spraying defenses.
+6. Review MFA enrollment, challenges, recovery codes, and recovery workflows.
+7. Check session rotation, cookie flags, timeouts, logout, and token revocation.
+8. Verify OAuth/OIDC state, nonce, issuer, audience, redirect URI, and PKCE.
+9. Check logs, alerts, sensitive data handling, and investigability.
+10. Execute tests using approved accounts and data.
+11. Record findings, evidence, Owners, priorities, and remediation deadlines.
+12. Retest after fixes and update the attack surface inventory.
 
-Mỗi login endpoint nên có định danh, chủ sở hữu, môi trường, loại client, phương thức xác thực, chính sách MFA, cơ chế session, giới hạn lưu lượng, phụ thuộc Identity Provider và bằng chứng rà soát. Khi những thông tin này được duy trì cùng inventory, nhóm bảo mật có thể theo dõi điểm vào danh tính và phát hiện thay đổi có thể làm tăng rủi ro chiếm tài khoản.
+Each login endpoint should have an identifier, owner, environment, client type, authentication method, MFA policy, session mechanism, traffic limits, Identity Provider dependencies, and review evidence. Maintaining this information alongside the inventory enables security teams to track identity entry points and detect changes that increase account takeover risk.
 
-## Kết luận
+## Conclusion
 
-Login endpoint là cửa ngõ thiết lập danh tính và thường xuyên chịu các hình thức lạm dụng tự động. Bảo vệ endpoint cần bắt đầu từ inventory đầy đủ các luồng password, SSO, MFA và recovery; sau đó kết hợp xác minh mật khẩu an toàn, phản hồi chống enumeration, rate limit nhiều chiều, MFA chống phishing, session rotation và xác minh OAuth/OIDC chặt chẽ. Log phải đủ để phát hiện và điều tra nhưng không chứa credential. Khi kiểm soát được toàn bộ luồng từ yêu cầu đăng nhập tới session hoặc token, tổ chức có thể giảm nguy cơ chiếm tài khoản và duy trì khả năng truy cập hợp lệ.
+The login endpoint is the gateway for establishing identity and routinely faces automated abuse. Endpoint protection starts with a complete inventory of password, SSO, MFA, and recovery flows, followed by secure password verification, anti-enumeration responses, multi-dimensional rate limiting, phishing-resistant MFA, session rotation, and strict OAuth/OIDC validation. Logs must be sufficient for detection and investigation without containing credentials. Controlling the entire flow from login request to session or token reduces account takeover risk while preserving legitimate access.

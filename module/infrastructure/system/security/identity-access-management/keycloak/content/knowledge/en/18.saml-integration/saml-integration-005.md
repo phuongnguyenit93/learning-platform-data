@@ -1,184 +1,184 @@
-# HTTP-Redirect, HTTP-POST và bindings được hỗ trợ
+# HTTP-Redirect, HTTP-POST, and Supported Bindings
 
-Trong SAML, việc biết nội dung của AuthnRequest hoặc Assertion chưa đủ để triển khai đăng nhập. Hai bên còn phải thống nhất **binding**: thông điệp được đóng gói, chuyển qua HTTP và ký theo cách nào.
+In SAML, knowing the contents of an `AuthnRequest` or `Assertion` is not enough to implement login. Both parties must also agree on the **binding**: how the message is packaged, transported over HTTP, and signed.
 
-Một tích hợp có thể gửi yêu cầu đăng nhập bằng HTTP-Redirect rồi nhận kết quả bằng HTTP-POST. Đây là cách kết hợp bình thường, không phải cấu hình mâu thuẫn. Ngược lại, nếu bên nhận giải mã một thông điệp theo sai binding, hệ thống có thể lỗi ngay trước khi kiểm tra danh tính.
+An integration can send a login request via HTTP-Redirect and receive the result via HTTP-POST. This is a normal combination, not a conflicting configuration. Conversely, if a receiver decodes a message using the wrong binding, the system can fail before even checking identity.
 
-Bài học giải thích các binding thường gặp, cách đọc chúng trong metadata và thông điệp, cùng cách xác nhận khả năng tương thích khi Keycloak đóng vai IdP hoặc SP. Nội dung áp dụng chung cho các ứng dụng SAML, không phụ thuộc ngôn ngữ hay framework.
+This lesson explains common bindings, how to read them in metadata and messages, and how to confirm compatibility when Keycloak acts as an IdP or SP. The content applies generally to SAML applications, regardless of language or framework.
 
-## 1. Binding khác với protocol và profile như thế nào?
+## 1. How does binding differ from protocol and profile?
 
-Có thể tách ba lớp để tránh nhầm lẫn:
+Three layers can be separated to avoid confusion:
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question answered | Examples |
 |---|---|---|
-| Protocol | Thông điệp nói gì? | AuthnRequest, Response, LogoutRequest |
-| Binding | Thông điệp được chuyển bằng cơ chế nào? | HTTP-Redirect, HTTP-POST, HTTP-Artifact |
-| Profile | Các thành phần được kết hợp thành một trường hợp sử dụng ra sao? | Web Browser SSO |
+| Protocol | What does the message say? | `AuthnRequest`, `Response`, `LogoutRequest` |
+| Binding | By what mechanism is the message transported? | HTTP-Redirect, HTTP-POST, HTTP-Artifact |
+| Profile | How are components combined into a use case? | Web Browser SSO |
 
-Binding không tự quyết định mọi yêu cầu an toàn. Cùng là HTTP-POST nhưng một thông điệp không được xác minh chữ ký, Audience hoặc thời hạn vẫn không trở thành hợp lệ chỉ vì nó được POST đến đúng endpoint.
+A binding does not by itself decide every security requirement. Even with HTTP-POST, a message whose signature, Audience, or validity window has not been verified does not become valid merely because it was POSTed to the right endpoint.
 
-Tương tự, chuẩn SAML định nghĩa một binding không có nghĩa mọi sản phẩm hỗ trợ binding đó cho mọi thông điệp và mọi vai trò. Khả năng của Keycloak phải được xác nhận theo phiên bản, cấu hình và đối tác thực tế.
+Similarly, the SAML standard defining a binding does not mean every product supports that binding for every message and every role. Keycloak's capabilities must be verified against the actual version, configuration, and partner.
 
-## 2. HTTP-Redirect: chuyển thông điệp qua URL
+## 2. HTTP-Redirect: transporting messages via URL
 
-HTTP-Redirect binding thường được dùng cho AuthnRequest và một số thông điệp đăng xuất trong luồng qua trình duyệt.
+The HTTP-Redirect binding is commonly used for `AuthnRequest` and certain logout messages in browser-based flows.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://sso.example.org/realms/workforce/protocol/saml?SAMLRequest=ENCODED_MESSAGE&RelayState=OPAQUE_STATE&SigAlg=ENCODED_ALGORITHM&Signature=ENCODED_SIGNATURE
 ```
 
-Trình duyệt nhận chuyển hướng rồi gửi GET đến endpoint IdP. Thông điệp SAML nằm trong query string, không nằm trong body của request GET.
+The browser receives the redirect and sends a GET to the IdP endpoint. The SAML message resides in the query string, not in a GET request body.
 
-### 2.1. Chuỗi đóng gói thông điệp
+### 2.1. Message packaging chain
 
-Với cách mã hóa thông dụng được định nghĩa cho HTTP-Redirect binding, một AuthnRequest đi qua chuỗi sau:
+With the standard encoding defined for the HTTP-Redirect binding, an `AuthnRequest` goes through the following chain:
 
 ```text
-XML của thông điệp
-  → nén DEFLATE theo định dạng mà binding quy định
+Message XML
+  → DEFLATE compression in the format specified by the binding
   → Base64
-  → mã hóa cho tham số URL
-  → tham số SAMLRequest
+  → URL parameter encoding
+  → SAMLRequest parameter
 ```
 
-Điểm dễ sai là DEFLATE của binding này không đồng nghĩa với việc tùy ý dùng mọi định dạng có tên “zlib” hoặc “gzip”. Thư viện phải sử dụng đúng định dạng mà SAML HTTP-Redirect yêu cầu.
+A common mistake is assuming this binding's DEFLATE is interchangeable with any format named "zlib" or "gzip." The library must use the exact format required by SAML HTTP-Redirect.
 
-Các tham số thường gặp:
+Common parameters:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 |---|---|
-| `SAMLRequest` | Mang thông điệp yêu cầu đã được mã hóa |
-| `SAMLResponse` | Mang thông điệp phản hồi nếu trường hợp sử dụng và binding cho phép |
-| `RelayState` | Mang ngữ cảnh cần duy trì giữa các bước |
-| `SigAlg` | Nhận diện thuật toán khi dùng chữ ký query theo binding |
-| `Signature` | Chữ ký của chuỗi tham số theo quy tắc binding |
+| `SAMLRequest` | Carries the encoded request message |
+| `SAMLResponse` | Carries the response message if the use case and binding allow |
+| `RelayState` | Carries context that needs to be preserved across steps |
+| `SigAlg` | Identifies the algorithm when using binding query signatures |
+| `Signature` | Signature over the parameter string per binding rules |
 
-Không suy ra rằng vì binding định nghĩa cả `SAMLRequest` và `SAMLResponse` nên mọi loại response trong mọi profile đều nên được gửi bằng Redirect. Phải tuân theo profile và khả năng hai phía; trong Web Browser SSO phổ biến, phản hồi chứa assertion thường được chuyển bằng POST hoặc một cơ chế phù hợp khác như Artifact.
+Do not infer that because the binding defines both `SAMLRequest` and `SAMLResponse`, every response type in every profile should be sent via Redirect. Follow the profile and both parties' capabilities; in common Web Browser SSO, responses containing assertions are usually transported via POST or another suitable mechanism like Artifact.
 
-### 2.2. Chữ ký của Redirect binding
+### 2.2. Redirect binding signatures
 
-Chữ ký query của HTTP-Redirect binding khác với chữ ký XML nằm bên trong tài liệu.
+The query signature of the HTTP-Redirect binding differs from an XML signature embedded inside a document.
 
-Về mặt khái niệm, dữ liệu được ký gồm các tham số có mặt theo thứ tự quy định:
+Conceptually, the signed data consists of the present parameters in the specified order:
 
 ```text
-SAMLRequest=<giá trị đã mã hóa>
-&RelayState=<giá trị đã mã hóa, nếu có>
-&SigAlg=<giá trị đã mã hóa>
+SAMLRequest=<encoded value>
+&RelayState=<encoded value, if present>
+&SigAlg=<encoded value>
 ```
 
-Nếu thông điệp là response thì thành phần tương ứng dùng `SAMLResponse`. Giá trị `Signature` được tạo từ chuỗi cần ký rồi đưa vào URL theo quy tắc binding.
+If the message is a response, the corresponding component uses `SAMLResponse`. The `Signature` value is computed over the string to be signed and placed into the URL per binding rules.
 
-Điều này dẫn đến những yêu cầu thực tế:
+This leads to practical requirements:
 
-- Không giải mã rồi tự mã hóa lại query theo cách khác trước khi xác minh.
-- Không thay đổi thứ tự hoặc biểu diễn những phần tham gia chuỗi ký.
-- Không coi một chữ ký XML bất kỳ là vật thay thế tự động cho chữ ký query mà bên nhận yêu cầu.
-- Phải xác minh bằng khóa tin cậy của đối tác và thuật toán được chính sách cho phép.
+- Do not decode and re-encode the query differently before verification.
+- Do not change the order or representation of parts participating in the signed string.
+- Do not treat an arbitrary XML signature as an automatic substitute for the query signature required by the receiver.
+- Verify using the partner's trusted key and an algorithm allowed by policy.
 
-Proxy hoặc công cụ trung gian sửa query có thể làm chữ ký không còn hợp lệ dù nội dung XML sau giải mã nhìn vẫn giống nhau.
+Proxies or intermediate tools that alter the query can invalidate the signature even if the decoded XML content still looks identical.
 
-### 2.3. Giới hạn và rủi ro vận hành
+### 2.3. Operational limits and risks
 
-URL có giới hạn thực tế ở trình duyệt, proxy, WAF và máy chủ. Không có một mức độ dài chung được mọi thành phần bảo đảm.
+URLs have practical limits across browsers, proxies, WAFs, and servers. There is no single length limit guaranteed by every component.
 
-Thông điệp lớn hoặc RelayState dài có thể gây lỗi URL quá dài, bị cắt tham số hoặc bị chặn. Không giải quyết vấn đề bằng cách bỏ chữ ký hay bỏ các kiểm tra nhận diện đối tác.
+Large messages or long `RelayState` values can cause URL-too-long errors, truncated parameters, or blocks. Do not solve this by dropping signatures or skipping partner-identification checks.
 
-Query string cũng có thể xuất hiện trong access log, công cụ giám sát hoặc lịch sử duyệt. Cần tránh ghi toàn bộ tham số SAML và không đặt dữ liệu nhạy cảm không cần thiết vào RelayState.
+Query strings can also appear in access logs, monitoring tools, or browsing history. Avoid logging full SAML parameters and do not place unnecessary sensitive data in `RelayState`.
 
-## 3. HTTP-POST: chuyển thông điệp trong form body
+## 3. HTTP-POST: transporting messages in the form body
 
-HTTP-POST binding thường được dùng để chuyển SAML Response từ IdP đến ACS của SP. Nó cũng có thể được dùng cho AuthnRequest nếu hai bên hỗ trợ và thống nhất.
+The HTTP-POST binding is commonly used to transport the SAML Response from the IdP to the SP's ACS. It can also be used for `AuthnRequest` if both parties support and agree on it.
 
-IdP thường trả về một trang HTML có form tự gửi:
+The IdP typically returns an HTML page with an auto-submitting form:
 
 ```html
 <form method="post" action="https://expense.example.org/saml/acs">
   <input type="hidden" name="SAMLResponse" value="BASE64_ENCODED_XML">
   <input type="hidden" name="RelayState" value="OPAQUE_STATE">
-  <button type="submit">Tiếp tục</button>
+  <button type="submit">Continue</button>
 </form>
 ```
 
-Trong triển khai thực tế, form thường được tự động submit. Nút trong ví dụ giúp mô tả cơ chế và có thể phục vụ trường hợp cần tương tác; đây không phải một trang đăng nhập hoàn chỉnh.
+In real deployments, the form is typically submitted automatically. The button in the example illustrates the mechanism and can serve cases needing interaction; this is not a complete login page.
 
-### 3.1. Chuỗi đóng gói thông điệp
+### 3.1. Message packaging chain
 
-Đối với HTTP-POST binding thông thường:
+For the standard HTTP-POST binding:
 
 ```text
-XML của thông điệp
+Message XML
   → Base64
-  → giá trị trường form SAMLRequest hoặc SAMLResponse
-  → gửi POST đến endpoint tương ứng
+  → SAMLRequest or SAMLResponse form field value
+  → POSTed to the corresponding endpoint
 ```
 
-**Không áp dụng bước DEFLATE của Redirect binding cho POST binding thông thường.** Nếu một công cụ luôn thử giải nén mọi SAMLResponse, nó có thể báo lỗi với một thông điệp POST hoàn toàn đúng.
+**Do not apply the Redirect binding's DEFLATE step to standard POST binding messages.** If a tool always attempts to decompress every `SAMLResponse`, it can fail on a completely valid POST message.
 
-Body thường được gửi dưới dạng form. Ứng dụng phải dùng bộ xử lý phù hợp để đọc form và xác minh thông điệp SAML, không xử lý như một JSON API tùy ý.
+The body is typically sent as form data. The application must use an appropriate handler to read the form and verify the SAML message, rather than treating it like an arbitrary JSON API.
 
-### 3.2. Chữ ký XML trong POST binding
+### 3.2. XML signatures in the POST binding
 
-Trong các triển khai POST phổ biến, chữ ký SAML được biểu diễn bằng XML Signature trong Response, Assertion hoặc thông điệp tương ứng, theo chính sách tích hợp.
+In common POST deployments, SAML signatures are represented as XML Signatures inside the `Response`, `Assertion`, or corresponding message, per integration policy.
 
-Cần xác định rõ:
+Clearly determine:
 
-- SP yêu cầu ký Response, Assertion hay một tổ hợp cụ thể.
-- IdP đang ký thành phần nào.
-- SP xác minh đúng thành phần mà nó thực sự sử dụng để xác thực người dùng.
-- Khóa, thuật toán và các điều kiện chấp nhận có khớp hai phía không.
+- Whether the SP requires signing the `Response`, the `Assertion`, or a specific combination.
+- Which element the IdP is signing.
+- Whether the SP verifies the exact element it actually uses to authenticate the user.
+- Whether keys, algorithms, and acceptance conditions match on both sides.
 
-Không đủ để chỉ thấy một phần tử `Signature` trong XML rồi kết luận an toàn. Nên sử dụng thư viện SAML được duy trì và cấu hình xác minh đúng, thay vì tự viết bộ xác minh XML hoặc tự chọn một Assertion chưa được ràng buộc với chữ ký đã kiểm tra.
+Merely seeing a `Signature` element in XML is insufficient to conclude it is secure. Use a maintained SAML library configured for proper verification, rather than writing a custom XML verifier or picking an Assertion not bound to the verified signature.
 
-`SigAlg` và `Signature` của query Redirect không phải các trường mà POST binding thông thường mặc định sử dụng theo cùng cách. Các cơ chế khác có tên tương tự hoặc các biến thể như SimpleSign không được xem là tương đương nếu chưa có thỏa thuận và hỗ trợ rõ ràng.
+Redirect query fields `SigAlg` and `Signature` are not fields that standard HTTP-POST binding uses in the same way by default. Other similarly named mechanisms or variants like SimpleSign must not be treated as equivalent without explicit agreement and support.
 
-### 3.3. POST không làm thông điệp trở thành bí mật với trình duyệt
+### 3.3. POST does not make the message secret from the browser
 
-SAML Response đi qua trình duyệt vẫn có thể được người đang vận hành trình duyệt hoặc công cụ phát triển quan sát. Trường HTML `hidden` chỉ ẩn khỏi giao diện thông thường, không phải mã hóa.
+A SAML Response passing through the browser can still be observed by the person operating the browser or developer tools. An HTML `hidden` field only hides it from the ordinary UI, not encryption.
 
-HTTPS bảo vệ đường truyền. Chữ ký bảo vệ tính toàn vẹn và nguồn gốc theo mô hình tin cậy. Mã hóa assertion, nếu được sử dụng, phục vụ một mục tiêu khác. Không dùng các khái niệm đó thay thế cho nhau.
+HTTPS protects the transport channel. Signatures protect integrity and origin under the trust model. Assertion encryption, if used, serves a different goal. Do not use these concepts interchangeably.
 
-POST cũng có giới hạn body, giới hạn form và kiểm soát WAF. Base64 làm tăng kích thước so với dữ liệu nhị phân ban đầu, nên việc chuyển khỏi URL không có nghĩa kích thước không còn cần quan tâm.
+POST also has body size limits, form limits, and WAF controls. Base64 increases size compared to raw binary data, so moving out of the URL does not mean size no longer matters.
 
-## 4. So sánh Redirect và POST
+## 4. Comparing Redirect and POST
 
-| Khía cạnh | HTTP-Redirect | HTTP-POST thông thường |
+| Aspect | HTTP-Redirect | Standard HTTP-POST |
 |---|---|---|
-| Nơi mang thông điệp | Query string của URL | Trường form trong body |
-| Cách trình duyệt chuyển | Theo chuyển hướng và gửi GET | Gửi form POST |
-| Đóng gói phổ biến | DEFLATE, Base64, URL encoding | Base64 XML trong form |
-| Chữ ký thường cần đọc | Chữ ký query theo binding | XML Signature theo chính sách SAML |
-| Cách dùng phổ biến | AuthnRequest, một số thông điệp logout | SAML Response đến ACS; có thể dùng cho request |
-| Giới hạn nổi bật | Chiều dài URL và biến đổi query | Kích thước body, form và chính sách endpoint |
-| Nguy cơ dữ liệu xuất hiện trong log | Query dễ bị access log ghi lại | Body vẫn có thể bị hệ thống ghi lại nếu cấu hình như vậy |
-| Khả năng giữ bí mật với trình duyệt | Không tự có | Không tự có |
+| Where message is carried | URL query string | Form field in body |
+| How browser transfers it | Follows redirect and sends GET | Submits POST form |
+| Common packaging | DEFLATE, Base64, URL encoding | Base64 XML in form |
+| Signature usually inspected | Binding query signature | XML Signature per SAML policy |
+| Common usage | `AuthnRequest`, certain logout messages | SAML Response to ACS; can be used for requests |
+| Notable limits | URL length and query mutations | Body size, form limits, and endpoint policies |
+| Risk of data appearing in logs | Query is easily recorded by access logs | Body may still be logged if configured that way |
+| Confidentiality from browser | Not inherently provided | Not inherently provided |
 
-Lựa chọn binding phải dựa trên profile, metadata, khả năng đối tác và chính sách an ninh. Không chọn chỉ dựa trên cảm giác rằng GET “nhẹ hơn” hoặc POST “tự an toàn hơn”.
+Choosing a binding must be based on profile, metadata, partner capability, and security policy. Do not pick solely on the intuition that GET is "lighter" or POST is "automatically safer."
 
-## 5. Request và response có thể dùng binding khác nhau
+## 5. Requests and responses can use different bindings
 
-Một cấu hình rất thường gặp:
+A very common configuration:
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant S as Ứng dụng SP
+    participant B as Browser
+    participant S as SP Application
     participant K as Keycloak IdP
-    B->>S: Yêu cầu đăng nhập
-    S-->>B: Redirect chứa SAMLRequest
-    B->>K: GET tới SSO endpoint
-    K->>K: Xử lý AuthnRequest và xác thực
-    K-->>B: HTML form chứa SAMLResponse
-    B->>S: POST tới ACS
-    S->>S: Xác minh response/assertion
-    S-->>B: Phiên ứng dụng
+    B->>S: Login request
+    S-->>B: Redirect containing SAMLRequest
+    B->>K: GET to SSO endpoint
+    K->>K: Process AuthnRequest and authenticate
+    K-->>B: HTML form containing SAMLResponse
+    B->>S: POST to ACS
+    S->>S: Verify response/assertion
+    S-->>B: Application session
 ```
 
-AuthnRequest có thể yêu cầu response binding bằng thuộc tính `ProtocolBinding`:
+`AuthnRequest` can request the response binding via the `ProtocolBinding` attribute:
 
 ```xml
 <samlp:AuthnRequest
@@ -194,15 +194,15 @@ AuthnRequest có thể yêu cầu response binding bằng thuộc tính `Protoco
 </samlp:AuthnRequest>
 ```
 
-Ví dụ đã lược bỏ chữ ký. Nếu chính sách yêu cầu ký request, phải thực hiện theo đúng binding thực sự dùng để gửi.
+Signature is omitted in the example. If policy requires signing the request, it must be done according to the actual binding used to send it.
 
-`ProtocolBinding` trong ví dụ chỉ binding mong muốn cho response. Nó không có nghĩa chính AuthnRequest này phải được gửi bằng POST.
+`ProtocolBinding` in the example indicates the desired binding for the response. It does not mean this `AuthnRequest` itself must be sent via POST.
 
-IdP vẫn cần kiểm tra ACS và lựa chọn binding dựa trên cấu hình tin cậy. Không chấp nhận một đích gửi tùy ý chỉ vì nó xuất hiện trong AuthnRequest.
+The IdP must still validate the ACS and binding choice based on trust configuration. Never accept an arbitrary target destination merely because it appeared in `AuthnRequest`.
 
-## 6. Đọc binding trong metadata
+## 6. Reading bindings in metadata
 
-Metadata công bố endpoint cùng binding tương ứng. Ví dụ một IdP công bố hai cách nhận yêu cầu tại cùng URL:
+Metadata publishes endpoints alongside their corresponding bindings. For example, an IdP publishing two ways to receive requests at the same URL:
 
 ```xml
 <md:SingleSignOnService
@@ -216,9 +216,9 @@ Metadata công bố endpoint cùng binding tương ứng. Ví dụ một IdP cô
     Location="https://sso.example.org/realms/workforce/protocol/saml" />
 ```
 
-Cùng URL không có nghĩa cùng phương thức HTTP hoặc cùng chuỗi giải mã. Bộ xử lý phải phân biệt theo request và binding.
+Having the same URL does not mean having the same HTTP method or the same decoding chain. The handler must distinguish by request and binding.
 
-SP có thể công bố ACS nhận POST:
+An SP can publish an ACS accepting POST:
 
 ```xml
 <md:AssertionConsumerService
@@ -229,251 +229,251 @@ SP có thể công bố ACS nhận POST:
     isDefault="true" />
 ```
 
-Khi metadata chứa nhiều endpoint:
+When metadata contains multiple endpoints:
 
-- Không chỉ sao chép endpoint đầu tiên mà bỏ qua thuộc tính `Binding`.
-- Kiểm tra lựa chọn theo `index`, mặc định và cấu hình sản phẩm.
-- Phân biệt `SingleSignOnService`, `AssertionConsumerService` và `SingleLogoutService`.
-- Không lấy binding logout làm bằng chứng rằng login hỗ trợ cùng tổ hợp.
+- Do not just copy the first endpoint while ignoring the `Binding` attribute.
+- Check selection by `index`, defaults, and product configuration.
+- Distinguish `SingleSignOnService`, `AssertionConsumerService`, and `SingleLogoutService`.
+- Do not take a logout binding as proof that login supports the same combination.
 
-Các đoạn trên chỉ là phần tử minh họa, không phải tài liệu metadata đầy đủ để import.
+The snippets above are illustrative elements only, not complete metadata documents for import.
 
-## 7. Xác nhận binding được hỗ trợ trong Keycloak
+## 7. Confirming supported bindings in Keycloak
 
-HTTP-Redirect và HTTP-POST là các binding nền tảng thường gặp trong tích hợp SAML của Keycloak. Tuy nhiên, vẫn phải xác nhận từng chiều thông điệp và từng vai trò.
+HTTP-Redirect and HTTP-POST are the foundational bindings commonly seen in Keycloak SAML integrations. However, each message direction and each role must still be verified.
 
-Một ma trận tương thích nên có dạng:
+A compatibility matrix should look like:
 
-| Trường hợp sử dụng | Vai trò Keycloak | Nội dung phải xác nhận |
+| Use case | Keycloak role | What must be confirmed |
 |---|---|---|
-| Ứng dụng gửi AuthnRequest | IdP | Binding nhận được công bố, yêu cầu chữ ký và endpoint |
-| Keycloak trả kết quả cho ứng dụng | IdP | Binding response, ACS hợp lệ, chính sách ký hoặc mã hóa |
-| Keycloak gửi request đến IdP ngoài | SP trong broker | Binding mà IdP ngoài nhận và cấu hình request của broker |
-| IdP ngoài trả kết quả cho Keycloak | SP trong broker | Binding response được broker nhận và ACS đã đăng ký |
-| Single Logout | IdP hoặc SP tùy quan hệ | Binding và endpoint logout được hỗ trợ riêng |
-| Artifact hoặc profile đặc biệt | Tùy quan hệ | Hỗ trợ đúng phiên bản, vai trò, endpoint và đối tác |
+| Application sends AuthnRequest | IdP | Published receiving binding, signature requirement, and endpoint |
+| Keycloak returns result to application | IdP | Response binding, valid ACS, signing or encryption policy |
+| Keycloak sends request to external IdP | SP in broker | Binding accepted by external IdP and broker request configuration |
+| External IdP returns result to Keycloak | SP in broker | Response binding accepted by broker and registered ACS |
+| Single Logout | IdP or SP depending on relationship | Separately supported logout binding and endpoint |
+| Artifact or special profiles | Depends on relationship | Exact version, role, endpoint, and partner support |
 
-Khi chưa biết phiên bản triển khai, không thể coi đây là danh mục tính năng đã được chứng nhận cho một máy chủ cụ thể. Cần dùng metadata được hệ thống thực tế công bố, tài liệu đúng phiên bản và phép thử tương thích.
+When the deployed version is unknown, this cannot be treated as a certified feature list for a specific server. Use metadata published by the actual system, version-specific documentation, and compatibility tests.
 
-### 7.1. Cấu hình client khi Keycloak là IdP
+### 7.1. Client configuration when Keycloak is the IdP
 
-Trong client SAML, các tùy chọn có thể liên quan đến binding, processing URL, ACS theo binding và chính sách chữ ký.
+In a SAML client, options can relate to bindings, processing URLs, per-binding ACS, and signature policies.
 
-Nếu giao diện có tùy chọn như **Force POST Binding**, cần đọc đúng tác động của nó trong phiên bản đang sử dụng. Không suy ra rằng một tùy chọn ép POST sẽ biến mọi request, response và thông điệp logout của cả hai bên thành POST.
+If the UI has an option like **Force POST Binding**, read its exact effect in the version in use. Do not assume that an option forcing POST turns every request, response, and logout message on both sides into POST.
 
-Sau thay đổi cấu hình, kiểm tra request và response thực tế. Giá trị được hiển thị trên giao diện chưa đủ chứng minh phía ứng dụng đã sử dụng cùng lựa chọn.
+After configuration changes, inspect actual requests and responses. Values shown in the UI are not enough to prove the application side uses the same choice.
 
-### 7.2. Cấu hình broker khi Keycloak là SP
+### 7.2. Broker configuration when Keycloak is the SP
 
-Keycloak cần gửi request theo binding mà IdP bên ngoài hỗ trợ, đồng thời cung cấp ACS và response binding mà nó có thể tiếp nhận trong quan hệ đó.
+Keycloak must send requests using a binding supported by the external IdP, while providing an ACS and response binding it can accept in that relationship.
 
-Các tùy chọn về request binding và response binding có thể là những cấu hình khác nhau. Không sao chép máy móc một tùy chọn từ client SAML sang identity provider SAML vì vai trò đã đổi.
+Options for request binding and response binding can be distinct settings. Do not mechanically copy an option from a SAML client to a SAML identity provider because the roles have reversed.
 
-Đổi binding cần phối hợp hai phía, nhất là khi chính sách chữ ký hoặc endpoint nhận cũng thay đổi.
+Changing bindings requires coordination on both sides, especially when signature policies or receiving endpoints also change.
 
-## 8. HTTP-Artifact và các cơ chế khác
+## 8. HTTP-Artifact and other mechanisms
 
-### 8.1. Artifact chuyển tham chiếu thay vì toàn bộ assertion qua trình duyệt
+### 8.1. Artifact transfers a reference instead of the full assertion through the browser
 
-Với HTTP-Artifact, trình duyệt mang một giá trị tham chiếu, thường ở tham số `SAMLart`, thay vì mang toàn bộ nội dung assertion như trong POST thông thường.
+With HTTP-Artifact, the browser carries a reference value, typically in the `SAMLart` parameter, instead of carrying the entire assertion content as in standard POST.
 
-Một mô hình đơn giản:
+A simplified model:
 
 ```text
-IdP tạo kết quả xác thực và artifact
-  → trình duyệt chuyển artifact đến SP
-  → SP gọi dịch vụ phân giải artifact qua kênh phía máy chủ
-  → SP nhận và xác minh thông điệp SAML tương ứng
+IdP creates authentication result and artifact
+  → browser passes artifact to SP
+  → SP calls artifact resolution service over a server-side channel
+  → SP receives and verifies the corresponding SAML message
 ```
 
-Cơ chế này tạo thêm một đường giao tiếp phía máy chủ. Việc trình duyệt mở được trang đăng nhập không chứng minh SP có thể kết nối đến Artifact Resolution Service.
+This mechanism introduces an additional server-to-server communication path. The browser being able to open the login page does not prove the SP can reach the Artifact Resolution Service.
 
-Những yếu tố cần đánh giá gồm:
+Factors to evaluate include:
 
-- Endpoint phân giải được công bố trong metadata.
-- Xác thực và bảo vệ thông điệp phân giải theo chính sách.
-- HTTPS, DNS và firewall giữa các máy chủ.
-- Thời hạn, chống sử dụng lại và liên kết artifact đúng đối tác.
-- Timeout, retry và tác động khi dịch vụ phân giải không sẵn sàng.
+- Resolution endpoint published in metadata.
+- Authentication and protection of resolution messages per policy.
+- HTTPS, DNS, and firewalls between servers.
+- Expiration, replay protection, and binding artifacts to the right partner.
+- Timeouts, retries, and impact when the resolution service is unavailable.
 
-Artifact vẫn là dữ liệu nhạy cảm có thể tham gia luồng xác thực; không coi nó vô hại chỉ vì nó ngắn và không chứa XML dễ đọc.
+An artifact is still sensitive data that can participate in an authentication flow; do not treat it as harmless just because it is short and contains no human-readable XML.
 
-Khả năng dùng Artifact trong Keycloak phải được xác nhận theo phiên bản và vai trò cụ thể, cùng hỗ trợ của SP hoặc IdP đối tác. Không bật một chế độ chỉ vì giao diện có tên tương tự mà chưa kiểm tra toàn bộ luồng.
+Support for Artifact in Keycloak must be verified for the specific version and role, alongside partner SP or IdP support. Do not enable a mode solely because the UI has a similar-sounding name without verifying the entire flow.
 
-### 8.2. SOAP và PAOS không phải lựa chọn thay thế tùy ý cho trình duyệt
+### 8.2. SOAP and PAOS are not arbitrary replacements for browser bindings
 
-SAML có các binding hoặc profile dùng SOAP, PAOS và những cơ chế khác. SOAP có thể xuất hiện trong một đường trao đổi phía máy chủ như phân giải artifact; PAOS gắn với những trường hợp client đặc biệt.
+SAML includes bindings or profiles using SOAP, PAOS, and other mechanisms. SOAP can appear in a server-side exchange path like artifact resolution; PAOS applies to specialized client cases.
 
-Sự xuất hiện của một thành phần SOAP trong hệ thống không chứng minh Keycloak hỗ trợ mọi thao tác SAML qua SOAP. Tương tự, một ứng dụng web thông thường không tự trở thành client cho một profile đặc biệt chỉ bằng cách đổi URL.
+The presence of a SOAP component in a system does not prove Keycloak supports every SAML operation over SOAP. Likewise, an ordinary web application does not automatically become a client for a specialized profile just by changing a URL.
 
-Cần kiểm tra riêng:
+Check separately:
 
-- Profile định dùng.
-- Vai trò của từng bên.
-- Loại thông điệp.
-- Binding và endpoint được sản phẩm hỗ trợ.
-- Cơ chế xác thực, chữ ký và xử lý lỗi của đường trao đổi đó.
+- Intended profile.
+- Role of each party.
+- Message type.
+- Binding and endpoint supported by the product.
+- Authentication, signature, and error-handling mechanisms of that exchange path.
 
-Đối với tích hợp Web Browser SSO thông thường, hãy bắt đầu từ tổ hợp được hai bên công bố và kiểm thử rõ ràng. Không suy rộng một danh sách binding của chuẩn thành một danh sách khả năng của phiên bản Keycloak đang vận hành.
+For typical Web Browser SSO integrations, start from combinations published and clearly tested by both parties. Do not extrapolate a list of standard bindings into a list of capabilities of the running Keycloak version.
 
-## 9. RelayState phải được quản lý như trạng thái của luồng
+## 9. RelayState must be managed as flow state
 
-`RelayState` thường giúp SP nhớ người dùng đang muốn quay lại tài nguyên nào hoặc liên hệ response với ngữ cảnh ứng dụng.
+`RelayState` typically helps the SP remember which resource the user wanted to return to or correlate the response with application context.
 
-Một cách thiết kế phù hợp là dùng một mã tham chiếu ngắn, khó đoán, gắn với trạng thái được lưu an toàn phía ứng dụng và có thời hạn. Không đưa toàn bộ hồ sơ người dùng hoặc một URL dài tùy ý vào giá trị này.
+An appropriate design uses a short, unpredictable reference token tied to securely stored, expiring application-side state. Do not put full user profiles or arbitrary long URLs into this value.
 
-Chuẩn binding đặt giới hạn cho RelayState; giới hạn 80 byte cần được xem xét trong thiết kế tương thích, kể cả khi một số sản phẩm thực tế chấp nhận giá trị dài hơn.
+Binding specifications place a limit on `RelayState`; the 80-byte limit should be considered in compatibility designs, even when some real-world products accept longer values.
 
-Các lưu ý quan trọng:
+Important notes:
 
-- Với chữ ký query Redirect, RelayState có mặt phải được đưa vào chuỗi ký theo quy tắc binding.
-- Trong POST thông thường, chữ ký XML không tự bảo vệ một trường RelayState nằm ngoài XML.
-- Ứng dụng phải bảo vệ và kiểm tra trạng thái theo thiết kế, không tin mọi giá trị được trả về.
-- Nếu RelayState ảnh hưởng URL sau đăng nhập, chỉ cho phép những đích phù hợp chính sách.
-- Không dùng RelayState thay thế các kiểm tra request correlation, Audience hoặc Destination.
+- With Redirect query signatures, a present `RelayState` must be included in the signed string per binding rules.
+- In standard POST, an XML signature does not automatically protect a `RelayState` field outside the XML.
+- The application must protect and validate state per design, never trusting arbitrary returned values.
+- If `RelayState` influences the post-login URL, allow only targets conforming to policy.
+- Do not use `RelayState` to replace request correlation, Audience, or Destination checks.
 
-Phản hồi có RelayState đúng không có nghĩa assertion hợp lệ; ngược lại, assertion hợp lệ không cho phép ứng dụng chuyển hướng đến mọi đích mà RelayState đề xuất.
+A response with a matching `RelayState` does not mean the assertion is valid; conversely, a valid assertion does not allow the application to redirect to any target suggested by `RelayState`.
 
-## 10. Mạng, proxy và trình duyệt có thể làm khác biệt binding
+## 10. Networks, proxies, and browsers can alter bindings
 
-### 10.1. Với Redirect
+### 10.1. For Redirect
 
-Cần kiểm tra proxy và WAF có:
+Verify whether proxies and WAFs:
 
-- Cho phép chiều dài query cần thiết.
-- Giữ nguyên những thành phần tham gia xác minh chữ ký.
-- Không làm mất tham số khi chuyển hướng.
-- Không ghi dữ liệu SAML vào log ngoài chủ đích.
+- Allow the required query length.
+- Preserve parts participating in signature verification verbatim.
+- Do not drop parameters during redirects.
+- Do not log SAML data unintentionally.
 
-Các lỗi double encoding, đổi biểu diễn khoảng trắng hoặc tự dựng lại query thường khó nhận ra nếu chỉ xem XML sau giải mã.
+Double encoding, altered whitespace representation, or reconstructed queries are often hard to spot if you only inspect the decoded XML.
 
-### 10.2. Với POST
+### 10.2. For POST
 
-Cần kiểm tra:
+Verify:
 
-- ACS nhận đúng method và kiểu form.
-- Giới hạn body đủ cho thông điệp đã đo.
-- WAF không chặn nội dung SAML hợp lệ vì cấu hình chưa phù hợp.
-- Proxy không chuyển POST sang một đường dẫn khác làm mất body.
-- Cơ chế bảo vệ ứng dụng cho phép bộ xử lý SAML tiếp nhận đúng thông điệp đã được xác minh.
+- ACS accepts the right HTTP method and form content type.
+- Body size limits accommodate measured messages.
+- WAF does not block valid SAML content due to ill-suited rules.
+- Proxy does not redirect POST to another path in a way that drops the body.
+- Application protection mechanisms allow the SAML handler to receive verified messages properly.
 
-Không tắt toàn bộ CSRF hoặc WAF để sửa một endpoint. Cần áp dụng cấu hình được thư viện và sản phẩm hỗ trợ cho đúng luồng SAML, với phạm vi phù hợp.
+Do not disable CSRF or WAF entirely to fix one endpoint. Apply configurations supported by your library and product for the exact SAML flow, with proper scoping.
 
-### 10.3. Cross-site POST không đồng nghĩa một lời gọi JavaScript CORS
+### 10.3. Cross-site POST does not mean a JavaScript CORS call
 
-Trình duyệt có thể gửi một form SAML đến website khác trong luồng điều hướng. Đây không tự đồng nghĩa một đoạn JavaScript cần đọc response cross-origin.
+A browser can submit a SAML form to another website during navigation. That does not mean a JavaScript script needs to read a cross-origin response.
 
-Vì vậy, thêm CORS tùy tiện thường không giải quyết đúng nguyên nhân SAML form bị lỗi. Cần xem request thật, trạng thái HTTP, cookie phiên và cấu hình bộ xử lý.
+Therefore, adding CORS arbitrarily usually fails to solve the real cause of a broken SAML form. Inspect the actual request, HTTP status, session cookies, and handler configuration.
 
-Chính sách cookie, bao gồm SameSite, có thể ảnh hưởng việc duy trì trạng thái qua luồng cross-site. Cách xử lý phải phù hợp thư viện và kiến trúc phiên; không mặc định hạ toàn bộ chính sách cookie như một giải pháp chung.
+Cookie policies, including `SameSite`, can affect state persistence across cross-site flows. How to handle this must match your library and session architecture; do not weaken global cookie policies by default as a blanket fix.
 
-## 11. Giải mã để chẩn đoán không phải xác minh để đăng nhập
+## 11. Decoding for diagnostics is not verifying for login
 
-Trong môi trường thử, có thể đọc thông điệp để đối chiếu Issuer, Destination, ACS và binding. Cần phân biệt hai thao tác:
+In test environments, messages can be decoded to cross-check Issuer, Destination, ACS, and bindings. Distinguish two operations:
 
-- **Giải mã vận chuyển:** chuyển query hoặc form về XML có thể đọc.
-- **Xác minh an toàn:** kiểm tra chữ ký, khóa, thời hạn, định danh đối tác, liên hệ request và chống phát lại.
+- **Transport decoding:** turning a query or form field into readable XML.
+- **Security verification:** checking signatures, keys, validity windows, partner identities, request correlation, and replay protection.
 
-Một công cụ hiển thị XML đẹp không chứng minh thông điệp hợp lệ.
+A tool that displays pretty XML does not prove a message is valid.
 
-Mô hình giải mã khái niệm:
+Conceptual decoding chain:
 
 ```text
 Redirect:
-  lấy đúng giá trị query
-  → xử lý URL encoding ở lớp phù hợp, không lặp tùy ý
+  take exact query value
+  → handle URL encoding at the appropriate layer, without arbitrary repetition
   → Base64 decode
-  → giải nén đúng định dạng Redirect
-  → đọc XML với công cụ an toàn
+  → decompress using exact Redirect format
+  → read XML with a safe tool
 
 POST:
-  đọc form đúng cách
-  → Base64 decode trường SAMLRequest hoặc SAMLResponse
-  → đọc XML với công cụ an toàn
+  read form properly
+  → Base64 decode SAMLRequest or SAMLResponse field
+  → read XML with a safe tool
 ```
 
-Nếu thư viện HTTP đã giải mã form hoặc query, không tự động giải mã URL thêm một lần mà chưa hiểu dữ liệu đang ở lớp nào.
+If an HTTP library has already URL-decoded the form or query, do not URL-decode again without knowing which layer the data is at.
 
-Công cụ đọc XML và giải nén cũng cần giới hạn kích thước và cấu hình xử lý dữ liệu an toàn. Không đưa dữ liệu SAML thật lên website giải mã công khai không được phê duyệt; response có thể chứa thông tin cá nhân và dữ liệu xác thực còn hiệu lực.
+XML readers and decompression tools also need size limits and safe data-processing configurations. Do not put real SAML data onto unapproved public decoding websites; responses can contain personal information and still-valid authentication data.
 
-## 12. Quy trình kiểm thử tương thích binding
+## 12. Binding compatibility testing workflow
 
-### Bước 1: Ghi nhận môi trường và phiên bản
+### Step 1: Record environment and versions
 
-Xác định Keycloak đang là IdP hay SP, sản phẩm đối tác, phiên bản và profile sử dụng. Không chỉ ghi “SAML 2.0” vì thông tin đó chưa chỉ ra tổ hợp binding được hỗ trợ.
+Identify whether Keycloak is IdP or SP, the partner product, versions, and profile used. Do not write only "SAML 2.0" because that does not specify the supported binding combination.
 
-### Bước 2: Đối chiếu metadata
+### Step 2: Cross-check metadata
 
-Đọc binding của SSO endpoint, ACS và logout endpoint theo tính năng cần dùng. Xác nhận metadata đến từ đúng môi trường và đúng nguồn tin cậy.
+Read the bindings of SSO endpoints, ACS, and logout endpoints per needed features. Confirm metadata came from the right environment and a trusted source.
 
-### Bước 3: Chốt một tổ hợp rõ ràng
+### Step 3: Lock in a clear combination
 
-Ví dụ:
+Example:
 
 ```text
 Request:
   SP → Keycloak IdP
   HTTP-Redirect
-  AuthnRequest phải được ký theo chính sách
+  AuthnRequest must be signed per policy
 
 Response:
   Keycloak IdP → SP ACS
   HTTP-POST
-  Ký Response/Assertion theo thỏa thuận cụ thể
+  Sign Response/Assertion per specific agreement
 ```
 
-Việc ký thành phần nào phải được mô tả rõ, không chỉ ghi chung “bật SAML signature”.
+Which elements are signed must be stated clearly, rather than writing vaguely "enable SAML signature."
 
-### Bước 4: Quan sát luồng thật
+### Step 4: Observe the real flow
 
-Kiểm tra method, endpoint, tham số, binding và thông điệp bằng dữ liệu thử. Xác nhận `ProtocolBinding`, metadata và response thực tế không mâu thuẫn.
+Check HTTP method, endpoint, parameters, binding, and messages using test data. Confirm `ProtocolBinding`, metadata, and actual responses do not contradict each other.
 
-### Bước 5: Kiểm tra lỗi có chủ đích
+### Step 5: Test intentional failures
 
-Thử những trường hợp được phép trong môi trường thử:
+Test authorized cases in a test environment:
 
-- Request đi đến endpoint không hỗ trợ method tương ứng.
-- Thông điệp sai chuỗi mã hóa.
-- Chữ ký sai hoặc thiếu theo chính sách.
-- ACS ngoài danh sách cho phép.
-- Thông điệp vượt giới hạn kích thước đã định.
-- Request bị proxy thay đổi query.
+- Request sent to an endpoint not supporting that method.
+- Message with incorrect encoding chain.
+- Missing or invalid signature per policy.
+- ACS outside the permitted list.
+- Message exceeding configured size limits.
+- Request with query altered by a proxy.
 
-Nếu sửa một thông điệp đã ký, cần biết lỗi là do chữ ký hay do điều kiện khác. Không coi một lần từ chối chung là bằng chứng mọi kiểm tra đều đã được thực hiện độc lập.
+If modifying a signed message, determine whether failure stems from the signature or another condition. Do not treat a single generic rejection as proof that every check was verified independently.
 
-### Bước 6: Kiểm tra vận hành
+### Step 6: Operational checks
 
-Xác minh timeout, giới hạn body hoặc URL, log đã che dữ liệu và hành vi khi node hoặc proxy thay đổi. Nếu sử dụng Artifact, thêm kiểm tra kết nối phía máy chủ và chống sử dụng lại theo thiết kế.
+Verify timeouts, body or URL limits, redacted logs, and behavior when nodes or proxies change. If using Artifact, add checks for server-side connectivity and replay protection per design.
 
-## 13. Đọc lỗi theo binding
+## 13. Diagnosing errors by binding
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | What to inspect |
 |---|---|
-| `SAMLRequest` không giải mã được sau Redirect | URL encoding, Base64 và định dạng DEFLATE |
-| Giải nén SAMLResponse POST thất bại | Có đang áp dụng nhầm bước giải nén của Redirect không? |
-| Chữ ký Redirect sai nhưng XML đọc được | Chuỗi query được ký, encoding, thứ tự thành phần và thay đổi qua proxy |
-| Chữ ký POST sai | Thành phần XML được ký, khóa tin cậy, thuật toán và xử lý XML |
-| Lỗi URL quá dài | Kích thước request, RelayState và giới hạn các thành phần trung gian |
-| ACS báo 405 hoặc không có form field | Method, binding, endpoint và middleware |
-| SSO request thành công nhưng response không đến đúng nơi | ProtocolBinding, ACS và lựa chọn endpoint phía IdP |
-| Lỗi chỉ ở bước logout | Binding và endpoint logout, tách khỏi cấu hình login |
-| Artifact đến được nhưng không đăng nhập | Kênh phân giải phía máy chủ, endpoint, xác thực và thời hạn |
-| Thêm CORS nhưng vẫn vòng lặp | Kiểm tra form navigation, cookie, trạng thái và lỗi SAML thực tế |
+| `SAMLRequest` fails to decode after Redirect | URL encoding, Base64, and DEFLATE format |
+| Decompressing POST `SAMLResponse` fails | Is Redirect decompression mistakenly being applied? |
+| Redirect signature invalid yet XML is readable | Signed query string, encoding, parameter order, and proxy modifications |
+| POST signature invalid | Signed XML element, trusted key, algorithm, and XML processing |
+| URL too long error | Request size, `RelayState`, and intermediary component limits |
+| ACS returns 405 or missing form field | Method, binding, endpoint, and middleware |
+| SSO request succeeds but response lands in wrong place | `ProtocolBinding`, ACS, and IdP-side endpoint selection |
+| Fails only at logout step | Logout binding and endpoint, separate from login settings |
+| Artifact arrives but login fails | Server-side resolution channel, endpoint, authentication, and expiration |
+| Added CORS yet still loops | Check form navigation, cookies, state, and actual SAML error |
 
-Khi xử lý sự cố, sửa đúng lớp có lỗi. Không bỏ kiểm tra chữ ký, Audience hoặc Destination để bù cho một lỗi vận chuyển hoặc cấu hình proxy.
+When troubleshooting, fix the exact layer with the error. Do not drop signature, Audience, or Destination checks to compensate for a transport or proxy configuration issue.
 
-## 14. Bài tập thiết kế
+## 14. Design exercise
 
-Một SP gửi AuthnRequest bằng HTTP-Redirect đến Keycloak. Trong request, `ProtocolBinding` yêu cầu HTTP-POST. ACS chỉ nhận form POST. Proxy của SP đang chuyển mọi request từ `/saml/acs` sang `/saml/acs/`, còn một công cụ chẩn đoán tự động giải nén mọi trường SAMLResponse. Hệ thống báo lỗi sau khi người dùng xác thực thành công tại Keycloak.
+An SP sends `AuthnRequest` via HTTP-Redirect to Keycloak. In the request, `ProtocolBinding` requests HTTP-POST. The ACS only accepts POST forms. The SP's proxy redirects every request from `/saml/acs` to `/saml/acs/`, and a diagnostic tool automatically tries to decompress every `SAMLResponse` field. The system fails after the user authenticates successfully at Keycloak.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Giải thích vì sao request dùng Redirect và response dùng POST là một cấu hình hợp lệ.
-2. Nêu chuỗi giải mã đúng cho từng chiều.
-3. Phân biệt chữ ký query của request với chữ ký XML của response/assertion.
-4. Chỉ ra hai vấn đề trong proxy và công cụ chẩn đoán cần kiểm tra.
-5. Liệt kê giá trị phải đối chiếu trong metadata và AuthnRequest.
-6. Thiết kế một kiểm thử xác nhận ACS chỉ nhận response đúng đích, đúng binding và đúng chính sách.
-7. Nêu những điều phải xác minh thêm nếu chuyển sang Artifact.
+1. Explain why a Redirect request with a POST response is a valid configuration.
+2. State the correct decoding chain for each direction.
+3. Distinguish the request's query signature from the response/assertion's XML signature.
+4. Point out the two issues in the proxy and diagnostic tool that need investigation.
+5. List the values to cross-check in metadata and `AuthnRequest`.
+6. Design a test verifying that the ACS only accepts responses with the right target, right binding, and right policy.
+7. State what additionally must be verified if switching to Artifact.
 
-Một thiết kế đạt yêu cầu phải thống nhất được cách vận chuyển, đích nhận và cơ chế xác minh ở từng chiều. Việc trình duyệt đã đi qua trang đăng nhập mới chỉ chứng minh một phần của luồng; SP chỉ được tạo phiên sau khi thông điệp cuối cùng được xử lý và xác minh đúng.
+A sound design must align transport, destination, and verification mechanisms in each direction. The browser passing through the login page proves only part of the flow; the SP may create a session only after the final message has been properly processed and verified.

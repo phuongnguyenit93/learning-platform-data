@@ -1,90 +1,90 @@
-# Organizations và mô hình thành viên theo phiên bản hỗ trợ
+# Organizations and Version-Supported Membership Models
 
-## Mục tiêu và bối cảnh
+## Objective and Context
 
-Một nền tảng SaaS có thể phục vụ nhiều công ty trong cùng một realm Keycloak. Mỗi công ty có thành viên, miền email và nhà cung cấp danh tính riêng; một chuyên gia tư vấn có thể làm việc cho nhiều công ty. Organizations cung cấp mô hình để biểu diễn những quan hệ tổ chức đó trong nền tảng danh tính.
+A SaaS platform can serve multiple companies within the same Keycloak realm. Each company has its own members, email domains, and identity provider; a consultant may work for multiple companies. Organizations provide a model to represent these organizational relationships within the identity platform.
 
-Tuy nhiên, khả năng của Organizations phát triển qua các phiên bản. Không nên lấy ảnh chụp giao diện hoặc tài liệu `latest` rồi giả định mọi bản Keycloak đã triển khai đều có cùng chức năng, mặc định và hành vi vòng đời tài khoản.
+However, the capabilities of Organizations have evolved across versions. One should not take UI screenshots or `latest` documentation and assume every deployed Keycloak instance has the same features, defaults, and account lifecycle behavior.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt realm user, organization, membership và tenant nghiệp vụ.
-- Chọn managed hoặc unmanaged membership theo quyền sở hữu vòng đời danh tính.
-- Xác định các khả năng phải kiểm tra theo phiên bản triển khai.
-- Hiểu cách onboarding và ngữ cảnh tổ chức đi vào token.
-- Thiết kế phân quyền tenant và offboarding mà không dựa riêng vào tên miền email hoặc một role chung.
+- Distinguish between realm user, organization, membership, and business tenant.
+- Choose managed or unmanaged membership based on identity lifecycle ownership.
+- Identify capabilities that must be verified against the deployed version.
+- Understand how onboarding and organization context flow into tokens.
+- Design tenant authorization and offboarding without relying solely on email domains or a single shared role.
 
-Nội dung sử dụng giao diện và khái niệm giao thức chung, không phụ thuộc Java/Spring hay framework ứng dụng.
+The content uses general UI and protocol concepts and does not depend on Java/Spring or any specific application framework.
 
-## 1. Organization biểu diễn điều gì trong một realm?
+## 1. What Does an Organization Represent in a Realm?
 
-Ví dụ có realm `customers`, hai khách hàng Acme và Globex:
+Suppose there is a realm `customers` with two customers, Acme and Globex:
 
 ```text
 Realm customers
 ├── Organization acme
-│   ├── Thành viên
-│   ├── Miền email được cấu hình
-│   └── Liên kết nhà cung cấp danh tính
+│   ├── Members
+│   ├── Configured email domains
+│   └── Linked identity providers
 └── Organization globex
-    ├── Thành viên
-    ├── Miền email được cấu hình
-    └── Liên kết nhà cung cấp danh tính
+    ├── Members
+    ├── Configured email domains
+    └── Linked identity providers
 ```
 
-Các khái niệm cần tách:
+Concepts to keep separate:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| Realm | Miền quản trị danh tính và nguồn issuer của token |
-| Realm user | Tài khoản danh tính được quản lý trong realm |
-| Organization | Tổ chức được mô hình hóa trong realm |
-| Membership | Quan hệ giữa tài khoản và organization, có ý nghĩa vòng đời |
-| Tenant nghiệp vụ | Phạm vi dữ liệu, cấu hình và quyền trong ứng dụng SaaS |
-| Group | Cấu trúc nhóm thành viên; phạm vi realm hoặc organization tùy khả năng phiên bản |
+| Realm | Identity administration domain and token issuer source |
+| Realm user | Identity account managed within the realm |
+| Organization | Organizational entity modeled within the realm |
+| Membership | Relationship between an account and an organization, with lifecycle implications |
+| Business tenant | Scope of data, configuration, and permissions in the SaaS application |
+| Group | Member grouping structure; realm-scoped or organization-scoped depending on version capabilities |
 
-Một organization có thể được ánh xạ tới một tenant nghiệp vụ, nhưng đây là quyết định của ứng dụng. Keycloak không tự phân vùng các bảng hóa đơn, kho tài liệu hay hàng đợi của hệ thống SaaS.
+An organization can be mapped to a business tenant, but that is an application decision. Keycloak does not automatically partition the SaaS system's invoice tables, document stores, or queues.
 
-Các organization dùng chung realm vẫn nằm trong cùng miền issuer. Chúng không tự có mọi mức cách ly như khi sử dụng các realm khác nhau. Nếu khách hàng yêu cầu chính sách danh tính, quản trị hoặc ranh giới cách ly riêng, cần đánh giá mô hình kiến trúc tương ứng thay vì chỉ tạo thêm organization.
+Organizations sharing a realm still reside within the same issuer domain. They do not automatically have all the isolation guarantees of using separate realms. If a customer requires separate identity policies, administration, or isolation boundaries, evaluate the corresponding architectural model rather than just creating another organization.
 
-## 2. Chốt phiên bản trước khi chốt mô hình
+## 2. Lock Down the Version Before Finalizing the Model
 
-Một số mốc chính thức để đối chiếu:
+Several official milestones for reference:
 
-| Mốc | Ý nghĩa cho thiết kế |
+| Milestone | Design Significance |
 |---|---|
-| Keycloak 25 | Organizations được giới thiệu ở trạng thái technology preview |
-| Keycloak 26.0 | Organizations trở thành tính năng được hỗ trợ |
-| Keycloak 26.6 | Bổ sung organization groups với cây nhóm riêng trong từng organization |
-| Keycloak 26.7 | Bổ sung các khả năng quản trị organization và gán role cho organization groups |
+| Keycloak 25 | Organizations introduced as a technology preview |
+| Keycloak 26.0 | Organizations became a supported feature |
+| Keycloak 26.6 | Added organization groups with a dedicated group tree per organization |
+| Keycloak 26.7 | Added organization administration capabilities and assigning roles to organization groups |
 
-Nguồn mốc phát hành: [Keycloak 25.0](https://www.keycloak.org/2024/06/keycloak-2500-released.html), [Keycloak 26.0](https://www.keycloak.org/2024/10/keycloak-2600-released), [Keycloak 26.6](https://www.keycloak.org/2026/04/keycloak-2660-released) và [Keycloak 26.7](https://www.keycloak.org/2026/07/keycloak-2670-released).
+Release sources: [Keycloak 25.0](https://www.keycloak.org/2024/06/keycloak-2500-released.html), [Keycloak 26.0](https://www.keycloak.org/2024/10/keycloak-2600-released), [Keycloak 26.6](https://www.keycloak.org/2026/04/keycloak-2660-released), and [Keycloak 26.7](https://www.keycloak.org/2026/07/keycloak-2670-released).
 
-Bảng không có nghĩa mọi patch trong một nhánh đều có cùng lỗi đã sửa hoặc cùng mặc định. Với bản phân phối có hỗ trợ thương mại, cũng cần đối chiếu tài liệu và vòng đời hỗ trợ của đúng bản phân phối đó.
+This table does not mean every patch in a branch has the same bug fixes or defaults. For commercially supported distributions, also consult the documentation and support lifecycle of that exact distribution.
 
-Hồ sơ triển khai nên ghi:
+Deployment profiles should record:
 
 ```text
-Sản phẩm/phân phối:
-Phiên bản đầy đủ và image đang chạy:
-Feature Organizations có khả dụng ở server không:
-Organizations đã bật tại realm nào:
-Tài liệu đúng phiên bản:
-Khả năng membership nhiều tổ chức đã được kiểm chứng:
-Khả năng IdP, groups, token mapper và delegated administration cần dùng:
+Product/distribution:
+Full version and running image:
+Is the Organizations feature available on the server:
+In which realms is Organizations enabled:
+Version-matched documentation:
+Verified multi-organization membership capability:
+Required IdP, groups, token mapper, and delegated administration capabilities:
 ```
 
-Ở các bản hỗ trợ, cấu hình realm thường có công tắc Organizations trong Realm Settings; bật tính năng cho realm rồi mới có khu vực quản lý tương ứng. Trạng thái feature ở server và cấu hình realm là hai bước cần kiểm tra theo phiên bản, đặc biệt khi nâng từ bản preview.
+In supported releases, realm configuration typically has an Organizations toggle in Realm Settings; enabling the feature for the realm exposes the corresponding management section. Server feature status and realm configuration are two steps to verify per version, especially when upgrading from preview releases.
 
-Không suy ra rằng có mục Organizations trên menu đồng nghĩa hệ thống đã hỗ trợ mọi chức năng đang thấy trong tài liệu mới hơn.
+Do not infer that seeing an Organizations menu item means the system supports every capability shown in newer documentation.
 
-## 3. Thành viên vẫn là danh tính trong realm
+## 3. Members Are Still Identities in the Realm
 
-Về mô hình, thành viên organization được liên kết với tài khoản trong realm. Tài liệu hiện hành mô tả một người dùng có thể liên kết một hoặc nhiều organization, đồng thời quản lý từ trang thành viên của tổ chức hoặc trang người dùng.
+Model-wise, an organization member is linked to an account in the realm. Current documentation describes a user being able to link to one or more organizations, managed from either the organization's members page or the user's page.
 
-Khả năng tham gia nhiều organization cần được xác minh trên bản đang triển khai, gồm giao diện, API, login flow và mapping token. Không đưa giả định một-người-một-tổ-chức vào schema ứng dụng nếu sản phẩm cần người dùng làm việc cho nhiều khách hàng.
+Multi-organization participation must be verified on the deployed version, including UI, API, login flows, and token mapping. Do not bake a one-person-one-organization assumption into the application schema if the product requires users to work for multiple customers.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -93,102 +93,102 @@ flowchart LR
     U1 -->|Membership| A[Organization acme]
     U1 -->|Membership| G[Organization globex]
     U2 -->|Membership| A
-    A --> TA[Tenant dữ liệu Acme trong SaaS]
-    G --> TG[Tenant dữ liệu Globex trong SaaS]
+    A --> TA[Acme data tenant in SaaS]
+    G --> TG[Globex data tenant in SaaS]
 ```
 
-Sơ đồ là mô hình nghiệp vụ, không phải biểu diễn nội bộ database Keycloak. Hai membership của Minh không tạo ra hai người dùng độc lập chỉ vì có hai tổ chức.
+This diagram is a business model, not a representation of Keycloak's internal database. Minh's two memberships do not create two independent users just because there are two organizations.
 
-Ứng dụng nên nhận dạng principal bằng issuer và subject đã xác thực. Còn liên kết organization–tenant cần khóa và bảng ánh xạ rõ ràng; không chỉ dùng tên hiển thị của công ty.
+The application should identify the principal by the verified issuer and subject. And the organization–tenant link requires explicit keys and a mapping table; do not rely solely on the company's display name.
 
-## 4. Managed và unmanaged mô tả vòng đời, không phải mức đặc quyền
+## 4. Managed and Unmanaged Describe Lifecycle, Not Privilege Level
 
-Đây là khác biệt quan trọng nhất khi thiết kế membership:
+This is the most critical distinction when designing membership:
 
-| Tiêu chí | Managed member | Unmanaged member |
+| Criterion | Managed Member | Unmanaged Member |
 |---|---|---|
-| Quan hệ vòng đời | Tài khoản gắn với vòng đời organization quản lý nó | Tài khoản có thể tồn tại độc lập với organization |
-| Xóa membership/organization | Có thể dẫn đến xóa tài khoản khỏi realm theo mô hình managed | Gỡ quan hệ organization nhưng giữ tài khoản realm |
-| Phù hợp với ví dụ | Danh tính được tổ chức sở hữu và quản lý theo hợp đồng onboarding | Tài khoản có sẵn, chuyên gia tư vấn hoặc danh tính cần tiếp tục tồn tại |
-| Có tự mang quyền quản trị không? | Không | Không |
+| Lifecycle relationship | Account is tied to the lifecycle of the organization managing it | Account can exist independently of the organization |
+| Deleting membership/organization | Can result in deleting the account from the realm under the managed model | Removes the organization relationship while keeping the realm account |
+| Typical fit | Identities owned and managed by the organization under onboarding agreements | Existing accounts, consultants, or identities that must persist |
+| Automatically grants admin rights? | No | No |
 
-Định nghĩa và hậu quả xóa tài khoản được nêu trong [Managing organization members của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-members.adoc).
+Definitions and account deletion consequences are stated in [Keycloak's Managing organization members](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-members.adoc).
 
-### 4.1. Ví dụ managed: tổ chức sở hữu danh tính
+### 4.1. Managed Example: The Organization Owns the Identity
 
-Lan được onboarding theo một cấu hình mà Acme là nguồn quản lý vòng đời danh tính. Khi membership của Lan ở Acme được xác định là managed, thao tác gỡ thành viên không còn là thay đổi một liên kết đơn giản: nó có thể xóa tài khoản Lan khỏi realm.
+Lan is onboarded under a configuration where Acme is the identity lifecycle owner. When Lan's membership in Acme is designated as managed, removing the member is no longer a simple link change: it can delete Lan's account from the realm.
 
-Điều này phù hợp nếu tổ chức thực sự sở hữu danh tính và sản phẩm muốn tài khoản chấm dứt cùng tổ chức. Nhưng nếu tài khoản đó còn tham gia tổ chức khác hoặc có liên kết nghiệp vụ quan trọng, phải đánh giá hậu quả trên toàn tài khoản.
+This fits if the organization truly owns the identity and the product intends the account to terminate with the organization. However, if that account also participates in other organizations or has important business references, the impact across the entire account must be assessed.
 
-Managed member không đồng nghĩa “người dùng đã được cấp mọi quyền của Acme”. Role, scope và quyền trên tài nguyên vẫn phải được xác định riêng.
+Being a managed member does not mean "the user has been granted all Acme permissions". Roles, scopes, and resource permissions must still be defined separately.
 
-### 4.2. Ví dụ unmanaged: quan hệ thành viên độc lập
+### 4.2. Unmanaged Example: Independent Membership Relationship
 
-Minh đã có tài khoản realm trước khi được thêm vào Acme, rồi tiếp tục tham gia Globex. Một mô hình unmanaged cho phép gỡ membership Acme mà không chủ ý xóa danh tính Minh khỏi realm.
+Minh already had a realm account before being added to Acme, and later joined Globex. An unmanaged model allows removing the Acme membership without intentionally deleting Minh's identity from the realm.
 
-Tuy nhiên, việc tài khoản còn tồn tại không có nghĩa Minh còn được truy cập dữ liệu Acme. Ứng dụng phải cập nhật quyền tenant và xử lý token/phiên đã cấp theo chính sách thu hồi.
+However, the continued existence of the account does not mean Minh may still access Acme data. The application must update tenant permissions and handle already-issued tokens/sessions according to the revocation policy.
 
-### 4.3. Không suy membership type chỉ từ đường đi onboarding
+### 4.3. Do Not Infer Membership Type Solely from the Onboarding Path
 
-Tài liệu ở những giai đoạn trước mô tả người dùng đi qua IdP gắn với organization thường trở thành managed. Trong tài liệu hiện hành, liên kết IdP–organization có thể có cấu hình membership type theo từng association. Xem [Managing identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-identity-providers.adoc).
+Documentation in earlier stages described users arriving through an organization-linked IdP as typically becoming managed. In current documentation, an IdP–organization link can configure the membership type per association. See [Managing identity providers](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/managing-identity-providers.adoc).
 
-Do đó, không ghi một quy tắc bất biến như “đăng nhập qua IdP thì luôn managed” vào thiết kế cho mọi phiên bản. Hãy kiểm tra cấu hình liên kết và kết quả membership thực tế trên bản được hỗ trợ.
+Therefore, do not write an invariant rule like "IdP login is always managed" into designs across all versions. Check the association configuration and actual membership outcome on the supported release.
 
-Tương tự, lời mời dành cho người đã có tài khoản và lời mời dẫn tới tạo tài khoản mới cần được kiểm chứng riêng. Không dùng một nhãn chung “invited” để suy ra tài khoản có bị xóa khi offboarding hay không.
+Similarly, invitations for existing account holders and invitations leading to new account creation must be verified separately. Do not use a single "invited" label to infer whether an account will be deleted on offboarding.
 
-Nếu phiên bản hỗ trợ đổi membership type, đó là thay đổi chính sách vòng đời tài khoản. Chuyển sang managed có thể làm cho thao tác gỡ thành viên sau này trở thành thao tác xóa tài khoản; chuyển sang unmanaged cũng không tự tạo local credential nếu tài khoản trước đó chỉ đăng nhập qua IdP.
+If the version supports changing membership type, that is an account lifecycle policy change. Switching to managed may cause a subsequent member removal to delete the account; switching to unmanaged does not automatically create local credentials if the account previously logged in only via an IdP.
 
-## 5. Các đường onboarding và quyết định cần quản trị
+## 5. Onboarding Paths and Decisions Requiring Governance
 
-Những đường phổ biến gồm:
+Common paths include:
 
-| Đường onboarding | Cần xác định trước |
+| Onboarding Path | Must Be Determined Upfront |
 |---|---|
-| Thêm realm user đã có | Đúng subject, đúng organization, membership type sau khi thêm |
-| Mời người dùng đã có tài khoản | Người nhận xác nhận gì, email nào được đối chiếu, kết quả membership |
-| Mời người chưa có tài khoản | Cách đăng ký, email được ràng buộc, nguồn danh tính và vòng đời tài khoản mới |
-| Đăng nhập qua IdP của organization | Điều kiện auto-membership, domain, broker flow và membership type |
+| Adding an existing realm user | Exact subject, exact organization, resulting membership type |
+| Inviting an existing user | What the recipient confirms, which email is matched, membership outcome |
+| Inviting a new user | Registration method, bound email, identity source, and new account lifecycle |
+| Logging in via an organization's IdP | Auto-membership conditions, domain, broker flow, and membership type |
 
-Một quy trình onboarding khái niệm:
+A conceptual onboarding workflow:
 
-1. Xác định organization và tenant nghiệp vụ tương ứng.
-2. Xác định người hoặc hệ thống được phép thêm thành viên.
-3. Chọn nguồn danh tính và kiểu vòng đời cần thiết.
-4. Thực hiện thêm/mời/liên kết theo giao diện hoặc API đúng phiên bản.
-5. Kiểm tra membership được tạo, trạng thái tài khoản và dữ liệu token.
-6. Chỉ cấp quyền ứng dụng theo chính sách onboarding đã được phê duyệt.
+1. Identify the organization and corresponding business tenant.
+2. Identify the person or system authorized to add members.
+3. Choose the required identity source and lifecycle type.
+4. Perform the add/invite/link via the version-appropriate UI or API.
+5. Verify the created membership, account state, and token data.
+6. Grant application permissions only according to approved onboarding policy.
 
-Lời mời là một bước trong vòng đời, chưa phải membership được chấp nhận. Cần xử lý hết hạn, gửi lại và hủy theo khả năng phiên bản; không cấp quyền chỉ vì đã gửi email.
+An invitation is a step in the lifecycle, not yet an accepted membership. Handle expiration, resending, and cancellation according to version capabilities; do not grant permissions merely because an email was sent.
 
-Trong bài học này chỉ mô tả quy trình; không thực hiện gửi lời mời hoặc thay đổi người dùng trên một hệ thống thật.
+This lesson only describes the workflow; it does not send invitations or modify users on a live system.
 
-### Miền email và IdP không thay thế kiểm tra tư cách thành viên
+### Email Domains and IdPs Do Not Replace Membership Checks
 
-Tên miền email có thể tham gia định tuyến đăng nhập và điều kiện onboarding. Nhưng chuỗi `@acme.example` do caller tự khai không đủ để cấp quyền dữ liệu Acme.
+An email domain can participate in login routing and onboarding conditions. However, a self-declared `@acme.example` string from a caller is not sufficient to grant access to Acme data.
 
-Cần kiểm tra nguồn email, trạng thái xác minh và quy tắc liên kết tài khoản/IdP. Cấu hình một domain trong Keycloak cũng không thay quy trình tổ chức xác nhận quyền sử dụng domain đó.
+Verify the email source, verification status, and account/IdP linking rules. Configuring a domain in Keycloak also does not replace the organizational process of confirming authority to use that domain.
 
-Khả năng liên kết một IdP với nhiều organization, thiết lập auto-membership và domain routing phát triển theo phiên bản. Khi dùng IdP chung, phải kiểm chứng rằng người dùng không bị tự thêm vào mọi organization chỉ vì cùng đi qua một provider.
+Capabilities for linking one IdP to multiple organizations, configuring auto-membership, and domain routing evolve across versions. When using a shared IdP, verify that users are not automatically added to every organization just for coming through the same provider.
 
-Với nguồn người dùng liên kết như LDAP, cũng cần xác minh giới hạn membership của đúng chế độ federation/import. Không giả định mọi tài khoản từ mọi user storage provider đều tham gia Organizations giống nhau.
+For federated user sources such as LDAP, also verify membership limitations for the specific federation/import mode. Do not assume accounts from every user storage provider participate identically in Organizations.
 
-## 6. Ngữ cảnh tổ chức cần được đưa vào token có chủ đích
+## 6. Organization Context Must Be Included in Tokens Intentionally
 
-Membership trong kho quản trị chưa có nghĩa mọi token đều chứa toàn bộ organization của người dùng. Client cần yêu cầu scope và mapper phù hợp với phiên bản/configuration.
+Membership in the management store does not mean every token contains all of a user's organizations. Clients must request the scope and configure the mapper appropriate for the version/configuration.
 
-Tài liệu hiện hành mô tả các dạng scope:
+Current documentation describes the following scope forms:
 
-| Dạng | Ý nghĩa khái quát |
+| Form | General Meaning |
 |---|---|
-| `organization` | Ngữ cảnh một tổ chức; khi có nhiều membership có thể cần chọn tổ chức |
-| `organization:acme` | Yêu cầu ngữ cảnh organization có alias acme |
-| `organization:*` | Yêu cầu thông tin các organization mà người dùng là thành viên |
+| `organization` | Single-organization context; when multiple memberships exist, selecting an organization may be required |
+| `organization:acme` | Requests context for the organization with alias acme |
+| `organization:*` | Requests information on the organizations of which the user is a member |
 
-Một số bản hỗ trợ yêu cầu nhiều organization cụ thể bằng nhiều scope tương ứng. Cách trộn scope và hành vi khi alias không tồn tại hoặc không có membership phải được đối chiếu đúng phiên bản.
+Some versions support requesting multiple specific organizations using multiple corresponding scopes. Scope mixing behavior and behavior when an alias does not exist or has no membership must be verified against the exact version.
 
-Organization Membership mapper kiểm soát dữ liệu được đưa vào token. ID và attributes không nên được giả định luôn xuất hiện theo mặc định. Xem [Mapping organization claims](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/mapping-organization-claims.adoc).
+The Organization Membership mapper controls what data is placed in tokens. IDs and attributes should not be assumed to appear by default. See [Mapping organization claims](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/organizations/mapping-organization-claims.adoc).
 
-Ví dụ claim khi mapper đã được cấu hình để đưa organization ID vào access token:
+Example claim when the mapper is configured to put the organization ID in the access token:
 
 ```json
 {
@@ -203,30 +203,30 @@ Ví dụ claim khi mapper đã được cấu hình để đưa organization ID 
 }
 ```
 
-Đây là payload rút gọn minh họa. Nó không phải token ký hợp lệ và không cam kết mọi cấu hình Keycloak có cùng tập claim.
+This is an abbreviated illustrative payload. It is not a valid signed token and does not guarantee every Keycloak configuration emits the exact same claim set.
 
-Những điều cần giữ rõ:
+Key points to keep clear:
 
-- Alias dùng trong scope không phải một bằng chứng quyền độc lập do frontend tự cấp.
-- Organization context không thay audience của API.
-- API dùng access token đã xác thực, không dùng ID token thay credential truy cập.
-- Token có nhiều organization không cho phép truy cập mọi dữ liệu mà không kiểm tra tenant đích.
-- Chỉ yêu cầu membership/attributes cần cho chức năng để hạn chế lộ thông tin và kích thước token.
+- The alias used in a scope is not an independent permission proof self-issued by the frontend.
+- Organization context does not replace the API's audience.
+- APIs use a validated access token, not an ID token as an access credential.
+- A token containing multiple organizations does not allow accessing all data without checking the target tenant.
+- Request only the memberships/attributes needed for functionality to limit information exposure and token size.
 
-Nếu ứng dụng cần một tenant hoạt động tại một thời điểm, hãy định nghĩa rõ cách chọn context và khi nào cần token theo context mới. Một dropdown đổi tenant trên UI không tự sửa nội dung token đang dùng.
+If the application needs one active tenant at a time, clearly define how context is selected and when a new context-scoped token is required. A tenant-switching dropdown in the UI does not automatically alter the contents of the token already in use.
 
-## 7. Membership và quyền trong tenant là hai lớp khác nhau
+## 7. Membership and In-Tenant Permissions Are Two Different Layers
 
-Minh là thành viên Acme chưa chắc có quyền phê duyệt hóa đơn Acme. Anh ấy có thể chỉ được xem báo cáo. Trong Globex, cùng danh tính Minh có thể có quyền quản trị một phân hệ khác.
+Minh being a member of Acme does not mean Minh can approve Acme invoices. He may only be allowed to view reports. In Globex, the same Minh identity might hold administrative rights for a different module.
 
-Một quyết định ứng dụng nên xét:
+An application decision should evaluate:
 
 ```text
-Cho phép = access token hợp lệ cho API
-           AND subject có membership phù hợp với tenant đích
-           AND có quyền hành động trong tenant đó
-           AND tài nguyên thực sự thuộc tenant đích
-           AND điều kiện nghiệp vụ được đáp ứng
+Allow = valid access token for the API
+        AND subject has appropriate membership for the target tenant
+        AND has permission for the action within that tenant
+        AND the resource actually belongs to the target tenant
+        AND business conditions are satisfied
 ```
 
 Pseudocode:
@@ -244,66 +244,66 @@ require(invoice.tenantId == tenant.id)
 return permittedInvoiceFields(invoice)
 ```
 
-Đây là đặc tả ứng dụng, không phải một thư viện hay endpoint có sẵn của Keycloak. `requireMembership` phải dựa trên token đã xác thực hoặc nguồn membership được quản trị với chính sách độ mới rõ ràng.
+This is an application specification, not a built-in Keycloak library or endpoint. `requireMembership` must rely on a verified token or a governed membership source with an explicit freshness policy.
 
-Không lấy `X-Organization-Id` rồi coi đó là organization đã được xác thực. Header hoặc route có thể biểu diễn yêu cầu chọn tenant, nhưng vẫn phải đối chiếu tư cách thành viên và quyền thực tế.
+Do not take `X-Organization-Id` and treat it as an authenticated organization. A header or route can express a tenant selection request, but membership and actual permissions must still be verified.
 
-Với cache, khóa cần phân biệt issuer, subject, tenant/organization và hành động liên quan. Cache một giá trị `isAdmin=true` theo mỗi user ID có thể làm quyền của Acme rò sang Globex.
+For caches, keys need to distinguish issuer, subject, tenant/organization, and the relevant action. Caching a single `isAdmin=true` value per user ID can leak Acme privileges into Globex.
 
-## 8. Organization groups và role cần được đọc theo mốc phiên bản
+## 8. Organization Groups and Roles Must Be Read Against Version Milestones
 
-Từ mốc hỗ trợ organization groups, mỗi organization có thể có cây nhóm riêng. Ví dụ Acme và Globex đều có `/Finance/Reviewers`, nhưng đó là hai nhóm khác nhau trong hai ngữ cảnh tổ chức.
+Starting from the milestone supporting organization groups, each organization can have its own group tree. For example, both Acme and Globex can have `/Finance/Reviewers`, yet those are two distinct groups within two organizational contexts.
 
-Ở mốc 26.7, khả năng gán realm/client role cho organization group được mở rộng. Điều này không có nghĩa mọi bản 26.0 đã có cùng chức năng, hoặc tên role tự mang ranh giới tenant.
+At milestone 26.7, assigning realm/client roles to organization groups was expanded. This does not mean every 26.0 release had the same capability, or that a role name inherently carries a tenant boundary.
 
-Ví dụ `invoice-approver` được kế thừa từ một nhóm Acme cần giữ đủ ngữ cảnh khi ứng dụng diễn giải quyền. Nếu ứng dụng chỉ đọc một role chung ở cấp toàn realm rồi cho phê duyệt ở mọi tenant, membership đa tổ chức có thể làm lộ đặc quyền ngoài ý muốn.
+For example, `invoice-approver` inherited from an Acme group must retain sufficient context when the application interprets permissions. If the application only reads a flat realm-wide role and allows approval across all tenants, multi-organization membership can cause unintended privilege exposure.
 
-Cần kiểm tra mapper và cấu trúc token thực tế, đặc biệt dữ liệu group/role nằm ở cấp chung hay trong từng organization. Không thêm khả năng mới vào hợp đồng API nếu các client cũ chưa xử lý đúng.
+Verify the actual mapper and token structure, specifically whether group/role data sits at the top level or scoped per organization. Do not add new capabilities to an API contract if older clients do not yet handle them properly.
 
-Organization groups và realm groups cũng có khác biệt khả năng tích hợp. Tài liệu hiện hành nêu organization groups không được dùng trực tiếp trong Authorization Services group policies như realm groups. Xem [giới thiệu Organization Groups](https://github.com/keycloak/keycloak-web/blob/main/blog/2026/org-groups.adoc).
+Organization groups and realm groups also have integration differences. Current documentation notes that organization groups cannot be used directly in Authorization Services group policies like realm groups. See [the Organization Groups introduction](https://github.com/keycloak/keycloak-web/blob/main/blog/2026/org-groups.adoc).
 
-Do đó, nếu mô hình quyền cần chính sách group ở Authorization Services, phải kiểm chứng đường tích hợp hỗ trợ thay vì coi mọi nhóm xuất hiện trên giao diện đều có thể thay thế nhau.
+Therefore, if the permission model requires group policies in Authorization Services, verify a supported integration path rather than assuming every group shown in the UI is interchangeable.
 
-## 9. Offboarding: gỡ membership khác xóa danh tính và khác xóa dữ liệu SaaS
+## 9. Offboarding: Removing Membership Differs from Deleting Identity and Deleting SaaS Data
 
-Các thao tác có hậu quả khác nhau:
+Operations have different consequences:
 
-| Thao tác | Điều cần kiểm tra |
+| Operation | What to Check |
 |---|---|
-| Gỡ unmanaged member khỏi Acme | Tài khoản còn tồn tại nhưng không còn quyền Acme theo chính sách |
-| Gỡ managed member | Tài khoản realm có thể bị xóa theo vòng đời managed |
-| Vô hiệu organization | Hành vi đăng nhập của managed/unmanaged và metadata token theo phiên bản |
-| Xóa organization | Membership, tài khoản managed và liên kết IdP; dữ liệu ứng dụng cần quy trình riêng |
-| Thu hồi role | Quyền hành động thay đổi, nhưng không mặc định xóa membership |
-| Xóa tài khoản realm | Tác động trên các membership và tham chiếu nghiệp vụ liên quan |
+| Remove unmanaged member from Acme | Account remains, but Acme permissions are lost per policy |
+| Remove managed member | Realm account may be deleted per managed lifecycle |
+| Disable organization | Login behavior for managed/unmanaged members and token metadata per version |
+| Delete organization | Memberships, managed accounts, and IdP links; application data needs a separate workflow |
+| Revoke role | Action permissions change, but does not implicitly remove membership |
+| Delete realm account | Impact across other memberships and related business references |
 
-Gỡ tổ chức khỏi token mới không tự làm mọi access token đã phát hành biến mất. Phải thiết kế thời hạn token, cache, phiên ứng dụng và yêu cầu thu hồi quyền theo độ trễ chấp nhận được.
+Removing an organization from future tokens does not automatically invalidate all already-issued access tokens. Token lifetimes, caches, application sessions, and permission revocation requirements must be designed to match acceptable latency.
 
-Nếu một managed account bị xóa rồi tạo lại, ứng dụng không nên tự coi tài khoản mới là cùng principal chỉ vì email giống nhau. Tham chiếu chủ sở hữu, audit và lịch sử nghiệp vụ cần giữ theo định danh đáng tin cậy.
+If a managed account is deleted and later recreated, the application should not automatically treat the new account as the same principal simply because the email matches. Ownership references, audits, and business history must rely on trustworthy identifiers.
 
-Xóa organization trong Keycloak không tự xóa hóa đơn, file, dữ liệu phân tích hoặc bản backup trong SaaS. Nên có quy trình offboarding xuyên hệ thống với hành động và bằng chứng rõ ràng, thay vì dùng xóa danh tính như một lệnh dọn mọi dữ liệu.
+Deleting an organization in Keycloak does not automatically delete invoices, files, analytics data, or backups in the SaaS. Maintain a cross-system offboarding workflow with explicit actions and evidence, rather than treating identity deletion as a command to purge all data.
 
-Trước thao tác có thể xóa tài khoản, kiểm tra membership type và tác động trên những organization khác. Đây là một quyết định vòng đời có thể ảnh hưởng nhiều người dùng và ứng dụng, không phải một chỉnh sửa nhãn hiển thị.
+Before any operation that could delete an account, inspect the membership type and impact on other organizations. This is a lifecycle decision that can affect multiple users and applications, not a display-label edit.
 
-## 10. Kiểm chứng khả năng trước khi nâng cấp hoặc mở cho khách hàng
+## 10. Verifying Capabilities Before Upgrading or Opening to Customers
 
-Các ca dưới đây là tiêu chí kiểm chứng; bài học chưa chạy trên một deployment cụ thể.
+The following cases are verification criteria; this lesson has not been executed against a specific deployment.
 
-| Ca | Điều cần chứng minh |
+| Case | What Must Be Proven |
 |---|---|
-| Bật Organizations tại realm | Giao diện/API xuất hiện đúng theo feature của bản triển khai |
-| Thêm realm user có sẵn | Membership đúng organization và đúng loại vòng đời |
-| Mời user có sẵn và user mới | Hai luồng có kết quả membership và xác minh email phù hợp |
-| Onboarding qua IdP | Chỉ thêm vào organization được phép, theo cấu hình association/domain |
-| Một user tham gia hai organization | Login, chọn context, token và API không trộn quyền |
-| Yêu cầu `organization:acme` khi không là thành viên | Không cấp ngữ cảnh Acme ngoài quyền |
-| Mapper đưa ID/attributes/group vào token | Chỉ có dữ liệu đã cấu hình, không giả định mặc định |
-| Gỡ unmanaged member | Giữ tài khoản nhưng mất quyền tenant theo thiết kế |
-| Gỡ managed member | Hậu quả xóa tài khoản được xác định và kiểm soát |
-| Vô hiệu hoặc xóa organization | Không mở lối đăng nhập hoặc giữ quyền ứng dụng ngoài ý muốn |
-| Nâng cấp có custom browser/broker flow | Luồng tổ chức và MFA vẫn giữ đúng yêu cầu |
-| Dùng organization group trong mô hình quyền | Chỉ dùng những khả năng tích hợp được bản triển khai hỗ trợ |
+| Enable Organizations in realm | UI/API appears according to the deployed version's feature |
+| Add existing realm user | Membership has the right organization and lifecycle type |
+| Invite existing and new users | Both flows yield appropriate membership and email verification outcomes |
+| Onboarding via IdP | Added only to permitted organizations per association/domain configuration |
+| One user joining two organizations | Login, context selection, tokens, and APIs do not mix permissions |
+| Request `organization:acme` without membership | No unauthorized Acme context is granted |
+| Mapper puts ID/attributes/groups in token | Only configured data is present; no reliance on unverified defaults |
+| Remove unmanaged member | Account is retained while tenant permissions are removed as designed |
+| Remove managed member | Account deletion impact is defined and controlled |
+| Disable or delete organization | Does not leave unintended login paths or lingering application permissions |
+| Upgrade with custom browser/broker flows | Organization flow and MFA continue to meet requirements |
+| Use organization groups in permission model | Only integration capabilities supported by the deployed release are used |
 
-Nên giữ bộ ca hồi quy cùng cấu hình phiên bản đầy đủ. Sau nâng cấp, kiểm tra cả token thực tế và quyền tại API, không chỉ xác nhận menu Organizations còn hiển thị.
+Keep a regression suite alongside full version configuration details. After an upgrade, test both actual tokens and API authorization, not merely confirming that the Organizations menu still renders.
 
-Một bản thiết kế hoàn chỉnh cần trả lời được: tổ chức nào sở hữu vòng đời danh tính, tài khoản có được tồn tại độc lập không, người dùng thuộc những tổ chức nào, context nào đang được dùng và API đối chiếu context đó với dữ liệu tenant ra sao. Organizations hỗ trợ mô hình danh tính này; tính cách ly dữ liệu và quyền nghiệp vụ vẫn cần được ứng dụng thực thi rõ ràng.
+A complete design must answer: which organization owns the identity lifecycle, whether the account may exist independently, which organizations the user belongs to, which context is active, and how the API enforces that context against tenant data. Organizations supports this identity model; data isolation and business permissions must still be enforced explicitly by the application.

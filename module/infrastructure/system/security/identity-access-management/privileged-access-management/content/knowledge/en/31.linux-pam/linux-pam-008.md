@@ -1,254 +1,254 @@
 # PAM Linux module
 
-## 1. Bài toán: kiểm soát đúng cửa vào của máy Linux
+## 1. Problem statement: controlling the right entry doors of a Linux machine
 
-Một kỹ sư vận hành đăng nhập bằng SSH key, sau đó dùng `sudo` để khởi động lại một dịch vụ. Tổ chức muốn biết người đó là ai, tài khoản còn được sử dụng hay không, phiên truy cập có được tạo đúng chính sách và lệnh đặc quyền có nằm trong quyền đã cấp hay không.
+An operations engineer logs in with an SSH key, then uses `sudo` to restart a service. The organization wants to know who that person is, whether the account is still permitted for use, whether the access session was created per policy, and whether the privileged command falls within granted rights.
 
-Các câu hỏi này đi qua nhiều thành phần. Linux-PAM là một trong những thành phần đó: thư viện và cơ chế module để ứng dụng tích hợp các bước xác thực, kiểm tra tài khoản, thay đổi thông tin xác thực và quản lý vòng đời phiên. Ứng dụng quyết định khi nào gọi PAM và xử lý kết quả trả về. Khái niệm nền tảng này được mô tả trong [tài liệu Linux-PAM của dự án](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.8.xml).
+These questions traverse multiple components. Linux-PAM is one of them: a library and modular framework enabling applications to integrate authentication, account checks, credential updates, and session lifecycle management. Applications decide when to call PAM and how to act on returned results. This foundational concept is described in [the project's Linux-PAM documentation](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.8.xml).
 
-Trong bài này cần phân biệt hai nghĩa của chữ PAM:
+In this lesson, distinguish two meanings of PAM:
 
-| Thuật ngữ | Nghĩa trong ngữ cảnh này |
+| Term | Meaning in this context |
 |---|---|
-| Privileged Access Management | Chương trình quản trị truy cập đặc quyền: phê duyệt, vault, JIT/JEA, giám sát, bằng chứng |
-| Linux-PAM — Pluggable Authentication Modules | Cơ chế tích hợp kiểm soát truy cập tại ứng dụng trên Linux |
+| Privileged Access Management | Privileged access governance program: approvals, vaulting, JIT/JEA, monitoring, evidence |
+| Linux-PAM — Pluggable Authentication Modules | Framework integrating access controls inside Linux applications |
 
-Một máy có Linux-PAM không đồng nghĩa đã có quy trình phê duyệt quyền quản trị, vault mật khẩu hay ghi hình toàn bộ phiên. Ngược lại, một nền tảng quản trị đặc quyền vẫn cần hiểu những cửa vào trên máy đích để bảo đảm chính sách không chỉ tồn tại tại gateway.
+A host having Linux-PAM does not mean it has administrative approval workflows, a password vault, or full session recording. Conversely, a privileged access management platform still needs to understand target-host entry doors so policies do not exist solely at the gateway.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định ứng dụng, PAM service và module tham gia một đường truy cập.
-- Phân biệt bốn nhóm quản lý, tránh đặt chính sách vào sai giai đoạn.
-- Đọc một stack đơn giản, phát hiện nhánh bỏ qua kiểm soát.
-- Lập bài kiểm thử cho SSH, nâng quyền, lỗi backend và đường khôi phục.
-- Mô tả bằng chứng cần giữ khi thay đổi cấu hình PAM trên máy nhạy cảm.
+- Identify the application, PAM service, and modules participating in an access path.
+- Distinguish the four management groups, avoiding placing policies in the wrong phase.
+- Read a simple stack and detect branches bypassing controls.
+- Build test cases for SSH, privilege elevation, backend failures, and recovery paths.
+- Describe evidence to retain when modifying PAM configurations on sensitive hosts.
 
-## 2. Từ ứng dụng đến module: ai thực sự thực thi chính sách?
+## 2. From application to module: who actually enforces policy?
 
-Hãy xem Linux-PAM là một điểm gọi chính sách trong luồng ứng dụng, thay vì một bộ lọc tự động bao quanh mọi tiến trình của hệ điều hành.
+View Linux-PAM as a policy call point within an application's flow, rather than an automatic filter wrapping every OS process.
 
 ```mermaid
 flowchart TD
-    U["Người dùng hoặc tác vụ"] --> A["Ứng dụng: SSH, login, sudo..."]
-    A --> P["libpam: service + loại thao tác"]
-    P --> C["Stack cấu hình của service"]
-    C --> M["Module phù hợp"]
-    M --> B["Nguồn định danh / policy / tài nguyên cục bộ"]
+    U["User or task"] --> A["Application: SSH, login, sudo..."]
+    A --> P["libpam: service + operation type"]
+    P --> C["Service configuration stack"]
+    C --> M["Matching modules"]
+    M --> B["Identity source / policy / local resources"]
     B --> M
-    M --> R["Mã kết quả"]
+    M --> R["Result code"]
     R --> P
-    P --> D["Ứng dụng xử lý kết quả"]
-    D --> E["Tiếp tục hoặc từ chối"]
+    P --> D["Application processes result"]
+    D --> E["Proceed or deny"]
 ```
 
-Có ba câu hỏi cần trả lời trước khi đánh giá một máy:
+Three questions must be answered before evaluating a host:
 
-1. **Đường truy cập nào đang được xét?** SSH tương tác, SSH chạy một lệnh, console, `su`, `sudo`, tác vụ tự động hay một dịch vụ riêng.
-2. **Đường đó có gọi PAM không?** Phụ thuộc cách ứng dụng được xây dựng, cấu hình và kiểu thao tác.
-3. **Service và nhóm quản lý nào được gọi?** Có dòng cấu hình không chứng minh dòng đó được thực thi trên mọi đường đi.
+1. **Which access path is being examined?** Interactive SSH, single-command SSH, console, `su`, `sudo`, automated jobs, or a custom service.
+2. **Does that path invoke PAM?** Depends on how the application is built, configured, and operation mode.
+3. **Which service and management group are invoked?** Having a config line does not prove that line executes on every path.
 
-Ví dụ, thành công của bài thử đăng nhập SSH không đủ để kết luận rằng một quy tắc áp dụng cho `sudo` cũng hoạt động. Hai ứng dụng có thể dùng stack khác nhau, dù cuối cùng cùng liên quan tới một tài khoản Linux.
+For instance, a passing SSH login test does not prove a rule intended for `sudo` also works. Two applications may use distinct stacks even when targeting the same Linux account.
 
-Ngược lại, sửa một stack được nhiều service dùng chung có thể tác động rộng hơn dự kiến. Việc chỉ nhìn file vừa sửa mà không theo các quan hệ include dễ bỏ sót phạm vi ảnh hưởng.
+Conversely, editing a stack shared by multiple services can have wider impact than expected. Reading only the edited file without following include relationships easily misses blast radius.
 
-### 2.1. Module là mã thực thi, không chỉ là tên cấu hình
+### 2.1. Modules are executable code, not mere config names
 
-Các tên như `pam_unix.so`, `pam_access.so` hay `pam_limits.so` thường chỉ tới shared object được thư viện PAM nạp. Mỗi module có thể cung cấp một hoặc nhiều chức năng phù hợp với các nhóm quản lý.
+Names such as `pam_unix.so`, `pam_access.so`, or `pam_limits.so` typically refer to shared objects loaded by the PAM library. Each module can provide one or more functions matching management groups.
 
-Ví dụ, phía ứng dụng gọi giao diện `pam_authenticate()`; phía module có thể triển khai `pam_sm_authenticate()`. Chữ `sm` ở đây chỉ giao diện phía service module. Đây là hai phía khác nhau của cùng cơ chế, không phải hai lần xác thực bắt buộc. Xem [giao diện module pam_sm_authenticate](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam_sm_authenticate.3.xml).
+For example, the application calls `pam_authenticate()`; the module implements `pam_sm_authenticate()`. Here `sm` stands for service module interface. These are two sides of the same mechanism, not two mandatory authentication passes. See [the pam_sm_authenticate module interface](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam_sm_authenticate.3.xml).
 
-Vì module là mã được nạp vào luồng ứng dụng, nguồn gói cài đặt, quyền ghi vào thư viện, phiên bản và chuỗi cập nhật đều quan trọng. Một cấu hình trông hợp lý không bảo vệ được hệ thống nếu module thực tế đã bị thay thế bằng mã khác.
+Because modules are code loaded into application processes, package sources, library write permissions, versions, and update chains all matter. A sensible-looking config cannot protect a system if the underlying module binary was swapped for other code.
 
-## 3. Bốn nhóm quản lý và câu hỏi của từng nhóm
+## 3. Four management groups and their questions
 
-Linux-PAM tách các nhiệm vụ thành `auth`, `account`, `password`, `session`. Bảng sau diễn giải các nhóm theo câu hỏi vận hành; chúng không phải bốn bước luôn chạy liên tiếp trong mọi lần truy cập.
+Linux-PAM separates tasks into `auth`, `account`, `password`, and `session`. The table below maps groups to operational questions; they are not four steps always run sequentially on every access.
 
-| Nhóm | Câu hỏi thực tế | Ví dụ về mục tiêu kiểm soát |
+| Group | Practical question | Example control objective |
 |---|---|---|
-| `auth` | Bằng chứng xác thực có hợp lệ không? | Kiểm tra mật khẩu hoặc yếu tố xác thực được tích hợp |
-| `account` | Tài khoản có được dùng service này trong điều kiện hiện tại không? | Kiểm tra hạn sử dụng hoặc điều kiện truy cập |
-| `password` | Có được cập nhật authentication token, và cập nhật thế nào? | Đổi mật khẩu theo cơ chế được hỗ trợ |
-| `session` | Cần làm gì khi mở hoặc đóng phiên? | Thiết lập môi trường, tài nguyên, thông tin vòng đời phiên |
+| `auth` | Are authentication credentials valid? | Verify password or integrated authentication factors |
+| `account` | May this account use this service under current conditions? | Check account expiration or access conditions |
+| `password` | Can the authentication token be updated, and how? | Change passwords via supported mechanisms |
+| `session` | What must happen when opening or closing a session? | Set up environment, resources, and session lifecycle details |
 
-Cách chia nhóm được dự án giải thích tại [PAM(8)](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.8.xml).
+Group separation is explained by the project at [PAM(8)](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.8.xml).
 
-Ba hệ quả thường bị bỏ sót:
+Three commonly overlooked consequences:
 
-- Đặt quy tắc vào `password` không có nghĩa nó sẽ kiểm tra mỗi lần người dùng nhập mật khẩu để đăng nhập.
-- Xác thực thành công chưa đủ để bỏ qua câu hỏi tài khoản còn được phép truy cập hay không.
-- Hook mở phiên không tự tạo cơ chế theo dõi liên tục mọi hành động diễn ra sau đó.
+- Placing a rule under `password` does not mean it runs whenever a user enters a password to log in.
+- Successful authentication does not skip checking whether the account is still permitted access.
+- Session-opening hooks do not automatically create continuous monitoring of every subsequent action.
 
-Hãy xét một người đã có phiên quản trị từ trước. Sau khi tổ chức thu hồi quyền, lần truy cập tiếp theo có thể bị từ chối, nhưng phiên đang chạy có thể vẫn tồn tại. Thiết kế thu hồi quyền phải xác định riêng cách xử lý phiên hiện hữu, tiến trình con và credential đã phát hành.
+Consider someone already holding an administrative session. Once the organization revokes access, future logins may be denied while the running session persists. Privilege revocation designs must separately specify how existing sessions, child processes, and issued credentials are handled.
 
-### 3.1. Không đánh đồng khóa mật khẩu với vô hiệu hóa mọi truy cập
+### 3.1. Do not equate password locking with disabling all access
 
-Trong môi trường hỗ trợ nhiều phương thức đăng nhập, một thao tác chỉ ảnh hưởng mật khẩu có thể không mang nghĩa giống việc cấm toàn bộ tài khoản. Đánh giá offboarding phải xem phương thức xác thực, kiểm tra account của từng service, key/certificate còn hợp lệ và phiên đã tồn tại.
+In environments supporting multiple login methods, an operation affecting only passwords may not disable the whole account. Offboarding reviews must check authentication methods, per-service account checks, still-valid keys/certificates, and existing sessions.
 
-Một biên bản kiểm thử chỉ ghi “password login thất bại” chưa chứng minh rằng tài khoản đó không thể đăng nhập bằng key. Kết quả cần được gắn với đúng phương thức và đúng cửa vào đã thử.
+A test report stating only "password login failed" does not prove the account cannot log in using keys. Results must tie to exact methods and entry doors tested.
 
-## 4. Đọc cấu hình PAM theo service và theo stack
+## 4. Reading PAM configuration by service and stack
 
-Trên nhiều hệ thống, cấu hình theo service được đặt trong `/etc/pam.d/`. Với dạng này, tên file thường chính là tên service; dòng cấu hình không cần thêm cột tên service:
+On many systems, per-service configs live in `/etc/pam.d/`. In this layout, the filename is typically the service name; config lines omit the service column:
 
 ```text
 type    control    module-path    module-arguments
 ```
 
-Ví dụ một dòng để đọc cấu trúc:
+Example line for structural reading:
 
 ```text
 account required pam_access.so accessfile=/etc/security/access-pam-lab.conf
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `account`: nhóm quản lý cần gọi.
-- `required`: cách tổng hợp kết quả module vào kết quả stack.
-- `pam_access.so`: module được dùng.
-- `accessfile=...`: tham số do module đó hiểu.
+- `account`: management group to call.
+- `required`: how the module's result aggregates into the stack outcome.
+- `pam_access.so`: module invoked.
+- `accessfile=...`: argument understood by that module.
 
-Đây là một **đoạn minh họa**, không phải file PAM hoàn chỉnh để thay cho cấu hình SSH hoặc đăng nhập của máy.
+This is an **illustrative snippet**, not a complete PAM file to replace host SSH or login configuration.
 
-Một số bản phân phối có cấu hình do vendor cung cấp hoặc công cụ quản lý profile sinh ra. Đừng mặc định mọi máy đều có cùng cây file và cùng quyền ưu tiên. Cú pháp theo thư mục và quan hệ với cấu hình vendor được mô tả trong [tài liệu pam.d của Linux-PAM](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.conf-dir.xml).
+Some distributions supply vendor-managed configs or profile-generation tools. Never assume every machine shares the same file layout or precedence rules. Directory syntax and vendor config relationships are documented in [Linux-PAM's pam.d documentation](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.conf-dir.xml).
 
-Khi điều tra một stack, nên ghi lại:
+When investigating a stack, record:
 
-| Thành phần cần xác định | Vì sao cần |
+| Item to identify | Why it matters |
 |---|---|
-| Ứng dụng và service thực tế | Tránh xem đúng cú pháp nhưng sai cửa vào |
-| File chính và các file được tham chiếu | Xác định toàn bộ đường đánh giá |
-| Nhóm quản lý | Biết quy tắc được gọi ở thời điểm nào |
-| Module, tham số, phiên bản gói | Biết hành vi nào đang được yêu cầu |
-| Công cụ quản lý cấu hình | Tránh chỉnh file rồi bị profile hoặc automation ghi đè |
-| Đường đi khi thành công và thất bại | Phát hiện bỏ qua kiểm soát hoặc khóa nhầm |
+| Actual application and service | Avoids checking valid syntax on the wrong entry door |
+| Main file and referenced files | Identifies the entire evaluation path |
+| Management group | Tells when the rule executes |
+| Module, arguments, package version | Tells what behavior is requested |
+| Configuration management tool | Prevents edits from being overwritten by profiles or automation |
+| Success and failure paths | Uncovers bypassed controls or accidental lockouts |
 
-Không có một thứ tự file đơn giản dùng chung cho mọi bản phân phối. Phải theo chuỗi tham chiếu thực tế của service, đồng thời đối chiếu tài liệu và cơ chế quản lý gói trên máy đó.
+No single simple file order fits every distribution. Trace the service's actual reference chain while consulting distribution documentation and package management behavior on that host.
 
-## 5. Control quyết định kết quả của stack
+## 5. Control flags determine stack outcome
 
-Một module trả về kết quả; trường `control` quyết định kết quả đó ảnh hưởng thế nào tới toàn stack.
+A module returns a result; the `control` field determines how that result affects the overall stack.
 
-| Control đơn giản | Hành vi cần nhớ |
+| Simple control | Behavior to remember |
 |---|---|
-| `required` | Lỗi làm stack thất bại, nhưng thường còn xử lý các dòng sau |
-| `requisite` | Lỗi trả về sớm khỏi stack hiện tại |
-| `sufficient` | Thành công có thể kết thúc sớm nếu chưa có lỗi `required` trước đó; thất bại không tự làm stack thất bại |
-| `optional` | Thường không quyết định kết quả khi có module quyết định khác |
+| `required` | Failure causes stack failure, though subsequent lines normally still execute |
+| `requisite` | Failure returns immediately from the current stack |
+| `sufficient` | Success can terminate early if no prior `required` failed; failure does not itself fail the stack |
+| `optional` | Typically non-decisive unless no other decisive module exists |
 
-`include` đưa các dòng cùng loại từ cấu hình khác vào đánh giá. `substack` có ranh giới xử lý riêng cho một số hành động điều khiển; không nên đổi qua lại chỉ vì thấy hai từ đều “gọi file khác”. Cấu hình nâng cao còn có dạng `[value=action ...]`. Xem [đặc tả control của Linux-PAM](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.conf-syntax.xml).
+`include` pulls lines of the same type from another configuration into evaluation. `substack` establishes a separate processing boundary for certain control actions; never swap them blindly simply because both "call another file." Advanced syntax also supports `[value=action ...]`. See [Linux-PAM control specification](https://github.com/linux-pam/linux-pam/blob/master/doc/man/pam.conf-syntax.xml).
 
-### 5.1. Mô phỏng một lỗi thứ tự
+### 5.1. Simulating an ordering mistake
 
-Giả sử yêu cầu nghiệp vụ là phải vượt qua **cả** xác thực chính lẫn MFA. Stack sau chỉ là giả mã: hai tên module `pam_lab_*` được đặt để giải thích, không phải gói có sẵn.
+Suppose business policy requires passing **both** primary authentication and MFA. The stack below is pseudocode: the `pam_lab_*` module names are invented for illustration, not packaged modules.
 
 ```text
-# GIẢ MÃ ĐỂ PHÂN TÍCH, KHÔNG TRIỂN KHAI
+# PSEUDOCODE FOR ANALYSIS, DO NOT DEPLOY
 auth sufficient pam_lab_identity.so
 auth required   pam_lab_mfa.so
 ```
 
-Nếu dòng đầu thành công và chưa có lỗi bắt buộc nào trước đó, việc đánh giá có thể kết thúc trước dòng MFA. Cài một module MFA vào máy và có một dòng gọi nó trong file vẫn chưa chứng minh MFA được bắt buộc.
+If the first line succeeds with no prior required failures, evaluation can finish before reaching the MFA line. Having an MFA module installed and referenced in a file does not prove MFA is mandatory.
 
-Để diễn đạt ý định trên trong mô hình tối giản này:
+To express the intended requirement in this minimal model:
 
 ```text
-# GIẢ MÃ ĐỂ PHÂN TÍCH, KHÔNG TRIỂN KHAI
+# PSEUDOCODE FOR ANALYSIS, DO NOT DEPLOY
 auth required pam_lab_identity.so
 auth required pam_lab_mfa.so
 ```
 
-Ma trận kỳ vọng do người thiết kế đặt ra là:
+The designer's expected matrix is:
 
-| Xác thực chính | MFA | Kỳ vọng |
+| Primary auth | MFA | Expectation |
 |---|---|---|
-| Thành công | Thành công | Cho tiếp tục tới kiểm tra kế tiếp |
-| Thành công | Thất bại | Từ chối |
-| Thất bại | Thành công | Từ chối |
-| Thất bại | Thất bại | Từ chối |
+| Success | Success | Allow proceeding to next checks |
+| Success | Failure | Deny |
+| Failure | Success | Deny |
+| Failure | Failure | Deny |
 
-Ma trận này thể hiện phép **AND** của yêu cầu nghiệp vụ. Khi áp dụng cho cấu hình thật, còn phải xét mã trả về cụ thể, nhánh include, điều kiện bỏ qua, cách ứng dụng gọi PAM và hành vi backend. Không dùng hai dòng giả mã để thay thế một stack do bản phân phối cung cấp.
+This matrix expresses the **AND** logic of the business requirement. In real configs, also examine exact return codes, include branches, skip conditions, how the application invokes PAM, and backend behavior. Never replace a distribution-provided stack with two pseudocode lines.
 
-### 5.2. Vì sao cần xét mã lỗi ngoài “đúng” và “sai”?
+### 5.2. Why examine error codes beyond "pass" and "fail"?
 
-Một hệ thống xác thực có thể gặp tài khoản không tồn tại, backend không liên lạc được, hết thời gian chờ hoặc không lấy được thông tin cần thiết. Không phải mọi tình huống đều tương đương người dùng nhập sai credential.
+Authentication systems can encounter nonexistent accounts, unreachable backends, timeouts, or missing data. Not every case equals a user mistyping credentials.
 
-Trong thiết kế policy, phải xác định trường hợp nào bị từ chối, trường hợp nào được chuyển sang đường khôi phục có kiểm soát và bằng chứng nào được phát sinh. Nếu cấu hình biến mọi lỗi backend thành “bỏ qua”, một sự cố hạ tầng có thể làm mất chính bước bảo vệ đang cần.
+During policy design, define which cases deny access, which route to controlled recovery paths, and what evidence is generated. If config converts every backend failure into "ignore," an infrastructure outage can strip away the very protection required.
 
-Các nhánh số như `success=1` cũng cần được xem lại khi chèn hoặc xóa dòng. Người đánh giá nên diễn giải đường đi thành lời và lập ca thử cho từng nhánh, thay vì chỉ nhìn thấy dòng kiểm soát còn tồn tại trong file.
+Numeric jump rules like `success=1` must also be re-checked whenever lines are inserted or deleted. Reviewers should walk through execution paths verbally and test each branch rather than merely seeing a control line in the file.
 
-## 6. Những module tiêu biểu và phạm vi sử dụng
+## 6. Representative modules and usage scope
 
-### 6.1. pam_unix: cơ chế tài khoản và mật khẩu Unix
+### 6.1. pam_unix: traditional Unix accounts and passwords
 
-`pam_unix.so` cung cấp chức năng liên quan tới xác thực Unix truyền thống, trạng thái tài khoản/mật khẩu, thay đổi mật khẩu và thông tin mở/đóng phiên. Cùng một tên module ở các nhóm khác nhau có nhiệm vụ khác nhau.
+`pam_unix.so` handles traditional Unix authentication, account/password status, password updates, and session open/close notices. The same module name performs different duties across different management groups.
 
-Các tùy chọn truyền credential không đồng nghĩa với nhau:
+Credential-passing options are not synonymous:
 
-| Tùy chọn | Điểm khác biệt |
+| Option | Key difference |
 |---|---|
-| `try_first_pass` | Thử mật khẩu từ module trước rồi có thể hỏi lại |
-| `use_first_pass` | Dùng mật khẩu từ module trước; không hỏi lại nếu thiếu hoặc không phù hợp |
-| `use_authtok` | Khi đổi mật khẩu, dùng token mới từ module trước |
+| `try_first_pass` | Tries password from prior module, otherwise may prompt again |
+| `use_first_pass` | Uses password from prior module; never re-prompts if missing or invalid |
+| `use_authtok` | During password change, uses new token set by prior module |
 
-Phải kiểm tra tùy chọn được hỗ trợ ở đúng module, đúng chức năng. Không áp dụng máy móc tùy chọn của `pam_unix` cho module khác. Chi tiết ở [pam_unix(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_unix/pam_unix.8.xml).
+Verify supported options for the exact module and management group. Never blindly transfer `pam_unix` flags onto other modules. Details at [pam_unix(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_unix/pam_unix.8.xml).
 
-Trong hệ thống quản trị đặc quyền, cần đặc biệt rõ nguồn credential. Một tài khoản local, tài khoản directory và tài khoản break-glass có thể cần các đường đánh giá khác nhau. Việc có fallback local phải là quyết định được kiểm thử, có phạm vi tài khoản rõ ràng; không biến mọi lỗi của nguồn định danh chính thành cơ hội thử một nguồn khác tùy ý.
+In privileged access systems, clarify credential sources. Local accounts, directory accounts, and break-glass accounts may require distinct evaluation paths. Any local fallback must be a tested decision with explicit account scope; never turn primary identity outages into an arbitrary chance to try another source.
 
-### 6.2. pam_access: điều kiện truy cập theo người dùng và nguồn
+### 6.2. pam_access: user and source access conditions
 
-`pam_access.so` hỗ trợ kiểm soát truy cập dựa trên danh tính và thông tin nguồn mà ứng dụng cung cấp. Có thể dùng `accessfile` để chỉ một file policy riêng. Tài liệu module giải thích cơ chế xét các file policy tại [pam_access(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_access/pam_access.8.xml).
+`pam_access.so` enforces access controls based on identity and source data supplied by the application. `accessfile` can point to a dedicated policy file. The module manual explains policy file evaluation at [pam_access(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_access/pam_access.8.xml).
 
-Ví dụ policy trong phòng lab:
+Lab policy example:
 
 ```text
-# /etc/security/access-pam-lab.conf — CHỈ VÍ DỤ
+# /etc/security/access-pam-lab.conf — EXAMPLE ONLY
 + : (ops-linux) : 192.0.2.0/24
 - : ALL         : ALL
 ```
 
-Ý định của ví dụ là cho nhóm vận hành đi qua từ dải nguồn thử nghiệm và từ chối những trường hợp còn lại trong phạm vi policy này. `192.0.2.0/24` là địa chỉ dùng cho ví dụ; cần thay bằng dữ liệu lab phù hợp.
+The example intends to allow the operations group from the test source range while denying everything else within this policy's scope. `192.0.2.0/24` is a documentation address range; substitute appropriate lab values.
 
-Kết quả thực tế còn phụ thuộc thông tin mà ứng dụng gửi tới PAM. Nếu tất cả kết nối đều đi qua một gateway, máy đích có thể chỉ thấy địa chỉ gateway. Không nên gán cho địa chỉ đó ý nghĩa “thiết bị cá nhân của kỹ sư đã được xác minh”.
+Actual outcomes depend on data passed by the application to PAM. If all connections traverse a gateway, the target host may see only the gateway address. Never treat that IP as meaning "the engineer's personal device was verified."
 
-Quy tắc truy cập theo nguồn cũng không phải danh sách lệnh được phép chạy. Sau khi qua bước này, quyền thao tác vẫn phải do các cơ chế phân quyền thích hợp quyết định.
+Source-based access rules are also not a list of allowed commands. Passing this check leaves operational privileges to be governed by appropriate authorization mechanisms.
 
-### 6.3. pam_faillock: theo dõi lỗi và khóa theo chính sách
+### 6.3. pam_faillock: tracking failures and policy lockouts
 
-`pam_faillock.so` theo dõi thất bại xác thực. Các vị trí `preauth`, `authfail`, `authsucc` có vai trò khác nhau; bố trí sai có thể làm sai việc kiểm tra trạng thái khóa, ghi thất bại hoặc xử lý lần thành công. Cần theo cấu hình phù hợp với stack và phiên bản của hệ thống, theo [pam_faillock(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_faillock/pam_faillock.8.xml).
+`pam_faillock.so` tracks authentication failures. Positions `preauth`, `authfail`, and `authsucc` serve distinct roles; misordering breaks lock-status checks, failure recording, or success resets. Follow configurations suited to your stack and version per [pam_faillock(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_faillock/pam_faillock.8.xml).
 
-Với máy quản trị, câu hỏi thiết kế còn bao gồm:
+For administrative hosts, design questions also include:
 
-- Kẻ tấn công có thể cố ý khóa tài khoản vận hành hay không?
-- Tài khoản khôi phục được xử lý thế nào khi hệ thống định danh chính lỗi?
-- Trạng thái khóa của máy local có khác trạng thái tại directory không?
-- Ai được mở khóa, qua quy trình nào và lưu bằng chứng gì?
+- Can an attacker intentionally lock out operational accounts?
+- How are recovery accounts handled if the primary identity system fails?
+- Does local lock state diverge from directory lock state?
+- Who is authorized to unlock, via what workflow, and with what evidence?
 
-Một thử nghiệm phù hợp dùng tài khoản lab dành riêng và số lần thử có giới hạn. Không dùng tài khoản trực ca production để tự tạo lockout rồi mới tìm cách phục hồi.
+Suitable testing uses dedicated lab accounts and bounded attempts. Never lock out a production on-call account just to figure out recovery afterward.
 
-### 6.4. pam_limits: tài nguyên của phiên
+### 6.4. pam_limits: session resource limits
 
-`pam_limits.so` thuộc nhóm `session`, thiết lập các giới hạn tài nguyên cho phiên theo cấu hình của module. Tài liệu mô tả nguồn cấu hình và phạm vi tại [pam_limits(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_limits/pam_limits.8.xml).
+`pam_limits.so` belongs to `session`, applying resource limits per module config. Documentation details config sources and scope at [pam_limits(8)](https://github.com/linux-pam/linux-pam/blob/master/modules/pam_limits/pam_limits.8.xml).
 
-Ví dụ một đoạn giới hạn cho nhóm lab:
+Example limit snippet for a lab group:
 
 ```text
-# VÍ DỤ trong policy limits dành cho lab
+# EXAMPLE limits policy for lab
 @ops-linux soft nofile 4096
 @ops-linux hard nofile 8192
 ```
 
-Đây không phải chính sách least privilege theo lệnh. Giới hạn số file mở không trả lời câu hỏi kỹ sư có được sửa cấu hình dịch vụ thanh toán hay không.
+This is not command-level least privilege. Limiting open file descriptors does not answer whether an engineer may modify payment service configurations.
 
-Cũng cần phân biệt phiên được ứng dụng mở qua PAM với một daemon do bộ quản lý dịch vụ khởi động. Không suy ra rằng sửa giới hạn của phiên đăng nhập sẽ lập tức đổi giới hạn của mọi tiến trình đang chạy.
+Also distinguish PAM-opened user sessions from daemons launched by a service manager. Never assume changing login session limits immediately updates limits for running background services.
 
-## 7. SSH: bật PAM chưa đủ để chứng minh MFA
+## 7. SSH: enabling PAM does not prove MFA
 
-Với OpenSSH portable hỗ trợ PAM, `UsePAM yes` bật tích hợp PAM; xử lý account và session còn áp dụng cho các kiểu xác thực ngoài mật khẩu. Public key không mặc nhiên đi qua cùng đường `auth` như password hoặc keyboard-interactive. Nếu cần kết hợp key với một bước PAM tương tác, phải thiết kế chuỗi phương thức phù hợp. Các điểm này được quy định trong [sshd_config của OpenSSH portable](https://github.com/openssh/openssh-portable/blob/master/sshd_config.5).
+In OpenSSH portable builds supporting PAM, `UsePAM yes` enables PAM integration; account and session processing still apply to non-password authentication types. Public keys do not automatically traverse the same `auth` path as passwords or keyboard-interactive. Combining keys with an interactive PAM step requires configuring an appropriate authentication method chain. Details are specified in [OpenSSH portable's sshd_config](https://github.com/openssh/openssh-portable/blob/master/sshd_config.5).
 
-Trong lab, có thể xem một đoạn thể hiện ý định:
+In a lab, an intent-illustrating snippet might look like:
 
 ```text
-# ĐOẠN MINH HỌA Ý ĐỊNH, KHÔNG PHẢI CẤU HÌNH SSH HOÀN CHỈNH
+# SNIPPET ILLUSTRATING INTENT, NOT A COMPLETE SSH CONFIG
 UsePAM yes
 PubkeyAuthentication yes
 KbdInteractiveAuthentication yes
@@ -256,75 +256,75 @@ PasswordAuthentication no
 AuthenticationMethods publickey,keyboard-interactive:pam
 ```
 
-Đoạn này yêu cầu một chuỗi phương thức SSH; nó không tự bảo đảm bước PAM phía sau là một yếu tố độc lập, có khả năng chống phishing hoặc được triển khai đúng. Cần xác minh backend thực tế và thử đường đăng nhập.
+This snippet enforces an SSH method sequence; it does not guarantee the backing PAM step is an independent, phishing-resistant factor or configured properly. Verify the actual backend and test the login path.
 
-Trước khi áp dụng, phải đối chiếu phiên bản OpenSSH được cài đặt, cấu hình hiệu lực của kết nối và quy định của bản phân phối. Không dùng giá trị mặc định trên một bản upstream để suy ra mặc định của máy đang vận hành.
+Before deploying, check the installed OpenSSH version, effective config per connection context, and distribution defaults. Never infer defaults on live machines from upstream defaults.
 
-### 7.1. Ba bài thử có giá trị khác nhau
+### 7.1. Three tests with distinct value
 
-| Bài thử | Chứng minh được điều gì? |
+| Test | What does it prove? |
 |---|---|
-| Key đúng và hoàn thành bước bổ sung | Đường thành công dự kiến hoạt động |
-| Key đúng nhưng từ chối hoặc làm sai bước bổ sung | Bước bổ sung thực sự có thể chặn truy cập |
-| Chỉ dùng key, thử một phương thức hoặc cửa vào khác | Phát hiện đường đi không đáp ứng yêu cầu kết hợp |
+| Valid key and completing additional step | Intended happy path works |
+| Valid key but failing or rejecting additional step | Additional step genuinely blocks access |
+| Key only, trying another method or entry door | Uncovers paths violating the combined requirement |
 
-Nếu hệ thống chỉ thử dòng đầu, một nhánh bỏ qua MFA vẫn có thể tồn tại.
+If testing checks only the first row, an MFA bypass branch can still exist.
 
-Ngoài shell tương tác, nên xét SSH chạy lệnh, subsystem truyền file và tài khoản automation theo phạm vi cho phép. Các đường này có mục đích khác nhau; quy trình xác thực tương tác của con người không nên được sao chép nguyên xi cho pipeline rồi xử lý bằng một ngoại lệ quá rộng.
+Beyond interactive shells, review command-execution SSH, file-transfer subsystems, and automation accounts within allowed scope. These paths serve different purposes; human interactive flows should not be copied verbatim onto pipelines and then patched with broad exceptions.
 
-## 8. Từ đăng nhập đến sudo: giữ riêng câu hỏi xác thực và phân quyền
+## 8. From login to sudo: keep authentication and authorization questions separate
 
-Giả sử kỹ sư đã vượt qua SSH và muốn chạy:
+Suppose the engineer passes SSH and wants to run:
 
 ```bash
 sudo systemctl restart billing-api.service
 ```
 
-Có ít nhất hai nhóm câu hỏi:
+There are at least two sets of questions:
 
-1. Người đang yêu cầu nâng quyền có đáp ứng kiểm tra xác thực và tài khoản cần thiết của `sudo` không?
-2. Policy của `sudo` có cho người đó chạy lệnh này, với danh tính đích, tham số và điều kiện hiện tại không?
+1. Does the requester pass `sudo`'s required authentication and account checks?
+2. Does `sudo` policy permit running this command, with this target identity, arguments, and current conditions?
 
-Một kết quả PAM thành công không nên được diễn giải là cấp quyền chạy mọi lệnh root. Danh sách lệnh, user đích, điều kiện môi trường và nguy cơ shell escape cần được đánh giá ở chính sách phân quyền.
+A successful PAM check must never be interpreted as permission to run every root command. Command lists, target users, environment constraints, and shell escape risks belong to authorization policy.
 
-Tương tự, không xuất hiện prompt mới chưa chắc là PAM bị hỏng. Có thể ứng dụng đang dùng cơ chế lưu trạng thái xác thực hoặc policy không yêu cầu xác thực cho trường hợp đó. Khi kiểm thử, phải ghi nhận trạng thái cache/timestamp, ngữ cảnh phiên và policy hiệu lực.
+Similarly, no new prompt appearing does not automatically mean PAM is broken. The tool may be using cached authentication state or policy may not require authentication there. When testing, record cache/timestamp state, session context, and effective policy.
 
-Trong thiết kế JIT, một quyền được phê duyệt trong 20 phút cần có mô tả rõ:
+In a JIT design, a 20-minute approved privilege needs clear answers:
 
-- Thành phần nào cấp và thu hồi quyền.
-- Thành phần nào kiểm tra quyền ở lần sử dụng kế tiếp.
-- Cache có thể kéo dài quyết định cũ bao lâu.
-- Phiên hoặc tiến trình đã được tạo trước thời điểm hết hạn được xử lý thế nào.
-- Bằng chứng nào nối được yêu cầu phê duyệt với thao tác trên máy đích.
+- Which component grants and revokes privilege?
+- Which component checks privilege on the next invocation?
+- How long can caches extend stale decisions?
+- How are sessions or processes started before expiration handled?
+- What evidence links approval requests to target-host operations?
 
-Linux-PAM có thể là một điểm tham gia vào thiết kế này, nhưng chỉ thêm một module không tạo đủ toàn bộ vòng đời JIT.
+Linux-PAM can participate in this design, though adding one module does not build a complete JIT lifecycle.
 
-## 9. Thiết kế hành vi khi dependency lỗi
+## 9. Designing behavior when dependencies fail
 
-Khi xác thực hoặc policy phụ thuộc một dịch vụ ngoài máy, lỗi mạng là một đầu vào của thiết kế, không phải ngoại lệ có thể bỏ qua khi kiểm thử.
+When authentication or policy depends on external services, network failures are a design input, not an edge case to skip during testing.
 
-Ví dụ nhóm vận hành đặt yêu cầu cho một môi trường nhạy cảm:
+Example operational requirements for a sensitive environment:
 
-| Tình huống | Quyết định thiết kế mẫu |
+| Scenario | Sample design decision |
 |---|---|
-| Tài khoản thông thường, policy hợp lệ, backend sẵn sàng | Theo đường truy cập chuẩn |
-| Backend không liên lạc được | Từ chối đường thông thường và ghi lý do |
-| Có sự cố cần khôi phục hạ tầng định danh | Dùng đường break-glass đã được phê duyệt |
-| Hết hạn quyền tạm thời | Không cấp lần truy cập đặc quyền mới |
-| Collector log lỗi | Theo quyết định đã duyệt cho loại hệ thống đó; phát cảnh báo |
+| Normal account, valid policy, backend available | Follow standard access path |
+| Backend unreachable | Deny standard path and log reason |
+| Incident requiring identity infrastructure recovery | Use approved break-glass path |
+| Temporary privilege expired | Grant no new privileged access |
+| Log collector fails | Follow approved decision for that asset tier; emit alert |
 
-Đây là **mẫu yêu cầu nghiệp vụ**, không phải khuyến nghị cấu hình chung cho mọi tổ chức. Một hệ thống có nhu cầu sẵn sàng khác có thể chọn phương án khác, nhưng phải ghi rõ đánh đổi.
+This is a **sample business requirement**, not universal configuration advice for every organization. Systems with different availability needs may choose differently, provided trade-offs are documented.
 
-Đường break-glass cần tài khoản định danh được, credential được bảo vệ, quyền tối thiểu cần thiết, điều kiện kích hoạt, cảnh báo và đối soát sau sử dụng. Thêm một dòng bỏ qua cho tất cả thành viên nhóm quản trị để “tránh mất truy cập” không tạo ra một quy trình break-glass có thể kiểm toán.
+Break-glass requires identifiable accounts, protected credentials, minimal necessary rights, activation criteria, alerts, and post-use reconciliation. Adding a skip line for all admin group members to "avoid losing access" does not create an auditable break-glass process.
 
-Nếu có cache hoặc chế độ offline, phải thử trường hợp tài khoản vừa bị thu hồi quyền nhưng máy không nhận được cập nhật. Kỳ vọng cần nêu được cửa sổ chấp nhận dữ liệu cũ và cách chấm dứt rủi ro đó.
+If caching or offline mode exists, test cases where an account was just revoked yet the host lacks updates. Expectations must state acceptable stale-data windows and how that risk is retired.
 
-## 10. Quan sát hệ thống mà không thay đổi policy
+## 10. Observing the system without altering policy
 
-Các lệnh sau là gợi ý cho máy Linux lab đã được cấp quyền; chúng không cần được chạy trên máy đang chứa tài liệu bài học.
+The following commands are suggestions for authorized Linux lab hosts; do not run them on systems housing unrelated documentation.
 
 ```bash
-# Đọc hướng dẫn đúng phiên bản đã cài
+# Read manuals matching the installed version
 man 8 pam
 man 5 pam.d
 man 8 pam_unix
@@ -332,57 +332,57 @@ man 8 pam_access
 man 8 pam_faillock
 man 8 pam_limits
 
-# Xem service chính; file có thể khác theo hệ thống
+# Inspect primary services; filenames may vary by system
 sed -n '1,200p' /etc/pam.d/sshd
 sed -n '1,200p' /etc/pam.d/sudo
 
-# Tìm các tham chiếu trong cấu hình cục bộ
+# Find references in local configurations
 grep -R -n -E 'include|substack|@include' /etc/pam.d
 
-# Xem cấu hình SSH hiệu lực cho một kết nối mẫu trong lab
+# Inspect effective SSH config for a sample lab connection
 sudo /usr/sbin/sshd -T \
   -C user=ops-lab,host=client.lab,addr=192.0.2.10
 
-# Kiểm tra cấu hình SSH; không thay thế bài thử PAM thực tế
+# Validate SSH config; does not replace live PAM testing
 sudo /usr/sbin/sshd -t
 ```
 
-Thay đường dẫn binary, user và ngữ cảnh theo máy lab. Việc đọc cấu hình/log có thể cần quyền quản trị theo chính sách hệ thống.
+Substitute binary paths, users, and context for your lab host. Reading configs/logs may require administrative privileges per system policy.
 
-Kết quả của `sshd -t` không phải chứng nhận rằng mọi module PAM nạp được, backend phản hồi đúng hoặc nhánh từ chối đã hoạt động. Vì vậy kiểm tra cấu hình và kiểm tra hành vi bổ sung cho nhau.
+Passing `sshd -t` does not certify that every PAM module loads, backends respond properly, or deny branches work. Configuration checks and behavioral tests complement each other.
 
-Đối với log, dùng nguồn có trên bản phân phối, chẳng hạn journal của service SSH hoặc file log xác thực được cấu hình. Tên service có thể là `ssh`, `sshd` hoặc tên khác; không coi thiếu một tên cố định là bằng chứng không có sự kiện.
+For logs, use your distribution's active source, such as SSH service journal entries or configured auth log files. Service names may be `ssh`, `sshd`, or others; never treat absence under one hardcoded name as proof no events occurred.
 
 ```bash
-# Chỉ dùng unit tồn tại trên máy lab
+# Use only a unit present on the lab host
 sudo journalctl -u sshd --since "10 minutes ago"
 
-# Xem giới hạn trong chính phiên thử nghiệm hiện tại
+# Check limits inside the active test session
 ulimit -Sn
 ulimit -Hn
 ```
 
-Không thu thập nội dung `/etc/shadow`, mật khẩu, OTP, token hoặc khóa riêng để làm bằng chứng. Dữ liệu cần cho phân tích là danh tính thử nghiệm, đường truy cập, thời gian, kết quả, lý do và phiên bản cấu hình đã dùng.
+Never collect `/etc/shadow` contents, passwords, OTPs, tokens, or private keys as evidence. Analysis data consists of test identity, access path, timestamps, results, reasons, and configuration version used.
 
-## 11. Bài thực hành: xây hồ sơ cho một cửa truy cập quản trị
+## 11. Practical exercise: building a dossier for an administrative entry door
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Dùng máy ảo có snapshot hoặc môi trường có cơ chế phục hồi đã kiểm tra. Tạo các danh tính thử nghiệm tách biệt: người được phép, người không thuộc phạm vi và một tài khoản dùng cho bài thử trạng thái khóa.
+Use a VM with snapshots or an environment with tested recovery mechanisms. Create distinct test identities: an authorized user, an out-of-scope user, and an account for lock-state testing.
 
-Trước thay đổi, cần có:
+Before making changes, ensure:
 
-- Console hoặc đường quản trị ngoài băng có thể sử dụng thực tế.
-- Bản cấu hình trước thay đổi và cách phục hồi đúng cơ chế của bản phân phối.
-- Một phiên quản trị còn mở, kết hợp kiểm thử bằng **phiên mới độc lập**.
-- Danh sách service bị ảnh hưởng, kể cả service dùng stack chung.
-- Kỳ vọng cho thành công, từ chối và dependency lỗi.
+- Usable console or out-of-band management channel.
+- Pre-change configuration backup and distribution-appropriate restoration method.
+- One open admin session paired with testing via **independent new sessions**.
+- List of affected services, including those sharing stacks.
+- Expected outcomes for allow, deny, and dependency failures.
 
-Giữ phiên cũ chỉ giúp giảm rủi ro khi thử; không chứng minh cấu hình mới cho phép đăng nhập lại. Không đóng đường phục hồi trước khi đã xác minh các đường truy cập mới.
+Keeping an old session reduces testing risk; it does not prove the new configuration permits logging back in. Never close recovery channels before verifying new access paths.
 
-### 11.2. Ghi lại một giao dịch truy cập
+### 11.2. Recording an access transaction
 
-Với mỗi lần thử, điền các trường sau:
+For each test run, complete these fields:
 
 ```text
 test_id:
@@ -401,99 +401,98 @@ evidence_reference:
 recovery_required:
 ```
 
-Đây là mẫu bằng chứng do bài thực hành đề xuất, không phải schema log bắt buộc của Linux-PAM. Nếu nguồn log không có một trường, ghi rõ cách đối chiếu từ nguồn khác; không tự bịa giá trị để làm hồ sơ trông đầy đủ.
+This is a lab-proposed evidence template, not a mandatory Linux-PAM log schema. If a log source lacks a field, document how it correlates from elsewhere; never fabricate values to make records look complete.
 
-### 11.3. Ma trận kiểm thử
+### 11.3. Test matrix
 
-| Ca thử | Điều cần quan sát |
+| Test case | What to observe |
 |---|---|
-| Người hợp lệ, bằng chứng đúng, nguồn đúng | Truy cập thành công theo thiết kế |
-| Người hợp lệ, bằng chứng sai | Bị từ chối, lý do phù hợp |
-| Người không thuộc phạm vi nhưng có credential đúng | Policy truy cập vẫn chặn |
-| Key đúng nhưng không hoàn thành bước bổ sung | Không có đường chỉ dùng key ngoài ý định |
-| Tài khoản hết hạn hoặc bị thu hồi quyền | Lần truy cập mới theo đúng chính sách |
-| Backend không liên lạc được | Hành vi đúng quyết định lỗi đã duyệt |
-| Tài khoản lab vượt ngưỡng lỗi | Trạng thái khóa và khôi phục đúng thiết kế |
-| Một service khác dùng stack chung | Không phát sinh tác động ngoài dự kiến |
-| Phiên đã mở trước khi thu hồi | Có kết luận riêng về phiên hiện hữu |
-| Quay lại cấu hình trước | Đường phục hồi và đăng nhập mới hoạt động |
+| Valid user, valid credentials, valid source | Access succeeds per design |
+| Valid user, invalid credentials | Denied with appropriate reason |
+| Out-of-scope user with valid credentials | Access policy still blocks |
+| Valid key without completing secondary step | No unintended key-only bypass |
+| Expired or revoked account | New access obeys policy |
+| Backend unreachable | Behavior matches approved failure decision |
+| Lab account exceeds failure threshold | Lockout and unlock behave per design |
+| Another service sharing the stack | No unintended side effects |
+| Session opened prior to revocation | Separate finding recorded on existing session |
+| Rollback to prior config | Recovery path and fresh logins work |
 
-Không cần cố tạo mọi lỗi trên production để hoàn thành bảng. Lab cần mô phỏng đúng điều kiện quan trọng; rollout production có canary, theo dõi và điều kiện dừng riêng.
+Do not try to trigger every outage in production just to complete the table. Labs should simulate key conditions; production rollouts use canaries, monitoring, and explicit stop conditions.
 
-### 11.4. Tiêu chí hoàn thành bài thực hành
+### 11.4. Lab completion criteria
 
-Người học cần trình bày được một đường đi từ ứng dụng tới module, giải thích ít nhất một nhánh thành công và một nhánh thất bại, đồng thời chỉ ra cơ chế nào quyết định quyền chạy lệnh đặc quyền.
+Learners should trace a path from application to module, explain at least one passing branch and one failing branch, and point out which mechanism decides privileged command execution rights.
 
-Hồ sơ đạt yêu cầu khi người khác có thể tái hiện ca thử từ thông tin đã ghi, phân biệt rõ dữ liệu quan sát với nhận định và xác định được bản cấu hình tương ứng. “Đăng nhập được” hoặc “có log PAM” chưa đủ để kết luận tất cả kiểm soát hoạt động.
+A dossier is satisfactory when someone else can reproduce the test cases from recorded details, clearly distinguishes observed facts from interpretations, and identifies exact configuration revisions. "Login worked" or "PAM logged something" is insufficient to conclude all controls work.
 
-## 12. Chẩn đoán theo triệu chứng
+## 12. Symptom-based diagnostics
 
-| Triệu chứng | Hướng kiểm tra trước |
+| Symptom | First things to check |
 |---|---|
-| Một người truy cập được dù vừa thêm quy tắc chặn | Đúng service chưa; nhóm quản lý có được gọi không; có nhánh kết thúc sớm không |
-| Key đăng nhập được nhưng không thấy MFA | Chuỗi phương thức SSH và đường `auth` thực tế |
-| Xác thực đúng nhưng vẫn bị từ chối | Kết quả account, policy service và trạng thái tài khoản |
-| Console được nhưng SSH bị chặn | Stack, dữ liệu nguồn và điều kiện riêng của hai cửa vào |
-| Đăng nhập được nhưng không nâng quyền được | Policy sudo và luồng PAM riêng của sudo |
-| Nhiều ứng dụng cùng lỗi sau một thay đổi nhỏ | Stack dùng chung, profile sinh cấu hình, module/dependency |
-| Sửa file rồi cấu hình quay về | Công cụ quản lý profile hoặc automation sở hữu file |
-| Đã đổi limits nhưng tiến trình cũ không đổi | Phiên tạo trước thay đổi hoặc tiến trình không đi qua đường PAM đó |
-| Tài khoản báo khóa nhưng công cụ directory không thấy khóa | Phân biệt trạng thái khóa local và nguồn định danh ngoài |
+| Someone gets in despite a new block rule | Right service; is the management group invoked; is there an early exit branch |
+| Key logs in without seeing MFA | SSH AuthenticationMethods chain and actual `auth` path |
+| Authentication succeeds yet access is denied | `account` results, service policies, and account status |
+| Console works while SSH is blocked | Stacks, source data, and distinct conditions of both entry points |
+| Login works but privilege elevation fails | `sudo` policy and `sudo`'s own PAM flow |
+| Multiple apps fail after a small edit | Shared stacks, profile generators, modules/dependencies |
+| Config file reverts after manual edit | Profile management tools or automation owning the file |
+| Limits changed yet running processes unchanged | Sessions created before the change or processes bypassing PAM |
+| Account shows locked while directory tools show unlocked | Distinguish local lock state from external identity source |
 
-Thứ tự chẩn đoán có ích là: xác định cửa vào, lấy thời gian và kết quả cụ thể, theo stack hiệu lực, kiểm tra module/dependency, rồi đối chiếu với kỳ vọng.
+A useful diagnostic sequence is: identify entry door, capture exact timestamps and outcomes, trace effective stack, verify modules/dependencies, then compare against expectations.
 
-Tránh cách xử lý bằng việc đổi tất cả dòng lỗi thành `optional`. Thao tác đó có thể làm đăng nhập trở lại nhưng đồng thời loại bỏ chính kiểm soát cần duy trì. Cần khôi phục hoặc sửa nguyên nhân có phạm vi rõ ràng, sau đó chạy lại cả ca cho phép lẫn ca từ chối.
+Avoid fixing errors by turning every failing line into `optional`. That may restore logins while stripping away the very control intended. Remediate or revert the specific cause cleanly, then re-run both allow and deny cases.
 
-## 13. Bảo vệ thay đổi PAM như một thay đổi đặc quyền
+## 13. Protecting PAM changes as privileged changes
 
-Ai sửa được cấu hình PAM hoặc thay module có thể ảnh hưởng trực tiếp tới cửa xác thực. Do đó, quyền sửa các thành phần này thuộc phạm vi kiểm kê đặc quyền.
+Anyone able to edit PAM configurations or swap modules can directly alter authentication gates. Therefore, modify permissions for these components belong inside privileged access inventories.
 
-Một thay đổi có thể xem xét được nên nêu:
+A reviewable change should state:
 
-1. Yêu cầu nghiệp vụ và các đường truy cập bị tác động.
-2. File hoặc profile là nguồn quản lý chính thức.
-3. Module/gói, phiên bản, tùy chọn và lý do chọn.
-4. Luồng thành công, từ chối, lỗi dependency và khôi phục.
-5. Kết quả thử trên phiên mới, kèm kiểm tra service dùng chung.
-6. Người phê duyệt, người triển khai, thời điểm và bằng chứng rollout.
+1. Business requirement and affected access paths.
+2. Authoritative file or managed profile source.
+3. Modules/packages, versions, options, and rationale.
+4. Allow, deny, dependency-failure, and rollback flows.
+5. Fresh-session test results, including shared-stack services.
+6. Approver, implementer, timestamps, and rollout evidence.
 
-Nên triển khai trước trên nhóm máy nhỏ đại diện cho hệ điều hành và kiểu truy cập. Một cấu hình hoạt động với người dùng local trên máy lab chưa chứng minh nó hoạt động với tài khoản directory, automation hoặc môi trường mạng có proxy/gateway.
+Roll out first to a small host group representative of OS versions and access patterns. A config working for local users in a lab does not prove it works for directory accounts, automation, or proxied/gateway networks.
 
-Cảnh báo drift cần theo dõi cả cấu hình lẫn gói/module thực thi. Khi có sự cố, giữ được phiên bản trước và sau giúp phân biệt lỗi policy, lỗi module và lỗi dependency.
+Drift alerts should watch both config files and executable packages/modules. Retaining before-and-after versions during incidents helps distinguish policy bugs, module bugs, and dependency failures.
 
-Việc ghi log mở/đóng phiên cũng chưa phải ghi toàn bộ lệnh hoặc màn hình. Nếu yêu cầu kiểm toán cần nội dung thao tác, phải thiết kế thêm cơ chế ghi nhận tương ứng và liên kết nó với danh tính, yêu cầu quyền và máy đích.
+Logging session open/close is not equivalent to recording all commands or screens. If audit needs operation contents, design corresponding capture mechanisms and link them to identity, access requests, and target hosts.
 
-## 14. Tình huống tổng hợp
+## 14. Comprehensive scenario
 
-Một tổ chức yêu cầu kỹ sư chỉ quản trị máy production sau phê duyệt, dùng key và yếu tố bổ sung, truy cập qua gateway, chỉ được khởi động lại một dịch vụ trong thời gian đã cấp.
+An organization requires engineers to administer production hosts only after approval, using keys plus a secondary factor, connecting via a gateway, and restarting only one service within the granted window.
 
-Cách phân tích phù hợp:
+Proper breakdown:
 
-| Yêu cầu | Thành phần cần được xác minh |
+| Requirement | Component requiring verification |
 |---|---|
-| Có phê duyệt trước truy cập | Quy trình và hệ thống cấp quyền, có dấu vết quyết định |
-| Key kết hợp yếu tố bổ sung | Chuỗi phương thức SSH và stack/backend xác thực |
-| Chỉ truy cập qua gateway | Kiểm soát mạng và policy theo nguồn với dữ liệu đúng |
-| Tài khoản còn hiệu lực | Kiểm tra account trên đường truy cập tương ứng |
-| Chỉ chạy lệnh đã cấp | Chính sách phân quyền lệnh và ngữ cảnh nâng quyền |
-| Hết hạn sau cửa sổ JIT | Cơ chế thu hồi, cache và xử lý phiên đang tồn tại |
-| Điều tra được thao tác | Log có thể đối chiếu và cơ chế ghi nhận thao tác phù hợp |
+| Pre-access approval | Workflow and entitlement system with decision trail |
+| Key combined with secondary factor | SSH method chain and auth stack/backend |
+| Access strictly via gateway | Network controls and source policy with accurate data |
+| Account remains active | `account` checks on the corresponding access path |
+| Run only granted commands | Command authorization policy and elevation context |
+| Expiration after JIT window | Revocation, caching, and handling of live sessions |
+| Operations traceable | Correlatable logs and appropriate operation capture |
 
-Giả sử bài thử cho thấy người dùng vào được chỉ bằng key. Điều đó không nhất thiết chứng minh module MFA sai; cũng có thể đường SSH chưa yêu cầu gọi bước đó. Phải xem cả chuỗi phương thức lẫn stack.
+Suppose a test shows users get in with keys alone. That does not necessarily prove the MFA module is broken; the SSH config may not have required invoking that step. Inspect both method chains and stacks.
 
-Giả sử người dùng bị chặn đăng nhập mới khi hết hạn quyền nhưng vẫn có root shell cũ. Khi đó kiểm soát truy cập mới và kiểm soát phiên hiện hữu cho hai kết quả khác nhau. Báo cáo phải giữ cả hai phát hiện để hoàn thiện thiết kế thu hồi.
+Suppose a user is blocked from new logins upon expiration yet retains an old root shell. New access control and existing session control show two different outcomes. Reports must preserve both findings to complete revocation design.
 
-Giả sử log chỉ có địa chỉ gateway. Không được suy luận rằng địa chỉ máy cá nhân đã được kiểm tra tại host. Cần đối chiếu dữ liệu gateway và host bằng dấu thời gian, định danh kết nối hoặc cơ chế liên kết phù hợp.
+Suppose logs show only the gateway address. Never infer that personal workstation IPs were verified at the host. Correlate gateway and host data using timestamps, connection IDs, or appropriate linking mechanisms.
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-1. Vì sao một dòng MFA có trong file PAM chưa chứng minh MFA là bắt buộc?
-2. Khác biệt giữa `auth` và `account` ảnh hưởng thế nào tới đăng nhập bằng SSH key?
-3. Khi nào đặt một module ở đầu stack với `sufficient` có thể làm sai yêu cầu nghiệp vụ?
-4. Vì sao kiểm tra `sshd -t` thành công vẫn cần thử một phiên đăng nhập mới?
-5. Ai quyết định người dùng được chạy lệnh root nào sau khi xác thực thành công?
-6. Khi quyền hết hạn, hệ thống xử lý phiên đang tồn tại ra sao?
-7. Bằng chứng nào giúp phân biệt khóa local với vô hiệu hóa tài khoản tại directory?
+1. Why does an MFA line inside a PAM file not prove MFA is enforced?
+2. How does the difference between `auth` and `account` affect SSH key logins?
+3. When can placing a `sufficient` module at the top of a stack break business requirements?
+4. Why does a passing `sshd -t` check still require testing a fresh login session?
+5. What decides which root commands a user may run after authenticating successfully?
+6. When privileges expire, how does the system handle existing sessions?
+7. What evidence distinguishes a local lockout from a directory account disablement?
 
-Một câu trả lời tốt luôn gắn kết luận với ứng dụng, service, nhóm quản lý, đường đi và điều kiện thử nghiệm. Nắm được mối liên hệ đó giúp sử dụng Linux-PAM như một điểm kiểm soát rõ ràng trong chương trình quản trị truy cập đặc quyền, đồng thời xác định đúng những trách nhiệm cần được thực hiện bởi các thành phần khác.
-
+A sound answer always ties conclusions to the application, service, management group, path, and test conditions. Mastering those relationships lets you use Linux-PAM as a clear checkpoint in a privileged access management program while accurately assigning remaining responsibilities to other components.

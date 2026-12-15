@@ -1,62 +1,62 @@
-# Gián đoạn trong hành trình khôi phục tài khoản
+# Interruptions in the Account Recovery Journey
 
-Một người dùng bắt đầu khôi phục tài khoản, mở email xác nhận rồi đóng trình duyệt. Người khác gửi biểu mẫu đặt mật khẩu mới nhưng mất mạng trước khi nhận phản hồi. Có người chuyển từ điện thoại sang máy tính, hoặc quay lại sau khi token đã hết hạn.
+One user starts account recovery, opens the confirmation email, and then closes the browser. Another submits the new password form but loses network connectivity before receiving a response. Someone else switches from a phone to a computer, or returns after a token has expired.
 
-Các tình huống này đều là **gián đoạn hành trình recovery**, nhưng không có cùng ý nghĩa bảo mật. Hệ thống phải biết việc gì đã được thực hiện, bằng chứng nào còn giá trị và người đang quay lại có quyền tiếp tục đến đâu.
+These situations are all **recovery journey interruptions**, yet they do not carry the same security meaning. The system must know what has already been done, which evidence remains valid, and how far a returning user is permitted to proceed.
 
-Trong chương **Recovery Journey** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, bài học này tập trung vào cách thiết kế khả năng tiếp tục sau gián đoạn khi khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là giữ tiến độ hợp lệ cho người dùng thật mà không tạo đường phát lại token, bỏ xác minh hoặc cấp quyền từ trạng thái đã cũ.
+In the **Recovery Journey** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, this lesson focuses on designing post-interruption continuation when recovering passwords, MFA, passkeys, or authenticators. The goal is to preserve valid progress for real users without creating paths for token replay, verification bypass, or granting permissions from stale state.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt gián đoạn giao diện, hết hạn quyền tiếp tục và thất bại của thao tác bảo mật.
-- Thiết kế checkpoint phía máy chủ và điều kiện tiếp tục từ từng checkpoint.
-- Xử lý mất kết nối khi kết quả thay đổi tài khoản chưa rõ.
-- Quản lý nhiều tab, thiết bị, yêu cầu recovery và thay đổi bảo mật cạnh tranh.
-- Thiết kế thông báo và đường phục hồi phù hợp mà không hạ yêu cầu xác minh.
+- Distinguish UI interruptions, continuation-right expiration, and security operation failures.
+- Design server-side checkpoints and continuation conditions from each checkpoint.
+- Handle connectivity loss when the outcome of an account change is unclear.
+- Manage multiple tabs, devices, recovery cases, and competing security changes.
+- Design appropriate notifications and recovery paths without lowering verification requirements.
 
-## 1. Gián đoạn không đồng nghĩa với thất bại hoặc hủy
+## 1. Interruption Does Not Mean Failure or Cancellation
 
-Giả sử Mai nhận liên kết recovery, xác minh một bằng chứng rồi đóng trình duyệt. Việc đóng cửa sổ chỉ cho biết giao diện không còn hoạt động. Máy chủ không nên tự suy ra rằng Mai muốn hủy hồ sơ.
+Suppose Mai receives a recovery link, verifies one piece of evidence, and then closes her browser. Closing the window only indicates that the UI is no longer active. The server should not automatically infer that Mai wants to cancel the case.
 
-Ngược lại, nếu Mai nhấn “Hủy yêu cầu” sau khi đáp ứng điều kiện cần thiết, đây là một chuyển trạng thái có chủ đích. Hồ sơ đã hủy không được mở lại chỉ vì một tab cũ vẫn còn biểu mẫu.
+Conversely, if Mai clicks "Cancel request" after meeting necessary conditions, that is an intentional state transition. A cancelled case must not be reopened simply because an old tab still holds the form.
 
-Cần phân biệt:
+Distinctions to maintain:
 
-| Tình huống | Điều đã biết | Điều chưa được phép suy ra |
+| Situation | What is known | What must not be inferred |
 |---|---|---|
-| Người dùng đóng tab | Kết nối giao diện kết thúc hoặc không còn được quan sát | Người dùng đã hủy recovery |
-| Hết thời hạn recovery context | Quyền tiếp tục hiện tại đã hết hạn | Mọi checkpoint của hồ sơ đều phải xóa |
-| Token email hết hạn | Token đó không còn được chấp nhận | Người dùng đã mất quyền sở hữu tài khoản |
-| POST bị timeout | Trình duyệt chưa nhận được kết quả chắc chắn | Máy chủ chưa thực hiện thay đổi |
-| Hồ sơ bị hủy hoặc từ chối | Quyết định kết thúc đã có hiệu lực | Có thể dùng lại bằng chứng cũ để bỏ qua quyết định |
-| Recovery đã hoàn tất | Thay đổi đã được xác nhận theo trạng thái máy chủ | Mọi token và session trước đó vẫn được tiếp tục dùng |
+| User closes tab | UI connection ended or is no longer observed | That the user cancelled recovery |
+| Recovery context expires | Current continuation authority expired | That every checkpoint of the case must be deleted |
+| Email token expires | That specific token is no longer accepted | That the user lost account ownership |
+| POST times out | Browser has not received a definitive result | That the server did not execute the change |
+| Case cancelled or rejected | Termination decision took effect | That old evidence can be reused to bypass the decision |
+| Recovery completed | Change confirmed per server state | That all prior tokens and sessions remain usable |
 
-Một thiết kế tốt tách **trạng thái hành trình** khỏi **trạng thái kết nối**. Mất kết nối không được tự nâng hoặc hạ quyền.
+A good design separates **journey state** from **connection state**. Losing connectivity must not automatically elevate or strip permissions.
 
-## 2. Phân loại điểm gián đoạn trước khi thiết kế cách tiếp tục
+## 2. Classifying Interruption Points Before Designing Continuation
 
-Không phải mọi gián đoạn đều giải quyết bằng nút “Thử lại”.
+Not every interruption is solved by a "Try again" button.
 
-| Điểm gián đoạn | Ví dụ | Hướng xử lý chính |
+| Interruption point | Example | Primary handling direction |
 |---|---|---|
-| Trước khi tạo hồ sơ | Không gửi được yêu cầu khởi tạo | Cho gửi lại với kiểm soát lặp và chống lạm dụng phù hợp |
-| Sau khi tạo hồ sơ, chưa nhận thư | Email trễ hoặc người dùng rời trang | Tra tiến độ trong ngữ cảnh được phép; gửi lại theo chính sách |
-| Sau khi mở liên kết | Trình duyệt bị đóng hoặc bộ quét đã mở URL | Không coi GET là hoàn tất recovery; kiểm tra token khi người dùng chủ động tiếp tục |
-| Sau khi chấp nhận bằng chứng | Token đã dùng nhưng phản hồi bị mất | Dựa vào checkpoint bền vững và quyền tiếp tục hợp lệ, không bật lại token |
-| Trong khoảng chờ | Người dùng quay lại sau vài giờ | Giữ lịch chờ phía máy chủ và kiểm tra lại điều kiện |
-| Khi gửi thay đổi cuối cùng | Mất mạng sau khi bấm xác nhận | Tra kết quả thao tác trước khi yêu cầu thực hiện lại |
-| Sau thay đổi, trước thông báo | Tài khoản đã đổi nhưng email chưa gửi | Gửi lại thông báo theo cơ chế tin cậy, không lặp thay đổi tài khoản |
-| Khi chuyển thiết bị | Email mở trên điện thoại, biểu mẫu trên máy tính | Thiết lập quyền tiếp tục cho thiết bị mới theo chính sách |
+| Before case creation | Unable to submit initiation request | Allow resubmission with appropriate deduplication and anti-abuse controls |
+| After case creation, before receiving email | Email delayed or user leaves page | Check progress in authorized context; resend per policy |
+| After opening link | Browser closed or scanner opened URL | Do not treat GET as recovery completion; validate token when user actively continues |
+| After evidence acceptance | Token consumed but response lost | Rely on durable checkpoint and valid continuation rights, do not re-enable token |
+| During waiting period | User returns after several hours | Maintain server-side wait schedule and re-check conditions |
+| When submitting final change | Network lost after clicking confirm | Query operation result before requesting re-execution |
+| After change, before notification | Account changed but email not yet sent | Retry notification via reliable mechanism, do not repeat account change |
+| When switching devices | Email opened on phone, form on computer | Establish continuation rights for new device per policy |
 
-Cũng cần xác định gián đoạn do lỗi hay do thay đổi bảo mật. Một hồ sơ hết hiệu lực vì tài khoản vừa được khôi phục ở nơi khác không giống một trang bị tải lại do mạng yếu.
+It is also necessary to distinguish interruptions caused by errors from those caused by security changes. A case invalidated because the account was just recovered elsewhere is not the same as a page reloaded due to poor network.
 
-## 3. Máy chủ là nguồn sự thật cho tiến độ và quyền
+## 3. The Server Is the Source of Truth for Progress and Permissions
 
-Trình duyệt có thể hiển thị bước hiện tại, nhưng không nên tự quyết định rằng một bước xác minh đã hoàn tất.
+The browser can display the current step, but it should not decide on its own that a verification step is complete.
 
-Các dữ liệu như `step=verified` trong URL, cờ `mfaPassed=true` ở local storage hoặc trường ẩn trong biểu mẫu đều có thể bị sửa hoặc trở nên lỗi thời.
+Data such as `step=verified` in the URL, an `mfaPassed=true` flag in local storage, or hidden fields in forms can all be tampered with or become outdated.
 
-Một hồ sơ recovery phía máy chủ có thể chứa:
+A server-side recovery case might contain:
 
 ~~~text
 recovery_attempt_id
@@ -75,191 +75,190 @@ completed_at
 cancelled_at
 ~~~
 
-Đây là mô hình minh họa, không phải một lược đồ bắt buộc.
+This is an illustrative model, not a mandatory schema.
 
-### Checkpoint là gì?
+### What Is a Checkpoint?
 
-Checkpoint là bản ghi bền vững cho biết một bước đã được máy chủ chấp nhận trong đúng phạm vi. Ví dụ:
+A checkpoint is a durable record indicating that a step was accepted by the server within the proper scope. For example:
 
-- Token xác nhận kênh đã được chấp nhận vào thời điểm nào.
-- Bằng chứng độc lập nào đã được kiểm tra.
-- Điều kiện chờ nào đang áp dụng.
-- Kế hoạch thay đổi nào đã được phê duyệt.
-- Thao tác hoàn tất đang chờ, đã thành công hoặc đã kết thúc không thành công.
+- When a channel confirmation token was accepted.
+- Which independent evidence was checked.
+- Which waiting conditions currently apply.
+- Which change plan was approved.
+- Whether the completion operation is pending, succeeded, or ended unsuccessfully.
 
-Checkpoint không chỉ là tên màn hình. Nó phải gắn với tài khoản, hồ sơ, mục đích và điều kiện có hiệu lực.
+A checkpoint is not just a screen name. It must bind to the account, case, purpose, and validity conditions.
 
-### Chỉ lưu những gì cần để ra quyết định
+### Store Only What Is Needed to Make Decisions
 
-Với bằng chứng đã xác minh, có thể lưu loại bằng chứng, tham chiếu, thời điểm, mức bảo đảm và hạn giá trị theo chính sách. Không lưu nguyên OTP, token reset, mã dự phòng hay mật khẩu vừa nhập vào bản nháp recovery.
+For verified evidence, store the evidence type, reference, timestamp, assurance level, and validity period per policy. Do not store raw OTPs, reset tokens, backup codes, or newly entered passwords in a recovery draft.
 
-Một mã dự phòng đã dùng có thể để lại bản ghi “đã xác minh và tiêu thụ”, nhưng không được trở lại trạng thái chưa dùng để hỗ trợ người quay lại.
+A used backup code can leave a record stating "verified and consumed," but it must not return to an unused state to help returning users.
 
-Đối với mật khẩu mới, không lưu bản rõ để điền lại biểu mẫu. Nếu chưa được áp dụng, người dùng có thể phải nhập lại. Nếu đã áp dụng, hệ thống cần trả lời trạng thái thao tác thay vì cố hiển thị lại bí mật.
+For a new password, do not store plaintext to pre-fill forms. If not yet applied, the user may have to re-enter it. If already applied, the system should report operation status rather than attempting to redisplay the secret.
 
-## 4. Mô hình trạng thái để tạm dừng và tiếp tục
+## 4. State Model for Pausing and Resuming
 
-Một mô hình đơn giản có thể gồm các trạng thái sau:
+A straightforward model can include the following states:
 
-| Trạng thái | Ý nghĩa | Hành vi khi người dùng quay lại |
+| State | Meaning | Behavior when user returns |
 |---|---|---|
-| `CREATED` | Hồ sơ đã tồn tại, chưa đủ bằng chứng | Tiếp tục bước phù hợp nếu còn quyền và còn hạn |
-| `CHANNEL_PROVEN` | Đã kiểm tra khả năng tiếp cận một kênh | Chỉ tiếp tục trong phạm vi đó, chưa mặc định xác minh chủ tài khoản |
-| `EVIDENCE_VERIFIED` | Đã đạt bằng chứng theo quyết định tại thời điểm kiểm tra | Đánh giá độ mới và điều kiện nền trước khi cho đi tiếp |
-| `WAITING` | Có điều kiện chờ chưa kết thúc | Hiển thị tiến độ được phép, không cho bỏ thời gian chờ bằng tải lại |
-| `READY` | Đủ điều kiện chuẩn bị áp dụng thay đổi | Kiểm tra lại ngay trước thực thi |
-| `APPLYING` | Thao tác đã được tiếp nhận và đang áp dụng | Tra kết quả cùng thao tác, không tạo thay đổi cạnh tranh |
-| `COMPLETED` | Thay đổi đã hoàn tất theo định nghĩa của hệ thống | Chuyển sang bước xác thực hoặc hướng dẫn sau recovery |
-| `EXPIRED`, `CANCELLED`, `REJECTED`, `SUPERSEDED` | Hồ sơ kết thúc không còn được tiếp tục | Giải thích kết quả phù hợp và cung cấp đường bắt đầu lại nếu được phép |
+| `CREATED` | Case exists, insufficient evidence | Continue appropriate step if authorized and unexpired |
+| `CHANNEL_PROVEN` | Reachability of one channel checked | Continue only within that scope; do not assume account owner verified |
+| `EVIDENCE_VERIFIED` | Evidence met decision at check time | Evaluate freshness and baseline conditions before letting proceed |
+| `WAITING` | Unfinished waiting condition exists | Show permitted progress; do not allow skipping wait time via reload |
+| `READY` | Eligible and ready to apply change | Re-check immediately before execution |
+| `APPLYING` | Operation accepted and being applied | Query result of same operation; do not create competing change |
+| `COMPLETED` | Change completed per system definition | Proceed to post-recovery authentication or guidance |
+| `EXPIRED`, `CANCELLED`, `REJECTED`, `SUPERSEDED` | Case ended and can no longer be resumed | Explain appropriate outcome and provide restart path if permitted |
 
-Không cần chuyển sang một trạng thái `PAUSED` chỉ vì tab bị đóng. Nếu dùng trạng thái tạm dừng vì nghiệp vụ, phải định nghĩa rõ nó có ảnh hưởng gì đến thời hạn và quyền.
+There is no need to transition to a `PAUSED` state just because a tab was closed. If a paused state is used for business reasons, clearly define its effect on deadlines and permissions.
 
 ~~~mermaid
 flowchart TD
     A["CREATED"] --> B["CHANNEL_PROVEN"]
     B --> C["EVIDENCE_VERIFIED"]
-    C --> D["WAITING nếu chính sách yêu cầu"]
+    C --> D["WAITING if policy requires"]
     C --> E["READY"]
     D --> E
     E --> F["APPLYING"]
     F --> G["COMPLETED"]
-    H["Người dùng quay lại"] --> I["Kiểm tra quyền tiếp tục và trạng thái máy chủ"]
-    I --> J{"Còn điều kiện hợp lệ?"}
-    J -->|Có| K["Hiển thị bước được phép"]
-    J -->|Không| L["Xác minh lại hoặc bắt đầu hồ sơ phù hợp"]
+    H["User returns"] --> I["Check continuation rights and server state"]
+    I --> J{"Conditions still valid?"}
+    J -->|Yes| K["Display permitted step"]
+    J -->|No| L["Re-verify or start appropriate case"]
 ~~~
 
-Sơ đồ bỏ qua một số chuyển trạng thái để dễ đọc. Trong triển khai, hủy, hết hạn, xung đột hoặc phát hiện rủi ro có thể kết thúc hồ sơ ở nhiều bước, trừ khi thao tác đã được tiếp nhận để áp dụng và cần hoàn tất xử lý theo quy tắc riêng.
+The diagram omits some state transitions for readability. In implementation, cancellation, expiration, conflicts, or risk detection can terminate a case at many steps, unless an operation has already been accepted for application and must finish processing per separate rules.
 
-## 5. Bốn loại thời hạn cần tách biệt
+## 5. Four Types of Deadlines to Keep Separate
 
-Dùng một thời hạn chung cho mọi thứ dễ gây lỗi: hoặc người dùng bị mất toàn bộ tiến độ quá sớm, hoặc quyền yếu tồn tại quá lâu.
+Using one universal deadline for everything easily causes bugs: either users lose all progress too early, or weak permissions linger too long.
 
-| Thời hạn | Quản lý điều gì? | Khi hết hạn |
+| Deadline | What does it govern? | Upon expiration |
 |---|---|---|
-| Thời hạn token | Một bí mật dùng để chứng minh hoặc tiếp tục một bước | Không chấp nhận token đó nữa |
-| Thời hạn recovery context | Quyền của trình duyệt hoặc thiết bị trong hồ sơ | Cần thiết lập lại quyền tiếp tục phù hợp |
-| Độ mới của bằng chứng | Bằng chứng có còn đủ giá trị cho hành động đang xét không? | Có thể phải xác minh hoặc đánh giá lại |
-| Hạn tổng thể của hồ sơ | Hồ sơ được phép tồn tại để hoàn tất trong bao lâu? | Kết thúc hồ sơ hoặc chuyển sang quy trình mới theo chính sách |
+| Token lifetime | A secret used to prove or continue a step | Stop accepting that token |
+| Recovery context lifetime | Browser or device permission within the case | Continuation rights must be re-established appropriately |
+| Evidence freshness | Is the evidence still valuable enough for the action under consideration? | May require re-verification or re-evaluation |
+| Overall case deadline | How long the case is allowed to exist to complete | Close the case or transition to a new process per policy |
 
-Ngoài ra, `not_before` hoặc thời điểm kết thúc khoảng chờ là một **mốc chưa được hành động trước đó**, không phải thời hạn xác thực.
+Additionally, `not_before` or the end of a waiting period is a **boundary before which action is disallowed**, not an authentication deadline.
 
-Một người quay lại sau khi thời gian chờ kết thúc vẫn phải có quyền tiếp tục và bằng chứng phù hợp. “Đã đợi đủ lâu” không tự là xác minh danh tính.
+Someone returning after a waiting period ends must still hold valid continuation rights and appropriate evidence. "Waited long enough" is not identity verification on its own.
 
-### Không kéo dài vô hạn bằng cách tương tác
+### Do Not Extend Indefinitely Through Interaction
 
-Cần phân biệt hạn bất hoạt với hạn tuyệt đối. Nếu mỗi lần tải trang hoặc gửi lại email đều gia hạn mọi quyền, đối thủ có thể giữ một hồ sơ sống vô thời hạn.
+Distinguish inactivity limits from absolute deadlines. If every page load or email resend extends every permission, an adversary can keep a case alive indefinitely.
 
-Việc kéo dài thời gian có chủ đích phải theo chính sách và có dấu vết. Không cho trình duyệt tự ghi lại `created_at` hoặc dùng đồng hồ thiết bị để quyết định token còn hạn.
+Intentional time extensions must follow policy and leave an audit trail. Never let the browser rewrite `created_at` or rely on the device clock to decide whether a token is still valid.
 
-### Bằng chứng đã dùng và bằng chứng còn đủ mới là hai câu hỏi khác nhau
+### Used Evidence and Fresh-Enough Evidence Are Different Questions
 
-Một OTP có thể đã được tiêu thụ đúng một lần và tạo checkpoint. Checkpoint đó có thể được dùng để tiếp tục hồ sơ trong phạm vi cho phép, nhưng không có nghĩa OTP được dùng lần thứ hai.
+An OTP may be consumed exactly once and produce a checkpoint. That checkpoint can be used to continue the case within permitted scope, but it does not mean the OTP can be used a second time.
 
-Nếu hành động cuối cần xác thực mới, hệ thống yêu cầu bằng chứng mới phù hợp. Không yêu cầu nhập lại mã dự phòng đã tiêu thụ như thể mã ấy vẫn hợp lệ, cũng không lặp lại một challenge passkey cũ.
+If the final action requires fresh authentication, the system requests appropriate new evidence. Do not ask users to re-enter an already-consumed backup code as though it were still valid, nor replay an old passkey challenge.
 
-## 6. Quyền tiếp tục: biết mã hồ sơ chưa đủ
+## 6. Continuation Authority: Knowing a Case ID Is Not Enough
 
-Mã hồ sơ giúp tra cứu một đối tượng. Nó không nên mặc định là quyền đổi credential hoặc xem thông tin tài khoản.
+A case ID helps look up an object. It should not by default grant permission to change credentials or view account details.
 
-Cần phân biệt:
+Distinguish:
 
-- **Định danh hồ sơ:** cho biết đang nói đến hồ sơ nào.
-- **Quyền tiếp tục:** cho biết ngữ cảnh hiện tại được phép làm gì với hồ sơ.
-- **Bằng chứng xác minh:** cho biết điều kiện nào đã được chứng minh và còn giá trị.
-- **Quyền hoàn tất:** cho biết có được thực hiện thay đổi cụ thể ngay lúc này không.
+- **Case identifier:** specifies which case is being referenced.
+- **Continuation authority:** specifies what the current context is allowed to do with the case.
+- **Verification evidence:** specifies which conditions have been proven and remain valid.
+- **Completion permission:** specifies whether a specific change may be executed right now.
 
-Một recovery context có thể được lưu bằng cookie bảo vệ phù hợp và liên kết với trạng thái máy chủ. Nó cần phạm vi hẹp, thời hạn và cơ chế vô hiệu; không nên là session tài khoản đầy đủ.
+A recovery context can be stored via an appropriately protected cookie linked to server state. It needs narrow scope, expiration, and revocation mechanisms; it should not be a full account session.
 
-Không lưu bearer token dài hạn trong local storage chỉ để tiện quay lại. Kịch bản XSS hoặc mã bên thứ ba có thể làm lộ nó. Nếu dùng cookie, vẫn cần các thuộc tính bảo vệ phù hợp và kiểm soát chống giả mạo yêu cầu theo thiết kế của luồng.
+Do not store long-lived bearer tokens in local storage just for return convenience. XSS scripts or third-party code could expose them. If using cookies, appropriate protective attributes and anti-CSRF controls per the flow's design are still needed.
 
-### Cùng trình duyệt
+### Same Browser
 
-Nếu recovery context còn hợp lệ, máy chủ có thể trả bước hiện tại theo checkpoint. Trình duyệt không cần giữ lại bí mật của bước đã hoàn tất.
+If the recovery context remains valid, the server can return the current step based on checkpoints. The browser does not need to retain secrets from already-completed steps.
 
-Nếu context đã hết hạn nhưng hồ sơ còn hạn, có thể thiết lập lại quyền tiếp tục theo chính sách. Việc này không tự biến một xác nhận email mới thành quyền vượt qua bằng chứng độc lập đã hết giá trị.
+If the context expired while the case remains valid, continuation rights can be re-established per policy. This does not turn a fresh email confirmation into permission to bypass independent evidence whose validity already lapsed.
 
-### Thiết bị khác
+### Different Device
 
-Một liên kết email thường được mở ở thiết bị khác với nơi khởi tạo. Có thể hỗ trợ chuyển tiếp, nhưng cần thiết kế rõ:
+An email link is often opened on a different device from where initiation happened. Hand-off can be supported, provided it is clearly designed:
 
-1. Thiết bị mới nhận quyền phạm vi hẹp cho đúng hồ sơ.
-2. Token hoặc cơ chế chuyển tiếp được kiểm tra đúng mục đích và còn hạn.
-3. Máy chủ xác định bằng chứng nào có thể tiếp tục được dùng và bằng chứng nào phải kiểm tra lại.
-4. Các hành động nhạy cảm vẫn tuân thủ yêu cầu xác thực tương ứng.
+1. The new device receives narrow-scoped rights for the exact case.
+2. The token or hand-off mechanism is checked for proper purpose and expiration.
+3. The server determines which evidence can continue to be used and which must be re-checked.
+4. Sensitive actions still obey corresponding authentication requirements.
 
-Không nên chuyển toàn bộ quyền chỉ vì thiết bị mới đọc được email. Nếu hộp thư bị chiếm, đối thủ cũng có thể thực hiện bước đó.
+Full permissions should not be transferred solely because the new device can read email. If the mailbox is compromised, an adversary can perform that step too.
 
-Nếu sản phẩm chủ động yêu cầu cùng thiết bị cho một bước nhất định, cần giải thích và có phương án khi người dùng không còn thiết bị ấy. Không thay yêu cầu bằng một nút bỏ qua.
+If a product intentionally requires the same device for a particular step, explain why and provide a path when the user no longer has that device. Do not replace the requirement with a bypass button.
 
-### Token bị trình quét email mở trước
+### Token Pre-Opened by Email Scanners
 
-GET từ một bộ quét hoặc trình xem trước không được đổi mật khẩu, xóa MFA hoặc hoàn tất recovery. Không nên tiêu thụ token xác minh chỉ vì có lượt mở URL tự động.
+A GET from a scanner or previewer must not change passwords, remove MFA, or complete recovery. Verification tokens should not be consumed solely due to an automated URL open.
 
-Trang có thể yêu cầu một hành động chủ động phù hợp qua POST trước khi chấp nhận bằng chứng. URL chứa token cũng cần tránh lọt vào log, analytics, referrer hoặc tài nguyên bên thứ ba.
+Pages can require an appropriate active confirmation via POST before accepting evidence. URLs containing tokens also need protection against leaking into logs, analytics, referrers, or third-party resources.
 
+## 7. Token Consumed Yet User Did Not See the Next Step
 
-## 7. Token đã dùng nhưng người dùng không thấy bước tiếp theo
+This scenario is frequently mishandled:
 
-Đây là tình huống thường bị xử lý sai:
+1. User submits a valid token.
+2. Server consumes the token and records a checkpoint.
+3. Connection drops before the browser receives the response.
+4. User re-opens the same link.
+5. System merely says "token already used," making them think the whole recovery failed.
 
-1. Người dùng gửi token hợp lệ.
-2. Máy chủ tiêu thụ token và ghi checkpoint.
-3. Kết nối mất trước khi trình duyệt nhận phản hồi.
-4. Người dùng mở lại cùng liên kết.
-5. Hệ thống chỉ thông báo “token đã dùng”, khiến họ tưởng toàn bộ recovery thất bại.
+Do not fix this by letting a used token work again. An adversary holding a copy of the token would also benefit from that replay path.
 
-Không nên sửa bằng cách cho token đã dùng hoạt động lại. Một đối thủ có bản sao token cũng sẽ được hưởng đường phát lại đó.
+Handling depends on remaining authority:
 
-Cách xử lý phụ thuộc quyền còn lại:
-
-| Điều kiện khi quay lại | Hướng xử lý |
+| Condition upon return | Handling direction |
 |---|---|
-| Còn recovery context hợp lệ, gắn với đúng hồ sơ | Đọc checkpoint và chuyển đến bước hiện tại |
-| Có quyền tra trạng thái phù hợp nhưng không còn quyền thay đổi | Chỉ trả tiến độ được phép; thiết lập lại quyền thao tác nếu cần |
-| Không còn quyền tiếp tục, nhưng có đường xác minh lại được phê duyệt | Thiết lập context mới và đánh giá những checkpoint được phép giữ |
-| Hồ sơ hoặc bằng chứng đã hết hiệu lực | Yêu cầu bước xác minh mới hoặc hồ sơ mới theo chính sách |
-| Token bị trình từ ngữ cảnh không được phép | Không tiết lộ tiến độ nhạy cảm chỉ vì người trình biết token cũ |
+| Valid recovery context remains, bound to the exact case | Read checkpoint and move to current step |
+| Valid status-check permission remains, no change permission | Return only permitted progress; re-establish operation rights if needed |
+| No continuation rights remain, approved re-verification path exists | Establish new context and evaluate which checkpoints may be kept |
+| Case or evidence is invalidated | Require new verification step or new case per policy |
+| Token presented from unauthorized context | Do not disclose sensitive progress merely because presenter knows an old token |
 
-Nếu quyền tiếp tục chỉ được gửi trong phản hồi bị mất, hệ thống cần một đường thiết lập lại quyền hợp lệ. Có thể dùng cơ chế tiếp tục được thiết kế riêng hoặc khởi tạo lại bước cần thiết, nhưng không được coi token đã tiêu thụ là credential còn sống.
+If continuation rights were only sent in the lost response, the system needs a path to validly re-establish rights. A purpose-built continuation mechanism or re-initiating the needed step can be used, but a consumed token must never be treated as a live credential.
 
-### Gửi lại token không nhất thiết tạo lại mọi bước
+### Resending a Token Does Not Necessarily Recreate Every Step
 
-Có thể phát hành token mới cho cùng hồ sơ hoặc thay thế hồ sơ theo chính sách. Điều quan trọng là giữ rõ mục đích: token mới để chứng minh lại một kênh hoặc thiết lập quyền tiếp tục, không mặc định cấp lại mọi quyền đã có trong một context trước đó.
+A new token can be issued for the same case or replace the case per policy. What matters is keeping the purpose clear: the new token re-proves a channel or establishes continuation rights, rather than implicitly re-granting every permission held in a previous context.
 
-Giới hạn số lần gửi và chính sách thay token cần tránh hai rủi ro:
+Resend limits and token replacement policies must avoid two risks:
 
-- Để nhiều token còn hiệu lực quá rộng.
-- Cho người chưa xác minh liên tục gửi lại, làm vô hiệu tiến trình của nạn nhân.
+- Leaving too many tokens valid at once.
+- Letting unverified users continuously resend and invalidate a victim's active progress.
 
-Một yêu cầu gửi lại không nên tự đặt lại khoảng chờ hoặc kéo dài hạn tổng thể vô hạn.
+A resend request should not automatically reset wait periods or extend the overall deadline indefinitely.
 
-## 8. Mất mạng ở bước cuối: tra kết quả trước khi làm lại
+## 8. Network Loss at the Final Step: Query Result Before Retrying
 
-Khi trình duyệt bị timeout, có ít nhất ba khả năng:
+When the browser times out, there are at least three possibilities:
 
-1. Yêu cầu chưa đến máy chủ.
-2. Yêu cầu đã đến nhưng chưa hoàn tất.
-3. Thay đổi đã hoàn tất, chỉ phản hồi bị mất.
+1. The request never reached the server.
+2. The request arrived but has not finished yet.
+3. The change finished, and only the response was lost.
 
-Giao diện không thể phân biệt các khả năng này chỉ từ một thông báo lỗi mạng.
+The UI cannot tell these apart from a network error message alone.
 
-### Theo dõi một thao tác logic
+### Tracking One Logical Operation
 
-Nên có định danh thao tác và cơ chế lặp lại an toàn. Ví dụ, thao tác “áp dụng kế hoạch recovery này” có một khóa idempotency gắn với đúng hồ sơ và ngữ cảnh được phép.
+There should be an operation identifier and a safe replay mechanism. For example, the operation "apply this recovery plan" carries an idempotency key bound to the exact case and authorized context.
 
-Khi nhận lại cùng thao tác, hệ thống:
+Upon receiving the same operation again, the system:
 
-- Trả trạng thái hoặc kết quả đã lưu nếu đã xử lý.
-- Trả trạng thái đang xử lý nếu còn chạy.
-- Từ chối nếu cùng khóa nhưng nội dung hành động khác.
-- Không coi khóa idempotency là bằng chứng xác thực.
+- Returns the stored status or outcome if already processed.
+- Returns processing status if still running.
+- Rejects if the same key carries different action content.
+- Does not treat the idempotency key as authentication evidence.
 
-Khóa không được chỉ là một giá trị toàn cục có thể dùng lại cho mọi tài khoản. Cần ràng buộc với tài khoản, hồ sơ, loại hành động và phạm vi kiểm tra thích hợp.
+The key must not be a single global value reusable across all accounts. It needs to bind to the account, case, action type, and appropriate check scope.
 
-Nếu cần đối chiếu nội dung nhạy cảm giữa các lần gửi, dùng cơ chế bảo vệ phù hợp. Không lưu hoặc log mật khẩu bản rõ, cũng không tạo một dấu băm công khai của mật khẩu chỉ để kiểm tra retry.
+If sensitive content needs to be compared across submissions, use appropriate protection mechanisms. Never log or store plaintext passwords, nor generate a public hash of the password just to validate retries.
 
-### Mã giả cho trường hợp thay đổi cốt lõi trong một transaction
+### Pseudocode for Core Change Within a Single Transaction
 
 ~~~text
 function submitFinalChange(context, attemptId, operationKey, request):
@@ -303,218 +302,218 @@ function submitFinalChange(context, attemptId, operationKey, request):
     return permittedOperationStatus(operation, context)
 ~~~
 
-Mã giả này minh họa trường hợp thay đổi cốt lõi và ranh giới thu hồi liên quan có thể thực hiện trong cùng transaction. Nó không phải cách bảo đảm nguyên tử cho nhiều dịch vụ độc lập.
+This pseudocode illustrates the case where the core change and related revocation boundary can execute within the same transaction. It is not an atomicity guarantee across multiple independent services.
 
-Quyền tra trạng thái sau hoàn tất có thể rất ngắn và chỉ đọc. Nó giúp xử lý phản hồi bị mất, nhưng không được dùng để thêm yếu tố, lấy token mới hoặc truy cập dữ liệu tài khoản.
+Post-completion status-checking permission can be very short-lived and read-only. It helps handle lost responses, but it must not be used to add factors, obtain new tokens, or access account data.
 
-### Khi kết quả còn chưa rõ
+### When the Outcome Is Still Unclear
 
-Giao diện có thể thông báo:
+The UI can inform the user:
 
-> Chưa xác định được kết quả do kết nối bị gián đoạn. Đang kiểm tra trạng thái của thao tác vừa gửi.
+> Unable to confirm outcome due to interrupted connection. Checking the status of the operation just submitted.
 
-Nếu máy chủ trả “đang xử lý”, chờ hoặc kiểm tra lại theo nhịp có giới hạn. Nếu trả “đã hoàn tất”, chuyển sang hướng dẫn phù hợp. Nếu trả “chưa tiếp nhận” một cách đáng tin cậy, có thể gửi lại cùng thao tác trong phạm vi còn hiệu lực.
+If the server returns "processing," wait or re-check at a rate-limited cadence. If it returns "completed," transition to appropriate guidance. If it reliably returns "not received," allow resubmitting the same operation within valid scope.
 
-Không khuyến khích người dùng tạo ngay một yêu cầu recovery khác hoặc bấm liên tục nút xác nhận khi thao tác cũ có thể đang chạy.
+Do not encourage users to immediately start another recovery request or keep clicking confirm while the previous operation might still be running.
 
-## 9. Nhiều tab, nhiều thiết bị và hồ sơ cạnh tranh
+## 9. Multiple Tabs, Multiple Devices, and Competing Cases
 
-### Hai tab của cùng một hồ sơ
+### Two Tabs of the Same Case
 
-Tab A và tab B cùng hiển thị bước nhập mật khẩu mới. Tab A hoàn tất trước. Khi tab B gửi biểu mẫu cũ, máy chủ cần nhận ra hồ sơ đã kết thúc hoặc thao tác đã có kết quả.
+Tab A and tab B both display the new password entry step. Tab A completes first. When tab B submits the stale form, the server needs to recognize the case has ended or the operation already has an outcome.
 
-Nút bị vô hiệu ở tab A không bảo vệ được tab B. Trạng thái và điều kiện phải được kiểm tra tại endpoint thay đổi.
+A disabled button in tab A does not protect tab B. State and conditions must be verified at the mutation endpoint.
 
-Nếu hai tab gửi cùng khóa thao tác, trả kết quả cùng thao tác theo quyền được phép. Nếu gửi hai thao tác khác nhau, quy tắc cạnh tranh phải bảo đảm không có hai lần hoàn tất độc lập từ cùng một phê duyệt.
+If two tabs send the same operation key, return the outcome of that same operation per permitted rights. If they send two different operations, concurrency rules must ensure two independent completions do not occur from the same approval.
 
-### Hai hồ sơ của cùng một tài khoản
+### Two Cases for the Same Account
 
-Hệ thống cần chính sách rõ: cho phép một hồ sơ hiện hành, nhiều hồ sơ có phạm vi riêng, hay thay thế có kiểm soát.
+The system needs a clear policy: allow one active case, multiple separately scoped cases, or controlled replacement.
 
-Không nên tự động hủy mọi hồ sơ cũ chỉ vì có người chưa xác minh tạo một yêu cầu mới. Điều đó có thể trở thành cách làm gián đoạn recovery của người dùng thật.
+Do not automatically cancel all old cases just because an unverified party creates a new request. That can become a way to disrupt recovery for legitimate users.
 
-Tại thời điểm áp dụng thay đổi, vẫn cần ngăn hai hồ sơ cùng dựa vào trạng thái bảo mật cũ rồi lần lượt xóa hoặc thêm yếu tố theo những kế hoạch khác nhau.
+At the moment of applying changes, prevent two cases from both relying on stale security state and sequentially removing or adding factors under different plans.
 
-Có thể dùng phiên bản bảo mật của tài khoản để phát hiện quyết định cũ. Những thay đổi liên quan như credential, kênh recovery hoặc quyền quan trọng làm phiên bản thay đổi; hồ sơ cũ cần được đánh giá lại hoặc kết thúc theo chính sách.
+An account's security version can be used to detect stale decisions. Relevant changes such as credentials, recovery channels, or critical permissions increment the version; older cases should be re-evaluated or terminated per policy.
 
-### Không mặc định mọi xung đột đều là chiếm đoạt
+### Do Not Assume Every Conflict Is a Takeover
 
-Người dùng có thể mở liên kết hai lần hoặc dùng cả điện thoại và máy tính. Cần thông báo rõ khi nào chỉ là trạng thái đã được cập nhật, khi nào phải xác minh lại và khi nào cần xử lý tranh chấp quyền sở hữu.
+Users may open a link twice or use both a phone and a computer. Clearly communicate when state was merely updated, when re-verification is needed, and when ownership disputes require handling.
 
-Việc chuyển tab hoặc đổi mạng cũng không tự tạo lý do để bỏ kiểm tra. Tín hiệu thiết bị và mạng có thể hỗ trợ đánh giá rủi ro, nhưng không thay thế bằng chứng sở hữu.
+Switching tabs or changing networks also does not create a reason to skip checks. Device and network signals can aid risk assessment, but they do not substitute for ownership evidence.
 
-## 10. Gián đoạn giữa các thay đổi bảo mật
+## 10. Interruptions Mid-Way Through Security Changes
 
-Recovery có thể gồm nhiều tác động:
+Recovery can involve multiple effects:
 
-- Thay mật khẩu.
-- Vô hiệu hoặc thay yếu tố xác thực.
-- Thu hồi session và refresh token.
-- Xử lý mã dự phòng, dấu tin cậy thiết bị hoặc quyền ứng dụng.
-- Gửi thông báo.
-- Ghi dấu vết điều tra.
+- Changing password.
+- Disabling or replacing authenticators.
+- Revoking sessions and refresh tokens.
+- Handling backup codes, device trust markers, or app permissions.
+- Sending notifications.
+- Recording audit trails.
 
-Nếu tiến trình dừng ở giữa, không nên chỉ nhìn trạng thái email để kết luận toàn bộ recovery thành công hay thất bại.
+If execution stops mid-way, do not look solely at email status to conclude whether the whole recovery succeeded or failed.
 
-### Phân biệt tác động cốt lõi và tác vụ có thể gửi lại
+### Separating Core Effects from Retryable Tasks
 
-Thay credential và bảo đảm ranh giới cấp quyền là tác động cốt lõi. Thông báo có thể được xếp hàng và gửi lại nếu lỗi, nhưng phải tránh ghi nhận sai rằng người dùng đã nhận hoặc đọc thư.
+Changing credentials and enforcing grant boundaries are core effects. Notifications can be queued and retried on failure, while avoiding falsely recording that the user received or read the message.
 
-Ví dụ, dùng outbox cùng transaction với thay đổi cốt lõi giúp giữ sự kiện cần gửi. Worker gửi lại thông báo không được áp dụng lại thay đổi mật khẩu.
+For example, using an outbox in the same transaction as the core change preserves events to send. Workers retrying notifications must not re-apply the password change.
 
-### Khi thu hồi session ở dịch vụ khác
+### When Session Revocation Is in Another Service
 
-Nếu credential đã đổi nhưng một dịch vụ vẫn chấp nhận refresh token cũ, đối thủ có thể giữ quyền. Chỉ ghi “revocation requested” chưa chứng minh tài khoản đã được làm sạch.
+If credentials changed yet another service still accepts old refresh tokens, an adversary can retain access. Recording only "revocation requested" does not prove the account has been cleaned up.
 
-Cần định nghĩa rõ:
+Clearly define:
 
-1. Khi nào ranh giới thu hồi có hiệu lực?
-2. Quyền nào còn bị hạn chế trong lúc chờ?
-3. Hệ thống phát hiện và xử lý lỗi thu hồi ra sao?
-4. Điều kiện nào cho phép công bố hoàn tất?
-5. Ai chịu trách nhiệm với tác vụ bị kẹt?
+1. When does the revocation boundary take effect?
+2. Which permissions remain restricted while waiting?
+3. How does the system detect and handle revocation failures?
+4. What conditions allow declaring completion?
+5. Who owns stuck tasks?
 
-Có thể dùng phiên bản quyền được kiểm tra khi truy cập, cơ chế thu hồi tập trung hoặc một mô hình phối hợp khác phù hợp với kiến trúc. Không có một lựa chọn duy nhất cho mọi hệ thống; yêu cầu là quyền cũ không tiếp tục được chấp nhận ngoài mức rủi ro đã định.
+Authority versions checked at access time, centralized revocation mechanisms, or another orchestration model suited to the architecture can be used. There is no single choice for every system; the requirement is that old permissions do not continue being accepted beyond defined risk tolerance.
 
-### Hồ sơ đang áp dụng không được bỏ mặc theo timeout giao diện
+### Cases Currently Applying Must Not Be Abandoned on UI Timeout
 
-Nếu thao tác đã được tiếp nhận hợp lệ, việc cookie của người dùng hết hạn sau đó không tự có nghĩa hệ thống phải bỏ dở giữa các thay đổi.
+If an operation was validly accepted, subsequent expiration of the user's cookie does not mean the system should abandon changes mid-flight.
 
-Ngược lại, một tác vụ mới chỉ được xếp hàng cũng không nên giữ quyền áp dụng mãi mãi. Cần có thời hạn thực thi, kiểm tra lại các điều kiện quan trọng trước thay đổi và một trạng thái kết thúc rõ nếu không thể tiếp tục.
+Conversely, a newly queued task should not hold apply permission forever. Execution deadlines, pre-change re-checks of critical conditions, and a clear terminal state if continuation is impossible are needed.
 
-Mất kết nối của người dùng không quyết định các quy tắc này. Trạng thái bền vững và cơ chế điều phối phía máy chủ mới quyết định.
+User connectivity loss does not dictate these rules. Durable state and server-side orchestration decide them.
 
-### Tính lặp lại an toàn của tác vụ nền
+### Idempotency of Background Tasks
 
-Một worker có thể chạy lại sau khi bị dừng. Nó cần biết tác động nào đã áp dụng, không tạo nhiều yếu tố hoặc nhiều session ngoài kế hoạch.
+A worker may restart after being stopped. It needs to know which effects were already applied so it does not create extra factors or sessions outside the plan.
 
-Nếu đã xuất hiện thay đổi bảo mật mới từ một luồng hợp lệ khác, worker không được quay lại áp dụng kế hoạch cũ chỉ vì có một thông điệp chưa xử lý trong hàng đợi.
+If a newer security change already occurred from another legitimate flow, the worker must not go back and apply an obsolete plan just because an unprocessed message sat in the queue.
 
-Không tự khôi phục yếu tố bị nghi xâm nhập để “rollback cho đủ bước”. Với thay đổi bảo mật, quay lui cần một kế hoạch an toàn, không phải luôn đảo ngược mọi thao tác đã làm.
+Never automatically restore a factor suspected of compromise to "roll back completely." With security changes, rolling back requires a safe plan, not blindly reversing every action taken.
 
-## 11. Thiết kế giao diện tiếp tục mà không làm lộ thông tin
+## 11. Designing Continuation UI Without Information Disclosure
 
-Giao diện nên trả lời bốn câu hỏi:
+The UI should answer four questions:
 
-- Tiến trình hiện đang ở đâu?
-- Điều gì đã được xác nhận?
-- Điều gì cần làm tiếp?
-- Nếu không thể tiếp tục, có đường xử lý nào được phép?
+- Where is the process currently?
+- What has already been confirmed?
+- What needs to be done next?
+- If continuation is impossible, what permitted handling path exists?
 
-Thông điệp cần phù hợp với mức quyền của người xem. Trước khi có quyền xem hồ sơ, không trả chi tiết yếu tố xác thực, địa chỉ đầy đủ hoặc lịch sử recovery chỉ vì người dùng nhập một email.
+Messages must fit the viewer's permission level. Before holding permission to view the case, do not return authenticator details, full addresses, or recovery history simply because a user entered an email.
 
-### Ví dụ thông điệp
+### Example Messages
 
-| Trạng thái | Cách diễn đạt minh họa |
+| State | Illustrative phrasing |
 |---|---|
-| Context hết hạn, hồ sơ còn có thể tiếp tục | “Phiên tiếp tục đã hết hạn. Hãy hoàn thành bước xác minh để tiếp tục yêu cầu này.” |
-| Token không còn hợp lệ | “Liên kết này không còn dùng được. Bạn có thể yêu cầu liên kết phù hợp nếu yêu cầu vẫn còn hiệu lực.” |
-| Đang xử lý thay đổi | “Thao tác đang được xử lý. Hãy kiểm tra trạng thái trước khi gửi yêu cầu khác.” |
-| Hồ sơ đã hoàn tất, người xem có quyền tra kết quả | “Yêu cầu đã hoàn tất. Hãy thực hiện bước đăng nhập hoặc xác thực tiếp theo.” |
-| Điều kiện tài khoản thay đổi | “Không thể tiếp tục theo trạng thái cũ. Yêu cầu cần được kiểm tra lại.” |
-| Chưa đủ bằng chứng | “Chưa đủ điều kiện cấp lại quyền. Bạn có thể xem các phương án xác minh được hỗ trợ.” |
+| Context expired, case still resumable | "Your continuation session expired. Please complete the verification step to resume this request." |
+| Token no longer valid | "This link is no longer usable. You can request an appropriate link if the request is still active." |
+| Processing change | "The operation is being processed. Please check status before submitting another request." |
+| Case completed, viewer permitted to see result | "Request completed. Please proceed with the next sign-in or authentication step." |
+| Account conditions changed | "Unable to continue from prior state. The request needs to be checked again." |
+| Insufficient evidence | "Criteria to re-grant access are not yet met. You can review supported verification options." |
 
-Không hiển thị “khôi phục thất bại, hãy tạo tài khoản mới” khi chỉ có một token hết hạn. Cũng không hứa rằng mọi hồ sơ đều sẽ thành công sau thời gian chờ.
+Do not display "recovery failed, create a new account" when only a token expired. Nor promise that every case will succeed after a waiting period.
 
-### Hỗ trợ tiếp cận và sử dụng thực tế
+### Accessibility and Practical Usability
 
-- Cho phép dán mã và nhập bằng bàn phím theo thiết kế an toàn.
-- Hiển thị trạng thái lỗi bằng nội dung có thể đọc được, không chỉ bằng màu.
-- Giải thích khi phải mở liên kết trên thiết bị khác hoặc quay lại trình duyệt ban đầu.
-- Báo thời gian chờ từ dữ liệu máy chủ và tránh bộ đếm tự đặt lại mỗi lần tải trang.
-- Không buộc người dùng ghi nhớ một bí mật đã dùng chỉ để xác định bước tiếp theo.
+- Allow pasting codes and keyboard input per secure design.
+- Display error states with readable text, not solely by color.
+- Explain when a link must be opened on another device or when returning to the original browser is required.
+- Show waiting times from server data and avoid timers resetting on every page load.
+- Do not force users to memorize an already-used secret just to identify the next step.
 
-Nếu cần nhập lại dữ liệu vì không lưu bản nháp nhạy cảm, giải thích ngắn gọn. Sự thuận tiện không nên dựa vào việc giữ mật khẩu hoặc mã recovery trong lưu trữ trình duyệt.
+If re-entering data is necessary because sensitive drafts are not saved, explain briefly. Convenience should not rely on keeping passwords or recovery codes in browser storage.
 
-### Hỗ trợ khách hàng khi tiến trình bị kẹt
+### Customer Support When Progress Is Stuck
 
-Nhân viên có thể xem mã hồ sơ, trạng thái và kết quả kỹ thuật theo quyền của họ. Họ không nên yêu cầu người dùng gửi token, OTP hoặc mã dự phòng vào ticket.
+Agents can view case IDs, states, and technical outcomes per their permissions. They should not ask users to send tokens, OTPs, or backup codes into tickets.
 
-Công cụ hỗ trợ cần phân biệt “không nhận được phản hồi”, “chưa áp dụng”, “đang áp dụng” và “đã áp dụng”. Nếu chỉ có nút “đặt lại toàn bộ”, hỗ trợ dễ làm mất dấu hoặc tạo thêm xung đột.
+Support tools must distinguish "response not received," "not yet applied," "applying," and "applied." Having only a "reset everything" button makes it easy for support to lose tracks or create further conflicts.
 
-Khi thật sự cần ngoại lệ, xử lý theo cơ chế phê duyệt tương ứng. “Người dùng đã thử nhiều lần” không tự là lý do bỏ MFA hoặc chuyển sang một kênh yếu hơn.
+When an exception is genuinely needed, handle it through the corresponding approval mechanism. "The user tried many times" is not by itself a reason to waive MFA or switch to a weaker channel.
 
-## 12. Chống lạm dụng cơ chế tiếp tục
+## 12. Defending Continuation Mechanisms Against Abuse
 
-Đối thủ có thể chủ động tạo gián đoạn hoặc lợi dụng cách hệ thống xử lý gián đoạn.
+Adversaries can actively induce interruptions or exploit how the system handles interruptions.
 
-| Hành vi lạm dụng | Kiểm soát cần có |
+| Abuse behavior | Control needed |
 |---|---|
-| Trình lại token đã tiêu thụ | Token dùng một lần; tiếp tục bằng quyền riêng, không hồi sinh token |
-| Sửa bước trên trình duyệt | Máy chủ kiểm tra trạng thái và quyền cho từng hành động |
-| Dùng mã hồ sơ để dò tiến độ | Xác thực quyền tra cứu, phản hồi tối thiểu và giới hạn phù hợp |
-| Gửi lại liên tục để kéo dài hồ sơ | Hạn tuyệt đối và chính sách phát hành lại |
-| Tạo yêu cầu mới để phá tiến trình của nạn nhân | Không cho yêu cầu chưa xác minh tùy tiện vô hiệu mọi hồ sơ |
-| Thay thiết bị để né kiểm tra | Thiết lập context mới đúng phạm vi và đánh giá lại điều kiện cần thiết |
-| Lặp thao tác sau timeout | Idempotency, lưu kết quả bền vững và kiểm tra quyền |
-| Kích hoạt luồng cũ sau khi tài khoản thay đổi | Phiên bản bảo mật hoặc cơ chế phát hiện quyết định cũ |
-| Gọi API trực tiếp từ context yếu | Phân quyền phía máy chủ, không chỉ điều khiển giao diện |
-| Dùng lỗi dịch vụ để yêu cầu bỏ kiểm soát | Phương án dự phòng được phê duyệt, không tự hạ bằng chứng |
+| Replaying a consumed token | Single-use tokens; continue via separate rights, never revive tokens |
+| Tampering with browser step | Server verifies state and permissions for every action |
+| Using case IDs to probe progress | Authenticate lookup rights, minimal responses, and appropriate rate limits |
+| Repeatedly resending to prolong a case | Absolute deadlines and re-issuance policy |
+| Creating new requests to disrupt a victim's flow | Do not let unverified requests arbitrarily invalidate all cases |
+| Switching devices to evade checks | Establish properly scoped new context and re-evaluate necessary conditions |
+| Repeating operations after timeout | Idempotency, durable result storage, and authorization checks |
+| Triggering old flows after account changes | Security versions or mechanisms detecting stale decisions |
+| Calling APIs directly from weak contexts | Server-side authorization, not just UI controls |
+| Using service errors to demand waiving controls | Approved fallback paths, never lower evidence bar automatically |
 
-Giới hạn tần suất cần xét tài khoản, hồ sơ, nguồn yêu cầu và hành vi. Giới hạn chỉ theo một chiều có thể bị né hoặc bị dùng để chặn nạn nhân.
+Rate limiting needs to consider accounts, cases, request origins, and behaviors. Limiting along a single dimension can be bypassed or used to block victims.
 
-Cũng cần giảm tải từ việc kiểm tra trạng thái: khoảng kiểm tra hợp lý, thời gian lùi khi lỗi và dừng khi hồ sơ kết thúc. Không để một giao diện đang chờ tạo lưu lượng truy vấn vô hạn.
+Also reduce load from status polling: reasonable intervals, backoff on errors, and stopping once the case terminates. Do not let a waiting UI generate infinite query traffic.
 
-## 13. Theo dõi gián đoạn mà không thu thập bí mật
+## 13. Monitoring Interruptions Without Collecting Secrets
 
-Các sự kiện có ích gồm:
+Useful events include:
 
-- Tạo hồ sơ, chấp nhận bằng chứng và ghi checkpoint.
-- Phát hành hoặc hết hạn recovery context.
-- Tiếp tục thành công, yêu cầu xác minh lại hoặc từ chối tiếp tục.
-- Thao tác được tiếp nhận, đang xử lý và kết thúc.
-- Xung đột phiên bản bảo mật hoặc hồ sơ cạnh tranh.
-- Tác vụ thu hồi hoặc thông báo bị lỗi và được xử lý lại.
+- Case creation, evidence acceptance, and checkpoint recording.
+- Issuance or expiration of recovery contexts.
+- Successful continuation, re-verification prompts, or continuation denials.
+- Operations accepted, processing, and terminated.
+- Security version conflicts or competing cases.
+- Revocation or notification tasks failing and retried.
 
-Log nên dùng định danh nội bộ và mã lý do phù hợp. Không ghi token, OTP, mã dự phòng, cookie, mật khẩu hoặc URL recovery đầy đủ.
+Logs should use internal identifiers and appropriate reason codes. Do not log tokens, OTPs, backup codes, cookies, passwords, or full recovery URLs.
 
-### Đọc số liệu theo đúng đơn vị
+### Reading Metrics in the Right Units
 
-Có thể đo tỷ lệ quay lại thành công theo checkpoint, số thao tác có phản hồi mất nhưng đã hoàn tất, thời gian ở trạng thái đang xử lý và số hồ sơ phải bắt đầu lại.
+One can measure successful return rates per checkpoint, operations with lost responses that still completed, time spent in processing state, and cases forced to restart.
 
-Cần phân biệt một người với nhiều lần tải lại, một hồ sơ với nhiều lần gửi email, và một thao tác với nhiều retry. Nếu đếm mọi retry là một lần recovery thất bại, báo cáo sẽ sai lệch.
+Distinguish one person with multiple reloads, one case with multiple emails sent, and one operation with multiple retries. Counting every retry as a failed recovery distorts reports.
 
-Tỷ lệ tiếp tục cao không tự chứng minh an toàn. Nó có thể tăng do hệ thống cho giữ bằng chứng quá lâu. Tỷ lệ bắt đầu lại cao cũng có thể do thiết kế giao diện, nhà cung cấp gửi thư chậm hoặc người dùng thiếu phương án dự phòng.
+A high continuation rate does not by itself prove safety. It could rise because the system lets evidence persist too long. A high restart rate could also stem from UI design, slow mail providers, or users lacking backup options.
 
-Theo dõi cần kết hợp sự cố chiếm đoạt, phản hồi người dùng và kết quả hỗ trợ. Không có khiếu nại ngay không chứng minh không có lạm dụng, vì phát hiện sự cố thường có độ trễ.
+Monitoring needs to combine takeover incidents, user feedback, and support outcomes. Having no immediate complaints does not prove there is no abuse, because incident detection often has lag.
 
-## 14. Các tình huống dùng để kiểm tra thiết kế
+## 14. Scenarios for Design Verification
 
-Bảng sau là các tình huống rà soát cho bài học, không phải kết quả kiểm thử của một hệ thống cụ thể.
+The following table lists review scenarios for this lesson, not test results of a specific system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Đóng tab sau khi tạo hồ sơ | Không tự hủy; khi quay lại phải có quyền phù hợp |
-| Tải lại sau khi xác minh bằng chứng | Dùng checkpoint hợp lệ, không yêu cầu phát lại token đã tiêu thụ |
-| Mất phản hồi ngay sau khi tiêu thụ token | Có đường thiết lập lại quyền tiếp tục; không bật lại token cũ |
-| Token hết hạn nhưng hồ sơ còn hạn | Phát hành hoặc xác minh lại theo chính sách, không mặc định xóa mọi tiến độ |
-| Context hết hạn trong thời gian chờ | Thiết lập lại quyền tiếp tục; không coi hết chờ là đủ xác minh |
-| Chuyển sang thiết bị khác | Chỉ chuyển quyền được phép, không tự bỏ bằng chứng độc lập |
-| Bộ quét mở liên kết email | Không thực hiện thay đổi bảo mật hoặc hoàn tất recovery bằng GET |
-| Timeout ở bước áp dụng mật khẩu mới | Tra kết quả cùng thao tác trước khi làm lại |
-| Hai tab gửi cùng thao tác | Một kết quả logic, không áp dụng hai lần |
-| Hai hồ sơ cạnh tranh | Không cùng hoàn tất dựa trên quyết định bảo mật đã cũ |
-| Người dùng thật thay yếu tố trong lúc hồ sơ cũ chờ | Hồ sơ cũ được đánh giá lại hoặc kết thúc theo chính sách |
-| Worker dừng rồi chạy lại | Không lặp tác động hoặc áp dụng kế hoạch đã mất hiệu lực |
-| Thu hồi session bị lỗi | Không báo tài khoản đã an toàn chỉ vì đã gửi lệnh thu hồi |
-| Thông báo email gửi lỗi sau khi thay đổi thành công | Gửi lại thông báo, không lặp thay đổi credential |
-| Mã hồ sơ bị lộ | Không đủ để tra thông tin nhạy cảm hoặc thực hiện recovery |
-| Người dùng liên tục bấm gửi lại | Không kéo dài quyền vô hạn hoặc gây mất hiệu lực tùy tiện cho hồ sơ hợp lệ |
+| Closing tab after creating case | Not automatically cancelled; returning requires proper authority |
+| Reloading after verifying evidence | Use valid checkpoint; do not require replaying consumed token |
+| Losing response right after consuming token | Path exists to re-establish continuation rights; do not re-enable old token |
+| Token expired while case remains valid | Re-issue or re-verify per policy; do not blindly wipe all progress |
+| Context expired during waiting period | Re-establish continuation rights; do not treat wait expiry as verification |
+| Switching to another device | Transfer only permitted rights; do not auto-waive independent evidence |
+| Scanner opens email link | Perform no security change or recovery completion via GET |
+| Timeout at new-password apply step | Query outcome of same operation before retrying |
+| Two tabs submit same operation | One logical outcome; do not apply twice |
+| Two competing cases | Must not both complete based on stale security decision |
+| Real user changes factor while old case waits | Old case is re-evaluated or closed per policy |
+| Worker stops and restarts | Do not repeat effects or apply invalidated plan |
+| Session revocation fails | Do not report account is safe just because revocation command was sent |
+| Notification email fails after change succeeded | Retry notification; do not repeat credential change |
+| Case ID leaked | Insufficient to query sensitive details or execute recovery |
+| User repeatedly clicks resend | Do not extend rights indefinitely or arbitrarily invalidate legitimate cases |
 
-## 15. Áp dụng lại vào hành trình của Mai
+## 15. Re-applying to Mai's Journey
 
-Mai bắt đầu recovery trên máy tính nhưng mở email trên điện thoại. Sau khi hoàn thành bước xác nhận kênh, cô quay lại máy tính và nhận được thông báo phiên tiếp tục đã hết hạn.
+Mai starts recovery on her computer but opens the email on her phone. After completing the channel confirmation step, she returns to her computer and receives a notice that her continuation session expired.
 
-Một hành trình phù hợp có thể là:
+An appropriate journey could proceed as:
 
-1. Hồ sơ và checkpoint vẫn tồn tại phía máy chủ trong thời hạn cho phép.
-2. Máy tính thiết lập lại quyền tiếp tục theo quy trình, không chỉ dựa vào việc Mai nhập đúng email.
-3. Hệ thống xác định bằng chứng nào còn hợp lệ và yêu cầu lại những bằng chứng cần thiết.
-4. Sau khi đủ điều kiện, Mai gửi thay đổi cuối cùng với định danh thao tác đã được ràng buộc.
-5. Nếu mất mạng, giao diện tra kết quả cùng thao tác thay vì tạo thêm một lần thay đổi.
-6. Nếu đã hoàn tất, Mai được hướng dẫn bước xác thực tiếp theo; context recovery không trở thành quyền truy cập toàn bộ tài khoản.
-7. Các tác vụ thông báo và xử lý quyền tồn tại được theo dõi theo trạng thái thực tế.
+1. The case and checkpoints still exist on the server within permitted deadlines.
+2. The computer re-establishes continuation rights through the designed process, not merely based on Mai entering the right email.
+3. The system determines which evidence remains valid and re-requests what is required.
+4. Once eligible, Mai submits the final change with a bound operation identifier.
+5. If network drops, the UI queries the outcome of the same operation rather than creating another modification.
+6. Once completed, Mai is guided to the next authentication step; the recovery context does not become full account access.
+7. Notifications and existing-permission handling tasks are tracked by actual state.
 
-Nếu trong lúc Mai rời trang, một luồng khác đã thay yếu tố hoặc có tín hiệu chiếm đoạt, hệ thống không tiếp tục từ checkpoint cũ một cách máy móc. Nó đánh giá lại theo trạng thái mới.
+If while Mai was away another flow changed factors or compromise signals appeared, the system does not mechanically continue from old checkpoints. It re-evaluates against the new state.
 
-Khả năng tiếp tục an toàn dựa trên ba điều: **tiến độ được ghi bền vững, quyền được kiểm tra lại và kết quả thay đổi được xác định rõ**. Giữ lại một màn hình hoặc cho token cũ hoạt động thêm lần nữa không đáp ứng được ba điều đó.
+Safe continuation rests on three things: **progress is durably recorded, permissions are re-checked, and change outcomes are clearly determined**. Keeping a screen open or letting an old token work one more time satisfies none of those three.

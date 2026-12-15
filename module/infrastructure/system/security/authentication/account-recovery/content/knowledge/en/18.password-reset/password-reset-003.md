@@ -1,200 +1,200 @@
-# Password reset policy — Chính sách đặt lại mật khẩu
+# Password Reset Policy
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Password Reset** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, bài học này trình bày cách thiết kế chính sách đặt lại mật khẩu để người dùng lấy lại quyền truy cập mà không tạo đường tắt chiếm đoạt tài khoản.
+In the **Password Reset** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, this lesson explains how to design a password reset policy so users regain access without creating shortcuts for account takeover.
 
-Một chính sách reset cần trả lời được: **ai được đặt lại mật khẩu nào, dựa trên bằng chứng gì, quyền đó có hiệu lực bao lâu và hệ thống phải thu hồi những gì sau thay đổi?**
+A reset policy must answer: **who is permitted to reset which password, based on what proof, how long does that authority last, and what must the system revoke afterward?**
 
-Chính sách không chỉ gồm độ dài mật khẩu và thời gian sống của liên kết. Nó là hợp đồng giữa sản phẩm, dịch vụ xác thực, bộ phận hỗ trợ và vận hành.
+Policy is not merely password length and link lifetime. It is a contract among product, authentication service, support, and operations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại đổi mật khẩu, quên mật khẩu và khôi phục tài khoản bị chiếm.
-- Xác định bằng chứng cần có theo loại tài khoản và tình trạng rủi ro.
-- Định nghĩa điều kiện của mật khẩu mới, quyền reset và vòng đời yêu cầu.
-- Thiết kế việc thu hồi session, giữ nguyên yêu cầu MFA và xử lý lỗi.
-- Biểu diễn quyết định bằng dữ liệu có phiên bản để triển khai và audit.
+- Classify password change, forgotten password, and compromised-account recovery.
+- Determine required proof by account type and risk posture.
+- Define requirements for the new password, reset authority, and request lifecycle.
+- Design session revocation, MFA preservation, and error handling.
+- Represent decisions as versioned data for implementation and auditing.
 
-Các bảng, tham số và mã giả trong bài là **chính sách tham khảo của một sản phẩm minh họa**, không phải cấu hình mặc định bắt buộc của NIST hoặc OWASP. Khi áp dụng, cần đối chiếu mô hình đe dọa, mức đảm bảo được yêu cầu và khả năng thực thi của toàn hệ thống.
+The tables, parameters, and pseudocode in this lesson are **reference policy for an illustrative product**, not mandatory defaults from NIST or OWASP. When applying them, align with the threat model, required assurance level, and enforcement capabilities of the entire system.
 
-## 2. Phân biệt các luồng trước khi viết chính sách
+## 2. Distinguishing Flows Before Writing Policy
 
-| Luồng | Người dùng còn gì? | Mục tiêu | Ranh giới cần giữ |
+| Flow | What Does the User Still Have? | Goal | Boundary to Preserve |
 | --- | --- | --- | --- |
-| Đổi mật khẩu chủ động | Có phiên hợp lệ và có thể xác thực lại | Thay mật khẩu trong điều kiện bình thường | Session đang mở không tự đủ để thay bí mật |
-| Quên mật khẩu | Không nhớ mật khẩu, còn phương thức được chấp nhận | Cấp quyền đặt một mật khẩu mới | Không bắt nhập mật khẩu đã quên; dùng bằng chứng khác |
-| Thay mật khẩu bằng authenticator còn lại | Có thể xác thực bằng phương tiện khác đủ điều kiện | Gắn mật khẩu thay thế theo chính sách | Không hạ mức kiểm tra vì đây là mật khẩu |
-| Khôi phục sau chiếm đoạt | Có thể mất cả session, kênh recovery hoặc MFA | Khôi phục quyền kiểm soát thực tế | Đổi mật khẩu đơn lẻ có thể chưa đuổi được đối tượng |
-| Quản trị viên hỗ trợ | Có hồ sơ và quyền xử lý được giao | Hướng dẫn hoặc cho phép quy trình xác minh | Không biết hoặc gửi mật khẩu mới thay người dùng |
-| Tài khoản chỉ dùng SSO | Mật khẩu thuộc identity provider | Chuyển đến đúng cơ quan quản lý credential | Ứng dụng không tự tạo mật khẩu cục bộ |
-| Tài khoản chỉ dùng passkey | Không có mật khẩu cục bộ | Dùng luồng phù hợp với passkey | Không tự thêm đường đăng nhập bằng mật khẩu yếu hơn |
+| Proactive password change | Valid session and ability to re-authenticate | Change password under normal conditions | An open session alone is insufficient to change secrets |
+| Forgotten password | Forgot password, still has an accepted method | Grant permission to set a new password | Do not require entering the forgotten password; use alternative proof |
+| Replace password using remaining authenticator | Can authenticate with another eligible method | Bind a replacement password per policy | Do not lower verification checks just because the target is a password |
+| Post-compromise recovery | May have lost sessions, recovery channels, or MFA | Restore actual control | Changing the password alone may not evict the attacker |
+| Administrator support | Has assigned case and handling permissions | Guide or authorize a verification workflow | Must not know or send a new password on the user's behalf |
+| SSO-only account | Password belongs to identity provider | Route to the credential-managing authority | Application must not create a local password |
+| Passkey-only account | No local password exists | Use a passkey-appropriate flow | Do not silently add a weaker password login path |
 
-NIST phân biệt việc thay mật khẩu khi còn xác thực được bằng authenticator khác với account recovery khi không còn đủ phương tiện để đạt mức xác thực mong muốn. Sự phân loại này ảnh hưởng tới yêu cầu gắn credential và bằng chứng cần dùng. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery)
+NIST distinguishes changing a password when still able to authenticate via another authenticator from account recovery when insufficient means remain to reach the desired assurance level. This classification affects credential-binding requirements and the proof required. [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery)
 
-Trong bài, từ **reset** chỉ việc cấp quyền đặt lại mật khẩu. Không mặc nhiên bao gồm đổi email, xóa TOTP, gỡ passkey hoặc mở lại tài khoản đã bị quản trị viên đình chỉ.
+In this lesson, the term **reset** refers strictly to granting authority to set a new password. It does not implicitly include changing email, deleting TOTP, removing passkeys, or reopening an account suspended by an administrator.
 
-## 3. Các nguyên tắc làm nền cho chính sách
+## 3. Foundational Principles for Policy
 
-### 3.1. Xác định đúng nơi sở hữu mật khẩu
+### 3.1. Identify Where Password Ownership Resides
 
-Dịch vụ cần xác định tài khoản có mật khẩu cục bộ hay do hệ thống bên ngoài quản lý. Với tài khoản SSO, giao diện có thể hướng dẫn đến IdP theo cấu hình tin cậy; không nhận một URL do người yêu cầu tự cung cấp.
+The service must determine whether an account has a local password or is managed by an external system. For SSO accounts, the UI may guide users to the IdP per trusted configuration; never accept a URL supplied by the requester.
 
-Một tenant có thể hỗ trợ cả SSO lẫn tài khoản cục bộ. Phân loại phải dựa trên bản ghi tài khoản và chính sách tenant, không chỉ đoán từ hậu tố email.
+One tenant may support both SSO and local accounts. Classification must rely on account records and tenant policy, not merely guessing from email suffixes.
 
-### 3.2. Tách bằng chứng khỏi tín hiệu rủi ro
+### 3.2. Separate Proof from Risk Signals
 
-Bằng chứng giúp chứng minh quyền kiểm soát theo phương thức được chấp nhận. Tín hiệu rủi ro cho biết cần điều tra, tăng kiểm tra hoặc giới hạn thao tác.
+Proof demonstrates control through an accepted method. Risk signals indicate whether to investigate, increase verification, or restrict operations.
 
-Ví dụ:
+For example:
 
-- Một authenticator đã gắn với tài khoản, được xác thực lại đúng cách, là bằng chứng trong nhánh được cấu hình.
-- Một mã recovery được kiểm tra theo quy trình có thể là bằng chứng trong bộ phương thức được chấp nhận.
-- IP quen, vị trí thường dùng và cookie thiết bị là ngữ cảnh.
-- Biết tên, ngày sinh hoặc kể đúng lịch sử công việc không tự tạo quyền reset.
+- An authenticator already bound to the account, properly re-authenticated, serves as proof in a configured branch.
+- A recovery code verified through the workflow can serve as proof within the accepted set of methods.
+- Familiar IP, usual location, and device cookies are context.
+- Knowing a name, date of birth, or recounting work history does not by itself create reset authority.
 
-Điểm rủi ro thấp không bù cho việc thiếu bằng chứng tối thiểu. Hai email trong cùng hộp thư cũng không phải hai nguồn độc lập.
+A low risk score does not compensate for lacking minimum proof. Two emails inside the same mailbox are also not two independent sources.
 
-### 3.3. Cấp quyền hẹp, không cấp luôn phiên ứng dụng
+### 3.3. Grant Narrow Authority, Never Immediate Application Sessions
 
-Một quyền reset chỉ nên cho phép đặt mật khẩu của đúng tài khoản trong đúng luồng. Nó không được dùng để đọc dữ liệu cá nhân, tạo API key hoặc đổi phương tiện recovery.
+A reset grant should only permit setting the password for the exact account in the exact flow. It must not be usable to read personal data, create API keys, or change recovery methods.
 
-Đặt mật khẩu thành công không làm người yêu cầu tự động đạt MFA. Với tài khoản bắt buộc yếu tố thứ hai, lần đăng nhập tiếp theo vẫn phải đáp ứng yêu cầu đó.
+Successfully setting a password does not automatically satisfy MFA for the requester. For accounts requiring a second factor, the next sign-in must still meet that requirement.
 
-### 3.4. Không thay đổi tài khoản từ yêu cầu chưa xác minh
+### 3.4. Do Not Alter the Account from Unverified Requests
 
-Việc một người nhập email vào biểu mẫu không đủ để:
+Someone entering an email into a form is not enough to:
 
-- Khóa đăng nhập bình thường.
-- Thu hồi mật khẩu hoặc session đang hoạt động.
-- Đổi địa chỉ nhận mã.
-- Đặt cờ bắt buộc đổi mật khẩu.
-- Xóa yêu cầu recovery hợp lệ của chủ tài khoản.
+- Lock normal sign-in.
+- Revoke passwords or active sessions.
+- Change the delivery address for codes.
+- Set a forced password-change flag.
+- Delete the account owner's valid recovery requests.
 
-Các hàng rào chống lạm dụng có thể hạn chế việc gửi yêu cầu mới. Hành động rộng hơn đối với tài khoản cần căn cứ và thẩm quyền phù hợp.
+Abuse-prevention barriers may limit submitting new requests. Broader actions on an account require proper grounds and authority.
 
-## 4. Ma trận quyết định reset
+## 4. Reset Decision Matrix
 
-### 4.1. Dữ liệu đầu vào của quyết định
+### 4.1. Decision Inputs
 
-Chính sách tham khảo xét các nhóm thông tin:
+The reference policy evaluates these information groups:
 
-| Nhóm | Ví dụ |
+| Group | Examples |
 | --- | --- |
-| Đối tượng | Tenant, tài khoản, nơi quản lý credential, vai trò đặc quyền |
-| Trạng thái | Active, disabled, đang tranh chấp, đang bị hạn chế bởi xử lý sự cố |
-| Bằng chứng | Phương thức, kết quả, thời điểm, thời hạn, ràng buộc với yêu cầu |
-| Cấu hình an ninh | MFA bắt buộc, kênh recovery, phiên bản cấu hình |
-| Nguy cơ | Thay đổi kênh gần đây, hành vi bất thường, lịch sử yêu cầu |
-| Khả năng thực thi | Có thu hồi được session và cập nhật credential nhất quán không? |
+| Subject | Tenant, account, where credentials are managed, privileged roles |
+| State | Active, disabled, disputed, restricted by incident response |
+| Proof | Method, outcome, timestamp, expiration, binding to request |
+| Security configuration | Required MFA, recovery channels, configuration version |
+| Threat | Recent channel changes, anomalous behavior, request history |
+| Enforcement capability | Can sessions be revoked and credentials updated consistently? |
 
-Chỉ lấy những dữ liệu cần cho quyết định. Không thu thập thêm giấy tờ hoặc dữ liệu thiết bị chỉ vì biểu mẫu có thể chứa chúng.
+Collect only data needed for the decision. Do not collect extra identity documents or device data merely because a form can contain them.
 
-### 4.2. Bảng xử lý minh họa
+### 4.2. Illustrative Handling Table
 
-| Trường hợp | Kết quả chính sách | Điều kiện hoặc bước tiếp theo |
+| Case | Policy Outcome | Condition or Next Step |
 | --- | --- | --- |
-| Tài khoản cục bộ thông thường, kênh recovery đã thiết lập, đủ bằng chứng theo profile | Cho phép quyền PASSWORD_RESET giới hạn | Thời hạn ngắn, đúng tài khoản, không có điều kiện chặn |
-| Có authenticator khác đủ điều kiện | Chuyển nhánh xác thực lại để thay mật khẩu | Kiểm tra phương tiện và yêu cầu của nhánh binding |
-| Có MFA nhưng chỉ mất mật khẩu | Giữ nguyên cấu hình MFA | Bằng chứng cho việc reset theo profile; không tự xóa yếu tố thứ hai |
-| Mất cả mật khẩu và toàn bộ MFA | Chuyển account recovery | Cần bộ bằng chứng của luồng đó; không coi email đơn lẻ mặc nhiên đủ |
-| Mật khẩu hoặc session có dấu hiệu bị chiếm | Nhánh xử lý sự cố | Xét lại kênh recovery, session, token và thay đổi trái phép |
-| Tài khoản đặc quyền | Nhánh đặc quyền | Bằng chứng phù hợp và phê duyệt theo phân tách nhiệm vụ |
-| Email recovery vừa thay trong hoàn cảnh đáng ngờ | Tạm dừng hoặc yêu cầu xác minh bổ sung | Không chỉ tin địa chỉ mới đang có trong DB |
-| Tài khoản do IdP quản lý | Chuyển đến IdP tin cậy | Không tạo credential cục bộ ngoài chính sách |
-| Tài khoản disabled do quản trị | Giữ trạng thái disabled | Reset mật khẩu không phải quyền khôi phục tư cách truy cập |
-| Không còn phương thức được chấp nhận | Chưa cấp quyền reset | Hướng dẫn quy trình thay thế được phê chuẩn, nếu có |
+| Normal local account, established recovery channel, sufficient proof per profile | Grant scoped `PASSWORD_RESET` authority | Short lifetime, exact account, no blocking conditions |
+| Other eligible authenticator available | Route to re-authentication branch to change password | Check method and binding-branch requirements |
+| Has MFA but only forgot password | Preserve MFA configuration | Proof for reset per profile; do not auto-delete second factor |
+| Lost both password and all MFA | Route to account recovery | Requires that flow's proof bundle; single email is not assumed sufficient |
+| Password or session shows compromise indicators | Incident-handling branch | Review recovery channels, sessions, tokens, and unauthorized changes |
+| Privileged account | Privileged branch | Appropriate proof and approval under separation of duties |
+| Recovery email recently changed under suspicious circumstances | Pause or require additional verification | Do not blindly trust the new address currently in DB |
+| IdP-managed account | Route to trusted IdP | Do not create out-of-policy local credentials |
+| Administratively disabled account | Keep disabled state | Password reset is not permission to restore access eligibility |
+| No accepted methods remain | Do not grant reset authority yet | Guide to an approved alternative workflow, if one exists |
 
-“Cho phép” trong bảng là cho phép một thao tác giới hạn, không có nghĩa đã hoàn tất recovery.
+"Grant" in the table means permitting a bounded operation, not that recovery is complete.
 
-Một profile chỉ dùng liên kết email cho tài khoản thông thường cần chấp nhận rõ nguy cơ hộp thư bị chiếm. Không áp dụng profile đó cho mọi loại tài khoản và không tuyên bố nó đáp ứng AAL2 chỉ vì token dài hoặc email đã được xác minh.
+A profile relying solely on an email link for standard accounts must explicitly accept the risk of mailbox compromise. Do not apply that profile to every account type and never claim it satisfies AAL2 merely because the token is long or the email was verified.
 
-### 4.3. Mức đảm bảo và ngoại lệ
+### 4.3. Assurance Levels and Exceptions
 
-Nếu hệ thống có yêu cầu AAL hoặc IAL, cần ánh xạ từng phương thức recovery tới yêu cầu tương ứng. Hai nhân viên cùng duyệt không tự tạo thành hai yếu tố xác thực và không tự nâng mức đảm bảo.
+If the system has AAL or IAL requirements, each recovery method must map to its corresponding requirement. Two staff members approving together do not automatically constitute two authentication factors and do not automatically raise the assurance level.
 
-Quy trình xác minh lại danh tính cũng không thể được giả định tồn tại cho mọi tài khoản. Cần có quan hệ phù hợp với danh tính đã thiết lập, phương pháp được chấp nhận và dữ liệu cần thiết.
+Identity re-verification workflows also cannot be assumed to exist for every account. There must be an appropriate link to established identity, accepted methods, and necessary data.
 
-NIST có yêu cầu recovery khác nhau theo IAL và AAL, đồng thời yêu cầu thông báo recovery. Một chính sách sản phẩm cần kiểm tra các điều kiện đó nếu tuyên bố áp dụng tiêu chuẩn, thay vì suy từ một nhãn “high risk”. [NIST SP 800-63B-4, Recovery Requirements by IAL/AAL](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery-requirements)
+NIST specifies different recovery requirements by IAL and AAL, and requires recovery notifications. A product policy must verify those conditions if claiming standards alignment, rather than inferring from a "high risk" label. [NIST SP 800-63B-4, Recovery Requirements by IAL/AAL](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery-requirements)
 
-Ngoại lệ phải có phạm vi, người có thẩm quyền, hạn hiệu lực và lý do có thể audit. Yêu cầu khẩn cấp hoặc chức danh của người gọi không tự miễn bằng chứng.
+Exceptions must have a scope, an authorized approver, an expiration, and an auditable reason. Urgency or the caller's job title does not automatically waive proof.
 
-## 5. Chính sách cho mật khẩu mới
+## 5. Policy for the New Password
 
-### 5.1. Một hợp đồng dùng chung giữa đăng ký, đổi và reset
+### 5.1. One Shared Contract Across Registration, Change, and Reset
 
-Đường reset phải gọi cùng chính sách kiểm tra mật khẩu đang được sử dụng cho việc thiết lập credential. Không duy trì một regex đơn giản hơn chỉ vì người dùng đang ở trang quên mật khẩu.
+The reset path must invoke the same password-checking policy used for credential setup. Never maintain a simpler regex just because the user is on the forgot-password page.
 
-NIST SP 800-63B-4 yêu cầu tối thiểu 15 ký tự khi mật khẩu được dùng như cơ chế đơn yếu tố; mật khẩu chỉ dùng trong MFA có thể ngắn hơn nhưng tối thiểu 8 ký tự. Khi tính độ dài Unicode, mỗi code point được tính là một ký tự. NIST cũng khuyến nghị cho phép độ dài tối đa ít nhất 64 ký tự. [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver)
+NIST SP 800-63B-4 requires a minimum of 15 characters when passwords are used as a single-factor mechanism; passwords used only within MFA may be shorter, with a minimum of 8 characters. When counting Unicode length, each code point counts as one character. NIST also recommends allowing a maximum length of at least 64 characters. [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver)
 
-Sản phẩm minh họa chọn tối thiểu 15 và tối đa 128 code point cho mọi mật khẩu cục bộ, đồng thời có giới hạn byte đủ lớn để xử lý an toàn. Đây là lựa chọn nội bộ; không phải quy định mọi hệ thống phải dùng đúng 128.
+The illustrative product selects a minimum of 15 and a maximum of 128 code points for all local passwords, along with a byte limit large enough for safe processing. This is an internal choice; it is not a rule that every system must use 128.
 
-Các quy tắc của profile minh họa:
+Rules of the illustrative profile:
 
-- Chấp nhận passphrase, Unicode và khoảng trắng theo hợp đồng nhập liệu.
-- Không âm thầm cắt chuỗi, bỏ dấu hoặc chuyển chữ thường.
-- Kiểm tra toàn bộ mật khẩu với blocklist đã được duyệt.
-- Không yêu cầu một mẫu cố định gồm chữ hoa, chữ thường, số và ký tự đặc biệt.
-- Cho phép trình quản lý mật khẩu, dán và tự điền.
-- Hiển thị lý do từ chối mật khẩu mới mà không đưa bí mật vào thông báo hoặc log.
+- Accept passphrases, Unicode, and spaces per the input contract.
+- Do not silently truncate strings, strip diacritics, or lowercase.
+- Check the entire password against an approved blocklist.
+- Do not enforce a fixed composition pattern of uppercase, lowercase, digits, and special characters.
+- Allow password managers, pasting, and autofill.
+- Display rejection reasons for the new password without putting the secret in messages or logs.
 
-NIST giải thích ở bộ hướng dẫn triển khai Revision 4 rằng không áp đặt composition rules và không bắt đổi mật khẩu định kỳ tùy tiện. Thay đổi do có bằng chứng compromise là tình huống khác với lịch đổi mỗi 90 ngày. [NIST Digital Identity Guidelines, Implementation FAQ](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/index.html)
+NIST explains in its Revision 4 implementation guidance not to impose composition rules and not to force arbitrary periodic password rotation. Changing due to evidence of compromise is a different situation from a 90-day rotation schedule. [NIST Digital Identity Guidelines, Implementation FAQ](https://pages.nist.gov/800-63-4-Implementation-Resources/faqs/index.html)
 
-### 5.2. Chuẩn hóa và kiểm tra blocklist
+### 5.2. Normalization and Blocklist Checks
 
-Nếu hỗ trợ chuẩn hóa Unicode, lưu phiên bản xử lý và sử dụng cùng quy tắc khi tạo lẫn xác minh credential. Không mang quy tắc so sánh câu trả lời bảo mật sang mật khẩu: việc tự lowercase hoặc bỏ khoảng trắng có thể thay đổi bí mật mà người dùng định chọn.
+If Unicode normalization is supported, store the processing version and use the exact same rule during both credential creation and verification. Never carry security-question comparison rules over to passwords: lowercasing or stripping whitespace can alter the secret the user intended to choose.
 
-Blocklist nên bao gồm các giá trị phổ biến, đã lộ hoặc đặc biệt dễ đoán trong ngữ cảnh ứng dụng. Không cấm một passphrase dài chỉ vì nó chứa một từ đơn trong từ điển.
+The blocklist should cover common, breached, or particularly guessable values in the application's context. Do not reject a long passphrase merely because it contains a single dictionary word.
 
-Không gửi mật khẩu đầy đủ tới dịch vụ bên thứ ba để kiểm tra. Có thể dùng dữ liệu blocklist nội bộ hoặc một cơ chế tra cứu được đánh giá phù hợp về quyền riêng tư. Chính sách cần quy định trạng thái khi thành phần kiểm tra không sẵn sàng; ví dụ dùng bản dữ liệu cục bộ còn hiệu lực hoặc tạm hoãn commit.
+Never send the full password to a third-party service for checking. An internal blocklist dataset or a lookup mechanism evaluated for privacy suitability can be used. Policy must specify behavior when the checker is unavailable; for instance, using a valid local dataset or temporarily deferring commit.
 
-### 5.3. Lưu mật khẩu và chính sách tái sử dụng
+### 5.3. Password Storage and Reuse Policy
 
-Mật khẩu mới cần được bảo vệ bằng thuật toán lưu mật khẩu đã được phê chuẩn với salt riêng; không lưu plaintext hoặc chỉ dùng hash nhanh. OWASP cung cấp hướng dẫn lựa chọn hàm băm như Argon2id và cách quản trị tham số. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+The new password must be protected with an approved password-storage algorithm using a per-password salt; never store plaintext or use only a fast hash. OWASP provides guidance on choosing hashing functions like Argon2id and managing parameters. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
-Khi buộc thay do compromise, profile minh họa không cho chọn lại chính mật khẩu đang bị thay. Nếu có yêu cầu lịch sử mật khẩu, cần quy định rõ phạm vi và thời hạn giữ verifier cũ; không giữ vô hạn hoặc giữ plaintext để đối chiếu.
+When forcing a change due to compromise, the illustrative profile disallows choosing the exact password being replaced. If a password history requirement exists, clearly define the scope and retention window for old verifiers; never keep them indefinitely or keep plaintext for comparison.
 
-Độ dài, hash mạnh và blocklist không sửa được việc cấp quyền reset cho sai người. Chính sách mật khẩu và chính sách xác minh phải cùng được đáp ứng.
+Length, strong hashing, and blocklists cannot fix granting reset authority to the wrong person. Password policy and verification policy must both be satisfied.
 
-## 6. Chính sách tiếp nhận và gửi yêu cầu
+## 6. Request Intake and Delivery Policy
 
-### 6.1. Phản hồi không tiết lộ tài khoản
+### 6.1. Account-Non-Enumerating Responses
 
-Một thông điệp tiếp nhận phù hợp có thể là:
+An appropriate intake message might be:
 
-> Nếu thông tin phù hợp với tài khoản đủ điều kiện, hướng dẫn đặt lại mật khẩu sẽ được gửi qua kênh đã đăng ký.
+> If the information matches an eligible account, password reset instructions will be sent via the registered channel.
 
-Không trả thông điệp khác nhau như “email không tồn tại”, “tài khoản này có MFA” hoặc “đây là quản trị viên”. Cũng cần xét status code, kích thước response và thời gian xử lý, không chỉ câu chữ.
+Do not return differing messages like "email does not exist," "this account has MFA," or "this is an administrator." Also consider status codes, response sizes, and processing times, not only wording.
 
-OWASP khuyến nghị phản hồi nhất quán để chống liệt kê tài khoản, bảo vệ trước gửi yêu cầu quá mức và dùng token có tính ngẫu nhiên an toàn, dùng một lần, có hạn. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends consistent responses to prevent account enumeration, protecting against excessive requests, and using cryptographically random, single-use, time-limited tokens. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Xử lý bất đồng bộ có thể giúp giảm khác biệt thời gian rõ rệt. Không nên hứa toàn bộ endpoint luôn có thời gian giống hệt nhau; cơ chế còn cần được thiết kế để tránh cạn hàng đợi và spam kênh gửi.
+Asynchronous processing can help reduce obvious timing differences. Never promise that the entire endpoint will always have identical timing; the mechanism must also be designed to avoid queue exhaustion and delivery-channel spam.
 
-### 6.2. Kênh nhận và các thay đổi gần đây
+### 6.2. Delivery Channels and Recent Changes
 
-Chỉ dùng kênh recovery đã được thiết lập theo chính sách. Không cho client nhập một email khác rồi dùng nó làm đích gửi chỉ vì email đó “dễ truy cập hơn”.
+Only use recovery channels established per policy. Never let the client enter a different email and use it as the destination just because that email is "easier to access."
 
-Khi kênh vừa thay đổi, policy engine cần xem căn cứ của thay đổi và các dấu hiệu compromise. Một khoảng chờ có thể tạo cơ hội phát hiện, nhưng không biến địa chỉ chưa đáng tin thành bằng chứng hợp lệ.
+When a channel recently changed, the policy engine must inspect the basis for the change and compromise indicators. A waiting period can create a window for detection, but it does not turn an untrusted address into valid proof.
 
-Không tự khôi phục địa chỉ cũ mà không đánh giá: nó có thể đã được thay vì người dùng mất quyền kiểm soát. Cũng không gửi dữ liệu nhạy cảm tới tất cả địa chỉ lịch sử.
+Never automatically restore an old address without evaluation: it may have been changed because the user lost control of it. Also avoid sending sensitive data to all historical addresses.
 
-### 6.3. Giới hạn gửi và chính sách resend
+### 6.3. Delivery Limits and Resend Policy
 
-Thiết kế tham khảo dùng nhiều hạn mức: theo tài khoản, nguồn mạng, thiết bị, tenant và năng lực nhà cung cấp. Hạn mức phải được chia sẻ giữa các instance.
+The reference design uses multiple quotas: by account, network source, device, tenant, and provider capacity. Quotas must be shared across instances.
 
-Ví dụ sản phẩm chọn tối đa hai reset link đang hoạt động cho một tài khoản và ba lần gửi trong một giờ. Các giá trị này chỉ minh họa; cần đánh giá khả năng gửi email, hành vi người dùng và nguy cơ tấn công.
+For example, the product chooses at most two active reset links per account and three deliveries per hour. These values are illustrative only; evaluate email deliverability, user behavior, and attack risks.
 
-Khi đạt giới hạn, có thể gộp hoặc trì hoãn yêu cầu mới. Không tự thu hồi link hợp lệ đang có chỉ vì một người chưa xác thực tiếp tục bấm quên mật khẩu. Nếu mỗi lần gửi vô danh đều vô hiệu hóa link trước, đối tượng có thể khiến chủ tài khoản không bao giờ hoàn tất.
+When limits are reached, new requests may be coalesced or delayed. Do not automatically revoke existing valid links solely because an unauthenticated party keeps clicking forgot-password. If every anonymous submission invalidates the previous link, an attacker can prevent the account owner from ever completing recovery.
 
-Resend không được xóa ngân sách thử hoặc kéo dài vô hạn thời hạn tuyệt đối. Sau một lần đặt mật khẩu thành công, toàn bộ quyền reset liên quan đến phiên bản mật khẩu cũ phải hết hiệu lực.
+Resending must not reset attempt budgets or infinitely extend the absolute expiry. After one successful password set, all reset rights tied to the old password version must expire.
 
-CAPTCHA, nếu có, chỉ là lớp chống tự động hóa. Nó không chứng minh quyền sở hữu tài khoản và cần có phương án tiếp cận cho người dùng gặp khó khăn khi tương tác.
+CAPTCHA, if present, is only an anti-automation layer. It does not prove account ownership and needs accessibility alternatives for users who have difficulty interacting with it.
 
-## 7. Chính sách cho token và reset session
+## 7. Policy for Tokens and Reset Sessions
 
-### 7.1. Nội dung quyền được cấp
+### 7.1. Contents of Granted Authority
 
-Một bản ghi quyền reset cần biểu diễn tối thiểu:
+A reset-grant record should minimally represent:
 
 ~~~text
 request_id
@@ -211,181 +211,181 @@ status
 token_digest
 ~~~
 
-Credential version giúp quyền cũ hết hiệu lực khi mật khẩu đã thay. Recovery config version giúp phát hiện thay đổi kênh hoặc cấu hình an ninh có ảnh hưởng đến quyết định.
+The credential version invalidates old rights once the password changes. The recovery config version detects changes to channels or security configurations that affect the decision.
 
-Không cho token PASSWORD_RESET được dùng ở endpoint đổi email, đăng ký passkey hoặc reset MFA. Bất kỳ thay đổi phạm vi nào cũng cần quyết định mới.
+Never allow a `PASSWORD_RESET` token to be used at endpoints for changing email, registering passkeys, or resetting MFA. Any change in scope requires a new decision.
 
-### 7.2. Các lựa chọn minh họa
+### 7.2. Illustrative Choices
 
-Profile tham khảo chọn token opaque sinh từ 32 byte ngẫu nhiên mật mã, mã hóa Base64URL, có hiệu lực tuyệt đối 15 phút. DB lưu digest của token và trạng thái; token gốc chỉ xuất hiện trong luồng phân phối được bảo vệ.
+The reference profile chooses an opaque token generated from 32 cryptographically random bytes, Base64URL-encoded, with a 15-minute absolute TTL. The DB stores the token's digest and status; the raw token appears only in the protected delivery flow.
 
-Vì token này có entropy cao được máy sinh, digest phục vụ tra cứu và không cần dùng cùng cơ chế băm chậm như mật khẩu người dùng tự chọn. Không suy rộng lựa chọn đó sang OTP ngắn dễ đoán.
+Because this machine-generated token has high entropy, the digest serves for lookup and does not need the same slow hashing used for user-chosen passwords. Do not generalize that choice to short, guessable OTPs.
 
-URL reset được tạo từ origin tin cậy theo cấu hình, không dựa trực tiếp vào Host, X-Forwarded-Host hoặc URL do client gửi. Token không được đưa vào log, analytics, nội dung hỗ trợ hoặc thông báo lỗi.
+Reset URLs are built from a configured trusted origin, never directly from `Host`, `X-Forwarded-Host`, or client-supplied URLs. Tokens must not appear in logs, analytics, support content, or error messages.
 
-Nếu hàng đợi email cần giữ token hoặc liên kết để gửi, payload đó cũng là bí mật. Cần bảo vệ truy cập, mã hóa phù hợp, thời gian giữ ngắn và không lưu bản raw trong audit. Outbox chỉ lưu ID không tự đủ nếu worker không có cách phân phối bí mật an toàn; thiết kế cần nói rõ lựa chọn này.
+If an email queue must hold tokens or links for delivery, that payload is also a secret. Access control, appropriate encryption, short retention, and keeping raw values out of audit logs are required. An outbox storing only an ID is insufficient by itself if workers lack a secure way to distribute the secret; the design must make that choice explicit.
 
-### 7.3. GET không gây reset
+### 7.3. GET Does Not Trigger Reset
 
-GET từ liên kết nên mở trang giải thích và biểu mẫu thích hợp, không đổi mật khẩu, không đăng nhập và không tự hoàn thành recovery. Trình quét email có thể truy cập liên kết trước người dùng.
+A GET from the link should open an explanatory page and suitable form without changing the password, signing in, or automatically completing recovery. Email scanners may access the link before the user.
 
-Một lựa chọn là dùng bước POST chủ động để trao đổi token thành **reset session** giới hạn. Bước đó kiểm tra token, các bằng chứng khác của profile và điều kiện hiện tại. Việc tiêu thụ token và tạo session phải nguyên tử.
+One option is using an explicit POST step to exchange the token for a scoped **reset session**. That step checks the token, other profile proofs, and current conditions. Token consumption and session creation must be atomic.
 
-Reset session chỉ có quyền PASSWORD_RESET, dùng cookie riêng được bảo vệ và có cơ chế chống CSRF thích hợp. Ví dụ sản phẩm giới hạn session trong 10 phút nhưng không vượt thời điểm hết hạn tuyệt đối của token ban đầu:
+The reset session holds only `PASSWORD_RESET` authority, uses a dedicated protected cookie, and has appropriate CSRF protection. For instance, the product bounds the session to 10 minutes without exceeding the original token's absolute expiration:
 
 ~~~text
 reset_session_expires_at =
     min(token_expires_at, exchange_time + 10 minutes)
 ~~~
 
-Như vậy việc trao đổi không tạo thêm 10 phút sau khi quyền ban đầu đã hết hạn. Nếu chọn chính sách khác, cần nêu rõ thời hạn của từng loại quyền và lý do, tránh kéo dài ngầm.
+Thus exchanging near expiry does not grant an extra 10 minutes after the original authority expired. If choosing a different policy, specify the lifetime of each authority type and its rationale, avoiding implicit extensions.
 
-Trang reset dùng HTTPS, hạn chế cache, đặt chính sách referrer phù hợp và không tải tracker bên thứ ba. Đối tượng có token vẫn cần được kiểm tra theo phạm vi và trạng thái; URL dài không tự chống được rò rỉ.
+The reset page uses HTTPS, restricts caching, sets an appropriate referrer policy, and loads no third-party trackers. Anyone holding a token must still be checked for scope and state; long URLs do not by themselves prevent leaks.
 
-### 7.4. Token hợp lệ chưa phải lúc nào cũng đủ
+### 7.4. A Valid Token Is Not Always Sufficient
 
-Một token có thể đúng digest nhưng quyền reset vẫn không được sử dụng nếu:
+A token may match its digest and still be unusable if:
 
-- Đã dùng, hết hạn hoặc bị thu hồi.
-- Không khớp tài khoản, tenant hoặc mục đích.
-- Mật khẩu đã đổi kể từ khi token được cấp.
-- Cấu hình recovery thay đổi và chưa được đánh giá lại.
-- Bằng chứng bắt buộc của profile còn thiếu hoặc đã hết hạn.
-- Tài khoản chuyển sang trạng thái bị chặn.
-- Chính sách hiện hành có lệnh chặn mới.
+- It is already used, expired, or revoked.
+- It mismatches the account, tenant, or purpose.
+- The password changed after the token was issued.
+- Recovery configuration changed and has not been re-evaluated.
+- Required profile proof is missing or expired.
+- The account transitioned to a blocked state.
+- Current policy contains a new hold.
 
-Kiểm tra thời hạn bằng đồng hồ phía máy chủ. Quy định rõ thời điểm bằng expires_at được coi là hết hạn; profile minh họa dùng điều kiện now < expires_at.
+Check expiration against the server clock. Define explicitly whether time equal to `expires_at` counts as expired; the illustrative profile uses `now < expires_at`.
 
-Không tăng TTL chỉ vì hệ thống gửi email chậm hoặc người dùng mở lại trang. Có thể cấp quyền mới qua quy trình được kiểm soát thay vì sửa lịch sử của quyền cũ.
+Never increase TTL just because email delivery was slow or the user reopened the page. New authority can be issued through a controlled workflow instead of rewriting the history of old authority.
 
-## 8. Vòng đời và thời điểm áp dụng thay đổi
+## 8. Lifecycle and When Changes Apply
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RECEIVED
-    RECEIVED --> PROOF_PENDING: Đủ điều kiện gửi hoặc xác minh
-    PROOF_PENDING --> AUTHORIZED: Bằng chứng đạt chính sách
-    AUTHORIZED --> RESET_SESSION: Cấp quyền biểu mẫu giới hạn
-    RESET_SESSION --> COMMITTING: Mật khẩu mới đạt và điều kiện còn hiệu lực
-    COMMITTING --> COMPLETED: Credential và hàng rào bắt buộc đã áp dụng
-    COMMITTING --> RECOVERY_REQUIRED: Cần tiếp tục xử lý an toàn
-    RECOVERY_REQUIRED --> COMMITTING: Tiếp tục operation đã ghi
+    RECEIVED --> PROOF_PENDING: Eligible to send or verify
+    PROOF_PENDING --> AUTHORIZED: Proof satisfies policy
+    AUTHORIZED --> RESET_SESSION: Issue scoped form authority
+    RESET_SESSION --> COMMITTING: New password valid and conditions still hold
+    COMMITTING --> COMPLETED: Credential and mandatory fences applied
+    COMMITTING --> RECOVERY_REQUIRED: Safe continuation required
+    RECOVERY_REQUIRED --> COMMITTING: Resume recorded operation
     PROOF_PENDING --> EXPIRED
     AUTHORIZED --> EXPIRED
     RESET_SESSION --> EXPIRED
-    AUTHORIZED --> STALE: Cấu hình thay đổi
-    RESET_SESSION --> STALE: Cấu hình thay đổi
+    AUTHORIZED --> STALE: Configuration changed
+    RESET_SESSION --> STALE: Configuration changed
 ~~~
 
-Sơ đồ là mô hình rút gọn. Trước COMMITTING, yêu cầu có thể bị từ chối, hủy hoặc thu hồi theo thẩm quyền. Các trạng thái AUTHORIZED và RESET_SESSION có thể được tạo trong cùng transaction khi trao đổi token.
+The diagram is a simplified model. Before `COMMITTING`, requests may be rejected, canceled, or revoked per authority. `AUTHORIZED` and `RESET_SESSION` may be created in the same transaction when exchanging the token.
 
-Không tiêu thụ quyền reset chỉ vì người dùng nhập mật khẩu mới chưa đạt policy. Có thể cho sửa lại trong thời hạn và hạn mức phù hợp. Ngược lại, không giữ một quyền đã dùng sau khi commit thành công.
+Do not consume reset authority merely because the user entered a new password failing policy. Allow correction within appropriate time and rate limits. Conversely, never keep a used grant active after a successful commit.
 
-### 8.1. Điều kiện phải được kiểm tra lại ở commit
+### 8.1. Conditions Must Be Re-Checked at Commit
 
-Giữa lúc mở trang và lúc gửi mật khẩu mới, có thể đã xảy ra đổi email recovery, một lần reset khác hoặc cảnh báo gian lận. Vì vậy, kiểm tra lúc mở form không đủ.
+Between opening the page and submitting the new password, a recovery email change, another reset, or a fraud alert may have occurred. Thus, checking when opening the form is insufficient.
 
-Một commit hợp lệ cần bảo đảm đồng thời:
+A valid commit must simultaneously ensure:
 
-1. Reset session còn hoạt động và đúng phạm vi.
-2. Bằng chứng, snapshot và chính sách hiện hành vẫn cho phép.
-3. Mật khẩu mới đã qua policy đang có hiệu lực.
-4. Bản ghi credential chưa thay ngoài dự kiến.
-5. Quyền reset được tiêu thụ cùng thay đổi mật khẩu.
-6. Phiên bản thu hồi session và sự kiện bắt buộc được ghi bền vững.
+1. The reset session is active and properly scoped.
+2. Proof, snapshot, and current policy still permit the action.
+3. The new password passes the currently effective policy.
+4. The credential record has not changed unexpectedly.
+5. Reset authority is consumed alongside the password change.
+6. Session revocation versions and mandatory events are durably persisted.
 
-Mật khẩu có thể được kiểm tra và tạo hash ngoài transaction dài sau khi đã có quyền reset hợp lệ và ngân sách tài nguyên. Khi commit, vẫn kiểm tra lại phiên bản policy và trạng thái tài khoản. Không giữ khóa DB trong lúc chờ một dịch vụ mạng kiểm tra blocklist.
+The password may be validated and hashed outside a long transaction once valid reset authority and resource budgets are verified. At commit, still re-check policy version and account state. Never hold DB locks while waiting on a network service for blocklist checks.
 
-Nếu DB rollback, không để trạng thái token đã bị tiêu thụ vĩnh viễn trong một kho khác mà không có tiến trình tiếp tục an toàn. Cũng không báo thành công khi mật khẩu chưa được lưu.
+If the DB rolls back, never leave the token permanently consumed in another store without a safe continuation process. Also never report success when the password has not been saved.
 
-### 8.2. Hai yêu cầu hoàn tất đồng thời
+### 8.2. Two Concurrent Completion Requests
 
-Giả sử hai reset session đều được cấp từ credential_version = 11.
+Suppose two reset sessions were both issued from `credential_version = 11`.
 
-- Yêu cầu A đổi mật khẩu và tăng version lên 12.
-- Yêu cầu B chỉ được commit nếu điều kiện version = 11 còn đúng.
-- Khi điều kiện không còn đúng, B bị từ chối là stale; không ghi đè mật khẩu của A.
-- Những token khác cùng version 11 không còn dùng được.
+- Request A changes the password and increments the version to 12.
+- Request B may commit only if `version = 11` still holds.
+- When the condition no longer holds, B is rejected as stale; it does not overwrite A's password.
+- Other tokens sharing version 11 become unusable.
 
-Có thể triển khai bằng khóa trên tài khoản, cập nhật có điều kiện hoặc cơ chế tương đương. Việc kiểm tra token ở một lệnh đọc rồi cập nhật nhiều bản ghi không có ràng buộc nguyên tử sẽ không tạo tính dùng một lần.
+This can be implemented via account-level locks, conditional updates, or an equivalent mechanism. Checking a token in one read query and then updating multiple rows without atomic constraints does not guarantee single use.
 
-Idempotency chỉ nên giúp người gọi hợp lệ đọc lại kết quả của cùng operation hoặc tiếp tục bước kỹ thuật an toàn. Cùng key với payload khác phải bị từ chối; chỉ biết idempotency key không được nhận reset session.
+Idempotency should only help a valid caller retrieve the outcome of the same operation or safely resume a technical step. The same key with a different payload must be rejected; merely knowing an idempotency key must not yield a reset session.
 
-## 9. Chính sách session và quyền sau reset
+## 9. Post-Reset Session and Access Policy
 
-### 9.1. Profile tham khảo chọn thu hồi gì?
+### 9.1. What Does the Reference Profile Choose to Revoke?
 
-| Thành phần | Sau reset mật khẩu thông thường | Khi nghi ngờ tài khoản bị chiếm |
+| Component | After Normal Password Reset | When Account Compromise Is Suspected |
 | --- | --- | --- |
-| Mật khẩu cũ | Mất hiệu lực | Mất hiệu lực hoặc bị đình chỉ sớm theo ứng cứu |
-| Reset token và reset session cũ | Hết hiệu lực theo version hoặc trạng thái | Thu hồi cả quyền recovery liên quan trong phạm vi sự cố |
-| Session ứng dụng | Profile minh họa thu hồi toàn bộ | Thu hồi toàn bộ và giữ hạn chế nếu chưa kết thúc điều tra |
-| Refresh token | Thu hồi các family liên quan | Xét toàn bộ grant hoặc family trong phạm vi sự cố |
-| Remember-MFA và trusted device | Vô hiệu hóa độ tin cậy theo profile | Rà soát và thu hồi theo nguy cơ thực tế |
-| TOTP, passkey, khóa bảo mật | Giữ nguyên nếu không thuộc phạm vi cần xử lý | Kiểm kê và thu hồi phương tiện bị chiếm theo quy trình riêng |
-| API key hoặc OAuth grant riêng | Theo chính sách credential tương ứng | Đánh giá, thu hồi nếu có căn cứ; không giả định tự hết hiệu lực |
+| Old password | Invalidated | Invalidated or suspended early per incident response |
+| Old reset tokens and reset sessions | Invalidated by version or state | Revoke related recovery rights within incident scope as well |
+| Application sessions | Illustrative profile revokes all | Revoke all and maintain restrictions until investigation concludes |
+| Refresh tokens | Revoke related families | Review all grants or families within incident scope |
+| Remember-MFA and trusted devices | Invalidate trust per profile | Audit and revoke based on actual threat |
+| TOTP, passkeys, security keys | Preserved if outside remediation scope | Inventory and revoke compromised authenticators via dedicated workflow |
+| Separate API keys or OAuth grants | Per respective credential policy | Evaluate and revoke if warranted; do not assume auto-expiry |
 
-Thu hồi toàn bộ session ở nhánh thông thường là lựa chọn của sản phẩm minh họa. Tổ chức có thể dùng profile khác, nhưng phải nêu rõ lựa chọn và giải thích nguy cơ của việc giữ phiên còn sống.
+Revoking all sessions in the normal branch is a choice of the illustrative product. Organizations may choose another profile, but must state the choice explicitly and explain the risk of keeping live sessions.
 
-Không tự động đăng nhập sau reset trong profile này. Người dùng đi qua luồng đăng nhập bình thường và hoàn thành MFA nếu tài khoản yêu cầu.
+There is no automatic sign-in after reset in this profile. Users go through the normal login flow and complete MFA if the account requires it.
 
-### 9.2. Thu hồi phải có hiệu lực tại nơi kiểm tra truy cập
+### 9.2. Revocation Must Take Effect at Access Checkpoints
 
-Xóa cookie chỉ tác động đến trình duyệt hiện tại. OWASP nhấn mạnh rằng bản sao session ID đã bị đánh cắp không mất hiệu lực chỉ vì cookie bị xóa ở phía client. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#expire-and-max-age-attributes)
+Deleting cookies affects only the current browser. OWASP emphasizes that stolen copies of a session ID do not become invalid just because the client cookie was deleted. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#expire-and-max-age-attributes)
 
-Một cơ chế là tăng session epoch của tài khoản và kiểm tra epoch khi cấp, refresh và sử dụng session. Với JWT chỉ kiểm chữ ký và hạn, token cũ có thể vẫn được chấp nhận đến khi hết hạn nếu không có cơ chế thu hồi khác.
+One mechanism is incrementing the account's session epoch and checking the epoch on issuance, refresh, and session use. For JWTs checked only for signature and expiry, old tokens may still be accepted until expiry unless another revocation mechanism exists.
 
-Nếu hệ thống có nhiều API, cần xác định nơi nào kiểm tra epoch, cache tối đa bao lâu và tác vụ nào phải chặn ngay. Đẩy một sự kiện thu hồi không chứng minh mọi API đã áp dụng nó.
+If the system spans multiple APIs, specify where the epoch is checked, the maximum cache duration, and which actions must be blocked immediately. Publishing a revocation event does not prove every API has applied it.
 
-Khi phải chờ xác nhận từ nhiều dịch vụ, giữ COMMITTING và hàng rào recovery cho các quyền cần chặn. Nếu kiến trúc dùng cache mà không bảo đảm chặn ngay, cần giai đoạn dựng hàng rào và đợi xác nhận phù hợp trước khi coi reset hoàn tất.
+When waiting for confirmations from multiple services, remain in `COMMITTING` and maintain recovery fences for rights that must be blocked. If the architecture uses caches that cannot guarantee immediate blocking, a fencing phase and confirmation wait are needed before considering the reset complete.
 
-Session ở IdP và ở ứng dụng có thể có vòng đời riêng. Chính sách cần xét việc người dùng có thể quay lại ứng dụng qua một phiên IdP còn sống hay không.
+Sessions at the IdP and at the application may have separate lifecycles. Policy must consider whether the user can re-enter the application through a still-live IdP session.
 
-## 10. Thông báo và phản đối thay đổi
+## 10. Notifications and Contesting Changes
 
-Thông báo cần giúp chủ tài khoản phát hiện một hành động ngoài ý muốn, đồng thời không phát tán quyền reset.
+Notifications should help the account owner detect unintended actions without broadcasting reset authority.
 
-Profile minh họa có các loại thông báo:
+The illustrative profile includes these notification types:
 
-- Hướng dẫn thực hiện cho một yêu cầu đủ điều kiện phân phối.
-- Cảnh báo khi nhánh rủi ro cao được xác minh hoặc cần chờ.
-- Xác nhận mật khẩu đã đổi, kèm thời điểm và cách báo không phải chủ tài khoản thực hiện.
-- Hướng dẫn xử lý khi operation đang chờ hoặc cần hỗ trợ.
+- Action instructions for a delivery-eligible request.
+- Alerts when a high-risk branch is verified or requires waiting.
+- Confirmation that the password changed, with timestamp and how to report if the owner did not act.
+- Handling instructions when an operation is pending or requires support.
 
-Không gửi mật khẩu mới, hash, token cũ hoặc toàn bộ dữ liệu định danh vào thư xác nhận. Thông báo hoàn tất không chứa một liên kết có thể đảo ngược mật khẩu hoặc đăng nhập bằng một lần bấm.
+Never put the new password, hash, old token, or full identifying data into confirmation emails. Completion notifications must not contain a link that reverses the password or signs in with one click.
 
-Địa chỉ nhận cảnh báo phải dựa trên kênh được đánh giá phù hợp. Nếu chỉ gửi vào hộp thư nghi đã bị chiếm, không thể trông đợi cảnh báo tự bảo vệ chủ tài khoản.
+Alert delivery addresses must rely on channels evaluated as suitable. If alerts are sent only to a mailbox suspected of compromise, do not expect the alert alone to protect the owner.
 
-Một liên kết báo “tôi không thực hiện” có thể tạo cảnh báo hoặc tạm dừng đúng luồng. Nó không được trở thành quyền đổi email hoặc khóa vô thời hạn toàn bộ tài khoản mà thiếu kiểm tra bổ sung.
+A "I did not do this" link can raise an alert or pause the specific flow. It must not become permission to change email or permanently lock the entire account without additional checks.
 
-Không phản đối trong thời gian chờ không có nghĩa người yêu cầu đã được xác minh. Thời gian chờ là một biện pháp bổ sung, không thay bằng chứng.
+Not objecting during a waiting period does not mean the requester is verified. A waiting period is an additional control, not a substitute for proof.
 
-Nếu hệ thống thông báo lỗi, sự kiện cần được lưu để thử lại và có cảnh báo vận hành. Với profile yêu cầu thông báo trước khi kết thúc thời gian chờ, phải quy định điều kiện bắt đầu đếm chờ và cách xử lý khi không gửi được.
+If notification delivery fails, the event must be persisted for retry with operational alerts. For profiles requiring notification before a waiting period ends, specify when the wait timer starts and how delivery failures are handled.
 
-## 11. Biểu diễn chính sách thành hợp đồng có phiên bản
+## 11. Expressing Policy as a Versioned Contract
 
-### 11.1. Tài liệu chính sách cần có gì?
+### 11.1. What Should Policy Documentation Contain?
 
-Một phiên bản chính sách nên mô tả:
+A policy version should describe:
 
-| Thành phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| Chủ sở hữu | Nhóm chịu trách nhiệm nội dung và nhóm vận hành |
-| Phạm vi | Loại tài khoản, tenant, credential và luồng áp dụng |
-| Điều kiện bằng chứng | Phương pháp được chấp nhận, độ mới, tính độc lập và yêu cầu ràng buộc |
-| Điều kiện chặn | Disabled, tranh chấp, compromise chưa xử lý hoặc thiếu khả năng thực thi |
-| Giới hạn quyền | Mục đích, đối tượng, thời hạn và số lần dùng |
-| Mật khẩu mới | Phiên bản kiểm tra, blocklist, lưu trữ và tái sử dụng |
-| Nghĩa vụ sau thay đổi | Thu hồi token, session, thông báo và audit |
-| Ngoại lệ | Người có quyền, giới hạn, thời hạn và cách xem xét |
-| Sự cố kỹ thuật | Giữ trạng thái nào, có được chuyển phương thức không |
-| Hiệu lực | Ngày áp dụng, tương thích yêu cầu đang chạy và cách thay phiên bản |
+| Owner | Content-responsible team and operations team |
+| Scope | Applicable account types, tenants, credentials, and flows |
+| Proof conditions | Accepted methods, recency, independence, and binding requirements |
+| Blocking conditions | Disabled, disputed, unresolved compromise, or lack of enforcement capability |
+| Authority bounds | Purpose, target subject, lifetime, and usage count |
+| New password | Validation version, blocklist, storage, and reuse rules |
+| Post-change obligations | Token/session revocation, notification, and auditing |
+| Exceptions | Authorized actors, bounds, duration, and review process |
+| Technical failures | Which states to retain; whether method switching is permitted |
+| Effective dates | Active date, compatibility with in-flight requests, and versioning transition |
 
-Một quyết định allow phải mang theo **obligations**, tức các hành động bắt buộc để hoàn tất. Ví dụ “được reset” nhưng không có dịch vụ nào biết phải thu hồi refresh token là một hợp đồng chưa đầy đủ.
+An allow decision must carry **obligations**—mandatory actions required to finish. For example, "allowed to reset" without any service knowing to revoke refresh tokens is an incomplete contract.
 
-### 11.2. Cấu hình minh họa
+### 11.2. Illustrative Configuration
 
-Đoạn YAML sau chỉ minh họa hình thức biểu diễn; không phải cấu hình triển khai của module:
+The YAML below illustrates representation format only; it is not deployment configuration for the module:
 
 ~~~yaml
 policyId: local-password-reset
@@ -429,27 +429,27 @@ failure:
   requiredRevocationPending: KEEP_RECOVERY_FENCE
 ~~~
 
-Hai policy reference phải trỏ tới hợp đồng đã được định nghĩa và phê chuẩn, bao gồm các tiêu chí ở phần 4 và 5. Một tên có chữ approved không tự bảo đảm bất cứ điều gì. Dịch vụ cần từ chối kích hoạt cấu hình nếu tham chiếu không tồn tại hoặc không tương thích.
+Both policy references must point to defined, approved contracts covering the criteria in sections 4 and 5. Having the word `approved` in a name guarantees nothing by itself. The service must refuse activating configuration if references are missing or incompatible.
 
-Các giới hạn chống gửi lặp theo mạng, tenant và nhà cung cấp được quản lý ở lớp chống lạm dụng, nhưng không được làm mất giới hạn theo tài khoản. Nếu có nhiều tầng cấu hình, cần quy tắc ưu tiên rõ ràng để override không âm thầm bỏ một cổng bắt buộc.
+Anti-resend limits by network, tenant, and provider are managed in the abuse-prevention layer, but must not nullify per-account limits. If multiple configuration layers exist, clear precedence rules are required so overrides do not silently drop a mandatory gate.
 
-### 11.3. Thứ tự quyết định
+### 11.3. Decision Ordering
 
-Một thứ tự tham khảo:
+A reference order:
 
-1. Xác định nơi sở hữu credential và luồng đúng.
-2. Áp dụng điều kiện chặn hiện hành.
-3. Kiểm tra snapshot, phiên bản và tính hợp lệ của bằng chứng.
-4. Kiểm tra bằng chứng có đủ cho profile mục tiêu.
-5. Áp dụng điều kiện tăng kiểm tra hoặc phê duyệt.
-6. Xác định thời hạn và các nghĩa vụ khi hoàn tất.
-7. Trả quyết định có phạm vi và reason code.
+1. Identify credential ownership and the correct flow.
+2. Apply active blocking conditions.
+3. Check snapshot, versions, and proof validity.
+4. Check whether proof suffices for the target profile.
+5. Apply step-up verification or approval conditions.
+6. Determine lifetime and completion obligations.
+7. Return scoped decision and reason code.
 
-Các điều kiện chặn không bị ghi đè bởi một điểm rủi ro thuận lợi. Chỉ người có quyền sửa chính sách mới thay hợp đồng đó, và sự thay đổi cần để lại dấu vết.
+Blocking conditions are never overridden by a favorable risk score. Only actors authorized to edit policy may alter that contract, and changes must leave an audit trail.
 
-## 12. Mã giả Java cho quyết định chính sách
+## 12. Java Pseudocode for Policy Decisions
 
-Ví dụ dưới đây tập trung vào quyết định, không phải controller hoặc thư viện xác minh:
+The example below focuses on the decision logic, not controllers or verification libraries:
 
 ~~~java
 ResetDecision evaluateReset(ResetContext context) {
@@ -508,58 +508,58 @@ ResetDecision evaluateReset(ResetContext context) {
 }
 ~~~
 
-Các hàm trên có hợp đồng cụ thể:
+These functions carry explicit contracts:
 
-- Nơi sở hữu credential và URL chuyển hướng đến từ cấu hình tin cậy.
-- Bằng chứng phải được xác minh phía máy chủ và gắn với đúng request.
-- Một trạng thái UNKNOWN của rủi ro không được tự hiểu là rủi ro thấp; policy cần định nghĩa hướng xử lý.
-- Quorum xét đúng người, đúng phạm vi và quyết định chưa hết hạn.
-- Deadline không vượt hạn bằng chứng hoặc hạn tuyệt đối của yêu cầu.
+- Credential ownership and redirect URLs come from trusted configuration.
+- Proof must be verified on the server and bound to the exact request.
+- An `UNKNOWN` risk state must not be assumed to mean low risk; policy must define how to handle it.
+- Quorum verifies the right people, right scope, and unexpired decisions.
+- The deadline never exceeds proof expiration or the request's absolute expiry.
 
-Quyết định được lưu để giải thích lịch sử, nhưng đến commit vẫn phải kiểm tra các điều kiện hiện hành. Một bản policy cũ không được dùng để né lệnh chặn khẩn cấp mới.
+Decisions are persisted to explain history, but at commit time current conditions must still be checked. An older policy version must never be used to evade a new emergency hold.
 
-Không nhận một boolean từ client như verified=true hoặc một tên role do request tự khai rồi cấp quyền reset. Các giá trị đầu vào của policy cần được xây dựng từ nguồn có thẩm quyền.
+Never accept a client boolean like `verified=true` or a self-declared role name to grant reset authority. Policy inputs must be constructed from authoritative sources.
 
-## 13. Khi các thành phần lỗi hoặc thay đổi đồng thời
+## 13. When Components Fail or Change Concurrently
 
-| Sự cố | Trạng thái hoặc hành vi phù hợp trong thiết kế tham khảo |
+| Incident | Appropriate State or Behavior in Reference Design |
 | --- | --- |
-| Không đọc được policy bắt buộc | Chưa cấp quyền; cảnh báo cấu hình |
-| Xác minh bằng chứng timeout | Chưa đủ bằng chứng; không chuyển thành allow |
-| Gửi thư chậm | Giữ thời hạn quyền rõ ràng; không tự kéo dài vô hạn |
-| Blocklist tạm lỗi | Dùng phương án đã phê chuẩn hoặc hoãn commit |
-| Tạo password hash thất bại | Chưa thay mật khẩu; người dùng có thể thử lại trong hạn |
-| Commit DB rollback | Giữ tính nhất quán của credential và quyền reset |
-| Thay mật khẩu xong nhưng thu hồi session chưa được xác nhận | COMMITTING hoặc RECOVERY_REQUIRED; giữ hàng rào bắt buộc |
-| Gửi thông báo kết quả lỗi | Giữ sự kiện bền vững và thử lại theo chính sách |
-| Client mất response sau commit | Đọc lại trạng thái operation bằng ngữ cảnh hợp lệ |
-| Phát hiện gian lận khi đang hoàn tất | Chuyển xử lý sự cố; không tự mở quyền bình thường |
+| Required policy unreadable | Do not grant authority yet; raise configuration alert |
+| Proof verification times out | Proof insufficient; do not turn into allow |
+| Slow email delivery | Maintain clear grant expiration; do not extend infinitely |
+| Blocklist temporarily failing | Use approved fallback or defer commit |
+| Password hash generation fails | Password unchanged; user can retry within window |
+| DB commit rolls back | Preserve consistency of credential and reset grant |
+| Password changed but session revocation unconfirmed | `COMMITTING` or `RECOVERY_REQUIRED`; maintain mandatory fences |
+| Completion notification fails to send | Keep event durable and retry per policy |
+| Client loses response after commit | Read operation status via valid context |
+| Fraud detected during completion | Route to incident handling; do not open normal access |
 
-Nếu kho credential, session store và hệ thống gửi thông báo khác nhau, có thể dùng operation ID cùng transactional outbox để tiếp tục công việc. Consumer cần xử lý lặp an toàn.
+If the credential store, session store, and notification system are separate, an operation ID with a transactional outbox can continue the work. Consumers must handle duplicate deliveries safely.
 
-Outbox giải quyết việc không mất ý định gửi sự kiện khi tiến trình chết sau commit. Nó không làm các hệ thống từ xa trở thành một transaction và không tự đảm bảo thu hồi đã có hiệu lực.
+An outbox prevents losing the intent to emit events if a process crashes after commit. It does not turn remote systems into a single transaction and does not automatically guarantee revocation has taken effect.
 
-Không rollback bằng cách bật lại mật khẩu được xác định đã bị lộ. Một lỗi thu hồi session cần hàng rào và tiến trình khắc phục phù hợp, thay vì trả credential nguy hiểm về trạng thái dùng được.
+Never roll back by re-enabling a password known to be compromised. A session revocation failure needs appropriate fencing and remediation workflows rather than restoring a dangerous credential to usable state.
 
-Thông điệp cho người dùng cần phân biệt “mật khẩu đã thay, đang hoàn tất kiểm soát truy cập” với “chưa thay mật khẩu”. Không báo hoàn tất toàn bộ khi vẫn còn nghĩa vụ bắt buộc chưa đáp ứng.
+Messages to users must distinguish "password changed, finalizing access controls" from "password not changed." Never report full completion while mandatory obligations remain unsatisfied.
 
-## 14. Vai trò của hỗ trợ, audit và giám sát
+## 14. Role of Support, Auditing, and Monitoring
 
-### 14.1. Nhân viên hỗ trợ làm gì?
+### 14.1. What Do Support Staff Do?
 
-Nhân viên hỗ trợ có thể hướng dẫn, tạo hồ sơ và thực hiện bước xác minh đã được giao. Họ không cần biết mật khẩu mới, không yêu cầu người dùng đọc reset token và không tự thay địa chỉ nhận mã để xử lý nhanh hơn.
+Support staff may guide users, create cases, and perform assigned verification steps. They never need to know the new password, never ask users to read out reset tokens, and never unilaterally change delivery addresses to speed things up.
 
-Nhánh đặc quyền có thể yêu cầu hai người độc lập. Hệ thống phải nhận diện cùng một nhân sự dùng hai tài khoản, kiểm tra tenant và quyền hiện hành, đồng thời yêu cầu xác thực nội bộ đủ mới.
+Privileged branches may require two independent people. The system must detect the same staff member using two accounts, check tenant and active permissions, and require sufficiently fresh internal authentication.
 
-Không dùng một nút bỏ qua mọi kiểm tra dành cho tất cả nhân viên. Quy trình khẩn cấp cần quyền có thời hạn và phạm vi, với điều kiện được quản trị rõ ràng.
+Never provide a single button that bypasses all checks for every staff member. Emergency procedures require time-bounded, scoped permissions under clear governance.
 
-### 14.2. Những gì nên được ghi nhận
+### 14.2. What Should Be Logged
 
-Audit nên có request ID, operation ID, tenant, account ID nội bộ, policy version, loại bằng chứng, thời điểm, actor, reason code và các nghĩa vụ đã hoàn tất.
+Audit logs should include request ID, operation ID, tenant, internal account ID, policy version, proof type, timestamp, actor, reason code, and completed obligations.
 
-Không ghi mật khẩu, token, URL chứa token hoặc hồ sơ xác minh đầy đủ vào log thông thường. Tham chiếu bằng chứng nên trỏ tới kho được phân quyền riêng.
+Never record passwords, tokens, URLs containing tokens, or full verification dossiers in ordinary logs. Proof references should point to a separately access-controlled store.
 
-Các reason code minh họa gồm:
+Illustrative reason codes include:
 
 ~~~text
 NO_LOCAL_PASSWORD_CREDENTIAL
@@ -574,36 +574,36 @@ PASSWORD_POLICY_REJECTED
 SESSION_REVOCATION_PENDING
 ~~~
 
-Reason code nội bộ có thể chi tiết hơn thông báo trước xác thực. API không cần tiết lộ tài khoản bị disabled hoặc có quyền quản trị chỉ để giúp vận hành đọc log.
+Internal reason codes can be more detailed than pre-authentication messages. APIs should not leak that an account is disabled or holds admin privileges just to help operations read logs.
 
-### 14.3. Đo hiệu quả của policy
+### 14.3. Measuring Policy Effectiveness
 
-Nên xem đồng thời thời gian hoàn tất, tỷ lệ người dùng bị kẹt, số lần gửi bị giới hạn, độ trễ thu hồi session, số phản đối và sự cố chiếm đoạt sau reset.
+Track completion time, user drop-off/stuck rate, rate-limited submissions, session revocation latency, user objections, and post-reset compromise incidents together.
 
-Tỷ lệ hoàn tất cao không tự chứng minh an toàn. Tỷ lệ từ chối cao cũng không tự chứng minh kiểm soát tốt; có thể policy đang chặn người hợp lệ hoặc kênh gửi bị lỗi.
+A high completion rate does not prove security on its own. A high rejection rate also does not prove strong controls; the policy might be blocking legitimate users or the delivery channel might be failing.
 
-Khi sửa policy, lưu phiên bản và quy tắc áp dụng cho yêu cầu đang chạy. Những yêu cầu bị ảnh hưởng bởi điều kiện an ninh mới cần được đánh giá lại; không tự kéo dài TTL để giữ chỉ số hoàn tất.
+When modifying policy, store the version and applicability rules for in-flight requests. Requests affected by new security conditions must be re-evaluated; never silently extend TTLs just to preserve completion metrics.
 
-## 15. Ví dụ xuyên suốt và các nhánh quyết định
+## 15. End-to-End Example and Decision Branches
 
-Người dùng An quên mật khẩu của tài khoản cục bộ có MFA.
+User An forgot the password for a local account with MFA.
 
-1. An gửi yêu cầu; giao diện trả thông điệp tiếp nhận chung và hệ thống áp dụng giới hạn gửi.
-2. Máy chủ xác định credential thuộc ứng dụng, chọn đúng profile và ghi snapshot cấu hình.
-3. An hoàn thành phương thức được profile chấp nhận; nếu không đạt bằng chứng, hệ thống chưa cấp quyền reset.
-4. Reset session chỉ cho phép chọn mật khẩu mới, không đọc dữ liệu hoặc thay MFA.
-5. An nhập một passphrase đáp ứng policy. Máy chủ kiểm tra blocklist và tạo verifier phù hợp.
-6. Khi commit, máy chủ kiểm tra lại hạn, bằng chứng, credential version và recovery config version.
-7. Mật khẩu được thay cùng việc tiêu thụ quyền reset, tăng phiên bản và ghi nghĩa vụ thu hồi.
-8. Sau khi các hàng rào bắt buộc hiệu lực, hệ thống báo kết quả và hướng dẫn đăng nhập lại.
-9. An vẫn phải thực hiện MFA theo cấu hình hiện có.
+1. An submits a request; the UI returns a generic intake message and the system applies delivery limits.
+2. The server determines the credential belongs to the application, picks the right profile, and records a configuration snapshot.
+3. An completes a profile-accepted method; if proof is not met, the system withholds reset authority.
+4. The reset session only permits setting a new password, not reading data or modifying MFA.
+5. An enters a passphrase satisfying policy. The server checks the blocklist and generates an appropriate verifier.
+6. At commit, the server re-checks expiration, proof, credential version, and recovery config version.
+7. The password is replaced alongside consuming the reset grant, incrementing versions, and recording revocation obligations.
+8. Once mandatory fences take effect, the system reports the outcome and guides signing in again.
+9. An must still perform MFA per existing configuration.
 
-Các nhánh khác:
+Other branches:
 
-- Nếu An không còn MFA, luồng chuyển sang account recovery; việc biết email không tự miễn điều kiện còn thiếu.
-- Nếu cấu hình recovery thay đổi lúc An đang mở form, reset session trở thành stale và cần đánh giá lại.
-- Nếu đây là tài khoản SSO, ứng dụng đưa An tới cơ quan quản lý credential đã cấu hình.
-- Nếu tài khoản bị chiếm, nhóm xử lý rà soát session, phương tiện và thay đổi trái phép; chỉ đổi mật khẩu chưa kết thúc vụ việc.
-- Nếu một reset khác hoàn tất trước, yêu cầu hiện tại không được ghi đè lên mật khẩu mới bằng quyền của version cũ.
+- If An no longer has MFA, the flow routes to account recovery; knowing the email does not waive missing requirements.
+- If recovery configuration changes while An has the form open, the reset session becomes stale and requires re-evaluation.
+- If this is an SSO account, the application routes An to the configured credential authority.
+- If the account was compromised, responders review sessions, authenticators, and unauthorized changes; changing the password alone does not close the incident.
+- If another reset completes first, the current request must not overwrite the new password using authority from an old version.
 
-Một policy đầy đủ phải nối được **đủ bằng chứng → cấp quyền giới hạn → mật khẩu đạt yêu cầu → commit nhất quán → thu hồi quyền cũ → đăng nhập lại đúng mức đảm bảo**. Mỗi mắt xích cần điều kiện và thành phần chịu trách nhiệm rõ ràng.
+A complete policy must connect **sufficient proof -> scoped authority -> compliant password -> consistent commit -> revocation of old authority -> sign-in at the proper assurance level**. Each link requires explicit conditions and accountable components.

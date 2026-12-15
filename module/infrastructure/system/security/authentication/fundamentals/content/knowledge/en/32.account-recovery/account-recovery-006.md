@@ -1,154 +1,154 @@
-# Recovery approval — Phê duyệt yêu cầu khôi phục tài khoản
+# Recovery Approval — Approving Account Recovery Requests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Người dùng có thể mất điện thoại chứa passkey, quên mật khẩu, mất quyền truy cập email khôi phục hoặc nghi ngờ authenticator đã bị đánh cắp. Hệ thống cần giúp chủ tài khoản hợp lệ lấy lại quyền truy cập, nhưng cũng phải ngăn attacker dùng chính quy trình hỗ trợ để chiếm tài khoản.
+Users can lose a phone holding a passkey, forget their password, lose access to a recovery email, or suspect an authenticator was stolen. Systems need to help legitimate account owners regain access while preventing attackers from exploiting support workflows to take over accounts.
 
-**Recovery approval (phê duyệt khôi phục)** là bước ra quyết định có kiểm soát đối với một yêu cầu khôi phục tài khoản. Người có thẩm quyền hoặc một policy engine đánh giá bằng chứng, trạng thái tài khoản, rủi ro, lịch sử yêu cầu và phạm vi thay đổi trước khi cho phép tiến trình recovery tiếp tục. Việc phê duyệt chỉ cho phép một hành động khôi phục đã xác định; nó không tự chứng minh người đang cầm thiết bị là chủ tài khoản và không tự cấp quyền truy cập.
+**Recovery approval** is the controlled decision step for an account recovery request. An authorized person or policy engine evaluates evidence, account state, risk, request history, and change scope before permitting the recovery workflow to proceed. Approval only authorizes a specifically defined recovery action; it does not by itself prove the person holding a device is the account owner, nor does it directly grant access.
 
-Một quy trình an toàn tách rõ ba việc: xác minh người yêu cầu, phê duyệt yêu cầu theo policy, rồi hoàn tất recovery bằng một challenge ngắn hạn gắn với đúng tài khoản và yêu cầu. Sau khi hoàn tất, hệ thống phải quản lý credential cũ, session, token và thông báo bảo mật theo chính sách.
+A secure workflow separates three concerns: verifying the requester, approving the request per policy, and completing recovery via a short-lived challenge bound to the exact account and request. After completion, the system must manage old credentials, sessions, tokens, and security notifications according to policy.
 
-Bài học thuộc chương **Account recovery** của mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mô-đun tìm hiểu credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Recovery approval kết nối các yếu tố này thành quy trình ra quyết định có thể kiểm toán khi người dùng không còn dùng được phương thức xác thực bình thường.
+This lesson belongs to the **Account recovery** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module explores credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Recovery approval ties these elements into an auditable decision workflow when normal authentication methods are no longer usable.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt recovery approval với authentication, identity proofing, account recovery và authorization.
-- Thiết kế vòng đời yêu cầu khôi phục từ lúc tạo đến phê duyệt, từ chối, hết hạn và hoàn tất.
-- Đánh giá bằng chứng sở hữu tài khoản và mức assurance cần cho từng loại recovery.
-- Chọn chính sách tự động, một người duyệt, hai người duyệt hoặc quorum theo rủi ro.
-- Áp dụng separation of duties, reviewer reauthentication và chống thông đồng.
-- Ràng buộc quyết định phê duyệt với đúng subject, yêu cầu, credential cần thay và thời hạn.
-- Phòng chống social engineering, request flooding, replay, race condition và recovery abuse.
-- Thiết kế thông báo, cooling-off period, fallback và quy trình khiếu nại.
-- Thu hồi credential/session có nguy cơ và phát hành authenticator mới an toàn.
-- Xây dựng audit trail, Java policy model và bộ kiểm thử cho recovery approval.
+- Distinguish recovery approval from authentication, identity proofing, account recovery, and authorization.
+- Design the recovery request lifecycle from initiation through approval, rejection, expiration, and completion.
+- Evaluate account ownership evidence and required assurance levels for each recovery type.
+- Choose automated policy, single reviewer, dual control, or quorum models based on risk.
+- Apply separation of duties, reviewer reauthentication, and anti-collusion controls.
+- Bind approval decisions to the exact subject, request, target credential, and expiration.
+- Defend against social engineering, request flooding, replay, race conditions, and recovery abuse.
+- Design notifications, cooling-off periods, fallbacks, and dispute/appeal workflows.
+- Revoke at-risk credentials/sessions and securely issue new authenticators.
+- Build an audit trail, a Java policy model, and a test suite for recovery approval.
 
-## 1. Recovery approval giải quyết vấn đề gì?
+## 1. What Problem Does Recovery Approval Solve?
 
-Account recovery là quy trình khôi phục quyền kiểm soát tài khoản khi người dùng không thể hoàn tất đăng nhập thông thường. Tình huống có thể là quên mật khẩu, mất thiết bị có passkey, mất khóa bảo mật, mất điện thoại TOTP, thay đổi số điện thoại hoặc nghi ngờ tài khoản đã bị chiếm.
+Account recovery restores account control when users cannot complete normal sign-in. Triggers include a forgotten password, lost passkey device, lost security key, lost TOTP phone, changed phone number, or suspected account compromise.
 
-Nếu quy trình quá dễ, attacker có thể thuyết phục bộ phận hỗ trợ đổi email, reset MFA hoặc cấp credential mới cho họ. Nếu quy trình quá khó, người dùng hợp lệ bị khóa khỏi tài khoản và có thể tìm cách vượt qua kiểm soát.
+If the process is too permissive, attackers can persuade support to change an email, reset MFA, or issue new credentials to them. If it is too rigid, legitimate users get locked out and may look for ways to circumvent controls.
 
-Recovery approval tạo một điểm quyết định có kiểm soát. Trước khi cho phép thay đổi có ảnh hưởng tới quyền truy cập, hệ thống phải biết:
+Recovery approval establishes a controlled decision checkpoint. Before permitting changes affecting access, the system must know:
 
-- Yêu cầu đến từ tài khoản nào và ai đang khởi tạo.
-- Người yêu cầu còn bằng chứng nào chứng minh quyền kiểm soát tài khoản.
-- Credential nào bị mất, bị nghi ngờ hoặc cần thay thế.
-- Thay đổi dự kiến có ảnh hưởng đến email, số điện thoại, passkey, MFA, session hoặc quyền quản trị không.
-- Có dấu hiệu chiếm đoạt, social engineering, thiết bị lạ hoặc yêu cầu bất thường không.
-- Ai hoặc policy nào có quyền quyết định.
-- Phê duyệt có giới hạn phạm vi, thời gian và số lần sử dụng không.
-- Sau phê duyệt, người yêu cầu phải làm gì để hoàn tất recovery.
+- Which account the request targets and who initiated it.
+- What evidence the requester still holds to prove account control.
+- Which credentials are lost, suspected compromised, or need replacement.
+- Whether proposed changes affect email, phone number, passkeys, MFA, sessions, or admin privileges.
+- Whether indicators of compromise, social engineering, unfamiliar devices, or anomalous requests exist.
+- Which person or policy has authority to decide.
+- Whether approval is bounded in scope, time, and usage count.
+- What steps the requester must complete post-approval to finish recovery.
 
-### Ví dụ
+### Example
 
-Một nhân viên mất điện thoại có passkey duy nhất. Người đó gọi help desk và yêu cầu xóa passkey cũ, thêm email cá nhân làm email khôi phục và cấp quyền đăng nhập lại.
+An employee loses the phone holding their sole passkey. They call the help desk asking to remove the old passkey, add a personal email as the recovery address, and restore sign-in access.
 
-Nếu nhân viên hỗ trợ chỉ kiểm tra tên và mã nhân viên rồi chấp thuận, attacker biết các thông tin đó có thể chiếm tài khoản. Một quy trình có kiểm soát hơn sẽ:
+If support agents check only name and employee ID before approving, any attacker knowing those details can seize the account. A better controlled workflow will:
 
-1. Tạo case recovery có mã duy nhất và ghi rõ credential bị mất.
-2. Thu thập bằng chứng còn lại, ví dụ recovery code đã phát trước đó, một authenticator dự phòng hoặc xác minh qua kênh tổ chức đã đăng ký.
-3. Đánh giá risk signals và kiểm tra thay đổi gần đây trên tài khoản.
-4. Chuyển reviewer độc lập phê duyệt nếu yêu cầu vượt ngưỡng tự động.
-5. Phê duyệt đúng phạm vi: cho phép enrollment passkey mới sau khi claimant hoàn tất challenge; không tự động thay email khôi phục nếu chưa có bằng chứng riêng.
-6. Gửi thông báo qua kênh cũ và kênh tổ chức phù hợp.
-7. Khi recovery hoàn tất, thu hồi passkey bị mất, các session có nguy cơ và token family liên quan.
+1. Create a recovery case with a unique ID specifying the lost credential.
+2. Collect remaining evidence, such as a pre-issued recovery code, a backup authenticator, or verification via a registered organizational channel.
+3. Evaluate risk signals and inspect recent account changes.
+4. Route to an independent reviewer for approval if the request exceeds automated thresholds.
+5. Approve with strict scope: permit enrolling a new passkey after the claimant completes a challenge; do not automatically alter the recovery email without separate evidence.
+6. Notify old and appropriate organizational channels.
+7. Upon completion, revoke the lost passkey, at-risk sessions, and related token families.
 
-Phê duyệt là một quyết định trong workflow; nó không phải một nút “tin người gọi” và không được dựa chỉ trên thông tin mà attacker có thể tra cứu.
+Approval is a workflow decision, not a "trust the caller" button, and must never rest solely on information an attacker can easily look up.
 
-## 2. Phân biệt approval, proofing, authentication và authorization
+## 2. Distinguishing Approval, Proofing, Authentication, and Authorization
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Identity proofing** | Hồ sơ danh tính ban đầu có được thiết lập bằng evidence phù hợp không? | Đối chiếu hồ sơ nhân viên với nguồn chính thức |
-| **Authentication** | Người đang truy cập có kiểm soát authenticator đã đăng ký không? | Đăng nhập bằng passkey |
-| **Account recovery** | Làm sao khôi phục quyền kiểm soát khi đăng nhập bình thường không còn khả thi? | Thay passkey đã mất bằng credential mới |
-| **Recovery approval** | Yêu cầu recovery cụ thể có đáp ứng policy để được tiếp tục không? | Reviewer phê duyệt case thay authenticator |
-| **Authorization** | Principal hoặc reviewer có quyền thực hiện hành động nào? | Nhân viên hỗ trợ được tạo case nhưng không được tự duyệt |
-| **Credential enrollment** | Credential mới được đăng ký và gắn vào tài khoản ra sao? | Người dùng tạo passkey mới sau khi recovery được phép |
+| **Identity proofing** | Was the initial identity profile established with appropriate evidence? | Cross-checking employee records against an authoritative source |
+| **Authentication** | Does the accessor control an enrolled authenticator? | Signing in with a passkey |
+| **Account recovery** | How do we restore control when normal sign-in is no longer feasible? | Replacing a lost passkey with a new credential |
+| **Recovery approval** | Does a specific recovery request satisfy policy to proceed? | A reviewer approves an authenticator replacement case |
+| **Authorization** | Which actions is a principal or reviewer permitted to take? | Support agents can create cases but cannot self-approve |
+| **Credential enrollment** | How is a new credential registered and bound to the account? | User creates a new passkey after recovery is permitted |
 
-Các khái niệm này bổ sung cho nhau. Một người có thể vượt qua identity proofing khi mở tài khoản, nhưng sau nhiều năm vẫn mất authenticator. Recovery approval không lặp lại toàn bộ proofing trong mọi trường hợp; nó đánh giá bằng chứng và rủi ro của yêu cầu khôi phục cụ thể. Nếu evidence ban đầu bị nghi ngờ hoặc danh tính bị gắn nhầm, workflow có thể phải chuyển sang re-proofing.
+These concepts complement each other. Someone may pass identity proofing at account creation yet lose an authenticator years later. Recovery approval does not repeat full proofing in every instance; it evaluates evidence and risk for the specific recovery request. If initial evidence is questionable or identity binding appears wrong, the workflow may require re-proofing.
 
-### Approval không thay authentication
+### Approval Does Not Replace Authentication
 
-Reviewer có thể phê duyệt case, nhưng người yêu cầu vẫn cần hoàn tất bước recovery được thiết kế để ràng buộc kết quả với tài khoản. Không cấp session đăng nhập chỉ vì một nhân viên đã bấm Approve.
+A reviewer can approve a case, yet the requester must still complete a recovery ceremony designed to bind the outcome to the account. Never grant a login session merely because a staff member clicked Approve.
 
-### Approval không thay authorization
+### Approval Does Not Replace Authorization
 
-Một reviewer được quyền xem case chưa chắc có quyền phê duyệt. Một admin có quyền quản trị hệ thống chưa chắc được phép tự duyệt recovery của chính tài khoản mình. Role, scope, tenant, separation of duties và conflict-of-interest phải được kiểm tra riêng.
+A reviewer allowed to view cases is not automatically allowed to approve them. A system administrator is not allowed to self-approve recovery for their own account. Role, scope, tenant, separation of duties, and conflict-of-interest must all be verified independently.
 
-## 3. Phân loại yêu cầu recovery trước khi phê duyệt
+## 3. Classifying Recovery Requests Before Approval
 
-Không phải mọi yêu cầu đều có cùng mức rủi ro. Đổi mật khẩu khi còn passkey đang hoạt động khác với yêu cầu xóa tất cả MFA và thay đổi kênh liên hệ chính.
+Not every request carries identical risk. Resetting a password while holding an active passkey differs sharply from stripping all MFA and changing the primary contact channel.
 
-| Loại yêu cầu | Bằng chứng có thể có | Rủi ro chính | Kiểm soát gợi ý |
+| Request type | Available evidence | Key risks | Suggested controls |
 | --- | --- | --- | --- |
-| Quên mật khẩu, còn passkey | Passkey hiện có hoặc session tin cậy | Credential cũ bị lộ | Reauthentication bằng passkey, reset có thông báo |
-| Mất một authenticator, còn phương thức dự phòng | Recovery code hoặc authenticator khác | Attacker lợi dụng fallback | Kiểm tra phương thức dự phòng, thu hồi đúng credential |
-| Mất tất cả authenticator | Evidence độc lập, proofing bổ sung, review | Account takeover qua help desk | Review tăng cường, dual control hoặc quy trình trực tiếp |
-| Đổi email/số điện thoại khôi phục | Session và bằng chứng hiện có | Attacker đổi kênh để chặn cảnh báo | Step-up, thông báo kênh cũ, cooling-off |
-| Tài khoản đặc quyền | Hardware key, xác minh tổ chức, manager/security approval | Chiếm quyền quản trị hoặc production | Phê duyệt nhiều bên, phishing-resistant evidence |
-| Tài khoản bị nghi ngờ chiếm đoạt | Incident evidence, log, thiết bị tin cậy | Attacker đang duy trì session | Đóng băng thay đổi nhạy cảm, incident review |
-| Tài khoản doanh nghiệp/service | Owner, manager, system owner, certificate inventory | Thay nhầm owner hoặc workload credential | Approval theo chủ sở hữu và quy trình PKI/workload |
-| Tài khoản người dùng đã qua đời hoặc không còn năng lực tự quản lý | Hồ sơ pháp lý hoặc đại diện hợp lệ | Tiết lộ dữ liệu, chuyển quyền sai | Quy trình pháp lý riêng; không dùng recovery thông thường |
+| Forgotten password, passkey still held | Existing passkey or trusted session | Old credential exposed | Passkey reauthentication, reset with notification |
+| Lost one authenticator, backup method remains | Recovery code or other authenticator | Attacker abuses fallback | Verify backup method, revoke exact credential |
+| Lost all authenticators | Independent evidence, supplemental proofing, review | Account takeover via help desk | Enhanced review, dual control, or in-person workflow |
+| Change recovery email/phone | Existing session and current evidence | Attacker switches channel to suppress alerts | Step-up, notify old channel, cooling-off |
+| Privileged account | Hardware key, organizational verification, manager/security approval | Admin or production plane compromise | Multi-party approval, phishing-resistant evidence |
+| Suspected compromised account | Incident evidence, logs, trusted device | Attacker maintaining active sessions | Freeze sensitive changes, incident review |
+| Corporate/service account | Owner, manager, system owner, certificate inventory | Wrong owner or workload credential swap | Owner approval and PKI/workload workflow |
+| Deceased or incapacitated user account | Legal records or authorized representative | Data disclosure, improper ownership transfer | Dedicated legal workflow; never use standard recovery |
 
-Định tuyến case theo loại yêu cầu và hậu quả. Không cho người yêu cầu tự chọn một nhãn rủi ro thấp để né quy trình phê duyệt mạnh hơn.
+Route cases by request type and impact. Never let requesters select a low-risk category to bypass stronger approval workflows.
 
-## 4. Bằng chứng dùng để xét duyệt recovery
+## 4. Evidence Used in Recovery Review
 
-Reviewer phải đánh giá evidence theo điều nó chứng minh, nguồn phát hành và khả năng bị attacker kiểm soát. Một kênh liên hệ đã xác minh chỉ chứng minh quyền truy cập kênh ở thời điểm kiểm tra; nó không tự chứng minh danh tính pháp lý hoặc quyền sở hữu tài khoản.
+Reviewers must evaluate evidence by what it proves, its issuing source, and whether an attacker could control it. A verified contact channel proves only channel access at verification time; it does not inherently prove legal identity or account ownership.
 
-### Các nhóm evidence
+### Evidence Categories
 
-- **Authenticator còn hoạt động:** passkey, security key, TOTP hoặc thiết bị tin cậy khác. Đây thường là bằng chứng trực tiếp về quyền kiểm soát credential đã đăng ký.
-- **Recovery code:** mã dự phòng được phát trước và lưu theo cách người dùng có thể giữ riêng. Mỗi mã cần có entropy cao, chỉ dùng một lần và có thể thu hồi.
-- **Session đang hoạt động:** session đã được xác minh trước đó, nhưng cần xem tuổi phiên, thiết bị, assurance và dấu hiệu takeover. Cookie bị đánh cắp không phải evidence đáng tin chỉ vì server vẫn nhận.
-- **Kênh liên hệ đã xác minh:** email/số điện thoại đã gắn với tài khoản từ trước. Kênh này có thể hỗ trợ thông báo hoặc challenge, nhưng không nên là bằng chứng duy nhất cho recovery có rủi ro cao.
-- **Nguồn tổ chức:** hồ sơ nhân sự, manager, directory hoặc service owner. Cần xác minh reviewer/kênh liên hệ qua nguồn độc lập đã quản lý.
-- **Identity proofing evidence:** giấy tờ, nguồn dữ liệu có thẩm quyền hoặc xác minh trực tiếp khi policy yêu cầu. Cần kiểm tra tính hợp lệ, claimant binding và quyền riêng tư.
-- **Thiết bị/credential đã đăng ký:** chứng thư thiết bị hoặc khóa bảo mật có thể hỗ trợ chứng minh quyền kiểm soát; phải kiểm tra trạng thái thu hồi và phạm vi.
-- **Bằng chứng sự cố:** cảnh báo đăng nhập, thay đổi credential, thông báo người dùng hoặc incident record. Đây là tín hiệu điều tra, không tự chứng minh người yêu cầu là chủ tài khoản.
+- **Active authenticator:** passkey, security key, TOTP, or another trusted device. Typically direct proof of control over an enrolled credential.
+- **Recovery code:** pre-issued backup code stored privately by the user. Codes need high entropy, single-use enforcement, and revocability.
+- **Active session:** a previously authenticated session, though session age, device, assurance, and takeover signs must be checked. A stolen cookie is not trustworthy evidence simply because the server still accepts it.
+- **Verified contact channel:** previously bound email/phone. Useful for notifications or challenges, but should not be sole evidence for high-risk recovery.
+- **Organizational sources:** HR records, managers, directory, or service owners. Reviewer and contact channels must be verified via independently managed sources.
+- **Identity proofing evidence:** government IDs, authoritative data sources, or in-person verification when required by policy. Verify validity, claimant binding, and privacy.
+- **Registered device/credential:** device certificates or security keys can help prove control; check revocation status and scope.
+- **Incident evidence:** login alerts, credential modifications, user reports, or incident records. These are investigative signals and do not by themselves prove the requester owns the account.
 
-### Đánh giá theo nhiều chiều
+### Multi-Dimensional Evaluation
 
-| Chiều đánh giá | Câu hỏi reviewer cần đặt ra |
+| Dimension | Question reviewers should ask |
 | --- | --- |
-| Nguồn | Evidence do ai phát hành hoặc xác nhận? Nguồn có thẩm quyền với thuộc tính này không? |
-| Tính mới | Evidence được xác minh khi nào? Có thể đã thay đổi hoặc bị thu hồi không? |
-| Độc lập | Các evidence có thực sự độc lập hay cùng phụ thuộc một email/thiết bị? |
-| Binding | Evidence có gắn với đúng subject và yêu cầu recovery không? |
-| Toàn vẹn | Có bị sửa, replay hoặc chuyển từ case khác không? |
-| Mục đích | Evidence có chứng minh đúng điều policy cần không? |
-| Mâu thuẫn | Có dữ liệu nào xung đột hoặc thay đổi bất thường không? |
-| Khả năng thay thế | Người dùng có phương thức hợp lệ khác nếu không thể dùng evidence mặc định không? |
+| Source | Who issued or confirmed the evidence? Is the source authoritative for this attribute? |
+| Freshness | When was the evidence verified? Could it have changed or been revoked since? |
+| Independence | Are the pieces of evidence truly independent, or do they depend on one email/device? |
+| Binding | Is the evidence bound to the right subject and recovery request? |
+| Integrity | Could it have been altered, replayed, or transferred from another case? |
+| Purpose | Does the evidence actually prove what policy requires? |
+| Conflicts | Is any data contradictory or anomalously changed? |
+| Fallbacks | Does the user have another valid method if they cannot use the default evidence? |
 
-### Không cộng điểm máy móc
+### Avoid Mechanical Point-Scoring
 
-Ba tín hiệu yếu không nhất thiết tương đương một evidence mạnh. Ví dụ, biết tên, ngày sinh và email không chứng minh quyền sở hữu tài khoản nếu cả ba đều có thể bị lấy từ nguồn công khai hoặc rò rỉ. Một policy có thể dùng risk score để định tuyến, nhưng các yêu cầu bắt buộc như authenticator hiện có, bằng chứng độc lập hoặc approval của hai vai trò vẫn phải được đáp ứng.
+Three weak signals do not necessarily equal one strong piece of evidence. Knowing a name, birth date, and email proves nothing if all three can be scraped from public or breached sources. Policy may use risk scores for routing, yet mandatory controls such as an existing authenticator, independent evidence, or dual-role approval must still be satisfied.
 
-## 5. Vòng đời recovery request
+## 5. Recovery Request Lifecycle
 
-Mỗi yêu cầu cần một trạng thái rõ ràng và các chuyển trạng thái được kiểm soát. Không dùng một cờ boolean APPROVED duy nhất cho toàn bộ quy trình.
+Every request needs explicit states and controlled transitions. Never use a single boolean `APPROVED` flag for the entire workflow.
 
-### Các trạng thái gợi ý
+### Suggested States
 
-| Trạng thái | Ý nghĩa | Chuyển tiếp hợp lệ gợi ý |
+| State | Meaning | Suggested valid transitions |
 | --- | --- | --- |
-| INITIATED | Yêu cầu vừa được tạo | EVIDENCE_PENDING, CANCELLED, EXPIRED |
-| EVIDENCE_PENDING | Đang chờ claimant cung cấp evidence | UNDER_REVIEW, CANCELLED, EXPIRED |
-| UNDER_REVIEW | Policy/reviewer đang đánh giá | APPROVED, REJECTED, NEEDS_MORE_EVIDENCE |
-| NEEDS_MORE_EVIDENCE | Chưa đủ cơ sở quyết định | EVIDENCE_PENDING, EXPIRED, REJECTED |
-| APPROVED | Cho phép tiếp tục recovery trong phạm vi xác định | COMPLETION_PENDING, EXPIRED, REVOKED |
-| REJECTED | Không chấp nhận yêu cầu | APPEAL_PENDING hoặc CLOSED |
-| COMPLETION_PENDING | Chờ claimant hoàn tất challenge và enrollment | COMPLETED, EXPIRED, REVOKED |
-| COMPLETED | Recovery đã hoàn tất | Trạng thái kết thúc |
-| CANCELLED | Người dùng hoặc hệ thống hủy | Trạng thái kết thúc |
-| EXPIRED | Quá thời hạn | Trạng thái kết thúc |
-| REVOKED | Quyết định bị thu hồi do evidence/risk mới | Điều tra hoặc case mới |
+| `INITIATED` | Request newly created | `EVIDENCE_PENDING`, `CANCELLED`, `EXPIRED` |
+| `EVIDENCE_PENDING` | Waiting for claimant to submit evidence | `UNDER_REVIEW`, `CANCELLED`, `EXPIRED` |
+| `UNDER_REVIEW` | Policy/reviewer evaluating | `APPROVED`, `REJECTED`, `NEEDS_MORE_EVIDENCE` |
+| `NEEDS_MORE_EVIDENCE` | Insufficient basis for decision | `EVIDENCE_PENDING`, `EXPIRED`, `REJECTED` |
+| `APPROVED` | Recovery permitted within defined scope | `COMPLETION_PENDING`, `EXPIRED`, `REVOKED` |
+| `REJECTED` | Request denied | `APPEAL_PENDING` or `CLOSED` |
+| `COMPLETION_PENDING` | Waiting for claimant to complete challenge and enrollment | `COMPLETED`, `EXPIRED`, `REVOKED` |
+| `COMPLETED` | Recovery completed | Terminal state |
+| `CANCELLED` | Cancelled by user or system | Terminal state |
+| `EXPIRED` | Deadline passed | Terminal state |
+| `REVOKED` | Decision revoked due to new evidence/risk | Investigation or new case |
 
-Tên trạng thái có thể khác theo implementation, nhưng cần phân biệt phê duyệt với hoàn tất. Case APPROVED chưa đồng nghĩa tài khoản đã được khôi phục.
+State names may vary by implementation, but approval must remain distinct from completion. An `APPROVED` case does not mean the account has been recovered.
 
-### Sơ đồ workflow
+### Workflow Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -175,272 +175,272 @@ stateDiagram-v2
     REVOKED --> [*]
 ```
 
-Mọi chuyển trạng thái cần ghi actor, thời điểm, reason code, policy version và correlation ID. Không cho client tự gửi trạng thái tiếp theo. Backend phải xác minh transition hiện tại và thực hiện cập nhật có điều kiện.
+Every state transition must log actor, timestamp, reason code, policy version, and correlation ID. Clients must never submit the next state directly. The backend must verify the current state and perform conditional updates.
 
-## 6. Quyết định tự động hay cần người duyệt?
+## 6. Automated Decision vs. Human Approval?
 
-Một số recovery đơn giản có thể được xử lý tự động nếu bằng chứng còn lại đủ mạnh và policy cho phép. Các trường hợp có rủi ro cao, evidence mâu thuẫn hoặc tài khoản đặc quyền thường cần review của con người.
+Simple recoveries can be handled automatically when remaining evidence is sufficiently strong and policy permits. High-risk cases, conflicting evidence, or privileged accounts typically require human review.
 
-| Mô hình | Khi phù hợp | Rủi ro cần quản lý |
+| Model | When appropriate | Risks to manage |
 | --- | --- | --- |
-| Policy tự động | Còn authenticator mạnh, recovery code hợp lệ, thay đổi giới hạn | Lỗi rule, dữ liệu stale, automation abuse |
-| Một reviewer | Case có rủi ro vừa, tổ chức nhỏ, có audit | Insider threat, social engineering, nhầm lẫn |
-| Hai reviewer độc lập | Tài khoản đặc quyền hoặc mất toàn bộ authenticator | Collusion, hai reviewer dùng cùng evidence yếu |
-| Quorum nhiều vai trò | Tài khoản quan trọng, thay đổi owner hoặc quyền production | Chậm xử lý, phối hợp và tính sẵn sàng |
-| Security/legal review | Có dấu hiệu gian lận, tranh chấp danh tính hoặc yêu cầu pháp lý | Quy trình kéo dài, cần bảo vệ dữ liệu |
+| Automated policy | Strong authenticator remains, valid recovery code, bounded changes | Rule bugs, stale data, automation abuse |
+| Single reviewer | Moderate-risk cases, small organizations, audited | Insider threat, social engineering, human error |
+| Two independent reviewers | Privileged accounts or loss of all authenticators | Collusion, both reviewers relying on the same weak evidence |
+| Multi-role quorum | Critical accounts, owner changes, or production privileges | Processing delays, coordination, and availability |
+| Security/legal review | Fraud indicators, identity disputes, or legal requirements | Extended timelines, data protection needs |
 
-### Tiêu chí chọn approval model
+### Criteria for Selecting an Approval Model
 
-- Giá trị tài sản và hậu quả nếu cấp nhầm quyền.
-- Mức assurance của evidence hiện có.
-- Số lượng authenticator bị mất hoặc bị nghi ngờ.
-- Vai trò của tài khoản: user thường, admin, finance approver, service owner.
-- Thay đổi có thể đảo ngược hay không.
-- Tín hiệu fraud, insider threat hoặc social engineering.
-- Yêu cầu pháp lý, hợp đồng và chính sách tổ chức.
-- Khả năng đáp ứng SLA mà không làm giảm assurance.
+- Asset value and impact of mistakenly granting access.
+- Assurance level of available evidence.
+- Number of lost or suspected compromised authenticators.
+- Account role: regular user, admin, finance approver, service owner.
+- Whether the change is reversible.
+- Fraud, insider threat, or social engineering signals.
+- Legal, contractual, and organizational policy requirements.
+- Ability to meet SLAs without degrading assurance.
 
-Một policy nên định nghĩa rõ ngưỡng, vai trò và ngoại lệ. Không dùng câu “manager có thể duyệt nếu cần” mà không chỉ rõ manager nào, xác minh ra sao và khi nào phải có reviewer thứ hai.
+Policies must specify clear thresholds, roles, and exceptions. Avoid vague rules like "a manager may approve if needed" without specifying which manager, how they are verified, and when a second reviewer is mandatory.
 
-## 7. Separation of duties và dual control
+## 7. Separation of Duties and Dual Control
 
-**Separation of duties** tách người khởi tạo, người xác minh và người phê duyệt để một cá nhân không thể tự tạo bằng chứng, tự xác nhận và tự cấp quyền. **Dual control** yêu cầu ít nhất hai người hoặc hai vai trò độc lập cùng chấp thuận một hành động quan trọng.
+**Separation of duties** isolates the initiator, verifier, and approver so no single individual can fabricate evidence, self-verify, and grant access. **Dual control** requires at least two independent people or roles to approve a critical action together.
 
-### Nguyên tắc
+### Principles
 
-- Người yêu cầu không được phê duyệt yêu cầu của chính mình.
-- Agent tạo case không tự động có quyền duyệt case.
-- Reviewer phải có role phù hợp và được xác thực lại trước khi phê duyệt.
-- Với dual control, hai reviewer phải độc lập; không tính hai tài khoản của cùng một người.
-- Reviewer thứ hai phải xem evidence và quyết định của mình, không chỉ bấm đồng ý theo reviewer thứ nhất.
-- Người quản lý không được duyệt thay nếu chính họ là người nhận lợi ích hoặc có xung đột lợi ích.
-- Emergency override cần một policy riêng, lý do, thời hạn và audit tăng cường.
+- Requesters must never approve their own requests.
+- Agents opening a case do not automatically hold approval rights for that case.
+- Reviewers must hold the proper role and reauthenticate before approving.
+- Under dual control, the two reviewers must be distinct individuals; two accounts belonging to the same person do not count.
+- The second reviewer must independently examine evidence and decide, not rubber-stamp the first reviewer.
+- Managers must not approve if they stand to benefit or have a conflict of interest.
+- Emergency overrides require a dedicated policy, justification, time limit, and heightened auditing.
 
 ### Quorum
 
-Với tài khoản đặc quyền, policy có thể yêu cầu 2 trong 3 vai trò: account owner manager, security reviewer và system owner. Quorum phải gắn với danh sách reviewer được xác định trước, không cho requester thêm người duyệt tùy ý sau khi tạo case.
+For privileged accounts, policy might require 2 of 3 roles: account owner manager, security reviewer, and system owner. Quorum must draw from a predefined eligible reviewer pool; requesters cannot add arbitrary reviewers after creating a case.
 
-Cần định nghĩa:
+Define:
 
-- Số phiếu thuận tối thiểu.
-- Vai trò bắt buộc có mặt.
-- Reviewer nào không được tham gia vì conflict.
-- Một phiếu từ chối có quyền phủ quyết hay chỉ làm chuyển review.
-- Cách xử lý reviewer mất quyền giữa chừng.
-- Thời hạn phiếu và case.
-- Quy tắc khi policy thay đổi trong lúc case đang mở.
+- Minimum required affirmative votes.
+- Mandatory participating roles.
+- Which reviewers are barred due to conflicts.
+- Whether a single rejection acts as a veto or triggers escalation.
+- How to handle a reviewer losing permissions mid-review.
+- Vote and case expiration windows.
+- Rules if policy changes while a case is open.
 
-### Không để hai reviewer cùng dựa vào một nguồn yếu
+### Do Not Let Two Reviewers Rely on One Weak Source
 
-Dual control không tự tạo assurance. Nếu hai reviewer chỉ gọi vào cùng số điện thoại do attacker kiểm soát, cả hai có thể bị lừa giống nhau. Cần độc lập về vai trò và bằng chứng, đồng thời đánh giá lineage của evidence.
+Dual control does not create assurance by itself. If both reviewers call the exact same phone number controlled by an attacker, both are deceived identically. Require independence of both roles and evidence sources, and evaluate evidence lineage.
 
-## 8. Reviewer authentication và giao diện phê duyệt
+## 8. Reviewer Authentication and Approval Console
 
-Người duyệt là một principal có quyền cao trong workflow. Nếu tài khoản reviewer bị chiếm, attacker có thể phê duyệt recovery cho các tài khoản khác.
+Reviewers are high-privilege principals within the workflow. If a reviewer's account is compromised, an attacker can approve recoveries across other accounts.
 
-### Bảo vệ reviewer
+### Protecting Reviewers
 
-- Yêu cầu MFA mạnh, ưu tiên phishing-resistant authentication cho case nhạy cảm.
-- Reauthentication gần đây trước khi approve/reject.
-- Kiểm tra role, tenant, case scope và conflict-of-interest ở server.
-- Giới hạn quyền theo loại recovery và mức rủi ro.
-- Không cho reviewer sửa evidence hoặc target account mà không tạo revision/audit.
-- Tách quyền xem dữ liệu nhạy cảm khỏi quyền phê duyệt nếu không cần.
-- Cảnh báo đăng nhập reviewer bất thường và thay đổi role.
-- Dùng session timeout ngắn hơn cho console phê duyệt có quyền cao.
+- Require strong MFA, preferring phishing-resistant authentication for sensitive cases.
+- Enforce recent reauthentication immediately prior to approving or rejecting.
+- Validate role, tenant, case scope, and conflict-of-interest server-side.
+- Restrict approval permissions by recovery type and risk level.
+- Prevent reviewers from editing evidence or target accounts without creating a revision/audit entry.
+- Separate sensitive data viewing rights from approval rights where viewing is unnecessary.
+- Alert on anomalous reviewer sign-ins and role changes.
+- Enforce shorter session timeouts on high-privilege approval consoles.
 
-### Giao diện reviewer cần hiển thị
+### What the Reviewer Console Must Display
 
-- Subject/account ID nội bộ và mức nhạy cảm của tài khoản.
-- Loại yêu cầu, credential bị mất và credential dự kiến được thay.
-- Evidence đã kiểm tra, nguồn, thời điểm, kết quả và giới hạn.
-- Risk signals và mâu thuẫn chưa giải quyết.
-- Lịch sử recovery gần đây và các thay đổi bảo mật liên quan.
-- Policy version, approval requirement và trạng thái quorum.
-- Hành động chính xác được phép sau khi approve.
-- Thời hạn và điều kiện của approval.
-- Lý do bắt buộc khi approve, reject hoặc yêu cầu bổ sung.
+- Internal subject/account ID and account sensitivity tier.
+- Request type, lost credential, and proposed replacement credential.
+- Inspected evidence, its source, timestamp, outcome, and limitations.
+- Risk signals and unresolved contradictions.
+- Recent recovery history and related security modifications.
+- Policy version, approval requirement, and quorum status.
+- Exact action permitted upon approval.
+- Approval expiration and conditions.
+- Mandatory justification when approving, rejecting, or requesting more evidence.
 
-Không hiển thị số định danh, ảnh giấy tờ hoặc dữ liệu sinh trắc học đầy đủ nếu reviewer không cần. Che bớt dữ liệu và ghi audit khi mở evidence.
+Do not expose full national ID numbers, document photos, or raw biometric data if the reviewer does not need them. Mask sensitive details and audit every evidence access.
 
-### Phê duyệt trong console tin cậy
+### Approving Inside a Trusted Console
 
-Thông báo email hoặc chat chỉ nên thông báo có case đang chờ và dẫn người duyệt tới console chính thức. Không dùng nút trong email làm cơ chế phê duyệt cuối cùng nếu không có xác thực mạnh, anti-CSRF, kiểm tra case scope và reauthentication. Không chấp nhận quyết định chỉ dựa trên cuộc gọi hoặc tin nhắn không được xác minh.
+Email or chat notifications should only alert reviewers of pending cases and direct them to the official console. Never use an email button as the final approval mechanism without strong authentication, anti-CSRF, case scope verification, and reauthentication. Never accept decisions based solely on unverified calls or messages.
 
-## 9. Ràng buộc approval với đúng recovery request
+## 9. Binding Approval to the Exact Recovery Request
 
-Một approval có thể trở nên nguy hiểm nếu nó chỉ ghi “đã duyệt user X” mà không xác định credential, action và thời hạn. Attacker có thể thay đổi mục tiêu sau khi reviewer đã phê duyệt.
+An approval becomes dangerous if it merely records "approved user X" without specifying credentials, actions, and expiration. An attacker could swap the target after the reviewer approves.
 
-### Approval scope
+### Approval Scope
 
-Approval record nên ràng buộc ít nhất:
+An approval record should bind at least:
 
-- Recovery request ID duy nhất.
+- Unique recovery request ID.
 - Subject/account ID.
-- Loại recovery và credential cần thu hồi/thay.
-- Action được phép: reset password, enroll passkey, replace TOTP, update recovery channel hoặc hành động cụ thể khác.
-- Evidence references và kết quả đánh giá.
-- Risk classification và policy version.
-- Reviewer IDs, role và decision time.
-- Số phiếu cần thiết và trạng thái quorum.
-- Expiry, one-time completion limit và trạng thái sử dụng.
-- Target authenticator/channel nếu đã xác định và có thể ràng buộc an toàn.
-- Lý do và audit correlation ID.
+- Recovery type and credentials to revoke/replace.
+- Permitted action: reset password, enroll passkey, replace TOTP, update recovery channel, or another specific action.
+- Evidence references and evaluation results.
+- Risk classification and policy version.
+- Reviewer IDs, roles, and decision timestamps.
+- Required vote count and quorum status.
+- Expiry, single-use completion limit, and usage status.
+- Target authenticator/channel, where known and safely bindable.
+- Justification and audit correlation ID.
 
-Không cho approval của “reset mật khẩu” tự động cho phép đổi email khôi phục, xóa mọi MFA và cấp role admin. Mỗi thay đổi phải được bao phủ bởi policy và approval scope riêng.
+Approval for "password reset" must never automatically authorize changing recovery email, deleting all MFA, or granting admin roles. Each change must be covered by its own policy and approval scope.
 
-### Snapshot và immutability
+### Snapshots and Immutability
 
-Khi bắt đầu review, tạo snapshot bất biến của request và evidence references. Nếu requester đổi loại recovery, target credential, email hoặc thiết bị sau đó, case phải được tạo revision mới hoặc đưa về review lại. Không âm thầm cập nhật dữ liệu dưới một approval cũ.
+When review begins, capture an immutable snapshot of the request and evidence references. If the requester subsequently changes the recovery type, target credential, email, or device, create a new revision or return the case to review. Never silently mutate request data underneath an existing approval.
 
-### One-time completion token
+### One-Time Completion Token
 
-Sau khi đạt approval, server có thể phát một completion token ngẫu nhiên:
+Once approval is reached, the server may issue a random completion token:
 
-- Có entropy cao và thời hạn ngắn.
-- Chỉ dùng một lần.
-- Gắn với request ID, subject, session hoặc transaction context phù hợp.
-- Chỉ cho phép đúng hành động đã phê duyệt.
-- Lưu hash/token reference phía server thay vì token thô.
-- Không đặt token trong URL có thể rò qua history, referrer hoặc analytics nếu có phương án an toàn hơn.
-- Bị vô hiệu hóa khi request bị revoke, hết hạn hoặc hoàn tất.
+- High entropy and short-lived.
+- Single-use only.
+- Bound to request ID, subject, and appropriate session or transaction context.
+- Authorizes only the exact approved action.
+- Stored server-side as a hash/token reference rather than raw token.
+- Avoid placing tokens in URLs exposed to browser history, referrers, or analytics when safer alternatives exist.
+- Invalidated when the request is revoked, expired, or completed.
 
-Completion token không phải session đăng nhập tổng quát. Nó chỉ cho phép hoàn tất một bước recovery cụ thể.
+A completion token is not a general login session; it only allows completing one specific recovery step.
 
-## 10. Risk signals, social engineering và chống lạm dụng
+## 10. Risk Signals, Social Engineering, and Abuse Prevention
 
-Attacker thường nhắm vào quy trình hỗ trợ vì có thể khai thác áp lực thời gian, sự đồng cảm hoặc thiếu thông tin của reviewer.
+Attackers regularly target support workflows because they can exploit time pressure, empathy, or gaps in a reviewer's context.
 
-### Tín hiệu cần đánh giá
+### Signals to Evaluate
 
-- Nhiều recovery request cho cùng account trong thời gian ngắn.
-- Nhiều account dùng cùng thiết bị, số điện thoại hoặc evidence.
-- Yêu cầu đổi đồng thời email, số điện thoại và toàn bộ authenticator.
-- Request ngay sau khi đổi mật khẩu, thêm credential hoặc đăng nhập bất thường.
-- Thiết bị/IP mới kết hợp với credential compromise hoặc hành vi lạ.
-- Người yêu cầu thúc ép bỏ qua quy trình, yêu cầu giữ bí mật với chủ tài khoản hoặc đề nghị chuyển approval sang kênh cá nhân.
-- Reviewer nhận yêu cầu ngoài quy trình từ người có chức vụ.
-- Evidence mâu thuẫn, nguồn không khả dụng hoặc dấu hiệu chỉnh sửa.
-- Thay đổi target account hoặc credential sau khi đã có approval.
+- Multiple recovery requests for the same account within a short window.
+- Multiple accounts sharing the same device, phone number, or evidence.
+- Requests to simultaneously change email, phone, and all authenticators.
+- Requests immediately following password changes, credential additions, or anomalous logins.
+- New device/IP paired with credential compromise or unusual activity.
+- Requester pressuring staff to skip steps, keep requests secret from the account owner, or shift approvals to personal channels.
+- Reviewers receiving out-of-band requests from callers claiming senior rank.
+- Conflicting evidence, unavailable sources, or tampering indicators.
+- Target account or credential changes occurring post-approval.
 
-IP, địa lý, ASN và device fingerprint là tín hiệu hỗ trợ; không coi riêng một tín hiệu là bằng chứng danh tính. Cần xem tổng hợp và khả năng người dùng hợp lệ đang đi lại, dùng mạng chung hoặc thay thiết bị.
+IP, geolocation, ASN, and device fingerprints are supporting signals; none prove identity alone. Evaluate holistically, recognizing that legitimate users travel, share networks, or replace devices.
 
-### Chống social engineering cho help desk
+### Help Desk Anti-Social-Engineering Controls
 
-- Dùng quy trình và nguồn xác minh đã công bố, không dùng thông tin caller tự cung cấp làm bằng chứng duy nhất.
-- Không gọi lại số điện thoại do caller vừa đọc; dùng số đã có trong directory đáng tin cậy.
-- Không bỏ qua dual control vì lý do “khẩn cấp” qua điện thoại hoặc chat.
-- Không gửi OTP hoặc completion token cho reviewer hay người quản lý.
-- Không tiết lộ account tồn tại hay trạng thái recovery trước khi xác thực phù hợp.
-- Cho nhân viên quyền dừng và chuyển case khi bị gây áp lực.
-- Huấn luyện tình huống giả danh lãnh đạo, nhà cung cấp, đồng nghiệp hoặc nhân viên hỗ trợ.
-- Audit mọi override và rà soát các case do cùng agent xử lý bất thường.
+- Use published workflows and authoritative verification sources; never treat caller-supplied info as sole evidence.
+- Never call back a phone number just read by the caller; use numbers already recorded in a trusted directory.
+- Never bypass dual control for "emergencies" over phone or chat.
+- Never send OTPs or completion tokens to reviewers or managers.
+- Never disclose account existence or recovery status prior to proper authentication.
+- Empower staff to halt and escalate cases when pressured.
+- Train staff on scenarios impersonating executives, vendors, colleagues, or support staff.
+- Audit all overrides and review clusters of unusual cases handled by the same agent.
 
-### Rate limit và chống enumeration
+### Rate Limiting and Anti-Enumeration
 
-- Giới hạn số request theo account, IP/device và các chiều phù hợp.
-- Dùng thông báo bên ngoài không tiết lộ tài khoản có tồn tại hay không.
-- Không cho phép requester dò xem email/số điện thoại nào đang gắn với tài khoản.
-- Áp dụng cooldown khi nhiều yêu cầu thất bại.
-- Phát hiện automation và duplicate evidence.
-- Không khóa tài khoản vĩnh viễn chỉ vì attacker spam recovery; tránh tạo denial of service.
+- Limit request rates by account, IP/device, and other relevant dimensions.
+- Use external messages that do not disclose whether an account exists.
+- Prevent requesters from probing which email or phone number is attached to an account.
+- Enforce cooldowns after repeated failed attempts.
+- Detect automation and duplicate evidence.
+- Do not permanently lock accounts solely because an attacker spams recovery requests; avoid denial-of-service risks.
 
-## 11. Cooling-off period và thông báo bảo mật
+## 11. Cooling-Off Periods and Security Notifications
 
-Một số thay đổi recovery cần thời gian chờ để chủ tài khoản phát hiện và phản đối. Cooling-off period đặc biệt hữu ích khi thay đổi email/số điện thoại khôi phục, xóa authenticator cuối cùng hoặc khôi phục tài khoản đặc quyền.
+Certain recovery changes warrant a waiting period so the rightful owner can spot and contest them. Cooling-off periods are especially valuable when changing recovery email/phone numbers, removing the last authenticator, or recovering privileged accounts.
 
-### Khi nào dùng thời gian chờ?
+### When to Use a Waiting Period
 
-- Mất toàn bộ authenticator và cần review thủ công.
-- Thay đổi kênh recovery chính.
-- Thêm credential mới sau quy trình proofing từ xa có rủi ro.
-- Tài khoản admin hoặc tài khoản có quyền tài chính.
-- Có tín hiệu thiết bị/session đáng ngờ.
-- Người dùng không thể xác minh qua phương thức đã đăng ký trước đó.
+- Loss of all authenticators requiring manual review.
+- Changing the primary recovery channel.
+- Adding a new credential after risky remote proofing.
+- Admin accounts or accounts with financial authority.
+- Suspicious device/session signals.
+- Inability to verify via previously enrolled methods.
 
-Thời gian chờ cần theo rủi ro và yêu cầu pháp lý; không có một số giờ/ngày chung cho mọi dịch vụ. Với tình huống khẩn cấp, có thể có quy trình ngoại lệ nhưng cần evidence mạnh hơn, người duyệt độc lập và audit riêng.
+Waiting periods must align with risk and legal rules rather than a single arbitrary duration across all services. Emergency procedures may allow exceptions, provided they require stronger evidence, independent approvers, and dedicated auditing.
 
-### Thông báo
+### Notifications
 
-Thông báo qua kênh cũ đã xác minh khi có yêu cầu recovery, approval, enrollment credential mới hoặc thay đổi recovery channel. Nội dung nên nêu:
+Notify previously verified channels on recovery requests, approvals, new credential enrollments, or recovery channel updates. Messages should state:
 
-- Có yêu cầu recovery hoặc thay đổi bảo mật.
-- Thời điểm và loại hành động.
-- Cách báo cáo nếu người nhận không khởi tạo yêu cầu.
-- Kênh chính thức để liên hệ hỗ trợ.
-- Trạng thái đã hoàn tất hay còn chờ.
+- That a recovery request or security change occurred.
+- Timestamp and action type.
+- How to report if the recipient did not initiate the request.
+- Official channels to reach support.
+- Whether the state is completed or pending.
 
-Không đưa completion token, OTP, mật khẩu hoặc dữ liệu nhạy cảm vào thông báo. Không gửi link chứa token bearer có thể dùng trực tiếp để chiếm quyền.
+Never include completion tokens, OTPs, passwords, or sensitive data in notifications. Never send links containing bearer tokens that directly grant control.
 
-### Cơ chế phản đối
+### Dispute Mechanism
 
-Nếu chủ tài khoản báo không phải họ khởi tạo recovery, hệ thống cần:
+If the account owner reports they did not initiate recovery, the system should:
 
-1. Dừng hoặc đóng băng pending action theo policy.
-2. Đánh dấu case cần security review.
-3. Thu thập thông tin sự cố mà không yêu cầu người dùng gửi bí mật.
-4. Thu hồi challenge/completion token chưa dùng.
-5. Đánh giá session và credential đang hoạt động.
-6. Thông báo cho security/help desk theo quy trình.
-7. Không cho requester ban đầu tiếp tục bằng một approval cũ.
+1. Halt or freeze pending actions per policy.
+2. Flag the case for security review.
+3. Gather incident context without asking the user for secrets.
+4. Revoke unused challenges and completion tokens.
+5. Inspect active sessions and credentials.
+6. Alert security/help desk per workflow.
+7. Prevent the original requester from proceeding using an old approval.
 
-## 12. Hoàn tất recovery sau khi được duyệt
+## 12. Completing Recovery After Approval
 
-Approval chỉ cho phép tiến trình đi tiếp. Claimant vẫn phải hoàn tất một ceremony an toàn để tạo credential mới và gắn đúng vào subject.
+Approval only unlocks the next step. The claimant must still complete a secure ceremony to provision new credentials and bind them to the exact subject.
 
-### Quy trình completion
+### Completion Workflow
 
-1. Người dùng truy cập kênh recovery chính thức.
-2. Backend xác minh completion token, request ID, subject, expiry và trạng thái approval/quorum.
-3. Backend kiểm tra case chưa bị revoke, account chưa bị đình chỉ và risk policy chưa thay đổi.
-4. Người dùng chứng minh quyền kiểm soát challenge cuối theo phương thức được policy cho phép.
-5. Người dùng enrollment authenticator mới hoặc đặt lại credential đúng phạm vi.
-6. Backend lưu credential mới và xác minh enrollment thành công.
-7. Backend thu hồi authenticator bị mất/compromised và token/session liên quan theo policy.
-8. Backend tiêu thụ completion token và chuyển case sang COMPLETED bằng transaction/CAS.
-9. Hệ thống thông báo qua kênh cũ và mới phù hợp.
-10. Người dùng đăng nhập bằng authenticator mới; chỉ sau đó mới được cấp session theo authorization bình thường.
+1. The user accesses the official recovery channel.
+2. The backend validates completion token, request ID, subject, expiry, and approval/quorum state.
+3. The backend confirms the case is unrevoked, the account is unsuspended, and risk policy has not changed.
+4. The user proves control over the final challenge via a policy-approved method.
+5. The user enrolls a new authenticator or resets credentials within approved scope.
+6. The backend persists the new credential and verifies enrollment succeeded.
+7. The backend revokes lost/compromised authenticators and related tokens/sessions per policy.
+8. The backend consumes the completion token and transitions the case to `COMPLETED` via transaction/CAS.
+9. Notifications are sent to appropriate old and new channels.
+10. The user signs in with the new authenticator; only then is a normal session issued under standard authorization.
 
-### Không tự động khôi phục mọi thứ
+### Do Not Over-Reset Everything Automatically
 
-- Nếu chỉ mất một passkey, không nhất thiết reset mật khẩu.
-- Nếu email khôi phục bị nghi ngờ, không gửi completion token về email đó.
-- Nếu có dấu hiệu account takeover, thu hồi session khác và credential có nguy cơ.
-- Nếu account đang suspended, recovery không tự gỡ suspension.
-- Nếu người dùng chỉ được duyệt reset mật khẩu, không tự cho phép đổi owner, role hoặc payment destination.
+- If only one passkey is lost, resetting the password may be unnecessary.
+- If the recovery email is suspected compromised, do not send the completion token there.
+- Upon takeover signs, revoke other sessions and at-risk credentials.
+- If the account is suspended, recovery must not automatically lift the suspension.
+- If approved only for password reset, never allow changing owner, role, or payment destinations.
 
-### Thu hồi credential cũ
+### Revoking Old Credentials
 
-Khi recovery hoàn tất, đánh giá credential cũ theo loại và tình trạng:
+Upon completion, evaluate old credentials by type and status:
 
-- Passkey trên thiết bị bị mất: xóa credential tương ứng khỏi registry.
-- TOTP device bị mất: thu hồi seed/credential và recovery code liên quan.
-- Refresh token bị lộ: revoke token family.
-- Session cookie có nguy cơ: revoke session và tăng session version/auth epoch.
-- Certificate bị lộ: revoke certificate theo PKI process, kiểm tra CRL/OCSP hoặc trạng thái tương ứng.
-- API key bị lộ: revoke key và kiểm tra hoạt động đã sử dụng key.
+- Passkey on a lost device: remove that credential from the registry.
+- Lost TOTP device: revoke the seed/credential and associated recovery codes.
+- Exposed refresh tokens: revoke the token family.
+- At-risk session cookies: revoke sessions and increment session version/auth epoch.
+- Exposed certificate: revoke via PKI process and verify CRL/OCSP or status propagation.
+- Exposed API key: revoke the key and audit activity performed with it.
 
-Không xóa audit record về credential đã thu hồi. Giữ metadata cần thiết để phát hiện reuse hoặc điều tra.
+Never delete audit records of revoked credentials. Retain metadata required to detect reuse or support investigations.
 
-## 13. Trạng thái account và recovery lock
+## 13. Account State and Recovery Locks
 
-Một yêu cầu recovery có thể được phê duyệt trong lúc trạng thái account thay đổi. Backend phải kiểm tra lại điều kiện tại thời điểm completion.
+Account state can change after a recovery request is approved. The backend must recheck eligibility at completion time.
 
-Các trạng thái account có thể gồm ACTIVE, SUSPENDED, LOCKED, DEPROVISIONED hoặc PENDING_DELETION theo mô hình tổ chức. Recovery approval không được tự chuyển trạng thái account sang ACTIVE nếu không có quyền và quy trình riêng.
+Account states may include `ACTIVE`, `SUSPENDED`, `LOCKED`, `DEPROVISIONED`, or `PENDING_DELETION` depending on organizational design. Recovery approval must never transition an account back to `ACTIVE` without separate authority and workflow.
 
-Nếu tài khoản bị đình chỉ do fraud hoặc incident:
+If an account is suspended for fraud or an incident:
 
-- Có thể cho phép người dùng gửi appeal hoặc cung cấp evidence.
-- Không cấp credential/session mới cho tới khi suspension được giải quyết theo policy.
-- Giữ nguyên audit trail và evidence liên quan.
-- Nếu suspension là nhầm lẫn, yêu cầu reviewer có thẩm quyền gỡ trạng thái bằng quyết định riêng.
-- Phân biệt recovery do mất credential với appeal chống đình chỉ.
+- Users may submit an appeal or provide evidence.
+- No new credentials or sessions are issued until the suspension is resolved per policy.
+- Preserve the audit trail and related evidence.
+- If suspended in error, require an authorized reviewer to lift it via a separate decision.
+- Separate credential-loss recovery from suspension appeals.
 
-Recovery lock có thể ngăn nhiều case đồng thời cho cùng subject. Khi case mới được tạo, các case cũ đang pending có thể bị hủy hoặc gộp theo policy. Cần tránh để hai case cùng phê duyệt hai email hoặc credential khác nhau cho cùng một account.
+Recovery locks can prevent concurrent cases for the same subject. When a new case opens, pending older cases may be cancelled or merged per policy, preventing two concurrent cases from approving conflicting emails or credentials for the same account.
 
-## 14. Java: mô hình hóa recovery approval
+## 14. Java: Modeling Recovery Approval
 
-Ví dụ sau mô tả decision policy và separation of duties. Nó không xác minh giấy tờ, không thực hiện WebAuthn, không tính fraud score và không thay thế database transaction.
+The following example illustrates decision policy and separation of duties. It does not verify documents, perform WebAuthn, compute fraud scores, or replace database transactions.
 
 ```java
 import java.time.Instant;
@@ -562,24 +562,24 @@ class RecoveryApprovalPolicy {
 }
 ```
 
-Đây chỉ là một phần kiểm tra quyền vote. Production phải kiểm tra reviewer không có conflict-of-interest, role/tenant scope, reviewer identity độc lập, số phiếu đã ghi, policy version, evidence completeness và trạng thái case. Điều kiện quorum phải được tính phía server; không nhận số phiếu hoặc danh sách reviewer từ client.
+This covers only a portion of voting eligibility checks. Production code must enforce conflict-of-interest absence, role/tenant scope, distinct reviewer identity, recorded vote counts, policy version, evidence completeness, and case status. Quorum calculations must occur server-side; never accept vote counts or reviewer lists from clients.
 
-### Pseudocode phê duyệt nguyên tử
+### Atomic Approval Pseudocode
 
 ```sql
--- Pseudocode SQL: khóa case hoặc dùng optimistic version/CAS.
+-- SQL pseudocode: lock case or use optimistic version/CAS.
 BEGIN;
 
--- Xác minh case đang UNDER_REVIEW, chưa hết hạn và đúng policy version.
--- Xác minh reviewer được phép, không phải requester và chưa bỏ phiếu.
+-- Verify case is UNDER_REVIEW, unexpired, and matching policy version.
+-- Verify reviewer is authorized, not the requester, and has not yet voted.
 INSERT INTO recovery_approval_votes (
     request_id, reviewer_id, decision, reason_code, decided_at
 ) VALUES (
     :request_id, :reviewer_id, 'APPROVE', :reason_code, :now
 );
 
--- Tính quorum từ các vote hợp lệ đã lưu phía server.
--- Nếu đạt quorum, chuyển trạng thái có điều kiện:
+-- Compute quorum from persisted valid votes server-side.
+-- If quorum is met, transition status conditionally:
 UPDATE recovery_requests
 SET status = 'APPROVED',
     approved_at = :now,
@@ -592,12 +592,12 @@ WHERE request_id = :request_id
 COMMIT;
 ```
 
-Nếu không có dòng nào được cập nhật hoặc transaction bị conflict, không phát completion token. Retry phải đọc lại trạng thái và vote đã lưu; không chèn vote trùng hoặc thực thi hai lần.
+If zero rows are updated or the transaction conflicts, do not issue a completion token. Retries must re-read persisted state and votes rather than inserting duplicate votes or executing twice.
 
-### Pseudocode completion
+### Completion Pseudocode
 
 ```sql
--- Pseudocode SQL: chỉ hoàn tất một request đã được duyệt và còn hiệu lực.
+-- SQL pseudocode: complete only an approved, unexpired request.
 BEGIN;
 
 UPDATE recovery_requests
@@ -610,113 +610,113 @@ WHERE request_id = :request_id
   AND expires_at > :now
   AND version = :expected_version;
 
--- Chỉ khi đúng một dòng được cập nhật:
--- tiêu thụ completion token, lưu credential mới,
--- thu hồi credential/session cũ theo policy trong cùng transaction
--- hoặc dùng transactional outbox cho hệ thống ngoài.
+-- Only if exactly one row was updated:
+-- consume completion token, persist new credential,
+-- revoke old credentials/sessions per policy in the same transaction
+-- or use a transactional outbox for external systems.
 
 COMMIT;
 ```
 
-Các thao tác với IdP, email provider hoặc token service có thể nằm ngoài database transaction. Dùng outbox, idempotency key và retry có giới hạn; lưu trạng thái từng bước để tránh case báo COMPLETED khi một credential cũ chưa được thu hồi như yêu cầu.
+Calls to IdPs, email providers, or token services may live outside the database transaction. Use an outbox, idempotency keys, and bounded retries; track per-step status so a case never reports `COMPLETED` while an old credential remains unrevoked.
 
-## 15. Lỗi triển khai thường gặp
+## 15. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ cần email OTP để reset MFA | Attacker chiếm email có thể chiếm tài khoản | Evidence độc lập và policy theo rủi ro |
-| Reviewer tin thông tin caller tự khai | Social engineering help desk | Dùng nguồn đã xác minh và quy trình callback đáng tin |
-| Người tạo case tự duyệt | Một người có thể chiếm tài khoản qua workflow | Separation of duties và conflict check |
-| Dual control nhưng cùng evidence yếu | Hai reviewer cùng bị lừa | Độc lập cả vai trò và nguồn evidence |
-| Approval chỉ gắn với subject | Có thể đổi target credential/action sau duyệt | Bind request, action, credential, policy và expiry |
-| Approval không hết hạn | Quyết định cũ được dùng nhiều tháng sau | Expiry ngắn và re-evaluation khi risk thay đổi |
-| APPROVED bị coi là COMPLETED | Cấp session trước enrollment/recovery ceremony | Tách approval và completion |
-| Completion token dùng nhiều lần | Replay để thay credential nhiều lần | One-time token, consume nguyên tử |
-| Client tự khai trạng thái quorum | Bỏ qua reviewer hoặc vote | Tính quorum ở server từ vote đã lưu |
-| Reviewer không reauthenticate | Session reviewer bị chiếm có thể duyệt case | Strong authentication và freshness |
-| Thông báo chứa link bearer token | Token có thể rò qua email/history/referrer | Thông báo không chứa secret; completion qua flow an toàn |
-| Không có cooling-off cho thay đổi lớn | Attacker đổi kênh liên hệ rồi chặn cảnh báo | Cooling-off và thông báo kênh cũ |
-| Recovery không thu hồi credential cũ | Attacker tiếp tục dùng authenticator bị mất | Revoke credential/session/token family theo policy |
-| Không kiểm tra account suspension | Recovery vô tình mở tài khoản bị đình chỉ | Recheck account state trước completion |
-| Hai case chạy song song | Hai credential hoặc recovery channel được cấp đồng thời | Recovery lock, version/CAS và deduplication |
-| Lỗi provider bị coi là thành công | Token cũ vẫn hoạt động dù UI báo hoàn tất | Outbox, retry và trạng thái partial rõ ràng |
-| Log evidence thô | Lộ giấy tờ, OTP, token và dữ liệu nhạy cảm | Redaction, access control và retention |
-| Không có appeal | Người dùng hợp lệ bị từ chối không có đường sửa sai | Review/appeal với evidence thay thế |
-| Emergency override không audit | Insider có thể bỏ qua kiểm soát | Policy riêng, dual control và audit tăng cường |
+| Requiring only email OTP to reset MFA | Email compromise leads to account takeover | Independent evidence and risk-based policy |
+| Reviewers trusting caller-supplied info | Help desk social engineering | Verified sources and reliable callback workflows |
+| Case creator self-approving | Single insider can seize accounts via workflow | Separation of duties and conflict checks |
+| Dual control sharing the same weak evidence | Both reviewers deceived together | Independence of both roles and evidence sources |
+| Approval bound only to subject | Target credential/action altered post-approval | Bind request, action, credential, policy, and expiry |
+| Non-expiring approvals | Old decisions reused months later | Short expiry and re-evaluation when risk changes |
+| Treating `APPROVED` as `COMPLETED` | Session issued before enrollment/recovery ceremony | Separate approval from completion |
+| Reusable completion tokens | Replay to change credentials repeatedly | Single-use tokens with atomic consumption |
+| Client-asserted quorum state | Bypassing reviewers or votes | Compute quorum server-side from persisted votes |
+| Reviewers without reauthentication | Hijacked reviewer session approves cases | Strong authentication and freshness |
+| Notifications containing bearer links | Tokens leak via email/history/referrer | Keep secrets out of notifications; complete via secure flow |
+| No cooling-off for major changes | Attacker switches contacts and suppresses alerts | Cooling-off periods and old-channel alerts |
+| Recovery failing to revoke old credentials | Attacker keeps using lost authenticators | Revoke credentials/sessions/token families per policy |
+| Ignoring account suspension checks | Recovery inadvertently unlocks suspended accounts | Recheck account state prior to completion |
+| Concurrent cases running in parallel | Two conflicting credentials or channels provisioned | Recovery locks, version/CAS, and deduplication |
+| Treating provider failures as success | Old tokens remain valid while UI shows complete | Outbox, retries, and explicit partial states |
+| Logging raw evidence | Exposes IDs, OTPs, tokens, and sensitive data | Redaction, access control, and retention |
+| No appeals path | Legitimate users denied without recourse | Review/appeal using alternative evidence |
+| Unaudited emergency overrides | Insiders bypass controls silently | Dedicated policy, dual control, and enhanced auditing |
 
-## 16. Bảng kiểm thử recovery approval
+## 16. Recovery Approval Test Matrix
 
-| Trường hợp | Thao tác/dữ liệu | Kết quả mong đợi |
+| Case | Action/input | Expected outcome |
 | --- | --- | --- |
-| Recovery có authenticator dự phòng | Claimant xác minh bằng passkey còn hoạt động | Cho phép flow theo policy, không cần bypass |
-| Mất toàn bộ authenticator | Chỉ có email tự khai | Không tự động approve recovery nhạy cảm |
-| Recovery code hợp lệ | Mã chưa dùng, gắn với subject | Chấp nhận theo policy và consume một lần |
-| Recovery code replay | Gửi lại mã đã consume | Từ chối |
-| Evidence hết hạn | Tài liệu hoặc approval quá hạn | Yêu cầu evidence/approval mới |
-| Evidence mâu thuẫn | Nguồn tổ chức và claimant không khớp | NEEDS_MORE_EVIDENCE hoặc review |
-| Nguồn xác minh unavailable | API nguồn chính thức timeout | Defer/pending, không tự approve |
-| Requester tự duyệt | Reviewer ID trùng requester | Từ chối vote |
-| Reviewer thiếu role | Agent chỉ có quyền tạo case | Không cho approve |
-| Reviewer session cũ | Reauthentication quá freshness window | Yêu cầu reviewer xác thực lại |
-| Hai reviewer cùng người | Hai account thuộc cùng principal | Không tính đủ dual control |
-| Quorum chưa đạt | Thiếu một vote bắt buộc | Case vẫn UNDER_REVIEW |
-| Quorum đạt | Đủ reviewer độc lập và role bắt buộc | Chuyển APPROVED một lần |
-| Vote trùng | Reviewer gửi lại cùng vote | Idempotent hoặc từ chối duplicate |
-| Approval hết hạn | Completion sau expiry | Từ chối |
-| Target credential đổi sau approve | Request sửa action hoặc email | Hủy approval hoặc tạo revision/review mới |
-| Completion token replay | Dùng lại token đã consume | Từ chối |
-| Completion token sai subject | Token của user A dùng cho user B | Từ chối |
-| Account bị SUSPENDED | Case đã APPROVED nhưng account bị đình chỉ trước completion | Không hoàn tất |
-| Session bị revoke | Session cũ bị thu hồi trong lúc recovery | Không dùng session cũ để hoàn tất |
-| Người dùng phản đối | Chủ tài khoản báo không tạo request | Hủy/revoke pending approval và chuyển security review |
-| Thay recovery channel | Đổi email/số điện thoại | Thông báo kênh cũ và áp dụng cooling-off theo policy |
-| Credential cũ chưa revoke | Token service lỗi sau enrollment mới | Không báo COMPLETED; giữ trạng thái partial/retry |
-| Hai case đồng thời | Cùng subject có hai request active | Lock/deduplication ngăn cấp credential cạnh tranh |
-| Recovery admin account | Tài khoản đặc quyền mất toàn bộ MFA | Dual control/quorum và evidence mạnh |
-| Help desk social engineering | Caller yêu cầu bỏ qua quy trình | Agent dừng và chuyển review |
-| Account enumeration | Gửi recovery cho email không tồn tại | Response bên ngoài không tiết lộ trạng thái tài khoản |
-| Audit redaction | Kiểm tra event và log | Không có OTP, token, password hoặc evidence thô |
+| Recovery with backup authenticator | Claimant verifies using active passkey | Flow permitted per policy without bypass |
+| Loss of all authenticators | Only self-declared email supplied | Sensitive recovery not auto-approved |
+| Valid recovery code | Unused code bound to subject | Accepted per policy and consumed once |
+| Recovery code replay | Resubmit consumed code | Rejected |
+| Expired evidence | Stale document or expired approval | Require fresh evidence/approval |
+| Conflicting evidence | Organizational source disagrees with claimant | `NEEDS_MORE_EVIDENCE` or review |
+| Verification source unavailable | Authoritative API times out | Defer/pending; never auto-approve |
+| Requester self-approval | Reviewer ID matches requester | Vote rejected |
+| Reviewer lacks role | Agent authorized only to open cases | Cannot approve |
+| Stale reviewer session | Reauthentication outside freshness window | Require reviewer to reauthenticate |
+| Two reviewers, same person | Two accounts belonging to one principal | Does not satisfy dual control |
+| Quorum unmet | Missing one mandatory vote | Case remains `UNDER_REVIEW` |
+| Quorum met | Enough independent reviewers and required roles | Transitions to `APPROVED` once |
+| Duplicate vote | Reviewer submits identical vote again | Idempotent or duplicate rejected |
+| Expired approval | Completion attempted past expiry | Rejected |
+| Target credential changed post-approval | Request modifies action or email | Invalidate approval or create new revision/review |
+| Completion token replay | Reuse consumed token | Rejected |
+| Completion token wrong subject | Token for user A used for user B | Rejected |
+| Account `SUSPENDED` | Case `APPROVED` but account suspended pre-completion | Does not complete |
+| Session revoked | Old session revoked mid-recovery | Cannot use old session to finish |
+| User disputes request | Account owner reports unauthorized request | Cancel/revoke pending approval and escalate to security review |
+| Recovery channel change | Update email/phone | Notify old channel and enforce cooling-off per policy |
+| Old credential unrevoked | Token service fails after new enrollment | Do not report `COMPLETED`; hold partial/retry state |
+| Two concurrent cases | Same subject has two active requests | Lock/deduplication prevents competing credentials |
+| Privileged account recovery | Admin loses all MFA | Dual control/quorum and strong evidence |
+| Help desk social engineering | Caller demands skipping steps | Agent halts and escalates for review |
+| Account enumeration | Request recovery for nonexistent email | External response discloses no account state |
+| Audit redaction | Inspect events and logs | No OTPs, tokens, passwords, or raw evidence |
 
-Ngoài unit test, cần integration test với nhiều reviewer, callback chậm, retry, hai case đồng thời, account suspension, IdP/token-service outage, notification failure, outbox replay và quyền truy cập kho evidence. Dùng account/evidence giả lập trong fixture; không ghi bí mật production vào test data.
+Beyond unit tests, run integration tests covering multiple reviewers, slow callbacks, retries, concurrent cases, account suspension, IdP/token-service outages, notification failures, outbox replays, and evidence-store access control. Use simulated accounts and evidence in fixtures; never place production secrets into test data.
 
-## 17. Checklist thiết kế recovery approval
+## 17. Recovery Approval Design Checklist
 
-Trước khi phát hành workflow, hãy trả lời:
+Before shipping the workflow, answer:
 
-1. **Scope:** Loại recovery nào đang được yêu cầu và credential/action nào sẽ thay đổi?
-2. **Evidence:** Người yêu cầu còn authenticator, recovery code, session hoặc nguồn tổ chức nào? Evidence chứng minh điều gì?
-3. **Risk:** Account có quyền gì? Có dấu hiệu takeover, fraud, insider threat hoặc request flooding không?
-4. **Decision model:** Tự động, một reviewer, dual control hay quorum? Vì sao mức đó phù hợp?
-5. **Separation:** Requester, agent, reviewer và approver có độc lập không? Có conflict-of-interest không?
-6. **Reviewer assurance:** Reviewer có role đúng và reauthenticate đủ mạnh/gần đây không?
-7. **Approval scope:** Quyết định gắn với request ID, subject, action, credential, policy version và expiry nào?
-8. **State machine:** Các trạng thái và transition có được kiểm tra phía server không?
-9. **Completion:** Claimant hoàn tất challenge/enrollment thế nào? Token có one-time và short-lived không?
-10. **Revocation:** Credential, session, refresh-token family hoặc certificate cũ được thu hồi ra sao?
-11. **Notification:** Kênh cũ được thông báo thế nào? Có cooling-off và cơ chế phản đối không?
-12. **Failure:** Provider outage, reviewer timeout hoặc revoke failure được biểu diễn ra sao?
-13. **Privacy:** Reviewer thấy dữ liệu nào? Evidence lưu bao lâu? Log có redaction không?
-14. **Audit:** Có lưu actor, decision, reason, policy version, vote và correlation ID không?
-15. **Appeal:** Người dùng hợp lệ bị từ chối có phương thức thay thế và khiếu nại không?
+1. **Scope:** What type of recovery is requested, and which credentials/actions will change?
+2. **Evidence:** Which authenticators, recovery codes, sessions, or organizational sources remain? What does the evidence prove?
+3. **Risk:** What privileges does the account hold? Are there signs of takeover, fraud, insider threat, or request flooding?
+4. **Decision model:** Automated, single reviewer, dual control, or quorum? Why is that level appropriate?
+5. **Separation:** Are requester, agent, reviewer, and approver independent? Are conflicts of interest blocked?
+6. **Reviewer assurance:** Do reviewers hold the right roles and recent strong reauthentication?
+7. **Approval scope:** Is the decision bound to request ID, subject, action, credential, policy version, and expiry?
+8. **State machine:** Are states and transitions enforced server-side?
+9. **Completion:** How does the claimant complete the final challenge/enrollment? Are tokens single-use and short-lived?
+10. **Revocation:** How are old credentials, sessions, refresh-token families, or certificates revoked?
+11. **Notification:** How are old channels notified? Are cooling-off and dispute mechanisms included?
+12. **Failure handling:** How are provider outages, reviewer timeouts, or revocation failures represented?
+13. **Privacy:** What data do reviewers see? How long is evidence kept? Are logs redacted?
+14. **Auditing:** Are actor, decision, reason, policy version, votes, and correlation IDs captured?
+15. **Appeals:** Do wrongly rejected legitimate users have an alternative path and appeals workflow?
 
-## 18. Bài tập vận dụng
+## 18. Applied Exercise
 
-Một hệ thống doanh nghiệp cho phép nhân viên đăng nhập bằng passkey và TOTP. Một nhân viên mất điện thoại, gọi help desk yêu cầu xóa tất cả MFA, đổi email khôi phục sang địa chỉ cá nhân và cấp session mới. Help desk hiện chỉ kiểm tra tên, mã nhân viên và tên manager. Agent tạo case cũng có thể tự bấm Approve. Approval không hết hạn, không ghi rõ credential nào được thay. Sau khi duyệt, hệ thống gửi link reset chứa token có thể dùng nhiều lần qua email mới.
+An enterprise system lets employees sign in with a passkey and TOTP. An employee loses their phone, calls the help desk, and asks to delete all MFA, change the recovery email to a personal address, and receive a new session. Currently, the help desk checks only name, employee ID, and manager name. The agent creating the case can also click Approve themselves. Approvals never expire and omit which credential is being changed. After approval, the system sends a reusable reset token link to the new email.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra ít nhất tám điểm yếu trong workflow hiện tại.
-2. Thiết kế evidence phù hợp cho trường hợp còn passkey dự phòng và trường hợp mất toàn bộ authenticator.
-3. Đề xuất approval model cho nhân viên thường, admin và service owner.
-4. Thiết kế separation of duties, reviewer reauthentication và dual control.
-5. Xác định các trường phải được bind trong approval record và completion token.
-6. Thiết kế state machine từ INITIATED đến COMPLETED, gồm NEEDS_MORE_EVIDENCE, EXPIRED và REVOKED.
-7. Thêm thông báo kênh cũ, cooling-off và cách chủ tài khoản phản đối request giả.
-8. Mô tả completion ceremony, enrollment passkey mới và thu hồi credential/session cũ.
-9. Viết test cho self-approval, reviewer trùng người, token replay, account suspension, hai case đồng thời và provider revoke failure.
+1. Identify at least eight weaknesses in the current workflow.
+2. Design suitable evidence both when a backup passkey remains and when all authenticators are lost.
+3. Propose approval models for regular employees, administrators, and service owners.
+4. Design separation of duties, reviewer reauthentication, and dual control.
+5. Specify fields that must be bound in the approval record and completion token.
+6. Design the state machine from `INITIATED` to `COMPLETED`, including `NEEDS_MORE_EVIDENCE`, `EXPIRED`, and `REVOKED`.
+7. Add old-channel notifications, cooling-off, and how account owners contest fraudulent requests.
+8. Describe the completion ceremony, new passkey enrollment, and revocation of old credentials/sessions.
+9. Write tests for self-approval, duplicate-person reviewers, token replay, account suspension, concurrent cases, and provider revocation failures.
 
-**Gợi ý tự đánh giá:** Tên và mã nhân viên có thể công khai; tên manager không chứng minh người gọi là nhân viên. Approval cần độc lập, giới hạn scope và thời gian. Email mới do requester cung cấp không thể là kênh duy nhất nhận completion token. Phê duyệt không đồng nghĩa recovery đã hoàn tất; credential mới phải được enrollment an toàn và credential cũ phải được xử lý theo policy.
+**Self-assessment hints:** Name and employee ID can be public; knowing a manager's name does not prove the caller is the employee. Approvals must be independent, scope-limited, and time-bounded. A new email supplied by the requester cannot be the sole recipient of completion tokens. Approval does not mean recovery is finished; new credentials must be enrolled safely and old credentials handled per policy.
 
 ---
 
-**Điểm cần nhớ:** Recovery approval là một quyết định có kiểm soát về **ai được phép tiếp tục khôi phục tài khoản, thay credential nào, dựa trên evidence nào và trong thời hạn nào**. Thiết kế an toàn cần phân tách requester/reviewer, xác minh reviewer, dùng approval scope bất biến, chống replay và social engineering, có thông báo/cooling-off phù hợp, rồi hoàn tất enrollment và thu hồi credential cũ. Một case được duyệt chưa phải một tài khoản đã được khôi phục; trạng thái chỉ COMPLETED khi toàn bộ bước được xác minh và ghi nhận.
+**Key takeaway:** Recovery approval is a controlled decision specifying **who may proceed with account recovery, which credentials may change, based on what evidence, and within what time window**. Secure designs separate requesters from reviewers, authenticate reviewers, enforce immutable approval scope, defend against replay and social engineering, apply appropriate notifications and cooling-off, and finish with enrollment plus old credential revocation. An approved case is not yet a recovered account; status reaches `COMPLETED` only once every step is verified and recorded.

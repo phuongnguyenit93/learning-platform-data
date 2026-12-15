@@ -1,101 +1,101 @@
 # Distributed lock strategy
 
-## 1. Vì sao recovery cần phối hợp thao tác đồng thời?
+## 1. Why does recovery need to coordinate concurrent operations?
 
-Một yêu cầu khôi phục tài khoản có thể được xử lý bởi nhiều instance hoặc worker. Người dùng có thể mở hai tab, client có thể gửi lại sau timeout, và hàng đợi có thể giao cùng một lệnh nhiều lần. Đồng thời, nhân viên hỗ trợ có thể hủy hồ sơ hoặc một hệ thống khác có thể thu hồi phiên của tài khoản đó.
+An account recovery request can be processed by multiple instances or workers. A user might open two tabs, a client might retry after a timeout, and a queue might deliver the same command multiple times. At the same time, a support agent might cancel the case or another system might revoke that account's sessions.
 
-Nếu các thao tác không được phối hợp, hai request có thể cùng thấy một token chưa dùng rồi cùng đổi credential. Một worker cũ cũng có thể tiếp tục ghi sau khi worker mới đã tiếp quản công việc.
+If operations are not coordinated, two requests may both see an unused token and both change the credential. An old worker may also keep writing after a new worker has taken over the work.
 
-**Distributed lock strategy** là cách chọn phạm vi, nơi quản lý và vòng đời quyền thực thi độc quyền giữa những tiến trình khác nhau. Trong account recovery, chiến lược này phải phục vụ các bất biến như chỉ dùng một quyền thực thi một lần, không ghi đè credential mới bằng lệnh cũ và không bỏ qua hủy hoặc thu hồi có hiệu lực.
+**Distributed lock strategy** is how to choose the scope, management location, and lifecycle of exclusive execution rights across different processes. In account recovery, this strategy must serve invariants such as using an execution grant only once, not overwriting a new credential with an old command, and not ignoring valid cancellations or revocations.
 
-Khóa không tự chứng minh người gọi là chủ tài khoản. Nó cũng không tự làm một token hết hạn trở nên hợp lệ. Khóa chỉ là một thành phần của thiết kế đồng thời, bên cạnh phân quyền, transaction, phiên bản và idempotency.
+A lock does not by itself prove the caller is the account owner. Nor does it make an expired token valid. A lock is only one component of concurrency design, alongside authorization, transactions, versioning, and idempotency.
 
-## 2. Bắt đầu từ bất biến, không bắt đầu từ dịch vụ khóa
+## 2. Start from invariants, not from a locking service
 
-Trước khi chọn công nghệ, cần xác định những cuộc cạnh tranh nào thực sự không được cùng thành công.
+Before choosing technology, determine which races truly must not both succeed.
 
-| Tình huống | Bất biến cần bảo vệ |
+| Scenario | Invariant to protect |
 |---|---|
-| Hai request dùng cùng recovery token | Một quyền dùng một lần không tạo hai thay đổi ngoài phạm vi |
-| Hai hồ sơ cùng thay một yếu tố | Kết quả cuối không bị lệnh cũ ghi đè trái chính sách |
-| Thực thi cạnh tranh với hủy | Có điểm quyết định rõ cho việc lệnh còn được phép hay không |
-| Worker mất lease rồi tiếp tục chạy | Worker không còn quyền không được ghi ngoài contract |
-| Retry sau khi credential đã đổi | Trả kết quả operation cũ hoặc đối soát, không thực thi lại |
-| Merge hoặc migration cạnh tranh với recovery | Thao tác vẫn gắn đúng chủ thể, phạm vi và phiên bản |
+| Two requests use the same recovery token | A single-use grant does not produce two out-of-scope changes |
+| Two cases change the same factor | Final outcome is not overwritten by a stale command violating policy |
+| Execution competes with cancellation | Clear decision point exists for whether the command is still permitted |
+| Worker loses lease and keeps running | Worker without authority must not write outside contract |
+| Retry after credential already changed | Return old operation result or reconcile; do not execute again |
+| Merge or migration competes with recovery | Operations remain bound to correct subject, scope, and version |
 
-Không phải mọi công việc trên cùng tài khoản đều phải dùng cùng một khóa dài hạn. Hiển thị trạng thái, gửi thông báo và cập nhật bản chiếu có thể có cơ chế riêng. Nhưng các thao tác cùng ảnh hưởng một bất biến bảo mật phải gặp nhau tại một điểm kiểm soát có thẩm quyền.
+Not all work on the same account must share the same long-lived lock. Status display, sending notifications, and updating projections can have separate mechanisms. However, operations affecting the same security invariant must meet at an authoritative control point.
 
-Ví dụ, khóa theo token chỉ ngăn hai request dùng cùng token nếu cơ chế được thực thi đúng. Nó không ngăn hai token khác nhau của hai hồ sơ cùng đổi một mật khẩu. Nếu chính sách cần tuần tự hóa cả hai, phạm vi token là quá hẹp.
+For instance, locking by token only prevents two requests from using the same token if the mechanism is enforced properly. It does not prevent two different tokens from two cases from both changing a password. If policy requires serializing both, token scope is too narrow.
 
-## 3. Phân biệt các lớp kiểm soát
+## 3. Distinguish layers of control
 
-| Cơ chế | Giải quyết chủ yếu | Không tự giải quyết |
+| Mechanism | Primarily solves | Does not solve by itself |
 |---|---|---|
-| Lock | Giới hạn thao tác đồng thời trong phạm vi và vòng đời nhất định | Quyền của người gọi hoặc hiệu lực token |
-| Transaction | Tính nguyên tử trong ranh giới dữ liệu hỗ trợ | Tác động ở mọi dịch vụ ngoài |
-| Conditional update hoặc CAS | Chỉ ghi khi phiên bản hoặc trạng thái còn khớp | Phê duyệt có đúng nội dung không |
-| Idempotency | Nhận diện cùng lệnh để tránh tạo thêm tác động | Hai lệnh khác nhau cùng xung đột |
-| One-time consumption | Bảo đảm một quyền được sử dụng theo quy tắc | Mọi cuộc cạnh tranh trên cùng tài khoản |
-| Fencing | Ngăn ngữ cảnh thực thi cũ ghi theo contract của nơi nhận | Tự động thu hồi một tác động đã commit |
+| Lock | Limits concurrent operations within a given scope and lifecycle | Caller permissions or token validity |
+| Transaction | Atomicity within supported data boundaries | Effects across all external services |
+| Conditional update or CAS | Writes only when version or state still matches | Whether the approval has the right content |
+| Idempotency | Identifies the same command to avoid creating extra effects | Two different commands conflicting |
+| One-time consumption | Ensures a grant is used per rules | All races on the same account |
+| Fencing | Prevents old execution contexts from writing per receiver contract | Automatically revoking an already-committed effect |
 
-Một triển khai an toàn thường kết hợp nhiều lớp. Ví dụ, distributed lease giảm việc hai worker cùng xử lý một job; transaction tại dịch vụ credential vẫn kiểm tra phiên bản tài khoản, tiêu thụ quyền và lưu kết quả operation nguyên tử.
+A safe implementation usually combines multiple layers. For instance, a distributed lease reduces two workers processing the same job; a transaction at the credential service still checks account version, consumes the grant, and stores the operation result atomically.
 
-Không nên xem lease là lý do để bỏ các điều kiện tại nơi ghi. Mất kết nối, tiến trình bị tạm dừng hoặc lỗi gia hạn có thể làm giả định “chỉ có một worker đang chạy” không còn đúng.
+A lease should not be treated as a reason to drop conditions at the write path. Disconnections, paused processes, or renewal failures can make the assumption "only one worker is running" false.
 
-## 4. Chọn điểm quyết định có thẩm quyền
+## 4. Choose an authoritative decision point
 
-Nếu thay đổi credential, tiêu thụ quyền thực thi và lưu operation nằm trong cùng một cơ sở dữ liệu, row lock hoặc cập nhật có điều kiện thường là cách trực tiếp để bảo vệ điểm commit.
+If credential changes, execution grant consumption, and operation storage reside in the same database, row locks or conditional updates are usually the direct way to protect the commit point.
 
-Trong mô hình đó, nhiều instance ứng dụng vẫn được phối hợp qua cùng nguồn dữ liệu. Không nhất thiết cần thêm một dịch vụ distributed lock chỉ vì ứng dụng có nhiều instance.
+In that model, multiple application instances are still coordinated through the same data source. Adding a separate distributed lock service is not necessarily required just because the application has multiple instances.
 
-Nếu quy trình đi qua nhiều dịch vụ, có thể dùng lease để điều phối worker, nhưng từng dịch vụ sở hữu tác động phải kiểm tra contract tại nơi của mình. Giữ một khóa ở bộ điều phối không tạo transaction bao phủ dịch vụ danh tính, dịch vụ phiên và nhà cung cấp thông báo.
+If the workflow spans multiple services, a lease may be used to coordinate workers, but each effect-owning service must enforce the contract on its own side. Holding a lock in the coordinator does not create a transaction spanning the identity service, session service, and notification provider.
 
-Một cách phân chia dễ hiểu là:
+An easy-to-follow division is:
 
 ```text
-Điều phối công việc:
-    lease hoặc quyền nhận job
+Work coordination:
+    lease or job claim authority
 
-Quyết định thay credential:
-    transaction, phiên bản và quyền thực thi tại dịch vụ sở hữu credential
+Credential change decision:
+    transaction, version, and execution authority at the credential-owning service
 
-Phối hợp các bước tiếp theo:
-    operation có định danh, sự kiện bền vững và kết quả có thể đối soát
+Next-step coordination:
+    identified operations, durable events, and reconcilable results
 ```
 
-Mỗi lớp cần có trách nhiệm rõ. Nếu khóa điều phối chỉ là tối ưu vận hành, mất khóa không được làm mất tính đúng đắn ở lớp credential. Nếu một khóa là điều kiện an toàn bắt buộc, hệ thống phải từ chối thao tác khi không chứng minh được quyền giữ khóa theo contract.
+Each layer needs clear responsibilities. If the coordination lock is only an operational optimization, losing the lock must not break correctness at the credential layer. If a lock is a mandatory safety condition, the system must reject the operation when holding the lock cannot be proven per contract.
 
-## 5. Phạm vi và định danh khóa
+## 5. Lock scope and identifiers
 
-Khóa nên gắn với tài nguyên hoặc miền bất biến ổn định, không với thuộc tính có thể thay đổi như email hay tên hiển thị.
+Locks should bind to stable invariant resources or domains, not mutable attributes like email or display name.
 
-Một dạng định danh minh họa:
+An illustrative identifier format:
 
 ```text
 environment / authority-domain / resource-kind / stable-subject-reference
 ```
 
-Các phần cần do máy chủ giải quyết từ dữ liệu có thẩm quyền. Không để client tùy ý chọn một lock key khác để tránh khóa đang bảo vệ cùng tài nguyên.
+Parts must be resolved server-side from authoritative data. Do not allow clients to arbitrarily pick a different lock key to bypass the lock protecting the same resource.
 
-### 5.1. Khóa theo tài khoản hoặc chủ thể bảo mật
+### 5.1. Locking by account or security subject
 
-Phù hợp khi các hành động recovery có thể tác động tới cùng credential, phiên bản bảo mật hoặc tập phiên. Nó giúp các loại thao tác khác nhau gặp nhau tại cùng một guard.
+Appropriate when recovery actions can affect the same credential, security version, or session set. It helps different types of operations meet at the same guard.
 
-Tuy nhiên, không được lấy tenant làm phạm vi duy nhất nếu credential dùng chung toàn danh tính. Một người thuộc tenant A và B có thể có hai case khác nhau nhưng cùng tác động tới một credential nền tảng. Hai khóa `A/account` và `B/account` sẽ không loại trừ nhau nếu thực chất cần bảo vệ cùng đối tượng.
+However, do not use tenant as the sole scope if credentials are shared identity-wide. A person belonging to tenants A and B could have two different cases affecting the same underlying credential. Two locks `A/account` and `B/account` will not exclude each other if they actually need to protect the same object.
 
-### 5.2. Khóa theo case hoặc operation
+### 5.2. Locking by case or operation
 
-Phù hợp để tránh hai worker cùng xử lý một bước của hồ sơ. Nó không thay khóa hoặc điều kiện tại tài nguyên cuối nếu các case khác nhau có thể xung đột.
+Appropriate to prevent two workers from concurrently processing one step of a case. It does not replace locks or conditions at the final resource if different cases can conflict.
 
-### 5.3. Khóa toàn tenant hoặc toàn hệ thống
+### 5.3. Tenant-wide or system-wide locks
 
-Phạm vi quá rộng có thể làm một tài khoản bị tấn công gây nghẽn recovery của nhiều người. Chỉ sử dụng khi bất biến thực sự ở phạm vi đó và đã đánh giá tác động vận hành. Không khóa toàn tenant chỉ vì dễ tạo key hơn.
+Overly broad scope can allow an attacked account to bottleneck recovery for many users. Only use when the invariant truly sits at that scope and operational impact has been evaluated. Do not lock an entire tenant just because constructing the key is easier.
 
-## 6. Quyền sở hữu khóa và giải phóng có điều kiện
+## 6. Lock ownership and conditional release
 
-Một khóa dạng lease cần nhận diện lượt sở hữu, không chỉ có một boolean `locked=true`.
+A lease-style lock needs to identify the ownership turn, not just hold a boolean `locked=true`.
 
-Handle minh họa:
+Illustrative handle:
 
 ```text
 lockReference
@@ -106,105 +106,105 @@ leaseDeadline
 boundOperationReference
 ```
 
-`ownerToken` phân biệt lượt giữ khóa. Nó có thể là một giá trị khó đoán do hệ thống tạo và được bảo vệ phù hợp nếu có thể dùng để gia hạn hoặc giải phóng khóa. Không dùng một tên worker cố định cho mọi lần acquire.
+`ownerToken` distinguishes lock-holding turns. It can be an unpredictable system-generated value and appropriately protected if it can be used to renew or release the lock. Do not use a fixed worker name for every acquisition.
 
-Giải phóng phải kiểm tra nguyên tử rằng lượt sở hữu hiện tại vẫn khớp ownerToken. Một chuỗi đọc rồi xóa tách rời có thể xảy ra như sau:
+Release must atomically verify that current ownership still matches `ownerToken`. A split read-then-delete sequence can unfold as follows:
 
-1. Worker A đọc thấy mình vẫn là chủ.
-2. Lease A hết hạn và worker B nhận khóa mới.
-3. A gửi xóa, vô tình xóa khóa của B.
+1. Worker A reads that it is still the owner.
+2. A's lease expires and worker B acquires a new lock.
+3. A sends delete, accidentally deleting B's lock.
 
-Do đó cần thao tác release có điều kiện ở nguồn quản lý khóa, không phải `get`, so sánh trong ứng dụng rồi `delete` tùy ý. Gia hạn cũng phải có kiểm tra sở hữu tương ứng.
+Thus, a conditional release operation at the lock manager is required, not `get`, in-app comparison, and arbitrary `delete`. Renewal must also have corresponding ownership verification.
 
-Một worker nhận thông báo release thất bại không nên cố xóa cưỡng bức để “dọn khóa”. Thất bại có thể là bằng chứng lượt sở hữu đã thay đổi.
+A worker receiving a failed release response should not force-delete to "clean up the lock." The failure may be evidence that ownership has changed.
 
-## 7. Lease hết hạn không có nghĩa worker đã dừng
+## 7. An expired lease does not mean the worker stopped
 
-Lease là quyền giữ khóa có thời hạn. Tiến trình có thể bị tạm dừng, mất mạng hoặc xử lý chậm hơn thời gian dự kiến. Trong lúc đó, nguồn khóa có thể cho worker khác tiếp quản.
+A lease is a time-bounded lock hold. A process can pause, lose network connectivity, or run slower than expected. Meanwhile, the lock source may let another worker take over.
 
 ```mermaid
 sequenceDiagram
     participant A as Worker A
-    participant L as Nguồn quản lý lease
+    participant L as Lease manager
     participant B as Worker B
-    participant S as Nơi ghi credential
-    A->>L: Nhận lease lượt 41
-    Note over A: Tạm dừng hoặc mất kết nối
-    L-->>B: Cấp lượt mới sau khi lease cũ hết hạn
-    B->>S: Gửi lệnh theo lượt mới
-    Note over A: Tiếp tục chạy mà chưa biết đã mất lease
-    A->>S: Gửi lệnh cũ
-    S-->>A: Chặn nếu ngữ cảnh cũ không còn được chấp nhận
+    participant S as Credential writer
+    A->>L: Acquire lease turn 41
+    Note over A: Paused or disconnected
+    L-->>B: Grant new turn after old lease expires
+    B->>S: Send command with new turn
+    Note over A: Resumes running unaware of lost lease
+    A->>S: Send stale command
+    S-->>A: Block if old context is no longer accepted
 ```
 
-Nếu nơi ghi không kiểm tra được quyền thực thi hiện tại, cả A và B có thể ghi. Việc nguồn khóa chỉ hiển thị một chủ tại mỗi thời điểm không chứng minh chỉ một tiến trình đang gây tác động.
+If the write path cannot verify current execution authority, both A and B can write. The lock source showing only one owner at any moment does not prove only one process is causing effects.
 
-Worker nên dừng công việc khi biết mất lease, nhưng đây là phản ứng hợp tác. Để bảo vệ trước worker chậm hoặc thông báo bị mất, cần kiểm soát tại nơi nhận ghi.
+Workers should stop work when they learn a lease is lost, but that is cooperative behavior. To guard against slow workers or lost notifications, controls are needed at the write receiver.
 
-Không dùng đồng hồ cục bộ của worker như bằng chứng duy nhất về lease. Tiến trình có thể quan sát thời gian không chính xác hoặc bị trì hoãn giữa lần kiểm tra và lúc ghi. Contract phải xác định nơi nào quyết định hiệu lực và ở điểm nào.
+Do not rely solely on a worker's local clock as proof of a lease. Processes can observe inaccurate time or be delayed between checking and writing. The contract must define where validity is decided and at what point.
 
-## 8. Fencing token: tác dụng và giới hạn
+## 8. Fencing tokens: benefits and limits
 
-Fencing thường dùng một thế hệ hoặc số thứ tự lượt thực thi do nguồn có thẩm quyền cấp. Nơi ghi giữ mốc đã chấp nhận và từ chối ngữ cảnh thấp hơn theo cơ chế nguyên tử phù hợp.
+Fencing typically uses an execution generation or sequence number issued by an authoritative source. The write path retains the accepted watermark and rejects lower contexts using an appropriate atomic mechanism.
 
-Ví dụ, sau khi nơi ghi đã chấp nhận lượt 42, một lệnh từ lượt 41 không được phép ghi đè kết quả mới. Số lượt không phải quyền của người dùng; phân quyền và kiểm tra nội dung vẫn cần được thực hiện.
+For example, after the write path has accepted turn 42, a command from turn 41 must not be permitted to overwrite the new outcome. The turn number is not user authorization; authorization and content verification must still be performed.
 
-Một fencing token chỉ hữu ích khi:
+A fencing token is only useful when:
 
-- Được cấp theo contract bảo đảm thứ tự hoặc thế hệ cần thiết.
-- Gắn với đúng miền tài nguyên.
-- Không bị tái sử dụng ngoài ý định sau sự cố hoặc restore.
-- Được nơi thực hiện tác động kiểm tra cùng với thay đổi cần bảo vệ.
-- Có quy tắc rõ cho lệnh lặp trong cùng lượt.
+- Issued under a contract guaranteeing the required ordering or generation.
+- Bound to the right resource domain.
+- Not unintentionally reused after incidents or restores.
+- Checked by the effect-performing party alongside the protected change.
+- Backed by clear rules for repeated commands within the same turn.
 
-Chỉ kiểm tra “không nhỏ hơn mốc đã thấy” có một giới hạn quan trọng: nếu lượt 42 vừa được cấp nhưng chưa tới nơi ghi, nơi đó có thể vẫn chưa biết phải từ chối 41. Cơ chế này không tự bảo đảm mọi lệnh của 41 bị chặn ngay tại khoảnh khắc lease hết hạn.
+Merely checking "not less than seen watermark" has an important limitation: if turn 42 was just issued but has not yet reached the write path, that writer may not yet know to reject 41. This mechanism does not automatically ensure every command from 41 is blocked at the exact instant the lease expires.
 
-Nếu yêu cầu là hủy quyền cũ có hiệu lực tại điểm cấp lượt mới hoặc tại một điểm commit cụ thể, cần cơ chế phối hợp đủ mạnh: chẳng hạn nơi ghi tham gia kích hoạt quyền thực thi mới, hoặc quyền thực thi được quản lý cùng guard có thẩm quyền tại nơi ghi. Không gán ý nghĩa mạnh hơn những gì giao thức thực sự bảo đảm.
+If the requirement is that old authority invalidation takes effect when a new turn is issued or at a specific commit point, sufficiently strong coordination is needed: for instance, the write path participates in activating the new execution authority, or execution authority is managed alongside an authoritative guard at the write path. Do not claim stronger guarantees than the protocol actually provides.
 
-Với token bằng nhau, cũng không được cho phép mọi payload ghi lại tùy ý. Lệnh lặp phải khớp operation và digest đã ràng buộc; nhiều hành động trong cùng lượt cần contract riêng.
+Even with matching tokens, arbitrary payloads must not all be allowed to rewrite freely. Repeated commands must match the bound operation and digest; multiple actions within the same turn require a separate contract.
 
-## 9. Giữ phần được khóa ngắn và có giới hạn
+## 9. Keep locked sections short and bounded
 
-Không giữ khóa trong suốt thời gian người dùng đọc hướng dẫn, nhập OTP, cung cấp giấy tờ hoặc chờ reviewer. Các bước này có thể kéo dài và không phù hợp với một vùng độc quyền trên tài khoản.
+Do not hold locks while users read instructions, enter OTPs, provide documents, or wait for reviewers. These steps can take long durations and do not fit an exclusive section on an account.
 
-Một thiết kế thường tách:
+A design typically separates:
 
-1. Thu thập bằng chứng và tạo quyết định có phạm vi, thời hạn, phiên bản.
-2. Chuẩn bị dữ liệu tốn tài nguyên nhưng chưa ghi tác động.
-3. Vào vùng quyết định ngắn, kiểm tra lại điều kiện hiện tại và commit.
-4. Phát các bước tiếp theo bằng cơ chế bền vững phù hợp.
+1. Gather evidence and create a decision with scope, expiration, and version.
+2. Prepare resource-intensive data without yet writing effects.
+3. Enter a short decision section, recheck current conditions, and commit.
+4. Dispatch subsequent steps via an appropriate durable mechanism.
 
-Ví dụ, tính toán một giá trị credential mới có thể được chuẩn bị trước khi lấy row lock, nhưng phải gắn kết quả với đúng lệnh được xác nhận. Không để một tham số nhạy cảm bị thay đổi sau lúc tính digest rồi vẫn dùng approval cũ.
+For example, computing a new credential value can be prepared before taking a row lock, but the result must be bound to the verified command. Do not allow a sensitive parameter to change after computing the digest while still using the old approval.
 
-Nếu cần gọi dịch vụ ngoài trong vùng được bảo vệ, phải hiểu độ trễ và khả năng thất bại. Giữ một transaction mở trong khi chờ nhiều lời gọi mạng có thể gây nghẽn và deadlock. Có thể cần quyền thực thi hạn chế hoặc một operation bền vững thay vì kéo dài khóa.
+If external services must be called inside a protected section, latency and failure modes must be understood. Keeping a transaction open while waiting on multiple network calls can cause contention and deadlocks. Constrained execution grants or a durable operation may be needed instead of extending a lock.
 
-Lease dài giảm số lần gia hạn nhưng làm chậm tiếp quản khi worker chết. Lease ngắn giảm thời gian chờ nhưng làm tăng khả năng mất lease trong xử lý bình thường. Không có một thời lượng cố định phù hợp cho mọi luồng; cần dựa trên công việc và cơ chế chặn worker cũ.
+Long leases reduce renewal frequency but slow takeover when a worker dies. Short leases reduce wait time but increase the chance of losing the lease during normal processing. There is no single fixed duration suitable for every flow; base it on the workload and mechanisms blocking old workers.
 
-## 10. Kết hợp khóa với tiêu thụ token và idempotency
+## 10. Combine locks with token consumption and idempotency
 
-Idempotency giúp nhận diện cùng một lệnh. Khóa giúp phối hợp những lệnh có thể cạnh tranh. Cả hai phải được ràng buộc với thẩm quyền và tài nguyên thực sự.
+Idempotency helps identify the same command. Locks help coordinate competing commands. Both must be bound to real authority and resources.
 
-Một kết quả operation nên cho biết tenant hoặc miền thẩm quyền, chủ thể, loại hành động, digest nội dung và định danh lệnh. Cùng idempotency key nhưng khác target hoặc payload phải bị từ chối xung đột.
+An operation result should indicate the tenant or authority domain, subject, action type, content digest, and command identifier. The same idempotency key with a different target or payload must be rejected as a conflict.
 
-Với token dùng một lần, cần lưu kết quả tiêu thụ và tác động phù hợp trong cùng ranh giới nguyên tử, hoặc dùng giao thức có trạng thái rõ nếu chúng ở các nơi khác nhau.
+For single-use tokens, consumption and corresponding effects must be stored within the same atomic boundary, or use a protocol with explicit states if they reside in different places.
 
-Không thực hiện theo cách:
+Do not implement it this way:
 
 ```text
 Acquire distributed lock
-Đọc token chưa dùng
-Gọi dịch vụ đổi mật khẩu
-Đánh dấu token đã dùng
+Read unused token
+Call password change service
+Mark token used
 Release lock
 ```
 
-Chuỗi trên vẫn có khoảng hở nếu đổi mật khẩu đã commit nhưng phản hồi mất, hoặc lease hết hạn trước lúc đánh dấu token. Distributed lock không biến những bước rời rạc thành một transaction.
+That sequence still leaves a gap if the password change committed and the response was lost, or if the lease expired before marking the token. A distributed lock does not turn separate steps into a transaction.
 
-Một contract tốt cho dịch vụ credential có thể tiếp nhận operation có định danh, kiểm tra quyền thực thi, thay credential và ghi kết quả có thể tra cứu. Khi retry, bên điều phối hỏi lại operation cũ thay vì cấp thêm một quyền mới.
+A good contract for the credential service can accept an identified operation, check execution authority, change the credential, and store a queryable result. On retry, the coordinator queries the old operation instead of issuing a new grant.
 
-## 11. Ví dụ điểm commit trong cùng cơ sở dữ liệu
+## 11. Example commit point in the same database
 
-Pseudocode sau minh họa trường hợp guard tài khoản, quyền thực thi, credential và operation ở cùng một ranh giới transaction. Những nguồn phân quyền ngoài cần được chuyển thành contract phù hợp hoặc kiểm tra bằng cơ chế đủ mạnh cho yêu cầu thực tế.
+The following pseudocode illustrates the case where the account guard, execution grant, credential, and operation share a single transaction boundary. External authorization sources must be converted into appropriate contracts or checked with mechanisms strong enough for actual requirements.
 
 ```java
 RecoveryResult executeRecovery(PreparedRecoveryCommand command,
@@ -242,33 +242,33 @@ RecoveryResult executeRecovery(PreparedRecoveryCommand command,
 }
 ```
 
-Trong ví dụ, các request cạnh tranh cùng gặp guard của chủ thể bảo mật. Sau khi request đầu commit, request thứ hai sẽ thấy operation đã có kết quả hoặc phiên bản đã thay đổi. Một token khác không tự vượt được kiểm tra phiên bản chỉ vì nó có một idempotency key mới.
+In the example, competing requests meet at the security subject's guard. Once the first request commits, the second request sees the operation already has a result or the version has changed. Another token cannot automatically bypass the version check just because it has a new idempotency key.
 
-Ràng buộc duy nhất tại kho operation vẫn cần thiết cho định danh lệnh. Những đường ghi khác phải cùng tuân theo guard hoặc điều kiện tương đương; một endpoint hỗ trợ cũ bỏ qua cơ chế này có thể phá bất biến.
+A uniqueness constraint in the operation store is still necessary for the command identifier. Other write paths must adhere to the same guard or equivalent conditions; a legacy support endpoint bypassing this mechanism can break the invariant.
 
-Nếu credentials nằm ở dịch vụ khác, không thể sao chép pseudocode rồi giả định transaction cục bộ bao phủ lời gọi mạng. Cần đặt điểm quyết định tại dịch vụ thực thi hoặc thiết kế giao thức operation xuyên dịch vụ với kết quả và lỗi rõ ràng.
+If credentials reside in another service, do not copy the pseudocode and assume a local transaction spans network calls. Place the decision point at the executing service or design a cross-service operation protocol with clear outcomes and errors.
 
-## 12. Cancellation, thu hồi và thay đổi quyền cạnh tranh với thực thi
+## 12. Cancellation, revocation, and permission changes competing with execution
 
-Một yêu cầu có thể bị hủy sau khi worker đã nhận job. Kiểm tra `cancelled=false` ở đầu rồi thực hiện nhiều giây sau không tự bảo đảm hủy có hiệu lực ở điểm commit.
+A request may be cancelled after a worker has picked up the job. Checking `cancelled=false` at the beginning and executing seconds later does not automatically guarantee cancellation takes effect at the commit point.
 
-Cần xác định thứ tự có thẩm quyền giữa hủy và thực thi. Nếu cùng guard và ranh giới transaction quản lý cả hai, một thao tác được tuần tự hóa trước và thao tác sau quan sát kết quả đó. Nếu ở các dịch vụ khác nhau, cần cơ chế phối hợp đáp ứng ngữ nghĩa mong muốn.
+Authoritative ordering between cancellation and execution must be defined. If the same guard and transaction boundary manage both, one operation serializes first and the other observes that result. If across different services, a coordination mechanism meeting the desired semantics is needed.
 
-Phân biệt:
+Distinguish:
 
-- Hủy trước điểm quyết định có hiệu lực: lệnh không được thực hiện.
-- Hủy sau khi thay đổi đã commit: không thể tuyên bố chưa có thay đổi; có thể cần một hành động bảo mật tiếp theo.
-- Chưa biết thứ tự do timeout: đối soát operation thay vì suy đoán.
+- Cancellation effective before the decision point: command is not executed.
+- Cancellation after the change committed: cannot claim no change happened; a subsequent security action may be needed.
+- Ordering unknown due to timeout: reconcile the operation instead of guessing.
 
-Lease của worker không phải phê duyệt và không gia hạn quyền. Một worker còn giữ khóa vẫn phải từ chối grant hết hạn hoặc quyền của actor đã không còn được chấp nhận theo contract.
+A worker's lease is not an approval and does not extend grants. A worker still holding a lock must still reject an expired grant or an actor whose authority is no longer accepted per contract.
 
-Ngược lại, mất lease sau khi commit không làm credential tự quay về giá trị cũ. Kết quả operation cần được giữ để bên tiếp quản biết điều gì đã xảy ra.
+Conversely, losing a lease after commit does not make the credential revert to its old value. The operation result must be preserved so the party taking over knows what occurred.
 
-## 13. Khóa nhiều tài nguyên và tránh deadlock
+## 13. Multi-resource locking and avoiding deadlocks
 
-Một số luồng như merge, migration hoặc chuyển quan hệ có thể liên quan hai tài khoản. Nếu worker A giữ khóa X rồi chờ Y, còn worker B giữ Y rồi chờ X, hệ thống có thể mắc kẹt.
+Some flows such as merge, migration, or relationship transfer can involve two accounts. If worker A holds lock X and waits for Y while worker B holds Y and waits for X, the system can deadlock.
 
-Một chiến lược là xác định thứ tự khóa ổn định theo định danh chuẩn và mọi đường thực thi đều tuân theo. Không dựa vào source hoặc target để quyết định thứ tự vì hai lệnh có thể đảo hướng.
+One strategy is defining a stable lock order based on canonical identifiers that every execution path follows. Do not rely on source or target roles to decide order because two commands can reverse direction.
 
 ```text
 resolve authoritative resource references
@@ -278,49 +278,49 @@ resolve authoritative resource references
     → commit or release according to the contract
 ```
 
-Thứ tự cần xét cả những loại khóa hoặc bảng liên quan nếu transaction có nhiều guard. Chỉ sắp xếp hai account ID nhưng các dịch vụ lấy khóa phụ theo thứ tự ngược vẫn có thể tạo deadlock.
+Ordering must consider related lock types or tables if a transaction uses multiple guards. Sorting only two account IDs while services acquire secondary locks in reverse order can still create deadlocks.
 
-Lock timeout và cơ chế phát hiện deadlock giúp thoát khỏi tình huống mắc kẹt, không thay thế thiết kế thứ tự. Khi retry một transaction bị hủy, giữ nguyên nhận diện lệnh và kiểm tra lại trạng thái; không tự cấp một quyền thực thi mới.
+Lock timeouts and deadlock detection help recover from stuck situations; they do not replace ordering design. When retrying an aborted transaction, keep the same command identity and recheck state; do not automatically issue a new execution grant.
 
-Với nhiều dịch vụ không có khóa nguyên tử chung, việc lấy lần lượt nhiều lease có thể gây khóa từng phần. Cần quy trình giải phóng, thời hạn và điều kiện thực thi rõ, hoặc đổi mô hình để một nơi sở hữu quyết định tổng thể theo contract phù hợp.
+Across multiple services without a shared atomic lock, acquiring multiple leases sequentially can cause partial locking. Clear release procedures, expirations, and execution conditions are needed, or adjust the model so one place owns the overall decision per an appropriate contract.
 
-## 14. Timeout và lỗi mạng không chứng minh khóa hay tác động đã mất
+## 14. Timeouts and network errors do not prove a lock or effect was lost
 
-Acquire timeout có thể nghĩa request chưa được xử lý hoặc nguồn khóa đã cấp nhưng phản hồi bị mất. Gia hạn timeout có thể để worker không biết lease còn hiệu lực. Timeout khi ghi credential có thể xảy ra sau commit.
+An acquire timeout may mean the request was not processed or the lock source granted it and the response was lost. A renewal timeout may leave the worker unsure whether the lease remains valid. A timeout while writing credentials may occur after commit.
 
-| Lỗi quan sát được | Điều không được suy ra ngay |
+| Observed error | What must not be assumed immediately |
 |---|---|
-| Không nhận phản hồi acquire | Chắc chắn không có lượt khóa nào được cấp |
-| Gia hạn không có phản hồi | Lease chắc chắn còn hiệu lực |
-| Không release được | Có thể xóa mọi khóa của tài nguyên |
-| Đổi credential timeout | Credential chắc chắn chưa đổi |
-| Worker chết | Mọi tác động trước đó đều rollback |
+| No acquire response | Definitely no lock turn was granted |
+| Renewal has no response | Lease is definitely still valid |
+| Unable to release | Can delete any lock on the resource |
+| Credential change timed out | Credential definitely did not change |
+| Worker died | All prior effects rolled back |
 
-API khóa và operation nên có định danh để tra cứu hoặc giải quyết trạng thái chưa rõ theo contract. Nếu không thể xác nhận quyền thực thi bắt buộc, worker dừng bước nhạy cảm; không tự kéo dài lease bằng suy đoán.
+Lock and operation APIs should use identifiers to look up or resolve unknown states per contract. If mandatory execution authority cannot be confirmed, the worker stops the sensitive step; do not extend a lease by guessing.
 
-Retry nên có backoff, jitter, giới hạn thời gian và kiểm tra hạn của quyền nghiệp vụ. Việc tiếp tục chờ khóa không làm proof hoặc approval có thêm thời gian sử dụng.
+Retries should include backoff, jitter, time limits, and checks on business grant expiration. Continuing to wait for a lock does not grant proof or approval extra usable time.
 
-Không yêu cầu người dùng tạo token mới chỉ để né lỗi operation chưa rõ. Nếu lệnh cũ có thể đã commit, tạo lệnh mới ngay có thể làm hệ thống thực hiện thêm thay đổi ngoài ý định.
+Do not ask the user to create a new token just to bypass an unknown operation error. If the old command may have committed, creating a new command immediately can cause the system to perform unintended extra changes.
 
-## 15. Khả dụng và chống lạm dụng khóa
+## 15. Availability and protection against lock abuse
 
-Một kẻ tấn công có thể cố chiếm vùng khóa của tài khoản nạn nhân bằng nhiều request không hợp lệ. Nếu mỗi request đều lấy khóa rồi mới kiểm tra dữ liệu cơ bản, khóa trở thành công cụ gây từ chối dịch vụ.
+An attacker may try to occupy the lock region of a victim's account with many invalid requests. If every request takes the lock before checking basic data, the lock becomes a denial-of-service tool.
 
-Cần thực hiện những bước kiểm tra phù hợp trước vùng độc quyền: định dạng, phạm vi request, giới hạn tốc độ và các xác minh có thể làm mà chưa gây tác động. Tại điểm ghi vẫn kiểm tra lại các điều kiện cần tính hiện thời; kiểm tra trước không thay kiểm tra cuối.
+Appropriate checks should run before the exclusive region: format, request scope, rate limits, and verifications possible without side effects. At the write point, recheck conditions needing current freshness; pre-checks do not replace final checks.
 
-Không giữ khóa trong khi gửi email hoặc chờ người dùng. Hạn chế số lần thử, độ dài hàng chờ và mức song song theo chủ thể hoặc miền cần thiết giúp tránh một tài khoản nóng làm nghẽn toàn bộ dịch vụ.
+Do not hold locks while sending emails or waiting for users. Limiting attempts, queue lengths, and concurrency per subject or required domain helps prevent one hot account from congesting the entire service.
 
-Thông báo cho client cũng cần tránh lộ trạng thái nội bộ nhạy cảm. Một phản hồi cho biết chính xác tài khoản đang có recovery ở tenant khác có thể hỗ trợ dò thông tin. Có thể trả trạng thái chờ hoặc retry phù hợp mà không công khai chi tiết không được phép.
+Messages to clients should also avoid leaking sensitive internal state. A response revealing exactly that an account has an active recovery in another tenant can assist enumeration. Pending or retry statuses can be returned appropriately without exposing unauthorized details.
 
-Nếu dịch vụ lease tạm lỗi, cách xử lý phụ thuộc vai trò đã định của nó. Nếu lease là điều kiện an toàn duy nhất mà contract yêu cầu, không được thực thi khi thiếu xác nhận. Nếu lease chỉ giảm trùng và điểm commit vẫn được bảo vệ độc lập, một đường xử lý khác chỉ hợp lệ khi đã được thiết kế và giới hạn rõ, không phải fallback tùy hứng bỏ khóa.
+If the lease service temporarily fails, handling depends on its defined role. If the lease is the sole safety condition required by the contract, do not execute without confirmation. If the lease only reduces duplication and the commit point remains independently protected, an alternative path is only valid when explicitly designed and bounded, not an ad-hoc fallback that drops locking.
 
-## 16. Quan sát và audit quyền thực thi
+## 16. Observability and auditing execution authority
 
-Những chỉ số có ích gồm thời gian chờ khóa, tỷ lệ timeout, số lần mất lease, số lần bị fencing từ chối, xung đột phiên bản và operation chưa rõ kết quả. Cần xem theo phạm vi vận hành phù hợp, tránh đưa email hoặc account ID vào nhãn metrics có quyền đọc rộng.
+Useful metrics include lock wait time, timeout rate, lease loss count, fencing rejections, version conflicts, and operations with unknown outcomes. View them within appropriate operational scopes, avoiding putting emails or account IDs into widely readable metric labels.
 
-Audit một thao tác nhạy cảm nên nối được case, operation, actor, chủ thể bảo mật, phiên bản guard và kết quả commit. Có thể có tham chiếu lượt lease hoặc fencing token nếu cần điều tra, nhưng không ghi ownerToken bí mật nếu nó cho phép điều khiển khóa.
+Auditing a sensitive operation should connect case, operation, actor, security subject, guard version, and commit result. A lease turn or fencing token reference may be included if needed for investigation, but do not log secret `ownerToken` values if they enable lock control.
 
-Các sự kiện có thể phân biệt:
+Distinguishable events:
 
 ```text
 RECOVERY_WORK_CLAIMED
@@ -331,37 +331,37 @@ RECOVERY_OPERATION_COMMITTED
 RECOVERY_OPERATION_RESULT_RECONCILED
 ```
 
-Một sự kiện acquire thành công không chứng minh thay credential thành công. Một sự kiện lease hết hạn cũng không chứng minh không có tác động. Kết quả tại nơi sở hữu credential mới là căn cứ về việc thay đổi đã commit.
+A successful acquire event does not prove credential change succeeded. A lease expiration event also does not prove no effect occurred. The result at the credential-owning party is the basis for whether a change committed.
 
-Đối soát cần tìm job mắc kẹt, lease không còn phù hợp và operation đã có kết quả nhưng bộ điều phối chưa biết. Nó không tự bỏ qua phê duyệt hay mở lại token chỉ để làm trạng thái hiển thị đẹp hơn.
+Reconciliation should find stuck jobs, invalid leases, and operations with results unknown to the coordinator. It must not skip approvals or reopen tokens just to make displayed statuses look cleaner.
 
-## 17. Tình huống tổng hợp: worker cũ quay lại sau khi mất lease
+## 17. Combined scenario: old worker returns after losing lease
 
-Một người dùng mất điện thoại MFA và đã hoàn tất các bước xác minh. Bộ điều phối tạo operation R, gắn với hành động đăng ký lại MFA và phiên bản bảo mật 12 của tài khoản.
+A user loses their MFA phone and completes verification steps. The coordinator creates operation R, bound to the MFA re-enrollment action and the account's security version 12.
 
-Worker A nhận lease để xử lý R rồi bị tạm dừng. Lease hết hạn và worker B tiếp quản. B gửi cùng operation tới dịch vụ credential. Dịch vụ này kiểm tra quyền, khóa guard tài khoản, tiêu thụ grant, ghi thay đổi và lưu kết quả của R cùng phiên bản bảo mật mới.
+Worker A acquires a lease to process R and then pauses. The lease expires and worker B takes over. B sends the same operation to the credential service. This service verifies permissions, locks the account guard, consumes the grant, writes the change, and stores R's result with the new security version.
 
-A tiếp tục chạy và gửi lại R. Dịch vụ credential xác nhận request vẫn có quyền nhận kết quả, kiểm tra nội dung khớp và trả kết quả đã lưu. Nó không đăng ký lại MFA lần nữa chỉ vì request đến từ một worker khác.
+A resumes and resends R. The credential service confirms the request still has permission to receive the result, verifies matching content, and returns the stored result. It does not re-enroll MFA again just because the request came from a different worker.
 
-Nếu A mang một lệnh khác dựa trên phiên bản bảo mật 12, guard hiện tại phát hiện phiên bản không còn khớp. Lệnh phải được đánh giá lại theo quy trình, không ghi đè kết quả B.
+If A brings a different command based on security version 12, the current guard detects the version no longer matches. The command must be re-evaluated per workflow, not overwrite B's outcome.
 
-Nếu thiết kế còn dùng fencing token, nơi ghi áp dụng contract của token đó để chặn ngữ cảnh cũ. Nhưng tính đúng đắn không chỉ dựa vào việc A tự nhận biết đã mất lease; điểm commit vẫn có các ràng buộc bền vững.
+If the design also uses fencing tokens, the write path enforces that token's contract to block stale contexts. Yet correctness does not rely solely on A recognizing it lost the lease; the commit point still maintains durable constraints.
 
-Nếu phản hồi cho B bị mất sau commit, bộ điều phối tra cứu R. Nó không cấp một grant mới và không khôi phục trạng thái chưa dùng của grant ban đầu chỉ vì thấy timeout.
+If the response to B is lost after commit, the coordinator looks up R. It does not issue a new grant and does not restore the unused status of the original grant simply because a timeout occurred.
 
-## 18. Những lỗi chiến lược khóa thường gặp
+## 18. Common lock strategy mistakes
 
-| Lỗi | Hệ quả | Hướng thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design direction |
 |---|---|---|
-| Khóa theo token nhưng bỏ qua xung đột tài khoản | Hai token khác nhau cùng thay credential | Guard theo miền bất biến thực sự |
-| Chỉ dùng mutex trong một instance | Instance khác vẫn ghi song song | Phối hợp qua nguồn dữ liệu hoặc contract chung |
-| Lease hết hạn được coi là worker đã dừng | Worker cũ tiếp tục gây tác động | Kiểm soát tại nơi ghi và fencing theo contract |
-| Release bằng đọc rồi xóa | Xóa khóa của lượt sở hữu mới | Release nguyên tử có điều kiện sở hữu |
-| Fencing token chỉ được ghi vào log | Không ngăn được lệnh cũ | Kiểm tra cùng thao tác ghi tại nơi thực thi |
-| Mốc fencing được coi là thu hồi tức thời ở mọi nơi | Tin sai về điểm hiệu lực khi nơi ghi chưa thấy lượt mới | Định nghĩa và thực thi ranh giới kích hoạt quyền |
-| Giữ khóa lúc người dùng nhập OTP | Gây nghẽn và tạo đường từ chối dịch vụ | Tách chuẩn bị khỏi vùng quyết định ngắn |
-| Distributed lock thay cho transaction | Có khoảng hở giữa đổi credential và tiêu thụ quyền | Phối hợp nguyên tử hoặc operation có giao thức rõ |
-| Retry luôn tạo operation mới | Tạo nhiều thay đổi từ một ý định | Giữ nhận diện lệnh và tra cứu kết quả |
-| Tenant lock bảo vệ credential toàn danh tính | Hai tenant vẫn có thể tác động cùng tài nguyên | Khóa theo phạm vi chủ thể có thẩm quyền |
+| Lock by token but ignore account conflicts | Two different tokens both change credential | Guard by the true invariant domain |
+| Use only an in-instance mutex | Other instances still write concurrently | Coordinate via shared data source or contract |
+| Treat expired lease as stopped worker | Old worker keeps causing effects | Control at write path and fence per contract |
+| Release by read-then-delete | Deletes lock of newer owner turn | Atomic release conditioned on ownership |
+| Log fencing token only | Fails to stop stale commands | Validate alongside write at executing party |
+| Treat fencing watermark as instant global revocation | False confidence when writer has not seen new turn | Define and enforce authority activation boundaries |
+| Hold lock while user enters OTP | Causes contention and denial-of-service vector | Separate preparation from short decision section |
+| Distributed lock replaces transaction | Leaves gap between credential change and grant consumption | Atomic coordination or clear operation protocol |
+| Retry always creates a new operation | Creates multiple effects from one intent | Preserve command identity and query results |
+| Tenant lock protects identity-wide credential | Two tenants can still affect the same resource | Lock by authoritative subject scope |
 
-Chiến lược khóa trong recovery cần bảo vệ đúng tài nguyên và đúng điểm quyết định, đồng thời chịu được lease hết hạn, worker chậm và phản hồi bị mất. Khóa điều phối giúp giảm cạnh tranh; quyền thực thi, phiên bản, tiêu thụ dùng một lần và kết quả operation bền vững mới tạo thành cơ chế đầy đủ để thay mật khẩu, MFA hoặc passkey an toàn.
+A lock strategy in recovery must protect the right resource and decision point while tolerating expired leases, slow workers, and lost responses. Coordination locks help reduce contention; execution authority, versioning, single-use consumption, and durable operation results form the complete mechanism to change passwords, MFA, or passkeys safely.

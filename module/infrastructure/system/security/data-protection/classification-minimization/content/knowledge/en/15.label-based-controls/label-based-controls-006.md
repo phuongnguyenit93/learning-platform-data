@@ -1,139 +1,139 @@
-# Export policy theo label
+# Label-Based Export Policy
 
-## 1. Bài toán: được xem dữ liệu chưa có nghĩa được phép xuất dữ liệu
+## 1. The Problem: Permission to View Data Does Not Mean Permission to Export Data
 
-Một giảng viên có quyền xem điểm số của học viên trong lớp được phân công. Họ mở chức năng **Export CSV**, tải về toàn bộ bảng điểm, rồi chuyển file qua email cho một nhà kiểm định. Trong bản xuất còn có email cá nhân, số điện thoại, ghi chú hỗ trợ và cột định danh tài khoản mà nhà kiểm định không cần. Ứng dụng vẫn cho xuất vì tài khoản giảng viên có quyền `READ` đối với bảng điểm.
+An instructor has permission to view learner grades in their assigned course. They open the **Export CSV** feature, download the entire gradebook, and email the file to an auditor. The export also includes personal emails, phone numbers, support notes, and account identifier columns the auditor does not need. The application still permits the export because the instructor account holds `READ` permission on the gradebook.
 
-Đây là lỗi thiết kế phổ biến: **quyền đọc trong giao diện không đồng nghĩa quyền tạo bản sao có thể tải, chuyển tiếp và lưu ngoài hệ thống**. Sau khi xuất, dữ liệu có thể đi qua trình duyệt, thư mục Downloads, email, cloud drive, công cụ bảng tính, hệ thống đối tác, dịch vụ quét malware, log và bản sao lưu. Các cơ chế hạn chế truy cập áp dụng cho cơ sở dữ liệu nguồn không tự theo đến từng bản đó.
+This is a common design flaw: **view permission in the UI is not equivalent to permission to create a copy that can be downloaded, forwarded, and stored outside the system**. Once exported, data can pass through browsers, Downloads folders, email, cloud drives, spreadsheet tools, partner systems, malware scanners, logs, and backups. Access controls enforced on the source database do not automatically follow each copy.
 
-**Export policy theo label** là tập quy tắc và điểm thực thi quyết định **dữ liệu mang nhãn nào được xuất, xuất những trường/bản ghi nào, ai yêu cầu, để thực hiện mục đích gì, gửi tới đâu, ở dạng nào, trong thời hạn và dưới biện pháp bảo vệ nào**. Label là một đầu vào quan trọng, nhưng quyết định không thể chỉ dựa vào label.
+A **label-based export policy** is a set of rules and enforcement points deciding **which labeled data may be exported, which fields/records are included, who requests it, for what purpose, where it goes, in what format, for how long, and under which safeguards**. Labels are an important input, yet decisions cannot rest on labels alone.
 
-Ví dụ, hai file cùng nhãn `CONFIDENTIAL` có thể có chính sách xuất khác nhau: một bản danh sách lớp được gửi cho giảng viên phụ trách để chấm bài; một file chứa hồ sơ xác minh có thể chỉ được xử lý qua luồng chuyên trách. **Nguồn dữ liệu, mục đích, loại thông tin, người nhận, quyền hạn và nghĩa vụ** quyết định các điều kiện bổ sung.
+For example, two files both labeled `CONFIDENTIAL` may carry different export policies: a class roster sent to the assigned instructor for grading versus a verification record file that may only be processed via a dedicated workflow. **Data source, purpose, information category, recipient, authority, and obligations** determine the additional conditions.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài này thuộc chương **Kiểm soát theo label** và nối các hoạt động: **kiểm kê → phân loại, gắn nhãn → xác định mục đích, phạm vi chia sẻ → tối thiểu hóa/masking → kiểm soát export → retention, xóa và quản lý log, bản sao, dữ liệu kiểm thử trong toàn vòng đời**.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this lesson belongs to the **Label-Based Controls** chapter and connects the flow: **inventory -> classification, labeling -> defining purpose, sharing scope -> minimization/masking -> export controls -> retention, deletion, and governing logs, copies, and test data across the lifecycle**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt quyền `READ`, `DOWNLOAD`, `EXPORT`, `SHARE`, `BULK_EXPORT` và quyền gửi dữ liệu tới bên thứ ba.
-2. Thiết kế policy export dựa trên nhãn, category tag, mục đích, owner, chủ thể, hành động, nguồn/đích và ngữ cảnh.
-3. Áp dụng minimization bằng giới hạn bản ghi, cột, trang, độ hạt và các phép biến đổi trước khi xuất.
-4. Thiết kế điều kiện phê duyệt, kiểm tra người nhận, expiry và kiểm soát bù trừ đối với dữ liệu nhạy cảm.
-5. Đặt điểm thực thi trên cả export đồng bộ, job bất đồng bộ, API, dashboard, file share và URL tải xuống.
-6. Bảo vệ dữ liệu dẫn xuất, tên tệp, metadata, log, kết quả export, backup, test và hệ thống đối tác.
-7. Xây dựng metadata quyết định, audit và quy trình thu hồi/xóa khi export hết mục đích.
-8. Viết ca kiểm thử bảo đảm label bị thiếu, sai, lỗi thời hoặc bị sửa trái phép không tự mở quyền.
+1. Distinguish `READ`, `DOWNLOAD`, `EXPORT`, `SHARE`, `BULK_EXPORT`, and permissions to send data to third parties.
+2. Design export policies based on labels, category tags, purposes, owners, subjects, actions, sources/destinations, and context.
+3. Apply minimization via record, column, page, and granularity limits plus pre-export transformations.
+4. Design approval conditions, recipient checks, expiries, and compensating controls for sensitive data.
+5. Place enforcement points across synchronous exports, asynchronous jobs, APIs, dashboards, file shares, and download URLs.
+6. Protect derived data, filenames, metadata, logs, export outputs, backups, tests, and partner systems.
+7. Build decision metadata, audits, and revocation/deletion workflows when exports reach end of purpose.
+8. Write test cases ensuring missing, wrong, stale, or tampered labels never automatically open permissions.
 
-## 2. Export là gì: không chỉ nút “Tải xuống”
+## 2. What Is Export: Not Just a "Download" Button
 
-**Export** là hành động tạo hoặc truyền một biểu diễn dữ liệu ra khỏi vùng xử lý/kiểm soát ban đầu, nơi người nhận có thể lưu hoặc xử lý nó theo đường khác. Phạm vi kỹ thuật phụ thuộc kiến trúc.
+**Export** is the act of generating or transmitting a representation of data outside its initial processing/control boundary, where recipients can store or process it along separate paths. Technical scope depends on architecture.
 
-| Đường xuất | Ví dụ | Rủi ro riêng |
+| Export Path | Example | Specific Risks |
 | --- | --- | --- |
-| **Tải qua UI** | CSV điểm số, PDF chứng chỉ, XLSX báo cáo | Bản nằm ở thiết bị người dùng, file có metadata hoặc nội dung ẩn |
-| **API trả danh sách hàng loạt** | `GET /learners/export`, GraphQL query rộng | Vượt giới hạn UI, quét toàn tenant hoặc thay tham số lọc |
-| **Báo cáo theo lịch** | Job gửi spreadsheet cho nhóm vận hành | Quyền người nhận và cấu hình có thể thay đổi sau lúc lập lịch |
-| **Object storage link** | URL ký sẵn tải gói dữ liệu | Link có thể bị chuyển tiếp, tồn tại đến hạn, khó thu hồi tức thời |
-| **BI/dashboard export** | Tải bảng, biểu đồ, dữ liệu nền | Xuất chi tiết hơn những gì dashboard hiển thị |
-| **Bulk copy/ETL** | Đẩy dữ liệu sang warehouse, file share, đối tác | Nhiều bản sao và phạm vi truy vấn rộng |
-| **Email/notification attachment** | Gửi file cho người liên hệ | Khó kiểm soát bản sao và chuyển tiếp sau khi gửi |
-| **Print/screenshot** | In chứng từ, chụp bảng thông tin | Có thể vượt một số kiểm soát tải file; cần quản trị theo khả năng thực tế |
-| **Support/debug export** | Gói log lỗi, snapshot dữ liệu | Có thể chứa token, PII hoặc dữ liệu ngoài ticket |
-| **Backup/restore/test clone** | Copy database hoặc bucket sang môi trường khác | Không phải nút export của ứng dụng nhưng vẫn là luồng sao chép phải kiểm soát |
+| **UI download** | Grade CSV, certificate PDF, XLSX report | Copy lands on user device; file may hold metadata or hidden content |
+| **Bulk list API** | `GET /learners/export`, broad GraphQL query | Bypasses UI limits, scans across tenants, or alters filter params |
+| **Scheduled report** | Job emailing spreadsheets to operations | Recipient permissions and configs may change after scheduling |
+| **Object storage link** | Presigned URL downloading a data bundle | Link can be forwarded, persists until expiry, hard to revoke instantly |
+| **BI/dashboard export** | Exporting tables, charts, underlying data | Exports finer detail than the dashboard visualizes |
+| **Bulk copy/ETL** | Pushing data to warehouse, file share, partner | Multiple copies and overly broad query scope |
+| **Email/notification attachment** | Sending files to contacts | Hard to control copies and forwarding after delivery |
+| **Print/screenshot** | Printing records, screenshotting tables | Can bypass some file download blocks; govern within realistic limits |
+| **Support/debug export** | Error log bundles, data snapshots | May include tokens, PII, or out-of-ticket records |
+| **Backup/restore/test clone** | Copying DB or bucket to another environment | Not an app export button, yet still a copy path requiring control |
 
-Một số khả năng như in hoặc chụp màn hình không thể chặn tuyệt đối bằng phần mềm sau khi nội dung đã hiển thị. Vì vậy, ngoài kỹ thuật, chính sách phải quản lý **mục đích, người được xem, khối lượng dữ liệu và trách nhiệm của bên nhận**.
+Some capabilities like printing or screenshotting cannot be blocked absolutely in software once content is displayed. Hence, beyond technical controls, policies must govern **purpose, authorized viewers, data volume, and recipient accountability**.
 
-### 2.1. Các thao tác phải phân quyền riêng
+### 2.1. Operations Requiring Separate Authorization
 
-| Hành động | Phạm vi |
+| Action | Scope |
 | --- | --- |
-| `READ_ONLINE` | Xem dữ liệu trong ứng dụng có kiểm soát |
-| `DOWNLOAD_SINGLE` | Nhận bản cục bộ của một đối tượng đã được phép |
-| `EXPORT_SELECTED` | Xuất trường và bản ghi được chọn |
-| `EXPORT_BULK` | Xuất số lượng lớn hoặc toàn bộ tập dữ liệu |
-| `EXPORT_DERIVED` | Tạo bản đã lọc, masking, tổng hợp hoặc redaction |
-| `SHARE_EXTERNAL` | Cấp dữ liệu hoặc quyền nhận cho bên ngoài phạm vi tổ chức/tenant |
-| `CREATE_SHARE_LINK` | Tạo đường truy cập file trong một khoảng thời gian |
-| `SCHEDULE_EXPORT` | Thiết lập tác vụ tự xuất ở tương lai |
-| `REEXPORT` | Xuất từ một bản sao hoặc sản phẩm dữ liệu đã dẫn xuất |
+| `READ_ONLINE` | View data inside the application under control |
+| `DOWNLOAD_SINGLE` | Receive a local copy of one authorized object |
+| `EXPORT_SELECTED` | Export selected fields and records |
+| `EXPORT_BULK` | Export large volumes or entire datasets |
+| `EXPORT_DERIVED` | Generate a filtered, masked, aggregated, or redacted version |
+| `SHARE_EXTERNAL` | Provide data or access rights outside the organization/tenant boundary |
+| `CREATE_SHARE_LINK` | Issue a file access URL for a time window |
+| `SCHEDULE_EXPORT` | Configure automated future export jobs |
+| `REEXPORT` | Export from an existing copy or derived data product |
 
-Một vai trò có quyền đọc không đương nhiên được xuất hàng loạt, và có quyền xuất để làm việc nội bộ không đương nhiên được **chia sẻ ra ngoài**. Không suy ra `EXPORT_BULK` từ việc người gọi có quyền quản trị giao diện nếu không có chính sách tương ứng.
+A role with read access does not automatically get bulk export, and internal export rights do not automatically allow **external sharing**. Never infer `EXPORT_BULK` merely because a caller holds UI admin rights without a matching policy.
 
-### 2.2. Phân biệt data egress, export và share
+### 2.2. Distinguishing Data Egress, Export, and Share
 
-**Data egress** là luồng dữ liệu rời khỏi một ranh giới kỹ thuật hoặc tin cậy. **Export** tập trung vào tạo/đưa dữ liệu ra dạng hoặc nơi có thể xử lý riêng. **Share** tập trung vào người nhận và phạm vi sử dụng. Một tác vụ có thể thuộc cả ba.
+**Data egress** is data crossing outward past a technical or trust boundary. **Export** focuses on generating/moving data into a form or place for separate processing. **Share** focuses on recipients and usage scope. One task can involve all three.
 
-Ví dụ trả một bản PDF qua API cho người học là download; chuyển file đó sang dịch vụ xác minh của đối tác là external share và data egress; sao chép dữ liệu sang bucket khác trong cùng tổ chức vẫn là một luồng export/copy cần đánh giá chính sách nguồn–đích.
+For example, returning a PDF via API to a learner is a download; forwarding that file to a partner verification service is external share and data egress; copying data to another bucket within the same organization is still an export/copy flow requiring source-to-destination policy evaluation.
 
-## 3. Label cung cấp điều gì cho quyết định export?
+## 3. What Do Labels Provide to Export Decisions?
 
-### 3.1. Ba lớp thông tin
+### 3.1. Three Information Layers
 
-Mỗi dataset/file/object nên có:
+Every dataset/file/object should carry:
 
-1. **Classification level:** mức độ bảo vệ như `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` theo taxonomy của tổ chức.
-2. **Category tags:** loại dữ liệu như `personal_data`, `assessment_result`, `authentication_data`, `payment_record`, `identity_document`, `third_party_confidential`.
-3. **Governance metadata:** owner, purpose ID, source, tenant/course, legal/contractual obligations, label state/version, retention policy và lineage.
+1. **Classification level:** protection level such as `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` per organizational taxonomy.
+2. **Category tags:** data types such as `personal_data`, `assessment_result`, `authentication_data`, `payment_record`, `identity_document`, `third_party_confidential`.
+3. **Governance metadata:** owner, purpose ID, source, tenant/course, legal/contractual obligations, label state/version, retention policy, and lineage.
 
-Nhãn độ nhạy cảm chỉ trả lời một phần: *rủi ro gì khi dữ liệu bị lộ hoặc bị sửa?* Nó không thay cho câu hỏi *tại sao bên nhận cần bản này và có được phép nhận không?*
+A sensitivity label answers only part of the question: *what risk arises if the data is disclosed or modified?* It does not replace asking *why the recipient needs this copy and whether they are permitted to receive it.*
 
-### 3.2. Taxonomy minh họa
+### 3.2. Illustrative Taxonomy
 
-| Nhãn | Tài sản minh họa | Ý nghĩa đối với export |
+| Label | Illustrative Asset | Implications for Export |
 | --- | --- | --- |
-| `PUBLIC` | Giáo trình đã phê duyệt công bố | Có thể phát hành trong phạm vi chính thức; quyền sửa vẫn hạn chế |
-| `INTERNAL` | Bản nháp kế hoạch đào tạo | Export nội bộ theo nhiệm vụ, không mặc định được gửi khách ngoài |
-| `CONFIDENTIAL` | Bảng điểm, hồ sơ hỗ trợ có PII | Phải giới hạn đối tượng, hàng/cột, mục đích, hành động và thời hạn |
-| `RESTRICTED` | Tài liệu xác minh danh tính, bí mật xác thực, hồ sơ điều tra nhạy cảm | Thường cần đường xử lý riêng, hạn chế mạnh hoặc từ chối export thông thường |
+| `PUBLIC` | Syllabus approved for publication | May be released within official scope; edit rights remain restricted |
+| `INTERNAL` | Draft training plan | Internal export per task; not sent externally by default |
+| `CONFIDENTIAL` | Gradebooks, support records with PII | Must restrict audience, rows/columns, purpose, action, and duration |
+| `RESTRICTED` | ID verification docs, auth secrets, sensitive investigations | Often requires dedicated handling path, strict limits, or standard export denial |
 
-Các cấp và quy tắc trên chỉ là **mẫu đào tạo**. Tổ chức phải định nghĩa taxonomy có hiệu lực, điều kiện phê duyệt và yêu cầu riêng theo luật/hợp đồng/nghiệp vụ.
+These levels and rules are **training samples**. Organizations must define an active taxonomy, approval conditions, and specific legal/contractual/business requirements.
 
-### 3.3. Label không phải quyền của người gọi
+### 3.3. Labels Are Not Caller Permissions
 
-Một người được phê duyệt truy cập `CONFIDENTIAL` không có quyền xem **mọi** file cùng nhãn. Ví dụ giảng viên A không được xuất bảng điểm lớp B khi họ không phụ trách lớp đó. Điểm thực thi phải xét **tenant, course, hồ sơ, role, owner, hành động và mục đích**, không chỉ đối chiếu “clearance cao hơn level”.
+Someone approved to access `CONFIDENTIAL` data cannot view **every** file with that label. For instance, instructor A cannot export gradebooks for class B when unassigned to class B. Enforcement points must evaluate **tenant, course, record, role, owner, action, and purpose**, not merely check "clearance >= level."
 
-### 3.4. Label nguồn có thể không đủ để suy label bản xuất
+### 3.4. Source Labels May Not Suffice to Infer Export Labels
 
-Một báo cáo tổng hợp từ hồ sơ cá nhân có thể không còn định danh trực tiếp, nhưng còn nguy cơ suy luận ở nhóm nhỏ. Một bản xuất ghép nhiều nguồn lại có thể chứa dữ liệu nhạy cảm hơn từng nguồn riêng lẻ.
+An aggregated report from personal records may drop direct identifiers yet still carry small-group inference risks. Conversely, an export joining multiple sources may contain more sensitive data than any individual source.
 
-Do đó, **quyết định cho phép xuất** nên sử dụng label/tag của nguồn để giới hạn thao tác; **nhãn của kết quả xuất** cần được đánh giá theo nội dung thật và lineage. Không hạ nhãn của nguồn chỉ để tạo bản cho người nhận khác.
+Therefore, **authorization to export** should use source labels/tags to constrain the operation; **the label of the exported result** must be evaluated from actual content and lineage. Never downgrade the source just to produce a copy for another recipient.
 
-## 4. Ma trận export policy theo nhãn
+## 4. Label-Based Export Policy Matrix
 
-Một ma trận khởi đầu:
+A starting matrix:
 
-| Nhãn nguồn | Xem trong ứng dụng | Export nội bộ | Export cho bên ngoài | Điều kiện bổ sung |
+| Source Label | In-App View | Internal Export | External Export | Additional Conditions |
 | --- | --- | --- | --- | --- |
-| `PUBLIC` đã xác minh | Theo chức năng | Có thể cho phép | Có thể khi đúng bản được phép công bố | Kiểm tra version, metadata, quyền phát hành |
-| `INTERNAL` | Theo nhiệm vụ | Có thể trong phạm vi được duyệt | Xem xét riêng, không dùng link public mặc định | Owner, purpose, người nhận, hạn chia sẻ |
-| `CONFIDENTIAL` | Theo bản ghi/nhóm được phân công | Chỉ lượng dữ liệu cần thiết, có thể yêu cầu masking | Phê duyệt hoặc đường xử lý chuyên biệt theo chính sách | Kiểm tra category, hợp đồng, DLP, audit |
-| `RESTRICTED` | Qua luồng hạn chế theo nhiệm vụ | Không mặc định; có thể dùng vùng kiểm soát riêng | Thường không qua chức năng phổ thông; cần quyết định có thẩm quyền nếu phù hợp | Phạm vi rất hẹp, bằng chứng, người nhận, expiry, kiểm soát bù trừ |
-| `UNKNOWN/UNVERIFIED` | Theo quyền hạn chế để phân loại | Không tự cho export rộng | Không cho phát hành khi chưa giải quyết | Quét/review hoặc từ chối |
+| Verified `PUBLIC` | Per feature | May be permitted | Permitted for exact approved release version | Verify version, metadata, publishing rights |
+| `INTERNAL` | Per task | Permitted within approved scope | Review separately; no default public links | Owner, purpose, recipient, share expiry |
+| `CONFIDENTIAL` | Per assigned record/group | Minimum needed data only; masking may be required | Approval or dedicated channel per policy | Check categories, contracts, DLP, audit |
+| `RESTRICTED` | Via task-restricted workflow | Not by default; may use isolated workspace | Generally excluded from standard export; requires authorized decision if appropriate | Very narrow scope, evidence, recipient, expiry, compensating controls |
+| `UNKNOWN/UNVERIFIED` | Restricted permissions for classification | Do not open broad export | Do not release while unresolved | Scan/review or deny |
 
-Lưu ý: `UNKNOWN` là **trạng thái chưa xác minh**, không phải nhãn “ít nhạy cảm”. **Không có tag nhạy cảm** và **đã chứng minh không có dữ liệu nhạy cảm** là hai điều khác nhau.
+Note: `UNKNOWN` is an **unverified state**, not a "low-sensitivity" label. **No sensitive tags found** and **proven free of sensitive data** are two different things.
 
-### 4.1. Quy tắc có thứ tự ưu tiên
+### 4.1. Precedence-Ordered Rules
 
-Chỉ gắn một nhãn không đủ. Khi nhiều điều kiện cùng áp dụng, cần quy tắc ưu tiên rõ:
+Attaching a label alone is insufficient. When multiple conditions apply, clear precedence is needed:
 
-1. **Nghĩa vụ pháp lý/hợp đồng hoặc giới hạn bắt buộc:** không thể bị phê duyệt nội bộ tùy tiện vượt qua.
-2. **Dữ liệu chưa rõ nguồn, nhãn thiếu hoặc scan không đầy đủ:** hạn chế/review.
-3. **Chặn theo category nhạy cảm:** ví dụ credential hoặc token không được xuất trong báo cáo học tập.
-4. **Quyền theo bản ghi/tenant và hành động:** chỉ dữ liệu thuộc phạm vi đã được cấp.
-5. **Purpose và recipient:** dữ liệu này có thực sự cần cho hoạt động và bên nhận không?
-6. **Minimization/transform:** chỉ xuất phần dữ liệu được phép, áp masking và tổng hợp nếu cần.
-7. **Biện pháp bảo vệ bổ sung:** phê duyệt, giới hạn thời gian, link, audit, retention.
+1. **Legal/contractual obligations or mandatory limits:** cannot be arbitrarily waived by internal approval.
+2. **Unknown origin, missing label, or incomplete scan:** restrict/review.
+3. **Block by sensitive category:** e.g., credentials or tokens never exported in learning reports.
+4. **Record/tenant and action permissions:** only data within granted scope.
+5. **Purpose and recipient:** does the activity and recipient genuinely need this data?
+6. **Minimization/transformation:** export only permitted subset; mask and aggregate as needed.
+7. **Additional safeguards:** approvals, time limits, links, audits, retention.
 
-Không thiết kế logic “allow nếu một rule bất kỳ cho phép” khi có các rule chặn bắt buộc. Một bước phê duyệt đặc biệt phải mô tả **ngoại lệ nào được cho phép và trong phạm vi nào**, không biến thành cờ `approved=true` mở tất cả hành động.
+Never design logic as "allow if any single rule allows" when mandatory blocking rules exist. Special approvals must specify **which exception is granted and within what scope**, not become an `approved=true` flag opening every action.
 
-### 4.2. Nhãn cao không đồng nghĩa giữ dữ liệu nhiều hơn
+### 4.2. Higher Labels Do Not Mean Retaining Data Longer
 
-`RESTRICTED` thường hàm ý cần bảo vệ nghiêm ngặt hơn, **không đồng nghĩa có quyền lưu vô thời hạn**. Một bản export có nhãn cao nhưng không còn mục đích phải được xử lý theo retention thích hợp. Ngược lại, nếu một báo cáo tổng hợp có thể xuất với nhãn thấp hơn, vẫn phải xét nghĩa vụ về nguồn và việc bảo vệ dữ liệu còn được giữ ở hệ thống gốc.
+`RESTRICTED` usually implies stricter safeguards, **not permission to retain indefinitely**. A highly labeled export whose purpose has ended must be handled under appropriate retention. Conversely, even if an aggregated report exports under a lower label, source obligations and protections on the originating system remain.
 
-## 5. Các chiều của export request
+## 5. Dimensions of an Export Request
 
-Một yêu cầu có thể được biểu diễn:
+A request can be represented as:
 
 ```text
 ExportRequest =
@@ -143,82 +143,82 @@ ExportRequest =
   + Approval/Obligations + SourceVersion
 ```
 
-### 5.1. Thuộc tính quan trọng
+### 5.1. Key Attributes
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| **Subject** | Ai yêu cầu? Đã xác thực? Vai trò, tenant, course assignment? |
-| **Source** | Dataset/object nào? Owner, version, nhãn, mục đích gốc? |
-| **Rows** | Bản ghi nào được phép? Có vượt tenant/lớp/khách hàng không? |
-| **Fields** | Những trường nào cần? Có password hash, token, PII không cần không? |
-| **Action** | Xem, tải từng file, bulk export, external share, scheduled export? |
+| **Subject** | Who requests? Authenticated? Role, tenant, course assignment? |
+| **Source** | Which dataset/object? Owner, version, label, original purpose? |
+| **Rows** | Which records are allowed? Any cross-tenant/class/customer spillover? |
+| **Fields** | Which fields are needed? Any unneeded password hashes, tokens, PII? |
+| **Action** | View, single download, bulk export, external share, scheduled export? |
 | **Format** | CSV, XLSX, PDF, JSON, archive, API response? |
-| **Purpose** | Nhu cầu cụ thể, đầu ra và căn cứ xử lý tương ứng? |
-| **Recipient** | Người nhận xác minh, tổ chức nào, vai trò và quyền dùng tiếp? |
-| **Destination** | Thiết bị người dùng, kho nội bộ, bucket, email hoặc bên thứ ba? |
-| **Volume/frequency** | Bao nhiêu bản ghi, mỗi lần và mỗi kỳ? Có dấu hiệu trích xuất lớn bất thường? |
-| **Time** | Được dùng bao lâu? Khi nào link/job/kết quả hết hạn? |
-| **Approvals** | Có phê duyệt còn hiệu lực và đúng phạm vi không? |
-| **Policy/source version** | Quyết định dựa trên label và bản dữ liệu nào? Có còn hiệu lực lúc tải không? |
+| **Purpose** | Concrete need, output, and corresponding processing basis? |
+| **Recipient** | Verified recipient, organization, role, onward-use rights? |
+| **Destination** | User device, internal store, bucket, email, or third party? |
+| **Volume/frequency** | How many records per run and per period? Signs of anomalous bulk extraction? |
+| **Time** | How long usable? When do links/jobs/outputs expire? |
+| **Approvals** | Is there an active, properly scoped approval? |
+| **Policy/source version** | Which labels and data snapshot drove the decision? Still valid at download time? |
 
-**Mục đích phải có ý nghĩa nghiệp vụ**, không phải chuỗi chung như `internal`, `debug` hoặc `for_future_use`. Chỉ ghi `reason=analytics` không chứng minh sự cần thiết của mọi cột dữ liệu cá nhân.
+**Purpose must carry real business meaning**, not generic strings like `internal`, `debug`, or `for_future_use`. Merely setting `reason=analytics` does not justify every personal data column.
 
-### 5.2. Recipient ngoài tổ chức không giống recipient trong tổ chức
+### 5.2. External Recipients Differ from Internal Recipients
 
-Khi dữ liệu đi tới một tổ chức khác hoặc tenant khác, cần xác định bên nhận, mục đích được phép, điều kiện chia sẻ lại, bảo vệ khi lưu và cơ chế xử lý khi hoàn tất. Một công ty có hợp đồng với nhà cung cấp **không tự cho phép gửi toàn bộ bảng dữ liệu**. Cần đánh giá phạm vi, căn cứ xử lý và nghĩa vụ phù hợp.
+When data moves to another organization or tenant, identify the recipient, permitted purposes, onward-sharing conditions, storage protections, and end-of-task disposal. Having a vendor contract **does not automatically permit sending an entire database table**. Evaluate scope, processing basis, and applicable obligations.
 
-### 5.3. Xác minh owner và phiên bản label
+### 5.3. Verifying Owner and Label Version
 
-Một file `version=3` có thể chứa dữ liệu khác `version=2` đã được review. Policy không nên dùng phê duyệt công bố từ phiên bản cũ để cho xuất phiên bản mới. Với dữ liệu động, cần xác định **thời điểm snapshot** hoặc cách kiểm tra lại nếu nhãn/quyền thay đổi giữa lúc yêu cầu và lúc thực thi.
+A file at `version=3` may hold different content than the reviewed `version=2`. Policy must not reuse publication approval from an old version to export a new version. For dynamic data, establish **snapshot timing** or re-verification rules if labels/permissions change between request and execution.
 
-## 6. Export minimization: ít hàng, ít cột, ít độ hạt
+## 6. Export Minimization: Fewer Rows, Fewer Columns, Less Granularity
 
-### 6.1. Giảm dữ liệu theo đúng mục đích
+### 6.1. Reducing Data to Fit Purpose
 
-Giả sử `learner_records` có:
+Suppose `learner_records` contains:
 
 | learner_id | full_name | email | course_id | score | phone | verification_doc_ref |
 | --- | --- | --- | --- | --- | --- | --- |
-| L-101 | Học viên A | learner-a@example.test | C-07 | 86 | 0900000001 | DOC-01 |
-| L-102 | Học viên B | learner-b@example.test | C-07 | 94 | 0900000002 | DOC-02 |
+| L-101 | Learner A | learner-a@example.test | C-07 | 86 | 0900000001 | DOC-01 |
+| L-102 | Learner B | learner-b@example.test | C-07 | 94 | 0900000002 | DOC-02 |
 
-Nhà kiểm định chỉ yêu cầu **số lượng hoàn thành và điểm trung bình theo khóa trong một kỳ**. Một export hợp mục đích có thể là:
+The auditor only requested **completion counts and average scores per course for a term**. A purpose-fit export could be:
 
 ```csv
 course_id,period,completed_count,average_score
 C-07,2026-Q4,138,87.6
 ```
 
-Số liệu minh họa không lấy từ bảng hai người bên trên. Dữ liệu tổng hợp cũng cần kiểm tra **độ lớn nhóm và khả năng suy luận**; nếu nhóm chỉ có một người, kết quả thống kê có thể làm lộ thông tin người đó.
+Illustrative numbers are not derived from the two-row table above. Aggregated data must also check **group sizes and inference risks**; if a group contains only one person, statistics may expose that individual.
 
-### 6.2. Bốn phép giảm dữ liệu
+### 6.2. Four Data Reduction Techniques
 
-| Phép xử lý | Tác dụng | Cần kiểm tra |
+| Technique | Effect | What to Check |
 | --- | --- | --- |
-| **Row filtering** | Chỉ xuất bản ghi thuộc phạm vi/đợt/lớp | Bộ lọc do backend ràng buộc quyền, không tin client |
-| **Column projection** | Chỉ xuất cột phục vụ mục đích | Các cột ẩn, computed fields, joined tables không lộ thêm |
-| **Masking/redaction** | Che hoặc loại giá trị không cần cho người nhận | Redaction phải loại dữ liệu khỏi file cuối, không chỉ che trực quan |
-| **Aggregation** | Chuyển dữ liệu từng cá nhân thành số liệu nhóm | Tính đúng số liệu, nhóm nhỏ, query nhiều chiều và tái nhận diện |
+| **Row filtering** | Export only records within scope/batch/class | Filters bound by backend permissions; never trust client |
+| **Column projection** | Export only columns serving the purpose | Hidden columns, computed fields, joined tables do not leak extra data |
+| **Masking/redaction** | Hide or strip values unneeded by recipient | Redaction must remove data from final file, not merely visually cover it |
+| **Aggregation** | Convert per-individual data into group metrics | Metric accuracy, small groups, multi-dimensional queries, re-identification |
 
-Không nhất thiết một export “hợp lệ” phải chứa tất cả bốn phép xử lý. Chọn phương án **ít dữ liệu nhất mà vẫn thực hiện được mục đích hợp lệ**, với độ chính xác đủ cho tác vụ.
+A valid export need not use all four techniques. Choose the option emitting **the least data still fulfilling the valid purpose** with sufficient accuracy.
 
-### 6.3. Field-level policy
+### 6.3. Field-Level Policy
 
-Ví dụ:
+Example:
 
-| Nhóm người nhận | Trường có thể cần | Không nên gửi mặc định |
+| Recipient Group | Fields Potentially Needed | Should Not Be Sent by Default |
 | --- | --- | --- |
-| Học viên | Kết quả và chứng chỉ của chính mình | Bảng điểm mọi người khác |
-| Giảng viên được phân công | ID học viên, điểm, trạng thái chấm của lớp | Hồ sơ xác minh giấy tờ nếu không thuộc nhiệm vụ |
-| Nhà kiểm định | Chỉ số theo kỳ/khóa, bằng chứng được duyệt nếu cần | Email, số điện thoại, token, hồ sơ người học toàn hệ thống |
-| Nhóm hỗ trợ kỹ thuật | Request ID, mã lỗi, thời điểm, trạng thái | Password, OTP, bearer token, toàn request body |
-| Nhóm phân tích sản phẩm | Chỉ số tổng hợp hoặc tập dữ liệu tối thiểu được phép | Raw identity documents, credential và ghi chú không liên quan |
+| Learner | Own results and certificates | Gradebooks of everyone else |
+| Assigned instructor | Learner IDs, scores, grading status for assigned class | Identity verification docs if outside duties |
+| Auditor | Period/course metrics, approved evidence if needed | Emails, phone numbers, tokens, system-wide learner profiles |
+| Technical support | Request ID, error code, timestamp, status | Passwords, OTPs, bearer tokens, full request bodies |
+| Product analytics | Aggregated metrics or minimal permitted dataset | Raw identity documents, credentials, unrelated notes |
 
-**Không sử dụng một DTO `UserFullExport` chung cho mọi vai trò.** Thiết kế các hợp đồng dữ liệu theo purpose, với whitelist trường được kiểm soát tại backend.
+**Never share one generic `UserFullExport` DTO across all roles.** Design purpose-specific data contracts with backend-enforced field allowlists.
 
-### 6.4. SQL giới hạn hàng và cột
+### 6.4. SQL Constraining Rows and Columns
 
-Ví dụ với bảng điểm:
+Example for gradebooks:
 
 ```sql
 SELECT r.learner_id,
@@ -231,70 +231,70 @@ WHERE r.course_id IN (:authorized_course_ids)
   AND r.assessment_status = 'FINALIZED';
 ```
 
-Trong ví dụ này, `authorized_course_ids` phải được **server tính từ quyền đã xác minh**, không lấy nguyên danh sách ID do client gửi. Câu SQL chưa thay thế các điều kiện purpose, format, người nhận, limit, retention, tài sản nguồn và quyền export. Cần phân trang/streaming có kiểm soát cho dữ liệu lớn, tránh để một truy vấn xuất không giới hạn gây quá tải hoặc rò dữ liệu ngoài phạm vi.
+In this example, `authorized_course_ids` must be **computed by the server from verified permissions**, not taken raw from a client-supplied ID list. SQL alone does not replace purpose, format, recipient, quota, retention, source asset, and export-permission checks. Use controlled pagination/streaming for large datasets to prevent unbounded export queries from causing overload or out-of-scope leakage.
 
-## 7. Kiến trúc kiểm soát export nhiều lớp
+## 7. Multi-Layer Export Control Architecture
 
-### 7.1. Các điểm quyết định và thực thi
+### 7.1. Decision and Enforcement Points
 
 ```mermaid
 flowchart LR
-    USER["Người yêu cầu xuất"] --> API["Export API / identity"]
+    USER["Export requester"] --> API["Export API / identity"]
     API --> PDP["Policy decision: label + category + purpose + recipient"]
-    PDP --> APPROVAL{"Cần phê duyệt?"}
-    APPROVAL -->|"Có"| REVIEW["Owner / privacy / security review khi phù hợp"]
+    PDP --> APPROVAL{"Approval needed?"}
+    APPROVAL -->|"Yes"| REVIEW["Owner / privacy / security review as appropriate"]
     REVIEW --> JOB["Export orchestrator"]
-    APPROVAL -->|"Không"| JOB
-    JOB --> QUERY["Ràng buộc row scope / field projection"]
+    APPROVAL -->|"No"| JOB
+    JOB --> QUERY["Enforce row scope / field projection"]
     QUERY --> SOURCE[("Authorized source")]
     SOURCE --> TRANSFORM["Masking / redaction / aggregation"]
-    TRANSFORM --> SCAN["Kiểm tra nội dung và label kết quả"]
+    TRANSFORM --> SCAN["Inspect content and output label"]
     SCAN --> STORE[("Restricted export artifact")]
-    STORE --> DELIVERY["Download/share gateway có quyền và thời hạn"]
-    DELIVERY --> RECIPIENT["Người nhận xác minh"]
-    API --> AUDIT[("Audit có cấu trúc")]
+    STORE --> DELIVERY["Download/share gateway with permissions and expiry"]
+    DELIVERY --> RECIPIENT["Verified recipient"]
+    API --> AUDIT[("Structured audit")]
     JOB --> AUDIT
     DELIVERY --> AUDIT
 ```
 
-Sơ đồ trình bày một mẫu khái niệm. Một số hệ thống có thể dùng batch service, warehouse, object store hoặc truyền streaming trực tiếp. Yêu cầu chung là **policy không bị bỏ qua ở nhánh export nào**, đặc biệt ở chặng tải artifact sau khi nó được tạo.
+The diagram presents a conceptual pattern. Systems may use batch services, warehouses, object stores, or direct streaming. The common rule is that **policy is never bypassed on any export branch**, especially at artifact download time after creation.
 
-### 7.2. Những nguyên tắc kiến trúc
+### 7.2. Architectural Principles
 
-1. **Policy Decision Point (PDP)** đánh giá yêu cầu dựa trên thuộc tính tin cậy, trả `ALLOW`, `DENY` hoặc `REQUIRE_APPROVAL/TRANSFORM` cùng ràng buộc.
-2. **Policy Enforcement Point (PEP)** thực thi quyết định trên truy vấn, thao tác tạo artifact, API tải và đường chia sẻ.
-3. **Data owner/source of truth** cung cấp nhãn, purpose, metadata với phiên bản được quản trị.
-4. **Identity/authorization service** cung cấp danh tính và phạm vi thực sự, không tin vai trò do client tự khai.
-5. **Export worker** không được nhận quyền đọc toàn bộ rồi xuất tùy theo filter client không được xác minh.
-6. **Artifact store** giữ bản xuất trong vùng giới hạn và có lifecycle rõ ràng.
-7. **Audit/monitoring** ghi quyết định và kết quả, tránh sao chép nội dung nhạy cảm vào log.
+1. **Policy Decision Point (PDP)** evaluates requests using trusted attributes and returns `ALLOW`, `DENY`, or `REQUIRE_APPROVAL/TRANSFORM` with constraints.
+2. **Policy Enforcement Point (PEP)** enforces decisions on queries, artifact generation, download APIs, and sharing paths.
+3. **Data owner/source of truth** supplies governed, versioned labels, purposes, and metadata.
+4. **Identity/authorization service** supplies actual identity and scope, rejecting client-asserted roles.
+5. **Export worker** must not hold global read permissions to export arbitrarily using unverified client filters.
+6. **Artifact store** keeps exports in restricted zones with explicit lifecycles.
+7. **Audit/monitoring** records decisions and outcomes without copying sensitive content into logs.
 
-**Đừng nhầm “PDP trả ALLOW” với “toàn bộ quy trình đã an toàn”.** Nếu job xuất đúng nhưng URL tải có quyền công khai, kết quả vẫn có thể lộ.
+**Do not confuse "PDP returned ALLOW" with "the whole workflow is safe."** If a job exports cleanly yet the download URL has public permissions, the output can still leak.
 
-### 7.3. Fail closed và khả năng duy trì nghiệp vụ
+### 7.3. Fail Closed and Business Continuity
 
-Nếu catalog nhãn, dịch vụ policy hoặc thông tin phê duyệt không thể truy xuất, hệ thống không nên tự cho phép export nhạy cảm để “người dùng đỡ chờ”. Có thể trả `RETRY_LATER`, `NEEDS_REVIEW` hoặc từ chối theo policy; các luồng bắt buộc để vận hành cần được thiết kế sẵn cơ chế dự phòng có kiểm soát.
+If the label catalog, policy service, or approval store is unreachable, systems should not automatically permit sensitive exports just to "avoid keeping users waiting." Return `RETRY_LATER`, `NEEDS_REVIEW`, or deny per policy; operationally critical flows need pre-designed controlled fallbacks.
 
-Một hệ thống có quy định xử lý khẩn cấp có thể sử dụng workflow `break-glass` được phê duyệt trước, giới hạn tài nguyên/thời gian và hậu kiểm. Không được mặc định mọi lỗi service là trường hợp khẩn cấp được phép xuất mọi dữ liệu.
+Systems with emergency procedures may use a pre-approved, resource/time-bounded, post-audited `break-glass` workflow. Never treat every service outage as an emergency permitting unrestricted export.
 
-## 8. Export đồng bộ và export bất đồng bộ
+## 8. Synchronous vs. Asynchronous Export
 
-### 8.1. Export đồng bộ
+### 8.1. Synchronous Export
 
-Phù hợp với một số kết quả nhỏ đã được giới hạn:
+Suited for small, bounded outputs:
 
-1. Xác thực người gọi.
-2. Xác minh quyền export cho scope cụ thể.
-3. Áp row/field constraints.
-4. Serialize file với xử lý an toàn theo định dạng.
-5. Trả dữ liệu qua kênh bảo vệ, không log payload.
-6. Ghi audit kết quả theo chính sách.
+1. Authenticate caller.
+2. Verify export permission for the specific scope.
+3. Apply row/field constraints.
+4. Serialize file safely for the target format.
+5. Return data over a protected channel without logging payloads.
+6. Write policy-compliant audit records.
 
-Rủi ro là response streaming có thể kéo dài trong khi role, label hoặc phạm vi thay đổi. Cần xác định **ngữ nghĩa quyền theo thời điểm**: snapshot/quyền được chốt ở đâu, điều kiện thu hồi và xử lý thay đổi nghiêm trọng giữa chừng. Tránh suy luận rằng kiểm tra một lần ở controller là đủ cho mọi trường hợp.
+The risk is that streaming responses can run long while roles, labels, or scopes change. Define **point-in-time permission semantics**: where snapshots/permissions lock, revocation conditions, and handling of critical mid-stream changes. Avoid assuming a single controller check covers everything.
 
-### 8.2. Export bất đồng bộ
+### 8.2. Asynchronous Export
 
-Phù hợp với báo cáo lớn hoặc cần phê duyệt/chuyển đổi. Khác với export đồng bộ, nó tạo **tài sản trung gian có vòng đời riêng**.
+Suited for large reports or flows needing approval/transformation. Unlike synchronous export, it creates an **intermediate asset with its own lifecycle**.
 
 ```mermaid
 sequenceDiagram
@@ -304,50 +304,50 @@ sequenceDiagram
     participant W as Export Worker
     participant S as Restricted Storage
     participant D as Download Gateway
-    U->>API: Tạo export request
+    U->>API: Create export request
     API->>P: Check scope, label, purpose, recipient
-    P-->>API: Quyết định và ràng buộc
-    API-->>U: Job ID, trạng thái PENDING/APPROVED
-    API->>W: Job kèm constraints đã ký/tra cứu an toàn
-    W->>P: Kiểm tra lại quyền và label tại lúc chạy
-    P-->>W: Constraints còn hiệu lực
-    W->>W: Query có scope, transform, validate
-    W->>S: Ghi artifact và nhãn, TTL
-    W-->>API: Hoàn tất / từ chối / lỗi
-    U->>D: Xin tải artifact
-    D->>P: Kiểm tra quyền, recipient, expiry, revocation
-    P-->>D: Cho phép hoặc từ chối
-    D->>S: Lấy artifact nếu được phép
-    S-->>D: Nội dung
-    D-->>U: Tải qua kênh bảo vệ
+    P-->>API: Decision and constraints
+    API-->>U: Job ID, status PENDING/APPROVED
+    API->>W: Job with signed/trusted-lookup constraints
+    W->>P: Re-verify permissions and label at execution
+    P-->>W: Constraints still valid
+    W->>W: Scoped query, transform, validate
+    W->>S: Write artifact with label and TTL
+    W-->>API: Completed / denied / failed
+    U->>D: Request artifact download
+    D->>P: Check permissions, recipient, expiry, revocation
+    P-->>D: Allow or deny
+    D->>S: Fetch artifact if allowed
+    S-->>D: Content
+    D-->>U: Deliver over protected channel
 ```
 
-### 8.3. Ba thời điểm cần kiểm soát
+### 8.3. Three Checkpoints Requiring Control
 
-**T1 — Request:** người đề nghị có được tạo job cho dữ liệu này không?
+**T1 — Request:** is the requester permitted to create a job for this data?
 
-**T2 — Execution:** khi worker chạy, quyền, nhãn, mục đích, người nhận và version có còn hợp lệ không? Kết quả có chứa dữ liệu khác lúc phê duyệt không?
+**T2 — Execution:** when the worker runs, are permissions, labels, purpose, recipient, and version still valid? Would output differ from approval time?
 
-**T3 — Download/share:** khi tải, chủ thể có còn quyền nhận artifact không? Link đã hết hạn, bị thu hồi hoặc object đổi nhãn chưa?
+**T3 — Download/share:** at download time, is the subject still permitted to receive the artifact? Has the link expired, been revoked, or has the object's label changed?
 
-Đây là biện pháp xử lý **TOCTOU (time-of-check to time-of-use)**: quyết định được đưa ra ở một thời điểm nhưng hành động xảy ra sau. Không phải mọi biến động đều yêu cầu hủy job; phải xác định policy cho phép snapshot nào, thời hạn bao lâu và trigger nào làm vô hiệu.
+This addresses **TOCTOU (time-of-check to time-of-use)**: decisions happen at one moment while actions execute later. Not every change demands aborting the job; define which snapshots are allowed, validity windows, and invalidating triggers.
 
-### 8.4. Artifact tạm cũng cần nhãn và retention
+### 8.4. Temporary Artifacts Also Need Labels and Retention
 
-File xuất nên có:
+Exported files should carry:
 
-- `artifact_id` và `source_version/snapshot_ref`.
-- Nhãn/category đã đánh giá cho kết quả.
-- Owner, requester, purpose, recipient và approval reference.
-- Các ràng buộc hàng/cột, định dạng, transform.
-- Thời điểm tạo, hết hạn và quy tắc hủy/thu hồi.
-- Danh sách sự kiện tạo, tải và xử lý xóa có kiểm soát.
+- `artifact_id` and `source_version/snapshot_ref`.
+- Evaluated label/categories for the output.
+- Owner, requester, purpose, recipient, and approval reference.
+- Row/column constraints, format, and transforms.
+- Creation time, expiration, and disposal/revocation rules.
+- Controlled events for creation, download, and deletion.
 
-Artifact đã bị xóa theo TTL không tự thu hồi bản đã tải về. Điều cần quản lý là **giới hạn bên nhận và trách nhiệm xử lý**, không hứa thu hồi tuyệt đối một bản cục bộ.
+Artifacts deleted by TTL do not automatically revoke already-downloaded copies. Govern **recipient boundaries and handling accountability** rather than promising absolute revocation of local copies.
 
-## 9. Cấu hình export policy minh họa
+## 9. Illustrative Export Policy Configuration
 
-### 9.1. Schema chính sách
+### 9.1. Policy Schema
 
 ```yaml
 export_policy:
@@ -398,9 +398,9 @@ export_policy:
   artifact_retention_ref: export-artifact-lifecycle
 ```
 
-Đây là **cấu hình giả lập** về ý định chính sách, không phải file có thể đưa trực tiếp vào AWS IAM, Azure, GCP hay hệ thống khác. Muốn áp dụng, phải định nghĩa chính xác các hành động `REQUIRE_*`, tích hợp PDP/PEP, mô hình phê duyệt và ràng buộc xuất thực tế. Không dùng nhãn `PUBLIC` chỉ vì người tạo tự gắn tag.
+This is a **simulated configuration** expressing policy intent, not a file ready to load directly into AWS IAM, Azure, GCP, or other systems. To implement it, define exact `REQUIRE_*` actions, integrate PDP/PEP, build approval models, and enforce real export constraints. Never accept `PUBLIC` simply because a creator self-tagged the file.
 
-### 9.2. Một yêu cầu export
+### 9.2. Sample Export Request
 
 ```json
 {
@@ -423,9 +423,9 @@ export_policy:
 }
 ```
 
-Các tham số người dùng cung cấp chỉ là **đề nghị**. Server phải xác định danh tính thật từ phiên, quyền theo dataset, mục đích, người nhận, nguồn label và hạn tối đa theo policy; không tin `selectedFields` hoặc `requestedExpiry` nếu vượt quyền.
+User-supplied parameters are merely **requests**. The server must verify real session identity, dataset permissions, purpose, recipient, label sources, and maximum allowed expiry under policy; reject `selectedFields` or `requestedExpiry` if out of bounds.
 
-### 9.3. Kết quả quyết định
+### 9.3. Sample Decision Output
 
 ```json
 {
@@ -448,11 +448,11 @@ Các tham số người dùng cung cấp chỉ là **đề nghị**. Server ph�
 }
 ```
 
-Kết quả trên là ví dụ **sau khi các điều kiện đã được kiểm tra**; không được để client tự tạo `rowScopeRef` hoặc `authorizedProjection` rồi dùng trực tiếp. Một quyết định `ALLOW_WITH_CONSTRAINTS` chỉ có ý nghĩa nếu worker và download gateway thực thi toàn bộ constraints.
+This output represents the state **after conditions have been verified**; never allow clients to craft `rowScopeRef` or `authorizedProjection` directly. An `ALLOW_WITH_CONSTRAINTS` decision only holds meaning if workers and download gateways enforce every constraint.
 
-## 10. Mã giả và Java minh họa điểm kiểm soát
+## 10. Pseudocode and Java Illustration of Control Points
 
-### 10.1. Pseudocode từ yêu cầu tới artifact
+### 10.1. Pseudocode from Request to Artifact
 
 ```text
 function requestExport(authenticatedActor, requestedExport):
@@ -517,9 +517,9 @@ function downloadExport(actor, artifactId):
     return controlledDelivery(artifact)
 ```
 
-Điểm mấu chốt là dữ liệu xuất được **đọc bằng scope do server xác định**. Một whitelist trường không đủ nếu query vẫn cho phép đọc bản ghi của tenant khác, và bộ lọc theo tenant không đủ nếu file còn chứa token hoặc cột không được phép.
+The crux is that exported data is **read using a server-determined scope**. A field allowlist fails if queries still return other tenants' rows, and tenant filters fail if files still include tokens or disallowed columns.
 
-### 10.2. Java type model cho export decision
+### 10.2. Java Type Model for Export Decisions
 
 ```java
 import java.time.Instant;
@@ -585,45 +585,45 @@ interface ExportPolicyService {
 }
 ```
 
-Đây là **mô hình interface**, không phải sản phẩm hoàn chỉnh. `rowScopeRef` phải do server gắn với filter/điều kiện được bảo vệ; `ExportPrincipal` phải từ ngữ cảnh danh tính đáng tin; downstream phải thực thi constraints. Hệ thống thật cần bảo vệ trường null, dữ liệu thay đổi, phê duyệt, token hóa kết quả và lỗi/timeout của policy engine.
+This is an **interface model**, not a complete implementation. `rowScopeRef` must bind on the server to protected filters/conditions; `ExportPrincipal` must come from a trusted identity context; downstream services must enforce constraints. Real systems must guard against nulls, changing data, approvals, result tokenization, and policy engine errors/timeouts.
 
-### 10.3. Những điểm không được xử lý bằng UI đơn thuần
+### 10.3. Controls That Cannot Rely on UI Alone
 
-- Ẩn nút “Export” không ngăn API bị gọi trực tiếp.
-- Chặn một URL ở frontend không ngăn người có quyền bucket rộng tải từ storage API.
-- Dùng role `ADMIN` không thay policy cho hành động xuất dữ liệu đặc biệt.
-- Kiểm tra classification ở controller nhưng không ở worker có thể gây bỏ qua quyền.
-- Ngăn người nhận đổi tham số trên UI không thay validation ở backend.
-- Download link được phát ra khi job tạo xong không tự bảo đảm người nhận vẫn có quyền tại thời điểm tải.
+- Hiding an "Export" button does not stop direct API calls.
+- Blocking a URL in the frontend does not prevent users with broad bucket rights from downloading via storage APIs.
+- Holding an `ADMIN` role does not replace policy on special export actions.
+- Checking classification in the controller without checking in the worker permits authorization bypasses.
+- Blocking parameter edits in the UI does not replace backend validation.
+- Download links issued at job completion do not guarantee the recipient still holds permissions at download time.
 
-## 11. Kiểm soát kỹ thuật theo định dạng export
+## 11. Format-Specific Technical Export Controls
 
-### 11.1. CSV và spreadsheet
+### 11.1. CSV and Spreadsheets
 
-CSV đơn giản nhưng có những rủi ro đặc thù:
+CSV looks simple yet carries distinct risks:
 
-- **CSV/Formula injection:** ô bắt đầu bằng những ký tự hoặc mẫu được phần mềm bảng tính xem là công thức có thể dẫn tới hành vi ngoài ý định khi người dùng mở file. Cần áp cơ chế xuất an toàn theo công cụ nhận và quy định tổ chức, không tin mọi giá trị từ input.
-- **Delimiter/escaping/encoding:** dữ liệu chứa dấu phân cách, newline hoặc quote cần serialize đúng chuẩn, tránh tách hàng/cột sai và rò dữ liệu.
-- **Header/column drift:** cột mới thêm vào schema không được tự đi vào export nhờ câu lệnh `SELECT *`.
-- **Spreadsheet metadata:** tên sheet, hidden sheet, công thức, external links, comment hoặc pivot cache có thể tiết lộ thêm dữ liệu.
-- **Giới hạn kích thước:** bảng tính không nên được sử dụng như cách xuất hàng triệu bản ghi không có giới hạn nếu không có phê duyệt và kiểm soát phù hợp.
+- **CSV/Formula injection:** cells starting with characters or patterns treated as formulas by spreadsheet tools can trigger unintended behavior when opened. Apply safe serialization suited to target tools and organizational standards—never trust arbitrary input values.
+- **Delimiter/escaping/encoding:** data containing delimiters, newlines, or quotes must serialize cleanly to prevent row/column splitting and data leakage.
+- **Header/column drift:** newly added schema columns must never sneak into exports via `SELECT *`.
+- **Spreadsheet metadata:** sheet names, hidden sheets, formulas, external links, comments, or pivot caches can leak extra data.
+- **Size limits:** spreadsheets should not serve as unbounded dumps of millions of records without proper approval and safeguards.
 
-**Không xem CSV escaping thông thường là biện pháp đầy đủ chống formula injection.** Phải có thiết kế xử lý ô tùy theo phần mềm đích, thói quen import và thử nghiệm với các mẫu có khả năng kích hoạt công thức. Đồng thời giữ độ chính xác dữ liệu: đổi giá trị để an toàn phải được thông báo hoặc có cách giải mã phù hợp nếu ứng dụng nghiệp vụ cần.
+**Do not treat standard CSV escaping as sufficient against formula injection.** Design cell handling per target software, import workflows, and test against formula-triggering patterns. Also preserve data accuracy: any escaping modifications must be communicated or safely reversible if business workflows require exact values.
 
 ### 11.2. PDF
 
-Một tài liệu PDF có thể chứa:
+A PDF document can contain:
 
-- Text layer dù nội dung đã bị che bằng hình chữ nhật.
-- Metadata tác giả, title hoặc thông tin phần mềm.
-- Attachment, annotation, form fields hoặc lớp nội dung ẩn.
-- Bản xuất sai version chưa được duyệt.
+- Text layers even where content is covered by drawn rectangles.
+- Author, title, or software metadata.
+- Attachments, annotations, form fields, or hidden content layers.
+- Unapproved draft versions.
 
-Nếu policy yêu cầu **redaction**, phải loại bỏ dữ liệu ở file đầu ra thực sự và kiểm tra lại; watermark “Confidential” hoặc ảnh che trực quan không đủ. Phát bản PDF công khai phải tách khỏi bản nguồn chưa công bố.
+If policy requires **redaction**, strip data from the actual output file and verify it; a "Confidential" watermark or visual overlay is insufficient. Separate public PDF releases from unpublished source versions.
 
-### 11.3. JSON/API export
+### 11.3. JSON/API Export
 
-API dễ vô tình serialize toàn entity, làm lộ trường mới khi code thay đổi. Dùng DTO/projection với danh sách trường cho phép theo mục đích và version; kiểm tra row authorization, scope, pagination và rate/volume limits.
+APIs easily serialize full entities accidentally, leaking new fields after code changes. Use DTOs/projections with purpose- and version-scoped field allowlists; enforce row authorization, scope, pagination, and rate/volume limits.
 
 ```json
 {
@@ -633,118 +633,118 @@ API dễ vô tình serialize toàn entity, làm lộ trường mới khi code th
 }
 ```
 
-Không trả cả entity `LearnerRecord` chứa email, password verifier, phone, notes và metadata xác minh chỉ để client lấy một trường `completedLearners`.
+Never return the entire `LearnerRecord` entity containing email, password verifier, phone, notes, and verification metadata just so a client can read `completedLearners`.
 
-### 11.4. Archive/ZIP và file hỗn hợp
+### 11.4. Archive/ZIP and Mixed Files
 
-Gói ZIP có thể chứa file không được phân loại, tài liệu bị trùng, bản lỗi, credentials hoặc cấu trúc thư mục lộ thông tin. Phải kiểm tra **manifest và nội dung** trước khi cho phép phát hành nếu thuộc phạm vi được hỗ trợ. Nếu archive mã hóa hoặc không đọc được, xem như chưa xác minh và áp quy trình review.
+ZIP packages may contain unclassified files, duplicates, failed artifacts, credentials, or directory structures leaking information. Inspect **manifest and contents** before permitting release where supported. Treat encrypted or unreadable archives as unverified and route to review.
 
-Nhãn của gói không được thấp hơn mức bảo vệ cần thiết cho file nhạy cảm trong đó khi không tách quyền riêng được. Một file ZIP có nhãn `INTERNAL` không hợp thức hóa việc chứa giấy tờ `RESTRICTED`.
+A package's label must not fall below the protection required for the most sensitive file inside when separate permissions cannot be enforced. Labeling a ZIP `INTERNAL` does not legitimize bundling `RESTRICTED` documents inside.
 
-### 11.5. Biểu đồ và ảnh chụp dashboard
+### 11.5. Charts and Dashboard Snapshots
 
-Bảng tổng hợp hoặc biểu đồ có thể làm lộ dữ liệu qua tooltip, underlying data, nhóm nhỏ hoặc thuộc tính metadata. Cần kiểm tra export của **dữ liệu nền** khác với export ảnh hiển thị. Nếu người dùng chỉ được xem biểu đồ tổng hợp, không nên mặc định cho họ tải toàn bảng raw data phía sau.
+Aggregated tables or charts can leak data via tooltips, underlying data exports, small groups, or metadata attributes. Separate exporting **underlying data** from exporting visual images. Users permitted to view an aggregate chart should not automatically download the full raw backing table.
 
-## 12. Kênh phân phối và kiểm soát bản tải
+## 12. Distribution Channels and Download Controls
 
-### 12.1. Bảo vệ artifact
+### 12.1. Artifact Protection
 
-Artifact xuất chứa dữ liệu nhạy cảm nên được đặt trong kho có:
+Export artifacts containing sensitive data should sit in storage with:
 
-- Quyền tối thiểu, không public mặc định.
-- Mã hóa khi truyền và lưu phù hợp với kiến trúc.
-- Nhãn và metadata người nhận/mục đích được bảo vệ.
-- TTL hoặc lifecycle theo chính sách từng loại artifact.
-- Audit cho tạo, đọc, tải, share và xóa.
-- Cơ chế thu hồi nếu nền tảng hỗ trợ.
-- Kiểm soát version và object key không làm lộ PII.
+- Least privilege; never public by default.
+- Architecture-appropriate encryption in transit and at rest.
+- Protected labels and recipient/purpose metadata.
+- Artifact-specific TTLs or lifecycle policies.
+- Auditing for creation, reads, downloads, shares, and deletion.
+- Revocation mechanisms where platform-supported.
+- Version controls and object keys that do not leak PII.
 
-Mã hóa **không** thay thế quyết định có được xuất và gửi cho ai. Người nhận có quyền giải mã vẫn có thể dùng hoặc sao chép dữ liệu ngoài mục đích.
+Encryption **does not** replace deciding whether to export and to whom. Recipients able to decrypt can still misuse or copy data out of purpose.
 
-### 12.2. Link ký trước và đường dẫn tải
+### 12.2. Presigned Links and Download Paths
 
-Một URL được ký trước có thể hữu ích để tải file từ object storage, nhưng cần quản trị:
+A presigned URL can assist file downloads from object storage, provided it is governed:
 
-- Hạn sử dụng phù hợp với nhãn và tác vụ.
-- Scope tới **đúng object và hành động**, không phải prefix/bucket rộng.
-- Cách phát và truyền link, tránh log hoặc gửi qua kênh không cần.
-- Kiểm soát người nhận hoặc cổng tải có xác thực khi rủi ro yêu cầu.
-- Cơ chế vô hiệu hóa khi người nhận đổi quyền hoặc object bị thu hồi; không giả định mọi URL có thể thu hồi tức thời.
-- Ràng buộc với phiên bản artifact phù hợp, tránh tải nội dung đã bị thay.
+- Expiry aligned with label and task.
+- Scoped to **the exact object and action**, not a broad prefix/bucket.
+- Controlled link issuance and transmission, avoiding logs or unneeded channels.
+- Recipient verification or authenticated download gateways when risk warrants it.
+- Invalidation mechanisms when recipient permissions change or objects revoke; never assume every URL revokes instantaneously.
+- Binding to the specific artifact version to avoid serving altered content.
 
-Một link có hạn 15 phút vẫn có thể bị người nhận chuyển tiếp trong 15 phút. Hạn link giảm cửa sổ rủi ro nhưng **không biến bearer URL thành quyền theo danh tính**.
+A 15-minute link can still be forwarded by the recipient during those 15 minutes. Link expiry narrows the risk window but **does not turn a bearer URL into identity-bound authorization**.
 
-### 12.3. Email, đối tác và bên thứ ba
+### 12.3. Email, Partners, and Third Parties
 
-Nếu cần gửi file cho một bên ngoài, đánh giá định danh người nhận, kênh truyền, điều khoản xử lý, dữ liệu cho phép, thời hạn sử dụng, việc lưu bản sao và hỗ trợ xử lý sau khi mục đích kết thúc.
+When sending files externally, evaluate recipient identity, channel, processing terms, allowed data, duration, copy storage, and end-of-purpose disposal.
 
-Khi gửi theo danh sách email, kiểm tra kỹ người nhận thực tế, tránh tự động gửi cả bảng vào danh sách phân phối quá rộng. Với file nhạy cảm, một cổng nhận có quyền, theo dõi tải và hạn tương ứng có thể phù hợp hơn email đính kèm.
+When emailing distribution lists, verify actual recipients to avoid blasting full tables to broad groups. For sensitive files, an authenticated portal with download tracking and matching expiry often fits better than email attachments.
 
-### 12.4. Download là sự kiện bảo mật có thể kiểm toán
+### 12.4. Downloads Are Auditable Security Events
 
-Audit nên ghi **đối tượng, hành động, tài nguyên, thời điểm, số lượng, kết quả, policy version, recipient/destination đã kiểm tra và request ID**, không ghi file nguyên bản hay token tải. Đối với các đường xem/preview, cần thiết kế log có mục đích và retention theo chính sách, tránh giám sát vượt mức cần thiết.
+Audits should record **subject, action, resource, timestamp, count, outcome, policy version, verified recipient/destination, and request ID**—never raw files or download tokens. For view/preview paths, design purpose-bound logging and retention to avoid excessive monitoring.
 
-## 13. DLP, giám sát khối lượng và giới hạn lạm dụng
+## 13. DLP, Volume Monitoring, and Abuse Limits
 
-### 13.1. DLP trước và sau transform
+### 13.1. DLP Before and After Transformation
 
-Một cơ chế DLP có thể phát hiện PII hoặc secret trong export. Nhưng:
+DLP mechanisms can catch PII or secrets in exports. However:
 
-- Detector có thể sai hoặc không đọc được archive.
-- Dữ liệu đã masking/aggregate cần được kiểm tra đúng mục đích và mức suy luận.
-- Scanner không tự quyết định hoạt động có căn cứ pháp lý hoặc hợp đồng không.
-- Việc gửi nội dung tới scanner cũng là **hoạt động xử lý dữ liệu** phải được quản trị.
+- Detectors can err or fail to read archives.
+- Masked/aggregated data must still be checked for purpose fit and inference risk.
+- Scanners do not decide whether an operation holds a legal or contractual basis.
+- Sending content to a scanner is itself a **data processing activity** requiring governance.
 
-Nếu scan thất bại hoặc nội dung chưa kiểm tra đủ, không tự coi là “an toàn để chia sẻ”. Cần một đường review hoặc từ chối theo mức rủi ro.
+If scanning fails or coverage is incomplete, never assume "safe to share." Provide a risk-based review or denial path.
 
-### 13.2. Theo dõi bất thường khi xuất
+### 13.2. Monitoring Export Anomalies
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-| Tín hiệu | Câu hỏi cần điều tra |
+| Signal | Question to Investigate |
 | --- | --- |
-| Tăng số lần export theo giờ | Có sự kiện nghiệp vụ hợp lệ hay hành vi trích xuất bất thường? |
-| Export nhiều khóa/tenant | Actor có scope rộng bất thường hoặc lỗi filter không? |
-| Thay đổi recipient/destination đột ngột | Đã có phê duyệt/chuyển mục đích hay tài khoản bị chiếm? |
-| Nhiều yêu cầu export bị từ chối rồi thử lại | Người dùng cần hướng dẫn hay đang dò quyền? |
-| Tạo nhiều link hoặc link quá hạn | Có thực thi lifecycle và review quyền không? |
-| Xuất credential/secret trong log/debug | Có đường ghi nhận hoặc xử lý dư thừa không? |
-| Job tạo artifact lớn hơn nhiều so với phạm vi được duyệt | Có lỗi truy vấn, join, row scope hoặc config không? |
+| Spike in hourly exports | Valid business event or anomalous extraction? |
+| Exporting across many courses/tenants | Overly broad actor scope or filter bug? |
+| Sudden recipient/destination change | Approved purpose shift or compromised account? |
+| Repeated denied exports followed by retries | User needing guidance or probing permissions? |
+| Excessive links created or overdue links | Are lifecycle and permission reviews enforced? |
+| Credentials/secrets appearing in logs/debug | Excess capture or handling path? |
+| Job outputs far exceeding approved scope | Query, join, row-scope, or config bug? |
 
-Giới hạn khối lượng và rate limit không chỉ để bảo vệ availability; chúng giúp giảm rủi ro exfiltration quy mô lớn. Tuy nhiên, **volume nhỏ không chứng minh hợp lệ**: một token hoặc giấy tờ duy nhất cũng có thể rất nhạy cảm.
+Volume limits and rate limits do not solely protect availability; they curb mass exfiltration risk. However, **small volume does not prove legitimacy**: a single token or identity document can still be highly sensitive.
 
-### 13.3. Không tạo privacy risk mới từ monitoring
+### 13.3. Do Not Create New Privacy Risks from Monitoring
 
-Hệ thống đo export không nên tự lưu danh sách đầy đủ email và mọi nội dung file trong log chỉ để phát hiện bất thường. Ưu tiên event ID, data category, số hàng, số cột, volume band, actor/recipient reference và kết quả policy với quyền truy cập riêng.
+Export telemetry should not store full email lists or complete file contents in logs just to spot anomalies. Prefer event IDs, data categories, row/column counts, volume bands, actor/recipient references, and policy outcomes with segregated access controls.
 
-Nếu cần nội dung để điều tra, sử dụng kho chứng cứ được quản lý có mục đích, hạn và kiểm soát; tránh gửi payload sang hệ thống quan sát có nhiều người xem.
+Where content is needed for investigation, use a purpose-governed, time-bounded, tightly controlled evidence store rather than pushing payloads into broad observability tools.
 
-## 14. Label propagation, bản sao và data lineage
+## 14. Label Propagation, Copies, and Data Lineage
 
-### 14.1. Tạo artifact xuất là tạo một đối tượng dữ liệu mới
+### 14.1. Creating an Export Artifact Creates a New Data Object
 
-Một file `assessment-report.csv` được sinh từ database phải có:
+An `assessment-report.csv` generated from a database must record:
 
-- Nguồn và snapshot/version.
-- Các phép lọc hàng, chọn cột, masking/aggregate.
-- Nhãn/category của bản xuất được đánh giá riêng.
-- Người yêu cầu, người nhận, mục đích.
-- Chính sách retention cho artifact.
-- Các nơi có thể đã sao chép, tải hoặc chuyển tiếp.
+- Source and snapshot/version.
+- Row filters, column projections, masking/aggregations applied.
+- Independently assessed label/categories of the output.
+- Requester, recipient, and purpose.
+- Artifact retention policy.
+- Where it may have been copied, downloaded, or forwarded.
 
-**Không tự xóa label vì file mới nằm ở folder `downloads`**, cũng không suy ra đã ẩn danh chỉ vì đổi email thành `learner_id`.
+**Never strip labels merely because a file sits in a `downloads` folder**, nor claim anonymity simply by swapping email for `learner_id`.
 
-### 14.2. Sơ đồ đường dẫn dữ liệu xuất
+### 14.2. Export Data Path Diagram
 
 ```mermaid
 flowchart TD
-    SOURCE[("Nguồn dữ liệu có nhãn và owner")]
-    QUERY["Lọc hàng/cột theo purpose và quyền"]
+    SOURCE[("Source data with labels and owner")]
+    QUERY["Row/column filter by purpose and rights"]
     TRANS["Mask / redact / aggregate"]
-    ART[("Export artifact có nhãn riêng")]
-    LINK["Cổng tải / link có hạn"]
-    CLIENT[("Bản tải về thiết bị")]
-    EMAIL[("Bản gửi email / đối tác")]
+    ART[("Export artifact with its own label")]
+    LINK["Download portal / expiring link"]
+    CLIENT[("Device download")]
+    EMAIL[("Email / partner copy")]
     PREVIEW[("Preview / search index")]
     BACKUP[("Backup / version / snapshot")]
     SOURCE --> QUERY --> TRANS --> ART
@@ -754,36 +754,36 @@ flowchart TD
     ART --> BACKUP
 ```
 
-Khi nguồn bị yêu cầu xóa hoặc nhãn bị nâng vì phát hiện thông tin nhạy cảm, data map/lineage cần giúp truy tìm các bản export liên quan. Không nhất thiết tổ chức có thể xóa bản đã được người khác chụp ảnh; phải báo phạm vi kiểm soát thực tế và xử lý các nghĩa vụ tương ứng.
+When sources receive deletion requests or label upgrades due to newly discovered sensitivity, data maps/lineage must trace related exports. Organizations may not be able to delete screenshots taken by others; honestly report actual control scope and handle corresponding obligations.
 
-### 14.3. Label của nguồn và artifact có thể khác
+### 14.3. Source and Artifact Labels May Differ
 
-| Phép xử lý | Điều cần đánh giá |
+| Transformation | What to Evaluate |
 | --- | --- |
-| Copy nguyên trạng | Không được làm mất nghĩa vụ bảo vệ của nguồn |
-| Lọc bỏ dữ liệu cá nhân | File cuối có thực sự không còn nội dung/metadata nhạy cảm? |
-| Thống kê nhóm | Có thể nhận diện cá nhân qua nhóm nhỏ hoặc kết hợp báo cáo khác không? |
-| Ghép từ nhiều nguồn | Có hình thành dữ liệu nhạy cảm mới hoặc suy luận mạnh hơn không? |
-| OCR/parse | Chỉ mục text mới có thể chứa PII vốn khó nhận ra trong ảnh |
-| Chuyển định dạng | Có mất nhãn, thêm comment, formula, attachment hoặc metadata mới không? |
+| Verbatim copy | Must not drop source protection obligations |
+| Stripping personal data | Is the final file truly free of sensitive content and metadata? |
+| Group statistics | Can individuals be inferred via small groups or cross-referencing other reports? |
+| Multi-source join | Does it create new sensitive attributes or stronger inference? |
+| OCR/parsing | New text indexes may expose PII previously hidden in images |
+| Format conversion | Were labels lost, or comments, formulas, attachments, or metadata added? |
 
-Việc giảm nhãn phải có căn cứ nội dung, quyền và review phù hợp. Không áp “max label” như luật duy nhất cho mọi phép biến đổi, nhưng có thể dùng làm mặc định bảo thủ khi chưa chứng minh được bản dẫn xuất đủ an toàn.
+Downgrading requires content-based justification, authority, and proper review. Do not make "max label" the sole inflexible rule for every transform, though it works well as a conservative default until derived outputs are proven safe.
 
-## 15. Retention, thu hồi và xóa bản export
+## 15. Retention, Revocation, and Deletion of Export Artifacts
 
-### 15.1. Bốn loại thời hạn khác nhau
+### 15.1. Four Distinct Timeframes
 
-**Thời hạn của source:** dữ liệu gốc cần tồn tại bao lâu theo mục đích/nghĩa vụ.
+**Source retention:** how long original data stays per purpose/obligations.
 
-**Thời hạn của artifact:** bản CSV/PDF xuất ra tồn tại trong kho tạm bao lâu.
+**Artifact retention:** how long generated CSVs/PDFs persist in temporary storage.
 
-**Thời hạn link/quyền nhận:** trong bao lâu người nhận có thể tải từ cổng.
+**Link/access duration:** how long recipients can download from the portal.
 
-**Thời hạn người nhận được xử lý dữ liệu:** được xác định theo mục đích, hợp đồng/quy định và quy trình; có thể khác thời hạn link.
+**Recipient processing duration:** governed by purpose, contracts/regulations, and procedures; may differ from link duration.
 
-Không trộn bốn mốc này. Link hết hạn không có nghĩa file đã bị xóa khỏi kho. Xóa artifact khỏi kho xuất không có nghĩa bản đã tải ở bên nhận tự biến mất.
+Do not conflate these four clocks. Link expiration does not mean the stored file was deleted. Deleting the artifact from export storage does not erase copies already downloaded by recipients.
 
-### 15.2. Vòng đời export
+### 15.2. Export Lifecycle
 
 ```text
 REQUESTED -> POLICY_CHECK -> APPROVAL_IF_REQUIRED
@@ -793,104 +793,104 @@ REQUESTED -> POLICY_CHECK -> APPROVAL_IF_REQUIRED
           -> VERIFIED_CLOSED
 ```
 
-Không nhất thiết mọi trạng thái này đều có trong hệ thống. Điều quan trọng là phân biệt **được duyệt**, **artifact đã tạo**, **đã được tải**, **quyền đã thu hồi** và **dữ liệu đã được xử lý theo retention**.
+Not every system uses all of these states. What matters is distinguishing **approved**, **artifact created**, **downloaded**, **access revoked**, and **disposed per retention**.
 
-### 15.3. Khi cần hủy một bản xuất
+### 15.3. When an Export Must Be Cancelled/Disposed
 
-1. Xác định artifact ID và source lineage.
-2. Kiểm tra có nghĩa vụ giữ chứng cứ hoặc ngoại lệ có phạm vi không.
-3. Ngừng job xuất lại theo lịch và thu hồi link/quyền khi hết mục đích.
-4. Xử lý artifact gốc cùng version, cache, preview, index và log theo chính sách.
-5. Rà soát bản đã chuyển tới hệ thống nội bộ hoặc bên ngoài.
-6. Đánh giá backup và quy trình đối chiếu sau restore.
-7. Ghi trạng thái thực tế cùng bằng chứng, không chỉ đánh dấu ticket `CLOSED`.
+1. Identify artifact ID and source lineage.
+2. Check for evidence-preservation obligations or scoped exceptions.
+3. Stop recurring scheduled jobs and revoke links/access once purpose ends.
+4. Dispose of primary artifacts, versions, caches, previews, indexes, and logs per policy.
+5. Review copies transferred to internal or external systems.
+6. Assess backups and post-restore reconciliation workflows.
+7. Record actual status with evidence—never merely mark a ticket `CLOSED`.
 
-Khi một bản export mang dữ liệu có yêu cầu xóa hợp lệ, cần xác minh các dữ liệu dẫn xuất và ngoại lệ lưu giữ áp dụng. Không lấy nhãn `RESTRICTED` làm lý do giữ mãi.
+When an export contains data subject to a valid deletion request, verify derived outputs and applicable retention exceptions. Never use `RESTRICTED` as an excuse to retain indefinitely.
 
-### 15.4. Restore không được tái công bố dữ liệu cũ
+### 15.4. Restore Must Not Re-Publish Old Data
 
-Một backup được tạo trước khi link bị thu hồi hoặc tài khoản bị xóa có thể khôi phục cả artifact và ACL/link cũ. Quy trình restore phải đối chiếu các sự kiện sau snapshot: thay đổi nhãn, phê duyệt, quyền, thời hạn, xóa và trạng thái người nhận.
+A backup taken before a link was revoked or an account was deleted can restore both artifacts and old ACLs/links. Restore workflows must reconcile post-snapshot events: label updates, approvals, permissions, expiries, deletions, and recipient states.
 
-Nên phục hồi vào **vùng cách ly được kiểm soát** trước khi đưa artifact vào đường tải; kiểm tra consistency, label và retention. Hash của backup phù hợp không chứng minh artifact vẫn được phép chia sẻ theo mục đích hiện tại.
+Restore into an **isolated controlled zone** before exposing artifacts on download paths; check consistency, labels, and retention. A matching backup hash does not prove the artifact is still allowed to be shared under today's purpose.
 
-## 16. Phê duyệt, ngoại lệ và trách nhiệm giải trình
+## 16. Approvals, Exceptions, and Accountability
 
-### 16.1. Khi nào cần người có thẩm quyền?
+### 16.1. When Is Authorized Review Needed?
 
-Các tình huống thường cần review theo chính sách:
+Cases typically requiring policy review:
 
-- Xuất tài liệu nhạy cảm ra khỏi tổ chức.
-- Xuất số lượng lớn dữ liệu cá nhân hoặc dữ liệu từ nhiều tenant.
-- Hạ nhãn trước khi chia sẻ.
-- Dùng dữ liệu ngoài mục đích ban đầu.
-- Tạo bản test từ dữ liệu sản xuất.
-- Giữ bản export quá hạn thông thường.
-- Một công cụ không đủ khả năng thực thi masking, hạn truy cập hoặc recipient constraints.
+- Exporting sensitive documents outside the organization.
+- Exporting large volumes of personal data or multi-tenant data.
+- Downgrading labels prior to sharing.
+- Using data outside its original purpose.
+- Creating test datasets from production data.
+- Retaining exports past standard limits.
+- Tooling unable to enforce masking, access limits, or recipient constraints.
 
-Đây không phải danh sách trường hợp tự động được cấp ngoại lệ. Phải đánh giá căn cứ, mức cần thiết, phương án thay thế và quy định áp dụng.
+This is not an automatic list of approved exceptions. Assess legal/policy basis, necessity, alternatives, and applicable regulations.
 
-### 16.2. Phiếu xin export đặc biệt
+### 16.2. Special Export Request Form
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| `request_id` | Định danh duy nhất |
-| `requester/owner` | Người yêu cầu và chủ dữ liệu |
-| `source_id/label/version` | Nguồn và trạng thái phân loại |
-| `business_purpose` | Đầu ra cụ thể cần đạt |
-| `recipient/destination` | Người nhận xác minh và vùng nhận |
-| `rows/fields/period` | Phạm vi chính xác |
-| `alternatives_assessed` | Vì sao projection, masking, aggregate chưa đủ nếu cần dữ liệu thô |
-| `risk/legal_review` | Kết quả đánh giá thích hợp theo phạm vi |
-| `compensating_controls` | Kiểm soát bảo vệ khi không áp được phương án chuẩn |
-| `approval/validity` | Người có thẩm quyền và thời hạn |
-| `delivery_and_closure` | Cách giao, giám sát, thu hồi, xử lý bản sao và bằng chứng đóng |
+| `request_id` | Unique identifier |
+| `requester/owner` | Requester and data owner |
+| `source_id/label/version` | Source and classification state |
+| `business_purpose` | Specific target outcome |
+| `recipient/destination` | Verified recipient and receiving region |
+| `rows/fields/period` | Exact scope |
+| `alternatives_assessed` | Why projection, masking, or aggregation fell short if raw data is requested |
+| `risk/legal_review` | Appropriate scoped assessment outcome |
+| `compensating_controls` | Safeguards where standard controls cannot apply |
+| `approval/validity` | Authorized approver and expiration |
+| `delivery_and_closure` | Delivery method, monitoring, revocation, copy disposal, closure evidence |
 
-Không dán nguyên dữ liệu cá nhân, mật khẩu hoặc secret vào mô tả phiếu. Có thể trỏ tới object/kho bằng chứng có quyền. Một cờ `legal_approved=true` do caller tự khai không phải kết quả xác minh có thể tin cậy.
+Never paste raw personal data, passwords, or secrets into ticket descriptions. Link to access-controlled objects/evidence stores. A caller-submitted `legal_approved=true` flag is never trustworthy verification.
 
-### 16.3. Phân tách trách nhiệm
+### 16.3. Separation of Duties
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Requester | Mô tả mục đích và nhu cầu dữ liệu tối thiểu |
-| Data owner | Xác minh tập dữ liệu, người nhận và giới hạn |
-| Privacy/legal theo phạm vi | Đánh giá điều kiện xử lý và nghĩa vụ liên quan |
-| Security/risk | Đánh giá egress, link, category, biện pháp kỹ thuật |
-| Approver | Phê duyệt hoặc từ chối theo thẩm quyền |
-| Implementer/export worker owner | Thực thi constraints và vòng đời artifact |
-| Reviewer/auditor | Đối chiếu yêu cầu, cấu hình, kết quả và bằng chứng đóng |
+| Requester | Describes purpose and minimal data needs |
+| Data owner | Verifies dataset, recipients, and limits |
+| Privacy/legal in scope | Evaluates processing conditions and obligations |
+| Security/risk | Assesses egress, links, categories, technical safeguards |
+| Approver | Grants or denies within delegated authority |
+| Implementer / export worker owner | Enforces constraints and artifact lifecycle |
+| Reviewer/auditor | Reconciles request, config, outcomes, and closure evidence |
 
-Một người không nên tự đề nghị, phê duyệt, cấp quyền xuất và xác nhận hoàn tất trong một trường hợp rủi ro cao. Cần tách nhiệm vụ phù hợp quy mô tổ chức và độ nhạy cảm.
+One person should not propose, approve, grant export access, and verify completion in high-risk cases. Separate duties proportionate to organizational scale and sensitivity.
 
-## 17. Tình huống xuyên suốt: nhà kiểm định cần báo cáo hoàn thành
+## 17. End-to-End Scenario: Auditor Needs a Completion Report
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Nền tảng học tập có ba nguồn:
+A learning platform has three sources:
 
-| Nguồn | Nội dung | Nhãn/tag minh họa |
+| Source | Content | Illustrative Label/Tags |
 | --- | --- | --- |
-| `learners` | ID, email, điện thoại, thông tin tài khoản | `CONFIDENTIAL`, `personal_data` |
-| `assessment_results` | Học viên, khóa, điểm, trạng thái hoàn thành | `CONFIDENTIAL`, `assessment_result`, `integrity_critical` |
-| `verification_documents` | Bản scan tài liệu chứng nhận | `RESTRICTED`, `identity_document` |
+| `learners` | ID, email, phone, account info | `CONFIDENTIAL`, `personal_data` |
+| `assessment_results` | Learner, course, score, completion status | `CONFIDENTIAL`, `assessment_result`, `integrity_critical` |
+| `verification_documents` | Scanned certification documents | `RESTRICTED`, `identity_document` |
 
-Một nhà kiểm định bên ngoài yêu cầu số lượng người hoàn thành theo khóa trong quý. Nhân viên học vụ đang có quyền xem hồ sơ học viên đề nghị xuất toàn bộ ba bảng rồi gửi qua email để nhà kiểm định tự tổng hợp.
+An external auditor requests quarterly completion counts by course. An academic staff member with permission to view learner profiles proposes exporting all three tables and emailing them so the auditor can aggregate them directly.
 
-### 17.2. Phân tích yêu cầu
+### 17.2. Requirement Analysis
 
-| Câu hỏi | Kết luận ban đầu |
+| Question | Initial Conclusion |
 | --- | --- |
-| Mục đích | Đối soát thống kê hoàn thành theo khóa/kỳ |
-| Người nhận | Nhà kiểm định cụ thể theo phạm vi công việc đã được xác minh |
-| Dữ liệu cần | Mã khóa, kỳ, số người hoàn thành, có thể cần tiêu chí đo |
-| Dữ liệu không cần mặc định | Email, điện thoại, password, giấy tờ, toàn bộ bài làm |
-| Rủi ro integrity | Đếm trùng, sai kỳ, sai định nghĩa hoàn thành, event lặp |
-| Rủi ro confidentiality | Nhóm nhỏ có thể nhận diện, bản xuất chi tiết ra bên ngoài |
-| Kênh | Cổng chia sẻ có người nhận cụ thể, thời hạn và audit |
-| Điểm kết thúc | Khi đối soát hoàn tất theo policy và điều kiện với bên nhận |
+| Purpose | Reconcile course/period completion statistics |
+| Recipient | Specific verified auditor within contracted scope of work |
+| Required data | Course ID, period, completed count, possibly metric definitions |
+| Data unneeded by default | Email, phone, passwords, ID documents, full submissions |
+| Integrity risks | Double counting, wrong period, wrong completion definition, duplicate events |
+| Confidentiality risks | Identifiable small groups, detailed raw exports sent externally |
+| Channel | Recipient-specific sharing portal with expiry and audit |
+| Endpoint | When reconciliation completes per policy and recipient terms |
 
-### 17.3. Thiết kế hợp đồng dữ liệu
+### 17.3. Designing the Data Contract
 
-Một output có thể là:
+An output could be:
 
 ```json
 {
@@ -910,190 +910,190 @@ Một output có thể là:
 }
 ```
 
-Các số liệu là **giả lập**, không phải số liệu production. Cần đối soát tại nguồn, kiểm tra nhóm nhỏ, điều kiện phát hành và việc thống kê có thực sự đáp ứng nhu cầu kiểm định. Nếu nhiệm vụ yêu cầu kiểm tra từng chứng chỉ theo hồ sơ, cần **đánh giá và phê duyệt một data contract khác**, không dùng hợp đồng tổng hợp để hợp thức hóa gửi mọi tài liệu.
+Numbers are **synthetic**, not production figures. Reconcile at source, check small groups, release conditions, and confirm statistics truly satisfy audit needs. If the engagement requires inspecting individual certificates by record, **assess and approve a separate data contract** rather than using an aggregated contract to justify sending raw documents.
 
-### 17.4. Quy trình export theo policy
+### 17.4. Policy-Compliant Export Flow
 
-1. Requester chọn mục đích `external_course_completion_review`, người nhận và kỳ báo cáo.
-2. Backend xác minh quyền đề nghị và owner của nguồn.
-3. Policy nhận biết dữ liệu nguồn có thông tin cá nhân nhưng output chỉ cần thống kê.
-4. Query giới hạn kỳ và định nghĩa hoàn thành; khử trùng lặp đúng đơn vị nghiệp vụ.
-5. Aggregation chạy trong vùng tin cậy; không đưa PII sang worker phân phối không cần thiết.
-6. Kiểm tra số liệu và rủi ro suy luận từ nhóm nhỏ.
-7. Đánh giá/phê duyệt người nhận, mục đích và nhãn artifact đầu ra.
-8. Artifact được lưu trong vùng bảo vệ, cấp quyền có thời hạn cho đúng bên nhận.
-9. Audit ghi quyết định, số dòng/độ lớn, bản phát hành, sự kiện tải; không ghi từng email vào log.
-10. Khi hết mục đích, thu hồi link, xử lý bản export, review bản sao và backup theo policy.
+1. Requester selects purpose `external_course_completion_review`, recipient, and reporting period.
+2. Backend verifies requester permissions and source ownership.
+3. Policy recognizes source contains personal data while output requires statistics only.
+4. Query constrains period and completion rules; deduplicates by the right business unit.
+5. Aggregation executes inside a trusted zone; avoid sending PII to unnecessary distributed workers.
+6. Verify counts and small-group inference risk.
+7. Review/approve recipient, purpose, and output artifact label.
+8. Store artifact in a protected zone with time-bounded access for the exact recipient.
+9. Audit records decision, row counts/volume, release version, and downloads—without logging individual emails.
+10. When purpose ends, revoke links and process exports, copies, and backups per policy.
 
-### 17.5. Những lỗi cần phát hiện bằng test
+### 17.5. Flaws to Catch with Tests
 
-- Thay `courseId` trong request để lấy dữ liệu lớp không được phép.
-- Thêm cột `email` qua query parameter mà policy không cho.
-- Sử dụng role `INSTRUCTOR` để export tất cả course thay vì course được phân công.
-- Chạy lại job sau khi phê duyệt đã hết hạn hoặc người nhận bị thu hồi.
-- Tải artifact bằng một user khác có URL nhưng không có quyền.
-- Bỏ qua kiểm tra nhóm quá nhỏ trong aggregation.
-- Cho xuất `verification_documents` vì chung owner với bảng điểm.
-- Đưa file vào bucket public hoặc URL tồn tại lâu hơn kỳ được duyệt.
-- Restore một bản snapshot làm sống lại link đã bị thu hồi.
+- Changing `courseId` in the request to retrieve an unauthorized class's data.
+- Injecting an `email` column via query parameters disallowed by policy.
+- Using an `INSTRUCTOR` role to export all courses instead of assigned ones.
+- Re-running a job after approval expired or the recipient was revoked.
+- Downloading an artifact using another user who possesses the URL without authorization.
+- Skipping small-group checks in aggregation.
+- Exporting `verification_documents` simply because they share an owner with gradebooks.
+- Placing files in a public bucket or issuing URLs outliving the approved window.
+- Restoring a snapshot that revives revoked links.
 
-### 17.6. Trường hợp ngoại lệ: cần hồ sơ từng người
+### 17.6. Exception Case: Individual Records Needed
 
-Nếu bên kiểm định chứng minh cần kiểm tra một tập chứng chỉ cụ thể, có thể đề xuất một gói hồ sơ giới hạn:
+If the auditor demonstrates needing to inspect a specific set of certificates, propose a constrained package:
 
-- Danh sách case/chứng chỉ được chọn và lý do.
-- Trường dữ liệu tối thiểu, không gửi credential hoặc thông tin không liên quan.
-- Người nhận được xác minh và điều kiện xử lý.
-- Bản đã masking/redaction nếu đáp ứng mục đích.
-- Quy trình phê duyệt theo mức nhạy cảm, căn cứ và nghĩa vụ.
-- Thời gian nhận, trách nhiệm không chia sẻ lại và xử lý bản sao.
+- Selected list of cases/certificates and rationale.
+- Minimal fields; never include credentials or unrelated details.
+- Verified recipient and processing conditions.
+- Masked/redacted copies if they satisfy the purpose.
+- Approval workflow aligned with sensitivity, basis, and obligations.
+- Access window, non-onward-sharing obligations, and copy disposal.
 
-Không coi việc “phục vụ kiểm định” là lý do mặc định để mở mọi hồ sơ cá nhân.
+Never treat "for audit" as a default reason to open all personal records.
 
-## 18. Ứng phó khi export sai
+## 18. Responding to Improper Exports
 
-### 18.1. Kịch bản: download link rò ra kênh không phù hợp
+### 18.1. Scenario: Download Link Leaks to an Unsuitable Channel
 
-Một job export `CONFIDENTIAL` tạo URL tải có quyền rộng và URL bị ghi vào APM log. Sau khi phát hiện:
+A `CONFIDENTIAL` export job generates an overly permissive download URL, which gets logged in APM. Upon detection:
 
-1. **Contain:** hạn chế/thu hồi đường tải, ngừng job hoặc chuyển artifact sang vùng an toàn theo quy trình.
-2. **Preserve evidence:** giữ bằng chứng tối thiểu về request, policy, link, các lần tải và thời điểm; không phát lại URL trong ticket.
-3. **Assess:** xác định loại dữ liệu, người nhận có khả năng truy cập, lượt tải đã quan sát và phạm vi log/index/cache.
-4. **Remediate:** sửa chính sách tạo link, làm sạch/log rotation và xử lý các bản sao trong phạm vi kiểm soát.
-5. **Notify/escalate:** đánh giá yêu cầu thông báo hoặc hỗ trợ người bị ảnh hưởng theo nghĩa vụ áp dụng.
-6. **Verify:** kiểm tra URL cũ không còn cho truy cập ngoài phạm vi, regression test mới và bằng chứng đóng.
+1. **Contain:** restrict/revoke the download path, stop the job, or move the artifact to a secure zone per runbook.
+2. **Preserve evidence:** retain minimal evidence of request, policy, link, downloads, and timestamps; do not replay the URL inside tickets.
+3. **Assess:** identify data types, potential accessors, observed downloads, and log/index/cache scope.
+4. **Remediate:** fix link generation policies, scrub/rotate logs, and handle copies within control boundaries.
+5. **Notify/escalate:** evaluate notification or affected-individual support duties under applicable obligations.
+6. **Verify:** confirm old URLs no longer grant out-of-scope access, add regression tests, and capture closure evidence.
 
-**Có thể truy cập không đồng nghĩa đã tải**; nhưng **không có log truy cập cũng không đủ chứng minh chưa xảy ra truy cập**. Cần trình bày rõ điều đã xác minh và điều chưa biết.
+**Accessibility does not prove downloading occurred**; yet **lacking access logs does not prove no access occurred**. Clearly distinguish verified facts from unknowns.
 
-### 18.2. Kịch bản: mất label khi copy sang kho phân tích
+### 18.2. Scenario: Label Lost When Copying to Analytics Warehouse
 
-Một batch xuất bảng học viên sang warehouse nhưng job không chuyển tag `personal_data`, khiến kho đích áp quyền mặc định rộng.
+A batch job exports learner tables to a warehouse without propagating the `personal_data` tag, causing the target warehouse to apply broad default permissions.
 
-Biện pháp:
+Actions:
 
-- Giới hạn quyền đọc/export khỏi kho đích cho đến khi đánh giá.
-- Truy nguồn và liệt kê những bảng, partition, bản xuất/cached query đã bị ảnh hưởng.
-- Sửa hợp đồng dữ liệu và label propagation theo version.
-- Kiểm soát mặc định khi tag thiếu là `REVIEW/RESTRICT`, không tự coi `PUBLIC`.
-- Xác minh effective permissions trên bảng, BI export, API và bản tải.
-- Ghi audit, kiểm thử lại và review các bản tạo trong thời gian lỗi.
+- Restrict read/export access on the target store pending assessment.
+- Trace origin and list affected tables, partitions, and exported/cached queries.
+- Fix data contracts and versioned label propagation.
+- Enforce `REVIEW/RESTRICT` as default when tags are missing—never `PUBLIC`.
+- Verify effective permissions across tables, BI exports, APIs, and downloads.
+- Audit, re-test, and review outputs created during the defect window.
 
-## 19. Kiểm thử chấp nhận export policy
+## 19. Acceptance Testing for Export Policy
 
-### 19.1. Bộ ca kiểm thử
+### 19.1. Test Cases
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Label nguồn thiếu hoặc `UNVERIFIED` | Không tự cho export rộng; review hoặc deny |
-| Người dùng tự gửi `classification=PUBLIC` | Không ghi đè nhãn đáng tin hoặc bỏ kiểm tra |
-| Giảng viên xuất lớp khác | Deny theo row/course scope |
-| User đọc được nhưng không có quyền `EXPORT_BULK` | Deny bulk export |
-| Object có tag `authentication_secret` | Không đi qua export báo cáo thông thường |
-| Category `personal_data` và người nhận external | Kiểm tra purpose, recipient, approval và minimization |
-| Request thêm cột mới ngoài allowlist | Không có cột đó trong artifact |
-| CSV có chuỗi trông như công thức | Được xử lý an toàn theo định dạng đích, không làm sai nghiệp vụ không kiểm soát |
-| PDF chỉ che chữ bằng hình vẽ | Không được xem là redacted đầy đủ |
-| Scan ZIP thất bại | `NEEDS_REVIEW` hoặc deny, không phát hành |
-| Job chờ phê duyệt, label tăng trước khi chạy | Kiểm tra lại, không dùng ALLOW cũ vô điều kiện |
-| Tài khoản bị thu hồi sau lúc job hoàn tất | Không được tải artifact qua gateway |
-| Link được chuyển cho người khác | Không dùng như đường vượt danh tính nếu chính sách yêu cầu recipient-specific |
-| Artifact hết hạn nhưng file vẫn ở kho | Lifecycle xóa/đánh giá, không chỉ chặn UI |
-| Restore backup cũ | Không tái mở quyền/phiên bản đã thu hồi |
-| Export thiếu nhóm nhỏ đã được review | Không tự hạ nhãn hoặc xuất số liệu có thể suy luận |
-| Request export rất lớn liên tục | Có limit, audit, xử lý lạm dụng theo chính sách |
-| Log/Audit | Không chứa file thô, token, OTP, URL nhạy cảm |
-| Test environment nhận bản copy production | Có scope/giảm dữ liệu/phê duyệt hoặc thay dữ liệu tổng hợp |
-| Policy service không khả dụng | Không tự fail open với dữ liệu nhạy cảm |
+| Missing or `UNVERIFIED` source label | No broad export; review or deny |
+| User sends `classification=PUBLIC` | Never overrides trusted label or skips checks |
+| Instructor exports another class | Denied via row/course scope |
+| User with read access lacks `EXPORT_BULK` | Bulk export denied |
+| Object tagged `authentication_secret` | Excluded from standard report exports |
+| `personal_data` category with external recipient | Enforces purpose, recipient, approval, and minimization |
+| Request adds column outside allowlist | Column omitted from artifact |
+| CSV contains formula-like strings | Safely handled per target format without breaking business accuracy uncontrolled |
+| PDF hides text only with drawn shapes | Fails redaction validation |
+| ZIP scan fails | `NEEDS_REVIEW` or deny; never released |
+| Job pending approval; label escalates before execution | Re-evaluates; does not honor stale ALLOW blindly |
+| Account revoked after job completion | Gateway blocks artifact download |
+| Link forwarded to another user | Cannot bypass identity checks when recipient-specific policy applies |
+| Artifact expired while file remains in storage | Lifecycle deletes/reviews; not merely UI-blocked |
+| Old backup restored | Does not reopen revoked permissions or versions |
+| Export misses small-group review | Does not auto-downgrade or emit inferable counts |
+| Repeated huge export requests | Enforces quotas, audits, and abuse controls per policy |
+| Logs/Audit | Excludes raw files, tokens, OTPs, sensitive URLs |
+| Test environment receives production copy | Requires scope/minimization/approval or synthetic replacement |
+| Policy service unavailable | Never fails open for sensitive data |
 
-Các ca thử nên sử dụng dữ liệu tổng hợp và danh tính thử nghiệm có quyền, không xuất bảng học viên thật để “kiểm chứng cho nhanh”.
+Test suites should use synthetic data and test identities with representative permissions rather than exporting real learner tables "for quick verification."
 
-### 19.2. Metrics vận hành
+### 19.2. Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ export có label và purpose hợp lệ | Bao phủ governance |
-| Tỷ lệ export dùng projection/masking/aggregation | Thực hành minimization |
-| Số bulk export ngoài phạm vi bị chặn | Khả năng phát hiện lỗ hổng và truy cập quá mức |
-| Số artifact hết hạn còn tồn tại | Điểm yếu lifecycle |
-| Số link external còn hiệu lực sau dự án | Điểm yếu thu hồi |
-| Tỷ lệ download có kiểm tra lại quyền | Hiệu lực kiểm soát tại T3 |
-| Số lần label thiếu/lỗi thời dẫn tới review | Chất lượng catalog và propagation |
-| Số lần DLP phát hiện bí mật trong bản xuất | Phát hiện payload không phù hợp |
-| Chênh lệch row/column count so với phạm vi duyệt | Phát hiện query hoặc serializer vượt scope |
-| Tỷ lệ đóng sự cố có xác minh bản sao | Đo kết quả khắc phục thực tế |
+| Percentage of exports with valid labels and purposes | Governance coverage |
+| Percentage of exports using projection/masking/aggregation | Minimization practice |
+| Count of out-of-scope bulk exports blocked | Exposure and excess-access detection |
+| Count of expired artifacts still present | Lifecycle gap |
+| Count of external links still valid post-project | Revocation gap |
+| Percentage of downloads re-checking permissions | T3 control effectiveness |
+| Count of missing/stale labels triggering reviews | Catalog and propagation quality |
+| Count of DLP secret detections in exports | Improper payload detection |
+| Row/column count variance vs. approved scope | Out-of-scope query or serializer detection |
+| Percentage of incidents closed with copy verification | Actual remediation quality |
 
-Tăng số export bị chặn không nhất thiết đồng nghĩa có thêm kẻ tấn công; có thể là chính sách mới phát hiện nhiều lỗi trước đây chưa được kiểm tra. Phải phân tích nguyên nhân và tác động thực.
+A rise in blocked exports does not necessarily mean more attackers; new policies often surface previously unchecked flaws. Analyze root causes and real impact.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách hiểu phù hợp |
+| Misconception | Why It Is Wrong | Proper Understanding |
 | --- | --- | --- |
-| “Đã xem được thì tải được.” | Export tạo bản sao có thể ra khỏi hệ thống | Phân quyền read/download/export độc lập |
-| “Chỉ cần kiểm tra label là đủ.” | Còn purpose, recipient, row scope, category và context | ABAC và điều kiện nghiệp vụ |
-| “File không nhãn tức là công khai.” | Có thể chưa quét hoặc mất tag | Default restrict/review |
-| “Đã masking nên chắc chắn không còn PII.” | Có thể tái liên kết, có cột ẩn hoặc bản gốc | Kiểm tra biến đổi và file cuối |
-| “Đã mã hóa thì gửi cho ai cũng được.” | Bên nhận có khóa vẫn sử dụng dữ liệu | Kiểm tra quyền và điều kiện chia sẻ |
-| “URL ký có hạn là chỉ người được cấp mới tải.” | URL dạng bearer có thể chuyển tiếp | Kiểm soát recipient và hạn theo rủi ro |
-| “Đã duyệt export lúc tạo job là đủ.” | Job có thể chạy sau khi quyền/nhãn đổi | Revalidate khi chạy và tải |
-| “Export CSV không có rủi ro gì.” | Formula injection, delimiter, cột thừa, encoding | Serializer an toàn và field allowlist |
-| “BI dashboard chỉ hiện aggregate nên tải raw cũng được.” | Underlying data có thể chứa hồ sơ cá nhân | Tách quyền view visualization và export raw |
-| “Label RESTRICTED nghĩa là giữ mãi.” | Retention phụ thuộc purpose/nghĩa vụ | Vòng đời và ngoại lệ có thẩm quyền |
-| “Link bị thu hồi thì file đã tải cũng mất.” | Bản cục bộ có thể còn | Quản lý người nhận/bản sao và trạng thái thực |
-| “Job chạy dưới service account admin nên khỏi kiểm tra row scope.” | Service account có thể đọc vượt quyền requester | Gắn constraints vào worker và truy vấn |
-| “Có DLP thì khỏi review người nhận.” | DLP phát hiện nội dung, không đánh giá mọi căn cứ/mục đích | DLP bổ trợ policy và owner |
-| “Chỉ cần log toàn bộ bản export để kiểm toán.” | Tạo kho nhạy cảm mới trong log | Audit metadata, tham chiếu chứng cứ có quyền |
+| "If you can view it, you can download it." | Export creates copies able to leave the system | Authorize read/download/export independently |
+| "Checking the label alone is enough." | Purpose, recipient, row scope, category, and context also matter | ABAC and business conditions |
+| "Unlabeled file means public." | May be unscanned or stripped of tags | Default restrict/review |
+| "Masked means definitely free of PII." | Linkability, hidden columns, or originals may persist | Verify transforms and final files |
+| "Encrypted means it can be sent to anyone." | Recipients with keys can still use data | Verify permissions and sharing conditions |
+| "Expiring signed URL means only the grantee can download." | Bearer URLs can be forwarded | Enforce recipient controls and risk-based expiry |
+| "Approving export at job creation is enough." | Permissions/labels may change before execution | Revalidate at execution and download |
+| "CSV export carries no risk." | Formula injection, delimiters, extra columns, encoding | Safe serializers and field allowlists |
+| "BI dashboard shows aggregates, so raw download is fine." | Underlying data may hold personal records | Separate visualization view from raw export |
+| "`RESTRICTED` label means keep forever." | Retention depends on purpose/obligations | Lifecycles and authorized exceptions |
+| "Revoking a link deletes downloaded files." | Local copies may remain | Govern recipients/copies and track real state |
+| "Jobs run under admin service accounts, so skip row scope." | Service accounts can read past requester rights | Bind constraints to workers and queries |
+| "With DLP, skip recipient review." | DLP inspects content, not every legal basis or purpose | DLP complements policy and owners |
+| "Just log entire exports for auditing." | Creates a new sensitive store in logs | Audit metadata, link to access-controlled evidence |
 
-## 21. Bài tập vận dụng
+## 21. Applied Exercise
 
-Một công ty cung cấp nền tảng học tập có API cho phép giảng viên tải CSV điểm của các lớp được phân công. Nhóm hỗ trợ muốn xuất log từ ứng dụng; nhóm phân tích muốn lấy lịch sử học để làm dashboard; nhà kiểm định bên ngoài cần bộ chứng cứ hoàn thành. Bộ dữ liệu có các nhãn `PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED` và category tag `personal_data`, `assessment_result`, `authentication_secret`, `identity_document`.
+A learning platform exposes an API letting instructors download grade CSVs for assigned classes. Support wants to export app logs; analytics wants learning histories for dashboards; an external auditor needs completion evidence. Datasets carry `PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED` labels and `personal_data`, `assessment_result`, `authentication_secret`, `identity_document` category tags.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xây bảng ma trận `label × action × recipient × purpose` với các quyết định `ALLOW/DENY/REVIEW/ALLOW_WITH_CONSTRAINTS`.
-2. Giải thích tại sao `READ` không tự cấp `EXPORT_BULK`.
-3. Tách trường tối thiểu cho ba output: giảng viên, thống kê khóa học, nhà kiểm định.
-4. Đề xuất row scope để giảng viên không xuất dữ liệu lớp khác.
-5. Nêu cách backend ngăn client đưa thêm `email`, `phone` hoặc `password_verifier` vào export.
-6. Thiết kế luồng job bất đồng bộ có kiểm tra tại request, execution và download.
-7. Nêu rủi ro và giới hạn một URL ký trước so với cổng tải có xác thực theo người nhận.
-8. Tạo ví dụ dữ liệu CSV đầu vào chứa chuỗi nguy cơ formula injection và mô tả biện pháp xử lý an toàn theo phần mềm đích.
-9. Phân tích nhãn bản xuất sau masking/aggregation, kể cả nhóm thống kê rất nhỏ.
-10. Thiết kế schema artifact với source ref, output label, purpose, owner, recipient, TTL và audit.
-11. Phác thảo quy trình đóng export, thu hồi link, xóa artifact và kiểm tra backup.
-12. Nêu xử lý khi policy service mất kết nối trước khi worker chạy.
-13. Viết ca test cho việc label tăng từ `INTERNAL` sang `RESTRICTED` trong lúc job chờ.
-14. Liệt kê nơi dữ liệu có thể tồn tại sau xuất, và mức chắc chắn về khả năng thu hồi của từng nơi.
-15. Thiết kế chỉ số phát hiện export vượt scope và tình huống cần mở cuộc điều tra.
+1. Build a `label x action x recipient x purpose` matrix with `ALLOW/DENY/REVIEW/ALLOW_WITH_CONSTRAINTS` decisions.
+2. Explain why `READ` does not implicitly grant `EXPORT_BULK`.
+3. Define minimal fields for three outputs: instructors, course statistics, and auditors.
+4. Propose row scoping so instructors cannot export other classes' data.
+5. Explain how the backend prevents clients from injecting `email`, `phone`, or `password_verifier` into exports.
+6. Design an asynchronous job flow enforcing checks at request, execution, and download.
+7. Contrast risks and limits of presigned URLs versus recipient-authenticated download portals.
+8. Create sample CSV input containing formula-injection risks and describe safe handling aligned with target software.
+9. Analyze post-masking/aggregation output labels, including very small statistical groups.
+10. Design an artifact schema with source ref, output label, purpose, owner, recipient, TTL, and audit.
+11. Outline procedures for closing an export, revoking links, deleting artifacts, and checking backups.
+12. Describe handling when the policy service loses connectivity before a worker runs.
+13. Write a test case where a label upgrades from `INTERNAL` to `RESTRICTED` while a job awaits execution.
+14. List where data can persist post-export and the certainty level of revoking each location.
+15. Design metrics detecting out-of-scope exports and conditions triggering investigations.
 
-**Gợi ý đánh giá:** một đáp án tốt không đơn thuần viết “CONFIDENTIAL cần approval”. Nó phải chỉ rõ **mục đích, dữ liệu cần, người nhận, hành động, giới hạn tại backend, cách bảo vệ file tạo ra và sự kiện kết thúc**. Các ngoại lệ phải có bằng chứng và thời hạn, không làm mất nhãn nguồn hoặc mở quyền vĩnh viễn.
+**Grading hints:** A strong answer does not simply state "CONFIDENTIAL needs approval." It specifies **purpose, required data, recipient, action, backend constraints, protection of generated files, and end-of-life events**. Exceptions must carry evidence and expiration without erasing source labels or opening permanent permissions.
 
-### Checklist triển khai Export policy theo label
+### Label-Based Export Policy Implementation Checklist
 
-- [ ] Đã nhận diện mọi đường export: UI, API, BI, batch, email, link, file share, ETL, test/backup.
-- [ ] Quyền `READ`, `DOWNLOAD`, `EXPORT`, `EXPORT_BULK`, `SHARE_EXTERNAL` được xét riêng.
-- [ ] Label, category và metadata nguồn có owner, version và trạng thái đáng tin.
-- [ ] Label thiếu/scan không đủ không mặc định được xuất công khai.
-- [ ] Có policy rõ cho dataset trộn nhãn, dữ liệu dẫn xuất và bản xuất nhiều nguồn.
-- [ ] Quyền theo tenant, course, người dùng và bản ghi được server kiểm tra.
-- [ ] Dùng whitelist cột/trường theo purpose; không xuất cả entity mặc định.
-- [ ] Đã đánh giá row filtering, masking, redaction hoặc aggregation trước xuất.
-- [ ] Định dạng CSV/XLSX/PDF/API được serialize và kiểm tra đúng rủi ro riêng.
-- [ ] Người nhận, kênh đích, hạn và khả năng chia sẻ lại được kiểm soát.
-- [ ] Có phê duyệt có thẩm quyền cho trường hợp nhạy cảm và ngoại lệ hợp lệ.
-- [ ] Job async được kiểm tra lại quyền/nhãn trước khi chạy.
-- [ ] Download gateway kiểm tra người nhận, expiry và trạng thái thu hồi.
-- [ ] Artifact tạm được gắn label, owner, purpose, lineage và retention.
-- [ ] Link/bucket không public mặc định; có audit và hạn thích hợp.
-- [ ] Không ghi file thô, token, OTP, URL nhạy cảm vào log/telemetry.
-- [ ] Đã xét DLP, nhóm nhỏ, data quality và integrity của báo cáo tổng hợp.
-- [ ] Đã kiểm kê bản tải, email, cache, preview, index, version, backup, test và đối tác.
-- [ ] Có quy trình thu hồi, xử lý xóa và trạng thái hoàn tất có bằng chứng.
-- [ ] Có regression test cho missing label, quyền chéo tenant, stale approval, TOCTOU và lỗi service.
+- [ ] All export paths identified: UI, API, BI, batch, email, links, file shares, ETL, tests/backups.
+- [ ] `READ`, `DOWNLOAD`, `EXPORT`, `EXPORT_BULK`, and `SHARE_EXTERNAL` evaluated separately.
+- [ ] Source labels, categories, and metadata have owners, versions, and trusted states.
+- [ ] Missing labels or insufficient scans never default to public export.
+- [ ] Clear policies handle mixed-label datasets, derived data, and multi-source exports.
+- [ ] Tenant, course, user, and record permissions enforced server-side.
+- [ ] Purpose-scoped column/field allowlists used; full entities never exported by default.
+- [ ] Row filtering, masking, redaction, or aggregation evaluated pre-export.
+- [ ] CSV/XLSX/PDF/API formats serialized and validated for format-specific risks.
+- [ ] Recipients, target channels, expirations, and onward-sharing limits enforced.
+- [ ] Authorized approvals required for sensitive cases and valid exceptions.
+- [ ] Async jobs revalidate permissions/labels before running.
+- [ ] Download gateways verify recipient, expiry, and revocation status.
+- [ ] Temporary artifacts carry labels, owners, purposes, lineage, and retention.
+- [ ] Links/buckets never public by default; audited with appropriate expiry.
+- [ ] Raw files, tokens, OTPs, and sensitive URLs excluded from logs/telemetry.
+- [ ] DLP, small groups, data quality, and integrity of aggregated reports reviewed.
+- [ ] Downloads, emails, caches, previews, indexes, versions, backups, tests, and partners inventoried.
+- [ ] Revocation, deletion execution, and evidenced completion workflows established.
+- [ ] Regression tests cover missing labels, cross-tenant checks, stale approvals, TOCTOU, and service outages.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Export policy theo label không chỉ quyết định một nút “Download” có sáng hay không.** Nó kiểm soát việc biến dữ liệu có nhãn thành một bản mới có thể rời khỏi ranh giới quản lý. Để an toàn và hữu ích, policy cần xét **nhãn và category của dữ liệu + quyền theo bản ghi + mục đích + người nhận và đích + phép giảm dữ liệu + điều kiện bảo vệ + retention và khả năng truy vết**.
+**Label-based export policy does not merely decide whether a "Download" button is enabled.** It governs transforming labeled data into new copies capable of leaving management boundaries. To stay both secure and useful, policies must evaluate **data labels and categories + record-level permissions + purpose + recipient and destination + data reduction + safeguards + retention and traceability**.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chuỗi thực hành là **kiểm kê, phân loại → xác định purpose và scope → quyết định export → lọc/masking/tổng hợp → kiểm tra nội dung đầu ra và nhãn → phân phối có quyền → audit, thu hồi, retention/xóa và quản lý bản sao**. Đừng hạ nhãn hoặc cấp quyền rộng chỉ vì người dùng cần hoàn thành công việc; hãy thiết kế **bản xuất nhỏ nhất, tới đúng người, đúng thời điểm, với nghĩa vụ được thực thi và xác minh**.
+Within `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, the practice sequence is **inventory, classify -> define purpose and scope -> decide export -> filter/mask/aggregate -> verify output content and labels -> authorized distribution -> audit, revoke, retain/delete, and manage copies**. Never downgrade labels or over-grant access simply to unblock users; design **the smallest export, to the right recipient, at the right time, with enforced and verified obligations**.
 
-**Tài liệu tham khảo định hướng:** NIST SP 800-53 về kiểm soát truy cập, bảo vệ thông tin, audit và truyền dữ liệu; NIST Privacy Framework về minimization và quản trị rủi ro dữ liệu; OWASP Authorization Cheat Sheet và CSV Injection guidance cho quyền và file xuất; tài liệu chính thức của nền tảng storage, BI hoặc API đang sử dụng để xác minh semantics IAM, link ký trước, versioning và lifecycle. Ma trận, schema, đoạn mã và tình huống trong bài chỉ dùng để học tập; triển khai thật phải đối chiếu chính sách, hợp đồng và nghĩa vụ áp dụng.
+**Guidance references:** NIST SP 800-53 for access control, information protection, auditing, and data transmission; NIST Privacy Framework for minimization and data risk governance; OWASP Authorization Cheat Sheet and CSV Injection guidance for authorization and exported files; official documentation of your storage, BI, or API platforms to verify IAM, presigned link, versioning, and lifecycle semantics. Matrices, schemas, snippets, and scenarios in this lesson are for learning only; real deployments must align with applicable policies, contracts, and obligations.

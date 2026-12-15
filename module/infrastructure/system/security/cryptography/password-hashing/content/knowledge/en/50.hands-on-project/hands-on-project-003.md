@@ -1,89 +1,89 @@
-# Thiết kế record lưu trữ
+# Storage Record Design
 
-## Mục tiêu thực hành
+## Hands-On Objective
 
-Trong bài thực hành này, bạn sẽ thiết kế một record lưu credential để ứng dụng có thể lưu, xác minh và nâng cấp mật khẩu an toàn. Sản phẩm cần thể hiện rõ dữ liệu nào là hash, dữ liệu nào là metadata quản lý policy, cách xử lý salt và pepper, cách cập nhật khi đăng nhập hoặc đổi mật khẩu, và cách kiểm tra inventory mà không xuất bí mật.
+In this hands-on exercise, you will design a credential storage record so the application can store, verify, and upgrade passwords safely. The deliverable must clearly distinguish which data is the hash, which data is policy-management metadata, how salt and pepper are handled, how updates happen during login or password changes, and how inventory can be inspected without exporting secrets.
 
-Bài tập thuộc module SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING: nắm cách lưu và xác minh mật khẩu trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt và PBKDF2, thực hành dùng salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+This exercise belongs to the SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING module: understanding how to store and verify passwords against offline guessing threats, distinguishing password hashing from general-purpose encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, practicing salt usage, tuning computational cost, upgrading hashes, and protecting the login flow.
 
-## 1. Bối cảnh bài toán
+## 1. Problem Context
 
-Bạn đang xây dựng dịch vụ quản lý tài khoản cho một nền tảng có đăng ký, đăng nhập, đổi mật khẩu và khôi phục tài khoản. Dịch vụ dự kiến hỗ trợ nhiều phiên bản hash trong một giai đoạn chuyển đổi: một số tài khoản cũ dùng bcrypt hoặc PBKDF2, tài khoản mới dùng Argon2id. Hệ thống cũng cần có khả năng hỗ trợ scrypt nếu một dịch vụ tích hợp đang dùng định dạng đó.
+You are building an account management service for a platform with registration, login, password change, and account recovery. The service is expected to support multiple hash versions during a transition period: some legacy accounts use bcrypt or PBKDF2, while new accounts use Argon2id. The system also needs to support scrypt if an integrated service uses that format.
 
-Nhóm phát triển nhận thấy bảng `users` hiện tại đang chứa nhiều trường xác thực lẫn với hồ sơ người dùng. Một số service có quyền đọc toàn bộ bảng, việc rà soát quyền truy cập credential khó thực hiện và báo cáo inventory phải truy vấn dữ liệu nhạy cảm. Nhóm quyết định tách credential thành một record riêng, giới hạn quyền đọc và tạo đường migration có thể kiểm tra.
+The development team noticed that the current `users` table mixes many authentication fields with user profile data. Several services have read access to the entire table, reviewing credential access permissions is difficult, and inventory reports have to query sensitive data. The team decides to separate credentials into a dedicated record, restrict read access, and create an auditable migration path.
 
-### Yêu cầu chức năng
+### Functional Requirements
 
-- Một tài khoản có tối đa một credential mật khẩu hiện hành.
-- Có thể nhận diện thuật toán, định dạng và policy đã tạo hash.
-- Có thể xác minh các định dạng cũ còn được hỗ trợ.
-- Có thể nâng cấp hash sau khi xác minh mật khẩu thành công.
-- Có thể cập nhật hash an toàn khi hai request cùng thay đổi credential.
-- Có thể đổi mật khẩu, reset mật khẩu và thu hồi phiên theo chính sách.
-- Có thể tổng hợp số lượng credential theo policy mà không xuất chuỗi hash.
-- Có thể xử lý pepper nếu kiến trúc có sử dụng.
-- Có thể kiểm tra và bảo vệ backup, replica và bản export.
+- An account has at most one active password credential.
+- The algorithm, format, and policy that created the hash can be identified.
+- Still-supported legacy formats can be verified.
+- Hashes can be upgraded after successful password verification.
+- Hashes can be updated safely when two requests modify the credential concurrently.
+- Passwords can be changed, reset, and sessions revoked according to policy.
+- Credential counts by policy can be aggregated without exporting hash strings.
+- Pepper can be handled if the architecture uses one.
+- Backups, replicas, and exports can be audited and protected.
 
-### Yêu cầu bảo mật
+### Security Requirements
 
-Không lưu mật khẩu rõ hoặc mật khẩu được mã hóa có thể giải mã thay cho password hashing. Không ghi password, encoded hash, salt, pepper, token reset hoặc session token vào log. Không dùng giá trị hash làm khóa tìm kiếm hoặc nhãn metric. Quyền đọc credential phải hẹp hơn quyền đọc hồ sơ người dùng thông thường.
+Never store plaintext passwords or reversible encrypted passwords in place of password hashing. Do not log passwords, encoded hashes, salts, peppers, reset tokens, or session tokens. Do not use hash values as lookup keys or metric labels. Read access to credentials must be narrower than read access to general user profiles.
 
-## 2. Chọn mô hình lưu trữ
+## 2. Choosing a Storage Model
 
-Có hai cách tổ chức thường gặp:
+There are two common organizational approaches:
 
-| Mô hình | Cách làm | Khi phù hợp |
+| Model | Approach | When suitable |
 |---|---|---|
-| Credential nằm trong bảng tài khoản | Lưu cột hash cùng record người dùng | Ứng dụng nhỏ, quyền truy cập và vòng đời dữ liệu giống nhau |
-| Credential ở bảng riêng | Một bảng riêng liên kết tới tài khoản | Hệ thống có nhiều service, cần giới hạn quyền đọc và audit riêng |
+| Credential inside the user account table | Store the hash column alongside the user record | Small applications with identical access permissions and data lifecycles |
+| Credential in a separate table | A dedicated table linked to the account | Systems with multiple services requiring narrower read permissions and separate auditing |
 
-Trong bài này, chọn bảng riêng `password_credentials`. Tách bảng giúp cấp quyền cho dịch vụ đăng nhập và một số tác vụ vận hành được phê duyệt, trong khi các service hồ sơ chỉ đọc thông tin tài khoản. Việc tách bảng không tự động bảo vệ dữ liệu; vẫn phải giới hạn quyền ở database, backup, replica và công cụ quản trị.
+In this exercise, choose a separate `password_credentials` table. Separating the table allows granting access to the login service and approved operational tasks, while profile services only read account information. Table separation alone does not automatically protect data; permissions must still be restricted across the database, backups, replicas, and administration tools.
 
-Một record credential cần chứa ba nhóm thông tin:
+A credential record needs to contain three groups of information:
 
-1. **Giá trị dùng để xác minh:** chuỗi hash được tạo bởi thư viện password hashing.
-2. **Metadata quản lý:** policy ID, phiên bản record, thời điểm tạo hoặc cập nhật.
-3. **Tham chiếu bí mật bên ngoài (nếu có):** ID phiên bản pepper trong secret manager, không phải chính pepper.
+1. **Verification value:** the hash string generated by the password hashing library.
+2. **Management metadata:** policy ID, record version, creation or update timestamps.
+3. **External secret reference (if applicable):** the pepper version ID in the secret manager, not the pepper itself.
 
-Không cần lưu mật khẩu gốc sau khi tạo hash. Nếu định dạng hash tự mô tả đã chứa thuật toán, tham số, salt và digest, không cần tách chúng ra thành các cột trùng lặp chỉ để hiển thị. Metadata bổ sung chỉ nên được lưu khi có mục đích vận hành cụ thể và có cách kiểm tra tính nhất quán.
+There is no need to retain the original password after generating the hash. If the self-describing hash format already contains the algorithm, parameters, salt, and digest, do not split them into duplicate columns just for display. Additional metadata should only be stored when it serves a specific operational purpose and has a consistency check.
 
-## 3. Phân biệt hash, salt, pepper và policy metadata
+## 3. Distinguishing Hash, Salt, Pepper, and Policy Metadata
 
-### Hash được lưu
+### Stored Hash
 
-Thư viện thường trả về một chuỗi encoded hash. Ví dụ minh họa với Argon2id:
+Libraries typically return an encoded hash string. Illustrative example with Argon2id:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<digest>
 ~~~
 
-Chuỗi này chứa tên thuật toán, phiên bản, tham số, salt và digest theo định dạng PHC. Ứng dụng lưu nguyên chuỗi do thư viện tạo và đưa chuỗi đó trở lại API verify khi đăng nhập.
+This string contains the algorithm name, version, parameters, salt, and digest in PHC format. The application stores the exact string generated by the library and passes that string back to the verify API during login.
 
-Với bcrypt, chuỗi encoded thường biểu diễn biến thể, cost, salt và kết quả. Với scrypt, một số thư viện có định dạng tự mô tả chứa tham số và salt. PBKDF2 không có một định dạng chuỗi thống nhất được mọi thư viện sử dụng; cần lưu theo định dạng được thư viện hỗ trợ hoặc lưu các trường thuật toán, PRF, số vòng lặp, salt và digest theo schema đã được review. Không tự tạo định dạng mật mã mới bằng cách nối chuỗi tùy ý.
+With bcrypt, the encoded string usually represents the variant, cost, salt, and output. With scrypt, some libraries have a self-describing format containing parameters and salt. PBKDF2 does not have a single string format used across all libraries; store it in a library-supported format or store the algorithm, PRF, iteration count, salt, and digest fields according to a reviewed schema. Do not invent a custom cryptographic format by concatenating strings arbitrarily.
 
 ### Salt
 
-Salt là dữ liệu không bí mật, được sinh ngẫu nhiên riêng cho mỗi lần tạo hash. Salt làm cho hai tài khoản có cùng mật khẩu vẫn có encoded hash khác nhau, đồng thời ngăn việc dùng một bảng tra cứu chung cho mọi tài khoản.
+Salt is non-secret data generated randomly and uniquely for each hash creation. Salt ensures that two accounts with the same password still have different encoded hashes, while preventing the use of a single precomputed lookup table across all accounts.
 
-Nếu thư viện tạo định dạng PHC hoặc bcrypt tự mô tả, salt thường đã nằm trong chuỗi hash. Khi đó không cần cột `salt` riêng. Nếu định dạng thư viện yêu cầu lưu salt riêng, lưu đúng kiểu dữ liệu và độ dài mà thư viện quy định, nhưng không xem salt là bí mật và không dùng một salt cố định cho nhiều tài khoản.
+If the library produces a self-describing PHC or bcrypt format, the salt is usually already embedded in the hash string. In that case, no separate `salt` column is needed. If the library format requires storing the salt separately, store the exact data type and length specified by the library, but do not treat the salt as a secret and do not reuse a static salt across multiple accounts.
 
 ### Pepper
 
-Pepper là bí mật bổ sung tùy chọn, được giữ bên ngoài database, ví dụ trong secret manager hoặc HSM. Nếu dùng pepper, record chỉ lưu một tham chiếu như `pepper_key_id` hoặc `pepper_version`; không lưu giá trị pepper vào cùng database với hash.
+Pepper is an optional additional secret kept outside the database, such as in a secret manager or HSM. If pepper is used, the record stores only a reference such as `pepper_key_id` or `pepper_version`; never store the pepper value in the same database as the hash.
 
-Ứng dụng phải có quy trình lấy pepper, giới hạn quyền truy cập, xoay vòng, khôi phục và xử lý khi pepper bị lộ. Không dùng ID pepper làm bằng chứng rằng secret manager đang được bảo vệ; cần audit quyền và truy cập riêng. Pepper không thay thế salt hoặc thuật toán password hashing có chi phí phù hợp.
+The application must have processes for retrieving the pepper, restricting access permissions, rotation, recovery, and incident response if the pepper is compromised. Do not use a pepper ID as proof that the secret manager is secured; audit permissions and access separately. Pepper does not replace salt or an appropriately costed password hashing algorithm.
 
-Khi xoay vòng pepper, policy mới dùng key version mới cho hash được tạo sau thời điểm chuyển đổi. Các record cũ vẫn cần key version cũ để xác minh cho tới khi được rehash hoặc reset; vì vậy không xóa key cũ chỉ vì đã chuyển cấu hình hiện tại. Theo dõi số credential theo `pepper_key_id`, giới hạn thời gian giữ key cũ và gỡ key sau khi inventory xác nhận không còn record cần nó. Chỉ dùng cách tích hợp pepper đã được thư viện hoặc thiết kế mật mã được review hỗ trợ; không tự thêm một phép biến đổi mật khẩu tùy ý.
+When rotating pepper, the new policy uses the new key version for hashes created after the cutover. Legacy records still need the old key version for verification until they are rehashed or reset; therefore, do not delete the old key merely because the current configuration has switched. Track credential counts by `pepper_key_id`, limit how long old keys are retained, and remove the key after inventory confirms no records require it. Only use pepper integration methods supported by the library or a reviewed cryptographic design; do not add an arbitrary custom password transformation.
 
-### Policy metadata
+### Policy Metadata
 
-`hash_policy_id` xác định cấu hình được phê duyệt đã tạo hash, ví dụ `pwd-argon2id-v1`. Policy registry ánh xạ ID này tới thuật toán, biến thể, tham số, định dạng, phiên bản thư viện và trạng thái hỗ trợ.
+`hash_policy_id` identifies the approved configuration that generated the hash, for example `pwd-argon2id-v1`. A policy registry maps this ID to the algorithm, variant, parameters, format, library version, and support status.
 
-Policy ID nên bất biến. Khi thay đổi tham số, tạo policy ID mới thay vì thay đổi ý nghĩa của ID cũ. Chuỗi hash vẫn là nguồn thông tin để xác minh; policy ID hỗ trợ quản trị, inventory và quyết định rehash. Khi hai nguồn không khớp, ứng dụng phải xử lý như lỗi dữ liệu và điều tra, không tự chọn cấu hình yếu hơn.
+Policy IDs should be immutable. When changing parameters, create a new policy ID instead of altering the meaning of an old ID. The hash string remains the source of truth for verification; the policy ID supports governance, inventory, and rehash decisions. When the two sources mismatch, the application must treat it as a data error and investigate, rather than falling back to a weaker configuration.
 
-## 4. Thiết kế schema cho record credential
+## 4. Designing the Schema for the Credential Record
 
-Ví dụ dưới đây dùng PostgreSQL. Đây là schema minh họa cần điều chỉnh theo kiểu ID, hệ quản trị, thư viện và chính sách của dự án.
+The example below uses PostgreSQL. This is an illustrative schema that must be adapted to the project's ID types, DBMS, libraries, and policies.
 
 ~~~sql
 CREATE TABLE password_credentials (
@@ -106,72 +106,72 @@ CREATE TABLE password_credentials (
 );
 ~~~
 
-`ON DELETE CASCADE` trong ví dụ chỉ phù hợp khi chính sách vòng đời cho phép xóa credential cùng tài khoản. Nếu tổ chức cần giữ bằng chứng, áp dụng soft-delete hoặc retention riêng, hãy dùng quy tắc xóa có kiểm soát và ghi audit thay vì cascade tự động. PostgreSQL cũng không tự cập nhật `updated_at` ở mọi lần `UPDATE`; ứng dụng hoặc trigger phải đặt timestamp này trong cùng transaction.
+`ON DELETE CASCADE` in the example is only appropriate when lifecycle policy allows deleting credentials alongside the account. If the organization needs to retain evidence, apply soft-delete, or follow separate retention rules, use controlled deletion rules with audit logging instead of automatic cascade. PostgreSQL also does not automatically update `updated_at` on every `UPDATE`; the application or a trigger must set this timestamp within the same transaction.
 
-### Giải thích từng trường
+### Field-by-Field Explanation
 
-| Trường | Bắt buộc | Mục đích | Lưu ý |
+| Field | Required | Purpose | Notes |
 |---|---|---|---|
-| `credential_id` | Có | Khóa chính của record | UUID hoặc kiểu ID chuẩn của hệ thống |
-| `account_id` | Có | Liên kết tới tài khoản | `UNIQUE` để bảo đảm một credential mật khẩu hiện hành cho mỗi tài khoản |
-| `password_hash` | Có | Encoded hash do thư viện tạo | Không lưu mật khẩu rõ; không ghi log hoặc index giá trị này |
-| `hash_policy_id` | Có | Policy dùng để tạo hash | Tham chiếu registry bất biến |
-| `pepper_key_id` | Tùy chọn | Phiên bản pepper được dùng | Chỉ là ID tham chiếu tới secret manager |
-| `credential_version` | Có | Phiên bản record tăng khi credential thay đổi | Dùng cho cập nhật có điều kiện và phát hiện ghi đè đồng thời |
-| `password_changed_at` | Có | Lần gần nhất người dùng thực sự đổi/reset mật khẩu | Không thay đổi chỉ vì rehash |
-| `hash_updated_at` | Có | Lần gần nhất encoded hash được tạo hoặc nâng cấp | Có thể thay đổi khi rehash |
-| `created_at` | Có | Thời điểm record được tạo | Dùng audit vòng đời |
-| `updated_at` | Có | Thời điểm record được cập nhật | Cập nhật cùng transaction |
+| `credential_id` | Yes | Primary key of the record | UUID or standard system ID type |
+| `account_id` | Yes | Link to the account | `UNIQUE` to guarantee one active password credential per account |
+| `password_hash` | Yes | Encoded hash generated by the library | Never store plaintext passwords; do not log or index this value |
+| `hash_policy_id` | Yes | Policy used to generate the hash | References immutable registry |
+| `pepper_key_id` | Optional | Pepper version used | Only a reference ID to the secret manager |
+| `credential_version` | Yes | Record version incremented when credential changes | Used for conditional updates and detecting concurrent overwrites |
+| `password_changed_at` | Yes | Last time the user actually changed/reset the password | Do not change merely due to a rehash |
+| `hash_updated_at` | Yes | Last time the encoded hash was created or upgraded | May change on rehash |
+| `created_at` | Yes | Timestamp when the record was created | Used for lifecycle auditing |
+| `updated_at` | Yes | Timestamp when the record was updated | Updated in the same transaction |
 
-`credential_version` hỗ trợ concurrency control. Nếu ứng dụng muốn dùng phiên bản để thu hồi phiên đăng nhập, nên có trường hoặc cơ chế `session_epoch` riêng với ngữ nghĩa được thiết kế rõ. Không tự động coi `credential_version` là session revocation counter nếu các luồng cập nhật hash cũng làm tăng phiên bản.
+`credential_version` supports concurrency control. If the application wants to use a version to revoke login sessions, there should be a separate `session_epoch` field or mechanism with clearly designed semantics. Do not automatically treat `credential_version` as a session revocation counter if hash-upgrade flows also increment the version.
 
-### Vì sao không lưu riêng cột salt và digest?
+### Why Not Store Separate Salt and Digest Columns?
 
-Với định dạng tự mô tả, tách salt và digest thành cột có thể tạo ra hai nguồn dữ liệu phải đồng bộ. Một ứng dụng có thể cập nhật hash nhưng quên cập nhật salt, hoặc metadata có thể không còn khớp với chuỗi encoded. Lưu nguyên chuỗi do thư viện tạo giúp giảm nguy cơ sai lệch.
+With self-describing formats, splitting salt and digest into columns creates two sources of truth that must stay synchronized. An application might update the hash while forgetting to update the salt, or metadata might drift out of sync with the encoded string. Storing the intact string generated by the library reduces mismatch risks.
 
-Nếu thư viện PBKDF2 đang dùng không có encoded format tự mô tả, thiết kế một cấu trúc rõ ràng theo API và tài liệu thư viện, chẳng hạn các trường riêng cho `kdf_scheme`, `prf`, `iterations`, `salt` và `derived_key`. Giới hạn quyền ghi và kiểm tra miền giá trị của từng trường. Không tự tạo chuỗi định dạng tùy ý mà không có phiên bản, parser và test vector.
+If the PBKDF2 library in use lacks a self-describing encoded format, design a clear structure following the library's API and documentation, such as separate fields for `kdf_scheme`, `prf`, `iterations`, `salt`, and `derived_key`. Restrict write permissions and validate value ranges for each field. Do not invent an arbitrary format string without versioning, a parser, and test vectors.
 
-## 5. Quản lý policy registry
+## 5. Managing the Policy Registry
 
-Một registry có thể được quản lý trong cấu hình version control hoặc bảng dữ liệu bất biến. Ví dụ:
+A registry can be managed in version-controlled configuration or an immutable data table. For example:
 
-| Policy ID | Thuật toán/định dạng | Tham số | Trạng thái |
+| Policy ID | Algorithm/format | Parameters | Status |
 |---|---|---|---|
-| `pwd-argon2id-v1` | Argon2id, PHC | m, t, p theo cấu hình đã benchmark | Current |
-| `pwd-bcrypt-v1` | bcrypt encoded | Biến thể và cost được phê duyệt | Verify only |
-| `pwd-scrypt-v1` | scrypt encoded | N, r, p và giới hạn bộ nhớ | Verify only |
-| `pwd-pbkdf2-v1` | PBKDF2 theo format của thư viện | PRF, iterations, salt length, output length | Verify only |
+| `pwd-argon2id-v1` | Argon2id, PHC | m, t, p per benchmarked configuration | Current |
+| `pwd-bcrypt-v1` | bcrypt encoded | Approved variant and cost | Verify only |
+| `pwd-scrypt-v1` | scrypt encoded | N, r, p, and memory limit | Verify only |
+| `pwd-pbkdf2-v1` | PBKDF2 per library format | PRF, iterations, salt length, output length | Verify only |
 
-Các giá trị tham số cần được điền bằng kết quả benchmark và chính sách của tổ chức. Không dùng bảng này như một khuyến nghị số cố định. Trạng thái có thể là `current`, `verify_only`, `deprecated` hoặc `disabled`, nhưng phải xác định rõ ý nghĩa và điều kiện chuyển trạng thái.
+Parameter values must be populated from benchmark results and organizational policy. Do not use this table as fixed numeric recommendations. Statuses may be `current`, `verify_only`, `deprecated`, or `disabled`, provided their meanings and transition conditions are clearly defined.
 
-Ứng dụng đăng ký và đổi mật khẩu chỉ được tạo hash theo policy `current`. Luồng đăng nhập có thể xác minh policy `verify_only` trong thời hạn chuyển đổi. Policy `deprecated` có thể vẫn cần được xác minh để người dùng đăng nhập và reset theo quy trình; không được gỡ verifier chỉ dựa trên tên trạng thái mà chưa kiểm tra inventory. Policy `disabled` cần có quy trình xử lý riêng cho bản ghi còn sót lại.
+Registration and password-change flows must only create hashes using the `current` policy. The login flow can verify `verify_only` policies during the transition period. A `deprecated` policy may still need verification so users can log in and reset according to process; never remove a verifier solely based on status name without checking inventory. A `disabled` policy requires a dedicated handling workflow for remaining records.
 
-Registry không nên cho phép service đăng nhập tự ý sửa tham số. Thay đổi cần review, phê duyệt, benchmark và release record. Nếu registry là bảng database, cấp quyền đọc cho runtime và chỉ cấp quyền ghi cho quy trình triển khai được kiểm soát.
+The registry should not allow the login service to modify parameters at runtime. Changes require review, approval, benchmarking, and a release record. If the registry is a database table, grant read access to runtime and grant write access only to controlled deployment pipelines.
 
-## 6. Ánh xạ thuật toán vào record
+## 6. Mapping Algorithms to the Record
 
-| Thuật toán | Dữ liệu thường được mã hóa trong record | Điều cần chú ý |
+| Algorithm | Data typically encoded in record | Points to watch |
 |---|---|---|
-| Argon2id | Variant, phiên bản, memory cost, time cost, parallelism, salt và digest | Định dạng PHC tự mô tả phổ biến; giới hạn tham số trước verify |
-| bcrypt | Prefix/variant, cost, salt và checksum | Kiểm tra giới hạn độ dài đầu vào và hành vi của thư viện |
-| scrypt | N, r, p, salt và derived key | Kiểm soát tham số bộ nhớ và concurrency |
-| PBKDF2 | PRF, iterations, salt, output length và derived key | Định dạng lưu trữ phụ thuộc thư viện; cần ghi rõ PRF và số vòng lặp |
+| Argon2id | Variant, version, memory cost, time cost, parallelism, salt, and digest | Common self-describing PHC format; bound parameters before verification |
+| bcrypt | Prefix/variant, cost, salt, and checksum | Check input length limits and library behavior |
+| scrypt | N, r, p, salt, and derived key | Control memory parameters and concurrency |
+| PBKDF2 | PRF, iterations, salt, output length, and derived key | Storage format depends on library; explicitly record PRF and iteration count |
 
-Không nên suy luận đầy đủ policy chỉ từ tên thuật toán. Ví dụ, hai hash bcrypt có cost khác nhau có chi phí xác minh khác nhau; hai hash Argon2id có memory cost hoặc time cost khác nhau cũng có mức bảo vệ và nhu cầu tài nguyên khác nhau. Policy ID và parser đáng tin cậy giúp ứng dụng hiểu đúng cấu hình.
+Do not infer the full policy solely from the algorithm name. For example, two bcrypt hashes with different costs have different verification costs; two Argon2id hashes with different memory or time costs also have different protection levels and resource demands. Policy IDs and a trusted parser help the application interpret configurations accurately.
 
-Không đặt một giá trị mặc định duy nhất cho tất cả record nếu hệ thống phải hỗ trợ nhiều thế hệ hash. Dữ liệu cũ phải được xác minh bằng tham số đã lưu trong định dạng hoặc metadata được kiểm chứng; dữ liệu mới dùng policy hiện tại.
+Do not set a single default value for all records if the system must support multiple hash generations. Legacy data must be verified using the stored format parameters or verified metadata; new data uses the current policy.
 
-## 7. Tạo record khi đăng ký
+## 7. Creating a Record During Registration
 
-Quy trình đăng ký gồm:
+The registration flow consists of:
 
-1. Kiểm tra định dạng tài khoản và chính sách mật khẩu.
-2. Từ chối mật khẩu phổ biến hoặc đã bị lộ theo blocklist phía máy chủ.
-3. Kiểm tra giới hạn độ dài và cách xử lý Unicode nhất quán.
-4. Chọn policy hiện tại từ registry đã phê duyệt.
-5. Gọi API hash của thư viện; để thư viện sinh salt riêng.
-6. Lưu encoded hash, policy ID và metadata trong một transaction.
-7. Chỉ trả thành công sau khi transaction được commit.
+1. Validate account format and password policy.
+2. Reject common or compromised passwords using a server-side blocklist.
+3. Enforce length limits and consistent Unicode handling.
+4. Select the current policy from the approved registry.
+5. Call the library's hash API; let the library generate a unique salt.
+6. Save the encoded hash, policy ID, and metadata in a single transaction.
+7. Return success only after the transaction commits.
 
 Pseudocode:
 
@@ -198,15 +198,15 @@ def create_password_credential(account_id, password):
         )
 ~~~
 
-Đây là pseudocode mô tả cấu trúc xử lý. Tên API, cách truyền pepper và transaction phải theo thư viện và database thực tế. Nếu tạo tài khoản và credential cùng lúc, hai thao tác nên nằm trong transaction phù hợp để tránh tài khoản đã tạo nhưng không có credential hoặc ngược lại.
+This pseudocode illustrates the processing structure. API names, pepper passing, and transactions must match the actual library and database. If creating the account and credential simultaneously, both operations should reside in an appropriate transaction to avoid creating an account without a credential or vice versa.
 
-Không ghi `password` hoặc `encoded_hash` vào log khi xử lý lỗi. Chỉ ghi mã lỗi đã chuẩn hóa, request ID và kết quả tổng quát.
+Do not log `password` or `encoded_hash` during error handling. Log only standardized error codes, request ID, and overall outcome.
 
-## 8. Xác minh và rehash khi đăng nhập
+## 8. Verification and Rehashing on Login
 
-Khi đăng nhập, ứng dụng đọc record credential, tìm policy trong registry, parse hash bằng thư viện và kiểm tra thuật toán cùng tham số có được phép hay không. Sau đó gọi API verify. Không tự tách digest rồi so sánh bằng toán tử chuỗi.
+During login, the application reads the credential record, looks up the policy in the registry, parses the hash using the library, and verifies that the algorithm and parameters are allowed. It then calls the verify API. Never extract the digest manually and compare it with string equality operators.
 
-Luồng logic:
+Logic flow:
 
 ~~~python
 def verify_login(account_id, submitted_password):
@@ -243,11 +243,11 @@ def verify_login(account_id, submitted_password):
     return continue_mfa_and_session(account_id)
 ~~~
 
-Pseudocode giả định parser và verifier đã được review. Với PBKDF2 hoặc định dạng legacy, `inspect` phải trả về đầy đủ metadata cần thiết theo adapter của thư viện. Nếu không parse được hoặc policy không hỗ trợ, không thử lần lượt mọi thuật toán trên dữ liệu tùy ý; ghi sự kiện lỗi an toàn và đưa tài khoản vào quy trình khôi phục.
+The pseudocode assumes the parser and verifier have been reviewed. For PBKDF2 or legacy formats, `inspect` must return all required metadata per the library adapter. If parsing fails or the policy is unsupported, do not try every algorithm sequentially on arbitrary data; log a safe error event and route the account into a recovery workflow.
 
-### Cập nhật có điều kiện
+### Conditional Updates
 
-Rehash chỉ được thực hiện sau khi mật khẩu vừa nhập đã được xác minh thành công. Tạo encoded hash mới bằng policy hiện tại, sau đó cập nhật nếu record vẫn ở phiên bản đã đọc:
+Rehashing must only occur after the submitted password has been successfully verified. Generate a new encoded hash using the current policy, then update only if the record is still at the version that was read:
 
 ~~~sql
 UPDATE password_credentials
@@ -261,13 +261,13 @@ WHERE account_id = :account_id
   AND credential_version = :expected_credential_version;
 ~~~
 
-Nếu số hàng được cập nhật bằng 0, một request khác có thể đã đổi mật khẩu hoặc nâng cấp record trước đó. Đọc lại record mới và xác minh lại theo policy tương ứng trước khi tiếp tục cấp phiên. Không ghi đè mù quáng.
+If the updated row count is 0, another request may have already changed the password or upgraded the record. Re-read the new record and re-verify against the corresponding policy before issuing a session. Never overwrite blindly.
 
-Rehash không phải là người dùng đổi mật khẩu. Vì vậy, không cập nhật `password_changed_at` chỉ vì thuật toán hoặc tham số hash thay đổi. `hash_updated_at` phản ánh lần nâng cấp kỹ thuật; `password_changed_at` phản ánh thời điểm mật khẩu gốc thay đổi.
+A rehash is not a user password change. Therefore, do not update `password_changed_at` solely because the hash algorithm or parameters changed. `hash_updated_at` reflects the technical upgrade timestamp; `password_changed_at` reflects when the underlying password changed.
 
-## 9. Đổi và reset mật khẩu
+## 9. Password Change and Reset
 
-Khi người dùng chủ động đổi mật khẩu, xác minh mật khẩu hiện tại hoặc step-up MFA theo mức rủi ro. Sau đó kiểm tra chính sách mật khẩu, tạo hash mới với salt mới và policy hiện tại. Cập nhật record trong transaction:
+When a user proactively changes their password, verify the current password or perform step-up MFA based on risk level. Next, validate the password policy and create a new hash with a fresh salt and the current policy. Update the record within a transaction:
 
 ~~~sql
 UPDATE password_credentials
@@ -282,30 +282,30 @@ WHERE account_id = :account_id
   AND credential_version = :expected_credential_version;
 ~~~
 
-Luồng reset phải xác minh token khôi phục có thời hạn và chỉ dùng một lần. Khi reset thành công, vô hiệu hóa token, cập nhật credential và áp dụng chính sách thu hồi phiên trong cùng quy trình. Không gửi mật khẩu mới qua email hoặc tin nhắn.
+The reset flow must verify a time-limited, single-use recovery token. Upon successful reset, invalidate the token, update the credential, and apply session revocation policy in the same workflow. Never send a new password via email or messaging.
 
-Nếu sản phẩm dùng `session_epoch` để thu hồi phiên, tăng giá trị đó khi đổi/reset theo quy tắc đã định. Không dùng `credential_version` cho mục đích này nếu rehash tự động cũng làm tăng phiên bản và khiến người dùng bị đăng xuất ngoài ý muốn.
+If the product uses `session_epoch` to revoke sessions, increment that value on change/reset according to defined rules. Do not use `credential_version` for this purpose if automatic rehashing also increments the version and would log users out unexpectedly.
 
-## 10. Quyền truy cập và bảo vệ dữ liệu
+## 10. Access Permissions and Data Protection
 
-Tách record credential giúp quản lý quyền rõ hơn. Ví dụ ma trận quyền:
+Separating credential records enables clearer permission management. Example permission matrix:
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 |---|---|
-| Dịch vụ xác thực | Đọc record theo tài khoản; cập nhật hash theo luồng được phép |
-| Dịch vụ hồ sơ | Không có quyền đọc `password_hash` |
-| Tác vụ inventory | Chỉ truy cập báo cáo aggregate hoặc parser trong môi trường kiểm soát |
-| DBA vận hành | Quyền quản trị theo quy trình, có audit và phê duyệt |
-| Auditor | Xem policy, cấu hình đã làm sạch và báo cáo aggregate |
-| Công cụ hỗ trợ | Không hiển thị password hash hoặc token khôi phục |
+| Authentication service | Read records by account; update hashes within permitted flows |
+| Profile service | No read permission on `password_hash` |
+| Inventory job | Access only aggregate reports or parsers in a controlled environment |
+| Operational DBA | Administrative permissions per procedure, with auditing and approval |
+| Auditor | View policies, sanitized configurations, and aggregate reports |
+| Support tools | Never display password hashes or recovery tokens |
 
-Ngoài bảng chính, phải kiểm soát replica, backup, snapshot, data warehouse, export, môi trường debug và bản sao phục vụ hỗ trợ. Mã hóa ổ đĩa hoặc database at rest là lớp bảo vệ bổ sung; nó không thay thế password hashing vì dữ liệu có thể được đọc khi hệ thống hoặc tài khoản database đã bị xâm nhập.
+Beyond the primary table, controls must cover replicas, backups, snapshots, data warehouses, exports, debug environments, and support copies. Disk or database encryption at rest is an additional layer of protection; it does not replace password hashing because data can still be read if the system or a database account is compromised.
 
-Không cấp quyền `SELECT *` trên bảng credential cho service không cần thiết. Hạn chế export, bật audit truy cập, rà soát role định kỳ và dùng tài khoản dịch vụ riêng. Nếu cần cung cấp evidence cho kiểm toán, ưu tiên thống kê và cấu hình đã làm sạch thay vì record thật.
+Do not grant `SELECT *` on the credential table to unnecessary services. Restrict exports, enable access auditing, review roles periodically, and use dedicated service accounts. When providing evidence for audits, prefer statistics and sanitized configurations over real records.
 
-## 11. Truy vấn inventory mà không lộ hash
+## 11. Querying Inventory Without Exposing Hashes
 
-Một báo cáo inventory cơ bản chỉ cần policy ID và số lượng:
+A basic inventory report only needs policy IDs and counts:
 
 ~~~sql
 SELECT
@@ -316,7 +316,7 @@ GROUP BY hash_policy_id
 ORDER BY hash_policy_id;
 ~~~
 
-Đếm record thiếu policy hoặc metadata bất thường:
+Count records missing a policy or having abnormal metadata:
 
 ~~~sql
 SELECT
@@ -326,147 +326,147 @@ WHERE hash_policy_id IS NULL
    OR hash_policy_id = '';
 ~~~
 
-Schema có `NOT NULL` sẽ ngăn phần lớn record thiếu policy mới, nhưng truy vấn này vẫn hữu ích khi kiểm tra dữ liệu legacy hoặc bảng được nhập từ hệ thống cũ.
+A `NOT NULL` schema prevents most new records from missing a policy, but this query remains useful when inspecting legacy data or tables imported from older systems.
 
-Không chạy truy vấn export `password_hash` vào CSV để lập inventory. Nếu cần xác minh policy metadata có khớp encoded hash hay không, dùng một job kiểm tra có quyền giới hạn, parse trong bộ nhớ bằng thư viện đã phê duyệt và chỉ xuất số lượng theo nhóm: khớp, không khớp, không parse được. Không ghi giá trị hash vào output hoặc log.
+Do not run queries exporting `password_hash` to CSV to build an inventory. If you need to verify whether policy metadata matches the encoded hash, use a restricted-privilege verification job that parses in memory using an approved library and outputs only counts by category: matched, mismatched, unparseable. Never write hash values to output or logs.
 
-Không dùng `password_hash` làm nhãn metrics. Dùng các nhãn có tập giá trị nhỏ như `hash_policy_id`, `scheme` và `result`. Không đưa account ID, email, IP, salt hoặc digest vào nhãn.
+Do not use `password_hash` as a metric label. Use low-cardinality labels such as `hash_policy_id`, `scheme`, and `result`. Do not include account IDs, emails, IPs, salts, or digests in labels.
 
-## 12. Chỉ mục và ràng buộc dữ liệu
+## 12. Indexes and Data Constraints
 
-Chỉ tạo chỉ mục phục vụ đường truy cập thực tế. Trong schema ví dụ, `account_id UNIQUE` đã tạo chỉ mục duy nhất để tìm credential theo tài khoản. Không cần chỉ mục trên `password_hash`; ứng dụng không tìm credential bằng cách tra ngược từ digest. Không tạo unique constraint trên hash vì mục tiêu của salt là làm các hash cho cùng mật khẩu khác nhau, và hash không phải định danh tài khoản.
+Create indexes only for actual access paths. In the example schema, `account_id UNIQUE` already creates a unique index for looking up credentials by account. No index is needed on `password_hash`; the application never looks up credentials by reversing a digest. Do not create a unique constraint on the hash because salt is intended to make hashes for identical passwords distinct, and a hash is not an account identifier.
 
-Các ràng buộc cần cân nhắc:
+Constraints to consider:
 
-- `account_id NOT NULL` và khóa ngoại để record thuộc về một tài khoản hợp lệ.
-- `UNIQUE(account_id)` nếu chỉ có một mật khẩu hiện hành cho mỗi tài khoản.
-- `password_hash NOT NULL` và giới hạn độ dài hợp lý theo các định dạng được hỗ trợ.
-- `hash_policy_id NOT NULL` cho record mới.
+- `account_id NOT NULL` and a foreign key so every record belongs to a valid account.
+- `UNIQUE(account_id)` if only one active password exists per account.
+- `password_hash NOT NULL` and reasonable length bounds matching supported formats.
+- `hash_policy_id NOT NULL` for new records.
 - `credential_version > 0`.
-- Kiểm tra timestamp và cập nhật nhất quán.
-- Nếu dùng pepper, `pepper_key_id` phải trỏ tới phiên bản key được quản lý trong secret manager.
+- Timestamp validation and consistent updates.
+- If using pepper, `pepper_key_id` must point to a managed key version in the secret manager.
 
-Không dùng một `CHECK` đơn giản dựa trên prefix để khẳng định toàn bộ encoded hash hợp lệ. Việc parse và xác minh cấu trúc phải do thư viện xử lý. Database constraint có thể giới hạn độ dài và trạng thái null, còn parser của ứng dụng xác nhận định dạng, tham số và policy.
+Do not rely on a simple prefix-based `CHECK` constraint to claim the entire encoded hash is valid. Structural parsing and validation must be handled by the library. Database constraints can enforce length limits and nullability, while the application parser validates format, parameters, and policy.
 
-## 13. Migration từ schema cũ
+## 13. Migration from a Legacy Schema
 
-Giả sử hệ thống cũ lưu `password_hash` trong bảng `users`. Kế hoạch migration:
+Assume the legacy system stores `password_hash` in the `users` table. Migration plan:
 
-1. Lập inventory số lượng record, định dạng và trạng thái dữ liệu cũ bằng báo cáo có kiểm soát.
-2. Tạo bảng `password_credentials` và role database mới.
-3. Viết adapter xác minh định dạng cũ; tạo fixture tổng hợp để xác nhận cách ghép salt, encoding và digest.
-4. Di chuyển record trong batch có kiểm tra, bảo toàn liên kết account ID và policy ID legacy.
-5. Đối chiếu số lượng nguồn/đích, record lỗi và record không thể phân loại.
-6. Chuyển luồng đăng nhập sang đọc bảng mới; trong giai đoạn cần thiết, duy trì khả năng rollback theo kế hoạch.
-7. Sau khi xác minh thành công, rehash sang policy hiện tại và cập nhật record có điều kiện.
-8. Xử lý tài khoản không hoạt động bằng quy trình đã phê duyệt.
-9. Gỡ cột cũ sau khi kiểm tra ứng dụng, backup và báo cáo không còn phụ thuộc.
+1. Build a controlled inventory report of record counts, formats, and legacy data status.
+2. Create the `password_credentials` table and new database roles.
+3. Write adapters to verify legacy formats; create synthetic fixtures to confirm salt concatenation, encoding, and digest behavior.
+4. Migrate records in verified batches, preserving account ID links and legacy policy IDs.
+5. Reconcile source/target counts, failed records, and unclassifiable records.
+6. Switch the login flow to read from the new table; during the required window, maintain planned rollback capability.
+7. After successful verification, rehash to the current policy and perform conditional updates.
+8. Handle inactive accounts using an approved process.
+9. Remove legacy columns after verifying that applications, backups, and reports have no remaining dependencies.
 
-Không xóa cột hoặc bảng cũ ngay sau khi copy. Giữ một giai đoạn đối chiếu và rollback có thời hạn, với quyền truy cập được giới hạn. Backup chứa hash cũ vẫn là dữ liệu credential nhạy cảm và phải được bảo vệ theo retention policy.
+Do not drop legacy columns or tables immediately after copying. Maintain a time-bounded reconciliation and rollback window with restricted access. Backups containing legacy hashes remain sensitive credential data and must be protected under retention policy.
 
-### Bảng đối chiếu migration
+### Migration Reconciliation Table
 
-| Nguồn cũ | Record mới | Kiểm tra |
+| Legacy source | New record | Verification |
 |---|---|---|
-| User ID | `account_id` | Không mất hoặc gán nhầm tài khoản |
-| Hash cũ | `password_hash` | Giữ nguyên bytes/encoding theo định dạng đã xác nhận |
-| Loại thuật toán | `hash_policy_id` | Ánh xạ đúng policy legacy |
-| Pepper version (nếu có) | `pepper_key_id` | Tham chiếu đúng secret version |
-| Thời điểm đổi mật khẩu | `password_changed_at` | Giữ nguyên ý nghĩa timestamp |
-| Không có trường phiên bản | `credential_version` | Khởi tạo giá trị mặc định được thống nhất |
+| User ID | `account_id` | No lost or misassigned accounts |
+| Legacy hash | `password_hash` | Preserve exact bytes/encoding per confirmed format |
+| Algorithm type | `hash_policy_id` | Map accurately to legacy policy |
+| Pepper version (if any) | `pepper_key_id` | Reference exact secret version |
+| Password change time | `password_changed_at` | Preserve timestamp semantics |
+| Missing version field | `credential_version` | Initialize with an agreed default value |
 
-Nếu hệ thống cũ không ghi rõ thuật toán hoặc tham số, không suy đoán từ một vài mẫu hash. Dùng bằng chứng từ code và cấu hình cũ, tạo test vector, xác minh với chủ sở hữu dịch vụ và phân loại phần không chắc chắn thành ngoại lệ cần xử lý.
+If the legacy system did not document the algorithm or parameters, do not guess from a few sample hashes. Gather evidence from legacy code and configurations, build test vectors, verify with the service owner, and classify uncertain items as exceptions to resolve.
 
-## 14. Kiểm thử record lưu trữ
+## 14. Testing the Storage Record
 
-Dùng tài khoản synthetic và mật khẩu giả trong môi trường kiểm thử. Không dùng credential production làm fixture.
+Use synthetic accounts and dummy passwords in the test environment. Never use production credentials as fixtures.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 |---|---|---|
-| Tạo credential | Đăng ký một tài khoản mới | Có một record, policy hiện tại, hash không rỗng |
-| Salt riêng | Tạo hai hash cho cùng mật khẩu | Encoded hash khác nhau do salt mới |
-| Không lưu mật khẩu rõ | Kiểm tra database và log test | Không có trường hoặc log chứa password |
-| Xác minh đúng | Đăng nhập bằng mật khẩu giả đúng | Verify thành công |
-| Xác minh sai | Đăng nhập bằng mật khẩu khác | Verify thất bại |
-| Hash không hỗ trợ | Đưa fixture sai định dạng | Từ chối có kiểm soát, không tiêu tốn tài nguyên bất thường |
-| Policy mismatch | Metadata không khớp encoded hash | Báo lỗi và không tự chọn policy yếu hơn |
-| Rehash | Verify thành công với policy cũ | Hash mới và policy mới được cập nhật |
-| Rehash khi mật khẩu sai | Verify thất bại | Record không thay đổi |
-| Request đồng thời | Hai request cập nhật cùng version | Chỉ một cập nhật CAS thành công; request còn lại đọc lại |
-| Đổi mật khẩu | Thay mật khẩu sau xác minh | `password_changed_at` được cập nhật |
-| Rehash | Chỉ thay thuật toán/tham số | `hash_updated_at` thay đổi, `password_changed_at` giữ nguyên |
-| Inventory | Chạy báo cáo policy | Chỉ trả số lượng, không xuất hash |
+| Create credential | Register a new account | One record exists, current policy, non-empty hash |
+| Unique salt | Create two hashes for the same password | Encoded hashes differ due to new salt |
+| No plaintext stored | Inspect test database and logs | No field or log contains the password |
+| Correct verification | Log in with valid dummy password | Verification succeeds |
+| Incorrect verification | Log in with a different password | Verification fails |
+| Unsupported hash | Supply malformed fixture | Controlled rejection, no abnormal resource consumption |
+| Policy mismatch | Metadata does not match encoded hash | Error reported and does not fall back to weaker policy |
+| Rehash | Successful verification with legacy policy | New hash and new policy updated |
+| Rehash on wrong password | Verification fails | Record remains unchanged |
+| Concurrent requests | Two requests update the same version | Only one CAS update succeeds; the other re-reads |
+| Password change | Change password after verification | `password_changed_at` is updated |
+| Rehash | Only algorithm/parameters change | `hash_updated_at` changes, `password_changed_at` remains unchanged |
+| Inventory | Run policy report | Returns only counts, does not export hashes |
 
-Kiểm tra thêm giới hạn độ dài, Unicode, khoảng trắng, parser, tham số Argon2id/scrypt quá lớn và các định dạng bcrypt/PBKDF2 đang được hỗ trợ. Đo thời gian và bộ nhớ của verify dưới tải đồng thời để xác nhận record không cho phép tham số bất thường gây cạn tài nguyên.
+Also test length limits, Unicode, whitespace, the parser, oversized Argon2id/scrypt parameters, and supported bcrypt/PBKDF2 formats. Measure verification latency and memory under concurrent load to confirm the record does not allow abnormal parameters to exhaust resources.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Hãy thiết kế record cho một dịch vụ có các yêu cầu sau:
+Design the storage record for a service with the following requirements:
 
-- Tài khoản mới dùng Argon2id.
-- Tài khoản cũ có thể dùng bcrypt hoặc PBKDF2.
-- Một hệ thống tích hợp có một nhóm credential scrypt.
-- Pepper được bật cho một nhóm tài khoản, lưu trong secret manager.
-- Có thể rehash khi đăng nhập đúng.
-- Auditor cần biết số lượng credential theo policy mà không xem giá trị hash.
+- New accounts use Argon2id.
+- Legacy accounts may use bcrypt or PBKDF2.
+- An integrated system has a cohort of scrypt credentials.
+- Pepper is enabled for a group of accounts and stored in a secret manager.
+- Rehashing on successful login is supported.
+- Auditors need credential counts by policy without viewing hash values.
 
-Thực hiện các nhiệm vụ:
+Complete the following tasks:
 
-1. Vẽ mô hình quan hệ giữa `accounts` và `password_credentials`.
-2. Chọn các trường bắt buộc và giải thích vì sao cần từng trường.
-3. Quyết định dùng encoded hash tự mô tả hay metadata có cấu trúc cho từng thuật toán.
-4. Thiết kế policy registry có trạng thái `current` và `verify_only`.
-5. Viết DDL có khóa chính, khóa ngoại, unique constraint và giới hạn phiên bản.
-6. Mô tả luồng tạo record, xác minh và rehash.
-7. Viết truy vấn inventory chỉ trả policy ID và số lượng.
-8. Thiết kế cập nhật có điều kiện để tránh ghi đè khi hai request cùng thay đổi mật khẩu.
-9. Mô tả cách lưu và xoay vòng `pepper_key_id` mà không lưu pepper trong database.
-10. Viết bộ test bằng tài khoản synthetic và nêu bằng chứng cần lưu.
+1. Draw the entity relationship between `accounts` and `password_credentials`.
+2. Choose required fields and explain why each field is needed.
+3. Decide whether to use self-describing encoded hashes or structured metadata for each algorithm.
+4. Design a policy registry with `current` and `verify_only` states.
+5. Write DDL with primary keys, foreign keys, unique constraints, and version constraints.
+6. Describe the record creation, verification, and rehash flows.
+7. Write an inventory query returning only policy IDs and counts.
+8. Design conditional updates to prevent overwrites when two requests change a password concurrently.
+9. Describe how to store and rotate `pepper_key_id` without storing the pepper in the database.
+10. Write a test suite using synthetic accounts and list the evidence to retain.
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing condition |
 |---|---|
-| Mô hình dữ liệu | Mỗi tài khoản có một credential hiện hành; quan hệ và vòng đời rõ |
-| An toàn lưu trữ | Không lưu password rõ; encoded hash được tạo bởi thư viện |
-| Salt | Mỗi lần hash có salt riêng; không nhầm salt với pepper |
-| Policy | Nhận diện được thuật toán, tham số và trạng thái hỗ trợ |
-| Concurrency | Rehash và đổi mật khẩu có cập nhật có điều kiện |
-| Pepper | Chỉ lưu key ID, bí mật nằm ngoài database |
-| Inventory | Báo cáo aggregate không xuất hash hoặc định danh người dùng |
-| Vận hành | Có kế hoạch migration, backup, quyền truy cập và xử lý tài khoản cũ |
-| Kiểm thử | Có test đúng/sai, format lỗi, policy mismatch và request đồng thời |
+| Data model | Each account has one active credential; relationships and lifecycle are clear |
+| Storage security | No plaintext passwords stored; encoded hashes generated by libraries |
+| Salt | Each hash has a unique salt; salt is not confused with pepper |
+| Policy | Algorithm, parameters, and support status are identifiable |
+| Concurrency | Rehashing and password changes use conditional updates |
+| Pepper | Only key ID is stored; secret resides outside the database |
+| Inventory | Aggregate reports do not export hashes or user identifiers |
+| Operations | Includes migration plan, backups, access permissions, and legacy account handling |
+| Testing | Includes positive/negative tests, malformed format, policy mismatch, and concurrent requests |
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-- **Lưu mật khẩu đã mã hóa để có thể giải mã:** thay bằng password hashing chuyên dụng.
-- **Dùng SHA-256 một lần:** chuyển sang Argon2id hoặc thuật toán password hashing phù hợp với yêu cầu và môi trường.
-- **Dùng salt chung:** để thư viện sinh salt ngẫu nhiên riêng cho từng hash.
-- **Lưu pepper trong cùng database:** chỉ lưu ID tham chiếu, giữ bí mật trong secret manager/HSM.
-- **Chỉ lưu tên thuật toán:** lưu encoded hash có tham số hoặc metadata đầy đủ và policy ID.
-- **Cho runtime tự thay tham số:** quản lý policy bất biến, thay đổi qua review và release.
-- **Rehash bằng cách băm chuỗi hash cũ:** chỉ rehash sau khi xác minh mật khẩu gốc thành công.
-- **Ghi đè credential khi request đồng thời:** dùng credential version hoặc compare-and-swap.
-- **Cập nhật password_changed_at khi rehash:** phân biệt thay đổi mật khẩu với nâng cấp hash.
-- **Xuất hash để làm inventory:** chỉ xuất số liệu aggregate theo policy.
-- **Cho mọi service đọc bảng credential:** áp dụng quyền tối thiểu và audit.
-- **Gỡ verifier cũ khi vẫn còn record legacy:** đối chiếu inventory và xử lý tài khoản không hoạt động trước khi loại bỏ.
+- **Storing encrypted passwords that can be decrypted:** replace with dedicated password hashing.
+- **Using single-pass SHA-256:** switch to Argon2id or a password hashing algorithm suited to requirements and environment.
+- **Using a shared salt:** let the library generate a unique random salt for each hash.
+- **Storing pepper in the same database:** store only a reference ID and keep the secret in a secret manager/HSM.
+- **Storing only the algorithm name:** store an encoded hash with parameters or complete metadata and policy ID.
+- **Letting runtime modify parameters dynamically:** manage immutable policies, changing them via review and release.
+- **Rehashing by hashing the old hash string:** rehash only after successfully verifying the original password.
+- **Overwriting credentials on concurrent requests:** use credential version or compare-and-swap.
+- **Updating `password_changed_at` on rehash:** distinguish password changes from hash upgrades.
+- **Exporting hashes to build inventory:** export only aggregate counts by policy.
+- **Allowing all services to read the credential table:** enforce least privilege and auditing.
+- **Removing legacy verifiers while legacy records remain:** reconcile inventory and process inactive accounts before removal.
 
-## 17. Checklist bàn giao thiết kế
+## 17. Design Handover Checklist
 
-- [ ] Có bảng credential riêng hoặc lý do rõ ràng nếu lưu cùng bảng tài khoản.
-- [ ] Một tài khoản chỉ có một credential mật khẩu hiện hành theo mô hình đã chọn.
-- [ ] `password_hash` chứa encoded hash do thư viện được phê duyệt tạo.
-- [ ] `hash_policy_id` ánh xạ tới registry bất biến.
-- [ ] Salt được sinh riêng; không lưu hoặc log bí mật không cần thiết.
-- [ ] Nếu dùng pepper, chỉ lưu key ID và quản lý bí mật bên ngoài database.
-- [ ] Có version/timestamp để cập nhật an toàn và truy vết.
-- [ ] Rehash chỉ xảy ra sau xác minh thành công.
-- [ ] Rehash không làm thay đổi thời điểm người dùng thực sự đổi mật khẩu.
-- [ ] Có truy vấn inventory aggregate và kiểm tra metadata/hash mismatch.
-- [ ] Có quyền riêng cho auth service, inventory job, DBA và auditor.
-- [ ] Backup, replica và export được đưa vào phạm vi bảo vệ.
-- [ ] Có test fixture synthetic cho tất cả định dạng còn được hỗ trợ.
-- [ ] Có kế hoạch migration và xử lý tài khoản không hoạt động.
+- [ ] A dedicated credential table exists, or a clear rationale is documented if stored in the account table.
+- [ ] Each account has only one active password credential per the chosen model.
+- [ ] `password_hash` contains an encoded hash generated by an approved library.
+- [ ] `hash_policy_id` maps to an immutable registry.
+- [ ] Salts are uniquely generated; unnecessary secrets are neither stored nor logged.
+- [ ] If pepper is used, only the key ID is stored and the secret is managed outside the database.
+- [ ] Version/timestamp fields exist for safe updates and traceability.
+- [ ] Rehashing occurs only after successful verification.
+- [ ] Rehashing does not alter the timestamp when the user actually changed their password.
+- [ ] Aggregate inventory queries and metadata/hash mismatch checks exist.
+- [ ] Separate permissions exist for the auth service, inventory job, DBA, and auditor.
+- [ ] Backups, replicas, and exports are included in the protection scope.
+- [ ] Synthetic test fixtures cover all still-supported formats.
+- [ ] A migration plan and inactive-account handling process exist.
 
-Một record lưu trữ được thiết kế tốt giúp ứng dụng xác minh mật khẩu bằng đúng thuật toán và tham số, đồng thời cho phép vận hành theo dõi policy, nâng cấp hash và điều tra thay đổi. Khi encoded hash, metadata, pepper reference, quyền truy cập và concurrency được xác định rõ, nhóm có thể hỗ trợ Argon2id, bcrypt, scrypt và PBKDF2 mà không làm lộ thêm credential trong quá trình vận hành.
+A well-designed storage record enables the application to verify passwords using the right algorithm and parameters, while allowing operations to track policies, upgrade hashes, and investigate changes. When encoded hashes, metadata, pepper references, access permissions, and concurrency are clearly defined, the team can support Argon2id, bcrypt, scrypt, and PBKDF2 without exposing additional credentials during operations.

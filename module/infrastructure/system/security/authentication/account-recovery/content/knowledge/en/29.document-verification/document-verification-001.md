@@ -1,175 +1,175 @@
-# Identity document capture — Thu nhận ảnh giấy tờ định danh
+# Identity document capture
 
-Trong khôi phục tài khoản, **identity document capture** là bước hướng dẫn người yêu cầu cung cấp hình ảnh giấy tờ và tiếp nhận hình ảnh đó vào một hồ sơ có kiểm soát. Đầu ra của bước này là bộ bằng chứng có nguồn gốc, đủ chất lượng cho bước xử lý tiếp theo và được bảo vệ trong suốt vòng đời. Việc tải ảnh lên thành công chưa xác nhận giấy tờ thật, người gửi là chủ giấy tờ hay người đó có quyền lấy lại tài khoản.
+In account recovery, **identity document capture** is the step that guides the requester to provide document images and ingests those images into a controlled case. The output of this step is an evidence set with provenance, sufficient quality for downstream processing, and lifecycle protection. A successful image upload does not confirm that the document is authentic, that the submitter is the document holder, or that they have the right to recover the account.
 
-Ví dụ, một người dùng mất điện thoại chứa ứng dụng MFA và không còn dùng được passkey trên thiết bị cũ. Nếu chính sách của dịch vụ cho phép xác minh lại danh tính đã được thiết lập trước đó, hệ thống có thể yêu cầu thu nhận giấy tờ. Thiết kế cần ngăn hai hậu quả đồng thời: kẻ tấn công dùng ảnh giấy tờ bị lộ để chiếm tài khoản, và ảnh định danh của người dùng thật bị phát tán qua hạ tầng khôi phục.
+For example, a user loses the phone containing their MFA app and can no longer use the passkey on the old device. If the service's policy allows re-verifying a previously established identity, the system may require document capture. The design must prevent two outcomes simultaneously: an attacker using leaked document images to take over an account, and a legitimate user's identity images being exposed through the recovery infrastructure.
 
-## 1. Xác định capture đang chứng minh điều gì
+## 1. Define what capture proves
 
-Cần tách bốn câu hỏi:
+Four questions must be separated:
 
-| Công đoạn | Câu hỏi cần trả lời | Điều chưa thể kết luận |
+| Stage | Question to answer | What cannot yet be concluded |
 | --- | --- | --- |
-| Thu nhận ảnh | Đã nhận đúng các mặt ảnh cần thiết, gắn với đúng hồ sơ và có thể xử lý chưa? | Giấy tờ có thật hay không |
-| Kiểm tra giấy tờ | Bằng chứng có dấu hiệu giả mạo, sửa đổi hoặc dữ liệu không nhất quán không? | Người đang yêu cầu có phải chủ giấy tờ không |
-| Xác minh người yêu cầu | Có đủ bằng chứng liên kết người đang tham gia với danh tính được trình bày không? | Danh tính này có liên hệ hợp lệ với tài khoản đích không |
-| Quyết định recovery | Danh tính và các bằng chứng khác có đáp ứng chính sách lấy lại tài khoản không? | Mọi thao tác nhạy cảm sau recovery đều được phép ngay lập tức |
+| Image capture | Have the required sides been received, bound to the right case, and are they processable? | Whether the document is genuine |
+| Document checks | Does the evidence show signs of forgery, tampering, or inconsistent data? | Whether the requester is the document holder |
+| Requester verification | Is there sufficient evidence linking the participant to the presented identity? | Whether this identity has a valid relationship with the target account |
+| Recovery decision | Do the identity and other evidence satisfy the account recovery policy? | That all sensitive post-recovery actions are immediately permitted |
 
-NIST phân biệt kiểm tra tính xác thực của bằng chứng với xác minh người sở hữu bằng chứng. Vì vậy, ảnh rõ và OCR đọc được không đồng nghĩa đã xác minh con người. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html#expected-outcomes-of-identity-proofing)
+NIST distinguishes validating evidence from verifying the person presenting the evidence. Therefore, a clear image and readable OCR do not mean a person has been verified. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html#expected-outcomes-of-identity-proofing)
 
-Một tài khoản chỉ đăng ký bằng biệt danh và email có thể chưa từng được liên kết với danh tính ngoài đời. Yêu cầu người gửi xuất trình giấy tờ mang một cái tên bất kỳ không tự tạo ra liên hệ lịch sử với tài khoản ấy. Trong hướng dẫn recovery bằng xác minh lại danh tính, NIST yêu cầu đối chiếu với danh tính đã thiết lập trước đó. [NIST SP 800-63B-4, mục 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+An account registered only with an alias and email may never have been linked to a real-world identity. Asking the submitter to present a document bearing an arbitrary name does not automatically create a historical link to that account. In guidance on recovery via identity re-verification, NIST requires matching against a previously established identity. [NIST SP 800-63B-4, Section 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-Trong bài này, các mô hình dữ liệu, API và ngưỡng kỹ thuật là **thiết kế minh họa cho một dịch vụ recovery**. Chúng không phải bộ tiêu chí tự chứng nhận đạt một mức bảo đảm danh tính.
+In this article, the data models, APIs, and technical thresholds are an **illustrative design for a recovery service**. They are not a self-certification checklist for achieving an identity assurance level.
 
-## 2. Quyết định có cần thu nhận giấy tờ
+## 2. Decide whether document capture is needed
 
-Không nên biến upload giấy tờ thành lối vào mặc định cho mọi yêu cầu quên mật khẩu. Trước khi mở bước capture, dịch vụ recovery cần có chính sách trả lời được:
+Document upload should not become the default entry point for every password-reset request. Before opening the capture step, the recovery service needs a policy that answers:
 
-- Tài khoản thuộc nhóm nào, đã có loại liên kết danh tính nào và liên kết đó được thiết lập bằng quy trình nào?
-- Người yêu cầu còn recovery code, thiết bị tin cậy hoặc phương thức khác đã được đăng ký không?
-- Loại sự cố là mất mật khẩu, mất một yếu tố MFA, mất toàn bộ thiết bị hay nghi bị chiếm tài khoản?
-- Loại giấy tờ và phương thức capture nào được chấp nhận cho trường hợp này?
-- Nếu người dùng không có giấy tờ phù hợp hoặc không dùng được camera, có quy trình thay thế nào đã được thiết kế trước?
+- Which group does the account belong to, what type of identity binding exists, and through what process was that binding established?
+- Does the requester still have recovery codes, a trusted device, or another registered method?
+- Is the incident a lost password, a lost MFA factor, a loss of all devices, or a suspected account takeover?
+- Which document types and capture methods are accepted for this scenario?
+- If the user lacks a suitable document or cannot use a camera, what pre-designed alternative flow exists?
 
-Việc có email liên hệ mới hoặc khai đúng tên hiển thị không đủ để tự chọn tài khoản cần khôi phục. Ở phía máy chủ, hồ sơ recovery phải tham chiếu tài khoản đích đã xác định theo quy trình của dịch vụ; client không được đổi tham chiếu ấy khi nộp ảnh.
+Having a new contact email or stating the correct display name is not enough to choose which account to recover. On the server side, the recovery case must reference the target account determined by the service's workflow; the client must not alter that reference when submitting images.
 
-Ví dụ, một dịch vụ có tài khoản đã xác minh danh tính từ trước có thể cho phép thu nhận lại giấy tờ theo chính sách. Một diễn đàn sử dụng biệt danh có thể cần cơ chế recovery khác. Hai dịch vụ không nên dùng cùng quy tắc “ảnh giấy tờ hợp lệ thì reset MFA”.
+For example, a service whose accounts have pre-verified identities may allow document recapture according to policy. A forum using pseudonyms may need a different recovery mechanism. Two services should not share the rule "valid document image resets MFA."
 
-## 3. Thiết kế trải nghiệm trước khi mở camera
+## 3. Design the experience before opening the camera
 
-### 3.1. Giải thích yêu cầu bằng ngôn ngữ người dùng hiểu được
+### 3.1. Explain requirements in plain user language
 
-Ngay trước bước thu nhận, giao diện cần trình bày:
+Right before the capture step, the interface needs to present:
 
-- Vì sao hồ sơ này cần giấy tờ và ảnh sẽ phục vụ bước nào.
-- Những loại giấy tờ, quốc gia hoặc vùng cấp và mặt ảnh được hỗ trợ.
-- Dữ liệu nào cần thấy rõ, có được che trường nào không và cách che được chấp nhận.
-- Ai hoặc đơn vị nào sẽ xử lý ảnh, thời gian lưu theo chính sách của dịch vụ và cách nhận hỗ trợ.
-- Cách hủy bước thu nhận và lựa chọn thay thế nếu không hoàn thành được.
+- Why this case requires a document and which step the images will serve.
+- Which document types, issuing countries or regions, and document sides are supported.
+- Which data must be clearly visible, whether any fields may be masked, and how masking is accepted.
+- Who or which entity will process the images, the retention period under the service's policy, and how to get support.
+- How to cancel the capture step and what alternatives exist if it cannot be completed.
 
-Không yêu cầu gửi giấy tờ qua email, ứng dụng chat hoặc vé hỗ trợ thông thường để “làm nhanh”. Nếu có hỗ trợ trực tiếp, nhân viên hướng dẫn người dùng quay lại kênh thu nhận được kiểm soát.
+Do not ask users to send documents via email, chat apps, or regular support tickets to "speed things up." If live support is offered, agents guide the user back to the controlled capture channel.
 
-Thông báo chấp thuận trên giao diện cũng không thay thế việc tổ chức xác định mục đích xử lý, quyền truy cập và chính sách lưu dữ liệu. Khi quy trình có thu thêm dữ liệu sinh trắc học, cần giải thích riêng thay vì gộp vào một nút upload giấy tờ.
+Consent notices in the UI also do not replace the organization defining processing purposes, access permissions, and data retention policies. When the flow also collects biometric data, explain that separately rather than bundling it into a document upload button.
 
-### 3.2. Yêu cầu đúng những gì cần thiết
+### 3.2. Request only what is necessary
 
-Ví dụ về chính sách đầu vào:
+Example of an input policy:
 
-| Loại bằng chứng được hỗ trợ | Bộ ảnh theo mẫu capture | Hướng dẫn |
+| Supported evidence type | Image set per capture template | Guidance |
 | --- | --- | --- |
-| Thẻ định danh hai mặt | Mặt trước và mặt sau khi chính sách yêu cầu cả hai | Chụp từng mặt, không ghép thành một ảnh |
-| Hộ chiếu | Trang thông tin theo loại hộ chiếu được hỗ trợ | Giữ đầy đủ vùng trang cần đọc |
-| Giấy tờ thay thế | Theo mẫu đã được dịch vụ phê duyệt | Không để nhân viên tự yêu cầu thêm tùy ý |
+| Two-sided ID card | Front and back when policy requires both | Capture each side separately; do not stitch into one image |
+| Passport | Information page per supported passport type | Keep the full readable page area |
+| Alternative document | According to a service-approved template | Do not let support staff arbitrarily ask for extras |
 
-Đây là ví dụ phân loại, không khẳng định mọi thẻ hoặc hộ chiếu đều được chấp nhận. Bộ mặt ảnh phải được chọn từ mẫu chính sách của máy chủ. Không để client gửi một danh sách tự do rồi tự khai rằng đã đủ bằng chứng.
+This is an example classification, not an assertion that every card or passport is accepted. The set of sides must be selected from a server-side policy template. Do not let the client submit a free-form list and self-declare that the evidence is complete.
 
-Không yêu cầu tất cả các trang hộ chiếu khi chỉ một trang thông tin là đủ cho quy trình. Cũng không hướng dẫn người dùng tùy ý che trường dữ liệu nếu bước kiểm tra sau đó cần trường ấy. Nếu hỗ trợ che dữ liệu, quy định phải rõ và nhất quán với khả năng xử lý thực tế.
+Do not ask for all passport pages when a single information page suffices for the workflow. Likewise, do not instruct users to arbitrarily mask fields if a subsequent check needs them. If data masking is supported, rules must be explicit and consistent with actual processing capabilities.
 
-### 3.3. Hướng dẫn chụp để giảm lỗi có thể sửa
+### 3.3. Capture guidance to reduce fixable errors
 
-Giao diện có thể nhắc người dùng:
+The interface can remind users to:
 
-1. Đặt giấy tờ trên nền tương phản, đủ ánh sáng.
-2. Giữ toàn bộ vùng giấy tờ trong khung, tránh cắt góc hoặc ngón tay che thông tin.
-3. Tránh đèn phản chiếu vào vùng chữ hoặc ảnh.
-4. Giữ thiết bị ổn định, chờ lấy nét rồi chụp.
-5. Xem lại ảnh trước khi gửi và chụp lại khi bị mờ.
+1. Place the document on a contrasting surface with sufficient lighting.
+2. Keep the entire document within the frame, avoiding cropped corners or fingers covering information.
+3. Avoid glare reflecting onto text or photo regions.
+4. Hold the device steady, wait for focus, then capture.
+5. Review the image before submitting and retake if blurry.
 
-Không tự áp dụng bộ lọc làm đẹp, tạo thêm chi tiết hoặc làm nét bằng công cụ có thể thay đổi nội dung bằng chứng. Ảnh xem trước có thể xoay cho dễ đọc; mọi biến đổi dùng trong xử lý cần có mục đích và nguồn gốc rõ ràng.
+Do not automatically apply beautifying filters, synthesize missing details, or sharpen with tools that could alter evidence content. Preview images may be rotated for readability; any transformation used in processing must have a clear purpose and provenance.
 
-Chất lượng thấp thường là vấn đề thao tác hoặc thiết bị. Một ảnh mờ chưa đủ cơ sở kết luận gian lận.
+Low quality is usually an operational or device issue. A blurry image is not sufficient grounds to conclude fraud.
 
-## 4. Chụp trực tiếp và upload ảnh có sẵn có mức tin cậy khác nhau
+## 4. Live capture and existing file upload carry different trust levels
 
-**Chụp trực tiếp** nghĩa là thu nhận trong phiên hiện tại theo cơ chế mà hệ thống thiết kế. **Upload ảnh có sẵn** nghĩa là tiếp nhận một tệp mà người yêu cầu đã có. Cần ghi nhận hai hình thức này riêng, vì chúng cung cấp thông tin khác nhau về nguồn ảnh.
+**Live capture** means capturing in the current session through a mechanism designed by the system. **Uploading an existing image** means ingesting a file the requester already possesses. These two modes must be recorded separately because they provide different information about image provenance.
 
-Thuộc tính HTML như `capture`, một timestamp từ client hay lời khai “vừa chụp” không phải bằng chứng đáng tin về sự hiện diện của giấy tờ. Một nonce gắn vào yêu cầu upload có thể liên kết lượt gửi với hồ sơ, nhưng không chứng minh ảnh được tạo sau nonce.
+An HTML attribute like `capture`, a client timestamp, or a claim of "just taken" is not reliable evidence of document presence. A nonce attached to an upload request can bind the submission to the case, but does not prove the image was created after the nonce.
 
-Nếu quy trình yêu cầu chứng minh giấy tờ đang hiện diện, cần cơ chế kiểm tra tương ứng và đối phó việc chèn ảnh vào luồng thu nhận. NIST mô tả live capture, document presence checks và kiểm soát injection; một nút mở camera không tự đáp ứng các yêu cầu đó. [NIST SP 800-63A-4, mục 3.13–3.14](https://pages.nist.gov/800-63-4/sp800-63a.html#requirements-for-the-validation-of-physical-evidence)
+If the workflow requires proving the document is physically present, corresponding checks and injection-attack defenses are required. NIST describes live capture, document presence checks, and injection controls; a button that opens the camera does not automatically satisfy those requirements. [NIST SP 800-63A-4, Sections 3.13–3.14](https://pages.nist.gov/800-63-4/sp800-63a.html#requirements-for-the-validation-of-physical-evidence)
 
-Trong thiết kế minh họa, máy chủ lưu `captureMode` cùng nguồn xác nhận của nó:
+In the illustrative design, the server stores `captureMode` along with its source of attestation:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `FILE_UPLOAD` | Tiếp nhận tệp có sẵn |
-| `CAMERA_UNATTESTED` | Giao diện dùng camera nhưng máy chủ chưa có bằng chứng đáng tin về nguồn thu |
-| `PROVIDER_CAPTURE` | Thu nhận qua phiên nhà cung cấp; vẫn cần kiểm tra kết quả và thuộc tính bảo đảm thực sự |
+| `FILE_UPLOAD` | Existing file ingested |
+| `CAMERA_UNATTESTED` | UI used a camera, but the server lacks reliable evidence of the capture source |
+| `PROVIDER_CAPTURE` | Captured via a provider session; results and actual assurance properties still need verification |
 
-Không cho client tự gửi `captureMode=VERIFIED_LIVE` rồi dùng giá trị ấy để bỏ qua kiểm tra. Nếu người dùng không thể chụp trực tiếp, chuyển sang phương án được chính sách cho phép; không âm thầm giữ nguyên mức tin cậy của phương án ban đầu.
+Do not let the client submit `captureMode=VERIFIED_LIVE` and use that value to bypass checks. If the user cannot perform live capture, transition to a policy-permitted alternative; do not silently retain the trust level of the original option.
 
-## 5. Gắn mỗi ảnh với một hồ sơ recovery cụ thể
+## 5. Bind every image to a specific recovery case
 
-Một mô hình dữ liệu đủ rõ có thể gồm:
+A sufficiently explicit data model might include:
 
-| Thực thể | Các thuộc tính quan trọng |
+| Entity | Key attributes |
 | --- | --- |
-| `RecoveryCase` | ID ngẫu nhiên, tham chiếu tài khoản và tenant, trạng thái, thời hạn, phiên bản chính sách, thế hệ recovery hiện tại |
-| `CaptureSession` | Hồ sơ cha, phương thức capture, thời hạn, quyền hạn hẹp, trạng thái, số lượt thử |
-| `UploadSlot` | Session cha, mặt ảnh, revision, hạn upload, khóa đối tượng do máy chủ cấp, trạng thái sử dụng |
-| `EvidenceObject` | Slot cha, phiên bản đối tượng bất biến, kích thước thực, digest, vùng lưu, trạng thái cách ly và xử lý |
-| `CaptureSubmission` | Danh sách chính xác các phiên bản ảnh được nộp cùng nhau, phiên bản mẫu đầu vào và trạng thái thu nhận |
+| `RecoveryCase` | Random ID, account and tenant reference, state, expiration, policy version, current recovery generation |
+| `CaptureSession` | Parent case, capture mode, expiration, narrow permissions, state, attempt count |
+| `UploadSlot` | Parent session, side, revision, upload deadline, server-issued object key, usage state |
+| `EvidenceObject` | Parent slot, immutable object version, actual size, digest, storage location, quarantine and processing state |
+| `CaptureSubmission` | Exact list of image versions submitted together, input template version, and capture status |
 
-Các ràng buộc cần nằm ở phía máy chủ:
+Constraints must reside on the server side:
 
-- Một slot chỉ thuộc một session và một mặt ảnh đã được chính sách cho phép.
-- Session tham chiếu một hồ sơ cố định; không đổi tài khoản hoặc tenant bằng request upload.
-- Một submission tham chiếu chính xác bộ ảnh của lượt nộp đó.
-- Ảnh chụp lại tạo revision mới; không thay âm thầm dữ liệu đang được xét.
-- Kết quả kiểm tra bất đồng bộ luôn chỉ rõ phiên bản ảnh đã xử lý.
+- A slot belongs to only one session and one policy-allowed side.
+- A session references a fixed case; the account or tenant cannot be changed via an upload request.
+- A submission references the exact image set of that submission attempt.
+- Retaking an image creates a new revision; it does not silently replace data under review.
+- Asynchronous inspection results always specify the exact image version processed.
 
-ID khó đoán giúp giảm khả năng dò tìm, nhưng không thay thế kiểm tra quyền. Biết một `captureSessionId` không được coi là đã có quyền xem hoặc nộp bằng chứng.
+Hard-to-guess IDs reduce enumeration risk, but do not replace authorization checks. Knowing a `captureSessionId` must not be treated as authorization to view or submit evidence.
 
-### Quyền capture phải hẹp hơn quyền truy cập tài khoản
+### Capture permissions must be narrower than account access
 
-Người mất toàn bộ yếu tố xác thực có thể chưa đăng nhập được. Dịch vụ vẫn có thể cấp một capability dành riêng cho hồ sơ recovery sau bước mở hồ sơ theo chính sách.
+Someone who has lost all authentication factors may not be able to log in yet. The service can still issue a capability dedicated to the recovery case after opening the case per policy.
 
-Capability này chỉ cho phép các thao tác như tạo slot, gửi ảnh hoặc xem tiến độ capture. Nó không được phép đọc dữ liệu tài khoản, đổi email, tắt MFA, đăng ký passkey mới hoặc lấy access token đăng nhập.
+This capability only permits actions such as creating slots, uploading images, or viewing capture progress. It must not be allowed to read account data, change email, disable MFA, register a new passkey, or obtain a login access token.
 
-Một capability tốt cần có:
+A well-designed capability needs:
 
-- Giá trị đủ khó đoán do máy chủ sinh; nếu là secret ngẫu nhiên, có thể chỉ lưu dạng băm để tra cứu.
-- Ràng buộc purpose, hồ sơ, session, thời hạn và trạng thái còn hiệu lực.
-- Cách thu hồi khi hồ sơ bị hủy hoặc thế hệ recovery thay đổi.
-- Cơ chế giảm lộ qua URL, log, referrer và bộ nhớ trình duyệt.
+- A sufficiently unpredictable server-generated value; if it is a random secret, only its hash may be stored for lookup.
+- Binding to purpose, case, session, expiration, and active state.
+- A revocation mechanism when the case is cancelled or the recovery generation changes.
+- Controls to reduce exposure via URLs, logs, referrers, and browser memory.
 
-Nếu dùng cookie cho phiên capture, cần cấu hình cookie phù hợp và bảo vệ CSRF cho thao tác thay đổi trạng thái. Nếu dùng bearer token, cần kiểm soát nơi lưu và tránh chuyển secret vào query string. Cả hai phương án đều cần kiểm tra quyền ở mỗi request.
+If cookies are used for the capture session, configure cookie attributes appropriately and protect state-changing operations against CSRF. If bearer tokens are used, control where they are stored and avoid passing secrets in query strings. Both approaches require authorization checks on every request.
 
-## 6. Luồng thu nhận và trạng thái đầu ra
+## 6. Capture flow and output states
 
 ```mermaid
 flowchart TD
-    A[Hồ sơ được phép thu nhận giấy tờ] --> B[Tạo phiên capture có thời hạn]
-    B --> C[Cấp slot cho từng mặt ảnh]
-    C --> D[Upload vào vùng cách ly]
-    D --> E[Ghim đúng phiên bản đối tượng]
-    E --> F[Kiểm tra an toàn và chất lượng]
-    F --> G{Đủ bộ ảnh đạt yêu cầu thu nhận?}
-    G -->|Chưa đủ hoặc cần chụp lại| H[Phản hồi và tạo revision phù hợp]
+    A[Case permitted for document capture] --> B[Create time-limited capture session]
+    B --> C[Issue slot for each image side]
+    C --> D[Upload to quarantine area]
+    D --> E[Pin exact object version]
+    E --> F[Run safety and quality checks]
+    F --> G{Complete image set meets capture requirements?}
+    G -->|Incomplete or needs retake| H[Return feedback and create appropriate revision]
     H --> C
-    G -->|Đủ| I[CAPTURE_ACCEPTED]
-    I --> J[Chuyển bộ bằng chứng sang xác minh]
-    B --> K[Hủy hoặc hết hạn]
-    K --> L[Thu hồi quyền và lên lịch xóa dữ liệu]
+    G -->|Complete| I[CAPTURE_ACCEPTED]
+    I --> J[Hand evidence set over for verification]
+    B --> K[Cancelled or expired]
+    K --> L[Revoke permissions and schedule data deletion]
 ```
 
-`CAPTURE_ACCEPTED` chỉ có nghĩa bộ ảnh đã đạt yêu cầu tiếp nhận của dịch vụ. Có thể lưu trạng thái quyết định recovery trong trường hoặc thực thể riêng để tránh nhầm lẫn.
+`CAPTURE_ACCEPTED` only means the image set meets the service's intake requirements. The recovery decision state should be stored in a separate field or entity to avoid confusion.
 
-Ví dụ các trạng thái thu nhận:
+Example capture states:
 
-| Trạng thái | Diễn giải | Hành động tiếp theo |
+| State | Interpretation | Next action |
 | --- | --- | --- |
-| `OPEN` | Phiên còn hiệu lực, đang chờ ảnh | Cho gửi những mặt còn thiếu |
-| `PROCESSING` | Đang xử lý các phiên bản ảnh đã ghi nhận | Chờ kết quả, không coi là đã đạt |
-| `RECAPTURE_REQUIRED` | Có lỗi có thể sửa bằng cách chụp lại | Hướng dẫn lỗi chất lượng và cấp revision mới |
-| `CAPTURE_ACCEPTED` | Đủ bộ ảnh được tiếp nhận | Chuyển sang công đoạn xác minh |
-| `CANCELLED` | Người dùng hoặc hệ thống đã hủy | Chặn nộp mới và thu hồi capability |
-| `EXPIRED` | Đã quá thời hạn | Chặn kết quả đến muộn làm sống lại phiên |
+| `OPEN` | Session is active, awaiting images | Allow submitting missing sides |
+| `PROCESSING` | Processing recorded image versions | Wait for result; do not treat as passed |
+| `RECAPTURE_REQUIRED` | Fixable error recoverable by retaking | Guide on quality error and issue a new revision |
+| `CAPTURE_ACCEPTED` | Complete image set accepted | Move to the verification stage |
+| `CANCELLED` | Cancelled by user or system | Block new submissions and revoke capability |
+| `EXPIRED` | Past deadline | Prevent late results from reviving the session |
 
-Một revision đang xử lý không được ghi đè trạng thái của revision mới hơn. Khi phiên hết hạn, việc tác vụ nền đã bắt đầu từ trước không cho phép nó tiếp tục cấp quyền.
+A processing revision must not overwrite the state of a newer revision. Once a session expires, the fact that a background job started earlier does not allow it to continue granting permissions.
 
-## 7. API minh họa cho quy trình capture
+## 7. Illustrative API for the capture workflow
 
-### 7.1. Tạo phiên theo chính sách máy chủ
+### 7.1. Create a session per server policy
 
 ```http
 POST /recovery/capture-sessions
@@ -182,7 +182,7 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ kiểm tra loại giấy tờ có được chấp nhận cho hồ sơ này không rồi trả mẫu đầu vào:
+The server checks whether the document type is accepted for this case and returns the input template:
 
 ```json
 {
@@ -198,11 +198,11 @@ Máy chủ kiểm tra loại giấy tờ có được chấp nhận cho hồ sơ
 }
 ```
 
-Hai mặt ảnh, 8 MiB và 20 triệu pixel chỉ là cấu hình minh họa. Giới hạn thực tế cần phù hợp với mẫu giấy tờ, thiết bị được hỗ trợ và năng lực xử lý. Không lấy các con số này làm tiêu chuẩn nhận dạng.
+Two sides, 8 MiB, and 20 megapixels are only illustrative configurations. Actual limits must fit the document template, supported devices, and processing capacity. Do not treat these numbers as recognition standards.
 
-Thời điểm hết hạn do máy chủ quyết định. UI có thể hiển thị đếm ngược nhưng không tự kéo dài phiên.
+The expiration timestamp is decided by the server. The UI may display a countdown, but must not extend the session on its own.
 
-### 7.2. Cấp slot upload
+### 7.2. Issue an upload slot
 
 ```http
 POST /recovery/capture-sessions/cs_example_opaque/upload-slots
@@ -214,99 +214,99 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ tự cấp object key và revision. Request không chứa đường dẫn lưu trữ, tên tài khoản đích hoặc URL ngoài để máy chủ tải ảnh về.
+The server generates the object key and revision itself. The request does not contain a storage path, target account name, or external URL for the server to fetch an image from.
 
-Có thể upload qua API của dịch vụ hoặc dùng URL ký sẵn tới kho riêng. Với URL ký sẵn, cần hiểu rằng **có thời hạn không đồng nghĩa chỉ dùng được một lần**. Tùy cơ chế lưu trữ, cùng URL có thể bị dùng lại hoặc ghi thay đối tượng trong thời gian còn hiệu lực.
+Uploads can go through the service's API or use a pre-signed URL to private storage. With pre-signed URLs, understand that **time-limited does not mean single-use**. Depending on the storage mechanism, the same URL may be reused or used to overwrite an object while still valid.
 
-Thiết kế minh họa xử lý điều này bằng cách:
+The illustrative design handles this by:
 
-1. Mỗi slot dùng key riêng và không cho client liệt kê kho.
-2. Cơ chế lưu trữ ngăn ghi đè hoặc cung cấp phiên bản đối tượng cụ thể.
-3. Khi nhận hoàn tất, máy chủ ghim đúng phiên bản đã nhận, không đọc “phiên bản mới nhất”.
-4. Submission chỉ tham chiếu bản đã ghim.
-5. Slot đã tiêu thụ không được tạo submission mới; gửi lặp lại hợp lệ trả kết quả cũ.
+1. Giving each slot its own key and disallowing client bucket listing.
+2. Using storage mechanisms that prevent overwrites or provide specific object versions.
+3. Pinning the exact received version upon completion confirmation, rather than reading the "latest version."
+4. Referencing only pinned versions in the submission.
+5. Disallowing consumed slots from creating new submissions; valid duplicate requests return the previous result.
 
-Nếu kho không cung cấp cách ghim phiên bản đáng tin, có thể đưa upload qua gateway kiểm soát hoặc sao chép sang vùng bất biến với điều kiện bảo đảm sao chép đúng đối tượng đã kiểm tra. Không giả định một object key ổn định đồng nghĩa nội dung bất biến.
+If storage does not provide reliable version pinning, route uploads through a controlled gateway or copy to an immutable area while ensuring the exact inspected object is copied. Do not assume a stable object key implies immutable content.
 
-### 7.3. Xác nhận hoàn tất và nộp bộ ảnh
+### 7.3. Confirm completion and submit the image set
 
-Sau khi upload, client gọi endpoint hoàn tất. Máy chủ tra slot của mình, kiểm tra đối tượng thực tế và đưa đúng phiên bản vào xử lý. Không tin các trường client khai như `scanPassed`, `qualityPassed` hoặc `ownerVerified`.
+After uploading, the client calls the completion endpoint. The server looks up its slot, inspects the actual object, and sends that exact version to processing. Do not trust client-asserted fields such as `scanPassed`, `qualityPassed`, or `ownerVerified`.
 
-Khi đủ ảnh, thao tác nộp bộ ảnh tạo snapshot gồm các evidence revision chính xác. Nếu client gửi lại cùng idempotency key và cùng nội dung, trả cùng kết quả. Nếu dùng lại key cho bộ ảnh khác, từ chối xung đột.
+When all images are ready, the submission operation creates a snapshot of the exact evidence revisions. If the client retries with the same idempotency key and same content, return the same result. If the key is reused for a different image set, reject the conflict.
 
-Giao diện nên hiển thị “Đã nhận ảnh, đang xử lý” trong giai đoạn bất đồng bộ. Tránh dùng thông báo “Xác minh thành công” trước khi quy trình xác minh thực sự kết thúc.
+The UI should display "Images received, processing" during the asynchronous phase. Avoid showing "Verification succeeded" before the verification workflow has actually completed.
 
-## 8. Xử lý tệp đầu vào như dữ liệu không tin cậy
+## 8. Treat uploaded files as untrusted data
 
-Một tệp mang tên `front.jpg` chưa chắc là ảnh JPEG. Header `Content-Type` cũng do bên gửi kiểm soát. OWASP đề xuất nhiều lớp kiểm tra: danh sách định dạng cho phép, loại tệp thực, giới hạn kích thước, tên do hệ thống sinh, lưu riêng và kiểm soát quyền truy cập. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+A file named `front.jpg` is not necessarily a JPEG image. The `Content-Type` header is also controlled by the sender. OWASP recommends defense-in-depth checks: an allowlist of formats, true file-type verification, size limits, system-generated filenames, isolated storage, and access controls. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 
-Áp dụng cho pipeline minh họa:
+Applied to the illustrative pipeline:
 
-1. **Tiếp nhận có giới hạn:** gateway đếm byte thực tế trong luồng nhận; không chỉ tin `Content-Length`. Có timeout, giới hạn đồng thời và ngân sách lưu theo hồ sơ.
-2. **Cách ly:** đối tượng mới chưa được đưa vào khu vực hiển thị cho nhân viên hoặc trình duyệt người dùng.
-3. **Phân tích có giới hạn tài nguyên:** tiến trình xử lý ảnh có giới hạn bộ nhớ, thời gian CPU và kích thước giải mã; không có quyền truy cập kho bằng chứng khác.
-4. **Ghim kết quả:** mọi kết quả đều tham chiếu evidence ID, object version và phiên bản pipeline.
-5. **Chấp nhận có điều kiện:** chỉ ảnh được xử lý thành công mới có thể vào bộ bằng chứng được tiếp nhận.
+1. **Bounded intake:** the gateway counts actual bytes in the incoming stream rather than trusting `Content-Length` alone. Apply timeouts, concurrency limits, and per-case storage budgets.
+2. **Quarantine:** new objects are not placed into areas accessible to support staff views or user browsers.
+3. **Resource-bounded analysis:** image processing runs with memory, CPU time, and decoded-dimension limits, and has no access to other evidence stores.
+4. **Pin results:** every result references the evidence ID, object version, and pipeline version.
+5. **Conditional acceptance:** only successfully processed images may enter the accepted evidence set.
 
-Nếu dịch vụ chỉ hỗ trợ JPEG và PNG, tệp PDF, SVG, ảnh động hoặc kho nén bị từ chối theo chính sách đầu vào. Thông báo cần nói rõ định dạng được hỗ trợ để người dùng sửa được.
+If the service only supports JPEG and PNG, reject PDFs, SVGs, animated images, or archives per input policy. Error messages must clearly state supported formats so users can fix them.
 
-Dung lượng nén nhỏ không đảm bảo chi phí giải mã nhỏ. Ví dụ, pipeline kiểm giới hạn số pixel trước khi tạo bitmap lớn; decoder cũng phải chạy trong môi trường có giới hạn vì việc đọc metadata tự nó có thể lỗi.
+A small compressed file size does not guarantee low decoding cost. For example, the pipeline checks pixel limits before allocating large bitmaps; decoders must also run in a bounded environment because parsing metadata itself can fail.
 
-### Giữ bản gốc và bản dẫn xuất có mục đích khác nhau
+### Keep originals and derivatives for different purposes
 
-Có thể cần ảnh gốc để phân tích dấu vết chỉnh sửa, trong khi giao diện chỉ cần bản xem trước an toàn. Vì thế, thiết kế có thể lưu:
+Original images may be needed for tampering forensics, while the UI only needs a safe preview. Thus, the design can store:
 
-- Bản gốc trong vùng hạn chế, chỉ cho công đoạn có lý do truy cập.
-- Bản dẫn xuất để xem trước hoặc OCR, gắn với evidence nguồn và phép biến đổi.
-- Metadata vận hành tối thiểu để theo dõi xử lý.
+- Originals in a restricted area, accessible only to stages with a legitimate access reason.
+- Derivatives for preview or OCR, linked to the source evidence and applied transformations.
+- Minimal operational metadata for processing tracking.
 
-Không xóa hoặc tái mã hóa bản gốc trước khi xác định bước xác minh còn cần dữ liệu nào. Ngược lại, không giữ mọi metadata vô thời hạn chỉ vì “có thể hữu ích”. Các dữ liệu không cần dùng, như vị trí chụp trong bản hiển thị, cần được xử lý theo chính sách giảm thiểu dữ liệu.
+Do not delete or re-encode originals before determining which data downstream verification stages still need. Conversely, do not keep all metadata indefinitely just because "it might be useful." Unnecessary data, such as capture geolocation in display derivatives, must be handled per data minimization policies.
 
-Khi thành phần quét hoặc giải mã không hoạt động, trạng thái phù hợp là đang chờ, lỗi xử lý hoặc yêu cầu thử lại. Sự cố của pipeline không được biến thành kết quả đạt.
+When a scanning or decoding component fails, the appropriate state is pending, processing error, or retry requested. A pipeline failure must never turn into a passing result.
 
-## 9. Chất lượng ảnh là điều kiện tiếp nhận
+## 9. Image quality is an intake condition
 
-Pipeline chất lượng có thể kiểm tra:
+The quality pipeline can check:
 
-| Nhóm kiểm tra | Ví dụ lỗi | Phản hồi cho người dùng |
+| Check group | Example defect | User feedback |
 | --- | --- | --- |
-| Khung hình | Mất góc, cắt vùng cần đọc | “Đặt toàn bộ giấy tờ trong khung và chụp lại.” |
-| Độ rõ | Rung hoặc mất nét | “Giữ máy ổn định, chờ lấy nét trước khi chụp.” |
-| Ánh sáng | Lóa tại vùng thông tin | “Đổi góc chiếu sáng để giảm phản chiếu.” |
-| Hướng ảnh | Quay sai hoặc đặt mặt không đúng | “Chụp đúng mặt đang được yêu cầu.” |
-| Đủ bộ | Chưa có mặt sau theo mẫu | “Cần bổ sung mặt sau để tiếp tục.” |
+| Framing | Missing corners, cropped readable region | "Place the entire document inside the frame and retake." |
+| Sharpness | Motion blur or out of focus | "Hold the device steady and wait for focus before capturing." |
+| Lighting | Glare over information regions | "Adjust the lighting angle to reduce reflections." |
+| Orientation | Wrong rotation or wrong side presented | "Capture the requested side." |
+| Completeness | Back side missing per template | "Back side is required to continue." |
 
-OCR có thể hỗ trợ phát hiện vùng khó đọc, nhưng OCR thành công không chứng minh giấy tờ thật. Tương tự, OCR thất bại không tự chứng minh gian lận.
+OCR can help detect unreadable regions, but successful OCR does not prove a document is genuine. Likewise, failed OCR does not automatically prove fraud.
 
-Không tạo một điểm số chung tên `identityScore` bằng cách cộng độ sáng, độ nét và kết quả OCR. Trong mô hình này, có thể ghi riêng `captureQuality`, trạng thái xử lý tệp và kết quả xác minh sau đó. Cách tách giúp người vận hành hiểu hệ thống đã kết luận điều gì.
+Do not create a single combined score named `identityScore` by adding brightness, sharpness, and OCR results. In this model, record `captureQuality`, file processing status, and downstream verification outcomes separately. Separation helps operators understand what the system actually concluded.
 
-Lỗi chất lượng có thể giải thích cụ thể. Với tín hiệu nghi gian lận, phản hồi công khai không nên tiết lộ chi tiết ngưỡng hoặc cách vượt kiểm tra. Chuyển sang quy trình đánh giá thích hợp mà vẫn cho người dùng biết trạng thái và cách nhận hỗ trợ.
+Quality errors can be explained specifically. For suspected fraud signals, public responses should not disclose threshold details or how to evade checks. Route to the appropriate review workflow while still informing the user of status and how to get help.
 
-Một dịch vụ phục vụ người dùng có thiết bị cũ cần có phương án xử lý đã được đánh giá trước. Cho phép gửi qua hộp thư cá nhân của nhân viên không phải phương án thay thế tương đương.
+A service supporting users with older devices needs a pre-evaluated fallback path. Allowing submissions to a staff member's personal inbox is not an equivalent alternative.
 
-## 10. Chống tráo ảnh, gửi lặp và kết quả đến muộn
+## 10. Prevent image swapping, replay, and stale results
 
-Ba tình huống thường bị bỏ sót:
+Three frequently overlooked scenarios:
 
-### 10.1. Thay ảnh sau khi đã kiểm tra
+### 10.1. Replacing an image after inspection
 
-Nếu scanner kiểm `objectKey=K`, rồi bên gửi ghi đè K trước khi nhân viên mở ảnh, hai công đoạn đang xem hai nội dung khác nhau.
+If the scanner inspects `objectKey=K`, and the submitter overwrites `K` before an agent opens it, the two stages are looking at different content.
 
-Cần tham chiếu `K + objectVersion` hoặc một bản bất biến tương đương. Digest giúp phát hiện thay đổi khi được tính từ byte thực tế, nhưng bản thân digest không ngăn ghi đè và không thay thế kiểm soát quyền.
+Reference `K + objectVersion` or an equivalent immutable copy. Digests help detect modification when computed from actual bytes, but a digest alone does not prevent overwrites or replace access control.
 
-### 10.2. Kết hợp hai bộ giấy tờ khác nhau
+### 10.2. Mixing two different document sets
 
-Mặt trước từ revision 1 có thể đã đạt, trong khi mặt sau của revision 2 thuộc một lượt nộp khác. Không lấy “mặt trước mới nhất đã đạt” ghép với “mặt sau mới nhất đã đạt” mà không kiểm tra bộ ảnh đang được xét.
+The front side from revision 1 may have passed, while the back side in revision 2 comes from another submission attempt. Do not combine "latest passing front" with "latest passing back" without checking the exact image set under review.
 
-Submission phải chứa danh sách evidence cụ thể. Bước xác minh tiếp theo còn cần kiểm tra sự nhất quán giữa các mặt, thay vì tin rằng cùng session thì chắc chắn cùng một giấy tờ.
+A submission must list specific evidence items. Subsequent verification must also check consistency across sides rather than assuming the same session guarantees the same document.
 
-### 10.3. Chấp nhận kết quả của hồ sơ đã bị hủy
+### 10.3. Accepting results for a cancelled case
 
-Callback đến muộn có thể xảy ra sau khi người dùng hủy hoặc nhân viên đóng hồ sơ. Dịch vụ nhận callback cần xác thực nguồn theo cơ chế tích hợp, chống replay và ánh xạ công việc bằng dữ liệu máy chủ đã lưu.
+Late callbacks can arrive after the user cancels or an agent closes the case. The callback handler must authenticate the source per integration mechanism, prevent replay, and map the job using server-stored data.
 
-Trước khi áp dụng kết quả, kiểm lại thời hạn, trạng thái, thế hệ recovery và revision. Không cho callback tự mang một `accountId` rồi cập nhật tài khoản đó.
+Before applying a result, re-check expiration, state, recovery generation, and revision. Do not let a callback carry an `accountId` and update that account directly.
 
-Pseudocode sau chỉ minh họa điều kiện chuyển trạng thái; không phải mã triển khai đầy đủ:
+The following pseudocode only illustrates state transition conditions; it is not complete implementation code:
 
 ```text
 onImageProcessingResult(trustedResult):
@@ -337,41 +337,41 @@ onImageProcessingResult(trustedResult):
     commit
 ```
 
-Việc xử lý ảnh tốn thời gian diễn ra ngoài transaction. Transaction chỉ áp dụng kết quả và tạo sự kiện bàn giao. Consumer của outbox cũng cần idempotency và kiểm tra hồ sơ còn hợp lệ trước khi bắt đầu bước xác minh.
+Time-consuming image processing happens outside the transaction. The transaction only applies the outcome and emits the handoff event. The outbox consumer must also be idempotent and re-check case validity before starting verification.
 
-Không có thao tác reset mật khẩu, gỡ MFA hoặc cấp session đăng nhập trong handler thu nhận ảnh này.
+No password reset, MFA removal, or login session issuance occurs in this image capture handler.
 
-## 11. Chuyển từ máy tính sang điện thoại một cách có kiểm soát
+## 11. Controlled desktop-to-mobile handoff
 
-Một người dùng mở hồ sơ trên máy tính nhưng cần camera điện thoại. Nếu hỗ trợ chuyển thiết bị, liên kết hoặc QR phải mang quyền hẹp cho đúng phiên capture, không chứa thông tin giấy tờ hay quyền đăng nhập đầy đủ.
+A user opens a case on a desktop computer but needs a phone camera. If cross-device handoff is supported, the link or QR code must carry narrow permissions for that exact capture session, containing neither document data nor full login privileges.
 
-Một phương án minh họa:
+An illustrative approach:
 
-1. Máy chủ tạo mã handoff ngắn hạn, ngẫu nhiên và dùng một lần để đổi lấy phiên capture trên thiết bị mới.
-2. Người dùng mở QR trên điện thoại và xác nhận tiếp tục hồ sơ.
-3. Máy chủ kiểm tra mã còn hiệu lực, tiêu thụ mã bằng thao tác nguyên tử và cấp capability capture riêng.
-4. Máy tính chỉ nhận tiến độ; không tự được cấp quyền xem ảnh gốc qua kênh cập nhật.
-5. Khi hồ sơ đóng, cả quyền trên điện thoại và mã handoff còn lại đều bị thu hồi ở lớp ứng dụng.
+1. The server generates a short-lived, random, single-use handoff code to exchange for the capture session on the new device.
+2. The user opens the QR code on their phone and confirms continuing the case.
+3. The server checks code validity, atomically consumes the code, and issues a dedicated capture capability.
+4. The desktop only receives progress updates; it is not automatically granted permission to view original images over the update channel.
+5. When the case closes, both the phone's capability and any remaining handoff codes are revoked at the application layer.
 
-Không yêu cầu điện thoại có cùng IP với máy tính: mạng di động và Wi-Fi thường khác nhau. Ngược lại, cùng IP cũng không chứng minh cùng người.
+Do not require the phone and desktop to share the same IP address: cellular networks and Wi-Fi routinely differ. Conversely, sharing an IP does not prove the same person.
 
-Một mã handoff là bearer secret trong lúc còn hiệu lực. Vì vậy, tránh đưa nó vào log, analytics hoặc trang có tài nguyên bên thứ ba không cần thiết. Nếu mã bị chụp hoặc chuyển tiếp, người khác có thể sử dụng quyền hẹp đó; quy trình vẫn phải có các bước xác minh sau capture.
+A handoff code is a bearer secret while valid. Therefore, avoid placing it in logs, analytics, or pages with unnecessary third-party resources. If the code is photographed or forwarded, someone else could use that narrow permission; the workflow must still enforce post-capture verification steps.
 
-## 12. Bảo vệ bằng chứng trong lưu trữ và vận hành
+## 12. Protect evidence in storage and operations
 
-### 12.1. Quyền xem và phân tách vai trò
+### 12.1. View permissions and separation of duties
 
-Trong thiết kế minh họa, bộ phận hỗ trợ chỉ xem hồ sơ đã được phân công và chỉ mở ảnh khi tác vụ cần. Người có quyền hỗ trợ tài khoản nói chung không mặc nhiên được tải toàn bộ giấy tờ.
+In the illustrative design, support staff only view assigned cases and only open images when a task requires it. General account support personnel should not by default be able to download all documents.
 
-Kho ảnh dùng quyền riêng; đường dẫn không công khai và không suy từ email hay số giấy tờ. Nếu phát URL xem ngắn hạn, chỉ phát sau kiểm tra quyền, giới hạn đúng đối tượng và tránh cache công khai. Với bản xem trước, có thể dùng watermark phù hợp mà không làm hỏng bằng chứng gốc.
+Image storage uses private permissions; paths are not public and are not derived from email addresses or document numbers. If short-lived viewing URLs are issued, issue them only after authorization checks, scope them to the exact object, and prevent public caching. Previews may use appropriate watermarking without damaging original evidence.
 
-Mã hóa khi truyền và khi lưu cần đi cùng phân quyền và quản lý khóa. Mã hóa kho không ngăn một nhân viên có quyền quá rộng xuất ảnh ra ngoài.
+Encryption in transit and at rest must accompany access control and key management. Storage encryption does not stop an overly privileged employee from exporting images.
 
-### 12.2. Log phục vụ truy vết mà không tạo kho giấy tờ thứ hai
+### 12.2. Logging for traceability without creating a second document store
 
-OWASP khuyến cáo tránh ghi trực tiếp token, bí mật và dữ liệu cá nhân nhạy cảm vào log, đồng thời kiểm soát quyền truy cập log. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+OWASP recommends avoiding writing tokens, secrets, and sensitive personal data directly into logs, while controlling log access. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Một sự kiện cho pipeline minh họa có thể là:
+An event for the illustrative pipeline might look like:
 
 ```json
 {
@@ -385,50 +385,50 @@ Một sự kiện cho pipeline minh họa có thể là:
 }
 ```
 
-Không gắn ảnh base64, toàn bộ OCR, số giấy tờ, capability hay URL ký sẵn vào sự kiện. Log bằng ID nội bộ vẫn có thể liên kết với dữ liệu cá nhân, nên cũng cần thời hạn lưu và quyền đọc.
+Do not attach base64 images, full OCR output, document numbers, capabilities, or pre-signed URLs to events. Logs with internal IDs can still be linked to personal data, so they also require retention limits and read access controls.
 
-Đối với hành vi xem hoặc xuất ảnh, audit có thể ghi chủ thể truy cập, thời điểm, hồ sơ, mục đích nghiệp vụ và kết quả. Không đưa nội dung ảnh vào audit để chứng minh rằng đã xem.
+For viewing or exporting images, audit logs can record the accessing actor, timestamp, case, business purpose, and outcome. Do not include image content in audit logs to prove it was viewed.
 
-### 12.3. Chống lạm dụng theo chi phí thực tế
+### 12.3. Cost-based abuse prevention
 
-Mỗi lần upload có thể phát sinh lưu trữ, giải mã, OCR hoặc chi phí nhà cung cấp. Thiết kế cần ngân sách theo hồ sơ, phiên, thiết bị và các tín hiệu hạ tầng phù hợp; không chỉ giới hạn theo IP.
+Every upload can incur storage, decoding, OCR, or vendor costs. The design needs budgets per case, session, device, and relevant infrastructure signals—not rate limiting by IP alone.
 
-Tách số lần sửa lỗi chất lượng với tín hiệu tấn công để tránh khóa người dùng thật quá nhanh. Đồng thời, việc tạo hồ sơ mới không được tự động xóa mọi giới hạn cũ.
+Separate quality-retry counts from attack signals to avoid locking out legitimate users too quickly. At the same time, creating a new case must not automatically reset all prior limits.
 
-Có thể theo dõi tỷ lệ chụp lại, lỗi xử lý, dung lượng cách ly, độ trễ hàng đợi và chi phí theo lượt. Những chỉ số này giúp phát hiện sự cố mà không cần thu thêm nội dung giấy tờ vào hệ thống analytics.
+Metrics can track retake rates, processing errors, quarantine volume, queue latency, and per-attempt cost. These metrics help detect incidents without pulling document contents into analytics systems.
 
-### 12.4. Thời hạn lưu và xóa
+### 12.4. Retention and deletion
 
-Chính sách cần phân biệt ảnh chưa nộp, ảnh bị thay thế, hồ sơ bị hủy, hồ sơ đã kết thúc và bằng chứng phải giữ theo mục đích đã được xác định.
+Policies must distinguish unsubmitted images, superseded images, cancelled cases, closed cases, and evidence retained for a defined purpose.
 
-Một thao tác “xóa ảnh” phải xem xét các bản liên quan: bản gốc, preview, kết quả OCR, bản ở nhà cung cấp, vùng tạm, phiên bản đối tượng và bản sao lưu theo vòng đời tương ứng. Không hứa xóa tức thì mọi bản backup nếu hệ thống thực tế chỉ loại bỏ khi backup hết hạn.
+An "image deletion" operation must account for related copies: originals, previews, OCR outputs, vendor copies, temporary storage, object versions, and backups according to their respective lifecycles. Do not promise instant deletion of all backups if the actual system only purges them upon backup expiration.
 
-Khi người dùng hủy, lớp ứng dụng phải dừng chấp nhận bằng chứng ngay. Với URL upload đã ký sẵn mà kho chưa hỗ trợ thu hồi tức thời, cần chặn việc tiêu thụ slot tại ứng dụng và xử lý những đối tượng đến muộn bằng quy trình dọn dữ liệu. Không mô tả việc đóng hồ sơ là đã vô hiệu hóa vật lý mọi URL đang còn hạn.
+When a user cancels, the application layer must immediately stop accepting evidence. For pre-signed upload URLs where storage does not support instant revocation, block slot consumption at the application layer and clean up late-arriving objects via a cleanup process. Do not describe closing a case as physically invalidating every still-valid URL.
 
-## 13. Ví dụ xuyên suốt: mất điện thoại chứa MFA
+## 13. End-to-end example: lost phone containing MFA
 
-Giả sử Mai có tài khoản đã được dịch vụ liên kết với danh tính từ trước. Mai mất điện thoại và không còn phương thức đăng nhập đáp ứng chính sách. Sau khi mở hồ sơ, dịch vụ xác định trường hợp này được phép thu nhận lại giấy tờ.
+Suppose Mai has an account previously linked to an identity by the service. Mai loses her phone and has no login method that satisfies policy. After opening a case, the service determines this scenario is eligible for document recapture.
 
-1. Mai nhận quyền capture cho hồ sơ hiện tại. Quyền này chỉ dùng nộp ảnh và xem tiến độ.
-2. Máy chủ chọn mẫu giấy tờ hỗ trợ và cấp slot mặt trước.
-3. Ảnh đầu bị lóa. Hệ thống trả yêu cầu chụp lại, không kết luận Mai đang gian lận.
-4. Mai gửi revision mới và mặt sau. Hai ảnh được lưu trong vùng cách ly, gắn với các phiên bản bất biến.
-5. Bộ ảnh cụ thể được nộp; pipeline hoàn thành kiểm tra tiếp nhận.
-6. Hồ sơ chuyển sang `CAPTURE_ACCEPTED`, rồi được bàn giao cho công đoạn xác minh giấy tờ, xác minh người yêu cầu và đối chiếu danh tính với tài khoản.
+1. Mai receives a capture capability for the current case. This permission only allows uploading images and viewing progress.
+2. The server selects a supported document template and issues a front-side slot.
+3. The first image has glare. The system returns a recapture request without concluding Mai is committing fraud.
+4. Mai submits a new revision and the back side. Both images are stored in quarantine, bound to immutable versions.
+5. The specific image set is submitted; the pipeline completes intake checks.
+6. The case transitions to `CAPTURE_ACCEPTED`, then hands off to document verification, requester verification, and account identity matching.
 
-Nếu ai đó gửi ảnh giấy tờ của Mai đã bị lộ, pipeline có thể vẫn đọc được ảnh rõ. Đây chính là lý do chất lượng ảnh không được dùng để quyết định recovery.
+If someone submits leaked images of Mai's document, the pipeline might still read them clearly. This is why image quality must never decide recovery.
 
-Nếu Mai hủy hồ sơ ở bước 4 nhưng kết quả xử lý đến sau đó, handler kiểm tra trạng thái và không bàn giao tiếp. Những đối tượng đã nhận vẫn đi theo lịch xóa phù hợp.
+If Mai cancels the case at step 4 and a processing result arrives afterward, the handler checks state and does not hand it off further. Already received objects still follow the appropriate deletion schedule.
 
-Nếu toàn bộ quy trình recovery sau này được phê duyệt, hệ thống mới thực hiện kế hoạch thay yếu tố xác thực, thông báo và xử lý session theo chính sách. Các hành động đó không thuộc quyền của bước capture.
+Only if the entire recovery workflow is later approved does the system execute the plan to replace authentication factors, send notifications, and handle sessions per policy. Those actions are outside the capture step's authority.
 
-## 14. Những quyết định thiết kế cần nhớ
+## 14. Design decisions to remember
 
-- Ảnh được tiếp nhận là bằng chứng đầu vào; quyền khôi phục cần một quyết định riêng.
-- Bộ ảnh phải gắn với đúng tài khoản, hồ sơ, session, mặt ảnh, revision và phiên bản đối tượng.
-- Quyền upload có phạm vi hẹp; URL ký sẵn ngắn hạn chưa chắc dùng một lần.
-- Kiểm tra ở client giúp thao tác dễ hơn; máy chủ vẫn là nơi quyết định điều kiện tiếp nhận.
-- Lỗi chất lượng cần đường sửa, lỗi pipeline cần trạng thái rõ và tín hiệu gian lận cần xử lý có kiểm soát.
-- Bằng chứng phải được bảo vệ từ lúc mở camera đến lúc hết mục đích lưu, bao gồm các bản dẫn xuất và hệ thống của bên xử lý.
+- Accepted images are input evidence; recovery authorization requires a separate decision.
+- An image set must bind to the exact account, case, session, side, revision, and object version.
+- Upload permissions are narrowly scoped; short-lived pre-signed URLs are not necessarily single-use.
+- Client-side checks improve usability; the server remains the authority on intake conditions.
+- Quality errors need a path to fix, pipeline errors need explicit states, and fraud signals need controlled handling.
+- Evidence must be protected from the moment the camera opens until the end of the retention purpose, including derivatives and third-party processors.
 
-Một bước capture được thiết kế rõ ràng giúp công đoạn xác minh nhận đúng bộ bằng chứng có thể truy vết, đồng thời giữ quyền truy cập tài khoản ở đúng ranh giới quyết định recovery.
+A well-designed capture step delivers a traceable evidence set to verification while keeping account access strictly behind the recovery decision boundary.

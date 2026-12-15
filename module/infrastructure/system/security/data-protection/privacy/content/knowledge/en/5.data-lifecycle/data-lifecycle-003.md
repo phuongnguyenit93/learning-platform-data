@@ -1,277 +1,277 @@
-# Truyền nhận và tiếp nhận dữ liệu
+# Data Transmission and Intake
 
-> **Chương:** Vòng đời dữ liệu  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Thiết kế, vận hành và kiểm soát việc **gửi, chuyển, nhận và đưa dữ liệu cá nhân vào hệ thống** theo đúng mục đích, phạm vi cần thiết, yêu cầu bảo mật và quyền riêng tư trong toàn bộ vòng đời xử lý.
+> **Chapter:** Data Lifecycle  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Designing, operating, and controlling the **sending, transferring, receiving, and ingesting of personal data into systems** in accordance with defined purposes, necessary scope, security requirements, and privacy throughout the entire processing lifecycle.
 
-Khi một người nhập số điện thoại và địa chỉ vào biểu mẫu mua hàng, dữ liệu có thể đi từ trình duyệt tới máy chủ, qua hàng đợi, vào cơ sở dữ liệu, được chuyển tiếp cho đơn vị vận chuyển và xuất hiện trong nhật ký của nhiều hệ thống. Dữ liệu không chỉ cần an toàn **khi nằm trong cơ sở dữ liệu**. Mỗi lần dữ liệu đi qua một ranh giới hệ thống hoặc đến một bên nhận mới đều tạo ra quyết định về **mục đích, quyền truy cập, dữ liệu tối thiểu, bảo mật, lưu giữ và trách nhiệm**.
+When someone enters a phone number and address into a checkout form, that data may travel from the browser to the server, through a queue, into a database, be forwarded to a shipping carrier, and appear in logs across multiple systems. Data does not only need to be secure **while sitting in a database**. Every time data crosses a system boundary or reaches a new recipient, it creates decisions about **purpose, access permissions, minimal data, security, retention, and accountability**.
 
-Trong mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, bài học này đặt hoạt động truyền nhận và tiếp nhận dữ liệu vào chuỗi bảo vệ quyền riêng tư: xác định mục đích xử lý, giảm thu thập, thông báo minh bạch, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư. Mục tiêu là có thể trả lời một cách kiểm chứng được: **dữ liệu nào đã đi từ đâu đến đâu, vì sao được gửi, ai nhận, ai được dùng và điều gì xảy ra sau khi tiếp nhận**.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson places data transmission and intake within the privacy protection chain: defining processing purpose, minimizing collection, transparent notice, Privacy by Design, managing sharing, retention, deletion, data subject rights, and privacy impact assessment. The goal is to be able to answer verifiably: **what data moved from where to where, why it was sent, who received it, who may use it, and what happens after intake**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **truyền dữ liệu**, **tiếp nhận/nhập dữ liệu**, **chia sẻ dữ liệu**, **đồng bộ dữ liệu** và **chuyển dữ liệu giữa các bên** trong ngữ cảnh quyền riêng tư.
-2. Lập sơ đồ luồng dữ liệu, chỉ ra điểm bắt đầu, điểm kết thúc, các vùng tin cậy, bên kiểm soát và bên xử lý tham gia.
-3. Xác định những câu hỏi bắt buộc trước khi nhận dữ liệu cá nhân: mục đích, nguồn, căn cứ xử lý phù hợp, thông báo, phạm vi trường dữ liệu và thời hạn lưu.
-4. Thiết kế các kiểm soát kỹ thuật cho API, webhook, tệp nhập, hàng đợi, SDK và kết nối nhà cung cấp.
-5. Nhận diện sự cố thường gặp như truyền sai người nhận, gửi thừa trường, lộ dữ liệu trong log, tiếp nhận dữ liệu không có nguồn gốc rõ ràng hoặc truyền lặp.
-6. Đưa yêu cầu hỗ trợ quyền của chủ thể dữ liệu, xóa và đánh giá tác động vào **giai đoạn thiết kế luồng truyền nhận**, thay vì xử lý bổ sung sau khi dữ liệu đã lan rộng.
+1. Distinguish **data transmission**, **data intake/ingestion**, **data sharing**, **data synchronization**, and **inter-party data transfer** in a privacy context.
+2. Draw data flow diagrams indicating starting points, endpoints, trust boundaries, controllers, and processors involved.
+3. Identify mandatory questions before accepting personal data: purpose, source, appropriate processing basis, notice, field scope, and retention period.
+4. Design technical controls for APIs, webhooks, file imports, queues, SDKs, and provider connections.
+5. Recognize common incidents such as sending to the wrong recipient, transmitting excess fields, leaking data in logs, ingesting data without clear provenance, or duplicate transmissions.
+6. Embed support for data subject rights, deletion, and impact assessments into the **design phase of transmission and intake flows**, rather than patching them in after data has proliferated.
 
-## 2. Truyền nhận và tiếp nhận dữ liệu là gì?
+## 2. What Are Data Transmission and Data Intake?
 
-### 2.1. Phân biệt các hoạt động
+### 2.1. Distinguishing the Activities
 
-**Truyền dữ liệu (data transmission)** là gửi hoặc vận chuyển thông tin từ một điểm đến một điểm khác, ví dụ trình duyệt gửi biểu mẫu cho API, hệ thống gửi sự kiện vào hàng đợi, dịch vụ thanh toán gửi webhook hoặc nhân viên chuyển tệp cho đối tác.
+**Data transmission** is sending or transporting information from one point to another—for example, a browser submitting a form to an API, a system pushing an event to a queue, a payment service sending a webhook, or an employee transferring a file to a partner.
 
-**Tiếp nhận dữ liệu (data intake/ingestion)** là quá trình hệ thống hoặc tổ chức nhận dữ liệu và quyết định cách xử lý tiếp theo: xác định nguồn, kiểm tra quyền nhận, xác thực cấu trúc, lọc trường không cần, phân loại, gán mục đích, lưu hoặc từ chối. Việc mạng nhận được một gói tin **không đồng nghĩa dữ liệu đã được chấp nhận hợp lệ** để lưu hoặc sử dụng.
+**Data intake/ingestion** is the process by which a system or organization receives data and decides how to handle it next: identifying the source, checking intake permissions, validating structure, filtering unneeded fields, classifying, assigning purpose, storing, or rejecting. Receiving a packet over the network **does not mean the data has been validly accepted** for storage or use.
 
-**Chia sẻ hoặc cung cấp dữ liệu (data sharing/disclosure)** đề cập đến việc dữ liệu được làm cho một chủ thể, hệ thống hoặc tổ chức khác có thể tiếp cận hay sử dụng. Đây là khía cạnh về **phạm vi người nhận và trách nhiệm xử lý**, ngay cả khi kỹ thuật chỉ là gửi một API request.
+**Data sharing or disclosure** refers to making data accessible or receivable by another entity, system, or organization. This concerns **recipient scope and processing accountability**, even if technically it is just sending an API request.
 
-**Đồng bộ dữ liệu (data synchronization)** là cập nhật, đối chiếu trạng thái giữa nhiều hệ thống hoặc bản sao, thường diễn ra lặp lại. Điều này làm xuất hiện các vấn đề riêng như xung đột phiên bản, dữ liệu bị xóa nhưng được tạo lại, lặp giao dịch hoặc dữ liệu cũ tiếp tục được sử dụng.
+**Data synchronization** is updating and reconciling state across multiple systems or copies, often repeatedly. This introduces distinct issues such as version conflicts, deleted data being recreated, duplicate transactions, or stale data continuing to be used.
 
-| Hoạt động | Ví dụ | Câu hỏi quyền riêng tư then chốt |
+| Activity | Example | Key Privacy Question |
 | --- | --- | --- |
-| Truyền | Gửi địa chỉ nhận hàng từ ứng dụng đến API | Kênh có bảo vệ không? Có đưa trường không cần thiết vào request, URL hoặc log không? |
-| Tiếp nhận | API nhận hồ sơ và ghi vào hệ thống đơn hàng | Có đúng nguồn, mục đích, cấu trúc, quyền tiếp nhận và phạm vi dữ liệu không? |
-| Chia sẻ | Cửa hàng chuyển số điện thoại cho đơn vị giao hàng | Bên nhận là ai, cần trường nào, được sử dụng vào việc gì và trong bao lâu? |
-| Đồng bộ | CRM đồng bộ thông tin khách sang dịch vụ hỗ trợ | Có giữ được cập nhật, giới hạn mục đích và yêu cầu xóa ở các bản sao không? |
-| Nhập hàng loạt | Nhân viên tải CSV khách hàng vào công cụ chăm sóc | Có xác minh nguồn, phạm vi cho phép, bản ghi lỗi và thời hạn xóa tệp tải lên không? |
+| Transmission | Sending shipping address from app to API | Is the channel protected? Are unnecessary fields placed in requests, URLs, or logs? |
+| Intake | API receives profile and writes to order system | Are source, purpose, structure, intake permission, and data scope valid? |
+| Sharing | Store forwards phone number to delivery partner | Who is the recipient, which fields are needed, what is it used for, and for how long? |
+| Synchronization | CRM syncs customer info to support tool | Are updates, purpose limits, and deletion requests preserved across copies? |
+| Bulk import | Staff uploads customer CSV into care tool | Are source, permitted scope, error records, and upload file deletion deadlines verified? |
 
-Một hoạt động có thể thuộc nhiều nhóm đồng thời. Ví dụ, webhook từ đối tác là **truyền** ở phía gửi, **tiếp nhận** ở phía nhận và có thể là **chia sẻ** giữa các tổ chức.
+A single activity can belong to multiple categories simultaneously. For example, a webhook from a partner is **transmission** on the sending side, **intake** on the receiving side, and potentially **sharing** between organizations.
 
-### 2.2. Vì sao đây là điểm rủi ro cao?
+### 2.2. Why Is This a High-Risk Point?
 
-Truyền nhận tạo ra **ranh giới tin cậy (trust boundary)**: dữ liệu đi từ một vùng có quy tắc truy cập và quản trị nhất định sang vùng khác. Khi đi qua ranh giới, cần kiểm tra cả bảo mật kỹ thuật lẫn quyền được xử lý dữ liệu.
+Transmission creates a **trust boundary**: data moves from one zone with specific access and governance rules to another. When crossing a boundary, both technical security and authorization to process the data must be verified.
 
-Rủi ro điển hình gồm:
+Typical risks include:
 
-- Gửi dữ liệu đến **sai người nhận**, sai môi trường hoặc nhầm tài khoản nhà cung cấp.
-- Truyền **quá nhiều trường**, bao gồm định danh, vị trí, token hoặc nội dung biểu mẫu không phục vụ mục đích.
-- Bên nhận tiếp tục dùng dữ liệu cho **mục đích riêng** chưa được xem xét.
-- Dữ liệu đi qua kênh chưa được bảo vệ đầy đủ, bị giả mạo, sửa đổi hoặc phát lại.
-- Dữ liệu cá nhân được ghi vào **URL, access log, trace, queue lỗi, dashboard** hoặc hệ thống giám sát.
-- Dữ liệu đến từ nguồn không rõ ràng, không có bằng chứng về mục đích hoặc điều kiện thu thập.
-- Dữ liệu đã xóa được đồng bộ ngược từ bản sao cũ.
+- Sending data to the **wrong recipient**, wrong environment, or wrong provider account.
+- Transmitting **too many fields**, including identifiers, locations, tokens, or form contents not serving the purpose.
+- Recipients reusing data for **their own unreviewed purposes**.
+- Data passing over inadequately protected channels, being spoofed, altered, or replayed.
+- Personal data being written into **URLs, access logs, traces, error queues, dashboards**, or monitoring systems.
+- Data arriving from unclear sources, lacking evidence of purpose or collection conditions.
+- Deleted data being synchronized back from stale copies.
 
-Một kết nối được mã hóa vẫn có thể truyền sai dữ liệu tới **đúng máy chủ nhưng sai mục đích**. Vì vậy **an toàn đường truyền** và **phù hợp quyền riêng tư** là hai yêu cầu cần đánh giá đồng thời.
+An encrypted connection can still transmit the wrong data to **the right server for the wrong purpose**. Therefore, **transport security** and **privacy suitability** are two requirements that must be assessed together.
 
-## 3. Bản đồ luồng dữ liệu và ranh giới trách nhiệm
+## 3. Data Flow Map and Accountability Boundaries
 
-Trước khi thiết kế endpoint hoặc tích hợp nhà cung cấp, hãy vẽ **luồng dữ liệu thực tế**. Sơ đồ cần thể hiện nơi dữ liệu phát sinh, cách chuyển, vị trí tạm giữ, hệ thống tiếp nhận, các bản sao và các bên có khả năng truy cập.
+Before designing endpoints or integrating providers, draw the **actual data flow**. The diagram should show where data originates, how it moves, temporary holding locations, receiving systems, copies, and parties capable of accessing it.
 
-### 3.1. Luồng minh họa của đơn hàng
+### 3.1. Illustrative Order Flow
 
 ~~~mermaid
 flowchart TD
-    A[Khách hàng nhập thông tin nhận hàng] --> B[Ứng dụng web hoặc mobile]
-    B --> C[API tiếp nhận đơn hàng]
-    C --> D{Kiểm tra nguồn, quyền, cấu trúc và trường cần thiết}
-    D -- Không đạt --> E[Từ chối hoặc cách ly theo chính sách]
-    D -- Đạt --> F[Cơ sở dữ liệu đơn hàng]
-    F --> G[Bộ xử lý tạo yêu cầu giao hàng]
-    G --> H[Chỉ gửi trường cần thiết cho đối tác vận chuyển]
-    H --> I[Đối tác giao hàng]
-    I --> J[Webhook cập nhật trạng thái]
-    J --> K[Điểm tiếp nhận webhook đã xác thực]
+    A[Customer enters shipping info] --> B[Web or mobile app]
+    B --> C[Order intake API]
+    C --> D{Verify source, permissions, structure, and required fields}
+    D -- Failed --> E[Reject or quarantine per policy]
+    D -- Passed --> F[Order database]
+    F --> G[Delivery request builder]
+    G --> H[Send only required fields to shipping partner]
+    H --> I[Delivery partner]
+    I --> J[Status update webhook]
+    J --> K[Authenticated webhook receiver]
     K --> F
-    C -. Số liệu vận hành tối thiểu .-> L[Log và giám sát có giới hạn truy cập, hạn lưu]
-    K -. Số liệu vận hành tối thiểu .-> L
+    C -. Minimal operational metrics .-> L[Logs and monitoring with restricted access, retention limit]
+    K -. Minimal operational metrics .-> L
 ~~~
 
-Đây là sơ đồ tham khảo. Khi triển khai, phải bổ sung các luồng thật từ CDN, proxy, WAF, gateway, công cụ giám sát, hàng đợi, bộ nhớ đệm và nhà cung cấp SDK nếu chúng có thể nhận dữ liệu cá nhân.
+This is a reference diagram. During implementation, actual flows from CDNs, proxies, WAFs, gateways, monitoring tools, queues, caches, and SDK providers must be added if they can receive personal data.
 
-### 3.2. Bảng mô tả tối thiểu cho từng luồng
+### 3.2. Minimum Description Table for Each Flow
 
-| Trường thông tin | Cần ghi nhận |
+| Information Field | What Must Be Recorded |
 | --- | --- |
-| **Nguồn gửi** | Ứng dụng, hệ thống, tổ chức, bộ phận hoặc người dùng nào tạo dữ liệu? |
-| **Đầu nhận** | Endpoint, hệ thống, bên nhận và môi trường nào tiếp nhận? |
-| **Mục đích** | Vì sao phải gửi; hoạt động nghiệp vụ nào cần dữ liệu đó? |
-| **Loại dữ liệu** | Danh sách trường; loại định danh; mức độ nhạy cảm; có token, thông tin tài chính hoặc vị trí không? |
-| **Vai trò các bên** | Ai quyết định mục đích và phương tiện thiết yếu; ai xử lý theo chỉ dẫn; có bên nhận độc lập không? |
-| **Điều kiện xử lý** | Cơ sở xử lý phù hợp, thông báo, lựa chọn và ràng buộc với nguồn dữ liệu theo pháp luật áp dụng |
-| **Kiểm soát truyền/nhận** | Xác thực, phân quyền, mã hóa, kiểm tra tính toàn vẹn, schema và hạn chế trường |
-| **Dữ liệu sau nhận** | Được lưu ở đâu, vào bảng nào, ai được truy cập, có tạo bản sao hoặc chuyển tiếp không? |
-| **Thời gian lưu** | Hạn lưu của bản ghi chính, tệp tạm, hàng đợi, log, bản sao lưu và bên nhận |
-| **Quyền và sự cố** | Cách truy vết, sửa, hạn chế, xóa, điều tra sự cố và phối hợp với các bên |
+| **Sending source** | Which app, system, organization, department, or user generates the data? |
+| **Receiving endpoint** | Which endpoint, system, recipient, and environment receives it? |
+| **Purpose** | Why must it be sent; which business activity needs this data? |
+| **Data types** | Field list; identifier types; sensitivity level; any tokens, financial info, or location? |
+| **Roles of parties** | Who determines essential purposes and means; who processes on instruction; are there independent recipients? |
+| **Processing conditions** | Appropriate processing basis, notice, choices, and constraints with the data source under applicable law |
+| **Transmission/intake controls** | Authentication, authorization, encryption, integrity checks, schema, and field restrictions |
+| **Post-intake data** | Where is it stored, in which table, who can access it, are copies or onward transfers created? |
+| **Retention duration** | Retention limits for primary records, temp files, queues, logs, backups, and recipients |
+| **Rights and incidents** | How to trace, rectify, restrict, delete, investigate incidents, and coordinate across parties |
 
-**Phân vai theo từng hoạt động:** Một nhà cung cấp có thể xử lý dữ liệu theo chỉ dẫn của bên kiểm soát trong một luồng, nhưng có vai trò khác khi tự quyết định một mục đích xử lý độc lập. Không suy vai trò chỉ từ tên hợp đồng hoặc vị trí máy chủ.
+**Role assignment per activity:** A provider may process data on a controller's instructions in one flow, yet hold a different role when independently deciding a separate processing purpose. Do not infer roles solely from contract titles or server locations.
 
-## 4. Điều kiện cần xác định trước khi gửi hoặc tiếp nhận
+## 4. Conditions to Define Before Sending or Receiving
 
-### 4.1. Mục đích rõ ràng và phạm vi đủ dùng
+### 4.1. Clear Purpose and Sufficient Scope
 
-Trước khi một hệ thống chấp nhận thêm trường dữ liệu, hãy hỏi:
+Before a system accepts additional data fields, ask:
 
-1. Trường này phục vụ **chức năng hoặc nghĩa vụ cụ thể** nào?
-2. Có thể thực hiện chức năng bằng **ít dữ liệu hơn**, độ chính xác thấp hơn hoặc dữ liệu tổng hợp không?
-3. Ai cần truy cập trường này ở hệ thống gửi và hệ thống nhận?
-4. Dữ liệu có bị tái sử dụng cho mục đích khác sau khi nhận không?
-5. Khi nào dữ liệu không còn cần thiết, và có thể xóa từ những bản sao nào?
+1. Which **specific function or obligation** does this field serve?
+2. Can the function be performed with **less data**, lower precision, or aggregated data?
+3. Who needs access to this field in the sending and receiving systems?
+4. Will the data be reused for other purposes after intake?
+5. When is the data no longer needed, and from which copies can it be deleted?
 
-Ví dụ, dịch vụ giao hàng cần tên người nhận, địa chỉ và thông tin liên hệ phù hợp để giao đơn. Việc mặc định gửi **toàn bộ lịch sử mua hàng**, ngày sinh hoặc ID quảng cáo cho đối tác vận chuyển thường khó chứng minh là cần thiết cho mục đích này.
+For example, a delivery service needs the recipient's name, address, and appropriate contact info to deliver an order. Sending **entire purchase history**, date of birth, or advertising IDs by default to a shipping partner is usually hard to justify as necessary for this purpose.
 
-### 4.2. Xác minh nguồn gốc và quyền được nhận
+### 4.2. Verifying Provenance and Intake Authorization
 
-Không nên coi mọi dữ liệu được đưa đến API hoặc thư mục upload là “dữ liệu đã được phép dùng”. Cần xem:
+Not all data delivered to an API or upload folder should be treated as "data already cleared for use." One must examine:
 
-- Dữ liệu đến từ **chủ thể dữ liệu**, nhân viên, đối tác hay bộ dữ liệu nhập từ bên thứ ba?
-- Ai chịu trách nhiệm về việc thu thập trước đó, thông báo và điều kiện chuyển dữ liệu?
-- Phạm vi tiếp nhận có nằm trong mục đích được xác định và được phép theo quy định áp dụng không?
-- Có giới hạn đối với dữ liệu của trẻ em, dữ liệu nhạy cảm, dữ liệu thuộc quan hệ lao động hoặc dữ liệu từ khu vực tài phán khác không?
-- Nguồn có thể chứng minh hợp đồng, chỉ dẫn xử lý hoặc điều kiện chia sẻ mà mình khẳng định không?
+- Does the data come from the **data subject**, employees, partners, or a third-party imported dataset?
+- Who is responsible for prior collection, notice, and data transfer conditions?
+- Is the intake scope within the defined purpose and permitted under applicable regulations?
+- Are there restrictions for children's data, sensitive data, employment-related data, or data from another jurisdiction?
+- Can the source demonstrate the contract, processing instructions, or sharing conditions it claims?
 
-**Tính hợp lệ của nguồn dữ liệu** không được suy từ việc đối tác đã ký một thỏa thuận chung hoặc nói “dữ liệu của chúng tôi”. Nếu nguồn và điều kiện xử lý chưa rõ, cần **tạm dừng nhập vào mục đích sản xuất** và chuyển cho đầu mối phụ trách để làm rõ; không chuyển tiếp tùy tiện.
+**The validity of a data source** cannot be inferred merely because a partner signed a general agreement or said "it's our data." If source and processing conditions are unclear, **pause ingestion into production purposes** and escalate to the responsible contact for clarification; do not forward arbitrarily.
 
-### 4.3. Minh bạch và quyền của chủ thể dữ liệu
+### 4.3. Transparency and Data Subject Rights
 
-Việc nhận dữ liệu từ bên khác không tự loại bỏ nghĩa vụ liên quan đến thông tin minh bạch hoặc quyền của người liên quan. Tùy quy định và vai trò thực tế, cần xác định ai có trách nhiệm cung cấp thông tin về mục đích, nhóm dữ liệu, bên nhận, thời gian lưu, kênh yêu cầu và những quyền liên quan.
+Receiving data from another party does not automatically remove obligations regarding transparent information or individual rights. Depending on regulations and actual roles, determine who is responsible for providing information on purposes, data categories, recipients, retention periods, request channels, and related rights.
 
-Các quyền như được thông tin, truy cập, chỉnh sửa, xóa, hạn chế/phản đối xử lý hoặc rút lại sự đồng ý (trong trường hợp phù hợp) phải được hỗ trợ bằng quy trình có thể truy vết qua hệ thống nhận và những bên được chia sẻ. Điều kiện, ngoại lệ và thời hạn thực hiện phụ thuộc pháp luật áp dụng.
+Rights such as being informed, access, rectification, erasure, restriction/objection to processing, or withdrawal of consent (where applicable) must be supported by traceable processes across the receiving system and shared parties. Specific conditions, exceptions, and deadlines depend on applicable law.
 
-### 4.4. Chuyển dữ liệu giữa tổ chức và khu vực tài phán
+### 4.4. Transferring Data Across Organizations and Jurisdictions
 
-Khi dữ liệu được chuyển đến nhà cung cấp, công ty cùng nhóm hoặc trung tâm dữ liệu ở khu vực khác, cần phân biệt:
+When data is transferred to providers, group companies, or data centers in another region, distinguish:
 
-- **Nơi dữ liệu được lưu và xử lý** thực tế, kể cả bản sao và nơi truy cập quản trị.
-- **Vai trò pháp lý** của từng bên trong hoạt động.
-- **Điều kiện chuyển và xử lý** theo luật, hợp đồng, quy định ngành và chính sách áp dụng.
-- **Khả năng thực hiện quyền, kiểm toán, ứng phó sự cố và xóa** ở bên nhận.
+- **Where data is stored and processed** in practice, including copies and administrative access locations.
+- **Legal roles** of each party in the activity.
+- **Transfer and processing conditions** under applicable laws, contracts, industry rules, and policies.
+- **Ability to fulfill rights, audit, respond to incidents, and delete** at the recipient.
 
-Không có một tiêu chí hoặc giấy tờ duy nhất áp dụng cho mọi trường hợp chuyển dữ liệu xuyên biên giới. Chủ sở hữu luồng cần phối hợp đầu mối pháp chế/quyền riêng tư khi phạm vi pháp lý phức tạp hoặc thay đổi.
+No single criterion or document applies to every cross-border data transfer scenario. Flow owners need to coordinate with legal/privacy contacts when jurisdictional scope is complex or changes.
 
-## 5. Bảo vệ dữ liệu trên đường truyền
+## 5. Protecting Data in Transit
 
-Các biện pháp kỹ thuật giúp bảo vệ **tính bí mật, toàn vẹn và tính xác thực** khi dữ liệu đi qua mạng hoặc được chuyển giữa các hệ thống.
+Technical measures help protect **confidentiality, integrity, and authenticity** as data traverses networks or moves between systems.
 
-### 5.1. Mã hóa kênh và xác thực điểm cuối
+### 5.1. Channel Encryption and Endpoint Authentication
 
-**TLS** bảo vệ kết nối mạng khi được cấu hình và xác minh chứng chỉ đúng cách. Với API chứa dữ liệu cá nhân, nên dùng HTTPS và cấu hình giao thức phù hợp chính sách bảo mật của tổ chức. Đối với các kết nối dịch vụ quan trọng, có thể xem xét **mTLS** để xác thực cả hai đầu hoặc các cơ chế xác thực dịch vụ tương đương.
+**TLS** protects network connections when configured and certificates are verified properly. For APIs carrying personal data, use HTTPS and configure protocols according to organizational security policy. For critical service-to-service connections, consider **mTLS** to authenticate both ends or equivalent service authentication mechanisms.
 
-Cần nhớ:
+Keep in mind:
 
-- TLS bảo vệ dữ liệu **trong một chặng kết nối**. Nếu TLS kết thúc tại gateway, proxy hoặc bộ cân bằng tải, đoạn tiếp theo và nơi tạm ghi dữ liệu vẫn cần được đánh giá riêng.
-- Không tắt kiểm tra chứng chỉ chỉ để “hết lỗi kết nối”; việc này có thể phá vỡ xác thực máy chủ.
-- Kênh được mã hóa không bảo đảm bên nhận được **phép sử dụng** dữ liệu cho mọi mục đích.
-- Tệp gửi qua một kênh bảo mật nhưng đặt ở thư mục công khai sau khi nhận vẫn có thể bị lộ.
+- TLS protects data **over a single connection hop**. If TLS terminates at a gateway, proxy, or load balancer, subsequent hops and temporary storage points still require separate evaluation.
+- Never disable certificate verification just to "fix connection errors"; doing so can break server authentication.
+- An encrypted channel does not guarantee the recipient is **permitted to use** the data for every purpose.
+- A file sent over a secure channel but placed in a public folder upon receipt can still be exposed.
 
-### 5.2. Xác thực, phân quyền và hạn chế điểm nhận
+### 5.2. Authentication, Authorization, and Endpoint Restrictions
 
-Máy chủ cần biết **ai đang gửi** và người gửi **được phép thực hiện thao tác nào**, không chỉ kiểm tra có một token bất kỳ. Những kiểm soát phổ biến:
+The server needs to know **who is sending** and **what actions the sender is allowed to perform**, not merely check for any arbitrary token. Common controls:
 
-- Xác thực bằng cơ chế phù hợp (token ngắn hạn, chứng thực dịch vụ, khóa ký hoặc phiên đăng nhập hợp lệ).
-- Phân quyền theo **hành động, tài nguyên và người sở hữu tài nguyên**, đặc biệt với API nhận hoặc truy vấn bản ghi của tài khoản khác.
-- Tách môi trường development, staging, production và tài khoản tích hợp của từng đối tác.
-- Giới hạn phạm vi bí mật; hỗ trợ thay khóa, thu hồi quyền và theo dõi sử dụng.
-- Giới hạn kích thước, tần suất, số kết nối và thời gian xử lý để giảm lạm dụng và rủi ro vận hành.
+- Authenticate using appropriate mechanisms (short-lived tokens, service credentials, signing keys, or valid login sessions).
+- Authorize by **action, resource, and resource owner**, especially for APIs ingesting or querying records of other accounts.
+- Separate development, staging, production environments, and integration accounts per partner.
+- Scope secrets tightly; support key rotation, permission revocation, and usage monitoring.
+- Limit payload size, rate, connection count, and processing duration to reduce abuse and operational risk.
 
-**Không để bí mật trong URL** nếu có thể tránh được: query string thường có thể xuất hiện trong lịch sử trình duyệt, access log, công cụ giám sát hoặc khi được sao chép. Đối với token xác thực, phải bảo vệ cả thông tin trong header và phần log thu thập header.
+**Avoid placing secrets in URLs** whenever possible: query strings commonly appear in browser history, access logs, monitoring tools, or when copied. For auth tokens, protect both header values and logs capturing headers.
 
-### 5.3. Toàn vẹn, chống giả mạo và phát lại
+### 5.3. Integrity, Anti-Spoofing, and Anti-Replay
 
-Mã hóa đường truyền giúp bảo vệ chặng kết nối, nhưng một luồng webhook hoặc trao đổi sự kiện còn cần xác minh rằng nội dung **đúng do đối tác tin cậy gửi**, **không bị sửa đổi** và **không bị xử lý lặp theo cách gây hại**.
+Transport encryption protects the connection hop, yet a webhook or event exchange flow also needs to verify that content **genuinely comes from a trusted partner**, **has not been altered**, and **is not replayed harmfully**.
 
-Tùy hệ thống, có thể dùng chữ ký hoặc MAC trên nội dung yêu cầu, xác minh timestamp trong khoảng phù hợp, kiểm tra nonce/event ID và quy tắc chống phát lại. Nên sử dụng thư viện đáng tin cậy và cơ chế quản lý khóa an toàn thay vì tự thiết kế thuật toán ký.
+Depending on the system, use signatures or MACs over request content, verify timestamps within an acceptable window, check nonces/event IDs, and enforce anti-replay rules. Use trusted libraries and secure key management rather than inventing custom signing algorithms.
 
-**Lưu ý:** Chữ ký hợp lệ chỉ chứng minh một số thuộc tính của thông điệp theo cơ chế ký. Nó không thay thế việc kiểm tra đối tác có quyền gửi loại dữ liệu ấy, dữ liệu có đúng mục đích hoặc người gửi có quyền tạo giao dịch cho tài khoản liên quan hay không.
+**Note:** A valid signature only proves certain message properties per the signing mechanism. It does not replace checking whether the partner is authorized to send that data type, whether the data fits the purpose, or whether the sender has permission to create transactions for the associated account.
 
-### 5.4. Tệp, email và các kênh ngoài API
+### 5.4. Files, Email, and Non-API Channels
 
-Việc gửi tệp CSV, spreadsheet hoặc tài liệu qua email, chia sẻ liên kết và SFTP vẫn là hoạt động truyền dữ liệu cá nhân.
+Sending CSVs, spreadsheets, or documents via email, shared links, and SFTP remains personal data transmission.
 
-- Xác minh **đúng người nhận**, đúng tên miền, đúng môi trường và phạm vi quyền của liên kết chia sẻ.
-- Chỉ trích xuất trường cần dùng; không kèm dữ liệu từ các khách hàng khác.
-- Chọn kênh được tổ chức cho phép, bảo vệ tệp khi cần, kiểm soát khóa/mật khẩu qua kênh phù hợp.
-- Thiết lập thời hạn truy cập và xóa tệp trung gian; xem xét thiết lập tải xuống, sao chép hoặc chia sẻ lại.
-- Lưu bằng chứng đã gửi/nhận ở mức cần thiết, tránh chụp hoặc giữ lại toàn bộ nội dung dữ liệu nhạy cảm.
+- Verify the **exact recipient**, correct domain, correct environment, and permission scope of shared links.
+- Extract only needed fields; do not include data from other customers.
+- Choose organization-approved channels, protect files when needed, and control keys/passwords via appropriate channels.
+- Set access expiration and delete intermediate files; review download, copy, or re-sharing settings.
+- Retain minimal evidence of sending/receipt, avoiding screenshots or retaining full sensitive contents.
 
-Đặt mật khẩu cho tệp nhưng gửi mật khẩu trong cùng email, hoặc tạo link “bất kỳ ai có link” vô thời hạn, thường làm yếu khả năng kiểm soát.
+Password-protecting a file while sending the password in the same email, or creating an indefinite "anyone with the link" URL, often weakens control.
 
-## 6. Kiểm soát tại thời điểm tiếp nhận dữ liệu
+## 6. Controls at Data Intake Time
 
-Một pipeline tiếp nhận tốt cần **từ chối hoặc cô lập dữ liệu không phù hợp** trước khi dữ liệu hòa vào kho dữ liệu chính. Đây là nơi thực thi nguyên tắc Privacy by Design.
+A good ingestion pipeline must **reject or isolate inappropriate data** before it blends into the main data store. This is where the Privacy by Design principle is enforced.
 
-### 6.1. Các bước kiểm soát theo thứ tự
+### 6.1. Sequential Control Steps
 
-| Bước | Kiểm tra | Kết quả mong đợi |
+| Step | Check | Expected Outcome |
 | --- | --- | --- |
-| 1. Xác định nguồn | Người gửi, dịch vụ, chữ ký, quyền gửi và môi trường | Chỉ nguồn đã được phê duyệt mới được nộp dữ liệu |
-| 2. Giới hạn dữ liệu đầu vào | Kích thước request/tệp, định dạng, loại nội dung, tốc độ | Giảm rủi ro quá tải và tiếp nhận lượng dữ liệu ngoài dự kiến |
-| 3. Kiểm tra schema | Trường bắt buộc, kiểu dữ liệu, giá trị hợp lệ, phiên bản schema | Tránh dữ liệu sai định dạng hoặc mơ hồ gây lỗi xử lý |
-| 4. Lọc và tối thiểu hóa | Danh sách cho phép trường; từ chối/loại bỏ trường không được phê duyệt | Không vô tình lưu toàn bộ payload đầu vào |
-| 5. Kiểm tra quyền và mục đích | Quyền gửi dữ liệu của tài khoản/đối tác, mục đích phù hợp | Không nhập dữ liệu vượt phạm vi cho phép |
-| 6. Kiểm tra tính nhất quán | Event ID, idempotency key, thứ tự phiên bản, dấu thời gian | Tránh xử lý lặp, cập nhật ngược và tái tạo dữ liệu cũ |
-| 7. Phân loại, gắn chính sách | Loại dữ liệu, phạm vi truy cập, hạn lưu, hệ thống sở hữu | Có quy tắc quản lý ngay từ khi tiếp nhận |
-| 8. Lưu có kiểm soát | Kho đúng mục đích, phân quyền, mã hóa phù hợp, audit | Bảo vệ dữ liệu sau khi chấp nhận |
-| 9. Xử lý lỗi có giới hạn | Mã lỗi, cách ly/quarantine và thời hạn xóa | Không tạo kho dữ liệu lỗi không ai quản lý |
+| 1. Identify source | Sender, service, signature, sending permissions, and environment | Only approved sources may submit data |
+| 2. Bound input data | Request/file size, format, content type, rate | Reduces overload risk and unexpected data intake |
+| 3. Validate schema | Required fields, data types, valid values, schema version | Prevents malformed or ambiguous data causing processing errors |
+| 4. Filter and minimize | Field allowlist; reject/strip unapproved fields | Prevents accidentally saving the entire input payload |
+| 5. Check permissions and purpose | Account/partner permission to submit data, valid purpose | Prevents ingesting data beyond permitted scope |
+| 6. Check consistency | Event ID, idempotency key, version order, timestamps | Prevents duplicate processing, backward updates, and recreating old data |
+| 7. Classify, attach policy | Data category, access scope, retention limit, owning system | Governance rules exist from the moment of intake |
+| 8. Controlled storage | Purpose-aligned store, authorization, appropriate encryption, audit | Protects data after acceptance |
+| 9. Bounded error handling | Error codes, quarantine isolation, and purge deadlines | Avoids creating an unmanaged store of failed data |
 
-**Kiểm tra schema không tự giải quyết mọi rủi ro.** Payload có cấu trúc hợp lệ vẫn có thể là dữ liệu thu thập không cần thiết hoặc gửi sai mục đích. Ngược lại, một trường không hợp lệ cũng không nên bị ghi nguyên văn vào thông báo lỗi hay log.
+**Schema validation alone does not solve every risk.** A structurally valid payload can still represent unnecessary collection or wrong-purpose transmission. Conversely, an invalid field should not be logged verbatim into error messages or logs.
 
-### 6.2. Nguyên tắc cho lỗi và vùng cách ly
+### 6.2. Principles for Errors and Quarantine Zones
 
-Một hệ thống có thể cần giữ một số dữ liệu lỗi để điều tra hoặc sửa nhập liệu. Nhưng “quarantine” không nên là kho chứa mọi dữ liệu bị từ chối vô thời hạn.
+A system may need to keep some failed data for investigation or input correction. However, "quarantine" should not become an indefinite dumping ground for all rejected data.
 
-Thiết kế cần xác định loại lỗi nào được phép lưu bản ghi gốc, ai được truy cập, có thể thay bằng mã tham chiếu hay metadata không nhạy cảm không, thời gian tự xóa và cách ngăn dữ liệu lỗi bị đưa trở lại sản xuất khi chưa được phê duyệt. Trả phản hồi lỗi **không được tiết lộ** thông tin tài khoản khác hoặc nội dung cá nhân của một bản ghi tồn tại sẵn.
+The design must specify which error types permit saving raw records, who has access, whether reference codes or non-sensitive metadata can substitute, auto-deletion timelines, and how to prevent failed data from re-entering production unapproved. Error responses **must not disclose** other accounts' info or personal contents of existing records.
 
-### 6.3. Chống nhận lặp và cập nhật sai phiên bản
+### 6.3. Preventing Duplicate Intake and Version Regressions
 
-Các luồng webhook, hàng đợi và đồng bộ thường có thể chuyển lại thông điệp khi mạng lỗi hoặc hệ thống thử gửi lại. Cần thiết kế **idempotency** để xử lý cùng một sự kiện nhiều lần vẫn có kết quả nghiệp vụ phù hợp.
+Webhooks, queues, and sync flows often redeliver messages when networks fail or systems retry. Design **idempotency** so processing the same event multiple times still yields the right business outcome.
 
-Ví dụ, đối tác gửi cập nhật “đã giao hàng” hai lần. Nếu hệ thống dùng event ID và kiểm tra trạng thái, hai lần nhận không nên tạo hai khoản thanh toán hoặc hai bản ghi người nhận mới.
+For instance, a partner sends a "delivered" update twice. If the system uses an event ID and checks state, two deliveries should not create two payouts or two new recipient records.
 
-Với dữ liệu cá nhân, đồng bộ còn phải xét **xóa và cập nhật**. Một bản ghi cũ trong hàng đợi có thể đến sau yêu cầu xóa; nếu hệ thống chỉ “ghi đè theo dữ liệu đến sau”, dữ liệu đã xóa có nguy cơ xuất hiện trở lại. Cần có phiên bản, mốc thời gian phù hợp, chính sách xử lý bản ghi xóa/tombstone hoặc quy trình đồng bộ bảo đảm trạng thái được tôn trọng.
+With personal data, synchronization must also account for **deletions and updates**. An old record in a queue might arrive after a deletion request; if the system blindly "overwrites with latest arrival," deleted data risks reappearing. Versions, appropriate timestamps, tombstone/deleted-record policies, or state-respecting sync workflows are needed.
 
-## 7. Các kiểu luồng truyền nhận phổ biến và kiểm soát tương ứng
+## 7. Common Transmission/Intake Flow Patterns and Controls
 
-### 7.1. API từ web và ứng dụng di động
+### 7.1. Web and Mobile Application APIs
 
-Ở biên API, cần bảo vệ kết nối, xác thực người dùng/ứng dụng, giới hạn kích thước, kiểm tra quyền theo đối tượng, lọc trường, phân loại dữ liệu và không ghi payload nhạy cảm vào log.
+At the API boundary, protect connections, authenticate users/apps, limit sizes, check object-level authorization, filter fields, classify data, and avoid logging sensitive payloads.
 
-Ví dụ: endpoint cập nhật địa chỉ giao hàng phải kiểm tra **người gọi có quyền sửa địa chỉ của đơn đó**. Việc có ID đơn hàng trong đường dẫn không tự cho phép truy cập.
+Example: an endpoint updating a shipping address must verify **the caller has permission to edit that specific order's address**. Having an order ID in the path does not grant access.
 
-### 7.2. Webhook từ đối tác
+### 7.2. Partner Webhooks
 
-Webhook thường là một luồng **bên ngoài chủ động gửi** tới hệ thống nhận. Cần xác minh thông điệp theo phương thức đối tác hỗ trợ, quản lý khóa, chống phát lại và xử lý trùng, hạn chế trường, theo dõi phiên bản contract, đồng thời kiểm tra dữ liệu chỉ được dùng cho mục đích đã thỏa thuận.
+Webhooks are typically **externally initiated pushes** into the receiving system. Verify messages per partner-supported methods, manage keys, prevent replay and duplicates, restrict fields, track contract versions, and verify data is used solely for the agreed purpose.
 
-Ví dụ: cập nhật trạng thái giao hàng chỉ cần mã đơn được ánh xạ phù hợp, trạng thái và thời điểm. Không nên mặc định nhận hồ sơ chi tiết tài xế hay danh sách khách hàng khác từ payload mở rộng của đối tác.
+Example: a delivery status update only needs a properly mapped order reference, status, and timestamp. Do not ingest detailed driver profiles or other customers' lists from a partner's bloated payload by default.
 
-### 7.3. Hàng đợi, streaming và sự kiện nội bộ
+### 7.3. Queues, Streaming, and Internal Events
 
-Một event bus thường làm dữ liệu được sao chép tới nhiều consumer. Vì vậy cần quản lý:
+An event bus typically replicates data to many consumers. Therefore, manage:
 
-- **Danh sách consumer được phép** và mục đích sử dụng của từng consumer.
-- Phân quyền publish/subscribe theo topic, môi trường và loại dữ liệu.
-- Schema và phiên bản sự kiện; hạn chế thêm trường cá nhân vào sự kiện dùng rộng.
-- Thời hạn lưu, cơ chế replay và dead-letter queue; kiểm soát bản ghi lỗi.
-- Bằng chứng xử lý yêu cầu xóa, đặc biệt khi có consumer tạm ngưng hoặc phục hồi từ dữ liệu cũ.
+- **List of authorized consumers** and each consumer's usage purpose.
+- Publish/subscribe permissions by topic, environment, and data type.
+- Event schemas and versions; restrict adding personal fields to broad events.
+- Retention limits, replay mechanisms, and dead-letter queues; govern failed records.
+- Evidence of deletion-request handling, especially when consumers are paused or replaying historical data.
 
-Sự kiện nghiệp vụ rộng như \`user.updated\` dễ trở thành nơi gửi “cả hồ sơ khách hàng” cho mọi hệ thống. Thường tốt hơn khi xác định sự kiện và các trường **đúng với nhu cầu của người nhận**, thay vì phát tán toàn bộ bản ghi.
+Broad business events like `user.updated` easily become a vehicle sending "the whole customer profile" to every system. It is usually better to define events and fields **tailored to recipient needs**, rather than broadcasting entire records.
 
-### 7.4. Tệp nhập hàng loạt và chuyển giao thủ công
+### 7.4. Bulk File Imports and Manual Transfers
 
-Tệp CSV hoặc bảng tính có nguy cơ chứa cột ẩn, dữ liệu không đúng mẫu, tệp dư từ nguồn khác hoặc mã độc/tệp nguy hiểm. Pipeline nên xác minh nguồn, giới hạn loại tệp, quét theo chính sách, kiểm tra schema, xem mẫu có kiểm soát, phát hiện dữ liệu ngoài phạm vi, log lỗi tối thiểu và xóa tệp gốc sau thời hạn hợp lý.
+CSVs or spreadsheets risk containing hidden columns, malformed data, leftover records from other sources, or malware/dangerous files. Pipelines should verify sources, restrict file types, scan per policy, check schemas, sample under controlled access, detect out-of-scope data, log minimal errors, and delete raw files after a reasonable deadline.
 
-Ví dụ: nhân viên nhập danh sách khách nhận bản tin từ một đối tác. Dù file có đúng cấu trúc email/tên, vẫn phải làm rõ **điều kiện nhận dữ liệu và sử dụng cho mục đích gửi bản tin**. Một file hợp lệ về định dạng không chứng minh nó hợp lệ về quyền riêng tư.
+Example: staff imports a newsletter subscriber list from a partner. Even if the file matches email/name structure, **conditions for receiving the data and using it for newsletter delivery** must still be clarified. A format-valid file does not prove privacy validity.
 
-### 7.5. SDK, công cụ phân tích và telemetry
+### 7.5. SDKs, Analytics Tools, and Telemetry
 
-SDK có thể tự gửi IP, device ID, user-agent, vị trí hoặc thuộc tính phiên theo cấu hình mặc định. Việc tích hợp SDK là một **luồng truyền dữ liệu thực tế**, cần được kiểm kê như các API do nhóm tự viết.
+SDKs may automatically send IP, device ID, user-agent, location, or session attributes under default settings. Integrating an SDK is an **actual data transmission flow**, requiring inventorying just like team-written APIs.
 
-Kiểm tra traffic ở những thời điểm trước đăng nhập, sau đăng nhập, khi người dùng từ chối xử lý tùy chọn và sau khi thay đổi phiên bản SDK. Đối chiếu payload thực tế với mục đích, thông báo, cơ sở xử lý và hợp đồng nhà cung cấp. Hạn chế gửi token, email, số điện thoại, URL đầy đủ hoặc dữ liệu biểu mẫu khi không cần.
+Inspect traffic before login, after login, when users decline optional processing, and after SDK version upgrades. Reconcile actual payloads against purpose, notice, processing basis, and vendor contracts. Avoid sending tokens, emails, phone numbers, full URLs, or form inputs when unnecessary.
 
-## 8. Ví dụ kỹ thuật: contract tiếp nhận dữ liệu tối thiểu
+## 8. Technical Example: Minimal Data Intake Contract
 
-Giả sử cửa hàng tiếp nhận webhook cập nhật trạng thái vận chuyển. Mục đích là cập nhật đơn hàng đã tồn tại, nên hệ thống chỉ cần khóa tham chiếu đơn, ID sự kiện, thời điểm và trạng thái hợp lệ. Không cần để đối tác gửi toàn bộ địa chỉ, số điện thoại hoặc lịch sử mua hàng trong thông điệp cập nhật.
+Suppose a store receives a shipping status update webhook. The purpose is updating an existing order, so the system only needs an order reference key, event ID, timestamp, and valid status. Partners do not need to send full addresses, phone numbers, or purchase history in status messages.
 
-### 8.1. Mô tả contract và kiểm soát
+### 8.1. Contract Description and Controls
 
 ~~~yaml
 flow: "shipping_status_webhook"
-purpose: "Cập nhật trạng thái giao đơn hàng đã có"
-sender: "Đối tác giao hàng đã được phê duyệt"
-receiver: "API tiếp nhận trạng thái giao hàng"
+purpose: "Update delivery status of an existing order"
+sender: "Approved shipping partner"
+receiver: "Shipping status intake API"
 data_fields_allowed:
   - "eventId"
   - "orderRef"
@@ -282,28 +282,28 @@ data_fields_rejected:
   - "customerPhone"
   - "fullAddress"
 technical_controls:
-  - "HTTPS và xác minh bên gửi bằng cơ chế được phê duyệt"
-  - "Xác minh chữ ký thông điệp và chống replay nếu giao thức hỗ trợ"
-  - "Giới hạn kích thước request"
-  - "Kiểm tra quyền của đối tác với orderRef"
-  - "Kiểm tra schema, giá trị hợp lệ và idempotency"
-  - "Không ghi raw payload vào log thông thường"
-retention: "Theo lịch lưu giữ được phê duyệt cho trạng thái đơn và log"
-subject_rights: "Liên kết yêu cầu dữ liệu với hồ sơ đơn hàng"
+  - "HTTPS and sender verification via approved mechanism"
+  - "Message signature verification and replay protection if supported by protocol"
+  - "Request size limit"
+  - "Verify partner authorization for orderRef"
+  - "Schema, valid value, and idempotency checks"
+  - "Do not write raw payloads to standard logs"
+retention: "Per approved retention schedule for order status and logs"
+subject_rights: "Link data requests to order records"
 review_trigger:
-  - "Bổ sung trường dữ liệu"
-  - "Thay đổi mục đích"
-  - "Thay đổi đối tác hoặc nơi xử lý"
+  - "Adding data fields"
+  - "Changing purpose"
+  - "Changing partner or processing location"
 ~~~
 
-Contract trên là **ví dụ thiết kế**, không phải cấu hình có thể tự kích hoạt an ninh. Cơ chế xác minh chữ ký, phân quyền và hạn lưu cần được triển khai và kiểm thử ở hệ thống thật.
+The contract above is a **design example**, not a configuration that automatically activates security. Signature verification, authorization, and retention limits must be implemented and tested in real systems.
 
-### 8.2. Ví dụ TypeScript cho allowlist tại điểm tiếp nhận
+### 8.2. TypeScript Example for an Intake Allowlist
 
 ~~~ts
-// Ví dụ minh họa ở lớp ứng dụng, sau khi đã có
-// các middleware xác thực nguồn gửi, chống replay,
-// giới hạn request và bảo vệ kết nối.
+// Illustrative application-layer example, assuming middleware for
+// sender authentication, anti-replay, request limits,
+// and connection protection are already in place.
 
 type Status = "created" | "in_transit" | "delivered" | "failed";
 type ShippingEvent = {
@@ -326,7 +326,7 @@ function parseShippingEvent(input: unknown): ShippingEvent | null {
   }
   const x = input as Record<string, unknown>;
 
-  // Chặn trường phát sinh ngoài hợp đồng thay vì âm thầm lưu chúng.
+  // Reject unexpected fields outside the contract instead of silently storing them.
   if (Object.keys(x).some(key => !allowedKeys.has(key))) {
     return null;
   }
@@ -347,230 +347,230 @@ function parseShippingEvent(input: unknown): ShippingEvent | null {
   };
 }
 
-// Tiếp theo phải kiểm tra orderRef thuộc phạm vi đối tác được phép,
-// xác nhận eventId chưa được xử lý và cập nhật trạng thái đúng phiên bản.
-// Ghi log mã lỗi/ID tương quan phù hợp, tránh ghi toàn bộ payload.
+// Next, verify orderRef belongs to the partner's permitted scope,
+// confirm eventId has not been processed, and update state with version checks.
+// Log appropriate error codes/correlation IDs, avoiding full payload logging.
 ~~~
 
-Đoạn mã chỉ minh họa **lọc trường và kiểm tra kiểu cơ bản**. Hệ thống sản xuất còn cần giới hạn độ dài và định dạng từng trường, xác minh timestamp theo contract, xác thực thông điệp dựa trên nội dung gốc, phân quyền đối tác, idempotency, kiểm soát trạng thái nghiệp vụ, bảo vệ lỗi và kiểm thử theo các kịch bản tấn công.
+The snippet only demonstrates **basic field filtering and type checking**. Production systems also require length and format bounds per field, contract-based timestamp validation, message authentication over raw content, partner authorization, idempotency, business state controls, error protection, and adversarial testing.
 
-### 8.3. Những gì không nên đưa vào nhật ký tiếp nhận
+### 8.3. What Should Not Go into Intake Logs
 
 ~~~text
-Không nên:
+Avoid:
   "Webhook invalid: " + JSON.stringify(rawRequestBody)
   "Auth failed for token=" + suppliedToken
   "Validation failed for email=" + submittedEmail
 
-Có thể phù hợp hơn:
+More appropriate:
   event="shipping_webhook_rejected"
   reason="schema_invalid"
-  correlationId="<mã truy vết ngẫu nhiên, không chứa dữ liệu cá nhân>"
-  senderId="<mã đối tác đã phân quyền>"
+  correlationId="<random trace ID, containing no personal data>"
+  senderId="<authorized partner ID>"
 ~~~
 
-Ngay cả log đã giảm nội dung vẫn có thể là dữ liệu cá nhân hoặc giúp liên kết hành vi trong một số ngữ cảnh. Cần đặt hạn lưu, quyền truy cập, bảo vệ log và xem xét việc mã đối tác/correlation ID có thể được liên kết ngược hay không.
+Even reduced logs can still be personal data or allow behavioral linking in certain contexts. Set retention limits, access controls, log protections, and assess whether partner/correlation IDs can be reverse-linked.
 
-## 9. Quyền riêng tư sau khi dữ liệu đã được tiếp nhận
+## 9. Privacy After Data Has Been Ingested
 
-### 9.1. Không được dùng vượt mục đích chỉ vì hệ thống đã có dữ liệu
+### 9.1. Do Not Use Beyond Purpose Merely Because the System Has the Data
 
-Một khi dữ liệu đã vào kho, nhiều nhóm có thể muốn tái sử dụng cho phân tích, quảng cáo, mô hình học máy hoặc phát triển sản phẩm. Controller và các bên có vai trò tương ứng cần đánh giá mục đích mới, tính cần thiết, cơ sở xử lý, thông báo, điều kiện chia sẻ và rủi ro cho người liên quan trước khi mở rộng xử lý.
+Once data enters a store, many teams may want to reuse it for analytics, ads, machine learning models, or product development. Controllers and parties with corresponding roles must evaluate the new purpose, necessity, processing basis, notice, sharing conditions, and risks to individuals before expanding processing.
 
-Ví dụ, API nhận địa chỉ để giao hàng không đồng nghĩa nhóm phân tích được phép gửi địa chỉ chính xác cho nền tảng quảng cáo. Giới hạn mục đích phải được phản ánh trong **phân quyền, cách tổ chức dữ liệu và chính sách sử dụng**, không chỉ trong tài liệu.
+For example, an API receiving an address for delivery does not mean the analytics team may send exact addresses to ad platforms. Purpose limits must be reflected in **authorization, data organization, and usage policies**, not just documentation.
 
-### 9.2. Hạn lưu và xóa dữ liệu qua nhiều bản sao
+### 9.2. Retention Limits and Deletion Across Multiple Copies
 
-Sau tiếp nhận, dữ liệu có thể tồn tại trong:
+After intake, data may exist in:
 
-- Cơ sở dữ liệu chính, bảng tạm, cache và chỉ mục tìm kiếm.
-- Hàng đợi, retry queue, dead-letter queue và kho sự kiện.
-- Access log, trace, công cụ theo dõi lỗi và dashboard.
-- Tệp export, bản sao phân tích, backup và dữ liệu của nhà cung cấp.
+- Primary databases, staging tables, caches, and search indexes.
+- Queues, retry queues, dead-letter queues, and event stores.
+- Access logs, traces, error trackers, and dashboards.
+- Export files, analytics copies, backups, and provider systems.
 
-**Xóa một bản ghi trong bảng chính không đồng nghĩa xóa toàn bộ dấu vết đã truyền.** Phải thiết kế mốc hết hạn, cơ chế xóa/chặn phục hồi, trách nhiệm bên nhận và bằng chứng xử lý theo nghĩa vụ áp dụng. Đối với backup không cho phép xóa theo từng bản ghi ngay lập tức, cần có lịch loại bỏ, hạn chế truy cập và cơ chế áp dụng lại yêu cầu xóa sau khôi phục, trong phạm vi yêu cầu pháp lý.
+**Deleting a record in the primary table does not equal deleting every transmitted trace.** Expiration milestones, deletion/restoration-blocking mechanisms, recipient obligations, and processing evidence must be designed per applicable obligations. For backups that do not support immediate single-record deletion, purge schedules, access restrictions, and post-restore deletion re-application mechanisms are needed within legal requirements.
 
-### 9.3. Truy vết để đáp ứng yêu cầu của chủ thể dữ liệu
+### 9.3. Traceability to Fulfill Data Subject Rights
 
-Để hỗ trợ một yêu cầu truy cập, chỉnh sửa hoặc xóa hợp lệ, hệ thống cần trả lời được:
+To support a valid access, rectification, or deletion request, the system must answer:
 
-1. Dữ liệu có liên quan đang nằm ở đâu và gắn với những mã định danh nào?
-2. Dữ liệu xuất phát từ nguồn nào, được chia sẻ tới những bên nào?
-3. Bên nào cần xác minh yêu cầu, ai có quyền quyết định ngoại lệ hoặc nghĩa vụ lưu giữ?
-4. Những hệ thống, bản sao và nhà cung cấp nào cần nhận yêu cầu thực hiện?
-5. Làm sao xác minh đã thực hiện mà không lưu thêm dữ liệu cá nhân không cần thiết?
+1. Where is the relevant data located and to which identifiers is it tied?
+2. From which source did the data originate, and to which parties was it shared?
+3. Which party must verify the request, and who has authority to decide exceptions or retention obligations?
+4. Which systems, copies, and providers must receive execution requests?
+5. How is execution verified without storing excessive additional personal data?
 
-Đây là lý do bản đồ luồng dữ liệu và hợp đồng tiếp nhận cần có **chủ sở hữu, đầu mối và cơ chế truy vết**. Không nên dựa vào việc nhân viên nhớ thủ công mọi hệ thống đã nhận dữ liệu.
+This is why data flow maps and intake contracts need **owners, points of contact, and traceability mechanisms**. One should not rely on staff manually remembering every system that received data.
 
-## 10. Privacy by Design tại điểm truyền và tiếp nhận
+## 10. Privacy by Design at Transmission and Intake Points
 
-### 10.1. Từ yêu cầu nghiệp vụ sang biện pháp kỹ thuật
+### 10.1. From Business Requirements to Technical Measures
 
-| Nguyên tắc quyền riêng tư | Quyết định thiết kế có thể kiểm chứng |
+| Privacy Principle | Verifiable Design Decision |
 | --- | --- |
-| Giới hạn mục đích | Mỗi luồng có tên, chủ sở hữu và mục đích; thay mục đích phải được đánh giá |
-| Tối thiểu hóa dữ liệu | Schema dùng allowlist; event chỉ gồm trường cần thiết; không nhận các thuộc tính “để dành” |
-| Minh bạch | Danh sách các luồng và bên nhận khớp với nội dung thông báo và trải nghiệm thực tế |
-| Giới hạn truy cập | Người gửi và consumer có quyền đúng với hoạt động; không cấp quyền toàn bộ theo mặc định |
-| Bảo mật | TLS phù hợp, xác thực/ủy quyền, bảo vệ bí mật và kiểm tra tính toàn vẹn |
-| Giới hạn thời gian | Retention áp dụng cho dữ liệu chính, log, tệp tạm, queue, backup và bên nhận |
-| Trách nhiệm giải trình | Có lịch sử thay đổi contract, phê duyệt luồng và kiểm thử dữ liệu thực tế |
-| Quyền của chủ thể dữ liệu | Có cơ chế tìm dữ liệu, cập nhật/xóa phù hợp và phối hợp bên nhận |
+| Purpose limitation | Each flow has a name, owner, and purpose; changing purpose requires assessment |
+| Data minimization | Schemas use allowlists; events include only needed fields; do not ingest "just-in-case" attributes |
+| Transparency | List of flows and recipients matches notice content and actual user experience |
+| Access limitation | Senders and consumers have permissions fitting the activity; no full access by default |
+| Security | Appropriate TLS, authentication/authorization, secret protection, and integrity checks |
+| Storage limitation | Retention applies to primary data, logs, temp files, queues, backups, and recipients |
+| Accountability | Contract change history, flow approvals, and live data testing |
+| Data subject rights | Mechanisms to locate data, update/delete appropriately, and coordinate with recipients |
 
-### 10.2. Thay đổi schema cũng là thay đổi quyền riêng tư
+### 10.2. Schema Changes Are Also Privacy Changes
 
-Giả sử một đội kỹ thuật thêm trường \`dateOfBirth\` vào sự kiện \`customer.updated\` dùng chung. Dù chỉ là thay đổi nhỏ về mã nguồn, tất cả hệ thống subscribe có thể bắt đầu nhận ngày sinh. Vì vậy review API/event schema cần có:
+Suppose an engineering team adds `dateOfBirth` to a shared `customer.updated` event. Even though it is a small code change, every subscribing system may begin receiving birth dates. Therefore, API/event schema reviews need:
 
-- Lý do nghiệp vụ cho trường mới.
-- Danh sách consumer hiện tại và quyền truy cập.
-- Phân loại dữ liệu và ảnh hưởng đến chủ thể dữ liệu.
-- Thay đổi trong thông báo, hợp đồng, cơ sở xử lý hoặc thời hạn lưu nếu có.
-- Kiểm thử xác nhận trường không xuất hiện ở những bên nhận không cần thiết.
+- Business justification for the new field.
+- Current consumer list and access permissions.
+- Data classification and impact on data subjects.
+- Updates to notices, contracts, processing bases, or retention periods if applicable.
+- Tests confirming the field does not appear at unneeded recipients.
 
-Quy trình đánh giá phải bao gồm cả **trường do SDK hoặc thư viện tự thêm**, không chỉ những trường lập trình viên chủ động khai báo.
+Review processes must cover **fields automatically added by SDKs or libraries**, not only fields explicitly declared by developers.
 
-### 10.3. Khi nào cần PIA/DPIA?
+### 10.3. When Is a PIA/DPIA Needed?
 
-**Privacy Impact Assessment (PIA)** và, trong các khung pháp luật tương ứng, **Data Protection Impact Assessment (DPIA)** giúp đánh giá mục đích, mức cần thiết, tính tương xứng và rủi ro cho cá nhân trước khi triển khai hoạt động xử lý có mức rủi ro đáng kể.
+**Privacy Impact Assessments (PIA)** and, under corresponding legal regimes, **Data Protection Impact Assessments (DPIA)** help evaluate purpose, necessity, proportionality, and risks to individuals before deploying high-risk processing activities.
 
-Những trường hợp đáng cân nhắc đánh giá sâu gồm: nhận dữ liệu nhạy cảm, liên kết nhiều nguồn nhằm lập hồ sơ, chia sẻ hành vi chi tiết cho nhiều đối tác, theo dõi trên quy mô lớn, chuyển dữ liệu phức tạp giữa các khu vực tài phán hoặc dùng dữ liệu để đưa ra quyết định tự động có ảnh hưởng lớn.
+Scenarios warranting deep assessment include: ingesting sensitive data, linking multiple sources for profiling, sharing detailed behavior with many partners, large-scale tracking, complex transfers across jurisdictions, or using data for automated decisions with significant impact.
 
-Hồ sơ đánh giá nên có sơ đồ dữ liệu, vai trò các bên, nguồn và mục đích xử lý, cơ sở và thông báo tương ứng, dữ liệu tối thiểu, khả năng liên kết, rủi ro gây hại, phương án giảm thiểu, rủi ro còn lại, người quyết định và thời điểm rà soát. **Việc phải thực hiện PIA/DPIA và yêu cầu cụ thể phụ thuộc pháp luật áp dụng.**
+Assessment records should contain data diagrams, party roles, processing sources and purposes, corresponding grounds and notices, minimal data, linkability, harm risks, mitigations, residual risks, decision makers, and review dates. **Whether a PIA/DPIA is mandatory and specific requirements depend on applicable law.**
 
-## 11. Ứng phó sự cố ở luồng gửi/nhận
+## 11. Incident Response in Send/Receive Flows
 
-### 11.1. Ví dụ tín hiệu sự cố
+### 11.1. Examples of Incident Signals
 
-- Tệp chứa dữ liệu khách hàng bị gửi nhầm đến email ngoài danh sách được phép.
-- API gửi toàn bộ hồ sơ cho một đối tác chỉ cần mã đơn và trạng thái.
-- Access log hoặc lỗi ứng dụng chứa token, email, địa chỉ hay nội dung biểu mẫu.
-- Webhook nhận dữ liệu từ nguồn không được phê duyệt hoặc xử lý sự kiện phát lại.
-- Bảng dữ liệu cũ được đồng bộ trở lại sau khi có yêu cầu xóa.
-- SDK tiếp tục gửi dữ liệu sang bên thứ ba dù người dùng đã thay đổi lựa chọn liên quan.
+- A file containing customer data is mistakenly emailed outside the authorized list.
+- An API sends full profiles to a partner needing only order IDs and statuses.
+- Access logs or application errors contain tokens, emails, addresses, or form contents.
+- A webhook accepts data from unapproved sources or processes replayed events.
+- Old data tables are synchronized back after a deletion request.
+- An SDK continues sending data to third parties despite a user changing related preferences.
 
-### 11.2. Quy trình phản ứng có thể áp dụng
+### 11.2. Applicable Response Workflow
 
-1. **Ghi nhận và phân loại:** Luồng nào, bên gửi/nhận nào, trường dữ liệu gì, thời điểm phát hiện và sự thật nào đã xác nhận?
-2. **Ngăn việc tiếp tục phát tán:** Tạm dừng luồng lỗi, thu hồi quyền/liên kết, điều chỉnh cấu hình SDK, giới hạn consumer hoặc khóa truy cập bị ảnh hưởng khi cần.
-3. **Bảo toàn chứng cứ:** Lưu dấu vết cấu hình, bản ghi quyền, thời điểm, ID thông điệp và bằng chứng truy cập ở phạm vi cần thiết; không làm mất log để “dọn sạch”.
-4. **Đánh giá ảnh hưởng:** Có bao nhiêu người, dữ liệu nhạy cảm tới mức nào, bên nào có khả năng đọc, đã truy cập hay trích xuất chưa, tác động có thể xảy ra?
-5. **Phối hợp trách nhiệm:** Liên hệ an ninh thông tin, đầu mối quyền riêng tư, pháp chế, nghiệp vụ và bên nhận; đánh giá nghĩa vụ thông báo và hỗ trợ cá nhân theo luật/hợp đồng áp dụng.
-6. **Khắc phục nguyên nhân:** Sửa schema, quyền, quy trình phê duyệt, xóa bản sao không cần thiết, bổ sung kiểm thử và theo dõi hiệu quả.
+1. **Record and triage:** Which flow, sender/receiver, data fields, detection timestamp, and confirmed facts?
+2. **Stop ongoing spread:** Pause the faulty flow, revoke permissions/links, adjust SDK configs, restrict consumers, or lock affected access as needed.
+3. **Preserve evidence:** Save configuration traces, permission records, timestamps, message IDs, and access evidence within needed scope; do not wipe logs to "clean up."
+4. **Assess impact:** How many people, how sensitive is the data, which parties could read it, was it accessed or exfiltrated, and what impacts could occur?
+5. **Coordinate responsibilities:** Contact infosec, privacy leads, legal, business, and recipients; assess notification obligations and support for individuals under applicable law/contracts.
+6. **Remediate root cause:** Fix schemas, permissions, approval processes, purge unneeded copies, add tests, and monitor effectiveness.
 
-Phân biệt **“dữ liệu có thể bị truy cập”**, **“đã có truy cập”** và **“đã xác nhận bị tải hoặc sử dụng”**. Thiếu log truy cập không chứng minh chắc chắn không ai đọc dữ liệu. Thời hạn báo cáo và ngưỡng thông báo cần xác định theo pháp luật, loại dữ liệu và hoàn cảnh cụ thể; không áp dụng một mốc chung cho mọi sự cố.
+Distinguish between **"data could have been accessed,"** **"was accessed,"** and **"confirmed downloaded or used."** Missing access logs do not prove no one read the data. Reporting deadlines and notification thresholds must be determined by applicable law, data type, and specific context; do not apply one universal timeline to all incidents.
 
-## 12. Tình huống thực hành
+## 12. Practice Scenarios
 
-### Tình huống A — Dịch vụ giao hàng nhận dư dữ liệu khách hàng
+### Scenario A — Delivery Service Receives Excess Customer Data
 
-Đội tích hợp xây dựng API gửi thông tin đơn hàng cho đơn vị vận chuyển. Để tiết kiệm công sức mapping, nhóm gửi nguyên đối tượng \`CustomerProfile\` gồm tên, số điện thoại, địa chỉ, ngày sinh, điểm thưởng và lịch sử mua hàng. Đối tác chỉ cần liên hệ và giao đơn.
+An integration team builds an API sending order info to a shipping carrier. To save mapping effort, the team sends the entire `CustomerProfile` object including name, phone number, address, date of birth, loyalty points, and purchase history. The partner only needs to contact and deliver the order.
 
-**Phân tích:**
+**Analysis:**
 
-- Mục đích giao hàng không chứng minh được nhu cầu truyền tất cả trường.
-- Dữ liệu dư làm tăng số nơi lưu và rủi ro nếu nhà cung cấp bị sự cố.
-- Việc sử dụng HTTPS chỉ bảo vệ một phần đường truyền; không giải quyết vấn đề gửi dữ liệu thừa.
+- The delivery purpose does not justify transmitting all those fields.
+- Excess data increases storage locations and risk if the provider suffers an incident.
+- Using HTTPS only protects part of the transport; it does not solve sending surplus data.
 
-**Hướng xử lý:**
+**Resolution:**
 
-1. Xác định contract riêng cho giao hàng gồm các trường thật sự cần theo nghiệp vụ.
-2. Dùng mapping theo allowlist, kiểm thử payload đầu ra và yêu cầu API từ chối trường không được phê duyệt khi phù hợp.
-3. Rà soát dữ liệu dư đã chuyển, hạn lưu và khả năng phối hợp xử lý tại bên nhận.
-4. Cập nhật bản đồ luồng, điều kiện chia sẻ, kiểm thử và giám sát thay đổi schema.
+1. Define a dedicated delivery contract containing only fields genuinely needed by business logic.
+2. Use allowlist mapping, test output payloads, and have the API reject unapproved fields where appropriate.
+3. Review excess data already transferred, retention limits, and handling coordination at the recipient.
+4. Update flow maps, sharing conditions, tests, and schema change monitoring.
 
-**Bài học:** Controller và bên tham gia phải kiểm soát dữ liệu ngay ở biên chia sẻ; không đưa toàn bộ object nội bộ ra ngoài chỉ vì thao tác lập trình thuận tiện.
+**Lesson:** Controllers and participating parties must control data right at the sharing boundary; do not expose whole internal objects merely for programming convenience.
 
-### Tình huống B — Nhận tệp email từ đối tác để gửi bản tin
+### Scenario B — Receiving an Email File from a Partner for Newsletters
 
-Một đối tác gửi CSV chứa 50.000 email và nói rằng các địa chỉ này “đã đồng ý nhận tin”. Hệ thống marketing có thể nhập tệp ngay, nhưng chưa rõ người liên quan được thông báo về bên nhận và mục đích gửi bản tin cụ thể hay chưa.
+A partner sends a CSV with 50,000 emails stating these addresses "consented to receive news." The marketing system can import the file immediately, yet it is unclear whether affected individuals were informed about the recipient and specific newsletter purpose.
 
-**Phân tích:**
+**Analysis:**
 
-- File có đúng cấu trúc không có nghĩa nguồn và điều kiện sử dụng đã được xác minh.
-- Tiếp nhận và lưu tệp trước khi đánh giá có thể tạo ra một kho dữ liệu cá nhân không có mục đích được xác nhận.
-- Cần xác định vai trò các bên, cơ sở xử lý, điều kiện chia sẻ và khả năng đáp ứng quyền của cá nhân.
+- A properly structured file does not mean source and usage conditions have been verified.
+- Ingesting and storing the file before evaluation can create a personal data store lacking a confirmed purpose.
+- Roles, processing grounds, sharing conditions, and the ability to fulfill individual rights must be clarified.
 
-**Hướng xử lý:**
+**Resolution:**
 
-1. Tạm dừng nhập vào chiến dịch sản xuất; bảo vệ tệp tạm và giới hạn người truy cập trong thời gian xác minh.
-2. Yêu cầu thông tin chứng minh nguồn, mục đích, điều kiện xử lý, phạm vi được chia sẻ và những ràng buộc liên quan.
-3. Phối hợp đầu mối phụ trách quyết định có thể tiếp nhận hay phải xóa/trả lại tệp.
-4. Nếu được phép xử lý, chỉ nhập trường cần thiết, gắn hạn lưu và cơ chế quản lý lựa chọn/yêu cầu của người liên quan.
+1. Pause import into production campaigns; secure the temporary file and restrict access during verification.
+2. Request documentation proving source, purpose, processing conditions, shared scope, and related constraints.
+3. Coordinate with responsible contacts to decide whether to accept or delete/return the file.
+4. If permitted to process, import only necessary fields, attach retention limits, and establish preference/request management mechanisms.
 
-**Bài học:** Tính hợp lệ của việc **được nhận và được sử dụng** quan trọng không kém khả năng đọc một tệp CSV.
+**Lesson:** The validity of being **permitted to receive and use** is just as important as the ability to parse a CSV file.
 
-### Tình huống C — Xóa dữ liệu nhưng queue cũ tạo lại hồ sơ
+### Scenario C — Data Deleted, Yet an Old Queue Recreates the Profile
 
-Người dùng gửi yêu cầu xóa hợp lệ. Hệ thống tài khoản xóa bản ghi và phát sự kiện \`account.deleted\`. Tuy nhiên một consumer đã ngừng hoạt động, sau đó khởi động lại và phát lại sự kiện \`account.updated\` cũ, khiến hồ sơ xuất hiện trở lại ở hệ thống hỗ trợ khách hàng.
+A user submits a valid deletion request. The account system deletes the record and emits `account.deleted`. However, an offline consumer later restarts and replays an old `account.updated` event, causing the profile to reappear in the customer support system.
 
-**Phân tích:**
+**Analysis:**
 
-- Đây là lỗi **nhất quán vòng đời**, không chỉ lỗi lưu trữ.
-- Hàng đợi và cơ chế retry là một phần của phạm vi cần kiểm soát khi xóa dữ liệu.
-- Một luồng đồng bộ chỉ dựa vào thời điểm nhận có thể đảo ngược quyết định xóa mới hơn.
+- This is a **lifecycle consistency failure**, not just a storage bug.
+- Queues and retry mechanisms are part of the scope requiring control during data deletion.
+- A sync flow relying solely on arrival time can reverse a newer deletion decision.
 
-**Hướng xử lý:**
+**Resolution:**
 
-1. Khoanh vùng consumer và dừng xử lý lại các sự kiện có thể tái tạo hồ sơ.
-2. Thiết kế kiểm tra phiên bản hoặc trạng thái xóa được ưu tiên, cùng quy tắc replay phù hợp.
-3. Kiểm tra những bản sao đã nhận lại dữ liệu, xử lý xóa và xác minh kết quả.
-4. Thêm kịch bản kiểm thử consumer offline, retry, out-of-order và khôi phục từ backup.
+1. Isolate the consumer and stop replaying events that could recreate profiles.
+2. Design version checks or deletion-precedence states, along with appropriate replay rules.
+3. Check copies that received regenerated data, execute deletion, and verify results.
+4. Add test scenarios for offline consumers, retries, out-of-order events, and backup restores.
 
-**Bài học:** Quyền xóa chỉ được hỗ trợ hiệu quả nếu cả hệ thống **truyền, nhận, đồng bộ và khôi phục** cùng tôn trọng trạng thái dữ liệu.
+**Lesson:** The right to erasure is only effectively supported if **transmission, intake, synchronization, and recovery** systems all respect data state together.
 
-### Tình huống D — Công cụ đo lường ghi nguyên URL chứa mã cá nhân
+### Scenario D — Telemetry Tool Logs Full URLs Containing Personal Identifiers
 
-Một ứng dụng đưa email và mã phiên vào query string của đường dẫn xác nhận. Proxy ghi lại toàn bộ URL, công cụ phân tích nhận referrer và một dashboard vận hành được nhiều nhóm truy cập.
+An app puts emails and session tokens into the query string of confirmation links. Proxies log the full URL, analytics tools receive the referrer, and an operational dashboard is accessed by many teams.
 
-**Phân tích:**
+**Analysis:**
 
-- Dữ liệu cá nhân và bí mật đã lan sang các hệ thống ngoài nơi lưu chính.
-- Mã hóa HTTPS không ngăn chính các hệ thống hợp lệ ghi lại URL sau khi kết nối được giải mã.
-- Phải đánh giá cả mục đích của log và phạm vi đối tác nhận telemetry.
+- Personal data and secrets spread to systems outside the primary store.
+- HTTPS encryption does not prevent legitimate systems from logging URLs after the connection is decrypted.
+- Both log purposes and the scope of telemetry-receiving partners must be evaluated.
 
-**Hướng xử lý:** Ngừng đưa bí mật và định danh không cần thiết vào URL, dùng cơ chế quản lý phiên an toàn, hạn chế log theo route/allowlist, rà soát các bản sao đã ghi, quyền truy cập và hạn lưu; kiểm thử lại bằng lưu lượng thực tế.
+**Resolution:** Stop placing secrets and unnecessary identifiers in URLs, use secure session management, restrict logs by route/allowlist, review already-recorded copies, access permissions, and retention limits; re-test with live traffic.
 
-**Bài học:** Điểm nhận không chỉ là API nghiệp vụ; proxy, analytics, trace và hệ thống báo lỗi cũng có thể đang **tiếp nhận dữ liệu cá nhân**.
+**Lesson:** Intake points are not just business APIs; proxies, analytics, traces, and error-reporting systems may also be **ingesting personal data**.
 
-## 13. Bảng kiểm trước khi triển khai luồng truyền nhận mới
+## 13. Pre-Deployment Checklist for New Transmission/Intake Flows
 
-| Câu hỏi cần trả lời | Bằng chứng kiểm tra |
+| Question to Answer | Verification Evidence |
 | --- | --- |
-| Luồng có mục đích cụ thể và chủ sở hữu rõ ràng không? | Bản đồ luồng, tài liệu nghiệp vụ, quyết định phê duyệt |
-| Nguồn dữ liệu và điều kiện sử dụng đã được xác minh chưa? | Hồ sơ nguồn, cơ sở xử lý và ràng buộc liên quan |
-| Đã xác định đúng bên kiểm soát, bên xử lý và bên nhận chưa? | Bản đồ vai trò, hợp đồng hoặc chỉ dẫn thích hợp |
-| Mỗi trường có thật sự cần; có dữ liệu nhạy cảm hoặc token không? | Data contract và kết quả review danh sách trường |
-| Người dùng được thông báo và có lựa chọn phù hợp không? | Nội dung thông báo, luồng giao diện và kết quả kiểm thử |
-| Kênh truyền có bảo vệ và xác thực đầu cuối phù hợp không? | Cấu hình TLS, chứng thực dịch vụ và kiểm tra quyền |
-| Bên nhận có schema, allowlist và cơ chế chặn dữ liệu dư không? | Kiểm thử với trường ngoài contract và đầu vào lỗi |
-| Có kiểm soát giả mạo, phát lại, trùng hoặc out-of-order không? | Kết quả kiểm thử webhook, queue và đồng bộ |
-| Log, URL, trace, SDK và vùng lỗi có làm rò rỉ dữ liệu không? | Kiểm tra payload thực tế và chính sách redaction |
-| Có kiểm soát quyền truy cập, mục đích dùng tiếp và bên nhận khác không? | Danh sách consumer, quyền truy cập và thay đổi schema |
-| Đã có hạn lưu cho dữ liệu chính, queue, tệp tạm, log và backup chưa? | Lịch retention và cơ chế xóa được kiểm chứng |
-| Có cơ chế hỗ trợ quyền cá nhân và ngăn dữ liệu bị tái tạo sau xóa không? | Quy trình tra cứu/xóa, kiểm thử replay và restore |
-| Có cần đánh giá tác động hoặc xem xét chuyển dữ liệu đặc biệt không? | Hồ sơ PIA/DPIA hoặc quyết định rà soát có căn cứ |
-| Khi sự cố xảy ra, ai khoanh vùng và phối hợp thông báo? | Runbook, đầu mối, bài diễn tập và quy trình điều tra |
+| Does the flow have a specific purpose and clear owner? | Flow diagram, business documentation, approval decision |
+| Have the data source and usage conditions been verified? | Source record, processing basis, and related constraints |
+| Are controllers, processors, and recipients accurately identified? | Role map, appropriate contracts or instructions |
+| Is every field genuinely needed; are there sensitive data or tokens? | Data contract and field-list review results |
+| Are users appropriately informed and given suitable choices? | Notice content, UI flow, and test results |
+| Does the channel have proper protection and endpoint authentication? | TLS config, service credentials, and permission checks |
+| Does the receiver have schemas, allowlists, and excess-data blocking? | Tests with out-of-contract fields and malformed inputs |
+| Are spoofing, replay, duplicates, and out-of-order events controlled? | Webhook, queue, and sync test results |
+| Do logs, URLs, traces, SDKs, and error zones leak data? | Live payload checks and redaction policies |
+| Are access permissions, onward uses, and other recipients controlled? | Consumer list, access permissions, and schema change controls |
+| Are retention limits set for primary data, queues, temp files, logs, and backups? | Retention schedule and verified deletion mechanisms |
+| Are mechanisms in place for individual rights and preventing post-deletion recreation? | Lookup/deletion workflows, replay and restore tests |
+| Is an impact assessment or special data transfer review needed? | PIA/DPIA records or justified review decisions |
+| When an incident occurs, who isolates and coordinates notifications? | Runbook, contacts, drills, and investigation workflow |
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Pitfalls to Avoid
 
-**“Đã dùng HTTPS nên việc truyền dữ liệu đáp ứng mọi yêu cầu quyền riêng tư.”** HTTPS bảo vệ một phần đường truyền. Mục đích, bên nhận, trường dữ liệu, cách lưu và quyền của cá nhân vẫn phải được kiểm soát.
+**"HTTPS is used, so transmission meets all privacy requirements."** HTTPS protects part of the transport path. Purpose, recipients, fields, storage, and individual rights must still be governed.
 
-**“Dữ liệu được gửi đến API nghĩa là có thể nhập ngay.”** Cần kiểm tra nguồn, quyền gửi, cấu trúc, phạm vi được phép và mục đích trước khi chấp nhận.
+**"Data was sent to the API, meaning it can be ingested immediately."** Source, sending authorization, structure, permitted scope, and purpose must be checked before acceptance.
 
-**“Bên nhận là đối tác đã ký hợp đồng nên có thể gửi toàn bộ hồ sơ.”** Hợp đồng không thay thế yêu cầu giới hạn dữ liệu theo mục đích và kiểm tra vai trò/phạm vi xử lý.
+**"The recipient is a contracted partner, so full profiles can be sent."** Contracts do not replace limiting data by purpose and checking processing roles/scope.
 
-**“Schema hợp lệ là dữ liệu đã phù hợp về mặt quyền riêng tư.”** Schema chỉ xác minh định dạng hoặc một số quy tắc nghiệp vụ; không quyết định điều kiện thu thập hoặc chia sẻ.
+**"Valid schema means the data is privacy-compliant."** Schemas only verify format or certain business rules; they do not determine collection or sharing conditions.
 
-**“Chỉ database mới cần retention.”** Hàng đợi, log, tệp tạm, analytics, bản sao lưu và hệ thống đối tác cũng cần được quản lý vòng đời.
+**"Only databases need retention."** Queues, logs, temporary files, analytics, backups, and partner systems also need lifecycle management.
 
-**“Ẩn trường trong giao diện dashboard nghĩa là dữ liệu chưa từng được ghi nhận.”** Dữ liệu có thể vẫn có trong raw log hoặc công cụ bên nhận; phải kiểm tra nguồn và bản sao thực tế.
+**"Hiding a field in the dashboard UI means it was never recorded."** Data may still exist in raw logs or recipient tools; inspect actual sources and copies.
 
-**“Xóa bản ghi gốc là đủ.”** Event cũ, cơ chế đồng bộ, backup hoặc consumer chưa hoạt động có thể đưa dữ liệu trở lại nếu không có thiết kế chống tái tạo.
+**"Deleting the primary record is enough."** Old events, sync mechanisms, backups, or offline consumers can bring data back without anti-recreation design.
 
-**“Không có log tải dữ liệu chứng tỏ dữ liệu không bị truy cập.”** Log có thể thiếu hoặc không ghi đủ; cần tách bằng chứng xác nhận và giả định.
+**"No data-download log proves the data was never accessed."** Logs can be missing or incomplete; separate confirmed evidence from assumptions.
 
-## Kết luận
+## Conclusion
 
-**Truyền nhận và tiếp nhận dữ liệu** là những điểm chuyển giao quan trọng trong vòng đời dữ liệu cá nhân. Bảo vệ dữ liệu tại đây không dừng ở mã hóa kết nối: tổ chức phải xác minh **nguồn, mục đích, quyền được gửi/nhận, danh sách trường cần thiết, trách nhiệm của bên nhận và cách dữ liệu được sử dụng sau tiếp nhận**.
+**Data transmission and intake** are critical handoff points in the personal data lifecycle. Protecting data here does not stop at encrypting connections: organizations must verify **provenance, purpose, send/receive authorization, minimal field lists, recipient accountability, and how data is used post-intake**.
 
-Một luồng được thiết kế tốt có **contract rõ ràng, xác thực và phân quyền phù hợp, kiểm tra dữ liệu đầu vào, giới hạn chia sẻ, kiểm soát log và bản sao, thời hạn lưu, cơ chế xóa và truy vết quyền của chủ thể dữ liệu**. Khi những yêu cầu đó được thực thi từ thiết kế đến vận hành, Privacy by Design trở thành kiểm soát có thể đo và kiểm chứng trong từng lần dữ liệu cá nhân đi từ hệ thống này sang hệ thống khác.
+A well-designed flow has **clear contracts, appropriate authentication and authorization, input validation, sharing limits, log and copy controls, retention deadlines, deletion mechanisms, and data subject rights traceability**. When these requirements are enforced from design to operations, Privacy by Design becomes a measurable and verifiable control every time personal data moves from one system to another.

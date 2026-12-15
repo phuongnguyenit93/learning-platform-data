@@ -1,22 +1,22 @@
 # NoSQL injection
 
-## 1. Không dùng SQL không có nghĩa là không có injection
+## 1. Not using SQL does not mean there is no injection
 
-NoSQL injection xuất hiện khi dữ liệu không đáng tin được đưa vào vị trí có thể điều khiển cấu trúc hoặc hành vi của một thao tác truy vấn. Đầu vào đáng lẽ chỉ là giá trị tìm kiếm lại trở thành toán tử, biểu thức, tên trường, đoạn chương trình hoặc một phần cấu trúc thực thi.
+NoSQL injection occurs when untrusted data is placed in a position where it can control the structure or behavior of a query operation. Input that should only be a search value instead becomes an operator, expression, field name, code fragment, or part of the execution structure.
 
-Trong thiết kế yêu cầu bảo mật, câu hỏi quan trọng là: **ai được quyền quyết định ý nghĩa của thao tác gửi đến database?** Client có thể được chọn giá trị và một số chức năng tìm kiếm đã công bố; việc đó không mặc nhiên cho phép client gửi ngôn ngữ truy vấn gốc của database.
+In security requirements design, the crucial question is: **who is authorized to determine the meaning of the operation sent to the database?** Clients may choose values and published search features; that does not implicitly grant clients permission to send the database's native query language.
 
-Bài học sử dụng MongoDB làm ví dụ cụ thể vì cấu trúc filter giúp quan sát rõ ranh giới giữa dữ liệu và chỉ dẫn. Không suy rằng mọi hệ NoSQL có cùng toán tử, driver hoặc cơ chế khai thác. Với một hệ thống khác, cần xác định cú pháp, API và những vị trí mà dữ liệu có thể được diễn giải như chỉ dẫn của chính hệ thống đó.
+This lesson uses MongoDB as a concrete example because filter structures make the boundary between data and instructions easy to observe. Do not infer that every NoSQL system shares the same operators, drivers, or exploitation mechanisms. For another system, you must identify its syntax, APIs, and the places where data could be interpreted as instructions for that specific system.
 
-Một yêu cầu có thể kiểm chứng là:
+A verifiable requirement is:
 
-> Mọi điểm tiếp nhận dữ liệu không đáng tin phải ánh xạ đầu vào sang tập thao tác truy vấn do server định nghĩa. Client không được cung cấp trực tiếp filter, update document, pipeline hoặc biểu thức thực thi. Tên trường, toán tử và phạm vi truy cập phải được server kiểm soát; giá trị phải được kiểm tra theo schema trước khi đưa vào query builder.
+> Every entry point accepting untrusted data must map inputs onto a server-defined set of query operations. Clients must not directly supply filters, update documents, pipelines, or executable expressions. Field names, operators, and access scopes must be controlled by the server; values must be schema-validated before being passed to a query builder.
 
-Yêu cầu này cần được chứng minh trên cả API, tác vụ bất đồng bộ, bộ lọc đã lưu và công cụ quản trị có cùng quyền truy cập dữ liệu, không chỉ trên một form tìm kiếm.
+This requirement must be demonstrated across APIs, asynchronous jobs, saved filters, and administrative tools sharing the same data access privileges, not solely on a single search form.
 
-## 2. Phân biệt giá trị, toán tử và phạm vi quyền
+## 2. Distinguishing values, operators, and permission scopes
 
-Giả sử một API tìm đơn hàng nhận mã khách hàng và trạng thái:
+Suppose an order lookup API accepts a customer reference and status:
 
 ```json
 {
@@ -25,9 +25,9 @@ Giả sử một API tìm đơn hàng nhận mã khách hàng và trạng thái:
 }
 ```
 
-Hợp đồng mong muốn là so sánh hai giá trị đã kiểm tra với các field cố định. Nếu API nhận một object ở chỗ đáng lẽ là string và chuyển nguyên nó thành điều kiện truy vấn, ý nghĩa có thể thay đổi.
+The intended contract is comparing two validated values against fixed fields. If the API accepts an object where a string is expected and passes it directly as a query condition, the meaning can change.
 
-Ví dụ kiểm thử tổng hợp sau thay string bằng object:
+The following synthetic test example replaces a string with an object:
 
 ```json
 {
@@ -36,130 +36,130 @@ Ví dụ kiểm thử tổng hợp sau thay string bằng object:
 }
 ```
 
-Trong một filter MongoDB không an toàn, cấu trúc `{"customerRef": {"$ne": null}}` là điều kiện truy vấn khác với tìm một mã khách hàng cụ thể. Tài liệu MongoDB mô tả chính rủi ro object thay thế scalar khi chuyển JSON không được kiểm tra sang BSON. Xem [MongoDB — Validate Untrusted Input Before Converting JSON to BSON](https://www.mongodb.com/docs/drivers/client-libraries-best-practices/#validate-untrusted-input-before-converting-json-to-bson).
+In an unsafe MongoDB filter, the structure `{"customerRef": {"$ne": null}}` is a different query condition from searching for a specific customer reference. MongoDB documentation describes the specific risk of objects replacing scalars when converting unvalidated JSON to BSON. See [MongoDB — Validate Untrusted Input Before Converting JSON to BSON](https://www.mongodb.com/docs/drivers/client-libraries-best-practices/#validate-untrusted-input-before-converting-json-to-bson).
 
-Điểm dễ nhầm là một chuỗi chứa các ký tự `$`, `{` hoặc `}` không tự trở thành toán tử. Rủi ro phụ thuộc nơi và cách giá trị được đưa vào thao tác. Một string được giữ đúng là string trong điều kiện equality khác với một object được dùng như query document hoặc một string bị parse lại thành filter.
+A common confusion is thinking a string containing `$`, `{`, or `}` automatically becomes an operator. Risk depends on where and how the value enters the operation. A string kept strictly as a string in an equality condition differs from an object used as a query document or a string re-parsed into a filter.
 
-| Thành phần | Ai nên quyết định trong API minh họa? | Ví dụ |
+| Component | Who should decide in the illustrative API? | Example |
 |---|---|---|
-| Giá trị tìm kiếm | Client đề nghị, server kiểm tra | Mã khách hàng cần tìm |
-| Field database | Server | `customerRef`, `status` |
-| Toán tử | Server | Equality cho mã khách hàng |
-| Tenant và phạm vi dữ liệu | Server từ ngữ cảnh quyền đã xác minh | Tenant mà chủ thể được phép đọc |
-| Sort, projection và giới hạn | Server định nghĩa tập lựa chọn | Sắp theo thời gian, tối đa số kết quả đã quy định |
-| Pipeline hoặc mã thực thi | Không thuộc quyền gửi trực tiếp của client thông thường | Không nhận một pipeline MongoDB tùy ý |
+| Search value | Proposed by client, validated by server | Customer reference to find |
+| Database fields | Server | `customerRef`, `status` |
+| Operators | Server | Equality for customer reference |
+| Tenant and data scope | Server from verified permission context | Tenant the principal is permitted to read |
+| Sort, projection, and limits | Server defines selection set | Sort by time, capped at defined maximum results |
+| Pipeline or executable code | Not within ordinary client submission rights | Do not accept an arbitrary MongoDB pipeline |
 
-Kiểm tra input không thay thế phân quyền. Một filter được dựng an toàn về injection vẫn có thể đọc dữ liệu ngoài quyền nếu thiếu điều kiện tenant hoặc kiểm tra quyền tài nguyên.
+Input validation does not replace authorization. A filter built safely against injection can still read unauthorized data if it lacks tenant conditions or resource permission checks.
 
-## 3. Những đường đi thường làm mất ranh giới
+## 3. Paths that commonly break the boundary
 
-### 3.1. Dùng nguyên request làm query
+### 3.1. Using the raw request as a query
 
-Mẫu Java sau minh họa một cách thiết kế cần tránh nếu body thuộc quyền điều khiển của người gọi:
+The following Java pattern illustrates a design to avoid if the body is controlled by the caller:
 
 ```java
-// Không dùng mẫu này cho body không đáng tin.
+// Do not use this pattern for untrusted bodies.
 Document filter = Document.parse(requestBody);
 collection.find(filter);
 ```
 
-Vấn đề không nằm ở việc parser đọc JSON thành công hay thất bại. Vấn đề là toàn bộ cấu trúc mà người gọi gửi được trao quyền điều khiển filter. Việc parse thành một đối tượng BSON không đồng nghĩa đối tượng đó đáp ứng schema của endpoint.
+The issue is not whether the parser succeeds or fails at reading JSON. The issue is granting the entire caller-submitted structure control over the filter. Parsing into a BSON object does not mean that object satisfies the endpoint's schema.
 
-Một biến thể khác là server tự tạo filter ngoài cùng nhưng chép các object con từ request vào các vị trí điều kiện. Khi đó, nhìn bề ngoài server vẫn đang “dùng query object”, nhưng client có thể kiểm soát cấu trúc bên trong.
+Another variant is the server creating the outer filter itself but copying child objects from the request into condition positions. Outwardly, the server appears to be “using a query object,” yet the client can control the inner structure.
 
-### 3.2. Ghép chuỗi rồi parse hoặc đánh giá lại
+### 3.2. Concatenating strings then parsing or re-evaluating
 
-Nếu server ghép dữ liệu vào chuỗi JSON của filter, dấu phân cách và cú pháp có thể làm thay đổi cấu trúc sau bước parse. Nếu server còn đánh giá chuỗi thành mã, bề mặt rủi ro có thể mở rộng hơn truy vấn thông thường.
+If the server concatenates data into a filter JSON string, delimiters and syntax can alter the structure after parsing. If the server also evaluates strings as code, the risk surface expands beyond ordinary queries.
 
-Biện pháp là dựng thao tác bằng API có cấu trúc với các vị trí giá trị đã xác định. Tuy nhiên, vẫn phải kiểm tra kiểu giá trị và những tham số mang ý nghĩa cấu trúc. Không chuyển vấn đề từ nối chuỗi sang một hàm builder nhận mọi object tùy ý.
+The countermeasure is building operations using structured APIs with defined value slots. Still, value types and structurally significant parameters must be checked. Do not merely shift the problem from string concatenation to a builder function accepting arbitrary objects.
 
-OWASP nhấn mạnh rằng query object không tự ngăn operator injection khi giá trị không đáng tin vẫn là object. Khuyến nghị này đi cùng việc kiểm tra scalar và không chấp nhận raw query JSON từ client. Xem [OWASP — NoSQL Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/NoSQL_Security_Cheat_Sheet.html#prevent-nosql-injection).
+OWASP emphasizes that query objects do not automatically prevent operator injection when untrusted values remain objects. This recommendation goes alongside checking scalars and rejecting raw query JSON from clients. See [OWASP — NoSQL Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/NoSQL_Security_Cheat_Sheet.html#prevent-nosql-injection).
 
-### 3.3. Cho client chọn tên field, sort hoặc update path
+### 3.3. Letting clients choose field names, sort, or update paths
 
-Một API nhận `field`, `operator`, `value` rồi dùng trực tiếp cả ba làm cấu trúc database đã mở quyền lớn hơn một form tìm kiếm đơn giản. Việc `value` là string không bảo vệ được `field` hoặc `operator`.
+An API that takes `field`, `operator`, and `value` and directly uses all three as database structure grants broader control than a simple search form. Having `value` as a string does not protect `field` or `operator`.
 
-Tương tự, API cập nhật profile không nên nhận nguyên update document. Server cần chọn những thuộc tính được sửa và tạo thao tác tương ứng, thay vì để request quyết định field quản trị, đường dẫn lồng hoặc kiểu cập nhật.
+Similarly, a profile update API should not accept an entire update document. The server must select editable attributes and build the corresponding operation, rather than letting the request dictate administrative fields, nested paths, or update types.
 
-Projection cũng là một quyết định về dữ liệu đầu ra. Cho client yêu cầu mọi field có thể làm lộ thuộc tính nhạy cảm dù điều kiện tìm kiếm hoàn toàn đúng.
+Projection is also an output data decision. Letting the client request arbitrary fields can expose sensitive attributes even when the search condition is completely sound.
 
-### 3.4. Parse lại dữ liệu đã lưu
+### 3.4. Re-parsing stored data
 
-Một bộ lọc được lưu trong database không tự trở thành dữ liệu đáng tin. Nếu người dùng từng kiểm soát nội dung đó, một tác vụ xuất báo cáo đọc lại và diễn giải nó thành query vẫn có thể tạo injection ở thời điểm sau.
+A filter stored in the database does not automatically become trusted data. If a user once controlled its contents, a report export job reading and interpreting it back into a query can still cause injection later.
 
-Thiết kế cần giữ provenance: ai được tạo, ai được sửa, phiên bản schema nào đã được kiểm tra và bước sử dụng nào có quyền diễn giải. Việc dữ liệu đã đi qua lưu trữ không phải bằng chứng rằng có thể chạy nó như một thao tác database.
+The design must preserve provenance: who can create, who can edit, which schema version was validated, and which consumption step is authorized to interpret it. Data having passed through storage is not evidence that it can be executed as a database operation.
 
-## 4. Biến mục tiêu phòng vệ thành hợp đồng đầu vào
+## 4. Turning defensive goals into an input contract
 
-Một endpoint tìm đơn hàng có thể định nghĩa hợp đồng như sau:
+An order search endpoint can define a contract as follows:
 
-| Field API | Kiểu và điều kiện | Ánh xạ do server sở hữu |
+| API field | Type and constraints | Server-owned mapping |
 |---|---|---|
-| `customerRef` | String bắt buộc, không trắng, chiều dài có giới hạn | Equality trên field `customerRef` |
-| `status` | Một giá trị enum đã công bố | Equality trên field `status` |
-| `sort` | `CREATED_ASC` hoặc `CREATED_DESC` | Tập field sort cố định |
-| `limit` | Số nguyên trong khoảng đã định nghĩa | Giới hạn số kết quả |
-| Field khác | Bị từ chối theo chính sách endpoint | Không được chép thêm vào filter |
+| `customerRef` | Required string, non-blank, bounded length | Equality on `customerRef` field |
+| `status` | One published enum value | Equality on `status` field |
+| `sort` | `CREATED_ASC` or `CREATED_DESC` | Fixed set of sort fields |
+| `limit` | Integer within defined range | Result count limit |
+| Other fields | Rejected per endpoint policy | Not copied into filter |
 
-Tenant không nằm trong tập field mà client được tự quyết định. Nếu API có chức năng chọn tenant cho người dùng đa tenant, giá trị đề nghị phải được kiểm tra với quyền trước khi tạo scope; không dùng trực tiếp từ body như một sự thật đã được xác thực.
+Tenant is not among the fields the client can decide on its own. If the API features tenant selection for multi-tenant users, the proposed value must be checked against permissions before constructing the scope; do not use it straight from the body as an already-verified fact.
 
-Hợp đồng cũng cần quy định:
+The contract must also specify:
 
-- Có chấp nhận `null`, array hoặc object thay scalar không.
-- Field thiếu có làm query rộng hơn không, và điều đó có đúng nghiệp vụ không.
-- Có cho phép chuyển đổi object hoặc number thành string không.
-- Field trùng tên được xử lý tại parser như thế nào.
-- Có lớp nào tự giải mã hoặc parse lại giá trị sau khi đã kiểm tra không.
-- Các dạng nhập HTTP JSON, query parameter, message và file có cùng ý nghĩa không.
+- Whether `null`, arrays, or objects are accepted in place of scalars.
+- Whether missing fields broaden the query, and whether that matches business intent.
+- Whether coercing objects or numbers to strings is permitted.
+- How duplicate field names are handled by the parser.
+- Whether any layer automatically decodes or re-parses values after validation.
+- Whether HTTP JSON, query parameter, message, and file input formats carry identical semantics.
 
-Không để parser âm thầm tạo object từ một query parameter lồng nếu endpoint chỉ nhận string. Cần kiểm tra đầu vào sau bước parse thực tế, vì cùng biểu diễn trên đường truyền có thể trở thành những kiểu khác nhau tùy cấu hình framework.
+Do not let the parser silently construct objects from nested query parameters if the endpoint only accepts strings. Input must be checked after actual parsing, because the same wire representation can yield different types depending on framework configuration.
 
-### Từ chối cấu trúc không có trong hợp đồng
+### Rejecting out-of-contract structures
 
-Với hợp đồng ở bảng trên, `customerRef` là object phải bị từ chối trước khi gọi database. Không “làm sạch” bằng cách bỏ key bắt đầu bằng `$` rồi tiếp tục với một object rỗng. Thao tác đó có thể đổi ý nghĩa hoặc làm mất một điều kiện lọc bắt buộc.
+Under the contract in the table above, `customerRef` as an object must be rejected before calling the database. Do not “sanitize” by stripping keys starting with `$` and continuing with an empty object. That operation can alter semantics or drop a mandatory filter condition.
 
-Một chuỗi bình thường có ký tự giống toán tử cần được xử lý theo schema của field và ngữ nghĩa tìm kiếm đã công bố. Không nên áp dụng một denylist ký tự chung cho mọi dữ liệu rồi xem đó là biện pháp chính. Denylist vừa có thể bỏ sót cấu trúc nguy hiểm, vừa có thể từ chối dữ liệu hợp lệ.
+A normal string containing operator-like characters must be handled per the field's schema and published search semantics. Do not apply a generic character denylist across all data and treat it as the primary defense. A denylist can both miss dangerous structures and reject valid data.
 
-## 5. Giữ phạm vi truy cập độc lập với điều kiện người dùng
+## 5. Keeping access scope independent of user conditions
 
-Giả sử `S` là scope do server xác lập và `U` là điều kiện tìm kiếm hợp lệ mà người dùng được chọn. Kết quả phải thỏa:
+Let `S` be the server-established scope and `U` be a valid search condition the user is allowed to choose. Results must satisfy:
 
 ```text
 S AND U
 ```
 
-Nếu endpoint hỗ trợ nhiều điều kiện thay thế, cần giữ grouping:
+If the endpoint supports multiple alternative conditions, grouping must be preserved:
 
 ```text
-Đúng với mục tiêu scope: S AND (U1 OR U2)
-Không tương đương:      (S AND U1) OR U2
+Matches scope goal: S AND (U1 OR U2)
+Not equivalent:     (S AND U1) OR U2
 ```
 
-Ở biểu thức thứ hai, một bản ghi thỏa `U2` có thể không cần thỏa `S`. Đây là lỗi thiết kế quyền ngay cả khi mọi toán tử đều được server tạo bằng builder.
+In the second expression, a record matching `U2` might not need to satisfy `S`. This is an authorization design flaw even when every operator is created by the server using a builder.
 
-Không trộn hai map bằng cách cho dữ liệu client ghi đè `tenantId` hoặc các điều kiện bảo vệ. Cũng không có đường fallback “filter không hợp lệ thì tìm tất cả”. Lỗi dựng filter phải dẫn tới từ chối có kiểm soát, không phải mở rộng phạm vi.
+Do not merge two maps in a way that lets client data overwrite `tenantId` or protective conditions. Also avoid fallback paths where “an invalid filter searches everything.” Filter construction errors must result in controlled rejection, not scope expansion.
 
-Scope phải tồn tại cho cả truy vấn đếm, xuất file, xem chi tiết, cập nhật và xóa, nếu chúng cùng chịu ràng buộc quyền. Chỉ bảo vệ endpoint trả danh sách nhưng bỏ điều kiện ở endpoint đếm vẫn có thể làm lộ thông tin ngoài phạm vi.
+Scope must exist across count, export, detail view, update, and delete queries if they share authorization constraints. Protecting only the list endpoint while omitting the condition on the count endpoint can still leak out-of-scope information.
 
-Trong hệ thống thật, tenant có thể chưa đủ để xác định toàn bộ quyền. Có thể cần thêm quyền theo chủ sở hữu, nhóm, phân loại dữ liệu hoặc thao tác cụ thể. Scope trong ví dụ chỉ là một phần mô hình quyền, không phải kết luận rằng thêm `tenantId` là giải quyết mọi access control.
+In real systems, tenant alone may not suffice to determine full permissions. Owner, group, data classification, or operation-specific permissions may also be needed. Scope in this example is only one part of an authorization model, not a conclusion that adding `tenantId` solves all access control.
 
-## 6. Query builder hữu ích nhưng không phải bộ quyết định chính sách
+## 6. Query builders are helpful, not policy decision makers
 
-MongoDB Java driver cung cấp `Filters` để dựng các điều kiện như `eq` và `and`, trả về đối tượng `Bson`. Điều này giúp code xác định rõ field và thao tác thay vì ghép chuỗi query. Xem [MongoDB Java Driver — Filters Builders](https://www.mongodb.com/docs/drivers/java/sync/current/builders/filters/).
+The MongoDB Java driver provides `Filters` to build conditions such as `eq` and `and`, returning `Bson` objects. This helps code explicitly specify fields and operations rather than concatenating query strings. See [MongoDB Java Driver — Filters Builders](https://www.mongodb.com/docs/drivers/java/sync/current/builders/filters/).
 
-Tài liệu driver cũng nêu builder không tự sanitize dữ liệu truyền vào. Vì vậy, ứng dụng vẫn phải xác định kiểu, field và chức năng được phép trước khi gọi builder. Xem [MongoDB Java Driver — Builders, Input Validation](https://www.mongodb.com/docs/drivers/java/sync/current/builders/#overview).
+Driver documentation also notes that builders do not automatically sanitize passed-in data. Therefore, the application must still verify types, fields, and permitted operations before calling the builder. See [MongoDB Java Driver — Builders, Input Validation](https://www.mongodb.com/docs/drivers/java/sync/current/builders/#overview).
 
-Không nên chuyển nguyên một `Document` nhận từ request vào vị trí vốn phải là string chỉ vì một overload hoặc generic type của thư viện cho phép biên dịch. Kiểu Java đủ rộng không đồng nghĩa ý nghĩa nghiệp vụ được phép đủ rộng.
+Do not pass an entire `Document` received from a request into a slot meant to be a string simply because a library overload or generic type allows compilation. A broad Java type does not imply broad permitted business semantics.
 
-Tài liệu MongoDB phân biệt equality tường minh với một số dạng match ngầm định và khuyến nghị dạng `$eq` tường minh cho input do người dùng cung cấp. Đây là lý do cần hiểu ngữ nghĩa filter cụ thể, không chỉ nhìn xem nó có phải JSON hợp lệ không. Xem [MongoDB Manual — `$eq`, Security Implications](https://www.mongodb.com/docs/manual/reference/operator/query/eq/#security-implications).
+MongoDB documentation distinguishes explicit equality from certain implicit matching forms and recommends explicit `$eq` for user-supplied input. This is why understanding exact filter semantics matters, not just checking whether input is valid JSON. See [MongoDB Manual — `$eq`, Security Implications](https://www.mongodb.com/docs/manual/reference/operator/query/eq/#security-implications).
 
-Trong thiết kế minh họa, server chỉ đưa các giá trị string đã kiểm tra vào các phép equality cố định. Không nhận regex object, query document hoặc tên toán tử ở những vị trí đó.
+In the illustrative design, the server passes only validated string values into fixed equality checks. It does not accept regex objects, query documents, or operator names in those positions.
 
-## 7. Ví dụ Java: tạo query từ một command hẹp
+## 7. Java example: building a query from a narrow command
 
-Ví dụ sử dụng Java 17 và API của MongoDB Java Sync Driver. Nó minh họa bước dựng query, không cấu hình kết nối hoặc thực hiện một hệ thống phân quyền hoàn chỉnh.
+The example uses Java 17 and MongoDB Java Sync Driver APIs. It illustrates query construction, without configuring connections or implementing a full authorization system.
 
-Lớp tiếp nhận phía trước phải kiểm tra JSON theo schema: không ép object thành string, không nhận field không biết và không biến một query document thành `SearchInput`. `AccessScope` phải do luồng xác thực và phân quyền phía server tạo; không bind record này từ request body.
+The upstream ingestion layer must schema-validate JSON: do not coerce objects to strings, reject unknown fields, and do not turn a query document into `SearchInput`. `AccessScope` must be created by the server-side authentication and authorization flow; do not bind this record from the request body.
 
 ```java
 import com.mongodb.client.model.Filters;
@@ -230,35 +230,35 @@ public final class OrderSearchQueries {
 }
 ```
 
-Giới hạn 64 đơn vị UTF-16 cho mã khách hàng và tối đa 100 kết quả là lựa chọn minh họa của endpoint. Hệ thống thật cần chọn giới hạn theo nghiệp vụ và ngân sách tài nguyên; các con số này không phải chuẩn chung.
+The limits of 64 UTF-16 units for customer reference and a maximum of 100 results are illustrative endpoint choices. Real systems must choose limits based on business needs and resource budgets; these numbers are not universal standards.
 
-Repository có thể áp dụng kết quả bằng các vị trí đã biết của driver:
+The repository can apply the result at the known driver positions:
 
 ```java
-// plan được tạo bằng OrderSearchQueries.build sau các cổng kiểm soát.
+// plan is created by OrderSearchQueries.build after control gates.
 collection.find(plan.filter())
     .sort(plan.sort())
     .limit(plan.limit());
 ```
 
-Đoạn gọi này chưa thể hiện projection, timeout, phân trang hoặc ánh xạ response. Những yêu cầu đó cần được bổ sung ở repository và API thực tế. Không trả nguyên mọi field của document chỉ vì filter đã được dựng an toàn.
+This call does not yet cover projection, timeout, pagination, or response mapping. Those requirements must be added in the actual repository and API. Do not return every field of a document solely because the filter was safely built.
 
-Điểm bảo vệ trong thiết kế là:
+Protective points in the design are:
 
-- Field và toán tử được chọn trong code, không đến từ string tùy ý của request.
-- Giá trị tìm kiếm có kiểu hẹp trước khi được đưa vào builder.
-- Tenant là một điều kiện bắt buộc lấy từ scope đã kiểm tra.
-- Sort chỉ chọn giữa hai cấu trúc có sẵn.
-- Không có bước nối JSON hoặc parse lại `customerRef` thành query.
-- Thiếu scope hoặc input không hợp lệ dẫn đến lỗi; không thay bằng filter rỗng.
+- Fields and operators are chosen in code, not derived from arbitrary request strings.
+- Search values are narrowly typed before entering the builder.
+- Tenant is a mandatory condition taken from a verified scope.
+- Sort chooses only between two predefined structures.
+- There is no JSON concatenation or re-parsing of `customerRef` into a query.
+- Missing scope or invalid input results in an error; never replaced with an empty filter.
 
-Một record có tên `AccessScope` không tự làm dữ liệu bên trong đáng tin. Nếu lớp HTTP bind `tenantId` từ body vào record rồi truyền đến đây, yêu cầu về nguồn scope đã bị vi phạm dù code dựng filter không đổi.
+A record named `AccessScope` does not make the data inside it trusted. If the HTTP layer binds `tenantId` from the request body into the record and passes it here, the scope-source requirement is violated even though the filter-building code is unchanged.
 
-Tương tự, kiểm tra trong `build` không thay thế schema ở điểm tiếp nhận. Nó không thể biết client ban đầu gửi object nhưng binder đã biến object đó thành string. Kiểm thử tích hợp cần xác minh cả đường chuyển từ thông điệp sang command.
+Similarly, checks inside `build` do not replace schema validation at the entry point. It cannot detect that the client originally sent an object if a binder coerced that object into a string. Integration tests must verify the entire path from message to command.
 
-## 8. Nếu nghiệp vụ cần bộ lọc nâng cao
+## 8. If business needs require advanced filters
 
-Không nên biến yêu cầu “người dùng chọn điều kiện tìm kiếm” thành “người dùng gửi toàn bộ query MongoDB”. Có thể thiết kế một ngôn ngữ nghiệp vụ hẹp, chẳng hạn:
+Do not turn the requirement “users select search conditions” into “users submit raw MongoDB queries.” A narrow domain language can be designed instead, for example:
 
 ```json
 {
@@ -272,138 +272,138 @@ Không nên biến yêu cầu “người dùng chọn điều kiện tìm kiế
 }
 ```
 
-Đây vẫn là input không đáng tin. Server cần xác định:
+This is still untrusted input. The server must define:
 
-- Những field nào được tìm, sort hoặc xuất theo quyền của chủ thể.
-- Phép toán nào hợp lệ cho từng field và kiểu giá trị của nó.
-- Số điều kiện, độ sâu nhóm, số phần tử mỗi danh sách và chiều dài giá trị.
-- Quan hệ AND/OR được phép và cách giữ scope bắt buộc bên ngoài điều kiện người dùng.
-- Cách chuyển một node đã hợp lệ sang cấu trúc do server tạo.
-- Chính sách khi không có điều kiện, điều kiện mâu thuẫn hoặc điều kiện không được hỗ trợ.
+- Which fields can be searched, sorted, or exported according to the principal's permissions.
+- Which operations are valid for each field and its value type.
+- Number of conditions, nesting depth, elements per list, and value length.
+- Permitted AND/OR relationships and how mandatory scope is kept outside user conditions.
+- How a validated node is translated into a server-created structure.
+- Policy for empty conditions, conflicting conditions, or unsupported conditions.
 
-Không ánh xạ `operation` bằng cách gắn thêm ký tự `$` rồi chuyển trực tiếp thành toán tử database. Nên dùng một bảng hoặc nhánh ánh xạ hữu hạn do server sở hữu, với những kiểu dữ liệu được kiểm tra riêng.
+Do not map `operation` by prepending `$` and turning it directly into a database operator. Use a server-owned finite mapping table or branch, with separately validated data types.
 
-Nếu bộ lọc được lưu, lưu phiên bản schema và thông tin owner theo mô hình quyền. Khi đọc lại, cần kiểm tra quyền hiện hành và tính tương thích trước khi thực thi. Một user từng có quyền đọc field không nhất thiết vẫn có quyền đó vào lúc chạy báo cáo sau này.
+If a filter is saved, store the schema version and owner metadata per the permission model. When read back, current permissions and compatibility must be checked before execution. A user who once had permission to read a field does not necessarily still hold that permission when a report runs later.
 
-Quyền tìm kiếm nâng cao cũng là một năng lực có thể gây chi phí hoặc suy ra thông tin. Cho phép người dùng tìm theo một field không tự đồng nghĩa họ được nhận giá trị field đó trong projection, và ngược lại.
+Advanced search privileges are also a capability that can incur cost or infer information. Allowing users to search by a field does not imply they are permitted to receive that field's value in the projection, and vice versa.
 
-## 9. Regex, script và giới hạn tài nguyên
+## 9. Regex, scripting, and resource limits
 
-### 9.1. Đừng biến tìm kiếm text thành ngôn ngữ regex ngoài ý muốn
+### 9.1. Do not turn text search into an unintended regex language
 
-Nếu hợp đồng là tìm một chuỗi literal hoặc một tiền tố, không truyền thẳng chuỗi đó thành regex chỉ để tiện triển khai. Khi đó người dùng có thể điều khiển ngữ nghĩa tìm kiếm khác với chức năng đã công bố.
+If the contract is searching for a literal string or prefix, do not pass that string directly as a regex merely for implementation convenience. Doing so lets users control search semantics beyond the published capability.
 
-Nếu tính năng thật sự cần regex hoặc một ngôn ngữ tìm kiếm, cần đặc tả nó như một năng lực riêng: ai được dùng, cú pháp nào được nhận, giới hạn chi phí, thời gian thực thi, số kết quả và hành vi hủy. Giới hạn chiều dài đầu vào không tự chứng minh mọi biểu thức đều có chi phí chấp nhận được.
+If a feature genuinely needs regex or a search language, specify it as a distinct capability: who may use it, which syntax is accepted, cost limits, execution time, result caps, and cancellation behavior. Input length limits do not prove every expression has acceptable cost.
 
-Một query chỉ trả ít kết quả vẫn có thể tốn tài nguyên để tìm ra chúng. Vì vậy, `limit` là giới hạn đầu ra, không phải bằng chứng duy nhất cho chi phí truy vấn. Cần xem xét index, kế hoạch thực thi và ngân sách theo những mẫu query được phép.
+A query returning few results can still consume substantial resources finding them. Hence, `limit` caps output, not total query cost. Indexes, execution plans, and budgets must be evaluated for permitted query patterns.
 
-### 9.2. Không tiếp nhận mã thực thi từ người dùng
+### 9.2. Do not accept executable code from users
 
-Không đưa input người dùng vào thân hàm hoặc biểu thức JavaScript phía database. MongoDB khuyến nghị dùng các toán tử thông thường thay cho xây dựng mã từ input, và tắt server-side scripting khi ứng dụng không cần khả năng đó. Khả năng cấu hình phải được đối chiếu với cách triển khai thực tế. Xem [MongoDB — Restrict Server-Side JavaScript Execution](https://www.mongodb.com/docs/drivers/client-libraries-best-practices/#restrict-server-side-javascript-execution).
+Do not place user input into database-side JavaScript function bodies or expressions. MongoDB recommends using standard operators instead of building code from input, and disabling server-side scripting when the application does not require it. Configuration options must be verified against the actual deployment. See [MongoDB — Restrict Server-Side JavaScript Execution](https://www.mongodb.com/docs/drivers/client-libraries-best-practices/#restrict-server-side-javascript-execution).
 
-Tắt scripting không loại bỏ operator injection hoặc lỗi scope. Một truy vấn equality hoặc một toán tử so sánh đã đủ gây lộ dữ liệu nếu server để client thay đổi điều kiện ngoài quyền.
+Disabling scripting does not eliminate operator injection or scope bugs. A plain equality query or comparison operator is enough to leak data if the server lets clients alter conditions outside their permissions.
 
-### 9.3. Giới hạn phải bao phủ toàn luồng
+### 9.3. Limits must cover the entire flow
 
-Yêu cầu có thể cần giới hạn kích thước body, độ sâu JSON, số điều kiện, số phần tử danh sách, số bản ghi mỗi trang, thời gian xử lý và số truy vấn đồng thời. Các giá trị được chọn cần gắn với mục tiêu khả dụng và tài nguyên của hệ thống.
+Requirements may need to cap body size, JSON depth, condition count, list element count, records per page, processing time, and concurrent queries. Chosen values must align with the system's availability and resource targets.
 
-Không có fallback vô hạn khi timeout hoặc parser lỗi. Một lỗi nguồn phụ thuộc không được dẫn đến bỏ điều kiện, chuyển sang quét toàn bộ hoặc gửi một thao tác thay thế rộng hơn.
+Have no unbounded fallbacks on timeouts or parser errors. A dependency failure must not drop conditions, fall back to a full scan, or issue a broader alternative operation.
 
-## 10. Các lớp phòng vệ bổ sung và giới hạn của chúng
+## 10. Supplementary defense layers and their limitations
 
-Tài khoản database của ứng dụng cần quyền tương ứng với nghiệp vụ. Một dịch vụ chỉ đọc không nên có quyền quản trị hoặc sửa dữ liệu không liên quan. Điều này giảm phạm vi tác động khi có lỗi, nhưng không sửa được một query đọc ngoài quyền người dùng nếu tài khoản dịch vụ vốn đọc được nhiều dữ liệu.
+The application's database account needs permissions commensurate with business operations. A read-only service should not hold administrative privileges or rights to modify unrelated data. This reduces blast radius when a flaw occurs, but it cannot fix a query reading outside a user's scope if the service account itself can read broad data.
 
-Schema validation tại collection hỗ trợ bảo vệ cấu trúc document lưu trữ. Tài liệu MongoDB mô tả việc kiểm tra insert và update theo cấu hình; đây không phải một bộ kiểm tra hợp đồng query cho mỗi request. Xem [MongoDB Manual — Schema Validation](https://www.mongodb.com/docs/manual/core/schema-validation/).
+Collection-level schema validation helps protect stored document structure. MongoDB documentation describes checking inserts and updates per configuration; this is not a per-request query contract validator. See [MongoDB Manual — Schema Validation](https://www.mongodb.com/docs/manual/core/schema-validation/).
 
-Do đó, schema của dữ liệu lưu không thay thế schema request. Collection có thể chỉ chứa những document hợp lệ nhưng một filter bị thay đổi vẫn chọn sai tập document.
+Accordingly, stored data schemas do not replace request schemas. A collection may contain only valid documents, yet an altered filter can still select the wrong set of documents.
 
-TLS, giới hạn kết nối mạng, quản lý secret và bảo vệ giao diện quản trị cũng cần theo mô hình đe dọa. Chúng bảo vệ những bề mặt khác, không trao cho input quyền được điều khiển cấu trúc query.
+TLS, network access restrictions, secret management, and admin interface protection are also needed per the threat model. They protect other surfaces, not grant input the right to control query structure.
 
-WAF hoặc quy tắc nhận dạng ký tự có thể giúp phát hiện một số mẫu bất thường. Không nên dùng việc một payload bị WAF chặn làm bằng chứng rằng mọi sink trong ứng dụng đều an toàn. Luồng import, consumer hoặc dữ liệu đã lưu có thể không đi qua cùng lớp đó.
+A WAF or character-matching rules can help detect certain anomalous patterns. A payload being blocked by a WAF should not be used as proof that every sink in the application is safe. Import flows, consumers, or stored data might not traverse that same layer.
 
-## 11. Tập yêu cầu bảo mật có thể nghiệm thu
+## 11. Verifiable security requirements set
 
-Các mã dưới đây là thiết kế minh họa, cần gắn với danh mục điểm tiếp nhận và thao tác database của sản phẩm cụ thể.
+The IDs below are an illustrative design and must be tied to the specific product's entry points and database operations.
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 |---|---|---|
-| NOSQL-01 | Mọi endpoint và consumer có schema field, kiểu và cấu trúc được phép | Hợp đồng đầu vào, cấu hình parser/binder và kiểm tra sai kiểu |
-| NOSQL-02 | Không đưa raw filter, update document, pipeline hoặc mã thực thi do client điều khiển vào driver | Truy vết các sink và kiểm tra luồng từ input tới thao tác |
-| NOSQL-03 | Tên field, toán tử, sort, projection và collection được server chọn từ tập cho phép theo chức năng | Bảng ánh xạ và kịch bản gửi lựa chọn ngoài tập |
-| NOSQL-04 | Giá trị được kiểm tra kiểu trước khi dựng query; không parse lại giá trị thành cấu trúc thực thi | Kiểm tra object thay scalar và chuỗi có hình thức giống query |
-| NOSQL-05 | Scope quyền bắt buộc do server xác lập và không bị ghi đè hoặc vượt qua bằng grouping | Kiểm tra đa tenant, OR, field trùng và các đường đếm/xuất dữ liệu |
-| NOSQL-06 | Regex hoặc ngôn ngữ biểu thức chỉ tồn tại khi có yêu cầu rõ ràng, quyền và ngân sách riêng | Danh mục tính năng, giới hạn và kiểm tra chi phí theo mẫu được phép |
-| NOSQL-07 | Input lỗi hoặc dựng filter thất bại không dẫn đến truy vấn rộng hơn | Kịch bản lỗi và quan sát thao tác thực sự gửi tới database |
-| NOSQL-08 | Bộ lọc đã lưu được kiểm tra theo schema, provenance và quyền tại thời điểm sử dụng | Kịch bản lưu rồi chạy lại, thay quyền và thay phiên bản schema |
-| NOSQL-09 | Các thao tác được giới hạn đầu vào, đầu ra và tài nguyên theo ngân sách đã định nghĩa | Kết quả kiểm tra giới hạn, timeout và hành vi hủy |
-| NOSQL-10 | Phản hồi và log không lộ query thô, credential hoặc dữ liệu ngoài quyền | Kiểm tra các nhánh lỗi, chẩn đoán và báo cáo xuất |
-| NOSQL-11 | Quyền database và cấu hình tính năng thực thi chỉ đủ cho nghiệp vụ | Chính sách quyền và kiểm tra khả năng thao tác ngoài phạm vi |
+| NOSQL-01 | Every endpoint and consumer has a schema of permitted fields, types, and structures | Input contract, parser/binder configuration, and wrong-type tests |
+| NOSQL-02 | Do not pass client-controlled raw filters, update documents, pipelines, or executable code to the driver | Trace sinks and inspect flows from input to operation |
+| NOSQL-03 | Field names, operators, sorts, projections, and collections are chosen by the server from a permitted set per function | Mapping tables and test cases sending out-of-set choices |
+| NOSQL-04 | Values are type-checked before query construction; values are not re-parsed into executable structures | Tests with objects replacing scalars and query-like strings |
+| NOSQL-05 | Mandatory permission scope is established by the server and cannot be overwritten or bypassed via grouping | Multi-tenant, OR, duplicate-field, and count/export path tests |
+| NOSQL-06 | Regex or expression languages exist only with explicit requirements, permissions, and separate budgets | Feature inventory, limits, and cost checks under permitted patterns |
+| NOSQL-07 | Malformed input or filter construction failure does not result in a broader query | Failure scenarios and observation of actual operations sent to the database |
+| NOSQL-08 | Saved filters are checked against schema, provenance, and permissions at time of use | Store-then-rerun, permission-change, and schema-version-change scenarios |
+| NOSQL-09 | Operations bound input, output, and resources according to defined budgets | Limit checks, timeouts, and cancellation behavior results |
+| NOSQL-10 | Responses and logs do not leak raw queries, credentials, or unauthorized data | Inspection of error branches, diagnostics, and exported reports |
+| NOSQL-11 | Database privileges and execution feature settings suffice only for business needs | Privilege policies and tests of out-of-scope operations |
 
-Mỗi yêu cầu cần owner và phạm vi cụ thể. Đội API sở hữu schema; đội ứng dụng sở hữu việc dựng thao tác; đội dữ liệu hoặc nền tảng sở hữu quyền và cấu hình database; đội kiểm thử xác minh hiệu quả xuyên các lớp.
+Each requirement needs a specific owner and scope. The API team owns schemas; the application team owns operation construction; the data or platform team owns database privileges and configuration; the testing team verifies effectiveness across layers.
 
-Danh mục sink nên bao gồm cả đọc và ghi. Một nơi không có truy vấn tìm kiếm trực tiếp vẫn có thể tiếp nhận cấu trúc nguy hiểm qua thao tác cập nhật, tác vụ báo cáo hoặc bộ lọc hàng loạt.
+The sink inventory should include both reads and writes. A place without direct search queries can still ingest dangerous structures via updates, reporting jobs, or bulk filters.
 
-## 12. Thiết kế dữ liệu và kịch bản nghiệm thu
+## 12. Designing test data and acceptance scenarios
 
-Chỉ thực hiện các kịch bản trên môi trường được phép với dữ liệu tổng hợp. Có thể tạo hai tenant A và B, mỗi tenant có các đơn hàng đánh dấu riêng. Trong tenant A, tạo cả bản ghi thỏa và không thỏa điều kiện tìm kiếm để kiểm tra query có bị mở rộng ngay trong cùng tenant hay không.
+Execute scenarios only in authorized environments with synthetic data. Two tenants A and B can be created, each with distinctly marked orders. Within tenant A, create both matching and non-matching records to test whether a query expands even within the same tenant.
 
-| Kịch bản | Kết quả mong đợi trong endpoint minh họa |
+| Scenario | Expected outcome in illustrative endpoint |
 |---|---|
-| Request đúng schema | Trả đúng các bản ghi được phép, đúng điều kiện và giới hạn |
-| `customerRef` là object có key toán tử | Bị từ chối tại biên, không chuyển thành điều kiện database |
-| `customerRef` là array hoặc `null` | Bị từ chối theo schema, không bỏ điều kiện tìm kiếm |
-| `status` là object thay enum | Bị từ chối, không đưa cấu trúc vào query |
-| Gửi thêm field `filter`, `pipeline` hoặc `tenantId` | Bị từ chối theo hợp đồng, không chép vào thao tác |
-| String chứa văn bản giống query | Được xử lý như literal nếu schema cho phép, hoặc bị từ chối theo quy tắc field; không đổi cấu trúc |
-| Gửi sort hoặc field không được công bố | Bị từ chối, không được dùng như tên field database |
-| Hai field cùng tên trong một object | Được xử lý theo chính sách parser đã định nghĩa, không có diễn giải khác nhau giữa các lớp |
-| Điều kiện OR trong tính năng nâng cao | Mọi kết quả vẫn nằm trong scope bắt buộc |
-| Thiếu scope hoặc scope không được cấp quyền | Không thực thi query rộng hoặc dùng tenant mặc định |
-| Filter không hợp lệ hoặc nguồn phụ thuộc lỗi | Không fallback sang filter rỗng |
-| Bộ lọc do user lưu rồi worker chạy lại | Vẫn áp dụng schema và quyền cần thiết, không tin vì đã lưu |
-| Input hoặc danh sách điều kiện vượt giới hạn | Từ chối có kiểm soát, không tạo chi phí không giới hạn |
-| Gọi đường đếm, export hoặc cập nhật tương ứng | Không vượt scope chỉ vì dùng endpoint khác |
+| Schema-compliant request | Returns exact permitted records, honoring conditions and limits |
+| `customerRef` is an object with operator keys | Rejected at boundary, not converted into a database condition |
+| `customerRef` is an array or `null` | Rejected per schema, search condition not dropped |
+| `status` is an object instead of enum | Rejected, structure not put into query |
+| Extra `filter`, `pipeline`, or `tenantId` fields sent | Rejected per contract, not copied into operation |
+| String containing query-like text | Handled as literal if schema permits, or rejected per field rules; structure unaltered |
+| Unpublished sort or field sent | Rejected, not used as database field name |
+| Duplicate field names in one object | Handled per defined parser policy, no divergent interpretation across layers |
+| OR conditions in advanced features | All results remain within mandatory scope |
+| Missing scope or unauthorized scope | Does not run broad query or fall back to a default tenant |
+| Invalid filter or dependency error | Does not fall back to an empty filter |
+| User-saved filter rerun by worker | Required schema and permissions still applied; not trusted because stored |
+| Input or condition list exceeds limits | Controlled rejection, no unbounded cost |
+| Corresponding count, export, or update path called | Does not bypass scope merely by using another endpoint |
 
-Kết quả trả lỗi chưa đủ chứng minh query không chạy. Trong môi trường kiểm thử, cần quan sát sink hoặc dùng công cụ kiểm tra tương ứng để xác nhận không có thao tác nguy hiểm được gửi trước khi response lỗi xuất hiện.
+Returning an error is not sufficient proof that no query ran. In the test environment, inspect the sink or use corresponding verification tools to confirm no dangerous operation was sent before the error response appeared.
 
-Cũng cần một request đối chứng hợp lệ. Một implementation từ chối mọi request sẽ không làm lộ dữ liệu nhưng không đáp ứng chức năng. Bằng chứng tốt phải cho thấy dữ liệu hợp lệ được xử lý đúng và cấu trúc không được phép không thể mở rộng quyền hoặc ý nghĩa query.
+A valid control request is also needed. An implementation rejecting all requests will not leak data, yet fails functionality. Good evidence must show that valid data is processed properly and unauthorized structures cannot expand privileges or query semantics.
 
-Với các lựa chọn filter được phép, có thể kiểm tra cấu trúc BSON sinh ra và tập kết quả thực tế. Chỉ so sánh text hiển thị của query có thể nhầm lẫn giữa các biểu diễn tương đương; điều cần bảo vệ là toán tử, field, grouping, kiểu giá trị và scope.
+For permitted filter options, the generated BSON structure and actual result set can be inspected. Comparing only display text of queries can mislead across equivalent representations; what must be protected are operators, fields, grouping, value types, and scope.
 
-Nếu cần thu thao tác để kiểm thử, dùng dữ liệu tổng hợp và quyền truy cập phù hợp. Không bật ghi toàn bộ query sản xuất chỉ để chứng minh không có injection, vì giá trị filter có thể là dữ liệu cá nhân hoặc thông tin nhạy cảm.
+If operations must be captured for testing, use synthetic data and appropriate access controls. Do not enable logging of all production queries solely to prove absence of injection, as filter values may contain personal data or sensitive information.
 
-## 13. Phản hồi lỗi và điều tra sự cố
+## 13. Error responses and incident investigation
 
-API có thể trả mã ổn định như `INVALID_SEARCH_INPUT` kèm request ID và đường dẫn field đã được kiểm soát. Không đưa nguyên exception của parser hoặc database ra ngoài; exception có thể chứa query, tên collection, đường dẫn nội bộ hoặc dữ liệu đầu vào.
+The API can return a stable code like `INVALID_SEARCH_INPUT` along with a request ID and controlled field path. Do not expose raw parser or database exceptions externally; exceptions can contain queries, collection names, internal paths, or input data.
 
-Log nên đủ để xác định endpoint, loại vi phạm schema, mẫu thao tác do server định nghĩa và scope theo chính sách dữ liệu. Không cần ghi raw body hoặc credential để biết một object đã được gửi vào field scalar.
+Logs should suffice to identify the endpoint, schema violation type, server-defined operation pattern, and scope per data policy. Logging raw bodies or credentials is unnecessary to know that an object was sent in a scalar field.
 
-Các dấu hiệu cần điều tra có thể gồm tỷ lệ lỗi kiểu tăng, yêu cầu field không được công bố hoặc nhiều truy vấn chạm ngân sách tài nguyên. Đây là tín hiệu, không phải bằng chứng tự động rằng mọi request đó là tấn công; quyết định cần gắn với bối cảnh và dữ liệu có thẩm quyền.
+Indicators warranting investigation may include spikes in type errors, requests for unpublished fields, or many queries hitting resource budgets. These are signals, not automatic proof that every such request is an attack; determinations must tie to context and authoritative data.
 
-Khi phát hiện một đường injection, cần xác định phạm vi thao tác có thể bị thay đổi, dữ liệu bị tiếp cận và quyền của tài khoản database. Sửa điểm dựng query và bổ sung kiểm tra hồi quy; đồng thời rà soát các sink có cùng mẫu ánh xạ input. Không coi việc chặn một toán tử cụ thể là đã xử lý mọi trường hợp của lỗi thiết kế.
+When an injection path is discovered, assess the scope of alterable operations, accessible data, and database account privileges. Fix the query construction site and add regression checks; also audit sinks sharing the same input mapping pattern. Do not treat blocking one specific operator as having addressed all variants of the design flaw.
 
-## 14. Những ngộ nhận và bài tập áp dụng
+## 14. Misconceptions and applied exercise
 
-| Ngộ nhận | Điều cần kiểm tra lại |
+| Misconception | What to re-verify |
 |---|---|
-| “NoSQL không dùng SQL nên không có injection” | Dữ liệu có điều khiển cấu trúc hoặc biểu thức của thao tác không |
-| “JSON parse thành công là input an toàn” | Đúng cú pháp có thể vẫn là một query ngoài hợp đồng |
-| “Dùng object hoặc builder là đủ” | Field, toán tử và các object con có do client điều khiển không |
-| “Chỉ cấm ký tự `$` là được” | Schema, kiểu và toàn bộ các vị trí điều khiển có được giới hạn không |
-| “Tắt JavaScript là hết rủi ro” | Operator injection và lỗi scope vẫn có thể tồn tại |
-| “Database đã có schema” | Schema dữ liệu lưu khác với hợp đồng query của ứng dụng |
-| “Có tenant trong query là đủ” | Grouping và đường fallback có cho phép vượt scope không |
-| “Chỉ trả 20 bản ghi nên truy vấn luôn nhẹ” | Chi phí tìm và lọc trước khi trả kết quả có được giới hạn không |
+| “NoSQL doesn't use SQL so there's no injection” | Does data control the operation's structure or expressions? |
+| “JSON parsed successfully means input is safe” | Syntactically valid input may still be an out-of-contract query |
+| “Using objects or builders is enough” | Are fields, operators, and child objects controlled by the client? |
+| “Just forbid the `$` character” | Are schemas, types, and all control positions restricted? |
+| “Disabling JavaScript eliminates all risk” | Operator injection and scope flaws can still exist |
+| “The database has a schema” | Stored data schema differs from the application's query contract |
+| “Having tenant in the query is enough” | Do grouping and fallback paths allow escaping scope? |
+| “Returning only 20 records keeps queries light” | Are pre-return search and filter costs bounded? |
 
-Một dịch vụ báo cáo cho phép người dùng lưu bộ lọc dạng JSON. API lúc lưu kiểm tra rằng JSON hợp lệ nhưng không kiểm tra field hay toán tử. Worker xuất báo cáo sau đó parse lại JSON thành filter, thêm tenant bằng cách trộn map và gửi tới database bằng tài khoản có quyền đọc toàn bộ tenant.
+A reporting service allows users to save filters as JSON. The save API validates that JSON is valid without validating fields or operators. A report export worker later parses the JSON back into a filter, adds tenant via map merging, and sends it to the database using an account with read access across all tenants.
 
-Hãy thực hiện các việc sau trên thiết kế:
+Perform the following on this design:
 
-1. Xác định các ranh giới mà dữ liệu được trao quyền điều khiển thao tác.
-2. Đề xuất schema nghiệp vụ cho filter thay vì nhận raw query database.
-3. Mô tả cách tạo scope bắt buộc và giữ nó khi có nhóm OR.
-4. Viết một yêu cầu cho bộ lọc đã lưu và một yêu cầu cho quyền của worker.
-5. Thiết kế dữ liệu kiểm thử gồm hai tenant và các bản ghi đối chứng trong cùng tenant.
-6. Nêu bằng chứng cho thấy lỗi không dẫn đến export rộng hơn hoặc ghi query nhạy cảm vào log.
+1. Identify boundaries where data is granted control over operations.
+2. Propose a business schema for filters instead of accepting raw database queries.
+3. Describe how mandatory scope is constructed and preserved when OR groups exist.
+4. Write one requirement for saved filters and one requirement for worker privileges.
+5. Design test data covering two tenants and control records within the same tenant.
+6. State evidence showing errors do not cause broader exports or sensitive query logging.
 
-Kết quả cần là hợp đồng về quyền điều khiển query, không chỉ một hàm thay thế ký tự. NoSQL injection được phòng vệ hiệu quả khi server giữ cấu trúc thao tác, giá trị được kiểm tra đúng kiểu và mọi đường thực thi luôn bị ràng buộc bởi phạm vi quyền đã xác minh.
+The outcome must be a contract governing query control, not merely a character replacement function. NoSQL injection is effectively defended against when the server retains operation structure, values are strictly type-checked, and every execution path remains bound by verified permission scopes.

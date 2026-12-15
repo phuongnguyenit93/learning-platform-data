@@ -1,87 +1,87 @@
 # Token activation event
 
-## 1. Sự kiện kích hoạt token biểu thị điều gì?
+## 1. What does a token activation event represent?
 
-Trong luồng khôi phục tài khoản, **token activation event** là sự kiện ghi nhận một token hoặc quyền khôi phục đã chuyển sang trạng thái có thể được sử dụng theo chính sách của máy chủ. Đây là thời điểm một quyền hạn có hiệu lực, vì vậy cần xác định rõ điều kiện, phạm vi và thời hạn của quyền đó.
+In an account recovery flow, a **token activation event** is an event recording that a token or recovery permission has transitioned into a state where it can be used under server policy. This is the moment an authorization takes effect, so its conditions, scope, and lifetime must be clearly defined.
 
-Ví dụ, một token có mục đích `RESET_PASSWORD` cho tài khoản A được kích hoạt lúc 10:00. Từ thời điểm đó, người giữ token có thể yêu cầu thao tác đặt lại mật khẩu trong phạm vi được cấp, miễn là token còn hạn và các điều kiện sử dụng vẫn thỏa mãn. Sự kiện này không tự chứng minh người dùng đã đổi mật khẩu, đã khôi phục MFA hoặc đã đăng nhập.
+For example, a token with purpose `RESET_PASSWORD` for account A is activated at 10:00. From that moment, the token holder can request a password reset operation within the granted scope, provided the token has not expired and usage conditions still hold. This event does not by itself prove that the user has changed their password, recovered MFA, or signed in.
 
-Trong bài này, `RecoveryTokenActivated` và các trạng thái phía dưới là **một mô hình thiết kế minh họa**. Tên sự kiện, schema và việc có cần trạng thái chờ kích hoạt phụ thuộc hệ thống; không có yêu cầu rằng mọi dịch vụ phải dùng đúng các tên này.
+In this lesson, `RecoveryTokenActivated` and the states below represent **an illustrative design model**. Event names, schemas, and whether a pending-activation state is needed depend on the system; there is no requirement that every service use these exact names.
 
-Các thực hành nền tảng vẫn áp dụng: token cần được sinh bằng nguồn ngẫu nhiên mật mã, đủ khó đoán, lưu an toàn, dùng một lần và có thời hạn phù hợp. OWASP cũng khuyến nghị tránh thay đổi tài khoản trước khi nhận được token hợp lệ. Xem [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+Foundational practices still apply: tokens must be generated from a cryptographic random source, be sufficiently unguessable, stored securely, single-use, and have an appropriate lifetime. OWASP also recommends avoiding account changes before receiving a valid token. See [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-## 2. Phân biệt các mốc trong vòng đời
+## 2. Distinguishing lifecycle milestones
 
-| Mốc | Ý nghĩa | Điều chưa thể kết luận |
+| Milestone | Meaning | What cannot yet be concluded |
 | --- | --- | --- |
-| Requested | Hệ thống nhận yêu cầu bắt đầu khôi phục | Người gửi yêu cầu là chủ tài khoản |
-| Issued | Token đã được tạo và gắn với một yêu cầu cụ thể | Token luôn có hiệu lực ngay |
-| Delivered | Kênh gửi báo đã tiếp nhận hoặc chuyển thông điệp | Chủ tài khoản đã nhận và đọc thông điệp |
-| Activated | Quyền của token bắt đầu có hiệu lực theo chính sách | Thao tác khôi phục đã thành công |
-| Presented | Một bên đã gửi token đến máy chủ | Token hợp lệ hoặc được phép dùng |
-| Consumed | Quyền dùng một lần đã được sử dụng thành công | Có thể dùng lại cùng token |
-| Revoked | Máy chủ thu hồi quyền trước khi hết hạn tự nhiên | Một sự kiện cũ có thể khôi phục quyền đó |
-| Expired | Thời hạn sử dụng đã kết thúc | Chờ tác vụ dọn dẹp chạy thì token mới hết hiệu lực |
+| Requested | The system received a request to start recovery | The requester is the account owner |
+| Issued | The token has been created and bound to a specific request | The token is always immediately valid |
+| Delivered | The delivery channel reported accepting or transmitting the message | The account owner received and read the message |
+| Activated | The token's permission begins taking effect per policy | The recovery operation has succeeded |
+| Presented | A party sent the token to the server | The token is valid or permitted to be used |
+| Consumed | The single-use permission was successfully used | The same token can be reused |
+| Revoked | The server revoked the permission before natural expiration | An old event can restore that permission |
+| Expired | The usage lifetime has ended | A cleanup job must run before the token becomes invalid |
 
-Hai cách tổ chức thường gặp:
+Two common ways to organize this:
 
-**Kích hoạt ngay khi phát hành.** Máy chủ tạo bản ghi token ở trạng thái `ACTIVE` trong giao dịch phát hành. Nếu cần sự kiện, `Issued` và `Activated` có thể được ghi cùng giao dịch. Cách này phù hợp với nhiều liên kết đặt lại mật khẩu, vì việc chứng minh quyền giữ token diễn ra khi sử dụng liên kết.
+**Activate immediately upon issuance.** The server creates the token record in the `ACTIVE` state within the issuance transaction. If events are needed, `Issued` and `Activated` can be recorded in the same transaction. This fits many password reset links, since proving possession of the token happens when the link is used.
 
-**Kích hoạt sau một điều kiện bổ sung.** Token được tạo ở trạng thái `PENDING`, sau đó chỉ chuyển sang `ACTIVE` khi hệ thống xác nhận điều kiện đã định, chẳng hạn hoàn tất một bước xác minh riêng hoặc hết thời gian chờ của một quy trình khôi phục nhạy cảm. Điều kiện phải có bằng chứng phía máy chủ và còn hiệu lực tại lúc kích hoạt.
+**Activate after an additional condition.** The token is created in the `PENDING` state, then transitions to `ACTIVE` only when the system confirms the defined condition—such as completing a separate verification step or a waiting period in a sensitive recovery workflow elapsing. The condition must have server-side evidence and still hold at activation time.
 
-Không thêm trạng thái `PENDING` chỉ để làm luồng trông an toàn hơn. Nếu ai biết token cũng có thể kích hoạt rồi sử dụng ngay, bước bổ sung đó chưa tạo thêm bằng chứng danh tính.
+Do not add a `PENDING` state merely to make the flow look more secure. If anyone who knows the token can also activate and use it immediately, that extra step creates no additional identity assurance.
 
-## 3. Điều kiện cho phép kích hoạt
+## 3. Conditions permitting activation
 
-Một quyết định kích hoạt cần trả lời được những câu hỏi sau:
+An activation decision needs to answer the following questions:
 
-1. Token thuộc đúng tài khoản, tenant, yêu cầu khôi phục và mục đích nào?
-2. Yêu cầu khôi phục còn đang mở hay đã hoàn tất, bị hủy hoặc bị thay thế?
-3. Bằng chứng cần thiết đã được xác minh bởi thành phần có thẩm quyền chưa?
-4. Bằng chứng có gắn với đúng yêu cầu này và còn đủ mới không?
-5. Token còn trong thời gian cho phép kích hoạt và chưa hết hạn sử dụng không?
-6. Trạng thái tài khoản, rủi ro hoặc phương thức xác thực có thay đổi làm mất hiệu lực quyết định trước đó không?
-7. Chủ thể gọi lệnh kích hoạt có quyền thực hiện chuyển trạng thái này không?
+1. Which account, tenant, recovery request, and purpose does the token belong to?
+2. Is the recovery request still open, or has it been completed, cancelled, or superseded?
+3. Has the required evidence been verified by an authoritative component?
+4. Is the evidence bound to this exact request and sufficiently fresh?
+5. Is the token still within its activation window and before usage expiration?
+6. Have account status, risk posture, or authentication methods changed in a way that invalidates the earlier decision?
+7. Is the principal invoking the activation command authorized to perform this state transition?
 
-Không nhận các trường như `identityVerified=true`, `riskApproved=true` hoặc `purpose=RESET_MFA` từ trình duyệt rồi coi đó là quyết định bảo mật. Client có thể cung cấp đầu vào; máy chủ phải tự xác thực bằng chứng và lấy phạm vi quyền từ bản ghi đã quản lý.
+Do not accept fields like `identityVerified=true`, `riskApproved=true`, or `purpose=RESET_MFA` from the browser and treat them as security decisions. The client may provide inputs; the server must independently verify evidence and retrieve the permission scope from managed records.
 
-Cũng cần tách **quyền kích hoạt** khỏi **quyền sử dụng**. Dịch vụ xử lý khôi phục có thể được phép kích hoạt sau một quyết định hợp lệ; người dùng sử dụng token vẫn phải chứng minh quyền giữ token và đáp ứng các điều kiện của thao tác đích.
+It is also necessary to separate **permission to activate** from **permission to use**. The recovery service may be allowed to activate after a valid decision; the user using the token must still prove possession of the token and meet the conditions of the target operation.
 
-### Phạm vi theo loại khôi phục
+### Scope by recovery type
 
-| Mục đích token | Quyền có thể cấp | Điều cần tránh |
+| Token purpose | Permission that may be granted | What to avoid |
 | --- | --- | --- |
-| Đặt lại mật khẩu | Cho phép đặt mật khẩu mới cho tài khoản đã ràng buộc | Ngầm tắt MFA hoặc cấp phiên đăng nhập đầy đủ |
-| Khôi phục MFA | Cho phép bước thay thế yếu tố đã được phê duyệt | Dùng token đặt lại mật khẩu để xóa mọi yếu tố |
-| Đăng ký passkey thay thế | Cho phép bắt đầu đăng ký trong ngữ cảnh đã xác minh | Cho rằng token chứa hoặc khôi phục khóa riêng của passkey cũ |
-| Khôi phục thiết bị xác thực | Cho phép bước thiết lập thiết bị thay thế theo chính sách | Tự động tin cậy vĩnh viễn thiết bị chỉ vì có liên kết khôi phục |
+| Password reset | Allow setting a new password for the bound account | Implicitly disabling MFA or granting a full login session |
+| MFA recovery | Allow an approved factor-replacement step | Using a password reset token to remove all factors |
+| Replacement passkey registration | Allow starting registration in a verified context | Assuming the token contains or recovers an old passkey's private key |
+| Authenticator device recovery | Allow a replacement device setup step per policy | Automatically trusting the device permanently just because of a recovery link |
 
-Một token đã kích hoạt không phải quyền khôi phục toàn bộ tài khoản. Mỗi thao tác nhạy cảm cần kiểm tra đúng `purpose`, đối tượng và giới hạn của quyền được cấp.
+An activated token is not permission to recover the entire account. Every sensitive operation must check the exact `purpose`, target, and boundaries of the granted permission.
 
-## 4. Mô hình trạng thái và các bất biến
+## 4. State model and invariants
 
-Mô hình sau dành cho trường hợp có bước kích hoạt trì hoãn:
+The following model applies when there is a deferred activation step:
 
 ```text
-PENDING -- điều kiện hợp lệ --> ACTIVE -- sử dụng thành công --> CONSUMED
+PENDING -- valid condition --> ACTIVE -- successful use --> CONSUMED
    |                              |
-   +---- thu hồi --> REVOKED <-----+
+   +---- revoke --> REVOKED <-----+
    |                              |
-   +---- quá hạn --> EXPIRED <-----+
+   +---- expire --> EXPIRED <-----+
 ```
 
-Không có cạnh chuyển từ `CONSUMED`, `REVOKED` hoặc `EXPIRED` về `ACTIVE`. Khi người dùng cần thử lại sau một trạng thái kết thúc, hệ thống xét một yêu cầu mới theo chính sách, thay vì hồi sinh token cũ.
+There are no transitions from `CONSUMED`, `REVOKED`, or `EXPIRED` back to `ACTIVE`. When a user needs to retry after a terminal state, the system evaluates a new request per policy instead of reviving the old token.
 
-Các bất biến quan trọng của mô hình:
+Key invariants of the model:
 
-- Kích hoạt chỉ hợp lệ từ `PENDING`; với luồng kích hoạt ngay, bản ghi bắt đầu ở `ACTIVE`.
-- Thời hạn sử dụng được kiểm tra khi nhận lệnh kích hoạt và khi sử dụng.
-- Kích hoạt không được thay đổi tài khoản, mục đích hoặc yêu cầu khôi phục đã ràng buộc.
-- Gửi lại một sự kiện hoặc retry cùng lệnh không kéo dài thời hạn token.
-- Token đã thu hồi hoặc đã sử dụng không được chấp nhận dù cache hay bản sao đọc còn thể hiện trạng thái cũ.
-- Mỗi lần chuyển trạng thái có phiên bản tăng dần để phát hiện cập nhật cạnh tranh.
+- Activation is valid only from `PENDING`; in immediate-activation flows, the record starts in `ACTIVE`.
+- Expiration is checked when receiving the activation command and at usage time.
+- Activation must not alter the bound account, purpose, or recovery request.
+- Redelivering an event or retrying the same command does not extend the token's lifetime.
+- A revoked or consumed token must not be accepted even if a cache or read replica still reflects an older state.
+- Each state transition has a monotonically increasing version to detect concurrent updates.
 
-Có thể xem điều kiện sử dụng như sau:
+Usability conditions can be expressed as:
 
 ```text
 usable =
@@ -94,20 +94,20 @@ usable =
     AND required_policy_conditions_still_hold
 ```
 
-Một job có thể đánh dấu các dòng quá hạn thành `EXPIRED` để tiện vận hành. Tuy nhiên, đường xử lý bảo mật vẫn phải kiểm tra `expires_at`; không phụ thuộc vào thời điểm job chạy.
+A background job may mark overdue rows as `EXPIRED` for operational convenience. However, the security path must still check `expires_at`; do not rely on when the job runs.
 
-## 5. Thiết kế thời gian kích hoạt và thời hạn sử dụng
+## 5. Designing activation timing and usage lifetime
 
-Với kích hoạt trì hoãn, cần phân biệt:
+With deferred activation, distinguish:
 
-- `issued_at`: lúc tạo token.
-- `activation_deadline`: hạn cuối để được kích hoạt.
-- `activated_at`: lúc giao dịch kích hoạt được ghi nhận.
-- `not_before`: thời điểm sớm nhất cho phép sử dụng, nếu chính sách cần.
-- `expires_at`: hạn cuối sử dụng.
-- `absolute_deadline`: giới hạn tuyệt đối của cả quyền khôi phục, nếu có.
+- `issued_at`: when the token was created.
+- `activation_deadline`: deadline by which activation is allowed.
+- `activated_at`: when the activation transaction was recorded.
+- `not_before`: earliest time usage is allowed, if policy requires one.
+- `expires_at`: deadline for usage.
+- `absolute_deadline`: absolute upper bound of the entire recovery permission, if any.
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ```text
 expires_at = min(
@@ -116,65 +116,65 @@ expires_at = min(
 )
 ```
 
-Đây là lựa chọn thiết kế, không phải thời hạn mặc định cho mọi hệ thống. Nếu thời hạn được tính từ lúc phát hành, kích hoạt muộn chỉ còn phần thời gian còn lại. Nếu thời hạn tính từ lúc kích hoạt, cần giới hạn thời gian chờ để token không nằm ở `PENDING` vô thời hạn.
+This is a design choice, not a default lifetime for every system. If the lifetime is calculated from issuance, late activation leaves only the remaining time. If the lifetime is calculated from activation, the waiting period must be bounded so a token does not stay in `PENDING` indefinitely.
 
-Ví dụ:
+Example:
 
 ```text
-10:00  phát hành token PENDING
-10:05  hạn cuối kích hoạt
-10:03  điều kiện được xác nhận, token chuyển ACTIVE
-10:08  hết hạn sử dụng theo chính sách của ví dụ
-10:09  sự kiện Activated được chuyển lại do retry
+10:00  issue PENDING token
+10:05  activation deadline
+10:03  condition confirmed, token moves to ACTIVE
+10:08  usage expires per example policy
+10:09  Activated event redelivered due to retry
 ```
 
-Sự kiện đến lúc 10:09 vẫn mô tả việc đã xảy ra lúc 10:03. Nó không mở thêm một khoảng sử dụng mới.
+The event arriving at 10:09 still describes what happened at 10:03. It does not open a new usage window.
 
-Máy chủ dùng nguồn thời gian đã thống nhất cho quyết định bảo mật, ưu tiên cùng nguồn trong một giao dịch. Không dùng thời gian từ điện thoại, trình duyệt hoặc thời điểm consumer nhận message làm mốc kích hoạt thực tế.
+The server uses a unified time source for security decisions, preferably the same source within a transaction. Never use time from a phone, browser, or the moment a consumer receives a message as the actual activation timestamp.
 
-## 6. Ghi nhận kích hoạt bằng giao dịch
+## 6. Recording activation transactionally
 
-Điểm quyết định của việc kích hoạt là **giao dịch chuyển trạng thái thành công**, thay vì việc một message được phát lên broker.
+The decision point of activation is **a successful state-transition transaction**, rather than a message being published to a broker.
 
-Một luồng xử lý minh họa:
+An illustrative processing flow:
 
 ```text
 activate(recoveryRequestId, tokenRecordId, commandId):
     BEGIN TRANSACTION
 
-    khóa recovery_request liên quan
-    khóa token_record liên quan
-    lấy authoritative_now từ nguồn thời gian đã chọn
+    lock related recovery_request
+    lock related token_record
+    obtain authoritative_now from chosen time source
 
-    xác thực chủ thể gọi lệnh và ràng buộc request/token/account
-    đọc kết quả commandId nếu đây là retry đã được xử lý
+    authenticate caller principal and request/token/account bindings
+    read commandId result if this is an already-processed retry
 
-    nếu token không còn PENDING:
-        chỉ trả kết quả cũ khi đúng cùng lệnh đã hoàn tất
-        không tạo lần kích hoạt mới
+    if token is no longer PENDING:
+        return previous result only for the exact completed command
+        do not create a new activation
 
-    kiểm tra request còn mở
-    kiểm tra bằng chứng, phiên bản chính sách và điều kiện rủi ro
-    kiểm tra activation_deadline và expires_at
-    kiểm tra phiên bản khôi phục chưa bị thay thế
+    verify request is still open
+    verify evidence, policy version, and risk conditions
+    verify activation_deadline and expires_at
+    verify recovery version has not been superseded
 
-    chuyển token sang ACTIVE
-    ghi activated_at và tăng state_version
-    ghi kết quả commandId
-    ghi RecoveryTokenActivated vào outbox trong cùng database
+    transition token to ACTIVE
+    record activated_at and increment state_version
+    record commandId result
+    write RecoveryTokenActivated to outbox in the same database
 
     COMMIT
 ```
 
-Đây là giả mã để thể hiện ranh giới giao dịch. Khi triển khai, cần xác định cơ chế khóa hoặc cập nhật có điều kiện phù hợp với database, đồng thời quy định thứ tự khóa để hạn chế deadlock.
+This is pseudocode illustrating transaction boundaries. In implementation, choose locking or conditional updates suited to the database, and define lock ordering to minimize deadlocks.
 
-Nếu bằng chứng được lưu tại dịch vụ khác, một giá trị boolean đã đọc từ lâu không đủ bảo đảm nó vẫn hợp lệ. Có thể dùng một quyết định có định danh, thời hạn, phạm vi và phiên bản rõ ràng; dịch vụ kích hoạt kiểm tra các thuộc tính này theo giao thức đã thiết kế. Không giữ một giao dịch database mở lâu chỉ để chờ hàng loạt cuộc gọi mạng thiếu giới hạn.
+If evidence is stored in another service, a boolean read earlier does not guarantee it is still valid. A decision object with an explicit identifier, expiration, scope, and version can be used; the activation service checks these attributes according to the designed protocol. Never hold a database transaction open waiting on unbounded chains of network calls.
 
-### Hai lệnh kích hoạt chạy đồng thời
+### Two concurrent activation commands
 
-Giả sử lệnh A và B cùng đọc thấy `PENDING`. Với khóa phù hợp hoặc compare-and-set, chỉ một lệnh được ghi chuyển trạng thái hợp lệ. Lệnh còn lại đọc kết quả mới và xử lý theo quy tắc retry hoặc xung đột.
+Suppose commands A and B both read `PENDING`. With proper locking or compare-and-set, only one command commits a valid state transition. The other reads the new outcome and handles it per retry or conflict rules.
 
-Không triển khai bằng hai bước độc lập:
+Do not implement this as two independent steps:
 
 ```text
 if token.state == PENDING:
@@ -182,17 +182,17 @@ if token.state == PENDING:
     publish_event()
 ```
 
-Nếu kiểm tra, ghi trạng thái và ghi sự kiện không được phối hợp, hai tiến trình có thể tạo hai kết quả kích hoạt hoặc trạng thái đã lưu nhưng sự kiện bị mất.
+If checking, writing state, and recording the event are not coordinated, two processes can produce two activation outcomes or save state while losing the event.
 
-### Chính sách chỉ giữ một quyền hiện hành
+### Policy keeping only one active permission
 
-Nếu hệ thống cho phép tối đa một quyền đang hoạt động cho một nhóm tài khoản và mục đích, cần tuần tự hóa quyết định ở phạm vi đó, chẳng hạn khóa bản ghi yêu cầu hiện hành hoặc dùng ràng buộc dữ liệu phù hợp. Chỉ khóa từng token riêng lẻ không ngăn hai token khác nhau cùng được kích hoạt.
+If the system allows at most one active permission for a given account and purpose group, the decision must be serialized at that scope—for example, locking the active request record or using an appropriate data constraint. Locking individual tokens alone does not prevent two different tokens from being activated concurrently.
 
-Việc nhận một yêu cầu quên mật khẩu công khai cũng không nên tự động vô hiệu hóa mọi quyền hoặc phiên hợp lệ của người dùng. Kẻ tấn công có thể lặp yêu cầu để gây gián đoạn. Cần quyết định rõ khi nào yêu cầu mới thực sự thay thế quyền cũ, kết hợp giới hạn tần suất và bằng chứng mà chính sách yêu cầu.
+Receiving a public forgot-password request should also not automatically invalidate all of a user's valid permissions or sessions. An attacker could repeat requests to cause disruption. Explicitly decide when a new request actually supersedes an old permission, combined with rate limiting and policy-required evidence.
 
-## 7. Sự kiện nên chứa gì?
+## 7. What should the event contain?
 
-Sự kiện phục vụ audit, thông báo và cập nhật các góc nhìn phụ trợ. Một schema minh họa:
+Events support auditing, notifications, and updating auxiliary views. An illustrative schema:
 
 ```json
 {
@@ -211,118 +211,118 @@ Sự kiện phục vụ audit, thông báo và cập nhật các góc nhìn ph�
 }
 ```
 
-Các ID trong ví dụ là dữ liệu giả. `tokenRecordId` chỉ là định danh bản ghi, không phải bí mật có thể đổi mật khẩu. `accountRef` vẫn có thể là dữ liệu liên quan cá nhân; cần giới hạn quyền đọc, mục đích sử dụng và thời gian lưu.
+The IDs in the example are dummy data. `tokenRecordId` is only a record identifier, not a secret capable of changing a password. `accountRef` can still be personally linkable data; restrict read access, usage purpose, and retention period.
 
-Không đưa raw token, mã OTP, cookie, URL khôi phục chứa bí mật hoặc thông tin xác minh danh tính đầy đủ vào sự kiện. OWASP hướng dẫn loại trừ hoặc xử lý phù hợp các dữ liệu nhạy cảm như access token, mật khẩu và định danh phiên khi ghi log. Xem [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+Do not place raw tokens, OTP codes, cookies, recovery URLs containing secrets, or full identity verification details into events. OWASP instructs excluding or properly handling sensitive data such as access tokens, passwords, and session identifiers when logging. See [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Chỉ sự kiện có nguồn hợp lệ mới được consumer xử lý. Quyền publish vào topic, xác thực dịch vụ, kiểm soát truy cập broker và kiểm tra schema là những phần của ranh giới tin cậy. Một trường `eventType` đúng tên trong JSON không chứng minh sự kiện do dịch vụ khôi phục phát ra.
+Only events from a valid source should be processed by consumers. Topic publish permissions, service authentication, broker access control, and schema validation are part of the trust boundary. A matching `eventType` field in JSON does not prove the event was emitted by the recovery service.
 
-Sự kiện `RecoveryTokenActivated` thông báo một chuyển trạng thái đã commit. Nó khác lệnh `ActivateRecoveryToken`, vốn có thể bị từ chối. Không để một consumer nhận thông báo rồi tự ghi `ACTIVE` vào kho trạng thái chuẩn.
+The `RecoveryTokenActivated` event announces a committed state transition. It differs from an `ActivateRecoveryToken` command, which may be rejected. Never let a consumer receive a notification and then write `ACTIVE` into the authoritative state store.
 
-## 8. Outbox, retry và sự kiện đến sai thứ tự
+## 8. Outbox, retries, and out-of-order events
 
-**Transactional outbox** là một lựa chọn cho việc lưu thay đổi trạng thái và ý định phát sự kiện trong cùng giao dịch database. Một tiến trình riêng đọc outbox và gửi sự kiện sau commit.
+A **transactional outbox** is one option for persisting state changes and the intent to emit an event in the same database transaction. A separate process reads the outbox and dispatches events after commit.
 
-Luồng có thể gặp:
+A flow may encounter:
 
 ```text
-database commit ACTIVE + outbox thành công
-publisher gửi event thành công
-publisher mất kết nối trước khi ghi nhận đã gửi
-publisher gửi lại cùng eventId
+database commit ACTIVE + outbox succeeds
+publisher sends event successfully
+publisher loses connection before recording delivery
+publisher resends the same eventId
 ```
 
-Consumer phải xử lý được việc nhận trùng. Ví dụ, dịch vụ thông báo lưu `eventId` đã xử lý bằng cơ chế nguyên tử cùng với tác dụng phụ nội bộ của nó. Nếu tác dụng phụ là gọi nhà cung cấp ngoài, cần cơ chế idempotency hoặc đối soát riêng phù hợp; chỉ thêm một bảng `processed_events` không tự bảo đảm email bên ngoài được gửi đúng một lần.
+Consumers must tolerate duplicate delivery. For instance, a notification service persists the processed `eventId` atomically along with its internal side effects. If the side effect calls an external provider, an appropriate external idempotency or reconciliation mechanism is needed; merely adding a `processed_events` table does not guarantee an external email is sent exactly once.
 
-Một tình huống khác:
+Another scenario:
 
 ```text
 version 2: token ACTIVE
 version 3: token REVOKED
-consumer nhận version 3 trước version 2
+consumer receives version 3 before version 2
 ```
 
-Góc nhìn phụ trợ không được để version 2 ghi đè version 3. Có thể dùng kiểm tra phiên bản, tuần tự hóa theo aggregate hoặc đọc lại trạng thái chuẩn khi cần. Cách cụ thể phụ thuộc mô hình phân phối message.
+Auxiliary views must not let version 2 overwrite version 3. Version checks, per-aggregate serialization, or re-reading authoritative state when needed can be used. The specific approach depends on the message distribution model.
 
-Tuy nhiên, giữ đúng thứ tự một projection không loại bỏ mọi độ trễ. Một projection chưa nhận được sự kiện thu hồi vẫn có thể đang hiển thị `ACTIVE`. Đường sử dụng token cần đọc trạng thái đủ mạnh hoặc có cơ chế đồng bộ thu hồi đáp ứng yêu cầu an toàn của hệ thống.
+However, keeping a projection ordered does not eliminate all lag. A projection that has not yet received the revocation event may still show `ACTIVE`. The token usage path must read state with sufficient strength or have revocation synchronization meeting the system's security requirements.
 
-Outbox giúp phối hợp database với việc phát sự kiện. Nó không tự giải quyết giao dịch xuyên dịch vụ, không bảo đảm broker chỉ giao một lần và không thay thế quyết định cấp quyền.
+An outbox coordinates the database with event emission. It does not solve cross-service transactions by itself, does not guarantee exactly-once broker delivery, and does not replace authorization decisions.
 
-## 9. Không lấy việc mở email làm bằng chứng kích hoạt
+## 9. Do not treat opening an email as proof of activation
 
-Liên kết khôi phục có thể được truy cập bởi bộ quét chống phishing, trình xem trước tin nhắn hoặc cơ chế prefetch. Vì vậy, một request GET đến liên kết chưa đủ để kết luận chủ tài khoản đã chủ động thực hiện khôi phục.
+Recovery links may be accessed by anti-phishing scanners, link previewers, or prefetch mechanisms. Therefore, a GET request to a link is not sufficient to conclude that the account owner actively initiated recovery.
 
-Thiết kế trang đích có thể:
+Landing page design can:
 
-1. Nhận liên kết qua HTTPS và hiển thị giao diện phù hợp.
-2. Hạn chế lộ token qua log truy cập, referrer, analytics và tài nguyên bên thứ ba.
-3. Yêu cầu một thao tác chủ động trước khi thay đổi trạng thái nhạy cảm.
-4. Gửi thao tác thay đổi bằng POST với các biện pháp bảo vệ yêu cầu phù hợp.
-5. Máy chủ xác minh token và điều kiện chính sách trước khi thực hiện.
+1. Receive the link over HTTPS and render an appropriate interface.
+2. Minimize token exposure via access logs, referrers, analytics, and third-party resources.
+3. Require an explicit user action before changing sensitive state.
+4. Submit the state-changing action via POST with appropriate request protections.
+5. Have the server verify the token and policy conditions before executing.
 
-POST giúp thể hiện ý định thay đổi trạng thái trong giao thức ứng dụng; bản thân phương thức POST không chứng minh danh tính và không thay thế kiểm tra CSRF, Origin hoặc ràng buộc phiên khi các cơ chế đó áp dụng.
+POST helps express state-changing intent in the application protocol; the POST method itself does not prove identity and does not replace CSRF checks, Origin validation, or session binding where applicable.
 
-Nếu hệ thống đổi token từ URL sang một phiên khôi phục giới hạn, phải định nghĩa rõ việc trao đổi có tiêu thụ token gốc hay không. Phiên thay thế cần đủ bảo vệ tương ứng, thời hạn và phạm vi hẹp; không dùng việc trao đổi để âm thầm cấp quyền đăng nhập đầy đủ.
+If the system exchanges a URL token for a limited recovery session, clearly define whether the exchange consumes the original token. The replacement session needs commensurate protection, a narrow lifetime, and a tight scope; never use the exchange to silently grant a full login session.
 
-Với mô hình kích hoạt ngay khi phát hành, việc mở liên kết chỉ là một lần token được trình diện. Không cần phát thêm `Activated` mỗi lần trang được tải lại.
+In an activate-on-issuance model, opening the link is merely a presentation of the token. There is no need to emit another `Activated` event every time the page reloads.
 
-## 10. Kích hoạt không hoàn tất việc khôi phục
+## 10. Activation does not complete recovery
 
-Sau khi token có hiệu lực, endpoint thực hiện thao tác đích vẫn phải kiểm tra quyền dùng một lần tại thời điểm thay đổi dữ liệu.
+Once a token is effective, the endpoint performing the target action must still check the single-use permission at the time data is modified.
 
-Trong trường hợp mật khẩu và token cùng nằm trong một database, có thể tổ chức:
+When the password and token reside in the same database, this can be structured as:
 
 ```text
 BEGIN TRANSACTION
-    khóa token và tài khoản theo thứ tự đã quy định
-    kiểm tra token ACTIVE, còn hạn, đúng mục đích và yêu cầu hiện hành
-    kiểm tra bí mật token do người dùng trình bày
-    cập nhật mật khẩu mới đã được băm bằng cơ chế của hệ thống
-    chuyển token sang CONSUMED
-    vô hiệu hóa các quyền khôi phục liên quan theo chính sách
-    ghi ý định xử lý phiên và thông báo cần thiết
+    lock token and account in defined order
+    verify token is ACTIVE, unexpired, matches purpose and current request
+    verify token secret presented by the user
+    update new password hashed using the system's mechanism
+    transition token to CONSUMED
+    invalidate related recovery permissions per policy
+    record session-handling intent and required notifications
 COMMIT
 ```
 
-Nếu cập nhật mật khẩu thất bại, giao dịch rollback để tránh vừa mất token vừa không đổi được mật khẩu. Nếu hai request cùng dùng token, cơ chế tuần tự hóa phải bảo đảm chỉ một lần được thực hiện thành công.
+If updating the password fails, the transaction rolls back to avoid both losing the token and failing to change the password. If two requests use the token concurrently, serialization must ensure only one succeeds.
 
-Khi dữ liệu nằm ở nhiều dịch vụ, cần thiết kế riêng cơ chế phối hợp và khôi phục lỗi. Ghi một sự kiện `Consumed` lên broker không tự biến nhiều thay đổi phân tán thành một giao dịch nguyên tử.
+When data spans multiple services, design dedicated coordination and failure-recovery mechanisms. Emitting a `Consumed` event onto a broker does not turn multiple distributed changes into an atomic transaction.
 
-Việc xử lý session cũng cần một chính sách cụ thể. Nếu đã yêu cầu thu hồi phiên, các endpoint dùng phiên phải thực thi cơ chế đó, chẳng hạn kiểm tra phiên bản phiên hoặc trạng thái phiên đủ mới. Một thông báo thu hồi còn nằm trên hàng đợi chưa chứng minh mọi phiên đã mất hiệu lực.
+Session handling also needs an explicit policy. If session revocation is required, session-using endpoints must enforce that mechanism, such as checking a sufficiently fresh session version or session state. A revocation message still sitting in a queue does not prove all sessions have been invalidated.
 
-Đối với mất MFA, passkey hoặc thiết bị xác thực, token kích hoạt chỉ mở quyền thực hiện bước đã được phê duyệt. Các bước đăng ký yếu tố thay thế, xử lý yếu tố bị lộ và cấp phiên sau cùng vẫn phải tuân theo chính sách của loại khôi phục đó.
+For lost MFA, passkeys, or authenticator devices, an activated token only unlocks the approved step. Registering replacement factors, handling compromised factors, and issuing the final session must still follow the policy for that recovery type.
 
-## 11. Các tình huống cần thiết kế kết quả rõ ràng
+## 11. Scenarios requiring explicit outcome design
 
-| Tình huống | Kết quả mong muốn trong mô hình |
+| Scenario | Desired outcome in the model |
 | --- | --- |
-| Điều kiện kích hoạt chưa đạt | Giữ `PENDING` hoặc từ chối theo chính sách; không cấp quyền sử dụng |
-| Token đã hết hạn trước lúc xử lý lệnh | Không kích hoạt, dù lệnh được gửi trước hạn |
-| Retry cùng lệnh kích hoạt đã thành công | Trả kết quả tương ứng, không gia hạn hay phát sinh lần cấp quyền mới |
-| Token bị thu hồi trước khi message kích hoạt đến consumer | Không hồi sinh token |
-| Tài khoản hoàn tất một yêu cầu khôi phục khác | Quyền cũ bị từ chối nếu chính sách đã đánh dấu thay thế |
-| Bộ quét email tải liên kết | Không tự đổi mật khẩu hoặc tiêu thụ quyền khôi phục cuối cùng |
-| Broker tạm ngừng sau commit | Outbox giữ việc cần phát; trạng thái chuẩn vẫn nhất quán |
-| Có sự kiện giả mạo đúng schema | Từ chối nguồn không được phép; schema không thay thế xác thực |
-| Cache còn `ACTIVE` sau thu hồi | Không dùng cache lỗi thời làm căn cứ duy nhất để chấp nhận token |
-| Token đặt lại mật khẩu được gửi đến API thay MFA | Từ chối do sai mục đích |
-| Người dùng bấm gửi lại nhiều lần | Giới hạn lạm dụng, không tạo chuỗi gia hạn vô hạn hoặc khóa người dùng |
+| Activation condition not yet met | Keep `PENDING` or reject per policy; do not grant usage permission |
+| Token expired before command processing | Do not activate, even if the command was sent before expiration |
+| Retry of an already-succeeded activation command | Return corresponding result; do not extend lifetime or create a new grant |
+| Token revoked before activation message reaches consumer | Do not revive token |
+| Account completes a different recovery request | Reject old permission if policy marked it superseded |
+| Email scanner fetches link | Do not auto-change password or consume final recovery permission |
+| Broker temporarily down after commit | Outbox retains pending dispatch; authoritative state remains consistent |
+| Forged event matching schema | Reject unauthorized source; schema does not replace authentication |
+| Cache still shows `ACTIVE` after revocation | Do not rely solely on stale cache to accept token |
+| Password reset token sent to MFA replacement API | Reject due to wrong purpose |
+| User clicks resend repeatedly | Limit abuse; do not create infinite extension chains or lock out the user |
 
-Các kết quả này nên được định nghĩa trước khi triển khai để giao diện, dịch vụ khôi phục, kho dữ liệu và consumer hiểu cùng một hợp đồng.
+These outcomes should be defined prior to implementation so the UI, recovery service, data store, and consumers share the same contract.
 
-## 12. Dấu vết vận hành và quyết định thiết kế
+## 12. Operational trails and design decisions
 
-Audit kích hoạt cần đủ thông tin để truy vết: yêu cầu nào, bản ghi token nào, mục đích gì, quyết định chính sách nào, thời điểm nào, phiên bản trạng thái bao nhiêu và kết quả thành công hay từ chối. Dữ liệu ghi nhận phải phù hợp quyền truy cập và không chứa bí mật dùng để khôi phục.
+Activation audits must contain enough information for traceability: which request, which token record, which purpose, which policy decision, at what timestamp, at what state version, and whether the outcome was accepted or rejected. Recorded data must align with access permissions and contain no recovery secrets.
 
-Một số tín hiệu hữu ích:
+Useful signals include:
 
-- Nhiều lần kích hoạt bị từ chối trên cùng yêu cầu.
-- Tăng mạnh số token chờ mà không được kích hoạt.
-- Outbox tồn đọng làm thông báo đến muộn.
-- Lệnh kích hoạt xuất hiện sau khi đã thu hồi hoặc hoàn tất.
-- Chênh lệch lớn giữa thời điểm sự kiện xảy ra và thời điểm consumer xử lý.
-- Nhiều yêu cầu khôi phục liên tiếp hướng vào cùng tài khoản hoặc kênh liên hệ.
+- Repeated rejected activation attempts on the same request.
+- Sharp rise in pending tokens that are never activated.
+- Outbox backlog causing delayed notifications.
+- Activation commands arriving after revocation or completion.
+- Large gap between event occurrence time and consumer processing time.
+- Consecutive recovery requests targeting the same account or contact channel.
 
-Mỗi tín hiệu cần được diễn giải trong bối cảnh. Một token không được kích hoạt có thể do người dùng bỏ dở; một sự kiện giao trùng có thể là retry bình thường. Không tự coi mọi bất thường là bằng chứng tài khoản bị chiếm đoạt.
+Each signal must be interpreted in context. An unactivated token may reflect a user abandoning the flow; a duplicate event delivery may be a normal retry. Do not automatically treat every anomaly as proof of account takeover.
 
-Khi quyết định có cần token activation event, hãy xác định rõ: **quyền nào bắt đầu có hiệu lực, điều kiện nào cho phép điều đó, giao dịch nào ghi nhận sự thật, và thành phần nào được phép sử dụng sự kiện**. Với một luồng đơn giản, kích hoạt ngay khi phát hành có thể đủ. Với một luồng nhiều bước, trạng thái chờ và sự kiện kích hoạt giúp thể hiện ranh giới cấp quyền, miễn là các ràng buộc được thực thi tại máy chủ.
+When deciding whether a token activation event is needed, clearly define: **which permission begins taking effect, which conditions authorize it, which transaction records the fact, and which components may consume the event**. For a simple flow, immediate activation upon issuance may suffice. For a multi-step flow, a pending state and activation event help express the authorization boundary, provided the constraints are enforced on the server.

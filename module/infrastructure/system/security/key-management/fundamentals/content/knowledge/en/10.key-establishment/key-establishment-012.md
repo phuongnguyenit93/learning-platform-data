@@ -1,144 +1,144 @@
-# Forward secrecy: bảo vệ dữ liệu phiên cũ khi khóa dài hạn bị lộ
+# Forward Secrecy: Protecting Past Session Data When Long-Term Keys Leak
 
-## 1. Forward secrecy giải quyết rủi ro nào?
+## 1. What risk does forward secrecy address?
 
-Một hệ thống thương mại điện tử có **OrderService** giao tiếp với **PaymentService** bằng TLS. Kẻ tấn công chưa thể giải mã đường truyền nhưng đã âm thầm ghi lại các gói tin mã hóa trong nhiều tháng. Về sau, private key dùng để **xác thực danh tính máy chủ** bị lộ qua lỗi vận hành. Một câu hỏi rất thực tế xuất hiện:
+An e-commerce system has **OrderService** communicating with **PaymentService** over TLS. An attacker cannot yet decrypt the link, yet silently records encrypted packets for months. Later, the private key used to **authenticate the server's identity** is leaked through an operational mistake. A very practical question arises:
 
-**Kẻ tấn công có thể lấy khóa dài hạn vừa bị lộ để giải mã toàn bộ lưu lượng đã ghi lại từ nhiều tháng trước không?**
+**Can the attacker use the newly leaked long-term key to decrypt all the traffic recorded months earlier?**
 
-Câu trả lời phụ thuộc vào **cơ chế key establishment và vòng đời các bí mật phiên**. Nếu giao thức sử dụng **ephemeral Diffie–Hellman** đúng cách, xác thực phiên đầy đủ và các secret tạm thời trước đó không bị giữ lại/lộ, việc chiếm được **khóa xác thực dài hạn sau này** thường **không đủ** để khôi phục các khóa traffic cũ.
+The answer depends on the **key establishment mechanism and the lifecycle of session secrets**. If the protocol uses **ephemeral Diffie–Hellman** properly, authenticates the session completely, and prior ephemeral secrets were neither retained nor leaked, later compromise of the **long-term authentication key** generally **does not suffice** to recover old traffic keys.
 
-Đó là ý nghĩa trọng tâm của **forward secrecy (FS)**, còn thường được gọi là **perfect forward secrecy (PFS)** trong nhiều tài liệu lịch sử.
+That is the core meaning of **forward secrecy (FS)**, also frequently called **perfect forward secrecy (PFS)** in much of the historical literature.
 
-> **Forward secrecy là thuộc tính bảo mật của giao thức thiết lập khóa: việc lộ những bí mật dài hạn nhất định ở tương lai không tự làm lộ khóa phiên của các phiên đã kết thúc, trong mô hình đe dọa được xác định.**
+> **Forward secrecy is a security property of a key establishment protocol: future compromise of certain long-term secrets does not automatically expose session keys of already-ended sessions, within a defined threat model.**
 
-Điểm quan trọng nằm ở các từ **“những bí mật dài hạn nhất định”** và **“không tự làm lộ”**. FS **không** nói rằng có thể bị đánh cắp mọi khóa, mọi secret phiên hoặc toàn bộ máy chủ mà dữ liệu quá khứ vẫn an toàn.
+The key phrase lies in **"certain long-term secrets"** and **"does not automatically expose."** FS **does not** claim you can lose every key, every session secret, or the entire server and still keep past data safe.
 
-### Mô hình tấn công “record now, decrypt later”
+### The "record now, decrypt later" attack model
 
 ~~~text
-THỜI ĐIỂM T1                             THỜI ĐIỂM T2
-Client <--- TLS session cũ ---> Server   Private signing key của server bị lộ
+TIME T1                                  TIME T2
+Client <--- old TLS session ---> Server  Server's private signing key leaks
                  |
-        Kẻ tấn công ghi lại
-        ciphertext trên mạng
+        Attacker records
+        network ciphertext
                  |
                  v
-     Dữ liệu lưu ở phía attacker
+      Data stored at attacker
                  |
-                 +---- Với forward secrecy được thiết kế đúng:
-                       signing key bị lộ ở T2 không đủ
-                       để tái dựng session key của T1.
+                 +---- With properly designed forward secrecy:
+                       signing key leaked at T2 is insufficient
+                       to reconstruct session keys from T1.
 ~~~
 
-Không có FS, một số mô hình key establishment cũ có thể khiến **private key dài hạn** trở thành bí mật dùng để giải lại vật liệu khóa của các phiên đã ghi. FS là lớp phòng vệ nhằm giảm rủi ro từ kiểu tấn công lưu dữ liệu mã hóa để chờ một khóa lâu dài bị lộ về sau.
+Without FS, certain legacy key establishment models could turn a **long-term private key** into the secret needed to unwrap keying material for recorded sessions. FS is a defensive layer aimed at reducing the risk of storing encrypted traffic while waiting for a long-lived key to leak later.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích chính xác **forward secrecy**, phạm vi và giả định của nó.
-2. Phân biệt **ephemeral key**, **static key**, **signing key**, **ECDH shared secret**, **traffic key** và **DEK/KEK**.
-3. Phân tích tại sao **ECDHE** thường hỗ trợ FS còn một số cách vận chuyển khóa dùng private key dài hạn thì không.
-4. Hiểu **authenticated key establishment**, xác thực chống MITM và vai trò của **KDF/key schedule**.
-5. Nhận diện các điểm cần chú ý trong **TLS 1.3**, **PSK**, **session resumption**, **0-RTT early data** và key update.
-6. Phân biệt **forward secrecy** với **post-compromise security**, rotation, key erasure và chống replay.
-7. Đọc ví dụ Java 17 về **X25519 theo từng phiên** và cách dùng **HttpClient với TLS 1.3**.
-8. Thiết kế kiểm soát **KMS/HSM, IAM, quản lý vòng đời khóa, bảo mật bộ nhớ, audit và ứng phó sự cố**.
+1. Accurately explain **forward secrecy**, its scope, and its assumptions.
+2. Distinguish **ephemeral key**, **static key**, **signing key**, **ECDH shared secret**, **traffic key**, and **DEK/KEK**.
+3. Analyze why **ECDHE** typically supports FS whereas certain key-transport methods using long-term private keys do not.
+4. Understand **authenticated key establishment**, anti-MITM authentication, and the role of **KDF/key schedules**.
+5. Identify caveats in **TLS 1.3**, **PSK**, **session resumption**, **0-RTT early data**, and key updates.
+6. Distinguish **forward secrecy** from **post-compromise security**, rotation, key erasure, and anti-replay.
+7. Read Java 17 examples for **per-session X25519** and using **HttpClient with TLS 1.3**.
+8. Design controls for **KMS/HSM, IAM, key lifecycle management, memory security, auditing, and incident response**.
 
-## 2. Nơi forward secrecy xuất hiện trong key establishment
+## 2. Where forward secrecy appears in key establishment
 
-**Key establishment** là quá trình những bên được phép thiết lập vật liệu khóa sử dụng trong giao thức. **Key agreement**, chẳng hạn **Diffie–Hellman (DH)** hoặc **Elliptic-Curve Diffie–Hellman (ECDH)**, là một cơ chế tạo shared secret mà các phía tính được từ private key của mình và public key đối tác.
+**Key establishment** is the process by which authorized parties establish keying material for a protocol. **Key agreement**, such as **Diffie–Hellman (DH)** or **Elliptic-Curve Diffie–Hellman (ECDH)**, is a mechanism producing a shared secret that parties compute from their own private key and the peer's public key.
 
-FS không phải thuật toán ký, mã hóa hoặc hàm băm riêng. Nó là **thuộc tính của cách giao thức tạo, sử dụng, thay đổi và hủy khóa**.
+FS is not a standalone signing, encryption, or hashing algorithm. It is a **property of how a protocol creates, uses, updates, and destroys keys**.
 
-| Thuật ngữ | Vai trò trong kết nối | Liên quan đến FS |
+| Term | Role in connection | Relation to FS |
 | --- | --- | --- |
-| **Long-term signing private key** | Xác thực danh tính máy chủ/đối tác qua chữ ký trên handshake | Lộ về sau không nên tự giải được khóa phiên ECDHE cũ nếu FS đúng |
-| **Static DH private key** | Tham gia key agreement qua nhiều phiên | Lộ khóa có thể ảnh hưởng dữ liệu lịch sử, tùy giao thức |
-| **Ephemeral DH/ECDH private key** | Bí mật tạm thời cho một phiên/handshake | Cần hủy đúng lúc để giữ bảo đảm FS của phiên đó |
-| **Public DH/ECDH key** | Thông tin công khai được trao đổi | Có thể bị ghi lại; phải được ràng buộc vào handshake đã xác thực |
-| **Shared secret** | Kết quả DH/ECDH giữa các bên | Không được log, xuất tùy ý hoặc giữ lâu hơn cần thiết |
-| **KDF / key schedule** | Dẫn xuất traffic secrets/keys từ vật liệu khóa và context | Phải dùng đúng chuẩn; không tự tạo FS nếu nguồn secret dài hạn vẫn bị lộ |
-| **Traffic key** | Khóa bảo vệ thông điệp đang truyền | Lộ trực tiếp thì FS không thể bảo vệ các thông điệp thuộc khóa đó |
-| **DEK/KEK dữ liệu lưu trữ** | Mã hóa và bọc khóa của file/database | Có vòng đời khác; FS của phiên TLS không bảo vệ chúng khi bị lộ |
+| **Long-term signing private key** | Authenticates server/peer identity via handshake signature | Later compromise should not automatically decrypt old ECDHE session keys if FS is sound |
+| **Static DH private key** | Participates in key agreement across many sessions | Key compromise can affect historical data depending on protocol |
+| **Ephemeral DH/ECDH private key** | Temporary secret for one session/handshake | Must be destroyed promptly to preserve FS guarantee for that session |
+| **Public DH/ECDH key** | Publicly exchanged information | May be recorded; must be bound into an authenticated handshake |
+| **Shared secret** | DH/ECDH output between parties | Never log, export arbitrarily, or keep longer than needed |
+| **KDF / key schedule** | Derives traffic secrets/keys from keying material and context | Must follow standard; cannot create FS if the long-term secret source is exposed |
+| **Traffic key** | Key protecting messages in transit | Direct exposure means FS cannot protect messages under that key |
+| **Storage DEK/KEK** | Encrypts and wraps keys for files/databases | Separate lifecycle; TLS session FS does not protect them when compromised |
 
-**Cần phân biệt key agreement và key transport.** Với một cơ chế vận chuyển khóa cũ, client có thể tạo secret rồi mã hóa secret đó bằng public key RSA dài hạn của server. Nếu attacker lưu ciphertext chứa secret rồi sau này lấy được private key RSA của server, họ có thể giải ra secret cũ và tái tạo khóa phiên theo giao thức. Cách đó **không có FS trước việc private RSA key bị lộ**.
+**Distinguish key agreement from key transport.** In an older key-transport scheme, the client could generate a secret and encrypt it with the server's long-term RSA public key. If an attacker recorded the ciphertext containing the secret and later obtained the server's RSA private key, they could decrypt the old secret and reconstruct the session keys per protocol. That approach **lacks FS against compromise of the RSA private key**.
 
-Ngược lại, trong một phiên **ECDHE được xác thực**, private signing key dài hạn chỉ xác thực các public key ephemeral hoặc transcript. Nó **không phải secret toán học trực tiếp** dùng để khôi phục ECDHE shared secret đã được tính từ private ephemeral keys khác nhau.
+Conversely, in an **authenticated ECDHE** session, the long-term private signing key only authenticates ephemeral public keys or the transcript. It is **not the direct mathematical secret** for recovering an ECDHE shared secret computed from distinct ephemeral private keys.
 
-## 3. Ephemeral Diffie–Hellman đem lại điều gì?
+## 3. What does Ephemeral Diffie–Hellman provide?
 
-### 3.1. Hai bên tạo bí mật tạm thời
+### 3.1. Both sides generate temporary secrets
 
-Một phiên key agreement dựa trên ECDHE có dạng khái niệm:
+An ECDHE-based key agreement session conceptually looks like:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>C: Sinh ephemeral private c và public C
-    S->>S: Sinh ephemeral private s và public S
-    C->>S: Public key C và thông điệp handshake
-    S-->>C: Public key S và bằng chứng xác thực danh tính
-    C->>C: Xác minh danh tính và transcript theo giao thức
-    Note over C,S: Tính shared secret từ private ephemeral và public peer
-    C->>C: ECDH(c, S) => secret phiên
-    S->>S: ECDH(s, C) => cùng secret phiên
-    Note over C,S: Key schedule gắn transcript và role
-    C->>C: Dẫn xuất traffic keys
-    S->>S: Dẫn xuất traffic keys
-    Note over C,S: Bảo vệ thông điệp với AEAD
-    C->>C: Hủy private c và secret khi không cần
-    S->>S: Hủy private s và secret khi không cần
+    C->>C: Generate ephemeral private c and public C
+    S->>S: Generate ephemeral private s and public S
+    C->>S: Public key C and handshake messages
+    S-->>C: Public key S and identity authentication proof
+    C->>C: Verify identity and transcript per protocol
+    Note over C,S: Compute shared secret from ephemeral private and peer public
+    C->>C: ECDH(c, S) => session secret
+    S->>S: ECDH(s, C) => same session secret
+    Note over C,S: Key schedule binds transcript and roles
+    C->>C: Derive traffic keys
+    S->>S: Derive traffic keys
+    Note over C,S: Protect messages with AEAD
+    C->>C: Destroy private c and secret when unneeded
+    S->>S: Destroy private s and secret when unneeded
 ~~~
 
-Private key tạm thời **c** và **s** không cần xuất hiện trên mạng. Kẻ quan sát chỉ thấy public key và các trường bắt tay được phép công khai.
+Ephemeral private keys **c** and **s** never need to appear on the wire. Observers see only public keys and allowed public handshake fields.
 
-Khi phiên đã kết thúc, nếu hai private ephemeral keys và session key material đã được hủy, một private signing key dài hạn bị lộ sau đó **không tự cung cấp giá trị ECDH(c, S)**. Bảo đảm này vẫn cần giả định thuật toán khó bị phá và bên thực thi không làm lộ các secret tạm thời.
+Once the session ends, if both ephemeral private keys and session key material were destroyed, a subsequently leaked long-term private signing key **does not automatically yield `ECDH(c, S)`**. This guarantee still relies on assuming algorithms are hard to break and implementers did not leak temporary secrets.
 
-### 3.2. ECDHE không đồng nghĩa “tự động an toàn”
+### 3.2. ECDHE does not mean "automatically secure"
 
-**E** trong ECDHE nhấn mạnh dùng các giá trị **ephemeral**. Nhưng chỉ đặt tên biến là ephemeral chưa đủ:
+The **E** in ECDHE stresses using **ephemeral** values. Yet naming a variable "ephemeral" is not enough:
 
-- Mỗi phiên phải có key material được tạo **đúng quy tắc**, độc lập khi thiết kế yêu cầu.
-- Dùng **CSPRNG** và thư viện DH/ECDH đáng tin.
-- Kiểm tra public key/nhóm/kết quả thỏa thuận theo thuật toán.
-- **Xác thực peer** để tránh man-in-the-middle (MITM).
-- Ràng buộc public keys, thuật toán và danh tính với transcript theo giao thức.
-- Dẫn xuất khóa traffic bằng KDF/key schedule, tách chiều và mục đích.
-- Giới hạn thời gian giữ private ephemeral key, shared secret và traffic keys trong bộ nhớ.
-- Không lưu lại những bí mật đó trong log, trace, crash dump hay cấu hình debug.
-- Kết thúc phiên và xóa bí mật đúng lúc, trong phạm vi có thể của runtime.
+- Each session must have key material generated **properly**, independently when required by design.
+- Use a **CSPRNG** and trusted DH/ECDH library.
+- Validate public keys/groups/agreement outputs per algorithm.
+- **Authenticate the peer** to prevent man-in-the-middle (MITM).
+- Bind public keys, algorithms, and identities to the transcript per protocol.
+- Derive traffic keys via KDF/key schedule, separated by direction and purpose.
+- Minimize how long ephemeral private keys, shared secrets, and traffic keys stay in memory.
+- Never persist those secrets in logs, traces, crash dumps, or debug configs.
+- End sessions and erase secrets promptly, within runtime capabilities.
 
-Đặc biệt, **forward secrecy không đồng nghĩa chống MITM**. Nếu attacker thay public key chưa xác thực, họ có thể tạo hai phiên ECDHE hợp lệ về toán học và đọc dữ liệu ngay tại thời điểm truyền.
+Specifically, **forward secrecy does not mean MITM resistance**. If an attacker swaps unauthenticated public keys, they can establish two mathematically valid ECDHE sessions and read data live in transit.
 
-### 3.3. Minh họa hai phiên độc lập
+### 3.3. Illustrating two independent sessions
 
 ~~~text
-Phiên A:
+Session A:
   ephemeral client A + ephemeral server A
        └─ ECDH ─> secret A ─> KDF ─> traffic keys A
 
-Phiên B:
+Session B:
   ephemeral client B + ephemeral server B
        └─ ECDH ─> secret B ─> KDF ─> traffic keys B
 
-Lộ signing key của server sau khi A và B đã kết thúc
-không tự suy ra ephemeral secrets/traffic keys A, B.
+Server signing key leak after A and B ended
+does not automatically deduce ephemeral secrets/traffic keys A, B.
 ~~~
 
-Đây là **sự tách biệt của secret theo phiên**, khác với việc lấy một **root secret dài hạn** rồi chỉ đổi nhãn HKDF để tạo hai traffic keys. Nếu attacker lấy root secret dài hạn, họ có thể tái tạo khóa dẫn xuất cho các phiên cũ khi biết salt/context công khai. Một KDF tốt **không thể tự sinh FS** khi toàn bộ tính bí mật của các phiên đều dựa vào cùng một secret lâu dài còn được giữ.
+This is **per-session secret isolation**, unlike taking a **long-term root secret** and merely swapping HKDF labels to create two traffic keys. If an attacker steals that long-term root secret, they can reconstruct derived keys for old sessions given public salts/contexts. A good KDF **cannot conjure FS on its own** when all sessions' confidentiality relies on the same retained long-term secret.
 
-## 4. So sánh có và không có forward secrecy
+## 4. Comparing with and without forward secrecy
 
-### 4.1. Ví dụ key transport không có FS
+### 4.1. Key transport example without FS
 
-Trong một kiểu key transport dùng RSA lâu dài trước đây:
+In a historical long-term RSA key transport style:
 
 ~~~text
 Client:
-  tạo premaster secret ngẫu nhiên
+  generate random premaster secret
   RSA-Encrypt(server long-term RSA public key, premaster secret)
                       |
                       v
@@ -147,245 +147,245 @@ Server:
   KDF(premaster secret, transcript, ...) -> session keys
 
 Attacker:
-  ghi encrypted premaster secret và traffic
-  nhiều tháng sau lấy server long-term RSA private key
-  -> có thể giải premaster secret cũ, tái tạo session keys cũ
+  records encrypted premaster secret and traffic
+  months later obtains server long-term RSA private key
+  -> can decrypt old premaster secret, reconstruct old session keys
 ~~~
 
-Đây là **mô hình minh họa một kiểu RSA key transport lịch sử**, không mô tả các bước hiện tại của TLS 1.3. TLS 1.3 **không sử dụng RSA key transport**.
+This is an **illustrative model of a historical RSA key-transport style**, not describing current TLS 1.3 steps. TLS 1.3 **does not use RSA key transport**.
 
-### 4.2. Ví dụ ECDHE có FS đối với signing key
+### 4.2. ECDHE example with FS against signing key compromise
 
 ~~~text
 Client <---- authenticated ECDHE ----> Server
-  private ephemeral client             private ephemeral server
+  client ephemeral private             server ephemeral private
            |                                       |
            +-- ECDH shared secret + key schedule --+
                                |
                     session traffic keys
                                |
-                     Hủy secret tạm thời
+                     Erase ephemeral secrets
 
-Attacker lưu toàn bộ public ECDHE handshake và traffic.
-Sau này attacker có private signing key lâu dài của server.
-=> Chỉ từ signing key đó và bản ghi mạng, thường không suy ra
-   private ephemeral keys hoặc shared secret của phiên cũ.
+Attacker saves entire public ECDHE handshake and traffic.
+Later attacker obtains server's long-term private signing key.
+=> Solely from that signing key and network recording, normally cannot deduce
+   ephemeral private keys or shared secret of the old session.
 ~~~
 
-**Đừng suy rộng** rằng mọi thứ bị lấy cắp ở tương lai đều không làm lộ quá khứ. Nếu attacker lấy được **ephemeral private key, ECDH shared secret, traffic secret hoặc plaintext** của phiên cũ, dữ liệu thuộc phiên đó có thể vẫn bị lộ.
+**Do not overgeneralize** that anything stolen in the future leaves the past safe. If the attacker captures an old session's **ephemeral private key, ECDH shared secret, traffic secret, or plaintext**, data in that session can still be exposed.
 
-### 4.3. Bảng so sánh theo loại bí mật bị xâm phạm
+### 4.3. Comparison table by compromised secret type
 
-| Bí mật bị lộ **sau khi phiên kết thúc** | Với authenticated ECDHE và xóa secret đúng | Diễn giải |
+| Secret exposed **after session ends** | With authenticated ECDHE and proper secret erasure | Interpretation |
 | --- | --- | --- |
-| **Long-term signing private key** | Có thể vẫn bảo vệ traffic cũ | Đây là một mục tiêu trung tâm của FS |
-| **Ephemeral private key của phiên cũ** | Traffic phiên đó có thể bị ảnh hưởng | Bên ghi traffic/public key có thể suy ra secret phiên tùy giao thức |
-| **Traffic key hoặc traffic secret cũ** | Traffic tương ứng có thể bị lộ | FS không bảo vệ khỏi việc bị lấy trực tiếp khóa phiên |
-| **Plaintext đã lưu ở endpoint** | Plaintext đã lộ | FS không giải quyết việc endpoint lưu hoặc để lộ dữ liệu |
-| **Static DH private key** | Phụ thuộc giao thức | Không kết luận chung từ tên ECDH |
-| **PSK dài hạn** | Phụ thuộc chế độ/key schedule | Một số chế độ PSK không có FS; PSK+DHE có thể có FS |
-| **DEK của database** | Dữ liệu database có thể bị lộ | Đây là khóa lưu trữ, không phải traffic key TLS |
-| **KEK KMS của database** | Wrapped DEKs/dữ liệu có thể chịu rủi ro | FS mạng không thay thế envelope encryption |
+| **Long-term signing private key** | Can still protect past traffic | A central goal of FS |
+| **Ephemeral private key of an old session** | Traffic of that session may be exposed | Party with recorded traffic/public keys may derive session secret depending on protocol |
+| **Old traffic key or traffic secret** | Corresponding traffic may be exposed | FS does not protect against direct theft of session keys |
+| **Plaintext saved on endpoint** | Plaintext is exposed | FS does not solve endpoint data storage or leaks |
+| **Static DH private key** | Protocol-dependent | Do not generalize solely from the name ECDH |
+| **Long-term PSK** | Mode/key-schedule dependent | Some PSK modes lack FS; PSK+DHE can have FS |
+| **Database DEK** | Database data may be exposed | This is a storage key, not a TLS traffic key |
+| **Database KMS KEK** | Wrapped DEKs/data may be at risk | Network FS does not replace envelope encryption |
 
-## 5. Forward secrecy là thuộc tính có điều kiện
+## 5. Forward secrecy is a conditional property
 
-### 5.1. Các giả định cần nói rõ
+### 5.1. Assumptions that must be stated explicitly
 
-Khi tuyên bố “hệ thống có forward secrecy”, phải xác định:
+When claiming "the system has forward secrecy," specify:
 
-1. **Bí mật dài hạn nào** có thể bị lộ mà lịch sử vẫn được bảo vệ?
-2. **Phiên nào** được coi là đã kết thúc và đã xóa secret?
-3. **Đối tượng attacker quan sát được** là traffic, handshake, chứng chỉ hay dữ liệu lưu trữ nào?
-4. **Có bí mật phiên nào bị lộ** trong hoặc sau phiên không?
-5. **Có trust và xác thực peer đúng** tại thời điểm handshake không?
-6. **KDF/key schedule** có ràng buộc transcript và tách miền sử dụng đúng không?
-7. **Có nguồn bí mật dài hạn khác** (PSK, session ticket key, shared root, exported key) ảnh hưởng tới key schedule không?
-8. **Implementation có lưu khóa** trong log, memory dump, key log file, telemetry hoặc backup không?
+1. **Which long-term secret** can leak while history stays protected?
+2. **Which sessions** count as completed and having secrets erased?
+3. **What objects did the attacker observe**: traffic, handshakes, certificates, or which stored data?
+4. **Were any session secrets leaked** during or after the session?
+5. **Were trust and peer authentication sound** at handshake time?
+6. **Did the KDF/key schedule** bind the transcript and separate usage domains properly?
+7. **Are other long-term secret sources** (PSKs, session ticket keys, shared roots, exported keys) influencing the key schedule?
+8. **Did the implementation persist keys** in logs, memory dumps, key log files, telemetry, or backups?
 
-Không có mô hình đe dọa, câu “PFS bảo vệ mọi dữ liệu đã mã hóa” là quá rộng và sai.
+Without a threat model, "PFS protects all encrypted data" is overly broad and false.
 
-### 5.2. “Perfect” không có nghĩa bất khả xâm phạm tuyệt đối
+### 5.2. "Perfect" does not mean absolute invulnerability
 
-Thuật ngữ **perfect forward secrecy** có từ lâu trong tài liệu giao thức, nhưng “perfect” **không** có nghĩa rằng:
+The term **perfect forward secrecy** has long existed in protocol literature, yet "perfect" **does not** mean:
 
-- Dữ liệu vẫn bí mật khi attacker đã có session key.
-- Thuật toán không bao giờ bị phá.
-- Mọi endpoint đều an toàn trước malware.
-- Bản mã cũ không thể bị giải mã nếu máy chủ ghi lại plaintext.
-- Việc lộ root secret của một thiết kế tự chế chắc chắn vô hại.
+- Data stays secret when the attacker already holds the session key.
+- Algorithms can never be broken.
+- Every endpoint is safe against malware.
+- Old ciphertexts cannot be decrypted if the server logged plaintext.
+- Leaking a root secret in a homegrown design is guaranteed harmless.
 
-Trong bài này, dùng thuật ngữ **forward secrecy (FS)** và luôn nêu rõ **trước loại xâm phạm nào, với điều kiện nào**.
+In this lesson, we use **forward secrecy (FS)** and always state **against which type of compromise, and under what conditions**.
 
-### 5.3. Authentication vẫn bắt buộc
+### 5.3. Authentication remains mandatory
 
-ECDHE đơn lẻ giúp hai bên tính cùng secret. Nếu public key được thay trên đường truyền, attacker có thể thương lượng secret với từng phía. Cần **authenticated key establishment** như TLS 1.3 với xác minh chứng chỉ/hostname, hoặc phương thức xác thực thích hợp theo giao thức.
+ECDHE alone lets two parties compute the same secret. If public keys are swapped in transit, an attacker negotiates separate secrets with each side. **Authenticated key establishment** such as TLS 1.3 with certificate/hostname verification, or a protocol-appropriate auth method, is required.
 
-Việc một phiên có khả năng FS đối với **lộ signing key về sau** không thể bù cho tình huống attacker **giả mạo peer ngay từ đầu**.
+Having FS against **future signing key compromise** cannot compensate for an attacker **impersonating the peer from the start**.
 
-## 6. Forward secrecy trong TLS 1.3
+## 6. Forward secrecy in TLS 1.3
 
-**TLS 1.3** là ví dụ tiêu biểu của giao thức kết hợp **key establishment, xác thực, key schedule và AEAD**. Tuy nhiên, không được kết luận **mọi chế độ, mọi loại dữ liệu TLS 1.3 đều tự động có FS**.
+**TLS 1.3** is a flagship example combining **key establishment, authentication, key schedule, and AEAD**. Still, never conclude **every TLS 1.3 mode and data type automatically has FS**.
 
-### 6.1. Full handshake dựa trên (EC)DHE
+### 6.1. Full handshake based on (EC)DHE
 
-Trong một kết nối TLS 1.3 thông thường sử dụng (EC)DHE, client và server trao đổi key share tạm thời; kết quả thỏa thuận được đưa vào key schedule theo quy tắc giao thức. Chứng chỉ/chữ ký của máy chủ dùng để xác thực handshake, **không dùng private signing key làm khóa giải mã traffic**.
+In a typical TLS 1.3 connection using (EC)DHE, client and server exchange ephemeral key shares; the agreement output feeds into the protocol's key schedule. The server's certificate/signature authenticates the handshake, **never using the private signing key as a traffic decryption key**.
 
-Các yếu tố thường gặp:
+Common elements:
 
-- (EC)DHE hoặc nhóm key establishment được giao thức quy định.
-- **Transcript hash** ràng buộc những thông điệp bắt tay quan trọng.
-- **HKDF-based key schedule** theo nhãn/secret riêng của TLS 1.3.
-- Traffic keys tách theo hướng gửi–nhận và giai đoạn handshake/application.
-- Bản tin **Finished** kiểm tra hoàn tất handshake theo key schedule.
-- AEAD và cách tạo nonce/sequence đã được giao thức quy định.
+- Protocol-specified (EC)DHE or key establishment group.
+- **Transcript hash** committing critical handshake messages.
+- **HKDF-based key schedule** with TLS 1.3-specific labels/secrets.
+- Traffic keys separated by send–receive direction and handshake/application stage.
+- **Finished** messages checking handshake completion under the key schedule.
+- Protocol-specified AEAD and nonce/sequence generation.
 
 ~~~mermaid
 sequenceDiagram
     participant C as TLS Client
     participant S as TLS Server
-    C->>C: Sinh ephemeral key share
+    C->>C: Generate ephemeral key share
     C->>S: ClientHello + key_share C
-    S->>S: Sinh ephemeral key share
+    S->>S: Generate ephemeral key share
     S-->>C: ServerHello + key_share S
     Note over C,S: (EC)DHE shared secret + TLS 1.3 key schedule
-    S-->>C: Thông điệp xác thực máy chủ theo TLS
+    S-->>C: TLS server authentication messages
     S-->>C: Finished
-    C->>C: Xác minh chain/identity/handshake/Finished
+    C->>C: Verify chain/identity/handshake/Finished
     C->>S: Finished
-    Note over C,S: Application traffic qua AEAD
-    C->>C: Hủy ephemeral/traffic material khi không còn cần
-    S->>S: Hủy ephemeral/traffic material khi không còn cần
+    Note over C,S: Application traffic over AEAD
+    C->>C: Destroy ephemeral/traffic material when unneeded
+    S->>S: Destroy ephemeral/traffic material when unneeded
 ~~~
 
-Sơ đồ lược bỏ các trường và thông điệp chi tiết; không nên coi nó là thứ tự byte-level hoặc bản đặc tả đầy đủ của mọi nhánh handshake TLS 1.3.
+The diagram omits detailed fields and messages; do not treat it as byte-level ordering or a complete specification of every TLS 1.3 handshake branch.
 
-### 6.2. PSK-only và PSK+DHE không giống nhau
+### 6.2. PSK-only and PSK+DHE are not the same
 
-TLS 1.3 hỗ trợ **Pre-Shared Key (PSK)**, bao gồm PSK gắn với cơ chế **session resumption**. Điểm cần phân biệt:
+TLS 1.3 supports **Pre-Shared Keys (PSKs)**, including PSKs tied to **session resumption**. Crucial distinctions:
 
-| Chế độ key establishment | Forward secrecy đối với lộ PSK sau này |
+| Key establishment mode | Forward secrecy against later PSK compromise |
 | --- | --- |
-| **(EC)DHE handshake thông thường** | Có bảo đảm FS trong mô hình giao thức, nếu ephemeral secrets được hủy và peer xác thực đúng |
-| **PSK-only (psk_ke, không có DHE)** | **Không có FS đối với việc PSK bị lộ sau này** trong mô hình này |
-| **PSK với (EC)DHE (psk_dhe_ke)** | Có thể có FS cho traffic được thiết lập từ sự đóng góp DHE, theo giả định giao thức và xóa secret |
-| **0-RTT early data** | **Không có forward secrecy cho early data** theo mô hình TLS 1.3; còn cần lưu ý nguy cơ replay |
+| **Standard (EC)DHE handshake** | Provides FS guarantee within protocol model if ephemeral secrets are erased and peer authenticated properly |
+| **PSK-only (`psk_ke`, no DHE)** | **No FS against later PSK compromise** in this model |
+| **PSK with (EC)DHE (`psk_dhe_ke`)** | Can provide FS for traffic established from DHE contribution, per protocol assumptions and secret erasure |
+| **0-RTT early data** | **No forward secrecy for early data** in TLS 1.3's model; also carries replay risk |
 
-**Kết luận vận hành:** bật TLS 1.3 **không đủ** để suy ra mọi dữ liệu trong mọi lựa chọn PSK/resumption/0-RTT đều có cùng mức forward secrecy. Phải kiểm tra cấu hình, cách ứng dụng dùng resumption và có chấp nhận early data hay không.
+**Operational takeaway:** enabling TLS 1.3 **is not enough** to conclude all data across all PSK/resumption/0-RTT options shares the same forward secrecy. Check configuration, how the application uses resumption, and whether early data is accepted.
 
-### 6.3. 0-RTT early data và replay
+### 6.3. 0-RTT early data and replay
 
-**0-RTT** cho phép client gửi dữ liệu ứng dụng sớm trên một kết nối TLS 1.3 resumed trong một số cấu hình, trước khi hoàn tất handshake mới. Cơ chế này giảm độ trễ nhưng có hai đặc điểm quan trọng:
+**0-RTT** lets a client send early application data on a resumed TLS 1.3 connection in certain configurations before completing the new handshake. This reduces latency yet has two important traits:
 
-1. **Early data không có FS** theo cách bảo vệ bằng các ephemeral secrets mới của lần handshake hiện tại.
-2. **Early data có nguy cơ bị replay**; hệ thống phải tuân thủ hướng dẫn ứng dụng/giao thức và không tự coi nội dung 0-RTT là “mới”.
+1. **Early data lacks FS** of the sort provided by fresh ephemeral secrets of the current handshake.
+2. **Early data carries replay risk**; systems must follow application/protocol guidance and never treat 0-RTT content as inherently "fresh."
 
-Đối với API có tác động không thể lặp như **chuyển tiền, tạo đơn hàng, trừ tồn kho**, không nên chấp nhận 0-RTT cho thao tác không có chính sách chống replay/idempotency phù hợp.
+For APIs with non-repeatable effects like **fund transfers, order creation, or inventory deduction**, never accept 0-RTT without proper replay/idempotency policies.
 
-**Không suy luận** rằng một giao thức có authenticated encryption thì tự chống được replay. Bản tin cũ có tag hợp lệ vẫn có thể được gửi lại nếu thiếu trạng thái/sequence/check.
+**Do not infer** that a protocol with authenticated encryption stops replay on its own. An old record with a valid tag can still be re-sent if state/sequence/checks are absent.
 
-### 6.4. Session resumption và ticket protection
+### 6.4. Session resumption and ticket protection
 
-Session resumption giúp tái thiết lập kết nối nhanh hơn nhờ thông tin/PSK đã có. Nhưng:
+Session resumption speeds up reconnections using existing info/PSKs. However:
 
-- Cần bảo vệ **resumption PSK** và các cơ chế server dùng để bảo vệ/khôi phục resumption state.
-- Phải kiểm soát **thời hạn ticket**, rotation của ticket-protection key, reuse và quyền truy cập.
-- Lộ các bí mật resumption có thể làm thay đổi phạm vi an toàn của các resumed sessions, tùy chế độ PSK/DHE.
-- Chọn **psk_dhe_ke** cho những phiên cần FS theo chính sách phù hợp; không đồng nhất với PSK-only.
-- Thiết lập chính sách **0-RTT** riêng cho dữ liệu có tác động nghiệp vụ.
+- Protect **resumption PSKs** and mechanisms servers use to protect/recover resumption state.
+- Govern **ticket lifetimes**, ticket-protection key rotation, reuse, and access control.
+- Compromise of resumption secrets can alter the security scope of resumed sessions, depending on PSK/DHE mode.
+- Choose **`psk_dhe_ke`** for sessions requiring FS per policy; do not equate with PSK-only.
+- Define a dedicated **0-RTT** policy for business-impacting data.
 
-**Ticket encryption key không phải traffic key**. Lộ ticket key có thể ảnh hưởng khả năng bảo vệ resumption state; phạm vi còn phụ thuộc việc ticket/PSK và chế độ handshake đã dùng.
+**A ticket encryption key is not a traffic key.** Compromise of a ticket key can affect resumption-state protection; blast radius depends on the tickets/PSKs and handshake modes used.
 
-### 6.5. TLS 1.2 và TLS 1.3: không đánh đồng
+### 6.5. TLS 1.2 vs. TLS 1.3: do not conflate
 
-Trong TLS 1.2, một số cipher suite dùng **ECDHE** có thể cung cấp FS, trong khi những suite **RSA key transport** lịch sử thì không trước việc lộ private RSA key về sau. Trong TLS 1.3, **RSA key transport đã bị loại bỏ** và key schedule thay đổi đáng kể, nhưng những ngoại lệ về **PSK-only và 0-RTT** vẫn phải được nhận diện.
+In TLS 1.2, some cipher suites using **ECDHE** can provide FS, while historical **RSA key transport** suites do not against later RSA private key compromise. In TLS 1.3, **RSA key transport was removed** and the key schedule changed substantially, yet exceptions for **PSK-only and 0-RTT** must still be recognized.
 
-Không chọn cipher suite chỉ vì có chữ “AES-256” rồi suy ra FS. **Thuật toán mã hóa dữ liệu** và **cách thiết lập khóa** là hai vấn đề khác nhau.
+Never pick a cipher suite just because it contains "AES-256" and assume FS. **Data encryption algorithm** and **key establishment method** are two separate concerns.
 
-## 7. Phân biệt forward secrecy với post-compromise security
+## 7. Distinguishing forward secrecy from post-compromise security
 
-Đây là một nhầm lẫn kiến trúc rất quan trọng.
+This is a very important architectural distinction.
 
-### 7.1. Forward secrecy nhìn về quá khứ
+### 7.1. Forward secrecy looks backward
 
-FS trả lời câu hỏi:
+FS answers:
 
-> Nếu một bí mật dài hạn bị lộ **sau khi phiên cũ đã hoàn tất**, người tấn công có khôi phục khóa phiên cũ từ traffic đã ghi lại hay không?
+> If a long-term secret leaks **after an old session has completed**, can an attacker recover old session keys from recorded traffic?
 
-Một cơ chế FS đúng giúp hạn chế ảnh hưởng **hồi tố** của kiểu lộ bí mật được đưa vào mô hình.
+A sound FS mechanism limits **retroactive** impact of the modeled secret compromise.
 
-### 7.2. Post-compromise security nhìn về tương lai
+### 7.2. Post-compromise security looks forward
 
-**Post-compromise security (PCS)** hoặc **healing sau xâm phạm** là thuộc tính khác: sau khi attacker đã biết một số bí mật tại thời điểm T, giao thức có thể **lấy lại bảo mật cho những thông điệp tương lai** khi có đóng góp bí mật mới và các điều kiện cần thiết khác được đáp ứng.
+**Post-compromise security (PCS)** or **healing after compromise** is a different property: after an attacker learns certain secrets at time T, can the protocol **regain security for future messages** once fresh secret contributions and other needed conditions are met?
 
-| Thuộc tính | Câu hỏi trung tâm | Điều không được ngộ nhận |
+| Property | Central question | What must NOT be assumed |
 | --- | --- | --- |
-| **Forward secrecy** | Lộ long-term secret về sau có giải được session cũ không? | Không bảo vệ session key đã bị lấy trực tiếp |
-| **Post-compromise security** | Sau khi bị lộ trạng thái khóa, có thể phục hồi bảo mật trong tương lai không? | Không tự có nếu attacker vẫn kiểm soát endpoint/secret nguồn |
-| **Key rotation** | Chuyển sang phiên bản khóa mới khi nào? | Đổi key ID không chứng minh có entropy độc lập hoặc đã hết rủi ro |
-| **Traffic key update** | Tạo traffic key mới từ key schedule đang có | Không nhất thiết “healing” trước attacker đã biết toàn bộ trạng thái/secret update |
-| **Fresh authenticated DH** | Đưa đóng góp bí mật tạm thời mới vào thiết lập khóa | Phải có xác thực và xử lý việc attacker có thể vẫn MITM |
-| **Key erasure** | Giảm thời gian bí mật cũ còn trong bộ nhớ/lưu trữ | Không thể xóa bản sao attacker đã lấy trước đó |
+| **Forward secrecy** | Does a later long-term secret leak decrypt old sessions? | Does not protect directly stolen session keys |
+| **Post-compromise security** | After key-state compromise, can future security recover? | Does not happen automatically if attacker still controls endpoint/source secret |
+| **Key rotation** | When do we switch to a new key version? | Changing a key ID does not prove independent entropy or eliminated risk |
+| **Traffic key update** | Derives new traffic keys from existing key schedule | Does not necessarily "heal" against an attacker who already knows full update state/secrets |
+| **Fresh authenticated DH** | Injects new ephemeral secret contribution into key establishment | Must include authentication and handle whether attacker can still MITM |
+| **Key erasure** | Minimizes time old secrets sit in memory/storage | Cannot erase copies the attacker already extracted |
 
-### 7.3. Tại sao KeyUpdate chưa đủ để gọi là PCS?
+### 7.3. Why is KeyUpdate alone insufficient to be called PCS?
 
-Một số cơ chế **traffic key update** chỉ dẫn xuất traffic secrets mới **từ trạng thái bí mật hiện tại**. Nếu attacker đã biết đầy đủ trạng thái đó, họ có thể có khả năng tính tiếp các trạng thái sau. Không được kết luận “đã KeyUpdate nên đã phục hồi khỏi compromise”.
+Some **traffic key update** mechanisms merely derive new traffic secrets **from current secret state**. If an attacker already knows that full state, they may be able to compute subsequent states as well. Never conclude "we ran KeyUpdate, so we recovered from compromise."
 
-Để có khả năng phục hồi sau lộ khóa, giao thức cần **nguồn bí mật mới** và các tính chất xác thực/đồng bộ thích hợp; một số giao thức messaging còn có cấu trúc ratchet phức tạp. **FS, key update và PCS không phải ba tên gọi cho cùng một tính chất.**
+To recover after key compromise, a protocol needs **fresh secret sources** and proper authentication/synchronization; some messaging protocols use complex ratchets. **FS, key update, and PCS are not three names for the same property.**
 
-## 8. Vòng đời ephemeral key và bảo mật bộ nhớ
+## 8. Ephemeral key lifecycle and memory security
 
-Một thiết kế có thể có FS rất tốt ở tầng toán học nhưng triển khai lại **ghi toàn bộ session secrets vào ổ đĩa**. Khi đó việc private signing key lộ về sau chưa chắc là rủi ro chính: attacker có thể chỉ cần lấy **session key logs** hoặc dump bộ nhớ đã được lưu.
+A design can have great mathematical FS while its implementation **writes every session secret to disk**. In that case, a later signing-key leak might not even be the primary risk: the attacker might just grab **session key logs** or saved memory dumps.
 
-### 8.1. Phân biệt key material theo thời gian sống
+### 8.1. Distinguishing key material by lifetime
 
-| Key material | Thời gian sống mong đợi | Kiểm soát |
+| Key material | Expected lifetime | Controls |
 | --- | --- | --- |
-| **Ephemeral DH private key** | Trong phạm vi handshake/phiên theo giao thức | Tạo đúng chuẩn, không export/log, hủy khi không còn cần |
-| **ECDH shared secret** | Ngắn; dùng tạo key schedule | Tránh lưu/truyền ra ngoài, xóa khi có thể |
-| **Handshake secrets/PRK** | Theo giai đoạn key schedule | Chỉ dùng đúng purpose, hạn chế rò rỉ |
-| **Application traffic keys** | Theo phiên/epoch và giới hạn sử dụng | Bảo vệ runtime, key update/expiry đúng chuẩn |
-| **Long-term signing key** | Theo cryptoperiod xác thực của dịch vụ | KMS/HSM khi phù hợp, IAM Sign, rotation/thu hồi |
-| **PSK / ticket protection key** | Theo chính sách resumption | Quản trị riêng, expiry/rotation và phạm vi |
-| **DEK/KEK lưu trữ** | Theo vòng đời dữ liệu và backup | Envelope encryption, KMS/HSM, kiểm soát restore |
+| **Ephemeral DH private key** | Within handshake/session per protocol | Properly generated, never exported/logged, destroyed when unneeded |
+| **ECDH shared secret** | Brief; used to build key schedule | Avoid storing/transmitting externally; clear when feasible |
+| **Handshake secrets/PRK** | Per key-schedule stage | Use only for exact purpose; limit leaks |
+| **Application traffic keys** | Per session/epoch and usage limit | Protect runtime, compliant key update/expiry |
+| **Long-term signing key** | Per service authentication cryptoperiod | KMS/HSM when appropriate, IAM Sign, rotation/revocation |
+| **PSK / ticket protection key** | Per resumption policy | Separate governance, expiry/rotation, and scope |
+| **Storage DEK/KEK** | Per data and backup lifecycle | Envelope encryption, KMS/HSM, restore control |
 
-### 8.2. Những nơi bí mật có thể vô tình tồn tại
+### 8.2. Places where secrets can accidentally linger
 
-- **Application logs** và structured logs ghi toàn bộ handshake/context.
-- **Key logging** hỗ trợ debug TLS, ví dụ các cơ chế xuất session secrets dùng cho phân tích lưu lượng.
-- **Heap dumps**, core dumps, crash reports và file swap.
-- **APM/observability traces** thu biến môi trường, buffer hoặc request/response nhạy cảm.
-- **Memory snapshots**, VM/container snapshots và hình ảnh máy ảo.
-- **Debug endpoints**, remote debugger hoặc công cụ instrumentation có quyền đọc bộ nhớ.
-- **Backup/log archives** có độ lưu giữ rất dài.
+- **Application logs** and structured logs dumping full handshakes/contexts.
+- **Key logging** for TLS debugging, such as exporting session secrets for traffic inspection.
+- **Heap dumps**, core dumps, crash reports, and swap files.
+- **APM/observability traces** capturing environment variables, buffers, or sensitive requests/responses.
+- **Memory snapshots**, VM/container snapshots, and machine images.
+- **Debug endpoints**, remote debuggers, or memory-reading instrumentation tools.
+- **Backup/log archives** with very long retention.
 
-Việc sử dụng TLS stack chuẩn chỉ giúp tránh tự thiết kế key agreement; nó **không tự cấu hình an toàn mọi cơ chế debug và retention**. Nhóm vận hành cần phân quyền, cấu hình không log secrets ở production, kiểm soát dump/snapshot và giảm khả năng một tài khoản bị chiếm thu thập traffic keys.
+Using a standard TLS stack only avoids designing key agreement yourself; it **does not automatically configure every debug and retention mechanism safely**. Operations must restrict permissions, disable secret logging in production, govern dumps/snapshots, and limit a compromised account's ability to harvest traffic keys.
 
-### 8.3. Xóa secret trong JVM có giới hạn
+### 8.3. Limits of erasing secrets in the JVM
 
 ~~~java
 byte[] secret = obtainEphemeralSecretForDemo();
 try {
-    // Chỉ dùng trong phạm vi cho phép.
+    // Use only within permitted scope.
 } finally {
     java.util.Arrays.fill(secret, (byte) 0);
 }
 ~~~
 
-Đây là minh họa **best-effort zeroization**. JVM, JCA provider, các lớp **SecretKeySpec**, native TLS provider hoặc GC có thể giữ bản sao nội bộ. Không khẳng định gọi Arrays.fill là bằng chứng đã xóa **mọi** bản sao bí mật.
+This illustrates **best-effort zeroization**. The JVM, JCA providers, **`SecretKeySpec`** objects, native TLS providers, or GC may keep internal copies. Never claim `Arrays.fill` proves **every** copy of a secret was erased.
 
-Tốt hơn là **để TLS provider quản lý key material**, không export session keys, không kéo chúng lên tầng ứng dụng khi không cần, và cấu hình nền tảng runtime với chính sách bảo mật bộ nhớ/nhật ký phù hợp.
+Better practice is **letting the TLS provider manage keying material**, never exporting session keys, never pulling them into application space unnecessarily, and configuring runtime platforms with appropriate memory/logging security policies.
 
-### 8.4. Không tái sử dụng ephemeral key vì “hiệu năng”
+### 8.4. Do not reuse ephemeral keys for "performance"
 
-Nếu một private ephemeral key được tái sử dụng qua nhiều kết nối dài hơn giả định thiết kế, việc nó lộ có thể ảnh hưởng **nhiều phiên** thay vì một phiên. Các giao thức có thể có cơ chế tối ưu được quy định; không tự giữ một cặp ECDH “ephemeral” trong cache tùy ý và gọi đó là PFS.
+If an ephemeral private key is reused across more connections than designed, exposing it can affect **many sessions** instead of one. Protocols may have specified optimizations; never arbitrarily cache an "ephemeral" ECDH pair and call it PFS.
 
-Điều cần đo là **key reuse, phạm vi phiên, thời gian giữ secret và giới hạn key schedule** theo giao thức, không chỉ số lần tạo đối tượng **KeyPairGenerator**.
+What to measure is **key reuse, session scope, secret retention time, and key-schedule limits** per protocol, not simply how often `KeyPairGenerator` objects are created.
 
-## 9. Java 17: minh họa nhiều phiên X25519 độc lập
+## 9. Java 17: demonstrating multiple independent X25519 sessions
 
-Ví dụ dưới đây dùng API **JCA/JCE** trong Java 17 để tạo **hai phiên X25519 độc lập**, tính shared secret ở hai phía rồi dùng **HKDF-SHA256** dẫn xuất cùng traffic key trong từng phiên. Kết quả demo nhằm minh họa sự tách biệt secret giữa phiên A và B.
+The example below uses Java 17 **JCA/JCE** APIs to create **two independent X25519 sessions**, compute the shared secret on both sides, and run **HKDF-SHA256** to derive identical traffic keys within each session. The demo output illustrates secret isolation between sessions A and B.
 
-**Đây không phải giao thức bảo mật sử dụng được trong production:** code không xác thực public key, không dùng certificate/PSK, không trao đổi các thông điệp handshake qua mạng, không xử lý Finished, replay/downgrade hoặc AEAD record layer. Một kẻ MITM vẫn có thể thay public keys nếu áp dụng trực tiếp ngoài đời.
+**This is not a production-usable security protocol:** the code does not authenticate public keys, uses no certificates/PSKs, exchanges no handshake messages over a network, and lacks Finished, replay/downgrade handling, or an AEAD record layer. A MITM can still substitute public keys if used directly in the real world.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -415,7 +415,7 @@ public final class ForwardSecrecyX25519Demo {
         agreement.doPhase(peer, true);
         byte[] secret = agreement.generateSecret();
 
-        // Phòng vệ với shared secret toàn zero của X25519.
+        // Guard against X25519 all-zero shared secret.
         int combined = 0;
         for (byte value : secret) {
             combined |= value & 0xff;
@@ -470,7 +470,7 @@ public final class ForwardSecrecyX25519Demo {
         }
     }
 
-    // Trả một dấu hiệu kiểm tra kết quả, không xuất secret ra ngoài.
+    // Returns a check token to verify results without exposing raw secrets.
     private static byte[] runDemoSession() throws Exception {
         KeyPairGenerator generator =
             KeyPairGenerator.getInstance("X25519");
@@ -507,7 +507,7 @@ public final class ForwardSecrecyX25519Demo {
                     "Key agreement mismatch");
             }
 
-            // Demo chỉ dùng bản sao để so sánh khác phiên.
+            // Demo only uses a copy to compare across sessions.
             return Arrays.copyOf(clientTraffic, clientTraffic.length);
         } finally {
             if (clientSecret != null)
@@ -539,40 +539,40 @@ public final class ForwardSecrecyX25519Demo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Separate sessions: true
 Derived key size: 32
 ~~~
 
-### 9.1. Điều demo chứng minh và không chứng minh
+### 9.1. What the demo proves and does not prove
 
-**Demo cho thấy:**
+**The demo shows:**
 
-- Mỗi lần chạy **runDemoSession** tạo cặp X25519 mới cho cả client và server.
-- Hai phía tính cùng **ECDH shared secret** trong một phiên.
-- HKDF với transcript cùng byte tạo kết quả thống nhất cho hai phía.
-- Hai phiên dùng secret/ephemeral keys độc lập nên các derived keys khác nhau với xác suất áp đảo.
-- Mảng secret được xóa theo cách best-effort khi hết phạm vi.
+- Each call to **`runDemoSession`** generates fresh X25519 pairs for both client and server.
+- Both sides compute the same **ECDH shared secret** within one session.
+- HKDF with identical transcript bytes produces matching results for both sides.
+- Two sessions use independent secrets/ephemeral keys, so derived keys differ with overwhelming probability.
+- Secret arrays are cleared best-effort on scope exit.
 
-**Demo không chứng minh bằng thực nghiệm một giao thức có FS**. FS là thuộc tính cần được phân tích theo **mô hình đe dọa và giao thức hoàn chỉnh**. In ra hai khóa khác nhau không nói lên điều gì về xác thực peer, thời điểm lộ khóa, cấu trúc handshake hay việc nhà cung cấp JCA có giữ bản sao secret trong bộ nhớ hay không.
+**The demo does not empirically prove a protocol has FS**. FS is a property requiring analysis against a **complete threat model and protocol**. Printing two differing keys says nothing about peer authentication, key-exposure timing, handshake structure, or whether the JCA provider retains secret copies in memory.
 
-### 9.2. Vì sao HKDF có mặt trong ví dụ?
+### 9.2. Why is HKDF present in the example?
 
-Kết quả ECDH phải được đưa vào **KDF/key schedule** thích hợp. HKDF giúp tách khóa theo purpose, role và transcript. Tuy nhiên:
+ECDH results must pass into an appropriate **KDF/key schedule**. HKDF helps separate keys by purpose, role, and transcript. Still:
 
-- HKDF **không thay thế peer authentication**.
-- HKDF **không tự cung cấp FS** nếu IKM lấy từ một bí mật dài hạn bị lộ.
-- Nhãn trong demo **không phải** nhãn key schedule của TLS 1.3.
-- Khi dùng khóa với **AES-GCM**, phải đảm bảo nonce không trùng dưới cùng khóa và tuân thủ giới hạn thuật toán.
-- Không dùng chung một output 32 byte cho mọi hướng/thuật toán nếu giao thức chưa thiết kế key separation.
+- HKDF **does not replace peer authentication**.
+- HKDF **does not create FS** if IKM came from an exposed long-term secret.
+- Labels in the demo **are not** TLS 1.3 key-schedule labels.
+- When using keys with **AES-GCM**, ensure nonces never repeat under the same key and obey algorithm limits.
+- Never share a single 32-byte output across directions/algorithms unless the protocol specifically designs key separation.
 
-## 10. Java 17 trong sản phẩm: sử dụng TLS 1.3 chuẩn
+## 10. Java 17 in production: use standard TLS 1.3
 
-Với dịch vụ Java giao tiếp qua HTTPS, thường nên chọn **JSSE/TLS 1.3** thay vì tự ghép **X25519 + HKDF + AES-GCM**.
+For Java services communicating over HTTPS, generally choose **JSSE/TLS 1.3** instead of manually assembling **X25519 + HKDF + AES-GCM**.
 
-Ví dụ dưới đây tạo **HttpClient** yêu cầu TLS 1.3, dùng trust configuration mặc định của JVM, gửi một yêu cầu tới endpoint minh họa và kiểm tra giao thức của TLS session được trả về. Mã chỉ có ý nghĩa khi endpoint thật khả dụng và trust store đã được cấu hình; **không cần chạy bài học**.
+The example below builds an **`HttpClient`** requiring TLS 1.3, uses the JVM's default trust configuration, sends a request to an illustrative endpoint, and verifies the returned TLS session's protocol. The code is meaningful only with a real available endpoint and configured trust store; **running it is not required for the lesson**.
 
 ~~~java
 import java.net.URI;
@@ -587,8 +587,8 @@ public final class ForwardSecrecyTlsClient {
         SSLParameters tls = new SSLParameters();
         tls.setProtocols(new String[] { "TLSv1.3" });
 
-        // Dùng SSLContext/trust configuration an toàn của JVM.
-        // Không thay bằng TrustManager bỏ qua kiểm tra chứng chỉ.
+        // Use the JVM's secure SSLContext/trust configuration.
+        // Never replace with a TrustManager that skips certificate checks.
         HttpClient client = HttpClient.newBuilder()
             .sslParameters(tls)
             .build();
@@ -616,311 +616,311 @@ public final class ForwardSecrecyTlsClient {
 }
 ~~~
 
-**Lưu ý giới hạn quan sát:** đoạn mã xác nhận **phiên sử dụng TLSv1.3** nếu kết nối thành công. Nó **không tự chứng minh** handshake được thực hiện qua nhóm (EC)DHE nào, không chứng minh cấu hình resumption/PSK, không chứng minh **0-RTT** bị tắt và không đo được secret đã bị xóa khỏi bộ nhớ hay chưa. Muốn đánh giá FS thực tế, cần kiểm tra **cấu hình TLS provider/server, giao thức/nhánh handshake và chính sách key retention** bằng công cụ/quan sát vận hành phù hợp.
+**Observation limitation:** the snippet confirms the **session used `TLSv1.3`** if the connection succeeds. It **does not prove** which (EC)DHE group the handshake used, does not prove resumption/PSK configuration, does not prove **0-RTT** is disabled, and cannot verify whether secrets were erased from memory. To assess real-world FS, inspect **TLS provider/server configurations, handshake modes/branches, and key-retention policies** using appropriate operational tools/observability.
 
-### 10.1. Những cấu hình không nên làm
+### 10.1. Configurations to avoid
 
-- **Không tắt hostname validation** hoặc chấp nhận tất cả certificate để kết nối thử.
-- Không cấu hình **TrustManager** trả true cho mọi chứng chỉ.
-- Không hạ cấp xuống TLS cũ hoặc bật nhóm/cipher không được chính sách chấp nhận chỉ để tương thích.
-- Không tự cho phép 0-RTT trên những API có tác động nghiệp vụ nếu chưa thiết kế chống replay.
-- Không giữ session key logs, key material debug hoặc bộ nhớ phiên trong log có retention dài.
-- Không coi “TLSv1.3” trong log là bằng chứng tất cả traffic đều có FS trước mọi kiểu compromise.
+- **Never disable hostname validation** or accept all certificates just to test connections.
+- Never configure a **`TrustManager`** returning true for every certificate.
+- Never downgrade to legacy TLS or enable disallowed groups/ciphers merely for compatibility.
+- Never enable 0-RTT on business-impacting APIs without replay protections.
+- Never keep session key logs, debug keying material, or session memory in long-retention logs.
+- Never treat "`TLSv1.3`" in logs as proof all traffic has FS against every compromise model.
 
-### 10.2. Chứng chỉ dài hạn và ephemeral secrets có vòng đời khác nhau
+### 10.2. Long-term certificates and ephemeral secrets have separate lifecycles
 
-Server certificate có thể chứa **public signing verification key**, được dùng để xác thực handshake theo giao thức. Private signing key tương ứng có thể nằm trong KMS/HSM hoặc kho khóa bảo vệ. Trong khi đó, **ECDHE ephemeral keys** và traffic secrets được TLS provider quản lý theo từng phiên.
+A server certificate can hold a **public signing verification key**, used to authenticate handshakes per protocol. The matching private signing key may live in KMS/HSM or a protected keystore. Meanwhile, **ECDHE ephemeral keys** and traffic secrets are managed per session by the TLS provider.
 
-**Thay server certificate** không phải thao tác **rotate traffic key của các phiên đã kết thúc**, và cũng không phải re-encrypt DEK của database.
+**Replacing a server certificate** is not the same as **rotating traffic keys of ended sessions**, nor re-encrypting database DEKs.
 
-## 11. Forward secrecy không thay thế bảo mật dữ liệu lưu trữ
+## 11. Forward secrecy does not replace stored-data security
 
-Một ứng dụng thường có hai tập dữ liệu khác nhau:
+An application typically handles two distinct data sets:
 
-1. **Data in transit:** byte trao đổi giữa client/server qua TLS.
-2. **Data at rest:** file, hóa đơn, bản ghi database và backup được lưu sau khi kết nối kết thúc.
+1. **Data in transit:** bytes exchanged between client/server over TLS.
+2. **Data at rest:** files, invoices, database records, and backups stored after connections close.
 
-FS của TLS có mục tiêu hẹp: bảo vệ **traffic lịch sử** khỏi một số tình huống lộ khóa dài hạn. Nó không tự bảo đảm **bí mật hóa đơn lưu trên database**.
+TLS FS has a narrow target: protecting **historical traffic** against certain long-term key compromise scenarios. It does not guarantee **confidentiality of invoices stored in a database**.
 
 ~~~mermaid
 flowchart LR
     C["OrderService"] -->|"TLS 1.3 authenticated key establishment"| A["PaymentService"]
     A --> AUTH["IAM: principal + tenant + resource"]
-    AUTH --> ENC["AES-GCM dữ liệu với DEK"]
+    AUTH --> ENC["AES-GCM data with DEK"]
     ENC --> DB["Database ciphertext + wrapped DEK"]
-    K["KMS/HSM giữ KEK"] <-->|"Wrap/Unwrap, key policy"| ENC
-    A --> LOG["Audit: kết nối, quyền, key IDs"]
+    K["KMS/HSM holds KEK"] <-->|"Wrap/Unwrap, key policy"| ENC
+    A --> LOG["Audit: connections, permissions, key IDs"]
 ~~~
 
-### 11.1. DEK/KEK có vai trò gì?
+### 11.1. What are DEKs/KEKs for?
 
-- **DEK (Data Encryption Key):** khóa đối xứng mã hóa dữ liệu lưu trữ.
-- **KEK (Key Encryption Key):** khóa dùng bọc DEK; thường do KMS/HSM bảo vệ.
-- **AAD của AEAD:** ràng buộc ciphertext với tenant, object ID hoặc purpose khi phù hợp.
-- **IAM:** giới hạn workload nào được yêu cầu unwrap hoặc đọc dữ liệu.
+- **DEK (Data Encryption Key):** symmetric key encrypting stored data.
+- **KEK (Key Encryption Key):** key wrapping DEKs, typically protected by KMS/HSM.
+- **AEAD AAD:** binds ciphertexts to tenant, object ID, or purpose when appropriate.
+- **IAM:** restricts which workloads can request unwrap or read data.
 
-Những khóa này có thể có **cryptoperiod kéo dài** vì dữ liệu cần được khôi phục nhiều năm. Không được xóa DEK/KEK khi bản sao dữ liệu còn cần giải mã.
+These keys may have **extended cryptoperiods** because data must be recoverable for years. Never delete DEKs/KEKs while data copies still need decryption.
 
-### 11.2. Đừng nhầm FS với key rotation ở tầng lưu trữ
+### 11.2. Do not confuse FS with storage-layer key rotation
 
-| Sự kiện | Điều thay đổi | Không tự bảo vệ được điều gì? |
+| Event | What changes | What is NOT automatically protected? |
 | --- | --- | --- |
-| ECDHE ephemeral keys mới | Secret thiết lập khóa phiên mới | Không rotation DEK/KEK của database |
-| Traffic KeyUpdate | Khóa lưu lượng trong kết nối | Không tự làm FS/PCS mạnh hơn mọi chế độ |
-| Rotate certificate/signing key | Khóa xác thực identity trong handshake mới | Không re-encrypt dữ liệu at rest |
-| Rotate KMS KEK | Khóa bọc DEK | Không thay traffic key TLS |
-| Rewrap DEK | Lớp bọc của cùng DEK | Không sửa ciphertext hay khôi phục dữ liệu đã bị lộ |
-| Re-encrypt bằng DEK mới | Khóa và bản mã dữ liệu | Không tự xác thực peer trong kết nối mạng |
+| Fresh ECDHE ephemeral keys | Secret establishing new session keys | Does not rotate database DEK/KEK |
+| Traffic KeyUpdate | Traffic keys within connection | Does not make every mode stronger for FS/PCS |
+| Rotate certificate/signing key | Identity-authentication key for new handshakes | Does not re-encrypt data at rest |
+| Rotate KMS KEK | Key wrapping DEKs | Does not rotate TLS traffic keys |
+| Rewrap DEK | Wrapping layer around the same DEK | Does not alter ciphertexts or recover leaked data |
+| Re-encrypt with new DEK | Data key and data ciphertexts | Does not authenticate network peers |
 
-Nếu **DEK hoặc KEK của dữ liệu lưu trữ** đã bị lộ, FS của TLS **không cứu được dữ liệu at rest**. Nếu server đã lưu **plaintext** vào log, FS cũng không xóa được bản log đó.
+If a **database DEK or KEK** leaked, TLS FS **cannot save data at rest**. If the server wrote **plaintext** to logs, FS cannot erase those logs either.
 
-## 12. KMS/HSM và vòng đời khóa xác thực
+## 12. KMS/HSM and the authentication key lifecycle
 
-**KMS/HSM** thường được dùng bảo vệ **long-term private signing key**, cung cấp thao tác ký và quản lý quyền. Chúng bổ trợ cho FS nhưng không thay thế việc dùng **ephemeral secrets** và key schedule đúng.
+**KMS/HSM** are commonly used to protect **long-term private signing keys**, provide signing operations, and enforce permissions. They complement FS without replacing **ephemeral secrets** and sound key schedules.
 
-### 12.1. HSM giữ signing key không xuất được có giúp gì?
+### 12.1. How does keeping signing keys non-exportable in an HSM help?
 
-Có. Nó có thể giảm khả năng private signing key bị xuất ở dạng rõ, hỗ trợ phân quyền và audit. Nhưng:
+It helps reduce the chance of plaintext private signing key export, supports authorization, and enables auditing. Yet:
 
-- Nếu workload bị chiếm có quyền **Sign** quá rộng, attacker có thể yêu cầu tạo **chữ ký hợp lệ** để giả mạo các thông điệp mới.
-- Non-exportable **không tự đảm bảo FS** cho giao thức key transport sử dụng static private key để mở các secret cũ.
-- HSM không tự ngăn **session key logs** hoặc plaintext bị ghi tại ứng dụng.
-- Không phải mọi HSM đều hỗ trợ **X25519, ECDH P-256, KEM hoặc DeriveKey** dưới cùng API.
-- Trong nhiều cấu hình TLS, ephemeral private keys được **TLS provider** quản lý trong process, không nhất thiết nằm trong HSM.
+- If a compromised workload holds overly broad **Sign** permission, an attacker can request **valid signatures** to spoof new handshakes.
+- Non-exportable **does not guarantee FS** for key-transport protocols using static private keys to decrypt past secrets.
+- HSMs do not prevent **session key logs** or plaintext written by the application.
+- Not every HSM supports **X25519, ECDH P-256, KEM, or DeriveKey** under one API.
+- In many TLS setups, ephemeral private keys are managed in-process by the **TLS provider**, not necessarily inside an HSM.
 
-Vì vậy cần bảo vệ cả **vật liệu khóa**, **quyền sử dụng khóa** và **môi trường thực thi giao thức**.
+Therefore, protect **keying material**, **key usage permissions**, and **the protocol execution environment**.
 
-### 12.2. Nguyên tắc IAM cho key establishment
+### 12.2. IAM principles for key establishment
 
-| Vai trò | Quyền thường cần | Không nên mặc định có |
+| Role | Typical permissions needed | Should NOT hold by default |
 | --- | --- | --- |
-| **TLS termination workload** | Dùng signing credential/PSK theo policy để xác thực kênh | Quyền quản trị toàn bộ KEK và xuất mọi secret |
-| **Key administrator** | Quản trị key lifecycle, policy, rotation có phê duyệt | Quyền Sign mọi nội dung nghiệp vụ |
-| **Certificate administrator** | Cấp phát, thu hồi và quản lý trust phù hợp | Đọc session traffic keys hoặc DEK database |
-| **Data-encryption workload** | GenerateDataKey/Unwrap trong phạm vi tenant/tài nguyên | Quyền dùng long-term signing key tùy ý |
-| **Security auditor** | Đọc sự kiện metadata và trạng thái policy | Quyền lấy private key, traffic keys hoặc plaintext |
-| **Incident responder** | Quyền theo tình huống, có thời hạn và audit | Quyền đặc biệt vĩnh viễn trên mọi hệ thống |
+| **TLS termination workload** | Use signing credentials/PSKs per policy to authenticate channel | Administer all KEKs or export all secrets |
+| **Key administrator** | Govern key lifecycle, policies, approved rotations | Sign arbitrary business payloads |
+| **Certificate administrator** | Issue, revoke, and manage trust properly | Read session traffic keys or database DEKs |
+| **Data-encryption workload** | GenerateDataKey/Unwrap within tenant/resource scope | Arbitrary use of long-term signing keys |
+| **Security auditor** | Read metadata events and policy states | Retrieve private keys, traffic keys, or plaintext |
+| **Incident responder** | Scoped, time-bound, audited situational access | Permanent standing privileges across all systems |
 
-Đừng dùng một **service account** có cả quyền ký TLS, unwrap toàn bộ DEK, thay trust store và xóa log nếu không thật sự cần. Việc tách nhiệm vụ giúp giảm phạm vi ảnh hưởng khi một danh tính bị chiếm.
+Never give one **service account** TLS signing, unwrapping all DEKs, modifying trust stores, and deleting logs unless strictly required. Separation of duties limits blast radius if an identity is compromised.
 
-### 12.3. KDF và HSM
+### 12.3. KDFs and HSMs
 
-Một số nền tảng hỗ trợ **DeriveKey** hoặc thao tác agreement trong ranh giới HSM. Dù root/private key không xuất được, **quyền gọi DeriveKey** vẫn nhạy cảm: attacker có thể lạm dụng API để thiết lập hoặc dẫn xuất bí mật trái phép. Cần giới hạn theo **key ID, algorithm, purpose, principal, môi trường và policy nghiệp vụ**.
+Some platforms support **DeriveKey** or agreement operations inside an HSM boundary. Even when root/private keys are non-exportable, **DeriveKey permissions** remain sensitive: attackers can abuse the API to establish or derive unauthorized secrets. Restrict by **key ID, algorithm, purpose, principal, environment, and business policy**.
 
-Không tự xuất root secret khỏi HSM để dùng HKDF trong JVM chỉ vì muốn “mang tính PFS”. Dẫn xuất nhiều khóa từ một root lâu dài **không có cùng ý nghĩa** với authenticated ECDHE ephemeral key establishment.
+Never export a root secret from an HSM just to run HKDF in the JVM claiming "PFS-like behavior." Deriving multiple keys from a single long-term root **does not mean the same thing** as authenticated ephemeral ECDHE key establishment.
 
-## 13. Threat model: điều gì làm mất hoặc thu hẹp FS?
+## 13. Threat model: what breaks or narrows FS?
 
-| Rủi ro | Ảnh hưởng đến FS và dữ liệu | Biện pháp |
+| Risk | Impact on FS and data | Countermeasure |
 | --- | --- | --- |
-| **RSA key transport/static secret phụ thuộc dài hạn** | Lộ private key tương lai có thể giải dữ liệu lịch sử | Dùng giao thức authenticated (EC)DHE khi phù hợp |
-| **Ephemeral private key bị lưu lại** | Lộ bản lưu có thể khiến phiên cũ bị giải | Hủy secret, tránh log/dump/backup secret |
-| **Traffic keys bị xuất qua debug** | Attacker có thể giải traffic tương ứng | Kiểm soát key logging, quyền debug và retention |
-| **PSK-only resumption** | Không có FS đối với lộ PSK sau này | Dùng PSK+DHE theo chính sách và giao thức |
-| **0-RTT early data** | Early data không có FS và có nguy cơ replay | Hạn chế/tắt 0-RTT, chỉ dùng khi có chính sách replay phù hợp |
-| **MITM do không xác thực peer** | Kênh bị đọc/sửa ngay khi trao đổi | PKI/PSK đúng chuẩn, xác minh hostname/identity |
-| **Sai thuật toán/nhóm key agreement** | Bảo mật có thể yếu hoặc xử lý public key sai | Allowlist nhóm, provider được kiểm chứng |
-| **Key schedule không ràng buộc context** | Nhầm role, unknown key-share hoặc downgrade tùy thiết kế | Giao thức chuẩn, transcript authentication |
-| **Dùng lại nonce AES-GCM** | Có thể phá bí mật/toàn vẹn traffic dù key thiết lập tốt | Nonce duy nhất theo key, giới hạn record |
-| **Lộ signing key khi phiên đang diễn ra** | Có thể giả mạo kết nối mới và ảnh hưởng xác thực | Thu hồi credential, khóa phiên, điều tra endpoint |
-| **Chiếm endpoint đang xử lý** | Attacker đọc plaintext/session key trực tiếp | Hardening runtime, cô lập quyền, endpoint detection |
-| **Lưu plaintext trong log/backup** | FS mạng không bảo vệ dữ liệu đã ghi rõ | Data minimization, encryption at rest, audit |
-| **Tái sử dụng ephemeral key ngoài chính sách** | Một khóa bị lộ có thể ảnh hưởng nhiều phiên | Tạo key theo phạm vi và xóa đúng vòng đời |
-| **Chỉ KeyUpdate sau compromise** | Nếu trạng thái key đã lộ, key mới có thể tính được | Không nhầm key update với PCS; đánh giá fresh agreement |
-| **Thu hồi chứng chỉ chậm** | Attacker tiếp tục giả mạo phiên mới nếu key bị lộ | Certificate revocation, trust update, giám sát |
-| **Không thử backup/restore KMS** | Mất khả năng đọc dữ liệu lưu trữ | Key retention/rotation/restore riêng với FS |
+| **RSA key transport / long-term static secret dependency** | Future private key leak can decrypt historical data | Use authenticated (EC)DHE protocols where suitable |
+| **Ephemeral private keys retained** | Exposure of saved material can decrypt old sessions | Erase secrets; avoid secret logs/dumps/backups |
+| **Traffic keys exported via debug** | Attacker can decrypt corresponding traffic | Control key logging, debug permissions, and retention |
+| **PSK-only resumption** | Lacks FS against later PSK leak | Use PSK+DHE per policy and protocol |
+| **0-RTT early data** | Early data lacks FS and carries replay risk | Restrict/disable 0-RTT; use only with proper replay policy |
+| **MITM due to missing peer auth** | Channel read/modified live during exchange | Standard PKI/PSK, hostname/identity verification |
+| **Wrong key-agreement algorithm/group** | Weak security or bad public-key handling | Group allowlists, vetted providers |
+| **Key schedule missing context binding** | Role confusion, unknown key-share, or downgrade depending on design | Standard protocols, transcript authentication |
+| **AES-GCM nonce reuse** | Can break traffic confidentiality/integrity despite well-established keys | Unique nonces per key, record limits |
+| **Signing key leak while session active** | Can spoof new connections and impact auth | Revoke credentials, lock sessions, investigate endpoint |
+| **Endpoint compromise while processing** | Attacker reads plaintext/session keys directly | Runtime hardening, privilege isolation, endpoint detection |
+| **Plaintext saved in logs/backups** | Network FS cannot protect already-written cleartext | Data minimization, encryption at rest, auditing |
+| **Ephemeral key reuse outside policy** | One leaked key affects multiple sessions | Generate scoped keys and erase per lifecycle |
+| **Only KeyUpdate after compromise** | If key state leaked, new keys may be computable | Do not confuse key update with PCS; evaluate fresh agreement |
+| **Slow certificate revocation** | Attacker keeps spoofing new sessions if key leaked | Certificate revocation, trust updates, monitoring |
+| **Not testing KMS backup/restore** | Loses ability to read stored data | Separate key retention/rotation/restore from FS |
 
-### 13.1. Kẻ ghi traffic và kẻ chiếm endpoint có khả năng khác nhau
+### 13.1. Traffic recorders vs. endpoint compromisers have different capabilities
 
-**Attacker thụ động** ghi lại ciphertext và handshake, sau này chỉ lấy long-term signing key: đây là mô hình quan trọng để đánh giá FS.
+**A passive attacker** recording ciphertexts and handshakes who later steals only the long-term signing key: this is the core model for evaluating FS.
 
-**Attacker có quyền chạy code trên endpoint** ngay trong phiên có thể đọc plaintext, lấy session secret từ bộ nhớ, giả mạo hành động ứng dụng hoặc thay cấu hình TLS. FS không phải cơ chế phòng vệ tuyệt đối trước **runtime compromise**.
+**An attacker running code on an endpoint** during a session can read plaintext, extract session secrets from memory, forge application actions, or alter TLS settings. FS is not an absolute defense against **runtime compromise**.
 
-Phải tránh tuyên bố “giao thức có PFS nên server bị hack cũng không lộ dữ liệu quá khứ”. Cần xác định **hack lúc nào, dữ liệu/khóa nào bị lấy, log và backup nào còn tồn tại**.
+Avoid claiming "the protocol has PFS so even if the server gets hacked, past data can't leak." Determine **when the breach occurred, which data/keys were taken, and which logs/backups remain**.
 
-### 13.2. Forward secrecy không chống replay
+### 13.2. Forward secrecy does not prevent replay
 
-Bản tin ứng dụng đã xác thực có thể vẫn bị phát lại nếu giao thức hoặc nghiệp vụ chấp nhận cùng dữ liệu một lần nữa. FS nói về **khả năng khôi phục khóa cũ sau lộ long-term secret**, không trực tiếp giải quyết **freshness**.
+Authenticated application messages can still be replayed if the protocol or business logic accepts the same payload again. FS addresses **recovering old keys after long-term secret compromise**, not directly **freshness**.
 
-Trong hệ thống thanh toán, bên cạnh TLS còn cần **transaction ID, idempotency, kiểm tra trạng thái và phân quyền**.
+In payment systems, alongside TLS you still need **transaction IDs, idempotency, state checks, and authorization**.
 
-### 13.3. Forward secrecy không chống tấn công lượng tử trong tương lai
+### 13.3. Forward secrecy does not defeat future quantum attacks
 
-DH/ECDH cổ điển dựa trên giả định khó tính toán đối với kẻ tấn công có khả năng tính toán cổ điển. **Máy tính lượng tử đủ mạnh** về nguyên tắc có thể làm thay đổi khả năng giải bài toán nền tảng của DH/ECDH từ các public keys đã ghi lại. FS trước việc lộ signing key trong mô hình cổ điển **không đồng nghĩa** chống được mọi hình thức “harvest now, decrypt later” khi đối thủ có năng lực lượng tử.
+Classical DH/ECDH rests on computational hardness against classical adversaries. A **sufficiently powerful quantum computer** could in principle alter the solvability of the underlying DH/ECDH problems from recorded public handshakes. FS against signing-key leaks in the classical model **does not equate** to resisting all forms of "harvest now, decrypt later" once an adversary holds quantum capability.
 
-Hệ thống có nhu cầu bảo mật dữ liệu nhiều thập kỷ nên theo dõi **chuẩn key establishment hậu lượng tử/hybrid**, khả năng hỗ trợ của TLS/provider, chính sách thuật toán và kế hoạch di chuyển. Không tự ghép KEM hậu lượng tử với ECDH thành một protocol mới nếu chưa có đặc tả và phân tích.
+Systems needing multi-decade data confidentiality should track **post-quantum/hybrid key establishment standards**, TLS/provider support, algorithm policies, and migration roadmaps. Never hand-combine a post-quantum KEM with ECDH into a new protocol without formal specification and analysis.
 
-## 14. Quy trình thiết kế FS cho hệ thống Java
+## 14. Process for designing FS in Java systems
 
-Một tổ chức muốn bảo vệ lưu lượng nhạy cảm của microservices có thể áp dụng quy trình sau.
+An organization protecting sensitive microservice traffic can apply this workflow.
 
-### Bước 1: xác định dữ liệu cần bảo vệ
+### Step 1: identify data to protect
 
-Đánh giá:
+Assess:
 
-- Dữ liệu nào đi qua mạng (thanh toán, thông tin khách hàng, token, bí mật API).
-- Ai có thể **ghi lại traffic** và giữ trong bao lâu.
-- Loại bí mật dài hạn nào có khả năng bị lộ trong tương lai.
-- Độ dài yêu cầu bảo mật dữ liệu; có yêu cầu hậu lượng tử hay không.
-- Dữ liệu có được lưu lại ở endpoint hoặc backup dưới dạng khác không.
+- Which data crosses the network (payments, customer info, tokens, API secrets).
+- Who might **record traffic** and retain it for how long.
+- Which long-term secrets could leak in the future.
+- Confidentiality horizon; whether post-quantum requirements apply.
+- Whether data is stored at endpoints or backups in other forms.
 
-### Bước 2: chọn giao thức key establishment phù hợp
+### Step 2: select an appropriate key establishment protocol
 
-Ưu tiên **TLS 1.3** hoặc một giao thức đã được phân tích, sử dụng authenticated key establishment. Xác định rõ **nhóm key agreement, server/client authentication, PSK/resumption và 0-RTT policy**.
+Prefer **TLS 1.3** or an analyzed protocol using authenticated key establishment. Explicitly specify **key-agreement groups, server/client authentication, PSK/resumption, and 0-RTT policy**.
 
-Nếu hệ thống vẫn phải hỗ trợ TLS 1.2, phải kiểm soát **cipher suites dùng ECDHE** và loại bỏ những lựa chọn không đáp ứng chính sách FS. Không chỉ dựa vào độ dài khóa AES.
+If TLS 1.2 must still be supported, restrict to **ECDHE cipher suites** and remove options failing FS policy. Never rely solely on AES key length.
 
-### Bước 3: xác thực peer và chống downgrade
+### Step 3: authenticate peers and prevent downgrades
 
-- Cấu hình **trust anchors** từ nguồn tin cậy.
-- Xác minh certificate chain, hostname/service identity, key usage và revocation theo mô hình ứng dụng.
-- Cấu hình mTLS khi service-to-service cần xác thực hai chiều.
-- Giới hạn protocol versions và groups theo chính sách.
-- Không chấp nhận TrustManager/HostnameVerifier bỏ kiểm tra chỉ để giảm lỗi.
+- Configure **trust anchors** from trusted sources.
+- Verify certificate chains, hostnames/service identities, key usages, and revocation per application model.
+- Configure mTLS when service-to-service calls need mutual authentication.
+- Restrict protocol versions and groups by policy.
+- Never allow skipping-check TrustManagers/HostnameVerifiers just to suppress errors.
 
-### Bước 4: kiểm soát vòng đời ephemeral secret
+### Step 4: govern ephemeral secret lifecycles
 
-- Để TLS provider tự sinh ephemeral keys và quản lý handshake.
-- Không bật xuất traffic keys ở production trừ trường hợp điều tra được phê duyệt và kiểm soát chặt.
-- Giảm quyền đọc memory dump, crash report, container snapshot và các kho log.
-- Cấu hình session timeout, key update và secret retention theo thiết kế.
-- Kiểm tra các đường làm lộ session state ngoài ý muốn.
+- Let the TLS provider generate ephemeral keys and manage handshakes.
+- Disable traffic-key export in production except for strictly approved, controlled investigations.
+- Restrict read access to memory dumps, crash reports, container snapshots, and log stores.
+- Configure session timeouts, key updates, and secret retention per design.
+- Audit for unintended session-state exposure paths.
 
-### Bước 5: quản lý các khóa dài hạn
+### Step 5: manage long-term keys
 
-- Private signing keys, certificate, PSK và ticket-protection keys có **owner, key ID, version và cryptoperiod**.
-- Giới hạn quyền Sign/DeriveKey/Rotate/Delete bằng IAM.
-- Hỗ trợ cấp phát và thu hồi trust/certificate đúng chính sách.
-- Không đặt private signing key cạnh toàn bộ DEK/KEK và password của hệ thống.
-- Theo dõi các sự kiện ký, thay grant, cấp chứng chỉ và lạm dụng workload.
+- Private signing keys, certificates, PSKs, and ticket-protection keys have **owners, key IDs, versions, and cryptoperiods**.
+- Restrict Sign/DeriveKey/Rotate/Delete via IAM.
+- Support compliant trust/certificate provisioning and revocation.
+- Never place private signing keys next to all system DEKs/KEKs and passwords.
+- Monitor signing events, grant edits, certificate issuance, and workload abuse.
 
-### Bước 6: tách biệt data-at-rest
+### Step 6: isolate data-at-rest
 
-- Dùng **DEK** thích hợp để mã hóa dữ liệu, **KEK** được bảo vệ qua KMS/HSM.
-- Dùng **AEAD/AAD** đúng ngữ cảnh dữ liệu và quyền truy cập.
-- Định nghĩa backup/restore, rotation KEK, rewrap DEK và re-encrypt khi cần.
-- Không lấy ephemeral TLS session key để mã hóa file lâu dài; sẽ không có đường khôi phục hợp lý sau khi phiên hủy.
+- Use appropriate **DEKs** to encrypt data and **KEKs** protected via KMS/HSM.
+- Use **AEAD/AAD** aligned with data context and access rights.
+- Define backup/restore, KEK rotation, DEK rewrapping, and re-encryption when needed.
+- Never use an ephemeral TLS session key to encrypt long-lived files; there will be no sound recovery path after the session is destroyed.
 
-### Bước 7: kiểm thử và giám sát
+### Step 7: test and monitor
 
-- Kết nối từ client có trust hợp lệ và từ client có trust sai.
-- Chứng chỉ hết hạn/không đúng hostname hoặc bị thu hồi theo chính sách.
-- Phiên bản TLS/nhóm không được phép.
-- Các chế độ resumption và 0-RTT theo cấu hình thực.
-- Thay signing certificate, ticket-protection key và session expiry.
-- Bật/tắt chế độ debug trong môi trường thử nghiệm, kiểm tra không xuất session secrets ở production.
-- Khả năng giám sát lộ khóa dài hạn và quy trình thu hồi khẩn cấp.
+- Connections from clients with valid trust and clients with invalid trust.
+- Expired/wrong-hostname or policy-revoked certificates.
+- Disallowed TLS versions/groups.
+- Resumption and 0-RTT modes under actual configuration.
+- Rotating signing certificates, ticket-protection keys, and session expiry.
+- Toggling debug modes in test environments, verifying zero session-secret exports in production.
+- Monitoring for long-term key compromise and emergency revocation drills.
 
-## 15. Tình huống thực tế: PaymentService bị lộ signing key sau 6 tháng
+## 15. Real-world scenario: PaymentService signing key compromised after 6 months
 
-### Bối cảnh
+### Context
 
-PaymentService chạy Java 17, cung cấp API HTTPS. Client giao tiếp qua **authenticated TLS 1.3 sử dụng ephemeral (EC)DHE**; key material phiên được TLS stack quản lý, không lưu key logs. Hóa đơn trong database được mã hóa riêng bằng **DEK/KEK của KMS**.
+PaymentService runs Java 17 and exposes HTTPS APIs. Clients connect over **authenticated TLS 1.3 using ephemeral (EC)DHE**; session keying material is managed by the TLS stack without key logs. Invoices in the database are encrypted separately with **KMS DEKs/KEKs**.
 
-Một ngày, nhân viên bảo mật phát hiện **private signing key** của certificate máy chủ có thể đã bị truy cập trái phép. Attacker trước đó đã ghi traffic HTTPS trong sáu tháng.
+One day, security discovers the server certificate's **private signing key** may have been accessed without authorization. An attacker previously recorded HTTPS traffic for six months.
 
-### Phân tích phạm vi
+### Scope analysis
 
-| Đối tượng | Có nguy cơ gì? |
+| Asset | What is at risk? |
 | --- | --- |
-| **Recorded TLS traffic cũ** | Có thể vẫn bảo mật trước riêng việc lộ signing key, nếu các phiên thực sự có FS và session secrets không lộ |
-| **Kết nối mới** | Attacker có thể giả mạo máy chủ nếu có cơ hội và client tiếp tục tin credential cũ |
-| **Phiên đang hoạt động** | Cần điều tra endpoint/session state, khả năng attacker có quyền khác ngoài signing key |
-| **Traffic từ 0-RTT/PSK-only** | Phải đánh giá riêng; không mặc định cùng bảo đảm FS với full ECDHE |
-| **Database ciphertext** | Không tự lộ do signing key bị lấy; còn phụ thuộc DEK/KEK và quyền KMS |
-| **Plaintext/log/backup** | Nếu đã bị exfiltrate, FS của TLS không phục hồi bí mật đó |
-| **Chứng chỉ và trust stores** | Phải cập nhật/thu hồi, xử lý cache và đối tác chưa nhận key mới |
+| **Old recorded TLS traffic** | May remain confidential against signing-key leak alone, if sessions truly had FS and session secrets did not leak |
+| **New connections** | Attacker can impersonate the server if positioned to intercept while clients still trust the old credential |
+| **Active sessions** | Must investigate endpoint/session state and whether attacker gained access beyond the signing key |
+| **0-RTT / PSK-only traffic** | Must evaluate separately; do not assume identical FS guarantees as full ECDHE |
+| **Database ciphertexts** | Not automatically exposed by signing-key theft; depends on DEKs/KEKs and KMS permissions |
+| **Plaintext/logs/backups** | If exfiltrated, TLS FS does not restore confidentiality |
+| **Certificates and trust stores** | Must update/revoke, handling caches and partners lacking the new key |
 
-### Hướng ứng phó
+### Response plan
 
-1. **Cô lập signing credential** và tạm dừng những principal/ngữ cảnh nghi vấn theo khả năng vận hành.
-2. **Thu hồi hoặc vô hiệu hóa certificate/khóa** theo PKI và KMS/HSM, cấp phát key/certificate mới qua quy trình được phê duyệt.
-3. **Kiểm tra sự kiện IAM và Sign** trong khoảng thời gian nghi ngờ; xem có forged handshake hay truy cập endpoint không.
-4. **Đánh giá các phiên TLS đã chạy**: sử dụng ECDHE/PSK mode nào, 0-RTT có được phép không, session secret logs/dumps/snapshots có tồn tại không.
-5. **Điều tra các bản ghi** và giao dịch đáng ngờ; kiểm tra phân quyền và replay protections ở tầng nghiệp vụ.
-6. **Xử lý client cache/trust**, thử nghiệm và giám sát kết nối với certificate mới.
-7. **Bảo vệ các khóa tầng dữ liệu**: xác minh KMS grants, DEK/KEK không đồng thời bị lộ; không tự động re-encrypt toàn database chỉ vì signing certificate bị đổi.
-8. **Cập nhật hậu kiểm**: quyền ký, quy trình cấp certificate, retention của key logs/dumps, cảnh báo hoạt động bất thường và diễn tập khôi phục.
+1. **Isolate the signing credential** and suspend suspected principals/contexts as operationally feasible.
+2. **Revoke or disable the certificate/key** across PKI and KMS/HSM; issue new key/certificate through approved workflows.
+3. **Inspect IAM and Sign events** over the suspect window; check for forged handshakes or endpoint access.
+4. **Evaluate executed TLS sessions:** which ECDHE/PSK modes ran, whether 0-RTT was enabled, and whether session-secret logs/dumps/snapshots existed.
+5. **Investigate records** and suspicious transactions; verify business-layer authorization and replay protections.
+6. **Handle client caches/trust**, test, and monitor connections with the new certificate.
+7. **Protect data-layer keys:** verify KMS grants and that DEKs/KEKs were not also exposed; do not blindly re-encrypt the entire database solely because the signing certificate rotated.
+8. **Post-incident updates:** signing permissions, certificate issuance pipelines, retention of key logs/dumps, anomaly alerting, and recovery exercises.
 
-**Đánh giá đúng phải có điều kiện:** lộ private signing key **không tự chứng minh đã mất bí mật traffic lịch sử**, nhưng cũng không chứng minh mọi phiên cũ an toàn nếu attacker đã lấy traffic secrets hoặc chiếm endpoint từ trước.
+**An accurate assessment is conditional:** leaking a private signing key **does not automatically prove historical traffic confidentiality is lost**, yet neither does it prove all past sessions are safe if the attacker already stole traffic secrets or compromised the endpoint earlier.
 
-## 16. Checklist thiết kế và vận hành forward secrecy
+## 16. Forward secrecy design and operations checklist
 
-1. **Mô hình đe dọa:** muốn bảo vệ traffic cũ trước việc lộ loại long-term key nào?
-2. **Giao thức:** có dùng TLS 1.3 hoặc authenticated key establishment được kiểm chứng không?
-3. **Chế độ key establishment:** full DHE, PSK+DHE hay PSK-only? Có bằng chứng cấu hình?
-4. **0-RTT:** có dùng early data không; có chặn hoặc xử lý replay cho thao tác nhạy cảm?
-5. **Peer authentication:** chain, hostname, service identity, PSK và mTLS có đúng policy?
-6. **Algorithm policy:** groups/cipher suites có bị giới hạn; còn RSA key transport cũ ở TLS 1.2 không?
-7. **Ephemeral generation:** khóa tạm thời có được tạo đúng phạm vi và không tái dùng ngoài thiết kế?
-8. **Input validation:** public key/nhóm/shared secret có được xử lý theo chuẩn?
-9. **KDF:** transcript, label, role và direction có được ràng buộc đúng key schedule?
-10. **AEAD:** traffic keys, nonce/sequence, tag và giới hạn số lần mã hóa có đúng giao thức?
-11. **Erasure:** ephemeral private keys/shared secrets/traffic keys có được xóa khi không cần?
-12. **Debug:** có cấm hoặc kiểm soát key logs, heap dumps, crash dumps, session snapshots?
-13. **Resumption:** PSK/ticket keys có quản lý cryptoperiod, rotation, lifetime và cache?
-14. **KeyUpdate:** có hiểu khác biệt với FS và post-compromise security?
-15. **Long-term keys:** signing key, PSK và trust anchors có owner, rotation, revocation và audit?
-16. **KMS/HSM:** private signing keys được bảo vệ và quyền Sign/DeriveKey có giới hạn?
-17. **IAM:** sau khi có TLS, service đã kiểm tra tenant và quyền nghiệp vụ riêng?
-18. **Data at rest:** DEK/KEK được quản lý độc lập, backup/restore có đủ quyền khóa?
-19. **Compromise response:** đã có quy trình xử lý từng loại secret bị lộ và đánh giá ảnh hưởng?
-20. **Historical traffic:** có nắm rõ key logs, 0-RTT và PSK-only để không tuyên bố FS quá mức?
-21. **Observability:** theo dõi handshake failures, policy changes, key IDs và nghi vấn mà không log secrets?
-22. **Migration:** có kế hoạch thuật toán/giao thức khi yêu cầu an ninh thay đổi trong tương lai?
+1. **Threat model:** past traffic against compromise of which long-term key types?
+2. **Protocol:** using TLS 1.3 or a vetted authenticated key establishment protocol?
+3. **Key establishment mode:** full DHE, PSK+DHE, or PSK-only? Configuration evidence verified?
+4. **0-RTT:** is early data enabled; is replay blocked or handled for sensitive actions?
+5. **Peer authentication:** do chains, hostnames, service identities, PSKs, and mTLS follow policy?
+6. **Algorithm policy:** are groups/cipher suites restricted; any legacy RSA key transport left in TLS 1.2?
+7. **Ephemeral generation:** are temporary keys properly scoped and never reused out of design?
+8. **Input validation:** are public keys/groups/shared secrets handled per standard?
+9. **KDF:** are transcript, labels, roles, and directions bound per key schedule?
+10. **AEAD:** do traffic keys, nonces/sequences, tags, and encryption limits match the protocol?
+11. **Erasure:** are ephemeral private keys/shared secrets/traffic keys erased when unneeded?
+12. **Debug:** are key logs, heap dumps, crash dumps, and session snapshots prohibited or controlled?
+13. **Resumption:** do PSK/ticket keys govern cryptoperiods, rotation, lifetimes, and caches?
+14. **KeyUpdate:** is the distinction from FS and post-compromise security understood?
+15. **Long-term keys:** do signing keys, PSKs, and trust anchors have owners, rotation, revocation, and audits?
+16. **KMS/HSM:** are private signing keys protected and Sign/DeriveKey permissions restricted?
+17. **IAM:** after TLS, does the service separately check tenant and business permissions?
+18. **Data at rest:** are DEKs/KEKs managed independently, with backup/restore having proper key access?
+19. **Compromise response:** are procedures defined for each leaked secret class and impact triage?
+20. **Historical traffic:** are key logs, 0-RTT, and PSK-only accounted for so FS is not overstated?
+21. **Observability:** tracking handshake failures, policy changes, key IDs, and anomalies without logging secrets?
+22. **Migration:** is there an algorithm/protocol plan when future security mandates evolve?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Server dùng authenticated ECDHE và các ephemeral/session secrets cũ đã được hủy. Một năm sau private signing key bị lộ. Có chắc attacker giải mã được mọi bản ghi TLS cũ không?
+**Question 1.** A server uses authenticated ECDHE and old ephemeral/session secrets were destroyed. A year later, its private signing key leaks. Will the attacker definitely decrypt all old TLS records?
 
-**Đáp án:** Không. Với FS đúng, lộ signing key về sau **không tự đủ** để tái tạo các session keys trước đó. Cần đánh giá thêm việc traffic keys, ephemeral secrets, endpoint, PSK/0-RTT hoặc key logs có bị lộ hay không.
+**Answer:** No. With sound FS, later signing-key compromise **is not sufficient on its own** to reconstruct previous session keys. Still check whether traffic keys, ephemeral secrets, endpoints, PSK/0-RTT, or key logs were exposed.
 
-**Câu 2.** Vì sao gọi SHA-256 hoặc HKDF nhiều lần từ cùng một root dài hạn không mặc định tạo FS?
+**Question 2.** Why does calling SHA-256 or HKDF multiple times from the same long-term root not create FS by default?
 
-**Đáp án:** Nếu root bị lộ về sau và các tham số dẫn xuất công khai, attacker có thể tái tạo các khóa con quá khứ. FS cần cấu trúc key establishment và loại bỏ những bí mật tạm thời đúng mô hình, không chỉ sinh ra các output khác nhau.
+**Answer:** If the root leaks later and derivation parameters are public, an attacker can recompute past child keys. FS requires a key establishment structure and disposal of ephemeral secrets per model, not merely generating distinct outputs.
 
-**Câu 3.** ECDHE có tự ngăn MITM khi public key được gửi qua kênh không xác thực không?
+**Question 3.** Does ECDHE prevent MITM on its own when public keys cross an unauthenticated channel?
 
-**Đáp án:** Không. Attacker có thể thay public keys và thực hiện hai phiên ECDHE riêng. Cần xác thực peer và transcript bằng chứng chỉ/chữ ký/PSK hoặc cơ chế chuẩn phù hợp.
+**Answer:** No. An attacker can substitute public keys and establish two separate ECDHE sessions. Peer and transcript authentication via certificates/signatures/PSKs or matching standard mechanisms is required.
 
-**Câu 4.** Mọi traffic TLS 1.3 có FS giống nhau không?
+**Question 4.** Does all TLS 1.3 traffic share identical FS?
 
-**Đáp án:** Không. Cần phân biệt full (EC)DHE, **PSK-only**, **PSK+DHE** và **0-RTT early data**. PSK-only không cung cấp FS đối với lộ PSK, còn early data không có FS và có nguy cơ replay theo mô hình TLS 1.3.
+**Answer:** No. Distinguish full (EC)DHE, **PSK-only**, **PSK+DHE**, and **0-RTT early data**. PSK-only lacks FS against PSK leaks, and early data lacks FS and carries replay risks in TLS 1.3's model.
 
-**Câu 5.** TLS 1.3 KeyUpdate có chắc phục hồi bảo mật tương lai nếu attacker đã biết toàn bộ traffic secret hiện tại không?
+**Question 5.** Does TLS 1.3 `KeyUpdate` definitely restore future security if an attacker already knows the full current traffic secret?
 
-**Đáp án:** Không. Một update chỉ suy ra key mới từ secret đã lộ có thể vẫn bị attacker tính tiếp. **Post-compromise security** cần các điều kiện và nguồn secret mới phù hợp; khác với FS và đổi key thông thường.
+**Answer:** No. An update deriving new keys purely from the leaked secret can still be computed forward by the attacker. **Post-compromise security** requires appropriate conditions and fresh secret sources, distinct from FS and routine key changes.
 
-**Câu 6.** HSM giữ private signing key non-exportable thì không cần kiểm soát session secret logs?
+**Question 6.** If an HSM keeps the private signing key non-exportable, is controlling session secret logs unnecessary?
 
-**Đáp án:** Sai. HSM bảo vệ signing key dài hạn, còn traffic keys/ephemeral secrets có thể nằm trong TLS runtime. Bật key logging hoặc lưu dumps vẫn có thể làm lộ traffic lịch sử.
+**Answer:** False. The HSM protects the long-term signing key, while traffic keys/ephemeral secrets may reside in the TLS runtime. Enabling key logging or saving dumps can still expose historical traffic.
 
-**Câu 7.** Một dịch vụ TLS 1.3 truyền hóa đơn an toàn và có FS. Có thể lưu plaintext hóa đơn trong database không cần bảo vệ không?
+**Question 7.** A TLS 1.3 service transmits invoices securely with FS. Can plaintext invoices be stored unprotected in the database?
 
-**Đáp án:** Không. FS chỉ đề cập bảo mật traffic lịch sử theo mô hình xâm phạm khóa, không thay thế **encryption at rest, IAM, DEK/KEK và backup protection**.
+**Answer:** No. FS addresses historical traffic confidentiality under a key-compromise model; it does not replace **encryption at rest, IAM, DEKs/KEKs, and backup protection**.
 
-**Câu 8.** Tại sao không nên dùng 0-RTT cho thao tác chuyển tiền thiếu idempotency?
+**Question 8.** Why shouldn't 0-RTT be used for money transfers lacking idempotency?
 
-**Đáp án:** Early data có thể bị **replay** và không có FS theo cùng cách như dữ liệu được thiết lập sau handshake DHE mới. Giao dịch có tác động cần chống replay hoặc phải chờ kênh được thiết lập phù hợp.
+**Answer:** Early data can be **replayed** and lacks FS in the same way as data established after a fresh DHE handshake. State-changing transactions require replay protection or waiting for proper channel establishment.
 
-**Câu 9.** Nếu attacker lấy private ephemeral key của đúng một phiên, FS có bảo vệ chính phiên đó không?
+**Question 9.** If an attacker steals the ephemeral private key of one specific session, does FS protect that same session?
 
-**Đáp án:** Không bảo đảm. FS không được thiết kế để bảo vệ traffic của một phiên khi bí mật phiên đó đã bị lộ. Mục tiêu của nó là hạn chế việc lộ một số **long-term secrets ở tương lai** làm lộ các phiên trước.
+**Answer:** Not guaranteed. FS is not designed to protect a session whose own session secret was stolen. Its goal is limiting whether future compromise of certain **long-term secrets** exposes prior sessions.
 
-**Câu 10.** KMS KEK lưu trữ bị lộ nhưng TLS dùng ECDHE. Có phải không cần xử lý database vì TLS có PFS không?
+**Question 10.** The storage KMS KEK leaked while TLS uses ECDHE. Can database remediation be skipped because TLS has PFS?
 
-**Đáp án:** Không. KEK/DEK là khóa bảo vệ dữ liệu lưu trữ; FS của TLS không áp dụng trực tiếp. Phải đánh giá wrapped DEK, các bản mã đã bị sao chép, quyền KMS và phương án rewrap/re-encrypt phù hợp.
+**Answer:** No. KEKs/DEKs protect stored data; TLS FS does not apply directly. Assess wrapped DEKs, copied ciphertexts, KMS permissions, and appropriate rewrap/re-encrypt plans.
 
-**Câu 11.** Nếu certificate của server hết hạn, có nên xóa tất cả traffic keys đang nằm trong các phiên đã kết thúc và re-encrypt toàn bộ database?
+**Question 11.** If a server's certificate expires, should all traffic keys of ended sessions be deleted and the entire database re-encrypted?
 
-**Đáp án:** Các traffic secrets phiên kết thúc cần được hủy theo vòng đời giao thức; **certificate hết hạn** là sự kiện quản lý khóa xác thực. Nó không tự yêu cầu re-encrypt database, vì dữ liệu lưu trữ dùng DEK/KEK riêng. Cần cập nhật certificate và xác minh trust/khả năng kết nối.
+**Answer:** Traffic secrets of ended sessions should already be cleared per protocol lifecycle; **certificate expiration** is an authentication-key management event. It does not require re-encrypting the database, since stored data uses separate DEKs/KEKs. Renew/update the certificate and verify trust/connectivity.
 
-**Câu 12.** Vì sao FS trước việc lộ signing key không đồng nghĩa bảo vệ tuyệt đối trước tấn công lượng tử “harvest now, decrypt later”?
+**Question 12.** Why does FS against signing-key leaks not equal absolute protection against quantum "harvest now, decrypt later" attacks?
 
-**Đáp án:** ECDHE cổ điển vẫn dựa trên độ khó tính toán của DH/ECDH. Một đối thủ có năng lực lượng tử đủ mạnh trong tương lai có thể tấn công bài toán nền tảng từ public handshake đã lưu. Cần đánh giá các tiêu chuẩn key establishment hậu lượng tử/hybrid khi yêu cầu bảo mật dài hạn đòi hỏi.
+**Answer:** Classical ECDHE still relies on the hardness of DH/ECDH problems. A sufficiently capable future quantum adversary could attack the underlying math from saved public handshakes. Evaluate post-quantum/hybrid key establishment standards where long-term confidentiality demands it.
 
-## Kết luận
+## Conclusion
 
-**Forward secrecy là thuộc tính của cách thiết lập và quản lý khóa phiên**, nhằm bảo vệ lưu lượng đã kết thúc trước một số tình huống **lộ khóa dài hạn về sau**. Authenticated ephemeral Diffie–Hellman, KDF/key schedule phù hợp và **hủy bí mật phiên khi không còn cần** là những thành phần quan trọng; một phép ECDH đơn lẻ hoặc một nhãn “ephemeral” không tự tạo ra giao thức an toàn.
+**Forward secrecy is a property of how session keys are established and managed**, aimed at protecting completed traffic against certain **future long-term key compromise** scenarios. Authenticated ephemeral Diffie–Hellman, proper KDF/key schedules, and **destroying session secrets when no longer needed** are essential elements; a standalone ECDH operation or labeling something "ephemeral" does not make a protocol secure.
 
-Trong hệ thống Java, hãy ưu tiên **TLS 1.3/JSSE với peer authentication chuẩn**, kiểm soát **PSK, resumption, 0-RTT, key logging và vòng đời secret**. Đồng thời bảo vệ **private signing keys qua KMS/HSM, phân quyền IAM, xoay vòng và thu hồi khóa, audit**, và quản lý **DEK/KEK/envelope encryption** độc lập cho dữ liệu lưu trữ. **Forward secrecy bảo vệ một phần quá khứ trước một kiểu rủi ro cụ thể; an toàn toàn hệ thống còn phụ thuộc việc ai được dùng khóa, bí mật nào bị lưu lại và dữ liệu được bảo vệ ở mỗi tầng ra sao.**
+In Java systems, prefer **TLS 1.3/JSSE with standard peer authentication**, governing **PSK, resumption, 0-RTT, key logging, and secret lifecycles**. At the same time, protect **private signing keys via KMS/HSM, IAM authorization, key rotation and revocation, auditing**, and manage **DEKs/KEKs/envelope encryption** independently for stored data. **Forward secrecy protects part of the past against a specific risk; overall system security still depends on who can use keys, which secrets are retained, and how data is protected at every layer.**

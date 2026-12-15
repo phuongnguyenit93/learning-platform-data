@@ -1,12 +1,12 @@
-# Credential suspension: tạm ngưng credential trong xác thực HTTP request bằng HMAC
+# Credential Suspension: Temporarily Suspending Credentials in HMAC HTTP Request Authentication
 
-## 1. Credential suspension là gì?
+## 1. What Is Credential Suspension?
 
-**Credential suspension** là quyết định **tạm thời không chấp nhận một credential** để xác thực request, ngay cả khi Key ID tồn tại, shared secret đúng và chữ ký HMAC tính toán hoàn toàn khớp. Khác với xóa hoặc thu hồi vĩnh viễn, suspension có thể được **khôi phục (resume)** sau khi điều kiện tạm ngưng được giải quyết và người có thẩm quyền xác nhận credential vẫn đáng tin.
+**Credential suspension** is the decision to **temporarily stop accepting a credential** for request authentication, even when the Key ID exists, the shared secret is valid, and the computed HMAC signature matches completely. Unlike deletion or permanent revocation, suspension can be **resumed** once the suspending condition is resolved and an authorized party confirms the credential remains trustworthy.
 
-Bài **Credential suspension** thuộc chương **Credential lifecycle** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module hướng dẫn thiết kế xác thực HTTP request bằng **HMAC với shared secret** và canonical request chứa phương thức HTTP, URI, signed headers hoặc body; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và **phân biệt xác thực với phân quyền**. Trong ngữ cảnh đó, trạng thái tạm ngưng phải là **quyết định của credential registry phía server**, không phải một header mà client tự khai.
+The **Credential suspension** lesson belongs to the **Credential lifecycle** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module teaches how to design HTTP request authentication using **HMAC with a shared secret** and a canonical request containing HTTP method, URI, and signed headers or body; verifying signatures, preventing replay via timestamp/nonce, managing key rotation, testing proxies/gateways, and **distinguishing authentication from authorization**. In this context, the suspended status must be a **server-side credential registry decision**, never a self-asserted client header.
 
-Ví dụ một đối tác đang có quyền gọi API tạo thanh toán:
+Suppose a partner is authorized to call a payment creation API:
 
 ```http
 POST /v1/payments?dryRun=false HTTP/1.1
@@ -17,160 +17,160 @@ X-Key-Id: kid_AAAAAAAAAAAAAAAAAAAAAA
 X-Signature-Version: hmac-suspension-v1
 X-Timestamp: 2026-11-28T10:00:00Z
 X-Nonce: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-X-Signature: <64 ký tự lowercase hex>
+X-Signature: <64 lowercase hex characters>
 
 {"paymentId":"P-42","amount":90000,"currency":"VND"}
 ```
 
-`kid_A...` và nonce toàn chữ `A` ở đây chỉ là **placeholder minh họa cấu trúc**, không có entropy phù hợp cho hệ thống thật. Production phải sử dụng Key ID đã được provisioning, nonce CSPRNG mới ở mỗi attempt và MAC thực từ shared secret.
+`kid_A...` and the all-`A` nonce here are **structural placeholders only**, lacking entropy suitable for real systems. Production must use provisioned Key IDs, fresh CSPRNG nonces per attempt, and real MACs computed from shared secrets.
 
-Giả sử credential này bị đội bảo mật **tạm ngưng lúc 10:01:00 UTC** vì chưa xác minh được hoạt động bất thường. Khi request được nhận lúc 10:01:02:
+Suppose the security team **suspends this credential at 10:01:00 UTC** because anomalous activity is not yet explained. When a request arrives at 10:01:02:
 
-- Key ID vẫn có thể lookup ra credential record.
-- Client vẫn có thể biết shared secret và tạo **MAC đúng**.
-- Timestamp vẫn nằm trong cửa sổ 5 phút; nonce có thể hoàn toàn mới.
-- Nhưng **credential đang SUSPENDED**, nên server **không cấp verified principal** và **không thực thi thanh toán**.
+- The Key ID can still resolve to the credential record.
+- The client may still hold the shared secret and compute a **valid MAC**.
+- The timestamp still falls inside the 5-minute window; the nonce may be completely fresh.
+- Yet **the credential is `SUSPENDED`**, so the server **never issues a verified principal** and **never executes the payment**.
 
-Đây chính là yêu cầu trọng tâm: **HMAC đúng chỉ chứng minh quyền sở hữu secret tương ứng, không chứng minh credential đang được phép sử dụng tại thời điểm xác minh**.
+This is the core requirement: **a valid HMAC proves possession of the corresponding secret, not that the credential is currently permitted for use at verification time**.
 
-### Suspension giải quyết những tình huống nào?
+### Which Situations Call for Suspension?
 
-| Tình huống | Vì sao cân nhắc tạm ngưng? | Điều cần làm tiếp |
+| Situation | Why Consider Suspension? | Next Step |
 | --- | --- | --- |
-| Phát hiện burst bất thường từ một tích hợp | Cần dừng việc ký request mới trong lúc điều tra mà chưa kết luận secret bị lộ. | Điều tra, đối chiếu audit; resume nếu credential vẫn đáng tin hoặc revoke nếu có compromise. |
-| Đối tác yêu cầu “pause integration” | Họ muốn tạm dừng API credentials nhưng giữ thông tin provisioning để phục hồi. | Xác nhận danh tính yêu cầu, ghi reason và quy trình resume. |
-| Chưa hoàn tất xác minh vận hành hoặc compliance | Tạm khóa khả năng dùng credential mà không xóa business account. | Hoàn thành kiểm tra, có approval và audit trước resume. |
-| Rate-limit abuse lặp lại | Có thể cần một biện pháp chặn trong khoảng thời gian xử lý incident. | Phân biệt rate limiting với suspension; cảnh báo không dùng state flip từng giây. |
-| Nghi secret bị lộ | Suspension là biện pháp containment ban đầu. | **Ưu tiên revoke/rotate** nếu nghi compromise có cơ sở; không tự resume secret đã lộ. |
-| Billing/contract hold | Cần dừng một credential hoặc một sản phẩm theo chính sách thương mại. | Tách credential suspension với business authorization/entitlement; không ngầm mở quyền khi resume. |
+| Unusual traffic burst from an integration | Need to halt new request acceptance while investigating without concluding secret leakage yet. | Investigate, reconcile audits; resume if still trusted or revoke if compromised. |
+| Partner requests "pause integration" | They want to pause API credentials while keeping provisioning details for recovery. | Verify requester identity, log reason, and follow resume workflow. |
+| Operational or compliance verification incomplete | Temporarily lock credential usage without deleting the business account. | Complete checks, obtain approval and audit before resuming. |
+| Repeated rate-limit abuse | May need a temporary block while handling an incident. | Distinguish rate limiting from suspension; avoid flipping state every second. |
+| Suspected secret exposure | Suspension acts as initial containment. | **Prioritize revoke/rotate** if suspicion is substantiated; never auto-resume a leaked secret. |
+| Billing/contract hold | Need to halt a credential or product per commercial policy. | Separate credential suspension from business authorization/entitlement; never silently grant permissions on resume. |
 
-## 2. Phân biệt suspension, expiration, revocation, rotation và authorization
+## 2. Distinguishing Suspension, Expiration, Revocation, Rotation, and Authorization
 
-| Khái niệm | Đặc tính | Có thể dùng lại cùng secret? |
+| Concept | Characteristic | Can the same secret be reused? |
 | --- | --- | --- |
-| **ACTIVE** | Credential được phép tham gia xác thực, nếu còn hạn và đúng scope. | Có, khi HMAC/time/nonce hợp lệ. |
-| **SUSPENDED** | Tạm thời **không** cho phép xác thực, còn giữ record để điều tra/khôi phục có kiểm soát. | **Không trong lúc suspended**; chỉ có thể dùng sau resume được phê duyệt. |
-| **REVOKED** | Đã thu hồi; trạng thái terminal trong hợp đồng bài này. | **Không**; muốn sử dụng tiếp phải cấp credential/secret mới. |
-| **NOT_YET_VALID** | Đã cấp nhưng chưa tới `notBefore`; là hiệu lực theo thời gian, không nhất thiết là lifecycle state riêng. | Không trước thời điểm kích hoạt. |
-| **EXPIRED** | Đã đến `acceptUntil` / `expiresAt`; không được xác thực sau hạn. | Không sau hạn; phải phát credential mới. |
-| **ROTATION** | Phát K2/ID2 và chuyển khách hàng khỏi K1/ID1, có overlap hạn chế. | K1 có thể còn dùng **nếu ACTIVE và chưa hết hạn**; trạng thái SUSPENDED/REVOKED vẫn phải được tôn trọng. |
-| **AUTHORIZATION DENIED** | Caller có thể đã xác thực, nhưng thiếu quyền trên action/resource. | Secret có thể vẫn ACTIVE; không đồng nghĩa suspend credential. |
-| **RATE LIMITED** | Quá hạn mức traffic theo chính sách. | Credential có thể ACTIVE; request bị từ chối/throttled ở lớp khác. |
+| **ACTIVE** | Credential permitted to authenticate requests, if unexpired and in scope. | Yes, when HMAC/time/nonce pass. |
+| **SUSPENDED** | Temporarily **not** allowed to authenticate; record kept for investigation/controlled recovery. | **No while suspended**; usable only after an approved resume. |
+| **REVOKED** | Revoked; a terminal state in this lesson's contract. | **No**; continuing requires issuing a new credential/secret. |
+| **NOT_YET_VALID** | Issued yet before `notBefore`; time-based eligibility, not necessarily a distinct lifecycle state. | No before activation time. |
+| **EXPIRED** | Reached `acceptUntil` / `expiresAt`; disallowed past expiration. | No past expiration; must issue a new credential. |
+| **ROTATION** | Issuing `K2`/`ID2` and migrating clients off `K1`/`ID1` with bounded overlap. | `K1` remains usable **if `ACTIVE` and unexpired**; `SUSPENDED`/`REVOKED` states still apply. |
+| **AUTHORIZATION DENIED** | Caller may be authenticated, yet lacks permissions for the action/resource. | Secret may remain `ACTIVE`; does not mean suspending the credential. |
+| **RATE LIMITED** | Traffic quota exceeded per policy. | Credential can remain `ACTIVE`; request throttled/rejected at another layer. |
 
-Ví dụ: một `merchant-a` có hai Key IDs `ID1` và `ID2` cùng map về **verified principal**. Nếu chỉ **ID1 bị SUSPENDED**, request ký bằng ID2 có thể tiếp tục đạt xác thực nếu ID2 có quyền, trừ khi chính sách cần **suspend toàn principal/account**. Không được tự giả định suspension của một credential tự động khóa mọi credential của principal.
+Example: `merchant-a` has two Key IDs `ID1` and `ID2` mapping to the same **verified principal**. If only **`ID1` is `SUSPENDED`**, requests signed with `ID2` can still authenticate if `ID2` is permitted, unless policy requires **suspending the entire principal/account**. Never assume suspending one credential automatically locks all credentials of that principal.
 
-Ngược lại, nếu mục tiêu là **dừng mọi quyền truy cập của principal**, chỉ đổi trạng thái một Key ID chưa đủ; cần chính sách account/principal entitlement hoặc mass credential suspension có phạm vi rõ.
+Conversely, if the goal is **halting all access for a principal**, changing the status of a single Key ID is insufficient; you need an account/principal entitlement policy or explicitly scoped bulk credential suspension.
 
-### Suspension không đơn giản là xóa secret
+### Suspension Is Not Simply Deleting the Secret
 
-Xóa secret khi suspend khiến việc resume khó kiểm soát và có thể biến “tạm ngưng” thành “thu hồi” không chủ ý. Giữ secret ở trạng thái bảo vệ trong vault có thể hợp lý nếu **còn khả năng tin cậy**, nhưng server vẫn phải chặn credential ở **trạng thái SUSPENDED**. Nếu secret bị nghi lộ, việc “giữ lại để tiện resume” không phải lý do an toàn để bật credential lên lại.
+Deleting the secret on suspension makes resuming hard to control and can accidentally turn a "temporary pause" into an unintended "revocation." Keeping the secret protected in a vault makes sense if it **remains trustworthy**, while the server still blocks the credential in **`SUSPENDED` state**. If the secret is suspected of leakage, "keeping it around to make resuming convenient" is not a safe reason to re-enable the credential.
 
-## 3. Mô hình trạng thái credential theo hợp đồng minh họa
+## 3. Illustrative Credential State Model
 
-Bài dùng các **trạng thái lifecycle lưu trong registry**:
+This lesson uses **lifecycle states persisted in the registry**:
 
 ```text
 ACTIVE | SUSPENDED | REVOKED
 ```
 
-Và hai giới hạn thời gian:
+And two time bounds:
 
 ```text
 notBefore <= serverNow < acceptUntil
 ```
 
-`NOT_YET_VALID` và `EXPIRED` là trạng thái **hiệu lực suy ra từ thời gian UTC**. Nó không nhất thiết có nghĩa record phải chuyển enum trong database khi đồng hồ đi qua mốc.
+`NOT_YET_VALID` and `EXPIRED` are **validity states derived from UTC time**. They do not necessarily require mutating a database enum column when the clock crosses the boundary.
 
 ```mermaid
 flowchart TD
-    P["Credential provisioned / registered"] --> A["ACTIVE theo policy khi đến notBefore"]
+    P["Credential provisioned / registered"] --> A["ACTIVE per policy upon reaching notBefore"]
     A -->|Admin pause / investigate| S["SUSPENDED"]
-    S -->|Approved resume, secret vẫn tin cậy| A
+    S -->|Approved resume, secret still trusted| A
     A -->|Compromise / terminate| R["REVOKED (terminal)"]
     S -->|Compromise confirmed / permanent close| R
-    R --> X["Không phục hồi cùng credential; issue Key ID + secret mới"]
+    R --> X["Do not recover same credential; issue new Key ID + secret"]
     A --> T["Time gate: notBefore <= now < acceptUntil"]
-    T -->|Ngoài cửa sổ| D["Không xác thực: not-yet-valid / expired"]
-    S --> D2["Không xác thực dù time window còn hợp lệ"]
+    T -->|Outside window| D["Do not authenticate: not-yet-valid / expired"]
+    S --> D2["Do not authenticate even if time window is valid"]
 ```
 
-### Chuyển trạng thái nào được phép?
+### Which State Transitions Are Allowed?
 
-| Hiện tại | Lệnh control-plane | Kết quả theo profile bài | Lý do |
+| Current | Control-plane command | Outcome per lesson profile | Rationale |
 | --- | --- | --- | --- |
-| ACTIVE | `suspend(reason, expectedRevision)` | SUSPENDED, revision tăng. | Tạm dừng, giữ record và audit reason. |
-| SUSPENDED | `resume(approved, expectedRevision)` | ACTIVE, revision tăng **nếu reason cho phép**. | Chỉ phục hồi sau điều tra/phê duyệt. |
-| SUSPENDED do **suspected secret compromise** | `resume` | **Reject** theo chính sách bảo mật mẫu. | Không dùng lại secret có thể đã lộ; rotate/revoke. |
-| ACTIVE | `revoke(expectedRevision)` | REVOKED, revision tăng. | Thu hồi. |
-| SUSPENDED | `revoke(expectedRevision)` | REVOKED, revision tăng. | Kết thúc credential không còn đáng tin hoặc không cần. |
-| REVOKED | `resume` hoặc `suspend` | **Reject**. | REVOKED là terminal, không hồi sinh. |
-| SUSPENDED | `suspend` lần nữa | Trả conflict hoặc idempotent status theo API control-plane đã công bố. | Tránh ghi chồng reason/approvals âm thầm. |
-| ACTIVE | `resume` | Reject hoặc no-op theo contract; bài chọn reject. | Control-plane phải có semantics rõ. |
+| `ACTIVE` | `suspend(reason, expectedRevision)` | `SUSPENDED`, revision increments. | Pause, retain record and audit reason. |
+| `SUSPENDED` | `resume(approved, expectedRevision)` | `ACTIVE`, revision increments **if reason permits**. | Recover only after investigation/approval. |
+| `SUSPENDED` due to **suspected secret compromise** | `resume` | **Reject** per sample security policy. | Never reuse a potentially leaked secret; rotate/revoke. |
+| `ACTIVE` | `revoke(expectedRevision)` | `REVOKED`, revision increments. | Revoke. |
+| `SUSPENDED` | `revoke(expectedRevision)` | `REVOKED`, revision increments. | Terminate an untrusted or unneeded credential. |
+| `REVOKED` | `resume` or `suspend` | **Reject**. | `REVOKED` is terminal, no resurrection. |
+| `SUSPENDED` | `suspend` again | Return conflict or idempotent status per published control-plane API. | Prevent silently overwriting reasons/approvals. |
+| `ACTIVE` | `resume` | Reject or no-op per contract; this lesson rejects. | Control plane must have explicit semantics. |
 
-**Nguồn sự thật là registry phía server**, không phải `X-Credential-Status: active` do client gửi. Mọi thao tác suspend/resume/revoke phải được **ủy quyền, audit và cập nhật nguyên tử theo version/revision**.
+**The source of truth is the server-side registry**, never a client-sent `X-Credential-Status: active`. Every suspend/resume/revoke action must be **authorized, audited, and atomically updated by version/revision**.
 
-### Vì sao phải có `policyRevision`?
+### Why Require `policyRevision`?
 
-Giả sử hai người vận hành xử lý song song:
+Suppose two operators act concurrently:
 
 ```text
 T0: Credential C, state=ACTIVE, revision=8
-Admin A: suspend C (từ revision 8)
-Admin B: resume C theo màn hình cũ thấy revision 8
-T1: Admin A cập nhật thành SUSPENDED, revision=9
-T2: Admin B không được ghi đè ACTIVE dựa trên snapshot revision=8
+Admin A: suspends C (from revision 8)
+Admin B: resumes C from a stale screen showing revision 8
+T1: Admin A updates to SUSPENDED, revision=9
+T2: Admin B must NOT overwrite ACTIVE based on snapshot revision=8
 ```
 
-Sử dụng **compare-and-swap** hoặc conditional update `WHERE revision = :expectedRevision`, tăng revision khi chuyển trạng thái thành công. Nếu version không khớp phải trả conflict và yêu cầu operator đọc lại trạng thái mới. Với quy trình security-sensitive, **approval và reason** cũng cần được gắn vào sự kiện chuyển đổi đã audit.
+Use **compare-and-swap** or conditional updates `WHERE revision = :expectedRevision`, incrementing revision on a successful transition. On version mismatch, return a conflict and require the operator to reload fresh state. For security-sensitive operations, **approval and reason** must also be bound to the audited transition event.
 
-## 4. Kiểm tra suspension ở thời điểm nào?
+## 4. At What Instant Is Suspension Checked?
 
-Một nguyên tắc dễ sai: `X-Timestamp` là thời gian **client khai báo và được HMAC ký**, không phải nguồn xác định credential ACTIVE hay SUSPENDED. Hãy dùng **server clock và authoritative state** khi xác minh.
+A common mistake: `X-Timestamp` is a **client-declared, HMAC-signed** timestamp, not the source deciding whether a credential is `ACTIVE` or `SUSPENDED`. Always use the **server clock and authoritative state** at verification time.
 
 ```text
-Client signs at       09:59:58Z   credential C còn ACTIVE
-Security suspends at  10:00:00Z   C chuyển SUSPENDED
-Server receives at    10:00:02Z   MAC đúng, timestamp mới
+Client signs at       09:59:58Z   credential C is still ACTIVE
+Security suspends at  10:00:00Z   C transitions to SUSPENDED
+Server receives at    10:00:02Z   valid MAC, fresh timestamp
 
-Verdict = REJECT (C đang SUSPENDED lúc xác minh)
+Verdict = REJECT (C is SUSPENDED at verification time)
 ```
 
-Không cho phép “request được ký trước khi suspend” mặc nhiên vượt qua suspension. Nếu sản phẩm có yêu cầu đặc biệt để xử lý in-flight đã nhận trước cutoff, phải thiết kế **trust boundary, acceptance point và audit** rõ ràng, không tự bỏ qua trạng thái trên từng node.
+Never let "requests signed before suspension" bypass suspension by default. If a product has special requirements to honor in-flight requests received before cutoff, design explicit **trust boundaries, acceptance points, and auditing** rather than ignoring status on individual nodes.
 
-### Thứ tự xử lý request thường dùng
+### Typical Request Processing Order
 
 ```mermaid
 flowchart TD
     A["HTTP ingress: size, method, target, header lines"] --> B["Strict parse key ID, version, timestamp, nonce"]
     B --> C["Lookup exact credential in trusted registry"]
     C --> D{"ACTIVE? Within credential validity? Right audience/scope?"}
-    D -->|Không| X["Reject / no verified principal"]
-    D -->|Có| E["Canonical request + HmacSHA256"]
+    D -->|No| X["Reject / no verified principal"]
+    D -->|Yes| E["Canonical request + HmacSHA256"]
     E --> F{"Full MAC matches?"}
-    F -->|Không| X
-    F -->|Có| G{"Timestamp fresh?"}
-    G -->|Không| X
-    G -->|Có| H["Atomic nonce claim in shared replay cache"]
+    F -->|No| X
+    F -->|Yes| G{"Timestamp fresh?"}
+    G -->|No| X
+    G -->|Yes| H["Atomic nonce claim in shared replay cache"]
     H --> I{"Claim succeeded?"}
-    I -->|Không / unknown| X
-    I -->|Có| J["Recheck credential revision/state if policy requires"]
+    I -->|No / unknown| X
+    I -->|Yes| J["Recheck credential revision/state if policy requires"]
     J --> K{"Still ACTIVE / same revision?"}
-    K -->|Không| X
-    K -->|Có| L["Verified principal -> authorization"]
+    K -->|No| X
+    K -->|Yes| L["Verified principal -> authorization"]
     L --> M["Idempotency + business transaction"]
 ```
 
-**Không claim nonce cho request bị từ chối ngay do SUSPENDED hoặc MAC sai**, để tránh cho một attacker chưa biết secret chiếm replay entries. Nếu một request đã claim nonce rồi bị từ chối do credential đổi state trước lúc xử lý, **không xóa nonce để “đền bù”**; việc đó có thể mở lại cửa replay trong thời gian request còn hợp lệ.
+**Do not claim nonces for requests rejected upfront due to `SUSPENDED` or bad MAC**, preventing attackers without the secret from polluting replay caches. If a request already claimed a nonce and was then rejected because the credential changed state mid-flight, **never delete the nonce to "compensate"**; doing so could reopen a replay window while the request remains valid.
 
-### Kiểm tra hai lần có loại bỏ mọi race?
+### Does Checking Twice Eliminate Every Race?
 
-**Không.** Việc đọc state trước MAC, rồi đọc lại ngay trước handler chỉ **thu hẹp** khoảng race: suspend vẫn có thể đến **sau lần kiểm tra cuối** nhưng **trước business commit**. Nếu hệ thống cam kết “mọi side effect bắt đầu sau thời điểm suspension đã commit đều bị chặn”, cần phối hợp tại **điểm ra quyết định có tính nguyên tử/linearizable**, ví dụ gateway admission và backend work-token được fence theo policy epoch, transaction kiểm tra version cùng DB commit hoặc cơ chế khóa/fencing phù hợp. Với side effect ở payment provider ngoài hệ thống, cần thêm downstream idempotency và reconciliation.
+**No.** Reading state before MAC and re-reading just before the handler only **narrows** the race window: a suspension can still arrive **after the final check** and **before business commit**. If the system promises "every side effect starting after a committed suspension is blocked," coordinate at an **atomic/linearizable decision point**—for example, gateway admission and backend work tokens fenced by policy epoch, transactions validating version alongside DB commits, or appropriate locking/fencing. For side effects on external payment providers, also add downstream idempotency and reconciliation.
 
-Bài Java phía dưới làm **pre-check và revision recheck**, đồng thời ghi rõ đây **không phải chứng minh global atomic suspension** trong mạng phân tán.
+The Java code below performs a **pre-check and revision recheck**, while explicitly noting this **does not prove global atomic suspension** across a distributed network.
 
-## 5. Vì sao “MAC đúng” vẫn không cho phép credential tạm ngưng?
+## 5. Why Does a "Valid MAC" Still Fail for a Suspended Credential?
 
-HMAC-SHA256 kiểm tra:
+HMAC-SHA256 verifies:
 
 ```text
 expectedMac = HMAC-SHA256(sharedSecret, canonicalRequestBytes)
@@ -178,7 +178,7 @@ receivedMac = strictHexDecode(X-Signature)
 macMatches = constantTimeEquals(expectedMac, receivedMac)
 ```
 
-Khi suspend, **không nhất thiết thay đổi secret bytes**. Client vẫn tính ra `receivedMac` đúng như trước. **Trạng thái lifecycle** là một policy gate **ngoài toán học HMAC**:
+Suspending **does not necessarily change secret bytes**. The client can still compute the exact same `receivedMac` as before. **Lifecycle state** is a policy gate **outside HMAC mathematics**:
 
 ```text
 authenticated =
@@ -191,22 +191,22 @@ authenticated =
     AND nonce claimed atomically
 ```
 
-Chỉ sau khi đạt authentication mới tạo `VerifiedPrincipal`/security context. **Authorization** là bước riêng: principal này có được gọi `POST /v1/payments`, tạo giao dịch cho account đó hoặc vượt hạn mức không?
+Only after passing authentication is `VerifiedPrincipal`/security context created. **Authorization** is a separate step: is this principal permitted to invoke `POST /v1/payments`, charge that account, or stay within transaction limits?
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// SAI: MAC khớp rồi coi credential có quyền mặc cho state SUSPENDED.
+// WRONG: MAC matches so treat credential as authorized despite SUSPENDED state.
 if (MessageDigest.isEqual(expectedMac, receivedMac)) {
     return principal;
 }
 ```
 
-Phải kiểm tra **credential state** và quyền từ **server-side registry**, không chỉ MAC. Điều này cũng có nghĩa nếu credential `SUSPENDED`, việc client **ký lại bằng nonce mới** không giúp vượt chặn. Client chỉ có thể chờ quy trình resume hoặc được **provision credential khác theo approval**.
+You must verify **credential state** and permissions from the **server-side registry**, not just the MAC. This also means that while a credential is `SUSPENDED`, the client **re-signing with a fresh nonce** will not bypass the block. The client can only wait for an approved resume or be **provisioned a separate credential upon approval**.
 
-### Suspension ở cấp credential hay principal?
+### Credential-Level vs. Principal-Level Suspension
 
-Giả sử:
+Suppose:
 
 ```text
 principal merchant-a
@@ -214,17 +214,17 @@ principal merchant-a
     credential ID2 -> ACTIVE
 ```
 
-- **Credential-level suspension:** chỉ ID1 bị chặn, ID2 có thể tiếp tục nếu được cấp hợp lệ và account không bị hạn chế thêm. Dùng khi nghi cấu hình sai của một integration hoặc cần pause một API key.
-- **Principal/account-level suspension:** chặn mọi credentials thuộc merchant-a, cần một **policy gate riêng** để tránh client đi vòng bằng ID2.
-- **Route/audience suspension:** có thể khóa quyền trên một endpoint hoặc audience trong policy, không bắt buộc chuyển toàn credential sang SUSPENDED.
+- **Credential-level suspension:** only `ID1` is blocked; `ID2` can continue if validly issued and the account has no further restrictions. Used to investigate a misconfigured integration or pause a single API key.
+- **Principal/account-level suspension:** blocks all credentials belonging to `merchant-a`, requiring a **separate policy gate** so the client cannot route around via `ID2`.
+- **Route/audience suspension:** disables permissions on a specific endpoint or audience in policy without necessarily suspending the whole credential.
 
-Phải **định nghĩa đối tượng bị suspend** trong control plane, audit và API error mapping. Đừng dùng từ “account suspended” để mô tả thao tác chỉ đổi trạng thái **một Key ID**; điều đó gây hiểu lầm trong incident response.
+You must **define the suspended target** in the control plane, audits, and API error mappings. Never use the term "account suspended" for an operation that only changes **a single Key ID**; that causes dangerous confusion during incident response.
 
-## 6. API quản lý suspension thuộc control plane, không phải data plane
+## 6. Suspension Management APIs Belong to the Control Plane, Not the Data Plane
 
-`POST /v1/payments` là **data plane**, nơi client sử dụng credential để ký request. Lệnh `suspendCredential`, `resumeCredential`, `revokeCredential` là **control plane**, chỉ được thực hiện bởi administrator/operator/service đã xác thực và được ủy quyền.
+`POST /v1/payments` is the **data plane**, where clients use credentials to sign requests. `suspendCredential`, `resumeCredential`, and `revokeCredential` belong to the **control plane**, callable only by authenticated and authorized administrators/operators/services.
 
-Pseudocode của một control-plane operation:
+Pseudocode for a control-plane operation:
 
 ```text
 suspendCredential(
@@ -245,30 +245,30 @@ suspendCredential(
   return state + new revision
 ```
 
-Tương tự, `resumeCredential` phải có:
+Similarly, `resumeCredential` must enforce:
 
-- **Tái xác nhận identity và quyền của actor**, không cho chính credential đang suspended tự xác thực để tự bật lại.
-- **Reason và bằng chứng xử lý sự cố**, phân biệt administrative pause với suspected compromise.
-- **Điều kiện secret còn đáng tin**; nếu nghi lộ thì revoke/rotate thay vì resume.
-- **Expected revision**; không ghi đè thay đổi mới hơn của security team.
-- **Tái kiểm tra `notBefore`, `expiresAt`, tenant/account policy và scope**; resume không tự gia hạn credential hoặc thêm quyền.
-- **Audit, change ticket/approval khi cần**, và xác minh policy update đến mọi verifier.
+- **Re-confirming the actor's identity and authorization**, never letting the suspended credential authenticate to resume itself.
+- **Reason and incident-resolution evidence**, distinguishing administrative pause from suspected compromise.
+- **Condition that the secret remains trusted**; if compromise is suspected, revoke/rotate instead of resuming.
+- **Expected revision**; never overwrite newer changes made by the security team.
+- **Re-validating `notBefore`, `expiresAt`, tenant/account policy, and scope**; resuming never extends credential expiry or grants new permissions.
+- **Auditing, change tickets/approvals as required**, and confirming policy updates reach all verifiers.
 
-### Tránh nhầm “resume” với “rotate”
+### Avoid Confusing "Resume" with "Rotate"
 
-**Resume** của C1 nghĩa là **tiếp tục dùng cùng Key ID/secret của C1** sau khi đã có cơ sở tin cậy. **Rotate** nghĩa là **phát một secret khác và Key ID khác**, có thể để C1 tiếp tục suspended/revoked.
+**Resuming** `C1` means **continuing to use `C1`'s same Key ID/secret** once trust is confirmed. **Rotating** means **issuing a different secret and different Key ID**, potentially keeping `C1` suspended/revoked.
 
-Nếu C1 bị suspended vì **nghi lộ secret**, resume C1 có nguy cơ cho attacker tiếp tục ký HMAC. Trong profile bài này, lý do `SUSPECTED_COMPROMISE` **không được resume**; phải revoke C1 và phát credential mới C2 qua quy trình provisioning đã xác thực.
+If `C1` was suspended for **suspected secret compromise**, resuming `C1` risks letting an attacker continue signing HMACs. In this lesson's profile, reason `SUSPECTED_COMPROMISE` **cannot be resumed**; you must revoke `C1` and issue a new credential `C2` through an authenticated provisioning workflow.
 
-### Có nên tự động hết suspension sau 15 phút?
+### Should Suspension Auto-Expire After 15 Minutes?
 
-Phụ thuộc nguyên nhân và threat model. Suspension do **nghẽn traffic/quota** có thể cần circuit breaker/rate limiting thay vì lifecycle state. Suspension do **nghi lộ secret** không được tự động hết hạn theo timer. Nếu sản phẩm hỗ trợ `suspendedUntil` cho administrative hold, phải quy định ai phê duyệt, cần audit nào và trạng thái chính thức được cập nhật ra sao; không suy rằng hết timer đồng nghĩa secret an toàn.
+It depends on the cause and threat model. Suspension for **traffic/quota overload** likely calls for circuit breakers/rate limiting rather than lifecycle state. Suspension for **suspected secret compromise** must never auto-expire on a timer. If a product supports `suspendedUntil` for administrative holds, define who approves it, what audits are logged, and how authoritative status updates; never assume a timer expiring proves the secret is safe.
 
-Trong bài học, mọi resume đều **chủ động**, sau approval; **không auto-resume** theo một header, signed timestamp hay đồng hồ client.
+In this lesson, all resumes are **explicit** and post-approval; **never auto-resume** from a header, signed timestamp, or client clock.
 
-## 7. Hợp đồng HMAC-SUSPENSION-V1: Key ID được ký và trạng thái chỉ ở server
+## 7. HMAC-SUSPENSION-V1 Contract: Signed Key ID and Server-Only State
 
-Để kết nối credential suspension với HTTP request authentication, ta xây profile **`hmac-suspension-v1`**, **chỉ là hợp đồng minh họa của bài**, không phải tiêu chuẩn HTTP tự có.
+To link credential suspension to HTTP request authentication, we define the **`hmac-suspension-v1`** profile, **strictly an illustrative lesson contract**, not a built-in HTTP standard.
 
 ```http
 POST /v1/payments?dryRun=false HTTP/1.1
@@ -284,22 +284,22 @@ X-Signature: <64 lowercase hex characters>
 {"paymentId":"P-42","amount":90000,"currency":"VND"}
 ```
 
-### Quy tắc ký và xác minh
+### Signing and Verification Rules
 
-| Thành phần | Contract cụ thể của bài |
+| Component | Lesson Contract Rule |
 | --- | --- |
-| Method và target | `POST` và raw target `/v1/payments?dryRun=false`; không tự reorder query/path sau khi ký. |
-| Audience | `https://api.example.test` từ cấu hình routing tin cậy; credential phải được cấp đúng audience. |
-| Body | UTF-8 JSON không rỗng, tối đa 1 MiB trong demo, không có `Content-Encoding`; ký SHA-256 digest của **body bytes sau transfer framing nhưng trước JSON parser**. |
-| `Content-Type` | Chính xác một `application/json` đã được kiểm tra. |
-| `Idempotency-Key` | Chính xác một UUID v4 lowercase, được ký; giữ nguyên theo logical payment qua retry. |
-| `X-Key-Id` | Chính xác một field; opaque `kid_` + Base64URL no-padding của 16 random bytes, phân biệt case và lookup exact. |
-| `X-Signature-Version` | `hmac-suspension-v1` ánh xạ sang canonical schema và `HmacSHA256`; không cho client chọn thuật toán tuỳ ý. |
-| `X-Timestamp` | UTC `YYYY-MM-DDTHH:mm:ssZ`, signed, `MAX_AGE=300s`, `MAX_FUTURE_SKEW=30s`, cả hai biên bao gồm. |
-| `X-Nonce` | 24 byte ngẫu nhiên từ CSPRNG, Base64URL no-padding 32 ký tự; mới mỗi HTTP attempt, signed. |
-| `X-Signature` | 64 lowercase hex của HMAC-SHA256 đầy đủ 32 bytes, chính field này **không** vào canonical message. |
-| Field lines | Tên field case-insensitive, mỗi signed field đúng **một field line**; reject duplicate trước khi framework merge. |
-| Canonical framing | Các dòng nối bằng LF `0A`, encode UTF-8, **không LF cuối**; tên signed header viết chữ thường. |
+| Method and target | `POST` and raw target `/v1/payments?dryRun=false`; never reorder query/path after signing. |
+| Audience | `https://api.example.test` from trusted routing config; credential must be scoped to this audience. |
+| Body | Non-empty UTF-8 JSON, max 1 MiB in demo, no `Content-Encoding`; sign SHA-256 digest of **body bytes after transfer framing yet before JSON parsing**. |
+| `Content-Type` | Exactly one validated `application/json`. |
+| `Idempotency-Key` | Exactly one lowercase UUID v4, signed; kept constant across retries of the same logical payment. |
+| `X-Key-Id` | Exactly one field; opaque `kid_` + unpadded Base64URL of 16 random bytes, case-sensitive exact lookup. |
+| `X-Signature-Version` | `hmac-suspension-v1` maps to the canonical schema and `HmacSHA256`; never let clients pick arbitrary algorithms. |
+| `X-Timestamp` | UTC `YYYY-MM-DDTHH:mm:ssZ`, signed, `MAX_AGE=300s`, `MAX_FUTURE_SKEW=30s`, both bounds inclusive. |
+| `X-Nonce` | 24 random CSPRNG bytes, unpadded Base64URL (32 chars); fresh per HTTP attempt, signed. |
+| `X-Signature` | 64 lowercase hex chars of the full 32-byte HMAC-SHA256; this field itself is **excluded** from canonical bytes. |
+| Field lines | Case-insensitive field names, each signed field appears on **exactly one field line**; reject duplicates before framework merging. |
+| Canonical framing | Lines joined by LF `0A`, UTF-8 encoded, **no trailing LF**; signed header names in lowercase. |
 
 Canonical message:
 
@@ -317,7 +317,7 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 <64 lowercase hex characters of SHA-256(bodyBytes)>
 ```
 
-Dòng cuối là **placeholder** phải thay bằng digest thật, **không ký các dấu `<`/`>`**. Client tính:
+The last line is a **placeholder** that must be replaced with the actual digest, **without signing `<`/`>`**. The client computes:
 
 ```text
 bodyDigest = SHA-256(bodyBytes)
@@ -325,15 +325,15 @@ canonicalBytes = UTF8(fixed canonical lines with bodyDigestHex)
 signature = lowercaseHex(HMAC-SHA256(sharedSecretForKeyId, canonicalBytes))
 ```
 
-**Credential state không do client quyết định và không nằm trong request.** Không có signed field `X-Credential-Status: ACTIVE` nào có thể override trạng thái authoritative. Nếu một caller đổi Key ID để tránh suspension nhưng không biết secret tương ứng, HMAC phải thất bại; nếu caller thực sự có một credential **khác còn active**, việc chặn toàn principal phải được giải quyết bằng policy riêng.
+**Credential state is not decided by the client and never carried in the request.** No signed `X-Credential-Status: ACTIVE` header can override authoritative status. If a caller swaps Key IDs to evade suspension without knowing the other secret, HMAC fails; if the caller actually holds another **active** credential, blocking the entire principal must be enforced by a separate policy.
 
-### Client vẫn ký được khi credential bị suspended
+### Clients Can Still Sign While a Credential Is Suspended
 
-Đây là đặc điểm quan trọng của HMAC symmetric secret: **suspension không tự thu hồi knowledge** của client về secret. Một SDK cũ có thể tiếp tục ký và gửi request với Key ID suspended. Verifier phải **fail closed**; không đưa request tới handler và không tự chuyển sang Key ID/secret khác khi HMAC với record suspended không được chấp nhận.
+This is a key property of symmetric HMAC secrets: **suspension does not erase the client's knowledge** of the secret. An un-updated SDK may continue signing and sending requests with the suspended Key ID. The verifier must **fail closed**, never forwarding the request to handlers and never falling back to another Key ID/secret when the suspended record's HMAC cannot be accepted.
 
-### Vì sao không “thử tất cả secrets”?
+### Why Never "Try All Secrets"?
 
-Trong giai đoạn rotation có hai credentials K1/ID1 và K2/ID2. Nếu ID1 bị suspended, một request khai **ID1** không được thử HMAC với K2 hoặc secrets khác rồi nhận là ID2:
+During rotation, two credentials `K1`/`ID1` and `K2`/`ID2` coexist. If `ID1` is suspended, a request claiming **`ID1`** must never be retried against `K2` or other secrets and accepted as `ID2`:
 
 ```text
 Client sends X-Key-Id: ID1
@@ -342,11 +342,11 @@ if state(ID1) != ACTIVE -> REJECT
 else -> verify HMAC only with secret(ID1)
 ```
 
-Việc fallback/scan phá vỡ ranh giới định danh, trạng thái, phạm vi quyền và audit; có thể làm credential suspended vẫn truy cập được hệ thống qua secret của ID khác.
+Fallback scanning breaks identity, state, permission scope, and audit boundaries; it can allow a suspended credential to access the system through another ID's secret.
 
-## 8. Timestamp, nonce và idempotency không thay thế suspension
+## 8. Timestamp, Nonce, and Idempotency Do Not Replace Suspension
 
-Một request tới từ credential suspended có thể có:
+A request arriving from a suspended credential may have:
 
 ```text
 MAC VALID                  true
@@ -356,55 +356,55 @@ credentialState            SUSPENDED
 result                     REJECT
 ```
 
-Khi resume credential sau administrative pause, **không được dùng lại request cũ đã quá 5 phút**, dù HMAC vẫn tính đúng. Client phải tạo **request attempt mới** với timestamp/nonce/MAC mới. Nếu đây là cùng logical payment, client giữ **idempotency key** để server không tạo payment lần hai trong trường hợp outcome trước đó không chắc chắn.
+When resuming a credential after an administrative pause, **never replay an old request over 5 minutes old**, even if its HMAC is valid. The client must construct a **new request attempt** with a fresh timestamp/nonce/MAC. If it is the same logical payment, the client keeps the **`Idempotency-Key`** so the server does not double-create the payment when the prior outcome was uncertain.
 
-### Nonce có bị giữ khi suspend/resume không?
+### Should Nonces Be Retained Across Suspend/Resume?
 
-- Nếu request bị chặn **từ đầu vì SUSPENDED**, không nên claim nonce: cache phải được dành cho request đã qua credential policy/MAC/time window; tránh nonce poisoning.
-- Nếu request đã qua MAC và **đã claim nonce** trước khi bị suspend giữa luồng, cache entry **vẫn giữ tới TTL**; không xóa nonce khi suspend/resume.
-- Khi resume, request đã claim nonce nhưng chưa xử lý business vẫn phải được retry bằng **nonce mới**, không được phát lại request cũ.
-- Nonce cache phải **chia sẻ qua các node** với atomic insert-if-absent và TTL bao phủ time window; in-memory map chỉ là mô phỏng.
-- Không coi trạng thái cache cũ là “credential active”: **key lifecycle** phải được kiểm tra riêng.
+- If a request is blocked **upfront because it is `SUSPENDED`**, do not claim the nonce: the cache should be reserved for requests passing credential policy/MAC/time window to prevent nonce poisoning.
+- If a request passed MAC and **already claimed its nonce** before suspension occurred mid-flight, the cache entry **stays until TTL expires**; never delete nonces on suspend/resume.
+- Upon resume, requests that already claimed a nonce without completing business processing must retry with a **fresh nonce**, never replaying the old request.
+- The nonce cache must be **shared across nodes** with atomic insert-if-absent and TTL covering the time window; an in-memory map is a simulation only.
+- Never treat stale cache entries as "credential active": **key lifecycle** must be checked independently.
 
-### Suspension và business idempotency
+### Suspension and Business Idempotency
 
-Giả sử attempt A của payment P-42 đã được xử lý trước suspension nhưng response bị mất. Sau khi được resume, client gửi attempt B cùng payment và **cùng idempotency key**, nhưng timestamp/nonce/MAC mới. Idempotency store theo **verified principal + action + key** phải trả outcome cũ, không tạo payment lần nữa. Đổi Key ID qua rotation cũng không được làm mất idempotency scope của cùng principal.
+Suppose attempt A for payment `P-42` succeeded prior to suspension, yet the response was lost. After resume, the client sends attempt B for the same payment with the **same idempotency key**, yet fresh timestamp/nonce/MAC. The idempotency store scoped by **verified principal + action + key** must return the previous outcome without creating a second payment. Rotating Key IDs must also not break the idempotency scope of the same principal.
 
-### Một điểm tinh tế: request đã ký trong lúc suspended có thể còn hợp lệ sau resume
+### A Subtlety: Requests Signed While Suspended Could Pass After Resume
 
-Với profile HMAC minh họa, **server không claim nonce** của request bị từ chối chỉ vì credential SUSPENDED. Vì thế, nếu credential được resume rất nhanh, một request đã được ký trước hoặc trong thời gian tạm ngưng nhưng **chưa dùng nonce** và **timestamp vẫn trong cửa sổ 300 giây** có thể vượt qua verifier **sau resume**. Điều này **không đồng nghĩa nó được phép khi đang suspended**: quyết định authentication được đưa ra ở **thời điểm server nhận request sau resume**, khi state đã ACTIVE.
+Under this illustrative HMAC profile, **the server does not claim nonces** for requests rejected solely because the credential is `SUSPENDED`. Consequently, if the credential is resumed quickly, a request signed before or during suspension whose **nonce was not yet consumed** and whose **timestamp remains inside the 300-second window** can pass verification **after resume**. This **does not mean it was permitted while suspended**: the authentication decision occurs at **the instant the server evaluates the request post-resume**, when the state is `ACTIVE`.
 
 ```text
-10:00:00  C trở thành SUSPENDED
-10:00:30  Client ký R với timestamp=10:00:30, nonce=N (MAC đúng)
-10:00:31  R tới server: SUSPENDED -> reject, chưa claim N
-10:01:00  Authorized operator RESUME C
-10:01:01  Cùng R tới server: ACTIVE, timestamp fresh, N chưa claim
-           -> theo HMAC-SUSPENSION-V1 đơn giản, có thể ACCEPT
+10:00:00  C becomes SUSPENDED
+10:00:30  Client signs R with timestamp=10:00:30, nonce=N (valid MAC)
+10:00:31  R arrives at server: SUSPENDED -> reject, N not claimed
+10:01:00  Authorized operator RESUMES C
+10:01:01  Same R arrives at server: ACTIVE, timestamp fresh, N unclaimed
+           -> under simple HMAC-SUSPENSION-V1, may ACCEPT
 ```
 
-**Khuyến nghị client:** sau resume phải tạo HTTP attempt mới với timestamp/nonce/HMAC mới, không phát lại request cũ. Tuy nhiên, một **khuyến nghị cho client không tự biến thành bất biến bảo mật** ở server. Nếu threat model yêu cầu mọi request được ký trước resume **không thể được chấp nhận sau resume**, cần thêm cơ chế **epoch/generation có ràng buộc vào signature**:
+**Client recommendation:** after resume, construct a fresh HTTP attempt with fresh timestamp/nonce/HMAC rather than replaying the old request. However, a **client recommendation does not enforce a server-side security invariant**. If your threat model requires that requests signed prior to resume **must never be accepted post-resume**, add a **signature-bound epoch/generation mechanism**:
 
-- Server tăng **credential admission epoch** khi suspend/resume và công bố epoch hiện tại cho client đã được xác thực qua provisioning/control plane.
-- Client đưa `X-Credential-Epoch` vào **canonical request được HMAC ký**, server yêu cầu epoch đó **bằng chính xác epoch authoritative hiện hành** sau resume.
-- Request có epoch cũ sẽ thất bại ngay cả khi timestamp/nonce còn hợp lệ. Đổi riêng epoch trong header mà giữ signature cũ cũng sẽ thất bại do MAC mismatch.
-- Bản thân epoch **không phải secret** và không thay thế việc kiểm tra state, HMAC, timestamp, nonce hoặc authorization; caller có secret còn active vẫn có thể ký attempt **mới** theo epoch mới.
+- The server increments a **credential admission epoch** on suspend/resume and distributes the current epoch to authenticated clients via the provisioning/control plane.
+- The client includes `X-Credential-Epoch` inside the **HMAC-signed canonical request**, and the server requires that epoch to **exactly match the current authoritative epoch** post-resume.
+- Requests carrying an old epoch fail even if timestamp/nonce remain valid. Altering the epoch header alone while keeping the old signature fails with MAC mismatch.
+- The epoch itself **is not a secret** and does not replace checking state, HMAC, timestamp, nonce, or authorization; an active secret holder can still sign **new** attempts under the new epoch.
 
-Nếu chọn biến thể có epoch, phải công bố signature profile/version và golden fixtures riêng (ví dụ `hmac-suspension-v2`), không tự thêm header vào canonical V1 rồi tuyên bố clients V1 vẫn tương thích. **Java demo phía dưới chỉ triển khai V1, không có epoch trong chữ ký**, nên minh họa sự khác nhau giữa “credential bị từ chối khi SUSPENDED” và “mọi request đã ký trước resume bị vô hiệu hóa vĩnh viễn”.
+If choosing the epoch variant, publish a distinct signature profile/version and golden fixtures (e.g., `hmac-suspension-v2`), never silently adding headers to V1 canonical bytes while claiming V1 clients remain compatible. **The Java demo below implements V1 without a signed epoch**, explicitly illustrating the difference between "rejected while `SUSPENDED`" and "permanently invalidating every pre-resume signed request."
 
-## 9. Java 17+: state machine và HMAC verifier tôn trọng SUSPENDED
+## 9. Java 17+: State Machine and HMAC Verifier Respecting `SUSPENDED`
 
-Ví dụ dưới đây là một class **Java 17 độc lập** tên `CredentialSuspensionDemo.java`. Nó kết hợp control-plane state machine với data-plane HMAC verification nhằm trả lời câu hỏi cốt lõi: **MAC đúng nhưng credential SUSPENDED thì chuyện gì xảy ra?**
+Below is a **standalone Java 17** class named `CredentialSuspensionDemo.java`. It combines a control-plane state machine with data-plane HMAC verification to answer the core question: **what happens when the MAC is valid yet the credential is `SUSPENDED`?**
 
-Các phần được minh họa:
+Components illustrated:
 
-1. **Provisioning:** server sinh Key ID opaque và secret **độc lập** từ `SecureRandom`, đăng ký record với principal, audience, allowed route/version và thời hạn.
-2. **Control plane:** `suspend`, `resume`, `revoke` sử dụng **expected revision** với `ConcurrentHashMap.compute` để chống stale update trong **một JVM**; `SUSPECTED_COMPROMISE` không được resume.
-3. **Client signing:** mỗi attempt có timestamp/nonce mới; Key ID, idempotency key và body digest là signed components.
-4. **Server verification:** strict header parsing, exact Key ID lookup, credential state/time/scope check, HMAC-SHA256, constant-time MAC comparison, freshness và nonce claim; sau claim kiểm tra lại **policy revision**.
-5. **Các ca test:** ACTIVE PASS, SUSPENDED từ chối dù client vẫn ký đúng, approved resume, replay, stale timestamp, revoke, new credential cùng principal, duplicate header, tampering, outage và trạng thái thay đổi **ngay trong lúc verify**.
+1. **Provisioning:** server generates an opaque Key ID and **independent** secret from `SecureRandom`, registering the record with principal, audience, allowed route/version, and lifetime.
+2. **Control plane:** `suspend`, `resume`, and `revoke` use **expected revision** with `ConcurrentHashMap.compute` to prevent stale updates in **one JVM**; `SUSPECTED_COMPROMISE` cannot be resumed.
+3. **Client signing:** each attempt uses a fresh timestamp/nonce; Key ID, idempotency key, and body digest are signed components.
+4. **Server verification:** strict header parsing, exact Key ID lookup, credential state/time/scope check, HMAC-SHA256, constant-time MAC comparison, freshness, and nonce claim; after claiming, rechecks **policy revision**.
+5. **Test cases:** `ACTIVE` PASS, `SUSPENDED` rejected even with valid client signing, approved resume, replay, stale timestamp, revocation, second credential on same principal, duplicate headers, tampering, outages, and state changing **mid-verification**.
 
-**Giới hạn quan trọng:** đây là mô phỏng **một JVM**. Registry, audit và nonce cache trong code **không bền vững, không phân tán và không có persistence bảo đảm revoke**. `Request` đã được HTTP adapter tin cậy tạo từ field lines, raw request target và body snapshot; demo không tự triển khai HTTP parser, TLS/mTLS, distributed transaction, database, KMS hay business handler.
+**Important limitations:** this is a **single-JVM** simulation. Its registry, audits, and nonce cache **are neither durable nor distributed and lack persistent revocation guarantees**. `Request` assumes a trusted HTTP adapter already captured field lines, raw request target, and body snapshot; the demo does not implement HTTP parsing, TLS/mTLS, distributed transactions, databases, KMS, or business handlers.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -458,7 +458,7 @@ public final class CredentialSuspensionDemo {
 
     public record FieldLine(String name, String value) {}
 
-    // Immutable snapshot, copy body để signer/verifier dùng cùng bytes.
+    // Immutable snapshot; copies body so signer/verifier see exact same bytes.
     public record Request(
             String method, String rawTarget, String trustedAudience,
             List<FieldLine> headers, byte[] body) {
@@ -480,7 +480,7 @@ public final class CredentialSuspensionDemo {
         }
     }
 
-    // Server-side credential record. secret không được trả qua HTTP.
+    // Server-side credential record. secret is never returned over HTTP.
     public record Credential(
             String keyId, String immutableId, String principalId,
             byte[] secret, Lifecycle lifecycle, SuspendReason reason,
@@ -526,7 +526,7 @@ public final class CredentialSuspensionDemo {
         private final ConcurrentHashMap<String, Credential> records =
                 new ConcurrentHashMap<>();
 
-        // Chỉ minh họa provisioning trong cùng JVM; K1 secret độc lập ID1.
+        // Illustrates single-JVM provisioning only; K1 secret independent of ID1.
         public ClientKey provision(
                 String principal, SecureRandom random,
                 Instant notBefore, Instant expiresAt) {
@@ -559,7 +559,7 @@ public final class CredentialSuspensionDemo {
             return keyId == null ? null : records.get(keyId);
         }
 
-        // Cập nhật atomic theo key và optimistic expected revision.
+        // Atomic update per key with optimistic expected revision.
         public Credential suspend(
                 String keyId, long expectedRevision,
                 SuspendReason reason) {
@@ -635,7 +635,7 @@ public final class CredentialSuspensionDemo {
                 Instant now, Duration ttl) throws StoreUnavailableException;
     }
 
-    // Chỉ đảm bảo atomicity trong một JVM; production dùng shared store.
+    // Guarantees atomicity only within one JVM; production uses shared store.
     public static final class InMemoryNonceStore implements NonceStore {
         private final ConcurrentHashMap<NonceKey, Instant> used =
                 new ConcurrentHashMap<>();
@@ -669,7 +669,7 @@ public final class CredentialSuspensionDemo {
         return value.substring(start, end);
     }
 
-    // HTTP adapter phải giữ từng field line, kể cả các field trùng.
+    // HTTP adapter must preserve every field line, including duplicates.
     private static Map<String, String> readHeaders(
             List<FieldLine> rawLines) {
         if (rawLines == null) {
@@ -682,7 +682,7 @@ public final class CredentialSuspensionDemo {
                 throw new IllegalArgumentException("Malformed header");
             }
             String name = h.name().toLowerCase(Locale.ROOT);
-            // Demo chỉ nhận đúng các signed fields và optional Host.
+            // Demo accepts only the exact signed fields and optional Host.
             if (!REQUIRED_HEADERS.contains(name)
                     && !"host".equals(name)) {
                 throw new IllegalArgumentException(
@@ -802,7 +802,7 @@ public final class CredentialSuspensionDemo {
         return mac.doFinal(canonical);
     }
 
-    // Client đã được provisioning cặp Key ID / secret.
+    // Client already provisioned with Key ID / secret pair.
     public static Request sign(
             ClientKey client, String idempotencyKey, byte[] body,
             Instant now, SecureRandom random)
@@ -884,7 +884,7 @@ public final class CredentialSuspensionDemo {
         if (initial == null) {
             return Verification.denied(Verdict.UNKNOWN_KEY);
         }
-        Instant serverNow = clock.instant(); // một giá trị now duy nhất
+        Instant serverNow = clock.instant(); // single now snapshot
         if (initial.lifecycle() != Lifecycle.ACTIVE
                 || serverNow.isBefore(initial.notBefore())
                 || !serverNow.isBefore(initial.expiresAt())) {
@@ -926,8 +926,8 @@ public final class CredentialSuspensionDemo {
             return Verification.denied(Verdict.STORE_UNAVAILABLE);
         }
 
-        // Kiểm tra lại state sau nonce claim để phát hiện các lần
-        // suspend/resume/revoke chen vào. Không xóa nonce đã claim.
+        // Recheck state after nonce claim to catch interleaved
+        // suspend/resume/revoke calls. Never delete claimed nonce.
         Credential latest = registry.findExact(requestedKeyId);
         if (latest == null || latest.lifecycle() != Lifecycle.ACTIVE
                 || latest.revision() != initial.revision()
@@ -939,7 +939,7 @@ public final class CredentialSuspensionDemo {
                 initial.principalId(), initial.immutableId(),
                 latest.revision(), fields.get("idempotency-key"),
                 request.body()));
-        // Handler vẫn phải kiểm tra authorization và business idempotency.
+        // Handler must still enforce authorization and business idempotency.
     }
 
     private static Request withChangedKeyId(
@@ -988,7 +988,7 @@ public final class CredentialSuspensionDemo {
                 + "\"currency\":\"VND\"}")
                 .getBytes(StandardCharsets.UTF_8);
 
-        // Hai credentials khác Key ID/secret nhưng cùng principal.
+        // Two credentials with distinct Key IDs/secrets under same principal.
         ClientKey k1 = registry.provision(
                 "merchant-a", random, beforeActivation, expiry);
         ClientKey k2 = registry.provision(
@@ -1003,8 +1003,8 @@ public final class CredentialSuspensionDemo {
                 verify(first, registry, nonces, clock0),
                 Verdict.ACCEPTED);
 
-        // Administrative suspension: request có thể được ký
-        // toán học đúng nhưng KHÔNG được authentication.
+        // Administrative suspension: request can be mathematically validly
+        // signed yet MUST NOT authenticate.
         Credential suspended = registry.suspend(
                 k1.keyId(), 0, SuspendReason.ADMIN_HOLD);
         if (suspended.revision() != 1
@@ -1018,7 +1018,7 @@ public final class CredentialSuspensionDemo {
                         Clock.fixed(t1, ZoneOffset.UTC)),
                 Verdict.INACTIVE);
 
-        // Bản điều khiển cũ revision=0 không thể ghi đè revision=1.
+        // Stale control plane revision=0 cannot overwrite revision=1.
         expectConflict(() -> registry.resume(k1.keyId(), 0, t1));
         Credential resumed = registry.resume(k1.keyId(), 1, t1);
         if (resumed.lifecycle() != Lifecycle.ACTIVE
@@ -1026,7 +1026,7 @@ public final class CredentialSuspensionDemo {
             throw new AssertionError("Resume transition failed");
         }
 
-        // Retry hợp lệ dùng request attempt MỚI sau resume.
+        // Valid retry uses a NEW request attempt after resume.
         Instant t2 = t0.plusSeconds(2);
         Request afterResume = sign(k1, idemKey, body, t2, random);
         Clock clock2 = Clock.fixed(t2, ZoneOffset.UTC);
@@ -1037,7 +1037,7 @@ public final class CredentialSuspensionDemo {
                 verify(afterResume, registry, nonces, clock2),
                 Verdict.REPLAY);
 
-        // MAC hợp lệ vẫn không cứu timestamp quá cũ.
+        // Valid MAC still cannot save a stale timestamp.
         Request stale = sign(
                 k1, idemKey, body, t0.minusSeconds(301), random);
         expect("301 seconds old",
@@ -1049,14 +1049,14 @@ public final class CredentialSuspensionDemo {
                 verify(future, registry, nonces, clock0),
                 Verdict.FUTURE_TIMESTAMP);
 
-        // Sửa Key ID nhưng giữ HMAC cũ: signed field không thể đổi.
+        // Swapped Key ID keeping old HMAC: signed field cannot be altered.
         Request swapped = withChangedKeyId(
                 afterResume, k2.keyId());
         expect("Swapped signed Key ID",
                 verify(swapped, registry, nonces, clock2),
                 Verdict.BAD_MAC);
 
-        // Đúng Key ID1 nhưng ký nhầm bằng secret của Key ID2.
+        // Valid Key ID1 yet mistakenly signed with Key ID2's secret.
         Request mismatched = sign(
                 new ClientKey(k1.keyId(), k2.secret()),
                 idemKey, body, t2.plusSeconds(1), random);
@@ -1065,7 +1065,7 @@ public final class CredentialSuspensionDemo {
                         Clock.fixed(t2.plusSeconds(1), ZoneOffset.UTC)),
                 Verdict.BAD_MAC);
 
-        // Duplicated signed header dù tên khác case.
+        // Duplicated signed header even with different casing.
         List<FieldLine> duplicated = new ArrayList<>(afterResume.headers());
         duplicated.add(new FieldLine("x-key-id", k1.keyId()));
         Request duplicate = new Request(
@@ -1076,7 +1076,7 @@ public final class CredentialSuspensionDemo {
                 verify(duplicate, registry, nonces, clock2),
                 Verdict.MALFORMED);
 
-        // Cache lỗi: không được cho handler chạy.
+        // Cache failure: handler must not execute.
         NonceStore unavailable = (id, nonce, now, ttl) -> {
             throw new StoreUnavailableException("Storage unavailable");
         };
@@ -1087,8 +1087,8 @@ public final class CredentialSuspensionDemo {
                         Clock.fixed(t2.plusSeconds(2), ZoneOffset.UTC)),
                 Verdict.STORE_UNAVAILABLE);
 
-        // Giả lập suspend xảy ra ngay SAU atomic nonce claim,
-        // trước recheck revision. Request không được authenticated.
+        // Simulate suspend occurring right AFTER atomic nonce claim,
+        // before revision recheck. Request must not authenticate.
         Instant raceTime = t2.plusSeconds(3);
         Request racing = sign(k1, idemKey, body, raceTime, random);
         NonceStore changesPolicy = (id, nonce, now, ttl) -> {
@@ -1102,14 +1102,14 @@ public final class CredentialSuspensionDemo {
                         Clock.fixed(raceTime, ZoneOffset.UTC)),
                 Verdict.POLICY_CHANGED);
 
-        // Chỉ request attempt MỚI sau resume mới được thử.
+        // Only a NEW request attempt after resume may be tried.
         Credential activeAgain = registry.resume(
                 k1.keyId(), 3, raceTime);
         if (activeAgain.revision() != 4) {
             throw new AssertionError("Unexpected policy revision");
         }
 
-        // Suspicion of compromise không được resume cùng secret.
+        // Suspected compromise cannot be resumed with the same secret.
         Credential suspicious = registry.suspend(
                 k1.keyId(), 4, SuspendReason.SUSPECTED_COMPROMISE);
         expectConflict(() -> registry.resume(
@@ -1122,9 +1122,9 @@ public final class CredentialSuspensionDemo {
                         Clock.fixed(t2.plusSeconds(4), ZoneOffset.UTC)),
                 Verdict.INACTIVE);
         expectConflict(() -> registry.resume(
-                k1.keyId(), 6, raceTime)); // REVOKED là terminal.
+                k1.keyId(), 6, raceTime)); // REVOKED is terminal.
 
-        // Cấp K2 mới vẫn map về principal cũ.
+        // Newly issued K2 still maps to the same principal.
         Request stillActive = sign(
                 k2, idemKey, body, t2.plusSeconds(5), random);
         Verification acceptedK2 = verify(
@@ -1141,25 +1141,25 @@ public final class CredentialSuspensionDemo {
 }
 ```
 
-### Đọc kết quả: điều gì chứng minh suspension thực sự hoạt động?
+### Reading the Output: What Proves Suspension Actually Works?
 
-| Case | HMAC có thể đúng? | Lifecycle / điều kiện khác | Verdict nội bộ |
+| Case | Can HMAC be valid? | Lifecycle / other condition | Internal Verdict |
 | --- | --- | --- | --- |
-| Request đầu K1, ACTIVE | Có | Nonce mới | `ACCEPTED`. |
-| Request mới ký bằng K1 sau `suspend(ADMIN_HOLD)` | **Có** | K1 là `SUSPENDED` | `INACTIVE`; không trả verified identity. |
-| Operator `resume` với revision cũ | Không liên quan | Revision đã thay đổi | Conflict, không đổi state. |
-| `resume` đúng revision, reason cho phép; attempt mới | Có | ACTIVE, nonce mới | `ACCEPTED`. |
-| Gửi lại attempt đã được chấp nhận | Có | Nonce đã claim | `REPLAY`. |
-| Request quá 300 giây | Có | Timestamp stale | `STALE_TIMESTAMP`. |
-| Thay Key ID mà giữ MAC cũ | Không | Lookup K2 nhưng MAC K1 | `BAD_MAC`. |
-| Claim nonce đúng lúc security suspend K1 | Có | Policy revision đổi sau claim | `POLICY_CHANGED`, không gọi handler. |
-| `resume` khi reason nghi lộ secret | Không liên quan | `SUSPECTED_COMPROMISE` | Conflict; cần revoke/rotate. |
-| K1 đã `REVOKED` nhưng client vẫn ký được | Có | Terminal state | `INACTIVE`. |
-| K2 cùng principal còn ACTIVE | Có | Chưa có principal-level block | Có thể `ACCEPTED`; authorization vẫn riêng. |
+| First `K1` request, `ACTIVE` | Yes | Fresh nonce | `ACCEPTED`. |
+| New request signed with `K1` after `suspend(ADMIN_HOLD)` | **Yes** | `K1` is `SUSPENDED` | `INACTIVE`; no verified identity returned. |
+| Operator `resume` with stale revision | Irrelevant | Revision changed | Conflict, state unchanged. |
+| `resume` with right revision, allowed reason; new attempt | Yes | `ACTIVE`, fresh nonce | `ACCEPTED`. |
+| Replaying an already-accepted attempt | Yes | Nonce already claimed | `REPLAY`. |
+| Request older than 300 seconds | Yes | Stale timestamp | `STALE_TIMESTAMP`. |
+| Swap Key ID keeping old MAC | No | Looks up `K2` yet MAC is `K1` | `BAD_MAC`. |
+| Nonce claimed right as security suspends `K1` | Yes | Policy revision changed after claim | `POLICY_CHANGED`, handler not called. |
+| `resume` when reason is suspected leak | Irrelevant | `SUSPECTED_COMPROMISE` | Conflict; requires revoke/rotate. |
+| `K1` `REVOKED` yet client can still sign | Yes | Terminal state | `INACTIVE`. |
+| `K2` of same principal still `ACTIVE` | Yes | No principal-level block | May be `ACCEPTED`; authorization still separate. |
 
-### Tại sao demo dùng `expectedRevision`?
+### Why Does the Demo Use `expectedRevision`?
 
-Việc `ConcurrentHashMap.compute` bảo đảm **atomic state update cho cùng một key trong một JVM**. Kết hợp revision giúp ngăn operator A và B ghi chồng trên stale snapshot:
+`ConcurrentHashMap.compute` ensures **atomic state updates for a single key within one JVM**. Combining it with revision prevents operators A and B from overwriting each other on stale snapshots:
 
 ```text
 ACTIVE rev0
@@ -1168,21 +1168,21 @@ ACTIVE rev0
   resume(expected rev1)             -> ACTIVE rev2
 ```
 
-Trong production, dùng database **conditional update + audit/outbox trong transaction**, hoặc storage có CAS/conditional write phù hợp. State thay đổi và audit event phải được reconcile; bản ghi audit trong một biến local **không đủ** chứng minh ai suspend/resume credential.
+In production, use database **conditional updates + audit/outbox in the same transaction**, or storage with suitable CAS/conditional writes. State mutations and audit events must be reconciled; an audit record stored in a local variable **is not proof** of who suspended/resumed a credential.
 
-### Vì sao dùng `MessageDigest.isEqual`?
+### Why Use `MessageDigest.isEqual`?
 
-Trong profile, signature là **64 lowercase hex** → decode thành **32 MAC bytes**. So sánh MAC đầy đủ bằng `MessageDigest.isEqual(expected, received)` tránh so sánh dừng ngay ở byte đầu không khớp như một số cách so sánh tự viết. Điều này **không bảo đảm toàn bộ HMAC verifier constant-time** (lookup, trạng thái, length validation, network latency vẫn khác nhau). Không log expected MAC hay secret để debug.
+In the profile, signatures are **64 lowercase hex** → decoded into **32 MAC bytes**. Comparing the full MAC via `MessageDigest.isEqual(expected, received)` avoids short-circuiting on the first mismatched byte like some hand-written comparisons. This **does not make the entire HMAC verifier constant-time** (lookups, status checks, length validation, and network latency still differ). Never log expected MACs or secrets for debugging.
 
-### Giới hạn race và business side effects
+### Race Limitations and Business Side Effects
 
-Recheck revision trong demo chỉ giúp phát hiện một suspension xảy ra **trước lần recheck**, không loại bỏ được suspension xảy ra **ngay sau khi trả `ACCEPTED`**. Với yêu cầu cutoff tuyệt đối, business layer cần cơ chế **admission/fencing/transaction commit nhất quán** với lifecycle authority, đặc biệt nếu side effect ra hệ thống ngoài.
+The revision recheck in the demo only catches a suspension occurring **before the recheck**, not one occurring **right after returning `ACCEPTED`**. For strict cutoff guarantees, the business layer requires **admission/fencing/transaction commit mechanisms consistent** with the lifecycle authority, especially when side effects hit external systems.
 
-`Verified` trong demo **không phải authorization grant**. Caller vẫn phải được kiểm tra principal scope, resource ownership, limits, current entitlement và idempotency trước khi xử lý thanh toán.
+`Verified` in the demo **is not an authorization grant**. Callers must still check principal scopes, resource ownership, limits, current entitlements, and idempotency before processing payments.
 
-## 10. Thực thi suspension nhất quán trên nhiều node và region
+## 10. Enforcing Suspension Consistently Across Nodes and Regions
 
-Trong production, một API HMAC có thể được xác minh ở load balancer, gateway hoặc backend, với các cache credential khác nhau. Một thao tác `suspend(ID1)` chỉ an toàn theo cam kết nếu **mọi điểm còn quyền chấp nhận ID1** áp dụng trạng thái đó trong khoảng thời gian đã quy định.
+In production, an HMAC API may be verified at load balancers, gateways, or backends, each with different credential caches. A `suspend(ID1)` operation is only as safe as promised if **every point still authorized to accept `ID1`** enforces that state within the defined timeframe.
 
 ```mermaid
 sequenceDiagram
@@ -1196,7 +1196,7 @@ sequenceDiagram
     R->>R: Atomic update SUSPENDED, revision=9 + durable audit
     R-->>O: revision=9, effective time, operationId
     R->>G1: Invalidate / epoch=9
-    Note over G2: Cache có thể vẫn ACTIVE rev8 nếu mất update
+    Note over G2: Cache may still hold ACTIVE rev8 if update lost
     G1->>G1: Reject requests signed with ID1
     G2->>R: Refresh authoritative policy
     R-->>G2: SUSPENDED rev9
@@ -1204,78 +1204,78 @@ sequenceDiagram
     B->>B: Enforce trusted admission/fencing policy
 ```
 
-### Đặt định nghĩa “suspension có hiệu lực” rõ ràng
+### Define "Suspension Effective" Explicitly
 
-Một security runbook cần trả lời:
+A security runbook must answer:
 
-- **Control plane đã ghi SUSPENDED** lúc nào? Giá trị trả cho operator đã đại diện trạng thái authoritative hay chưa?
-- **Thời hạn propagation** tới gateway/backend/region là bao lâu? Có cần ack từ tất cả nodes không?
-- Node không truy cập registry được có được dùng **cached ACTIVE** thêm một khoảng TTL không? Với operation nhạy cảm, có thể phải **fail closed** nếu cache vượt policy freshness.
-- Có trực tiếp backend bypass gateway không? Những request đó có thể tránh enforcement point.
-- Khi đã có in-flight request trước suspension, hệ thống sẽ cho kết thúc, cancel hay fence theo policy nào?
-- Nếu suspend **toàn principal**, các credentials khác có được chặn bằng account-level authority không?
+- **When did the control plane commit `SUSPENDED`**? Does the response returned to the operator represent authoritative state?
+- **What is the propagation SLA** to gateways/backends/regions? Are ACKs required from all nodes?
+- Can a node unable to reach the registry keep using a **cached `ACTIVE`** for some TTL? For sensitive operations, it may have to **fail closed** if the cache exceeds policy freshness.
+- Is there a direct backend route bypassing the gateway? Such requests could evade the enforcement point.
+- For in-flight requests already admitted prior to suspension, does policy allow completion, cancel, or fence them?
+- If suspending **an entire principal**, are other credentials blocked by an account-level authority?
 
-Một API quản lý trả `200 OK` “đã suspend” không nên làm operator hiểu nhầm rằng **mọi region đã đồng bộ tức thì**, nếu thực tế chỉ mới cập nhật một database với replication bất đồng bộ. Tài liệu cần phân biệt **committed state**, **propagation acknowledged**, **fully enforced** và **unknown/partial**.
+A management API returning `200 OK` "suspended" must never mislead operators into thinking **every region synchronized instantly** if it merely updated one database with asynchronous replication. Documentation must distinguish **committed state**, **propagation acknowledged**, **fully enforced**, and **unknown/partial**.
 
-### Credential cache là điểm thường bị bỏ sót
+### Credential Caches Are Often Overlooked
 
-Ví dụ node A và B đều cache ID1:
+Suppose nodes A and B both cache `ID1`:
 
 ```text
-T0: A thấy ACTIVE rev7; B thấy ACTIVE rev7.
-T1: Control plane cập nhật SUSPENDED rev8.
-T2: A nhận invalidation, B bị mất kết nối.
-T3: Request tới B với ID1 và HMAC hợp lệ.
+T0: A sees ACTIVE rev7; B sees ACTIVE rev7.
+T1: Control plane updates SUSPENDED rev8.
+T2: A receives invalidation, B loses connectivity.
+T3: Request arrives at B with ID1 and valid HMAC.
 ```
 
-Nếu B cho request qua chỉ dựa trên snapshot `ACTIVE rev7`, suspension **chưa có hiệu lực tại B**. Cần một trong các cơ chế **được chứng minh theo threat model**: cache TTL ngắn với bounded staleness, epoch validation, centralized admission, push invalidation có xác nhận, policy gate khi commit hoặc kết hợp nhiều cơ chế. Không có giải pháp mạng phân tán nào tự đảm bảo vừa **always available** vừa **instant global revocation/suspension** trong mọi partition.
+If B admits the request based solely on snapshot `ACTIVE rev7`, suspension **is not yet in effect at B**. You need one of the mechanisms **proven under the threat model**: short cache TTL with bounded staleness, epoch validation, centralized admission, acknowledged push invalidation, commit-time policy gates, or a combination. No distributed network protocol can simultaneously guarantee **always available** and **instant global revocation/suspension** across arbitrary partitions.
 
-### Policy epoch, fencing token và TOCTOU
+### Policy Epochs, Fencing Tokens, and TOCTOU
 
-Một pattern nâng cao:
+An advanced pattern:
 
 ```text
 registry:
     credential ID1 => SUSPENDED, revision=18
 
 gateway:
-    verifies MAC and ACTIVE revision=17 (stale)  <- không đủ!
+    verifies MAC and ACTIVE revision=17 (stale)  <- insufficient!
 
 backend:
     require trusted admission epoch >= authoritative policy epoch
     reject old epoch 17 if required by guarantee
 ```
 
-Nếu backend không thể kiểm tra epoch có tính tin cậy và tính mới đúng mức, **đừng gắn nhãn** cơ chế đó là global immediate suspension. Một số hệ thống dùng **lease thời gian ngắn**, central authorization service hoặc giao dịch kiểm tra state đồng thời ghi business record. Với các side effects ở hệ thống ngoài, cần tránh chấp nhận nhiệm vụ mới sau cutoff qua fencing, và dùng idempotency/reconciliation để xử lý nhiệm vụ đã bắt đầu.
+If the backend cannot verify the epoch with sufficient trust and freshness, **do not label** the mechanism global immediate suspension. Some systems use **short-lived leases**, central authorization services, or transactions checking state alongside writing business records. For side effects in external systems, prevent accepting new tasks past cutoff via fencing, and use idempotency/reconciliation for tasks already started.
 
-### Nên dùng bộ nhớ cục bộ cho điều gì?
+### What Should Local Memory Be Used For?
 
-`ConcurrentHashMap` có ích trong unit test, cache metadata tạm và mô phỏng atomic update **trong một JVM**. Nó **không phải registry authoritative** giữa các instances. Sau restart, local cache có thể trống hoặc stale; không nên suy “lookup miss nghĩa là credential mới/active”. Khi registry hoặc replay store không đủ tin cậy, **không cấp verified identity**.
+`ConcurrentHashMap` is useful in unit tests, temporary metadata caches, and simulating atomic updates **within one JVM**. It is **not an authoritative registry** across instances. After restarts, local caches may be empty or stale; never treat "lookup miss as new/active credential." When the registry or replay store lacks sufficient reliability, **issue no verified identity**.
 
-## 11. Suspension khác credential revocation/rotation khi nghi compromise
+## 11. Suspension Differs from Credential Revocation/Rotation Under Suspected Compromise
 
-Một hệ thống thường gặp ba trường hợp:
+Systems typically encounter three cases:
 
-| Tình huống | Quyết định phù hợp | Lý do |
+| Situation | Appropriate Decision | Rationale |
 | --- | --- | --- |
-| Client muốn tạm ngừng tích hợp khi bảo trì, không có dấu hiệu secret lộ. | SUSPEND; có thể RESUME sau xác thực/approval. | Secret vẫn có thể được tin và lifecycle cần đảo ngược có kiểm soát. |
-| Traffic bất thường, nguyên nhân chưa rõ. | SUSPEND để containment, điều tra ngay. | Chặn request trong khi đánh giá liệu secret có bị lộ không. |
-| Secret được phát hiện trong public repository/CI log hoặc đã bị dùng trái phép. | **REVOKE credential và ROTATE secret**; không resume secret cũ. | Attacker có thể tạo HMAC mới, timestamp/nonce mới nếu key còn active. |
+| Client wants to pause integration during maintenance, no signs of secret leak. | `SUSPEND`; may `RESUME` after verification/approval. | Secret remains trustworthy and lifecycle needs controlled reversibility. |
+| Anomalous traffic, root cause unknown. | `SUSPEND` for containment, investigate immediately. | Block requests while assessing whether the secret leaked. |
+| Secret found in public repository/CI log or used unauthorized. | **REVOKE credential and ROTATE secret**; never resume old secret. | Attacker can forge new HMACs, timestamps, and nonces while key stays active. |
 
-**Suspension không xóa việc kẻ tấn công đã học được shared secret.** Nếu secret bị lộ, chuyển `SUSPENDED → ACTIVE` mà giữ nguyên K1 chỉ mở lại khả năng impersonation của attacker. Đúng hơn là cấp **K2/ID2 độc lập**, thu hồi K1/ID1 và điều tra các request đã được ký trong giai đoạn nghi lộ.
+**Suspension does not erase an attacker's knowledge of the shared secret.** If a secret leaked, flipping `SUSPENDED → ACTIVE` while keeping `K1` merely reopens the attacker's impersonation window. The proper action is issuing an **independent `K2`/`ID2`**, revoking `K1`/`ID1`, and investigating requests signed during the suspected exposure window.
 
-### Không dùng suspension để “đóng băng account” một cách nửa vời
+### Do Not Half-Measure an "Account Freeze" with Suspension
 
-Nếu một principal có nhiều credentials, suspend ID1 trong khi ID2 vẫn active có thể là **đúng** với yêu cầu khóa một integration. Nhưng với incident ở cấp principal/account, kẻ xấu có thể tiếp tục dùng ID2. Khi mục tiêu là chặn toàn account, cần **account-level deny policy hoặc bulk revocation/suspension** cùng cơ chế nhất quán. Hãy ghi rõ scope ở audit và API response.
+If a principal holds multiple credentials, suspending `ID1` while leaving `ID2` active may be **right** for pausing one integration. Yet for a principal/account-level incident, an attacker could keep using `ID2`. When the goal is freezing the entire account, enforce an **account-level deny policy or bulk revocation/suspension** with consistent enforcement. Record the exact scope in audits and API responses.
 
-### Suspension và các request đang trong queue
+### Suspension and Already-Queued Requests
 
-Một worker có thể xử lý job **đã được gateway xác thực trước khi suspend**. Điều đó không giống HTTP request mới đi vào sau suspend. Có hai policy nghiệp vụ khác nhau:
+A worker might process a job **authenticated by the gateway before suspension**. That differs from a new HTTP request arriving after suspension. Two distinct business policies exist:
 
-1. **Admission-time policy:** chỉ request được nhận và xác thực trước suspension mới được enqueue; job nội bộ đã được tin có thể hoàn thành sau đó, trong giới hạn business policy.
-2. **Execution-time policy:** các job chưa commit phải kiểm tra current credential/account policy trước khi thực hiện side effect; suspension có thể yêu cầu stop/cancel và fencing.
+1. **Admission-time policy:** only requests received and authenticated prior to suspension are enqueued; already-trusted internal jobs may complete afterward within business policy limits.
+2. **Execution-time policy:** uncommitted jobs must recheck current credential/account policy before executing side effects; suspension may require stopping/canceling and fencing.
 
-Phải quyết định rõ phương án nào được áp dụng. Nếu chọn (2), dùng một **trusted job envelope** có verified principal/credential ID, immutable payload, admission revision và cơ chế audit; không tiếp tục tin `X-Timestamp` của HTTP client như lời giải thích duy nhất về tính mới của job. Nếu công việc kéo dài hàng giờ, không nên buộc worker kiểm tra lại freshness HMAC HTTP của request đã được nhận từ nhiều giờ trước; hãy tách trust boundary của queue khỏi request ở ingress.
+Explicitly decide which option applies. If choosing (2), use a **trusted job envelope** carrying verified principal/credential ID, immutable payload, admission revision, and audit metadata; never keep relying on the HTTP client's `X-Timestamp` as the sole indicator of job freshness. For hours-long jobs, workers should not re-validate HTTP HMAC freshness from hours earlier; separate the queue's trust boundary from ingress requests.
 
 ```mermaid
 sequenceDiagram
@@ -1301,38 +1301,38 @@ sequenceDiagram
     end
 ```
 
-## 12. HTTP gateway, proxy và trường hợp bypass suspension
+## 12. HTTP Gateways, Proxies, and Suspension Bypass Cases
 
-Vấn đề bảo mật lớn nhất trong kiến trúc gateway là **nhiều nơi cùng tự coi mình có quyền quyết định một credential ACTIVE** nhưng không đồng bộ state.
+The biggest security risk in gateway architectures is **multiple components each assuming they can decide a credential is `ACTIVE`** without synchronized state.
 
-| Tình huống | Rủi ro | Cách phòng vệ |
+| Scenario | Risk | Defense |
 | --- | --- | --- |
-| Gateway A biết credential SUSPENDED, gateway B còn snapshot ACTIVE. | Request đến B vẫn được chấp nhận. | Revocation/suspension propagation SLO, version check, conservative fail-closed. |
-| Backend có route Internet trực tiếp bypass gateway. | Request đi vòng qua điểm chặn. | Network policy chặn direct access; xác thực service-to-service và enforcement tại backend khi cần. |
-| Gateway verify HMAC rồi tự thêm `X-Verified-Principal`. | Client có thể tự gắn header để mạo danh nếu không được strip. | Strip untrusted identity headers; chuyển metadata qua channel đã xác thực, ví dụ mTLS. |
-| Proxy lowercase **giá trị** `X-Key-Id`. | Lookup sai record hoặc canonical HMAC mismatch. | Header **name** case-insensitive, Key ID **value** case-sensitive. |
-| Hai header `X-Key-Id` khác case cùng xuất hiện. | Một tầng chọn first, tầng khác last. | Reject duplicate field lines tại ingress trước khi merge. |
-| Gateway strip hoặc sửa timestamp/nonce. | HMAC mismatch hoặc freshness/replay bị bỏ qua ở tầng sau. | Các signed headers được bảo toàn theo contract; không “sửa giờ” request bị stale. |
-| HTTP/1.1 ↔ HTTP/2/`Host` ↔ `:authority` rewrite. | Signed target/audience không nhất quán. | Dựng logical target/audience đáng tin và kiểm thử xuyên các hop. |
-| Proxy decompress hoặc serialize lại JSON. | Body được xử lý khác với body digest đã ký; nguy cơ parser differential/TOCTOU. | Capture body snapshot một lần và ký/verify đúng bytes cùng handler. |
-| CDN cache private response trước authentication. | Bỏ qua trạng thái SUSPENDED hoặc lộ kết quả của principal khác. | Không cache chung response nhạy cảm; cân nhắc `Cache-Control: no-store`. |
-| Gateway trả “ACTIVE” từ cache trong khi central authority suspend. | Biến bounded-staleness thành authorization bypass. | Kiểm soát TTL, epoch và behavior khi không đủ freshness; không giả định mọi cache là authoritative. |
-| Service B nhận request nội bộ với Key ID nhưng không kiểm tra identity từ gateway. | Caller có thể spoof verified state. | Trust channel + audience binding, không dựa vào arbitrary HTTP header. |
+| Gateway A sees `SUSPENDED`, gateway B still holds `ACTIVE` snapshot. | Requests hitting B are still accepted. | Revocation/suspension propagation SLO, version checks, conservative fail-closed. |
+| Backend has a direct Internet route bypassing the gateway. | Requests evade the enforcement point. | Network policy blocking direct access; service-to-service auth and backend enforcement where needed. |
+| Gateway verifies HMAC then injects `X-Verified-Principal`. | Clients can spoof the header if not stripped. | Strip untrusted identity headers; pass metadata over authenticated channels, e.g., mTLS. |
+| Proxy lowercases `X-Key-Id` **value**. | Wrong record lookup or canonical HMAC mismatch. | Header **names** case-insensitive, Key ID **values** case-sensitive. |
+| Two `X-Key-Id` headers with different casing arrive together. | One layer picks first, another picks last. | Reject duplicate field lines at ingress before merging. |
+| Gateway strips or alters timestamp/nonce. | HMAC mismatch or freshness/replay skipped downstream. | Preserve signed headers per contract; never "fix clocks" on stale requests. |
+| HTTP/1.1 ↔ HTTP/2/`Host` ↔ `:authority` rewrite. | Inconsistent signed target/audience. | Build trusted logical target/audience and test across all hops. |
+| Proxy decompresses or re-serializes JSON. | Body processed differs from signed body digest; parser differential/TOCTOU risk. | Capture one body snapshot and sign/verify exact bytes seen by handler. |
+| CDN caches private responses before authentication. | Bypasses `SUSPENDED` status or leaks another principal's result. | Never shared-cache sensitive responses; consider `Cache-Control: no-store`. |
+| Gateway returns "ACTIVE" from cache during central suspension. | Turns bounded staleness into authorization bypass. | Control TTL, epochs, and staleness behavior; never assume caches are authoritative. |
+| Service B receives internal request with Key ID without verifying gateway identity. | Caller can spoof verified state. | Trust channel + audience binding, never rely on arbitrary HTTP headers. |
 
-### Xác minh ở gateway hay backend?
+### Verify at Gateway or Backend?
 
-**Gateway verify trước rewrite:** gateway giữ raw request semantics, kiểm tra Key ID state và HMAC; sau đó chuyển **verified principal + credential identity + trusted route + policy revision** theo kênh được bảo vệ. Backend phải chặn truy cập trực tiếp, kiểm tra authorization và nếu cần execution-time policy thì kiểm tra revision/current state.
+**Gateway verifies before rewrite:** gateway preserves raw request semantics, checks Key ID state and HMAC; then forwards **verified principal + credential identity + trusted route + policy revision** over a protected channel. The backend must block direct access, enforce authorization, and recheck revision/current state if execution-time policy applies.
 
-**Backend verify sau gateway:** gateway phải giữ signed header/body/target theo contract, chuyển field lines đủ để reject duplicate và không biến đổi signed values. Backend cần truy cập registry authoritative hoặc cache với freshness bảo đảm cho việc suspend; không được dựa vào `X-Original-URI` hay `X-Verified-Client` do Internet caller tự gửi.
+**Backend verifies behind gateway:** gateway must preserve signed headers/body/target per contract, pass individual field lines so duplicates are rejected, and avoid mutating signed values. The backend needs access to the authoritative registry or a cache with guaranteed suspension freshness; never rely on Internet-sent `X-Original-URI` or `X-Verified-Client`.
 
-**Không thử secret khác khi credential bị suspend.** Nếu có credential ID2 active của cùng principal, caller phải thực sự ký request mới bằng secret ID2, và authorization/account policy quyết định ID2 có được sử dụng hay không.
+**Never try another secret when a credential is suspended.** If the same principal has another active credential `ID2`, the caller must explicitly sign a new request using `ID2`'s secret, and authorization/account policy decides whether `ID2` is allowed.
 
-## 13. Database, audit và tính nguyên tử của lệnh suspend/resume
+## 13. Database, Auditing, and Atomicity of Suspend/Resume Commands
 
-Ví dụ **sơ đồ dữ liệu** trong một hệ quản trị quan hệ:
+Example **data schema** in a relational database:
 
 ```sql
--- Minh họa thiết kế, không phải migration production.
+-- Design illustration, not a production migration.
 CREATE TABLE hmac_credentials (
     credential_id     text        PRIMARY KEY,
     key_id            text        NOT NULL UNIQUE,
@@ -1363,11 +1363,11 @@ CREATE TABLE credential_policy_events (
 );
 ```
 
-Trên database thật, cần cấu hình **case-sensitive/binary lookup** cho `key_id` nếu Key ID phân biệt hoa/thường, unique constraint phù hợp và quyền truy cập tách biệt cho registry/secret manager. Không lưu raw shared secret plaintext trong các bảng audit.
+In a real database, configure **case-sensitive/binary lookups** for `key_id` if Key IDs are case-sensitive, proper unique constraints, and separate access permissions for registry vs. secret manager. Never store raw plaintext shared secrets in audit tables.
 
-### Cập nhật trạng thái kiểu compare-and-swap
+### Compare-and-Swap Status Updates
 
-Sau khi caller đã được **control-plane authorization** và reason/approval hợp lệ:
+After the caller passes **control-plane authorization** and reason/approval validation:
 
 ```sql
 BEGIN;
@@ -1382,18 +1382,18 @@ WHERE credential_id = :immutable_credential_id
   AND policy_revision = :expected_revision
 RETURNING credential_id, policy_revision;
 
--- Ứng dụng PHẢI kiểm tra đúng một row được UPDATE.
--- Nếu không có row: xử lý conflict / already suspended /
--- revoked / not found, không ngầm coi là thành công.
--- Ghi audit event và transactional outbox event trong CÙNG transaction.
--- Nếu insert audit/outbox thất bại, rollback toàn bộ.
+-- Application MUST verify exactly one row was UPDATED.
+-- If zero rows: handle conflict / already suspended /
+-- revoked / not found; never silently treat as success.
+-- Write audit event and transactional outbox event in the SAME transaction.
+-- If inserting audit/outbox fails, roll back everything.
 
 COMMIT;
 ```
 
-`UPDATE` bên trên **chưa tự ghi audit/outbox**; các bước comment phải được triển khai thực tế trong cùng transaction. Việc ghi state trước rồi mới viết log/outbox ở một service khác có thể khiến update đã có hiệu lực nhưng mất bằng chứng và không thông báo invalidation. Dùng transactional outbox hoặc cơ chế tương đương để vừa ghi **state thay đổi**, vừa có **event bền vững** cho hệ thống propagation.
+The `UPDATE` above **does not automatically write audit/outbox**; the commented steps must be implemented inside the same transaction. Updating state first and writing logs/outboxes in another service later can leave a committed state change with missing evidence and lost invalidations. Use a transactional outbox or equivalent mechanism so **state changes** and **durable propagation events** commit together.
 
-### Resume phải nghiêm ngặt hơn một UPDATE ngược
+### Resuming Must Be Stricter Than a Reverse UPDATE
 
 ```text
 resumeCredential(C, expectedRev, actor, approval):
@@ -1406,27 +1406,27 @@ resumeCredential(C, expectedRev, actor, approval):
     audit + publish invalidation
 ```
 
-Việc resume **không tự xóa lịch sử suspend** trong audit, không gia hạn expiry và không thêm quyền. Nếu reason là `SUSPECTED_COMPROMISE`, ví dụ này **không cho resume**, dù operator có quyền chung; cần quy trình incident và rotation/revoke.
+Resuming **never erases suspension history** from audits, never extends expiry, and never adds permissions. If the reason is `SUSPECTED_COMPROMISE`, this example **forbids resuming**, even for operators with general permissions; incident response and rotation/revocation are required.
 
-### Idempotency của control-plane commands
+### Idempotency of Control-Plane Commands
 
-Client quản trị có thể retry `suspend` sau khi mất response. Việc retry không nên tạo thêm transition hay đổi reason âm thầm. Có thể dùng **control-plane request ID**, expected revision và kết quả operation để trả trạng thái nhất quán, thay vì chỉ trả “success” nếu state đang SUSPENDED bởi một actor khác. Tránh dùng chung **HMAC request nonce** của data plane làm idempotency key cho lệnh quản trị.
+Admin clients may retry `suspend` after a lost response. Retries must not trigger duplicate transitions or silently overwrite reasons. Use a **control-plane request ID**, expected revision, and stored operation results to return consistent status instead of blindly returning "success" if the record was suspended by a different actor. Avoid reusing data-plane **HMAC request nonces** as idempotency keys for admin commands.
 
-### Audit những gì?
+### What to Audit?
 
-| Thuộc tính | Nên ghi | Không nên ghi |
+| Attribute | Should Log | Should Not Log |
 | --- | --- | --- |
-| Actor và authorization | Internal actor ID, role/approval context, operation ID. | Password, access token, raw session secret. |
-| Credential | Immutable internal ID, phiên bản policy, scope đã che nếu cần. | Raw shared secret, private provisioning material. |
-| State transition | ACTIVE→SUSPENDED, reason, effective time, from/to revision. | Thay đổi không có actor/reason khi policy yêu cầu audit. |
-| Propagation | Event ID, region/node ack, lag và timeout. | Full HMAC signature hoặc body khách hàng. |
-| Incident | Case/ticket reference, remediation evidence, revoke/rotate decision. | PII nhạy cảm hoặc secret trong ticket/log. |
+| Actor and authorization | Internal actor ID, role/approval context, operation ID. | Passwords, access tokens, raw session secrets. |
+| Credential | Immutable internal ID, policy revision, masked scope if needed. | Raw shared secrets, private provisioning material. |
+| State transition | `ACTIVE→SUSPENDED`, reason, effective time, from/to revision. | Changes lacking actor/reason when policy requires audit. |
+| Propagation | Event ID, region/node ACKs, lag, and timeouts. | Full HMAC signatures or customer payloads. |
+| Incident | Case/ticket reference, remediation evidence, revoke/rotate decision. | Sensitive PII or secrets inside tickets/logs. |
 
-Đội vận hành phải có cách xác nhận **SUSPENDED đã được enforce** tại edge/backend, không chỉ thấy database row đổi trạng thái. Khi không thể xác nhận enforcement trên một region, cần báo **partial/unknown** thay vì tuyên bố “đã khóa hoàn toàn” không có cơ sở.
+Operations teams need a way to confirm **`SUSPENDED` is enforced** at edge/backend, not merely seeing the database row change. Whenever enforcement cannot be confirmed in a region, report **partial/unknown** rather than making unverified claims of "completely locked."
 
-## 14. Phản hồi HTTP và hướng dẫn client
+## 14. HTTP Responses and Client Guidance
 
-Trong data plane, trả lỗi nên có thông điệp **ổn định và không lộ credential enumeration**. Ví dụ một response công khai cho authentication failure:
+In the data plane, error responses should be **consistent and avoid credential enumeration**. Example public authentication failure response:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1437,17 +1437,14 @@ WWW-Authenticate: HMAC-Suspension realm="api.example.test"
 {"type":"about:blank","title":"Authentication failed","status":401}
 ```
 
-**Đây là phản hồi minh họa cho một scheme được sản phẩm định nghĩa**; `HMAC-Suspension` không phải scheme chuẩn mặc định và `WWW-Authenticate` phải thực sự khớp scheme/challenge mà hệ thống đã triển khai. Không tùy tiện gửi một challenge không có contract.
-
-Nội bộ có thể phân biệt:
+**This is an illustrative response for a product-defined scheme**; `HMAC-Suspension` is not a default standard scheme, and `WWW-Authenticate` must match the actual deployed scheme/challenge. Never emit arbitrary challenges without a corresponding contract or clear internal distinction. Internally, telemetry/audit should still separate exact causes like:
 
 ```text
 UNKNOWN_KEY
-SUSPENDED_CREDENTIAL
-REVOKED_CREDENTIAL
-NOT_YET_VALID
-EXPIRED
-BAD_SIGNATURE
+CREDENTIAL_SUSPENDED
+CREDENTIAL_REVOKED
+CREDENTIAL_EXPIRED
+BAD_MAC
 STALE_TIMESTAMP
 REPLAY_NONCE
 OUT_OF_SCOPE
@@ -1455,75 +1452,75 @@ CREDENTIAL_POLICY_STALE
 STORE_UNAVAILABLE
 ```
 
-Nhưng ra ngoài không nhất thiết phải công khai `SUSPENDED_CREDENTIAL` nếu điều đó tiết lộ Key ID có tồn tại; thông tin vận hành cụ thể nên được cung cấp qua **dashboard/control-plane đã xác thực và được ủy quyền**. Các trạng thái HTTP phụ thuộc API contract, thường:
+Externally, however, avoid disclosing `SUSPENDED_CREDENTIAL` if doing so reveals Key ID existence; specific operational diagnostics belong in **authenticated and authorized dashboards/control planes**. HTTP statuses depend on the API contract, typically:
 
-- **400 Bad Request**: request framing hoặc signed headers malformed và bị ingress từ chối.
-- **401 Unauthorized**: thiếu/sai chứng cứ xác thực, credential không được chấp nhận, freshness/replay thất bại theo policy.
-- **403 Forbidden**: authentication đã đạt nhưng **thiếu authorization**, hoặc policy account/entitlement không cho phép, tùy API semantics.
-- **429 Too Many Requests**: rate limiting, không tự đồng nghĩa credential SUSPENDED.
-- **503 Service Unavailable** hoặc lớp 5xx phù hợp: hệ thống không thể quyết định vì registry/nonce store không khả dụng, **fail closed**.
+- **400 Bad Request**: malformed HTTP framing or signed headers rejected by ingress.
+- **401 Unauthorized**: missing/invalid authentication proof, unacceptable credential, failed freshness/replay per policy.
+- **403 Forbidden**: authentication succeeded yet **lacks authorization**, or account/entitlement policy forbids it, depending on API semantics.
+- **429 Too Many Requests**: rate limiting, never automatically implying `SUSPENDED`.
+- **503 Service Unavailable** or appropriate 5xx class: system cannot decide because registry/nonce store is unavailable, **fail closed**.
 
-### Client nên làm gì khi credential suspended?
+### What Should a Client Do When a Credential Is Suspended?
 
-- **Không** tăng retry rate hoặc đổi timestamp/nonce liên tục để thử “đánh thức” credential: client không tự thay đổi server-side state.
-- Không tự hạ cấp signature algorithm, chuyển sang unsigned route hay dùng default secret.
-- Báo tới operator qua kênh đã xác thực, tra trạng thái và remediation instructions ở control plane.
-- Nếu được resume, tạo **new HTTP attempt** với UTC timestamp/nonce/MAC mới; nếu cùng logical payment, giữ idempotency key.
-- Nếu credential đã bị revoke vì nghi compromise, thay bằng **Key ID và secret mới** theo provisioning, không cố resume K1.
+- **Do not** ramp up retry rates or rapidly cycle timestamps/nonces trying to "wake up" the credential: clients cannot alter server-side state.
+- Do not downgrade signature algorithms, switch to unsigned routes, or fall back to default secrets.
+- Notify operators over an authenticated channel, checking status and remediation instructions in the control plane.
+- Once resumed, construct a **new HTTP attempt** with a fresh UTC timestamp/nonce/MAC; for the same logical payment, preserve the idempotency key.
+- If the credential was revoked due to suspected compromise, replace it with a **new Key ID and new secret** via provisioning rather than trying to resume `K1`.
 
-### Không gửi secret hay trạng thái bảo mật qua URL query
+### Never Send Secrets or Security State in URL Queries
 
-Tránh endpoint kiểu `GET /resume?keyId=...&secret=...` hoặc yêu cầu client chứng minh quyền resume chỉ bằng việc biết Key ID. Key ID là định danh công khai; kênh quản trị phải có **authentication, authorization, CSRF/same-origin controls theo môi trường, audit và approval policy** phù hợp. Việc suspend/resume có side effect nên không được thực hiện bằng một GET dễ bị prefetch.
+Avoid endpoints like `GET /resume?keyId=...&secret=...` or letting clients prove authority to resume merely by knowing the Key ID. Key IDs are public identifiers; admin channels require **authentication, authorization, environment-appropriate CSRF/same-origin controls, auditing, and approval policies**. State-changing suspend/resume operations must never use a `GET` susceptible to prefetching.
 
-## 15. Monitoring và cảnh báo về credential suspension
+## 15. Monitoring and Alerting for Credential Suspension
 
-| Metric / tín hiệu | Diễn giải | Hành động |
+| Metric / Signal | Interpretation | Action |
 | --- | --- | --- |
-| `credential_state_transitions_total` | Số chuyển ACTIVE→SUSPENDED, SUSPENDED→ACTIVE, →REVOKED theo reason. | Audit operator/automation và phát hiện bất thường. |
-| `credential_policy_revision_conflicts_total` | CAS update gặp stale expected revision. | Kiểm tra concurrent admins và stale dashboard state. |
-| `hmac_suspended_credential_attempts_total` | Request dùng Key ID đang suspended. | Phân biệt client chưa biết state, retry storm và abuse; không tiết lộ secret. |
-| `credential_policy_propagation_lag_seconds` | Thời gian từ authoritative update tới enforcement points. | Alert khi vượt SLO, chặn traffic ở vùng chưa đồng bộ nếu policy yêu cầu. |
-| `hmac_active_credential_verifications_total` | Số request được xác minh theo credential state/version. | Phát hiện requests vẫn được accept sau cutoff. |
-| `hmac_policy_changed_during_verify_total` | Credential revision đổi giữa các lần read trong verifier. | Theo dõi race và đánh giá cần fencing mạnh hơn. |
-| `credential_registry_error_total` | Lỗi đọc authoritative state/cache freshness. | Fail closed và kích hoạt incident response. |
-| `hmac_nonce_claim_error_total` | Replay store unavailable/uncertain. | Không cho business side effect tiếp tục. |
-| `credential_resume_after_approval_total` | Resume đã được xác minh/phê duyệt. | Kiểm tra lý do resume, thời gian và người phê duyệt. |
-| `unexpected_request_after_suspend_total` | Request accepted hoặc effect xảy ra sau effective cutoff theo guarantee. | Cảnh báo mức độ bảo mật cao; kiểm tra bypass/caches/fencing. |
+| `credential_state_transitions_total` | Counts of `ACTIVE→SUSPENDED`, `SUSPENDED→ACTIVE`, `→REVOKED` by reason. | Audit operators/automation and spot anomalies. |
+| `credential_policy_revision_conflicts_total` | CAS updates hitting stale expected revisions. | Check concurrent admins and stale dashboard state. |
+| `hmac_suspended_credential_attempts_total` | Requests using a suspended Key ID. | Distinguish un-notified clients, retry storms, and abuse; never leak secrets. |
+| `credential_policy_propagation_lag_seconds` | Time from authoritative update to enforcement points. | Alert when exceeding SLO; shed traffic in unsynced regions if policy demands. |
+| `hmac_active_credential_verifications_total` | Verified requests by credential state/version. | Detect requests still accepted past cutoff. |
+| `hmac_policy_changed_during_verify_total` | Credential revision changed between verifier reads. | Monitor races and assess stronger fencing needs. |
+| `credential_registry_error_total` | Errors reading authoritative state/cache freshness. | Fail closed and trigger incident response. |
+| `hmac_nonce_claim_error_total` | Replay store unavailable/uncertain. | Block business side effects from proceeding. |
+| `credential_resume_after_approval_total` | Verified/approved resumes. | Audit resume reason, timing, and approver. |
+| `unexpected_request_after_suspend_total` | Requests accepted or effects occurring past effective cutoff guarantee. | High-severity security alert; inspect bypasses/caches/fencing. |
 
-Đếm theo **internal credential ID được ẩn danh**, principal scope và region có kiểm soát cardinality; tránh metric label là raw secret, full Key ID không giới hạn, full signature hoặc body. Không log các giá trị HMAC expected, private headers, session tokens hay payment data nhạy cảm.
+Tag metrics by **anonymized internal credential ID**, principal scope, and region with bounded cardinality; avoid raw secrets, unbounded full Key IDs, full signatures, or bodies as metric labels. Never log expected HMAC values, private headers, session tokens, or sensitive payment data.
 
-### Những dashboard cần có khi incident
+### Dashboards Needed During an Incident
 
-Một dashboard hữu ích nên hiển thị **trạng thái authoritative** và revision, thời gian suspend, reason code, actor/approval, tình trạng propagation từng region, số request còn đến bằng credential bị chặn và số business effects được tiếp nhận sau cutoff. Tránh hiển thị “ACTIVE” từ một cache cũ mà không có timestamp/version.
+A useful dashboard displays **authoritative status** and revision, suspension time, reason code, actor/approval, per-region propagation status, ongoing requests hitting the blocked credential, and business effects admitted after cutoff. Avoid showing "`ACTIVE`" from a stale cache without timestamp/version context.
 
-## 16. Những anti-pattern thường gặp
+## 16. Common Anti-Patterns
 
-| Anti-pattern | Tại sao nguy hiểm | Phương án đúng |
+| Anti-pattern | Why It Is Dangerous | Right Approach |
 | --- | --- | --- |
-| `if (macValid) accept` không kiểm tra lifecycle. | Credential SUSPENDED vẫn được dùng. | Require ACTIVE/validity/scope từ server-side policy trước cấp identity. |
-| Lấy trạng thái từ `X-Credential-State: ACTIVE`. | Caller tự khai trạng thái. | Registry authoritative, client header không override. |
-| Suspend trong DB nhưng các node dùng cache ACTIVE vô thời hạn. | Request vẫn qua vùng stale. | Bounded policy freshness, invalidation, epoch, fail-closed khi cần. |
-| `resume` chỉ cần Key ID. | Key ID công khai, ai cũng có thể khôi phục credential. | Authenticated/authorized control plane, CAS, approval/audit. |
-| Tự resume K1 bị nghi compromise sau 15 phút. | Attacker giữ K1 có thể ký mới khi hết timer. | Revoke/rotate, không auto-resume compromise. |
-| Suspend chỉ một API key để chặn toàn principal có nhiều keys. | Có thể đi vòng bằng ID2. | Chọn đúng credential-level hay principal-level policy. |
-| Sau resume, cho phát lại nguyên signed HTTP attempt cũ. | Có thể reuse nonce, stale timestamp hoặc tạo business effect lặp. | Attempt mới với nonce/time/MAC mới; business idempotency key ổn định. |
-| Cache nonce bị flush khi suspend/resume. | Replay window của request đã accepted có thể mở lại. | Giữ nonce TTL đủ dài, shared atomic store. |
-| HMAC không ký Key ID. | Key confusion khi thay ID hoặc fallback. | Ràng buộc Key ID vào canonical request. |
-| Thử mọi secret nếu Key ID suspended. | Bypass trạng thái, sai scope/audit. | Exact lookup một credential, fail closed. |
-| Business handler gọi trước khi auth/nonce/policy check. | Side effects xảy ra dù request bị chặn. | Enforce tại admission + authorization + idempotency trước commit. |
-| Chỉ pre-check và post-check state rồi tuyên bố “global atomic”. | Suspension có thể xảy ra giữa post-check và side effect. | Transaction/fencing/admission guarantee thực tế. |
-| Quên key rotation khi resume không an toàn. | Secret đã lộ vẫn được sử dụng. | Cấp Key ID/secret mới, revoke K1. |
+| `if (macValid) accept` without checking lifecycle. | `SUSPENDED` credentials still work. | Require `ACTIVE`/validity/scope from server-side policy before issuing identity. |
+| Reading state from `X-Credential-State: ACTIVE`. | Caller asserts its own state. | Authoritative registry only; client headers cannot override. |
+| Suspending in DB while nodes cache `ACTIVE` indefinitely. | Requests still pass in stale regions. | Bounded policy freshness, invalidation, epochs, fail-closed when needed. |
+| `resume` requires only Key ID. | Key ID is public; anyone could restore the credential. | Authenticated/authorized control plane, CAS, approval/audit. |
+| Auto-resuming `K1` suspected of compromise after 15 minutes. | Attacker holding `K1` can sign again once timer ends. | Revoke/rotate; never auto-resume compromises. |
+| Suspending one API key expecting to block a multi-key principal. | Attacker/client routes around via `ID2`. | Choose explicit credential-level vs. principal-level policy. |
+| Post-resume, replaying the exact old signed HTTP attempt. | Risk of nonce reuse, stale timestamp, or duplicate effects. | New attempt with fresh nonce/time/MAC; stable business idempotency key. |
+| Flushing the nonce cache on suspend/resume. | Reopens replay window for already-accepted requests. | Keep nonce TTL sufficiently long in a shared atomic store. |
+| HMAC omits Key ID. | Key confusion when swapping IDs or falling back. | Bind Key ID into the canonical request. |
+| Trying all secrets if Key ID is suspended. | Bypasses state, breaks scope/audit. | Exact lookup of one credential, fail closed. |
+| Calling business handler before auth/nonce/policy checks. | Side effects happen even for blocked requests. | Enforce at admission + authorization + idempotency before commit. |
+| Doing only pre-check and post-check and calling it "global atomic." | Suspension can occur between post-check and side effect. | Actual transaction/fencing/admission guarantees. |
+| Forgetting key rotation when resuming is unsafe. | Leaked secret remains usable. | Issue new Key ID/secret, revoke `K1`. |
 
-## 17. Ma trận kiểm thử Credential suspension
+## 17. Credential Suspension Test Matrix
 
-Để chứng minh một hệ thống chặn credential đang tạm ngưng, cần **golden fixtures với MAC đúng**, không chỉ gửi MAC sai rồi thấy response bị từ chối. Một request từ credential SUSPENDED có thể được signer hợp lệ ký với cùng secret; bài kiểm thử phải xác nhận server **từ chối vì lifecycle state** ngay cả khi toán học HMAC không sai.
+To prove a system blocks suspended credentials, you need **golden fixtures with valid MACs**, rather than just sending bad MACs and seeing rejections. A request from a `SUSPENDED` credential can be validly signed by the legitimate signer with the right secret; tests must confirm the server **rejects due to lifecycle state** even when HMAC math succeeds.
 
-Fixture mẫu:
+Sample fixture:
 
 ```text
 principal           = merchant-a
 keyId               = kid_<canonical test Key ID>
-secretBytes         = <test secret, tuyệt đối không dùng production secret>
+secretBytes         = <test secret, NEVER use production secret>
 immutableCredential = cred-42
 policyRevision      = 10
 lifecycle           = ACTIVE / SUSPENDED / REVOKED
@@ -1541,179 +1538,179 @@ nonceStore          = fresh / used / error
 expectedVerdict     = per-case
 ```
 
-`<...>` là placeholder trong mô tả fixture, không phải giá trị được ký nguyên văn. Test phải tính **canonical body digest và MAC** thực tế; lưu expected byte vector cho cả client signer và server verifier để phát hiện khác biệt encoding.
+`<...>` are placeholders in the fixture description, not literal signed values. Tests must compute **actual canonical body digests and MACs**; store expected byte vectors for both client signer and server verifier to catch encoding discrepancies.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expected |
 | --- | --- |
-| ACTIVE, còn hạn, HMAC đúng, nonce mới. | Authentication đạt, tiếp tục authorization. |
-| ACTIVE nhưng HMAC sai. | Từ chối `BAD_MAC`, không claim nonce. |
-| ACTIVE nhưng timestamp quá 300 giây tuổi. | Từ chối freshness, không claim nonce. |
-| ACTIVE, timestamp ở tương lai 31 giây. | Từ chối future skew. |
-| ACTIVE, gửi lại nguyên request cùng nonce. | Replay cache từ chối dù MAC còn đúng. |
-| **SUSPENDED**, HMAC đúng, timestamp mới, nonce mới. | **Reject do state**, không cấp verified principal, không gọi handler. |
-| SUSPENDED, caller tạo timestamp/nonce/MAC mới nhiều lần. | Vẫn reject; không coi request mới là resume. |
-| SUSPENDED, client gửi `X-Credential-State: ACTIVE`. | Header tự khai không override; reject/không hỗ trợ header theo contract. |
-| SUSPENDED chỉ ở ID1, ID2 cùng principal còn ACTIVE. | ID1 bị chặn; ID2 theo policy riêng có thể xác thực. |
-| Principal/account-level suspension được bật. | Cả ID1 và ID2 đều bị chặn nếu scope chính sách yêu cầu. |
-| SUSPENDED do `ADMIN_HOLD`, resume đúng revision sau approval. | ACTIVE trở lại; **attempt mới** có thể được xác minh nếu còn hạn/quyền. |
-| Resume nhưng credential đã expired. | Control plane trong demo **từ chối resume**; dù có hệ thống cho đổi enum, verifier vẫn **không xác thực** nếu `now >= expiresAt`. |
-| Request ký khi SUSPENDED, chưa claim nonce, được gửi lại ngay **sau resume**. | Với V1 đơn giản, **có thể được accept** nếu còn fresh; dùng signed credential epoch mới nếu bắt buộc vô hiệu hóa mọi request tiền-resume. |
-| Resume với expected revision cũ. | CAS conflict, không ghi đè policy mới. |
-| Operator gửi suspend cho credential đã SUSPENDED. | Theo control-plane contract: conflict/idempotent response rõ, không âm thầm đổi reason. |
-| Resume cho credential đang ACTIVE. | Reject transition theo profile bài. |
-| Resume cho credential đã REVOKED. | Reject; REVOKED terminal. |
-| SUSPENDED do `SUSPECTED_COMPROMISE`, operator thử resume. | Reject; buộc revoke/rotate theo profile. |
-| REVOKED nhưng MAC vẫn đúng toán học. | Reject credential state. |
-| Key ID đúng format nhưng không tồn tại. | Exact lookup miss, không thử secret của credential khác. |
-| Key ID ID1 đang SUSPENDED, verifier thử K2 khi MAC K1 không được nhận. | Test phải phát hiện fallback sai; **không được thử secret khác**. |
-| Đổi Key ID trong signed header giữ nguyên MAC. | Từ chối key confusion/MAC mismatch hoặc inactive state. |
-| HTTP request có hai `X-Key-Id` khác case. | Reject duplicate tại ingress trước khi chọn credential. |
-| Signed timestamp/nonce header trùng field line. | Reject duplicate, không chọn giá trị first/last. |
-| Gateway rewrite raw target hoặc JSON body. | MAC mismatch hoặc contract reject; không bypass suspension. |
-| Header `X-Verified-Principal` giả từ caller Internet. | Không được cấp identity; strip tại ingress. |
-| Admin suspend ID1 ngay sau khi HMAC pre-check nhưng trước nonce claim. | Revision recheck phải từ chối nếu nhận được state mới; không gọi handler. |
-| Admin suspend ID1 **sau nonce claim, trước final recheck**. | Reject `POLICY_CHANGED`; nonce đã claim vẫn giữ tới TTL. |
-| Admin suspend **sau final recheck, trước DB commit**. | Kiểm thử admission/fencing/transaction guarantee; double-check đơn lẻ **không đủ**. |
-| Admin suspend + resume rất nhanh giữa hai lần read. | Revision đã tăng hai lần, request mang revision cũ phải bị từ chối trong profile recheck. |
-| Hai admin suspend/resume từ cùng snapshot revision=12. | Chỉ conditional update hợp lệ thắng; stale operation conflict. |
-| Suspend state đã commit nhưng invalidation event chưa tới region B. | Test phát hiện B dùng stale ACTIVE; đảm bảo enforcement theo propagation SLO/fail-closed policy. |
-| Registry timeout khi đọc current state. | Fail closed, không sử dụng default credential hoặc cache quá hạn. |
-| Nonce store unavailable trong lúc credential ACTIVE. | Reject/fail closed, không thực hiện nghiệp vụ. |
-| Cache credential trả stale ACTIVE sau SUSPENDED. | Test phát hiện acceptance trái với guarantee; cần epoch/TTL/invalidation. |
-| Suspended request bị cache/CDN trả response private trước auth. | Security test phải phát hiện bypass và chặn caching không đúng. |
-| Backend nhận request bypass gateway. | Phải chặn network hoặc enforce auth trực tiếp với trust boundary phù hợp. |
-| Request đã vào queue trước khi suspend, job chạy sau đó. | Kết quả đúng theo **admission-time hoặc execution-time policy** đã công bố, có audit/fencing. |
-| Request đến gateway sau suspension nhưng client timestamp trước suspension. | Vẫn reject; không dùng timestamp client để “hồi sinh” credential. |
-| Resume rồi client gửi lại request đã dùng nonce N1. | Nếu N1 đã claim, replay reject dù credential ACTIVE. |
-| Resume rồi client ký attempt mới với nonce N2 nhưng cùng payment key I1. | Auth có thể đạt; **idempotency store** bảo vệ không tạo payment lần hai. |
-| Credential K1 suspended và rotate sang ID2/K2 cùng principal. | K1 bị chặn; K2 theo policy riêng; business identity/authorization vẫn đúng. |
-| Client đổi secret nhưng vẫn gửi Key ID K1. | HMAC mismatch, không fallback. |
-| Business authorization không cho merchant-a tạo payment cho account B. | HMAC/credential có thể ACTIVE, nhưng **authorization reject**. |
-| Rate limiting 429 với credential ACTIVE. | Không tự đổi state thành SUSPENDED nếu không có lifecycle policy. |
-| Control-plane suspend command từ actor không được cấp quyền. | Reject và audit, không đổi state. |
-| Resume command dùng key ID mà không có quản trị authentication/approval. | Reject; Key ID là public hint. |
-| Audit event/transactional outbox ghi thất bại. | Rollback hoặc recover nhất quán theo contract; không bỏ sót evidence. |
-| Secret được xác nhận lộ khi credential đang SUSPENDED. | Revoke/rotate; không auto-resume theo timer. |
+| `ACTIVE`, unexpired, valid HMAC, fresh nonce. | Authentication passes, proceeds to authorization. |
+| `ACTIVE` yet bad HMAC. | Reject `BAD_MAC`, do not claim nonce. |
+| `ACTIVE` yet timestamp over 300 seconds old. | Reject freshness, do not claim nonce. |
+| `ACTIVE`, timestamp 31 seconds in the future. | Reject future skew. |
+| `ACTIVE`, replay exact request with same nonce. | Replay cache rejects despite valid MAC. |
+| **`SUSPENDED`**, valid HMAC, fresh timestamp, fresh nonce. | **Reject by state**, no verified principal, handler not called. |
+| `SUSPENDED`, caller retries repeatedly with new timestamp/nonce/MAC. | Still rejected; never treat new requests as resume. |
+| `SUSPENDED`, client sends `X-Credential-State: ACTIVE`. | Self-declared header does not override; reject/ignore per contract. |
+| Only `ID1` `SUSPENDED`, `ID2` of same principal still `ACTIVE`. | `ID1` blocked; `ID2` may authenticate per separate policy. |
+| Principal/account-level suspension enabled. | Both `ID1` and `ID2` blocked if policy scope requires. |
+| `SUSPENDED` due to `ADMIN_HOLD`, resumed with exact revision post-approval. | `ACTIVE` again; **new attempt** may verify if unexpired/authorized. |
+| Resumed yet credential already expired. | Demo control plane **rejects resume**; even if enum flips, verifier **still rejects** when `now >= expiresAt`. |
+| Request signed while `SUSPENDED`, nonce unclaimed, re-sent right **after resume**. | Under simple V1, **may be accepted** if still fresh; use a new signed credential epoch to invalidate all pre-resume requests. |
+| Resume with stale expected revision. | CAS conflict, newer policy not overwritten. |
+| Operator sends suspend for already-`SUSPENDED` credential. | Per control-plane contract: clear conflict/idempotent response, never silently overwrite reason. |
+| Resume on an already-`ACTIVE` credential. | Reject transition per lesson profile. |
+| Resume on a `REVOKED` credential. | Reject; `REVOKED` terminal. |
+| `SUSPENDED` due to `SUSPECTED_COMPROMISE`, operator tries to resume. | Reject; force revoke/rotate per profile. |
+| `REVOKED` yet MAC still mathematically valid. | Reject credential state. |
+| Validly formatted Key ID that does not exist. | Exact lookup miss, never try another credential's secret. |
+| `ID1` `SUSPENDED`, verifier tries `K2` when `K1` fails. | Test catches bad fallback; **never try other secrets**. |
+| Swap Key ID in signed header keeping old MAC. | Reject key confusion/MAC mismatch or inactive state. |
+| HTTP request has two `X-Key-Id` with different casing. | Reject duplicate at ingress before credential lookup. |
+| Duplicate signed timestamp/nonce field lines. | Reject duplicate, never pick first/last value. |
+| Gateway rewrites raw target or JSON body. | MAC mismatch or contract reject; never bypass suspension. |
+| Spoofed `X-Verified-Principal` from Internet caller. | Never grant identity; strip at ingress. |
+| Admin suspends `ID1` right after HMAC pre-check yet before nonce claim. | Revision recheck rejects if fresh state read; handler not called. |
+| Admin suspends `ID1` **after nonce claim, before final recheck**. | Reject `POLICY_CHANGED`; claimed nonce stays until TTL. |
+| Admin suspends **after final recheck, before DB commit**. | Test admission/fencing/transaction guarantees; single double-check is **insufficient**. |
+| Rapid admin suspend + resume between two reads. | Revision incremented twice; request holding stale revision rejected under profile recheck. |
+| Two admins suspend/resume from same snapshot revision=12. | Only valid conditional update wins; stale operation conflicts. |
+| Suspend state committed yet invalidation event misses region B. | Test catches B using stale `ACTIVE`; enforce per propagation SLO / fail-closed policy. |
+| Registry times out reading current state. | Fail closed, never use default credentials or expired caches. |
+| Nonce store unavailable while credential `ACTIVE`. | Reject/fail closed, no business execution. |
+| Credential cache returns stale `ACTIVE` after `SUSPENDED`. | Test catches violation of guarantee; requires epoch/TTL/invalidation. |
+| Suspended request served stale private CDN response pre-auth. | Security test catches bypass and disables improper caching. |
+| Backend receives request bypassing gateway. | Block via network policy or enforce auth directly with proper trust boundary. |
+| Request enqueued prior to suspend, worker runs afterward. | Outcome matches published **admission-time or execution-time policy**, with audit/fencing. |
+| Request arrives post-suspension with pre-suspension client timestamp. | Still rejected; never use client timestamp to "resurrect" credential. |
+| Post-resume, client replays request with already-used nonce `N1`. | Since `N1` claimed, replay rejects even when `ACTIVE`. |
+| Post-resume, client signs new attempt with nonce `N2` and same payment key `I1`. | Auth may pass; **idempotency store** prevents double payment. |
+| `K1` suspended and rotated to `ID2`/`K2` on same principal. | `K1` blocked; `K2` governed by its own policy; business identity/authorization intact. |
+| Client swaps secret yet keeps sending Key ID `K1`. | HMAC mismatch, no fallback. |
+| Business authorization denies `merchant-a` paying account B. | HMAC/credential may be `ACTIVE`, yet **authorization rejects**. |
+| Rate limiting 429 on `ACTIVE` credential. | Does not mutate lifecycle state to `SUSPENDED` absent policy. |
+| Unauthorized actor sends control-plane suspend command. | Reject and audit, state unchanged. |
+| Resume command uses Key ID without admin auth/approval. | Reject; Key ID is a public hint. |
+| Audit event / transactional outbox write fails. | Roll back or recover consistently per contract; never lose evidence. |
+| Secret confirmed leaked while credential `SUSPENDED`. | Revoke/rotate; never auto-resume on timer. |
 
-### Cách tổ chức bộ test
+### How to Organize the Test Suite
 
-Kết hợp **unit tests** cho state machine + revision, **golden HMAC fixtures** cho canonical bytes, **integration tests** trên HTTP adapter/gateway, **load/concurrency tests** cho nonce claim và **failure-injection tests** khi mất registry, message propagation hoặc region bị partition.
+Combine **unit tests** for state machine + revisions, **golden HMAC fixtures** for canonical bytes, **integration tests** on HTTP adapters/gateways, **load/concurrency tests** for nonce claiming, and **failure-injection tests** for registry outages, dropped propagation messages, or region partitions.
 
-Đừng coi test `assert verify(request).isEmpty()` là đủ: phải chứng minh **vì sao** bị từ chối. Một test suspension đúng cần đặt credential SUSPENDED nhưng MAC **được tạo bằng đúng secret**, request nằm trong time window, nonce chưa dùng và mọi trường khác đạt. Như vậy mới cô lập được lifecycle gate.
+Never consider `assert verify(request).isEmpty()` sufficient: prove **why** it was rejected. A proper suspension test sets the credential to `SUSPENDED` while computing the MAC **with the exact secret**, inside the time window, with a fresh nonce, and everything else valid. Only then is the lifecycle gate truly isolated.
 
-### Test ranh giới hiệu lực thời gian
+### Testing Time Validity Boundaries
 
-Cho credential:
+Given credential:
 
 ```text
 notBefore = 2026-11-28T09:00:00Z
 expiresAt = 2026-11-28T11:00:00Z
 ```
 
-Server chấp nhận khi `now >= notBefore` và `now < expiresAt`. `11:00:00Z` là **biên exclusive** của hiệu lực credential, khác với biên **inclusive** `now-300s <= signedTimestamp <= now+30s` của request freshness. Cần test riêng hai chính sách; không được dùng signed timestamp để thay server verification time khi kiểm tra lifecycle.
+The server accepts when `now >= notBefore` and `now < expiresAt`. `11:00:00Z` is the **exclusive boundary** of credential validity, distinct from the **inclusive** `now-300s <= signedTimestamp <= now+30s` boundary of request freshness. Test both policies separately; never substitute the signed timestamp for server verification time when checking lifecycle.
 
-## 18. Bài tập thực hành
+## 18. Practical Exercises
 
-### Bài tập A — MAC đúng nhưng credential bị suspend
+### Exercise A — Valid MAC Yet Suspended Credential
 
-Bạn có một request:
+You receive a request:
 
 ```text
 credential key ID  = ID1
-secret             = K1 (client biết K1)
+secret             = K1 (client knows K1)
 HMAC               = valid
 signed timestamp   = serverNow - 2 seconds
 nonce              = new
 registry state     = SUSPENDED
 ```
 
-Hãy xác định **những bước nào đạt**, bước nào từ chối và vì sao handler không được gọi. Thử sửa `X-Timestamp` hoặc dùng nonce mới, ký lại MAC; giải thích tại sao không thể làm state SUSPENDED trở thành ACTIVE.
+Identify **which steps pass**, which step rejects, and why the handler is never invoked. Try changing `X-Timestamp` or using a fresh nonce and re-signing the MAC; explain why that cannot turn `SUSPENDED` into `ACTIVE`.
 
-### Bài tập B — Admin pause so với suspected compromise
+### Exercise B — Admin Pause vs. Suspected Compromise
 
-Trường hợp 1: đối tác chủ động pause integration để bảo trì; sau 1 giờ hoàn thành và muốn bật lại. Trường hợp 2: K1 xuất hiện trong repository công khai nhưng đã bị xóa sau 1 giờ. Thiết kế **resume policy** cho từng trường hợp. Vì sao xóa secret khỏi repository không thể chứng minh attacker chưa từng sao chép K1?
+Case 1: a partner proactively pauses an integration for maintenance; after 1 hour, maintenance finishes and they want to re-enable. Case 2: `K1` appeared in a public repository and was deleted after 1 hour. Design a **resume policy** for each case. Why does deleting a secret from a repository fail to prove an attacker never copied `K1`?
 
-### Bài tập C — Hai control-plane admins
+### Exercise C — Two Control-Plane Admins
 
-Hai admin cùng đọc record `ACTIVE rev=8`. Admin A suspend, admin B resume theo snapshot cũ. Hãy viết câu SQL `UPDATE ... WHERE revision = :expected` và mô phỏng kết quả. Nếu B cố resume với revision 8 sau khi A đã ghi rev9, hành vi đúng là gì?
+Two admins concurrently read record `ACTIVE rev=8`. Admin A suspends, admin B resumes from the stale snapshot. Write the SQL `UPDATE ... WHERE revision = :expected` and trace the outcome. If B tries to resume at revision 8 after A wrote rev 9, what is the proper behavior?
 
-### Bài tập D — Suspend một Key ID hay toàn principal?
+### Exercise D — Suspend One Key ID or the Entire Principal?
 
-Merchant có ID1, ID2, ID3. Đội vận hành suspend **ID1** vì client job sử dụng ID1 hoạt động sai, nhưng các job khác dùng ID2/ID3. Khi nào chặn ID1 là đủ? Khi nào phải chuyển sang **account-level deny**? Mô tả cách audit scope của quyết định.
+A merchant owns `ID1`, `ID2`, and `ID3`. Operations suspends **`ID1`** because a client job using `ID1` is misbehaving, while other jobs use `ID2`/`ID3`. When is blocking `ID1` enough? When must you escalate to an **account-level deny**? Describe how to audit the decision scope.
 
-### Bài tập E — Proxy và stale policy cache
+### Exercise E — Proxies and Stale Policy Caches
 
-Gateway A nhìn thấy `SUSPENDED rev13`, gateway B còn `ACTIVE rev12`. Attacker có request HMAC đúng. Thiết kế test gửi request tới cả A/B và cách chặn B chấp nhận request sau suspension. Giải thích giới hạn của eventual consistency và sticky session.
+Gateway A observes `SUSPENDED rev13`, while gateway B still holds `ACTIVE rev12`. An attacker has a valid HMAC request. Design a test sending requests to both A and B and a mechanism preventing B from accepting post-suspension requests. Explain the limits of eventual consistency and sticky sessions.
 
-### Bài tập F — Suspension chen vào giữa verification
+### Exercise F — Interleaved Suspension Mid-Verification
 
-Trong `CredentialSuspensionDemo`, hãy thêm test làm `NonceStore.claim` chuyển state ACTIVE→SUSPENDED ngay sau khi claim. Tại sao `revision` recheck trả `POLICY_CHANGED`? Nếu suspend xảy ra **ngay sau** recheck, giải pháp nào cần thêm để bảo đảm ranh giới business commit?
+In `CredentialSuspensionDemo`, add a test where `NonceStore.claim` transitions state `ACTIVE→SUSPENDED` immediately after claiming. Why does the `revision` recheck return `POLICY_CHANGED`? If suspension happens **right after** the recheck, what extra mechanism is needed to guard the business commit boundary?
 
-### Bài tập G — Retry payment sau resume
+### Exercise G — Retrying a Payment After Resume
 
-Client đã gửi payment I1 khi credential ACTIVE nhưng không nhận response. Credential bị suspended rồi được resume. Client cần retry như thế nào? So sánh vai trò của nonce, signed timestamp, HMAC signature và **idempotency key I1**. Đảm bảo không charge hai lần khi thanh toán đầu đã commit.
+A client sent payment `I1` while the credential was `ACTIVE` yet never received a response. The credential was suspended and later resumed. How must the client retry? Contrast the roles of nonce, signed timestamp, HMAC signature, and **`Idempotency-Key` `I1`**. Ensure no double charge occurs if the first payment committed.
 
-### Bài tập H — Queue và công việc đã được chấp nhận trước suspension
+### Exercise H — Queues and Jobs Admitted Before Suspension
 
-Một webhook được gateway xác minh lúc 09:58, credential suspended lúc 10:00, worker xử lý webhook lúc 10:10. Đề xuất **hai policy hợp lệ khác nhau** cho job đã được nhận, và trình bày ranh giới authentication, trusted internal queue, policy epoch, authorization và business idempotency ở mỗi phương án.
+A webhook was verified by the gateway at 09:58, the credential was suspended at 10:00, and the worker processes the webhook at 10:10. Propose **two distinct valid policies** for already-admitted jobs, detailing authentication boundaries, trusted internal queues, policy epochs, authorization, and business idempotency in each approach.
 
-### Bài tập I — Nguy cơ client tự resume
+### Exercise I — Risk of Client Self-Resume
 
-Thiết kế một API quản trị cho phép resume một credential. Actor phải chứng minh những gì? Vì sao chỉ biết Key ID, possession of HMAC shared secret hoặc thêm header `X-Credential-State: ACTIVE` là **không đủ**? Những sự kiện nào phải có audit trail?
+Design an admin API to resume a credential. What must the actor prove? Why are knowing the Key ID, possessing the HMAC shared secret, or sending `X-Credential-State: ACTIVE` **insufficient**? Which events must enter the audit trail?
 
-## 19. Checklist triển khai Credential suspension
+## 19. Credential Suspension Implementation Checklist
 
-### Trạng thái, policy và control plane
+### State, Policy, and Control Plane
 
-- [ ] Có lifecycle state rõ ràng: `ACTIVE`, `SUSPENDED`, `REVOKED`; phân biệt `notBefore`/`expiresAt` với state lưu trong registry.
-- [ ] **SUSPENDED chặn authentication dù MAC HMAC đúng**, timestamp mới và nonce chưa từng dùng.
-- [ ] `REVOKED` là terminal theo contract; không tự đổi ngược sang ACTIVE.
-- [ ] Định nghĩa chính xác scope **credential-level** hay **principal/account-level**, không nhầm suspend một Key ID với khóa toàn account.
-- [ ] `suspend` và `resume` chỉ được gọi qua **control plane đã xác thực, phân quyền, audit**, không qua header tự khai.
-- [ ] Resume đòi kiểm tra reason/remediation/approval và **secret còn được tin cậy**; suspected compromise phải revoke/rotate thay vì resume.
-- [ ] Không tự resume theo một timer chung khi chưa xác minh điều kiện an toàn.
-- [ ] Định nghĩa rõ liệu signed requests **chưa claim nonce trước resume** có được chấp nhận sau resume hay không; nếu cần chặn tuyệt đối, thêm **signed credential epoch** theo signature profile mới.
-- [ ] Mỗi transition tăng `policyRevision`; control-plane writes dùng **CAS/expected revision** để tránh stale updates.
-- [ ] State transition, audit event và propagation outbox có **atomic/durable guarantees** phù hợp; không ghi thiếu bằng chứng.
-- [ ] Resume không ngầm gia hạn expiry, mở rộng route/audience, đổi principal hoặc cấp quyền nghiệp vụ mới.
+- [ ] Explicit lifecycle states: `ACTIVE`, `SUSPENDED`, `REVOKED`; separate `notBefore`/`expiresAt` from persisted registry state.
+- [ ] **`SUSPENDED` blocks authentication even with valid HMAC MAC**, fresh timestamp, and unused nonce.
+- [ ] `REVOKED` is terminal per contract; never automatically flipped back to `ACTIVE`.
+- [ ] Explicitly define **credential-level** vs. **principal/account-level** scope, never confusing suspending one Key ID with locking an entire account.
+- [ ] `suspend` and `resume` are callable only via an **authenticated, authorized, audited control plane**, never via self-declared headers.
+- [ ] Resuming checks reason/remediation/approval and **that the secret remains trusted**; suspected compromise forces revoke/rotate rather than resume.
+- [ ] Never auto-resume on a generic timer without verifying safety conditions.
+- [ ] Define explicitly whether signed requests **that haven't claimed a nonce pre-resume** are accepted post-resume; if strict invalidation is required, add a **signed credential epoch** in a new signature profile.
+- [ ] Every transition increments `policyRevision`; control-plane writes use **CAS/expected revision** to prevent stale overwrites.
+- [ ] State transitions, audit events, and propagation outboxes carry appropriate **atomic/durable guarantees**; never drop evidence.
+- [ ] Resuming never silently extends expiry, widens routes/audiences, switches principals, or grants new business permissions.
 
-### HMAC verifier và HTTP boundary
+### HMAC Verifier and HTTP Boundary
 
-- [ ] Key ID được lookup **exact** trong credential registry, có format/case-sensitivity rõ; không prefix-match, scan mọi secrets hoặc fallback sang key khác.
-- [ ] Key ID, signature version, timestamp, nonce, method, target, signed headers và body digest được ràng buộc trong canonical request đúng profile/version.
-- [ ] Dùng shared secret đúng record, MAC `HmacSHA256` đúng byte representation và so MAC **32 byte** bằng `MessageDigest.isEqual`.
-- [ ] Xác minh credential ACTIVE, đúng audience, route/version, `notBefore <= serverNow < expiresAt`; **server clock** quyết định trạng thái.
-- [ ] Không dùng `X-Timestamp` do client ký làm bằng chứng credential “đã ACTIVE trước suspension”.
-- [ ] Kiểm tra request freshness hai phía và nonce CSPRNG; không bỏ anti-replay chỉ vì credential mới được resume.
-- [ ] Chỉ claim nonce sau khi policy, MAC và timestamp đạt; nonce store dùng **atomic insert-if-absent kèm TTL**.
-- [ ] Không xóa nonce đã claim khi suspend/resume hoặc khi recheck phát hiện policy changed.
-- [ ] HTTP adapter chặn signed header thiếu/trùng, request smuggling/framing nhập nhằng, body quá lớn, raw URI và proxy normalization ngoài contract.
-- [ ] Verifier và handler sử dụng **cùng snapshot body và signed target**, tránh parser differential/TOCTOU.
-- [ ] Không cấp verified identity hoặc gọi business handler khi credential SUSPENDED, REVOKED, expired hoặc policy không tin cậy.
-- [ ] Phân biệt **authentication** với **authorization theo principal/resource**, rate limiting và business validation.
+- [ ] Key ID is looked up **exactly** in the credential registry with explicit format/case sensitivity; no prefix matching, scanning all secrets, or falling back to other keys.
+- [ ] Key ID, signature version, timestamp, nonce, method, target, signed headers, and body digest are bound into the canonical request per profile/version.
+- [ ] Use the exact record's shared secret, compute `HmacSHA256` with right byte representation, and compare the **32-byte** MAC via `MessageDigest.isEqual`.
+- [ ] Verify credential is `ACTIVE`, matches audience, route/version, and `notBefore <= serverNow < expiresAt`; **server clock** governs state.
+- [ ] Never use client-signed `X-Timestamp` as proof the credential "was `ACTIVE` prior to suspension."
+- [ ] Enforce two-sided request freshness and CSPRNG nonces; never skip anti-replay just because a credential was recently resumed.
+- [ ] Claim nonce only after policy, MAC, and timestamp pass; nonce store uses **atomic insert-if-absent with TTL**.
+- [ ] Never delete claimed nonces on suspend/resume or when recheck detects policy change.
+- [ ] HTTP adapter blocks missing/duplicate signed headers, request smuggling/ambiguous framing, oversized bodies, and out-of-contract raw URI/proxy normalization.
+- [ ] Verifier and handler operate on **the exact same body snapshot and signed target**, avoiding parser differentials/TOCTOU.
+- [ ] Never issue a verified identity or invoke business handlers when the credential is `SUSPENDED`, `REVOKED`, expired, or policy is untrusted.
+- [ ] Separate **authentication** from **authorization by principal/resource**, rate limiting, and business validation.
 
-### Phân tán, cache và vận hành
+### Distributed Systems, Caching, and Operations
 
-- [ ] Registry authoritative có policy revision/epoch và cơ chế invalidation/refresh cho mọi gateway/backend/region có quyền chấp nhận request.
-- [ ] Công bố **effective-time semantics và propagation SLO**; không tuyên bố suspension toàn cục tức thời nếu chưa bảo đảm.
-- [ ] Có fail-closed behavior khi credential state quá stale, registry không sẵn sàng hoặc nonce store không thể xác định claim outcome.
-- [ ] Recheck revision trước handler khi phù hợp, nhưng không nhầm recheck với guarantee tuyệt đối; với yêu cầu mạnh hơn cần **transaction/fencing/admission boundary**.
-- [ ] Chặn backend bypass gateway và xác thực metadata nội bộ (verified principal, credential ID, policy revision).
-- [ ] Kiểm thử HTTP/1.1, HTTP/2/HTTP/3, CDN/gateway/proxy rewrites, HTTP header names case-insensitive và header values case-sensitive.
-- [ ] Thiết kế rõ **admission-time** hoặc **execution-time** suspension cho các job async đã được xác thực trước cutoff.
-- [ ] Replay cache không dựa vào `ConcurrentHashMap` cục bộ trong multi-node; có TTL đủ dài và không eviction sớm.
-- [ ] Business idempotency scope ổn định theo **verified principal + action + key** khi client retry sau resume hoặc rotate Key ID.
-- [ ] Với incident nghi compromise, dừng credential nhanh, đánh giá các request đã xử lý, phát secret độc lập mới và không re-enable secret cũ.
-- [ ] Logs/metrics/audit không chứa raw secret, expected MAC, full signature hoặc body nhạy cảm; hạn chế quyền xem mapping Key ID → principal.
-- [ ] Giám sát transition/revision conflict, suspended attempts, propagation lag, policy-changed races, cross-region acceptance và unexpected business side effects.
-- [ ] Test riêng **SUSPENDED + HMAC hợp lệ**, **resume được duyệt**, **resume bị cấm do compromise**, **REVOKED terminal**, expiry boundary, concurrent admins, stale caches và storage outage.
+- [ ] Authoritative registry provides policy revision/epoch and invalidation/refresh mechanisms across all gateways/backends/regions authorized to admit requests.
+- [ ] Publish **effective-time semantics and propagation SLOs**; never claim instant global suspension without backing guarantees.
+- [ ] Enforce fail-closed behavior when credential state is too stale, registry is unavailable, or nonce store claim outcome is uncertain.
+- [ ] Recheck revision before handler when appropriate, without mistaking a recheck for an absolute guarantee; stricter guarantees need **transaction/fencing/admission boundaries**.
+- [ ] Block direct backend bypass of gateways and authenticate internal metadata (verified principal, credential ID, policy revision).
+- [ ] Test HTTP/1.1, HTTP/2/HTTP/3, CDN/gateway/proxy rewrites, case-insensitive HTTP header names, and case-sensitive header values.
+- [ ] Explicitly design **admission-time** or **execution-time** suspension for async jobs authenticated prior to cutoff.
+- [ ] Replay caches must not rely on local `ConcurrentHashMap` in multi-node setups; enforce sufficient TTL without premature eviction.
+- [ ] Business idempotency scope stays stable across **verified principal + action + key** when clients retry post-resume or rotate Key IDs.
+- [ ] For suspected compromise incidents, halt the credential rapidly, audit processed requests, issue an independent new secret, and never re-enable the old secret.
+- [ ] Logs/metrics/audits omit raw secrets, expected MACs, full signatures, and sensitive payloads; restrict visibility into Key ID → principal mappings.
+- [ ] Monitor transition/revision conflicts, suspended attempts, propagation lag, policy-changed races, cross-region acceptance, and unexpected business side effects.
+- [ ] Specifically test **`SUSPENDED` + valid HMAC**, **approved resume**, **resume blocked due to compromise**, **terminal `REVOKED`**, expiry boundaries, concurrent admins, stale caches, and storage outages.
 
-## 20. Tóm tắt kiến thức
+## 20. Knowledge Summary
 
-**Credential suspension** là một **policy gate tạm thời** trong vòng đời credential HMAC. Nó chặn việc sử dụng một Key ID/secret tại thời điểm server xác minh, **không làm secret biến mất** và không thay thế việc thu hồi/rotation khi secret bị lộ.
+**Credential suspension** is a **temporary policy gate** in the HMAC credential lifecycle. It blocks using a Key ID/secret at server verification time, **does not erase the secret**, and does not substitute for revocation/rotation when a secret is compromised.
 
-Một request chỉ được xác thực khi **credential ACTIVE và còn hiệu lực theo server-side policy**, MAC khớp trên canonical request, timestamp hợp lệ và nonce chưa được dùng. Việc tạm ngưng không thể được vượt qua bằng cách đổi timestamp, nonce, signature version hoặc gửi `X-Credential-State: ACTIVE` tự khai.
+A request authenticates only when **the credential is `ACTIVE` and valid under server-side policy**, the MAC matches the canonical request, the timestamp is fresh, and the nonce is unused. Suspension cannot be bypassed by changing timestamps, nonces, signature versions, or sending a self-asserted `X-Credential-State: ACTIVE`.
 
-**Resume** chỉ phù hợp với lý do tạm ngưng có thể khắc phục và secret vẫn đáng tin; **REVOKED** phải được coi là terminal. Control plane cần authorization, expected policy revision, approval/audit và propagation đáng tin cậy. Ở hệ thống phân tán, cache và in-flight requests đòi hỏi **fencing hoặc transaction guarantees** tương ứng với yêu cầu “ngừng xử lý kể từ cutoff”.
+**Resuming** is suitable only for remediable pauses where the secret remains trusted; **`REVOKED`** must be treated as terminal. The control plane needs authorization, expected policy revisions, approvals/auditing, and reliable propagation. In distributed systems, caches and in-flight requests require **fencing or transactional guarantees** matching the "stop processing past cutoff" promise.
 
-**Điểm cần nhớ:** **HMAC hợp lệ không thắng được trạng thái SUSPENDED.** Credential lifecycle quyết định **secret nào đang được phép dùng**; HMAC kiểm tra **tính xác thực của signed request**; timestamp/nonce chống replay, còn **authorization và idempotency** quyết định một thao tác nghiệp vụ có được thực hiện hay không và có bị làm lặp hay không. Cần kiểm thử đủ cả các lớp, đặc biệt dưới key rotation, gateway/proxy, multi-region và tình huống resume sau sự cố.
+**Key takeaway:** **A valid HMAC cannot override `SUSPENDED` state.** The credential lifecycle determines **which secrets are currently permitted**; HMAC verifies **signed request authenticity**; timestamp/nonce prevent replay, while **authorization and idempotency** govern whether a business operation may execute and avoid duplication. Test all layers thoroughly, especially under key rotation, gateways/proxies, multi-region setups, and post-incident resumes.

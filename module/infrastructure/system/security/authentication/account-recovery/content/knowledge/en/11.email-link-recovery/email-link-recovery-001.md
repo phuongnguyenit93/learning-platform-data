@@ -1,86 +1,86 @@
-# Email link recovery flow — Luồng khôi phục tài khoản bằng liên kết email
+# Email link recovery flow
 
-## 1. Vai trò của liên kết email trong khôi phục tài khoản
+## 1. The role of email links in account recovery
 
-**Email link recovery** là luồng gửi một liên kết chứa token bí mật tới địa chỉ email đã liên kết với tài khoản. Người nhận mở liên kết, chứng minh khả năng tiếp cận thông điệp và thực hiện bước khôi phục mà chính sách cho phép, chẳng hạn đặt lại mật khẩu.
+**Email link recovery** is a flow that sends a link containing a secret token to the email address associated with an account. The recipient opens the link, proves access to the message, and performs the recovery step permitted by policy, such as resetting a password.
 
-Ví dụ, An quên mật khẩu nhưng vẫn đọc được email đã đăng ký. Hệ thống gửi liên kết có thời hạn. Sau khi An xác nhận sử dụng liên kết, máy chủ kiểm tra token và cho phép đặt mật khẩu mới trong một phiên khôi phục giới hạn.
+For example, An forgets their password but can still read their registered email. The system sends a time-limited link. After An confirms use of the link, the server verifies the token and allows setting a new password within a restricted recovery session.
 
-Liên kết là một **bearer credential**: người có token có thể sử dụng quyền gắn với token đó, trừ khi hệ thống yêu cầu thêm bằng chứng. Nhấp được liên kết cho thấy khả năng tiếp cận token, không bảo đảm người thao tác là chủ tài khoản ban đầu. Token có thể bị chuyển tiếp, bị lộ hoặc nằm trong hộp thư đã bị xâm nhập.
+The link is a **bearer credential**: anyone holding the token can exercise the permissions bound to that token, unless the system requires additional proof. Clicking the link demonstrates access to the token; it does not guarantee that the actor is the original account owner. The token may be forwarded, exposed, or located inside a compromised mailbox.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, email là một phương tiện hỗ trợ người mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mức quyền cấp sau xác minh phải tương ứng với hành động và rủi ro. Luồng đặt lại mật khẩu không được âm thầm trở thành đường gỡ MFA hoặc thay toàn bộ passkey.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, email is a channel that assists users who have lost a password, MFA, passkey, or authentication device. The level of privilege granted after verification must correspond to the action and risk. A password reset flow must not silently become a path to remove MFA or replace all passkeys.
 
-Sau bài này, người học cần có thể mô tả một luồng hoàn chỉnh, xác định thời điểm tiêu thụ token, xử lý gửi lại và mở liên kết nhiều lần, đồng thời kiểm soát dữ liệu và phiên trước khi hoàn tất khôi phục.
+After this lesson, learners should be able to describe a complete flow, determine when a token is consumed, handle resends and repeated link opens, and control data and sessions before completing recovery.
 
-### Phân biệt với các luồng gần giống
+### Distinguishing from similar flows
 
-| Luồng | Bằng chứng đầu vào | Kết quả dự kiến |
+| Flow | Input proof | Expected outcome |
 |---|---|---|
-| Khôi phục qua liên kết email | Token nhận qua email đã liên kết | Quyền thực hiện hành động khôi phục cụ thể |
-| Đăng nhập bằng magic link | Token đăng nhập nhận qua email | Phiên đăng nhập theo chính sách đăng nhập |
-| Xác minh email đăng ký | Token gửi tới địa chỉ cần xác minh | Ghi nhận quyền kiểm soát địa chỉ ở thời điểm xác minh |
-| Khôi phục bằng mã OTP email | Mã được nhập vào luồng đang mở | Bằng chứng cho bước khôi phục đã xác định |
+| Email link recovery | Token received via associated email | Permission to perform a specific recovery action |
+| Magic link sign-in | Sign-in token received via email | Sign-in session according to sign-in policy |
+| Registration email verification | Token sent to the address to be verified | Record control of the address at the time of verification |
+| Email OTP recovery | Code entered into an active flow | Proof for a designated recovery step |
 
-Các luồng có thể dùng chung thành phần gửi email nhưng phải tách mục đích và quyền. Token xác minh email đăng ký không được chấp nhận ở endpoint đặt lại mật khẩu.
+Flows may share an email-sending component, but they must separate purpose and permissions. A registration email verification token must not be accepted at the password reset endpoint.
 
-## 2. Các thành phần và ranh giới tin cậy
+## 2. Components and trust boundaries
 
-Một thiết kế thường có các thành phần sau:
+A typical design includes the following components:
 
-- **Giao diện khởi tạo:** nhận email hoặc định danh do người dùng nhập.
-- **Recovery API:** kiểm tra yêu cầu, áp dụng chính sách và quản lý trạng thái khôi phục.
-- **Kho tài khoản và challenge:** lưu quan hệ tài khoản, kênh liên hệ và trạng thái token.
-- **Hàng đợi hoặc outbox:** điều phối gửi email, xử lý retry và lỗi giao nhận.
-- **Dịch vụ gửi email:** chuyển thông điệp ra ngoài hệ thống.
-- **Trang nhận liên kết:** tiếp nhận token và hướng dẫn người dùng xác nhận.
-- **Thành phần thực hiện thay đổi:** đặt mật khẩu hoặc xử lý hành động đã được cấp quyền.
-- **Kho phiên và audit:** thu hồi quyền liên quan và ghi lại sự kiện cần thiết.
+- **Initiation interface:** receives the email or identifier entered by the user.
+- **Recovery API:** validates the request, enforces policy, and manages recovery state.
+- **Account and challenge store:** stores account relationships, contact channels, and token state.
+- **Queue or outbox:** orchestrates email delivery, retries, and delivery failures.
+- **Email delivery service:** transmits the message outside the system.
+- **Link landing page:** receives the token and guides the user to confirm.
+- **Change execution component:** sets the password or executes the authorized action.
+- **Session and audit store:** revokes relevant permissions and records necessary events.
 
-Email đi qua hạ tầng ngoài quyền kiểm soát trực tiếp của ứng dụng. Liên kết có thể bị hệ thống chống mã độc mở trước, được ứng dụng thư xem trước hoặc bị viết lại qua dịch vụ kiểm tra URL. Không được giả định mọi HTTP request tới liên kết đều do chính người dùng chủ động gửi.
+Email traverses infrastructure outside the application's direct control. Links may be pre-opened by anti-malware systems, previewed by mail clients, or rewritten by URL inspection services. You must not assume every HTTP request to the link is actively sent by the user themselves.
 
-Ba ranh giới cần giữ rõ:
+Three boundaries must be kept clear:
 
-1. Biết email chỉ đủ để yêu cầu bắt đầu xử lý.
-2. Có token hợp lệ chỉ cấp quyền đúng mục đích đã gắn với challenge.
-3. Hoàn tất hành động nhạy cảm còn phải thỏa mãn trạng thái tài khoản, chính sách và bằng chứng bổ sung nếu có.
+1. Knowing an email is only enough to request starting the process.
+2. Possessing a valid token only grants permission for the exact purpose bound to the challenge.
+3. Completing a sensitive action still requires satisfying account state, policy, and additional proof if required.
 
-## 3. Tổng quan luồng từ yêu cầu tới hoàn tất
+## 3. Flow overview from request to completion
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant R as Recovery API
-    participant D as Kho trạng thái
-    participant E as Dịch vụ email
-    U->>R: Yêu cầu khôi phục bằng email
-    R->>R: Kiểm tra đầu vào và giới hạn lạm dụng
-    R->>D: Tạo challenge nếu đủ điều kiện
-    R-->>U: Phản hồi tiếp nhận chung
-    R->>E: Gửi liên kết tới kênh đã liên kết
-    E-->>U: Email hướng dẫn
-    U->>R: GET trang nhận liên kết
-    R-->>U: Trang xác nhận, chưa thay đổi tài khoản
-    U->>R: POST xác nhận sử dụng token
-    R->>D: Tiêu thụ token nguyên tử, tạo quyền giới hạn
-    R-->>U: Màn hình khôi phục được cho phép
-    U->>R: POST hành động khôi phục
-    R->>D: Kiểm tra lại, cập nhật và tiêu thụ quyền
-    R-->>U: Thông báo hoàn tất
-    R->>E: Gửi thông báo thay đổi bảo mật
+    participant D as State store
+    participant E as Email service
+    U->>R: Request recovery via email
+    R->>R: Validate input and abuse limits
+    R->>D: Create challenge if eligible
+    R-->>U: Generic acceptance response
+    R->>E: Send link to associated channel
+    E-->>U: Instruction email
+    U->>R: GET link landing page
+    R-->>U: Confirmation page, no account changes yet
+    U->>R: POST confirm token usage
+    R->>D: Atomically consume token, create scoped grant
+    R-->>U: Permitted recovery screen
+    U->>R: POST recovery action
+    R->>D: Re-verify, update, and consume grant
+    R-->>U: Completion notice
+    R->>E: Send security change notification
 ```
 
-Sơ đồ thể hiện các bước logic. Việc gửi email nên được điều phối bất đồng bộ; phản hồi công khai không cần chờ email tới hộp thư. Việc tạo challenge và ghi nhận công việc gửi phải có cơ chế nhất quán để tránh tình trạng đã báo tiếp nhận nhưng công việc bị mất do tiến trình dừng.
+The diagram shows the logical steps. Email sending should be orchestrated asynchronously; the public response does not need to wait for the email to reach the inbox. Creating the challenge and recording the send job must have a consistency mechanism to avoid reporting acceptance while losing the job due to process termination.
 
-Thiết kế trong bài dùng hai vật mang quyền khác nhau:
+The design in this lesson uses two different permission-bearing artifacts:
 
-- **Email token:** dùng một lần để đổi lấy trạng thái khôi phục giới hạn.
-- **Recovery grant:** quyền tạm thời ở máy chủ để hoàn thành đúng hành động khôi phục.
+- **Email token:** single-use credential exchanged for a restricted recovery state.
+- **Recovery grant:** temporary server-side permission to complete the exact recovery action.
 
-Cách tách này giúp loại token khỏi URL trước khi người dùng nhập mật khẩu mới. Nó cũng buộc hệ thống xác định rõ quyền của phiên khôi phục thay vì coi việc mở liên kết là đăng nhập đầy đủ.
+This separation removes the token from the URL before the user enters a new password. It also forces the system to explicitly define the privileges of the recovery session rather than treating link opening as a full sign-in.
 
-## 4. Bước 1 — Tiếp nhận yêu cầu mà không tiết lộ tài khoản
+## 4. Step 1 — Accepting the request without disclosing the account
 
-### 4.1. Phản hồi chung cho đầu vào hợp lệ
+### 4.1. Generic response for valid input
 
 ```http
 POST /recovery/email/requests
@@ -94,30 +94,30 @@ HTTP/1.1 202 Accepted
 Cache-Control: no-store
 Content-Type: application/json
 
-{"message":"Nếu thông tin phù hợp, bạn sẽ nhận được email hướng dẫn khôi phục."}
+{"message":"If the information matches, you will receive an email with recovery instructions."}
 ```
 
-Phản hồi không công khai tài khoản tồn tại, đang bị khóa, có bật MFA hay đã gửi thư thành công. Các nhánh này cần có bề mặt phản hồi tương tự, bao gồm mã trạng thái, trường dữ liệu, cookie, chuyển hướng và hành vi của endpoint gửi lại.
+The response must not disclose whether an account exists, is locked, has MFA enabled, or whether an email was successfully sent. These branches need a similar response surface, including status codes, data fields, cookies, redirects, and resend endpoint behavior.
 
-Có thể báo lỗi định dạng hoặc giới hạn độ dài dựa trên chính đầu vào. Không trả lỗi “Email chưa đăng ký” sau khi tra cứu. Cần kiểm soát cả khác biệt thời gian; chỉ thay nội dung thông báo chưa đủ chống dò tài khoản.
+Format or length-limit errors based purely on the input itself may be reported. Do not return an "Email not registered" error after lookup. Timing differences must also be controlled; merely changing the message text is not enough to prevent account enumeration.
 
-### 4.2. Tra cứu và chọn kênh ở máy chủ
+### 4.2. Server-side lookup and channel selection
 
-Định danh phải được chuẩn hóa theo cùng chính sách với đăng ký và đăng nhập. Không tự bỏ dấu chấm hoặc phần `+tag` của mọi địa chỉ email vì quy tắc này không áp dụng đồng nhất cho mọi nhà cung cấp và có thể gây ánh xạ sai.
+Identifiers must be normalized under the same policy as registration and sign-in. Do not automatically strip dots or `+tag` parts from every email address, because these rules do not apply uniformly across all providers and can cause mis-mapping.
 
-Máy chủ xác định tài khoản và kênh đủ điều kiện từ dữ liệu đã lưu. Không nhận một `accountId` rồi gửi liên kết tới `sendTo` tùy ý do người yêu cầu cung cấp. Người biết mã tài khoản không được phép tự chọn nơi nhận token của tài khoản đó.
+The server determines the eligible account and channel from stored data. Do not accept an `accountId` and send the link to an arbitrary `sendTo` provided by the requester. Anyone knowing an account identifier must not be allowed to choose where that account's token is sent.
 
-Chỉ gửi hướng dẫn khi có quan hệ tài khoản và kênh đáp ứng chính sách. Không gửi thư tới mọi email được nhập để làm hai nhánh “giống nhau”; điều đó tạo spam và có thể khiến người nhận hiểu nhầm.
+Send instructions only when there is an account relationship and a channel satisfying policy. Do not send emails to every entered email address just to make two branches "look the same"; doing so creates spam and can mislead recipients.
 
-Giới hạn lạm dụng nên kết hợp nguồn yêu cầu, định danh được gửi, tài khoản khi đã xác định, kênh giao nhận và ngân sách toàn dịch vụ. Giới hạn theo tài khoản cần tránh biến thành cách khóa người thật khỏi khôi phục chỉ bằng việc liên tục gửi yêu cầu.
+Abuse limits should combine request source, submitted identifier, identified account once resolved, delivery channel, and service-wide budgets. Per-account limits must avoid becoming a way to lock real users out of recovery simply by repeatedly submitting requests.
 
-## 5. Bước 2 — Phát hành token và gửi liên kết
+## 5. Step 2 — Issuing the token and sending the link
 
-### 5.1. Thuộc tính của token
+### 5.1. Token properties
 
-Email token cần khó đoán, có thời hạn, dùng một lần và gắn với đúng tài khoản, tenant nếu có, mục đích và challenge. Không dùng email, thời gian hiện tại, số tăng dần hoặc UUID chưa được đánh giá nguồn ngẫu nhiên làm bí mật khôi phục.
+An email token must be unpredictable, time-limited, single-use, and bound to the right account, tenant if applicable, purpose, and challenge. Do not use an email, current timestamp, sequential number, or a UUID whose randomness source has not been evaluated as a recovery secret.
 
-Ví dụ sinh token opaque bằng Java:
+Example of generating an opaque token in Java:
 
 ```java
 SecureRandom random = new SecureRandom();
@@ -128,18 +128,18 @@ String token = Base64.getUrlEncoder()
         .encodeToString(tokenBytes);
 ```
 
-Đoạn mã minh họa dùng `java.security.SecureRandom` và `java.util.Base64`. Với 32 byte ngẫu nhiên, token có 256 bit dữ liệu ngẫu nhiên; độ dài biểu diễn không đồng nghĩa với độ an toàn nếu nguồn sinh có thể dự đoán. Đoạn mã chỉ minh họa bước sinh, chưa bao gồm lưu trữ, phân quyền hoặc kiểm soát vòng đời.
+The code snippet illustrates using `java.security.SecureRandom` and `java.util.Base64`. With 32 random bytes, the token has 256 bits of random data; representation length does not equate to security if the generation source is predictable. The snippet illustrates only the generation step and does not include storage, authorization, or lifecycle control.
 
-Kho challenge thường lưu digest của token để kiểm tra thay vì lưu token bản rõ. Với token ngẫu nhiên có entropy cao như ví dụ, hash mật mã có thể dùng cho việc đối chiếu; không suy rộng cách này sang mã OTP ngắn hoặc email dễ đoán. HMAC là một lựa chọn khi mô hình quản lý khóa và rủi ro yêu cầu.
+The challenge store typically stores a digest of the token for verification rather than storing the plaintext token. For a high-entropy random token like the example, a cryptographic hash can be used for matching; do not generalize this approach to short OTP codes or guessable emails. HMAC is an option when key management and risk models require it.
 
-Một bản ghi khái niệm:
+A conceptual record:
 
 ```text
 EmailRecoveryChallenge
   challengeId
   accountId
   tenantId
-  purpose                 // ví dụ PASSWORD_RESET
+  purpose                 // e.g. PASSWORD_RESET
   tokenDigest
   contactId
   contactVersion
@@ -150,61 +150,61 @@ EmailRecoveryChallenge
   consumedAt
 ```
 
-`contactVersion` và `recoverySecurityVersion` minh họa việc ràng buộc challenge với trạng thái liên hệ và bảo mật khi phát hành. Khi email bị thay đổi hoặc có sự kiện cần vô hiệu hóa quyền cũ, hệ thống cập nhật phiên bản hoặc thu hồi challenge tương ứng.
+`contactVersion` and `recoverySecurityVersion` illustrate binding the challenge to the contact and security state at issuance. When the email is changed or an event requires invalidating prior privileges, the system updates the version or revokes the corresponding challenge.
 
-Thời hạn là quyết định theo rủi ro và khả năng giao nhận. Chẳng hạn, một thiết kế có thể chọn 15 phút cho email token; đây là giá trị minh họa, không phải thời hạn đúng cho mọi hệ thống. Kiểm tra hết hạn bằng thời gian của máy chủ tại thời điểm sử dụng.
+Expiration is a decision based on risk and deliverability. For instance, a design might choose 15 minutes for an email token; this is an illustrative value, not the right lifetime for every system. Check expiration against server time at the moment of use.
 
-### 5.2. Xây dựng URL từ cấu hình tin cậy
+### 5.2. Building the URL from trusted configuration
 
 ```text
 https://accounts.example.test/recovery/email/continue?token=<opaque-token>
 ```
 
-Origin của liên kết phải lấy từ cấu hình tin cậy của môi trường hoặc ánh xạ tenant đã xác thực. Không nối URL trực tiếp từ `Host`, `X-Forwarded-Host` hoặc tham số do người yêu cầu tự gửi; cấu hình sai có thể đưa token tới tên miền do kẻ tấn công kiểm soát.
+The link's origin must come from trusted environment configuration or a validated tenant mapping. Do not concatenate URLs directly from `Host`, `X-Forwarded-Host`, or parameters sent by the requester; misconfiguration can route the token to an attacker-controlled domain.
 
-Chỉ dùng HTTPS. Không kèm email, mật khẩu hoặc mã tài khoản không cần thiết trong URL. Đích chuyển hướng sau khôi phục phải là đường dẫn do máy chủ cho phép; một `returnUrl` tùy ý có thể tạo open redirect và đưa người dùng tới trang lừa đảo.
+Use HTTPS only. Do not include email, password, or unnecessary account IDs in the URL. The post-recovery redirect destination must be a server-approved path; an arbitrary `returnUrl` can create an open redirect and send users to a phishing site.
 
-### 5.3. Gửi thư và xử lý hàng đợi
+### 5.3. Sending email and queue handling
 
-Email nên nêu rõ tên dịch vụ, mục đích, thời hạn, hướng dẫn khi không yêu cầu khôi phục và liên kết hỗ trợ chính thức. Không chứa mật khẩu hiện tại, recovery code hoặc thông tin hồ sơ không liên quan.
+The email should clearly state the service name, purpose, expiration time, instructions if recovery was not requested, and official support links. It must not contain the current password, recovery codes, or unrelated profile information.
 
-Không bật tính năng theo dõi lượt nhấp của marketing cho liên kết mang token. Việc bọc URL có thể đưa bí mật qua thêm dịch vụ. Cũng không dùng tracking pixel làm điều kiện xác minh rằng chính người dùng đã đọc thư.
+Do not enable marketing click tracking on links carrying tokens. URL wrapping can pass the secret through additional services. Nor should a tracking pixel be used as verification that the user themselves read the message.
 
-Nếu dùng outbox, công việc gửi và challenge cần được ghi nhất quán. Thành phần gửi vẫn cần tiếp cận token để tạo liên kết; lưu digest trong bảng challenge không loại bỏ nhu cầu này. Có thể dùng payload outbox được mã hóa, giới hạn quyền giải mã và thời hạn lưu rất ngắn, rồi xóa phần bí mật sau xử lý. Không sao chép token bản rõ vào log, trace hoặc dead-letter queue không được bảo vệ.
+If using an outbox, the send job and the challenge must be recorded consistently. The sending component still needs access to the token to build the link; storing a digest in the challenge table does not eliminate this need. An encrypted outbox payload with restricted decryption privileges and very short retention can be used, followed by deleting the secret portion after processing. Do not copy plaintext tokens into logs, traces, or unprotected dead-letter queues.
 
-Retry giao nhận nên tiếp tục cùng công việc một cách có kiểm soát, không tạo vô hạn token mới mỗi lần nhà cung cấp timeout. Dịch vụ email có thể nhận thư dù phản hồi gửi bị mất, vì vậy cần chấp nhận khả năng giao lặp và thiết kế xử lý idempotent ở mức phù hợp.
+Delivery retries should continue the same job in a controlled manner rather than creating unlimited new tokens each time the provider times out. The email service may receive the message even if the send response is lost, so duplicate delivery must be anticipated and idempotent handling designed at the appropriate level.
 
-## 6. Bước 3 — Mở liên kết mà chưa thay đổi tài khoản
+## 6. Step 3 — Opening the link without altering the account
 
-### 6.1. GET chỉ tải trang an toàn
+### 6.1. GET only loads a safe page
 
-GET tới liên kết không được đặt mật khẩu, gỡ MFA, mở phiên đăng nhập đầy đủ hoặc tiêu thụ token dùng một lần. Trình quét bảo mật và tính năng xem trước có thể thực hiện GET trước người dùng.
+A GET to the link must not set a password, remove MFA, open a full sign-in session, or consume the single-use token. Security scanners and preview features can execute GET before the user does.
 
-Trang nhận liên kết có thể kiểm tra sơ bộ token để hiển thị hướng dẫn, nhưng chưa coi việc tải trang là bằng chứng đủ để thực hiện hành động. Trang cần có bước xác nhận rõ ràng, ví dụ nút “Tiếp tục khôi phục”, gửi POST tới máy chủ.
+The landing page may perform preliminary token checks to display instructions, but must not treat loading the page as sufficient proof to execute the action. The page needs an explicit confirmation step, such as a "Continue recovery" button, that sends a POST to the server.
 
-Tách GET và POST giúp tránh việc tải liên kết thông thường vô tình tiêu thụ token. Đây không phải bảo đảm mọi trình quét đều không thể gửi POST. Nếu cần mức bảo đảm cao hơn, phải có bằng chứng bổ sung hoặc ràng buộc tương tác phù hợp; một nút bấm đơn thuần không thay thế xác thực.
+Separating GET and POST prevents normal link loads from accidentally consuming the token. This is not a guarantee that no scanner can ever send a POST. If higher assurance is needed, additional proof or appropriate interaction bindings must be required; a simple button click does not replace authentication.
 
-### 6.2. Giảm rò rỉ token trên trang nhận liên kết
+### 6.2. Reducing token leakage on the landing page
 
-Token trong query string có thể đi vào lịch sử trình duyệt, log của reverse proxy, hệ thống quan sát và referrer. Cần phối hợp các lớp bảo vệ:
+A token in the query string can enter browser history, reverse proxy logs, observability systems, and referrers. Layered protections must work together:
 
-- Không ghi query chứa token ở gateway, ứng dụng, APM và cảnh báo lỗi.
-- Áp dụng `Cache-Control: no-store` và chính sách referrer phù hợp, chẳng hạn `Referrer-Policy: no-referrer`.
-- Hạn chế tài nguyên bên thứ ba, analytics và session replay trên trang recovery.
-- Không hiển thị token ra thông báo lỗi hoặc console trình duyệt.
-- Sau khi đổi token thành quyền giới hạn, chuyển tới URL sạch không chứa token.
+- Do not log query strings containing tokens at the gateway, application, APM, or error alerts.
+- Apply `Cache-Control: no-store` and an appropriate referrer policy, such as `Referrer-Policy: no-referrer`.
+- Restrict third-party resources, analytics, and session replay on the recovery page.
+- Do not display the token in error messages or the browser console.
+- After exchanging the token for a restricted grant, redirect to a clean URL without the token.
 
-Nếu chọn truyền token qua URL fragment rồi gửi bằng JavaScript, token không đi trong HTTP request ban đầu nhưng vẫn có thể lộ qua mã phía trình duyệt, lịch sử hoặc công cụ quan sát. Lựa chọn đó cần thiết kế riêng, không tự động giải quyết mọi rủi ro.
+If choosing to pass the token via URL fragment and submit it with JavaScript, the token is absent from the initial HTTP request but can still leak through browser-side code, history, or observability tools. That option requires dedicated design and does not automatically solve all risks.
 
-## 7. Bước 4 — Đổi token thành quyền khôi phục giới hạn
+## 7. Step 4 — Exchanging the token for a restricted recovery grant
 
-Người dùng chủ động gửi POST xác nhận. Máy chủ kiểm tra token, trạng thái challenge, mục đích, thời hạn, tài khoản, tenant, phiên bản liên hệ và phiên bản bảo mật. Tài khoản phải còn đủ điều kiện thực hiện loại khôi phục đó.
+The user actively submits the confirmation POST. The server checks the token, challenge state, purpose, expiration, account, tenant, contact version, and security version. The account must still be eligible for that recovery type.
 
-Việc xác nhận cần chống CSRF và thay thế luồng ngoài ý muốn bằng thiết kế phù hợp, chẳng hạn trạng thái giao dịch phía máy chủ, token chống CSRF và kiểm tra nguồn yêu cầu. Nếu người dùng đang đăng nhập một tài khoản khác, giao diện phải tránh áp dụng ngầm kết quả khôi phục vào tài khoản của phiên hiện tại.
+Confirmation must protect against CSRF and prevent unintended flows via appropriate design, such as server-side transaction state, anti-CSRF tokens, and request origin checks. If the user is signed in to another account, the interface must avoid implicitly applying the recovery result to the current session's account.
 
-Không chỉ đọc `state=ACTIVE` rồi cập nhật ở một câu lệnh không có điều kiện. Hai request đồng thời có thể cùng vượt qua bước đọc. **Tiêu thụ email token và tạo recovery grant phải có tính nguyên tử.**
+Do not simply read `state=ACTIVE` and then update in an unconditional statement. Two concurrent requests could both pass the read step. **Consuming the email token and creating the recovery grant must be atomic.**
 
-Mã giả cho giao dịch:
+Pseudocode for the transaction:
 
 ```text
 BEGIN TRANSACTION
@@ -225,118 +225,118 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Đây là mã giả mô tả các điều kiện cần giữ. Triển khai thực tế cần xác định thứ tự khóa nhất quán; việc tra cứu ban đầu lấy tài khoản không được thay cho kiểm tra lại challenge trong giao dịch. Có thể dùng cập nhật có điều kiện hoặc cơ chế đồng thời tương đương để bảo đảm chỉ một lần chuyển trạng thái thành công.
+This pseudocode describes the conditions to enforce. Actual implementation must define a consistent lock ordering; an initial lookup to find the account must not substitute for re-checking the challenge inside the transaction. Conditional updates or equivalent concurrency mechanisms can be used to ensure only one state transition succeeds.
 
-Trong thiết kế này, sau khi token đã được tiêu thụ, mở lại cùng liên kết không tạo thêm grant. Nếu phản hồi thành công bị mất, cần chính sách tiếp tục dựa trên grant đã được ràng buộc an toàn với trình duyệt hoặc hướng dẫn xin liên kết mới. Không tạo nhiều grant chỉ vì client retry.
+In this design, once the token is consumed, reopening the same link does not create another grant. If the success response is lost, a continuation policy based on a grant securely bound to the browser or guidance to request a new link is needed. Do not create multiple grants simply because the client retried.
 
-Recovery grant có thể được tham chiếu bằng cookie `Secure`, `HttpOnly` với chính sách `SameSite` phù hợp và đường dẫn hẹp. Máy chủ vẫn phải kiểm tra quyền và chống CSRF cho hành động cuối; thuộc tính cookie không tự giải quyết mọi trường hợp tấn công.
+The recovery grant can be referenced by a `Secure`, `HttpOnly` cookie with an appropriate `SameSite` policy and narrow path. The server must still enforce authorization and CSRF protection for the final action; cookie attributes alone do not solve every attack scenario.
 
-Grant không được cấp quyền đọc toàn bộ hồ sơ, thay email, xóa mọi yếu tố hoặc gọi API thông thường. Ví dụ `purpose=PASSWORD_RESET` chỉ mở khả năng đặt lại mật khẩu theo chính sách. Nếu An mất cả MFA, luồng phải đánh giá điều kiện gỡ hoặc thay MFA riêng.
+The grant must not grant permission to read the entire profile, change email, remove all factors, or call regular APIs. For example, `purpose=PASSWORD_RESET` only opens the ability to reset the password under policy. If An has also lost MFA, the flow must evaluate conditions to remove or replace MFA separately.
 
-Ràng buộc cứng với IP hoặc yêu cầu luôn mở thư trên cùng thiết bị có thể làm hỏng trải nghiệm hợp lệ, vì người dùng thường yêu cầu trên máy tính và đọc thư trên điện thoại. Cần xác định rõ chính sách chuyển thiết bị, mức rủi ro và bằng chứng bổ sung; không coi địa chỉ IP là danh tính của người dùng.
+Hard binding to IP or requiring the email to always be opened on the same device can break legitimate experiences, as users often request on a computer and read email on a phone. Device-switching policy, risk level, and additional proof must be clearly defined; do not treat an IP address as the user's identity.
 
-## 8. Bước 5 — Thực hiện hành động và đóng quyền khôi phục
+## 8. Step 5 — Performing the action and closing the recovery grant
 
-Khi người dùng gửi mật khẩu mới, máy chủ kiểm tra lại grant: chưa dùng, chưa hết hạn, đúng tài khoản, đúng mục đích và còn phù hợp trạng thái bảo mật hiện tại. Không tin tài khoản do trình duyệt gửi thay cho tài khoản đã ràng buộc trong grant.
+When the user submits a new password, the server re-checks the grant: unused, unexpired, right account, right purpose, and still valid against current security state. Do not trust an account identifier sent by the browser instead of the account bound inside the grant.
 
-Đối với đặt lại mật khẩu, quy trình logic gồm:
+For password reset, the logical flow includes:
 
-1. Kiểm tra đầu vào theo chính sách mật khẩu và tính giá trị băm mật khẩu bằng cơ chế phù hợp.
-2. Trong giao dịch được bảo vệ đồng thời, kiểm tra lại grant và trạng thái tài khoản, cập nhật mật khẩu, tiêu thụ grant, vô hiệu các quyền khôi phục liên quan theo chính sách và ghi sự kiện bảo mật bền vững.
-3. Điều phối thu hồi các phiên liên quan và gửi thông báo thay đổi qua cơ chế đáng tin cậy.
-4. Trả kết quả hoàn tất, xóa trạng thái khôi phục phía trình duyệt và đưa người dùng tới bước đăng nhập theo chính sách.
+1. Validate the input against password policy and compute the password hash using an appropriate mechanism.
+2. Inside a concurrency-protected transaction, re-verify the grant and account state, update the password, consume the grant, invalidate related recovery permissions per policy, and write a durable security event.
+3. Orchestrate revocation of related sessions and send a change notification via a reliable mechanism.
+4. Return the completion result, clear browser-side recovery state, and direct the user to the sign-in step per policy.
 
-Nếu kho phiên và dữ liệu tài khoản ở các hệ thống khác nhau, không giả định một giao dịch cơ sở dữ liệu có thể cập nhật tất cả nguyên tử. Có thể dùng phiên bản bảo mật được kiểm tra khi cấp hoặc sử dụng phiên, kết hợp sự kiện/outbox và retry cho thao tác thu hồi. Thiết kế cần nêu rõ khoảng trễ và cách bảo đảm phiên cũ không tiếp tục vượt qua kiểm tra.
+If the session store and account data reside in separate systems, do not assume a single database transaction can update everything atomically. A security version checked when issuing or using sessions can be combined with events/outbox and retries for revocation operations. The design must specify the latency window and how old sessions are prevented from continuing to pass checks.
 
-Thu hồi refresh token không nhất thiết làm access token đã phát hành mất hiệu lực ngay nếu bên kiểm tra chỉ xác minh chữ ký và thời hạn. Chính sách thu hồi cần tính tới cách kiểm tra access token, thời gian sống và dữ liệu phiên bản hoặc danh sách thu hồi nếu sử dụng.
+Revoking refresh tokens does not necessarily invalidate already-issued access tokens immediately if verifiers only check signature and expiration. The revocation policy must account for how access tokens are verified, their lifetime, and version data or revocation lists if used.
 
-Không tự động đăng nhập đầy đủ chỉ vì đổi mật khẩu thành công. Nếu sản phẩm cho phép một cách tiếp tục khác, nó phải là quyết định có chủ ý, phù hợp mức xác minh đã đạt và yêu cầu MFA còn hiệu lực.
+Do not automatically grant a full sign-in just because the password change succeeded. If the product permits an alternative continuation path, it must be a deliberate decision matching the achieved verification level and active MFA requirements.
 
-Đặt lại mật khẩu không mặc định xóa MFA, passkey hoặc mọi khóa truy cập. Các thao tác đó có mục đích và điều kiện riêng. Sau thành công, email thông báo không chứa mật khẩu mới hoặc token có thể tái sử dụng; nó cung cấp hướng dẫn xử lý nếu người nhận không thực hiện thay đổi.
+Password reset must not by default delete MFA, passkeys, or all access keys. Those operations have their own purposes and conditions. After success, the notification email must not contain the new password or a reusable token; it provides instructions on what to do if the recipient did not perform the change.
 
-Lỗi gửi thông báo sau cập nhật cần được retry và theo dõi. Không hoàn tác mật khẩu đã đổi chỉ vì nhà cung cấp email tạm lỗi, cũng không cho phép sử dụng lại grant đã tiêu thụ để thử cập nhật lần nữa.
+Post-update notification delivery failures should be retried and monitored. Do not roll back the changed password merely because the email provider temporarily errored, nor allow reusing a consumed grant to retry the update.
 
-## 9. Vòng đời, gửi lại và các trường hợp cạnh tranh
+## 9. Lifecycle, resends, and race cases
 
-### 9.1. Phân biệt token và grant
+### 9.1. Distinguishing tokens and grants
 
-| Đối tượng | Trạng thái sử dụng được | Sự kiện kết thúc quyền |
+| Object | Usable state | Privilege-ending event |
 |---|---|---|
-| Email challenge | `ACTIVE` và còn hạn, trạng thái liên quan còn hợp lệ | Đổi token thành grant thành công, thu hồi hoặc hết hạn |
-| Recovery grant | `ACTIVE` và còn hạn, đúng mục đích và phiên bản bảo mật | Hoàn tất hành động, thu hồi hoặc hết hạn |
-| Yêu cầu khôi phục | Có thể theo dõi tiến trình nội bộ | Hoàn tất, hủy hoặc hết thời gian cho phép |
+| Email challenge | `ACTIVE` and unexpired, related state still valid | Successfully exchanged for grant, revoked, or expired |
+| Recovery grant | `ACTIVE` and unexpired, matching purpose and security version | Action completed, revoked, or expired |
+| Recovery request | Can track internal progress | Completed, canceled, or allowed time elapsed |
 
-Hết hạn có thể được suy ra từ `expiresAt` ngay cả khi tác vụ dọn dữ liệu chưa chạy. Không chờ một job nền đổi trạng thái sang `EXPIRED` mới từ chối token cũ.
+Expiration can be inferred from `expiresAt` even if the cleanup job has not run yet. Do not wait for a background job to flip the state to `EXPIRED` before rejecting an old token.
 
-### 9.2. Gửi lại không chỉ là gửi thêm email
+### 9.2. Resending is not just sending another email
 
-Cần quyết định rõ gửi lại sẽ giao lại cùng challenge còn hiệu lực hay phát hành challenge mới. Cả hai đều cần giới hạn tần suất và số challenge còn dùng được. Không để thao tác gửi lại tự gia hạn vô hạn thời gian sống của token cũ.
+It must be clearly decided whether a resend redelivers the same still-valid challenge or issues a new challenge. Both require rate limits and caps on still-usable challenges. Do not let a resend action indefinitely extend the lifetime of an old token.
 
-Nếu chọn liên kết mới thay thế liên kết cũ, giao diện nên hướng dẫn người dùng dùng email mới nhất và cần tính tới trường hợp thư đến không đúng thứ tự. Nếu cho phép nhiều challenge trong giới hạn, khi khôi phục thành công phải vô hiệu các challenge và grant liên quan theo chính sách.
+If choosing a new link to replace the old link, the UI should instruct the user to use the latest email and account for out-of-order email delivery. If multiple challenges are allowed within limits, upon successful recovery all related challenges and grants must be invalidated per policy.
 
-Không cho một yêu cầu chưa xác minh tùy ý vô hiệu hóa mọi grant mà người dùng thật đang sử dụng. Kẻ tấn công có thể liên tục yêu cầu gửi lại để làm gián đoạn khôi phục. Chính sách phát hành, thay thế và thu hồi cần phân biệt yêu cầu mới chưa xác minh với thay đổi bảo mật đã được xác nhận.
+Do not let an arbitrary unverified request invalidate all grants that a real user is actively using. An attacker could repeatedly request resends to disrupt recovery. Issuance, replacement, and revocation policies must distinguish unverified new requests from confirmed security changes.
 
-### 9.3. Các trường hợp cần xử lý rõ
+### 9.3. Cases requiring explicit handling
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 |---|---|
-| Token sai, hết hạn, đã dùng hoặc bị thu hồi | Không cấp quyền; thông báo không chứa dữ liệu tài khoản và có hướng dẫn bắt đầu lại |
-| Hai POST đổi cùng token diễn ra đồng thời | Chỉ một lần tiêu thụ và một grant được tạo |
-| Hai POST hoàn tất với cùng grant | Chỉ một thay đổi được chấp nhận; retry không tạo quyền mới |
-| Email đã thay đổi sau lúc phát hành | Challenge cũ bị từ chối theo quan hệ kênh hoặc phiên bản đã ràng buộc |
-| Tài khoản bị chặn khôi phục trong lúc người dùng nhập mật khẩu | Kiểm tra lại trước khi cập nhật, không dựa vào quyết định cũ |
-| Trình quét mở GET trước người dùng | Không đổi tài khoản và không tiêu thụ token |
-| Email đến sau khi token hết hạn | Giải thích cách xin liên kết mới, không âm thầm bỏ kiểm tra thời hạn |
-| Người dùng không còn truy cập email | Chuyển sang phương án xác minh khác; không cho nhập email mới để nhận token của tài khoản cũ |
+| Invalid, expired, used, or revoked token | Grant no privileges; message contains no account data and provides instructions to start over |
+| Two concurrent POSTs exchanging the same token | Only one consumption and one grant created |
+| Two POSTs completing with the same grant | Only one change accepted; retry creates no new privilege |
+| Email changed after issuance | Old challenge rejected per channel relationship or bound version |
+| Account blocked from recovery while user is entering password | Re-check before updating, do not rely on stale decision |
+| Scanner opens GET before user | Do not alter account and do not consume token |
+| Email arrives after token expiration | Explain how to request a new link; do not silently skip expiration check |
+| User no longer has access to email | Switch to an alternative verification method; do not allow entering a new email to receive a token for the old account |
 
-## 10. Rủi ro chính và biện pháp kiểm soát
+## 10. Key risks and controls
 
-| Rủi ro | Vì sao có thể xảy ra | Kiểm soát trong luồng |
+| Risk | Why it can occur | Control in the flow |
 |---|---|---|
-| Dò tài khoản | Phản hồi hoặc độ trễ khác nhau | Thông báo chung, kiểm tra các kênh phụ, giới hạn lạm dụng |
-| Chiếm hộp thư | Kẻ tấn công nhận được liên kết hợp lệ | Quyền giới hạn, đánh giá rủi ro và bằng chứng bổ sung cho hành động cần mức bảo đảm cao |
-| Đoán token | Bí mật ngắn hoặc sinh có thể dự đoán | CSPRNG, entropy phù hợp, thời hạn và giới hạn thử |
-| Lộ token | URL, referrer, log, tracking hoặc chuyển tiếp thư | Giảm dữ liệu, kiểm soát trang nhận, lọc log và quản lý bên nhận dữ liệu |
-| URL dẫn tới miền giả | Dùng header hoặc tham số không tin cậy để tạo link | Origin cấu hình tin cậy, ánh xạ tenant được kiểm soát |
-| Dùng lại token | Chỉ kiểm tra mà không tiêu thụ nguyên tử | Chuyển trạng thái có điều kiện và cấp grant trong cùng giao dịch |
-| Nhầm mục đích hoặc tài khoản | Endpoint chấp nhận token khác loại hoặc tin `accountId` từ client | Ràng buộc purpose, tenant, account và kiểm tra ở máy chủ |
-| Hủy hoại trải nghiệm bằng gửi lại | Phát hành vô hạn hoặc vô hiệu hóa quyền đang dùng | Ngân sách gửi, chính sách thay thế rõ ràng và giới hạn tác động của yêu cầu chưa xác minh |
-| Phiên cũ vẫn hoạt động sau khôi phục | Thu hồi không bao phủ cách kiểm tra token phiên | Thiết kế thu hồi refresh/access token và phiên bản bảo mật theo kiến trúc thực tế |
+| Account enumeration | Differing responses or latency | Generic messages, checking side channels, abuse limits |
+| Mailbox compromise | Attacker receives valid link | Scoped privileges, risk assessment, and additional proof for high-assurance actions |
+| Token guessing | Short or predictably generated secrets | CSPRNG, adequate entropy, expiration, and attempt limits |
+| Token leakage | URL, referrer, logs, tracking, or email forwarding | Data minimization, landing page controls, log filtering, and managing data recipients |
+| URL pointing to fake domain | Using untrusted headers or parameters to build link | Trusted configured origin, controlled tenant mapping |
+| Token reuse | Checking without atomic consumption | Conditional state transition and grant issuance in the same transaction |
+| Purpose or account confusion | Endpoint accepts wrong token type or trusts client `accountId` | Bind purpose, tenant, account, and verify server-side |
+| Disrupting experience via resends | Unlimited issuance or invalidating active privileges | Send budgets, clear replacement policy, and limiting impact of unverified requests |
+| Old sessions remain active after recovery | Revocation does not cover how session tokens are checked | Design refresh/access token revocation and security versions per actual architecture |
 
-Mã hóa khi truyền, bảo vệ hộp thư và cấu hình gửi email giúp giảm rủi ro nhưng không thay thế các kiểm soát cấp quyền của ứng dụng. Thư đã được giao cũng không chứng minh chính người dùng đã đọc hoặc thực hiện hành động.
+Transport encryption, mailbox protection, and email delivery configuration reduce risk but do not replace application authorization controls. A delivered message also does not prove that the user themselves read it or performed the action.
 
-## 11. Ví dụ đánh giá một thiết kế chưa an toàn
+## 11. Example evaluation of an insecure design
 
-Giả sử hệ thống đang có các hành vi:
+Suppose a system exhibits the following behavior:
 
 ```text
 POST /forgot-password
-  trả 404 nếu email không tồn tại
-  tạo token = currentTimeMillis + accountId
-  tạo URL từ Host của request
+  return 404 if email does not exist
+  create token = currentTimeMillis + accountId
+  build URL from request Host
 
 GET /reset?token=...
-  đánh dấu token đã dùng
-  tạo phiên đăng nhập đầy đủ
-  cho phép đổi mật khẩu và tắt MFA
+  mark token used
+  create full sign-in session
+  allow changing password and disabling MFA
 ```
 
-Thiết kế này có nhiều đường tấn công độc lập. Phản hồi `404` cho phép dò tài khoản; token có cấu trúc dự đoán được; URL từ header có thể bị điều hướng sai; GET có tác dụng bảo mật nên trình quét có thể tiêu thụ token; phiên đầy đủ và quyền tắt MFA vượt quá bằng chứng đang có.
+This design has multiple independent attack paths. The `404` response enables account enumeration; the token has a predictable structure; the URL from the header can be misdirected; GET has security side effects so scanners can consume the token; and a full session plus MFA-disabling privilege exceeds the available proof.
 
-Một cách sửa có cơ sở là dùng phản hồi tiếp nhận chung, token ngẫu nhiên gắn challenge và purpose, URL có origin tin cậy, GET chỉ tải trang, POST đổi token nguyên tử thành grant giới hạn và POST hoàn tất kiểm tra lại quyền. Quy trình tắt MFA cần đánh giá riêng. Kết quả hoàn tất phải bao gồm quản lý các phiên liên quan và thông báo thay đổi.
+A sound fix uses a generic acceptance response, a random token bound to challenge and purpose, a URL with a trusted origin, GET only loading the page, POST atomically exchanging the token for a restricted grant, and completion POST re-checking privileges. The MFA-disabling workflow requires separate evaluation. Completion outcomes must include managing related sessions and change notifications.
 
-Các tình huống kiểm tra thiết kế nên bao gồm token sai/hết hạn/đã dùng, đồng thời hai request, email thay đổi giữa luồng, nhà cung cấp gửi thư timeout, thư bị giao lặp, mở trên thiết bị khác, CSRF và việc query chứa token xuất hiện trong hệ thống quan sát.
+Design test cases should include invalid/expired/used tokens, two concurrent requests, email changed mid-flow, mail provider timeout, duplicate mail delivery, opening on another device, CSRF, and verifying that queries containing tokens do not appear in observability systems.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-An có tài khoản bật MFA, quên mật khẩu và mất điện thoại. An còn truy cập hộp thư, gửi yêu cầu trên máy tính rồi mở liên kết trên điện thoại mượn. Trình quét email đã mở GET trước đó; một email cũ khác vẫn đang nằm trong hộp thư.
+An has an MFA-enabled account, forgot their password, and lost their phone. An still has access to their mailbox, submits the request on a computer, and opens the link on a borrowed phone. An email scanner already opened GET beforehand; another older email is still sitting in the mailbox.
 
-Hãy mô tả cách hệ thống xử lý từng bước và trả lời:
+Describe how the system handles each step and answer:
 
-1. GET của trình quét có được tiêu thụ token hay cấp phiên đầy đủ không?
-2. POST xác nhận cần kiểm tra những ràng buộc nào và xử lý ra sao nếu hai request tới cùng lúc?
-3. Grant đặt lại mật khẩu có cho phép gỡ MFA không? Nếu An mất MFA, bước tiếp theo cần dựa vào chính sách nào?
-4. Cách gửi lại ảnh hưởng thế nào tới email cũ và grant người dùng đang thao tác?
-5. Sau cập nhật mật khẩu, hệ thống làm gì với grant, token khôi phục khác, phiên đăng nhập và thông báo bảo mật?
+1. May the scanner's GET consume the token or grant a full session?
+2. What constraints must the confirmation POST check, and how should it behave if two requests arrive simultaneously?
+3. Does a password reset grant allow removing MFA? If An lost MFA, what policy must the next step rely on?
+4. How does resending affect the old email and the grant the user is currently operating with?
+5. After the password is updated, what does the system do with the grant, other recovery tokens, sign-in sessions, and security notifications?
 
-Một phương án đầy đủ cần giữ riêng việc tiếp nhận yêu cầu, chứng minh khả năng dùng token và cấp quyền thực hiện hành động. Độ an toàn của email link recovery nằm ở toàn bộ chuỗi chuyển trạng thái và kiểm soát quyền, từ lúc nhận định danh tới lúc đóng mọi quyền khôi phục tạm thời.
+A complete approach must keep request intake, proving token usability, and granting permission to execute the action separate. The security of email link recovery lies in the entire chain of state transitions and authorization checks, from receiving the identifier to closing all temporary recovery privileges.

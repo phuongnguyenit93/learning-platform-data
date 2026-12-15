@@ -1,36 +1,36 @@
-# Client chưa đăng ký trong hệ thống HMAC request authentication đa client
+# Unregistered Clients in Multi-Client HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Chương **Multi-client** xét một HTTP API dùng **HMAC với shared secret** để xác thực nhiều ứng dụng, hệ thống nội bộ hoặc đối tác khác nhau. Bài **Client chưa đăng ký** giải quyết tình huống server nhận request có `clientId` và `keyId` do người gửi khai báo, nhưng **không tồn tại một credential record hợp lệ cho client đó** trong registry của đúng API/môi trường. Thiết kế đúng phải từ chối xác thực, không tự suy rằng request là của một client đã đăng ký, không lấy secret mặc định hoặc âm thầm cho phép client tự ghi danh chỉ vì nó gửi một chữ ký HMAC.
+The **Multi-client** chapter examines an HTTP API using **HMAC with a shared secret** to authenticate multiple applications, internal services, or partners. The **Unregistered client** topic addresses the scenario where the server receives a request carrying a sender-claimed `clientId` and `keyId`, yet **no valid credential record exists for that client** in the registry for that API and environment. A proper design must reject authentication—never assuming the request belongs to a registered client, never picking a default secret, and never silently auto-enrolling a client merely because it sent an HMAC signature.
 
-Bài nằm trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request bằng HMAC với shared secret và **canonical request** có method, URI, header hoặc body theo hợp đồng ký; xác minh chữ ký, ngăn replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson belongs to module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: designing HTTP request authentication using HMAC with a shared secret and a **canonical request** containing method, URI, headers, or body per signing contract; verifying signatures, preventing replays with timestamps/nonces, managing key rotation, testing proxies/gateways, and separating **authentication** from **authorization**.
 
-Sau khi học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **client chưa đăng ký**, **client đã đăng ký nhưng key ID không tồn tại**, **credential chưa kích hoạt/đã thu hồi**, **MAC sai**, **registry không khả dụng** và **principal đã xác thực nhưng thiếu quyền**.
-- Giải thích vì sao `clientId`/`keyId` trong `Authorization` **chỉ là lời khai chưa được xác thực**, không phải bằng chứng một client có thật hoặc được cấp quyền.
-- Thiết kế registry theo **(audience, clientId, keyId)**, cung cấp raw secret đúng record và từ chối khi không tìm thấy, thay vì dùng default/shared fallback secret.
-- Định nghĩa một **HMAC-SHA256 canonical request** ràng buộc client ID, key ID, service audience, method, raw URI, body hash, Idempotency-Key, timestamp và nonce.
-- Xử lý lỗi HTTP, logging/rate-limit và nguy cơ **client enumeration/timing oracle** khi kiểm tra ID không tồn tại.
-- Thiết kế **enrollment/provisioning** qua trust anchor độc lập, phân biệt với việc gửi một HTTP request chưa xác thực.
-- Áp dụng chính sách fail closed khi credential registry bị lỗi, đồng bộ trạng thái giữa nhiều node/region, phân quyền tenant sau khi HMAC đạt và replay protection theo principal.
-- Thực hành Java 17 với client hợp lệ, client chưa đăng ký, key ID lạ, key revoked, MAC sai, header trùng, registry outage, replay và authorization sai tenant.
-- Tạo bộ kiểm thử tích hợp kiểm tra cả **từ chối xác thực**, **không phát sinh business side effect**, và **không lộ thông tin về registry**.
+- Distinguish an **unregistered client**, a **registered client with an unknown key ID**, an **inactive/revoked credential**, a **bad MAC**, an **unavailable registry**, and an **authenticated principal lacking permissions**.
+- Explain why `clientId`/`keyId` in `Authorization` are **merely unverified claims**, not proof that a client exists or is authorized.
+- Design a registry keyed by **(audience, clientId, keyId)** that supplies raw secrets strictly from matched records and rejects when absent, instead of using default/shared fallback secrets.
+- Define an **HMAC-SHA256 canonical request** binding client ID, key ID, service audience, method, raw URI, body hash, Idempotency-Key, timestamp, and nonce.
+- Handle HTTP error responses, logging/rate limiting, and **client enumeration/timing oracle** risks when checking nonexistent IDs.
+- Design **enrollment/provisioning** around an independent trust anchor, distinct from sending an unauthenticated HTTP request.
+- Enforce fail-closed policy when the credential registry fails, synchronize state across nodes/regions, authorize tenants after HMAC passes, and apply principal-scoped replay protection.
+- Practice in Java 17 across valid clients, unregistered clients, unknown key IDs, revoked keys, bad MACs, duplicate headers, registry outages, replays, and cross-tenant authorization failures.
+- Build an integration test suite verifying **authentication rejection**, **zero business side effects**, and **no registry information leakage**.
 
-## 1. “Client chưa đăng ký” thực chất có nghĩa gì?
+## 1. What does “unregistered client” actually mean?
 
-### 1.1. Bối cảnh có nhiều client dùng một API
+### 1.1. Multi-client API context
 
-Giả sử `payments-api-prod` phục vụ ba client:
+Suppose `payments-api-prod` serves three clients:
 
-| Audience | Client ID | Key ID | Raw secret tại kho bảo vệ | Principal | Trạng thái |
+| Audience | Client ID | Key ID | Raw secret in vault | Principal | Status |
 | --- | --- | --- | --- | --- | --- |
-| `payments-api-prod` | `merchant-a-worker` | `kid_a1` | Secret A (không công bố) | `svc-merchant-a` | ACTIVE |
-| `payments-api-prod` | `merchant-b-worker` | `kid_b1` | Secret B độc lập | `svc-merchant-b` | ACTIVE |
-| `payments-api-prod` | `settlement-job` | `kid_s1` | Secret S độc lập | `svc-settlement` | ACTIVE |
+| `payments-api-prod` | `merchant-a-worker` | `kid_a1` | Secret A (undisclosed) | `svc-merchant-a` | ACTIVE |
+| `payments-api-prod` | `merchant-b-worker` | `kid_b1` | Independent Secret B | `svc-merchant-b` | ACTIVE |
+| `payments-api-prod` | `settlement-job` | `kid_s1` | Independent Secret S | `svc-settlement` | ACTIVE |
 
-Một bên gửi:
+A party sends:
 
 ```http
 POST /v1/payouts?tenant=merchant-c HTTP/1.1
@@ -43,13 +43,13 @@ X-Content-SHA256: <body-hash-base64url>
 {"amount":120000,"currency":"VND"}
 ```
 
-`merchant-c-worker` **chưa có credential record nào** trong authority của `payments-api-prod`. Dù header chứa đầy đủ các trường và một chuỗi trông giống chữ ký, server **chưa biết secret hợp lệ nào thuộc về client này** để kiểm tra MAC. Nó phải **từ chối authentication**; không được âm thầm tạo record hoặc cho request đi tiếp đến nghiệp vụ.
+`merchant-c-worker` **has no credential record** in `payments-api-prod`'s authority. Even though the headers include every field and a string that looks like a signature, the server **does not know any valid secret belonging to this client** to check the MAC. It must **reject authentication**—never silently create a record or let the request proceed to business logic.
 
-Các giá trị `<...>` và timestamp `1700000000` chỉ là **placeholder/test fixture**, không phải request hợp lệ ở thời điểm hiện tại. Scheme `HMAC-SHA256` là **một hợp đồng custom trong bài học**, không phải chuẩn chung mặc định của mọi HTTP server.
+`<...>` values and timestamp `1700000000` are strictly **placeholders/test fixtures**, not currently valid requests. The `HMAC-SHA256` scheme is a **lesson-specific custom contract**, not a universal default of HTTP servers.
 
-### 1.2. Server biết những gì trước khi verify?
+### 1.2. What does the server know before verification?
 
-Ngay khi parse request, server **chỉ biết** bên gửi đã khai:
+Right after parsing the request, the server **only knows** the sender claimed:
 
 ```text
 claimedClientId = "merchant-c-worker"
@@ -59,9 +59,9 @@ claimedTime     = "1700000000"
 claimedNonce    = "<22-char-base64url>"
 ```
 
-Không có bằng chứng nào rằng `merchant-c-worker` thực sự đã đăng ký, nhận một secret từ tổ chức, hoặc được phép payout cho `merchant-c`. **ID là dữ liệu chưa đáng tin**, có thể do bất kỳ HTTP client nào điền.
+There is no proof that `merchant-c-worker` was ever registered, received a secret from the organization, or is permitted to pay out for `merchant-c`. **IDs are untrusted data** that any HTTP client can populate.
 
-Mô hình đúng:
+Proper model:
 
 ```text
 Untrusted HTTP bytes
@@ -74,47 +74,47 @@ Untrusted HTTP bytes
     -> business idempotency/transaction
 ```
 
-Nếu lookup trả **không có record**, chuỗi bị dừng trước bước HMAC thành công. Không có “principal mặc định” để tiếp tục.
+If lookup returns **no record**, the chain stops before a successful HMAC check. There is no “default principal” to continue with.
 
-### 1.3. “Không đăng ký” không đồng nghĩa “kẻ tấn công”
+### 1.3. “Unregistered” does not automatically mean “attacker”
 
-Có nhiều nguyên nhân thực tế:
+Many real-world causes exist:
 
-- Đối tác mới chưa hoàn tất onboarding hoặc chưa được issuer cấp credential.
-- Client copy nhầm `clientId`/`keyId` từ môi trường **staging** sang **production**.
-- Nhập sai ID do ký tự hoa/thường, dấu gạch, whitespace hoặc encoding.
-- Một key mới đã tạo ở provisioning service nhưng **chưa activate/replicate** tới verifier.
-- Client cũ tiếp tục gửi sau khi toàn bộ credential bị revoke/xóa theo retention.
-- Thực sự có bên ngoài đang cố giả mạo hoặc enumerating client IDs.
+- A new partner has not finished onboarding or received credentials from the issuer.
+- A client mistakenly copied a **staging** `clientId`/`keyId` into **production**.
+- An ID typo involving letter case, hyphens, whitespace, or encoding.
+- A new key was created in the provisioning service yet **has not activated/replicated** to verifiers.
+- An old client keeps sending traffic after its credentials were revoked/purged per retention.
+- An external party really is trying to spoof or enumerate client IDs.
 
-Server nên xử lý bảo mật **như nhau** đối với các request không được xác thực, nhưng vận hành nội bộ có thể phân loại nguyên nhân bằng log đã hạn chế quyền. Không suy luận động cơ từ một request duy nhất và cũng không hạ mức kiểm tra để “giúp đối tác mới gọi được API”.
+The server should treat all unauthenticated requests **equally in security enforcement**, while internal operations can classify causes via access-restricted logs. Never infer intent from a single request, and never weaken checks to “help a new partner call the API”.
 
-## 2. Phân biệt chính xác các lỗi trong hệ thống multi-client
+## 2. Accurately distinguishing error classes in a multi-client system
 
-### 2.1. Một bảng phân loại cho verifier và support
+### 2.1. Classification table for verifiers and support
 
-| Tình huống | Registry / crypto | Kết luận đúng | Hành động |
+| Scenario | Registry / crypto | Right conclusion | Action |
 | --- | --- | --- | --- |
-| **Client chưa đăng ký** | Không có client principal/credential hợp lệ ở audience này | Chưa thể chứng minh danh tính | Từ chối authentication; hướng tới onboarding riêng, không tự cấp secret. |
-| **Client có đăng ký, key ID lạ** | Client tồn tại nhưng `(audience, clientId, keyId)` không có | Chưa thể chọn secret hợp lệ | Từ chối; kiểm tra rotation/config nội bộ. |
-| **Key ISSUED nhưng chưa ACTIVE** | Record có nhưng policy cấm verify | Không được sử dụng lúc này | Từ chối dù signer có raw secret. |
-| **Key REVOKED hoặc expired** | Record có nhưng status/deadline không cho verify | Credential mất hiệu lực | Từ chối, không fallback secret cũ. |
-| **MAC sai** | Record hợp lệ nhưng expected MAC khác supplied MAC | Không chứng minh đang nắm đúng secret/request bytes | Từ chối, không thử mọi key khác. |
-| **Timestamp quá cũ/đi trước quá xa** | MAC có thể đúng, signedAt ngoài freshness | Attempt không hợp lệ về thời gian | Từ chối, không mở window vô hạn. |
-| **Nonce đã claim** | MAC đúng nhưng signed attempt trùng nonce | Replay/reuse theo contract | Từ chối attempt. |
-| **Registry đang lỗi/timeout** | Không xác định chắc record/status hiện hành | **Không phải bằng chứng client không tồn tại** | Fail closed, phát hiện sự cố dependency, trả lỗi vận hành theo policy. |
-| **MAC đúng nhưng thiếu quyền** | Principal đã authenticated, scope/tenant không được phép | **Authorization** thất bại | Không thực thi resource; thường trả 403 theo API. |
+| **Unregistered client** | No valid client principal/credential in this audience | Identity cannot be proved | Reject authentication; direct to separate onboarding, never auto-issue a secret. |
+| **Registered client, unknown key ID** | Client exists yet `(audience, clientId, keyId)` is absent | Cannot select a valid secret | Reject; inspect internal rotation/configuration. |
+| **Key ISSUED but not ACTIVE** | Record exists yet policy forbids verification | Not usable yet | Reject even if signer holds the raw secret. |
+| **Key REVOKED or expired** | Record exists yet status/deadline forbids verification | Credential invalidated | Reject; never fall back to an old secret. |
+| **Bad MAC** | Valid record exists yet expected MAC ≠ supplied MAC | Fails to prove knowledge of secret/exact request bytes | Reject; never try all other keys. |
+| **Timestamp too old / too far ahead** | MAC may match, yet signedAt is outside freshness | Attempt invalid in time | Reject; never widen the window indefinitely. |
+| **Nonce already claimed** | Valid MAC yet signed attempt reuses nonce | Replay/reuse per contract | Reject attempt. |
+| **Registry error/timeout** | Cannot confirm current record/status | **Not proof the client does not exist** | Fail closed, surface dependency incident, return operational error per policy. |
+| **Valid MAC yet missing permissions** | Principal authenticated, scope/tenant disallowed | **Authorization** failure | Do not execute on resource; typically return 403 per API. |
 
-**Quan trọng:** `UNKNOWN_CLIENT`, `UNKNOWN_KEY` và `BAD_MAC` là các lý do **nội bộ** để điều tra. Endpoint công khai có thể dùng **một thông điệp lỗi xác thực chung**, tránh biến API thành công cụ hỏi “client ID này tồn tại không?”.
+**Important:** `UNKNOWN_CLIENT`, `UNKNOWN_KEY`, and `BAD_MAC` are **internal** investigation codes. Public endpoints should use **one generic authentication error message**, avoiding turning the API into an oracle answering “does this client ID exist?”.
 
-### 2.2. HTTP 401 và 403 không phải điều kiện thay thế cho verifier
+### 2.2. HTTP 401 and 403 are not interchangeable for the verifier
 
-- **401 Unauthorized** trong HTTP semantics biểu thị request thiếu/không có credentials hợp lệ cho resource và thông thường kèm `WWW-Authenticate` challenge phù hợp với scheme. Tên 401 dễ gây nhầm, nhưng đây chủ yếu là lỗi **authentication**, không phải permission-denied business.
-- **403 Forbidden** thường phù hợp khi server nhận diện principal nhưng **không cho phép** action/resource; tùy API, một server có thể dùng response khác để tránh tiết lộ sự tồn tại tài nguyên.
-- **503 Service Unavailable** có thể được chọn khi registry/KMS/auth dependency đang gián đoạn; đây là **lỗi availability**, không nên cố tình báo “unknown client” như thể registry đã kết luận không tồn tại. Status cụ thể cần định nghĩa trong API policy.
-- **400 Bad Request** phù hợp với HTTP framing/header grammar bị lỗi trước authentication, tùy threat model có thể áp dụng response chung cho malformed credentials.
+- **401 Unauthorized** in HTTP semantics means the request lacks valid authentication credentials for the resource and normally includes a `WWW-Authenticate` challenge matching the scheme. Despite its name, 401 is primarily an **authentication** error, not business permission denial.
+- **403 Forbidden** usually fits when the server identified the principal yet **disallows** the action/resource; depending on the API, a server may choose another response to hide resource existence.
+- **503 Service Unavailable** may be returned when the registry/KMS/auth dependency is down; this is an **availability failure** and should not falsely report “unknown client” as if the registry confirmed absence. Exact status codes belong in API policy.
+- **400 Bad Request** fits malformed HTTP framing/header grammar before authentication, though threat models may unify public errors for malformed credentials.
 
-Ví dụ custom challenge:
+Example custom challenge:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -124,18 +124,18 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Authentication failed","status":401}
 ```
 
-`WWW-Authenticate` ở đây là minh họa scheme tùy chỉnh, **không** khiến một HTTP client mặc định tự biết ký HMAC. Không trả public:
+`WWW-Authenticate` here illustrates a custom scheme and **does not** cause standard HTTP clients to automatically sign HMACs. Never return publicly:
 
 ```json
 {"error":"unknown-client","clientId":"merchant-c-worker",
  "knownClients":["merchant-a-worker","merchant-b-worker"]}
 ```
 
-Không lộ danh sách client, secret references, key status, expected MAC, tên tenant hoặc “cần thử key ID nào”.
+Never leak client lists, secret references, key statuses, expected MACs, tenant names, or “which key ID to try”.
 
-### 2.3. Đừng dùng 403 trước khi có authenticated principal
+### 2.3. Never return 403 before establishing an authenticated principal
 
-Khi chưa có credential record, server chưa thể gắn một principal đã được chứng thực để nói “principal này không có quyền”. Một lỗi phổ biến:
+Without a credential record, the server has no verified principal to declare “this principal lacks permission”. A common bug:
 
 ```text
 if tenantFromUrl not in clientIdString:
@@ -144,20 +144,20 @@ else if credential unknown:
     return 401
 ```
 
-Cách này vừa trộn lẫn tự khai ID với authorization, vừa có thể tiết lộ quan hệ tenant-client. Đúng hơn, chỉ kiểm tra authorization theo **principal từ credential đã xác minh** và effective tenant sau khi auth đạt.
+This both mixes self-asserted IDs with authorization and leaks client–tenant relationships. Instead, evaluate authorization strictly from the **principal on the verified credential** and the effective tenant after authentication passes.
 
-## 3. Kiến trúc tra cứu client và credential
+## 3. Client and credential lookup architecture
 
-### 3.1. Tách client registry, credential record và secret manager
+### 3.1. Separating client registry, credential record, and secret manager
 
 ```mermaid
 flowchart TD
-    A["HTTP request chứa clientId, keyId và HMAC"] --> P["Strict parser / validation"]
+    A["HTTP request with clientId, keyId and HMAC"] --> P["Strict parser / validation"]
     P --> L["Credential lookup: expectedAudience + clientId + keyId"]
-    L --> D{"Có record hợp lệ?"}
-    D -->|Không có| U["Authentication denied: unknown client/key"]
+    L --> D{"Valid record exists?"}
+    D -->|Missing| U["Authentication denied: unknown client/key"]
     D -->|Registry unavailable| O["Fail closed / dependency failure"]
-    D -->|Có record| K["Policy: ACTIVE/RETIRING + deadline + algorithm"]
+    D -->|Found| K["Policy: ACTIVE/RETIRING + deadline + algorithm"]
     K -->|Invalid| U
     K -->|Permitted| S["Secret manager / HSM-backed service"]
     S --> V["Reconstruct canonical + HMAC compare"]
@@ -169,34 +169,34 @@ flowchart TD
     Z --> B["Business idempotency / transaction"]
 ```
 
-Một hệ thống có thể giữ **ClientDirectory** và **CredentialRegistry** riêng. ClientDirectory xác định client đã được cấp phép onboarding hay chưa; CredentialRegistry lưu nhiều key IDs/versions và secret references cho client. Nhưng **HMAC verifier cuối cùng vẫn cần đúng credential record đang được phép**, không chỉ có một dòng client tồn tại.
+A system may keep **ClientDirectory** and **CredentialRegistry** separate. ClientDirectory tracks whether a client has been approved and onboarded; CredentialRegistry holds key IDs/versions and secret references for that client. Ultimately, the **HMAC verifier still needs an exact permitted credential record**, not merely an existing client row.
 
-### 3.2. Dùng composite key cho từng audience
+### 3.2. Use a composite key per audience
 
-Tra cứu tối thiểu:
+Minimal lookup:
 
 ```text
 credential = registry.lookup(
-    expectedAudience,    // Từ server config/route, KHÔNG từ lời khai tin cậy.
+    expectedAudience,    // From server config/route, NOT a trusted claim.
     claimedClientId,     // Untrusted routing hint
     claimedKeyId         // Untrusted routing hint
 )
 ```
 
-Ví dụ:
+Examples:
 
-| Audience | Client ID | Key ID | Tình huống |
+| Audience | Client ID | Key ID | Outcome |
 | --- | --- | --- | --- |
-| `payments-api-prod` | `merchant-a-worker` | `kid_primary` | Hợp lệ nếu status/MAC/policy đạt. |
-| `payments-api-prod` | `merchant-b-worker` | `kid_primary` | **Cùng text key ID**, nhưng secret B và principal khác. |
-| `payments-api-staging` | `merchant-a-worker` | `kid_primary` | Khác audience và có thể secret khác. |
-| `payments-api-prod` | `merchant-c-worker` | `kid_primary` | Không có record ⇒ không xác thực. |
+| `payments-api-prod` | `merchant-a-worker` | `kid_primary` | Valid if status/MAC/policy pass. |
+| `payments-api-prod` | `merchant-b-worker` | `kid_primary` | **Identical key ID text**, yet separate secret B and different principal. |
+| `payments-api-staging` | `merchant-a-worker` | `kid_primary` | Different audience and potentially different secret. |
+| `payments-api-prod` | `merchant-c-worker` | `kid_primary` | No record ⇒ does not authenticate. |
 
-Nếu chỉ lookup bằng `keyId`, có thể chọn secret của một client khác hoặc sai môi trường. Nếu lấy audience từ một header người gửi tự khai mà không gắn vào service identity tin cậy, client staging có thể được thử ở production.
+Looking up by `keyId` alone risks picking another client's secret or the wrong environment. Deriving audience from a caller-asserted header untied to trusted service identity allows staging clients to probe production.
 
-### 3.3. Ba điều kiện không bao giờ được bỏ qua
+### 3.3. Three rules never to skip
 
-**Không có record → không có key để authenticate.**
+**No record → no key to authenticate.**
 
 ```java
 // Pseudocode
@@ -207,18 +207,18 @@ if (credential == null) {
 }
 ```
 
-**Không dùng default/global fallback secret.**
+**Never use a default/global fallback secret.**
 
 ```java
-// SAI: một HMAC key dùng cho các client chưa được đăng ký.
+// WRONG: a fallback HMAC key for unregistered clients.
 byte[] secret = credential != null
         ? credential.secret()
         : DEFAULT_HMAC_SECRET;
 ```
 
-Đây là lỗi nghiêm trọng: người biết default key có thể tự khai bất kỳ clientId nào rồi ký request; nếu server gắn principal từ lời khai thì thành **identity spoofing**. Dù default key chưa bị lộ, một shared key chung tạo blast radius rộng và làm mất khả năng phân quyền theo client.
+This is a critical flaw: anyone holding the default key can self-assert any `clientId` and sign requests; if the server derives its principal from that claim, it enables **identity spoofing**. Even before leaking, a shared default key widens blast radius and destroys per-client authorization.
 
-**Không thử tất cả client secrets đến khi một MAC khớp.**
+**Never try all client secrets until one MAC matches.**
 
 ```text
 for secret in everyRegisteredClientSecret:
@@ -226,37 +226,37 @@ for secret in everyRegisteredClientSecret:
         accept claimedClientId
 ```
 
-Thử tất cả key làm tăng CPU/DoS, mở rộng bề mặt timing/key oracle và có thể gán sai danh tính nếu MAC khớp với secret của client khác. Verifier nên **chỉ sử dụng secret record chính xác theo (audience, clientId, keyId)** và xây principal từ record đã xác minh.
+Scanning every key amplifies CPU/DoS, widens timing/key-oracle surfaces, and can misattribute identity if a MAC matches another client's secret. The verifier must **use only the exact secret record for `(audience, clientId, keyId)`** and build the principal from that verified record.
 
-### 3.4. Không có secret HMAC thì không thể “xác minh chữ ký thử”
+### 3.4. Without an HMAC secret, you cannot “tentatively verify a signature”
 
-Một số hệ thống muốn “dùng signature để nhận ra client dù chưa đăng ký”. Với shared-secret HMAC, signature không mang public key hoặc danh tính có thể xác minh độc lập. Không thể chứng minh bên gửi sở hữu một credential của hệ thống nếu **chưa có khóa đối chiếu được cấp và tin cậy**.
+Some designs try to “use the signature to recognize a client even before registration”. With shared-secret HMAC, signatures carry no public key or independently verifiable identity. You cannot prove the sender owns a system credential **before an issued, trusted verification key exists**.
 
-Có thể có các giao thức đăng ký riêng với chứng thư, workload identity, mTLS, OAuth client credentials hoặc human/admin approval, nhưng đó là **trust anchor khác**, không phải lấy một MAC không có registry record làm bằng chứng client hợp lệ.
+Separate enrollment protocols may use certificates, workload identity, mTLS, OAuth client credentials, or human/admin approval—those are **different trust anchors**, not treating a MAC lacking a registry record as proof of a valid client.
 
-## 4. Authorization header và hợp đồng canonical cho nhiều client
+## 4. Authorization header and canonical contract for multiple clients
 
-### 4.1. Scheme HMAC tùy chỉnh của bài
+### 4.1. Custom HMAC scheme for this lesson
 
-Định nghĩa một hợp đồng `multi-client-v1` dùng HMAC-SHA256:
+Define a `multi-client-v1` contract using HMAC-SHA256:
 
 ```http
 Authorization: HMAC-SHA256 clientId="merchant-a-worker", keyId="kid_primary", timestamp="1700000000", nonce="<22-char-base64url>", signature="<43-char-base64url>"
 ```
 
-| Tham số | Cú pháp giá trị được chấp nhận | Ý nghĩa |
+| Parameter | Accepted value syntax | Meaning |
 | --- | --- | --- |
-| `clientId` | `[A-Za-z0-9_-]{1,64}` | Danh tính **được khai**, không tin trước MAC. |
-| `keyId` | `[A-Za-z0-9_-]{1,64}` | ID record của client, case-sensitive. |
-| `timestamp` | `[1-9][0-9]{0,11}` | Unix epoch seconds decimal canonical. |
-| `nonce` | `[A-Za-z0-9_-]{22}`, canonical Base64URL 16 byte | Attempt-specific replay protection. |
-| `signature` | `[A-Za-z0-9_-]{43}`, canonical Base64URL 32 byte | MAC HMAC-SHA256 trên canonical bytes. |
+| `clientId` | `[A-Za-z0-9_-]{1,64}` | **Claimed** identity, untrusted before MAC. |
+| `keyId` | `[A-Za-z0-9_-]{1,64}` | Client's key record ID, case-sensitive. |
+| `timestamp` | `[1-9][0-9]{0,11}` | Canonical decimal Unix epoch seconds. |
+| `nonce` | `[A-Za-z0-9_-]{22}`, canonical 16-byte Base64URL | Attempt-specific replay protection. |
+| `signature` | `[A-Za-z0-9_-]{43}`, canonical 32-byte Base64URL | HMAC-SHA256 MAC over canonical bytes. |
 
-Các **tên** auth-params và tên scheme xử lý không phân biệt hoa/thường theo HTTP authentication syntax, còn **giá trị** client ID, key ID, nonce, signature **phân biệt hoa/thường** theo contract.
+Auth-param **names** and scheme name are matched case-insensitively per HTTP authentication syntax, while client ID, key ID, nonce, and signature **values are case-sensitive** per contract.
 
-Ví dụ chỉ nhận giá trị trong quoted ASCII allowlist; không cho dấu phẩy, escape hoặc Unicode trong auth-param values. Đây là **tập con có chủ đích**, không phải parser tổng quát cho mọi HTTP authentication scheme. Nếu mở rộng grammar, phải dùng parser hỗ trợ đầy đủ và tránh `String.split(",")` tùy tiện.
+The example accepts only values from a quoted ASCII allowlist, disallowing commas, escapes, or Unicode inside auth-param values. This is an **intentional subset**, not a general parser for all HTTP authentication schemes. Expanding the grammar requires a full parser rather than naive `String.split(",")`.
 
-### 4.2. Canonical request 12 dòng, không có chữ ký trong input
+### 4.2. 12-line canonical request, excluding the signature from input
 
 Request:
 
@@ -271,7 +271,7 @@ X-Content-SHA256: <sha256-body>
 {"amount":50000,"currency":"VND"}
 ```
 
-Canonical `multi-client-v1` gồm **12 dòng UTF-8**, nối LF `\n`, không có LF cuối:
+Canonical `multi-client-v1` has **12 UTF-8 lines**, joined by LF `\n`, with no trailing LF:
 
 ```text
 HMAC-SHA256
@@ -288,19 +288,19 @@ application/json
 <nonce-base64url>
 ```
 
-| Dòng | Trường | Ràng buộc |
+| Line | Field | Binding |
 | --- | --- | --- |
-| 1 | HMAC-SHA256 | Algorithm pinning, không downgrade. |
+| 1 | HMAC-SHA256 | Algorithm pinning, no downgrade. |
 | 2 | `multi-client-v1` | Versioned canonical contract. |
-| 3 | `payments-api-prod` | Audience từ server policy, chống cross-service use. |
-| **4** | **`clientId`** | Ràng buộc ID client đã khai vào HMAC. |
-| **5** | **`keyId`** | Ràng buộc đúng key record vào HMAC. |
-| 6–7 | Method, raw request-target | Chính xác theo transport contract, chống thay resource/tenant. |
-| 8–9 | Content-Type, SHA-256 exact body | Không biến đổi JSON rồi hash lại theo object. |
-| 10 | Idempotency-Key | Operation identity giữ ổn định qua retry. |
-| 11–12 | Timestamp, nonce | Freshness và replay protection cho signed attempt. |
+| 3 | `payments-api-prod` | Server-policy audience, prevents cross-service use. |
+| **4** | **`clientId`** | Binds claimed client ID into HMAC. |
+| **5** | **`keyId`** | Binds exact key record into HMAC. |
+| 6–7 | Method, raw request-target | Exact per transport contract; prevents changing resource/tenant. |
+| 8–9 | Content-Type, SHA-256 of exact body | Never transforms JSON and re-hashes from object. |
+| 10 | Idempotency-Key | Stable operation identity across retries. |
+| 11–12 | Timestamp, nonce | Freshness and replay protection per signed attempt. |
 
-Công thức:
+Formula:
 
 ```text
 bodyHash = Base64URL_NoPadding(SHA256(exactBodyBytes))
@@ -310,11 +310,11 @@ signature = Base64URL_NoPadding(
 )
 ```
 
-**Không** đưa toàn bộ text `Authorization` (chứa chính `signature`) vào HMAC input vì sẽ sinh tham chiếu vòng. Parser trích các trường được ký, verifier dùng **exact method/raw URI/content type/body bytes thực nhận** và registry record tương ứng để dựng lại canonical. Header `Idempotency-Key` ảnh hưởng side effect nên **phải nằm trong canonical contract** khi được áp dụng.
+**Do not** feed the full `Authorization` text (which contains `signature` itself) into HMAC input, as that creates a circular dependency. The parser extracts the signed fields, and the verifier uses the **actually received method/raw URI/content type/body bytes** and matching registry record to reconstruct the canonical text. `Idempotency-Key` affects side effects and therefore **belongs in the canonical contract** when used.
 
-### 4.3. Không dùng clientId tự khai để xác định authority
+### 4.3. Never derive authority from a self-asserted clientId
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
 ```text
 if request.clientId == "merchant-a-worker":
@@ -323,85 +323,85 @@ else:
     authorize(defaultTenant="merchant-b")
 ```
 
-Ngay cả khi `clientId` trông giống tenant, đây vẫn là dữ liệu chưa được chứng thực. Chỉ sau khi HMAC xác minh bằng secret của record hợp lệ mới lấy `authenticatedPrincipal` và `allowedTenants` từ registry/policy:
+Even if `clientId` looks like a tenant name, it remains unverified data. Only after HMAC verifies with the secret from a valid record should `authenticatedPrincipal` and `allowedTenants` be read from the registry/policy:
 
 ```text
 claimedClientId -> credential lookup -> valid HMAC
                -> registry.principalId -> tenant authorization
 ```
 
-Một client có thể đổi tên/đổi `keyId` trong rotation mà vẫn cùng principal; **authorization không được gắn chặt vào text key ID**.
+A client can rename or rotate `keyId` while keeping the same principal; **authorization must not couple tightly to key ID strings**.
 
-## 5. Từ chối client chưa đăng ký: thứ tự và fail-closed
+## 5. Rejecting unregistered clients: ordering and fail-closed handling
 
-### 5.1. Một trình tự xử lý rõ ràng
+### 5.1. An explicit processing sequence
 
 ```text
 1. HTTP adapter:
    - Reject invalid framing, duplicate Authorization, Content-Type,
-     Idempotency-Key hoặc X-Content-SHA256 theo contract.
-   - Giới hạn độ dài header/body và chặn injection/ambiguous parsing.
+     Idempotency-Key, or X-Content-SHA256 per contract.
+   - Bound header/body lengths and block injection/ambiguous parsing.
 
 2. Strict parse:
-   - Require HMAC-SHA256 scheme, đủ đúng auth-params.
-   - Reject duplicate parameter names (keyId và KEYID cũng là trùng).
+   - Require HMAC-SHA256 scheme and exact required auth-params.
+   - Reject duplicate parameter names (keyId and KEYID are also duplicates).
    - Validate clientId/keyId grammar, timestamp, nonce, signature.
-   - Tất cả parsed clientId/keyId vẫn là UNTRUSTED.
+   - All parsed clientId/keyId remain UNTRUSTED.
 
 3. Credential lookup:
-   - Dùng expectedAudience từ server; tìm đúng (audience, clientId, keyId).
-   - Không có record -> reject authentication.
-   - Store unavailable -> fail closed, báo dependency failure nội bộ.
+   - Use server's expectedAudience; find exact (audience, clientId, keyId).
+   - Missing record -> reject authentication.
+   - Store unavailable -> fail closed, report internal dependency failure.
 
 4. Credential policy:
-   - Kiểm tra ACTIVE/RETIRING, notBefore/verifyUntil, algorithm/version.
+   - Check ACTIVE/RETIRING, notBefore/verifyUntil, algorithm/version.
    - REVOKED/expired/ISSUED -> reject.
 
 5. Cryptography:
-   - Recompute body SHA-256 trên exact bytes.
-   - Rebuild canonical từ request đã nhận, trong đó có clientId/keyId.
-   - HMAC-SHA256 với raw secret đúng record.
-   - Strict-decode supplied MAC về 32 byte.
-   - So qua MessageDigest.isEqual.
+   - Recompute body SHA-256 over exact bytes.
+   - Rebuild canonical from received request including clientId/keyId.
+   - HMAC-SHA256 with raw secret from exact record.
+   - Strict-decode supplied MAC to 32 bytes.
+   - Compare via MessageDigest.isEqual.
 
 6. Attempt anti-replay:
-   - Kiểm tra timestamp với server Clock.
-   - Atomic claim nonce scope theo audience + authenticated principal.
-   - Replay/window invalid/store unavailable -> reject.
+   - Check timestamp against server Clock.
+   - Atomically claim nonce scoped by audience + authenticated principal.
+   - Replay/bad window/store unavailable -> reject.
 
 7. Authenticated principal -> authorization -> business transaction.
 ```
 
-Vị trí kiểm tra timestamp trước/sau MAC có thể thay đổi theo threat model/giới hạn tài nguyên nếu không cấp quyền trước MAC; **tuyệt đối không claim nonce hoặc tạo authenticated principal trước khi xác minh MAC**. Trong demo Java, kiểm tra freshness trước phép HMAC để giảm tính toán khi timestamp sai, nhưng không suy ra client đã đăng ký chỉ từ việc timestamp đúng.
+Whether timestamp freshness runs before or after MAC can vary by threat model and resource limits, provided no privileges are granted before MAC; **never claim a nonce or establish an authenticated principal before verifying the MAC**. In the Java demo, freshness is checked before HMAC to save work on stale timestamps, without treating a valid timestamp as proof of registration.
 
-### 5.2. Phân biệt NOT_FOUND với dependency failure
+### 5.2. Distinguishing NOT_FOUND from dependency failures
 
-Một truy vấn registry có ít nhất ba loại kết quả:
+A registry query has at least three outcome classes:
 
 ```text
 FOUND(record)
-NOT_FOUND (tra thành công, chắc chắn không có credential)
+NOT_FOUND (lookup succeeded, credential definitively absent)
 UNAVAILABLE / TIMEOUT / STALE_UNTRUSTED
 ```
 
-Không viết:
+Never write:
 
 ```java
-// SAI: mọi exception được hiểu là client chưa đăng ký.
+// WRONG: every exception is treated as an unregistered client.
 try {
     return registry.lookup(audience, clientId, keyId);
 } catch (Exception ignored) {
-    return null; // Không biết sự cố hay thực sự không có.
+    return null; // Cannot tell outage from genuine absence.
 }
 ```
 
-Nếu registry đang timeout, một client hợp lệ sẽ bị báo sai là unknown, đồng thời đội vận hành không nhìn thấy availability incident. Nguy hiểm hơn, một số code chuyển lỗi lookup sang fallback secret cho “dịch vụ vẫn chạy”.
+If the registry times out, valid clients get misreported as unknown while operations misses the availability outage. Worse, some implementations turn lookup failures into a fallback secret “to keep the service running”.
 
-Policy an toàn: **không thể chứng minh credential hợp lệ → không authenticate**. Có thể trả `503`/retryable error cho dependency outage với giới hạn backoff, nhưng **không mở đường xác thực bằng secret mặc định**. Nếu policy cho phép cache khi registry unavailable, phải có **signed/authoritative revocation state, bounded validity và rõ ràng về stale-cache risk**; đặc biệt với credential bị revoke, không chấp nhận cache cũ không đáp ứng SLA.
+Safe policy: **cannot prove credential validity → do not authenticate**. Return `503`/retryable dependency error with bounded backoff, and **never open an authentication path with a default secret**. If policy permits caching during registry outages, require **signed/authoritative revocation state, bounded validity, and explicit stale-cache risk acceptance**; especially for revoked credentials, never honor stale caches violating SLA.
 
-### 5.3. Đừng cho client tự đăng ký ở endpoint có side effect
+### 5.3. Never let clients self-register on a side-effecting endpoint
 
-Một lỗi bootstrap:
+A bootstrap flaw:
 
 ```text
 if clientId not found:
@@ -409,25 +409,25 @@ if clientId not found:
     accept(request)
 ```
 
-Nó biến một HTTP request chưa được xác thực thành **provisioning authority**. Bất kỳ ai có thể gửi một secret của chính họ sẽ tự trở thành “client đăng ký” rồi gọi endpoint.
+This turns an unauthenticated HTTP request into a **provisioning authority**. Anyone can supply their own secret, become a “registered client”, and invoke the endpoint.
 
-**Enrollment phải là workflow riêng**, có identity/approval độc lập. Một request HMAC bình thường chỉ được verify với credential đã được authority cấp, không tự tạo credential từ dữ liệu do request cung cấp.
+**Enrollment must be a separate workflow** with independent identity/approval. Regular HMAC requests must only verify against authority-issued credentials, never creating credentials from request-supplied data.
 
-## 6. Client chưa đăng ký và phòng chống enumeration, timing oracle
+## 6. Unregistered clients and preventing enumeration and timing oracles
 
-### 6.1. Vì sao public response không nên tiết lộ ID tồn tại?
+### 6.1. Why should public responses not reveal ID existence?
 
-Nếu API trả:
+If an API returns:
 
 ```text
-clientId không tồn tại       -> 404 Client unknown
-clientId tồn tại, keyId sai  -> 401 Unknown keyId
-keyId có thật, MAC sai       -> 401 Invalid signature for known key
+clientId missing             -> 404 Client unknown
+clientId exists, keyId wrong -> 401 Unknown keyId
+keyId exists, MAC wrong      -> 401 Invalid signature for known key
 ```
 
-người ngoài có thể thử hàng nghìn client IDs để **liệt kê đối tác**, suy cấu trúc môi trường, trạng thái luân chuyển khóa hoặc kết hợp với metadata đã rò. Một client ID thường không phải secret, nhưng enumeration vẫn có thể hỗ trợ targeted attacks/social engineering.
+outsiders can probe thousands of client IDs to **enumerate partners**, infer environment naming, track key rotation states, or correlate leaked metadata. Client IDs are usually not secrets, yet enumeration aids targeted attacks and social engineering.
 
-Nên cân nhắc response công khai thống nhất cho các credential không xác thực:
+Use a uniform public response for unauthenticated credentials:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -438,31 +438,31 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Authentication failed","status":401}
 ```
 
-Trong log nội bộ có quyền giới hạn, vẫn có thể ghi **loại lỗi** và correlation ID, ví dụ `NO_CREDENTIAL_RECORD` hoặc `BAD_MAC`, với chính sách tránh lộ danh sách client, raw `Authorization`, secret, expected MAC và PII. Không công khai `registry.lookup(...).toString()` trong response.
+In access-controlled internal logs, record the **error category** and correlation ID—such as `NO_CREDENTIAL_RECORD` or `BAD_MAC`—while avoiding dumping client lists, raw `Authorization`, secrets, expected MACs, or PII. Never expose `registry.lookup(...).toString()` in responses.
 
-### 6.2. Timing differences có thể trở thành oracle
+### 6.2. Timing differences can become an oracle
 
-Khi record không tồn tại, verifier thường trả rất nhanh. Khi record tồn tại, server còn phải lấy secret, hash body và tính HMAC, nên latency có thể khác. Đối thủ đo nhiều lần có thể suy đoán một client ID hoặc key ID đang được đăng ký, tùy môi trường mạng và threat model.
+When no record exists, the verifier often returns quickly. When a record exists, the server fetches the secret, hashes the body, and computes the HMAC, altering latency. An adversary sampling repeatedly may infer whether a client ID or key ID is registered, depending on network noise and threat model.
 
-**Không thể giải quyết triệt để bằng cách cố sleep một số mili giây cố định.** Hạ tầng load balancer, cache, GC, secret manager và gateway tạo nhiễu timing. Những biện pháp phù hợp gồm:
+**You cannot truly solve this by sleeping a fixed number of milliseconds.** Load balancers, caches, GC, secret managers, and gateways introduce timing noise. Appropriate mitigations include:
 
-- Giới hạn số request, kích thước input, số lookup đồng thời, quota theo nguồn và bảo vệ registry.
-- Không đưa lý do chính xác của unknown client/key/status lên HTTP response.
-- Dùng **`MessageDigest.isEqual`** trên raw MAC bytes khi có credential hợp lệ.
-- Cân nhắc **dummy HMAC với key giả độc lập cố định của server** cho đường NOT_FOUND để giảm sự khác biệt đơn giản giữa found/not-found, nếu threat model và performance review yêu cầu.
-- Không để dummy HMAC dẫn đến **authentication success** và không tạo authenticated principal cho client chưa đăng ký.
-- Theo dõi lỗi lookup bất thường, đặc biệt các dải ID tăng dần hoặc request tạo từ nhiều địa chỉ.
+- Rate limits, input size caps, concurrent lookup caps, per-source quotas, and registry protection.
+- Omitting exact unknown-client/key/status reasons from HTTP responses.
+- Using **`MessageDigest.isEqual`** on raw MAC bytes when a valid credential exists.
+- Considering a **dummy HMAC with a fixed independent server-side dummy key** on the `NOT_FOUND` path to reduce coarse timing differences between found/not-found, if threat modeling and performance reviews call for it.
+- Ensuring the dummy HMAC can **never lead to authentication success** or yield an authenticated principal for an unregistered client.
+- Alerting on anomalous lookup misses, especially sequential ID scans or distributed probing.
 
-Dummy HMAC chỉ là **biện pháp giảm lộ timing trong một phạm vi hẹp**. Nó không bảo đảm constant-time toàn endpoint và có thể bị lợi dụng để tăng CPU nếu không giới hạn lưu lượng.
+Dummy HMAC is only a **narrow timing-leak mitigation**. It does not make the entire endpoint constant-time and can be abused to burn CPU without traffic limits.
 
-### 6.3. Phân biệt response công khai với chẩn đoán nội bộ
+### 6.3. Separating public responses from internal diagnostics
 
-Cấu trúc phân tầng:
+Layered structure:
 
 ```text
 Public HTTP verdict:
   401 Authentication failed
-  403 Forbidden (principal đã được xác thực nhưng không có quyền)
+  403 Forbidden (principal authenticated yet lacks permission)
   503 Authentication service unavailable (dependency outage)
 
 Private audit/metric category:
@@ -477,76 +477,76 @@ Private audit/metric category:
   AUTHORIZATION_DENIED
 ```
 
-Thậm chí category nội bộ cũng cần **scope/tracing privacy policy**. Metrics nên dùng nhóm lỗi thay vì `clientId`/`keyId` đầy đủ làm high-cardinality labels. Tránh tạo một dashboard public liệt kê tất cả khách hàng đăng ký.
+Even internal categories need a **scope/tracing privacy policy**. Metrics should use error buckets rather than full `clientId`/`keyId` values as high-cardinality labels. Avoid public dashboards listing every registered customer.
 
-## 7. Đăng ký client hợp lệ: onboarding và cấp credential tách khỏi request HMAC
+## 7. Registering legitimate clients: separating onboarding and credential issuance from HMAC requests
 
-### 7.1. Vì sao enrollment phải có trust anchor khác?
+### 7.1. Why must enrollment have a different trust anchor?
 
-Một client mới **chưa có shared secret do hệ thống cấp**, nên nó không thể chứng minh quyền đăng ký bằng một HMAC trên API nghiệp vụ. Nếu API tự cấp credential khi client tự khai ID, attacker có thể đăng ký giả danh và nhận quyền.
+A new client **does not yet hold a system-issued shared secret**, so it cannot prove registration eligibility via an HMAC on the business API. If the API auto-issues credentials whenever a client claims an ID, attackers can register impersonations and gain privileges.
 
-Một enrollment workflow thường sử dụng một hoặc nhiều cơ chế độc lập:
+An enrollment workflow typically relies on one or more independent mechanisms:
 
-- Human/organization approval cùng quản trị partner contract.
-- Workload identity của nền tảng, mTLS với certificate đã được tin cậy hoặc OAuth/OIDC identity được cấp.
-- Ticket change/approval có owner, scopes/tenants được xác định trước.
-- Một kênh provisioning đã xác thực để giao secret **một lần** cho đúng client.
+- Human/organizational approval tied to a partner contract.
+- Platform workload identity, mTLS with a trusted certificate, or an issued OAuth/OIDC identity.
+- Change/approval tickets with pre-defined owner, scopes, and tenants.
+- An authenticated provisioning channel delivering the secret **once** to the right client.
 
-Các cơ chế này không nhất thiết phải dùng đồng thời; lựa chọn phụ thuộc tổ chức và threat model. **Điểm chung** là quyền đăng ký/nhận secret không được suy ra từ một request HMAC chưa xác thực.
+Not all mechanisms are required simultaneously; the choice depends on the organization and threat model. The **common rule** is that registration rights and secret delivery must never be derived from an unauthenticated HMAC request.
 
-### 7.2. Một state machine onboarding tối thiểu
+### 7.2. Minimal onboarding state machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: Client xin đăng ký qua trust channel khác
-    REQUESTED --> APPROVED: Xác minh identity, owner và scope
-    REQUESTED --> REJECTED: Không đáp ứng policy
-    APPROVED --> PROVISIONED: Sinh ID, secret, lưu registry bảo vệ
-    PROVISIONED --> ACTIVE: Phân phối và kích hoạt sau validation
+    [*] --> REQUESTED: Client requests registration via another trusted channel
+    REQUESTED --> APPROVED: Verify identity, owner, and scope
+    REQUESTED --> REJECTED: Fails policy
+    APPROVED --> PROVISIONED: Generate ID, secret, store in protected registry
+    PROVISIONED --> ACTIVE: Deliver and activate after validation
     ACTIVE --> RETIRING: Planned key rotation
-    RETIRING --> REVOKED: Cutover hoặc revoke
-    ACTIVE --> REVOKED: Compromise/revoke khẩn cấp
-    PROVISIONED --> REVOKED: Hủy credential không sử dụng
+    RETIRING --> REVOKED: Cutover or revoke
+    ACTIVE --> REVOKED: Emergency compromise/revocation
+    PROVISIONED --> REVOKED: Cancel unused credential
 ```
 
-`REQUESTED` hoặc `PROVISIONED` **không phải ACTIVE**. Nếu một đối tác mới được approve nhưng chưa nhận key hoặc verifier chưa sẵn sàng, request bằng `keyId` chưa được kích hoạt phải bị từ chối. Đừng cho qua chỉ vì có ticket “sắp onboard”.
+`REQUESTED` or `PROVISIONED` **is not ACTIVE**. If a new partner was approved yet has not received its key or verifiers are not ready, requests using the unactivated `keyId` must be rejected. Never let requests pass just because a ticket says “onboarding soon”.
 
-### 7.3. Quy trình provision theo nguyên tắc least privilege
+### 7.3. Least-privilege provisioning workflow
 
-1. **Xác minh đối tác/workload** bằng cơ chế độc lập. Phê duyệt `audience`, `principalId`, tenant và actions; không để client tự gắn `role=admin`.
-2. **Cấp `clientId`** trong namespace phù hợp, với unique ownership.
-3. **Sinh `keyId` opaque** và **raw HMAC secret** độc lập bằng CSPRNG; không dùng ID hoặc text Base64URL như secret.
-4. **Lưu raw secret an toàn** (secret manager, KMS/HSM-backed service hoặc storage có quyền tối thiểu). Registry ánh xạ `(audience, clientId, keyId) → secretReference + principal + scopes + status`.
-5. **Giao credential qua kênh bảo vệ**, hạn chế số lần hiển thị, không log secret trong UI/gateway/CI.
-6. **Kích hoạt đúng thời điểm**, đồng bộ tới các verifier; test một request ký thật trong môi trường test/canary.
-7. **Thử quyền:** client hợp lệ ở tenant được phép, bị reject ở tenant khác; không cho credential chỉ vì onboarding “thành công” truy cập mọi resource.
-8. **Thiết lập lifecycle:** key rotation deadline, revoke, audit, lưu vết cấu hình/approval và quy trình support.
+1. **Verify the partner/workload** via an independent mechanism. Approve `audience`, `principalId`, tenant, and actions; never let clients self-attach `role=admin`.
+2. **Assign `clientId`** in the proper namespace with unique ownership.
+3. **Generate an opaque `keyId`** and an **independent raw HMAC secret** using a CSPRNG; never use IDs or Base64URL text as secrets.
+4. **Store the raw secret securely** (secret manager, KMS/HSM-backed service, or least-privilege store). Registry maps `(audience, clientId, keyId) → secretReference + principal + scopes + status`.
+5. **Deliver the credential over a protected channel**, limiting view count and never logging secrets in UI/gateway/CI.
+6. **Activate at the proper time**, syncing to all verifiers; test a real signed request in test/canary.
+7. **Test authorization:** valid client succeeds in its allowed tenant and fails in another tenant; onboarding “succeeding” never grants access to every resource.
+8. **Configure lifecycle:** rotation deadlines, revocation, auditing, config/approval history, and support procedures.
 
-### 7.4. Registration race và eventual consistency
+### 7.4. Registration races and eventual consistency
 
-Giả sử issuer vừa tạo client C ở primary registry, nhưng một region chưa nhận key:
+Suppose the issuer just created client C in the primary registry, yet one region has not received the key:
 
 ```text
 T0  Registry primary: (payments-api-prod, C, K) -> ACTIVE
 T1  Gateway region A: registry revision 21 -> FOUND
 T1  Gateway region B: registry revision 20 -> NOT_FOUND
-T2  Client C gửi hai request qua load balancer
-    -> Region A accept nếu HMAC đúng
-    -> Region B reject "Authentication failed"
+T2  Client C sends two requests through load balancer
+    -> Region A accepts if HMAC matches
+    -> Region B rejects "Authentication failed"
 ```
 
-Đây có thể là vấn đề **propagation/rollout**, không phải bằng chứng client C chưa được approve hoặc attacker. Hướng đúng:
+This can be a **propagation/rollout** issue rather than proof C is unapproved or malicious. Right approach:
 
-- Không phát thông báo “client ready” cho tới khi các verifier/region dự kiến **đã nhận credential** và test đạt.
-- Dùng revision/generation của registry để kiểm tra đồng bộ; canary trước traffic thật.
-- Phân biệt NOT_FOUND từ **authority đáng tin** với NOT_FOUND từ **stale replica không bảo đảm freshness**.
-- Hạn chế negative caching cho unknown ID trong giai đoạn onboarding; TTL/invalidation hợp lý.
-- Khi một region chưa sẵn sàng, có thể định tuyến tới region đã sẵn sàng theo policy hoặc trả lỗi retryable có kiểm soát; **không dùng fallback secret**.
-- Với key revoke/compromise, **stale ACTIVE** nguy hiểm hơn false unknown: chọn revocation SLA và consistency phù hợp, fail closed nếu không chứng minh trạng thái.
+- Do not announce “client ready” until expected verifiers/regions **have received the credential** and passed checks.
+- Track registry revisions/generations to verify synchronization; canary before live traffic.
+- Distinguish `NOT_FOUND` from a **trusted authority** vs. `NOT_FOUND` from a **stale replica without freshness guarantees**.
+- Bound negative caching of unknown IDs during onboarding with sensible TTLs/invalidation.
+- While a region lags, route to ready regions per policy or return controlled retryable errors; **never use a fallback secret**.
+- For key revocation/compromise, **stale ACTIVE** is far more dangerous than false unknown: pick revocation SLAs and consistency accordingly, failing closed when state cannot be proved.
 
-### 7.5. Quản lý nhiều client và nhiều key IDs trong một principal
+### 7.5. Managing multiple clients and multiple key IDs under one principal
 
-Một client được đăng ký có thể có K_old và K_new cho rotation. Client ID vẫn giữ nguyên; key ID thay đổi theo phiên bản:
+A registered client can hold K_old and K_new during rotation. Client ID stays constant; key ID changes per version:
 
 ```text
 ClientDirectory:
@@ -557,23 +557,23 @@ CredentialRegistry:
   (payments-api-prod, merchant-a-worker, K_new) -> ACTIVE
 ```
 
-**Không coi một key ID lạ là client mới** nếu client đã có các key khác; nhưng về authentication, request khai K_unknown vẫn phải bị từ chối. **Không thử K_old/K_new cho request tự khai K_unknown**. Để debug, client nên kiểm tra lại key ID và key status qua kênh quản trị đã xác thực.
+**Do not treat an unknown key ID as a new client** when the client already holds other keys; for authentication, requests claiming K_unknown must still be rejected. **Never try K_old/K_new for a request asserting K_unknown**. To debug, the client should inspect its key ID and key status through an authenticated admin channel.
 
-## 8. Java 17: client đã đăng ký và chưa đăng ký qua một verifier chung
+## 8. Java 17: registered and unregistered clients through one shared verifier
 
-Ví dụ `MultiClientUnknownDemo.java` mô phỏng HTTP request bằng các record Java. Nó không mở socket; thay vào đó `WireRequest` giữ **danh sách field line Authorization** để phát hiện header trùng, và `Operation` giữ method/raw URI/Content-Type/body/Idempotency-Key.
+`MultiClientUnknownDemo.java` models HTTP requests using Java records. It opens no sockets; instead `WireRequest` preserves a **list of `Authorization` field lines** to detect duplicate headers, and `Operation` holds method/raw URI/Content-Type/body/Idempotency-Key.
 
-Các mục tiêu chính:
+Core goals:
 
-- Hai clients `merchant-a-worker` và `merchant-b-worker` có thể có **cùng key ID text** `kid_shared` nhưng có **secret độc lập** và principal/tenant khác nhau.
-- `merchant-c-worker` tự sinh secret, tự ký một HMAC **toán học đúng** bằng secret của chính nó, nhưng **không có registry record** ⇒ authentication bị từ chối.
-- Đổi `clientId` từ A sang B và giữ signature của A phải fail, dù cả hai key ID trùng text.
-- Một key bị `ISSUED`/`REVOKED` không được chấp nhận dù HMAC từ raw secret vẫn tính được.
-- Lỗi registry unavailable không được chuyển sang “cho phép client lạ” hoặc default key.
-- MAC đúng chỉ tạo authenticated principal để xét tenant; không tự cho phép payout ở tenant khác.
-- Timestamp/nonce được kiểm tra, claim nonce chỉ sau khi MAC đúng; demo dùng RAM, **không phù hợp production**.
+- Registered clients `merchant-a-worker` and `merchant-b-worker` can share the **same key ID text** `kid_shared` while having **independent secrets** and distinct principals/tenants.
+- `merchant-c-worker` generates its own secret and signs a **mathematically valid** HMAC with its own secret, yet **has no registry record** ⇒ authentication is rejected.
+- Changing `clientId` from A to B while keeping A's signature must fail, even with identical key ID text.
+- `ISSUED`/`REVOKED` keys must be rejected even if HMACs compute from raw secrets.
+- Registry unavailable errors must never turn into “allow unknown client” or a default key.
+- Valid MAC establishes only the authenticated principal for tenant checks; it never permits payouts in another tenant.
+- Timestamps/nonces are checked, claiming nonces only after valid MAC; the demo uses RAM and is **not production-ready**.
 
-### 8.1. Mã Java 17 hoàn chỉnh
+### 8.1. Complete Java 17 code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -611,7 +611,7 @@ public final class MultiClientUnknownDemo {
     private static final Pattern TARGET =
             Pattern.compile("/v1/payouts\\?tenant=[A-Za-z0-9_-]{1,64}");
 
-    // Chỉ nhận tập con auth-param với quoted ASCII safe values.
+    // Accepts only auth-param subset with quoted ASCII-safe values.
     private static final Pattern SCHEME = Pattern.compile(
             "(?i)^HMAC-SHA256[ \\t]+(.+)$");
     private static final Pattern PARAM = Pattern.compile(
@@ -704,7 +704,7 @@ public final class MultiClientUnknownDemo {
         void setAvailable(boolean next) {
             available = next;
         }
-        // Demo, không có secret manager, replication, status revision.
+        // Demo only: no secret manager, replication, status revision.
     }
 
     static final class DemoNonceStore {
@@ -714,7 +714,7 @@ public final class MultiClientUnknownDemo {
         boolean claim(String principal, String nonce) {
             return used.add(AUDIENCE + "|" + principal + "|" + nonce);
         }
-        // Không có TTL/durability/failover, chỉ trong một JVM.
+        // No TTL/durability/failover, single JVM only.
     }
 
     static byte[] randomBytes(SecureRandom random, int count) {
@@ -783,7 +783,7 @@ public final class MultiClientUnknownDemo {
                     "Unsupported authentication scheme");
         }
 
-        // Với contract này, quoted values không thể có comma/escape.
+        // Under this contract, quoted values cannot contain commas/escapes.
         String[] parts = scheme.group(1).split(",", -1);
         if (parts.length != 5) {
             throw new IllegalArgumentException(
@@ -876,8 +876,8 @@ public final class MultiClientUnknownDemo {
                 + "signature=\"" + auth.signature() + "\"";
     }
 
-    // Signer chỉ mô phỏng thuật toán. Client chưa đăng ký vẫn
-    // TỰ tính được MAC của chính secret, nhưng verifier không tin nó.
+    // Signer only simulates the algorithm. An unregistered client can
+    // compute a MAC with its own secret, yet the verifier distrusts it.
     static WireRequest sign(
             Credential credential, Operation operation,
             Clock clock, SecureRandom random)
@@ -912,12 +912,12 @@ public final class MultiClientUnknownDemo {
             AuthFields auth =
                     parseAuthorization(received.authorizationHeaders());
 
-            // clientId/keyId chưa đáng tin: chỉ dùng để lookup.
+            // clientId/keyId are untrusted: used for lookup only.
             CredentialKey lookup = new CredentialKey(
                     AUDIENCE, auth.clientId(), auth.keyId());
             Credential record = registry.lookup(lookup);
             if (record == null || record.status() != Status.ACTIVE) {
-                // Không có default secret, không thử key client khác.
+                // No default secret, never try another client's key.
                 return Verdict.AUTHENTICATION_FAILED;
             }
 
@@ -949,7 +949,7 @@ public final class MultiClientUnknownDemo {
                 return Verdict.AUTHENTICATION_FAILED;
             }
 
-            // Chỉ MAC hợp lệ mới tạo principal và claim nonce.
+            // Only a valid MAC yields principal and claims nonce.
             if (!nonces.claim(record.principalId(), auth.nonce())) {
                 return Verdict.REPLAYED;
             }
@@ -962,7 +962,7 @@ public final class MultiClientUnknownDemo {
             }
             return Verdict.ACCEPTED;
         } catch (RegistryUnavailable ex) {
-            // KHÔNG giả là unknown client, KHÔNG fallback.
+            // DO NOT pretend unknown client, DO NOT fallback.
             return Verdict.DEPENDENCY_UNAVAILABLE;
         } catch (IllegalArgumentException | ArithmeticException ex) {
             return Verdict.INVALID_INPUT;
@@ -977,7 +977,7 @@ public final class MultiClientUnknownDemo {
         Verdict verdict = verify(
                 received, registry, clock, nonceStore);
         if (verdict == Verdict.ACCEPTED) {
-            // Chỉ mô phỏng side effect, KHÔNG có idempotency store.
+            // Simulates side effect only; NO idempotency store here.
             demoPayoutCount.incrementAndGet();
         }
         return verdict;
@@ -998,14 +998,14 @@ public final class MultiClientUnknownDemo {
 
     public static void main(String[] args)
             throws GeneralSecurityException {
-        long t0 = 1_700_000_000L; // Test fixture, không phải hiện tại.
+        long t0 = 1_700_000_000L; // Test fixture, not current time.
         SecureRandom random = new SecureRandom();
         Clock clock = at(t0);
         CredentialRegistry registry = new CredentialRegistry();
         DemoNonceStore nonces = new DemoNonceStore();
         AtomicInteger payoutCount = new AtomicInteger();
 
-        // Hai registered clients dùng CÙNG text keyId nhưng secret khác.
+        // Two registered clients share SAME text keyId yet differ in secret.
         Credential clientA = sample(random,
                 "merchant-a-worker", "kid_shared",
                 "svc-merchant-a", "merchant-a", Status.ACTIVE);
@@ -1027,7 +1027,7 @@ public final class MultiClientUnknownDemo {
         System.out.println("Registered client A: "
                 + handle(validA, registry, clock, nonces, payoutCount));
 
-        // Client B có cùng keyId text nhưng secret/principal/tenant khác.
+        // Client B has same keyId text yet different secret/principal/tenant.
         Operation ownOperationB = new Operation(
                 "POST", "/v1/payouts?tenant=merchant-b",
                 "application/json", operationA.body(), freshNonce(random));
@@ -1035,8 +1035,8 @@ public final class MultiClientUnknownDemo {
         System.out.println("Registered client B: "
                 + verify(validB, registry, clock, nonces));
 
-        // HMAC do chính client C tạo có thể đúng về toán học,
-        // nhưng C chưa được issuer đăng ký -> không thể authenticated.
+        // HMAC generated by client C itself may be mathematically valid,
+        // yet C is not registered by issuer -> cannot authenticate.
         Credential clientCUnregistered = sample(random,
                 "merchant-c-worker", "kid_c1",
                 "svc-merchant-c", "merchant-c", Status.ACTIVE);
@@ -1049,7 +1049,7 @@ public final class MultiClientUnknownDemo {
         System.out.println("Unknown client caused no payout: "
                 + (payoutCount.get() == countBeforeUnknown));
 
-        // Một client registered nhưng khai keyId không có trong registry.
+        // Registered client claiming a keyId absent from the registry.
         WireRequest unknownKey = new WireRequest(
                 operationA,
                 List.of(validA.authorizationHeaders().get(0)
@@ -1059,8 +1059,8 @@ public final class MultiClientUnknownDemo {
         System.out.println("Unknown keyId for A: "
                 + verify(unknownKey, registry, clock, nonces));
 
-        // Cả A và B có cùng keyId text. Sửa clientId mà giữ
-        // signature A không được phép thành credential B.
+        // Both A and B share keyId text. Changing clientId while keeping
+        // A's signature must not resolve into B's credential.
         WireRequest changedClient = new WireRequest(
                 operationA,
                 List.of(validA.authorizationHeaders().get(0)
@@ -1078,11 +1078,11 @@ public final class MultiClientUnknownDemo {
                 + verify(sign(revoked, operationA, clock, random),
                         registry, clock, nonces));
 
-        // Same signed attempt với cùng nonce bị replay.
+        // Same signed attempt with same nonce is replayed.
         System.out.println("Replay registered attempt: "
                 + verify(validA, registry, clock, nonces));
 
-        // Client A ký hợp lệ nhưng request tới tenant B ngoài quyền.
+        // Client A signs validly yet requests unauthorized tenant B.
         Operation operationB = new Operation(
                 operationA.method(),
                 "/v1/payouts?tenant=merchant-b",
@@ -1092,7 +1092,7 @@ public final class MultiClientUnknownDemo {
                 + verify(sign(clientA, operationB, clock, random),
                         registry, clock, nonces));
 
-        // Hai Authorization fields gây ambiguity.
+        // Two Authorization fields create ambiguity.
         WireRequest duplicateHeader = new WireRequest(
                 operationA,
                 List.of(validA.authorizationHeaders().get(0),
@@ -1113,7 +1113,7 @@ public final class MultiClientUnknownDemo {
         System.out.println("Expired timestamp: "
                 + verify(tooOld, registry, clock, nonces));
 
-        // Không coi registry outage là unknown client.
+        // Never treat a registry outage as an unknown client.
         WireRequest duringOutage =
                 sign(clientA, operationA, clock, random);
         registry.setAvailable(false);
@@ -1129,7 +1129,7 @@ public final class MultiClientUnknownDemo {
 }
 ```
 
-Kết quả kỳ vọng (raw secrets/nonce thực được sinh ngẫu nhiên):
+Expected output (actual raw secrets/nonces are randomly generated):
 
 ```text
 Registered client A: ACCEPTED
@@ -1149,9 +1149,9 @@ After registry recovery: ACCEPTED
 Mock payout count (A only): 1
 ```
 
-### 8.2. Vì sao client chưa đăng ký không thể “tự chứng minh” bằng HMAC?
+### 8.2. Why can an unregistered client not “self-prove” with HMAC?
 
-Đoạn này là trọng tâm:
+This block is the crux:
 
 ```java
 CredentialKey lookup = new CredentialKey(
@@ -1162,77 +1162,77 @@ if (record == null || record.status() != Status.ACTIVE) {
 }
 ```
 
-Client C tự biết secret C và tính `HMAC(S_C, M)` đúng theo toán học. Nhưng authority **chưa từng cấp/đăng ký S_C** cho danh tính C. Server không thể biến một chữ ký tự tạo thành bằng chứng C thuộc hệ thống. Nó cũng không được dùng default secret, đọc raw secret do request gửi hoặc tự create registry record.
+Client C knows its own secret C and computes `HMAC(S_C, M)` mathematically correctly. Yet the authority **has never issued/registered S_C** for identity C. The server cannot turn a self-signed tag into proof that C belongs to the system. Nor may it use a default secret, read a raw secret sent in the request, or auto-create a registry record.
 
-### 8.3. Key ID trùng text nhưng identity khác phải độc lập
+### 8.3. Matching key ID text yet distinct identities must stay independent
 
-Hai record:
+Two records:
 
 ```text
 (payments-api-prod, merchant-a-worker, kid_shared) -> rawSecret A
 (payments-api-prod, merchant-b-worker, kid_shared) -> rawSecret B
 ```
 
-Một request ký bằng A nhưng sửa `clientId` thành B sẽ tra **secret B**; canonical chứa **clientId B**, nên expected MAC khác MAC cũ và verification fail. Nếu secret A và B bị cấp trùng do lỗi, việc **ký clientId trong canonical** vẫn ràng buộc identity, nhưng **không bù được nguy cơ dùng lại shared secret**; cần cấp raw secret độc lập.
+A request signed with A whose `clientId` was mutated to B looks up **secret B**; the canonical string contains **clientId B**, so the expected MAC differs from the old MAC and verification fails. If secrets A and B were mistakenly issued identically, **signing `clientId` in canonical** still binds identity yet **cannot compensate for reusing the same shared secret**; independent raw secrets must be provisioned.
 
-### 8.4. Response nội bộ của demo khác HTTP production
+### 8.4. Internal demo responses differ from production HTTP
 
-Enum `Verdict` phục vụ bài học để dễ quan sát. Trong hệ thống public, các lỗi `AUTHENTICATION_FAILED` nên được map thành response thống nhất; không lộ cụ thể unknown client hay unknown key. `DEPENDENCY_UNAVAILABLE` phải dẫn tới alert vận hành và status thích hợp (ví dụ 503), **không cho phép request đi tiếp**.
+The `Verdict` enum makes the educational demo easy to observe. In public production systems, `AUTHENTICATION_FAILED` errors should map to a uniform response, hiding whether the client or key was unknown. `DEPENDENCY_UNAVAILABLE` should trigger operational alerts and an appropriate status (e.g., 503), **never letting the request proceed**.
 
-`DemoNonceStore` không có TTL, persistence hoặc tính nhất quán xuyên node; `CredentialRegistry` không có secret manager/key rotation lifecycle/replication. Mã chưa có HTTP framing validation, duplicate non-Authorization headers, principal role scopes động hoặc transactional idempotency. `handle` chỉ tăng một **counter mô phỏng** khi accepted, không đại diện cho payment API an toàn.
+`DemoNonceStore` has no TTL, persistence, or cross-node consistency; `CredentialRegistry` lacks a secret manager, key-rotation lifecycle, and replication. The code does not yet validate HTTP framing, duplicate non-Authorization headers, dynamic principal role scopes, or transactional idempotency. `handle` merely increments a **simulated counter** on acceptance and does not represent a safe payment API.
 
-Không được biến `ACCEPTED` thành một payout thực tế nếu chưa có **atomic idempotency store**, authorization nghiệp vụ đầy đủ, kiểm soát transaction và downstream side effects.
+Never turn `ACCEPTED` into a real payout without an **atomic idempotency store**, full business authorization, transaction control, and downstream side-effect safeguards.
 
-## 9. Multi-client: proxy/gateway và ranh giới tin cậy
+## 9. Multi-client: proxies/gateways and trust boundaries
 
-### 9.1. Không chấp nhận client identity do proxy hoặc người gọi tự khai
+### 9.1. Never accept self-asserted client identity from proxies or callers
 
-Một HTTP gateway có thể chuyển identity đã xác thực tới backend bằng một header nội bộ:
+An HTTP gateway might forward an authenticated identity to the backend via an internal header:
 
 ```http
 X-Authenticated-Principal: svc-merchant-a
 X-Verified-Key-Id: kid_shared
 ```
 
-Nếu gateway **chưa verify HMAC**, hoặc backend tin header này trực tiếp từ internet, bất kỳ ai cũng có thể gửi `X-Authenticated-Principal: svc-merchant-a` để giả mạo. Cần chọn mô hình:
+If the gateway **did not verify HMAC**, or the backend trusts that header straight from the Internet, anyone can send `X-Authenticated-Principal: svc-merchant-a` to impersonate. Choose a clean model:
 
-- **Edge verifier:** gateway strict-parse `Authorization`, lookup `(audience, clientId, keyId)`, kiểm tra MAC/timestamp/nonce, tạo principal từ record, sau đó xóa header nội bộ do internet gửi và phát metadata đã xác minh qua kênh chống giả mạo (mTLS hoặc kết nối nội bộ có xác thực/toàn vẹn).
-- **Backend verifier:** gateway chuyển **signed raw request data** hoặc trusted original metadata nguyên vẹn, không tự thay `Authorization` thành Bearer/Basic rồi mong backend xác minh HMAC gốc.
-- **Delegation/translation:** nếu edge đổi HMAC thành một internal credential/token, phải định nghĩa một **giao thức riêng** với audience/principal binding, TTL, permissions, audit và proof of origin. Không tự coi chuỗi `clientId` từ header ban đầu là đã xác thực.
+- **Edge verifier:** gateway strictly parses `Authorization`, looks up `(audience, clientId, keyId)`, checks MAC/timestamp/nonce, builds the principal from the record, then strips any Internet-supplied internal headers and forwards verified metadata over a tamper-resistant channel (mTLS or an integrity-protected authenticated internal connection).
+- **Backend verifier:** gateway forwards the **signed raw request data** or trusted original metadata intact, never replacing `Authorization` with Bearer/Basic while expecting the backend to verify the original HMAC.
+- **Delegation/translation:** if the edge exchanges HMAC for an internal credential/token, define a **dedicated protocol** with audience/principal binding, TTL, permissions, auditing, and proof of origin. Never treat the initial header's `clientId` string as already verified.
 
-Đặc biệt, **client chưa đăng ký không thể trở thành client đã đăng ký bằng cách thêm `X-Client-Id`**. Các header do user kiểm soát chỉ là dữ liệu đầu vào cho verifier; không có quyền bổ sung record hoặc xác thực.
+Specifically, **an unregistered client cannot become a registered client by adding `X-Client-Id`**. User-controlled headers are merely inputs to the verifier; they carry no authority to insert records or authenticate.
 
-### 9.2. Cùng một URI có thể bị hiểu khác giữa gateway và backend
+### 9.2. The same URI can be interpreted differently between gateway and backend
 
-Giả sử signer ký:
+Suppose the signer signs:
 
 ```text
 POST /public/v1/payouts?tenant=merchant-a
 Body bytes B1, Content-Type application/json
 ```
 
-Gateway lại chuyển:
+Yet the gateway forwards:
 
 ```text
 POST /internal/v1/payouts?tenant=merchant-a
-Body bytes B2 sau transformation
+Body bytes B2 after transformation
 ```
 
-Nếu verifier ở backend tính HMAC trên `/internal/...` và B2 thì MAC mismatch, **dù credential có tồn tại**. Không được chẩn đoán nhầm mọi MAC mismatch thành “client chưa đăng ký” hoặc cấp một secret mới để chữa lỗi canonicalization.
+If the backend verifier computes HMAC over `/internal/...` and B2, the MAC mismatches, **even when the credential exists**. Never misdiagnose every MAC mismatch as an “unregistered client” or issue a new secret to paper over canonicalization bugs.
 
-Ngược lại, nếu gateway xác minh raw URI gốc nhưng backend thực thi **tenant khác** do route transformation, authentication thành công không bảo đảm **authorization cho effective tenant**. Backend cần ràng buộc identity và effective operation vào trust boundary đã kiểm tra.
+Conversely, if the gateway verifies the original raw URI while the backend executes on **another tenant** due to route rewriting, authentication success does not guarantee **authorization for the effective tenant**. The backend must bind identity and effective operation at the checked trust boundary.
 
-### 9.3. Unknown-client flood phải bị chặn trước đường crypto tốn kém
+### 9.3. Unknown-client floods must be stopped before expensive crypto paths
 
-Hàng trăm nghìn request với random `clientId` có thể gây:
+Hundreds of thousands of requests with random `clientId`s can cause:
 
-- Registry cache misses, query load, connection pool exhaustion.
-- Secret manager/KMS lookup quá mức nếu hệ thống truy vấn không kiểm soát.
-- Tracing/logging cardinality cực cao.
-- Tăng CPU nếu dùng dummy HMAC không rate-limit.
-- Lấp đầy nonce store nếu server claim nonce **trước MAC**, kể cả khi client không tồn tại.
+- Registry cache misses, query load, and connection-pool exhaustion.
+- Excessive Secret Manager/KMS lookups if queries are unbounded.
+- Extreme tracing/logging cardinality.
+- CPU spikes if dummy HMACs run without rate limits.
+- Filling the nonce store if the server claims nonces **before MAC**, even when the client does not exist.
 
-Cách kiểm soát:
+Mitigations:
 
 ```text
 Edge limits:
@@ -1242,9 +1242,9 @@ Edge limits:
     allowed authentication scheme + strict grammar
 
 Credential lookup:
-    bounded cache for negative results, với TTL phù hợp onboarding
-    bulkheads/circuit breaker cho registry
-    no KMS lookup for non-existent record
+    bounded cache for negative results, with onboarding-appropriate TTL
+    bulkheads/circuit breakers for registry
+    no KMS lookup for non-existent records
     no global fallback key, no full-registry scan
 
 Replay store:
@@ -1255,339 +1255,334 @@ Observability:
     do not create a time series per arbitrary claimed clientId
 ```
 
-Không được dùng “lọc clientId không có trong known list” như cơ chế bảo mật duy nhất: danh sách có thể stale, và phải giữ được khả năng provisioning hợp lệ. Registry authoritative và credential policy mới quyết định.
+Do not use “filtering out clientIds absent from a static known list” as the sole security control: lists go stale, and legitimate provisioning must continue working. The authoritative registry and credential policy govern access.
 
-## 10. Replay, retry, key rotation và client chưa đăng ký
+## 10. Replays, retries, key rotation, and unregistered clients
 
-### 10.1. Client chưa được xác thực thì không có nonce identity đáng tin
+### 10.1. Unauthenticated clients have no trusted nonce identity
 
-Nonce store nên scope theo **authenticated principal**, ví dụ:
+The nonce store should scope by **authenticated principal**, such as:
 
 ```text
 nonceScope = (expectedAudience, credentialRecord.principalId, nonce)
 ```
 
-Nếu request của client chưa đăng ký đã bị từ chối tại lookup, server không có principal hợp lệ để claim nonce. Nếu dùng raw `clientId` do bên ngoài tự khai làm nonce namespace, attacker có thể tạo vô số key giả làm tăng bộ nhớ hoặc tạo xung đột theo ID nạn nhân.
+If an unregistered client's request is rejected at lookup, the server has no valid principal to claim a nonce. Using raw external `clientId` as a nonce namespace lets an attacker allocate countless fake keys to bloat memory or collide on a victim's ID.
 
-Cùng lý do, **không đưa request unknown-client vào business idempotency store** chỉ vì nó có `Idempotency-Key`. Operation key chỉ có nghĩa trong **namespace của một principal đã authenticated**; trước đó nó vẫn là dữ liệu chưa đáng tin.
+For the same reason, **never insert unknown-client requests into the business idempotency store** merely because they carry `Idempotency-Key`. Operation keys only have meaning inside the **namespace of an authenticated principal**; prior to that they are untrusted data.
 
-### 10.2. Khi một client vừa được onboard rồi retry
+### 10.2. When a client finishes onboarding and retries
 
-Giả sử:
+Suppose:
 
 ```text
-T1: C chưa được issuer đăng ký.
-    Request #1 claim clientId=C, keyId=K -> 401.
-    Không có business commit.
+T1: C is not yet registered by the issuer.
+    Request #1 claims clientId=C, keyId=K -> 401.
+    Zero business commit.
 
-T2: Issuer phê duyệt C và provision credential mới K_new/S_new.
+T2: Issuer approves C and provisions new credential K_new/S_new.
 
-T3: Client gửi request #2:
+T3: Client sends request #2:
     clientId=C, keyId=K_new,
-    timestamp mới, nonce mới,
-    MAC mới tính bằng S_new.
+    fresh timestamp, fresh nonce,
+    fresh MAC computed with S_new.
 ```
 
-Request #1 **không tự chuyển thành hợp lệ** chỉ vì sau đó registry đã có client C. Nó chưa bao giờ được xác thực, không nên được queue để replay mù quáng khi client được cấp secret. Client phải thực hiện một **signed attempt mới** theo contract và authorization hiện tại.
+Request #1 **does not retroactively become valid** just because client C later appears in the registry. It was never authenticated and must not be queued for blind replay once C receives a secret. The client must issue a **fresh signed attempt** conforming to the current contract and authorization.
 
-Nếu request #1 ban đầu thật ra do client khác đã được xác thực nhưng một vùng registry lag gây false unknown, cần giải quyết sự cố consistency; **không giả định** rằng request đã commit hay chưa nếu hệ thống có dấu hiệu mất đồng bộ. Với API có side effect, kiểm tra operation status và idempotency ở nguồn authoritative.
+If request #1 was actually from an already-registered client where regional registry lag caused a false unknown, resolve the consistency issue; **never assume** whether the request committed if the system shows desynchronization. For side-effecting APIs, check operation status and idempotency at the authoritative source.
 
-### 10.3. Rotation: client tồn tại nhưng key ID lạ
+### 10.3. Rotation: client exists yet key ID is unknown
 
-Trong planned rotation:
+During planned rotation:
 
 ```text
-Client C đã đăng ký:
-  K_old / S_old -> RETIRING, tới cutover
-  K_new / S_new -> ISSUED hoặc ACTIVE
+Registered Client C:
+  K_old / S_old -> RETIRING, until cutover
+  K_new / S_new -> ISSUED or ACTIVE
 ```
 
-Nếu một verifier chưa nhận K_new, request `clientId=C, keyId=K_new` có thể bị phân loại nội bộ như `UNKNOWN_KEY`. Đây không phải lý do bật K_new bằng cách **bỏ kiểm tra policy** hoặc thử tất cả secret của C. K_new chỉ được chấp nhận khi record **đã được authority activate và phân phối** tới verifier theo kế hoạch.
+If a verifier has not received K_new yet, requests with `clientId=C, keyId=K_new` may be internally classified as `UNKNOWN_KEY`. That is never a reason to enable K_new by **skipping policy checks** or trying all of C's secrets. K_new is accepted only after the record **has been activated by the authority and propagated** to verifiers per plan.
 
-Khi retry sau rotation:
+When retrying after rotation:
 
-- Chọn key ID và secret tương ứng **đang được phép ký**.
-- Giữ nguyên Idempotency-Key cho **cùng logical operation**, nếu API hỗ trợ.
-- Tạo timestamp/nonce mới, ký lại canonical với key ID mới.
-- Business idempotency namespace nên dựa trên **principal/audience/operation key ổn định**, không gắn chặt vào key ID.
-- Kiểm tra authorization tại attempt hiện tại, cả khi trả stored result từ trước.
+- Pick the key ID and corresponding secret **currently permitted for signing**.
+- Keep the same `Idempotency-Key` for the **same logical operation**, if supported by the API.
+- Generate a fresh timestamp/nonce and re-sign the canonical string with the new key ID.
+- Business idempotency namespaces should key on **stable principal/audience/operation key**, not tightly coupled to key ID.
+- Check authorization on the current attempt, even when returning a prior stored result.
 
-### 10.4. Credential status và client registration là hai tầng khác
+### 10.4. Credential status and client registration are two distinct layers
 
-Một client có thể **đã đăng ký**, nhưng toàn bộ key đều `REVOKED`. Điều đó **không tạo ra quyền gọi API** chỉ vì `ClientDirectory.exists(clientId)` trả true. Trong một số hệ thống, client record còn lưu để audit sau khi credentials bị thu hồi; verifier phải kiểm tra **credential được phép và MAC đúng**.
+A client may be **registered**, yet all its keys are `REVOKED`. That **grants zero API access** merely because `ClientDirectory.exists(clientId)` returns true. In some systems, client records stay around for auditing after credentials are revoked; the verifier must validate **an allowed credential and valid MAC**.
 
-Ngược lại, client chưa đăng ký có thể gửi `keyId` trùng với một record của client khác; điều đó không cấp identity cho nó. Trong registry composite, `(audience, C_unknown, K_existing)` vẫn không có record và request bị reject.
+Conversely, an unregistered client can send a `keyId` matching another client's record; that grants it no identity. In a composite registry, `(audience, C_unknown, K_existing)` still yields no record and the request is rejected.
 
-## 11. Hướng dẫn troubleshooting và vận hành onboarding
+## 11. Troubleshooting and onboarding operations guide
 
-### 11.1. Tình huống đối tác báo “đã nhận secret nhưng luôn 401”
+### 11.1. Scenario: partner reports “received secret yet always getting 401”
 
-Một runbook không tiết lộ secret có thể đi theo thứ tự:
+A runbook that never exposes secrets can follow this order:
 
 ```text
 RUNBOOK: HMAC client onboarding 401
 
-1. Xác minh API endpoint/audience:
-   - Production hay staging? Host/route nào?
-   - Gateway verify ở đâu? Có proxy rewrite không?
+1. Verify API endpoint/audience:
+   - Production or staging? Which host/route?
+   - Where does the gateway verify? Any proxy rewrites?
 
-2. Xác minh provisioning CHỈ trên quản trị đã xác thực:
+2. Verify provisioning ONLY via authenticated admin channels:
    - Client ID / principal ownership / approval.
-   - Credential key ID trong đúng audience.
+   - Credential key ID in the exact audience.
    - Status ISSUED/ACTIVE/RETIRING/REVOKED?
    - notBefore, verifyUntil, policy revision.
 
-3. Xác minh propagation:
-   - Tất cả verifier regions có record chưa?
-   - Negative cache có đang giữ NOT_FOUND cũ không?
-   - Secret reference/version nào được phép tải?
+3. Verify propagation:
+   - Do all verifier regions hold the record?
+   - Is a negative cache holding a stale NOT_FOUND?
+   - Which secret reference/version is allowed to load?
 
-4. Xác minh signer:
-   - Client đang dùng đúng cặp keyId + raw secret?
-   - Secret được decode Base64URL thành bytes, không dùng text Base64 làm key?
-   - Canonical contract version/algorithm có giống server?
-   - Signed method, raw target, Content-Type, body hash, timestamp/nonce
-     và Idempotency-Key có chính xác không?
+4. Verify signer:
+   - Is client using exact pair keyId + raw secret?
+   - Is secret Base64URL-decoded to bytes rather than used as raw Base64 text?
+   - Do canonical contract version and algorithm match server?
+   - Are signed method, raw target, Content-Type, body hash, timestamp/nonce,
+     and Idempotency-Key exact?
 
-5. Xác minh crypto và replay:
-   - MAC Base64URL 43 ký tự, strict decode?
-   - Server clock/skew và nonce reuse?
-   - Có tự retry nguyên Authorization cũ không?
+5. Verify crypto and replay:
+   - 43-char Base64URL MAC, strict decode?
+   - Server clock/skew and nonce reuse?
+   - Is client retrying the exact old Authorization header?
 
-6. Xác minh authz:
-   - Client được cấp scope/action/tenant đích chưa?
-   - Effective resource có khác ký sau gateway rewrite không?
+6. Verify authz:
+   - Is client granted target scope/action/tenant?
+   - Does effective resource differ from signed target after gateway rewrite?
 
-7. Không bao giờ:
-   - Yêu cầu đối tác gửi raw secret qua ticket/chat.
-   - Đăng ký client tự động khi request đang 401.
-   - Bỏ MAC/nonce/credential status để "mở đường" thử.
+7. Never:
+   - Ask partner to send raw secret in tickets/chat.
+   - Auto-register clients when requests return 401.
+   - Disable MAC/nonce/credential status "to unblock testing".
 ```
 
-Một log nội bộ tốt có thể ghi `correlationId`, `route/audience`, `registryRevision`, `errorCategory` và fingerprint đã được redacted của client ID theo policy. **Không cần log expected MAC hoặc toàn bộ Authorization** để điều tra.
+Good internal logs record `correlationId`, `route/audience`, `registryRevision`, `errorCategory`, and a policy-redacted fingerprint of the client ID. **You never need to log the expected MAC or full `Authorization`** to investigate.
 
-### 11.2. Khi registry báo NOT_FOUND nhưng issuer xác nhận đã provision
+### 11.2. When registry reports NOT_FOUND yet issuer confirms provisioned
 
-Các giả thuyết cần kiểm tra:
+Hypotheses to check:
 
-| Giả thuyết | Dấu hiệu | Xử lý |
+| Hypothesis | Symptom | Resolution |
 | --- | --- | --- |
-| Sai audience | Client dùng key staging cho prod | Sửa cấu hình đích và provision đúng environment; không sửa canonical tùy tiện. |
-| Sai ký tự value ID | `merchant-A` khác `merchant-a` | Giữ exact case; kiểm tra SDK config, không lowercase ngầm. |
-| Key chưa ACTIVE | Record ISSUED/PENDING | Hoàn tất activation theo workflow, không bypass status. |
-| Region registry stale | Revision thấp hơn authority | Chờ/định tuyến/repair propagation theo policy, không dùng fallback. |
-| Negative cache stale | NOT_FOUND được cache trước khi provision | Invalidate/TTL đúng, kiểm thử onboarding readiness. |
-| Wrong secret bytes | MAC sai dù record tồn tại | Decode đúng raw secret, so test vectors **không lộ secret**. |
-| Gateway sửa header/URI/body | MAC hoặc scheme không khớp | Sửa điểm verify/forwarding contract. |
-| Credential đã revoke | MAC đúng toán học nhưng không allowed | Không tự re-activate; cấp credential mới theo policy. |
-| Issuer cấp nhầm principal | Record có nhưng tenant/permission sai | Fix enrollment/policy có audit; không tin tenant tự khai. |
+| Wrong audience | Client uses staging key against prod | Fix target config and provision in right environment; never loosen canonical rules arbitrarily. |
+| Wrong ID character casing | `merchant-A` ≠ `merchant-a` | Preserve exact case; verify SDK config, no silent lowercasing. |
+| Key not yet ACTIVE | Record is ISSUED/PENDING | Complete activation workflow; do not bypass status. |
+| Regional registry stale | Revision lags behind authority | Wait/reroute/repair propagation per policy; never fall back. |
+| Stale negative cache | `NOT_FOUND` cached prior to provisioning | Proper invalidation/TTL; test onboarding readiness. |
+| Wrong secret bytes | Bad MAC despite existing record | Decode raw secret properly; compare test vectors **without leaking secrets**. |
+| Gateway alters header/URI/body | MAC or scheme mismatch | Fix verification point or forwarding contract. |
+| Credential revoked | Mathematically valid MAC yet disallowed | Never auto-reactivate; issue new credential per policy. |
+| Issuer assigned wrong principal | Record exists yet tenant/permission wrong | Fix enrollment/policy with audit; never trust claimed tenant. |
 
-Trong hệ thống nhiều node, **false unknown** là lỗi availability. Nhưng “chữa” bằng cách accept unknown ID là lỗi **authentication** nghiêm trọng hơn.
+In multi-node systems, **false unknown** is an availability bug. Yet “fixing” it by accepting unknown IDs is a far worse **authentication** vulnerability.
 
-### 11.3. Telemetry cần có nhưng không được phơi bày danh sách client
+### 11.3. Telemetry needed without exposing client lists
 
-| Tín hiệu đề xuất | Mục tiêu |
+| Suggested signal | Goal |
 | --- | --- |
-| `hmac_auth_attempt_total{outcome="success|failed"}` | Theo dõi xu hướng xác thực. |
-| `hmac_auth_failure_total{category="unknown|bad_mac|revoked|replay"}` | Chẩn đoán nội bộ mà không lộ ID. |
-| `hmac_registry_lookup_total{result="found|not_found|unavailable"}` | Phát hiện lỗi dependency và unknown-client flood. |
-| `hmac_registry_revision` theo verifier | Tìm node/region chưa nhận client mới. |
-| `hmac_onboarding_activation_lag_seconds` | Đo thời gian từ provision tới readiness. |
-| `hmac_nonce_claim_failure_total` | Phát hiện replay hoặc nonce store lỗi. |
-| `hmac_authz_denied_total{route=...}` | Phân biệt authorization với authentication. |
-| `hmac_key_rotation_status` | Theo dõi key ACTIVATE/RETIRING/REVOKED. |
+| `hmac_auth_attempt_total{outcome="success|failed"}` | Track authentication trends. |
+| `hmac_auth_failure_total{category="unknown|bad_mac|revoked|replay"}` | Internal diagnosis without exposing IDs. |
+| `hmac_registry_lookup_total{result="found|not_found|unavailable"}` | Detect dependency errors and unknown-client floods. |
+| `hmac_registry_revision` per verifier | Spot nodes/regions missing new clients. |
+| `hmac_onboarding_activation_lag_seconds` | Measure lag from provisioning to readiness. |
+| `hmac_nonce_claim_failure_total` | Detect replays or nonce-store failures. |
+| `hmac_authz_denied_total{route=...}` | Separate authorization from authentication. |
+| `hmac_key_rotation_status` | Track ACTIVE/RETIRING/REVOKED keys. |
 
-Tên metrics minh họa, không phải contract API bắt buộc. Không gắn ID tùy ý từ request chưa authenticated làm label, vì sẽ gây **cardinality explosion** và leak metadata. Log suppression/rate limiting phải giữ được bằng chứng điều tra cơ bản khi có brute-force flood.
+Metric names are illustrative, not a mandatory API contract. Never attach arbitrary IDs from unauthenticated requests as labels, as that causes **cardinality explosions** and metadata leaks. Log suppression/rate limiting must preserve baseline investigative evidence during brute-force floods.
 
-## 12. Threat model: đường lách lỗi unknown-client
+## 12. Threat model: bypass paths around unknown-client errors
 
-| Đường tấn công/sai lầm | Tình huống | Phòng vệ |
+| Attack / mistake | Scenario | Defense |
 | --- | --- | --- |
-| **Default secret fallback** | Không tìm thấy client thì verifier dùng key chung. | Không có record → reject, tuyệt đối không fallback. |
-| **Dynamic self-registration** | Request mang secret tự khai được thêm vào registry. | Provision qua workflow độc lập, duyệt identity/scopes. |
-| **Client ID spoofing** | Header khai client A nhưng dùng secret B. | Composite lookup, signed clientId, secret đúng record. |
-| **Key ID collision** | Client A/B cùng text keyId | Lookup gồm audience/clientId/keyId. |
-| **Cross-environment credential use** | Client staging gọi production | Audience binding, registry tách môi trường và secret. |
-| **Enumeration** | Tấn công đo khác biệt unknown client/key/MAC fail. | Public errors thống nhất, rate limit, timing review. |
-| **CPU/registry exhaustion** | Nhiều ID giả tạo lookup/KMS/dummy MAC | Input limits, bounded lookups, rate controls và bulkhead. |
-| **Nonce-store DoS** | Claim nonce cho mọi ID chưa xác thực | Chỉ claim sau MAC đúng trên record hợp lệ. |
-| **Registration race** | Primary biết client mới nhưng region chưa biết | Readiness gates, revisions, cache invalidation. |
-| **Stale-revocation accept** | Region giữ ACTIVE sau khi authority revoke | Revocation propagation, fail closed theo threat model. |
-| **Malformed Authorization** | Duplicate fields/params khiến proxy/backend chọn khác | Strict parse, reject ambiguity. |
-| **Header principal spoofing** | `X-Authenticated-Principal` do internet gửi | Strip/untrust external headers, trusted delegation. |
-| **Gateway URI rewrite** | MAC đúng trên target A, backend thực thi B | Signed request/effective operation binding. |
-| **Weak/shared secret** | Nhiều client chung raw secret hoặc secret dễ đoán | CSPRNG độc lập, rotation, secret manager, unique mapping. |
-| **Algorithm downgrade** | Client chọn SHA-1/none hoặc thử nhiều schemes | Pin HMAC-SHA256/version, no fallback. |
-| **Authorization confusion** | Client có MAC đúng, truy cập tenant khác | Policy từ authenticated principal, không từ claimed ID. |
-| **Replay/retry confusion** | Client resend signed attempt hoặc tạo operation ID mới | Atomic nonce claim, stable business Idempotency-Key. |
-| **Registry outage fail-open** | Timeout lookup được biến thành allow-default | Distinguish NOT_FOUND/UNAVAILABLE, fail closed. |
+| **Default secret fallback** | Client missing ⇒ verifier uses shared default key. | Missing record → reject; never fall back. |
+| **Dynamic self-registration** | Request carrying self-asserted secret gets added to registry. | Provision via independent workflow verifying identity/scopes. |
+| **Client ID spoofing** | Header claims client A while signing with secret B. | Composite lookup, signed clientId, record-exact secret. |
+| **Key ID collision** | Clients A and B share keyId text. | Lookup includes audience/clientId/keyId. |
+| **Cross-environment credential use** | Staging client calls production. | Audience binding, environment-separated registries and secrets. |
+| **Enumeration** | Attacker probes timing/error differences for unknown client/key/MAC. | Uniform public errors, rate limits, timing review. |
+| **CPU/registry exhaustion** | Flood of fake IDs triggers lookups/KMS/dummy MACs. | Input caps, bounded lookups, rate controls, bulkheads. |
+| **Nonce-store DoS** | Claiming nonces for every unauthenticated ID. | Claim only AFTER valid MAC against a registered credential. |
+| **Registration race** | Primary knows new client yet region does not. | Readiness gates, revisions, cache invalidation. |
+| **Stale-revocation accept** | Region stays ACTIVE after authority revokes. | Revocation propagation, fail closed per threat model. |
+| **Malformed Authorization** | Duplicate fields/params make proxy and backend disagree. | Strict parse, reject ambiguity. |
+| **Header principal spoofing** | Internet caller sends `X-Authenticated-Principal`. | Strip/distrust external headers, trusted delegation. |
+| **Gateway URI rewrite** | MAC passes on target A while backend executes B. | Bind signed request and effective operation. |
+| **Weak/shared secrets** | Multiple clients share raw secrets or guessable values. | Independent CSPRNG secrets, rotation, secret manager, unique mapping. |
+| **Algorithm downgrade** | Client picks SHA-1/none or tries multiple schemes. | Pin HMAC-SHA256/version, no fallback. |
+| **Authorization confusion** | Valid MAC accesses another tenant. | Policy from authenticated principal, never claimed ID. |
+| **Replay/retry confusion** | Client resends signed attempt or changes operation ID. | Atomic nonce claims, stable business `Idempotency-Key`. |
+| **Registry outage fail-open** | Lookup timeout turns into allow-default. | Distinguish `NOT_FOUND`/`UNAVAILABLE`, fail closed. |
 
-### 12.1. Ba ranh giới không thể trộn lẫn
+### 12.1. Three boundaries that must never blur
 
 ```text
-Boundary A: "Credential có tồn tại trong authority không?"
-    -> Registered? Correct audience/clientId/keyId and status?
+Boundary A: "Does the credential exist in the authority?"
+    -> Registered? Right audience/clientId/keyId and status?
 
-Boundary B: "Request có thực sự được ký bằng secret của credential không?"
+Boundary B: "Was the request truly signed by that credential's secret?"
     -> Exact canonical HMAC, timestamp freshness, nonce claim.
 
-Boundary C: "Principal đã xác thực có được làm việc đó không?"
-    -> Scope, tenant, effective resource, action and policy.
+Boundary C: "Is the authenticated principal allowed to do this?"
+    -> Scope, tenant, effective resource, action, and policy.
 ```
 
-**Không có A** thì không thể khẳng định B bằng credential của hệ thống. **Có A nhưng B sai** thì không có authenticated principal. **A và B đúng nhưng C sai** vẫn phải từ chối side effect. Idempotency đảm bảo một operation không bị thực hiện trùng khi có nhiều attempt hợp lệ, **không sửa được A, B hoặc C**.
+**Without A**, you cannot verify B against a system credential. **With A yet failing B**, there is no authenticated principal. **Passing A and B yet failing C** must still reject side effects. Idempotency guarantees one operation does not repeat across multiple valid attempts, and **cannot repair A, B, or C**.
 
-## 13. Ma trận kiểm thử client chưa đăng ký
+## 13. Unregistered client test matrix
 
-Bộ kiểm thử cần bao trùm **parser**, **credential registry**, **HMAC**, **nonce/timestamp**, **authorization** và **business side effect**, không chỉ assert status code. Các test về registry unavailable/replication nên là integration hoặc fault-injection test, không thể kết luận từ một `HashMap` in-memory.
+The test suite must cover **parser**, **credential registry**, **HMAC**, **nonce/timestamp**, **authorization**, and **business side effects**, rather than asserting HTTP status codes alone. Tests for unavailable registries/replication must be integration or fault-injection tests, never relying solely on an in-memory `HashMap`.
 
-| Test case | Đầu vào/điều kiện | Kết quả mong đợi |
+| Test case | Input / condition | Expected result |
 | --- | --- | --- |
-| Client A đã đăng ký | Credential ACTIVE, secret A, canonical đúng | Authenticate thành principal A; tiếp tục authz. |
-| Client B đã đăng ký | Key ID text trùng A, secret B khác | Lookup đúng B, không lẫn principal A. |
-| **Client C chưa đăng ký** | Tự khai clientId/keyId, tự ký bằng secret C | Reject authentication; **không phát sinh business effect**. |
-| Client C biết clientId A | Khai ID A nhưng ký bằng secret C | HMAC fail bằng secret A, không authenticate A. |
-| Client C biết keyId A | Khai ID C + keyId A | Composite lookup không có record; reject. |
-| Client A khai key ID không tồn tại | `(audience,A,K_unknown)` | Reject; không thử K_old hoặc K_new ngẫu nhiên. |
-| Client A thiếu key ID | Authorization không có `keyId` | Reject parse; không fallback default key. |
-| Client A có key ISSUED | MAC toán học đúng nhưng key chưa activate | Reject theo credential policy. |
-| Client A có key REVOKED | MAC toán học đúng từ old secret | Reject; không hồi sinh key. |
-| Key hết notAfter | Credential còn record nhưng ngoài thời hạn | Reject trước business execution. |
-| Client ID khác case | `Merchant-A` thay `merchant-a` | Khác ID theo contract; không lowercase value. |
-| Tên auth-param khác case | `CLIENTID` / `KEYID` | Parser nhận tên, giữ nguyên value. |
-| Tên auth-param lặp | `clientId=A, CLIENTID=B` | Reject duplicate theo case-insensitive name. |
-| Duplicate Authorization field | Hai field lines | Reject, không chọn first/last. |
-| Authorization scheme khác | `Bearer` hoặc `Basic` | Reject ở HMAC endpoint, không fallback. |
-| Auth-param lạ | `algorithm=none` / `scope=admin` | Reject theo contract, không nâng quyền. |
-| Giá trị header chứa CR/LF | Header injection/obs-fold ngoài policy | Reject ở HTTP adapter/parser. |
-| Client ID vượt 64 ký tự | Long string, regex fail | Reject trước registry lookup. |
-| MAC encoding sai | Base64URL padding, noncanonical text, wrong length | Reject, không so MAC text thiếu kiểm soát. |
-| Thay clientId sau ký | Giữ chữ ký A, đổi ID thành B | Reject, dù cùng key ID text. |
-| Thay keyId sau ký | Giữ MAC cũ, chỉ sửa keyId | Reject HMAC/key selection. |
-| Body bị thay sau ký | JSON whitespace/byte khác | Reject digest/HMAC. |
-| URI hoặc query bị thay | Tenant/method/raw target khác | Reject HMAC/canonical contract. |
-| Audience sai | Staging key dùng gọi prod | Không tìm đúng credential hoặc MAC mismatch. |
-| Valid MAC, tenant không được phép | Principal A gọi tenant B | Authorization deny; không tạo payout B. |
-| Replay attempt hợp lệ | Dùng lại cùng MAC/timestamp/nonce | Reject nonce đã claim. |
-| Unknown client replay | C gửi nhiều lần MAC tự tính | Không claim nonce của principal không tồn tại; reject và rate-limit. |
-| Timestamp quá cũ | HMAC có thể đúng | Reject freshness, không tăng window. |
-| Timestamp quá xa trong tương lai | HMAC có thể đúng | Reject freshness. |
-| Nonce store unavailable | Registered client có MAC đúng | Fail closed, không bypass replay. |
-| Registry NOT_FOUND từ authority | Đã tra thành công, không có record | Authentication failed; không default secret. |
-| Registry TIMEOUT | Không phân biệt được tồn tại | Fail closed, báo dependency unavailable phù hợp. |
-| Negative cache stale | Client vừa provision nhưng cache giữ NOT_FOUND | Kiểm tra invalidation/TTL, không cho phép unknown. |
-| Verifier region stale | Primary ACTIVE, replica chưa biết key | Gate rollout/route phù hợp, không accept thiếu record. |
-| Revocation replication stale | Region B còn ACTIVE sau revoke | Không accept revoked key theo revocation SLA. |
-| Unknown client flood | Nhiều clientId ngẫu nhiên | Bounded resource usage, rate-limit, metrics không nổ cardinality. |
-| Error enumeration | Thử known vs unknown IDs | Public response không lộ danh sách/status chính xác. |
-| Proxy inject principal | User gửi `X-Authenticated-Principal` | Backend không tin metadata từ user, chỉ trusted delegation. |
-| Proxy rewrite request | Signed external target khác internal target | Verify đúng trust boundary hoặc reject MAC. |
-| POST retry sau lost response | Same operation key, new nonce/HMAC | Không commit side effect hai lần. |
-| Key rotation và retry | K_old → K_new, cùng principal/operation | Authentication đúng key, business dedup không scope theo keyId. |
-| Trả stored result cho client khác | Cùng Idempotency-Key nhưng principal khác | Không được đọc cached outcome của người khác. |
+| Registered client A | ACTIVE credential, secret A, valid canonical | Authenticates as principal A; proceeds to authz. |
+| Registered client B | Same key ID text as A, distinct secret B | Looks up B cleanly, never mixes principal A. |
+| **Unregistered client C** | Self-claims clientId/keyId, self-signs with secret C | Rejects authentication; **zero business side effects**. |
+| Client C knows A's clientId | Claims ID A yet signs with secret C | HMAC fails against secret A; does not authenticate A. |
+| Client C knows A's keyId | Claims ID C + keyId A | Composite lookup finds no record; rejects. |
+| Client A claims nonexistent key ID | `(audience,A,K_unknown)` | Rejects; never randomly tries K_old or K_new. |
+| Client A omits key ID | Authorization lacks `keyId` | Parse rejects; never falls back to default key. |
+| Client A has ISSUED key | Mathematically valid MAC yet unactivated key | Rejects per credential policy. |
+| Client A has REVOKED key | Mathematically valid MAC from old secret | Rejects; never revives key. |
+| Key past notAfter | Record exists yet outside validity | Rejects before business execution. |
+| Client ID differing case | `Merchant-A` instead of `merchant-a` | Different ID per contract; never lowercases value. |
+| Auth-param name differing case | `CLIENTID` / `KEYID` | Parser accepts name, preserves value case. |
+| Duplicate auth-param name | `clientId=A, CLIENTID=B` | Rejects duplicate by case-insensitive name. |
+| Duplicate Authorization field | Two field lines | Rejects; never picks first/last. |
+| Different Authorization scheme | `Bearer` or `Basic` | Rejects on HMAC endpoint; no fallback. |
+| Unknown auth-param | `algorithm=none` / `scope=admin` | Rejects per contract; no privilege escalation. |
+| Header value contains CR/LF | Header injection/obs-fold outside policy | Rejected at HTTP adapter/parser. |
+| Client ID exceeds 64 chars | Long string, regex fails | Rejected before registry lookup. |
+| Bad MAC encoding | Base64URL padding, noncanonical text, wrong length | Rejected; never performs loose string MAC checks. |
+| Mutate clientId after signing | Keep signature A, swap ID to B | Rejects, even with identical key ID text. |
+| Mutate keyId after signing | Keep old MAC, edit keyId only | Rejects HMAC/key selection. |
+| Body altered after signing | Different JSON whitespace/byte | Digest/HMAC rejects. |
+| URI or query altered | Different tenant/method/raw target | HMAC/canonical contract rejects. |
+| Wrong audience | Staging key calls prod | Fails lookup or MAC mismatches. |
+| Valid MAC, unauthorized tenant | Principal A calls tenant B | Authorization denies; no payout for B. |
+| Replay valid attempt | Reuse same MAC/timestamp/nonce | Rejects already-claimed nonce. |
+| Unknown client replay | C sends self-computed MAC repeatedly | Does not claim nonce for nonexistent principal; rejects and rate-limits. |
+| Timestamp too old | HMAC may match | Freshness rejects; never widens window. |
+| Timestamp too far in future | HMAC may match | Freshness rejects. |
+| Nonce store unavailable | Registered client with valid MAC | Fails closed; never skips replay check. |
+| Registry NOT_FOUND from authority | Lookup succeeded, no record | Authentication fails; no default secret. |
+| Registry TIMEOUT | Cannot distinguish existence | Fails closed; reports appropriate dependency unavailable. |
+| Stale negative cache | Client just provisioned yet cache holds NOT_FOUND | Tests invalidation/TTL; never accepts unknown. |
+| Stale verifier region | Primary ACTIVE, replica lacks key | Gates rollout/routing properly; never accepts without record. |
+| Stale revocation replication | Region B stays ACTIVE after revocation | Rejects revoked key per revocation SLA. |
+| Unknown-client flood | Flood of random clientIds | Bounded resource usage, rate limits, non-exploding metric cardinality. |
+| Error enumeration | Probe known vs. unknown IDs | Public response hides directory/exact status. |
+| Proxy principal injection | Caller sends `X-Authenticated-Principal` | Backend ignores user metadata; trusts only verified delegation. |
+| Proxy request rewrite | Signed external target differs from internal target | Verifies exact trust boundary or MAC rejects. |
+| POST retry after lost response | Same operation key, fresh nonce/HMAC | Never commits side effect twice. |
+| Key rotation and retry | K_old → K_new, same principal/operation | Authenticates right key; business dedup not keyed by keyId. |
+| Returning stored result to another client | Same Idempotency-Key yet different principal | Cannot read another client's cached outcome. |
 
-### 13.1. Bộ test vector giữa các SDK
+### 13.1. Cross-SDK test vector suite
 
-Một nhóm vector bằng **secret giả** nên gồm:
+A test-secret vector suite should include:
 
-1. Audience và hai cặp `(clientId, keyId)` với key ID text trùng nhau nhưng **hai raw secrets độc lập**.
-2. Client chưa đăng ký C có một secret giả tự sinh, **không được provision** vào registry.
-3. Method/raw request-target, Content-Type, exact body bytes và body SHA-256 Base64URL.
-4. Idempotency-Key, timestamp, nonce và canonical `multi-client-v1` đúng 12 dòng UTF-8, LF không LF cuối.
-5. Expected raw HMAC-SHA256 32 bytes và Base64URL 43 ký tự cho mỗi registered client.
-6. Negative vector đổi clientId/keyId nhưng giữ signature và vector unknown client có **MAC tự tính toán học đúng**.
-7. Registry status snapshot (ACTIVE/ISSUED/REVOKED), expected public/internal verdicts, timestamp window và nonce claim result.
-8. Test case same client/key dùng ở **audience khác** để chứng minh cross-service isolation.
+1. Audience and two `(clientId, keyId)` pairs sharing identical key ID text yet holding **two independent raw secrets**.
+2. Unregistered client C with a self-generated fake secret, **never provisioned** into the registry.
+3. Method/raw request-target, Content-Type, exact body bytes, and Base64URL body SHA-256.
+4. Idempotency-Key, timestamp, nonce, and canonical `multi-client-v1` of exact 12 UTF-8 lines, LF with no trailing LF.
+5. Expected 32-byte raw HMAC-SHA256 and 43-char Base64URL for each registered client.
+6. Negative vectors mutating clientId/keyId while keeping signature, plus an unknown-client vector with a **mathematically valid self-computed MAC**.
+7. Registry status snapshots (ACTIVE/ISSUED/REVOKED), expected public/internal verdicts, timestamp windows, and nonce claim outcomes.
+8. Test cases sending the same client/key to **another audience** to prove cross-service isolation.
 
-Các vector không được chứa secret production, thông tin thanh toán thật, PII hoặc expected MAC từ môi trường live. Chúng dùng để tìm lỗi byte/encoding giữa Java, Go, Node.js và gateway SDK, không phải kho secret vận hành.
+Vectors must never contain production secrets, real payment data, PII, or live expected MACs. They exist to catch byte/encoding bugs across Java, Go, Node.js, and gateway SDKs, not as an operational secret vault.
 
-### 13.2. Kiểm thử phản ứng với lỗi vận hành
+### 13.2. Testing operational failure responses
 
-Trong staging, mô phỏng:
+In staging, simulate:
 
 ```text
-Scenario: onboarding lỡ bỏ qua region B
+Scenario: onboarding accidentally skipped region B
 
-- Issuer cấp client C, K_new, S_new ở primary registry.
-- Region A có registry revision mới -> HMAC C đạt.
-- Region B chưa có record -> C nhận authentication failure.
-- Không tự cho C qua tại B.
-- Operator đồng bộ/route đúng, test negative không làm sai key status.
+- Issuer provisions client C, K_new, S_new in primary registry.
+- Region A has new registry revision -> C's HMAC passes.
+- Region B lacks record -> C gets authentication failure.
+- Never let C through at B.
+- Operator syncs/routes properly; negative tests keep key state intact.
 
-Scenario: registry không kết nối được
+Scenario: registry unreachable
 
-- Registered A gửi request mới có HMAC thật.
-- Registry lookup trả TIMEOUT/UNAVAILABLE.
-- Server không dùng default key, không accept request.
-- Dependency alert được ghi, không tuyên bố A chưa đăng ký.
+- Registered A sends fresh request with genuine HMAC.
+- Registry lookup returns TIMEOUT/UNAVAILABLE.
+- Server never uses default key and never accepts the request.
+- Dependency alert fires; never reports A as unregistered.
 
-Scenario: attacker dùng client ID của A
+Scenario: attacker uses A's client ID
 
-- Client X không có secret A, gửi clientId=A và keyId của A.
-- Verifier lookup đúng A, nhưng MAC không khớp.
-- Không gắn principal A, không claim nonce, không tạo payout.
+- Client X lacks secret A, sends clientId=A and A's keyId.
+- Verifier looks up A properly, yet MAC mismatches.
+- Never assigns principal A, claims nonce, or creates payout.
 ```
 
-Các bài test cần kiểm tra **thực thi side effect**: tổng số payout/order/message sau request rejected phải bằng trước đó, không chỉ response có lỗi.
+Tests must assert **side-effect execution**: total payouts/orders/messages after a rejected request must equal the count before, not merely check that an error response returned.
 
-## 14. Bài thực hành từng bước
+## 14. Step-by-step hands-on lab
 
-Hãy xây dựng mô hình API `POST /v1/payouts?tenant={tenantId}` có ba clients A/B/C:
+Build a model API `POST /v1/payouts?tenant={tenantId}` with three clients A/B/C:
 
-1. **Định nghĩa client registry:** lưu `(audience, clientId, keyId)`, authenticated principal, secret reference, status và scopes/allowed tenants. Ghi rõ namespace trường `clientId` và `keyId`.
-2. **Cấp credential cho A/B:** mỗi client có secret 32 byte CSPRNG riêng; cố tình cho cả hai key ID text `kid_shared` để kiểm tra composite lookup. Không đăng ký C.
-3. **Tách workflow onboarding:** client C chỉ có thể đăng ký khi một trust anchor độc lập/owner approval xác nhận danh tính; không cho endpoint payout auto-issue key.
-4. **Viết parser Authorization:** require một field, một scheme `HMAC-SHA256`, đúng năm auth-params, reject trùng/unknown/invalid chars, giữ giá trị client ID và key ID case-sensitive.
-5. **Dựng canonical:** `multi-client-v1` 12 dòng có audience, clientId, keyId, method/raw URI, content type, SHA-256 body, Idempotency-Key, timestamp và nonce.
-6. **Tạo signer:** dùng `javax.crypto.Mac` với raw secret, SHA-256 trên exact body bytes và Base64URL không padding. Không nhúng raw secret vào `keyId`.
-7. **Viết verifier:** lookup chính xác composite key, policy ACTIVE/deadline, tự dựng canonical, strict-decode MAC 32 byte và so bằng `MessageDigest.isEqual`. Không có record thì authentication failed.
-8. **Thử client C:** tự tạo một HMAC-SHA256 bằng secret C chưa được cấp. Xác nhận request fail và không thay đổi database/counter nghiệp vụ.
-9. **Thử giả mạo:** đổi A thành B trên Authorization nhưng giữ signature A; vì cả hai có cùng key ID text, lỗi này phải được MAC và composite lookup phát hiện.
-10. **Thử revoked/issued key:** có record nhưng không được verify. Không cho tồn tại secret trong registry là đồng nghĩa được chấp nhận.
-11. **Thêm anti-replay:** timestamp Unix seconds, nonce 16 byte CSPRNG, atomic nonce claim theo `(audience, authenticatedPrincipal, nonce)`; không claim nonce khi C chưa đăng ký.
-12. **Phân biệt lỗi:** unknown client, unknown key, invalid MAC dùng response public phù hợp; lỗi registry timeout trả dependency failure và fail closed; authz denied sau MAC đúng.
-13. **Thử duplicate header/param:** hai Authorization fields, `clientId` và `CLIENTID` lặp; cả hai bị reject trước registry lookup.
-14. **Mô phỏng onboarding C:** issuer phê duyệt và provision C qua channel độc lập; region A/B đồng bộ rồi C có thể gửi **signed attempt mới**. Không replay tự động request cũ bị reject.
-15. **Thử gateway:** header stripping, Bearer plugin, raw path rewrite và các header principal nội bộ do attacker tự gửi.
-16. **Thử rotation:** A có K_old/K_new; key ID lạ không tự fallback; status REVOKED phải thắng MAC đúng. Idempotency giữ theo principal khi retry đổi key.
-17. **Thử tải lớn:** gửi nhiều client IDs giả; đo lookup latency, CPU, rate limit, negative cache và metrics cardinality; không ghi secret/raw Authorization.
-18. **Viết runbook:** tách người có quyền phê duyệt onboarding với verifier, cách tra policy revisions và xử lý false unknown không làm mất an toàn.
+1. **Define client registry:** store `(audience, clientId, keyId)`, authenticated principal, secret reference, status, and scopes/allowed tenants. Document namespaces for `clientId` and `keyId`.
+2. **Provision credentials for A/B:** give each a distinct 32-byte CSPRNG secret; intentionally assign both the same key ID text `kid_shared` to test composite lookup. Do not register C.
+3. **Separate onboarding workflow:** client C can register only when an independent trust anchor/owner approval confirms identity; never let the payout endpoint auto-issue keys.
+4. **Write Authorization parser:** require one field, scheme `HMAC-SHA256`, exact five auth-params, reject duplicate/unknown/invalid chars, and keep client ID and key ID values case-sensitive.
+5. **Build canonical string:** 12-line `multi-client-v1` with audience, clientId, keyId, method/raw URI, content type, body SHA-256, Idempotency-Key, timestamp, and nonce.
+6. **Build signer:** use `javax.crypto.Mac` with raw secret, SHA-256 over exact body bytes, and unpadded Base64URL. Never embed raw secrets in `keyId`.
+7. **Write verifier:** exact composite-key lookup, ACTIVE/deadline policy, server-built canonical string, strict-decode 32-byte MAC, and `MessageDigest.isEqual`. Missing record means authentication failed.
+8. **Test client C:** self-sign an HMAC-SHA256 with unprovisioned secret C. Confirm the request fails and leaves database/business counters untouched.
+9. **Test impersonation:** swap A to B in Authorization while keeping A's signature; since both share the same key ID text, MAC and composite lookup must catch it.
+10. **Test revoked/issued keys:** record exists yet verification is disallowed. Never equate secret presence in the registry with acceptance.
+11. **Add anti-replay:** Unix-seconds timestamp, 16-byte CSPRNG nonce, atomic nonce claim by `(audience, authenticatedPrincipal, nonce)`; never claim nonces for unregistered C.
+12. **Distinguish errors:** map unknown client, unknown key, and invalid MAC to appropriate public responses; registry timeouts return dependency failure and fail closed; authz denies after valid MAC.
+13. **Test duplicate headers/params:** two Authorization fields, duplicate `clientId` and `CLIENTID`; reject both before registry lookup.
+14. **Simulate onboarding C:** issuer approves and provisions C via an independent channel; regions A/B sync, then C sends a **fresh signed attempt**. Never auto-replay previously rejected requests.
+15. **Test gateway:** header stripping, Bearer plugins, raw path rewrites, and attacker-sent internal principal headers.
+16. **Test rotation:** A holds K_old/K_new; unknown key IDs never fall back; REVOKED status overrides valid MACs. Idempotency holds by principal across key changes on retries.
+17. **Load test:** send bursts of fake client IDs; measure lookup latency, CPU, rate limiting, negative caches, and metric cardinality; never log secrets or raw Authorization.
+18. **Write runbook:** separate onboarding-approval roles from verifiers, explain how to check policy revisions, and resolve false unknowns without weakening security.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao một client tự tạo HMAC hợp lệ với secret của chính nó vẫn có thể bị xem là chưa đăng ký?
-- `clientId` trong Authorization có phải một authenticated principal ngay khi được parse không?
-- Nếu hai clients có cùng `keyId` nhưng secrets khác nhau, verifier nên lookup theo những trường nào?
-- Tại sao unknown client không được fallback sang shared default secret?
-- Vì sao “thử tất cả secrets” là cách xác thực sai dù cuối cùng tìm thấy một MAC khớp?
-- Client đã được approve trong onboarding nhưng key chưa ACTIVE có được gọi API nghiệp vụ chưa?
-- Tại sao registry timeout không nên bị nuốt thành NOT_FOUND, càng không được chấp nhận request?
-- Vì sao public response phân biệt rõ unknown client, unknown key và MAC sai có thể tạo enumeration oracle?
-- Vì sao nonce của request unknown client không nên được claim như nonce của principal đã authenticated?
-- Một request có HMAC hợp lệ sau onboarding có tự động được quyền thao tác với tenant khác không?
-- Khi region A có client C còn B chưa có, đó là vấn đề mật mã hay provisioning consistency?
-- Retry POST sau mất response dùng Idempotency-Key và nonce như thế nào nếu client vừa rotate key?
+- Why can a client producing a mathematically valid HMAC with its own secret still be considered unregistered?
+- Is `clientId` in Authorization an authenticated principal immediately upon parsing?
+- When two clients share the same `keyId` yet hold different secrets, which fields must the verifier look up by?
+- Why must an unknown client never fall back to a shared default secret?
+- Why is “try all secrets” wrong even if a matching MAC is eventually found?
+- If a client is approved in onboarding yet its key is not ACTIVE, may it call the business API?
+- Why should a registry timeout never be swallowed as NOT_FOUND, much less allow the request?
+- Why do public responses that distinguish unknown client, unknown key, and bad MAC create an enumeration oracle?
+- Why must nonces from unknown-client requests never be claimed as nonces of an authenticated principal?
+- Does a valid HMAC after onboarding automatically grant permission on another tenant?
+- When region A knows client C while region B does not, is that a cryptography issue or a provisioning consistency issue?
+- How do retries of a POST after a lost response use Idempotency-Key and nonces if the client just rotated keys?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** HMAC và shared secret; không có public key xác minh độc lập cho HMAC.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** HMAC with shared secrets; HMAC has no independently verifiable public key.
 - **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA Algorithms:** HMAC-SHA256 test vectors.
-- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64URL không padding cho nonce, body hash và MAC; đây là encoding, không phải encryption.
-- **RFC 9110 — HTTP Semantics:** Authorization, WWW-Authenticate, 401, 403, HTTP method/URI semantics và request fields.
-- **RFC 9421 — HTTP Message Signatures:** giao thức chữ ký HTTP chuẩn hóa **khác** custom `multi-client-v1` của bài; không tự coi tương thích.
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key lifecycle, cấp phát, lưu trữ, rotation và revocation.
-- **OWASP Authentication Cheat Sheet:** generic authentication failures, rate limiting và bảo vệ quy trình xác thực.
-- **OWASP Secrets Management Cheat Sheet:** cấp shared secret, phân phối, bảo vệ, rotation và revoke.
-- **Java SE 17 API — `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`, `java.security.SecureRandom`, `java.time.Clock`, `java.util.Base64`:** các primitive dùng trong signer/verifier/test.
-- **Tài liệu hệ thống credential registry, API gateway và secret manager đang dùng:** semantics enrollment/readiness, multi-region replication, key status, header forwarding và outage handling có thể khác giữa các nền tảng.
+- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** unpadded Base64URL for nonces, body hashes, and MACs; encoding is not encryption.
+- **RFC 9110 — HTTP Semantics:** Authorization, WWW-Authenticate, 401, 403, HTTP method/URI semantics, and request fields.
+- **RFC 9421 — HTTP Message Signatures:** standardized HTTP signature protocol **distinct** from this lesson's custom `multi-client-v1`; do not assume compatibility.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key lifecycles, provisioning, storage, rotation, and revocation.
+- **OWASP Authentication Cheat Sheet:** generic authentication failures, rate limiting, and protecting authentication flows.
+- **OWASP Secrets Management Cheat Sheet:** issuing, distributing, protecting, rotating, and revoking shared secrets.
+- **Java SE 17 API — `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`, `java.security.SecureRandom`, `java.time.Clock`, `java.util.Base64`:** primitives used across signer/verifier/tests.
+- **Documentation for your credential registry, API gateway, and secret manager:** enrollment/readiness semantics, multi-region replication, key statuses, header forwarding, and outage handling vary across platforms.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Client chưa đăng ký** là trường hợp bên gửi **chưa có credential record được authority cấp và cho phép trong đúng audience**, nên HMAC request authentication **không thể chứng minh danh tính của họ**, bất kể header trông hợp lệ hay họ tự tạo được một MAC bằng secret riêng. `clientId` và `keyId` chỉ là **lookup hints chưa đáng tin** trước khi server tra đúng `(audience, clientId, keyId)` và kiểm tra MAC.
+**An unregistered client** is a sender **lacking an authority-issued and permitted credential record in the target audience**, so HMAC request authentication **cannot verify its identity**, no matter how valid the headers look or whether it computed a MAC with its own secret. `clientId` and `keyId` are merely **untrusted lookup hints** until the server looks up `(audience, clientId, keyId)` and verifies the MAC.
 
-Hệ thống nhiều client phải **từ chối an toàn khi không tìm thấy record**, không có default key, không fallback qua secrets của clients khác, không tự đăng ký khi nhận request nghiệp vụ và không coi registry outage là quyền được bypass. Enrollment phải dùng trust anchor riêng; gateway và các region phải giữ đúng credential policy/identity; timestamp/nonce chống replay và Idempotency-Key chống duplicate operation sau khi authentication đạt. Cuối cùng, **HMAC hợp lệ chứng minh credential và request bytes, không tự cấp quyền**: authorization vẫn phải kiểm tra authenticated principal, tenant, resource và action trước mọi side effect.
-
-
-
-
-
+Multi-client systems must **reject safely when no record exists**, provide no default key, never fall back across other clients' secrets, never auto-register on business requests, and never treat registry outages as permission to bypass. Enrollment requires a separate trust anchor; gateways and regions must preserve exact credential policy and identity; timestamps/nonces block replays and `Idempotency-Key` prevents duplicate operations once authentication succeeds. Finally, **a valid HMAC authenticates the credential and request bytes, never granting permissions**: authorization must always verify authenticated principal, tenant, resource, and action before any side effect.

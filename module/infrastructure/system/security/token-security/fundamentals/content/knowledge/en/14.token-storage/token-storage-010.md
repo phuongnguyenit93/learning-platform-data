@@ -1,121 +1,121 @@
-# Xóa token khi logout hoặc revoke
+# Deleting Tokens on Logout or Revocation
 
-Người dùng bấm **Đăng xuất** trong ứng dụng bán hàng. Giao diện xóa access token khỏi bộ nhớ và chuyển về trang đăng nhập. Liệu access token đã bị sao chép trước đó có lập tức vô dụng? **Không nhất thiết.** Xóa token ở thiết bị chỉ ngăn **bản sao tại thiết bị đó** tiếp tục được sử dụng. Nếu token vẫn có hiệu lực tại authorization server (AS) hoặc resource server (RS), một bản sao khác có thể tiếp tục được trình đến API.
+A user clicks **Sign Out** in a sales application. The UI clears the access token from memory and navigates back to the login page. Does a copy of the access token stolen earlier immediately become useless? **Not necessarily.** Deleting a token on the device stops **that device's copy** from continuing to be used. If the token remains valid at the authorization server (AS) or resource server (RS), another copy can still be presented to APIs.
 
-Ngược lại, khi AS **revoke** một refresh token, ứng dụng cũng không nên giữ refresh token cũ trong Keychain, kho phiên hoặc bộ nhớ browser. Một quy trình an toàn phải kết hợp **xóa token ở nơi lưu**, **vô hiệu hóa credential/grant/phiên ở phía server**, **xử lý access token chưa hết hạn** và **bảo đảm không tác vụ nền nào tự làm mới credential sau logout**.
+Conversely, when the AS **revokes** a refresh token, the application must not keep the stale refresh token sitting in Keychain, a session store, or browser memory. A safe workflow combines **deleting tokens from storage**, **invalidating server-side credentials/grants/sessions**, **handling unexpired access tokens**, and **ensuring no background task re-mints credentials after logout**.
 
-Bài thuộc chương **Token storage** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Mục tiêu là thiết kế và kiểm thử việc **xóa token khi logout hoặc revoke** trong hệ thống OAuth 2.0/OpenID Connect (OIDC), áp dụng cho browser BFF, SPA, mobile, backend Java/Spring; phân biệt JWT và opaque token, access/refresh/ID token, scope, audience, cơ chế thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Token storage** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. Its objective is designing and testing **token deletion on logout or revocation** across OAuth 2.0/OpenID Connect (OIDC) systems, covering browser BFFs, SPAs, mobile apps, and Java/Spring backends; distinguishing JWTs and opaque tokens, access/refresh/ID tokens, scope, audience, revocation mechanisms, and preventing stolen or replayed tokens.
 
-## 1. “Xóa token” không phải một thao tác duy nhất
+## 1. "Deleting a Token" Is Not One Single Operation
 
-Cùng một từ *logout* có thể chỉ nhiều thay đổi trạng thái:
+The single word *logout* can refer to several distinct state changes:
 
-| Hành động | Diễn ra ở đâu? | Điều thực sự đạt được | Điều **không** tự bảo đảm |
+| Action | Where It Happens | What It Actually Achieves | What It Does **Not** Guarantee |
 |---|---|---|---|
-| **Xóa access token local** | Bộ nhớ browser, ứng dụng mobile, backend cache | Ứng dụng không còn dùng bản sao đó để gọi API. | Bản sao đã bị lấy cắp không tự mất hiệu lực. |
-| **Xóa refresh token local** | Client hoặc token store của BFF | Client không thể dùng bản sao đó để yêu cầu access token mới. | Refresh token đã bị sao chép vẫn có thể dùng ở AS. |
-| **Vô hiệu session ứng dụng** | Server phiên BFF và cookie browser | Cookie/session cũ không được backend chấp nhận. | OAuth grant hoặc phiên SSO tại IdP có thể còn hiệu lực. |
-| **Revoke token tại AS** | OAuth revocation endpoint, grant/token store | AS đánh dấu token/grant không còn được chấp nhận theo chính sách. | JWT access token đã phát hành có thể vẫn hợp lệ tại RS tự xác minh. |
-| **Làm RS ngừng chấp nhận access token** | Introspection, denylist, revocation propagation, kiểm tra phiên | Chặn access token còn sống mà RS nhận được. | Không tự xóa bản sao token khỏi log, backup hoặc máy khác. |
-| **Đăng xuất phiên OIDC tại OP** | OpenID Provider (IdP/OP) và các RP tham gia | Có thể kết thúc phiên đăng nhập SSO theo giao thức được hỗ trợ. | Không mặc nhiên thu hồi mọi OAuth token của mọi API. |
+| **Clear local access token** | Browser memory, mobile app, backend cache | App stops using that local copy to call APIs. | Stolen copies do not automatically expire. |
+| **Clear local refresh token** | Client or BFF token store | Client cannot use that copy to request fresh access tokens. | Copied refresh tokens may still work at the AS. |
+| **Invalidate app session** | BFF session server and browser cookie | Old cookie/session rejected by backend. | OAuth grants or IdP SSO sessions may stay active. |
+| **Revoke token at AS** | OAuth revocation endpoint, grant/token store | AS marks token/grant unacceptable per policy. | Already-issued JWT access tokens may remain valid at self-verifying RSs. |
+| **Make RS stop accepting access tokens** | Introspection, denylist, revocation propagation, session checks | Blocks live access tokens received by RS. | Does not purge token copies from logs, backups, or other machines. |
+| **Sign out of OIDC session at OP** | OpenID Provider (IdP/OP) and participating RPs | Can end SSO login session per supported protocol. | Does not automatically revoke all OAuth tokens across all APIs. |
 
-Vì vậy, tiêu chí hoàn tất phải gắn với **phạm vi yêu cầu**: đăng xuất trên thiết bị này, vô hiệu phiên của ứng dụng, thu hồi một refresh-token family, hay đăng xuất khỏi tất cả thiết bị.
+Completion criteria must therefore match the **required scope**: signing out on this device, ending the app session, revoking one refresh-token family, or signing out across all devices.
 
-### Phân biệt access token, refresh token và ID token
+### Distinguishing Access Tokens, Refresh Tokens, and ID Tokens
 
-- **Access token** dành cho resource server đúng `audience`, được dùng trong phạm vi `scope` và chính sách dữ liệu; có thể là JWT hoặc opaque.
-- **Refresh token** dành cho **token endpoint của AS** nhằm xin access token mới; thường cần bảo vệ nghiêm ngặt vì có thể kéo dài khả năng truy cập.
-- **ID token** trong OIDC dành cho **client/relying party** để xác nhận authentication; không gửi tới API thay access token.
-- **Cookie phiên BFF** là credential của **phiên ứng dụng**, không phải refresh token; backend có thể giữ các OAuth token gắn với phiên này.
+- **Access tokens** target resource servers matching `audience`, bounded by `scope` and data policies; they may be JWTs or opaque.
+- **Refresh tokens** target the **AS token endpoint** to mint fresh access tokens; they typically need strict protection due to extended access capabilities.
+- **ID tokens** in OIDC belong to the **client/relying party** to confirm authentication; never send them to APIs instead of access tokens.
+- **BFF session cookies** are credentials for the **application session**, not refresh tokens; the backend may hold OAuth tokens linked to that session.
 
-Xóa sai một loại credential hoặc sai nơi lưu có thể khiến nút logout chỉ đổi giao diện mà không chấm dứt quyền truy cập thực.
+Deleting the wrong credential or wrong storage location can turn a logout button into a mere UI reset that leaves real access intact.
 
-## 2. Mô hình đe dọa: bản sao token có thể nằm ở nhiều nơi
+## 2. Threat Model: Copies of a Token Can Exist in Many Places
 
-Giả sử access token `AT-1` và refresh token `RT-1` được phát hành sau đăng nhập. Những vị trí có khả năng chứa bản sao:
+Suppose `AT-1` and `RT-1` were issued after login. Potential copy locations include:
 
 ```mermaid
 flowchart TD
-    AS[Authorization Server] -->|Phát AT-1 / RT-1| CLIENT[Client hoặc BFF]
+    AS[Authorization Server] -->|Issues AT-1 / RT-1| CLIENT[Client or BFF]
     CLIENT --> MEM[Memory / token manager]
     CLIENT --> STORE[Session / secure storage]
-    CLIENT -. Rò rỉ ngoài ý muốn .-> LOG[Log / tracing / error report]
-    CLIENT -. Bị sao chép .-> ATT[Thiết bị hoặc bên tấn công]
+    CLIENT -. Unintended leak .-> LOG[Logs / tracing / error reports]
+    CLIENT -. Copied .-> ATT[Device or attacker]
     CLIENT -->|AT-1| API[Resource Server]
-    ATT -->|Bản sao AT-1| API
-    ATT -->|Bản sao RT-1| AS
+    ATT -->|Copied AT-1| API
+    ATT -->|Copied RT-1| AS
 ```
 
-Một quy trình logout chỉ gọi `memoryToken = null` **không thể thu hồi** bản sao đã đi vào crash report hoặc tay kẻ tấn công. Khi đánh giá thiết kế, cần hỏi:
+A logout routine that only runs `memoryToken = null` **cannot revoke** copies sitting in crash reports or an attacker's hands. When reviewing a design, ask:
 
-1. Access token/refresh token được phát hành cho **client nào, issuer nào và grant nào**?
-2. Token đang được giữ ở browser, BFF, mobile, nền server, nhiều tab, nhiều node hay worker?
-3. Có **bản sao ngoài ý muốn** ở log, analytics, backup, clipboard, URL, debugger không?
-4. Token còn hạn bao lâu? Token dạng **Bearer** thuần túy hay được ràng buộc người gửi bằng DPoP/mTLS?
-5. Các API nhận token bằng JWT self-validation hay **opaque introspection**? Có cache kết quả không?
-6. Logout được kỳ vọng ảnh hưởng **thiết bị hiện tại** hay **mọi phiên/grant liên quan**?
+1. Which **client, issuer, and grant** were the access/refresh tokens issued for?
+2. Are tokens held in the browser, BFF, mobile device, backend servers, multiple tabs, multiple nodes, or workers?
+3. Are there **unintended copies** in logs, analytics, backups, clipboards, URLs, or debuggers?
+4. How long until expiration? Are they pure **Bearer** tokens or sender-constrained via DPoP/mTLS?
+5. Do APIs validate via self-contained JWT checks or **opaque introspection**? Are results cached?
+6. Should logout affect **only the current device** or **all related sessions/grants**?
 
-**Nguyên tắc nền tảng:** xóa bản sao local giảm khả năng client dùng lại; **revocation** hạn chế hiệu lực credential còn tồn tại ở nơi khác; **authorization theo audience/scope/tài nguyên** tiếp tục giới hạn thiệt hại nếu token chưa bị ngăn hoàn toàn.
+**Foundational principle:** deleting local copies prevents client reuse; **revocation** cuts off credentials still held elsewhere; **audience/scope/resource authorization** limits blast radius while tokens remain unblocked.
 
-## 3. Định nghĩa hợp đồng logout trước khi viết code
+## 3. Define the Logout Contract Before Writing Code
 
-Đừng để sản phẩm chỉ có nút “Logout” nhưng không xác định chính xác điều gì xảy ra. Nên thiết lập một trong các mức sau:
+Never ship a "Logout" button without defining exact outcomes. Establish one of these levels:
 
-| Kiểu logout | Ví dụ yêu cầu | Hành động tối thiểu |
+| Logout Level | Example Requirement | Minimum Actions |
 |---|---|---|
-| **Local sign-out** | “Đóng phiên ứng dụng trên thiết bị này.” | Xóa local credential, vô hiệu session hiện tại tại backend nếu có. |
-| **Logout + revoke grant hiện tại** | “Thiết bị này không được tiếp tục làm mới token.” | Xóa local, revoke refresh token/grant tương ứng tại AS, xử lý access token chưa hết hạn. |
-| **Logout toàn bộ thiết bị** | “Thoát khỏi tất cả phiên của tài khoản.” | Vô hiệu các phiên/refresh grants thuộc phạm vi được cấp phép, phối hợp với nhiều ứng dụng nếu hợp đồng yêu cầu. |
-| **OIDC sign-out** | “Kết thúc phiên SSO tại nhà cung cấp danh tính.” | Dùng cơ chế RP-initiated/back-channel/front-channel logout được OP/RP hỗ trợ; vẫn xử lý token/phiên ứng dụng riêng. |
-| **Security-incident revocation** | “Token bị lộ hoặc thiết bị bị đánh cắp.” | Thu hồi nhanh credential/grant/family phù hợp, phối hợp RS, điều tra token đã dùng và lưu audit. |
+| **Local sign-out** | "Close the app session on this device." | Wipe local credentials; invalidate current backend session if any. |
+| **Logout + revoke current grant** | "This device must no longer refresh tokens." | Clear locally, revoke matching refresh token/grant at AS, handle unexpired access tokens. |
+| **Logout all devices** | "Exit every active account session." | Revoke all permitted sessions/refresh grants, coordinating across apps if contracted. |
+| **OIDC sign-out** | "End SSO session at the identity provider." | Use OP/RP-supported RP-initiated/back-channel/front-channel logout; still clear app tokens/sessions separately. |
+| **Security-incident revocation** | "Token leaked or device stolen." | Rapidly revoke affected credentials/grants/families, coordinate with RSs, audit token usage, preserve logs. |
 
-Có thể có các thao tác trong cùng một luồng logout, nhưng chúng **không đồng nghĩa** và không nhất thiết thành công đồng thời.
+Multiple actions can happen in one logout flow, yet they are **not equivalent** and need not succeed atomically at the same instant.
 
-### Trình tự ưu tiên an toàn
+### Safe Priority Sequence
 
-1. **Chặn phát sinh tác vụ mới** dùng credential đang bị đăng xuất, gắn trạng thái ứng dụng `LOGGING_OUT`.
-2. **Khóa/đồng bộ token manager**, không cho tiến trình refresh tạo và lưu token mới sau khi logout bắt đầu.
-3. **Yêu cầu server vô hiệu phiên/grant** theo chính sách; backend nên vô hiệu session ngay, còn revoke ở AS có thể gặp lỗi mạng.
-4. **Xóa mọi credential local** ở kho sử dụng thực tế, không phụ thuộc vào việc revocation HTTP thành công.
-5. **Hủy/đánh dấu không dùng kết quả các request đang chạy**, tránh response refresh đến muộn ghi đè token vừa xóa.
-6. **Cập nhật UI** và thông báo phạm vi logout thật: local đã xóa, hoặc remote revoke đã được xác nhận, hoặc còn đang có lỗi cần xử lý.
+1. **Block new work** using the logging-out credential; mark application state `LOGGING_OUT`.
+2. **Lock/synchronize the token manager** so in-flight refreshes cannot mint and save new tokens after logout starts.
+3. **Request server-side session/grant invalidation** per policy; backend should kill its session immediately even if AS revocation hits network errors.
+4. **Wipe all local credentials** from real storage without conditioning cleanup on remote HTTP revocation success.
+5. **Cancel or discard results of in-flight requests** so late refresh responses never resurrect deleted tokens.
+6. **Update UI** and report the true scope: local cleared, remote revocation confirmed, or pending error handling.
 
-Không để lỗi kết nối tới AS khiến browser vẫn giữ credential và tiếp tục gọi API. Mặt khác, **không báo “đã thu hồi trên mọi thiết bị”** nếu mới xóa local hoặc AS chưa xác nhận.
+Never let an AS network outage leave the browser holding live credentials and calling APIs. Conversely, **never report "signed out on every device"** when only local cleanup ran or the AS has not confirmed revocation.
 
-## 4. Một luồng logout với refresh token và access token
+## 4. A Logout Flow Across Refresh and Access Tokens
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as Browser / Mobile
-    participant B as BFF hoặc Token Manager
+    participant B as BFF or Token Manager
     participant AS as Authorization Server
     participant RS as Resource Server
-    U->>C: Nhấn Logout
-    C->>B: Yêu cầu logout / khóa refresh mới
-    B->>B: Xác định phiên, grant và credential liên quan
-    B->>AS: Revoke refresh token nếu có và được hỗ trợ
-    AS-->>B: Kết quả revocation
-    B->>B: Vô hiệu phiên và xóa token trong kho thuộc quyền quản lý
-    B-->>C: Trạng thái logout
-    C->>C: Xóa credential local / cookie ứng dụng / UI state
-    Note over RS: JWT AT có thể vẫn còn hạn nếu không có denylist
-    C->>RS: Bản sao AT cũ (nếu ai đó còn giữ)
-    RS->>RS: Kiểm tra chữ ký/introspection, aud, thời hạn và revoke
-    RS-->>C: Từ chối nếu chính sách RS đã vô hiệu token
+    U->>C: Click Logout
+    C->>B: Logout request / block new refreshes
+    B->>B: Identify session, grant, and related credentials
+    B->>AS: Revoke refresh token if present and supported
+    AS-->>B: Revocation result
+    B->>B: Invalidate session and delete tokens from managed stores
+    B-->>C: Logout status
+    C->>C: Clear local credentials / app cookies / UI state
+    Note over RS: JWT AT may still be unexpired without a denylist
+    C->>RS: Copy of old AT (if someone still holds it)
+    RS->>RS: Validate signature/introspection, aud, expiry, and revocation
+    RS-->>C: Rejected if RS policy invalidated token
 ```
 
-Sơ đồ mô tả **ý định hợp đồng**; revocation và vô hiệu session có thể được sắp xếp hoặc tách khác nhau để bảo đảm không phát sinh request mới. Với SPA không có BFF, client có thể gọi revocation endpoint trực tiếp **nếu AS hỗ trợ public client và CORS/chính sách cần thiết**. Với BFF, thông thường backend quản lý OAuth token và thực hiện revocation; browser không cần biết refresh token.
+This diagram illustrates **contract intent**; revocation and session invalidation may be ordered differently to ensure no new requests fire. In SPAs without a BFF, the client may call the revocation endpoint directly **if the AS permits public clients and required CORS/policies**. With a BFF, the backend normally owns OAuth tokens and invokes revocation so the browser never sees refresh tokens.
 
-Cần phân biệt hai sự kiện:
+Distinguish two events:
 
-- **Logout request thành công tại ứng dụng:** có thể chứng minh phiên BFF bị vô hiệu, token local đã được xóa.
-- **Revoke đã có hiệu lực tại mọi RS:** cần cơ chế và bằng chứng riêng, nhất là khi JWT có thể được RS xác minh độc lập và khi introspection có cache.
+- **App logout request succeeded:** proves the BFF session was invalidated and local tokens were wiped.
+- **Revocation enforced across all RSs:** requires dedicated mechanics and verification, especially for locally verified JWTs and cached introspection responses.
 
-## 5. Browser BFF: xóa cookie không đủ nếu session server còn sống
+## 5. Browser BFF: Deleting the Cookie Is Not Enough If the Server Session Lives On
 
-Trong mô hình **Backend-for-Frontend (BFF)**, browser giữ cookie phiên của ứng dụng, còn backend nắm access token/refresh token và thực hiện OAuth client logic.
+In a **Backend-for-Frontend (BFF)** architecture, the browser carries an application session cookie while the backend holds access/refresh tokens and executes OAuth client logic.
 
 ```mermaid
 flowchart LR
@@ -126,15 +126,15 @@ flowchart LR
     BFF --> API[Resource Server]
 ```
 
-Một logout phù hợp thường gồm:
+A proper logout usually includes:
 
-1. Browser gửi request logout với bảo vệ **CSRF** phù hợp, thường bằng `POST`.
-2. BFF xác định phiên đang hoạt động và các authorized clients/tokens gắn với phiên.
-3. Backend yêu cầu AS **revoke** refresh token hoặc grant nếu chính sách và endpoint hỗ trợ; với nhiều AS/client cần xử lý từng bên.
-4. BFF vô hiệu **server-side session**, xóa hoặc đánh dấu không còn sử dụng authorized-client state, ngăn cache/token refresh tái tạo phiên.
-5. Browser được chỉ thị xóa **cookie phiên** và không còn giữ trạng thái đăng nhập trên UI.
+1. Browser submits a logout request with **CSRF** protection, typically via `POST`.
+2. BFF locates the active session and linked authorized clients/tokens.
+3. Backend requests the AS to **revoke** refresh tokens or grants if supported by endpoint and policy; handle multiple ASs/clients individually.
+4. BFF invalidates the **server-side session**, removes or retires authorized-client state, and stops caches/refreshes from recreating the session.
+5. Browser is instructed to clear the **session cookie** and clears authenticated UI state.
 
-### Ví dụ cookie sau logout
+### Example Post-Logout Cookie
 
 ```http
 HTTP/1.1 204 No Content
@@ -142,76 +142,76 @@ Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Đây là ví dụ cho cookie `__Host-session` **đã được tạo với `Path=/` và không có `Domain`**, đúng quy tắc prefix. Xóa cookie phải khớp tên, path/domain liên quan với cookie đã tạo; thuộc tính khác nên nhất quán theo chính sách. Nếu ứng dụng dùng `JSESSIONID` hoặc tên khác thì phải xóa đúng tên đó.
+This assumes `__Host-session` was **created with `Path=/` and no `Domain`**, matching prefix rules. Cookie deletion must match the original name, path, and domain; keep other flags consistent with policy. If your app uses `JSESSIONID` or another name, delete that exact name.
 
-**Không chỉ gọi `document.cookie = ...` rồi coi như logout.** JavaScript không thể đọc/sửa cookie `HttpOnly` theo cách trực tiếp; server phải phát `Set-Cookie` thích hợp và vô hiệu session phía server. Nếu chỉ xóa cookie mà phiên server chưa bị vô hiệu, một bản sao cookie bị đánh cắp có thể vẫn truy cập phiên.
+**Never just run `document.cookie = ...` and treat logout as done.** JavaScript cannot read/overwrite `HttpOnly` cookies directly; the server must send `Set-Cookie` and invalidate the server session. If you only delete the browser cookie while keeping the server session alive, a stolen copy still works.
 
-### XSS, CSRF và cookie
+### XSS, CSRF, and Cookies
 
-- `HttpOnly` giảm khả năng JavaScript trực tiếp lấy cookie, nhưng **XSS vẫn có thể gọi API với phiên của browser**.
-- Cookie được browser tự động đính kèm theo quy tắc; cần **CSRF defense** cho thao tác nhạy cảm, gồm cả logout nếu endpoint có tác động trạng thái.
-- Dùng `Secure`, `SameSite` và ràng buộc `Domain`/`Path` chặt; `SameSite` không thay mọi cơ chế CSRF.
-- Không gửi refresh token trong JSON response logout cho browser “để tự xóa”.
+- `HttpOnly` limits JavaScript from directly reading cookies, yet **XSS can still invoke APIs within the browser session**.
+- Cookies attach automatically per browser rules; enforce **CSRF defense** on sensitive endpoints, including logout if it alters state.
+- Use `Secure`, `SameSite`, and tight `Domain`/`Path` bounds; `SameSite` does not replace all CSRF protections.
+- Never include refresh tokens in logout JSON responses for the browser "to delete itself."
 
-Lợi ích của BFF là browser JavaScript **không tiếp xúc trực tiếp** OAuth refresh token trong thiết kế chuẩn, giảm phạm vi token có thể bị lấy qua XSS. Tuy nhiên, backend phải bảo vệ token store và phiên đúng cách.
+A BFF's strength is that browser JavaScript **never touches** OAuth refresh tokens directly in standard designs, curbing XSS extraction. Still, the backend must protect its token store and sessions properly.
 
-## 6. SPA: xóa token trong memory và persistent storage
+## 6. SPA: Deleting Tokens from Memory and Persistent Storage
 
-Một **single-page application (SPA)** không có backend token-mediating có thể nhận access token và, nếu AS cho phép, refresh token trong môi trường browser. Vì JavaScript không phải kho bí mật đáng tin, nên **tránh giữ refresh token lâu dài trong `localStorage`** nếu có lựa chọn an toàn hơn.
+A **single-page application (SPA)** without a token-mediating backend may hold access tokens and, if allowed by the AS, refresh tokens in the browser. Because JavaScript is not a trusted secret store, **avoid persisting long-lived refresh tokens in `localStorage`** whenever safer alternatives exist.
 
-Khi logout, ứng dụng cần xét mọi nơi từng cất token:
+On logout, inspect everywhere tokens may reside:
 
-- Token trong **biến memory**, state manager, query cache, global singleton.
-- Dữ liệu cũ trong `sessionStorage`, `localStorage`, IndexedDB do phiên bản trước đã sử dụng.
-- **Service worker** hoặc web worker đang giữ trạng thái token nếu kiến trúc dùng chúng.
-- Các tab cùng origin có token manager riêng, tác vụ refresh đang chờ hoặc polling chạy nền.
-- HTTP client/interceptor đã cài sẵn header `Authorization` từ token cache.
+- Tokens in **memory variables**, state stores, query caches, global singletons.
+- Legacy entries in `sessionStorage`, `localStorage`, or IndexedDB left by older app versions.
+- **Service workers** or web workers holding token state if used by the architecture.
+- Other same-origin tabs running separate token managers, pending refreshes, or background polling.
+- HTTP clients/interceptors caching prebuilt `Authorization` headers.
 
-Ví dụ **chỉ minh họa local cleanup**:
+Example **demonstrating local cleanup only**:
 
 ```javascript
 let accessToken = null;
-let refreshToken = null; // Không khuyến nghị lưu persistent mặc định.
+let refreshToken = null; // Persistent storage not recommended by default.
 let sessionGeneration = 0;
 
 function clearLocalSession() {
-  sessionGeneration += 1; // Kết quả async cũ không được ghi lại token.
+  sessionGeneration += 1; // Stale async responses must never re-save tokens.
   accessToken = null;
   refreshToken = null;
 
-  // Dọn các khóa legacy nếu ứng dụng từng dùng storage này.
+  // Clean up legacy keys if older app versions used these stores.
   sessionStorage.removeItem("legacy_access_token");
   localStorage.removeItem("legacy_refresh_token");
 
-  // Thông báo sự kiện, KHÔNG gửi token qua channel.
+  // Broadcast state signal only; NEVER send tokens over the channel.
   const channel = new BroadcastChannel("app-auth-state");
   channel.postMessage({ type: "LOGOUT" });
   channel.close();
 }
 ```
 
-Đoạn mã **không đủ để logout an toàn**: chưa gọi AS revoke, chưa xóa IndexedDB/service-worker state, chưa xử lý request đang chạy, chưa có fallback browser khi `BroadcastChannel` không khả dụng và chưa kiểm tra `sessionGeneration` tại điểm nhận refresh response. Các tên storage `legacy_*` chỉ là ví dụ dọn dữ liệu đã tồn tại, **không phải lời khuyên bắt đầu lưu refresh token vào `localStorage`**.
+This snippet is **insufficient for safe logout**: it does not call AS revocation, clear IndexedDB/service-worker state, cancel in-flight requests, provide fallbacks where `BroadcastChannel` is unsupported, or verify `sessionGeneration` when receiving refresh responses. The `legacy_*` names only illustrate cleaning up historical data—**not advice to start storing refresh tokens in `localStorage`**.
 
-### Tránh token “sống lại” do request bất đồng bộ
+### Preventing Token "Resurrection" via Async Requests
 
-Ví dụ:
+Example:
 
 ```text
-09:00:00  Refresh request A bắt đầu bằng RT-1.
-09:00:01  Người dùng logout, ứng dụng xóa token.
-09:00:02  Refresh response A trả AT-2, RT-2.
-09:00:03  Token manager cũ lưu AT-2, RT-2 lại vào memory/storage.
+09:00:00  Refresh request A starts using RT-1.
+09:00:01  User logs out; app clears tokens.
+09:00:02  Refresh response A returns AT-2, RT-2.
+09:00:03  Stale token manager saves AT-2, RT-2 back into memory/storage.
 ```
 
-Nếu không có **generation/version check, cancelation hoặc điều phối đồng thời**, token có thể bị ghi lại sau logout. Cần đánh dấu một phiên đã kết thúc và từ chối **mọi phản hồi async thuộc phiên cũ**. Với nhiều tab, gửi sự kiện logout không chứa token và đồng bộ trạng thái; không giả định mọi tab đều nhận được thông báo khi tab bị treo, offline hoặc đã đóng.
+Without **generation/version checks, cancellation, or concurrency coordination**, tokens can reappear after logout. Mark the session ended and reject **all async responses belonging to prior generations**. Across tabs, broadcast credential-free logout events and sync state; never assume every tab receives broadcasts if frozen, offline, or closed.
 
-## 7. Mobile native: xóa token khỏi nơi lưu của hệ điều hành
+## 7. Native Mobile: Deleting Tokens from OS Storage
 
-Ứng dụng iOS/Android thường là **public client**, nên cần Authorization Code + PKCE qua external user-agent để đăng nhập, không nhúng client secret vào APK/IPA. Refresh token có thể được lưu trong vùng bí mật của hệ điều hành, không phải file/preferences plain text.
+iOS/Android apps are typically **public clients**, requiring Authorization Code + PKCE via an external user agent and never embedding client secrets in APKs/IPAs. Refresh tokens belong in OS secret storage, never plaintext files/preferences.
 
 ### iOS Keychain
 
-Một ứng dụng lưu refresh token trong Keychain cần dùng **chính các thuộc tính tìm kiếm** đã dùng khi lưu để xóa mục tương ứng.
+An app storing refresh tokens in Keychain must pass **the same matching attributes** used during creation to delete the item.
 
 ```swift
 import Foundation
@@ -227,35 +227,35 @@ func deleteRefreshToken(account: String) -> OSStatus {
 }
 ```
 
-Ví dụ này minh họa **xóa mục Keychain theo service/account**, không phải quy trình logout hoàn chỉnh. Thực tế cần phân biệt kết quả `errSecSuccess`, `errSecItemNotFound` và lỗi hệ thống; xử lý nhiều tài khoản, access group, thiết bị và chính sách backup. Tránh xóa bằng truy vấn quá rộng khiến credential của tài khoản khác cũng bị mất.
+This illustrates **deleting a Keychain entry by service/account**, not a complete logout flow. Real code must handle `errSecSuccess`, `errSecItemNotFound`, and OS errors, plus multi-account isolation, access groups, device state, and backup policies. Avoid overly broad delete queries that accidentally wipe other accounts' credentials.
 
-**Không bảo đảm “xóa vật lý mọi byte”**: hệ điều hành, flash storage, backup hoặc snapshot có thể có những đặc điểm riêng. Bảo đảm quan trọng về bảo mật OAuth là **token đã bị thu hồi tại AS khi cần**, không chỉ dựa vào xóa local. Các lựa chọn Keychain như `ThisDeviceOnly` giúp giảm rủi ro di chuyển credential qua backup, nhưng có đánh đổi khi khôi phục thiết bị.
+**Never guarantee "physical erasure of every byte"**: OS internals, flash wear-leveling, backups, or snapshots behave differently. The decisive OAuth guarantee is **server-side revocation at the AS when needed**, not local deletion alone. Options like `ThisDeviceOnly` reduce credential migration via backups at the trade-off of requiring re-login on device restore.
 
-### Android Keystore và storage mã hóa
+### Android Keystore and Encrypted Storage
 
-Android Keystore quản lý khóa mật mã; ứng dụng có thể lưu refresh token dưới dạng ciphertext trong app-private storage và dùng khóa Keystore để giải mã khi cần. Khi logout:
+Android Keystore manages cryptographic keys; apps typically store refresh tokens as ciphertext in app-private storage decrypted with a Keystore key when needed. On logout:
 
-1. Dừng token refresh và các tác vụ nền liên quan.
-2. Xóa mục ciphertext/metadata tương ứng với tài khoản và môi trường.
-3. Khi phù hợp, **xóa hoặc vô hiệu khóa mã hóa** chỉ dành riêng cho token/phiên đó, để ciphertext cũ không giải mã được.
-4. Xử lý backup/restore và dữ liệu đồng bộ; không tự giả định dữ liệu có thể truy hồi từ thiết bị khác đã bị xóa.
-5. Gửi revoke tới AS theo chính sách; nếu thiết bị offline, phải xử lý độ trễ revocation và thông báo phạm vi thực tế.
+1. Stop token refreshes and related background tasks.
+2. Delete the ciphertext/metadata entry matching the exact account and environment.
+3. Where appropriate, **delete or invalidate the encryption key** dedicated solely to that token/session so old ciphertext becomes undecryptable.
+4. Account for backups/restores and synced files; never assume wiped data cannot reappear from external backups.
+5. Call AS revocation per policy; if the device is offline, handle delayed revocation and report actual status accurately.
 
-**Lưu ý quan trọng:** nếu một khóa Keystore được dùng chung cho nhiều tài khoản hoặc nhiều mục dữ liệu, xóa khóa đó có thể làm hỏng dữ liệu không liên quan. Cần thiết kế vòng đời khóa và phạm vi xóa trước khi triển khai. Không tự cho rằng Keystore luôn được phần cứng bảo vệ hoặc có thể chống lại mọi thiết bị đã root/jailbreak.
+**Important warning:** if a Keystore key is shared across multiple accounts or records, deleting that key breaks unrelated data. Design key lifecycles and deletion scopes upfront. Never assume Keystore is always hardware-backed or immune on rooted/jailbroken devices.
 
-### Mobile background tasks và nhiều tài khoản
+### Mobile Background Tasks and Multi-Account Apps
 
-- Xóa token trong memory **và** secure storage; không chỉ xóa biến UI.
-- Ngắt background synchronization, job queue, push-triggered refresh và upload dùng credential của tài khoản vừa logout.
-- Dùng khóa/phiên bản token manager để tránh request hoàn thành muộn ghi token mới sau logout.
-- Xóa đúng credential gắn với **issuer + client + account + environment**, không làm mất session của user khác nếu ứng dụng hỗ trợ nhiều tài khoản.
-- Khi token đã revoke từ server (ví dụ remote device wipe), app cần nhận tín hiệu hoặc phát hiện tại lần refresh/check tiếp theo và dọn local credential.
+- Clear tokens from both memory **and** secure storage, not just UI variables.
+- Cancel background syncs, job queues, push-triggered refreshes, and uploads using the signed-out account's credentials.
+- Use token-manager locks/versions so late-finishing requests cannot write tokens post-logout.
+- Delete only credentials tied to **issuer + client + account + environment**, preserving other accounts in multi-account apps.
+- When revoked server-side (e.g., remote wipe), detect the signal or `invalid_grant` on next refresh/check and purge local credentials.
 
-## 8. RFC 7009: revoke token là bước server-side
+## 8. RFC 7009: Token Revocation Is a Server-Side Step
 
-**OAuth 2.0 Token Revocation** (RFC 7009) định nghĩa endpoint để client yêu cầu AS vô hiệu một token đã được cấp. Nó đặc biệt quan trọng đối với **refresh token**, vì refresh token có thể được dùng để xin nhiều access token mới.
+**OAuth 2.0 Token Revocation** (RFC 7009) defines an endpoint for clients to ask the AS to invalidate an issued token. This is vital for **refresh tokens**, which can otherwise mint repeated access tokens.
 
-Ví dụ confidential client/BFF gọi revoke endpoint:
+Example confidential client/BFF calling the revocation endpoint:
 
 ```http
 POST /oauth2/revoke HTTP/1.1
@@ -266,24 +266,24 @@ Authorization: Basic CLIENT_AUTH_PLACEHOLDER
 token=REFRESH_TOKEN_PLACEHOLDER&token_type_hint=refresh_token
 ```
 
-Giá trị trong ví dụ **chỉ là placeholder**, không phải token hoặc secret thật. `token_type_hint` là gợi ý, **không phải điều kiện tin cậy** để AS bỏ xác minh loại token. Client phải xác thực/được AS định danh phù hợp theo loại client và chính sách endpoint; dùng TLS, không gửi credential qua URL query.
+Values in this snippet **are placeholders only**, not real tokens or secrets. `token_type_hint` is only a hint, **not a trusted basis** for the AS to skip verifying the token's actual type. Clients must authenticate or be identified appropriately per client type and endpoint policy; always use TLS and never pass credentials in URL query strings.
 
-Các điểm cần hiểu:
+Key details to understand:
 
-- Theo RFC 7009, AS **phải hỗ trợ revocation của refresh token** và **nên hỗ trợ revocation của access token** trong phạm vi tiêu chuẩn; hành vi triển khai, token type và ràng buộc giữa các token tùy theo AS.
-- AS thường trả **HTTP 200** cho yêu cầu revoke thành công, kể cả khi token không tồn tại/đã không còn hợp lệ, nhằm không để endpoint tiết lộ tình trạng token.
-- Một response 200 **không có nghĩa** tất cả JWT access token đã được cấp bởi cùng grant đều lập tức bị mọi RS từ chối.
-- AS có thể có quy tắc thu hồi token hoặc grant liên quan; **client phải hiểu hợp đồng cụ thể**, không giả định revoke một access token luôn tự revoke refresh token, hoặc ngược lại.
-- Nếu AS không hỗ trợ thu hồi một loại token, có thể trả lỗi `unsupported_token_type` theo quy tắc chuẩn.
-- Với lỗi mạng/timeout, client **không thể khẳng định AS đã nhận hoặc chưa nhận** request. Phải làm local cleanup, ghi trạng thái chưa xác nhận và xử lý retry có giới hạn theo chính sách.
+- Per RFC 7009, an AS **must support revoking refresh tokens** and **should support revoking access tokens** within standard scope; exact behavior, token types, and cross-token linkage depend on the AS.
+- The AS typically returns **HTTP 200** for valid revocation requests—even if the token does not exist or is already invalid—to prevent token-status probing.
+- A 200 response **does not mean** every JWT access token issued under that grant is instantaneously rejected by every RS.
+- An AS may link or separate revocation across tokens and grants; **clients must verify exact AS behavior**, never assuming revoking an access token revokes its refresh token, or vice versa.
+- If the AS does not support revoking a specific token type, it may return `unsupported_token_type` per spec.
+- On network errors/timeouts, the client **cannot tell whether the AS processed the request**. Perform local cleanup, record unconfirmed remote state, and apply bounded retries per policy.
 
-### HTTP 200 không phải bằng chứng phủ toàn hệ thống
+### HTTP 200 Does Not Prove System-Wide Enforcement
 
-AS phản hồi thành công là căn cứ cho **yêu cầu revocation tại AS** theo hợp đồng. Hiệu lực tại resource server còn phụ thuộc cách RS xác minh token (JWT tại chỗ hay opaque introspection), cache, denylist và tuổi thọ access token. Nếu tiêu chí của hệ thống là “ngay sau logout không một API nào được dùng token cũ”, kiến trúc phải triển khai và kiểm thử **cơ chế enforcement phù hợp**, không chỉ gọi revocation endpoint.
+A successful AS response confirms **revocation was processed at the AS** per contract. Enforcement at Resource Servers still depends on how each RS validates tokens (local JWT vs. opaque introspection), caching, denylists, and access token lifetimes. If your product promises "no API accepts old tokens right after logout," build and test **matching RS enforcement**, not merely the revocation call.
 
-## 9. JWT access token: vì sao vẫn dùng được sau logout?
+## 9. JWT Access Tokens: Why Can They Still Work After Logout?
 
-Một **JWT access token tự chứa** được resource server xác minh tại chỗ bằng chữ ký, issuer, `aud`, `exp`, `nbf`, loại token và scope. Khi AS thu hồi refresh token, RS chỉ biết điều đó nếu có thêm cơ chế liên kết trạng thái.
+A **self-contained JWT access token** is verified locally by a Resource Server using signature, issuer, `aud`, `exp`, `nbf`, token type, and scope. When the AS revokes a refresh token, the RS learns about it only if additional state coupling exists.
 
 ```mermaid
 sequenceDiagram
@@ -292,32 +292,32 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as JWT Resource Server
     C->>AS: Revoke refresh token
-    AS-->>C: 200 (AS xử lý revoke)
-    C->>RS: Một bản sao access JWT cũ chưa hết hạn
-    RS->>RS: Xác minh signature, iss, aud, exp
-    Note over RS: Không tra denylist / grant state
-    RS-->>C: Vẫn có thể cho phép trong scope và policy
+    AS-->>C: 200 (AS processes revocation)
+    C->>RS: Copy of old unexpired access JWT
+    RS->>RS: Verify signature, iss, aud, exp
+    Note over RS: No denylist / grant state lookup
+    RS-->>C: May still allow within scope and policy
 ```
 
-Đây là hệ quả của **validation không trạng thái thu hồi**. Nếu cần ngừng access token trước `exp`, hệ thống có thể chọn:
+This follows directly from **stateless verification without revocation state**. To stop access tokens before `exp`, systems can choose:
 
-| Cơ chế | Cách giảm rủi ro | Đánh đổi |
+| Mechanism | How It Reduces Risk | Trade-Offs |
 |---|---|---|
-| **Access token sống ngắn** | Giảm cửa sổ token cũ còn được chấp nhận. | Không ngừng tức thì; tăng nhu cầu refresh. |
-| **Denylist token** | RS tra danh sách token bị thu hồi trước khi cho phép. | Cần trạng thái phân tán, kiểm soát cache/TTL và độ sẵn sàng. |
-| **Token version / session version** | So sánh version trong token với version hiện hành từ nguồn quyền. | Thêm lookup/cache và chính sách version theo user/grant. |
-| **Introspection/JWT state check** | Xác minh token còn active với AS hoặc nguồn trạng thái. | Tăng độ trễ, phụ thuộc AS; cache có thể chậm cập nhật. |
-| **Event propagation** | Phát sự kiện revoke tới RS/gateway để làm mới denylist/cache. | Cần đảm bảo phân phối, xử lý thất bại và nhất quán cuối. |
+| **Short-lived access tokens** | Shrinks the window where old tokens remain valid. | Not instantaneous; increases refresh frequency. |
+| **Token denylist** | RS checks a list of revoked tokens before allowing access. | Needs distributed state, cache/TTL bounds, and high availability. |
+| **Token version / session version** | Compares token version claim against current version from authority. | Adds lookup/caching and per-user/grant versioning policy. |
+| **Introspection / live JWT state check** | Verifies active status with AS or state service. | Adds latency and AS dependency; caches can lag. |
+| **Event propagation** | Pushes revocation events to RS/gateways to update denylists/caches. | Requires delivery guarantees, failure handling, and eventual consistency bounds. |
 
-Nếu dùng `jti` làm khóa denylist, cần bảo đảm `jti` đến từ **JWT đã xác minh**, gắn với issuer và token profile, có tính duy nhất theo hợp đồng. Có thể lưu một tham chiếu HMAC an toàn tới token hoặc `iss + jti` theo thiết kế; giới hạn retention tối thiểu đến khi token hết hạn cộng clock-skew cần thiết. Không log nguyên bearer token để dùng làm khóa đối soát.
+When keying a denylist by `jti`, ensure `jti` comes from a **verified JWT**, scoped by issuer and token profile, and guaranteed unique per contract. You can store a protected HMAC reference or `iss + jti` per design, retaining entries only until token expiration plus clock-skew buffer. Never log raw bearer tokens as lookup keys.
 
-**Không dùng khóa ký bị lộ và revoke token cá biệt như cùng một thao tác.** Xoay/loại bỏ khóa ký có thể làm nhiều token hợp lệ khác bị từ chối; chỉ áp dụng khi có yêu cầu bảo mật hoặc sự cố khóa tương ứng.
+**Never treat signing-key rotation and individual token revocation as the same operation.** Rotating/removing a signing key invalidates many unrelated valid tokens; reserve that for security policy demands or key compromises.
 
-## 10. Opaque access token: trạng thái ở AS và cache ở RS
+## 10. Opaque Access Tokens: AS State vs. RS Caching
 
-**Opaque token** thường là chuỗi tham chiếu khó đoán; RS có thể gọi **RFC 7662 Token Introspection** tới AS tin cậy để biết token có còn `active` hay không.
+**Opaque tokens** are typically unpredictable reference strings; RSs can call **RFC 7662 Token Introspection** on a trusted AS to check whether a token remains `active`.
 
-Trước revocation:
+Before revocation:
 
 ```json
 {
@@ -329,7 +329,7 @@ Trước revocation:
 }
 ```
 
-Sau revocation theo chính sách AS:
+After revocation per AS policy:
 
 ```json
 {
@@ -337,23 +337,23 @@ Sau revocation theo chính sách AS:
 }
 ```
 
-**HTTP 200 từ introspection endpoint không tự mang nghĩa `active=true`.** Resource server phải đọc đúng phản hồi, xác minh nguồn introspection, audience, scope, loại token, quyền dữ liệu và trạng thái.
+**HTTP 200 from an introspection endpoint does not mean `active=true`.** The Resource Server must parse the response properly, verify the introspection source, audience, scope, token type, data permissions, and active flag.
 
-### Điểm khó: cache `active=true`
+### The Trap: Caching `active=true`
 
-Nếu RS cache kết quả introspection trong 60 giây, AS đã revoke token tại thời điểm T nhưng RS có thể tiếp tục sử dụng response cache đến T+60 (nếu chưa invalidation). Muốn giảm độ trễ:
+If an RS caches introspection results for 60 seconds and the AS revokes a token at T, the RS may continue honoring the cached `active=true` response until T+60 (without active invalidation). To shorten lag:
 
-1. Đặt TTL cache phù hợp với rủi ro và **không vượt hạn token còn lại**.
-2. Chủ động làm mới/invalidate cache khi nhận sự kiện revoke đáng tin từ AS.
-3. Với hành động đặc biệt nhạy cảm, cân nhắc introspection mới hoặc kiểm tra trạng thái phiên/quyền tại thời điểm dùng.
-4. Khi AS lỗi, không **tự coi `active=true`**; chỉ dùng cache đã xác minh còn hợp lệ nếu chính sách cho phép, hoặc fail closed.
-5. Giám sát queue sự kiện, cache staleness, timeout và độ trễ revoke-to-enforcement.
+1. Set cache TTLs aligned with risk and **never exceeding remaining token lifetime**.
+2. Actively purge/invalidate cache entries upon trusted AS revocation events.
+3. For extra-sensitive operations, perform fresh introspection or live session/permission checks at execution time.
+4. When the AS is unreachable, never **default to `active=true`**; use verified unexpired caches only if policy explicitly allows, otherwise fail closed.
+5. Monitor event queues, cache staleness, timeouts, and revoke-to-enforcement latency.
 
-Một token `active=false` hoặc đã hết hạn không được làm sống lại chỉ vì bản ghi cache cũ. Cũng không được bỏ kiểm tra `aud`/`scope` vì AS đã trả `active=true`.
+An `active=false` or expired token must never be resurrected by stale cache records. Nor should `aud`/`scope` checks be skipped merely because the AS returned `active=true`.
 
-## 11. Thu hồi refresh token và token family
+## 11. Revoking Refresh Tokens and Token Families
 
-Refresh token có thể có **rotation**: mỗi lần refresh thành công AS cấp refresh token mới và đánh dấu token trước đó đã dùng. Một chuỗi như `RT-1 → RT-2 → RT-3` có thể thuộc cùng một **token family** liên kết với grant/phiên.
+Refresh tokens often enforce **rotation**: each successful refresh mints a fresh refresh token and marks the previous one spent. A chain such as `RT-1 → RT-2 → RT-3` belongs to one **token family** bound to a grant/session.
 
 ```mermaid
 flowchart LR
@@ -362,76 +362,76 @@ flowchart LR
     RT3 -->|Logout / security revoke| R[Family revoked]
 ```
 
-Khi logout, phải xác định rõ:
+On logout, clearly determine:
 
-- Chỉ revoke refresh token **hiện tại** hay cả **grant/family** được AS xác định?
-- Có access token phát hành trước đó đang còn hạn không?
-- Có nhiều phiên/thiết bị sử dụng cùng user nhưng **khác family** không?
-- Trong lúc logout có refresh request đang chạy tạo RT tiếp theo không?
-- Nếu phát hiện reuse token cũ, AS có tự thu hồi family và yêu cầu xác thực lại không?
+- Should only the **current** refresh token be revoked, or the entire AS-tracked **grant/family**?
+- Are previously issued access tokens still unexpired?
+- Does the same user have multiple devices/sessions under **separate families**?
+- Could an in-flight refresh request mint the next RT right during logout?
+- If reuse of an older token is detected, does the AS revoke the entire family and force re-authentication?
 
-Một public client được cấp refresh token cần các biện pháp bảo vệ **rotation hoặc sender constraint** theo OAuth 2.0 Security Best Current Practice (RFC 9700), phù hợp hệ thống đang triển khai.
+A public client receiving refresh tokens must implement **rotation or sender constraint** protections per OAuth 2.0 Security Best Current Practice (RFC 9700) suited to the system.
 
-**Race đáng chú ý:** request refresh dùng RT-2 bắt đầu ngay trước logout; response trả RT-3 sau khi app đã xóa RT-2. Nếu client lưu RT-3 từ response cũ, credential sẽ **sống lại**. Phải dùng token-manager state/generation và, tại AS, bảo đảm revoke có phạm vi family/grant thích hợp, phối hợp transaction/idempotency để không tạo “cửa sổ” ngoài ý định.
+**Notable race:** a refresh using RT-2 starts right before logout; the response returns RT-3 after the app deleted RT-2. If the client saves RT-3 from the late response, credentials **resurrect**. Enforce client token-manager state/generation guards and, on the AS, ensure revocation covers the grant/family cleanly with transactional/idempotent handling to avoid unintended windows.
 
-Không được làm yếu reuse detection bằng cách cho mọi token đã spent tiếp tục cấp token mới trong thời gian không giới hạn. Các cơ chế retry/overlap, nếu có, phải được thiết kế có giới hạn và phân biệt lỗi mạng với hành vi phát lại khi khả thi.
+Never weaken reuse detection by letting spent tokens keep minting new tokens indefinitely. Any network-retry overlap mechanisms must be tightly bounded and distinguish network drops from replay attacks where feasible.
 
-## 12. Logout ứng dụng khác OIDC Single Sign-Out
+## 12. App Logout Differs from OIDC Single Sign-Out
 
-Trong OIDC, **RP-initiated logout** có thể điều hướng client đến endpoint logout của OpenID Provider (OP) để kết thúc phiên đăng nhập OP, khi OP hỗ trợ. Một số hệ thống còn dùng **Front-Channel Logout** hoặc **Back-Channel Logout** để thông báo các relying parties (RP) về việc phiên kết thúc.
+In OIDC, **RP-initiated logout** can redirect the client to the OpenID Provider's (OP) logout endpoint to close the OP SSO session when supported. Some systems also deploy **Front-Channel Logout** or **Back-Channel Logout** to notify relying parties (RPs) when a session ends.
 
-Nhưng cần tách ba phạm vi:
+Keep three scopes separate:
 
-| Phạm vi | Ví dụ | Cần xử lý riêng |
+| Scope | Example | Requires Separate Handling |
 |---|---|---|
-| **Application session** | Cookie `__Host-session` tại ứng dụng bán hàng. | Hủy session backend và cookie. |
-| **OAuth grants/tokens** | Refresh token của ứng dụng, access token cho Orders API. | Revoke AS, xử lý access JWT/opaque và cache RS. |
-| **OP/SSO session** | Phiên đăng nhập của người dùng tại IdP. | OIDC logout protocol khi hệ thống hỗ trợ và được cấu hình. |
+| **Application session** | `__Host-session` cookie in the sales app. | Destroy backend session and clear cookie. |
+| **OAuth grants/tokens** | App refresh token, access token for Orders API. | Revoke at AS; address access JWTs/opaque tokens and RS caches. |
+| **OP/SSO session** | User's login session at the IdP. | OIDC logout protocol when supported and configured. |
 
-Nếu chỉ revoke refresh token, phiên browser tại OP **có thể vẫn đang đăng nhập**. Nếu chỉ logout OP, API có thể tiếp tục nhận access JWT chưa hết hạn nếu không có cơ chế kiểm tra trạng thái bổ sung.
+Revoking only the refresh token can leave the browser's OP SSO session **still signed in**. Logging out only at the OP can leave APIs accepting unexpired access JWTs unless additional state checks exist.
 
-### “Đăng xuất khỏi mọi thiết bị” là một hợp đồng khác
+### "Log Out of All Devices" Is a Different Contract
 
-Để thực hiện theo nghĩa bảo mật, cần có danh sách hoặc cơ chế xác định **các phiên ứng dụng**, **token families/grants** và **resource servers** liên quan, có thẩm quyền revoke theo phạm vi account/device. Không chỉ xóa credential trên thiết bị đã gửi yêu cầu.
+Implementing this securely requires enumerating or indexing all **app sessions**, **token families/grants**, and **resource servers** involved, with authorization to revoke across the account/device scope. Never simply clear credentials on the requesting device.
 
-Khi làm “logout all” cần kiểm thử **thiết bị khác vẫn online**, thiết bị offline, nhiều BFF instances, nhiều AS và cache của API. Không tuyên bố đã logout mọi nơi nếu các RS vẫn có thể chấp nhận access JWT đến khi `exp` theo thiết kế.
+When building "logout all," test **other online devices**, offline devices, multiple BFF instances, multiple AS nodes, and API caches. Never claim global logout is active if RSs still accept access JWTs until `exp` by design.
 
-## 13. Backend/token store: xóa dữ liệu mà không làm mất bằng chứng kiểm toán
+## 13. Backend/Token Store: Purging Data Without Losing Audit Trails
 
-Trong ứng dụng BFF hoặc một OAuth client backend, token có thể nằm ở:
+In a BFF or backend OAuth client, tokens can live in:
 
-- `OAuth2AuthorizedClient` repository/store của Spring Security hoặc bảng riêng.
-- Session store, distributed cache, secret vault, encrypted database.
-- Bộ nhớ node backend, token manager, hàng đợi job hoặc background worker.
-- Backup, snapshot, log/tracing, lịch sử audit.
+- Spring Security's `OAuth2AuthorizedClient` repository/store or custom tables.
+- Session stores, distributed caches, secret vaults, encrypted databases.
+- Backend node memory, token managers, job queues, or background workers.
+- Backups, snapshots, logs/tracing, audit histories.
 
-**Xóa logic khỏi token store đang hoạt động** là quan trọng, nhưng đừng đồng nhất với “mọi bản sao vật lý trên mọi phương tiện đã bị xóa ngay”. Backup/WORM và quy định retention có vòng đời riêng; nơi cần lưu bằng chứng phải dùng **định danh tham chiếu an toàn**, không giữ raw refresh token chỉ để phục vụ điều tra.
+**Logical deletion from active token stores** matters, yet never equate it with "every physical copy on every medium vanished instantly." Backups/WORM storage and compliance retention have independent lifecycles; audit records must use **safe reference identifiers**, never keeping raw refresh tokens for investigations.
 
-Ví dụ trạng thái nên quản lý:
+Example state to manage:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `issuer` + `client_id` + `principal_ref` | Phân biệt AS/client/tài khoản. |
-| `session_id` hoặc `grant_ref` | Xác định phạm vi logout/revoke. |
-| `token_digest` / token reference | Tra cứu, đối soát mà không log raw token. |
-| `expires_at`, `revoked_at` | Trạng thái vòng đời/TTL. |
-| `token_family_ref` | Liên kết rotation hoặc revoke grant. |
-| `policy_version`, `audit_id` | Điều tra quyết định và nguyên nhân thu hồi. |
+| `issuer` + `client_id` + `principal_ref` | Distinguishes AS/client/account. |
+| `session_id` or `grant_ref` | Defines logout/revocation scope. |
+| `token_digest` / token reference | Lookup and correlation without logging raw tokens. |
+| `expires_at`, `revoked_at` | Lifecycle/TTL state. |
+| `token_family_ref` | Links rotations or grant revocation. |
+| `policy_version`, `audit_id` | Investigates decisions and revocation triggers. |
 
-Nếu AS/ứng dụng **chỉ lưu digest của token** và không còn giá trị token gốc, client backend có thể **không thể gọi RFC 7009 bằng raw token**. Khi đó cần cơ chế thu hồi theo grant/session được AS hỗ trợ và cho phép, hoặc giữ token ở kho mã hóa có kiểm soát để có thể revoke trước khi xóa. Đừng ghi token nguyên bản vào log để “sau này dễ revoke”.
+If the AS/application **stores only a token digest** without retaining the original value, a client backend might **not be able to call RFC 7009 with the raw token**. In that case, support grant/session-based revocation APIs offered by the AS, or keep tokens in a controlled encrypted store so they can be revoked before deletion. Never log raw tokens "so we can revoke them later."
 
-### Hủy dữ liệu mã hóa và bí mật
+### Destroying Encrypted Data and Secrets
 
-Có thể áp dụng **crypto-erasure** khi mỗi vùng dữ liệu có khóa mã hóa phù hợp và xóa khóa khiến ciphertext cũ không thể giải mã. Nhưng phải xét khóa có dùng chung, backup, snapshot, HSM/KMS retention và chính sách pháp lý. Không khẳng định một lệnh `DELETE` trong DB hoặc `removeItem` trong browser bảo đảm xóa vật lý mọi byte.
+**Crypto-erasure** works when each data partition uses a dedicated encryption key and destroying that key renders old ciphertext undecryptable. Account for shared keys, backups, snapshots, HSM/KMS retention, and legal policies. Never claim a DB `DELETE` or browser `removeItem` physically overwrites every byte.
 
-## 14. Java/Spring Security: tách local cleanup và remote revocation
+## 14. Java/Spring Security: Separating Local Cleanup from Remote Revocation
 
-Trong ứng dụng Spring Security chạy phía server, có thể quản lý thông tin OAuth client bằng `OAuth2AuthorizedClientRepository` (gắn với HTTP request/session) hoặc service/store tương ứng. Xóa authorized-client state **không tự gọi revocation endpoint**.
+In server-side Spring Security apps, OAuth client state is commonly managed via `OAuth2AuthorizedClientRepository` (bound to HTTP requests/sessions) or an equivalent service/store. Removing authorized-client state **does not automatically call the revocation endpoint**.
 
-Ví dụ một `LogoutHandler` thực hiện local cleanup theo đúng client registration của ứng dụng:
+Example `LogoutHandler` performing local cleanup for an app's client registration:
 
 ```java
-// Spring Security servlet: ví dụ cấu phần, không phải class độc lập.
+// Spring Security servlet: component example, not a standalone class.
 @Bean
 LogoutHandler clearAuthorizedClient(
         OAuth2AuthorizedClientRepository authorizedClients) {
@@ -449,20 +449,20 @@ LogoutHandler clearAuthorizedClient(
 }
 ```
 
-Khi tích hợp, ứng dụng cần đăng ký handler vào logout chain, bảo đảm **session invalidation**, cookie cleanup, CSRF protection và xử lý nhiều client registrations. Quan trọng hơn, ví dụ chỉ **xóa authorized-client local**; **chưa revoke refresh token tại AS**. Nếu muốn gọi revoke, phải lấy credential từ kho được phép truy cập **trước khi xóa**, gọi endpoint theo chính sách và xử lý trạng thái chưa xác nhận an toàn. Không truyền secret vào browser.
+When integrating, register the handler in the logout chain alongside **session invalidation**, cookie deletion, CSRF protection, and handling for multiple client registrations. More importantly, this snippet only **deletes local authorized-client state**; **it does not revoke the refresh token at the AS**. To revoke remotely, retrieve credentials from the permitted store **before deletion**, call the endpoint per policy, and handle unconfirmed status safely. Never transmit secrets to the browser.
 
-### Mẫu service điều phối logout
+### Logout Orchestration Service Pattern
 
 ```java
-// Pseudocode: các interface sau do ứng dụng định nghĩa.
-// Không phải API Spring Security có thể chạy nguyên bản.
+// Pseudocode: interfaces below are application-defined.
+// Not runnable Spring Security APIs verbatim.
 public LogoutResult logoutCurrentSession(SessionId sessionId) {
     sessionCoordinator.blockNewRefresh(sessionId);
 
     RevocationCandidate candidate =
         tokenStore.readRevocationCandidate(sessionId);
 
-    // Vô hiệu session ứng dụng phải có hiệu lực ngay cả khi AS lỗi.
+    // App session invalidation must take effect even if AS fails.
     sessionStore.invalidate(sessionId);
 
     RevocationResult remote = RevocationResult.NOT_APPLICABLE;
@@ -477,234 +477,234 @@ public LogoutResult logoutCurrentSession(SessionId sessionId) {
 }
 ```
 
-Mẫu khái niệm này làm rõ **trách nhiệm**, không phải bảo đảm nguyên tử giữa nhiều hệ thống. Nếu AS timeout, không thể hứa mọi grant đã revoke. Ứng dụng có thể dùng retry/outbox bảo vệ thích hợp cho những trường hợp cần xử lý tiếp, nhưng phải cân nhắc **lưu token bí mật thế nào để retry** và TTL của dữ liệu; nếu không còn raw token thì không được giả vờ vẫn có thể gọi revocation bằng token đó. Hệ thống nhiều node cần khóa/transaction, tránh một node đã logout còn node khác refresh và tái tạo token.
+This conceptual pattern clarifies **responsibilities**, not cross-system atomicity. If the AS times out, do not promise every grant is revoked. Protected retry/outbox patterns can handle follow-up revocation if needed, carefully weighing **how secret tokens are stored for retry** and retention TTLs; if raw tokens are gone, do not pretend raw-token revocation can still run. Multi-node systems require locks/transactions so one node does not log out while another refreshes and re-creates tokens.
 
-### Cẩn thận với thứ tự logout
+### Watch the Logout Ordering
 
-Nếu đọc token sau khi đã xóa repository hoặc sau khi `Authentication` bị loại khỏi context, có thể không còn dữ liệu cần cho revocation. Mặt khác, thực hiện HTTP call đến AS rồi **không** vô hiệu session khi AS lỗi sẽ tạo tình trạng nguy hiểm. Thiết kế cần tách rõ:
+Reading tokens after deleting the repository or after `Authentication` has been cleared from the context may leave no credentials left to revoke. Conversely, calling the AS over HTTP and **skipping** local session invalidation when the AS errors creates a dangerous window. Separate the order cleanly:
 
-- Thu thập tham chiếu/credential cần revoke trong phạm vi quyền và thời gian ngắn.
-- Chặn dùng credential mới, **vô hiệu phiên local ngay**.
-- Yêu cầu AS revoke và ghi nhận kết quả thực.
-- Xóa hoặc hủy token ở kho phù hợp, không giữ raw token trong log.
+- Gather revocation references/credentials tightly scoped in privilege and time.
+- Block new credential use and **invalidate the local session immediately**.
+- Call AS revocation and record the actual result.
+- Delete or destroy tokens in managed stores without retaining raw tokens in logs.
 
-Không coi một handler chạy thành công là bằng chứng rằng **mọi node và mọi API** đã được cập nhật trạng thái.
+Never treat a handler completing without exceptions as proof that **every node and every API** updated its state.
 
-## 15. Những race condition sau logout
+## 15. Post-Logout Race Conditions
 
-### Refresh response đến muộn
+### Late Refresh Response
 
 ```text
-T0  Request refresh RT-1 đã được gửi.
-T1  User logout, xóa RT-1 local.
-T2  AS trả access token AT-2 và refresh token RT-2.
-T3  Callback cũ cất lại AT-2 / RT-2 nếu không có generation guard.
+T0  Refresh request for RT-1 is sent.
+T1  User logs out, deletes local RT-1.
+T2  AS returns access token AT-2 and refresh token RT-2.
+T3  Stale callback persists AT-2 / RT-2 if no generation guard exists.
 ```
 
-**Giải pháp:** quản lý thế hệ phiên, khóa refresh mới khi bắt đầu logout, bỏ kết quả thuộc phiên cũ; AS nên ràng buộc refresh token với grant/family và xử lý revoke nhất quán. Client-side guard chỉ giúp không ghi lại credential **trên client**; nó không chứng minh AS đã vô hiệu token mới.
+**Solution:** track session generations, block new refreshes once logout starts, and discard responses belonging to prior generations; the AS should bind refresh tokens to grants/families and handle revocation consistently. Client-side guards only stop saving credentials **on the client**; they do not prove the AS invalidated the fresh token.
 
-### Request API đang bay
+### In-Flight API Requests
 
-Một request đã gửi access token trước thời điểm logout có thể đến RS và được xử lý trước hoặc sau thao tác revoke. Nếu cần kiểm soát hành động đặc biệt nhạy cảm, phải xác định **điểm cắt hiệu lực** và thứ tự enforcement ở phía server, không chỉ hủy `fetch` hoặc đóng màn hình.
+An API request carrying an access token sent before logout may arrive at the RS before or after revocation runs. For highly sensitive actions, define explicit **validity cutoffs** and server-side enforcement order rather than merely aborting `fetch` or closing the screen.
 
-### Nhiều tab, nhiều device, nhiều node
+### Multiple Tabs, Devices, and Nodes
 
-- **SPA nhiều tab:** mọi tab có state/token cache riêng phải nhận tín hiệu logout hoặc tự kiểm tra phiên đã vô hiệu; không gửi raw token qua `BroadcastChannel`.
-- **BFF nhiều node:** server-side session và authorized-client state phải được chia sẻ hoặc có cơ chế vô hiệu nhất quán; token refresh cần single-flight/lock thích hợp.
-- **Mobile background jobs:** hủy lịch đồng bộ theo tài khoản; đáp ứng thông tin revoke khi online trở lại.
-- **Nhiều thiết bị:** logout thiết bị A không mặc định xóa token thiết bị B, trừ khi AS/ứng dụng áp dụng “logout all”.
+- **Multi-tab SPA:** every tab holding its own state/token cache must receive logout signals or observe invalidation; never broadcast raw tokens via `BroadcastChannel`.
+- **Multi-node BFF:** server-side sessions and authorized-client state must be shared or consistently invalidated; token refreshes require single-flight/locking.
+- **Mobile background jobs:** cancel account-scoped sync schedules; process revocation status once back online.
+- **Multiple devices:** signing out device A does not implicitly delete device B's tokens unless "logout all" is invoked at the AS/app.
 
-Trạng thái “logout đã xong” phải được định nghĩa đủ rõ để tester biết **thành phần nào bắt buộc đã ngừng sử dụng credential**.
+Define "logout complete" clearly enough that testers know **which components must have stopped accepting credentials**.
 
-## 16. Khi revoke từ phía server: client cần dọn local thế nào?
+## 16. Server-Triggered Revocation: How Should Clients Clean Up Locally?
 
-Không phải mọi sự kiện revoke đều do nút logout trên thiết bị. Ví dụ AS hoặc quản trị viên thu hồi grant khi phát hiện thiết bị mất, người dùng đổi mật khẩu hoặc quyền bị hạ.
+Not every revocation starts from a device's logout button. An AS or administrator may revoke grants upon device loss, password change, or privilege downgrade.
 
-Client có thể phát hiện:
+Clients may detect this via:
 
-- Token refresh endpoint trả `invalid_grant`.
-- API trả lỗi token không còn hợp lệ (ví dụ `401 invalid_token`) sau khi credential đã được AS thu hồi hoặc hết hạn.
-- BFF nhận một tín hiệu tin cậy từ hệ thống phiên/IdP hoặc kiểm tra trạng thái grant.
-- Mobile nhận thông báo bảo mật phù hợp, rồi kiểm tra với backend/AS trước khi xử lý theo chính sách.
+- Token refresh endpoint returning `invalid_grant`.
+- APIs returning token-invalid errors (e.g., `401 invalid_token`) after AS revocation or expiration.
+- BFF receiving a trusted signal from the session/IdP system or checking grant status.
+- Mobile apps receiving security notifications, then verifying with backend/AS per policy.
 
-Khi biết credential không còn hợp lệ:
+Once the client learns credentials are invalid:
 
-1. Ngừng vòng lặp tự refresh; **không retry vô hạn** với cùng một refresh token đã bị revoke.
-2. Vô hiệu local session/token manager ngay và xóa credential khỏi kho lưu thực.
-3. Hủy/purge các tác vụ nền dùng credential cũ; nếu cần, xóa cache dữ liệu nhạy cảm gắn với tài khoản.
-4. Đưa người dùng về authorization flow thích hợp nếu cần, không tự tái sử dụng ID token/refresh token cũ.
-5. Phân biệt **lỗi mạng tạm thời** với `invalid_grant`: timeout chưa chứng minh revoke, còn lỗi grant đã được AS trả hợp lệ thường buộc ngừng dùng credential đó.
+1. Stop auto-refresh loops; **never retry infinitely** with a revoked refresh token.
+2. Immediately invalidate local session/token manager state and wipe credentials from real storage.
+3. Cancel/purge background jobs using old credentials; wipe account-scoped sensitive data caches if needed.
+4. Route the user through a proper authorization flow if required; never reuse stale ID/refresh tokens.
+5. Distinguish **transient network errors** from `invalid_grant`: timeouts do not prove revocation, whereas valid AS grant errors require stopping credential use.
 
-Không xóa dữ liệu của tài khoản khác chỉ vì một tài khoản bị revoke. Với các ứng dụng có nhiều issuer/tenant, local storage key cần phân biệt issuer + client + account + environment.
+Never wipe another account's data just because one account was revoked. For apps supporting multiple issuers/tenants, scope storage keys by issuer + client + account + environment.
 
-## 17. Xử lý sự cố: đã xóa local nhưng token bị đánh cắp từ trước
+## 17. Incident Response: Deleted Locally, Yet Stolen Beforehand
 
-Nếu kẻ tấn công đã sao chép `RT-1`, thao tác `localStorage.removeItem(...)`, `SecItemDelete(...)` hoặc xóa một hàng token store trên BFF **không lấy lại được bản sao của họ**. Cần:
+If an attacker already copied `RT-1`, calling `localStorage.removeItem(...)`, `SecItemDelete(...)`, or deleting a BFF token-store row **cannot retrieve their copy**. You must:
 
-1. **Ngăn nguồn lộ**: redact logs, tracing, crash reports, query params; hạn chế quyền đọc/lan truyền bản sao credential.
-2. **Xác định phạm vi**: issuer, client, grant/token family, thiết bị, audience, scope, thời hạn và resource servers liên quan bằng nguồn dữ liệu đáng tin.
-3. **Revoke tại AS**: refresh token/grant/family và access token nếu được hỗ trợ.
-4. **Đảm bảo enforcement tại RS**: đánh giá JWT đến `exp`, denylist, introspection cache, session-version checks hoặc công cụ phù hợp.
-5. **Kiểm tra lịch sử**: các request được `PERMIT` và business actions thực sự diễn ra, không chỉ đếm `401`/`403`.
-6. **Phục hồi**: khởi tạo phiên mới, buộc xác thực lại theo rủi ro, rà soát quyền/credential liên quan, hỗ trợ người dùng và thông báo theo chính sách tổ chức.
+1. **Stop the leak source:** scrub logs, tracing, crash reports, query params; tighten read/propagation permissions for credential copies.
+2. **Determine scope:** identify issuer, client, grant/token family, device, audience, scope, lifetime, and affected resource servers from trusted records.
+3. **Revoke at the AS:** refresh token/grant/family and access tokens if supported.
+4. **Enforce at RSs:** assess JWTs until `exp`, denylists, introspection caches, session-version checks, or matching controls.
+5. **Audit history:** review `PERMIT` decisions and actual business actions executed, not merely `401`/`403` counts.
+6. **Recover:** initialize fresh sessions, force risk-based reauthentication, review related permissions/credentials, assist affected users, and notify per organizational policy.
 
-**Audience và scope giảm thiệt hại, không thay revoke.** Nếu token chỉ có `aud=orders-api` và `scope=orders.read`, API thanh toán phải từ chối; nhưng một kẻ giữ token có thể vẫn đọc dữ liệu tại Orders API trong phạm vi quyền đã cấp khi token còn hiệu lực.
+**Audience and scope limit blast radius without replacing revocation.** A token restricted to `aud=orders-api` and `scope=orders.read` will be rejected by a payments API, yet the holder can still read authorized data at Orders API while the token remains valid.
 
-Sender-constrained token như DPoP/mTLS có thể giảm nguy cơ kẻ chỉ có chuỗi token phát lại từ môi trường khác; nhưng chúng cũng **không thay việc xử lý sự cố** nếu khóa ràng buộc bị chiếm hoặc client runtime bị điều khiển.
+Sender-constrained tokens such as DPoP/mTLS reduce off-device replay of raw token strings, yet **do not replace incident response** if bound keys are stolen or client runtimes compromised.
 
-## 18. Audit và quyền riêng tư khi logout/revoke
+## 18. Auditing and Privacy During Logout/Revocation
 
-Một sự kiện kiểm toán hữu ích nên ghi:
+A useful audit event records:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `event_id`, `trace_id` | Liên kết thao tác ứng dụng, AS và các dịch vụ. |
-| `occurred_at`, `service` | Biết thời điểm và nguồn event, dùng UTC. |
-| `principal_ref`, `issuer`, `client_id` | Xác định chủ thể, issuer/client theo nguồn đã xác minh. |
-| `session_ref`, `grant_ref`, `token_family_ref` | Xác định phạm vi logout/revoke bằng tham chiếu được bảo vệ. |
-| `event_type` | `LOCAL_SESSION_CLEARED`, `REVOCATION_REQUESTED`, `REVOCATION_ACKNOWLEDGED`, `REUSE_DETECTED`, v.v. |
-| `result`, `reason_code`, `policy_version` | Phân biệt kết quả thực, lỗi mạng, admin revoke, security incident. |
-| `enforcement_state` | Nếu có bằng chứng: RS đã invalidate denylist/cache hay chưa. |
+| `event_id`, `trace_id` | Correlates operations across app, AS, and services. |
+| `occurred_at`, `service` | Timestamp and emitting service in UTC. |
+| `principal_ref`, `issuer`, `client_id` | Identifies subject and verified issuer/client. |
+| `session_ref`, `grant_ref`, `token_family_ref` | Defines logout/revocation scope via protected references. |
+| `event_type` | `LOCAL_SESSION_CLEARED`, `REVOCATION_REQUESTED`, `REVOCATION_ACKNOWLEDGED`, `REUSE_DETECTED`, etc. |
+| `result`, `reason_code`, `policy_version` | Distinguishes real outcomes, network failures, admin revokes, security incidents. |
+| `enforcement_state` | Where evidenced: whether RSs invalidated denylists/caches. |
 
-**Không ghi** raw access token, refresh token, ID token, cookie phiên, header `Authorization`, client secret, DPoP private key hoặc payload JWT không cần thiết. Nếu cần tương quan theo token, có thể dùng token reference/HMAC dẫn xuất với khóa được bảo vệ, không giữ credential nguyên bản trong audit.
+**Never record** raw access tokens, refresh tokens, ID tokens, session cookies, `Authorization` headers, client secrets, DPoP private keys, or unnecessary JWT payloads. If token-level correlation is needed, derive a token reference/HMAC using a protected key—never store raw credentials in audits.
 
-**Không gộp các trạng thái khác nhau thành “logout success”** nếu nghiệp vụ cần biết mức độ an toàn. Ví dụ event `LOCAL_SESSION_CLEARED` có thể thành công, nhưng `AS_REVOCATION_TIMEOUT` vẫn phải được lưu riêng để điều tra/khắc phục. Kho audit phải có quyền truy cập, retention và tính toàn vẹn phù hợp; không trở thành điểm rò rỉ token mới.
+**Never collapse distinct outcomes into "logout success"** when operations need to know real security coverage. For example, `LOCAL_SESSION_CLEARED` may succeed while `AS_REVOCATION_TIMEOUT` must be recorded separately for follow-up. Lock down audit store permissions, retention, and integrity so audits never become a new token leak source.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Phương án đúng |
+| Mistake | Consequence | Proper Design |
 |---|---|---|
-| Chỉ xóa token khỏi UI memory. | Bản sao trong storage/worker/tab khác vẫn có thể được dùng. | Dọn mọi storage/token manager, chặn refresh và revoke ở AS khi cần. |
-| Chỉ xóa browser cookie. | Session backend hoặc grant OAuth có thể vẫn sống. | Vô hiệu server-side session và xử lý grant/token riêng. |
-| Chỉ revoke refresh token và hứa access JWT ngừng ngay. | RS tự xác minh JWT có thể vẫn chấp nhận đến `exp`. | Cấu hình denylist/introspection hoặc nói rõ cửa sổ hiệu lực. |
-| Xóa raw token trước khi có cách revoke remote. | Mất credential cần gửi tới revocation endpoint. | Thu thập và quản lý an toàn revocation candidate trước, xử lý lifecycle có kiểm soát. |
-| AS revoke timeout làm ứng dụng tiếp tục giữ token local. | Vẫn có thể dùng credential tại client. | Local cleanup không phụ thuộc remote success; trạng thái remote chưa xác nhận. |
-| Trả HTTP 200 từ revoke rồi ghi “logout tất cả thiết bị”. | Overclaim mức enforcement. | Kiểm tra thật grants/sessions/RS/cache theo phạm vi. |
-| Không khóa refresh request trong lúc logout. | Access/refresh token mới có thể bị ghi lại. | Generation/epoch, single-flight, CAS/transaction và bỏ response cũ. |
-| SPA xóa `localStorage` nhưng giữ token trong memory/Service Worker. | Credential còn hiện diện và tiếp tục gửi request. | Dọn mọi lớp, quản lý tác vụ nền và nhiều tab. |
-| Mobile xóa UI state nhưng không xóa Keychain/Keystore-backed data. | Thiết bị vẫn có refresh token dùng lại được. | Xóa credential theo đúng account/issuer và xử lý background. |
-| Xóa quá rộng mọi tài khoản. | Người dùng khác mất session/dữ liệu hoặc security incident. | Scope storage key theo account/client/issuer/environment. |
-| Ghi nguyên token vào log để điều tra revoke. | Kho log trở thành nguồn token bị đánh cắp. | Log tham chiếu an toàn và mã nguyên nhân. |
-| Tin rằng `active=true` hoặc chữ ký đúng là đủ sau logout. | Bỏ qua trạng thái revoke, aud/scope/tenant. | Kết hợp validation, trạng thái và authorization bắt buộc. |
+| Clearing tokens only from UI memory. | Copies in storage/workers/other tabs remain usable. | Clean all stores/token managers, block refreshes, and revoke at AS when needed. |
+| Deleting only the browser cookie. | Backend session or OAuth grant can stay alive. | Invalidate server-side sessions and handle grants/tokens separately. |
+| Revoking only refresh token while promising access JWTs stop immediately. | Self-verifying RSs may accept JWTs until `exp`. | Configure denylists/introspection or document exact validity window. |
+| Deleting raw token before remote revocation can run. | Loses the credential needed for the revocation endpoint. | Collect and protect revocation candidates first under a controlled lifecycle. |
+| Letting AS revoke timeouts keep local tokens alive. | Client keeps using credentials. | Make local cleanup independent of remote success; track unconfirmed remote state. |
+| Getting HTTP 200 from revoke and claiming "logged out everywhere." | Overstates enforcement coverage. | Verify actual grants/sessions/RSs/caches across the target scope. |
+| Failing to lock refreshes during logout. | Fresh access/refresh tokens can overwrite deleted state. | Generation/epoch guards, single-flight, CAS/transactions, discard stale responses. |
+| SPA wipes `localStorage` yet leaves tokens in memory/Service Worker. | Credentials stay live and keep calling APIs. | Clean every layer, manage background tasks and multiple tabs. |
+| Mobile clears UI state without deleting Keychain/Keystore-backed data. | Device retains usable refresh tokens. | Delete credentials scoped to account/issuer and stop background jobs. |
+| Wiping too broadly across all accounts. | Other users lose sessions/data or suffer security mix-ups. | Scope storage keys by account/client/issuer/environment. |
+| Logging raw tokens to debug revocation. | Log store becomes a stolen-token repository. | Log safe references and reason codes only. |
+| Assuming `active=true` or valid signature stays valid post-logout. | Ignores revocation state, aud/scope/tenant rules. | Combine validation, live state, and mandatory authorization. |
 
-## 20. Ma trận kiểm thử xóa token và thu hồi
+## 20. Testing Matrix for Token Deletion and Revocation
 
-Giả sử ứng dụng có access JWT sống 10 phút, refresh token rotation, BFF hoặc mobile client theo từng luồng, Orders API có audience `orders-api` và phạm vi `orders.read`.
+Assume 10-minute access JWTs, refresh token rotation, BFF or mobile clients per flow, and Orders API requiring audience `orders-api` and scope `orders.read`.
 
-| ID | Tình huống | Kỳ vọng kiểm thử |
+| ID | Scenario | Expected Test Outcome |
 |---|---|---|
-| L01 | Người dùng logout tại BFF. | Server session bị vô hiệu; cookie bị xóa đúng path; repository authorized-client không còn credential dùng được. |
-| L02 | Browser chỉ xóa cookie, session ID bị sao chép vẫn gửi lại. | Session backend từ chối cookie cũ. |
-| L03 | Logout request CSRF từ site lạ. | Endpoint từ chối theo chính sách CSRF/Origin. |
-| L04 | SPA logout khi token nằm trong memory và storage legacy. | Mọi nơi được quản lý đều bị dọn; token mới không tự xuất hiện. |
-| L05 | Tab A logout, tab B đang mở. | B nhận tín hiệu/kiểm tra trạng thái và không tiếp tục sử dụng phiên cũ. |
-| L06 | Refresh response trả về sau logout. | Response bị bỏ, không lưu AT/RT mới. |
-| L07 | Hai node BFF cùng có phiên. | Vô hiệu phiên/token state có hiệu lực trên tất cả node theo chính sách. |
-| L08 | Mobile logout nhưng app có background sync. | Job dùng credential cũ bị dừng/vô hiệu. |
-| L09 | iOS xóa Keychain token của tài khoản A. | Token A không còn trong kho ứng dụng; token của B không bị xóa. |
-| L10 | Android xóa ciphertext và khóa token riêng. | Credential của tài khoản đó không còn dùng được, khóa dùng chung không bị xóa nhầm. |
-| L11 | AS trả HTTP 200 revoke refresh token. | Ghi nhận AS đã xử lý request; không tự coi mọi JWT access token hết hiệu lực. |
-| L12 | AS trả HTTP 200 cho token không tồn tại. | Client xử lý an toàn, không suy từ response sự tồn tại token. |
-| L13 | Revocation endpoint timeout. | Local logout vẫn có hiệu lực, remote state được ghi chưa xác nhận. |
-| L14 | JWT access token chưa hết hạn, không có denylist. | Tài liệu/test thể hiện RS có thể vẫn chấp nhận token, không giả báo revoke tức thì. |
-| L15 | JWT token trong denylist đã xác minh. | RS từ chối dù `exp` chưa qua. |
-| L16 | Opaque `active=false` sau revoke. | RS từ chối. |
-| L17 | Opaque `active=true` còn cache sau revoke. | Test độ trễ chấp nhận theo TTL/invalidation; không tuyên bố thời gian thực sai. |
-| L18 | RT-1 đã rotation thành RT-2; logout lúc request refresh đang bay. | AS/client không để RT mới tái tạo grant/phiên ngoài ý định. |
-| L19 | Token bị revoke từ admin panel, mobile đang offline. | Khi online/refresh tiếp, app nhận trạng thái và dọn token theo chính sách; không khẳng định dọn tức thì khi offline. |
-| L20 | “Logout all devices” với hai thiết bị online, một offline. | Các session/grant thuộc phạm vi bị thu hồi, RS enforcement phù hợp và thiết bị offline bị từ chối khi liên lạc lại. |
-| L21 | Logout ứng dụng nhưng OP vẫn có phiên SSO. | Không nhầm ứng dụng đã logout với OP đã logout; test giao thức OIDC nếu yêu cầu. |
-| L22 | Logout OP nhưng JWT RS còn hạn. | Phát hiện cửa sổ token còn sống nếu không có trạng thái bổ sung. |
-| L23 | Access token chỉ cho `orders.read` bị lộ. | Payments API từ chối sai audience, Orders API vẫn kiểm tra revoke + owner/tenant. |
-| L24 | Sau logout, dữ liệu token vẫn xuất hiện trong logs/traces. | Test redaction thất bại và yêu cầu khắc phục nguồn rò. |
-| L25 | Client refresh bị `invalid_grant`. | Ngừng retry vô hạn, dọn token local và vào luồng đăng nhập lại khi phù hợp. |
-| L26 | Token service account không thuộc phiên người dùng bị logout. | Không xóa nhầm grant/client credential độc lập ngoài phạm vi. |
+| L01 | User logs out of BFF. | Server session invalidated; cookie deleted with matching path; authorized-client repository holds no usable credentials. |
+| L02 | Browser clears cookie, copied session ID replayed. | Session backend rejects old cookie. |
+| L03 | Cross-site logout CSRF attempt. | Endpoint rejects per CSRF/Origin policy. |
+| L04 | SPA logout with tokens in memory and legacy storage. | All managed locations wiped; no new tokens reappear. |
+| L05 | Tab A logs out while Tab B is open. | Tab B receives signal/detects invalidation and stops using old session. |
+| L06 | Refresh response arrives after logout. | Response discarded; AT/RT not saved. |
+| L07 | Two BFF nodes share sessions. | Session/token invalidation applies across all nodes per policy. |
+| L08 | Mobile logs out with background sync scheduled. | Jobs using old credentials stopped/invalidated. |
+| L09 | iOS deletes Keychain token for account A. | Account A's token removed; account B's token untouched. |
+| L10 | Android deletes ciphertext and dedicated token key. | Account's credentials unusable; shared keys not deleted accidentally. |
+| L11 | AS returns HTTP 200 on refresh token revocation. | Recorded that AS processed request; does not assume all JWT ATs are dead. |
+| L12 | AS returns HTTP 200 for non-existent token. | Client handles cleanly without inferring token existence from response. |
+| L13 | Revocation endpoint times out. | Local logout still succeeds; remote state recorded unconfirmed. |
+| L14 | Unexpired JWT access token without denylist. | Docs/tests reflect RS may still accept token; never falsely claim instant revocation. |
+| L15 | Verified JWT token placed on denylist. | RS rejects even before `exp`. |
+| L16 | Opaque token returns `active=false` post-revoke. | RS rejects. |
+| L17 | Cached `active=true` opaque token post-revoke. | Tests measure acceptance lag per TTL/invalidation without false real-time claims. |
+| L18 | RT-1 rotated to RT-2; logout occurs while refresh in flight. | AS/client prevent new RT from unintentionally reviving grant/session. |
+| L19 | Token revoked from admin panel while mobile is offline. | On next online refresh/check, app detects state and clears local tokens per policy; never claims instant offline wipe. |
+| L20 | "Logout all devices" with two online, one offline. | Scoped sessions/grants revoked, RS enforces properly, offline device rejected on reconnect. |
+| L21 | App logout while OP SSO session remains active. | App logout not confused with OP logout; OIDC logout tested separately if required. |
+| L22 | OP logout while RS JWT remains unexpired. | Identifies live-token window if extra state checks are absent. |
+| L23 | Leaked access token scoped only to `orders.read`. | Payments API rejects wrong audience; Orders API still checks revocation + owner/tenant. |
+| L24 | Post-logout token strings appear in logs/traces. | Redaction test fails and requires root-cause remediation. |
+| L25 | Client refresh receives `invalid_grant`. | Stops infinite retries, clears local tokens, routes to re-login when appropriate. |
+| L26 | Service-account token unrelated to user logout. | Unrelated independent client/grant credentials are not accidentally deleted. |
 
-### Đừng nhầm kiểm thử local và kiểm thử hiệu lực server
+### Do Not Confuse Local Tests with Server-Enforcement Tests
 
-- **Unit test token manager** có thể chứng minh state/async response bị bỏ sau logout, nhưng không chứng minh AS đã revoke.
-- **Integration test BFF/mobile** có thể kiểm tra cookie, session store, secure storage và request tới revocation endpoint.
-- **Integration test RS** phải xác minh access token cũ còn bị chấp nhận hay không sau revoke, kể cả JWT/opaque và cache.
-- **End-to-end “logout all” test** cần nhiều client/thiết bị/phiên, không chỉ một tab.
-- Khi giả lập AS, test phải mô phỏng đúng **HTTP 200 với token không tồn tại**, timeout, `unsupported_token_type` và cập nhật token family theo hợp đồng.
+- **Token manager unit tests** prove local state/async responses are discarded after logout, not that the AS revoked anything.
+- **BFF/mobile integration tests** verify cookies, session stores, secure storage, and calls to the revocation endpoint.
+- **RS integration tests** must verify whether old access tokens remain accepted post-revocation, covering JWTs, opaque tokens, and caches.
+- **End-to-end "logout all" tests** require multiple clients/devices/sessions, not one single tab.
+- When mocking the AS, simulate **HTTP 200 for non-existent tokens**, timeouts, `unsupported_token_type`, and token family updates per contract.
 
-## 21. Tình huống học tập
+## 21. Learning Scenarios
 
-### A. Đã xóa localStorage nhưng request vẫn thành công
+### A. Cleared localStorage, Yet Requests Still Succeed
 
-Một SPA xóa `localStorage["access_token"]` khi người dùng nhấn logout. Trước đó attacker đã sao chép access JWT. JWT còn hạn, resource server chỉ kiểm chữ ký và `exp`.
+An SPA deletes `localStorage["access_token"]` on logout. Earlier, an attacker copied the access JWT. The JWT is unexpired, and the resource server checks only signature and `exp`.
 
-**Câu hỏi:** Logout có ngăn bản sao attacker gọi API không?
+**Question:** Does logout prevent the attacker's copy from calling the API?
 
-> **Không.** Xóa local không vô hiệu bản sao. Muốn ngừng token trước `exp` cần cơ chế revocation/denylist/trạng thái tại RS. Nếu chưa có, phải nêu rõ cửa sổ rủi ro còn lại.
+> **No.** Local deletion does not invalidate copied tokens. Stopping tokens before `exp` requires RS-side revocation/denylist/state checks. Without them, document the remaining exposure window.
 
-### B. Refresh token bị revoke nhưng response cũ lưu token mới
+### B. Refresh Token Revoked, Yet Stale Response Saves New Token
 
-Ứng dụng có refresh request đang chờ, đồng thời người dùng logout. Callback refresh đến muộn và ghi access token mới vào storage.
+An app has an in-flight refresh request when the user logs out. The refresh callback arrives late and writes the new access token to storage.
 
-**Câu hỏi:** Lỗi nằm ở đâu?
+**Question:** Where is the bug?
 
-> Ở **điều phối vòng đời token**: thiếu khóa/generation guard, chưa chặn refresh và/hoặc phạm vi revoke không bao phủ grant/token family đúng cách. Cần bảo vệ cả client state lẫn phía AS.
+> In **token lifecycle coordination**: missing lock/generation guard, failure to block refreshes, and/or revocation scope not covering the grant/token family properly. Both client state and AS handling need protection.
 
-### C. BFF xóa cookie nhưng phiên backend còn sống
+### C. BFF Deletes Cookie, Yet Backend Session Lives On
 
-Một bản sao cookie được gửi lại từ máy khác sau logout và backend vẫn chấp nhận session ID.
+A copied cookie is sent from another machine post-logout, and the backend still accepts the session ID.
 
-**Câu hỏi:** Xóa cookie browser có đủ không?
+**Question:** Is deleting the browser cookie enough?
 
-> **Không.** Backend phải vô hiệu server-side session. Cookie chỉ là bản sao credential trên thiết bị hiện tại; xóa nó không xóa bản sao đã bị lấy cắp.
+> **No.** The backend must invalidate the server-side session. A cookie is just the credential copy on the current device; clearing it never deletes stolen copies.
 
-### D. Opaque token đã revoke nhưng API vẫn truy cập được vài chục giây
+### D. Opaque Token Revoked, Yet API Accessible for Tens of Seconds
 
-AS đã trả `active=false` cho introspection mới, nhưng API vẫn dùng cache `active=true` từ trước.
+The AS already returns `active=false` on fresh introspection, yet the API uses a cached `active=true` entry.
 
-**Câu hỏi:** Có thể tuyên bố “revoke lập tức có hiệu lực” không?
+**Question:** Can you claim "revocation takes effect instantaneously"?
 
-> **Không**, trừ khi API có cơ chế invalidation/thời gian nhất quán đáp ứng cam kết. Phải xác định TTL và độ trễ từ AS đến RS, đặc biệt với API nhạy cảm.
+> **No**, unless the API enforces invalidation/consistency bounds meeting that SLA. Quantify cache TTLs and AS-to-RS propagation lag, especially on sensitive APIs.
 
-### E. Một tài khoản có ba thiết bị
+### E. One Account Across Three Devices
 
-Người dùng logout trên điện thoại A, laptop B vẫn đăng nhập và điện thoại C đang offline.
+A user logs out on phone A while laptop B stays active and phone C is offline.
 
-**Câu hỏi:** Có nên xóa tất cả refresh token cùng `sub` không?
+**Question:** Should all refresh tokens sharing `sub` be deleted automatically?
 
-> **Không mặc định.** Phạm vi tùy yêu cầu “logout thiết bị này” hay “logout all”. AS cần quản lý grant/session/family theo thiết bị hoặc client và xác định phạm vi thu hồi chính xác. Khi “logout all”, C sẽ bị từ chối tại lần liên lạc tiếp theo nếu cơ chế đã được áp dụng phù hợp.
+> **Not by default.** Scope depends on "log out this device" vs. "log out all." The AS should track grants/sessions/families per device or client and apply exact revocation scopes. Under "logout all," C will be rejected on next contact if controls are properly applied.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Ba khái niệm **local deletion**, **server revocation** và **resource-server enforcement** khác nhau ở đâu?
-2. Vì sao xóa access token trong RAM không ngăn kẻ đã sao chép Bearer token?
-3. Xóa cookie `HttpOnly` cần tác động gì ở browser và ở server?
-4. Vì sao SPA có thể “hồi sinh” token sau logout nếu refresh response đến muộn?
-5. iOS Keychain và Android Keystore giúp giảm rủi ro gì? Vì sao vẫn cần revoke?
-6. RFC 7009 trả HTTP 200 có bảo đảm mọi JWT access token bị từ chối ngay không?
-7. Introspection cache ảnh hưởng độ trễ revoke của opaque token thế nào?
-8. Khi nào OIDC logout khác với thu hồi OAuth grant?
-9. Làm sao kiểm thử “logout mọi thiết bị” thay vì chỉ “logout tab hiện tại”?
-10. Cần ghi những gì vào audit mà không làm lộ token/secret?
+1. How do **local deletion**, **server revocation**, and **resource-server enforcement** differ?
+2. Why does clearing an access token from RAM not stop someone who already copied the Bearer token?
+3. What actions must deleting an `HttpOnly` cookie trigger on both the browser and the server?
+4. Why can an SPA "resurrect" a token after logout if a refresh response arrives late?
+5. What risks do iOS Keychain and Android Keystore reduce, and why is revocation still needed?
+6. Does RFC 7009 returning HTTP 200 guarantee every JWT access token is rejected immediately?
+7. How does introspection caching affect revocation latency for opaque tokens?
+8. When does OIDC logout differ from revoking an OAuth grant?
+9. How do you test "logout all devices" instead of only "logout current tab"?
+10. What should be recorded in audit logs without leaking tokens or secrets?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Xóa token local không đồng nghĩa thu hồi token đã phát hành.** Một bản sao ở thiết bị khác hoặc trong tay attacker vẫn có thể được trình đến hệ thống khi token còn hiệu lực.
-- **Logout phải có phạm vi rõ**: thiết bị hiện tại, phiên BFF, OAuth grant/token family, mọi thiết bị hay phiên SSO OIDC.
-- **Browser BFF** cần vô hiệu server-side session và authorized-client state, xóa cookie đúng cách, bảo vệ CSRF; **SPA** phải dọn memory/storage/tabs/workers và chặn response refresh đến muộn.
-- **Mobile** cần xóa credential khỏi Keychain/Keystore-backed storage, quản lý backup, background tasks và multi-account; không chỉ xóa UI.
-- **RFC 7009** giúp yêu cầu AS revoke token; response 200 không thay cơ chế xác nhận hiệu lực tại mọi resource server.
-- **JWT tự chứa** có thể tiếp tục hợp lệ đến `exp` nếu không có trạng thái revoke bổ sung; **opaque token** có thể ngừng ở lần introspection mới nhưng bị trì hoãn bởi cache.
-- **Refresh token rotation/token family** cần điều phối race và chính sách revoke phù hợp để không phát hành token mới sau logout.
-- **ID token, access token, refresh token và session cookie có vai trò khác nhau**. Audience/scope và object-level authorization vẫn phải được kiểm tra ở API.
-- **Không log nguyên token**, không hứa revoke tức thì nếu chưa có enforcement, và kiểm thử cả local cleanup, AS state lẫn các RS.
+- **Local token deletion is not issued-token revocation.** Copies on another device or in an attacker's hands can still be presented while valid.
+- **Logout must define an explicit scope**: current device, BFF session, OAuth grant/token family, all devices, or OIDC SSO session.
+- **Browser BFFs** must invalidate server-side sessions and authorized-client state, clear cookies properly, and enforce CSRF protection; **SPAs** must clear memory/storage/tabs/workers and discard late refresh responses.
+- **Mobile apps** must remove credentials from Keychain/Keystore-backed storage and manage backups, background tasks, and multi-account isolation—not merely reset UI state.
+- **RFC 7009** asks the AS to revoke tokens; a 200 response does not replace enforcement verification across resource servers.
+- **Self-contained JWTs** may remain valid until `exp` without extra revocation state; **opaque tokens** stop on fresh introspection yet can be delayed by caches.
+- **Refresh token rotation/token families** require race coordination and proper revocation policies so new tokens are never minted post-logout.
+- **ID tokens, access tokens, refresh tokens, and session cookies serve different roles.** Audience/scope and object-level authorization must still be enforced at APIs.
+- **Never log raw tokens**, never promise instant revocation without real enforcement, and test local cleanup, AS state, and every RS together.
 
-### Tài liệu chuẩn tham khảo
+### Authoritative References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token, token endpoint và grant.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint, token hint và HTTP response.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái opaque token và `active`.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token, lỗi `invalid_token` và phương thức truyền token.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519) và [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `exp`, `aud`, access-token claims và validation.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, giới hạn quyền và giảm nguy cơ token bị đánh cắp/phát lại.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449) và [RFC 8705 — OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained access tokens.
-- [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) và [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): phiên OIDC và logout giữa OP/RP khi hỗ trợ.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) và [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): session, token storage, logout và giảm rủi ro.
-- [Apple Keychain Services](https://developer.apple.com/documentation/security/keychain_services) và [Android Keystore system](https://developer.android.com/privacy-and-security/keystore): lưu và xóa credential ở mobile.
-- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html) và [Spring Security Logout](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): authorized-client state, logout handlers và phiên ứng dụng.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, token endpoint, and grants.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint, token hints, and HTTP responses.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque token status and `active`.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer tokens, `invalid_token` errors, and transmission methods.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519) and [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `exp`, `aud`, access-token claims, and validation.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, privilege bounds, and mitigating token theft/replay.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449) and [RFC 8705 — OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained access tokens.
+- [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) and [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html): OIDC sessions and OP/RP logout where supported.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) and [OWASP OAuth2 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): sessions, token storage, logout, and risk reduction.
+- [Apple Keychain Services](https://developer.apple.com/documentation/security/keychain_services) and [Android Keystore system](https://developer.android.com/privacy-and-security/keystore): storing and deleting mobile credentials.
+- [Spring Security — OAuth2 Client Core](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html) and [Spring Security Logout](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): authorized-client state, logout handlers, and app sessions.

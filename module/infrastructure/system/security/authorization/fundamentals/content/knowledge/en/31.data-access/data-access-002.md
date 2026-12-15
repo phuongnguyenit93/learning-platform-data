@@ -1,93 +1,93 @@
-# Row-level security: kiểm soát quyền truy cập đến từng hàng dữ liệu
+# Row-level security: controlling access down to individual data rows
 
-Trong ứng dụng SaaS đa tenant, Lan làm việc tại tenant `T1` và Bình thuộc tenant `T2`. Cả hai cùng dùng API `GET /documents/:id` và cùng truy cập một bảng `documents`. Nếu backend chạy câu SQL `SELECT * FROM documents WHERE id = :id` mà quên điều kiện tenant, một người biết ID của tài liệu thuộc tenant khác có thể nhận dữ liệu không được phép, dù giao diện không hề hiển thị tài liệu ấy.
+In a multi-tenant SaaS application, Lan works in tenant `T1` and Bình belongs to tenant `T2`. Both call the `GET /documents/:id` API and access the same `documents` table. If the backend runs `SELECT * FROM documents WHERE id = :id` and omits the tenant condition, someone who knows the ID of another tenant's document can receive unauthorized data, even if the UI never displays that document.
 
-**Row-level security (RLS)** bổ sung một ranh giới tại **hệ quản trị cơ sở dữ liệu**: các hàng có thể đọc, sửa hoặc xóa được lọc theo **policy áp cho vai trò database và ngữ cảnh thực thi**. Trong PostgreSQL, RLS có thể thêm điều kiện lên `SELECT`, `UPDATE`, `DELETE` và điều kiện chấp nhận **hàng mới** của `INSERT/UPDATE`. Nhờ đó, một truy vấn nghiệp vụ quên `WHERE tenant_id = ...` vẫn có thể bị DB chặn truy cập chéo tenant — **nếu vai trò truy vấn thực sự chịu RLS và policy/ngữ cảnh đã được cấu hình đúng**.
+**Row-level security (RLS)** adds a boundary inside the **database management system**: which rows can be read, modified, or deleted is filtered according to **policies applied to database roles and execution context**. In PostgreSQL, RLS can enforce conditions on `SELECT`, `UPDATE`, `DELETE`, as well as acceptance criteria on **new rows** for `INSERT`/`UPDATE`. As a result, a business query missing `WHERE tenant_id = ...` can still be blocked by the DB from cross-tenant access—**provided the querying role is actually subject to RLS and policies/context are configured properly**.
 
-RLS không phải hệ thống tự động nhận biết user SaaS nào đang gọi. Nếu mọi request dùng chung database role `app_api`, DB chỉ biết `app_api` trừ khi ứng dụng có cơ chế truyền ngữ cảnh principal/tenant đáng tin cậy. Chính **sự kết hợp** giữa authentication, authorization tại server và RLS mới tạo được lớp phòng vệ nhiều tầng.
+RLS is not a system that automatically recognizes which SaaS user is calling. If every request shares a single database role `app_api`, the DB only sees `app_api` unless the application passes trusted principal/tenant context. It is the **combination** of authentication, server-side authorization, and RLS that forms a defense-in-depth barrier.
 
-Bài **Row-level security** nằm trong chương **Data access** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Mục tiêu của module là nắm nền tảng phân quyền theo **chủ thể, hành động, tài nguyên và ngữ cảnh**, phân biệt xác thực với cấp quyền, thực hành RBAC, ABAC, quyền theo đối tượng và tenant, thực thi tại server, quản lý policy, kiểm toán và kiểm thử lỗ hổng truy cập. Ta sẽ dùng PostgreSQL để minh họa cụ thể, đồng thời rút ra nguyên tắc áp dụng cho các hệ thống có khả năng lọc truy cập từng hàng.
+The **Row-level security** lesson belongs to the **Data access** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. The module's goal is to master authorization fundamentals across **subject, action, resource, and context**, distinguish authentication from authorization, practice RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and access vulnerability testing. We use PostgreSQL for concrete illustration while deriving principles applicable to systems supporting row-level filtering.
 
-> **Nguyên tắc:** **RLS là một lớp thực thi authorization gần dữ liệu, không phải “lá bùa” thay thế PEP/PDP ở ứng dụng.** Muốn an toàn phải thiết kế đúng policy, DB role không bypass RLS, ngữ cảnh tenant/subject không bị giả mạo, truy vấn/transaction không rò state giữa request và các action nhạy cảm vẫn được kiểm tra ở server.
+> **Principle:** **RLS is an enforcement layer close to the data, not a silver bullet replacing the application PEP/PDP.** To be secure, policies must be designed correctly, the DB role must not bypass RLS, tenant/subject context must not be spoofable, queries/transactions must not leak state between requests, and sensitive actions must still be checked on the server.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **RLS**, sự khác nhau giữa quyền truy cập bảng/cột và quyền truy cập **hàng**, và khi nào RLS giúp ngăn lỗi BOLA/IDOR hoặc cross-tenant.
-2. Diễn giải `USING` và `WITH CHECK` trong PostgreSQL cho `SELECT`, `INSERT`, `UPDATE` và `DELETE`.
-3. Thiết kế policy dựa trên **tenant**, **subject**, owner, membership và ngữ cảnh có integrity, đồng thời phân biệt **permissive** với **restrictive policy**.
-4. Cấu hình **database role có đặc quyền tối thiểu**, `ENABLE/FORCE ROW LEVEL SECURITY`, transaction-scoped context và connection pooling.
-5. Viết mẫu SQL và TypeScript kết hợp **server-side PEP**, RBAC/ABAC, field-level restriction và query RLS.
-6. Nhận diện các đường bypass như table owner, superuser, `BYPASSRLS`, view/`SECURITY DEFINER` và service account có quyền cao.
-7. Kiểm thử nhiều tenant, nhiều role, `WITH CHECK`, lộ dữ liệu qua count/error, revoke, race, cache và các đường truy cập không đi qua RLS.
+1. Explain **RLS**, the difference between table/column access and **row** access, and when RLS helps prevent BOLA/IDOR or cross-tenant flaws.
+2. Interpret `USING` and `WITH CHECK` in PostgreSQL for `SELECT`, `INSERT`, `UPDATE`, and `DELETE`.
+3. Design policies based on **tenant**, **subject**, owner, membership, and integrity-protected context, while distinguishing **permissive** from **restrictive policies**.
+4. Configure **least-privilege database roles**, `ENABLE/FORCE ROW LEVEL SECURITY`, transaction-scoped context, and connection pooling.
+5. Write SQL and TypeScript patterns combining a **server-side PEP**, RBAC/ABAC, field-level restrictions, and RLS queries.
+6. Identify bypass paths such as table owners, superusers, `BYPASSRLS`, views/`SECURITY DEFINER`, and high-privilege service accounts.
+7. Test multi-tenant, multi-role, `WITH CHECK`, count/error leaks, revocation, races, caching, and access paths that do not pass through RLS.
 
-## 2. RLS nằm ở đâu trong mô hình authorization?
+## 2. Where does RLS sit in the authorization model?
 
-Một yêu cầu cấp quyền có thể được biểu diễn:
+An authorization request can be represented as:
 
 ```text
-subject  = Lan (user đã xác thực)
+subject  = Lan (authenticated user)
 action   = document:read
-resource = D42 (row trong documents)
-context  = tenant T1, session, membership, classification, trạng thái
+resource = D42 (row in documents)
+context  = tenant T1, session, membership, classification, state
 
-PDP ứng dụng -> Lan có quyền đọc D42 không?
-PEP server -> chặn hoặc chuyển đến data-access layer đúng action
-RLS tại DB -> database role này được nhìn thấy hàng D42 không?
+Application PDP -> Is Lan allowed to read D42?
+Server PEP      -> Block or route to data-access layer with exact action
+DB-level RLS    -> Is this database role allowed to see row D42?
 ```
 
-### 2.1. Ba mức quyền thường gặp
+### 2.1. Three common permission levels
 
-| Mức | Câu hỏi | Ví dụ |
+| Level | Question | Example |
 | --- | --- | --- |
-| **Table-level** | DB role có được đọc bảng `documents` không? | `GRANT SELECT ON documents TO app_api` |
-| **Column-level** | DB role có được đọc/sửa cột `secret_note` hay `tenant_id` không? | `GRANT UPDATE (title, body)`, không cho sửa `tenant_id` |
-| **Row-level** | DB role được nhìn thấy hoặc sửa **hàng nào**? | Tenant T1 không được thấy row thuộc T2 |
+| **Table-level** | Can the DB role read table `documents`? | `GRANT SELECT ON documents TO app_api` |
+| **Column-level** | Can the DB role read/edit column `secret_note` or `tenant_id`? | `GRANT UPDATE (title, body)`, disallow editing `tenant_id` |
+| **Row-level** | **Which rows** can the DB role see or edit? | Tenant T1 cannot see rows belonging to T2 |
 
-Các lớp này **bổ sung**, không thay thế nhau. Một policy RLS `USING (tenant_id = T1)` có thể cho phép nhìn thấy hàng T1, nhưng **không tự lọc cột** `bank_account` hoặc `internal_secret`. Ngược lại, cột có thể được grant đọc nhưng row RLS không visible thì vẫn không trả về row ấy.
+These layers **complement**, rather than replace, one another. An RLS policy `USING (tenant_id = T1)` may allow seeing T1 rows, yet **does not automatically filter columns** like `bank_account` or `internal_secret`. Conversely, a column may have a SELECT grant, but if RLS hides the row, that row still will not be returned.
 
-### 2.2. RLS hỗ trợ RBAC và ABAC ra sao?
+### 2.2. How does RLS support RBAC and ABAC?
 
-- **RBAC** tại DB có thể dùng database role hoặc role/membership ứng dụng để cho nhóm actor thực hiện một loại thao tác.
-- **ABAC** dùng thuộc tính hàng/ngữ cảnh như `tenant_id`, `owner_id`, `classification`, `status`, `department` hoặc trạng thái một grant.
-- **Object-level permission** có thể dựa trên owner hoặc bảng share/ACL cho từng row.
-- **Deny by default**: bảng có RLS bật nhưng không có policy permit áp dụng cho một operation/role thường không cho hàng đó được sử dụng.
+- **RBAC** at the DB can use database roles or application roles/memberships to let actor groups perform a class of operations.
+- **ABAC** uses row/context attributes such as `tenant_id`, `owner_id`, `classification`, `status`, `department`, or grant state.
+- **Object-level permission** can rely on ownership or a per-row share/ACL table.
+- **Deny by default**: a table with RLS enabled and no permissive policy matching an operation/role normally prevents rows from being used.
 
-Một role `tenant_admin` ở tầng ứng dụng **không tự tương đương** role PostgreSQL `postgres`; nếu ánh xạ như vậy, hệ thống có thể vô tình bỏ qua RLS.
+An application-tier `tenant_admin` role is **not automatically equivalent** to the PostgreSQL `postgres` role; mapping them that way can accidentally bypass RLS.
 
-### 2.3. Luồng tổng quát
+### 2.3. Overall flow
 
 ```mermaid
 flowchart TD
-  A[Browser hoặc API client] --> B[Authentication: principal thật]
-  B --> C[PEP service: action, tenant, object, field]
+  A[Browser or API client] --> B[Authentication: real principal]
+  B --> C[Service PEP: action, tenant, object, field]
   D[PIP: membership, ACL, resource attributes] --> C
   E[PAP: versioned authorization policy] --> C
-  C -->|DENY / lỗi| X[Không thực thi]
-  C -->|PERMIT| T[Transaction DB: context được xác minh]
+  C -->|DENY / error| X[Do not execute]
+  C -->|PERMIT| T[DB Transaction: verified context]
   T --> R[PostgreSQL role app_api + RLS]
-  R --> P{Row policies cho operation}
-  P -->|Không khớp| X
-  P -->|Khớp| Q[Query/conditional write trong scope]
-  Q --> L[Result field-filtered và audit]
+  R --> P{Row policies for operation}
+  P -->|No match| X
+  P -->|Match| Q[Scoped query / conditional write]
+  Q --> L[Field-filtered result and audit]
 ```
 
-**Điểm cốt lõi:** nếu query dùng database role không chịu RLS, ranh giới màu “RLS” trong sơ đồ không tồn tại. Nếu context do client tự gán, policy RLS có thể lọc theo **tenant do kẻ tấn công chọn** và mất giá trị.
+**Core point:** if a query uses a database role exempt from RLS, the "RLS" boundary in the diagram does not exist. If context is client-controlled, RLS policies may filter by an **attacker-chosen tenant** and lose their protection.
 
-## 3. PostgreSQL RLS hoạt động như thế nào?
+## 3. How does PostgreSQL RLS work?
 
-PostgreSQL áp policy ở mức row khi `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` và role truy vấn **không thuộc ngoại lệ bypass**. Policy có thể định nghĩa cho `SELECT`, `INSERT`, `UPDATE`, `DELETE` hoặc `ALL`, có danh sách DB role được áp dụng.
+PostgreSQL enforces row-level policies when `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` is set and the querying role **does not fall under a bypass exception**. Policies can be defined for `SELECT`, `INSERT`, `UPDATE`, `DELETE`, or `ALL`, targeting a list of DB roles.
 
-### 3.1. `USING`: hàng nào được nhìn thấy hoặc chọn để thao tác?
+### 3.1. `USING`: which rows are visible or selectable for operation?
 
-`USING (<biểu thức boolean>)` quyết định **hàng hiện có** nào đủ điều kiện cho operation:
+`USING (<boolean expression>)` determines which **existing rows** qualify for an operation:
 
-- `SELECT`: hàng trả về phải đạt policy.
-- `UPDATE`: hàng cũ được phép cập nhật phải đạt điều kiện.
-- `DELETE`: hàng cũ được phép xóa phải đạt điều kiện.
+- `SELECT`: returned rows must satisfy the policy.
+- `UPDATE`: existing rows eligible to be updated must satisfy the condition.
+- `DELETE`: existing rows eligible to be deleted must satisfy the condition.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE POLICY document_tenant_read
@@ -97,11 +97,11 @@ TO app_api
 USING (tenant_id = app.current_tenant_id());
 ```
 
-Nếu request được ràng buộc vào tenant T1 và role chịu RLS, `SELECT * FROM app.documents` chỉ có thể trả các hàng thỏa tenant T1. Policy không tự quyết định user trong T1 có quyền xem **mọi** tài liệu private hay không nếu chưa bổ sung owner/ACL.
+If a request is bound to tenant T1 and the role is subject to RLS, `SELECT * FROM app.documents` can only return rows matching tenant T1. This policy does not automatically decide whether a user in T1 can view **all** private documents unless owner/ACL checks are added.
 
-### 3.2. `WITH CHECK`: hàng được ghi **sau** thao tác có hợp lệ không?
+### 3.2. `WITH CHECK`: is the row written **after** the operation valid?
 
-`WITH CHECK (<biểu thức boolean>)` kiểm tra giá trị **hàng mới** của `INSERT` và `UPDATE`. Đây là cơ chế quan trọng để ngăn tạo/chuyển hàng sang tenant khác:
+`WITH CHECK (<boolean expression>)` validates the **new row** values of `INSERT` and `UPDATE`. This is critical to prevent creating or moving rows into another tenant:
 
 ```sql
 CREATE POLICY document_tenant_insert
@@ -111,66 +111,66 @@ TO app_api
 WITH CHECK (tenant_id = app.current_tenant_id());
 ```
 
-Nếu context là T1, một `INSERT` với `tenant_id=T2` **bị từ chối**, kể cả actor gửi được request tạo document.
+When context is T1, an `INSERT` with `tenant_id=T2` is **rejected**, even if the actor was authorized to send a document-creation request.
 
-Đối với `UPDATE`, cần hiểu cả hai thời điểm:
+For `UPDATE`, understand both stages:
 
 ```text
 USING:
-  Hàng CŨ có được chọn để update không?
+  May the OLD row be selected for update?
 
 WITH CHECK:
-  Hàng MỚI sau update có còn đáp ứng policy không?
+  Does the NEW row after update still satisfy the policy?
 ```
 
-Chỉ kiểm tra hàng cũ mà không bảo vệ hàng mới có thể để một thao tác thay đổi tenant/owner/scope sai chính sách. PostgreSQL có quy tắc mặc định cho `WITH CHECK` trong một số policy khi không khai báo; **nên viết tường minh** cho policy update/insert để reviewer dễ xác minh.
+Checking only the old row without protecting the new row can allow an operation to alter tenant/owner/scope contrary to policy. PostgreSQL applies default rules for `WITH CHECK` in certain policies when omitted; **always write it explicitly** for update/insert policies so reviewers can verify it easily.
 
-### 3.3. Bảng hành vi
+### 3.3. Behavior summary table
 
-| SQL command | Điều kiện thường dùng | Nếu không đạt |
+| SQL command | Common clauses | If not satisfied |
 | --- | --- | --- |
-| `SELECT` | `USING` trên từng hàng hiện có | Hàng không xuất hiện trong kết quả |
-| `INSERT` | `WITH CHECK` trên hàng muốn tạo | Lệnh insert bị lỗi RLS/không commit |
-| `UPDATE` | `USING` trên hàng cũ và `WITH CHECK` trên hàng mới | Hàng cũ không được chọn, hoặc update bị chặn khi row mới sai |
-| `DELETE` | `USING` trên hàng muốn xóa | Hàng không được chọn để xóa |
+| `SELECT` | `USING` on each existing row | Row is omitted from results |
+| `INSERT` | `WITH CHECK` on the row to be created | Insert fails with RLS error / does not commit |
+| `UPDATE` | `USING` on old row and `WITH CHECK` on new row | Old row not selected, or update blocked if new row violates policy |
+| `DELETE` | `USING` on the row to be deleted | Row is not selected for deletion |
 
-**Cẩn thận với status HTTP:** nếu RLS che row khỏi `SELECT`, API có thể trả `404` thay vì `403` để hạn chế lộ sự tồn tại. Nhưng `UPDATE 0` không chứng minh row không tồn tại: có thể do RLS, version, trạng thái hoặc WHERE khác. Không leak thông tin qua thông báo lỗi chi tiết cho client.
+**Watch HTTP status codes:** if RLS hides a row from `SELECT`, the API may return `404` instead of `403` to limit existence disclosure. However, `UPDATE 0` does not prove a row does not exist: it could be due to RLS, version, status, or another WHERE predicate. Do not leak information via detailed error messages to clients.
 
-### 3.4. Bật và ép RLS
+### 3.4. Enabling and forcing RLS
 
 ```sql
 ALTER TABLE app.documents ENABLE ROW LEVEL SECURITY;
 
--- Chủ sở hữu bảng mặc định thường bypass RLS.
--- FORCE yêu cầu owner chịu RLS đối với bảng này.
+-- Table owners normally bypass RLS by default.
+-- FORCE requires the owner to obey RLS for this table.
 ALTER TABLE app.documents FORCE ROW LEVEL SECURITY;
 ```
 
-Trong PostgreSQL, **superuser** và database role mang thuộc tính **`BYPASSRLS`** có thể vượt RLS. Table owner thường cũng bypass trừ khi `FORCE ROW LEVEL SECURITY`. `FORCE` **không** bắt superuser hoặc `BYPASSRLS` chịu policy.
+In PostgreSQL, **superusers** and database roles with the **`BYPASSRLS`** attribute can bypass RLS. Table owners normally bypass it too unless `FORCE ROW LEVEL SECURITY` is set. `FORCE` **does not** subject superusers or `BYPASSRLS` roles to policies.
 
-Một API thường nên truy vấn bằng database role **không sở hữu bảng, không phải superuser và không có BYPASSRLS**; hãy kiểm chứng hiệu lực bằng test thực, đừng chỉ nhìn SQL DDL.
+An API should normally query using a database role that **does not own tables, is not a superuser, and lacks BYPASSRLS**; verify enforcement with real tests rather than trusting SQL DDL by inspection.
 
-### 3.5. Permissive policy và restrictive policy
+### 3.5. Permissive policies vs. restrictive policies
 
-PostgreSQL có hai cách kết hợp:
+PostgreSQL supports two policy combination modes:
 
-- **Permissive** (mặc định): nhiều policy áp dụng cùng operation có thể được kết hợp bằng logic **OR**.
-- **Restrictive**: điều kiện restrictive kết hợp với các policy áp dụng bằng logic **AND**.
+- **Permissive** (default): multiple policies applying to the same operation combine with **OR** logic.
+- **Restrictive**: restrictive conditions combine with applicable policies using **AND** logic.
 
 ```text
-Đối với các policy cùng áp dụng:
-ALLOW row nếu
-  (ít nhất một permissive policy cho phép)
-  AND (mọi restrictive policy phù hợp đều đạt)
+For applicable policies:
+ALLOW row if
+  (at least one permissive policy permits)
+  AND (all applicable restrictive policies pass)
 ```
 
-Phải có một policy permissive phù hợp để row được cấp quyền; **chỉ restrictive policies không tự cấp quyền**. Một policy permissive thêm để “chữa lỗi không thấy dữ liệu” có thể mở quá rộng nếu không gắn ranh giới tenant.
+At least one permissive policy must match for a row to be allowed; **restrictive policies alone do not grant access**. Adding a permissive policy to "fix missing data" can open access too broadly if it lacks tenant boundaries.
 
-Ví dụ:
+Example:
 
 ```sql
--- Giả sử đã có permissive read policy cấp cho đúng user.
--- Restrictive guard bổ sung điều kiện cứng về tenant.
+-- Assumes a permissive read policy already grants access to the right users.
+-- Restrictive guard adds a hard tenant requirement.
 CREATE POLICY hard_tenant_guard
 ON app.documents
 AS RESTRICTIVE
@@ -180,20 +180,20 @@ USING (tenant_id = app.current_tenant_id())
 WITH CHECK (tenant_id = app.current_tenant_id());
 ```
 
-**Lưu ý:** phân tích tổ hợp `SELECT`, `INSERT`, `UPDATE`, `DELETE` **riêng**. Một permissive policy cấp `SELECT` không tự cấp `UPDATE`. Với schema sau, ta sẽ viết policy cụ thể thay vì chỉ dựa vào một “global admin flag”.
+**Note:** analyze combinations for `SELECT`, `INSERT`, `UPDATE`, and `DELETE` **separately**. A permissive policy granting `SELECT` does not automatically grant `UPDATE`. In the schema below, we write specific policies rather than relying solely on a "global admin flag."
 
-## 4. Ví dụ xuyên suốt: tài liệu đa tenant
+## 4. Running example: multi-tenant documents
 
-Giả sử hệ thống có:
+Suppose the system has:
 
-| Subject | Tenant membership | Quan hệ với document | Yêu cầu |
+| Subject | Tenant membership | Relationship to document | Requirement |
 | --- | --- | --- | --- |
-| **Lan** | Active trong T1; role `editor` | Owner `D42` | Đọc/sửa D42 |
-| **An** | Active trong T1; role `viewer` | Không phải owner D42 | Đọc document public-to-tenant; không sửa D42 |
-| **Bình** | Active trong T2; role `editor` | Owner `D99` | Không được đọc/sửa D42 của T1 |
-| **Support operator** | Role vận hành nền tảng | Không có membership T1 mặc định | Không được bypass tenant bằng platform role |
+| **Lan** | Active in T1; role `editor` | Owner of `D42` | Read/edit D42 |
+| **An** | Active in T1; role `viewer` | Not owner of D42 | Read tenant-visible documents; cannot edit D42 |
+| **Bình** | Active in T2; role `editor` | Owner of `D99` | Cannot read/edit T1's D42 |
+| **Support operator** | Platform operations role | No default T1 membership | Cannot bypass tenant boundaries with a platform role |
 
-Tài liệu có trường:
+Documents have these fields:
 
 ```text
 documents:
@@ -208,18 +208,18 @@ documents:
   version        BIGINT
 ```
 
-Trong minh họa, các ID `T1`/`T2` và `D42`/`D99` là **nhãn dễ đọc**, còn SQL dùng UUID thật. Resource ID là dữ liệu để tra cứu, **không phải bằng chứng ownership**.
+In this illustration, `T1`/`T2` and `D42`/`D99` are **human-readable labels**, while SQL uses real UUIDs. A resource ID is data used for lookup, **not proof of ownership**.
 
-### 4.1. Các bất biến bảo mật
+### 4.1. Security invariants
 
-1. User không thuộc tenant T1 không thể đọc, sửa, tạo hoặc xóa hàng T1.
-2. User trong T1 chỉ đọc hàng được policy cho phép: owner hoặc tài liệu `visibility=tenant`; tài liệu private không thuộc quyền thì bị chặn.
-3. User chỉ cập nhật tài liệu khi đồng thời là owner, có role editor hiện hành, tài liệu `draft` và không bị khóa.
-4. Client không được tự chuyển `tenant_id`, `owner_id` hoặc các trường nhạy cảm qua endpoint sửa title/body.
-5. Server giữ quyền quyết định các action khác như `document:share`, `document:delete`, `document:export`, field-sensitive read và approve workflow.
-6. Event, job, export, view và bảng dẫn xuất không được tự dùng quyền cao để vượt scope.
+1. Users outside tenant T1 cannot read, modify, create, or delete T1 rows.
+2. Users in T1 can only read rows permitted by policy: owner or `visibility=tenant` documents; unauthorized private documents are blocked.
+3. Users can only update a document when they are simultaneously the owner, hold an active `editor` role, the document is `draft`, and it is not locked.
+4. Clients cannot directly alter `tenant_id`, `owner_id`, or sensitive fields via the title/body update endpoint.
+5. The server retains authority over other actions such as `document:share`, `document:delete`, `document:export`, sensitive field reads, and approval workflows.
+6. Events, jobs, exports, views, and derived tables must not use elevated privileges to bypass scope.
 
-### 4.2. Schema dữ liệu ví dụ
+### 4.2. Example data schema
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS app;
@@ -246,39 +246,39 @@ CREATE INDEX documents_by_tenant_owner
   ON app.documents (tenant_id, owner_id);
 ```
 
-**Schema chỉ minh họa.** Production cần thiết kế foreign key tenant/owner phù hợp, trạng thái membership, bảo vệ tính toàn vẹn giữa resource và user, audit/version, retention và phân loại dữ liệu. **RLS không thay thế ràng buộc toàn vẹn** hoặc nghiệp vụ tại service.
+**Schema is illustrative only.** Production systems need proper tenant/owner foreign keys, membership status, cross-resource/user integrity protections, audit/versioning, retention, and data classification. **RLS does not replace integrity constraints** or service-layer business rules.
 
-## 5. Thiết kế policy RLS theo tenant và owner
+## 5. Designing RLS policies by tenant and owner
 
-Mục tiêu ở ví dụ này là **DB enforce tenant và quyền object cơ bản**, trong khi **PEP nghiệp vụ còn kiểm tra role editor, action, field và điều kiện bổ sung**. Không dùng role database `app_api` để suy rằng user cuối đã là editor.
+The goal in this example is **DB enforcement of tenant and basic object bounds**, while the **business PEP still checks the editor role, action, fields, and extra conditions**. Do not use the `app_api` database role to assume an end user is an editor.
 
-### 5.1. Vai trò database có quyền tối thiểu
+### 5.1. Least-privilege database role
 
 ```sql
--- Chạy dưới tài khoản migration/DBA được kiểm soát; KHÔNG chạy
--- các lệnh quản lý role này bằng credential API hàng ngày.
+-- Run under a controlled migration/DBA account; DO NOT run
+-- role-management statements with everyday API credentials.
 CREATE ROLE app_api LOGIN
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
--- app_api không được là owner bảng app.documents.
--- Owner bảng và vai trò migration phải tách khỏi ứng dụng runtime.
+-- app_api must NOT own app.documents.
+-- Table owner and migration roles must be separated from runtime apps.
 REVOKE ALL ON app.documents FROM PUBLIC;
 GRANT USAGE ON SCHEMA app TO app_api;
 GRANT SELECT ON app.documents TO app_api;
 
--- API minh họa chỉ được sửa title/body và tăng version.
--- Không cấp quyền UPDATE trực tiếp tenant_id, owner_id, visibility,
--- status hoặc locked cho role runtime.
+-- Illustrative API may only edit title/body and increment version.
+-- Do not grant direct UPDATE on tenant_id, owner_id, visibility,
+-- status, or locked to the runtime role.
 GRANT UPDATE (title, body, version) ON app.documents TO app_api;
 ```
 
-Không cấp `DELETE`, `TRUNCATE`, `ALTER TABLE`, `CREATE POLICY` hoặc khả năng sửa schema cho runtime role. Nếu sản phẩm cần tạo document, hãy định nghĩa luồng `INSERT` riêng với `WITH CHECK` và quyền insert tối thiểu; đừng mở `GRANT ALL` chỉ để sửa lỗi 403.
+Do not grant `DELETE`, `TRUNCATE`, `ALTER TABLE`, `CREATE POLICY`, or schema-modification privileges to the runtime role. If the product needs document creation, define a dedicated `INSERT` flow with `WITH CHECK` and minimal insert privileges; never add `GRANT ALL` just to silence a 403 error.
 
-**Chi tiết bảo mật:** quyền cập nhật `version` ở DB role là quyền thực tế; service phải sử dụng SQL cố định, parameterized và kiểm tra concurrency. Một bug SQL injection cho phép gọi SQL tùy ý có thể lợi dụng mọi quyền đang GRANT cho `app_api`. RLS không chống hoàn toàn SQL injection; việc truyền custom session variable cũng không an toàn trước SQL injection tùy ý.
+**Security detail:** column `version` update privilege on the DB role is real; the service must use fixed, parameterized SQL and enforce concurrency checks. A SQL injection bug allowing arbitrary SQL execution can exploit everything granted to `app_api`. RLS does not fully stop SQL injection; passing custom session variables is likewise unsafe against arbitrary SQL injection.
 
-### 5.2. Tạo hàm đọc context với mặc định chặn
+### 5.2. Creating fail-closed context-reading functions
 
-Ví dụ sử dụng hai biến PostgreSQL dành cho request:
+The example uses two request-scoped PostgreSQL variables:
 
 ```sql
 CREATE FUNCTION app.current_tenant_id()
@@ -298,18 +298,18 @@ AS $$
 $$;
 ```
 
-Nếu biến chưa được đặt, hàm trả `NULL` (hoặc báo lỗi nếu giá trị không phải UUID). Với phép so sánh `tenant_id = NULL`, kết quả **không phải TRUE**, nên row không được permit; dữ liệu lạ/bị lỗi cần được xử lý **fail closed**. Đừng dùng fallback như `COALESCE(current_tenant_id(), tenant_id)` — điều đó sẽ biến thiếu context thành “mọi hàng đều hợp lệ”.
+If a variable is unset, the function returns `NULL` (or errors if the value is not a valid UUID). In `tenant_id = NULL`, the result is **not TRUE**, so no row is permitted; malformed or missing data must **fail closed**. Never use a fallback like `COALESCE(current_tenant_id(), tenant_id)`—that turns missing context into "all rows match."
 
-Hàm mặc định là **SECURITY INVOKER**; không thêm `SECURITY DEFINER` không cần thiết. Việc đọc GUC không tự tạo trust boundary: một vai trò DB có thể thay giá trị biến tùy chỉnh `app.tenant_id` nếu có khả năng chạy SQL tùy ý. **Chính API có nhiệm vụ xác minh actor/tenant, ngăn SQL injection và kiểm soát mọi SQL statement**.
+Functions default to **SECURITY INVOKER**; do not add unnecessary `SECURITY DEFINER`. Reading a GUC does not create a trust boundary on its own: a DB role can overwrite custom variable `app.tenant_id` if it can run arbitrary SQL. **The API is responsible for verifying actor/tenant, preventing SQL injection, and controlling every SQL statement.**
 
-### 5.3. Bật RLS và định nghĩa tenant guard
+### 5.3. Enabling RLS and defining the tenant guard
 
 ```sql
 ALTER TABLE app.documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.documents FORCE ROW LEVEL SECURITY;
 
--- Điều kiện bắt buộc: ngay cả nếu sau này có thêm một policy
--- permissive khác, không được nới sang tenant của người khác.
+-- Mandatory condition: even if another permissive policy is added later,
+-- it cannot expand into someone else's tenant.
 CREATE POLICY documents_tenant_guard
 ON app.documents
 AS RESTRICTIVE
@@ -319,11 +319,11 @@ USING (tenant_id = app.current_tenant_id())
 WITH CHECK (tenant_id = app.current_tenant_id());
 ```
 
-Đây là **restrictive policy**, chưa tự cấp quyền đọc/sửa. Nếu chỉ có policy này, đối với `app_api` sẽ không có permissive policy phù hợp, do đó không nên kỳ vọng nhận được hàng.
+This is a **restrictive policy** and does not grant read/write access by itself. With only this policy, `app_api` has no matching permissive policy, so no rows should be expected.
 
-**Quan trọng:** các DB role khác nhau có thể có policy khác nhau; các operation cần được xét riêng. Trong thiết kế nhiều role, kiểm tra role membership PostgreSQL và policies thực sự áp vào role truy vấn, không suy ra từ tên bảng.
+**Important:** different DB roles can have different policies; operations must be evaluated individually. In multi-role designs, verify PostgreSQL role memberships and the policies actually applying to the querying role—never infer them from table names.
 
-### 5.4. Cho phép đọc owner hoặc tài liệu hiện thị trong tenant
+### 5.4. Allowing reads for owner or tenant-visible documents
 
 ```sql
 CREATE POLICY documents_select
@@ -340,16 +340,16 @@ USING (
 );
 ```
 
-Với context Lan/T1:
+With context Lan/T1:
 
-- Document D42 có `tenant_id=T1`, `owner_id=Lan` → có thể visible.
-- Document của An ở T1 có `visibility=tenant` → có thể visible theo policy ví dụ.
-- Document private của An ở T1 → không visible.
-- Document bất kỳ thuộc T2 → không visible dù visibility là `tenant`.
+- Document D42 with `tenant_id=T1`, `owner_id=Lan` → can be visible.
+- An's document in T1 with `visibility=tenant` → can be visible per the sample policy.
+- An's private document in T1 → not visible.
+- Any document in T2 → not visible even if `visibility` is `tenant`.
 
-Policy này **không** tra tenant membership trực tiếp từ database; nó tin request context đã được PEP xác minh trước đó. Trong hệ thống thực, **một user không còn là member T1 phải bị chặn tại API**, kể cả context cũ vẫn ghi `T1`. Để tăng defense in depth có thể thêm điều kiện membership từ DB, nhưng phải thiết kế quyền đọc bảng membership và tránh vòng lặp policy (xem mục nâng cao).
+This policy **does not** look up tenant membership directly from the database; it trusts request context previously verified by the PEP. In a real system, **a user who is no longer a member of T1 must be blocked at the API**, even if stale context still mentions `T1`. For stronger defense in depth, a DB membership check can be added, provided read access to the membership table and policy recursion are handled properly (see advanced sections).
 
-### 5.5. Chỉ cho owner cập nhật tài liệu draft chưa khóa
+### 5.5. Allowing only the owner to update unlocked drafts
 
 ```sql
 CREATE POLICY documents_update
@@ -371,18 +371,18 @@ WITH CHECK (
 );
 ```
 
-**USING** chặn cập nhật một hàng T2 hoặc hàng không thuộc owner. **WITH CHECK** chặn hàng mới vi phạm tenant/owner/status/lock. Thêm quyền cột ở mục 5.1 còn chặn việc `app_api` trực tiếp đổi `tenant_id`, `owner_id` hoặc trạng thái từ endpoint này.
+**USING** blocks updating a T2 row or a row not owned by the actor. **WITH CHECK** blocks a resulting row from violating tenant/owner/status/lock invariants. Column privileges from section 5.1 additionally prevent `app_api` from directly altering `tenant_id`, `owner_id`, or `status` via this endpoint.
 
-Giới hạn của ví dụ: người dùng là owner vẫn **chưa chắc có role editor hiện hành**. PEP/service phải kiểm tra role editor trước khi cập nhật. Nếu cần enforcement tại DB mạnh hơn, có thể mã hóa điều kiện membership/permission qua nguồn đáng tin, nhưng phải giải quyết access tới membership và revocation nhất quán, **không tự tin vào một claim trong request body**.
+Limitation of this example: an owner might **no longer hold an active editor role**. The PEP/service must check the editor role before updating. For stronger DB enforcement, membership/permission checks can be sourced from trusted DB tables, provided membership access and revocation consistency are handled properly—**never trust a claim from the request body**.
 
-### 5.6. Không tạo policy cho delete/insert nghĩa là gì?
+### 5.6. What does having no delete/insert policy mean?
 
-Trong ví dụ, runtime role **không được GRANT DELETE hay INSERT**, đồng thời không có permissive policy tương ứng. Một `DELETE FROM app.documents` hoặc `INSERT` do `app_api` thử thực hiện sẽ không được phép theo quyền SQL/RLS thích hợp. Nếu API cần một workflow xóa/khôi phục, hãy định nghĩa permission, policy, audit và transaction **riêng**, không mượn quyền `document:update`.
+In this example, the runtime role **lacks DELETE and INSERT grants** and has no matching permissive policies. A `DELETE FROM app.documents` or `INSERT` attempted by `app_api` will be rejected by SQL/RLS permissions accordingly. If the API needs a delete/restore workflow, define a **separate** permission, policy, audit, and transaction rather than borrowing `document:update`.
 
-**Sai lầm thường gặp:**
+**Common mistake:**
 
 ```sql
--- SAI: policy mở toàn bộ hàng vì "app đã kiểm tra rồi".
+-- WRONG: policy opens all rows because "the app already checked."
 CREATE POLICY unsafe_allow_all
 ON app.documents
 FOR ALL
@@ -391,13 +391,13 @@ USING (true)
 WITH CHECK (true);
 ```
 
-Trong một cấu hình chỉ có policy permissive, `USING (true)` là **cho phép mọi row phù hợp với GRANT**, không phải “chờ API tự kiểm tra”. Nếu thêm policy permissive rộng này vào bảng không có restrictive tenant guard, nó có thể phá toàn bộ ranh giới tenant. Ví dụ trên **không được áp vào production**.
+In a configuration with only permissive policies, `USING (true)` means **allowing every row permitted by GRANTs**, not "deferring to the API to check." Adding this broad permissive policy to a table without a restrictive tenant guard can shatter the entire tenant boundary. The snippet above **must never be deployed to production**.
 
-## 6. Truyền context request vào PostgreSQL an toàn
+## 6. Passing request context safely into PostgreSQL
 
-### 6.1. Ngữ cảnh phải xuất phát từ server đã xác minh
+### 6.1. Context must originate from the verified server
 
-Một request có thể chọn `tenantId=T1` qua URL, nhưng **không được** chọn tenant bằng cách tự viết:
+A request may pick `tenantId=T1` via URL, but **must not** choose a tenant by sending:
 
 ```http
 X-Tenant-Id: T2
@@ -405,29 +405,29 @@ X-User-Id: usr_admin
 X-Is-Admin: true
 ```
 
-Server cần:
+The server must:
 
-1. Xác thực principal/session/access token.
-2. Xác minh principal active và có membership/permission phù hợp tại tenant được yêu cầu.
-3. Xác định **action** cố định từ route/service method.
-4. Đọc/mở resource theo tenant scope phù hợp và kiểm tra object policy.
-5. Chỉ sau đó truyền `tenantId` và `subjectId` **đã xác minh** vào database transaction.
+1. Authenticate the principal/session/access token.
+2. Verify the principal is active and holds appropriate membership/permissions in the requested tenant.
+3. Determine the fixed **action** from the route/service method.
+4. Load/open the resource within the proper tenant scope and check object policy.
+5. Only then pass the **verified** `tenantId` and `subjectId` into the database transaction.
 
-Một client có thể yêu cầu đổi tenant, nhưng server phải xác minh lại membership và token/tenant binding theo policy. Nếu membership của Lan ở T1 bị revoke, **không được** đặt context T1 cho query nhạy cảm chỉ vì Lan còn biết ID tenant.
+A client may request a tenant switch, but the server must re-verify membership and token/tenant binding per policy. If Lan's membership in T1 is revoked, **never** set context T1 for sensitive queries merely because Lan knows the tenant ID.
 
-### 6.2. Dùng transaction-scoped settings, không đặt context toàn phiên tùy tiện
+### 6.2. Use transaction-scoped settings, not arbitrary session-wide context
 
-Khi dùng connection pool, **session-level `SET app.tenant_id=...` có thể tồn tại trên connection sau khi request kết thúc**, khiến request kế tiếp nhận nhầm tenant. Thay vào đó, đặt context qua `SET LOCAL` hoặc `set_config(..., true)` trong **transaction hiện hành**.
+With connection pooling, **session-level `SET app.tenant_id=...` can persist on the connection after the request ends**, causing the next request to inherit the wrong tenant. Instead, set context via `SET LOCAL` or `set_config(..., true)` inside the **current transaction**.
 
 ```sql
 BEGIN;
 
--- Hai UUID được server xác minh từ authn + tenant membership.
+-- Two UUIDs verified by the server from authn + tenant membership.
 SELECT
   set_config('app.tenant_id', :verified_tenant_uuid, true),
   set_config('app.subject_id', :verified_subject_uuid, true);
 
--- Query với database role chịu RLS.
+-- Query using a database role subject to RLS.
 SELECT id, title, body, version
 FROM app.documents
 WHERE id = :document_uuid;
@@ -435,19 +435,19 @@ WHERE id = :document_uuid;
 COMMIT;
 ```
 
-Tham số `true` của `set_config` đặt giá trị **local trong transaction**, không phải session lâu dài. Sau `COMMIT/ROLLBACK` giá trị local không còn áp dụng cho transaction kế tiếp. Nếu xảy ra lỗi, phải rollback và **trả connection về pool trong finally**, tránh transaction mở lâu hoặc query ngoài scope.
+The `true` argument of `set_config` makes the value **local to the transaction**, not persistent for the session. After `COMMIT/ROLLBACK`, the local value no longer applies to subsequent transactions. On error, roll back and **release the connection back to the pool in `finally`**, avoiding long-lived open transactions or unscoped queries.
 
-**Không chạy `SET LOCAL` trên một connection rồi thực hiện SQL trên connection khác**; với pool hoặc transaction pooling, cả việc set context và query phải sử dụng **cùng transaction/connection logic**.
+**Never run `SET LOCAL` on one connection and execute SQL on another**; with pools or transaction pooling, both setting context and querying must use **the same logical transaction/connection**.
 
-### 6.3. TypeScript wrapper cho transaction có RLS context
+### 6.3. TypeScript wrapper for an RLS-context transaction
 
 ```ts
-// Pseudocode TypeScript với pg, không chạy độc lập.
+// TypeScript pseudocode with pg; not standalone runnable.
 import type { Pool, PoolClient } from "pg";
 
 type VerifiedRequestScope = Readonly<{
-  actorId: string;    // UUID từ identity service đã xác minh.
-  tenantId: string;   // UUID đã xác minh membership/token binding.
+  actorId: string;    // UUID from verified identity service.
+  tenantId: string;   // UUID with verified membership/token binding.
 }>;
 
 async function inRlsTransaction<T>(
@@ -455,8 +455,8 @@ async function inRlsTransaction<T>(
   verified: VerifiedRequestScope,
   work: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
-  // verifyScope() phải lấy thông tin từ nguồn đáng tin cậy,
-  // không tự tạo VerifiedRequestScope từ req.body.
+  // verifyScope() must obtain facts from a trusted source,
+  // never construct VerifiedRequestScope from req.body.
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -482,62 +482,62 @@ async function inRlsTransaction<T>(
 }
 ```
 
-Hàm trên **giả định** pool kết nối bằng role `app_api` không bypass RLS và các UUID đã qua validation. `reportRollbackFailure` là hàm minh họa. Với một transaction chứa nhiều operation, **mọi truy vấn phải đi qua đúng client đã đặt context**, không gọi `pool.query()` ở giữa transaction rồi để một kết nối khác chạy query không scope.
+This function **assumes** the pool connects as `app_api` (which does not bypass RLS) and that the UUIDs are validated. `reportRollbackFailure` is illustrative. For a multi-operation transaction, **every query must run on the exact `client` that set the context**—never call `pool.query()` mid-transaction and let another connection run an unscoped query.
 
-### 6.4. Cảnh báo: custom GUC không phải một credential có chữ ký
+### 6.4. Warning: custom GUCs are not signed credentials
 
-Đây là một giới hạn rất quan trọng:
+This is a critical limitation:
 
 ```sql
--- Đoạn này minh họa điều không được cho attacker thực hiện.
+-- Illustrates what an attacker must never be allowed to execute.
 SELECT set_config('app.tenant_id', 'some-other-tenant-uuid', true);
 ```
 
-PostgreSQL custom settings không tự xác minh rằng user SaaS được cấp tenant ấy. Nếu SQL injection cho phép kẻ tấn công gọi `set_config` hoặc chạy SQL tùy ý dưới cùng DB role, họ có thể đổi context, và các policy phụ thuộc context có thể bị vượt. Không khẳng định RLS với GUC tự chặn mọi SQL injection.
+PostgreSQL custom settings do not verify that the SaaS user is authorized for that tenant. If SQL injection allows an attacker to call `set_config` or execute arbitrary SQL under the same DB role, they can change context and context-dependent policies can be bypassed. Never claim GUC-based RLS stops all SQL injection.
 
-Các biện pháp giảm rủi ro gồm:
+Mitigations include:
 
-- **Parameterized queries**, không nối SQL từ ID, filter, order hoặc client fragments không tin cậy.
-- Không lộ API cho phép người dùng chạy SQL tùy ý dưới `app_api`.
-- Role DB có quyền tối thiểu; hạn chế raw SQL/debug console, function và quyền schema.
-- Dùng data-access layer chuẩn hóa, kiểm thử tenant context trên mọi entry point.
-- Với rủi ro cao, cân nhắc **DB role per tenant/principal**, isolation vật lý hoặc cơ chế xác minh context bằng nguồn mà caller tùy ý không sửa được.
-- Kiểm soát connection pool, statement caching và cách chạy trusted functions.
+- **Parameterized queries**—never concatenate SQL from untrusted IDs, filters, sort orders, or client fragments.
+- Never expose APIs allowing users to run arbitrary SQL under `app_api`.
+- Least-privilege DB roles; restrict raw SQL/debug consoles, functions, and schema rights.
+- Use a standardized data-access layer and test tenant context across every entry point.
+- For high-risk workloads, consider **DB role per tenant/principal**, physical isolation, or context verification using sources an arbitrary caller cannot alter.
+- Control connection pooling, statement caching, and trusted function execution.
 
-RLS ở đây là **defense in depth** cho lỗi quên tenant predicate, không phải thay thế việc ngăn mã độc/SQL injection thực thi với quyền DB ứng dụng.
+RLS here is **defense in depth** against forgotten tenant predicates, not a replacement for preventing malicious/injected SQL from running with application DB privileges.
 
-### 6.5. Transaction pooling và truy vấn ngoài transaction
+### 6.5. Transaction pooling and queries outside transactions
 
-Nếu dùng PgBouncer ở chế độ transaction pooling, **session state không bảo đảm nằm trên cùng backend connection giữa các transaction**. Không đặt tenant context bằng session `SET` ở một request rồi dựa vào nó ở request kế tiếp. Dùng `BEGIN` + `set_config(..., true)` + các truy vấn trong cùng transaction; kiểm thử kỹ với driver/ORM và pool thực.
+When using PgBouncer in transaction pooling mode, **session state is not guaranteed to remain on the same backend connection across transactions**. Never set tenant context via session-level `SET` in one request and rely on it in the next. Use `BEGIN` + `set_config(..., true)` + queries within the same transaction; test thoroughly against the real driver/ORM and pooler.
 
-Một query chạy ngoài transaction sau khi context local đã hết hiệu lực có thể **không thấy hàng nào hoặc lỗi fail closed**, thay vì âm thầm lấy lại context request trước. Đó là hành vi đáng mong muốn hơn rò tenant. Đừng “sửa” bằng cách bỏ RLS hoặc đặt default tenant toàn cục.
+A query executed outside a transaction after local context has expired will **see no rows or fail closed**, rather than silently picking up the prior request's context. That behavior is far preferable to a tenant leak. Never "fix" it by removing RLS or setting a global default tenant.
 
-## 7. Kết hợp RLS với PEP tại API/service
+## 7. Combining RLS with API/service PEPs
 
-RLS có thể chặn những hàng vượt tenant và owner, nhưng **không biết đầy đủ ý nghĩa business** của `PATCH /tenants/T1/documents/D42/rename`. Chẳng hạn thao tác đổi tiêu đề có thể cần role editor, tài liệu chưa archived, một số hạn mức, MFA mới hoặc approval — đây là phần PEP/PDP ứng dụng phải kiểm tra.
+RLS can block rows outside the tenant and owner, yet **does not understand the full business meaning** of `PATCH /tenants/T1/documents/D42/rename`. For instance, renaming may require the `editor` role, an unarchived document, quotas, recent MFA, or approval—which the application PEP/PDP must check.
 
-### 7.1. Action theo route, không theo dữ liệu tự khai
+### 7.1. Derive action from the route, not self-reported data
 
-| Endpoint | Action ở server | RLS hỗ trợ | PEP nghiệp vụ phải bổ sung |
+| Endpoint | Server action | RLS supports | Business PEP must add |
 | --- | --- | --- | --- |
-| `GET /tenants/:t/documents/:id` | `document:read` | Hàng visible theo tenant/owner | Membership active, field policy, classification |
-| `PATCH /tenants/:t/documents/:id/rename` | `document:update-title` | Chặn update sai tenant/owner/status | Role editor, kiểm tra input, version, revoke |
-| `POST /tenants/:t/documents` | `document:create` | `WITH CHECK` bảo vệ hàng mới | Quyền create, quota, owner/tenant từ server |
-| `DELETE /tenants/:t/documents/:id` | `document:delete` | `USING` có thể giới hạn hàng bị xóa | Role/action, object state, audit, approval |
-| `GET /tenants/:t/documents/export` | `document:export` | Lọc row theo tenant | Export permission, data classification, artifact lifetime |
-| `POST /tenants/:t/documents/:id/share` | `document:share` | Không đủ nếu ACL ở bảng khác | Share permission/ACL transaction/SoD |
+| `GET /tenants/:t/documents/:id` | `document:read` | Visible rows by tenant/owner | Active membership, field policy, classification |
+| `PATCH /tenants/:t/documents/:id/rename` | `document:update-title` | Blocks updates for wrong tenant/owner/status | Editor role, input validation, version, revocation |
+| `POST /tenants/:t/documents` | `document:create` | `WITH CHECK` protects new rows | Create permission, quota, server-set owner/tenant |
+| `DELETE /tenants/:t/documents/:id` | `document:delete` | `USING` can restrict deletable rows | Role/action, object state, audit, approval |
+| `GET /tenants/:t/documents/export` | `document:export` | Filters rows by tenant | Export permission, data classification, artifact lifetime |
+| `POST /tenants/:t/documents/:id/share` | `document:share` | Insufficient if ACLs live in another table | Share permission / ACL transaction / SoD |
 
-Một endpoint mới không có action mapping hoặc policy rõ phải **deny by default**; không cho quyền `document:read` tự mở quyền `document:export`.
+A new endpoint without an explicit action mapping or policy must **deny by default**; never let `document:read` implicitly unlock `document:export`.
 
-### 7.2. Quyết định RBAC/ABAC trước khi ghi
+### 7.2. RBAC/ABAC decision before writing
 
-Một hàm authorization thuần (PDP nhỏ) cho thao tác đổi tiêu đề:
+A pure authorization function (small PDP) for renaming a title:
 
 ```ts
 type Role = "viewer" | "editor" | "tenant_admin";
 
 type VerifiedActor = Readonly<{
-  id: string;     // UUID nhận từ authentication và IAM
+  id: string;     // UUID obtained from authentication and IAM
   active: boolean;
   authenticated: boolean;
 }>;
@@ -590,13 +590,13 @@ function authorizeTitleUpdate(
 }
 ```
 
-Đây là **policy ví dụ**: hệ thống khác có thể cho collaborator editor sửa title thay owner. Quan trọng là logic được quyết định **tại server**, không tin `req.body.role`, `req.body.ownerId` hay danh sách quyền hiển thị trên frontend.
+This is an **example policy**: another system might allow an editor collaborator to rename on behalf of the owner. What matters is that the decision is made **on the server**, never trusting `req.body.role`, `req.body.ownerId`, or permission lists shown on the frontend.
 
-### 7.3. HTTP handler phải thực thi đúng transaction và row scope
+### 7.3. HTTP handler must enforce transaction and row scope
 
 ```ts
-// Pseudocode Express-like; các hàm identity/policy/repository
-// và audit là phần tích hợp mà ứng dụng phải triển khai.
+// Express-like pseudocode; identity/policy/repository and audit
+// functions are integration points the application must implement.
 app.patch(
   "/tenants/:tenantId/documents/:id/rename",
   requireVerifiedSession,
@@ -611,8 +611,8 @@ app.patch(
       const expectedVersion = parseIfMatchVersion(req.headers["if-match"]);
       if (expectedVersion === null) return res.sendStatus(400);
 
-      // PIP xác minh membership hiện hành từ nguồn đáng tin,
-      // không lấy tenantId như quyền từ path/body.
+      // PIP verifies active membership from a trusted source,
+      // not treating path/body tenantId as permission.
       const membership = await membershipPip.currentFor(
         actor.id, tenantId
       );
@@ -638,7 +638,7 @@ app.patch(
             return { outcome: "DENY" as const, decision };
           }
 
-          // UPDATE vẫn bị RLS + WHERE + optimistic version chặn.
+          // UPDATE remains guarded by RLS + WHERE + optimistic version.
           const updated = await db.query(
             "UPDATE app.documents " +
             "SET title = $1, version = version + 1 " +
@@ -670,47 +670,47 @@ app.patch(
 );
 ```
 
-Đoạn code là **pseudocode tích hợp**, không phải một ứng dụng có thể chạy ngay. Các hàm `parseUuid()`, `parseStrictRenameBody()`, `membershipPip.currentFor()` và `auditOutbox.addWithinTransaction()` phải được hiện thực và kiểm thử. Đối với cookie-authenticated endpoint thay đổi trạng thái, cần thêm **CSRF defense** theo kiến trúc; `requireVerifiedSession` không tự xử lý CSRF.
+This code is **integration pseudocode**, not a runnable application. `parseUuid()`, `parseStrictRenameBody()`, `membershipPip.currentFor()`, and `auditOutbox.addWithinTransaction()` must be implemented and tested. For state-changing cookie-authenticated endpoints, add architectural **CSRF defense**; `requireVerifiedSession` does not handle CSRF automatically.
 
-**Hai lớp khóa chính:** PDP ứng dụng có thể từ chối vì user không phải editor, còn RLS từ chối hàng ngoài tenant/owner. Ngay cả khi developer quên `AND tenant_id` trong câu `SELECT`, RLS vẫn có cơ hội chặn row của T2 khi app role chịu RLS. Tuy nhiên **RLS không biết** `membershipPip` có còn active đúng tại thời điểm commit hay không; đây là vấn đề TOCTOU cần giải quyết theo hợp đồng ở mục 10.
+**Two main locks:** the application PDP can reject because the user is not an editor, while RLS rejects rows outside tenant/owner scope. Even if a developer forgets `AND tenant_id` in `SELECT`, RLS still has a chance to block T2's row when the app role is subject to RLS. However, **RLS does not know** whether `membershipPip` is still active at commit time; that is a TOCTOU concern addressed by the contract in section 10.
 
-### 7.4. Không có row không đồng nghĩa user không tồn tại
+### 7.4. Missing rows do not mean a resource does not exist
 
-Với `SELECT ... WHERE id=:id`, nếu RLS lọc tài liệu private D99 hoặc tài liệu tenant T2, kết quả có thể là `0 rows`. Application không nên gọi một API quyền cao để “kiểm tra xem thật sự có tồn tại không” rồi trả thông báo `403: D99 thuộc Bình` cho caller chưa được phép.
+In `SELECT ... WHERE id=:id`, if RLS filters out private document D99 or tenant T2's document, the result may be `0 rows`. The application must not invoke a higher-privilege API to "check whether it really exists" and then return `403: D99 belongs to Bình` to an unauthorized caller.
 
-Theo sản phẩm, có thể trả `404` cho resource ngoài scope, hoặc một lỗi chung; tránh khác biệt body/status/timing làm lộ sự tồn tại, classification hay owner ngoài quyền.
+Depending on product policy, return `404` for out-of-scope resources or a generic error; avoid differences in body, status, or timing that leak existence, classification, or ownership outside the caller's permissions.
 
-## 8. RLS không thay field-level, membership và quyền object phức tạp
+## 8. RLS does not replace field-level, membership, or complex object permissions
 
-### 8.1. Chặn row không đồng nghĩa chặn mọi cột
+### 8.1. Blocking rows does not block individual columns
 
-Giả sử bảng `documents` bổ sung `secret_api_key`, `billing_account`, `internal_note`. RLS có thể cho phép Lan đọc row T1/D42, nhưng không nên mặc nhiên cho mọi viewer ở T1 đọc các field đó.
+Suppose the `documents` table adds `secret_api_key`, `billing_account`, and `internal_note`. RLS may let Lan read row T1/D42, yet not every viewer in T1 should automatically read those fields.
 
 ```sql
--- Ví dụ: thay vì GRANT SELECT toàn bảng cho mọi DB role,
--- có thể chỉ cấp các cột mà endpoint projection thực sự cần.
+-- Example: instead of GRANT SELECT on the whole table to every DB role,
+-- grant only the columns the endpoint projection actually needs.
 GRANT SELECT (
   id, tenant_id, owner_id, title, visibility, status, version
 ) ON app.documents TO app_readonly;
 ```
 
-Đoạn GRANT này giả định role `app_readonly` **đã được DBA tạo và cấu hình RLS policy tương ứng**; không phải lệnh áp vào vai trò `app_api` ở ví dụ trước. Một DB role được cấp `SELECT` toàn bảng vẫn có thể đọc những cột bị coi là sensitive nếu policy không hạn chế cột.
+This GRANT assumes role `app_readonly` **has already been created by the DBA with matching RLS policies**; it is not meant for the `app_api` role from the earlier example. A DB role granted full-table `SELECT` can still read sensitive columns if policies do not restrict columns.
 
-Các chiến lược:
+Strategies:
 
-1. **Column-level GRANT/REVOKE** cho DB roles tách theo mục đích.
-2. **Field-level serializer/PDP tại service**: chỉ trả những thuộc tính được phép, kể cả khi row RLS visible.
-3. **View/projection ít cột** và role đọc view riêng, kiểm tra semantics SECURITY INVOKER/DEFINER.
-4. **Tách bảng dữ liệu cực nhạy cảm** với grant, RLS, encryption và policy truy cập riêng.
+1. **Column-level GRANT/REVOKE** for DB roles split by purpose.
+2. **Service-layer field serializer/PDP**: return only permitted attributes even when RLS makes the row visible.
+3. **Minimal-column views/projections** with dedicated view-reading roles, verifying `SECURITY INVOKER`/`DEFINER` semantics.
+4. **Separate tables for highly sensitive data** with dedicated grants, RLS, encryption, and access policies.
 
-Trong mọi trường hợp, đừng đọc `SELECT *` rồi trả nguyên object database ra JSON nếu cần field-level protection.
+In all cases, never run `SELECT *` and return the raw database object as JSON when field-level protection is required.
 
-### 8.2. Membership theo tenant phải đến từ nguồn thẩm quyền
+### 8.2. Tenant membership must come from an authoritative source
 
-RLS ở phần trước tin `app.current_tenant_id()` và `app.current_subject_id()`. Nếu membership đổi giữa request, điều kiện DB có thể không tự biết. Có thể thêm kiểm tra membership trong policy:
+The earlier RLS policy trusted `app.current_tenant_id()` and `app.current_subject_id()`. If membership changes mid-request, DB conditions might not automatically know. Membership checks can be added inside policies:
 
 ```sql
--- Ý tưởng mở rộng, CHƯA áp dụng trực tiếp:
+-- Extension idea, NOT directly applicable as-is:
 -- SELECT 1 FROM app.tenant_memberships m
 -- WHERE m.tenant_id = app.current_tenant_id()
 --   AND m.subject_id = app.current_subject_id()
@@ -718,19 +718,19 @@ RLS ở phần trước tin `app.current_tenant_id()` và `app.current_subject_i
 --   AND m.role IN ('viewer', 'editor', 'tenant_admin')
 ```
 
-Nhưng cách làm này có các câu hỏi bảo mật/kỹ thuật thực tế:
+However, that approach raises real security and engineering questions:
 
-- DB role có **quyền SELECT** bảng membership không? Nếu có, có làm lộ thành viên tenant khác không?
-- Bảng membership cũng có RLS không? Policy truy vấn nó có gây **vòng lặp/recursion** với policy của bảng documents không?
-- Policy phụ thuộc role/ACL có cần **lock/version** khi job hoặc transaction đang ghi không?
-- Một function `SECURITY DEFINER` để kiểm tra membership có dùng role quá cao hoặc cho SQL injection qua `search_path` không?
-- Membership stale trong cache có làm PEP chấp nhận người đã bị revoke không?
+- Does the DB role have **`SELECT` privilege** on the membership table? If so, could it expose members of other tenants?
+- Does the membership table also have RLS? Could a policy querying it cause **cycles/recursion** with the `documents` policy?
+- Do role/ACL-dependent policies need **locks/versioning** while jobs or transactions are writing?
+- Could a `SECURITY DEFINER` helper checking membership run under an overly broad role or allow SQL injection via `search_path`?
+- Could stale membership caches cause the PEP to accept a revoked user?
 
-Để production an toàn, cần kiến trúc rõ cho **PIP membership**, quyền truy cập DB và nguồn sự thật. RLS có thể kiểm tra tenant/owner, còn PDP nghiệp vụ kiểm tra membership; hoặc DB cũng kiểm tra membership bằng các cơ chế được review riêng. Không chép một `EXISTS` vào RLS rồi giả định mọi vấn đề đã được giải quyết.
+For safe production use, establish a clear architecture for the **membership PIP**, DB access rights, and source of truth. RLS can check tenant/owner while the business PDP verifies membership; or the DB can verify membership via separately reviewed mechanisms. Never copy an `EXISTS` into RLS and assume every problem is solved.
 
-### 8.3. ACL và collaborator cần ràng buộc tới đúng resource
+### 8.3. ACLs and collaborators must bind to the exact resource
 
-Một policy owner-only chưa mô tả collaborator:
+An owner-only policy does not capture collaborators:
 
 ```text
 document: D42, tenant T1, owner Lan
@@ -741,64 +741,64 @@ collaborator:
   state ACTIVE
 ```
 
-Nếu thêm `document_collaborators`, phải kiểm tra **tenant_id, document_id, user_id, relation, state, expiry** và có thể inherited membership. Quan hệ trên D42 không cho quyền trên D43 hoặc tài liệu giống ID nhưng tenant khác. Nếu dùng ACL trong RLS, phải thiết kế index, RLS cho bảng quan hệ và chống subquery race; quyền theo object không thể rút gọn thành `role='editor'` toàn tenant.
+If `document_collaborators` is added, check **tenant_id, document_id, user_id, relation, state, expiry**, and any inherited membership. A relation on D42 must not grant access to D43 or to a document with the same ID in another tenant. If using ACLs inside RLS, design indexes, RLS on the relation table, and subquery race protections; per-object permissions cannot be collapsed into a tenant-wide `role='editor'`.
 
-### 8.4. RLS không tự chặn mass assignment
+### 8.4. RLS does not automatically stop mass assignment
 
-Một endpoint gọi:
+An endpoint calling:
 
 ```ts
-// SAI: SQL/ORM nhận mọi field client gửi.
+// WRONG: SQL/ORM accepts every field the client sends.
 const patch = req.body;
 await repository.update(documentId, patch);
 ```
 
-có thể cho kẻ tấn công thử thay `owner_id`, `tenant_id`, `locked`, `visibility` hoặc cột nhạy cảm. `WITH CHECK` có thể chặn một số thay đổi row-scope, nhưng không tự xác định **field nào operator được phép thay** nếu hàng mới vẫn thỏa policy.
+lets an attacker try changing `owner_id`, `tenant_id`, `locked`, `visibility`, or sensitive columns. `WITH CHECK` blocks some row-scope changes, yet cannot tell **which fields the operator is permitted to edit** if the resulting row still passes the policy.
 
-Hãy dùng **field allowlist theo action**, DB column grants và audit đúng. Với PATCH gồm một field hợp lệ và một field trái quyền, policy minh họa có thể yêu cầu **từ chối cả request** thay vì ghi nửa chừng.
+Use **per-action field allowlists**, DB column grants, and proper auditing. For a PATCH mixing one valid field and one unauthorized field, the sample policy may require **rejecting the whole request** rather than partially writing.
 
-### 8.5. RLS không tự phân biệt mọi action nghiệp vụ
+### 8.5. RLS cannot distinguish every business action on its own
 
-Cùng một lệnh SQL `UPDATE documents` có thể tương ứng đổi title, chuyển trạng thái, chia sẻ tài liệu, đánh dấu đã phê duyệt hoặc chuyển chủ sở hữu. Policy RLS row-level không tự nhận biết nghĩa vụ **SoD, hạn mức, approval, MFA** của từng operation business.
+The same SQL `UPDATE documents` statement may correspond to renaming, transitioning state, sharing, marking approved, or transferring ownership. Row-level RLS policies do not automatically enforce **SoD, quotas, approvals, or MFA** per business operation.
 
-Nên tạo service methods và permission tường minh như `document:update-title`, `document:share`, `document:change-owner` thay vì một endpoint `update-any-field`. RLS bảo vệ phạm vi hàng, còn PEP/PDP business bảo vệ **ý nghĩa hành động**.
+Create explicit service methods and permissions such as `document:update-title`, `document:share`, and `document:change-owner` instead of a generic `update-any-field` endpoint. RLS guards row scope; the business PEP/PDP guards **action semantics**.
 
-## 9. Những đường bypass và giới hạn quan trọng của PostgreSQL RLS
+## 9. Key PostgreSQL bypass paths and limitations
 
-Việc có một policy `USING (tenant_id = ...)` trong schema không có nghĩa mọi đường truy cập đều chịu policy ấy. Cần rà soát **database role thực đang query**, dạng SQL, view/function, job, export và cách vận hành.
+Having a `USING (tenant_id = ...)` policy in the schema does not guarantee every access path goes through it. Review the **actual querying database role**, SQL shape, views/functions, jobs, exports, and operations.
 
-### 9.1. Table owner, superuser và `BYPASSRLS`
+### 9.1. Table owners, superusers, and `BYPASSRLS`
 
-| Actor/DB role | Mặc định PostgreSQL đối với RLS | Kiểm soát |
+| Actor/DB role | PostgreSQL default for RLS | Control |
 | --- | --- | --- |
-| Runtime role thường, không bypass | Chịu RLS của bảng khi RLS bật | Dùng cho API thông thường |
-| Table owner | Thường bypass RLS trên bảng sở hữu | `FORCE ROW LEVEL SECURITY` và không dùng owner cho API |
-| Superuser | Có thể bypass RLS | Không dùng credential superuser cho ứng dụng |
-| Role có `BYPASSRLS` | Có thể bypass RLS | Không cấp cho runtime/service worker không cần thiết |
-| Migration/DBA role | Có thể thay schema và policy | Tách khỏi API, giám sát và approval |
+| Normal runtime role, no bypass | Subject to table RLS when enabled | Use for normal APIs |
+| Table owner | Normally bypasses RLS on owned tables | `FORCE ROW LEVEL SECURITY` and never use owner for APIs |
+| Superuser | Can bypass RLS | Never use superuser credentials for applications |
+| Role with `BYPASSRLS` | Can bypass RLS | Do not grant to runtime/service workers unnecessarily |
+| Migration/DBA role | Can alter schemas and policies | Isolate from API, monitor, require approval |
 
-Nếu ứng dụng chạy bằng table owner hoặc superuser, một bài test RLS dưới chính credential API đó có thể trả tất cả hàng. Đừng chỉ kiểm thử bằng `postgres` rồi kết luận policy hoạt động cho role thực.
+If an application runs as table owner or superuser, an RLS test using that API credential may return all rows. Never test solely as `postgres` and conclude the policy works for real runtime roles.
 
-### 9.2. `row_security = off` không phải quyền cho role thường vượt policy
+### 9.2. `row_security = off` is not a privilege for normal roles to bypass policies
 
-PostgreSQL có setting `row_security`. Với role không có quyền bypass, đặt `row_security=off` **không đơn giản bỏ qua lọc row để mở dữ liệu**: nó có thể dẫn tới lỗi khi query cần chịu RLS. Đây là một lựa chọn hỗ trợ phát hiện việc bị lọc (chẳng hạn trong một số quy trình backup), **không** phải biện pháp để tắt enforcement tại API.
+PostgreSQL has a `row_security` setting. For roles without bypass privileges, setting `row_security=off` **does not simply disable row filtering to expose data**: it can cause queries subject to RLS to fail with an error. It is an option to detect when filtering would occur (e.g., in certain backup workflows), **not** a way to turn off enforcement in APIs.
 
-Đừng viết fallback:
+Never write a fallback like:
 
 ```text
-Query lỗi do RLS -> retry bằng owner/superuser connection.
+Query fails due to RLS -> retry with owner/superuser connection.
 ```
 
-Điều đó phá chính lớp bảo vệ định dùng. Nếu cần thao tác bảo trì đặc quyền, phải có **workflow, service identity, tenant/data scope, approval và audit riêng**.
+That defeats the very protection intended. When privileged maintenance is needed, give it a **separate workflow, service identity, tenant/data scope, approval, and audit**.
 
-### 9.3. View có thể thực thi với quyền người tạo view
+### 9.3. Views can execute with the view creator's privileges
 
-Một view thông thường có thể truy cập các bảng cơ sở với quyền của **view owner** theo semantics của PostgreSQL. Nếu owner view có thể bypass RLS trên bảng, người dùng đọc view có nguy cơ thấy những hàng mà họ không thấy khi query bảng trực tiếp.
+A normal view may access underlying tables with the **view owner's** privileges per PostgreSQL semantics. If the view owner can bypass RLS on those tables, users querying the view risk seeing rows they could not see when querying the base table directly.
 
-Với PostgreSQL có hỗ trợ **security-invoker views** (PostgreSQL 15 trở lên), có thể sử dụng:
+On PostgreSQL versions supporting **security-invoker views** (PostgreSQL 15+), you can use:
 
 ```sql
--- Minh họa cho các phiên bản PostgreSQL hỗ trợ security_invoker.
+-- Illustrated for PostgreSQL versions supporting security_invoker.
 CREATE VIEW app.document_catalog
 WITH (security_invoker = true)
 AS
@@ -806,161 +806,161 @@ SELECT id, tenant_id, title, visibility
 FROM app.documents;
 ```
 
-Khi `security_invoker=true`, quyền và RLS ở bảng cơ sở được áp theo **invoking user** thay vì quyền view owner theo cơ chế tương ứng. Cần kiểm tra PostgreSQL version và các privilege trên view/bảng, nhất là nếu framework tự tạo view.
+With `security_invoker=true`, base-table privileges and RLS are evaluated as the **invoking user** rather than the view owner under the corresponding semantics. Verify the PostgreSQL version and view/table privileges, especially if frameworks auto-generate views.
 
-**Không tự cho rằng view chỉ liệt kê ít cột nên an toàn.** View có thể lọc đúng field nhưng lại chạy dưới một role đọc được hàng của tenant khác; cả **row-level và field-level** đều phải đúng.
+**Never assume a view listing only a few columns is safe.** A view might filter columns properly while running under a role that reads other tenants' rows; both **row-level and field-level** checks must hold.
 
-### 9.4. `SECURITY DEFINER` function cần được xem như một API đặc quyền
+### 9.4. `SECURITY DEFINER` functions must be treated as privileged APIs
 
-Một function `SECURITY DEFINER` thực thi với quyền của **owner function**. Nếu owner đó có thể bypass RLS, function có thể trở thành đường vòng truy xuất dữ liệu ngoài scope.
+A `SECURITY DEFINER` function runs with the privileges of the **function owner**. If that owner can bypass RLS, the function can become a backdoor retrieving out-of-scope data.
 
 ```sql
--- Pseudocode có rủi ro: KHÔNG dùng trực tiếp.
+-- Risky pseudocode: DO NOT use directly.
 -- CREATE FUNCTION app.get_any_document(...)
 -- RETURNS ...
 -- SECURITY DEFINER
 -- AS $$ SELECT * FROM app.documents WHERE id = input_id $$;
 ```
 
-Nếu business cần function đặc quyền để đọc membership/ACL, phải thiết kế riêng: owner quyền tối thiểu, `search_path` cố định, không dùng dynamic SQL không được validate, parameterize, revoke EXECUTE khỏi vai trò không cần, kiểm tra tenant/action/object và audit. **Quyền EXECUTE trên function là một quyền truy cập dữ liệu cần review**, không phải chi tiết triển khai vô hại.
+If business logic requires a privileged function to read memberships/ACLs, design it deliberately: least-privilege owner, fixed `search_path`, no unvalidated dynamic SQL, parameterized queries, `REVOKE EXECUTE` from unnecessary roles, tenant/action/object checks, and auditing. **`EXECUTE` on a function is a data access privilege requiring review**, not a harmless implementation detail.
 
-### 9.5. Privileges mà RLS không bảo vệ theo cách tương tự
+### 9.5. Privileges that RLS does not guard the same way
 
-RLS chủ yếu liên quan **truy cập hàng** qua DML thích hợp; không nên giả định nó bảo vệ mọi thao tác:
+RLS primarily governs **row access** via relevant DML; do not assume it protects every operation:
 
-- `TRUNCATE` và nhiều thao tác DDL không tuân theo bộ lọc hàng RLS như `DELETE`; chỉ role có privilege tương ứng mới được dùng, vì vậy **không GRANT các đặc quyền ấy** cho API.
-- Kiểm tra **unique constraint, primary key và foreign key integrity** có thể xảy ra độc lập với visibility theo RLS để bảo đảm toàn vẹn. Thông báo lỗi có thể tạo **existence oracle**.
-- Function, trigger, background maintenance, extension, replication/backup và service role đặc quyền có thể truy cập dữ liệu dưới quyền khác; cần threat model và phân quyền riêng.
-- Index, constraint và database metadata có thể tiết lộ một số thông tin gián tiếp nếu API hiển thị lỗi hoặc số lượng/trạng thái không phù hợp.
+- `TRUNCATE` and many DDL commands do not apply RLS row filters like `DELETE`; only roles with the corresponding privilege can run them, so **do not GRANT them** to APIs.
+- **Unique constraints, primary keys, and foreign key integrity** checks can operate independently of RLS visibility to preserve integrity. Error messages can create **existence oracles**.
+- Functions, triggers, background maintenance, extensions, replication/backups, and privileged service roles can access data under different privileges; threat-model and scope them separately.
+- Indexes, constraints, and database metadata can leak indirect information if the API exposes raw errors or improper counts/states.
 
-### 9.6. Unique constraint và lỗi tồn tại chéo tenant
+### 9.6. Unique constraints and cross-tenant existence errors
 
-Ví dụ nếu `documents.external_code` có unique constraint **toàn bảng**, user T1 cố tạo code trùng với document T2 có thể nhận lỗi unique, dù RLS chặn xem row của T2. Điều này có thể tiết lộ rằng code ấy tồn tại.
+For example, if `documents.external_code` has a **table-wide** unique constraint, a T1 user trying to create a code matching a T2 document may receive a uniqueness error even though RLS hides T2's row. That can disclose that the code exists.
 
-Khi semantics nghiệp vụ cho phép, cân nhắc constraint theo tenant:
+When business semantics allow, consider tenant-scoped constraints:
 
 ```sql
--- Ví dụ minh họa sau khi đã thiết kế trường external_code.
+-- Illustrative example after designing an external_code column.
 -- UNIQUE (tenant_id, external_code)
 ```
 
-Không phải mọi uniqueness đều phải tách tenant (ví dụ định danh toàn cục bắt buộc duy nhất), nhưng phải đánh giá **thông báo lỗi và nguy cơ suy đoán dữ liệu**. API nên trả lỗi nhất quán, không lộ tên hàng hoặc owner của tenant khác.
+Not all uniqueness can be tenant-scoped (for instance, globally unique identifiers), so assess **error messages and inference risks**. APIs should return consistent errors without disclosing another tenant's row names or owners.
 
-### 9.7. Chạy truy vấn qua nhiều schema, bảng và storage
+### 9.7. Querying across schemas, tables, and storage
 
-Nếu một API join `documents` với `document_collaborators`, `tenant_memberships` và `attachments`, chỉ bật RLS cho `documents` chưa chắc đủ. Một query trực tiếp vào bảng attachments có thể trả dữ liệu mà route GET document đã được bảo vệ.
+If an API joins `documents` with `document_collaborators`, `tenant_memberships`, and `attachments`, enabling RLS only on `documents` is rarely enough. A direct query against `attachments` could expose data that the `GET document` route protected.
 
-Các kho ngoài PostgreSQL như Redis, Elasticsearch, object storage, data warehouse, CDN, search index, analytics projection hay exported CSV **không tự thừa hưởng policy RLS** của database nguồn. Với mỗi đường, phải có authorization theo tenant/object/field tương ứng.
+Stores outside PostgreSQL—such as Redis, Elasticsearch, object storage, data warehouses, CDNs, search indexes, analytics projections, and exported CSVs—**do not inherit the source database's RLS policies**. Every channel needs corresponding tenant/object/field authorization.
 
-### 9.8. Partitioned tables, materialized views và bản sao dữ liệu
+### 9.8. Partitioned tables, materialized views, and data copies
 
-Khi có partition hoặc materialized view, phải kiểm tra **đường query thực tế**:
+When partitions or materialized views exist, test the **actual query paths**:
 
-- Policy trên **partitioned parent** phải được thử khi truy vấn qua parent và khi ai đó có quyền truy cập **trực tiếp partition**; không giả định mọi đường đều giống nhau.
-- **Materialized view** chứa dữ liệu vật hóa riêng, không tự là các row động của bảng gốc; quyền đọc nó phải được thiết kế riêng, kể cả khi nguồn có RLS.
-- Backup, replication, ETL/export hoặc cache đưa dữ liệu sang môi trường khác cần scope và retention phù hợp; không thể nói “nguồn có RLS nên file export an toàn”.
+- Policies on a **partitioned parent** must be tested both when querying through the parent and if anyone can access **partitions directly**; do not assume all paths behave identically.
+- A **materialized view** stores its own materialized data rather than dynamic base-table rows; read permissions for it must be designed explicitly even when source tables have RLS.
+- Backups, replication, ETL/exports, and caches move data to other contexts that need proper scope and retention; never claim "the export file is safe because the source has RLS."
 
-Một bài integration test chỉ gọi một repository method chưa đủ để bảo đảm mọi read path đều enforce đúng.
+An integration test calling one repository method is not enough to prove every read path enforces policy.
 
-## 10. Tính nhất quán, thu hồi quyền, concurrency và hiệu năng
+## 10. Consistency, revocation, concurrency, and performance
 
-### 10.1. RLS không tự giải quyết TOCTOU ở business policy
+### 10.1. RLS does not automatically solve TOCTOU in business policies
 
-Giả sử:
+Suppose:
 
 ```text
-t1: Lan còn membership editor T1; service PDP -> PERMIT.
-t2: Admin thu hồi role editor của Lan.
-t3: Service cập nhật document T1/D42 với context Lan/T1.
+t1: Lan has active T1 editor membership; service PDP -> PERMIT.
+t2: Admin revokes Lan's editor role.
+t3: Service updates document T1/D42 with context Lan/T1.
 ```
 
-Policy RLS ví dụ kiểm tra **tenant + owner + draft/lock**, nhưng không tra editor role từ DB. Nếu service dùng membership snapshot cũ, update tại t3 **có thể vẫn thành công**. Đây là một lỗ hổng **Time-of-check to time-of-use (TOCTOU)** nếu hợp đồng revocation yêu cầu chặn trước t3.
+The sample RLS policy checks **tenant + owner + draft/lock**, but does not query the editor role from the DB. If the service relies on an old membership snapshot, the update at t3 **can still succeed**. This is a **Time-of-check to time-of-use (TOCTOU)** vulnerability if the revocation contract requires blocking before t3.
 
-Các cơ chế giảm rủi ro:
+Mitigations:
 
-1. **Membership/ACL version**: quyết định PEP gắn version; commit từ chối nếu version đã đổi.
-2. **Transaction và row lock** thích hợp: giữ các bản ghi quyền/tài nguyên liên quan nhất quán trong phạm vi thao tác.
-3. **Conditional update/SQL predicate**: kiểm tra tenant, owner, status, document version tại DB.
-4. **Quyền hiện hành trong DB policy**: nếu được thiết kế đúng, RLS có thể đọc membership hiện tại; vẫn phải xét race và snapshot isolation.
-5. **Policy/grant epoch**: không dùng cached PERMIT sau khi quyền đã bị thu hồi.
+1. **Membership/ACL version**: bind the PEP decision to a version; reject at commit if the version changed.
+2. **Transactions and appropriate row locks**: keep related permission and resource records consistent over the operation.
+3. **Conditional update/SQL predicates**: verify tenant, owner, status, and document version in the DB.
+4. **Live permissions in DB policy**: when designed safely, RLS can read current membership; still account for races and snapshot isolation.
+5. **Policy/grant epochs**: never serve cached PERMITs after permissions are revoked.
 
-**Chỉ kiểm tra `document.version` chưa đủ để phát hiện role bị revoke** nếu role ở bảng khác và không làm tăng version của document. Hợp đồng consistency phải xác định **mốc quyền có hiệu lực** và cơ chế chặn đúng mức rủi ro.
+**Checking `document.version` alone cannot detect a revoked role** if roles live in another table and do not increment the document's version. The consistency contract must define **the authority freshness boundary** and blocking mechanism commensurate with risk.
 
-### 10.2. Policy dùng bảng phụ có thể gặp race
+### 10.2. Policies using secondary tables can race
 
-Trong PostgreSQL, nếu RLS policy chứa subquery đọc bảng role/membership, policy được đánh giá trong **snapshot và transaction semantics của query**. Khi cập nhật quyền và tài nguyên diễn ra đồng thời, có thể có tình huống subquery thấy phiên bản cũ trong khi một phần dữ liệu khác đã đổi.
+In PostgreSQL, if an RLS policy contains a subquery reading a role/membership table, the policy is evaluated under the **query's snapshot and transaction semantics**. During concurrent updates to permissions and resources, a subquery might observe an older snapshot while other state changes concurrently.
 
-Để triển khai an toàn cần hiểu isolation level, lock ordering, tránh deadlock và kiểm tra trong một biên nhất quán. Một số lựa chọn dùng locking read trong trusted function hoặc serializable transaction cho thao tác quan trọng, nhưng **không tự thêm `FOR UPDATE` vào policy tùy tiện**: nó có thể thay performance, yêu cầu privileges và gây deadlock.
+Safe implementation requires understanding isolation levels, lock ordering, deadlock avoidance, and checking within a consistent boundary. Some designs use locking reads in trusted functions or serializable transactions for critical operations, **but never blindly add `FOR UPDATE` inside policies**: it alters performance, changes privilege requirements, and can cause deadlocks.
 
-### 10.3. Snapshot của ORM và identity map
+### 10.3. ORM snapshots and identity maps
 
-Một ORM có thể cache entity ở scope request/session hoặc dùng identity map. Một hàng được đọc trước khi role/tenant đổi không tự biến mất khỏi memory khi RLS sau đó chặn query mới.
+An ORM may cache entities per request/session or use an identity map. A row fetched before a role/tenant changed does not vanish from memory when RLS subsequently blocks a new query.
 
-Không dùng entity cached của tenant T1 khi request/service context đổi sang T2. Không giữ DB transaction/customer context dài qua nhiều tenants, và không dùng một session ORM đa tenant mà không có isolation rõ. RLS chỉ kiểm soát các lần đọc/ghi **thực sự đi qua DB**, không xóa dữ liệu đã tải sẵn trong ứng dụng.
+Never use cached entities from tenant T1 when the request/service context switches to T2. Never span a single DB transaction or customer context across multiple tenants, and never share an ORM session across tenants without clear isolation. RLS only governs reads/writes that **actually hit the DB**; it does not purge data already loaded in application memory.
 
-### 10.4. Cache phải phân biệt principal, tenant, action và field
+### 10.4. Caches must distinguish principal, tenant, action, and fields
 
-Một cache key `documentId` có thể nguy hiểm nếu cùng object có projection khác nhau theo user hoặc tenant. Ví dụ:
+A cache key of `documentId` can be dangerous if the same object has different projections by user or tenant. For example:
 
 ```text
 cache["D42"] = fullDocumentForOwnerLan
 An (viewer) requests D42 -> service returns cache["D42"]
-=> lộ cột private dù DB RLS/field policy đúng.
+=> private columns leaked despite accurate DB RLS/field policies.
 ```
 
-Cần cache key, version/invalidation hoặc field projection phù hợp: `tenantId + subjectId/permission context + resourceId + action + policyVersion + field-level view + relevant grant epochs`. Không nhất thiết liệt kê mọi thuộc tính thô trong key; phải bảo đảm mọi yếu tố ảnh hưởng quyết định được phản ánh.
+Use appropriate cache keys, versioning/invalidation, or field projections: `tenantId + subjectId/permission context + resourceId + action + policyVersion + field-level view + relevant grant epochs`. You do not have to list every raw attribute verbatim in the key string, but every factor affecting the decision must be represented.
 
-Cache không thể được tin là nguồn quyền hiện hành khi role/relation bị revoke mà chưa invalidated. Với thao tác nhạy cảm, ưu tiên recheck tại PEP và commit.
+Caches cannot be trusted as live authority when roles/relations are revoked without invalidation. For sensitive operations, recheck at PEP and commit.
 
-### 10.5. Query plan và index khi policy phức tạp
+### 10.5. Query plans and indexes under complex policies
 
-RLS có thể thêm predicate vào mỗi query, làm tăng chi phí nếu policy đọc bảng membership, gọi function đắt, hoặc thiếu index theo tenant/resource. Để kiểm soát:
+RLS appends predicates to every query, adding overhead if policies query membership tables, call expensive functions, or lack tenant/resource indexes. To manage this:
 
-- Index theo `(tenant_id, id)`, `(tenant_id, owner_id)` và các cột relation/status được truy vấn thường xuyên.
-- Với bảng ACL, index theo `(tenant_id, resource_id, subject_id)` cùng trạng thái liên quan.
-- Đo bằng `EXPLAIN (ANALYZE, BUFFERS)` trong môi trường test an toàn, với **role/runtime context thực**.
-- Tránh function policy có side effect, dynamic SQL hoặc gọi mạng theo từng hàng.
-- Test cả tenant có vài hàng và tenant rất lớn, phân trang/sort/search, join nhiều bảng và batch update.
+- Index `(tenant_id, id)`, `(tenant_id, owner_id)`, and frequently queried relation/status columns.
+- On ACL tables, index `(tenant_id, resource_id, subject_id)` along with relevant state columns.
+- Measure with `EXPLAIN (ANALYZE, BUFFERS)` in a safe test environment using **the real runtime role and context**.
+- Avoid policy functions with side effects, dynamic SQL, or per-row network calls.
+- Test both small tenants and very large tenants, pagination/sorting/search, multi-table joins, and batch updates.
 
-**Không giải quyết vấn đề hiệu năng bằng cách tắt RLS hoặc cho runtime `BYPASSRLS`.** Hãy tối ưu policy, index, data layout và query; nếu không thể đáp ứng SLA, thay đổi kiến trúc phải trải qua đánh giá bảo mật.
+**Never solve performance problems by turning off RLS or granting runtime `BYPASSRLS`.** Optimize policies, indexes, data layout, and queries; if SLAs still cannot be met, any architectural change must undergo security review.
 
-### 10.6. Điều gì xảy ra khi RLS hoặc PIP lỗi?
+### 10.6. What happens when RLS or the PIP fails?
 
-Các trường hợp `current_setting` thiếu, context UUID hỏng, role app không có GRANT, policy function lỗi, policy store/PIP không trả dữ liệu hoặc connection pool không giữ transaction đúng phải **fail closed**.
+Missing `current_setting`, malformed context UUIDs, missing app role GRANTs, failing policy functions, unavailable policy/PIP stores, or connection pools failing to preserve transactions must **fail closed**.
 
 ```text
-Không có context đáng tin cậy -> không PERMIT.
-Policy evaluation lỗi -> không fallback SELECT bằng DB admin.
-SELECT trả 0 row -> không tự query bằng quyền cao để tìm row ẩn.
-UPDATE tác động 0 row -> không báo thành công.
-Audit bắt buộc lỗi -> tuân thủ contract transaction/outbox; không
-  tuyên bố không ghi nếu DB thực tế đã commit.
+No trusted context -> do not PERMIT.
+Policy evaluation error -> do not fall back to SELECT as DB admin.
+SELECT returns 0 rows -> do not query with higher privileges to locate hidden rows.
+UPDATE affects 0 rows -> do not report success.
+Mandatory audit fails -> follow transaction/outbox contract; never
+  claim nothing was written if the DB actually committed.
 ```
 
-HTTP có thể trả `403`, `404`, `409` hoặc `503` tùy nguyên nhân và hợp đồng, nhưng **không được tiết lộ dữ liệu hoặc side effect trái quyền**.
+HTTP may return `403`, `404`, `409`, or `503` depending on cause and contract, but **must never expose unauthorized data or side effects**.
 
-## 11. Kiểm thử RLS với database role và request context thật
+## 11. Testing RLS with real database roles and request contexts
 
-RLS là **điều kiện thực thi ở DB**, nên test chỉ gọi hàm PDP ở ứng dụng là chưa đủ. Cần kết hợp:
+Because RLS is **DB-side enforcement**, tests that only call an application PDP function are insufficient. Combine:
 
-1. **Database tests:** kết nối bằng role app thực sự không bypass RLS, đặt tenant/subject context như production, chạy `SELECT/INSERT/UPDATE/DELETE` và kiểm tra hàng.
-2. **Service/API integration tests:** gửi HTTP request dưới user/session thật, PIP membership, policy, connection pool, ORM và audit.
-3. **Concurrency tests:** thu hồi membership, thay status/owner hoặc context khi request đang chạy.
-4. **Cross-entrypoint tests:** REST, GraphQL, worker, export, view, search, admin console và materialized view.
+1. **Database tests:** connect as the real non-bypass app role, set tenant/subject context as in production, run `SELECT/INSERT/UPDATE/DELETE`, and verify returned rows.
+2. **Service/API integration tests:** send HTTP requests with real users/sessions, membership PIP, policies, connection pool, ORM, and audits.
+3. **Concurrency tests:** revoke membership or alter status/owner/context mid-flight.
+4. **Cross-entrypoint tests:** REST, GraphQL, workers, exports, views, search, admin consoles, and materialized views.
 
-### 11.1. Test role thực, không chỉ chạy dưới DBA
+### 11.1. Test with the real role, not only as DBA
 
-Ví dụ lệnh kiểm tra trong **database test riêng**, với bảng và policy ở phần trên:
+Example check in an **isolated test database**, using the tables and policies above:
 
 ```sql
--- Ví dụ giả định các UUID test được provision trước:
+-- Example assumes test UUIDs are pre-provisioned:
 -- 11111111-1111-4111-8111-111111111111: tenant T1
 -- 22222222-2222-4222-8222-222222222222: tenant T2
 -- aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa: subject Lan
 -- bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb: subject Bình
 --
--- Chạy kết nối bằng chính database role app_api trong test;
--- không được là superuser/owner/BYPASSRLS.
+-- Connect using the actual database role app_api in tests;
+-- must NOT be superuser/owner/BYPASSRLS.
 BEGIN;
 SELECT
   set_config(
@@ -977,148 +977,148 @@ ORDER BY id;
 ROLLBACK;
 ```
 
-Expected: chỉ những row **T1** mà Lan là owner hoặc `visibility=tenant` được trả. Row T2 phải vắng mặt ngay cả khi query không có `WHERE tenant_id=...`. **Nếu test chạy bằng superuser hoặc table owner không chịu RLS, kết quả có thể không đại diện production.**
+Expected: only **T1** rows where Lan is owner or `visibility=tenant` are returned. T2 rows must be absent even though the query has no `WHERE tenant_id=...`. **If tests run as superuser or an unforced table owner, results will not represent production.**
 
-### 11.2. Test không có context để xác minh fail closed
+### 11.2. Test with missing context to verify fail-closed behavior
 
 ```sql
 BEGIN;
 
--- Không đặt app.tenant_id hoặc app.subject_id.
--- Môi trường test phải bảo đảm connection không mang session context cũ.
+-- Do not set app.tenant_id or app.subject_id.
+-- Test environment must ensure the connection carries no stale session context.
 SELECT id, title FROM app.documents;
 
 ROLLBACK;
 ```
 
-Expected: **không nhìn thấy hàng**, hoặc query thất bại an toàn do context/policy, không trả mọi row. Để chắc chắn không có session-level state cũ, dùng kết nối sạch hoặc làm sạch session theo test harness. Không dùng một test duy nhất rồi khẳng định connection pooling đã an toàn.
+Expected: **zero rows visible**, or a safe context/policy failure—never returning all rows. To ensure no stale session-level state lingers, use a fresh connection or reset session state in the test harness. Never run a single test and claim connection pooling is safe.
 
-### 11.3. Test tenant T1 không thể giả kết quả T2 qua URL
+### 11.3. Test that tenant T1 cannot spoof T2 results via URL
 
 ```text
 HTTP authenticated subject Lan
-  GET /tenants/T1/documents/D99  (D99 thật thuộc T2)
-  -> PEP/rule/DB RLS: không trả row T2
+  GET /tenants/T1/documents/D99  (D99 actually belongs to T2)
+  -> PEP/rules/DB RLS: does not return T2 row
 
 HTTP authenticated subject Lan
   PATCH /tenants/T2/documents/D99
   Body: {"ownerId":"usr_lan","title":"Attacker"}
-  -> membership T2 không hợp lệ: DENY
-  -> không đổi DB T2
+  -> T2 membership invalid: DENY
+  -> T2 DB unchanged
 ```
 
-Test này phải kiểm tra cả response và trạng thái DB **trước/sau**. Một API trả `403` nhưng vẫn cập nhật row vì code quên `return` là **enforcement failure** dù policy DB trông đúng.
+This test must inspect both the HTTP response and DB state **before and after**. An API that returns `403` yet still updates the row because code forgot `return` is an **enforcement failure**, even if the DB policy looks correct.
 
-### 11.4. Test `WITH CHECK` đối với hàng mới
+### 11.4. Test `WITH CHECK` on new rows
 
-Nếu một workflow create có `INSERT` policy phù hợp và DB role được grant insert, kiểm tra:
+If a creation workflow has an `INSERT` policy and DB insert grant, test:
 
 ```text
 Context T1:
-  INSERT row tenant_id=T1  -> có thể qua RLS, còn cần business policy.
-  INSERT row tenant_id=T2  -> RLS WITH CHECK phải chặn.
+  INSERT row tenant_id=T1  -> may pass RLS; still requires business policy.
+  INSERT row tenant_id=T2  -> RLS WITH CHECK must block.
 
-Context T1, row cũ T1:
-  UPDATE tenant_id=T2     -> WITH CHECK / column GRANT chặn.
+Context T1, old row T1:
+  UPDATE tenant_id=T2      -> blocked by WITH CHECK / column GRANT.
 
-Context T1, row cũ T2:
-  UPDATE row T2           -> USING chặn row cũ.
+Context T1, old row T2:
+  UPDATE row T2            -> blocked by USING on old row.
 ```
 
-Vì ví dụ ở mục 5 **không cấp INSERT** và không khai báo permissive INSERT policy, không thể chạy test insert “hợp lệ” trực tiếp dưới `app_api` nếu chưa xây policy riêng. **Không nới permission cho production chỉ để test**, hãy tạo database test setup/role phù hợp.
+Because the example in section 5 **did not grant INSERT** or declare a permissive INSERT policy, a "valid" insert test cannot run directly under `app_api` without building a dedicated policy. **Never loosen production permissions just to test**; configure an appropriate test database setup/role.
 
 ### 11.5. Test policy combination
 
-Để xác nhận OR/AND đúng:
+To verify OR/AND semantics:
 
 ```text
 Permissive SELECT A: owner = current_subject.
 Permissive SELECT B: visibility = tenant.
 Restrictive ALL G: tenant_id = current_tenant.
 
-T1 owner        -> A=true, G=true  => visible.
-T1 tenant row   -> B=true, G=true  => visible.
-T1 private other owner -> A=false, B=false => hidden.
-T2 tenant row   -> B=true, G=false => hidden.
-No permissive policy for UPDATE -> không có quyền update,
-  dù restrictive G=true.
+T1 owner                 -> A=true, G=true  => visible.
+T1 tenant row            -> B=true, G=true  => visible.
+T1 private other owner   -> A=false, B=false => hidden.
+T2 tenant row            -> B=true, G=false => hidden.
+No permissive policy for UPDATE -> no update permission,
+  even though restrictive G=true.
 ```
 
-Kiểm thử một policy permissive mới được thêm vào bảng không vô tình **OR mở rộng** mọi tenant. Nếu kết quả một query đổi sau khi migration thêm policy, cần điều tra policy composition trước khi deploy.
+Verify that adding a new permissive policy to a table does not accidentally **OR-open** every tenant. If any query's results change after a migration adds a policy, investigate policy composition before deploying.
 
-## 12. Ma trận kiểm thử Row-level security
+## 12. Row-level security test matrix
 
-Kiểm thử dưới nhiều danh tính và tenant. Với `DENY`, assert **không lộ row/field, không thay DB, không phát job/export hoặc log nhầm kết quả**.
+Test across multiple identities and tenants. On `DENY`, assert **no row/field leaks, no DB changes, and no mistakenly dispatched jobs, exports, or log disclosures**.
 
-| Ca kiểm thử | Bối cảnh | Kết quả mong đợi |
+| Test case | Context | Expected result |
 | --- | --- | --- |
-| RLS bật, có policy | Runtime `app_api` đọc bằng context Lan/T1 | Chỉ row visible theo policy |
-| RLS bật, không policy permissive | Role không có policy cho action | **Default deny** |
-| Role không GRANT SELECT | Có RLS SELECT policy nhưng thiếu SQL privilege | Không được SELECT |
-| Role thiếu UPDATE privilege | Policy UPDATE có nhưng SQL GRANT thiếu | Không update |
-| Role superuser | Query bằng admin database role | Test chỉ ra bypass; không dùng role này cho API |
-| Owner thiếu FORCE | Table owner query bảng own | Test phát hiện bypass owner |
-| FORCE nhưng role BYPASSRLS | Runtime lỡ mang BYPASSRLS | Vẫn có khả năng bypass; cấu hình phải loại bỏ |
-| Context T1 owner Lan | D42 thuộc T1, owner Lan | Có thể thấy D42 |
-| Context T1 viewer An | D42 private của Lan | Không thấy D42 |
-| Context T1 viewer An | D42 visibility tenant | Có thể thấy D42 nếu PEP membership đạt |
-| Cross-tenant T2 | Lan/T1 truy vấn D99/T2 | Không thấy T2 |
-| Context thiếu tenant | `app.tenant_id` không đặt | Không trả row/không permit |
-| Context tenant không phải UUID | Giá trị rác | Lỗi an toàn, không fallback all rows |
-| Context subject thiếu | Private row cần owner match | Không thấy private row |
-| Wrong subject in GUC | Client cố khai `actorId=Bình` | API không cho đặt trusted context theo body |
-| Header tenant giả | Client `X-Tenant-Id:T2` | Không tự tạo quyền tenant |
-| Request đổi tenant | Lan không còn member T1 | PEP không đặt context T1 cho action nhạy cảm |
-| RLS chỉ có restrictive policy | Không permissive policy | Không tự permit |
-| Thêm permissive OR rộng | Policy `USING (true)` vô tình xuất hiện | Review/test phát hiện scope nới |
-| Restrictive tenant guard | Permissive select cho tài liệu tenant | Không mở tenant khác |
-| UPDATE owner draft | Lan/T1 owner D42, role editor active | Có thể update theo contract |
-| UPDATE không phải owner | An/T1 editor nhưng không có owner | RLS UPDATE từ chối theo policy mẫu |
-| UPDATE archived | Lan owner nhưng document archived | **DENY** |
-| UPDATE locked | Lan owner, document locked | **DENY** |
-| UPDATE version cũ | If-Match không khớp | 0 rows/conflict, không ghi |
-| UPDATE tenant_id | Client cố chuyển T1 row sang T2 | Column grant/`WITH CHECK` chặn |
-| UPDATE owner_id | Client cố đổi owner | Column grant/policy chặn |
-| UPDATE field forbidden | PATCH chứa `classification`/`acl` | Field-level policy chặn |
-| INSERT T2 từ context T1 | Workflow insert có `WITH CHECK` | RLS chặn hàng mới sai tenant |
-| UPDATE 0 rows | Resource bị RLS che hoặc đổi version | Không báo sửa thành công |
-| DELETE không được GRANT | API `app_api` gọi DELETE | Không xóa được |
-| TRUNCATE dưới runtime | Không cấp TRUNCATE | Không được xóa cả bảng |
-| SELECT * leak field | Row visible nhưng có cột secret | Field policy/GRANT chặn dữ liệu trái quyền |
-| RLS trên bảng chính, thiếu ở attachment | Request tải file theo attachment ID | Integration test phát hiện/chặn đường vòng |
-| View owner bypass | View được tạo dưới role quyền cao | Test phát hiện row ngoài scope |
-| security_invoker view | View PostgreSQL hỗ trợ option này | Quyền/RLS theo invoker, đúng cấu hình |
-| SECURITY DEFINER function | Function owner đọc không hạn chế | Test phát hiện/giới hạn quyền EXECUTE |
-| RLS với ACL subquery | Bảng membership cũng có RLS | Không recursion/rò membership |
-| Grant collaborator D42 | Relation editor trên D42, không D43 | D43 không được tự cập nhật |
-| Policy cache cũ | Role editor bị revoke | Không tiếp tục permit theo revocation contract |
-| Revocation trước commit | Membership đổi giữa check/update | Fence/transaction chặn trái quyền |
-| Document chuyển tenant | Resource đổi T1→T2 trước query | Chỉ một scope đúng, không leak |
-| Connection pool request A/B | A là Lan/T1, B là Bình/T2 | Không tái dùng tenant context |
-| Query ngoài transaction | `SET LOCAL` đã hết hạn | Không có context nên fail closed |
-| PgBouncer transaction pooling | Query và set context cùng transaction | Không mất/mượn ngữ cảnh |
-| ORM dùng connection khác | Transaction context ở A, query ở B | Test phát hiện lỗi và chặn |
-| Policy version thay đổi | Rule thu hẹp quyền | Không dùng policy cũ rộng hơn làm fallback |
-| SQL injection attempt | Input giả câu SQL hoặc `set_config` | Param binding ngăn thực thi SQL tùy ý |
-| Constraint global uniqueness | Value trùng row tenant khác | Không trả thông tin chủ sở hữu; review oracle |
-| FK/unique error | Error có thể biết row tồn tại | Public response không leak metadata |
-| Read-only report | Một report dùng database read role đặc quyền | Áp authz cho báo cáo và role |
-| Search/index | Elasticsearch chứa row T2 | Scope tenant/object tương đương, không tin RLS nguồn |
-| Export/CSV | User xem list T1 và tải CSV | Không có row/field ngoài quyền trong file |
-| Materialized view | Data warehouse dùng snapshot mọi tenant | Authorization riêng cho view/export |
-| GraphQL resolver | Query nested field từ bảng khác | RLS/field PEP không bị bypass |
-| Background job | Worker credential quyền cao | Worker scope/service auth và job authz riêng |
-| Audit DB commit | PDP PERMIT, update fail do version | Audit phản ánh conflict, không ghi commit giả |
-| Database dependency lỗi | Policy function/context/query lỗi | Fail closed, không retry bằng superuser |
-| Side-channel count | User đọc `COUNT(*)`/stats bị rò T2 | Không trả count ngoài quyền |
-| Payload lỗi/unknown field | Entity mapper nhận ownerId từ client | Validation, GRANT và RLS phòng vệ |
+| RLS enabled, policy present | Runtime `app_api` reads with Lan/T1 context | Only rows visible under policy |
+| RLS enabled, no permissive policy | Role lacks a policy for the action | **Default deny** |
+| Role lacks GRANT SELECT | RLS SELECT policy exists, SQL privilege missing | Cannot SELECT |
+| Role lacks UPDATE privilege | UPDATE policy exists, SQL GRANT missing | Cannot update |
+| Superuser role | Query using admin DB role | Test highlights bypass; never use for API |
+| Owner without FORCE | Table owner queries own table | Test catches owner bypass |
+| FORCE set, role has BYPASSRLS | Runtime accidentally holds BYPASSRLS | Bypass still possible; config must remove it |
+| Context T1 owner Lan | D42 in T1, owned by Lan | Can view D42 |
+| Context T1 viewer An | Lan's private D42 | Cannot view D42 |
+| Context T1 viewer An | Tenant-visible D42 | Can view D42 if PEP membership passes |
+| Cross-tenant T2 | Lan/T1 queries D99/T2 | Cannot see T2 |
+| Context missing tenant | `app.tenant_id` unset | Returns no rows / does not permit |
+| Non-UUID tenant context | Garbage value | Safe error, never falls back to all rows |
+| Context missing subject | Private row needs owner match | Cannot see private row |
+| Wrong subject in GUC | Client attempts to claim `actorId=Bình` | API refuses to set trusted context from body |
+| Spoofed tenant header | Client sends `X-Tenant-Id:T2` | Does not grant tenant access |
+| Tenant-switch request | Lan no longer a T1 member | PEP refuses to set T1 context for sensitive actions |
+| RLS with only restrictive policy | No permissive policy | Does not permit on its own |
+| Broad permissive OR added | `USING (true)` policy accidentally introduced | Review/test detects scope widening |
+| Restrictive tenant guard | Permissive select for tenant documents | Does not open other tenants |
+| UPDATE owner draft | Lan/T1 owns D42, active editor role | Can update per contract |
+| UPDATE non-owner | An/T1 is editor but not owner | RLS UPDATE denies per sample policy |
+| UPDATE archived | Lan owns document, status archived | **DENY** |
+| UPDATE locked | Lan owns document, locked | **DENY** |
+| UPDATE stale version | If-Match mismatch | 0 rows / conflict, no write |
+| UPDATE `tenant_id` | Client tries moving T1 row to T2 | Blocked by column grant / `WITH CHECK` |
+| UPDATE `owner_id` | Client tries changing owner | Blocked by column grant / policy |
+| UPDATE forbidden field | PATCH includes `classification`/`acl` | Blocked by field-level policy |
+| INSERT T2 from T1 context | Insert workflow has `WITH CHECK` | RLS blocks cross-tenant new row |
+| UPDATE 0 rows | Resource hidden by RLS or version changed | Must not report update succeeded |
+| DELETE without GRANT | `app_api` calls DELETE | Cannot delete |
+| TRUNCATE as runtime | TRUNCATE not granted | Cannot wipe table |
+| `SELECT *` field leak | Row visible, contains secret column | Field policy/GRANT blocks unauthorized data |
+| RLS on main table, missing on attachment | Request downloads file by attachment ID | Integration test catches/blocks bypass path |
+| View owner bypass | View created under privileged role | Test detects out-of-scope rows |
+| `security_invoker` view | PostgreSQL version supports option | Privileges/RLS follow invoker, properly configured |
+| `SECURITY DEFINER` function | Function owner reads unrestricted | Test detects/limits `EXECUTE` privilege |
+| RLS with ACL subquery | Membership table also has RLS | No recursion / membership leak |
+| Collaborator grant on D42 | Editor relation on D42, not D43 | D43 cannot be updated |
+| Stale policy cache | Editor role revoked | Stops permitting per revocation contract |
+| Revocation before commit | Membership changes between check/update | Fence/transaction blocks unauthorized write |
+| Document moved tenant | Resource moves T1→T2 before query | Only valid scope applies, no leak |
+| Connection pool requests A/B | A is Lan/T1, B is Bình/T2 | No tenant context reuse |
+| Query outside transaction | `SET LOCAL` expired | Missing context fails closed |
+| PgBouncer transaction pooling | Query and context set in same transaction | Context neither lost nor borrowed |
+| ORM uses different connection | Transaction context on A, query on B | Test catches bug and blocks |
+| Policy version changes | Rules tighten permissions | Does not fall back to wider old policy |
+| SQL injection attempt | Input tries SQL injection or `set_config` | Parameter binding prevents arbitrary SQL execution |
+| Global uniqueness constraint | Value collides with another tenant's row | Does not disclose owner; review oracle |
+| FK/unique error | Error hints at row existence | Public response leaks no metadata |
+| Read-only report | Report uses privileged DB read role | Apply authz to reports and roles |
+| Search/index | Elasticsearch holds T2 rows | Equivalent tenant/object scope; do not rely on source RLS |
+| Export/CSV | User views T1 list and downloads CSV | No out-of-scope rows/fields in file |
+| Materialized view | Data warehouse snapshots all tenants | Dedicated authorization for views/exports |
+| GraphQL resolver | Queries nested fields from other tables | RLS/field PEP not bypassed |
+| Background job | Worker has privileged credential | Separate worker scope/service auth and job authz |
+| Audit DB commit | PDP PERMIT, update fails on version | Audit reflects conflict, does not log fake commit |
+| Database dependency failure | Policy function/context/query errors | Fail closed; never retry as superuser |
+| Side-channel count | User reads `COUNT(*)`/stats leaking T2 | Never return out-of-scope counts |
+| Malformed payload / unknown field | Entity mapper accepts `ownerId` from client | Validation, GRANTs, and RLS defend |
 
-**Test matrix là bộ ca gợi ý**, không phải bảo đảm an ninh tự động. Cần triển khai assertions cụ thể bằng connection có quyền thực, schema/test seed đủ dữ liệu và integration path giống production.
+**The test matrix is a suggested suite**, not an automatic security guarantee. Implement concrete assertions using connections with real privileges, well-seeded schemas, and production-like integration paths.
 
-### 12.1. Kết hợp unit và integration
+### 12.1. Combining unit and integration tests
 
 ```ts
-// Pseudocode test runner có môi trường DB với RLS bật.
+// Pseudocode test runner with RLS enabled in the DB environment.
 const lan = await loginAs("lan", "T1");
 const binh = await loginAs("binh", "T2");
 
@@ -1139,33 +1139,33 @@ const own = await apiAs(binh).get("/tenants/T2/documents/D99");
 expect(own.status).toBe(200);
 ```
 
-Test fixture dùng database admin để **quan sát dữ liệu trước/sau** là một đường kiểm thử được kiểm soát, không phải credential được phép dùng trong API production. Bộ test cần verify app thật dùng role `app_api` (không owner/BYPASSRLS) khi xử lý HTTP.
+Using a database admin test fixture to **inspect before/after state** is a controlled test mechanism, not a credential allowed in production APIs. The test suite must verify the real app uses `app_api` (non-owner, non-BYPASSRLS) when handling HTTP requests.
 
-### 12.2. Test transaction scope với hai request liên tiếp
+### 12.2. Testing transaction scope across consecutive requests
 
 ```text
 Request A:
   actor = Lan, tenant = T1
   BEGIN -> set_config(T1/Lan, local=true) -> SELECT D42 -> COMMIT
 
-Request B dùng lại physical connection:
+Request B reuses the same physical connection:
   actor = Bình, tenant = T2
   BEGIN -> set_config(T2/Bình, local=true) -> SELECT D99 -> COMMIT
 
 Assert:
-  B không thấy private D42.
-  A không thấy private D99.
-  Không có sự phụ thuộc vào thứ tự arrival, pool size hoặc retry.
+  B cannot see private D42.
+  A cannot see private D99.
+  No dependence on arrival order, pool size, or retries.
 ```
 
-Lặp lại với connection pool nhỏ, concurrency lớn, transaction rollback, exception giữa chừng và cả query ngoài transaction để phát hiện context leakage.
+Repeat with a small connection pool, high concurrency, transaction rollbacks, mid-request exceptions, and queries outside transactions to catch context leakage.
 
-## 13. Bài tập tình huống và lời giải
+## 13. Case study and solutions
 
-Ứng dụng SaaS có bảng `documents` bật RLS:
+A SaaS application has RLS enabled on `documents`:
 
 ```sql
--- Minh họa chính sách thiếu một điều kiện.
+-- Illustrates a policy missing one condition.
 CREATE POLICY docs_read
 ON app.documents
 FOR SELECT TO app_api
@@ -1175,31 +1175,31 @@ USING (
 );
 ```
 
-Trong hệ thống có:
+In the system:
 
-- Lan: user active tenant T1, role editor, owner D42.
-- An: user active tenant T1, role viewer.
-- Bình: user active tenant T2, role editor, owner D99.
+- Lan: active user in tenant T1, role editor, owner of D42.
+- An: active user in tenant T1, role viewer.
+- Bình: active user in tenant T2, role editor, owner of D99.
 - D42: tenant T1, `visibility='tenant'`.
 - D99: tenant T2, `visibility='tenant'`.
-- Backend dùng role `app_api`, đặt `app.subject_id` và `app.tenant_id` theo request, **không có restrictive tenant guard ở policy này**.
+- Backend uses role `app_api`, sets `app.subject_id` and `app.tenant_id` per request, **and has no restrictive tenant guard on this policy**.
 
-### Câu hỏi
+### Questions
 
-1. Với policy trên, khi Lan chạy `SELECT * FROM app.documents`, D99 của T2 có thể visible không?
-2. Vì sao `owner_id = current_subject_id()` chưa đủ nếu thiếu tenant guard?
-3. Cần thêm điều kiện nào để chỉ cho user xem owner/tenant-public row **trong tenant hiện tại**?
-4. Nếu API chạy bằng superuser, việc thêm `ENABLE ROW LEVEL SECURITY` có giải quyết lỗi không?
-5. Khi Lan được đọc D42, có tự được sửa `owner_id` hoặc `secret_api_key` không?
-6. Nếu token của Lan đã được xác thực nhưng membership editor bị revoke trước PATCH, service có thể dùng cached role cũ không?
-7. Nếu một SQL exception làm transaction rollback, request kế tiếp trên cùng connection có được dùng `app.tenant_id` cũ không?
-8. Nếu thêm một permissive policy `USING (true)`, điều gì có thể xảy ra?
+1. With the policy above, when Lan runs `SELECT * FROM app.documents`, could T2's D99 be visible?
+2. Why is `owner_id = current_subject_id()` insufficient without a tenant guard?
+3. What condition must be added so users only see owner/tenant-public rows **within the current tenant**?
+4. If the API runs as superuser, does adding `ENABLE ROW LEVEL SECURITY` fix the vulnerability?
+5. When Lan is allowed to read D42, can she automatically edit `owner_id` or `secret_api_key`?
+6. If Lan's token is authenticated, yet her editor membership is revoked before PATCH, may the service rely on a cached old role?
+7. If a SQL exception rolls back a transaction, may the next request on the same connection inherit the old `app.tenant_id`?
+8. If a permissive policy `USING (true)` is added, what can happen?
 
-### Đáp án và giải thích
+### Answers and explanations
 
-1. **Có thể visible.** D99 có `visibility='tenant'`, policy chỉ kiểm tra visibility mà **không kiểm tra tenant**, nên một runtime role chịu RLS vẫn có thể nhìn thấy row T2.
-2. Owner không phải điều kiện tenant. Với row public-to-tenant, nhánh `OR visibility='tenant'` mở hàng của tenant khác. Với các schema dùng ID/owner quan hệ phức tạp, thiếu tenant guard còn tăng nguy cơ nhầm scope.
-3. Tối thiểu:
+1. **Yes, it can be visible.** D99 has `visibility='tenant'`, and the policy checks visibility **without checking tenant**, so even an RLS-constrained runtime role can see the T2 row.
+2. Ownership is not a tenant condition. For tenant-public rows, `OR visibility='tenant'` exposes rows of other tenants. In schemas with complex ID/owner relations, omitting a tenant guard also increases scope-confusion risk.
+3. At minimum:
 
    ```sql
    USING (
@@ -1211,54 +1211,54 @@ Trong hệ thống có:
    )
    ```
 
-   Với policy mới, phải test cả các policy permissive khác và cân nhắc restrictive tenant guard. Server vẫn cần xác minh membership T1.
-4. **Không.** Superuser vẫn có khả năng bypass RLS; `FORCE ROW LEVEL SECURITY` cũng không ép superuser/BYPASSRLS chịu policy. API phải dùng DB role privilege tối thiểu.
-5. **Không tự động.** RLS quyết định hàng visible; field-level permission và column GRANT kiểm soát cột được đọc/sửa, còn action `document:change-owner` cần policy riêng.
-6. **Không** nếu hợp đồng revoke đã có hiệu lực. Token và RLS tenant/owner có thể vẫn cho phép ghi nếu role chỉ được check ở service; cần permission/epoch/version/transaction fence tại commit.
-7. **Không được phép dựa vào context cũ.** Dùng `SET LOCAL`/`set_config(..., true)` trong transaction; sau commit/rollback context phải hết hiệu lực. Test reuse connection để bảo đảm.
-8. Policy permissive thường kết hợp với các permissive policy khác bằng `OR`, có thể mở rộng visibility thành mọi row **nếu không có restrictive guard thích hợp**; phải review composition.
+   With the updated policy, also check other permissive policies and consider a restrictive tenant guard. The server must still verify T1 membership.
+4. **No.** Superusers can still bypass RLS; `FORCE ROW LEVEL SECURITY` does not bind superusers or `BYPASSRLS` roles to policies. APIs must use a least-privilege DB role.
+5. **Not automatically.** RLS determines visible rows; field-level permissions and column GRANTs control readable/editable columns, while `document:change-owner` requires its own policy.
+6. **No**, once the revocation contract takes effect. Tokens and tenant/owner RLS could still permit writes if the role is only checked at the service; you need permission/epoch/version/transaction fences at commit.
+7. **It must never rely on old context.** Use `SET LOCAL`/`set_config(..., true)` inside a transaction; after commit/rollback the context must expire. Test connection reuse to be sure.
+8. Permissive policies normally combine with other permissive policies using `OR`, potentially widening visibility to every row **without an appropriate restrictive guard**; always review policy composition.
 
-### Bài tập thực hành có kiểm chứng
+### Verifiable hands-on exercise
 
-Hãy dựng dataset với T1, T2, hai owner và một viewer. Thực hiện lần lượt:
+Build a dataset with T1, T2, two owners, and one viewer. Perform these steps in order:
 
-1. Tạo bảng và hai runtime/test DB roles khác nhau, không có quyền bypass.
-2. Bật RLS, viết `SELECT` policy và `UPDATE` policy có `USING` cùng `WITH CHECK`.
-3. Thiết lập tenant/subject context bằng transaction local.
-4. Chạy trực tiếp truy vấn `SELECT` không có `WHERE tenant_id`; assert không có row khác tenant.
-5. Thử cập nhật owner/sai tenant/archived và ghi nhận row count/lỗi.
-6. Dùng HTTP API tạo một request cập nhật sai role nhưng token/session hợp lệ; assert DB không đổi.
-7. Dùng connection pool có reuse để test hai tenant luân phiên, sau đó revoke membership giữa lúc request chạy.
-8. Thêm một view và test xem view áp đúng RLS theo invoker hay bất ngờ trả nhiều row.
+1. Create the table and two distinct runtime/test DB roles without bypass privileges.
+2. Enable RLS, write a `SELECT` policy, and an `UPDATE` policy with both `USING` and `WITH CHECK`.
+3. Set transaction-local tenant/subject context.
+4. Run a `SELECT` query directly without `WHERE tenant_id`; assert zero cross-tenant rows appear.
+5. Attempt updating owner, wrong tenant, and archived documents, recording row counts/errors.
+6. Call the HTTP API with a valid token/session but the wrong role; assert the DB remains unchanged.
+7. Use a pooling setup with reuse to interleave two tenants, then revoke membership mid-flight.
+8. Add a view and test whether the view enforces RLS per invoker or unexpectedly returns extra rows.
 
-Mục tiêu không phải làm cho mọi test đều trả `403`, mà là **chứng minh không có side effect hoặc dữ liệu ngoài quyền** ngay cả khi request đi qua các đường khác nhau.
+The goal is not merely to make every test return `403`, but to **prove no unauthorized data or side effects occur** even across different access paths.
 
-## 14. Checklist triển khai và ghi nhớ
+## 14. Implementation checklist and key takeaways
 
-Trước khi đưa RLS vào production, hãy kiểm tra:
+Before shipping RLS to production, check:
 
-1. **Định nghĩa phạm vi:** Bảng nào cần RLS? Tenant, owner, collaborator, classification và action nào quyết định quyền?
-2. **DB privileges:** Runtime không phải owner/superuser/BYPASSRLS; không GRANT DDL/TRUNCATE/ALL không cần thiết.
-3. **Bật RLS thật:** `ENABLE` và `FORCE` khi phù hợp, kiểm tra với **credential runtime thực**.
-4. **Policy semantics:** `USING` bảo vệ hàng cũ; `WITH CHECK` bảo vệ hàng mới; phân biệt `SELECT/INSERT/UPDATE/DELETE`.
-5. **Policy composition:** Hiểu permissive `OR`, restrictive `AND` và deny-by-default khi thiếu permissive policy.
-6. **Trusted context:** Principal và tenant từ authentication/IAM/PIP; client header/body không phải grant.
-7. **Transaction local:** Đặt context và query trong cùng transaction; rollback/release pool an toàn, không leak giữa tenants.
-8. **Chống SQL injection:** Query có tham số, SQL cố định và quyền DB tối thiểu; custom GUC không phải context có chữ ký.
-9. **Business PEP/PDP:** Role, action, MFA, SoD, ACL/field, object status, approval/expiry phải được kiểm tra ở server theo policy.
-10. **TOCTOU/revocation:** Membership/ACL/policy có thể đổi; có consistency/version/lock/fence phù hợp trước commit.
-11. **Bypass audit:** View, function SECURITY DEFINER, DB owner, privileged job, report, materialized view và storage dẫn xuất không được mở đường vòng.
-12. **Leak prevention:** Constraint errors, counts, existence checks và API response không vô tình tiết lộ row ngoài quyền.
-13. **Hiệu năng:** Index theo tenant/object/ACL, đo query plan dưới role và context thực; không tắt RLS để chạy nhanh.
-14. **Kiểm thử:** Cả SQL trực tiếp, HTTP, GraphQL, worker, pool, revoke, insert/update, side effects và audit với nhiều tenant/user.
+1. **Define scope:** Which tables need RLS? Which tenant, owner, collaborator, classification, and actions determine access?
+2. **DB privileges:** Runtime is not owner/superuser/BYPASSRLS; no unnecessary DDL/TRUNCATE/ALL grants.
+3. **Real RLS enforcement:** `ENABLE` and `FORCE` where appropriate, verified with the **real runtime credential**.
+4. **Policy semantics:** `USING` protects old rows; `WITH CHECK` protects new rows; separate `SELECT/INSERT/UPDATE/DELETE`.
+5. **Policy composition:** Understand permissive `OR`, restrictive `AND`, and deny-by-default when no permissive policy exists.
+6. **Trusted context:** Principal and tenant come from authentication/IAM/PIP; client headers/bodies are not grants.
+7. **Transaction-local scope:** Set context and run queries in the same transaction; roll back and release pool connections cleanly without cross-tenant leaks.
+8. **SQL injection defense:** Parameterized queries, fixed SQL, and least-privilege DB roles; custom GUCs are not signed context.
+9. **Business PEP/PDP:** Role, action, MFA, SoD, ACL/fields, object status, and approval/expiry must be checked on the server per policy.
+10. **TOCTOU/revocation:** Memberships/ACLs/policies can change; enforce appropriate consistency/version/lock/fences before commit.
+11. **Bypass audit:** Views, `SECURITY DEFINER` functions, DB owners, privileged jobs, reports, materialized views, and derived stores must not open backdoors.
+12. **Leak prevention:** Constraint errors, counts, existence checks, and API responses must not inadvertently disclose out-of-scope rows.
+13. **Performance:** Index by tenant/object/ACL and measure query plans under real roles and context; never disable RLS for speed.
+14. **Testing:** Direct SQL, HTTP, GraphQL, workers, pools, revocations, inserts/updates, side effects, and audits across multiple tenants and users.
 
-**Ghi nhớ trọng tâm:**
+**Core takeaways:**
 
-- **RLS kiểm soát quyền nhìn thấy/tác động lên từng hàng tại database**, hỗ trợ mạnh cho tenant isolation và object-level access khi được triển khai đúng.
-- **RLS không phải authentication và không thay business authorization.** Đúng DB row không có nghĩa user được gọi mọi action hoặc đọc mọi field.
-- **`USING` và `WITH CHECK` khác nhau**, cùng với policy permissive/restrictive và GRANT quyết định quyền DML thực.
-- **Chủ sở hữu bảng, superuser, `BYPASSRLS`, view/function đặc quyền** có thể là đường vòng; phải kiểm tra dưới runtime role thật và áp least privilege.
-- **Ngữ cảnh tenant/subject phải từ nguồn đã xác minh và được gắn trong transaction**, không lấy trực tiếp từ client, không leak qua connection pool.
-- **RLS không thay thế SQL injection defense, column grant, revocation fence, audit và policy trên dữ liệu dẫn xuất**. Khi không chứng minh được quyền, phải **deny by default/fail closed**.
+- **RLS controls row-level visibility and mutation inside the database**, providing strong support for tenant isolation and object-level access when implemented properly.
+- **RLS is neither authentication nor a replacement for business authorization.** Seeing the right DB row does not mean a user may invoke every action or read every field.
+- **`USING` and `WITH CHECK` serve distinct purposes**, and together with permissive/restrictive policies and GRANTs determine actual DML permissions.
+- **Table owners, superusers, `BYPASSRLS`, and privileged views/functions** can bypass RLS; always test under the real runtime role and apply least privilege.
+- **Tenant/subject context must come from verified sources and be bound to transactions**, never taken raw from clients or leaked across connection pools.
+- **RLS does not replace SQL injection defense, column grants, revocation fences, auditing, or policies on derived data**. Whenever authorization cannot be proven, **deny by default / fail closed**.
 
-**Kết luận:** Một hệ thống phân quyền đáng tin không chỉ có câu `WHERE tenant_id = ?` ở API và cũng không chỉ có policy RLS trong database. Nó kết hợp **principal xác thực**, **action/resource/context được PDP xét đúng**, **PEP ở server**, **DB role chịu RLS**, **truy vấn trong tenant scope**, **field-level policy**, **transaction/thu hồi nhất quán** và **kiểm thử các đường vòng** để ngăn truy cập dữ liệu trái quyền.
+**Conclusion:** A trustworthy authorization system relies on neither a lone `WHERE tenant_id = ?` in the API nor an RLS policy in the database alone. It combines **verified principals**, **actions/resources/contexts evaluated properly by a PDP**, **a server-side PEP**, **RLS-subject DB roles**, **tenant-scoped queries**, **field-level policies**, **consistent transactions/revocations**, and **bypass-path testing** to prevent unauthorized data access.

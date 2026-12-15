@@ -1,31 +1,31 @@
-# OIDC validation — Xác minh token và kết quả xác thực OpenID Connect
+# OIDC Validation — Verifying OpenID Connect Tokens and Authentication Results
 
-> **Chương:** OpenID Connect  
-> **Chủ đề:** OIDC validation
+> **Chapter:** OpenID Connect  
+> **Topic:** OIDC Validation
 
-**OIDC validation** là tập hợp kiểm tra mà một ứng dụng thực hiện trước khi tin kết quả xác thực do OpenID Provider (OP) phát hành. Ứng dụng không thể chỉ giải mã JWT rồi đọc claim; nó phải xác minh chữ ký theo khóa tin cậy, issuer, audience, thời hạn, nonce và các ràng buộc của giao dịch đăng nhập. Sau đó, ứng dụng mới ánh xạ subject vào tài khoản nội bộ, tạo session và áp dụng authorization.
+**OIDC validation** is the set of checks an application performs before trusting an authentication outcome issued by an OpenID Provider (OP). An application cannot simply decode a JWT and read its claims; it must verify the signature against trusted keys, issuer, audience, expiration, `nonce`, and login transaction bindings. Only then does the application map the subject to an internal account, establish a session, and enforce authorization.
 
-OpenID Connect (OIDC) bổ sung lớp authentication trên OAuth 2.0. **ID token** mang thông tin về sự kiện xác thực và dành cho client/Relying Party (RP); **access token** dành cho resource server để truy cập API; **refresh token** dùng để xin token mới. Ba loại token có mục đích và quy tắc xác minh khác nhau. Nhầm lẫn chúng là một trong những nguyên nhân phổ biến dẫn tới chấp nhận sai token hoặc cấp session cho nhầm danh tính.
+OpenID Connect (OIDC) adds an authentication layer on top of OAuth 2.0. The **ID token** carries information about the authentication event and is intended for the client / Relying Party (RP); the **access token** is intended for resource servers to access APIs; the **refresh token** is used to request new tokens. The three token types have distinct purposes and verification rules. Confusing them is one of the most common causes of accepting the wrong token or granting a session to the wrong identity.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối credential, MFA, passkey, token, session, liên kết danh tính và khôi phục tài khoản. Trọng tâm là xác minh OIDC theo đúng issuer và client đã cấu hình, bảo vệ callback, chống token substitution/replay, xử lý JWKS/key rotation và giữ ranh giới giữa authentication với authorization.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting credentials, MFA, passkeys, tokens, sessions, identity linking, and account recovery. The focus is on validating OIDC against the right configured issuer and client, protecting callbacks, preventing token substitution/replay, handling JWKS/key rotation, and maintaining the boundary between authentication and authorization.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt ID token, access token và refresh token, xác định thành phần nào có trách nhiệm xác minh từng loại.
-2. Xác minh chữ ký JWT bằng khóa công khai lấy từ JWKS của issuer đã tin cậy.
-3. Kiểm tra issuer, audience, authorized party, subject, thời hạn và nonce của ID token.
-4. Xác minh access token theo loại token và hợp đồng resource server, không dùng ID token thay thế.
-5. Xử lý an toàn discovery metadata, JWKS cache, unknown key ID và signing-key rotation.
-6. Ràng buộc callback với đúng authorization transaction bằng state, nonce và PKCE.
-7. Kiểm tra UserInfo response và liên kết subject với ID token.
-8. Nhận diện token substitution, issuer mix-up, algorithm confusion, replay, open redirect và lỗi claim mapping.
-9. Xây dựng test plan cho token hợp lệ, token giả, token sai audience, token hết hạn và key rotation.
+1. Distinguish ID tokens, access tokens, and refresh tokens, identifying which component is responsible for verifying each type.
+2. Verify JWT signatures using public keys obtained from the JWKS of a trusted issuer.
+3. Validate the ID token's issuer, audience, authorized party, subject, expiration, and `nonce`.
+4. Verify access tokens according to token type and resource server contract, never substituting an ID token.
+5. Safely handle discovery metadata, JWKS caching, unknown key IDs, and signing-key rotation.
+6. Bind callbacks to the exact authorization transaction using `state`, `nonce`, and PKCE.
+7. Validate UserInfo responses and correlate their subject with the ID token.
+8. Identify token substitution, issuer mix-up, algorithm confusion, replay, open redirects, and claim-mapping errors.
+9. Build a test plan for valid tokens, forged tokens, wrong-audience tokens, expired tokens, and key rotation.
 
-## 2. OIDC validation nằm ở đâu trong luồng đăng nhập?
+## 2. Where Does OIDC Validation Fit in the Login Flow?
 
-OIDC validation diễn ra sau khi RP nhận authorization response và đổi authorization code lấy token response, hoặc khi RP nhận ID token qua một flow được giao thức cho phép. Trong Authorization Code flow, RP thường thực hiện việc đổi code tại token endpoint ở backend, rồi xác minh ID token trước khi tạo session ứng dụng.
+OIDC validation takes place after the RP receives the authorization response and exchanges the authorization code for a token response, or when the RP receives an ID token through a protocol-permitted flow. In the Authorization Code flow, the RP typically performs code exchange at the token endpoint on the backend and then verifies the ID token before establishing an application session.
 
 ~~~mermaid
 sequenceDiagram
@@ -33,382 +33,382 @@ sequenceDiagram
     participant R as RP
     participant O as OpenID Provider
     participant J as JWKS endpoint
-    U->>R: Bắt đầu đăng nhập
-    R->>R: Tạo state, nonce, PKCE verifier
+    U->>R: Start login
+    R->>R: Generate state, nonce, PKCE verifier
     R-->>U: Redirect authorization request
     U->>O: Authorization request
-    O->>U: Xác thực credential và MFA nếu cần
-    O-->>U: Redirect về RP với authorization code + state
+    O->>U: Authenticate credentials and MFA if needed
+    O-->>U: Redirect back to RP with authorization code + state
     U->>R: Callback
-    R->>R: Kiểm tra state và transaction
-    R->>O: Đổi code + PKCE verifier tại token endpoint
-    O-->>R: ID token, access token, có thể refresh token
-    R->>J: Lấy public key nếu cache chưa có key phù hợp
+    R->>R: Verify state and transaction
+    R->>O: Exchange code + PKCE verifier at token endpoint
+    O-->>R: ID token, access token, optionally refresh token
+    R->>J: Fetch public key if not yet cached
     J-->>R: JWKS
-    R->>R: Verify chữ ký và kiểm tra claim ID token
-    R->>R: Ánh xạ issuer + subject
-    R->>R: Tạo session cục bộ
-    R-->>U: Đăng nhập thành công
+    R->>R: Verify signature and validate ID token claims
+    R->>R: Map issuer + subject
+    R->>R: Create local session
+    R-->>U: Login succeeded
 ~~~
 
-Sơ đồ mô tả Authorization Code flow. Với implicit hoặc hybrid flow, token có thể đi qua front channel và có thêm các kiểm tra như hash claim; không nên chọn flow cũ chỉ để đơn giản hóa tích hợp. Ứng dụng mới thường ưu tiên Authorization Code + PKCE theo cấu hình OIDC/OAuth hiện hành.
+The diagram depicts the Authorization Code flow. With implicit or hybrid flows, tokens may traverse the front channel and require additional checks such as hash claims; do not choose legacy flows merely to simplify integration. New applications typically prefer Authorization Code + PKCE under current OIDC/OAuth configurations.
 
-### 2.1. Ranh giới trách nhiệm
+### 2.1. Responsibility Boundaries
 
-| Thành phần | Trách nhiệm xác minh |
+| Component | Verification Responsibility |
 | --- | --- |
-| **RP / OIDC client** | Authorization response, state, code exchange, ID token, nonce và ánh xạ subject |
-| **Authorization server / OP** | Credential, MFA, client registration, code, PKCE và phát hành token |
-| **Resource server** | Access token dành cho API của nó: issuer, audience, signature/introspection, expiry, scope |
-| **UserInfo endpoint** | Token truy cập phù hợp và subject response khớp subject trong ID token |
-| **Application authorization** | Membership, tenant, action, resource và quyền hiện tại |
+| **RP / OIDC client** | Authorization response, `state`, code exchange, ID token, `nonce`, and subject mapping |
+| **Authorization server / OP** | Credentials, MFA, client registration, code, PKCE, and token issuance |
+| **Resource server** | Access tokens intended for its API: issuer, audience, signature/introspection, expiry, scope |
+| **UserInfo endpoint** | Appropriate access token and response subject matching the ID token's subject |
+| **Application authorization** | Membership, tenant, action, resource, and current permissions |
 
-Không chuyển trách nhiệm xác minh cho browser chỉ vì browser nhận callback. Với web confidential client, phần đổi code và xác minh token nên diễn ra ở backend. Public client phải tuân thủ PKCE và lưu token theo khả năng bảo vệ của nền tảng.
+Do not offload verification responsibilities to the browser simply because the browser receives the callback. For confidential web clients, code exchange and token verification should happen on the backend. Public clients must enforce PKCE and store tokens according to platform protection capabilities.
 
-## 3. Phân biệt ID token, access token và refresh token
+## 3. Distinguishing ID Token, Access Token, and Refresh Token
 
-| Token | Người tiêu thụ chính | Dùng để làm gì? | Không dùng để |
+| Token | Primary Consumer | Used For | Not Used For |
 | --- | --- | --- | --- |
-| **ID token** | RP/client OIDC | Xác minh sự kiện authentication và subject | Gọi API thay access token |
-| **Access token** | Resource server/API | Truy cập API trong audience/scope được cấp | Tự động tạo session đăng nhập RP nếu không có giao thức riêng |
-| **Refresh token** | Client tại token endpoint | Xin access token mới theo policy | Gửi tới resource server hoặc browser URL |
+| **ID token** | OIDC RP/client | Verifying authentication event and subject | Calling APIs in place of an access token |
+| **Access token** | Resource server/API | Accessing APIs within granted audience/scope | Automatically creating an RP login session unless a dedicated protocol specifies it |
+| **Refresh token** | Client at token endpoint | Requesting new access tokens per policy | Sending to resource servers or browser URLs |
 
-ID token thường là JWT có chữ ký. Access token có thể là JWT hoặc opaque string; RP không nên giả định định dạng access token nếu hợp đồng không quy định. Refresh token thường là credential opaque và phải được bảo vệ như bí mật.
+An ID token is normally a signed JWT. An access token may be a JWT or an opaque string; the RP should not assume the access token format unless specified by contract. A refresh token is typically an opaque credential and must be protected as a secret.
 
-### 3.1. Vì sao không dùng access token làm ID token?
+### 3.1. Why Not Use an Access Token as an ID Token?
 
-Audience của access token thường là API/resource server, trong khi audience của ID token là client ID của RP. Hai token có mục đích khác nhau. Nếu RP chấp nhận một access token làm bằng chứng đăng nhập mà không có profile xác minh thích hợp, token dành cho API khác có thể bị dùng để tạo session sai ứng dụng.
+An access token's audience is typically an API/resource server, whereas an ID token's audience is the RP's client ID. The two tokens have different purposes. If an RP accepts an access token as login proof without an appropriate validation profile, a token meant for another API could be used to create a session in the wrong application.
 
-Tương tự, resource server không nên nhận ID token chỉ vì nó là JWT có chữ ký hợp lệ. ID token không được phát hành để cấp quyền truy cập API.
+Similarly, a resource server should not accept an ID token merely because it is a validly signed JWT. ID tokens are not issued to authorize API access.
 
-### 3.2. Token không phải session
+### 3.2. A Token Is Not a Session
 
-ID token là bằng chứng về một sự kiện xác thực; RP thường tạo session riêng sau khi xác minh. Session có thể tồn tại theo chính sách ứng dụng và được thu hồi độc lập với thời hạn ID token. Access token có vòng đời và audience riêng. Logout cần xử lý session/token theo thiết kế, không chỉ xóa ID token khỏi client.
+An ID token is proof of an authentication event; the RP typically creates its own separate session after verification. A session may outlive the ID token per application policy and be revoked independently of ID token expiration. Access tokens have their own lifetimes and audiences. Logout must handle sessions/tokens per design rather than simply deleting the ID token from the client.
 
-## 4. Nguồn trust: issuer và discovery metadata
+## 4. Source of Trust: Issuer and Discovery Metadata
 
-Trước khi xác minh token, RP phải biết chính xác **issuer nào được tin cậy**. Issuer là định danh của OP, thường là URL HTTPS. RP nên lấy cấu hình OIDC discovery từ issuer đã được đăng ký và xác minh, không lấy issuer tùy ý từ token chưa xác minh.
+Before verifying a token, the RP must know exactly **which issuer is trusted**. The issuer is the OP's identifier, usually an HTTPS URL. The RP should retrieve OIDC discovery configuration from a registered and verified issuer, never taking an arbitrary issuer from an unverified token.
 
-### 4.1. Discovery document
+### 4.1. Discovery Document
 
-OIDC Discovery cung cấp metadata như:
+OIDC Discovery provides metadata such as:
 
-- issuer;
-- authorization_endpoint;
-- token_endpoint;
-- userinfo_endpoint;
-- jwks_uri;
-- end_session_endpoint nếu được hỗ trợ;
-- supported response types và subject types;
-- signing algorithms được hỗ trợ;
+- `issuer`;
+- `authorization_endpoint`;
+- `token_endpoint`;
+- `userinfo_endpoint`;
+- `jwks_uri`;
+- `end_session_endpoint` if supported;
+- supported response types and subject types;
+- supported signing algorithms;
 - token endpoint authentication methods;
-- các tính năng và policy liên quan.
+- related features and policies.
 
-RP phải kiểm tra trường issuer trong discovery metadata **khớp chính xác** issuer đã cấu hình. Endpoint phải dùng HTTPS và thuộc trust configuration được chấp nhận. Không tự động tin một metadata document chỉ vì nó tải được qua mạng.
+The RP must verify that the `issuer` field in discovery metadata **matches the configured issuer exactly**. Endpoints must use HTTPS and belong to an accepted trust configuration. Never automatically trust a metadata document merely because it was successfully fetched over the network.
 
-### 4.2. Không để token điều khiển nơi tải khóa
+### 4.2. Never Let the Token Control Where Keys Are Fetched
 
-JWT header có thể chứa các trường như kid, alg và đôi khi các URL tham chiếu khóa. RP không được dùng jku/x5u hoặc URL do token tự khai để tải khóa bất kỳ. Khóa xác minh phải đến từ JWKS endpoint đã được ràng buộc với issuer tin cậy. Điều này giúp tránh SSRF, key substitution và issuer confusion.
+A JWT header may contain fields like `kid`, `alg`, and sometimes key-reference URLs. The RP must not use `jku`/`x5u` or token-declared URLs to fetch arbitrary keys. Verification keys must come from the JWKS endpoint bound to the trusted issuer. This prevents SSRF, key substitution, and issuer confusion.
 
-### 4.3. Nhiều issuer
+### 4.3. Multiple Issuers
 
-Nếu RP hỗ trợ nhiều IdP, mỗi transaction phải gắn với một issuer/client configuration cụ thể. Không chỉ đọc claim iss từ token chưa xác minh rồi chọn cấu hình tương ứng. Quy trình cần:
+If the RP supports multiple IdPs, each transaction must bind to a specific issuer/client configuration. Never simply read the `iss` claim from an unverified token and select the matching configuration. The workflow must:
 
-1. Chọn IdP từ tenant/trust registry đã được xác minh;
-2. Lưu issuer, client ID, redirect URI và transaction ID ở server-side;
-3. Ràng buộc callback với transaction đó;
-4. Xác minh token bằng key thuộc issuer đã chọn;
-5. Kiểm tra iss trong token khớp issuer của transaction.
+1. Select the IdP from a verified tenant/trust registry;
+2. Store issuer, client ID, redirect URI, and transaction ID server-side;
+3. Bind the callback to that transaction;
+4. Verify the token using keys belonging to the selected issuer;
+5. Verify `iss` in the token matches the transaction's issuer.
 
-## 5. Xác minh chữ ký ID token
+## 5. ID Token Signature Verification
 
-RP phải xác minh chữ ký trước khi tin các claim. Giải mã header/payload của JWT chỉ là thao tác đọc dữ liệu, không chứng minh token được OP phát hành.
+The RP must verify the signature before trusting claims. Decoding a JWT's header/payload merely reads the data and does not prove the OP issued the token.
 
-### 5.1. Các bước xác minh
+### 5.1. Verification Steps
 
-1. Đọc JWT theo parser an toàn, giới hạn kích thước và định dạng.
-2. Kiểm tra thuật toán ký nằm trong allowlist đã cấu hình cho issuer/client.
-3. Đọc kid và chọn khóa phù hợp từ JWKS đã tin cậy.
-4. Kiểm tra loại khóa, thuật toán, use/key_ops và các thuộc tính cần thiết.
-5. Xác minh chữ ký bằng thư viện JWT/OIDC đã được kiểm chứng.
-6. Nếu không có khóa phù hợp, thực hiện refresh JWKS theo cơ chế có giới hạn rồi xác minh lại.
-7. Nếu chữ ký không hợp lệ hoặc vẫn không tìm được khóa tin cậy, từ chối token.
+1. Parse the JWT using a safe parser with size and format limits.
+2. Verify the signing algorithm is on the allowlist configured for the issuer/client.
+3. Read `kid` and select the appropriate key from the trusted JWKS.
+4. Check key type, algorithm, `use`/`key_ops`, and required attributes.
+5. Verify the signature using a vetted JWT/OIDC library.
+6. If no matching key is found, perform a bounded JWKS refresh and re-verify.
+7. If the signature is invalid or no trusted key is found, reject the token.
 
-Không tự viết thuật toán chữ ký. Không bỏ qua xác minh khi JWKS endpoint lỗi. Không chấp nhận thuật toán none hoặc thuật toán ngoài allowlist.
+Never implement signature algorithms by hand. Never skip verification when the JWKS endpoint fails. Never accept the `none` algorithm or algorithms outside the allowlist.
 
-### 5.2. Allowlist thuật toán
+### 5.2. Algorithm Allowlist
 
-RP nên cấu hình thuật toán ký được chấp nhận dựa trên metadata, thư viện và chính sách của tổ chức. Không để token tự quyết định thuật toán. Kiểm tra tương thích giữa alg trong header và key type/thuộc tính JWK.
+The RP should configure accepted signing algorithms based on metadata, library capabilities, and organizational policy. Never let the token dictate the algorithm. Verify compatibility between `alg` in the header and the JWK key type/attributes.
 
-Ví dụ, không dùng RSA public key như HMAC secret do nhầm lẫn giữa thuật toán bất đối xứng và đối xứng. Không cho phép thuật toán không được hỗ trợ hoặc đã bị tổ chức loại bỏ.
+For example, never use an RSA public key as an HMAC secret due to confusion between asymmetric and symmetric algorithms. Disallow unsupported or organizationally deprecated algorithms.
 
-### 5.3. Chọn khóa qua kid
+### 5.3. Key Selection via `kid`
 
-kid là gợi ý để chọn khóa trong JWKS, không phải bằng chứng rằng khóa đó đáng tin. RP phải tìm kid trong JWKS của issuer đã cấu hình và kiểm tra key metadata. Nếu nhiều key cùng kid hoặc key không rõ mục đích, không được tùy tiện chọn một khóa.
+`kid` is a hint for selecting a key from the JWKS, not proof that the key is trustworthy. The RP must look up `kid` in the configured issuer's JWKS and verify key metadata. If multiple keys share a `kid` or a key lacks clear usage metadata, do not pick one arbitrarily.
 
-Nếu token không có kid và JWKS có nhiều khóa phù hợp, hành vi phải theo profile/thư viện được cấu hình; không thử mọi khóa không giới hạn. Cấu hình rõ ràng giúp tránh ambiguity và giảm nguy cơ DoS.
+If a token omits `kid` and the JWKS has multiple candidate keys, behavior must follow the configured profile/library; never brute-force all keys without limits. Explicit configuration avoids ambiguity and reduces DoS risk.
 
-## 6. Kiểm tra các claim bắt buộc của ID token
+## 6. Checking Required ID Token Claims
 
-Sau khi chữ ký hợp lệ, RP tiếp tục kiểm tra claim theo OIDC Core và transaction context.
+Once the signature is valid, the RP proceeds to validate claims per OIDC Core and transaction context.
 
-| Claim | Điều cần kiểm tra | Ý nghĩa |
+| Claim | What to Check | Meaning |
 | --- | --- | --- |
-| **iss** | Khớp chính xác issuer đã cấu hình | Token đến từ OP được tin cậy |
-| **sub** | Có mặt, là định danh subject hợp lệ theo profile | Khóa subject trong phạm vi issuer |
-| **aud** | Chứa client ID của RP | Token dành cho client này |
-| **exp** | Thời điểm hiện tại trước hạn, có clock skew nhỏ theo policy | Token chưa hết hạn |
-| **iat** | Thời điểm phát hành hợp lý theo policy | Phát hiện token bất thường/quá cũ |
-| **nonce** | Khớp nonce đã lưu nếu RP gửi nonce | Ràng buộc ID token với authentication transaction |
-| **azp** | Kiểm tra khi có nhiều audience và theo yêu cầu OIDC | Xác định authorized party |
-| **auth_time** | Kiểm tra khi yêu cầu max_age/recent authentication | Thời điểm người dùng thực sự xác thực |
-| **acr/amr** | Diễn giải theo hợp đồng với OP | Authentication context/method |
+| **iss** | Matches configured issuer exactly | Token comes from the trusted OP |
+| **sub** | Present, valid subject identifier per profile | Subject key within the issuer's scope |
+| **aud** | Contains the RP's client ID | Token is intended for this client |
+| **exp** | Current time is before expiration, with small bounded clock skew per policy | Token has not expired |
+| **iat** | Issued-at timestamp is reasonable per policy | Detects anomalous/stale tokens |
+| **nonce** | Matches stored `nonce` if RP sent one | Binds ID token to authentication transaction |
+| **azp** | Checked when multi-valued audience exists and per OIDC requirements | Identifies authorized party |
+| **auth_time** | Checked when `max_age`/recent authentication is requested | Time user actually authenticated |
+| **acr/amr** | Interpreted per agreement with OP | Authentication context/method |
 
 ### 6.1. Issuer
 
-So sánh iss theo giá trị chính xác, gồm scheme, host, path và dấu slash cuối nếu issuer định nghĩa như vậy. Không chỉ so sánh domain hoặc dùng phép so khớp chuỗi con. Ví dụ issuer của tenant A không được coi là issuer tenant B chỉ vì cùng hostname.
+Compare `iss` for exact equality, including scheme, host, path, and trailing slash if defined by the issuer. Never compare domains only or use substring matching. For example, tenant A's issuer must never be treated as tenant B's issuer merely because they share a hostname.
 
 ### 6.2. Subject
 
-sub là định danh ổn định trong phạm vi issuer. RP nên dùng cặp **iss + sub** làm khóa liên kết OIDC, thay vì email hoặc tên hiển thị. Subject có thể là pairwise subject; không giả định cùng một người luôn nhận cùng sub ở mọi client/sector.
+`sub` is a stable identifier within the issuer's scope. The RP should use the **`iss + sub`** pair as the OIDC linking key rather than email or display name. Subjects may be pairwise; never assume the same person always receives the same `sub` across all clients/sectors.
 
-Không dùng sub từ token trước khi token được xác minh đầy đủ. Không cho phép client tự gửi sub riêng trong body rồi ghi đè danh tính đã xác minh.
+Never use `sub` from a token before full token verification. Never let the client supply its own `sub` in a request body to overwrite the verified identity.
 
 ### 6.3. Audience
 
-aud có thể là chuỗi hoặc mảng. RP phải xác minh client ID của chính nó nằm trong audience. Nếu token có nhiều audience, áp dụng kiểm tra azp theo OIDC và policy. Không chấp nhận token chỉ vì audience chứa một API hoặc ứng dụng khác.
+`aud` can be a string or an array. The RP must verify its own client ID is in the audience. If the token has multiple audiences, enforce `azp` checks per OIDC and policy. Never accept a token simply because the audience contains another API or application.
 
-### 6.4. Authorized party
+### 6.4. Authorized Party
 
-Khi aud chứa nhiều giá trị, azp có thể xác định client được ủy quyền. Nếu azp hiện diện, kiểm tra nó khớp client ID của RP theo quy tắc OIDC. Nếu thiếu azp trong trường hợp giao thức yêu cầu, từ chối.
+When `aud` contains multiple values, `azp` may identify the authorized client. If `azp` is present, verify it matches the RP's client ID per OIDC rules. Reject if `azp` is missing where required by protocol.
 
-### 6.5. Thời gian
+### 6.5. Timestamps
 
-exp phải còn hiệu lực. iat cần hợp lý; token có iat trong tương lai vượt clock skew hoặc quá cũ bất thường nên bị từ chối theo policy. Nếu RP gửi max_age, cần kiểm tra auth_time và xác nhận lần xác thực gần nhất đáp ứng yêu cầu.
+`exp` must remain valid. `iat` must be reasonable; tokens with `iat` in the future beyond clock skew or abnormally old should be rejected per policy. If the RP sent `max_age`, verify `auth_time` and confirm the most recent authentication satisfies the requirement.
 
-Cho phép clock skew nhỏ để xử lý chênh lệch đồng hồ, nhưng không mở rộng thời hạn quá mức. Hệ thống cần đồng bộ thời gian bằng NTP và giám sát clock drift.
+Allow a small clock skew to accommodate clock differences, without overly extending token validity. Systems must synchronize clocks via NTP and monitor clock drift.
 
-## 7. Nonce và ràng buộc authorization transaction
+## 7. Nonce and Binding the Authorization Transaction
 
-Nonce là giá trị do RP tạo trong authorization request và lưu gắn với transaction. Khi nhận ID token, RP so sánh nonce trong token với giá trị đã lưu. Nếu không khớp, token không thuộc giao dịch đang xử lý và phải bị từ chối.
+`nonce` is a value generated by the RP in the authorization request and stored with the transaction. Upon receiving the ID token, the RP compares `nonce` in the token with the stored value. If they mismatch, the token does not belong to the transaction being processed and must be rejected.
 
-### 7.1. Vòng đời nonce
+### 7.1. Nonce Lifecycle
 
-- Sinh nonce ngẫu nhiên bằng CSPRNG;
-- Gắn với browser session/login transaction, issuer và client;
-- Không để client tự chọn nonce không được server lưu;
-- Đưa nonce vào authorization request;
-- Xác minh claim nonce trong ID token;
-- Tiêu thụ transaction một lần và xóa nonce sau khi xử lý;
-- Hết hạn transaction nếu callback không tới trong thời gian cho phép.
+- Generate `nonce` randomly using a CSPRNG;
+- Bind to the browser session/login transaction, issuer, and client;
+- Never let the client pick an untracked `nonce` not stored by the server;
+- Include `nonce` in the authorization request;
+- Verify the `nonce` claim in the ID token;
+- Consume the transaction once and clear `nonce` after processing;
+- Expire the transaction if the callback does not arrive within the allowed window.
 
-Nonce không thay thế state. State bảo vệ callback và liên kết browser transaction; nonce ràng buộc ID token với authentication request. Cả hai nên được dùng đúng mục đích.
+`nonce` does not replace `state`. `state` protects the callback and correlates the browser transaction; `nonce` binds the ID token to the authentication request. Both should be used for their intended purposes.
 
-### 7.2. State và PKCE
+### 7.2. State and PKCE
 
-RP cần kiểm tra state trả về khớp transaction đã tạo, chưa được sử dụng và gắn với browser context phù hợp. PKCE ràng buộc authorization code với code verifier. Những kiểm tra này giảm login CSRF, code interception và transaction mix-up.
+The RP must verify the returned `state` matches the created transaction, is unused, and binds to the appropriate browser context. PKCE binds the authorization code to the code verifier. These checks mitigate login CSRF, code interception, and transaction mix-up.
 
-Không chấp nhận callback chỉ vì có code. Không đổi code tại token endpoint nếu state/transaction không hợp lệ. Không dùng một state cố định cho mọi lần đăng nhập.
+Never accept a callback simply because `code` is present. Never exchange the code at the token endpoint if `state`/transaction is invalid. Never use a fixed `state` across all logins.
 
-### 7.3. Token substitution và replay
+### 7.3. Token Substitution and Replay
 
-Attacker có thể cố gắng gắn ID token từ một lần đăng nhập khác vào callback hiện tại. Kiểm tra state, nonce, issuer, audience, thời hạn và transaction binding giúp từ chối token sai ngữ cảnh. Authorization code phải được dùng một lần và có thời hạn ngắn; transaction đã hoàn tất không được tái sử dụng.
+An attacker may attempt to inject an ID token from another login into the current callback. Checking `state`, `nonce`, issuer, audience, expiration, and transaction binding ensures out-of-context tokens are rejected. Authorization codes must be single-use and short-lived; completed transactions must never be reused.
 
-## 8. Kiểm tra các claim tùy chọn và authentication context
+## 8. Validating Optional Claims and Authentication Context
 
-Không phải claim tùy chọn nào cũng cần được kiểm tra trong mọi ứng dụng. RP phải xác định claim nào cần cho policy và không tự diễn giải claim ngoài hợp đồng.
+Not every optional claim needs checking in every application. The RP must define which claims policy requires and avoid interpreting claims outside the contract.
 
-### 8.1. auth_time và max_age
+### 8.1. `auth_time` and `max_age`
 
-Nếu RP yêu cầu xác thực gần đây bằng max_age, OP cần cung cấp auth_time. RP kiểm tra khoảng thời gian từ auth_time đến hiện tại không vượt quá max_age theo clock policy. Không dùng iat thay auth_time: iat là lúc token được phát hành, không nhất thiết là lúc người dùng nhập credential hoặc hoàn tất MFA.
+If the RP requests recent authentication via `max_age`, the OP should supply `auth_time`. The RP checks that elapsed time since `auth_time` does not exceed `max_age` under its clock policy. Never substitute `iat` for `auth_time`: `iat` is when the token was issued, not necessarily when the user entered credentials or completed MFA.
 
-### 8.2. acr và amr
+### 8.2. `acr` and `amr`
 
-acr biểu thị authentication context class theo thỏa thuận; amr mô tả phương thức xác thực đã dùng. Giá trị chỉ có ý nghĩa khi RP hiểu mapping và tin cậy OP phát hành. Không tự kết luận một chuỗi amr chứa "mfa" đồng nghĩa với MFA chống phishing hoặc đạt assurance cụ thể.
+`acr` indicates the authentication context class per agreement; `amr` describes the authentication methods used. Values are meaningful only when the RP understands the mapping and trusts the issuing OP. Never assume an `amr` string containing `"mfa"` equates to phishing-resistant MFA or achieves a specific assurance level.
 
-Với thao tác nhạy cảm, RP có thể yêu cầu acr cụ thể hoặc step-up. Sau khi nhận token, RP phải kiểm tra kết quả thực tế; việc gửi acr_values không tự chứng minh OP đã đáp ứng.
+For sensitive actions, the RP may request a specific `acr` or step-up. After receiving the token, the RP must verify the actual outcome; sending `acr_values` does not by itself prove the OP met it.
 
-### 8.3. at_hash và c_hash
+### 8.3. `at_hash` and `c_hash`
 
-Trong một số response type/flow có ID token đi kèm access token hoặc authorization code ở front channel, OIDC định nghĩa at_hash/c_hash để ràng buộc giá trị tương ứng với ID token. Chỉ kiểm tra khi flow và response type yêu cầu; dùng đúng thuật toán hash theo signing algorithm và quy tắc OIDC. Không tự bỏ qua claim khi profile đang sử dụng yêu cầu kiểm tra.
+In certain response types/flows where an ID token accompanies an access token or authorization code over the front channel, OIDC defines `at_hash`/`c_hash` to bind those values to the ID token. Validate them when required by the flow and response type, using the hash algorithm matching the signing algorithm and OIDC rules. Never skip these claims when the active profile requires checking them.
 
-### 8.4. Các claim profile
+### 8.4. Profile Claims
 
-Claim như name, email, picture, locale hoặc preferred_username là thuộc tính hồ sơ. Chúng không phải khóa danh tính bền vững và không nên tự động trở thành role/permission. Nếu dùng email, kiểm tra email_verified theo policy và hiểu rằng email có thể thay đổi hoặc được tái cấp.
+Claims such as `name`, `email`, `picture`, `locale`, or `preferred_username` are profile attributes. They are not durable identity keys and should not automatically become roles/permissions. If using `email`, check `email_verified` per policy and understand that emails can change or be reassigned.
 
-## 9. Xác minh access token tại resource server
+## 9. Verifying Access Tokens at the Resource Server
 
-RP xác minh ID token để đăng nhập; **resource server** xác minh access token để quyết định request API có được tiếp tục hay không. Cùng một JWT library có thể được dùng, nhưng validation profile phải đúng loại token và audience.
+The RP verifies ID tokens for login; the **resource server** verifies access tokens to decide whether an API request may proceed. The same JWT library can be used, but the validation profile must match the token type and audience.
 
-### 9.1. Access token dạng JWT
+### 9.1. JWT Access Tokens
 
-Nếu authorization server phát hành JWT access token theo một profile đã thỏa thuận, resource server cần kiểm tra:
+If the authorization server issues JWT access tokens under an agreed profile, the resource server must verify:
 
-1. Chữ ký bằng khóa tin cậy của issuer;
-2. Thuật toán và key type nằm trong allowlist;
-3. Issuer đúng authorization server đã cấu hình;
-4. Audience dành cho API/resource server này;
-5. exp và nbf còn hiệu lực, có clock skew giới hạn;
-6. Token type/profile đúng (ví dụ access-token profile yêu cầu typ phù hợp);
-7. Scope/permissions và client/subject claims theo hợp đồng;
-8. Trạng thái/revocation hoặc sender constraint nếu kiến trúc yêu cầu.
+1. Signature using trusted keys of the issuer;
+2. Algorithm and key type on the allowlist;
+3. Issuer matching the configured authorization server;
+4. Audience intended for this API/resource server;
+5. Valid `exp` and `nbf`, with bounded clock skew;
+6. Proper token type/profile (for example, an access-token profile requiring an appropriate `typ`);
+7. Scope/permissions and client/subject claims per contract;
+8. Status/revocation or sender constraint if required by architecture.
 
-Không chấp nhận ID token chỉ vì issuer và chữ ký đúng; audience và token purpose phải phù hợp API.
+Never accept an ID token merely because the issuer and signature are valid; audience and token purpose must match the API.
 
-### 9.2. Access token opaque
+### 9.2. Opaque Access Tokens
 
-Nếu access token là opaque, resource server thường dùng introspection endpoint hoặc cơ chế xác minh do authorization server cung cấp. Cần xác minh:
+If the access token is opaque, the resource server typically uses an introspection endpoint or verification mechanism provided by the authorization server. Verify:
 
-- introspection response đến từ endpoint tin cậy qua TLS và client authentication phù hợp;
-- token đang active;
-- issuer/client/subject/audience/scope và thời hạn theo policy;
-- cache kết quả introspection có TTL phù hợp với yêu cầu thu hồi;
-- không ghi token nguyên dạng vào log.
+- the introspection response comes from a trusted endpoint over TLS with proper client authentication;
+- the token is active;
+- issuer/client/subject/audience/scope and expiration align with policy;
+- introspection results are cached with a TTL consistent with revocation requirements;
+- raw tokens are never logged.
 
-Không cố decode opaque token rồi tự suy luận claim. Không giả định mọi authorization server đều dùng cùng cấu trúc introspection.
+Never try to decode an opaque token or infer claims from it. Never assume all authorization servers share the same introspection structure.
 
-### 9.3. Audience của API
+### 9.3. API Audience
 
-Access token dành cho API A không được API B chấp nhận chỉ vì cùng issuer ký. Resource server phải kiểm tra audience chính xác theo cấu hình. Điều này ngăn token substitution giữa các API hoặc microservice.
+An access token intended for API A must not be accepted by API B simply because the same issuer signed it. The resource server must validate the exact audience per configuration. This prevents token substitution across APIs or microservices.
 
-### 9.4. Scope không thay thế authorization
+### 9.4. Scope Does Not Replace Authorization
 
-Scope là quyền/ủy quyền được token biểu diễn theo hợp đồng. API vẫn cần kiểm tra tenant, resource ownership, trạng thái tài khoản và policy nghiệp vụ. Một scope rộng không được bỏ qua kiểm tra quyền trên từng tài nguyên.
+Scopes represent permissions/delegation expressed by the token under contract. The API must still check tenant, resource ownership, account status, and business policies. A broad scope must never bypass per-resource permission checks.
 
-## 10. UserInfo endpoint và subject consistency
+## 10. UserInfo Endpoint and Subject Consistency
 
-UserInfo endpoint trả thuộc tính về người dùng khi client trình bày access token hợp lệ. RP phải gọi UserInfo bằng access token phù hợp và xác minh response theo TLS/giao thức.
+The UserInfo endpoint returns attributes about the user when the client presents a valid access token. The RP must call UserInfo with an appropriate access token and verify the response per TLS/protocol.
 
-**Claim sub trong UserInfo phải khớp sub trong ID token đã xác minh.** Nếu không khớp, RP phải từ chối dữ liệu UserInfo và điều tra. Không dùng email để thay thế việc so khớp subject.
+**The `sub` claim in UserInfo must match `sub` in the verified ID token.** If they mismatch, the RP must reject the UserInfo data and investigate. Never use email as a substitute for matching the subject.
 
-UserInfo có thể trả thêm email, name, groups hoặc profile theo scope và consent. RP chỉ yêu cầu và lưu những thuộc tính cần thiết. Không tin role/group nếu chúng không thuộc hợp đồng authorization đã được kiểm tra.
+UserInfo may return additional email, name, groups, or profile claims depending on scope and consent. The RP requests and stores only necessary attributes. Do not trust roles/groups unless they belong to a verified authorization contract.
 
-## 11. JWKS cache và signing-key rotation
+## 11. JWKS Caching and Signing-Key Rotation
 
-OP công bố public key qua JWKS endpoint. RP cần cache để tránh gọi endpoint cho mỗi token, nhưng phải có cách cập nhật khi key thay đổi.
+The OP publishes public keys via the JWKS endpoint. The RP needs caching to avoid calling the endpoint on every token, while still supporting updates when keys change.
 
-### 11.1. Cách quản lý JWKS
+### 11.1. Managing JWKS
 
-- Lấy jwks_uri từ discovery metadata đã xác minh;
-- Tải qua HTTPS và xác minh TLS hostname;
-- Kiểm tra định dạng JWKS, giới hạn kích thước và số lượng khóa;
-- Chỉ chấp nhận key type/use/alg phù hợp;
-- Cache theo policy và HTTP cache metadata khi phù hợp;
-- Không tải lại JWKS vô hạn khi nhận token kid ngẫu nhiên;
-- Refresh khi unknown kid theo cơ chế giới hạn và chống request storm.
+- Obtain `jwks_uri` from verified discovery metadata;
+- Fetch over HTTPS and verify the TLS hostname;
+- Validate JWKS format and limit size and key count;
+- Accept only compatible key types/`use`/`alg`;
+- Cache per policy and HTTP cache metadata where appropriate;
+- Never refetch JWKS endlessly upon receiving tokens with random `kid` values;
+- Refresh on unknown `kid` with rate limiting and request-storm protection.
 
-### 11.2. Khi gặp unknown kid
+### 11.2. Handling Unknown `kid`
 
-Một token có kid không có trong cache có thể là dấu hiệu IdP vừa xoay khóa, nhưng cũng có thể là request giả nhằm ép RP tải JWKS liên tục.
+A token with a `kid` absent from the cache may signal that the IdP just rotated keys, or it could be a crafted request trying to force continuous JWKS fetches.
 
-Quy trình hợp lý:
+Reasonable procedure:
 
-1. Kiểm tra token header có định dạng hợp lệ và kích thước giới hạn;
-2. Nếu kid chưa có, thực hiện tối đa một lần refresh JWKS cho issuer trong cửa sổ kiểm soát;
-3. Tìm lại khóa sau refresh;
-4. Nếu vẫn không có khóa phù hợp, từ chối token;
-5. Rate limit và ghi nhận sự kiện unknown kid để phát hiện abuse.
+1. Check that the token header has valid format and bounded size;
+2. If `kid` is missing, perform at most one JWKS refresh for the issuer within a controlled window;
+3. Look up the key again after refresh;
+4. If no matching key is still found, reject the token;
+5. Rate-limit and log unknown-`kid` events to detect abuse.
 
-Không bỏ qua chữ ký khi không tìm được kid. Không tải URL khóa từ header token.
+Never skip signature verification when `kid` is not found. Never fetch key URLs from the token header.
 
-### 11.3. Rotation overlap
+### 11.3. Rotation Overlap
 
-IdP có thể công bố khóa mới trước khi ký token bằng khóa đó và giữ khóa cũ trong một khoảng để các token cũ còn xác minh được. RP cần refresh JWKS và giữ cache theo policy, đồng thời có quy trình khi khóa cũ bị compromise. Không pin cứng một public key duy nhất mà không có cơ chế cập nhật.
+The IdP may publish a new key before signing tokens with it and retain the old key during an overlap window so older tokens can still verify. The RP should refresh JWKS and retain caches per policy, while maintaining a procedure for key compromise. Never hardcode a single static public key with no update mechanism.
 
-Nếu khóa ký bị lộ, chỉ chờ token hết hạn có thể không đủ. Cần cập nhật trust, loại bỏ khóa compromise, thu hồi session/token có liên quan và đánh giá token giả có thể đã được sử dụng.
+If a signing key is compromised, waiting for tokens to expire may be insufficient. Update trust, remove the compromised key, revoke affected sessions/tokens, and assess potentially forged tokens that may have been used.
 
-## 12. Validation trong môi trường nhiều tenant và nhiều IdP
+## 12. Validation in Multi-Tenant and Multi-IdP Environments
 
-Một RP có thể phục vụ nhiều tổ chức, mỗi tổ chức có issuer riêng. Việc chọn issuer phải dựa trên trust registry đã được xác minh, không dựa trên claim chưa xác minh.
+An RP may serve multiple organizations, each with its own issuer. Issuer selection must rely on a verified trust registry, never on unverified claims.
 
-### 12.1. Trust registry
+### 12.1. Trust Registry
 
-Mỗi cấu hình tenant/IdP nên ràng buộc:
+Each tenant/IdP configuration should bind:
 
-- tenant hoặc organization ID;
-- issuer URL chính xác;
-- client ID và redirect URI;
-- discovery metadata/JWKS trust source;
-- signing algorithms được chấp nhận;
-- subject mapping và policy account linking;
+- tenant or organization ID;
+- exact issuer URL;
+- client ID and redirect URI;
+- discovery metadata / JWKS trust source;
+- accepted signing algorithms;
+- subject mapping and account-linking policy;
 - authentication assurance mapping;
-- trạng thái active/suspended và lịch sử thay đổi.
+- active/suspended status and change history.
 
-### 12.2. Không gộp account theo email
+### 12.2. Do Not Merge Accounts by Email
 
-Khóa liên kết danh tính OIDC thường là cặp issuer + sub. Email có thể thay đổi, trùng giữa tenant hoặc được tái cấp cho người khác. Dù email_verified là true, RP vẫn cần policy liên kết tài khoản rõ ràng và xác thực lại khi người dùng muốn nối một IdP mới.
+The OIDC identity-linking key is normally the `issuer + sub` pair. Emails can change, collide across tenants, or be reassigned to another person. Even when `email_verified` is `true`, the RP still needs an explicit account-linking policy and re-authentication when a user wants to connect a new IdP.
 
-### 12.3. Tenant isolation
+### 12.3. Tenant Isolation
 
-Token từ issuer/tenant A không tự tạo quyền truy cập tenant B. Sau authentication, RP ánh xạ subject vào account và kiểm tra membership/role hiện tại cho resource. Không lấy tenant ID từ query/body làm căn cứ duy nhất.
+A token from tenant/issuer A does not automatically grant access to tenant B. After authentication, the RP maps the subject to an account and checks current membership/role for the resource. Never rely solely on a tenant ID from a query string or request body.
 
-## 13. Session, logout và thu hồi sau OIDC validation
+## 13. Sessions, Logout, and Revocation After OIDC Validation
 
-Khi ID token hợp lệ, RP thường tạo session riêng. Session có thể tồn tại lâu hơn ID token theo policy, nhưng cần quản lý expiry, revocation, account state và step-up.
+Once the ID token is valid, the RP typically creates its own session. The session may outlive the ID token per policy, yet requires expiration, revocation, account-state checks, and step-up.
 
-### 13.1. ID token không phải logout token
+### 13.1. An ID Token Is Not a Logout Token
 
-ID token không tự thông báo logout. Nếu RP hỗ trợ OIDC RP-Initiated Logout hoặc Back-Channel Logout, cần xác minh logout request/token theo profile tương ứng. Logout token có claim và quy tắc riêng; không xử lý nó như ID token đăng nhập.
+An ID token does not convey logout notifications. If the RP supports OIDC RP-Initiated Logout or Back-Channel Logout, it must verify logout requests/tokens per the corresponding profile. Logout tokens have distinct claims and rules; never process them as login ID tokens.
 
-### 13.2. Thu hồi token
+### 13.2. Token Revocation
 
-Refresh token có thể bị thu hồi tại authorization server. Access token JWT tự chứa có thể còn hiệu lực tới exp nếu API không kiểm tra trạng thái hoặc denylist. RP/API phải định nghĩa rõ thời gian thu hồi và không tuyên bố logout tức thời nếu kiến trúc chưa thực hiện được.
+Refresh tokens can be revoked at the authorization server. Self-contained JWT access tokens may remain valid until `exp` unless the API checks state or a denylist. The RP/API must define revocation windows clearly and never claim instant logout if the architecture does not enforce it.
 
-### 13.3. Account state
+### 13.3. Account State
 
-Token hợp lệ không đảm bảo account vẫn active. Sau khi xác minh token, ứng dụng cần kiểm tra trạng thái tài khoản, tenant membership và chính sách hiện tại trước khi cấp session hoặc cho phép hành động nhạy cảm.
+A valid token does not guarantee an account is still active. After verifying the token, the application must verify account status, tenant membership, and current policies before issuing a session or permitting sensitive actions.
 
-## 14. Những lỗi validation thường gặp
+## 14. Common Validation Mistakes
 
-| Lỗi | Hậu quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ decode JWT | Tin token giả hoặc bị sửa | Xác minh chữ ký bằng key tin cậy |
-| Chấp nhận alg do token tự chọn | Algorithm confusion hoặc none | Allowlist thuật toán theo issuer/client |
-| Tin issuer từ token chưa xác minh | Issuer mix-up và tải key sai | Issuer registry/transaction binding |
-| Bỏ kiểm tra audience | Token của client/API khác được chấp nhận | Kiểm tra aud và azp đúng profile |
-| Bỏ nonce | ID token từ transaction khác có thể bị gắn vào callback | Lưu và so nonce theo transaction |
-| Không kiểm tra state | Login CSRF/callback injection | State ngẫu nhiên, transaction-bound, one-time |
-| Dùng ID token gọi API | Nhầm token purpose và audience | Resource server chỉ nhận access token phù hợp |
-| Chấp nhận access token làm ID token | Tạo session từ token sai mục đích | Validation profile riêng |
-| Tin email làm khóa account | Account linking nhầm hoặc takeover | Issuer + sub và linking có xác thực |
-| Tải jku/x5u tùy ý | SSRF/key substitution | Chỉ dùng JWKS đã cấu hình |
-| Unknown kid gây refresh liên tục | DoS JWKS endpoint | Cache, rate limit và single-flight refresh |
-| Bỏ kiểm tra UserInfo sub | Ghép profile của subject khác | So sub với ID token |
-| Tin acr/amr không có hợp đồng | Đánh giá sai MFA assurance | Mapping rõ với OP và policy |
-| Clock skew quá rộng | Token cũ còn được chấp nhận lâu | Đồng bộ thời gian, skew nhỏ |
-| Logout chỉ xóa cookie | Session/token cũ tiếp tục dùng | Server-side session/token revocation |
+| Only decoding JWT | Trusts forged or modified tokens | Verify signature using trusted keys |
+| Accepting `alg` chosen by token | Algorithm confusion or `none` | Algorithm allowlist per issuer/client |
+| Trusting issuer from unverified token | Issuer mix-up and wrong key lookup | Issuer registry / transaction binding |
+| Skipping audience check | Accepts tokens from other clients/APIs | Check `aud` and `azp` per profile |
+| Skipping `nonce` | ID token from another transaction bound to callback | Store and match `nonce` per transaction |
+| Skipping `state` check | Login CSRF / callback injection | Random, transaction-bound, one-time `state` |
+| Using ID token to call APIs | Confuses token purpose and audience | Resource server accepts only appropriate access tokens |
+| Accepting access token as ID token | Creates session from wrong-purpose token | Separate validation profiles |
+| Trusting email as account key | Wrong account linking or takeover | `issuer + sub` and authenticated linking |
+| Fetching arbitrary `jku`/`x5u` | SSRF / key substitution | Use only configured JWKS |
+| Continuous JWKS refresh on unknown `kid` | DoS on JWKS endpoint | Cache, rate limiting, and single-flight refresh |
+| Skipping UserInfo `sub` check | Attaches another subject's profile | Match `sub` against ID token |
+| Trusting `acr`/`amr` without contract | Misjudges MFA assurance | Explicit mapping with OP and policy |
+| Overly wide clock skew | Old tokens accepted too long | Sync clocks, small skew |
+| Logout only clears cookies | Old sessions/tokens remain usable | Server-side session/token revocation |
 
-## 15. Ví dụ xuyên suốt: nền tảng học tập đa tenant
+## 15. End-to-End Example: Multi-Tenant Learning Platform
 
-Một nền tảng học tập cho phép giảng viên đăng nhập bằng IdP của trường. RP dùng OIDC Authorization Code + PKCE. API điểm số chỉ chấp nhận access token dành riêng cho resource server.
+A learning platform lets instructors sign in using their university's IdP. The RP uses OIDC Authorization Code + PKCE. The grading API accepts only access tokens issued specifically for that resource server.
 
-### 15.1. Đăng nhập
+### 15.1. Login
 
-1. Giảng viên chọn trường A; RP tra trust registry lấy issuer và client configuration đã được duyệt.
-2. RP tạo state, nonce và PKCE verifier, lưu transaction có thời hạn.
-3. Browser được chuyển tới authorization endpoint của issuer A.
-4. IdP xác thực password/passkey và MFA theo policy.
-5. IdP trả authorization code về redirect URI đã đăng ký.
-6. RP kiểm tra state, đổi code kèm PKCE verifier tại token endpoint.
-7. RP lấy khóa từ JWKS của issuer A và xác minh chữ ký ID token.
-8. RP kiểm tra iss, sub, aud, azp khi áp dụng, exp, iat, nonce và authentication context.
-9. RP ánh xạ issuer + sub vào account, kiểm tra membership trường A và tạo session.
+1. The instructor selects University A; the RP queries the trust registry for the approved issuer and client configuration.
+2. The RP generates `state`, `nonce`, and a PKCE verifier, storing an expiring transaction.
+3. The browser is redirected to issuer A's authorization endpoint.
+4. The IdP authenticates password/passkey and MFA per policy.
+5. The IdP returns an authorization code to the registered redirect URI.
+6. The RP verifies `state` and exchanges the code with the PKCE verifier at the token endpoint.
+7. The RP fetches keys from issuer A's JWKS and verifies the ID token signature.
+8. The RP checks `iss`, `sub`, `aud`, `azp` when applicable, `exp`, `iat`, `nonce`, and authentication context.
+9. The RP maps `issuer + sub` to an account, confirms University A membership, and creates a session.
 
-### 15.2. Gọi API điểm số
+### 15.2. Calling the Grading API
 
-Browser/app gửi access token tới API. API xác minh token theo profile đã thống nhất, kiểm tra issuer, audience, expiry, scope và trạng thái. Sau đó API kiểm tra giảng viên có quyền xem/sửa điểm của lớp học cụ thể hay không. ID token không được dùng thay access token.
+The browser/app sends the access token to the API. The API validates the token per the agreed profile, checking issuer, audience, expiry, scope, and status. Next, the API checks whether the instructor is authorized to view/edit grades for that specific class. The ID token is never used in place of the access token.
 
-### 15.3. Khóa ký vừa được xoay
+### 15.3. Signing Key Just Rotated
 
-RP nhận ID token có kid mới. Nếu JWKS cache chưa có khóa, RP refresh JWKS một lần theo cơ chế có giới hạn. Nếu khóa mới được công bố và phù hợp, chữ ký được xác minh; nếu không tìm được khóa tin cậy, login bị từ chối và sự kiện được ghi nhận. RP không bỏ qua chữ ký để duy trì đăng nhập.
+The RP receives an ID token with a new `kid`. If the JWKS cache lacks that key, the RP performs one bounded JWKS refresh. If the new key is published and compatible, the signature is verified; if no trusted key is found, login is rejected and the event is logged. The RP never bypasses signature verification to keep login working.
 
-### 15.4. Người dùng đổi tenant
+### 15.4. User Switches Tenants
 
-Giảng viên đăng nhập trường B. RP chọn issuer B từ trust registry và xác minh token theo issuer B. Dù email giống tài khoản trường A, RP không tự động gộp hai danh tính; account linking cần quy trình xác thực và xác nhận riêng.
+The instructor signs in to University B. The RP selects issuer B from the trust registry and verifies the token against issuer B. Even if the email matches the University A account, the RP does not automatically merge the two identities; account linking requires a separate authentication and confirmation workflow.
 
-## 16. Pseudocode validation tham khảo
+## 16. Reference Validation Pseudocode
 
-### 16.1. ID token
+### 16.1. ID Token
 
 ~~~text
 validate_id_token(id_token, transaction, provider_config):
@@ -438,9 +438,9 @@ validate_id_token(id_token, transaction, provider_config):
     return verified_identity(issuer=claims.iss, subject=claims.sub)
 ~~~
 
-Đây là pseudocode giải thích trách nhiệm, không phải mã thư viện dùng trực tiếp. Thư viện OIDC đã được kiểm chứng thường xử lý thêm các điều kiện đặc thù của flow, response type, encryption và hash claim.
+This pseudocode explains responsibilities, not ready-to-use library code. Vetted OIDC libraries typically handle additional flow-specific rules, response types, encryption, and hash claims.
 
-### 16.2. Access token tại resource server
+### 16.2. Access Token at the Resource Server
 
 ~~~text
 validate_access_token(token, api_config):
@@ -461,93 +461,93 @@ validate_access_token(token, api_config):
     authorize_subject_for_resource(claims.subject, request.resource)
 ~~~
 
-Resource server cần dùng profile access token đã thỏa thuận, chẳng hạn JWT access token profile nếu được OP phát hành. Không áp dụng máy móc claim của ID token cho access token hoặc ngược lại.
+The resource server must use the agreed access token profile, such as the JWT access token profile if issued by the OP. Never mechanically apply ID token claim checks to access tokens or vice versa.
 
-## 17. Kiểm thử OIDC validation
+## 17. Testing OIDC Validation
 
-Test trong môi trường RP/OP thử nghiệm, dùng issuer, client và key riêng. Không sử dụng token production trong fixture.
+Test in a staging RP/OP environment using dedicated test issuers, clients, and keys. Never use production tokens in fixtures.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected Result |
 | --- | --- | --- |
-| Signature | ID token có chữ ký hợp lệ từ JWKS tin cậy | Được tiếp tục kiểm tra claim |
-| Tampering | Sửa payload hoặc signature | Từ chối |
-| Algorithm | alg none hoặc thuật toán ngoài allowlist | Từ chối |
-| Key type | JWK không tương thích với alg | Từ chối |
-| Unknown kid | kid không có trong JWKS sau refresh có giới hạn | Từ chối và ghi event |
-| Issuer | iss sai hoặc issuer tenant khác | Từ chối |
-| Audience | aud không chứa client ID của RP | Từ chối |
-| Multiple audience | aud nhiều giá trị, azp sai hoặc thiếu khi cần | Từ chối |
-| Subject | sub thiếu hoặc không hợp lệ | Từ chối |
-| Expiry | exp đã qua hoặc nbf ở tương lai | Từ chối theo clock policy |
-| Clock skew | iat/auth_time vượt ngưỡng | Từ chối theo policy |
-| Nonce | nonce thiếu/sai khi RP đã gửi nonce | Từ chối |
-| State | Callback có state sai hoặc đã tiêu thụ | Từ chối |
-| PKCE | Code verifier sai | Token endpoint từ chối |
-| Replay | Dùng lại authorization code/transaction | Từ chối |
-| UserInfo | sub không khớp ID token | Từ chối profile response |
-| Access token | Token audience dành cho API khác | Resource server từ chối |
-| Token type | ID token được gửi tới API | Từ chối |
-| Opaque token | Introspection inactive hoặc sai issuer/audience | Từ chối |
-| JWKS rotation | Key mới được công bố, key cũ overlap | Xác minh đúng trong giai đoạn chuyển đổi |
-| JWKS outage | Endpoint không truy cập được và cache không có key phù hợp | Fail closed cho token không xác minh được |
-| Tenant | Subject hợp lệ nhưng không có membership tenant | Authentication có thể thành công; authorization DENY |
-| Logging | Bật debug/error reporting | Không log raw token, code, cookie hoặc secret |
+| Signature | ID token has valid signature from trusted JWKS | Proceeds to claim checks |
+| Tampering | Modified payload or signature | Reject |
+| Algorithm | `alg=none` or algorithm outside allowlist | Reject |
+| Key type | JWK incompatible with `alg` | Reject |
+| Unknown `kid` | `kid` absent from JWKS after bounded refresh | Reject and log event |
+| Issuer | Wrong `iss` or another tenant's issuer | Reject |
+| Audience | `aud` lacks RP's client ID | Reject |
+| Multiple audiences | Multi-valued `aud`, wrong or missing `azp` when required | Reject |
+| Subject | Missing or invalid `sub` | Reject |
+| Expiry | `exp` in the past or `nbf` in the future | Reject per clock policy |
+| Clock skew | `iat`/`auth_time` exceeds threshold | Reject per policy |
+| Nonce | Missing/wrong `nonce` when RP sent one | Reject |
+| State | Callback has wrong or already-consumed `state` | Reject |
+| PKCE | Wrong code verifier | Token endpoint rejects |
+| Replay | Reusing authorization code/transaction | Reject |
+| UserInfo | `sub` does not match ID token | Reject profile response |
+| Access token | Token audience intended for another API | Resource server rejects |
+| Token type | ID token sent to API | Reject |
+| Opaque token | Introspection inactive or wrong issuer/audience | Reject |
+| JWKS rotation | New key published alongside overlapping old key | Verifies properly during transition |
+| JWKS outage | Endpoint unreachable and cache lacks matching key | Fail closed for unverifiable tokens |
+| Tenant | Valid subject lacking tenant membership | Authentication may succeed; authorization DENY |
+| Logging | Debug/error reporting enabled | No raw tokens, codes, cookies, or secrets logged |
 
-### 17.1. Kiểm tra bất biến bảo mật
+### 17.1. Security Invariants to Verify
 
-- Không tạo session từ JWT chỉ được decode;
-- Chỉ issuer đã cấu hình và đúng transaction mới được tin;
-- ID token phải dành cho đúng client;
-- Access token phải dành cho đúng resource server;
-- Nonce/state/PKCE được kiểm tra theo đúng mục đích và transaction;
-- Unknown kid không làm verifier bỏ qua chữ ký hoặc tải URL tùy ý;
-- UserInfo subject khớp ID token subject;
-- Authentication không tự cấp quyền tenant/resource;
-- Token, authorization code và session credential không xuất hiện trong log.
+- Never create a session from a merely decoded JWT;
+- Trust only configured issuers and exact transactions;
+- ID tokens must be intended for the exact client;
+- Access tokens must be intended for the exact resource server;
+- `nonce`/`state`/PKCE are verified for their respective purposes and transactions;
+- Unknown `kid` never causes the verifier to skip signatures or fetch arbitrary URLs;
+- UserInfo subject matches ID token subject;
+- Authentication does not by itself grant tenant/resource permissions;
+- Tokens, authorization codes, and session credentials never appear in logs.
 
-## 18. Checklist production
+## 18. Production Checklist
 
-1. **Issuer trust:** Issuer được đăng ký trước, HTTPS và discovery issuer khớp chính xác?
-2. **Client registration:** Client ID, redirect URI, token endpoint authentication và PKCE đúng cấu hình?
-3. **Transaction:** State, nonce, PKCE verifier và request context được sinh ngẫu nhiên, lưu an toàn, hết hạn và tiêu thụ một lần?
-4. **Signature:** JWT được xác minh bằng thư viện chuẩn, allowlist alg và JWKS của issuer tin cậy?
-5. **Key selection:** kid, kty, use, key_ops và alg được kiểm tra; unknown kid có refresh giới hạn?
-6. **ID token claims:** iss, sub, aud, azp, exp, iat, nonce và auth_time được kiểm tra khi áp dụng?
-7. **Flow-specific claims:** at_hash/c_hash và các điều kiện response type được xử lý đúng flow?
-8. **Access token:** Resource server phân biệt JWT/opaque, kiểm tra audience, scope, expiry và token profile?
-9. **UserInfo:** sub khớp ID token; chỉ lấy profile cần thiết?
-10. **Identity mapping:** Dùng issuer + sub, không tự gộp theo email?
-11. **Authorization:** Membership, tenant, resource và trạng thái account được kiểm tra riêng?
-12. **Session/logout:** Session RP có expiry/revocation; logout và token revocation có semantics rõ?
-13. **Key lifecycle:** JWKS cache, rotation, compromise response và metadata change có owner?
-14. **Resilience:** Clock sync, JWKS outage, introspection outage và rate limit có chính sách?
-15. **Privacy:** Token, code, assertion, cookie và profile nhạy cảm không bị log dư thừa?
-16. **Testing:** Có test tampering, wrong issuer/audience, replay, nonce/state, unknown kid và tenant isolation?
+1. **Issuer trust:** Is the issuer pre-registered, HTTPS, and exactly matching discovery issuer?
+2. **Client registration:** Are client ID, redirect URI, token endpoint authentication, and PKCE properly configured?
+3. **Transaction:** Are `state`, `nonce`, PKCE verifier, and request context randomly generated, stored securely, expiring, and single-use?
+4. **Signature:** Are JWTs verified using a standard library, algorithm allowlist, and the trusted issuer's JWKS?
+5. **Key selection:** Are `kid`, `kty`, `use`, `key_ops`, and `alg` verified; does unknown `kid` perform bounded refresh?
+6. **ID token claims:** Are `iss`, `sub`, `aud`, `azp`, `exp`, `iat`, `nonce`, and `auth_time` checked where applicable?
+7. **Flow-specific claims:** Are `at_hash`/`c_hash` and response-type conditions handled per flow?
+8. **Access token:** Does the resource server distinguish JWT/opaque, verifying audience, scope, expiry, and token profile?
+9. **UserInfo:** Does `sub` match the ID token; are only needed profile claims fetched?
+10. **Identity mapping:** Is `issuer + sub` used, with no automatic merging by email?
+11. **Authorization:** Are membership, tenant, resource, and account status checked separately?
+12. **Session/logout:** Does the RP session have expiry/revocation; do logout and token revocation have clear semantics?
+13. **Key lifecycle:** Do JWKS caching, rotation, compromise response, and metadata changes have owners?
+14. **Resilience:** Are clock sync, JWKS outages, introspection outages, and rate limits governed by policy?
+15. **Privacy:** Are tokens, codes, assertions, cookies, and sensitive profiles excluded from excessive logging?
+16. **Testing:** Are tampering, wrong issuer/audience, replay, `nonce`/`state`, unknown `kid`, and tenant isolation tested?
 
-## 19. Bài tập tình huống
+## 19. Case Study Exercise
 
-Một ứng dụng web dùng OIDC. Callback nhận ID token rồi decode payload, đọc email và tạo session. Đội phát triển kiểm tra exp nhưng không kiểm tra chữ ký, issuer, audience hoặc nonce. API điểm số nhận cùng ID token làm bearer credential. Khi IdP xoay khóa, ứng dụng tải URL jku từ JWT header để lấy public key. Người dùng có cùng email ở hai trường được tự động gộp vào một tài khoản.
+A web application uses OIDC. The callback receives an ID token, decodes the payload, reads the email, and establishes a session. The development team checks `exp` but skips verifying signature, issuer, audience, and `nonce`. The grading API accepts the same ID token as a bearer credential. When the IdP rotates keys, the application fetches the `jku` URL from the JWT header to obtain public keys. Users sharing the same email across two universities are automatically merged into one account.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra ít nhất **tám lỗi** trong token validation, key trust, token purpose và identity mapping.
-2. Thiết kế lại ID token validation với issuer, audience, signature, nonce và transaction binding.
-3. Đề xuất cách resource server xác minh access token đúng audience.
-4. Thiết kế JWKS cache và unknown-kid refresh chống request storm.
-5. Đề xuất account linking cho người dùng có cùng email ở hai tenant.
-6. Viết test chứng minh token giả, token của API khác và ID token không thể tạo quyền gọi API điểm số.
+1. Identify at least **eight flaws** in token validation, key trust, token purpose, and identity mapping.
+2. Redesign ID token validation with issuer, audience, signature, `nonce`, and transaction binding.
+3. Propose how the resource server validates access tokens with the right audience.
+4. Design JWKS caching and unknown-`kid` refreshes that prevent request storms.
+5. Propose account linking for users sharing the same email across two tenants.
+6. Write tests proving forged tokens, another API's tokens, and ID tokens cannot grant access to the grading API.
 
-**Gợi ý đối chiếu:** decode không phải verify; JWKS phải đến từ issuer đã cấu hình; ID token dành cho RP; access token dành cho API; kiểm tra issuer/audience/nonce/state/PKCE; dùng issuer + sub; tenant authorization là bước riêng.
+**Reference hints:** Decoding is not verification; JWKS must come from the configured issuer; ID tokens are for the RP; access tokens are for the API; verify issuer/audience/`nonce`/`state`/PKCE; use `issuer + sub`; tenant authorization is a separate step.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- **OIDC validation** xác minh kết quả authentication theo issuer, client và transaction đã được tin cậy; decode JWT không phải xác minh.
-- **ID token** dành cho RP; **access token** dành cho resource server; **refresh token** dành cho token endpoint. Không dùng thay thế lẫn nhau.
-- ID token cần kiểm tra chữ ký, thuật toán, iss, sub, aud, azp khi áp dụng, exp, iat, nonce và auth_time khi policy yêu cầu.
-- JWKS phải được lấy từ issuer đã cấu hình. kid chỉ giúp chọn khóa; unknown kid cần refresh có giới hạn và không được làm verifier bỏ qua chữ ký.
-- State, nonce và PKCE bảo vệ các phần khác nhau của authorization transaction; phải kiểm tra đúng transaction và tiêu thụ một lần.
-- UserInfo sub phải khớp ID token sub. Liên kết danh tính dựa trên issuer + subject, không tự gộp theo email.
-- Resource server xác minh access token dành cho chính API; authentication thành công vẫn phải qua authorization theo tenant, resource và trạng thái hiện tại.
-- Session của RP, token expiry, logout và revocation có vòng đời riêng; cần định nghĩa rõ cách thu hồi.
+- **OIDC validation** verifies authentication results against a trusted issuer, client, and transaction; decoding a JWT is not verification.
+- **ID tokens** are for the RP; **access tokens** are for resource servers; **refresh tokens** are for the token endpoint. Never use them interchangeably.
+- ID tokens must be verified for signature, algorithm, `iss`, `sub`, `aud`, `azp` when applicable, `exp`, `iat`, `nonce`, and `auth_time` when policy requires.
+- JWKS must be retrieved from the configured issuer. `kid` only helps select a key; unknown `kid` requires bounded refresh and must never cause the verifier to bypass signature checks.
+- `state`, `nonce`, and PKCE protect different parts of the authorization transaction; they must be verified against the right transaction and consumed once.
+- UserInfo `sub` must match ID token `sub`. Identity linking relies on `issuer + subject`, never automatic merging by email.
+- Resource servers verify access tokens intended for the API itself; successful authentication must still pass authorization based on tenant, resource, and current state.
+- RP sessions, token expiration, logout, and revocation have independent lifecycles; clearly define how revocation works.
 
-OIDC an toàn khi RP xác minh **ai phát hành token, token dành cho client nào, token thuộc giao dịch nào, khóa nào được tin và subject được ánh xạ ra sao**. Resource server tiếp tục xác minh access token và quyền trên tài nguyên của mình, nhờ đó kết quả đăng nhập liên kết không trở thành lối tắt vượt qua ranh giới bảo mật.
+OIDC is secure when the RP verifies **who issued the token, which client the token is for, which transaction the token belongs to, which keys are trusted, and how the subject is mapped**. Resource servers continue validating access tokens and permissions on their resources, ensuring federated login never becomes a shortcut bypassing security boundaries.

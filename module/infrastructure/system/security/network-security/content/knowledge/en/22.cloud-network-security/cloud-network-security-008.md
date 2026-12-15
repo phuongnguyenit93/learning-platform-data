@@ -1,50 +1,50 @@
-# Transit gateway và mô hình hub-and-spoke: kiến trúc định tuyến an toàn trong cloud
+# Transit Gateway and Hub-and-Spoke Model: Secure Cloud Routing Architecture
 
-**Hub-and-spoke** là mô hình tổ chức mạng theo một vùng trung tâm (**hub**) kết nối với nhiều mạng vệ tinh (**spoke**). Trong môi trường cloud, hub thường là nơi tập trung kết nối hybrid, kiểm tra lưu lượng, dịch vụ mạng dùng chung hoặc điều phối định tuyến; các spoke là những VPC/VNet, nhóm ứng dụng, tài khoản, subscription hoặc môi trường sản xuất/kiểm thử có ranh giới riêng. **Transit gateway** là loại thành phần cung cấp khả năng trung chuyển/định tuyến giữa nhiều kết nối; tùy nhà cung cấp, nó có thể là dịch vụ managed, virtual network hub hoặc tập thiết bị mạng ảo.
+**Hub-and-spoke** is a network organization model structured around a central zone (**hub**) connecting multiple satellite networks (**spokes**). In cloud environments, the hub typically centralizes hybrid connectivity, traffic inspection, shared network services, or routing orchestration; the spokes are VPCs/VNets, application groups, accounts, subscriptions, or production/testing environments with separate boundaries. A **transit gateway** is a component providing transit/routing capabilities across multiple connections; depending on the provider, it may be a managed service, virtual network hub, or set of virtual network appliances.
 
-Trong chương **Bảo mật mạng cloud** của học phần **SECURITY_NETWORK_SECURITY**, thiết kế hub-and-spoke phải giải quyết đồng thời **reachability** (gói tin có đường đến hay không), **segmentation** (vùng nào được kết nối), **security enforcement** (luồng nào thực sự được phép), **resilience** (khả năng phục hồi khi lỗi) và **observability** (chứng minh đường đi và quyết định an ninh). Mạng trung tâm có thể đơn giản hóa quản lý, nhưng cũng tạo ra **điểm tập trung rủi ro, chi phí và blast radius** nếu mọi spoke được kết nối mà không có chính sách rõ.
+Within the **Cloud Network Security** chapter of the **SECURITY_NETWORK_SECURITY** module, hub-and-spoke design must simultaneously address **reachability** (whether packets have a path), **segmentation** (which zones are connected), **security enforcement** (which flows are actually permitted), **resilience** (recovery capability upon failure), and **observability** (proving actual paths and security decisions). A central hub can simplify management, yet also creates a **concentrated point of risk, cost, and blast radius** if every spoke is connected without clear policies.
 
-Bài học trình bày kiến trúc tham chiếu, đặc điểm của AWS Transit Gateway, các mô hình tương ứng tại Azure và Google Cloud, cách thiết kế bảng định tuyến, phân đoạn và inspection, kết nối hybrid, high availability, kiểm thử cả luồng được phép và bị cấm, cũng như quy trình ứng phó sự cố. Ví dụ IP sử dụng dải tài liệu/private; cấu hình YAML và bảng route là **pseudopolicy cho học tập**, không phải cấu hình có thể áp dụng trực tiếp cho một nhà cung cấp. Các chức năng cụ thể phụ thuộc phiên bản dịch vụ, loại attachment, khu vực triển khai và chính sách nhà cung cấp.
+This lesson presents reference architectures, characteristics of AWS Transit Gateway, corresponding models in Azure and Google Cloud, routing-table design, segmentation and inspection, hybrid connectivity, high availability, testing both allowed and denied flows, and incident response procedures. Example IPs use documentation/private ranges; YAML configs and route tables are **pseudopolicy for study**, not configurations directly applicable to any specific provider. Exact capabilities depend on service version, attachment type, deployment region, and provider policies.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **hub, spoke, attachment, transit router, route domain, next hop** và trust boundary trong cloud.
-2. So sánh mô hình **full mesh, point-to-point peering, hub-and-spoke và managed transit** theo quy mô và rủi ro.
-3. Mô tả cách **route table association, route propagation và static route** ảnh hưởng tới khả năng kết nối trong AWS Transit Gateway.
-4. Phân biệt **định tuyến thành công** với **được phép truy cập**; biết nơi cần firewall/SG/NACL/identity policy.
-5. Thiết kế **prod/dev/management/shared-services isolation** và chống vô tình tạo đường east–west.
-6. Hiểu cơ chế **centralized inspection** qua firewall/NVA và nguy cơ **asymmetric routing** với thiết bị stateful.
-7. Lập kế hoạch **ingress, egress, NAT, DNS, IPv6, private endpoints và kết nối on-premises**.
-8. Đánh giá **dynamic routing, BGP advertisement/withdrawal, overlapping CIDR và route leaks**.
-9. Phân tích **multi-AZ, multi-region, HA, failover/failback và failure domain**.
-10. Xây inventory, kiểm soát IAM/control plane, log/metrics, ma trận thử nghiệm và runbook có thể kiểm chứng.
+1. Explain **hub, spoke, attachment, transit router, route domain, next hop**, and trust boundaries in the cloud.
+2. Compare **full mesh, point-to-point peering, hub-and-spoke, and managed transit** models by scale and risk.
+3. Describe how **route table association, route propagation, and static routes** affect connectivity in AWS Transit Gateway.
+4. Distinguish **successful routing** from **permitted access**, knowing where firewalls, SGs, NACLs, and identity policies belong.
+5. Design **prod/dev/management/shared-services isolation** and prevent unintended east–west paths.
+6. Understand **centralized inspection** through firewalls/NVAs and the risk of **asymmetric routing** with stateful appliances.
+7. Plan **ingress, egress, NAT, DNS, IPv6, private endpoints, and on-premises connectivity**.
+8. Evaluate **dynamic routing, BGP advertisement/withdrawal, overlapping CIDRs, and route leaks**.
+9. Analyze **multi-AZ, multi-region, HA, failover/failback, and failure domains**.
+10. Build inventories, IAM/control-plane controls, logs/metrics, verifiable test matrices, and runbooks.
 
-## 2. Hub-and-spoke giải quyết vấn đề gì?
+## 2. What problem does hub-and-spoke solve?
 
-Giả sử doanh nghiệp có 20 VPC: một số phục vụ ứng dụng production, số khác là development, security, analytics và shared services. Nếu kết nối trực tiếp từng cặp mạng theo mô hình full mesh, số cặp có thể tăng rất nhanh.
+Suppose an enterprise has 20 VPCs: some serve production applications, while others cover development, security, analytics, and shared services. Connecting each pair directly in a full mesh causes the number of links to grow rapidly.
 
-Với N mạng, số cặp kết nối trong **full mesh hoàn chỉnh** là:
+For $N$ networks, the number of links in a **complete full mesh** is:
 
 \[
 E = \frac{N(N-1)}{2}
 \]
 
-Ví dụ 20 mạng có tối đa 190 cặp kết nối trực tiếp; 20 spoke nối một hub thường có khoảng 20 quan hệ kết nối spoke–hub ở mức logic, dù kiến trúc thực tế còn cần attachments/route tables, liên kết dự phòng, NAT và kiểm soát riêng.
+For instance, 20 networks yield up to 190 direct peering pairs; connecting 20 spokes to one hub typically requires roughly 20 spoke–hub logical relationships, though production architectures also need dedicated attachments/route tables, redundant links, NAT, and separate controls.
 
-### 2.1. Ba mô hình kết nối
+### 2.1. Three connectivity models
 
-| Mô hình | Đặc trưng | Ưu điểm | Hạn chế |
+| Model | Characteristics | Advantages | Limitations |
 |---|---|---|---|
-| **Isolated VPC/VNet** | Không có đường liên mạng trực tiếp | Blast radius nhỏ, dễ xác định trust boundary | Khó chia sẻ dịch vụ |
-| **Full mesh/peering point-to-point** | Nhiều kết nối giữa từng cặp | Đường đi rõ cho một số hệ thống nhỏ | Route/peering tăng theo số mạng, governance phức tạp |
-| **Hub-and-spoke** | Spokes tập trung qua transit hub | Quản lý hybrid, shared services và policy tập trung hơn | Hub thành điểm phụ thuộc, route leaks/inspection bottleneck |
-| **Regional/multi-region managed transit** | Nhà cung cấp hỗ trợ định tuyến trung tâm và mạng liên vùng | Giảm vận hành router/NVA thủ công trong scope được hỗ trợ | Chi phí, giới hạn tính năng và scope có thể khác từng vùng |
+| **Isolated VPC/VNet** | No direct inter-network links | Small blast radius, clear trust boundaries | Harder to share services |
+| **Full mesh / point-to-point peering** | Many links between individual pairs | Explicit paths for small systems | Routes/peerings grow with network count; complex governance |
+| **Hub-and-spoke** | Spokes converge through a transit hub | More centralized hybrid, shared services, and policy management | Hub becomes a dependency point; route leaks/inspection bottlenecks |
+| **Regional/multi-region managed transit** | Provider supports centralized routing and inter-region networking | Reduces manual router/NVA ops within supported scope | Costs, feature limits, and scope vary by region |
 
-**Full mesh không mặc định “ít an toàn”, hub-and-spoke không mặc định “an toàn hơn”.** Mức an toàn phụ thuộc route permissions, identity policies, visibility và operational discipline.
+**Full mesh is not automatically "less secure", nor is hub-and-spoke automatically "more secure".** Actual security depends on route permissions, identity policies, visibility, and operational discipline.
 
-### 2.2. Kiến trúc khái niệm
+### 2.2. Conceptual architecture
 
 ~~~mermaid
 flowchart TB
@@ -59,146 +59,146 @@ flowchart TB
     HUB -.Flow/route metadata.-> SOC
 ~~~
 
-Sơ đồ chỉ thể hiện topology logic. **Một đường vẽ tới hub không có nghĩa các spoke được phép kết nối lẫn nhau**. Quyết định còn phụ thuộc route table, propagation, firewall và chính sách ở destination.
+This diagram illustrates logical topology only. **A line drawn to the hub does not mean spokes are allowed to connect to each other.** Actual decisions depend on route tables, propagation, firewalls, and destination policies.
 
-## 3. Từ vựng cốt lõi: phải tách ba loại quyết định
+## 3. Core vocabulary: separating three types of decisions
 
-Một gói từ Production Spoke muốn đến Database Spoke thường cần:
+A packet from the Production Spoke trying to reach the Database Spoke typically requires:
 
-1. **Source route:** bảng route trong VPC/subnet/virtual network biết next hop tới transit.
-2. **Transit route:** transit hub nhận packet tại attachment và chọn next hop theo route domain/table được gắn.
-3. **Destination route:** spoke đích có đường trả lời về source, qua transit hoặc policy tương đương.
-4. **Security control:** firewall, security group, network ACL, workload identity hoặc application auth thực thi quyền.
-5. **Operational state:** attachments, tunnels, AZ, appliances và các dependency đang hoạt động.
+1. **Source route:** the VPC/subnet/virtual network route table knows the next hop toward transit.
+2. **Transit route:** the transit hub receives the packet at the attachment and picks the next hop per the attached route domain/table.
+3. **Destination route:** the target spoke has a return path back to the source, via transit or an equivalent policy.
+4. **Security control:** firewalls, security groups, network ACLs, workload identities, or application auth enforce permissions.
+5. **Operational state:** attachments, tunnels, AZs, appliances, and dependencies are healthy.
 
-Nếu chỉ có bước 1–3, mạng có thể **routable nhưng không authorized**. Nếu chỉ có ACL allow mà thiếu route, ứng dụng vẫn timeout.
+With only steps 1–3, the network may be **routable but unauthorized**. With an allow ACL but missing routes, the application still times out.
 
-### 3.1. Các khái niệm
+### 3.1. Key concepts
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Hub** | Thành phần/trust domain trung tâm cho transit, inspection hoặc dịch vụ dùng chung |
-| **Spoke** | Mạng vệ tinh có address space, workload, policy và owner riêng |
-| **Attachment/connection** | Mối nối giữa mạng/spoke/VPN/peering và transit hub |
-| **Route table / route domain** | Tập quy tắc xác định next hop cho traffic thuộc một miền |
-| **Association** | Gắn một attachment với route table dùng để **tra cứu** tuyến cho traffic đi vào từ attachment đó, theo semantics dịch vụ |
-| **Propagation** | Đưa tuyến học được của attachment vào một hoặc nhiều route tables đã chọn, khi dịch vụ hỗ trợ |
-| **Static route** | Tuyến do cấu hình quản trị tạo, không tự thay đổi theo BGP hoặc attachment propagation |
-| **Blackhole/discard** | Tuyến nhằm loại bỏ traffic khớp policy |
-| **Transitive connectivity** | A có thể đi qua một router/hub để đến C, không nhất thiết cần direct A–C peer |
-| **Inspection hop** | Điểm firewall/NVA/WAF/IDS hoặc security service cần đi qua trước đích |
-| **Return path** | Đường ngược từ đích về nguồn, rất quan trọng cho stateful session |
+| **Hub** | Central component/trust domain for transit, inspection, or shared services |
+| **Spoke** | Satellite network with its own address space, workloads, policies, and owner |
+| **Attachment/connection** | Link between a network/spoke/VPN/peering and the transit hub |
+| **Route table / route domain** | Rule set determining next hops for traffic belonging to a domain |
+| **Association** | Binds an attachment to a route table used to **look up** routes for traffic entering from that attachment, per service semantics |
+| **Propagation** | Installs routes learned from an attachment into selected route tables, where supported by the service |
+| **Static route** | Administratively configured route that does not change automatically via BGP or attachment propagation |
+| **Blackhole/discard** | Route intended to drop matching traffic per policy |
+| **Transitive connectivity** | A can traverse an intermediate router/hub to reach C without needing a direct A–C peer |
+| **Inspection hop** | Firewall/NVA/WAF/IDS or security service point that traffic must traverse before destination |
+| **Return path** | Reverse path from destination back to source, critical for stateful sessions |
 
-**Tên thuật ngữ có thể giống nhau nhưng semantics khác nhau giữa AWS, Azure và GCP.** Không mang nguyên bảng lệnh hoặc giới hạn của một cloud sang cloud khác.
+**Terms may share the same name yet carry different semantics across AWS, Azure, and GCP.** Do not copy command tables or constraints from one cloud verbatim to another.
 
-## 4. Những dạng hub khác nhau
+## 4. Different types of hubs
 
-Một hub có thể chứa nhiều vai trò, nhưng nên phân biệt:
+One hub may combine several roles, though it helps to distinguish them:
 
-- **Routing hub:** xử lý định tuyến L3 giữa VPC/VNet, VPN và các kết nối khác.
-- **Inspection hub:** chứa network firewall, NVA hoặc hệ thống giám sát được phép xử lý traffic.
-- **Shared services hub:** DNS, directory, bastion/jump host, proxy, observability, artifact services.
-- **Hybrid connectivity hub:** nơi nối cloud với data center/chi nhánh qua VPN, đường riêng và BGP.
-- **Internet egress hub:** tập trung NAT/firewall/proxy cho traffic ra Internet.
-- **Remote-access hub:** VPN/ZTNA cho nhân viên/thiết bị; không nên mặc định cấp quyền đến mọi spoke.
+- **Routing hub:** handles L3 routing across VPCs/VNets, VPNs, and other links.
+- **Inspection hub:** hosts network firewalls, NVAs, or monitoring appliances authorized to inspect traffic.
+- **Shared services hub:** DNS, directory, bastion/jump hosts, proxies, observability, artifact services.
+- **Hybrid connectivity hub:** connects cloud to data centers/branches via VPNs, dedicated circuits, and BGP.
+- **Internet egress hub:** centralizes NAT/firewalls/proxies for outbound Internet traffic.
+- **Remote-access hub:** VPN/ZTNA for employees/devices; must never grant default access to every spoke.
 
-Có thể đặt các vai trò trong một VPC/VNet hoặc tách riêng để giảm blast radius. Một **shared-services VPC** không nên trở thành nơi mọi workload có quyền quản trị chỉ vì được gắn vào hub.
+These roles can live in one VPC/VNet or be separated to shrink blast radius. A **shared-services VPC** must not become a place where every workload gains admin reach simply because it is attached to the hub.
 
-### 4.1. Tập trung không đồng nghĩa đi qua firewall
+### 4.1. Centralization does not mean traffic traverses a firewall
 
-Nếu mọi spoke gắn transit hub nhưng route cho phép **Spoke A → Spoke B trực tiếp qua transit**, traffic có thể **không đi qua** inspection VPC/NVA dù inspection VPC cũng gắn hub. Phải chứng minh cụ thể **tuyến nguồn, transit decision, appliance path và return path**.
+If every spoke attaches to the transit hub while routes allow **Spoke A → Spoke B directly via transit**, traffic may **bypass** the inspection VPC/NVA even though the inspection VPC is also hub-attached. You must explicitly prove the **source route, transit decision, appliance path, and return path**.
 
-## 5. AWS Transit Gateway: các thành phần cần hiểu
+## 5. AWS Transit Gateway: components to understand
 
-**AWS Transit Gateway (TGW)** là dịch vụ transit routing được quản lý, kết nối các mạng và attachment types được hỗ trợ. Các loại attachment phổ biến bao gồm **VPC**, **site-to-site VPN**, kết nối **Direct Connect qua thành phần tương ứng**, và **Transit Gateway peering**; khả năng và giới hạn cụ thể phải xác minh theo khu vực/tính năng.
+**AWS Transit Gateway (TGW)** is a managed transit routing service connecting supported networks and attachment types. Common attachment types include **VPC**, **site-to-site VPN**, **Direct Connect connections via the corresponding component**, and **Transit Gateway peering**; exact capabilities and limits must be verified per region and feature set.
 
 ### 5.1. TGW route tables
 
-Một TGW có thể có **nhiều transit gateway route tables** để tách các miền định tuyến logic.
+A TGW can have **multiple transit gateway route tables** to separate logical routing domains.
 
-- Traffic **đi vào TGW từ một attachment** được tra cứu theo **route table mà attachment được associate**.
-- Route của một attachment có thể được **propagate** tới các route tables được chọn nếu attachment/route type hỗ trợ.
-- Route tĩnh có thể được thêm cho những prefix cần thiết.
-- Một số kết nối/route types, chẳng hạn đường peering, cần quản trị tuyến tĩnh tùy tính năng, không suy rằng propagation tự động tồn tại.
-- **Blackhole routes** có thể được dùng để loại bỏ prefix không được phép trong chính sách tương ứng.
-- Default association/propagation khi tạo TGW/attachment là **một quyết định bảo mật**, phải rà soát theo cấu hình thực tế thay vì dựa vào giá trị mặc định.
+- Traffic **entering TGW from an attachment** is looked up in the **route table associated with that attachment**.
+- Routes from an attachment can be **propagated** to selected route tables if the attachment/route type supports it.
+- Static routes can be added for required prefixes.
+- Certain connections/route types, such as peering links, require explicit static route management depending on features—do not assume automatic propagation exists.
+- **Blackhole routes** can drop disallowed prefixes per policy.
+- Default association/propagation settings during TGW/attachment creation are **a security decision** and must be reviewed explicitly rather than left at defaults.
 
-Một attachment tại một thời điểm thường được **associate tới một TGW route table** để tra cứu khi traffic đi vào; route propagation là quyết định **riêng** và có thể tới nhiều tables theo hỗ trợ. Hai khái niệm không đồng nghĩa.
+An attachment at any given time is typically **associated with a single TGW route table** for ingress lookups; route propagation is a **separate** decision that may target multiple tables where supported. The two concepts are not synonymous.
 
-### 5.2. VPC route tables vẫn quan trọng
+### 5.2. VPC route tables still matter
 
-Một TGW attachment không tự làm mọi subnet trong VPC gửi traffic vào TGW. Cần kiểm tra:
-- Route table của **subnet nguồn** có tuyến tới prefix đích qua TGW hay không.
-- Attachment được cấu hình cho những Availability Zones/subnets phù hợp.
-- Security groups/NACL chặn hay cho phép traffic.
-- Địa chỉ của đích thuộc prefix được TGW/VPC route đúng.
-- Return route tại destination spoke/hub có hợp lệ không.
-- Appliance firewall có interface/route và connection state đúng không.
+A TGW attachment does not automatically steer traffic from every subnet in a VPC into the TGW. Verify:
+- Does the **source subnet's** route table have a route to the destination prefix pointing to the TGW?
+- Is the attachment configured across the proper Availability Zones/subnets?
+- Do security groups/NACLs allow or block the traffic?
+- Does the destination address fall under the expected TGW/VPC routes?
+- Is the return route in the destination spoke/hub valid?
+- Does the firewall appliance have the right interfaces, routes, and connection state?
 
-**Tuyến trong TGW và tuyến trong VPC là hai lớp cấu hình độc lập.** Có route ở một lớp nhưng không có lớp kia thường dẫn đến timeout mà dashboard attachment vẫn báo available.
+**Routes inside TGW and routes inside a VPC are two independent configuration layers.** Having routes in one layer without the other commonly causes timeouts even while the attachment dashboard reports available.
 
-### 5.3. Attachment state không chứng minh application connectivity
+### 5.3. Attachment state does not prove application connectivity
 
-Một TGW attachment ở trạng thái sẵn sàng chỉ chứng minh một số điều kiện control plane/data plane đã đạt. Nó không chứng minh:
-- Route của source subnet đã tồn tại.
-- Transit lookup chọn đúng next hop.
-- Security group/ACL cho phép cổng yêu cầu.
-- Firewall inspection đã kiểm tra cả hai chiều.
-- DNS resolver/endpoint hoạt động.
-- Database/API chấp nhận credential và request.
+A TGW attachment in an available state proves only that certain control-plane/data-plane preconditions are met. It does not prove:
+- Source subnet routes exist.
+- Transit lookups select the expected next hop.
+- Security groups/ACLs permit the required port.
+- Firewall inspection checked both directions.
+- DNS resolvers/endpoints are functional.
+- The database/API accepts credentials and requests.
 
-**Không đánh dấu test PASS chỉ vì attachment active hoặc BGP session Established.**
+**Never mark a test PASS merely because an attachment is active or BGP is Established.**
 
-## 6. Route table association và propagation
+## 6. Route table association and propagation
 
-Đây là phần dễ nhầm nhất khi thiết kế TGW.
+This is the most frequently misunderstood part of TGW design.
 
-Giả định có ba spoke:
-- **Prod**: 10.70.0.0/16.
-- **Dev**: 10.71.0.0/16.
-- **Shared**: 10.80.0.0/16.
+Assume three spokes:
+- **Prod**: `10.70.0.0/16`.
+- **Dev**: `10.71.0.0/16`.
+- **Shared**: `10.80.0.0/16`.
 
-Nếu mọi attachment được associate cùng một table và propagate tất cả prefixes vào table đó, các spoke **có thể có đường định tuyến** tới nhau (nếu VPC routes và controls còn lại cho phép). Đây là một dạng **route domain rộng** có thể trái mục tiêu cô lập Prod–Dev.
+If every attachment associates with the same route table and propagates all prefixes into it, spokes **may gain routing paths** to each other (assuming VPC routes and remaining controls allow it). This forms a **broad route domain** that can violate Prod–Dev isolation goals.
 
-### 6.1. Ví dụ logic trước khi áp security inspection
+### 6.1. Logical example prior to security inspection
 
-| Attachment nguồn | TGW association | Table có route tới | Ý định |
+| Source attachment | TGW association | Table contains routes to | Intent |
 |---|---|---|---|
-| Prod | RT_PROD | Shared DNS/approved services, on-prem cần thiết | Chỉ những đích được duyệt |
-| Dev | RT_DEV | Shared dev tooling, không chứa Prod CIDR | Chặn Dev→Prod ở lớp routing |
-| Shared | RT_SHARED | Prod/Dev theo quyền thực tế | Tránh tự động mở mọi chiều |
-| Management | RT_MGMT | Bastion/management endpoints | Chỉ nhóm quản trị được cấp |
-| Inspection | RT_INSPECT | Các spoke cần được kiểm tra sau firewall | Không tạo vòng lặp inspection |
+| Prod | `RT_PROD` | Shared DNS/approved services, needed on-prem | Only approved destinations |
+| Dev | `RT_DEV` | Shared dev tooling, excluding Prod CIDRs | Block Dev→Prod at routing layer |
+| Shared | `RT_SHARED` | Prod/Dev per actual authorization | Avoid blindly opening all directions |
+| Management | `RT_MGMT` | Bastion/management endpoints | Authorized admin groups only |
+| Inspection | `RT_INSPECT` | Spokes requiring post-firewall routing | Prevent inspection loops |
 
-Mô tả trên là **mục tiêu topology**, chưa đủ để deploy vì phải xét route từng VPC, firewall/appliance next hop, prefix specificity, topology hybrid và default route.
+The description above expresses **topology intent** and is not yet deployable without analyzing per-VPC routes, firewall/appliance next hops, prefix specificity, hybrid links, and default routes.
 
-### 6.2. Association quyết định table vào; propagation quyết định học route
+### 6.2. Association determines the ingress table; propagation determines learned routes
 
 ~~~mermaid
 flowchart LR
     A[Spoke Prod attachment] -->|Associate| T1[RT_PROD]
     B[Spoke Dev attachment] -->|Associate| T2[RT_DEV]
-    S[Shared attachment] -->|Propagate theo policy| T1
-    S -->|Propagate theo policy| T2
-    T1 -->|Chỉ destination hợp lệ| X[Next hop]
-    T2 -.Không có route Prod.-> DENY[No route / blackhole]
+    S[Shared attachment] -->|Propagate per policy| T1
+    S -->|Propagate per policy| T2
+    T1 -->|Only valid destinations| X[Next hop]
+    T2 -.No Prod route.-> DENY[No route / blackhole]
 ~~~
 
-Không được nghĩ **“Prod propagate vào RT_SHARED”** tức Prod đã sử dụng RT_SHARED khi gửi packet. Attachment source dùng **associated table** của nó, không tự chuyển table theo route destination. Tương tự, một prefix xuất hiện trong nhiều tables không đồng nghĩa mọi attachment đều có thể dùng prefix đó.
+Never assume **"Prod propagates into RT_SHARED"** means Prod uses `RT_SHARED` when sending packets. Source attachments always consult their **associated table**, never switching tables based on the destination's route. Likewise, a prefix appearing in multiple tables does not mean every attachment can use that prefix.
 
-### 6.3. Static routes và prefix priority
+### 6.3. Static routes and prefix priority
 
-Khi nhiều tuyến có thể khớp destination, router thường áp **longest prefix match** cùng các quy tắc ưu tiên khác của dịch vụ. Do đó một route tổng hợp 10.0.0.0/8 có thể bị một route cụ thể 10.70.0.0/16 hoặc 10.70.10.0/24 lấn át.
+When multiple routes match a destination, routers generally apply **longest-prefix match** alongside service-specific precedence rules. Consequently, a summary route `10.0.0.0/8` can be overridden by a more specific `10.70.0.0/16` or `10.70.10.0/24` route.
 
-**Không chỉ so default route hoặc tổng hợp CIDR.** Khi điều tra một luồng, luôn kiểm tra **prefix cụ thể nhất thực tế đang có** và next hop sau mọi quy tắc priority của nhà cung cấp.
+**Do not inspect only default routes or summary CIDRs.** When investigating a flow, always inspect the **most specific active prefix** and effective next hop after all provider priority rules.
 
-### 6.4. Route propagation không phải firewall rule
+### 6.4. Route propagation is not a firewall rule
 
-Một route được propagate cho phép transit route table biết nơi đến prefix, nhưng không nhất thiết cấp quyền truy cập. Ngược lại, bỏ route có thể tạo cô lập L3, song không thay thế firewall/identity vì có thể tồn tại **đường khác** như VPC peering, PrivateLink, service endpoint, endpoint proxy hoặc kết nối ngoài transit.
+A propagated route tells the transit route table how to reach a prefix, not whether access is authorized. Conversely, omitting a route offers L3 isolation yet cannot replace firewalls/identity, because **alternate paths** may exist such as VPC peering, PrivateLink, service endpoints, endpoint proxies, or off-transit connections.
 
-## 7. Phân tích đường đi của một luồng
+## 7. Tracing the path of a flow
 
-Giả sử Prod App tại **10.70.12.10** cần gọi Shared DNS tại **10.80.1.53**.
+Suppose Prod App at **`10.70.12.10`** needs to query Shared DNS at **`10.80.1.53`**.
 
 ~~~mermaid
 sequenceDiagram
@@ -207,170 +207,170 @@ sequenceDiagram
     participant T as Transit Hub
     participant S as Shared VPC router
     participant D as DNS 10.80.1.53
-    A->>V: DNS request theo policy
-    V->>T: Next hop tới 10.80.0.0/16
-    T->>S: Lookup RT_PROD và forwarding
-    S->>D: NACL/SG/host policy cho phép
+    A->>V: DNS request per policy
+    V->>T: Next hop to 10.80.0.0/16
+    T->>S: RT_PROD lookup and forwarding
+    S->>D: NACL/SG/host policy permits
     D-->>S: DNS response
-    S-->>T: Route trả về 10.70.0.0/16
-    T-->>V: Lookup RT_SHARED và forwarding
-    V-->>A: Response theo return path
+    S-->>T: Return route to 10.70.0.0/16
+    T-->>V: RT_SHARED lookup and forwarding
+    V-->>A: Response via return path
 ~~~
 
-Để phép thử thành công, phải có **cả hai chiều**:
-- Source subnet route đưa prefix 10.80.0.0/16 tới hub.
-- RT_PROD có tuyến tới Shared attachment.
-- Destination subnet/host chấp nhận traffic.
-- Shared subnet có tuyến trả về 10.70.0.0/16 qua hub.
-- RT_SHARED có tuyến về Prod attachment.
-- SG/NACL/host ACL, firewall, identity và DNS server cho phép.
-- Nếu có centralized inspection, **tuyến hai chiều phải đi qua điểm kiểm tra theo policy**.
+For the test to succeed, **both directions** must align:
+- Source subnet route sends `10.80.0.0/16` toward the hub.
+- `RT_PROD` has a route to the Shared attachment.
+- Destination subnet/host accepts the traffic.
+- Shared subnet has a return route for `10.70.0.0/16` via the hub.
+- `RT_SHARED` has a route back to the Prod attachment.
+- SGs/NACLs/host ACLs, firewalls, identity checks, and DNS server policies allow it.
+- If centralized inspection is used, **both directions must traverse the inspection point per policy**.
 
 ### 7.1. Reachability, authentication, authorization
 
-Với một API/DB thay vì DNS:
-- **Reachability:** packet đến đúng endpoint.
-- **Transport authentication:** TLS/mTLS xác minh server/service identity.
-- **Application authorization:** user hoặc workload có quyền thực hiện thao tác.
-- **Data authorization:** chỉ được đọc/ghi dữ liệu thuộc phạm vi.
+For an API or DB rather than DNS:
+- **Reachability:** packets reach the intended endpoint.
+- **Transport authentication:** TLS/mTLS verifies server/service identity.
+- **Application authorization:** the user or workload is permitted to perform the operation.
+- **Data authorization:** reads/writes stay within allowed data scope.
 
-**Private connectivity không thay thế TLS/identity.** Một workload bên trong cloud vẫn có thể giả mạo request nếu API chỉ kiểm tra nguồn private IP.
+**Private connectivity does not replace TLS/identity.** An internal cloud workload can still spoof requests if an API checks only private source IPs.
 
-## 8. Transitive routing và blast radius
+## 8. Transitive routing and blast radius
 
-Mạng A peering với B không nhất thiết cho phép A đi qua B để đến C; nhiều mô hình **VPC/VNet peering không cung cấp transitive routing mặc định**. Một transit hub/virtual appliance được thiết kế để hỗ trợ nhiều kiểu trung chuyển, nhưng **transitivity phải được kiểm soát theo policy**.
+Network A peering with B does not inherently let A traverse B to reach C; many **VPC/VNet peering models do not provide transitive routing by default**. A transit hub or virtual appliance is engineered to support transit patterns, yet **transitivity must remain policy-controlled**.
 
-### 8.1. Rủi ro east–west mở quá rộng
+### 8.1. Risks of overly broad east–west connectivity
 
-Nếu Dev, Prod, Security Tools và Data Spokes đều có route tới nhau:
-- Một workload Dev bị chiếm có thể có đường mạng thử kết nối tới Prod.
-- Rủi ro lateral movement tăng nếu security groups/host firewalls có rule rộng.
-- API nội bộ có thể chỉ tin network location và bỏ identity.
-- Shared services có thể trở thành điểm pivot giữa các trust domains.
-- Sự cố route table hoặc prefix advertisement có blast radius trên nhiều accounts.
+If Dev, Prod, Security Tools, and Data Spokes all route to each other:
+- A compromised Dev workload gains a network path to probe Prod.
+- Lateral movement risk grows if security groups or host firewalls have broad rules.
+- Internal APIs may trust network location and omit identity checks.
+- Shared services can become pivot points across trust domains.
+- A route-table or prefix-advertisement mistake carries multi-account blast radius.
 
-### 8.2. Phân vùng theo rủi ro
+### 8.2. Risk-based partitioning
 
-Một chiến lược có thể dùng:
-- **RT_PROD**: ứng dụng production và dịch vụ dùng chung được duyệt.
-- **RT_DEV**: development và môi trường test, không có route Prod.
-- **RT_MGMT**: đường vào bastion/management.
-- **RT_PARTNER**: kết nối đối tác, chỉ các service endpoints cần thiết.
-- **RT_INSPECTION**: domain sau khi traffic qua firewall.
-- **RT_HYBRID**: chỉ prefixes cần thiết đến data center, không tự quảng bá mọi subnet.
+One strategy uses:
+- **`RT_PROD`**: production apps and approved shared services.
+- **`RT_DEV`**: development and test environments, with no Prod routes.
+- **`RT_MGMT`**: paths to bastion/management endpoints.
+- **`RT_PARTNER`**: partner connections, limited to required service endpoints.
+- **`RT_INSPECTION`**: post-firewall routing domain.
+- **`RT_HYBRID`**: only necessary prefixes toward data centers, without advertising every subnet automatically.
 
-Không cần đúng số lượng này. Mỗi route table làm tăng chi phí vận hành; **ít tables nhưng có kiểm soát rõ** đôi khi tốt hơn quá nhiều bảng không ai sở hữu.
+Exact counts vary. Each route table adds operational overhead; **fewer well-governed tables** are often better than proliferating unowned tables.
 
-### 8.3. Không tin mô hình “allow all internal”
+### 8.3. Reject the "allow all internal" model
 
-Một route 10.0.0.0/8 hoặc 0.0.0.0/0 tới transit có thể vô tình tạo đường đến nhiều spoke hoặc Internet egress. Nếu toàn bộ private address space được quảng bá mà security policy thiếu phân đoạn, “mạng nội bộ” trở thành một miền tin cậy quá lớn.
+Routing `10.0.0.0/8` or `0.0.0.0/0` to transit can unintentionally open paths to many spokes or Internet egress. Advertising the whole private space without segmented security policies turns the "internal network" into an oversized trust domain.
 
-**Cơ chế mặc định nên là deny theo yêu cầu nghiệp vụ**, sau đó mở các prefixes/ports/identities thật sự cần, có owner và audit.
+**Default behavior should deny unless required by business use cases**, opening only specific prefixes, ports, and identities with clear owners and audits.
 
-## 9. Thiết kế route domains cho Prod, Dev và Shared
+## 9. Designing route domains for Prod, Dev, and Shared
 
-Giả định:
+Assume:
 
-| Spoke/Vùng | CIDR | Ý nghĩa |
+| Spoke/Zone | CIDR | Purpose |
 |---|---|---|
-| Production App | 10.70.0.0/16 | Ứng dụng sản xuất |
-| Development | 10.71.0.0/16 | Test/dev |
-| Shared Services | 10.80.0.0/16 | DNS, directory, artifact mirror |
-| Management | 10.90.0.0/16 | Bastion, admin agents |
-| Inspection | 10.95.0.0/16 | Firewall và security services |
-| On-premises | 172.20.0.0/16 | Data center doanh nghiệp |
+| Production App | `10.70.0.0/16` | Production applications |
+| Development | `10.71.0.0/16` | Test/dev |
+| Shared Services | `10.80.0.0/16` | DNS, directory, artifact mirror |
+| Management | `10.90.0.0/16` | Bastion, admin agents |
+| Inspection | `10.95.0.0/16` | Firewalls and security services |
+| On-premises | `172.20.0.0/16` | Enterprise data center |
 
-### 9.1. Ma trận reachability mục tiêu
+### 9.1. Target reachability matrix
 
-| Nguồn → Đích | Prod | Dev | Shared | Mgmt | On-prem |
+| Source → Destination | Prod | Dev | Shared | Mgmt | On-prem |
 |---|---|---|---|---|---|
-| Prod | Theo app segmentation | **Deny** | Chỉ DNS/dịch vụ cần | Chỉ agent/management đã phê duyệt | Các prefix được duyệt |
-| Dev | **Deny** | Theo dev policy | Chỉ dev tooling | Hạn chế | Chỉ lab services cần |
-| Shared | Không tự all-access | Không tự all-access | Theo owner | Chỉ vận hành | Hạn chế |
-| Mgmt | Chỉ qua bastion/RBAC | Theo admin role | Quản trị cần thiết | Theo admin | Qua kênh quản trị |
-| On-prem | Chỉ dịch vụ được công bố | Thường deny hoặc hẹp | Chỉ dịch vụ hybrid | Chỉ admin path | Theo mạng nội bộ |
+| Prod | Per app segmentation | **Deny** | DNS/needed services only | Approved agents/mgmt only | Approved prefixes |
+| Dev | **Deny** | Per dev policy | Dev tooling only | Restricted | Needed lab services only |
+| Shared | No automatic all-access | No automatic all-access | Per owner | Operations only | Restricted |
+| Mgmt | Via bastion/RBAC only | Per admin role | Required administration | Per admin policy | Via admin channel |
+| On-prem | Published services only | Usually deny or narrow | Hybrid services only | Admin path only | Per internal network |
 
-Bảng trên là **policy intent**. Để đạt được, phải kết hợp:
-- Route table association/propagation hoặc route domain isolation.
-- Firewall policy theo source/destination/port.
-- Security group và host authorization.
-- Workload identity, mTLS hoặc application authentication.
-- Chặn đường phụ bypass transit.
-- Positive và **negative connectivity tests**.
+This table states **policy intent**. Achieving it requires combining:
+- Route table associations/propagations or route-domain isolation.
+- Firewall policies by source, destination, and port.
+- Security groups and host authorization.
+- Workload identity, mTLS, or application authentication.
+- Eliminating side paths bypassing transit.
+- Positive and **negative connectivity tests**.
 
-### 9.2. Route-based isolation và firewall-based isolation
+### 9.2. Route-based isolation vs. firewall-based isolation
 
-**Không có route** tới Prod từ RT_DEV là một lớp cô lập tốt, nhưng vẫn cần kiểm tra alternate connectivity. **Firewall deny** giữa hai CIDR là lớp khác, giúp ngăn luồng khi routing vô tình thay đổi. Có thể kết hợp hai lớp để phòng lỗi cấu hình.
+Having **no route** to Prod in `RT_DEV` provides strong L3 isolation, though alternate paths must still be checked. A **firewall deny** between two CIDRs adds another defense layer if routing accidentally shifts. Combining both guards against configuration errors.
 
-Cần hiểu giới hạn: việc một **route table không có prefix Prod** không chứng minh một dev service không gọi được Prod thông qua **shared proxy, private endpoint hoặc API gateway**; các đường đó cần identity và authorization riêng.
+Understand the limit: a **route table lacking Prod prefixes** does not stop a dev service from reaching Prod through a **shared proxy, private endpoint, or API gateway**; those paths need dedicated identity and authorization controls.
 
-## 10. Centralized inspection: vì sao khó hơn “thêm firewall vào hub”?
+## 10. Centralized inspection: why is it harder than "putting a firewall in the hub"?
 
-Một **inspection VPC/VNet** thường chứa firewall hoặc **Network Virtual Appliance (NVA)** để kiểm tra east–west, north–south hoặc hybrid traffic. Kiến trúc mong muốn:
+An **inspection VPC/VNet** typically hosts firewalls or **Network Virtual Appliances (NVAs)** inspecting east–west, north–south, or hybrid traffic. Target architecture:
 
 ~~~mermaid
 flowchart LR
     A[Prod Spoke] -->|Transit hop| F[Inspection Firewall]
-    F -->|Sau policy| B[Shared/On-prem Spoke]
+    F -->|After policy| B[Shared/On-prem Spoke]
     B -->|Return path| F
     F -->|Return path| A
     F -.Rule, session & threat logs.-> SOC[SIEM]
 ~~~
 
-Hình là **đường logic được phép**, không phải mô tả định tuyến tự sinh khi attachment mới được tạo.
+This depicts the **intended logical path**, not routing generated automatically when creating a new attachment.
 
-### 10.1. Vì sao routing symmetry quan trọng?
+### 10.1. Why routing symmetry matters
 
-Một **stateful firewall** theo dõi trạng thái của kết nối. Nếu packet đi **A → firewall X → B** nhưng response đi **B → firewall Y → A** mà X/Y không chia sẻ state, response có thể bị drop. Ngay cả khi đều đi qua một nhóm firewall, load balancing, AZ placement, NAT và session affinity vẫn ảnh hưởng stateful inspection.
+A **stateful firewall** tracks connection state. If requests go **A → Firewall X → B** while responses return **B → Firewall Y → A** and X/Y do not share state, return packets can be dropped. Even behind a single firewall fleet, load balancing, AZ placement, NAT, and session affinity all affect stateful inspection.
 
 ~~~text
-Đường đi:
+Forward path:
 Prod -> TGW -> Firewall A -> TGW -> Shared
 
-Đường về sai:
+Broken return path:
 Shared -> TGW -> Firewall B -> TGW -> Prod
 
-Hậu quả có thể:
-- Response bị stateful firewall drop.
-- Session không ổn định, reset/timeout bất thường.
-- Logs tại firewall không thấy đủ cả hai chiều.
+Possible consequences:
+- Response dropped by stateful firewall.
+- Unstable sessions, unexpected resets/timeouts.
+- Firewall logs fail to capture both directions.
 ~~~
 
 ### 10.2. AWS TGW appliance mode
 
-Trong một số mô hình **centralized inspection có stateful appliances**, AWS Transit Gateway có tùy chọn **appliance mode** trên **VPC attachment phù hợp** nhằm hỗ trợ giữ traffic của một flow theo đường AZ/appliance thiết kế. **Không nên diễn giải appliance mode là tự bật firewall, tự kiểm tra packet hoặc giải quyết mọi bất đối xứng**: còn route tables, appliance routing, attachment AZ, firewall scaling, NAT và return path.
+In certain **centralized inspection designs using stateful appliances**, AWS Transit Gateway offers an **appliance mode** option on **appropriate VPC attachments** to help keep bidirectional flow packets routed consistently with the designed AZ/appliance path. **Do not interpret appliance mode as enabling a firewall automatically, inspecting packets itself, or solving all asymmetry**: VPC route tables, appliance routing, attachment AZs, firewall scaling, NAT, and return paths still matter.
 
-Phải kiểm tra:
-- Attachment nào thực sự bật appliance mode.
-- Firewall deployment theo AZ và state management/HA.
-- Route từ spokes tới inspection attachment.
-- Route sau inspection tới đích và ngược lại.
-- Tác động của cross-AZ traffic và failover.
-- Vendor-specific guidance cho stateful appliances và TGW.
+Verify:
+- Which attachments actually have appliance mode enabled.
+- Multi-AZ firewall deployment and state synchronization/HA.
+- Routes from spokes to the inspection attachment.
+- Post-inspection routes to destinations and back.
+- Impact of cross-AZ traffic and failover events.
+- Vendor-specific guidance for stateful appliances with TGW.
 
-### 10.3. Vì sao inspection VPC có thể bị bypass?
+### 10.3. Why an inspection VPC can be bypassed
 
-Một mạng có thể có:
-- Route trực tiếp từ RT_PROD đến Shared attachment bên cạnh route qua inspection.
-- VPC peering song song hoặc private endpoint không qua hub.
-- Legacy VPN/direct connection đến đích.
-- CIDR cụ thể hơn định tuyến khác với route tổng.
-- Security group cho phép luồng mà firewall không quan sát được.
+A network might contain:
+- A direct route from `RT_PROD` to the Shared attachment alongside the inspection route.
+- Parallel VPC peering or private endpoints outside the hub.
+- Legacy VPN/direct links to destinations.
+- More specific CIDRs routing differently from summary routes.
+- Security groups permitting flows unmonitored by the firewall.
 
-**Kiểm tra cấu hình firewall không đủ**; phải chứng minh packet đi đúng **ingress, inspection và egress path** trong tất cả kịch bản cần bảo vệ.
+**Reading firewall configs is not enough**; you must prove packets traverse the intended **ingress, inspection, and egress path** across every protected scenario.
 
-### 10.4. Fail-open và fail-closed
+### 10.4. Fail-open vs. fail-closed
 
-- **Fail-closed:** khi inspection service không khả dụng, traffic được bảo vệ bị chặn; bảo toàn security boundary nhưng ảnh hưởng availability.
-- **Fail-open:** traffic vẫn có thể đi đường khác khi inspection lỗi; tăng availability có thể đánh đổi giảm kiểm soát.
+- **Fail-closed:** when inspection is unavailable, protected traffic is blocked; preserves security boundaries at the cost of availability.
+- **Fail-open:** traffic falls back to an alternate path when inspection fails; preserves availability by accepting reduced control.
 
-Lựa chọn phải được **phê duyệt theo dữ liệu/ứng dụng**, không để xảy ra ngẫu nhiên do một tuyến dự phòng rộng. Một hệ thống thanh toán và một dịch vụ public cache có thể có yêu cầu khác nhau.
+This choice must be **approved per data/application criticality**, never triggered accidentally via an overly broad fallback route. A payment system and a public cache service carry different requirements.
 
-## 11. Centralized egress và NAT
+## 11. Centralized egress and NAT
 
-Nhiều tổ chức đưa outbound Internet traffic từ workloads qua **egress VPC/VNet** có firewall, NAT, proxy, DNS filtering và logging.
+Many organizations steer outbound Internet traffic from workloads through an **egress VPC/VNet** housing firewalls, NAT, proxies, DNS filtering, and logging.
 
-### 11.1. Đường đi khái niệm
+### 11.1. Conceptual path
 
 ~~~mermaid
 flowchart LR
@@ -384,242 +384,242 @@ flowchart LR
     TGW --> APP
 ~~~
 
-Thực tế tuyến có thể qua subnet/IGW và các hop khác; cần tuân thủ yêu cầu cụ thể của cloud provider.
+Actual packet hops pass through subnets, IGWs, and provider-specific constructs; always follow exact cloud provider routing requirements.
 
-### 11.2. Những điều phải kiểm chứng
+### 11.2. What must be verified
 
-- Source spoke có **default route 0.0.0.0/0** hay chỉ prefixes cụ thể về egress?
-- TGW route table của source có đích 0.0.0.0/0 đi inspection/egress attachment theo ý định?
-- Firewall/egress subnet có đường ra Internet và return path đúng không?
-- NAT xử lý địa chỉ nguồn, port exhaustion và logging ra sao?
-- Có hỗ trợ HTTP CONNECT, TLS inspection hay egress proxy theo policy không?
-- DNS resolution có dùng resolver được phê duyệt và DNS egress controls không?
-- IPv6 có đường khác bypass inspection/NAT IPv4 không?
-- Các cloud endpoints có thể dùng **private endpoint/service endpoint** thay vì Internet không?
-- Có chính sách egress riêng cho system updates, artifact repos, identity và telemetry không?
+- Does the source spoke send a **`0.0.0.0/0` default route** or only specific prefixes toward egress?
+- Does the source's TGW route table point `0.0.0.0/0` to the intended inspection/egress attachment?
+- Do firewall/egress subnets have proper Internet routes and return paths?
+- How does NAT handle source addressing, port exhaustion, and logging?
+- Are HTTP CONNECT, TLS inspection, or egress proxies enforced per policy?
+- Does DNS resolution use approved resolvers and DNS egress controls?
+- Does IPv6 have a separate path bypassing IPv4 inspection/NAT?
+- Can cloud endpoints use **private endpoints/service endpoints** instead of Internet egress?
+- Are dedicated egress policies defined for OS updates, artifact repos, identity, and telemetry?
 
-**NAT không phải firewall đầy đủ**. NAT thay đổi địa chỉ/port theo cơ chế, không tự cấp application authorization hoặc chống SSRF tới private/metadata endpoints.
+**NAT is not a complete firewall.** NAT translates addresses/ports mechanically; it does not enforce application authorization or block SSRF against private/metadata endpoints.
 
-### 11.3. Chi phí và độ trễ
+### 11.3. Cost and latency
 
-Centralized egress có thể gây:
-- Cross-AZ/cross-region data processing và transfer charges.
-- Tăng latency/hairpin route.
-- Nút nghẽn tại firewall, NAT, proxy hoặc tunnel.
-- Single failure domain nếu chỉ có một AZ.
-- Tác động tới tốc độ download artifacts và update.
+Centralized egress can introduce:
+- Cross-AZ/cross-region data processing and transfer charges.
+- Added latency and hairpin routing.
+- Bottlenecks at firewalls, NAT, proxies, or tunnels.
+- A single failure domain if deployed in only one AZ.
+- Slower artifact downloads and OS patching.
 
-Không phải mọi traffic bắt buộc đi hub. Có thể kết hợp **local egress được kiểm soát** cho một số spoke, nếu threat model và khả năng giám sát cho phép.
+Not all traffic must traverse the hub. **Controlled local egress** may suit certain spokes when supported by the threat model and monitoring capabilities.
 
-## 12. Hybrid networking: VPN, đường riêng và BGP
+## 12. Hybrid networking: VPNs, dedicated circuits, and BGP
 
-Hub thường là điểm nối cloud với data center hoặc chi nhánh qua **site-to-site IPsec VPN**, kết nối riêng và các giải pháp SD-WAN. Một số nền tảng hỗ trợ BGP để tự động quảng bá/thu hồi prefixes.
+Hubs commonly bridge cloud environments to data centers or branch offices via **site-to-site IPsec VPNs**, dedicated circuits, and SD-WAN solutions. Several platforms support BGP for dynamic prefix advertisement and withdrawal.
 
-### 12.1. Lợi ích và rủi ro BGP
+### 12.1. BGP benefits and risks
 
-| Mục tiêu | Lợi ích | Rủi ro nếu thiếu policy |
+| Objective | Benefit | Risk without policy |
 |---|---|---|
-| Học prefix tự động | Ít phải cập nhật static routes thủ công | Học cả mạng không được phép |
-| Failover link | Có thể rút route khi link/BGP lỗi | Route churn, reconvergence, flapping |
-| Đa đường | Phân phối traffic theo thiết kế | Asymmetry qua firewall stateful |
-| Mở rộng chi nhánh | Quản lý nhiều prefixes | Prefix overlap, route table bloat |
-| Tách prod/dev | Có thể dùng route filtering/domain | Route leak xuyên trust boundary |
-| Đường mặc định | Có thể đưa Internet/hybrid qua hub | Vô tình quảng bá default route tới sai spoke |
+| Dynamic prefix learning | Fewer manual static-route updates | Learning unauthorized networks |
+| Link failover | Withdraws routes when link/BGP fails | Route churn, reconvergence delays, flapping |
+| Multi-path | Distributes traffic per design | Asymmetry across stateful firewalls |
+| Branch expansion | Scales across many prefixes | Prefix overlap, route table bloat |
+| Prod/dev separation | Enables domain/route filtering | Route leaks across trust boundaries |
+| Default path | Steers Internet/hybrid via hub | Accidentally advertising default route to wrong spokes |
 
-**BGP session Established không chứng minh chính sách an toàn**. Cần kiểm tra **prefixes thực tế được nhận/quảng bá, next hops và route tables mà prefixes được đưa vào**.
+**A BGP session in Established state does not prove policy is secure.** Inspect **actual received/advertised prefixes, next hops, and the route tables receiving those prefixes**.
 
-### 12.2. Route leak và prefix advertisement
+### 12.2. Route leaks and prefix advertisements
 
-Một route leak có thể khiến:
-- Dev học đường tới Prod qua on-prem.
-- On-prem học default route đi ra cloud ngoài chủ ý.
-- Spoke học prefix không thuộc đối tác.
-- Đường về chọn một gateway khác, bypass inspection hoặc gây asymmetry.
-- Một route ngắn/tổng hợp vô tình hút traffic của nhiều VPC.
+A route leak can cause:
+- Dev to learn routes to Prod via on-prem.
+- On-prem to learn an unintended default route toward the cloud.
+- Spokes to learn unapproved partner prefixes.
+- Return traffic to choose a different gateway, bypassing inspection or causing asymmetry.
+- A shorter/summary route to attract traffic from multiple VPCs.
 
-Phòng vệ bao gồm **prefix allowlists/filters**, maximum-prefix limits nếu platform hỗ trợ, kiểm soát route propagation, route table segmentation và cảnh báo khi quảng bá prefix bất thường.
+Defenses include **prefix allowlists/filters**, maximum-prefix limits where supported, strict route propagation controls, route-table segmentation, and alerts on anomalous prefix advertisements.
 
-### 12.3. Không dùng IPsec/VPN để bỏ qua phân quyền
+### 12.3. Never use IPsec/VPN to skip authorization
 
-IPsec giữa cloud và data center bảo vệ traffic trên tunnel theo profile, nhưng không tự giới hạn ứng dụng nào được phép gọi database. Phải áp firewall/SG và identity policy sau VPN. Một link private cũng cần đánh giá **thông tin đi qua, ranh giới tin cậy và quyền giữa các đội vận hành**.
+IPsec between cloud and data center encrypts tunnel traffic per crypto profile, yet does not restrict which apps may call a database. Enforce firewalls/SGs and identity policies behind the VPN. Even private links require evaluating **data sensitivity, trust boundaries, and privileges across operations teams**.
 
-## 13. Quy hoạch CIDR và xử lý mạng bị trùng địa chỉ
+## 13. CIDR planning and handling overlapping addresses
 
-Hub-and-spoke khó hoạt động ổn định nếu các spoke hoặc on-prem dùng CIDR trùng nhau.
+Hub-and-spoke architectures struggle when spokes or on-premises networks share overlapping CIDRs.
 
-### 13.1. Ví dụ overlap
+### 13.1. Overlap example
 
-- Spoke A: 10.70.0.0/16.
-- Spoke B: 10.70.0.0/16.
-- On-prem: 10.70.20.0/24.
+- Spoke A: `10.70.0.0/16`.
+- Spoke B: `10.70.0.0/16`.
+- On-prem: `10.70.20.0/24`.
 
-Một route tới 10.70.0.0/16 không thể xác định cùng lúc nên đến A hay B chỉ từ destination IP. Thêm NAT hoặc các giải pháp định danh/segmentation có thể giải quyết một số trường hợp, nhưng tăng độ phức tạp và rủi ro.
+A route for `10.70.0.0/16` cannot disambiguate A vs. B solely from destination IP. Adding NAT or identity/segmentation overlays solves some cases at the expense of higher complexity and risk.
 
-### 13.2. Cách giảm vấn đề
+### 13.2. How to mitigate
 
-1. Quản lý **IPAM tập trung** theo organization, account, region và env.
-2. Dành CIDR không trùng cho từng spoke, tối ưu đủ chỗ tăng trưởng.
-3. Kiểm tra overlap **trước khi tạo attachment** hoặc quảng bá BGP.
-4. Với mạng đối tác khó đổi IP, xem **NAT/translational gateway, proxy, private service access hoặc application-level integration**.
-5. Lập map giữa original và translated addresses, đảm bảo DNS, log, return path đồng nhất.
-6. Cân nhắc **IPv6** có kế hoạch thay vì xem đó là bản vá tự động cho CIDR overlap.
-7. Kiểm thử route specificity và prefix conflicts sau khi merge mạng hoặc chuyển cloud.
+1. Maintain centralized **IPAM** across organization, accounts, regions, and environments.
+2. Assign non-overlapping CIDRs to each spoke with room for growth.
+3. Check overlaps **before creating attachments** or BGP advertisements.
+4. For partners unable to renumber, consider **NAT/translation gateways, proxies, private service access, or app-level integration**.
+5. Document mappings between original and translated addresses, keeping DNS, logs, and return paths aligned.
+6. Plan **IPv6** thoughtfully rather than treating it as an automatic patch for IPv4 overlap.
+7. Test route specificity and prefix conflicts after mergers or cloud migrations.
 
-**NAT chồng nhiều lớp có thể làm attribution và troubleshooting khó**; cần flow logs có NAT mapping hoặc session metadata phù hợp.
+**Multi-layered NAT complicates attribution and troubleshooting**; ensure flow logs include NAT mappings or matching session metadata.
 
 ### 13.3. Prefix summarization
 
-Tuyến tổng hợp giúp giảm số route nhưng có thể **mở rộng reachability** nếu tổng hợp bao gồm mạng không được phép hoặc mạng chưa tồn tại. Mỗi route summary phải có owner, policy intent và kiểm thử negative paths.
+Summary routes shrink route tables yet can **expand reachability** if summaries cover unauthorized or unallocated space. Every summary route needs an owner, clear policy intent, and negative-path tests.
 
-## 14. Firewall, security group, NACL và Zero Trust
+## 14. Firewalls, security groups, NACLs, and Zero Trust
 
-Transit hub chủ yếu quyết định **packet sẽ đi đâu**. Nó không tự thay thế firewall, IDS/IPS hoặc authorization.
+A transit hub primarily decides **where packets go**. It does not replace firewalls, IDS/IPS, or authorization.
 
-### 14.1. Các lớp thực thi
+### 14.1. Enforcement layers
 
-| Lớp | Khả năng | Giới hạn |
+| Layer | Capability | Limitation |
 |---|---|---|
-| TGW/transit route table | Chỉ định đích/next hop, route segmentation, discard | Không hiểu user/REST API permissions |
-| VPC/VNet subnet routes | Đưa traffic tới hub/NVA/gateway | Không bảo đảm caller được phép |
-| Security group / NSG tương ứng | Lọc kết nối theo IP/port/identity constructs tùy cloud | Không thay object authorization |
-| Network ACL/subnet firewall | Lọc theo rule/đường mạng | Có thể stateless, phải xét cả hai chiều |
-| Stateful network firewall/NVA | Connection tracking và policy L3–L7 theo năng lực | Cần symmetric path và capacity |
-| WAF/API gateway | Kiểm soát HTTP route, headers, token và abuse theo tính năng | Không giải quyết mọi lỗi business logic |
-| IDS/IPS/NDR | Phát hiện/chặn dấu hiệu mạng theo sensor placement | TLS encryption có thể ẩn payload |
-| mTLS/service identity | Xác thực workload/peer | Không tự cấp quyền tất cả API |
-| Application RBAC/ABAC | Quyền theo user, tenant, operation và object | Cần code/policy đúng và audit |
+| TGW/transit route table | Selects destination/next hop, route segmentation, discard | Unaware of user/REST API permissions |
+| VPC/VNet subnet routes | Steers traffic to hub/NVA/gateway | Does not guarantee caller authorization |
+| Security group / NSG | Filters connections by IP/port/identity constructs per cloud | Does not replace object authorization |
+| Network ACL / subnet firewall | Filters by rules/network path | Can be stateless; must evaluate both directions |
+| Stateful network firewall/NVA | Connection tracking and L3–L7 policy per capability | Requires symmetric paths and sizing |
+| WAF/API gateway | Inspects HTTP routes, headers, tokens, abuse per capability | Does not catch all business-logic flaws |
+| IDS/IPS/NDR | Detects/blocks network signatures per sensor placement | TLS hides payloads unless inspected |
+| mTLS/service identity | Authenticates workload/peer | Does not automatically authorize all API actions |
+| Application RBAC/ABAC | Enforces user, tenant, operation, and object permissions | Requires correct code/policies and audits |
 
-Các tên **security group, NACL, NSG** không có semantics y hệt giữa providers. Ví dụ AWS security groups thường stateful, còn AWS network ACLs thường stateless; không áp kết luận đó lên mọi firewall cloud.
+Names like **security group, NACL, and NSG** carry different semantics across providers. For example, AWS security groups are generally stateful while AWS NACLs are generally stateless; never generalize those exact rules across every cloud firewall.
 
-### 14.2. Nguồn private IP có thể bị giả định sai
+### 14.2. Private source IPs can be over-trusted
 
-Nếu database cho phép 10.0.0.0/8 trên TCP/5432, nó có thể reachable từ nhiều spoke nếu transit hub có route. **Private source IP là thuộc tính mạng, không phải identity mạnh**. Với dữ liệu nhạy cảm, dùng service identity, DB auth, TLS, firewall và scope IP phù hợp.
+If a database permits `10.0.0.0/8` on TCP/5432, it becomes reachable across many spokes once the transit hub supplies routes. **Private source IP is a network attribute, not strong identity.** For sensitive data, pair scoped IPs with service identity, DB auth, TLS, and firewalls.
 
-### 14.3. Microsegmentation trong spokes
+### 14.3. Microsegmentation inside spokes
 
-Hub segmentation nên bổ sung **microsegmentation**:
-- Prod API chỉ gọi Prod DB trên port cần thiết.
-- Dev workload không gọi Production management.
-- Bastion chỉ cho account/operator được duyệt và ghi audit.
-- Egress chỉ tới đối tác/updates/telemetry được phép.
-- Kubernetes namespaces/pods theo NetworkPolicy/mTLS khi phù hợp.
+Hub segmentation should complement **microsegmentation**:
+- Prod API calls Prod DB only on required ports.
+- Dev workloads never reach Production management.
+- Bastions admit only approved operators/accounts with auditing.
+- Egress permits only approved partners, updates, and telemetry.
+- Kubernetes namespaces/pods enforce NetworkPolicy/mTLS where appropriate.
 
-**Cô lập ở TGW route table không thay thế microsegmentation trong cùng một VPC**: traffic giữa hai subnet trong một spoke có thể không đi qua TGW.
+**Isolation in TGW route tables does not replace intra-VPC microsegmentation**: traffic between subnets inside the same spoke may never touch the TGW.
 
-## 15. DNS, resolver và service discovery qua hub
+## 15. DNS, resolvers, and service discovery across the hub
 
-Trong mô hình hub-and-spoke, **DNS là một dependency quan trọng**. Workload có thể có route tới IP đích nhưng không phân giải được hostname, hoặc phân giải đúng tên nhưng nhận IP thuộc mạng mà policy chặn.
+In hub-and-spoke topologies, **DNS is a critical dependency**. Workloads may have routes to destination IPs yet fail to resolve hostnames, or resolve names to IPs blocked by policy.
 
-### 15.1. Các lựa chọn thường gặp
+### 15.1. Common options
 
-- Shared internal DNS resolvers/forwarders ở hub/shared services.
-- Private DNS zones được liên kết với những mạng được phép.
-- DNS forwarding giữa cloud và on-prem theo suffix/domain.
-- DNS Firewall/filtering tại resolver hoặc egress.
-- Private endpoint DNS để dịch vụ cloud được phân giải về private IP.
-- Split-horizon DNS cho các môi trường khác nhau.
+- Shared internal DNS resolvers/forwarders in hub/shared services.
+- Private DNS zones associated only with authorized networks.
+- Domain/suffix-based DNS forwarding between cloud and on-prem.
+- DNS Firewall/filtering at resolvers or egress boundaries.
+- Private endpoint DNS resolving cloud services to private IPs.
+- Split-horizon DNS across environments.
 
-### 15.2. Những rủi ro phổ biến
+### 15.2. Common risks
 
-| Vấn đề | Triệu chứng | Cần xác minh |
+| Issue | Symptom | Verify |
 |---|---|---|
-| Không route tới resolver | DNS timeout | Source route, TGW, SG, UDP/TCP 53 hoặc giao thức được dùng |
-| Forwarder loop | Truy vấn lặp/timeout | Forwarding rules và suffix ownership |
-| Private zone gắn sai VPC | NXDOMAIN hoặc IP không mong muốn | Zone associations, namespace/tenant |
-| Resolver public được dùng ngoài policy | DNS leak hoặc sai zone | Client OS/app resolver và egress |
-| TTL/caching trong failover | App tới endpoint cũ | DNS TTL, cache, app retry, cutover |
-| Dùng DoH riêng | Bỏ qua DNS policy dự định | Egress/application enterprise policy |
-| CNAME tới public endpoint | Traffic đi ra Internet ngoài chủ ý | Full chain và route/security policy |
+| No route to resolver | DNS timeout | Source route, TGW, SG, UDP/TCP 53 or used protocol |
+| Forwarder loop | Looping queries / timeouts | Forwarding rules and suffix ownership |
+| Private zone linked to wrong VPC | NXDOMAIN or unexpected IP | Zone associations, namespace/tenant scope |
+| Public resolver used out of policy | DNS leaks or wrong answers | OS/app resolver settings and egress rules |
+| Stale TTL/caching during failover | App hits old endpoint | DNS TTL, caches, app retries, cutover |
+| Unmanaged DoH used | Bypasses intended DNS policies | Enterprise egress and endpoint policies |
+| CNAME to public endpoint | Traffic exits to Internet unintentionally | Full resolution chain and route/security policies |
 
-**Không coi DNS resolution là authorization**. Một tên nội bộ có thể bị gọi bởi workload không được phép nếu route/firewall/app policy quá rộng.
+**Never equate DNS resolution with authorization.** An internal hostname can be called by unauthorized workloads if routes, firewalls, or app policies are too broad.
 
-### 15.3. DNS qua transit không nhất thiết phải qua một server IP
+### 15.3. DNS over transit does not always traverse a single server IP
 
-Một số cloud DNS service có resolver đặc thù theo VPC/VNet hoặc các endpoint managed. Không giả định mọi cloud-provided resolver sẽ cho phép truy vấn xuyên TGW chỉ vì có route; cần xem **dịch vụ DNS endpoint, association, forwarding rules và phạm vi hỗ trợ**.
+Some cloud DNS services use VPC/VNet-specific resolvers or managed endpoints. Never assume every cloud-provided resolver answers queries across a TGW merely because IP routing exists; check **DNS endpoint services, associations, forwarding rules, and support boundaries**.
 
-## 16. IPv6, NAT và dual-stack trong hub-and-spoke
+## 16. IPv6, NAT, and dual-stack in hub-and-spoke
 
-Khi thêm IPv6, một mạng có thể có **hai mặt phẳng định tuyến và lọc**: IPv4 và IPv6. Hệ thống có thể bảo vệ IPv4 tốt nhưng cho IPv6 đi một đường khác.
+Adding IPv6 creates **two routing and filtering planes**: IPv4 and IPv6. A system can strictly secure IPv4 while letting IPv6 escape along another path.
 
-### 16.1. Câu hỏi cần trả lời
+### 16.1. Questions to answer
 
-- Mỗi spoke có IPv6 CIDR nào và có trùng/mâu thuẫn policy không?
-- Transit attachments và route tables có hỗ trợ IPv6 cho đúng loại kết nối?
-- Default IPv6 route **::/0** đi đâu?
-- Firewall/IDS/egress có kiểm tra IPv6 như IPv4 không?
-- DNS AAAA trả private/public IPv6 nào?
-- VPN/on-prem có hỗ trợ dual-stack thực tế hay chỉ IPv4?
-- Local egress cho IPv6 có bypass centralized inspection không?
-- Security groups/ACL ở IPv6 có mirror policy cần thiết không?
+- What IPv6 CIDR does each spoke hold, and are there conflicts or policy gaps?
+- Do transit attachments and route tables support IPv6 for the connection type used?
+- Where does the default IPv6 route **`::/0`** point?
+- Do firewalls/IDS/egress inspect IPv6 identically to IPv4?
+- Which private/public IPv6 addresses do DNS AAAA records return?
+- Do VPN/on-prem links actually carry dual-stack or only IPv4?
+- Does local IPv6 egress bypass centralized inspection?
+- Do IPv6 security groups/ACLs mirror intended policies?
 
-### 16.2. NAT IPv4 không tự bảo vệ IPv6
+### 16.2. IPv4 NAT does not automatically protect IPv6
 
-Một **NAT gateway dành cho IPv4** không mặc định xử lý mọi IPv6 traffic. Nhiều kiến trúc IPv6 dùng routing trực tiếp, egress-only gateway hoặc các mô hình translation khác tùy provider. Không copy route 0.0.0.0/0 rồi nghĩ traffic ::/0 cũng đi qua inspection.
+An **IPv4 NAT gateway** does not automatically handle IPv6 traffic. Many IPv6 architectures rely on direct routing, egress-only gateways, or provider-specific translation models. Never copy a `0.0.0.0/0` design assuming `::/0` traffic automatically goes through inspection.
 
 ### 16.3. Dual-stack test matrix
 
-Nếu một API có cả A và AAAA record, kiểm thử:
-1. Kết nối IPv4 qua đường đã định.
-2. Kết nối IPv6 qua đường đã định.
-3. Return path của từng address family.
-4. TLS/hostname verification giống nhau.
-5. Firewall deny cho unauthorized source ở cả IPv4 và IPv6.
-6. DNS/resolver và egress logs đúng path.
-7. Failover khi một address family lỗi.
+When an API publishes both A and AAAA records, test:
+1. IPv4 connectivity along the intended path.
+2. IPv6 connectivity along the intended path.
+3. Return paths for each address family.
+4. Consistent TLS/hostname verification.
+5. Firewall denies for unauthorized sources on both IPv4 and IPv6.
+6. Correct paths in DNS/resolver and egress logs.
+7. Failover behavior when one address family fails.
 
-**“IPv4 PASS” không chứng minh “dual-stack PASS”.**
+**"IPv4 PASS" does not prove "dual-stack PASS".**
 
-## 17. So sánh cách triển khai trên AWS, Azure và Google Cloud
+## 17. Comparing implementations on AWS, Azure, and Google Cloud
 
-Các cloud khác nhau về thuật ngữ, default behavior, routing domain và service limits. Không thể chuyển nguyên file route table từ provider này sang provider khác.
+Cloud platforms differ in terminology, default behaviors, routing domains, and service limits. Route table configs cannot be ported verbatim across providers.
 
-| Mục tiêu | AWS (khái niệm) | Azure (khái niệm) | Google Cloud (khái niệm) |
+| Goal | AWS (conceptual) | Azure (conceptual) | Google Cloud (conceptual) |
 |---|---|---|---|
-| Mạng spoke | VPC | VNet | VPC network |
-| Managed transit/hub | Transit Gateway | Hub VNet với gateway/NVA; Azure Virtual WAN virtual hub | Network Connectivity Center (NCC) và các kết nối hỗ trợ |
-| Route isolation | TGW route table association/propagation | VNet routes, UDR, route tables/intent trong hub theo mô hình | NCC connectivity/routing topology, VPC routes, router policies theo dịch vụ |
-| Hybrid | Site-to-site VPN / Direct Connect liên quan | VPN Gateway / ExpressRoute / vWAN | Cloud VPN / Cloud Interconnect / Cloud Router |
-| Inspection | Inspection VPC, managed firewall/NVA | Azure Firewall/NVA, secured virtual hub | Cloud firewall/NVA/inspection pattern phù hợp sản phẩm |
-| Private service access | PrivateLink/endpoints và lựa chọn khác | Private Link/private endpoints | Private Service Connect và các lựa chọn tương ứng |
-| Quan sát | VPC/TGW flow logs, CloudTrail và firewall logs theo cấu hình | VNet flow/network/security logs và Azure activity theo sản phẩm | VPC Flow Logs, Cloud Audit Logs, firewall logs theo cấu hình |
+| Spoke network | VPC | VNet | VPC network |
+| Managed transit/hub | Transit Gateway | Hub VNet with gateway/NVA; Azure Virtual WAN virtual hub | Network Connectivity Center (NCC) and supported spokes |
+| Route isolation | TGW route table association/propagation | VNet routes, UDRs, hub route tables/routing intent per model | NCC connectivity/routing topology, VPC routes, router policies per service |
+| Hybrid | Site-to-site VPN / Direct Connect integrations | VPN Gateway / ExpressRoute / vWAN | Cloud VPN / Cloud Interconnect / Cloud Router |
+| Inspection | Inspection VPC, managed firewalls/NVAs | Azure Firewall/NVA, secured virtual hub | Cloud firewall/NVA/inspection patterns per product |
+| Private service access | PrivateLink/endpoints and related options | Private Link / Private Endpoints | Private Service Connect and related options |
+| Observability | VPC/TGW flow logs, CloudTrail, firewall logs per config | VNet flow/network/security logs and Azure Activity logs per product | VPC Flow Logs, Cloud Audit Logs, firewall logs per config |
 
-Các mục trong bảng **không hoàn toàn tương đương**. “Có managed hub” không có nghĩa mọi provider cho cùng loại peering, propagation, kiểm tra stateful traffic hoặc HA. Cần kiểm tra tài liệu dịch vụ và giới hạn **đúng ngày, region, attachment type, account/subscription/project và version** khi triển khai thật.
+Table entries are **not strictly equivalent**. Having a "managed hub" does not guarantee identical peering semantics, route propagation, stateful inspection, or HA across providers. Verify **current documentation and limits by date, region, attachment type, account/subscription/project, and version** during real deployments.
 
-### 17.1. AWS TGW không phải Azure VNet Peering
+### 17.1. AWS TGW is not Azure VNet Peering
 
-- AWS TGW là thành phần transit được quản lý với TGW route tables và attachment semantics riêng.
-- Azure **VNet Peering** không cung cấp transitivity tổng quát mặc định. Mô hình **hub VNet** thường cần NVA/gateway và UDR/gateway transit theo tính năng.
-- Azure **Virtual WAN** cung cấp mô hình virtual hub managed với route policy/intent khác cách vận hành một VNet hub tự xây.
+- AWS TGW is a managed transit service with its own TGW route tables and attachment semantics.
+- Azure **VNet Peering** does not provide general transitivity by default. A **hub VNet** design commonly requires an NVA/gateway and UDRs/gateway transit per supported features.
+- Azure **Virtual WAN** offers a managed virtual hub with routing intent/policies differing from self-built VNet hubs.
 
-### 17.2. GCP NCC không phải chỉ “Cloud Router”
+### 17.2. GCP NCC is not just "Cloud Router"
 
-- **Network Connectivity Center (NCC)** là khái niệm hub/spoke managed cho kết nối mạng phù hợp.
-- **Cloud Router** hỗ trợ điều khiển dynamic routing/BGP trong những trường hợp được hỗ trợ, **không phải một router truyền packet data plane tự động tương đương toàn bộ transit hub**.
-- VPC route exchange, NCC spoke types, firewall, private connectivity và policy phải được kiểm chứng theo topology thật.
+- **Network Connectivity Center (NCC)** is a managed hub/spoke connectivity orchestration construct for supported spokes.
+- **Cloud Router** handles dynamic routing/BGP control in supported scenarios and **is not a general data-plane packet transit hub**.
+- VPC route exchanges, NCC spoke types, firewalls, private connectivity, and policies must be verified against the actual topology.
 
-**Không suy rằng một VPC đã join NCC thì có thể giao tiếp mọi VPC khác**; route/topology policies và network controls vẫn quyết định.
+**Never assume joining NCC automatically lets a VPC talk to every other VPC**; route/topology policies and network controls still govern traffic.
 
-## 18. High availability: multi-AZ và vùng lỗi
+## 18. High availability: multi-AZ and failure domains
 
-Một transit hub managed có thể có khả năng chịu lỗi ở cấp dịch vụ, nhưng **ứng dụng của bạn vẫn có thể mất mạng** nếu các thành phần xung quanh chỉ triển khai một AZ, một đường WAN hoặc một firewall instance.
+A managed transit hub may provide service-level fault tolerance, yet **your applications can still suffer outages** if surrounding components sit in a single AZ, single WAN circuit, or single firewall instance.
 
-### 18.1. Vùng lỗi phải được xác định cụ thể
+### 18.1. Failure domains must be defined explicitly
 
-| Lớp | Ví dụ lỗi | Phòng vệ và kiểm chứng |
+| Layer | Failure example | Defense and verification |
 |---|---|---|
-| Workload subnet | Một AZ mất tài nguyên | Multi-AZ workload, route và LB targets phù hợp |
-| Transit attachment | Attachment/subnet/AZ không sẵn sàng | Đủ attachment coverage và route fallback theo nhà cung cấp |
-| Inspection appliance | Một NVA hoặc firewall node lỗi | HA/scale-out, health checks, session behavior |
-| NAT/egress | NAT instance/gateway hoặc proxy quá tải | Egress HA, capacity, AZ-local design nếu phù hợp |
-| VPN tunnel | Một tunnel/IPsec endpoint lỗi | Nhiều tunnels/peers, BGP/health và route policy |
-| Dedicated connection | Link/circuit provider down | Circuit diversity và backup theo SLA |
-| DNS/resolver | Resolver/forwarder không truy cập được | Redundant resolvers, forwarding correctness, synthetic checks |
-| Identity/control plane | IAM/API/certificate issue | Break-glass có kiểm soát, cached auth phù hợp, runbook |
-| Monitoring | Flow logs/SIEM mất ingest | Telemetry loss alert và kiểm chứng độc lập |
+| Workload subnet | One AZ loses capacity | Multi-AZ workloads, proper routes, LB targets |
+| Transit attachment | Attachment/subnet/AZ unavailable | Adequate attachment coverage and route fallbacks per provider |
+| Inspection appliance | One NVA or firewall node fails | HA/scale-out, health checks, session handling |
+| NAT/egress | NAT instance/gateway or proxy saturates | Egress HA, sizing, AZ-local design where fitting |
+| VPN tunnel | One tunnel/IPsec endpoint drops | Multiple tunnels/peers, BGP/health and route policies |
+| Dedicated connection | Provider link/circuit goes down | Circuit diversity and backups per SLA |
+| DNS/resolver | Resolver/forwarder unreachable | Redundant resolvers, correct forwarding, synthetic checks |
+| Identity/control plane | IAM/API/certificate issues | Controlled break-glass, appropriate cached auth, runbooks |
+| Monitoring | Flow logs/SIEM lose ingest | Telemetry-loss alerts and independent verification |
 
-**Một TGW “Available” không bảo đảm mọi spoke vẫn liên lạc được.** Phải đo luồng thực tế giữa source và destination qua chính route tables, SG/firewall và dependencies.
+**A TGW reporting "Available" does not guarantee all spokes can communicate.** Measure real source-to-destination flows across actual route tables, SGs/firewalls, and dependencies.
 
-### 18.2. Kiến trúc đa AZ
+### 18.2. Multi-AZ architecture
 
 ~~~mermaid
 flowchart TB
@@ -633,197 +633,197 @@ flowchart TB
     F2 -.Health/Flow logs.-> SOC
 ~~~
 
-Đây là sơ đồ logic. Việc forward đến firewall ở AZ nào cần tuân thủ **dịch vụ và appliance routing behavior**, không mặc định TGW tự phân phối theo đúng quy tắc bạn muốn.
+This is a logical diagram. Forwarding to firewalls in specific AZs depends on **provider and appliance routing behavior**; never assume TGW distributes flows exactly as desired without verification.
 
-### 18.3. Failover và failback
+### 18.3. Failover and failback
 
-Thử nghiệm cần đo:
-- Thời gian **route withdrawal/convergence**.
-- Tỷ lệ request thành công trong và sau failover.
-- Số connection state bị mất do chuyển firewall.
-- Chênh lệch latency và data-transfer cost khi đi cross-AZ.
-- Độ lệch cấu hình firewall/SG và route ở standby.
-- Đường trở lại khi failback có sinh route flapping hoặc session resets không.
-- Luồng bị cấm trước sự cố có **vẫn bị cấm** sau failover không.
+Tests should measure:
+- **Route withdrawal/convergence** time.
+- Request success rates during and after failover.
+- Dropped connection states when switching firewalls.
+- Latency and cross-AZ data-transfer cost shifts.
+- Configuration drift across standby firewalls/SGs/routes.
+- Whether failback triggers route flapping or session resets.
+- Whether flows denied before the outage **remain denied** after failover.
 
-**Không gắn nhãn “HA đạt” nếu chỉ thấy ping quay lại** nhưng database/TLS sessions và identity policy bị lỗi.
+**Do not mark "HA passed" just because ping returns** while database/TLS sessions and identity policies break.
 
-## 19. Multi-region, peering và disaster recovery
+## 19. Multi-region, peering, and disaster recovery
 
-Khi tổ chức có các workload ở nhiều regions, một hub trong region A không nhất thiết có reachability tự động tới region B. Nhiều nhà cung cấp có cơ chế **inter-region peering hoặc managed backbone connectivity**, nhưng phải xét route policy, hạn chế attachment và chi phí.
+When workloads span multiple regions, a hub in region A does not automatically reach region B. Many providers support **inter-region peering or managed backbone links**, subject to routing policies, attachment limits, and cost.
 
-### 19.1. Những quyết định kiến trúc
+### 19.1. Architectural decisions
 
-- **Một hub mỗi region** hay một hub toàn tổ chức?
-- Prod và Dev có cần đi xuyên region hay tách hẳn?
-- Traffic inter-region có cần qua inspection ở một hoặc cả hai phía?
-- On-prem kết nối tới region chính hay có hai đường độc lập?
-- DNS failover đổi endpoint, nhưng route và policy có đồng bộ không?
-- Nếu primary region down, backup có đúng truststore, IAM, keys và BGP prefixes không?
-- Dữ liệu có yêu cầu **residency**, tuyến vận chuyển và log storage trong vùng nhất định không?
-- Có giới hạn egress cost hoặc cross-region latency/SLO?
+- **One hub per region** or a global/multi-region hub?
+- Should Prod and Dev cross regions or stay isolated?
+- Does inter-region traffic need inspection on one or both ends?
+- Does on-prem connect to the primary region only or via two independent links?
+- When DNS fails over to backup endpoints, are routes and policies synchronized?
+- If the primary region fails, does backup have matching trust stores, IAM, keys, and BGP prefixes?
+- Do data **residency** rules restrict transport paths and log storage locations?
+- Are egress costs or cross-region latency/SLOs constrained?
 
-### 19.2. Peering không tự tạo route propagation toàn cục
+### 19.2. Peering does not create global route propagation automatically
 
-Trong một số thiết kế TGW peering, cần **static route** cho remote prefixes, và không thể kỳ vọng transit peering chain tự tạo connectivity qua nhiều TGWs. Các provider có khác biệt lớn. Luôn xác minh:
+In several TGW peering designs, **static routes** are needed for remote prefixes, and multi-TGW transitive peering chains are not automatically routed. Providers vary greatly. Always verify:
 1. Peering/connection state.
-2. Route ở source VPC.
-3. Route trong local transit table.
-4. Route trong remote transit table.
-5. Destination subnet route.
-6. Return path và firewall/SG.
-7. Security policy khi traffic đi qua nhiều jurisdictions/regions.
+2. Source VPC routes.
+3. Local transit table routes.
+4. Remote transit table routes.
+5. Destination subnet routes.
+6. Return paths and firewalls/SGs.
+7. Security policies across jurisdictions/regions.
 
-### 19.3. Failover đa vùng có thể tăng blast radius
+### 19.3. Multi-region failover can widen blast radius
 
-Một rule “khi region A mất thì route toàn bộ 10.0.0.0/8 sang region B” có thể hút cả traffic của môi trường không thuộc DR scope. Nên dùng **prefixes và application groups đã được duyệt**, kiểm soát thay đổi tự động bằng điều kiện/owner và test rollback.
+A blanket rule saying "when region A fails, route all `10.0.0.0/8` to region B" can pull in non-DR environments. Use **approved prefixes and application groups**, gate automated shifts with conditions/owners, and test rollback.
 
-## 20. Hub-and-spoke trong Kubernetes và service mesh
+## 20. Hub-and-spoke with Kubernetes and service meshes
 
-Kubernetes có networking riêng với **Pod CIDRs, Service CIDRs, CNI, Gateway/Ingress, NetworkPolicy và service discovery**. Kết nối cluster VPC với transit hub không tự bảo đảm định tuyến tới từng Pod CIDR.
+Kubernetes introduces its own networking: **Pod CIDRs, Service CIDRs, CNIs, Gateways/Ingress, NetworkPolicy, and service discovery**. Attaching a cluster VPC to a transit hub does not automatically route to every Pod CIDR.
 
-### 20.1. Những lớp cần phân biệt
+### 20.1. Layers to distinguish
 
-| Lớp | Ví dụ | Cần kiểm tra |
+| Layer | Example | What to inspect |
 |---|---|---|
-| VPC/subnet | Node và load balancer addresses | Route tới transit, SG/NACL |
-| CNI/Pod network | Pod IP, overlay hoặc native routing | Pod CIDRs, SNAT, policy, data plane |
-| Service network | ClusterIP, NodePort, LoadBalancer | Có thể route được từ ngoài cluster hay không |
-| Ingress/Gateway | HTTP/API entry | Identity, TLS, authZ và WAF |
-| Egress gateway | Pod gọi external services | SNAT, egress ACL, DNS, SSRF policy |
+| VPC/subnet | Node and load balancer addresses | Routes to transit, SGs/NACLs |
+| CNI/Pod network | Pod IPs, overlay or native routing | Pod CIDRs, SNAT, policies, data plane |
+| Service network | ClusterIP, NodePort, LoadBalancer | External cluster routability |
+| Ingress/Gateway | HTTP/API entry | Identity, TLS, authZ, WAF |
+| Egress gateway | Pods calling external services | SNAT, egress ACLs, DNS, SSRF policies |
 | Service mesh | mTLS/service identity | Trust domain, authorization, bypass paths |
-| Control plane | Kubernetes API và cluster management | Private endpoint, RBAC/IAM, admin VPN |
+| Control plane | Kubernetes API and cluster management | Private endpoints, RBAC/IAM, admin VPN |
 
-### 20.2. Đừng giả định mọi Pod subnet có route xuyên hub
+### 20.2. Do not assume all Pod subnets route across the hub
 
-Một số CNI dùng overlay hoặc SNAT khi Pod truy cập ngoài cluster. Flow logs ở TGW có thể chỉ thấy **node/subnet source IP**, không phải Pod IP. Khi điều tra, tương quan:
+Some CNIs use overlays or SNAT when Pods exit the cluster. TGW flow logs may show only the **node/subnet source IP**, hiding the Pod IP. During investigations, correlate:
 - Cloud network flow logs.
-- CNI/egress gateway logs và NAT mapping.
-- Kubernetes namespace/pod/workload identity.
-- Application trace và service mesh telemetry.
+- CNI/egress gateway logs and NAT mappings.
+- Kubernetes namespace/pod/workload identities.
+- Application traces and service mesh telemetry.
 - NetworkPolicy allow/deny evidence.
 
-### 20.3. East–west không phải tất cả đều qua hub
+### 20.3. Not all east–west traffic traverses the hub
 
-Traffic giữa Pods cùng VPC/cluster hoặc cùng subnet có thể đi qua CNI/data plane nội bộ và **không chạm TGW/firewall hub**. Do đó centralized inspection qua transit không thay thế **NetworkPolicy, SG for Pods, service mesh authorization hoặc egress controls**.
+Traffic between Pods in the same VPC/cluster or subnet can stay inside the local CNI/data plane and **never touch the TGW or hub firewall**. Centralized transit inspection therefore cannot replace **NetworkPolicy, SG for Pods, service mesh authorization, or egress controls**.
 
-Nếu cần giám sát lưu lượng East–West bên trong cluster, thiết kế sensor/telemetry theo vị trí dữ liệu thật thay vì chỉ đặt NIDS tại Internet gateway.
+To monitor intra-cluster east–west traffic, place telemetry sensors along actual data paths rather than only at an Internet gateway.
 
-## 21. IAM và bảo vệ network control plane
+## 21. IAM and protecting the network control plane
 
-Một lỗi cấu hình route ở quy mô transit hub có thể thay đổi đường đi cho hàng chục mạng trong vài giây. Vì thế quyền sửa route tables, attachments và propagation là **đặc quyền an ninh**.
+A routing mistake at transit-hub scale can alter paths across dozens of networks in seconds. Permissions to modify route tables, attachments, and propagation are therefore **high-privilege security permissions**.
 
-### 21.1. Đối tượng cần kiểm soát
+### 21.1. Actions to control
 
-- Ai được tạo hoặc xóa **transit gateway** và attachments?
-- Ai được thay **association** hoặc enable **propagation**?
-- Ai được tạo **static route/blackhole route**?
-- Ai được gắn **route VPC/VNet** đi qua transit?
-- Ai có thể cấu hình **BGP advertisements** trên VPN/on-prem router?
-- Ai thay firewall policy, appliance mode hoặc HA settings?
-- Ai thay IPAM CIDR allocation và DNS forwarding?
-- Ai có thể bật **VPC peering/private endpoints** tạo đường bypass?
-- Ai được tắt flow logs hoặc thay retention/policy của SIEM?
+- Who can create or delete **transit gateways** and attachments?
+- Who can change **associations** or enable **propagation**?
+- Who can add **static routes or blackhole routes**?
+- Who can steer **VPC/VNet routes** through transit?
+- Who can modify **BGP advertisements** on VPN/on-prem routers?
+- Who can edit firewall policies, appliance mode, or HA settings?
+- Who can alter IPAM CIDR allocations and DNS forwarding?
+- Who can create **VPC peering or private endpoints** introducing bypasses?
+- Who can disable flow logs or change SIEM retention/policies?
 
-### 21.2. Nguyên tắc quyền tối thiểu
+### 21.2. Principle of least privilege
 
-Tách các vai trò:
-- **Network reader/auditor:** xem route, attachments, logs.
-- **Network operator:** thay đổi đúng scope với review và rollback.
-- **Security policy owner:** quản trị firewall/rule và kiểm thử.
-- **Hybrid network owner:** quản lý BGP/edge circuits và phối hợp on-prem.
-- **Break-glass admin:** quyền khẩn cấp có kiểm soát, session recording/audit nếu áp dụng.
+Separate roles:
+- **Network reader/auditor:** reads routes, attachments, and logs.
+- **Network operator:** applies scoped changes with peer review and rollback.
+- **Security policy owner:** governs firewall rules and verification tests.
+- **Hybrid network owner:** manages BGP/edge circuits with on-prem teams.
+- **Break-glass admin:** controlled emergency privileges with session recording/audit where applicable.
 
-Cần **MFA/SSO**, quyền theo tổ chức/project/account, **just-in-time elevation** ở môi trường phù hợp và guardrails cho thay đổi diện rộng. Không dùng một shared permanent admin credential cho mọi môi trường.
+Require **MFA/SSO**, org/project/account-scoped permissions, **just-in-time elevation** where appropriate, and guardrails against wide changes. Never share one permanent admin credential across environments.
 
-### 21.3. Infrastructure as Code và review
+### 21.3. Infrastructure as Code and review
 
-Route table changes nên có:
-1. Requirement/ticket và owner.
-2. Diff trước/sau của CIDR, next hop, association, propagation.
-3. Phân tích reachability thay đổi, đặc biệt **Dev→Prod** và **Internet→Management**.
-4. Security review khi tạo transit sharing hoặc egress route rộng.
-5. Canary/staged change theo phạm vi hỗ trợ.
-6. Test và monitoring.
-7. Rollback path rõ và approval.
-8. Audit trail cho thay đổi ngoài IaC.
+Route table changes should include:
+1. Requirement/ticket and owner.
+2. Before/after diff of CIDRs, next hops, associations, and propagations.
+3. Reachability impact analysis, especially **Dev→Prod** and **Internet→Management**.
+4. Security review for transit sharing or broad egress routes.
+5. Canary/staged rollout where supported.
+6. Testing and monitoring checks.
+7. Explicit rollback path and approvals.
+8. Audit trails for out-of-band/non-IaC changes.
 
-**Policy-as-code không tự an toàn** nếu rule template cho phép 0.0.0.0/0 hoặc tự propagate mọi attachment. Phải review nội dung policy và test negative paths.
+**Policy-as-code is not inherently safe** if rule templates permit `0.0.0.0/0` or auto-propagate all attachments. Review policy logic and test negative paths.
 
-## 22. Threat model: hub-and-spoke bị lạm dụng như thế nào?
+## 22. Threat model: how hub-and-spoke can be abused
 
-Một threat model phải xác định assets, trust boundaries, actor capabilities và đường đi dữ liệu. Chọn ví dụ tổ chức có Prod/Dev/Mgmt/Shared spokes và kết nối on-prem.
+A threat model identifies assets, trust boundaries, actor capabilities, and data paths—for example, an enterprise operating Prod/Dev/Mgmt/Shared spokes plus on-premises connectivity.
 
 ### 22.1. Assets
 
-- API production và database chứa dữ liệu người dùng.
-- Bảng route TGW/VPC, firewall policies và routing control plane.
-- Secrets của network automation, VPN/BGP và certificate.
-- Private endpoints, DNS, PKI, directory và Bastion.
-- Flow logs, SIEM, telemetry và change audit.
-- Availability/SLO của ứng dụng quan trọng.
+- Production APIs and databases containing user data.
+- TGW/VPC route tables, firewall policies, and routing control planes.
+- Network automation, VPN/BGP, and certificate secrets.
+- Private endpoints, DNS, PKI, directories, and bastions.
+- Flow logs, SIEM, telemetry, and change audit records.
+- Availability/SLOs of critical applications.
 
-### 22.2. Các nguồn rủi ro
+### 22.2. Threat sources
 
-| Nguồn | Khả năng | Hệ quả tiềm tàng |
+| Source | Capability | Potential impact |
 |---|---|---|
-| Dev workload bị xâm nhập | Có route trong Dev VPC, quyền app hạn chế | Thử lateral movement qua hub/shared services |
-| Cloud IAM credential bị lộ | Sửa TGW/VPC routes nếu policy yếu | Tạo route leak, blackhole hoặc bypass firewall |
-| On-prem routing config sai | Quảng bá prefix/default route không đúng | Hút traffic, route asymmetry, outage |
-| Inspection NVA lỗi | Drop flows hoặc mất session state | Mất availability/visibility |
-| Automation pipeline sai | Sửa tất cả route tables cùng lúc | Blast radius diện rộng |
-| Staging/private endpoint public nhầm | Tạo alternate network path | Bypass central inspection |
-| Source NAT bị cấu hình sai | Thay đổi source IP attribution | Firewall policy/mapping và logs sai |
-| Monitoring mất logs | Không thấy route drift hoặc flow anomalies | Chậm phát hiện và điều tra |
-| ISP/link lỗi | BGP failover sang đường khác | Traffic không theo policy/latency mục tiêu |
+| Compromised Dev workload | Has Dev VPC routes, limited app rights | Probes lateral movement via hub/shared services |
+| Exposed cloud IAM credentials | Modifies TGW/VPC routes if policies are weak | Creates route leaks, blackholes, or firewall bypasses |
+| Misconfigured on-prem routing | Advertises invalid prefixes or default route | Attracting traffic, route asymmetry, outage |
+| Inspection NVA failure | Drops flows or loses session state | Loss of availability or visibility |
+| Faulty automation pipeline | Edits all route tables simultaneously | Organization-wide blast radius |
+| Misexposed staging/private endpoint | Introduces alternate network path | Bypasses central inspection |
+| Misconfigured Source NAT | Alters source IP attribution | Breaks firewall mappings and forensic logs |
+| Lost monitoring logs | Blind to route drift or flow anomalies | Delayed detection and investigation |
+| ISP/circuit failure | BGP fails over to alternate path | Traffic deviates from target policy or latency |
 
-### 22.3. Attack path khái niệm
+### 22.3. Conceptual attack path
 
 ~~~text
-Workload Dev bị chiếm
-  -> tìm shared service reachable
-  -> shared service có quyền rộng hoặc trust network-only
-  -> đường shared-service tới Prod qua transit
-  -> truy cập dữ liệu nếu identity/authorization yếu
+Compromised Dev workload
+  -> discovers reachable shared service
+  -> shared service holds broad privileges or uses network-only trust
+  -> path from shared service to Prod over transit
+  -> data access if identity/authorization is weak
 ~~~
 
-Phòng vệ là **định tuyến tối thiểu + firewall + identity/least privilege** ở từng chặng. Chặn Dev→Prod ở TGW chỉ là một lớp; shared service vẫn cần kiểm tra quyền caller và có policy egress.
+Defenses combine **least-privilege routing + firewalls + identity/least privilege** at every hop. Blocking Dev→Prod at the TGW is only one layer; shared services still need caller authorization and egress policies.
 
-### 22.4. Mô hình hóa rủi ro từ route changes
+### 22.4. Modeling risk from route changes
 
-Câu hỏi quan trọng không chỉ “route này hợp lệ không?” mà là **“route này tạo thêm khả năng reachability nào so với baseline?”**. Một route mới từ RT_DEV tới 10.70.0.0/16 hoặc một default route tới spoke không đúng có thể làm thay đổi trust boundary mà không có một lỗ hổng phần mềm nào.
+The key question is not merely "is this route valid?" but **"what additional reachability does this route create compared to baseline?"** A new route from `RT_DEV` to `10.70.0.0/16` or an unintended default route can alter trust boundaries without any software vulnerability.
 
-## 23. Logging và observability: chứng minh đường đi thực tế
+## 23. Logging and observability: proving actual paths
 
-Định tuyến cloud cần kết hợp **control plane evidence** và **data plane evidence**.
+Cloud routing requires combining **control-plane evidence** and **data-plane evidence**.
 
-### 23.1. Nguồn telemetry
+### 23.1. Telemetry sources
 
-| Nguồn | Cho biết | Không tự chứng minh |
+| Source | Reveals | Cannot prove on its own |
 |---|---|---|
-| Transit attachment inventory | Attachment type, state, account/region, CIDR metadata | Ứng dụng kết nối thành công |
-| Transit route table inspection | Routes, association và propagation | Firewall đã được đi qua |
-| VPC/VNet flow logs | Source/destination IP, ports, action và metadata theo sản phẩm | Toàn bộ HTTP payload/auth user |
-| TGW flow logs nếu provider hỗ trợ | Flow qua transit và hành vi route ở phạm vi được ghi | Mọi internal path nằm ngoài TGW |
-| Firewall/NVA logs | Allow/deny, session và threat events | App đã xác thực user thành công |
-| Cloud audit/control plane logs | Ai sửa route/SG/attachment và khi nào | Packet đã đi đúng route |
+| Transit attachment inventory | Attachment type, state, account/region, CIDR metadata | Application connectivity succeeded |
+| Transit route table inspection | Routes, associations, and propagations | Traffic actually traversed the firewall |
+| VPC/VNet flow logs | Source/destination IP, ports, action, metadata per product | Full HTTP payloads or user auth |
+| TGW flow logs (if supported) | Transit flows and routing behavior within logged scope | Internal paths outside TGW |
+| Firewall/NVA logs | Allow/deny, sessions, threat events | App successfully authenticated user |
+| Cloud audit/control-plane logs | Who edited routes/SGs/attachments and when | Packets actually took that route |
 | VPN/BGP logs | Peer state, prefix changes, tunnel health | Per-app authorization |
-| DNS logs | Resolver, tên miền và phản hồi theo policy | Client cuối cùng đã dùng IP nào |
-| Application/DB logs | User/service identity và business action | Tất cả network hops an toàn |
-| Monitoring/SLI | Availability, latency, packet loss, resets | Nguyên nhân cụ thể nếu thiếu correlation |
+| DNS logs | Resolver, queried names, answers per policy | Which IP the client eventually used |
+| Application/DB logs | User/service identity and business action | That all network hops are secure |
+| Monitoring/SLIs | Availability, latency, packet loss, resets | Exact root cause without correlation |
 
-### 23.2. Kết nối các mảnh bằng một case
+### 23.2. Connecting the pieces with a case
 
-Giả định Dev workload cố gọi Prod DB:
-- TGW RT_DEV không có route đến Prod → VPC/TGW có thể ghi nhận drop/route behavior theo tính năng.
-- Nếu request tới firewall, firewall ghi **deny** theo source/destination/port.
-- Nếu DB nhận được nhưng trả auth failure, application/DB log cần xác nhận.
-- Nếu một egress proxy trung gian thay source IP, cần NAT/proxy mapping để quy về workload.
-- Cloud audit giúp biết gần thời điểm đó có ai sửa routing/SG.
+Suppose a Dev workload attempts to reach Prod DB:
+- TGW `RT_DEV` lacks a route to Prod → VPC/TGW may record drop/routing behavior per platform features.
+- If packets reach a firewall, the firewall logs **deny** by source/destination/port.
+- If the DB receives traffic and rejects authentication, app/DB logs confirm it.
+- If an intermediate egress proxy rewrites the source IP, NAT/proxy mappings trace back to the workload.
+- Cloud audit reveals whether someone edited routing or SGs around that time.
 
-**Một log có source 10.71.10.5 không nhất thiết xác định người dùng**, vì workload IP có thể thay đổi và NAT/overlay có thể che danh tính. Cần time-bounded mapping và service identity.
+**A log entry showing source `10.71.10.5` does not necessarily identify a user**, because workload IPs churn and NAT/overlays obscure identity. Time-bounded mappings and service identity are needed.
 
-### 23.3. Mẫu log minh họa
+### 23.3. Illustrative log example
 
 ~~~json
 {
@@ -840,31 +840,31 @@ Giả định Dev workload cố gọi Prod DB:
 }
 ~~~
 
-**Đây là schema minh họa cho ghi nhận policy test, không phải JSON native của AWS/Azure/GCP.** Log thực tế khác nhau theo dịch vụ; không giả định mọi route lookup denial đều tạo event với trường trên.
+**This is an illustrative schema for recording policy tests, not native AWS/Azure/GCP JSON.** Real logs vary by service; never assume every route lookup denial emits an event with these fields.
 
-### 23.4. Chỉ số quan trọng
+### 23.4. Key metrics
 
-- Attachment/tunnel health theo account, AZ, region.
+- Attachment/tunnel health by account, AZ, and region.
 - BGP neighbor state, prefix counts, unexpected route advertisements.
-- Route/association/propagation drift và số thay đổi ngoài IaC.
-- Firewall allow/deny, session drops, out-of-state packets.
-- Throughput/packets-per-second/connection count của NVA/NAT/proxy.
-- Packet loss, latency p95/p99 và retransmission theo ứng dụng.
-- Cross-AZ/region traffic và chi phí bất thường.
-- DNS lookup failures, resolver latency và private zone inconsistencies.
-- Flow log coverage, logging delay, mất ingest.
-- Count/tỷ lệ **denied-flow tests** không còn đúng theo baseline.
+- Route/association/propagation drift and non-IaC edits.
+- Firewall allow/deny counts, session drops, out-of-state packets.
+- NVA/NAT/proxy throughput, packets-per-second, and connection counts.
+- Packet loss, p95/p99 latency, and retransmissions per application.
+- Cross-AZ/region traffic volume and cost anomalies.
+- DNS lookup failures, resolver latency, and private-zone inconsistencies.
+- Flow log coverage, ingestion lag, and dropped ingest.
+- Count/ratio of **denied-flow tests** drifting from baseline.
 
-**Không suy “hệ thống an toàn” từ việc số alert giảm**, vì traffic có thể đổi đường và đi ngoài điểm sensor.
+**Never infer "the system is secure" from falling alert counts**, as traffic may have shifted onto paths outside sensor coverage.
 
-## 24. Network governance và cấu hình như mã
+## 24. Network governance and configuration as code
 
-Trong môi trường nhiều accounts/projects, quản trị nên kết hợp **IPAM, account/subscription boundaries, tagging, IaC, kiểm soát IAM và kiểm thử policy**.
+Across multi-account/multi-project environments, governance should combine **IPAM, account/subscription boundaries, tagging, IaC, IAM controls, and policy testing**.
 
-### 24.1. Hồ sơ cho mỗi spoke/attachment
+### 24.1. Profile per spoke/attachment
 
 ~~~yaml
-# Schema policy quản trị minh họa, KHÔNG phải AWS/Azure/GCP deployment YAML.
+# Illustrative governance policy schema, NOT deployable AWS/Azure/GCP YAML.
 spoke_id: "orders-prod"
 owner: "platform-team"
 environment: "production"
@@ -890,77 +890,77 @@ change_owner: "network-security"
 review_status: "approved-example"
 ~~~
 
-Policy này thể hiện **business intent**, không thay thế route tables, firewall rules hoặc native IaC. Cụ thể, trường ports cần được thực thi bằng firewall/SG, không phải transit route table thuần.
+This policy expresses **business intent** and does not replace route tables, firewall rules, or native IaC. Specifically, port restrictions must be enforced by firewalls/SGs rather than transit route tables alone.
 
-### 24.2. Kiểm thử policy-as-code
+### 24.2. Policy-as-code checks
 
-Một pipeline có thể phát hiện:
-- CIDR overlap.
-- Thêm 0.0.0.0/0 hoặc ::/0 vào route domain nhạy cảm ngoài allowlist.
-- Route tới Prod từ RT_DEV.
-- Attachment mới associate default transit table rộng.
-- Propagation bật cho các domain không được phê duyệt.
-- Ingress/egress security group mở port nhạy cảm quá rộng.
-- Inspection route có đường bypass hoặc route loop dễ phát hiện.
-- Trust/certificate/IAM policies lệch giữa AZ/regions.
-- Thay config mà không có owner/change ticket.
+A pipeline can detect:
+- CIDR overlaps.
+- Adding `0.0.0.0/0` or `::/0` to sensitive route domains outside allowlists.
+- Routes to Prod inside `RT_DEV`.
+- New attachments associating with overly broad default transit tables.
+- Propagation enabled for unapproved domains.
+- Ingress/egress security groups opening sensitive ports too widely.
+- Detectable bypasses or routing loops around inspection routes.
+- Trust/certificate/IAM policy drift across AZs/regions.
+- Configuration changes lacking an owner or change ticket.
 
-**Static analysis không thay thế data-plane validation.** Thử nghiệm thật trong staging/lab vẫn cần để phát hiện tính năng provider, đường return path và session handling.
+**Static analysis does not replace data-plane validation.** Live testing in staging/labs remains necessary to catch provider nuances, return paths, and session handling.
 
-## 25. Chi phí, năng lực và trade-off vận hành
+## 25. Cost, capacity, and operational trade-offs
 
-Transit hub giúp giảm số kết nối trực tiếp nhưng có thể tăng data processing/transfer costs và độ trễ.
+A transit hub lowers direct link counts while potentially adding data-processing/transfer charges and latency.
 
-### 25.1. Những thành phần chi phí
+### 25.1. Cost drivers
 
-| Thành phần | Chi phí/rủi ro vận hành có thể có |
+| Component | Potential cost / operational risk |
 |---|---|
-| Transit attachments | Phí theo thời gian/số lượng theo provider |
-| Data processing | Dữ liệu đi qua transit, inspection hoặc gateway |
-| Cross-AZ / cross-region | Truyền dữ liệu giữa vùng lỗi/region |
-| VPN/private connectivity | Tunnel, đường riêng, băng thông, circuits |
-| Firewall/NVA | License, compute, throughput/pps, scaling |
-| NAT/proxy/egress | Giờ chạy và lưu lượng, log processing |
-| Observability | Flow logs, SIEM ingestion/retention, metrics cardinality |
-| Automation/operations | Chính sách, kiểm thử, on-call, change management |
+| Transit attachments | Hourly and attachment-count charges per provider |
+| Data processing | Per-GB fees through transit, inspection, or gateways |
+| Cross-AZ / cross-region | Inter-zone and inter-region transfer charges |
+| VPN / private connectivity | Tunnels, dedicated links, bandwidth, circuits |
+| Firewall / NVA | Licensing, compute, throughput/pps, scaling |
+| NAT / proxy / egress | Runtime hours, traffic volume, log processing |
+| Observability | Flow logs, SIEM ingestion/retention, metric cardinality |
+| Automation / operations | Policy maintenance, testing, on-call, change management |
 
-**Không cung cấp một giá USD cố định** vì giá và tính năng phụ thuộc region/provider/thời điểm. Khi lập dự toán, lấy số liệu cập nhật từ billing và price calculator của nhà cung cấp.
+**No fixed USD pricing is quoted here** because prices and features depend on region, provider, and date. Use up-to-date provider calculators and billing data when budgeting.
 
-### 25.2. Chọn kiến trúc theo traffic pattern
+### 25.2. Selecting architecture by traffic pattern
 
-Một hệ thống tải rất lớn giữa hai spokes có thể chịu thêm latency/cost nếu ép mọi byte qua centralized inspection. Cần đánh giá:
-- Dữ liệu nào bắt buộc qua firewall?
-- Traffic nào có thể dùng private service endpoint kèm auth mạnh?
-- Có thể giới hạn route/identity thay cho hairpin không?
-- Những luồng lớn có thể dùng regional inspection/local policy mà vẫn đạt yêu cầu?
-- Có cần connection tracking tại transit hop hay đủ layer-7 controls ở service?
-- Có blind spots khi giảm inspection không?
+Very high-volume traffic between two spokes can incur extra latency and cost if every byte is hairpinned through centralized inspection. Evaluate:
+- Which data must traverse the firewall?
+- Which traffic can use private service endpoints with strong auth?
+- Can narrow routes/identities replace hairpinning?
+- Can bulk flows use regional inspection or local policies safely?
+- Is connection tracking required at the transit hop, or are L7 controls at the service sufficient?
+- What blind spots arise if inspection is reduced?
 
-Quyết định phải dựa trên **threat model, security requirements và số liệu traffic thật**, không tối ưu chi phí bằng cách tắt toàn bộ logging/inspection.
+Base decisions on **threat models, security requirements, and measured traffic**, rather than saving money by turning off all logging or inspection.
 
-## 26. Ví dụ thiết kế route xuyên centralized inspection
+## 26. Example route design through centralized inspection
 
-Xem ba spoke:
-- Prod: **10.70.0.0/16**.
-- Shared: **10.80.0.0/16**.
-- Inspection: **10.95.0.0/16**, có firewall stateful.
-- Dev: **10.71.0.0/16**, bị cô lập khỏi Prod.
+Consider these spokes:
+- Prod: **`10.70.0.0/16`**.
+- Shared: **`10.80.0.0/16`**.
+- Inspection: **`10.95.0.0/16`**, hosting stateful firewalls.
+- Dev: **`10.71.0.0/16`**, isolated from Prod.
 
-Mục tiêu: **Prod → Shared DNS 10.80.1.53:53** được phép **qua firewall**, chiều về cũng qua firewall; **Dev → Prod** không được phép.
+Goal: **Prod → Shared DNS `10.80.1.53:53`** is permitted **through the firewall**, with return traffic also traversing the firewall; **Dev → Prod** is blocked.
 
-### 26.1. Route intent trên TGW
+### 26.1. TGW route intent
 
-| Attachment traffic **đi vào từ** | Associated TGW table | Destination | Next hop theo policy |
+| Attachment where traffic **enters from** | Associated TGW table | Destination | Policy next hop |
 |---|---|---|---|
-| Prod | RT_PROD_IN | 10.80.0.0/16 | Inspection attachment |
-| Shared | RT_SHARED_IN | 10.70.0.0/16 | Inspection attachment |
-| Inspection | RT_POST_INSPECTION | 10.70.0.0/16 | Prod attachment |
-| Inspection | RT_POST_INSPECTION | 10.80.0.0/16 | Shared attachment |
-| Dev | RT_DEV_IN | 10.70.0.0/16 | **Không có route/blackhole** |
+| Prod | `RT_PROD_IN` | `10.80.0.0/16` | Inspection attachment |
+| Shared | `RT_SHARED_IN` | `10.70.0.0/16` | Inspection attachment |
+| Inspection | `RT_POST_INSPECTION` | `10.70.0.0/16` | Prod attachment |
+| Inspection | `RT_POST_INSPECTION` | `10.80.0.0/16` | Shared attachment |
+| Dev | `RT_DEV_IN` | `10.70.0.0/16` | **No route / blackhole** |
 
-**Mấu chốt:** packet trước firewall **đi vào transit từ Prod/Shared**, nên tra lookup table tương ứng; packet sau firewall **quay lại transit từ Inspection attachment**, nên tra RT_POST_INSPECTION. Cách này tạo điều kiện để traffic đi qua firewall thay vì tới đích ngay, nhưng chỉ đúng khi cấu hình VPC/inspection path và return routes được thiết kế phù hợp.
+**Key idea:** pre-firewall packets **enter transit from Prod/Shared** and look up their ingress tables; post-firewall packets **re-enter transit from the Inspection attachment** and consult `RT_POST_INSPECTION`. This steers traffic through the firewall rather than directly between spokes, provided VPC/inspection paths and return routes are properly configured.
 
-### 26.2. Các route trong VPC
+### 26.2. VPC routes
 
 ~~~text
 Prod App subnet route table:
@@ -971,17 +971,17 @@ Shared subnet route table:
   10.80.0.0/16  -> local
   10.70.0.0/16  -> Transit Hub
 
-Inspection routing (logic):
-  traffic từ TGW -> Firewall inspection -> TGW
-  chọn đúng subnet/ENI/NVA path và tránh routing loop
+Inspection routing (logical):
+  traffic from TGW -> Firewall inspection -> TGW
+  choose proper subnets/ENIs/NVA paths and avoid routing loops
 ~~~
 
-Ví dụ **không đầy đủ để triển khai thực tế**. Với AWS, một VPC có những route tables/subnets gắn với TGW attachment và firewall endpoints/ENIs; tùy sản phẩm, việc áp route để buộc traffic qua inspection có thể khá phức tạp. Cần kiểm tra behavior cụ thể của TGW, AZ, appliance mode và firewall implementation, thay vì cấu hình mọi hướng bằng một default route.
+This example is **incomplete for direct production deployment**. On AWS, a VPC uses specific route tables/subnets tied to TGW attachments and firewall endpoints/ENIs; depending on the product, forcing inspection routing can be intricate. Verify exact TGW, AZ, appliance-mode, and firewall behaviors instead of pointing every direction via a single default route.
 
-### 26.3. Firewall policy và return path
+### 26.3. Firewall policy and return path
 
 ~~~yaml
-# Pseudopolicy, không phải cú pháp firewall vendor cụ thể.
+# Pseudopolicy, not vendor-specific firewall syntax.
 flow:
   source: "10.70.0.0/16"
   destination: "10.80.1.53/32"
@@ -995,95 +995,95 @@ dev_to_prod: "deny"
 return_flow: "same-inspection-path"
 ~~~
 
-Cần xác minh:
-- Firewall có state đúng và không đổi nguồn bất ngờ do NAT?
-- Cả request/response qua cùng security enforcement context?
-- DNS reply tới source subnet có đúng đường?
-- SG/NACL trên hai spokes cho phép đúng traffic?
-- Firewall deny những port khác, ví dụ 22/5432 khi không được cấp?
-- Không có peering/private link/alternate VPN bypass policy?
+Verify:
+- Does the firewall track state cleanly without unexpected NAT rewriting source IPs?
+- Do both request and response traverse the same security enforcement context?
+- Do DNS replies reach the source subnet along the right path?
+- Do SGs/NACLs on both spokes permit the required traffic?
+- Does the firewall deny unapproved ports like 22/5432?
+- Do any peering/PrivateLink/alternate VPN paths bypass policy?
 
-**Một bảng route không thể lọc UDP/53 khác TCP/22 nếu cùng IP prefix**. Việc giới hạn port phải đặt ở firewall/SG/NACL hoặc service ACL phù hợp.
+**A route table cannot permit `UDP/53` while blocking `TCP/22` within the same IP prefix.** Port filtering must reside in firewalls, SGs, NACLs, or service ACLs.
 
-### 26.4. Kiểm thử đường đi
+### 26.4. Path verification tests
 
-- **Positive:** Prod instance được cấp phép → DNS 10.80.1.53 UDP/TCP 53 hoạt động.
-- **Negative:** Prod → Shared DB TCP/5432 bị deny theo policy.
-- **Negative:** Dev → Prod TCP/443 bị no-route hoặc firewall deny.
-- **Symmetry:** firewall log thấy hai hướng/session tương ứng.
-- **Failover:** một inspection appliance/AZ lỗi; traffic được phép phục hồi trong RTO đã định và denied flows vẫn bị chặn.
-- **Observability:** flow logs và config snapshots chứng minh attachment/table/next hop được sử dụng.
+- **Positive:** authorized Prod instance → DNS `10.80.1.53` UDP/TCP 53 succeeds.
+- **Negative:** Prod → Shared DB TCP/5432 is denied per policy.
+- **Negative:** Dev → Prod TCP/443 fails with no route or firewall deny.
+- **Symmetry:** firewall logs show matched bidirectional flow/session records.
+- **Failover:** one inspection appliance/AZ fails; authorized traffic recovers within target RTO while denied flows stay blocked.
+- **Observability:** flow logs and config snapshots prove the intended attachments, tables, and next hops were used.
 
-## 27. Vì sao route table đúng vẫn chưa đủ?
+## 27. Why a correct route table is still not enough
 
-Có ít nhất bảy điểm có thể làm kết nối thất bại:
+At least seven failure points can break connectivity:
 
-1. **Local subnet route thiếu** hoặc không thuộc đúng subnet/instance.
-2. **TGW associated route table sai**, ví dụ Prod vô tình dùng RT_DEV.
-3. **Route propagation không được bật** hoặc prefix chưa xuất hiện.
-4. **Security group/NACL** chặn source/destination/port hoặc chiều về.
-5. **Inspection appliance** thiếu route, state, policy hoặc capacity.
-6. **DNS/app configuration** trỏ tới địa chỉ/port khác dự kiến.
-7. **Return route** về source đi qua đường khác, bị NAT hoặc BGP chọn nhầm.
+1. **Missing local subnet route** or misassociated subnet route table.
+2. **Wrong TGW associated route table**, e.g., Prod accidentally using `RT_DEV`.
+3. **Route propagation disabled** or missing prefix.
+4. **Security group/NACL** blocking source, destination, port, or return traffic.
+5. **Inspection appliance** missing routes, session state, policy, or capacity.
+6. **DNS/app configuration** pointing to an unintended IP or port.
+7. **Return route** back to source taking another path, altered by NAT or BGP preference.
 
-Ngược lại, kết nối có thể **thành công trái phép** nếu:
-- Có alternate VPC peering hoặc public endpoints.
-- Dev được học route Prod do default propagation.
-- Firewall rule quá rộng.
-- Shared service đóng vai proxy với identity policy yếu.
-- IPv6 route chưa được bảo vệ.
+Conversely, **unauthorized connections can succeed** when:
+- Alternate VPC peering or public endpoints exist.
+- Dev learns Prod routes via default propagation.
+- Firewall rules are overly broad.
+- Shared services act as proxies with weak identity checks.
+- IPv6 routes remain unprotected.
 
-Vì thế kiểm thử phải gồm **connectivity + route path + authorization + negative cases**.
+Testing must therefore cover **connectivity + route paths + authorization + negative cases**.
 
-## 28. Ma trận kiểm thử an toàn cho transit hub
+## 28. Security test matrix for a transit hub
 
-Mỗi test cần owner, environment, account/project, region/AZ, route table snapshot, thời gian, evidence và trạng thái **PASSED/FAILED/NOT_RUN/BLOCKED/INCONCLUSIVE**.
+Every test requires an owner, environment, account/project, region/AZ, route table snapshot, timestamp, evidence, and status (**PASSED/FAILED/NOT_RUN/BLOCKED/INCONCLUSIVE**).
 
-| ID | Kịch bản | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expected outcome | Evidence |
 |---|---|---|---|
-| T01 | Spoke Prod attachment đúng hub/table | Association đúng policy | Attachment inventory + RT association |
-| T02 | Dev attachment không propagate tới RT_PROD | Prod không học Dev ngoài ý định | Propagation snapshot |
-| T03 | Prod → Shared DNS được duyệt | Thành công qua firewall | Route + firewall + DNS logs |
-| T04 | Dev → Prod không có quyền | No route/deny | Route tables + connectivity test |
-| T05 | Prod → DB port ngoài allowlist | Bị deny dù có route | SG/firewall logs |
-| T06 | Return path từ Shared về Prod | Hoạt động qua inspection | Flow/session bidirectional logs |
-| T07 | Stateful firewall một AZ lỗi trong lab | Failover đúng policy/SLO | NVA+route+app telemetry |
-| T08 | VPN tunnel chính mất | BGP/route chuyển sang backup được duyệt | Tunnel/BGP events |
-| T09 | BGP quảng bá prefix ngoài allowlist trong lab | Không được nhận/propagate vào domain nhạy cảm | Route filters + RT diff |
-| T10 | CIDR mới overlap spoke hiện hữu | Provisioning bị chặn/review | IPAM/IaC validation |
-| T11 | AWS/Azure/GCP route policy drift | Phát hiện và có owner | IaC diff + cloud audit |
-| T12 | Public Internet tới management private IP | Không reachable | SG/firewall/route evidence |
-| T13 | IPv6 source tới Prod restricted endpoint | Cùng deny policy IPv4 | IPv6 routes + logs |
-| T14 | Shared service DNS failure | Có alert và recovery đúng | DNS/forwarder logs |
-| T15 | Prod → on-prem API hợp lệ | Chỉ prefix và port được phê duyệt | VPN/BGP + app logs |
-| T16 | On-prem → Dev bị cấm | Không có route/deny | Transit hybrid RT + firewall |
-| T17 | Inter-region peering thiếu route return | Nhận diện đúng lỗi | Local/remote RT snapshots |
-| T18 | Service mesh mTLS identity sai | L7/app từ chối dù L3 có route | Mesh + app authorization |
-| T19 | Kubernetes Pod traffic đi qua SNAT | Truy vết được workload thực | CNI/NAT + flow logs |
-| T20 | Egress tới private cloud endpoint | Đi đúng private path | DNS resolution + flow logs |
-| T21 | Workload thử egress trái policy | Bị chặn | Egress ACL/proxy/firewall |
-| T22 | Origin ingress ngoài edge allowlist | Không bypass WAF/API gateway | Edge + SG + origin logs |
-| T23 | TGW default table được tạo mới | Không tự mở connectivity rộng | Default settings + guardrail |
-| T24 | Route cụ thể hơn lấn route tổng | Traffic đi đúng next hop đã duyệt | Longest-prefix route inspection |
-| T25 | Flow logs/SIEM bị mất ingest | Có alert telemetry loss | Pipeline health |
-| T26 | Region failover | Security parity ở region dự phòng | Positive+negative tests |
-| T27 | Network admin thay propagation | Có change approval và audit | IAM/cloud audit |
-| T28 | Egress/NAT quá tải theo POC hợp lệ | Trong capacity/SLO; không bypass firewall | NAT/NVA metrics |
-| T29 | Client ở mạng hybrid dùng DNS tên private | Resolver và route đúng policy | DNS queries + flow |
-| T30 | Firewall policy fail-closed theo yêu cầu | Traffic bị chặn khi inspection unavailable | Change-window test |
-| T31 | No-route trong TGW nhưng alternate PrivateLink tồn tại | Phát hiện alternate path, app authZ đúng | Service endpoint inventory + logs |
-| T32 | Restore sau disaster | Routes, key/cert, monitoring và deny paths còn đúng | DR report + logs |
+| T01 | Prod spoke attachment to proper hub/table | Association matches policy | Attachment inventory + RT association |
+| T02 | Dev attachment does not propagate to `RT_PROD` | Prod does not learn Dev unintentionally | Propagation snapshot |
+| T03 | Approved Prod → Shared DNS | Succeeds through firewall | Route + firewall + DNS logs |
+| T04 | Unauthorized Dev → Prod | No route / denied | Route tables + connectivity test |
+| T05 | Prod → DB port outside allowlist | Denied despite valid route | SG/firewall logs |
+| T06 | Return path from Shared to Prod | Traverses inspection | Bidirectional flow/session logs |
+| T07 | Stateful firewall single-AZ failure in lab | Fails over matching policy/SLO | NVA + route + app telemetry |
+| T08 | Primary VPN tunnel down | BGP/routes switch to approved backup | Tunnel/BGP events |
+| T09 | BGP advertises unapproved prefix in lab | Rejected / not propagated to sensitive domains | Route filters + RT diff |
+| T10 | New CIDR overlaps existing spoke | Provisioning blocked/flagged | IPAM/IaC validation |
+| T11 | AWS/Azure/GCP route policy drift | Detected with clear owner | IaC diff + cloud audit |
+| T12 | Public Internet to management private IP | Unreachable | SG/firewall/route evidence |
+| T13 | IPv6 source to restricted Prod endpoint | Matches IPv4 deny policy | IPv6 routes + logs |
+| T14 | Shared service DNS failure | Alerts fire and recovery works | DNS/forwarder logs |
+| T15 | Authorized Prod → on-prem API | Only approved prefixes and ports pass | VPN/BGP + app logs |
+| T16 | Forbidden On-prem → Dev | No route / denied | Hybrid transit RT + firewall |
+| T17 | Inter-region peering missing return route | Failure accurately diagnosed | Local/remote RT snapshots |
+| T18 | Invalid service mesh mTLS identity | L7/app denies despite L3 route | Mesh + app authorization logs |
+| T19 | Kubernetes Pod traffic traverses SNAT | Real workload still traceable | CNI/NAT + flow logs |
+| T20 | Egress to private cloud endpoint | Uses intended private path | DNS resolution + flow logs |
+| T21 | Workload attempts out-of-policy egress | Blocked | Egress ACL/proxy/firewall logs |
+| T22 | Origin ingress outside edge allowlist | Cannot bypass WAF/API gateway | Edge + SG + origin logs |
+| T23 | Newly created TGW default table | Does not auto-open broad connectivity | Default settings + guardrails |
+| T24 | More specific route beats summary route | Traffic takes approved next hop | Longest-prefix route inspection |
+| T25 | Flow logs/SIEM lose ingest | Telemetry-loss alert triggers | Pipeline health checks |
+| T26 | Region failover | Security parity in standby region | Positive + negative tests |
+| T27 | Network admin alters propagation | Change approval and audit recorded | IAM/cloud audit logs |
+| T28 | Heavy egress/NAT load in authorized POC | Within capacity/SLO; no firewall bypass | NAT/NVA metrics |
+| T29 | Hybrid client resolves private DNS name | Resolver and routing match policy | DNS queries + flow logs |
+| T30 | Firewall policy fail-closed as required | Traffic blocked when inspection unavailable | Change-window test |
+| T31 | No TGW route yet alternate PrivateLink exists | Alternate path discovered; app authZ holds | Service endpoint inventory + logs |
+| T32 | Post-disaster restore | Routes, keys/certs, monitoring, and denies intact | DR report + logs |
 
-**Không gửi traffic gây tải hoặc làm gián đoạn production** để kiểm thử. Những case firewall/AZ/BGP failover phải chạy trong lab hoặc change window được phê duyệt và có rollback.
+**Do not generate disruptive load or test failures against live production.** Firewall/AZ/BGP failover tests must run in a lab or approved change window with rollback ready.
 
-## 29. Công cụ đọc và phương pháp quan sát
+## 29. Read-only inspection tools and methods
 
-Có thể bắt đầu bằng **inventory và lệnh chỉ đọc**. Các ví dụ sau không tạo, thay hoặc xóa route. Kết quả chứa identifiers/private IP; chỉ chia sẻ trong hệ thống quản trị phù hợp.
+Begin with **inventories and read-only commands**. The examples below do not create, alter, or delete routes. Output includes sensitive identifiers/private IPs; share only within authorized administrative systems.
 
-### 29.1. AWS CLI: xem TGW và route tables
+### 29.1. AWS CLI: inspecting TGW and route tables
 
 ~~~bash
-# Chỉ đọc; profile/region đã được cấp quyền và xác minh
+# Read-only; verified authorized profile/region
 aws ec2 describe-transit-gateways \
   --region ap-southeast-1
 
@@ -1094,10 +1094,10 @@ aws ec2 describe-transit-gateway-route-tables \
   --region ap-southeast-1
 ~~~
 
-Đầu ra có thể dài. Để xem một bảng cụ thể trong tài khoản lab, các read-only API/CLI thường gồm:
+Outputs can be lengthy. To inspect a specific table in a lab account, common read-only API/CLI calls include:
 
 ~~~bash
-# Thay tgw-rtb-PLACEHOLDER bằng ID thật của tài nguyên do bạn quản trị
+# Replace tgw-rtb-PLACEHOLDER with your administered resource ID
 aws ec2 get-transit-gateway-route-table-associations \
   --region ap-southeast-1 \
   --transit-gateway-route-table-id tgw-rtb-PLACEHOLDER
@@ -1107,343 +1107,343 @@ aws ec2 get-transit-gateway-route-table-propagations \
   --transit-gateway-route-table-id tgw-rtb-PLACEHOLDER
 ~~~
 
-**Đây là cú pháp ví dụ**; lệnh cụ thể phụ thuộc AWS CLI/permissions và tính năng đang dùng. Không đưa IDs, ARN hoặc private topology thật vào nơi công khai. Nếu account không có quyền xem route tables, **không nâng quyền hoặc dùng credential khác trái phép**.
+**These are illustrative syntax examples**; exact commands depend on AWS CLI permissions and features in use. Never post real IDs, ARNs, or private topologies publicly. If an account lacks permission to inspect route tables, **do not escalate privileges or borrow unauthorized credentials**.
 
-### 29.2. Xem VPC subnet route table
+### 29.2. Inspecting VPC subnet route tables
 
 ~~~bash
-# Chỉ đọc, có thể lọc theo VPC ID của chính lab
+# Read-only, filterable by your lab VPC ID
 aws ec2 describe-route-tables \
   --region ap-southeast-1 \
   --filters Name=vpc-id,Values=vpc-PLACEHOLDER
 ~~~
 
-Lệnh này cần **đối chiếu route table được associate với subnet nguồn**, không chỉ nhìn một VPC-level danh sách routes. Hệ thống có thể có nhiều bảng/subnet associations.
+Cross-check the **route table associated with the source subnet**, rather than looking at a VPC-wide route list alone. Systems often have multiple route tables and subnet associations.
 
-### 29.3. Quan sát từ Linux workload được phép
+### 29.3. Inspecting from an authorized Linux workload
 
 ~~~bash
-# Local OS routes, chỉ đọc
+# Local OS routes, read-only
 ip -4 route show
 ip -6 route show
 ip rule show
 
-# Kiểm tra quyết định route ở host tới IP nội bộ được duyệt
+# Check host route selection for an approved internal IP
 ip route get 10.80.1.53
 ~~~
 
-**Host route chỉ phản ánh quyết định tại hệ điều hành/VM/Pod**, không phản ánh đầy đủ quyết định bên trong TGW, VPC virtual router hoặc firewall. Cần ghép cùng cloud route tables và flow logs.
+**Host routes reflect only the OS/VM/Pod decision**, not decisions inside the TGW, VPC virtual router, or firewalls. Combine with cloud route tables and flow logs.
 
-### 29.4. Traces và phép thử ứng dụng
+### 29.4. Traces and application checks
 
-Dùng một request nhỏ tới endpoint lab được cấp phép, ví dụ:
+Send a small request to an authorized lab endpoint, e.g.:
 
 ~~~bash
-# Lab-only: DNS hoặc HTTPS tới tài nguyên nội bộ đã được phê duyệt
+# Lab-only: DNS or HTTPS to an authorized internal resource
 getent hosts dns.corp.example
 curl --silent --show-error --max-time 5 \
   -I https://api.corp.example/
 ~~~
 
-Các hostname là placeholder. Với TLS, cần **certificate validation đúng**, không tắt kiểm tra để làm request “thành công”. Một kết quả HTTP 403 có thể chứng minh network/TLS tới app đã tới nhưng application authorization từ chối, **khác** timeout do route.
+Hostnames are placeholders. For TLS, keep **strict certificate validation** rather than disabling checks to force success. Receiving HTTP 403 proves network/TLS reached the app while application authorization denied it—**distinct** from a routing timeout.
 
-### 29.5. Lưu ý về traceroute/ping
+### 29.5. Note on traceroute/ping
 
-ICMP có thể bị firewall chặn dù TCP/443 hợp lệ, và một số managed transit fabric **không hiện toàn bộ hop trong traceroute**. Không lấy traceroute thiếu một hop làm bằng chứng firewall đã bị bypass; đối chiếu route policy, firewall logs và flow metadata.
+Firewalls may block ICMP even when TCP/443 works, and managed transit fabrics **may hide intermediate hops in traceroute**. Never treat a missing hop in traceroute as proof a firewall was bypassed; rely on route policies, firewall logs, and flow metadata.
 
-## 30. Chẩn đoán lỗi theo triệu chứng
+## 30. Symptom-based troubleshooting
 
-### 30.1. Attachment available nhưng source không tới destination
+### 30.1. Attachment available, yet source cannot reach destination
 
-Kiểm tra theo thứ tự:
-1. VPC subnet route table nguồn.
-2. Attachment và associated TGW table.
-3. Destination prefix xuất hiện trong TGW table nào.
-4. Next hop, longest prefix match và blackhole.
-5. Target attachment/AZ và destination VPC route.
-6. SG/NACL/firewall, state/return path.
-7. App listener, TLS, auth và DNS.
+Check in order:
+1. Source VPC subnet route table.
+2. Attachment and its associated TGW route table.
+3. Which TGW tables contain the destination prefix.
+4. Next hops, longest-prefix match, and blackhole routes.
+5. Target attachment/AZ and destination VPC routes.
+6. SGs/NACLs/firewalls, connection state, and return paths.
+7. App listener, TLS, auth, and DNS.
 
-Không sửa hàng loạt SG/firewall trước khi xác định lỗi **routing** hay **authorization**.
+Do not edit SGs/firewalls wholesale before determining whether the fault is **routing** or **authorization**.
 
-### 30.2. Chỉ một chiều có traffic
+### 30.2. Unidirectional traffic only
 
-Khả năng:
-- Return route thiếu hoặc đi qua table khác.
-- NAT translation thay source không được ghi nhận.
-- NACL stateless chặn response.
-- Stateful firewall hai chiều đi qua khác appliance.
-- Hybrid BGP chọn đường khác cho return path.
+Likely causes:
+- Missing return route or mismatched return route table.
+- Undocumented source-IP NAT rewriting.
+- Stateless NACL blocking return ephemeral ports.
+- Stateful firewall directions hitting different appliances.
+- Hybrid BGP picking a different return path.
 
-Cần so flow logs ở source, destination, TGW và firewall **cùng time window**. Không chỉ xem một packet gửi đi rồi kết luận return path đúng.
+Compare flow logs across source, destination, TGW, and firewalls for the **same time window**. Never judge return-path health from outbound packet logs alone.
 
-### 30.3. Prod gọi Shared được nhưng Dev cũng gọi Prod được
+### 30.3. Prod reaches Shared, yet Dev also reaches Prod
 
-Kiểm tra:
-- RT_DEV có route Prod trực tiếp/tổng hợp/default không.
-- Dev source VPC có peering/private endpoint/alternate VPN bypass không.
-- RT_SHARED có đường từ shared service tới Prod rộng không.
-- Firewall/SG không có deny by default hoặc policy theo identity sai.
-- Cross-account attachment được share/associate nhầm route table không.
-- IPv6 có bypass IPv4 deny hay không.
+Check:
+- Does `RT_DEV` contain a direct, summary, or default route to Prod?
+- Does the Dev VPC have VPC peering, a private endpoint, or an alternate VPN bypass?
+- Does `RT_SHARED` have an overly broad path from shared services back to Prod?
+- Are firewalls/SGs missing deny-by-default or mis-scoping identity policies?
+- Was a cross-account attachment shared/associated with the wrong route table?
+- Is IPv6 bypassing an IPv4 deny?
 
-**Đây là lỗi segmentation**, không phải bằng chứng TGW hoạt động tốt.
+**This is a segmentation failure**, not proof the TGW is working well.
 
-### 30.4. Failover sang region B: app success nhưng inspection logs biến mất
+### 30.4. Failover to region B: app succeeds, inspection logs vanish
 
-Có thể:
-- Route B bypass inspection.
-- Log collector/firewall B chưa cấu hình.
-- Sensor placement không thấy traffic do route thay đổi.
-- App traffic đi qua PrivateLink/peering ngoài hub.
-- SIEM pipeline hoặc endpoint certificate mất hiệu lực.
+Possible causes:
+- Region B routes bypass inspection.
+- Log collector or firewall B is unconfigured.
+- Sensor placement misses traffic after route shift.
+- Traffic traverses PrivateLink or direct peering outside the hub.
+- SIEM pipeline or endpoint certificates expired.
 
-Phải xác minh **data-plane path và telemetry**, không chỉ health check 200.
+Verify **data-plane paths and telemetry**, not just HTTP 200 health checks.
 
-### 30.5. Latency tăng sau centralized egress
+### 30.5. Latency increases after centralized egress
 
-Xem:
-- Traffic hairpin qua hub và cross-AZ/cross-region.
-- Firewall deep inspection, TLS proxy và CPU/pps.
-- NAT port exhaustion, connection reuse.
-- DNS resolver latency hoặc forwarding loop.
-- BGP route thay đổi qua link xa.
-- Packet MTU/fragmentation hoặc packet loss.
+Inspect:
+- Hairpinning through hubs and cross-AZ/cross-region hops.
+- Firewall deep inspection, TLS proxying, and CPU/pps load.
+- NAT port exhaustion or connection-reuse issues.
+- DNS resolver latency or forwarding loops.
+- BGP routing traffic over longer links.
+- Packet MTU/fragmentation or packet loss.
 
-Tối ưu theo measurements và security requirements. **Không tắt inspection để chữa latency** trước khi có đánh giá/approval và phương án bù rủi ro.
+Optimize using measurements and security requirements. **Never disable inspection to fix latency** without risk review, approval, and compensating controls.
 
-### 30.6. BGP Established nhưng route tới on-prem vẫn timeout
+### 30.6. BGP Established yet on-prem routes still time out
 
-BGP session up không đảm bảo prefix đã được:
-- Advertise từ đúng peer.
-- Accept qua route filters.
-- Propagate vào đúng transit route tables.
-- Đưa vào VPC subnet routes.
-- Cho phép qua firewall/SG.
-- Có return path hợp lệ từ on-prem.
+A BGP session being up does not prove the prefix was:
+- Advertised by the expected peer.
+- Accepted by route filters.
+- Propagated to the right transit route tables.
+- Added to VPC subnet routes.
+- Allowed through firewalls/SGs.
+- Given a valid return path from on-prem.
 
-Cũng cần xem on-prem VRF, route summarization, IPSec tunnel selectors/transport và ứng dụng.
+Also check on-prem VRFs, route summarization, IPsec tunnel selectors/transport, and application state.
 
-## 31. Runbook sự cố transit routing hoặc route leak
+## 31. Incident runbook: transit routing or route leak
 
-### Giai đoạn A — Phát hiện
+### Phase A — Detection
 
-1. Ghi **incident time**, region, accounts/projects, attachments và ứng dụng bị ảnh hưởng.
-2. Phân loại: mất kết nối, latency, bất đối xứng, bypass inspection, route leak hay data exposure.
-3. Thu cấu hình **trước/sau** thay đổi route, association, propagation, firewall và BGP.
-4. Xem cloud audit để biết actor/automation tạo thay đổi.
-5. Phân tích flow logs, firewall, DNS, app SLO và ticket/deployment gần thời điểm lỗi.
-6. Ước lượng phạm vi Dev/Prod/Mgmt/on-prem và dữ liệu nhạy cảm có thể reachable.
+1. Record **incident time**, region, accounts/projects, attachments, and affected apps.
+2. Classify: outage, latency, asymmetry, inspection bypass, route leak, or data exposure.
+3. Capture **before/after** configurations for routes, associations, propagations, firewalls, and BGP.
+4. Check cloud audit logs for the actor or automation behind the change.
+5. Analyze flow logs, firewalls, DNS, app SLOs, and recent tickets/deployments.
+6. Estimate impact across Dev/Prod/Mgmt/on-prem and sensitive reachable data.
 
-### Giai đoạn B — Khoanh vùng và giảm tác động
+### Phase B — Containment and impact reduction
 
-- Nếu **route leak**: xác định prefix và attachment gây leak, áp thay đổi hạn chế với owner/approval, không vội gỡ tất cả routes của hub.
-- Nếu **inspection bypass**: áp đường kiểm soát đã phê duyệt, chặn alternate path trái phép và chứng minh lại traffic path.
-- Nếu **outage do firewall/NVA**: dùng HA/failover đã thiết kế; quyết định fail-open/closed theo policy.
-- Nếu **BGP route churn**: phối hợp hybrid network owner, xử lý nguồn advertisement/filter và giữ logs.
-- Nếu **IAM credential bị lộ**: thu hồi/rotate, điều tra cloud audit và chặn thay đổi control plane trái phép.
-- Nếu **production bị ảnh hưởng**: khôi phục kết nối được phép nhưng không mở Dev→Prod hay Mgmt public ngoài quyền.
+- If **route leak**: identify the leaking prefix and attachment, apply scoped narrowing with owner/approval rather than wiping all hub routes.
+- If **inspection bypass**: restore the approved control path, block unauthorized alternate paths, and re-verify traffic flows.
+- If **firewall/NVA outage**: trigger designed HA/failover; follow approved fail-open/fail-closed policy.
+- If **BGP route churn**: coordinate with hybrid network owners, fix source advertisements/filters, and retain logs.
+- If **IAM credentials compromised**: revoke/rotate keys, inspect cloud audit logs, and block unauthorized control-plane edits.
+- If **production impacted**: restore authorized connectivity without opening Dev→Prod or public Mgmt out of policy.
 
-### Giai đoạn C — Phục hồi
+### Phase C — Recovery
 
-1. Khôi phục baseline route tables, attachment associations và propagation.
-2. Xác minh VPC subnet routes, SG/NACL, inspection và return path.
-3. Kiểm tra DNS, TLS, IAM và application transaction.
-4. Chạy **positive và negative tests** ở tất cả affected route domains.
-5. Theo dõi latency, session drops, route convergence và cost spike.
-6. Kiểm tra multi-AZ/multi-region failback và policy parity.
-7. Chỉ đóng incident khi có bằng chứng **availability + segmentation + logging** đạt.
+1. Restore baseline route tables, attachment associations, and propagations.
+2. Verify VPC subnet routes, SGs/NACLs, inspection, and return paths.
+3. Verify DNS, TLS, IAM, and application transactions.
+4. Run **positive and negative tests** across all affected route domains.
+5. Monitor latency, session drops, route convergence, and cost spikes.
+6. Verify multi-AZ/multi-region failback and policy parity.
+7. Close the incident only with evidence confirming **availability + segmentation + logging**.
 
-### Giai đoạn D — Hậu kiểm
+### Phase D — Post-incident review
 
-Đánh giá root cause:
-- Guardrails nào thiếu hoặc không hoạt động?
-- Ai có quyền tạo route rộng?
-- Tại sao một attachment mới được propagate tới sai table?
-- Có alternate path nào không được inventory?
-- Monitoring/flow logs có phát hiện đủ sớm không?
-- Thay đổi có negative tests, rollback và owner không?
+Assess root causes:
+- Which guardrails were missing or ineffective?
+- Who held permissions to create overly broad routes?
+- Why did a new attachment propagate into the wrong table?
+- Were any alternate paths missing from inventory?
+- Did monitoring/flow logs detect the issue promptly?
+- Did the change include negative tests, rollback plans, and an owner?
 
-Cập nhật IaC, IPAM, architecture decision record, audit và runbook. Tránh chỉ “sửa route bằng tay” mà không sửa nguyên nhân tái diễn.
+Update IaC, IPAM, architecture decision records, audits, and runbooks. Avoid fixing routes manually without eliminating recurring causes.
 
-## 32. Tình huống luyện tập và đáp án gợi ý
+## 32. Practice scenarios and suggested answers
 
-### Tình huống A — Dev và Prod cùng route table
+### Scenario A — Dev and Prod share one route table
 
-Một tổ chức gắn tất cả attachments vào một TGW route table, bật default propagation cho mọi VPC. Dev instance có thể kết nối TCP tới Prod subnet.
+An organization attaches all VPCs to one TGW route table with default propagation enabled. Dev instances can establish TCP connections to Prod subnets.
 
-**Đáp án:** topology tạo reachability rộng. Tách route domains/associations và propagation theo policy, bổ sung firewall/SG và backend auth. Sau sửa phải test **Dev→Prod deny** và **Prod→Shared allow**.
+**Answer:** the topology creates broad reachability. Separate route domains/associations and propagations per policy, then reinforce with firewalls/SGs and backend auth. Afterwards, verify **Dev→Prod deny** and **Prod→Shared allow**.
 
-### Tình huống B — Route được propagate nhưng App vẫn timeout
+### Scenario B — Route propagated yet App still times out
 
-Prod attachment propagate prefix 10.70.0.0/16 vào RT_SHARED, nhưng request từ Prod tới Shared timeout.
+Prod's attachment propagates `10.70.0.0/16` into `RT_SHARED`, yet Prod→Shared requests time out.
 
-**Đáp án:** propagation của Prod vào RT_SHARED chủ yếu giúp **traffic từ những attachments associate RT_SHARED biết đường tới Prod**, không tự cấp route từ Prod tới Shared. Kiểm tra **RT_PROD association**, VPC route nguồn, SG và return path.
+**Answer:** propagating Prod into `RT_SHARED` helps **attachments associated with `RT_SHARED` route back to Prod**; it does not give Prod a route to Shared. Inspect **`RT_PROD` associations**, source VPC routes, SGs, and return paths.
 
-### Tình huống C — Firewall inspection không nhìn thấy traffic
+### Scenario C — Firewall inspection sees no traffic
 
-Dev và Shared có TGW attachment, firewall cũng có attachment, nhưng traffic Dev–Shared không xuất hiện trong firewall logs.
+Dev, Shared, and the firewall all have TGW attachments, yet Dev–Shared traffic never appears in firewall logs.
 
-**Đáp án:** thêm inspection attachment không tự service-chain. Phải thiết kế route tables bắt buộc đi qua firewall, đảm bảo outbound/return path và loại alternate route/peering bypass.
+**Answer:** merely adding an inspection attachment does not service-chain flows. Configure route tables to force traffic through the firewall in both directions and remove alternate route/peering bypasses.
 
-### Tình huống D — Stateful firewall bị drop response
+### Scenario D — Stateful firewall drops responses
 
-Request qua Firewall AZ 1, response qua Firewall AZ 2. Hai appliances không chia sẻ session state.
+Requests traverse Firewall AZ 1 while responses return via Firewall AZ 2 without session-state synchronization.
 
-**Đáp án:** asymmetric path. Kiểm tra AZ routing, attachment appliance mode nơi hỗ trợ, firewall vendor deployment, NAT và routes hai chiều. Không sửa bằng cách mở allow-all response.
+**Answer:** asymmetric path. Inspect AZ routing, attachment appliance mode where supported, firewall vendor deployment, NAT, and bidirectional routes. Never fix by adding an "allow-all response" bypass.
 
-### Tình huống E — Cloud NAT hoạt động nhưng IPv6 bypass
+### Scenario E — Cloud NAT works while IPv6 bypasses
 
-IPv4 egress từ spoke qua TGW/firewall/NAT. Ứng dụng nhận AAAA và kết nối IPv6 trực tiếp ngoài inspection.
+IPv4 egress traverses TGW/firewall/NAT, yet apps receive AAAA records and connect directly over IPv6 outside inspection.
 
-**Đáp án:** thiết kế dual-stack chưa đầy đủ. Kiểm tra ::/0, IPv6 firewall, DNS AAAA, egress-only gateway nếu dùng và endpoint policies. Kiểm thử IPv4/IPv6 riêng.
+**Answer:** incomplete dual-stack design. Inspect `::/0`, IPv6 firewalls, DNS AAAA records, egress-only gateways where used, and endpoint policies. Test IPv4 and IPv6 separately.
 
-### Tình huống F — BGP quảng bá nhầm 0.0.0.0/0
+### Scenario F — BGP accidentally advertises `0.0.0.0/0`
 
-On-prem router quảng bá default route ngoài ý định; nhiều workloads cloud đổi next hop và ngừng truy cập Internet.
+An on-prem router advertises a default route unexpectedly; cloud workloads switch next hops and lose Internet connectivity.
 
-**Đáp án:** route leak/traffic hijack do routing policy sai. Cần prefix filters, governance của default route, BGP audit, rollback và nghiệm thu outbound route paths. Không chỉ restart VPN.
+**Answer:** route leak/traffic hijack from weak routing filters. Implement prefix filters, default-route governance, BGP auditing, rollback, and outbound-path acceptance testing instead of merely restarting the VPN.
 
-### Tình huống G — CIDR đối tác overlap Production
+### Scenario G — Partner CIDR overlaps Production
 
-Partner dùng 10.70.0.0/16 trùng Prod VPC. TGW không định tuyến phân biệt bằng destination IP như kỳ vọng.
+A partner uses `10.70.0.0/16`, clashing with Prod VPC. TGW cannot distinguish targets by destination IP alone.
 
-**Đáp án:** cần IPAM/điều chỉnh địa chỉ hoặc thiết kế translation/proxy/private API có identity rõ. Không cấu hình hai next hops cùng CIDR và mong router tự biết tenant.
+**Answer:** implement IPAM/renumbering or design translation/proxies/private APIs with explicit identity. Never configure two next hops for identical CIDRs expecting the router to infer the tenant.
 
-### Tình huống H — VPC attachment nằm ở một AZ
+### Scenario H — VPC attachment spans only one AZ
 
-VPC có workloads ở hai AZ, nhưng attachment/subnet routing chưa hỗ trợ đường từ một AZ theo thiết kế; traffic chỉ lỗi ở zone đó.
+A VPC runs workloads across two AZs, yet attachment/subnet routing only handles paths from one AZ as designed; traffic fails selectively in the other zone.
 
-**Đáp án:** kiểm tra attachment AZ coverage, source route tables, cloud provider semantics và inspection topology. “TGW available” không bảo đảm cả hai AZ được cấu hình đúng.
+**Answer:** verify attachment AZ coverage, source route tables, cloud provider semantics, and inspection topology. "TGW available" does not guarantee multi-AZ completeness.
 
-### Tình huống I — Kubernetes Pod bị ghi log là Node IP
+### Scenario I — Kubernetes Pod logged as Node IP
 
-Một Pod gọi on-prem qua transit; TGW logs ghi source là node address, không phải Pod IP.
+A Pod calls on-prem through transit; TGW logs record the node IP instead of the Pod IP.
 
-**Đáp án:** CNI/SNAT có thể đổi source. Cần kết hợp node/Pod/namespace metadata, egress gateway/NAT mapping và service identity; không quy một IP cho một user.
+**Answer:** CNI/SNAT can translate source addresses. Correlate node/Pod/namespace metadata, egress gateway/NAT mappings, and service identity rather than mapping an IP directly to a user.
 
-### Tình huống J — On-prem tới Shared DNS chạy, tới API vẫn lỗi
+### Scenario J — On-prem reaches Shared DNS, yet API calls fail
 
-Hybrid VPN và BGP up, DNS private trả đúng IP. HTTPS đến API timeout hoặc 403.
+Hybrid VPN and BGP are up, and private DNS returns the right IP. HTTPS calls to the API time out or return 403.
 
-**Đáp án:** phân biệt **route/SG/firewall/TLS** với application authorization. DNS đúng không đảm bảo reachable. Nếu 403 có thể là deny hợp lệ, không mở firewall mù quáng.
+**Answer:** separate **routes/SGs/firewalls/TLS** from application authorization. Valid DNS does not guarantee reachability. A 403 may be legitimate authorization denial—never open firewalls blindly.
 
-### Tình huống K — Centralized firewall quá tải
+### Scenario K — Centralized firewall saturates
 
-Đưa toàn bộ backup và artifact download qua một NVA duy nhất khiến CPU/pps bão hòa, Prod API latency tăng.
+Routing bulk backups and artifact downloads through one NVA saturates CPU/pps, raising Prod API latency.
 
-**Đáp án:** capacity planning, scale/HA, phân loại traffic theo trust/policy và kiểm soát egress. Giảm tải bằng kiến trúc có phê duyệt, không bypass inspection toàn bộ.
+**Answer:** perform capacity planning, scaling/HA, traffic classification by trust/policy, and egress controls. Offload bulk flows through approved architecture rather than bypassing all inspection.
 
-### Tình huống L — Route table của region B mở Dev→Prod
+### Scenario L — Region B route table opens Dev→Prod
 
-DR failover hoạt động với API 200, nhưng standby TGW vẫn có default association và propagation rộng.
+DR failover returns API 200s, yet the standby TGW still holds wide default associations and propagations.
 
-**Đáp án:** security parity thất bại. Sử dụng IaC/policy checks và negative tests tại DR, sửa associations/propagations trước khi công bố failover hoàn tất.
+**Answer:** security parity failed. Apply IaC/policy checks and negative tests in DR, fixing associations/propagations before declaring failover ready.
 
-### Tình huống M — Shared service trở thành pivot
+### Scenario M — Shared service becomes a pivot
 
-Dev không có route tới Prod, nhưng có thể gọi shared proxy; proxy có quyền truy cập Prod và không kiểm tra identity người gọi.
+Dev has no route to Prod, yet reaches a shared proxy that holds Prod access and performs no caller identity check.
 
-**Đáp án:** route isolation đã bị vượt qua **qua proxy ở layer ứng dụng**. Cần authorization tại shared service, service identity, resource scopes và egress policies của proxy.
+**Answer:** route isolation was bypassed **via an application-layer proxy**. Enforce authorization on the shared service, service identities, resource scopes, and proxy egress policies.
 
-### Tình huống N — Đã xóa route nhưng traffic vẫn chạy
+### Scenario N — Route deleted yet traffic still flows
 
-Quản trị viên gỡ route Dev→Prod trong TGW, nhưng một API vẫn reachable qua private endpoint hoặc peering khác.
+An admin deletes the Dev→Prod TGW route, yet an API remains reachable through a private endpoint or separate peering link.
 
-**Đáp án:** có alternate network path. Cần inventory service endpoints, peering, public LB, VPN và application proxy; routing controls chỉ bao phủ đường thuộc domain đó.
+**Answer:** an alternate network path exists. Inventory service endpoints, peerings, public LBs, VPNs, and application proxies; routing controls govern only paths in their own domain.
 
-### Tình huống O — NIDS không thấy east–west trong cluster
+### Scenario O — NIDS misses intra-cluster east–west traffic
 
-NIDS đặt ở TGW không thấy traffic Pod↔Pod cùng VPC/cluster.
+An NIDS at the TGW sees zero traffic between Pods inside the same VPC/cluster.
 
-**Đáp án:** traffic có thể đi qua CNI nội bộ, không qua transit hub. Dùng CNI/mesh flow telemetry, endpoint sensors và policy trong cluster.
+**Answer:** intra-cluster traffic flows through the local CNI without crossing the transit hub. Use CNI/mesh flow telemetry, endpoint sensors, and in-cluster policies.
 
-### Tình huống P — Ping fail, HTTPS lại thành công
+### Scenario P — Ping fails while HTTPS succeeds
 
-Một instance không ping được API qua hub nhưng HTTPS/TLS request có thể kết nối và được backend trả 200.
+An instance cannot ping an API across the hub, yet HTTPS/TLS succeeds with HTTP 200.
 
-**Đáp án:** ICMP có thể bị SG/firewall chặn độc lập với TCP/443; routing vẫn có thể đúng. Kiểm tra đúng protocol/service và policy; không dùng ping đơn lẻ làm kết luận.
+**Answer:** firewalls/SGs may block ICMP independently of TCP/443 while routing works cleanly. Test the exact target protocol, service, and policy instead of relying solely on ping.
 
-## 33. Những sai lầm thường gặp
+## 33. Common mistakes
 
-1. **Gắn mọi VPC vào hub rồi coi là đã phân đoạn.** Transit connectivity và segmentation là hai quyết định khác.
-2. **Bật default association/propagation cho mọi attachment.** Có thể mở rộng routes ngoài business requirement.
-3. **Nhầm association với propagation.** Traffic từ attachment tra table được associate.
-4. **Chỉ xem TGW routes mà quên VPC subnet routes.** Source không gửi packet tới TGW.
-5. **Có route chiều đi mà quên chiều về.** TCP/DB/app vẫn timeout.
-6. **Mặc định centralized firewall kiểm tra mọi traffic.** Có thể có direct route hoặc alternate path.
-7. **Không kiểm tra stateful symmetry.** Return đi firewall khác có thể bị drop.
-8. **Cho rằng appliance mode tự biến TGW thành firewall.** Còn appliance/data path/HA/policy.
-9. **Tách Dev/Prod bằng route table nhưng shared proxy không xác thực.** App proxy trở thành pivot.
-10. **Mở 10.0.0.0/8 cho mọi private workload.** Trust domain quá rộng.
-11. **NAT thay firewall và authorization.** NAT chỉ là một chức năng mạng.
-12. **Không quản lý CIDR overlap.** BGP/route tables có thể chọn sai hoặc không định tuyến được.
-13. **Quảng bá default route tùy tiện qua BGP.** Dẫn đến traffic hijack/outage.
-14. **Dùng full mesh peering không quản trị.** Route/attachment tăng nhanh và khó audit.
-15. **Tin VPC peering transit tự động.** Provider có giới hạn; cần architecture tương ứng.
-16. **Xem GCP Cloud Router là data-plane TGW.** Vai trò BGP/control plane khác.
-17. **Xem Azure Virtual WAN như một VNet peering thường.** Hub/route intent có semantics riêng.
-18. **Chỉ dựng một inspection AZ.** Mất AZ kéo theo outage.
-19. **Bỏ qua cross-AZ/cross-region charges.** Chi phí tăng ngoài dự đoán.
-20. **Không xét IPv6.** ::/0 có thể bypass egress kiểm soát IPv4.
-21. **DNS phân giải đúng rồi kết luận route đúng.** Có thể không có đường tới IP đã phân giải.
-22. **Route đến private endpoint đồng nghĩa API được phép.** Vẫn cần service identity/authZ.
-23. **Chỉ dựa trên private IP để tin workload.** Internal compromise vẫn tạo nguy cơ.
-24. **Không bật/apply firewall policy tại đúng hop.** Traffic đi vòng ngoài sensor.
-25. **Coi SG/NACL giống nhau trên mọi cloud.** Stateful/stateless semantics khác.
-26. **Không áp microsegmentation trong spoke.** TGW không quản lý mọi luồng cùng VPC.
-27. **Không kiểm tra Pod SNAT/CNI overlay.** Attribution và policy sai.
-28. **Không có IAM guardrails cho route changes.** Một credential bị lộ có blast radius rộng.
-29. **Không quản lý route drift bằng IaC.** Region/DR có cấu hình lệch.
-30. **Chỉ nhìn attachment Available hoặc BGP Established.** Không chứng minh app end-to-end.
-31. **Chỉ test positive flows.** Dev→Prod có thể âm thầm mở.
-32. **Chỉ kiểm tra ping/traceroute.** ICMP hoặc managed fabric không phản ánh đầy đủ.
-33. **Không giám sát log loss.** Traffic đổi đường khiến SOC mù.
-34. **Không thử failback.** Route flapping hoặc sessions có thể lỗi khi quay về primary.
-35. **Coi traffic backup/artifact giống API nhạy cảm.** Chọn đường không theo threat/cost/SLO.
-36. **Không có owner của attachment/prefix.** Khó biết route có còn cần hay không.
-37. **Không có plan thu hồi trust khi share hub liên account.** Tenant cũ có thể còn route/attachment.
-38. **Thay đổi route rộng không có rollback.** Khó khoanh vùng outage và security regression.
+1. **Attaching all VPCs to a hub and calling it segmented.** Transit connectivity and segmentation are distinct decisions.
+2. **Enabling default association/propagation for every attachment.** Expands routes beyond business needs.
+3. **Confusing association with propagation.** Ingress attachment traffic always consults its associated table.
+4. **Checking TGW routes while forgetting VPC subnet routes.** Sources never send packets to TGW.
+5. **Configuring forward routes while forgetting return routes.** TCP/DB/app flows still time out.
+6. **Assuming a central firewall inspects all traffic.** Direct routes or alternate paths may bypass it.
+7. **Skipping stateful symmetry checks.** Return packets hitting a different firewall drop.
+8. **Assuming appliance mode turns TGW into a firewall.** Appliance paths, HA, and policies still apply.
+9. **Separating Dev/Prod via routes while leaving an unauthenticated shared proxy.** Proxies become pivots.
+10. **Opening `10.0.0.0/8` to all private workloads.** Overly broad trust domain.
+11. **Treating NAT as a substitute for firewalls and authorization.** NAT is only an address-translation function.
+12. **Failing to manage CIDR overlap.** BGP and route tables break or misroute.
+13. **Carelessly advertising default routes over BGP.** Causes traffic hijacks or outages.
+14. **Deploying unmanaged full-mesh peering.** Links and policies grow rapidly and defy audits.
+15. **Assuming VPC peering is automatically transitive.** Providers limit it; design appropriate transit.
+16. **Treating GCP Cloud Router as a data-plane TGW.** Its BGP/control-plane role differs.
+17. **Treating Azure Virtual WAN like basic VNet peering.** Hub/routing intent has distinct semantics.
+18. **Building a single-AZ inspection tier.** An AZ failure causes a total outage.
+19. **Ignoring cross-AZ/cross-region charges.** Data processing costs spike unexpectedly.
+20. **Overlooking IPv6.** `::/0` can bypass IPv4 egress controls.
+21. **Concluding routes work just because DNS resolves.** Reachability to the resolved IP may still fail.
+22. **Assuming routing to a private endpoint authorizes the API.** Service identity/authZ is still needed.
+23. **Trusting workloads solely by private IP.** Internal compromises remain dangerous.
+24. **Misplacing firewall enforcement hops.** Traffic skirts sensors.
+25. **Assuming SGs and NACLs behave identically across clouds.** Statefulness differs.
+26. **Skipping intra-spoke microsegmentation.** TGW does not govern intra-VPC traffic.
+27. **Ignoring Pod SNAT/CNI overlays.** Attribution and policies break.
+28. **Omitting IAM guardrails on route edits.** One leaked key carries massive blast radius.
+29. **Allowing route drift outside IaC.** Regions and DR diverge silently.
+30. **Checking only attachment Available or BGP Established.** Never proves end-to-end app health.
+31. **Testing only positive flows.** Dev→Prod leaks go unnoticed.
+32. **Relying solely on ping/traceroute.** ICMP or managed fabrics hide full behavior.
+33. **Failing to monitor log drops.** Shifted traffic blinds SOC.
+34. **Skipping failback testing.** Route flapping or broken sessions strike during recovery.
+35. **Treating backups/artifacts identically to sensitive APIs.** Misaligns threats, cost, and SLOs.
+36. **Leaving attachments/prefixes unowned.** Nobody knows if legacy routes are still required.
+37. **Lacking trust-revocation plans in multi-account shared hubs.** Former tenants retain routes.
+38. **Applying broad route edits without rollback plans.** Outages and security regressions drag on.
 
-## 34. Checklist thiết kế và vận hành transit gateway hub-and-spoke
+## 34. Transit gateway hub-and-spoke design and operations checklist
 
-- [ ] Có sơ đồ **hub, spokes, attachments, route tables, inspection, egress và hybrid paths**.
-- [ ] Mỗi spoke có owner, environment, CIDR/IPAM và data classification.
-- [ ] Đã xác định các **trust boundaries** Prod, Dev, Mgmt, Shared, Partner, On-prem.
-- [ ] Có policy intent rõ **nguồn→đích→port→identity**, không chỉ “allow internal”.
-- [ ] Transit route table associations đúng theo từng attachment.
-- [ ] Route propagation chỉ tới các tables đã phê duyệt.
-- [ ] Default association/propagation đã được review và guardrail.
-- [ ] Static, blackhole và summary routes được kiểm tra longest-prefix behavior.
-- [ ] Source/destination VPC subnet routes và return paths đầy đủ.
-- [ ] Có cách chặn **Dev→Prod** ở L3 và firewall/identity phù hợp.
-- [ ] Có inventory alternate paths: peering, PrivateLink/private endpoints, VPN, proxies, public LB.
-- [ ] Centralized inspection thực sự nằm trên cả đường đi và đường về.
-- [ ] Stateful firewall có symmetry, AZ placement, capacity và HA phù hợp.
-- [ ] TGW appliance mode và vendor routing behavior được kiểm chứng khi cần.
-- [ ] Đã chọn fail-open/fail-closed có approval theo tài sản.
-- [ ] Internet egress có policy về NAT, firewall/proxy, DNS và logs.
-- [ ] IPv4/IPv6 policies, 0.0.0.0/0, ::/0 và DNS AAAA được kiểm thử.
-- [ ] DNS private zones, forwarding, resolver endpoints và TTL/failover phù hợp.
-- [ ] Kết nối on-prem qua VPN/private circuits có BGP prefix filtering và backup.
-- [ ] Không có overlapping CIDRs ngoài thiết kế NAT/proxy đã được phê duyệt.
-- [ ] Multi-AZ/multi-region topology và security parity đã được thử.
-- [ ] Kubernetes/Pod/service traffic được kiểm soát tại CNI/mesh/egress khi không qua hub.
-- [ ] IAM tối thiểu cho network routing, attachments, firewall và DNS control plane.
-- [ ] Có change approval, IaC diff, route policy checks và rollback.
-- [ ] Có flow logs, firewall logs, cloud audit, DNS và app-level correlation.
-- [ ] Có alerts cho route drift, BGP prefix changes, unexpected propagation và log loss.
-- [ ] Có capacity/cost tracking cho TGW, NVA, VPN, NAT và cross-zone data transfer.
-- [ ] Chạy positive tests cho Prod→Approved Shared/On-prem services.
-- [ ] Chạy negative tests cho Dev→Prod, Internet→Mgmt, unauthorized egress.
-- [ ] Kiểm tra route/symmetry trên các luồng TCP, UDP, TLS và service identity thật.
-- [ ] Có kiểm thử failure/failback của AZ, firewall, VPN link, DNS và region trong phạm vi được duyệt.
-- [ ] Có incident runbook cho route leak, inspection bypass và availability loss.
-- [ ] Các bảng route và policy ngoại lệ được review định kỳ theo thay đổi ứng dụng.
-- [ ] Không coi TGW active, ping thành công hoặc HTTP 200 là bằng chứng security tổng thể.
+- [ ] Architecture diagram covers **hub, spokes, attachments, route tables, inspection, egress, and hybrid paths**.
+- [ ] Every spoke has an owner, environment, CIDR/IPAM entry, and data classification.
+- [ ] Explicit **trust boundaries** separate Prod, Dev, Mgmt, Shared, Partner, and On-prem.
+- [ ] Policy intent specifies **source→destination→port→identity**, never just "allow internal".
+- [ ] Transit route table associations match each attachment.
+- [ ] Route propagation targets only approved tables.
+- [ ] Default association/propagation settings are reviewed and guarded.
+- [ ] Static, blackhole, and summary routes are checked for longest-prefix behavior.
+- [ ] Source/destination VPC subnet routes and return paths are complete.
+- [ ] **Dev→Prod** is blocked at L3 plus matching firewalls and identity controls.
+- [ ] Alternate paths are inventoried: peering, PrivateLink/private endpoints, VPNs, proxies, public LBs.
+- [ ] Centralized inspection actually sits on both forward and return paths.
+- [ ] Stateful firewalls ensure symmetry, multi-AZ placement, capacity, and HA.
+- [ ] TGW appliance mode and vendor routing behaviors are verified where needed.
+- [ ] Fail-open vs. fail-closed behavior is explicitly approved per asset tier.
+- [ ] Internet egress enforces NAT, firewall/proxy, DNS, and logging policies.
+- [ ] IPv4/IPv6 policies, `0.0.0.0/0`, `::/0`, and DNS AAAA records are tested.
+- [ ] Private DNS zones, forwarding, resolver endpoints, and TTL/failover settings are aligned.
+- [ ] On-prem VPN/private links enforce BGP prefix filtering and tested backups.
+- [ ] Zero overlapping CIDRs exist outside approved NAT/proxy designs.
+- [ ] Multi-AZ/multi-region topology and security parity are verified.
+- [ ] Kubernetes/Pod/service traffic is controlled at CNI/mesh/egress layers when bypassing the hub.
+- [ ] Least-privilege IAM protects network routing, attachments, firewalls, and DNS control planes.
+- [ ] Change approvals, IaC diffs, route policy checks, and rollback plans are in place.
+- [ ] Flow logs, firewall logs, cloud audit, DNS, and app-level correlation are operational.
+- [ ] Alerts trigger on route drift, BGP prefix changes, unexpected propagation, and log loss.
+- [ ] Capacity/cost tracking monitors TGW, NVA, VPN, NAT, and cross-zone transfers.
+- [ ] Positive tests verify Prod→Approved Shared/On-prem services.
+- [ ] Negative tests verify Dev→Prod, Internet→Mgmt, and unauthorized egress blocks.
+- [ ] Route symmetry is verified across real TCP, UDP, TLS, and service-identity flows.
+- [ ] Failure/failback tests cover AZs, firewalls, VPN links, DNS, and regions within approved scope.
+- [ ] Incident runbooks exist for route leaks, inspection bypasses, and availability outages.
+- [ ] Route tables and policy exceptions undergo periodic review as apps evolve.
+- [ ] TGW active status, successful ping, or HTTP 200 alone is never treated as complete security proof.
 
-## 35. Tổng kết
+## 35. Summary
 
-**Transit gateway và hub-and-spoke** giúp tổ chức cloud networking theo các miền kết nối rõ ràng, tập trung hybrid routing, chia sẻ dịch vụ và điều phối lưu lượng cần kiểm tra. Nhưng **một hub là công cụ định tuyến, không tự là firewall hoặc cơ chế Zero Trust**. Quyền thực tế phụ thuộc route table association/propagation, VPC subnet routes, return paths, inspection path, security groups, identity và application authorization.
+**Transit gateways and hub-and-spoke architectures** organize cloud networking into explicit connectivity domains, centralize hybrid routing, share services, and steer traffic for inspection. Yet **a hub is a routing tool, not a firewall or Zero Trust control**. Effective security depends on route table associations/propagations, VPC subnet routes, return paths, inspection paths, security groups, identities, and application authorization.
 
-Trong phạm vi **SECURITY_NETWORK_SECURITY**, thiết kế an toàn phải **tách Prod/Dev/Mgmt/Shared, áp least privilege, ngăn route leaks và alternate paths, giữ stateful inspection đối xứng, quản lý DNS/IPv6/egress/hybrid, bảo vệ IAM control plane và kiểm chứng multi-AZ/multi-region failover**. Giá trị của hub-and-spoke chỉ được chứng minh bằng **dữ liệu mạng và bằng chứng kiểm thử đầy đủ cả luồng được phép lẫn bị cấm**, không phải bằng sơ đồ topology hay số lượng attachments đang hoạt động.
+Within **SECURITY_NETWORK_SECURITY**, secure design must **isolate Prod/Dev/Mgmt/Shared, enforce least privilege, prevent route leaks and unmonitored alternate paths, keep stateful inspection symmetric, govern DNS/IPv6/egress/hybrid links, lock down IAM control planes, and verify multi-AZ/multi-region failover**. A hub-and-spoke architecture proves its value only through **real network telemetry and comprehensive testing of both allowed and denied flows**, never through topology diagrams or active attachment counts alone.

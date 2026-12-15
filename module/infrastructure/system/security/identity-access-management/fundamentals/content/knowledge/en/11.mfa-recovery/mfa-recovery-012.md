@@ -1,93 +1,93 @@
-# Audit thay đổi MFA
+# Auditing MFA Changes
 
-## 1. Vì sao thay đổi MFA cần một dấu vết kiểm toán riêng?
+## 1. Why do MFA changes require a dedicated audit trail?
 
-Một tài khoản quản trị đang sử dụng TOTP. Sau khi một phiên trình duyệt bị chiếm, bên khác yêu cầu thay phương thức MFA và bổ sung khóa xác thực mới. Nếu hệ thống chỉ lưu dòng “cập nhật thành công”, đội vận hành khó trả lời ai thực hiện, thay đổi yếu tố nào, đã xác minh bằng chứng gì và chủ tài khoản có được thông báo hay chưa.
+An administrative account uses TOTP. After a browser session is hijacked, someone requests changing MFA methods and adds a new security key. If the system records only "update succeeded," operations struggle to answer who performed it, which factor changed, which evidence was verified, and whether the account owner was notified.
 
-**Audit thay đổi MFA** là quá trình tạo, bảo vệ và khai thác bằng chứng về những hành động làm thay đổi khả năng xác thực nhiều yếu tố của tài khoản. Đối tượng không chỉ là lần đăng nhập: thêm authenticator, thay thiết bị, thu hồi yếu tố, cấp lại recovery code hoặc cho phép ngoại lệ MFA đều có thể ảnh hưởng quyền kiểm soát danh tính.
+**Auditing MFA changes** is the process of creating, protecting, and utilizing evidence regarding actions that modify an account's multi-factor authentication capabilities. Scope covers more than sign-ins: adding an authenticator, replacing a device, revoking a factor, reissuing recovery codes, or granting an MFA exception can all affect identity control.
 
-Trong nền tảng IAM, audit hỗ trợ quản lý vòng đời credential, xử lý khôi phục, quản lý đặc quyền và điều tra sự cố. Nó kết nối xác thực với trách nhiệm của người dùng, quản trị viên, helpdesk, dịch vụ tự động và identity provider. Audit không tự cấp hay thu hồi quyền; quyết định truy cập vẫn phải được thực thi bằng trạng thái tài khoản, chính sách và các cơ chế RBAC/ABAC liên quan.
+In an IAM platform, auditing supports credential lifecycle management, recovery handling, privilege governance, and incident investigation. It links authentication to accountability for users, administrators, helpdesk, automated services, and identity providers. Auditing does not itself grant or revoke permissions; access decisions must still be enforced by account state, policies, and relevant RBAC/ABAC mechanisms.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định những thay đổi MFA cần ghi nhận và phân biệt từng giai đoạn của hành động.
-- Thiết kế sự kiện trả lời được ai, làm gì, với tài khoản nào, khi nào và theo căn cứ nào.
-- Loại bí mật xác thực khỏi dữ liệu audit.
-- Giữ audit nhất quán với thay đổi credential và xử lý việc chuyển tiếp bị lỗi.
-- Phân quyền truy cập bằng chứng, phát hiện can thiệp và xây dựng cảnh báo có ngữ cảnh.
-- Dùng một chuỗi sự kiện để điều tra thay đổi MFA bị chủ tài khoản phủ nhận.
+- Identify MFA changes requiring logging and distinguish action phases.
+- Design events answering who, what, for which account, when, and on what basis.
+- Exclude authentication secrets from audit data.
+- Keep audits consistent with credential changes and handle failed forwarding.
+- Control access to evidence, detect tampering, and build contextual alerts.
+- Use an event sequence to investigate an MFA change denied by the account owner.
 
-## 2. Xác định phạm vi sự kiện
+## 2. Defining event scope
 
-### 2.1. Thay đổi MFA không chỉ là bật hoặc tắt
+### 2.1. MFA changes are more than enable or disable
 
-| Nhóm hành động | Ví dụ cần ghi nhận | Thông tin thay đổi hữu ích |
+| Action category | Examples to record | Useful change details |
 |---|---|---|
-| Đăng ký | Bắt đầu liên kết TOTP, xác nhận khóa WebAuthn mới | Loại yếu tố, định danh nội bộ, giai đoạn xác nhận. |
-| Thay thế | Đổi điện thoại TOTP, thay khóa đã mất | Yếu tố cũ và mới, trạng thái, flow và căn cứ thay thế. |
-| Thu hồi | Xóa một khóa, vô hiệu yếu tố bị lộ | Phạm vi thu hồi và lý do được kiểm soát. |
-| Chính sách tài khoản | Bật yêu cầu MFA, tạm miễn hoặc tắt yêu cầu | Phạm vi, thời hạn ngoại lệ, chính sách và người phê duyệt nếu có. |
-| Recovery code | Cấp bộ mới, thu hồi bộ cũ, sử dụng một mã | Generation, định danh mã nội bộ, kết quả và mục đích. |
-| Khôi phục | Helpdesk reset MFA, hoàn tất đăng ký lại | Actor, tài khoản đích, hồ sơ hỗ trợ và bằng chứng quyết định. |
-| Kênh nhận mã | Đổi số hoặc địa chỉ dùng cho phương thức liên quan | Tham chiếu đối tượng và trạng thái xác minh đã được lọc. |
+| Enrollment | Start TOTP binding, confirm new WebAuthn key | Factor type, internal identifier, confirmation phase. |
+| Replacement | Swap TOTP phone, replace lost key | Old and new factors, states, flow, and replacement basis. |
+| Revocation | Remove a key, disable compromised factor | Revocation scope and controlled reason. |
+| Account policy | Enforce MFA, grant temporary exemption or disable | Scope, exemption expiry, policy, and approver if any. |
+| Recovery codes | Issue new set, revoke old set, use one code | Generation, internal code ID, outcome, and purpose. |
+| Recovery | Helpdesk MFA reset, complete re-enrollment | Actor, target account, support case, and decision evidence. |
+| Code delivery channel | Change phone or address used for related method | Object reference and scrubbed verification state. |
 
-Các sự kiện thay đổi chính sách cấp tổ chức cũng cần được xem xét. Một quản trị viên bỏ yêu cầu MFA cho cả nhóm có thể ảnh hưởng nhiều tài khoản dù không sửa trực tiếp bản ghi authenticator của từng người.
+Organization-level policy changes must also be considered. An administrator dropping MFA requirements for an entire group can impact many accounts without directly editing individual authenticator records.
 
-Với chính sách nhóm, ghi sự kiện tại đối tượng chính sách và phạm vi áp dụng. Không tự tạo hàng nghìn sự kiện “người dùng tự tắt MFA” khi người dùng không thực hiện hành động đó.
+For group policies, record the event on the policy object and target scope. Never fabricate thousands of "user disabled MFA" events when users did not perform that action.
 
-### 2.2. Phân biệt yêu cầu, xác nhận và trạng thái có hiệu lực
+### 2.2. Distinguish request, verification, and effective state
 
 ```text
 REQUESTED -> CHALLENGED -> VERIFIED -> COMMITTED
                  |            |
-                 +-> REJECTED  +-> CANCELLED hoặc EXPIRED
+                 +-> REJECTED  +-> CANCELLED or EXPIRED
 
-Sau COMMITTED:
-NOTIFICATION_QUEUED -> DELIVERED hoặc DELIVERY_FAILED
+After COMMITTED:
+NOTIFICATION_QUEUED -> DELIVERED or DELIVERY_FAILED
 ```
 
-Đây là mô hình giai đoạn minh họa, không phải yêu cầu dùng đúng các tên trên. Điều quan trọng là ý nghĩa được xác định và nhất quán giữa các thành phần.
+This is an illustrative phase model, not a requirement to use these exact names. What matters is that semantics are defined and consistent across components.
 
-Hiển thị QR TOTP không có nghĩa TOTP đã được xác nhận hoạt động. Một request HTTP trả về 200 có thể chỉ có nghĩa giao diện khởi tạo thành công. Sự kiện `COMMITTED` phải phản ánh thay đổi đã có hiệu lực tại nguồn dữ liệu có thẩm quyền.
+Displaying a TOTP QR does not mean TOTP has been confirmed working. An HTTP 200 response might mean only that UI initialization succeeded. A `COMMITTED` event must reflect that the change took effect at the authoritative data source.
 
-Tương tự, đã tạo tác vụ thông báo khác với dịch vụ gửi đã nhận, đã giao thành công hoặc người dùng thực sự đã đọc. Không gộp những trạng thái này vào một cờ `notified=true` không có định nghĩa.
+Similarly, creating a notification task differs from the delivery service accepting it, delivering it, or the user reading it. Never collapse these states into an undefined `notified=true` flag.
 
-### 2.3. Ghi cả hành động không thành công
+### 2.3. Record unsuccessful actions too
 
-Yêu cầu thay MFA bị từ chối do thiếu bằng chứng, sai quyền hoặc vượt giới hạn thử có thể giúp phát hiện hành vi đáng ngờ. Chúng cần được phân biệt với thay đổi thành công để không gây hiểu nhầm khi điều tra.
+MFA change requests rejected for insufficient evidence, wrong permissions, or exceeded attempt limits can help detect suspicious behavior. They must be distinguished from successful changes to avoid confusion during investigations.
 
-Không cần sao chép mọi request kỹ thuật vào audit nghiệp vụ. Hãy chọn các điểm có ý nghĩa đối với quyết định bảo mật, đồng thời dùng log vận hành và trace để bổ sung chẩn đoán theo phạm vi đã được kiểm soát.
+Do not copy every technical request into business audits. Select points meaningful to security decisions, using operational logs and traces for diagnostics within controlled boundaries.
 
-## 3. Sự kiện cần trả lời những câu hỏi nào?
+## 3. Which questions must an event answer?
 
-### 3.1. Các trường cốt lõi
+### 3.1. Core fields
 
-| Câu hỏi | Trường minh họa | Lưu ý |
+| Question | Illustrative field | Notes |
 |---|---|---|
-| Sự kiện nào? | `event_id`, `event_type`, `schema_version` | ID chống trùng không nhất thiết biểu diễn thứ tự. |
-| Xảy ra lúc nào? | `occurred_at`, `recorded_at` | Phân biệt thời điểm nghiệp vụ và thời điểm tiếp nhận. |
-| Ở đâu? | `producer`, `tenant_ref`, `environment` | Giữ đúng ranh giới tenant và môi trường. |
-| Ai thực hiện? | `actor_type`, `actor_ref` | Người dùng, hỗ trợ, quản trị viên và dịch vụ có vai trò khác nhau. |
-| Tác động ai? | `subject_ref` | Có thể khác actor. |
-| Tác động cái gì? | `factor_ref`, `factor_type`, `policy_ref` | Dùng định danh nội bộ, không dùng bí mật làm khóa truy vết. |
-| Thay đổi ra sao? | Trạng thái trước/sau hoặc danh sách tham chiếu bị ảnh hưởng | Chỉ lưu phần được phép tiết lộ. |
-| Theo căn cứ nào? | `authorization_ref`, `policy_version`, `reason_code` | Liên kết quyết định đã kiểm chứng phía server. |
-| Trong flow nào? | `flow_ref`, `request_ref`, `case_ref` | Hỗ trợ nối sự kiện mà không cần raw session token. |
-| Kết quả là gì? | `phase`, `outcome`, `security_version` | Phân biệt thất bại, chờ và đã commit. |
+| What event? | `event_id`, `event_type`, `schema_version` | Deduplication IDs do not necessarily represent ordering. |
+| When? | `occurred_at`, `recorded_at` | Distinguish business event time from ingestion time. |
+| Where? | `producer`, `tenant_ref`, `environment` | Preserve tenant and environment boundaries. |
+| Who acted? | `actor_type`, `actor_ref` | Users, support, admins, and services carry different roles. |
+| Who was affected? | `subject_ref` | May differ from actor. |
+| What changed? | `factor_ref`, `factor_type`, `policy_ref` | Use internal IDs, never secrets as correlation keys. |
+| How did it change? | Before/after state or affected reference list | Store only data permitted for disclosure. |
+| On what basis? | `authorization_ref`, `policy_version`, `reason_code` | Link to server-verified decision. |
+| In which flow? | `flow_ref`, `request_ref`, `case_ref` | Aids event correlation without raw session tokens. |
+| What outcome? | `phase`, `outcome`, `security_version` | Distinguish failed, pending, and committed. |
 
-Theo [OWASP Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes), dữ liệu sự kiện cần đủ để xác định thời gian, nguồn, chủ thể và hành động. Với audit MFA, các trường cụ thể phải được chọn theo câu hỏi điều tra và kiến trúc, không phải chỉ dựa vào những gì framework có thể ghi ra.
+Per [OWASP Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes), event data should suffice to establish time, source, subject, and action. For MFA audits, select specific fields based on investigative questions and architecture rather than whatever a framework happens to emit.
 
-### 3.2. Actor và tài khoản bị tác động là hai đối tượng
+### 3.2. Actor and affected account are two distinct entities
 
-Nếu nhân viên hỗ trợ thu hồi TOTP cho một người dùng, `actor_ref` là nhân viên hoặc danh tính dịch vụ thực thi, còn `subject_ref` là người dùng bị thay đổi. Ghi actor bằng tài khoản đích sẽ làm mất trách nhiệm của người can thiệp.
+If support staff revokes TOTP for a user, `actor_ref` is the agent or executing service identity, while `subject_ref` is the modified user. Recording the target account as actor erases operator accountability.
 
-Trong luồng có phê duyệt hoặc ủy quyền, có thể cần thêm tham chiếu người đề nghị, người phê duyệt và thực thể thực thi. Không suy diễn rằng người có token dịch vụ trực tiếp là người đã ra quyết định nghiệp vụ.
+In approval or delegation flows, references for requester, approver, and executing entity may also be needed. Never infer that whoever holds a direct service token was the business decision-maker.
 
-Actor phải được xác định từ danh tính và ngữ cảnh đã xác thực. Không nhận trường `changedBy` trong JSON của client rồi dùng làm bằng chứng duy nhất. Một ID nằm trong payload chỉ là dữ liệu khai báo cho đến khi máy chủ xác minh quan hệ và quyền tương ứng.
+The actor must be established from authenticated identity and context. Never take a `changedBy` field in client JSON as sole proof. An ID inside a payload is merely self-declared data until the server verifies relationships and permissions.
 
-### 3.3. Ví dụ một sự kiện đã commit
+### 3.3. Example of a committed event
 
-Các giá trị dưới đây là dữ liệu giả lập:
+Values below are synthetic data:
 
 ```json
 {
@@ -114,94 +114,94 @@ Các giá trị dưới đây là dữ liệu giả lập:
 }
 ```
 
-Sự kiện này không nói mọi phiên đã bị thu hồi, mọi thông báo đã giao hoặc tài khoản đã hoàn tất khôi phục. Những kết quả đó cần sự kiện hoặc bằng chứng riêng nếu nằm trong phạm vi của quy trình.
+This event does not say all sessions were revoked, all notifications were delivered, or account recovery finished. Those outcomes require separate events or evidence when part of workflow scope.
 
-## 4. Ghi đủ bằng chứng và giữ bí mật ngoài audit
+## 4. Record sufficient evidence and keep secrets out of audits
 
-### 4.1. Không ghi dữ liệu có thể trở thành credential
+### 4.1. Never record data that can become a credential
 
-| Dữ liệu | Cách xử lý trong audit |
+| Data | Handling in audits |
 |---|---|
-| TOTP seed, URI `otpauth`, QR chứa seed | Không ghi. Dùng `factor_ref` và trạng thái. |
-| OTP người dùng nhập | Không ghi giá trị; chỉ ghi kết quả xác minh và mã lý do. |
-| Recovery code hoặc verifier của mã | Dùng `code_id`, generation và kết quả. |
-| Mật khẩu hoặc reset token | Không ghi vào sự kiện. |
-| Cookie, access token, refresh token | Dùng định danh tương quan nội bộ không cấp quyền truy cập. |
-| Số điện thoại hoặc email | Chỉ giữ phần cần thiết đã che hoặc tham chiếu an toàn. |
-| Tên thiết bị và user-agent tự khai | Giới hạn độ dài, lọc và mã hóa đúng nơi hiển thị. |
+| TOTP seed, `otpauth` URI, QR containing seed | Never log. Use `factor_ref` and state. |
+| User-entered OTP | Never log value; record only verification result and reason code. |
+| Recovery codes or code verifiers | Use `code_id`, generation, and outcome. |
+| Passwords or reset tokens | Never record in events. |
+| Cookies, access tokens, refresh tokens | Use internal correlation IDs granting no access. |
+| Phone numbers or emails | Keep only masked portions if needed or safe references. |
+| Self-reported device names and user-agents | Bound length, sanitize, and encode appropriately where displayed. |
 
-Audit không cần lưu bí mật trước và sau để chứng minh thay đổi. Ví dụ, bằng chứng “TOTP A đã thu hồi, TOTP B đã xác nhận” không đòi hỏi giữ seed của A hay B trong lịch sử.
+Audits do not need before/after secrets to prove a change. For instance, proving "TOTP A revoked, TOTP B confirmed" does not require retaining A's or B's seed in history.
 
-Khóa công khai cũng không mặc nhiên nên được sao chép đầy đủ vào mọi kho audit. Dùng tham chiếu credential nội bộ nếu đã đủ mục đích, và xem xét khả năng liên kết danh tính giữa hệ thống khi quyết định lưu thêm dữ liệu.
+Public keys also should not automatically be copied in full to every audit store. Use internal credential references if sufficient, and consider cross-system identity linkability when deciding whether to store extra fields.
 
-### 4.2. Trạng thái trước/sau cần được chọn lọc
+### 4.2. Before/after state must be selectively chosen
 
-Nên ghi những thay đổi có ý nghĩa bảo mật: từ `PENDING` sang `ACTIVE`, từ `ACTIVE` sang `REVOKED`, số yếu tố còn dùng được, generation recovery code hoặc thời hạn ngoại lệ.
+Record security-meaningful changes: `PENDING` to `ACTIVE`, `ACTIVE` to `REVOKED`, remaining usable factor counts, recovery code generations, or exemption deadlines.
 
-Không serialize toàn bộ entity `User` hoặc `MfaCredential` để lấy diff rồi hy vọng bộ lọc tự loại được mọi bí mật. Một field mới thêm vào entity có thể bị xuất hiện trong audit mà không ai điều chỉnh bộ che dữ liệu.
+Never serialize full `User` or `MfaCredential` entities for diffing hoping filters will mask every secret. A newly added entity field can slip into audits without anyone updating redaction rules.
 
-Thiết kế theo danh sách trường được phép ghi giúp giảm rủi ro này. Nếu cần bổ sung trường, thay đổi schema và kiểm tra người tiêu thụ theo phiên bản rõ ràng.
+An allowlist-based schema reduces this risk. When adding fields, update schemas and verify consumers under explicit versioning.
 
-### 4.3. Nguồn thời gian, IP và tương quan
+### 4.3. Time source, IP, and correlation
 
-Thời điểm nghiệp vụ nên đến từ máy chủ hoặc nguồn có thẩm quyền; timestamp của client có thể được giữ như dữ liệu khai báo nếu cần, nhưng không thay cho thời điểm đã xác minh. Lưu mốc thời gian có múi giờ hoặc UTC, đồng bộ đồng hồ và theo dõi độ lệch.
+Business timestamps should come from the server or authoritative source; client timestamps may be kept as declared metadata if needed, never substituting for verified timestamps. Store timestamps with timezone or UTC, synchronize clocks, and monitor skew.
 
-IP lấy từ proxy cần tuân theo cấu hình proxy đáng tin. Không coi mọi giá trị `X-Forwarded-For` do caller gửi là địa chỉ gốc đã được xác minh. Vị trí suy ra từ IP chỉ là tín hiệu, không phải kết luận chắc chắn về người thực hiện.
+Proxy-derived IPs must follow trusted proxy configuration. Never treat arbitrary caller-supplied `X-Forwarded-For` values as verified origin addresses. IP-derived geolocation is only a signal, not conclusive proof of who acted.
 
-Một `request_ref` hoặc `flow_ref` do server quản lý giúp liên kết nhiều sự kiện. Phân biệt tham chiếu này với bearer token: người có ID tương quan không được nhờ đó truy cập phiên hoặc tiếp tục khôi phục.
+A server-managed `request_ref` or `flow_ref` helps link related events. Distinguish correlation references from bearer tokens: holding a correlation ID must never grant session access or continue recovery.
 
-## 5. Audit nhất quán với thay đổi MFA
+## 5. Keeping audits consistent with MFA changes
 
-### 5.1. Hai thứ tự ghi đều có thể sai
+### 5.1. Both naive write orders can fail
 
 ```text
-Ghi log thành công -> cập nhật MFA thất bại
-    => có bằng chứng thành công cho một thay đổi chưa xảy ra
+Log success -> update MFA fails
+    => success evidence exists for a change that never happened
 
-Cập nhật MFA thành công -> ghi audit thất bại
-    => trạng thái đã đổi nhưng thiếu bằng chứng tương ứng
+Update MFA succeeds -> write audit fails
+    => state changed without corresponding evidence
 ```
 
-Một dòng log trước khi gọi repository không chứng minh transaction đã commit. Ngược lại, một lời gọi logger sau commit có thể bị mất khi tiến trình dừng ở giữa hai thao tác.
+A log line before calling a repository does not prove a transaction committed. Conversely, a logger call after commit can be lost if the process crashes between the two steps.
 
-### 5.2. Lưu thay đổi và audit bằng cùng giao dịch
+### 5.2. Persist changes and audits in the same transaction
 
-Mã giả cho một thay đổi có yêu cầu audit bền vững:
+Pseudocode for a change requiring durable auditing:
 
 ```text
-xác minh phiên, bằng chứng bổ sung và quyền thay MFA
-kiểm tra giới hạn thử và trạng thái flow
+verify session, additional evidence, and MFA change authority
+check attempt limits and flow state
 
-bắt đầu transaction
-    khóa hoặc kiểm tra version tài khoản/credential liên quan
-    xác nhận điều kiện thay đổi vẫn còn hợp lệ
-    thực hiện thay đổi MFA
-    tăng security_version theo thiết kế
-    tạo sự kiện audit COMMITTED từ trạng thái thực tế
-    lưu sự kiện audit và bản ghi outbox trong cùng transaction
+begin transaction
+    lock or check version of related account/credential
+    confirm change conditions remain valid
+    apply MFA change
+    increment security_version per design
+    construct COMMITTED audit event from actual state
+    save audit event and outbox record in the same transaction
 commit
 
-sau commit:
-    chuyển tiếp sự kiện đến kho audit trung tâm
-    tạo hoặc thực thi thông báo theo quy trình
-    theo dõi kết quả từng tác vụ
+after commit:
+    forward event to central audit store
+    create or execute notifications per workflow
+    monitor each task outcome
 ```
 
-Nếu bản ghi audit là điều kiện bắt buộc cho loại thay đổi này và không thể lưu trong transaction, thay đổi không được báo thành công. Đây là quyết định thiết kế cho đường thay đổi nhạy cảm, không có nghĩa mọi lỗi log chẩn đoán phải dừng toàn bộ ứng dụng.
+If an audit record is mandatory for this change type and cannot be saved in the transaction, the change must not report success. This is a design choice for sensitive mutation paths, not a rule that every diagnostic log error must halt the whole application.
 
-Nếu kho audit trung tâm chưa nhận được nhưng outbox bền vững đã ghi cùng thay đổi, hệ thống có thể chuyển tiếp lại theo chính sách. Cần giới hạn thời gian tồn đọng và có phương án khi bộ đệm không còn đáp ứng khả năng bảo đảm đã đặt ra.
+If the central audit store is unreachable yet the durable outbox persisted alongside the change, the system can retry forwarding per policy. Bound backlog duration and plan actions when buffers no longer meet stated guarantees.
 
-### 5.3. Chống trùng và sự kiện đến sai thứ tự
+### 5.3. Deduplication and out-of-order events
 
-Consumer có thể nhận một sự kiện nhiều lần. Dùng `event_id` và cơ chế xử lý lặp an toàn để không nhân đôi số lần thay đổi, số thông báo hoặc cảnh báo. Retry chuyển tiếp một sự kiện không phải một thay đổi MFA mới.
+Consumers can receive an event multiple times. Use `event_id` and idempotent handling so changes, notifications, or alerts are not duplicated. Retrying event delivery is not a new MFA change.
 
-`security_version` hoặc thứ tự trong phạm vi một tài khoản có thể giúp phát hiện thiếu sự kiện và nối diễn biến. UUID ngẫu nhiên không thể được dùng làm thứ tự commit. Timestamp cũng có thể trùng hoặc lệch giữa máy chủ.
+`security_version` or per-account sequence numbers can help detect missing events and reconstruct timelines. Random UUIDs cannot express commit order. Timestamps can also collide or drift across servers.
 
-Không yêu cầu một thứ tự tổng duy nhất cho mọi tenant nếu nghiệp vụ không cần. Xác định rõ phạm vi mà version có ý nghĩa và cách xử lý việc backfill hoặc nhận trễ; một bước nhảy version chỉ có ý nghĩa khi biết những loại thay đổi nào cùng dùng bộ đếm đó.
+Do not force a single global order across all tenants if business needs do not require it. Clearly define the scope within which versions apply and how backfills or late arrivals are handled; a version jump is meaningful only when you know which change types share that counter.
 
-## 6. Ví dụ Java: mô hình audit theo danh sách trường cho phép
+## 6. Java example: allowlist-based audit model
 
-Ví dụ Java 17 dưới đây minh họa một DTO dành cho thay đổi đã thành công. Các field tham chiếu phải được lấy từ ngữ cảnh và entity phía server sau khi đã kiểm chứng. DTO không chứa seed, OTP, token hay payload yêu cầu.
+The Java 17 snippet below illustrates a DTO for a committed change. Reference fields must originate from verified server context and entities. The DTO contains no seeds, OTPs, tokens, or request payloads.
 
 ```java
 import java.time.Instant;
@@ -271,68 +271,68 @@ public record MfaCommittedEvent(
 }
 ```
 
-### 6.1. Điều mô hình này bảo vệ và điều còn phải triển khai
+### 6.1. What this model protects and what remains to implement
 
-Enum giúp giảm số chuỗi tự do. Kiểm tra định dạng và độ dài hạn chế ký tự điều khiển trong các tham chiếu theo quy ước minh họa. Thông báo lỗi không ghép lại giá trị người gọi đưa vào, tránh tạo thêm đường ghi dữ liệu nhạy cảm.
+Enums reduce free-form strings. Format and length checks restrict control characters in references per illustrative conventions. Error messages do not echo caller inputs, avoiding extra channels for logging sensitive data.
 
-Regex không phải công cụ phát hiện bí mật: một token có thể tình cờ phù hợp mẫu. Vì vậy nguồn tạo DTO phải chủ động chọn định danh nội bộ và không truyền bí mật vào các field có tên `ref`.
+Regex is not a secret scanner: a token can coincidentally match the pattern. Therefore, DTO creators must intentionally choose internal identifiers and never pass secrets into `ref` fields.
 
-Mô hình này chỉ bao phủ một số thay đổi authenticator. Sự kiện thất bại, thay chính sách, thay bộ recovery code hoặc thay nhiều yếu tố cần kiểu dữ liệu phù hợp khác. Không nhồi tất cả vào một field ghi chú tự do chỉ để giữ nguyên DTO.
+This model covers only a subset of authenticator changes. Failure events, policy updates, recovery code rotations, or multi-factor changes need their own suited data structures. Never cram everything into a free-text notes field merely to reuse one DTO.
 
-Serializer cần tạo cấu trúc đúng định dạng, chẳng hạn JSON, thay vì ghép chuỗi thủ công. Khi hiển thị trên trang audit, dữ liệu phải được mã hóa theo ngữ cảnh đầu ra. Dùng logging có cấu trúc không tự loại bỏ khả năng log injection hoặc XSS trong trang xem log.
+Serializers must emit properly structured output, such as JSON, rather than manual string concatenation. When rendered on audit screens, data must be output-encoded for the target context. Structured logging alone does not eliminate log injection or XSS in log viewers.
 
-### 6.2. Tạo đối tượng từ trạng thái thực tế
+### 6.2. Build the object from actual state
 
-Sự kiện được tạo sau khi service đã xác định chuyển trạng thái thành công và được lưu cùng giao dịch thay đổi. Đặt tên class là `CommittedEvent` không tự làm transaction đã commit: chỉ phát hành ra bên ngoài sau khi nguồn dữ liệu xác nhận commit, chẳng hạn qua outbox.
+Events are constructed after the service confirms a successful state transition and saved in the same mutation transaction. Naming a class `CommittedEvent` does not itself make a transaction committed: publish externally only after the datastore confirms commit, such as via an outbox.
 
-`authorizationRef` trỏ tới quyết định được kiểm chứng; nó không phải mã chấp thuận do client tự khai. Nếu không có bằng chứng phù hợp, tạo sự kiện từ chối riêng và không sửa trạng thái MFA.
+`authorizationRef` points to a verified decision; it is not a client-declared approval code. When valid evidence is absent, emit a separate denial event without modifying MFA state.
 
-Trong trường hợp thay TOTP cũ bằng yếu tố mới, có thể ghi một sự kiện tổng của thao tác và các sự kiện con dùng chung `flowRef`. Phải nêu rõ yếu tố nào được kích hoạt, yếu tố nào được thu hồi và liệu việc đó có nằm trong một giao dịch nguyên tử hay nhiều bước được kiểm soát.
+When replacing an old TOTP with a new factor, you can record an overarching operation event plus child events sharing `flowRef`. Explicitly state which factor activated, which was revoked, and whether it occurred in one atomic transaction or multiple controlled steps.
 
-## 7. Bảo vệ tính toàn vẹn và quyền truy cập audit
+## 7. Protecting audit integrity and access rights
 
-### 7.1. Giảm khả năng tự sửa bằng chứng
+### 7.1. Reduce ability to alter one's own evidence
 
-Ứng dụng thay MFA thường chỉ cần quyền thêm sự kiện, không cần quyền sửa hoặc xóa mọi lịch sử. Người có quyền hỗ trợ reset MFA cũng không mặc nhiên được quyền xóa bằng chứng của thao tác đó.
+Applications modifying MFA normally need only append permissions, not edit or delete rights across history. Support staff authorized to reset MFA also do not automatically get to erase evidence of those actions.
 
-| Vai trò | Quyền phù hợp theo nhu cầu |
+| Role | Appropriate need-based permissions |
 |---|---|
-| Dịch vụ phát sinh thay đổi | Ghi sự kiện trong phạm vi đã xác định. |
-| Bộ chuyển tiếp | Đọc hàng đợi, chuyển sự kiện và ghi kết quả giao nhận. |
-| Nhân viên hỗ trợ | Xem phần lịch sử cần thiết cho tài khoản được phép hỗ trợ. |
-| Nhóm an ninh | Tra cứu và liên kết sự kiện trong phạm vi điều tra. |
-| Người quản lý lưu trữ | Thực hiện chính sách giữ/xóa với quyền và kiểm soát riêng. |
-| Người dùng cuối | Xem lịch sử đã lọc của chính tài khoản, nếu sản phẩm hỗ trợ. |
+| Mutation-producing service | Write events within defined scope. |
+| Forwarder | Read queue, transmit events, and record delivery status. |
+| Support agent | View necessary history for authorized support accounts. |
+| Security team | Query and correlate events within investigation scope. |
+| Retention administrator | Execute retention/deletion policy with separate permissions and controls. |
+| End user | View scrubbed history of their own account, if supported by product. |
 
-Các quyền này cần được thực thi tại API và kho dữ liệu, có ranh giới tenant. Ẩn nút trên giao diện không ngăn một truy vấn trực tiếp đọc lịch sử của tài khoản khác.
+Enforce these permissions at APIs and datastores with tenant boundaries. Hiding a button in the UI does not stop direct queries from reading another account's history.
 
-### 7.2. Append-only không đồng nghĩa bất biến tuyệt đối
+### 7.2. Append-only does not mean absolute immutability
 
-Bảng chỉ cho ứng dụng `INSERT` giảm khả năng sửa nhầm, nhưng người có quyền quản trị cơ sở dữ liệu vẫn có thể vượt qua giới hạn đó. Nếu yêu cầu bảo vệ bao gồm quản trị viên bị chiếm, cần xem xét bản sao độc lập, lưu trữ có khóa giữ dữ liệu, phân tách quyền và cơ chế kiểm tra toàn vẹn.
+An `INSERT`-only table for the application reduces accidental edits, yet database administrators can still bypass it. If threat models include compromised DBAs, consider independent copies, immutable storage with retention locks, separation of duties, and integrity checks.
 
-Một chuỗi hash có thể hỗ trợ phát hiện thay đổi bản ghi khi có điểm kiểm chứng đáng tin. Nếu bên tấn công được sửa toàn bộ chuỗi và cả điểm kiểm chứng, họ có thể tính lại chuỗi. Việc xóa phần đuôi cũng khó phát hiện nếu không có thông tin cuối chuỗi được giữ độc lập.
+A hash chain can help detect record modification when a trusted checkpoint exists. If an attacker can edit the whole chain and the checkpoint, they can recompute the chain. Tail truncation is also hard to detect without an independently held chain tip.
 
-Chữ ký, HMAC hoặc dấu kiểm tra toàn vẹn chỉ có ý nghĩa khi khóa, phạm vi ký, cách chuẩn hóa dữ liệu và nơi giữ mốc kiểm chứng được bảo vệ. Không tuyên bố “không thể sửa” chỉ vì mỗi dòng có thêm một cột hash.
+Signatures, HMACs, or integrity tags are meaningful only when keys, signed scope, canonicalization, and checkpoints are protected. Never claim "tamper-proof" merely because each row adds a hash column.
 
-### 7.3. Audit cũng là dữ liệu cần bảo vệ
+### 7.3. Audits are also sensitive data to protect
 
-Lịch sử MFA có thể cho thấy người dùng đang ở giai đoạn khôi phục, sử dụng loại authenticator nào và thời điểm có can thiệp hỗ trợ. Các thông tin đó có thể hỗ trợ nhắm mục tiêu nếu bị đọc rộng rãi.
+MFA history can reveal whether users are in recovery, which authenticator types they use, and when support intervened. That data can aid targeting if broadly readable.
 
-Mã hóa đường truyền, bảo vệ dữ liệu lưu và kiểm soát người đọc. Theo dõi truy vấn, xuất dữ liệu và hoạt động quản trị của chính kho audit. Một bản export hoặc bản sao dự phòng cần chịu chính sách tương ứng, không trở thành bản sao ít được bảo vệ hơn.
+Encrypt in transit, protect data at rest, and control readers. Monitor queries, exports, and admin actions on the audit store itself. Exports and backups must inherit corresponding policies rather than becoming less protected copies.
 
-Không ghi đè sự kiện cũ để “sửa lịch sử”. Nếu phát hiện phân loại hoặc thông tin tham chiếu sai, thêm sự kiện hiệu chỉnh chỉ rõ bản ghi liên quan và lý do, theo quy trình kiểm soát. Việc xóa theo chính sách lưu trữ là một quy trình khác, cần được thực hiện và chứng minh đúng phạm vi.
+Never overwrite old events to "fix history." If wrong classifications or references are found, append a corrective event citing the original record and reason under controlled procedures. Deletion under retention policy is a separate process requiring proper execution and proof of scope.
 
-## 8. Thông báo thay đổi và bằng chứng giao nhận
+## 8. Change notifications and delivery proof
 
-### 8.1. Thông báo hỗ trợ người dùng phát hiện sự kiện trái phép
+### 8.1. Notifications help users detect unauthorized events
 
-[NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) yêu cầu thông báo độc lập với giao dịch khi liên kết authenticator mới và quy định thông báo đối với các sự kiện tài khoản liên quan. Với audit, cần giữ được liên hệ giữa thay đổi và quá trình thông báo, thay vì coi việc trả thông báo trên cùng màn hình là toàn bộ bằng chứng.
+[NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) requires notification independent of the binding transaction when linking a new authenticator and specifies notifications for related account events. For audits, preserve links between changes and notifications rather than treating an on-screen toast as complete evidence.
 
-Thông báo có thể nêu loại thay đổi, thời gian, tài khoản đã che phù hợp và cách báo lại nếu không nhận ra hành động. Nó không cần chứa seed, recovery code hoặc liên kết cho phép tự tắt MFA.
+Notifications can state change type, timestamp, appropriately masked account, and how to report unrecognized activity. They should never contain seeds, recovery codes, or links allowing unguarded MFA removal.
 
-Nếu kênh thông báo vừa được thay đổi trong cùng flow, cần xem xét kênh đã thiết lập còn đáng tin theo chính sách. Chỉ thông báo vào địa chỉ mới do bên thực hiện cung cấp có thể làm người chủ hợp lệ không biết mình vừa mất kiểm soát.
+If the notification channel itself was modified in the same flow, assess whether previously established channels remain trustworthy per policy. Notifying only a new address supplied by the actor can keep the rightful owner unaware they just lost control.
 
-### 8.2. Theo dõi trạng thái riêng
+### 8.2. Track states separately
 
 ```text
 MFA_CHANGE_COMMITTED
@@ -342,125 +342,125 @@ MFA_CHANGE_COMMITTED
             +-> MFA_NOTIFICATION_PROVIDER_ACCEPTED
                     |
                     +-> MFA_NOTIFICATION_DELIVERED
-                    hoặc MFA_NOTIFICATION_FAILED
+                    or MFA_NOTIFICATION_FAILED
 ```
 
-Các trạng thái trên chỉ là ví dụ. Nhà cung cấp không hỗ trợ xác nhận giao thì không tự tạo sự kiện `DELIVERED`. Webhook giao nhận phải được xác minh nguồn và liên kết đúng thông điệp; dữ liệu client tự khai không đủ xác nhận đã gửi.
+These states are only examples. If a provider does not support delivery confirmation, never synthesize a `DELIVERED` event. Delivery webhooks must have their origin verified and map to the right message; client-declared data is insufficient to confirm delivery.
 
-Việc thông báo thất bại không làm bản ghi thay đổi đã commit biến thành chưa xảy ra. Giữ hai sự thật riêng và xử lý retry, cảnh báo hoặc hạn chế tiếp theo theo chính sách. Không tự phục hồi authenticator cũ chỉ vì một email không gửi được.
+Notification failure does not make a committed change record vanish into "never happened." Keep the two facts separate and handle retries, alerts, or follow-up restrictions per policy. Never restore an old authenticator simply because an email failed to send.
 
-## 9. Phát hiện chuỗi thay đổi đáng ngờ
+## 9. Detecting suspicious change sequences
 
-### 9.1. Cảnh báo cần ngữ cảnh
+### 9.1. Alerts need context
 
-| Chuỗi hoặc tín hiệu | Câu hỏi cần điều tra |
+| Sequence or signal | Investigation question |
 |---|---|
-| Reset MFA rồi thêm yếu tố mới ngay sau đó | Quy trình khôi phục có đủ bằng chứng và đúng actor không? |
-| Đổi kênh khôi phục, cấp lại mã, rồi tắt MFA | Có chuỗi chiếm quyền kiểm soát danh tính không? |
-| Một actor hỗ trợ reset nhiều tài khoản trong thời gian ngắn | Có đợt hỗ trợ hợp lệ, lỗi tự động hóa hay lạm dụng quyền? |
-| Bỏ MFA cho tài khoản đặc quyền rồi tạo token mới | Ai phê duyệt ngoại lệ và quyền đã được sử dụng thế nào? |
-| Nhiều thay đổi đã commit nhưng không có thông báo | Có lỗi pipeline hoặc can thiệp đường thông báo không? |
-| Trạng thái credential thay đổi nhưng không tìm thấy audit tương ứng | Có đường ghi bỏ qua service hoặc thiếu bằng chứng do lỗi xử lý không? |
+| MFA reset followed immediately by new factor addition | Did recovery have sufficient evidence and the right actor? |
+| Recovery channel changed, codes rotated, then MFA disabled | Is there an identity-takeover chain? |
+| One support actor resets many accounts quickly | Legitimate support wave, automation bug, or privilege abuse? |
+| MFA exempted on privileged account then new token minted | Who approved the exception and how was authority used? |
+| Many committed changes without notifications | Pipeline outage or tampering with notification paths? |
+| Credential state changed with no matching audit | Write path bypassing service or missing evidence from error handling? |
 
-Không kết luận xâm nhập chỉ từ một IP mới hoặc thời điểm ngoài giờ. Có thể có hỗ trợ theo ca, chuyển thiết bị hoặc tác vụ đã được phê duyệt. Cảnh báo nên đưa ra bằng chứng, độ tin cậy và quy trình xem xét, không chỉ một nhãn nguy hiểm.
+Do not conclude intrusion solely from a new IP or off-hours timestamp. Shift support, device migrations, or approved jobs happen. Alerts should surface evidence, confidence, and review workflows rather than just a "dangerous" label.
 
-### 9.2. Đối chiếu với trạng thái nguồn
+### 9.2. Reconcile against source state
 
-Một công việc đối chiếu có thể so các version thay đổi đã commit với event ledger và trạng thái tiếp nhận của kho audit. Cần có mốc hoặc dấu vết nguồn để biết điều gì được kỳ vọng; đếm số dòng ở SIEM không tự chứng minh đã đủ mọi thay đổi.
+A reconciliation job can compare committed change versions against the event ledger and audit-store ingestion status. You need a source baseline or watermark to know what is expected; counting rows in a SIEM alone does not prove every change arrived.
 
-Nếu một migration hoặc thao tác quản trị trực tiếp được phép, nó cũng cần tạo bằng chứng tương ứng theo quy trình. Đường admin API, batch job và công cụ hỗ trợ không được trở thành ngoại lệ không quan sát được.
+If a migration or direct administrative operation is permitted, it must also emit corresponding evidence per procedure. Admin APIs, batch jobs, and support tools must never become unobservable blind spots.
 
-Phân biệt sự kiện đang trên đường chuyển tiếp với sự kiện đã bị mất. Độ trễ vượt ngưỡng cần được cảnh báo, nhưng không tự bổ sung một sự kiện thành công giả chỉ để làm số liệu khớp.
+Distinguish in-flight events from lost events. Lag exceeding thresholds warrants alerting, yet never synthesize fake success events just to make numbers match.
 
-### 9.3. Phản ứng có kiểm soát
+### 9.3. Controlled response
 
-Một cảnh báo có thể tạo case, yêu cầu xác minh bổ sung hoặc kích hoạt quy trình khoanh vùng đã được phê duyệt. Audit là đầu vào cho quyết định; không nên để một chuỗi do caller tự tạo dẫn đến tự khóa mọi tài khoản bất kỳ.
+An alert can open a case, require additional verification, or trigger an approved containment workflow. Audits are decision inputs; avoid letting a caller-producible sequence auto-lock arbitrary accounts.
 
-Nếu phải thu hồi phiên, authenticator hoặc ngoại lệ quyền, ghi sự kiện mới cho quyết định và kết quả đó. Đội điều tra cần thấy cả thay đổi ban đầu lẫn hành động xử lý, không chỉ phiên bản cuối cùng của tài khoản.
+If sessions, authenticators, or privilege exceptions must be revoked, emit new events for that decision and outcome. Investigators need to see both the initial change and the remediation, not only the account's final state.
 
-## 10. Tình huống điều tra: người dùng phủ nhận thay MFA
+## 10. Investigation scenario: user denies changing MFA
 
-Một người dùng báo khóa xác thực mới không thuộc về họ. Lịch sử có các mốc tương đối sau:
+A user reports a new security key does not belong to them. History contains these relative milestones:
 
-| Mốc | Bằng chứng đã quan sát |
+| Milestone | Observed evidence |
 |---|---|
-| T0 | Một yêu cầu reset MFA được tạo qua cổng hỗ trợ. |
-| T1 | Quyết định hỗ trợ được phê duyệt và tham chiếu tới một flow cụ thể. |
-| T2 | TOTP cũ bị thu hồi với actor là dịch vụ hỗ trợ, subject là người dùng. |
-| T3 | Một khóa WebAuthn mới được xác nhận và liên kết. |
-| T4 | Tác vụ thông báo được tạo nhưng giao nhận thất bại. |
-| T5 | Một phiên mới truy cập API cấp token cho tích hợp. |
+| T0 | An MFA reset request is created via the support portal. |
+| T1 | Support decision is approved and references a specific flow. |
+| T2 | Old TOTP is revoked with support service as actor and user as subject. |
+| T3 | A new WebAuthn key is confirmed and bound. |
+| T4 | Notification task is created but delivery fails. |
+| T5 | A new session calls an API issuing an integration token. |
 
-Các câu hỏi cần giải quyết gồm ai đã yêu cầu, ai phê duyệt, service thực thi thay mặt ai, bằng chứng hỗ trợ có phù hợp và khóa mới được liên kết trong flow nào. Không suy ra T0 đã làm MFA thay đổi; bằng chứng có hiệu lực nằm ở T2 và T3.
+Questions to resolve include who requested it, who approved it, on whose behalf the service acted, whether support evidence was valid, and in which flow the new key was bound. Never infer T0 already altered MFA; effective change evidence sits at T2 and T3.
 
-T4 giải thích vì sao người dùng có thể không nhận được thông báo, nhưng không tự chứng minh họ không chấp thuận thay đổi. T5 cần liên kết với audit phiên và token để đánh giá tác động; audit thay MFA một mình không mô tả toàn bộ hoạt động nghiệp vụ.
+T4 explains why the user might not have received notification, yet does not itself prove they did not authorize the change. T5 must be correlated with session and token audits to assess impact; MFA change audits alone do not capture all business activity.
 
-Nếu xác định khóa mới trái phép, hành động thu hồi phải tạo sự kiện riêng và xử lý các phiên, token liên quan theo phạm vi sự cố. Không xóa T3 để làm lịch sử trông như khóa chưa từng tồn tại.
+If the new key is confirmed unauthorized, revocation must emit its own event and handle related sessions and tokens within incident scope. Never delete T3 to make history look as if the key never existed.
 
-Trong điều tra, luôn ghi rõ khoảng thời gian đã kiểm tra, hệ thống có dữ liệu, độ trễ tiếp nhận và phần bằng chứng còn thiếu. Không coi “không tìm thấy” là “chắc chắn không xảy ra” khi một nguồn log chưa được thu thập.
+In investigations, always state the time range checked, systems with data, ingestion lag, and missing evidence. Never treat "not found" as "definitely did not happen" when a log source has not been collected.
 
-## 11. Quản lý lưu trữ và hệ thống liên kết
+## 11. Retention management and linked systems
 
-### 11.1. Thời gian lưu theo mục đích
+### 11.1. Retention periods by purpose
 
-Thời hạn giữ sự kiện cần dựa trên nhu cầu điều tra, yêu cầu tổ chức và quy định áp dụng đã được xác định. Không có một số ngày chung phù hợp với mọi loại hệ thống. Có thể phân biệt dữ liệu tra cứu thường xuyên, dữ liệu lưu trữ dài hạn và dữ liệu bị giữ lại cho một vụ việc cụ thể.
+Event retention must match investigative needs, organizational requirements, and defined applicable regulations. No single day count fits every system. You can separate hot-query data, long-term archival data, and legal/incident-hold data for specific cases.
 
-Khi hết hạn, xử lý cả bản sao, export và backup theo chính sách tương ứng. Nếu cần giữ dữ liệu cho điều tra đang diễn ra, quyền quyết định và phạm vi giữ phải được ghi nhận. Không tự giữ mọi dữ liệu mãi mãi chỉ vì nó có nhãn audit.
+Upon expiration, handle copies, exports, and backups under corresponding policies. When holding data for an active investigation, record decision authority and hold scope. Never retain everything forever solely because it carries an audit label.
 
-### 11.2. SSO và nguồn sự kiện bên ngoài
+### 11.2. SSO and external event sources
 
-Nếu IdP sở hữu MFA, việc liên kết hoặc thu hồi yếu tố diễn ra tại IdP. Ứng dụng có thể cần thu thập audit qua API, webhook hoặc hệ thống tập trung được cung cấp. Nó không thể tự chứng minh mọi thay đổi MFA chỉ bằng log đăng nhập OIDC của mình.
+If the IdP owns MFA, factor binding or revocation occurs at the IdP. Applications may need to ingest audits via APIs, webhooks, or provided central pipelines. They cannot prove all MFA changes from local OIDC login logs alone.
 
-Khi nhập sự kiện, giữ tham chiếu sự kiện gốc, nguồn, thời điểm nguồn và thời điểm tiếp nhận. Xác minh nguồn gửi, ánh xạ subject theo issuer và namespace, đồng thời tránh nhân đôi nếu webhook và công việc đồng bộ cùng nhận một sự kiện.
+When ingesting events, preserve original event reference, source, source timestamp, and ingestion timestamp. Verify sender authenticity, map subjects by issuer and namespace, and deduplicate if webhooks and sync jobs receive the same event.
 
-Nếu nguồn ngoài chỉ cung cấp “MFA reset” mà không có actor chi tiết, ghi nhận giới hạn đó. Không tự điền actor là người dùng cuối hoặc trạng thái đã thông báo chỉ để hoàn thành schema nội bộ.
+If an external source provides only "MFA reset" without a detailed actor, record that limitation. Never fill actor with the end user or mark notified status just to satisfy an internal schema.
 
-### 11.3. Audit có phạm vi và phân loại
+### 11.3. Scoped and categorized auditing
 
-Thay đổi MFA người dùng khác với luân chuyển client secret hoặc chứng thư của workload. Có thể dùng chung hạ tầng audit, nhưng cần loại sự kiện và chính sách phù hợp với từng loại danh tính.
+User MFA changes differ from rotating workload client secrets or certificates. Shared audit infrastructure can be used, provided event types and policies fit each identity type.
 
-Lịch sử liên kết identity, đổi quyền hoặc sửa chính sách ABAC cũng có thể liên quan một sự cố. Dùng định danh tương quan để nối bằng chứng, tránh sao chép tất cả dữ liệu vào một bản ghi MFA quá lớn và khó kiểm soát.
+Identity linking history, role changes, or ABAC policy edits can also relate to an incident. Use correlation identifiers to join evidence rather than copying everything into an oversized, unwieldy MFA record.
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to verify during implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Khởi tạo TOTP nhưng không xác nhận | Không có sự kiện khẳng định yếu tố đã hoạt động. |
-| Bằng chứng thay MFA không hợp lệ | Có kết quả từ chối phù hợp; credential không bị thay đổi. |
-| Transaction thay đổi bị rollback | Không phát hành audit thành công cho thay đổi đó. |
-| Không lưu được audit bắt buộc trong transaction | Không báo thay đổi thành công theo chính sách đã chọn. |
-| Kho audit trung tâm gián đoạn | Bằng chứng bền vững được giữ và chuyển tiếp lại; tồn đọng được theo dõi. |
-| Consumer nhận cùng event nhiều lần | Không nhân đôi thay đổi hoặc cảnh báo ngoài thiết kế. |
-| Sự kiện đến sai thứ tự hoặc nhận trễ | Có thể nối đúng phạm vi version và phân biệt thời điểm nguồn/tiếp nhận. |
-| Client tự khai actor, tenant hoặc timestamp | Không thay thế ngữ cảnh đã xác minh phía server. |
-| Hai thay đổi chạy đồng thời | Audit phản ánh đúng kết quả và thứ tự được nguồn trạng thái xác nhận. |
-| Tên thiết bị có ký tự điều khiển hoặc HTML | Không tạo log giả hoặc mã thực thi trên trang xem audit. |
-| Log request, trace và lỗi được bật | Không thu thập seed, OTP, recovery code hay bearer token. |
-| Người hỗ trợ xem tài khoản ngoài phạm vi | Bị chặn và truy cập audit được theo dõi phù hợp. |
-| Nhà cung cấp chỉ xác nhận đã nhận thông báo | Không tự ghi thành đã giao hoặc người dùng đã đọc. |
-| Thao tác qua admin API hoặc batch | Có bằng chứng tương ứng và đúng loại actor. |
-| Sửa một trường trong kho audit hoặc xóa một phần lịch sử | Cơ chế bảo vệ và phát hiện hoạt động theo mô hình rủi ro đã chọn. |
+| Initialize TOTP without confirming | No event asserting the factor became active. |
+| Invalid MFA change evidence | Appropriate denial recorded; credentials unchanged. |
+| Mutation transaction rolls back | No success audit emitted for that change. |
+| Cannot persist mandatory audit inside transaction | Does not report change success per chosen policy. |
+| Central audit store disrupted | Durable evidence retained and forwarded later; backlog monitored. |
+| Consumer receives same event multiple times | Does not duplicate changes or alerts beyond design. |
+| Events arrive out of order or delayed | Can correlate exact version scope and distinguish source vs. ingestion time. |
+| Client asserts actor, tenant, or timestamp | Never replaces server-verified context. |
+| Two changes execute concurrently | Audit reflects exact outcome and ordering confirmed by state store. |
+| Device name contains control chars or HTML | Does not forge log entries or execute code in audit viewer. |
+| Request logging, tracing, and error logs enabled | Does not capture seeds, OTPs, recovery codes, or bearer tokens. |
+| Support agent views out-of-scope account | Blocked and audit access monitored accordingly. |
+| Provider confirms only notification acceptance | Never logged as delivered or read by user. |
+| Actions via admin API or batch jobs | Corresponding evidence recorded with accurate actor type. |
+| Altering a field in audit store or deleting partial history | Protection and detection controls operate per chosen risk model. |
 
-Những tình huống này là tiêu chí cho phần triển khai. Có thể dùng tài khoản, authenticator và sự kiện giả lập; không cần đưa bí mật thật của người dùng vào báo cáo kiểm thử.
+These scenarios serve as implementation criteria. Synthetic accounts, authenticators, and events can be used; real user secrets must never appear in test reports.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Chỉ ghi “MFA updated” | Không biết actor, phạm vi hay trạng thái có hiệu lực | Định nghĩa schema và ý nghĩa sự kiện. |
-| Ghi entity trước/sau nguyên vẹn | Có thể lộ seed hoặc token qua lịch sử | Chọn rõ các field được phép. |
-| Ghi thành công trước commit | Bằng chứng sai khi giao dịch thất bại | Lưu audit cùng thay đổi và phát hành sau commit. |
-| Gửi sự kiện rồi không theo dõi giao nhận | Không phát hiện mất hoặc tồn đọng bằng chứng | Có outbox, chống trùng và chỉ số độ trễ. |
-| Để nhân viên reset MFA sửa lịch sử của mình | Khó xác định trách nhiệm khi lạm dụng | Phân tách quyền và giữ bản sao phù hợp. |
-| Gọi bảng có hash là bất biến tuyệt đối | Đánh giá quá mức khả năng chống can thiệp | Bảo vệ điểm kiểm chứng, khóa và quyền quản trị. |
-| Tự coi gửi email là người dùng đã được thông báo | Che khuất lỗi giao nhận | Phân biệt hàng đợi, nhà cung cấp nhận và giao thực tế. |
-| Chỉ audit luồng giao diện chính | Bỏ sót mobile, hỗ trợ và automation | Xác định điểm ghi tại nơi thay đổi có thẩm quyền. |
-| Không tìm thấy log rồi kết luận không có sự kiện | Có thể bỏ sót dữ liệu chậm hoặc thiếu nguồn | Nêu giới hạn và đối chiếu bằng chứng nguồn. |
+| Logging only "MFA updated" | Unknown actor, scope, or effective state | Define event schemas and semantics. |
+| Logging intact before/after entities | Can leak seeds or tokens into history | Explicitly pick allowlisted fields. |
+| Logging success before commit | False evidence when transaction fails | Save audit with mutation and publish post-commit. |
+| Emitting events without tracking delivery | Missed evidence loss or backlog | Use outbox, deduplication, and lag metrics. |
+| Letting MFA-reset staff edit their own history | Hard to establish accountability on abuse | Separate duties and keep protected copies. |
+| Calling hashed tables absolutely immutable | Overstates tamper resistance | Protect checkpoints, keys, and admin privileges. |
+| Treating email send as user notified | Hides delivery failures | Separate queued, provider accepted, and actual delivery. |
+| Auditing only the main UI flow | Misses mobile, support, and automation | Place logging at the authoritative mutation point. |
+| Concluding no event happened from missing logs | May miss delayed data or uncollected sources | State boundaries and cross-check source state. |
 
-## 14. Bài tập thiết kế
+## 14. Design exercise
 
-Một nền tảng có ba đường thay MFA: người dùng tự phục vụ, helpdesk reset theo hồ sơ hỗ trợ và đồng bộ sự kiện từ IdP. Dữ liệu được chuyển qua outbox tới kho audit trung tâm; thông báo người dùng do dịch vụ khác thực hiện.
+A platform has three MFA change paths: user self-service, helpdesk reset via support cases, and event sync from an IdP. Data flows through an outbox to a central audit store; user notifications are handled by another service.
 
-Hãy thiết kế sự kiện cho việc thay TOTP bằng khóa WebAuthn. Làm rõ actor và subject, trạng thái có hiệu lực, bằng chứng cấp quyền, dữ liệu trước/sau được giữ, ranh giới transaction và cách liên kết thông báo.
+Design the event for replacing TOTP with a WebAuthn key. Clarify actor and subject, effective state, authorization evidence, retained before/after fields, transaction boundaries, and notification linkage.
 
-Sau đó xét trường hợp giao dịch rollback, consumer nhận trùng, webhook IdP tới trễ và người dùng phủ nhận thao tác khi thông báo giao thất bại. Thiết kế cần cho biết có thể khẳng định điều gì từ mỗi sự kiện, còn thiếu bằng chứng gì và ai được phép đọc hoặc hiệu chỉnh lịch sử.
+Then examine transaction rollback, duplicate consumer delivery, delayed IdP webhooks, and a user denying the change when notification delivery failed. The design must state what can be asserted from each event, what evidence remains missing, and who is permitted to read or amend history.

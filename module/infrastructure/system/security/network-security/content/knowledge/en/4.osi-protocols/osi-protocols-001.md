@@ -1,345 +1,345 @@
-# Tầng vật lý và liên kết dữ liệu trong mô hình OSI
+# Physical and Data Link Layers in the OSI Model
 
-Trong mô hình OSI, **tầng vật lý (Layer 1)** đưa tín hiệu qua môi trường truyền, còn **tầng liên kết dữ liệu (Layer 2)** tổ chức các bit thành khung, trao đổi dữ liệu giữa những thiết bị trên cùng một liên kết hoặc miền mạng cục bộ. Hai tầng là nền móng để IP, TCP/UDP và các ứng dụng hoạt động. Với an ninh mạng, đây cũng là nơi xuất hiện các rủi ro như cắm thiết bị trái phép, nghe lén đường truyền, giả mạo địa chỉ MAC, thao túng ARP, vượt ranh giới VLAN do cấu hình sai và làm gián đoạn mạng bằng vòng lặp chuyển mạch.
+In the OSI model, the **Physical Layer (Layer 1)** carries signals across the transmission medium, while the **Data Link Layer (Layer 2)** organizes bits into frames and exchanges data between devices on the same link or local network segment. These two layers form the foundation for IP, TCP/UDP, and applications to operate. From a network security perspective, this is also where risks arise such as unauthorized device connection, wiretapping, MAC address spoofing, ARP manipulation, VLAN boundary bypass due to misconfiguration, and network disruption via switching loops.
 
-Bài học thuộc chương **OSI và giao thức** của học phần **SECURITY_NETWORK_SECURITY**, gắn nguyên lý L1/L2 với phân đoạn mạng, kiểm soát truy cập, quan sát lưu lượng, mô hình hóa mối đe dọa và xây dựng hạ tầng mạng an toàn.
+This lesson belongs to the **OSI and Protocols** chapter of the **SECURITY_NETWORK_SECURITY** course, connecting L1/L2 principles to network segmentation, access control, traffic observation, threat modeling, and building secure network infrastructure.
 
-## 1. Vị trí và nhiệm vụ của hai tầng
+## 1. Position and Responsibilities of the Two Layers
 
-Hãy hình dung máy A gửi một bản tin đến máy B qua một switch Ethernet:
+Imagine Host A sending a message to Host B through an Ethernet switch:
 
 ~~~text
-Máy A                         Switch                           Máy B
-Ứng dụng                                                       Ứng dụng
+Host A                        Switch                           Host B
+Application                                                    Application
 TCP/UDP                                                        TCP/UDP
-IP                                                              IP
-L2: đóng khung --[frame]--> L2: đọc MAC --[frame]-----------> L2: nhận khung
-L1: phát tín hiệu =========> L1: nhận/phát tín hiệu ==========> L1: giải tín hiệu
-        cáp đồng / cáp quang / sóng vô tuyến trên từng liên kết
+IP                                                             IP
+L2: framing ---[frame]-----> L2: read MAC --[frame]---------> L2: receive frame
+L1: transmit signal =======> L1: receive/transmit signal ===> L1: decode signal
+        copper cable / fiber optic / radio waves on each link
 ~~~
 
-Ở mỗi liên kết, phần cứng chuyển **bit thành tín hiệu** rồi khôi phục bit ở đầu nhận. Phần liên kết dữ liệu xác định **khung bắt đầu và kết thúc ở đâu**, thiết bị nào trên mạng cục bộ cần nhận khung và liệu dữ liệu có bị lỗi trong khi truyền hay không.
+On each link, hardware converts **bits into signals** and recovers bits at the receiving end. The data link part determines **where a frame starts and ends**, which device on the local network should receive the frame, and whether data was corrupted during transmission.
 
-| Tiêu chí | Tầng 1 — Vật lý | Tầng 2 — Liên kết dữ liệu |
+| Criterion | Layer 1 — Physical | Layer 2 — Data Link |
 |---|---|---|
-| Đơn vị xử lý | Bit, tín hiệu điện/quang/vô tuyến | Khung (frame) |
-| Câu hỏi chính | Truyền bit bằng cách nào? | Chuyển khung đến cổng/thiết bị nào trên liên kết? |
-| Chức năng | Môi trường truyền, mã hóa tín hiệu, tốc độ liên kết, đồng bộ bit, đầu nối | Đóng khung, địa chỉ MAC, truy nhập môi trường, phát hiện lỗi, chuyển mạch |
-| Thiết bị tiêu biểu | Dây cáp, bộ thu phát (transceiver), repeater, hub; phần PHY của NIC | Switch/bridge, điểm truy cập Wi-Fi; phần MAC của NIC |
-| Chỉ báo sự cố | Mất link, suy hao, nhiều lỗi tín hiệu, lệch tốc độ/duplex | Sai VLAN, MAC không học được, loop, khung bị loại, ARP sai |
-| Ví dụ phòng vệ | Khóa tủ mạng, kiểm soát cổng vật lý, bảo vệ cáp/quang, chống nhiễu | 802.1X, port security, VLAN/ACL, DHCP snooping, Dynamic ARP Inspection, MACsec |
+| Unit of processing | Bits, electrical/optical/radio signals | Frame |
+| Core question | How are bits transmitted? | Which port/device on the link should receive the frame? |
+| Functions | Transmission medium, signal encoding, link speed, bit synchronization, connectors | Framing, MAC addressing, medium access, error detection, switching |
+| Typical devices | Cables, transceivers, repeaters, hubs; PHY part of NIC | Switches/bridges, Wi-Fi access points; MAC part of NIC |
+| Failure indicators | Link down, attenuation, high signal error rate, speed/duplex mismatch | Wrong VLAN, MAC not learned, loop, dropped frames, invalid ARP |
+| Defense examples | Locked network cabinets, physical port control, cable/fiber protection, EMI shielding | 802.1X, port security, VLAN/ACL, DHCP snooping, Dynamic ARP Inspection, MACsec |
 
-**Ranh giới quan trọng:** switch L2 chủ yếu chuyển khung trong cùng miền L2; router hoặc switch L3 chuyển **gói IP** giữa các mạng IP. Một thiết bị có thể thực hiện nhiều tầng cùng lúc; tên thiết bị không quyết định tuyệt đối chức năng của từng cổng.
+**Important boundary:** an L2 switch primarily forwards frames within the same L2 domain; a router or L3 switch forwards **IP packets** between IP networks. A single device may operate across multiple layers simultaneously; a device's name does not strictly dictate the function of every port.
 
-## 2. Tầng vật lý (Physical Layer)
+## 2. Physical Layer
 
-### 2.1. Từ bit thành tín hiệu
+### 2.1. From Bits to Signals
 
-Một chuỗi nhị phân như **10110010** không tự đi qua cáp hay không khí. Bộ PHY (physical-layer transceiver) của giao diện mạng mã hóa hoặc điều chế dữ liệu thành biến thiên điện áp, ánh sáng hoặc sóng vô tuyến. Đầu nhận xử lý tín hiệu, lấy lại đồng hồ bit và khôi phục chuỗi bit. Việc truyền thực tế có thể dùng nhiều cặp dây, nhiều làn quang, nhiều sóng mang và các kỹ thuật xử lý tín hiệu phức tạp; không nên đồng nhất «1 bit = 1 xung điện».
+A binary sequence like **10110010** does not travel across cable or air by itself. The PHY (physical-layer transceiver) of a network interface encodes or modulates data into variations of voltage, light, or radio waves. The receiver processes the signal, recovers the bit clock, and reconstructs the bit stream. Actual transmission may use multiple wire pairs, multiple optical lanes, multiple carriers, and complex signal processing techniques; one should not equate "1 bit = 1 electrical pulse."
 
-Các yếu tố chính:
+Key factors:
 
-- **Môi trường truyền:** cáp đồng xoắn đôi, sợi quang, không gian vô tuyến.
-- **Băng thông và tốc độ đường truyền:** tốc độ danh định của liên kết, ví dụ 1 Gb/s hoặc 10 Gb/s, khác với tốc độ ứng dụng thu được vì còn overhead, lỗi và tranh chấp tài nguyên.
-- **Suy hao và nhiễu:** khoảng cách, đầu nối kém, uốn cong sợi quang, nhiễu điện từ hoặc giao thoa vô tuyến có thể làm chất lượng tín hiệu giảm.
-- **Đồng bộ và chế độ liên kết:** hai đầu cần hỗ trợ chế độ tương thích; một số Ethernet trên cáp đồng sử dụng auto-negotiation để trao đổi khả năng tốc độ/duplex.
-- **Tỷ lệ lỗi bit (BER):** thể hiện mức độ sai bit; BER tăng có thể dẫn đến các frame bị loại ở tầng 2.
+- **Transmission medium:** twisted-pair copper cable, optical fiber, wireless radio space.
+- **Bandwidth and link rate:** the nominal speed of the link, such as 1 Gb/s or 10 Gb/s, which differs from application throughput due to overhead, errors, and resource contention.
+- **Attenuation and noise:** distance, poor connectors, bent optical fiber, electromagnetic interference (EMI), or radio interference can degrade signal quality.
+- **Synchronization and link mode:** both ends must support compatible modes; some copper Ethernet links use auto-negotiation to exchange speed/duplex capabilities.
+- **Bit Error Rate (BER):** indicates the bit corruption rate; increased BER can cause frames to be dropped at Layer 2.
 
-### 2.2. Các môi trường truyền thường gặp
+### 2.2. Common Transmission Media
 
-| Môi trường | Đặc điểm | Điểm cần quan tâm về vận hành/an ninh |
+| Medium | Characteristics | Operational/Security Considerations |
 |---|---|---|
-| Cáp đồng xoắn đôi Ethernet | Phổ biến ở mạng LAN; đầu nối dạng 8P8C thường được gọi là RJ45; đôi dây xoắn giảm nhiễu | Dây hỏng, sai đấu nối, nhiễu, cổng mạng ở khu vực công cộng, nguy cơ cắm thiết bị lạ |
-| Quang đa mode (multimode) | Phù hợp nhiều liên kết ngắn/trung bình trong tòa nhà hoặc trung tâm dữ liệu; khoảng cách tùy chuẩn tốc độ/quang | Bụi đầu nối, suy hao quang, lựa chọn module/SFP và loại sợi đúng |
-| Quang đơn mode (single-mode) | Hỗ trợ khoảng cách xa hơn với module quang thích hợp | Kiểm soát đường đi sợi quang, đo công suất quang, bảo vệ vị trí đấu nối |
-| Vô tuyến Wi-Fi | Thiết bị chia sẻ môi trường sóng vô tuyến; chịu ảnh hưởng khoảng cách, vật cản, nhiễu và kênh | Vùng phủ sóng vượt phạm vi vật lý, nghe tín hiệu ngoài tòa nhà, gây nhiễu/chèn sóng, AP giả mạo |
+| Twisted-pair copper Ethernet | Common in LANs; 8P8C connector often called RJ45; twisted pairs reduce interference | Damaged cable, miswiring, interference, jacks in public areas, risk of unauthorized device plug-in |
+| Multimode fiber | Suitable for short/medium links inside buildings or data centers; distance depends on speed/optical standard | Connector dust, optical loss, selecting the proper module/SFP and fiber type |
+| Single-mode fiber | Supports longer distances with appropriate optical transceivers | Controlling fiber routing, measuring optical power, protecting splice/patch points |
+| Wi-Fi radio | Devices share the radio spectrum; affected by distance, obstacles, noise, and channels | Coverage extending beyond physical premises, eavesdropping outside the building, jamming/interference, rogue APs |
 
-**Ví dụ chuẩn khoảng cách:** 1000BASE-T thường chạy tới 100 m trên hệ thống cáp đồng đạt yêu cầu; 10GBASE-T có thể đạt 100 m trên Cat 6A được lắp đặt đúng chuẩn. Các giá trị này phụ thuộc chuẩn PHY và chất lượng toàn bộ kênh cáp, không áp dụng máy móc cho mọi tốc độ hoặc loại dây.
+**Standard distance examples:** 1000BASE-T typically runs up to 100 m over compliant copper cabling; 10GBASE-T can reach 100 m over properly installed Cat 6A. These values depend on the PHY standard and the quality of the entire cabling channel, and do not apply mechanically to all speeds or cable types.
 
-**PoE (Power over Ethernet)** có thể truyền nguồn điện cùng đường cáp mạng theo các chuẩn IEEE 802.3 liên quan. PoE phục vụ camera, điện thoại IP và AP; khi thiết kế cần kiểm tra khả năng cấp nguồn, tổng công suất switch, nhiệt độ bó cáp và an toàn điện. Có điện PoE **không có nghĩa** đường dữ liệu đang hoạt động tốt.
+**PoE (Power over Ethernet)** can deliver electrical power alongside network data over the same cable under relevant IEEE 802.3 standards. PoE powers cameras, IP phones, and APs; design requires checking power sourcing capability, total switch power budget, cable bundle temperature, and electrical safety. Having PoE power **does not mean** the data link is working properly.
 
-### 2.3. Tốc độ, duplex và lỗi đường truyền
+### 2.3. Speed, Duplex, and Link Errors
 
-- **Half-duplex:** ở một thời điểm một phía truyền trên môi trường chung; Ethernet dùng hub lịch sử gắn với cơ chế CSMA/CD và va chạm (collision).
-- **Full-duplex:** hai phía có thể truyền/nhận đồng thời trên liên kết điểm–điểm; Ethernet switch hiện đại phần lớn sử dụng chế độ này và không vận hành theo cơ chế va chạm CSMA/CD.
-- **Auto-negotiation:** khi hai đầu hỗ trợ, nên cấu hình tương thích để tránh lệch duplex hoặc tốc độ. Tắt tự thương lượng tùy tiện có thể gây lỗi khó chẩn đoán.
-- **Counters:** CRC/FCS errors, symbol errors, link flaps, drops cho biết tín hiệu hoặc liên kết bất thường; cần xem cả hai đầu cổng, không chỉ một chỉ số.
+- **Half-duplex:** only one side transmits at a time on a shared medium; historical hub-based Ethernet used CSMA/CD and collisions.
+- **Full-duplex:** both sides can transmit and receive simultaneously on a point-to-point link; modern Ethernet switches mostly use this mode and do not operate with CSMA/CD collisions.
+- **Auto-negotiation:** when both ends support it, configure compatible settings to avoid duplex or speed mismatches. Arbitrarily disabling auto-negotiation can cause hard-to-diagnose errors.
+- **Counters:** CRC/FCS errors, symbol errors, link flaps, and drops indicate abnormal signals or links; inspect both ends of a link, not just a single metric.
 
-Tầng vật lý không nhận biết người dùng hay địa chỉ IP. Vì vậy kiểm soát tủ mạng, patch panel, đường cáp, phòng thiết bị và cổng kết nối chưa sử dụng là một phần của an ninh mạng, dù không xuất hiện trong cấu hình firewall.
+The Physical Layer does not understand users or IP addresses. Therefore, securing network closets, patch panels, cable runs, equipment rooms, and unused jacks is part of network security, even though it does not appear in firewall configurations.
 
-## 3. Tầng liên kết dữ liệu (Data Link Layer)
+## 3. Data Link Layer
 
-### 3.1. Framing, địa chỉ và phát hiện lỗi
+### 3.1. Framing, Addressing, and Error Detection
 
-Tầng 2 nhận dữ liệu từ tầng mạng (ví dụ gói IPv4/IPv6), thêm thông tin điều khiển để tạo **frame**. Trong mạng Ethernet, mỗi frame thường mang:
+Layer 2 receives data from the Network Layer (e.g., an IPv4/IPv6 packet) and adds control information to build a **frame**. In Ethernet networks, each frame typically carries:
 
-- **Địa chỉ MAC đích và nguồn:** địa chỉ lớp liên kết của giao diện trên một đoạn mạng; thông thường dài 48 bit. MAC có thể do nhà sản xuất gán, do hệ điều hành tạo ngẫu nhiên hoặc bị thay đổi; **không phải bằng chứng định danh đáng tin cậy**.
-- **EtherType:** cho biết giao thức được đóng gói, ví dụ 0x0800 cho IPv4, 0x86DD cho IPv6, 0x0806 cho ARP trong Ethernet II.
-- **Payload:** dữ liệu lớp trên, kèm padding nếu cần để đạt kích thước khung tối thiểu.
-- **Frame Check Sequence (FCS):** thường dùng CRC-32 để **phát hiện** lỗi truyền. CRC không mã hóa, không xác thực nguồn và không ngăn sửa đổi có chủ ý.
+- **Destination and Source MAC addresses:** link-layer addresses of interfaces on a network segment; typically 48 bits long. A MAC address can be vendor-assigned, randomized by the OS, or spoofed; **it is not reliable proof of identity**.
+- **EtherType:** indicates the encapsulated protocol, such as 0x0800 for IPv4, 0x86DD for IPv6, and 0x0806 for ARP in Ethernet II.
+- **Payload:** upper-layer data, plus padding if needed to reach the minimum frame size.
+- **Frame Check Sequence (FCS):** typically uses CRC-32 to **detect** transmission errors. CRC does not encrypt, authenticate the source, or prevent intentional modification.
 
-Sơ đồ một frame Ethernet II cơ bản (số trong ngoặc là độ dài theo byte):
+Diagram of a basic Ethernet II frame (numbers in parentheses are lengths in bytes):
 
 ~~~text
-Trên đường truyền:
-[Preamble (7)][SFD (1)] [MAC đích (6)][MAC nguồn (6)][EtherType (2)]
+On the wire:
+[Preamble (7)][SFD (1)] [Dst MAC (6)][Src MAC (6)][EtherType (2)]
                               [Payload / padding (46..1500)][FCS (4)]
-                         <---------- frame Ethernet ---------->
+                         <---------- Ethernet frame ---------->
 ~~~
 
-- **Preamble/SFD** giúp đồng bộ và đánh dấu bắt đầu frame; không tính vào độ dài Ethernet frame thường được nêu.
-- Frame Ethernet II không gắn VLAN thông thường dài **64–1518 byte** (tính từ MAC đích đến FCS), với payload Ethernet tối đa 1500 byte theo MTU phổ biến. Frame dưới chuẩn tối thiểu cần padding; các giao thức và đường truyền hỗ trợ jumbo frame có giới hạn riêng.
-- Tag **IEEE 802.1Q dài 4 byte** được chèn giữa MAC nguồn và trường loại/độ dài, làm frame tối đa thông thường tăng từ 1518 lên **1522 byte**. Thiết bị có thể không hiển thị FCS/tag trong packet capture do cơ chế NIC hoặc offload.
-- Trong **IEEE 802.3 với trường Length/LLC**, ý nghĩa trường 2 byte và cách phân biệt giao thức khác với Ethernet II dùng EtherType; không nên gọi mọi frame 802.3 đều là cùng một định dạng.
+- **Preamble/SFD** assist synchronization and mark the start of a frame; they are not counted in the commonly quoted Ethernet frame length.
+- An untagged Ethernet II frame is normally **64–1518 bytes** (measured from Destination MAC to FCS), with a maximum Ethernet payload of 1500 bytes under the common MTU. Frames below the minimum size require padding; protocols and links supporting jumbo frames have separate limits.
+- A **4-byte IEEE 802.1Q tag** is inserted between the Source MAC and the Type/Length field, increasing the typical maximum frame size from 1518 to **1522 bytes**. Devices may omit FCS/tags in packet captures due to NIC behavior or offloading.
+- In **IEEE 802.3 with a Length/LLC field**, the meaning of the 2-byte field and protocol identification differ from Ethernet II using EtherType; one should not treat every 802.3 frame as having the exact same format.
 
-**Ví dụ đọc frame:** nếu Wireshark ghi Destination MAC = aa:bb:cc:dd:ee:ff, Source MAC = 02:11:22:33:44:55 và Type = 0x0800 thì frame Ethernet đang chở một gói IPv4 tới MAC đích nêu trên. Từ frame này chưa thể kết luận người dùng nào đã gửi, đường đi IP sẽ như thế nào hay nội dung đã được mã hóa.
+**Frame reading example:** if Wireshark shows Destination MAC = aa:bb:cc:dd:ee:ff, Source MAC = 02:11:22:33:44:55, and Type = 0x0800, then the Ethernet frame is carrying an IPv4 packet to the destination MAC shown above. From this frame alone, one cannot conclude which user sent it, what IP path it will take, or whether the content is encrypted.
 
-### 3.2. Switch học MAC và chuyển khung
+### 3.2. Switch MAC Learning and Frame Forwarding
 
-Switch Ethernet xây dựng bảng **MAC address table / forwarding database (FDB)** theo từng VLAN và cổng. Một quá trình đơn giản:
+An Ethernet switch builds a **MAC address table / forwarding database (FDB)** per VLAN and port. A simplified process:
 
-1. Frame đi vào cổng 1, nguồn có MAC A thuộc VLAN 10; switch học **(VLAN 10, MAC A) → cổng 1**.
-2. Nếu MAC đích B đã có trong bảng VLAN 10, switch chuyển frame đến cổng tương ứng (trừ khi đích ở chính cổng nhận hoặc có luật kiểm soát khác).
-3. Nếu chưa biết vị trí MAC đích, switch có thể **flood unknown unicast** tới các cổng thích hợp của VLAN 10, ngoại trừ cổng nhận.
-4. Broadcast (ví dụ ff:ff:ff:ff:ff:ff) thường được chuyển đến các cổng cùng VLAN; multicast có cơ chế xử lý riêng, có thể được giới hạn bằng IGMP/MLD snooping nếu được cấu hình.
-5. Bảng MAC có tuổi thọ; khi MAC chuyển cổng hoặc entries hết hạn, switch học lại.
+1. A frame arrives on port 1 with source MAC A in VLAN 10; the switch learns **(VLAN 10, MAC A) → port 1**.
+2. If destination MAC B is already in VLAN 10's table, the switch forwards the frame to the corresponding port (unless the destination is on the ingress port itself or blocked by another control rule).
+3. If the destination MAC's location is unknown, the switch can **flood unknown unicast** to appropriate ports in VLAN 10, excluding the ingress port.
+4. Broadcast (e.g., ff:ff:ff:ff:ff:ff) is typically forwarded to ports in the same VLAN; multicast has specific handling and can be constrained with IGMP/MLD snooping if configured.
+5. MAC table entries age out; when a MAC moves ports or entries expire, the switch re-learns them.
 
 ~~~text
                  VLAN 10
 Laptop A ---p1---+
-                 |    Switch L2 ----p2---- Laptop B
+                 |    L2 Switch ----p2---- Laptop B
 Printer  ---p3---+             |
-                               +--p4---- Thiết bị C (VLAN 20)
+                               +--p4---- Device C (VLAN 20)
 
-Frame broadcast từ A: đến các cổng thuộc VLAN 10, không tự đi vào VLAN 20.
-Để liên lạc VLAN 10 <-> VLAN 20: cần định tuyến L3 và chính sách cho phép.
+Broadcast frame from A: reaches ports in VLAN 10, does not automatically enter VLAN 20.
+To communicate VLAN 10 <-> VLAN 20: L3 routing and an allow policy are required.
 ~~~
 
-Một switch L2 thường tách **collision domain** theo từng cổng Ethernet full-duplex, nhưng **broadcast domain** được giới hạn theo VLAN. Khi có nhiều đường kết nối L2 dự phòng, loop có thể làm broadcast nhân lên liên tục. STP/RSTP giúp tránh vòng lặp bằng cách chọn đường chuyển tiếp phù hợp hoặc chặn một số đường dự phòng.
+An L2 switch generally separates **collision domains** per full-duplex Ethernet port, while **broadcast domains** are bounded by VLANs. When redundant L2 paths exist, loops can cause broadcasts to multiply continuously. STP/RSTP prevents loops by selecting active forwarding paths and blocking redundant links.
 
-### 3.3. MAC không đồng nghĩa IP
+### 3.3. MAC Is Not IP
 
-MAC dùng để chuyển frame trong phạm vi L2; IP dùng để định tuyến giữa các mạng L3. Với IPv4, **ARP** hỗ trợ tìm MAC tương ứng với địa chỉ IPv4 trong mạng cục bộ: máy gửi broadcast ARP request, bên phù hợp trả lời, rồi kết quả được ghi vào ARP/neighbor cache.
+MAC addresses forward frames within L2 scope; IP addresses route packets across L3 networks. In IPv4, **ARP** resolves the MAC corresponding to an IPv4 address on the local network: a host broadcasts an ARP request, the matching target replies, and the result is stored in the ARP/neighbor cache.
 
-**ARP không phải một cơ chế xác thực.** Kẻ ở cùng miền L2 có thể tìm cách gửi thông tin ARP giả để lừa máy trạm/gateway. Với IPv6, việc tìm hàng xóm dùng **Neighbor Discovery (ND)** dựa trên ICMPv6; cơ chế và kiểm soát khác ARP, dù đều tác động tới việc phân giải địa chỉ link-layer.
+**ARP is not an authenticated mechanism.** An attacker in the same L2 domain can send forged ARP messages to deceive workstations or the gateway. In IPv6, neighbor discovery uses **Neighbor Discovery (ND)** based on ICMPv6; its mechanisms and controls differ from ARP, though both affect link-layer address resolution.
 
-Lưu ý: ARP thường được thảo luận tại ranh giới L2/L3 vì ánh xạ IPv4 ↔ MAC và được đóng trực tiếp trong Ethernet frame. Không nên giản lược rằng ARP là giao thức định tuyến IP hay rằng ARP xử lý tất cả các địa chỉ IPv6.
+Note: ARP is often discussed at the L2/L3 boundary because it maps IPv4 ↔ MAC and is encapsulated directly in an Ethernet frame. Do not oversimplify by calling ARP an IP routing protocol or claiming ARP handles IPv6 addresses.
 
-### 3.4. Ethernet và Wi-Fi giống nhau ở mục tiêu, khác nhau ở frame
+### 3.4. Ethernet and Wi-Fi: Similar Goal, Different Frames
 
-Ethernet IEEE 802.3 và Wi-Fi IEEE 802.11 đều cung cấp vận chuyển dữ liệu qua liên kết, nhưng cách truy cập môi trường và định dạng frame không hoàn toàn giống nhau:
+IEEE 802.3 Ethernet and IEEE 802.11 Wi-Fi both provide link-layer data transport, but medium access and frame formats differ:
 
-| Đặc tính | Ethernet có switch | Wi-Fi |
+| Property | Switched Ethernet | Wi-Fi |
 |---|---|---|
-| Môi trường | Thường là liên kết cáp điểm–điểm, full-duplex | Môi trường sóng vô tuyến dùng chung, ảnh hưởng bởi tranh chấp, nhiễu |
-| Truy nhập kênh | Full-duplex switched Ethernet không cần CSMA/CD | Họ cơ chế CSMA/CA và điều phối truyền theo chuẩn 802.11 |
-| Khung dữ liệu | MAC nguồn/đích, EtherType hoặc Length/LLC, FCS | Các trường điều khiển/địa chỉ phụ thuộc loại frame và hướng liên lạc; có frame quản lý và điều khiển |
-| Bảo mật liên kết | 802.1X, MACsec ở môi trường/thiết bị hỗ trợ | WPA2/WPA3, 802.1X/EAP trong chế độ Enterprise, Protected Management Frames (PMF) theo khả năng/chính sách |
+| Medium | Typically point-to-point wired links, full-duplex | Shared radio spectrum, affected by contention and interference |
+| Channel access | Full-duplex switched Ethernet does not need CSMA/CD | CSMA/CA family and transmission coordination per 802.11 |
+| Data frames | Src/Dst MAC, EtherType or Length/LLC, FCS | Control/address fields depend on frame type and direction; includes management and control frames |
+| Link security | 802.1X, MACsec where supported by devices/environment | WPA2/WPA3, 802.1X/EAP in Enterprise mode, Protected Management Frames (PMF) per capability/policy |
 
-Một access point có thể bridge lưu lượng giữa Wi-Fi và Ethernet. Do cấu trúc frame khác nhau, không nên giả định bản capture 802.11 có vị trí trường và số địa chỉ MAC y hệt Ethernet.
+An access point can bridge traffic between Wi-Fi and Ethernet. Because frame structures differ, do not assume an 802.11 capture has the exact same field offsets and number of MAC addresses as Ethernet.
 
-## 4. Những giao thức và cơ chế L2 quan trọng
+## 4. Key L2 Protocols and Mechanisms
 
-| Chuẩn/giao thức | Vai trò | Ý nghĩa về bảo mật |
+| Standard/Protocol | Role | Security Significance |
 |---|---|---|
-| IEEE 802.3 / Ethernet | Truyền và đóng khung trên LAN có dây | Cần bảo vệ cổng vật lý, phân đoạn và giám sát lỗi |
-| IEEE 802.11 / Wi-Fi | Kết nối LAN không dây | Cấu hình WPA2/WPA3 phù hợp, quản lý AP, bảo vệ frame quản lý |
-| IEEE 802.1Q / VLAN | Gắn nhãn lưu lượng VLAN trên liên kết trunk; chia miền broadcast | Giới hạn VLAN được phép trên trunk, quản lý native VLAN và kiểm soát định tuyến liên VLAN |
-| STP/RSTP (họ IEEE 802.1D/802.1Q) | Duy trì topology L2 không vòng lặp | BPDU Guard/Root Guard trên đúng vai trò cổng, giám sát thay đổi topology |
-| IEEE 802.1X / EAPOL | Kiểm soát truy cập mạng theo cổng, chuyển thông điệp EAP | Xác thực thiết bị/người dùng trước khi cấp quyền mạng, phụ thuộc triển khai AAA |
-| IEEE 802.1AE / MACsec | Mã hóa và bảo vệ tính toàn vẹn trên từng liên kết Ethernet hỗ trợ | Chống nghe lén/sửa đổi frame trên đường truyền được bảo vệ; không thay thế bảo vệ đầu cuối |
-| IEEE 802.1AB / LLDP | Trao đổi thông tin lân cận trên liên kết | Hữu ích kiểm kê, nhưng có thể tiết lộ thông tin topology nếu bật trên cổng không tin cậy |
-| IEEE 802.1AX / LACP | Gom nhiều liên kết vật lý thành nhóm logic | Dùng đúng cấu hình nhóm/cổng, kiểm soát lỗi nối và topology |
+| IEEE 802.3 / Ethernet | Wired LAN transmission and framing | Requires physical port protection, segmentation, and error monitoring |
+| IEEE 802.11 / Wi-Fi | Wireless LAN connectivity | Proper WPA2/WPA3 configuration, AP management, management frame protection |
+| IEEE 802.1Q / VLAN | Tags VLAN traffic on trunk links; splits broadcast domains | Restrict allowed VLANs on trunks, manage native VLAN, control inter-VLAN routing |
+| STP/RSTP (IEEE 802.1D/802.1Q family) | Maintains loop-free L2 topology | BPDU Guard/Root Guard on appropriate port roles, monitor topology changes |
+| IEEE 802.1X / EAPOL | Port-based network access control, carries EAP messages | Authenticates devices/users before granting network access; depends on AAA deployment |
+| IEEE 802.1AE / MACsec | Encryption and integrity protection on supported Ethernet links | Prevents eavesdropping/frame tampering on protected links; does not replace end-to-end protection |
+| IEEE 802.1AB / LLDP | Exchanges neighbor info on a link | Useful for inventory, but can leak topology info if enabled on untrusted ports |
+| IEEE 802.1AX / LACP | Aggregates multiple physical links into a logical bundle | Use proper group/port config, monitor cabling and topology errors |
 
-### 4.1. VLAN access và trunk
+### 4.1. Access and Trunk VLANs
 
-- **Access port:** thường gắn thiết bị đầu cuối vào một VLAN theo cấu hình switch. Frame Ethernet của host thường không mang tag VLAN trên đường access.
-- **Trunk port:** mang nhiều VLAN giữa switch, router, firewall, hypervisor hoặc AP phù hợp; 802.1Q gắn nhãn VLAN để phân biệt traffic.
-- **Tag 802.1Q:** gồm TPID (thông dụng 0x8100) và TCI với **PCP 3 bit**, **DEI 1 bit**, **VID 12 bit**. VID 0 và 4095 có ý nghĩa dành riêng; VID 1–4094 thường dùng làm VLAN ID tùy khả năng thiết bị.
-- **Native/untagged VLAN:** cách xử lý frame không tag trên trunk phụ thuộc cấu hình và nhà sản xuất. Tránh để native VLAN chứa tài nguyên nhạy cảm; thống nhất cấu hình hai đầu và chỉ cho phép danh sách VLAN cần thiết.
+- **Access port:** typically assigns an end device to a single VLAN per switch configuration. Host Ethernet frames are usually untagged on the access link.
+- **Trunk port:** carries multiple VLANs between switches, routers, firewalls, hypervisors, or APs; 802.1Q tags distinguish traffic.
+- **802.1Q tag:** consists of TPID (commonly 0x8100) and TCI with **3-bit PCP**, **1-bit DEI**, and **12-bit VID**. VID 0 and 4095 have reserved meanings; VID 1–4094 are typically used as VLAN IDs depending on device capabilities.
+- **Native/untagged VLAN:** how untagged frames on a trunk are handled depends on configuration and vendor. Avoid putting sensitive resources on the native VLAN; align configuration on both ends and permit only required VLANs.
 
-**VLAN là cơ chế phân đoạn L2, không tự tạo chính sách cho phép/từ chối giữa các VLAN.** Nếu router hoặc switch L3 định tuyến giữa VLAN mà không có ACL/firewall tương ứng, các mạng vẫn có thể truy cập lẫn nhau.
+**VLANs are an L2 segmentation mechanism and do not automatically create allow/deny policies between VLANs.** If a router or L3 switch routes between VLANs without corresponding ACLs/firewalls, networks can still reach each other.
 
-### 4.2. 802.1X khác với port security
+### 4.2. 802.1X vs. Port Security
 
-**802.1X** có ba thành phần điển hình: *supplicant* (máy trạm), *authenticator* (switch/AP) và *authentication server* (thường RADIUS). Máy trạm trao đổi EAP qua EAPOL ở liên kết, authenticator chuyển tiếp thông tin xác thực tới server rồi áp dụng quyền truy cập theo chính sách. Có thể kết hợp VLAN động, chứng chỉ và chính sách cho thiết bị IoT theo năng lực hạ tầng.
+**802.1X** has three typical components: *supplicant* (client device), *authenticator* (switch/AP), and *authentication server* (usually RADIUS). The client exchanges EAP over EAPOL on the link, the authenticator forwards credentials to the server, and then enforces access permissions per policy. It can combine dynamic VLANs, certificates, and policies for IoT devices depending on infrastructure capabilities.
 
-**Port security** thường giới hạn số lượng hoặc tập MAC được học trên cổng. Vì địa chỉ MAC có thể bị giả mạo, port security không thể thay thế xác thực mạnh bằng 802.1X. Với thiết bị không hỗ trợ supplicant, một số mạng dùng MAC Authentication Bypass (MAB) nhưng cần hiểu đây là cơ chế có độ tin cậy thấp hơn.
+**Port security** typically limits the number or set of MAC addresses learned on a port. Because MAC addresses can be spoofed, port security cannot replace strong authentication with 802.1X. For devices lacking a supplicant, some networks use MAC Authentication Bypass (MAB), though it provides lower assurance.
 
-### 4.3. MACsec bảo vệ từng chặng
+### 4.3. Hop-by-Hop Protection with MACsec
 
-MACsec (802.1AE) có thể cung cấp **bảo mật, tính toàn vẹn và bảo vệ chống phát lại** cho frame qua một liên kết Ethernet được cấu hình tương thích. Khóa có thể được thỏa thuận bằng các cơ chế quản lý khóa liên quan như MKA. Khi frame đi ra khỏi phạm vi liên kết được MACsec bảo vệ, sự bảo vệ đó không mặc nhiên tiếp tục.
+MACsec (802.1AE) can provide **confidentiality, integrity, and replay protection** for frames across a compatibly configured Ethernet link. Keys can be negotiated via related key management mechanisms such as MKA. Once a frame leaves the MACsec-protected link, that protection does not automatically persist.
 
-Vì vậy MACsec hữu ích với đường nối switch–switch hoặc thiết bị–switch trên môi trường có nguy cơ bị nghe lén, nhưng vẫn cần TLS/VPN và các kiểm soát ở tầng trên nếu dữ liệu phải được bảo vệ **xuyên suốt giữa các đầu cuối**.
+Therefore, MACsec is useful on switch-to-switch or device-to-switch links exposed to tapping risks, but TLS/VPN and upper-layer controls are still required if data must be protected **end-to-end across endpoints**.
 
-## 5. Ví dụ: lưu lượng đi trong VLAN và đi qua router
+## 5. Example: Traffic Within a VLAN vs. Through a Router
 
-Giả sử ta có:
+Suppose we have:
 
 ~~~text
                      Switch
-Máy A (VLAN 10) ---- access 10
+Host A (VLAN 10) --- access 10
   192.168.10.11/24       |
                          +---- trunk VLAN 10,20 ---- Router/L3 gateway
-Máy B (VLAN 10) ---- access 10                       VLAN 10: 192.168.10.1
+Host B (VLAN 10) --- access 10                       VLAN 10: 192.168.10.1
   192.168.10.12/24                                   VLAN 20: 192.168.20.1
                          |
-Máy C (VLAN 20) ---- access 20
+Host C (VLAN 20) --- access 20
   192.168.20.21/24
 ~~~
 
-**Trường hợp 1 — A liên lạc B (cùng VLAN và cùng subnet):**
+**Case 1 — A communicates with B (same VLAN and same subnet):**
 
-1. A xác định 192.168.10.12 cùng subnet; nếu chưa biết MAC của B, A gửi ARP request broadcast trong VLAN 10.
-2. B phản hồi ARP với MAC của mình; A lưu ánh xạ IP–MAC trong neighbor cache.
-3. A đóng gói IP packet vào Ethernet frame có **MAC đích = MAC B**. Switch dựa vào VLAN 10 và bảng MAC để chuyển frame.
-4. L1 thực hiện truyền tín hiệu trên từng đoạn. Trường IP đích vẫn là 192.168.10.12; không cần router cho quá trình này.
+1. A determines 192.168.10.12 is in the same subnet; if B's MAC is unknown, A broadcasts an ARP request within VLAN 10.
+2. B sends an ARP reply with its MAC; A stores the IP–MAC mapping in its neighbor cache.
+3. A encapsulates the IP packet into an Ethernet frame with **Destination MAC = MAC B**. The switch forwards the frame using VLAN 10 and its MAC table.
+4. L1 handles signal transmission on each segment. The Destination IP field remains 192.168.10.12; no router is needed.
 
-**Trường hợp 2 — A liên lạc C (khác subnet/VLAN):**
+**Case 2 — A communicates with C (different subnet/VLAN):**
 
-1. A nhận ra 192.168.20.21 không thuộc subnet của mình và chọn default gateway 192.168.10.1.
-2. A phân giải **MAC của gateway VLAN 10**, sau đó gửi Ethernet frame đến MAC này; **IP đích vẫn là 192.168.20.21**.
-3. Router/L3 nhận frame, bỏ phần đóng khung L2 của chặng trước, tra bảng định tuyến/chính sách, rồi tạo **frame L2 mới** trong VLAN 20 hướng tới MAC của C (sau khi phân giải địa chỉ nếu cần).
-4. MAC nguồn/đích thay đổi theo chặng; trong định tuyến IPv4 thông thường, TTL giảm. IP nguồn/đích được giữ theo nguyên lý định tuyến, trừ khi có NAT hay chức năng biến đổi khác.
-5. Nếu chính sách ACL/firewall chặn lưu lượng từ VLAN 10 sang VLAN 20, kết nối dừng ở điểm kiểm soát L3 dù cả hai cổng L2 đều hoạt động bình thường.
+1. A recognizes 192.168.20.21 is outside its subnet and selects default gateway 192.168.10.1.
+2. A resolves the **MAC of the VLAN 10 gateway**, then sends an Ethernet frame to that MAC; **Destination IP remains 192.168.20.21**.
+3. The router/L3 device receives the frame, strips the previous hop's L2 framing, checks its routing table/policies, and builds a **new L2 frame** in VLAN 20 toward C's MAC (resolving it if needed).
+4. Source/destination MAC addresses change per hop; in normal IPv4 routing, TTL decreases. Source/destination IPs are preserved per routing principles unless NAT or another translation function modifies them.
+5. If an ACL/firewall policy blocks traffic from VLAN 10 to VLAN 20, the connection stops at the L3 enforcement point even though both L2 ports function normally.
 
-**Bài học bảo mật:** đặt máy chủ, thiết bị quản trị, IoT và khách vào VLAN phù hợp chỉ là bước đầu. Cần đặt quy tắc cho lưu lượng giữa các nhóm, kiểm soát thiết bị được phép nối cổng và theo dõi các hành vi bất thường trong từng miền L2.
+**Security takeaway:** placing servers, management devices, IoT, and guests into appropriate VLANs is only the first step. You must define rules for inter-group traffic, control which devices can connect to ports, and monitor anomalous behavior within each L2 domain.
 
-## 6. Bề mặt tấn công và biện pháp phòng vệ
+## 6. Attack Surface and Defensive Controls
 
-### 6.1. Rủi ro ở tầng vật lý
+### 6.1. Physical Layer Risks
 
-| Nguy cơ | Cách ảnh hưởng | Phòng vệ phù hợp |
+| Threat | Impact | Appropriate Defenses |
 |---|---|---|
-| Cắm thiết bị vào ổ mạng/cổng switch chưa kiểm soát | Có thể được vào mạng nội bộ hoặc nghe thông tin quảng bá trên VLAN được cấp | Khóa cổng chưa dùng, 802.1X, phân quyền mạng theo vai trò, giám sát thiết bị |
-| Trộm/can thiệp cáp, patch panel, tủ mạng | Mất dịch vụ hoặc lộ thông tin ở những đường truyền không mã hóa | Kiểm soát ra vào, camera, niêm phong, quản lý thay đổi, bảo vệ đường cáp |
-| Nhiễu điện từ, suy hao quang, kết nối không đạt chuẩn | Tăng lỗi bit, FCS errors, link flap | Đo kiểm cáp/quang, kiểm tra module, quản lý nguồn/tiếp địa, giám sát counter |
-| Nhiễu/gây nhiễu vô tuyến | Làm giảm tốc độ hoặc mất kết nối Wi-Fi | Khảo sát RF, thiết kế phủ sóng/kênh/công suất và cơ chế giám sát nhiễu theo quy định |
+| Plugging a device into an uncontrolled jack/switch port | Potential access to internal network or eavesdropping on broadcasts in the assigned VLAN | Disable unused ports, 802.1X, role-based network access, device monitoring |
+| Tampering/tapping cables, patch panels, network cabinets | Service outage or data exposure on unencrypted links | Access control, cameras, tamper seals, change management, cable pathway protection |
+| Electromagnetic interference, optical loss, substandard connections | Increased bit errors, FCS errors, link flaps | Cable/fiber certification testing, transceiver checks, power/grounding management, counter monitoring |
+| Radio interference / jamming | Degraded throughput or Wi-Fi disconnection | RF surveys, coverage/channel/power design, and regulatory interference monitoring |
 
-Các lớp mã hóa bảo vệ **nội dung dữ liệu**, nhưng không làm dây cáp ngừng đứt hoặc vô tuyến ngừng bị gây nhiễu. Thiết kế cần cả an ninh vật lý lẫn dự phòng kết nối hợp lý.
+Encryption protects **data contents**, but does not stop cables from being cut or wireless signals from being jammed. Design requires both physical security and appropriate link redundancy.
 
-### 6.2. Rủi ro ở tầng liên kết dữ liệu
+### 6.2. Data Link Layer Risks
 
-| Kịch bản | Nguyên lý gây hại | Kiểm soát giảm thiểu |
+| Scenario | Mechanism of Harm | Mitigating Controls |
 |---|---|---|
-| **MAC spoofing** | Thiết bị tự nhận địa chỉ MAC khác để vượt qua kiểm tra yếu | 802.1X dựa trên chứng chỉ/chính sách, kiểm kê endpoint, port security như lớp bổ sung |
-| **CAM/MAC table flooding** | Nhiều địa chỉ MAC nguồn làm tăng tải bảng học MAC, có thể dẫn tới flooding trên một số thiết bị | Giới hạn MAC và rate, giám sát, cô lập cổng bất thường; hành vi cụ thể tùy thiết bị |
-| **ARP spoofing/poisoning** | Gửi ánh xạ IP–MAC sai để chuyển hướng hoặc làm gián đoạn lưu lượng IPv4 trong miền L2 | DHCP snooping cung cấp binding, Dynamic ARP Inspection (DAI), phân đoạn, mã hóa đầu cuối, giám sát ARP |
-| **DHCP spoofing** | DHCP server trái phép đưa gateway/DNS hoặc cấu hình mạng không mong muốn | DHCP snooping và phân biệt cổng trusted/untrusted, cấu hình port và giám sát server DHCP |
-| **VLAN hopping do sai cấu hình** | Cổng tự thành trunk hoặc kết hợp tag/native VLAN ngoài dự kiến | Cố định chế độ cổng, tắt thương lượng trunk không cần thiết, hạn chế allowed VLAN, cấu hình native VLAN nhất quán |
-| **STP/BPDU manipulation** | Thiết bị lạ làm thay đổi root bridge/topology, gây chuyển hướng hoặc gián đoạn | BPDU Guard ở cổng edge, Root Guard nơi phù hợp, giám sát topology, quản lý cáp |
-| **L2 loop / broadcast storm** | Frame lặp hoặc nhân bản liên tục trên liên kết dự phòng sai thiết kế | RSTP/MSTP, storm control, kiểm soát thay đổi, chống loop theo tính năng thiết bị |
-| **Rogue AP / evil twin / deauthentication** | AP không được phép dụ kết nối; một số frame quản lý không được bảo vệ có thể bị giả mạo | Quản trị danh sách AP, WPA2-Enterprise/WPA3-Enterprise tùy yêu cầu, xác thực chứng chỉ EAP, PMF, giám sát không dây |
-| **IPv6 RA/ND giả mạo** | Thông báo router hoặc láng giềng không hợp lệ làm sai thông tin cấu hình/đường đi | RA Guard/ND inspection phù hợp, lọc theo vai trò cổng, giám sát IPv6; xác minh tính tương thích thiết bị |
+| **MAC spoofing** | Device claims another MAC address to bypass weak checks | Certificate/policy-based 802.1X, endpoint inventory, port security as a supplementary layer |
+| **CAM/MAC table flooding** | Flood of source MACs fills the MAC table, potentially causing flooding on some switches | MAC limits and rate limiting, monitoring, isolating anomalous ports; exact behavior varies by device |
+| **ARP spoofing/poisoning** | Sends forged IP–MAC mappings to redirect or disrupt IPv4 traffic in the L2 domain | DHCP snooping providing bindings, Dynamic ARP Inspection (DAI), segmentation, end-to-end encryption, ARP monitoring |
+| **DHCP spoofing** | Rogue DHCP server hands out unwanted gateway/DNS or network settings | DHCP snooping with trusted/untrusted port classification, port configuration, DHCP server monitoring |
+| **Misconfiguration-based VLAN hopping** | Port negotiates trunk unexpectedly or combines tag/native VLANs improperly | Hardcode port modes, disable unnecessary trunk negotiation, restrict allowed VLANs, align native VLANs |
+| **STP/BPDU manipulation** | Unauthorized device alters root bridge/topology, causing redirection or outage | BPDU Guard on edge ports, Root Guard where appropriate, topology monitoring, cabling control |
+| **L2 loop / broadcast storm** | Frames loop or replicate continuously across improperly designed redundant links | RSTP/MSTP, storm control, change control, device loop-prevention features |
+| **Rogue AP / evil twin / deauthentication** | Unauthorized AP lures clients; unprotected management frames can be spoofed | AP inventory governance, WPA2-Enterprise/WPA3-Enterprise per requirements, EAP certificate validation, PMF, wireless monitoring |
+| **Spoofed IPv6 RA/ND** | Invalid router or neighbor advertisements corrupt routing/configuration info | Appropriate RA Guard/ND inspection, port-role filtering, IPv6 monitoring; verify device compatibility |
 
-**Giới hạn của các biện pháp:** DHCP snooping và DAI chỉ hiệu quả khi cổng trusted được phân định đúng và binding phù hợp với các máy dùng IP tĩnh. BPDU Guard cần đặt ở cổng edge chứ không tùy tiện bật trên toàn bộ uplink. Một số chức năng kiểm tra IPv6 có ngoại lệ/giới hạn theo phần cứng và kiểu frame; luôn đánh giá trên cấu hình thực tế.
+**Control limitations:** DHCP snooping and DAI only work when trusted ports are accurately defined and static-IP hosts have proper bindings. BPDU Guard belongs on edge ports, not indiscriminately on all uplinks. Some IPv6 inspection features have hardware and frame-type limitations; always verify against actual configurations.
 
-### 6.3. Thiết kế phòng vệ theo lớp
+### 6.3. Layered Defense Design
 
-Một ví dụ cho mạng văn phòng nhỏ:
+Example for a small office network:
 
-1. **Tầng vật lý:** khóa tủ mạng, quản lý sơ đồ cáp/cổng, vô hiệu hóa ổ mạng chưa sử dụng, giới hạn quyền can thiệp switch và AP.
-2. **Kiểm soát truy cập L2:** dùng 802.1X/EAP-TLS ở thiết bị hỗ trợ; có chính sách cô lập thiết bị chưa xác thực và phương án giới hạn cho IoT/thiết bị ngoại lệ.
-3. **Phân đoạn:** tách VLAN nhân viên, khách, máy chủ, thiết bị quản trị và IoT; cấp trunk chính xác cho các uplink; tránh mở mọi VLAN theo mặc định.
-4. **Bảo vệ control plane:** DHCP snooping/DAI, BPDU Guard, storm control và theo dõi MAC move/topology change khi hạ tầng hỗ trợ.
-5. **Kiểm soát liên VLAN:** áp dụng ACL/firewall theo nguyên tắc quyền tối thiểu, chỉ cho phép dịch vụ và chiều kết nối cần thiết.
-6. **Bảo vệ dữ liệu và giám sát:** ưu tiên TLS, cân nhắc MACsec cho liên kết trọng yếu, thu thập log switch/AP, counter cổng, sự kiện xác thực và lưu lượng bất thường.
+1. **Physical layer:** lock wiring closets, maintain cable/port maps, disable unused wall jacks, restrict physical access to switches and APs.
+2. **L2 access control:** deploy 802.1X/EAP-TLS on supported devices; quarantine unauthenticated devices and restrict IoT/exception devices.
+3. **Segmentation:** separate employee, guest, server, management, and IoT VLANs; explicitly permit only needed VLANs on uplinks rather than allowing all by default.
+4. **Control-plane protection:** enable DHCP snooping/DAI, BPDU Guard, storm control, and monitor MAC moves/topology changes where supported.
+5. **Inter-VLAN control:** apply least-privilege ACLs/firewalls allowing only necessary services and connection directions.
+6. **Data protection and monitoring:** prefer TLS, consider MACsec for critical links, and collect switch/AP logs, port counters, authentication events, and traffic anomalies.
 
-Điểm cần nhớ: **lọc tại firewall ở tầng 3/4 không xử lý hết các vấn đề phát sinh bên trong cùng VLAN**. Ngược lại, VLAN, MAC filtering hay port security đơn lẻ cũng không thay thế bảo mật ứng dụng và xác thực danh tính.
+Key point: **filtering at an L3/L4 firewall does not solve issues arising inside the same VLAN**. Conversely, VLANs, MAC filtering, or port security alone cannot replace application security and identity authentication.
 
-## 7. Quan sát và chẩn đoán hai tầng
+## 7. Observing and Diagnosing Both Layers
 
-### 7.1. Dấu hiệu định hướng điều tra
+### 7.1. Diagnostic Indicators
 
-| Triệu chứng | Nơi kiểm tra trước | Các nguyên nhân có thể |
+| Symptom | Where to Check First | Possible Causes |
 |---|---|---|
-| Giao diện báo link down | L1 | Đứt/sai cáp, transceiver không phù hợp, cổng hỏng, thiết bị không cấp nguồn |
-| Link up nhưng nhiều CRC/FCS errors | L1 và L2 | Nhiễu, suy hao, lỗi cáp/quang, duplex không tương thích |
-| Máy nhận IP nhưng không liên hệ được máy cùng VLAN | L2 và cấu hình IP | Sai access VLAN, bị chặn port, ARP/neighbor bất thường, isolation |
-| Gặp broadcast tăng đột biến, mạng chập chờn | L2 | Loop, storm, host tạo lưu lượng bất thường, topology thay đổi |
-| Cùng VLAN liên hệ được, khác VLAN không được | L3/chính sách | Chưa có route, sai gateway, ACL/firewall, DHCP cấp sai subnet |
-| Wi-Fi chập chờn dù switch uplink ổn định | L1 vô tuyến và L2 802.11 | Nhiễu RF, độ phủ kém, tranh chấp kênh, roaming hoặc xác thực lỗi |
+| Interface reports link down | L1 | Broken/wrong cable, incompatible transceiver, dead port, unpowered device |
+| Link up but many CRC/FCS errors | L1 and L2 | Interference, attenuation, faulty cable/fiber, duplex mismatch |
+| Host gets IP but cannot reach same-VLAN host | L2 and IP config | Wrong access VLAN, blocked port, ARP/neighbor anomaly, port isolation |
+| Sudden broadcast spike, unstable network | L2 | Loop, storm, host generating anomalous traffic, topology change |
+| Same-VLAN works, cross-VLAN fails | L3/policy | Missing route, wrong gateway, ACL/firewall, DHCP assigning wrong subnet |
+| Wi-Fi unstable despite steady switch uplink | Wireless L1 and 802.11 L2 | RF interference, poor coverage, channel contention, roaming or auth errors |
 
-Không kết luận sự cố mạng là do firewall khi chưa xác minh link, VLAN, neighbor table và route. Đồng thời, một link **up** chỉ xác nhận mức liên kết tối thiểu; nó không chứng minh lưu lượng được phép đến dịch vụ đích.
+Do not blame the firewall before verifying link state, VLANs, neighbor tables, and routes. Likewise, a link being **up** only confirms basic physical connectivity; it does not prove traffic is permitted to reach the destination service.
 
-### 7.2. Lệnh quan sát an toàn trên Linux
+### 7.2. Safe Observation Commands on Linux
 
-Các ví dụ sau chỉ đọc trạng thái. Thay **enp1s0** bằng tên giao diện thực tế, và chạy trong mạng được phép quản trị.
+The following examples are read-only checks. Replace **enp1s0** with the actual interface name, and run only on networks you are authorized to administer.
 
 ~~~bash
-# Xem tên, trạng thái và địa chỉ phần cứng các giao diện
+# View interface names, states, and hardware addresses
 ip -br link
 
-# Xem số khung/byte, lỗi và gói bị loại trên giao diện
+# View frame/byte counts, errors, and drops on an interface
 ip -s link show dev enp1s0
 
-# Xem tốc độ, duplex, trạng thái link của NIC Ethernet (nếu hỗ trợ)
+# View speed, duplex, and link status of an Ethernet NIC (if supported)
 ethtool enp1s0
 
-# Xem bảng ánh xạ láng giềng (ARP IPv4, ND IPv6)
+# View neighbor resolution table (IPv4 ARP, IPv6 ND)
 ip neigh show
 
-# Nếu máy đang làm Linux bridge: xem VLAN của bridge
+# If the machine acts as a Linux bridge: inspect bridge VLANs
 bridge vlan show
 
-# Quan sát tối đa 20 frame ARP, VLAN hoặc EAPOL trên cổng được phép
+# Capture up to 20 ARP, VLAN, or EAPOL frames on an authorized interface
 sudo tcpdump -i enp1s0 -e -nn -c 20 'arp or vlan or ether proto 0x888e'
 ~~~
 
-Lệnh **tcpdump -e** yêu cầu in thông tin L2 như MAC khi giao diện/capture cung cấp. Quyền bắt gói có thể cần administrator/root; chỉ xem lưu lượng do giao diện nhận được. Switch thông thường **không** gửi tất cả lưu lượng của các cổng khác cho một máy trạm; muốn phân tích traffic của một liên kết cần phương án mirror/SPAN hoặc tap đã được cho phép. Một số NIC và driver lược bỏ VLAN tag hoặc FCS khỏi kết quả capture.
+The **tcpdump -e** flag prints L2 header info such as MAC addresses when provided by the interface/capture. Packet capture may require administrator/root privileges and only sees traffic reaching that interface. A normal switch **does not** send traffic from other ports to a workstation; analyzing another link's traffic requires authorized port mirroring/SPAN or a network tap. Some NICs and drivers strip VLAN tags or FCS from captures.
 
-### 7.3. Lệnh quan sát trên Windows (PowerShell)
+### 7.3. Observation Commands on Windows (PowerShell)
 
 ~~~powershell
-# Thông tin giao diện, tốc độ link, MAC
+# Interface status, link speed, MAC address
 Get-NetAdapter | Format-Table Name, Status, LinkSpeed, MacAddress
 
-# Thống kê lưu lượng/lỗi (tùy driver)
+# Traffic/error statistics (driver dependent)
 Get-NetAdapterStatistics -Name "Ethernet"
 
-# Xem ánh xạ IP - MAC đã học
+# View learned IP-to-MAC mappings
 Get-NetNeighbor -AddressFamily IPv4
 ~~~
 
-Trong Wireshark có thể dùng một số **display filter** sau để đọc những frame đã được capture hợp lệ:
+In Wireshark, you can use these **display filters** on legitimately captured frames:
 
-| Bộ lọc | Ý nghĩa |
+| Filter | Meaning |
 |---|---|
-| **arp** | Thông điệp ARP của IPv4 |
-| **vlan** | Frame có tag VLAN mà bộ giải mã quan sát được |
-| **eth.type == 0x0800** | Ethernet frame mang IPv4 |
-| **eth.type == 0x86dd** | Ethernet frame mang IPv6 |
-| **eapol** | 802.1X/EAPOL trong capture |
-| **stp** | Thông điệp STP/BPDU mà Wireshark nhận diện |
-| **lldp** | Thông tin thiết bị lân cận qua LLDP |
+| **arp** | IPv4 ARP messages |
+| **vlan** | Frames with VLAN tags visible to the dissector |
+| **eth.type == 0x0800** | Ethernet frames carrying IPv4 |
+| **eth.type == 0x86dd** | Ethernet frames carrying IPv6 |
+| **eapol** | 802.1X/EAPOL frames in the capture |
+| **stp** | STP/BPDU messages recognized by Wireshark |
+| **lldp** | Neighbor info via LLDP |
 
-Để bắt các frame quản lý 802.11 trực tiếp qua vô tuyến, card Wi-Fi/driver và chế độ capture phải hỗ trợ; capture trên Ethernet phía sau AP có thể chỉ thấy frame đã được bridge sang Ethernet.
+To capture 802.11 management frames directly over the air, the Wi-Fi adapter/driver and capture mode must support it; captures on Ethernet behind an AP may only show frames already bridged to Ethernet.
 
-### 7.4. Tình huống thực hành: xác định lỗi VLAN
+### 7.4. Practical Scenario: Identifying a VLAN Error
 
-Một laptop được cấp IP **192.168.10.20/24**, gateway **192.168.10.1**, nhưng không liên hệ được máy in **192.168.10.50** ở cùng subnet.
+A laptop receives IP **192.168.10.20/24**, gateway **192.168.10.1**, but cannot reach printer **192.168.10.50** on the same subnet.
 
-1. Kiểm tra trạng thái link, tốc độ và counter lỗi. Nếu link down hoặc lỗi vật lý tăng, xử lý cáp/cổng trước.
-2. Kiểm tra thông tin IP/subnet của laptop và máy in. Nếu địa chỉ thuộc hai subnet khác nhau, giả định «cùng VLAN/cùng mạng» có thể đã sai.
-3. Xác minh cổng switch của cả hai thuộc VLAN dự kiến và VLAN được truyền trên đường uplink cần thiết.
-4. Xem neighbor/ARP cache sau một lần thử kết nối hợp lệ. Nếu chưa phân giải được MAC của máy in, kiểm tra ARP request có ra cổng, có bị cô lập ở L2 và thiết bị đích có phản hồi hay không.
-5. Nếu ARP thành công nhưng giao thức ứng dụng vẫn không kết nối, tiếp tục kiểm tra chính sách trên host, dịch vụ máy in và các lớp trên; không quy toàn bộ lỗi cho L2.
-6. Nếu cùng lúc có MAC move liên tục, STP topology change hoặc mức broadcast tăng bất thường, điều tra loop/cấu hình switch và thiết bị mới cắm.
+1. Check link status, speed, and error counters. If the link is down or physical errors are climbing, fix cabling/ports first.
+2. Verify IP/subnet settings on both laptop and printer. If they belong to different subnets, the "same VLAN/same network" assumption may be false.
+3. Confirm both switch ports belong to the expected VLAN and that the VLAN is allowed across necessary uplinks.
+4. Inspect the neighbor/ARP cache after a valid connection attempt. If the printer's MAC is unresolved, check whether ARP requests leave the port, whether L2 isolation is active, and whether the target responds.
+5. If ARP succeeds but the application protocol still fails, investigate host policies, printer services, and upper layers; do not blame everything on L2.
+6. If continuous MAC moves, STP topology changes, or abnormal broadcast spikes occur simultaneously, investigate loops, switch configuration, and newly connected devices.
 
-Trong báo cáo sự cố, nên lưu **thời điểm**, cổng switch, VLAN, tốc độ/duplex, số counter trước–sau, bảng MAC/neighbor liên quan và thay đổi cấu hình gần nhất. Các dữ kiện này giúp phân biệt lỗi vật lý, lỗi chuyển mạch và lỗi ở tầng cao hơn.
+In an incident report, record the **timestamp**, switch port, VLAN, speed/duplex, before/after counters, relevant MAC/neighbor tables, and recent config changes. These facts distinguish physical faults, switching issues, and upper-layer failures.
 
-## 8. Những ngộ nhận thường gặp
+## 8. Common Misconceptions
 
-- **“Có MAC thì xác định được người dùng.”** Sai: MAC có thể được đặt lại hoặc giả mạo; danh tính cần cơ chế xác thực và liên kết với hệ thống quản lý thiết bị.
-- **“Switch chỉ hoạt động ở tầng 2.”** Không luôn đúng: switch quản lý có chức năng L3, ACL, VXLAN hoặc chức năng bảo mật bổ sung.
-- **“CRC bảo vệ dữ liệu khỏi kẻ tấn công.”** Sai: FCS/CRC phát hiện lỗi truyền tình cờ, không chứng minh nguồn phát hợp lệ hay tính bí mật.
-- **“VLAN khác nhau thì chắc chắn không truy cập được nhau.”** Sai: định tuyến giữa VLAN cùng chính sách firewall/ACL quyết định kết nối liên VLAN.
-- **“Thiết bị cùng subnet sẽ luôn nhìn thấy nhau.”** Chưa chắc: có thể lệch VLAN, port isolation, cấu hình host/firewall hoặc sự cố ARP.
-- **“MACsec tương đương TLS.”** Không: MACsec bảo vệ liên kết Ethernet cụ thể, còn TLS được thiết kế để bảo vệ phiên giao tiếp của ứng dụng giữa các endpoint.
-- **“Mạng full-duplex có va chạm Ethernet như dùng hub.”** Sai trong vận hành switched Ethernet full-duplex hiện đại; hiện tượng mất gói vẫn có thể do lỗi tín hiệu, congestion hoặc cấu hình.
+- **"Knowing the MAC identifies the user."** False: MAC addresses can be overridden or spoofed; identity requires authentication linked to device management systems.
+- **"Switches only operate at Layer 2."** Not always true: managed switches often include L3 routing, ACLs, VXLAN, or additional security features.
+- **"CRC protects data from attackers."** False: FCS/CRC detects accidental transmission errors; it does not prove valid origin or confidentiality.
+- **"Different VLANs definitely cannot reach each other."** False: inter-VLAN routing combined with firewall/ACL policies determines cross-VLAN connectivity.
+- **"Devices in the same subnet always see each other."** Not guaranteed: VLAN mismatches, port isolation, host firewalls, or ARP failures can block visibility.
+- **"MACsec is equivalent to TLS."** No: MACsec protects a specific Ethernet link, whereas TLS is designed to protect application communication sessions between endpoints.
+- **"Full-duplex networks have Ethernet collisions like hubs."** False in modern full-duplex switched Ethernet operation; packet loss can still happen due to signal errors, congestion, or misconfiguration.
 
-## 9. Ghi nhớ để thiết kế mạng an toàn
+## 9. Key Takeaways for Secure Network Design
 
-Một thiết kế tốt liên kết ba câu hỏi: **bit có truyền ổn định không** (L1), **frame đi đúng miền và thiết bị được phép không** (L2), và **lưu lượng giữa các miền có đúng chính sách không** (L3 trở lên).
+Good design connects three questions: **do bits transmit reliably** (L1), **do frames stay within authorized domains and devices** (L2), and **does inter-domain traffic follow policy** (L3 and above).
 
-Về kỹ thuật, hãy bắt đầu từ chất lượng cáp/quang/RF và bảo vệ cổng vật lý; tiếp theo xác thực thiết bị, giới hạn VLAN, bảo vệ các giao thức điều khiển L2 và quan sát bảng MAC/neighbor; cuối cùng định tuyến có kiểm soát, mã hóa phù hợp và giám sát liên tục. Cách tiếp cận này giảm cả lỗi vận hành thường ngày lẫn các đường tấn công xuất phát từ nội bộ mạng LAN.
+Technically, start with cabling/fiber/RF quality and physical port protection; next, authenticate devices, restrict VLANs, harden L2 control protocols, and monitor MAC/neighbor tables; finally, apply controlled routing, proper encryption, and continuous monitoring. This approach reduces both routine operational faults and attacks originating inside the LAN.

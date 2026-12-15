@@ -1,280 +1,280 @@
 # Insider abuse
 
-**Insider abuse** là việc một người hoặc tài khoản có quyền truy cập hợp lệ vào hệ thống sử dụng quyền đó sai mục đích, vượt phạm vi được giao, hỗ trợ người khác tấn công hoặc làm lộ dữ liệu và bí mật. Trong hệ thống xác thực, rủi ro này đặc biệt đáng chú ý vì nhân sự vận hành, hỗ trợ, quản trị danh tính và phát triển phần mềm có thể tiếp cận credential, phiên, hồ sơ người dùng, cấu hình IdP hoặc quy trình khôi phục tài khoản.
+**Insider abuse** occurs when a person or account with legitimate system access misuses those privileges, exceeds assigned scope, assists others in attacking, or exposes data and secrets. In authentication systems, this risk is particularly acute because operations, support, identity administration, and software engineering staff can reach credentials, sessions, user profiles, IdP configurations, or account recovery workflows.
 
-Bài học thuộc chương **Threat model** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mục tiêu là nhận diện cách lạm dụng nội bộ có thể tác động đến mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản; mô hình hóa tác nhân, tài sản, đường tấn công và ranh giới tin cậy; rồi thiết kế kiểm soát phòng ngừa, phát hiện, ứng phó và kiểm toán phù hợp.
+This lesson belongs to the **Threat model** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The goal is recognizing how insider abuse can impact passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery; modeling actors, assets, attack paths, and trust boundaries; and designing appropriate preventive, detective, response, and audit controls.
 
-Một insider không nhất thiết là nhân viên cố ý gây hại. Rủi ro có thể đến từ người có ác ý, người bị lừa hoặc bị ép buộc, người mắc lỗi, tài khoản đặc quyền bị chiếm, nhà thầu, nhân sự hỗ trợ hoặc một workload dùng credential của con người. Vì vậy, mô hình cần xem xét **hành vi, quyền thực tế và đường truy cập**, thay vì chỉ phân loại con người theo chức danh.
+An insider is not necessarily an employee intentionally causing harm. Risk can come from malicious actors, tricked or coerced staff, human error, compromised privileged accounts, contractors, support personnel, or workloads running under human credentials. Therefore, models must examine **behavior, effective permissions, and access paths**, rather than classifying people solely by job title.
 
-## 1. Hiểu đúng insider abuse trong hệ thống xác thực
+## 1. Understanding insider abuse in authentication systems
 
-Một nhân viên hỗ trợ có quyền xử lý yêu cầu “mất MFA”. Nếu người này bỏ qua quy trình kiểm tra và thêm passkey của chính mình vào account của khách hàng, họ có thể chiếm quyền truy cập dù hệ thống đăng nhập phía trước dùng MFA mạnh. Một quản trị viên có thể xuất khóa ký token để giả mạo danh tính. Một kỹ sư có thể vô tình đưa client secret vào log hoặc kho mã nguồn. Cả ba tình huống đều có thể làm suy yếu ranh giới tin cậy.
+A support agent has permission to handle "lost MFA" requests. If that person skips verification steps and adds their own passkey to a customer's account, they can hijack access even though front-door login enforces strong MFA. An administrator could export a token-signing key to impersonate identities. An engineer might accidentally push a client secret into logs or a code repository. All three situations can undermine trust boundaries.
 
-### 1.1. Các dạng insider
+### 1.1. Types of insiders
 
-| Dạng tác nhân | Đặc điểm | Ví dụ trong xác thực |
+| Actor type | Characteristics | Examples in authentication |
 | --- | --- | --- |
-| **Malicious insider** | Cố ý dùng quyền được cấp để trục lợi, phá hoại hoặc hỗ trợ người khác. | Quản trị viên đọc dữ liệu xác thực hoặc đổi email khôi phục để chiếm account. |
-| **Negligent insider** | Không có ý định gây hại nhưng thao tác thiếu an toàn hoặc bỏ qua quy trình. | Kỹ sư gửi token qua kênh chat công khai, hỗ trợ viên xác minh người yêu cầu quá sơ sài. |
-| **Compromised insider account** | Kẻ bên ngoài chiếm tài khoản của người nội bộ và dùng quyền của họ. | Phishing tài khoản helpdesk rồi reset MFA cho nhiều người. |
-| **Coerced / manipulated insider** | Người có quyền bị dụ dỗ, đe dọa hoặc thao túng để thực hiện thao tác. | Nhân viên bị thuyết phục xuất dữ liệu hoặc phê duyệt yêu cầu khẩn cấp giả. |
-| **Third-party insider** | Nhà thầu, nhà cung cấp, đối tác có quyền truy cập theo hợp đồng. | Kỹ thuật viên IdP có quyền xem cấu hình hoặc thay đổi liên kết tenant. |
-| **Over-privileged automation** | Tài khoản dịch vụ hoặc pipeline được cấp quyền rộng, khó xác định người chịu trách nhiệm. | CI/CD dùng một secret quản trị chung để cập nhật mọi cấu hình xác thực. |
+| **Malicious insider** | Intentionally misuses granted privileges for gain, sabotage, or aiding attackers. | Admin reads auth data or alters recovery email to take over an account. |
+| **Negligent insider** | No malicious intent, yet operates insecurely or bypasses procedures. | Engineer sends tokens in public chat; support agent verifies a requester superficially. |
+| **Compromised insider account** | External attacker compromises an insider's account and uses their privileges. | Phishing a helpdesk account and resetting MFA for multiple users. |
+| **Coerced / manipulated insider** | Authorized person is bribed, threatened, or manipulated into acting. | Employee persuaded to export data or approve a fake emergency request. |
+| **Third-party insider** | Contractors, vendors, or partners with contractual access. | IdP technician able to inspect configs or alter tenant links. |
+| **Over-privileged automation** | Service accounts or pipelines granted broad privileges with unclear accountability. | CI/CD uses one shared admin secret to update all authentication configs. |
 
-**Insider là mô tả vị trí trong ranh giới tin cậy, không phải bằng chứng về động cơ.** Một tài khoản bị chiếm có thể tạo ra cùng hành vi kỹ thuật như một insider ác ý. Điều tra cần phân biệt sự kiện, danh tính được xác minh, thiết bị, phiên và bằng chứng kiểm toán trước khi kết luận.
+**Insider describes a position inside a trust boundary, not proof of motive.** A compromised account can produce the exact same technical actions as a malicious insider. Investigations must verify events, authenticated identities, devices, sessions, and audit evidence before drawing conclusions.
 
-### 1.2. Tại sao hệ thống xác thực có rủi ro đặc biệt?
+### 1.2. Why do authentication systems carry special risk?
 
-Hệ thống xác thực kiểm soát điểm vào của nhiều dịch vụ. Một số quyền nội bộ có thể tác động trên diện rộng:
+Authentication systems guard the entry point to many services. Certain internal privileges have wide blast radius:
 
-- Đọc hoặc thay đổi thông tin xác thực, secret TOTP, khóa ký, chứng chỉ và cấu hình trust.
-- Thêm, xóa hoặc thay thế authenticator của người dùng; reset mật khẩu hoặc MFA.
-- Phát hành, đổi audience/scope, thu hồi hoặc xem token và session.
-- Liên kết một identity bên ngoài với account nội bộ; thay đổi email, số điện thoại, tenant hoặc thuộc tính dùng để cấp quyền.
-- Bỏ qua quy trình proofing, khóa tài khoản hoặc thu hồi quyền.
-- Sửa log, quy tắc phát hiện, cấu hình gateway, IdP hoặc hệ thống hỗ trợ.
+- Reading or modifying authentication info, TOTP secrets, signing keys, certificates, and trust configurations.
+- Adding, removing, or replacing user authenticators; resetting passwords or MFA.
+- Issuing, changing audience/scope, revoking, or viewing tokens and sessions.
+- Linking an external identity to an internal account; altering email, phone number, tenant, or authorization attributes.
+- Bypassing proofing workflows, locking accounts, or revoking permissions.
+- Modifying logs, detection rules, gateway configs, IdPs, or support systems.
 
-Một thao tác có vẻ nhỏ như đổi địa chỉ email khôi phục hoặc thêm một passkey mới có thể tạo quyền truy cập lâu dài. Vì thế, các thao tác quản trị identity cần được coi là **sự kiện bảo mật nhạy cảm**.
+A seemingly minor operation like changing a recovery email address or adding a new passkey can create long-term access. Hence, identity administration operations must be treated as **sensitive security events**.
 
-## 2. Xác định tài sản và tác động cần bảo vệ
+## 2. Identifying assets and impacts to protect
 
-Threat model bắt đầu bằng việc xác định điều gì có giá trị và hậu quả nếu bị lạm dụng.
+Threat modeling starts by identifying what holds value and the consequences of abuse.
 
-| Tài sản | Giá trị bảo mật | Tác động khi insider abuse |
+| Asset | Security value | Impact under insider abuse |
 | --- | --- | --- |
-| **User identity và account** | Gắn dữ liệu và quyền với đúng chủ thể. | Chiếm account, giả mạo người dùng, liên kết nhầm identity. |
-| **Password verifier / credential store** | Hỗ trợ xác thực mà không lộ bí mật gốc. | Đọc verifier, thay hash, tạo đường đăng nhập trái phép hoặc làm suy yếu chính sách. |
-| **MFA seed và recovery code** | Bằng chứng kiểm soát authenticator và khả năng khôi phục. | Sao chép TOTP seed, dùng recovery code hoặc vô hiệu hóa MFA. |
-| **Passkey / khóa công khai và metadata** | Liên kết credential WebAuthn với account. | Thêm credential của insider, xóa credential của nạn nhân, thay đổi metadata. |
-| **Private key / chứng chỉ / CA** | Xác thực workload, client hoặc ký assertion/token. | Giả mạo service, ký token trái phép, phá vỡ trust domain. |
-| **Access token / refresh token / session** | Duy trì quyền truy cập sau xác thực. | Đọc token, phát lại, chiếm phiên hoặc kéo dài truy cập. |
-| **IdP / authorization server** | Phát hành identity và quyết định cấp token. | Thay issuer, audience, signing key, scope hoặc policy. |
-| **Recovery và helpdesk workflow** | Khôi phục quyền truy cập khi người dùng mất phương tiện. | Chiếm account bằng quy trình hỗ trợ yếu. |
-| **Audit log và bằng chứng điều tra** | Phát hiện, quy trách nhiệm và tái dựng sự kiện. | Xóa dấu vết, làm sai lệch timeline, che giấu hành vi. |
-| **Cấu hình và pipeline triển khai** | Quyết định cách hệ thống vận hành và tin cậy. | Cài backdoor, phát tán secret, mở rộng quyền trên nhiều môi trường. |
+| **User identities and accounts** | Binds data and permissions to the right subject. | Account takeover, user impersonation, mislinked identities. |
+| **Password verifiers / credential stores** | Enables verification without exposing raw secrets. | Reading verifiers, swapping hashes, creating unauthorized login paths, or weakening policies. |
+| **MFA seeds and recovery codes** | Proof of authenticator control and recovery capability. | Copying TOTP seeds, using recovery codes, or disabling MFA. |
+| **Passkeys / public keys and metadata** | Binds WebAuthn credentials to accounts. | Adding insider credentials, deleting victim credentials, altering metadata. |
+| **Private keys / certificates / CAs** | Authenticates workloads/clients or signs assertions/tokens. | Service impersonation, forging tokens, breaking the trust domain. |
+| **Access tokens / refresh tokens / sessions** | Maintains access post-authentication. | Reading tokens, replaying, hijacking sessions, or extending access. |
+| **IdPs / authorization servers** | Issues identities and makes token-issuance decisions. | Changing issuer, audience, signing keys, scopes, or policies. |
+| **Recovery and helpdesk workflows** | Restores access when users lose authenticators. | Taking over accounts via weak support procedures. |
+| **Audit logs and forensic evidence** | Detection, attribution, and event reconstruction. | Deleting trails, skewing timelines, concealing actions. |
+| **Configs and deployment pipelines** | Governs how the system operates and establishes trust. | Planting backdoors, leaking secrets, expanding privileges across environments. |
 
-Ngoài tính bí mật, toàn vẹn và sẵn sàng, cần bảo vệ **tính đúng đắn của mối liên kết identity ↔ account ↔ authenticator**. Hệ thống có thể không lộ mật khẩu nhưng vẫn bị chiếm account nếu insider gắn một phương thức đăng nhập mới.
+Beyond confidentiality, integrity, and availability, protect the **correctness of the identity ↔ account ↔ authenticator binding**. A system might never leak a password yet still suffer account takeover if an insider attaches a new login method.
 
-### 2.1. Tác động theo phạm vi
+### 2.1. Impact by scope
 
-- **Một người dùng:** đọc hồ sơ, thay credential, chiếm phiên hoặc sửa dữ liệu.
-- **Một tenant:** thêm người dùng trái phép, thay đổi chính sách đăng nhập, truy cập dữ liệu tổ chức.
-- **Toàn hệ thống:** lộ khóa ký, thay trust anchor, phát hành token giả hoặc vô hiệu hóa MFA trên diện rộng.
-- **Bằng chứng và khả năng điều tra:** log bị sửa/xóa khiến tổ chức không biết ai đã thao tác hoặc khó chứng minh phạm vi ảnh hưởng.
+- **Single user:** reading profiles, swapping credentials, hijacking sessions, or altering data.
+- **Single tenant:** adding unauthorized users, altering login policies, accessing organizational data.
+- **System-wide:** exposing signing keys, altering trust anchors, minting forged tokens, or disabling MFA broadly.
+- **Evidence and investigability:** altered/deleted logs leave the organization unable to tell who acted or prove blast radius.
 
-Đừng đánh giá rủi ro chỉ bằng số lượng thao tác. Một lần xuất private key có thể có hậu quả lớn hơn hàng nghìn lần truy cập hồ sơ thông thường.
+Do not judge risk solely by operation volume. A single private key export can have far greater consequences than thousands of routine profile lookups.
 
-## 3. Mô hình hóa đường tấn công nội bộ
+## 3. Modeling internal attack paths
 
-Sơ đồ dưới đây mô tả một kịch bản điển hình: insider lạm dụng quyền helpdesk để thay đổi phương tiện xác thực, sau đó đăng nhập như người dùng.
+The diagram below depicts a typical scenario: an insider abuses helpdesk privileges to swap authenticators, then logs in as the user.
 
 ```mermaid
 flowchart TD
-    A["Insider hoặc tài khoản helpdesk bị chiếm"] --> B["Truy cập console hỗ trợ"]
-    B --> C["Tìm account mục tiêu"]
-    C --> D{"Kiểm tra danh tính người yêu cầu đủ mạnh?"}
-    D -->|"Không"| E["Bỏ qua hoặc giả mạo bước proofing"]
-    D -->|"Có"| X["Yêu cầu bị từ chối nếu không đúng chủ thể"]
-    E --> F["Reset MFA / thêm authenticator mới"]
-    F --> G["Liên kết passkey hoặc recovery method của insider"]
-    G --> H["Tạo phiên như người dùng"]
-    H --> I["Đọc dữ liệu hoặc thực hiện hành động trái phép"]
-    I --> J["Cố xóa log hoặc che giấu dấu vết"]
+    A["Insider or compromised helpdesk account"] --> B["Access support console"]
+    B --> C["Locate target account"]
+    C --> D{"Requester identity check strong enough?"}
+    D -->|"No"| E["Bypass or spoof proofing step"]
+    D -->|"Yes"| X["Request denied if not rightful owner"]
+    E --> F["Reset MFA / add new authenticator"]
+    F --> G["Link insider's passkey or recovery method"]
+    G --> H["Create session as user"]
+    H --> I["Read data or perform unauthorized actions"]
+    I --> J["Attempt to erase logs or hide tracks"]
 ```
 
-### 3.1. Các bước phân tích
+### 3.1. Analysis steps
 
-Với mỗi đường tấn công, ghi lại:
+For each attack path, document:
 
-1. **Entry point:** insider bắt đầu từ console, API, cơ sở dữ liệu, pipeline, kho secret hay quyền cloud nào?
-2. **Prerequisite:** cần quyền gì, phiên nào, phê duyệt nào hoặc dữ liệu nào?
-3. **Trust boundary crossed:** có thể vượt từ helpdesk sang account người dùng, từ dev sang production hoặc từ một tenant sang tenant khác không?
-4. **Action:** thao tác kỹ thuật cụ thể là gì, ví dụ reset MFA, sửa mapping OIDC, xuất khóa ký?
-5. **Impact:** quyền hoặc dữ liệu nào bị ảnh hưởng, có thể lan rộng đến đâu?
-6. **Evidence:** log, approval, event ID, audit trail hoặc dấu vết hệ thống nào có thể xác nhận hành động?
-7. **Control:** kiểm soát nào ngăn, giới hạn, phát hiện hoặc hỗ trợ khôi phục?
+1. **Entry point:** which console, API, database, pipeline, secret store, or cloud privilege does the insider start from?
+2. **Prerequisite:** what permissions, session, approval, or data are needed?
+3. **Trust boundary crossed:** can they cross from helpdesk to a user account, from dev to production, or from one tenant to another?
+4. **Action:** what is the specific technical operation, e.g., resetting MFA, editing OIDC mappings, exporting signing keys?
+5. **Impact:** which permissions or data are affected, and how far can it spread?
+6. **Evidence:** which logs, approvals, event IDs, audit trails, or system artifacts confirm the action?
+7. **Control:** which controls prevent, limit, detect, or aid recovery?
 
-### 3.2. Phân biệt quyền được cấp và quyền thực tế
+### 3.2. Distinguishing granted roles from effective permissions
 
-RBAC có thể nói một người có vai trò `support_agent`, nhưng quyền thực tế có thể lớn hơn do:
+RBAC may state someone holds the `support_agent` role, yet effective permissions may be broader because:
 
-- Tài khoản được thêm vào nhiều nhóm hoặc role chồng lấn.
-- API nội bộ cho phép thao tác mà giao diện không hiển thị.
-- Quyền tạm thời không hết hạn hoặc không được thu hồi.
-- Một service account dùng chung credential của đội vận hành.
-- Một proxy hoặc pipeline có thể thực hiện thao tác với quyền của service khác.
-- Người dùng có thể sửa dữ liệu đầu vào khiến service đặc quyền trở thành *confused deputy*.
+- Accounts belong to multiple overlapping groups or roles.
+- Internal APIs allow actions the UI hides.
+- Temporary permissions never expire or get revoked.
+- A service account shares credentials across an operations team.
+- A proxy or pipeline executes actions under another service's privileges.
+- Users can craft inputs causing a privileged service to become a *confused deputy*.
 
-Do đó, cần phân tích **effective permissions** trên API, database, cloud, CI/CD, IdP và hệ thống hỗ trợ, không chỉ đọc bảng vai trò trên giao diện.
+Therefore, analyze **effective permissions** across APIs, databases, cloud, CI/CD, IdPs, and support systems, rather than just reading a UI role table.
 
-## 4. Các kịch bản insider abuse thường gặp
+## 4. Common insider abuse scenarios
 
-### 4.1. Lạm dụng quy trình reset mật khẩu và MFA
+### 4.1. Abusing password and MFA reset workflows
 
-Helpdesk có thể được phép reset mật khẩu, tạo recovery code hoặc tạm bỏ MFA. Nếu họ chỉ cần biết email, số điện thoại hoặc vài thông tin cá nhân công khai để xử lý, kẻ xấu có thể mạo danh người dùng.
+Helpdesk staff may be allowed to reset passwords, generate recovery codes, or temporarily bypass MFA. If they only need an email, phone number, or a few public personal facts to proceed, attackers can impersonate users.
 
-**Kiểm soát phù hợp:**
+**Appropriate controls:**
 
-- Xác minh người yêu cầu theo quy trình recovery đã định nghĩa và mức rủi ro của account.
-- Tách người tiếp nhận, người phê duyệt và người thực thi cho các account đặc quyền hoặc thao tác nhạy cảm.
-- Giới hạn số lần reset, số account có thể xử lý trong một khoảng thời gian và phạm vi tenant.
-- Thông báo qua kênh độc lập đã biết khi thay đổi authenticator hoặc thông tin khôi phục.
-- Thu hồi hoặc đánh giá các phiên hiện có sau recovery; yêu cầu người dùng đăng nhập lại khi phù hợp.
-- Ghi lại ai yêu cầu, ai phê duyệt, ai thực hiện, lý do, ticket và kết quả.
+- Verify requesters per defined recovery workflows and account risk level.
+- Separate intake, approval, and execution for privileged accounts or sensitive operations.
+- Limit reset counts, how many accounts can be processed in a time window, and tenant scope.
+- Notify via known independent channels when authenticators or recovery info change.
+- Revoke or evaluate existing sessions after recovery; require users to re-login where appropriate.
+- Record who requested, who approved, who executed, reason, ticket, and outcome.
 
-### 4.2. Thêm passkey hoặc liên kết IdP trái phép
+### 4.2. Unauthorized passkey enrollment or IdP linking
 
-Người có quyền quản trị account có thể thêm một passkey mới, liên kết một IdP khác hoặc thay đổi `(issuer, subject)` của identity. Nếu không yêu cầu xác thực lại và chứng minh quyền kiểm soát account đích, thao tác này có thể biến credential của insider thành phương tiện đăng nhập hợp lệ.
+Someone with account admin privileges can add a new passkey, link another IdP, or alter an identity's `(issuer, subject)`. Without requiring re-authentication and proof of control over the target account, this turns the insider's credential into a valid login method.
 
-**Kiểm soát phù hợp:**
+**Appropriate controls:**
 
-- Yêu cầu xác thực lại bằng phương tiện hiện có hoặc quy trình recovery có kiểm chứng.
-- Hiển thị rõ hành động, account, tenant và danh tính mới sắp được liên kết.
-- Có phê duyệt độc lập cho thay đổi account đặc quyền hoặc thay đổi ảnh hưởng nhiều người.
-- Thông báo ngoài băng; cung cấp cách báo cáo thao tác không phải do người dùng thực hiện.
-- Có khả năng thu hồi liên kết/credential mới, xử lý session phát sinh và điều tra các hành động sau đó.
-- Không tự liên kết theo email trùng hoặc tên hiển thị.
+- Require re-authentication via existing factors or a verified recovery workflow.
+- Clearly display the action, account, tenant, and new identity being linked.
+- Require independent approval for changes to privileged accounts or changes affecting multiple users.
+- Out-of-band notifications; provide a way to report actions not initiated by the user.
+- Maintain capability to revoke new links/credentials, handle resulting sessions, and audit subsequent actions.
+- Never auto-link on matching email or display name.
 
-### 4.3. Lạm dụng khóa ký, chứng chỉ và CA
+### 4.3. Abusing signing keys, certificates, and CAs
 
-Quản trị viên PKI hoặc IdP có thể có quyền sử dụng hoặc thay đổi khóa ký. Nếu private key bị xuất, hoặc insider có thể yêu cầu hệ thống ký token tùy ý, họ có thể tạo assertion giả hoặc mạo danh workload.
+PKI or IdP admins may hold rights to use or alter signing keys. If a private key is exported, or an insider can make the system sign arbitrary tokens, they can forge assertions or impersonate workloads.
 
-**Kiểm soát phù hợp:**
+**Appropriate controls:**
 
-- Lưu khóa trong HSM/KMS hoặc hệ thống bảo vệ khóa phù hợp; giới hạn quyền sử dụng và quyền quản trị tách biệt.
-- Phân tách người thay đổi policy, người phê duyệt và người thực hiện thao tác nhạy cảm.
-- Dùng key rotation, key versioning, thời hạn credential ngắn và quy trình xử lý khi nghi lộ khóa.
-- Log việc ký, tạo khóa, đổi trust anchor và thay JWKS/metadata; gửi log tới hệ thống độc lập.
-- Hạn chế khả năng xuất private key; ưu tiên thao tác ký trong môi trường kiểm soát.
-- Có kế hoạch thu hồi trust và xử lý token/chứng chỉ đã phát hành.
+- Store keys in HSM/KMS or suitable key-protection systems; separate usage rights from administrative rights.
+- Separate who modifies policies, who approves, and who executes sensitive operations.
+- Use key rotation, key versioning, short credential lifetimes, and key-compromise response plans.
+- Log signing, key creation, trust anchor changes, and JWKS/metadata updates; ship logs to an independent system.
+- Restrict private key exportability; keep signing inside controlled environments.
+- Maintain plans to revoke trust and handle already-issued tokens/certificates.
 
-### 4.4. Lạm dụng token và session
+### 4.4. Token and session abuse
 
-Người vận hành có thể xem token trong log, dashboard, trace, crash dump hoặc kho lưu trữ. Bearer token bị lấy có thể được dùng trong thời hạn còn hiệu lực.
+Operators can see tokens in logs, dashboards, traces, crash dumps, or storage. Stolen bearer tokens remain usable within their validity window.
 
-**Kiểm soát phù hợp:**
+**Appropriate controls:**
 
-- Không log Authorization header, refresh token, cookie session, private key hay recovery code.
-- Redact dữ liệu nhạy cảm trong APM, proxy, error tracking và support tooling.
-- Dùng access token ngắn hạn, audience/scope tối thiểu và token sender-constrained khi phù hợp.
-- Bảo vệ refresh token, rotation/reuse detection và session revocation theo kiến trúc.
-- Giới hạn truy cập log và dữ liệu production; ghi audit việc truy cập log.
-- Coi thao tác impersonation hoặc “view as user” là hành động đặc quyền cần lý do, giới hạn và dấu vết.
+- Never log Authorization headers, refresh tokens, session cookies, private keys, or recovery codes.
+- Redact sensitive data in APM, proxies, error tracking, and support tooling.
+- Use short-lived access tokens, minimal audience/scope, and sender-constrained tokens where appropriate.
+- Protect refresh tokens, rotation/reuse detection, and session revocation per architecture.
+- Restrict access to production logs and data; audit log access itself.
+- Treat impersonation or "view as user" as a privileged action requiring justification, limits, and audit trails.
 
-### 4.5. Thay đổi chính sách đăng nhập hoặc trust configuration
+### 4.5. Altering login policies or trust configurations
 
-Một admin có thể hạ yêu cầu MFA, thêm IdP không được phê duyệt, đổi audience, nới thời hạn token, tắt kiểm tra chứng chỉ hoặc thêm redirect URI nguy hiểm.
+An admin could weaken MFA requirements, add an unapproved IdP, change audiences, extend token lifetimes, disable certificate checks, or add dangerous redirect URIs.
 
-**Kiểm soát phù hợp:**
+**Appropriate controls:**
 
-- Policy as code, review thay đổi và phê duyệt độc lập cho cấu hình production.
-- Versioning, diff và lưu lịch sử cấu hình; phát hiện thay đổi ngoài quy trình.
-- Cấm thay đổi khẩn cấp không có thời hạn; emergency override cần ticket, người chịu trách nhiệm và hậu kiểm.
-- Canary/rollout có giám sát, kiểm tra cấu hình trước khi áp dụng toàn hệ thống.
-- Alert khi thay đổi MFA policy, issuer, signing key, trusted CA, redirect URI, token lifetime hoặc scope mặc định.
+- Policy as code, change reviews, and independent approvals for production configs.
+- Versioning, diffs, and config history; detect out-of-band changes.
+- Prohibit indefinite emergency changes; emergency overrides need tickets, accountable owners, and post-reviews.
+- Monitored canary/rollouts and pre-deployment config checks before global rollout.
+- Alert on changes to MFA policies, issuers, signing keys, trusted CAs, redirect URIs, token lifetimes, or default scopes.
 
-### 4.6. Lạm dụng truy vấn dữ liệu và quyền tenant
+### 4.6. Data query and tenant privilege abuse
 
-Nhân viên hỗ trợ hoặc DBA có thể tra cứu dữ liệu của tenant khác, sửa email, chuyển membership hoặc truy cập thông tin xác thực không thuộc phạm vi xử lý.
+Support staff or DBAs can look up data in other tenants, edit emails, move memberships, or access authentication info outside their assignment scope.
 
-**Kiểm soát phù hợp:**
+**Appropriate controls:**
 
-- Ràng buộc tenant trong mọi truy vấn và kiểm tra quyền ở server/database.
-- Quyền đọc dữ liệu nhạy cảm cần giới hạn theo mục đích, ticket và thời gian.
-- Dùng masking/tokenization khi support chỉ cần xác định một phần thông tin.
-- Cấm tài khoản dùng chung; mỗi người có định danh riêng và audit theo actor.
-- Giám sát truy vấn hàng loạt, truy cập ngoài giờ hoặc hành vi lệch với công việc thông thường.
+- Enforce tenant constraints in every query and check authorization at server/database layers.
+- Restrict sensitive data reads by purpose, ticket, and time bounds.
+- Use masking/tokenization when support only needs partial verification details.
+- Prohibit shared accounts; every person gets a unique identity and per-actor audit trails.
+- Monitor bulk queries, off-hours access, or behavior deviating from normal duties.
 
-## 5. Phân tích quyền và thiết kế kiểm soát
+## 5. Privilege analysis and control design
 
-### 5.1. Least privilege và phân tách nhiệm vụ
+### 5.1. Least privilege and separation of duties
 
-**Least privilege** cấp đúng quyền tối thiểu cần thiết cho công việc, trong phạm vi và thời gian phù hợp. **Separation of duties (SoD)** tách các bước quan trọng để một người không thể tự thực hiện trọn vẹn hành vi có rủi ro cao.
+**Least privilege** grants only the minimum rights required for the job, within proper scope and duration. **Separation of duties (SoD)** splits critical steps so no single person can execute a high-risk action end-to-end alone.
 
-Ví dụ, một thao tác reset MFA cho account quản trị có thể cần:
+For example, an MFA reset for an admin account might require:
 
-| Vai trò | Trách nhiệm | Quyền cần giới hạn |
+| Role | Responsibility | Permissions to restrict |
 | --- | --- | --- |
-| Người yêu cầu | Tiếp nhận yêu cầu và mở ticket. | Không tự phê duyệt yêu cầu của mình. |
-| Người xác minh | Kiểm tra danh tính người yêu cầu theo quy trình. | Không trực tiếp thay đổi credential nếu chính sách yêu cầu tách vai trò. |
-| Người phê duyệt | Đánh giá lý do, mức rủi ro và chứng cứ. | Không tự sửa audit log hoặc bỏ qua điều kiện. |
-| Người thực hiện | Thực hiện reset/thu hồi/gắn lại phương tiện. | Chỉ được thực hiện hành động đã phê duyệt, đúng account/tenant. |
-| Auditor | Kiểm tra bằng chứng và tính tuân thủ. | Quyền đọc độc lập, không sửa sự kiện gốc. |
+| Requester | Receives request and opens ticket. | Cannot self-approve own requests. |
+| Verifier | Verifies requester identity per workflow. | Cannot directly modify credentials if policy mandates role separation. |
+| Approver | Evaluates reason, risk level, and evidence. | Cannot alter audit logs or bypass conditions. |
+| Executor | Executes reset/revocation/re-enrollment. | Can only execute the approved action on the exact account/tenant. |
+| Auditor | Inspects evidence and compliance. | Independent read-only access; cannot alter original events. |
 
-Không phải mọi thao tác đều cần bốn người. Với hành động rủi ro thấp có thể dùng tự động hóa và giám sát; với khóa ký hoặc account đặc quyền, cần mức kiểm soát cao hơn. Quan trọng là **một người không thể tự tạo yêu cầu, tự chứng minh, tự phê duyệt, tự thực thi và tự xóa dấu vết**.
+Not every action needs four people. Low-risk actions can use automation and monitoring; signing keys or privileged accounts require higher controls. Crucially, **one person must never be able to self-create a request, self-verify, self-approve, self-execute, and erase the trail**.
 
-### 5.2. Just-in-time và quyền tạm thời
+### 5.2. Just-in-time and temporary privileges
 
-Thay vì giữ quyền admin liên tục, cấp quyền **just-in-time (JIT)** khi có nhiệm vụ:
+Instead of standing admin privileges, grant **just-in-time (JIT)** privileges when tasks arise:
 
-- Yêu cầu quyền qua workflow có ticket, mục tiêu và thời hạn.
-- Kiểm tra người yêu cầu, thiết bị/phiên và trạng thái tài khoản.
-- Cấp quyền giới hạn theo hệ thống, tenant và hành động.
-- Tự động hết hạn, thu hồi khi nhiệm vụ kết thúc hoặc phát hiện bất thường.
-- Ghi log cấp quyền, sử dụng quyền và thu hồi.
+- Request privileges via workflows with a ticket, objective, and duration.
+- Verify requester, device/session, and account status.
+- Grant privileges scoped to system, tenant, and action.
+- Auto-expire and revoke when the task ends or anomalies appear.
+- Log privilege grants, usage, and revocations.
 
-JIT làm giảm thời gian một credential có đặc quyền có thể bị lạm dụng, nhưng không thay thế phê duyệt, kiểm soát endpoint và audit.
+JIT shrinks the window a privileged credential can be abused, though it does not replace approvals, endpoint controls, and audits.
 
 ### 5.3. Break-glass / emergency access
 
-Có lúc cần xử lý sự cố khi hệ thống phê duyệt thông thường không hoạt động. Tài khoản break-glass phải:
+Incidents occur when normal approval systems are down. Break-glass accounts must:
 
-- Có mục đích và phạm vi rõ, credential được bảo vệ mạnh.
-- Không dùng cho công việc thường ngày; việc kích hoạt cần lý do và thời hạn.
-- Phát cảnh báo ngay khi được sử dụng.
-- Ghi log độc lập, tránh để người sử dụng có thể xóa dấu vết.
-- Được kiểm tra và thay credential sau sự kiện.
-- Có hậu kiểm độc lập và thu hồi quyền khi hết tình huống khẩn cấp.
+- Have clear purpose and scope, with strongly protected credentials.
+- Never be used for routine work; activation requires justification and time limits.
+- Trigger immediate alerts whenever used.
+- Log independently so users cannot erase trails.
+- Be reviewed and have credentials rotated after the event.
+- Undergo independent post-audit and privilege revocation once the emergency ends.
 
-“Khẩn cấp” không phải lý do để bỏ audit. Nếu cần giảm bước phê duyệt trước để khôi phục dịch vụ, cần tăng giám sát và hậu kiểm.
+"Emergency" is no excuse to skip auditing. If pre-approvals are reduced to restore service, compensate with heightened monitoring and post-event review.
 
-## 6. Kiểm soát vòng đời identity và credential
+## 6. Identity and credential lifecycle controls
 
 ### 6.1. Joiner–Mover–Leaver
 
-Quy trình nhân sự thường thay đổi quyền khi một người vào tổ chức, chuyển vai trò hoặc rời tổ chức:
+HR workflows regularly change access when someone joins, switches roles, or leaves an organization:
 
-| Sự kiện | Việc cần làm | Rủi ro nếu bỏ sót |
+| Event | Required actions | Risk if missed |
 | --- | --- | --- |
-| **Joiner** (vào tổ chức) | Tạo identity/account từ nguồn có thẩm quyền, cấp quyền theo vai trò, đăng ký authenticator có kiểm chứng. | Tạo account giả hoặc cấp quyền quá rộng. |
-| **Mover** (chuyển vị trí) | Rà soát role, tenant, group, dữ liệu và quyền cũ; thu hồi những gì không còn cần. | Quyền tích lũy qua nhiều vị trí. |
-| **Leaver** (rời tổ chức) | Vô hiệu hóa account, thu hồi session/token/credential, xóa quyền truy cập và chuyển giao tài sản. | Insider cũ tiếp tục truy cập qua phiên hoặc khóa còn hiệu lực. |
+| **Joiner** | Provision identity/account from authoritative source, grant role-based access, enroll authenticators with proofing. | Fake accounts created or overly broad privileges granted. |
+| **Mover** | Review roles, tenants, groups, data, and old privileges; revoke what is no longer needed. | Privilege accumulation across past roles. |
+| **Leaver** | Disable account, revoke sessions/tokens/credentials, strip access rights, and transfer assets. | Former insiders retain access via active sessions or keys. |
 
-Việc xóa tài khoản IdP không đảm bảo tất cả token, API key, chứng chỉ và session ở mọi service mất hiệu lực tức thì. Cần inventory credential và chiến lược thu hồi thực tế.
+Deleting an IdP account does not guarantee all tokens, API keys, certificates, and sessions across every service expire immediately. Maintain a credential inventory and practical revocation strategy.
 
 ### 6.2. Credential inventory
 
-Mỗi service nên có danh mục:
+Every service should maintain a catalog:
 
-- Owner chịu trách nhiệm và mục đích sử dụng.
-- Loại credential: password, API key, certificate, signing key, refresh token, service account.
-- Nơi lưu trữ, quyền đọc/sử dụng, phạm vi và môi trường.
-- Thời hạn, ngày rotation gần nhất và quy trình thu hồi.
-- Service/API phụ thuộc và hậu quả khi credential bị lộ.
-- Người phê duyệt thay đổi và nơi lưu audit.
+- Accountable owner and intended purpose.
+- Credential type: password, API key, certificate, signing key, refresh token, service account.
+- Storage location, read/use permissions, scope, and environment.
+- Lifetime, last rotation date, and revocation procedure.
+- Dependent services/APIs and consequences of exposure.
+- Change approvers and audit storage location.
 
-Không nên có secret production không rõ owner, key dùng chung giữa nhiều service hoặc credential tồn tại vô thời hạn mà không có lý do.
+Production should never have unowned secrets, keys shared across multiple services, or indefinitely valid credentials without justification.
 
-## 7. Phát hiện insider abuse
+## 7. Detecting insider abuse
 
-Phòng ngừa không thể loại bỏ mọi rủi ro. Hệ thống cần ghi nhận **sự kiện có ý nghĩa bảo mật** và phát hiện hành vi lệch khỏi công việc bình thường.
+Prevention cannot eliminate every risk. Systems must record **security-significant events** and spot behavior deviating from normal operations.
 
-### 7.1. Các event cần audit
+### 7.1. Events to audit
 
-| Nhóm | Sự kiện nên ghi nhận |
+| Category | Events to record |
 | --- | --- |
-| Account lifecycle | Tạo, đình chỉ, đóng, đổi tenant, thay đổi role hoặc membership. |
-| Credential | Thêm/xóa passkey, reset password, đổi TOTP, cấp recovery code, đổi số điện thoại/email khôi phục. |
-| IdP/federation | Liên kết/gỡ liên kết IdP, thay issuer, subject mapping, redirect URI, signing key hoặc metadata. |
-| Privilege | Cấp/tạm cấp/thu hồi admin, break-glass, thay policy và phê duyệt ngoại lệ. |
-| Secret/key | Tạo, xuất, sử dụng, rotation, thu hồi private key, certificate, API key và client secret. |
-| Session/token | Impersonation, revoke session, token introspection bất thường, thay đổi thời hạn hoặc scope. |
-| Data access | Đọc/xuất dữ liệu nhạy cảm, truy vấn hàng loạt, truy cập khác tenant hoặc truy cập ngoài mục đích. |
-| Audit administration | Đổi retention, export, cấu hình, quyền đọc hoặc hành vi tác động tới pipeline log. |
+| Account lifecycle | Create, suspend, close, tenant change, role or membership changes. |
+| Credentials | Add/remove passkey, password reset, TOTP change, recovery code issuance, recovery phone/email changes. |
+| IdP/federation | Link/unlink IdP, change issuer, subject mapping, redirect URI, signing keys, or metadata. |
+| Privileges | Grant/temporarily elevate/revoke admin, break-glass, policy changes, exception approvals. |
+| Secrets/keys | Create, export, use, rotate, revoke private keys, certificates, API keys, and client secrets. |
+| Sessions/tokens | Impersonation, session revocation, unusual token introspection, lifetime or scope changes. |
+| Data access | Reading/exporting sensitive data, bulk queries, cross-tenant access, or out-of-purpose access. |
+| Audit administration | Altering retention, exports, configs, read permissions, or actions affecting log pipelines. |
 
-### 7.2. Nội dung một audit event hữu ích
+### 7.2. Contents of a useful audit event
 
-Một event có thể gồm:
+An event might include:
 
 ```json
 {
@@ -294,151 +294,151 @@ Một event có thể gồm:
 }
 ```
 
-Ví dụ không chứa secret, token hoặc dữ liệu xác thực gốc. Một audit event cần cho biết **ai**, **làm gì**, **với ai/tài nguyên nào**, **khi nào**, **từ đâu**, **theo ticket/approval nào** và **kết quả gì**.
+The example omits secrets, tokens, or raw auth data. An audit event must answer **who**, **did what**, **to whom/which resource**, **when**, **from where**, **under which ticket/approval**, and **with what outcome**.
 
-### 7.3. Tín hiệu bất thường
+### 7.3. Anomaly signals
 
-Các tín hiệu nên được đánh giá trong ngữ cảnh, không coi một dấu hiệu đơn lẻ là bằng chứng kết luận:
+Evaluate signals in context rather than treating one indicator as conclusive proof:
 
-- Một nhân viên reset MFA cho nhiều account trong thời gian ngắn.
-- Admin truy cập account hoặc tenant ngoài phạm vi công việc.
-- Một người phê duyệt yêu cầu mà họ cũng tạo hoặc thực thi.
-- Thay đổi MFA policy, issuer, redirect URI, signing key hoặc trusted CA ngoài lịch triển khai.
-- Xuất secret hoặc đọc dữ liệu nhạy cảm từ thiết bị/địa điểm không thường dùng.
-- Sử dụng break-glass không có ticket, hoặc tiếp tục sử dụng quyền sau thời hạn.
-- Tăng bất thường các thao tác impersonation, recovery, revoke session hoặc truy vấn hàng loạt.
-- Audit pipeline ngừng gửi log, thay đổi retention hoặc có khoảng trống không giải thích được.
+- One staff member resetting MFA for many accounts in a short window.
+- Admin accessing accounts or tenants outside their work scope.
+- One person approving a request they also created or executed.
+- Changes to MFA policies, issuers, redirect URIs, signing keys, or trusted CAs outside deployment schedules.
+- Exporting secrets or reading sensitive data from unusual devices/locations.
+- Using break-glass without a ticket, or continuing privilege usage past expiration.
+- Unusual spikes in impersonation, recovery, session revocation, or bulk queries.
+- Audit pipelines dropping events, changing retention, or showing unexplained gaps.
 
-Cảnh báo nên có owner, mức độ ưu tiên, hành động triage và thời hạn xử lý. Nếu mọi thao tác đều phát cảnh báo mức khẩn cấp, đội vận hành dễ bỏ qua cảnh báo thật.
+Alerts need owners, priority levels, triage playbooks, and response SLAs. If every action fires a critical alert, operations teams will tune out real alerts.
 
-## 8. Bảo vệ tính toàn vẹn của audit
+## 8. Protecting audit integrity
 
-Nếu insider có quyền thay đổi cả hệ thống và log của nó, audit tại cùng một nơi không đủ độc lập. Hãy cân nhắc:
+If an insider can modify both the system and its logs, co-located audits lack independence. Consider:
 
-- Gửi event tới hệ thống log tập trung hoặc kho lưu trữ có quyền ghi riêng và retention được bảo vệ.
-- Tách quyền quản trị ứng dụng khỏi quyền xóa/sửa log.
-- Sử dụng append-only hoặc cơ chế phát hiện thay đổi/tamper-evident khi phù hợp.
-- Đồng bộ thời gian và lưu correlation/request ID để tái dựng luồng qua nhiều service.
-- Theo dõi trạng thái pipeline; phát hiện mất event, backlog hoặc nguồn log đột ngột biến mất.
-- Giới hạn quyền xem log vì log vẫn có thể chứa dữ liệu cá nhân hoặc metadata nhạy cảm.
-- Kiểm thử khả năng điều tra: có thể trả lời ai đã reset MFA, ai phê duyệt và phiên nào được tạo sau đó không?
+- Shipping events to a centralized logging system or store with separate write permissions and protected retention.
+- Separating application admin rights from log deletion/modification rights.
+- Using append-only stores or tamper-evident detection mechanisms where appropriate.
+- Synchronizing clocks and recording correlation/request IDs to reconstruct flows across services.
+- Monitoring pipeline health; detecting dropped events, backlogs, or disappearing log sources.
+- Restricting log read permissions since logs can still contain personal data or sensitive metadata.
+- Testing investigability: can you answer who reset MFA, who approved it, and which sessions followed?
 
-**Không log bí mật để tăng khả năng điều tra.** Access token, refresh token, password, TOTP seed, recovery code, cookie session và private key phải được loại khỏi log hoặc redacted. Ghi metadata sự kiện là đủ trong nhiều trường hợp.
+**Never log secrets to improve investigability.** Access tokens, refresh tokens, passwords, TOTP seeds, recovery codes, session cookies, and private keys must be excluded or redacted. Recording event metadata suffices in most cases.
 
-## 9. Ứng phó khi nghi ngờ insider abuse
+## 9. Responding to suspected insider abuse
 
-Khi phát hiện hành vi đáng ngờ, mục tiêu đầu tiên là **giảm tác động và bảo toàn bằng chứng**. Không vội kết luận động cơ hoặc xóa dữ liệu có thể cần cho điều tra.
+When suspicious activity surfaces, the first priority is **containing impact and preserving evidence**. Do not jump to conclusions on motive or delete data potentially needed for investigation.
 
-Một quy trình tham khảo:
+A reference workflow:
 
 ```mermaid
 flowchart TD
-    A["Alert hoặc báo cáo sự cố"] --> B["Triage: xác định tài khoản, quyền, tài sản và phạm vi"]
-    B --> C{"Nguy cơ đang tiếp diễn?"}
-    C -->|"Có"| D["Containment: giới hạn quyền, khóa credential/phiên liên quan"]
-    C -->|"Chưa rõ"| E["Bảo toàn log và kiểm tra bằng chứng"]
+    A["Alert or incident report"] --> B["Triage: identify accounts, privileges, assets, and scope"]
+    B --> C{"Ongoing risk?"}
+    C -->|"Yes"| D["Containment: restrict privileges, lock related credentials/sessions"]
+    C -->|"Unclear"| E["Preserve logs and inspect evidence"]
     D --> E
-    E --> F["Điều tra timeline, actor, target và đường truy cập"]
-    F --> G["Đánh giá phạm vi ảnh hưởng và credential bị lộ"]
-    G --> H["Eradication: loại bỏ backdoor, rotate/revoke và sửa cấu hình"]
-    H --> I["Recovery: khôi phục dịch vụ và quyền hợp lệ"]
-    I --> J["Post-incident review và cải thiện kiểm soát"]
+    E --> F["Investigate timeline, actor, target, and access path"]
+    F --> G["Assess blast radius and exposed credentials"]
+    G --> H["Eradication: remove backdoors, rotate/revoke, fix configs"]
+    H --> I["Recovery: restore services and legitimate privileges"]
+    I --> J["Post-incident review and control improvements"]
 ```
 
 ### 9.1. Containment
 
-Tùy mức độ và bằng chứng, biện pháp có thể gồm:
+Depending on severity and evidence, actions can include:
 
-- Tạm ngưng tài khoản/phiên/credential có nguy cơ; thu hồi token hoặc chứng chỉ theo khả năng hệ thống.
-- Gỡ quyền JIT, quyền quản trị hoặc quyền truy cập console liên quan.
-- Tạm dừng thao tác reset MFA, liên kết IdP hoặc cấp credential nhạy cảm nếu workflow đang bị lạm dụng.
-- Chặn đường truy cập bị xâm nhập và bảo vệ các tenant/account có thể bị ảnh hưởng.
-- Nếu nghi lộ khóa ký hoặc CA, thực hiện kế hoạch thay trust/rotation và đánh giá token/chứng chỉ đã phát hành.
+- Suspending at-risk accounts/sessions/credentials; revoking tokens or certificates per system capability.
+- Stripping JIT privileges, admin rights, or relevant console access.
+- Pausing MFA resets, IdP linking, or sensitive credential issuance if workflows are being abused.
+- Blocking compromised access paths and protecting potentially affected tenants/accounts.
+- If signing keys or CAs are suspected compromised, execute trust-replacement/rotation plans and assess issued tokens/certificates.
 
-Containment phải cân nhắc ảnh hưởng tới dịch vụ. Không thu hồi bừa mọi credential có thể làm ngừng hệ thống; cần ưu tiên theo phạm vi và mức độ rủi ro.
+Containment must weigh service impact. Blindly revoking every credential can take down the system; prioritize by scope and risk level.
 
-### 9.2. Bảo toàn và điều tra
+### 9.2. Preservation and investigation
 
-- Lưu bản sao log liên quan từ nguồn độc lập; ghi nhận thời gian, timezone, người thu thập và tính toàn vẹn.
-- Tái dựng chuỗi: đăng nhập admin → mở ticket → phê duyệt → reset MFA → đăng ký credential → tạo session → truy cập dữ liệu.
-- Kiểm tra các thay đổi role, tenant, IdP mapping, token, key, session và dữ liệu bị truy cập.
-- Xác định hành vi do người dùng thật, tài khoản bị chiếm hay automation thực hiện; không kết luận dựa trên username duy nhất.
-- Phối hợp nhóm bảo mật, vận hành, nhân sự/pháp chế theo chính sách nội bộ và nghĩa vụ thông báo phù hợp.
+- Save copies of relevant logs from independent sources; record timestamps, timezones, collectors, and integrity hashes.
+- Reconstruct the chain: admin login → ticket opened → approval → MFA reset → credential enrollment → session creation → data access.
+- Inspect changes to roles, tenants, IdP mappings, tokens, keys, sessions, and accessed data.
+- Determine whether actions were performed by a real human, a compromised account, or automation; never conclude based solely on username.
+- Coordinate across security, operations, and HR/legal per internal policies and applicable notification obligations.
 
-### 9.3. Eradication và recovery
+### 9.3. Eradication and recovery
 
-- Gỡ credential, key, account hoặc cấu hình trái phép; rotate secret có nguy cơ bị lộ.
-- Kiểm tra và thu hồi session/token/chứng chỉ có thể đã bị phát hành hoặc đánh cắp.
-- Khôi phục quyền đúng theo nguồn có thẩm quyền, tái xác minh các identity/account bị ảnh hưởng khi cần.
-- Kiểm tra pipeline, quyền hỗ trợ, API và logging để loại bỏ đường lạm dụng.
-- Theo dõi sau khôi phục và kiểm tra việc lạm dụng có tiếp tục qua một tài khoản hoặc service khác không.
+- Remove unauthorized credentials, keys, accounts, or configs; rotate potentially exposed secrets.
+- Audit and revoke sessions/tokens/certificates that may have been issued or stolen.
+- Restore privileges strictly from authoritative sources, re-verifying affected identities/accounts as needed.
+- Inspect pipelines, support privileges, APIs, and logging to eliminate abuse paths.
+- Monitor post-recovery and verify abuse has not continued via another account or service.
 
-### 9.4. Học từ sự cố
+### 9.4. Learning from incidents
 
-Sau sự cố, ghi lại nguyên nhân gốc, điểm kiểm soát thất bại, phạm vi ảnh hưởng, thời gian phát hiện/containment, dữ liệu bị tác động và hành động sửa chữa. Tập trung cải thiện quy trình và quyền; không chỉ thêm một cảnh báo nếu vấn đề là quyền quá rộng hoặc không có phân tách nhiệm vụ.
+Post-incident, document root cause, failed controls, blast radius, detection/containment times, impacted data, and corrective actions. Focus on improving workflows and privileges; do not merely add an alert if the root issue was excessive privilege or missing separation of duties.
 
-## 10. Tình huống thực hành: helpdesk chiếm account bằng recovery
+## 10. Practice scenario: helpdesk account takeover via recovery
 
-**Bối cảnh:** Một nền tảng học tập yêu cầu passkey cho nhân viên. Nhóm helpdesk được phép reset MFA sau khi nhận yêu cầu từ email công ty. Một nhân viên hỗ trợ nhận được email giả mạo, mở ticket và tự phê duyệt yêu cầu “mất điện thoại” của một quản trị viên. Người này reset MFA, thêm authenticator mới và đăng nhập vào account quản trị.
+**Context:** A learning platform requires passkeys for staff. The helpdesk team is permitted to reset MFA upon receiving requests from corporate email. A support agent receives a spoofed email, opens a ticket, and self-approves a "lost phone" request for an administrator. That person resets MFA, adds a new authenticator, and logs into the admin account.
 
-**Phân tích đường tấn công:**
+**Attack path analysis:**
 
-1. **Entry point:** Helpdesk console và ticket workflow.
-2. **Quyền bị lạm dụng:** Reset MFA, thêm authenticator, có thể tạo session mới.
-3. **Ranh giới bị vượt:** Từ quyền hỗ trợ sang quyền điều khiển identity/account quản trị.
-4. **Nguyên nhân:** Email là bằng chứng yếu; người yêu cầu và người phê duyệt không độc lập; không có thông báo ngoài băng; thao tác không có giới hạn/phát hiện.
-5. **Tác động:** Quản trị viên thật có thể mất quyền; insider hoặc kẻ chiếm tài khoản helpdesk có thể thay đổi policy, truy cập dữ liệu hoặc cấp quyền tiếp theo.
+1. **Entry point:** Helpdesk console and ticket workflow.
+2. **Abused privileges:** Reset MFA, add authenticators, potentially create new sessions.
+3. **Boundary crossed:** From support privileges to controlling an administrator's identity/account.
+4. **Root causes:** Email is weak proof; requester and approver are not independent; no out-of-band alerts; operations lack rate limits/detection.
+5. **Impact:** The real admin can lose access; the insider or compromised helpdesk account holder can alter policies, access data, or grant further privileges.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Recovery của account đặc quyền cần xác minh qua kênh độc lập và quy trình có thẩm quyền.
-- Người tạo ticket không thể tự phê duyệt hoặc thực thi yêu cầu của mình.
-- Reset MFA và thêm authenticator cần event audit, thông báo tới kênh đã biết và cảnh báo cho account đặc quyền.
-- Credential cũ và session hiện có được đánh giá/thu hồi; account chỉ hoạt động lại khi quy trình recovery hoàn tất.
-- Giới hạn số lượng recovery và yêu cầu kiểm tra tăng cường khi một agent thực hiện nhiều thao tác.
-- Auditor có thể đối chiếu ticket, approval, event ID và session phát sinh từ hệ thống log độc lập.
+- Privileged account recovery requires verification via independent channels and authorized workflows.
+- Ticket creators cannot self-approve or self-execute their own requests.
+- MFA resets and authenticator additions emit audit events, notify known channels, and alert privileged accounts.
+- Old credentials and active sessions are evaluated/revoked; accounts resume only once recovery completes.
+- Cap recovery volumes and require heightened checks when one agent performs multiple operations.
+- Auditors can reconcile tickets, approvals, event IDs, and resulting sessions from an independent log system.
 
-**Bài tập:** Nếu helpdesk account bị phishing thay vì nhân viên cố ý lạm dụng, những kiểm soát nào vẫn có tác dụng? Câu trả lời gồm phân tách nhiệm vụ, xác minh độc lập, quyền JIT, giới hạn số thao tác, cảnh báo, log không thể tự xóa và quy trình thu hồi credential/session. Kiểm soát phải giả định cả insider thật lẫn tài khoản insider bị chiếm.
+**Exercise:** If the helpdesk account was phished rather than intentionally abused by an employee, which controls still help? Answers include separation of duties, independent verification, JIT privileges, operation rate limits, alerts, tamper-resistant logs, and credential/session revocation workflows. Controls must assume both malicious insiders and compromised insider accounts.
 
-## 11. Checklist threat model cho insider abuse
+## 11. Insider abuse threat model checklist
 
-- [ ] Liệt kê các nhóm có quyền truy cập: helpdesk, IAM, DBA, SRE, developer, security admin, vendor và automation.
-- [ ] Lập inventory tài sản: account, identity, credential, MFA, key, token, session, policy, log và pipeline.
-- [ ] Vẽ các đường từ quyền nội bộ tới reset MFA, thêm passkey, đổi IdP, phát hành token, truy cập dữ liệu và xóa audit.
-- [ ] Đánh giá effective permissions, quyền chồng lấn, shared account, service account và đường truy cập trực tiếp API.
-- [ ] Áp dụng least privilege, JIT, SoD và phê duyệt phù hợp cho hành động có tác động lớn.
-- [ ] Bảo vệ private key, signing key, CA, client secret, TOTP seed, recovery code và session token.
-- [ ] Kiểm soát recovery, impersonation, thay đổi email/phone, liên kết identity và tenant membership.
-- [ ] Audit các thay đổi đặc quyền và truy cập dữ liệu; gửi log tới hệ thống độc lập, kiểm tra pipeline.
-- [ ] Có cảnh báo theo hành vi và phạm vi, với owner và quy trình triage rõ.
-- [ ] Có kế hoạch containment, rotation/revocation, bảo toàn bằng chứng, recovery và hậu kiểm.
-- [ ] Kiểm thử cả malicious insider, negligent insider và compromised insider account.
-- [ ] Định kỳ rà soát quyền khi nhân viên vào, chuyển vai trò, nghỉ việc và khi nhà cung cấp thay đổi.
+- [ ] List all groups with access: helpdesk, IAM, DBA, SRE, developers, security admins, vendors, and automation.
+- [ ] Inventory assets: accounts, identities, credentials, MFA, keys, tokens, sessions, policies, logs, and pipelines.
+- [ ] Map paths from internal privileges to MFA resets, passkey additions, IdP changes, token issuance, data access, and audit tampering.
+- [ ] Evaluate effective permissions, overlapping roles, shared accounts, service accounts, and direct API paths.
+- [ ] Enforce least privilege, JIT, SoD, and appropriate approvals for high-impact actions.
+- [ ] Protect private keys, signing keys, CAs, client secrets, TOTP seeds, recovery codes, and session tokens.
+- [ ] Control recovery, impersonation, email/phone changes, identity linking, and tenant memberships.
+- [ ] Audit privilege changes and data access; ship logs to independent systems and monitor pipeline health.
+- [ ] Maintain behavioral and scope-based alerts with clear owners and triage playbooks.
+- [ ] Maintain plans for containment, rotation/revocation, evidence preservation, recovery, and post-reviews.
+- [ ] Test against malicious insiders, negligent insiders, and compromised insider accounts.
+- [ ] Periodically review privileges on joiners, movers, leavers, and vendor changes.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**1. Insider abuse có nhất thiết là nhân viên cố ý tấn công không?**  
-Không. Rủi ro có thể do bất cẩn, bị thao túng, tài khoản nội bộ bị chiếm hoặc nhà cung cấp có quyền truy cập.
+**1. Does insider abuse always mean an employee intentionally attacking?**  
+No. Risk can arise from negligence, manipulation, compromised internal accounts, or vendors with access.
 
-**2. Vì sao MFA mạnh vẫn không ngăn được helpdesk chiếm account?**  
-Vì helpdesk có thể thay đổi hoặc gắn lại authenticator qua quy trình recovery. Kẻ lạm dụng tác động vào bước quản trị danh tính, vượt qua hàng rào đăng nhập thông thường.
+**2. Why does strong MFA still fail to stop helpdesk account takeover?**  
+Because helpdesk can alter or re-bind authenticators via recovery workflows. Abuse targets identity administration, bypassing front-door login barriers.
 
-**3. Tại sao người tạo ticket không nên tự phê duyệt reset MFA đặc quyền?**  
-Vì một người có thể tự tạo lý do, tự xác minh và tự thực hiện thao tác. Phân tách nhiệm vụ giảm khả năng lạm dụng đơn lẻ và tăng khả năng kiểm tra độc lập.
+**3. Why shouldn't a ticket creator self-approve a privileged MFA reset?**  
+Because one person could fabricate a justification, self-verify, and self-execute. Separation of duties reduces single-actor abuse and enables independent oversight.
 
-**4. Audit log ở cùng database mà admin có quyền sửa có đủ độc lập không?**  
-Không. Cần gửi log tới hệ thống hoặc kho lưu trữ có quyền quản trị tách biệt và cơ chế phát hiện sửa/xóa phù hợp.
+**4. Are audit logs stored in the same database an admin can edit sufficiently independent?**  
+No. Ship logs to a system or storage with separate administrative privileges and appropriate tamper-detection mechanisms.
 
-**5. Break-glass có phải là ngoại lệ miễn audit?**  
-Không. Nó cần được giới hạn, cảnh báo ngay, ghi nhận độc lập và hậu kiểm.
+**5. Is break-glass an audit-free exception?**  
+No. It must be scoped, alerted immediately, logged independently, and reviewed afterward.
 
-**6. Khi nhân viên nghỉ việc, chỉ xóa account IdP đã đủ không?**  
-Không nhất thiết. Cần xử lý token, session, API key, chứng chỉ, quyền cloud, quyền console và credential còn hiệu lực tại các service.
+**6. When an employee leaves, is deleting their IdP account enough?**  
+Not necessarily. Active tokens, sessions, API keys, certificates, cloud privileges, console access, and service credentials must also be handled.
 
-**7. Nếu một tài khoản admin thực hiện thao tác đáng ngờ, có thể kết luận người sở hữu tài khoản là thủ phạm không?**  
-Không. Cần xác minh phiên, thiết bị, nguồn đăng nhập, bằng chứng và khả năng tài khoản bị chiếm; username chỉ xác định account được dùng.
+**7. If an admin account performs suspicious actions, can we conclude the account owner is the culprit?**  
+No. Verify sessions, devices, login sources, evidence, and possible account compromise; a username only identifies which account was used.
 
-**8. Kiểm soát nào giảm thiểu hậu quả khi một insider có quyền hợp lệ nhưng bị lạm dụng?**  
-Kết hợp least privilege, SoD, JIT, xác minh thao tác nhạy cảm, audit độc lập, phát hiện hành vi và khả năng thu hồi credential/session.
+**8. Which controls mitigate impact when an insider holds legitimate privileges yet abuses them?**  
+Combine least privilege, SoD, JIT, sensitive-action verification, independent auditing, behavioral detection, and credential/session revocation capabilities.
 
-**Ghi nhớ:** Insider abuse xảy ra khi quyền nội bộ, quy trình hỗ trợ hoặc credential hợp lệ bị dùng sai mục đích. Threat model tốt phải nhìn xuyên suốt từ identity, authenticator, token và session tới helpdesk, IdP, khóa ký, dữ liệu và audit. Giảm quyền, tách nhiệm vụ, xác minh độc lập, ghi dấu vết không thể dễ dàng sửa và chuẩn bị thu hồi/ứng phó giúp giới hạn tác động khi con người hoặc tài khoản nội bộ bị lạm dụng.
+**Takeaway:** Insider abuse occurs when internal privileges, support workflows, or legitimate credentials are misused. A strong threat model looks end-to-end from identities, authenticators, tokens, and sessions to helpdesk, IdPs, signing keys, data, and audits. Reducing privileges, separating duties, independent verification, tamper-resistant trails, and readiness for revocation/response limit impact when insiders or internal accounts are abused.

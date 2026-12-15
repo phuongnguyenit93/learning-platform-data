@@ -1,22 +1,22 @@
-# SQL injection qua header: Khi metadata HTTP trở thành cú pháp SQL
+# SQL Injection via Headers: When HTTP Metadata Becomes SQL Syntax
 
-## 1. Tổng quan và mục tiêu bài học
+## 1. Overview and Lesson Objectives
 
-**SQL injection qua HTTP header** xảy ra khi giá trị lấy từ header của một yêu cầu HTTP được ứng dụng, middleware hoặc tác vụ phía sau đưa vào câu SQL theo cách khiến database có thể **diễn giải dữ liệu thành cú pháp truy vấn**. Điểm nhập liệu không nhất thiết là form, query parameter hay request body: tên trình duyệt, trang giới thiệu, địa chỉ IP được khai báo, mã tương quan yêu cầu hoặc các header tùy biến đều có thể mang dữ liệu không đáng tin cậy.
+**SQL injection via HTTP headers** occurs when values taken from HTTP request headers are passed by an application, middleware, or downstream job into a SQL statement in a way that lets the database **interpret data as query syntax**. Entry points are not limited to forms, query parameters, or request bodies: browser names, referrer URLs, declared IP addresses, request correlation IDs, or custom headers can all carry untrusted data.
 
-Bài này thuộc chương **SQL injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, nơi tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Các nguyên tắc chung của module bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng parameterization, output encoding và phòng vệ theo ngữ cảnh. Riêng bài này phân tích **HTTP header là một source cho SQL injection**, bao gồm rủi ro trực tiếp, rủi ro khi dữ liệu được lưu rồi tái sử dụng (*second-order SQL injection*), kiểm tra trust boundary và các biện pháp phòng vệ tại SQL sink.
+This lesson belongs to the **SQL injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, which explores injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. The module's shared principles span SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, alongside parameterization, output encoding, and context-specific defenses. This lesson specifically analyzes **HTTP headers as a source for SQL injection**, covering direct risk, risks when data is stored and later reused (*second-order SQL injection*), trust boundary checks, and defenses at SQL sinks.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Giải thích vì sao HTTP header **không mặc nhiên đáng tin** dù trình duyệt, reverse proxy, CDN hoặc service nội bộ thường gửi nó.
-- Lần theo đường đi **header → framework/proxy → database hoặc log/queue → SQL sink**.
-- Phân biệt SQL injection qua header với header injection/CRLF và lỗi phân quyền do tin nhầm header.
-- Chuyển những đoạn mã ghép header vào SQL sang **prepared statement** hoặc API binding phù hợp.
-- Thiết kế kiểm thử để xác nhận ký tự trong header được lưu/tìm như dữ liệu, không làm thay đổi truy vấn hay phạm vi quyền.
+- Explain why HTTP headers are **not inherently trustworthy** even though browsers, reverse proxies, CDNs, or internal services routinely send them.
+- Trace the path **header → framework/proxy → database or log/queue → SQL sink**.
+- Distinguish SQL injection via headers from header injection/CRLF and authorization flaws caused by trusting headers mistakenly.
+- Convert code that concatenates headers into SQL into **prepared statements** or appropriate binding APIs.
+- Design tests verifying that characters in headers are stored/searched as data without altering queries or permission scope.
 
-## 2. Header HTTP có thật sự do máy chủ kiểm soát?
+## 2. Are HTTP Headers Truly Server-Controlled?
 
-Một HTTP request có thể gồm các header như:
+An HTTP request can carry headers such as:
 
 ~~~http
 GET /products HTTP/1.1
@@ -27,61 +27,61 @@ X-Request-ID: trace-123
 X-Tenant-ID: tenant-a
 ~~~
 
-Header mang metadata cho kết nối, nội dung và ứng dụng. Nhưng **hầu hết header trong request có thể được client tùy chỉnh**, kể cả khi trình duyệt thông thường tự tạo chúng. Một script hoặc HTTP client có thể gửi các giá trị khác hẳn trình duyệt. Header do proxy **bổ sung hoặc ghi đè** chỉ đáng tin trong những điều kiện cụ thể về mạng, danh tính và cấu hình; không được dựa vào tên header để suy luận nguồn gốc.
+Headers carry metadata for connections, content, and applications. However, **most headers in a request can be customized by the client**, even when ordinary browsers generate them automatically. A script or HTTP client can send values completely unlike a browser. Headers **added or overwritten** by a proxy are trustworthy only under specific network, identity, and configuration conditions; never infer origin merely from a header's name.
 
-Ví dụ:
+Examples:
 
-| Header | Cách dùng phổ biến | Rủi ro khi đưa vào SQL |
+| Header | Common Usage | Risk When Put Into SQL |
 | --- | --- | --- |
-| `User-Agent` | Thống kê client, chẩn đoán lỗi, phân tích bot | Log và analytics có thể ghép giá trị vào INSERT hoặc SELECT động. |
-| `Referer` | Phân tích nguồn truy cập, chiến dịch | Trường chứa URL tự khai có thể được lưu rồi dùng trong báo cáo. |
-| `X-Forwarded-For` | Chuỗi IP qua proxy | Chuỗi do client có thể giả mạo nếu ranh giới proxy không được thiết lập đúng. |
-| `X-Real-IP` | Địa chỉ IP do một số proxy chuyển tiếp | Không có bảo đảm nếu được tin trực tiếp từ client. |
-| `X-Request-ID` / `X-Correlation-ID` | Kết nối log và sự kiện | ID được đưa vào truy vấn tra cứu hoặc liên kết bảng. |
-| `X-Tenant-ID` / `X-Account-ID` | Gợi ý hoặc ngữ cảnh tenant tùy kiến trúc | Có thể gây cả SQL injection lẫn lỗi phân quyền nếu tin giá trị tự khai. |
-| `Authorization` | Chứng thực yêu cầu | Token phải được xác minh; tuyệt đối không đưa token vào SQL bằng nối chuỗi hoặc log thô. |
-| `Cookie` | Phiên, tuỳ chọn ứng dụng | Giá trị cookie vẫn là dữ liệu từ phía client, không phải nguồn cú pháp SQL tin cậy. |
+| `User-Agent` | Client analytics, diagnostics, bot analysis | Logs and analytics may concatenate values into `INSERT` or dynamic `SELECT`. |
+| `Referer` | Traffic source and campaign analytics | Self-declared URL fields may be stored and reused in reports. |
+| `X-Forwarded-For` | Proxy IP chain | Client-supplied chains can be spoofed if proxy boundaries are misconfigured. |
+| `X-Real-IP` | IP address forwarded by certain proxies | Carries no guarantee if trusted directly from clients. |
+| `X-Request-ID` / `X-Correlation-ID` | Correlating logs and events | IDs passed into lookup or join queries. |
+| `X-Tenant-ID` / `X-Account-ID` | Tenant hints or context depending on architecture | Can cause both SQL injection and broken access control if self-declared values are trusted. |
+| `Authorization` | Request authentication | Tokens must be verified; never concatenate tokens into SQL or raw logs. |
+| `Cookie` | Sessions, app preferences | Cookie values remain client-side data, not trusted SQL syntax sources. |
 
-Một header có thể hợp lệ theo cú pháp HTTP nhưng vẫn chứa dấu nháy, dấu phần trăm, Unicode hoặc ký tự có ý nghĩa với một parser khác. **HTTP parser chỉ xác định ranh giới của header**; nó không bảo đảm giá trị an toàn khi đưa vào SQL.
+A header can be valid per HTTP syntax yet still contain quotes, percent signs, Unicode, or characters meaningful to another parser. **The HTTP parser only determines header boundaries**; it does not ensure values are safe for SQL.
 
-## 3. Cơ chế: Source, transformation, sink và quyền thực thi
+## 3. Mechanism: Source, Transformation, Sink, and Execution Privileges
 
-SQL injection chỉ trở thành vấn đề khi có một đường đi từ **dữ liệu do nguồn không tin cậy kiểm soát** đến **một SQL sink không tách dữ liệu và cú pháp**.
+SQL injection becomes an issue only when a path exists from **data controlled by an untrusted source** to **a SQL sink that fails to separate data and syntax**.
 
 ~~~mermaid
 flowchart TD
-    C["Client gửi HTTP header"] --> P["Proxy / gateway / framework"]
-    P --> A{"Ứng dụng xử lý header"}
-    A -->|"Dùng ngay"| Q["Ghép header thành SQL string"]
-    A -->|"Lưu / phát sự kiện"| L["Log / DB / queue"]
+    C["Client sends HTTP header"] --> P["Proxy / gateway / framework"]
+    P --> A{"Application handles header"}
+    A -->|"Immediate use"| Q["Concatenate header into SQL string"]
+    A -->|"Store / emit event"| L["Log / DB / queue"]
     L --> W["Worker / analytics / audit dashboard"]
     W --> Q
-    Q --> DB["SQL parser thực thi cú pháp đã bị thay đổi"]
-    A -->|"Giá trị được bind"| S["Prepared statement / parameterized API"]
-    W -->|"Giá trị được bind"| S
-    S --> D["SQL shape do ứng dụng kiểm soát"]
+    Q --> DB["SQL parser executes altered syntax"]
+    A -->|"Bound value"| S["Prepared statement / parameterized API"]
+    W -->|"Bound value"| S
+    S --> D["SQL shape controlled by application"]
 ~~~
 
-Để phân tích rủi ro thực tế, cần xác định:
+To assess real risk, determine:
 
-1. **Source:** header được lấy từ API nào? Được proxy tạo, sửa hay chuyển tiếp nguyên dạng? Ai có thể gửi hoặc thay đổi nó?
-2. **Transformation:** giá trị có bị trim, decode, chuẩn hóa, parse lại, nối chuỗi, ghi log hoặc truyền qua event không?
-3. **Sink:** SQL có được tạo bằng string concatenation, interpolation, raw query API, stored procedure dựng SQL động, hay dùng binding đúng cách?
-4. **Quyền:** tài khoản database có thể đọc hoặc cập nhật bảng nào? Có phân vùng tenant hoặc chính sách truy cập nào?
-5. **Hậu quả:** tập bản ghi trả về, lịch sử kiểm toán, trạng thái giao dịch hay dữ liệu người dùng có thể bị thay đổi thế nào?
+1. **Source:** which API reads the header? Was it created, modified, or forwarded verbatim by a proxy? Who can send or alter it?
+2. **Transformation:** is the value trimmed, decoded, normalized, re-parsed, concatenated, logged, or passed through events?
+3. **Sink:** is SQL built via string concatenation, interpolation, raw query APIs, dynamic SQL in stored procedures, or proper binding?
+4. **Privileges:** which tables can the database account read or update? Are there tenant partitions or access policies?
+5. **Consequences:** how could returned record sets, audit history, transaction states, or user data be altered?
 
-Chỉ vì header được ghi vào database **chưa đủ để kết luận có SQL injection**. Ghi bằng prepared statement là an toàn tại lần ghi đó; lỗ hổng có thể xuất hiện sau này khi một worker đọc lại và ghép giá trị vào SQL khác.
+Simply storing a header in a database **is insufficient to conclude SQL injection**. Writing with a prepared statement is safe for that write; a vulnerability may emerge later when a worker reads the value back and concatenates it into another SQL statement.
 
-## 4. SQL injection trực tiếp qua header
+## 4. Direct SQL Injection via Headers
 
-Giả sử một dịch vụ ghi thống kê truy cập và muốn lưu tên client trong `User-Agent`. Dưới đây là đoạn mã minh họa **không an toàn**:
+Suppose a service logs traffic statistics and wants to store the client name in `User-Agent`. Below is an **unsafe** illustrative snippet:
 
 ~~~python
 from flask import request
 
 user_agent = request.headers.get("User-Agent", "")
 
-# KHÔNG AN TOÀN: header nằm trong SQL text.
+# UNSAFE: header resides inside SQL text.
 sql = (
     "INSERT INTO request_logs (user_agent) "
     "VALUES ('" + user_agent + "')"
@@ -89,11 +89,11 @@ sql = (
 db.execute(sql)
 ~~~
 
-Một `User-Agent` bình thường như `ExampleClient/1.0` sẽ tạo câu lệnh có vẻ đúng. Nhưng nếu giá trị chứa dấu nháy đơn, SQL có thể sai cú pháp; nếu nó chứa đoạn có ý nghĩa với SQL parser, cấu trúc câu lệnh có thể bị ảnh hưởng. Điều này không phụ thuộc việc đầu vào nằm trong body hay header: **vấn đề nằm ở cách ứng dụng tạo SQL**.
+A normal `User-Agent` like `ExampleClient/1.0` produces a statement that looks fine. Yet if the value contains a single quote, SQL can become syntactically invalid; if it contains fragments meaningful to the SQL parser, statement structure can be affected. This does not depend on whether input came from the body or a header: **the flaw is how the application constructs SQL**.
 
-### 4.1. Sửa bằng parameter binding
+### 4.1. Fixing with Parameter Binding
 
-Ví dụ với Python `sqlite3`:
+Example with Python `sqlite3`:
 
 ~~~python
 from flask import request
@@ -112,16 +112,16 @@ db.execute(
 db.commit()
 ~~~
 
-Trong đoạn mã này:
+In this code:
 
-- SQL text **không thay đổi** theo nội dung header.
-- `?` là placeholder của driver; giá trị được truyền riêng qua tuple.
-- Kiểm tra độ dài có ích để giới hạn dữ liệu lưu trữ và tài nguyên, nhưng **không phải lớp bảo vệ chính chống SQL injection**.
-- Nên kết hợp giới hạn kích thước request/header ở web server/proxy và không log thông tin nhạy cảm không cần thiết.
+- SQL text **never changes** with header contents.
+- `?` is the driver's placeholder; the value passes separately in a tuple.
+- Length validation helps cap storage and resources, yet **is not the primary defense against SQL injection**.
+- Pair this with request/header size limits at the web server/proxy and avoid logging unnecessary sensitive info.
 
-**Đừng giải quyết bằng cách xóa mọi dấu nháy khỏi User-Agent.** Giá trị hợp lệ vẫn có thể chứa dấu nháy hoặc ký tự đặc biệt; nếu hệ thống cần lưu nguyên văn phục vụ phân tích, hãy dùng binding và chính sách kích thước hợp lý.
+**Never solve this by stripping all quotes from User-Agent.** Valid values can contain quotes or special characters; if the system needs to retain exact values for analytics, use binding and sensible size policies.
 
-### 4.2. Ví dụ trong Node.js và PostgreSQL
+### 4.2. Example in Node.js and PostgreSQL
 
 ~~~javascript
 const userAgent = req.get("User-Agent") ?? "";
@@ -136,11 +136,11 @@ await pool.query(
 );
 ~~~
 
-Trong API `pg`, `$1` là placeholder và mảng chứa giá trị. Không dùng template literal hoặc phép cộng chuỗi để đưa `userAgent` trực tiếp vào SQL text. Nếu dùng MySQL, JDBC hoặc ORM, hãy chọn đúng API tham số hóa mà driver tương ứng hỗ trợ.
+In the `pg` API, `$1` is the placeholder and the array holds the value. Never use template literals or string `+` to insert `userAgent` directly into SQL text. If using MySQL, JDBC, or an ORM, pick the exact parameterized API supported by that driver.
 
-### 4.3. Khi header dùng để tìm kiếm, không chỉ để ghi
+### 4.3. When Headers Are Used for Searching, Not Only Writing
 
-Một dashboard có thể tìm các request chứa một `User-Agent` nhất định. Đây cũng là SQL sink:
+A dashboard might search requests matching a specific `User-Agent`. That is also a SQL sink:
 
 ~~~python
 def find_log_entries(db, selected_agent):
@@ -156,33 +156,33 @@ def find_log_entries(db, selected_agent):
     ).fetchall()
 ~~~
 
-Giá trị `selected_agent` có thể đến từ giao diện nội bộ hoặc đọc lại từ database. **Nguồn nội bộ không làm mất yêu cầu binding**; một giá trị đã được lưu bằng query an toàn có thể được lấy lại và sử dụng tại một sink khác.
+`selected_agent` may arrive from an internal UI or be read back from the database. **Internal origin does not remove the need for binding**; a value stored by a safe query can be retrieved and fed into another sink.
 
-## 5. Second-order SQL injection qua log và analytics
+## 5. Second-Order SQL Injection via Logs and Analytics
 
-Một đường đi đặc biệt dễ bị bỏ sót là **log pipeline**:
+An especially easy-to-miss path is the **log pipeline**:
 
-1. API nhận `User-Agent`, `Referer` hoặc `X-Request-ID` do client kiểm soát.
-2. Ứng dụng lưu header vào database hoặc đưa vào queue bằng một API an toàn.
-3. Worker, tác vụ đối soát hoặc trang analytics đọc giá trị này.
-4. Tại bước sau, chương trình ghép giá trị thành SQL mới để lọc, thống kê hoặc liên kết dữ liệu.
-5. SQL parser xử lý câu lệnh bị ảnh hưởng bởi nội dung ban đầu trong header.
+1. The API receives a client-controlled `User-Agent`, `Referer`, or `X-Request-ID`.
+2. The application saves the header to a database or sends it to a queue using a safe API.
+3. A worker, reconciliation job, or analytics page reads that value.
+4. At that later step, the program concatenates the value into new SQL to filter, aggregate, or join data.
+5. The SQL parser processes a statement influenced by the original header content.
 
 ~~~python
-# Bước 1: Ghi an toàn.
+# Step 1: Safe write.
 db.execute(
     "INSERT INTO request_logs (referer) VALUES (?)",
     (request.headers.get("Referer", ""),),
 )
 db.commit()
 
-# Bước 2: Một worker đọc lại dữ liệu đã lưu.
+# Step 2: A worker reads back stored data.
 stored_referer = db.execute(
     "SELECT referer FROM request_logs WHERE id = ?",
     (log_id,),
 ).fetchone()[0]
 
-# KHÔNG AN TOÀN: dữ liệu trong DB bị tin là SQL-safe.
+# UNSAFE: data from DB is trusted as SQL-safe.
 report_sql = (
     "SELECT COUNT(*) FROM request_logs "
     "WHERE referer = '" + stored_referer + "'"
@@ -190,7 +190,7 @@ report_sql = (
 count = db.execute(report_sql).fetchone()[0]
 ~~~
 
-Cách sửa tại worker vẫn là **binding**:
+The fix in the worker remains **binding**:
 
 ~~~python
 count = db.execute(
@@ -199,43 +199,43 @@ count = db.execute(
 ).fetchone()[0]
 ~~~
 
-Điểm quan trọng: **lần INSERT an toàn không bảo đảm lần SELECT về sau an toàn**. Header vẫn mang nguồn gốc dữ liệu không tin cậy dù đã đi qua database, queue, cache hay log tập trung.
+Key point: **a safe `INSERT` does not guarantee subsequent `SELECT` queries are safe**. Headers retain untrusted provenance even after passing through databases, queues, caches, or centralized logs.
 
-### Những đường xử lý trễ khác
+### Other Delayed Processing Paths
 
-| Đường đi | Khi nào phát sinh SQL sink mới? | Kiểm soát |
+| Path | When Does a New SQL Sink Appear? | Control |
 | --- | --- | --- |
-| `User-Agent` → bảng thống kê → báo cáo tuần | Worker lọc theo tên client hoặc nhóm trình duyệt. | Bind khi truy vấn báo cáo; allowlist trường group/sort. |
-| `Referer` → event → data warehouse | ETL tạo SQL hoặc merge statement động. | Dùng API loading/binding và template truy vấn cố định; kiểm tra schema. |
-| `X-Request-ID` → audit store → màn hình tra cứu | Operator mở một request ID qua chức năng tra cứu. | Bind ID; giới hạn quyền xem log. |
-| `X-Tenant-ID` → queue → xử lý billing | Consumer quyết định bảng hoặc tenant cần truy cập. | Xác thực ngữ cảnh tenant độc lập; không ghép tên bảng từ header. |
-| Header → CSV export → import/batch SQL | Job biến trường CSV thành SQL text. | Dùng bulk import/copy có cấu trúc; không tạo SQL bằng nối chuỗi. |
+| `User-Agent` → stats table → weekly report | Worker filters by client name or browser group. | Bind when querying reports; allowlist group/sort fields. |
+| `Referer` → event → data warehouse | ETL generates dynamic SQL or merge statements. | Use structured loading/binding APIs and fixed query templates; validate schema. |
+| `X-Request-ID` → audit store → lookup screen | Operator opens a request ID via lookup. | Bind ID; restrict log-viewing permissions. |
+| `X-Tenant-ID` → queue → billing processor | Consumer decides which table or tenant to access. | Verify tenant context independently; never concatenate table names from headers. |
+| Header → CSV export → batch SQL import | Job turns CSV fields into SQL text. | Use structured bulk import/copy; never build SQL via string concatenation. |
 
-Trong thực tế, cùng một chuỗi còn có thể gây **XSS khi hiển thị log** hoặc **CSV formula injection khi xuất spreadsheet**. Đó là sink khác, đòi hỏi output encoding hoặc bảo vệ theo định dạng tương ứng; không được trộn lẫn chúng với SQL injection.
+In practice, the same string can also cause **XSS when rendering logs** or **CSV formula injection when exporting spreadsheets**. Those are distinct sinks requiring context-specific output encoding or format defenses; do not conflate them with SQL injection.
 
-## 6. Những header chuyển tiếp qua proxy cần lưu ý
+## 6. Proxy-Forwarded Headers to Watch Carefully
 
-### 6.1. `X-Forwarded-For` không phải bằng chứng danh tính
+### 6.1. `X-Forwarded-For` Is Not Proof of Identity
 
-Một reverse proxy thường bổ sung hoặc điều chỉnh `X-Forwarded-For` để mô tả chuỗi địa chỉ qua các proxy. Nhưng header này **có thể đã tồn tại trong request do client gửi**. Cách lấy IP client đáng tin phải dựa vào topology mạng, danh sách proxy được tin cậy và chính sách xử lý chuỗi địa chỉ; không thể chỉ đọc phần tử đầu tiên của chuỗi rồi xem đó là sự thật.
+A reverse proxy often appends or adjusts `X-Forwarded-For` to describe the address chain through proxies. Yet this header **may already exist in the request sent by the client**. Reliable client IP extraction must depend on network topology, trusted proxy lists, and chain-parsing policy; you cannot simply take the first element and treat it as truth.
 
-Ví dụ sai cả về trust và SQL:
+Example wrong on both trust and SQL:
 
 ~~~python
-# KHÔNG AN TOÀN: tự tin header là IP thật và nối vào SQL.
+# UNSAFE: blindly trusts header as real IP and concatenates into SQL.
 claimed_ip = request.headers.get("X-Forwarded-For", "")
 sql = "SELECT id FROM blocked_ips WHERE ip = '" + claimed_ip + "'"
 rows = db.execute(sql).fetchall()
 ~~~
 
-Ở đây có **hai vấn đề độc lập**:
+Here there are **two independent problems**:
 
-- **SQL injection:** `claimed_ip` ảnh hưởng đến SQL text; sửa bằng parameter binding.
-- **Trust boundary:** giá trị `claimed_ip` không tự động là IP thật; cần lấy địa chỉ từ cơ chế trusted proxy được cấu hình đúng, xác định chính sách IP và kiểm tra kiểu/định dạng.
+- **SQL injection:** `claimed_ip` affects SQL text; fix with parameter binding.
+- **Trust boundary:** `claimed_ip` is not automatically the real IP; obtain the address from a properly configured trusted-proxy mechanism, establish IP policies, and validate type/format.
 
 ~~~python
-# Ví dụ: client_ip do middleware trusted-proxy cung cấp,
-# không lấy tùy ý từ raw header bên ngoài.
+# Example: client_ip supplied by trusted-proxy middleware,
+# never read arbitrarily from raw external headers.
 client_ip = authenticated_request_context.client_ip
 
 rows = db.execute(
@@ -244,54 +244,54 @@ rows = db.execute(
 ).fetchall()
 ~~~
 
-`authenticated_request_context` là đối tượng minh họa cho kiến trúc đã cấu hình trusted proxy; nó không phải API chuẩn của Flask. Cơ chế xác định IP đáng tin phụ thuộc framework và môi trường triển khai.
+`authenticated_request_context` is an illustrative object for an architecture with configured trusted proxies; it is not a standard Flask API. Reliable IP extraction mechanisms depend on the framework and deployment environment.
 
-### 6.2. Header do gateway ghi đè có trở thành dữ liệu an toàn cho SQL không?
+### 6.2. Do Gateway-Overwritten Headers Become Safe for SQL?
 
-**Không.** Gateway có thể loại bỏ header client tự gửi và thay bằng giá trị đã được xác thực, nhưng giá trị đó vẫn cần binding khi trở thành SQL value. Xác thực nguồn gửi, kiểm tra quyền và an toàn cú pháp là ba việc khác nhau:
+**No.** A gateway may strip client-sent headers and replace them with authenticated values, yet those values still require binding when used as SQL values. Source authentication, permission checks, and syntactic safety are three separate tasks:
 
-| Kiểm soát | Trả lời câu hỏi |
+| Control | Question Answered |
 | --- | --- |
-| Xác thực proxy/service | Header hoặc metadata này do thành phần nào cung cấp? |
-| Validation + authorization | Dữ liệu đúng hợp đồng và chủ thể được quyền thực hiện tác vụ không? |
-| SQL parameter binding | Giá trị có giữ vai trò dữ liệu khi SQL được thực thi không? |
+| Proxy/service authentication | Which component supplied this header or metadata? |
+| Validation + authorization | Does data match contract and is the principal allowed to perform the task? |
+| SQL parameter binding | Does the value remain strictly data when SQL executes? |
 
-Ví dụ, một service nội bộ nhận `X-Tenant-ID` từ gateway đã xác thực vẫn phải kiểm tra tenant thuộc phạm vi phiên/người dùng, đồng thời bind tenant ID vào SQL.
+For instance, an internal service receiving `X-Tenant-ID` from an authenticated gateway must still verify the tenant belongs to the session/user's scope while binding the tenant ID into SQL.
 
-## 7. Cú pháp HTTP header, chuẩn hóa và parser differential
+## 7. HTTP Header Syntax, Normalization, and Parser Differentials
 
-Header **tên** thường được so sánh không phân biệt chữ hoa/chữ thường, nhưng **giá trị** có thể chịu các quy tắc khác nhau giữa proxy, framework và ứng dụng. Một số điểm dễ gặp:
+Header **names** are typically compared case-insensitively, yet **values** can undergo different rules across proxies, frameworks, and applications. Common issues:
 
-- Nhiều header có cùng tên: các thành phần có thể nối giá trị, chọn giá trị đầu/cuối hoặc từ chối, tùy loại header và chuẩn giao thức.
-- Header bị giới hạn kích thước: proxy có thể chặn request lớn trước khi logic ứng dụng chạy.
-- Khoảng trắng và ký tự điều khiển: HTTP parser có quy tắc riêng, nhưng điều đó không đồng nghĩa giá trị an toàn cho SQL hoặc log output.
-- Giá trị header trông giống URL/JSON: **không tự động decode hoặc parse tiếp** nếu hợp đồng của field không yêu cầu.
-- Khác biệt giữa gateway và backend: hai tầng có thể diễn giải duplicate header, underscore/dash hoặc metadata chuyển tiếp khác nhau.
+- Multiple headers with the same name: components may join values, pick the first/last, or reject, depending on header type and protocol standards.
+- Header size limits: proxies may block oversized requests before application logic runs.
+- Whitespace and control characters: HTTP parsers enforce specific rules, yet that does not make values safe for SQL or log output.
+- Header values resembling URLs/JSON: **do not automatically decode or parse further** unless the field's contract requires it.
+- Differences between gateway and backend: two tiers may interpret duplicate headers, underscores/dashes, or forwarding metadata differently.
 
-Các sai lệch này có thể làm bypass chính sách hoặc ảnh hưởng nguồn dữ liệu ứng dụng nhìn thấy. Tuy nhiên, **việc gửi header sai cú pháp tự nó không tạo SQL injection**. SQL injection cần một đường đi từ giá trị cuối cùng mà ứng dụng dùng tới **SQL sink không an toàn**.
+These discrepancies can bypass policies or alter the data source seen by the application. However, **sending malformed headers does not create SQL injection by itself**. SQL injection requires a path from the final value used by the application into an **unsafe SQL sink**.
 
-### 7.1. Phân biệt ba loại lỗi hay bị nhầm
+### 7.1. Distinguishing Three Commonly Confused Flaws
 
-| Tên vấn đề | Ranh giới bị phá vỡ | Ví dụ |
+| Issue Name | Broken Boundary | Example |
 | --- | --- | --- |
-| **SQL injection qua header** | Header value → SQL syntax | `User-Agent` được ghép vào câu INSERT hoặc SELECT. |
-| **HTTP header injection / CRLF** | Dữ liệu → cú pháp header của HTTP response hoặc proxy | Chuỗi chứa ký tự điều khiển làm thay đổi cách tạo response header nếu API cho phép. |
-| **Header spoofing / broken trust** | Giá trị do client tự khai → danh tính/quyền | Ứng dụng tin `X-Tenant-ID` hoặc `X-Forwarded-For` từ phía client. |
+| **SQL injection via headers** | Header value → SQL syntax | `User-Agent` concatenated into an `INSERT` or `SELECT` statement. |
+| **HTTP header injection / CRLF** | Data → HTTP response or proxy header syntax | String with control characters altering response header creation if API permits. |
+| **Header spoofing / broken trust** | Client-declared value → identity/authority | Application trusts client-sent `X-Tenant-ID` or `X-Forwarded-For`. |
 
-Một request có thể gây ra nhiều lỗi cùng lúc, nhưng từng lỗi cần **cơ chế khắc phục phù hợp**. Chẳng hạn HTTP header API an toàn không thay cho prepared statement, còn prepared statement không khiến `X-Tenant-ID` trở thành bằng chứng authorization.
+One request can trigger multiple bugs simultaneously, yet each bug demands **its proper remediation**. For example, safe HTTP response header APIs do not replace prepared statements, and prepared statements do not turn `X-Tenant-ID` into authorization proof.
 
-## 8. Header động không được dùng như SQL identifier
+## 8. Dynamic Headers Must Never Be Used as SQL Identifiers
 
-Binding phù hợp với **SQL value**; nó không tự cho phép client chọn tên bảng, tên cột hoặc toán tử. Một lỗi thiết kế có thể là dùng header tùy biến để quyết định cột báo cáo:
+Binding works for **SQL values**; it does not let clients choose table names, column names, or operators. A design flaw can arise from using a custom header to pick report columns:
 
 ~~~python
-# KHÔNG AN TOÀN: user tự chọn cột bằng header.
+# UNSAFE: user picks column via header.
 column = request.headers.get("X-Report-Column", "")
 sql = "SELECT " + column + " FROM request_logs"
 rows = db.execute(sql).fetchall()
 ~~~
 
-Dùng mapping từ lựa chọn đã được xác định trước tới hằng số SQL:
+Map predefined choices to SQL constants:
 
 ~~~python
 REPORT_COLUMNS = {
@@ -304,164 +304,164 @@ requested = request.headers.get("X-Report-Column", "time")
 if requested not in REPORT_COLUMNS:
     raise ValueError("Unsupported report column")
 
-# Chỉ nội suy tên cột do server định nghĩa.
+# Only server-defined column names are interpolated.
 sql = f"SELECT {REPORT_COLUMNS[requested]} FROM request_logs LIMIT ?"
 rows = db.execute(sql, (100,)).fetchall()
 ~~~
 
-Đây là **cho phép lựa chọn có giới hạn**, không phải cấp quyền tùy ý đọc mọi cột. Kiểm tra phân quyền theo role/tenant và giới hạn số bản ghi vẫn phải thực hiện. Một tên cột đúng regex chưa chắc là cột mà người gọi được phép đọc.
+This provides **bounded selection**, not arbitrary permission to read any column. Role/tenant authorization checks and row caps remain mandatory. A column name passing a regex is not necessarily one the caller is authorized to read.
 
-Tương tự, nếu header chứa hướng sort, chỉ chọn `ASC` hoặc `DESC` từ enum; nếu header chứa tiêu chí tìm kiếm, phải bind từng giá trị trong `WHERE`. Không đưa raw header vào một đoạn SQL bất kỳ chỉ vì nó “đến từ nội bộ”.
+Similarly, if a header specifies sort direction, choose strictly `ASC` or `DESC` from an enum; if a header holds search criteria, bind every value in `WHERE`. Never insert raw headers into arbitrary SQL fragments simply because they "came from internal systems".
 
-## 9. Các kiểm soát phòng vệ theo lớp
+## 9. Layered Defensive Controls
 
-| Lớp | Biện pháp cụ thể | Phạm vi bảo vệ |
+| Layer | Specific Measures | Protection Scope |
 | --- | --- | --- |
-| **Thiết kế API** | Tránh dùng header như ngôn ngữ lệnh hoặc fragment truy vấn; định nghĩa field có kiểu rõ ràng. | Giảm bề mặt tấn công. |
-| **HTTP ingress** | Giới hạn header size, số lượng header và parser theo chuẩn; loại bỏ metadata chuyển tiếp không đáng tin. | Giảm input bất thường và sai lệch giữa proxy. |
-| **Input validation** | Kiểm tra kiểu, độ dài, định dạng IP/ID và enum theo mục đích sử dụng. | Giữ hợp đồng dữ liệu, không thay thế binding. |
-| **SQL sink** | Prepared statements, parameter binding và query builder an toàn; allowlist identifier động. | Ngăn dữ liệu header biến thành SQL syntax. |
-| **Authorization** | Xác thực actor, tenant, target và hành động tại server. | Ngăn truy cập/sửa dữ liệu trái quyền dù query được bind. |
-| **Least privilege** | DB user chỉ có quyền cần thiết; hạn chế stored procedure quyền rộng. | Giảm hậu quả nếu còn lỗ hổng. |
-| **Logging/analytics** | Bind lại khi dữ liệu được đọc ở query mới; giới hạn truy cập log và encode khi hiển thị. | Ngăn second-order injection và lỗi tại sink khác. |
-| **Monitoring/recovery** | Theo dõi lỗi SQL, bất thường tập kết quả, cập nhật ngoài dự kiến, audit và đối soát. | Phát hiện, điều tra và phục hồi. |
+| **API design** | Avoid using headers as command languages or query fragments; define typed fields. | Reduces attack surface. |
+| **HTTP ingress** | Cap header sizes, header counts, and use compliant parsers; strip untrusted forwarding metadata. | Reduces anomalous inputs and proxy differentials. |
+| **Input validation** | Check types, lengths, IP/ID formats, and enums per intended use. | Enforces data contract, does not replace binding. |
+| **SQL sink** | Prepared statements, parameter binding, and safe query builders; allowlist dynamic identifiers. | Stops header data from becoming SQL syntax. |
+| **Authorization** | Verify actor, tenant, target, and action on the server. | Prevents unauthorized data access/writes even when queries are bound. |
+| **Least privilege** | DB users hold minimal required privileges; restrict high-privilege stored procedures. | Limits blast radius if a bug remains. |
+| **Logging/analytics** | Re-bind when data is read in new queries; restrict log access and encode on display. | Prevents second-order injection and downstream sink flaws. |
+| **Monitoring/recovery** | Track SQL errors, abnormal result sets, unexpected mutations, audits, and reconciliation. | Enables detection, investigation, and recovery. |
 
-**Không dựa duy nhất vào WAF hoặc blacklist.** Header có thể đi qua nhiều tầng, có nhiều biểu diễn, hoặc được dùng ở một worker nội bộ không đi qua WAF. Biện pháp phòng vệ trực tiếp nhất trước SQL injection vẫn là tách giá trị khỏi cú pháp tại **mọi SQL sink**.
+**Do not rely solely on WAFs or blacklists.** Headers can traverse multiple tiers, appear in alternate encodings, or be consumed by internal workers bypassing the WAF. The most direct defense against SQL injection remains separating values from syntax at **every SQL sink**.
 
-### 9.1. Quyền tối thiểu và phân tách tác vụ
+### 9.1. Least Privilege and Separation of Duties
 
-Nếu một endpoint chỉ cần ghi log, kết nối database dành cho tác vụ đó không nên có quyền sửa dữ liệu thanh toán hoặc phân quyền tài khoản. Worker phân tích chỉ cần SELECT trên tập view/bảng phù hợp; hạn chế DDL, quyền quản trị và quyền truy cập hệ thống ngoài nhu cầu.
+If an endpoint only writes logs, the database connection for that task should not hold permissions to modify billing data or account roles. Analytics workers only need `SELECT` on appropriate views/tables; restrict DDL, administrative privileges, and unnecessary system access.
 
-Quyền tối thiểu **không tự xóa SQL injection**: ngay cả một query chỉ đọc vẫn có thể trả về dữ liệu ngoài phạm vi nếu bị thao túng. Cần kết hợp binding, authorization và giới hạn kết quả.
+Least privilege **does not eliminate SQL injection by itself**: even a read-only query can return out-of-scope data if manipulated. Combine binding, authorization, and result caps.
 
-### 9.2. Prepared statement trong stored procedure và ORM
+### 9.2. Prepared Statements in Stored Procedures and ORMs
 
-- Stored procedure nhận tham số không mặc nhiên an toàn nếu bên trong nó ghép tham số thành câu SQL động.
-- ORM thường có cơ chế binding cho truy vấn tiêu chuẩn, nhưng API raw/unsafe SQL hoặc string interpolation vẫn có thể gây injection.
-- SQL fragment do người dùng cung cấp không trở thành an toàn chỉ vì được gói trong một hàm gọi khác.
+- A stored procedure taking parameters is not inherently safe if it concatenates parameters into dynamic SQL internally.
+- ORMs typically bind standard queries, yet raw/unsafe SQL APIs or string interpolation can still cause injection.
+- A user-supplied SQL fragment does not become safe merely by wrapping it inside another function call.
 
-Review cần nhìn đến **đoạn code cuối cùng dựng SQL**, không chỉ API nhận request ban đầu.
+Code review must examine **the final code assembling SQL**, not just the initial request-receiving API.
 
-## 10. Kiểm thử SQL injection qua header an toàn và có bằng chứng
+## 10. Safe, Evidence-Based Testing of SQL Injection via Headers
 
-Kiểm thử trong môi trường được phép, với database thử nghiệm và dữ liệu giả lập. Bắt đầu bằng **input hợp lệ chứa ký tự đặc biệt** và xác minh SQL vẫn có cấu trúc cố định. Không cần tạo truy vấn phá hủy dữ liệu thực để chứng minh sự tồn tại của lỗi.
+Test in authorized environments with test databases and synthetic data. Start with **valid inputs containing special characters** and verify SQL keeps a fixed structure. Destructive queries against real data are unnecessary to prove a flaw exists.
 
-| Ca thử | Thiết lập | Điều cần quan sát |
+| Test Case | Setup | What to Observe |
 | --- | --- | --- |
-| User-Agent có dấu nháy | Gửi tên client như `O'ReillyBrowser` | Dữ liệu được lưu nguyên vẹn, không tạo lỗi cú pháp SQL. |
-| Referer có ký tự đặc biệt | URL chứa ký tự phần trăm/dấu nháy theo hợp đồng | Truy vấn thống kê xử lý như giá trị, không thay đổi điều kiện. |
-| Header thiếu | Không gửi header tùy chọn | Code chọn giá trị mặc định hợp lệ, không phát sinh SQL động không kiểm soát. |
-| Header rất dài | Giá trị vượt giới hạn đã quy định | Bị từ chối/giới hạn trước khi tốn quá nhiều tài nguyên. |
-| Duplicate header | Gửi nhiều giá trị cho cùng header trong test harness | Proxy và app xử lý nhất quán theo chính sách; không âm thầm đổi nguồn tin. |
-| Header chuyển tiếp không đáng tin | Client tự khai `X-Forwarded-For` hoặc `X-Tenant-ID` | Không thay thế ngữ cảnh xác thực/trusted proxy; SQL vẫn bind. |
-| Second-order SQL injection | Lưu giá trị có ký tự đặc biệt, sau đó chạy worker báo cáo | Worker dùng binding, không tạo SQL text từ nội dung đã lưu. |
-| Identifier động | `X-Report-Column` không thuộc mapping | API từ chối; không tạo câu SELECT từ tên do client khai. |
-| Khác tenant | User A gửi header gợi ý tenant B | Không đọc/ghi dữ liệu B nếu A không có quyền. |
-| Nhật ký hiển thị | Giá trị header chứa markup | Dashboard log render an toàn như text, không gây XSS. |
+| User-Agent with apostrophe | Send a client name like `O'ReillyBrowser` | Data is stored intact without causing SQL syntax errors. |
+| Referer with special characters | URL containing percent signs/quotes per contract | Analytics query treats it as a value without altering conditions. |
+| Missing header | Omit optional header | Code selects valid default without generating uncontrolled dynamic SQL. |
+| Oversized header | Value exceeding configured limit | Rejected/capped before consuming excessive resources. |
+| Duplicate headers | Send multiple values for one header in test harness | Proxy and app handle consistently per policy; no silent source switching. |
+| Untrusted forwarded headers | Client self-declares `X-Forwarded-For` or `X-Tenant-ID` | Does not override auth/trusted-proxy context; SQL stays bound. |
+| Second-order SQL injection | Store special-character value, then run reporting worker | Worker uses binding, never builds SQL text from stored content. |
+| Dynamic identifier | `X-Report-Column` outside mapping | API rejects; never builds `SELECT` from client-declared name. |
+| Cross-tenant | User A sends header hinting Tenant B | Does not read/write B's data if A lacks permission. |
+| Rendered logs | Header value containing markup | Log dashboard renders safely as text without XSS. |
 
-### 10.1. Ví dụ test tích hợp với dữ liệu giả lập
+### 10.1. Integration Test Example with Synthetic Data
 
 ~~~text
 Arrange:
-  - Tạo 2 tenant A và B, mỗi tenant có request_log riêng.
-  - Chọn giá trị User-Agent hợp lệ có dấu nháy đơn.
+  - Create 2 tenants A and B, each with separate request_logs.
+  - Choose a valid User-Agent value containing a single quote.
 Act:
-  - Gửi request của tenant A với User-Agent đó.
-  - Chạy worker tổng hợp User-Agent từ request_logs.
-  - Thử truy vấn dữ liệu B bằng ID/tenant tự khai trong header.
+  - Send Tenant A's request with that User-Agent.
+  - Run the worker aggregating User-Agent from request_logs.
+  - Attempt to query Tenant B's data using self-declared ID/tenant in headers.
 Assert:
-  - Giá trị header được lưu và tìm lại đúng nguyên văn.
-  - Cấu trúc SQL của INSERT/SELECT/UPDATE không phụ thuộc giá trị header.
-  - Không có lỗi cú pháp SQL khi xử lý input hợp lệ.
-  - Không truy cập hoặc cập nhật dữ liệu tenant B trái quyền.
-  - Audit ghi đúng actor, thời điểm, mục tiêu và kết quả.
+  - Header value is stored and retrieved verbatim.
+  - SQL structure of INSERT/SELECT/UPDATE does not depend on header values.
+  - No SQL syntax errors when handling valid inputs.
+  - No unauthorized access or updates to Tenant B's data.
+  - Audit logs accurately record actor, timestamp, target, and outcome.
 ~~~
 
-Nếu có khả năng instrument driver, hãy kiểm tra **statement shape và tham số binding** thay vì chỉ nhìn HTTP status code. Một số logger có thể in SQL đã được format cho mục đích debug; việc nhìn thấy giá trị nằm trong chuỗi log **không đủ** kết luận driver đã nối chuỗi khi thực thi.
+Where driver instrumentation is available, inspect **statement shape and bound parameters** instead of looking solely at HTTP status codes. Some loggers print formatted SQL for debugging; seeing a value inside a log string **is insufficient** to conclude the driver concatenated strings at execution time.
 
-### 10.2. Cách viết regression test hữu ích
+### 10.2. Writing Useful Regression Tests
 
-Tập trung vào các bất biến:
+Focus on invariants:
 
-1. Mọi giá trị đến từ header đi tới SQL value đều được bind.
-2. Tên bảng/cột/toán tử hoặc hướng sort được chọn từ allowlist do server định nghĩa.
-3. Các thao tác ghi kiểm tra quyền trên bản ghi thực tế, không tin header tự khai.
-4. Dữ liệu log/queue khi dùng lại được coi là **untrusted** ở sink mới.
-5. Request bị từ chối không tạo side effect như cập nhật bản ghi hoặc phát sự kiện ghi.
+1. Every header value reaching a SQL value slot is bound.
+2. Table/column names, operators, or sort directions come from server-defined allowlists.
+3. Write operations enforce permissions on real records, never trusting self-declared headers.
+4. Log/queue data when reused is treated as **untrusted** at new sinks.
+5. Rejected requests produce no side effects such as modifying records or emitting write events.
 
-Có thể bổ sung static analysis tìm nơi `request.headers` hoặc API tương đương đi qua phép nối chuỗi tới `execute`, `rawQuery` hay stored procedure SQL động. DAST/fuzzing có thể hỗ trợ nhưng phải phối hợp kiểm tra code path và kết quả trạng thái dữ liệu.
+Complement with static analysis finding where `request.headers` or equivalent APIs flow through string concatenation to `execute`, `rawQuery`, or dynamic stored-procedure SQL. DAST/fuzzing can help, yet must be paired with checking code paths and resulting data state.
 
-## 11. Phản ứng khi phát hiện rủi ro hoặc sự cố
+## 11. Responding When Risks or Incidents Are Discovered
 
-Nếu phát hiện giá trị header được ghép vào SQL:
+If a header value is found concatenated into SQL:
 
-1. **Xác định sink và quyền:** truy vấn nào chịu ảnh hưởng, DB account có quyền gì, có đọc/ghi ngoài phạm vi không?
-2. **Khoanh vùng nguồn:** giá trị đi trực tiếp từ request hay được lưu qua log, queue, data warehouse trước khi dùng?
-3. **Sửa nguyên nhân:** thay chuỗi SQL động bằng binding hoặc allowlist cấu trúc; không chỉ thêm regex/blacklist.
-4. **Kiểm tra authorization:** header gợi ý tenant/IP/actor có bị dùng làm nguồn quyền không?
-5. **Đánh giá phạm vi dữ liệu:** tìm các bản ghi bị thay đổi, dữ liệu đọc trái phép hoặc báo cáo bị sai từ nguồn bằng chứng độc lập.
-6. **Bảo toàn bằng chứng và khôi phục:** giữ audit/log cần thiết, giới hạn quyền và đối soát khôi phục có kiểm chứng.
-7. **Thêm test regression:** bao gồm luồng trực tiếp và second-order, kể cả worker và dashboard nội bộ.
+1. **Identify sinks and privileges:** which queries are affected, what permissions does the DB account hold, and could out-of-scope reads/writes occur?
+2. **Isolate sources:** does the value arrive directly from requests or pass through logs, queues, or data warehouses beforehand?
+3. **Fix root cause:** replace dynamic SQL strings with binding or structural allowlists; do not merely add regexes/blacklists.
+4. **Audit authorization:** were headers hinting tenant/IP/actor used as authority sources?
+5. **Assess data scope:** trace modified records, unauthorized reads, or corrupted reports using independent evidence sources.
+6. **Preserve evidence and recover:** retain needed audits/logs, restrict privileges, and perform verified recovery reconciliation.
+7. **Add regression tests:** covering direct and second-order flows, including workers and internal dashboards.
 
-Không xóa log hoặc reset hàng loạt database trước khi đánh giá phạm vi sự cố; việc đó có thể làm mất bằng chứng và xóa những cập nhật hợp lệ.
+Never wipe logs or bulk-reset databases before assessing incident scope; doing so destroys evidence and erases legitimate updates.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-**“Header do trình duyệt tự tạo nên không thể bị sửa.”** Nhiều HTTP client cho phép gửi header tùy ý, và không thể coi header là nguồn tin cậy chỉ từ tên của nó.
+**"Headers are browser-generated so they cannot be modified."** Many HTTP clients let callers send arbitrary headers, and headers can never be trusted solely by name.
 
-**“Không có form input nên không có SQL injection.”** Bất kỳ giá trị nào được đưa vào SQL sai cách, bao gồm header, cookie, log và dữ liệu đã lưu, đều có thể là source.
+**"No form inputs means no SQL injection."** Any value passed into SQL improperly—including headers, cookies, logs, and stored data—can be a source.
 
-**“Proxy đã xác thực nên có thể nối header vào SQL.”** Xác thực nguồn header khác hoàn toàn với việc tách cú pháp SQL và dữ liệu.
+**"The proxy authenticated it, so we can concatenate the header into SQL."** Header source authentication is completely distinct from separating SQL syntax and data.
 
-**“Chỉ cần xóa dấu nháy đơn khỏi User-Agent.”** Blacklist phá dữ liệu hợp lệ và không thay thế cơ chế binding. Phải dùng parameterized API tại SQL sink.
+**"Just strip single quotes from User-Agent."** Blacklists corrupt valid data and do not replace binding. Use parameterized APIs at SQL sinks.
 
-**“Một lần INSERT an toàn sẽ làm dữ liệu trong log an toàn mãi mãi.”** Worker đọc lại header và ghép vào SQL mới vẫn có thể gây second-order injection.
+**"One safe INSERT makes data in logs safe forever."** Workers reading headers back and concatenating them into new SQL can still cause second-order injection.
 
-**“CORS chặn được SQL injection qua header.”** CORS chủ yếu kiểm soát quyền đọc/khởi tạo một số yêu cầu từ script trong trình duyệt theo origin; nó không bảo đảm mọi HTTP client bị chặn và không thay thế bảo vệ backend.
+**"CORS blocks SQL injection via headers."** CORS primarily governs cross-origin browser script requests and response reading; it does not block non-browser HTTP clients and does not replace backend protection.
 
-**“WAF kiểm tra header nên không cần sửa query.”** WAF là lớp hỗ trợ; nó có thể bỏ sót luồng nội bộ hoặc dạng input khác. Query vẫn cần binding.
+**"A WAF inspects headers so we don't need to fix the query."** WAFs are a supporting layer; they can miss internal flows or alternate encodings. Queries still need binding.
 
-**“SQL parameterization xử lý luôn quyền tenant.”** Binding bảo vệ cú pháp; authorization bảo vệ đối tượng và hành động. Cả hai đều cần thiết.
+**"SQL parameterization handles tenant permissions too."** Binding protects syntax; authorization protects objects and actions. Both are required.
 
-## 13. Checklist review endpoint có xử lý header
+## 13. Review Checklist for Endpoints Handling Headers
 
-1. **Header source:** field lấy từ HTTP request, proxy, middleware hay event nào? Có bị client tự khai không?
-2. **Trusted proxy:** các header forward được xóa/ghi đè/xác thực theo topology nào?
-3. **Parser:** giới hạn độ dài, duplicate header và canonicalization có nhất quán giữa gateway và app không?
-4. **SQL value:** mọi giá trị header khi đến SQL có được truyền qua driver binding không?
-5. **SQL structure:** có dùng raw header chọn tên cột/bảng, hướng sort hoặc SQL fragment không?
-6. **Stored procedure/ORM:** có đường SQL động trong procedure, query builder hay raw API không?
-7. **Second-order:** giá trị được lưu qua log/DB/queue rồi có worker nào tái dùng để dựng query không?
-8. **Authorization:** IP, tenant và user identity có lấy từ nguồn xác thực thay vì header tự khai không?
-9. **Least privilege:** tài khoản DB phục vụ log/báo cáo có quyền giới hạn không?
-10. **Output:** log và dashboard có encode nội dung header đúng ngữ cảnh khi hiển thị không?
-11. **Kiểm thử:** test ký tự đặc biệt, header dài, duplicate, thiếu header, tenant chéo và luồng worker chưa?
-12. **Quan sát:** audit, cảnh báo và đối soát có đủ giúp phát hiện và xác minh tác động không?
+1. **Header source:** which HTTP request, proxy, middleware, or event supplies the field? Can clients self-declare it?
+2. **Trusted proxies:** under which topology are forwarded headers stripped/overwritten/verified?
+3. **Parser:** are length limits, duplicate headers, and canonicalization consistent between gateway and app?
+4. **SQL values:** are all header values reaching SQL passed through driver binding?
+5. **SQL structure:** are raw headers used to pick column/table names, sort directions, or SQL fragments?
+6. **Stored procedures/ORMs:** are there dynamic SQL paths inside procedures, query builders, or raw APIs?
+7. **Second-order:** are values stored via logs/DB/queues later reused by workers to construct queries?
+8. **Authorization:** are IP, tenant, and user identity derived from verified sources rather than self-declared headers?
+9. **Least privilege:** do DB accounts serving logs/reports hold restricted permissions?
+10. **Output:** do logs and dashboards encode header content properly for context when displayed?
+11. **Testing:** have special characters, long headers, duplicates, missing headers, cross-tenant access, and worker flows been tested?
+12. **Observability:** are audits, alerts, and reconciliation sufficient to detect and verify impact?
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Check Questions
 
-**Câu 1.** Tại sao `User-Agent` có thể là nguồn SQL injection dù nó không xuất hiện trong query string hoặc body?
+**Question 1.** Why can `User-Agent` be a SQL injection source even though it does not appear in the query string or body?
 
-**Trả lời:** Vì giá trị header vẫn do client có thể kiểm soát. Nếu ứng dụng lấy nó làm SQL text qua phép nối chuỗi, SQL parser có thể hiểu nó thành cú pháp truy vấn.
+**Answer:** Because header values remain client-controllable. If the application turns them into SQL text via string concatenation, the SQL parser can interpret them as query syntax.
 
-**Câu 2.** Dùng prepared statement để ghi `Referer` vào bảng log đã đủ bảo đảm job báo cáo sau này an toàn chưa?
+**Question 2.** Is using a prepared statement to write `Referer` into a log table enough to keep a downstream reporting job safe?
 
-**Trả lời:** Chưa. Khi job đọc lại và dùng giá trị ở một SQL sink mới, nó phải tiếp tục binding hoặc dùng API truy vấn an toàn. Đây là trường hợp second-order SQL injection.
+**Answer:** No. When the job reads the value back and uses it at a new SQL sink, it must continue binding or using safe query APIs. This is second-order SQL injection.
 
-**Câu 3.** Vì sao không được tin `X-Forwarded-For` là IP thật của client chỉ vì request đi qua reverse proxy?
+**Question 3.** Why should `X-Forwarded-For` not be trusted as the client's real IP merely because the request passed through a reverse proxy?
 
-**Trả lời:** Client có thể gửi sẵn header này; độ tin cậy phụ thuộc cấu hình trusted proxy và cách các tầng xử lý chuỗi địa chỉ. Dù IP được xác định đúng, nó vẫn phải được bind khi truy vấn SQL.
+**Answer:** Clients can pre-populate this header; trustworthiness depends on trusted proxy configuration and how tiers process the address chain. Even when IP is accurately determined, it still must be bound in SQL queries.
 
-**Câu 4.** Có thể truyền header `X-Report-Column` vào placeholder để chọn tên cột không?
+**Question 4.** Can an `X-Report-Column` header be passed into a placeholder to select a column name?
 
-**Trả lời:** Placeholder thông thường dành cho value, không dành cho SQL identifier. Phải chọn tên cột từ allowlist hằng số do ứng dụng định nghĩa; kiểm tra quyền xem cột đó.
+**Answer:** Standard placeholders are for values, not SQL identifiers. Column names must come from an application-defined constant allowlist; verify permission to view that column.
 
-**Câu 5.** Một request có HTTP status 500 sau khi gửi header chứa dấu nháy. Điều này chứng minh SQL injection đã xảy ra chưa?
+**Question 5.** A request returns HTTP status 500 after sending a header containing a quote. Does this prove SQL injection occurred?
 
-**Trả lời:** Chưa. Lỗi có thể đến từ nhiều nguyên nhân. Cần xem code path, cơ chế query execution, log và trạng thái trong môi trường kiểm thử được phép. Đồng thời không được cho rằng status 200 hoặc 403 chứng minh tuyệt đối không có side effect.
+**Answer:** No. Errors can stem from many causes. Inspect code paths, query execution mechanisms, logs, and state in an authorized test environment. Conversely, never assume status 200 or 403 proves zero side effects occurred.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**HTTP header là một nguồn dữ liệu, không phải một quyền điều khiển SQL.** `User-Agent`, `Referer`, `X-Forwarded-For`, `X-Request-ID` và các header tùy biến có thể đi vào query trực tiếp hoặc qua hệ thống log, queue và analytics. Dù header do client gửi hay được proxy chuyển tiếp, **giá trị dùng trong SQL phải tách khỏi cú pháp bằng parameter binding**.
+**HTTP headers are a data source, not authority to control SQL.** `User-Agent`, `Referer`, `X-Forwarded-For`, `X-Request-ID`, and custom headers can enter queries directly or via log, queue, and analytics pipelines. Whether sent by clients or forwarded by proxies, **values used in SQL must be kept separate from syntax via parameter binding**.
 
-Phòng vệ hiệu quả cần đi cùng kiểm tra schema và trust boundary, allowlist cho SQL identifier, authorization theo actor/tenant/target, quyền database tối thiểu, bảo vệ lại dữ liệu khi tái sử dụng ở sink mới và kiểm thử cả kết quả lẫn tác động trạng thái. Đừng nhầm SQL injection qua header với HTTP header injection hoặc header spoofing: các lỗi có thể phối hợp, nhưng **mỗi ranh giới cần cơ chế bảo vệ riêng**.
+Effective defense requires pairing this with schema and trust-boundary checks, allowlists for SQL identifiers, actor/tenant/target authorization, least-privilege database roles, re-protecting data when reused at new sinks, and testing both results and state effects. Never confuse SQL injection via headers with HTTP header injection or header spoofing: the flaws can combine, yet **each boundary requires its own protection mechanism**.

@@ -1,387 +1,387 @@
-# Action plan trong Remediation: Từ phát hiện bảo mật đến khắc phục có bằng chứng
+# Action Plan in Remediation: From Security Findings to Evidence-Backed Fixes
 
-Một cuộc kiểm toán phát hiện nhóm quản trị cloud có quyền truy cập quá rộng. Nhóm kỹ thuật mở ticket “giảm quyền IAM” và đặt trạng thái *In progress*. Ba tuần sau, ticket được đóng với ghi chú “đã điều chỉnh cấu hình”. Tuy nhiên, vẫn còn một service account giữ quyền cũ, ứng dụng phụ thuộc vào quyền đó chưa được kiểm thử và không ai xác nhận rằng rủi ro ban đầu đã giảm. **Có ticket và có thay đổi không đồng nghĩa remediation đã hoàn tất**.
+An audit discovered that a cloud administrator group had overly broad access permissions. The engineering team opened a ticket "reduce IAM permissions" and set its status to *In progress*. Three weeks later, the ticket was closed with the note "configuration adjusted." However, a service account still retained the old permissions, the application depending on those permissions was never tested, and no one confirmed that the original risk was reduced. **Having a ticket and making a change does not mean remediation is complete.**
 
-**Action plan** (kế hoạch hành động khắc phục) là bản kế hoạch có cấu trúc chuyển một **finding, control gap hoặc rủi ro đã xác định** thành những hành động có người sở hữu, thứ tự thực hiện, nguồn lực, thời hạn, điều kiện an toàn, tiêu chí nghiệm thu và bằng chứng kiểm chứng. Một action plan tốt cho biết **phải thay đổi điều gì, tại sao, ai chịu trách nhiệm, khi nào, phụ thuộc vào đâu, chứng minh thành công bằng cách nào và làm gì nếu kế hoạch không đạt**.
+An **action plan** (remediation action plan) is a structured plan that converts an **identified finding, control gap, or risk** into owned actions with execution order, resources, deadlines, safety conditions, acceptance criteria, and verification evidence. A good action plan specifies **what must change, why, who is accountable, when, what it depends on, how success is proven, and what to do if the plan fails**.
 
-Trong chương **Remediation** của module **SECURITY_SECURITY_ASSURANCE**, action plan là cầu nối giữa đánh giá rủi ro, security controls, kiểm thử, audit và việc xử lý phát hiện. Mục tiêu của chương trình assurance không phải chỉ tăng tỷ lệ ticket đóng mà là **chứng minh được rằng các thiếu sót ảnh hưởng mục tiêu bảo mật đã được xử lý hoặc được quản trị rủi ro một cách minh bạch** trong suốt quá trình phát triển và vận hành.
+In the **Remediation** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the action plan bridges risk assessment, security controls, testing, auditing, and finding resolution. The goal of an assurance program is not merely increasing ticket closure rates, but **demonstrating that deficiencies affecting security objectives have been remediated or transparently risk-governed** throughout development and operations.
 
-Sau bài học, người học có thể lập kế hoạch hành động khắc phục theo mức rủi ro, phân tích nguyên nhân gốc, phân nhỏ công việc và xác định trách nhiệm, xây dựng tiêu chí hoàn thành có thể kiểm tra, quản lý dependencies và control bù trừ, thu thập bằng chứng retest, báo cáo tiến độ và đóng finding có căn cứ.
+After this lesson, learners can build risk-based remediation action plans, conduct root cause analysis, break down work and define accountability, establish testable completion criteria, manage dependencies and compensating controls, collect retest evidence, report progress, and close findings on solid grounds.
 
-## 1. Vai trò của Action plan trong vòng đời Remediation
+## 1. Role of the Action Plan in the Remediation Lifecycle
 
-Một vấn đề bảo mật có thể được phát hiện từ kiểm thử xâm nhập, đánh giá cấu hình, threat modeling, vulnerability scanning, incident response, audit, rà soát tuân thủ, đánh giá nhà cung cấp hoặc phản ánh từ người dùng. Các nguồn này có cách biểu đạt khác nhau, nhưng đều cần biến **quan sát ban đầu** thành **quyết định xử lý được theo dõi**.
+A security issue may be detected via penetration testing, configuration review, threat modeling, vulnerability scanning, incident response, auditing, compliance review, vendor assessment, or user reports. These sources express findings differently, yet all must turn an **initial observation** into a **tracked treatment decision**.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn phát hiện: audit / scan / incident / review"] --> B["Xác minh finding và phạm vi ảnh hưởng"]
-    B --> C["Đánh giá rủi ro, nghĩa vụ và mức ưu tiên"]
-    C --> D["Phân tích nguyên nhân gốc"]
-    D --> E["Thiết kế action plan + trách nhiệm + mốc"]
-    E --> F["Mitigation tạm và thay đổi có kiểm soát"]
-    F --> G["Triển khai hành động và ghi bằng chứng"]
-    G --> H["Retest độc lập theo tiêu chí"]
-    H --> I{"Đã xử lý được nguyên nhân và rủi ro?"}
-    I -->|Chưa| J["Mở lại finding / điều chỉnh kế hoạch"]
+    A["Detection source: audit / scan / incident / review"] --> B["Verify finding and impact scope"]
+    B --> C["Assess risk, obligations, and priority"]
+    C --> D["Root cause analysis"]
+    D --> E["Design action plan + accountability + milestones"]
+    E --> F["Interim mitigation and controlled changes"]
+    F --> G["Execute actions and record evidence"]
+    G --> H["Independent retest against criteria"]
+    H --> I{"Root cause and risk addressed?"}
+    I -->|No| J["Reopen finding / adjust plan"]
     J --> E
-    I -->|Đạt| K["Owner nghiệm thu, lưu evidence, đóng"]
-    K --> L["Giám sát tái diễn và cải tiến controls"]
+    I -->|Yes| K["Owner sign-off, store evidence, close"]
+    K --> L["Monitor recurrence and improve controls"]
 ~~~
 
-### Phân biệt những hồ sơ liên quan
+### Distinguishing Related Records
 
-| Hồ sơ | Đóng vai trò gì? | Không nên nhầm với |
+| Record | What Role Does It Play? | Do Not Confuse With |
 |---|---|---|
-| **Finding / issue record** | Ghi nhận sự không phù hợp, điều kiện quan sát, bằng chứng, tác động và scope. | Hành động đã làm hoặc kế hoạch chi tiết. |
-| **Risk assessment** | Đánh giá kịch bản đe dọa, mức tác động, khả năng, rủi ro trước và sau xử lý. | Câu trả lời “đã sửa hay chưa” nếu chưa kiểm chứng. |
-| **Action plan** | Mô tả **các bước cụ thể** để giảm/loại bỏ vấn đề, owner, lịch, điều kiện kiểm tra. | Ticket chỉ chứa tên công việc và deadline. |
-| **Corrective action** | Xử lý nguyên nhân của sự không phù hợp để ngăn tái diễn theo phạm vi. | Sửa triệu chứng tức thời mà không giải quyết root cause. |
-| **Containment / mitigation** | Giảm phơi nhiễm trong lúc chưa sửa triệt để. | Bằng chứng control gốc đã hoạt động đúng. |
-| **Compensating control** | Biện pháp thay thế giảm rủi ro cho mục tiêu đang chưa được đáp ứng. | Ngoại lệ được chấp thuận tự động hoặc phép thử PASS của control gốc. |
-| **Exception / risk acceptance** | Quyết định quản trị đối với rủi ro còn lại trong quyền hạn và thời hạn cụ thể. | Chứng nhận tuân thủ nghĩa vụ pháp luật hoặc hợp đồng. |
-| **Change record / deployment** | Ghi nhận thay đổi kỹ thuật, phê duyệt, triển khai, kết quả và rollback. | Retest độc lập rằng finding đã được xử lý trên mọi đối tượng. |
-| **Retest / closure record** | Chứng minh tiêu chí sửa đã đạt, gắn approval và evidence. | Ghi chú “done” của người tự triển khai. |
+| **Finding / issue record** | Records the nonconformity, observed condition, evidence, impact, and scope. | Actions already taken or the detailed plan. |
+| **Risk assessment** | Evaluates threat scenarios, impact, likelihood, pre- and post-treatment risk. | The answer to "is it fixed?" if unverified. |
+| **Action plan** | Describes **specific steps** to reduce/eliminate the issue, owners, schedule, verification conditions. | A ticket containing only a task title and deadline. |
+| **Corrective action** | Addresses the cause of the nonconformity to prevent recurrence within scope. | Fixing immediate symptoms without resolving the root cause. |
+| **Containment / mitigation** | Reduces exposure while a thorough fix is not yet in place. | Evidence that the original control is functioning properly. |
+| **Compensating control** | Alternative measure reducing risk for an unmet objective. | Automatically approved exception or PASS on the original control test. |
+| **Exception / risk acceptance** | Governance decision on residual risk within specific authority and duration. | Certification of compliance with legal or contractual obligations. |
+| **Change record / deployment** | Records technical changes, approvals, deployment, outcomes, and rollback. | Independent retesting that the finding is resolved across all targets. |
+| **Retest / closure record** | Proves fix criteria are met, attaching approvals and evidence. | A "done" comment from the self-implementer. |
 
-Kế hoạch hành động có thể tham chiếu các hồ sơ này bằng ID ổn định; không cần nhồi mọi dữ liệu thô vào một ticket. Cần giữ khả năng **truy ngược** từ một quyết định đóng finding đến yêu cầu gốc và evidence của lần kiểm tra sau cùng.
+The action plan can reference these records by stable IDs; there is no need to cram all raw data into one ticket. Maintain **traceability** from a finding closure decision back to the original requirement and the latest verification evidence.
 
-## 2. Khi nào một finding đủ điều kiện để lập Action plan?
+## 2. When Is a Finding Ready for an Action Plan?
 
-Đầu vào yếu sẽ dẫn đến kế hoạch khó thực thi. Trước khi giao việc, cần xác định finding thực sự tồn tại và có phạm vi rõ.
+Weak inputs lead to hard-to-execute plans. Before assigning work, confirm the finding genuinely exists and has clear scope.
 
-### 2.1. Các trường tối thiểu của finding đầu vào
+### 2.1. Minimum Input Fields of a Finding
 
-| Thuộc tính | Câu hỏi xác minh | Ví dụ |
+| Attribute | Verification Question | Example |
 |---|---|---|
-| **Finding ID và nguồn** | Ai phát hiện, khi nào, bằng phương pháp nào? | F-IAM-017 từ access review quý. |
-| **Requirement/control ID** | Tiêu chí mong đợi nào không được đáp ứng? | IAM-PRIV-01: role đặc quyền theo least privilege. |
-| **Quan sát thực tế** | Cấu hình/hành vi nào vi phạm, có bằng chứng truy xuất được? | Role wildcard action trên 4 principal. |
-| **Asset và owner** | Account, cluster, service, vùng, dữ liệu và người chịu trách nhiệm nào? | Production cloud account A, service thanh toán. |
-| **Mốc thời gian** | Finding là trạng thái tại thời điểm nào hay trong kỳ nào? | Snapshot ngày T và lịch sử cấp quyền tháng trước. |
-| **Kịch bản rủi ro** | Nếu chưa xử lý thì có thể gây thiệt hại gì? | Credential bị lộ dẫn đến thao tác vượt chức năng. |
-| **Impact và priority** | Độ nhạy dữ liệu, exposure, điều kiện khai thác và mức ưu tiên? | Rủi ro cao do tài khoản có quyền write production. |
-| **Độ chắc chắn** | Dữ liệu đủ để kết luận FAIL hay chỉ INCONCLUSIVE? | Scanner báo nghi vấn, chưa có runtime test. |
-| **Điểm cần xác minh thêm** | Asset ngoài scope, đường bypass hoặc bằng chứng thiếu? | Chưa đối chiếu service account vừa tạo. |
+| **Finding ID and source** | Who detected it, when, and by what method? | F-IAM-017 from quarterly access review. |
+| **Requirement/control ID** | Which expected criterion is not met? | IAM-PRIV-01: privileged roles follow least privilege. |
+| **Actual observation** | Which config/behavior violates it, with retrievable evidence? | Wildcard action role on 4 principals. |
+| **Asset and owner** | Which account, cluster, service, region, data, and accountable person? | Production cloud account A, payment service. |
+| **Timeframe** | Is the finding a point-in-time snapshot or period-based? | Snapshot on day T and prior month grant history. |
+| **Risk scenario** | What damage can occur if left unaddressed? | Compromised credential leads to out-of-scope operations. |
+| **Impact and priority** | Data sensitivity, exposure, exploitability, and priority level? | High risk because account has production write access. |
+| **Confidence level** | Is data sufficient to conclude FAIL or only INCONCLUSIVE? | Scanner flags suspicion, no runtime test yet. |
+| **Items needing further check** | Out-of-scope assets, bypass paths, or missing evidence? | Newly created service account not yet reconciled. |
 
-### 2.2. Không biến “thiếu bằng chứng” thành “đã xác nhận sai cấu hình”
+### 2.2. Do Not Turn "Missing Evidence" into "Confirmed Misconfiguration"
 
-Giả sử một scanner không có quyền đọc một region. Kết quả assessment có thể **INCONCLUSIVE** về cấu hình region đó. Kế hoạch hành động ban đầu cần sửa quyền collector và xác minh trạng thái, chứ không được tự khẳng định “logging bị tắt” khi chưa có dữ liệu.
+Suppose a scanner lacks permission to read one region. The assessment verdict for that region's configuration may be **INCONCLUSIVE**. The initial action plan needs to fix collector permissions and verify state, rather than asserting "logging is disabled" without data.
 
-Ngược lại, nếu có bằng chứng log không được gửi tới SIEM, đã có cơ sở mở remediation về pipeline. **Phân biệt vấn đề kỹ thuật và khoảng trống evidence** sẽ giúp chọn đúng hành động và không lãng phí nguồn lực.
+Conversely, if evidence shows logs are not reaching the SIEM, there is grounds to open pipeline remediation. **Distinguishing technical issues from evidence gaps** helps select the right action and avoid wasting resources.
 
-### 2.3. Giữ source và version
+### 2.3. Preserve Sources and Versions
 
-Gắn link tới raw evidence, asset inventory, chính sách và kết quả kiểm thử có mốc thời gian. Nếu báo cáo scan được cập nhật hoặc finding bị đổi severity, cần giữ version và lý do. Tránh tham chiếu tới “latest.csv” vì nội dung có thể đã đổi trước khi auditor kiểm chứng.
+Link to raw evidence, asset inventories, policies, and timestamped test results. If a scan report is updated or finding severity changes, preserve versions and rationale. Avoid pointing to "latest.csv" because its contents may change before an auditor verifies it.
 
-## 3. Từ Finding đến Problem statement đo được
+## 3. From Finding to Measurable Problem Statement
 
-Kế hoạch thường thất bại khi phát biểu vấn đề mơ hồ: “cải thiện logging”, “tăng bảo mật cloud”, “rà soát quyền truy cập”. Mỗi action plan nên bắt đầu bằng một **problem statement** mô tả **điều kiện hiện tại, điều kiện mong đợi, khoảng lệch và ảnh hưởng**.
+Plans often fail when the problem is stated vaguely: "improve logging," "increase cloud security," "review access permissions." Every action plan should start with a **problem statement** describing **current condition, expected condition, gap, and impact**.
 
-Ví dụ:
+Example:
 
-> “Trong 12 production accounts thuộc scope, 3 account chưa chuyển được control-plane audit events đến kho log tập trung. Điều này vi phạm control LOG-COV-01 và làm giảm khả năng điều tra thay đổi IAM. Trong 3 account, 1 account chưa có quyền connector và 2 account có rule route sai. Mục tiêu khắc phục là mọi account trong inventory gửi được synthetic event tới đích và pipeline cảnh báo khi đường truyền bị lỗi.”
+> "Across 12 in-scope production accounts, 3 accounts fail to forward control-plane audit events to the central log store. This violates control LOG-COV-01 and degrades IAM change investigation capability. Of the 3 accounts, 1 lacks connector permissions and 2 have misconfigured routing rules. The remediation target is for every account in the inventory to deliver synthetic events to the destination and for the pipeline to alert if transport fails."
 
-### 3.1. Viết mục tiêu thành công theo SMART
+### 3.1. Writing Success Objectives with SMART
 
-Một mục tiêu hữu ích thường:
+A useful objective is typically:
 
-- **Specific:** nói rõ control, tài sản và chức năng cần đạt.
-- **Measurable:** có phép thử, ngưỡng và bằng chứng rõ.
-- **Achievable:** dựa vào năng lực kỹ thuật/nguồn lực, nhưng không hạ tiêu chí an toàn để cho dễ đạt.
-- **Relevant:** liên kết rủi ro và security objective, không chỉ cosmetic change.
-- **Time-bound:** có deadline và mốc kiểm tra, đáp ứng risk tolerance/nghĩa vụ áp dụng.
+- **Specific:** states exact controls, assets, and capabilities to achieve.
+- **Measurable:** defines clear tests, thresholds, and evidence.
+- **Achievable:** grounded in technical/resource capacity, without lowering safety standards just to pass easily.
+- **Relevant:** tied to risk and security objectives, not merely cosmetic changes.
+- **Time-bound:** has deadlines and checkpoints meeting risk tolerance/applicable obligations.
 
-**Không nên viết:** “Khắc phục các vấn đề IAM sớm nhất có thể.”
+**Do not write:** "Fix IAM issues as soon as possible."
 
-**Nên viết:** “Trước mốc được risk owner phê duyệt, loại bỏ quyền ghi ngoài phạm vi công việc khỏi 4 principal thuộc finding F-IAM-017; xác minh lại effective permissions và quyền truy cập ứng dụng trên toàn bộ principal; kiểm thử rằng thao tác không được phép bị từ chối và luồng nghiệp vụ hợp lệ không gián đoạn; lưu test run, policy version và reviewer sign-off.”
+**Do write:** "Before the milestone approved by the risk owner, remove out-of-scope write permissions from the 4 principals in finding F-IAM-017; re-verify effective permissions and application access across all principals; test that unauthorized operations are denied and legitimate business flows are uninterrupted; retain test runs, policy versions, and reviewer sign-off."
 
-### 3.2. Định nghĩa acceptance criteria độc lập với thao tác
+### 3.2. Define Acceptance Criteria Independently of Actions
 
-“Hạ version thư viện”, “bật WAF rule”, “tạo PR” hay “merge cấu hình” chỉ là **hành động**. Acceptance criteria phải nói về **kết quả có thể quan sát**:
+"Downgrade library version," "enable WAF rule," "open PR," or "merge config" are merely **actions**. Acceptance criteria must describe **observable outcomes**:
 
-- Toàn bộ asset được áp dụng bản sửa.
-- Đường tấn công/điều kiện sai đã được kiểm thử không còn hoặc rủi ro được giảm theo mục tiêu.
-- Control bảo mật vẫn hoạt động và không tạo lỗi nghiệp vụ không chấp nhận được.
-- Có nguồn evidence, thời gian, scope và reviewer.
-- Không còn ngoại lệ chưa giải quyết ngoài quyết định được phê duyệt.
+- All affected assets have the fix applied.
+- Attack paths/faulty conditions are tested and eliminated, or risk is reduced per target.
+- Security controls remain operational without unacceptable business errors.
+- Evidence includes source, timestamp, scope, and reviewer.
+- No unresolved exceptions remain outside approved decisions.
 
-Không định nghĩa tiêu chí closure theo việc ticket chuyển trạng thái “Resolved”.
+Do not define closure criteria by the ticket moving to "Resolved."
 
-## 4. Phân tích nguyên nhân gốc (Root Cause Analysis)
+## 4. Root Cause Analysis (RCA)
 
-**Root Cause Analysis (RCA)** giúp chuyển từ sửa hiện tượng sang ngăn lỗi tái diễn. Một finding có thể có nhiều nguyên nhân thuộc code, kiến trúc, quy trình, con người, permission hoặc công cụ.
+**Root Cause Analysis (RCA)** shifts effort from fixing symptoms to preventing recurrence. A finding can have multiple causes spanning code, architecture, process, people, permissions, or tooling.
 
-### 4.1. Kỹ thuật 5 Whys có kiểm chứng
+### 4.1. Evidence-Checked 5 Whys Technique
 
-Ví dụ: “Một object storage bucket production bị truy cập công khai trái chính sách.”
+Example: "A production object storage bucket is publicly accessible against policy."
 
-| Câu hỏi | Trả lời sơ bộ | Bằng chứng cần xác minh |
+| Question | Preliminary Answer | Evidence to Verify |
 |---|---|---|
-| Vì sao bucket public? | Policy cho phép principal ẩn danh truy cập một số object. | Effective bucket policy, access-control configuration. |
-| Vì sao policy được áp dụng? | Pipeline triển khai sử dụng template cũ. | IaC commit, deployment history, template version. |
-| Vì sao template cũ còn sử dụng? | Repo không bắt buộc kiểm tra policy theo tổ chức. | CI/CD configuration, PR history, policy test. |
-| Vì sao kiểm soát phát hiện không chặn? | Rule posture quét bucket hằng tuần; alert không tới owner. | Scanner schedule, alert route, ticket timeline. |
-| Vì sao chưa có owner nhận? | Inventory thiếu mapping giữa bucket và service owner. | Asset inventory, ownership register. |
+| Why is the bucket public? | Policy permits anonymous principals to read certain objects. | Effective bucket policy, access-control configuration. |
+| Why was that policy applied? | Deployment pipeline used an outdated template. | IaC commit, deployment history, template version. |
+| Why is the outdated template still used? | Repository does not enforce organization policy checks. | CI/CD configuration, PR history, policy tests. |
+| Why didn't detective controls stop it? | Posture rule scans buckets weekly; alerts do not reach the owner. | Scanner schedule, alert routing, ticket timeline. |
+| Why did no owner pick it up? | Inventory lacks mapping between buckets and service owners. | Asset inventory, ownership register. |
 
-Kết luận hợp lý thường là **đa nguyên nhân**: policy sai, thiếu guardrail trước triển khai, detection chậm và ownership gap. Kế hoạch chỉ thay bucket policy hôm nay có thể sửa triệu chứng nhưng bucket tương tự sẽ xuất hiện ở lần deploy sau.
+A reasonable conclusion is typically **multi-causal**: wrong policy, missing pre-deploy guardrails, slow detection, and ownership gaps. A plan that only alters the bucket policy today fixes the symptom, while similar buckets will appear on the next deploy.
 
-**Cảnh báo:** 5 Whys không phải phép chứng minh nguyên nhân. Mỗi “vì sao” là giả thuyết cần test hoặc nguồn xác thực. Dừng khi đã tìm được những nguyên nhân có thể hành động và giải thích được đường dẫn đến failure; không ép một chuỗi tuyến tính nếu thực tế có nhiều nhánh.
+**Warning:** 5 Whys is not proof of causation. Each "why" is a hypothesis needing tests or authoritative sources. Stop once you find actionable causes explaining the path to failure; do not force a linear chain when reality branches.
 
-### 4.2. Nhóm nguyên nhân thường gặp
+### 4.2. Common Cause Categories
 
-- **Thiết kế:** thiếu trust boundary, security requirement hoặc biện pháp thực thi phù hợp.
-- **Cấu hình:** drift, sai policy, mặc định không an toàn, thay đổi trực tiếp ngoài IaC.
-- **Phát triển:** thiếu validation, review, tests, dependency/secret management.
-- **Vận hành:** thiếu owner, lịch patch, offboarding, change gate, runbook.
-- **Quan sát:** telemetry thiếu, alert routing sai, không có kiểm thử end-to-end.
-- **Quản trị:** thẩm quyền mơ hồ, ngưỡng rủi ro thiếu, exception kéo dài, vendor thiếu bằng chứng.
-- **Phụ thuộc:** sản phẩm không hỗ trợ tính năng, nhà cung cấp chậm sửa, chain/subprocessor chưa rõ.
+- **Design:** missing trust boundaries, security requirements, or proper enforcement mechanisms.
+- **Configuration:** drift, wrong policy, insecure defaults, manual out-of-band changes outside IaC.
+- **Development:** missing validation, reviews, tests, dependency/secret management.
+- **Operations:** missing owner, patch schedule, offboarding, change gate, runbooks.
+- **Observability:** missing telemetry, wrong alert routing, lack of end-to-end testing.
+- **Governance:** ambiguous authority, missing risk thresholds, prolonged exceptions, missing vendor evidence.
+- **Dependencies:** product lacks feature support, vendor slow to patch, unclear subprocessor chain.
 
-Một action plan trưởng thành thường có **quick containment**, **permanent technical fix**, **systemic preventive action** và **verification**; không nhất thiết phải có bốn ticket riêng nhưng phải theo dõi rõ.
+A mature action plan typically includes **quick containment**, **permanent technical fix**, **systemic preventive action**, and **verification**; four separate tickets are not mandatory, but tracking must remain clear.
 
-## 5. Đánh giá ưu tiên theo rủi ro, không chỉ theo nhãn severity
+## 5. Risk-Based Prioritization, Not Just Severity Labels
 
-Severity của scanner hoặc audit là đầu vào, không phải toàn bộ quyết định. Cần xét **tác động kinh doanh, khả năng khai thác, exposure, dữ liệu, control bù trừ, ràng buộc pháp lý/hợp đồng và thời gian rủi ro tồn tại**.
+Scanner or audit severity is an input, not the whole decision. Consider **business impact, exploitability, exposure, data sensitivity, compensating controls, legal/contractual constraints, and duration of risk existence**.
 
-### 5.1. Thang ưu tiên minh họa
+### 5.1. Illustrative Priority Scale
 
-| Tình huống | Ví dụ | Hướng ưu tiên |
+| Situation | Example | Prioritization Approach |
 |---|---|---|
-| **Nguy cơ đang diễn ra hoặc có bằng chứng xâm nhập** | Credential sản xuất bị lộ và đang bị dùng trái phép. | Kích hoạt incident response/containment ngay theo playbook; action plan xử lý hậu quả và nguyên nhân song song. |
-| **Rủi ro nghiêm trọng dễ khai thác** | Lỗi authorization ở API public chứa dữ liệu nhạy cảm. | Ưu tiên cao, giảm phơi nhiễm ngay, xác định deadline từ risk policy và nghĩa vụ áp dụng. |
-| **Vulnerability có điều kiện khai thác hạn chế** | Lỗi trong service nội bộ có segmentation và quyền chặt. | Đánh giá exposure thực, lập kế hoạch vá và test đường tấn công. |
-| **Nonconformity quy trình** | Access review trễ ở nhóm tài khoản ít quyền. | Có owner, kiểm chứng phạm vi, đánh giá tác động và deadline phù hợp. |
-| **Evidence gap** | Không thể chứng minh vài account có logging vì collector thiếu quyền. | Sửa đường bằng chứng nhanh để xác định trạng thái control; không tự báo an toàn. |
-| **Yêu cầu bên ngoài có thời hạn** | Hợp đồng yêu cầu khắc phục trong một thời hạn xác định. | Theo dõi đồng thời mức rủi ro và nghĩa vụ, escalate nếu không thể đáp ứng. |
+| **Ongoing threat or signs of compromise** | Production credential leaked and being used without authorization. | Trigger incident response/containment immediately per playbook; run consequence and root-cause action plans in parallel. |
+| **Severe easily exploitable risk** | Authorization flaw on a public API holding sensitive data. | High priority, reduce exposure immediately, set deadline from risk policy and applicable obligations. |
+| **Vulnerability with constrained exploitation conditions** | Flaw in internal service with segmentation and tight permissions. | Assess real exposure, schedule patching, and test attack path. |
+| **Process nonconformity** | Delayed access review on a low-privilege account group. | Assign owner, verify scope, assess impact, and set appropriate deadline. |
+| **Evidence gap** | Unable to prove logging on a few accounts because collector lacks permissions. | Fix evidence path quickly to determine control state; do not self-report safe. |
+| **Time-bound external requirement** | Contract mandates remediation within a specific timeframe. | Track both risk level and obligation simultaneously; escalate if unreachable. |
 
-**Không có SLA sửa lỗi phổ quát** cho mọi tổ chức hoặc mọi framework. Mốc trong kế hoạch phải xuất phát từ chính sách đã được phê duyệt, risk appetite, yêu cầu pháp lý/hợp đồng, khả năng vận hành và dữ kiện thực tế. Deadline khó đạt không phải lý do âm thầm giảm severity.
+**There is no universal remediation SLA** for every organization or framework. Plan milestones must derive from approved policies, risk appetite, legal/contractual requirements, operational capacity, and real facts. A hard-to-meet deadline is no excuse to quietly lower severity.
 
-### 5.2. Công thức risk ranking chỉ là công cụ hỗ trợ
+### 5.2. Risk Ranking Formulas Are Decision Aids Only
 
-Tổ chức có thể dùng hệ thống scoring nội bộ gồm criticality, exposure, exploitability, likelihood và impact. Nhưng không nên cộng/trừ điểm mơ hồ rồi coi con số là sự thật khách quan. Cần lưu **căn cứ từng yếu tố** và cơ chế override có thẩm quyền cho các tình huống như attack đang diễn ra, dữ liệu đặc biệt nhạy cảm hoặc nghĩa vụ bắt buộc.
+Organizations may use internal scoring systems combining criticality, exposure, exploitability, likelihood, and impact. However, do not add/subtract vague points and treat the number as objective truth. Record **per-factor rationale** and authorized override mechanisms for cases like active attacks, highly sensitive data, or mandatory obligations.
 
-### 5.3. Tách ba loại hạn
+### 5.3. Separate Three Deadlines
 
-- **Mitigation deadline:** thời điểm cần giảm phơi nhiễm tạm thời.
-- **Permanent remediation deadline:** thời điểm nguyên nhân được sửa.
-- **Evidence/retest deadline:** thời điểm bằng chứng chứng minh kết quả phải được hoàn tất và review.
+- **Mitigation deadline:** when interim exposure must be reduced.
+- **Permanent remediation deadline:** when the root cause must be fixed.
+- **Evidence/retest deadline:** when verification evidence must be completed and reviewed.
 
-Một thay đổi deploy trước deadline nhưng chưa retest không tự động đạt trạng thái **Verified Closed**.
+A change deployed before the deadline but not yet retested does not automatically reach **Verified Closed**.
 
-## 6. Chọn phương án xử lý và ranh giới quyền quyết định
+## 6. Choosing Treatment Options and Authority Boundaries
 
-Một finding có thể được xử lý bằng nhiều quyết định, với mức bảo đảm khác nhau:
+A finding may be addressed via multiple decisions with varying levels of assurance:
 
-| Phương án | Ví dụ | Bằng chứng cần có |
+| Option | Example | Required Evidence |
 |---|---|---|
-| **Remediate / fix** | Sửa lỗ hổng code, thu hồi quyền, thay cấu hình. | Source diff/change record, deploy evidence, test control gốc đạt. |
-| **Mitigate tạm thời** | WAF, segmentation, tắt endpoint, hạn chế dữ liệu. | Test biện pháp tạm, monitoring và kế hoạch sửa triệt để. |
-| **Avoid** | Ngừng chức năng hoặc decommission asset sinh rủi ro. | Chứng cứ ngừng đường truy cập, tắt dependency, xóa/quản trị dữ liệu. |
-| **Transfer/share một phần rủi ro** | Hợp đồng hỗ trợ, bảo hiểm hoặc giao nhiệm vụ cho vendor. | Phân chia trách nhiệm và năng lực thực tế; không được coi trách nhiệm bảo mật biến mất. |
-| **Accept theo thẩm quyền** | Tiếp tục vận hành một ngoại lệ nội bộ có thời hạn. | Risk assessment, owner, approval, điều kiện, expiry và cơ chế giám sát. |
-| **Investigate further** | Phép quét có khả năng false positive hoặc thiếu chứng cứ. | Test bổ sung, dữ liệu và quyết định có căn cứ. |
+| **Remediate / fix** | Patch code flaw, revoke permissions, change configuration. | Source diff/change record, deploy evidence, original control test passes. |
+| **Temporary mitigate** | WAF, segmentation, disable endpoint, limit data. | Interim measure test, monitoring, and plan for thorough fix. |
+| **Avoid** | Retire feature or decommission risk-generating asset. | Proof access path closed, dependencies off, data deleted/governed. |
+| **Transfer/share partial risk** | Support contract, insurance, or vendor assignment. | Responsibility split and real capability; security accountability does not vanish. |
+| **Accept under authority** | Continue operating a time-bound internal exception. | Risk assessment, owner, approval, conditions, expiry, and monitoring. |
+| **Investigate further** | Scan finding may be false positive or lacks evidence. | Supplemental testing, data, and justified decision. |
 
-**Risk acceptance không tương đương remediation thành công.** Nếu một finding vẫn tồn tại nhưng rủi ro được chấp nhận, cần đóng/đưa trạng thái theo quy trình governance với nhãn khác **Verified Fixed**. Phải giữ rõ **control gốc có đáp ứng hay không**. Cơ chế chấp nhận rủi ro nội bộ không tự miễn nghĩa vụ pháp luật, hợp đồng hoặc yêu cầu chương trình đánh giá bên ngoài.
+**Risk acceptance is not equivalent to successful remediation.** If a finding persists while risk is accepted, close/transition it via governance with a label distinct from **Verified Fixed**. Clearly preserve **whether the original control is satisfied**. Internal risk acceptance does not automatically waive laws, contracts, or external assessment program rules.
 
-## 7. Chia Action plan thành các gói công việc có thể thực thi
+## 7. Breaking the Action Plan into Executable Work Packages
 
-Một kế hoạch lớn nên chia thành **work packages** hoặc action items độc lập có kết quả và owner rõ. Từng action cần đủ nhỏ để quan sát tiến độ nhưng không bị chia vụn khiến nghiệm thu khó liên kết mục tiêu bảo mật.
+A large plan should split into independent **work packages** or action items with clear deliverables and owners. Each action should be small enough to observe progress without fragmenting so much that acceptance becomes disconnected from the security objective.
 
-### 7.1. Bộ trường tối thiểu cho mỗi action
+### 7.1. Minimum Fields for Each Action
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| **action_id** | Định danh duy nhất, liên kết finding và parent plan. | ACT-IAM-017-02. |
+| **action_id** | Unique ID linked to finding and parent plan. | ACT-IAM-017-02. |
 | **action_type** | Containment, corrective, preventive, detection, verification. | Corrective. |
-| **owner** | Người/nhóm chịu trách nhiệm thực hiện, không phải người “theo dõi chung”. | Platform IAM Engineer. |
-| **accountable** | Người chịu trách nhiệm cuối về kết quả và nguồn lực. | Identity Security Owner. |
-| **scope** | Asset, account, vùng, repo, dữ liệu hoặc role chịu tác động. | 4 production principals. |
-| **task / deliverable** | Hành động cụ thể và output mong đợi. | Giảm action wildcard theo role mapping. |
-| **dependencies** | Công việc phải hoàn tất trước và lý do. | Inventory effective permissions được chốt. |
-| **deadline và milestone** | Mốc cụ thể, có thể kiểm tra. | PR approved, staged deploy, production deploy, retest. |
-| **acceptance criteria** | Điều kiện đạt với phương pháp đo. | Không còn quyền vượt scope; nghiệp vụ smoke test PASS. |
-| **evidence required** | File, run ID, query, change, log và reviewer link cần thu. | Effective policy export + test deny/allow. |
-| **status và blocker** | Trạng thái có quy tắc chuyển, nguyên nhân trễ và escalation. | BLOCKED_BY_VENDOR hoặc TESTING. |
-| **rollback/contingency** | Cách xử lý khi thay đổi tạo lỗi không chấp nhận. | Khôi phục policy bản trước có kiểm soát, giữ mitigation. |
+| **owner** | Person/team accountable for execution, not a "general observer." | Platform IAM Engineer. |
+| **accountable** | Person ultimately accountable for outcome and resources. | Identity Security Owner. |
+| **scope** | Affected assets, accounts, regions, repos, data, or roles. | 4 production principals. |
+| **task / deliverable** | Specific action and expected output. | Narrow wildcard actions per role mapping. |
+| **dependencies** | Prerequisite work and rationale. | Effective permissions inventory finalized. |
+| **deadline and milestone** | Concrete, verifiable checkpoints. | PR approved, staged deploy, production deploy, retest. |
+| **acceptance criteria** | Passing conditions with measurement method. | No out-of-scope privileges remain; business smoke test PASSES. |
+| **evidence required** | Files, run IDs, queries, changes, logs, and reviewer links to collect. | Effective policy export + allow/deny tests. |
+| **status and blocker** | Rule-governed status, delay reasons, and escalation. | BLOCKED_BY_VENDOR or TESTING. |
+| **rollback/contingency** | How to respond if change causes unacceptable failures. | Controlled restore of prior policy while maintaining mitigation. |
 
-### 7.2. Phân loại action theo mục đích
+### 7.2. Classifying Actions by Purpose
 
 ~~~text
 Finding F-017
-  ├─ ACT-01: giảm rủi ro ngay (containment)
-  ├─ ACT-02: sửa cấu hình/code trong phạm vi bị ảnh hưởng
-  ├─ ACT-03: xử lý nguyên nhân hệ thống trong pipeline/chính sách
-  ├─ ACT-04: cải thiện phát hiện/giám sát sự tái diễn
-  └─ ACT-05: retest độc lập và nghiệm thu closure
+  ├─ ACT-01: reduce risk immediately (containment)
+  ├─ ACT-02: fix config/code within affected scope
+  ├─ ACT-03: address systemic cause in pipeline/policy
+  ├─ ACT-04: improve detection/monitoring for recurrence
+  └─ ACT-05: independent retest and closure sign-off
 ~~~
 
-Nếu cùng một action xử lý nhiều findings, phải tạo quan hệ **many-to-many** rõ: một PR có thể sửa ba bugs, nhưng từng finding cần có bằng chứng rằng tiêu chí riêng đã đạt. Không tự đóng cả ba chỉ vì PR được merge.
+If one action addresses multiple findings, create a clear **many-to-many** relationship: one PR might fix three bugs, yet each finding requires evidence that its own criteria are met. Do not auto-close all three simply because the PR merged.
 
-### 7.3. Mô hình Action plan theo kết quả đầu ra
+### 7.3. Outcome-Based Action Plan Model
 
-**Deliverable tốt:** “Automated policy gate từ chối cấu hình object storage public trái whitelist và đã có test âm/dương chạy thành công cho template production.”
+**Good deliverable:** "Automated policy gate rejects non-whitelisted public object storage configurations, with passing positive/negative tests for production templates."
 
-**Deliverable yếu:** “Đã làm thêm security testing.”
+**Weak deliverable:** "Did more security testing."
 
-Điểm khác biệt là ở việc chỉ rõ **trạng thái quan sát được** và **cách kiểm chứng**, không phải số giờ nhân viên đã làm.
+The difference lies in specifying an **observable state** and **verification method**, not employee hours spent.
 
-## 8. Thiết lập Ownership, RACI và quyền phê duyệt
+## 8. Establishing Ownership, RACI, and Approval Authority
 
-Kế hoạch không nên chỉ ghi “Assigned to DevOps”. Người triển khai có thể nghỉ việc hoặc đổi nhóm, nhưng một **accountable owner** phải chịu trách nhiệm về kết quả tới khi finding được đóng hoặc xử lý rủi ro bằng quyết định phù hợp.
+Plans must not just read "Assigned to DevOps." Implementers may leave or change teams, yet an **accountable owner** remains responsible for the outcome until the finding is closed or addressed through an appropriate risk decision.
 
-| Hoạt động | Responsible (thực hiện) | Accountable (chịu trách nhiệm) | Consulted | Informed |
+| Activity | Responsible (Executes) | Accountable (Answers for) | Consulted | Informed |
 |---|---|---|---|---|
-| Xác minh finding và phạm vi | Security Analyst / Assessor | Control Owner | System Owner | Risk/Compliance |
-| Phân tích RCA | Engineering / Platform Team | Service Owner | Security, SRE | Audit/Risk |
-| Đặt ưu tiên và deadline | Risk / Security | Business Risk Owner theo thẩm quyền | Legal/Compliance khi cần | Engineering |
-| Thiết kế và triển khai fix | Engineering Owner | Service Owner | Security, Data Owner | Operations |
-| Phê duyệt production change | Change Authority theo quy trình | Change/Service Owner | Security, Incident Lead khi cần | Stakeholders |
-| Kiểm tra độc lập / retest | Security Assurance / Qualified Reviewer | Control/Assurance Owner | Engineering | Risk Owner |
-| Chấp nhận residual risk | Người được ủy quyền theo risk policy | Risk Owner | Security/Legal/Compliance | Audit |
-| Đóng finding | Issue/Assurance Owner theo chính sách | Control Owner / Risk Governance | Reviewer | Reporting stakeholders |
+| Verify finding and scope | Security Analyst / Assessor | Control Owner | System Owner | Risk/Compliance |
+| Conduct RCA | Engineering / Platform Team | Service Owner | Security, SRE | Audit/Risk |
+| Set priority and deadlines | Risk / Security | Business Risk Owner per authority | Legal/Compliance when needed | Engineering |
+| Design and deploy fix | Engineering Owner | Service Owner | Security, Data Owner | Operations |
+| Approve production change | Change Authority per process | Change/Service Owner | Security, Incident Lead when needed | Stakeholders |
+| Independent check / retest | Security Assurance / Qualified Reviewer | Control/Assurance Owner | Engineering | Risk Owner |
+| Accept residual risk | Delegate per risk policy | Risk Owner | Security/Legal/Compliance | Audit |
+| Close finding | Issue/Assurance Owner per policy | Control Owner / Risk Governance | Reviewer | Reporting stakeholders |
 
-Đây là ma trận minh họa. Cơ cấu thực tế thay đổi theo tổ chức, nhưng cần tránh để một cá nhân **tự tạo vấn đề, tự sửa, tự kiểm thử và tự phê duyệt closure** ở những rủi ro đòi độc lập.
+This matrix is illustrative. Real structures vary by organization, yet avoid having one individual **create the issue, fix it, test it, and approve closure** on risks requiring independence.
 
-### 8.1. Owner và assignee không phải một
+### 8.1. Owner and Assignee Are Not the Same
 
-- **Assignee:** làm task kỹ thuật, có thể thay khi đổi ca hoặc team.
-- **Action owner:** chịu trách nhiệm đưa action đạt acceptance criteria.
-- **Finding owner:** bảo đảm tất cả actions và bằng chứng giải quyết finding.
-- **Risk owner:** có quyền chấp nhận hoặc yêu cầu giảm residual risk.
-- **Verifier:** kiểm tra bằng chứng và kết quả retest, không chỉ xác nhận ticket được cập nhật.
+- **Assignee:** performs the technical task; may rotate across shifts or teams.
+- **Action owner:** accountable for driving the action to acceptance criteria.
+- **Finding owner:** ensures all actions and evidence resolve the finding.
+- **Risk owner:** holds authority to accept or require reduction of residual risk.
+- **Verifier:** checks evidence and retest results, not merely confirming ticket updates.
 
-Đối với finding liên quan nhiều team, chỉ định một đầu mối accountable, đồng thời chia actions có owner độc lập; không để “mọi người cùng chịu trách nhiệm” dẫn đến không ai có quyền xử lý blocker.
+For cross-team findings, appoint one accountable focal point while splitting actions with distinct owners; avoid "everyone is responsible," which leaves no one empowered to clear blockers.
 
-## 9. Sắp xếp dependencies, mốc và đường găng
+## 9. Sequencing Dependencies, Milestones, and Critical Path
 
-Nhiều kế hoạch chậm vì các bước được đặt theo thứ tự sai. Ví dụ không thể thu hồi role IAM hiện tại trước khi ứng dụng phụ thuộc được sửa, hoặc không thể kiểm tra data integrity sau migration khi chưa có nguồn đối soát.
+Many plans stall because steps are ordered incorrectly. For example, an existing IAM role cannot be revoked before dependent applications are updated, nor can post-migration data integrity be checked without a reconciliation source.
 
 ~~~mermaid
 flowchart LR
-    A["A1: Chốt asset và quyền hiện tại"] --> B["A2: Thiết kế policy quyền tối thiểu"]
-    B --> C["A3: Kiểm thử tương thích staging"]
+    A["A1: Lock current assets and permissions"] --> B["A2: Design least-privilege policy"]
+    B --> C["A3: Test staging compatibility"]
     C --> D["A4: Deploy canary"]
     D --> E["A5: Rollout production"]
-    E --> F["A6: Retest hiệu lực IAM"]
-    F --> G["A7: Sign-off và đóng finding"]
-    A --> H["A0: Giảm phơi nhiễm tức thời"]
+    E --> F["A6: Retest IAM effectiveness"]
+    F --> G["A7: Sign-off and close finding"]
+    A --> H["A0: Immediate exposure reduction"]
     H -.-> E
-    I["A8: Bổ sung preventive policy-as-code"] --> G
+    I["A8: Add preventive policy-as-code"] --> G
 ~~~
 
-**Dependencies** là quan hệ phải hoàn tất trước khi action sau an toàn hoặc có thể thực hiện, không chỉ một danh sách tham khảo. Plan nên ghi:
+**Dependencies** are relationships that must finish before subsequent actions are safe or feasible, not merely a reference list. The plan should record:
 
-- **Predecessor** và **condition** (“A3 PASS về luồng thanh toán” trước “A4 deploy”).
-- Thời gian/nguồn lực cần, chủ sở hữu, lịch triển khai.
-- **Blocker**: vendor, change window, test environment, khóa quản trị, approval, dữ liệu hay nhân lực.
-- **Critical path**: chuỗi quyết định deadline thực tế.
-- **Fallback**: khi predecessor trễ, có thể giảm phạm vi, duy trì mitigation hoặc xin thay phương án theo quyền?
-- **Gate độc lập**: công việc đã hoàn tất nhưng chưa được xác minh không tự mở khóa bước deploy rủi ro cao.
+- **Predecessor** and **condition** ("A3 PASSES payment flows" before "A4 deploy").
+- Required time/resources, owner, deployment schedule.
+- **Blockers:** vendor, change window, test environment, governance freeze, approval, data, or staffing.
+- **Critical path:** the chain determining the true deadline.
+- **Fallback:** if a predecessor slips, can scope be reduced, mitigation extended, or an alternative option requested under authority?
+- **Independent gates:** completed work that is unverified does not automatically unlock high-risk deployment steps.
 
-### 9.1. Tránh tiến độ 90% mãi không xong
+### 9.1. Avoiding Forever-90%-Done Progress
 
-Một task “90%” không có deliverable dễ kéo dài. Nên dùng milestone có thể kiểm tra như “PR merge”, “staging test PASS”, “production deployed”, “control rechecked”, “closure approved”. Theo dõi phần việc **chưa đạt acceptance**, không chỉ số giờ đã chi.
+A "90%" task without deliverables drags on easily. Use verifiable milestones such as "PR merged," "staging tests PASS," "production deployed," "control rechecked," and "closure approved." Track work **not yet meeting acceptance**, not just hours spent.
 
-### 9.2. Gắn kế hoạch vào quy trình Change Management
+### 9.2. Tying Plans into Change Management
 
-Thay đổi firewall, IAM, database schema hoặc routing có thể gây gián đoạn. Action plan cần tham chiếu change record, thời gian dự kiến, phê duyệt, test trước triển khai, rollback và kế hoạch liên lạc. Một lỗi “sửa bảo mật” nhưng làm hỏng ứng dụng trọng yếu có thể tạo rủi ro mới cần được đánh giá.
+Changes to firewalls, IAM, database schemas, or routing can cause outages. Action plans should reference change records, planned windows, approvals, pre-deploy tests, rollbacks, and communication plans. A "security fix" that breaks a critical application creates a new risk needing assessment.
 
-## 10. Mitigation, compensating controls và ngoại lệ trong lúc chờ sửa
+## 10. Mitigation, Compensating Controls, and Interim Exceptions
 
-Nhiều vấn đề không thể sửa trong vài giờ: EOL system, vendor chưa phát hành patch, database migration mất nhiều tuần, đổi kiến trúc identity cần phối hợp. Cần **interim protection** có thời hạn và bằng chứng.
+Many issues cannot be fixed in hours: EOL systems, unpatched vendor products, multi-week database migrations, or coordinated identity redesigns. Time-bound, evidence-backed **interim protection** is required.
 
-### 10.1. Plan phải ghi hai đường đi đồng thời
+### 10.1. Plans Must Track Two Parallel Tracks
 
 ~~~text
-Đường 1 — Giảm phơi nhiễm ngay:
-  giới hạn nguồn truy cập / tắt tính năng rủi ro / bổ sung giám sát
-  -> kiểm thử hiệu lực mitigation
-  -> theo dõi tới khi xử lý triệt để
+Track 1 — Immediate exposure reduction:
+  restrict access sources / disable risky feature / enhance monitoring
+  -> test mitigation effectiveness
+  -> monitor until thorough resolution
 
-Đường 2 — Khắc phục lâu dài:
-  root cause / thiết kế thay thế / triển khai
-  -> kiểm thử bảo mật và chức năng
-  -> retest control gốc và nghiệm thu
-  -> gỡ mitigation tạm khi an toàn và được duyệt
+Track 2 — Long-term remediation:
+  root cause / alternative design / deployment
+  -> security and functional testing
+  -> retest original control and sign off
+  -> retire temporary mitigation once safe and approved
 ~~~
 
-### 10.2. Một biện pháp tạm phải có những gì?
+### 10.2. What Must an Interim Measure Contain?
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
-| Risk scenario được giảm | API chưa sửa authorization có thể đọc bản ghi ngoài phạm vi. |
-| Biện pháp | Tạm ngừng chức năng export cho mọi account không thiết yếu. |
-| Bằng chứng thực thi | Feature flag trạng thái production + thử request bị từ chối. |
-| Giới hạn | Một API nội bộ khác chưa kiểm thử; phải chặn tại gateway. |
-| Monitoring | Alert khi có request bất thường hoặc thay đổi feature flag. |
-| Owner và expiry | Product Security Owner, review theo mốc nội bộ. |
-| Điều kiện thu hồi | Fix đã đạt retest, rollback được chuẩn bị, risk owner đồng ý. |
+| Risk scenario mitigated | Unfixed API authorization could read out-of-scope records. |
+| Measure | Temporarily disable export capability for all non-essential accounts. |
+| Execution evidence | Production feature flag state + denied test request. |
+| Limitations | Another internal API is untested; must block at the gateway. |
+| Monitoring | Alert on anomalous requests or feature flag changes. |
+| Owner and expiry | Product Security Owner, reviewed per internal milestone. |
+| Retirement conditions | Fix passes retest, rollback ready, risk owner agrees. |
 
-**Mitigation có thể giảm rủi ro nhưng không chứng minh nguyên nhân gốc biến mất.** Một WAF rule chặn payload đã biết không thay cho việc sửa query không an toàn trong code khi yêu cầu control gốc là xử lý đầu vào đúng cách.
+**Mitigation can reduce risk, but does not prove the root cause vanished.** A WAF rule blocking known payloads does not replace fixing unsafe queries in code when the original control requires proper input handling.
 
-### 10.3. Ngoại lệ phải theo đúng thẩm quyền
+### 10.3. Exceptions Must Follow Authority
 
-Nếu deadline không thể đạt và tổ chức có cơ chế policy exception, cần hồ sơ riêng hoặc liên kết chặt: risk assessment, scope, owner, điều kiện bù trừ, approval, expiry, review và hành động khi hết hạn. Với pháp luật/hợp đồng hoặc chương trình chứng nhận có quy định riêng, **phê duyệt nội bộ không tự thay đổi nghĩa vụ**. Ghi kết luận kiểm soát thực tế và quyết định rủi ro thành các trường khác nhau.
+If a deadline cannot be met and organizational policy permits exceptions, maintain a separate or tightly linked record: risk assessment, scope, owner, compensating conditions, approval, expiry, review, and actions upon expiry. For laws, contracts, or certification schemes with explicit rules, **internal approvals do not alter external obligations**. Store actual control status and risk decisions in separate fields.
 
-## 11. Thực thi an toàn: Design, Test, Deploy, Observe
+## 11. Safe Execution: Design, Test, Deploy, Observe
 
-Một remediation plan phải kiểm soát cả **rủi ro của việc sửa**. Ví dụ giảm quyền IAM có thể làm ngừng giao dịch thanh toán; thay khóa có thể làm mất khả năng decrypt backup; bật chặn mạng có thể cô lập kênh ứng cứu sự cố.
+A remediation action plan must also control **the risk of fixing**. Narrowing IAM permissions can halt payment transactions; rotating keys can break backup decryption; enabling network blocks can isolate incident response channels.
 
-### 11.1. Quy trình triển khai gợi ý
+### 11.1. Suggested Deployment Workflow
 
-1. **Design review:** xác nhận sửa đúng nguyên nhân, ranh giới tin cậy, tính tương thích, dữ liệu và nguy cơ xuất hiện lỗi mới.
-2. **Implementation:** thay đổi code/IaC/policy trong quy trình quản lý phiên bản, có review người có thẩm quyền.
-3. **Pre-production test:** kiểm thử âm/dương của security control, tính năng nghiệp vụ, migration, latency và backward compatibility.
-4. **Change approval:** đánh giá rủi ro triển khai, cửa sổ thay đổi, rollback, người trực và phương án liên lạc.
-5. **Staged rollout:** canary/percentage/phân vùng nếu phù hợp; giữ metric giám sát và gate dừng.
-6. **Production verification:** xác nhận artifact version, deployment completion, effective configuration và những luồng bị ảnh hưởng.
-7. **Independent retest:** verifier kiểm tra tiêu chí gốc trên scope, không chỉ xem CI xanh.
-8. **Handover:** cập nhật runbook, inventory, baseline, alert, knowledge transfer và lịch giám sát tái diễn.
+1. **Design review:** confirm the fix addresses root cause, trust boundaries, compatibility, data, and regression risks.
+2. **Implementation:** alter code/IaC/policy under version control with authorized review.
+3. **Pre-production testing:** run positive/negative control tests, business logic, migration, latency, and backward compatibility checks.
+4. **Change approval:** evaluate deployment risk, change window, rollback, on-call staff, and communication plan.
+5. **Staged rollout:** canary/percentage/regional rollout if suitable; maintain telemetry and stop gates.
+6. **Production verification:** confirm artifact version, rollout completion, effective configuration, and affected flows.
+7. **Independent retest:** verifier checks original criteria across scope, not just green CI.
+8. **Handover:** update runbooks, inventory, baselines, alerts, knowledge transfer, and recurrence monitoring schedules.
 
-### 11.2. Rollback không phải lúc nào cũng an toàn
+### 11.2. Rollback Is Not Always Safe
 
-Nếu đổi mã hóa hoặc schema dữ liệu, rollback có thể mất dữ liệu hoặc tái mở lỗ hổng. Cần thiết kế phương án an toàn trước deploy: backup có thể restore, forward fix, chuyển chế độ hạn chế, feature flag hoặc rollback có xác minh. Mỗi phương án phải có **điều kiện kích hoạt, rủi ro và người quyết định**.
+When changing encryption or data schemas, rolling back may lose data or reopen the vulnerability. Design safe recovery before deploying: restorable backups, forward fixes, restricted modes, feature flags, or verified rollbacks. Each option needs **trigger conditions, risks, and a decision maker**.
 
-### 11.3. Cơ chế dừng khi fix gây hại
+### 11.3. Stop Mechanisms When a Fix Causes Harm
 
-Các tín hiệu cần theo dõi sau rollout gồm error rate, failed auth, customer impact, data integrity, SIEM ingest và cảnh báo security. Khi vượt ngưỡng đã duyệt, nhóm có thẩm quyền dừng hoặc revert theo runbook. Việc hệ thống “không báo lỗi” chưa chứng minh không còn đường bypass; vẫn cần security retest.
+Post-rollout signals to watch include error rates, failed auth, customer impact, data integrity, SIEM ingestion, and security alerts. When approved thresholds are crossed, authorized staff halt or revert per runbook. A system reporting "no errors" does not prove bypass paths are gone; security retesting is still mandatory.
 
-## 12. Retest và Verification: Chứng minh điều kiện đã được sửa
+## 12. Retest and Verification: Proving the Condition Is Fixed
 
-Mấu chốt của action plan là **verification based on acceptance criteria**. Người thực hiện thay đổi cung cấp triển khai và evidence; reviewer kiểm tra lại control gốc hoặc mục tiêu rủi ro ở phạm vi phù hợp.
+The cornerstone of an action plan is **verification based on acceptance criteria**. Implementers deliver the change and evidence; reviewers verify the original control or risk objective across the appropriate scope.
 
-### 12.1. Bốn lớp kiểm tra
+### 12.1. Four Layers of Inspection
 
-| Lớp | Câu hỏi cần trả lời | Evidence |
+| Layer | Question to Answer | Evidence |
 |---|---|---|
-| **Deployment evidence** | Thay đổi nào đã tới những asset nào, khi nào? | Commit, pipeline/run ID, image digest, change ticket, configuration snapshot. |
-| **Control implementation** | Cấu hình/logic mới có hiện diện và hiệu lực tại runtime? | Effective policy, deployment inventory, security test. |
-| **Operating effectiveness** | Hành vi bảo vệ thực sự xảy ra trong trường hợp cần thiết? | Allow/deny tests, audit events, scanner retest, synthetic controls, review theo kỳ. |
-| **Risk outcome** | Đường tấn công gốc đã bị đóng hoặc rủi ro còn lại nằm trong mức được chấp nhận? | Threat scenario retest, exposure review, data/asset validation, risk decision. |
+| **Deployment evidence** | Which change reached which assets, and when? | Commit, pipeline/run ID, image digest, change ticket, configuration snapshot. |
+| **Control implementation** | Is the new config/logic present and active at runtime? | Effective policy, deployment inventory, security tests. |
+| **Operating effectiveness** | Does protective behavior actually occur when required? | Allow/deny tests, audit events, scanner retest, synthetic controls, periodic reviews. |
+| **Risk outcome** | Is the original attack path closed or residual risk within acceptable bounds? | Threat scenario retest, exposure review, data/asset validation, risk decision. |
 
-Một PR merge là **deployment/progress evidence**, không tự chứng minh hiệu lực ở production. Một scan sạch có thể hữu ích nhưng không chứng minh mọi tình huống nếu scanner không đủ credential hoặc không bao phủ toàn bộ population.
+A merged PR is **deployment/progress evidence**, not proof of production effectiveness. A clean scan can be helpful but proves nothing if the scanner lacks credentials or misses parts of the population.
 
-### 12.2. Tiêu chí chấp nhận phải đo hai chiều
+### 12.2. Acceptance Criteria Must Measure Both Directions
 
-Với finding “service account có quyền wildcard”:
+For a finding "service account has wildcard permissions":
 
-- **Negative/security test:** service account **không** thực hiện được những action không được cấp.
-- **Positive/business test:** service account **vẫn** thực hiện được action cần thiết của ứng dụng.
-- **Coverage:** mọi service account, access path và environment trong scope được kiểm tra.
-- **Observability:** thay đổi quyền và các lần deny/allow trọng yếu có thể truy vết.
-- **Period:** nếu cần chứng minh hiệu lực trong kỳ, có thêm lịch sử config và kiểm tra drift, không chỉ point-in-time.
+- **Negative/security test:** the service account **cannot** perform ungranted actions.
+- **Positive/business test:** the service account **can still** perform actions required by the application.
+- **Coverage:** all in-scope service accounts, access paths, and environments are checked.
+- **Observability:** permission changes and critical allow/deny events are traceable.
+- **Period:** if proving effectiveness over a period, include config history and drift checks, not just point-in-time.
 
-### 12.3. Phân loại kết quả
+### 12.3. Classifying Outcomes
 
-- **PASS:** bằng chứng đáng tin, đúng phạm vi và thời gian cho thấy các tiêu chí sửa đã đạt.
-- **FAIL:** test chứng minh điều kiện không đạt hoặc còn đường lỗi theo tiêu chí.
-- **INCONCLUSIVE:** không đủ bằng chứng hoặc môi trường/test coverage không cho phép kết luận.
-- **NOT_APPLICABLE:** tiêu chí thật sự ngoài phạm vi và có lý do phê duyệt.
+- **PASS:** credible, properly scoped, timely evidence shows fix criteria are met.
+- **FAIL:** testing proves the condition is unmet or defect paths remain per criteria.
+- **INCONCLUSIVE:** insufficient evidence or environment/test coverage prevents a conclusion.
+- **NOT_APPLICABLE:** criterion truly out of scope with approved rationale.
 
-Một finding **không được đóng là VERIFIED FIXED** nếu retest đang INCONCLUSIVE. Có thể ghi “Fix deployed, awaiting evidence” để phản ánh tiến độ, nhưng phải giữ trách nhiệm đến khi hoàn tất.
+A finding **must not be closed as VERIFIED FIXED** if retesting is INCONCLUSIVE. Recording "Fix deployed, awaiting evidence" reflects progress, while retaining accountability until completion.
 
-## 13. Tổ chức Evidence chain cho Action plan
+## 13. Structuring the Evidence Chain for an Action Plan
 
-Một record có thể liên kết:
+A record may connect:
 
 ~~~mermaid
 flowchart TD
@@ -399,190 +399,190 @@ flowchart TD
     CL --> MN["Monitoring / recurrence detection"]
 ~~~
 
-### 13.1. Evidence metadata tối thiểu
+### 13.1. Minimum Evidence Metadata
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **evidence_id và type** | Tách raw export, test output, reviewer decision và deployment record. |
-| **related_finding/action/control** | Truy vết đúng đối tượng kiểm soát. |
-| **source và locator** | Hệ thống, resource IDs, tenant, API/query hoặc ticket. |
-| **collected_at/event_time** | Mốc thời gian UTC, kỳ áp dụng, độ trễ nguồn khi cần. |
-| **collector và method version** | Ai/công cụ nào tạo, tham số và điều kiện kiểm thử. |
-| **scope/population** | Những asset, principal, dataset hoặc API endpoint đã kiểm tra. |
-| **integrity/version** | Hash, object version, provenance/lineage phù hợp. |
-| **classification/access** | Dữ liệu nhạy cảm, quyền chia sẻ, chính sách retention. |
-| **verdict/limitations** | Kết quả, những phần chưa thử, lỗi API hoặc assumptions. |
-| **reviewer/sign-off** | Ai đánh giá và chấp nhận kết quả, timestamp và version. |
+| **evidence_id and type** | Separate raw exports, test outputs, reviewer decisions, and deployment records. |
+| **related_finding/action/control** | Trace accurately to the controlled subject. |
+| **source and locator** | System, resource IDs, tenant, API/query, or ticket. |
+| **collected_at/event_time** | UTC timestamps, applicable period, source lag where needed. |
+| **collector and method version** | Who/which tool generated it, parameters, and test conditions. |
+| **scope/population** | Which assets, principals, datasets, or API endpoints were tested. |
+| **integrity/version** | Hash, object version, appropriate provenance/lineage. |
+| **classification/access** | Sensitive data, sharing rights, retention policy. |
+| **verdict/limitations** | Outcome, untested portions, API errors, or assumptions. |
+| **reviewer/sign-off** | Who evaluated and accepted the result, timestamp, and version. |
 
-Không đính kèm secrets, token hay dữ liệu khách hàng không cần thiết vào ticket. Có thể lưu bản gốc ở kho evidence được phân quyền, chỉ liên kết theo ID và cung cấp bản redacted với lineage.
+Do not attach unnecessary secrets, tokens, or customer data to tickets. Store originals in an access-controlled evidence store, link by ID, and supply redacted copies with lineage.
 
-### 13.2. Bằng chứng fix khác bằng chứng cải tiến hệ thống
+### 13.2. Fix Evidence vs. Systemic Improvement Evidence
 
-- **Fix evidence:** chứng minh tài sản bị lỗi đã được sửa.
-- **Prevention evidence:** chứng minh cơ chế không cho cấu hình/tình huống tương tự tái xuất hiện.
-- **Detection evidence:** chứng minh tổ chức sẽ phát hiện nếu control thất bại lần nữa.
-- **Governance evidence:** chứng minh quyết định, thẩm quyền, thời hạn và rủi ro được quản lý.
+- **Fix evidence:** proves the affected asset has been remediated.
+- **Prevention evidence:** proves mechanisms prevent similar configs/conditions from reappearing.
+- **Detection evidence:** proves the organization will detect if the control fails again.
+- **Governance evidence:** proves decisions, authority, deadlines, and risks are managed.
 
-Có fix nhưng thiếu prevention có thể vẫn đóng finding hẹp theo acceptance criteria được duyệt, nhưng systemic action còn mở nếu kế hoạch yêu cầu. Không che một action chưa đạt bằng việc gộp vào “các việc sau này”.
+Having a fix without prevention may allow closing a narrow finding per approved acceptance criteria, while the systemic action remains open if required by the plan. Never hide an incomplete action by lumping it into vague "future tasks."
 
-## 14. Theo dõi tiến độ: Trạng thái có định nghĩa rõ
+## 14. Tracking Progress: Clearly Defined States
 
-Không nên dùng trạng thái “Done” cho nhiều giai đoạn khác nhau.
+Do not reuse a single "Done" state across distinct stages.
 
-| Trạng thái minh họa | Điều kiện vào | Điều kiện ra |
+| Illustrative State | Entry Condition | Exit Condition |
 |---|---|---|
-| **NEW** | Finding được ghi và chưa phân loại. | Đã xác minh scope, risk, owner. |
-| **TRIAGED** | Rủi ro và tính hợp lệ được xác nhận. | Action plan có owner, deadlines và acceptance criteria. |
-| **PLANNED** | Kế hoạch được phê duyệt, phụ thuộc rõ. | Action bắt đầu triển khai hoặc chờ blocker được xác định. |
-| **IN_PROGRESS** | Có công việc đang thực hiện. | Đã deploy, bị block hoặc đổi plan có approval. |
-| **BLOCKED** | Dependency/vendor/change window ngăn tiến độ. | Có phương án unblock và cập nhật thời gian/rủi ro. |
-| **MITIGATED** | Biện pháp tạm đã được kiểm chứng. | Permanent fix/exception theo dõi tiếp; chưa mặc định closed. |
-| **IMPLEMENTED** | Thay đổi được triển khai theo scope. | Có evidence retest, không đồng nghĩa PASS. |
-| **VERIFYING** | Reviewer đang đánh giá evidence/control. | PASS, FAIL hoặc INCONCLUSIVE kèm quyết định. |
-| **VERIFIED_CLOSED** | Acceptance criteria và điều kiện governance đạt; được ký duyệt. | Monitoring; nếu tái diễn mở lại hoặc issue mới có liên kết. |
-| **RISK_ACCEPTED** | Quyết định rủi ro hợp lệ, đúng scope và hạn. | Reassessment khi expiry/thay đổi; không tương đương fixed. |
-| **REOPENED** | Retest FAIL hoặc có evidence mới phá kết luận closure. | Kế hoạch mới/phiên bản mới có owner và deadline. |
+| **NEW** | Finding recorded and unclassified. | Scope, risk, and owner verified. |
+| **TRIAGED** | Risk and validity confirmed. | Action plan has owner, deadlines, and acceptance criteria. |
+| **PLANNED** | Plan approved, dependencies clear. | Action starts execution or enters defined blocker wait. |
+| **IN_PROGRESS** | Work is actively underway. | Deployed, blocked, or plan changed with approval. |
+| **BLOCKED** | Dependency/vendor/change window blocks progress. | Unblock option established and timeline/risk updated. |
+| **MITIGATED** | Interim measure verified. | Permanent fix/exception tracked onward; not auto-closed. |
+| **IMPLEMENTED** | Change deployed across scope. | Retest evidence collected; does not mean PASS. |
+| **VERIFYING** | Reviewer evaluating evidence/control. | PASS, FAIL, or INCONCLUSIVE with decision. |
+| **VERIFIED_CLOSED** | Acceptance criteria and governance conditions met; signed off. | Monitoring; reopen or link new issue if recurrence occurs. |
+| **RISK_ACCEPTED** | Valid risk decision, proper scope and expiry. | Reassessment upon expiry/change; not equivalent to fixed. |
+| **REOPENED** | Retest FAILS or new evidence invalidates closure. | New plan/version with owner and deadline. |
 
-### 14.1. Không tự động chuyển “IMPLEMENTED” thành “CLOSED”
+### 14.1. Do Not Automatically Convert "IMPLEMENTED" to "CLOSED"
 
-Hệ thống tracking có thể đồng bộ một deployment ticket thành “đã thực hiện”. Nhưng finding cần **verifier sign-off** riêng. Ví dụ deploy chính sách IAM hoàn tất lúc 10:00, reviewer chỉ kiểm thử được 3/4 tài khoản; trạng thái phù hợp là **VERIFYING/INCONCLUSIVE**, không phải đóng tất cả.
+A tracking tool may sync a deployment ticket to "implemented." Yet the finding needs an independent **verifier sign-off**. For example, IAM policy deployment completes at 10:00, and the reviewer only tested 3/4 accounts; the proper status is **VERIFYING/INCONCLUSIVE**, not closing everything.
 
-### 14.2. Những sự kiện phải replan
+### 14.2. Events Requiring Replanning
 
-- Một task nằm trên critical path quá hạn.
-- Root cause ban đầu bị bác bỏ hoặc phát hiện thêm nguyên nhân.
-- Phát hiện có rủi ro cao hơn, exploit mới, thay đổi exposure hoặc sự cố xảy ra.
-- Vendor không cung cấp patch hay bằng chứng đúng kỳ.
-- Scope tăng: asset mới, dữ liệu nhạy cảm hơn, region mới.
-- Mitigation mất hiệu lực hoặc gây tác động nghiệp vụ.
-- Retest FAIL hoặc evidence thiếu coverage.
-- Nguồn lực/owner thay đổi và không còn đáp ứng mốc cam kết.
+- A task on the critical path misses its deadline.
+- Initial root cause is refuted or additional causes are discovered.
+- Higher risk, new exploit, exposure change, or incident occurs.
+- Vendor fails to deliver patch or evidence on schedule.
+- Scope expands: new assets, more sensitive data, new regions.
+- Mitigation loses effectiveness or causes business impact.
+- Retest FAILS or evidence lacks coverage.
+- Resources/owner change and committed dates can no longer be met.
 
-**Replan** phải lưu lý do, impact, phiên bản lịch, quyết định và ai phê duyệt; không chỉ sửa due date để không hiển thị overdue.
+**Replanning** must log rationale, impact, schedule version, decision, and approver—not merely edit the due date to hide overdue status.
 
-## 15. Báo cáo Action plan và quản trị escalations
+## 15. Action Plan Reporting and Escalation Governance
 
-Các nhóm cần các mức chi tiết khác nhau:
+Different audiences need different levels of detail:
 
-| Đối tượng | Họ cần biết gì? | Nhịp và hình thức gợi ý |
+| Audience | What They Need to Know | Suggested Cadence & Format |
 |---|---|---|
-| **Engineering / Operations** | Action, dependency, test failure, blocker, phạm vi triển khai và rollback. | Board công việc, daily/weekly theo rủi ro. |
-| **Security / Assurance** | Control ID, trạng thái evidence, retest, residual risk, drift và overdue. | Finding register và bảng kiểm tra theo kỳ. |
-| **Business/Risk Owner** | Tác động nghiệp vụ, deadline, chi phí, rủi ro còn lại, quyết định cần ký. | Risk review theo ngưỡng và sự kiện. |
-| **Legal/Compliance** | Nghĩa vụ bên ngoài, thông báo, mốc hợp đồng/luật, trạng thái ngoại lệ hợp lệ. | Báo cáo theo nghĩa vụ áp dụng. |
-| **Audit / Management** | Severity, trend, blockers, tiến độ và bằng chứng nghiệm thu. | Executive dashboard có drill-down tới evidence. |
+| **Engineering / Operations** | Actions, dependencies, test failures, blockers, rollout scope, and rollback. | Work board, daily/weekly per risk. |
+| **Security / Assurance** | Control ID, evidence status, retest, residual risk, drift, and overdue items. | Finding register and periodic verification tables. |
+| **Business/Risk Owner** | Business impact, deadlines, cost, remaining risk, decisions needing sign-off. | Risk review per thresholds and events. |
+| **Legal/Compliance** | External obligations, notifications, contractual/legal milestones, valid exception status. | Reporting per applicable obligation. |
+| **Audit / Management** | Severity, trends, blockers, progress, and sign-off evidence. | Executive dashboard with drill-down to evidence. |
 
-### 15.1. Mẫu cập nhật ngắn
+### 15.1. Brief Update Template
 
 ~~~text
 Finding: F-017 / Control: IAM-PRIV-01 / Severity: HIGH
 Accountable: Identity Security Owner
-Current risk: HIGH, mitigation đã triển khai/test đến ngày ...
+Current risk: HIGH, mitigation deployed/tested through [date]
 Target: effective least privilege + business flow PASS
 Progress: 2/4 actions VERIFIED, 1 IMPLEMENTED, 1 BLOCKED
 Milestone: production rollout [date], retest [date]
-Blocker: ứng dụng batch còn phụ thuộc wildcard permission
+Blocker: batch application still relies on wildcard permissions
 Temporary controls: restrict subnet + alert, evidence [ref]
-Decision needed: phê duyệt lịch migration, ưu tiên nguồn lực
+Decision needed: approve migration schedule, prioritize resources
 Next review / escalation: [timestamp, owner]
 ~~~
 
-Không đánh dấu “2/4 = 50% rủi ro đã giảm” trừ khi có mô hình rủi ro chứng minh cách tổng hợp. Số action hoàn thành là **progress metric**, không tự mô tả phần trăm rủi ro giảm.
+Do not report "2/4 = 50% risk reduced" unless a validated risk model justifies the aggregation. Completed action count is a **progress metric**, not an automatic measure of risk reduction percentage.
 
-### 15.2. Escalation có kích hoạt rõ
+### 15.2. Escalation Must Have Clear Triggers
 
-Một blocker cần trigger: quá hạn bao nhiêu, chạm nghĩa vụ nào, mitigation còn bảo vệ không, ai phê duyệt replan hoặc pause service. Không để cảnh báo overdue chỉ được gửi cho chính người đang block mà thiếu đường lên risk owner/management theo chính sách.
+A blocker needs triggers: how overdue, which obligations are touched, whether mitigation still protects, who approves replanning or service pause. Never route overdue alerts solely to the person currently blocked without escalating to the risk owner/management per policy.
 
-## 16. Metrics đánh giá hiệu quả kế hoạch khắc phục
+## 16. Metrics for Measuring Remediation Plan Effectiveness
 
-Các chỉ số nên xem **tốc độ, chất lượng và mức giảm rủi ro**, không chỉ số lượng finding đóng.
+Metrics should examine **speed, quality, and risk reduction**, not just closed finding counts.
 
-| Metric | Ý nghĩa | Lưu ý diễn giải |
+| Metric | Meaning | Interpretation Notes |
 |---|---|---|
-| **Open findings by risk** | Số finding chưa giải quyết phân theo mức rủi ro và loại control. | Cần population đầy đủ, dedup và scope rõ. |
-| **Overdue finding rate** | Tỷ lệ finding vượt hạn đã phê duyệt trên tập áp dụng. | Phải bao gồm finding chờ verification và đã replan nếu còn nghĩa vụ. |
-| **Time to mitigate** | Từ mốc phát hiện/xác nhận đến khi mitigation có hiệu lực. | Mitigation không đồng nghĩa fix triệt để. |
-| **Time to verified remediation** | Từ mốc theo contract tới khi verifier PASS và đủ điều kiện closure. | Không lấy deployment date làm endpoint nếu chưa retest. |
-| **Reopen/recurrence rate** | Tỷ lệ finding đã đóng bị mở lại hoặc lỗi tương tự tái diễn. | Tách lỗi mới có root cause khác; cần tiêu chí mapping. |
-| **Evidence completeness** | Tỷ lệ action có đủ bằng chứng theo acceptance criteria. | Có file không đồng nghĩa chứng minh đúng control. |
-| **Verification failure rate** | Tỷ lệ action đã triển khai nhưng retest không đạt. | Có thể phản ánh test tốt hơn, không chỉ kỹ thuật yếu. |
-| **Root-cause closure** | Tỷ lệ finding có nguyên nhân gốc được xử lý và kiểm tra. | Cần phân biệt symptom fix và systemic prevention. |
-| **Compensating control health** | Biện pháp bù trừ đang hiệu lực cho finding chưa đóng. | Không dùng trung bình để che một control quan trọng bị mất. |
-| **Risk-weighted backlog** | Tập finding cần ưu tiên theo risk tier, critical assets và exposure. | Trọng số phải có phương pháp được duyệt, không phải tỷ lệ an toàn tổng thể. |
-| **Age of oldest critical finding** | Thời gian một finding critical còn mở. | Cần điều tra cả owner, blockers, reason for delay. |
+| **Open findings by risk** | Unresolved findings broken down by risk level and control type. | Requires full population, dedup, and clear scope. |
+| **Overdue finding rate** | Ratio of findings past approved deadline over applicable set. | Must include findings awaiting verification and replanned items if obligations remain. |
+| **Time to mitigate** | From detection/confirmation to effective mitigation. | Mitigation does not equal thorough fix. |
+| **Time to verified remediation** | From contract start to verifier PASS and closure eligibility. | Do not use deployment date as endpoint without retest. |
+| **Reopen/recurrence rate** | Rate of closed findings reopened or similar flaws recurring. | Separate new bugs with distinct root causes; requires mapping criteria. |
+| **Evidence completeness** | Rate of actions having full evidence per acceptance criteria. | Having files does not prove the right control passed. |
+| **Verification failure rate** | Rate of deployed actions failing retest. | May reflect stronger testing rather than weaker engineering. |
+| **Root-cause closure** | Rate of findings with root causes addressed and tested. | Distinguish symptom fixes from systemic prevention. |
+| **Compensating control health** | Active compensating measures for open findings. | Never use averages to mask a critical missing control. |
+| **Risk-weighted backlog** | Findings prioritized by risk tier, critical assets, and exposure. | Weights require approved methodology, not an overall safety percentage. |
+| **Age of oldest critical finding** | How long a critical finding has stayed open. | Investigate owner, blockers, and delay reasons. |
 
-### 16.1. Ví dụ phép tính
+### 16.1. Calculation Example
 
-Giả sử trong kỳ có 20 findings rủi ro cao đang theo dõi: 6 đã VERIFIED_CLOSED, 3 đã triển khai nhưng retest chưa xong, 8 đang thực hiện và 3 quá hạn chưa có mitigation hữu hiệu.
+Suppose in a period there are 20 tracked high-risk findings: 6 are VERIFIED_CLOSED, 3 are deployed awaiting retest, 8 are in progress, and 3 are overdue without effective mitigation.
 
-- **Verified closure:** 6/20 = **30%** trên tập 20 finding theo dõi.
-- **Implemented but unverified:** 3/20 = **15%**; không tính là đóng.
-- **Overdue unmitigated:** 3/20 = **15%**; cần ưu tiên escalation.
+- **Verified closure:** 6/20 = **30%** of the 20 tracked findings.
+- **Implemented but unverified:** 3/20 = **15%**; not counted as closed.
+- **Overdue unmitigated:** 3/20 = **15%**; priority escalation needed.
 - **Remaining in progress:** 8/20 = **40%**.
 
-Những tỷ lệ này là **chỉ số trạng thái**, không chứng minh mức rủi ro chung đã giảm 30%. Để biết rủi ro giảm, phải xem từng kịch bản, exposure, bảo vệ bù trừ và kết quả retest.
+These percentages are **status indicators**, not proof that overall risk dropped by 30%. To know whether risk fell, inspect each scenario, exposure, compensating protections, and retest results.
 
-### 16.2. Thời gian khắc phục trung bình có thể gây ảo giác
+### 16.2. Mean Time to Remediate Can Be an Illusion
 
-Nếu chỉ tính Mean Time to Remediate trên những finding đã đóng, các finding khó và tồn lâu vẫn mở sẽ bị loại khỏi mẫu số, làm chỉ số quá lạc quan. Báo thêm **open age, overdue, median/P90 theo severity và số chưa được kiểm chứng**. Mỗi kỳ cần nói rõ cohort theo ngày phát hiện hay ngày đóng, timezone và cách xử lý finding reopen.
+Calculating Mean Time to Remediate only on closed findings omits difficult, long-lived open findings from the denominator, making metrics look artificially rosy. Also report **open age, overdue count, median/P90 by severity, and unverified counts**. Each period must specify whether cohorts use discovery date or close date, timezone, and how reopened findings are handled.
 
-### 16.3. Tránh làm đẹp dashboard
+### 16.3. Avoiding Dashboard Gaming
 
-Một nhóm có thể hạ severity hoặc dời due date để giảm số overdue. Quy trình quản trị nên lưu **severity history, original due date, approvals, revised due date, reason và change audit trail**. Hạn được điều chỉnh theo rủi ro không đồng nghĩa vi phạm cũ chưa từng tồn tại.
+A team might lower severity or push out due dates to reduce overdue counts. Governance processes should preserve **severity history, original due date, approvals, revised due date, reason, and change audit trail**. A risk-adjusted deadline does not erase prior breaches.
 
-## 17. Action plan mẫu: Khắc phục rủi ro object storage public
+## 17. Sample Action Plan: Remediating Public Object Storage Risk
 
-Tình huống minh họa: một hệ thống hóa đơn dùng cloud object storage. Audit phát hiện hai bucket trong production được đặt public read theo policy không phù hợp, dữ liệu thử có thể được tải về bằng request không có chứng thực. Đội vận hành đã tắt public read cho một bucket nhưng bucket còn lại thuộc pipeline export cũ; IaC template tạo bucket mới vẫn cho phép public policy. Không có cảnh báo nào đến service owner khi cấu hình thay đổi.
+Illustrative scenario: an invoicing system uses cloud object storage. An audit found two production buckets configured with improper public-read policies, allowing test data to be downloaded via unauthenticated requests. Operations disabled public read on one bucket, but the other belongs to a legacy export pipeline; the IaC template creating new buckets still allows public policies. No alert reached the service owner when configurations changed.
 
-**Business impact giả định:** hóa đơn có thể chứa dữ liệu khách hàng; exposure không được chấp nhận theo policy. Tổ chức cần hành động giảm truy cập ngay và xử lý nguyên nhân hệ thống, không chỉ thay thuộc tính một bucket.
+**Hypothetical business impact:** invoices may contain customer data; exposure is unacceptable per policy. The organization must immediately reduce access and fix systemic causes, not just toggle one bucket setting.
 
-### 17.1. Problem statement và tiêu chí thành công
+### 17.1. Problem Statement and Success Criteria
 
-- **Finding:** F-STORAGE-023 — Public access không được phép với dữ liệu hóa đơn production.
-- **Security objective:** chỉ các principal được ủy quyền mới có thể đọc hóa đơn theo quyền nghiệp vụ.
-- **Control:** DATA-ACCESS-05 — lưu trữ hóa đơn không cho phép anonymous access; thay đổi policy được giám sát.
-- **Scope:** hai bucket đã phát hiện và toàn bộ bucket phục vụ hóa đơn theo inventory.
-- **Root causes:** IaC template thiếu policy-as-code gate, inventory/owner mapping thiếu, monitoring không gửi alert.
-- **Acceptance:** không còn anonymous read trên mọi bucket thuộc scope; authorized application vẫn truy cập được; pipeline không tạo lại bucket public trái chính sách; alert đi tới owner với sự kiện kiểm thử; verifier ký retest.
-- **Ràng buộc:** bảo toàn log điều tra, tránh làm mất dữ liệu, kiểm tra tương thích ứng dụng sau khi chặn truy cập.
+- **Finding:** F-STORAGE-023 — Unauthorized public access to production invoice data.
+- **Security objective:** only authorized principals may read invoices per business permissions.
+- **Control:** DATA-ACCESS-05 — invoice storage forbids anonymous access; policy changes are monitored.
+- **Scope:** the two discovered buckets plus all invoice-serving buckets per inventory.
+- **Root causes:** IaC template lacks policy-as-code gate, inventory/owner mapping incomplete, monitoring fails to alert.
+- **Acceptance:** no anonymous reads on any in-scope bucket; authorized applications still access data; pipeline cannot recreate non-compliant public buckets; alerts reach the owner on test events; verifier signs off retest.
+- **Constraints:** preserve investigation logs, avoid data loss, test application compatibility after blocking access.
 
-### 17.2. Work packages
+### 17.2. Work Packages
 
-| ID | Mức ưu tiên và hành động | Owner | Phụ thuộc | Acceptance và evidence |
+| ID | Priority and Action | Owner | Dependencies | Acceptance and Evidence |
 |---|---|---|---|---|
-| **A0** | Ngay: giới hạn anonymous access ở hai bucket và đánh giá nghi vấn truy cập trái phép. | Cloud Operations + IR | Quyền thay đổi đã phê duyệt theo incident/change policy. | Effective policy, test anonymous deny, business flow allow, log và IR record. |
-| **A1** | Kiểm kê mọi bucket hóa đơn, owner và data classification. | Asset/Cloud Team | Inventory sources, quyền API. | Population đối chiếu từ cloud API và CMDB, không còn bucket không owner. |
-| **A2** | Sửa IaC module để mặc định chặn public read ngoài ngoại lệ có cơ chế duyệt. | Platform Engineering | RCA và requirement rõ. | PR, policy tests positive/negative, review, IaC version. |
-| **A3** | Thử thay đổi staging, canary rồi rollout cho mọi bucket production thuộc scope. | Service Engineering | A1, A2 và change approval. | Deploy IDs, effective policies, functional tests, rollback readiness. |
-| **A4** | Tạo detection cho drift và kiểm tra kênh alert tới owner. | Security Monitoring | Inventory/owner A1, event source. | Synthetic config-change event, alert và receipt của nhóm trực. |
-| **A5** | Retest control gốc và báo cáo residual risk. | Security Assurance | A0–A4 đạt theo phạm vi. | Kiểm tra anonymous deny/authorized allow toàn scope, alert test, evidence chain và sign-off. |
+| **A0** | Immediate: restrict anonymous access on both buckets and assess suspected unauthorized access. | Cloud Operations + IR | Approved change permissions per incident/change policy. | Effective policy, anonymous deny test, business allow test, logs and IR record. |
+| **A1** | Inventory all invoice buckets, owners, and data classifications. | Asset/Cloud Team | Inventory sources, API permissions. | Population reconciled from cloud API and CMDB; zero unowned buckets. |
+| **A2** | Fix IaC module to block public read by default outside governed exceptions. | Platform Engineering | Clear RCA and requirements. | PR, positive/negative policy tests, review, IaC version. |
+| **A3** | Test changes in staging, canary, then roll out to all in-scope production buckets. | Service Engineering | A1, A2, and change approval. | Deploy IDs, effective policies, functional tests, rollback readiness. |
+| **A4** | Create drift detection and test alert channel to owner. | Security Monitoring | A1 inventory/owners, event source. | Synthetic config-change event, alert, and on-call receipt. |
+| **A5** | Retest original control and report residual risk. | Security Assurance | A0–A4 met within scope. | Full-scope anonymous deny/authorized allow checks, alert test, evidence chain, and sign-off. |
 
-### 17.3. Lịch minh họa theo milestones
+### 17.3. Illustrative Milestone Schedule
 
-Dưới đây là kế hoạch **giả định**, không phải SLA tiêu chuẩn:
+Below is a **hypothetical** schedule, not a standard SLA:
 
-| Mốc | Điều kiện thực hiện | Nếu không đạt |
+| Milestone | Completion Condition | If Missed |
 |---|---|---|
-| **M0 — Containment** | Chặn truy cập public không được phép, kiểm tra hiệu lực ngay khi phát hiện. | Escalate IR/risk owner, hạn chế dịch vụ hoặc chọn biện pháp an toàn khác. |
-| **M1 — Scope confirmed** | Hoàn tất inventory và phân loại dữ liệu, owner rõ. | Không tuyên bố toàn scope đã được sửa; tiếp tục rà soát. |
-| **M2 — Preventive change** | IaC/guardrail có test và review đầy đủ. | Giữ mitigations, xử lý blocker, không phát hành module chưa an toàn. |
-| **M3 — Controlled deployment** | Cấu hình mới triển khai đúng asset, test nghiệp vụ đạt. | Dừng rollout theo điều kiện và change record. |
-| **M4 — Verification** | Retest security/detection, bằng chứng đầy đủ, risk owner xem residual risk. | FAIL/INCONCLUSIVE và replan; không đóng finding. |
-| **M5 — Closure** | Reviewer/owner sign-off, monitoring owner tiếp nhận và lưu dấu vết. | Giữ trạng thái đang xác minh, báo blocker. |
+| **M0 — Containment** | Block unauthorized public access, verify effectiveness upon discovery. | Escalate to IR/risk owner, restrict service, or choose safer measure. |
+| **M1 — Scope confirmed** | Inventory and data classification complete, clear owners. | Do not claim full scope fixed; continue review. |
+| **M2 — Preventive change** | IaC/guardrail has complete tests and reviews. | Keep mitigations, clear blockers, do not release unsafe module. |
+| **M3 — Controlled deployment** | New config deployed to exact assets, business tests pass. | Halt rollout per stop criteria and change record. |
+| **M4 — Verification** | Security/detection retested, complete evidence, risk owner reviews residual risk. | FAIL/INCONCLUSIVE and replan; do not close finding. |
+| **M5 — Closure** | Reviewer/owner sign-off, monitoring owner takes over, trail stored. | Remain in verifying state, report blockers. |
 
-### 17.4. Phân biệt hai trường hợp sau rollout
+### 17.4. Distinguishing Two Post-Rollout Cases
 
-**Trường hợp A:** cả hai bucket đã deny anonymous read, app vẫn hoạt động, nhưng IaC template cũ chưa sửa. Finding hẹp về **cấu hình hiện tại** có thể được đánh giá lại theo acceptance criteria đã duyệt; song **systemic root-cause action còn mở** và nguy cơ tái diễn vẫn tồn tại. Không được nói kế hoạch toàn bộ đã hoàn thành.
+**Case A:** both buckets deny anonymous reads and the app works, but the old IaC template is not yet fixed. The narrow finding on **current config** may be re-evaluated against approved acceptance criteria; however, the **systemic root-cause action remains open** and recurrence risk persists. Never declare the entire plan complete.
 
-**Trường hợp B:** IaC template đã sửa nhưng một bucket từng tạo ngoài IaC chưa được nhận diện. Pipeline xanh không chứng minh toàn bộ population. Cần bổ sung inventory, test effective policy cho bucket này và xử lý owner. Nếu evidence về độ bao phủ chưa đầy đủ, kết luận toàn scope **INCONCLUSIVE hoặc FAIL theo tiêu chí cụ thể**, không tự gán PASS.
+**Case B:** the IaC template is fixed, yet a bucket created outside IaC was never identified. A green pipeline does not prove the whole population. Reconcile inventory, test effective policy on that bucket, and assign ownership. If coverage evidence is incomplete, the full-scope conclusion is **INCONCLUSIVE or FAIL per specific criteria**, never auto-PASS.
 
-### 17.5. Mốc thực tế và quyết định rủi ro
+### 17.5. Real-World Milestones and Risk Decisions
 
-Nếu phát hiện dữ liệu khách hàng đã bị truy cập trái phép, ngoài action plan còn có thể cần incident response, đánh giá vi phạm dữ liệu và nghĩa vụ báo cáo theo luật/hợp đồng áp dụng. Việc chặn truy cập hiện tại **không xóa** các tác động đã xảy ra; remediation plan phải liên kết incident, audit evidence, quyết định của Legal/Privacy khi cần và việc thông báo hợp lệ.
+If unauthorized access to customer data is discovered, besides the action plan you may need incident response, data breach assessment, and notification obligations under applicable law/contracts. Blocking current access **does not erase** past impacts; the remediation plan must link incidents, audit evidence, Legal/Privacy decisions where needed, and valid notifications.
 
-## 18. Mẫu Action plan dạng YAML
+## 18. Sample Action Plan in YAML
 
-Ví dụ sau mô tả record có thể đưa vào hệ thống quản trị; **không phải schema chuẩn hay script triển khai**. Các ID, mốc, trạng thái và con số chỉ phục vụ minh họa.
+The following example illustrates a record usable in a governance system; **not a standard schema or deployment script**. IDs, dates, statuses, and numbers are purely illustrative.
 
 ~~~yaml
 action_plan:
@@ -709,98 +709,98 @@ evidence:
   assessment_status: "RETEST_PENDING"
 ~~~
 
-### 18.1. Đọc đúng trạng thái của mẫu
+### 18.1. Reading the Sample States Correctly
 
-- `PASS_ON_KNOWN_BUCKETS` nghĩa là biện pháp tạm đã được kiểm tra trên **hai bucket đã biết**, không chứng minh phạm vi đã đầy đủ.
-- `ACT-003: PLANNED` nghĩa là chưa có rollout; không thể tự ghi `original_assessment: PASS`.
-- `ACT-005: NOT_STARTED` cho biết chưa có retest độc lập; plan chưa được đóng.
-- Các due dates lấy từ hồ sơ risk treatment đã duyệt; bài học không bịa mốc SLA phổ quát.
-- `assessment_status: RETEST_PENDING` phản ánh tình trạng chứng cứ chứ không phải cho phép tiếp tục vận hành vô điều kiện.
+- `PASS_ON_KNOWN_BUCKETS` means the interim measure was tested on the **two known buckets**, not that full scope is proven.
+- `ACT-003: PLANNED` means no rollout has occurred yet; you cannot mark `original_assessment: PASS`.
+- `ACT-005: NOT_STARTED` indicates no independent retest yet; the plan is not closed.
+- Due dates come from an approved risk treatment record; the lesson does not invent universal SLA targets.
+- `assessment_status: RETEST_PENDING` reflects evidence status rather than unconditional authorization to keep operating.
 
-### 18.2. Link plan, change, exception và retest
+### 18.2. Linking Plans, Changes, Exceptions, and Retests
 
-Một tổ chức có thể triển khai YAML vào hệ thống GRC/ticketing hoặc dùng biểu mẫu khác. Những quan hệ tối thiểu cần giữ là **finding_id → action_ids → change_ids → evidence_ids → retest_id → closure decision**. Nếu có exception, gắn riêng **exception_id, expiry và decision owner** thay vì âm thầm thay deadline của finding.
+An organization may implement this YAML in a GRC/ticketing tool or another form. Minimum relationships to maintain are **finding_id → action_ids → change_ids → evidence_ids → retest_id → closure decision**. If exceptions exist, attach **exception_id, expiry, and decision owner** separately rather than silently editing the finding deadline.
 
-## 19. Khi Action plan không đạt: Phát hiện và phục hồi kế hoạch
+## 19. When an Action Plan Fails: Detecting and Recovering the Plan
 
-Kế hoạch hoàn hảo trên giấy vẫn có thể sai vì giả định thiếu, dependency thay đổi hoặc kỹ thuật có tác dụng phụ.
+A plan that looks flawless on paper can fail due to missing assumptions, shifting dependencies, or technical side effects.
 
-### 19.1. Các dấu hiệu cảnh báo sớm
+### 19.1. Early Warning Signs
 
-- Action bị BLOCKED nhiều kỳ nhưng không có owner giải quyết.
-- Replan liên tục bằng cách đổi due date mà không cập nhật residual risk.
-- Mitigation đã hết hiệu lực, không ai test lại.
-- Evidence thu từ staging được dùng để đóng finding production.
-- Inventory có thêm asset ngoài scope nhưng action không đổi.
-- Change record có deploy PASS, nhưng security retest vẫn FAIL.
-- Người sửa fix cũng là người tự ký closure ở một finding rủi ro cao.
-- Khắc phục hiện tượng lặp lại; root cause chưa được chứng minh.
-- Một nhà cung cấp báo “đang xử lý” nhiều tháng, không có phương án thay thế.
-- Đến kỳ audit không tìm được báo cáo evidence/version của lần đóng.
+- An action stays BLOCKED for multiple periods without an owner resolving it.
+- Repeated replanning by shifting due dates without updating residual risk.
+- Mitigation expires with no one retesting it.
+- Evidence collected from staging is used to close a production finding.
+- Inventory gains out-of-scope assets while actions stay unchanged.
+- Change record shows deploy PASS, yet security retest still FAILS.
+- The fix implementer is also the one signing closure on a high-risk finding.
+- Repeated symptom fixes while root cause remains unproven.
+- A vendor reports "in progress" for months with no alternative plan.
+- At audit time, evidence/version reports from closure cannot be located.
 
-### 19.2. Quy trình khi phát hiện kế hoạch sai
+### 19.2. Recovery Process When a Plan Goes Off Track
 
-1. **Chốt sự thật:** xác minh status thực tế, control đang có hiệu lực hay không, scope và timestamp.
-2. **Đánh giá tác động mới:** thay đổi risk rating/priority khi exposure, dữ liệu hoặc threat thay đổi.
-3. **Điều chỉnh bảo vệ tạm:** containment/compensating controls an toàn, có phép thử và owner.
-4. **Xác định blocker/root cause mới:** phụ thuộc nào không còn hợp lệ, cần ai quyết định.
-5. **Replan có version:** điều chỉnh tasks, nguồn lực, dependencies, deadlines, acceptance và approval.
-6. **Cập nhật stakeholder:** báo nguy cơ vượt SLA/contract, kế hoạch thay thế và mốc review.
-7. **Thực hiện và retest:** không chỉ đổi trạng thái cho khớp deadline.
-8. **Giữ audit trail:** bản cũ, lý do thay đổi, approvals và findings chưa xử lý.
+1. **Establish facts:** verify actual status, whether controls are effective, scope, and timestamps.
+2. **Assess new impact:** update risk rating/priority if exposure, data, or threats changed.
+3. **Adjust interim protection:** safe containment/compensating controls with tests and an owner.
+4. **Identify new blockers/root causes:** which dependencies are invalid, who must decide.
+5. **Versioned replan:** adjust tasks, resources, dependencies, deadlines, acceptance, and approvals.
+6. **Update stakeholders:** report SLA/contract breach risks, alternative plans, and review milestones.
+7. **Execute and retest:** do not merely update statuses to match deadlines.
+8. **Preserve audit trail:** old plan versions, change reasons, approvals, and unresolved findings.
 
-### 19.3. Khi nào cần đóng theo phương án khác?
+### 19.3. When Should Closure Use a Different Disposition?
 
-Nếu tài sản thực sự được **decommission** và dữ liệu/đường truy cập đã được xử lý an toàn, có thể đóng theo trạng thái **RISK_REMOVED_BY_DECOMMISSION** hoặc tương đương theo chính sách, với evidence tắt dịch vụ, xóa/di chuyển dữ liệu, revoke secrets và kiểm tra dependency. Nếu **risk accepted**, dùng trạng thái governance riêng với expiry. Không gán cả hai thành “fixed by patch”.
+If an asset is genuinely **decommissioned** and data/access paths are safely handled, it can be closed as **RISK_REMOVED_BY_DECOMMISSION** or policy equivalent, with evidence of service shutdown, data deletion/migration, secret revocation, and dependency checks. If **risk accepted**, use a distinct governance status with expiry. Do not label either "fixed by patch."
 
-## 20. Sai lầm phổ biến khi lập Action plan
+## 20. Common Mistakes When Building Action Plans
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ mở ticket “fix security issue”, không mô tả tiêu chí. | Không ai biết khi nào đủ điều kiện đóng. | Problem statement, requirement/control ID và acceptance criteria. |
-| Đặt một người “đầu mối” nhưng không có accountable owner. | Task bị bỏ quên khi đổi nhóm hoặc có blocker. | RACI, owner chịu kết quả và quyền escalation. |
-| Sửa đúng một asset được scan mà không đối chiếu population. | Các asset khác vẫn lỗi và finding tái diễn. | Inventory, scope reconciliation và test toàn tập phù hợp. |
-| Bỏ qua root cause, chỉ thay cấu hình tạm. | Pipeline hoặc quy trình tái tạo lỗi. | Corrective + preventive actions với bằng chứng riêng. |
-| Lấy severity scanner làm mọi quyết định ưu tiên. | Không xét exploitability, dữ liệu, exposure và nghĩa vụ. | Risk-based prioritization có lý do và phê duyệt. |
-| Cho phép risk acceptance thay cho fix nhưng vẫn báo control PASS. | Dashboard compliance thiếu trung thực. | Tách risk decision, control outcome và exception status. |
-| Không có mitigation khi permanent fix chậm. | Rủi ro tiếp tục không kiểm soát trong thời gian chờ. | Interim protection có owner, test, expiry và monitoring. |
-| Triển khai IAM/firewall fix không test chức năng. | Làm gián đoạn hệ thống trọng yếu hoặc mất khả năng phục hồi. | Staging, canary, business tests, rollback và change gate. |
-| Kết thúc ở PR merged hoặc config deployed. | Không biết control đã hiệu lực trên production. | Independent security retest và reviewer approval. |
-| Dùng kết quả scanner đã cũ sau khi kiến trúc đổi. | Bằng chứng không còn đại diện. | Evidence freshness, change triggers và retest. |
-| Ghi “90% done” nhưng không có milestones. | Tiến độ không thể xác minh; blocker không nổi lên. | Deliverables có điều kiện đạt và mốc rõ. |
-| Gia hạn deadline nhưng không ghi lý do/approval. | Giấu overdue và làm mất trách nhiệm. | Original due date, change history, risk reassessment. |
-| Trộn các finding vào một change rồi đóng hết. | Không có evidence cho từng mục tiêu kiểm soát. | Many-to-many mapping và acceptance từng finding. |
-| Dùng thông tin nhà cung cấp “đã khắc phục” thay vì xác minh tenant. | Chưa biết sản phẩm/hệ thống của mình đã nhận fix. | Vendor evidence + customer-side version/config/function tests. |
-| Không kiểm tra recurrence sau closure. | Cùng một lỗi tái xuất hiện mà không bị phát hiện. | Monitoring trigger, regression test và control owner review. |
+| Opening a ticket "fix security issue" without describing criteria. | No one knows when closure is justified. | Problem statement, requirement/control ID, and acceptance criteria. |
+| Naming a "point of contact" without an accountable owner. | Tasks get forgotten on team changes or blockers. | RACI, outcome-accountable owner, and escalation authority. |
+| Fixing only one scanned asset without reconciling population. | Other assets remain vulnerable and findings recur. | Inventory, scope reconciliation, and full-population testing. |
+| Skipping root cause, changing config only temporarily. | Pipeline or process recreates the flaw. | Corrective + preventive actions with separate evidence. |
+| Using scanner severity as the sole prioritization decision. | Ignores exploitability, data, exposure, and obligations. | Risk-based prioritization with rationale and approval. |
+| Allowing risk acceptance instead of a fix while reporting control PASS. | Dishonest compliance dashboards. | Separate risk decision, control outcome, and exception status. |
+| Lacking mitigation when permanent fix is slow. | Uncontrolled risk persists during the wait. | Interim protection with owner, test, expiry, and monitoring. |
+| Deploying IAM/firewall fixes without functional tests. | Breaks critical systems or impairs recoverability. | Staging, canary, business tests, rollback, and change gates. |
+| Stopping at PR merged or config deployed. | Unknown whether control is effective in production. | Independent security retest and reviewer approval. |
+| Reusing old scan results after architecture changes. | Evidence is no longer representative. | Evidence freshness, change triggers, and retesting. |
+| Writing "90% done" without milestones. | Progress cannot be verified; blockers stay hidden. | Deliverables with verifiable pass conditions and clear checkpoints. |
+| Extending deadlines without logging reason/approval. | Hides overdue items and erodes accountability. | Original due date, change history, risk reassessment. |
+| Bundling multiple findings into one change and closing all. | Lacks evidence for each individual control objective. | Many-to-many mapping and per-finding acceptance. |
+| Relying on vendor "remediated" notice instead of verifying tenant. | Unknown whether your system/product received the fix. | Vendor evidence + customer-side version/config/function tests. |
+| Not checking recurrence after closure. | Same flaw reappears undetected. | Monitoring triggers, regression tests, and control owner review. |
 
-## 21. Checklist nghiệm thu một Remediation Action plan
+## 21. Acceptance Checklist for a Remediation Action Plan
 
-Trước khi chấp nhận kế hoạch ở mức **đã sẵn sàng triển khai**, reviewer kiểm tra:
+Before approving a plan as **ready for execution**, the reviewer checks:
 
-1. **Nguồn và finding:** Có finding ID, nguồn quan sát, control/requirement và evidence ban đầu đáng tin?
-2. **Problem statement:** Có mô tả trạng thái hiện tại, tiêu chí mong đợi và tác động rõ?
-3. **Scope:** Tất cả asset, account, service, region, loại dữ liệu và stakeholder liên quan được đối chiếu?
-4. **RCA:** Nguyên nhân đã được phân tích với evidence, không chỉ giả định?
-5. **Risk prioritization:** Có exposure, impact, likelihood, nghĩa vụ và rủi ro còn lại?
-6. **Options:** Đã so sánh sửa ngay, mitigation, dừng chức năng, thay vendor hoặc risk treatment phù hợp?
-7. **Ownership:** Có action owner, accountable owner, người duyệt và verifier đúng quyền?
-8. **Tasks:** Mỗi action có scope, deliverable, acceptance criteria, evidence và deadline?
-9. **Dependencies:** Có predecessor, change window, nguồn lực, milestone và blocker/escalation?
-10. **Interim protection:** Nếu fix chậm, biện pháp tạm có test, owner, expiry, monitoring?
-11. **Change safety:** Có kế hoạch test, rollback/contingency, giám sát và communication?
-12. **Evidence:** Có raw/source metadata, deployment record, test results, version và storage kiểm soát quyền?
-13. **Verification:** Có independent retest theo control gốc và nghiệp vụ, không chỉ xác nhận ticket?
-14. **Governance:** Ngoại lệ, risk acceptance, legal/contract constraints được phân biệt và phê duyệt đúng cơ chế?
-15. **Progress:** Reporting không che overdue, replan history, missing evidence và risk drift?
-16. **Closure:** Có kết quả PASS/FAIL/INCONCLUSIVE theo từng tiêu chí, sign-off và lý do đóng?
-17. **Prevention:** Có cơ chế giám sát tái diễn, regression test, ownership và update baseline?
+1. **Source and finding:** Does it have finding ID, observation source, control/requirement, and credible initial evidence?
+2. **Problem statement:** Does it clearly state current state, expected criteria, and impact?
+3. **Scope:** Are all relevant assets, accounts, services, regions, data types, and stakeholders reconciled?
+4. **RCA:** Has root cause been analyzed with evidence, not just assumptions?
+5. **Risk prioritization:** Are exposure, impact, likelihood, obligations, and residual risk captured?
+6. **Options:** Were immediate fix, mitigation, feature shutdown, vendor replacement, or risk treatments compared?
+7. **Ownership:** Are action owner, accountable owner, approvers, and verifiers properly authorized?
+8. **Tasks:** Does each action have scope, deliverable, acceptance criteria, evidence, and deadline?
+9. **Dependencies:** Are predecessors, change windows, resources, milestones, and blockers/escalation listed?
+10. **Interim protection:** If the fix is delayed, does the temporary measure have tests, owner, expiry, and monitoring?
+11. **Change safety:** Are testing, rollback/contingency, monitoring, and communication plans included?
+12. **Evidence:** Are raw/source metadata, deployment records, test results, versions, and access-controlled storage defined?
+13. **Verification:** Is there an independent retest against original control and business flows, not just ticket confirmation?
+14. **Governance:** Are exceptions, risk acceptance, and legal/contract constraints separated and properly approved?
+15. **Progress:** Does reporting avoid hiding overdue items, replan history, missing evidence, and risk drift?
+16. **Closure:** Are PASS/FAIL/INCONCLUSIVE results per criterion, sign-off, and closure rationale defined?
+17. **Prevention:** Are recurrence monitoring, regression tests, ownership, and baseline updates included?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Question
 
-Một finding phát hiện API cho phép người dùng đọc dữ liệu ngoài quyền. Nhóm phát triển đã merge PR sửa authorization, test đơn vị PASS và đóng ticket. Tuy nhiên, một phiên bản ứng dụng cũ vẫn chạy ở cluster dự phòng; security test chỉ chạy trên staging, còn dữ liệu audit tại production không đủ xác định mọi đường API đã kiểm tra.
+A finding detected an API allowing users to read out-of-scope data. The development team merged a PR fixing authorization, unit tests PASSED, and the ticket was closed. However, an older application version still runs on a standby cluster; security tests ran only in staging, and production audit logs are insufficient to confirm all API paths were tested.
 
-**Câu hỏi:** Action plan đã hoàn thành chưa? Hành động tiếp theo nên là gì?
+**Question:** Is the action plan complete? What should the next actions be?
 
-**Gợi ý:** **Chưa có bằng chứng đủ để đóng verified remediation.** Cần đối chiếu deployment inventory trên primary và standby, triển khai bản sửa đúng phạm vi, kiểm thử authorization cả request hợp lệ và trái quyền trên từng đường/API quan trọng được phép thử, xác minh audit/logging, bổ sung bằng chứng nguồn và reviewer sign-off. Nếu còn cluster cũ hoặc không đủ evidence, trạng thái nên là IN_PROGRESS/VERIFYING với finding còn mở; trong lúc chờ, duy trì mitigation có kiểm chứng và đánh giá rủi ro người dùng đang bị ảnh hưởng.
+**Suggested answer:** **There is insufficient evidence to close verified remediation.** Reconcile deployment inventory across primary and standby clusters, deploy the fix across full scope, test authorization with both legitimate and unauthorized requests across critical API routes/paths permitted for testing, verify audit/logging, supplement source evidence, and obtain reviewer sign-off. While the old cluster remains or evidence is missing, keep status as IN_PROGRESS/VERIFYING with the finding open; meanwhile maintain verified mitigation and assess risk to potentially affected users.
 
-**Action plan chỉ thực sự tạo giá trị remediation khi nó biến phát hiện bảo mật thành công việc có thể thực thi, ràng buộc đúng người và thời gian, xử lý cả nguyên nhân gốc lẫn rủi ro tức thời, sau đó chứng minh bằng kiểm thử và evidence rằng mục tiêu kiểm soát đã được đáp ứng. “Đã triển khai” là một cột mốc; “đã kiểm chứng giải quyết rủi ro” mới là cơ sở để đóng vấn đề một cách có trách nhiệm.**
+**An action plan only creates real remediation value when it converts a security finding into executable work, binds the right owners and timelines, addresses both root cause and immediate risk, and then proves via testing and evidence that the control objective is met. "Deployed" is a milestone; "verified risk resolution" is the basis for responsible closure.**

@@ -1,381 +1,381 @@
-# Lập kế hoạch cải tiến: Dự án thực hành Security Assurance
+# Improvement Planning: Security Assurance Hands-on Project
 
-## 1. Bài toán và mục tiêu thực hành
+## 1. Problem Statement and Practice Objectives
 
-Trong một chương trình **Security Assurance**, phát hiện lỗ hổng, thiếu security controls hoặc thiếu bằng chứng là điểm bắt đầu, **không phải kết quả cuối cùng**. Chương trình chỉ tạo ra giá trị khi biến các khoảng trống đó thành hành động được ưu tiên theo rủi ro, có người chịu trách nhiệm, có nguồn lực, có thời hạn và được **kiểm chứng hiệu quả sau triển khai**.
+In a **Security Assurance** program, uncovering vulnerabilities, missing security controls, or insufficient evidence is the starting point, **not the final outcome**. A program delivers value only when those gaps become risk-prioritized actions with accountable owners, resources, deadlines, and **post-deployment effectiveness verification**.
 
-**Lập kế hoạch cải tiến** (*improvement planning*) là hoạt động thiết kế lộ trình nâng cao khả năng đáp ứng mục tiêu bảo mật dựa trên bằng chứng hiện trạng. Kế hoạch có thể bao gồm khắc phục điểm yếu kỹ thuật, củng cố quy trình ra quyết định, mở rộng độ phủ đánh giá, tăng chất lượng evidence và xây dựng năng lực assurance liên tục trong phát triển, phát hành và vận hành.
+**Improvement planning** is the practice of designing a roadmap to raise security-objective attainment grounded in current-state evidence. Plans can span fixing technical weaknesses, strengthening decision workflows, expanding assessment coverage, raising evidence quality, and building continuous assurance capabilities across development, release, and operations.
 
-Bài thực hành này dành cho service **SECURITY_SECURITY_ASSURANCE**: xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục phát hiện và theo dõi liên tục.
+This hands-on lesson serves the **SECURITY_SECURITY_ASSURANCE** service: building an evidence-based approach to assess whether systems meet security objectives—from risk analysis, requirements, and security controls to testing, auditing, finding remediation, and continuous tracking.
 
-Người học sẽ xây dựng **kế hoạch cải tiến 90 ngày** cho một tổ chức giả định. Mục tiêu không phải tạo danh sách “cần tăng cường bảo mật”, mà phải lập được chuỗi:
+Learners will construct a **90-day improvement plan** for a fictional organization. The goal is not a wish list saying "strengthen security", but building the complete chain:
 
-**Bằng chứng hiện trạng → Khoảng trống/rủi ro → Ưu tiên → Hành động → Người chịu trách nhiệm → Mốc thực hiện → Tiêu chí nghiệm thu → Bằng chứng sau cải tiến → Đánh giá rủi ro còn lại.**
+**Current-state evidence → Gaps/risks → Priorities → Actions → Accountable owners → Milestones → Acceptance criteria → Post-improvement evidence → Residual risk assessment.**
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết lập phạm vi và baseline trạng thái assurance theo cùng đơn vị đo.
-2. Phân biệt **control FAIL** với **thiếu hoặc không đủ evidence** (UNKNOWN).
-3. Tìm nguyên nhân gốc của khoảng trống và xác định biện pháp xử lý tương ứng.
-4. Ưu tiên backlog theo mức ảnh hưởng, khả năng khai thác, độ khẩn, phụ thuộc và nguồn lực.
-5. Lập roadmap nhiều giai đoạn, có mốc kiểm chứng, owner và điều kiện chuyển giai đoạn.
-6. Gắn từng hạng mục với security requirement, test, evidence và residual risk.
-7. Thiết kế dashboard để chứng minh mức cải thiện **thực chất**, không chỉ tăng số ticket đã đóng.
-8. Thiết lập nhịp rà soát định kỳ và cập nhật kế hoạch khi có incident, drift hoặc thay đổi kiến trúc.
+1. Establish scope and baseline assurance status using consistent units of measurement.
+2. Distinguish **control FAIL** from **missing or insufficient evidence** (UNKNOWN).
+3. Investigate root causes of gaps and select corresponding treatments.
+4. Prioritize backlogs by impact, exploitability, urgency, dependencies, and capacity.
+5. Build a multi-phase roadmap with verification milestones, owners, and stage gates.
+6. Bind every item to security requirements, tests, evidence, and residual risk.
+7. Design dashboards proving **substantive** improvement rather than inflated closed-ticket counts.
+8. Set periodic review cadences and update plans when incidents, drift, or architectural changes occur.
 
-### 1.2. Những sản phẩm cần bàn giao
+### 1.2. Required Deliverables
 
-| Đầu ra | Nội dung bắt buộc | Điều kiện được xem là đầy đủ |
+| Output | Mandatory content | Sufficiency criteria |
 | --- | --- | --- |
-| `IM-SCOPE` | Phạm vi, mục tiêu bảo mật, tài sản, owner, giả định | Rõ hệ thống và control nào được tính |
-| `IM-BASELINE` | Inventory control, trạng thái PASS/FAIL/UNKNOWN, evidence và thời điểm | Mẫu số và nguồn dữ liệu minh bạch |
-| `IM-GAPS` | Gap register với nguyên nhân, ảnh hưởng, mức độ tin cậy | Có cách phân biệt thiếu dữ liệu với control không đạt |
-| `IM-PRIORITY` | Quy tắc ưu tiên và quyết định cho các gap trọng yếu | Có lý do, risk owner và điều kiện escalation |
-| `IM-ROADMAP` | Workstreams, backlog, mốc, phụ thuộc, nguồn lực | Mỗi hạng mục có owner, hạn, đầu ra và trạng thái |
-| `IM-EVIDENCE` | Verification plan và bằng chứng chấp nhận | Đúng artifact/tài sản, thời điểm, kiểm tra và reviewer |
-| `IM-METRICS` | KPI baseline, target và cách tính | Không đánh đồng thiếu evidence với PASS |
-| `IM-REVIEW` | Cơ chế review, exception, residual risk, vòng phản hồi | Có trigger cập nhật và người quyết định |
+| `IM-SCOPE` | Scope, security objectives, assets, owners, assumptions | Clear which systems and controls count |
+| `IM-BASELINE` | Control inventory, PASS/FAIL/UNKNOWN statuses, evidence, and timestamps | Transparent denominators and data sources |
+| `IM-GAPS` | Gap register with causes, impacts, confidence | Distinguishes missing data from failing controls |
+| `IM-PRIORITY` | Prioritization rules and decisions for critical gaps | Includes rationale, risk owners, and escalation criteria |
+| `IM-ROADMAP` | Workstreams, backlog, milestones, dependencies, resources | Every item has owner, deadline, deliverable, and status |
+| `IM-EVIDENCE` | Verification plan and acceptance evidence | Exact artifact/asset, timestamps, tests, and reviewers |
+| `IM-METRICS` | Baseline KPIs, targets, and calculation rules | Never equates missing evidence with PASS |
+| `IM-REVIEW` | Review cadence, exceptions, residual risk, feedback loop | Defines update triggers and decision-makers |
 
-Các mã trên là **tên mẫu sản phẩm học tập**, không yêu cầu tạo thêm file trong kho nguồn của module hiện tại.
+These codes are **fictional learning deliverable names**; you do not need to create additional files in the module's source repository.
 
-## 2. Tình huống giả định: chương trình assurance của OrionShop
+## 2. Fictional Scenario: OrionShop's Assurance Program
 
-**OrionShop** vận hành một nền tảng thương mại điện tử gồm bốn dịch vụ: `account-api`, `order-api`, `payment-webhook` và `audit-collector`. Các dịch vụ triển khai qua CI/CD vào production. Hệ thống có nhiều người dùng, lưu dữ liệu đơn hàng, nhận callback thanh toán, sử dụng IAM cloud và gửi sự kiện bảo mật tới kho log tập trung.
+**OrionShop** operates an e-commerce platform comprising four services: `account-api`, `order-api`, `payment-webhook`, and `audit-collector`. Services deploy through CI/CD into production. The system serves numerous users, stores order data, receives payment callbacks, uses cloud IAM, and forwards security events to a centralized log store.
 
-Ban lãnh đạo yêu cầu trong **90 ngày kể từ ngày bắt đầu chương trình** phải có lộ trình và bằng chứng nâng cao mức kiểm soát đối với các rủi ro trọng yếu. Đội không được dừng toàn bộ phát hành trong 90 ngày; các thay đổi vẫn phải tuân thủ quy trình change/release assurance. Một số biện pháp có thể triển khai nhanh, nhưng không được thay công việc kiểm chứng và khắc phục nguyên nhân gốc bằng việc “đóng ticket cho đủ chỉ tiêu”.
+Executive leadership asks for a roadmap and evidence within **90 days from program kickoff** raising control attainment over critical risks. Teams cannot freeze all releases for 90 days; changes must still follow change/release assurance processes. Some quick wins can ship fast, yet root-cause remediation and verification must never be replaced by "closing tickets to hit quotas".
 
-### 2.1. Ranh giới và những giả định đầu vào
+### 2.1. Boundaries and Input Assumptions
 
-**Phạm vi:** các đường truy cập người dùng vào ứng dụng, quyền IAM sản xuất, xác thực webhook, logging, quản lý secret, bảo đảm artifact phát hành, khôi phục dữ liệu và ngoại lệ bảo mật của bốn dịch vụ nói trên.
+**Scope:** user access paths into apps, production IAM permissions, webhook authentication, logging, secret management, release artifact assurance, data recovery, and security exceptions across those four services.
 
-**Ngoài phạm vi vòng đầu:** đánh giá hệ thống nội bộ của payment provider, kiểm toán vật lý trung tâm dữ liệu và thay thế toàn bộ nền tảng cloud. Đây là các phụ thuộc và giới hạn cần ghi lại, không phải khẳng định chúng không có rủi ro.
+**Out of scope for round one:** auditing the payment provider's internal systems, physical data center audits, and replacing the entire cloud platform. These are dependencies and limits to document, not claims they hold zero risk.
 
-**Giả định học tập:**
+**Learning assumptions:**
 
-- Đội có quyền đọc trạng thái control và triển khai các thay đổi trong môi trường thử nghiệm được phép.
-- Mỗi control obligation có định danh tài sản và người chịu trách nhiệm.
-- Mọi số liệu và kết quả bên dưới là **giả định**; người học phải điều chỉnh theo chính sách tổ chức nếu áp dụng thực tế.
-- Mốc ngày của roadmap tính tương đối từ **D1 (ngày khởi động)** đến **D90**, không phải SLA pháp lý hay tiêu chuẩn mặc định.
-- Không đưa credential, dữ liệu khách hàng thật hoặc secret vào bài thực hành và bằng chứng mẫu.
+- Teams have permissions to read control state and deploy changes in authorized test environments.
+- Every control obligation has an identified asset and accountable owner.
+- All figures and results below are **fictional**; learners must adjust to real organizational policies if applying practically.
+- Roadmap dates are measured relative from **D1 (kickoff)** to **D90**, not legal SLAs or default standards.
+- Never place real credentials, real customer data, or secrets into exercises or sample evidence.
 
-### 2.2. Mục tiêu kinh doanh và mục tiêu assurance
+### 2.2. Business and Assurance Objectives
 
-| Mã | Mục tiêu | Tại sao quan trọng |
+| ID | Objective | Why it matters |
 | --- | --- | --- |
-| `OBJ-01` | Khách hàng không thể đọc/sửa đơn hàng không thuộc quyền mình | Bảo mật và toàn vẹn dữ liệu |
-| `OBJ-02` | Chỉ callback thanh toán hợp lệ mới thay đổi trạng thái giao dịch | Tránh gian lận/sai lệch nghiệp vụ |
-| `OBJ-03` | Quyền đặc quyền production được giới hạn, kiểm chứng và rà soát | Hạn chế tác động khi danh tính bị lạm dụng |
-| `OBJ-04` | Audit log quan trọng được thu, bảo vệ và có thể truy vết | Phát hiện, điều tra và audit |
-| `OBJ-05` | Artifact release được kiểm tra đúng phiên bản và nguồn gốc | Giảm rủi ro supply chain và deployment drift |
-| `OBJ-06` | Có khả năng khôi phục và quản trị rủi ro còn lại | Bảo đảm hoạt động và trách nhiệm quản trị |
+| `OBJ-01` | Customers cannot read/modify orders they do not own | Data confidentiality and integrity |
+| `OBJ-02` | Only valid payment callbacks can alter transaction state | Prevents fraud and business discrepancies |
+| `OBJ-03` | Production privileges are bounded, verified, and reviewed | Limits blast radius of identity abuse |
+| `OBJ-04` | Critical audit logs are collected, protected, and traceable | Detection, investigation, and audits |
+| `OBJ-05` | Release artifacts match verified versions and provenance | Reduces supply-chain and deployment drift risks |
+| `OBJ-06` | Recoverability and residual-risk governance exist | Ensures resilience and accountability |
 
-Mỗi mục tiêu phải ánh xạ đến các yêu cầu kiểm soát và **bằng chứng đủ để xác nhận tình trạng thực tế**.
+Every objective must map to control requirements and **sufficient evidence confirming actual state**.
 
-## 3. Bước 1 — Định nghĩa đơn vị đánh giá và đo baseline
+## 3. Step 1 — Define the Unit of Assessment and Measure Baseline
 
-Không thể lập kế hoạch cải tiến đáng tin cậy nếu không biết **đang đo đối tượng nào**. “Ứng dụng có 80% control đạt” là câu nói thiếu ý nghĩa khi không rõ số control, phạm vi môi trường và cách đánh giá.
+You cannot build a credible improvement plan without knowing **what is being measured**. "The app passes 80% of controls" is meaningless without control counts, environments, and evaluation rules.
 
-Trong bài tập, dùng **12 control obligations**: mỗi obligation là một yêu cầu kiểm soát đã xác định rõ áp dụng cho một phạm vi sản xuất. Một control triển khai trên nhiều tài sản có thể tạo nhiều obligation riêng; ở đây dữ liệu đã được giản lược để dễ thực hành.
+In this exercise, use **12 control obligations**: each obligation is a clearly defined control requirement applied to a production scope. One control deployed across multiple assets could spawn multiple obligations; data is simplified here for clarity.
 
-### 3.1. Bảng baseline tại D1
+### 3.1. Baseline Table at D1
 
-| ID | Control obligation / scope | Trạng thái D1 | Bằng chứng đang có hoặc khoảng trống |
+| ID | Control obligation / scope | D1 status | Available evidence or gap |
 | --- | --- | --- | --- |
-| `C-01` | MFA cho quản trị viên tương tác production | **PASS** | IAM inventory và enforcement test hiện hành |
-| `C-02` | Object authorization ở `order-api` | **FAIL** | Negative test xác nhận đọc đơn khác chủ sở hữu |
-| `C-03` | Xác thực nguồn và nội dung payment webhook | **UNKNOWN** | Chưa có test kết nối toàn bộ các đường nhận callback |
-| `C-04` | Idempotency/replay control cho payment events | **FAIL** | Integration test phát hiện double processing |
-| `C-05` | Log forwarding cho các sự kiện ứng dụng trọng yếu | **PASS** | End-to-end synthetic event test trong scope |
-| `C-06` | Bảo toàn và phân quyền kho audit logs | **UNKNOWN** | Thiếu bằng chứng chống sửa/xóa và retention |
-| `C-07` | Least privilege của workload IAM role | **FAIL** | Policy review xác nhận quyền ghi quá rộng |
-| `C-08` | Secret rotation với service account đã đưa vào scope | **PASS** | Rotation event và kiểm chứng phiên bản secret |
-| `C-09` | Khả năng restore đáp ứng mục tiêu phục hồi | **UNKNOWN** | Có backup job nhưng chưa diễn tập khôi phục phù hợp |
-| `C-10` | Dependency scan cho release candidate | **PASS** | Scan report gắn với candidate artifact đã biết |
-| `C-11` | Artifact digest được đối chiếu khi promote/deploy | **UNKNOWN** | Thiếu phép đối chiếu image thực chạy với artifact đã duyệt |
-| `C-12` | Exception register có owner, expiry và review | **UNKNOWN** | Một số ngoại lệ cũ chưa xác minh phạm vi/hạn |
+| `C-01` | MFA for interactive production administrators | **PASS** | Current IAM inventory and enforcement tests |
+| `C-02` | Object authorization in `order-api` | **FAIL** | Negative test confirms reading another owner's order |
+| `C-03` | Source and payload authentication on `payment-webhook` | **UNKNOWN** | Lacks end-to-end tests covering all callback paths |
+| `C-04` | Idempotency/replay control for payment events | **FAIL** | Integration test found duplicate processing |
+| `C-05` | Log forwarding for critical application events | **PASS** | End-to-end synthetic event test in scope |
+| `C-06` | Integrity and access protection of audit log store | **UNKNOWN** | Lacks anti-tamper/delete and retention evidence |
+| `C-07` | Least privilege on workload IAM roles | **FAIL** | Policy review confirms overly broad write grants |
+| `C-08` | Secret rotation for in-scope service accounts | **PASS** | Rotation event and secret version verification |
+| `C-09` | Restore capability meeting recovery targets | **UNKNOWN** | Backup jobs exist without proper restore drills |
+| `C-10` | Dependency scans on release candidates | **PASS** | Scan report bound to known candidate artifact |
+| `C-11` | Artifact digest reconciliation at promotion/deploy | **UNKNOWN** | Missing check matching running image to approved artifact |
+| `C-12` | Exception register with owners, expiry, and reviews | **UNKNOWN** | Several legacy exceptions lack verified scope/expiry |
 
-Định nghĩa trạng thái:
+Status definitions:
 
-- **PASS:** có evidence phù hợp tại thời điểm đánh giá và control đạt acceptance criteria trong scope.
-- **FAIL:** có bằng chứng đáng tin xác nhận control không đáp ứng yêu cầu.
-- **UNKNOWN:** thiếu hoặc không đủ bằng chứng đáng tin; **không được coi là PASS**.
-- **NOT_APPLICABLE:** chỉ dùng khi có quy tắc scope và quyết định hợp lệ; bài tập này **không có** obligation N/A.
+- **PASS:** appropriate evidence exists at assessment time and control meets acceptance criteria in scope.
+- **FAIL:** reliable evidence confirms the control fails requirements.
+- **UNKNOWN:** missing or insufficient reliable evidence; **never treated as PASS**.
+- **NOT_APPLICABLE:** used only with scope rules and valid decisions; this exercise has **zero** N/A obligations.
 
-### 3.2. Tính mức baseline
+### 3.2. Computing Baseline Rates
 
-Tại D1 có **4 PASS**, **3 FAIL** và **5 UNKNOWN**, tổng **12 obligations**.
+At D1: **4 PASS**, **3 FAIL**, and **5 UNKNOWN**, totaling **12 obligations**.
 
-- **Evidence coverage** = (PASS + FAIL có kết quả đánh giá hợp lệ) / tất cả obligations = `7/12 = 58,33%`.
-- **Pass rate trong tập đánh giá được** = PASS / (PASS + FAIL) = `4/7 = 57,14%`.
-- **Confirmed pass rate trên toàn scope** = PASS / 12 = `4/12 = 33,33%`.
-- **Unknown rate** = UNKNOWN / 12 = `5/12 = 41,67%`.
+- **Evidence coverage** = (validly evaluated PASS + FAIL) / all obligations = `7/12 = 58.33%`.
+- **Pass rate within evaluated set** = PASS / (PASS + FAIL) = `4/7 = 57.14%`.
+- **Confirmed pass rate across full scope** = PASS / 12 = `4/12 = 33.33%`.
+- **Unknown rate** = UNKNOWN / 12 = `5/12 = 41.67%`.
 
-Ba tỷ lệ đầu trả lời những câu hỏi khác nhau. Báo cáo “57% control đạt” mà không nói còn **5 chưa đủ dữ liệu** sẽ che rủi ro. Tất cả mẫu số phải gắn với inventory và mốc D1.
+The first three ratios answer distinct questions. Reporting "57% controls pass" without disclosing **5 lacking data** conceals risk. All denominators must bind to the inventory and timestamp D1.
 
-**Nhiệm vụ người học:** viết một đoạn mô tả baseline, chỉ rõ điều có thể khẳng định, điều chưa thể khẳng định và nơi cần thu evidence bổ sung.
+**Learner task:** write a baseline narrative stating clearly what can be asserted, what cannot be asserted, and where additional evidence is needed.
 
-## 4. Bước 2 — Xác định gap có ý nghĩa và nguyên nhân gốc
+## 4. Step 2 — Identify Meaningful Gaps and Root Causes
 
-**Gap** là chênh lệch giữa yêu cầu assurance cần đạt và hiện trạng được hỗ trợ bằng chứng. Tùy tình huống, gap có thể là điểm yếu kỹ thuật, control chưa có, quy trình chưa đủ hoặc chỉ là **khả năng chứng minh** còn thiếu.
+A **gap** is the delta between the required assurance state and the evidence-backed current state. Depending on context, a gap may be a technical flaw, a missing control, a weak process, or simply missing **ability to prove compliance**.
 
-### 4.1. Phân loại gap
+### 4.1. Gap Taxonomy
 
-| Loại | Mô tả | Ví dụ trong OrionShop |
+| Type | Description | Example in OrionShop |
 | --- | --- | --- |
-| `CONTROL_GAP` | Control không có hoặc không hoạt động đúng | C-02 sai authorization; C-07 IAM quá rộng |
-| `EFFECTIVENESS_GAP` | Có thiết kế/control nhưng kết quả thực thi không đạt | C-04 xử lý trùng event |
-| `EVIDENCE_GAP` | Chưa đủ chứng cứ để xác nhận trạng thái | C-03 chưa có end-to-end verification |
-| `COVERAGE_GAP` | Thu thập/kiểm tra thiếu tài sản, region hoặc luồng | C-06 chỉ có log cho một cluster |
-| `PROCESS_GAP` | Thiếu owner, phê duyệt, review hoặc tiêu chí đóng | C-12 thiếu expiry/review |
-| `TRACEABILITY_GAP` | Evidence không gắn được với đúng release/asset | C-11 thiếu deployed artifact digest |
-| `OPERATING_GAP` | Control có thể hoạt động lúc chụp nhưng không được giám sát trong kỳ | C-09 chưa có restore drill, chưa biết recovery capability |
+| `CONTROL_GAP` | Control missing or misbehaving | C-02 broken authorization; C-07 overly broad IAM |
+| `EFFECTIVENESS_GAP` | Control/design exists yet execution fails | C-04 duplicate event processing |
+| `EVIDENCE_GAP` | Insufficient evidence to confirm status | C-03 lacks end-to-end verification |
+| `COVERAGE_GAP` | Collection/checks omit assets, regions, or flows | C-06 logs collected for only one cluster |
+| `PROCESS_GAP` | Missing owner, approval, review, or closure criteria | C-12 missing expiry/reviews |
+| `TRACEABILITY_GAP` | Evidence not bound to exact release/asset | C-11 missing deployed artifact digest |
+| `OPERATING_GAP` | Control worked at snapshot yet unmonitored over period | C-09 lacks restore drill; recovery capability unknown |
 
-Điều tra phải **phân biệt thiếu evidence với chứng minh đã sai**. Với C-03, chưa có test webhook không đủ căn cứ kết luận webhook **đang không xác thực**. Hành động đầu tiên là xác minh implementation và thử nghiệm an toàn; nếu phát hiện thiếu control thật, mở thêm finding tương ứng.
+Investigation must **separate missing evidence from proven failures**. For C-03, lacking a webhook test does not justify concluding the webhook **isn't authenticating**. The first step is verifying implementation and safely testing; if a control is truly missing, open a matching finding.
 
-### 4.2. Không nhầm triệu chứng với nguyên nhân gốc
+### 4.2. Never Confuse Symptoms with Root Causes
 
-Ví dụ C-04 bị lỗi xử lý event trùng. “Thiếu if statement” có thể chỉ là triệu chứng. Cần tìm:
+Consider C-04 failing duplicate event handling. "Missing an if-statement" may be only a symptom. Check:
 
-- Event provider có cơ chế retry nào và có message ID ổn định không?
-- Order service có unique constraint, state transition guard và idempotency key ở đâu?
-- Có race condition khi hai worker xử lý cùng event không?
-- Integration tests có case duplicate, out-of-order hoặc timeout không?
-- Người sở hữu business state machine đã xác định invariant chưa?
+- What retry mechanism does the event provider use, and is there a stable message ID?
+- Where does order service enforce unique constraints, state-transition guards, and idempotency keys?
+- Could race conditions occur when two workers process the same event?
+- Do integration tests cover duplicates, out-of-order delivery, and timeouts?
+- Did the business state-machine owner define explicit invariants?
 
-Nguyên nhân có thể là **thiếu yêu cầu phi chức năng về idempotency**, thiết kế transaction không nhất quán và không có regression tests, không chỉ một nhánh mã nguồn.
+The root cause may be **missing non-functional idempotency requirements**, inconsistent transaction design, and absent regression tests—not just one missing code branch.
 
-### 4.3. Mẫu phân tích nguyên nhân
+### 4.3. Root-Cause Analysis Template
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
-| `gap_id` | Mã duy nhất và scope |
-| `observed_failure_or_unknown` | Đã thấy điều gì; có/không có bằng chứng nào |
-| `expected_requirement` | Yêu cầu cần đạt và phiên bản policy |
-| `risk_scenario` | Tài sản, actor, đường xảy ra, hậu quả |
-| `root_cause_hypothesis` | Các giả thuyết nguyên nhân |
-| `evidence_to_verify_cause` | Thử nghiệm, log, review hoặc cấu hình cần thu |
-| `contributing_factors` | Quy trình, quyền, thay đổi, dữ liệu, kỹ năng |
-| `confidence` | Mức chắc chắn của kết luận |
-| `corrective_action` | Sửa lỗi gốc hoặc giảm rủi ro |
-| `preventive_action` | Thay đổi quy trình/test để ngăn tái diễn |
+| `gap_id` | Unique ID and scope |
+| `observed_failure_or_unknown` | What was seen; what evidence exists or is missing |
+| `expected_requirement` | Required target and policy version |
+| `risk_scenario` | Assets, actor, path, consequences |
+| `root_cause_hypothesis` | Candidate root causes |
+| `evidence_to_verify_cause` | Tests, logs, reviews, or configs to collect |
+| `contributing_factors` | Processes, permissions, changes, data, skills |
+| `confidence` | Certainty of conclusion |
+| `corrective_action` | Root fix or risk reduction |
+| `preventive_action` | Process/test changes preventing recurrence |
 
-**Nhiệm vụ người học:** chọn ba gap C-02, C-04, C-11; ghi ít nhất hai giả thuyết nguyên nhân, cách xác minh và một hành động phòng ngừa tái diễn cho mỗi gap.
+**Learner task:** choose three gaps—C-02, C-04, C-11; document at least two root-cause hypotheses, verification steps, and one preventive action against recurrence for each.
 
-## 5. Bước 3 — Tạo risk register và đánh giá tác động
+## 5. Step 3 — Build Risk Register and Assess Impact
 
-Gap không có tác động như nhau. Chương trình phải tập trung trước vào kịch bản có thể gây hậu quả nghiêm trọng, thay vì chỉ ưu tiên hạng mục dễ sửa hoặc hạng mục có nhiều cảnh báo.
+Not all gaps carry equal impact. Programs must target scenarios capable of severe harm first, rather than prioritizing easy fixes or noisy alerts.
 
-### 5.1. Phân tích theo kịch bản rủi ro
+### 5.1. Risk-Scenario Analysis
 
-| Risk ID | Gap liên quan | Kịch bản cần quản trị | Tín hiệu ưu tiên |
+| Risk ID | Related gap | Scenario requiring governance | Prioritization signals |
 | --- | --- | --- | --- |
-| `RISK-01` | C-02 | User hợp lệ đọc đơn của user khác do server thiếu object authorization | Đường public; dữ liệu khách hàng; FAIL đã xác nhận |
-| `RISK-02` | C-03/C-04 | Callback bị giả hoặc được xử lý trùng làm sai trạng thái giao dịch | Luồng vào từ bên thứ ba; rủi ro toàn vẹn |
-| `RISK-03` | C-07 | Workload bị chiếm có thể ghi vào tài nguyên ngoài trách nhiệm | Đặc quyền production; khả năng mở rộng tác động |
-| `RISK-04` | C-06 | Audit log bị sửa/xóa hoặc mất dữ liệu mà không phát hiện | Ảnh hưởng điều tra và tuân thủ; hiện còn UNKNOWN |
-| `RISK-05` | C-09 | Backup có vẻ thành công nhưng không khôi phục kịp yêu cầu | Rủi ro availability; thiếu kết quả diễn tập |
-| `RISK-06` | C-11 | Artifact thực chạy khác artifact đã kiểm tra bảo mật | Rủi ro release/supply chain và drift |
-| `RISK-07` | C-12 | Ngoại lệ tồn tại quá hạn mà risk owner không hay biết | Residual risk tích lũy và quyết định thiếu thẩm quyền |
+| `RISK-01` | C-02 | Legitimate user reads another user's order due to missing server object authorization | Public path; customer data; confirmed FAIL |
+| `RISK-02` | C-03/C-04 | Forged or duplicate callback corrupts transaction state | Third-party inbound flow; integrity risk |
+| `RISK-03` | C-07 | Compromised workload writes to resources beyond its responsibility | Production privileges; blast-radius expansion |
+| `RISK-04` | C-06 | Audit logs altered/deleted or dropped undetected | Impacts investigation and compliance; currently UNKNOWN |
+| `RISK-05` | C-09 | Backups look successful yet cannot restore on time | Availability risk; missing drill results |
+| `RISK-06` | C-11 | Running artifact differs from security-checked artifact | Release/supply-chain and drift risk |
+| `RISK-07` | C-12 | Expired exceptions persist unknown to risk owners | Accumulated residual risk and unauthorized decisions |
 
-### 5.2. Nguyên tắc chấm mức ưu tiên
+### 5.2. Prioritization Principles
 
-Cân nhắc các yếu tố có bằng chứng:
+Weigh evidence-backed factors:
 
-1. **Tác động bảo mật và kinh doanh:** bí mật, toàn vẹn, sẵn sàng, quyền riêng tư, nghĩa vụ và dữ liệu quan trọng.
-2. **Phơi nhiễm và khả năng khai thác:** Internet-facing, quyền đặc biệt, đường đi thực tế, tín hiệu khai thác.
-3. **Tình trạng hiện tại:** FAIL đã xác nhận, UNKNOWN trọng yếu hay PASS chỉ cần giám sát.
-4. **Thời gian chịu rủi ro:** đang có incident, sắp release, ngoại lệ sắp hết hạn hoặc control đã mất hiệu lực.
-5. **Kiểm soát bù trừ hiện hữu:** có bằng chứng nó hoạt động đúng scope không; failure mode là gì?
-6. **Phụ thuộc và độ phức tạp xử lý:** có thể containment tạm ngay không, cần sửa kiến trúc hay provider?
-7. **Độ tin cậy dữ liệu:** UNKNOWN ở tài sản trọng yếu cần xác minh nhanh, không mặc định an toàn hoặc chắc chắn fail.
+1. **Security and business impact:** confidentiality, integrity, availability, privacy, obligations, and critical data.
+2. **Exposure and exploitability:** Internet-facing, privileged access, actual reachability, exploitation signals.
+3. **Current status:** confirmed FAIL, critical UNKNOWN, or PASS needing monitoring.
+4. **Time sensitivity:** active incidents, imminent releases, expiring exceptions, or degraded controls.
+5. **Existing compensating controls:** is there evidence they work within exact scope; what are their failure modes?
+6. **Dependencies and fix complexity:** can immediate temporary containment happen; does it require architectural or provider changes?
+7. **Data confidence:** critical-asset UNKNOWNs require rapid verification, never assuming safe or guaranteed broken.
 
-Có thể dùng ma trận định tính hoặc risk score theo **phương pháp do tổ chức phê duyệt**. Không thể nhân tùy tiện các nhãn High/Medium rồi coi kết quả là xác suất thực hoặc tổn thất tài chính.
+Use a qualitative matrix or risk scoring under **organizationally approved methodology**. Never multiply arbitrary High/Medium labels and treat results as real probabilities or financial losses.
 
-### 5.3. Quy tắc ưu tiên tham khảo cho bài học
+### 5.3. Reference Priority Tiers for the Lesson
 
-- **P0 – Xử lý/đánh giá ngay:** có nguy cơ hiện hữu nghiêm trọng, dữ liệu đang phơi nhiễm hoặc control trọng yếu xác nhận FAIL; cần quyết định containment/escalation và kế hoạch sửa gốc.
-- **P1 – Đưa vào chu kỳ cải tiến ngắn:** control trọng yếu UNKNOWN, thiếu nguồn chứng cứ cho release/audit hoặc rủi ro cao chưa có bằng chứng bù trừ.
-- **P2 – Cải tiến bền vững:** tự động hóa, tối ưu quy trình, giảm tái diễn, hoàn thiện chất lượng evidence.
-- **P3 – Theo dõi/backlog:** cải tiến ít tác động trong thời gian kế hoạch, có owner và trigger xem lại.
+- **P0 – Immediate action/assessment:** severe active exposure, exposed data, or critical control confirmed FAIL; needs containment/escalation decisions and root-fix plan.
+- **P1 – Short-cycle improvement:** critical UNKNOWN control, missing release/audit evidence, or high risk lacking proven compensating controls.
+- **P2 – Sustainable improvement:** automation, workflow optimization, anti-recurrence, improving evidence quality.
+- **P3 – Monitor/backlog:** lower-impact improvements within the planning horizon, with owners and review triggers.
 
-Đây là **nhóm xử lý**, không phải nhãn CVSS, SLA bắt buộc hay quyền tự phê duyệt rủi ro. Với một UNKNOWN có dấu hiệu tấn công đang xảy ra, nó có thể cần P0 dù chưa biết chi tiết control.
+These are **work queues**, not CVSS labels, mandatory SLAs, or risk-approval authority. An UNKNOWN showing active attack indicators may require P0 before control details are known.
 
-## 6. Bước 4 — Xác định mục tiêu cải tiến có thể chứng minh
+## 6. Step 4 — Define Provable Improvement Targets
 
-Mục tiêu tốt phải là **outcome về rủi ro hoặc khả năng assurance**, chứ không chỉ là hoạt động.
+Good targets state **risk or assurance outcomes**, not mere activity counts.
 
-| Mục tiêu mơ hồ | Mục tiêu có tiêu chí đánh giá |
+| Vague target | Target with evaluation criteria |
 | --- | --- |
-| “Tăng bảo mật API” | Chứng minh mọi endpoint order trong inventory áp server-side object authorization; negative tests cross-user/cross-tenant đạt trên artifact được deploy |
-| “Bảo vệ payment webhook” | Test từ chối callback không xác thực, message sai reference; idempotency/out-of-order tests đạt trên luồng đã xác định |
-| “Cải tiến IAM” | Quyền workload được đối chiếu resource scope, loại bỏ cấp quyền vượt nhu cầu và có review theo kỳ |
-| “Đảm bảo backup” | Diễn tập restore trên dữ liệu thử nghiệm/được kiểm soát, đo RTO/RPO theo mục tiêu đã duyệt |
-| “Tốt hơn về release assurance” | Mỗi release candidate thuộc scope gắn SBOM/scan và decision với artifact digest, kiểm tra digest tại deploy |
-| “Đầy đủ evidence” | 12/12 obligations có evidence được đánh giá hợp lệ hoặc trạng thái bất thường được báo cáo minh bạch tại mốc kiểm tra |
+| "Improve API security" | Prove all inventoried order endpoints enforce server-side object authorization; cross-user/cross-tenant negative tests pass on deployed artifacts |
+| "Protect payment webhook" | Tests reject unauthenticated callbacks and mismatched references; idempotency/out-of-order tests pass on defined flows |
+| "Improve IAM" | Workload permissions reconcile to resource scopes, over-broad grants removed, periodic reviews active |
+| "Ensure backups" | Execute restore drills on controlled test data, measuring RTO/RPO against approved targets |
+| "Better release assurance" | Every in-scope release candidate binds SBOM/scans and decisions to artifact digests, verified at deploy |
+| "Complete evidence" | 12/12 obligations hold valid evaluated evidence or anomalous states are transparently reported at checkpoint |
 
-### 6.1. Mục tiêu 90 ngày của case study
+### 6.1. 90-Day Case Study Targets
 
-Các target minh họa:
+Illustrative targets:
 
-- **T1 – Evidence:** đạt **12/12 obligations có kết quả đánh giá hợp lệ** tại mốc D90, không có UNKNOWN do thiếu quy trình thu thập; kết quả có thể gồm PASS hoặc FAIL được công bố.
-- **T2 – Controls:** đặt mục tiêu **ít nhất 10/12 PASS được kiểm chứng**; các FAIL còn lại phải có chủ sở hữu, đánh giá rủi ro, kế hoạch/định hạn hoặc quyết định có thẩm quyền theo chính sách.
-- **T3 – Rủi ro trọng yếu:** C-02 và C-04 đã khắc phục hoặc được containment có kiểm chứng với quyết định rủi ro minh bạch; không tự tuyên bố hoàn thành nếu lỗi gốc chưa sửa.
-- **T4 – Release traceability:** mọi artifact trong **pilot release cohort** được kiểm tra digest từ scan đến deployment.
-- **T5 – Quy trình:** mỗi finding trọng yếu có owner, kiểm tra lại và liên kết residual risk; các exception được review/ghi hạn.
-- **T6 – Liên tục:** chương trình có cadence review, dashboard và trigger cập nhật khi có thay đổi hoặc incident.
+- **T1 – Evidence:** achieve **12/12 obligations with valid evaluations** by D90, zero UNKNOWNs caused by missing collection workflows; results may honestly include PASS or FAIL.
+- **T2 – Controls:** target **at least 10/12 verified PASS**; remaining FAILs must have owners, risk assessments, remediation plans/deadlines, or authorized policy decisions.
+- **T3 – Critical risks:** C-02 and C-04 remediated or under verified containment with transparent risk decisions; never declare complete while root flaws stay unfixed.
+- **T4 – Release traceability:** every artifact in the **pilot release cohort** undergoes digest checks from scan to deployment.
+- **T5 – Governance:** every critical finding has an owner, retests, and linked residual risk; exceptions reviewed/time-boxed.
+- **T6 – Continuity:** program runs review cadences, dashboards, and change/incident update triggers.
 
-Những target này cần được sponsor/risk owner **xác nhận phù hợp thực tế trước khi áp dụng**. Không ép đội thay đổi đánh giá để đạt con số, và không chuyển một FAIL sang PASS chỉ nhờ chấp nhận rủi ro.
+Sponsors/risk owners must **confirm these targets are realistic before execution**. Never pressure teams to alter assessments to hit numbers, and never flip FAIL to PASS via risk acceptance.
 
-### 6.2. Leading và lagging indicators
+### 6.2. Leading and Lagging Indicators
 
-- **Leading indicators:** độ phủ evidence, tỷ lệ task có acceptance criteria, số owner được gán, mức độ tự động hóa, policy review và lịch diễn tập.
-- **Lagging indicators:** tỷ lệ control thực sự đạt, finding tái diễn, sự cố do control yếu, thời gian khắc phục đã kiểm chứng và mức phơi nhiễm tồn đọng.
+- **Leading indicators:** evidence coverage, share of tasks with acceptance criteria, assigned owners, automation depth, policy reviews, and drill schedules.
+- **Lagging indicators:** actual control pass rates, recurring findings, incidents from weak controls, verified remediation times, and lingering exposure.
 
-Cần cả hai. Chỉ đo số lần chạy scanner hoặc số PR merge không cho biết risk đã giảm.
+Both are needed. Measuring scanner runs or merged PRs alone does not tell whether risk dropped.
 
-## 7. Bước 5 — Thiết kế backlog cải tiến có thể thực thi
+## 7. Step 5 — Design an Executable Improvement Backlog
 
-Một backlog item phải mô tả **kết quả cần đạt và cách chứng minh**, không chỉ “sửa IAM” hoặc “kiểm tra webhook”.
+A backlog item must describe the **target outcome and proof**, not just "fix IAM" or "check webhook".
 
-### 7.1. Danh sách hạng mục tham khảo
+### 7.1. Reference Work-Item List
 
-| Work ID | Kết quả mong muốn | Liên kết | Nhóm ưu tiên | Owner chính |
+| Work ID | Desired outcome | Links | Priority tier | Primary owner |
 | --- | --- | --- | --- | --- |
-| `IM-01` | Khắc phục object authorization và test lại các endpoint order | C-02 / RISK-01 | P0 | Order API lead |
-| `IM-02` | Xác minh và nếu cần củng cố webhook authentication/integrity | C-03 / RISK-02 | P0/P1 theo kết quả xác minh | Payment integration lead |
-| `IM-03` | Bảo đảm idempotency, state transition và negative tests | C-04 / RISK-02 | P0 | Payment integration lead |
-| `IM-04` | Giới hạn IAM role theo tài nguyên, kiểm tra quyền hiệu lực | C-07 / RISK-03 | P0 | Cloud IAM owner |
-| `IM-05` | Kiểm tra audit log integrity, access và retention | C-06 / RISK-04 | P1 | Security platform |
-| `IM-06` | Diễn tập restore có đo thời gian và dữ liệu khôi phục | C-09 / RISK-05 | P1 | Database/SRE owner |
-| `IM-07` | Gắn scan và release approval với digest triển khai thực tế | C-11 / RISK-06 | P0/P1 | CI/CD platform |
-| `IM-08` | Chuẩn hóa exception register, thẩm quyền và expiry review | C-12 / RISK-07 | P1 | GRC/risk owner |
-| `IM-09` | Tự động hóa evidence catalog, quality checks và báo cáo UNKNOWN | C-01–C-12 | P1/P2 | Security Assurance |
-| `IM-10` | Thiết lập control health, drift alerts và review định kỳ | C-05/C-06/C-08 và các control mới | P2 | SRE/Security operations |
+| `IM-01` | Fix object authorization and retest order endpoints | C-02 / RISK-01 | P0 | Order API lead |
+| `IM-02` | Verify and strengthen webhook auth/integrity if needed | C-03 / RISK-02 | P0/P1 per verification | Payment integration lead |
+| `IM-03` | Ensure idempotency, state transitions, and negative tests | C-04 / RISK-02 | P0 | Payment integration lead |
+| `IM-04` | Scope IAM roles to specific resources, check effective rights | C-07 / RISK-03 | P0 | Cloud IAM owner |
+| `IM-05` | Verify audit log integrity, access, and retention | C-06 / RISK-04 | P1 | Security platform |
+| `IM-06` | Execute timed restore drill and verify recovered data | C-09 / RISK-05 | P1 | Database/SRE owner |
+| `IM-07` | Bind scans and release approvals to actual deployed digests | C-11 / RISK-06 | P0/P1 | CI/CD platform |
+| `IM-08` | Standardize exception register, authority, and expiry reviews | C-12 / RISK-07 | P1 | GRC/risk owner |
+| `IM-09` | Automate evidence catalog, quality checks, and UNKNOWN reporting | C-01–C-12 | P1/P2 | Security Assurance |
+| `IM-10` | Establish control health, drift alerts, and periodic reviews | C-05/C-06/C-08 and new controls | P2 | SRE/Security operations |
 
-**P0/P1 của các mục UNKNOWN chỉ là thứ tự xác minh/ra quyết định trước**, không khẳng định control đã thất bại. Nếu IM-02 phát hiện verification đã đầy đủ nhưng collector không thu dữ liệu, hành động có thể là cải tiến evidence pipeline, không cần sửa API.
+**P0/P1 on UNKNOWN items sets verification/decision priority**, without concluding the control failed. If IM-02 reveals verification already exists yet collectors failed to fetch it, the fix targets the evidence pipeline rather than altering the API.
 
-### 7.2. Phân tách containment, remediation và prevention
+### 7.2. Separating Containment, Remediation, and Prevention
 
-Với `IM-01` (authorization):
+For `IM-01` (authorization):
 
-- **Containment:** giới hạn đường truy cập có nguy cơ trong phạm vi cần thiết, tăng detection hoặc tạm chặn chức năng theo quyết định có thẩm quyền.
-- **Remediation:** sửa authorization ở server, bao phủ các handler và trường hợp ownership/tenant.
-- **Verification:** negative tests, code review, artifact/deployment evidence và kiểm tra đường bypass trong phạm vi.
-- **Prevention:** thêm test bắt buộc, guideline review và trigger review threat model khi thêm endpoint.
-- **Residual risk:** đánh giá đường truy cập chưa có trong inventory, cache, support interface và các giả định không được kiểm chứng.
+- **Containment:** restrict exposed access paths within needed scope, heighten detection, or temporarily block features under authorized decisions.
+- **Remediation:** fix server-side authorization across all handlers and ownership/tenant edge cases.
+- **Verification:** negative tests, code reviews, artifact/deployment evidence, and in-scope bypass checks.
+- **Prevention:** add mandatory tests, review guidelines, and threat-model triggers when adding endpoints.
+- **Residual risk:** evaluate uninventoried paths, caches, support interfaces, and unverified assumptions.
 
-Containment có thể cần xử lý trước khi kế hoạch 90 ngày được phê duyệt đầy đủ. Nhưng **cập nhật trạng thái chính xác**: containment không tự động bằng “đã sửa lỗi gốc”.
+Containment may need to run before the full 90-day plan is approved. Yet **keep statuses accurate**: containment never equates to "root cause fixed".
 
-## 8. Bước 6 — Sắp xếp phụ thuộc và thiết kế roadmap 90 ngày
+## 8. Step 6 — Sequence Dependencies and Design the 90-Day Roadmap
 
-Không phải mọi task đều có thể chạy song song. IM-09 cần inventory/control definitions ổn định để tự động hóa đúng; kiểm chứng release digest cần thống nhất artifact identity; khắc phục webhook có thể phụ thuộc việc làm rõ nghiệp vụ state machine.
+Not everything runs in parallel. IM-09 needs stable inventory/control definitions to automate accurately; release digest checks need unified artifact identities; webhook fixes may depend on clarifying state-machine business rules.
 
-### 8.1. Lộ trình tham khảo
+### 8.1. Reference Roadmap
 
-| Giai đoạn | Thời gian | Hoạt động trọng tâm | Mốc/điều kiện ra giai đoạn |
+| Phase | Timeframe | Core activities | Exit milestone/criteria |
 | --- | --- | --- | --- |
-| **G0 – Khởi động và containment** | D1–D14 | Xác minh scope/evidence; phân công owner; xử lý phơi nhiễm trọng yếu; chốt baseline; thiết kế test | **M1:** baseline được ký xác nhận, rủi ro P0 có phương án và người quyết định |
-| **G1 – Sửa control trọng yếu** | D15–D35 | IM-01/02/03/04, kiểm tra phản hồi thanh toán, least privilege; CI/CD digest pilot | **M2:** kết quả test, artifact và residual risk được ghi cho hạng mục trọng yếu |
-| **G2 – Bổ sung assurance coverage** | D36–D63 | IM-05/06/07/08/09; audit/restore/exception; thu missing evidence | **M3:** coverage tăng với bằng chứng hợp lệ, các UNKNOWN được xử lý có căn cứ |
-| **G3 – Vận hành, đo lường và bàn giao** | D64–D90 | IM-10, dashboard, diễn tập/đánh giá lặp, review độc lập, cải tiến quy trình và kế hoạch kỳ tiếp | **M4:** evidence pack, KPI và quyết định rủi ro được nghiệm thu |
+| **G0 – Kickoff and containment** | D1–D14 | Verify scope/evidence; assign owners; contain critical exposure; lock baseline; design tests | **M1:** baseline signed off, P0 risks have plans and deciders |
+| **G1 – Fix critical controls** | D15–D35 | IM-01/02/03/04, verify payment callbacks, least privilege; CI/CD digest pilot | **M2:** tests, artifacts, and residual risks logged for critical items |
+| **G2 – Close assurance coverage** | D36–D63 | IM-05/06/07/08/09; audit/restore/exceptions; collect missing evidence | **M3:** coverage rises with valid evidence, UNKNOWNs addressed with proof |
+| **G3 – Operate, measure, handoff** | D64–D90 | IM-10, dashboards, drills/repeat checks, independent review, process improvements, next-cycle plan | **M4:** evidence pack, KPIs, and risk decisions accepted |
 
-Đây là roadmap **mẫu để thực hành**, không cam kết rằng mọi đội có thể xử lý lỗi bảo mật trong 14 hoặc 35 ngày. Với rủi ro khẩn cấp, không chờ đến mốc roadmap; phải đi qua incident/emergency change theo chính sách.
+This is a **practice template roadmap**, not a guarantee every team fixes security flaws in 14 or 35 days. Urgent risks never wait for roadmap milestones—follow incident/emergency change policies immediately.
 
-### 8.2. Mốc nhỏ và quyết định ra/vào
+### 8.2. Sub-Milestones and Entry/Exit Decisions
 
-**M1 – Baseline accepted:** danh sách tài sản/controls đã chốt; 12 obligations có owner và trạng thái; các FAIL/UNKNOWN trọng yếu được triage; nguồn evidence và tiêu chí hoàn thành được thống nhất.
+**M1 – Baseline accepted:** asset/control lists locked; 12 obligations owned and statused; critical FAIL/UNKNOWNs triaged; evidence sources and completion criteria agreed.
 
-**M2 – Priority risks treated or governed:** các vấn đề C-02/C-04/C-07 đã có biện pháp giảm thiểu và/hoặc sửa gốc, có kiểm chứng phù hợp; C-03 đã được xác minh; quyết định với phần chưa xử lý được ghi rõ.
+**M2 – Priority risks treated or governed:** C-02/C-04/C-07 mitigated and/or root-fixed with appropriate verification; C-03 verified; decisions on remaining untreated risks documented.
 
-**M3 – Evidence coverage established:** quy trình lấy evidence cho C-06/C-09/C-11/C-12 hoạt động; không công bố PASS nếu test không đạt; gaps còn lại có owner và hạn.
+**M3 – Evidence coverage established:** evidence pipelines for C-06/C-09/C-11/C-12 operate; no PASS claimed on failing tests; remaining gaps owned with deadlines.
 
-**M4 – Program ready for routine operation:** evidence có thể truy xuất theo asset/time/control; dashboard tính đúng; change/release gates và review cadence có owner; rủi ro còn lại được báo cáo và quyết định.
+**M4 – Program ready for routine operation:** evidence traceable by asset/time/control; dashboards compute accurately; change/release gates and review cadences owned; residual risks reported and decided.
 
-### 8.3. Sơ đồ vòng lặp cải tiến
+### 8.3. Improvement Loop Diagram
 
 ```mermaid
 flowchart TD
-    A["Baseline: assets, requirements và evidence"] --> B["Gap và risk analysis"]
-    B --> C["Ưu tiên, quyết định và giao owner"]
-    C --> D["Roadmap / backlog / nguồn lực"]
-    D --> E["Triển khai change có kiểm soát"]
-    E --> F["Verification trên đúng scope/artifact"]
-    F --> G{"Đạt acceptance criteria?"}
-    G -->|"Không"| H["Finding, nguyên nhân, sửa tiếp hoặc quyết định risk"]
+    A["Baseline: assets, requirements and evidence"] --> B["Gap and risk analysis"]
+    B --> C["Prioritize, decide and assign owners"]
+    C --> D["Roadmap / backlog / resources"]
+    D --> E["Deploy controlled changes"]
+    E --> F["Verification on exact scope/artifact"]
+    F --> G{"Acceptance criteria met?"}
+    G -->|"No"| H["Finding, root cause, continue fixing or risk decision"]
     H --> C
-    G -->|"Có"| I["Cập nhật risk register và evidence"]
-    I --> J["Đánh giá KPI, maturity, audit review"]
-    J --> K{"Có thay đổi, drift hay đe dọa mới?"}
-    K -->|"Có"| B
-    K -->|"Không"| L["Tiếp tục monitoring và review theo lịch"]
+    G -->|"Yes"| I["Update risk register and evidence"]
+    I --> J["Assess KPIs, maturity, audit review"]
+    J --> K{"New changes, drift or threats?"}
+    K -->|"Yes"| B
+    K -->|"No"| L["Continue scheduled monitoring and reviews"]
     L --> J
 ```
 
-Không được bỏ nhánh kiểm chứng. Một thay đổi đã merge, chạy pipeline xanh hoặc tạo ticket `DONE` chưa chắc đáp ứng security requirement.
+Never skip the verification branch. A merged change, green pipeline, or `DONE` ticket does not guarantee security requirements pass.
 
-## 9. Bước 7 — Phân bổ trách nhiệm, quyền quyết định và nguồn lực
+## 9. Step 7 — Allocating Responsibilities, Decision Authority, and Resources
 
-### 9.1. RACI tham khảo
+### 9.1. Reference RACI
 
-**R** = Responsible (thực hiện), **A** = Accountable (chịu trách nhiệm cuối cùng), **C** = Consulted (tham vấn), **I** = Informed (được thông báo).
+**R** = Responsible, **A** = Accountable, **C** = Consulted, **I** = Informed.
 
-| Hoạt động | Security Assurance | Service/Tech owner | SRE/Platform | Risk owner | Sponsor |
+| Activity | Security Assurance | Service/Tech owner | SRE/Platform | Risk owner | Sponsor |
 | --- | --- | --- | --- | --- | --- |
-| Chốt scope và baseline | R | C | C | C | A |
-| Đánh giá và ưu tiên rủi ro | R | C | C | A | I |
-| Thiết kế/triển khai remediation ứng dụng | C | A/R | C | I | I |
-| Củng cố IAM/CI/CD/observability | C | C | A/R | I | I |
-| Thu evidence và verification | A/R | R theo control | R theo nguồn | C | I |
-| Chấp nhận residual risk/exception | C | C | C | A/R theo thẩm quyền | I hoặc A khi chính sách quy định |
-| Nghiệm thu kết quả chương trình | R | C | C | C | A |
+| Lock scope and baseline | R | C | C | C | A |
+| Assess and prioritize risks | R | C | C | A | I |
+| Design/implement app remediation | C | A/R | C | I | I |
+| Harden IAM/CI/CD/observability | C | C | A/R | I | I |
+| Collect evidence and verify | A/R | R per control | R per source | C | I |
+| Accept residual risk/exceptions | C | C | C | A/R per authority | I or A if policy mandates |
+| Accept program outcomes | R | C | C | C | A |
 
-Một tổ chức thực tế có thể phân bố thẩm quyền khác. Không dùng bảng RACI mẫu để vượt qua risk-acceptance policy; người có thẩm quyền phê duyệt thực tế phải đến từ **ma trận quyền của tổ chức**.
+Real organizations may distribute authority differently. Never use a sample RACI to bypass risk-acceptance policies; real approvers must come from the **organization's authority matrix**.
 
-### 9.2. Capacity planning và ưu tiên khi nguồn lực hạn chế
+### 9.2. Capacity Planning and Prioritizing Under Resource Constraints
 
-Ví dụ đội có hai developer, một SRE làm bán thời gian và một security reviewer kiêm nhiệm. Không thể giả định cả bốn người có 100% thời gian cho chương trình vì họ vẫn xử lý incident, feature và vận hành.
+Suppose a team has two developers, one part-time SRE, and one shared security reviewer. You cannot assume all four dedicate 100% capacity to this program while handling incidents, features, and operations.
 
-Cách làm thực hành:
+Practical approach:
 
-1. Ước lượng **effort range** theo ngày công cho mỗi hạng mục, tách chuẩn bị, triển khai, test, review và evidence.
-2. Xác định **capacity có thể cam kết** theo từng giai đoạn, kể cả review, change window và thời gian phối hợp provider.
-3. Gắn dependency và **critical path**; tránh bắt đầu quá nhiều task nhưng không thể hoàn tất.
-4. Dành vùng dự phòng cho incident, phát hiện mới và kiểm tra thất bại.
-5. Khi thiếu capacity, **giảm phạm vi có quyết định** hoặc điều chỉnh mục tiêu, không tự chuyển FAIL/UNKNOWN thành PASS.
+1. Estimate **effort ranges** in person-days per item, separating prep, implementation, testing, review, and evidence.
+2. Determine **committable capacity** per phase, accounting for reviews, change windows, and provider coordination.
+3. Map dependencies and the **critical path**; avoid starting too many tasks that cannot finish.
+4. Reserve buffers for incidents, newly discovered findings, and failed checks.
+5. When capacity falls short, **reduce scope via explicit decisions** or adjust targets—never flip FAIL/UNKNOWN to PASS.
 
-Ví dụ nếu nhóm có 20 ngày công khả dụng trong một sprint và các task đã lên kế hoạch cần 28 ngày công, backlog **không khả thi** dù mọi task đều có due date. Sponsor phải quyết định thêm nguồn lực, chia nhỏ scope hoặc thay đổi thứ tự ưu tiên.
+For example, if a sprint has 20 available person-days while planned tasks demand 28, the backlog **is unfeasible** regardless of due dates. The sponsor must add resources, split scope, or re-prioritize.
 
-### 9.3. Quản lý phụ thuộc
+### 9.3. Dependency Management
 
-| Hạng mục | Điều kiện cần trước | Điều kiện chuyển sang nghiệm thu |
+| Item | Prerequisites | Criteria to advance to acceptance |
 | --- | --- | --- |
-| IM-01 | Inventory endpoint và ownership model | Code fix đã deploy, negative tests đạt, residual review |
-| IM-02/03 | Hợp đồng webhook và state-machine rules | Signature/source verification, replay/concurrency tests |
-| IM-04 | Inventory workload và resource access thực tế | Least-privilege policy có test hiệu lực |
-| IM-05 | Log-source inventory và quyền truy cập evidence | Proof về retention, integrity, source coverage |
-| IM-06 | Restore environment được phép, mục tiêu RTO/RPO | Restore drill và kết quả đo được review |
-| IM-07 | Artifact identity và chính sách promotion | Scan/approval/deploy cùng digest |
-| IM-08 | Inventory exception và risk-owner matrix | Review scope, expiry, điều kiện bù trừ |
-| IM-09 | ERM và metadata schema ổn định | Collector và quality gate đo đúng population |
+| IM-01 | Endpoint inventory and ownership model | Code fix deployed, negative tests pass, residual review |
+| IM-02/03 | Webhook contract and state-machine rules | Signature/source verification, replay/concurrency tests |
+| IM-04 | Workload and actual resource-access inventory | Least-privilege policies with effectiveness tests |
+| IM-05 | Log-source inventory and evidence read access | Proof of retention, integrity, source coverage |
+| IM-06 | Authorized restore environment, RTO/RPO targets | Restore drill and measured results reviewed |
+| IM-07 | Artifact identity and promotion policy | Scan/approval/deploy share exact digest |
+| IM-08 | Exception inventory and risk-owner matrix | Scope, expiry, and compensating conditions reviewed |
+| IM-09 | Stable ERM and metadata schema | Collectors and quality gates measure exact population |
 
-## 10. Bước 8 — Viết backlog item có acceptance criteria
+## 10. Step 8 — Writing Backlog Items with Acceptance Criteria
 
-Để giao việc nhất quán, mỗi work item nên có cấu trúc tối thiểu:
+For consistent assignment, every work item needs at minimum:
 
-- ID, mục tiêu, service/control/risk/finding liên kết.
-- Mức ưu tiên, căn cứ ưu tiên và loại action (containment, remediation, verification, automation).
-- Owner, người review và thẩm quyền chấp nhận rủi ro nếu cần.
-- Scope, assumptions, dependency, effort range và milestone.
-- Acceptance criteria theo hành vi **có thể kiểm chứng**.
-- Nguồn test/evidence, collector và môi trường.
-- Rollback/contingency nếu thay đổi có thể gây tác động.
-- Expected residual risk, hoạt động hậu kiểm và điều kiện hoàn thành.
+- ID, objective, linked service/control/risk/finding.
+- Priority level, priority rationale, and action type (containment, remediation, verification, automation).
+- Owner, reviewer, and risk-acceptance authority if needed.
+- Scope, assumptions, dependencies, effort range, and milestone.
+- Behavioral acceptance criteria **that can be verified**.
+- Test/evidence sources, collectors, and environments.
+- Rollback/contingency if changes carry operational risk.
+- Expected residual risk, post-change monitoring, and completion criteria.
 
-### 10.1. Ví dụ một work item
+### 10.1. Example Work Item
 
-Đây là mẫu YAML **minh họa, không phải schema bắt buộc cho công cụ quản lý công việc**:
+This YAML is an **illustrative example, not a mandatory schema for work-tracking tools**:
 
 ```yaml
 work_item_id: IM-03
@@ -413,155 +413,155 @@ risk_followup:
     - new_event_type
 ```
 
-Không ghi secret, token thật hoặc dữ liệu thanh toán thật vào task. Các trường `owner` và `priority` của mẫu phải được thay bằng giá trị được người có trách nhiệm xác nhận ở dự án thực.
+Never place secrets, real tokens, or real payment data in tasks. Replace sample `owner` and `priority` values with confirmed roles in real projects.
 
-### 10.2. Definition of Done khác “code đã xong”
+### 10.2. Definition of Done Differs from "Code Finished"
 
-Một item như IM-03 chỉ đủ điều kiện hoàn thành khi:
+An item like IM-03 qualifies as done only when:
 
-1. Thay đổi đúng phạm vi đã được phê duyệt.
-2. Unit/integration tests bao phủ các tình huống được yêu cầu.
-3. Negative tests và concurrency tests đạt trên build/version liên quan.
-4. Artifact đã kiểm tra được triển khai theo đúng digest.
-5. Control không làm hỏng luồng thanh toán hợp lệ, có phương án rollback an toàn.
-6. Evidence được lưu, reviewer xác nhận và residual risk được cập nhật.
-7. Các work items còn lại hoặc ngoại lệ được ghi minh bạch.
+1. Changes match the approved scope.
+2. Unit/integration tests cover required cases.
+3. Negative and concurrency tests pass on the target build/version.
+4. The tested artifact deploys under its matching digest.
+5. Controls do not break valid payment flows and have safe rollback plans.
+6. Evidence is archived, reviewed, and residual risk updated.
+7. Remaining follow-ups or exceptions are transparently documented.
 
-Không yêu cầu “mọi rủi ro bằng 0”, nhưng không được đóng với một khẳng định rộng hơn phạm vi chứng cứ.
+Zero risk is not required, yet closure must never claim more than the evidence supports.
 
-## 11. Bước 9 — Thiết kế verification plan và evidence matrix
+## 11. Step 9 — Designing the Verification Plan and Evidence Matrix
 
-**Bằng chứng sau cải tiến** phải được định nghĩa ngay khi tạo backlog, không đợi đến D90 mới hỏi “cần ảnh chụp gì để nộp audit”.
+**Post-improvement evidence** must be defined when creating the backlog, not on D90 asking "what screenshots do we need for audit?".
 
-| Work ID | Security claim | Hoạt động kiểm chứng | Evidence và điều kiện chấp nhận |
+| Work ID | Security claim | Verification activity | Evidence and acceptance criteria |
 | --- | --- | --- | --- |
-| IM-01 | Chỉ principal có quyền mới đọc/sửa order | Cross-user/cross-tenant negative tests, endpoint inventory | Test report gắn artifact/scope; không rò order data |
-| IM-02 | Callback không xác thực không đổi payment state | Valid/invalid callback tests trên mock/provider test | Validation log, test cases; state giữ nguyên khi invalid |
-| IM-03 | Callback trùng/out-of-order không gây tác động kép | Replay/concurrency/transaction invariant tests | Test kết quả và DB state có tham chiếu |
-| IM-04 | Workload IAM không vượt phạm vi cần thiết | Policy diff, access analysis, deny tests | IAM snapshot có reviewer, resource scope và time |
-| IM-05 | Audit logs được bảo vệ và phục hồi/truy xuất được | Kiểm tra quyền ghi/xóa, retention và sample event | Policy snapshot, audit trail và telemetry coverage |
-| IM-06 | Restore đáp ứng mục tiêu của hệ thống | Restore drill trong môi trường kiểm soát | Thời điểm, dung lượng, tính toàn vẹn, RTO/RPO đo được |
-| IM-07 | Release được duyệt chính là artifact đang chạy | So digest SBOM/scan, registry, deploy | Artifact identity chain và mismatch gate |
-| IM-08 | Exceptions được quản trị đúng thẩm quyền | Kiểm tra owner, scope, expiry, review events | Exception register, approval và review decision |
-| IM-09 | Evidence đầy đủ theo catalog và policy | Kiểm tra schema, asset population, staleness | Coverage/quality report có cả PASS/FAIL/UNKNOWN |
-| IM-10 | Drift và control failures được phát hiện | Synthetic events, collector-loss scenarios | Alert, triage timestamp, owner và follow-up |
+| IM-01 | Only authorized principals read/modify orders | Cross-user/cross-tenant negative tests, endpoint inventory | Test report tied to artifact/scope; zero order data leaks |
+| IM-02 | Unauthenticated callbacks never alter payment state | Valid/invalid callback tests on mock/test provider | Validation logs, test cases; state unchanged on invalid input |
+| IM-03 | Duplicate/out-of-order callbacks cause no double effect | Replay/concurrency/transaction invariant tests | Test outcomes and referenced DB states |
+| IM-04 | Workload IAM stays within required scope | Policy diffs, access analysis, deny tests | IAM snapshot with reviewer, resource scope, and time |
+| IM-05 | Audit logs are protected and recoverable/queryable | Write/delete permission checks, retention, and sample events | Policy snapshot, audit trail, and telemetry coverage |
+| IM-06 | Restores meet system recovery objectives | Controlled-environment restore drill | Timestamps, volume, integrity, measured RTO/RPO |
+| IM-07 | Approved release matches running artifact | Compare SBOM/scan, registry, and deploy digests | Artifact identity chain and mismatch gate |
+| IM-08 | Exceptions governed under proper authority | Check owners, scope, expiry, review events | Exception register, approvals, and review decisions |
+| IM-09 | Evidence complete per catalog and policy | Check schemas, asset population, staleness | Coverage/quality report showing PASS/FAIL/UNKNOWN |
+| IM-10 | Drift and control failures are detected | Synthetic events, collector-loss scenarios | Alerts, triage timestamps, owners, and follow-ups |
 
-### 11.1. Ba loại evidence không nên gộp
+### 11.1. Three Evidence Types Never to Conflate
 
-- **Implementation evidence:** tính năng hoặc cấu hình đã được thay đổi. Ví dụ policy IAM sau sửa, commit, deployment run.
-- **Effectiveness evidence:** control đạt mục tiêu trong các tình huống đã thử. Ví dụ user A không đọc được order B, callback trùng không tác động kép.
-- **Operating evidence:** control còn hoạt động theo kỳ. Ví dụ audit log forwarding, key rotation health, drift/alert, exception review.
+- **Implementation evidence:** features or configurations changed (e.g., updated IAM policy, commits, deployment runs).
+- **Effectiveness evidence:** controls achieved objectives in tested scenarios (e.g., user A blocked from order B, duplicate callbacks cause no double impact).
+- **Operating evidence:** controls kept working across the period (e.g., audit log forwarding, key rotation health, drift/alerts, exception reviews).
 
-Một screenshot của IAM policy sau sửa là bằng chứng implementation, **không tự chứng minh** IAM effective permissions ở mọi tài nguyên hoặc trạng thái trong cả quý.
+A screenshot of an updated IAM policy is implementation evidence—**it does not prove** effective IAM permissions across all resources or sustained compliance over the quarter.
 
-### 11.2. Quy tắc kết luận
+### 11.2. Conclusion Rules
 
-- `VERIFIED_PASS`: evidence đầy đủ và test đạt trong scope.
-- `VERIFIED_FAIL`: evidence tin cậy xác nhận control không đáp ứng.
-- `EVIDENCE_GAP`: chưa đủ cơ sở kết luận; gắn owner và due date.
-- `ACCEPTED_DEVIATION`: sai khác được quản trị theo quyết định có thẩm quyền, phạm vi và hạn; **không chuyển thành PASS kỹ thuật**.
-- `NOT_APPLICABLE`: chỉ khi có quy tắc loại trừ có căn cứ.
+- `VERIFIED_PASS`: sufficient evidence and tests pass in scope.
+- `VERIFIED_FAIL`: reliable evidence confirms the control fails requirements.
+- `EVIDENCE_GAP`: insufficient basis to conclude; assign owner and due date.
+- `ACCEPTED_DEVIATION`: deviation governed under authorized decision, scope, and expiry; **never converted to technical PASS**.
+- `NOT_APPLICABLE`: only with substantiated exclusion rules.
 
-Khi evidence hết hiệu lực do release mới, đổi scope hoặc mất telemetry, phải thu lại hoặc đánh giá lại. Hệ thống không nên giữ trạng thái PASS vĩnh viễn từ một test cũ.
+When evidence expires due to a new release, scope shift, or telemetry loss, re-collect or re-evaluate. Never hold permanent PASS from stale tests.
 
-## 12. Bước 10 — Quản lý rủi ro còn lại và ngoại lệ
+## 12. Step 10 — Managing Residual Risk and Exceptions
 
-Một kế hoạch cải tiến thường có những vấn đề **chưa thể sửa tận gốc trong 90 ngày**. Điều đó không tự khiến chương trình thất bại, nhưng phải có quyết định minh bạch về mức rủi ro còn lại.
+An improvement plan often leaves issues **unable to be root-fixed within 90 days**. That does not fail the program, provided transparent decisions govern residual risk.
 
-### 12.1. Ví dụ rủi ro sau containment
+### 12.1. Post-Containment Risk Example
 
-C-02 phát hiện lỗi object authorization. Đội có thể chặn tạm một endpoint qua gateway để giảm phơi nhiễm. Sau hành động:
+C-02 reveals an object authorization flaw. The team temporarily restricts an endpoint at the gateway to curb exposure. Post-action:
 
-- Đường tấn công được biết có thể đã bị chặn qua gateway.
-- Lỗi authorization trong code có thể vẫn tồn tại.
-- Đường truy cập nội bộ hoặc endpoint tương tự có thể chưa được kiểm chứng.
-- Control gateway có thể bị đổi hoặc ngừng hoạt động.
-- Công việc sửa gốc vẫn cần owner và kế hoạch.
+- The known gateway attack path may be blocked.
+- The authorization bug in code still exists.
+- Internal paths or similar endpoints may remain unverified.
+- Gateway controls could be altered or disabled.
+- Root remediation still needs an owner and plan.
 
-Ghi risk state là **MITIGATION_APPLIED / REMEDIATION_OPEN**, không “FIXED” nếu chưa có bằng chứng sửa triệt để. Nếu cần vận hành khi vẫn còn sai khác, risk owner/approver có thẩm quyền xem xét theo chính sách.
+Record risk state as **MITIGATION_APPLIED / REMEDIATION_OPEN**, never "FIXED" before root-cause proof. Operating while a deviation remains requires authorized risk-owner/approver review per policy.
 
-### 12.2. Trường dữ liệu bắt buộc của risk decision
+### 12.2. Mandatory Risk Decision Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `risk_id`, `finding_id`, `control_id` | Liên kết kịch bản rủi ro và control |
-| `inherent/current/residual_risk` | Kết quả đánh giá theo phương pháp nhất quán |
-| `treatment_status` | Chưa xử lý, mitigation, remediation, verified |
-| `compensating_controls` | Scope và kiểm chứng hiệu quả |
-| `risk_owner`, `approver` | Người chịu trách nhiệm và thẩm quyền |
-| `decision`, `reason` | Chấp nhận, yêu cầu sửa thêm, tránh hoặc lựa chọn khác |
-| `scope`, `accepted_until` | Giới hạn và thời hạn quyết định |
-| `next_review_at`, `reopen_trigger` | Cơ chế đánh giá lại |
-| `evidence_refs` | Lập luận/bằng chứng hỗ trợ quyết định |
-| `treatment_owner`, `due_at` | Công việc sửa gốc và hạn xử lý |
+| `risk_id`, `finding_id`, `control_id` | Links risk scenario and control |
+| `inherent/current/residual_risk` | Assessments using consistent methodology |
+| `treatment_status` | Untreated, mitigated, remediated, verified |
+| `compensating_controls` | Scope and effectiveness verification |
+| `risk_owner`, `approver` | Accountable person and approval authority |
+| `decision`, `reason` | Accept, require further fixes, avoid, or other choice |
+| `scope`, `accepted_until` | Decision boundaries and expiry |
+| `next_review_at`, `reopen_trigger` | Reassessment mechanisms |
+| `evidence_refs` | Rationale/evidence backing the decision |
+| `treatment_owner`, `due_at` | Root fix work and deadline |
 
-Không sử dụng quyết định risk acceptance để **xóa finding kỹ thuật**, che thiếu evidence hoặc bỏ qua nghĩa vụ pháp lý/hợp đồng. Một ngoại lệ phải được báo cáo là ngoại lệ, kể cả khi cho phép tạm tiếp tục vận hành.
+Never use risk acceptance to **erase technical findings**, hide missing evidence, or bypass legal/contractual obligations. Exceptions must be reported as exceptions, even when permitting temporary continued operations.
 
-## 13. Bước 11 — Kết nối kế hoạch với change và release assurance
+## 13. Step 11 — Connecting the Plan to Change and Release Assurance
 
-Kế hoạch cải tiến không thể tự áp dụng thay đổi trực tiếp vào production ngoài quy trình được phép. Mỗi item có khả năng tác động cần được đưa qua **change assurance** phù hợp.
+Improvement plans cannot push changes straight to production outside authorized processes. Every impactful item must pass through appropriate **change assurance**.
 
-### 13.1. Những điểm kiểm soát trước khi deploy
+### 13.1. Pre-Deployment Checkpoints
 
-1. Xác định scope, tài sản, rủi ro khi thay đổi và risk nếu trì hoãn.
-2. Có approval và người chịu trách nhiệm theo loại change.
-3. Review mã/cấu hình, security requirements và test trọng yếu.
-4. Gắn artifact với commit/build và kết quả kiểm tra.
-5. Có phương án rollout, quan sát, stop criteria và rollback an toàn.
-6. Xác minh trên môi trường mục tiêu, lưu deployment evidence.
-7. Theo dõi stability, security-control health và regression sau thay đổi.
+1. Define scope, assets, risk of change, and risk of delay.
+2. Obtain change-type-appropriate approvals and owners.
+3. Review code/configs, security requirements, and key tests.
+4. Bind artifacts to commits/builds and test results.
+5. Prepare rollout, monitoring, stop criteria, and safe rollback plans.
+6. Verify in the target environment and archive deployment evidence.
+7. Monitor stability, security-control health, and post-change regressions.
 
-Với emergency change khi đang có sự cố, tổ chức có thể rút gọn thủ tục **theo chính sách** nhưng vẫn cần quyết định và bằng chứng, đồng thời hoàn thành hậu kiểm. Không dùng “chương trình cải tiến 90 ngày” làm lý do bỏ qua change approval.
+During active incidents, emergency changes may streamline bureaucracy **per policy** while still preserving decisions, evidence, and post-change reviews. Never cite the "90-day improvement program" to skip change approvals.
 
-### 13.2. Release gate cho các hạng mục trọng yếu
+### 13.2. Release Gates for Critical Items
 
-Nếu IM-01 đã sửa trên branch nhưng production còn artifact cũ, chưa có bằng chứng khắc phục thật. Cần:
+If IM-01 is fixed on a branch while production runs an old artifact, there is no real remediation proof yet. Require:
 
-- Build ID và commit/artefact digest chính xác.
-- Security regression tests trên artifact được dự định triển khai.
-- Release decision gắn với version/digest.
-- Verification deployed digest và test/health sau rollout.
-- Link từ release đến threat/finding/risk và closure decision.
+- Exact build ID and commit/artifact digest.
+- Security regression tests run on the intended artifact.
+- Release decision bound to version/digest.
+- Post-rollout deployed-digest and test/health verification.
+- Traceability from release to threats/findings/risks and closure decisions.
 
-Khi rebuild artifact sau khi scan, phải tạo hoặc đối chiếu lại evidence phù hợp; không tái sử dụng gate của artifact khác chỉ vì version string giống nhau.
+Rebuilding an artifact post-scan requires re-generating or reconciling evidence; never reuse another artifact's gate pass just because the version string matches.
 
-## 14. Bước 12 — Thiết kế dashboard đo kết quả thực
+## 14. Step 12 — Designing Dashboards Measuring Real Outcomes
 
-### 14.1. Các KPI tối thiểu
+### 14.1. Minimum KPIs
 
-| KPI | Công thức/định nghĩa | Nguồn |
+| KPI | Formula/definition | Source |
 | --- | --- | --- |
-| `evidence_coverage` | Số obligation có assessment hợp lệ / tổng obligation thuộc scope | Evidence catalog + inventory |
-| `confirmed_pass_rate` | Số PASS có kiểm chứng / tổng obligation thuộc scope | Assessment results |
-| `assessed_pass_rate` | PASS / (PASS + FAIL), **kèm coverage** | Assessment results |
-| `unknown_count` | Số obligation thiếu evidence phù hợp | Evidence gap register |
-| `high_risk_open` | Số risk High/Critical còn mở chưa được xử lý/ra quyết định phù hợp | Risk register |
-| `verified_remediation_rate` | Work items có verification PASS / work items đến hạn xác minh | Backlog + test refs |
-| `mean_time_to_verify` | Thời gian từ deploy đến verification đủ bằng chứng | Change/deploy/verification events |
-| `exception_expiry` | Số ngoại lệ hết hạn hoặc sắp đến hạn review | Exception register |
-| `release_binding_coverage` | Artifact trong cohort có scan/approval/deploy digest khớp / tổng artifact trong cohort | CI/CD + registry + deployment |
-| `control_health_coverage` | Control vận hành có monitoring hợp lệ / tổng control cần giám sát | Telemetry inventory |
-| `recurrence_rate` | Finding bị tái diễn / finding trong cohort theo policy | Findings và history |
+| `evidence_coverage` | Obligations with valid assessments / total in-scope obligations | Evidence catalog + inventory |
+| `confirmed_pass_rate` | Verified PASS count / total in-scope obligations | Assessment results |
+| `assessed_pass_rate` | PASS / (PASS + FAIL), **shown alongside coverage** | Assessment results |
+| `unknown_count` | Obligations lacking suitable evidence | Evidence gap register |
+| `high_risk_open` | Open High/Critical risks lacking appropriate treatment/decisions | Risk register |
+| `verified_remediation_rate` | Work items with PASS verification / items due for verification | Backlog + test refs |
+| `mean_time_to_verify` | Elapsed time from deploy to evidence-backed verification | Change/deploy/verification events |
+| `exception_expiry` | Expired exceptions or those nearing review | Exception register |
+| `release_binding_coverage` | Cohort artifacts with matching scan/approval/deploy digests / total cohort artifacts | CI/CD + registry + deployment |
+| `control_health_coverage` | Operating controls with valid monitoring / total requiring monitoring | Telemetry inventory |
+| `recurrence_rate` | Recurring findings / cohort findings per policy | Findings and history |
 
-Không tự động lấy số task “Done” làm chỉ số rủi ro đã giảm. Một task đóng có thể chỉ hoàn tất tạo báo cáo, chưa chứng minh control hoạt động.
+Never treat "Done" task counts as risk-reduction metrics. Closing a task might only mean writing a report, not proving a control works.
 
-### 14.2. Dashboard baseline và mục tiêu D90
+### 14.2. Baseline and D90 Target Dashboard
 
-| Chỉ số | D1 (giả định) | Mục tiêu D90 (tham khảo) |
+| Metric | D1 (fictional) | D90 target (reference) |
 | --- | ---: | --- |
-| Control obligations trong phạm vi | 12 | 12, trừ khi scope thay đổi có phê duyệt |
-| PASS đã kiểm chứng | 4 | Ít nhất 10 |
-| FAIL đã xác nhận | 3 | Cố gắng giảm; mọi FAIL còn lại có risk disposition |
-| UNKNOWN | 5 | 0 trong cohort được đo, với evidence còn hiệu lực |
-| Evidence coverage | 7/12 = 58,33% | 12/12 = 100% |
-| Confirmed pass trên toàn scope | 4/12 = 33,33% | Ít nhất 10/12 = 83,33% |
-| Release binding pilot | Chưa chứng minh | Kiểm chứng mọi artifact trong cohort pilot |
+| In-scope control obligations | 12 | 12, unless scope changes with approval |
+| Verified PASS | 4 | At least 10 |
+| Confirmed FAIL | 3 | Strive to reduce; remaining FAILs hold risk dispositions |
+| UNKNOWN | 5 | 0 in measured cohort, with valid evidence |
+| Evidence coverage | 7/12 = 58.33% | 12/12 = 100% |
+| Full-scope confirmed pass | 4/12 = 33.33% | At least 10/12 = 83.33% |
+| Release binding pilot | Unproven | Verify all artifacts in pilot cohort |
 
-**Không được đặt mục tiêu bằng cách bóp méo số liệu.** Nếu D90 có 10 PASS và 2 FAIL, evidence coverage vẫn có thể là 100%; hai FAIL phải hiển thị công khai với risk owner và kế hoạch. Nếu inventory mở rộng từ 12 lên 15 obligations, phải báo cả kết quả theo cohort gốc và theo scope hiện hành, không âm thầm giữ mẫu số 12.
+**Never hit targets by manipulating numbers.** If D90 reaches 10 PASS and 2 FAIL, evidence coverage can still hit 100%, while both FAILs appear openly with risk owners and plans. If inventory grows from 12 to 15 obligations, report both original cohort and current full-scope results—never silently freeze the denominator at 12.
 
-### 14.3. Ví dụ truy vấn tổng hợp (PostgreSQL)
+### 14.3. Aggregation Query Example (PostgreSQL)
 
-Giả sử bảng `control_assessments` lưu **một dòng assessment hiện hành cho mỗi obligation** thuộc `scope_id`, với `assessment_status` chỉ nhận `PASS`, `FAIL` hoặc `UNKNOWN`. Có thể tính:
+Suppose `control_assessments` stores **one current assessment row per obligation** in `scope_id`, where `assessment_status` accepts only `PASS`, `FAIL`, or `UNKNOWN`. Compute:
 
 ```sql
 SELECT
@@ -585,175 +585,175 @@ FROM control_assessments
 WHERE scope_id = 'ORIONSHOP-PROD-D1';
 ```
 
-Truy vấn chỉ đúng khi bảng đã bao phủ **toàn bộ inventory**, mọi assessment còn hiệu lực và không có dòng trùng. Nếu missing obligation không có dòng, mẫu số sẽ bị thiếu; cần **LEFT JOIN từ inventory nghĩa vụ** để phát hiện phần tử không có assessment, hoặc bắt buộc tạo record UNKNOWN cho mọi obligation.
+This query works only if the table covers the **entire inventory**, all assessments remain valid, and zero duplicates exist. If missing obligations lack rows, the denominator shrinks; use a **LEFT JOIN from the obligation inventory** to catch unassessed items, or enforce creating UNKNOWN rows for every obligation.
 
-Khi báo cáo quá khứ, dùng snapshot/event tại thời điểm đó; không dùng dữ liệu hiện tại đã bị cập nhật để suy ngược lịch sử.
+For historical reporting, query snapshots/events as of that date; never reconstruct past periods from updated current rows.
 
-## 15. Bước 13 — Thiết lập nhịp điều hành và cơ chế escalation
+## 15. Step 13 — Establishing Governance Cadence and Escalation Mechanisms
 
-Không phải mọi hạng mục cần lãnh đạo tham gia hằng ngày. Chương trình cần họp đúng tầng, có nội dung quyết định rõ:
+Not every item needs daily executive review. Programs need appropriately tiered meetings with clear decision agendas:
 
-| Nhịp | Thành phần | Câu hỏi chính | Đầu ra |
+| Cadence | Participants | Key questions | Output |
 | --- | --- | --- | --- |
-| Hằng ngày khi còn P0 | Service/SRE/Security | Có phơi nhiễm hoặc blocker khẩn cấp nào? | Quyết định containment, escalation và tiến độ |
-| Hằng tuần | Program owner, workstream owners | Hạng mục có đạt milestone và acceptance criteria không? | Backlog cập nhật, dependency, actions |
-| Mỗi mốc M1–M4 | Sponsor, risk owner, assurance reviewer | Dữ liệu và bằng chứng có đủ để chuyển giai đoạn không? | Go/rework/adjust decision, risk disposition |
-| Theo kỳ vận hành sau D90 | GRC/Security Assurance, control owners | Evidence stale, drift, exceptions, rủi ro mới nào? | Baseline mới và kế hoạch kỳ tiếp |
+| Daily while P0s exist | Service/SRE/Security | Any active exposures or urgent blockers? | Containment, escalation, and progress decisions |
+| Weekly | Program owner, workstream owners | Are items hitting milestones and acceptance criteria? | Updated backlog, dependencies, actions |
+| At milestones M1–M4 | Sponsor, risk owner, assurance reviewer | Is data/evidence sufficient to advance phases? | Go/rework/adjust decisions, risk dispositions |
+| Operational cadence post-D90 | GRC/Security Assurance, control owners | Any stale evidence, drift, exceptions, new risks? | New baseline and next-period plan |
 
-**Escalation triggers** minh họa:
+Illustrative **escalation triggers**:
 
-- Finding có dấu hiệu khai thác thực hoặc gây tác động dữ liệu đang diễn ra.
-- Control trọng yếu FAIL và không có containment phù hợp trong thời gian tổ chức yêu cầu.
-- Không thể xác minh security control cốt lõi trước release/decision quan trọng.
-- Hết hạn exception, mất giám sát control bù trừ hoặc owner không thể ra quyết định.
-- Lệch scope, cần thay đổi kiến trúc lớn hoặc nguồn lực không đủ để đạt mục tiêu.
-- Hành động sửa gây regression hoặc phát hiện thêm rủi ro nghiêm trọng.
+- Finding shows active exploitation or ongoing data impact.
+- Critical control FAILS without adequate containment within organizational timeframes.
+- Unable to verify core security control before a critical release/decision.
+- Exception expires, compensating-control monitoring fails, or owner cannot decide.
+- Scope drifts, major architectural shifts arise, or capacity falls short of targets.
+- Remediation causes regressions or uncovers severe new risks.
 
-Không đợi báo cáo cuối tháng để xử lý incident cấp bách. Áp dụng incident response/change assurance theo chính sách khi cần.
+Never wait for monthly reports to handle urgent incidents. Invoke incident response / change assurance per policy when needed.
 
-## 16. Bước 14 — Chuẩn bị evidence pack và quyết định nghiệm thu
+## 16. Step 14 — Preparing Evidence Packs and Acceptance Decisions
 
-### 16.1. Evidence pack theo từng milestone
+### 16.1. Minimum Evidence Pack per Milestone
 
-| Milestone | Bằng chứng tối thiểu | Reviewer |
+| Milestone | Minimum evidence | Reviewer |
 | --- | --- | --- |
-| M1 | Inventory/ERM, trạng thái D1, gap/risk register, stakeholder approval | Program owner + risk owner |
-| M2 | Change/deploy records, test results, IAM/authorization/webhook evidence, residual risk | Technical owner + Security Assurance |
-| M3 | Audit/restore/release evidence, exception register, coverage report, review results | Control owners + GRC |
-| M4 | KPI trước/sau, verification pack, unresolved risks, dashboards, ownership và cadence | Program owner, risk owner, sponsor |
+| M1 | Inventory/ERM, D1 status, gap/risk registers, stakeholder approvals | Program owner + risk owner |
+| M2 | Change/deploy records, test results, IAM/authz/webhook evidence, residual risk | Technical owner + Security Assurance |
+| M3 | Audit/restore/release evidence, exception register, coverage report, review findings | Control owners + GRC |
+| M4 | Before/after KPIs, verification pack, unresolved risks, dashboards, ownership & cadence | Program owner, risk owner, sponsor |
 
-Giữ **version, timestamp, asset identity, tool/source, reviewer, digest/reference** khi phù hợp. Evidence cần có thể kiểm tra lại mà không dựa vào trí nhớ người tham gia dự án.
+Retain **versions, timestamps, asset identities, tools/sources, reviewers, and digests/references** as appropriate. Evidence must stand on its own without relying on project members' memories.
 
-### 16.2. Điều kiện nghiệm thu tổng thể
+### 16.2. Overall Acceptance Criteria
 
-Kế hoạch có thể được đánh giá là **đã triển khai chương trình cải tiến có bằng chứng** khi:
+The plan qualifies as **having executed an evidence-backed improvement program** when:
 
-1. Phạm vi rõ ràng và baseline được giữ nguyên để đối chiếu lịch sử.
-2. Backlog ưu tiên và mục tiêu có owner, dependency, capacity và quyết định.
-3. Mọi claim “đã cải thiện” gắn với test hoặc trạng thái thực đủ tin cậy.
-4. KPI được tính từ inventory chứ không loại phần tử thiếu dữ liệu khỏi mẫu số.
-5. Rủi ro chưa xử lý và ngoại lệ được công bố, có owner và review trigger.
-6. Người phê duyệt có thể truy xuất thay đổi, bằng chứng và quyết định trong kỳ.
-7. Cơ chế continuous assurance tiếp tục chạy sau thời điểm kết thúc roadmap.
+1. Scope is clear and baselines remain preserved for historical comparison.
+2. Prioritized backlogs and targets carry owners, dependencies, capacity, and decisions.
+3. Every "improved" claim binds to trustworthy tests or live state.
+4. KPIs compute from inventory without dropping missing-data items from denominators.
+5. Untreated risks and exceptions are disclosed with owners and review triggers.
+6. Approvers can trace changes, evidence, and decisions throughout the period.
+7. Continuous assurance mechanisms keep operating beyond the roadmap end date.
 
-**Lưu ý:** Nghiệm thu **bản kế hoạch** khác nghiệm thu **kết quả cải tiến**. Nếu mới lập roadmap mà chưa thực hiện, chỉ có thể kết luận thiết kế kế hoạch đã đủ, không tuyên bố control đã đạt hoặc rủi ro đã giảm.
+**Note:** accepting **a plan** differs from accepting **improvement outcomes**. Having an unexecuted roadmap proves only planning adequacy—not passing controls or reduced risk.
 
-## 17. Tình huống thay đổi giữa kỳ: rủi ro mới tại D40
+## 17. Mid-Term Change Scenario: New Risk at D40
 
-Đến **D40**, nhóm đã kiểm chứng giải pháp webhook và đang triển khai evidence catalog. Một thông báo bảo mật đáng tin cậy chỉ ra lỗ hổng nghiêm trọng ở dependency của `order-api`; artifact production có khả năng chứa phiên bản bị ảnh hưởng nhưng chưa rõ đường khai thác và mức phơi nhiễm thực.
+By **D40**, the team has verified the webhook fix and is deploying the evidence catalog. A credible security advisory discloses a critical vulnerability in an `order-api` dependency; production artifacts likely carry the affected version, yet exploit paths and actual exposure remain unclear.
 
-Đội có hai lựa chọn sai lầm dễ gặp: bỏ qua vì “không thuộc roadmap 90 ngày”, hoặc đóng tất cả công việc hiện tại để thay đổi không có điều phối. Cách tiếp cận phù hợp là **tái đánh giá có bằng chứng và quyết định**.
+Teams often fall into two traps: ignoring it because it is "not on the 90-day roadmap", or halting all ongoing work into uncoordinated chaos. The right response is **evidence-backed reassessment and decision-making**.
 
-### 17.1. Bài tập xử lý thay đổi
+### 17.1. Change-Handling Exercise
 
-1. Tìm artifact digest đang deploy, dependency snapshot/SBOM, version và phạm vi asset.
-2. Xác nhận lỗ hổng có áp dụng cho dependency và phiên bản runtime, không chỉ branch hiện tại.
-3. Phân tích đường khai thác, exposure, impact, control hiện hữu và dấu hiệu khai thác.
-4. Tạo risk/finding hoặc incident theo quy trình nếu phù hợp, quyết định mức ưu tiên và containment.
-5. Đối chiếu capacity, mốc M3/M4 và phụ thuộc; đề xuất **điều chỉnh roadmap có thẩm quyền**.
-6. Khi sửa, ghi artifact, scan và deployed digest, test/verification, residual risk.
-7. Lưu **lý do thay đổi kế hoạch**; không xóa baseline và không sửa lịch sử để báo cáo “vẫn đúng tiến độ”.
+1. Locate deployed artifact digests, dependency snapshots/SBOMs, versions, and asset scope.
+2. Confirm whether the flaw applies to runtime dependencies and versions, not just the current branch.
+3. Analyze exploit paths, exposure, impact, existing controls, and exploitation signals.
+4. Open a risk/finding or incident per workflow as appropriate; decide priority and containment.
+5. Check capacity, M3/M4 milestones, and dependencies; propose an **authorized roadmap adjustment**.
+6. Upon fixing, record artifacts, scans, deployed digests, tests/verification, and residual risk.
+7. Log the **rationale for plan changes**; never erase baselines or rewrite history to claim "still on schedule".
 
-### 17.2. Ví dụ quyết định thay đổi roadmap
+### 17.2. Example Roadmap Adjustment Decision
 
-| Trước D40 | Điều chỉnh sau đánh giá | Bằng chứng và người quyết định |
+| Before D40 | Post-assessment adjustment | Evidence and decider |
 | --- | --- | --- |
-| IM-09 tự động hóa evidence nâng cao trong D36–D63 | Tạm lùi một phần tính năng báo cáo ít rủi ro | Program owner và sponsor xác nhận trade-off |
-| IM-07 artifact binding pilot | Ưu tiên xác minh chính xác artifact bị ảnh hưởng | CI/CD digest, SBOM, deployment inventory |
-| Chưa có công việc CVE liên quan | Mở work item và risk record riêng | Security triage, risk owner, finding ID |
-| Mục tiêu D90 ban đầu | Đánh giá lại nếu capacity không đủ, vẫn báo minh bạch target | Decision record và metric definition version |
+| IM-09 advanced evidence automation in D36–D63 | Defer lower-risk reporting features temporarily | Program owner and sponsor confirm trade-off |
+| IM-07 artifact binding pilot | Prioritize verifying exact affected artifacts | CI/CD digests, SBOM, deployment inventory |
+| No CVE-related work item | Open dedicated work item and risk record | Security triage, risk owner, finding ID |
+| Initial D90 targets | Reassess if capacity insufficient; keep reporting targets transparently | Decision record and metric definition version |
 
-Dựa trên kết quả điều tra, có thể không cần emergency patch nếu lỗ hổng không áp dụng cho runtime theo bằng chứng đáng tin. Nhưng quyết định vẫn phải ghi **vì sao không áp dụng**, mức độ tin cậy và trigger đánh giá lại.
+Depending on investigation results, an emergency patch may be unnecessary if credible evidence proves the flaw is inapplicable at runtime. Even then, record **why it is inapplicable**, confidence level, and reassessment triggers.
 
-## 18. Những anti-pattern trong lập kế hoạch cải tiến
+## 18. Anti-Patterns in Improvement Planning
 
-**1. Lập roadmap từ các ý tưởng thay vì evidence.** Kế hoạch dài nhưng không biết control nào đang fail và vì sao. Bắt đầu từ inventory, gap register và risk scenarios.
+**1. Building roadmaps from ideas instead of evidence.** Long plans ignoring which controls actually fail and why. Start from inventories, gap registers, and risk scenarios.
 
-**2. Xem UNKNOWN là PASS.** Dữ liệu thiếu bị “xanh hóa” dashboard. Giữ UNKNOWN và giao owner thu evidence.
+**2. Treating UNKNOWN as PASS.** Missing data creates a fake green dashboard. Keep UNKNOWN and assign owners to collect evidence.
 
-**3. Chạy theo số lượng ticket đóng.** PR merge hoặc change triển khai chưa đồng nghĩa control hiệu quả. Yêu cầu verification evidence.
+**3. Chasing closed-ticket counts.** Merged PRs or deployed changes do not equal effective controls. Require verification evidence.
 
-**4. Chỉ sửa triệu chứng.** WAF rule chặn tạm nhưng lỗi authorization vẫn tồn tại. Tách containment, root fix, prevention và residual risk.
+**4. Fixing symptoms only.** A WAF rule blocks temporarily while the authorization bug persists. Separate containment, root fixes, prevention, and residual risk.
 
-**5. Đặt tất cả việc thành P0.** Không có phương pháp ưu tiên và capacity sẽ làm đội mất tập trung. Dùng kịch bản rủi ro, urgency và dependencies.
+**5. Marking everything P0.** Lack of prioritization and capacity modeling scatters team focus. Use risk scenarios, urgency, and dependencies.
 
-**6. Giao owner mơ hồ.** Task ghi “team security” nhưng không ai accountable. Mỗi item cần implementation owner và reviewer/decision owner phù hợp.
+**6. Assigning vague owners.** Tasks assigned to "security team" leave nobody accountable. Every item needs an implementation owner and reviewer/decision owner.
 
-**7. Đưa due date không dựa trên nguồn lực.** Kế hoạch không tính review, test, change window và buffer. Làm capacity planning và quản lý critical path.
+**7. Setting due dates disconnected from capacity.** Plans ignore reviews, tests, change windows, and buffers. Perform capacity planning and manage critical paths.
 
-**8. Cập nhật baseline để che tiến độ.** Bỏ control khỏi mẫu số khiến tỷ lệ pass giả tăng. Version scope và công bố cả cohort cũ/mới.
+**8. Editing baselines to hide progress gaps.** Dropping controls from denominators inflates pass rates artificially. Version scopes and report both legacy and new cohorts.
 
-**9. Dùng policy document làm bằng chứng triển khai.** Có quy định MFA hoặc logging không chứng minh production đang thực thi. Thu runtime evidence.
+**9. Treating policy documents as deployment proof.** Having an MFA or logging policy does not prove production enforcement. Collect runtime evidence.
 
-**10. Chấp nhận rủi ro bằng im lặng.** Không có risk owner, expiry, control bù trừ hoặc review. Áp quy trình quyết định có thẩm quyền.
+**10. Accepting risk by silence.** Missing risk owners, expiries, compensating controls, or reviews. Enforce authorized decision workflows.
 
-**11. Chỉ kiểm thử ở staging rồi kết luận production an toàn.** Gắn artifact/deployed digest và kiểm tra đúng môi trường mục tiêu.
+**11. Testing only staging and concluding production is safe.** Bind exact artifacts/deployed digests and test in target environments.
 
-**12. Kết thúc dự án rồi ngừng giám sát.** Drift, CVE và thay đổi mới khiến assurance suy giảm. Thiết lập review cadence và reassessment triggers.
+**12. Ending the project and stopping monitoring.** Drift, new CVEs, and changes erode assurance. Establish review cadences and reassessment triggers.
 
-## 19. Bài tập nộp cuối: Kế hoạch cải tiến 90 ngày của bạn
+## 19. Final Submission Exercise: Your 90-Day Improvement Plan
 
-Dựa trên bảng baseline C-01–C-12, hãy tự lập **một kế hoạch khả thi**. Đầu ra có thể là bảng, tài liệu hoặc dashboard mô phỏng; không cần chạy hệ thống thật.
+Based on baseline table C-01–C-12, build **a feasible plan**. Outputs can be tables, documents, or simulated dashboards without running real systems.
 
-### 19.1. Yêu cầu bắt buộc
+### 19.1. Mandatory Requirements
 
-1. **Viết scope:** xác định tài sản, loại control, môi trường, stakeholder và điều bị loại trừ.
-2. **Tính baseline:** đưa ra bốn số PASS/FAIL/UNKNOWN/total và tối thiểu ba KPI với mẫu số đúng.
-3. **Phân tích gap:** với mỗi control FAIL/UNKNOWN, ghi nguồn evidence, nguyên nhân cần xác minh và kịch bản rủi ro.
-4. **Ưu tiên:** lập danh sách ít nhất **sáu work items**, có phương pháp ưu tiên, owner và điều kiện escalation.
-5. **Roadmap:** chia 90 ngày thành các giai đoạn và milestone, có dependency và sức chứa nguồn lực.
-6. **Verification:** mỗi work item phải có ít nhất một acceptance criterion và một evidence ref dự kiến.
-7. **Residual risk:** chỉ ra ít nhất hai hạng mục có thể chưa sửa gốc trong kỳ và cách quản trị minh bạch.
-8. **KPI:** báo cáo baseline, target, mốc đo và quy tắc xử lý UNKNOWN/FAIL.
-9. **Change management:** giải thích xử lý sự kiện bất ngờ tại D40 mà không làm mất lịch sử kế hoạch.
-10. **Handoff:** mô tả cơ chế continuous monitoring và ai chịu trách nhiệm sau D90.
+1. **Write scope:** specify assets, control types, environments, stakeholders, and exclusions.
+2. **Calculate baseline:** provide PASS/FAIL/UNKNOWN/total counts and at least three KPIs with accurate denominators.
+3. **Analyze gaps:** for every FAIL/UNKNOWN control, note evidence sources, causes to verify, and risk scenarios.
+4. **Prioritize:** list at least **six work items** with prioritization methodology, owners, and escalation triggers.
+5. **Roadmap:** divide 90 days into phases and milestones with dependencies and resource capacity.
+6. **Verification:** every work item requires at least one acceptance criterion and one expected evidence ref.
+7. **Residual risk:** identify at least two items unlikely to be root-fixed within the period and govern them transparently.
+8. **KPIs:** report baseline, targets, measurement checkpoints, and rules handling UNKNOWN/FAIL.
+9. **Change management:** explain handling the unexpected D40 event without losing plan history.
+10. **Handoff:** describe continuous monitoring mechanisms and post-D90 accountability.
 
-### 19.2. Mẫu bảng giao việc để tự điền
+### 19.2. Work-Assignment Table Template to Complete
 
 | Item | Gap/risk | Outcome | Priority | Owner | Dependency | Milestone | Acceptance test | Evidence | Residual risk |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `IM-…` | `C-… / RISK-…` | … | … | … | … | … | … | … | … |
 
-Đừng điền mục tiêu “100% bảo mật”. Mục tiêu phải có ranh giới và phương pháp kiểm chứng; việc chưa đủ bằng chứng phải được phản ánh như một **trạng thái quản trị cần giải quyết**.
+Never enter targets like "100% secure". Targets require boundaries and verification methods; insufficient evidence must appear as a **governance state requiring resolution**.
 
-### 19.3. Thang đánh giá bài nộp
+### 19.3. Submission Grading Rubric
 
-| Tiêu chí | Tỷ trọng minh họa | Thế nào là bài làm tốt |
+| Criterion | Illustrative weight | Characteristics of strong work |
 | --- | ---: | --- |
-| Scope và baseline có thể kiểm toán | 15% | Inventory, mẫu số và trạng thái được công bố đúng |
-| Phân tích gap/risk và nguyên nhân | 20% | Phân biệt FAIL/UNKNOWN, risk scenarios có căn cứ |
-| Ưu tiên và tính khả thi | 15% | Lý do, owner, capacity, dependencies rõ |
-| Roadmap và milestone | 15% | Có đầu ra, điều kiện chuyển giai đoạn và contingency |
-| Verification/evidence/residual risk | 25% | Claim/test/evidence gắn outcome, chấp nhận rủi ro đúng thẩm quyền |
-| KPI, review và handoff | 10% | Đo chất lượng thực, sẵn sàng theo dõi sau D90 |
+| Auditable scope and baseline | 15% | Accurate inventory, denominators, and disclosed statuses |
+| Gap/risk and root-cause analysis | 20% | Separates FAIL/UNKNOWN, well-grounded risk scenarios |
+| Prioritization and feasibility | 15% | Clear rationale, owners, capacity, dependencies |
+| Roadmap and milestones | 15% | Deliverables, stage gates, and contingencies |
+| Verification/evidence/residual risk | 25% | Claims/tests/evidence tied to outcomes; authorized risk acceptance |
+| KPIs, reviews, and handoff | 10% | Measures real quality, ready for post-D90 tracking |
 
-Các tỷ trọng chỉ là **tiêu chí chấm bài thực hành**, không phải ngưỡng bắt buộc của tiêu chuẩn hay tổ chức.
+Weights are **practice grading criteria only**, not mandatory thresholds from standards or organizations.
 
-## 20. Gợi ý đáp án và các quyết định trọng yếu
+## 20. Suggested Answers and Key Decisions
 
-Một hướng giải có thể chấp nhận được:
+An acceptable approach:
 
-- **Tuần đầu:** xác nhận 12 obligations, phát hiện 3 FAIL và 5 UNKNOWN; mở rủi ro C-02/C-04/C-07, đánh giá dấu hiệu tấn công và thực hiện containment khi cần.
-- **Sau khi triage:** xác minh C-03; không tự sửa webhook nếu đã có control đạt, nhưng bổ sung test/evidence nếu cần; ưu tiên khắc phục C-02/C-04.
-- **Trong giai đoạn kỹ thuật:** hạn chế quyền C-07 với kiểm tra ảnh hưởng; bổ sung regression tests và quản lý pipeline change.
-- **Giai đoạn evidence:** kiểm tra audit integrity C-06; thực hiện restore drill C-09; khóa release identity C-11 và rà soát exception C-12.
-- **Trước D90:** chốt coverage report, retained evidence, rủi ro còn mở, hiệu quả control và kế hoạch tiếp theo, không sửa số liệu D1.
-- **Trong cả kỳ:** xử lý phát hiện mới theo risk-based triage, điều chỉnh roadmap bằng quyết định và lưu phiên bản.
+- **Week 1:** confirm 12 obligations, note 3 FAILs and 5 UNKNOWNs; open C-02/C-04/C-07 risks, check for attack signs, apply containment as needed.
+- **Post-triage:** verify C-03; do not blindly rewrite webhook if controls already pass, yet add tests/evidence where missing; prioritize fixing C-02/C-04.
+- **Engineering phase:** narrow C-07 rights with impact checks; add regression tests and pipeline change controls.
+- **Evidence phase:** verify C-06 audit integrity; run C-09 restore drill; enforce C-11 release identities and review C-12 exceptions.
+- **Before D90:** lock coverage reports, archived evidence, open risks, control effectiveness, and next-cycle plans without altering D1 figures.
+- **Throughout period:** process new findings via risk-based triage, adjust roadmaps via versioned decisions.
 
-Nếu một nhóm đến D90 đạt **11 PASS, 1 FAIL, 0 UNKNOWN**, coverage là `12/12=100%`, confirmed pass rate là `11/12=91,67%`. Tuy nhiên kết quả có được **nghiệm thu** hay không phụ thuộc tính trọng yếu của FAIL còn lại, cách xử lý rủi ro, điều kiện policy và bằng chứng. Con số cao không thay thế quyết định có thẩm quyền.
+If a team reaches D90 at **11 PASS, 1 FAIL, 0 UNKNOWN**, coverage is `12/12=100%` and confirmed pass rate is `11/12=91.67%`. Yet whether the outcome is **accepted** depends on the remaining FAIL's criticality, risk handling, policy rules, and evidence. High numbers never replace authorized decisions.
 
-Ngược lại, nếu nhóm có **7 PASS, 0 FAIL, 5 UNKNOWN** sau khi không kiểm tra những control khó, không thể coi là tốt hơn baseline chỉ vì không còn FAIL. **Coverage thực tế vẫn 7/12, còn 5 UNKNOWN**; việc không thấy vi phạm không chứng minh các control còn lại đã đạt.
+Conversely, if a team reports **7 PASS, 0 FAIL, 5 UNKNOWN** after skipping hard controls, that is not better than baseline just because zero FAILs appear. **Actual coverage remains 7/12 with 5 UNKNOWN**; seeing no violations does not prove the remaining controls pass.
 
-### 20.1. Câu hỏi tự kiểm tra
+### 20.1. Self-Check Questions
 
-- Evidence nào chứng minh một control **hoạt động hiệu quả**, thay vì chỉ có cấu hình được bật?
-- Khi một hạng mục UNKNOWN chuyển thành FAIL sau khi kiểm tra, chương trình đang kém đi hay chất lượng nhận biết đã tăng?
-- Nếu work item P0 bị chặn vì thiếu capacity, ai có quyền quyết định thay đổi mục tiêu và risk treatment?
-- Khi target D90 thay đổi, làm sao giữ khả năng so sánh với baseline D1?
-- Có thể đóng một remediation ticket và vẫn giữ risk/finding đang mở không? Khi nào?
-- Vì sao audit evidence, test results, release digest và residual risk phải được lưu cùng lịch sử quyết định?
-- Điều gì phải tiếp tục diễn ra từ ngày D91 để kết quả cải tiến không suy giảm?
+- What evidence proves a control **operates effectively**, rather than merely having a setting turned on?
+- When an UNKNOWN item turns FAIL upon testing, did the program worsen or did visibility improve?
+- If a P0 work item stalls due to capacity, who holds authority to adjust targets and risk treatment?
+- When D90 targets change, how do you preserve comparability with the D1 baseline?
+- Can you close a remediation ticket while keeping a risk/finding open? When?
+- Why must audit evidence, test results, release digests, and residual risks be saved alongside decision history?
+- What must continue operating from D91 onward so improvements do not erode?
 
 ---
 
-**Ghi nhớ:** Lập kế hoạch cải tiến trong Security Assurance là biến **thực trạng có bằng chứng và rủi ro đã hiểu rõ** thành **công việc có ưu tiên, trách nhiệm, nguồn lực, mốc, kiểm chứng và cơ chế quản trị liên tục**. Giá trị của kế hoạch không nằm ở số task được gạch hoàn thành, mà ở khả năng chứng minh control đã tốt hơn trong phạm vi nào, rủi ro còn lại là gì và tổ chức sẽ tiếp tục phát hiện, xử lý những sai lệch mới như thế nào.
+**Remember:** Improvement planning in Security Assurance turns **evidence-backed current state and understood risks** into **prioritized, owned, resourced, milestone-driven, verified work with continuous governance**. A plan's value lies not in crossed-off tasks, but in proving where controls genuinely improved, what residual risks remain, and how the organization will keep detecting and fixing new deviations.

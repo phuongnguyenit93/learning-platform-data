@@ -1,323 +1,323 @@
-# Giảm tần suất và thời lượng thu thập
+# Reducing Collection Frequency and Duration
 
-## 1. Vì sao thời gian là một chiều quan trọng của tối thiểu hóa dữ liệu?
+## 1. Why Is Time an Important Dimension of Data Minimization?
 
-**Tối thiểu hóa dữ liệu (data minimization)** không chỉ đặt câu hỏi “cần thu những trường nào?”. Nó còn yêu cầu trả lời **cần thu bao nhiêu lần, trong khoảng thời gian nào, vào thời điểm nào và bao giờ phải dừng thu**.
+**Data minimization** does not only ask "which fields need to be collected?". It also requires answering **how often, over what time window, at what moments, and when collection must stop**.
 
-Một ứng dụng học trực tuyến có thể cần biết người học đã hoàn thành bài nào để lưu tiến độ. Tuy nhiên, việc ghi toàn bộ vị trí con trỏ, từng lần chạm, mỗi giây hoạt động và trạng thái màn hình trong suốt phiên học có thể vượt xa mục đích đó. Hai hệ thống cùng thu một loại dữ liệu nhưng khác về **tần suất** và **thời lượng** có thể tạo mức độ theo dõi rất khác nhau.
+An online learning app may need to know which lessons a learner completed to save progress. However, recording every cursor position, tap, active second, and screen state throughout a study session can go far beyond that purpose. Two systems collecting the same data type yet differing in **frequency** and **duration** can produce vastly different levels of surveillance.
 
-Trong chương **Tối thiểu hóa dữ liệu** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, bài học này tập trung vào hai quyết định thiết kế:
+Within the **Data Minimization** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson focuses on two design decisions:
 
-- **Giảm tần suất thu thập:** chỉ lấy số lần đo, sự kiện hoặc mẫu thực sự cần thiết để đạt mục đích.
-- **Giảm thời lượng thu thập:** chỉ bật việc ghi nhận trong khoảng thời gian hoặc tình huống cần thiết, và dừng đúng thời điểm.
+- **Reducing collection frequency:** capturing only the measurements, events, or samples genuinely needed to achieve the purpose.
+- **Reducing collection duration:** enabling recording only during the necessary time window or situation, and stopping at the right moment.
 
-Hai quyết định này là một phần của **Privacy by Design** trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+Both decisions are part of **Privacy by Design** across the entire personal data lifecycle: purpose specification, reduced collection, transparency, data subject rights, sharing governance, retention, deletion, and privacy impact assessments.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt tần suất thu thập, thời lượng thu thập, độ phân giải thời gian, tần suất truyền dữ liệu và thời hạn lưu giữ.
-2. Chọn cách thu theo sự kiện, theo nhu cầu, định kỳ, thích ứng hoặc theo phiên cho mục đích phù hợp.
-3. Thiết kế các điểm **bắt đầu, tạm dừng, kết thúc, hết hạn** có thể kiểm tra được.
-4. So sánh lợi ích kỹ thuật và rủi ro của việc giảm tần suất với nguy cơ bỏ sót sự kiện quan trọng.
-5. Thiết kế việc giảm thu thập từ ứng dụng, SDK, thiết bị, hàng đợi, collector đến hệ thống phân tích.
-6. Chứng minh rằng thay đổi này vẫn đáp ứng mục đích nghiệp vụ, quyền riêng tư và nghĩa vụ áp dụng.
+1. Distinguish collection frequency, collection duration, temporal granularity, upload frequency, and retention period.
+2. Select event-driven, on-demand, periodic, adaptive, or session-scoped collection for suitable purposes.
+3. Design verifiable **start, pause, stop, and expiration** points.
+4. Weigh the engineering benefits and risks of reducing frequency against the risk of missing critical events.
+5. Design collection reduction from app, SDK, device, queue, and collector through to analytics systems.
+6. Demonstrate that the change still fulfills business purposes, privacy expectations, and applicable obligations.
 
-**Câu hỏi trọng tâm:** Nếu một tính năng chỉ cần biết “đã hoàn thành bài học chưa”, tại sao phải ghi lại hành vi của người học mỗi giây trong nhiều giờ?
+**Core question:** If a feature only needs to know "has the lesson been completed?", why record the learner's behavior every second for hours?
 
-> **Phạm vi pháp lý:** Nguyên tắc giảm thiểu và giới hạn mục đích có cách diễn đạt, điều kiện và ngoại lệ khác nhau theo pháp luật áp dụng. Một số hoạt động như lưu sự kiện an toàn thông tin, giao dịch bắt buộc hoặc dữ liệu phục vụ yêu cầu pháp lý có thể cần độ bao phủ đặc biệt. Không tự chọn khoảng thu mẫu hay thời hạn cụ thể rồi mặc định đó là mức tuân thủ pháp luật cho mọi hệ thống.
+> **Legal scope:** Minimization and purpose limitation principles vary in wording, conditions, and exceptions under applicable law. Certain activities such as security event logging, mandatory transactions, or data serving legal requirements may need specific coverage. Never pick an arbitrary sampling interval or retention period and assume it equals legal compliance for every system.
 
-## 2. Năm khái niệm thời gian không nên nhầm lẫn
+## 2. Five Time Concepts Not to Confuse
 
-| Khái niệm | Câu hỏi | Ví dụ trong nền tảng học tập |
-| --- | --- | --- |
-| **Tần suất thu thập (collection frequency)** | Hệ thống lấy bao nhiêu mẫu/sự kiện trong một đơn vị thời gian? | Ghi vị trí phát video mỗi 60 giây |
-| **Thời lượng thu thập (collection duration)** | Hoạt động ghi nhận bắt đầu và kết thúc khi nào? | Chỉ ghi vị trí video khi phiên xem đang hoạt động |
-| **Độ phân giải thời gian (temporal granularity)** | Thời điểm được ghi chi tiết đến đâu? | Lưu ngày hoàn thành thay cho từng mili giây nếu đủ |
-| **Tần suất truyền (upload/sync frequency)** | Dữ liệu được gửi đi thường xuyên thế nào? | Đồng bộ tiến độ lên máy chủ khi dừng hoặc thoát bài |
-| **Thời hạn lưu giữ (retention period)** | Dữ liệu đã thu còn tồn tại bao lâu? | Giữ tiến độ theo chính sách tài khoản; xóa bộ đệm theo vòng đời riêng |
+| Concept | Question | Example in a Learning Platform |
+|---|---|---|
+| **Collection frequency** | How many samples/events does the system capture per unit time? | Record video playback position every 60 seconds |
+| **Collection duration** | When does recording start and end? | Record video position only while the viewing session is active |
+| **Temporal granularity** | How detailed is the recorded timestamp? | Store completion date instead of milliseconds if sufficient |
+| **Upload/sync frequency** | How often is data transmitted outward? | Sync progress to server when pausing or exiting lesson |
+| **Retention period** | How long does collected data continue to exist? | Keep progress per account policy; delete buffer on a separate lifecycle |
 
-Các khái niệm liên quan nhưng **không thay thế nhau**.
+These concepts relate yet **do not replace one another**.
 
-- Giảm số lần **gửi** không có nghĩa giảm số lần **thu** nếu thiết bị vẫn ghi mọi giây và chỉ tải lên theo lô.
-- Chỉ giữ dữ liệu trong bảy ngày không làm việc ghi từng giây trở thành tối thiểu nếu mục đích chỉ cần ghi lúc hoàn thành.
-- Chỉ thu mỗi 15 phút nhưng duy trì theo dõi liên tục trong nhiều tháng vẫn có thể tạo lịch sử hành vi rất chi tiết.
-- Giảm độ chính xác của timestamp không đủ nếu giá trị dữ liệu hoặc các trường khác vẫn làm lộ lịch trình cá nhân.
-- Tự động xóa sau một thời hạn là biện pháp vòng đời, không phải căn cứ để thu dữ liệu thừa ngay từ đầu.
+- Reducing **upload** frequency does not reduce **collection** frequency if the device still records every second and uploads in batches.
+- Retaining data for only seven days does not make per-second recording minimal if the purpose only requires recording on completion.
+- Collecting every 15 minutes yet maintaining continuous tracking for months can still build a highly detailed behavioral history.
+- Lowering timestamp precision is insufficient if data values or other fields still reveal personal schedules.
+- Automatic deletion after a deadline is a lifecycle measure, not justification to over-collect in the first place.
 
-### 2.1. Đo số lần thu bằng một mô hình đơn giản
+### 2.1. Measuring Collection Volume with a Simple Model
 
-Đối với một nguồn thu định kỳ, số bản ghi ước tính phụ thuộc vào số đối tượng, tần suất, thời lượng hoạt động và số trường được ghi.
+For a periodic collection source, estimated record volume depends on tracked subjects, frequency, active duration, and recorded fields.
 
 ~~~text
-Số bản ghi ước tính =
-    số đối tượng được theo dõi
-    × số lần lấy mẫu trên mỗi đối tượng trong một đơn vị thời gian
-    × thời lượng theo dõi thực tế
+Estimated record count =
+    number of tracked subjects
+    × samples per subject per unit time
+    × actual tracking duration
 ~~~
 
-Ví dụ, một tính năng đang lưu vị trí xem video **mỗi phút** trong một phiên xem dài tám giờ: tối đa khoảng **480 lần ghi cho một phiên** nếu diễn ra liên tục. Nếu chức năng thực sự chỉ cần lưu mỗi 15 phút, cùng phiên đó có khoảng **32 lần ghi theo lịch định kỳ**, tức số lần ghi định kỳ giảm khoảng **15 lần**.
+For example, a feature currently saves video playback position **every minute** during an eight-hour viewing session: up to roughly **480 writes for one session** if continuous. If the feature genuinely only needs saving every 15 minutes, the same session produces roughly **32 periodic writes**, reducing periodic writes by around **15×**.
 
-Đây là phép minh họa, chưa tính sự kiện bắt đầu/kết thúc, ghi khi người dùng rời ứng dụng, lỗi mạng hoặc phiên không liên tục. **Không chọn 15 phút chỉ vì số bản ghi giảm:** cần kiểm tra nếu mất 15 phút tiến độ thì trải nghiệm có còn chấp nhận được không. Trong nhiều trường hợp, ghi tại các mốc nội dung hoặc khi có thay đổi trạng thái sẽ đáp ứng mục tiêu tốt hơn.
+This is an illustrative calculation, excluding start/stop events, writes when exiting the app, network errors, or intermittent sessions. **Do not pick 15 minutes merely because write counts drop:** verify whether losing 15 minutes of progress leaves the user experience acceptable. In many cases, recording at content milestones or state changes satisfies the goal better.
 
-### 2.2. Ít bản ghi hơn có đồng nghĩa an toàn hơn?
+### 2.2. Do Fewer Records Automatically Mean Safer?
 
-Thông thường, giảm bản ghi không cần thiết giúp giảm dữ liệu tồn tại, chi phí xử lý và một số nguy cơ khi lộ lọt. Tuy nhiên, điều đó **không tự động chứng minh tính hợp pháp hoặc an toàn**. Một bản ghi GPS chính xác tại một địa điểm nhạy cảm vẫn có thể tác động lớn đến cá nhân; một bản ghi chứa token bí mật vẫn không nên thu, dù chỉ một lần.
+Normally, reducing unnecessary records lowers stored volume, processing cost, and some exposure on breach. However, that **does not automatically prove lawfulness or safety**. A single precise GPS record at a sensitive location can still significantly impact an individual; a single record containing a secret token should never be collected, even once.
 
-Cần xét đồng thời **nội dung, độ nhạy, tần suất, thời lượng, người nhận, khả năng liên kết, quyền truy cập và lưu giữ**.
+Evaluate **content, sensitivity, frequency, duration, recipients, linkability, access permissions, and retention** together.
 
-## 3. Bắt đầu từ mục đích, không bắt đầu từ khoảng lấy mẫu
+## 3. Start from Purpose, Not from Sampling Interval
 
-Đội sản phẩm đôi khi đặt câu hỏi “nên tracking mỗi 10 hay 30 giây?”. Câu hỏi trước đó phải là: **chúng ta cần biết điều gì và quyết định nào phụ thuộc vào dữ liệu này?**
+Product teams sometimes ask "should we track every 10 or 30 seconds?". The preceding question must be: **what do we need to know, and which decision depends on this data?**
 
-| Mục đích | Câu hỏi nghiệp vụ | Dữ liệu có thể đủ | Lưu ý |
-| --- | --- | --- | --- |
-| Tiếp tục bài đang học | Người học dừng ở vị trí nào? | Mốc nội dung gần nhất hoặc checkpoint theo sự kiện | Cần giới hạn mức mất tiến độ chấp nhận được |
-| Ghi nhận hoàn thành bài | Đã hoàn thành chưa? | Sự kiện hoàn thành hợp lệ | Không cần lưu liên tục chuyển động chuột |
-| Hiển thị trạng thái đang hoạt động | Phiên có còn hoạt động không? | Tín hiệu tồn tại phiên có giới hạn | Không mặc định xây lịch sử cá nhân lâu dài |
-| Phát hiện lỗi ứng dụng | Lỗi nào, khi nào, ở dịch vụ nào? | Mã lỗi, route chuẩn hóa, request ID | Tránh full body, header và định danh không cần |
-| Đo hiệu năng | Có bao nhiêu request chậm? | Histogram/tổng hợp độ trễ | Không cần chuỗi metric riêng cho từng người |
-| An toàn tài khoản | Có hành vi xác thực bất thường không? | Các sự kiện bảo mật cần thiết theo rủi ro | Tránh bỏ sót sự kiện cần cho phòng chống tấn công |
-| Cá nhân hóa gợi ý | Người học quan tâm điều gì theo tính năng? | Chủ đề tự chọn hoặc bài hoàn thành | Xem căn cứ/điều kiện và khả năng từ chối |
-| Tính thời gian tính phí theo sử dụng | Mức sử dụng được tính hợp lệ là bao nhiêu? | Bản ghi đo lường theo cơ chế được duyệt | Cần tính chính xác, tranh chấp, yêu cầu lưu giữ |
+| Purpose | Business Question | Potentially Sufficient Data | Notes |
+|---|---|---|---|
+| Resume unfinished lesson | Where did the learner stop? | Latest content milestone or event-based checkpoint | Must bound acceptable progress loss |
+| Record lesson completion | Was it completed? | Valid completion event | No need to continuously store mouse movements |
+| Show active status | Is the session still active? | Bounded session presence signal | Do not build long-term individual history by default |
+| Detect app errors | Which error, when, in which service? | Error code, normalized route, request ID | Avoid full bodies, headers, and unneeded identifiers |
+| Measure performance | How many requests were slow? | Latency histograms/aggregates | No per-person metric series needed |
+| Account security | Is there anomalous authentication behavior? | Security events necessary per risk | Avoid dropping events needed for attack prevention |
+| Personalize recommendations | What interests the learner per feature? | Self-selected topics or completed lessons | Check legal basis/conditions and opt-out options |
+| Usage-based billing time | What is valid billable usage? | Metering records per approved mechanism | Requires accuracy, dispute handling, retention rules |
 
-Một yêu cầu nghiệp vụ tốt nêu rõ **độ chính xác tối thiểu, mức trễ chấp nhận được, tác động khi bỏ sót một mẫu và thời điểm hoạt động phải kết thúc**. Từ đó mới lựa chọn tần suất.
+A strong business requirement specifies **minimum accuracy, acceptable latency, impact of missing one sample, and when the activity must stop**. Only then choose frequency.
 
-### 3.1. Câu hỏi “tại sao không ít hơn?”
+### 3.1. The "Why Not Less?" Test
 
-Với từng luồng định kỳ, hãy đặt thử:
+For each periodic flow, test asking:
 
-1. Nếu bỏ 90% mẫu, chức năng nào mất đi?
-2. Có thể chỉ ghi khi một trạng thái **thay đổi**?
-3. Có thể tính kết quả trên thiết bị và chỉ gửi **kết quả tổng hợp**?
-4. Có thể chỉ thu trong lúc người dùng **chủ động bật tính năng**?
-5. Có thể dùng độ chính xác thời gian thấp hơn?
-6. Có cần gắn kết quả với danh tính cá nhân không?
-7. Sau khi kết thúc phiên, còn lý do nào để tiếp tục thu không?
-8. Ai chịu trách nhiệm xác nhận tần suất hiện tại còn cần thiết?
+1. If 90% of samples were dropped, which function breaks?
+2. Can we record only when a state **changes**?
+3. Can we compute results on-device and send only **aggregated outputs**?
+4. Can we collect only while the user **actively enables the feature**?
+5. Can we use lower timestamp precision?
+6. Does the result need to be tied to an individual identity?
+7. Once the session ends, is there any reason to keep collecting?
+8. Who is accountable for confirming the current frequency remains necessary?
 
-Nếu không nêu được hậu quả cụ thể khi giảm thu thập, đó là tín hiệu cần kiểm tra thiết kế.
+If no concrete consequence of reducing collection can be stated, that signals a design needing review.
 
-## 4. Các chiến lược giảm tần suất thu thập
+## 4. Strategies for Reducing Collection Frequency
 
-Không có một cách thu ít dữ liệu hơn phù hợp mọi nhiệm vụ. Các chiến lược dưới đây giải quyết các kiểu nhu cầu khác nhau.
+No single lower-data pattern fits every task. The strategies below address different types of needs.
 
-### 4.1. Thu theo sự kiện (event-driven collection)
+### 4.1. Event-Driven Collection
 
-Chỉ ghi khi có sự kiện có ý nghĩa: bắt đầu bài, chuyển chương, lưu nháp, hoàn thành, phát sinh lỗi. Điều này thường phù hợp hơn việc polling liên tục.
+Record only when meaningful events occur: starting a lesson, switching chapters, saving drafts, completing, or encountering an error. This is usually preferable to continuous polling.
 
-**Ví dụ:** Thay vì gửi “người học vẫn đang xem” mỗi giây, ghi sự kiện mở bài, checkpoint khi chuyển chương và hoàn thành. Nếu mục tiêu là khôi phục vị trí xem, bổ sung một checkpoint hợp lý khi tạm dừng.
+**Example:** Instead of sending "learner is still watching" every second, record lesson-open, chapter-switch checkpoints, and completion. If the goal is resuming playback position, add a sensible checkpoint on pause.
 
-Ưu điểm: giảm dữ liệu dư, phản ánh những mốc có ý nghĩa. Giới hạn: cần thiết kế xử lý sự kiện trùng, mất sự kiện, crash và offline; không phù hợp nếu cần tín hiệu liên tục thực sự.
+Advantages: eliminates excess data, reflects meaningful milestones. Limitations: requires handling duplicate events, lost events, crashes, and offline use; unsuitable where genuinely continuous signals are needed.
 
-### 4.2. Thu theo yêu cầu (on-demand collection)
+### 4.2. On-Demand Collection
 
-Chỉ bật dữ liệu khi người dùng hoặc quy trình hợp lệ kích hoạt một tác vụ cần dữ liệu đó.
+Activate data capture only when a user or valid workflow triggers a task needing that data.
 
-Ví dụ: ứng dụng bản đồ chỉ lấy vị trí khi người dùng chọn “Tìm cơ sở đào tạo gần tôi”. Sau khi hiển thị kết quả, dừng truy cập vị trí nếu không còn nhiệm vụ liên quan. Không tự động tiếp tục theo dõi vị trí trong nền.
+Example: a map app fetches location only when the user selects "Find training centers near me." After displaying results, stop location access if no related task remains. Do not silently keep tracking location in the background.
 
-Ưu điểm: giới hạn thời gian tiếp cận dữ liệu, dễ giải thích theo ngữ cảnh. Giới hạn: cần quản lý rõ vòng đời quyền truy cập và tình huống tác vụ bị hủy, ứng dụng chuyển nền.
+Advantages: limits data access window, easy to explain in context. Limitations: requires managing permission lifecycles and handling task cancellation or backgrounding.
 
-### 4.3. Thu định kỳ với khoảng cách dài hơn
+### 4.3. Periodic Collection with Longer Intervals
 
-Phù hợp khi cần trạng thái cập nhật định kỳ nhưng không cần dữ liệu từng giây, ví dụ sức khỏe dịch vụ ở mức tổng hợp hoặc trạng thái đồng bộ của một quá trình.
+Suitable when periodic status updates are needed without per-second detail, such as aggregate service health or synchronization state of a process.
 
-Tăng chu kỳ từ 5 giây thành 30 giây có thể giảm số lần ghi định kỳ khoảng sáu lần **nếu các điều kiện khác giữ nguyên**. Trước khi thay đổi, cần đo độ trễ phát hiện lỗi, độ chính xác thống kê và tác động người dùng.
+Increasing an interval from 5 seconds to 30 seconds can reduce periodic writes roughly sixfold **all else being equal**. Before changing, measure error-detection latency, statistical accuracy, and user impact.
 
-### 4.4. Lấy mẫu (sampling)
+### 4.4. Sampling
 
-Sampling chỉ thu hoặc giữ **một phần mẫu** thay vì toàn bộ, ví dụ một tỷ lệ trace thông thường trong hệ thống quan sát. Nó có thể giảm lượng dữ liệu và chi phí, nhưng cần lưu ý:
+Sampling collects or retains only **a subset of samples** instead of all of them, such as a fraction of routine traces in observability systems. It lowers data volume and cost, yet note:
 
-- Mẫu giữ lại vẫn có thể chứa dữ liệu cá nhân.
-- Lấy mẫu ngẫu nhiên có thể bỏ sót sự kiện hiếm.
-- Lấy mẫu thiên lệch theo loại người dùng hoặc thiết bị có thể làm sai lệch phân tích.
-- Tail sampling đôi khi yêu cầu giữ dữ liệu tạm trong collector trước khi quyết định.
-- Một số sự kiện an toàn hoặc nghĩa vụ ghi nhận không thể tùy tiện lấy mẫu.
+- Retained samples can still contain personal data.
+- Random sampling can miss rare events.
+- Biased sampling across user types or devices can skew analytics.
+- Tail sampling sometimes requires temporarily buffering data in collectors before deciding.
+- Certain security events or mandatory audit obligations cannot be sampled arbitrarily.
 
-Sampling có ích **khi vẫn có mục đích hợp lệ và khả năng đánh giá chất lượng kết quả**; nó không thay thế loại bỏ trường nhạy cảm.
+Sampling helps **when a valid purpose remains and output quality can be evaluated**; it does not replace stripping sensitive fields.
 
-### 4.5. Thu thích ứng (adaptive collection)
+### 4.5. Adaptive Collection
 
-Tần suất thay đổi theo trạng thái thực tế. Ví dụ, khi người học đang thao tác trên một trang bài thực sự hoạt động, một số chỉ số kỹ thuật có thể được cập nhật theo chu kỳ; khi tab bị ẩn hoặc ứng dụng tạm dừng, giảm hoặc ngừng ghi.
+Frequency adapts to actual state. For example, when a learner actively interacts on a live lesson page, certain technical metrics may update periodically; when the tab is hidden or the app pauses, reduce or stop recording.
 
-Một thiết bị đo môi trường có thể ghi dày hơn khi tín hiệu biến động mạnh và thưa hơn khi ổn định, nếu chức năng yêu cầu. Tuy nhiên, **điều kiện tăng tần suất** phải rõ ràng, có giới hạn tối đa và được đánh giá để tránh vô tình tăng thu vào những giai đoạn riêng tư nhất của người dùng.
+An environmental sensor might record more frequently when signals fluctuate rapidly and less often when stable, if the feature requires it. However, **conditions for increasing frequency** must be explicit, upper-bounded, and assessed to avoid inadvertently ramping up collection during a user's most private moments.
 
-### 4.6. Tổng hợp tại nguồn (edge/on-device aggregation)
+### 4.6. Edge / On-Device Aggregation
 
-Thiết bị có thể đo nhiều tín hiệu để thực hiện chức năng cục bộ, nhưng chỉ gửi giá trị tổng hợp cần thiết lên máy chủ. Ví dụ, chỉ gửi một thông báo đã hoàn thành bài sau khi ứng dụng cục bộ kiểm tra điều kiện hoàn thành.
+Devices can measure multiple signals locally to run a feature while sending only required aggregated values to servers. For example, sending a single lesson-completed notice once the local app verifies completion criteria.
 
-Cần phân biệt: **giảm truyền lên máy chủ** chưa chắc là **giảm thu trên thiết bị**. Dữ liệu cục bộ vẫn có thể là dữ liệu cá nhân nếu được lưu, liên kết hoặc dùng cho mục đích khác; cần thiết kế thời hạn sống của bộ đệm và quyền truy cập tương ứng.
+Distinguish carefully: **reducing server uploads** is not automatically **reducing device-side collection**. Local data can still be personal data if stored, linked, or reused for other purposes; design buffer lifetimes and access controls accordingly.
 
-## 5. Giảm thời lượng: biết lúc nào bắt đầu và kết thúc
+## 5. Reducing Duration: Knowing When to Start and Stop
 
-Giảm tần suất mà vẫn theo dõi cả ngày có thể tạo lịch sử hành vi rộng. **Giới hạn cửa sổ thu thập** làm giảm thời gian dữ liệu được hình thành.
+Lowering frequency while still tracking all day can create broad behavioral history. **Bounding the collection window** reduces the time data is generated.
 
-Các trạng thái hữu ích:
+Useful lifecycle states:
 
-- **Chưa bắt đầu:** chưa có mục đích hoạt động hoặc chưa đáp ứng điều kiện bắt đầu.
-- **Đang thu:** tác vụ có nhu cầu dữ liệu và các điều kiện xử lý phù hợp đã được đáp ứng.
-- **Tạm dừng:** ứng dụng vào nền, tác vụ không còn hoạt động hoặc có tín hiệu người dùng muốn dừng.
-- **Kết thúc:** mục đích ngắn hạn hoàn thành, người dùng thoát hoặc có sự kiện kết thúc được xác định.
-- **Hết hạn:** bộ đệm và dữ liệu tạm được xóa theo vòng đời; quyền truy cập tạm bị thu hồi.
+- **Inactive:** no active purpose or start conditions not yet met.
+- **Collecting:** task needs data and appropriate processing conditions are satisfied.
+- **Paused:** app moves to background, task becomes idle, or user signals a desire to pause.
+- **Stopped:** short-term purpose finishes, user exits, or a defined termination event occurs.
+- **Expired:** buffers and temporary data are deleted per lifecycle; temporary permissions revoked.
 
-### 5.1. Mô hình vòng đời một phiên thu thập
+### 5.1. Lifecycle Model of a Collection Session
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Inactive
-    Inactive --> Collecting: Tác vụ hợp lệ bắt đầu
-    Collecting --> Paused: Tạm dừng hoặc chuyển nền
-    Paused --> Collecting: Tiếp tục khi còn điều kiện
-    Collecting --> Stopped: Hoàn thành/hủy/hết hạn
-    Paused --> Stopped: Hết thời gian chờ hoặc hủy
+    Inactive --> Collecting: Valid task starts
+    Collecting --> Paused: Paused or moved to background
+    Paused --> Collecting: Resumed while conditions hold
+    Collecting --> Stopped: Completed / cancelled / expired
+    Paused --> Stopped: Timeout or cancelled
     Stopped --> [*]
 ~~~
 
-Ở mỗi trạng thái cần quy định **có ghi dữ liệu mới không, dữ liệu tạm nằm ở đâu, có truyền cho bên khác không và có cần xóa dữ liệu chưa đồng bộ không**.
+At each state, specify **whether new data is written, where temporary data resides, whether it is transmitted externally, and whether unsynced data must be purged**.
 
-### 5.2. Phải có cơ chế kết thúc khi không nhận được sự kiện cuối
+### 5.2. Termination Mechanisms When Final Events Are Missed
 
-Trên thiết bị thực tế, ứng dụng có thể crash, mất mạng, bị hệ điều hành kết thúc hoặc mất nguồn. Vì vậy, không thể phụ thuộc duy nhất vào sự kiện “người dùng bấm thoát”. Cần một hoặc nhiều biện pháp như:
+On real devices, apps crash, lose connectivity, get killed by the OS, or lose power. Hence, you cannot rely solely on a "user clicked exit" event. Implement one or more safeguards such as:
 
-- Hạn tối đa cho một phiên thu thập.
-- Ngừng sau một khoảng không hoạt động đã xác định.
-- Thu hồi timer hoặc subscription khi component bị hủy.
-- Ngừng dịch vụ nền khi quyền hoặc mục đích không còn.
-- Cơ chế dọn bộ đệm hoặc dữ liệu tạm khi khởi động lại.
+- Maximum duration cap for a collection session.
+- Stop after a defined period of inactivity.
+- Revoke timers or subscriptions when components unmount/destroy.
+- Stop background services when permissions or purposes cease.
+- Mechanism to clean buffers or temporary data upon restart.
 
-Mỗi biện pháp cần kiểm thử trên nhiều trạng thái như offline, khôi phục ứng dụng, thay đổi quyền, phiên hết hạn và các thiết bị khác nhau.
+Test every safeguard across states like offline, app recovery, permission changes, session expiry, and different devices.
 
-## 6. Phân biệt thu thập, truyền, xử lý và lưu giữ theo thời gian
+## 6. Distinguishing Collection, Transmission, Processing, and Retention Over Time
 
-Giảm thu thập liên tục có thể áp dụng ở nhiều tầng, nhưng phải mô tả đúng điều đã giảm.
+Continuous-collection reductions can apply at multiple layers, yet you must accurately describe what was reduced.
 
 ~~~mermaid
 flowchart LR
-    A[Cảm biến hoặc tương tác] --> B[Thu trên thiết bị]
-    B --> C[Bộ đệm cục bộ]
-    C --> D[Đồng bộ hoặc API]
-    D --> E[Hàng đợi/collector]
-    E --> F[(Kho dữ liệu)]
-    F --> G[Phân tích và báo cáo]
-    F --> H[Lưu giữ và xóa]
+    A[Sensor or interaction] --> B[On-device capture]
+    B --> C[Local buffer]
+    C --> D[Sync or API]
+    D --> E[Queue / collector]
+    E --> F[(Data store)]
+    F --> G[Analytics and reporting]
+    F --> H[Retention and deletion]
 ~~~
 
-| Thay đổi | Dữ liệu thực sự giảm ở đâu? | Rủi ro còn lại |
-| --- | --- | --- |
-| Thu mỗi 60 giây thay vì mỗi giây | Ngay nơi phát sinh | Có thể bỏ lỡ thay đổi giữa các mẫu |
-| Chỉ ghi sự kiện hoàn thành | Ở mô hình sự kiện | Cần bảo đảm sự kiện quan trọng không thất lạc |
-| Thu mỗi giây nhưng upload mỗi 10 phút | Chỉ giảm số lần truyền | Dữ liệu thô vẫn nằm ở thiết bị/bộ đệm |
-| Thu đầy đủ rồi xóa sau một ngày | Giảm thời gian tồn tại | Trong một ngày vẫn có lượng lớn dữ liệu chi tiết |
-| Tổng hợp dữ liệu cục bộ rồi chỉ gửi số tổng | Giảm dữ liệu chia sẻ và lưu ở máy chủ | Dữ liệu cục bộ vẫn cần bảo vệ/xóa |
-| Lấy mẫu ở collector sau khi SDK đã gửi dữ liệu | Giảm số bản ghi ở kho đích | SDK, mạng, buffer, collector đã tiếp nhận dữ liệu ban đầu |
+| Change | Where Does Data Actually Decrease? | Remaining Risk |
+|---|---|---|
+| Capture every 60s instead of every 1s | Right at point of origin | May miss changes between samples |
+| Record only completion events | At the event model | Must ensure critical events are not lost |
+| Capture every 1s but upload every 10m | Reduces transmission frequency only | Raw data still sits on device/buffer |
+| Capture everything then delete after 1 day | Reduces existence duration | Huge volume of granular data still exists within one day |
+| Aggregate locally and send totals only | Reduces data shared and stored on server | Local data still needs protection/deletion |
+| Sample at collector after SDK sent data | Reduces records in target store | SDK, network, buffer, collector already ingested initial data |
 
-Tối ưu tốt nhất thường kết hợp **không tạo dữ liệu không cần**, **đặt cửa sổ thu đúng mục đích**, **giới hạn sự kiện hoặc chu kỳ**, **giảm dữ liệu khi truyền** và **quản lý thời hạn ở các kho**.
+Best optimizations combine **not generating unneeded data**, **scoping windows to purpose**, **limiting events or intervals**, **reducing data in transit**, and **enforcing retention across stores**.
 
-## 7. Ví dụ 1: lưu tiến độ học thay vì theo dõi từng giây
+## 7. Example 1: Saving Learning Progress Instead of Per-Second Tracking
 
-### 7.1. Thiết kế ban đầu
+### 7.1. Initial Design
 
-Ứng dụng gửi một sự kiện mỗi giây gồm ID tài khoản, URL hiện tại, vị trí video, trạng thái con trỏ và thời gian đang xem. Dữ liệu được gửi cả khi tab đang ở nền.
+The app sends an event every second containing account ID, current URL, video position, cursor state, and active watch time. Data is sent even when the tab is in the background.
 
-**Vấn đề:** Mục tiêu “cho người học tiếp tục video” không cần toàn bộ thao tác con trỏ hoặc lịch sử từng giây. Ngoài tăng dung lượng, thiết kế có thể tiết lộ thời điểm học và hành vi cá nhân quá chi tiết.
+**Problem:** The goal "let learners resume videos" does not need full cursor movements or per-second history. Beyond inflating volume, the design can overly reveal study schedules and personal behavior.
 
-### 7.2. Thiết kế sau khi tối thiểu hóa
+### 7.2. Design After Minimization
 
-Một thiết kế có thể gồm:
+A revised design can include:
 
-1. Lưu **điểm dừng có ý nghĩa** khi người học tạm dừng, đổi bài hoặc rời trang nếu sự kiện kịp gửi.
-2. Thêm checkpoint định kỳ thưa hơn trong khi phát, dựa trên mức mất tiến độ tối đa chấp nhận được.
-3. Chỉ ghi khi video thực sự phát, không ghi như đang xem nếu video đã tạm dừng hoặc tab nằm ở nền mà tính năng không cần.
-4. Chỉ dùng mã bài, vị trí phát và định danh tài khoản cần thiết; bỏ dữ liệu vị trí chuột và các thuộc tính không liên quan.
-5. Lưu dữ liệu tạm trên thiết bị khi offline với giới hạn dung lượng/thời gian; xóa bản tạm khi đã đồng bộ an toàn.
-6. Tách mục đích “tiếp tục video” khỏi mục đích phân tích hành vi hoặc cá nhân hóa, nếu có.
+1. Save **meaningful stop points** when the learner pauses, switches lessons, or leaves the page if the event can be delivered.
+2. Add sparser periodic checkpoints during playback, based on maximum acceptable progress loss.
+3. Record only when video actually plays; do not record as watching if paused or backgrounded when the feature does not need it.
+4. Use only lesson ID, playback position, and necessary account identifier; drop mouse coordinates and unrelated attributes.
+5. Buffer temporarily on-device while offline with size/time caps; delete temporary copies once safely synced.
+6. Separate the "resume video" purpose from behavioral analytics or personalization, if present.
 
-| Tiêu chí | Trước | Phương án sau |
-| --- | --- | --- |
-| Tần suất | Ghi mọi giây | Theo checkpoint và sự kiện dừng/chuyển |
-| Thời lượng | Cả khi tab không hoạt động | Khi phiên xem thực sự cần theo dõi |
-| Trường dữ liệu | URL, con trỏ, thời gian, vị trí video, ID | Mã bài, vị trí video, ID cần thiết |
-| Chia sẻ | Tất cả sự kiện qua analytics SDK | Dòng lưu tiến độ riêng, analytics chỉ nhận dữ liệu được duyệt |
-| Tiêu chí kiểm tra | Số sự kiện thu được | Tiến độ khôi phục đúng trong giới hạn đã xác định |
+| Criterion | Before | After Option |
+|---|---|---|
+| Frequency | Write every second | By checkpoint and pause/switch events |
+| Duration | Even when tab is inactive | Only when viewing session genuinely needs tracking |
+| Data fields | URL, cursor, duration, video position, ID | Lesson ID, video position, necessary ID |
+| Sharing | All events via analytics SDK | Dedicated progress stream; analytics receives only approved data |
+| Verification metric | Number of events collected | Progress restores accurately within defined tolerance |
 
-### 7.3. Các lỗi nghiệp vụ phải xử lý
+### 7.3. Business Edge Cases to Handle
 
-- Người học đóng tab đột ngột và không gửi được sự kiện dừng.
-- Ứng dụng offline và đồng bộ muộn.
-- Hai thiết bị cùng cập nhật tiến độ.
-- Event bị gửi lặp.
-- Timer tiếp tục chạy khi bài đã dừng.
-- Video tua đến cuối nhưng chưa đáp ứng điều kiện hoàn thành bài.
+- Learner closes tab abruptly and stop event fails to send.
+- App goes offline and syncs late.
+- Two devices update progress concurrently.
+- Duplicate events sent.
+- Timer continues running after lesson stops.
+- Video scrubs to the end without meeting lesson completion rules.
 
-Giải pháp là thiết kế **checkpoint, đồng bộ có kiểm soát, quy tắc giải quyết xung đột và giới hạn tần suất**, không phải lập tức quay về ghi mọi thao tác.
+The solution is designing **checkpoints, controlled syncing, conflict-resolution rules, and rate limits**—not immediately reverting to logging every interaction.
 
-## 8. Ví dụ 2: vị trí địa lý chỉ khi cần tìm cơ sở gần nhất
+## 8. Example 2: Geolocation Only When Finding the Nearest Campus
 
-### 8.1. Mục đích hợp lý nhưng dễ mở rộng
+### 8.1. Legitimate Purpose Prone to Scope Creep
 
-Một ứng dụng cho người học tìm trung tâm đào tạo gần vị trí hiện tại. Để thực hiện một lần tìm kiếm, ứng dụng có thể chỉ cần vị trí tại thời điểm yêu cầu, với độ chính xác đủ để sắp xếp kết quả.
+An app lets learners find training centers near their current location. For a single search, the app may only need location at request time, with enough accuracy to sort results.
 
-Một thiết kế thu GPS mỗi phút trong suốt ngày, kể cả khi người dùng không tìm trung tâm, có thể tạo hồ sơ di chuyển vượt mục đích. Đây là vấn đề cả về **thời lượng** lẫn **tần suất**.
+A design collecting GPS every minute all day—even when the user is not searching for centers—creates a movement profile exceeding the purpose. This is both a **duration** and **frequency** issue.
 
-### 8.2. Thiết kế theo yêu cầu
+### 8.2. On-Demand Design
 
 ~~~mermaid
 flowchart TD
-    A[Người học nhấn tìm gần tôi] --> B[Giải thích nhu cầu dùng vị trí và kiểm tra điều kiện]
-    B --> C[Thu vị trí một lần hoặc trong cửa sổ ngắn]
-    C --> D[Trả kết quả gần nhất]
-    D --> E[Dừng truy cập vị trí]
-    E --> F[Xóa dữ liệu tạm theo mục đích]
+    A[Learner taps Find Near Me] --> B[Explain location need and verify conditions]
+    B --> C[Capture location once or in short window]
+    C --> D[Return nearest results]
+    D --> E[Stop location access]
+    E --> F[Delete temporary data per purpose]
 ~~~
 
-Cần xác định:
+Determine:
 
-- Có thể cho người dùng **nhập khu vực thủ công** thay GPS không?
-- Cần vị trí chính xác bao nhiêu; có thể dùng quận hoặc thành phố?
-- Có thật sự cần gửi tọa độ tới máy chủ hoặc bên thứ ba không?
-- Khi người dùng hủy tìm kiếm, việc thu thập có dừng ngay?
-- Nếu ứng dụng chuyển nền hoặc mất kết nối, có timeout?
-- Có log tọa độ ở SDK, API hoặc analytics không?
+- Can users **enter an area manually** instead of using GPS?
+- How accurate must location be; can district or city suffice?
+- Is sending coordinates to servers or third parties genuinely required?
+- When the user cancels search, does collection stop immediately?
+- If the app backgrounds or loses connection, is there a timeout?
+- Are coordinates logged by SDKs, APIs, or analytics?
 
-Một chức năng dẫn đường liên tục có thể cần cập nhật thường xuyên hơn một chức năng tìm địa điểm một lần. Phải đánh giá **mục đích và đặc điểm kỹ thuật thực sự**, không tự áp chu kỳ của ứng dụng này cho ứng dụng khác.
+Continuous turn-by-turn navigation may require more frequent updates than a one-time location lookup. Evaluate **actual purpose and technical characteristics** rather than copying intervals from another app.
 
-## 9. Ví dụ 3: giám sát kỹ thuật, audit và dữ liệu an toàn thông tin
+## 9. Example 3: Technical Monitoring, Audits, and Security Data
 
-Một hệ thống vận hành có thể muốn đo thời gian phản hồi của dịch vụ mỗi giây. Nhưng việc lấy số đo quá thường xuyên hoặc gắn từng phép đo với người dùng có thể không cần.
+An operations system might want to measure service response times every second. Yet sampling too often or tying every measurement to an individual user may be unnecessary.
 
-| Nhu cầu | Phương án giảm thu hợp lý | Điều phải giữ |
-| --- | --- | --- |
-| Theo dõi tỷ lệ lỗi API | Bộ đếm/tổng hợp theo dịch vụ và route | Khả năng phát hiện lỗi nhanh theo ngưỡng nghiệp vụ |
-| Đo độ trễ | Histogram hoặc phân vị ở mức nhóm | Độ chính xác thống kê cần thiết |
-| Chẩn đoán request hiếm bị lỗi | Trace lấy mẫu/ghi theo lỗi, ít thuộc tính | Khả năng điều tra một request cụ thể |
-| Giám sát đăng nhập bất thường | Các sự kiện xác thực cần thiết theo chính sách | Không bỏ mất sự kiện phục vụ phát hiện tấn công |
-| Theo dõi khả năng sử dụng | Sự kiện nghiệp vụ có ý nghĩa | Tránh thu từng thao tác không phục vụ mục đích |
-| Lưu chứng cứ sự cố | Thu/phong tỏa dữ liệu trong phạm vi đã được quyết định | Tính toàn vẹn, quyền, hạn lưu và kiểm soát ngoại lệ |
+| Need | Reasonable Reduction Approach | What Must Be Preserved |
+|---|---|---|
+| Monitor API error rates | Counters/aggregates by service and route | Fast error detection per business thresholds |
+| Measure latency | Histograms or percentiles at group level | Required statistical accuracy |
+| Diagnose rare failing requests | Sampled traces / error-triggered logs, minimal attributes | Ability to investigate a specific request |
+| Monitor anomalous logins | Necessary authentication events per policy | Do not drop events required for attack detection |
+| Track feature usability | Meaningful business events | Avoid capturing every interaction not serving purpose |
+| Preserve incident evidence | Collect/freeze data within decided scope | Integrity, permissions, retention, and exception controls |
 
-**Quan trọng:** Không tối thiểu hóa bằng cách ngẫu nhiên xóa những sự kiện an toàn bắt buộc. Một hệ thống phát hiện tấn công có thể cần chuỗi sự kiện chi tiết hoặc độ bao phủ nhất định. Cần xác định các loại dữ liệu thiết yếu, giới hạn thuộc tính không cần, phân quyền riêng và lưu giữ theo căn cứ áp dụng.
+**Important:** Do not minimize by randomly deleting mandatory security events. An intrusion detection system may require detailed event chains or specific coverage. Identify essential data types, strip unneeded fields, isolate permissions, and retain per applicable basis.
 
-### 9.1. Sampling và bảo toàn sự kiện quan trọng
+### 9.1. Sampling and Preserving Critical Events
 
-Có thể lấy mẫu trace thành công hoặc các event thường xuyên, trong khi giữ đủ sự kiện lỗi nghiêm trọng theo chính sách. Tuy nhiên, sampling theo lỗi có thể tạo **thiên lệch** nếu dùng dữ liệu để suy luận tỷ lệ hành vi người dùng. Phải ghi rõ **dữ liệu được lấy mẫu để phục vụ mục đích nào** và không sử dụng lại ngoài giới hạn thống kê.
+Successful traces or routine events can be sampled while retaining sufficient severe error events per policy. However, error-biased sampling introduces **statistical bias** if used to infer user behavior rates. Clearly document **which purpose sampled data serves** and do not reuse it outside statistical limits.
 
-### 9.2. Phân biệt debug telemetry với audit log
+### 9.2. Distinguishing Debug Telemetry from Audit Logs
 
-Debug log giúp sửa phần mềm; audit log có thể cần lưu sự kiện truy cập hoặc thay đổi dữ liệu để bảo vệ an toàn và đáp ứng nghĩa vụ riêng. Tần suất, khả năng xóa, yêu cầu toàn vẹn và thời hạn có thể khác nhau. **Tối thiểu hóa không đồng nghĩa tắt toàn bộ ghi nhận bảo mật**; hãy phân loại và quản trị theo nhiệm vụ.
+Debug logs help fix software; audit logs may need to record data access or modifications for security and separate obligations. Frequency, deletion eligibility, integrity rules, and retention periods may differ. **Minimization does not mean turning off all security logging**; classify and govern by role.
 
-## 10. Cách thiết kế giới hạn tần suất trong ứng dụng
+## 10. Designing Frequency Limits in Applications
 
-### 10.1. Chọn kỹ thuật theo nhu cầu
+### 10.1. Choosing Techniques by Need
 
-| Kỹ thuật | Phù hợp khi | Rủi ro/cần lưu ý |
-| --- | --- | --- |
-| **Debounce** | Chỉ cần trạng thái cuối sau khi hành động ngừng, như tìm kiếm | Có thể bỏ thao tác cuối nếu phiên kết thúc mà chưa flush |
-| **Throttle** | Giới hạn số lần gửi trong một khoảng, ví dụ cập nhật tiến độ | Có thể bỏ những thay đổi nằm giữa hai lần gửi |
-| **Event-driven** | Có mốc nghiệp vụ xác định rõ | Phải xử lý mất sự kiện, lặp và đồng bộ |
-| **Periodic checkpoint** | Cần khôi phục trạng thái với giới hạn mất tiến độ | Chu kỳ cần được thử theo trải nghiệm |
-| **Sampling** | Có thể chấp nhận mẫu đại diện cho mục đích thống kê | Sai lệch, bỏ sót sự kiện hiếm, dữ liệu giữ lại vẫn có thể là PII |
-| **Adaptive interval** | Nhu cầu thay đổi theo trạng thái hệ thống | Phải chứng minh điều kiện tăng tần suất và giới hạn trên |
-| **One-shot capture** | Chỉ cần kết quả tại thời điểm yêu cầu | Timeout, quyền trên thiết bị và dọn dữ liệu tạm |
+| Technique | Appropriate When | Risks / Caveats |
+|---|---|---|
+| **Debounce** | Only final state after action stops is needed, e.g., search | May drop last action if session closes before flush |
+| **Throttle** | Cap transmissions within a window, e.g., progress updates | May drop intermediate changes between sends |
+| **Event-driven** | Clear business milestones exist | Must handle dropped events, duplicates, and sync |
+| **Periodic checkpoint** | Need state recovery with bounded progress loss | Interval must be tested against UX |
+| **Sampling** | Representative sample suffices for statistical purpose | Bias, missing rare events, retained samples may still be PII |
+| **Adaptive interval** | Needs vary with system state | Must justify frequency increase triggers and upper caps |
+| **One-shot capture** | Result needed only at request moment | Timeouts, device permissions, and temporary data cleanup |
 
-### 10.2. Pseudocode: theo dõi tiến độ theo phiên có giới hạn
+### 10.2. Pseudocode: Bounded Session-Based Progress Tracking
 
 ~~~text
 state = INACTIVE
@@ -353,340 +353,340 @@ on lesson_completed_or_cancelled_or_session_expired:
     state = STOPPED
 ~~~
 
-Đây là **mẫu tư duy**, không phải đoạn code triển khai sẵn. Những giá trị giới hạn phải được quyết định qua yêu cầu nghiệp vụ, rủi ro, quyền và kiểm thử; không tự định nghĩa một chu kỳ phù hợp cho mọi tính năng.
+This is a **mental model**, not production-ready code. Limit values must be decided via business requirements, risk, rights, and testing; never assume one interval fits every feature.
 
-### 10.3. Độ trễ, đồng bộ và tính nhất quán
+### 10.3. Latency, Synchronization, and Consistency
 
-Giảm tần suất có thể làm dữ liệu không đồng bộ tức thì. Thiết kế cần định nghĩa **mức trễ cho phép**, tính tin cậy và quy tắc khôi phục:
+Lowering frequency can make data not instantaneously synchronized. Designs must define **acceptable staleness**, reliability, and recovery rules:
 
-- Thông tin nào chỉ cần **eventually consistent**?
-- Thông tin nào cần cập nhật ngay để tránh quyết định sai?
-- Nếu người dùng đổi thiết bị, trạng thái nào được chọn?
-- Làm sao bảo đảm một sự kiện hoàn thành không bị mất hoặc tính hai lần?
-- Khi offline, dữ liệu tạm có giới hạn và tự xóa không?
-- Khi rút lựa chọn xử lý, hàng đợi cũ còn được gửi không?
+- Which info only needs to be **eventually consistent**?
+- Which info must update immediately to prevent wrong decisions?
+- If the user switches devices, which state wins?
+- How to guarantee a completion event is neither lost nor double-counted?
+- When offline, is temporary data bounded and auto-deleted?
+- When processing choice is withdrawn, are stale queued items still transmitted?
 
-Mục tiêu là **ít dữ liệu hơn nhưng vẫn đúng chức năng**, không phải giảm số bản ghi bất kể hậu quả.
+The goal is **less data while still functionally accurate**, not reducing record counts regardless of consequences.
 
-## 11. Giới hạn cửa sổ thu trong SDK, cảm biến và tiến trình nền
+## 11. Bounding Collection Windows in SDKs, Sensors, and Background Processes
 
-Các SDK phân tích và cảm biến có thể bật theo mặc định, ngay cả khi người dùng không dùng tính năng liên quan. Vì vậy cần có **kiểm soát vòng đời** tại nơi khởi tạo và nơi kết thúc.
+Analytics SDKs and sensors may be enabled by default, even when users are not using the related feature. Therefore, enforce **lifecycle controls** at both startup and teardown.
 
-### 11.1. Các điểm kích hoạt cần thiết kế
+### 11.1. Triggers to Design
 
-- Bắt đầu khi người dùng chủ động dùng tính năng hoặc khi một nhiệm vụ hợp lệ thực sự yêu cầu dữ liệu.
-- Tạm dừng khi phiên không hoạt động, tab bị ẩn hoặc trạng thái thiết bị thay đổi.
-- Dừng khi người dùng tắt tính năng, rút lựa chọn phù hợp hoặc nhiệm vụ hoàn thành.
-- Kết thúc khi timeout, crash, mạng lỗi, người dùng rời phiên hoặc token không còn hợp lệ.
-- Không tự động khởi động lại luồng khi ứng dụng mở lại nếu điều kiện xử lý không còn.
-- Đóng/tắt subscription, listener, timer và background task, đồng thời kiểm tra bộ đệm còn lại.
+- Start when the user actively uses the feature or a valid task genuinely requires the data.
+- Pause when the session is idle, tab is hidden, or device state changes.
+- Stop when the user disables the feature, withdraws applicable choice, or the task finishes.
+- Terminate on timeout, crash, network failure, session exit, or invalid token.
+- Do not auto-restart the stream on app reopen if processing conditions no longer hold.
+- Close/unsubscribe listeners, timers, and background tasks, and inspect remaining buffers.
 
-### 11.2. Chú ý dữ liệu ghi trong nền
+### 11.2. Watch Background Recording
 
-Một ứng dụng không còn hiển thị nhưng vẫn đọc vị trí, microphone hoặc dữ liệu chuyển động có thể kéo dài thời lượng thu ngoài kỳ vọng người dùng. Với các nguồn có rủi ro cao, cần xem xét các biện pháp **thông báo theo ngữ cảnh, phạm vi quyền của hệ điều hành, chỉ báo đang thu thập và khả năng dừng dễ hiểu**, theo luật áp dụng và mục đích thiết kế.
+An app no longer visible yet still reading location, microphone, or motion data can extend collection duration beyond user expectations. For high-risk sources, consider **contextual notice, OS permission scoping, active-collection indicators, and clear stop controls**, per applicable law and design goals.
 
-### 11.3. Rủi ro của SDK bên thứ ba
+### 11.3. Third-Party SDK Risks
 
-Tắt SDK ở giao diện chưa chắc chấm dứt luồng:
+Disabling an SDK in the UI does not necessarily end the stream:
 
-- SDK có thể đã đăng ký auto-tracking.
-- Hàng đợi cũ còn được gửi khi kết nối mạng trở lại.
-- Bản sao trong collector hoặc nhà cung cấp có vòng đời khác.
-- Bản cập nhật SDK có thể bật thêm sự kiện hoặc thay đổi tần suất.
+- SDKs may have registered auto-tracking.
+- Old queues may still upload when connectivity returns.
+- Copies in collectors or vendors follow different lifecycles.
+- SDK updates may enable new events or alter frequencies.
 
-Cần kiểm tra **payload mạng thực tế, cấu hình, phiên bản thư viện, sự kiện thoát, hàng đợi và retention tại nhà cung cấp**, thay vì chỉ dựa trên tên một cờ cấu hình.
+Inspect **live network payloads, configs, library versions, exit events, queues, and vendor retention**, rather than trusting a config flag's name alone.
 
-## 12. Dữ liệu tạm, hàng đợi và cơ chế gửi theo lô
+## 12. Temporary Data, Queues, and Batching
 
-Một phương án thường được quảng bá là “giảm tracking” bằng cách **gửi dữ liệu một lần mỗi giờ thay vì mỗi phút**. Nhưng nếu ứng dụng vẫn thu từng giây và xếp vào hàng đợi thì **tần suất thu không hề giảm**.
+A commonly touted "tracking reduction" tactic is **uploading data once per hour instead of every minute**. Yet if the app still captures every second and queues it, **collection frequency has not decreased at all**.
 
-| Thành phần | Điều cần hỏi |
-| --- | --- |
-| Bộ đệm trên thiết bị | Có lưu từng sự kiện thô không? Bao lâu? |
-| Local database | Có tạo lịch sử người dùng có thể truy cập lại không? |
-| Queue khi offline | Dữ liệu có tự xóa khi quá hạn hoặc lựa chọn thay đổi không? |
-| Batch upload | Có gửi những sự kiện không còn cần thiết? |
-| Collector | Có giữ tạm dữ liệu trước khi lấy mẫu/lọc không? |
-| Data lake/kho phân tích | Có tạo tập dữ liệu thô ngoài mục đích ban đầu không? |
-| Retry/dead-letter queue | Bản ghi thất bại có tồn tại quá hạn hoặc không được kiểm soát? |
+| Component | Questions to Ask |
+|---|---|
+| On-device buffer | Does it store every raw event? For how long? |
+| Local database | Does it create user history accessible later? |
+| Offline queue | Does data auto-delete on expiration or preference change? |
+| Batch upload | Does it send events no longer needed? |
+| Collector | Does it temporarily buffer data prior to sampling/filtering? |
+| Data lake / warehouse | Does it create raw datasets outside the original purpose? |
+| Retry / dead-letter queue | Do failed records linger past expiration or without governance? |
 
-**Giảm tần suất truyền** có thể giảm tải mạng nhưng không tự động đáp ứng **giảm tần suất thu thập**. Nếu mục đích chỉ cần số liệu tổng hợp, nên xem có thể **tổng hợp ngay tại nguồn** và xóa sự kiện thô sau khi tạo kết quả.
+**Reducing upload frequency** cuts network load yet does not automatically satisfy **reducing collection frequency**. If the purpose only needs aggregate counts, examine whether you can **aggregate right at the source** and delete raw events once the result is computed.
 
-### 12.1. Khi phiên kết thúc phải dọn trạng thái
+### 12.1. Clean State When Sessions End
 
-Những việc cần kiểm tra gồm hủy listener, dừng timer, xóa hoặc hết hạn buffer, dừng job nền và hạn chế việc gửi lại dữ liệu theo một mục đích đã dừng. Dữ liệu đã gửi cần được quản lý theo chính sách lưu giữ/xóa ở hệ thống tiếp nhận và bên nhận.
+Checks include unregistering listeners, stopping timers, clearing or expiring buffers, halting background jobs, and preventing re-sending data for a stopped purpose. Already transmitted data must be governed under retention/deletion policies at receiving systems and recipients.
 
-## 13. Tác động lên chất lượng dữ liệu, độ chính xác và công bằng
+## 13. Impact on Data Quality, Accuracy, and Fairness
 
-Giảm tần suất chỉ tốt khi vẫn đạt **mức chất lượng dữ liệu cần thiết cho mục đích**. Những rủi ro gồm:
+Reducing frequency works only while maintaining the **data quality required for the purpose**. Risks include:
 
-- **Bỏ sót sự kiện hiếm:** lỗi, gian lận hoặc tình huống nguy hiểm có thể không xảy ra đúng thời điểm lấy mẫu.
-- **Độ trễ phát hiện:** tăng chu kỳ có thể khiến nhận biết sự cố muộn hơn.
-- **Sai lệch mẫu:** nhóm dùng thiết bị cũ hoặc mạng yếu có thể xuất hiện ít hơn.
-- **Aliasing:** biến động nhanh bị hiểu sai khi lấy mẫu quá thưa.
-- **Mất trạng thái cuối:** debounce có thể chưa flush trước khi ứng dụng bị đóng.
-- **Mất khả năng xác định chuỗi sự kiện:** sự kiện đã được tổng hợp không còn đủ chi tiết cho điều tra hợp lệ.
+- **Missing rare events:** errors, fraud, or hazardous situations may occur between samples.
+- **Detection latency:** longer intervals can delay noticing incidents.
+- **Sample bias:** older devices or weak networks may appear underrepresented.
+- **Aliasing:** rapid fluctuations get misinterpreted when sampled too sparsely.
+- **Lost final state:** debounce may fail to flush before app closure.
+- **Broken event ordering:** aggregated events may lack enough detail for valid investigations.
 
-### 13.1. Thiết lập ngưỡng chất lượng có ý nghĩa
+### 13.1. Setting Meaningful Quality Thresholds
 
-Ví dụ với lưu tiến độ học:
+Example for learning progress saving:
 
-| Tiêu chí cần đo | Câu hỏi chấp nhận |
-| --- | --- |
-| Mức mất tiến độ tối đa | Sau khi crash, người học phải học lại tối đa bao lâu theo mục tiêu sản phẩm? |
-| Độ trễ đồng bộ | Khi đổi thiết bị, tiến độ xuất hiện trễ đến mức nào chấp nhận được? |
-| Lỗi sự kiện trùng | Có nguy cơ ghi nhận hai lần hoàn thành không? |
-| Tỷ lệ phiên lỗi | Tần suất mới có làm tăng trường hợp không lưu tiến độ? |
-| Lượng dữ liệu giảm | Số sự kiện và trường dữ liệu cá nhân trên mỗi phiên giảm bao nhiêu? |
-| Phạm vi người dùng | Các thiết bị/offline và nhóm người dùng khác nhau có bị ảnh hưởng bất cân xứng? |
+| Criterion to Measure | Acceptance Question |
+|---|---|
+| Max progress loss | After a crash, how much study time at most must a learner redo per product goal? |
+| Sync latency | When switching devices, how much delay in showing progress is acceptable? |
+| Duplicate event errors | Is there risk of recording completion twice? |
+| Failing session rate | Does the new frequency raise cases where progress fails to save? |
+| Data volume reduction | By how much do events and personal fields per session drop? |
+| User reach | Are offline/low-end devices or specific user groups disproportionately affected? |
 
-Không cần đặt một con số chung trong bài học vì giá trị phù hợp phụ thuộc hệ thống. Điều quan trọng là **định nghĩa tiêu chí trước khi thay đổi và kiểm thử cả chất lượng lẫn mức giảm thu thập**.
+No single number fits all systems in this lesson because right values depend on the system. What matters is **defining criteria prior to change and testing both quality and collection reduction**.
 
-### 13.2. Những trường hợp không nên giảm mẫu một cách máy móc
+### 13.2. When Not to Mechanically Reduce Samples
 
-Một số yêu cầu về an toàn, giám sát rủi ro, tính toàn vẹn giao dịch hoặc nghĩa vụ lưu dấu có thể cần đủ dữ liệu. Trong các trường hợp đó, hãy ưu tiên **giảm trường không cần, phân quyền, giới hạn mục đích, lưu giữ và chia sẻ**, thay vì xóa những sự kiện thiết yếu khiến hệ thống không còn an toàn hoặc khó giải trình.
+Certain security, risk monitoring, transaction integrity, or audit-trail obligations require complete data. In those cases, prioritize **dropping unneeded fields, access control, purpose limitation, retention, and sharing limits**, rather than deleting essential events and leaving the system insecure or unaccountable.
 
-## 14. Đánh giá tính cần thiết và tương xứng
+## 14. Evaluating Necessity and Proportionality
 
-Một thiết kế hợp lý cần ghi **vì sao chọn tần suất, cửa sổ và điều kiện dừng**, không chỉ nêu cấu hình.
+A sound design documents **why the interval, window, and stop conditions were chosen**, not merely the config values.
 
-Phiếu đánh giá có thể gồm:
+An assessment sheet may cover:
 
-| Câu hỏi | Nội dung cần làm rõ |
-| --- | --- |
-| Mục đích | Quyết định hoặc tính năng nào cần dữ liệu? |
-| Đối tượng | Dữ liệu của ai, có trẻ em hoặc người dễ bị tổn thương không? |
-| Độ nhạy | Nội dung có dữ liệu sức khỏe, vị trí, sinh trắc, hành vi riêng tư? |
-| Chất lượng cần thiết | Độ trễ/độ chính xác/độ bao phủ tối thiểu là bao nhiêu? |
-| Phương án ít dữ liệu | Event-driven, on-demand, tổng hợp, đo theo nhóm, sampling? |
-| Tần suất | Mức dự kiến và cơ sở chứng minh |
-| Thời lượng | Sự kiện bắt đầu/tạm dừng/dừng và timeout |
-| Cục bộ và đồng bộ | Dữ liệu được giữ ở thiết bị, queue và backend bao lâu? |
-| Bên nhận | Ai xem/nhận dữ liệu, SDK và subprocessor nào liên quan? |
-| Minh bạch và quyền | Cá nhân biết, chọn và thực hiện quyền thế nào theo luật? |
-| Lưu giữ/xóa | Cơ chế và bằng chứng khi hết mục đích |
-| Kiểm thử | Cách chứng minh vẫn đáp ứng chức năng và giảm dữ liệu |
-| Người quyết định | Owner, đầu mối privacy/security và sự kiện đánh giá lại |
+| Question | Details to Clarify |
+|---|---|
+| Purpose | Which decision or feature requires the data? |
+| Subjects | Whose data is it; are children or vulnerable groups involved? |
+| Sensitivity | Does content include health, location, biometrics, or private behavior? |
+| Required quality | What are minimum latency/accuracy/coverage thresholds? |
+| Less-data options | Event-driven, on-demand, aggregation, group metrics, sampling? |
+| Frequency | Proposed level and substantiating rationale |
+| Duration | Start/pause/stop events and timeouts |
+| Local and sync | How long is data kept on device, in queues, and on backend? |
+| Recipients | Who views/receives data; which SDKs and subprocessors are involved? |
+| Transparency and rights | How do individuals know, choose, and exercise rights under law? |
+| Retention / deletion | Mechanisms and evidence once purpose ends |
+| Testing | How to prove functionality holds and data decreased |
+| Decision-makers | Owner, privacy/security leads, and re-evaluation triggers |
 
-**Thực hành tốt:** Thử một phương án dữ liệu tối thiểu trước. Nếu không đủ chất lượng, tăng trong phạm vi cần thiết và ghi lại nguyên nhân; tránh bắt đầu bằng tracking tối đa rồi tìm lý do để giữ lại.
+**Good practice:** Test a minimal-data option first. If quality falls short, increase within necessary bounds and document why; avoid starting with maximum tracking and searching for excuses to keep it.
 
-## 15. Minh bạch và quyền của chủ thể dữ liệu
+## 15. Transparency and Data Subject Rights
 
-Một thiết kế giới hạn thời gian thu giúp người dùng dễ hiểu hơn nhưng vẫn cần đánh giá **cơ sở xử lý, thông báo và các quyền** theo pháp luật áp dụng.
+A design that bounds collection time is easier for users to understand, yet still requires assessing **legal bases, notice, and rights** under applicable law.
 
-### 15.1. Thông báo đúng ngữ cảnh
+### 15.1. Contextual Notice
 
-Thay vì một câu mơ hồ “ứng dụng theo dõi hoạt động để nâng cao trải nghiệm”, có thể giải thích cụ thể:
+Instead of a vague line "the app tracks activity to improve experience," explain specifically:
 
-> “Khi bạn mở bài học, ứng dụng ghi lại các mốc tiến độ cần thiết để bạn tiếp tục ở lần sau. Việc ghi tiến độ dừng khi phiên học kết thúc. Thông tin được quản lý theo chính sách lưu giữ của tài khoản.”
+> "When you open a lesson, the app records necessary progress milestones so you can resume next time. Progress recording stops when the learning session ends. Information is managed under the account retention policy."
 
-Câu này chỉ được dùng nếu **hành vi hệ thống và chính sách thực tế** khớp nội dung thông báo. Nếu ứng dụng còn dùng hành vi để cá nhân hóa, phân tích marketing hoặc gửi cho bên thứ ba, cần đánh giá riêng việc thông báo và các điều kiện xử lý đó.
+Use such phrasing only if **actual system behavior and policies** match the notice. If the app also uses behavior for personalization, marketing analytics, or third-party sharing, evaluate notices and processing conditions for those separately.
 
-### 15.2. Quyền dừng và thay đổi lựa chọn
+### 15.2. Right to Stop and Change Preferences
 
-Khi một hoạt động phụ thuộc vào lựa chọn hoặc sự đồng ý theo luật áp dụng, người dùng phải có cơ chế thực hiện quyền phù hợp. Hệ thống cần xử lý:
+When an activity depends on user choice or consent under applicable law, users must have suitable mechanisms to exercise rights. Systems must handle:
 
-- Dừng tạo sự kiện mới cho mục đích bị dừng.
-- Dừng background job, timer, SDK hoặc sensor liên quan.
-- Kiểm tra hàng đợi và dữ liệu đã thu chờ gửi.
-- Điều phối bên nhận và xử lý dữ liệu đã tạo theo căn cứ hợp lệ.
-- Không khởi động lại hoạt động khi app mở lại nếu điều kiện không còn.
-- Ghi nhận việc thực thi ở mức cần thiết, tránh tạo lịch sử theo dõi mới.
+- Stopping creation of new events for the halted purpose.
+- Stopping related background jobs, timers, SDKs, or sensors.
+- Checking queues and already-collected data awaiting upload.
+- Coordinating with recipients and handling existing data per valid basis.
+- Not restarting activity upon app reopen if conditions no longer hold.
+- Recording execution minimally without creating a new tracking history.
 
-**Ngừng thu thập, ngừng sử dụng và xóa dữ liệu là ba thao tác khác nhau.** Một yêu cầu rút đồng ý có thể yêu cầu dừng hoạt động dựa vào đồng ý, nhưng phần dữ liệu còn lại và nghĩa vụ lưu giữ phải được xác định theo luật áp dụng, không tự suy ra mọi trường hợp đều cần xóa ngay tất cả bản ghi.
+**Halting collection, halting use, and deleting data are three distinct operations.** A consent withdrawal may require stopping consent-based processing, while remaining data and retention duties must be determined under applicable law—do not assume every case requires immediate deletion of all records.
 
-## 16. Quản lý chia sẻ khi giảm tần suất và thời lượng
+## 16. Managing Sharing When Reducing Frequency and Duration
 
-Dữ liệu có thể được thu ít hơn ở ứng dụng nhưng vẫn bị chia sẻ quá rộng ở nơi tiếp nhận. Một SDK gửi sự kiện tiến độ chỉ khi hoàn thành bài vẫn có thể gửi kèm email, IP, thiết bị và dữ liệu khác tới bên thứ ba.
+Data may be collected less frequently in the app yet still shared too broadly at destinations. An SDK sending progress events only on lesson completion can still bundle email, IP, device info, and other data to third parties.
 
-Trước khi chia sẻ, cần biết:
+Before sharing, determine:
 
-1. Bên nhận nào được phép tiếp nhận? Họ là processor, controller độc lập hay có vai trò khác theo hoạt động?
-2. Trường nào thực sự được gửi; có thể chỉ gửi kết quả tổng hợp hay trạng thái nghiệp vụ?
-3. Nhà cung cấp có tự tăng tần suất thu qua SDK, sự kiện nền hoặc chế độ replay không?
-4. Khi người dùng dừng tính năng, bên nhận có còn nhận sự kiện hoặc xử lý mục đích đó không?
-5. Có luồng truy cập hoặc xử lý xuyên biên giới nào?
-6. Có hợp đồng, chỉ dẫn, kiểm soát subprocessor và cơ chế sự cố phù hợp không?
-7. Dữ liệu tạm, batch, backup và bản phân tích ở bên nhận giữ bao lâu?
+1. Which recipients are authorized? Are they processors, independent controllers, or another role by activity?
+2. Which fields are actually sent; can only aggregates or business statuses be sent?
+3. Does the vendor independently raise collection frequency via SDKs, background events, or replay modes?
+4. When a user disables a feature, does the recipient stop receiving events or processing that purpose?
+5. Are there cross-border access or processing flows?
+6. Are contracts, instructions, subprocessor controls, and incident mechanisms in place?
+7. How long do temporary data, batches, backups, and analytics copies persist at the recipient?
 
-**Không mặc định** giảm tần suất gửi đi đồng nghĩa giảm tần suất nhà cung cấp thu thập ở client. Đối với SDK client, phải kiểm tra cấu hình trên thiết bị và luồng mạng thực tế.
+**Do not assume** lowering outbound frequency equals lowering client-side vendor collection frequency. For client SDKs, inspect on-device configurations and live network traffic.
 
-## 17. Giới hạn thời lượng thu không thay thế lịch lưu giữ
+## 17. Limiting Collection Duration Does Not Replace Retention Schedules
 
-Khi camera, GPS hoặc ứng dụng ngừng thu, những bản ghi đã có vẫn tồn tại cho đến khi được xóa hoặc hết thời hạn theo chính sách. Ngược lại, một kho có TTL ngắn vẫn có thể tiếp nhận rất nhiều dữ liệu chi tiết nếu nguồn thu hoạt động liên tục.
+When cameras, GPS, or apps stop collecting, existing records persist until deleted or expired under policy. Conversely, a store with a short TTL can still ingest huge volumes of detailed data if sources collect continuously.
 
 ~~~mermaid
 flowchart LR
-    A[Thời điểm bắt đầu thu] --> B[Khoảng đang thu]
-    B --> C[Ngừng thu]
-    C --> D[Dữ liệu đã lưu vẫn tồn tại theo chính sách]
-    D --> E[Hết hạn/xóa hoặc xử lý ngoại lệ hợp lệ]
+    A[Collection start time] --> B[Active collection window]
+    B --> C[Stop collection]
+    C --> D[Stored data persists per policy]
+    D --> E[Expiration / deletion or valid exception handling]
 ~~~
 
-Cần thiết kế cả hai câu hỏi:
+Design for both questions:
 
-- **Thu trong bao lâu?** Xem mục đích, điều kiện bắt đầu/dừng, trạng thái nền và timeout.
-- **Giữ dữ liệu đã thu bao lâu?** Xem mục đích lưu giữ, nghĩa vụ, giới hạn hệ thống, xóa, backup và bản sao tại bên nhận.
+- **Collect for how long?** Review purpose, start/stop conditions, background states, and timeouts.
+- **Keep collected data for how long?** Review retention purpose, obligations, system limits, deletion, backups, and recipient copies.
 
-Một bảng kiểm soát vòng đời:
+A lifecycle control table:
 
-| Vị trí | Trường cần kiểm tra |
-| --- | --- |
-| Thiết bị | Buffer cục bộ, offline queue, cache, session logs |
-| API | Request logs, retry, payload vào backend |
-| Message broker | Event tồn đọng, dead-letter queue, TTL |
-| Kho nghiệp vụ | Checkpoint, bản ghi sự kiện, thuộc tính người dùng |
-| Kho phân tích | Raw events, dữ liệu tổng hợp, nhãn suy luận |
-| SDK/nhà cung cấp | Dữ liệu tự thu, thời hạn, sao lưu, subprocessor |
-| Dashboard/export | Bản sao báo cáo, quyền truy cập, thời hạn |
-| Backup | Vòng đời khôi phục và ngăn dữ liệu hết hạn được tái sử dụng |
+| Location | Items to Inspect |
+|---|---|
+| Device | Local buffers, offline queues, caches, session logs |
+| API | Request logs, retries, inbound backend payloads |
+| Message broker | Queued events, dead-letter queues, TTLs |
+| Business store | Checkpoints, event records, user attributes |
+| Analytics store | Raw events, aggregated data, inferred labels |
+| SDK / vendor | Auto-collected data, retention, backups, subprocessors |
+| Dashboard / export | Report copies, access permissions, expiration |
+| Backup | Recovery lifecycle and preventing expired data from returning to use |
 
-Một thiết kế tốt phải nêu **cơ chế thực thi và bằng chứng** chứ không chỉ khẳng định “dữ liệu được giữ trong thời gian cần thiết”.
+A solid design states **enforcement mechanisms and evidence**, not merely asserting "data is kept only as long as necessary."
 
-## 18. Những chỉ số giúp chứng minh đã giảm thu
+## 18. Metrics to Prove Collection Decreased
 
-Chỉ đếm số bản ghi giảm đi có thể chưa đủ. Cần đo mức giảm và chất lượng chức năng song song.
+Counting fewer records alone may be insufficient. Measure data reduction and feature quality in parallel.
 
-| Chỉ số | Ý nghĩa | Cách diễn giải thận trọng |
-| --- | --- | --- |
-| Sự kiện trung bình trên mỗi phiên hoạt động | Theo dõi tần suất thực tế | Phải phân nhóm theo tính năng và độ dài phiên |
-| Tổng thời gian sensor/SDK hoạt động | Đo thời lượng thu | Cần kiểm tra hoạt động nền |
-| Tỷ lệ sự kiện gắn định danh người dùng | Theo dõi phạm vi liên kết cá nhân | Giảm bản ghi nhưng tăng định danh có thể vẫn rủi ro |
-| Số trường dữ liệu trên mỗi sự kiện | Đo tối thiểu hóa nội dung | Trường nhạy cảm không thể đánh đồng với trường kỹ thuật |
-| Tỷ lệ phiên có sự kiện khi đang pause | Phát hiện thu ngoài mục đích | Cần phân biệt sự kiện cần cho bảo mật |
-| Dữ liệu tạm ở thiết bị/queue | Phát hiện thu mà chưa gửi | Đo thời hạn, dung lượng, lỗi xóa |
-| Độ trễ khôi phục tiến độ | Bảo đảm tính năng vẫn hoạt động | Cần kiểm thử offline, crash, multi-device |
-| Lỗi bỏ sót/ghi trùng sự kiện | Đảm bảo tính đúng của nghiệp vụ | Có thể cần cơ chế đồng bộ thay vì thu dày |
-| Số nhà cung cấp nhận sự kiện | Phạm vi chia sẻ | Cần phân tích vai trò và mục đích từng bên |
-| Tỷ lệ tác vụ dọn dữ liệu thành công | Hiệu lực vòng đời | Kiểm tra cả bản sao và ngoại lệ |
+| Metric | Meaning | Careful Interpretation |
+|---|---|---|
+| Average events per active session | Tracks real-world frequency | Segment by feature and session length |
+| Total active sensor/SDK time | Measures collection duration | Must inspect background activity |
+| Share of events with user identifiers | Tracks personal linkage scope | Fewer records with higher identifiability can still be risky |
+| Data fields per event | Measures content minimization | Sensitive fields cannot be equated with technical fields |
+| % of sessions emitting events while paused | Detects out-of-purpose collection | Distinguish events genuinely needed for security |
+| Temporary data on device / queue | Detects captured-yet-unsent data | Measure expiry, volume, cleanup failures |
+| Progress restore latency | Ensures feature still works | Test offline, crash, multi-device |
+| Missed / duplicate event errors | Ensures business correctness | May need sync design rather than dense capture |
+| Number of vendors receiving events | Sharing scope | Analyze role and purpose per party |
+| Data cleanup job success rate | Lifecycle effectiveness | Verify copies and exceptions too |
 
-Giảm sự kiện không luôn giảm tương ứng rủi ro, vì rủi ro phụ thuộc **loại dữ liệu, hậu quả với người dùng, độ liên kết và bên nhận**. Hãy theo dõi cả chỉ số kỹ thuật lẫn phát hiện privacy.
+Fewer events do not always proportionally cut risk, because risk depends on **data type, user consequences, linkability, and recipients**. Track both technical metrics and privacy findings.
 
-## 19. Kiểm thử vòng đời thu thập và xác minh hiệu quả
+## 19. Testing Collection Lifecycle and Verifying Effectiveness
 
-### 19.1. Kiểm thử chức năng
+### 19.1. Functional Testing
 
-- Bắt đầu khi tính năng được kích hoạt hợp lệ.
-- Dừng thu khi nhiệm vụ kết thúc.
-- Tạm dừng khi app chuyển nền hoặc tab không hoạt động nếu không còn nhu cầu.
-- Không tiếp tục thu sau khi quyền/lựa chọn thay đổi theo yêu cầu áp dụng.
-- Đóng listener và timer khi chuyển màn hình, hủy tác vụ hoặc khởi động lại.
-- Kiểm tra hệ thống offline, mất kết nối, crash và retry.
-- Trường hợp hai thiết bị cùng thao tác có lưu chính xác trạng thái không?
-- Sự kiện cuối có được đồng bộ mà không kéo dài việc theo dõi sau khi nhiệm vụ kết thúc?
+- Starts when the feature is validly triggered.
+- Stops collecting when the task finishes.
+- Pauses when app backgrounds or tab becomes inactive if no longer needed.
+- Does not resume collecting after permission/preference changes as required.
+- Closes listeners and timers on screen transitions, task cancellations, or restarts.
+- Tests offline states, connection drops, crashes, and retries.
+- Handles concurrent actions across two devices accurately.
+- Syncs final events without prolonging tracking after task completion.
 
-### 19.2. Kiểm thử bảo vệ dữ liệu
+### 19.2. Data Protection Testing
 
-- Dùng dữ liệu giả lập chứa email, vị trí và thông tin nhạy cảm để xác minh các trường không cần không đi vào pipeline.
-- Đếm sự kiện và khoảng thu theo từng trạng thái ứng dụng, không chỉ xem cấu hình.
-- Kiểm tra SDK, API, collector và bên nhận thực tế để phát hiện bản sao.
-- Kiểm tra queue khi offline: dữ liệu không được gửi lại sau khi mục đích đã dừng mà nghĩa vụ yêu cầu ngừng.
-- Thử yêu cầu truy cập/xóa ở các kho, xét ngoại lệ hợp lệ.
-- Kiểm tra log và metric phục vụ **đo mức thu** không tự tạo thêm hồ sơ người dùng chi tiết.
+- Use synthetic data containing emails, locations, and sensitive info to verify unneeded fields stay out of pipelines.
+- Count actual events and capture windows across app states rather than checking configs alone.
+- Inspect live SDKs, APIs, collectors, and recipients to detect copies.
+- Test offline queues: data is not transmitted after a purpose stops where obligations require halting.
+- Test access/deletion requests across stores, accounting for valid exceptions.
+- Verify logs and metrics used to **measure collection** do not inadvertently create new detailed user profiles.
 
-### 19.3. Kiểm thử chất lượng
+### 19.3. Quality Testing
 
-Các phép đo có thể gồm **mức mất tiến độ sau crash, tỷ lệ khôi phục đúng, độ trễ phát hiện lỗi, tỷ lệ gửi trùng, tỷ lệ bỏ sót sự kiện và tải hệ thống**. Chỉ chấp thuận cấu hình sau khi có bằng chứng vừa đạt mục đích vừa giảm dữ liệu không cần.
+Measurements may include **progress loss after crash, accurate restore rate, error-detection latency, duplicate send rate, missed event rate, and system load**. Approve configurations only with evidence showing both purpose attainment and unnecessary data reduction.
 
-## 20. Đánh giá tác động quyền riêng tư cho các luồng thu liên tục
+## 20. Privacy Impact Assessment for Continuous Collection Flows
 
-**PIA/DPIA** là công cụ đánh giá tác động đối với cá nhân, không chỉ kiểm tra chi phí lưu trữ hay tải hệ thống. Việc cần thực hiện PIA/DPIA theo quy trình nào phụ thuộc mức rủi ro và pháp luật áp dụng; một số luật có điều kiện bắt buộc riêng.
+**PIA/DPIA** is a tool for assessing impacts on individuals, not just storage cost or system load. Whether and how a PIA/DPIA is required depends on risk level and applicable law; some laws carry specific mandatory criteria.
 
-Các tín hiệu cần xem xét sớm gồm:
+Early warning signals warranting review include:
 
-- Thu vị trí, âm thanh, hình ảnh hoặc hành vi liên tục.
-- Xử lý dữ liệu sức khỏe, sinh trắc hoặc thông tin nhạy cảm.
-- Theo dõi nhiều dịch vụ, thiết bị hoặc phiên trong thời gian dài.
-- Phân tích hành vi của trẻ em hoặc nhóm dễ bị tổn thương.
-- Kết hợp nhiều nguồn để dự đoán đặc điểm cá nhân.
-- Quyết định tự động có ảnh hưởng đáng kể đến cơ hội hoặc quyền lợi.
-- Dữ liệu được gửi nhiều bên hoặc sang quốc gia khác.
-- Tính năng thu trong nền không rõ thời điểm ngừng.
+- Continuous capture of location, audio, video, or behavior.
+- Processing health, biometric, or sensitive data.
+- Long-term tracking across multiple services, devices, or sessions.
+- Analyzing behavior of children or vulnerable groups.
+- Combining multiple sources to predict personal traits.
+- Automated decisions significantly affecting opportunities or rights.
+- Sending data to many parties or across borders.
+- Background collection features lacking clear stop triggers.
 
-### 20.1. Ví dụ sổ rủi ro
+### 20.1. Sample Risk Register
 
-| Hoạt động | Tác động đến cá nhân | Giải pháp giảm thiểu |
-| --- | --- | --- |
-| Ghi vị trí mỗi phút cả ngày để tìm trung tâm gần nhất | Theo dõi lịch trình, suy ra nơi ở và thói quen | Chỉ lấy vị trí theo yêu cầu, một lần/phiên ngắn, cho chọn khu vực thủ công |
-| Theo dõi từng thao tác khi xem bài | Ghi hồ sơ hành vi quá chi tiết | Chỉ ghi checkpoint và sự kiện nghiệp vụ cần thiết |
-| Thu âm liên tục trong tính năng phiên âm theo yêu cầu | Có thể ghi cuộc trò chuyện ngoài mục đích | Chỉ bật trong phiên người dùng kích hoạt, hiển thị trạng thái, dừng/hủy đúng lúc |
-| SDK tự động ghi hoạt động nền | Theo dõi khi người dùng không dùng tính năng | Điều kiện kích hoạt, dừng subscription, thử lifecycle |
-| Sampling bỏ sót sự kiện bảo mật quan trọng | Rủi ro không phát hiện tấn công và gian lận | Phân loại sự kiện thiết yếu; điều chỉnh sampling theo mục đích |
-| Buffer giữ dữ liệu sau khi người dùng rút lựa chọn | Tiếp tục xử lý không phù hợp với lựa chọn | Điều phối queue, dừng upload, xóa/hạn chế dữ liệu theo quy định |
-| Giữ lịch sử chi tiết nhiều tháng | Tăng hậu quả khi lộ dữ liệu | Giảm nội dung, tần suất, giới hạn thời gian và retention |
+| Activity | Impact on Individuals | Mitigations |
+|---|---|---|
+| Recording location every minute all day to find nearest campus | Tracks schedules, infers home and routines | Fetch location on-demand, once/short window, allow manual area selection |
+| Tracking every interaction while reading lessons | Records overly detailed behavioral profile | Record only checkpoints and necessary business events |
+| Continuous audio recording in on-demand transcription feature | May record conversations outside purpose | Enable only during user-triggered session, show indicator, stop/cancel promptly |
+| SDK auto-logging background activity | Tracks when user is not using feature | Activation guards, unsubscribe on exit, test lifecycle |
+| Sampling drops critical security events | Risk of failing to detect attacks and fraud | Classify essential events; tailor sampling to purpose |
+| Buffer retains data after user withdraws choice | Continues processing misaligned with user preference | Drain/cancel queues, halt uploads, delete/restrict per rules |
+| Retaining detailed history for months | Increases breach impact | Reduce content, frequency, cap duration and retention |
 
-PIA/DPIA tốt mô tả **mục đích, phương án ít dữ liệu hơn, phạm vi thu, hậu quả đối với cá nhân, các bên nhận, biện pháp, rủi ro còn lại và người quyết định**. Nếu không thể giảm rủi ro ở mức được phép theo quy trình áp dụng, cần đổi thiết kế hoặc chuyển quyết định lên cấp thẩm quyền trước triển khai.
+A good PIA/DPIA documents **purpose, less-data alternatives, collection scope, consequences for individuals, recipients, controls, residual risk, and decision-makers**. If risk cannot be lowered to acceptable levels under applicable processes, redesign or escalate before launch.
 
-## 21. Tình huống tổng hợp: ứng dụng học kết hợp tiến độ, analytics và hỗ trợ
+## 21. Composite Scenario: Learning App Combining Progress, Analytics, and Support
 
-### 21.1. Bối cảnh giả định
+### 21.1. Hypothetical Context
 
-Ứng dụng **StudyPath** muốn cùng lúc:
+The **StudyPath** app wants to simultaneously:
 
-1. Cho người học tiếp tục video đang xem.
-2. Hiển thị số phút học mỗi ngày.
-3. Gợi ý bài kế tiếp.
-4. Phát hiện lỗi phát video.
-5. Phân tích thao tác chuột/nhấn của người học bằng SDK bên ngoài.
+1. Let learners resume watching videos.
+2. Display daily study minutes.
+3. Recommend the next lesson.
+4. Detect video playback errors.
+5. Analyze learner clicks/taps via an external SDK.
 
-Thiết kế ban đầu ghi từng giây **mã người học, URL chi tiết, vị trí video, timestamp chính xác, thao tác nhấp, trạng thái thiết bị**. SDK tiếp tục ghi một số sự kiện khi người dùng chuyển sang tab khác.
+The initial design records every second **learner ID, detailed URL, video position, exact timestamp, clicks, and device state**. The SDK keeps emitting certain events when users switch to another tab.
 
-### 21.2. Phân tách mục đích trước khi chọn tần suất
+### 21.2. Separating Purposes Before Selecting Frequency
 
-| Mục đích | Dữ liệu tối thiểu gợi ý | Thời điểm/cửa sổ thu | Điểm đánh giá |
-| --- | --- | --- | --- |
-| Tiếp tục video | Mã bài, checkpoint, ID tài khoản cần thiết | Khi phát và tại các mốc quan trọng | Mức mất tiến độ chấp nhận được |
-| Thời lượng học | Khoảng hoạt động hợp lệ được tính/tổng hợp | Trong phiên học thực sự | Định nghĩa phút học, chống đếm thời gian tab ẩn |
-| Gợi ý bài | Bài hoàn thành, chủ đề tự chọn nếu đủ | Khi trạng thái/chủ đề thay đổi | Căn cứ cá nhân hóa, quyền và suy luận nhạy cảm |
-| Lỗi video | Mã lỗi, trình phát, loại sự cố, request ID | Khi xảy ra lỗi và mẫu kỹ thuật cần thiết | Không ghi token hay thông tin riêng tư |
-| Phân tích click | Sự kiện được chọn nếu có mục đích hợp lệ | Chỉ trong phạm vi tính năng đã xét | Có thể thay bằng số liệu tổng hợp hoặc bỏ? |
+| Purpose | Suggested Minimal Data | Collection Window / Trigger | Evaluation Points |
+|---|---|---|---|
+| Resume video | Lesson ID, checkpoint, necessary account ID | While playing and at key milestones | Acceptable progress loss |
+| Study duration | Valid active windows computed/aggregated | During genuine learning sessions | Define study minute; prevent counting hidden tabs |
+| Lesson recommendations | Completed lessons, self-selected topics if sufficient | When completion/topic state changes | Personalization basis, rights, and sensitive inference |
+| Video errors | Error code, player, incident type, request ID | On error and necessary technical samples | Never log tokens or private info |
+| Click analytics | Selected events if valid purpose exists | Only within reviewed feature scope | Can aggregates replace it or drop entirely? |
 
-Không nên sử dụng cùng một dòng telemetry dày đặc cho cả năm mục đích chỉ vì làm vậy thuận tiện.
+Do not reuse one dense telemetry stream for all five purposes merely because it is convenient.
 
-### 21.3. Phương án kiến trúc sau tối thiểu hóa
+### 21.3. Post-Minimization Architecture
 
 ~~~mermaid
 flowchart TD
-    A[Người học mở bài] --> B[Trình phát video]
-    B --> C[Checkpoint theo sự kiện và chu kỳ cần thiết]
-    C --> D[(Kho tiến độ)]
-    B --> E[Tính thời gian học hợp lệ trong phiên]
-    E --> F[(Kho tổng hợp)]
-    B -->|Khi lỗi| G[Log lỗi đã giới hạn trường]
-    G --> H[(Kho quan sát)]
-    D --> I[Gợi ý bài theo mục đích được duyệt]
-    B -.->|Sự kiện đã được đánh giá| J[SDK phân tích nếu cần]
-    B --> K[Đóng/tạm dừng và dọn dữ liệu tạm]
+    A[Learner opens lesson] --> B[Video player]
+    B --> C[Event-driven and necessary periodic checkpoints]
+    C --> D[(Progress store)]
+    B --> E[Compute valid study time in session]
+    E --> F[(Aggregate store)]
+    B -->|On error| G[Field-limited error log]
+    G --> H[(Observability store)]
+    D --> I[Lesson recommendations per approved purpose]
+    B -.->|Evaluated events| J[Analytics SDK if needed]
+    B --> K[Close/pause and clean temporary data]
 ~~~
 
-Một thiết kế này có thể:
+Such a design can:
 
-- Giảm số lượng sự kiện lưu theo cá nhân.
-- Giảm thời gian sensor/SDK hoạt động khi phiên không cần.
-- Hạn chế các luồng dữ liệu dùng lại ngoài mục đích.
-- Giữ khả năng khôi phục tiến độ và điều tra lỗi bằng dữ liệu đủ dùng.
-- Thiết kế điểm ngừng xử lý và lịch lưu cho mỗi kho.
+- Reduce event volume stored per individual.
+- Reduce sensor/SDK active time when sessions do not need it.
+- Curbing out-of-purpose data reuse streams.
+- Preserve progress recovery and error investigation with just-enough data.
+- Define processing stop points and retention schedules per store.
 
-### 21.4. Kế hoạch kiểm chứng
+### 21.4. Verification Plan
 
-Thử với các trạng thái: **xem liên tục**, **pause 30 phút**, **tab ẩn**, **mất mạng**, **crash**, **đổi thiết bị**, **thoát đột ngột**, **không chọn analytics**, **rút lựa chọn liên quan**. Với mỗi trạng thái, đo:
+Test across states: **continuous viewing**, **30-minute pause**, **hidden tab**, **offline**, **crash**, **device switch**, **abrupt exit**, **analytics declined**, **preference withdrawn**. For each state, measure:
 
-- Thực tế đã tạo bao nhiêu sự kiện?
-- Có trường nào không nằm trong allowlist?
-- Khi nào timer và SDK ngừng?
-- Buffer giữ gì và gửi khi nào?
-- Tiến độ, thời gian học và lỗi có còn chính xác?
-- Bên nhận nào có dữ liệu và trong bao lâu?
-- Khi người học yêu cầu quyền, có thể xác định các tập liên quan không?
+- How many events were actually created?
+- Were any fields outside the allowlist?
+- When did timers and SDKs stop?
+- What did buffers retain and when did they send?
+- Did progress, study time, and error tracking stay accurate?
+- Which recipients hold data and for how long?
+- When a learner submits a rights request, can related sets be located?
 
-### 21.5. Những thay đổi cần đánh giá lại
+### 21.5. Changes Requiring Re-Evaluation
 
-Nếu sản phẩm bổ sung nhận diện khuôn mặt, đo cảm xúc qua camera, ghi âm câu trả lời, theo dõi vị trí hoặc chuyển SDK sang nhà cung cấp khác, cần **đánh giá mới** về mục đích, loại dữ liệu, tần suất, thời lượng, căn cứ, rủi ro và điều kiện chia sẻ. Quyết định cũ cho phép lưu tiến độ video không tự động bao phủ dữ liệu mới.
+If the product adds facial recognition, camera-based emotion measurement, voice answer recording, location tracking, or switches SDK vendors, run a **new assessment** covering purpose, data types, frequency, duration, legal basis, risk, and sharing terms. Prior approval for video progress saving does not automatically cover new data.
 
-## 22. Mẫu hồ sơ quyết định tần suất và thời lượng
+## 22. Frequency and Duration Decision Record Template
 
 ~~~yaml
-# Ví dụ học tập; không phải cấu trúc bắt buộc của hệ thống.
+# Educational example; not a mandatory system schema.
 activity: save_video_progress
 owner: learning_product_team
 purpose: allow_resume_from_recent_progress
@@ -730,108 +730,108 @@ review_triggers:
   - retention_or_background_behavior_change
 ~~~
 
-Các giá trị minh họa như **determined_by_product_accuracy_testing** chỉ rõ công việc cần hoàn thành trước phát hành; chúng không được coi là bằng chứng đã phê duyệt.
+Illustrative placeholders like **determined_by_product_accuracy_testing** highlight work to complete before release; they do not count as approved evidence.
 
-## 23. Checklist thiết kế và vận hành
+## 23. Design and Operations Checklist
 
-### Trước khi triển khai
+### Pre-Deployment
 
-- [ ] Mục đích và quyết định cần dữ liệu đã được mô tả cụ thể.
-- [ ] Đã xem xét phương án **không thu dữ liệu cá nhân**, dữ liệu tổng hợp hoặc xử lý cục bộ.
-- [ ] Đã xác định các trường cần thiết và độ chính xác thời gian phù hợp.
-- [ ] Đã so sánh event-driven, on-demand, checkpoint, sampling và polling định kỳ.
-- [ ] Đã ghi lý do chọn tần suất, giới hạn tối đa và tiêu chí chất lượng.
-- [ ] Đã định nghĩa rõ **bắt đầu, tạm dừng, tiếp tục, kết thúc, hết hạn**.
-- [ ] Đã thiết kế trường hợp app crash, offline, timeout, tab ẩn và tiến trình nền.
-- [ ] Đã kiểm tra SDK/agent có tự thu thêm sự kiện hoặc kéo dài thời gian ghi không.
-- [ ] Đã phân biệt giảm **thu thập**, giảm **truyền**, giảm **lưu giữ**.
-- [ ] Đã kiểm tra buffer, queue, retry, log, backup và bản sao tại nhà cung cấp.
-- [ ] Đã đánh giá căn cứ pháp lý, minh bạch, quyền và xử lý dữ liệu nhạy cảm khi cần.
-- [ ] Đã sàng lọc PIA/DPIA và xử lý rủi ro còn lại theo quy trình.
-- [ ] Đã ghi owner, bằng chứng kiểm thử, lịch rà soát và điều kiện phát hành.
+- [ ] Purpose and decision requiring data are specifically described.
+- [ ] Options for **non-collection of personal data**, aggregated data, or local processing were reviewed.
+- [ ] Necessary fields and suitable timestamp precision were defined.
+- [ ] Event-driven, on-demand, checkpoint, sampling, and periodic polling were compared.
+- [ ] Rationale for chosen frequency, upper cap, and quality criteria was recorded.
+- [ ] **Start, pause, resume, stop, and expire** states are clearly defined.
+- [ ] App crash, offline, timeout, hidden tab, and background process scenarios were designed.
+- [ ] SDKs/agents were verified not to auto-collect extra events or prolong recording.
+- [ ] Reductions in **collection**, **transmission**, and **retention** were distinguished.
+- [ ] Buffers, queues, retries, logs, backups, and vendor copies were checked.
+- [ ] Legal bases, transparency, rights, and sensitive data processing were assessed where needed.
+- [ ] PIA/DPIA screening completed and residual risks addressed per workflow.
+- [ ] Owner, test evidence, review schedule, and release criteria were documented.
 
-### Sau khi triển khai
+### Post-Deployment
 
-- [ ] Đo số sự kiện và thời gian thu thực tế trên một phiên hoạt động.
-- [ ] Kiểm tra không tiếp tục theo dõi khi tính năng dừng hoặc mục đích hết hiệu lực.
-- [ ] Kiểm tra định kỳ cấu hình và phiên bản SDK, listener, timer, background job.
-- [ ] Giám sát dữ liệu trong hàng đợi, bản tạm, export, log và nhà cung cấp.
-- [ ] Đo chất lượng khôi phục tiến độ, độ trễ và tỷ lệ bỏ sót sự kiện cần thiết.
-- [ ] Kiểm tra quyền truy cập, retention và tác vụ xóa ở các nơi lưu.
-- [ ] Đánh giá lại khi thêm trường, tăng tần suất, kéo dài thời gian, đổi mục đích hoặc bên nhận.
+- [ ] Measure actual event counts and collection duration per active session.
+- [ ] Verify tracking does not continue once features stop or purposes expire.
+- [ ] Periodically audit SDK configs/versions, listeners, timers, and background jobs.
+- [ ] Monitor data in queues, temp stores, exports, logs, and vendors.
+- [ ] Measure progress restore quality, latency, and missed essential event rate.
+- [ ] Verify access permissions, retention, and deletion jobs across stores.
+- [ ] Re-evaluate when adding fields, raising frequency, extending duration, or changing purposes/recipients.
 
-## 24. Các hiểu lầm thường gặp
+## 24. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
-| --- | --- |
-| “Thu ít trường là đã tối thiểu hóa.” | Còn phải xét số lần thu, thời gian theo dõi, độ chi tiết và thời hạn lưu. |
-| “Gửi dữ liệu mỗi giờ là chỉ thu mỗi giờ.” | Thiết bị có thể vẫn thu mỗi giây rồi gửi theo lô. |
-| “Xóa sau một ngày nên theo dõi liên tục không có vấn đề.” | Thu liên tục vẫn cần mục đích, tính cần thiết và điều kiện hợp lệ. |
-| “Chọn sampling 1% là telemetry đã vô danh.” | Mẫu giữ lại vẫn có thể chứa định danh hoặc dữ liệu nhạy cảm. |
-| “Giảm tần suất càng nhiều càng tốt bất kể hậu quả.” | Cần đáp ứng yêu cầu chất lượng, bảo mật và các sự kiện thiết yếu. |
-| “Chuyển tab là tracking tự dừng.” | SDK/timer/background task có thể tiếp tục; phải kiểm thử. |
-| “Tắt nút trên UI là ngừng mọi xử lý.” | Backend, queue, SDK và bên nhận vẫn có thể tiếp tục xử lý. |
-| “Thu một lần không cần cân nhắc privacy.” | Một mẫu có thể chứa dữ liệu rất nhạy cảm hoặc tạo hậu quả đáng kể. |
-| “Không lưu trên server là không xử lý dữ liệu cá nhân.” | Dữ liệu thu và lưu cục bộ vẫn cần đánh giá theo bối cảnh. |
-| “Một chu kỳ phù hợp cho mọi người và mọi thiết bị.” | Đặc điểm mạng, offline, mục đích và tác động khác nhau. |
-| “Mất dữ liệu bảo mật cũng là tối thiểu hóa.” | Có thể làm suy giảm an toàn hoặc không đáp ứng nghĩa vụ ghi nhận. |
-| “Thời lượng thu cũng chính là thời gian retention.” | Một cái là giai đoạn tạo bản ghi; cái kia là thời gian dữ liệu đã tạo còn tồn tại. |
+| Statement | Correct Understanding |
+|---|---|
+| "Collecting few fields equals minimization." | You must also consider capture count, tracking duration, granularity, and retention. |
+| "Uploading hourly means collecting hourly." | Devices may still capture every second and upload in batches. |
+| "Deleting after one day makes continuous tracking fine." | Continuous collection still needs purpose, necessity, and valid conditions. |
+| "Choosing 1% sampling makes telemetry anonymous." | Retained samples can still contain identifiers or sensitive data. |
+| "Minimize frequency as low as possible regardless of impact." | Must still meet quality, security, and essential event requirements. |
+| "Switching tabs stops tracking automatically." | SDKs/timers/background tasks may continue; verify by testing. |
+| "Toggling off a UI switch halts all processing." | Backends, queues, SDKs, and recipients may keep processing. |
+| "Collecting once needs no privacy consideration." | A single sample can hold highly sensitive data or cause major impact. |
+| "Not storing on servers means not processing personal data." | Locally captured and stored data still requires contextual assessment. |
+| "One interval fits every user and device." | Network conditions, offline use, purposes, and impacts vary. |
+| "Dropping security data is also minimization." | Can degrade security or fail recording obligations. |
+| "Collection duration is the same as retention period." | One is the record-creation window; the other is how long created data exists. |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Một ứng dụng thu GPS mỗi giây nhưng chỉ gửi tọa độ lên server một lần mỗi giờ. Ứng dụng đã giảm tần suất **thu** chưa?
+**Question 1.** An app captures GPS every second yet sends coordinates to the server once per hour. Has the app reduced **collection** frequency?
 
-**Gợi ý:** Chưa. Nó giảm tần suất truyền, còn thiết bị vẫn tạo dữ liệu mỗi giây. Cần kiểm tra mục đích thu trên thiết bị và vòng đời buffer.
+**Hint:** No. It reduced upload frequency, while the device still creates data every second. Inspect device-side collection purpose and buffer lifecycle.
 
-**Câu 2.** Tính năng lưu tiến độ bài học đang ghi 60 sự kiện mỗi phút. Có nên chuyển thẳng sang một sự kiện mỗi giờ không?
+**Question 2.** A lesson progress feature writes 60 events per minute. Should it switch directly to one event per hour?
 
-**Gợi ý:** Không chọn tần suất chỉ theo mục tiêu giảm sự kiện. Cần biết mức mất tiến độ tối đa chấp nhận được, thử checkpoint theo sự kiện và kiểm tra offline/crash.
+**Hint:** Do not pick frequencies solely to shrink event counts. Determine maximum acceptable progress loss, test event-driven checkpoints, and verify offline/crash handling.
 
-**Câu 3.** Một SDK được tắt khi người học rời bài nhưng vẫn có hàng đợi 200 sự kiện chờ mạng. Vấn đề còn lại là gì?
+**Question 3.** An SDK is disabled when a learner leaves a lesson, yet a queue of 200 events still waits for network. What issue remains?
 
-**Gợi ý:** Dữ liệu đã thu có thể tiếp tục được gửi hoặc tồn tại sau khi mục đích/điều kiện xử lý thay đổi. Cần quản lý queue, hạn lưu và việc gửi theo phạm vi nghĩa vụ áp dụng.
+**Hint:** Already collected data may continue uploading or persist after purposes/processing conditions change. Manage queues, retention limits, and sending within applicable obligations.
 
-**Câu 4.** Vì sao chỉ giảm thời hạn lưu log từ 30 ngày xuống 7 ngày chưa phải là giảm tần suất thu?
+**Question 4.** Why is cutting log retention from 30 days to 7 days not reducing collection frequency?
 
-**Gợi ý:** Số sự kiện phát sinh mỗi giờ không thay đổi; chỉ thời gian tồn tại sau thu ngắn đi.
+**Hint:** Events generated per hour stay unchanged; only post-collection persistence shortens.
 
-**Câu 5.** Lấy mẫu một tỷ lệ nhỏ trace rồi sử dụng để điều tra lỗi hiếm có rủi ro gì?
+**Question 5.** What risk comes with sampling a small percentage of traces and using them to investigate rare errors?
 
-**Gợi ý:** Có thể bỏ sót sự kiện hiếm, tạo thiên lệch. Cần kiểm tra mục đích phát hiện lỗi và cơ chế giữ đủ sự kiện thiết yếu.
+**Hint:** Rare events may be missed, introducing bias. Verify error-detection objectives and mechanisms to preserve essential events.
 
-**Câu 6.** Một ứng dụng thu một tọa độ GPS rất chính xác khi người dùng bấm tìm kiếm. Đây đã luôn là dữ liệu không nhạy cảm chưa?
+**Question 6.** An app captures one high-precision GPS coordinate when the user taps search. Is that always non-sensitive data?
 
-**Gợi ý:** Không. Dù thu ít lần, dữ liệu vị trí chính xác có thể có rủi ro lớn theo ngữ cảnh và pháp luật áp dụng.
+**Hint:** No. Even captured once, precise location data can carry high risk depending on context and applicable law.
 
-**Câu 7.** Trạng thái nào phải kiểm thử khi thiết kế dừng theo dõi trong phiên video?
+**Question 7.** Which states must be tested when designing tracking termination in a video session?
 
-**Gợi ý:** Pause, tab ẩn, rời trang, hủy, hoàn thành, timeout, crash, offline, app chạy nền và thay đổi quyền/lựa chọn.
+**Hint:** Pause, hidden tab, page exit, cancel, complete, timeout, crash, offline, backgrounded app, and permission/preference changes.
 
-**Câu 8.** Nếu một hệ thống cần lưu đầy đủ sự kiện xác thực phục vụ an toàn thông tin, có thể áp dụng tối thiểu hóa ra sao?
+**Question 8.** If a system needs to retain full authentication events for information security, how can minimization apply?
 
-**Gợi ý:** Giữ phạm vi sự kiện thiết yếu theo nghĩa vụ, đồng thời giảm trường không cần, giới hạn quyền, mục đích, bên nhận và retention.
+**Hint:** Keep the essential event scope per obligations while dropping unneeded fields, restricting access, purposes, recipients, and retention.
 
-## 26. Bài tập tình huống tổng hợp
+## 26. Comprehensive Scenario Exercise
 
-**Đề bài:** Nền tảng học trực tuyến ghi sự kiện tương tác mỗi giây, thu vị trí chính xác mỗi phút để giới thiệu cơ sở học gần nhất, gửi analytics qua SDK bên ngoài và duy trì một kho tiến độ học. Người học có thể học offline, dùng hai thiết bị và yêu cầu dừng cá nhân hóa. Đội sản phẩm muốn giảm 80% lượng dữ liệu cá nhân được thu mà vẫn giữ trải nghiệm học và khả năng điều tra sự cố.
+**Prompt:** An online learning platform records interaction events every second, captures precise location every minute to recommend nearest campuses, sends analytics via an external SDK, and maintains a learning progress store. Learners can study offline, use two devices, and request stopping personalization. The product team wants to cut collected personal data by 80% while preserving learning experience and incident investigation capability.
 
-Hãy chuẩn bị bản thiết kế gồm:
+Prepare a design covering:
 
-1. **Mục đích riêng:** phân biệt lưu tiến độ, tìm cơ sở gần nhất, phân tích sản phẩm và an toàn thông tin.
-2. **Bản đồ dữ liệu:** trường nào được thu, ở thiết bị nào, theo tần suất nào, qua SDK/queue đến những bên nhận nào.
-3. **Phân loại rủi ro:** dữ liệu vị trí, hành vi chi tiết, định danh gián tiếp, người học là trẻ em nếu có.
-4. **Kỹ thuật giảm thu:** event-driven/checkpoint, one-shot location, sampling hoặc tổng hợp thích hợp, giới hạn thời lượng.
-5. **Thời điểm dừng:** trạng thái bắt đầu, tạm dừng, hủy, hoàn thành, timeout và thay đổi lựa chọn.
-6. **Chất lượng:** xác định ngưỡng mất tiến độ, mức trễ đồng bộ, độ bao phủ sự kiện an toàn và cách đo sai lệch.
-7. **Pipeline:** xử lý dữ liệu ở thiết bị, queue, collector, backend, log, nhà cung cấp, backup.
-8. **Quyền riêng tư:** mục đích và cơ sở áp dụng, thông báo, quản lý bên nhận, thực hiện quyền và lịch lưu giữ.
-9. **PIA/DPIA:** rủi ro đối với cá nhân, các biện pháp, rủi ro còn lại, người phê duyệt.
-10. **Bằng chứng:** kịch bản kiểm thử và số đo trước/sau để chứng minh dữ liệu thực sự giảm, không chỉ giảm số lần tải lên.
+1. **Separate purposes:** distinguish progress saving, nearest-campus lookup, product analytics, and information security.
+2. **Data map:** which fields are collected, on which devices, at what frequency, through SDKs/queues to which recipients.
+3. **Risk classification:** location data, detailed behavior, indirect identifiers, child learners if any.
+4. **Collection reduction techniques:** event-driven/checkpoints, one-shot location, appropriate sampling or aggregation, bounded duration.
+5. **Stop conditions:** start, pause, cancel, complete, timeout, and preference-change states.
+6. **Quality:** define progress-loss cap, sync latency, security event coverage, and bias measurement.
+7. **Pipeline:** data handling across device, queue, collector, backend, logs, vendors, backups.
+8. **Privacy:** applicable purposes and bases, notices, recipient management, rights fulfillment, and retention schedules.
+9. **PIA/DPIA:** risks to individuals, safeguards, residual risks, approver.
+10. **Evidence:** test scenarios and before/after metrics proving data actually dropped, not just upload count.
 
-**Tiêu chí đạt:** Phương án phải chỉ ra những dữ liệu **không cần tồn tại**, thiết kế được thời gian bắt đầu/kết thúc, có kế hoạch đo chất lượng và phạm vi dữ liệu, đồng thời kiểm soát những bản sao đã hình thành tại SDK, queue, bên nhận và backup. Nếu mục tiêu giảm 80% khiến mất sự kiện thiết yếu, cần điều chỉnh giải pháp dựa trên kiểm thử và rủi ro thay vì giả định tỷ lệ giảm là tiêu chí duy nhất.
+**Passing criteria:** The proposal must identify data that **need not exist**, design start/stop timings, plan quality and data-scope measurements, and govern copies created in SDKs, queues, recipients, and backups. If an 80% reduction goal drops essential events, adjust based on testing and risk rather than treating reduction percentage as the sole criterion.
 
-## 27. Ghi nhớ
+## 27. Takeaways
 
-**Giảm tần suất và thời lượng thu thập** là hai cách cụ thể hóa nguyên tắc tối thiểu hóa dữ liệu. Trước mỗi luồng tracking, hãy xác định **mục đích, loại dữ liệu, mức độ chính xác cần thiết, thời điểm bắt đầu, tần suất, điều kiện dừng và vòng đời của dữ liệu đã tạo**.
+**Reducing collection frequency and duration** are two concrete ways to enact data minimization. Before every tracking stream, specify **purpose, data types, needed precision, start timing, frequency, stop conditions, and the lifecycle of generated data**.
 
-Ưu tiên thu theo sự kiện hoặc theo nhu cầu khi đáp ứng mục đích, chỉ thu trong khoảng thời gian cần, tránh theo dõi nền và dữ liệu thô không cần thiết, đồng thời kiểm soát SDK, bộ đệm, nhà cung cấp, quyền truy cập, lưu giữ và xóa. **Giảm thu có giá trị khi hệ thống vẫn thực hiện đúng chức năng, tuân thủ điều kiện áp dụng và có bằng chứng rằng dữ liệu cá nhân thực sự được xử lý ở mức cần thiết.**
+Prefer event-driven or on-demand capture when it meets the purpose, collect only within needed windows, avoid unnecessary background tracking and raw streams, and govern SDKs, buffers, vendors, access permissions, retention, and deletion. **Collection reduction succeeds when the system still functions accurately, complies with applicable conditions, and provides evidence that personal data is truly processed at the necessary level.**

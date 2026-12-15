@@ -1,590 +1,590 @@
 # Application admin role
 
-## 1. Application admin role là gì?
+## 1. What is an application admin role?
 
-Application admin role là vai trò cho phép một chủ thể thực hiện các thao tác quản trị trong phạm vi một ứng dụng. Tùy thiết kế, vai trò có thể quản lý cấu hình, người dùng, tích hợp, dữ liệu vận hành, chính sách truy cập hoặc một tập tác vụ quản trị cụ thể.
+An application admin role is a role that allows a principal to perform administrative operations within the scope of an application. Depending on the design, the role may manage configuration, users, integrations, operational data, access policies, or a specific set of administrative tasks.
 
-Tên “admin” không mô tả đầy đủ mức đặc quyền. Một quản trị viên chỉ sửa mẫu thông báo khác đáng kể với người có thể tạo API key, thay cấu hình đăng nhập hoặc cấp quyền quản trị cho người khác.
+The name "admin" does not fully describe the privilege level. An administrator who only edits notification templates differs significantly from someone who can create API keys, change login configuration, or grant administrative permissions to others.
 
-Trong quản lý truy cập đặc quyền (PAM), cần nhìn vai trò quản trị ứng dụng như một tập năng lực có thể tác động đến:
+In privileged access management (PAM), an application admin role should be viewed as a set of capabilities that can affect:
 
-- Tính bí mật của dữ liệu và credential.
-- Tính toàn vẹn của cấu hình, dữ liệu và quy trình nghiệp vụ.
-- Tính sẵn sàng của dịch vụ.
-- Khả năng thay đổi ai được truy cập và truy cập bằng cách nào.
-- Khả năng tạo ra quyền tồn tại lâu hơn phiên quản trị ban đầu.
-- Khả năng ghi nhận và điều tra hành động quản trị.
+- Confidentiality of data and credentials.
+- Integrity of configuration, data, and business workflows.
+- Service availability.
+- The ability to change who can access and how they access.
+- The ability to create permissions that outlive the initial administrative session.
+- The ability to record and investigate administrative actions.
 
-Bài học dùng “application admin role” theo nghĩa tổng quát. Khi triển khai một sản phẩm cụ thể, phải đọc định nghĩa quyền thực tế của sản phẩm; không suy luận từ tên hiển thị của vai trò.
+This lesson uses "application admin role" in a general sense. When implementing a specific product, you must read the product's actual permission definitions; do not infer from the display name of the role.
 
-Sau bài này, bạn có thể thiết kế một vai trò quản trị ứng dụng có phạm vi rõ ràng, phân tách trách nhiệm, cấp quyền theo nhu cầu, kiểm soát truy cập tạm thời và thu bằng chứng về cả sử dụng lẫn thu hồi.
+After this lesson, you will be able to design an application admin role with a clear scope, separation of duties, need-based provisioning, temporary access controls, and evidence collection covering both usage and revocation.
 
-## 2. Quản trị ứng dụng khác quản trị hạ tầng như thế nào?
+## 2. How does application administration differ from infrastructure administration?
 
-Một người không có quyền root trên máy chủ vẫn có thể làm thay đổi nghiêm trọng hệ thống bằng quyền quản trị ứng dụng. Ví dụ, họ có thể đổi nơi nhận dữ liệu xuất, tạo tích hợp có quyền rộng hoặc thay chính sách duyệt giao dịch.
+Someone without root privileges on a server can still make severe system changes using application admin privileges. For example, they can change where exported data is sent, create integrations with broad permissions, or alter transaction approval policies.
 
-Ngược lại, quản trị viên hạ tầng có thể có đường tác động vào ứng dụng qua triển khai mã, cấu hình hoặc credential, dù không được gán role trong giao diện ứng dụng. Hai nhóm quyền có điểm giao nhau nhưng không đồng nhất.
+Conversely, infrastructure administrators may have paths to affect an application through code deployment, configuration, or credentials, even if they are not assigned a role in the application UI. The two privilege groups overlap, but they are not identical.
 
-| Lớp quyền | Ví dụ năng lực | Câu hỏi kiểm soát |
+| Privilege layer | Example capabilities | Control question |
 |---|---|---|
-| Hạ tầng | Quản trị máy, mạng, nền tảng chạy | Có thể điều khiển mã và dữ liệu nền của ứng dụng không? |
-| Danh tính và SSO | Quản lý nhóm, mapping, phiên đăng nhập | Ai có thể khiến một chủ thể trở thành admin ứng dụng? |
-| Quản trị ứng dụng | Sửa cấu hình, tích hợp, tài khoản | Những thao tác nào có thể đổi ranh giới truy cập? |
-| Nghiệp vụ | Duyệt đơn, sửa hồ sơ, xuất báo cáo | Admin ứng dụng có mặc nhiên được thực hiện nghiệp vụ nhạy cảm không? |
-| Dữ liệu | Đọc, sửa, xóa hoặc xuất dữ liệu | Quyền quản trị cấu hình có đường dẫn đến dữ liệu không? |
+| Infrastructure | Manage machines, networks, runtime platform | Can this control the application's underlying code and data? |
+| Identity and SSO | Manage groups, mappings, login sessions | Who can cause a principal to become an application admin? |
+| Application administration | Edit configuration, integrations, accounts | Which operations can change access boundaries? |
+| Business | Approve requests, edit records, export reports | Is an application admin implicitly allowed to perform sensitive business actions? |
+| Data | Read, edit, delete, or export data | Does configuration admin permission provide a path to data? |
 
-Thiết kế tốt cần làm rõ từng lớp. Không nên mặc định “quản trị ứng dụng” đồng nghĩa “được xem mọi dữ liệu nghiệp vụ”.
+Good design needs to clarify each layer. "Application administration" should not be assumed by default to mean "allowed to view all business data."
 
-Một ví dụ hữu ích là hệ thống xử lý hồ sơ nhân sự. Người quản lý cấu hình giao diện có thể cần sửa mẫu trang, nhưng không cần đọc lương. Nếu ứng dụng chỉ cung cấp một role admin bao trùm cả hai, đó là một giới hạn phân quyền cần được đánh giá, không phải lý do coi mọi quyền trong role đều là nhu cầu thực tế.
+A useful example is an HR records system. Someone managing UI configuration may need to edit page templates, without needing to read salaries. If an application only provides a single admin role covering both, that is an authorization limitation that must be evaluated, not a reason to treat every permission in the role as a real need.
 
-## 3. Phân biệt vai trò, quyền, phép gán và phiên kích hoạt
+## 3. Distinguishing roles, permissions, assignments, and activations
 
-Bốn khái niệm thường bị gộp làm một:
+Four concepts are frequently conflated into one:
 
-| Khái niệm | Nội dung | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Permission | Thao tác cụ thể trên loại tài nguyên | Sửa cấu hình tích hợp |
-| Role definition | Tập quyền và điều kiện được đóng gói | Vai trò vận hành ứng dụng |
-| Role assignment | Quan hệ chủ thể được giữ role trong phạm vi | An được giữ role vận hành ở tenant A |
-| Activation | Một lần đưa quyền đủ điều kiện vào hiệu lực | An kích hoạt quyền production cho yêu cầu bảo trì |
+| Permission | A specific operation on a resource type | Edit integration configuration |
+| Role definition | A packaged set of permissions and conditions | Application operations role |
+| Role assignment | A relationship where a principal holds a role within a scope | An holds the operations role in tenant A |
+| Activation | A single instance of bringing an eligible permission into effect | An activates production access for a maintenance request |
 
-Một ứng dụng đơn giản có thể chỉ hỗ trợ gán role thường trực. Muốn triển khai cơ chế kích hoạt tạm thời, có thể cần tích hợp thêm hệ thống PAM hoặc cơ chế điều phối. Không nên ghi đã có JIT chỉ vì biểu mẫu có trường thời gian.
+A simple application may only support standing role assignments. To implement temporary activation, it may be necessary to integrate an additional PAM system or orchestration mechanism. Do not mark JIT as implemented merely because a form contains a time field.
 
-### 3.1. Định nghĩa role thay đổi sẽ ảnh hưởng ai?
+### 3.1. Who is affected when a role definition changes?
 
-Nếu thêm quyền tạo API key vào một role đang gán cho 100 người, phạm vi đặc quyền của 100 người có thể thay đổi mà không có phép gán mới nào.
+If you add the permission to create API keys to a role currently assigned to 100 people, the privilege scope of 100 people can change without any new assignment.
 
-Vì vậy, cần quản lý hai loại thay đổi riêng:
+Therefore, two types of changes must be managed separately:
 
-1. Thay đổi ai được giữ role.
-2. Thay đổi role cho phép làm gì.
+1. Changing who holds a role.
+2. Changing what a role allows doing.
 
-Cả hai đều cần chủ sở hữu, lý do, đánh giá tác động và bằng chứng phù hợp. Chỉ giám sát sự kiện “thêm người vào nhóm admin” có thể bỏ sót việc âm thầm làm role mạnh hơn.
+Both require appropriate owners, justification, impact assessment, and evidence. Monitoring only "user added to admin group" events may miss quietly making a role more powerful.
 
-### 3.2. Role chỉ là một phần của quyết định truy cập
+### 3.2. A role is only part of an access decision
 
-Một quyết định quản trị nên xét ít nhất:
+An administrative decision should evaluate at least:
 
 ~~~text
-Chủ thể nào?
-+ Thao tác gì?
-+ Tài nguyên nào?
-+ Thuộc ứng dụng, môi trường và tenant nào?
-+ Quyền có đang hiệu lực không?
-+ Điều kiện bảo vệ nào phải được đáp ứng?
--> Cho phép hoặc từ chối
+Which principal?
++ Which operation?
++ Which resource?
++ Which application, environment, and tenant?
++ Is the permission currently active?
++ Which protective conditions must be met?
+-> Allow or deny
 ~~~
 
-Ví dụ, “An là admin” chưa đủ để quyết định An có thể đổi cấu hình production của tenant B. An có thể chỉ là admin staging của tenant A.
+For example, "An is an admin" is not enough to decide whether An can change the production configuration of tenant B. An might only be a staging admin for tenant A.
 
-## 4. Thiết kế phạm vi trước khi thiết kế tên role
+## 4. Design scope before designing role names
 
-Một phép gán quản trị cần trả lời rõ năm câu hỏi:
+An administrative assignment must clearly answer five questions:
 
-1. Ứng dụng nào?
-2. Môi trường nào?
-3. Tenant, tổ chức, dự án hoặc không gian nào?
-4. Tập tài nguyên nào?
-5. Tập thao tác nào?
+1. Which application?
+2. Which environment?
+3. Which tenant, organization, project, or workspace?
+4. Which set of resources?
+5. Which set of operations?
 
-Nếu thiếu một chiều quan trọng, vai trò có thể rộng hơn nhu cầu.
+If a critical dimension is missing, the role may be broader than needed.
 
-### Ví dụ về phạm vi
+### Scope examples
 
-| Phép gán | Đánh giá |
+| Assignment | Assessment |
 |---|---|
-| “Admin CRM” | Chưa rõ môi trường, tenant và thao tác |
-| “Admin CRM staging” | Đã giới hạn môi trường, chưa rõ phạm vi chức năng |
-| “Vận hành tích hợp CRM production của tenant A” | Rõ hơn, cần liệt kê quyền và giới hạn |
-| “Sửa endpoint tích hợp đã được duyệt của tenant A trong cửa sổ bảo trì” | Gắn với tác vụ cụ thể, vẫn cần cơ chế thực thi |
+| "CRM Admin" | Unclear environment, tenant, and operations |
+| "CRM staging Admin" | Environment is bounded, functional scope is unclear |
+| "Tenant A CRM production integration operations" | Clearer, still needs explicit permissions and limits |
+| "Edit approved integration endpoint of tenant A during maintenance window" | Tied to a specific task, still requires an enforcement mechanism |
 
-Quyền ở tenant A không được trở thành quyền tenant B chỉ vì người dùng thay tham số trong yêu cầu. OWASP khuyến nghị xác lập ngữ cảnh tenant từ danh tính và quan hệ đã được phía máy chủ xác minh; mã tenant do client gửi không tự chứng minh quyền. [OWASP: Multi-Tenant Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+Permissions in tenant A must not become permissions in tenant B merely because a user changes a request parameter. OWASP recommends establishing tenant context from server-verified identity and relationships; a client-supplied tenant ID does not by itself prove authorization. [OWASP: Multi-Tenant Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-Từ nguyên tắc này, thiết kế minh họa trong bài coi lựa chọn tenant là một đầu vào phải kiểm tra. Nếu có đường quản trị xuyên tenant, đường đó cần được thiết kế và cấp quyền riêng, thay vì được mở ngầm cho mọi application admin.
+Following this principle, the illustrative design in this lesson treats tenant selection as an input that must be verified. If a cross-tenant administrative path exists, that path must be designed and granted separately, rather than being implicitly open to every application admin.
 
-### Danh tính con người và danh tính tự động
+### Human identities and automated identities
 
-Người quản trị và pipeline tự động không nên dùng chung một tài khoản chỉ để dễ gán role. Chúng có cách xác thực, vòng đời, nguồn bằng chứng và nhu cầu quyền khác nhau.
+Administrators and automated pipelines should not share the same account merely for convenient role assignment. They have different authentication methods, lifecycles, evidence sources, and permission needs.
 
-Một job tự động sửa cấu hình theo lịch có thể cần một danh tính workload với quyền tác vụ hẹp. Việc gán role admin tương tác toàn phần cho job nên được xem là một lựa chọn phải giải thích, không phải cấu hình mặc định.
+An automated job that modifies configuration on a schedule may need a workload identity with narrow task permissions. Assigning a full interactive admin role to a job should be treated as a choice that must be justified, not a default configuration.
 
-## 5. Phân rã role admin thành các năng lực có thể quản trị
+## 5. Decomposing the admin role into governable capabilities
 
-Thay vì bắt đầu bằng một role “super admin”, hãy lập danh mục thao tác rồi nhóm theo mục đích.
+Instead of starting with a "super admin" role, inventory the operations and group them by purpose.
 
-Ví dụ hệ thống quản lý hồ sơ có các nhóm vai trò sau. Đây là thiết kế minh họa, không phải các role chuẩn của một nhà cung cấp:
+An example case management system has the following role groups. This is an illustrative design, not standard vendor roles:
 
-| Vai trò | Được làm | Không được mặc định làm |
+| Role | Allowed to do | Not allowed by default |
 |---|---|---|
-| Vận hành ứng dụng | Theo dõi trạng thái, thực hiện tác vụ vận hành đã định nghĩa | Cấp role admin, đọc mọi hồ sơ nghiệp vụ |
-| Quản lý người dùng thường | Mời, khóa và quản lý role nghiệp vụ được duyệt | Quản lý tài khoản admin hoặc sửa chính sách phân quyền |
-| Quản lý tích hợp | Quản lý tập kết nối và cấu hình được duyệt | Tự cấp scope mới hoặc tạo credential vượt phạm vi |
-| Quản trị chính sách bảo mật | Quản lý chính sách xác thực và truy cập theo quy trình | Tự phê duyệt mọi thay đổi của chính mình |
-| Người rà soát | Đọc cấu hình quyền và bằng chứng cần thiết | Sửa role hoặc xóa log |
-| Hỗ trợ có giám sát | Thực hiện chức năng hỗ trợ giới hạn, có mã yêu cầu | Giả danh người dùng không giới hạn |
+| Application operations | Monitor status, perform defined operational tasks | Grant admin roles, read all business records |
+| Regular user management | Invite, lock, and manage approved business roles | Manage admin accounts or edit authorization policies |
+| Integration management | Manage approved connectors and configurations | Self-grant new scopes or create out-of-scope credentials |
+| Security policy administration | Manage authentication and access policies via workflow | Self-approve all of their own changes |
+| Reviewer | Read permission configurations and necessary evidence | Modify roles or delete logs |
+| Supervised support | Perform limited support functions with a request ID | Impersonate users without limits |
 
-Không phải tổ chức nào cũng cần đúng sáu role này. Mục tiêu là phân biệt những năng lực có rủi ro và nhu cầu khác nhau.
+Not every organization needs these exact six roles. The goal is to distinguish capabilities that carry different risks and needs.
 
-### 5.1. Tách quản lý người dùng thường khỏi quản lý quản trị viên
+### 5.1. Separating regular user management from administrator management
 
-Người hỗ trợ khóa tài khoản nhân viên chưa chắc cần quyền đặt lại phương thức xác thực của quản trị viên.
+Support personnel who lock employee accounts do not necessarily need permission to reset an administrator's authentication methods.
 
-Nếu một role có thể chiếm quyền điều khiển tài khoản mạnh hơn thông qua reset credential hoặc thay yếu tố xác thực, role đó có đường nâng quyền đáng kể dù không có permission “grant admin”.
+If a role can take control of a stronger account through credential resets or authentication factor changes, that role has a significant privilege escalation path even without a "grant admin" permission.
 
-Khi thiết kế, hỏi:
+When designing, ask:
 
-- Có được thao tác với mọi tài khoản hay chỉ tài khoản thường?
-- Có được thay địa chỉ phục hồi hoặc phương thức xác thực không?
-- Có thể chuyển quyền sở hữu đối tượng quan trọng không?
-- Có thể gán một nhóm mà nhóm đó đã có đặc quyền không?
-- Có thể tạo tài khoản mới và cấp cho nó một role mạnh không?
+- Can it act on all accounts or only regular accounts?
+- Can it change recovery addresses or authentication methods?
+- Can it transfer ownership of critical objects?
+- Can it assign a group that already holds privileges?
+- Can it create a new account and grant it a strong role?
 
-Các câu trả lời cần được thực thi tại hệ thống, không chỉ ghi trong hướng dẫn.
+The answers must be enforced in the system, not just written in guidelines.
 
-### 5.2. Tách quản lý role khỏi phê duyệt quyền
+### 5.2. Separating role management from permission approval
 
-Có ít nhất ba hoạt động khác nhau:
+There are at least three distinct activities:
 
-1. Định nghĩa permission trong role.
-2. Gán role cho một chủ thể.
-3. Phê duyệt nhu cầu nhận role.
+1. Defining permissions within a role.
+2. Assigning a role to a principal.
+3. Approving the need to receive a role.
 
-Một người có thể tham gia nhiều hoạt động trong tổ chức nhỏ, nhưng xung đột phải được nhận diện. Với thay đổi nhạy cảm, cần một điểm kiểm tra độc lập phù hợp.
+One person may participate in multiple activities in a small organization, but conflicts must be identified. For sensitive changes, an appropriate independent checkpoint is required.
 
-Không nên để một người tự tạo role mạnh, tự gán role và tự xác nhận rằng thay đổi đó đã được rà soát.
+One person should not be able to create a powerful role, assign it to themselves, and confirm that the change was reviewed.
 
-## 6. Những năng lực quản trị có thể tạo quyền gián tiếp
+## 6. Administrative capabilities that can create indirect permissions
 
-Đánh giá role cần đi xa hơn danh sách nút bấm trên giao diện.
+Role evaluation needs to go beyond the list of buttons on the UI.
 
-| Năng lực | Đường tác động có thể phát sinh | Câu hỏi cần kiểm tra |
+| Capability | Potential impact path | Verification question |
 |---|---|---|
-| Thay cấu hình SSO | Thay đổi cách nhận diện và mapping người dùng | Có thể làm một chủ thể trở thành admin không? |
-| Tạo API key hoặc client credential | Tạo một đường truy cập mới | Credential có phạm vi và thời hạn nào? |
-| Cài plugin hoặc mã tùy biến | Đưa mã vào ngữ cảnh ứng dụng | Mã chạy dưới danh tính có quyền gì? |
-| Sửa webhook hoặc nơi xuất dữ liệu | Thay đổi nơi dữ liệu được gửi | Có thể gửi dữ liệu nhạy cảm ra ngoài không? |
-| Đổi chủ sở hữu đối tượng | Chuyển năng lực quản lý hoặc truy cập | Người nhận có nhận thêm quyền ngầm không? |
-| Sửa chính sách lưu giữ hoặc audit | Giảm khả năng phát hiện và điều tra | Có thể xóa hoặc làm thiếu bằng chứng không? |
-| Khôi phục bản sao | Đưa cấu hình và dữ liệu cũ trở lại | Có khôi phục cả quyền đã thu hồi không? |
-| Điều khiển tác vụ nền | Làm ứng dụng thực hiện hành động thay người dùng | Danh tính thực thi có quyền rộng hơn người yêu cầu không? |
+| Change SSO configuration | Alter how users are identified and mapped | Can this cause a principal to become an admin? |
+| Create API keys or client credentials | Create a new access path | What scope and expiration does the credential have? |
+| Install plugins or custom code | Introduce code into the application context | What permissions does the identity running the code have? |
+| Edit webhooks or export destinations | Change where data is sent | Can sensitive data be sent externally? |
+| Change object ownership | Transfer management or access capabilities | Does the recipient gain implicit permissions? |
+| Edit retention or audit policies | Reduce detection and investigation capability | Can evidence be deleted or made incomplete? |
+| Restore backups | Bring back old configuration and data | Does it restore previously revoked permissions as well? |
+| Control background tasks | Cause the application to act on behalf of a user | Does the execution identity have broader permissions than the requester? |
 
-Không phải mọi sản phẩm cho phép mọi đường tác động trong bảng. Bảng là công cụ đặt câu hỏi để kiểm chứng capability thực tế.
+Not every product allows every impact path in the table. The table is a questioning tool to verify actual capabilities.
 
-### Ví dụ: role cấu hình không có quyền đọc dữ liệu
+### Example: a configuration role without data read permission
 
-Giả sử một role không có quyền “xem hồ sơ”, nhưng có quyền cấu hình tác vụ xuất toàn bộ hồ sơ sang một đích tùy chọn.
+Suppose a role does not have the "view records" permission, but has permission to configure a job that exports all records to a chosen destination.
 
-Nếu tác vụ xuất thực sự thực hiện được, role vẫn có một đường tác động đến tính bí mật của dữ liệu. Phân tích chỉ dựa vào permission “read record” sẽ bỏ sót đường này.
+If the export job can actually execute, the role still has an impact path on data confidentiality. Analysis based solely on the "read record" permission would miss this path.
 
-Có thể cần giới hạn tập đích, loại dữ liệu được xuất, người phê duyệt hoặc tách thao tác tạo và kích hoạt cấu hình. Biện pháp phải phù hợp khả năng sản phẩm và nhu cầu nghiệp vụ.
+It may be necessary to restrict the set of destinations, types of exported data, approvers, or separate creating and activating the configuration. Controls must match product capabilities and business needs.
 
-## 7. Least privilege và phân tách trách nhiệm
+## 7. Least privilege and separation of duties
 
-Một yêu cầu quản trị tốt bắt đầu bằng tác vụ cụ thể:
+A good administrative request starts with a specific task:
 
-> Cần cập nhật địa chỉ của một tích hợp đã được chủ dịch vụ phê duyệt, tại production của tenant A, trong cửa sổ bảo trì.
+> Need to update the address of a service-owner-approved integration, in tenant A production, during the maintenance window.
 
-Yêu cầu yếu hơn là:
+A weaker request is:
 
-> Cần admin vì đang phụ trách hệ thống.
+> Need admin because I am in charge of the system.
 
-Từ tác vụ, xác định permission tối thiểu, tài nguyên, khoảng thời gian và điều kiện kiểm tra.
+From the task, determine the minimum permissions, resources, time window, and verification conditions.
 
-### 7.1. Ma trận thao tác minh họa
+### 7.1. Illustrative operation matrix
 
-| Thao tác | Vận hành | Quản lý người dùng thường | Quản trị bảo mật | Rà soát |
+| Operation | Operations | Regular user management | Security administration | Reviewer |
 |---|---|---|---|---|
-| Xem trạng thái dịch vụ | Cho phép | Theo nhu cầu | Theo nhu cầu | Đọc nếu cần |
-| Sửa cấu hình vận hành trong phạm vi | Cho phép có điều kiện | Từ chối | Không mặc định | Từ chối |
-| Khóa tài khoản thường | Không mặc định | Cho phép trong phạm vi | Theo quy trình | Từ chối |
-| Cấp role quản trị | Từ chối | Từ chối | Theo phê duyệt độc lập | Từ chối |
-| Đổi chính sách đăng nhập | Từ chối | Từ chối | Cho phép có kiểm soát | Từ chối |
-| Đọc bằng chứng quyền | Theo nhu cầu | Theo nhu cầu | Theo nhu cầu | Cho phép trong phạm vi |
-| Xóa bằng chứng audit | Từ chối | Từ chối | Không mặc định | Từ chối |
+| View service status | Allow | As needed | As needed | Read if needed |
+| Edit operational config within scope | Allow conditionally | Deny | Not by default | Deny |
+| Lock regular account | Not by default | Allow within scope | Per workflow | Deny |
+| Grant administrative role | Deny | Deny | Per independent approval | Deny |
+| Change login policy | Deny | Deny | Allow with controls | Deny |
+| Read permission evidence | As needed | As needed | As needed | Allow within scope |
+| Delete audit evidence | Deny | Deny | Not by default | Deny |
 
-Bảng này thể hiện ý định thiết kế. Khi triển khai, mỗi ô “theo nhu cầu” phải được chuyển thành quyết định cụ thể, không để thành một vùng mơ hồ trong cấu hình.
+This table represents design intent. During implementation, every "as needed" cell must be translated into a concrete decision, rather than left as an ambiguous area in configuration.
 
-### 7.2. Kiểm soát các tổ hợp quyền
+### 7.2. Controlling permission combinations
 
-Hai role riêng lẻ có thể tạo thành một tổ hợp rủi ro:
+Two separate roles can form a risky combination:
 
 ~~~text
-Role A: tạo tích hợp
-Role B: phê duyệt tích hợp
-A + B: có thể tự tạo và tự phê duyệt đường truy cập mới
+Role A: create integration
+Role B: approve integration
+A + B: can create and self-approve a new access path
 ~~~
 
-Nếu chỉ kiểm tra từng role độc lập, tổ chức có thể không thấy xung đột. Cần đánh giá quyền hiệu lực của chủ thể, bao gồm gán trực tiếp, nhóm, role kế thừa và quyền khác liên quan.
+If each role is checked only independently, the organization may miss the conflict. Effective permissions of the principal must be evaluated, including direct assignments, groups, inherited roles, and other related permissions.
 
-Với chức năng nhạy cảm, kiểm soát nên ràng buộc vào người thực hiện thực tế. Hai tài khoản do cùng một người kiểm soát không tạo ra sự độc lập chỉ vì có hai tên đăng nhập.
+For sensitive functions, controls should bind to the actual actor. Two accounts controlled by the same person do not create independence merely by having two usernames.
 
-## 8. Cấp quyền tạm thời và giới hạn thao tác
+## 8. Temporary access and operation limits
 
-### 8.1. Điều kiện được kích hoạt khác quyền đang hoạt động
+### 8.1. Eligibility to activate vs. active permission
 
-Một người có thể đủ điều kiện xin role quản trị nhưng chưa được dùng role đó cho đến khi có yêu cầu hợp lệ.
+A person may be eligible to request an administrative role without being able to use that role until a valid request exists.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart LR
-    A[Yêu cầu gắn với tác vụ] --> B[Kiểm tra phạm vi và xung đột]
-    B --> C[Phê duyệt phù hợp]
-    C --> D[Kích hoạt quyền giới hạn]
-    D --> E[Thực hiện và ghi bằng chứng]
-    E --> F[Hết hạn hoặc thu hồi]
-    F --> G[Kiểm chứng quyền đã kết thúc]
+    A[Task-bound request] --> B[Check scope and conflicts]
+    B --> C[Appropriate approval]
+    C --> D[Activate bounded permission]
+    D --> E[Execute and record evidence]
+    E --> F[Expire or revoke]
+    F --> G[Verify permission has ended]
 ~~~
 
-Thông tin cấp quyền cần có người sử dụng, role, scope, lý do, mã yêu cầu, người phê duyệt, thời điểm bắt đầu và thời điểm kết thúc.
+Grant details must include the user, role, scope, reason, request ID, approver, start time, and end time.
 
-Mục tiêu JIT là giảm khoảng thời gian quyền mạnh có hiệu lực. Mục tiêu JEA là giảm tập thao tác có thể thực hiện. Chỉ làm một trong hai vẫn có thể để lại rủi ro từ phần còn lại.
+The goal of JIT is to reduce how long powerful permissions remain active. The goal of JEA is to reduce the set of operations that can be performed. Doing only one of the two can still leave risk from the other.
 
-### 8.2. Thời hạn token không phải thời hạn quyền
+### 8.2. Token lifetime is not permission lifetime
 
-Một phiên quản trị có thể chứa token còn hiệu lực sau khi phép gán role bị gỡ, tùy kiến trúc kiểm tra quyền và cache.
+An administrative session may hold a token that remains valid after the role assignment is removed, depending on authorization check and caching architecture.
 
-Ngược lại, token ngắn hạn không giúp giảm quyền thường trực nếu người dùng có thể lấy token mới với cùng role bất kỳ lúc nào.
+Conversely, short-lived tokens do not reduce standing permissions if the user can obtain a new token with the same role at any time.
 
-Khi thiết kế, tách:
+When designing, separate:
 
-- Thời gian phép gán hoặc kích hoạt quyền tồn tại.
-- Thời gian token có hiệu lực.
-- Thời gian phiên ứng dụng còn dùng được.
-- Thời điểm backend nhận biết thay đổi quyền.
-- Thời gian một tác vụ nền được phép tiếp tục.
+- How long the role assignment or permission activation exists.
+- How long the token is valid.
+- How long the application session remains usable.
+- When the backend recognizes permission changes.
+- How long a background task is allowed to continue.
 
-Các giá trị này cần có cơ chế và bằng chứng tương ứng.
+These values need corresponding mechanisms and evidence.
 
-### 8.3. Chú ý hiện vật được tạo trong cửa sổ JIT
+### 8.3. Watch for artifacts created during a JIT window
 
-Nếu admin tạm thời có thể tạo API key không hết hạn, kết thúc role không tự kết thúc đường truy cập đã tạo.
+If a temporary admin can create non-expiring API keys, ending the role does not automatically terminate the created access path.
 
-Tương tự, tác vụ xuất dữ liệu, tài khoản mới, integration credential hoặc phiên giả danh có thể có vòng đời riêng.
+Similarly, data export jobs, new accounts, integration credentials, or impersonation sessions can have their own lifecycles.
 
-Với những hiện vật đó, cần một trong các cách thiết kế phù hợp:
+For such artifacts, one of the appropriate design approaches is needed:
 
-- Không cho role tạm tạo hiện vật ngoài nhu cầu.
-- Giới hạn phạm vi và thời hạn của hiện vật.
-- Yêu cầu phê duyệt riêng.
-- Liên kết hiện vật với mã tác vụ và đưa vào bước đối soát cuối.
-- Có cơ chế thu hồi và kiểm chứng khi tác vụ kết thúc.
+- Disallow temporary roles from creating artifacts beyond the need.
+- Limit the scope and lifetime of the artifact.
+- Require separate approval.
+- Link the artifact to the task ID and include it in final reconciliation.
+- Have a revocation and verification mechanism when the task ends.
 
-## 9. Thực thi quyền tại ứng dụng
+## 9. Enforcing permissions in the application
 
-Ẩn menu admin giúp trải nghiệm rõ ràng nhưng chưa phải ranh giới bảo mật. Quyết định cho phép phải được thực thi ở nơi xử lý thao tác.
+Hiding the admin menu improves UI clarity, not a security boundary. Authorization decisions must be enforced where the operation is processed.
 
-OWASP khuyến nghị từ chối theo mặc định và kiểm tra quyền trên mọi yêu cầu, kể cả yêu cầu không đi qua giao diện thông thường. [OWASP: Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and checking permissions on every request, including requests that do not go through the normal UI. [OWASP: Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Từ nguyên tắc đó, một thiết kế minh họa có thể dùng mô hình:
+Following that principle, an illustrative design can use the model:
 
 ~~~text
-quản_trị_cấu_hình(yêu_cầu):
-    chủ_thể = xác_minh_danh_tính_và_phiên(yêu_cầu)
-    nếu không có chủ_thể:
-        từ_chối()
+administer_configuration(request):
+    principal = verify_identity_and_session(request)
+    if no principal:
+        deny()
 
-    ngữ_cảnh = xác_lập_phạm_vi_đã_kiểm_chứng(chủ_thể, yêu_cầu)
-    tài_nguyên = tìm_tài_nguyên_trong_phạm_vi(ngữ_cảnh, yêu_cầu.id)
+    context = establish_verified_scope(principal, request)
+    resource = find_resource_within_scope(context, request.id)
 
-    quyết_định = đánh_giá_chính_sách(
-        chủ_thể,
-        thao_tác = "integration.configuration.update",
-        tài_nguyên,
-        ngữ_cảnh,
-        quyền_đang_hiệu_lực
+    decision = evaluate_policy(
+        principal,
+        action = "integration.configuration.update",
+        resource,
+        context,
+        active_permissions
     )
 
-    nếu quyết_định không cho phép:
-        ghi_sự_kiện_từ_chối_an_toàn()
-        từ_chối()
+    if decision is not allow:
+        record_security_denial_event()
+        deny()
 
-    kiểm_tra_nội_dung_thay_đổi(yêu_cầu)
-    kiểm_tra_phê_duyệt_gắn_với_thay_đổi_nếu_bắt_buộc()
-    thực_hiện_thay_đổi_có_kiểm_soát()
-    ghi_bằng_chứng_thành_công_hoặc_lỗi()
+    validate_change_content(request)
+    verify_approval_bound_to_change_if_required()
+    execute_controlled_change()
+    record_success_or_error_evidence()
 ~~~
 
-Đây là giả mã mô tả điểm kiểm soát, không phải một triển khai hoàn chỉnh.
+This is pseudocode describing control points, not a complete implementation.
 
-### 9.1. Không tin role do client tự khai
+### 9.1. Do not trust client-asserted roles
 
-Các trường như `isAdmin`, tên role trong form hoặc tenant trong header có thể là dữ liệu yêu cầu. Chúng không được trở thành bằng chứng quyền nếu chưa được xác minh qua nguồn tin cậy.
+Fields such as `isAdmin`, role names in a form, or tenant in a header may be request data. They must not become proof of permission without verification through a trusted source.
 
-Ngay cả claim có chữ ký cũng cần được kiểm tra đúng nguồn phát hành, đối tượng sử dụng, thời hạn và cách ánh xạ vào quyền của ứng dụng. Một nhóm tên “admin” trong hệ thống khác không tự mang cùng ý nghĩa trong mọi ứng dụng.
+Even signed claims must be verified for the correct issuer, audience, expiration, and mapping to application permissions. A group named "admin" in another system does not automatically carry the same meaning in every application.
 
-### 9.2. Phê duyệt phải gắn với đúng thay đổi
+### 9.2. Approvals must bind to the exact change
 
-Nếu yêu cầu được duyệt để đổi endpoint A thành B nhưng thao tác thực thi lại đổi sang C, phê duyệt không còn chứng minh người có thẩm quyền đã chấp thuận kết quả đó.
+If a request is approved to change endpoint A to B, but the executed operation changes it to C, the approval no longer proves an authorized person approved that result.
 
-OWASP yêu cầu kiểm soát phê duyệt giao dịch được thực thi phía máy chủ và bảo vệ dữ liệu quan trọng của giao dịch khỏi bị thay đổi trong quá trình phê duyệt. [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP requires transaction authorization controls to be enforced server-side and critical transaction data to be protected from modification during the approval process. [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Áp dụng vào tác vụ quản trị, hồ sơ duyệt nên liên kết các trường nhạy cảm như đích, loại quyền, scope và thời hạn. Nếu chúng đổi, hệ thống cần đánh giá lại theo chính sách thay vì tái dùng một dấu “đã duyệt” chung.
+Applied to administrative tasks, approval records should bind sensitive fields such as destination, permission type, scope, and duration. If they change, the system needs to re-evaluate according to policy instead of reusing a generic "approved" flag.
 
-### 9.3. Quyền thay đổi trong lúc tác vụ đang chạy
+### 9.3. Permissions changing while a task is running
 
-Với tác vụ dài hoặc xử lý bất đồng bộ, cần xác định thời điểm kiểm tra quyền: khi nhận yêu cầu, khi bắt đầu thực thi, trước thao tác nhạy cảm hoặc theo các điểm kiểm soát được thiết kế.
+For long-running or asynchronous tasks, determine when permissions are checked: at request receipt, at execution start, before sensitive operations, or at designed checkpoints.
 
-Không có một quy tắc “hủy mọi tác vụ ngay” phù hợp mọi nghiệp vụ. Tuy nhiên, hành vi khi quyền bị thu hồi phải rõ ràng, có thể kiểm thử và không phụ thuộc một giả định ngầm trong giao diện.
+There is no single "cancel all tasks immediately" rule that fits every business case. However, behavior when permission is revoked must be clear, testable, and independent of an implicit UI assumption.
 
-## 10. Bảo vệ tài khoản và phiên quản trị
+## 10. Protecting administrative accounts and sessions
 
-### Tài khoản có thể quy trách nhiệm
+### Attributable accounts
 
-Mỗi người quản trị nên dùng danh tính cá nhân hoặc cơ chế cho phép liên kết chắc chắn hành động với cá nhân. Tài khoản dùng chung làm khó xác định ai đã thực hiện thay đổi.
+Each administrator should use an individual identity or a mechanism that reliably links actions to an individual. Shared accounts make it difficult to determine who performed a change.
 
-Nếu buộc phải dùng tài khoản chia sẻ của sản phẩm cũ, cần đánh giá các kiểm soát bù như cấp credential qua PAM, giới hạn người nhận, liên kết mã yêu cầu, kiểm soát phiên và đối soát. Các biện pháp bù không tự biến tài khoản chia sẻ thành tương đương danh tính cá nhân.
+If forced to use a shared account of a legacy product, evaluate compensating controls such as credential issuance via PAM, recipient restrictions, request ID binding, session controls, and reconciliation. Compensating controls do not automatically make a shared account equivalent to an individual identity.
 
-### Xác thực và xác thực lại
+### Authentication and re-authentication
 
-Tài khoản quản trị cần phương thức xác thực phù hợp rủi ro. Với thao tác nhạy cảm, có thể yêu cầu xác thực lại hoặc bước xác minh bổ sung theo chính sách.
+Administrative accounts require authentication methods commensurate with risk. For sensitive operations, re-authentication or an additional verification step may be required by policy.
 
-Việc đã đăng nhập từ đầu ngày không phải căn cứ đủ cho mọi thay đổi quan trọng. Đồng thời, bước xác thực bổ sung không thay cho kiểm tra quyền: một người xác thực rất mạnh vẫn có thể không được phép cấp role admin.
+Having logged in earlier in the day is not sufficient basis for every critical change. At the same time, an additional authentication step does not substitute for authorization checks: someone with very strong authentication may still not be permitted to grant an admin role.
 
-### Phiên hỗ trợ hoặc giả danh người dùng
+### Support or user impersonation sessions
 
-Nếu ứng dụng có chức năng hỗ trợ dưới ngữ cảnh người dùng khác, cần thể hiện cả người quản trị thật và người dùng được hỗ trợ trong bằng chứng.
+If the application has a support feature acting under another user's context, both the real administrator and the supported user must appear in the evidence.
 
-Phải xác định rõ thao tác nào được phép, dữ liệu nào được xem, có cần sự chấp thuận nào và khi nào phiên hỗ trợ kết thúc. Không để log chỉ ghi tên người dùng bị giả danh vì như vậy dễ quy trách nhiệm sai.
+Clearly define which operations are allowed, which data may be viewed, what consent is required, and when the support session ends. Do not let logs record only the impersonated user's name, as that easily misattributes accountability.
 
-## 11. Kiểm kê, cấp quyền và thay đổi vai trò
+## 11. Inventory, provisioning, and role changes
 
-### 11.1. Hồ sơ một phép gán quản trị
+### 11.1. Record of an administrative assignment
 
-Mẫu sau là dữ liệu kiểm kê minh họa, không phải cấu hình để nhập trực tiếp vào sản phẩm:
+The following template is illustrative inventory data, not configuration to be imported directly into a product:
 
 ~~~yaml
 admin_assignment:
   record_id: APP-ADM-EX-014
   application: case-management
   environment: production
-  principal_reference: "<định danh người quản trị>"
-  role_reference: "<định danh role thực tế>"
+  principal_reference: "<administrator identity>"
+  role_reference: "<actual role identifier>"
   role_definition_revision: "example-revision-3"
   scope:
-    tenant_reference: "<tenant được phép>"
-    resource_set_reference: "<tập cấu hình được quản lý>"
+    tenant_reference: "<permitted tenant>"
+    resource_set_reference: "<managed configuration set>"
   purpose: update-approved-integration
   assignment_mode: temporary-activation
   request_reference: CHANGE-EX-014
-  approver_reference: "<người có thẩm quyền>"
-  activation_start: "<thời điểm có múi giờ>"
-  activation_end: "<thời điểm có múi giờ>"
+  approver_reference: "<authorized approver>"
+  activation_start: "<timestamp with timezone>"
+  activation_end: "<timestamp with timezone>"
   evidence_reference: EVID-EX-014
   accountable_owner: team-application
 ~~~
 
-Giá trị thời gian phải được xác định theo tác vụ và chính sách. Không dùng một khoảng mặc định dài chỉ vì người dùng có thể cần lại quyền trong tương lai.
+Time values must be determined by the task and policy. Do not use a long default window merely because the user might need the permission again in the future.
 
-### 11.2. Khi người dùng đổi vị trí công việc
+### 11.2. When a user changes job roles
 
-Quyền cũ không tự mất đi chỉ vì người dùng đã nhận một chức danh mới. Cần đối soát:
+Old permissions do not disappear automatically just because a user receives a new title. Reconcile:
 
-- Role trực tiếp trong ứng dụng.
-- Nhóm định danh được ánh xạ thành role.
-- Quyền sở hữu đối tượng.
-- Quyền ủy quyền hoặc role lồng nhau.
-- Credential và tài khoản tích hợp do người đó tạo hoặc kiểm soát.
-- Phiên và cơ chế hỗ trợ đang còn hiệu lực.
+- Direct roles in the application.
+- Identity groups mapped to roles.
+- Object ownerships.
+- Delegated permissions or nested roles.
+- Credentials and integration accounts created or controlled by that person.
+- Active sessions and support mechanisms.
 
-Nếu quy trình provisioning chỉ thêm quyền mới mà không xử lý quyền cũ, đặc quyền có thể tăng dần theo thời gian.
+If the provisioning process only adds new permissions without handling old ones, privileges can accumulate over time.
 
-### 11.3. Khi role được mở rộng
+### 11.3. When a role is expanded
 
-Đổi role definition có thể ảnh hưởng toàn bộ người đang giữ role. Trước khi mở rộng, xác định tập chủ thể bị ảnh hưởng và xem nhu cầu mới có thực sự áp dụng cho họ không.
+Changing a role definition can affect everyone holding that role. Before expanding it, identify the set of affected principals and check whether the new need actually applies to all of them.
 
-Một quyền mới chỉ dành cho hai người có thể nên được đưa vào role riêng, thay vì thêm vào role đang gán cho cả đội.
+A new permission meant for only two people should probably go into a separate role, rather than being added to a role assigned to the whole team.
 
-## 12. Thu hồi phải bao phủ quyền hiệu lực
+## 12. Revocation must cover effective permissions
 
-Bỏ người dùng khỏi một nhóm là một thao tác quản trị, chưa tự chứng minh ứng dụng đã từ chối truy cập.
+Removing a user from a group is an administrative action; it does not by itself prove the application has denied access.
 
-Quy trình thu hồi cần đối soát:
+The revocation process must reconcile:
 
-1. Gán role trực tiếp và gián tiếp.
-2. Kích hoạt tạm thời còn hoạt động.
-3. Phiên ứng dụng và token liên quan.
-4. Quyền được cache hoặc lưu trong nhiều replica.
-5. API key, delegation hoặc tài khoản đã được tạo.
-6. Tác vụ nền và phiên hỗ trợ.
-7. Các đối tượng mà người dùng còn giữ quyền sở hữu.
+1. Direct and indirect role assignments.
+2. Active temporary activations.
+3. Related application sessions and tokens.
+4. Permissions cached or stored across multiple replicas.
+5. Created API keys, delegations, or accounts.
+6. Background tasks and support sessions.
+7. Objects over which the user still holds ownership.
 
-Tùy kiến trúc, có thể cần cập nhật trạng thái quyền, làm mới hoặc vô hiệu hóa cache, kết thúc phiên hoặc áp dụng biện pháp khác. Chọn cơ chế theo sản phẩm và kiểm chứng kết quả thực tế.
+Depending on the architecture, it may be necessary to update permission state, refresh or invalidate caches, terminate sessions, or apply other measures. Choose mechanisms based on the product and verify actual results.
 
-### Kiểm thử sau thu hồi
+### Post-revocation testing
 
-| Kiểm tra | Bằng chứng mong muốn |
+| Check | Expected evidence |
 |---|---|
-| Gọi thao tác quản trị bằng phiên cũ | Bị từ chối khi chính sách yêu cầu quyền đã hết |
-| Đăng nhập mới | Không còn nhận role đã thu hồi |
-| Truy cập qua API hoặc đường thay thế | Cùng chịu giới hạn quyền |
-| Thực hiện trên replica khác | Không còn quyền chỉ vì cache chưa đồng bộ ngoài giới hạn chấp nhận |
-| Sử dụng hiện vật tạo trong phiên admin | Hiệu lực được xử lý đúng theo thiết kế riêng |
-| Tiếp tục chức năng không đặc quyền | Hoạt động nếu người dùng vẫn còn quyền nghiệp vụ hợp lệ |
+| Call admin operation with old session | Denied when policy requires the ended permission |
+| New login | No longer receives the revoked role |
+| Access via API or alternate path | Subject to the same permission limits |
+| Execute on another replica | No longer privileged due to out-of-sync cache beyond acceptable limits |
+| Use artifacts created during admin session | Validity handled properly per separate design |
+| Continue non-privileged functions | Works if the user still holds valid business permissions |
 
-Không cần khóa toàn bộ tài khoản nếu chỉ phải thu hồi một role và ứng dụng hỗ trợ phân tách phù hợp. Nhưng cũng không nên kết luận thu hồi xong chỉ vì nút admin đã biến mất.
+There is no need to lock the entire account if only one role needs revocation and the application supports proper separation. Conversely, do not conclude revocation is complete merely because the admin button disappeared.
 
-## 13. Nhật ký và bằng chứng quản trị
+## 13. Administrative logs and evidence
 
-Bằng chứng cần giúp trả lời: ai đã làm gì, trên phạm vi nào, bằng quyền nào, vì lý do gì, vào lúc nào và kết quả ra sao.
+Evidence must help answer: who did what, within what scope, using which permission, for what reason, at what time, and with what outcome.
 
-Một sự kiện quản trị nên có các trường phù hợp:
+An administrative event should have appropriate fields:
 
-| Nhóm | Thông tin gợi ý |
+| Group | Suggested information |
 |---|---|
-| Chủ thể | Định danh người thật, danh tính thực thi, cơ chế hỗ trợ nếu có |
-| Phạm vi | Ứng dụng, môi trường, tenant, tài nguyên |
-| Quyền | Role, phiên kích hoạt hoặc quyết định quyền có liên quan |
-| Hành động | Thao tác, thay đổi trước/sau đã rút gọn an toàn |
-| Liên kết | Mã yêu cầu, mã phê duyệt, mã tương quan |
-| Thời gian | Dấu thời gian có thể đối soát |
-| Kết quả | Thành công, thất bại, từ chối và mã nguyên nhân phù hợp |
+| Principal | Real human identity, execution identity, support mechanism if any |
+| Scope | Application, environment, tenant, resource |
+| Permission | Relevant role, activation session, or authorization decision |
+| Action | Operation, safely redacted before/after changes |
+| Linkage | Request ID, approval ID, correlation ID |
+| Time | Reconcilable timestamp |
+| Outcome | Success, failure, denial, and appropriate reason code |
 
-Không ghi mật khẩu, token, khóa riêng, toàn bộ dữ liệu cá nhân hoặc cấu hình bí mật chỉ để làm bằng chứng “đầy đủ”.
+Do not log passwords, tokens, private keys, full personal data, or secret configurations merely to make evidence "complete."
 
-Nếu role quản trị ứng dụng có thể sửa hoặc xóa log, cần một đường thu thập và bảo vệ bằng chứng phù hợp ngoài khả năng tùy ý chỉnh sửa của role đó.
+If the application admin role can modify or delete logs, an appropriate evidence collection and protection path outside that role's arbitrary modification capability is required.
 
-### Các thay đổi đáng giám sát
+### Changes worth monitoring
 
-- Thêm người vào role mạnh hoặc mở rộng role definition.
-- Thay mapping nhóm thành role.
-- Thay chính sách SSO hoặc phương thức phục hồi tài khoản admin.
-- Tạo API key hoặc tích hợp có scope lớn.
-- Thay nơi nhận dữ liệu xuất.
-- Sử dụng quyền ngoài phạm vi tác vụ đã duyệt.
-- Thay đổi hoặc vô hiệu hóa audit.
-- Nhiều lần bị từ chối truy cập ngoài tenant hoặc ngoài môi trường.
+- Adding someone to a powerful role or expanding a role definition.
+- Changing group-to-role mappings.
+- Changing SSO policy or admin account recovery methods.
+- Creating API keys or integrations with broad scopes.
+- Changing export destinations.
+- Using permissions outside the scope of the approved task.
+- Modifying or disabling auditing.
+- Repeated access denials across tenants or environments.
 
-Cảnh báo cần được đối chiếu yêu cầu thay đổi và ngữ cảnh. Một thay đổi có thể hợp lệ; mục tiêu là có đủ dữ liệu để phân biệt và phản hồi.
+Alerts must be correlated with change requests and context. A change may be legitimate; the goal is to have sufficient data to distinguish and respond.
 
-## 14. Tình huống thực tế: đội hỗ trợ cần xử lý lỗi tích hợp
+## 14. Practical scenario: support team needs to fix an integration error
 
-### Bối cảnh
+### Context
 
-Một hệ thống quản lý hồ sơ có hai tenant thử nghiệm A và B. Nhân viên hỗ trợ cần sửa một endpoint tích hợp của tenant A trong production. Người đó hiện chỉ có quyền đọc trạng thái.
+A case management system has two test tenants A and B. A support engineer needs to fix an integration endpoint for tenant A in production. That person currently only has status read permission.
 
-Một giải pháp vội có thể là cấp role admin toàn cục và nhắc người dùng chỉ sửa tenant A. Cách đó không biến lời nhắc thành giới hạn kỹ thuật.
+A hasty solution might be granting a global admin role and reminding the user to only edit tenant A. That approach does not turn a reminder into a technical boundary.
 
-### Thiết kế phù hợp hơn
+### A better design
 
-1. Xác định permission cần thiết để sửa đúng tích hợp.
-2. Giới hạn scope tenant A và tập đối tượng liên quan.
-3. Dùng mã thay đổi đã được chủ dịch vụ phê duyệt.
-4. Kích hoạt quyền trong khoảng thời gian phù hợp tác vụ.
-5. Kiểm tra lại thông tin nhạy cảm của thay đổi trước khi thực thi.
-6. Ghi người thực hiện, đối tượng và kết quả.
-7. Thu hồi quyền, kiểm tra phiên cũ và đối soát hiện vật phát sinh.
+1. Identify the exact permission needed to fix the integration.
+2. Restrict scope to tenant A and the relevant set of objects.
+3. Use a change ID approved by the service owner.
+4. Activate the permission for a time window fitting the task.
+5. Re-verify sensitive details of the change before execution.
+6. Record the actor, target object, and outcome.
+7. Revoke the permission, verify old sessions, and reconcile resulting artifacts.
 
-Nếu sản phẩm chỉ có role admin toàn cục, cần ghi nhận giới hạn, cân nhắc đường thực hiện khác hoặc ngoại lệ có thẩm quyền với kiểm soát bù. Không mô tả quyền toàn cục là quyền tenant A nếu hệ thống không thực thi được giới hạn đó.
+If the product only has a global admin role, document the limitation, consider an alternative execution path, or use an authorized exception with compensating controls. Do not describe a global permission as a tenant A permission if the system cannot enforce that boundary.
 
-### Kiểm thử của tình huống
+### Scenario testing
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Đọc trạng thái tenant A trước kích hoạt | Thành công với quyền đọc hiện có |
-| Sửa tích hợp tenant A trước kích hoạt | Bị từ chối |
-| Sửa tích hợp đã duyệt sau kích hoạt | Thành công |
-| Sửa tài nguyên tương tự ở tenant B | Bị từ chối |
-| Cấp role admin cho tài khoản khác | Bị từ chối |
-| Tạo credential ngoài nhu cầu sửa tích hợp | Bị từ chối |
-| Sửa tiếp sau khi quyền bị thu hồi | Bị từ chối theo yêu cầu đã thiết kế |
-| Đọc trạng thái sau thu hồi | Vẫn thành công nếu quyền đọc còn hợp lệ |
+| Read tenant A status before activation | Succeeds with existing read permission |
+| Edit tenant A integration before activation | Denied |
+| Edit approved integration after activation | Succeeds |
+| Edit similar resource in tenant B | Denied |
+| Grant admin role to another account | Denied |
+| Create credential outside integration fix need | Denied |
+| Edit again after permission is revoked | Denied per designed requirement |
+| Read status after revocation | Still succeeds if read permission remains valid |
 
-Bảng kiểm thử chứng minh cả điều được phép và giới hạn của quyền. Chỉ chạy ca thành công chưa đủ để đánh giá một role quản trị.
+The test table proves both what is allowed and the boundaries of the permission. Running only positive test cases is insufficient to evaluate an administrative role.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-### Dùng một cờ admin toàn cục
+### Using a single global admin flag
 
-Một trường `isAdmin=true` có thể đơn giản lúc đầu nhưng khó biểu đạt môi trường, tenant, loại tài nguyên và điều kiện sử dụng.
+An `isAdmin=true` field may be simple initially but makes it hard to express environment, tenant, resource type, and usage conditions.
 
-Không phải ứng dụng nào cũng cần hệ thống chính sách phức tạp. Tuy nhiên, mô hình phải biểu đạt được các giới hạn thực tế mà tổ chức cam kết.
+Not every application needs a complex policy system. However, the model must express the actual boundaries the organization commits to.
 
-### Nhầm quản lý tài khoản với quản lý đặc quyền
+### Confusing account management with privilege management
 
-Role hỗ trợ người dùng có thể vô tình nhận cả khả năng reset quản trị viên, thay nhóm mạnh hoặc chuyển quyền sở hữu. Cần phân tích từng thao tác và đối tượng được thao tác.
+A user support role may inadvertently receive the ability to reset administrators, change powerful groups, or transfer ownership. Each operation and target object must be analyzed.
 
-### Chỉ bảo vệ giao diện
+### Protecting only the UI
 
-Một menu đã ẩn nhưng API vẫn chấp nhận yêu cầu quản trị là kiểm soát không đầy đủ. Cần kiểm tra các đường thực thi thực tế, gồm bulk API, chức năng nhập dữ liệu và tác vụ nền nếu có.
+A hidden menu where the API still accepts administrative requests is an incomplete control. Check actual execution paths, including bulk APIs, data imports, and background tasks if present.
 
-### Phê duyệt chung chung
+### Generic approvals
 
-Một mã yêu cầu không gắn với đối tượng, quyền hoặc thay đổi cụ thể có thể bị tái sử dụng ngoài ý định ban đầu. Phê duyệt phải có dữ liệu đủ để đối chiếu kết quả.
+A request ID not bound to a specific object, permission, or change can be reused outside its original intent. Approvals must contain sufficient data to reconcile outcomes.
 
-### JIT tạo ra credential dài hạn
+### JIT creating long-lived credentials
 
-Kết thúc role nhưng giữ API key mạnh là một đường tồn dư. Phải quản lý vòng đời của các hiện vật do admin tạo.
+Ending a role while leaving a powerful API key active is a residual path. Lifecycles of admin-created artifacts must be managed.
 
-### Không quản lý role definition
+### Not managing role definitions
 
-Chỉ rà soát người giữ role mà bỏ qua nội dung role sẽ không phát hiện việc role đã được mở rộng.
+Reviewing only role holders while ignoring role contents will fail to detect that a role was expanded.
 
-### Dựa vào hướng dẫn thay cho ranh giới
+### Relying on guidelines instead of boundaries
 
-“Không được dùng cho tenant khác” là quy định hành vi. Nếu hệ thống vẫn cho phép, cần ghi nhận khoảng trống kiểm soát và quyết định xử lý phù hợp.
+"Do not use for other tenants" is a behavioral rule. If the system still permits it, record the control gap and decide on appropriate remediation.
 
-### Đánh đồng read-only với vô hại
+### Equating read-only with harmless
 
-Role đọc cấu hình có thể nhìn thấy secret hoặc dữ liệu nhạy cảm nếu sản phẩm không che phù hợp. Đánh giá theo nội dung có thể truy cập, không chỉ theo tên read-only.
+A configuration-read role may see secrets or sensitive data if the product does not mask them appropriately. Evaluate based on accessible content, not just the read-only label.
 
-## 16. Bài thực hành
+## 16. Practical exercise
 
-### Đề bài
+### Prompt
 
-Thiết kế role quản trị cho ứng dụng thử nghiệm có ba nhu cầu:
+Design administrative roles for a test application with three needs:
 
-- Đội vận hành sửa cấu hình dịch vụ.
-- Đội hỗ trợ quản lý tài khoản người dùng thường.
-- Đội bảo mật quản lý chính sách truy cập.
+- The operations team edits service configuration.
+- The support team manages regular user accounts.
+- The security team manages access policies.
 
-Ứng dụng có hai tenant và hai môi trường. Một số thao tác cần được phê duyệt trước khi thực hiện.
+The application has two tenants and two environments. Some operations require approval before execution.
 
-### Sản phẩm cần có
+### Required deliverables
 
-1. Danh mục permission mô tả thao tác và đối tượng.
-2. Ma trận role với các ô cho phép, từ chối và điều kiện cụ thể.
-3. Mô hình scope theo ứng dụng, môi trường và tenant.
-4. Một yêu cầu cấp quyền tạm thời có chủ sở hữu và thời hạn.
-5. Phân tích ít nhất hai tổ hợp quyền có thể tạo nâng quyền gián tiếp.
-6. Kế hoạch thu hồi bao gồm phiên cũ và hiện vật phát sinh.
-7. Bảng kiểm thử có ca thành công, từ chối, vượt tenant và sau thu hồi.
-8. Mẫu sự kiện audit không chứa credential.
+1. A permission catalog describing operations and objects.
+2. A role matrix with concrete allow, deny, and condition cells.
+3. A scope model by application, environment, and tenant.
+4. A temporary permission request with an owner and duration.
+5. Analysis of at least two permission combinations that could create indirect escalation.
+6. A revocation plan including old sessions and resulting artifacts.
+7. A test table with allow, deny, cross-tenant, and post-revocation cases.
+8. An audit event template containing no credentials.
 
-### Gợi ý đánh giá
+### Evaluation hints
 
-Phương án đạt cần giải thích vì sao mỗi quyền tồn tại và ai chịu trách nhiệm. Vai trò hỗ trợ không được âm thầm quản lý tài khoản admin. Vai trò vận hành không tự có quyền cấp role bảo mật. Kiểm thử phải dùng danh tính có quyền đúng như thiết kế, không dùng một tài khoản quản trị mạnh hơn để thay thế.
+A passing solution needs to explain why each permission exists and who is accountable. The support role must not quietly manage admin accounts. The operations role must not implicitly hold permission to grant security roles. Testing must use an identity with the exact designed permissions, rather than substituting a stronger admin account.
 
-Nếu môi trường thử nghiệm không hỗ trợ một giới hạn, ghi rõ đó là điểm chưa thực thi được. Một sơ đồ đẹp không thay cho bằng chứng backend đã chặn thao tác ngoài phạm vi.
+If the test environment does not support a constraint, explicitly note that as un-enforced. A nice diagram does not substitute for evidence that the backend blocked out-of-scope operations.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Application admin có mặc nhiên được đọc mọi dữ liệu nghiệp vụ không?**
+**Is an application admin implicitly allowed to read all business data?**
 
-Không nên mặc định như vậy trong thiết kế. Cần xác định quyền thực tế và những đường truy cập gián tiếp mà role có thể tạo.
+This should not be assumed by default in design. Determine actual permissions and any indirect access paths the role might create.
 
-**Tại sao thay role definition là một thay đổi đặc quyền?**
+**Why is changing a role definition a privileged change?**
 
-Vì quyền của toàn bộ chủ thể đang giữ role có thể thay đổi mà không phát sinh phép gán mới.
+Because the permissions of every principal holding that role can change without any new assignment occurring.
 
-**Xác thực đa yếu tố có thay cho kiểm tra scope không?**
+**Does multi-factor authentication substitute for scope checks?**
 
-Không. Xác thực giúp xác định chủ thể; quyền và phạm vi vẫn phải được kiểm tra riêng.
+No. Authentication helps identify the principal; permissions and scope must still be checked separately.
 
-**Khi nào một role hỗ trợ có thể trở thành đường nâng quyền?**
+**When can a support role become an escalation path?**
 
-Khi nó cho phép điều khiển tài khoản mạnh hơn, đổi nhóm đặc quyền, chuyển ownership hoặc tạo credential có quyền vượt nhu cầu hỗ trợ.
+When it allows controlling stronger accounts, changing privileged groups, transferring ownership, or creating credentials with permissions exceeding support needs.
 
-**Vì sao role tạm thời vẫn có thể tạo truy cập dài hạn?**
+**Why can a temporary role still create long-term access?**
 
-Vì admin có thể tạo các hiện vật như API key, integration credential hoặc phép ủy quyền có vòng đời độc lập nếu thiết kế không giới hạn.
+Because an admin can create artifacts such as API keys, integration credentials, or delegations with independent lifecycles if the design does not restrict them.
 
-**Làm sao chứng minh đã thu hồi role?**
+**How do you prove a role has been revoked?**
 
-Đối soát các đường gán, phiên, token, cache và hiện vật liên quan; sau đó kiểm tra thao tác đặc quyền bị từ chối trong phạm vi và điều kiện đã đặt ra.
+Reconcile assignment paths, sessions, tokens, caches, and related artifacts; then verify privileged operations are denied under the established scope and conditions.
 
-**Nếu sản phẩm chỉ có role admin toàn cục thì làm thế nào?**
+**What if a product only has a global admin role?**
 
-Ghi rõ giới hạn, đánh giá phương án thực hiện khác và dùng quy trình ngoại lệ có thẩm quyền khi cần. Các kiểm soát bù phải có bằng chứng và không được mô tả như giới hạn kỹ thuật mà sản phẩm chưa có.
+Document the limitation, evaluate alternative execution options, and use an authorized exception process when needed. Compensating controls must have evidence and must not be described as technical boundaries that the product does not yet have.
 
-Một application admin role có thể quản trị được khi tổ chức biết chính xác tập năng lực của nó, phạm vi tác động, người có thể sử dụng và cách chứng minh quyền đã kết thúc sau công việc.
+An application admin role is governable when the organization knows its exact capability set, impact scope, eligible users, and how to prove permissions ended after the work.
